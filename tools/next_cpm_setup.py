@@ -36,6 +36,9 @@ import tempfile
 import time
 import zipfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bmp_console_ocr  # noqa: E402
+
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
 DEFAULT_MMC = os.path.join(PROJECT_DIR, "disks", "tbblue.mmc")
@@ -180,6 +183,10 @@ def run(args):
                 zrcp(sock, "save-screen " + args.screen, 3.0)
                 time.sleep(2)  # let the emulator finish writing
                 print(f"[+] Screen saved to {args.screen}", flush=True)
+                rom = os.path.join(os.path.dirname(emu), "48.rom")
+                print("[+] Console text:", flush=True)
+                for row, text in bmp_console_ocr.ocr_bmp(args.screen, rom):
+                    print(f"    {row:2d}| {text}", flush=True)
         else:
             proc.wait()
     finally:
