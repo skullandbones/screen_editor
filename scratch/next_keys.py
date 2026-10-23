@@ -62,7 +62,7 @@ try:
             time.sleep(0.5)
     rd(s)
     cmd(s, "hard-reset-cpu")
-    time.sleep(40)
+    time.sleep(60)
     show(s, "booted")
     for step in sys.argv[1:]:
         print(f"[*] keys: {step!r}", flush=True)
