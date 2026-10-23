@@ -62,11 +62,21 @@ try:
             time.sleep(0.5)
     rd(s)
     cmd(s, "hard-reset-cpu")
-    time.sleep(50)
+    time.sleep(40)
     show(s, "booted")
     for step in sys.argv[1:]:
         print(f"[*] keys: {step!r}", flush=True)
-        cmd(s, "send-keys-string " + step.replace("\\n", "\n"))
+        if step.startswith("HOLD:"):
+            k = step[5:]
+            cmd(s, f"send-keys-event {k} 1")
+            time.sleep(1.5)
+            cmd(s, f"send-keys-event {k} 0")
+        elif step == "SPACE":
+            cmd(s, "send-keys-ascii 32")
+        elif step == "ENTER":
+            cmd(s, "send-keys-ascii 13")
+        else:
+            cmd(s, "send-keys-string " + step)
         time.sleep(8)
         show(s, step)
 finally:
