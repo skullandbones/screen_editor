@@ -273,24 +273,65 @@ Install the prerequisites on your host distribution:
 
 ### 2. Running Next CP/M in ZEsarUX (Interactive Emulation)
 
-From the project repository directory:
+Reaching the CP/M `A>` prompt needs a one-time image preparation and a
+launcher that hard-resets the emulated Next after the card is attached.
+Both are automated by `tools/next_cpm_setup.py`.
+
+**Step 1 - download the CP/M 3 system files (once).** The files are
+licensed for distribution by *The Unofficial CP/M Web Site* and cannot be
+bundled with this repository:
 
 ```bash
-# Launch ZEsarUX in TBBlue Next mode with DivMMC and the MMC card image:
-$TOOLS_DIR/zesarux/zesarux --machine TBBlue --enable-mmc --enable-divmmc \
-    --mmc-file disks/tbblue.mmc
+curl -fLo cpm3bin_unix.zip http://www.cpm.z80.de/download/cpm3bin_unix.zip
 ```
 
-*(Note: append `--vo curses` to run inside a text terminal window).*
+*(Note the file name ends in `unix`, not `uniz`.)*
 
-Once the emulator boots:
-1. At the Sinclair BASIC prompt, type `.cpm` and press <kbd>Enter</kbd>.
-2. The 80-column ANSI terminal initializes at the CP/M `A>` prompt.
-3. Launch the editor (`SE_NEXT.COM` is pre-installed on `disks/tbblue.mmc`):
+**Step 2 - prepare the MMC image.** This creates `disks/tbblue.mmc` from
+the bundled template if missing, then sets a valid video timing in
+`config.ini`, installs the CP/M files into `C:/NEXTZXOS/CPM`, and writes
+a one-line `autoexec.bas` (`.cpm`) that boots straight into CP/M:
+
+```bash
+python3 tools/next_cpm_setup.py prepare --zip cpm3bin_unix.zip
+```
+
+Use `--autoexec keep` to leave the stock NextZXOS welcome and menu in
+place (select **More... > CP/M** from the menu instead). Requires
+`mtools` (`mcopy`, `mdir`).
+
+**Step 3 - launch the emulator:**
+
+```bash
+python3 tools/next_cpm_setup.py run
+```
+
+The first CP/M start sets up drive `A:` and imports the system files
+(`27 file(s) imported`, takes a minute or two). When
+`Press SPACE to exit to NextZXOS` appears, press <kbd>Space</kbd>, then
+close the emulator and run Step 3 again. Every later start goes
+straight to the `A>` prompt.
+
+Why these steps are needed:
+* The stock image has `timing=8` in `/machines/next/config.ini`, which
+  leaves the firmware waiting forever on a monitor test card.
+* Without the CP/M files, CP/M only prints download instructions and
+  has no `A:` drive. `A:` is the image `C:/NEXTZXOS/CPM-A.P3D`.
+* The emulated CPU executes empty memory unless it is hard reset after
+  the MMC is attached; the `run` command does this over ZRCP.
+
+*(Manual launch: `zesarux --machine TBBlue --enable-mmc --enable-divmmc
+--mmc-file disks/tbblue.mmc`, then hard reset from the emulator menu.
+Append `--vo curses` for a text terminal window.)*
+
+Once the `A>` prompt is shown:
+1. Launch the editor. `SE_NEXT.COM` sits on the FAT root of the card,
+   which CP/M cannot read directly. Copy it into `A:` first (untested):
    ```text
+   A>IMPORT SE_NEXT.COM
    A>SE_NEXT
    ```
-4. Use the splash screen and editor controls as specified in
+2. Use the splash screen and editor controls as specified in
    [docs/UI_UX_DESIGN.md](docs/UI_UX_DESIGN.md).
 
 ### 3. Automated Demo Harness
