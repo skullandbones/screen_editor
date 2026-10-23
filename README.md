@@ -312,6 +312,14 @@ The first CP/M start sets up drive `A:` and imports the system files
 close the emulator and run Step 3 again. Every later start goes
 straight to the `A>` prompt.
 
+To verify the `A>` prompt without a display (headless), capture the
+console as text; the screenshot is decoded locally with the ZX ROM font:
+
+```bash
+python3 tools/next_cpm_setup.py run --headless --seconds 60 \
+    --screen /tmp/next.bmp
+```
+
 Why these steps are needed:
 * The stock image has `timing=8` in `/machines/next/config.ini`, which
   leaves the firmware waiting forever on a monitor test card.
