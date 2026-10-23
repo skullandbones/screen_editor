@@ -19,6 +19,7 @@ DEFAULT_ROM = os.path.join(SCRIPT_DIR, "..", "..", "..", "tools",
                            "zesarux", "48.rom")
 X_ORIGIN = 32
 CELL_H = 16
+Y_ORIGIN = 112  # (608 - 24 * 16) / 2: top of the 24-row console
 MAX_DIST = 12
 
 
@@ -52,8 +53,7 @@ def ocr_bmp(bmp_path, rom_path=DEFAULT_ROM):
           if lit(x, y)]
     if not ys:
         return []
-    y0 = min(ys) - 2
-    y0 -= y0 % 2
+    y0 = Y_ORIGIN
 
     def cell(cx, cy):
         rows = []
@@ -64,13 +64,22 @@ def ocr_bmp(bmp_path, rom_path=DEFAULT_ROM):
             rows.append(v)
         return tuple(rows)
 
-    def best(bits):
-        if not any(bits):
-            return " "
+    def match(bits):
         dist, code = min(
             (sum(bin(a ^ b).count("1") for a, b in zip(bits, g)), c)
             for c, g in font.items())
         return chr(code) if dist <= MAX_DIST else "?"
+
+    def best(bits):
+        if not any(bits):
+            return " "
+        ones = sum(bin(b).count("1") for b in bits)
+        if ones > 40:
+            # Inverse video: a solid block is blank (or cursor), else decode the
+            # inverted cell. Inverse text is reported in the same case.
+            inv = tuple(~b & 0xFF for b in bits)
+            return " " if not any(inv) else match(inv)
+        return match(bits)
 
     out = []
     for r in range((bh - y0) // CELL_H):
