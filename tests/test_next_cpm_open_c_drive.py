@@ -54,7 +54,8 @@ class Emu:
              "--enable-mmc", "--enable-divmmc", "--mmc-file", mmc,
              "--tbblue-autoconfigure-sd-already-asked", "--vo", "null",
              "--ao", "null", "--enable-remoteprotocol",
-             "--remoteprotocol-port", str(PORT)],
+             "--remoteprotocol-port", str(PORT)]
+            + os.environ.get("NEXT_EMU_EXTRA", "").split(),
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.sock = None
         for _ in range(60):
