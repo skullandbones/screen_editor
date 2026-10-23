@@ -55,24 +55,12 @@ def ocr_bmp(bmp_path, rom_path=DEFAULT_ROM):
     y0 = min(ys) - 2
     y0 -= y0 % 2
 
-    def pix(x, y):
-        row = (bh - 1 - y) if h > 0 else y
-        o = off + row * stride + x * 3
-        return d[o:o + 3]
-
     def cell(cx, cy):
-        """Return 8 row bytes; background is the cell's majority colour."""
-        px = [[pix(cx + i, cy + j * 2) for i in range(8)] for j in range(8)]
-        counts = {}
-        for row in px:
-            for p in row:
-                counts[p] = counts.get(p, 0) + 1
-        bgc = max(counts, key=counts.get)
         rows = []
-        for row in px:
+        for j in range(8):
             v = 0
-            for p in row:
-                v = (v << 1) | (1 if p != bgc else 0)
+            for i in range(8):
+                v = (v << 1) | (1 if lit(cx + i, cy + j * 2) else 0)
             rows.append(v)
         return tuple(rows)
 
@@ -84,30 +72,13 @@ def ocr_bmp(bmp_path, rom_path=DEFAULT_ROM):
             for c, g in font.items())
         return chr(code) if dist <= MAX_DIST else "?"
 
-    def decode(xo, yo):
-        """Decode the whole grid; return (rows, matched, total) counts."""
-        rows, good, total = [], 0, 0
-        for r in range((bh - yo) // CELL_H):
-            chars = []
-            for c in range(80):
-                bits = cell(xo + 8 * c, yo + r * CELL_H)
-                ch = best(bits)
-                if any(bits):
-                    total += 1
-                    good += ch != "?"
-                chars.append(ch)
-            line = "".join(chars).rstrip()
-            if line:
-                rows.append((r, line))
-        return rows, good, total
-
-    best_run = None
-    for dy in range(0, CELL_H, 2):
-        for dx in range(8):
-            rows, good, total = decode(X_ORIGIN + dx - 2, y0 + dy - 8)
-            if best_run is None or good > best_run[1]:
-                best_run = (rows, good, total)
-    return best_run[0]
+    out = []
+    for r in range((bh - y0) // CELL_H):
+        line = "".join(best(cell(X_ORIGIN + 8 * c, y0 + r * CELL_H))
+                       for c in range(80)).rstrip()
+        if line:
+            out.append((r, line))
+    return out
 
 
 if __name__ == "__main__":

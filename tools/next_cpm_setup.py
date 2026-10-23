@@ -197,9 +197,18 @@ def run(args):
         print("[+] Hard reset sent; Next firmware booting.", flush=True)
         if args.headless:
             time.sleep(args.seconds)
-            for line in args.type or []:
+            for n, line in enumerate(args.type or [], 1):
                 type_line(sock, line)
                 time.sleep(args.type_wait)
+                if args.screen and args.shots:
+                    shot = f"{args.screen}.{n}.bmp"
+                    zrcp(sock, "save-screen " + shot, 3.0)
+                    time.sleep(2)
+                    rom = os.path.join(os.path.dirname(emu), "48.rom")
+                    print(f"[+] Console after line {n} ({shot}):",
+                          flush=True)
+                    for row, text in bmp_console_ocr.ocr_bmp(shot, rom):
+                        print(f"    {row:2d}| {text}", flush=True)
             if args.screen:
                 zrcp(sock, "save-screen " + args.screen, 3.0)
                 time.sleep(2)  # let the emulator finish writing
@@ -234,6 +243,8 @@ def main():
     rp.add_argument("--screen", help="save a BMP screenshot (headless)")
     rp.add_argument("--type", action="append",
                     help="type a line at the prompt (headless, repeatable)")
+    rp.add_argument("--shots", action="store_true",
+                    help="save and decode the screen after each typed line")
     rp.add_argument("--type-wait", type=int, default=10,
                     help="seconds to wait after each typed line")
     args = ap.parse_args()
