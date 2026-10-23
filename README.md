@@ -334,11 +334,24 @@ Append `--vo curses` for a text terminal window.)*
 
 Once the `A>` prompt is shown:
 1. Launch the editor. `SE_NEXT.COM` sits on the FAT root of the card,
-   which CP/M cannot read directly. Copy it into `A:` first (untested):
+   which CP/M cannot read directly. Copy it into `A:` once with
+   `IMPORT <nextzxos-file> <cpm-drive>`, then run it (tested; CP/M
+   accepts lowercase commands too):
    ```text
-   A>IMPORT SE_NEXT.COM
+   A>IMPORT C:/SE_NEXT.COM A:
    A>SE_NEXT
    ```
+   To stage the file and drive this headlessly:
+   ```bash
+   python3 tools/next_cpm_setup.py prepare --zip cpm3bin_unix.zip \
+       --add-file SE_NEXT.COM
+   python3 tools/next_cpm_setup.py run --headless --seconds 60 \
+       --type "IMPORT C:/SE_NEXT.COM A:" --type-wait 12 \
+       --type "SE_NEXT" --type-wait 15 --screen /tmp/next.bmp
+   ```
+   The editor splash screen is drawn with VT52/VT100 attributes (the
+   status bar is highlighted). The text OCR cannot decode the splash
+   art, so inspect `/tmp/next.bmp` directly.
 2. Use the splash screen and editor controls as specified in
    [docs/UI_UX_DESIGN.md](docs/UI_UX_DESIGN.md).
 
