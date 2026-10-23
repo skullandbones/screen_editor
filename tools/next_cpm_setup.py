@@ -121,6 +121,10 @@ def prepare(args):
         else:
             print("[!] No --zip given: CP/M system files not installed.",
                   flush=True)
+        for extra in args.add_file or []:
+            mtools("mcopy", "-o", "-i", target, extra, "::/")
+            print(f"[+] Copied {os.path.basename(extra)} to C:/ "
+                  "(use IMPORT in CP/M).", flush=True)
         if args.autoexec == "cpm":
             bas = os.path.join(tmp, "autoexec.bas")
             make_autoexec(bas, ".cpm")
@@ -145,6 +149,20 @@ def zrcp(sock, cmd, timeout=1.5):
     except OSError:
         pass
     return data.decode("latin1", "replace")
+
+
+def type_line(sock, text):
+    """Type text plus Enter with send-keys-ascii, in chunks of 8 keys.
+
+    ZRCP drops keys beyond roughly 19 per command, so long lines are
+    split and each chunk is allowed to finish before the next starts.
+    """
+    print(f"[*] Typing: {text!r}", flush=True)
+    codes = [str(ord(c)) for c in text] + ["13"]
+    for i in range(0, len(codes), 8):
+        chunk = codes[i:i + 8]
+        zrcp(sock, "send-keys-ascii 250 " + " ".join(chunk))
+        time.sleep(0.9 * len(chunk) + 1.5)
 
 
 def run(args):
@@ -179,6 +197,9 @@ def run(args):
         print("[+] Hard reset sent; Next firmware booting.", flush=True)
         if args.headless:
             time.sleep(args.seconds)
+            for line in args.type or []:
+                type_line(sock, line)
+                time.sleep(args.type_wait)
             if args.screen:
                 zrcp(sock, "save-screen " + args.screen, 3.0)
                 time.sleep(2)  # let the emulator finish writing
@@ -204,11 +225,17 @@ def main():
         PROJECT_DIR, "..", "..", "tools", "zesarux", "tbblue.mmc"))
     pp.add_argument("--zip", help="path to cpm3bin_unix.zip")
     pp.add_argument("--autoexec", choices=["cpm", "keep"], default="cpm")
+    pp.add_argument("--add-file", action="append",
+                    help="copy a file to the card root (repeatable)")
     rp = sub.add_parser("run", help="launch the emulator")
     rp.add_argument("--mmc", default=DEFAULT_MMC)
     rp.add_argument("--headless", action="store_true")
     rp.add_argument("--seconds", type=int, default=120)
     rp.add_argument("--screen", help="save a BMP screenshot (headless)")
+    rp.add_argument("--type", action="append",
+                    help="type a line at the prompt (headless, repeatable)")
+    rp.add_argument("--type-wait", type=int, default=10,
+                    help="seconds to wait after each typed line")
     args = ap.parse_args()
     return prepare(args) if args.cmd == "prepare" else run(args)
 
