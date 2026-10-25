@@ -786,17 +786,6 @@ TRAMP_NEXTCPM_USERF:
 	EX AF,AF'
 	LD C,1
 	CALL NEXTCPM_CALL_USERF
-	AND A
-	JR Z,TNU_C1_OK
-
-	; USERF error: clear carry flag
-	EX AF,AF'
-	EXX
-	OR A				; Carry = 0 (error)
-	JR TNU_RESTORE_FAR
-
-TNU_C1_OK:
-	; USERF success: restore NextZXOS return registers and flags
 	EX AF,AF'
 	EXX
 
