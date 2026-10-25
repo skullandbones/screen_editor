@@ -70,8 +70,16 @@ def find_emulator():
     return None
 
 
+def _ensure_mtools_path():
+    for c in ["/home/ai_user/projects/yocto_agy/build/tmp-glibc/"
+              "sysroots-components/x86_64/mtools-native/usr/bin"]:
+        if os.path.isdir(c) and c not in os.environ.get("PATH", ""):
+            os.environ["PATH"] = f"{c}:{os.environ.get('PATH', '')}"
+
+
 def mtools(*args):
     """Run an mtools command against the MMC FAT partition."""
+    _ensure_mtools_path()
     env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
     subprocess.run(list(args), check=True, env=env)
 
