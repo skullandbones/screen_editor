@@ -53,6 +53,14 @@ ZRCP_PORT = 10050
 
 def find_emulator():
     """Locate the ZEsarUX binary in PATH or the bundled tools folder."""
+    for base in [os.path.join(PROJECT_DIR, "..", "..", "tools", "fake_libs"),
+                 os.path.join(PROJECT_DIR, "tools", "fake_libs")]:
+        fl = os.path.abspath(base)
+        if os.path.isdir(fl):
+            cur = os.environ.get("LD_LIBRARY_PATH", "")
+            if fl not in cur:
+                os.environ["LD_LIBRARY_PATH"] = f"{fl}:{cur}" if cur else fl
+            break
     found = shutil.which("zesarux") or shutil.which("ZEsarUX")
     if found:
         return found
@@ -87,6 +95,10 @@ def make_autoexec(path, dot_cmd=".cpm"):
 
 def prepare(args):
     """Fix config.ini, install CP/M files and the autoexec.bas."""
+    for c in ["/home/ai_user/projects/yocto_agy/build/tmp-glibc/"
+              "sysroots-components/x86_64/mtools-native/usr/bin"]:
+        if os.path.isdir(c) and c not in os.environ.get("PATH", ""):
+            os.environ["PATH"] = f"{c}:{os.environ.get('PATH', '')}"
     if not (shutil.which("mcopy") and shutil.which("mdir")):
         print("[-] mtools (mcopy/mdir) not found in PATH.", flush=True)
         return 1
