@@ -466,17 +466,109 @@ VLD_CLR_ENTRY0:
 	INC	HL
 	DJNZ	VLD_CLR_ENTRY0
 
+	; Set CAT_FILESPEC_PTR to CAT_BUF_PTR + 512
+	LD	HL,(CAT_BUF_PTR)
+	LD	DE,512
+	ADD	HL,DE
+	LD	(CAT_FILESPEC_PTR),HL
+
+	; Construct filespec at CAT_FILESPEC_PTR: "<Drive>:<path>/*.*"
+	EX	DE,HL			; DE = destination in Upper Memory
+	LD	A,(CAT_DRV_IDX)
+	ADD	A,'A'
+	LD	(DE),A
+	INC	DE
+	LD	A,':'
+	LD	(DE),A
+	INC	DE
+
+	; Read req->path pointer from REQ_PKT_PTR + 4
+	LD	HL,(REQ_PKT_PTR)
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL			; HL = &req->path
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A			; HL = req->path
+
+	; Skip drive prefix if present in req->path (e.g. "C:")
+	LD	A,(HL)
+	OR	A
+	JR	Z,VLD_FMT_EMPTY_PATH
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	':'
+	JR	NZ,VLD_FMT_CHECK_SLASH
+	INC	HL
+	INC	HL			; Skip "<Drive>:"
+
+VLD_FMT_CHECK_SLASH:
+	; Ensure path starts with '/'
+	LD	A,(HL)
+	OR	A
+	JR	Z,VLD_FMT_EMPTY_PATH
+	CP	'/'
+	JR	Z,VLD_FMT_COPY_PATH
+	CP	'\\'
+	JR	Z,VLD_FMT_COPY_PATH
+	LD	A,'/'
+	LD	(DE),A
+	INC	DE
+
+VLD_FMT_COPY_PATH:
+	LD	A,(HL)
+	OR	A
+	JR	Z,VLD_FMT_PATH_DONE
+	CP	' '
+	JR	Z,VLD_FMT_PATH_DONE
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	JR	VLD_FMT_COPY_PATH
+
+VLD_FMT_EMPTY_PATH:
+	LD	A,'/'
+	LD	(DE),A
+	INC	DE
+
+VLD_FMT_PATH_DONE:
+	; Check if trailing character is '/'
+	DEC	DE
+	LD	A,(DE)
+	INC	DE
+	CP	'/'
+	JR	Z,VLD_FMT_APPEND_STAR
+	LD	A,'/'
+	LD	(DE),A
+	INC	DE
+
+VLD_FMT_APPEND_STAR:
+	; Append "*.*", 0
+	LD	A,'*'
+	LD	(DE),A
+	INC	DE
+	LD	A,'.'
+	LD	(DE),A
+	INC	DE
+	LD	A,'*'
+	LD	(DE),A
+	INC	DE
+	LD	A,0FFH
+	LD	(DE),A			; 0xFF-terminate filespec for NextZXOS
+
 VLD_REQ_BATCH:
 	; Set up DOS_CATALOG ($011E) parameters:
 	;   DE = Pointer to catalog buffer (Entry 0 at CAT_BUF_PTR)
-	;   HL = Upper Memory scratch buffer (CAT_BUF_PTR)
+	;   HL = Pointer to filespec string (CAT_FILESPEC_PTR)
 	;   B  = CAT_BUF_ENTRIES (33 entries: Entry 0 parameter + 32 entries)
-	;   C  = Target drive index
+	;   C  = Search flags (1 = include system files)
 	;   IY = DOS_CATALOG ($011E)
 	LD	DE,(CAT_BUF_PTR)
-	LD	HL,(CAT_BUF_PTR)
-	LD	A,(CAT_DRV_IDX)
-	LD	C,A
+	LD	HL,(CAT_FILESPEC_PTR)
+	LD	C,1
 	LD	B,CAT_BUF_ENTRIES
 	LD	IY,DOS_CATALOG
 	CALL	CALL_USERF_GATE
@@ -1121,6 +1213,7 @@ CAT_CUR_COUNT:		DB	0
 CAT_BUF_PTR:		DW	0
 CAT_BATCH_COUNT:	DB	0
 CAT_DIR_SEP:		DB	0
+CAT_FILESPEC_PTR:	DW	0
 
 LOAD_LINE_NUM:		DW	0
 LOAD_LINE_POS:		DW	0
