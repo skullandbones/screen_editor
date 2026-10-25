@@ -58,7 +58,7 @@ def combo(name):
 
 def matrix_hex(keys):
     """Return the 9-byte (18 hex digit) set-ui-io-ports value."""
-    rows = [0x1F] * 8
+    rows = [0xFF] * 8
     for k in keys:
         r, b = POS[k]
         rows[r] &= ~(1 << b)
