@@ -4386,17 +4386,18 @@ def test_se_execution(use_sec=False, use_python=False, use_linux=False):
                 print(f"[-] Step 66 Subtest 1 failed: Insert prompt not found: {repr(out_s66_ui)}", flush=True)
                 return False
 
-            # Verify cursor position is inside [ ] box after preloaded 'C0:'
-            # (Col 34 in 80x24 with 2-space pad, Col 35 in 120x40 with 3-space pad)
-            m_s66 = re.search(rb"\x1b\[(\d+);(\d+)H\x1b\[\?25h", out_s66_ui)
-            if not m_s66:
+            # Verify cursor position inside [ ] box after 'C0:'
+            # (Col 34 in 80x24 pad=2, Col 35 in 120x40 pad=3).
+            # Use findall to match final active cursor position in stream.
+            all_s66 = re.findall(rb"\x1b\[(\d+);(\d+)H\x1b\[\?25h", out_s66_ui)
+            if not all_s66:
                 print(
                     "[-] Step 66 Subtest 1 failed: Cursor positioning escape "
                     f"sequence not found in UI output: {repr(out_s66_ui[-200:])}",
                     flush=True
                 )
                 return False
-            cursor_col_s66 = int(m_s66.group(2))
+            cursor_col_s66 = int(all_s66[-1][1])
             if cursor_col_s66 not in (34, 35):
                 print(
                     f"[-] Step 66 Subtest 1 failed: Expected cursor at column 34 "
