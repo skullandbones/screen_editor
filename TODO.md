@@ -25,10 +25,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (All 28 Bugs Resolved;
+- **Status**: Active / 0 Open (All 29 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13, 2.1.14, 2.1.16, 2.1.17, 2.1.18, 2.1.19, 2.1.21, 2.1.22,
-  2.1.23, 2.1.24, 2.1.25, 2.1.26, 2.1.27, 2.1.28 Fixed).
+  2.1.23, 2.1.24, 2.1.25, 2.1.26, 2.1.27, 2.1.28, 2.1.29 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -403,6 +403,25 @@ have been resolved and archived.
     - *Required Fix*: Expose `JP TRAMP_HIDE_CURSOR` (`+76`),
       `JP TRAMP_SHOW_CURSOR` (`+79`), and their corresponding trampolines
       unconditionally across all targets in `src/core/plugin_tramp.asm`.
+  - [x] **Bug 2.1.29: Hardware Cursor Smearing During Redraws [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 4.3, 7.
+    - *Issue*: During editor scrolling via cursor keys, page up/down navigation,
+      current line editing, and status bar updates, the hardware terminal cursor
+      is visibly dragged across the text viewport and status bar as characters
+      stream out to the console, causing severe visual cursor smearing and
+      flicker on serial terminals and emulators.
+    - *Root Cause*: In `src/core/ui_render.asm`, `RENDER_SCREEN`,
+      `RENDER_CURRENT_LINE`, and `RENDER_STATUS_BAR` were unbracketed by
+      `TERM_HIDE_CURSOR` and `TERM_SHOW_CURSOR`. As lines and status text were
+      emitted sequentially to the console, the terminal cursor tracked each
+      emitted character across rows 1..24 before finally jumping to the target
+      editing position via `LOCATE_CURSOR`.
+    - *Required Fix*: Bracket `RENDER_SCREEN`, `RENDER_CURRENT_LINE`, and
+      `RENDER_STATUS_BAR` with `CALL TERM_HIDE_CURSOR` upon entry and
+      `JP TERM_SHOW_CURSOR` (or `CALL TERM_SHOW_CURSOR`) upon exit after
+      `LOCATE_CURSOR`, ensuring the hardware cursor remains hidden throughout
+      all screen and status rendering operations. Validated via
+      `tests/test_bug_2_1_29.py` and `tests/test_sanity.py`.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
