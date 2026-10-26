@@ -406,28 +406,34 @@ class VT100QualityMonitor:
         if (("Replace (" in full_text and "uit/" in full_text) or
                 "Replace Confirmation" in full_text):
             return "replace_confirm_prompt"
+        if ("SE - Screen Editor Configuration" in full_text or
+                "1. Screen Geometry" in full_text):
+            return "configuration_screen"
+        if ("SE - Plugin Manager" in full_text or
+                "0..7:select" in full_text or
+                "Up/Dn:select" in full_text):
+            return "plugin_manager"
+        if ("SE - Screen Editor" in full_text and
+                ("Active Screen :" in full_text or "type   e" in full_text or
+                 "type   [E]" in full_text)):
+            return "splash_screen"
         if ("[Up/Dn/0-7] Select" in full_text or
-                "[Up]/[Down]=Select" in full_text or
                 "Select [0-7] to Execute" in full_text or
                 "Plugins for Editor" in full_text or
+                "Installed Plugin Catalog" in full_text or
+                "Installed Plugins" in full_text or
+                "[Enter]=Exec  [ESC]=Exit" in full_text or
                 "to Dismiss" in full_text):
             return "plugin_popup"
         if ("Save & Exit" in full_text or
                 "Plugin Configuration" in full_text):
             return "plugin_config"
+        if ("FAT Filesystem Mount Error" in full_text or
+                "Mount Error" in full_text or
+                "Configure HBIOS Disk Unit" in full_text):
+            return "plugin_mount_error"
         if "Press any key" in full_text:
             return "press_any_key"
-        if "SE - Screen Editor Configuration" in full_text:
-            return "configuration_screen"
-        if ("SE - Screen Editor" in full_text and
-                ("Active Screen :" in full_text or "type   e" in full_text or
-                 "type   [E]" in full_text)):
-            return "splash_screen"
-        if ("SE - Plugin Manager" in full_text or
-                "0..7:select" in full_text or
-                "Up/Dn:select" in full_text or
-                "[Up]/[Down]=Select" in full_text):
-            return "plugin_manager"
         if ("Exiting SE.COM" in full_text or
                 "Returned to CP/M" in full_text or
                 re.search(r"(?:^|\n)\s*[A-P]{2}>>", full_text) or
@@ -590,7 +596,9 @@ class DrunkenMonkeyInputGenerator:
             elif screen_state == "plugin_manager":
                 return "q", 0.15, "Watchdog Breakout: 'q' (Plugin Mgr)"
             elif screen_state == "plugin_config":
-                return "\x1b", 0.15, "Watchdog Breakout: ESC (Plugin Config)"
+                return "q", 0.15, "Watchdog Breakout: 'q' (Plugin Config)"
+            elif screen_state == "plugin_mount_error":
+                return "q", 0.15, "Watchdog Breakout: 'q' (Mount Error)"
             elif screen_state == "configuration_screen":
                 return "q", 0.15, "Watchdog Breakout: 'q' (Config)"
             else:
@@ -699,12 +707,12 @@ class DrunkenMonkeyInputGenerator:
             return choice, d, f"Replace confirm: {choice}"
 
         elif screen_state == "plugin_popup":
-            slot = self.rng.choice(["0", "1", "2", "\x1b"])
-            d = max(delay, 0.15) if slot == "\x1b" else delay
-            return slot, d, f"Plugin popup: {slot}"
+            slot = self.rng.choice(["0", "1", "2", "\x1b", "q", "\x11", "\r"])
+            d = max(delay, 0.15) if slot in ("\x1b", "q", "\x11") else delay
+            return slot, d, f"Plugin popup: {repr(slot)}"
 
         elif screen_state == "press_any_key":
-            return " ", delay, "Dismiss Help/Info: Space"
+            return " ", max(delay, 0.15), "Dismiss Help/Info: Space"
 
         elif screen_state == "plugin_manager":
             action = self.rng.choice([
@@ -728,9 +736,14 @@ class DrunkenMonkeyInputGenerator:
             return choice, d, f"Unload plugin confirm: {choice}"
 
         elif screen_state == "plugin_config":
-            choice = self.rng.choice(["1", "2", "3", "4", "\r", "\x1b"])
-            d = max(delay, 0.15) if choice in ("\r", "\x1b") else delay
+            choice = self.rng.choice(["0", "1", "2", "3", "4", "q", "\x1b"])
+            d = max(delay, 0.15) if choice in ("q", "\x1b") else delay
             return choice, d, f"Plugin Config: {choice}"
+
+        elif screen_state == "plugin_mount_error":
+            choice = self.rng.choice(["q", "\x1b", "c"])
+            d = max(delay, 0.15) if choice in ("q", "\x1b") else delay
+            return choice, d, f"Mount error: {choice}"
 
         elif screen_state == "configuration_screen":
             action = self.rng.choice([
@@ -1361,6 +1374,7 @@ def run_drunken_monkey_test(
         print("[*] Performing clean exit back to CP/M...", flush=True)
         monitor.exiting = True
         t0 = time.time()
+        editor_q_attempts = 0
         while time.time() - t0 < 25.0:
             p_poll = proc.poll()
             if verbose:
@@ -1404,6 +1418,7 @@ def run_drunken_monkey_test(
             if ("Save changes?" in full_screen or
                     "Unsaved Modifications" in full_screen or
                     state == "save_changes_prompt"):
+                editor_q_attempts = 0
                 if verbose:
                     print("[*] Teardown: Sending 'n' to save changes prompt",
                           flush=True)
@@ -1417,8 +1432,25 @@ def run_drunken_monkey_test(
                     monitor.feed(drain.decode("latin1", errors="replace"))
                 continue
 
+            # If "Press any key" dialog is visible, dismiss with Space
+            if "Press any key" in full_screen or state == "press_any_key":
+                editor_q_attempts = 0
+                if verbose:
+                    print("[*] Teardown: Dismissing 'Press any key' with Space",
+                          flush=True)
+                os.write(master, b" ")
+                time.sleep(0.15)
+                drain = read_available(master, timeout=1.5)
+                if drain:
+                    if verbose:
+                        print(f"[*] Teardown drained {len(drain)} bytes "
+                              f"after Space", flush=True)
+                    monitor.feed(drain.decode("latin1", errors="replace"))
+                continue
+
             # If in splash screen, send 'q' to exit
             if state == "splash_screen":
+                editor_q_attempts = 0
                 if verbose:
                     print("[*] Teardown: Sending 'q' to splash screen",
                           flush=True)
@@ -1432,22 +1464,24 @@ def run_drunken_monkey_test(
                     monitor.feed(drain.decode("latin1", errors="replace"))
                 continue
 
-            # If in plugin config, send ESC to exit
-            if state == "plugin_config":
+            # If in plugin config or mount error, send 'q' to exit
+            if state in ("plugin_config", "plugin_mount_error"):
+                editor_q_attempts = 0
                 if verbose:
-                    print(f"[*] Teardown: Sending ESC to {state}", flush=True)
-                os.write(master, b"\x1b")
+                    print(f"[*] Teardown: Sending 'q' to {state}", flush=True)
+                os.write(master, b"q")
                 time.sleep(0.15)
                 drain = read_available(master, timeout=1.5)
                 if drain:
                     if verbose:
                         print(f"[*] Teardown drained {len(drain)} bytes "
-                              f"after ESC", flush=True)
+                              f"after 'q'", flush=True)
                     monitor.feed(drain.decode("latin1", errors="replace"))
                 continue
 
             # If in management/workspace screen, send 'q' to exit
             if state in ("plugin_manager", "configuration_screen"):
+                editor_q_attempts = 0
                 if verbose:
                     print(f"[*] Teardown: Sending 'q' to {state}", flush=True)
                 os.write(master, b"q")
@@ -1461,7 +1495,9 @@ def run_drunken_monkey_test(
                 continue
 
             # If in an input dialog or popup, cancel it via ESC
-            if state.endswith("_prompt") or state == "plugin_popup":
+            if (state.endswith("_prompt") or state == "plugin_popup" or
+                    "[Enter]=Exec  [ESC]=Exit" in full_screen):
+                editor_q_attempts = 0
                 if verbose:
                     print(f"[*] Teardown: Cancelling {state} with ESC",
                           flush=True)
@@ -1475,16 +1511,23 @@ def run_drunken_monkey_test(
                     monitor.feed(drain.decode("latin1", errors="replace"))
                 continue
 
-            # In normal editor mode: send Ctrl+Q
-            if verbose:
-                print("[*] Teardown: Sending Ctrl+Q to editor", flush=True)
-            os.write(master, b"\x11")  # Ctrl+Q
+            # In normal editor mode: send Ctrl+Q. If repeated without effect,
+            # send ESC to unstick any unmodeled prompt or modal dialog.
+            editor_q_attempts += 1
+            if editor_q_attempts % 3 == 0:
+                if verbose:
+                    print("[*] Teardown: Unsticking with ESC", flush=True)
+                os.write(master, b"\x1b")
+            else:
+                if verbose:
+                    print("[*] Teardown: Sending Ctrl+Q to editor", flush=True)
+                os.write(master, b"\x11")  # Ctrl+Q
             time.sleep(0.15)
             drain = read_available(master, timeout=1.5)
             if drain:
                 if verbose:
                     print(f"[*] Teardown drained {len(drain)} bytes "
-                          f"after Ctrl+Q", flush=True)
+                          f"after Ctrl+Q/ESC", flush=True)
                 monitor.feed(drain.decode("latin1", errors="replace"))
         else:
             raise UnexpectedBehaviourError(
