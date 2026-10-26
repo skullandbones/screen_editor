@@ -866,10 +866,10 @@ class Editor:
         """Display Tier 1 About screen workspace."""
         lines = [
             "SE - Screen Editor",
-            "version 1.1.5 (2026-10-21) (Python)",
+            "version 1.1.6 (2026-10-26) (Python)",
             "by Dean Jenkins",
             "",
-            "Google Antigravity 2.23.0 & Gemini 4 Argon Medium",
+            "Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
             "",
             "Open source software under the MIT License",
             "",

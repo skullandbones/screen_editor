@@ -4280,7 +4280,7 @@ def test_se_execution(use_sec=False, use_python=False, use_linux=False):
         if b"SE - Screen Editor" not in out_s65_about:
             print(f"[-] Step 65 failed: 'SE - Screen Editor' title not found on About screen: {repr(out_s65_about)}", flush=True)
             return False
-        version_anchor = b"version 1.1.5"
+        version_anchor = b"version 1.1.6"
         if version_anchor not in out_s65_about:
             print(f"[-] Step 65 failed: Version details not found on About "
                   f"screen: {repr(out_s65_about)}", flush=True)
@@ -4289,14 +4289,14 @@ def test_se_execution(use_sec=False, use_python=False, use_linux=False):
             print(f"[-] Step 65 failed: Author attribution not found on About "
                   f"screen: {repr(out_s65_about)}", flush=True)
             return False
-        expected_agy = b"Google Antigravity 2.23.0"
+        expected_agy = b"Google Antigravity 2.26.0"
         if expected_agy not in out_s65_about:
-            print(f"[-] Step 65 failed: Antigravity 2.23.0 attribution not "
+            print(f"[-] Step 65 failed: Antigravity 2.26.0 attribution not "
                   f"found on About screen: {repr(out_s65_about)}", flush=True)
             return False
-        expected_gem = b"Gemini 4 Argon Medium"
+        expected_gem = b"Gemini 3.8 FLASH"
         if expected_gem not in out_s65_about:
-            print(f"[-] Step 65 failed: Gemini 4 Argon Medium attribution not "
+            print(f"[-] Step 65 failed: Gemini 3.8 FLASH attribution not "
                   f"found on About screen: {repr(out_s65_about)}", flush=True)
             return False
         if b"MIT License" not in out_s65_about:
@@ -4312,7 +4312,7 @@ def test_se_execution(use_sec=False, use_python=False, use_linux=False):
                   f"screen: {repr(out_s65_about)}", flush=True)
             return False
         print("[+] Verified About screen contents: essential details, "
-              "Antigravity 2.23.0, Gemini 4 Argon Medium, MIT License, and "
+              "Antigravity 2.26.0, Gemini 3.8 FLASH, MIT License, and "
               "Return prompt.", flush=True)
 
         # 3. Press Enter to return to splash screen

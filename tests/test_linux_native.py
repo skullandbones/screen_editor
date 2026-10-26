@@ -3392,9 +3392,9 @@ def test_bug_2_4_44_about_screen_canonical_layout():
         lang_tag = (
             "(Rust)" if USE_RUST else ("(Python)" if PY_MODE else "(C)")
         )
-        expected_ver = f"version 1.1.5 (2026-10-21) {lang_tag}"
+        expected_ver = f"version 1.1.6 (2026-10-26) {lang_tag}"
         expected_credits = (
-            "Google Antigravity 2.23.0 & Gemini 4 Argon Medium"
+            "Google Antigravity 2.26.0 & Gemini 3.8 FLASH"
         )
         assert expected_ver in about_out, (
             f"Expected '{expected_ver}' in:\n{about_out}"
@@ -4174,7 +4174,7 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
         "[*] Testing About version, attribution & centering (Bug 2.4.52)..."
     )
 
-    # 1. Verify CLI --help version banner is updated to v1.1.5
+    # 1. Verify CLI --help version banner is updated to v1.1.6
     if not PY_MODE:
         res = subprocess.run(
             [SE_LINUX_BIN, "--help"],
@@ -4183,8 +4183,8 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
             cwd=PROJECT_DIR,
         )
         assert res.returncode == 0, f"--help failed: {res.returncode}"
-        assert "(v1.1.5)" in res.stdout, (
-            f"Expected '(v1.1.5)' in --help output:\n{res.stdout}"
+        assert "(v1.1.6)" in res.stdout, (
+            f"Expected '(v1.1.6)' in --help output:\n{res.stdout}"
         )
 
     # 2. Verify live About screen layout, blank rows, and per-line centering
@@ -4208,16 +4208,16 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
         about_out = about_raw.decode("utf-8", errors="replace")
 
         ver_row = (
-            "\x1b[9;17H        version 1.1.5 (2026-10-21) (Rust)"
+            "\x1b[9;17H        version 1.1.6 (2026-10-26) (Rust)"
             if USE_RUST
-            else "\x1b[9;17H         version 1.1.5 (2026-10-21) (C)"
+            else "\x1b[9;17H         version 1.1.6 (2026-10-26) (C)"
         )
         expected_rows = [
             "\x1b[8;17H               SE - Screen Editor",
             ver_row,
             "\x1b[10;17H                 by Dean Jenkins",
             "\x1b[11;1H~\x1b[K",
-            "\x1b[12;17HGoogle Antigravity 2.23.0 & Gemini 4 Argon Medium",
+            "\x1b[12;17HGoogle Antigravity 2.26.0 & Gemini 3.8 FLASH",
             "\x1b[13;1H~\x1b[K",
             "\x1b[14;17H   Open source software under the MIT License",
             "\x1b[15;1H~\x1b[K",
