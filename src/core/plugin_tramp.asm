@@ -106,9 +106,9 @@ ALIGN 4
 PLUGIN_HOST_API:
 	DB "SE"				; +0:  Magic
 	IFDEF TARGET_NEXT
-	DW 0115H			; +2:  Host version (v1.1.5)
+	DW 0116H			; +2:  Host version (v1.1.6)
 	ELSE
-	DW 0115H			; +2:  Host version (v1.1.5)
+	DW 0116H			; +2:  Host version (v1.1.6)
 	ENDIF
 	DW ACTIVE_LINE_BUF		; +4:  Pointer to ACTIVE_LINE_BUF
 

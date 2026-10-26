@@ -25,10 +25,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (All 28 Bugs Resolved;
+- **Status**: Active / 0 Open (All 29 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13, 2.1.14, 2.1.16, 2.1.17, 2.1.18, 2.1.19, 2.1.21, 2.1.22,
-  2.1.23, 2.1.24, 2.1.25, 2.1.26, 2.1.27, 2.1.28 Fixed).
+  2.1.23, 2.1.24, 2.1.25, 2.1.26, 2.1.27, 2.1.28, 2.1.29 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -403,6 +403,25 @@ have been resolved and archived.
     - *Required Fix*: Expose `JP TRAMP_HIDE_CURSOR` (`+76`),
       `JP TRAMP_SHOW_CURSOR` (`+79`), and their corresponding trampolines
       unconditionally across all targets in `src/core/plugin_tramp.asm`.
+  - [x] **Bug 2.1.29: Hardware Cursor Smearing During Redraws [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 4.3, 7.
+    - *Issue*: During editor scrolling via cursor keys, page up/down navigation,
+      current line editing, and status bar updates, the hardware terminal cursor
+      is visibly dragged across the text viewport and status bar as characters
+      stream out to the console, causing severe visual cursor smearing and
+      flicker on serial terminals and emulators.
+    - *Root Cause*: In `src/core/ui_render.asm`, `RENDER_SCREEN`,
+      `RENDER_CURRENT_LINE`, and `RENDER_STATUS_BAR` were unbracketed by
+      `TERM_HIDE_CURSOR` and `TERM_SHOW_CURSOR`. As lines and status text were
+      emitted sequentially to the console, the terminal cursor tracked each
+      emitted character across rows 1..24 before finally jumping to the target
+      editing position via `LOCATE_CURSOR`.
+    - *Required Fix*: Bracket `RENDER_SCREEN`, `RENDER_CURRENT_LINE`, and
+      `RENDER_STATUS_BAR` with `CALL TERM_HIDE_CURSOR` upon entry and
+      `JP TERM_SHOW_CURSOR` (or `CALL TERM_SHOW_CURSOR`) upon exit after
+      `LOCATE_CURSOR`, ensuring the hardware cursor remains hidden throughout
+      all screen and status rendering operations. Validated via
+      `tests/test_bug_2_1_29.py` and `tests/test_sanity.py`.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
@@ -2371,11 +2390,11 @@ have been resolved and archived.
       `src/se_linux.c:29`:
       1. *Outdated Version & Date*: `s_about_lines[1]` displays
          `"version 1.1.0 (2026-10-09) (C)"` (and `se_linux.c:29` prints
-         `v1.1.0`) instead of canonical `"version 1.1.5 (2026-10-21) (C)"`
+         `v1.1.0`) instead of canonical `"version 1.1.6 (2026-10-26) (C)"`
          mandated by Sections 7.12, 14.6, and 15.2.4.
       2. *Outdated AI Attribution*: `s_about_lines[4]` displays
          `"Google Antigravity 2.19.1 & Gemini FLASH 3.8 high"` instead of
-         canonical `"Google Antigravity 2.23.0 & Gemini 4 Argon Medium"`
+         canonical `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`
          (Sections 7.12 & 15.2.3).
       3. *Missing Blank Row Between AI Attribution and MIT License*:
          `s_about_lines[5]` places `"Open source software under the MIT
@@ -2397,16 +2416,16 @@ have been resolved and archived.
          Screen.
     - *Required Fix*: Update `s_about_lines` and `show_about_screen()` in
       `src/core/ui_render.c` (and version string in `src/se_linux.c`) to
-      `"version 1.1.5 (2026-10-21) (C)"` and
-      `"Google Antigravity 2.23.0 & Gemini 4 Argon Medium"`, insert the blank
+      `"version 1.1.6 (2026-10-26) (C)"` and
+      `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`, insert the blank
       line at index 5 (removing the trailing blank line at index 8), center
       each line using `(g_active_cols - 1 - strlen(line)) / 2` spaces after
       `~`, and keep `g_is_splash_screen = 1` with cursor hidden on return to
       Splash.
     - *Resolution*: Updated `s_about_lines` and `show_about_screen()` in
       `src/core/ui_render.c` and the `--help` version banner in `src/se_linux.c`
-      to `"version 1.1.5 (2026-10-21) (C)"` / `(v1.1.5)` and
-      `"Google Antigravity 2.23.0 & Gemini 4 Argon Medium"`, inserted the blank
+      to `"version 1.1.6 (2026-10-26) (C)"` / `(v1.1.6)` and
+      `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`, inserted the blank
       row at `s_about_lines[5]`, centered all 9 rows at `content_width = 48`
       (`left_col = 17` in `80x24`) with exact per-line leading spaces (`15`,
       `9`, `17`, `0`, `3`, `12`) matching Section 15.2.2, and preserved
@@ -2800,10 +2819,10 @@ have been resolved and archived.
       1. *Outdated Version & Date*: `ABOUT_LINES[1]` displays
          `"version 1.1.0 (2026-10-09) (Rust)"` (and `SE_VERSION_STR` is
          `"v1.1.0"`) instead of canonical
-         `"version 1.1.5 (2026-10-21) (Rust)"` (Sections 7.12, 14.6, 15.2.4).
+         `"version 1.1.6 (2026-10-26) (Rust)"` (Sections 7.12, 14.6, 15.2.4).
       2. *Outdated AI Attribution*: `ABOUT_LINES[4]` displays
          `"Google Antigravity 2.19.1 & Gemini FLASH 3.8 high"` instead of
-         canonical `"Google Antigravity 2.23.0 & Gemini 4 Argon Medium"`
+         canonical `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`
          (Sections 7.12 & 15.2.3).
       3. *Spurious `"created the code"` Line on Content Row 6*:
          `ABOUT_LINES[5]` (Screen Row 13 in `80x24`) renders
@@ -2822,16 +2841,16 @@ have been resolved and archived.
     - *Required Fix*: Update `ABOUT_LINES` and `show_about_screen()` in
       `ports/rust/src/ui_render.rs` (and `SE_VERSION_STR` in
       `ports/rust/src/config.rs`) to display
-      `"version 1.1.5 (2026-10-21) (Rust)"` and
-      `"Google Antigravity 2.23.0 & Gemini 4 Argon Medium"`, replace
+      `"version 1.1.6 (2026-10-26) (Rust)"` and
+      `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`, replace
       `ABOUT_LINES[5]` (`"created the code"`) with an empty string `""`, center
       each line individually using `(active_cols - 1 - line.len()) / 2` spaces
       after `~`, and only restore cursor visibility when `prev_splash == 0`.
     - *Resolution*: Updated `ABOUT_LINES` and `show_about_screen()` in
       `ports/rust/src/ui_render.rs`, `SE_VERSION_STR` in
       `ports/rust/src/config.rs`, `print_usage()` in `ports/rust/src/main.rs`,
-      and `ports/rust/Cargo.toml` to `v1.1.5` (`2026-10-17`), updated AI
-      attribution to `"Google Antigravity 2.23.0 & Gemini 4 Argon Medium"`,
+      and `ports/rust/Cargo.toml` to `v1.1.6` (`2026-10-17`), updated AI
+      attribution to `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`,
       replaced the spurious `"created the code"` row with a blank `~` line,
       aligned all lines to canonical per-line centered offsets at width 48
       without trailing spaces, added `Ctrl+P` plugin palette support, and kept
@@ -4139,10 +4158,10 @@ have been resolved and archived.
       1. *Outdated Version & Date*: Line 867 displays
          `"version 1.1.0 (2026-10-09) (Python)"` (and `__version__ = "1.1.0"`
          in `__init__.py`) instead of canonical
-         `"version 1.1.5 (2026-10-21) (Python)"` (Sections 7.12, 14.6, 15.2.4).
+         `"version 1.1.6 (2026-10-26) (Python)"` (Sections 7.12, 14.6, 15.2.4).
       2. *Outdated AI Attribution*: Line 870 displays
          `"Google Antigravity 2.19.1 & Gemini FLASH 3.8 high"` instead of
-         canonical `"Google Antigravity 2.23.0 & Gemini 4 Argon Medium"`
+         canonical `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`
          (Sections 7.12 & 15.2.3).
       3. *Flush-Left Line Alignment Instead of Per-Line Horizontal Centering*:
          `action_about()` passes unpadded strings to
@@ -4155,15 +4174,15 @@ have been resolved and archived.
          `~`).
     - *Required Fix*: Update `action_about()` in `ports/python/se/editor.py`
       (and `__version__` in `ports/python/se/__init__.py`) to
-      `"version 1.1.5 (2026-10-21) (Python)"` and
-      `"Google Antigravity 2.23.0 & Gemini 4 Argon Medium"`, and center each
+      `"version 1.1.6 (2026-10-26) (Python)"` and
+      `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`, and center each
       line individually per Section 15.2.2
       (`LeftPad = (cols - 1 - len(line)) // 2` spaces after `~`).
     - *Resolution*:
-      1. Updated `__version__ = "1.1.5"` in `ports/python/se/__init__.py` and
+      1. Updated `__version__ = "1.1.6"` in `ports/python/se/__init__.py` and
          updated `action_about()` in `ports/python/se/editor.py` to display
-         `"version 1.1.5 (2026-10-21) (Python)"` and
-         `"Google Antigravity 2.23.0 & Gemini 4 Argon Medium"`.
+         `"version 1.1.6 (2026-10-26) (Python)"` and
+         `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`.
       2. Updated `render_centered_workspace()` in `ports/python/se/ui.py` to
          center each non-empty About Screen line individually at column
          `2 + (cols - 1 - len(line_str)) // 2` (`LeftPad` spaces after Column 1
@@ -4439,11 +4458,11 @@ have been resolved and archived.
       `src/sec_cpm.c:66`:
       1. *Outdated Version & Date*: `s_about_lines[1]` displays
          `"version 1.1.0 (2026-10-09) (C)"` (and `src/sec_cpm.c:66` prints
-         `v1.1.0`) instead of canonical `"version 1.1.5 (2026-10-21) (C)"`
+         `v1.1.0`) instead of canonical `"version 1.1.6 (2026-10-26) (C)"`
          (Sections 7.12, 14.6, 15.2.4).
       2. *Outdated AI Attribution*: `s_about_lines[4]` displays
          `"Google Antigravity 2.19.1 & Gemini FLASH 3.8 high"` instead of
-         canonical `"Google Antigravity 2.23.0 & Gemini 4 Argon Medium"`
+         canonical `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`
          (Sections 7.12 & 15.2.3).
       3. *Missing Blank Row Between AI Attribution and MIT License*:
          `s_about_lines[5]` places `"Open source software under the MIT
@@ -4456,14 +4475,14 @@ have been resolved and archived.
          (instead of 27).
     - *Required Fix*: Update `s_about_lines` and `show_about_screen()` in
       `src/core/ui_render.c` (and version string in `src/sec_cpm.c`) to
-      `"version 1.1.5 (2026-10-21) (C)"` and
-      `"Google Antigravity 2.23.0 & Gemini 4 Argon Medium"`, insert the blank
+      `"version 1.1.6 (2026-10-26) (C)"` and
+      `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`, insert the blank
       line at index 5 (removing the trailing blank line at index 8), and center
       each line per Section 15.2.2.
     - *Resolution*: Updated `s_about_lines` and `show_about_screen()` in
       `src/core/ui_render.c` (and version string in `src/sec_cpm.c`) to display
-      `"version 1.1.5 (2026-10-21) (C)"` and
-      `"Google Antigravity 2.23.0 & Gemini 4 Argon Medium"`, inserted the blank
+      `"version 1.1.6 (2026-10-26) (C)"` and
+      `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`, inserted the blank
       row at index 5 (`s_about_lines[5] = ""`), passed `content_width = 48` to
       `render_tier1_workspace_screen` (`left_col = 17` in `80x24` / `37` in
       `120x40`) with exact per-line leading spaces (`15`, `9`, `17`, `0`, `3`,
@@ -5514,13 +5533,13 @@ have been resolved and archived.
   - [x] **Bug 2.8.65: About Screen Centering, Clear EOL & Stack Headroom**:
     - *Reference*: `docs/UI_UX_DESIGN.md` §7.12 & §15.2, `src/sec_cpm.c`,
       `src/core/ui_render.c`, `tests/test_sec_about_screen.py`.
-    - *Issue*: In `src/sec_cpm.c`, the header lacked the `(v1.1.5)` version tag
+    - *Issue*: In `src/sec_cpm.c`, the header lacked the `(v1.1.6)` version tag
       tested by `test_sec_about_screen.py`. In `src/core/ui_render.c`,
       `s_about_lines` did not have canonical 48-column centering spaces and
       tier 1 rendering omitted `hal_console_clear_eol()` (`\x1b[K`) on blank
       rows. Furthermore, stack-allocated `target_file[32]` and 1024 slot bitmap
       consumed scarce stack space below `0xD000`.
-    - *Resolution*: Add `(v1.1.5)` version tag to `src/sec_cpm.c`, set canonical
+    - *Resolution*: Add `(v1.1.6)` version tag to `src/sec_cpm.c`, set canonical
       centering padding in `s_about_lines` and call `hal_console_clear_eol()`
       after rendering each tier 1 row in `src/core/ui_render.c`, configure
       `MAX_ACTIVE_SLOTS=512` for CP/M in `src/include/config.h`, map

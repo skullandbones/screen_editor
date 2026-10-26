@@ -766,13 +766,15 @@ class DrunkenMonkeyInputGenerator:
 
 class SessionRecorder:
     """Records key sequences and time gaps to JSON for deterministic replay."""
-    def __init__(self, mode="80x24", seed=None, base_image=None, se_cfg=None):
+    def __init__(self, mode="80x24", seed=None, base_image=None, se_cfg=None,
+                 target_binary="SE.COM"):
         self.metadata = {
             "version": 1,
             "suite": "drunken_monkey",
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "screen_mode": mode,
             "seed": seed,
+            "target_binary": target_binary,
             "base_image": base_image or "hd1k_golden.img",
             "total_steps": 0,
         }
@@ -831,18 +833,54 @@ class SessionReplayer:
         return char, delay, desc
 
 
-def find_paths(use_sec=False):
+def find_tools_dir(start_dir, explicit_tools_dir=None):
+    """
+    Locates retro tools directory containing RomWBW and RC2014 emulator.
+    Resolution priority:
+      1. Explicit CLI argument (--tools-dir / --tool-dir).
+      2. Environment variables TOOLS_DIR or TOOL_DIR.
+      3. Upward directory tree search for a 'tools' directory containing
+         'romwbw_src' or 'rc2014_emu'.
+      4. Fallback relative to workspace root (../../tools).
+    """
+    env_tools = (explicit_tools_dir or
+                 os.environ.get("TOOLS_DIR") or
+                 os.environ.get("TOOL_DIR"))
+    if env_tools:
+        cand = os.path.abspath(os.path.expanduser(env_tools))
+        if (os.path.isdir(os.path.join(cand, "romwbw_src")) or
+                os.path.isdir(os.path.join(cand, "rc2014_emu"))):
+            return cand
+        if os.path.isdir(os.path.join(cand, "tools", "romwbw_src")):
+            return os.path.join(cand, "tools")
+        up2 = os.path.abspath(os.path.join(cand, "..", ".."))
+        if os.path.isdir(os.path.join(up2, "romwbw_src")):
+            return up2
+        return cand
+
+    curr = os.path.abspath(start_dir)
+    while curr != os.path.dirname(curr):
+        cand = os.path.join(curr, "tools")
+        if (os.path.isdir(os.path.join(cand, "romwbw_src")) or
+                os.path.isdir(os.path.join(cand, "rc2014_emu"))):
+            return cand
+        curr = os.path.dirname(curr)
+
+    return os.path.abspath(os.path.join(start_dir, "..", "..", "tools"))
+
+
+def find_paths(use_sec=False, tools_dir=None):
     """Locates workspace binaries and tools."""
     script_dir = os.path.dirname(os.path.abspath(__file__))
     repo_root = os.path.dirname(script_dir)
-    workspace_root = os.path.abspath(os.path.join(repo_root, "..", ".."))
+    resolved_tools = find_tools_dir(repo_root, explicit_tools_dir=tools_dir)
 
-    emu_bin = os.path.join(workspace_root, "tools", "rc2014_emu", "rc2014")
+    emu_bin = os.path.join(resolved_tools, "rc2014_emu", "rc2014")
     rom_file = os.path.join(
-        workspace_root, "tools", "romwbw_src", "Binary", "RC2014_std.rom"
+        resolved_tools, "romwbw_src", "Binary", "RC2014_std.rom"
     )
     golden_img = os.path.join(
-        workspace_root, "tools", "romwbw_src", "Binary", "hd1k_combo.img"
+        resolved_tools, "romwbw_src", "Binary", "hd1k_combo.img"
     )
     img_dir = os.path.join(repo_root, "disks")
     img_file = os.path.join(img_dir, "hd1k_combo.img")
@@ -856,10 +894,10 @@ def find_paths(use_sec=False):
         repo_root, "SEC.COM" if use_sec else "SE.COM"
     )
     cpmcp_bin = os.path.join(
-        workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmcp"
+        resolved_tools, "romwbw_src", "Tools", "Linux", "cpmcp"
     )
     cpmrm_bin = os.path.join(
-        workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmrm"
+        resolved_tools, "romwbw_src", "Tools", "Linux", "cpmrm"
     )
 
     return emu_bin, rom_file, img_file, se_bin, cpmcp_bin, cpmrm_bin
@@ -970,6 +1008,8 @@ def run_drunken_monkey_test(
     keep_disk=False,
     cfg_file=None,
     cfg_overrides=None,
+    use_sec=False,
+    tools_dir=None,
 ):
     """
     Main runner for the Drunken Monkey Test.
@@ -980,6 +1020,10 @@ def run_drunken_monkey_test(
         steps = replayer.total_steps
         if mode is None:
             mode = replayer.metadata.get("screen_mode", "80x24")
+        if not use_sec:
+            target = replayer.metadata.get("target_binary", "SE.COM")
+            if target == "SEC.COM":
+                use_sec = True
         if not cfg_file and not cfg_overrides:
             se_cfg_content = replayer.metadata.get("se_cfg")
         else:
@@ -1007,7 +1051,7 @@ def run_drunken_monkey_test(
     (
         emu_bin, rom_file, img_file, se_bin,
         cpmcp_bin, cpmrm_bin
-    ) = find_paths(use_sec=use_sec)
+    ) = find_paths(use_sec=use_sec, tools_dir=tools_dir)
     target_name = "SEC.COM" if use_sec else "SE.COM"
     target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
     cmd_name = b"sec" if use_sec else b"se"
@@ -1021,6 +1065,8 @@ def run_drunken_monkey_test(
     ]:
         if not os.path.isfile(p):
             print(f"[-] Required {name} not found: {p}", flush=True)
+            print("[-] Hint: Specify tools directory via --tools-dir <DIR> "
+                  "or export TOOLS_DIR=/path/to/tools", flush=True)
             return False
 
     # Create ephemeral isolated copy of the disk image to ensure
@@ -1062,7 +1108,8 @@ def run_drunken_monkey_test(
                 stderr=subprocess.DEVNULL,
             )
         except subprocess.CalledProcessError as e:
-            print(f"[-] Warning: Failed to sync SE.COM: {e}", flush=True)
+            print(f"[-] Warning: Failed to sync {target_name}: {e}",
+                  flush=True)
 
     # Sync latest plugins onto ephemeral disk image drive C:
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -1128,7 +1175,8 @@ def run_drunken_monkey_test(
         if record_file:
             recorder = SessionRecorder(mode=mode, seed=seed,
                                        base_image=base_name,
-                                       se_cfg=se_cfg_content)
+                                       se_cfg=se_cfg_content,
+                                       target_binary=target_name)
         generator = DrunkenMonkeyInputGenerator(mode=mode, seed=seed)
 
     # Spawn emulator process over PTY
@@ -1160,23 +1208,23 @@ def run_drunken_monkey_test(
         if b"C>" not in out:
             raise HangError("Failed to switch to Drive C>.")
 
-        # 2. Launch SE.COM
+        # 2. Launch target binary
         time.sleep(0.5)
         os.write(master, cmd_name + b"\r")
         splash_out = read_until(master, b"for about", timeout=30.0)
         if b"for about" not in splash_out and b"Col 0" not in splash_out:
             raise HangError(
-                f"SE.COM splash screen failed to appear. "
+                f"{target_name} splash screen failed to appear. "
                 f"Captured: {repr(splash_out[-300:])}"
             )
 
-        # Configure screen mode if needed
+        # Configure screen mode if needed ('1' = 80x24, '2' = 120x40)
         if mode == "120x40":
-            os.write(master, b"1")
-            read_until(master, b"Col 0", timeout=5.0)
-        elif mode == "80x24":
             os.write(master, b"2")
-            read_until(master, b"Col 0", timeout=5.0)
+            read_until(master, b"for about", timeout=5.0)
+        elif mode == "80x24":
+            os.write(master, b"1")
+            read_until(master, b"for about", timeout=5.0)
 
         # Enter Editor mode ('e')
         time.sleep(0.2)
@@ -1187,7 +1235,7 @@ def run_drunken_monkey_test(
 
         monitor.feed(ed_out.decode("latin1", errors="replace"))
 
-        print(f"[+] Boot and SE.COM launch complete ({mode}). "
+        print(f"[+] Boot and {target_name} launch complete ({mode}). "
               f"Beginning step loop...", flush=True)
 
         if show_grabs:
@@ -1583,6 +1631,11 @@ def main():
              "--cfg-set TAB=4)"
     )
     parser.add_argument(
+        "--tools-dir", "--tool-dir", type=str, default=None,
+        dest="tools_dir",
+        help="Path to retro tools directory (or set via TOOLS_DIR / TOOL_DIR)"
+    )
+    parser.add_argument(
         "--view", nargs="?", const="tests/monkey_session_sample.json",
         default=None,
         help="Launch interactive HTML session viewer (default: sample session)"
@@ -1663,6 +1716,8 @@ def main():
         keep_disk=args.keep_disk,
         cfg_file=args.cfg_file,
         cfg_overrides=cfg_overrides,
+        use_sec=args.sec,
+        tools_dir=args.tools_dir,
     )
 
     sys.exit(0 if success else 1)

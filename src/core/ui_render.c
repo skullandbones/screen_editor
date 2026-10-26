@@ -782,10 +782,10 @@ static const char *s_help_lines[22] = {
 
 static const char *s_about_lines[9] = {
     "               SE - Screen Editor",
-    "         version 1.1.5 (2026-10-21) (C)",
+    "         version 1.1.6 (2026-10-26) (C)",
     "                 by Dean Jenkins",
     "",
-    "Google Antigravity 2.23.0 & Gemini 4 Argon Medium",
+    "  Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
     "",
     "   Open source software under the MIT License",
     "",

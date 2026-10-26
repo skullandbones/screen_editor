@@ -4280,7 +4280,7 @@ def test_se_execution(use_sec=False, use_python=False, use_linux=False):
         if b"SE - Screen Editor" not in out_s65_about:
             print(f"[-] Step 65 failed: 'SE - Screen Editor' title not found on About screen: {repr(out_s65_about)}", flush=True)
             return False
-        version_anchor = b"version 1.1.5"
+        version_anchor = b"version 1.1.6"
         if version_anchor not in out_s65_about:
             print(f"[-] Step 65 failed: Version details not found on About "
                   f"screen: {repr(out_s65_about)}", flush=True)
@@ -4289,14 +4289,14 @@ def test_se_execution(use_sec=False, use_python=False, use_linux=False):
             print(f"[-] Step 65 failed: Author attribution not found on About "
                   f"screen: {repr(out_s65_about)}", flush=True)
             return False
-        expected_agy = b"Google Antigravity 2.23.0"
+        expected_agy = b"Google Antigravity 2.26.0"
         if expected_agy not in out_s65_about:
-            print(f"[-] Step 65 failed: Antigravity 2.23.0 attribution not "
+            print(f"[-] Step 65 failed: Antigravity 2.26.0 attribution not "
                   f"found on About screen: {repr(out_s65_about)}", flush=True)
             return False
-        expected_gem = b"Gemini 4 Argon Medium"
+        expected_gem = b"Gemini 3.8 FLASH"
         if expected_gem not in out_s65_about:
-            print(f"[-] Step 65 failed: Gemini 4 Argon Medium attribution not "
+            print(f"[-] Step 65 failed: Gemini 3.8 FLASH attribution not "
                   f"found on About screen: {repr(out_s65_about)}", flush=True)
             return False
         if b"MIT License" not in out_s65_about:
@@ -4312,7 +4312,7 @@ def test_se_execution(use_sec=False, use_python=False, use_linux=False):
                   f"screen: {repr(out_s65_about)}", flush=True)
             return False
         print("[+] Verified About screen contents: essential details, "
-              "Antigravity 2.23.0, Gemini 4 Argon Medium, MIT License, and "
+              "Antigravity 2.26.0, Gemini 3.8 FLASH, MIT License, and "
               "Return prompt.", flush=True)
 
         # 3. Press Enter to return to splash screen
@@ -4386,17 +4386,18 @@ def test_se_execution(use_sec=False, use_python=False, use_linux=False):
                 print(f"[-] Step 66 Subtest 1 failed: Insert prompt not found: {repr(out_s66_ui)}", flush=True)
                 return False
 
-            # Verify cursor position is inside [ ] box after preloaded 'C0:'
-            # (Col 34 in 80x24 with 2-space pad, Col 35 in 120x40 with 3-space pad)
-            m_s66 = re.search(rb"\x1b\[(\d+);(\d+)H\x1b\[\?25h", out_s66_ui)
-            if not m_s66:
+            # Verify cursor position inside [ ] box after 'C0:'
+            # (Col 34 in 80x24 pad=2, Col 35 in 120x40 pad=3).
+            # Use findall to match final active cursor position in stream.
+            all_s66 = re.findall(rb"\x1b\[(\d+);(\d+)H\x1b\[\?25h", out_s66_ui)
+            if not all_s66:
                 print(
                     "[-] Step 66 Subtest 1 failed: Cursor positioning escape "
                     f"sequence not found in UI output: {repr(out_s66_ui[-200:])}",
                     flush=True
                 )
                 return False
-            cursor_col_s66 = int(m_s66.group(2))
+            cursor_col_s66 = int(all_s66[-1][1])
             if cursor_col_s66 not in (34, 35):
                 print(
                     f"[-] Step 66 Subtest 1 failed: Expected cursor at column 34 "

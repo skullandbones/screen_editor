@@ -131,6 +131,8 @@ make check-lines
 # 6. Run test suites:
 make test          # Fast sanity integration test
 make test-conformity  # Full regression suite
+make test-monkey   # Drunken monkey chaos / fuzz test suite
+make view-monkey   # Launch visual HTML / TUI session player
 
 # 7. Clean build artifacts:
 make clean
@@ -159,6 +161,166 @@ source .venv/bin/activate
 
 # Install dependencies (pyserial, xmodem)
 pip install -r requirements.txt
+```
+
+---
+
+## Drunken Monkey Chaos & Fuzz Testing
+
+The repository includes an automated chaos and fuzz testing suite
+(`tests/test_drunken_monkey.py`) and visual session viewer
+(`tools/monkey_viewer.py`) designed to validate the stability, responsiveness,
+and visual layout of `SE.COM` and `SEC.COM` under unpredictable, high-speed user
+input.
+
+### 1. Chaos Testing Model & Quality Criteria
+
+The monkey test runner spins up the RC2014 RomWBW hardware emulator inside a
+pseudo-terminal (`openpty`), boots CP/M, loads `SE.COM` (or `SEC.COM`), and
+injects randomized character sequences (alphanumerics, cursor movements,
+editing controls, and VT100 escape sequences) one byte at a time.
+
+When modal input dialogs appear (e.g. File Open, Save, Goto Line, Search, or
+Plugin Manager prompts), the harness intelligently provides valid parameters
+(such as `TEST.TXT`, `SAMPLE.ASM`, or line numbers) to thoroughly exercise
+disk I/O and plugin routines under chaotic conditions.
+
+Throughout execution, an internal virtual VT100 terminal monitor continuously
+audits terminal output against three strict quality criteria:
+1. **No System Hangs**: A watchdog timer monitors emulator responsiveness to
+   guarantee that no key sequence or disk operation hangs the editor.
+2. **Behavioral Integrity**: Output streams are audited against crash
+   signatures, unhandled CP/M BDOS errors, and corrupt terminal escapes.
+3. **Crisp Screen Layout**: Screen geometry is strictly validated. The cursor
+   must never exceed screen boundaries, the status bar must stay locked to Row
+   24 (or Row 40 in 120x40 mode), modal dialog borders must remain intact, and
+   hardware screen smearing is prevented.
+
+### 2. Prerequisites & Setup
+
+The test suite runs on Linux and requires Python 3.8+ (using standard library
+modules `pty`, `select`, `json`, and `termios`).
+
+1. **Activate Python Virtual Environment**:
+   ```bash
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+2. **Initialize Disk Image & Build Editor**:
+   ```bash
+   # Build SE.COM and assemble the workspace disk image:
+   make image
+   ```
+
+### 3. Running Chaos Tests
+
+#### Using Make Targets
+
+```bash
+# Run default 50-step chaos test:
+make test-monkey
+
+# Run extended chaos test (e.g. 200 steps):
+make test-monkey STEPS=200
+```
+
+#### Running Standalone (`test_drunken_monkey.py`)
+
+The test script accepts several CLI arguments for deterministic testing:
+
+```bash
+# Run default 100-step test:
+python3 tests/test_drunken_monkey.py --steps 100
+
+# Deterministic reproducible run with a specific random seed:
+python3 tests/test_drunken_monkey.py --steps 200 --seed 4242
+
+# Record event trace to a specific session file:
+python3 tests/test_drunken_monkey.py --steps 100 --record tests/my_run.json
+
+# Replay an existing recorded session deterministically:
+python3 tests/test_drunken_monkey.py --replay tests/my_run.json
+
+# Test the SEC.COM (C port) binary instead of SE.COM:
+python3 tests/test_drunken_monkey.py --sec --steps 100
+
+# Test 120x40 extended terminal geometry:
+python3 tests/test_drunken_monkey.py --mode 120x40 --steps 100
+
+# Override editor configuration settings:
+python3 tests/test_drunken_monkey.py --ram 512k --tab 4 --lines 32k
+
+# Explicitly specify retro tools directory:
+python3 tests/test_drunken_monkey.py --tools-dir /path/to/tools
+
+# Or provide via environment variable:
+TOOLS_DIR=/path/to/tools python3 tests/test_drunken_monkey.py
+```
+
+#### Command-Line Arguments Reference
+
+| Option | Description |
+|---|---|
+| `--tools-dir <dir>` | Retro tools path (or `TOOLS_DIR` environment var). |
+| `--steps <N>` | Number of random chaos actions to send (default: 100). |
+| `--seed <N>` | Integer seed for deterministic, reproducible runs. |
+| `--record <file>` | Path to save recorded session JSON. |
+| `--replay <file>` | Path to recorded session JSON to replay step-by-step. |
+| `--sec` | Test `SEC.COM` binary instead of `SE.COM`. |
+| `--mode {80x24,120x40}` | Screen geometry mode (default: 80x24). |
+| `--speed <float>` | Playback speed multiplier in replay mode (default: 1.0). |
+| `--ram <mode>` | RAM mode in `SE.CFG` (`128k`, `512k`, `preserve`, etc.). |
+| `--plugin <mode>` | Plugin manager mode (`autoload`, `disabled`, etc.). |
+| `--no-plugin` | Disable plugin subsystem completely. |
+| `--tab {4,8}` | Tab width setting in `SE.CFG`. |
+| `--lines {16k,32k}` | Maximum document line ceiling. |
+| `--show-grabs` / `--no-grabs` | Toggle periodic live screen dumps. |
+| `--grab-interval <N>` | Steps between live screen dumps (default: 10). |
+| `--keep-disk` | Preserve ephemeral virtual disk image after testing. |
+| `--view [file]` | Launch visual HTML player for a recorded session. |
+
+### 4. Visual Session Inspection & Playback
+
+Every test run can record an event session trace (JSON) containing exact timing,
+keystrokes, terminal escape sequences, and screen buffer snapshots.
+
+#### Interactive HTML Session Player
+
+Generate and open a visual HTML playback interface in your web browser:
+
+```bash
+# View sample session via make:
+make view-monkey
+
+# View a recorded session directly:
+python3 tools/monkey_viewer.py tests/monkey_session.json
+
+# Generate HTML viewer without opening a browser window:
+python3 tools/monkey_viewer.py tests/monkey_session.json --no-browse
+
+# Serve viewer over local network / Wi-Fi for mobile inspection:
+python3 tools/monkey_viewer.py tests/monkey_session.json --serve 8000
+```
+
+The generated HTML player is saved to `docs/monkey_viewer.html` and offers:
+* Step-by-step forward and reverse frame stepping.
+* Real-time animation playback with variable speed controls.
+* CRT scanline and green/amber phosphor visual filters.
+* Live inspection of raw ANSI streams and active cursor coordinates.
+
+#### Terminal TUI & Non-Interactive Dumps
+
+To inspect sessions directly inside the console without a browser:
+
+```bash
+# Interactive curses-style TUI playback in the terminal:
+python3 tools/monkey_viewer.py tests/monkey_session.json --cli
+
+# Non-interactive dump of a specific step:
+python3 tools/monkey_viewer.py tests/monkey_session.json --step 42
+
+# Dump all recorded frames sequentially:
+python3 tools/monkey_viewer.py tests/monkey_session.json --all
 ```
 
 ---
@@ -382,6 +544,7 @@ PATH="../../tools/zesarux:$PATH" python3 tools/demo_next.py --target all
 screen_editor/
 ├── Makefile                # Build targets (SE.COM, plugins, image, test)
 ├── README.md               # Toolchain setup, build guide & documentation
+├── README.TXT              # Plain-text alias / link to README.md
 ├── CODING_GUIDELINES.md    # Coding and formatting standards
 ├── requirements.txt        # Python dependencies for tests & tools
 ├── SE.COM                  # Assembled CP/M binary
@@ -393,6 +556,7 @@ screen_editor/
 │   └── fat/                # 32KB Far-RAM FAT filesystem plugin & tests
 ├── tools/                  # Host development and packaging utilities
 │   ├── mkprl.py            # CP/M 3 PRL and OVL binary packager
+│   ├── monkey_viewer.py    # Visual HTML / TUI session playback tool
 │   └── z80_beautifier/     # Multi-dialect Z80 assembly reformatter
 ├── docs/                   # Architecture, UI/UX, and reference specs
 │   ├── ARCHITECTURE.md     # Technical specification & memory layout
@@ -401,9 +565,11 @@ screen_editor/
 │   ├── TROUBLESHOOTING.md  # Diagnostic & troubleshooting guide
 │   ├── HARDWARE_COMPATIBILITY.md # Hardware & RomWBW requirements
 │   ├── UI_UX_DESIGN.md     # Authoritative UI/UX & keybinding specification
-│   └── KEYBINDINGS.md      # Complete editor and splash key reference
+│   ├── KEYBINDINGS.md      # Complete editor and splash key reference
+│   └── monkey_viewer.html  # Standalone visual HTML session playback player
 └── tests/                  # Automated integration and regression suites
     ├── README.md           # Test suite documentation
     ├── test_sanity.py      # Fast integration sanity test
-    └── test_editor_headless.py # Full PTY emulator conformity suite
+    ├── test_editor_headless.py # Full PTY emulator conformity suite
+    └── test_drunken_monkey.py  # Chaos & fuzz test harness
 ```
