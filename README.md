@@ -249,12 +249,19 @@ python3 tests/test_drunken_monkey.py --mode 120x40 --steps 100
 
 # Override editor configuration settings:
 python3 tests/test_drunken_monkey.py --ram 512k --tab 4 --lines 32k
+
+# Explicitly specify retro tools directory:
+python3 tests/test_drunken_monkey.py --tools-dir /path/to/tools
+
+# Or provide via environment variable:
+TOOLS_DIR=/path/to/tools python3 tests/test_drunken_monkey.py
 ```
 
 #### Command-Line Arguments Reference
 
 | Option | Description |
 |---|---|
+| `--tools-dir <dir>` | Retro tools path (or `TOOLS_DIR` environment var). |
 | `--steps <N>` | Number of random chaos actions to send (default: 100). |
 | `--seed <N>` | Integer seed for deterministic, reproducible runs. |
 | `--record <file>` | Path to save recorded session JSON. |
