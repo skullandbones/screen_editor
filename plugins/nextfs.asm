@@ -26,8 +26,16 @@
 ENTRY:
 	JP	DO_RUN			; +0: Action 0 (Main Execution / Info)
 	JP	DO_ABOUT		; +3: Action 1 (About Screen)
-	JP	DO_CONFIG		; +6: Action 2 (Config Screen)
+	JP	DO_PING			; +6: Action 2 (Ping Routine / Config)
 	JP	DO_VFS			; +9: Action 3 (Headless VFS Operations)
+
+;------------------------------------------------------------------------------
+; Fixed Plugin Signatures (for integrity and truncation verification)
+;------------------------------------------------------------------------------
+; +12 (010Ch): Pointer to trailer signature
+SIG_PTR_TAIL:	DW	SIG_TAIL
+; +14 (010Eh): 15-byte header signature
+SIG_HEAD:	DB	"NEXTFS_HEAD_OK",0
 
 ;------------------------------------------------------------------------------
 ; VFS Command Codes
@@ -42,6 +50,7 @@ VFS_CMD_READ_CHUNK	EQU	6
 VFS_CMD_CLOSE_FILE	EQU	7
 VFS_CMD_GET_DEF_UNIT	EQU	8
 VFS_CMD_SET_DEF_UNIT	EQU	9
+VFS_CMD_PING		EQU	10
 
 ;------------------------------------------------------------------------------
 ; VFS Status Codes
@@ -82,10 +91,22 @@ DO_ABOUT:
 	JP	SHOW_ABOUT_MODAL
 
 ;------------------------------------------------------------------------------
-; Action 2: Config Screen (No configuration required)
+; Action 2: Ping Routine (ENTRY+6) - Verify Far RAM execution and return
+; Inputs:
+;   A = ping token (e.g. 0x55)
+; Outputs:
+;   A = pong token (~A, e.g. 0xAA)
+;   (0C0F0H) = 'P' (Marker confirming ping reached in Far RAM)
+;   Carry = 0 (Success)
 ;------------------------------------------------------------------------------
+DO_PING:
 DO_CONFIG:
-	XOR	A
+	PUSH	AF
+	LD	A,'P'
+	LD	(0C0F0H),A		; Telemetry: Far RAM PING reached!
+	POP	AF
+	CPL				; Invert A: pong = ~ping
+	OR	A			; Clear Carry flag
 	RET
 
 ;------------------------------------------------------------------------------
@@ -146,6 +167,10 @@ STR_ABOUT_MSG:
 ;   (DE+2) = VFS_REQ_STATUS
 ;------------------------------------------------------------------------------
 DO_VFS:
+	PUSH	AF
+	LD	A,'V'
+	LD	(0C0F4H),A
+	POP	AF
 	LD	(SAVED_SP),SP
 	CALL	SAVE_HOST_API
 	LD	(REQ_PKT_PTR),DE
@@ -183,6 +208,9 @@ DO_VFS:
 	CP	VFS_CMD_SET_DEF_UNIT
 	JP	Z,VFS_SET_DEF_UNIT
 
+	CP	VFS_CMD_PING
+	JP	Z,VFS_PING
+
 	; Unsupported opcode
 	LD	A,VFS_STAT_UNSUPPORTED
 	JP	VFS_SET_STATUS_ERR
@@ -217,9 +245,46 @@ VFS_SET_DEF_UNIT:
 	JP	VFS_SET_STATUS_OK
 
 ;------------------------------------------------------------------------------
+; VFS_PING: Verify Headless VFS execution in Far RAM (VFS_CMD_PING = 10)
+; Inputs:
+;   req->count = ping input token (e.g. 0xAA55)
+; Outputs:
+;   req->count = pong output token (e.g. 0x55AA)
+;   req->status = VFS_STAT_OK (0)
+;   (0C0F0H) = 'P' (Marker confirming ping reached in Far RAM)
+;   Carry = 0 (Success)
+;------------------------------------------------------------------------------
+VFS_PING:
+	PUSH	AF
+	LD	A,'P'
+	LD	(0C0F0H),A		; Telemetry: Far RAM VFS Ping reached
+	POP	AF
+	LD	HL,(REQ_PKT_PTR)
+	LD	DE,10			; +10: req->count
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = input token
+	LD	A,E
+	CPL
+	LD	E,A
+	LD	A,D
+	CPL
+	LD	D,A			; DE = inverted token
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
+	XOR	A
+	JP	VFS_SET_STATUS_OK
+
+;------------------------------------------------------------------------------
 ; VFS Status Return Helpers
 ;------------------------------------------------------------------------------
 VFS_SET_STATUS_OK:
+	PUSH	AF
+	LD	A,'O'
+	LD	(0C0F5H),A
+	POP	AF
 	LD	HL,(REQ_PKT_PTR)
 	INC	HL
 	INC	HL			; +2: VFS_REQ_STATUS
@@ -228,6 +293,12 @@ VFS_SET_STATUS_OK:
 	RET
 
 VFS_SET_STATUS_ERR:
+	PUSH	BC
+	LD	B,A
+	LD	A,'E'
+	LD	(0C0F5H),A
+	LD	A,B
+	POP	BC
 	LD	HL,(REQ_PKT_PTR)
 	INC	HL
 	INC	HL			; +2: VFS_REQ_STATUS
@@ -457,14 +528,14 @@ VLD_START_CAT:
 	LD	D,(HL)			; DE = ACTIVE_LINE_BUF
 	LD	(CAT_BUF_PTR),DE
 
-	; Initialize Entry 0 (13 bytes) with zeroes to start from beginning
-	EX	DE,HL			; HL = CAT_BUF_PTR
-	XOR	A
-	LD	B,13
-VLD_CLR_ENTRY0:
-	LD	(HL),A
-	INC	HL
-	DJNZ	VLD_CLR_ENTRY0
+	; Initialize entire catalog buffer (512 bytes) with zeroes
+	LD	HL,(CAT_BUF_PTR)
+	LD	E,L
+	LD	D,H
+	INC	DE
+	LD	BC,511
+	LD	(HL),0
+	LDIR
 
 	; Set CAT_FILESPEC_PTR to CAT_BUF_PTR + 512
 	LD	HL,(CAT_BUF_PTR)
@@ -546,7 +617,7 @@ VLD_FMT_PATH_DONE:
 	INC	DE
 
 VLD_FMT_APPEND_STAR:
-	; Append "*.*", 0
+	; Append "*.*", 0FFH
 	LD	A,'*'
 	LD	(DE),A
 	INC	DE
@@ -572,7 +643,7 @@ VLD_REQ_BATCH:
 	LD	B,CAT_BUF_ENTRIES
 	LD	IY,DOS_CATALOG
 	CALL	CALL_USERF_GATE
-	JP	NC,VLD_CHECK_EMPTY
+	JP	C,VLD_CHECK_EMPTY
 
 VLD_PROCESS_BATCH:
 	; DOS_CATALOG returns Carry=1 on success.
@@ -598,7 +669,7 @@ VLD_ENTRY_LOOP:
 	; Inspect entry at HL (13 bytes: 8 name + 3 ext + attributes)
 	LD	A,(HL)
 	OR	A
-	JR	Z,VLD_SKIP_ENTRY
+	JP	Z,VLD_FINISH		; 0x00 indicates end of catalog entries
 	CP	0E5H
 	JR	Z,VLD_SKIP_ENTRY
 	CP	'.'
@@ -608,18 +679,11 @@ VLD_ENTRY_LOOP:
 
 	; Check if directory:
 	;   NextZXOS: bit 7 of char 7 (HL + 7) is AM_DIR
-	;   FAT: bit 4 of byte 11 (HL + 11) is AM_DIR (0x10)
 	PUSH	BC
 	PUSH	HL
 	LD	DE,7
 	ADD	HL,DE			; HL = entry + 7
-	BIT	7,(HL)
-	JR	NZ,VLD_IS_DIR
-	INC	HL
-	INC	HL
-	INC	HL
-	INC	HL			; HL = entry + 11
-	BIT	4,(HL)			; AM_DIR (0x10)
+	BIT	7,(HL)			; NextZXOS AM_DIR
 	JR	NZ,VLD_IS_DIR
 
 	; File: separator '.'
@@ -1224,3 +1288,8 @@ SAVE_TOTAL_LINES:	DW	0
 SAVE_CUR_LINE:		DW	0
 SAVE_END_LINE:		DW	0
 SAVE_WRITTEN_CNT:	DW	0
+
+;------------------------------------------------------------------------------
+; End-of-Plugin Trailer Signature (to verify full, non-truncated loading)
+;------------------------------------------------------------------------------
+SIG_TAIL:		DB	"NEXTFS_TAIL_OK",0
