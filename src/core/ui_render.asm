@@ -34,6 +34,7 @@
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 RENDER_SCREEN:
+	CALL TERM_HIDE_CURSOR
 	CALL ADJUST_HORIZ_VIEWPORT
 	XOR A
 	LD (IS_SPLASH_SCREEN),A
@@ -85,7 +86,7 @@ RENDER_ROW_NEXT:
 
 	CALL RENDER_STATUS_BAR
 	CALL LOCATE_CURSOR
-	RET
+	JP TERM_SHOW_CURSOR
 
 ;------------------------------------------------------------------------------
 ; Check if current character at visual column B is at right screen edge (col 79)
@@ -279,6 +280,7 @@ RENDER_CURRENT_LINE:
 	CALL CMP_HL_DE
 	RET NC		; Outside viewport: do not emit out-of-bounds row
 
+	CALL TERM_HIDE_CURSOR
 	; Move to start of current screen line and clear to EOL
 	LD A,L
 	INC A				; Screen row (1-indexed for terminal)
@@ -522,7 +524,8 @@ PRINT_CUR_LINE_DONE:
 
 RCL_DONE_RESTORE:
 	CALL RENDER_STATUS_BAR
-	RET
+	CALL LOCATE_CURSOR
+	JP TERM_SHOW_CURSOR
 
 ;------------------------------------------------------------------------------
 ; FLUSH_DEFERRED_RENDER: Flush pending deferred screen, line, or status updates
@@ -936,6 +939,7 @@ LOCATE_STATUS_ROW:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 RENDER_STATUS_BAR:
+	CALL TERM_HIDE_CURSOR
 	CALL LOCATE_STATUS_ROW
 
 	CALL TERM_INVERSE_ON
@@ -1342,7 +1346,7 @@ SSRC_RIGHT_PAD:
 SSRC_RIGHT_PAD_DONE:
 	CALL TERM_INVERSE_OFF
 	CALL LOCATE_CURSOR
-	RET
+	JP TERM_SHOW_CURSOR
 ; MEM_FIELD_WIDTH is defined in include/ui.inc
 
 ;------------------------------------------------------------------------------

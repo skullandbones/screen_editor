@@ -633,10 +633,10 @@ pub fn show_help_screen() {
 
 const ABOUT_LINES: [&str; 9] = [
     "               SE - Screen Editor",
-    "        version 1.1.5 (2026-10-21) (Rust)",
+    "        version 1.1.6 (2026-10-26) (Rust)",
     "                 by Dean Jenkins",
     "",
-    "Google Antigravity 2.23.0 & Gemini 4 Argon Medium",
+    "Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
     "",
     "   Open source software under the MIT License",
     "",

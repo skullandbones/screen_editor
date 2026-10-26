@@ -766,13 +766,15 @@ class DrunkenMonkeyInputGenerator:
 
 class SessionRecorder:
     """Records key sequences and time gaps to JSON for deterministic replay."""
-    def __init__(self, mode="80x24", seed=None, base_image=None, se_cfg=None):
+    def __init__(self, mode="80x24", seed=None, base_image=None, se_cfg=None,
+                 target_binary="SE.COM"):
         self.metadata = {
             "version": 1,
             "suite": "drunken_monkey",
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "screen_mode": mode,
             "seed": seed,
+            "target_binary": target_binary,
             "base_image": base_image or "hd1k_golden.img",
             "total_steps": 0,
         }
@@ -970,6 +972,7 @@ def run_drunken_monkey_test(
     keep_disk=False,
     cfg_file=None,
     cfg_overrides=None,
+    use_sec=False,
 ):
     """
     Main runner for the Drunken Monkey Test.
@@ -980,6 +983,10 @@ def run_drunken_monkey_test(
         steps = replayer.total_steps
         if mode is None:
             mode = replayer.metadata.get("screen_mode", "80x24")
+        if not use_sec:
+            target = replayer.metadata.get("target_binary", "SE.COM")
+            if target == "SEC.COM":
+                use_sec = True
         if not cfg_file and not cfg_overrides:
             se_cfg_content = replayer.metadata.get("se_cfg")
         else:
@@ -1062,7 +1069,8 @@ def run_drunken_monkey_test(
                 stderr=subprocess.DEVNULL,
             )
         except subprocess.CalledProcessError as e:
-            print(f"[-] Warning: Failed to sync SE.COM: {e}", flush=True)
+            print(f"[-] Warning: Failed to sync {target_name}: {e}",
+                  flush=True)
 
     # Sync latest plugins onto ephemeral disk image drive C:
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -1128,7 +1136,8 @@ def run_drunken_monkey_test(
         if record_file:
             recorder = SessionRecorder(mode=mode, seed=seed,
                                        base_image=base_name,
-                                       se_cfg=se_cfg_content)
+                                       se_cfg=se_cfg_content,
+                                       target_binary=target_name)
         generator = DrunkenMonkeyInputGenerator(mode=mode, seed=seed)
 
     # Spawn emulator process over PTY
@@ -1160,23 +1169,23 @@ def run_drunken_monkey_test(
         if b"C>" not in out:
             raise HangError("Failed to switch to Drive C>.")
 
-        # 2. Launch SE.COM
+        # 2. Launch target binary
         time.sleep(0.5)
         os.write(master, cmd_name + b"\r")
         splash_out = read_until(master, b"for about", timeout=30.0)
         if b"for about" not in splash_out and b"Col 0" not in splash_out:
             raise HangError(
-                f"SE.COM splash screen failed to appear. "
+                f"{target_name} splash screen failed to appear. "
                 f"Captured: {repr(splash_out[-300:])}"
             )
 
-        # Configure screen mode if needed
+        # Configure screen mode if needed ('1' = 80x24, '2' = 120x40)
         if mode == "120x40":
-            os.write(master, b"1")
-            read_until(master, b"Col 0", timeout=5.0)
-        elif mode == "80x24":
             os.write(master, b"2")
-            read_until(master, b"Col 0", timeout=5.0)
+            read_until(master, b"for about", timeout=5.0)
+        elif mode == "80x24":
+            os.write(master, b"1")
+            read_until(master, b"for about", timeout=5.0)
 
         # Enter Editor mode ('e')
         time.sleep(0.2)
@@ -1187,7 +1196,7 @@ def run_drunken_monkey_test(
 
         monitor.feed(ed_out.decode("latin1", errors="replace"))
 
-        print(f"[+] Boot and SE.COM launch complete ({mode}). "
+        print(f"[+] Boot and {target_name} launch complete ({mode}). "
               f"Beginning step loop...", flush=True)
 
         if show_grabs:
@@ -1663,6 +1672,7 @@ def main():
         keep_disk=args.keep_disk,
         cfg_file=args.cfg_file,
         cfg_overrides=cfg_overrides,
+        use_sec=args.sec,
     )
 
     sys.exit(0 if success else 1)
