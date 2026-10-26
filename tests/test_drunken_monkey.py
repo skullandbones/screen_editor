@@ -602,18 +602,20 @@ class DrunkenMonkeyInputGenerator:
 
         # 2. Smart prompt handling when an input box is observed
         if screen_state == "splash_screen":
-            # Primary action is (E)ditor Mode to resume editing;
-            # stay within active terminal mode ('1'=80x24, '2'=120x40)
-            mode_key = "1" if self.mode == "80x24" else "2"
+            # Primary action is (E)ditor Mode; also exercise splash features
+            # (omit '1'/'2' mode keys to preserve active test geometry)
             action = self.rng.choice([
                 ("e", "Splash: (E)ditor Mode"),
                 ("e", "Splash: (E)ditor Mode"),
                 ("e", "Splash: (E)ditor Mode"),
+                ("n", "Splash: (N)ew File"),
                 ("o", "Splash: (O)pen File"),
+                ("s", "Splash: (S)ave File"),
+                ("l", "Splash: (L)ine Goto"),
                 ("a", "Splash: (A)bout Screen"),
                 ("m", "Splash: (M)emory Info"),
                 ("p", "Splash: (P)lugin Manager"),
-                (mode_key, f"Splash: Refresh {self.mode}"),
+                ("c", "Splash: (C)onfiguration"),
             ])
             return action[0], delay, action[1]
 
