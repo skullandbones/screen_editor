@@ -1298,6 +1298,8 @@ CPK_KEY_LOOP:
 
 	CP	16			; Ctrl+P
 	JP	Z,CPKL_DISMISS
+	CP	17			; Ctrl+Q -> Dismiss
+	JP	Z,CPKL_DISMISS
 	CP	13			; Enter (Execute selected)
 	JP	Z,CPK_EXECUTE_CURRENT
 
@@ -1308,6 +1310,8 @@ CPK_KEY_LOOP:
 	JR	NC,CPKL_NOT_LOWER
 	SUB	32
 CPKL_NOT_LOWER:
+	CP	'Q'			; 'Q' -> Dismiss
+	JP	Z,CPKL_DISMISS
 	CP	'A'			; Action: About
 	JP	Z,CPK_DO_ABOUT
 	CP	'U'			; Action: Unload

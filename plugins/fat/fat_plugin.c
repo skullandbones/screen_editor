@@ -217,7 +217,7 @@ int fat_plugin_config(void) {
         key = host_get_key();
         if (key >= '0' && key <= '7') {
             set_hbios_disk_unit((unsigned char)(key - '0'));
-        } else if (key == 0x1B) {
+        } else if (key == 0x1B || key == 'q' || key == 'Q' || key == 17) {
             break;
         }
     }
@@ -423,7 +423,7 @@ int fat_plugin_run(void) {
                 fat_plugin_config();
                 return fat_plugin_run(); /* Retry */
             }
-            if (k == 'q' || k == 'Q' || k == 0x1B) {
+            if (k == 'q' || k == 'Q' || k == 0x1B || k == 17) {
                 vt_clear_screen();
                 return PLUG_RET_CLEAN;
             }
