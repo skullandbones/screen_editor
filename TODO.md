@@ -5613,6 +5613,111 @@ have been resolved and archived.
       to verify that canceling Open File preserves the active document, and
       verify that `Ctrl+W` resets the document to `(Untitled)`.
 
+### 2.9 Profile 9: Linux Native Pascal Profile (`ports/pascal/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
+  (`arm-linux` / `aarch64-linux`).
+- **Core Technology**: Free Pascal 3.2+ implementation (`ports/pascal/src/`),
+  raw `termios` console HAL, dynamic line array buffer, canonical WordStar /
+  ANSI VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
+- **Build Target**: `make se-pas` (produces `se-pas`, verified via
+  `make test-pascal` and `python3 tests/test_linux_native.py --pascal`).
+- **Status**: All Identified Defects Resolved (Bugs 2.9.1–2.9.6 Remediated).
+- **Active Defects & Issue Tracking**:
+  - [x] **Bug 2.9.1: Find Text Modal Layout, Missing Case Toggle & Block Fill**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1534-1565`),
+      Section 10.
+    - *Issue*: `DoCtrlFFind` in `ports/pascal/src/SeSearch.pas` displays static
+      `'Case-Insensitive Search'` instead of
+      `Search Pattern: [Case Sensitive  ]` or
+      `Search Pattern: [Case Insensitive]`; omits `[Tab]=Toggle Case` key
+      handling and footer prompt
+      (`[Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel`);
+      fails to pre-fill active block text into the search input buffer; does not
+      repeat stored search pattern when `<Enter>` is pressed on an empty input
+      field; and does not display `'Search Completed'` alert upon wrap-around
+      when previous occurrences were matched.
+    - *Root Cause*: `DoCtrlFFind` implemented a static case-insensitive prompt
+      without tracking case sensitivity state, ignored `KEY_TAB`, and lacked
+      block pre-fill and wrap-around match accounting.
+    - *Resolution*: Implemented case sensitivity toggle on `KEY_TAB` /
+      `Ctrl+I`, updated modal framing and footer to canonical 50x7 layout,
+      pre-filled active block text, repeated stored pattern on empty `<Enter>`,
+      and distinguished `'Pattern Not Found'` vs `'Search Completed'`.
+  - [x] **Bug 2.9.2: Replace Modals Non-Conforming Layout & Missing Actions**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1500-1514`,
+      `lines 1567-1584`).
+    - *Issue*: `DoCtrlRReplace` in `ports/pascal/src/SeSearch.pas` invokes
+      generic `ModalPromptText('Search & Replace', ...)` instead of canonical
+      50x7 `Replace Text` dialog (`Enter replacement text to substitute...`,
+      `Replace with: [ ... ]`, `[Enter]=Replace [ESC]=Cancel`). Furthermore,
+      interactive prompts invoke generic `ModalConfirm('Replace String', ...)`
+      instead of canonical 50x7 `Replace Confirmation` modal (`Match found...`,
+      `Replace this occurrence?`, `[Y]es [N]o [A]ll [R]everse [ESC]=Cancel`),
+      omitting `[A]ll` unprompted replace and `[R]everse` directional search.
+    - *Root Cause*: `SeSearch.pas` reused generic Archetype B/C dialog helpers
+      instead of implementing dedicated 50x7 `Replace Text` and `Replace
+      Confirmation` modal routines.
+    - *Resolution*: Implemented dedicated `ModalPromptReplaceText` and
+      `ModalConfirmReplace` routines in `SeUiModal.pas` conforming to
+      canonical 50x7 framing and Archetype B/C specification. Wired
+      `DoCtrlRReplace` in `SeSearch.pas` to route through `DoCtrlFFind`,
+      prompt with `ModalPromptReplaceText`, and support `[Y]es`, `[N]o`,
+      `[A]ll`, and `[R]everse` options. Validated via `make test-pascal`.
+  - [x] **Bug 2.9.3: Goto Line Modal Dialog Omits Centered Description Line**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1585-1600`).
+    - *Issue*: `ModalGotoLine` in `ports/pascal/src/SeUiModal.pas` draws the
+      `Goto line: [ ]` input field directly on row 4 (`top + 3`) and leaves
+      row 5 blank, completely omitting the canonical description line
+      `Enter line number to jump to` on row 4.
+    - *Root Cause*: `ModalGotoLine` positioned the input prompt at `top + 3`
+      instead of `top + 4`, skipping the first body line of the Archetype C
+      modal frame.
+    - *Resolution*: Rendered `Enter line number to jump to` centered on
+      `top + 3`, positioned `Goto line: [     ]` on `top + 4`, and kept
+      action footer on `top + 5`.
+  - [x] **Bug 2.9.4: Editor Mode Missing Ctrl+Z Plugin Manager Keybinding**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.3 (`line 753`), Section 10
+      (`line 1977`), Section 15.7 (`line 2970`).
+    - *Issue*: `KEY_CTRL_Z` (`$1A`) is missing from
+      `ports/pascal/src/SeConfig.pas`, and `EditorHandleKey` in
+      `ports/pascal/src/SeEditor.pas` does not dispatch `KEY_CTRL_Z` to launch
+      the Plugin Manager workspace (`PluginManagerUi`), violating the canonical
+      keybinding matrix.
+    - *Root Cause*: Constant `KEY_CTRL_Z = $1A` was omitted during initial port
+      construction, and no case branch existed for `KEY_CTRL_Z` in
+      `SeEditor.pas`.
+    - *Resolution*: Defined `KEY_CTRL_Z = $1A` in `SeConfig.pas` and added
+      `KEY_CTRL_Z` dispatch handler in `SeEditor.pas` to invoke
+      `PluginManagerUi`, restore cursor visibility, and redraw lines.
+  - [x] **Bug 2.9.5: Premature Block Cancellation on Copy/Move and Insert**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.6 (`lines 935-940`),
+      Section 9.3 (`lines 1719-1726`), Section 10.
+    - *Issue*: In `ports/pascal/src/SeBlock.pas`, `DoCopyBlock` cancels block
+      selection after copy instead of preserving the source block; `DoMoveBlock`
+      clears the block instead of re-establishing boundaries around moved text;
+      and `DoBlockMenuPopup` and `KEY_CTRL_O` clear the block before
+      `FileInsert`, rather than solidifying inserted lines as active selection.
+    - *Root Cause*: `DoCopyBlock` and `DoMoveBlock` unconditionally set
+      `GBlock.block_mode := BLOCK_MODE_OFF`, and `FileInsert` callers invoked
+      `CancelBlock` prematurely.
+    - *Resolution*: Preserved solidified block selection in `DoCopyBlock`,
+      re-established block bounds around moved text at destination in
+      `DoMoveBlock`, and eliminated premature `CancelBlock` calls prior to
+      `FileInsert` in `DoBlockMenuPopup` and `KEY_CTRL_O`.
+  - [x] **Bug 2.9.6: File Browser Rules Truncated to 69 Instead of 78 Columns**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5 (`lines 880-920`),
+      Section 7.6 (`line 941`), Section 15.3 (`lines 2695-2735`).
+    - *Issue*: `UiBrowserWorkspace` in `ports/pascal/src/SeUiBrowser.pas`
+      defines `GRID_WIDTH = 70` and renders 69-character double (`===`) and
+      single (`---`) divider rules, whereas `docs/UI_UX_DESIGN.md` specifies
+      78-character enclosed divider rules across all Tier 1 directory browser
+      screens on 80-column terminals.
+    - *Root Cause*: `GRID_WIDTH` was set to `70` instead of aligning with
+      the 78-character full-width rules and 5x15 column layout.
+    - *Resolution*: Updated `GRID_WIDTH = 78` in `SeUiBrowser.pas` to generate
+      canonical 78-character `===` and `---` divider rules and centered title
+      padding per Section 7.5 and Section 15.3.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization
