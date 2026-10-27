@@ -5673,7 +5673,7 @@ have been resolved and archived.
     - *Planned Resolution*: Render `Enter line number to jump to` centered on
       `top + 3`, position `Goto line: [ ]` on `top + 4`, and maintain footer
       on `top + 5`.
-  - [ ] **Bug 2.9.4: Editor Mode Missing Ctrl+Z Plugin Manager Keybinding**:
+  - [x] **Bug 2.9.4: Editor Mode Missing Ctrl+Z Plugin Manager Keybinding**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.3 (`line 753`), Section 10
       (`line 1977`), Section 15.7 (`line 2970`).
     - *Issue*: `KEY_CTRL_Z` (`$1A`) is missing from
@@ -5684,8 +5684,9 @@ have been resolved and archived.
     - *Root Cause*: Constant `KEY_CTRL_Z = $1A` was omitted during initial port
       construction, and no case branch existed for `KEY_CTRL_Z` in
       `SeEditor.pas`.
-    - *Planned Resolution*: Define `KEY_CTRL_Z = $1A` in `SeConfig.pas`, and add
-      dispatcher in `SeEditor.pas` calling `PluginManagerUi`.
+    - *Resolution*: Defined `KEY_CTRL_Z = $1A` in `SeConfig.pas` and added
+      `KEY_CTRL_Z` dispatch handler in `SeEditor.pas` to invoke
+      `PluginManagerUi`, restore cursor visibility, and redraw lines.
   - [ ] **Bug 2.9.5: Premature Block Cancellation on Copy/Move and Insert**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.6 (`lines 935-940`),
       Section 9.3 (`lines 1719-1726`), Section 10.

@@ -45,6 +45,7 @@ const
   KEY_CTRL_W = $17;
   KEY_CTRL_X = $18;
   KEY_CTRL_Y = $19;
+  KEY_CTRL_Z = $1A;
   KEY_ESC    = $1B;
   KEY_BS     = $7F;
   KEY_BS_ALT = $08;
