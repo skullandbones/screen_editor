@@ -53,7 +53,10 @@ ASM_SRC_NEXT = src/se_next.asm
 
 TARGET_LINUX = se-linux
 TARGET_RUST = se-rs
+TARGET_ADA = se-ada
 RUST_SRCS = $(wildcard ports/rust/src/*.rs) ports/rust/Cargo.toml
+ADA_SRCS = $(wildcard ports/ada/src/*.ad[sb])
+GNATMAKE ?= $(TOOLS_ROOT)/gnat/bin/gnatmake
 C_CORE_SRCS = src/core/buffer.c src/core/memory.c src/core/editor.c \
 	src/core/block.c src/core/search.c src/core/ui_render.c \
 	src/core/ui_modal.c src/core/ui_browser.c src/core/config.c \
@@ -77,6 +80,7 @@ CC ?= gcc
 CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 
 .PHONY: all sec-cpm se-py test-py test-linux se-rust test-rust \
+	test-ada \
 	se-next-cpm se-next-native test-next demo-next plugins image \
 	next-image init-image clean-image check-tpa check-ccp check-plugins \
 	check-lines test test-sec test-sanity test-conformity \
@@ -118,6 +122,12 @@ $(TARGET_RUST): $(RUST_SRCS)
 	@echo "==> Compiling $(TARGET_RUST) with cargo..."
 	$(CARGO) build --release --manifest-path ports/rust/Cargo.toml
 	cp -f ports/rust/target/release/se-rs $(TARGET_RUST)
+
+$(TARGET_ADA): $(ADA_SRCS)
+	@echo "==> Compiling $(TARGET_ADA) with gnatmake..."
+	mkdir -p ports/ada/build
+	$(GNATMAKE) -O2 -gnat2012 -D ports/ada/build -Iports/ada/src \
+		-o $(TARGET_ADA) ports/ada/src/se_ada.adb
 
 se-next-cpm: $(TARGET_NEXT_CPM)
 
@@ -354,6 +364,10 @@ test-rust: $(TARGET_RUST)
 	@echo "==> Running Linux Native Rust Profile automated test suite..."
 	python3 tests/test_linux_native.py --rust
 
+test-ada: $(TARGET_ADA)
+	@echo "==> Running Linux Native Ada Profile automated test suite..."
+	python3 tests/test_linux_native.py --ada
+
 test-monkey: image
 	@echo "==> Running SE.COM drunken monkey chaos test suite..."
 	python3 tests/test_drunken_monkey.py --steps $(or $(STEPS),50)
@@ -374,11 +388,12 @@ test-py:
 test-full: test-config test-32k test-cpm3 test-conformity test-plugins \
 	test-beautifier test-popup test-slots test-plugin-cfg test-fatfs \
 	test-fatfs-slot test-fatfs-vfs test-fatfs-hook test-next test-linux \
-	test-rust test-sec test-paging test-monkey test-py
+	test-rust test-ada test-sec test-paging test-monkey test-py
 
 
 clean:
 	rm -f $(TARGET) $(TARGET_SEC) $(TARGET_LINUX) $(TARGET_RUST) \
+		$(TARGET_ADA) ports/ada/build/*.ali ports/ada/build/*.o \
 		$(TARGET_NEXT_CPM) $(TARGET_NEXT_NEX) SE.nex \
 		$(TARGET_NEXT_DOT) SE SE_NEX.BIN dot_se.bin SEC.map *.lst \
 		src/*.lst *.obj src/*.obj *.lis *.def *.map *.sym src/*.o \
