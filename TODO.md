@@ -2381,7 +2381,7 @@ have been resolved and archived.
       `src/se_linux.c:29`:
       1. *Outdated Version & Date*: `s_about_lines[1]` displays
          `"version 1.1.0 (2026-10-09) (C)"` (and `se_linux.c:29` prints
-         `v1.1.0`) instead of canonical `"version 1.1.6 (2026-10-26) (C)"`
+         `v1.1.0`) instead of canonical `"version 1.1.7 (2026-10-27) (C)"`
          mandated by Sections 7.12, 14.6, and 15.2.4.
       2. *Outdated AI Attribution*: `s_about_lines[4]` displays
          `"Google Antigravity 2.19.1 & Gemini FLASH 3.8 high"` instead of
@@ -2407,7 +2407,7 @@ have been resolved and archived.
          Screen.
     - *Required Fix*: Update `s_about_lines` and `show_about_screen()` in
       `src/core/ui_render.c` (and version string in `src/se_linux.c`) to
-      `"version 1.1.6 (2026-10-26) (C)"` and
+      `"version 1.1.7 (2026-10-27) (C)"` and
       `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`, insert the blank
       line at index 5 (removing the trailing blank line at index 8), center
       each line using `(g_active_cols - 1 - strlen(line)) / 2` spaces after
@@ -2415,7 +2415,7 @@ have been resolved and archived.
       Splash.
     - *Resolution*: Updated `s_about_lines` and `show_about_screen()` in
       `src/core/ui_render.c` and the `--help` version banner in `src/se_linux.c`
-      to `"version 1.1.6 (2026-10-26) (C)"` / `(v1.1.6)` and
+      to `"version 1.1.7 (2026-10-27) (C)"` / `(v1.1.7)` and
       `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`, inserted the blank
       row at `s_about_lines[5]`, centered all 9 rows at `content_width = 48`
       (`left_col = 17` in `80x24`) with exact per-line leading spaces (`15`,
@@ -2810,7 +2810,7 @@ have been resolved and archived.
       1. *Outdated Version & Date*: `ABOUT_LINES[1]` displays
          `"version 1.1.0 (2026-10-09) (Rust)"` (and `SE_VERSION_STR` is
          `"v1.1.0"`) instead of canonical
-         `"version 1.1.6 (2026-10-26) (Rust)"` (Sections 7.12, 14.6, 15.2.4).
+         `"version 1.1.7 (2026-10-27) (Rust)"` (Sections 7.12, 14.6, 15.2.4).
       2. *Outdated AI Attribution*: `ABOUT_LINES[4]` displays
          `"Google Antigravity 2.19.1 & Gemini FLASH 3.8 high"` instead of
          canonical `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`
@@ -2832,7 +2832,7 @@ have been resolved and archived.
     - *Required Fix*: Update `ABOUT_LINES` and `show_about_screen()` in
       `ports/rust/src/ui_render.rs` (and `SE_VERSION_STR` in
       `ports/rust/src/config.rs`) to display
-      `"version 1.1.6 (2026-10-26) (Rust)"` and
+      `"version 1.1.7 (2026-10-27) (Rust)"` and
       `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`, replace
       `ABOUT_LINES[5]` (`"created the code"`) with an empty string `""`, center
       each line individually using `(active_cols - 1 - line.len()) / 2` spaces
@@ -2840,7 +2840,7 @@ have been resolved and archived.
     - *Resolution*: Updated `ABOUT_LINES` and `show_about_screen()` in
       `ports/rust/src/ui_render.rs`, `SE_VERSION_STR` in
       `ports/rust/src/config.rs`, `print_usage()` in `ports/rust/src/main.rs`,
-      and `ports/rust/Cargo.toml` to `v1.1.6` (`2026-10-17`), updated AI
+      and `ports/rust/Cargo.toml` to `v1.1.7` (`2026-10-27`), updated AI
       attribution to `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`,
       replaced the spurious `"created the code"` row with a blank `~` line,
       aligned all lines to canonical per-line centered offsets at width 48
@@ -4149,7 +4149,7 @@ have been resolved and archived.
       1. *Outdated Version & Date*: Line 867 displays
          `"version 1.1.0 (2026-10-09) (Python)"` (and `__version__ = "1.1.0"`
          in `__init__.py`) instead of canonical
-         `"version 1.1.6 (2026-10-26) (Python)"` (Sections 7.12, 14.6, 15.2.4).
+         `"version 1.1.7 (2026-10-27) (Python)"` (Sections 7.12, 14.6, 15.2.4).
       2. *Outdated AI Attribution*: Line 870 displays
          `"Google Antigravity 2.19.1 & Gemini FLASH 3.8 high"` instead of
          canonical `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`
@@ -4165,14 +4165,14 @@ have been resolved and archived.
          `~`).
     - *Required Fix*: Update `action_about()` in `ports/python/se/editor.py`
       (and `__version__` in `ports/python/se/__init__.py`) to
-      `"version 1.1.6 (2026-10-26) (Python)"` and
+      `"version 1.1.7 (2026-10-27) (Python)"` and
       `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`, and center each
       line individually per Section 15.2.2
       (`LeftPad = (cols - 1 - len(line)) // 2` spaces after `~`).
     - *Resolution*:
-      1. Updated `__version__ = "1.1.6"` in `ports/python/se/__init__.py` and
+      1. Updated `__version__ = "1.1.7"` in `ports/python/se/__init__.py` and
          updated `action_about()` in `ports/python/se/editor.py` to display
-         `"version 1.1.6 (2026-10-26) (Python)"` and
+         `"version 1.1.7 (2026-10-27) (Python)"` and
          `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`.
       2. Updated `render_centered_workspace()` in `ports/python/se/ui.py` to
          center each non-empty About Screen line individually at column
@@ -4449,7 +4449,7 @@ have been resolved and archived.
       `src/sec_cpm.c:66`:
       1. *Outdated Version & Date*: `s_about_lines[1]` displays
          `"version 1.1.0 (2026-10-09) (C)"` (and `src/sec_cpm.c:66` prints
-         `v1.1.0`) instead of canonical `"version 1.1.6 (2026-10-26) (C)"`
+         `v1.1.0`) instead of canonical `"version 1.1.7 (2026-10-27) (C)"`
          (Sections 7.12, 14.6, 15.2.4).
       2. *Outdated AI Attribution*: `s_about_lines[4]` displays
          `"Google Antigravity 2.19.1 & Gemini FLASH 3.8 high"` instead of
@@ -4466,13 +4466,13 @@ have been resolved and archived.
          (instead of 27).
     - *Required Fix*: Update `s_about_lines` and `show_about_screen()` in
       `src/core/ui_render.c` (and version string in `src/sec_cpm.c`) to
-      `"version 1.1.6 (2026-10-26) (C)"` and
+      `"version 1.1.7 (2026-10-27) (C)"` and
       `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`, insert the blank
       line at index 5 (removing the trailing blank line at index 8), and center
       each line per Section 15.2.2.
     - *Resolution*: Updated `s_about_lines` and `show_about_screen()` in
       `src/core/ui_render.c` (and version string in `src/sec_cpm.c`) to display
-      `"version 1.1.6 (2026-10-26) (C)"` and
+      `"version 1.1.7 (2026-10-27) (C)"` and
       `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`, inserted the blank
       row at index 5 (`s_about_lines[5] = ""`), passed `content_width = 48` to
       `render_tier1_workspace_screen` (`left_col = 17` in `80x24` / `37` in
@@ -5524,13 +5524,13 @@ have been resolved and archived.
   - [x] **Bug 2.8.65: About Screen Centering, Clear EOL & Stack Headroom**:
     - *Reference*: `docs/UI_UX_DESIGN.md` §7.12 & §15.2, `src/sec_cpm.c`,
       `src/core/ui_render.c`, `tests/test_sec_about_screen.py`.
-    - *Issue*: In `src/sec_cpm.c`, the header lacked the `(v1.1.6)` version tag
+    - *Issue*: In `src/sec_cpm.c`, the header lacked the `(v1.1.7)` version tag
       tested by `test_sec_about_screen.py`. In `src/core/ui_render.c`,
       `s_about_lines` did not have canonical 48-column centering spaces and
       tier 1 rendering omitted `hal_console_clear_eol()` (`\x1b[K`) on blank
       rows. Furthermore, stack-allocated `target_file[32]` and 1024 slot bitmap
       consumed scarce stack space below `0xD000`.
-    - *Resolution*: Add `(v1.1.6)` version tag to `src/sec_cpm.c`, set canonical
+    - *Resolution*: Add `(v1.1.7)` version tag to `src/sec_cpm.c`, set canonical
       centering padding in `s_about_lines` and call `hal_console_clear_eol()`
       after rendering each tier 1 row in `src/core/ui_render.c`, configure
       `MAX_ACTIVE_SLOTS=512` for CP/M in `src/include/config.h`, map
