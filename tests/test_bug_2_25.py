@@ -10,7 +10,7 @@ Verifies:
   3. Row 5 displays centered query prompt:
      "|      Find: [" ... "]      |" (6 spaces left, 6 spaces right).
   4. Row 6 displays centered query options:
-     "| [Enter]=Find   [Tab]=Toggle Case   [ESC]=Cancel |" (50 chars).
+     "| [Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel |" (50 chars).
   5. Tab toggles case mode to:
      "|       Search Pattern: [Case Insensitive]       |" (50 chars).
   6. ESC cancels modal and returns cleanly to editor.
@@ -126,10 +126,9 @@ def setup_disk_files(
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
         if os.path.isfile(se_bin):
+            target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
             subprocess.run(
-                target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
-    subprocess.run(
-        [cpmcp_bin, "-f", "wbw_hd1k_0", img_file, se_bin, target_cpm],
+                [cpmcp_bin, "-f", "wbw_hd1k_0", img_file, se_bin, target_cpm],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
             )
 
@@ -212,7 +211,7 @@ def run_test(use_sec=False):
               f"{repr(expected_prompt_post)}")
 
         expected_keys = (
-            b"| [Enter]=Find   [Tab]=Toggle Case   [ESC]=Cancel |"
+            b"| [Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel |"
         )
         if expected_keys not in out_f:
             print(f"[-] Symmetrical keys line missing: {out_f}")

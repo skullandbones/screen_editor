@@ -4175,7 +4175,7 @@ STR_FIND_POPUP_PROMPT:
 STR_FIND_POPUP_BOX_CLOSE:
 	DB "]      |", 0
 STR_FIND_POPUP_KEYS:
-	DB "| [Enter]=Find   [Tab]=Toggle Case   [ESC]=Cancel |", 0
+	DB "| [Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel |", 0
 
 ; Replace Modal Pop-up Strings (50 cols x 7 rows)
 STR_REPLACE_POPUP_TITLE:
@@ -4187,7 +4187,7 @@ STR_REPLACE_POPUP_BOX_CLOSE:
 STR_REPLACE_POPUP_MSG:
 	DB "| Enter replacement text to substitute for match |", 0
 STR_REPLACE_POPUP_KEYS:
-	DB "|        [Enter]=Confirm     [ESC]=Cancel        |", 0
+	DB "|        [Enter]=Replace     [ESC]=Cancel        |", 0
 
 ; Replace Confirmation Modal Pop-up Strings (50 cols x 7 rows)
 STR_REP_CONFIRM_TITLE:
@@ -4463,7 +4463,7 @@ STR_VAL_PLUG_DIS:	DB	"DISABLED",13,10,0
 ;------------------------------------------------------------------------------
 STR_ABOUT_TITLE:	DB	"SE - Screen Editor", "$"
 STR_ABOUT_VERSION:
-	DB	"version 1.1.6 (2026-10-26) (Z80 Assembly)", "$"
+	DB	"version 1.1.7 (2026-10-27) (Z80 Assembly)", "$"
 STR_ABOUT_AUTHOR:	DB	"by Dean Jenkins", "$"
 
 STR_ABOUT_AI:
