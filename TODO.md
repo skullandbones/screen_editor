@@ -5701,7 +5701,7 @@ have been resolved and archived.
     - *Planned Resolution*: Preserve block bounds in `DoCopyBlock`, relocate
       block bounds to target text in `DoMoveBlock`, and solidify inserted file
       spans in `FileInsert` without premature cancellation.
-  - [ ] **Bug 2.9.6: File Browser Rules Truncated to 69 Instead of 78 Columns**:
+  - [x] **Bug 2.9.6: File Browser Rules Truncated to 69 Instead of 78 Columns**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5 (`lines 880-920`),
       Section 7.6 (`line 941`), Section 15.3 (`lines 2695-2735`).
     - *Issue*: `UiBrowserWorkspace` in `ports/pascal/src/SeUiBrowser.pas`
@@ -5711,9 +5711,9 @@ have been resolved and archived.
       screens on 80-column terminals.
     - *Root Cause*: `GRID_WIDTH` was set to `70` instead of aligning with
       the 78-character full-width rules and 5x15 column layout.
-    - *Planned Resolution*: Update rule generation in `SeUiBrowser.pas` to 78
-      characters (`doubleRule` and `singleRule`) on 80-column terminals, with
-      centering alignment per Section 7.5 and Section 15.3.
+    - *Resolution*: Updated `GRID_WIDTH = 78` in `SeUiBrowser.pas` to generate
+      canonical 78-character `===` and `---` divider rules and centered title
+      padding per Section 7.5 and Section 15.3.
 
 ---
 

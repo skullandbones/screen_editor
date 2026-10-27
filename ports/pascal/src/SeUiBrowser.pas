@@ -23,7 +23,7 @@ const
   BROWSER_MODE_INSERT     = 2;
   BROWSER_MODE_SAVE_BLOCK = 3;
 
-  GRID_WIDTH        = 70;
+  GRID_WIDTH        = 78;
   GRID_COLS         = 5;
   GRID_CELL_W       = 14;
   GRID_ROWS         = 12;
@@ -233,8 +233,8 @@ begin
   focusGrid := False;
   needFullRender := True;
 
-  doubleRule := StringOfChar('=', GRID_WIDTH - 1);
-  singleRule := StringOfChar('-', GRID_WIDTH - 1);
+  doubleRule := StringOfChar('=', GRID_WIDTH);
+  singleRule := StringOfChar('-', GRID_WIDTH);
 
   case mode of
     BROWSER_MODE_SAVE:       title := 'SAVE FILE (DIRECTORY)';
