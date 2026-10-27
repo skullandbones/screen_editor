@@ -25,10 +25,11 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (All 30 Bugs Resolved;
+- **Status**: Active / 0 Open (All 31 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13, 2.1.14, 2.1.16, 2.1.17, 2.1.18, 2.1.19, 2.1.21, 2.1.22,
-  2.1.23, 2.1.24, 2.1.25, 2.1.26, 2.1.27, 2.1.28, 2.1.29, 2.1.30 Fixed).
+  2.1.23, 2.1.24, 2.1.25, 2.1.26, 2.1.27, 2.1.28, 2.1.29, 2.1.30, 2.1.31
+  Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -440,6 +441,27 @@ have been resolved and archived.
       bracket `DRAW_PROGRESS_MODAL` with `TERM_HIDE_CURSOR`, and call
       `TERM_HIDE_CURSOR` before returning from `UPDATE_LOAD_PROGRESS`.
       Validated via `tests/test_bug_2_1_30.py` and `tests/test_sanity.py`.
+  - [x] **Bug 2.1.31: Search & Replace Modals Bottom Line Misaligned [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3, Section 15.
+    - *Issue*: In `SE.COM`, the bottom text line (Row 6) of the Find/Replace
+      search pattern modal dialog (`STR_FIND_POPUP_KEYS`) contained 51
+      characters, exceeding the 50-column dialog box frame by 1 character and
+      misaligning the right border `|` at column 51. Additionally, the Replace
+      Text modal dialog footer used generic `[Enter]=Confirm` rather than the
+      canonical action verb `[Enter]=Replace`.
+    - *Root Cause*: `STR_FIND_POPUP_KEYS` in `src/core/plugin_mgr.asm:4178`
+      allocated 8 whitespace characters (`1 + 3 + 3 + 1`) around the
+      41-character button labels (`[Enter]=Find` 12 chars, `[Tab]=Toggle Case`
+      17 chars, `[ESC]=Cancel` 12 chars) instead of the 7 spaces required to
+      fit the 48-character interior box width.
+    - *Required Fix*: In `src/core/plugin_mgr.asm`, adjust `STR_FIND_POPUP_KEYS`
+      to allocate 7 spaces (`1 + 2 + 3 + 1`), restoring exact 50-column
+      alignment (`| [Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel |`). Update
+      `STR_REPLACE_POPUP_KEYS` to use `[Enter]=Replace`
+      (`|        [Enter]=Replace     [ESC]=Cancel        |`). Update wireframes
+      in `docs/UI_UX_DESIGN.md` Section 8.3 and assertions in
+      `tests/test_bug_2_25.py`. Validated via `tests/test_bug_2_1_31.py` and
+      `tests/test_replace_modal.py`.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.

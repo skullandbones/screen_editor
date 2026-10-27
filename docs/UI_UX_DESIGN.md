@@ -1538,7 +1538,7 @@ or display notifications.
      +------------------------------------------------+
      |       Search Pattern: [Case Sensitive  ]       |
      |      Find: [                            ]      |
-     | [Enter]=Find   [Tab]=Toggle Case   [ESC]=Cancel |
+     | [Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel |
      +------------------------------------------------+
      ```
      - Toggle case mode with Tab / Ctrl+I (switches between `[Case Sensitive  ]`
@@ -1563,6 +1563,24 @@ or display notifications.
          if at least one occurrence was previously matched, the `"Search
          Completed"` modal alert (`"Search completed."`) is displayed while
          preserving the solidified block highlight on the last match.
+
+     Replace Text Modal Dialog (50 cols x 7 rows):
+     ```text
+     +------------------------------------------------+
+     |                  Replace Text                  |
+     +------------------------------------------------+
+     | Enter replacement text to substitute for match |
+     |  Replace with: [                             ] |
+     |        [Enter]=Replace     [ESC]=Cancel        |
+     +------------------------------------------------+
+     ```
+     - Displays in Step 2 of Search & Replace (`Ctrl+R`) after confirming
+       the search pattern.
+     - Exact Dimensions: 50 columns wide by 7 rows high (`50 cols x 7 rows`).
+     - Terminal cursor positioned directly inside `Replace with: [ ... ]`
+       at insertion offset.
+     - Action Footer strictly displays `[Enter]=Replace     [ESC]=Cancel`
+       utilizing explicit action verb `Replace`.
 
      Goto Line Modal Dialog (50 cols x 7 rows):
      ```text

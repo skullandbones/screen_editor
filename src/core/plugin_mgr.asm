@@ -4175,7 +4175,7 @@ STR_FIND_POPUP_PROMPT:
 STR_FIND_POPUP_BOX_CLOSE:
 	DB "]      |", 0
 STR_FIND_POPUP_KEYS:
-	DB "| [Enter]=Find   [Tab]=Toggle Case   [ESC]=Cancel |", 0
+	DB "| [Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel |", 0
 
 ; Replace Modal Pop-up Strings (50 cols x 7 rows)
 STR_REPLACE_POPUP_TITLE:
@@ -4187,7 +4187,7 @@ STR_REPLACE_POPUP_BOX_CLOSE:
 STR_REPLACE_POPUP_MSG:
 	DB "| Enter replacement text to substitute for match |", 0
 STR_REPLACE_POPUP_KEYS:
-	DB "|        [Enter]=Confirm     [ESC]=Cancel        |", 0
+	DB "|        [Enter]=Replace     [ESC]=Cancel        |", 0
 
 ; Replace Confirmation Modal Pop-up Strings (50 cols x 7 rows)
 STR_REP_CONFIRM_TITLE:
