@@ -919,7 +919,7 @@ static int ui_browser_workspace(int mode, char *selected_filename,
     g_is_splash_screen = 1;
 
     {
-        static const char *s_mode_ops[] = {
+        static const char * const s_mode_ops[] = {
             "OPEN FILE", "INSERT FILE", "SAVE FILE",
             "SAVE BLOCK", "LOAD PLUGIN"
         };

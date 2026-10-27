@@ -5631,6 +5631,19 @@ have been resolved and archived.
     - *Resolution*: Add `use_sec=False` parameter to `run_paging_test()`,
       forward `use_sec` to `find_paths()`, and initialize `target_name`,
       `target_cpm`, and `cmd_name` based on the `use_sec` flag.
+  - [x] **Bug 2.8.75: SEC.COM Parity for 32K Document Line Capacity Mode**:
+    - *Reference*: `src/core/ui_render.c`, `tests/test_32k_lines.py`.
+    - *Issue*: When running `tests/test_32k_lines.py --sec`, multiple assertions
+      failed: (1) Configuration manager Option 3 displayed `32K` instead of
+      `[32K (32,768 Lines)]` and `[16K (16,384 Lines)]`; (2) Config status
+      displayed `Saved to disk` instead of `Saved to local drive`; (3) Extended
+      Memory Map screen did not reflect Bank 12 `Active: Line Slots (16K..32K)`
+      alongside Bank 13 `Active: Line Slots (0..16K)` in 32K mode.
+    - *Resolution*: Format Option 3 and save status strings to match canonical
+      assembly parity. Adopt `show_tier1_screen` and
+      `render_tier1_workspace_screen` for memory map rendering, eliminate
+      unused CP/M shift arrow switch cases in `editor.c`, and maintain +161
+      bytes stack headroom below CCP (`0xD000`).
 
 ---
 
