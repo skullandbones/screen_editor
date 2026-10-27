@@ -5790,8 +5790,8 @@ have been resolved and archived.
     - *Resolution*: Updated `GRID_WIDTH = 78` in `SeUiBrowser.pas` to generate
       canonical 78-character `===` and `---` divider rules and centered title
       padding per Section 7.5 and Section 15.3.
-  - [ ] **Bug 2.9.7: Tier 1 Directory Browser Missing Subdirectory Trailing
-    Slash & Interactive Navigation**:
+  - [x] **Bug 2.9.7: Tier 1 Directory Browser Missing Subdirectory Trailing
+    Slash & Interactive Navigation [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2.
     - *Issue*: In `ports/pascal/src/SeHal.pas` (`HalStorageListDir`) and
       `ports/pascal/src/SeUiBrowser.pas`:
@@ -5806,6 +5806,12 @@ have been resolved and archived.
     - *Required Fix*: Add `../` and append `/` to directory entries in
       `HalStorageListDir`. Track `currentDir` in `SeUiBrowser.pas`, display
       active path in title banner, and navigate on `<Enter>`.
+    - *Resolution*: Appended `/` to subdirectories and prepended `../` in
+      `ports/pascal/src/SeHal.pas`. Tracked `currentDir` in `SeUiBrowser.pas`,
+      updated title banner with left-truncated directory path, added dynamic
+      prompt mode hints, and implemented directory traversal on `<Enter>` for
+      both highlight bar and text box. Validated via
+      `tests/test_directory_navigation.py --pascal`.
 
 ---
 

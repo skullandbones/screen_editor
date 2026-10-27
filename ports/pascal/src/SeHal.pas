@@ -508,7 +508,7 @@ end;
 function HalStorageListDir(const APath: string;
   AMaxEntries: Cardinal): TStringArray;
 var
-  dirPath: string;
+  dirPath, expPath: string;
   sr: TSearchRec;
   dirs, files: TStringArray;
   dCount, fCount, outCount: Cardinal;
@@ -534,7 +534,7 @@ begin
       begin
         Inc(dCount);
         SetLength(dirs, dCount);
-        dirs[dCount - 1] := sr.Name;
+        dirs[dCount - 1] := sr.Name + '/';
       end
       else
       begin
@@ -548,6 +548,16 @@ begin
 
   SortStrings(dirs);
   SortStrings(files);
+
+  expPath := ExcludeTrailingPathDelimiter(ExpandFileName(dirPath));
+  if expPath <> '' then
+  begin
+    Inc(dCount);
+    SetLength(dirs, dCount);
+    for i := Integer(dCount) - 1 downto 1 do
+      dirs[i] := dirs[i - 1];
+    dirs[0] := '../';
+  end;
 
   outCount := 0;
   SetLength(Result, 0);

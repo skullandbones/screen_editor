@@ -150,14 +150,14 @@ begin
   end;
 end;
 
-function ScanFilteredFiles(const AFilter: string): TStringArray;
+function ScanFilteredFiles(const ADir, AFilter: string): TStringArray;
 var
   rawList: TStringArray;
   pat: string;
   colonPos: Integer;
   i, count: Cardinal;
 begin
-  rawList := HalStorageListDir('.', MAX_BROWSER_FILES);
+  rawList := HalStorageListDir(ADir, MAX_BROWSER_FILES);
   pat := AFilter;
   repeat
     colonPos := Pos(':', pat);
@@ -174,7 +174,10 @@ begin
   SetLength(Result, 0);
   for i := 0 to Length(rawList) - 1 do
   begin
-    if MatchWildcard(pat, rawList[i]) then
+    if (rawList[i] = '../') or
+       ((Length(rawList[i]) > 0) and
+        (rawList[i][Length(rawList[i])] = '/')) or
+       MatchWildcard(pat, rawList[i]) then
     begin
       Inc(count);
       SetLength(Result, count);
@@ -214,6 +217,11 @@ begin
   end;
   promptLine := promptLine + ']';
 
+  if focusGrid then
+    promptLine := promptLine + '  [TAB]=Edit Name  [Enter]=OK'
+  else
+    promptLine := promptLine + '  [TAB]=Select File';
+
   HalConsoleLocate(promptRow, 1);
   HalConsolePutc(Ord('~'));
   for i := 1 to leftPad do
@@ -226,7 +234,7 @@ begin
   else
   begin
     curVis := inputPos - scrollOff;
-    promptCol := Byte(2 + leftPad + 27 + curVis);
+    promptCol := Byte(2 + leftPad + Length(promptLbl) + curVis);
     HalConsoleLocate(promptRow, promptCol);
     HalConsoleSetCursorVis(1);
   end;
@@ -239,6 +247,8 @@ var
   titlePad, pageStart, gr, gc, idx, r, i: Cardinal;
   filterSpec, title, doubleRule, singleRule, fname, trunc: string;
   fmtLbl, guide, pageStr, entered, cleanPath: string;
+  currentDir, modeNoun, dirDisp: string;
+  maxDirLen: Integer;
   files: TStringArray;
   inputBuf: TBytes;
   inputPos, targetLine: Cardinal;
@@ -249,8 +259,9 @@ begin
   prevSplash := GetIsSplashScreen;
   SetIsSplashScreen(1);
 
+  currentDir := GetCurrentDir;
   filterSpec := '*.*';
-  files := ScanFilteredFiles(filterSpec);
+  files := ScanFilteredFiles(currentDir, filterSpec);
 
   SetLength(inputBuf, 0);
   inputPos := 0;
@@ -276,15 +287,26 @@ begin
   doubleRule := StringOfChar('=', GRID_WIDTH);
   singleRule := StringOfChar('-', GRID_WIDTH);
 
-  case mode of
-    BROWSER_MODE_SAVE:       title := 'SAVE FILE (DIRECTORY)';
-    BROWSER_MODE_SAVE_BLOCK: title := 'SAVE BLOCK (DIRECTORY)';
-    BROWSER_MODE_INSERT:     title := 'INSERT FILE (DIRECTORY)';
-  else
-    title := 'OPEN FILE (DIRECTORY)';
-  end;
-
   repeat
+    case mode of
+      BROWSER_MODE_SAVE:       modeNoun := 'SAVE FILE';
+      BROWSER_MODE_SAVE_BLOCK: modeNoun := 'SAVE BLOCK';
+      BROWSER_MODE_INSERT:     modeNoun := 'INSERT FILE';
+    else
+      modeNoun := 'OPEN FILE';
+    end;
+
+    maxDirLen := GRID_WIDTH - Length(modeNoun) - 16;
+    if maxDirLen < 10 then
+      maxDirLen := 10;
+    if Length(currentDir) > Cardinal(maxDirLen) then
+      dirDisp := '...' + Copy(currentDir,
+        Length(currentDir) - (maxDirLen - 3) + 1, maxDirLen - 3)
+    else
+      dirDisp := currentDir;
+
+    title := modeNoun + ' (DIRECTORY - ' + dirDisp + ')';
+
     if Length(files) = 0 then
       totalPages := 1
     else
@@ -324,7 +346,10 @@ begin
       Inc(curRow);
       HalConsoleLocate(curRow, 1);
       HalConsolePutc(Ord('~'));
-      titlePad := (GRID_WIDTH - Length(title)) div 2;
+      if Length(title) < GRID_WIDTH then
+        titlePad := (GRID_WIDTH - Length(title)) div 2
+      else
+        titlePad := 0;
       for i := 1 to leftPad + titlePad do HalConsolePutc(32);
       HalConsoleSetAttr(ATTR_BOLD);
       HalConsolePuts(title);
@@ -456,6 +481,14 @@ begin
       begin
         Dec(curPage);
         gridSel := curPage * PAGE_ITEMS;
+        if focusGrid and (gridSel < Cardinal(Length(files))) then
+        begin
+          fname := files[gridSel];
+          SetLength(inputBuf, Length(fname));
+          if Length(fname) > 0 then
+            Move(fname[1], inputBuf[0], Length(fname));
+          inputPos := Length(inputBuf);
+        end;
         needFullRender := True;
       end;
       Continue;
@@ -467,6 +500,14 @@ begin
       begin
         Inc(curPage);
         gridSel := curPage * PAGE_ITEMS;
+        if focusGrid and (gridSel < Cardinal(Length(files))) then
+        begin
+          fname := files[gridSel];
+          SetLength(inputBuf, Length(fname));
+          if Length(fname) > 0 then
+            Move(fname[1], inputBuf[0], Length(fname));
+          inputPos := Length(inputBuf);
+        end;
         needFullRender := True;
       end;
       Continue;
@@ -477,6 +518,16 @@ begin
       if Length(files) > 0 then
       begin
         focusGrid := not focusGrid;
+        if focusGrid then
+        begin
+          if gridSel >= Cardinal(Length(files)) then
+            gridSel := 0;
+          fname := files[gridSel];
+          SetLength(inputBuf, Length(fname));
+          if Length(fname) > 0 then
+            Move(fname[1], inputBuf[0], Length(fname));
+          inputPos := Length(inputBuf);
+        end;
         needFullRender := True;
       end;
       Continue;
@@ -488,18 +539,33 @@ begin
       begin
         if gridSel > 0 then Dec(gridSel);
         curPage := gridSel div PAGE_ITEMS;
+        fname := files[gridSel];
+        SetLength(inputBuf, Length(fname));
+        if Length(fname) > 0 then
+          Move(fname[1], inputBuf[0], Length(fname));
+        inputPos := Length(inputBuf);
         needFullRender := True;
       end
       else if k = KEY_RIGHT then
       begin
         if gridSel + 1 < Cardinal(Length(files)) then Inc(gridSel);
         curPage := gridSel div PAGE_ITEMS;
+        fname := files[gridSel];
+        SetLength(inputBuf, Length(fname));
+        if Length(fname) > 0 then
+          Move(fname[1], inputBuf[0], Length(fname));
+        inputPos := Length(inputBuf);
         needFullRender := True;
       end
       else if k = KEY_UP then
       begin
         if gridSel >= GRID_COLS then Dec(gridSel, GRID_COLS);
         curPage := gridSel div PAGE_ITEMS;
+        fname := files[gridSel];
+        SetLength(inputBuf, Length(fname));
+        if Length(fname) > 0 then
+          Move(fname[1], inputBuf[0], Length(fname));
+        inputPos := Length(inputBuf);
         needFullRender := True;
       end
       else if k = KEY_DOWN then
@@ -507,12 +573,43 @@ begin
         if gridSel + GRID_COLS < Cardinal(Length(files)) then
           Inc(gridSel, GRID_COLS);
         curPage := gridSel div PAGE_ITEMS;
+        fname := files[gridSel];
+        SetLength(inputBuf, Length(fname));
+        if Length(fname) > 0 then
+          Move(fname[1], inputBuf[0], Length(fname));
+        inputPos := Length(inputBuf);
         needFullRender := True;
       end
       else if k = KEY_ENTER then
       begin
         fname := files[gridSel];
         GBrowserTargetLine := 0;
+        if (fname = '../') or
+           ((Length(fname) > 0) and (fname[Length(fname)] = '/')) then
+        begin
+          if SetCurrentDir(fname) then
+          begin
+            currentDir := GetCurrentDir;
+            files := ScanFilteredFiles(currentDir, filterSpec);
+            curPage := 0;
+            gridSel := 0;
+            if Length(files) > 0 then
+            begin
+              fname := files[0];
+              SetLength(inputBuf, Length(fname));
+              if Length(fname) > 0 then
+                Move(fname[1], inputBuf[0], Length(fname));
+              inputPos := Length(inputBuf);
+            end
+            else
+            begin
+              SetLength(inputBuf, 0);
+              inputPos := 0;
+            end;
+            needFullRender := True;
+            Continue;
+          end;
+        end;
         if (mode = BROWSER_MODE_SAVE) or
            (mode = BROWSER_MODE_SAVE_BLOCK) then
         begin
@@ -548,10 +645,28 @@ begin
       if Length(inputBuf) = 0 then Continue;
       SetLength(entered, Length(inputBuf));
       Move(inputBuf[0], entered[1], Length(inputBuf));
+
+      if (entered = '..') or (entered = '../') or
+         ((Length(entered) > 0) and (entered[Length(entered)] = '/')) or
+         DirectoryExists(entered) then
+      begin
+        if SetCurrentDir(entered) then
+        begin
+          currentDir := GetCurrentDir;
+          files := ScanFilteredFiles(currentDir, filterSpec);
+          curPage := 0;
+          gridSel := 0;
+          SetLength(inputBuf, 0);
+          inputPos := 0;
+          needFullRender := True;
+          Continue;
+        end;
+      end;
+
       if IsFilterSpec(entered) then
       begin
         filterSpec := entered;
-        files := ScanFilteredFiles(filterSpec);
+        files := ScanFilteredFiles(currentDir, filterSpec);
         curPage := 0;
         gridSel := 0;
         SetLength(inputBuf, 0);
