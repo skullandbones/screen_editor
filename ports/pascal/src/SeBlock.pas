@@ -317,10 +317,18 @@ function GetSelectedBlockText: string;
 var
   lines: TLines;
   s: string;
+  sr, sc, er, ec: Cardinal;
 begin
   Result := '';
   if GBlock.block_mode = BLOCK_MODE_OFF then
     Exit;
+  GetNormBounds(sr, sc, er, ec);
+  if (GCurRow < sr) or (GCurRow > er) or
+     ((sr = er) and ((GCurCol < sc) or (GCurCol > ec))) then
+  begin
+    CancelBlock;
+    Exit;
+  end;
   ExtractBlockText(lines);
   if Length(lines) > 0 then
   begin

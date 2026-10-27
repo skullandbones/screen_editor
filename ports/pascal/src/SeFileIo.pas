@@ -15,9 +15,29 @@ function FileSaveBlock(const AFilename: string;
 
 implementation
 
+uses
+  SeHal;
+
+function ResolveRealPath(const APath: string): string;
+begin
+  Result := CaseInsensitiveResolve(APath);
+end;
+
+function ResolveSavePath(const APath: string): string;
+begin
+  if APath = '' then
+    Exit(APath);
+  if (Length(APath) >= 2) and (APath[2] = ':') and not FileExists(APath) then
+    Exit(Copy(APath, 3, Length(APath) - 2));
+  if (Length(APath) >= 3) and (APath[3] = ':') and not FileExists(APath) then
+    Exit(Copy(APath, 4, Length(APath) - 3));
+  Result := APath;
+end;
+
 function FileLoad(const AFilename: string): Integer;
 var
   fs: TFileStream;
+  realPath: string;
   data: TBytes;
   size: Int64;
   i, curLen: Cardinal;
@@ -30,7 +50,8 @@ begin
   if AFilename = '' then
     Exit(-1);
 
-  if not FileExists(AFilename) then
+  realPath := ResolveRealPath(AFilename);
+  if not FileExists(realPath) then
   begin
     BufferResetEmpty;
     GCurrentFilename := AFilename;
@@ -39,7 +60,7 @@ begin
   end;
 
   try
-    fs := TFileStream.Create(AFilename, fmOpenRead or fmShareDenyNone);
+    fs := TFileStream.Create(realPath, fmOpenRead or fmShareDenyNone);
     try
       size := fs.Size;
       SetLength(data, size);
@@ -56,7 +77,16 @@ begin
   end;
 
   BufferResetEmpty;
-  GCurrentFilename := AFilename;
+  if (Length(AFilename) >= 2) and (AFilename[2] = ':') then
+    GCurrentFilename := Copy(AFilename, 1, 2) + ExtractFileName(realPath)
+  else if (Length(AFilename) >= 3) and (AFilename[3] = ':') then
+    GCurrentFilename := Copy(AFilename, 1, 3) + ExtractFileName(realPath)
+  else if ExtractFileDir(AFilename) <> '' then
+    GCurrentFilename :=
+      IncludeTrailingPathDelimiter(ExtractFileDir(AFilename)) +
+      ExtractFileName(realPath)
+  else
+    GCurrentFilename := ExtractFileName(realPath);
   GIsLoadingFile := 1;
 
   SetLength(parsedLines, 0);
@@ -143,17 +173,21 @@ end;
 function FileInsert(const AFilename: string): Integer;
 var
   fs: TFileStream;
+  realPath: string;
   data, cur: TBytes;
   size: Int64;
   i, curLen, insCount, r: Cardinal;
   ch: Byte;
   insLines: TLines;
 begin
-  if (AFilename = '') or not FileExists(AFilename) then
+  if AFilename = '' then
+    Exit(-1);
+  realPath := ResolveRealPath(AFilename);
+  if not FileExists(realPath) then
     Exit(-1);
 
   try
-    fs := TFileStream.Create(AFilename, fmOpenRead or fmShareDenyNone);
+    fs := TFileStream.Create(realPath, fmOpenRead or fmShareDenyNone);
     try
       size := fs.Size;
       SetLength(data, size);
@@ -242,7 +276,7 @@ begin
   PackLine(GCurRow);
 
   try
-    fs := TFileStream.Create(targetPath, fmCreate);
+    fs := TFileStream.Create(ResolveSavePath(targetPath), fmCreate);
     try
       tot := Length(GLines);
       for r := 0 to tot - 1 do
@@ -287,7 +321,7 @@ begin
     AEndRow := 0;
 
   try
-    fs := TFileStream.Create(AFilename, fmCreate);
+    fs := TFileStream.Create(ResolveSavePath(AFilename), fmCreate);
     try
       for r := AStartRow to AEndRow do
       begin

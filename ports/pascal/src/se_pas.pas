@@ -22,14 +22,55 @@ procedure PrintUsage(const AProg: string);
 begin
   WriteLn('SE.COM (' + SE_VERSION_STR +
           ') - Screen Editor (Linux Native Profile)');
-  WriteLn('Usage: ' + AProg + ' [options] [filename]');
+  WriteLn('Usage: ' + AProg + ' [options] [filename[:line]]');
   WriteLn('Options:');
+  WriteLn('  -l <line>         Jump to specified line number');
   WriteLn('  --config <file>   Load configuration from specified file');
   WriteLn('  --help, -h        Display this help message');
 end;
 
+procedure ParseFilenameAndLine(const arg: string; var outPath: string;
+  var outLine: Cardinal);
+var
+  colonPos, idx: Integer;
+  lineStr, basePart: string;
+  code: Integer;
+  parsedVal: LongInt;
+begin
+  outPath := arg;
+  outLine := 0;
+  colonPos := 0;
+  for idx := Length(arg) downto 1 do
+  begin
+    if arg[idx] = ':' then
+    begin
+      colonPos := idx;
+      Break;
+    end;
+  end;
+
+  if colonPos > 0 then
+  begin
+    lineStr := Copy(arg, colonPos + 1, Length(arg) - colonPos);
+    basePart := Copy(arg, 1, colonPos - 1);
+    System.Val(lineStr, parsedVal, code);
+    if (code = 0) and (parsedVal > 0) then
+    begin
+      outPath := basePart;
+      outLine := Cardinal(parsedVal);
+    end;
+  end;
+  if (Length(outPath) >= 2) and (outPath[2] = ':') and
+     not FileExists(outPath) then
+  begin
+    if FileExists(Copy(outPath, 3, Length(outPath) - 2)) then
+      outPath := Copy(outPath, 3, Length(outPath) - 2);
+  end;
+end;
+
 var
   prog, cfgPath, filePath, arg: string;
+  targetLine, parsedLine: Cardinal;
   i: Integer;
   k: Byte;
 begin
@@ -40,6 +81,7 @@ begin
 
   cfgPath := '';
   filePath := '';
+  targetLine := 0;
 
   i := 1;
   while i <= ParamCount do
@@ -55,8 +97,17 @@ begin
       cfgPath := ParamStr(i + 1);
       Inc(i);
     end
+    else if (arg = '-l') and (i + 1 <= ParamCount) then
+    begin
+      targetLine := Cardinal(StrToIntDef(ParamStr(i + 1), 0));
+      Inc(i);
+    end
     else if (Length(arg) > 0) and (arg[1] <> '-') then
-      filePath := arg;
+    begin
+      ParseFilenameAndLine(arg, filePath, parsedLine);
+      if (parsedLine > 0) and (targetLine = 0) then
+        targetLine := parsedLine;
+    end;
     Inc(i);
   end;
 
@@ -74,6 +125,8 @@ begin
     if filePath <> '' then
     begin
       FileLoad(filePath);
+      if targetLine > 0 then
+        EditorJumpToLine(targetLine);
       SetIsSplashScreen(0);
       ClearScreen;
       RenderAllLines;

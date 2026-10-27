@@ -195,6 +195,10 @@ begin
       charIdx := visToChar[idx];
       if IsCharInBlock(ARow, charIdx) then
         bAttr := ATTR_INVERSE
+      else if (GetBlockMode = BLOCK_MODE_OFF) and
+              (((GViewLeftCol > 0) and (col = 0)) or
+               ((col = Cardinal(activeCols) - 1) and (idx + 1 < vis))) then
+        bAttr := ATTR_INVERSE
       else
         bAttr := ATTR_NORMAL;
 
@@ -490,6 +494,7 @@ begin
 
     if (k = Ord('e')) or (k = Ord('E')) or (k = KEY_ENTER) then
     begin
+      ConstrainCursorViewport;
       ClearScreen;
       HalConsoleSetCursorVis(1);
       SetIsSplashScreen(0);
@@ -531,12 +536,14 @@ begin
     begin
       ClearScreen;
       GConfig.screen_mode := MODE_80X24;
+      ConstrainCursorViewport;
       needRender := True;
     end
     else if k = Ord('2') then
     begin
       ClearScreen;
       GConfig.screen_mode := MODE_120X40;
+      ConstrainCursorViewport;
       needRender := True;
     end
     else if k = Ord('3') then
@@ -544,14 +551,30 @@ begin
       ClearScreen;
       GConfig.screen_mode := MODE_NATIVE;
       EditorApplyWinch;
+      ConstrainCursorViewport;
       needRender := True;
     end
     else if (k = Ord('q')) or (k = Ord('Q')) or (k = KEY_CTRL_Q) then
     begin
+      if GFileModified <> 0 then
+      begin
+        ClearScreen;
+        SetIsSplashScreen(0);
+        HalConsoleSetCursorVis(1);
+        RenderAllLines;
+      end;
       res := ModalConfirmSaveChanges;
       if res <> MODAL_RES_CANCEL then
       begin
         SetExitFlag(1);
+        Exit;
+      end;
+      if GFileModified <> 0 then
+      begin
+        ClearScreen;
+        SetIsSplashScreen(0);
+        HalConsoleSetCursorVis(1);
+        RenderAllLines;
         Exit;
       end;
       needRender := True;
@@ -599,6 +622,11 @@ begin
         fname := UiBrowserOpenDialog;
         if (fname <> '') and (FileLoad(fname) = 0) then
         begin
+          if GBrowserTargetLine > 0 then
+          begin
+            EditorJumpToLine(GBrowserTargetLine);
+            GBrowserTargetLine := 0;
+          end;
           ClearScreen;
           SetIsSplashScreen(0);
           HalConsoleSetCursorVis(1);

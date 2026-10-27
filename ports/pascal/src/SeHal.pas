@@ -35,6 +35,7 @@ procedure HalConsolePuts(const S: string);
 function HalKeyboardGetKey: Byte;
 
 function HalStorageGetFreeKb: Word;
+function CaseInsensitiveResolve(const APath: string): string;
 function HalStorageFileExists(const AFilename: string): Byte;
 function HalStorageListDir(const APath: string;
   AMaxEntries: Cardinal): TStringArray;
@@ -307,7 +308,9 @@ end;
 
 function HalKeyboardGetKey: Byte;
 var
-  b0, b1, b2, b3: LongInt;
+  b0, b1, b2: LongInt;
+  prefix, modifier: Cardinal;
+  in_modifier: Boolean;
   c: Byte;
 begin
   HalConsoleFlush;
@@ -327,6 +330,11 @@ begin
   if b1 < 0 then
     Exit(KEY_ESC);
 
+  if (b1 = Ord('<')) or (b1 = Ord('t')) or (b1 = Ord('T')) then
+    Exit(KEY_CTRL_T);
+  if (b1 = Ord('>')) or (b1 = Ord('b')) or (b1 = Ord('B')) then
+    Exit(KEY_CTRL_G);
+
   if b1 = Ord('[') then
   begin
     b2 := GetRawByte(50);
@@ -340,30 +348,56 @@ begin
       'D': Exit(KEY_LEFT);
       'H': Exit(KEY_HOME);
       'F': Exit(KEY_END);
-      '1'..'9':
+      'L', '@': Exit(KEY_INS);
+      '0'..'9', ';':
         begin
-          b3 := GetRawByte(50);
-          if b3 = Ord('~') then
+          prefix := 0;
+          modifier := 0;
+          in_modifier := False;
+          while Chr(b2) in ['0'..'9', ';'] do
           begin
-            case Chr(b2) of
-              '1', '7': Exit(KEY_HOME);
-              '2':      Exit(KEY_INS);
-              '3':      Exit(KEY_DEL);
-              '4', '8': Exit(KEY_END);
-              '5':      Exit(KEY_PGUP);
-              '6':      Exit(KEY_PGDN);
+            if Chr(b2) = ';' then
+              in_modifier := True
+            else if not in_modifier then
+              prefix := prefix * 10 + Cardinal(b2 - Ord('0'))
             else
-              Exit(0);
-            end;
-          end
-          else if (b3 >= 0) and not ((b3 >= $40) and (b3 <= $7E)) then
-            DrainCsiSequence;
-          Exit(0);
-        end;
-      '0', ':'..'?' :
-        begin
-          DrainCsiSequence;
-          Exit(0);
+              modifier := modifier * 10 + Cardinal(b2 - Ord('0'));
+            b2 := GetRawByte(50);
+            if b2 < 0 then Exit(0);
+          end;
+
+          case Chr(b2) of
+            '~':
+              case prefix of
+                1, 7: Exit(KEY_HOME);
+                2:    Exit(KEY_INS);
+                3:    Exit(KEY_DEL);
+                4, 8: Exit(KEY_END);
+                5:    Exit(KEY_PGUP);
+                6:    Exit(KEY_PGDN);
+              else
+                Exit(0);
+              end;
+            'A': Exit(KEY_UP);
+            'B': Exit(KEY_DOWN);
+            'C': Exit(KEY_RIGHT);
+            'D': Exit(KEY_LEFT);
+            'L', '@': Exit(KEY_INS);
+            'H':
+              if modifier = 5 then
+                Exit(KEY_CTRL_T)
+              else
+                Exit(KEY_HOME);
+            'F':
+              if modifier = 5 then
+                Exit(KEY_CTRL_G)
+              else
+                Exit(KEY_END);
+          else
+            if not ((b2 >= $40) and (b2 <= $7E)) then
+              DrainCsiSequence;
+            Exit(0);
+          end;
         end;
     else
       if not ((b2 >= $40) and (b2 <= $7E)) then
@@ -399,14 +433,58 @@ begin
   Result := 32;
 end;
 
+function CaseInsensitiveResolve(const APath: string): string;
+var
+  sr: TSearchRec;
+  dir, base, pNoDrive: string;
+begin
+  if APath = '' then Exit('');
+  pNoDrive := APath;
+  if (Length(APath) >= 2) and (APath[2] = ':') then
+    pNoDrive := Copy(APath, 3, Length(APath) - 2)
+  else if (Length(APath) >= 3) and (APath[3] = ':') then
+    pNoDrive := Copy(APath, 4, Length(APath) - 3);
+
+  if FileExists(pNoDrive) then
+    Exit(pNoDrive);
+
+  dir := ExtractFileDir(pNoDrive);
+  if dir = '' then dir := '.';
+  base := ExtractFileName(pNoDrive);
+
+  if FindFirst(IncludeTrailingPathDelimiter(dir) + '*', faAnyFile, sr) = 0 then
+  begin
+    repeat
+      if (sr.Attr and faDirectory) = 0 then
+      begin
+        if AnsiCompareText(sr.Name, base) = 0 then
+        begin
+          if dir = '.' then
+            Result := sr.Name
+          else
+            Result := IncludeTrailingPathDelimiter(dir) + sr.Name;
+          FindClose(sr);
+          Exit;
+        end;
+      end;
+    until FindNext(sr) <> 0;
+    FindClose(sr);
+  end;
+
+  Result := pNoDrive;
+end;
+
 function HalStorageFileExists(const AFilename: string): Byte;
+var
+  resolved: string;
 begin
   if AFilename = '' then
     Exit(0);
-  if FileExists(AFilename) then
-    Result := 1
+  resolved := CaseInsensitiveResolve(AFilename);
+  if FileExists(resolved) then
+    Exit(1)
   else
-    Result := 0;
+    Exit(0);
 end;
 
 procedure SortStrings(var AList: TStringArray);

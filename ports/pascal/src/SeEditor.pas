@@ -9,6 +9,7 @@ uses
 
 procedure EditorSyncGeometry;
 procedure EditorApplyWinch;
+procedure ConstrainCursorViewport;
 procedure EditorInit;
 function CalcVisualCol: Cardinal;
 procedure AdjustColToTarget;
@@ -23,6 +24,7 @@ procedure DoCtrlAHome;
 procedure DoCtrlEEnd;
 procedure DoCtrlTTop;
 procedure DoCtrlGBottom;
+procedure EditorJumpToLine(target: Cardinal);
 procedure InsertChar(C: Byte);
 procedure DoEnterSplit;
 procedure DoBackspace;
@@ -54,6 +56,42 @@ begin
     if nr < ROWS_24 then nr := ROWS_24;
     if nc < COLS_80 then nc := COLS_80;
   end;
+  ConstrainCursorViewport;
+end;
+
+procedure ConstrainCursorViewport;
+var
+  activeRows, activeCols, textRows: Byte;
+  maxVisRow, tot: Cardinal;
+begin
+  HalConsoleGetSize(activeRows, activeCols);
+  textRows := activeRows - 1;
+  tot := Length(GLines);
+  if tot = 0 then Exit;
+
+  if textRows > 1 then
+    maxVisRow := GViewTopRow + textRows - 1
+  else
+    maxVisRow := GViewTopRow;
+
+  if maxVisRow >= tot then
+    maxVisRow := tot - 1;
+
+  if GCurRow > maxVisRow then
+  begin
+    PackLine(GCurRow);
+    GCurRow := maxVisRow;
+    UnpackLine(GCurRow);
+  end;
+
+  if GCurRow < GViewTopRow then
+  begin
+    PackLine(GCurRow);
+    GCurRow := GViewTopRow;
+    UnpackLine(GCurRow);
+  end;
+
+  AdjustColToTarget;
 end;
 
 procedure EditorInit;
@@ -178,7 +216,12 @@ var
   newRow: Cardinal;
   scrolled, panned: Boolean;
 begin
-  if GCurRow = 0 then Exit;
+  if GCurRow = 0 then
+  begin
+    RenderStatusBar;
+    LocateCursor;
+    Exit;
+  end;
   PackLine(GCurRow);
   newRow := GCurRow - 1;
   scrolled := False;
@@ -209,7 +252,12 @@ var
   scrolled, panned: Boolean;
 begin
   tot := GetTotalLines;
-  if GCurRow + 1 >= tot then Exit;
+  if GCurRow + 1 >= tot then
+  begin
+    RenderStatusBar;
+    LocateCursor;
+    Exit;
+  end;
 
   PackLine(GCurRow);
   newRow := GCurRow + 1;
@@ -277,6 +325,11 @@ begin
       RenderStatusBar;
       LocateCursor;
     end;
+  end
+  else
+  begin
+    RenderStatusBar;
+    LocateCursor;
   end;
 end;
 
@@ -328,6 +381,11 @@ begin
       RenderStatusBar;
       LocateCursor;
     end;
+  end
+  else
+  begin
+    RenderStatusBar;
+    LocateCursor;
   end;
 end;
 
@@ -455,6 +513,40 @@ begin
 
   UnpackLine(newRow);
   RenderAllLines;
+end;
+
+procedure EditorJumpToLine(target: Cardinal);
+var
+  cr, cc: Cardinal;
+  tot, clamped, newRow, tRows, half: Cardinal;
+  activeRows, activeCols: Byte;
+begin
+  if target = 0 then Exit;
+  HalConsoleGetSize(activeRows, activeCols);
+  GetCurPos(cr, cc);
+  PackLine(cr);
+  tot := GetTotalLines;
+  if tot = 0 then Exit;
+  if target > tot then clamped := tot else clamped := target;
+  newRow := clamped - 1;
+  tRows := activeRows - 1;
+
+  GCurRow := newRow;
+  GCurCol := 0;
+  GTargetVisCol := 0;
+  GViewLeftCol := 0;
+
+  if (GCurRow < GViewTopRow) or (GCurRow >= GViewTopRow + tRows) then
+  begin
+    half := tRows div 2;
+    if GCurRow > half then
+      GViewTopRow := GCurRow - half
+    else
+      GViewTopRow := 0;
+  end;
+
+  UnpackLine(newRow);
+  UpdateHorizontalPan;
 end;
 
 procedure InsertChar(C: Byte);
@@ -776,6 +868,11 @@ begin
             begin
               CancelBlock;
               FileLoad(fname);
+              if GBrowserTargetLine > 0 then
+              begin
+                EditorJumpToLine(GBrowserTargetLine);
+                GBrowserTargetLine := 0;
+              end;
             end;
           end;
           RenderAllLines;

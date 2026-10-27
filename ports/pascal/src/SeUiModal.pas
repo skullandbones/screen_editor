@@ -34,10 +34,31 @@ implementation
 uses
   SeHal, SeUiRender, SeUiBrowser, SeFileIo, SeEditor;
 
+procedure ModalDrawRowCentered(row, left, width: Byte; const str: string;
+  attr: Byte = ATTR_NORMAL);
+var
+  innerW, pad, remPad, len: Cardinal;
+begin
+  innerW := width - 2;
+  len := Length(str);
+  if len > innerW then len := innerW;
+  pad := (innerW - len) div 2;
+  remPad := innerW - pad - len;
+  HalConsoleLocate(row, left);
+  HalConsolePuts('|' + StringOfChar(' ', pad));
+  if attr <> ATTR_NORMAL then
+    HalConsoleSetAttr(attr);
+  if len > 0 then
+    HalConsolePuts(Copy(str, 1, len));
+  if attr <> ATTR_NORMAL then
+    HalConsoleSetAttr(ATTR_NORMAL);
+  HalConsolePuts(StringOfChar(' ', remPad) + '|');
+end;
+
 procedure ModalDrawFrame(top, left, width, height: Byte;
   const title: string);
 var
-  w, h, innerW, pad: Cardinal;
+  w, h, innerW: Cardinal;
   border, empty, tTrunc: string;
   r: Byte;
 begin
@@ -62,18 +83,14 @@ begin
       tTrunc := Copy(title, 1, innerW)
     else
       tTrunc := title;
-    pad := (innerW - Length(tTrunc)) div 2;
-    HalConsoleLocate(top + 1, left + 1 + pad);
-    HalConsoleSetAttr(ATTR_BOLD);
-    HalConsolePuts(tTrunc);
-    HalConsoleSetAttr(ATTR_NORMAL);
+    ModalDrawRowCentered(top + 1, left, width, tTrunc, ATTR_BOLD);
   end;
 end;
 
 procedure ModalAlert(const title, line1, line2: string);
 var
   activeRows, activeCols, availRows, top, left, width, height: Byte;
-  innerW, pad, fPad: Cardinal;
+  innerW: Cardinal;
   l1, l2, footer: string;
 begin
   HalConsoleGetSize(activeRows, activeCols);
@@ -98,9 +115,7 @@ begin
       l1 := Copy(line1, 1, innerW)
     else
       l1 := line1;
-    pad := (innerW - Length(l1)) div 2;
-    HalConsoleLocate(top + 3, left + 1 + pad);
-    HalConsolePuts(l1);
+    ModalDrawRowCentered(top + 3, left, width, l1);
   end;
 
   if line2 <> '' then
@@ -109,17 +124,11 @@ begin
       l2 := Copy(line2, 1, innerW)
     else
       l2 := line2;
-    pad := (innerW - Length(l2)) div 2;
-    HalConsoleLocate(top + 4, left + 1 + pad);
-    HalConsolePuts(l2);
+    ModalDrawRowCentered(top + 4, left, width, l2);
   end;
 
   footer := 'Press any key to continue';
-  fPad := (innerW - Length(footer)) div 2;
-  HalConsoleLocate(top + 5, left + 1 + fPad);
-  HalConsoleSetAttr(ATTR_INVERSE);
-  HalConsolePuts(footer);
-  HalConsoleSetAttr(ATTR_NORMAL);
+  ModalDrawRowCentered(top + 5, left, width, footer, ATTR_INVERSE);
 
   HalConsoleSetCursorVis(0);
   while HalKeyboardGetKey = 0 do ;
@@ -135,7 +144,6 @@ end;
 procedure ModalFileNotFound(const filename: string);
 var
   activeRows, activeCols, availRows, top, left, width, height: Byte;
-  innerW, fPad: Cardinal;
   fname, line1, footer: string;
 begin
   HalConsoleGetSize(activeRows, activeCols);
@@ -158,19 +166,12 @@ begin
   if Length(line1) > 44 then
     SetLength(line1, 44);
 
-  HalConsoleLocate(top + 3, left + 4);
-  HalConsolePuts(line1);
-
-  HalConsoleLocate(top + 4, left + 4);
-  HalConsolePuts('Specified file not found on disk.');
+  ModalDrawRowCentered(top + 3, left, width, line1);
+  ModalDrawRowCentered(top + 4, left, width,
+    'Specified file not found on disk.');
 
   footer := 'Press any key to continue';
-  innerW := width - 2;
-  fPad := (innerW - Length(footer)) div 2;
-  HalConsoleLocate(top + 5, left + 1 + fPad);
-  HalConsoleSetAttr(ATTR_INVERSE);
-  HalConsolePuts(footer);
-  HalConsoleSetAttr(ATTR_NORMAL);
+  ModalDrawRowCentered(top + 5, left, width, footer, ATTR_INVERSE);
 
   HalConsoleSetCursorVis(0);
   while HalKeyboardGetKey = 0 do ;
@@ -180,13 +181,13 @@ end;
 function ModalConfirm(const title, desc, question: string): Byte;
 var
   activeRows, activeCols, availRows, top, left, width, height: Byte;
-  innerW, pad, oPad: Cardinal;
+  innerW, oPad: Cardinal;
   dTrunc, qTrunc, opts: string;
   sel, k: Byte;
 begin
   HalConsoleGetSize(activeRows, activeCols);
   width := MODAL_BOX_WIDTH;
-  height := 8;
+  height := 7;
   availRows := activeRows - 1;
   if availRows > height then
     top := ((availRows - height) div 2) + 1
@@ -206,9 +207,7 @@ begin
       dTrunc := Copy(desc, 1, innerW)
     else
       dTrunc := desc;
-    pad := (innerW - Length(dTrunc)) div 2;
-    HalConsoleLocate(top + 3, left + 1 + pad);
-    HalConsolePuts(dTrunc);
+    ModalDrawRowCentered(top + 3, left, width, dTrunc);
   end;
 
   if question <> '' then
@@ -217,19 +216,16 @@ begin
       qTrunc := Copy(question, 1, innerW)
     else
       qTrunc := question;
-    pad := (innerW - Length(qTrunc)) div 2;
-    HalConsoleLocate(top + 4, left + 1 + pad);
-    HalConsoleSetAttr(ATTR_BOLD);
-    HalConsolePuts(qTrunc);
-    HalConsoleSetAttr(ATTR_NORMAL);
+    ModalDrawRowCentered(top + 4, left, width, qTrunc);
   end;
 
   opts := '[Y]es      [N]o      [ESC]=Cancel';
+  ModalDrawRowCentered(top + 5, left, width, opts);
   oPad := (innerW - Length(opts)) div 2;
   sel := 0;
 
   repeat
-    HalConsoleLocate(top + 6, left + 1 + oPad);
+    HalConsoleLocate(top + 5, left + 1 + oPad);
     if sel = 0 then HalConsoleSetAttr(ATTR_INVERSE);
     HalConsolePuts('[Y]es');
     HalConsoleSetAttr(ATTR_NORMAL);
@@ -284,7 +280,7 @@ end;
 function ModalConfirmOverwrite: Byte;
 var
   activeRows, activeCols, availRows, top, left, width, height: Byte;
-  innerW, dPad, qPad, oPad: Cardinal;
+  innerW, oPad: Cardinal;
   desc, question, opts: string;
   sel, k: Byte;
 begin
@@ -305,18 +301,13 @@ begin
   ModalDrawFrame(top, left, width, height, 'Overwrite File');
 
   desc := 'Existing file contents will be lost';
-  dPad := (innerW - Length(desc)) div 2;
-  HalConsoleLocate(top + 3, left + 1 + dPad);
-  HalConsolePuts(desc);
+  ModalDrawRowCentered(top + 3, left, width, desc);
 
-  question := 'File already exists. Overwrite? ';
-  qPad := (innerW - Length(question)) div 2;
-  HalConsoleLocate(top + 4, left + 1 + qPad);
-  HalConsoleSetAttr(ATTR_BOLD);
-  HalConsolePuts(question);
-  HalConsoleSetAttr(ATTR_NORMAL);
+  question := 'File already exists. Overwrite?';
+  ModalDrawRowCentered(top + 4, left, width, question);
 
   opts := '[Y]es     [N]o     [ESC]=Cancel';
+  ModalDrawRowCentered(top + 5, left, width, opts);
   oPad := (innerW - Length(opts)) div 2;
   sel := 0;
 
@@ -334,7 +325,8 @@ begin
     HalConsolePuts('[ESC]=Cancel');
     HalConsoleSetAttr(ATTR_NORMAL);
 
-    HalConsoleLocate(top + 4, left + 1 + qPad + Length(question));
+    HalConsoleLocate(top + 4,
+      left + 1 + (innerW - Length(question)) div 2 + Length(question));
     HalConsoleSetCursorVis(1);
 
     k := HalKeyboardGetKey;
@@ -365,7 +357,7 @@ end;
 function ModalConfirmReplace: Byte;
 var
   activeRows, activeCols, availRows, top, left, width, height: Byte;
-  innerW, dPad, qPad, oPad: Cardinal;
+  innerW, qPad: Cardinal;
   desc, question, opts: string;
   k: Byte;
 begin
@@ -386,22 +378,15 @@ begin
   ModalDrawFrame(top, left, width, height, 'Replace Confirmation');
 
   desc := 'Match found for search pattern in text';
-  dPad := (innerW - Length(desc)) div 2;
-  HalConsoleLocate(top + 3, left + 1 + dPad);
-  HalConsolePuts(desc);
+  ModalDrawRowCentered(top + 3, left, width, desc);
 
   question := 'Replace this occurrence?';
-  qPad := (innerW - Length(question)) div 2;
-  HalConsoleLocate(top + 4, left + 1 + qPad);
-  HalConsoleSetAttr(ATTR_BOLD);
-  HalConsolePuts(question);
-  HalConsoleSetAttr(ATTR_NORMAL);
+  ModalDrawRowCentered(top + 4, left, width, question);
 
   opts := '[Y]es  [N]o  [A]ll  [R]everse   [ESC]=Cancel';
-  oPad := (innerW - Length(opts)) div 2;
-  HalConsoleLocate(top + 5, left + 1 + oPad);
-  HalConsolePuts(opts);
+  ModalDrawRowCentered(top + 5, left, width, opts);
 
+  qPad := (innerW - Length(question)) div 2;
   HalConsoleSetCursorVis(1);
   HalConsoleLocate(top + 4, left + 1 + qPad + Length(question));
 
@@ -805,29 +790,7 @@ begin
 
   if target > 0 then
   begin
-    GetCurPos(cr, cc);
-    PackLine(cr);
-    tot := GetTotalLines;
-    if target > tot then clamped := tot else clamped := target;
-    newRow := clamped - 1;
-    tRows := activeRows - 1;
-
-    GCurRow := newRow;
-    GCurCol := 0;
-    GTargetVisCol := 0;
-    GViewLeftCol := 0;
-
-    if (GCurRow < GViewTopRow) or (GCurRow >= GViewTopRow + tRows) then
-    begin
-      half := tRows div 2;
-      if GCurRow > half then
-        GViewTopRow := GCurRow - half
-      else
-        GViewTopRow := 0;
-    end;
-
-    UnpackLine(newRow);
-    UpdateHorizontalPan;
+    EditorJumpToLine(target);
     Result := True;
   end;
 
@@ -866,7 +829,9 @@ begin
     end
     else
       FileSave(GCurrentFilename, GFileFormat);
-  end;
+  end
+  else if res = MODAL_RES_NO then
+    GFileModified := 0;
 
   Result := res;
 end;

@@ -10,7 +10,7 @@ uses
 var
   GSearchQuery: string = '';
   GReplaceStr: string = '';
-  GSearchCaseSensitive: Boolean = False;
+  GSearchCaseSensitive: Boolean = True;
   GHadPreviousMatch: Boolean = False;
 
 procedure DoCtrlFFind;
@@ -100,9 +100,12 @@ begin
     line := GetLineBytes(r);
     if FindSubslice(line, qBytes, 0, ACaseSens, col) then
     begin
-      AMatchRow := r;
-      AMatchCol := col;
-      Exit(True);
+      if (r < AStartRow) or (col < AStartCol) then
+      begin
+        AMatchRow := r;
+        AMatchCol := col;
+        Exit(True);
+      end;
     end;
   end;
   Result := False;
@@ -206,11 +209,6 @@ begin
   begin
     SetLength(buf, Length(blkText));
     Move(blkText[1], buf[0], Length(blkText));
-  end
-  else if Length(GSearchQuery) > 0 then
-  begin
-    SetLength(buf, Length(GSearchQuery));
-    Move(GSearchQuery[1], buf[0], Length(GSearchQuery));
   end
   else
     SetLength(buf, 0);

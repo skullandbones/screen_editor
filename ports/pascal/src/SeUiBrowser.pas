@@ -7,6 +7,9 @@ interface
 uses
   SysUtils, SeConfig, SeBuffer;
 
+var
+  GBrowserTargetLine: Cardinal = 0;
+
 function UiBrowserOpenDialog: string;
 function UiBrowserSaveDialog: string;
 function UiBrowserInsertDialog: string;
@@ -112,6 +115,41 @@ begin
   Result := False;
 end;
 
+procedure SplitFilenameAndLine(const inputStr: string; var outPath: string;
+  var outLine: Cardinal);
+var
+  i, colonIdx: Integer;
+  linePart: string;
+  code: Integer;
+  val: LongInt;
+begin
+  outPath := inputStr;
+  outLine := 0;
+  colonIdx := 0;
+  for i := Length(inputStr) downto 1 do
+  begin
+    if inputStr[i] = ':' then
+    begin
+      colonIdx := i;
+      Break;
+    end;
+  end;
+
+  if colonIdx > 1 then
+  begin
+    linePart := Copy(inputStr, colonIdx + 1, Length(inputStr) - colonIdx);
+    if Length(linePart) > 0 then
+    begin
+      System.Val(linePart, val, code);
+      if (code = 0) and (val > 0) then
+      begin
+        outPath := Copy(inputStr, 1, colonIdx - 1);
+        outLine := Cardinal(val);
+      end;
+    end;
+  end;
+end;
+
 function ScanFilteredFiles(const AFilter: string): TStringArray;
 var
   rawList: TStringArray;
@@ -200,13 +238,14 @@ var
   availRows, blockH, leftPad, totalPages, curPage, gridSel: Cardinal;
   titlePad, pageStart, gr, gc, idx, r, i: Cardinal;
   filterSpec, title, doubleRule, singleRule, fname, trunc: string;
-  fmtLbl, guide, pageStr, entered: string;
+  fmtLbl, guide, pageStr, entered, cleanPath: string;
   files: TStringArray;
   inputBuf: TBytes;
-  inputPos: Cardinal;
+  inputPos, targetLine: Cardinal;
   curRow, promptRow: Byte;
-  focusGrid, needFullRender: Boolean;
+  focusGrid, needFullRender, needPromptRender: Boolean;
 begin
+  GBrowserTargetLine := 0;
   prevSplash := GetIsSplashScreen;
   SetIsSplashScreen(1);
 
@@ -232,6 +271,7 @@ begin
   gridSel := 0;
   focusGrid := False;
   needFullRender := True;
+  needPromptRender := True;
 
   doubleRule := StringOfChar('=', GRID_WIDTH);
   singleRule := StringOfChar('-', GRID_WIDTH);
@@ -379,10 +419,15 @@ begin
 
       RenderStatusBar;
       needFullRender := False;
+      needPromptRender := True;
     end;
 
-    RenderBrowserPrompt(promptRow, leftPad, mode, inputBuf, inputPos,
-      focusGrid);
+    if needPromptRender then
+    begin
+      RenderBrowserPrompt(promptRow, leftPad, mode, inputBuf, inputPos,
+        focusGrid);
+      needPromptRender := False;
+    end;
 
     k := HalKeyboardGetKey;
     if k = 0 then Continue;
@@ -467,6 +512,7 @@ begin
       else if k = KEY_ENTER then
       begin
         fname := files[gridSel];
+        GBrowserTargetLine := 0;
         if (mode = BROWSER_MODE_SAVE) or
            (mode = BROWSER_MODE_SAVE_BLOCK) then
         begin
@@ -515,12 +561,22 @@ begin
       end;
       if (mode = BROWSER_MODE_OPEN) or (mode = BROWSER_MODE_INSERT) then
       begin
-        if HalStorageFileExists(entered) = 0 then
+        cleanPath := entered;
+        targetLine := 0;
+        if mode = BROWSER_MODE_OPEN then
+          SplitFilenameAndLine(entered, cleanPath, targetLine);
+
+        if HalStorageFileExists(cleanPath) = 0 then
         begin
           ModalFileNotFound(entered);
           needFullRender := True;
           Continue;
         end;
+
+        GBrowserTargetLine := targetLine;
+        SetIsSplashScreen(prevSplash);
+        HalConsoleSetCursorVis(1);
+        Exit(cleanPath);
       end
       else if (mode = BROWSER_MODE_SAVE) or
               (mode = BROWSER_MODE_SAVE_BLOCK) then
@@ -552,15 +608,23 @@ begin
     if k = KEY_LEFT then
     begin
       if inputPos > 0 then Dec(inputPos);
+      needPromptRender := True;
     end
     else if k = KEY_RIGHT then
     begin
       if inputPos < Cardinal(Length(inputBuf)) then Inc(inputPos);
+      needPromptRender := True;
     end
     else if (k = KEY_HOME) or (k = KEY_CTRL_A) then
-      inputPos := 0
+    begin
+      inputPos := 0;
+      needPromptRender := True;
+    end
     else if (k = KEY_END) or (k = KEY_CTRL_E) then
-      inputPos := Length(inputBuf)
+    begin
+      inputPos := Length(inputBuf);
+      needPromptRender := True;
+    end
     else if (k = KEY_UP) or (k = KEY_DOWN) then
     begin
       if Length(files) > 0 then
@@ -575,12 +639,16 @@ begin
       begin
         Delete(inputBuf, inputPos - 1, 1);
         Dec(inputPos);
+        needPromptRender := True;
       end;
     end
     else if (k = KEY_DEL) or (k = KEY_CTRL_D) then
     begin
       if inputPos < Cardinal(Length(inputBuf)) then
+      begin
         Delete(inputBuf, inputPos, 1);
+        needPromptRender := True;
+      end;
     end
     else if (k >= $20) and (k <= $7E) then
     begin
@@ -588,6 +656,7 @@ begin
       begin
         Insert(k, inputBuf, inputPos);
         Inc(inputPos);
+        needPromptRender := True;
       end;
     end;
   until False;
