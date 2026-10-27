@@ -5644,6 +5644,13 @@ have been resolved and archived.
       `render_tier1_workspace_screen` for memory map rendering, eliminate
       unused CP/M shift arrow switch cases in `editor.c`, and maintain +161
       bytes stack headroom below CCP (`0xD000`).
+  - [x] **Bug 2.8.76: Progress Tick Line Counter Truncation for Lines >= 1000**:
+    - *Reference*: `src/core/file_io.c:229-236`.
+    - *Issue*: In `draw_progress_tick`, line count formatting used fixed offset
+      calculations `p[5] = '\0'; off = 6;` which truncated or corrupted line
+      numbers for documents exceeding 999 lines.
+    - *Resolution*: Replace custom offset logic with direct
+      `strcpy(p, "Line: ")` and `se_append_u16(p + 6, lines)`.
 
 ---
 

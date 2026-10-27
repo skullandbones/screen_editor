@@ -229,13 +229,8 @@ static uint8_t s_prog_left;
 static void draw_progress_tick(uint16_t lines)
 {
     char *p = g_scratch_line_buf + 64;
-    uint8_t off = 7;
-    strcpy(p, "Line   ");
-    if (lines >= 1000) {
-        p[5] = '\0';
-        off = 6;
-    }
-    se_append_u16(p + off, lines);
+    strcpy(p, "Line: ");
+    se_append_u16(p + 6, lines);
     modal_draw_row_centered(s_prog_top + 4, s_prog_left, 50, p);
 }
 
