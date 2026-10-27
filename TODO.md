@@ -2672,6 +2672,30 @@ have been resolved and archived.
       querying with viewport clamping only for `MODE_NATIVE`). Validated via
       `test_bug_2_4_59_default_80x24_geometry_invariance` in
       `tests/test_linux_native.py`.
+  - [ ] **Bug 2.4.60: Tier 1 Directory Browser Missing Subdirectory Trailing
+    Slash & Interactive Navigation**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2.
+    - *Issue*: In `src/hal/linux/hal_linux_storage.c`
+      (`hal_linux_scan_directory`) and `src/core/ui_browser.c`:
+      1. *Missing Subdirectory Trailing Slash*: `hal_linux_scan_directory` adds
+         directory entries without a trailing `/` separator, violating
+         Section 14.2 subdirectory identification standards.
+      2. *Omission of Parent Directory (`../`)*: `hal_linux_scan_directory`
+         skips all entries beginning with `.` (`dir->d_name[0] == '.'`),
+         omitting `../` and preventing parent directory traversal.
+      3. *Static Working Directory & Header*: `ui_browser_refresh_directory`
+         hardcodes scanning `"."` and `format_browser_title` renders static
+         `OPEN FILE (DIRECTORY)` without updating the active directory path.
+      4. *Highlight Bar & Text Box Navigation*: Pressing `<Enter>` while
+         highlighted on a directory entry (or submitting a directory path in the
+         text box) fails to enter the subdirectory, refresh the grid, reset to
+         page 1, and update the banner.
+    - *Required Fix*: Update `hal_linux_scan_directory` to append `/` to
+      directory entries and include `../` when not at filesystem root. In
+      `src/core/ui_browser.c`, track the current browser directory, display it
+      in the title banner (`OPEN FILE (DIRECTORY - /path/to/dir)`), and
+      implement directory traversal on `<Enter>` for both highlight bar and
+      input field.
 
 ### 2.5 Profile 5: CP/M-86 Profile (`SE.CMD`)
 - **Target Platform**: 8086 / 8088 Personal Computer & CP/M-86 environments.
@@ -2848,6 +2872,24 @@ have been resolved and archived.
       the cursor hidden when returning to Splash. Validated via
       `test_bug_2_4_44_about_screen_canonical_layout` and
       `test_bug_2_4_52_about_screen_version_attribution_and_centering`.
+  - [ ] **Bug 2.6.7: Tier 1 Directory Browser Missing Subdirectory Trailing
+    Slash & Interactive Navigation**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2.
+    - *Issue*: In `ports/rust/src/hal_linux.rs` (`hal_storage_list_dir`) and
+      `ports/rust/src/ui_browser.rs`:
+      1. *Missing Subdirectory Trailing Slash*: Directory names in
+         `hal_storage_list_dir` are returned without a trailing `/` separator.
+      2. *Omission of Parent Directory (`../`)*: Entries starting with `.` are
+         skipped, omitting `../`.
+      3. *Static Header & Working Directory*: `scan_filtered_files` scans `"."`
+         and renders static `OPEN FILE (DIRECTORY)`.
+      4. *Highlight Bar & Text Box Navigation*: Pressing `<Enter>` on a
+         directory entry in the grid or entering a directory path in the input
+         box fails to navigate into the directory.
+    - *Required Fix*: Prepend `../` (when not at root) and append trailing `/`
+      to subdirectories in `hal_storage_list_dir`. Track `current_dir` in
+      `ui_browser.rs`, update title banner to show the current path, and
+      navigate into subdirectories on `<Enter>` without exiting the browser.
 
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
@@ -4181,6 +4223,20 @@ have been resolved and archived.
       3. Verified via Step 63 in `ports/python/tests/test_editor.py`
          (`test_bug_2_7_94_about_screen_version_attribution_and_centering`) and
          Step 65 in `tests/test_editor_headless.py --python`.
+  - [ ] **Bug 2.7.95: Tier 1 Directory Browser Missing Highlight Bar `<Tab>`
+    Navigation & Mode Hint**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2.
+    - *Issue*: In `ports/python/se/editor.py` (`action_directory_browser`) and
+      `ports/python/se/ui.py` (`render_directory_workspace`):
+      1. *Missing Highlight Bar Mode*: Pressing `<Tab>` in the filename input
+         field does not activate directory listing highlight bar navigation or
+         display `[TAB]=Edit Name  [Enter]=OK`.
+      2. *Highlight Traversal & Directory Navigation*: Arrow key navigation
+         across grid cells and pressing `<Enter>` to enter a highlighted
+         subdirectory (or `../`) is not implemented.
+    - *Required Fix*: Implement `<Tab>` highlight bar toggle, arrow
+      navigation, on-screen mode hint, and directory traversal on `<Enter>` in
+      `action_directory_browser` and `render_directory_workspace`.
 
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,
@@ -5717,6 +5773,22 @@ have been resolved and archived.
     - *Resolution*: Updated `GRID_WIDTH = 78` in `SeUiBrowser.pas` to generate
       canonical 78-character `===` and `---` divider rules and centered title
       padding per Section 7.5 and Section 15.3.
+  - [ ] **Bug 2.9.7: Tier 1 Directory Browser Missing Subdirectory Trailing
+    Slash & Interactive Navigation**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2.
+    - *Issue*: In `ports/pascal/src/SeHal.pas` (`HalStorageListDir`) and
+      `ports/pascal/src/SeUiBrowser.pas`:
+      1. *Missing Subdirectory Trailing Slash*: Subdirectories are added
+         without a trailing `/` separator.
+      2. *Omission of Parent Directory (`../`)*: All `.` entries are skipped,
+         omitting `../`.
+      3. *Static Working Directory & Header*: Scans hardcoded `'.'` and
+         displays static `OPEN FILE (DIRECTORY)`.
+      4. *Highlight Bar & Text Box Navigation*: Pressing `<Enter>` on a
+         directory entry does not navigate into the directory.
+    - *Required Fix*: Add `../` and append `/` to directory entries in
+      `HalStorageListDir`. Track `currentDir` in `SeUiBrowser.pas`, display
+      active path in title banner, and navigate on `<Enter>`.
 
 ---
 
