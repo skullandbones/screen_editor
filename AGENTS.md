@@ -425,7 +425,7 @@ Linux commands. Any attempt to use these commands is a critical violation.
 
 ## 4. Multi-Agent Workspace Architecture & On-boarding
 
-To allow multiple autonomous agents (e.g. `agy1`, `agy2`, `agy3`) to work
+To allow multiple autonomous agents (e.g. `agy1` through `agy11`) to work
 concurrently without colliding, the project uses isolated git worktrees
 and dedicated development branches.
 
@@ -434,13 +434,22 @@ and dedicated development branches.
   `projects/experiment/src/screen_editor`
   Dedicated solely to the `master` branch. Agents must never perform active
   feature development directly inside this directory.
-- **Agent Worktrees**:
+- **Agent Worktrees & Subsystem Responsibilities**:
   `projects/experiment/src/se.com_dev/agy<N>_dev`
   Each agent operates within its own dedicated directory checked out to its
-  corresponding dev branch: `agy<N>_dev_branch`.
-  - `agy1` -> `src/se.com_dev/agy1_dev` on `agy1_dev_branch`
-  - `agy2` -> `src/se.com_dev/agy2_dev` on `agy2_dev_branch`
-  - `agy3` -> `src/se.com_dev/agy3_dev` on `agy3_dev_branch`
+  corresponding dev branch (`agy<N>_dev_branch`). Specific subsystem
+  responsibilities are assigned as follows:
+  - `agy1` -> NEXT variants (`SE_NEXT.COM`, `SE.NEX`, `.se`, `dot_se`)
+  - `agy2` -> Linux C (`se-linux`, native POSIX C profile)
+  - `agy3` -> Linux Python (`se-py`, Python 3 native profile)
+  - `agy4` -> SEC.COM C CP/M-80 (CP/M 2.2 C profile)
+  - `agy5` -> SE.COM Z80 assembly CP/M-80 (core assembly, memory, paging)
+  - `agy6` -> UI_UX_DESIGN.md and docs (design specification & documentation)
+  - `agy7` -> Linux Rust (`se-rs`, native Rust profile)
+  - `agy8` -> Linux Pascal (`se-pas`, Free Pascal native profile)
+  - `agy9` -> Linux ADA (`se-ada`, GNAT Ada native profile)
+  - `agy10` -> Linux Algol-68 (`se-a68`, Algol 68 native profile)
+  - `agy11` -> SE.CMD CP/M-86 (16-bit CP/M-86 x86 assembly profile)
 - **Workspace-Isolated Storage**:
   `src/se.com_dev/agy<N>_dev/disks/`
   Each agent operates on its own isolated disk image (`disks/hd1k_combo.img`)
@@ -503,8 +512,8 @@ When initializing a new agent instance (e.g. `agy3`):
 The following branches are strictly protected from deletion, history
 rewriting (force pushes), and rogue direct commits:
 * `master`
-* `agy*_dev_branch` (e.g. `agy1_dev_branch`, `agy2_dev_branch`,
-  `agy3_dev_branch`)
+* `agy*_dev_branch` (e.g. `agy1_dev_branch`, `agy2_dev_branch`, ...,
+  `agy11_dev_branch`)
 
 Enforced by:
 1. Server-side `pre-receive` hook on Colossus (`/git_repos/screen_editor.git`).
