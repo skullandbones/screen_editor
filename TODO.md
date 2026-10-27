@@ -5612,6 +5612,16 @@ have been resolved and archived.
     - *Resolution*: Align Step 5 assertions in `test_sec_bugs_2_8_52_to_57.py`
       to verify that canceling Open File preserves the active document, and
       verify that `Ctrl+W` resets the document to `(Untitled)`.
+  - [x] **Bug 2.8.73: Large File Size Test Suite Missing `--sec` Parameter**:
+    - *Reference*: `tests/test_large_file_sizes.py:187-240`.
+    - *Issue*: When running `tests/test_large_file_sizes.py --sec`, execution
+      aborted with `TypeError: run_single_size_test() got an unexpected keyword
+      argument 'use_sec'`. In addition, `target_name`, `target_cpm`, and
+      `cmd_name` were referenced in `run_single_size_test()` without prior
+      definition.
+    - *Resolution*: Add `use_sec=False` parameter to `run_single_size_test()`,
+      forward `use_sec` to `find_paths()`, and define `target_name`,
+      `target_cpm`, and `cmd_name` appropriately for `SEC.COM` vs `SE.COM`.
 
 ---
 
