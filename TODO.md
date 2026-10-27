@@ -5661,7 +5661,7 @@ have been resolved and archived.
       `ModalConfirmReplace` routines in `SeUiModal.pas` conforming to
       Section 8.3 metrics, and integrate `[A]ll` and `[R]everse` actions in
       `DoCtrlRReplace`.
-  - [ ] **Bug 2.9.3: Goto Line Modal Dialog Omits Centered Description Line**:
+  - [x] **Bug 2.9.3: Goto Line Modal Dialog Omits Centered Description Line**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1585-1600`).
     - *Issue*: `ModalGotoLine` in `ports/pascal/src/SeUiModal.pas` draws the
       `Goto line: [ ]` input field directly on row 4 (`top + 3`) and leaves
@@ -5670,9 +5670,9 @@ have been resolved and archived.
     - *Root Cause*: `ModalGotoLine` positioned the input prompt at `top + 3`
       instead of `top + 4`, skipping the first body line of the Archetype C
       modal frame.
-    - *Planned Resolution*: Render `Enter line number to jump to` centered on
-      `top + 3`, position `Goto line: [ ]` on `top + 4`, and maintain footer
-      on `top + 5`.
+    - *Resolution*: Rendered `Enter line number to jump to` centered on
+      `top + 3`, positioned `Goto line: [     ]` on `top + 4`, and kept
+      action footer on `top + 5`.
   - [x] **Bug 2.9.4: Editor Mode Missing Ctrl+Z Plugin Manager Keybinding**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.3 (`line 753`), Section 10
       (`line 1977`), Section 15.7 (`line 2970`).

@@ -504,9 +504,9 @@ end;
 function ModalGotoLine: Boolean;
 var
   activeRows, activeCols, availRows, top, left, width, height: Byte;
-  maxVis, innerW, fPad: Cardinal;
+  maxVis, innerW, fPad, dPad: Cardinal;
   fieldCol: Byte;
-  footer, s: string;
+  footer, s, desc: string;
   buf: TBytes;
   cursorPos, target, cr, cc, tot, clamped, newRow, tRows, half: Cardinal;
   k: Byte;
@@ -527,7 +527,13 @@ begin
   innerW := width - 2;
 
   ModalDrawFrame(top, left, width, height, 'Goto Line');
-  HalConsoleLocate(top + 3, left + 16);
+
+  desc := 'Enter line number to jump to';
+  dPad := (innerW - Length(desc)) div 2;
+  HalConsoleLocate(top + 3, left + 1 + dPad);
+  HalConsolePuts(desc);
+
+  HalConsoleLocate(top + 4, left + 16);
   HalConsolePuts('Goto line: ');
 
   fieldCol := left + 27;
@@ -539,7 +545,7 @@ begin
   SetLength(buf, 0);
   cursorPos := 0;
   HalConsoleSetCursorVis(1);
-  DrawInputField(top + 3, fieldCol, buf, cursorPos, maxVis);
+  DrawInputField(top + 4, fieldCol, buf, cursorPos, maxVis);
 
   repeat
     k := HalKeyboardGetKey;
@@ -559,7 +565,7 @@ begin
       if cursorPos > 0 then
       begin
         Dec(cursorPos);
-        DrawInputField(top + 3, fieldCol, buf, cursorPos, maxVis);
+        DrawInputField(top + 4, fieldCol, buf, cursorPos, maxVis);
       end;
     end
     else if k = KEY_RIGHT then
@@ -567,7 +573,7 @@ begin
       if cursorPos < Cardinal(Length(buf)) then
       begin
         Inc(cursorPos);
-        DrawInputField(top + 3, fieldCol, buf, cursorPos, maxVis);
+        DrawInputField(top + 4, fieldCol, buf, cursorPos, maxVis);
       end;
     end
     else if (k = KEY_HOME) or (k = KEY_CTRL_A) then
@@ -575,7 +581,7 @@ begin
       if cursorPos > 0 then
       begin
         cursorPos := 0;
-        DrawInputField(top + 3, fieldCol, buf, cursorPos, maxVis);
+        DrawInputField(top + 4, fieldCol, buf, cursorPos, maxVis);
       end;
     end
     else if (k = KEY_END) or (k = KEY_CTRL_E) then
@@ -583,7 +589,7 @@ begin
       if cursorPos < Cardinal(Length(buf)) then
       begin
         cursorPos := Length(buf);
-        DrawInputField(top + 3, fieldCol, buf, cursorPos, maxVis);
+        DrawInputField(top + 4, fieldCol, buf, cursorPos, maxVis);
       end;
     end
     else if (k = KEY_BS) or (k = KEY_BS_ALT) then
@@ -592,7 +598,7 @@ begin
       begin
         Delete(buf, cursorPos - 1, 1);
         Dec(cursorPos);
-        DrawInputField(top + 3, fieldCol, buf, cursorPos, maxVis);
+        DrawInputField(top + 4, fieldCol, buf, cursorPos, maxVis);
       end;
     end
     else if (k = KEY_DEL) or (k = KEY_CTRL_D) then
@@ -600,7 +606,7 @@ begin
       if cursorPos < Cardinal(Length(buf)) then
       begin
         Delete(buf, cursorPos, 1);
-        DrawInputField(top + 3, fieldCol, buf, cursorPos, maxVis);
+        DrawInputField(top + 4, fieldCol, buf, cursorPos, maxVis);
       end;
     end
     else if (k >= Ord('0')) and (k <= Ord('9')) and
@@ -608,7 +614,7 @@ begin
     begin
       Insert(k, buf, cursorPos);
       Inc(cursorPos);
-      DrawInputField(top + 3, fieldCol, buf, cursorPos, maxVis);
+      DrawInputField(top + 4, fieldCol, buf, cursorPos, maxVis);
     end;
   until False;
 
