@@ -18,6 +18,7 @@
 #ifndef __CPM__
 #include <strings.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include <fnmatch.h>
 #ifndef FNM_CASEFOLD
 #define FNM_CASEFOLD 0
@@ -62,6 +63,8 @@ int ui_browser_add_entry(const char *name, uint32_t size, uint8_t is_dir)
 #endif
 
 #ifndef __CPM__
+static char s_linux_current_dir[512] = ".";
+
 static int compare_entries(const void *a, const void *b)
 {
     const browser_entry_t *ea = (const browser_entry_t *)a;
@@ -69,6 +72,8 @@ static int compare_entries(const void *a, const void *b)
     if (ea->is_dir != eb->is_dir) {
         return eb->is_dir - ea->is_dir;
     }
+    if (strcmp(ea->filename, "../") == 0) return -1;
+    if (strcmp(eb->filename, "../") == 0) return 1;
     return strcasecmp(ea->filename, eb->filename);
 }
 #endif
@@ -264,7 +269,7 @@ void ui_browser_refresh_directory(const char *mask)
 {
     ui_browser_clear_entries();
 #ifdef __linux__
-    hal_linux_scan_directory(".");
+    hal_linux_scan_directory(s_linux_current_dir);
     if (mask && mask[0] != '\0' && (strchr(mask, '*') || strchr(mask, '?'))) {
         int i, write_idx = 0;
         for (i = 0; i < s_browser_count; i++) {
@@ -605,7 +610,7 @@ static void format_browser_title(char *buf, const char *op_str)
     *p++ = ')';
     *p = '\0';
 #else
-    snprintf(buf, 80, "%s (DIRECTORY)", op_str);
+    snprintf(buf, 80, "%s (DIRECTORY - %s)", op_str, s_linux_current_dir);
 #endif
 }
 
@@ -866,13 +871,54 @@ static int browser_handle_enter(int mode, char *selected_filename,
 #else
     if (strchr(s_in_buf, '*') || strchr(s_in_buf, '?')) {
         ui_browser_refresh_directory(s_in_buf);
-        return -1;
+        return -2;
     }
 #ifdef __linux__
-    if (s_in_buf[strlen(s_in_buf) - 1] == '/') {
-        hal_linux_scan_directory(s_in_buf);
-        s_in_buf[0] = '\0';
-        return -1;
+    {
+        char target_path[1024];
+        struct stat st;
+        int is_dir = 0;
+        size_t in_len = strlen(s_in_buf);
+
+        if (strcmp(s_in_buf, "../") == 0 || strcmp(s_in_buf, "..") == 0) {
+            is_dir = 1;
+            strcpy(target_path, "..");
+        } else if (in_len > 0 && s_in_buf[in_len - 1] == '/') {
+            char clean_sub[256];
+            strncpy(clean_sub, s_in_buf, sizeof(clean_sub) - 1);
+            clean_sub[sizeof(clean_sub) - 1] = '\0';
+            clean_sub[in_len - 1] = '\0';
+            if (clean_sub[0] == '/') {
+                snprintf(target_path, sizeof(target_path), "%s", clean_sub);
+            } else {
+                snprintf(target_path, sizeof(target_path), "%s/%s",
+                         s_linux_current_dir, clean_sub);
+            }
+            is_dir = 1;
+        } else {
+            if (s_in_buf[0] == '/') {
+                snprintf(target_path, sizeof(target_path), "%s", s_in_buf);
+            } else {
+                snprintf(target_path, sizeof(target_path), "%s/%s",
+                         s_linux_current_dir, s_in_buf);
+            }
+            if (stat(target_path, &st) == 0 && S_ISDIR(st.st_mode)) {
+                is_dir = 1;
+            }
+        }
+
+        if (is_dir) {
+            if (chdir(target_path) == 0) {
+                if (getcwd(s_linux_current_dir,
+                           sizeof(s_linux_current_dir)) == NULL) {
+                    snprintf(s_linux_current_dir,
+                             sizeof(s_linux_current_dir), "%s", target_path);
+                }
+            }
+            s_in_buf[0] = '\0';
+            ui_browser_refresh_directory(NULL);
+            return -2;
+        }
     }
 #endif
     {
@@ -977,6 +1023,9 @@ static int ui_browser_workspace(int mode, char *selected_filename,
     }
     s_cursor_pos = (uint8_t)strlen(s_in_buf);
 #else
+    if (getcwd(s_linux_current_dir, sizeof(s_linux_current_dir)) == NULL) {
+        strcpy(s_linux_current_dir, ".");
+    }
     if (selected_filename && selected_filename[0] != '\0') {
         snprintf(s_in_buf, IN_BUF_CAP, "%s", selected_filename);
     } else if (mode == BROWSER_MODE_SAVE && g_current_filename[0] != '\0') {
@@ -1051,6 +1100,9 @@ static int ui_browser_workspace(int mode, char *selected_filename,
             }
         } else if (k == KEY_ENTER || k == '\n' || k == '\r') {
             int res;
+#ifndef __CPM__
+            uint8_t was_hl = s_hl_active;
+#endif
             hal_console_show_cursor();
             g_need_screen_render = 1;
             if (s_in_buf[0] == '\0') {
@@ -1067,9 +1119,19 @@ static int ui_browser_workspace(int mode, char *selected_filename,
                 reset_browser_input_prefix();
             }
             s_cur_page = 0;
-            s_hl_active = 0;
             s_hl_index = 0;
+#ifndef __CPM__
+            if (was_hl) {
+                s_hl_active = 1;
+                s_hl_auto_mode = 1;
+            } else {
+                s_hl_active = 0;
+                s_hl_auto_mode = 0;
+            }
+#else
+            s_hl_active = 0;
             s_hl_auto_mode = 0;
+#endif
             s_cursor_pos = (uint8_t)strlen(s_in_buf);
             need_full_render = 1;
             continue;

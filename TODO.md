@@ -2672,8 +2672,8 @@ have been resolved and archived.
       querying with viewport clamping only for `MODE_NATIVE`). Validated via
       `test_bug_2_4_59_default_80x24_geometry_invariance` in
       `tests/test_linux_native.py`.
-  - [ ] **Bug 2.4.60: Tier 1 Directory Browser Missing Subdirectory Trailing
-    Slash & Interactive Navigation**:
+  - [x] **Bug 2.4.60: Tier 1 Directory Browser Missing Subdirectory Trailing
+    Slash & Interactive Navigation [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2.
     - *Issue*: In `src/hal/linux/hal_linux_storage.c`
       (`hal_linux_scan_directory`) and `src/core/ui_browser.c`:
@@ -2696,6 +2696,12 @@ have been resolved and archived.
       in the title banner (`OPEN FILE (DIRECTORY - /path/to/dir)`), and
       implement directory traversal on `<Enter>` for both highlight bar and
       input field.
+    - *Resolution*: Appended `/` to subdirectory entries and included `../`
+      when not at filesystem root in `src/hal/linux/hal_linux_storage.c`.
+      Tracked `s_linux_current_dir` and updated title banner in
+      `src/core/ui_browser.c`. Handled directory navigation on `<Enter>` in
+      both highlight bar mode and filename text input box. Validated via
+      `tests/test_directory_navigation.py --se-linux`.
 
 ### 2.5 Profile 5: CP/M-86 Profile (`SE.CMD`)
 - **Target Platform**: 8086 / 8088 Personal Computer & CP/M-86 environments.

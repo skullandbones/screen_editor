@@ -95,6 +95,10 @@ void hal_linux_scan_directory(const char *dir_path)
         return;
     }
 
+    if (strcmp(clean_dir, "/") != 0) {
+        ui_browser_add_entry("../", 0, 1);
+    }
+
     while ((dir = readdir(d)) != NULL) {
         uint32_t size = 0;
         uint8_t is_dir = 0;
@@ -111,7 +115,13 @@ void hal_linux_scan_directory(const char *dir_path)
                 is_dir = 1;
             }
         }
-        ui_browser_add_entry(dir->d_name, size, is_dir);
+        if (is_dir) {
+            char dir_name[260];
+            snprintf(dir_name, sizeof(dir_name), "%s/", dir->d_name);
+            ui_browser_add_entry(dir_name, size, 1);
+        } else {
+            ui_browser_add_entry(dir->d_name, size, 0);
+        }
     }
     closedir(d);
 }

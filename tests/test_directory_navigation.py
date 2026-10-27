@@ -161,9 +161,10 @@ def run_navigation_test(profile_key: str, bin_path: str, env_extra=None):
                     b"[TAB]=Edit Name" in clean or b"[Enter]=OK" in clean
                 ), f"Missing highlight mode hint in prompt:\n{clean!r}"
 
-                # 5. Press Enter on highlighted 'subdir_a/' to navigate down
-                # Since directories are listed first, subdir_a/ should be at
-                # index 0. If subdir_a/ is at index 0, Enter enters it.
+                # 5. Move highlight to 'subdir_a/' (index 1, after '../') and
+                # press Enter to navigate down.
+                os.write(master, b"\x1b[C")
+                time.sleep(0.1)
                 os.write(master, b"\r")
                 out = read_available(master, 0.5)
                 clean = clean_ansi(out)
@@ -222,6 +223,9 @@ def run_navigation_test(profile_key: str, bin_path: str, env_extra=None):
                 # 9. Test text box navigation: type 'subdir_b/' + Enter
                 # First switch back to text box via <Tab>
                 os.write(master, b"\t")
+                time.sleep(0.1)
+                # Clear any text in the input box using backspaces
+                os.write(master, b"\x7f" * 10)
                 time.sleep(0.1)
                 # Type directory name 'subdir_b/' and Enter
                 os.write(master, b"subdir_b/\r")
