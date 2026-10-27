@@ -5621,7 +5621,7 @@ have been resolved and archived.
   ANSI VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-pas` (produces `se-pas`, verified via
   `make test-pascal` and `python3 tests/test_linux_native.py --pascal`).
-- **Status**: Active Defect Remediation (Bugs 2.9.1–2.9.6 Identified).
+- **Status**: All Identified Defects Resolved (Bugs 2.9.1–2.9.6 Remediated).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.9.1: Find Text Modal Layout, Missing Case Toggle & Block Fill**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1534-1565`),
@@ -5643,7 +5643,7 @@ have been resolved and archived.
       `Ctrl+I`, updated modal framing and footer to canonical 50x7 layout,
       pre-filled active block text, repeated stored pattern on empty `<Enter>`,
       and distinguished `'Pattern Not Found'` vs `'Search Completed'`.
-  - [ ] **Bug 2.9.2: Replace Modals Non-Conforming Layout & Missing Actions**:
+  - [x] **Bug 2.9.2: Replace Modals Non-Conforming Layout & Missing Actions**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1500-1514`,
       `lines 1567-1584`).
     - *Issue*: `DoCtrlRReplace` in `ports/pascal/src/SeSearch.pas` invokes
@@ -5657,10 +5657,12 @@ have been resolved and archived.
     - *Root Cause*: `SeSearch.pas` reused generic Archetype B/C dialog helpers
       instead of implementing dedicated 50x7 `Replace Text` and `Replace
       Confirmation` modal routines.
-    - *Planned Resolution*: Implement dedicated `ModalPromptReplaceText` and
+    - *Resolution*: Implemented dedicated `ModalPromptReplaceText` and
       `ModalConfirmReplace` routines in `SeUiModal.pas` conforming to
-      Section 8.3 metrics, and integrate `[A]ll` and `[R]everse` actions in
-      `DoCtrlRReplace`.
+      canonical 50x7 framing and Archetype B/C specification. Wired
+      `DoCtrlRReplace` in `SeSearch.pas` to route through `DoCtrlFFind`,
+      prompt with `ModalPromptReplaceText`, and support `[Y]es`, `[N]o`,
+      `[A]ll`, and `[R]everse` options. Validated via `make test-pascal`.
   - [x] **Bug 2.9.3: Goto Line Modal Dialog Omits Centered Description Line**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1585-1600`).
     - *Issue*: `ModalGotoLine` in `ports/pascal/src/SeUiModal.pas` draws the

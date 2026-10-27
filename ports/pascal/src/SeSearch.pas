@@ -359,19 +359,19 @@ procedure DoCtrlRReplace;
 var
   k: Byte;
   mRow, mCol, qLen, repLen, curLen, tailLen: Cardinal;
-  replaceCount: Cardinal;
+  er, ec, replaceCount: Cardinal;
   curLine, newLine: TBytes;
   res: Byte;
-  replaceAll: Boolean;
+  replaceAll, hasMatch: Boolean;
 begin
-  k := ModalPromptText('Search & Replace', 'Find: ', GSearchQuery, 40);
-  if (k <> KEY_ENTER) or (GSearchQuery = '') then
+  DoCtrlFFind;
+  if GSearchQuery = '' then
   begin
     RenderAllLines;
     Exit;
   end;
 
-  k := ModalPromptText('Search & Replace', 'Replace: ', GReplaceStr, 40);
+  k := ModalPromptReplaceText(GReplaceStr);
   if k <> KEY_ENTER then
   begin
     RenderAllLines;
@@ -383,21 +383,41 @@ begin
   replaceCount := 0;
   replaceAll := False;
 
-  while FindNextFrom(GCurRow, GCurCol, GSearchQuery, GSearchCaseSensitive,
-                     mRow, mCol) do
+  if GetBlockMode = BLOCK_MODE_SOLIDIFIED then
+  begin
+    GetNormBounds(mRow, mCol, er, ec);
+    hasMatch := True;
+  end
+  else
+    hasMatch := FindNextFrom(GCurRow, GCurCol, GSearchQuery,
+                             GSearchCaseSensitive, mRow, mCol);
+
+  while hasMatch do
   begin
     JumpAndHighlightMatch(mRow, mCol, qLen);
 
     if not replaceAll then
     begin
-      res := ModalConfirm('Replace String',
-        'Replace this occurrence of "' + GSearchQuery + '"?',
-        'Replace?');
+      res := ModalConfirmReplace;
       if res = MODAL_RES_CANCEL then
         Break;
       if res = MODAL_RES_NO then
       begin
         GCurCol := mCol + qLen;
+        hasMatch := FindNextFrom(GCurRow, GCurCol, GSearchQuery,
+                                 GSearchCaseSensitive, mRow, mCol);
+        Continue;
+      end;
+      if res = MODAL_RES_ALL then
+        replaceAll := True;
+      if res = MODAL_RES_REV then
+      begin
+        if mCol > 0 then
+          GCurCol := mCol - 1
+        else
+          GCurCol := 0;
+        hasMatch := FindNextFrom(GCurRow, GCurCol, GSearchQuery,
+                                 GSearchCaseSensitive, mRow, mCol);
         Continue;
       end;
     end;
@@ -422,6 +442,9 @@ begin
     UnpackLine(mRow);
     GTargetVisCol := CalcVisualCol;
     UpdateHorizontalPan;
+
+    hasMatch := FindNextFrom(GCurRow, GCurCol, GSearchQuery,
+                             GSearchCaseSensitive, mRow, mCol);
   end;
 
   CancelBlock;

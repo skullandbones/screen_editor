@@ -11,6 +11,8 @@ const
   MODAL_RES_YES    = 1;
   MODAL_RES_NO     = 2;
   MODAL_RES_CANCEL = 3;
+  MODAL_RES_ALL    = 4;
+  MODAL_RES_REV    = 5;
   MODAL_BOX_WIDTH  = 50;
 
 procedure ModalDrawFrame(top, left, width, height: Byte;
@@ -21,8 +23,10 @@ procedure ModalFileNotFound(const filename: string);
 function ModalConfirm(const title, desc, question: string): Byte;
 function ModalConfirmOverwrite: Byte;
 function ModalConfirmSaveChanges: Byte;
+function ModalConfirmReplace: Byte;
 function ModalPromptText(const title, promptLabel: string;
   var bufStr: string; maxLen: Cardinal): Byte;
+function ModalPromptReplaceText(var AReplaceStr: string): Byte;
 function ModalGotoLine: Boolean;
 
 implementation
@@ -358,6 +362,66 @@ begin
   until False;
 end;
 
+function ModalConfirmReplace: Byte;
+var
+  activeRows, activeCols, availRows, top, left, width, height: Byte;
+  innerW, dPad, qPad, oPad: Cardinal;
+  desc, question, opts: string;
+  k: Byte;
+begin
+  HalConsoleGetSize(activeRows, activeCols);
+  width := MODAL_BOX_WIDTH;
+  height := 7;
+  availRows := activeRows - 1;
+  if availRows > height then
+    top := ((availRows - height) div 2) + 1
+  else
+    top := 1;
+  if activeCols > width then
+    left := ((activeCols - width) div 2) + 1
+  else
+    left := 1;
+  innerW := width - 2;
+
+  ModalDrawFrame(top, left, width, height, 'Replace Confirmation');
+
+  desc := 'Match found for search pattern in text';
+  dPad := (innerW - Length(desc)) div 2;
+  HalConsoleLocate(top + 3, left + 1 + dPad);
+  HalConsolePuts(desc);
+
+  question := 'Replace this occurrence?';
+  qPad := (innerW - Length(question)) div 2;
+  HalConsoleLocate(top + 4, left + 1 + qPad);
+  HalConsoleSetAttr(ATTR_BOLD);
+  HalConsolePuts(question);
+  HalConsoleSetAttr(ATTR_NORMAL);
+
+  opts := '[Y]es  [N]o  [A]ll  [R]everse   [ESC]=Cancel';
+  oPad := (innerW - Length(opts)) div 2;
+  HalConsoleLocate(top + 5, left + 1 + oPad);
+  HalConsolePuts(opts);
+
+  HalConsoleSetCursorVis(1);
+  HalConsoleLocate(top + 4, left + 1 + qPad + Length(question));
+
+  repeat
+    k := HalKeyboardGetKey;
+    if k = 0 then Continue;
+
+    if (k = Ord('y')) or (k = Ord('Y')) or (k = KEY_ENTER) then
+      Exit(MODAL_RES_YES);
+    if (k = Ord('n')) or (k = Ord('N')) then
+      Exit(MODAL_RES_NO);
+    if (k = Ord('a')) or (k = Ord('A')) then
+      Exit(MODAL_RES_ALL);
+    if (k = Ord('r')) or (k = Ord('R')) or (k = Ord('p')) or (k = Ord('P')) then
+      Exit(MODAL_RES_REV);
+    if k = KEY_ESC then
+      Exit(MODAL_RES_CANCEL);
+  until False;
+end;
+
 procedure DrawInputField(row, col: Byte; const buf: TBytes;
   cursorPos, maxVis: Cardinal);
 var
@@ -497,6 +561,121 @@ begin
       Insert(k, buf, cursorPos);
       Inc(cursorPos);
       DrawInputField(top + 3, fieldCol, buf, cursorPos, maxVis);
+    end;
+  until False;
+end;
+
+function ModalPromptReplaceText(var AReplaceStr: string): Byte;
+var
+  activeRows, activeCols, availRows, top, left, width, height: Byte;
+  maxVis, innerW, fPad, dPad: Cardinal;
+  fieldCol: Byte;
+  desc, footer: string;
+  buf: TBytes;
+  cursorPos: Cardinal;
+  k: Byte;
+begin
+  HalConsoleGetSize(activeRows, activeCols);
+  width := MODAL_BOX_WIDTH;
+  height := 7;
+  maxVis := 28;
+  availRows := activeRows - 1;
+  if availRows > height then
+    top := ((availRows - height) div 2) + 1
+  else
+    top := 1;
+  if activeCols > width then
+    left := ((activeCols - width) div 2) + 1
+  else
+    left := 1;
+  innerW := width - 2;
+
+  ModalDrawFrame(top, left, width, height, 'Replace Text');
+
+  desc := 'Enter replacement text to substitute for match';
+  dPad := (innerW - Length(desc)) div 2;
+  HalConsoleLocate(top + 3, left + 1 + dPad);
+  HalConsolePuts(desc);
+
+  HalConsoleLocate(top + 4, left + 2);
+  HalConsolePuts('Replace with: ');
+  fieldCol := left + 16;
+
+  footer := '[Enter]=Replace     [ESC]=Cancel';
+  fPad := (innerW - Length(footer)) div 2;
+  HalConsoleLocate(top + 5, left + 1 + fPad);
+  HalConsolePuts(footer);
+
+  SetLength(buf, Length(AReplaceStr));
+  if Length(AReplaceStr) > 0 then
+    Move(AReplaceStr[1], buf[0], Length(AReplaceStr));
+  if Cardinal(Length(buf)) > 63 then
+    SetLength(buf, 63);
+  cursorPos := Length(buf);
+
+  HalConsoleSetCursorVis(1);
+  DrawInputField(top + 4, fieldCol, buf, cursorPos, maxVis);
+
+  repeat
+    k := HalKeyboardGetKey;
+    if k = 0 then Continue;
+
+    if (k = KEY_ENTER) or (k = KEY_ESC) then
+    begin
+      SetLength(AReplaceStr, Length(buf));
+      if Length(buf) > 0 then
+        Move(buf[0], AReplaceStr[1], Length(buf));
+      Exit(k);
+    end;
+
+    if k = KEY_LEFT then
+    begin
+      if cursorPos > 0 then
+      begin
+        Dec(cursorPos);
+        DrawInputField(top + 4, fieldCol, buf, cursorPos, maxVis);
+      end;
+    end
+    else if k = KEY_RIGHT then
+    begin
+      if cursorPos < Cardinal(Length(buf)) then
+      begin
+        Inc(cursorPos);
+        DrawInputField(top + 4, fieldCol, buf, cursorPos, maxVis);
+      end;
+    end
+    else if (k = KEY_HOME) or (k = KEY_CTRL_A) then
+    begin
+      cursorPos := 0;
+      DrawInputField(top + 4, fieldCol, buf, cursorPos, maxVis);
+    end
+    else if (k = KEY_END) or (k = KEY_CTRL_E) then
+    begin
+      cursorPos := Length(buf);
+      DrawInputField(top + 4, fieldCol, buf, cursorPos, maxVis);
+    end
+    else if (k = KEY_BS) or (k = KEY_BS_ALT) then
+    begin
+      if cursorPos > 0 then
+      begin
+        Delete(buf, cursorPos - 1, 1);
+        Dec(cursorPos);
+        DrawInputField(top + 4, fieldCol, buf, cursorPos, maxVis);
+      end;
+    end
+    else if (k = KEY_DEL) or (k = KEY_CTRL_D) then
+    begin
+      if cursorPos < Cardinal(Length(buf)) then
+      begin
+        Delete(buf, cursorPos, 1);
+        DrawInputField(top + 4, fieldCol, buf, cursorPos, maxVis);
+      end;
+    end
+    else if (k >= $20) and (k <= $7E) and (Cardinal(Length(buf)) < 63) then
+    begin
+      Insert(k, buf, cursorPos);
+      Inc(cursorPos);
+      DrawInputField(top + 4, fieldCol, buf, cursorPos, maxVis);
     end;
   until False;
 end;
