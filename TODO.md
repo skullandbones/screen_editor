@@ -4235,8 +4235,8 @@ have been resolved and archived.
       3. Verified via Step 63 in `ports/python/tests/test_editor.py`
          (`test_bug_2_7_94_about_screen_version_attribution_and_centering`) and
          Step 65 in `tests/test_editor_headless.py --python`.
-  - [ ] **Bug 2.7.95: Tier 1 Directory Browser Missing Highlight Bar `<Tab>`
-    Navigation & Mode Hint**:
+  - [x] **Bug 2.7.95: Tier 1 Directory Browser Missing Highlight Bar `<Tab>`
+    Navigation & Mode Hint [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2.
     - *Issue*: In `ports/python/se/editor.py` (`action_directory_browser`) and
       `ports/python/se/ui.py` (`render_directory_workspace`):
@@ -4249,6 +4249,11 @@ have been resolved and archived.
     - *Required Fix*: Implement `<Tab>` highlight bar toggle, arrow
       navigation, on-screen mode hint, and directory traversal on `<Enter>` in
       `action_directory_browser` and `render_directory_workspace`.
+    - *Resolution*: Implemented `<Tab>` highlight bar toggle, reverse-video
+      cell rendering, dynamic mode hint (`[TAB]=Edit Name  [Enter]=OK`), arrow
+      key grid navigation, and directory traversal on `<Enter>` in
+      `ports/python/se/ui.py` and `ports/python/se/editor.py`. Validated via
+      `tests/test_directory_navigation.py --python`.
 
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,

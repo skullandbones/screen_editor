@@ -332,6 +332,8 @@ class UIRenderer:
         buf: DocumentBuffer,
         format_cpm: bool = True,
         geometry_str: str = "80x24",
+        hl_active: bool = False,
+        hl_index: int = 0,
     ):
         """
         Render full-screen Tier 1 Directory Browser workspace.
@@ -370,10 +372,19 @@ class UIRenderer:
         for r in range(grid_rows):
             r_files = page_files[r * num_cols : (r + 1) * num_cols]
             if r_files:
-                line_items = [
-                    f[: col_width - 1].ljust(col_width) for f in r_files
-                ]
-                grid_lines.append("  " + "".join(line_items).rstrip())
+                line_parts = []
+                for c, f in enumerate(r_files):
+                    item_idx = r * num_cols + c
+                    disp = f[: col_width - 1].ljust(col_width)
+                    if hl_active and item_idx == hl_index:
+                        bar_len = min(12, len(disp))
+                        bar = (
+                            f"\x1b[7m{disp[:bar_len]}\x1b[0m{disp[bar_len:]}"
+                        )
+                        line_parts.append(bar)
+                    else:
+                        line_parts.append(disp)
+                grid_lines.append("  " + "".join(line_parts).rstrip())
             elif r == 0 and not files:
                 grid_lines.append("  [No files found on current drive]")
             else:
@@ -406,10 +417,15 @@ class UIRenderer:
         }
         verb = verb_map.get(mode, "open")
         prompt_prefix = f"  Enter filename to {verb}: ["
-        box_width = min(30, max(12, cols - len(prompt_prefix) - 6))
+        box_width = min(20, max(12, cols - len(prompt_prefix) - 30))
         offset = max(0, cursor_pos - box_width + 1)
         visible_text = input_text[offset : offset + box_width].ljust(box_width)
-        prompt_line = f"{prompt_prefix} {visible_text} ]"
+        mode_hint = (
+            "  [TAB]=Edit Name  [Enter]=OK"
+            if hl_active
+            else "  [TAB]=Select File"
+        )
+        prompt_line = f"{prompt_prefix} {visible_text} ]{mode_hint}"
 
         esc_line = (
             "  [ESC]=Cancel  [d:][u:][pattern] to list (e.g. B:, C1:, *.TXT)"
@@ -440,8 +456,11 @@ class UIRenderer:
         self.render_status_bar(
             buf, geometry_str=geometry_str, is_editor=False
         )
-        self.term.locate(prompt_screen_row, prompt_cursor_col)
-        self.term.show_cursor()
+        if hl_active:
+            self.term.hide_cursor()
+        else:
+            self.term.locate(prompt_screen_row, prompt_cursor_col)
+            self.term.show_cursor()
         self.term.flush()
 
     def render_directory_prompt(
@@ -450,6 +469,7 @@ class UIRenderer:
         input_text: str,
         cursor_pos: int,
         grid_rows: Optional[int] = None,
+        hl_active: bool = False,
     ):
         """
         Redraw only prompt row and update hardware cursor in-place,
@@ -473,10 +493,15 @@ class UIRenderer:
         }
         verb = verb_map.get(mode, "open")
         prompt_prefix = f"  Enter filename to {verb}: ["
-        box_width = min(30, max(12, cols - len(prompt_prefix) - 6))
+        box_width = min(20, max(12, cols - len(prompt_prefix) - 30))
         offset = max(0, cursor_pos - box_width + 1)
         visible_text = input_text[offset : offset + box_width].ljust(box_width)
-        prompt_line = f"{prompt_prefix} {visible_text} ]"
+        mode_hint = (
+            "  [TAB]=Edit Name  [Enter]=OK"
+            if hl_active
+            else "  [TAB]=Select File"
+        )
+        prompt_line = f"{prompt_prefix} {visible_text} ]{mode_hint}"
 
         cursor_offset = cursor_pos - offset
         prompt_cursor_col = len(prompt_prefix) + cursor_offset + 3
@@ -484,6 +509,10 @@ class UIRenderer:
         self.term.locate(prompt_screen_row, 1)
         self.term.write("~" + prompt_line)
         self.term.clear_eol()
-        self.term.locate(prompt_screen_row, prompt_cursor_col)
+        if hl_active:
+            self.term.hide_cursor()
+        else:
+            self.term.locate(prompt_screen_row, prompt_cursor_col)
+            self.term.show_cursor()
         self.term.flush()
 

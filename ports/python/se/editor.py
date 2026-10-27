@@ -534,6 +534,8 @@ class Editor:
         input_text = initial_text
         cursor_pos = len(input_text)
         page_idx = 0
+        hl_active = False
+        hl_index = 0
         fmt_cpm = self.buffer.format_cpm
         geometry_str = f"{self.terminal.cols}x{self.terminal.rows}"
         if geometry_str not in ("80x24", "120x40"):
@@ -576,6 +578,8 @@ class Editor:
                     buf=self.buffer,
                     format_cpm=fmt_cpm,
                     geometry_str=geometry_str,
+                    hl_active=hl_active,
+                    hl_index=hl_index,
                 )
                 need_full_render = False
             else:
@@ -584,6 +588,7 @@ class Editor:
                     input_text=input_text,
                     cursor_pos=cursor_pos,
                     grid_rows=grid_rows,
+                    hl_active=hl_active,
                 )
 
             key = self.terminal.get_key()
@@ -592,7 +597,58 @@ class Editor:
 
             if key == KEY_ESC:
                 return None
-            elif key == KEY_ENTER:
+            elif key == KEY_TAB:
+                if all_entries:
+                    hl_active = not hl_active
+                    if hl_active:
+                        hl_index = 0
+                        start_idx = page_idx * page_capacity
+                        if start_idx + hl_index < len(all_entries):
+                            input_text = all_entries[start_idx + hl_index]
+                            cursor_pos = len(input_text)
+                    need_full_render = True
+                continue
+
+            if hl_active:
+                start_idx = page_idx * page_capacity
+                page_files_len = min(
+                    page_capacity, len(all_entries) - start_idx
+                )
+                prev_hl = hl_index
+                if key == KEY_LEFT and hl_index > 0:
+                    hl_index -= 1
+                elif key == KEY_RIGHT and hl_index + 1 < page_files_len:
+                    hl_index += 1
+                elif key == KEY_UP and hl_index >= num_cols:
+                    hl_index -= num_cols
+                elif key == KEY_DOWN and hl_index + num_cols < page_files_len:
+                    hl_index += num_cols
+
+                if hl_index != prev_hl:
+                    input_text = all_entries[start_idx + hl_index]
+                    cursor_pos = len(input_text)
+                    need_full_render = True
+                    continue
+
+                if key != KEY_ENTER:
+                    if key in (KEY_PGUP, KEY_CTRL_U):
+                        if page_idx > 0:
+                            page_idx -= 1
+                            hl_index = 0
+                            need_full_render = True
+                    elif key in (KEY_PGDN, KEY_CTRL_V):
+                        if (page_idx + 1) * page_capacity < len(all_entries):
+                            page_idx += 1
+                            hl_index = 0
+                            need_full_render = True
+                    elif 32 <= key <= 126:
+                        hl_active = False
+                        input_text += chr(key)
+                        cursor_pos = len(input_text)
+                        need_full_render = True
+                    continue
+
+            if key == KEY_ENTER:
                 cleaned = input_text.strip()
                 if not cleaned:
                     continue
@@ -626,15 +682,30 @@ class Editor:
                 )
                 if os.path.isdir(target):
                     current_dir = target
-                    input_text = ""
-                    cursor_pos = 0
+                    try:
+                        os.chdir(current_dir)
+                    except OSError:
+                        pass
                     page_idx = 0
+                    hl_index = 0
+                    all_entries = self._get_dir_entries(
+                        current_dir, filter_pattern
+                    )
+                    if hl_active and all_entries:
+                        input_text = all_entries[0]
+                    else:
+                        input_text = ""
+                    cursor_pos = len(input_text)
                     need_full_render = True
                     continue
                 if mode in ("open", "insert") and not os.path.isfile(target):
                     self.modal.show_file_not_found(cleaned)
                     need_full_render = True
                     continue
+                try:
+                    os.chdir(current_dir)
+                except OSError:
+                    pass
                 return (target, fmt_cpm)
             elif key == KEY_PGUP or key == KEY_CTRL_U:
                 if page_idx > 0:
@@ -655,13 +726,13 @@ class Editor:
                 cursor_pos = 0
             elif key in (KEY_END, KEY_CTRL_E):
                 cursor_pos = len(input_text)
-            elif key == KEY_BACKSPACE:
+            elif key in (KEY_BACKSPACE, KEY_DELETE):
                 if cursor_pos > 0:
                     input_text = (
                         input_text[: cursor_pos - 1] + input_text[cursor_pos:]
                     )
                     cursor_pos -= 1
-            elif key in (KEY_DELETE, KEY_CTRL_D):
+            elif key == KEY_CTRL_D:
                 if cursor_pos < len(input_text):
                     input_text = (
                         input_text[:cursor_pos] + input_text[cursor_pos + 1 :]

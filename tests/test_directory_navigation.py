@@ -226,7 +226,7 @@ def run_navigation_test(profile_key: str, bin_path: str, env_extra=None):
                 os.write(master, b"\t")
                 time.sleep(0.1)
                 # Clear any text in the input box using backspaces
-                os.write(master, b"\x7f" * 10)
+                os.write(master, b"\x08" * 10 + b"\x7f" * 10)
                 time.sleep(0.1)
                 # Type directory name 'subdir_b/' and Enter
                 os.write(master, b"subdir_b/\r")
