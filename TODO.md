@@ -5622,6 +5622,15 @@ have been resolved and archived.
     - *Resolution*: Add `use_sec=False` parameter to `run_single_size_test()`,
       forward `use_sec` to `find_paths()`, and define `target_name`,
       `target_cpm`, and `cmd_name` appropriately for `SEC.COM` vs `SE.COM`.
+  - [x] **Bug 2.8.74: Large File Paging Test Suite Missing `--sec` Parameter**:
+    - *Reference*: `tests/test_large_file_paging.py:89-135`.
+    - *Issue*: When running `tests/test_large_file_paging.py --sec`, execution
+      aborted with `TypeError: run_paging_test() got an unexpected keyword
+      argument 'use_sec'`. In addition, `target_cpm` and `cmd_name` were
+      referenced without initialization.
+    - *Resolution*: Add `use_sec=False` parameter to `run_paging_test()`,
+      forward `use_sec` to `find_paths()`, and initialize `target_name`,
+      `target_cpm`, and `cmd_name` based on the `use_sec` flag.
 
 ---
 

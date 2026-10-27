@@ -89,11 +89,14 @@ def drain_all(master_fd, quiet_time=0.2):
     return buf
 
 
-def run_paging_test(num_lines, ramdrive_mode="OFF"):
+def run_paging_test(num_lines, ramdrive_mode="OFF", use_sec=False):
     (
         emu_bin, rom_file, img_file, se_bin,
         cpmcp_bin, cpmrm_bin, cpmls_bin,
-    ) = find_paths()
+    ) = find_paths(use_sec=use_sec)
+    target_name = "SEC.COM" if use_sec else "SE.COM"
+    target_cpm = f"0:{target_name}"
+    cmd_name = "sec" if use_sec else "se"
     test_file = f"/tmp/SHORT{num_lines}.TXT"
     saved_file = f"/tmp/SHORT{num_lines}_SAVED.TXT"
     cpm_user = f"0:S{num_lines}.TXT"
