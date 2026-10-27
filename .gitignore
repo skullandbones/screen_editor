@@ -17,8 +17,11 @@
 SE
 se-linux
 se-rs
+se-pas
 ports/rust/target/
 ports/rust/Cargo.lock
+ports/pascal/build/
+*.ppu
 *.PRL
 *.OVL
 *.prl
