@@ -56,7 +56,8 @@ TARGET_RUST = se-rs
 TARGET_ADA = se-ada
 RUST_SRCS = $(wildcard ports/rust/src/*.rs) ports/rust/Cargo.toml
 ADA_SRCS = $(wildcard ports/ada/src/*.ad[sb])
-GNATMAKE ?= $(TOOLS_ROOT)/gnat/bin/gnatmake
+GNATMAKE ?= $(if $(wildcard $(TOOLS_ROOT)/gnat/bin/gnatmake),\
+	$(TOOLS_ROOT)/gnat/bin/gnatmake,gnatmake)
 C_CORE_SRCS = src/core/buffer.c src/core/memory.c src/core/editor.c \
 	src/core/block.c src/core/search.c src/core/ui_render.c \
 	src/core/ui_modal.c src/core/ui_browser.c src/core/config.c \
