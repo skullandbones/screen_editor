@@ -41,6 +41,7 @@ procedure DoDeleteBlock;
 procedure DoCopyBlock;
 procedure DoMoveBlock;
 procedure DoBlockMenuPopup;
+function GetSelectedBlockText: string;
 
 implementation
 
@@ -309,6 +310,24 @@ begin
     end
     else
       ALines[r - sr] := Copy(line, 0, len);
+  end;
+end;
+
+function GetSelectedBlockText: string;
+var
+  lines: TLines;
+  s: string;
+begin
+  Result := '';
+  if GBlock.block_mode = BLOCK_MODE_OFF then
+    Exit;
+  ExtractBlockText(lines);
+  if Length(lines) > 0 then
+  begin
+    SetLength(s, Length(lines[0]));
+    if Length(lines[0]) > 0 then
+      Move(lines[0][0], s[1], Length(lines[0]));
+    Result := s;
   end;
 end;
 

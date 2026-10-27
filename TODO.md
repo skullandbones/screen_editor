@@ -5623,7 +5623,7 @@ have been resolved and archived.
   `make test-pascal` and `python3 tests/test_linux_native.py --pascal`).
 - **Status**: Active Defect Remediation (Bugs 2.9.1–2.9.6 Identified).
 - **Active Defects & Issue Tracking**:
-  - [ ] **Bug 2.9.1: Find Text Modal Layout, Missing Case Toggle & Block Fill**:
+  - [x] **Bug 2.9.1: Find Text Modal Layout, Missing Case Toggle & Block Fill**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1534-1565`),
       Section 10.
     - *Issue*: `DoCtrlFFind` in `ports/pascal/src/SeSearch.pas` displays static
@@ -5639,10 +5639,10 @@ have been resolved and archived.
     - *Root Cause*: `DoCtrlFFind` implemented a static case-insensitive prompt
       without tracking case sensitivity state, ignored `KEY_TAB`, and lacked
       block pre-fill and wrap-around match accounting.
-    - *Planned Resolution*: Implement case sensitivity toggle on `KEY_TAB` /
-      `Ctrl+I`, update modal framing and footer to canonical 50x7 layout,
-      pre-fill active block text, repeat stored pattern on empty `<Enter>`, and
-      distinguish `'Pattern Not Found'` vs `'Search Completed'`.
+    - *Resolution*: Implemented case sensitivity toggle on `KEY_TAB` /
+      `Ctrl+I`, updated modal framing and footer to canonical 50x7 layout,
+      pre-filled active block text, repeated stored pattern on empty `<Enter>`,
+      and distinguished `'Pattern Not Found'` vs `'Search Completed'`.
   - [ ] **Bug 2.9.2: Replace Modals Non-Conforming Layout & Missing Actions**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1500-1514`,
       `lines 1567-1584`).

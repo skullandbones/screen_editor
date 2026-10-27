@@ -10,6 +10,8 @@ uses
 var
   GSearchQuery: string = '';
   GReplaceStr: string = '';
+  GSearchCaseSensitive: Boolean = False;
+  GHadPreviousMatch: Boolean = False;
 
 procedure DoCtrlFFind;
 procedure DoCtrlNNext;
@@ -20,8 +22,8 @@ implementation
 uses
   SeHal, SeBlock, SeUiModal, SeUiRender, SeEditor;
 
-function FindSubsliceCi(const AHaystack: TBytes; const ANeedle: TBytes;
-  AStartIdx: Cardinal; out AMatchIdx: Cardinal): Boolean;
+function FindSubslice(const AHaystack: TBytes; const ANeedle: TBytes;
+  AStartIdx: Cardinal; ACaseSens: Boolean; out AMatchIdx: Cardinal): Boolean;
 var
   hLen, nLen, i, j: Cardinal;
   matched: Boolean;
@@ -39,10 +41,13 @@ begin
     begin
       bH := AHaystack[i + j];
       bN := ANeedle[j];
-      if (bH >= Ord('a')) and (bH <= Ord('z')) then
-        Dec(bH, 32);
-      if (bN >= Ord('a')) and (bN <= Ord('z')) then
-        Dec(bN, 32);
+      if not ACaseSens then
+      begin
+        if (bH >= Ord('a')) and (bH <= Ord('z')) then
+          Dec(bH, 32);
+        if (bN >= Ord('a')) and (bN <= Ord('z')) then
+          Dec(bN, 32);
+      end;
       if bH <> bN then
       begin
         matched := False;
@@ -59,7 +64,8 @@ begin
 end;
 
 function FindNextFrom(AStartRow, AStartCol: Cardinal;
-  const AQuery: string; out AMatchRow, AMatchCol: Cardinal): Boolean;
+  const AQuery: string; ACaseSens: Boolean;
+  out AMatchRow, AMatchCol: Cardinal): Boolean;
 var
   qBytes, line: TBytes;
   cr, cc, tot, r, cStart, col: Cardinal;
@@ -81,7 +87,7 @@ begin
       cStart := AStartCol
     else
       cStart := 0;
-    if FindSubsliceCi(line, qBytes, cStart, col) then
+    if FindSubslice(line, qBytes, cStart, ACaseSens, col) then
     begin
       AMatchRow := r;
       AMatchCol := col;
@@ -92,7 +98,7 @@ begin
   for r := 0 to AStartRow do
   begin
     line := GetLineBytes(r);
-    if FindSubsliceCi(line, qBytes, 0, col) then
+    if FindSubslice(line, qBytes, 0, ACaseSens, col) then
     begin
       AMatchRow := r;
       AMatchCol := col;
@@ -160,7 +166,7 @@ procedure DoCtrlFFind;
 var
   activeRows, activeCols, availRows, top, left, width, height: Byte;
   maxVis, innerW, fPad, descPad: Cardinal;
-  desc, footer: string;
+  desc, footer, blkText: string;
   buf: TBytes;
   cursorPos, mRow, mCol: Cardinal;
   k: Byte;
@@ -182,19 +188,33 @@ begin
 
   ModalDrawFrame(top, left, width, height, 'Find Text');
 
-  desc := 'Case-Insensitive Search';
+  if GSearchCaseSensitive then
+    desc := 'Search Pattern: [Case Sensitive  ]'
+  else
+    desc := 'Search Pattern: [Case Insensitive]';
   descPad := (innerW - Length(desc)) div 2;
   HalConsoleLocate(top + 3, left + 1 + descPad);
   HalConsolePuts(desc);
 
-  footer := '[Enter]=Find          [ESC]=Cancel';
+  footer := '[Enter]=Find   [Tab]=Toggle Case   [ESC]=Cancel';
   fPad := (innerW - Length(footer)) div 2;
   HalConsoleLocate(top + 5, left + 1 + fPad);
   HalConsolePuts(footer);
 
-  SetLength(buf, Length(GSearchQuery));
-  if Length(GSearchQuery) > 0 then
+  blkText := GetSelectedBlockText;
+  if blkText <> '' then
+  begin
+    SetLength(buf, Length(blkText));
+    Move(blkText[1], buf[0], Length(blkText));
+  end
+  else if Length(GSearchQuery) > 0 then
+  begin
+    SetLength(buf, Length(GSearchQuery));
     Move(GSearchQuery[1], buf[0], Length(GSearchQuery));
+  end
+  else
+    SetLength(buf, 0);
+
   if Cardinal(Length(buf)) > 63 then
     SetLength(buf, 63);
   cursorPos := Length(buf);
@@ -214,7 +234,18 @@ begin
 
     if k = KEY_ENTER then Break;
 
-    if k = KEY_LEFT then
+    if (k = KEY_TAB) or (k = 9) then
+    begin
+      GSearchCaseSensitive := not GSearchCaseSensitive;
+      if GSearchCaseSensitive then
+        desc := 'Search Pattern: [Case Sensitive  ]'
+      else
+        desc := 'Search Pattern: [Case Insensitive]';
+      HalConsoleLocate(top + 3, left + 1 + descPad);
+      HalConsolePuts(desc);
+      DrawFindField(top, left, buf, cursorPos, maxVis);
+    end
+    else if k = KEY_LEFT then
     begin
       if cursorPos > 0 then
       begin
@@ -267,17 +298,30 @@ begin
 
   if Length(buf) = 0 then
   begin
-    RenderAllLines;
-    Exit;
-  end;
-
-  SetLength(GSearchQuery, Length(buf));
-  Move(buf[0], GSearchQuery[1], Length(buf));
-
-  if FindNextFrom(GCurRow, GCurCol, GSearchQuery, mRow, mCol) then
-    JumpAndHighlightMatch(mRow, mCol, Length(GSearchQuery))
+    if GSearchQuery = '' then
+    begin
+      RenderAllLines;
+      Exit;
+    end;
+  end
   else
   begin
+    SetLength(GSearchQuery, Length(buf));
+    Move(buf[0], GSearchQuery[1], Length(buf));
+    GHadPreviousMatch := False;
+  end;
+
+  if FindNextFrom(GCurRow, GCurCol, GSearchQuery, GSearchCaseSensitive,
+                  mRow, mCol) then
+  begin
+    GHadPreviousMatch := True;
+    JumpAndHighlightMatch(mRow, mCol, Length(GSearchQuery));
+  end
+  else if GHadPreviousMatch then
+    ModalAlert('Search Completed', 'Search completed.', '')
+  else
+  begin
+    CancelBlock;
     RenderAllLines;
     ModalAlert('Pattern Not Found', 'Pattern not found.', '');
   end;
@@ -295,10 +339,17 @@ begin
   end;
 
   qLen := Length(GSearchQuery);
-  if FindNextFrom(GCurRow, GCurCol + 1, GSearchQuery, mRow, mCol) then
-    JumpAndHighlightMatch(mRow, mCol, qLen)
+  if FindNextFrom(GCurRow, GCurCol + 1, GSearchQuery, GSearchCaseSensitive,
+                  mRow, mCol) then
+  begin
+    GHadPreviousMatch := True;
+    JumpAndHighlightMatch(mRow, mCol, qLen);
+  end
+  else if GHadPreviousMatch then
+    ModalAlert('Search Completed', 'Search completed.', '')
   else
   begin
+    CancelBlock;
     RenderAllLines;
     ModalAlert('Pattern Not Found', 'Pattern not found.', '');
   end;
@@ -332,7 +383,8 @@ begin
   replaceCount := 0;
   replaceAll := False;
 
-  while FindNextFrom(GCurRow, GCurCol, GSearchQuery, mRow, mCol) do
+  while FindNextFrom(GCurRow, GCurCol, GSearchQuery, GSearchCaseSensitive,
+                     mRow, mCol) do
   begin
     JumpAndHighlightMatch(mRow, mCol, qLen);
 
