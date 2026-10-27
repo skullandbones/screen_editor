@@ -117,24 +117,28 @@ make all
 make se-next-cpm       # NextCPM 80-column binary (SE_NEXT.COM)
 make se-next-native    # Native NextZXOS binaries (SE.NEX, .se)
 
-# 3. Build plugins only (ROT13, WORDCNT, BEAUTIFY, FATFS, etc.):
+# 3. Build native Linux targets:
+make se-pas            # Linux native Free Pascal binary (se-pas)
+
+# 4. Build plugins only (ROT13, WORDCNT, BEAUTIFY, FATFS, etc.):
 make plugins
 
-# 4. Create CP/M disk image and inject SE.COM and plugins:
+# 5. Create CP/M disk image and inject SE.COM and plugins:
 make image
 
-# 5. Check binary footprints and ABI conformance:
+# 6. Check binary footprints and ABI conformance:
 make check-tpa
 make check-plugins
 make check-lines
 
-# 6. Run test suites:
-make test          # Fast sanity integration test
-make test-conformity  # Full regression suite
-make test-monkey   # Drunken monkey chaos / fuzz test suite
-make view-monkey   # Launch visual HTML / TUI session player
+# 7. Run test suites:
+make test              # Fast sanity integration test
+make test-conformity   # Full regression suite
+make test-monkey       # Drunken monkey chaos / fuzz test suite
+make test-pascal       # Linux Native Pascal automated test suite
+make view-monkey       # Launch visual HTML / TUI session player
 
-# 7. Clean build artifacts:
+# 8. Clean build artifacts:
 make clean
 ```
 
@@ -476,6 +480,143 @@ PATH="../../tools/zesarux:$PATH" python3 tools/demo_next.py --target all
 
 ---
 
+## Linux Native Free Pascal Profile (`se-pas`)
+
+The repository includes a native Linux port of SE written in Free Pascal
+(`ports/pascal/src/`), providing a high-performance native terminal binary
+(`se-pas`) that runs directly on Linux without emulators while conforming
+100% to the canonical look and feel specified in
+[`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+### 1. Toolchain Installation
+
+The Pascal profile requires the Free Pascal Compiler (`fpc`), version 3.2.0
+or later (version 3.2.2 recommended).
+
+#### Option A: Host Package Manager
+
+Install the Free Pascal compiler using your Linux distribution package
+manager:
+
+* **Ubuntu / Debian / Linux Mint**:
+  ```bash
+  sudo apt-get update
+  sudo apt-get install -y fpc
+  ```
+
+* **Fedora / RHEL**:
+  ```bash
+  sudo dnf install -y fpc
+  ```
+
+* **Arch Linux / Manjaro**:
+  ```bash
+  sudo pacman -S --needed fpc
+  ```
+
+#### Option B: Standalone / Workspace Pre-bundled Toolchain
+
+If operating within an isolated development environment where `sudo` is
+unavailable, Free Pascal can be unpacked into the project retro tools
+directory at `<tools_directory>/fpc` (e.g. `../../tools/fpc` or `tools/fpc`).
+
+The build system (`Makefile`) automatically detects and uses the compiler at
+`$(TOOLS_DIR)/fpc/bin/fpc` if present, falling back to system `fpc` in `PATH`.
+
+#### Verify Installation
+
+Confirm that the Free Pascal compiler is operational:
+
+```bash
+fpc -iV
+```
+
+### 2. Building the Pascal SE Editor (`se-pas`)
+
+From the repository root:
+
+```bash
+# Compile se-pas using the detected or system Free Pascal compiler:
+make se-pas
+
+# Or explicitly pass the path to the FPC compiler binary:
+make se-pas FPC=/path/to/fpc
+
+# Or pass a custom TOOLS_DIR:
+make se-pas TOOLS_DIR=../../tools
+```
+
+The resulting executable is generated as `./se-pas` in the workspace root.
+Compiled units (`*.ppu`) and object files (`*.o`) are placed in
+`ports/pascal/build/`.
+
+To clean Pascal build artifacts:
+
+```bash
+make clean
+```
+
+### 3. Running `se-pas`
+
+Launch the native editor directly from your terminal:
+
+```bash
+# Open editor with an empty scratchpad:
+./se-pas
+
+# Open a specific file at Line 1:
+./se-pas document.txt
+
+# Open a file and jump directly to Line 42:
+./se-pas document.txt:42
+
+# Specify a custom configuration file:
+./se-pas --config my_custom.cfg document.txt
+
+# Display CLI help:
+./se-pas --help
+```
+
+#### Key Capabilities & Design Conformance
+
+* **Geometry Modes**: Supports `80x24` baseline, `120x40` extended console, and
+  `NATIVE` terminal modes with dynamic `SIGWINCH` resize handling.
+* **Full VT100 / ANSI Engine**: Complete keyboard escape burst parser, raw
+  termios console lifecycle, and non-blocking input handling.
+* **Canonical UI Workspaces**: Splash screen, 22-line Help screen, 9-line About
+  box, Extended Memory Map, Configuration Manager, and Directory Browser.
+* **Editing & Block Operations**: In-place block marking (`Ctrl+K`), copy, move,
+  delete, search & replace (`Ctrl+F`, `Ctrl+N`, `Ctrl+R`), and auto-indent.
+* **Built-in Plugins**: Built-in ROT13, Word Count, and Code Beautifier
+  executable via the Archetype D Plugin Palette dialog (`Ctrl+P`).
+
+### 4. Running Pascal SE Test Cases
+
+The Pascal profile is validated using the standardized Linux native automated
+test harness (`tests/test_linux_native.py`), which executes 42 rigorous tests
+verifying terminal lifecycles, viewport alignment, horizontal panning quanta,
+status bar invariance, modal dialog geometry, file I/O, search & replace, and
+block operations.
+
+#### Running Tests via Make
+
+```bash
+# Build se-pas and execute the automated Pascal test suite:
+make test-pascal
+```
+
+#### Running Tests via Python Harness Directly
+
+```bash
+# Run the automated test suite targeting the Pascal profile:
+python3 tests/test_linux_native.py --pascal
+
+# Test a specific custom binary path:
+python3 tests/test_linux_native.py --pascal --bin ./se-pas
+```
+
+---
+
 ## Project Structure
 
 ```
@@ -486,8 +627,15 @@ screen_editor/
 ├── CODING_GUIDELINES.md    # Coding and formatting standards
 ├── requirements.txt        # Python dependencies for tests & tools
 ├── SE.COM                  # Assembled CP/M binary
+├── se-pas                  # Linux native Free Pascal binary
 ├── src/
 │   └── se.asm              # 100% Z80 assembly editor implementation
+├── ports/                  # Native multi-language platform ports
+│   ├── pascal/             # Free Pascal native Linux profile (se-pas)
+│   │   ├── build/          # Compiled Free Pascal unit outputs (.ppu, .o)
+│   │   └── src/            # Pascal units (SeBuffer, SeHal, SeUiRender, etc.)
+│   ├── python/             # Python 3 native Linux profile
+│   └── rust/               # Rust native Linux profile (se-rs)
 ├── plugins/                # Modular CP/M 3 plugin subsystem (PRL / OVL)
 │   ├── build_plugins.py    # Reference plugin packaging script
 │   ├── PLUGIN_ABI.md       # Plugin architecture and ABI specification
