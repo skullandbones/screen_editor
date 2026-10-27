@@ -97,7 +97,6 @@ const char *cpm_parse_fat_path(const char *path, uint8_t *out_unit)
     }
     return NULL;
 }
-#endif
 
 static void resolve_fat_path(char *dst, const char *src)
 {
@@ -120,6 +119,7 @@ static void set_fat_doc_path(const char *path)
     cpm_format_fat_filename(g_doc_fat_unit, g_doc_fat_path);
     g_doc_modified = 0;
 }
+#endif
 
 static void fill_fcb_field(char *dst, const char *src, uint8_t len)
 {

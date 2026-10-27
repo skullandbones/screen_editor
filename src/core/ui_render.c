@@ -974,8 +974,6 @@ void show_mem_info_screen(void)
     char line1[44];
     char line2[44];
     const char *mem_lines[6];
-    int k;
-    uint8_t prev_splash = g_is_splash_screen;
     snprintf(line1, sizeof(line1), "       Free Virtual Slots: %u",
              (unsigned)mem_get_free_slots());
     snprintf(line2, sizeof(line2), "       Free Document Buffer: %u KB",

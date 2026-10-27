@@ -502,6 +502,7 @@ static void format_fat_selection(char *dst, const char *src)
     }
     strcpy(p, src);
 }
+#endif
 
 static void reset_browser_input_prefix(void)
 {
@@ -521,6 +522,7 @@ static void reset_browser_input_prefix(void)
 #endif
 }
 
+#ifdef __CPM__
 static int handle_fat_nav(const char *fat_p)
 {
     const char *filt = NULL;
