@@ -760,7 +760,6 @@ begin
           fname := UiBrowserInsertDialog;
           if fname <> '' then
           begin
-            CancelBlock;
             GetCurPos(cr, sc);
             PackLine(cr);
             FileInsert(fname);

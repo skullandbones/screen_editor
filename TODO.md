@@ -5687,7 +5687,7 @@ have been resolved and archived.
     - *Resolution*: Defined `KEY_CTRL_Z = $1A` in `SeConfig.pas` and added
       `KEY_CTRL_Z` dispatch handler in `SeEditor.pas` to invoke
       `PluginManagerUi`, restore cursor visibility, and redraw lines.
-  - [ ] **Bug 2.9.5: Premature Block Cancellation on Copy/Move and Insert**:
+  - [x] **Bug 2.9.5: Premature Block Cancellation on Copy/Move and Insert**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.6 (`lines 935-940`),
       Section 9.3 (`lines 1719-1726`), Section 10.
     - *Issue*: In `ports/pascal/src/SeBlock.pas`, `DoCopyBlock` cancels block
@@ -5698,9 +5698,10 @@ have been resolved and archived.
     - *Root Cause*: `DoCopyBlock` and `DoMoveBlock` unconditionally set
       `GBlock.block_mode := BLOCK_MODE_OFF`, and `FileInsert` callers invoked
       `CancelBlock` prematurely.
-    - *Planned Resolution*: Preserve block bounds in `DoCopyBlock`, relocate
-      block bounds to target text in `DoMoveBlock`, and solidify inserted file
-      spans in `FileInsert` without premature cancellation.
+    - *Resolution*: Preserved solidified block selection in `DoCopyBlock`,
+      re-established block bounds around moved text at destination in
+      `DoMoveBlock`, and eliminated premature `CancelBlock` calls prior to
+      `FileInsert` in `DoBlockMenuPopup` and `KEY_CTRL_O`.
   - [x] **Bug 2.9.6: File Browser Rules Truncated to 69 Instead of 78 Columns**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5 (`lines 880-920`),
       Section 7.6 (`line 941`), Section 15.3 (`lines 2695-2735`).

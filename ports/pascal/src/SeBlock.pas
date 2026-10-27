@@ -379,10 +379,13 @@ var
 begin
   if GBlock.block_mode = BLOCK_MODE_OFF then
     Exit;
+  if GBlock.block_mode = BLOCK_MODE_SELECTING then
+    SolidifyBlock;
   PackLine(GCurRow);
   ExtractBlockText(blkLines);
   InsertExtractedBlock(blkLines);
-  GBlock.block_mode := BLOCK_MODE_OFF;
+  GBlock.block_mode := BLOCK_MODE_SOLIDIFIED;
+  NormalizeBlockBounds;
   RenderAllLines;
 end;
 
@@ -390,9 +393,12 @@ procedure DoMoveBlock;
 var
   blkLines: TLines;
   bsr, bsc, ber, bec, cr, cc: Cardinal;
+  startR, startC, endR, endC: Cardinal;
 begin
   if GBlock.block_mode = BLOCK_MODE_OFF then
     Exit;
+  if GBlock.block_mode = BLOCK_MODE_SELECTING then
+    SolidifyBlock;
 
   GetNormBounds(bsr, bsc, ber, bec);
   GetCurPos(cr, cc);
@@ -406,8 +412,10 @@ begin
   PackLine(GCurRow);
   ExtractBlockText(blkLines);
   DoDeleteBlock;
+  GetCurPos(startR, startC);
   InsertExtractedBlock(blkLines);
-  GBlock.block_mode := BLOCK_MODE_OFF;
+  GetCurPos(endR, endC);
+  SetBlockBounds(BLOCK_MODE_SOLIDIFIED, startR, startC, endR, endC);
   RenderAllLines;
 end;
 
@@ -566,7 +574,6 @@ begin
       fname := UiBrowserInsertDialog;
       if fname <> '' then
       begin
-        CancelBlock;
         GetCurPos(cr, sc);
         PackLine(cr);
         FileInsert(fname);
