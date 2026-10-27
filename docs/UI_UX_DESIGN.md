@@ -1071,6 +1071,13 @@ content blocks rather than top-aligned text.
      - The filename input box is automatically populated in-place with the
        currently highlighted filename (prefixed with the active `<Drive><User>:`
        in CP/M mode).
+     - Subdirectory Navigation via Highlight Bar:
+       On platforms with hierarchical directory structures (Linux, Next native,
+       and VFS plugins), directory entries are identified with a trailing
+       separator (`/` or `\`). Pressing `<Enter>` while highlighting a
+       directory entry (e.g. `../` or `subdir/`) navigates into that directory,
+       refreshes the listing, and updates the title banner. Only pressing
+       `<Enter>` on a regular file submits it for loading.
      - The highlight bar can be navigated across the multi-column file grid
        using the cursor keys (`<Left>`, `<Right>`, `<Up>`, `<Down>`), updating
        both the highlighted cell and the filename text box in-place without
@@ -2197,6 +2204,39 @@ specific architectural adaptations.
    - Host POSIX Hierarchical Filesystems:
      Linux and modern OSes use hierarchical directory trees (`/path/to/dir`),
      case-sensitive long filenames, symlinks, and arbitrary path extensions.
+   - Subdirectory Identification & Suffix Notation (`/` and `\`):
+     - On hierarchical filesystems (POSIX/Linux `se-linux`, `se-py`, `se-rs`,
+       native Next `SE.NEX`, and foreign VFS plugins `FATFS.PRL` /
+       `NEXTFS.PRL`), directory entries in the file browser grid are explicitly
+       identified by appending a trailing separator:
+       - POSIX / Linux / Next native / FAT VFS: Appends forward slash `/`
+         (e.g. `../`, `bin/`, `docs/`, `src/`).
+       - DOS / CP/M-86 paths (when using DOS conventions): May use backslash
+         `\` (e.g. `..\`, `SUBDIR\`).
+     - Standardizing on trailing `/` provides immediate, unambiguous visual
+       differentiation between regular files and subdirectories without
+       requiring color attributes, preserving full VT100 mono compatibility.
+     - The parent directory entry is consistently listed as `../` (or `..\`) at
+       the beginning of the listing (or index 0).
+   - Interactive Directory Navigation Protocol:
+     - Highlight Bar Navigation (`<Enter>` on a directory entry):
+       When navigating the file grid with `<Tab>` and arrow keys, pressing
+       `<Enter>` while highlighted on a directory entry (ending in `/` or `\`):
+       1. Immediately enters the selected subdirectory (or parent directory
+          when selecting `../`).
+       2. Updates the current working directory path in the title header banner
+          (e.g. `OPEN FILE (DIRECTORY - /home/user/projects/docs)`).
+       3. Resets the directory listing to page 1 (`Page 1/N`), scans the new
+          directory, and positions the highlight bar on the first entry.
+       4. Clears or updates the input text field to reflect the new path,
+          without closing the browser workspace or returning to the editor.
+     - Text Box Navigation:
+       Typing a directory path into the filename input field and pressing
+       `<Enter>` (e.g. `docs/`, `../`, `/tmp/`) re-scans and opens that target
+       directory in the browser rather than attempting to open it as a file.
+     - Confirmation to Open:
+       Only pressing `<Enter>` on a regular file entry (not ending in `/` or
+       `\`) submits the file to be opened into document memory.
    - File Selection UI Adaptation:
      - Native ports adapt the canonical Open/Save directory browser interface
        to support navigating hierarchical paths or entering host paths while
