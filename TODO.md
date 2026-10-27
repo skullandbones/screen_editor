@@ -2878,8 +2878,8 @@ have been resolved and archived.
       the cursor hidden when returning to Splash. Validated via
       `test_bug_2_4_44_about_screen_canonical_layout` and
       `test_bug_2_4_52_about_screen_version_attribution_and_centering`.
-  - [ ] **Bug 2.6.7: Tier 1 Directory Browser Missing Subdirectory Trailing
-    Slash & Interactive Navigation**:
+  - [x] **Bug 2.6.7: Tier 1 Directory Browser Missing Subdirectory Trailing
+    Slash & Interactive Navigation [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2.
     - *Issue*: In `ports/rust/src/hal_linux.rs` (`hal_storage_list_dir`) and
       `ports/rust/src/ui_browser.rs`:
@@ -2896,6 +2896,12 @@ have been resolved and archived.
       to subdirectories in `hal_storage_list_dir`. Track `current_dir` in
       `ui_browser.rs`, update title banner to show the current path, and
       navigate into subdirectories on `<Enter>` without exiting the browser.
+    - *Resolution*: Appended `/` to subdirectory entries and included `../`
+      when not at filesystem root in `ports/rust/src/hal_linux.rs`. Tracked
+      `current_dir`, displayed active path in title banner, populated input box
+      on grid selection, displayed dynamic mode hints, and handled directory
+      traversal on `<Enter>` in `ports/rust/src/ui_browser.rs`. Validated via
+      `tests/test_directory_navigation.py --rust`.
 
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5

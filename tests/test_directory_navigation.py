@@ -168,21 +168,22 @@ def run_navigation_test(profile_key: str, bin_path: str, env_extra=None):
                 os.write(master, b"\r")
                 out = read_available(master, 0.5)
                 clean = clean_ansi(out)
+                clean_last = clean.split(b"OPEN FILE (DIRECTORY")[-1]
 
                 assert (
-                    b"subdir_a" in clean
+                    b"subdir_a" in clean_last
                 ), f"Title or grid missing 'subdir_a':\n{clean!r}"
                 assert (
-                    b"../" in clean
+                    b"../" in clean_last
                 ), f"Parent entry '../' missing in subdir grid:\n{clean!r}"
                 assert (
-                    b"sub_sub/" in clean
+                    b"sub_sub/" in clean_last
                 ), f"Subdirectory 'sub_sub/' missing in grid:\n{clean!r}"
                 assert (
-                    b"file_a.txt" in clean
+                    b"file_a.txt" in clean_last
                 ), f"File 'file_a.txt' missing in grid:\n{clean!r}"
                 assert (
-                    b"file_root.txt" not in clean
+                    b"file_root.txt" not in clean_last
                 ), f"Stale file_root.txt found in subdir_a listing:\n{clean!r}"
 
                 # 6. Navigate further down into 'sub_sub/'

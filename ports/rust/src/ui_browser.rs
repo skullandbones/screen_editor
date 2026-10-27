@@ -81,8 +81,8 @@ fn is_filter_spec(input: &str) -> bool {
     false
 }
 
-fn scan_filtered_files(filter_spec: &str) -> Vec<String> {
-    let raw_list = hal_storage_list_dir(".", MAX_BROWSER_FILES);
+fn scan_filtered_files(dir_path: &str, filter_spec: &str) -> Vec<String> {
+    let raw_list = hal_storage_list_dir(dir_path, MAX_BROWSER_FILES);
     let mut pat = filter_spec;
     while let Some(idx) = pat.find(':') {
         pat = &pat[idx + 1..];
@@ -93,7 +93,11 @@ fn scan_filtered_files(filter_spec: &str) -> Vec<String> {
     let pat_bytes = pat.as_bytes();
     raw_list
         .into_iter()
-        .filter(|name| match_wildcard(pat_bytes, name.as_bytes()))
+        .filter(|name| {
+            name == "../"
+                || name.ends_with('/')
+                || match_wildcard(pat_bytes, name.as_bytes())
+        })
         .collect()
 }
 
@@ -126,6 +130,12 @@ fn render_browser_prompt(
         }
     }
     prompt_line.push(']');
+    let mode_hint = if focus_grid {
+        "  [TAB]=Edit Name  [Enter]=OK"
+    } else {
+        "  [TAB]=Select File"
+    };
+    prompt_line.push_str(mode_hint);
 
     hal_console_locate(top_row + 19, 1);
     hal_console_putc(b'~');
@@ -160,8 +170,11 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
     set_is_splash_screen(1);
     let _guard = PrevBrowserGuard { prev_splash };
 
+    let mut current_dir = std::env::current_dir()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| String::from("."));
     let mut filter_spec = String::from("*.*");
-    let mut files = scan_filtered_files(&filter_spec);
+    let mut files = scan_filtered_files(&current_dir, &filter_spec);
 
     let mut input_buf: Vec<u8> = Vec::new();
     let mut input_pos: usize = 0;
@@ -188,11 +201,11 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
     let double_rule = "=".repeat(GRID_WIDTH - 1);
     let single_rule = "-".repeat(GRID_WIDTH - 1);
 
-    let title = match mode {
-        BROWSER_MODE_SAVE => "SAVE FILE (DIRECTORY)",
-        BROWSER_MODE_SAVE_BLOCK => "SAVE BLOCK (DIRECTORY)",
-        BROWSER_MODE_INSERT => "INSERT FILE (DIRECTORY)",
-        _ => "OPEN FILE (DIRECTORY)",
+    let title_prefix = match mode {
+        BROWSER_MODE_SAVE => "SAVE FILE",
+        BROWSER_MODE_SAVE_BLOCK => "SAVE BLOCK",
+        BROWSER_MODE_INSERT => "INSERT FILE",
+        _ => "OPEN FILE",
     };
 
     loop {
@@ -235,12 +248,21 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
 
             hal_console_locate(top_row + 1, 1);
             hal_console_putc(b'~');
+            let title_full = format!(
+                "{} (DIRECTORY - {})",
+                title_prefix, current_dir
+            );
+            let title = if title_full.len() > GRID_WIDTH.saturating_sub(4) {
+                format!("{}...)", &title_full[..GRID_WIDTH.saturating_sub(8)])
+            } else {
+                title_full
+            };
             let title_pad = (GRID_WIDTH.saturating_sub(title.len())) / 2;
             for _ in 0..(left_pad + title_pad) {
                 hal_console_putc(b' ');
             }
             hal_console_set_attr(ATTR_BOLD);
-            hal_console_puts(title);
+            hal_console_puts(&title);
             hal_console_set_attr(ATTR_NORMAL);
 
             hal_console_locate(top_row + 2, 1);
@@ -395,12 +417,18 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
         if k == KEY_TAB {
             if !files.is_empty() {
                 focus_grid = !focus_grid;
+                if focus_grid {
+                    input_buf.clear();
+                    input_buf.extend_from_slice(files[grid_sel].as_bytes());
+                    input_pos = input_buf.len();
+                }
                 need_full_render = true;
             }
             continue;
         }
 
         if focus_grid {
+            let prev_sel = grid_sel;
             if k == KEY_LEFT {
                 if grid_sel > 0 {
                     grid_sel -= 1;
@@ -425,8 +453,39 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
                 }
                 cur_page = grid_sel / PAGE_ITEMS;
                 need_full_render = true;
-            } else if k == KEY_ENTER {
+            }
+            if grid_sel != prev_sel && grid_sel < files.len() {
+                input_buf.clear();
+                input_buf.extend_from_slice(files[grid_sel].as_bytes());
+                input_pos = input_buf.len();
+            }
+            if k == KEY_ENTER {
                 let selected = files[grid_sel].clone();
+                if selected.ends_with('/') {
+                    let target_path = if selected == "../" {
+                        String::from("..")
+                    } else {
+                        selected.trim_end_matches('/').to_string()
+                    };
+                    if std::env::set_current_dir(&target_path).is_ok() {
+                        if let Ok(new_dir) = std::env::current_dir() {
+                            current_dir =
+                                new_dir.to_string_lossy().into_owned();
+                        }
+                    }
+                    files = scan_filtered_files(&current_dir, &filter_spec);
+                    cur_page = 0;
+                    grid_sel = 0;
+                    input_buf.clear();
+                    if !files.is_empty() {
+                        input_buf.extend_from_slice(files[0].as_bytes());
+                        input_pos = input_buf.len();
+                    } else {
+                        input_pos = 0;
+                    }
+                    need_full_render = true;
+                    continue;
+                }
                 if mode == BROWSER_MODE_SAVE || mode == BROWSER_MODE_SAVE_BLOCK
                 {
                     if hal_storage_file_exists(&selected) != 0 {
@@ -457,7 +516,32 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
             let entered = String::from_utf8_lossy(&input_buf).into_owned();
             if is_filter_spec(&entered) {
                 filter_spec = entered;
-                files = scan_filtered_files(&filter_spec);
+                files = scan_filtered_files(&current_dir, &filter_spec);
+                cur_page = 0;
+                grid_sel = 0;
+                input_buf.clear();
+                input_pos = 0;
+                need_full_render = true;
+                continue;
+            }
+            if entered.ends_with('/')
+                || entered == ".."
+                || std::path::Path::new(&entered).is_dir()
+            {
+                let target_path = if entered == "../" || entered == ".." {
+                    String::from("..")
+                } else if entered.ends_with('/') {
+                    entered.trim_end_matches('/').to_string()
+                } else {
+                    entered
+                };
+                if std::env::set_current_dir(&target_path).is_ok() {
+                    if let Ok(new_dir) = std::env::current_dir() {
+                        current_dir =
+                            new_dir.to_string_lossy().into_owned();
+                    }
+                }
+                files = scan_filtered_files(&current_dir, &filter_spec);
                 cur_page = 0;
                 grid_sel = 0;
                 input_buf.clear();

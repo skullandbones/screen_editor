@@ -485,6 +485,15 @@ pub fn hal_storage_list_dir(path: &str, max_entries: usize) -> Vec<String> {
     let mut dirs = Vec::new();
     let mut files = Vec::new();
 
+    let is_root = if let Ok(canon) = fs::canonicalize(dir_path) {
+        canon.to_str() == Some("/")
+    } else {
+        dir_path == "/"
+    };
+    if !is_root {
+        dirs.push(String::from("../"));
+    }
+
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') {
@@ -492,17 +501,23 @@ pub fn hal_storage_list_dir(path: &str, max_entries: usize) -> Vec<String> {
         }
         let full_path = entry.path();
         if full_path.is_dir() {
-            dirs.push(name);
+            dirs.push(format!("{}/", name));
         } else if full_path.is_file() {
             files.push(name);
         }
     }
 
     let cmp_ci = |a: &String, b: &String| {
-        a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase())
+        if a == "../" {
+            std::cmp::Ordering::Less
+        } else if b == "../" {
+            std::cmp::Ordering::Greater
+        } else {
+            a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase())
+        }
     };
     dirs.sort_by(cmp_ci);
-    files.sort_by(cmp_ci);
+    files.sort_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
 
     let mut out = Vec::new();
     for d in dirs {
