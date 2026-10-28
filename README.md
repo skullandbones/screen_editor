@@ -30,14 +30,59 @@ communicating over **Minicom** or any standard VT100/ANSI terminal emulator.
 
 ## Toolchain & Build Environment
 
-`SE.COM` and its companion plugin subsystem are built using the following
-tools:
+`SE.COM`, `SEC.COM`, and the companion plugin subsystem are built using the
+following tools:
 * **`z88dk-z80asm`**: Z80 macro assembler used to assemble `SE.COM` and
   assembly plugins (4K, 8K, 16K, 32K classes).
-* **`z88dk` (`zcc`)**: ANSI C cross-compiler used to build the FAT filesystem
-  plugin (`plugins/fat/FATFS.PRL`).
+* **`z88dk` (`zcc` with `sccz80`)**: C cross-compiler toolchain targeting CP/M
+  (`+cpm -compiler=sccz80`). Used to compile the C semantic equivalent CP/M
+  executable (`SEC.COM`) and the FAT filesystem plugin
+  (`plugins/fat/FATFS.PRL`).
 * **RomWBW Tools & `cpmtools`**: Host Linux tools (`cpmcp`, `cpmrm`, and
   `diskdefs`) used to create and manipulate CP/M disk images (`hd1k_combo.img`).
+
+### Installing the Z88DK Toolchain (`sccz80`)
+
+The Z88DK cross-compiler suite provides `zcc`, `sccz80`, and `z88dk-z80asm`.
+
+#### 1. System Package Prerequisites (Debian / Ubuntu)
+
+Install standard build prerequisites:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential libxml2-dev subversion bison flex \
+    zlib1g-dev libboost-all-dev texinfo m4
+```
+
+#### 2. Build and Install Z88DK from Source
+
+Clone and build the Z88DK repository:
+
+```bash
+cd /path/to/tools
+git clone --recursive https://github.com/z88dk/z88dk.git z88dk
+cd z88dk
+
+# Compile the z88dk toolchain (builds zcc, sccz80, z88dk-z80asm in bin/)
+./build.sh
+```
+
+#### 3. Environment Configuration
+
+Export `PATH` and `ZCCCFG` to activate Z88DK in your shell:
+
+```bash
+export PATH="/path/to/tools/z88dk/bin:$PATH"
+export ZCCCFG="/path/to/tools/z88dk/lib/config"
+```
+
+Verify that the compiler and assembler operate correctly:
+
+```bash
+zcc --help
+z88dk-z80asm -h
+```
 
 ### Tools Directory Structure
 
@@ -46,7 +91,7 @@ The build system expects the tools to be arranged in a standard layout:
 ```text
 <tools_directory>/
 ├── z88dk/
-│   ├── bin/ (z88dk-z80asm, zcc)
+│   ├── bin/ (z88dk-z80asm, zcc, z88dk-sccz80)
 │   └── lib/config/
 ├── romwbw_src/
 │   ├── Binary/ (hd1k_combo.img, RC2014_std.rom)
