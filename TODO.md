@@ -5878,8 +5878,8 @@ have been resolved and archived.
       prompt mode hints, and implemented directory traversal on `<Enter>` for
       both highlight bar and text box. Validated via
       `tests/test_directory_navigation.py --pascal`.
-  - [ ] **Bug 2.9.8: Long Filenames Abutting Corruption & Native Screen
-    Browser Centering**:
+  - [x] **Bug 2.9.8: Long Filenames Abutting Corruption & Native Screen
+    Browser Centering [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.1, 7.5, 7.9, 14.2, 15.3.
     - *Issue*: In `ports/pascal/src/SeUiBrowser.pas`:
       1. *Inter-Column Corruption*: Truncating filenames to `GRID_CELL_W = 14`
@@ -5892,6 +5892,13 @@ have been resolved and archived.
     - *Required Fix*: Enforce minimum 1-space separation between columns in
       cell formatting. Dynamically calculate rules (`cols - 2`), columns,
       rows, and `left_pad` to center directory browser in Native screen mode.
+    - *Resolution*: Enforced minimum 2-space inter-column gap, scaled cell
+      highlighting to full cell display width, preserved trailing slash on
+      truncated directory names, and dynamically calculated rule width
+      (`cols - 2`), columns, rows, and symmetrical `left_pad` centering in
+      `ports/pascal/src/SeUiBrowser.pas`. Expanded `MAX_FILENAME_LEN` to 256 in
+      `ports/pascal/src/SeConfig.pas`. Validated via
+      `tests/test_long_filenames_and_native_browser.py --pascal`.
 
 ---
 
