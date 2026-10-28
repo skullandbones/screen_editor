@@ -24,7 +24,7 @@ pub const MODE_NATIVE: u8 = 2;
 
 pub const MAX_LINE_CHARS: usize = 1000;
 pub const MAX_INPUT_LINE_CHARS: usize = 1000;
-pub const MAX_FILENAME_LEN: usize = 64;
+pub const MAX_FILENAME_LEN: usize = 256;
 
 pub const KEY_CTRL_A: u8 = 0x01;
 pub const KEY_CTRL_B: u8 = 0x02;

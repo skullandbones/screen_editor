@@ -204,7 +204,7 @@ def run_lfn_test(profile_key: str, bin_path: str, env_extra=None):
         # Move right until a regular file is selected (e.g. doc1.txt)
         for _ in range(5):
             cur = read_available(master, 0.15)
-            if b"alpha" in cur or b"doc1" in cur:
+            if b"[alpha" in cur or b"doc1" in cur:
                 break
             os.write(master, b"\x1b[C")
             time.sleep(0.15)

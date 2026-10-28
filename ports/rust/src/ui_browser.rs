@@ -16,12 +16,6 @@ const BROWSER_MODE_SAVE: u8 = 1;
 const BROWSER_MODE_INSERT: u8 = 2;
 const BROWSER_MODE_SAVE_BLOCK: u8 = 3;
 
-const GRID_WIDTH: usize = 70;
-const GRID_COLS: usize = 5;
-const GRID_CELL_W: usize = 14;
-const GRID_ROWS: usize = 12;
-const PAGE_ITEMS: usize = GRID_COLS * GRID_ROWS;
-const INPUT_FIELD_MAX: usize = 20;
 const MAX_BROWSER_FILES: usize = 256;
 
 fn match_wildcard(pattern: &[u8], text: &[u8]) -> bool {
@@ -102,8 +96,9 @@ fn scan_filtered_files(dir_path: &str, filter_spec: &str) -> Vec<String> {
 }
 
 fn render_browser_prompt(
-    top_row: u8,
+    prompt_row: u8,
     left_pad: usize,
+    box_width: usize,
     mode: u8,
     input_buf: &[u8],
     input_pos: usize,
@@ -118,10 +113,10 @@ fn render_browser_prompt(
 
     let mut prompt_line = String::from(prompt_lbl);
     let mut scroll_off = 0usize;
-    if input_pos >= INPUT_FIELD_MAX {
-        scroll_off = input_pos - INPUT_FIELD_MAX + 1;
+    if input_pos >= box_width {
+        scroll_off = input_pos - box_width + 1;
     }
-    for i in 0..INPUT_FIELD_MAX {
+    for i in 0..box_width {
         let idx = scroll_off + i;
         if idx < input_buf.len() {
             prompt_line.push(input_buf[idx] as char);
@@ -137,7 +132,7 @@ fn render_browser_prompt(
     };
     prompt_line.push_str(mode_hint);
 
-    hal_console_locate(top_row + 19, 1);
+    hal_console_locate(prompt_row, 1);
     hal_console_putc(b'~');
     for _ in 0..left_pad {
         hal_console_putc(b' ');
@@ -149,8 +144,8 @@ fn render_browser_prompt(
         hal_console_set_cursor_vis(0);
     } else {
         let prompt_col =
-            (2 + left_pad + 27 + (input_pos - scroll_off)) as u8;
-        hal_console_locate(top_row + 19, prompt_col);
+            (2 + left_pad + prompt_lbl.len() + (input_pos - scroll_off)) as u8;
+        hal_console_locate(prompt_row, prompt_col);
         hal_console_set_cursor_vis(1);
     }
 }
@@ -198,8 +193,9 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
     let mut focus_grid = false;
     let mut need_full_render = true;
 
-    let double_rule = "=".repeat(GRID_WIDTH - 1);
-    let single_rule = "-".repeat(GRID_WIDTH - 1);
+    let mut saved_prompt_row: u8 = 20;
+    let mut saved_left_pad: usize = 2;
+    let mut saved_box_width: usize = 20;
 
     let title_prefix = match mode {
         BROWSER_MODE_SAVE => "SAVE FILE",
@@ -209,28 +205,70 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
     };
 
     loop {
+        let (active_rows, active_cols) = get_active_dims();
+        let rule_width = (active_cols.saturating_sub(2) as usize).max(78);
+
+        let (num_cols, col_width) = if active_cols < 100 {
+            (5usize, 15usize)
+        } else if active_cols < 120 {
+            (5usize, (rule_width - 2) / 5)
+        } else if active_cols < 160 {
+            let mut cw = (rule_width - 2) / 7;
+            if cw < 16 {
+                cw = 16;
+            }
+            (7usize, cw)
+        } else {
+            let mut nc = (rule_width - 2) / 20;
+            if nc > 10 {
+                nc = 10;
+            }
+            if nc < 5 {
+                nc = 5;
+            }
+            (nc, (rule_width - 2) / nc)
+        };
+
+        let grid_w = num_cols * col_width;
+        let left_pad = if rule_width > grid_w {
+            ((rule_width - grid_w) / 2).max(2)
+        } else {
+            2
+        };
+
+        let max_rows = if active_rows > 26 {
+            (active_rows - 12) as usize
+        } else {
+            12usize
+        };
+        let grid_rows = if active_rows >= 40 && max_rows < 28 {
+            28usize
+        } else {
+            max_rows
+        };
+        let page_items = num_cols * grid_rows;
+
         let total_pages = if files.is_empty() {
             1
         } else {
-            (files.len() + PAGE_ITEMS - 1) / PAGE_ITEMS
+            (files.len() + page_items - 1) / page_items
         };
         if cur_page >= total_pages {
             cur_page = total_pages - 1;
         }
 
-        let (active_rows, active_cols) = get_active_dims();
-        let avail_rows = active_rows.saturating_sub(1) as usize;
-        let block_h: usize = 22;
-        let top_row = if avail_rows > block_h {
-            (((avail_rows - block_h) / 2) + 1) as u8
-        } else {
-            1
+        let prompt_lbl = match mode {
+            BROWSER_MODE_SAVE => "  Enter filename to save: [",
+            BROWSER_MODE_SAVE_BLOCK => "  Save block as filename: [",
+            BROWSER_MODE_INSERT => "  Insert file at cursor:  [",
+            _ => "  Enter filename to open: [",
         };
-        let left_pad = if active_cols > 80 {
-            ((active_cols - 80) / 2) as usize
-        } else {
-            0
-        };
+        let avail_box = (active_cols as usize)
+            .saturating_sub(left_pad + prompt_lbl.len() + 32);
+        let box_width = avail_box.clamp(20, 45);
+
+        let double_rule = "=".repeat(rule_width);
+        let single_rule = "-".repeat(rule_width);
 
         if need_full_render {
             for r in 1..active_rows {
@@ -239,114 +277,138 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
                 hal_console_clear_eol();
             }
 
-            hal_console_locate(top_row, 1);
-            hal_console_putc(b'~');
-            for _ in 0..left_pad {
-                hal_console_putc(b' ');
-            }
-            hal_console_puts(&double_rule);
+            let page_start = cur_page * page_items;
+            let page_files_count =
+                files.len().saturating_sub(page_start).min(page_items);
+            let actual_grid_rows = if page_files_count > 0 {
+                (page_files_count + num_cols - 1) / num_cols
+            } else {
+                0
+            };
+            let file_area_rows = if page_files_count == 0 {
+                2usize
+            } else {
+                actual_grid_rows + 1
+            };
+            let is_save = mode == BROWSER_MODE_SAVE
+                || mode == BROWSER_MODE_SAVE_BLOCK;
+            let prompt_rows = 3usize
+                + (if total_pages >= 2 { 1 } else { 0 })
+                + (if is_save { 1 } else { 0 });
+            let body_rows = file_area_rows + prompt_rows;
+            let avail_rows =
+                (active_rows as usize).saturating_sub(4 + body_rows);
+            let top_pad = avail_rows / 2;
 
-            hal_console_locate(top_row + 1, 1);
+            for r in 1..=top_pad {
+                hal_console_locate(r as u8, 1);
+                hal_console_putc(b'~');
+                hal_console_clear_eol();
+            }
+
+            let mut cur_row: u8 = (top_pad + 1) as u8;
+
+            hal_console_locate(cur_row, 1);
+            hal_console_putc(b'~');
+            hal_console_puts(&double_rule);
+            hal_console_clear_eol();
+            cur_row += 1;
+
+            hal_console_locate(cur_row, 1);
             hal_console_putc(b'~');
             let title_full = format!(
                 "{} (DIRECTORY - {})",
                 title_prefix, current_dir
             );
-            let title = if title_full.len() > GRID_WIDTH.saturating_sub(4) {
-                format!("{}...)", &title_full[..GRID_WIDTH.saturating_sub(8)])
+            let title = if title_full.len() > rule_width.saturating_sub(4) {
+                format!("{}...)", &title_full[..rule_width.saturating_sub(8)])
             } else {
                 title_full
             };
-            let title_pad = (GRID_WIDTH.saturating_sub(title.len())) / 2;
-            for _ in 0..(left_pad + title_pad) {
+            let title_spaces = if (active_cols as usize) > title.len() + 2 {
+                (((active_cols as usize - title.len()) / 2) - 1).max(1)
+            } else {
+                1
+            };
+            for _ in 0..title_spaces {
                 hal_console_putc(b' ');
             }
             hal_console_set_attr(ATTR_BOLD);
             hal_console_puts(&title);
             hal_console_set_attr(ATTR_NORMAL);
+            hal_console_clear_eol();
+            cur_row += 1;
 
-            hal_console_locate(top_row + 2, 1);
+            hal_console_locate(cur_row, 1);
             hal_console_putc(b'~');
-            for _ in 0..left_pad {
-                hal_console_putc(b' ');
-            }
             hal_console_puts(&double_rule);
+            hal_console_clear_eol();
+            cur_row += 1;
 
-            if files.is_empty() {
-                hal_console_locate(top_row + 3, 1);
+            if page_files_count == 0 {
+                hal_console_locate(cur_row, 1);
                 hal_console_putc(b'~');
                 for _ in 0..left_pad {
                     hal_console_putc(b' ');
                 }
                 hal_console_puts("  (No matching files found)");
+                hal_console_clear_eol();
+                cur_row += 1;
             } else {
-                let page_start = cur_page * PAGE_ITEMS;
-                for gr in 0..GRID_ROWS {
-                    hal_console_locate(top_row + 3 + gr as u8, 1);
+                for gr in 0..actual_grid_rows {
+                    hal_console_locate(cur_row, 1);
                     hal_console_putc(b'~');
                     for _ in 0..left_pad {
                         hal_console_putc(b' ');
                     }
                     hal_console_puts("  ");
-                    for gc in 0..GRID_COLS {
-                        let idx = page_start + gr * GRID_COLS + gc;
+                    for gc in 0..num_cols {
+                        let idx = page_start + gr * num_cols + gc;
                         if idx < files.len() {
-                            if focus_grid && idx == grid_sel {
+                            let fname = &files[idx];
+                            let max_text = col_width.saturating_sub(2).max(1);
+                            let trunc_fn = if fname.len() > max_text {
+                                if fname.ends_with('/') {
+                                    format!("{}/", &fname[..max_text - 1])
+                                } else {
+                                    fname[..max_text].to_string()
+                                }
+                            } else {
+                                fname.clone()
+                            };
+                            let is_sel = focus_grid && idx == grid_sel;
+                            if is_sel {
                                 hal_console_set_attr(ATTR_INVERSE);
                             }
-                            let fname = &files[idx];
-                            let trunc = if fname.len() > GRID_CELL_W {
-                                &fname[..GRID_CELL_W]
-                            } else {
-                                fname
-                            };
-                            hal_console_puts(&format!(
-                                "{:<width$}",
-                                trunc,
-                                width = GRID_CELL_W
-                            ));
-                            if focus_grid && idx == grid_sel {
+                            hal_console_puts(&trunc_fn);
+                            let pad = max_text.saturating_sub(trunc_fn.len());
+                            for _ in 0..pad {
+                                hal_console_putc(b' ');
+                            }
+                            if is_sel {
                                 hal_console_set_attr(ATTR_NORMAL);
                             }
+                            hal_console_puts("  ");
                         }
                     }
+                    hal_console_clear_eol();
+                    cur_row += 1;
                 }
             }
 
-            hal_console_locate(top_row + 17, 1);
+            hal_console_locate(cur_row, 1);
             hal_console_putc(b'~');
-            for _ in 0..left_pad {
-                hal_console_putc(b' ');
-            }
+            hal_console_clear_eol();
+            cur_row += 1;
+
+            hal_console_locate(cur_row, 1);
+            hal_console_putc(b'~');
             hal_console_puts(&single_rule);
+            hal_console_clear_eol();
+            cur_row += 1;
 
-            hal_console_locate(top_row + 18, 1);
-            hal_console_putc(b'~');
-            for _ in 0..left_pad {
-                hal_console_putc(b' ');
-            }
-            if mode == BROWSER_MODE_SAVE || mode == BROWSER_MODE_SAVE_BLOCK {
-                let fmt = buf_state().lock().unwrap().file_format;
-                let fmt_lbl = if fmt == FMT_LINUX {
-                    "Linux"
-                } else {
-                    "CP/M"
-                };
-                let guide = format!(
-                    "  [ESC]=Cancel  [d:][u:][pattern] to list  \
-                     [^F]=Toggle Format: [{}]",
-                    fmt_lbl
-                );
-                hal_console_puts(&guide);
-            } else {
-                hal_console_puts(
-                    "  [ESC]=Cancel  [d:][u:][pattern] to list \
-                     (e.g. B:, *.TXT)",
-                );
-            }
-
-            if total_pages > 1 {
-                hal_console_locate(top_row + 21, 1);
+            if total_pages >= 2 {
+                hal_console_locate(cur_row, 1);
                 hal_console_putc(b'~');
                 for _ in 0..left_pad {
                     hal_console_putc(b' ');
@@ -357,20 +419,66 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
                     total_pages
                 );
                 hal_console_puts(&page_str);
+                hal_console_clear_eol();
+                cur_row += 1;
+            }
+
+            if is_save {
+                hal_console_locate(cur_row, 1);
+                hal_console_putc(b'~');
+                for _ in 0..left_pad {
+                    hal_console_putc(b' ');
+                }
+                let fmt = buf_state().lock().unwrap().file_format;
+                let fmt_lbl = if fmt == FMT_LINUX {
+                    "Linux"
+                } else {
+                    "CP/M"
+                };
+                let guide = format!(
+                    "  Format: [{}]   [^F]=Toggle Format",
+                    fmt_lbl
+                );
+                hal_console_puts(&guide);
+                hal_console_clear_eol();
+                cur_row += 1;
+            }
+
+            hal_console_locate(cur_row, 1);
+            hal_console_putc(b'~');
+            for _ in 0..left_pad {
+                hal_console_putc(b' ');
+            }
+            hal_console_puts(
+                "  [ESC]=Cancel  Enter [path/][pattern] to list \
+                 (e.g. src/, *.c, *.txt)",
+            );
+            hal_console_clear_eol();
+            cur_row += 1;
+
+            saved_prompt_row = cur_row;
+            saved_left_pad = left_pad;
+            saved_box_width = box_width;
+
+            render_browser_prompt(
+                saved_prompt_row,
+                saved_left_pad,
+                saved_box_width,
+                mode,
+                &input_buf,
+                input_pos,
+                focus_grid,
+            );
+
+            for r in (saved_prompt_row + 1)..active_rows {
+                hal_console_locate(r, 1);
+                hal_console_putc(b'~');
+                hal_console_clear_eol();
             }
 
             render_status_bar();
             need_full_render = false;
         }
-
-        render_browser_prompt(
-            top_row,
-            left_pad,
-            mode,
-            &input_buf,
-            input_pos,
-            focus_grid,
-        );
 
         let k = hal_keyboard_get_key();
         if k == 0 {
@@ -400,7 +508,7 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
         if k == KEY_PGUP || k == KEY_CTRL_U {
             if cur_page > 0 {
                 cur_page -= 1;
-                grid_sel = cur_page * PAGE_ITEMS;
+                grid_sel = cur_page * page_items;
                 need_full_render = true;
             }
             continue;
@@ -408,7 +516,7 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
         if k == KEY_PGDN || k == KEY_CTRL_V {
             if cur_page + 1 < total_pages {
                 cur_page += 1;
-                grid_sel = cur_page * PAGE_ITEMS;
+                grid_sel = cur_page * page_items;
                 need_full_render = true;
             }
             continue;
@@ -433,25 +541,25 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
                 if grid_sel > 0 {
                     grid_sel -= 1;
                 }
-                cur_page = grid_sel / PAGE_ITEMS;
+                cur_page = grid_sel / page_items;
                 need_full_render = true;
             } else if k == KEY_RIGHT {
                 if grid_sel + 1 < files.len() {
                     grid_sel += 1;
                 }
-                cur_page = grid_sel / PAGE_ITEMS;
+                cur_page = grid_sel / page_items;
                 need_full_render = true;
             } else if k == KEY_UP {
-                if grid_sel >= GRID_COLS {
-                    grid_sel -= GRID_COLS;
+                if grid_sel >= num_cols {
+                    grid_sel -= num_cols;
                 }
-                cur_page = grid_sel / PAGE_ITEMS;
+                cur_page = grid_sel / page_items;
                 need_full_render = true;
             } else if k == KEY_DOWN {
-                if grid_sel + GRID_COLS < files.len() {
-                    grid_sel += GRID_COLS;
+                if grid_sel + num_cols < files.len() {
+                    grid_sel += num_cols;
                 }
-                cur_page = grid_sel / PAGE_ITEMS;
+                cur_page = grid_sel / page_items;
                 need_full_render = true;
             }
             if grid_sel != prev_sel && grid_sel < files.len() {
@@ -570,18 +678,24 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
             return Some(entered);
         }
 
+        let mut prompt_changed = false;
+
         if k == KEY_LEFT {
             if input_pos > 0 {
                 input_pos -= 1;
+                prompt_changed = true;
             }
         } else if k == KEY_RIGHT {
             if input_pos < input_buf.len() {
                 input_pos += 1;
+                prompt_changed = true;
             }
         } else if k == KEY_HOME || k == KEY_CTRL_A {
             input_pos = 0;
+            prompt_changed = true;
         } else if k == KEY_END || k == KEY_CTRL_E {
             input_pos = input_buf.len();
+            prompt_changed = true;
         } else if k == KEY_UP || k == KEY_DOWN {
             if !files.is_empty() {
                 focus_grid = true;
@@ -591,16 +705,31 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
             if input_pos > 0 {
                 input_buf.remove(input_pos - 1);
                 input_pos -= 1;
+                prompt_changed = true;
             }
         } else if k == KEY_DEL || k == KEY_CTRL_D {
             if input_pos < input_buf.len() {
                 input_buf.remove(input_pos);
+                prompt_changed = true;
             }
         } else if (0x20..=0x7E).contains(&k) {
             if input_buf.len() + 1 < MAX_FILENAME_LEN {
                 input_buf.insert(input_pos, k);
                 input_pos += 1;
+                prompt_changed = true;
             }
+        }
+
+        if prompt_changed && !need_full_render {
+            render_browser_prompt(
+                saved_prompt_row,
+                saved_left_pad,
+                saved_box_width,
+                mode,
+                &input_buf,
+                input_pos,
+                focus_grid,
+            );
         }
     }
 }

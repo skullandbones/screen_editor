@@ -2926,8 +2926,8 @@ have been resolved and archived.
       on grid selection, displayed dynamic mode hints, and handled directory
       traversal on `<Enter>` in `ports/rust/src/ui_browser.rs`. Validated via
       `tests/test_directory_navigation.py --rust`.
-  - [ ] **Bug 2.6.8: Long Filenames Abutting Corruption & Native Screen
-    Browser Centering**:
+  - [x] **Bug 2.6.8: Long Filenames Abutting Corruption & Native Screen
+    Browser Centering [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.1, 7.5, 7.9, 14.2, 15.3.
     - *Issue*: In `ports/rust/src/ui_browser.rs`:
       1. *Inter-Column Corruption*: Truncating filenames to `GRID_CELL_W = 14`
@@ -2940,6 +2940,13 @@ have been resolved and archived.
     - *Required Fix*: Enforce minimum 1-space separation between columns in
       cell formatting. Dynamically calculate rules (`cols - 2`), columns,
       rows, and `left_pad` to center directory browser in Native screen mode.
+    - *Resolution*: Enforced minimum 2-space inter-column separation and
+      preserved trailing slash for truncated directory entries in
+      `ports/rust/src/ui_browser.rs`. Dynamically computed rule width
+      (`cols - 2`), columns, rows, and symmetrical `left_pad` centering
+      for Native screen mode. Expanded `MAX_FILENAME_LEN` to 256 in
+      `ports/rust/src/config.rs`. Validated via
+      `tests/test_long_filenames_and_native_browser.py --rust`.
 
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
