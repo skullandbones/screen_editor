@@ -475,12 +475,6 @@ void modal_show_notification(const char *title, const char *message)
 
 void modal_alert_file_not_found(const char *fname)
 {
-    char msg[48];
-
-    msg[0] = '\'';
-    strncpy(msg + 1, fname ? fname : "FILE", 26);
-    msg[27] = '\0';
-    strcat(msg, "' was not found.");
-    modal_alert("File Not Found", msg,
-                "Specified file not found on disk.");
+    modal_alert("File Not Found", fname ? fname : "File",
+                "not found on disk.");
 }
