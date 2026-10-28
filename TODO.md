@@ -5980,6 +5980,17 @@ have been resolved and archived.
     - *Resolution*: Implemented `do ctrl f find` and `draw find field` in
       `se_search.a68` with 50x7 modal framing, Tab toggling, Home/End/Del/BS
       navigation, and viewport relocation upon match.
+  - [x] **Bug 2.11.4: Splash Hotkey Routing & Config Screen Layout [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_modal.a68`,
+      `ports/a68/src/se_ui_render.a68`, `docs/UI_UX_DESIGN.md` Section 7,
+      `tests/test_linux_native.py` (2.4.9, 2.4.37, 2.4.42).
+    - *Issue*: Splash screen hotkey handling caused screen flicker and improper
+      mode transitions; Configuration Manager used non-conforming modal box
+      instead of canonical 54-column 12-row centered layout with items 1-5;
+      status bar field formatting required strict adherence to design spec.
+    - *Resolution*: Refactored `show config screen` using 54-column centered
+      layout, streamlined splash screen key loop, and verified status bar
+      6-field canonical layout.
 
 ---
 

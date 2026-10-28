@@ -395,57 +395,58 @@ PROC show mem info screen = VOID: (
 );
 
 PROC show config screen = VOID: (
-  INT active rows, active cols;
-  hal console get size(active rows, active cols);
-  INT top = (active rows > 16 | (active rows - 16) % 2 + 1 | 2);
-  INT left = (active cols > 50 | (active cols - 50) % 2 + 1 | 2);
-
-  modal draw frame(top, left, 50, 14, "CONFIGURATION");
+  INT prev splash = get is splash screen;
+  set is splash screen(1);
+  hal console set cursor vis(0);
 
   BOOL done := FALSE;
   WHILE NOT done DO
-    STRING geom val =
-      (screen mode OF g config = mode 80x24 | "80x24 (Classic)" |
-       (screen mode OF g config = mode 120x40 | "120x40 (Modern)"|
-        "Native (Console)"));
-    STRING tab val = "[ " +
-      whole(tab width OF g config, 0) + " spaces]";
-    STRING lns val =
-      (lines mode OF g config /= 0 | "32K (32,768)" |
-       "16K (16,384)");
-    STRING ram val =
-      (ramdrive mode OF g config = ramdrv mode overwrite | "OVR" |
-       (ramdrive mode OF g config = ramdrv mode hibernate |
-        "HIB" |
-        (ramdrive mode OF g config = ramdrv mode disabled |
-         "DISABLED" | "PROTECTED")));
-    STRING plug val =
-      (plugin mode OF g config = plugin mode ondemand | "DEMAND" |
-       (plugin mode OF g config = plugin mode disabled |
-        "DISABLED" | "AUTOLOAD"));
-    STRING ind val =
-      (auto indent OF g config /= 0 | "ENABLED" | "DISABLED") +
-      " ";
+    STRING status line =
+      (config loaded OF g config /= 0 |
+       "  Config Status: Loaded from SE.CFG" |
+       "  Config Status: Defaults");
 
-    modal draw row(top + 3, left, 50,
-                   "  1. Screen Geometry  : " + geom val, attr normal);
-    modal draw row(top + 4, left, 50,
-                   "  2. Tab Width        : " + tab val, attr normal);
-    modal draw row(top + 5, left, 50,
-                   "  3. Document Size    : " + lns val, attr normal);
-    modal draw row(top + 6, left, 50,
-                   "  4. RAM Drive Mode   : " + ram val, attr normal);
-    modal draw row(top + 7, left, 50,
-                   "  5. Plugin Loading   : " + plug val, attr normal);
-    modal draw row(top + 8, left, 50,
-                   "  6. Auto Indentation : " + ind val, attr normal);
-    modal draw row(top + 10, left, 50,
-                   "  [1-6] Toggle   [S] Save   [Esc] Exit", attr inverse);
+    STRING geom val =
+      (screen mode OF g config = mode 80x24 | "80x24" |
+       (screen mode OF g config = mode native | "Native" | "120x40"));
+    STRING geom line = "  1. Screen Geometry  : " + geom val;
+
+    STRING ram val =
+      (ramdrive mode OF g config = ramdrv mode overwrite | "Overwrite" |
+       (ramdrive mode OF g config = ramdrv mode hibernate | "Hibernate" |
+        (ramdrive mode OF g config = ramdrv mode disabled |
+         "Disabled" | "Protected")));
+    STRING ram line = "  2. RAM Drive Mode   : " + ram val;
+
+    STRING lines val = (lines mode OF g config /= 0 | "32K" | "16K");
+    STRING lines line = "  3. Max Doc Lines    : " + lines val;
+
+    STRING tab line = "  4. Tab Width        : " +
+                      whole(tab width OF g config, 0);
+
+    STRING plug line = "  5. Plugin Manager   : Builtin";
+
+    [1:12] STRING cfg lines;
+    cfg lines[1]  := "            SE - Configuration Manager            ";
+    cfg lines[2]  := "            --------------------------            ";
+    cfg lines[3]  := "";
+    cfg lines[4]  := status line;
+    cfg lines[5]  := "";
+    cfg lines[6]  := geom line;
+    cfg lines[7]  := ram line;
+    cfg lines[8]  := lines line;
+    cfg lines[9]  := tab line;
+    cfg lines[10] := plug line;
+    cfg lines[11] := "";
+    cfg lines[12] := "  [1-5]=Toggle Option  [S]=Save Config  [ESC]=Exit";
+
+    render centered text block(cfg lines, 54);
 
     INT k = hal keyboard get key;
-    IF k = key esc THEN
+    IF k = key esc OR k = key enter OR k = ABS "q" OR k = ABS "Q" THEN
       done := TRUE
     ELIF k = ABS "1" THEN
+      clear screen;
       IF screen mode OF g config = mode 80x24 THEN
         screen mode OF g config := mode 120x40
       ELIF screen mode OF g config = mode 120x40 THEN
@@ -454,21 +455,22 @@ PROC show config screen = VOID: (
         screen mode OF g config := mode 80x24
       FI
     ELIF k = ABS "2" THEN
-      tab width OF g config := (tab width OF g config = 8 | 4 | 8)
+      ramdrive mode OF g config := (ramdrive mode OF g config + 1) % 4
     ELIF k = ABS "3" THEN
       lines mode OF g config := (lines mode OF g config = 0 | 1 | 0)
     ELIF k = ABS "4" THEN
-      ramdrive mode OF g config := (ramdrive mode OF g config + 1) % 4
+      tab width OF g config := (tab width OF g config = 8 | 4 | 8)
     ELIF k = ABS "5" THEN
-      plugin mode OF g config := (plugin mode OF g config + 1) % 3
-    ELIF k = ABS "6" THEN
-      auto indent OF g config := (auto indent OF g config = 1 | 0 | 1)
+      EMPTY
     ELIF k = ABS "s" OR k = ABS "S" THEN
-      VOID(config save);
-      done := TRUE
+      VOID(config save)
     FI
   OD;
 
-  clear screen;
-  render all lines
+  set is splash screen(prev splash);
+  IF prev splash = 0 THEN
+    hal console set cursor vis(1);
+    clear screen;
+    render all lines
+  FI
 );
