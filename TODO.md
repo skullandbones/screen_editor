@@ -5737,6 +5737,23 @@ have been resolved and archived.
       `se-ada` binary.
     - *Resolution*: Added `--ada` flag parsing and integrated `use_ada`
       execution routing into `test_editor_headless.py`.
+  - [ ] **Bug 2.10.2: Step 26 Directory Workspace Timeout / Failure [OPEN]**:
+    - *Reference*: `tests/test_editor_headless.py` (lines 1203–1370),
+      `docs/UI_UX_DESIGN.md` Section 7.5, `ports/ada/src/se_ui_browser.adb`.
+    - *Issue*: In the 75-step headless regression test suite executed via
+      `python3 tests/test_editor_headless.py --ada`, Step 26 ("Testing Open File
+      (:o) with Directory Listing") stalls or times out during interactive
+      file open, in-field amendment, and ESC cancellation verification.
+    - *Root Cause*: `se_ui_browser.adb` formats directory browser header titles
+      as static strings (`OPEN FILE (DIRECTORY)`, `SAVE FILE (DIRECTORY)`)
+      omitting the canonical drive/path indicator (` - DRIVE C:` or host path).
+      Additionally, in-field handling of escape sequences (`PgUp` / `PgDn`)
+      while focused on the text input box and subsequent ESC cancellation back
+      to the splash landing require alignment with the headless harness.
+    - *Planned Resolution*: Update `se_ui_browser.adb` to include canonical
+      drive/directory framing in directory browser titles, audit in-field
+      key handling and ESC exit state transitions, and verify Step 26 passes
+      cleanly in `test_editor_headless.py --ada`.
 
 ---
 
