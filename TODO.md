@@ -5971,6 +5971,15 @@ have been resolved and archived.
       `g active line dirty` in `set line str`. Bound `end row` / `end col`
       to active cursor in `solidify block`, intercepted editing keys during
       selection, and implemented clipboard extraction and insertion.
+  - [x] **Bug 2.11.3: Non-Conformant Find Text Dialog [FIXED]**:
+    - *Reference*: `ports/a68/src/se_search.a68`, `docs/UI_UX_DESIGN.md`
+      Section 8.4, `tests/test_linux_native.py` (2.4.31).
+    - *Issue*: Find prompt used an unadorned single-line prompt rather than the
+      canonical 50x7 framed modal dialog with Tab-based case sensitivity
+      toggling, in-field cursor navigation, and horizontal field scrolling.
+    - *Resolution*: Implemented `do ctrl f find` and `draw find field` in
+      `se_search.a68` with 50x7 modal framing, Tab toggling, Home/End/Del/BS
+      navigation, and viewport relocation upon match.
 
 ---
 
