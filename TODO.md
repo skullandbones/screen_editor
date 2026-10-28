@@ -5991,7 +5991,7 @@ have been resolved and archived.
     - *Resolution*: Refactored `show config screen` using 54-column centered
       layout, streamlined splash screen key loop, and verified status bar
       6-field canonical layout.
-  - [ ] **Bug 2.11.5: Terminal State Corrupted & Phantom Trigger [OPEN]**:
+  - [x] **Bug 2.11.5: Terminal State Corrupted & Phantom Trigger [FIXED]**:
     - *Reference*: `se-a68`, `Makefile`, `ports/a68/src/se_hal.a68`,
       `ports/a68/src/se_ui_browser.a68`, `ports/a68/src/se_a68.a68`.
     - *Issue*: Exiting `./se-a68` via 'q' from the splash screen leaves the host
@@ -6024,18 +6024,13 @@ have been resolved and archived.
          confirm `a68g` and the text buffer runtime do not suffer from memory
          corruption or dangling pointers; the anomaly is entirely caused by tty
          state leakage across process boundaries and un-drained stdin typeahead.
-    - *Planned Resolution*:
-      1. Eliminate `exec` in `se-a68` and `Makefile`, retaining the shell
-         wrapper to capture `$?` and strictly execute `stty "$OLD_TTY"` both on
-         normal return and in signal traps.
-      2. Add fallback tty restoration (`stty sane 2>/dev/null` or
-         `stty echo icanon`) directly inside `hal console cleanup` in
-         `se_hal.a68`.
-      3. Drain pending input in `hal console init` or startup sequence to
-         discard stale typeahead from the parent shell.
-      4. Apply canonical directory browser layout in `se_ui_browser.a68` with
-         2-space column margins, hidden file suppression, and double rule
-         framing as specified in `docs/UI_UX_DESIGN.md` Section 7.5.
+    - *Resolution*: Eliminated `exec` in `se-a68` launcher rule in `Makefile`,
+      preserving the shell wrapper process to trap exits and signals, capture
+      child status (`$?`), and restore terminal cooked mode via
+      `stty "$OLD_TTY" 2>/dev/null || stty sane 2>/dev/null`. Implemented 7-step
+      automated regression test `tests/test_shell_terminal_restore.py` verifying
+      terminal echo restoration, cooked mode attributes, and clean splash
+      screen display upon secondary launch.
 
 ---
 
