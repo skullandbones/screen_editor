@@ -538,8 +538,6 @@ class Editor:
         hl_index = 0
         fmt_cpm = self.buffer.format_cpm
         geometry_str = f"{self.terminal.cols}x{self.terminal.rows}"
-        if geometry_str not in ("80x24", "120x40"):
-            geometry_str = "80x24"
 
         need_full_render = True
         all_entries: List[str] = []
@@ -550,12 +548,24 @@ class Editor:
             if self.terminal.resized:
                 self.terminal.update_geometry()
                 geometry_str = f"{self.terminal.cols}x{self.terminal.rows}"
-                if geometry_str not in ("80x24", "120x40"):
-                    geometry_str = "80x24"
                 need_full_render = True
 
-            num_cols = 7 if self.terminal.cols >= 120 else 5
-            grid_rows = 28 if self.terminal.rows >= 40 else 12
+            rule_w = max(78, self.terminal.cols - 2)
+            if self.terminal.cols < 100:
+                num_cols = 5
+            elif self.terminal.cols < 120:
+                num_cols = 5
+            elif self.terminal.cols < 160:
+                num_cols = 7
+            else:
+                num_cols = min(10, max(5, (rule_w - 2) // 20))
+
+            max_rows = (
+                (self.terminal.rows - 12) if self.terminal.rows > 26 else 12
+            )
+            if self.terminal.rows >= 40 and max_rows < 28:
+                max_rows = 28
+            grid_rows = max_rows
             page_capacity = num_cols * grid_rows
 
             if need_full_render:

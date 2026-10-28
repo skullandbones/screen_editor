@@ -343,10 +343,31 @@ class UIRenderer:
         rows = self.term.rows
         body_rows = rows - 1
 
-        num_cols = 7 if cols >= 120 else 5
-        col_width = 16 if cols >= 120 else 15
-        grid_rows = 28 if rows >= 40 else 12
-        rule_width = min(cols - 2, 108 if cols >= 120 else 68)
+        rule_width = max(78, cols - 2)
+
+        if cols < 100:
+            num_cols = 5
+            col_width = 15
+        elif cols < 120:
+            num_cols = 5
+            col_width = (rule_width - 2) // 5
+        elif cols < 160:
+            num_cols = 7
+            col_width = max(16, (rule_width - 2) // 7)
+        else:
+            num_cols = min(10, max(5, (rule_width - 2) // 20))
+            col_width = (rule_width - 2) // num_cols
+
+        grid_w = num_cols * col_width
+        left_pad = (
+            max(2, (rule_width - grid_w) // 2) if rule_width > grid_w else 2
+        )
+        self._browser_left_pad = left_pad
+
+        max_rows = (rows - 12) if rows > 26 else 12
+        if rows >= 40 and max_rows < 28:
+            max_rows = 28
+        grid_rows = max_rows
         page_capacity = num_cols * grid_rows
 
         mode_titles = {
@@ -355,59 +376,73 @@ class UIRenderer:
             "insert": "INSERT FILE",
             "save_block": "SAVE BLOCK",
         }
-        title_mode = mode_titles.get(mode, "DIRECTORY")
-        dir_label = os.path.basename(current_dir) or current_dir
-        title_str = f"{title_mode} (DIRECTORY - {dir_label}/)"
-        if len(title_str) > rule_width:
-            title_str = title_str[: rule_width - 4] + "...)"
+        title_mode = mode_titles.get(mode, "OPEN FILE")
+        title_str = f"{title_mode} (DIRECTORY - {current_dir})"
+        if len(title_str) > rule_width - 4:
+            title_str = title_str[: max(10, rule_width - 8)] + "...)"
 
         hr_eq = "=" * rule_width
         hr_dash = "-" * rule_width
-        title_centered = title_str.center(rule_width)
+
+        tlen = len(title_str)
+        title_spaces = (
+            max(1, ((cols - tlen) // 2) - 1) if cols > tlen + 2 else 1
+        )
+        title_line = " " * title_spaces + f"[1m{title_str}[0m"
 
         start_idx = page_idx * page_capacity
         page_files = files[start_idx : start_idx + page_capacity]
+        actual_grid_rows = (
+            (len(page_files) + num_cols - 1) // num_cols if page_files else 0
+        )
+        pad_str = " " * left_pad
+        max_text = max(1, col_width - 2)
 
         grid_lines = []
-        for r in range(grid_rows):
-            r_files = page_files[r * num_cols : (r + 1) * num_cols]
-            if r_files:
+        if not page_files:
+            grid_lines.append(pad_str + "  (No matching files found)")
+        else:
+            for r in range(actual_grid_rows):
+                r_files = page_files[r * num_cols : (r + 1) * num_cols]
                 line_parts = []
                 for c, f in enumerate(r_files):
                     item_idx = r * num_cols + c
-                    disp = f[: col_width - 1].ljust(col_width)
-                    if hl_active and item_idx == hl_index:
-                        bar_len = min(12, len(disp))
-                        bar = (
-                            f"\x1b[7m{disp[:bar_len]}\x1b[0m{disp[bar_len:]}"
-                        )
-                        line_parts.append(bar)
+                    if len(f) > max_text:
+                        if f.endswith("/"):
+                            trunc_f = f[: max_text - 1] + "/"
+                        else:
+                            trunc_f = f[:max_text]
                     else:
-                        line_parts.append(disp)
-                grid_lines.append("  " + "".join(line_parts).rstrip())
-            elif r == 0 and not files:
-                grid_lines.append("  [No files found on current drive]")
-            else:
-                grid_lines.append("")
+                        trunc_f = f
+                    cell_text = trunc_f.ljust(max_text)
+                    if hl_active and item_idx == hl_index:
+                        bar = f"[7m{cell_text}[0m  "
+                    else:
+                        bar = f"{cell_text}  "
+                    line_parts.append(bar)
+                grid_lines.append(
+                    pad_str + "  " + "".join(line_parts).rstrip()
+                )
 
         if mode in ("save", "save_block"):
-            fmt_str = "CP/M" if format_cpm else "Linux"
-            if page_count > 1:
-                info_line = (
-                    f"  [Page {page_idx + 1}/{page_count}]"
-                    f"  <PgUp>/<PgDn>=Page   "
-                    f"Format: [{fmt_str}]   [^F]=Toggle Format"
-                )
-            else:
-                info_line = f"  Format: [{fmt_str}]   [^F]=Toggle Format"
+            fmt_str = "Linux" if not format_cpm else "CP/M"
+            fmt_line = pad_str + f"  Format: [{fmt_str}]   [^F]=Toggle Format"
         else:
-            if page_count > 1:
-                info_line = (
-                    f"  [Page {page_idx + 1}/{page_count}]"
-                    f"  <PgUp>/<PgDn>=Page"
-                )
-            else:
-                info_line = ""
+            fmt_line = ""
+
+        if page_count > 1:
+            page_line = (
+                pad_str
+                + f"  [Page {page_idx + 1}/{page_count}]  <PgUp>/<PgDn>=Page"
+            )
+        else:
+            page_line = ""
+
+        esc_line = (
+            pad_str
+            + "  [ESC]=Cancel  Enter [path/][pattern] to list "
+            "(e.g. src/, *.c, *.txt)"
+        )
 
         verb_map = {
             "open": "open",
@@ -416,8 +451,9 @@ class UIRenderer:
             "save_block": "save",
         }
         verb = verb_map.get(mode, "open")
-        prompt_prefix = f"  Enter filename to {verb}: ["
-        box_width = min(20, max(12, cols - len(prompt_prefix) - 30))
+        prompt_prefix = pad_str + f"  Enter filename to {verb}: ["
+        avail_box = cols - len(prompt_prefix) - 32
+        box_width = min(45, max(20, avail_box))
         offset = max(0, cursor_pos - box_width + 1)
         visible_text = input_text[offset : offset + box_width].ljust(box_width)
         mode_hint = (
@@ -425,23 +461,23 @@ class UIRenderer:
             if hl_active
             else "  [TAB]=Select File"
         )
-        prompt_line = f"{prompt_prefix} {visible_text} ]{mode_hint}"
+        prompt_line = f"{prompt_prefix}{visible_text}]{mode_hint}"
 
-        esc_line = (
-            "  [ESC]=Cancel  [d:][u:][pattern] to list (e.g. B:, C1:, *.TXT)"
-        )
-
-        content = (
-            [hr_eq, title_centered, hr_eq]
-            + grid_lines
-            + [info_line, hr_dash, esc_line, prompt_line]
-        )
+        content = [hr_eq, title_line, hr_eq] + grid_lines + ["", hr_dash]
+        if page_count > 1:
+            content.append(page_line)
+        if mode in ("save", "save_block"):
+            content.append(fmt_line)
+        content.append(esc_line)
+        content.append(prompt_line)
 
         content_h = len(content)
         top_row = max(1, (body_rows - content_h) // 2 + 1)
         prompt_screen_row = top_row + content_h - 1
+        self._browser_prompt_row = prompt_screen_row
+
         cursor_offset = cursor_pos - offset
-        prompt_cursor_col = len(prompt_prefix) + cursor_offset + 3
+        prompt_cursor_col = len(prompt_prefix) + cursor_offset + 2
 
         for screen_r in range(1, body_rows + 1):
             self.term.locate(screen_r, 1)
@@ -476,14 +512,8 @@ class UIRenderer:
         avoiding full-screen redraws on typing per Section 7.10.
         """
         cols = self.term.cols
-        rows = self.term.rows
-        body_rows = rows - 1
-        if grid_rows is None:
-            grid_rows = 28 if rows >= 40 else 12
-
-        content_h = 3 + grid_rows + 4
-        top_row = max(1, (body_rows - content_h) // 2 + 1)
-        prompt_screen_row = top_row + content_h - 1
+        left_pad = getattr(self, "_browser_left_pad", 2)
+        pad_str = " " * left_pad
 
         verb_map = {
             "open": "open",
@@ -492,8 +522,9 @@ class UIRenderer:
             "save_block": "save",
         }
         verb = verb_map.get(mode, "open")
-        prompt_prefix = f"  Enter filename to {verb}: ["
-        box_width = min(20, max(12, cols - len(prompt_prefix) - 30))
+        prompt_prefix = pad_str + f"  Enter filename to {verb}: ["
+        avail_box = cols - len(prompt_prefix) - 32
+        box_width = min(45, max(20, avail_box))
         offset = max(0, cursor_pos - box_width + 1)
         visible_text = input_text[offset : offset + box_width].ljust(box_width)
         mode_hint = (
@@ -501,10 +532,13 @@ class UIRenderer:
             if hl_active
             else "  [TAB]=Select File"
         )
-        prompt_line = f"{prompt_prefix} {visible_text} ]{mode_hint}"
+        prompt_line = f"{prompt_prefix}{visible_text}]{mode_hint}"
 
         cursor_offset = cursor_pos - offset
-        prompt_cursor_col = len(prompt_prefix) + cursor_offset + 3
+        prompt_cursor_col = len(prompt_prefix) + cursor_offset + 2
+        prompt_screen_row = getattr(
+            self, "_browser_prompt_row", self.term.rows - 2
+        )
 
         self.term.locate(prompt_screen_row, 1)
         self.term.write("~" + prompt_line)
@@ -515,4 +549,3 @@ class UIRenderer:
             self.term.locate(prompt_screen_row, prompt_cursor_col)
             self.term.show_cursor()
         self.term.flush()
-

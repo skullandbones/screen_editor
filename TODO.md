@@ -4299,8 +4299,8 @@ have been resolved and archived.
       key grid navigation, and directory traversal on `<Enter>` in
       `ports/python/se/ui.py` and `ports/python/se/editor.py`. Validated via
       `tests/test_directory_navigation.py --python`.
-  - [ ] **Bug 2.7.96: Long Filenames Abutting Corruption & Native Screen
-    Browser Centering**:
+  - [x] **Bug 2.7.96: Long Filenames Abutting Corruption & Native Screen
+    Browser Centering [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.1, 7.5, 7.9, 14.2, 15.3.
     - *Issue*: In `ports/python/se/ui.py` (`render_directory_workspace`):
       1. *Rule Width & Centering Defect*: Hardcodes rule widths (68 or 108) and
@@ -4311,8 +4311,15 @@ have been resolved and archived.
       3. *Status Bar Discrepancy*: Status bar displays `80x24` instead of actual
          native terminal dimensions.
     - *Required Fix*: Update rule width to `cols - 2`, center directory box
-      horizontally with `left_pad`, scale highlight bar to full cell width,
-      and display native geometry in status bar.
+         horizontally with `left_pad`, scale highlight bar to full cell width,
+         and display native geometry in status bar.
+    - *Resolution*: Updated rule width to `cols - 2`, guaranteed 2 spaces gap
+         between columns, inverted full cell display width in highlight mode,
+         centered rules and directory box horizontally with symmetrical
+         `left_pad`, preserved trailing slash on directory entries, and
+         displayed native dimensions in the status bar in
+         `ports/python/se/ui.py` and `ports/python/se/editor.py`. Validated via
+         `tests/test_long_filenames_and_native_browser.py --python`.
 
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,
