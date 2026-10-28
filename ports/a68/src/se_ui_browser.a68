@@ -1,0 +1,278 @@
+#
+  Screen Editor (SE.COM) - Algol 68 Linux Native Profile
+  Tier 1 File Workspaces & Directory Browser
+  Compliant with docs/UI_UX_DESIGN.md.
+#
+
+INT browser mode open       = 0;
+INT browser mode save       = 1;
+INT browser mode insert     = 2;
+INT browser mode save block = 3;
+
+INT g browser target line := 0;
+
+PROC match wildcard = (STRING pattern, STRING text) BOOL: (
+  INT plen = UPB pattern;
+  INT tlen = UPB text;
+  INT pat_i := 1;
+  INT txt_i := 1;
+  INT star_p := 0;
+  INT star_t := 0;
+  BOOL matched := TRUE;
+
+  WHILE txt_i <= tlen AND matched DO
+    IF pat_i <= plen THEN
+      CHAR cp = to upper(pattern[pat_i]);
+      CHAR ct = to upper(text[txt_i]);
+      IF cp = "?" OR cp = ct THEN
+        pat_i +:= 1;
+        txt_i +:= 1
+      ELIF cp = "*" THEN
+        star_p := pat_i;
+        pat_i +:= 1;
+        star_t := txt_i
+      ELSE
+        IF star_p > 0 THEN
+          pat_i := star_p + 1;
+          star_t +:= 1;
+          txt_i := star_t
+        ELSE
+          matched := FALSE
+        FI
+      FI
+    ELIF star_p > 0 THEN
+      pat_i := star_p + 1;
+      star_t +:= 1;
+      txt_i := star_t
+    ELSE
+      matched := FALSE
+    FI
+  OD;
+
+  WHILE (pat_i <= plen | pattern[pat_i] = "*" | FALSE) DO pat_i +:= 1 OD;
+  (matched AND pat_i > plen)
+);
+
+PROC scan filtered files = (STRING dir, STRING pat) [] STRING: (
+  [] STRING all files = getdirectory(dir);
+  INT count := 0;
+  FOR i FROM 1 TO UPB all files DO
+    STRING fn = all files[i];
+    IF pat = "" OR pat = "*.*" OR pat = "*" OR match wildcard(pat, fn) THEN
+      count +:= 1
+    FI
+  OD;
+
+  [1:count] STRING filtered;
+  INT idx := 0;
+  FOR i FROM 1 TO UPB all files DO
+    STRING fn = all files[i];
+    IF pat = "" OR pat = "*.*" OR pat = "*" OR match wildcard(pat, fn) THEN
+      idx +:= 1;
+      filtered[idx] := fn
+    FI
+  OD;
+  filtered
+);
+
+PROC ui browser workspace = (INT b mode) STRING: (
+  INT prev splash = get is splash screen;
+  set is splash screen(1);
+  g browser target line := 0;
+
+  STRING current dir := ".";
+  STRING filter spec := "*.*";
+  [] STRING files = scan filtered files(current dir, filter spec);
+
+  STRING prompt lbl :=
+    IF b mode = browser mode save THEN "  Enter filename to save: ["
+    ELIF b mode = browser mode save block THEN "  Save block as filename: ["
+    ELIF b mode = browser mode insert THEN "  Insert file at cursor:  ["
+    ELSE "  Enter filename to open: [" FI;
+
+  STRING input buf := (b mode = browser mode save | g current filename | "");
+  INT input pos := UPB input buf;
+
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+  INT rule width = (active cols > 2 | active cols - 2 | 78);
+  INT num cols = (active cols < 100 | 5 | (active cols < 160 | 7 | 8));
+  INT col width = (rule width - 2) % num cols;
+  INT max rows = (active rows > 26 | active rows - 12 | 12);
+  INT page cap = num cols * max rows;
+
+  INT cur page := 0;
+  INT grid sel := 0;
+  BOOL focus grid := FALSE;
+  BOOL in browser := TRUE;
+  STRING result path := "";
+
+  WHILE in browser DO
+    hal console get size(active rows, active cols);
+    clear screen;
+
+    # Draw top tilde column #
+    FOR r FROM 1 TO active rows - 1 DO
+      hal console locate(r, 1);
+      hal console putc("~")
+    OD;
+
+    STRING mode noun =
+      IF b mode = browser mode save THEN "SAVE FILE"
+      ELIF b mode = browser mode save block THEN "SAVE BLOCK"
+      ELIF b mode = browser mode insert THEN "INSERT FILE"
+      ELSE "OPEN FILE" FI;
+
+    STRING title = mode noun + " (DIRECTORY - " + current dir + ")";
+    INT title pad := (active cols > UPB title + 2 |
+                     (active cols - UPB title) % 2 - 1 | 1);
+    IF title pad < 1 THEN title pad := 1 FI;
+
+    hal console locate(2, 2);
+    FOR i FROM 1 TO rule width DO hal console putc("=") OD;
+
+    hal console locate(3, 2 + title pad);
+    hal console puts(title);
+
+    hal console locate(4, 2);
+    FOR i FROM 1 TO rule width DO hal console putc("-") OD;
+
+    # Render files grid #
+    INT total files = UPB files;
+    INT total pages = (total files = 0 | 1 | (total files + page cap - 1) %
+                       page cap);
+    IF cur page >= total pages THEN cur page := total pages - 1 FI;
+
+    INT p start = cur page * page cap;
+    INT p count := total files - p start;
+    IF p count > page cap THEN p count := page cap FI;
+
+    FOR idx FROM 0 TO p count - 1 DO
+      INT gr = idx % num cols;
+      INT gc = idx - (gr * num cols);
+      INT screen r = 5 + gr;
+      INT screen c = 3 + gc * col width;
+
+      hal console locate(screen r, screen c);
+      IF focus grid AND idx = grid sel THEN
+        hal console set attr(attr inverse)
+      FI;
+      STRING fn = files[p start + idx + 1];
+      STRING disp := fn;
+      IF UPB disp > col width - 1 THEN disp := disp[1:col width - 1] FI;
+      WHILE UPB disp < col width - 1 DO disp := disp + " " OD;
+      hal console puts(disp);
+      hal console set attr(attr normal)
+    OD;
+
+    # Render divider before prompt #
+    hal console locate(active rows - 5, 2);
+    FOR i FROM 1 TO rule width DO hal console putc("-") OD;
+
+    # Render prompt row #
+    hal console locate(active rows - 4, 3);
+    hal console puts(prompt lbl);
+    STRING disp buf := input buf;
+    WHILE UPB disp buf < 24 DO disp buf := disp buf + " " OD;
+    IF UPB disp buf > 24 THEN disp buf := disp buf[1:24] FI;
+    hal console set attr(attr inverse);
+    hal console puts(disp buf);
+    hal console set attr(attr normal);
+    hal console puts("]");
+    IF focus grid THEN
+      hal console puts("  [TAB]=Edit Name  [Enter]=OK")
+    ELSE
+      hal console puts("  [TAB]=Select File")
+    FI;
+
+    # Key guide #
+    hal console locate(active rows - 3, 3);
+    hal console puts(
+      "[Enter]=Confirm  [Up/Down/Left/Right]=Select  [ESC]=Cancel");
+
+    render status bar;
+
+    IF focus grid THEN
+      hal console set cursor vis(0)
+    ELSE
+      hal console locate(active rows - 4, 3 + UPB prompt lbl + input pos);
+      hal console set cursor vis(1)
+    FI;
+
+    INT k = hal keyboard get key;
+    IF k = key esc THEN
+      in browser := FALSE;
+      result path := ""
+    ELIF k = key tab THEN
+      focus grid := NOT focus grid
+    ELIF focus grid THEN
+      IF k = key up AND grid sel >= num cols THEN
+        grid sel -:= num cols
+      ELIF k = key down AND grid sel + num cols < p count THEN
+        grid sel +:= num cols
+      ELIF k = key left AND grid sel > 0 THEN
+        grid sel -:= 1
+      ELIF k = key right AND grid sel + 1 < p count THEN
+        grid sel +:= 1
+      ELIF k = key enter THEN
+        IF grid sel < p count THEN
+          STRING chosen = files[p start + grid sel + 1];
+          input buf := chosen;
+          input pos := UPB chosen;
+          focus grid := FALSE
+        FI
+      FI
+    ELSE
+      IF k = key enter THEN
+        IF UPB input buf > 0 THEN
+          IF b mode = browser mode save OR
+             b mode = browser mode save block THEN
+            IF hal storage file exists(input buf) THEN
+              IF modal confirm overwrite = modal res yes THEN
+                result path := input buf;
+                in browser := FALSE
+              FI
+            ELSE
+              result path := input buf;
+              in browser := FALSE
+            FI
+          ELSE
+            result path := input buf;
+            in browser := FALSE
+          FI
+        FI
+      ELIF k = key bs OR k = key bs alt THEN
+        IF input pos > 0 THEN
+          STRING prefix = (input pos > 1 | input buf[1:input pos - 1] | "");
+          STRING suffix = (input pos < UPB input buf |
+                           input buf[input pos + 1:UPB input buf] | "");
+          input buf := prefix + suffix;
+          input pos -:= 1
+        FI
+      ELIF k >= 32 AND k <= 126 AND UPB input buf < 64 THEN
+        STRING prefix = (input pos > 0 | input buf[1:input pos] | "");
+        STRING suffix = (input pos < UPB input buf |
+                         input buf[input pos + 1:UPB input buf] | "");
+        input buf := prefix + REPR k + suffix;
+        input pos +:= 1
+      FI
+    FI
+  OD;
+
+  set is splash screen(prev splash);
+  clear screen;
+  hal console set cursor vis(1);
+  result path
+);
+
+PROC ui browser open dialog = STRING:
+  ui browser workspace(browser mode open);
+
+PROC ui browser save dialog = STRING:
+  ui browser workspace(browser mode save);
+
+PROC ui browser insert dialog = STRING:
+  ui browser workspace(browser mode insert);
+
+PROC ui browser save block dialog = STRING:
+  ui browser workspace(browser mode save block);

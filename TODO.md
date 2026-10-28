@@ -5937,6 +5937,61 @@ have been resolved and archived.
       key handling and ESC exit state transitions, and verify Step 26 passes
       cleanly in `test_editor_headless.py --ada`.
 
+### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
+  (`arm-linux` / `aarch64-linux`).
+- **Core Technology**: Algol 68 Genie (`a68g`) implementation
+  (`ports/a68/src/`), raw `termios` console launcher (`se-a68`), line-slot
+  buffer storage, WordStar / ANSI VT100 keybindings, `SE.CFG` serialization,
+  built-in plugin engine.
+- **Build Target**: `./se-a68` (verified via
+  `python3 tests/test_linux_native.py --a68`).
+- **Active Defects & Issue Tracking**:
+  - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
+    - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
+      `docs/UI_UX_DESIGN.md` Section 14.1,
+      `tests/test_linux_native.py` (2.4.13).
+    - *Issue*: Console startup lacked canonical `TERM_INIT` sequence
+      (`\x1b[0m\x1b[?25h\x1b[2J\x1b[H`), and termination lacked canonical
+      exit banner (`Exiting SE. Returned to OS prompt.`). Trailing bytes
+      following standalone ESC were dropped.
+    - *Resolution*: Implemented `hal console init` and `hal console cleanup`.
+      Added `g ungot raw byte` buffering in `hal keyboard get key` to preserve
+      trailing characters following standalone ESC.
+  - [x] **Bug 2.11.2: Buffer Line Desync & Block Selection Tracking [FIXED]**:
+    - *Reference*: `ports/a68/src/se_buffer.a68`, `ports/a68/src/se_block.a68`,
+      `ports/a68/src/se_editor.a68`,
+      `tests/test_linux_native.py` (2.4.11, 2.4.12, 2.4.23, 2.4.24).
+    - *Issue*: `set line str` failed to sync `g lines[r + 1]` when editing the
+      active row, causing stale buffer overwrites on subsequent unpack. In block
+      mode, `solidify block` did not track active cursor coordinates, Enter
+      split lines instead of solidifying, and editing keys did not cancel block
+      selection.
+    - *Resolution*: Synchronized `g lines[r + 1]` and reset
+      `g active line dirty` in `set line str`. Bound `end row` / `end col`
+      to active cursor in `solidify block`, intercepted editing keys during
+      selection, and implemented clipboard extraction and insertion.
+  - [x] **Bug 2.11.3: Non-Conformant Find Text Dialog [FIXED]**:
+    - *Reference*: `ports/a68/src/se_search.a68`, `docs/UI_UX_DESIGN.md`
+      Section 8.4, `tests/test_linux_native.py` (2.4.31).
+    - *Issue*: Find prompt used an unadorned single-line prompt rather than the
+      canonical 50x7 framed modal dialog with Tab-based case sensitivity
+      toggling, in-field cursor navigation, and horizontal field scrolling.
+    - *Resolution*: Implemented `do ctrl f find` and `draw find field` in
+      `se_search.a68` with 50x7 modal framing, Tab toggling, Home/End/Del/BS
+      navigation, and viewport relocation upon match.
+  - [x] **Bug 2.11.4: Splash Hotkey Routing & Config Screen Layout [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_modal.a68`,
+      `ports/a68/src/se_ui_render.a68`, `docs/UI_UX_DESIGN.md` Section 7,
+      `tests/test_linux_native.py` (2.4.9, 2.4.37, 2.4.42).
+    - *Issue*: Splash screen hotkey handling caused screen flicker and improper
+      mode transitions; Configuration Manager used non-conforming modal box
+      instead of canonical 54-column 12-row centered layout with items 1-5;
+      status bar field formatting required strict adherence to design spec.
+    - *Resolution*: Refactored `show config screen` using 54-column centered
+      layout, streamlined splash screen key loop, and verified status bar
+      6-field canonical layout.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization

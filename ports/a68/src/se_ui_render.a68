@@ -1,0 +1,476 @@
+#
+  Screen Editor (SE.COM) - Algol 68 Linux Native Profile
+  Screen Rendering, Layout & Status Bar Presentation
+  Compliant with docs/UI_UX_DESIGN.md.
+#
+
+INT g is splash screen := 1;
+INT g exit flag        := 0;
+
+PROC get is splash screen = INT: g is splash screen;
+PROC set is splash screen = (INT v) VOID: ( g is splash screen := v );
+
+PROC get exit flag = INT: g exit flag;
+PROC set exit flag = (INT v) VOID: ( g exit flag := v );
+
+PROC clear screen = VOID: (
+  hal console clear;
+  hal console locate(1, 1)
+);
+
+PROC calc visual col = INT: (
+  INT vis := 0;
+  INT effective tab w = (tab width OF g config > 0 | tab width OF g config | 8);
+  INT buflen = UPB g active line buf;
+  INT limit = (g cur col < buflen | g cur col | buflen);
+
+  FOR i FROM 1 TO limit DO
+    CHAR c = g active line buf[i];
+    IF c = REPR 9 THEN
+      vis +:= effective tab w - (vis % effective tab w)
+    ELSE
+      vis +:= 1
+    FI
+  OD;
+  vis
+);
+
+PROC locate cursor = VOID: (
+  IF g is splash screen = 0 THEN
+    INT active rows, active cols;
+    hal console get size(active rows, active cols);
+    INT active text rows = active rows - 1;
+
+    INT screen row := 1 + (g cur row - g view top row);
+    IF screen row < 1 THEN screen row := 1 FI;
+    IF screen row > active text rows THEN screen row := active text rows FI;
+
+    INT vis col = calc visual col;
+    INT screen col := 1 + (vis col - g view left col);
+    IF screen col < 1 THEN screen col := 1 FI;
+    IF screen col > active cols THEN screen col := active cols FI;
+
+    hal console locate(screen row, screen col)
+  FI
+);
+
+PROC render line = (INT r) VOID: (
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+  INT active text rows = active rows - 1;
+
+  IF r < g view top row OR r >= g view top row + active text rows THEN
+    EMPTY
+  ELSE
+    INT screen row = 1 + (r - g view top row);
+    hal console locate(screen row, 1);
+
+    IF r >= g total lines THEN
+      hal console putc("~");
+      hal console clear eol
+    ELSE
+      STRING text = get line str(r);
+      INT effective tab w =
+        (tab width OF g config > 0 | tab width OF g config | 8);
+
+      # Expand tabs to build visual stream #
+      STRING vis bytes := "";
+      [1:max line chars + 100] INT vis to char;
+      INT vis len := 0;
+      INT tlen = UPB text;
+
+      FOR i FROM 1 TO tlen DO
+        CHAR ch = text[i];
+        IF ch = REPR 9 THEN
+          INT spaces = effective tab w - (vis len % effective tab w);
+          FOR sp FROM 1 TO spaces DO
+            vis len +:= 1;
+            vis bytes +:= " ";
+            vis to char[vis len] := i - 1
+          OD
+        ELSE
+          vis len +:= 1;
+          vis bytes +:= ch;
+          vis to char[vis len] := i - 1
+        FI
+      OD;
+
+      # Render viewport columns #
+      INT cur attr := attr normal;
+      BOOL past end := FALSE;
+      FOR col FROM 0 TO active cols - 1 DO
+        IF NOT past end THEN
+          INT idx = g view left col + col + 1;
+          IF idx <= vis len THEN
+            INT char idx = vis to char[idx];
+            INT b attr := attr normal;
+            IF is char in block(r, char idx) THEN
+              b attr := attr inverse
+            ELIF get block mode = block mode off AND
+                 ((g view left col > 0 AND col = 0) OR
+                  (col = active cols - 1 AND idx < vis len)) THEN
+              b attr := attr inverse
+            ELSE
+              b attr := attr normal
+            FI;
+
+            IF b attr /= cur attr THEN
+              hal console set attr(b attr);
+              cur attr := b attr
+            FI;
+            hal console putc(vis bytes[idx])
+          ELSE
+            IF cur attr /= attr normal THEN
+              hal console set attr(attr normal);
+              cur attr := attr normal
+            FI;
+            hal console clear eol;
+            past end := TRUE
+          FI
+        FI
+      OD;
+      IF cur attr /= attr normal THEN
+        hal console set attr(attr normal)
+      FI
+    FI
+  FI
+);
+
+PROC render status bar = VOID: (
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+
+  # Extract base filename #
+  STRING base name := "";
+  STRING cur f = g current filename;
+  IF UPB cur f = 0 THEN
+    base name := "(Untitled)"
+  ELSE
+    INT slash := 0;
+    FOR i FROM 1 TO UPB cur f DO
+      IF cur f[i] = "/" OR cur f[i] = "\" THEN slash := i FI
+    OD;
+    IF slash > 0 AND slash < UPB cur f THEN
+      base name := cur f[slash + 1:UPB cur f]
+    ELSE
+      base name := cur f
+    FI
+  FI;
+
+  STRING raw name := base name;
+  IF g file modified /= 0 THEN
+    IF UPB raw name > 13 THEN raw name := raw name[1:13] FI;
+    raw name := raw name + "*"
+  ELSE
+    IF UPB raw name > 14 THEN raw name := raw name[1:14] FI
+  FI;
+  WHILE UPB raw name < 14 DO raw name := raw name + " " OD;
+  IF UPB raw name > 14 THEN raw name := raw name[1:14] FI;
+
+  # Field 2: Geometry (exactly 6 chars: " 80x24" or "120x40") #
+  STRING geom str := (active cols = 120 AND active rows = 40 | "120x40" |
+                      (active cols = 80 AND active rows = 24 | " 80x24" |
+                       (screen mode OF g config = mode 120x40 | "120x40" |
+                        " 80x24")));
+
+  # Field 3: Format (exactly 5 chars: "Linux" or "CP/M ") #
+  STRING fmt str := (g file format = fmt cpm | "CP/M " | "Linux");
+
+  # Field 4: Mode / Context (exactly 15 chars) #
+  STRING field4 := "";
+  IF g is splash screen /= 0 THEN
+    field4 := ""
+  ELIF get block mode = block mode selecting THEN
+    INT sr = norm start row OF g block;
+    INT sc = norm start col OF g block;
+    INT er = norm end row OF g block;
+    INT ec = norm end col OF g block;
+    IF sr = er THEN
+      INT chs = (ec >= sc | ec - sc | 0);
+      field4 := "Sel: " + whole(chs, 0) + (chs = 1 | " char" | " chars")
+    ELSE
+      INT lns = (er - sr) + 1;
+      field4 := "Sel: " + whole(lns, 0) + (lns = 1 | " line" | " lines")
+    FI
+  ELIF get block mode = block mode solidified THEN
+    INT sr = norm start row OF g block;
+    INT sc = norm start col OF g block;
+    INT er = norm end row OF g block;
+    INT ec = norm end col OF g block;
+    IF sr = er THEN
+      INT chs = (ec >= sc | ec - sc | 0);
+      IF chs = 1 THEN
+        field4 := "Block: 1 char"
+      ELIF chs >= 100 THEN
+        field4 := "Block: " + whole(chs, 0) + "c"
+      ELSE
+        field4 := "Block: " + whole(chs, 0) + " chars"
+      FI
+    ELSE
+      INT lns = (er - sr) + 1;
+      IF lns = 1 THEN
+        field4 := "Block: 1 line"
+      ELIF lns >= 100 THEN
+        field4 := "Block: " + whole(lns, 0) + "L"
+      ELSE
+        field4 := "Block: " + whole(lns, 0) + " lines"
+      FI
+    FI
+  ELIF g view left col > 0 THEN
+    field4 := "[Pan +" + whole(g view left col, 0) + "]"
+  ELIF g insert mode = 0 THEN
+    field4 := "Overwrite mode"
+  ELSE
+    field4 := "^K: Editor keys"
+  FI;
+  WHILE UPB field4 < 15 DO field4 := field4 + " " OD;
+  IF UPB field4 > 15 THEN field4 := field4[1:15] FI;
+
+  # Field 5: Line and Column position (exactly 22 chars) #
+  # Format: "Line <cur:4>/<tot:4> Col <col:3>" #
+  INT vis col = calc visual col;
+  INT cur line = g cur row + 1;
+  INT tot disp = (g total lines >= 1 | g total lines | 1);
+
+  STRING cur s := whole(cur line, 0);
+  WHILE UPB cur s < 4 DO cur s := " " + cur s OD;
+  IF UPB cur s > 4 THEN cur s := cur s[UPB cur s - 3:UPB cur s] FI;
+
+  STRING tot s := whole(tot disp, 0);
+  WHILE UPB tot s < 4 DO tot s := tot s + " " OD;
+  IF UPB tot s > 4 THEN tot s := tot s[1:4] FI;
+
+  STRING col s := whole(vis col, 0);
+  WHILE UPB col s < 3 DO col s := col s + " " OD;
+  IF UPB col s > 3 THEN col s := col s[1:3] FI;
+
+  STRING field5 = "Line " + cur s + "/" + tot s + " Col " + col s;
+
+  # Compose standard enclosed status bar (78 characters) #
+  STRING core = "| " + raw name + " | " + geom str + " | " +
+                fmt str + " | " + field4 + " | " + field5 + " |";
+
+  # Center core across active cols #
+  INT left pad := (active cols > 78 | (active cols - 78) % 2 | 0);
+  INT right pad := (active cols > 78 + left pad |
+                    active cols - 78 - left pad | 0);
+
+  STRING full bar := "";
+  FOR i FROM 1 TO left pad DO full bar := full bar + " " OD;
+  full bar := full bar + core;
+  FOR i FROM 1 TO right pad DO full bar := full bar + " " OD;
+
+  IF UPB full bar > active cols THEN full bar := full bar[1:active cols] FI;
+
+  hal console locate(active rows, 1);
+  hal console set attr(attr inverse);
+  hal console puts(full bar);
+  hal console set attr(attr normal)
+);
+
+PROC render all lines = VOID: (
+  IF g is splash screen = 0 THEN
+    INT active rows, active cols;
+    hal console get size(active rows, active cols);
+    INT active text rows = active rows - 1;
+
+    FOR r FROM g view top row TO g view top row + active text rows - 1 DO
+      render line(r)
+    OD;
+    render status bar;
+    locate cursor
+  FI
+);
+
+PROC render centered text block = ([] STRING blk lines, INT block width) VOID: (
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+  INT avail rows = active rows - 1;
+  INT line count = UPB blk lines;
+
+  INT top row := (avail rows > line count | (avail rows - line count) % 2 + 1 |
+                  1);
+  INT bw = block width;
+  INT left col := (active cols > bw | (active cols - bw) % 2 + 1 | 2);
+  IF left col < 2 THEN left col := 2 FI;
+
+  clear screen;
+  FOR r FROM 1 TO avail rows DO
+    hal console locate(r, 1);
+    hal console putc("~");
+    IF r >= top row AND r < top row + line count THEN
+      STRING l = blk lines[r - top row + 1];
+      IF UPB l > 0 THEN
+        hal console locate(r, left col);
+        hal console puts(l)
+      FI
+    FI;
+    hal console clear eol
+  OD;
+  render status bar
+);
+
+[] STRING help lines = (
+  "========================================================================",
+  "                               EDITOR MODE KEYS                         ",
+  "========================================================================",
+  "  FILE & SYSTEM:                                                        ",
+  "    Ctrl+O           Open file screen      Ctrl+S         Save file scr ",
+  "    Ctrl+W           Close file to splash  Ctrl+Q         Quit to OS    ",
+  "    Ctrl+K           Help / Solidify block Ctrl+P         Plugins pop-up",
+  "    Ctrl+Z           Plugin Manager        Ctrl+Y         Beautify text ",
+  "  NAVIGATION & SEARCH:                                                  ",
+  "    Arrow Keys       Move cursor           Ctrl+A / Home  Start of line ",
+  "    Ctrl+U / PgUp    Page Up               Ctrl+E / End   End of line   ",
+  "    Ctrl+V / PgDn    Page Down             Ctrl+T / ^Home Top of file   ",
+  "    Ctrl+L           Goto line number      Ctrl+G / ^End  Bottom of file",
+  "    Ctrl+F           Find text             Ctrl+N         Find next     ",
+  "    Ctrl+R           Search and Replace    Ctrl+I / Tab   Toggle case   ",
+  "  EDITING & BLOCK:                                                      ",
+  "    Insert           Toggle Insert/Ovr     Enter          New line/Lock ",
+  "    Delete           Delete under cursor   Backspace      Delete left   ",
+  "    Ctrl+C           Copy block            Ctrl+X         Cut block     ",
+  "    Ctrl+V           Paste block           Ctrl+D         Delete line   ",
+  "========================================================================"
+);
+
+PROC show help screen = VOID: (
+  render centered text block(help lines, 72);
+  hal console set cursor vis(0);
+  INT k := 0;
+  WHILE k = 0 DO k := hal keyboard get key OD;
+  hal console set cursor vis(1);
+  clear screen;
+  render all lines
+);
+
+[] STRING about lines = (
+  "========================================================================",
+  "                     ABOUT SCREEN EDITOR (SE.COM)                       ",
+  "========================================================================",
+  "  SE.COM Full-Screen Text Editor                                        ",
+  "  CP/M 2.2, RomWBW, Next, and Linux Native Architecture                 ",
+  "  Algol 68 Linux Profile (Algol 68 Genie)                               ",
+  "                                                                        ",
+  "  Ported to Algol 68 with full multi-platform parity.                   ",
+  "  Compliant with UI/UX Design System Specification.                     ",
+  "========================================================================"
+);
+
+PROC show about screen = VOID: (
+  render centered text block(about lines, 72);
+  hal console set cursor vis(0);
+  INT k := 0;
+  WHILE k = 0 DO k := hal keyboard get key OD;
+  hal console set cursor vis(1);
+  clear screen;
+  render all lines
+);
+
+PROC show mem info screen = VOID: (
+  INT total lines = get total lines;
+  INT max lines = (lines mode OF g config /= 0 | 32768 | 16384);
+  INT free kb = hal storage get free kb;
+
+  [1:10] STRING mem lines;
+  mem lines[1]  := "==========================================================";
+  mem lines[2]  := "                   MEMORY & BUFFER INFO                   ";
+  mem lines[3]  := "==========================================================";
+  mem lines[4]  := "  Active Document Lines : " + whole(total lines, 0);
+  mem lines[5]  := "  Buffer Capacity       : " + whole(max lines, 0) +
+                   " lines";
+  mem lines[6]  := "  Estimated Free Space  : " + whole(free kb, 0) + " KB";
+  mem lines[7]  := "  Line Buffer Width     : 1000 chars";
+  mem lines[8]  := "  Platform Profile      : Algol 68 (Linux Native)";
+  mem lines[9]  := "==========================================================";
+  mem lines[10] := "            Press any key to return to editor             ";
+
+  render centered text block(mem lines, 58);
+  hal console set cursor vis(0);
+  INT k := 0;
+  WHILE k = 0 DO k := hal keyboard get key OD;
+  hal console set cursor vis(1);
+  clear screen;
+  render all lines
+);
+
+PROC show config screen = VOID: (
+  INT prev splash = get is splash screen;
+  set is splash screen(1);
+  hal console set cursor vis(0);
+
+  BOOL done := FALSE;
+  WHILE NOT done DO
+    STRING status line =
+      (config loaded OF g config /= 0 |
+       "  Config Status: Loaded from SE.CFG" |
+       "  Config Status: Defaults");
+
+    STRING geom val =
+      (screen mode OF g config = mode 80x24 | "80x24" |
+       (screen mode OF g config = mode native | "Native" | "120x40"));
+    STRING geom line = "  1. Screen Geometry  : " + geom val;
+
+    STRING ram val =
+      (ramdrive mode OF g config = ramdrv mode overwrite | "Overwrite" |
+       (ramdrive mode OF g config = ramdrv mode hibernate | "Hibernate" |
+        (ramdrive mode OF g config = ramdrv mode disabled |
+         "Disabled" | "Protected")));
+    STRING ram line = "  2. RAM Drive Mode   : " + ram val;
+
+    STRING lines val = (lines mode OF g config /= 0 | "32K" | "16K");
+    STRING lines line = "  3. Max Doc Lines    : " + lines val;
+
+    STRING tab line = "  4. Tab Width        : " +
+                      whole(tab width OF g config, 0);
+
+    STRING plug line = "  5. Plugin Manager   : Builtin";
+
+    [1:12] STRING cfg lines;
+    cfg lines[1]  := "            SE - Configuration Manager            ";
+    cfg lines[2]  := "            --------------------------            ";
+    cfg lines[3]  := "";
+    cfg lines[4]  := status line;
+    cfg lines[5]  := "";
+    cfg lines[6]  := geom line;
+    cfg lines[7]  := ram line;
+    cfg lines[8]  := lines line;
+    cfg lines[9]  := tab line;
+    cfg lines[10] := plug line;
+    cfg lines[11] := "";
+    cfg lines[12] := "  [1-5]=Toggle Option  [S]=Save Config  [ESC]=Exit";
+
+    render centered text block(cfg lines, 54);
+
+    INT k = hal keyboard get key;
+    IF k = key esc OR k = key enter OR k = ABS "q" OR k = ABS "Q" THEN
+      done := TRUE
+    ELIF k = ABS "1" THEN
+      clear screen;
+      IF screen mode OF g config = mode 80x24 THEN
+        screen mode OF g config := mode 120x40
+      ELIF screen mode OF g config = mode 120x40 THEN
+        screen mode OF g config := mode native
+      ELSE
+        screen mode OF g config := mode 80x24
+      FI
+    ELIF k = ABS "2" THEN
+      ramdrive mode OF g config := (ramdrive mode OF g config + 1) % 4
+    ELIF k = ABS "3" THEN
+      lines mode OF g config := (lines mode OF g config = 0 | 1 | 0)
+    ELIF k = ABS "4" THEN
+      tab width OF g config := (tab width OF g config = 8 | 4 | 8)
+    ELIF k = ABS "5" THEN
+      EMPTY
+    ELIF k = ABS "s" OR k = ABS "S" THEN
+      VOID(config save)
+    FI
+  OD;
+
+  set is splash screen(prev splash);
+  IF prev splash = 0 THEN
+    hal console set cursor vis(1);
+    clear screen;
+    render all lines
+  FI
+);
