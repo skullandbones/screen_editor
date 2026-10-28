@@ -883,6 +883,10 @@ content blocks rather than top-aligned text.
        2-space left margin after `~` (`DIR_LEFT_PAD = 2`).
      - 120x40 mode: 7 columns x 28 rows (196 files/page), column width 16 chars,
        3-space left margin after `~` (`DIR_LEFT_PAD = 3`).
+     - Native dynamic screen mode (POSIX/Linux ports): Columns (`5` to `10`),
+       column widths, rows (`12` to `active_rows - 12`), and page capacity
+       are calculated dynamically from terminal dimensions (Sections 14.1,
+       14.2, and 15.3.4).
    - Paging navigation via `<PgUp>` and `<PgDn>` when file count exceeds page.
    - Inverse-video prompt label (`Enter filename to open:`) followed by a
      20-character bracketed input field (`[J0:                 ]`) and mode
@@ -1065,9 +1069,11 @@ content blocks rather than top-aligned text.
        box, and dynamically updates in-place to `[TAB]=Edit Name  [Enter]=OK`
        while the directory highlight bar is active.
      - Pressing `<Tab>` while in the filename input box activates a reverse-
-       video highlight bar (`12` columns wide) in the directory listing view,
-       starting at the top-left entry (index `0`) when at least one file is
-       present on the page, and hides the hardware cursor (`TERM_HIDE_CURSOR`).
+       video highlight bar in the directory listing view (spanning 12 columns
+       on CP/M-80 8.3 filenames, or full `max_text` cell display width on
+       native/long filename systems; Section 14.2), starting at top-left
+       entry (index `0`) when at least one file is present on the page,
+       and hides the hardware cursor (`TERM_HIDE_CURSOR`).
      - The filename input box is automatically populated in-place with the
        currently highlighted filename (prefixed with the active `<Drive><User>:`
        in CP/M mode).
@@ -2195,6 +2201,63 @@ specific architectural adaptations.
        Prior to switching screen sizes (Option 1, 2, or 3), the screen must
        be explicitly cleared (emitting `\x1b[2J\x1b[H` / `TERM_INIT`) so that
        no artifacts or stale debris remain on the screen.
+     - Dynamic Native Screen Workspace Formatting Rules (Bugs 2.4.61,
+       2.6.8, 2.7.96, 2.9.8):
+       When running in dynamic native terminal mode (Option 3 / dynamic
+       console dimensions `active_cols x active_rows`), full-screen directory
+       workspaces (Open File, File Insert, Save File, Block Save) MUST format
+       and center all visual elements dynamically rather than assuming fixed
+       80x24 or 120x40 dimensions:
+       - Dynamic Rule Scaling (`rule_width`):
+         Both the double header rule (`=`) and divider dash rule (`-`) span
+         across `active_cols - 2` characters:
+         `rule_width = max(78, active_cols - 2)`
+         The rules start in Column 2 immediately following the Column 1
+         tilde `~` (spanning 1-based Columns `2 .. active_cols - 1`). Fixed
+         rule widths (such as hardcoded 78 or 118) are strictly prohibited in
+         native mode.
+       - Title Banner Centering:
+         The directory workspace title string (e.g. `OPEN FILE (DIRECTORY -
+         <path>)`) is dynamically centered within `active_cols`:
+         `title_pad = max(1, ((active_cols - title_len) / 2) - 1)`
+         Title rows start with `~` in Column 1 followed by `title_pad` spaces.
+         If path length causes `title_len > rule_width - 4`, the path is
+         safely truncated with an ellipsis (`.../subdir)`) to prevent line wrap.
+       - Symmetrical Horizontal Centering (`left_pad`):
+         Given total grid width `grid_w = num_cols * col_width`:
+         `left_pad = (rule_width > grid_w)`
+           `? max(2, (rule_width - grid_w) / 2) : 2`
+         Directory entry rows output `~` in Column 1 followed by `left_pad`
+         padding spaces, ensuring the file grid is symmetrically centered
+         within the bounding horizontal rules.
+       - Dynamic Vertical Sizing & Centering (`top_pad`, `grid_rows`):
+         Vertical row capacity adapts dynamically:
+         `max_rows = (active_rows > 26) ? (active_rows - 12) : 12`
+         If `active_rows >= 40` and `max_rows < 28`, `max_rows = 28`.
+         `grid_rows = max_rows`
+         `page_capacity = num_cols * grid_rows`
+         Total content block height is computed from actual displayed file
+         rows:
+         `file_area_rows = ceil(page_files / num_cols) + 1` (or 2 if 0 files)
+         `prompt_rows = (page_count > 1) ? 4 : 3`
+         `body_rows = file_area_rows + prompt_rows`
+         Top padding blank rows above the top `===` rule:
+         `top_pad = max(0, (active_rows - 4 - body_rows) / 2)`
+         All rows below the prompt footer down to `active_rows - 1` are filled
+         with `~` in Column 1 and cleared with `\x1b[K` (`CLEAR_TO_EOL`).
+       - Dynamic Filename Input Field Box Width (`box_width`):
+         On wide consoles, the bracketed input box expands beyond the retro
+         20-column width:
+         `avail_box = active_cols - left_pad - prompt_label_len - 32`
+         `box_width = clamp(avail_box, 20, 45)`
+         This allows reviewing longer pathnames without excessive horizontal
+         scrolling, while keeping mode hints on the prompt row without
+         wrapping.
+       - Universal Status Bar Dynamic Geometry Reporting:
+         The Universal Status Bar is anchored to `Row == active_rows`. Field 2
+         dynamically displays the live terminal geometry (e.g. `100x30 | `,
+         `209x48 | `). Static or hardcoded `80x24` indicators are prohibited in
+         native dynamic mode.
 
 2. Native Filesystem Differences vs. CP/M:
    - CP/M Flat Drive/User Namespace:
@@ -2244,6 +2307,57 @@ specific architectural adaptations.
        bracketed inputs).
      - Status bar and title bars display truncated or normalized relative
        pathnames to respect character budgets and prevent line spill.
+   - Long Filename Column Width & Grid Formatting Rules (Bugs 2.4.61,
+     2.6.8, 2.7.96, 2.9.8):
+     On non-CP/M filesystems (POSIX/Linux `se-linux`, `se-py`, `se-rs`,
+     `se-pas`, Next native), filenames frequently exceed the 8.3 12-character
+     format. Directory browsers must adhere to the following strict rules:
+     - Buffer Capacity Expansion:
+       All internal filename buffers, directory entry structures, and input
+       buffers must allocate at least 256 bytes (`MAX_FILENAME_LEN = 256` /
+       `BROWSER_FILENAME_LEN = 256`) to store full paths without truncation.
+     - Column Count (`num_cols`) & Column Width (`col_width`) Calculation:
+       Given horizontal rule width `rule_width = max(78, active_cols - 2)`:
+       - If `active_cols < 100`:
+         `num_cols = 5`, `col_width = 15`
+       - If `100 <= active_cols < 120`:
+         `num_cols = 5`, `col_width = (rule_width - 2) / 5`
+       - If `120 <= active_cols < 160`:
+         `num_cols = 7`, `col_width = max(16, (rule_width - 2) / 7)`
+       - If `active_cols >= 160`:
+         `num_cols = min(10, max(5, (rule_width - 2) / 20))`
+         `col_width = (rule_width - 2) / num_cols`
+     - Mandatory Inter-Column Whitespace Separation:
+       Inside each grid cell, printable text width is strictly budgeted:
+       `max_text = max(1, col_width - 2)`
+       Every cell MUST maintain a minimum of 2 whitespace characters between
+       adjacent columns (`col_width - max_text >= 2`). Under NO circumstances
+       may long filenames fill the entire `col_width` without trailing spaces;
+       adjacent columns must NEVER touch or abut into an unbroken corrupted
+       string (e.g. `doc1.txtbeta` or `doc1beta`).
+     - Filename Truncation & Trailing Slash Preservation:
+       - Filenames with length `len <= max_text` are printed in full, padded
+         with trailing spaces to `col_width`.
+       - Filenames with length `len > max_text`:
+         - Regular files are truncated to `max_text` characters.
+         - Directory entries ending in `/` (or `\`) MUST preserve the trailing
+           separator at the end of the truncated display string:
+           `trunc_name = fname[0 .. max_text - 2] + '/'`
+           Guarantees truncated subdirectories remain unambiguously
+           identifiable as directories in the grid.
+     - Highlight Cell Width Scaling:
+       In directory highlight mode (`[TAB]`), the inverse-video highlight bar
+       MUST span the full cell display width (`max_text`), never a hardcoded
+       12-character width. Highlighting only 12 characters leaves un-inverted
+       characters and visual debris on long filename entries. The trailing
+       2-space inter-column separation must remain un-inverted.
+     - Full Filename Inspection & In-Field Editing:
+       When an entry is highlighted in the directory grid (whether truncated
+       in the cell or not), its complete, non-truncated filename/path (up to
+       255 characters) is copied into the input buffer (`s_in_buf`). If the
+       path exceeds `box_width`, the bracketed input box provides horizontal
+       in-field scrolling so the user can inspect, edit, or submit the full
+       pathname.
 
 3. Foreign Filesystems via Modular Plugins:
    - Different platforms operate on different native filesystems, but foreign
@@ -2755,9 +2869,12 @@ and its target profiles.
      - Native ZX Spectrum Next (`SE.NEX`, `.se`): Under `IFDEF
        TARGET_NEXT_NATIVE`, CP/M user areas do not exist; the hint line adapts
        to `[ESC]=Cancel  Enter [path][pattern] to list (e.g. /dot/, *.TXT)`.
-     - Linux / POSIX Native Profiles (`se-linux`, `se-py`, `se-rs`): Display the
-       host directory path in the title banner and accept standard POSIX paths
-       and filenames without a CP/M `<Drive><User>:` prefix.
+     - Linux / POSIX Native Profiles (`se-linux`, `se-py`, `se-rs`, `se-pas`):
+       Display host directory path in title banner, accept standard POSIX paths
+       and filenames without CP/M `<Drive><User>:` prefix, and dynamically
+       calculate native columns, column widths, rules, and horizontal
+       centering according to Sections 14.1 and 14.2 (Bugs 2.4.61, 2.6.8,
+       2.7.96, 2.9.8).
    - Status Bar Free Memory Indication (Field 4):
      As on the Splash and About screens (Sections 15.1.5 & 15.2.4), large-memory
      host profiles may omit `Free: <N> KB` in Status Bar Field 4.
