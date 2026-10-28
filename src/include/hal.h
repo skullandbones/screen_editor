@@ -50,6 +50,8 @@ void     hal_line_slot_set(uint16_t idx, uint16_t slot_id);
 void     hal_dir_entry_get(uint8_t idx, char *out_name);
 void     hal_dir_entry_set(uint8_t idx, const char *name);
 void     hal_dir_entry_shift(uint8_t idx, uint8_t count);
+extern uint8_t g_ext_bank_table[14];
+extern uint8_t g_ext_bank_count;
 #endif
 
 /* HAL Storage & File I/O Sub-system Interface */

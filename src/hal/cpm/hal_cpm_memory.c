@@ -32,6 +32,8 @@ char            g_ramdrive_char = 0;
 uint8_t         g_cpm_hbios_present = 0;
 uint8_t         g_cpm_user_bank = 0;
 uint8_t         g_cpm_first_app_bank = 0;
+uint8_t         g_ext_bank_table[14] = {0};
+uint8_t         g_ext_bank_count = 0;
 
 uint8_t         g_hbios_src_bank = 0;
 uint8_t         g_hbios_dst_bank = 0;
@@ -137,6 +139,26 @@ static uint8_t hbios_get_user_bank(void)
 #endasm
 }
 
+static uint8_t hbios_get_bios_bank(void)
+{
+#asm
+    push ix
+    push iy
+    ld b, 0F8h
+    ld c, 0F2h
+    rst 08h
+    ld a, d
+    pop iy
+    pop ix
+    or a
+    jr nz, hgbb_ok
+    ld a, 80h
+hgbb_ok:
+    ld l, a
+    ld h, 0
+#endasm
+}
+
 static uint8_t hbios_get_app_bank(void)
 {
 #asm
@@ -145,7 +167,19 @@ static uint8_t hbios_get_app_bank(void)
     ld b, 0F8h
     ld c, 0F5h
     rst 08h
+    or a
+    jr nz, hgab_err
     ld a, h
+    cp 0FFh
+    jr z, hgab_err
+    ld a, l
+    or a
+    jr z, hgab_err
+    ld a, h
+    jr hgab_done
+hgab_err:
+    xor a
+hgab_done:
     pop iy
     pop ix
     ld l, a
@@ -272,27 +306,50 @@ void hal_line_slot_set(uint16_t idx, uint16_t slot_id)
 
 int hal_mem_init(void)
 {
+    static uint8_t s_init_done = 0;
+    if (s_init_done) {
+        return (int)g_ext_bank_count;
+    }
+    s_init_done = 1;
+
     g_ramdrive_char = 0;
     g_cpm_hbios_present = (uint8_t)hbios_detect();
     if (g_cpm_hbios_present) {
+        uint8_t floor_b, c_b, bios_b, app_b;
         g_cpm_user_bank = hbios_get_user_bank();
-        g_cpm_first_app_bank = hbios_get_app_bank();
-        if (g_cpm_first_app_bank == 0) {
-            g_cpm_first_app_bank = 0x89;
+        bios_b = hbios_get_bios_bank();
+        app_b = hbios_get_app_bank();
+        if (app_b == 0) {
+            app_b = 0x89;
         }
+        g_cpm_first_app_bank = app_b;
         hbios_detect_ramdrive();
-        return 12;
+
+        if (g_config.ramdrive_mode == RAMDRV_MODE_ENABLED ||
+            g_config.ramdrive_mode == RAMDRV_MODE_DISABLED) {
+            floor_b = bios_b;
+        } else {
+            floor_b = (uint8_t)(app_b - 1);
+        }
+
+        c_b = (uint8_t)(g_cpm_user_bank - 2);
+        g_ext_bank_count = 0;
+        while (c_b > floor_b && g_ext_bank_count < 14) {
+            g_ext_bank_table[g_ext_bank_count++] = c_b--;
+        }
+        return (int)g_ext_bank_count;
     }
     return 1;
 }
 
 int hal_mem_read_slot(uint16_t slot_id, uint8_t *dest)
 {
-    if (!dest || slot_id >= MAX_ACTIVE_SLOTS || !g_cpm_hbios_present) {
+    uint8_t bank_idx = (uint8_t)(slot_id >> 8);
+    if (!dest || bank_idx >= g_ext_bank_count || !g_cpm_hbios_present) {
         return -1;
     }
     g_hbios_dst_bank = g_cpm_user_bank;
-    g_hbios_src_bank = (uint8_t)((g_cpm_user_bank - 2) - (slot_id >> 8));
+    g_hbios_src_bank = g_ext_bank_table[bank_idx];
     g_hbios_src_addr = (slot_id & 0xFF) << 7;
     g_hbios_dst_addr = (uint16_t)dest;
     hbios_do_copy_128();
@@ -301,10 +358,11 @@ int hal_mem_read_slot(uint16_t slot_id, uint8_t *dest)
 
 int hal_mem_write_slot(uint16_t slot_id, const uint8_t *src)
 {
-    if (!src || slot_id >= MAX_ACTIVE_SLOTS || !g_cpm_hbios_present) {
+    uint8_t bank_idx = (uint8_t)(slot_id >> 8);
+    if (!src || bank_idx >= g_ext_bank_count || !g_cpm_hbios_present) {
         return -1;
     }
-    g_hbios_dst_bank = (uint8_t)((g_cpm_user_bank - 2) - (slot_id >> 8));
+    g_hbios_dst_bank = g_ext_bank_table[bank_idx];
     g_hbios_src_bank = g_cpm_user_bank;
     g_hbios_src_addr = (uint16_t)src;
     g_hbios_dst_addr = (slot_id & 0xFF) << 7;
@@ -360,6 +418,7 @@ int host_c_commit_line(void)
             memcpy(g_active_line_buf, buf, len + 1);
         }
         g_active_line_len = len;
+        g_active_line_dirty = 1;
         commit_active_line();
         return 0;
     }
@@ -460,7 +519,7 @@ int host_c_save_plugin_cfg(void)
     uint8_t res;
     file_populate_fcb("PLUGIN.CFG", &g_cpm_fcb);
     g_cpm_fcb.drive = 0;
-    bdos(26, (int)g_cpm_dma_buf);
+    bdos(26, (int)g_scratch_line_buf);
     bdos(19, (int)&g_cpm_fcb);
     file_populate_fcb("PLUGIN.CFG", &g_cpm_fcb);
     g_cpm_fcb.drive = 0;
@@ -479,12 +538,12 @@ int host_c_load_plugin_cfg(void)
     uint8_t res;
     file_populate_fcb("PLUGIN.CFG", &g_cpm_fcb);
     g_cpm_fcb.drive = 0;
-    bdos(26, (int)g_cpm_dma_buf);
+    bdos(26, (int)g_scratch_line_buf);
     if ((uint8_t)bdos(15, (int)&g_cpm_fcb) == 0xFF) {
         bdos(26, DEFAULT_DMA);
         return -1;
     }
-    memset(g_cpm_dma_buf, 0x1A, 128);
+    memset(g_scratch_line_buf, 0x1A, 128);
     res = (uint8_t)bdos(20, (int)&g_cpm_fcb);
     bdos(16, (int)&g_cpm_fcb);
     bdos(26, DEFAULT_DMA);
@@ -496,7 +555,7 @@ void host_c_far_bdos(void)
     if (g_far_bdos_c == 15 || g_far_bdos_c == 16 ||
         g_far_bdos_c == 19 || g_far_bdos_c == 20 ||
         g_far_bdos_c == 21 || g_far_bdos_c == 22) {
-        bdos(26, (int)g_cpm_dma_buf);
+        bdos(26, (int)g_scratch_line_buf);
         g_far_bdos_ret = (uint8_t)bdos(g_far_bdos_c, (int)&g_cpm_fcb);
         bdos(26, DEFAULT_DMA);
     } else {
@@ -795,7 +854,7 @@ _tramp_save_plugin_cfg:
     push bc
     push de
     push hl
-    ld hl, _g_cpm_dma_buf
+    ld hl, _g_scratch_line_buf
     ex de, hl
     ld bc, 128
     ldir
@@ -818,7 +877,7 @@ _tramp_load_plugin_cfg:
     push bc
     push de
     push hl
-    ld hl, _g_cpm_dma_buf
+    ld hl, _g_scratch_line_buf
     ld bc, 128
     ldir
     or a
@@ -865,7 +924,7 @@ tfb_not_dma:
     cp 21
     jr nz, tfb_no_write_copy
     ld hl, (_g_far_bdos_dma)
-    ld de, _g_cpm_dma_buf
+    ld de, _g_scratch_line_buf
     ld bc, 128
     ldir
 tfb_no_write_copy:
@@ -882,7 +941,7 @@ tfb_no_write_copy:
     ld a, (_g_far_bdos_ret)
     or a
     jr nz, tfb_done
-    ld hl, _g_cpm_dma_buf
+    ld hl, _g_scratch_line_buf
     ld de, (_g_far_bdos_dma)
     ld bc, 128
     ldir

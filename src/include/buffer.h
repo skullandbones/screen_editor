@@ -41,6 +41,7 @@ extern char     g_scratch_line_buf[MAX_ACTIVE_LINE_STRIDE];
 extern uint16_t g_active_line_len;
 extern uint16_t g_active_line_row;
 extern uint8_t  g_active_line_valid;
+extern uint8_t  g_active_line_dirty;
 extern uint16_t g_cur_doc_row;
 extern uint16_t g_doc_total_lines;
 extern uint8_t  g_doc_modified;

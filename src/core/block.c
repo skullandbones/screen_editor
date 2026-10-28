@@ -300,6 +300,7 @@ int do_delete_block(void)
                         g_active_line_buf + cut_end, shift_len);
                 g_active_line_len -= (cut_end - g_norm_start_col);
                 g_active_line_buf[g_active_line_len] = '\0';
+                g_active_line_dirty = 1;
                 commit_active_line();
             }
         }
@@ -327,6 +328,7 @@ int do_delete_block(void)
             }
         }
         g_active_line_buf[g_active_line_len] = '\0';
+        g_active_line_dirty = 1;
         commit_active_line();
     }
 
