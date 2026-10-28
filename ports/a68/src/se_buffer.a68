@@ -70,12 +70,12 @@ PROC get line str = (INT r) STRING: (
 PROC get line len = (INT r) INT: UPB get line str(r);
 
 PROC set line str = (INT r, STRING text) VOID: (
-  IF r = g cur row THEN
-    g active line buf := text;
-    g active line dirty := 1;
-    g file modified := 1
-  ELIF r >= 0 AND r < g total lines THEN
+  IF r >= 0 AND r < g total lines THEN
     g lines[r + 1] := text;
+    IF r = g cur row THEN
+      g active line buf := text;
+      g active line dirty := 0
+    FI;
     g file modified := 1
   FI
 );

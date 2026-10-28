@@ -69,18 +69,40 @@ PROC constrain cursor viewport = VOID: (
 PROC move up = VOID: (
   IF g cur row > 0 THEN
     pack line(g cur row);
+    INT old top = g view top row;
     g cur row -:= 1;
     unpack line(g cur row);
-    constrain cursor viewport
+    constrain cursor viewport;
+    IF g view top row /= old top OR update horizontal pan /= 0 OR
+       get block mode = block mode selecting THEN
+      render all lines
+    ELSE
+      render status bar;
+      locate cursor
+    FI
+  ELSE
+    render status bar;
+    locate cursor
   FI
 );
 
 PROC move down = VOID: (
   IF g cur row + 1 < g total lines THEN
     pack line(g cur row);
+    INT old top = g view top row;
     g cur row +:= 1;
     unpack line(g cur row);
-    constrain cursor viewport
+    constrain cursor viewport;
+    IF g view top row /= old top OR update horizontal pan /= 0 OR
+       get block mode = block mode selecting THEN
+      render all lines
+    ELSE
+      render status bar;
+      locate cursor
+    FI
+  ELSE
+    render status bar;
+    locate cursor
   FI
 );
 
@@ -88,15 +110,31 @@ PROC move left = VOID: (
   IF g cur col > 0 THEN
     g cur col -:= 1;
     g target vis col := calc visual col;
-    INT pan chg = update horizontal pan;
-    EMPTY
+    IF update horizontal pan /= 0 OR
+       get block mode = block mode selecting THEN
+      render all lines
+    ELSE
+      render status bar;
+      locate cursor
+    FI
   ELIF g cur row > 0 THEN
     pack line(g cur row);
+    INT old top = g view top row;
     g cur row -:= 1;
     unpack line(g cur row);
     g cur col := UPB g active line buf;
     g target vis col := calc visual col;
-    constrain cursor viewport
+    constrain cursor viewport;
+    IF g view top row /= old top OR update horizontal pan /= 0 OR
+       get block mode = block mode selecting THEN
+      render all lines
+    ELSE
+      render status bar;
+      locate cursor
+    FI
+  ELSE
+    render status bar;
+    locate cursor
   FI
 );
 
@@ -104,15 +142,31 @@ PROC move right = VOID: (
   IF g cur col < UPB g active line buf THEN
     g cur col +:= 1;
     g target vis col := calc visual col;
-    INT pan chg = update horizontal pan;
-    EMPTY
+    IF update horizontal pan /= 0 OR
+       get block mode = block mode selecting THEN
+      render all lines
+    ELSE
+      render status bar;
+      locate cursor
+    FI
   ELIF g cur row + 1 < g total lines THEN
     pack line(g cur row);
+    INT old top = g view top row;
     g cur row +:= 1;
     unpack line(g cur row);
     g cur col := 0;
     g target vis col := 0;
-    constrain cursor viewport
+    constrain cursor viewport;
+    IF g view top row /= old top OR update horizontal pan /= 0 OR
+       get block mode = block mode selecting THEN
+      render all lines
+    ELSE
+      render status bar;
+      locate cursor
+    FI
+  ELSE
+    render status bar;
+    locate cursor
   FI
 );
 
@@ -129,7 +183,8 @@ PROC page up = VOID: (
     g cur row := 0
   FI;
   unpack line(g cur row);
-  constrain cursor viewport
+  constrain cursor viewport;
+  render all lines
 );
 
 PROC page down = VOID: (
@@ -145,21 +200,30 @@ PROC page down = VOID: (
     g cur row := g total lines - 1
   FI;
   unpack line(g cur row);
-  constrain cursor viewport
+  constrain cursor viewport;
+  render all lines
 );
 
 PROC do ctrl a home = VOID: (
   g cur col := 0;
   g target vis col := 0;
-  INT pan chg = update horizontal pan;
-  EMPTY
+  IF update horizontal pan /= 0 THEN
+    render all lines
+  ELSE
+    render status bar;
+    locate cursor
+  FI
 );
 
 PROC do ctrl e end = VOID: (
   g cur col := UPB g active line buf;
   g target vis col := calc visual col;
-  INT pan chg = update horizontal pan;
-  EMPTY
+  IF update horizontal pan /= 0 THEN
+    render all lines
+  ELSE
+    render status bar;
+    locate cursor
+  FI
 );
 
 PROC do ctrl t top = VOID: (
@@ -169,7 +233,8 @@ PROC do ctrl t top = VOID: (
   g target vis col := 0;
   g view top row := 0;
   g view left col := 0;
-  unpack line(0)
+  unpack line(0);
+  render all lines
 );
 
 PROC do ctrl g bottom = VOID: (
@@ -178,7 +243,8 @@ PROC do ctrl g bottom = VOID: (
   g cur col := 0;
   g target vis col := 0;
   unpack line(g cur row);
-  constrain cursor viewport
+  constrain cursor viewport;
+  render all lines
 );
 
 PROC editor jump to line = (INT target) VOID: (
@@ -190,7 +256,8 @@ PROC editor jump to line = (INT target) VOID: (
   g cur col := 0;
   g target vis col := 0;
   unpack line(g cur row);
-  constrain cursor viewport
+  constrain cursor viewport;
+  render all lines
 );
 
 PROC insert char = (CHAR c) VOID: (
@@ -213,8 +280,13 @@ PROC insert char = (CHAR c) VOID: (
     g target vis col := calc visual col;
     g active line dirty := 1;
     g file modified := 1;
-    INT pan chg = update horizontal pan;
-    EMPTY
+    IF update horizontal pan /= 0 THEN
+      render all lines
+    ELSE
+      render line(g cur row);
+      render status bar;
+      locate cursor
+    FI
   FI
 );
 
@@ -242,7 +314,8 @@ PROC do enter split = VOID: (
   g cur col := UPB indent;
   g target vis col := calc visual col;
   unpack line(g cur row);
-  constrain cursor viewport
+  constrain cursor viewport;
+  render all lines
 );
 
 PROC do backspace = VOID: (
@@ -258,8 +331,13 @@ PROC do backspace = VOID: (
     g target vis col := calc visual col;
     g active line dirty := 1;
     g file modified := 1;
-    INT pan chg = update horizontal pan;
-    EMPTY
+    IF update horizontal pan /= 0 THEN
+      render all lines
+    ELSE
+      render line(g cur row);
+      render status bar;
+      locate cursor
+    FI
   ELIF g cur row > 0 THEN
     # Join with previous line #
     pack line(g cur row);
@@ -273,7 +351,8 @@ PROC do backspace = VOID: (
     g cur col := prev len;
     g target vis col := calc visual col;
     unpack line(g cur row);
-    constrain cursor viewport
+    constrain cursor viewport;
+    render all lines
   FI
 );
 
@@ -287,7 +366,10 @@ PROC do delete = VOID: (
                      g active line buf[g cur col + 2:buflen] | "");
     g active line buf := prefix + suffix;
     g active line dirty := 1;
-    g file modified := 1
+    g file modified := 1;
+    render line(g cur row);
+    render status bar;
+    locate cursor
   ELIF g cur row + 1 < g total lines THEN
     # Join with next line #
     pack line(g cur row);
@@ -298,7 +380,8 @@ PROC do delete = VOID: (
     g file modified := 1;
     pack line(g cur row);
     INT del res = delete line at(g cur row + 1);
-    unpack line(g cur row)
+    unpack line(g cur row);
+    render all lines
   FI
 );
 
@@ -320,24 +403,56 @@ PROC editor handle key = (INT k) VOID: (
   ELIF k = key pgdn OR k = key ctrl v THEN
     page down
   ELIF k = key bs OR k = key bs alt THEN
-    do backspace
+    IF get block mode = block mode selecting THEN
+      cancel block;
+      render status bar;
+      locate cursor
+    ELSE
+      IF get block mode = block mode solidified THEN cancel block FI;
+      do backspace
+    FI
   ELIF k = key del OR k = key ctrl d THEN
-    do delete
+    IF get block mode = block mode selecting THEN
+      cancel block;
+      render status bar;
+      locate cursor
+    ELSE
+      IF get block mode = block mode solidified THEN cancel block FI;
+      do delete
+    FI
   ELIF k = key enter THEN
-    do enter split
+    IF get block mode = block mode selecting THEN
+      solidify block;
+      render status bar;
+      locate cursor
+    ELSE
+      IF get block mode = block mode solidified THEN cancel block FI;
+      do enter split
+    FI
   ELIF k = key tab THEN
-    # Insert spaces up to next tab stop #
-    INT tab w = tab width OF g config;
-    INT effective tab w = (tab w = 0 | 8 | tab w);
-    INT cur vis = calc visual col;
-    INT to add = effective tab w - (cur vis % effective tab w);
-    FOR i FROM 1 TO to add DO insert char(" ") OD
+    IF get block mode = block mode selecting THEN
+      cancel block;
+      render status bar;
+      locate cursor
+    ELSE
+      IF get block mode = block mode solidified THEN cancel block FI;
+      # Insert spaces up to next tab stop #
+      INT tab w = tab width OF g config;
+      INT effective tab w = (tab w = 0 | 8 | tab w);
+      INT cur vis = calc visual col;
+      INT to add = effective tab w - (cur vis % effective tab w);
+      FOR i FROM 1 TO to add DO insert char(" ") OD
+    FI
   ELIF k = key ins THEN
-    g insert mode := (g insert mode = 1 | 0 | 1)
+    g insert mode := (g insert mode = 1 | 0 | 1);
+    render status bar;
+    locate cursor
   ELIF k = key ctrl k THEN
     show help screen
   ELIF k = key ctrl b THEN
-    toggle block mode
+    toggle block mode;
+    render status bar;
+    locate cursor
   ELIF k = key ctrl c THEN
     do copy block
   ELIF k = key ctrl x THEN
@@ -346,25 +461,7 @@ PROC editor handle key = (INT k) VOID: (
     beautify buffer;
     render all lines
   ELIF k = key ctrl f THEN
-    STRING query := g search query;
-    INT res = modal prompt text("Find Text", "Search For: ", query, 64);
-    IF res = key enter AND UPB query > 0 THEN
-      g search query := query;
-      INT mr := 0, mc := 0;
-      IF find next from(g cur row, g cur col, query, g search case sensitive,
-                        mr, mc) THEN
-        pack line(g cur row);
-        g cur row := mr;
-        g cur col := mc;
-        g target vis col := calc visual col;
-        unpack line(g cur row);
-        constrain cursor viewport
-      ELSE
-        modal alert("Find Text", "Pattern not found in document.", "")
-      FI
-    FI;
-    clear screen;
-    render all lines
+    do ctrl f find
   ELIF k = key ctrl n THEN
     IF UPB g search query > 0 THEN
       INT mr := 0, mc := 0;
@@ -375,9 +472,12 @@ PROC editor handle key = (INT k) VOID: (
         g cur col := mc;
         g target vis col := calc visual col;
         unpack line(g cur row);
-        constrain cursor viewport
+        constrain cursor viewport;
+        render all lines
       ELSE
-        modal alert("Find Text", "No further occurrences found.", "")
+        modal alert("Find Text", "No further occurrences found.", "");
+        clear screen;
+        render all lines
       FI
     FI
   ELIF k = key ctrl l THEN
@@ -452,9 +552,18 @@ PROC editor handle key = (INT k) VOID: (
       g exit flag := 1
     FI
   ELIF k = key esc THEN
-    cancel block
+    cancel block;
+    render status bar;
+    locate cursor
   ELIF k >= 32 AND k <= 126 THEN
-    insert char(REPR k)
+    IF get block mode = block mode selecting THEN
+      cancel block;
+      render status bar;
+      locate cursor
+    ELSE
+      IF get block mode = block mode solidified THEN cancel block FI;
+      insert char(REPR k)
+    FI
   FI
 );
 

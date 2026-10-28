@@ -5958,6 +5958,19 @@ have been resolved and archived.
     - *Resolution*: Implemented `hal console init` and `hal console cleanup`.
       Added `g ungot raw byte` buffering in `hal keyboard get key` to preserve
       trailing characters following standalone ESC.
+  - [x] **Bug 2.11.2: Buffer Line Desync & Block Selection Tracking [FIXED]**:
+    - *Reference*: `ports/a68/src/se_buffer.a68`, `ports/a68/src/se_block.a68`,
+      `ports/a68/src/se_editor.a68`,
+      `tests/test_linux_native.py` (2.4.11, 2.4.12, 2.4.23, 2.4.24).
+    - *Issue*: `set line str` failed to sync `g lines[r + 1]` when editing the
+      active row, causing stale buffer overwrites on subsequent unpack. In block
+      mode, `solidify block` did not track active cursor coordinates, Enter
+      split lines instead of solidifying, and editing keys did not cancel block
+      selection.
+    - *Resolution*: Synchronized `g lines[r + 1]` and reset
+      `g active line dirty` in `set line str`. Bound `end row` / `end col`
+      to active cursor in `solidify block`, intercepted editing keys during
+      selection, and implemented clipboard extraction and insertion.
 
 ---
 

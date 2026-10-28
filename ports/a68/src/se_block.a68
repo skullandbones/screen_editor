@@ -65,8 +65,14 @@ PROC cancel block = VOID: (
 
 PROC solidify block = VOID: (
   IF block mode OF g block = block mode selecting THEN
+    end row OF g block := g cur row;
+    end col OF g block := g cur col;
+    block mode OF g block := block mode solidified;
     normalize block bounds;
-    block mode OF g block := block mode solidified
+    IF (norm start row OF g block = norm end row OF g block) AND
+       (norm start col OF g block = norm end col OF g block) THEN
+      cancel block
+    FI
   FI
 );
 
@@ -107,42 +113,92 @@ PROC is char in block = (INT r, INT c) BOOL: (
   FI
 );
 
+PROC extract block text = VOID: (
+  normalize block bounds;
+  INT nsr = norm start row OF g block;
+  INT nsc = norm start col OF g block;
+  INT ner = norm end row OF g block;
+  INT nec = norm end col OF g block;
+
+  g clipboard count := 0;
+  FOR r FROM nsr TO ner DO
+    STRING l = get line str(r);
+    INT llen = UPB l;
+    STRING chunk := "";
+
+    IF nsr = ner THEN
+      INT sc := nsc + 1;
+      INT ec := nec;
+      IF sc <= llen THEN
+        IF ec > llen THEN ec := llen FI;
+        IF sc <= ec THEN chunk := l[sc:ec] FI
+      FI
+    ELIF r = nsr THEN
+      INT sc := nsc + 1;
+      IF sc <= llen THEN chunk := l[sc:llen] FI
+    ELIF r = ner THEN
+      INT ec := nec;
+      IF ec > llen THEN ec := llen FI;
+      IF ec >= 1 THEN chunk := l[1:ec] FI
+    ELSE
+      chunk := l
+    FI;
+
+    g clipboard count +:= 1;
+    g clipboard lines[g clipboard count] := chunk
+  OD
+);
+
+PROC insert extracted block = VOID: (
+  IF g clipboard count > 0 THEN
+    pack line(g cur row);
+    STRING cur line = get line str(g cur row);
+    INT cur len = UPB cur line;
+    INT cc = (g cur col > cur len | cur len | g cur col);
+
+    IF g clipboard count = 1 THEN
+      STRING prefix = (cc > 0 | cur line[1:cc] | "");
+      STRING suffix = (cc < cur len | cur line[cc + 1:cur len] | "");
+      STRING chunk = g clipboard lines[1];
+      set line str(g cur row, prefix + chunk + suffix);
+      g cur col := cc + UPB chunk;
+      g file modified := 1;
+      unpack line(g cur row)
+    ELSE
+      STRING prefix = (cc > 0 | cur line[1:cc] | "");
+      STRING tail part = (cc < cur len | cur line[cc + 1:cur len] | "");
+      set line str(g cur row, prefix + g clipboard lines[1]);
+
+      FOR i FROM 2 TO g clipboard count - 1 DO
+        VOID(insert line at(g cur row + i - 1, g clipboard lines[i]))
+      OD;
+
+      STRING last chunk = g clipboard lines[g clipboard count];
+      VOID(insert line at(g cur row + g clipboard count - 1,
+                          last chunk + tail part));
+      g cur row +:= g clipboard count - 1;
+      g cur col := UPB last chunk;
+      g file modified := 1;
+      unpack line(g cur row)
+    FI;
+
+    g target vis col := calc visual col;
+    INT pan chg = update horizontal pan;
+    EMPTY
+  FI
+);
+
 PROC do copy block = VOID: (
   IF block mode OF g block /= block mode off THEN
-    normalize block bounds;
+    IF block mode OF g block = block mode selecting THEN
+      solidify block
+    FI;
     pack line(g cur row);
-    INT nsr = norm start row OF g block;
-    INT nsc = norm start col OF g block;
-    INT ner = norm end row OF g block;
-    INT nec = norm end col OF g block;
-
-    g clipboard count := 0;
-    FOR r FROM nsr TO ner DO
-      STRING l = get line str(r);
-      INT llen = UPB l;
-      STRING chunk := "";
-
-      IF nsr = ner THEN
-        INT sc := nsc + 1;
-        INT ec := nec;
-        IF sc <= llen THEN
-          IF ec > llen THEN ec := llen FI;
-          IF sc <= ec THEN chunk := l[sc:ec] FI
-        FI
-      ELIF r = nsr THEN
-        INT sc := nsc + 1;
-        IF sc <= llen THEN chunk := l[sc:llen] FI
-      ELIF r = ner THEN
-        INT ec := nec;
-        IF ec > llen THEN ec := llen FI;
-        IF ec >= 1 THEN chunk := l[1:ec] FI
-      ELSE
-        chunk := l
-      FI;
-
-      g clipboard count +:= 1;
-      g clipboard lines[g clipboard count] := chunk
-    OD
+    extract block text;
+    insert extracted block;
+    block mode OF g block := block mode solidified;
+    normalize block bounds;
+    render all lines
   FI
 );
 
