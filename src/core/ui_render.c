@@ -633,7 +633,7 @@ void show_splash_screen(void)
     extern char g_editor_fname[24];
 #define dlg_fname g_editor_fname
 #else
-    char dlg_fname[32];
+    char dlg_fname[256];
 #endif
     uint8_t need_render = 1;
 
@@ -670,7 +670,7 @@ void show_splash_screen(void)
                 break;
             }
             dlg_fname[0] = '\0';
-            if (ui_browser_open_dialog(dlg_fname, 24) ==
+            if (ui_browser_open_dialog(dlg_fname, sizeof(dlg_fname)) ==
                 MODAL_RES_OK && dlg_fname[0]) {
                 file_load(dlg_fname);
                 break;
@@ -678,7 +678,7 @@ void show_splash_screen(void)
             need_render = 1;
         } else if (k == 'S' || k == KEY_CTRL_S) {
             strcpy(dlg_fname, g_current_filename);
-            if (ui_browser_save_dialog(dlg_fname, 24) ==
+            if (ui_browser_save_dialog(dlg_fname, sizeof(dlg_fname)) ==
                 MODAL_RES_OK && dlg_fname[0]) {
                 file_save(dlg_fname, g_file_format);
             }

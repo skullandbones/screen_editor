@@ -201,14 +201,13 @@ def run_lfn_test(profile_key: str, bin_path: str, env_extra=None):
             "Failed to enter highlight mode"
         )
 
-        # Move to alpha_very_long_filename_doc1.txt
-        # If ../ is at index 0, arrow right to move to next entry
-        if b"\x1b[7m../" in data:
-            os.write(master, b"\x1b[C") # Arrow Right
-            time.sleep(0.2)
-
-        # Read until input box shows alpha
-        data = read_available(master, 0.5)
+        # Move right until a regular file is selected (e.g. doc1.txt)
+        for _ in range(5):
+            cur = read_available(master, 0.15)
+            if b"alpha" in cur or b"doc1" in cur:
+                break
+            os.write(master, b"\x1b[C")
+            time.sleep(0.15)
 
         # Press Enter to open
         os.write(master, b"\r")

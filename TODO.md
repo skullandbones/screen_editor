@@ -2702,8 +2702,8 @@ have been resolved and archived.
       `src/core/ui_browser.c`. Handled directory navigation on `<Enter>` in
       both highlight bar mode and filename text input box. Validated via
       `tests/test_directory_navigation.py --se-linux`.
-  - [ ] **Bug 2.4.61: Long Filenames Abutting Corruption & Native Screen
-    Browser Centering**:
+  - [x] **Bug 2.4.61: Long Filenames Abutting Corruption & Native Screen
+    Browser Centering [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.1, 7.5, 7.9, 14.2, 15.3.
     - *Issue*: In `src/include/ui_browser.h` and `src/core/ui_browser.c`:
       1. *Inter-Column Corruption*: Filenames >= 15 chars fill `s_col_width`
@@ -2720,6 +2720,12 @@ have been resolved and archived.
       enforce minimum inter-column whitespace separation, expand cell highlight
       to full cell width, and dynamically compute rules, columns, rows, and
       `s_left_pad` centering for native screen mode.
+    - *Resolution*: Increased `BROWSER_FILENAME_LEN` to 256 for non-CP/M targets
+      in `src/include/ui_browser.h`. Guaranteed minimum 2-space inter-column gap
+      and full cell highlight in `src/core/ui_browser.c`. Implemented dynamic
+      Native screen mode column, row, rule width, and symmetrical `s_left_pad`
+      centering under `#ifndef __CPM__`. Validated via
+      `tests/test_long_filenames_and_native_browser.py --se-linux`.
 
 ### 2.5 Profile 5: CP/M-86 Profile (`SE.CMD`)
 - **Target Platform**: 8086 / 8088 Personal Computer & CP/M-86 environments.

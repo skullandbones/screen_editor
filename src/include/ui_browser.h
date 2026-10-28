@@ -26,7 +26,7 @@ extern "C" {
 #define BROWSER_FILENAME_LEN    13
 #else
 #define MAX_BROWSER_FILES       256
-#define BROWSER_FILENAME_LEN    32
+#define BROWSER_FILENAME_LEN    256
 #endif
 #define BROWSER_PAGE_SIZE       16
 
