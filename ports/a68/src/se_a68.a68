@@ -100,7 +100,7 @@ BEGIN
     FI;
 
     # Initialize terminal and screen #
-    clear screen;
+    hal console init;
 
     # Handle file argument if specified #
     IF filename_to_load /= "" THEN
@@ -113,9 +113,13 @@ BEGIN
       FI;
       IF jump_line > 0 THEN
         editor jump to line(jump_line)
-      FI
+      FI;
+      clear screen;
+      hal console set cursor vis(1);
+      render all lines
     ELSE
-      set is splash screen(1)
+      set is splash screen(1);
+      show splash screen
     FI;
 
     # Main interaction loop #
@@ -123,7 +127,6 @@ BEGIN
       IF get is splash screen /= 0 THEN
         show splash screen
       ELSE
-        render all lines;
         INT k = hal keyboard get key;
         IF k /= 0 THEN
           editor handle key(k)
@@ -132,7 +135,6 @@ BEGIN
     OD;
 
     # Clean exit and terminal restoration #
-    clear screen;
-    hal console set cursor vis(1)
+    hal console cleanup
   FI
 END

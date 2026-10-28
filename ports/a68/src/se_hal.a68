@@ -18,6 +18,16 @@ BOOL g resize pending := FALSE;
 INT cached native rows := 24;
 INT cached native cols := 80;
 
+PROC hal console init = VOID: (
+  print((esc, "[0m", esc, "[?25h", esc, "[2J", esc, "[H"))
+);
+
+PROC hal console cleanup = VOID: (
+  print((esc, "[0m", esc, "[?25h", esc, "[2J", esc, "[H",
+         REPR 13, REPR 10, "Exiting SE. Returned to OS prompt.",
+         REPR 13, REPR 10))
+);
+
 PROC hal console clear = VOID: (
   print((esc, "[2J", esc, "[H"))
 );
@@ -119,13 +129,34 @@ PROC hal storage file exists = (STRING path) BOOL: (
 
 PROC hal storage get free kb = INT: 49152;
 
-# Setup non-blocking logical EOF handler for timed reads #
+# Setup non-blocking logical EOF, line end & page end handlers #
 on logical file end(stand in, (REF FILE f) BOOL: TRUE);
+BOOL g page end flag := FALSE;
+BOOL g line end flag := FALSE;
+INT g ungot raw byte := -1;
+on page end(stand in, (REF FILE f) BOOL: (g page end flag := TRUE; FALSE));
+on line end(stand in, (REF FILE f) BOOL: (g line end flag := TRUE; FALSE));
 
 PROC get raw byte = INT: (
-  CHAR ch := REPR 0;
-  get(stand in, ch);
-  ABS ch
+  IF g ungot raw byte >= 0 THEN
+    INT ret = g ungot raw byte;
+    g ungot raw byte := -1;
+    ret
+  ELSE
+    CHAR ch := REPR 0;
+    get(stand in, ch);
+    IF g page end flag THEN
+      g page end flag := FALSE;
+      IF ABS ch /= 0 THEN g ungot raw byte := ABS ch FI;
+      12
+    ELIF g line end flag THEN
+      g line end flag := FALSE;
+      IF ABS ch /= 0 THEN g ungot raw byte := ABS ch FI;
+      10
+    ELSE
+      ABS ch
+    FI
+  FI
 );
 
 PROC drain csi sequence = VOID: (
@@ -223,7 +254,9 @@ PROC hal keyboard get key = INT: (
       ELIF b2 = ABS "F" THEN key end
       ELSE 0 FI
     ELSE
-      0
+      # Trailing character arrived after standalone ESC #
+      g ungot raw byte := b1;
+      key esc
     FI
   FI
 );

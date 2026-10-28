@@ -5937,6 +5937,28 @@ have been resolved and archived.
       key handling and ESC exit state transitions, and verify Step 26 passes
       cleanly in `test_editor_headless.py --ada`.
 
+### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
+  (`arm-linux` / `aarch64-linux`).
+- **Core Technology**: Algol 68 Genie (`a68g`) implementation
+  (`ports/a68/src/`), raw `termios` console launcher (`se-a68`), line-slot
+  buffer storage, WordStar / ANSI VT100 keybindings, `SE.CFG` serialization,
+  built-in plugin engine.
+- **Build Target**: `./se-a68` (verified via
+  `python3 tests/test_linux_native.py --a68`).
+- **Active Defects & Issue Tracking**:
+  - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
+    - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
+      `docs/UI_UX_DESIGN.md` Section 14.1,
+      `tests/test_linux_native.py` (2.4.13).
+    - *Issue*: Console startup lacked canonical `TERM_INIT` sequence
+      (`\x1b[0m\x1b[?25h\x1b[2J\x1b[H`), and termination lacked canonical
+      exit banner (`Exiting SE. Returned to OS prompt.`). Trailing bytes
+      following standalone ESC were dropped.
+    - *Resolution*: Implemented `hal console init` and `hal console cleanup`.
+      Added `g ungot raw byte` buffering in `hal keyboard get key` to preserve
+      trailing characters following standalone ESC.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization
