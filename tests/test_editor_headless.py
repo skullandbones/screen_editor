@@ -225,17 +225,23 @@ def use_python_splash_targets():
     SPLASH_FREE_TARGETS[:] = [b"Active Screen :"]
 
 def test_se_execution(
-    use_sec=False, use_python=False, use_linux=False, use_pascal=False
+    use_sec=False,
+    use_python=False,
+    use_linux=False,
+    use_pascal=False,
+    use_ada=False,
 ):
     script_dir0 = os.path.dirname(os.path.abspath(__file__))
     repo_root0 = os.path.dirname(script_dir0)
-    if use_python or use_linux or use_pascal:
+    if use_python or use_linux or use_pascal or use_ada:
         use_python_splash_targets()
         emu_bin = rom_file = img_file = ""
         if use_linux:
             se_bin = os.path.join(repo_root0, "se-linux")
         elif use_pascal:
             se_bin = os.path.join(repo_root0, "se-pas")
+        elif use_ada:
+            se_bin = os.path.join(repo_root0, "se-ada")
         else:
             se_bin = os.path.join(repo_root0, "ports", "python", "bin", "se")
     else:
@@ -245,7 +251,7 @@ def test_se_execution(
     target_cpm_bytes = target_name.encode("ascii")
     cmd_name = b"sec" if use_sec else b"se"
 
-    if not (use_python or use_linux or use_pascal):
+    if not (use_python or use_linux or use_pascal or use_ada):
         if not os.path.isfile(emu_bin):
             print(f"[-] Emulator binary not found: {emu_bin}", flush=True)
             return False
@@ -272,7 +278,7 @@ def test_se_execution(
         f.write("SCREEN=120x40\r\nRAMDRIVE=ON\r\n")
     script_dir = os.path.dirname(os.path.abspath(__file__))
     repo_root = os.path.dirname(script_dir)
-    if use_python or use_linux or use_pascal:
+    if use_python or use_linux or use_pascal or use_ada:
         cpmrm_bin = cpmcp_bin = ""
     else:
         tools_dir = find_tools_dir(repo_root)
@@ -408,11 +414,13 @@ def test_se_execution(
             )
 
     py_tmp = None
-    if use_python or use_linux or use_pascal:
+    if use_python or use_linux or use_pascal or use_ada:
         if use_linux:
             label = "se-linux"
         elif use_pascal:
             label = "se-pas"
+        elif use_ada:
+            label = "se-ada"
         else:
             label = "Python SE"
         print(f"[*] Launching {label} via CCP shim...", flush=True)
@@ -6377,11 +6385,13 @@ if __name__ == "__main__":
     use_python_arg = "--python" in sys.argv
     use_linux_arg = "--linux" in sys.argv
     use_pascal_arg = "--pascal" in sys.argv
+    use_ada_arg = "--ada" in sys.argv
     success = test_se_execution(
         use_sec=use_sec_arg,
         use_python=use_python_arg,
         use_linux=use_linux_arg,
         use_pascal=use_pascal_arg,
+        use_ada=use_ada_arg,
     )
     if success:
         print("[+] All automated SE.COM emulator tests PASSED.", flush=True)

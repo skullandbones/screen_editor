@@ -27,9 +27,16 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
 USE_RUST = "--rust" in sys.argv
 USE_PASCAL = "--pascal" in sys.argv
+USE_ADA = "--ada" in sys.argv
 PY_MODE = "--python" in sys.argv
 TARGET_NAME = (
-    "se-pas" if USE_PASCAL else ("se-rs" if USE_RUST else "se-linux")
+    "se-ada"
+    if USE_ADA
+    else (
+        "se-pas"
+        if USE_PASCAL
+        else ("se-rs" if USE_RUST else "se-linux")
+    )
 )
 SE_LINUX_BIN = os.path.join(PROJECT_DIR, TARGET_NAME)
 if PY_MODE:
@@ -3393,10 +3400,16 @@ def test_bug_2_4_44_about_screen_canonical_layout():
 
         # 2. Canonical version with build date and predominant language
         lang_tag = (
-            "(Pascal)"
-            if USE_PASCAL
+            "(Ada)"
+            if USE_ADA
             else (
-                "(Rust)" if USE_RUST else ("(Python)" if PY_MODE else "(C)")
+                "(Pascal)"
+                if USE_PASCAL
+                else (
+                    "(Rust)"
+                    if USE_RUST
+                    else ("(Python)" if PY_MODE else "(C)")
+                )
             )
         )
         expected_ver = f"version 1.1.7 (2026-10-27) {lang_tag}"
@@ -4214,15 +4227,14 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
         about_raw = read_all_available(master, 0.4)
         about_out = about_raw.decode("utf-8", errors="replace")
 
-        ver_row = (
-            "\x1b[9;17H       version 1.1.7 (2026-10-27) (Pascal)"
-            if USE_PASCAL
-            else (
-                "\x1b[9;17H        version 1.1.7 (2026-10-27) (Rust)"
-                if USE_RUST
-                else "\x1b[9;17H         version 1.1.7 (2026-10-27) (C)"
-            )
-        )
+        if USE_ADA:
+            ver_row = "\x1b[9;17H        version 1.1.7 (2026-10-27) (Ada)"
+        elif USE_PASCAL:
+            ver_row = "\x1b[9;17H       version 1.1.7 (2026-10-27) (Pascal)"
+        elif USE_RUST:
+            ver_row = "\x1b[9;17H        version 1.1.7 (2026-10-27) (Rust)"
+        else:
+            ver_row = "\x1b[9;17H         version 1.1.7 (2026-10-27) (C)"
         expected_rows = [
             "\x1b[8;17H               SE - Screen Editor",
             ver_row,

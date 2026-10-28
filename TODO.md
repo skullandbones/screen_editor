@@ -5900,6 +5900,43 @@ have been resolved and archived.
       `ports/pascal/src/SeConfig.pas`. Validated via
       `tests/test_long_filenames_and_native_browser.py --pascal`.
 
+### 2.10 Profile 10: Linux Native Ada Profile (`ports/ada/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
+  (`arm-linux` / `aarch64-linux`).
+- **Core Technology**: GNAT Ada 2012 implementation (`ports/ada/src/`),
+  raw `termios` console HAL, dynamic line buffer storage, WordStar / ANSI
+  VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
+- **Build Target**: `make se-ada` (produces `se-ada`, verified via
+  `make test-ada` and `python3 tests/test_linux_native.py --ada`).
+- **Active Defects & Issue Tracking**:
+  - [x] **Bug 2.10.1: Missing --ada Flag in 75-Step Headless Harness [FIXED]**:
+    - *Reference*: `tests/test_editor_headless.py`.
+    - *Issue*: The 75-step headless regression test harness supported `--sec`,
+      `--python`, `--linux`, and `--pascal`, but lacked the `--ada` flag to
+      target the native Linux Ada binary (`se-ada`) via the CCP shell shim.
+    - *Root Cause*: `test_editor_headless.py` CLI parser and `test_se_execution`
+      dispatch logic had not been wired to accept `--ada` and resolve the
+      `se-ada` binary.
+    - *Resolution*: Added `--ada` flag parsing and integrated `use_ada`
+      execution routing into `test_editor_headless.py`.
+  - [ ] **Bug 2.10.2: Step 26 Directory Workspace Timeout / Failure [OPEN]**:
+    - *Reference*: `tests/test_editor_headless.py` (lines 1203–1370),
+      `docs/UI_UX_DESIGN.md` Section 7.5, `ports/ada/src/se_ui_browser.adb`.
+    - *Issue*: In the 75-step headless regression test suite executed via
+      `python3 tests/test_editor_headless.py --ada`, Step 26 ("Testing Open File
+      (:o) with Directory Listing") stalls or times out during interactive
+      file open, in-field amendment, and ESC cancellation verification.
+    - *Root Cause*: `se_ui_browser.adb` formats directory browser header titles
+      as static strings (`OPEN FILE (DIRECTORY)`, `SAVE FILE (DIRECTORY)`)
+      omitting the canonical drive/path indicator (` - DRIVE C:` or host path).
+      Additionally, in-field handling of escape sequences (`PgUp` / `PgDn`)
+      while focused on the text input box and subsequent ESC cancellation back
+      to the splash landing require alignment with the headless harness.
+    - *Planned Resolution*: Update `se_ui_browser.adb` to include canonical
+      drive/directory framing in directory browser titles, audit in-field
+      key handling and ESC exit state transitions, and verify Step 26 passes
+      cleanly in `test_editor_headless.py --ada`.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization

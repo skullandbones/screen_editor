@@ -36,6 +36,8 @@ tools:
   assembly plugins (4K, 8K, 16K, 32K classes).
 * **`z88dk` (`zcc`)**: ANSI C cross-compiler used to build the FAT filesystem
   plugin (`plugins/fat/FATFS.PRL`).
+* **GNAT Ada (`gnatmake`)**: Ada 2012 compiler used to build the native
+  Linux Ada profile (`se-ada`).
 * **RomWBW Tools & `cpmtools`**: Host Linux tools (`cpmcp`, `cpmrm`, and
   `diskdefs`) used to create and manipulate CP/M disk images (`hd1k_combo.img`).
 
@@ -118,7 +120,10 @@ make se-next-cpm       # NextCPM 80-column binary (SE_NEXT.COM)
 make se-next-native    # Native NextZXOS binaries (SE.NEX, .se)
 
 # 3. Build native Linux targets:
+make se-linux          # Linux native C profile
+make se-rs             # Linux native Rust profile
 make se-pas            # Linux native Free Pascal binary (se-pas)
+make se-ada            # Linux native Ada profile
 
 # 4. Build plugins only (ROT13, WORDCNT, BEAUTIFY, FATFS, etc.):
 make plugins
@@ -134,8 +139,9 @@ make check-lines
 # 7. Run test suites:
 make test              # Fast sanity integration test
 make test-conformity   # Full regression suite
-make test-monkey       # Drunken monkey chaos / fuzz test suite
 make test-pascal       # Linux Native Pascal automated test suite
+make test-ada          # Linux native Ada test suite
+make test-monkey       # Drunken monkey chaos / fuzz test suite
 make view-monkey       # Launch visual HTML / TUI session player
 
 # 8. Clean build artifacts:
@@ -617,6 +623,120 @@ python3 tests/test_linux_native.py --pascal --bin ./se-pas
 
 ---
 
+## Native Linux Ada Profile (`se-ada`)
+
+`se-ada` is the native Linux port of SE (Screen Editor) implemented in standard
+Ada 2012, strictly conforming to the canonical user experience and visual design
+specified in [`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+It provides high reliability through Ada's strong typing, modular packages,
+dynamic line buffering, Tier 1/2 UI state machines, termios raw terminal I/O,
+and built-in plugins (ROT13, Word Count, and Beautifier).
+
+### 1. Ada Toolchain Installation
+
+Building `se-ada` requires a GNAT Ada compiler supporting the Ada 2012 standard
+(GNAT 10 or later, such as GNAT 12 or 13).
+
+#### Package Manager Installation
+
+Install the GNAT compiler on your host Linux distribution:
+
+* **Ubuntu / Debian / Linux Mint**:
+  ```bash
+  sudo apt update
+  sudo apt install -y gnat
+  ```
+
+* **Fedora / RHEL**:
+  ```bash
+  sudo dnf install -y gcc-gnat
+  ```
+
+* **Arch Linux / Manjaro**:
+  ```bash
+  sudo pacman -S --needed gcc-ada
+  ```
+
+#### Workspace Toolchain
+
+If a local or user-space GNAT toolchain is installed in `tools/gnat/bin/` (e.g.
+`tools/gnat/bin/gnatmake`), the build system will automatically detect and use
+it. A custom path can also be provided explicitly via the `GNATMAKE` variable:
+```bash
+make se-ada GNATMAKE=/path/to/gnatmake
+```
+
+### 2. Building `se-ada`
+
+To compile the Ada native binary from the repository root:
+
+```bash
+# Build se-ada with default or detected gnatmake:
+make se-ada
+
+# Build se-ada using a specific gnatmake binary in PATH:
+make se-ada GNATMAKE=gnatmake
+
+# Clean compiler build artifacts (removes se-ada and ports/ada/build/):
+make clean
+```
+
+The resulting executable `se-ada` is placed in the project root directory.
+
+### 3. Running `se-ada`
+
+`se-ada` can be launched directly from the Linux terminal:
+
+```bash
+# Launch interactive editor with splash screen landing:
+./se-ada
+
+# Open an existing document:
+./se-ada document.txt
+
+# Open an existing document centered at a specific line number:
+./se-ada document.txt:42
+
+# Open in line numbers display mode:
+./se-ada -l document.txt
+
+# Load an alternative configuration file:
+./se-ada --config custom.cfg document.txt
+
+# Display command-line usage and options:
+./se-ada --help
+```
+
+Within the editor:
+* Press `e` at the splash screen to open an empty workspace.
+* Press `Ctrl+K` for the Block Operations menu.
+* Press `Ctrl+P` for the Archetype D Plugin Palette dialog.
+* Press `Ctrl+Z` to access the Plugin Manager.
+* Press `Ctrl+O` to open the file browser.
+* Press `Ctrl+S` to save.
+* Press `Ctrl+Q` to exit back to the Linux shell.
+
+### 4. Running Testcases
+
+Automated validation for `se-ada` is integrated into the native Linux test
+harness (`tests/test_linux_native.py`), validating 53 behavioral test phases
+including PTY lifecycle, status bar invariants, dialogs, dynamic blocks,
+horizontal panning, and plugins:
+
+```bash
+# Run the Ada automated test suite via make:
+make test-ada
+
+# Run the test suite standalone via Python:
+python3 tests/test_linux_native.py --ada
+
+# Run the complete project regression suite including Ada:
+make test-full
+```
+
+---
+
 ## Project Structure
 
 ```
@@ -628,9 +748,11 @@ screen_editor/
 ├── requirements.txt        # Python dependencies for tests & tools
 ├── SE.COM                  # Assembled CP/M binary
 ├── se-pas                  # Linux native Free Pascal binary
+├── se-ada                  # Linux native Ada binary
 ├── src/
 │   └── se.asm              # 100% Z80 assembly editor implementation
 ├── ports/                  # Native multi-language platform ports
+│   ├── ada/                # Linux native Ada 2012 profile (se-ada)
 │   ├── pascal/             # Free Pascal native Linux profile (se-pas)
 │   │   ├── build/          # Compiled Free Pascal unit outputs (.ppu, .o)
 │   │   └── src/            # Pascal units (SeBuffer, SeHal, SeUiRender, etc.)

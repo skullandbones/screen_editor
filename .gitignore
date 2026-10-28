@@ -18,6 +18,9 @@ SE
 se-linux
 se-rs
 se-pas
+se-ada
+*.ali
+ports/ada/build/
 ports/rust/target/
 ports/rust/Cargo.lock
 ports/pascal/build/
