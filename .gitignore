@@ -19,8 +19,11 @@ se-linux
 se-rs
 se-pas
 se-ada
+se-a68
+.Random.seed
 *.ali
 ports/ada/build/
+ports/a68/build/
 ports/rust/target/
 ports/rust/Cargo.lock
 ports/pascal/build/

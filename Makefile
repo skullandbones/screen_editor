@@ -55,12 +55,16 @@ TARGET_LINUX = se-linux
 TARGET_RUST = se-rs
 TARGET_PASCAL = se-pas
 TARGET_ADA = se-ada
+TARGET_A68 = se-a68
 RUST_SRCS = $(wildcard ports/rust/src/*.rs) ports/rust/Cargo.toml
 PASCAL_SRCS = $(wildcard ports/pascal/src/*.pas)
 ADA_SRCS = $(wildcard ports/ada/src/*.ad[sb])
+A68_SRCS = $(wildcard ports/a68/src/*.a68)
 FPC ?= $(TOOLS_ROOT)/fpc/bin/fpc
 GNATMAKE ?= $(if $(wildcard $(TOOLS_ROOT)/gnat/bin/gnatmake),\
 	$(TOOLS_ROOT)/gnat/bin/gnatmake,gnatmake)
+A68G ?= $(strip $(if $(wildcard $(TOOLS_ROOT)/algol68g/bin/a68g),\
+	$(TOOLS_ROOT)/algol68g/bin/a68g,a68g))
 C_CORE_SRCS = src/core/buffer.c src/core/memory.c src/core/editor.c \
 	src/core/block.c src/core/search.c src/core/ui_render.c \
 	src/core/ui_modal.c src/core/ui_browser.c src/core/config.c \
@@ -79,12 +83,13 @@ export ZCCCFG
 CARGO ?= $(TOOLS_ROOT)/rust/bin/cargo
 RUSTC ?= $(TOOLS_ROOT)/rust/bin/rustc
 export RUSTC
-export PATH := $(TOOLS_ROOT)/z88dk/bin:$(TOOLS_ROOT)/rust/bin:$(PATH)
+export PATH := $(TOOLS_ROOT)/z88dk/bin:$(TOOLS_ROOT)/rust/bin:\
+	$(TOOLS_ROOT)/algol68g/bin:$(PATH)
 CC ?= gcc
 CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 
 .PHONY: all sec-cpm se-py test-py test-linux se-rust test-rust \
-	test-pascal test-ada se-next-cpm se-next-native test-next \
+	test-pascal test-ada test-a68 se-next-cpm se-next-native test-next \
 	demo-next plugins image next-image init-image clean-image \
 	check-tpa check-ccp check-plugins check-lines test test-sec \
 	test-sanity test-conformity test_editor_headless.py \
@@ -138,6 +143,18 @@ $(TARGET_ADA): $(ADA_SRCS)
 	mkdir -p ports/ada/build
 	$(GNATMAKE) -O2 -gnat2012 -D ports/ada/build -Iports/ada/src \
 		-o $(TARGET_ADA) ports/ada/src/se_ada.adb
+
+$(TARGET_A68): $(A68_SRCS)
+	@echo "==> Validating $(TARGET_A68) with $(A68G)..."
+	mkdir -p ports/a68/build
+	$(A68G) --check ports/a68/src/se_a68.a68
+	@echo "==> Generating $(TARGET_A68) launcher..."
+	@echo '#!/bin/sh' > $(TARGET_A68)
+	@echo 'SCRIPT_DIR="$$(cd "$$(dirname "$$0")" && pwd)"' >> $(TARGET_A68)
+	@echo 'A68G="$${A68G:-$(strip $(A68G))}"' >> $(TARGET_A68)
+	@echo 'exec "$$A68G" --script \' >> $(TARGET_A68)
+	@echo '  "$$SCRIPT_DIR/ports/a68/src/se_a68.a68" "$$@"' >> $(TARGET_A68)
+	@chmod +x $(TARGET_A68)
 
 se-next-cpm: $(TARGET_NEXT_CPM)
 
@@ -382,6 +399,10 @@ test-ada: $(TARGET_ADA)
 	@echo "==> Running Linux Native Ada Profile automated test suite..."
 	python3 tests/test_linux_native.py --ada
 
+test-a68: $(TARGET_A68)
+	@echo "==> Running Linux Native Algol-68 Profile test suite..."
+	python3 tests/test_linux_native.py --a68
+
 test-monkey: image
 	@echo "==> Running SE.COM drunken monkey chaos test suite..."
 	python3 tests/test_drunken_monkey.py --steps $(or $(STEPS),50)
@@ -402,7 +423,8 @@ test-py:
 test-full: test-config test-32k test-cpm3 test-conformity test-plugins \
 	test-beautifier test-popup test-slots test-plugin-cfg test-fatfs \
 	test-fatfs-slot test-fatfs-vfs test-fatfs-hook test-next test-linux \
-	test-rust test-pascal test-ada test-sec test-paging test-monkey test-py
+	test-rust test-pascal test-ada test-a68 test-sec test-paging \
+	test-monkey test-py
 
 
 clean:
@@ -410,6 +432,7 @@ clean:
 		$(TARGET_PASCAL) ports/pascal/build/*.ppu \
 		ports/pascal/build/*.o \
 		$(TARGET_ADA) ports/ada/build/*.ali ports/ada/build/*.o \
+		$(TARGET_A68) ports/a68/build/* \
 		$(TARGET_NEXT_CPM) $(TARGET_NEXT_NEX) SE.nex \
 		$(TARGET_NEXT_DOT) SE SE_NEX.BIN dot_se.bin SEC.map *.lst \
 		src/*.lst *.obj src/*.obj *.lis *.def *.map *.sym src/*.o \

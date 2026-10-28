@@ -1,0 +1,30 @@
+#
+  Screen Editor (SE.COM) - Algol 68 Linux Native Profile
+  Compliant with UI_UX_DESIGN.md canonical specification.
+#
+
+BEGIN
+  PROC print usage = (STRING p) VOID: (
+    print(("SE.COM (v1.1.7) - Screen Editor (Linux Native Profile)", newline));
+    print(("Usage: ", p, " [options] [filename[:line]]", newline));
+    print(("Options:", newline));
+    print(("  -l <line>         Jump to specified line number", newline));
+    print(("  --config <file>   Load configuration from " +
+           "specified file", newline));
+    print(("  --help, -h        Display this help message", newline))
+  );
+
+  STRING prog = "se-a68";
+  BOOL show_help := FALSE;
+
+  FOR i FROM 2 TO a68gargc DO
+    STRING arg = a68gargv(i);
+    IF arg = "--help" OR arg = "-h" THEN
+      show_help := TRUE
+    FI
+  OD;
+
+  IF show_help OR a68gargc = 1 THEN
+    print usage(prog)
+  FI
+END

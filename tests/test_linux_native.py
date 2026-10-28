@@ -28,14 +28,19 @@ PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
 USE_RUST = "--rust" in sys.argv
 USE_PASCAL = "--pascal" in sys.argv
 USE_ADA = "--ada" in sys.argv
+USE_A68 = "--a68" in sys.argv
 PY_MODE = "--python" in sys.argv
 TARGET_NAME = (
-    "se-ada"
-    if USE_ADA
+    "se-a68"
+    if USE_A68
     else (
-        "se-pas"
-        if USE_PASCAL
-        else ("se-rs" if USE_RUST else "se-linux")
+        "se-ada"
+        if USE_ADA
+        else (
+            "se-pas"
+            if USE_PASCAL
+            else ("se-rs" if USE_RUST else "se-linux")
+        )
     )
 )
 SE_LINUX_BIN = os.path.join(PROJECT_DIR, TARGET_NAME)
@@ -3400,15 +3405,19 @@ def test_bug_2_4_44_about_screen_canonical_layout():
 
         # 2. Canonical version with build date and predominant language
         lang_tag = (
-            "(Ada)"
-            if USE_ADA
+            "(Algol-68)"
+            if USE_A68
             else (
-                "(Pascal)"
-                if USE_PASCAL
+                "(Ada)"
+                if USE_ADA
                 else (
-                    "(Rust)"
-                    if USE_RUST
-                    else ("(Python)" if PY_MODE else "(C)")
+                    "(Pascal)"
+                    if USE_PASCAL
+                    else (
+                        "(Rust)"
+                        if USE_RUST
+                        else ("(Python)" if PY_MODE else "(C)")
+                    )
                 )
             )
         )
@@ -4227,7 +4236,9 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
         about_raw = read_all_available(master, 0.4)
         about_out = about_raw.decode("utf-8", errors="replace")
 
-        if USE_ADA:
+        if USE_A68:
+            ver_row = "\x1b[9;17H     version 1.1.7 (2026-10-28) (Algol-68)"
+        elif USE_ADA:
             ver_row = "\x1b[9;17H        version 1.1.7 (2026-10-27) (Ada)"
         elif USE_PASCAL:
             ver_row = "\x1b[9;17H       version 1.1.7 (2026-10-27) (Pascal)"
