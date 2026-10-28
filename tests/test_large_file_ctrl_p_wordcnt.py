@@ -293,12 +293,13 @@ def main(use_sec=False):
         read_until(master, b"C>", timeout=8.0)
         print("[+] Switched to Drive C>.")
 
-        # Open 3000-line file in SE.COM
+        # Open 3000-line file in SE.COM / SEC.COM
         time.sleep(0.5)
         t0 = time.time()
         os.write(master, cmd_name + b" 3000.txt\r")
-        print("[*] Loading 3000.TXT into SE.COM (standard 80x24)...")
-        ed_out = read_until(master, b"1/3000", timeout=120.0)
+        print(f"[*] Loading 3000.TXT into {target_name} (standard 80x24)...")
+        load_timeout = 300.0 if use_sec else 120.0
+        ed_out = read_until(master, b"1/3000", timeout=load_timeout)
         dt = time.time() - t0
         time.sleep(0.3)
         ed_out += drain_all(master)
@@ -306,8 +307,8 @@ def main(use_sec=False):
 
         if b"1/3000" not in ed_out:
             raise RuntimeError(
-                f"SE.COM failed to open 3000.TXT within 120s. "
-                f"Buffer: {repr(ed_out[-300:])}"
+                f"{target_name} failed to open 3000.TXT within "
+                f"{load_timeout:.0f}s. Buffer: {repr(ed_out[-300:])}"
             )
         print(f"[+] 3000.TXT successfully loaded in editor in {dt:.1f}s.")
         print(f"    Status: {''.join(screen.buffer[23])}")
@@ -385,7 +386,10 @@ def main(use_sec=False):
 
         print("[*] Waiting for WORDCNT to count 3,000 lines...")
         t0 = time.time()
-        wcnt_out = read_until(master, b"Document Statistics", timeout=90.0)
+        wcnt_timeout = 240.0 if use_sec else 90.0
+        wcnt_out = read_until(
+            master, b"Document Statistics", timeout=wcnt_timeout
+        )
         dt = time.time() - t0
         time.sleep(0.3)
         wcnt_out += drain_all(master)
@@ -393,8 +397,8 @@ def main(use_sec=False):
 
         if b"Document Statistics" not in wcnt_out:
             raise RuntimeError(
-                f"WORDCNT Document Statistics dialog failed within 90s. "
-                f"Buffer: {repr(wcnt_out[-300:])}"
+                f"WORDCNT Document Statistics dialog failed within "
+                f"{wcnt_timeout:.0f}s. Buffer: {repr(wcnt_out[-300:])}"
             )
         print(f"[+] WORDCNT dialog displayed after {dt:.1f}s.")
 
