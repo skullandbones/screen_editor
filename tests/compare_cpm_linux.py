@@ -282,10 +282,10 @@ def run_comparison(use_sec=False, lin_label="se-linux"):
         print("[+] Step 1: Splash screen verified on CP/M and Linux.",
               flush=True)
 
-        # Step 2: Switch to 80x24 on CP/M (press '2')
-        print("[*] Step 2: Geometry Mode Switch on CP/M (Option '2')...",
+        # Step 2: Switch to 80x24 on CP/M (press '1')
+        print("[*] Step 2: Geometry Mode Switch on CP/M (Option '1')...",
               flush=True)
-        os.write(cpm_master, b"2")
+        os.write(cpm_master, b"1")
         time.sleep(0.5)
         cpm_data = drain(cpm_master, quiet_time=0.2, max_wait=2.0)
         vt_cpm.clear_screen()
