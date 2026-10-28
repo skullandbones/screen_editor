@@ -1,0 +1,242 @@
+#
+  Screen Editor (SE.COM) - Algol 68 Linux Native Profile
+  Configuration Management & Core Constants
+  Compliant with docs/UI_UX_DESIGN.md.
+#
+
+# Operators for string accumulation #
+OP +:= = (REF STRING a, STRING b) REF STRING: ( a := a + b; a );
+OP +:= = (REF STRING a, CHAR b) REF STRING: ( a := a + b; a );
+
+STRING se version str = "v1.1.7";
+
+INT cols 80 = 80;
+INT rows 24 = 24;
+INT text rows 24 = 23;
+
+INT cols 120 = 120;
+INT rows 40 = 40;
+
+INT mode 80x24 = 0;
+INT mode 120x40 = 1;
+INT mode native = 2;
+
+INT max line chars = 1000;
+INT max input line chars = 1000;
+INT max filename len = 256;
+
+INT key ctrl a = 1;
+INT key ctrl b = 2;
+INT key ctrl c = 3;
+INT key ctrl d = 4;
+INT key ctrl e = 5;
+INT key ctrl f = 6;
+INT key ctrl g = 7;
+INT key bs alt  = 8;
+INT key tab     = 9;
+INT key ctrl k = 11;
+INT key ctrl l = 12;
+INT key enter  = 13;
+INT key ctrl n = 14;
+INT key ctrl o = 15;
+INT key ctrl p = 16;
+INT key ctrl q = 17;
+INT key ctrl r = 18;
+INT key ctrl s = 19;
+INT key ctrl t = 20;
+INT key ctrl u = 21;
+INT key ctrl v = 22;
+INT key ctrl w = 23;
+INT key ctrl x = 24;
+INT key ctrl y = 25;
+INT key ctrl z = 26;
+INT key esc    = 27;
+INT key bs     = 127;
+
+INT key up     = 128;
+INT key down   = 129;
+INT key left   = 130;
+INT key right  = 131;
+INT key home   = 132;
+INT key end    = 133;
+INT key pgup   = 134;
+INT key pgdn   = 135;
+INT key del    = 136;
+INT key ins    = 137;
+
+INT fmt cpm    = 0;
+INT fmt linux  = 1;
+
+INT ramdrv mode overwrite = 0;
+INT ramdrv mode protected = 1;
+INT ramdrv mode hibernate = 2;
+INT ramdrv mode disabled  = 3;
+
+INT plugin mode autoload  = 0;
+INT plugin mode ondemand  = 1;
+INT plugin mode disabled  = 2;
+
+STRING config filename = "SE.CFG";
+
+MODE CONFIGRECORD = STRUCT(
+  INT screen mode,
+  INT tab width,
+  INT lines mode,
+  INT ramdrive mode,
+  INT plugin mode,
+  INT auto indent,
+  INT config loaded
+);
+
+CONFIGRECORD g config;
+
+PROC config init defaults = VOID: (
+  screen mode OF g config   := mode 80x24;
+  tab width OF g config     := 8;
+  lines mode OF g config    := 0;
+  ramdrive mode OF g config := ramdrv mode protected;
+  plugin mode OF g config   := plugin mode autoload;
+  auto indent OF g config   := 1;
+  config loaded OF g config := 0
+);
+
+PROC clean trim = (STRING s) STRING: (
+  INT f := 1;
+  INT l := UPB s;
+  WHILE (f <= l | ABS s[f] <= 32 | FALSE) DO f +:= 1 OD;
+  WHILE (l >= f | ABS s[l] <= 32 | FALSE) DO l -:= 1 OD;
+  IF f > l THEN "" ELSE s[f:l] FI
+);
+
+PROC str to upper = (STRING s) STRING: (
+  STRING res := s;
+  FOR i FROM 1 TO UPB res DO
+    CHAR c = res[i];
+    IF c >= "a" AND c <= "z" THEN
+      res[i] := to upper(c)
+    FI
+  OD;
+  res
+);
+
+PROC config load file = (STRING path) INT: (
+  FILE cfg file;
+  INT open rc = open(cfg file, path, stand in channel);
+  IF open rc /= 0 THEN
+    -1
+  ELSE
+    BOOL file ended := FALSE;
+    on logical file end(cfg file, (REF FILE f) BOOL: (
+      file ended := TRUE;
+      TRUE
+    ));
+    WHILE NOT file ended DO
+      STRING line;
+      get(cfg file, (line, newline));
+      IF NOT file ended THEN
+        STRING s = clean trim(line);
+        IF (UPB s > 0 | s[1] /= "#" AND s[1] /= ";" | FALSE) THEN
+          INT eq pos := 0;
+          FOR i FROM 1 TO UPB s WHILE eq pos = 0 DO
+            IF s[i] = "=" THEN eq pos := i FI
+          OD;
+          IF eq pos > 1 THEN
+            STRING key = str to upper(clean trim(s[1 : eq pos - 1]));
+            STRING val = str to upper(clean trim(s[eq pos + 1 : UPB s]));
+            IF key = "SCREEN" OR key = "GEOMETRY" THEN
+              IF val = "80X24" OR val = "0" THEN
+                screen mode OF g config := mode 80x24
+              ELIF val = "120X40" OR val = "1" THEN
+                screen mode OF g config := mode 120x40
+              ELIF val = "NATIVE" OR val = "2" THEN
+                screen mode OF g config := mode native
+              FI
+            ELIF key = "TAB" OR key = "TABS" OR key = "TAB_WIDTH" THEN
+              IF val = "4" THEN
+                tab width OF g config := 4
+              ELIF val = "8" THEN
+                tab width OF g config := 8
+              FI
+            ELIF key = "LINES" OR key = "MAX_LINES" THEN
+              IF val = "16K" OR val = "16384" OR val = "0" THEN
+                lines mode OF g config := 0
+              ELIF val = "32K" OR val = "32768" OR val = "1" THEN
+                lines mode OF g config := 1
+              FI
+            ELIF key = "RAMDRIVE" THEN
+              IF val = "OVERWRITE" OR val = "OVR" OR val = "0" THEN
+                ramdrive mode OF g config := ramdrv mode overwrite
+              ELIF val = "PROTECT" OR val = "PROTECTED" OR val = "PRESERVE"
+                   OR val = "PROT" OR val = "1" THEN
+                ramdrive mode OF g config := ramdrv mode protected
+              ELIF val = "HIBERNATE" OR val = "HIB" OR val = "2" THEN
+                ramdrive mode OF g config := ramdrv mode hibernate
+              ELIF val = "DISABLE" OR val = "DISABLED" OR val = "NONE"
+                   OR val = "OFF" OR val = "3" THEN
+                ramdrive mode OF g config := ramdrv mode disabled
+              FI
+            ELIF key = "PLUGIN" OR key = "PLUGINS" THEN
+              IF val = "AUTOLOAD" OR val = "AUTO" OR val = "0" THEN
+                plugin mode OF g config := plugin mode autoload
+              ELIF val = "ONDEMAND" OR val = "DEMAND" OR val = "1" THEN
+                plugin mode OF g config := plugin mode ondemand
+              ELIF val = "DISABLED" OR val = "DISABLE" OR val = "OFF"
+                   OR val = "2" THEN
+                plugin mode OF g config := plugin mode disabled
+              FI
+            ELIF key = "AUTO_INDENT" THEN
+              IF val = "0" THEN
+                auto indent OF g config := 0
+              ELSE
+                auto indent OF g config := 1
+              FI
+            FI
+          FI
+        FI
+      FI
+    OD;
+    close(cfg file);
+    config loaded OF g config := 1;
+    0
+  FI
+);
+
+PROC config save file = (STRING path) INT: (
+  FILE cfg file;
+  INT create rc = establish(cfg file, path, stand out channel);
+  IF create rc /= 0 THEN
+    -1
+  ELSE
+    STRING screen str =
+      IF screen mode OF g config = mode 80x24 THEN "80X24"
+      ELIF screen mode OF g config = mode native THEN "NATIVE"
+      ELSE "120X40" FI;
+    STRING lines str =
+      IF lines mode OF g config /= 0 THEN "32K" ELSE "16K" FI;
+    STRING ram str =
+      IF ramdrive mode OF g config = ramdrv mode overwrite THEN "OVR"
+      ELIF ramdrive mode OF g config = ramdrv mode hibernate THEN "HIB"
+      ELIF ramdrive mode OF g config = ramdrv mode disabled THEN "OFF"
+      ELSE "PROT" FI;
+    STRING plug str =
+      IF plugin mode OF g config = plugin mode ondemand THEN "DEMAND"
+      ELIF plugin mode OF g config = plugin mode disabled THEN "DISABLED"
+      ELSE "AUTO" FI;
+
+    STRING crlf = REPR 13 + REPR 10;
+    put(cfg file, ("SCREEN=", screen str, crlf));
+    put(cfg file, ("TAB=", whole(tab width OF g config, 0), crlf));
+    put(cfg file, ("LINES=", lines str, crlf));
+    put(cfg file, ("RAMDRIVE=", ram str, crlf));
+    put(cfg file, ("PLUGIN=", plug str, crlf));
+    put(cfg file, ("AUTO_INDENT=", whole(auto indent OF g config, 0), crlf));
+    close(cfg file);
+    config loaded OF g config := 1;
+    0
+  FI
+);
+
+PROC config load = INT: config load file(config filename);
+PROC config save = INT: config save file(config filename);
+
+config init defaults;

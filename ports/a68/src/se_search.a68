@@ -1,0 +1,99 @@
+#
+  Screen Editor (SE.COM) - Algol 68 Linux Native Profile
+  Search & Replace Engine
+  Compliant with docs/UI_UX_DESIGN.md.
+#
+
+STRING g search query := "";
+STRING g replace str := "";
+BOOL g search case sensitive := TRUE;
+BOOL g had previous match := FALSE;
+
+PROC find subslice = (
+  STRING haystack,
+  STRING needle,
+  INT start idx,
+  BOOL case sens,
+  REF INT match idx
+) BOOL: (
+  INT hlen = UPB haystack;
+  INT nlen = UPB needle;
+  IF nlen = 0 OR start idx + nlen - 1 > hlen THEN
+    FALSE
+  ELSE
+    BOOL found := FALSE;
+    FOR i FROM start idx TO hlen - nlen + 1 WHILE NOT found DO
+      BOOL matched := TRUE;
+      FOR j FROM 1 TO nlen WHILE matched DO
+        CHAR bh = haystack[i + j - 1];
+        CHAR bn = needle[j];
+        CHAR ch h = (NOT case sens AND (bh >= "a" AND bh <= "z") |
+                     to upper(bh) | bh);
+        CHAR ch n = (NOT case sens AND (bn >= "a" AND bn <= "z") |
+                     to upper(bn) | bn);
+        IF ch h /= ch n THEN matched := FALSE FI
+      OD;
+      IF matched THEN
+        match idx := i;
+        found := TRUE
+      FI
+    OD;
+    found
+  FI
+);
+
+PROC find next from = (
+  INT start r,
+  INT start c,
+  STRING query,
+  BOOL case sens,
+  REF INT match r,
+  REF INT match c
+) BOOL: (
+  IF UPB query = 0 THEN
+    FALSE
+  ELSE
+    pack line(g cur row);
+    INT tot = g total lines;
+    BOOL found := FALSE;
+
+    # 1. Search remaining part of start row #
+    IF start r < tot THEN
+      STRING cur l = get line str(start r);
+      INT sc = start c + 1;
+      INT mi := 0;
+      IF find subslice(cur l, query, sc, case sens, mi) THEN
+        match r := start r;
+        match c := mi - 1;
+        found := TRUE
+      FI
+    FI;
+
+    # 2. Search subsequent lines #
+    FOR r FROM start r + 1 TO tot - 1 WHILE NOT found DO
+      STRING l = get line str(r);
+      INT mi := 0;
+      IF find subslice(l, query, 1, case sens, mi) THEN
+        match r := r;
+        match c := mi - 1;
+        found := TRUE
+      FI
+    OD;
+
+    # 3. Wrap around from top up to start row #
+    FOR r FROM 0 TO start r WHILE NOT found DO
+      STRING l = get line str(r);
+      INT max col = (r = start r | start c | UPB l);
+      INT mi := 0;
+      IF find subslice(l, query, 1, case sens, mi) THEN
+        IF mi - 1 <= max col OR r < start r THEN
+          match r := r;
+          match c := mi - 1;
+          found := TRUE
+        FI
+      FI
+    OD;
+
+    found
+  FI
+);

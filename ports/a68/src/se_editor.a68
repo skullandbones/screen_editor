@@ -1,0 +1,614 @@
+#
+  Screen Editor (SE.COM) - Algol 68 Linux Native Profile
+  Editor State Machine, Cursor Movement & Event Dispatcher
+  Compliant with docs/UI_UX_DESIGN.md.
+#
+
+PROC adjust col to target = VOID: (
+  INT tab w = tab width OF g config;
+  INT effective tab w = (tab w = 0 | 8 | tab w);
+  INT target = g target vis col;
+  INT vis acc := 0;
+  INT char idx := 0;
+  INT line len = UPB g active line buf;
+
+  WHILE char idx < line len AND vis acc < target DO
+    IF g active line buf[char idx + 1] = REPR 9 THEN
+      vis acc +:= effective tab w - (vis acc % effective tab w)
+    ELSE
+      vis acc +:= 1
+    FI;
+    char idx +:= 1
+  OD;
+  g cur col := char idx
+);
+
+PROC update horizontal pan = INT: (
+  INT vis col = calc visual col;
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+  INT view width = active cols;
+  INT old pan = g view left col;
+  INT view right := g view left col + view width;
+
+  # Pan right: shift by +40 quanta while viewport exceeds right edge #
+  WHILE vis col >= view right DO
+    g view left col +:= 40;
+    view right := g view left col + view width
+  OD;
+
+  # Pan left: retreat by 40 when cursor steps <= pan offset #
+  IF g view left col > 0 AND vis col <= g view left col THEN
+    IF vis col = 0 THEN
+      g view left col := 0
+    ELSE
+      INT new pan = ((vis col - 1) % 40) * 40;
+      IF new pan < g view left col THEN g view left col := new pan FI
+    FI
+  FI;
+
+  (old pan /= g view left col | 1 | 0)
+);
+
+PROC constrain cursor viewport = VOID: (
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+  INT text rows := active rows - 1;
+  IF text rows < 1 THEN text rows := 1 FI;
+
+  IF g cur row < g view top row THEN
+    g view top row := g cur row
+  ELIF g cur row >= g view top row + text rows THEN
+    g view top row := g cur row - text rows + 1
+  FI;
+  adjust col to target;
+  INT pan chg = update horizontal pan;
+  EMPTY
+);
+
+PROC move up = VOID: (
+  IF g cur row > 0 THEN
+    pack line(g cur row);
+    g cur row -:= 1;
+    unpack line(g cur row);
+    constrain cursor viewport
+  FI
+);
+
+PROC move down = VOID: (
+  IF g cur row + 1 < g total lines THEN
+    pack line(g cur row);
+    g cur row +:= 1;
+    unpack line(g cur row);
+    constrain cursor viewport
+  FI
+);
+
+PROC move left = VOID: (
+  IF g cur col > 0 THEN
+    g cur col -:= 1;
+    g target vis col := calc visual col;
+    INT pan chg = update horizontal pan;
+    EMPTY
+  ELIF g cur row > 0 THEN
+    pack line(g cur row);
+    g cur row -:= 1;
+    unpack line(g cur row);
+    g cur col := UPB g active line buf;
+    g target vis col := calc visual col;
+    constrain cursor viewport
+  FI
+);
+
+PROC move right = VOID: (
+  IF g cur col < UPB g active line buf THEN
+    g cur col +:= 1;
+    g target vis col := calc visual col;
+    INT pan chg = update horizontal pan;
+    EMPTY
+  ELIF g cur row + 1 < g total lines THEN
+    pack line(g cur row);
+    g cur row +:= 1;
+    unpack line(g cur row);
+    g cur col := 0;
+    g target vis col := 0;
+    constrain cursor viewport
+  FI
+);
+
+PROC page up = VOID: (
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+  INT text rows := active rows - 1;
+  IF text rows < 1 THEN text rows := 1 FI;
+
+  pack line(g cur row);
+  IF g cur row > text rows THEN
+    g cur row -:= text rows
+  ELSE
+    g cur row := 0
+  FI;
+  unpack line(g cur row);
+  constrain cursor viewport
+);
+
+PROC page down = VOID: (
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+  INT text rows := active rows - 1;
+  IF text rows < 1 THEN text rows := 1 FI;
+
+  pack line(g cur row);
+  IF g cur row + text rows < g total lines THEN
+    g cur row +:= text rows
+  ELSE
+    g cur row := g total lines - 1
+  FI;
+  unpack line(g cur row);
+  constrain cursor viewport
+);
+
+PROC do ctrl a home = VOID: (
+  g cur col := 0;
+  g target vis col := 0;
+  INT pan chg = update horizontal pan;
+  EMPTY
+);
+
+PROC do ctrl e end = VOID: (
+  g cur col := UPB g active line buf;
+  g target vis col := calc visual col;
+  INT pan chg = update horizontal pan;
+  EMPTY
+);
+
+PROC do ctrl t top = VOID: (
+  pack line(g cur row);
+  g cur row := 0;
+  g cur col := 0;
+  g target vis col := 0;
+  g view top row := 0;
+  g view left col := 0;
+  unpack line(0)
+);
+
+PROC do ctrl g bottom = VOID: (
+  pack line(g cur row);
+  g cur row := g total lines - 1;
+  g cur col := 0;
+  g target vis col := 0;
+  unpack line(g cur row);
+  constrain cursor viewport
+);
+
+PROC editor jump to line = (INT target) VOID: (
+  INT t := target - 1;
+  IF t < 0 THEN t := 0 FI;
+  IF t >= g total lines THEN t := g total lines - 1 FI;
+  pack line(g cur row);
+  g cur row := t;
+  g cur col := 0;
+  g target vis col := 0;
+  unpack line(g cur row);
+  constrain cursor viewport
+);
+
+PROC insert char = (CHAR c) VOID: (
+  INT buflen = UPB g active line buf;
+  IF buflen < max line chars THEN
+    IF g insert mode /= 0 OR g cur col >= buflen THEN
+      # Insert mode #
+      STRING prefix = (g cur col > 0 | g active line buf[1:g cur col] | "");
+      STRING suffix = (g cur col < buflen |
+                       g active line buf[g cur col + 1:buflen] | "");
+      g active line buf := prefix + c + suffix
+    ELSE
+      # Overwrite mode #
+      STRING prefix = (g cur col > 0 | g active line buf[1:g cur col] | "");
+      STRING suffix = (g cur col + 1 < buflen |
+                       g active line buf[g cur col + 2:buflen] | "");
+      g active line buf := prefix + c + suffix
+    FI;
+    g cur col +:= 1;
+    g target vis col := calc visual col;
+    g active line dirty := 1;
+    g file modified := 1;
+    INT pan chg = update horizontal pan;
+    EMPTY
+  FI
+);
+
+PROC do enter split = VOID: (
+  solidify block;
+  INT buflen = UPB g active line buf;
+  STRING prefix = (g cur col > 0 | g active line buf[1:g cur col] | "");
+  STRING suffix = (g cur col < buflen |
+                   g active line buf[g cur col + 1:buflen] | "");
+
+  # Calculate auto-indent spaces if enabled #
+  STRING indent := "";
+  IF auto indent OF g config /= 0 THEN
+    FOR i FROM 1 TO UPB prefix WHILE prefix[i] = " " OR prefix[i] = REPR 9 DO
+      indent +:= prefix[i]
+    OD
+  FI;
+
+  g active line buf := prefix;
+  g active line dirty := 1;
+  pack line(g cur row);
+
+  INT ins res = insert line at(g cur row + 1, indent + suffix);
+  g cur row +:= 1;
+  g cur col := UPB indent;
+  g target vis col := calc visual col;
+  unpack line(g cur row);
+  constrain cursor viewport
+);
+
+PROC do backspace = VOID: (
+  IF get block mode /= block mode off THEN
+    do delete block
+  ELIF g cur col > 0 THEN
+    INT buflen = UPB g active line buf;
+    STRING prefix = (g cur col > 1 | g active line buf[1:g cur col - 1] | "");
+    STRING suffix = (g cur col < buflen |
+                     g active line buf[g cur col + 1:buflen] | "");
+    g active line buf := prefix + suffix;
+    g cur col -:= 1;
+    g target vis col := calc visual col;
+    g active line dirty := 1;
+    g file modified := 1;
+    INT pan chg = update horizontal pan;
+    EMPTY
+  ELIF g cur row > 0 THEN
+    # Join with previous line #
+    pack line(g cur row);
+    STRING cur text = g active line buf;
+    STRING prev text = get line str(g cur row - 1);
+    INT prev len = UPB prev text;
+    set line str(g cur row - 1, prev text + cur text);
+
+    INT del res = delete line at(g cur row);
+    g cur row -:= 1;
+    g cur col := prev len;
+    g target vis col := calc visual col;
+    unpack line(g cur row);
+    constrain cursor viewport
+  FI
+);
+
+PROC do delete = VOID: (
+  IF get block mode /= block mode off THEN
+    do delete block
+  ELIF g cur col < UPB g active line buf THEN
+    INT buflen = UPB g active line buf;
+    STRING prefix = (g cur col > 0 | g active line buf[1:g cur col] | "");
+    STRING suffix = (g cur col + 1 < buflen |
+                     g active line buf[g cur col + 2:buflen] | "");
+    g active line buf := prefix + suffix;
+    g active line dirty := 1;
+    g file modified := 1
+  ELIF g cur row + 1 < g total lines THEN
+    # Join with next line #
+    pack line(g cur row);
+    STRING cur text = g active line buf;
+    STRING next text = get line str(g cur row + 1);
+    g active line buf := cur text + next text;
+    g active line dirty := 1;
+    g file modified := 1;
+    pack line(g cur row);
+    INT del res = delete line at(g cur row + 1);
+    unpack line(g cur row)
+  FI
+);
+
+PROC editor handle key = (INT k) VOID: (
+  IF k = key up THEN
+    move up
+  ELIF k = key down THEN
+    move down
+  ELIF k = key left THEN
+    move left
+  ELIF k = key right THEN
+    move right
+  ELIF k = key home OR k = key ctrl a THEN
+    do ctrl a home
+  ELIF k = key end OR k = key ctrl e THEN
+    do ctrl e end
+  ELIF k = key pgup OR k = key ctrl u THEN
+    page up
+  ELIF k = key pgdn OR k = key ctrl v THEN
+    page down
+  ELIF k = key bs OR k = key bs alt THEN
+    do backspace
+  ELIF k = key del OR k = key ctrl d THEN
+    do delete
+  ELIF k = key enter THEN
+    do enter split
+  ELIF k = key tab THEN
+    # Insert spaces up to next tab stop #
+    INT tab w = tab width OF g config;
+    INT effective tab w = (tab w = 0 | 8 | tab w);
+    INT cur vis = calc visual col;
+    INT to add = effective tab w - (cur vis % effective tab w);
+    FOR i FROM 1 TO to add DO insert char(" ") OD
+  ELIF k = key ins THEN
+    g insert mode := (g insert mode = 1 | 0 | 1)
+  ELIF k = key ctrl k THEN
+    show help screen
+  ELIF k = key ctrl b THEN
+    toggle block mode
+  ELIF k = key ctrl c THEN
+    do copy block
+  ELIF k = key ctrl x THEN
+    do delete block
+  ELIF k = key ctrl y THEN
+    beautify buffer;
+    render all lines
+  ELIF k = key ctrl f THEN
+    STRING query := g search query;
+    INT res = modal prompt text("Find Text", "Search For: ", query, 64);
+    IF res = key enter AND UPB query > 0 THEN
+      g search query := query;
+      INT mr := 0, mc := 0;
+      IF find next from(g cur row, g cur col, query, g search case sensitive,
+                        mr, mc) THEN
+        pack line(g cur row);
+        g cur row := mr;
+        g cur col := mc;
+        g target vis col := calc visual col;
+        unpack line(g cur row);
+        constrain cursor viewport
+      ELSE
+        modal alert("Find Text", "Pattern not found in document.", "")
+      FI
+    FI;
+    clear screen;
+    render all lines
+  ELIF k = key ctrl n THEN
+    IF UPB g search query > 0 THEN
+      INT mr := 0, mc := 0;
+      IF find next from(g cur row, g cur col + 1, g search query,
+                        g search case sensitive, mr, mc) THEN
+        pack line(g cur row);
+        g cur row := mr;
+        g cur col := mc;
+        g target vis col := calc visual col;
+        unpack line(g cur row);
+        constrain cursor viewport
+      ELSE
+        modal alert("Find Text", "No further occurrences found.", "")
+      FI
+    FI
+  ELIF k = key ctrl l THEN
+    STRING line num str := "";
+    INT res = modal prompt text("Goto Line", "Line Number: ",
+                                line num str, 10);
+    IF res = key enter AND UPB line num str > 0 THEN
+      INT parsed line := 0;
+      FOR i FROM 1 TO UPB line num str DO
+        CHAR c = line num str[i];
+        IF c >= "0" AND c <= "9" THEN
+          parsed line := parsed line * 10 + (ABS c - ABS "0")
+        FI
+      OD;
+      IF parsed line > 0 THEN
+        editor jump to line(parsed line)
+      FI
+    FI;
+    clear screen;
+    render all lines
+  ELIF k = key ctrl o THEN
+    STRING chosen = ui browser open dialog;
+    IF UPB chosen > 0 THEN
+      INT ld rc = file load(chosen);
+      EMPTY
+    FI;
+    clear screen;
+    render all lines
+  ELIF k = key ctrl s THEN
+    IF get block mode /= block mode off THEN
+      IF get block mode = block mode selecting THEN
+        solidify block
+      FI;
+      IF get block mode /= block mode off THEN
+        STRING chosen = ui browser save block dialog;
+        IF UPB chosen > 0 THEN
+          pack line(g cur row);
+          INT sr = norm start row OF g block;
+          INT er = norm end row OF g block;
+          IF file save block(chosen, sr, er, g file format) = 0 THEN
+            render all lines;
+            modal alert("Save Complete", "Block saved to disk.", "")
+          FI
+        FI
+      FI;
+      clear screen;
+      render all lines
+    ELSE
+      pack line(g cur row);
+      STRING chosen = ui browser save dialog;
+      IF UPB chosen > 0 THEN
+        IF file save(chosen, g file format) = 0 THEN
+          render all lines;
+          modal alert("Save Complete", "Document saved to disk.", "")
+        FI
+      FI;
+      clear screen;
+      render all lines
+    FI
+  ELIF k = key ctrl w THEN
+    IF modal confirm save changes /= modal res cancel THEN
+      buffer reset empty;
+      set is splash screen(1);
+      hal console set cursor vis(0)
+    FI
+  ELIF k = key ctrl p THEN
+    show plugin palette
+  ELIF k = key ctrl z THEN
+    plugin manager ui
+  ELIF k = key ctrl q THEN
+    IF modal confirm save changes /= modal res cancel THEN
+      g exit flag := 1
+    FI
+  ELIF k = key esc THEN
+    cancel block
+  ELIF k >= 32 AND k <= 126 THEN
+    insert char(REPR k)
+  FI
+);
+
+PROC show splash screen = VOID: (
+  set is splash screen(1);
+  hal console set cursor vis(0);
+  BOOL need render := TRUE;
+
+  WHILE get is splash screen /= 0 AND get exit flag = 0 DO
+    IF need render THEN
+      STRING screen line =
+        IF screen mode OF g config = mode 120x40 THEN
+          "Active Screen : [120x40 (Modern Default)]"
+        ELIF screen mode OF g config = mode native THEN
+          "Active Screen : [Native (Dynamic Console)]"
+        ELSE
+          "Active Screen : [80x24 (Classic Terminal)]" FI;
+
+      STRING ram line = "RAM Drive     : [None Detected]";
+      STRING plug line = "Plugin System : [Builtin]";
+      STRING lines line = (lines mode OF g config /= 0 |
+                           "Max Lines     : [32,768 lines]" |
+                           "Max Lines     : [16,384 lines]");
+
+      [1:22] STRING splash lines;
+      splash lines[1]  := "           SE - Screen Editor";
+      splash lines[2]  := "";
+      splash lines[3]  := "  type   [E]  or  [Enter] to edit";
+      splash lines[4]  := "  type   [N]              to new file";
+      splash lines[5]  := "  type   [O]  or  [^O]    to open file";
+      splash lines[6]  := "  type   [S]  or  [^S]    to save file";
+      splash lines[7]  := "  type   [W]  or  [^W]    to close file";
+      splash lines[8]  := "  type   [L]  or  [^L]    to goto line";
+      splash lines[9]  := "  type   [A]              for about";
+      splash lines[10] := "  type   [M]              for memory info";
+      splash lines[11] := "  type   [P]              for plugins";
+      splash lines[12] := "  type   [^P]             for context plugin menu";
+      splash lines[13] := "  type   [C]              to configure";
+      splash lines[14] := "  type   [1]              set 80x24";
+      splash lines[15] := "  type   [2]              set 120x40";
+      splash lines[16] := "  type   [3]              set native";
+      splash lines[17] := "  type   [Q]  or  [^Q]    to exit";
+      splash lines[18] := "";
+      splash lines[19] := screen line;
+      splash lines[20] := ram line;
+      splash lines[21] := plug line;
+      splash lines[22] := lines line;
+
+      render centered text block(splash lines, 40);
+      need render := FALSE
+    FI;
+
+    INT k = hal keyboard get key;
+    IF k /= 0 THEN
+      IF k = ABS "e" OR k = ABS "E" OR k = key enter THEN
+        constrain cursor viewport;
+        clear screen;
+        hal console set cursor vis(1);
+        set is splash screen(0);
+        render all lines
+      ELIF k = ABS "n" OR k = ABS "N" THEN
+        buffer reset empty;
+        clear screen;
+        hal console set cursor vis(1);
+        set is splash screen(0);
+        render all lines
+      ELIF k = ABS "w" OR k = ABS "W" OR k = key ctrl w THEN
+        IF modal confirm save changes /= modal res cancel THEN
+          buffer reset empty
+        FI;
+        set is splash screen(1);
+        hal console set cursor vis(0);
+        need render := TRUE
+      ELIF k = ABS "1" THEN
+        clear screen;
+        screen mode OF g config := mode 80x24;
+        constrain cursor viewport;
+        need render := TRUE
+      ELIF k = ABS "2" THEN
+        clear screen;
+        screen mode OF g config := mode 120x40;
+        constrain cursor viewport;
+        need render := TRUE
+      ELIF k = ABS "3" THEN
+        clear screen;
+        screen mode OF g config := mode native;
+        constrain cursor viewport;
+        need render := TRUE
+      ELIF k = ABS "q" OR k = ABS "Q" OR k = key ctrl q THEN
+        IF g file modified /= 0 THEN
+          clear screen;
+          set is splash screen(0);
+          hal console set cursor vis(1);
+          render all lines
+        FI;
+        INT res = modal confirm save changes;
+        IF res /= modal res cancel THEN
+          set exit flag(1)
+        ELSE
+          need render := TRUE
+        FI
+      ELIF k = ABS "m" OR k = ABS "M" THEN
+        show mem info screen;
+        set is splash screen(1);
+        hal console set cursor vis(0);
+        need render := TRUE
+      ELIF k = ABS "c" OR k = ABS "C" THEN
+        show config screen;
+        set is splash screen(1);
+        hal console set cursor vis(0);
+        need render := TRUE
+      ELIF k = ABS "a" OR k = ABS "A" THEN
+        show about screen;
+        set is splash screen(1);
+        hal console set cursor vis(0);
+        need render := TRUE
+      ELIF k = ABS "p" OR k = ABS "P" THEN
+        plugin manager ui;
+        set is splash screen(1);
+        hal console set cursor vis(0);
+        need render := TRUE
+      ELIF k = key ctrl p THEN
+        show plugin palette;
+        set is splash screen(1);
+        hal console set cursor vis(0);
+        need render := TRUE
+      ELIF k = ABS "o" OR k = ABS "O" OR k = key ctrl o THEN
+        IF modal confirm save changes /= modal res cancel THEN
+          STRING fname = ui browser open dialog;
+          IF (UPB fname > 0 | file load(fname) = 0 | FALSE) THEN
+            clear screen;
+            set is splash screen(0);
+            hal console set cursor vis(1);
+            render all lines
+          ELSE
+            set is splash screen(1);
+            hal console set cursor vis(0);
+            need render := TRUE
+          FI
+        ELSE
+          need render := TRUE
+        FI
+      ELIF k = ABS "s" OR k = ABS "S" OR k = key ctrl s THEN
+        STRING fname = ui browser save dialog;
+        IF UPB fname > 0 THEN
+          pack line(g cur row);
+          IF file save(fname, g file format) = 0 THEN
+            modal notify status("Save Complete", "Document saved to disk.")
+          FI
+        FI;
+        set is splash screen(1);
+        hal console set cursor vis(0);
+        need render := TRUE
+      FI
+    FI
+  OD
+);

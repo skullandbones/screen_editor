@@ -1,0 +1,192 @@
+#
+  Screen Editor (SE.COM) - Algol 68 Linux Native Profile
+  Block Selection, Cut, Copy, Paste & Manipulation
+  Compliant with docs/UI_UX_DESIGN.md.
+#
+
+INT block mode off        = 0;
+INT block mode selecting  = 1;
+INT block mode solidified = 2;
+
+MODE BLOCKSTATE = STRUCT(
+  INT block mode,
+  INT start row,
+  INT start col,
+  INT end row,
+  INT end col,
+  INT norm start row,
+  INT norm start col,
+  INT norm end row,
+  INT norm end col
+);
+
+BLOCKSTATE g block;
+
+[1:8192] STRING g clipboard lines;
+INT g clipboard count := 0;
+
+PROC get block mode = INT: block mode OF g block;
+
+PROC normalize block bounds = VOID: (
+  IF block mode OF g block = block mode selecting THEN
+    end row OF g block := g cur row;
+    end col OF g block := g cur col
+  FI;
+
+  INT sr = start row OF g block;
+  INT sc = start col OF g block;
+  INT er = end row OF g block;
+  INT ec = end col OF g block;
+
+  IF (sr > er) OR (sr = er AND sc > ec) THEN
+    norm start row OF g block := er;
+    norm start col OF g block := ec;
+    norm end row OF g block   := sr;
+    norm end col OF g block   := sc
+  ELSE
+    norm start row OF g block := sr;
+    norm start col OF g block := sc;
+    norm end row OF g block   := er;
+    norm end col OF g block   := ec
+  FI
+);
+
+PROC cancel block = VOID: (
+  block mode OF g block := block mode off;
+  start row OF g block := 0;
+  start col OF g block := 0;
+  end row OF g block   := 0;
+  end col OF g block   := 0;
+  norm start row OF g block := 0;
+  norm start col OF g block := 0;
+  norm end row OF g block   := 0;
+  norm end col OF g block   := 0
+);
+
+PROC solidify block = VOID: (
+  IF block mode OF g block = block mode selecting THEN
+    normalize block bounds;
+    block mode OF g block := block mode solidified
+  FI
+);
+
+PROC toggle block mode = VOID: (
+  IF block mode OF g block = block mode off THEN
+    block mode OF g block := block mode selecting;
+    start row OF g block := g cur row;
+    start col OF g block := g cur col;
+    end row OF g block   := g cur row;
+    end col OF g block   := g cur col;
+    normalize block bounds
+  ELSE
+    cancel block
+  FI
+);
+
+PROC is char in block = (INT r, INT c) BOOL: (
+  IF block mode OF g block = block mode off THEN
+    FALSE
+  ELSE
+    normalize block bounds;
+    INT nsr = norm start row OF g block;
+    INT nsc = norm start col OF g block;
+    INT ner = norm end row OF g block;
+    INT nec = norm end col OF g block;
+
+    IF r < nsr OR r > ner THEN
+      FALSE
+    ELIF nsr = ner THEN
+      (c >= nsc AND c < nec)
+    ELIF r = nsr THEN
+      (c >= nsc)
+    ELIF r = ner THEN
+      (c < nec)
+    ELSE
+      TRUE
+    FI
+  FI
+);
+
+PROC do copy block = VOID: (
+  IF block mode OF g block /= block mode off THEN
+    normalize block bounds;
+    pack line(g cur row);
+    INT nsr = norm start row OF g block;
+    INT nsc = norm start col OF g block;
+    INT ner = norm end row OF g block;
+    INT nec = norm end col OF g block;
+
+    g clipboard count := 0;
+    FOR r FROM nsr TO ner DO
+      STRING l = get line str(r);
+      INT llen = UPB l;
+      STRING chunk := "";
+
+      IF nsr = ner THEN
+        INT sc := nsc + 1;
+        INT ec := nec;
+        IF sc <= llen THEN
+          IF ec > llen THEN ec := llen FI;
+          IF sc <= ec THEN chunk := l[sc:ec] FI
+        FI
+      ELIF r = nsr THEN
+        INT sc := nsc + 1;
+        IF sc <= llen THEN chunk := l[sc:llen] FI
+      ELIF r = ner THEN
+        INT ec := nec;
+        IF ec > llen THEN ec := llen FI;
+        IF ec >= 1 THEN chunk := l[1:ec] FI
+      ELSE
+        chunk := l
+      FI;
+
+      g clipboard count +:= 1;
+      g clipboard lines[g clipboard count] := chunk
+    OD
+  FI
+);
+
+PROC do delete block = VOID: (
+  IF block mode OF g block /= block mode off THEN
+    normalize block bounds;
+    pack line(g cur row);
+    INT nsr = norm start row OF g block;
+    INT nsc = norm start col OF g block;
+    INT ner = norm end row OF g block;
+    INT nec = norm end col OF g block;
+
+    IF nsr = ner THEN
+      STRING l = get line str(nsr);
+      INT llen = UPB l;
+      STRING prefix = (nsc > 0 | l[1:(nsc < llen | nsc | llen)] | "");
+      STRING suffix = (nec < llen | l[nec + 1:llen] | "");
+      set line str(nsr, prefix + suffix);
+      g cur row := nsr;
+      g cur col := nsc;
+      unpack line(g cur row)
+    ELSE
+      STRING first l = get line str(nsr);
+      STRING last l  = get line str(ner);
+      INT flen = UPB first l;
+      INT llen = UPB last l;
+
+      STRING prefix = (nsc > 0 | first l[1:(nsc < flen | nsc | flen)] | "");
+      STRING suffix = (nec < llen | last l[nec + 1:llen] | "");
+
+      set line str(nsr, prefix + suffix);
+
+      # Delete intervening lines #
+      INT lines to del = ner - nsr;
+      FOR i FROM 1 TO lines to del DO
+        VOID(delete line at(nsr + 1))
+      OD;
+
+      g cur row := nsr;
+      g cur col := nsc;
+      unpack line(g cur row)
+    FI;
+    cancel block
+  FI
+);
+
+cancel block;

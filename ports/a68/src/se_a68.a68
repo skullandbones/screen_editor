@@ -3,6 +3,19 @@
   Compliant with UI_UX_DESIGN.md canonical specification.
 #
 
+PR include "se_config.a68" PR
+PR include "se_hal.a68" PR
+PR include "se_buffer.a68" PR
+PR include "se_block.a68" PR
+PR include "se_file_io.a68" PR
+PR include "se_search.a68" PR
+PR include "se_beautify.a68" PR
+PR include "se_ui_modal.a68" PR
+PR include "se_ui_render.a68" PR
+PR include "se_plugin_mgr.a68" PR
+PR include "se_ui_browser.a68" PR
+PR include "se_editor.a68" PR
+
 BEGIN
   PROC print usage = (STRING p) VOID: (
     print(("SE.COM (v1.1.7) - Screen Editor (Linux Native Profile)", newline));
@@ -16,15 +29,110 @@ BEGIN
 
   STRING prog = "se-a68";
   BOOL show_help := FALSE;
+  STRING filename_to_load := "";
+  INT jump_line := 0;
+  STRING cfg_file := "";
 
-  FOR i FROM 2 TO a68gargc DO
-    STRING arg = a68gargv(i);
+  # Parse command-line arguments #
+  # Note: a68gargv(1) is the interpreter path, so user arguments start at 2 #
+  INT arg_i := 2;
+  WHILE arg_i <= a68gargc DO
+    STRING arg = a68gargv(arg_i);
     IF arg = "--help" OR arg = "-h" THEN
-      show_help := TRUE
+      show_help := TRUE;
+      arg_i +:= 1
+    ELIF arg = "-l" THEN
+      arg_i +:= 1;
+      IF arg_i <= a68gargc THEN
+        STRING lstr = a68gargv(arg_i);
+        INT lnum := 0;
+        FOR c FROM 1 TO UPB lstr DO
+          IF lstr[c] >= "0" AND lstr[c] <= "9" THEN
+            lnum := lnum * 10 + (ABS lstr[c] - ABS "0")
+          FI
+        OD;
+        jump_line := lnum;
+        arg_i +:= 1
+      FI
+    ELIF arg = "--config" THEN
+      arg_i +:= 1;
+      IF arg_i <= a68gargc THEN
+        cfg_file := a68gargv(arg_i);
+        arg_i +:= 1
+      FI
+    ELIF ( (UPB arg >= 1) | arg[1] /= "-" | FALSE ) THEN
+      # Filename argument, possibly with :line suffix #
+      INT colon_pos := 0;
+      FOR k FROM 1 TO UPB arg DO
+        IF arg[k] = ":" THEN colon_pos := k FI
+      OD;
+      IF colon_pos > 0 THEN
+        filename_to_load := arg[1 : colon_pos - 1];
+        IF colon_pos < UPB arg THEN
+          STRING lpart = arg[colon_pos + 1 : UPB arg];
+          INT lnum := 0;
+          FOR c FROM 1 TO UPB lpart DO
+            IF lpart[c] >= "0" AND lpart[c] <= "9" THEN
+              lnum := lnum * 10 + (ABS lpart[c] - ABS "0")
+            FI
+          OD;
+          jump_line := lnum
+        FI
+      ELSE
+        filename_to_load := arg
+      FI;
+      arg_i +:= 1
+    ELSE
+      arg_i +:= 1
     FI
   OD;
 
-  IF show_help OR a68gargc = 1 THEN
+  IF show_help THEN
     print usage(prog)
+  ELSE
+    # Initialize editor subsystems #
+    buffer reset empty;
+    config init defaults;
+    IF cfg_file /= "" THEN
+      VOID(config load file(cfg_file))
+    ELSE
+      VOID(config load)
+    FI;
+
+    # Initialize terminal and screen #
+    clear screen;
+
+    # Handle file argument if specified #
+    IF filename_to_load /= "" THEN
+      set is splash screen(0);
+      IF hal storage file exists(filename_to_load) THEN
+        VOID(file load(filename_to_load))
+      ELSE
+        set current filename(filename_to_load);
+        g file modified := 0
+      FI;
+      IF jump_line > 0 THEN
+        editor jump to line(jump_line)
+      FI
+    ELSE
+      set is splash screen(1)
+    FI;
+
+    # Main interaction loop #
+    WHILE get exit flag = 0 DO
+      IF get is splash screen /= 0 THEN
+        show splash screen
+      ELSE
+        render all lines;
+        INT k = hal keyboard get key;
+        IF k /= 0 THEN
+          editor handle key(k)
+        FI
+      FI
+    OD;
+
+    # Clean exit and terminal restoration #
+    clear screen;
+    hal console set cursor vis(1)
   FI
 END

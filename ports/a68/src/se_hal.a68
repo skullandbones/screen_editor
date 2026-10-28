@@ -1,0 +1,229 @@
+#
+  Screen Editor (SE.COM) - Algol 68 Linux Native Profile
+  Hardware Abstraction Layer (HAL): Console & Terminal I/O
+  Compliant with docs/UI_UX_DESIGN.md.
+#
+
+INT attr normal  = 0;
+INT attr inverse = 1;
+INT attr dim     = 2;
+INT attr bold    = 3;
+
+INT max dir files = 256;
+
+STRING esc = REPR 27;
+
+BOOL g resize pending := FALSE;
+
+INT cached native rows := 24;
+INT cached native cols := 80;
+
+PROC hal console clear = VOID: (
+  print((esc, "[2J", esc, "[H"))
+);
+
+PROC hal console clear eol = VOID: (
+  print((esc, "[K"))
+);
+
+PROC hal console locate = (INT r, INT c) VOID: (
+  print((esc, "[", whole(r, 0), ";", whole(c, 0), "H"))
+);
+
+PROC hal console set attr = (INT attr) VOID: (
+  IF attr = attr inverse THEN
+    print((esc, "[7m"))
+  ELIF attr = attr dim THEN
+    print((esc, "[2m"))
+  ELIF attr = attr bold THEN
+    print((esc, "[1m"))
+  ELSE
+    print((esc, "[0m"))
+  FI
+);
+
+PROC hal console set cursor vis = (INT vis) VOID: (
+  IF vis = 0 THEN
+    print((esc, "[?25l"))
+  ELSE
+    print((esc, "[?25h"))
+  FI
+);
+
+PROC hal console flush = VOID: (
+  # Genie flushes upon newline or buffer boundary; noop #
+  EMPTY
+);
+
+PROC hal console putc = (CHAR c) VOID: print(c);
+PROC hal console puts = (STRING s) VOID: print(s);
+
+PROC hal console get native size = (REF INT r, REF INT c) VOID: (
+  STRING out;
+  INT rc = exec sub output("stty size < /dev/tty 2>/dev/null", "", "", out);
+  IF rc = 0 AND UPB clean trim(out) > 0 THEN
+    STRING s = clean trim(out);
+    INT sp := 0;
+    FOR i FROM 1 TO UPB s WHILE sp = 0 DO
+      IF s[i] = " " THEN sp := i FI
+    OD;
+    IF sp > 1 THEN
+      INT parsed rows := 0, parsed cols := 0;
+      FOR i FROM 1 TO sp - 1 DO
+        IF s[i] >= "0" AND s[i] <= "9" THEN
+          parsed rows := parsed rows * 10 + (ABS s[i] - ABS "0")
+        FI
+      OD;
+      FOR i FROM sp + 1 TO UPB s DO
+        IF s[i] >= "0" AND s[i] <= "9" THEN
+          parsed cols := parsed cols * 10 + (ABS s[i] - ABS "0")
+        FI
+      OD;
+      IF parsed rows >= 10 AND parsed cols >= 40 THEN
+        cached native rows := parsed rows;
+        cached native cols := parsed cols
+      FI
+    FI
+  FI;
+  r := cached native rows;
+  c := cached native cols
+);
+
+PROC hal console get size = (REF INT r, REF INT c) VOID: (
+  IF screen mode OF g config = mode 80x24 THEN
+    r := rows 24;
+    c := cols 80
+  ELIF screen mode OF g config = mode 120x40 THEN
+    r := rows 40;
+    c := cols 120
+  ELSE
+    INT nr, nc;
+    hal console get native size(nr, nc);
+    IF nr < rows 24 THEN nr := rows 24 FI;
+    IF nc < cols 80 THEN nc := cols 80 FI;
+    r := nr;
+    c := nc
+  FI
+);
+
+PROC hal storage file exists = (STRING path) BOOL: (
+  FILE f;
+  INT rc = open(f, path, stand in channel);
+  IF rc = 0 THEN
+    close(f);
+    TRUE
+  ELSE
+    FALSE
+  FI
+);
+
+PROC hal storage get free kb = INT: 49152;
+
+# Setup non-blocking logical EOF handler for timed reads #
+on logical file end(stand in, (REF FILE f) BOOL: TRUE);
+
+PROC get raw byte = INT: (
+  CHAR ch := REPR 0;
+  get(stand in, ch);
+  ABS ch
+);
+
+PROC drain csi sequence = VOID: (
+  INT b := get raw byte;
+  WHILE b /= 0 AND (b < 64 OR b > 126) DO
+    b := get raw byte
+  OD
+);
+
+PROC hal keyboard get key = INT: (
+  INT b0 := 0;
+  WHILE b0 = 0 DO
+    b0 := get raw byte
+  OD;
+
+  IF b0 = key bs alt THEN
+    key bs
+  ELIF b0 = 10 THEN
+    key enter
+  ELIF b0 /= key esc THEN
+    b0
+  ELSE
+    INT b1 = get raw byte;
+    IF b1 = 0 THEN
+      key esc
+    ELIF b1 = ABS "<" OR b1 = ABS "t" OR b1 = ABS "T" THEN
+      key ctrl t
+    ELIF b1 = ABS ">" OR b1 = ABS "b" OR b1 = ABS "B" THEN
+      key ctrl g
+    ELIF b1 = ABS "[" THEN
+      INT b2 := get raw byte;
+      IF b2 = 0 THEN
+        0
+      ELIF b2 = ABS "A" THEN
+        key up
+      ELIF b2 = ABS "B" THEN
+        key down
+      ELIF b2 = ABS "C" THEN
+        key right
+      ELIF b2 = ABS "D" THEN
+        key left
+      ELIF b2 = ABS "H" THEN
+        key home
+      ELIF b2 = ABS "F" THEN
+        key end
+      ELIF b2 = ABS "L" OR b2 = ABS "@" THEN
+        key ins
+      ELIF (b2 >= ABS "0" AND b2 <= ABS "9") OR b2 = ABS ";" THEN
+        INT prefix := 0;
+        INT modifier := 0;
+        BOOL in mod := FALSE;
+        WHILE (b2 >= ABS "0" AND b2 <= ABS "9") OR b2 = ABS ";" DO
+          IF b2 = ABS ";" THEN
+            in mod := TRUE
+          ELIF NOT in mod THEN
+            prefix := prefix * 10 + (b2 - ABS "0")
+          ELSE
+            modifier := modifier * 10 + (b2 - ABS "0")
+          FI;
+          b2 := get raw byte
+        OD;
+
+        IF b2 = ABS "~" THEN
+          IF prefix = 1 OR prefix = 7 THEN key home
+          ELIF prefix = 2 THEN key ins
+          ELIF prefix = 3 THEN key del
+          ELIF prefix = 4 OR prefix = 8 THEN key end
+          ELIF prefix = 5 THEN key pgup
+          ELIF prefix = 6 THEN key pgdn
+          ELSE 0 FI
+        ELIF b2 = ABS "A" THEN key up
+        ELIF b2 = ABS "B" THEN key down
+        ELIF b2 = ABS "C" THEN key right
+        ELIF b2 = ABS "D" THEN key left
+        ELIF b2 = ABS "L" OR b2 = ABS "@" THEN key ins
+        ELIF b2 = ABS "H" THEN
+          IF modifier = 5 THEN key ctrl t ELSE key home FI
+        ELIF b2 = ABS "F" THEN
+          IF modifier = 5 THEN key ctrl g ELSE key end FI
+        ELSE
+          IF NOT (b2 >= 64 AND b2 <= 126) THEN drain csi sequence FI;
+          0
+        FI
+      ELSE
+        IF NOT (b2 >= 64 AND b2 <= 126) THEN drain csi sequence FI;
+        0
+      FI
+    ELIF b1 = ABS "O" THEN
+      INT b2 := get raw byte;
+      IF b2 = ABS "A" THEN key up
+      ELIF b2 = ABS "B" THEN key down
+      ELIF b2 = ABS "C" THEN key right
+      ELIF b2 = ABS "D" THEN key left
+      ELIF b2 = ABS "H" THEN key home
+      ELIF b2 = ABS "F" THEN key end
+      ELSE 0 FI
+    ELSE
+      0
+    FI
+  FI
+);

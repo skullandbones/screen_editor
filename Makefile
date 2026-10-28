@@ -147,13 +147,21 @@ $(TARGET_ADA): $(ADA_SRCS)
 $(TARGET_A68): $(A68_SRCS)
 	@echo "==> Validating $(TARGET_A68) with $(A68G)..."
 	mkdir -p ports/a68/build
-	$(A68G) --check ports/a68/src/se_a68.a68
+	$(A68G) --quiet --check ports/a68/src/se_a68.a68
 	@echo "==> Generating $(TARGET_A68) launcher..."
 	@echo '#!/bin/sh' > $(TARGET_A68)
 	@echo 'SCRIPT_DIR="$$(cd "$$(dirname "$$0")" && pwd)"' >> $(TARGET_A68)
 	@echo 'A68G="$${A68G:-$(strip $(A68G))}"' >> $(TARGET_A68)
-	@echo 'exec "$$A68G" --script \' >> $(TARGET_A68)
-	@echo '  "$$SCRIPT_DIR/ports/a68/src/se_a68.a68" "$$@"' >> $(TARGET_A68)
+	@echo 'if [ -t 0 ] && [ "$$1" != "--help" ] && \' >> $(TARGET_A68)
+	@echo '   [ "$$1" != "-h" ]; then' >> $(TARGET_A68)
+	@echo '  OLD_TTY="$$(stty -g 2>/dev/null)"' >> $(TARGET_A68)
+	@echo '  stty raw -echo min 0 time 1 2>/dev/null' >> $(TARGET_A68)
+	@echo '  trap "stty $$OLD_TTY 2>/dev/null; exit" \' >> $(TARGET_A68)
+	@echo '    EXIT INT TERM HUP' >> $(TARGET_A68)
+	@echo 'fi' >> $(TARGET_A68)
+	@echo 'exec "$$A68G" --quiet \' >> $(TARGET_A68)
+	@echo '  "$$SCRIPT_DIR/ports/a68/src/se_a68.a68" \' >> $(TARGET_A68)
+	@echo '  -- "$$@"' >> $(TARGET_A68)
 	@chmod +x $(TARGET_A68)
 
 se-next-cpm: $(TARGET_NEXT_CPM)

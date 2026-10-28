@@ -1,0 +1,383 @@
+#
+  Screen Editor (SE.COM) - Algol 68 Linux Native Profile
+  Tier 2 Centered Modal Dialogs & Prompts
+  Compliant with docs/UI_UX_DESIGN.md.
+#
+
+INT modal res yes    = 1;
+INT modal res no     = 2;
+INT modal res cancel = 3;
+INT modal res all    = 4;
+INT modal res rev    = 5;
+INT modal box width  = 50;
+
+PROC modal draw row = (
+  INT row,
+  INT left,
+  INT width,
+  STRING str,
+  INT attr
+) VOID: (
+  INT inner w = width - 2;
+  INT slen = UPB str;
+  INT len = (slen > inner w | inner w | slen);
+  INT rem pad = inner w - len;
+
+  hal console locate(row, left);
+  hal console puts("|");
+  IF attr /= attr normal THEN hal console set attr(attr) FI;
+  IF len > 0 THEN hal console puts(str[1:len]) FI;
+  IF attr /= attr normal THEN hal console set attr(attr normal) FI;
+  FOR i FROM 1 TO rem pad DO hal console putc(" ") OD;
+  hal console puts("|")
+);
+
+PROC modal draw row centered = (
+  INT row,
+  INT left,
+  INT width,
+  STRING str,
+  INT attr
+) VOID: (
+  INT inner w = width - 2;
+  INT slen = UPB str;
+  INT len = (slen > inner w | inner w | slen);
+  INT pad = (inner w - len) % 2;
+  INT rem pad = inner w - pad - len;
+
+  hal console locate(row, left);
+  hal console puts("|");
+  FOR i FROM 1 TO pad DO hal console putc(" ") OD;
+  IF attr /= attr normal THEN hal console set attr(attr) FI;
+  IF len > 0 THEN hal console puts(str[1:len]) FI;
+  IF attr /= attr normal THEN hal console set attr(attr normal) FI;
+  FOR i FROM 1 TO rem pad DO hal console putc(" ") OD;
+  hal console puts("|")
+);
+
+PROC modal draw frame = (
+  INT top,
+  INT left,
+  INT width,
+  INT height,
+  STRING title
+) VOID: (
+  INT inner w = width - 2;
+  STRING border := "+";
+  FOR i FROM 1 TO inner w DO border +:= "-" OD;
+  border +:= "+";
+
+  STRING empty := "|";
+  FOR i FROM 1 TO inner w DO empty +:= " " OD;
+  empty +:= "|";
+
+  FOR r FROM 0 TO height - 1 DO
+    hal console locate(top + r, left);
+    IF r = 0 OR r = 2 OR r = height - 1 THEN
+      hal console puts(border)
+    ELSE
+      hal console puts(empty)
+    FI
+  OD;
+
+  IF UPB title > 0 THEN
+    STRING t trunc = (UPB title > inner w | title[1:inner w] | title);
+    modal draw row centered(top + 1, left, width, t trunc, attr bold)
+  FI
+);
+
+PROC modal alert = (STRING title, STRING line1, STRING line2) VOID: (
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+  INT width = modal box width;
+  INT height = 7;
+  INT avail rows = active rows - 1;
+  INT top = (avail rows > height | (avail rows - height) % 2 + 1 | 1);
+  INT left = (active cols > width | (active cols - width) % 2 + 1 | 1);
+  INT inner w = width - 2;
+
+  modal draw frame(top, left, width, height, title);
+
+  IF UPB line1 > 0 THEN
+    STRING l1 = (UPB line1 > inner w | line1[1:inner w] | line1);
+    modal draw row centered(top + 3, left, width, l1, attr normal)
+  FI;
+  IF UPB line2 > 0 THEN
+    STRING l2 = (UPB line2 > inner w | line2[1:inner w] | line2);
+    modal draw row centered(top + 4, left, width, l2, attr normal)
+  FI;
+
+  STRING footer = "Press any key to continue";
+  modal draw row centered(top + 5, left, width, footer, attr inverse);
+
+  hal console set cursor vis(0);
+  INT k := 0;
+  WHILE k = 0 DO k := hal keyboard get key OD;
+  hal console set cursor vis(1)
+);
+
+PROC modal notify status = (STRING title, STRING msg) VOID: (
+  modal alert(title, msg, "")
+);
+
+PROC modal file not found = (STRING filename) VOID: (
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+  INT width = modal box width;
+  INT height = 7;
+  INT avail rows = active rows - 1;
+  INT top = (avail rows > height | (avail rows - height) % 2 + 1 | 1);
+  INT left = (active cols > width | (active cols - width) % 2 + 1 | 1);
+
+  modal draw frame(top, left, width, height, "File Not Found");
+
+  STRING fname = (UPB filename = 0 | "(none)" | filename);
+  STRING line1 := "'" + fname + "' was not found.";
+  IF UPB line1 > 44 THEN line1 := line1[1:44] FI;
+
+  modal draw row centered(top + 3, left, width, line1, attr normal);
+  modal draw row centered(top + 4, left, width,
+                          "Specified file not found on disk.", attr normal);
+
+  STRING footer = "Press any key to continue";
+  modal draw row centered(top + 5, left, width, footer, attr inverse);
+
+  hal console set cursor vis(0);
+  INT k := 0;
+  WHILE k = 0 DO k := hal keyboard get key OD;
+  hal console set cursor vis(1)
+);
+
+PROC modal confirm overwrite = INT: (
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+  INT width = modal box width;
+  INT height = 7;
+  INT avail rows = active rows - 1;
+  INT top = (avail rows > height | (avail rows - height) % 2 + 1 | 1);
+  INT left = (active cols > width | (active cols - width) % 2 + 1 | 1);
+
+  modal draw frame(top, left, width, height, "Overwrite File");
+
+  modal draw row centered(top + 3, left, width,
+                          "Existing file contents will be lost", attr normal);
+  modal draw row centered(top + 4, left, width,
+                          "File already exists. Overwrite?", attr normal);
+  modal draw row centered(top + 5, left, width,
+                          "[Y]es     [N]o     [ESC]=Cancel", attr normal);
+
+  INT sel := 0;
+  INT res := 0;
+  WHILE res = 0 DO
+    INT k = hal keyboard get key;
+    IF k = ABS "y" OR k = ABS "Y" THEN res := modal res yes
+    ELIF k = ABS "n" OR k = ABS "N" THEN res := modal res no
+    ELIF k = key esc THEN res := modal res cancel
+    ELIF k = key left THEN
+      sel := (sel > 0 | sel - 1 | 2)
+    ELIF k = key right OR k = key tab THEN
+      sel := (sel + 1) % 3
+    ELIF k = key enter THEN
+      res := (sel = 0 | modal res yes | (sel = 1 | modal res no |
+              modal res cancel))
+    FI
+  OD;
+  res
+);
+
+PROC modal confirm save changes = INT: (
+  IF g file modified = 0 THEN
+    modal res no
+  ELSE
+    INT active rows, active cols;
+    hal console get size(active rows, active cols);
+    INT width = modal box width;
+    INT height = 7;
+    INT avail rows = active rows - 1;
+    INT top = (avail rows > height | (avail rows - height) % 2 + 1 | 1);
+    INT left = (active cols > width | (active cols - width) % 2 + 1 | 1);
+
+    modal draw frame(top, left, width, height, "Save Changes");
+
+    modal draw row centered(top + 3, left, width,
+                            "Document has unsaved modifications", attr normal);
+    modal draw row centered(top + 4, left, width,
+                            "Save changes before closing?", attr normal);
+    modal draw row centered(top + 5, left, width,
+                            "[Y]es     [N]o     [ESC]=Cancel", attr normal);
+
+    INT sel := 0;
+    INT res := 0;
+    WHILE res = 0 DO
+      INT k = hal keyboard get key;
+      IF k = ABS "y" OR k = ABS "Y" THEN res := modal res yes
+      ELIF k = ABS "n" OR k = ABS "N" THEN res := modal res no
+      ELIF k = key esc THEN res := modal res cancel
+      ELIF k = key left THEN
+        sel := (sel > 0 | sel - 1 | 2)
+      ELIF k = key right OR k = key tab THEN
+        sel := (sel + 1) % 3
+      ELIF k = key enter THEN
+        res := (sel = 0 | modal res yes | (sel = 1 | modal res no |
+                modal res cancel))
+      FI
+    OD;
+    res
+  FI
+);
+
+PROC modal confirm replace = INT: (
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+  INT width = modal box width;
+  INT height = 7;
+  INT avail rows = active rows - 1;
+  INT top = (avail rows > height | (avail rows - height) % 2 + 1 | 1);
+  INT left = (active cols > width | (active cols - width) % 2 + 1 | 1);
+
+  modal draw frame(top, left, width, height, "Replace Confirmation");
+
+  modal draw row centered(top + 3, left, width,
+                          "Match found for search pattern in text",
+                          attr normal);
+  modal draw row centered(top + 4, left, width,
+                          "Replace this occurrence?", attr normal);
+  modal draw row centered(top + 5, left, width,
+                          "[Y]es  [N]o  [A]ll  [R]everse   [ESC]=Cancel",
+                          attr normal);
+
+  INT res := 0;
+  WHILE res = 0 DO
+    INT k = hal keyboard get key;
+    IF k = ABS "y" OR k = ABS "Y" OR k = key enter THEN
+      res := modal res yes
+    ELIF k = ABS "n" OR k = ABS "N" THEN
+      res := modal res no
+    ELIF k = ABS "a" OR k = ABS "A" THEN
+      res := modal res all
+    ELIF k = ABS "r" OR k = ABS "R" THEN
+      res := modal res rev
+    ELIF k = key esc THEN
+      res := modal res cancel
+    FI
+  OD;
+  res
+);
+
+PROC draw input field = (
+  INT row,
+  INT col,
+  STRING buf,
+  INT cursor pos,
+  INT max vis
+) VOID: (
+  hal console locate(row, col);
+  hal console putc("[");
+  hal console set attr(attr inverse);
+
+  INT scroll off := 0;
+  IF cursor pos >= max vis THEN
+    scroll off := cursor pos - max vis + 1
+  FI;
+
+  INT buflen = UPB buf;
+  FOR i FROM 0 TO max vis - 1 DO
+    INT idx = scroll off + i + 1;
+    IF idx <= buflen THEN
+      hal console putc(buf[idx])
+    ELSE
+      hal console putc(" ")
+    FI
+  OD;
+
+  hal console set attr(attr normal);
+  hal console putc("]");
+  hal console locate(row, col + 1 + (cursor pos - scroll off))
+);
+
+PROC modal prompt text = (
+  STRING title,
+  STRING prompt label,
+  REF STRING buf str,
+  INT max len
+) INT: (
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+  INT width = modal box width;
+  INT height = 7;
+  INT max vis = 24;
+  INT avail rows = active rows - 1;
+  INT top = (avail rows > height | (avail rows - height) % 2 + 1 | 1);
+  INT left = (active cols > width | (active cols - width) % 2 + 1 | 1);
+  INT inner w = width - 2;
+
+  modal draw frame(top, left, width, height, title);
+  hal console locate(top + 3, left + 3);
+  hal console puts(prompt label);
+
+  INT field col = left + 4 + UPB prompt label;
+  STRING footer = "[Enter]=Confirm        [ESC]=Cancel";
+  INT fpad = (inner w - UPB footer) % 2;
+  hal console locate(top + 5, left + 1 + fpad);
+  hal console puts(footer);
+
+  STRING buf := buf str;
+  IF UPB buf > max len THEN buf := buf[1:max len] FI;
+  INT cursor pos := UPB buf;
+
+  hal console set cursor vis(1);
+  draw input field(top + 3, field col, buf, cursor pos, max vis);
+
+  INT result key := 0;
+  WHILE result key = 0 DO
+    INT k = hal keyboard get key;
+    IF k = key enter OR k = key esc THEN
+      buf str := buf;
+      result key := k
+    ELIF k = key left THEN
+      IF cursor pos > 0 THEN
+        cursor pos -:= 1;
+        draw input field(top + 3, field col, buf, cursor pos, max vis)
+      FI
+    ELIF k = key right THEN
+      IF cursor pos < UPB buf THEN
+        cursor pos +:= 1;
+        draw input field(top + 3, field col, buf, cursor pos, max vis)
+      FI
+    ELIF k = key home OR k = key ctrl a THEN
+      IF cursor pos > 0 THEN
+        cursor pos := 0;
+        draw input field(top + 3, field col, buf, cursor pos, max vis)
+      FI
+    ELIF k = key end OR k = key ctrl e THEN
+      IF cursor pos < UPB buf THEN
+        cursor pos := UPB buf;
+        draw input field(top + 3, field col, buf, cursor pos, max vis)
+      FI
+    ELIF k = key bs OR k = key bs alt THEN
+      IF cursor pos > 0 THEN
+        STRING prefix = (cursor pos > 1 | buf[1:cursor pos - 1] | "");
+        STRING suffix = (cursor pos < UPB buf | buf[cursor pos + 1:UPB buf] |
+                         "");
+        buf := prefix + suffix;
+        cursor pos -:= 1;
+        draw input field(top + 3, field col, buf, cursor pos, max vis)
+      FI
+    ELIF k = key del OR k = key ctrl d THEN
+      IF cursor pos < UPB buf THEN
+        STRING prefix = (cursor pos > 0 | buf[1:cursor pos] | "");
+        STRING suffix = (cursor pos + 1 < UPB buf |
+                         buf[cursor pos + 2:UPB buf] | "");
+        buf := prefix + suffix;
+        draw input field(top + 3, field col, buf, cursor pos, max vis)
+      FI
+    ELIF k >= 32 AND k <= 126 AND UPB buf < max len THEN
+      STRING prefix = (cursor pos > 0 | buf[1:cursor pos] | "");
+      STRING suffix = (cursor pos < UPB buf | buf[cursor pos + 1:UPB buf] | "");
+      buf := prefix + REPR k + suffix;
+      cursor pos +:= 1;
+      draw input field(top + 3, field col, buf, cursor pos, max vis)
+    FI
+  OD;
+  result key
+);

@@ -1,0 +1,135 @@
+#
+  Screen Editor (SE.COM) - Algol 68 Linux Native Profile
+  Text Buffer & Document State Management
+  Compliant with docs/UI_UX_DESIGN.md.
+#
+
+INT max doc lines default = 32768;
+
+INT g max doc lines   := max doc lines default;
+INT g view top row    := 0;
+INT g view left col   := 0;
+INT g cur row         := 0;
+INT g cur col         := 0;
+INT g target vis col  := 0;
+INT g insert mode     := 1;
+INT g file modified   := 0;
+INT g file format     := fmt linux;
+INT g is loading file := 0;
+
+STRING g active line buf := "";
+INT g active line dirty := 0;
+
+STRING g current filename := "";
+
+[1:32768] STRING g lines;
+INT g total lines := 1;
+
+PROC buffer reset empty = VOID: (
+  g total lines := 1;
+  g lines[1] := "";
+  g cur row := 0;
+  g cur col := 0;
+  g target vis col := 0;
+  g view top row := 0;
+  g view left col := 0;
+  g file modified := 0;
+  g active line buf := "";
+  g active line dirty := 0;
+  g current filename := "";
+  g file format := fmt linux
+);
+
+PROC unpack line = (INT r) VOID: (
+  IF r >= 0 AND r < g total lines THEN
+    g active line buf := g lines[r + 1];
+    g active line dirty := 0
+  ELSE
+    g active line buf := "";
+    g active line dirty := 0
+  FI
+);
+
+PROC pack line = (INT r) VOID: (
+  IF r >= 0 AND r < g total lines THEN
+    g lines[r + 1] := g active line buf;
+    g active line dirty := 0
+  FI
+);
+
+PROC get line str = (INT r) STRING: (
+  IF r = g cur row THEN
+    g active line buf
+  ELIF r >= 0 AND r < g total lines THEN
+    g lines[r + 1]
+  ELSE
+    ""
+  FI
+);
+
+PROC get line len = (INT r) INT: UPB get line str(r);
+
+PROC set line str = (INT r, STRING text) VOID: (
+  IF r = g cur row THEN
+    g active line buf := text;
+    g active line dirty := 1;
+    g file modified := 1
+  ELIF r >= 0 AND r < g total lines THEN
+    g lines[r + 1] := text;
+    g file modified := 1
+  FI
+);
+
+PROC insert line at = (INT r, STRING text) INT: (
+  IF g total lines >= g max doc lines THEN
+    -1
+  ELSE
+    pack line(g cur row);
+    INT ins idx = r + 1;
+    FOR i FROM g total lines BY -1 TO ins idx DO
+      g lines[i + 1] := g lines[i]
+    OD;
+    g lines[ins idx] := text;
+    g total lines +:= 1;
+    g file modified := 1;
+    unpack line(g cur row);
+    0
+  FI
+);
+
+PROC delete line at = (INT r) INT: (
+  IF g total lines <= 1 THEN
+    pack line(g cur row);
+    g lines[1] := "";
+    g total lines := 1;
+    g cur col := 0;
+    g target vis col := 0;
+    g file modified := 1;
+    unpack line(g cur row);
+    0
+  ELSE
+    pack line(g cur row);
+    INT del idx = r + 1;
+    FOR i FROM del idx TO g total lines - 1 DO
+      g lines[i] := g lines[i + 1]
+    OD;
+    g lines[g total lines] := "";
+    g total lines -:= 1;
+    IF g cur row >= g total lines THEN
+      g cur row := g total lines - 1
+    FI;
+    g file modified := 1;
+    unpack line(g cur row);
+    0
+  FI
+);
+
+PROC get total lines = INT: g total lines;
+
+PROC get current filename = STRING: g current filename;
+
+PROC set current filename = (STRING name) VOID: (
+  g current filename := name
+);
+
+buffer reset empty;
