@@ -6082,6 +6082,15 @@ have been resolved and archived.
       `help lines`, and memory map in `se_ui_render.a68`; standardized modal
       alert titles in `se_search.a68`. Verified 100% pass across all 50+
       `test_linux_native.py --a68` test suites.
+  - [x] **Bug 2.11.7: Differential Test Parity Integration [FIXED]**:
+    - *Reference*: `tests/compare_cpm_linux.py`, `docs/UI_UX_DESIGN.md`.
+    - *Issue*: `tests/compare_cpm_linux.py` lacked `--a68` differential test
+      flag support, hardcoded worktree path resolution, and missed 3-tier
+      sequential assertion logging.
+    - *Resolution*: Updated `find_paths` to dynamically discover emulator
+      binaries and initialize workspace-isolated disk image; integrated
+      `--a68` and language target selectors; conformed test logging to Rule 9
+      3-tier format. Verified 100% pass across all 9 comparison steps.
 
 ---
 
