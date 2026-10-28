@@ -6070,6 +6070,18 @@ have been resolved and archived.
       automated regression test `tests/test_shell_terminal_restore.py` verifying
       terminal echo restoration, cooked mode attributes, and clean splash
       screen display upon secondary launch.
+  - [x] **Bug 2.11.6: Native UI/UX Parity & Modal Conformance [FIXED]**:
+    - *Reference*: `ports/a68/src/`, `tests/test_linux_native.py` (2.4.17-59).
+    - *Issue*: Profile lacked compliance across Tier 1 Directory Browser
+      canonical titles, lookahead horizontal panning at column 79, backspace
+      line join cursor anchoring, block-active deletion, Block Operations
+      menu, file insertion, canonical 9x54 About screen, and modal alerts.
+    - *Resolution*: Overhauled `se_ui_browser.a68` with canonical titles and
+      double rules; added col 79 lookahead panning in `se_editor.a68`;
+      implemented `file insert` in `se_file_io.a68`; conformed `about lines`,
+      `help lines`, and memory map in `se_ui_render.a68`; standardized modal
+      alert titles in `se_search.a68`. Verified 100% pass across all 50+
+      `test_linux_native.py --a68` test suites.
 
 ---
 
