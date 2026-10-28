@@ -6030,6 +6030,46 @@ have been resolved and archived.
     - *Resolution*: Refactored `show config screen` using 54-column centered
       layout, streamlined splash screen key loop, and verified status bar
       6-field canonical layout.
+  - [x] **Bug 2.11.5: Terminal State Corrupted & Phantom Trigger [FIXED]**:
+    - *Reference*: `se-a68`, `Makefile`, `ports/a68/src/se_hal.a68`,
+      `ports/a68/src/se_ui_browser.a68`, `ports/a68/src/se_a68.a68`.
+    - *Issue*: Exiting `./se-a68` via 'q' from the splash screen leaves the host
+      terminal in `raw -echo` mode; user keystrokes in the shell are invisible,
+      though commands execute when Enter (`\r`) is pressed. Running `./se-a68`
+      again from the degraded terminal bypasses the splash screen and directly
+      renders a raw, unaligned directory grid resembling memory corruption.
+    - *Root Cause Analysis*:
+      1. *TTY State Degradation*: `se-a68` puts the terminal into raw
+         non-blocking mode (`stty raw -echo min 0 time 1`) with a shell trap,
+         but then launches `a68g` using `exec "$A68G" ...`. Under POSIX
+         semantics, `exec` replaces the shell process image, permanently
+         discarding all shell trap handlers. When `a68g` terminates upon 'q',
+         `stty $OLD_TTY` is never invoked, leaving the calling shell in raw
+         mode with echo disabled (`-echo`).
+      2. *Residual TTY Buffer Ingestion*: While the host shell operates in
+         blind raw mode, keystrokes typed by the user (such as Tab completion,
+         `o`, `s`, or command line typeahead) are left unconsumed in the tty
+         input queue. When `./se-a68` is started a second time, `se_a68.a68`
+         does not drain the tty input buffer at startup. The pending characters
+         are immediately ingested by the splash screen loop as hotkeys (e.g.
+         `'o'` for open or `'s'` for save), instantly launching the directory
+         browser dialog before the splash screen can be perceived.
+      3. *Visual Resemblance to Memory Corruption*: In `se_ui_browser.a68`,
+         the directory grid renders without inter-column spacing margins and
+         enumerates hidden dotfiles (`.`, `..`, `.git`, `.gitignore`, etc.).
+         When displayed without cursor clearing or following a blind launch,
+         these abutting strings visually resemble corrupted memory dumps.
+      4. *No Runtime Memory Corruption*: Independent memory and execution tests
+         confirm `a68g` and the text buffer runtime do not suffer from memory
+         corruption or dangling pointers; the anomaly is entirely caused by tty
+         state leakage across process boundaries and un-drained stdin typeahead.
+    - *Resolution*: Eliminated `exec` in `se-a68` launcher rule in `Makefile`,
+      preserving the shell wrapper process to trap exits and signals, capture
+      child status (`$?`), and restore terminal cooked mode via
+      `stty "$OLD_TTY" 2>/dev/null || stty sane 2>/dev/null`. Implemented 7-step
+      automated regression test `tests/test_shell_terminal_restore.py` verifying
+      terminal echo restoration, cooked mode attributes, and clean splash
+      screen display upon secondary launch.
 
 ---
 
