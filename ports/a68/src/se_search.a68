@@ -249,7 +249,7 @@ PROC do ctrl f find = VOID: (
       render all lines
     ELSE
       render all lines;
-      modal alert("Find Text", "Pattern not found in document.", "")
+      modal alert("Pattern Not Found", "Pattern not found.", "")
     FI
   ELSE
     render all lines

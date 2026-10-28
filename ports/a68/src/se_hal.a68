@@ -69,31 +69,26 @@ PROC hal console putc = (CHAR c) VOID: print(c);
 PROC hal console puts = (STRING s) VOID: print(s);
 
 PROC hal console get native size = (REF INT r, REF INT c) VOID: (
-  STRING out;
-  INT rc = exec sub output("stty size < /dev/tty 2>/dev/null", "", "", out);
-  IF rc = 0 AND UPB clean trim(out) > 0 THEN
-    STRING s = clean trim(out);
-    INT sp := 0;
-    FOR i FROM 1 TO UPB s WHILE sp = 0 DO
-      IF s[i] = " " THEN sp := i FI
-    OD;
-    IF sp > 1 THEN
-      INT parsed rows := 0, parsed cols := 0;
-      FOR i FROM 1 TO sp - 1 DO
-        IF s[i] >= "0" AND s[i] <= "9" THEN
-          parsed rows := parsed rows * 10 + (ABS s[i] - ABS "0")
-        FI
-      OD;
-      FOR i FROM sp + 1 TO UPB s DO
-        IF s[i] >= "0" AND s[i] <= "9" THEN
-          parsed cols := parsed cols * 10 + (ABS s[i] - ABS "0")
-        FI
-      OD;
-      IF parsed rows >= 10 AND parsed cols >= 40 THEN
-        cached native rows := parsed rows;
-        cached native cols := parsed cols
+  STRING env lines = getenv("LINES");
+  STRING env cols = getenv("COLUMNS");
+  INT parsed rows := 0, parsed cols := 0;
+  IF UPB env lines > 0 THEN
+    FOR i FROM 1 TO UPB env lines DO
+      IF env lines[i] >= "0" AND env lines[i] <= "9" THEN
+        parsed rows := parsed rows * 10 + (ABS env lines[i] - ABS "0")
       FI
-    FI
+    OD
+  FI;
+  IF UPB env cols > 0 THEN
+    FOR i FROM 1 TO UPB env cols DO
+      IF env cols[i] >= "0" AND env cols[i] <= "9" THEN
+        parsed cols := parsed cols * 10 + (ABS env cols[i] - ABS "0")
+      FI
+    OD
+  FI;
+  IF parsed rows >= 10 AND parsed cols >= 40 THEN
+    cached native rows := parsed rows;
+    cached native cols := parsed cols
   FI;
   r := cached native rows;
   c := cached native cols

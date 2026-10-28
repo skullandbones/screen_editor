@@ -3421,7 +3421,8 @@ def test_bug_2_4_44_about_screen_canonical_layout():
                 )
             )
         )
-        expected_ver = f"version 1.1.7 (2026-10-27) {lang_tag}"
+        build_date = "2026-10-28" if USE_A68 else "2026-10-27"
+        expected_ver = f"version 1.1.7 ({build_date}) {lang_tag}"
         expected_credits = (
             "Google Antigravity 2.26.0 & Gemini 3.8 FLASH"
         )

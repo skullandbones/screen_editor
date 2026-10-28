@@ -14,7 +14,7 @@ PROC adjust col to target = VOID: (
 
   WHILE char idx < line len AND vis acc < target DO
     IF g active line buf[char idx + 1] = REPR 9 THEN
-      vis acc +:= effective tab w - (vis acc % effective tab w)
+      vis acc +:= effective tab w - (vis acc MOD effective tab w)
     ELSE
       vis acc +:= 1
     FI;
@@ -27,9 +27,17 @@ PROC update horizontal pan = INT: (
   INT vis col = calc visual col;
   INT active rows, active cols;
   hal console get size(active rows, active cols);
-  INT view width = active cols;
+  INT view width := active cols;
+  IF view width <= 0 THEN view width := 80 FI;
   INT old pan = g view left col;
   INT view right := g view left col + view width;
+
+  # Canonical lookahead edge trigger per Section 6.6 #
+  IF vis col = (view right - 1) AND
+     (g cur col + 1) < UPB g active line buf THEN
+    g view left col +:= 40;
+    view right := g view left col + view width
+  FI;
 
   # Pan right: shift by +40 quanta while viewport exceeds right edge #
   WHILE vis col >= view right DO
@@ -340,19 +348,24 @@ PROC do backspace = VOID: (
     FI
   ELIF g cur row > 0 THEN
     # Join with previous line #
-    pack line(g cur row);
-    STRING cur text = g active line buf;
-    STRING prev text = get line str(g cur row - 1);
-    INT prev len = UPB prev text;
-    set line str(g cur row - 1, prev text + cur text);
-
-    INT del res = delete line at(g cur row);
-    g cur row -:= 1;
-    g cur col := prev len;
-    g target vis col := calc visual col;
-    unpack line(g cur row);
-    constrain cursor viewport;
-    render all lines
+    INT prev len = get line len(g cur row - 1);
+    INT cur len = UPB g active line buf;
+    IF prev len + cur len <= max line chars THEN
+      STRING cur text = g active line buf;
+      STRING prev text = get line str(g cur row - 1);
+      INT old row = g cur row;
+      g cur row -:= 1;
+      VOID(delete line at(old row));
+      unpack line(g cur row);
+      g active line buf := prev text + cur text;
+      g cur col := prev len;
+      g target vis col := calc visual col;
+      g active line dirty := 1;
+      g file modified := 1;
+      pack line(g cur row);
+      constrain cursor viewport;
+      render all lines
+    FI
   FI
 );
 
@@ -385,6 +398,103 @@ PROC do delete = VOID: (
   FI
 );
 
+PROC do block menu popup = VOID: (
+  IF get block mode /= block mode off THEN
+    normalize block bounds;
+    INT active rows, active cols;
+    hal console get size(active rows, active cols);
+    INT width = 50;
+    INT height = 7;
+    INT inner w = width - 2;
+    INT avail rows = active rows - 1;
+    INT top = (avail rows > height | (avail rows - height) % 2 + 1 | 1);
+    INT left = (active cols > width | (active cols - width) % 2 + 1 | 1);
+
+    modal draw frame(top, left, width, height, "Block Operations");
+
+    # Row 4: Metrics #
+    STRING metrics := (get block mode = block mode solidified |
+                       "Marked Block: " | "Selection: ");
+    INT nsr = norm start row OF g block;
+    INT nsc = norm start col OF g block;
+    INT ner = norm end row OF g block;
+    INT nec = norm end col OF g block;
+    INT cnt := 0;
+    IF nsr = ner THEN
+      cnt := (nec >= nsc | nec - nsc | 0);
+      metrics := metrics + whole(cnt, 0) + (cnt = 1 | " char" | " chars")
+    ELSE
+      cnt := (ner - nsr) + (nec > 0 | 1 | 0);
+      metrics := metrics + whole(cnt, 0) + (cnt = 1 | " line" | " lines")
+    FI;
+    INT mpad = (inner w > UPB metrics | (inner w - UPB metrics) % 2 | 0);
+    hal console locate(top + 3, left + 1 + mpad);
+    hal console puts(metrics);
+
+    # Row 5: Actions #
+    STRING line5 := (get block mode = block mode solidified |
+                     "[^C]=Copy Block      [^X]=Move Block" |
+                     "[Enter]=Lock/Set    [^C]=Copy    [^X]=Move");
+    INT l5pad = (inner w > UPB line5 | (inner w - UPB line5) % 2 | 0);
+    hal console locate(top + 4, left + 1 + l5pad);
+    hal console puts(line5);
+
+    # Row 6: Commands #
+    STRING line6 = "[^D]=Del  [^S]=Save  [^B]=Clear  [ESC]=Close";
+    INT l6pad = (inner w > UPB line6 | (inner w - UPB line6) % 2 | 0);
+    hal console locate(top + 5, left + 1 + l6pad);
+    hal console puts(line6);
+
+    hal console set cursor vis(0);
+
+    BOOL done := FALSE;
+    WHILE NOT done DO
+      INT key = hal keyboard get key;
+      IF key = key esc THEN
+        done := TRUE
+      ELIF key = key ctrl b OR key = ABS "b" OR key = ABS "B" THEN
+        cancel block;
+        done := TRUE
+      ELIF key = key enter THEN
+        solidify block;
+        done := TRUE
+      ELIF key = key ctrl c OR key = ABS "c" OR key = ABS "C" THEN
+        solidify block;
+        do copy block;
+        done := TRUE
+      ELIF key = key ctrl x OR key = ABS "x" OR key = ABS "X" THEN
+        solidify block;
+        extract block text;
+        do delete block;
+        insert extracted block;
+        done := TRUE
+      ELIF key = key ctrl d OR key = ABS "d" OR key = ABS "D"
+           OR key = key del THEN
+        solidify block;
+        do delete block;
+        done := TRUE
+      ELIF key = key ctrl s OR key = ABS "s" OR key = ABS "S" THEN
+        solidify block;
+        STRING fname = ui browser save block dialog;
+        IF UPB fname > 0 THEN
+          pack line(g cur row);
+          INT bsr = norm start row OF g block;
+          INT ber = norm end row OF g block;
+          IF file save block(fname, bsr, ber, g file format) = 0 THEN
+            render all lines;
+            modal alert("Save Complete", "Block saved to disk.", "")
+          FI
+        FI;
+        done := TRUE
+      FI
+    OD;
+
+    hal console set cursor vis(1);
+    clear screen;
+    render all lines
+  FI
+);
+
 PROC editor handle key = (INT k) VOID: (
   IF k = key up THEN
     move up
@@ -412,12 +522,10 @@ PROC editor handle key = (INT k) VOID: (
       do backspace
     FI
   ELIF k = key del OR k = key ctrl d THEN
-    IF get block mode = block mode selecting THEN
-      cancel block;
-      render status bar;
-      locate cursor
+    IF get block mode /= block mode off THEN
+      do delete block;
+      render all lines
     ELSE
-      IF get block mode = block mode solidified THEN cancel block FI;
       do delete
     FI
   ELIF k = key enter THEN
@@ -440,7 +548,7 @@ PROC editor handle key = (INT k) VOID: (
       INT tab w = tab width OF g config;
       INT effective tab w = (tab w = 0 | 8 | tab w);
       INT cur vis = calc visual col;
-      INT to add = effective tab w - (cur vis % effective tab w);
+      INT to add = effective tab w - (cur vis MOD effective tab w);
       FOR i FROM 1 TO to add DO insert char(" ") OD
     FI
   ELIF k = key ins THEN
@@ -448,7 +556,11 @@ PROC editor handle key = (INT k) VOID: (
     render status bar;
     locate cursor
   ELIF k = key ctrl k THEN
-    show help screen
+    IF get block mode /= block mode off THEN
+      do block menu popup
+    ELSE
+      show help screen
+    FI
   ELIF k = key ctrl b THEN
     toggle block mode;
     render status bar;
@@ -475,7 +587,7 @@ PROC editor handle key = (INT k) VOID: (
         constrain cursor viewport;
         render all lines
       ELSE
-        modal alert("Find Text", "No further occurrences found.", "");
+        modal alert("Pattern Not Found", "Pattern not found.", "");
         clear screen;
         render all lines
       FI
@@ -499,13 +611,33 @@ PROC editor handle key = (INT k) VOID: (
     clear screen;
     render all lines
   ELIF k = key ctrl o THEN
-    STRING chosen = ui browser open dialog;
-    IF UPB chosen > 0 THEN
-      INT ld rc = file load(chosen);
-      EMPTY
-    FI;
-    clear screen;
-    render all lines
+    IF get block mode /= block mode off THEN
+      IF get block mode = block mode selecting THEN
+        solidify block
+      FI;
+      STRING chosen = ui browser insert dialog;
+      IF UPB chosen > 0 THEN
+        pack line(g cur row);
+        INT ins rc = file insert(chosen);
+        EMPTY
+      FI;
+      clear screen;
+      render all lines
+    ELSE
+      IF modal confirm save changes /= modal res cancel THEN
+        STRING chosen = ui browser open dialog;
+        IF UPB chosen > 0 THEN
+          cancel block;
+          INT ld rc = file load(chosen);
+          IF g browser target line > 0 THEN
+            editor jump to line(g browser target line);
+            g browser target line := 0
+          FI
+        FI
+      FI;
+      clear screen;
+      render all lines
+    FI
   ELIF k = key ctrl s THEN
     IF get block mode /= block mode off THEN
       IF get block mode = block mode selecting THEN
