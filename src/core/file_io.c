@@ -234,7 +234,8 @@ static void draw_progress_tick(uint16_t lines)
     modal_draw_row_centered(s_prog_top + 4, s_prog_left, 50, p);
 }
 
-static void draw_progress_modal(const char *title, uint8_t is_loading)
+static void draw_progress_modal(const char *title, const char *fname,
+                                uint8_t is_loading)
 {
     char *fbuf = g_scratch_line_buf;
     uint8_t r;
@@ -249,7 +250,7 @@ static void draw_progress_modal(const char *title, uint8_t is_loading)
     modal_init_7row(&s_prog_top, &s_prog_left, title);
     strcpy(fbuf, "File: ");
     strncpy(fbuf + 6,
-            g_current_filename[0] ? g_current_filename : "(Untitled)", 28);
+            (fname && fname[0]) ? fname : "(Untitled)", 28);
     fbuf[34] = '\0';
     modal_draw_row_centered(s_prog_top + 3, s_prog_left, 50, fbuf);
     draw_progress_tick(is_loading ? 1 : 0);
@@ -259,7 +260,6 @@ static void draw_progress_modal(const char *title, uint8_t is_loading)
 static int file_read_op(const char *filename, uint8_t is_insert)
 {
     char *line_buf;
-    char saved_fname[32];
     uint16_t row;
     uint16_t col = 0;
     uint16_t target_line = 0;
@@ -284,7 +284,7 @@ static int file_read_op(const char *filename, uint8_t is_insert)
     }
 
     if (fat_p != NULL) {
-        char resolved_fat[32];
+        char *resolved_fat = g_scratch_line_buf;
         if (plugin_ensure_vfs() < 0) {
             return -1;
         }
@@ -339,10 +339,6 @@ static int file_read_op(const char *filename, uint8_t is_insert)
         row = 0;
         line_buf = g_scratch_line_buf;
     } else {
-        strcpy(saved_fname, g_current_filename);
-        if (fat_p == NULL) {
-            cpm_format_doc_filename(&s_cpm_io_fcb, g_target_user);
-        }
         if (g_block_mode != BLOCK_MODE_OFF) {
             normalize_block_bounds();
             if (g_norm_start_row != g_norm_end_row ||
@@ -374,7 +370,8 @@ static int file_read_op(const char *filename, uint8_t is_insert)
 
     g_doc_modified = 0;
     g_is_loading_file = 1;
-    draw_progress_modal(is_insert ? "Inserting File" : "Opening File", 1);
+    draw_progress_modal(is_insert ? "Inserting File" : "Opening File",
+                        is_insert ? filename : g_current_filename, 1);
 
     if (fat_p == NULL) {
         bdos(26, (int)s_cpm_sec_buf);
@@ -481,7 +478,6 @@ static int file_read_op(const char *filename, uint8_t is_insert)
         g_doc_modified = 0;
         g_active_line_valid = 0;
     } else {
-        strcpy(g_current_filename, saved_fname);
         g_doc_modified = 1;
         (void)saved_mod;
     }
@@ -502,6 +498,7 @@ static int cpm_write_byte(uint8_t b)
 {
     s_cpm_sec_buf[s_sec_pos++] = b;
     if (s_sec_pos == 128) {
+        bdos(26, (int)s_cpm_sec_buf);
         s_cpm_io_fcb.random_r0 = (uint8_t)(s_rec_num & 0xFF);
         s_cpm_io_fcb.random_r1 = (uint8_t)((s_rec_num >> 8) & 0xFF);
         s_cpm_io_fcb.random_r2 = 0;
@@ -519,7 +516,6 @@ static int file_write_op(const char *filename, uint16_t start_row,
 {
     uint16_t row;
     char *line_buf = g_scratch_line_buf;
-    char saved_fname[32];
     uint16_t prog_lines = 0;
     uint8_t prog_cnt = 100;
     uint8_t saved_mod = g_doc_modified;
@@ -537,7 +533,7 @@ static int file_write_op(const char *filename, uint16_t start_row,
     }
 
     if (fat_p != NULL) {
-        char resolved_fat[32];
+        char *resolved_fat = g_scratch_line_buf;
         if (plugin_ensure_vfs() < 0) {
             return -1;
         }
@@ -566,18 +562,20 @@ static int file_write_op(const char *filename, uint16_t start_row,
                                          : (uint8_t)(bdos(25, 0) + 1);
     }
 
-    strcpy(saved_fname, g_current_filename);
-    cpm_format_doc_filename(&s_cpm_io_fcb, g_target_user);
+    if (!is_block) {
+        cpm_format_doc_filename(&s_cpm_io_fcb, g_target_user);
+    }
     g_doc_modified = 0;
-    draw_progress_modal("Saving File", 0);
+    draw_progress_modal(is_block ? "Saving Block" : "Saving File",
+                        is_block ? filename : g_current_filename, 0);
 
     orig_user = bdos(32, 0xFF);
     bdos(32, g_target_user);
 
+    memset(&s_cpm_io_fcb.extent, 0, 24);
     bdos(19, (int)&s_cpm_io_fcb);
     if ((uint8_t)bdos(22, (int)&s_cpm_io_fcb) == 0xFF) {
         bdos(32, orig_user);
-        strcpy(g_current_filename, saved_fname);
         g_doc_modified = saved_mod;
         g_need_screen_render = 1;
         return -1;
@@ -638,7 +636,6 @@ static int file_write_op(const char *filename, uint16_t start_row,
     bdos(32, orig_user);
 
     if (is_block) {
-        strcpy(g_current_filename, saved_fname);
         g_doc_modified = saved_mod;
     } else {
         g_doc_drive = s_cpm_io_fcb.drive;
@@ -650,7 +647,6 @@ static int file_write_op(const char *filename, uint16_t start_row,
     return 0;
 
 write_err:
-    strcpy(g_current_filename, saved_fname);
     g_doc_modified = saved_mod;
     bdos(16, (int)&s_cpm_io_fcb);
     bdos(26, DEFAULT_DMA);
