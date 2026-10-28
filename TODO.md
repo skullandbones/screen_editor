@@ -5751,6 +5751,45 @@ have been resolved and archived.
     - *Resolution*: Align Step 5 assertions in `test_sec_bugs_2_8_52_to_57.py`
       to verify that canceling Open File preserves the active document, and
       verify that `Ctrl+W` resets the document to `(Untitled)`.
+  - [x] **Bug 2.8.73: Large File Size Test Suite Missing `--sec` Parameter**:
+    - *Reference*: `tests/test_large_file_sizes.py:187-240`.
+    - *Issue*: When running `tests/test_large_file_sizes.py --sec`, execution
+      aborted with `TypeError: run_single_size_test() got an unexpected keyword
+      argument 'use_sec'`. In addition, `target_name`, `target_cpm`, and
+      `cmd_name` were referenced in `run_single_size_test()` without prior
+      definition.
+    - *Resolution*: Add `use_sec=False` parameter to `run_single_size_test()`,
+      forward `use_sec` to `find_paths()`, and define `target_name`,
+      `target_cpm`, and `cmd_name` appropriately for `SEC.COM` vs `SE.COM`.
+  - [x] **Bug 2.8.74: Large File Paging Test Suite Missing `--sec` Parameter**:
+    - *Reference*: `tests/test_large_file_paging.py:89-135`.
+    - *Issue*: When running `tests/test_large_file_paging.py --sec`, execution
+      aborted with `TypeError: run_paging_test() got an unexpected keyword
+      argument 'use_sec'`. In addition, `target_cpm` and `cmd_name` were
+      referenced without initialization.
+    - *Resolution*: Add `use_sec=False` parameter to `run_paging_test()`,
+      forward `use_sec` to `find_paths()`, and initialize `target_name`,
+      `target_cpm`, and `cmd_name` based on the `use_sec` flag.
+  - [x] **Bug 2.8.75: SEC.COM Parity for 32K Document Line Capacity Mode**:
+    - *Reference*: `src/core/ui_render.c`, `tests/test_32k_lines.py`.
+    - *Issue*: When running `tests/test_32k_lines.py --sec`, multiple assertions
+      failed: (1) Configuration manager Option 3 displayed `32K` instead of
+      `[32K (32,768 Lines)]` and `[16K (16,384 Lines)]`; (2) Config status
+      displayed `Saved to disk` instead of `Saved to local drive`; (3) Extended
+      Memory Map screen did not reflect Bank 12 `Active: Line Slots (16K..32K)`
+      alongside Bank 13 `Active: Line Slots (0..16K)` in 32K mode.
+    - *Resolution*: Format Option 3 and save status strings to match canonical
+      assembly parity. Adopt `show_tier1_screen` and
+      `render_tier1_workspace_screen` for memory map rendering, eliminate
+      unused CP/M shift arrow switch cases in `editor.c`, and maintain +161
+      bytes stack headroom below CCP (`0xD000`).
+  - [x] **Bug 2.8.76: Progress Tick Line Counter Truncation for Lines >= 1000**:
+    - *Reference*: `src/core/file_io.c:229-236`.
+    - *Issue*: In `draw_progress_tick`, line count formatting used fixed offset
+      calculations `p[5] = '\0'; off = 6;` which truncated or corrupted line
+      numbers for documents exceeding 999 lines.
+    - *Resolution*: Replace custom offset logic with direct
+      `strcpy(p, "Line: ")` and `se_append_u16(p + 6, lines)`.
 
 ### 2.9 Profile 9: Linux Native Pascal Profile (`ports/pascal/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi

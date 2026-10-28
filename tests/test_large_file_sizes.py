@@ -184,10 +184,16 @@ def boot_cpm(emu_bin, rom_file, img_file):
 
     return proc, master
 
-def run_single_size_test(target_bytes, cpm_filename, description):
+def run_single_size_test(
+    target_bytes, cpm_filename, description, use_sec=False
+):
     paths = find_paths(use_sec=use_sec)
     emu_bin, rom_file, img_file, se_bin = paths[0], paths[1], paths[2], paths[3]
     cpmcp_bin, cpmrm_bin = paths[4], paths[5]
+
+    target_name = "SEC.COM" if use_sec else "SE.COM"
+    target_cpm = f"0:{target_name}"
+    cmd_name = "sec" if use_sec else "se"
 
     test_file = f"/tmp/{cpm_filename}"
     saved_file = f"/tmp/{cpm_filename}.SAVED"

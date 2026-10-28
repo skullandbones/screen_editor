@@ -844,7 +844,7 @@ static const char *s_cfg_lines[11] = {
 static void render_config_content(void)
 {
     s_cfg_lines[2] = s_cfg_saved_flag ?
-        "Config Status: Saved to disk" :
+        "Config Status: Saved to local drive" :
         (g_config_loaded ?
          "Config Status: Loaded from SE.CFG" :
          "Config Status: Defaults");
@@ -857,8 +857,8 @@ static void render_config_content(void)
          "2. RAM Drive Mode   : Hibernate" :
          "2. RAM Drive Mode   : Protected");
     s_cfg_lines[6] = (g_config.lines_mode == 1) ?
-        "3. Max Doc Lines    : 32K" :
-        "3. Max Doc Lines    : 16K";
+        "3. Max Doc Lines   : [32K (32,768 Lines)]" :
+        "3. Max Doc Lines   : [16K (16,384 Lines)]";
     s_cfg_lines[7] = (g_config.tab_width == 8) ?
         "4. Tab Width        : 8" :
         "4. Tab Width        : 4";
@@ -938,38 +938,44 @@ void show_config_screen(void)
 }
 
 #ifdef __CPM__
-static const char *s_mem_lines[9] = {
+static const char *s_mem_lines[10] = {
     "SE.COM - Extended Memory Map",
     "HBIOS: RomWBW v3.4 | OS: CP/M 2.2 | RAM: 512 KB (16x32K) | SE: 192 KB",
     "",
     "Bank  Phys   Size   System / OS Role        SE.COM Usage",
     "00    80h    32K    HBIOS System Firmware   Reserved: Protected HBIOS",
     "01    81h    32K    RAM Disk (MD0:)         Preserved: RAM Disk Active",
-    "13    8Dh    32K    Application Memory      Active: 16K Line Slot Table",
-    "14    8Eh    32K    CP/M 2.2 TPA & Base     Active: SE Program & Cache",
-    s_press_any_key
+    NULL,
+    NULL,
+    NULL,
+    NULL
 };
-#endif
 
 void show_mem_info_screen(void)
 {
-#ifdef __CPM__
-    uint8_t r;
-    clear_screen();
-    for (r = 0; r < 9; r++) {
-        hal_console_putc('~');
-        hal_console_putc(' ');
-        hal_console_puts(s_mem_lines[r]);
-        hal_console_puts("\r\n");
+    if (g_config.lines_mode == 1) {
+        s_mem_lines[6] =
+            "12    8Ch    32K    Application Memory      "
+            "Active: Line Slots (16K..32K)";
+        s_mem_lines[7] =
+            "13    8Dh    32K    Application Memory      "
+            "Active: Line Slots (0..16K)";
+        s_mem_lines[8] =
+            "14    8Eh    32K    CP/M 2.2 TPA & Base     "
+            "Active: SE Program & Cache";
+        s_mem_lines[9] = s_press_any_key + 6;
+        show_tier1_screen(s_mem_lines, 10, 66, PLUG_CTX_MEM_INFO);
+    } else {
+        s_mem_lines[6] =
+            "13    8Dh    32K    Application Memory      "
+            "Active: 16K Line Slot Table";
+        s_mem_lines[7] =
+            "14    8Eh    32K    CP/M 2.2 TPA & Base     "
+            "Active: SE Program & Cache";
+        s_mem_lines[8] = s_press_any_key + 6;
+        show_tier1_screen(s_mem_lines, 9, 66, PLUG_CTX_MEM_INFO);
     }
-    for (; r < 23; r++) {
-        hal_console_puts("~\r\n");
-    }
-    render_status_bar();
-    while (hal_console_getkey() <= 0) {
-    }
-    clear_screen();
-    g_need_screen_render = 1;
+}
 #else
     char line1[44];
     char line2[44];
@@ -1002,7 +1008,8 @@ void redraw_base_screen(uint8_t ctx)
         render_config_content();
     } else if (ctx == PLUG_CTX_MEM_INFO) {
 #ifdef __CPM__
-        render_tier1_workspace_screen(s_mem_lines, 9, 56);
+        render_tier1_workspace_screen(s_mem_lines,
+                                      (g_config.lines_mode == 1) ? 10 : 9, 66);
 #endif
     } else if (ctx == PLUG_CTX_HELP) {
         render_tier1_workspace_screen(s_help_lines, 22, 78);
