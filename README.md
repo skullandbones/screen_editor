@@ -38,6 +38,8 @@ tools:
   plugin (`plugins/fat/FATFS.PRL`).
 * **GNAT Ada (`gnatmake`)**: Ada 2012 compiler used to build the native
   Linux Ada profile (`se-ada`).
+* **Algol 68 Genie (`a68g`)**: Algol 68 compiler-interpreter used to run
+  and validate the native Linux Algol-68 profile (`se-a68`).
 * **RomWBW Tools & `cpmtools`**: Host Linux tools (`cpmcp`, `cpmrm`, and
   `diskdefs`) used to create and manipulate CP/M disk images (`hd1k_combo.img`).
 
@@ -124,6 +126,7 @@ make se-linux          # Linux native C profile
 make se-rs             # Linux native Rust profile
 make se-pas            # Linux native Free Pascal binary (se-pas)
 make se-ada            # Linux native Ada profile
+make se-a68            # Linux native Algol-68 profile (se-a68)
 
 # 4. Build plugins only (ROT13, WORDCNT, BEAUTIFY, FATFS, etc.):
 make plugins
@@ -737,6 +740,91 @@ make test-full
 
 ---
 
+## Native Linux Algol-68 Profile (`se-a68`)
+
+`se-a68` is the native Linux port of SE (Screen Editor) implemented in
+standard Algol 68 (Revised Report) using Algol 68 Genie (`a68g`), strictly
+conforming to the canonical user experience and visual design specified in
+[`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+### 1. Algol-68 Toolchain Installation
+
+Building and running `se-a68` requires Algol 68 Genie (`a68g`), version 3.x
+or later.
+
+#### Package Manager Installation
+
+Install Algol 68 Genie on host Linux distributions:
+
+* **Ubuntu / Debian / Linux Mint**:
+  ```bash
+  sudo apt update
+  sudo apt install -y algol68g
+  ```
+
+* **Fedora / RHEL**:
+  ```bash
+  sudo dnf install -y algol68g
+  ```
+
+* **Arch Linux / Manjaro**:
+  ```bash
+  sudo pacman -S --needed algol68g
+  ```
+
+#### Workspace Toolchain
+
+If a local or user-space toolchain is installed in `tools/algol68g/bin/` (e.g.
+`tools/algol68g/bin/a68g`), the build system will automatically detect and use
+it. A custom path can also be provided explicitly via the `A68G` variable:
+```bash
+make se-a68 A68G=/path/to/a68g
+```
+
+### 2. Building `se-a68`
+
+To validate syntax and generate the native launcher from the repository root:
+
+```bash
+# Build se-a68 with default or detected a68g:
+make se-a68
+
+# Build se-a68 using a specific a68g binary in PATH:
+make se-a68 A68G=a68g
+
+# Clean build artifacts:
+make clean
+```
+
+The resulting executable `se-a68` is placed in the project root directory.
+
+### 3. Running `se-a68`
+
+`se-a68` can be launched directly from the Linux terminal:
+
+```bash
+# Launch interactive editor:
+./se-a68
+
+# Display command-line usage and options:
+./se-a68 --help
+```
+
+### 4. Running Testcases
+
+Automated validation for `se-a68` is integrated into the native Linux test
+harness (`tests/test_linux_native.py`):
+
+```bash
+# Run the Algol-68 automated test suite via make:
+make test-a68
+
+# Run the test suite standalone via Python:
+python3 tests/test_linux_native.py --a68
+```
+
+---
+
 ## Project Structure
 
 ```
@@ -749,9 +837,13 @@ screen_editor/
 ├── SE.COM                  # Assembled CP/M binary
 ├── se-pas                  # Linux native Free Pascal binary
 ├── se-ada                  # Linux native Ada binary
+├── se-a68                  # Linux native Algol-68 binary launcher
 ├── src/
 │   └── se.asm              # 100% Z80 assembly editor implementation
 ├── ports/                  # Native multi-language platform ports
+│   ├── a68/                # Algol 68 native Linux profile (se-a68)
+│   │   ├── build/          # Build and validation directory
+│   │   └── src/            # Algol 68 source files (se_a68.a68, etc.)
 │   ├── ada/                # Linux native Ada 2012 profile (se-ada)
 │   ├── pascal/             # Free Pascal native Linux profile (se-pas)
 │   │   ├── build/          # Compiled Free Pascal unit outputs (.ppu, .o)
