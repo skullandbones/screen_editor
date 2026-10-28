@@ -5718,6 +5718,26 @@ have been resolved and archived.
       canonical 78-character `===` and `---` divider rules and centered title
       padding per Section 7.5 and Section 15.3.
 
+### 2.10 Profile 10: Linux Native Ada Profile (`ports/ada/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
+  (`arm-linux` / `aarch64-linux`).
+- **Core Technology**: GNAT Ada 2012 implementation (`ports/ada/src/`),
+  raw `termios` console HAL, dynamic line buffer storage, WordStar / ANSI
+  VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
+- **Build Target**: `make se-ada` (produces `se-ada`, verified via
+  `make test-ada` and `python3 tests/test_linux_native.py --ada`).
+- **Active Defects & Issue Tracking**:
+  - [x] **Bug 2.10.1: Missing --ada Flag in 75-Step Headless Harness [FIXED]**:
+    - *Reference*: `tests/test_editor_headless.py`.
+    - *Issue*: The 75-step headless regression test harness supported `--sec`,
+      `--python`, `--linux`, and `--pascal`, but lacked the `--ada` flag to
+      target the native Linux Ada binary (`se-ada`) via the CCP shell shim.
+    - *Root Cause*: `test_editor_headless.py` CLI parser and `test_se_execution`
+      dispatch logic had not been wired to accept `--ada` and resolve the
+      `se-ada` binary.
+    - *Resolution*: Added `--ada` flag parsing and integrated `use_ada`
+      execution routing into `test_editor_headless.py`.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization
