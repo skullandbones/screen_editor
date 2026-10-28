@@ -2702,6 +2702,24 @@ have been resolved and archived.
       `src/core/ui_browser.c`. Handled directory navigation on `<Enter>` in
       both highlight bar mode and filename text input box. Validated via
       `tests/test_directory_navigation.py --se-linux`.
+  - [ ] **Bug 2.4.61: Long Filenames Abutting Corruption & Native Screen
+    Browser Centering**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.1, 7.5, 7.9, 14.2, 15.3.
+    - *Issue*: In `src/include/ui_browser.h` and `src/core/ui_browser.c`:
+      1. *Inter-Column Corruption*: Filenames >= 15 chars fill `s_col_width`
+         with zero trailing spaces, causing adjacent columns to abut into an
+         unbroken corrupted string on non-CP/M filesystems.
+      2. *Buffer Truncation*: `BROWSER_FILENAME_LEN` is capped at 32 bytes,
+         truncating POSIX filenames longer than 31 characters.
+      3. *Highlight Remnants*: `draw_hl_cell` hardcodes 12 chars for cell
+         highlight, leaving un-inverted characters and display debris.
+      4. *Native Layout Defect*: On native screen sizes (e.g. 100x30, 160x50),
+         the browser uses binary thresholds (`cols >= 120`, `rows >= 40`) and
+         fails to center the grid, leaving excessive margins.
+    - *Required Fix*: Increase `BROWSER_FILENAME_LEN` to 256 for non-CP/M,
+      enforce minimum inter-column whitespace separation, expand cell highlight
+      to full cell width, and dynamically compute rules, columns, rows, and
+      `s_left_pad` centering for native screen mode.
 
 ### 2.5 Profile 5: CP/M-86 Profile (`SE.CMD`)
 - **Target Platform**: 8086 / 8088 Personal Computer & CP/M-86 environments.
@@ -2902,6 +2920,20 @@ have been resolved and archived.
       on grid selection, displayed dynamic mode hints, and handled directory
       traversal on `<Enter>` in `ports/rust/src/ui_browser.rs`. Validated via
       `tests/test_directory_navigation.py --rust`.
+  - [ ] **Bug 2.6.8: Long Filenames Abutting Corruption & Native Screen
+    Browser Centering**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.1, 7.5, 7.9, 14.2, 15.3.
+    - *Issue*: In `ports/rust/src/ui_browser.rs`:
+      1. *Inter-Column Corruption*: Truncating filenames to `GRID_CELL_W = 14`
+         with a 14-char field width leaves 0 space between columns, merging
+         adjacent long filenames into an unbroken corrupted string.
+      2. *Hardcoded Geometry & Debris in Native Mode*: Hardcodes 80x24 geometry
+         (`GRID_WIDTH = 78`, `GRID_COLS = 5`, `GRID_ROWS = 12`) and uses
+         hardcoded row offsets (`top_row + 17`, `top_row + 21`), which corrupts
+         Native screen mode (100x30, 120x35) and draws prompts over status bar.
+    - *Required Fix*: Enforce minimum 1-space separation between columns in
+      cell formatting. Dynamically calculate rules (`cols - 2`), columns,
+      rows, and `left_pad` to center directory browser in Native screen mode.
 
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
@@ -4254,6 +4286,20 @@ have been resolved and archived.
       key grid navigation, and directory traversal on `<Enter>` in
       `ports/python/se/ui.py` and `ports/python/se/editor.py`. Validated via
       `tests/test_directory_navigation.py --python`.
+  - [ ] **Bug 2.7.96: Long Filenames Abutting Corruption & Native Screen
+    Browser Centering**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.1, 7.5, 7.9, 14.2, 15.3.
+    - *Issue*: In `ports/python/se/ui.py` (`render_directory_workspace`):
+      1. *Rule Width & Centering Defect*: Hardcodes rule widths (68 or 108) and
+         omits horizontal centering `left_pad`, rendering the directory box
+         left-aligned against the column 0 tilde.
+      2. *Highlight Bar Truncation*: Inverts only 12 characters instead of full
+         cell width.
+      3. *Status Bar Discrepancy*: Status bar displays `80x24` instead of actual
+         native terminal dimensions.
+    - *Required Fix*: Update rule width to `cols - 2`, center directory box
+      horizontally with `left_pad`, scale highlight bar to full cell width,
+      and display native geometry in status bar.
 
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,
@@ -5812,6 +5858,20 @@ have been resolved and archived.
       prompt mode hints, and implemented directory traversal on `<Enter>` for
       both highlight bar and text box. Validated via
       `tests/test_directory_navigation.py --pascal`.
+  - [ ] **Bug 2.9.8: Long Filenames Abutting Corruption & Native Screen
+    Browser Centering**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.1, 7.5, 7.9, 14.2, 15.3.
+    - *Issue*: In `ports/pascal/src/SeUiBrowser.pas`:
+      1. *Inter-Column Corruption*: Truncating filenames to `GRID_CELL_W = 14`
+         with `Format('%-14.14s', [trunc])` leaves 0 space between columns,
+         causing long filenames to abut into an unbroken corrupted string.
+      2. *Hardcoded Geometry & Debris in Native Mode*: Hardcodes 80x24 geometry
+         (`GRID_WIDTH = 78`, `GRID_COLS = 5`, `GRID_ROWS = 12`) and uses
+         hardcoded row offsets, breaking Native screen mode formatting and
+         displacing prompt rows over the status bar.
+    - *Required Fix*: Enforce minimum 1-space separation between columns in
+      cell formatting. Dynamically calculate rules (`cols - 2`), columns,
+      rows, and `left_pad` to center directory browser in Native screen mode.
 
 ---
 
