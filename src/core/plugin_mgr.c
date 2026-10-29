@@ -324,8 +324,6 @@ void hal_far_relocate_prl(uint8_t bank);
 
 static uint8_t s_borrowed_banks[4];
 static uint8_t s_borrowed_cnt = 0;
-static uint8_t s_avail_banks[4];
-static uint8_t s_avail_cnt = 0;
 static uint8_t s_plugin_ret_code = 0;
 #define s_plug_fcb g_cpm_fcb
 
@@ -352,54 +350,49 @@ static void init_far_bank_page0(uint8_t bank)
     copy_to_far_bank(bank, (uint16_t)p0, 0x0005, 3);
 }
 
-void plugin_init_registry(void)
-{
-    uint8_t base_bank;
-
-    memset(g_plugin_registry, 0, 256);
-    s_borrowed_cnt = 0;
-    s_avail_cnt = 0;
-    g_plugin_mgr_loaded = 0;
-    g_plugin_mgr_bank = 0;
-    if (!g_cpm_hbios_present) {
-        return;
-    }
-    base_bank = g_cpm_first_app_bank ? g_cpm_first_app_bank : 0x89;
-    if (base_bank + 2 <= (uint8_t)(g_cpm_user_bank - 3)) {
-        g_plugin_mgr_bank = base_bank;
-        s_avail_banks[0] = (uint8_t)(base_bank - 2);
-        s_avail_banks[1] = (uint8_t)(base_bank - 1);
-        s_avail_banks[2] = (uint8_t)(base_bank + 2);
-        s_avail_banks[3] = (uint8_t)(base_bank + 1);
-        s_avail_cnt = 4;
-    }
-}
-
 static uint8_t borrow_far_bank(void)
 {
-    uint8_t b;
-    if (s_avail_cnt == 0) {
+    if (g_ext_bank_count < 2) {
         return 0;
     }
-    s_avail_cnt--;
-    b = s_avail_banks[s_avail_cnt];
-    s_borrowed_banks[s_borrowed_cnt++] = b;
-    return b;
+    g_ext_bank_count--;
+    return g_ext_bank_table[g_ext_bank_count];
 }
 
 static void release_far_bank(uint8_t bank)
 {
     uint8_t i, j;
+    if (bank == g_plugin_mgr_bank) {
+        return;
+    }
     for (i = 0; i < s_borrowed_cnt; i++) {
         if (s_borrowed_banks[i] == bank) {
             for (j = i; j + 1 < s_borrowed_cnt; j++) {
                 s_borrowed_banks[j] = s_borrowed_banks[j + 1];
             }
             s_borrowed_cnt--;
-            if (s_avail_cnt < 4) {
-                s_avail_banks[s_avail_cnt++] = bank;
-            }
-            return;
+            break;
+        }
+    }
+    if (g_ext_bank_count < 14) {
+        g_ext_bank_table[g_ext_bank_count++] = bank;
+    }
+}
+
+void plugin_init_registry(void)
+{
+    memset(g_plugin_registry, 0, 256);
+    s_borrowed_cnt = 0;
+    g_plugin_mgr_loaded = 0;
+    g_plugin_mgr_bank = 0;
+    if (!g_cpm_hbios_present) {
+        return;
+    }
+    if (g_ext_bank_count >= 2) {
+        g_plugin_mgr_bank = borrow_far_bank();
+        if (g_plugin_mgr_bank != 0) {
+            s_borrowed_banks[0] = g_plugin_mgr_bank;
+            s_borrowed_cnt = 1;
         }
     }
 }
@@ -410,7 +403,10 @@ static int is_range_free_in_bank(uint8_t bank, uint8_t cand_page,
     uint8_t slot;
     uint16_t cand_end = (uint16_t)cand_page + (uint16_t)page_cnt;
 
-    if (bank == g_plugin_mgr_bank || cand_end > 128) {
+    if (cand_end > 128) {
+        return 0;
+    }
+    if (bank == g_plugin_mgr_bank && cand_page < 32) {
         return 0;
     }
     for (slot = 0; slot < PLUGIN_MAX_SLOTS; slot++) {
@@ -457,6 +453,9 @@ static int alloc_far_plugin_slot(uint8_t can_suballoc, uint8_t page_cnt,
     b = borrow_far_bank();
     if (b == 0) {
         return -1;
+    }
+    if (s_borrowed_cnt < 4) {
+        s_borrowed_banks[s_borrowed_cnt++] = b;
     }
     *out_bank = b;
     *out_page = 0;
@@ -634,9 +633,10 @@ int plugin_load_by_name(const char *filename)
     }
     sectors = (uint16_t)((payload_bytes + 127U) >> 7);
 
-    if (caps & CAP_TPA_EXEC) {
+    if ((caps & CAP_TPA_EXEC) || (size_bits == CAP_SIZE_4K)) {
         can_suballoc = 1;
-        page_cnt = (uint8_t)((sectors + 3U) >> 1);
+        page_cnt = (caps & CAP_TPA_EXEC) ?
+            (uint8_t)((sectors + 3U) >> 1) : 16;
     } else {
         can_suballoc = 0;
         page_cnt = (size_class == 1) ? 32 : ((size_class == 2) ? 64 : 128);
@@ -671,14 +671,6 @@ int plugin_load_by_name(const char *filename)
 
     if (base_page == 0) {
         init_far_bank_page0(far_bank);
-    }
-
-    if (load_addr == 0 && base_page != 0) {
-        g_far_reloc_addr = (uint16_t)(base_addr + 256U);
-        g_far_reloc_bmap = (uint16_t)(base_addr + 256U + prog_size);
-        g_far_reloc_size = prog_size;
-        g_far_reloc_bias = base_page;
-        hal_far_relocate_prl(far_bank);
     }
 
     return (int)slot;
