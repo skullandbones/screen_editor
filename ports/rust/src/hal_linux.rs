@@ -398,8 +398,15 @@ pub fn hal_keyboard_get_key() -> u8 {
         return KEY_ESC;
     }
 
+    if b1 == b'<' as i32 || b1 == b't' as i32 || b1 == b'T' as i32 {
+        return KEY_CTRL_T;
+    }
+    if b1 == b'>' as i32 || b1 == b'b' as i32 || b1 == b'B' as i32 {
+        return KEY_CTRL_G;
+    }
+
     if b1 == b'[' as i32 {
-        let b2 = get_raw_byte(25);
+        let mut b2 = get_raw_byte(25);
         if b2 < 0 {
             return 0;
         }
@@ -410,24 +417,84 @@ pub fn hal_keyboard_get_key() -> u8 {
             b'D' => return KEY_LEFT,
             b'H' => return KEY_HOME,
             b'F' => return KEY_END,
-            b'1'..=b'9' => {
-                let b3 = get_raw_byte(25);
-                if b3 == b'~' as i32 {
-                    match b2 as u8 {
-                        b'1' | b'7' => return KEY_HOME,
-                        b'2' => return KEY_INS,
-                        b'3' => return KEY_DEL,
-                        b'4' | b'8' => return KEY_END,
-                        b'5' => return KEY_PGUP,
-                        b'6' => return KEY_PGDN,
-                        _ => return 0,
+            b'L' | b'@' => return KEY_INS,
+            b'I' => return KEY_PGUP,
+            b'G' => return KEY_PGDN,
+            b'0'..=b'9' | b';' => {
+                let mut prefix: u32 = 0;
+                let mut modifier: u32 = 0;
+                let mut in_modifier = false;
+                while b2 >= 0
+                    && ((b'0'..=b'9').contains(&(b2 as u8))
+                        || b2 as u8 == b';')
+                {
+                    if b2 as u8 == b';' {
+                        in_modifier = true;
+                    } else if !in_modifier {
+                        prefix = prefix * 10 + (b2 as u32 - b'0' as u32);
+                    } else {
+                        modifier = modifier * 10 + (b2 as u32 - b'0' as u32);
                     }
-                } else if b3 >= 0 && !(0x40..=0x7E).contains(&b3) {
-                    drain_csi_sequence();
+                    b2 = get_raw_byte(25);
                 }
-                return 0;
+                if b2 < 0 {
+                    return 0;
+                }
+                match b2 as u8 {
+                    b'~' => match prefix {
+                        1 => {
+                            if modifier == 5 {
+                                return KEY_CTRL_T;
+                            }
+                            return KEY_HOME;
+                        }
+                        2 => return KEY_INS,
+                        3 => return KEY_DEL,
+                        4 => {
+                            if modifier == 5 {
+                                return KEY_CTRL_G;
+                            }
+                            return KEY_END;
+                        }
+                        5 => return KEY_PGUP,
+                        6 => return KEY_PGDN,
+                        7 => return KEY_HOME,
+                        8 => return KEY_END,
+                        _ => return 0,
+                    },
+                    b'^' => match prefix {
+                        7 => return KEY_CTRL_T,
+                        8 => return KEY_CTRL_G,
+                        _ => return 0,
+                    },
+                    b'A' => return KEY_UP,
+                    b'B' => return KEY_DOWN,
+                    b'C' => return KEY_RIGHT,
+                    b'D' => return KEY_LEFT,
+                    b'L' | b'@' => return KEY_INS,
+                    b'I' => return KEY_PGUP,
+                    b'G' => return KEY_PGDN,
+                    b'H' => {
+                        if modifier == 5 {
+                            return KEY_CTRL_T;
+                        }
+                        return KEY_HOME;
+                    }
+                    b'F' => {
+                        if modifier == 5 {
+                            return KEY_CTRL_G;
+                        }
+                        return KEY_END;
+                    }
+                    _ => {
+                        if !(0x40..=0x7E).contains(&b2) {
+                            drain_csi_sequence();
+                        }
+                        return 0;
+                    }
+                }
             }
-            b'0'..=b'?' => {
+            b':'..=b'?' => {
                 drain_csi_sequence();
                 return 0;
             }

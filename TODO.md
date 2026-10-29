@@ -2881,8 +2881,8 @@ have been resolved and archived.
   buffer, WordStar / SE keybindings, `SE.CFG` parser, dynamic plugin discovery.
 - **Build Target**: `make se-rs` / `make se-rust` (produces `se-rs`, verified
   via `make test-rust`).
-- **Status**: Active / 6 Open (Bugs 2.6.1–2.6.13 Resolved;
-  6 Open: 2.6.14–2.6.19).
+- **Status**: Active / 5 Open (Bugs 2.6.1–2.6.14 Resolved;
+  5 Open: 2.6.15–2.6.19).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.6.1: Line Feed (`\n`, `0x0A`) Not Accepted as Enter in Modals**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, Section 8.3.
@@ -3295,8 +3295,8 @@ have been resolved and archived.
       `page_up()` and `page_down()` to call `render_all_lines()` when clamped at
       BOF/EOF in `ports/rust/src/editor.rs`. Validated via Step 10 of
       `tests/test_editor_headless.py --rust`.
-  - [ ] **Bug 2.6.14: Missing Extended CSI / Alt Navigation & Insert Sequences
-    (`hal_linux.rs`)**:
+  - [x] **Bug 2.6.14: Missing Extended CSI / Alt Navigation & Insert Sequences
+    (`hal_linux.rs`) [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 10;
       `tests/test_editor_headless.py --rust` (Steps 24, 60).
     - *Issue*: In `ports/rust/src/hal_linux.rs`, `hal_keyboard_get_key()` only
@@ -3312,6 +3312,12 @@ have been resolved and archived.
       (`ESC <`, `ESC >`, `ESC t`, `ESC b`), VT102/ICH insert and page sequences
       (`ESC [ L`, `ESC [ @`, `ESC [ I`, `ESC [ G`), and multi-parameter CSI
       sequences.
+    - *Resolution*: Extended `hal_keyboard_get_key()` in
+      `ports/rust/src/hal_linux.rs` to decode `ESC <`/`ESC t` (`KEY_CTRL_T`),
+      `ESC >`/`ESC b` (`KEY_CTRL_G`), `ESC [ L`/`ESC [ @` (`KEY_INS`),
+      `ESC [ I` (`KEY_PGUP`), `ESC [ G` (`KEY_PGDN`), and multi-parameter CSI
+      sequences (`;5H`, `;5F`, `1;5~`, `4;5~`, `2;5~`, `7^`, `8^`). Validated
+      via Steps 24 and 60 of `tests/test_editor_headless.py --rust`.
   - [ ] **Bug 2.6.15: Case-Sensitive File Resolution & CP/M Drive/User Prefix
     Handling (`hal_linux.rs`, `file_io.rs`)**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5–7.8, 14.2;
