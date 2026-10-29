@@ -474,6 +474,7 @@ pub fn show_splash_screen() {
         }
 
         if k == b'e' || k == b'E' || k == KEY_ENTER {
+            constrain_cursor_viewport();
             clear_screen();
             hal_console_set_cursor_vis(1);
             set_is_splash_screen(0);
@@ -508,11 +509,13 @@ pub fn show_splash_screen() {
             clear_screen();
             set_config(|c| c.screen_mode = MODE_80X24);
             set_active_dims(ROWS_24, COLS_80);
+            constrain_cursor_viewport();
             need_render = true;
         } else if k == b'2' {
             clear_screen();
             set_config(|c| c.screen_mode = MODE_120X40);
             set_active_dims(ROWS_40, COLS_120);
+            constrain_cursor_viewport();
             need_render = true;
         } else if k == b'3' {
             clear_screen();
@@ -520,12 +523,24 @@ pub fn show_splash_screen() {
             editor_apply_winch();
             need_render = true;
         } else if k == b'q' || k == b'Q' || k == KEY_CTRL_Q {
-            let res = modal_confirm_save_changes();
-            if res != MODAL_RES_CANCEL {
+            let modified = buf_state().lock().unwrap().file_modified;
+            if modified != 0 {
+                constrain_cursor_viewport();
+                clear_screen();
+                set_is_splash_screen(0);
+                hal_console_set_cursor_vis(1);
+                render_all_lines();
+                let res = modal_confirm_save_changes();
+                if res != MODAL_RES_CANCEL {
+                    set_exit_flag(1);
+                    return;
+                }
+                render_all_lines();
+                return;
+            } else {
                 set_exit_flag(1);
                 return;
             }
-            need_render = true;
         } else if k == b'm' || k == b'M' {
             show_mem_info_screen();
             set_is_splash_screen(1);

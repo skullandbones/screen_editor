@@ -36,6 +36,38 @@ pub fn editor_apply_winch() {
     } else {
         set_active_dims(ROWS_24, COLS_80);
     }
+    constrain_cursor_viewport();
+}
+
+pub fn constrain_cursor_viewport() {
+    let (_, _, text_rows) = get_active_dims_with_text();
+    let t_rows = (text_rows as usize).max(1);
+    let mut new_row: Option<usize> = None;
+    {
+        let mut b = buf_state().lock().unwrap();
+        let tot = b.lines.len();
+        if tot == 0 {
+            return;
+        }
+        if b.cur_row >= tot {
+            b.cur_row = tot - 1;
+            new_row = Some(b.cur_row);
+        }
+        if b.cur_row < b.view_top_row {
+            let clamped = b.view_top_row.min(tot - 1);
+            b.cur_row = clamped;
+            new_row = Some(clamped);
+        } else if b.cur_row >= b.view_top_row + t_rows {
+            let clamped = (b.view_top_row + t_rows - 1).min(tot - 1);
+            b.cur_row = clamped;
+            new_row = Some(clamped);
+        }
+    }
+    if let Some(r) = new_row {
+        unpack_line(r);
+        adjust_col_to_target();
+    }
+    update_horizontal_pan();
 }
 
 pub fn editor_jump_to_line(target: usize) {

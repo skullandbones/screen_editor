@@ -2881,8 +2881,8 @@ have been resolved and archived.
   buffer, WordStar / SE keybindings, `SE.CFG` parser, dynamic plugin discovery.
 - **Build Target**: `make se-rs` / `make se-rust` (produces `se-rs`, verified
   via `make test-rust`).
-- **Status**: Active / 2 Open (Bugs 2.6.1–2.6.17 Resolved;
-  2 Open: 2.6.18–2.6.19).
+- **Status**: Active / 1 Open (Bugs 2.6.1–2.6.18 Resolved;
+  1 Open: 2.6.19).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.6.1: Line Feed (`\n`, `0x0A`) Not Accepted as Enter in Modals**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, Section 8.3.
@@ -3389,8 +3389,9 @@ have been resolved and archived.
       `active_cols - 1` when additional characters follow on the line while
       `BLOCK_MODE_OFF` is active. Validated via Step 59 of
       `tests/test_editor_headless.py --rust`.
-  - [ ] **Bug 2.6.18: Missing Viewport Cursor Clamping on Geometry Switch &
-    Splash Quit Unsaved Redraw (`editor.rs`, `ui_render.rs`, `ui_modal.rs`)**:
+  - [x] **Bug 2.6.18: Missing Viewport Cursor Clamping on Geometry Switch &
+    Splash Quit Unsaved Redraw (`editor.rs`, `ui_render.rs`, `ui_modal.rs`)
+    [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 6.4, 7.2, 8.3;
       `tests/test_editor_headless.py --rust` (Steps 53, 54, 62).
     - *Issue*: In `ports/rust/src/editor.rs` and `ports/rust/src/ui_render.rs`:
@@ -3409,6 +3410,13 @@ have been resolved and archived.
       `modal_confirm_save_changes()` on `'q'` in `show_splash_screen()` when
       `file_modified != 0`; and clear `file_modified = 0` when `MODAL_RES_NO` is
       selected in `modal_confirm_save_changes()` (`ports/rust/src/ui_modal.rs`).
+    - *Resolution*: Added `constrain_cursor_viewport()` in
+      `ports/rust/src/editor.rs` and called it on geometry switches and Splash
+      resume in `ports/rust/src/ui_render.rs`, redrew the editor viewport before
+      `modal_confirm_save_changes()` on Splash `'q'` when `file_modified != 0`,
+      and cleared `file_modified` on `MODAL_RES_NO` in
+      `ports/rust/src/ui_modal.rs`. Validated via Steps 53, 54, and 62 of
+      `tests/test_editor_headless.py --rust`.
   - [ ] **Bug 2.6.19: Search Wrap-Around Guard & Out-of-Block Prefill
     Cancellation (`search.rs`, `block.rs`)**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3, 9.2;
