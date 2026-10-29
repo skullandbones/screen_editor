@@ -2881,7 +2881,7 @@ have been resolved and archived.
   buffer, WordStar / SE keybindings, `SE.CFG` parser, dynamic plugin discovery.
 - **Build Target**: `make se-rs` / `make se-rust` (produces `se-rs`, verified
   via `make test-rust`).
-- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.9 Resolved; 0 Open).
+- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.10 Resolved; 0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.6.1: Line Feed (`\n`, `0x0A`) Not Accepted as Enter in Modals**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, Section 8.3.
@@ -3122,6 +3122,46 @@ have been resolved and archived.
       `MODE_NATIVE` or `MODE_120X40` is active, and center `ABOUT_LINES[4]` at
       column 19. Validated via `tests/test_screen_tour.py --rust --silver`
       Steps 1–2 and `tests/test_linux_native.py --rust`.
+  - [x] **Bug 2.6.10: Non-Canonical Memory Info (`[M]`), Help (`Ctrl+K`) &
+    Configuration Manager (`[C]`) Workspace Layouts (`ui_render.rs`) [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.3, 7.4, 7.13, 14.8, 15.3,
+      15.4, 15.6.
+    - *Issue*: In `ports/rust/src/ui_render.rs`:
+      1. *Memory Info Screen (`show_mem_info_screen`, lines 647–679)*: Renders a
+         9-line custom block (`"SE - Memory Usage & Capacity"`, `"Press any key
+         to return..."`) and calls `hal_console_set_cursor_vis(1)` on return to
+         Splash, instead of the canonical 6-line Linux native layout (`"SE -
+         Extended Memory Map"`, `"Free Virtual Slots: 4096"`, `"Free Document
+         Buffer: 512 KB"`, `"Press any key to continue"`), failing Step 3 of
+         `tests/test_screen_tour.py --rust --silver` and `test_bug_2_4_57`.
+      2. *Configuration Manager (`show_config_screen`, lines 681–781)*: Renders
+         a 12-line block with title `"SE - Configuration Manager"` on Row 6, a
+         dashed underline on Row 7, unbracketed option values (`"Defaults"`,
+         `"80x24"`, `"Protected"`, `"16K"`, `"8"`, `"Autoload"`), and calls
+         `hal_console_set_cursor_vis(1)` on return to Splash, instead of the
+         canonical 11-line layout with `"SE - Screen Editor Configuration"` on
+         Row 7, bracketed values (`"[Default (No SE.CFG found)]"`, `"[80x24
+         (Classic Terminal)]"`, `"[Protected]"`, `"[16K (16,384 Lines)]"`, `"[8
+         Spaces (Default)]"`, `"[Builtin]"`), and hidden cursor on return to
+         Splash, failing Step 4 of `tests/test_screen_tour.py --rust --silver`
+         and `test_bug_2_4_42`, `test_bug_2_4_53`, `test_bug_2_4_55`.
+      3. *Help Screen (`show_help_screen`, lines 562–609)*: Renders a 58-column
+         single-column key list instead of the canonical 22-line, 78-column
+         two-column keybinding table with full-width `=` / `-` rules, failing
+         `test_bug_2_4_57`.
+    - *Required Fix*: Update `render_centered_text_block()`,
+      `show_help_screen()`, `show_mem_info_screen()`, and `show_config_screen()`
+      in `ports/rust/src/ui_render.rs` to match canonical layouts, bracketed
+      Configuration Manager values, and cursor visibility rules.
+    - *Resolution*: Added full-width `=` and `-` rule support to
+      `render_centered_text_block()`, updated `show_help_screen()` to the
+      canonical 22-line 78-column layout, updated `show_mem_info_screen()` to
+      the canonical 6-line `"SE - Extended Memory Map"` layout, updated
+      `show_config_screen()` to the canonical 11-line `"SE - Screen Editor
+      Configuration"` layout with bracketed values and `[Builtin]` Plugin
+      Manager, and preserved hidden cursor state on return to Splash. Validated
+      via Steps 3, 4, and 8 of `tests/test_screen_tour.py --rust --silver` and
+      `tests/test_linux_native.py --rust`.
 
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5

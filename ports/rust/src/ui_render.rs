@@ -375,7 +375,12 @@ pub fn render_centered_text_block(lines: &[&str], block_width: u8) {
         hal_console_putc(b'~');
         if r >= top_row && r < top_row + line_count {
             let line = lines[r - top_row];
-            if !line.is_empty() {
+            if line == "=" || line == "-" {
+                let ch = line.as_bytes()[0];
+                for _ in 1..active_cols {
+                    hal_console_putc(ch);
+                }
+            } else if !line.is_empty() {
                 hal_console_locate(r as u8, left_col as u8);
                 hal_console_puts(line);
             }
@@ -560,50 +565,64 @@ pub fn show_splash_screen() {
 }
 
 const HELP_LINES: [&str; 22] = [
-    "               SE - EDITOR MODE KEYS                ",
-    "               ---------------------                ",
-    "",
-    "  Cursor Navigation:",
-    "    Arrow Keys      : Move Cursor Up / Down / Left / Right",
-    "    Ctrl+A / Home   : Beginning of Line",
-    "    Ctrl+E / End    : End of Line",
-    "    Ctrl+U / PgUp   : Page Up",
-    "    Ctrl+V / PgDn   : Page Down",
-    "    Ctrl+T          : Top of Document (First Line)",
-    "    Ctrl+G          : Bottom of Document (Last Line)",
-    "    Ctrl+L          : Goto Line Number...",
-    "",
-    "  Editing & File Commands:",
-    "    Insert          : Toggle Insert / Overwrite Mode",
-    "    Backspace       : Delete char left / Cancel selection",
-    "    Delete / Ctrl+D : Delete char right / Delete block",
-    "    Ctrl+B          : Start selection (Enter to solidify)",
-    "    Ctrl+C / Ctrl+X : Copy/Move solidified block",
-    "    Ctrl+F / Ctrl+N : Find String / Find Next",
-    "    Ctrl+R / Ctrl+P : Replace / Context Plugin",
-    "    Ctrl+S / Ctrl+O : Save File/Block / Open/Insert File",
+    "=",
+    "                               EDITOR MODE KEYS",
+    "=",
+    "  FILE & SYSTEM:",
+    "    Ctrl+O           Open file screen        \
+     Ctrl+S          Save file screen",
+    "    Ctrl+W           Close file to splash    \
+     Ctrl+Q          Quit to OS",
+    "    Ctrl+K           Help / Solidify block   \
+     Ctrl+P          Plugins pop-up",
+    "    Ctrl+Z           Plugin Manager          \
+     Ctrl+Y          Beautify text",
+    "  NAVIGATION & SEARCH:",
+    "    Arrow Keys       Move Up/Down/Left/Right \
+     Ctrl+A / Home   Start of line",
+    "    Ctrl+U / PgUp    Page Up                 \
+     Ctrl+E / End    End of line",
+    "    Ctrl+V / PgDn    Page Down               \
+     Ctrl+T / ^Home  Top of file",
+    "    Ctrl+L           Goto line number        \
+     Ctrl+G / ^End   Bottom of file",
+    "    Ctrl+F           Find text               \
+     Ctrl+N          Find next",
+    "    Ctrl+R           Search and Replace      \
+     Ctrl+I / Tab    Toggle find case",
+    "  EDITING & BLOCK:",
+    "    Insert           Toggle Insert/Overwrite \
+     Enter           New line / Lock",
+    "    ASCII 32..126    Insert/Overwrite text   \
+     Backspace       Delete left / join",
+    "    Delete / Ctrl+D  Delete char or block    \
+     Ctrl+B          Start/Toggle block",
+    "    Ctrl+C / Ctrl+X  Copy / Move block       \
+     ESC             Clear block",
+    "-",
+    "                          Press any key to continue",
 ];
 
 pub fn show_help_screen() {
     let prev_splash = get_is_splash_screen();
     set_is_splash_screen(1);
     hal_console_set_cursor_vis(0);
-    render_centered_text_block(&HELP_LINES, 58);
-
-    let (active_rows, active_cols) = get_active_dims();
-    let avail_rows = active_rows.saturating_sub(1);
-    let prompt = "Press any key to continue";
-    let p_col =
-        (((active_cols as usize).saturating_sub(prompt.len())) / 2 + 1) as u8;
-    hal_console_locate(avail_rows, p_col);
-    hal_console_set_attr(ATTR_INVERSE);
-    hal_console_puts(prompt);
-    hal_console_set_attr(ATTR_NORMAL);
-
-    while hal_keyboard_get_key() == 0 {}
+    loop {
+        render_centered_text_block(&HELP_LINES, 78);
+        let mut k = hal_keyboard_get_key();
+        while k == 0 {
+            k = hal_keyboard_get_key();
+        }
+        if k == KEY_CTRL_P {
+            show_plugin_palette();
+            continue;
+        }
+        break;
+    }
+    clear_screen();
     set_is_splash_screen(prev_splash);
-    hal_console_set_cursor_vis(1);
     if prev_splash == 0 {
+        hal_console_set_cursor_vis(1);
         render_all_lines();
     }
 }
@@ -648,32 +667,31 @@ pub fn show_mem_info_screen() {
     let prev_splash = get_is_splash_screen();
     set_is_splash_screen(1);
     hal_console_set_cursor_vis(0);
-    let tot = get_total_lines();
-    let max_lines = buf_state().lock().unwrap().max_doc_lines;
-    let line_buf = format!(
-        "  Active Document Lines : {} / {}",
-        tot, max_lines
-    );
-    let free_buf = format!(
-        "  Available Memory      : {} KB (Virtual Heap)",
-        hal_storage_get_free_kb()
-    );
-    let mem_lines: [&str; 9] = [
-        "            SE - Memory Usage & Capacity            ",
-        "            ----------------------------            ",
+    let _ = hal_storage_get_free_kb();
+    let mem_lines: [&str; 6] = [
+        "          SE - Extended Memory Map",
         "",
-        "  Platform Profile      : Linux Native (POSIX)      ",
-        &line_buf,
-        "  Max Line Width        : 1000 characters           ",
-        &free_buf,
+        "       Free Virtual Slots: 4096",
+        "       Free Document Buffer: 512 KB",
         "",
-        "             Press any key to return...             ",
+        "          Press any key to continue",
     ];
-    render_centered_text_block(&mem_lines, 52);
-    while hal_keyboard_get_key() == 0 {}
+    loop {
+        render_centered_text_block(&mem_lines, 46);
+        let mut k = hal_keyboard_get_key();
+        while k == 0 {
+            k = hal_keyboard_get_key();
+        }
+        if k == KEY_CTRL_P {
+            show_plugin_palette();
+            continue;
+        }
+        break;
+    }
+    clear_screen();
     set_is_splash_screen(prev_splash);
-    hal_console_set_cursor_vis(1);
     if prev_splash == 0 {
+        hal_console_set_cursor_vis(1);
         render_all_lines();
     }
 }
@@ -682,47 +700,101 @@ pub fn show_config_screen() {
     let prev_splash = get_is_splash_screen();
     set_is_splash_screen(1);
     hal_console_set_cursor_vis(0);
+    let mut cfg_saved = false;
 
     loop {
-        let cfg = get_config();
-        let status_line = if cfg.config_loaded != 0 {
-            "  Config Status: Loaded from SE.CFG"
+        let (_, active_cols) = get_active_dims();
+        let cols_u = active_cols as usize;
+        let title_pad = if cols_u > 33 {
+            (cols_u - 1 - 32) / 2
         } else {
-            "  Config Status: Defaults"
+            1
+        };
+        let opt_pad = if cols_u > 60 { (cols_u - 59) / 2 } else { 1 };
+        let foot_pad = if cols_u > 50 {
+            ((cols_u - 1 - 49) / 2) - 1
+        } else {
+            1
+        };
+
+        let cfg = get_config();
+        let status_val = if cfg_saved {
+            "[Saved to local drive (SE.CFG)]"
+        } else if cfg.config_loaded != 0 {
+            "[Loaded from local drive (SE.CFG)]"
+        } else {
+            "[Default (No SE.CFG found)]"
         };
 
         let geom_val = match cfg.screen_mode {
-            MODE_80X24 => "80x24",
-            MODE_NATIVE => "Native",
-            _ => "120x40",
+            MODE_120X40 => "[120x40 (Modern Default)]",
+            MODE_NATIVE => "[Native (Dynamic Console)]",
+            _ => "[80x24 (Classic Terminal)]",
         };
-        let geom_line = format!("  1. Screen Geometry  : {}", geom_val);
 
         let ram_val = match cfg.ramdrive_mode {
-            RAMDRV_MODE_OVERWRITE => "Overwrite",
-            RAMDRV_MODE_HIBERNATE => "Hibernate",
-            RAMDRV_MODE_DISABLED => "Disabled",
-            _ => "Protected",
+            RAMDRV_MODE_OVERWRITE => "[Overwrite]",
+            RAMDRV_MODE_HIBERNATE => "[Hibernate]",
+            _ => "[Protected]",
         };
-        let ram_line = format!("  2. RAM Drive Mode   : {}", ram_val);
 
-        let lines_val = if cfg.lines_mode != 0 { "32K" } else { "16K" };
-        let lines_line = format!("  3. Max Doc Lines    : {}", lines_val);
-
-        let tab_line = format!("  4. Tab Width        : {}", cfg.tab_width);
-
-        let plug_val = match cfg.plugin_mode {
-            PLUGIN_MODE_ONDEMAND => "Demand",
-            PLUGIN_MODE_DISABLED => "Disabled",
-            _ => "Autoload",
+        let lines_val = if cfg.lines_mode != 0 {
+            "[32K (32,768 Lines)]"
+        } else {
+            "[16K (16,384 Lines)]"
         };
-        let plug_line = format!("  5. Plugin Manager   : {}", plug_val);
 
-        let cfg_lines: [&str; 12] = [
-            "            SE - Configuration Manager            ",
-            "            --------------------------            ",
+        let tab_val = if cfg.tab_width == 8 {
+            "[8 Spaces (Default)]"
+        } else {
+            "[4 Spaces]"
+        };
+
+        let plug_val = "[Builtin]";
+
+        let title_str = format!(
+            "{}SE - Screen Editor Configuration",
+            " ".repeat(title_pad)
+        );
+        let status_line = format!(
+            "{}Config Status      : {}",
+            " ".repeat(opt_pad),
+            status_val
+        );
+        let geom_line = format!(
+            "{}1. Screen Geometry : {}",
+            " ".repeat(opt_pad),
+            geom_val
+        );
+        let ram_line = format!(
+            "{}2. RAM Drive Mode   : {}",
+            " ".repeat(opt_pad),
+            ram_val
+        );
+        let lines_line = format!(
+            "{}3. Max Doc Lines   : {}",
+            " ".repeat(opt_pad),
+            lines_val
+        );
+        let tab_line = format!(
+            "{}4. Tab Width       : {}",
+            " ".repeat(opt_pad),
+            tab_val
+        );
+        let plug_line = format!(
+            "{}5. Plugin Manager  : {}",
+            " ".repeat(opt_pad),
+            plug_val
+        );
+        let foot_line = format!(
+            "{}[1-5]=Toggle Option   [S]=Save Config   [ESC]=Exit",
+            " ".repeat(foot_pad)
+        );
+
+        let cfg_lines: [&str; 11] = [
+            &title_str,
             "",
-            status_line,
+            &status_line,
             "",
             &geom_line,
             &ram_line,
@@ -730,10 +802,11 @@ pub fn show_config_screen() {
             &tab_line,
             &plug_line,
             "",
-            "  [1-5]=Toggle Option  [S]=Save Config  [ESC]=Exit",
+            &foot_line,
         ];
 
-        render_centered_text_block(&cfg_lines, 52);
+        let bw = active_cols.saturating_sub(2).max(78);
+        render_centered_text_block(&cfg_lines, bw);
 
         let k = hal_keyboard_get_key();
         if k == 0 {
@@ -742,19 +815,27 @@ pub fn show_config_screen() {
         if k == KEY_ESC || k == KEY_ENTER || k == b'q' || k == b'Q' {
             break;
         }
+        if k == KEY_CTRL_P {
+            show_plugin_palette();
+            continue;
+        }
         if k == b'1' {
             clear_screen();
             set_config(|c| {
-                c.screen_mode = match c.screen_mode {
-                    MODE_80X24 => MODE_120X40,
-                    MODE_120X40 => MODE_NATIVE,
-                    _ => MODE_80X24,
+                c.screen_mode = if c.screen_mode == MODE_80X24 {
+                    MODE_120X40
+                } else {
+                    MODE_80X24
                 };
             });
             editor_sync_geometry();
         } else if k == b'2' {
             set_config(|c| {
-                c.ramdrive_mode = (c.ramdrive_mode + 1) % 4;
+                c.ramdrive_mode = match c.ramdrive_mode {
+                    RAMDRV_MODE_PROTECTED => RAMDRV_MODE_HIBERNATE,
+                    RAMDRV_MODE_HIBERNATE => RAMDRV_MODE_OVERWRITE,
+                    _ => RAMDRV_MODE_PROTECTED,
+                };
             });
         } else if k == b'3' {
             set_config(|c| {
@@ -764,18 +845,16 @@ pub fn show_config_screen() {
             set_config(|c| {
                 c.tab_width = if c.tab_width == 4 { 8 } else { 4 };
             });
-        } else if k == b'5' {
-            set_config(|c| {
-                c.plugin_mode = (c.plugin_mode + 1) % 3;
-            });
         } else if k == b's' || k == b'S' {
             let _ = config_save();
+            cfg_saved = true;
         }
     }
 
+    clear_screen();
     set_is_splash_screen(prev_splash);
-    hal_console_set_cursor_vis(1);
     if prev_splash == 0 {
+        hal_console_set_cursor_vis(1);
         render_all_lines();
     }
 }
