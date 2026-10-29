@@ -5,26 +5,14 @@
 #
 
 PROC resolve save path = (STRING filename) STRING: (
-  STRING p = clean trim(filename);
-  IF (UPB p >= 2 | p[2] = ":" | FALSE) THEN
-    # CP/M drive specifier e.g. A:TEST.TXT -> strip drive #
-    p[3:UPB p]
-  ELIF (UPB p >= 3 | p[1] >= "0" AND p[1] <= "9" AND p[2] = ":" | FALSE) THEN
-    # RomWBW user:drive e.g. 0:TEST.TXT #
-    p[3:UPB p]
-  ELIF (UPB p >= 4 | p[2] >= "0" AND p[2] <= "9" AND p[3] = ":" | FALSE) THEN
-    # 2-digit user number e.g. 15:TEST.TXT #
-    p[4:UPB p]
-  ELSE
-    p
-  FI
+  clean drive prefix(filename)
 );
 
 PROC file load = (STRING filename) INT: (
   IF UPB filename = 0 THEN
     -1
   ELSE
-    STRING fpath = filename;
+    STRING fpath := filename;
     IF NOT hal storage file exists(fpath) THEN
       buffer reset empty;
       g current filename := filename;
@@ -32,7 +20,21 @@ PROC file load = (STRING filename) INT: (
       0
     ELSE
       FILE f;
-      INT open rc = open(f, fpath, stand in channel);
+      INT open rc := open(f, fpath, stand in channel);
+      IF open rc /= 0 THEN
+        STRING cp = clean drive prefix(fpath);
+        IF cp /= fpath THEN
+          fpath := cp;
+          open rc := open(f, fpath, stand in channel)
+        FI;
+        IF open rc /= 0 THEN
+          STRING up = str to upper(fpath);
+          IF up /= fpath THEN
+            fpath := up;
+            open rc := open(f, fpath, stand in channel)
+          FI
+        FI
+      FI;
       IF open rc /= 0 THEN
         buffer reset empty;
         g current filename := filename;
@@ -41,7 +43,7 @@ PROC file load = (STRING filename) INT: (
       ELSE
         buffer reset empty;
         g is loading file := 1;
-        g current filename := filename;
+        g current filename := fpath;
 
         BOOL is cpm := FALSE;
         INT loaded count := 0;
@@ -177,8 +179,16 @@ PROC file insert = (STRING filename) INT: (
   ELIF NOT hal storage file exists(filename) THEN
     -1
   ELSE
+    STRING fpath := filename;
     FILE f;
-    INT open rc = open(f, filename, stand in channel);
+    INT open rc := open(f, fpath, stand in channel);
+    IF open rc /= 0 THEN
+      STRING cp = clean drive prefix(fpath);
+      IF cp /= fpath THEN
+        fpath := cp;
+        open rc := open(f, fpath, stand in channel)
+      FI
+    FI;
     IF open rc /= 0 THEN
       -1
     ELSE

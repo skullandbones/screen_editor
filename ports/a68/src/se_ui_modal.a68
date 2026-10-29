@@ -130,7 +130,10 @@ PROC modal alert = (STRING title, STRING line1, STRING line2) VOID: (
   hal console set cursor vis(0);
   INT k := 0;
   WHILE k = 0 DO k := hal keyboard get key OD;
-  hal console set cursor vis(1)
+  hal console set cursor vis(1);
+  IF g is splash screen = 0 THEN
+    render all lines
+  FI
 );
 
 PROC modal notify status = (STRING title, STRING msg) VOID: (
@@ -162,7 +165,10 @@ PROC modal file not found = (STRING filename) VOID: (
   hal console set cursor vis(0);
   INT k := 0;
   WHILE k = 0 DO k := hal keyboard get key OD;
-  hal console set cursor vis(1)
+  hal console set cursor vis(1);
+  IF g is splash screen = 0 THEN
+    render all lines
+  FI
 );
 
 PROC modal confirm = (STRING title, STRING desc, STRING question) INT: (

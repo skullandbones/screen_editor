@@ -64,10 +64,21 @@ PROC constrain cursor viewport = VOID: (
   INT text rows := active rows - 1;
   IF text rows < 1 THEN text rows := 1 FI;
 
-  IF g cur row < g view top row THEN
-    g view top row := g cur row
-  ELIF g cur row >= g view top row + text rows THEN
-    g view top row := g cur row - text rows + 1
+  IF g total lines > 0 THEN
+    INT max vis row := g view top row + text rows - 1;
+    IF max vis row >= g total lines THEN
+      max vis row := g total lines - 1
+    FI;
+
+    IF g cur row > max vis row THEN
+      pack line(g cur row);
+      g cur row := max vis row;
+      unpack line(g cur row)
+    ELIF g cur row < g view top row THEN
+      pack line(g cur row);
+      g cur row := g view top row;
+      unpack line(g cur row)
+    FI
   FI;
   adjust col to target;
   INT pan chg = update horizontal pan;
@@ -80,7 +91,8 @@ PROC move up = VOID: (
     INT old top = g view top row;
     g cur row -:= 1;
     unpack line(g cur row);
-    constrain cursor viewport;
+    IF g cur row < g view top row THEN g view top row := g cur row FI;
+    adjust col to target;
     IF g view top row /= old top OR update horizontal pan /= 0 OR
        get block mode = block mode selecting THEN
       render all lines
@@ -96,11 +108,19 @@ PROC move up = VOID: (
 
 PROC move down = VOID: (
   IF g cur row + 1 < g total lines THEN
+    INT active rows, active cols;
+    hal console get size(active rows, active cols);
+    INT text rows := active rows - 1;
+    IF text rows < 1 THEN text rows := 1 FI;
+
     pack line(g cur row);
     INT old top = g view top row;
     g cur row +:= 1;
     unpack line(g cur row);
-    constrain cursor viewport;
+    IF g cur row >= g view top row + text rows THEN
+      g view top row := g cur row - text rows + 1
+    FI;
+    adjust col to target;
     IF g view top row /= old top OR update horizontal pan /= 0 OR
        get block mode = block mode selecting THEN
       render all lines
@@ -132,7 +152,8 @@ PROC move left = VOID: (
     unpack line(g cur row);
     g cur col := UPB g active line buf;
     g target vis col := calc visual col;
-    constrain cursor viewport;
+    IF g cur row < g view top row THEN g view top row := g cur row FI;
+    adjust col to target;
     IF g view top row /= old top OR update horizontal pan /= 0 OR
        get block mode = block mode selecting THEN
       render all lines
@@ -158,13 +179,21 @@ PROC move right = VOID: (
       locate cursor
     FI
   ELIF g cur row + 1 < g total lines THEN
+    INT active rows, active cols;
+    hal console get size(active rows, active cols);
+    INT text rows := active rows - 1;
+    IF text rows < 1 THEN text rows := 1 FI;
+
     pack line(g cur row);
     INT old top = g view top row;
     g cur row +:= 1;
     unpack line(g cur row);
     g cur col := 0;
     g target vis col := 0;
-    constrain cursor viewport;
+    IF g cur row >= g view top row + text rows THEN
+      g view top row := g cur row - text rows + 1
+    FI;
+    adjust col to target;
     IF g view top row /= old top OR update horizontal pan /= 0 OR
        get block mode = block mode selecting THEN
       render all lines
@@ -190,8 +219,13 @@ PROC page up = VOID: (
   ELSE
     g cur row := 0
   FI;
+  IF g view top row > text rows THEN
+    g view top row -:= text rows
+  ELSE
+    g view top row := 0
+  FI;
   unpack line(g cur row);
-  constrain cursor viewport;
+  adjust col to target;
   render all lines
 );
 
@@ -207,8 +241,11 @@ PROC page down = VOID: (
   ELSE
     g cur row := g total lines - 1
   FI;
+  IF g view top row + text rows < g total lines THEN
+    g view top row +:= text rows
+  FI;
   unpack line(g cur row);
-  constrain cursor viewport;
+  adjust col to target;
   render all lines
 );
 
@@ -512,6 +549,10 @@ PROC editor handle key = (INT k) VOID: (
     page up
   ELIF k = key pgdn OR k = key ctrl v THEN
     page down
+  ELIF k = key ctrl t THEN
+    do ctrl t top
+  ELIF k = key ctrl g THEN
+    do ctrl g bottom
   ELIF k = key bs OR k = key bs alt THEN
     IF get block mode = block mode selecting THEN
       cancel block;
@@ -544,12 +585,7 @@ PROC editor handle key = (INT k) VOID: (
       locate cursor
     ELSE
       IF get block mode = block mode solidified THEN cancel block FI;
-      # Insert spaces up to next tab stop #
-      INT tab w = tab width OF g config;
-      INT effective tab w = (tab w = 0 | 8 | tab w);
-      INT cur vis = calc visual col;
-      INT to add = effective tab w - (cur vis MOD effective tab w);
-      FOR i FROM 1 TO to add DO insert char(" ") OD
+      insert char(REPR 9)
     FI
   ELIF k = key ins THEN
     g insert mode := (g insert mode = 1 | 0 | 1);
@@ -575,26 +611,10 @@ PROC editor handle key = (INT k) VOID: (
   ELIF k = key ctrl f THEN
     do ctrl f find
   ELIF k = key ctrl n THEN
-    IF UPB g search query > 0 THEN
-      INT mr := 0, mc := 0;
-      IF find next from(g cur row, g cur col + 1, g search query,
-                        g search case sensitive, mr, mc) THEN
-        pack line(g cur row);
-        g cur row := mr;
-        g cur col := mc;
-        g target vis col := calc visual col;
-        unpack line(g cur row);
-        constrain cursor viewport;
-        render all lines
-      ELSE
-        modal alert("Pattern Not Found", "Pattern not found.", "");
-        clear screen;
-        render all lines
-      FI
-    FI
+    do ctrl n next
   ELIF k = key ctrl l THEN
     STRING line num str := "";
-    INT res = modal prompt text("Goto Line", "Line Number: ",
+    INT res = modal prompt text("Goto Line", "Goto line: ",
                                 line num str, 10);
     IF res = key enter AND UPB line num str > 0 THEN
       INT parsed line := 0;
@@ -674,6 +694,8 @@ PROC editor handle key = (INT k) VOID: (
       buffer reset empty;
       set is splash screen(1);
       hal console set cursor vis(0)
+    ELSE
+      render all lines
     FI
   ELIF k = key ctrl p THEN
     show plugin palette
@@ -682,11 +704,18 @@ PROC editor handle key = (INT k) VOID: (
   ELIF k = key ctrl q THEN
     IF modal confirm save changes /= modal res cancel THEN
       g exit flag := 1
+    ELSE
+      render all lines
     FI
   ELIF k = key esc THEN
-    cancel block;
-    render status bar;
-    locate cursor
+    IF get block mode /= block mode off THEN
+      cancel block;
+      render status bar;
+      locate cursor
+    ELSE
+      set is splash screen(1);
+      hal console set cursor vis(0)
+    FI
   ELIF k >= 32 AND k <= 126 THEN
     IF get block mode = block mode selecting THEN
       cancel block;
@@ -826,6 +855,10 @@ PROC show splash screen = VOID: (
         IF modal confirm save changes /= modal res cancel THEN
           STRING fname = ui browser open dialog;
           IF (UPB fname > 0 | file load(fname) = 0 | FALSE) THEN
+            IF g browser target line > 0 THEN
+              editor jump to line(g browser target line);
+              g browser target line := 0
+            FI;
             clear screen;
             set is splash screen(0);
             hal console set cursor vis(1);
@@ -833,6 +866,31 @@ PROC show splash screen = VOID: (
           ELSE
             set is splash screen(1);
             hal console set cursor vis(0);
+            need render := TRUE
+          FI
+        ELSE
+          need render := TRUE
+        FI
+      ELIF k = ABS "l" OR k = ABS "L" OR k = key ctrl l THEN
+        STRING line num str := "";
+        INT res = modal prompt text("Goto Line", "Goto line: ",
+                                    line num str, 10);
+        IF res = key enter AND UPB line num str > 0 THEN
+          INT parsed line := 0;
+          FOR i FROM 1 TO UPB line num str DO
+            CHAR c = line num str[i];
+            IF c >= "0" AND c <= "9" THEN
+              parsed line := parsed line * 10 + (ABS c - ABS "0")
+            FI
+          OD;
+          IF parsed line > 0 THEN
+            editor jump to line(parsed line);
+            constrain cursor viewport;
+            clear screen;
+            hal console set cursor vis(1);
+            set is splash screen(0);
+            render all lines
+          ELSE
             need render := TRUE
           FI
         ELSE

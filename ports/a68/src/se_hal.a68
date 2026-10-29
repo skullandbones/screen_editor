@@ -111,6 +111,31 @@ PROC hal console get size = (REF INT r, REF INT c) VOID: (
   FI
 );
 
+PROC clean drive prefix = (STRING path) STRING: (
+  STRING p := clean trim(path);
+  IF UPB p >= 2 AND p[2] = ":" THEN
+    IF UPB p >= 3 AND (p[3] = "/" OR p[3] = "\") THEN
+      p[4:UPB p]
+    ELSE
+      p[3:UPB p]
+    FI
+  ELIF UPB p >= 3 AND p[1] >= "0" AND p[1] <= "9" AND p[2] = ":" THEN
+    p[3:UPB p]
+  ELIF UPB p >= 4 AND p[2] >= "0" AND p[2] <= "9" AND p[3] = ":" THEN
+    p[4:UPB p]
+  ELIF UPB p >= 4 AND ((p[1] >= "a" AND p[1] <= "z") OR
+                       (p[1] >= "A" AND p[1] <= "Z")) AND
+                      (p[2] >= "0" AND p[2] <= "9") AND p[3] = ":" THEN
+    p[4:UPB p]
+  ELIF UPB p >= 4 AND (p[1] >= "0" AND p[1] <= "9") AND
+                      ((p[2] >= "a" AND p[2] <= "z") OR
+                       (p[2] >= "A" AND p[2] <= "Z")) AND p[3] = ":" THEN
+    p[4:UPB p]
+  ELSE
+    p
+  FI
+);
+
 PROC hal storage file exists = (STRING path) BOOL: (
   FILE f;
   INT rc = open(f, path, stand in channel);
@@ -118,7 +143,30 @@ PROC hal storage file exists = (STRING path) BOOL: (
     close(f);
     TRUE
   ELSE
-    FALSE
+    STRING cp = clean drive prefix(path);
+    IF cp /= path AND UPB cp > 0 THEN
+      INT rc2 = open(f, cp, stand in channel);
+      IF rc2 = 0 THEN
+        close(f);
+        TRUE
+      ELSE
+        STRING up = str to upper(cp);
+        IF up /= cp THEN
+          INT rc3 = open(f, up, stand in channel);
+          IF rc3 = 0 THEN close(f); TRUE ELSE FALSE FI
+        ELSE
+          FALSE
+        FI
+      FI
+    ELSE
+      STRING up = str to upper(path);
+      IF up /= path THEN
+        INT rc3 = open(f, up, stand in channel);
+        IF rc3 = 0 THEN close(f); TRUE ELSE FALSE FI
+      ELSE
+        FALSE
+      FI
+    FI
   FI
 );
 
