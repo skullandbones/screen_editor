@@ -153,16 +153,31 @@ $(TARGET_A68): $(A68_SRCS)
 	@echo '#!/bin/sh' > $(TARGET_A68)
 	@echo 'SCRIPT_DIR="$$(cd "$$(dirname "$$0")" && pwd)"' >> $(TARGET_A68)
 	@echo 'A68G="$${A68G:-$(strip $(A68G))}"' >> $(TARGET_A68)
+	@echo 'OLD_TTY=""' >> $(TARGET_A68)
 	@echo 'if [ -t 0 ] && [ "$$1" != "--help" ] && \' >> $(TARGET_A68)
 	@echo '   [ "$$1" != "-h" ]; then' >> $(TARGET_A68)
+	@echo '  SZ="$$(stty size 2>/dev/null)"' >> $(TARGET_A68)
+	@echo '  if [ -n "$$SZ" ]; then' >> $(TARGET_A68)
+	@echo '    LINES="$${SZ%% *}"' >> $(TARGET_A68)
+	@echo '    COLUMNS="$${SZ##* }"' >> $(TARGET_A68)
+	@echo '    export LINES COLUMNS' >> $(TARGET_A68)
+	@echo '  fi' >> $(TARGET_A68)
 	@echo '  OLD_TTY="$$(stty -g 2>/dev/null)"' >> $(TARGET_A68)
 	@echo '  stty raw -echo min 0 time 1 2>/dev/null' >> $(TARGET_A68)
-	@echo '  trap "stty $$OLD_TTY 2>/dev/null; exit" \' >> $(TARGET_A68)
-	@echo '    EXIT INT TERM HUP' >> $(TARGET_A68)
+	@echo '  trap '\''if [ -n "$$OLD_TTY" ]; then \' >> $(TARGET_A68)
+	@echo '    stty "$$OLD_TTY" 2>/dev/null || \' >> $(TARGET_A68)
+	@echo '    stty sane 2>/dev/null; \' >> $(TARGET_A68)
+	@echo '  fi'\'' EXIT INT TERM HUP' >> $(TARGET_A68)
 	@echo 'fi' >> $(TARGET_A68)
-	@echo 'exec "$$A68G" --quiet \' >> $(TARGET_A68)
+	@echo '"$$A68G" --quiet \' >> $(TARGET_A68)
 	@echo '  "$$SCRIPT_DIR/ports/a68/src/se_a68.a68" \' >> $(TARGET_A68)
 	@echo '  -- "$$@"' >> $(TARGET_A68)
+	@echo 'RC=$$?' >> $(TARGET_A68)
+	@echo 'if [ -n "$$OLD_TTY" ]; then' >> $(TARGET_A68)
+	@echo '  stty "$$OLD_TTY" 2>/dev/null || \' >> $(TARGET_A68)
+	@echo '  stty sane 2>/dev/null' >> $(TARGET_A68)
+	@echo 'fi' >> $(TARGET_A68)
+	@echo 'exit $$RC' >> $(TARGET_A68)
 	@chmod +x $(TARGET_A68)
 
 se-next-cpm: $(TARGET_NEXT_CPM)
@@ -411,6 +426,16 @@ test-ada: $(TARGET_ADA)
 test-a68: $(TARGET_A68)
 	@echo "==> Running Linux Native Algol-68 Profile test suite..."
 	python3 tests/test_linux_native.py --a68
+
+test-tour: $(TARGET_LINUX)
+	@echo "==> Running cross-profile screen tour regression suite..."
+	python3 tests/test_screen_tour.py --linux \
+		--compare tests/golden_screen_tour.txt
+
+record-tour: image
+	@echo "==> Recording golden reference screen tour on CP/M SE.COM..."
+	python3 tests/test_screen_tour.py --cpm \
+		--record tests/golden_screen_tour.txt
 
 test-monkey: image
 	@echo "==> Running SE.COM drunken monkey chaos test suite..."

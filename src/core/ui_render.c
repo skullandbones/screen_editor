@@ -977,6 +977,8 @@ void show_mem_info_screen(void)
     }
 }
 #else
+void show_mem_info_screen(void)
+{
     char line1[44];
     char line2[44];
     const char *mem_lines[6];

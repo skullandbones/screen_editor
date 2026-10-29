@@ -27,7 +27,7 @@ PROC calc visual col = INT: (
   FOR i FROM 1 TO limit DO
     CHAR c = g active line buf[i];
     IF c = REPR 9 THEN
-      vis +:= effective tab w - (vis % effective tab w)
+      vis +:= effective tab w - (vis MOD effective tab w)
     ELSE
       vis +:= 1
     FI
@@ -82,7 +82,7 @@ PROC render line = (INT r) VOID: (
       FOR i FROM 1 TO tlen DO
         CHAR ch = text[i];
         IF ch = REPR 9 THEN
-          INT spaces = effective tab w - (vis len % effective tab w);
+          INT spaces = effective tab w - (vis len MOD effective tab w);
           FOR sp FROM 1 TO spaces DO
             vis len +:= 1;
             vis bytes +:= " ";
@@ -167,11 +167,20 @@ PROC render status bar = VOID: (
   WHILE UPB raw name < 14 DO raw name := raw name + " " OD;
   IF UPB raw name > 14 THEN raw name := raw name[1:14] FI;
 
-  # Field 2: Geometry (exactly 6 chars: " 80x24" or "120x40") #
-  STRING geom str := (active cols = 120 AND active rows = 40 | "120x40" |
-                      (active cols = 80 AND active rows = 24 | " 80x24" |
-                       (screen mode OF g config = mode 120x40 | "120x40" |
-                        " 80x24")));
+  # Field 2: Geometry (exactly 6 chars: " 80x24", "120x40", or dynamic) #
+  STRING geom str := "";
+  IF active cols = 120 AND active rows = 40 THEN
+    geom str := "120x40"
+  ELIF active cols = 80 AND active rows = 24 THEN
+    geom str := " 80x24"
+  ELSE
+    STRING cs = whole(active cols, 0);
+    STRING rs = whole(active rows, 0);
+    STRING comb := cs + "x" + rs;
+    WHILE UPB comb < 6 DO comb := " " + comb OD;
+    IF UPB comb > 6 THEN comb := comb[1:6] FI;
+    geom str := comb
+  FI;
 
   # Field 3: Format (exactly 5 chars: "Linux" or "CP/M ") #
   STRING fmt str := (g file format = fmt cpm | "CP/M " | "Linux");
@@ -315,83 +324,108 @@ PROC render centered text block = ([] STRING blk lines, INT block width) VOID: (
   "                               EDITOR MODE KEYS                         ",
   "========================================================================",
   "  FILE & SYSTEM:                                                        ",
-  "    Ctrl+O           Open file screen      Ctrl+S         Save file scr ",
-  "    Ctrl+W           Close file to splash  Ctrl+Q         Quit to OS    ",
-  "    Ctrl+K           Help / Solidify block Ctrl+P         Plugins pop-up",
-  "    Ctrl+Z           Plugin Manager        Ctrl+Y         Beautify text ",
+  "    Ctrl+O           Open file screen      Ctrl+S         Save file screen",
+  "    Ctrl+W           Close file to splash  Ctrl+Q         Quit to OS      ",
+  "    Ctrl+K           Help / Solidify block Ctrl+P         Plugins pop-up  ",
+  "    Ctrl+Z           Plugin Manager        Ctrl+Y         Beautify text   ",
   "  NAVIGATION & SEARCH:                                                  ",
-  "    Arrow Keys       Move cursor           Ctrl+A / Home  Start of line ",
-  "    Ctrl+U / PgUp    Page Up               Ctrl+E / End   End of line   ",
-  "    Ctrl+V / PgDn    Page Down             Ctrl+T / ^Home Top of file   ",
-  "    Ctrl+L           Goto line number      Ctrl+G / ^End  Bottom of file",
-  "    Ctrl+F           Find text             Ctrl+N         Find next     ",
-  "    Ctrl+R           Search and Replace    Ctrl+I / Tab   Toggle case   ",
+  "    Arrow Keys       Move cursor           Ctrl+A / Home  Start of line   ",
+  "    Ctrl+U / PgUp    Page Up               Ctrl+E / End   End of line     ",
+  "    Ctrl+V / PgDn    Page Down             Ctrl+T / ^Home Top of file     ",
+  "    Ctrl+L           Goto line number      Ctrl+G / ^End  Bottom of file  ",
+  "    Ctrl+F           Find text             Ctrl+N         Find next       ",
+  "    Ctrl+R           Search and Replace    Ctrl+I / Tab   Toggle find case",
   "  EDITING & BLOCK:                                                      ",
-  "    Insert           Toggle Insert/Ovr     Enter          New line/Lock ",
-  "    Delete           Delete under cursor   Backspace      Delete left   ",
-  "    Ctrl+C           Copy block            Ctrl+X         Cut block     ",
-  "    Ctrl+V           Paste block           Ctrl+D         Delete line   ",
-  "========================================================================"
+  "    Insert           Toggle Insert/Ovr     Enter          New line / Lock ",
+  "    ASCII 32..126    Insert/Overwrite text Backspace      Delete left/join",
+  "    Delete / Ctrl+D  Delete char or block  Ctrl+B         Start/Toggle blk",
+  "    Ctrl+C / Ctrl+X  Copy / Move block     ESC            Clear block     ",
+  "------------------------------------------------------------------------",
+  "                          Press any key to continue                     "
 );
 
 PROC show help screen = VOID: (
+  INT prev splash = get is splash screen;
+  set is splash screen(1);
   render centered text block(help lines, 72);
   hal console set cursor vis(0);
   INT k := 0;
   WHILE k = 0 DO k := hal keyboard get key OD;
-  hal console set cursor vis(1);
   clear screen;
-  render all lines
+  set is splash screen(prev splash);
+  IF prev splash = 0 THEN
+    hal console set cursor vis(1);
+    render all lines
+  ELSE
+    hal console set cursor vis(0)
+  FI
 );
 
 [] STRING about lines = (
-  "========================================================================",
-  "                     ABOUT SCREEN EDITOR (SE.COM)                       ",
-  "========================================================================",
-  "  SE.COM Full-Screen Text Editor                                        ",
-  "  CP/M 2.2, RomWBW, Next, and Linux Native Architecture                 ",
-  "  Algol 68 Linux Profile (Algol 68 Genie)                               ",
-  "                                                                        ",
-  "  Ported to Algol 68 with full multi-platform parity.                   ",
-  "  Compliant with UI/UX Design System Specification.                     ",
-  "========================================================================"
+  "               SE - Screen Editor",
+  "     version 1.1.7 (2026-10-28) (Algol-68)",
+  "                 by Dean Jenkins",
+  "",
+  "Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
+  "",
+  "   Open source software under the MIT License",
+  "",
+  "            Press any key to continue"
 );
 
 PROC show about screen = VOID: (
-  render centered text block(about lines, 72);
+  INT prev splash = get is splash screen;
+  set is splash screen(1);
   hal console set cursor vis(0);
+  render centered text block(about lines, 48);
   INT k := 0;
-  WHILE k = 0 DO k := hal keyboard get key OD;
-  hal console set cursor vis(1);
+  WHILE k = 0 DO
+    k := hal keyboard get key;
+    IF k = key ctrl p THEN
+      show plugin palette;
+      clear screen;
+      render centered text block(about lines, 48);
+      k := 0
+    FI
+  OD;
   clear screen;
-  render all lines
+  set is splash screen(prev splash);
+  IF prev splash = 0 THEN
+    hal console set cursor vis(1);
+    render all lines
+  ELSE
+    hal console set cursor vis(0)
+  FI
 );
 
 PROC show mem info screen = VOID: (
+  INT prev splash = get is splash screen;
+  set is splash screen(1);
+  hal console set cursor vis(0);
   INT total lines = get total lines;
   INT max lines = (lines mode OF g config /= 0 | 32768 | 16384);
+  INT free slots = max lines - total lines;
   INT free kb = hal storage get free kb;
 
-  [1:10] STRING mem lines;
-  mem lines[1]  := "==========================================================";
-  mem lines[2]  := "                   MEMORY & BUFFER INFO                   ";
-  mem lines[3]  := "==========================================================";
-  mem lines[4]  := "  Active Document Lines : " + whole(total lines, 0);
-  mem lines[5]  := "  Buffer Capacity       : " + whole(max lines, 0) +
-                   " lines";
-  mem lines[6]  := "  Estimated Free Space  : " + whole(free kb, 0) + " KB";
-  mem lines[7]  := "  Line Buffer Width     : 1000 chars";
-  mem lines[8]  := "  Platform Profile      : Algol 68 (Linux Native)";
-  mem lines[9]  := "==========================================================";
-  mem lines[10] := "            Press any key to return to editor             ";
+  [1:6] STRING mem lines;
+  mem lines[1] := "          SE - Extended Memory Map";
+  mem lines[2] := "";
+  mem lines[3] := "       Free Virtual Slots: " + whole(free slots, 0);
+  mem lines[4] := "       Free Document Buffer: " + whole(free kb, 0) + " KB";
+  mem lines[5] := "";
+  mem lines[6] := "          Press any key to continue";
 
-  render centered text block(mem lines, 58);
-  hal console set cursor vis(0);
+  render centered text block(mem lines, 46);
   INT k := 0;
   WHILE k = 0 DO k := hal keyboard get key OD;
-  hal console set cursor vis(1);
   clear screen;
-  render all lines
+  set is splash screen(prev splash);
+  IF prev splash = 0 THEN
+    hal console set cursor vis(1);
+    render all lines
+  ELSE
+    hal console set cursor vis(0)
+  FI
 );
 
 PROC show config screen = VOID: (
@@ -455,7 +489,7 @@ PROC show config screen = VOID: (
         screen mode OF g config := mode 80x24
       FI
     ELIF k = ABS "2" THEN
-      ramdrive mode OF g config := (ramdrive mode OF g config + 1) % 4
+      ramdrive mode OF g config := (ramdrive mode OF g config + 1) MOD 4
     ELIF k = ABS "3" THEN
       lines mode OF g config := (lines mode OF g config = 0 | 1 | 0)
     ELIF k = ABS "4" THEN

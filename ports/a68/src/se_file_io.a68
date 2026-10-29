@@ -170,3 +170,52 @@ PROC file save block = (STRING filename, INT sr, INT er, INT format) INT: (
     FI
   FI
 );
+
+PROC file insert = (STRING filename) INT: (
+  IF UPB filename = 0 THEN
+    -1
+  ELIF NOT hal storage file exists(filename) THEN
+    -1
+  ELSE
+    FILE f;
+    INT open rc = open(f, filename, stand in channel);
+    IF open rc /= 0 THEN
+      -1
+    ELSE
+      pack line(g cur row);
+      INT base row = g cur row;
+      INT ins count := 0;
+      BOOL file ended := FALSE;
+      on logical file end(f, (REF FILE fl) BOOL:
+        ( file ended := TRUE; TRUE ));
+
+      WHILE NOT file ended DO
+        STRING s;
+        get(f, s);
+        IF NOT file ended THEN
+          STRING line str := s;
+          IF (UPB line str >= 1 | line str[UPB line str] = REPR 13 | FALSE)
+          THEN
+            line str := (UPB line str > 1 | line str[1:UPB line str - 1] | "")
+          FI;
+          IF (UPB line str >= 1 | line str[UPB line str] = REPR 26 | FALSE)
+          THEN
+            line str := (UPB line str > 1 | line str[1:UPB line str - 1] | "")
+          FI;
+          IF UPB line str > max line chars THEN
+            line str := line str[1:max line chars]
+          FI;
+
+          ins count +:= 1;
+          VOID(insert line at(base row + ins count, line str))
+        FI;
+        IF NOT file ended THEN get(f, newline) FI
+      OD;
+
+      close(f);
+      g file modified := 1;
+      unpack line(g cur row);
+      0
+    FI
+  FI
+);

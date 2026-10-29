@@ -241,6 +241,9 @@ PROC do delete block = VOID: (
       g cur col := nsc;
       unpack line(g cur row)
     FI;
+    g active line dirty := 1;
+    g file modified := 1;
+    pack line(g cur row);
     cancel block
   FI
 );
