@@ -2881,8 +2881,8 @@ have been resolved and archived.
   buffer, WordStar / SE keybindings, `SE.CFG` parser, dynamic plugin discovery.
 - **Build Target**: `make se-rs` / `make se-rust` (produces `se-rs`, verified
   via `make test-rust`).
-- **Status**: Active / 7 Open (Bugs 2.6.1–2.6.12 Resolved;
-  7 Open: 2.6.13–2.6.19).
+- **Status**: Active / 6 Open (Bugs 2.6.1–2.6.13 Resolved;
+  6 Open: 2.6.14–2.6.19).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.6.1: Line Feed (`\n`, `0x0A`) Not Accepted as Enter in Modals**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, Section 8.3.
@@ -3276,8 +3276,8 @@ have been resolved and archived.
       `ports/rust/src/editor.rs` to advance in `+40` quanta. Validated via all
       17 steps of `tests/test_screen_tour.py --rust --silver` and all 58 tests
       in `tests/test_linux_native.py --rust`.
-  - [ ] **Bug 2.6.13: Silent Boundary Clamping on Cursor & Page Navigation
-    (`editor.rs`)**:
+  - [x] **Bug 2.6.13: Silent Boundary Clamping on Cursor & Page Navigation
+    (`editor.rs`) [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 6.1, 6.4, 10;
       `tests/test_editor_headless.py --rust` (Step 10).
     - *Issue*: In `ports/rust/src/editor.rs`, `move_up()`, `move_down()`,
@@ -3290,6 +3290,11 @@ have been resolved and archived.
       returning when clamped at document boundaries in `move_up()`,
       `move_down()`, `move_left()`, `move_right()`, `page_up()`, and
       `page_down()` in `ports/rust/src/editor.rs`.
+    - *Resolution*: Updated `move_up()`, `move_down()`, `move_left()`, and
+      `move_right()` to call `render_status_bar()` and `locate_cursor()`, and
+      `page_up()` and `page_down()` to call `render_all_lines()` when clamped at
+      BOF/EOF in `ports/rust/src/editor.rs`. Validated via Step 10 of
+      `tests/test_editor_headless.py --rust`.
   - [ ] **Bug 2.6.14: Missing Extended CSI / Alt Navigation & Insert Sequences
     (`hal_linux.rs`)**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 10;

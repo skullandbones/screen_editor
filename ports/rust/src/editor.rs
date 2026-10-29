@@ -138,6 +138,8 @@ pub fn update_horizontal_pan() -> u8 {
 pub fn move_up() {
     let (cr, _) = get_cur_pos();
     if cr == 0 {
+        render_status_bar();
+        locate_cursor();
         return;
     }
     pack_line(cr);
@@ -166,6 +168,8 @@ pub fn move_down() {
     let (cr, _) = get_cur_pos();
     let tot = get_total_lines();
     if cr + 1 >= tot {
+        render_status_bar();
+        locate_cursor();
         return;
     }
     pack_line(cr);
@@ -234,6 +238,9 @@ pub fn move_left() {
             render_status_bar();
             locate_cursor();
         }
+    } else {
+        render_status_bar();
+        locate_cursor();
     }
 }
 
@@ -279,12 +286,16 @@ pub fn move_right() {
             render_status_bar();
             locate_cursor();
         }
+    } else {
+        render_status_bar();
+        locate_cursor();
     }
 }
 
 pub fn page_up() {
     let (cr, _) = get_cur_pos();
     if cr == 0 {
+        render_all_lines();
         return;
     }
     pack_line(cr);
@@ -314,6 +325,7 @@ pub fn page_down() {
     let (cr, _) = get_cur_pos();
     let tot = get_total_lines();
     if cr + 1 >= tot {
+        render_all_lines();
         return;
     }
     pack_line(cr);
