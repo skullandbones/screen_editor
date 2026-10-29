@@ -383,6 +383,152 @@ python3 tools/monkey_viewer.py tests/monkey_session.json --all
 
 ---
 
+## Automated Screen Tour & Cross-Profile Regression Testing
+
+The test suite provides an automated, deterministic screen tour and visual
+regression testing engine (`tests/test_screen_tour.py`). It exercises all
+primary workspaces (Tier 1) and modal dialogs / popups (Tier 2) specified in
+[`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+The harness captures real-time terminal output through an internal ANSI/VT100
+virtual terminal emulator, generates formatted 80x24 bounded ASCII snapshots,
+and supports cross-profile visual regression comparisons against a golden
+reference artifact (`tests/golden_screen_tour.txt`).
+
+### 1. The 17-Step Tour Coverage
+
+The tour deterministically navigates 17 distinct visual surfaces:
+
+1. **Splash Screen**: Main launcher menu with version, geometry, and drives.
+2. **About Screen (`A`)**: Modal containing author and build metadata.
+3. **Configure Settings (`C`)**: Editor settings (tabs, screen geometry, etc.).
+4. **Memory Information (`M`)**: RomWBW CP/M bank tables or Linux buffers.
+5. **Plugin Manager (`P`)**: Operational plugin registry table.
+6. **Empty Document Buffer (`E`)**: Clean editor workspace with status bar.
+7. **Document Editing**: Inserted sample text and cursor positioning.
+8. **Open File Dialog (`^O`)**: Interactive file selection modal.
+9. **Save File Dialog (`^S`)**: File save destination modal.
+10. **Find / Search Dialog (`^F`)**: String query entry modal.
+11. **Goto Line Dialog (`^L`)**: Line number navigation modal.
+12. **Context Plugin Menu (`^P`)**: In-editor popup plugin actions.
+13. **Close / Discard Dialog (`^W`)**: Dirty buffer confirmation prompt.
+14. **Re-enter Editor (`E`)**: Restored document buffer.
+15. **Clean Exit to Splash (`^Q`)**: Transition back to root splash menu.
+16. **Exit Confirmation Modal (`Q`)**: Confirmation prompt before exiting.
+17. **CP/M Console / Shell Exit (`y`)**: Clean shutdown to system prompt.
+
+### 2. Using Make Targets
+
+```bash
+# Run cross-profile visual regression test (se-linux vs golden reference):
+make test-tour
+
+# Tour SE.COM in the RomWBW CP/M emulator and record fresh golden baseline:
+make record-tour
+```
+
+### 3. Running Standalone (`test_screen_tour.py`)
+
+The standalone test harness supports three operating modes across all SE
+target profiles.
+
+#### Passive Tour & Snapshot Export (`--output`)
+
+To take a tour and append all 17 bounded ASCII screen snapshots to a file
+without running regression comparisons:
+
+```bash
+# Tour CP/M-80 SE.COM in emulator and dump screens:
+python3 tests/test_screen_tour.py --cpm --output tour_cpm.txt
+
+# Tour native Linux C editor:
+python3 tests/test_screen_tour.py --linux --output tour_linux.txt
+
+# Tour native Linux Python editor:
+python3 tests/test_screen_tour.py --python --output tour_py.txt
+```
+
+#### Golden Reference Recording (`--record`)
+
+To record a canonical reference artifact for regression testing:
+
+```bash
+# Record RomWBW RC2014 CP/M golden baseline:
+python3 tests/test_screen_tour.py --cpm --record tests/golden_screen_tour.txt
+```
+
+#### Cross-Profile Regression Validation (`--compare`)
+
+To validate any profile against the golden reference file step-by-step:
+
+```bash
+# Define reference baseline path:
+GOLDEN=tests/golden_screen_tour.txt
+
+# Validate Linux C profile against golden reference:
+python3 tests/test_screen_tour.py --linux --compare $GOLDEN
+
+# Validate Python profile:
+python3 tests/test_screen_tour.py --python --compare $GOLDEN
+
+# Validate SEC.COM (CP/M C port):
+python3 tests/test_screen_tour.py --sec --compare $GOLDEN
+
+# Validate Rust, Pascal, Ada, or Algol-68 profiles:
+python3 tests/test_screen_tour.py --rust --compare $GOLDEN
+python3 tests/test_screen_tour.py --pascal --compare $GOLDEN
+python3 tests/test_screen_tour.py --ada --compare $GOLDEN
+python3 tests/test_screen_tour.py --a68 --compare $GOLDEN
+```
+
+If any unexpected visual regression occurs, the test halts immediately and
+reports the step number, description, and an exact coordinate diff showing
+the expected golden row versus the actual candidate row.
+
+### 4. Command-Line Arguments Reference
+
+| Option | Description |
+|---|---|
+| `--cpm` | Target CP/M-80 Z80 `SE.COM` in RC2014 RomWBW emulator (default). |
+| `--sec` | Target CP/M-80 C `SEC.COM` in RC2014 RomWBW emulator. |
+| `--linux` | Target native Linux C profile (`se-linux`). |
+| `--python` | Target native Linux Python 3 profile (`src/se-py/se.py`). |
+| `--rust` | Target native Linux Rust profile (`se-rs`). |
+| `--pascal` | Target native Linux Free Pascal profile (`se-pas`). |
+| `--ada` | Target native Linux GNAT Ada profile (`se-ada`). |
+| `--a68` | Target native Linux Algol 68 profile (`se-a68`). |
+| `--output <file>` | Append all 17 formatted ASCII screen captures to file. |
+| `--record <file>` | Record a new golden reference baseline file. |
+| `--compare <file>` | Compare tour steps against golden reference file. |
+
+### 5. Rule-Based Divergence Accommodation
+
+Because different host platforms have inherent environmental variations, the
+regression comparison engine applies rule-based normalizations to accommodate
+expected cross-profile divergencies while strictly enforcing spatial framing,
+prompts, borders, and UI/UX invariants:
+
+* **Status Bar Platform Tags**: The normalizer tolerates platform tags (`CP/M`,
+  `Linux`, `Python`, `FreePascal`, `Ada`, `Algol68`) and dynamic free memory
+  readouts on Row 24 while strictly validating status bar geometry, line/col
+  counters, and active filename indicators.
+* **About Screen Metadata**: Permitted variations in platform architecture
+  strings, compiler IDs, and release dates are accommodated while validating
+  modal borders, key action legends, and banner placement.
+* **Memory Map Architecture**: CP/M profiles display a 16-bank RomWBW RAM
+  layout; native Linux profiles display virtual memory and page slots.
+  Internal table content is normalized while preserving table outer borders.
+* **Directory Listings**: File sizes, dates, and host filesystem paths in the
+  File Open modal are masked to prevent false positives from local directory
+  contents.
+* **Splash Screen Options**: Splash menu geometry accommodates native profile
+  options (e.g. Option `[3] set native` on Linux terminals) by aligning
+  banners to canonical coordinates.
+* **Plugin Registry Counts**: Context and manager plugin menus accommodate
+  platform-specific registered plugin counts while verifying dialog frames.
+
+---
+
 ## Using `SE.COM` (Screen Editor)
 
 ### 1. Command-Line Launch & Goto Line

@@ -427,6 +427,16 @@ test-a68: $(TARGET_A68)
 	@echo "==> Running Linux Native Algol-68 Profile test suite..."
 	python3 tests/test_linux_native.py --a68
 
+test-tour: $(TARGET_LINUX)
+	@echo "==> Running cross-profile screen tour regression suite..."
+	python3 tests/test_screen_tour.py --linux \
+		--compare tests/golden_screen_tour.txt
+
+record-tour: image
+	@echo "==> Recording golden reference screen tour on CP/M SE.COM..."
+	python3 tests/test_screen_tour.py --cpm \
+		--record tests/golden_screen_tour.txt
+
 test-monkey: image
 	@echo "==> Running SE.COM drunken monkey chaos test suite..."
 	python3 tests/test_drunken_monkey.py --steps $(or $(STEPS),50)

@@ -1,0 +1,629 @@
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 01 / 17]
+Surface Name : Splash Screen
+Surface Tier : Tier 1 Workspace
+Profile      : SE.COM (CP/M-80)
+Trigger Key  : Initial Launch
+Exit Key     : None (Proceed)
+Specification: docs/UI_UX_DESIGN.md Section 7.2 / 15.1
+--------------------------------------------------------------------------------
+~                                                                               
+~                              SE - Screen Editor                               
+~                                                                               
+~                     type   [E]  or  [Enter] to edit                           
+~                     type   [N]              to new file                       
+~                     type   [O]  or  [^O]    to open file                      
+~                     type   [S]  or  [^S]    to save file                      
+~                     type   [W]  or  [^W]    to close file                     
+~                     type   [L]  or  [^L]    to goto line                      
+~                     type   [A]              for about                         
+~                     type   [M]              for memory info                   
+~                     type   [P]              for plugins                       
+~                     type   [^P]             for context plugin menu           
+~                     type   [C]              to configure                      
+~                     type   [1]              set 80x24                         
+~                     type   [2]              set 120x40                        
+~                     type   [Q]  or  [^Q]    to exit                           
+~                                                                               
+~                   Active Screen : [80x24 (Classic Terminal)]                  
+~                   RAM Drive (A:): [Preserved (Active)]                        
+~                   Plugin System : [Operational]                               
+~                   Max Lines     : [16,384 lines]                              
+~                                                                               
+ | (Untitled)     |  80x24 | CP/M  | Free: 64 KB     | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 1, Col: 1)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 02 / 17]
+Surface Name : About Screen
+Surface Tier : Tier 1 Workspace
+Profile      : SE.COM (CP/M-80)
+Trigger Key  : 'A' from Splash
+Exit Key     : [Enter]
+Specification: docs/UI_UX_DESIGN.md Section 7.12 / 15.2
+--------------------------------------------------------------------------------
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                              SE - Screen Editor                               
+~                   version 1.1.7 (2026-10-27) (Z80 Assembly)                   
+~                                by Dean Jenkins                                
+~                                                                               
+~                 Google Antigravity 2.26.0 & Gemini 3.8 FLASH                  
+~                                                                               
+~                  Open source software under the MIT License                   
+~                                                                               
+~                           Press any key to continue                           
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)     |  80x24 | CP/M  | Free: 64 KB     | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 1, Col: 1)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 03 / 17]
+Surface Name : Memory Info Screen
+Surface Tier : Tier 1 Workspace
+Profile      : SE.COM (CP/M-80)
+Trigger Key  : 'M' from Splash
+Exit Key     : [Enter]
+Specification: docs/UI_UX_DESIGN.md Section 7.13 / 15.3
+--------------------------------------------------------------------------------
+~                         SE.COM - Extended Memory Map                          
+~   HBIOS: RomWBW v3.6 | OS: CP/M 2.2 | RAM: 512 KB (16x32K) | SE: 192 KB       
+~                                                                               
+~   Bank  Phys   Size   System / OS Role        SE.COM Usage                    
+~   ----  ----   ----   ---------------------   ----------------------------    
+~   00    80h    32K    HBIOS System Firmware   Reserved: Protected HBIOS       
+~   01    81h    32K    RAM Disk (MD0:)         Preserved: RAM Disk Active      
+~   02    82h    32K    RAM Disk (MD0:)         Preserved: RAM Disk Active      
+~   03    83h    32K    RAM Disk (MD0:)         Preserved: RAM Disk Active      
+~   04    84h    32K    RAM Disk (MD0:)         Preserved: RAM Disk Active      
+~   05    85h    32K    RAM Disk (MD0:)         Preserved: RAM Disk Active      
+~   06    86h    32K    RAM Disk (MD0:)         Preserved: RAM Disk Active      
+~   07    87h    32K    RAM Disk (MD0:)         Preserved: RAM Disk Active      
+~   08    88h    32K    RAM Disk (MD0:)         Preserved: RAM Disk Active      
+~   09    89h    32K    Application Memory      Active: PLUGIN.PRL Subsystem    
+~   10    8Ah    32K    Application Memory      Active: Far RAM Plugins         
+~   11    8Bh    32K    Application Memory      Active: Doc Buffer Bank 02      
+~   12    8Ch    32K    Application Memory      Active: Doc Buffer Bank 01      
+~   13    8Dh    32K    Application Memory      Active: 16K Line Slot Table     
+~   14    8Eh    32K    CP/M 2.2 TPA & Base     Active: SE Program & Cache      
+~   15    8Fh    32K    Operating System Bank   Reserved: Operating System      
+~                                                                               
+~                          Press any key to continue                            
+ | (Untitled)     |  80x24 | CP/M  | Free: 64 KB     | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 1, Col: 1)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 04 / 17]
+Surface Name : Configuration Manager
+Surface Tier : Tier 1 Workspace
+Profile      : SE.COM (CP/M-80)
+Trigger Key  : 'C' from Splash
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 7.4 / 15.4
+--------------------------------------------------------------------------------
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                       SE - Screen Editor Configuration                        
+~                                                                               
+~          Config Status      : [Default (No SE.CFG found)]                     
+~                                                                               
+~          1. Screen Geometry : [80x24 (Classic Terminal)]                      
+~          2. RAM Drive (A:)  : [Preserve (RAM Drive Active, 128KB)]            
+~          3. Max Doc Lines   : [16K (16,384 Lines)]                            
+~          4. Tab Width       : [8 Spaces (Default)]                            
+~          5. Plugin Manager  : [Autoload (Startup Load)]                       
+~                                                                               
+~              [1-5]=Toggle Option   [S]=Save Config   [ESC]=Exit               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)     |  80x24 | CP/M  | Free: 64 KB     | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 1, Col: 1)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 05 / 17]
+Surface Name : Context Plugin Menu (Splash)
+Surface Tier : Tier 2 Modal
+Profile      : SE.COM (CP/M-80)
+Trigger Key  : Ctrl+P from Splash
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 8.3 / 15.12
+--------------------------------------------------------------------------------
+~                                                                               
+~                              SE - Screen Editor                               
+~                                                                               
+~                     type   [E]  or  [Enter] to edit                           
+~                     type   [N]              to new file                       
+~                     type   [O]  or  [^O]    to open file                      
+~                     type   [S]  or  [^S]    to save file                      
+~              +------------------------------------------------+               
+~              |          All Available Installed Plugins       |               
+~              +------------------------------------------------+               
+~              |>[0] WORDCNT      Modal Dialog Summary          |               
+~              | [1] ROT13        Mutates Active Document       |               
+~              | [2] BEAUTIFY     Mutates Active Document       |menu           
+~              +------------------------------------------------+               
+~              | [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit |               
+~              +------------------------------------------------+               
+~                     type   [Q]  or  [^Q]    to exit                           
+~                                                                               
+~                   Active Screen : [80x24 (Classic Terminal)]                  
+~                   RAM Drive (A:): [Preserved (Active)]                        
+~                   Plugin System : [Operational]                               
+~                   Max Lines     : [16,384 lines]                              
+~                                                                               
+ | (Untitled)     |  80x24 | CP/M  | Free: 64 KB     | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 16, Col: 66)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 06 / 17]
+Surface Name : File Open Workspace
+Surface Tier : Tier 1 Workspace
+Profile      : SE.COM (CP/M-80)
+Trigger Key  : 'O' from Splash
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 7.5 / 15.7
+--------------------------------------------------------------------------------
+~                                                                               
+~============================================================================== 
+~                       OPEN FILE (DIRECTORY - DRIVE C:)                        
+~============================================================================== 
+~  2.TXT          30.TXT         ASCIIART.BAS   ASM.COM        ASSIGN.COM       
+~  BBCBASIC.COM   BBCBASIC.TXT   BEAUTIFY.PRL   BIG.TXT        BIG300.TXT       
+~  BIGPLUG.PRL    CLRDIR.COM     COMPARE.COM    COPYSL.COM     COPYSL.DOC       
+~  CPM.SYS        CPM1.TXT       CPM2.TXT       CPUSPD.COM     CRUNCH.COM       
+~  CRUNCH28.CFG   DDT.COM        DDTZ.COM       DDTZ.DOC       DOWNLOAD.COM     
+~  DUMP.COM       ED.COM         EX.COM         FAT.COM        FATFS.PRL        
+~  FATTEST.COM    FDISK80.COM    FDU.COM        FDU.DOC        FIND.COM         
+~  FLASH.COM      FLASH.DOC      FORMAT.COM     GENHEX.COM     HALFPLUG.PRL     
+~  HELLO.ASM      HELP.COM       HELP.HLP       HELP.OVL       HELPNEXT.OVL     
+~  HIBERN.OVL     HTALK.COM      INS1.TXT       INS2.TXT       KERCPM22.COM     
+~  LIB.COM        LIN1.TXT       LINK.COM       LOAD.COM       LS.COM           
+~  LSWEEP.COM     MAC.COM        MBASIC.COM     MIDPLUG.PRL    MODE.COM         
+~                                                                               
+~------------------------------------------------------------------------------ 
+~  [Page 1/3]  <PgUp>/<PgDn>=Page                                               
+~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)     
+~  Enter filename to open: [C0:                 ]  [TAB]=Select File            
+~                                                                               
+~                                                                               
+ | (Untitled)     |  80x24 | CP/M  | Free: 64 KB     | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 21, Col: 32)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 07 / 17]
+Surface Name : Document Editor Workspace
+Surface Tier : Tier 1 Viewport
+Profile      : SE.COM (CP/M-80)
+Trigger Key  : 'E' from Splash
+Exit Key     : None (Proceed)
+Specification: docs/UI_UX_DESIGN.md Section 6 / 15.11
+--------------------------------------------------------------------------------
+                                                                                
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)     |  80x24 | CP/M  | ^K: Editor keys | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 1, Col: 1)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 08 / 17]
+Surface Name : Help Screen
+Surface Tier : Tier 1 Workspace
+Profile      : SE.COM (CP/M-80)
+Trigger Key  : Ctrl+K in Editor
+Exit Key     : [Enter]
+Specification: docs/UI_UX_DESIGN.md Section 7.3 / 15.6
+--------------------------------------------------------------------------------
+~===============================================================================
+~                               EDITOR MODE KEYS                                
+~===============================================================================
+~  FILE & SYSTEM:                                                               
+~    Ctrl+O           Open file screen        Ctrl+S          Save file screen  
+~    Ctrl+W           Close file to splash    Ctrl+Q          Quit to CP/M      
+~    Ctrl+K           Help / Solidify block   Ctrl+P          Plugins pop-up    
+~    Ctrl+Z           Plugin Manager          Ctrl+Y          Beautify text     
+~  NAVIGATION & SEARCH:                                                         
+~    Arrow Keys       Move Up/Down/Left/Right Ctrl+A / Home   Start of line     
+~    Ctrl+U / PgUp    Page Up                 Ctrl+E / End    End of line       
+~    Ctrl+V / PgDn    Page Down               Ctrl+T / ^Home  Top of file       
+~    Ctrl+L           Goto line number        Ctrl+G / ^End   Bottom of file    
+~    Ctrl+F           Find text               Ctrl+N          Find next         
+~    Ctrl+R           Search and Replace      Ctrl+I / Tab    Toggle find case  
+~  EDITING & BLOCK:                                                             
+~    Insert           Toggle Insert/Overwrite Enter           New line / Lock   
+~    ASCII 32..126    Insert/Overwrite text   Backspace       Delete left / join
+~    Delete / Ctrl+D  Delete char or block    Ctrl+B          Start/Toggle block
+~    Ctrl+C / Ctrl+X  Copy / Move block       ESC             Clear block       
+~-------------------------------------------------------------------------------
+~                          Press any key to continue                            
+~                                                                               
+ | (Untitled)     |  80x24 | CP/M  | Free: 63 KB     | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 1, Col: 1)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 09 / 17]
+Surface Name : Context Plugin Menu (Editor)
+Surface Tier : Tier 2 Modal
+Profile      : SE.COM (CP/M-80)
+Trigger Key  : Ctrl+P in Editor
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 8.3 / 15.12
+--------------------------------------------------------------------------------
+                                                                                
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~              +------------------------------------------------+               
+~              |        Plugins for Editor (Run Plugin)         |               
+~              +------------------------------------------------+               
+~              |>[0] WORDCNT      Modal Dialog Summary          |               
+~              | [1] ROT13        Mutates Active Document       |               
+~              | [2] BEAUTIFY     Mutates Active Document       |               
+~              +------------------------------------------------+               
+~              | [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit |               
+~              +------------------------------------------------+               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)     |  80x24 | CP/M  | ^K: Editor keys | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 16, Col: 66)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 10 / 17]
+Surface Name : Find Modal Dialog
+Surface Tier : Tier 2 Modal
+Profile      : SE.COM (CP/M-80)
+Trigger Key  : Ctrl+F in Editor
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 8.3
+--------------------------------------------------------------------------------
+                                                                                
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~              +------------------------------------------------+               
+~              |                   Find Text                    |               
+~              +------------------------------------------------+               
+~              |       Search Pattern: [Case Sensitive  ]       |               
+~              |      Find: [                            ]      |               
+~              | [Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel |               
+~              +------------------------------------------------+               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)     |  80x24 | CP/M  | ^K: Editor keys | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 13, Col: 30)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 11 / 17]
+Surface Name : Replace Modal Dialog
+Surface Tier : Tier 2 Modal
+Profile      : SE.COM (CP/M-80)
+Trigger Key  : Ctrl+R in Editor
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 8.3
+--------------------------------------------------------------------------------
+                                                                                
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~              +------------------------------------------------+               
+~              |                   Find Text                    |               
+~              +------------------------------------------------+               
+~              |       Search Pattern: [Case Sensitive  ]       |               
+~              |      Find: [                            ]      |               
+~              | [Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel |               
+~              +------------------------------------------------+               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)     |  80x24 | CP/M  | ^K: Editor keys | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 13, Col: 30)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 12 / 17]
+Surface Name : Goto Line Modal (Editor)
+Surface Tier : Tier 2 Modal
+Profile      : SE.COM (CP/M-80)
+Trigger Key  : Ctrl+L in Editor
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 8.3
+--------------------------------------------------------------------------------
+                                                                                
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~              +------------------------------------------------+               
+~              |                   Goto Line                    |               
+~              +------------------------------------------------+               
+~              |          Enter line number to jump to          |               
+~              |               Goto line: [     ]               |               
+~              |       [Enter]=Goto Line     [ESC]=Cancel       |               
+~              +------------------------------------------------+               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)     |  80x24 | CP/M  | ^K: Editor keys | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 13, Col: 44)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 13 / 17]
+Surface Name : Save File Workspace
+Surface Tier : Tier 1 Workspace
+Profile      : SE.COM (CP/M-80)
+Trigger Key  : Ctrl+S in Editor
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 7.7 / 15.8
+--------------------------------------------------------------------------------
+~                                                                               
+~============================================================================== 
+~                       SAVE FILE (DIRECTORY - DRIVE C:)                        
+~============================================================================== 
+~  2.TXT          30.TXT         ASCIIART.BAS   ASM.COM        ASSIGN.COM       
+~  BBCBASIC.COM   BBCBASIC.TXT   BEAUTIFY.PRL   BIG.TXT        BIG300.TXT       
+~  BIGPLUG.PRL    CLRDIR.COM     COMPARE.COM    COPYSL.COM     COPYSL.DOC       
+~  CPM.SYS        CPM1.TXT       CPM2.TXT       CPUSPD.COM     CRUNCH.COM       
+~  CRUNCH28.CFG   DDT.COM        DDTZ.COM       DDTZ.DOC       DOWNLOAD.COM     
+~  DUMP.COM       ED.COM         EX.COM         FAT.COM        FATFS.PRL        
+~  FATTEST.COM    FDISK80.COM    FDU.COM        FDU.DOC        FIND.COM         
+~  FLASH.COM      FLASH.DOC      FORMAT.COM     GENHEX.COM     HALFPLUG.PRL     
+~  HELLO.ASM      HELP.COM       HELP.HLP       HELP.OVL       HELPNEXT.OVL     
+~  HIBERN.OVL     HTALK.COM      INS1.TXT       INS2.TXT       KERCPM22.COM     
+~  LIB.COM        LIN1.TXT       LINK.COM       LOAD.COM       LS.COM           
+~  LSWEEP.COM     MAC.COM        MBASIC.COM     MIDPLUG.PRL    MODE.COM         
+~                                                                               
+~------------------------------------------------------------------------------ 
+~  [Page 1/3]  <PgUp>/<PgDn>=Page                                               
+~  Format: [CP/M]   [^F]=Toggle Format                                          
+~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)     
+~  Enter filename to save: [C0:                 ]  [TAB]=Select File            
+~                                                                               
+ | (Untitled)     |  80x24 | CP/M  | Free: 63 KB     | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 22, Col: 32)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 14 / 17]
+Surface Name : Block Selection Active
+Surface Tier : Tier 1 Viewport
+Profile      : SE.COM (CP/M-80)
+Trigger Key  : Ctrl+B in Editor
+Exit Key     : None (Proceed)
+Specification: docs/UI_UX_DESIGN.md Section 9
+--------------------------------------------------------------------------------
+TOUR DEMO TEXT                                                                  
+                                                                                
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)*    |  80x24 | CP/M  | Sel: 0 chars    | Line    2/2    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 2, Col: 1)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 15 / 17]
+Surface Name : Block Save Workspace
+Surface Tier : Tier 1 Workspace
+Profile      : SE.COM (CP/M-80)
+Trigger Key  : Ctrl+S with Block
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 7.8 / 15.9
+--------------------------------------------------------------------------------
+~                                                                               
+~============================================================================== 
+~                      SAVE BLOCK (DIRECTORY - DRIVE C:)                        
+~============================================================================== 
+~  2.TXT          30.TXT         ASCIIART.BAS   ASM.COM        ASSIGN.COM       
+~  BBCBASIC.COM   BBCBASIC.TXT   BEAUTIFY.PRL   BIG.TXT        BIG300.TXT       
+~  BIGPLUG.PRL    CLRDIR.COM     COMPARE.COM    COPYSL.COM     COPYSL.DOC       
+~  CPM.SYS        CPM1.TXT       CPM2.TXT       CPUSPD.COM     CRUNCH.COM       
+~  CRUNCH28.CFG   DDT.COM        DDTZ.COM       DDTZ.DOC       DOWNLOAD.COM     
+~  DUMP.COM       ED.COM         EX.COM         FAT.COM        FATFS.PRL        
+~  FATTEST.COM    FDISK80.COM    FDU.COM        FDU.DOC        FIND.COM         
+~  FLASH.COM      FLASH.DOC      FORMAT.COM     GENHEX.COM     HALFPLUG.PRL     
+~  HELLO.ASM      HELP.COM       HELP.HLP       HELP.OVL       HELPNEXT.OVL     
+~  HIBERN.OVL     HTALK.COM      INS1.TXT       INS2.TXT       KERCPM22.COM     
+~  LIB.COM        LIN1.TXT       LINK.COM       LOAD.COM       LS.COM           
+~  LSWEEP.COM     MAC.COM        MBASIC.COM     MIDPLUG.PRL    MODE.COM         
+~                                                                               
+~------------------------------------------------------------------------------ 
+~  [Page 1/3]  <PgUp>/<PgDn>=Page                                               
+~  Format: [CP/M]   [^F]=Toggle Format                                          
+~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)     
+~  Enter filename to save: [C0:                 ]  [TAB]=Select File            
+~                                                                               
+ | (Untitled)*    |  80x24 | CP/M  | Free: 63 KB     | Line    2/2    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 22, Col: 32)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 16 / 17]
+Surface Name : Block Insert Workspace
+Surface Tier : Tier 1 Workspace
+Profile      : SE.COM (CP/M-80)
+Trigger Key  : Ctrl+O with Block
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 7.6 / 15.10
+--------------------------------------------------------------------------------
+~                                                                               
+~============================================================================== 
+~                      INSERT FILE (DIRECTORY - DRIVE C:)                       
+~============================================================================== 
+~  2.TXT          30.TXT         ASCIIART.BAS   ASM.COM        ASSIGN.COM       
+~  BBCBASIC.COM   BBCBASIC.TXT   BEAUTIFY.PRL   BIG.TXT        BIG300.TXT       
+~  BIGPLUG.PRL    CLRDIR.COM     COMPARE.COM    COPYSL.COM     COPYSL.DOC       
+~  CPM.SYS        CPM1.TXT       CPM2.TXT       CPUSPD.COM     CRUNCH.COM       
+~  CRUNCH28.CFG   DDT.COM        DDTZ.COM       DDTZ.DOC       DOWNLOAD.COM     
+~  DUMP.COM       ED.COM         EX.COM         FAT.COM        FATFS.PRL        
+~  FATTEST.COM    FDISK80.COM    FDU.COM        FDU.DOC        FIND.COM         
+~  FLASH.COM      FLASH.DOC      FORMAT.COM     GENHEX.COM     HALFPLUG.PRL     
+~  HELLO.ASM      HELP.COM       HELP.HLP       HELP.OVL       HELPNEXT.OVL     
+~  HIBERN.OVL     HTALK.COM      INS1.TXT       INS2.TXT       KERCPM22.COM     
+~  LIB.COM        LIN1.TXT       LINK.COM       LOAD.COM       LS.COM           
+~  LSWEEP.COM     MAC.COM        MBASIC.COM     MIDPLUG.PRL    MODE.COM         
+~                                                                               
+~------------------------------------------------------------------------------ 
+~  [Page 1/3]  <PgUp>/<PgDn>=Page                                               
+~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)     
+~  Enter filename to insert: [C0:                 ]  [TAB]=Select File          
+~                                                                               
+~                                                                               
+ | (Untitled)*    |  80x24 | CP/M  | Free: 63 KB     | Line    2/2    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 21, Col: 34)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 17 / 17]
+Surface Name : Unsaved Modifications Modal
+Surface Tier : Tier 2 Modal
+Profile      : SE.COM (CP/M-80)
+Trigger Key  : Ctrl+Q (Modified)
+Exit Key     : n
+Specification: docs/UI_UX_DESIGN.md Section 7.11 / 8.3
+--------------------------------------------------------------------------------
+TOUR DEMO TEXT                                                                  
+                                                                                
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~              +------------------------------------------------+               
+~              |             Unsaved Modifications              |               
+~              +------------------------------------------------+               
+~              |  Any unsaved edits will be lost if discarded.  |               
+~              |                 Save changes?                  |               
+~              |        [Y]es      [N]o      [ESC]=Cancel       |               
+~              +------------------------------------------------+               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)*    |  80x24 | CP/M  | Block: 0 chars  | Line    2/2    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 15, Col: 66)
+================================================================================
+
