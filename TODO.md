@@ -2727,8 +2727,8 @@ have been resolved and archived.
       Native screen mode column, row, rule width, and symmetrical `s_left_pad`
       centering under `#ifndef __CPM__`. Validated via
       `tests/test_long_filenames_and_native_browser.py --se-linux`.
-  - [ ] **Bug 2.4.62: Help Screen 22-Line Canonical Keybinding Layout &
-    Alignment**:
+  - [x] **Bug 2.4.62: Help Screen 22-Line Canonical Keybinding Layout &
+    Alignment [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 15.6;
       `tests/golden_screen_tour.txt` (Step 8).
     - *Issue*: `s_help_lines` in `src/core/ui_render.c:758-780` renders an
@@ -2743,7 +2743,10 @@ have been resolved and archived.
       7.5 & 15.6, using two balanced 40-character columns and standard
       category headers (`FILE & SYSTEM:`, `NAVIGATION & SEARCH:`,
       `EDITING & BLOCK:`). Adapt quit label to `"Quit to OS"` on Linux.
-    - *Resolution*: 
+    - *Resolution*: Replaced `s_help_lines` in `src/core/ui_render.c` with the
+      full 22-line canonical table, and expanded rule character loops to
+      full terminal width (`g_active_cols`). All 22 lines match canonical
+      `golden_screen_tour.txt` Step 8. 
   - [ ] **Bug 2.4.63: Configuration Manager Title Centering, Bracket
     Formatting & Hotkey Spacing**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.4, 15.1.5;
