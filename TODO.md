@@ -1409,7 +1409,8 @@ have been resolved and archived.
   Hardware Abstraction Layer (`src/hal/linux/`), `termios` raw mode ANSI
   terminal I/O, dynamic heap buffer management.
 - **Build Target**: `make se-linux` (verified via `make test-linux`).
-- **Status**: Resolved (All 59 Bugs 2.4.1–2.4.59 Resolved).
+- **Status**: Active / 6 Open (Bugs 2.4.62–2.4.67 Open;
+  Bugs 2.4.1–2.4.61 Resolved).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.4.1: Status Bar Layout Inversion & Missing Canonical Fields**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3.
@@ -2726,6 +2727,119 @@ have been resolved and archived.
       Native screen mode column, row, rule width, and symmetrical `s_left_pad`
       centering under `#ifndef __CPM__`. Validated via
       `tests/test_long_filenames_and_native_browser.py --se-linux`.
+  - [ ] **Bug 2.4.62: Help Screen 22-Line Canonical Keybinding Layout &
+    Alignment**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 15.6;
+      `tests/golden_screen_tour.txt` (Step 8).
+    - *Issue*: `s_help_lines` in `src/core/ui_render.c:758-780` renders an
+      abbreviated 18-line stub with truncated headers (`FILE:`, `NAV & SEARCH:`,
+      `EDIT & BLOCK:`) and compressed descriptions instead of the canonical
+      22-line Help screen. It omits critical keybindings (`Backspace`,
+      `ASCII 32..126`, `ESC Clear block`, `Ctrl+G / ^End Bottom of file`,
+      `Ctrl+T / ^Home Top of file`) and uses non-standard single-column layout
+      rather than the canonical two-column 40-character grid.
+    - *Required Fix*: Replace `s_help_lines` in `src/core/ui_render.c` with the
+      full 22-line canonical keybinding table matching `UI_UX_DESIGN.md` Section
+      7.5 & 15.6, using two balanced 40-character columns and standard
+      category headers (`FILE & SYSTEM:`, `NAVIGATION & SEARCH:`,
+      `EDITING & BLOCK:`). Adapt quit label to `"Quit to OS"` on Linux.
+    - *Resolution*: 
+  - [ ] **Bug 2.4.63: Configuration Manager Title Centering, Bracket
+    Formatting & Hotkey Spacing**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.4, 15.1.5;
+      `tests/golden_screen_tour.txt` (Step 4).
+    - *Issue*: In `src/core/ui_render.c:830-875` (`render_config_content`):
+      1. *Title Alignment & Text*: Title displays `"SE - Configuration Manager"`
+         left-aligned at column 17 instead of canonical centered
+         `"SE - Screen Editor Configuration"` at column 24.
+      2. *Missing Bracket Value Formatting*: Items 1, 2, 4, and 5 display raw
+         values without canonical brackets (`80x24`, `Protected`, `8`,
+         `Builtin`) instead of standard bracketed text
+         (`[80x24 (Classic Terminal)]`, `[Protected]`, `[8 Spaces (Default)]`,
+         `[Builtin]`).
+      3. *Label & Colon Misalignment*: Spacing before colons is uneven
+         (`Screen Geometry  :`, `RAM Drive Mode   :`, `Tab Width        :`).
+      4. *Status Line & Hotkey Spacing*: Status line uses non-standard phrasing
+         (`Config Status: Defaults`), and footer hotkey bar uses 2 spaces
+         between items rather than canonical 3 spaces.
+    - *Required Fix*: Update `render_config_content()` in `src/core/ui_render.c`
+      to center `"SE - Screen Editor Configuration"`, apply canonical bracketed
+      formatting (`[...]`) to all option values, align option prefixes at
+      `((g_active_cols - 59) / 2)`, format Config Status as
+      `"Config Status      : [Default (No SE.CFG found)]"`, and center footer
+      `"[1-5]=Toggle Option   [S]=Save Config   [ESC]=Exit"`.
+    - *Resolution*: 
+  - [ ] **Bug 2.4.64: Find & Replace Modal Dialog Footer Left-Border
+    Collision & Padding**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3;
+      `tests/golden_screen_tour.txt` (Steps 10, 11);
+      `src/core/plugin_mgr.asm:4178`.
+    - *Issue*: In `src/core/search.c:331`, `modal_draw_row_centered()` is passed
+      a 47-character string `"[Enter]=Find   [Tab]=Toggle Case   [ESC]=Cancel"`
+      with 3 spaces between Find and Tab. Within the 48-character modal interior
+      (`width = 50`), integer division `(48 - 47) / 2` calculates `pad = 0`,
+      leaving 0 spaces on the left and 1 on the right. Consequently,
+      `[Enter]=Find` abuts directly against the left dialog border `|`,
+      violating canonical 1-character left padding
+      `| [Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel |`.
+    - *Required Fix*: Adjust the footer string in `src/core/search.c:331` to
+      `"[Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel"` (46 characters),
+      yielding `pad = 1` and producing symmetric 1-character interior padding.
+      For Replace, format as `"[Enter]=Replace [Tab]=Toggle Case [ESC]=Cancel"`.
+    - *Resolution*: 
+  - [ ] **Bug 2.4.65: Save Changes Confirmation Modal Button Bar Centering
+    Offset**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3, 11;
+      `tests/golden_screen_tour.txt` (Step 17).
+    - *Issue*: In `src/core/ui_modal.c:171`, `modal_draw_row_centered()` is
+      passed `"[Y]es      [N]o      [ESC]=Cancel"` (33 characters). In the
+      48-character box interior, `(48 - 33) / 2 = 7` spaces are placed on the
+      left and 8 on the right (`|       [Y]es      [N]o      ...`),
+      whereas canonical SE.COM Step 17 has 8 spaces on the left and 7 on the
+      right (`|        [Y]es      [N]o      [ESC]=Cancel       |`).
+    - *Required Fix*: In `src/core/ui_modal.c:171`, prefix the button string
+      with 1 space (`" [Y]es      [N]o      [ESC]=Cancel"`), yielding 8 leading
+      spaces and 7 trailing spaces inside the 50x7 modal box.
+    - *Resolution*: 
+  - [ ] **Bug 2.4.66: Context Plugin Menu Layout, Divider Rule & Framing**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3, 15.12;
+      `tests/golden_screen_tour.txt` (Steps 5, 9).
+    - *Issue*: In `src/core/plugin_mgr.c:198-268` (`show_plugin_palette`):
+      1. *Static Palette Title*: Title is static `"Plugin Palette"` instead of
+         context-sensitive `"All Available Installed Plugins"` (Splash) and
+         `"Plugins for Editor (Run Plugin)"` (Editor).
+      2. *Extraneous Subheader & Non-Canonical Item Format*: Displays
+         `"Select a plugin to execute:"` and 1-indexed `" > 1. ROT13 ..."`
+         instead of canonical 0-indexed bracketed entries
+         (`"|>[0] WORDCNT      Modal Dialog Summary          |"`).
+      3. *Missing Divider Rule Above Footer*: Omits divider rule
+         `+------------------------------------------------+` above controls.
+      4. *Non-Canonical Footer Controls*: Displays
+         `"[Up/Down]=Select   [Enter]=Run   [ESC]=Cancel"` instead of canonical
+         `"[Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit"`.
+    - *Required Fix*: Update `show_plugin_palette_ctx()` in
+      `src/core/plugin_mgr.c` to display context-dependent titles, format items
+      with `[0]`, `[1]`, `[2]` bracket keys and `>` selection marker, insert
+      divider rule `+------------------------------------------------+` above
+      controls row, and use canonical footer controls text.
+    - *Resolution*: 
+  - [ ] **Bug 2.4.67: file_read_op Stale Active Line Cache Invalidation on
+    Document Load**:
+    - *Reference*: `src/core/file_io.c:788-806`, `src/core/buffer.c:112-128`.
+    - *Issue*: In `src/core/file_io.c:788-801` (`#else` / Linux path),
+      `file_read_op()` updates `g_cur_doc_row = 0`, `g_doc_total_lines`, and
+      `g_current_filename`, then calls `checkout_active_line(0)`. However,
+      unlike the CP/M branch (line 479), the Linux branch fails to clear
+      `g_active_line_valid = 0`. Because `editor_init()` initializes line 0 as
+      an empty document line with `g_active_line_valid = 1`,
+      `checkout_active_line(0)` immediately returns without fetching line 0
+      from the loaded file, leaving `g_active_line_len = 0`. Consequently,
+      pressing Right Arrow on Line 1 treats the line as empty and erroneously
+      jumps down to Line 2.
+    - *Required Fix*: Add `g_active_line_valid = 0;` before calling
+      `checkout_active_line()` in `file_read_op()` under `#else` in
+      `src/core/file_io.c`.
+    - *Resolution*: 
 
 ### 2.5 Profile 5: CP/M-86 Profile (`SE.CMD`)
 - **Target Platform**: 8086 / 8088 Personal Computer & CP/M-86 environments.
