@@ -2881,7 +2881,7 @@ have been resolved and archived.
   buffer, WordStar / SE keybindings, `SE.CFG` parser, dynamic plugin discovery.
 - **Build Target**: `make se-rs` / `make se-rust` (produces `se-rs`, verified
   via `make test-rust`).
-- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.12 Resolved; 0 Open).
+- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.13 Resolved; 0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.6.1: Line Feed (`\n`, `0x0A`) Not Accepted as Enter in Modals**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, Section 8.3.
@@ -3275,6 +3275,69 @@ have been resolved and archived.
       `ports/rust/src/editor.rs` to advance in `+40` quanta. Validated via all
       17 steps of `tests/test_screen_tour.py --rust --silver` and all 58 tests
       in `tests/test_linux_native.py --rust`.
+  - [x] **Bug 2.6.13: 75-Step Headless Regression Suite Conformance
+    (`editor.rs`, `hal_linux.rs`, `file_io.rs`, `ui_browser.rs`,
+    `ui_render.rs`, `ui_modal.rs`, `block.rs`, `search.rs`, `main.rs`)
+    [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 5.4, 6.2, 7.5, 8.3, 9.2, 10,
+      14.3; `tests/test_editor_headless.py --rust` (Steps 1–75).
+    - *Issue*: Running the 75-step headless regression suite against `se-rs`
+      exposed several edge-case behavioral discrepancies:
+      1. *Silent Boundary Clamping on Cursor Moves (`editor.rs`)*:
+         `move_up()`, `move_down()`, `move_left()`, `move_right()`,
+         `page_up()`, and `page_down()` return early without calling
+         `render_status_bar()` and `locate_cursor()` when already at BOF/EOF
+         (Step 10).
+      2. *Missing Extended CSI / Alt Navigation Sequences (`hal_linux.rs`)*:
+         `hal_keyboard_get_key()` omits `ESC <` / `ESC t` (`Ctrl+Home`),
+         `ESC >` / `ESC b` (`Ctrl+End`), `ESC [ L` / `ESC [ @` (`Insert`), and
+         modified CSI sequences (`ESC [ 1 ; 5 H`, `ESC [ 1 ; 5 F`,
+         `ESC [ 2 ; 5 ~`, `ESC [ 7 ^`, `ESC [ 8 ^`) (Steps 24, 60).
+      3. *Case-Sensitive File Lookups & CP/M Drive/User Prefix Handling
+         (`hal_linux.rs`, `file_io.rs`)*: Opening, inserting, or saving files
+         with lowercase names or CP/M prefixes (`1:U1FILE.TXT`, `C:30.TXT`)
+         fails to resolve case-insensitively or strip CP/M prefixes on disk
+         while preserving the display prefix in `current_filename`
+         (Steps 26–32, 55, 69).
+      4. *Missing `filename:line` and `-l <line>` Support (`main.rs`,
+         `ui_browser.rs`, `editor.rs`, `ui_render.rs`)*: Opening `file:line`
+         from CLI or the Open File browser fails to parse the line suffix and
+         jump to the target row (Steps 51, 55).
+      5. *Missing Right/Left Viewport Continuation Inverse Highlight
+         (`ui_render.rs`)*: `render_line()` omits inverse-video highlighting on
+         the rightmost visible column (`col == active_cols - 1`) when a line
+         continues past the right edge (and `col == 0` when `view_left_col > 0`)
+         while `BLOCK_MODE_OFF` is active (Step 59).
+      6. *Missing Viewport Cursor Clamping on Geometry Switch & Splash Quit
+         Redraw (`editor.rs`, `ui_render.rs`, `ui_modal.rs`)*: Switching from
+         `120x40` to `80x24` leaves `cur_row` past row 23 without clamping into
+         the active viewport (`constrain_cursor_viewport()`), and pressing `'q'`
+         on Splash with unsaved modifications does not redraw the document
+         behind the confirmation modal or clear `file_modified` on `'N'`
+         (Steps 53, 54, 62).
+      7. *Search Wrap-Around Guard & Out-of-Block Prefill Cancellation
+         (`search.rs`, `block.rs`)*: `find_next_from()` wraps around to `0..=cr`
+         without restricting `col < start_col` on `start_row` or tracking
+         `had_previous_match`, and `get_selected_text()` does not cancel a
+         solidified block when the cursor has moved outside its bounds before
+         `Ctrl+F` (Steps 34–38).
+    - *Required Fix*: Emit status bar and cursor positioning on boundary-clamped
+      moves in `editor.rs`, add extended CSI/Alt sequence decoding and
+      `case_insensitive_resolve()` in `hal_linux.rs` and `file_io.rs`, support
+      `filename:line` and `-l <line>` in `main.rs` and `ui_browser.rs`, render
+      viewport continuation inverse highlights and `constrain_cursor_viewport()`
+      in `ui_render.rs` and `editor.rs`, cancel out-of-bounds blocks in
+      `get_selected_text()` (`block.rs`), and enforce the wrap-around guard and
+      `had_previous_match` tracking in `search.rs`.
+    - *Resolution*: Updated `ports/rust/src/editor.rs`,
+      `ports/rust/src/hal_linux.rs`, `ports/rust/src/file_io.rs`,
+      `ports/rust/src/ui_browser.rs`, `ports/rust/src/ui_render.rs`,
+      `ports/rust/src/ui_modal.rs`, `ports/rust/src/block.rs`,
+      `ports/rust/src/search.rs`, and `ports/rust/src/main.rs` to implement all
+      fixes above, and integrated `--rust` into `tests/test_editor_headless.py`.
+      Validated via `tests/test_editor_headless.py --rust` (all 75 steps
+      passing), `tests/test_screen_tour.py --rust --silver` (17/17 passing), and
+      `tests/test_linux_native.py --rust` (58/58 passing).
 
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5

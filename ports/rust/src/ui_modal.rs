@@ -593,6 +593,8 @@ pub fn modal_confirm_save_changes() -> u8 {
         } else {
             let _ = file_save(None, fmt);
         }
+    } else if res == MODAL_RES_NO {
+        buf_state().lock().unwrap().file_modified = 0;
     }
     res
 }

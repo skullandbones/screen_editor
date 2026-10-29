@@ -18,6 +18,7 @@ struct SearchState {
     query: String,
     replace_str: String,
     case_sensitive: bool,
+    had_previous_match: bool,
 }
 
 static SEARCH_STATE: OnceLock<Mutex<SearchState>> = OnceLock::new();
@@ -28,6 +29,7 @@ fn search_state() -> &'static Mutex<SearchState> {
             query: String::new(),
             replace_str: String::new(),
             case_sensitive: true,
+            had_previous_match: false,
         })
     })
 }
@@ -90,7 +92,9 @@ fn find_next_from(
     for r in 0..=start_row.min(tot.saturating_sub(1)) {
         let line = get_line_bytes(r);
         if let Some(col) = find_subslice(&line, q_bytes, 0, case_sens) {
-            return Some((r, col));
+            if r < start_row || col < start_col {
+                return Some((r, col));
+            }
         }
     }
     None
@@ -306,7 +310,9 @@ pub fn do_ctrl_f_find() -> bool {
     let query = if entered.is_empty() {
         search_state().lock().unwrap().query.clone()
     } else {
-        search_state().lock().unwrap().query = entered.clone();
+        let mut st = search_state().lock().unwrap();
+        st.query = entered.clone();
+        st.had_previous_match = false;
         entered
     };
 
@@ -317,9 +323,13 @@ pub fn do_ctrl_f_find() -> bool {
 
     let (cr, cc) = get_cur_pos();
     if let Some((mr, mc)) = find_next_from(cr, cc, &query) {
+        search_state().lock().unwrap().had_previous_match = true;
         jump_and_highlight_match(mr, mc, query.len());
         render_all_lines();
         true
+    } else if search_state().lock().unwrap().had_previous_match {
+        modal_alert("Search Completed", "Search completed.", "");
+        false
     } else {
         cancel_block();
         render_all_lines();
@@ -336,10 +346,15 @@ pub fn do_ctrl_n_next() {
     }
     let (cr, cc) = get_cur_pos();
     if let Some((mr, mc)) = find_next_from(cr, cc + 1, &query) {
+        search_state().lock().unwrap().had_previous_match = true;
         jump_and_highlight_match(mr, mc, query.len());
         render_all_lines();
-    } else {
+    } else if search_state().lock().unwrap().had_previous_match {
         modal_alert("Search Completed", "Search completed.", "");
+    } else {
+        cancel_block();
+        render_all_lines();
+        modal_alert("Pattern Not Found", "Pattern not found.", "");
     }
 }
 

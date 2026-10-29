@@ -10,6 +10,7 @@ use crate::config::*;
 use crate::hal_linux::*;
 use crate::ui_modal::*;
 use crate::ui_render::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const BROWSER_MODE_OPEN: u8 = 0;
 const BROWSER_MODE_SAVE: u8 = 1;
@@ -17,6 +18,30 @@ const BROWSER_MODE_INSERT: u8 = 2;
 const BROWSER_MODE_SAVE_BLOCK: u8 = 3;
 
 const MAX_BROWSER_FILES: usize = 256;
+
+static BROWSER_TARGET_LINE: AtomicUsize = AtomicUsize::new(0);
+
+pub fn get_browser_target_line() -> usize {
+    BROWSER_TARGET_LINE.load(Ordering::SeqCst)
+}
+
+pub fn set_browser_target_line(line: usize) {
+    BROWSER_TARGET_LINE.store(line, Ordering::SeqCst);
+}
+
+fn split_filename_and_line(input: &str) -> (String, usize) {
+    if let Some(colon) = input.rfind(':') {
+        if colon > 0 && colon + 1 < input.len() {
+            let suffix = &input[colon + 1..];
+            if suffix.bytes().all(|b| b.is_ascii_digit()) {
+                if let Ok(n) = suffix.parse::<usize>() {
+                    return (String::from(&input[..colon]), n);
+                }
+            }
+        }
+    }
+    (String::from(input), 0)
+}
 
 fn match_wildcard(pattern: &[u8], text: &[u8]) -> bool {
     let mut pi = 0usize;
@@ -174,6 +199,7 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
         .unwrap_or_else(|_| String::from("."));
     let mut filter_spec = String::from("*.*");
     let mut files = scan_filtered_files(&current_dir, &filter_spec);
+    set_browser_target_line(0);
 
     let mut input_buf: Vec<u8> = Vec::new();
     let mut input_pos: usize = 0;
@@ -620,7 +646,16 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
             if input_buf.is_empty() {
                 continue;
             }
-            let entered = String::from_utf8_lossy(&input_buf).into_owned();
+            let mut entered =
+                String::from_utf8_lossy(&input_buf).into_owned();
+            set_browser_target_line(0);
+            if mode == BROWSER_MODE_OPEN {
+                let (base_name, tgt_line) = split_filename_and_line(&entered);
+                if tgt_line > 0 {
+                    entered = base_name;
+                    set_browser_target_line(tgt_line);
+                }
+            }
             if is_filter_spec(&entered) {
                 filter_spec = entered;
                 files = scan_filtered_files(&current_dir, &filter_spec);

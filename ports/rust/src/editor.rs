@@ -36,6 +36,67 @@ pub fn editor_apply_winch() {
     } else {
         set_active_dims(ROWS_24, COLS_80);
     }
+    constrain_cursor_viewport();
+}
+
+pub fn constrain_cursor_viewport() {
+    let (_, _, text_rows) = get_active_dims_with_text();
+    let t_rows = (text_rows as usize).max(1);
+    let mut new_row: Option<usize> = None;
+    {
+        let mut b = buf_state().lock().unwrap();
+        let tot = b.lines.len();
+        if tot == 0 {
+            return;
+        }
+        if b.cur_row >= tot {
+            b.cur_row = tot - 1;
+            new_row = Some(b.cur_row);
+        }
+        if b.cur_row < b.view_top_row {
+            let clamped = b.view_top_row.min(tot - 1);
+            b.cur_row = clamped;
+            new_row = Some(clamped);
+        } else if b.cur_row >= b.view_top_row + t_rows {
+            let clamped = (b.view_top_row + t_rows - 1).min(tot - 1);
+            b.cur_row = clamped;
+            new_row = Some(clamped);
+        }
+    }
+    if let Some(r) = new_row {
+        unpack_line(r);
+        adjust_col_to_target();
+    }
+    update_horizontal_pan();
+}
+
+pub fn editor_jump_to_line(target: usize) {
+    if target == 0 {
+        return;
+    }
+    let (cr, _) = get_cur_pos();
+    pack_line(cr);
+    let (_, _, text_rows) = get_active_dims_with_text();
+    let t_rows = (text_rows as usize).max(1);
+    let new_row;
+    {
+        let mut b = buf_state().lock().unwrap();
+        let tot = b.lines.len().max(1);
+        let clamped = target.min(tot);
+        new_row = clamped - 1;
+        b.cur_row = new_row;
+        b.cur_col = 0;
+        b.target_vis_col = 0;
+        b.view_left_col = 0;
+        if b.cur_row < b.view_top_row
+            || b.cur_row >= b.view_top_row + t_rows
+        {
+            let half = t_rows / 2;
+            b.view_top_row = b.cur_row.saturating_sub(half);
+        }
+    }
+    unpack_line(new_row);
+    update_horizontal_pan();
 }
 
 pub fn editor_init() {
@@ -138,6 +199,8 @@ pub fn update_horizontal_pan() -> u8 {
 pub fn move_up() {
     let (cr, _) = get_cur_pos();
     if cr == 0 {
+        render_status_bar();
+        locate_cursor();
         return;
     }
     pack_line(cr);
@@ -166,6 +229,8 @@ pub fn move_down() {
     let (cr, _) = get_cur_pos();
     let tot = get_total_lines();
     if cr + 1 >= tot {
+        render_status_bar();
+        locate_cursor();
         return;
     }
     pack_line(cr);
@@ -234,6 +299,9 @@ pub fn move_left() {
             render_status_bar();
             locate_cursor();
         }
+    } else {
+        render_status_bar();
+        locate_cursor();
     }
 }
 
@@ -279,12 +347,16 @@ pub fn move_right() {
             render_status_bar();
             locate_cursor();
         }
+    } else {
+        render_status_bar();
+        locate_cursor();
     }
 }
 
 pub fn page_up() {
     let (cr, _) = get_cur_pos();
     if cr == 0 {
+        render_all_lines();
         return;
     }
     pack_line(cr);
@@ -314,6 +386,7 @@ pub fn page_down() {
     let (cr, _) = get_cur_pos();
     let tot = get_total_lines();
     if cr + 1 >= tot {
+        render_all_lines();
         return;
     }
     pack_line(cr);
@@ -676,6 +749,11 @@ pub fn editor_handle_key(k: u8) {
                     if let Some(fname) = ui_browser_open_dialog() {
                         cancel_block();
                         let _ = file_load(&fname);
+                        let tgt = get_browser_target_line();
+                        if tgt > 0 {
+                            set_browser_target_line(0);
+                            editor_jump_to_line(tgt);
+                        }
                     }
                     render_all_lines();
                 } else {
