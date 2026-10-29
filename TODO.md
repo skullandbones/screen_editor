@@ -2881,8 +2881,8 @@ have been resolved and archived.
   buffer, WordStar / SE keybindings, `SE.CFG` parser, dynamic plugin discovery.
 - **Build Target**: `make se-rs` / `make se-rust` (produces `se-rs`, verified
   via `make test-rust`).
-- **Status**: Active / 4 Open (Bugs 2.6.1–2.6.15 Resolved;
-  4 Open: 2.6.16–2.6.19).
+- **Status**: Active / 3 Open (Bugs 2.6.1–2.6.16 Resolved;
+  3 Open: 2.6.17–2.6.19).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.6.1: Line Feed (`\n`, `0x0A`) Not Accepted as Enter in Modals**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, Section 8.3.
@@ -3344,8 +3344,9 @@ have been resolved and archived.
       and preserved drive/user or directory prefixes in `current_filename`.
       Validated via Steps 26–32, 55, and 69 of
       `tests/test_editor_headless.py --rust`.
-  - [ ] **Bug 2.6.16: Missing `filename:line` and `-l <line>` Target Line
-    Navigation (`main.rs`, `ui_browser.rs`, `editor.rs`, `ui_render.rs`)**:
+  - [x] **Bug 2.6.16: Missing `filename:line` and `-l <line>` Target Line
+    Navigation (`main.rs`, `ui_browser.rs`, `editor.rs`, `ui_render.rs`)
+    [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 14.3;
       `tests/test_editor_headless.py --rust` (Steps 51, 55).
     - *Issue*: Launching `se-rs` with `filename:line` or `-l <line>` on the
@@ -3361,6 +3362,13 @@ have been resolved and archived.
       `split_filename_and_line()` in `ports/rust/src/ui_browser.rs` with
       post-load jumps in `ports/rust/src/editor.rs` (`KEY_CTRL_O`) and
       `ports/rust/src/ui_render.rs` (`show_splash_screen`).
+    - *Resolution*: Added `editor_jump_to_line()` in
+      `ports/rust/src/editor.rs`, parsed `-l <line>` and `filename:line` CLI
+      arguments in `ports/rust/src/main.rs`, and added
+      `split_filename_and_line()` and `BROWSER_TARGET_LINE` in
+      `ports/rust/src/ui_browser.rs` with post-load jumps in
+      `ports/rust/src/editor.rs` and `ports/rust/src/ui_render.rs`. Validated
+      via Steps 51 and 55 of `tests/test_editor_headless.py --rust`.
   - [ ] **Bug 2.6.17: Missing Right/Left Viewport Continuation Inverse
     Highlighting (`ui_render.rs`)**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 6.2;

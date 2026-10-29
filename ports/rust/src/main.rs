@@ -43,6 +43,7 @@ fn main() {
 
     let mut cfg_path: Option<String> = None;
     let mut file_path: Option<String> = None;
+    let mut target_line: usize = 0;
 
     let mut i = 1usize;
     while i < args.len() {
@@ -53,7 +54,26 @@ fn main() {
         } else if arg == "--config" && i + 1 < args.len() {
             cfg_path = Some(args[i + 1].clone());
             i += 1;
+        } else if (arg == "-l" || arg == "--line") && i + 1 < args.len() {
+            if let Ok(n) = args[i + 1].parse::<usize>() {
+                target_line = n;
+            }
+            i += 1;
         } else if !arg.starts_with('-') {
+            if let Some(colon) = arg.rfind(':') {
+                let suffix = &arg[colon + 1..];
+                if colon > 0
+                    && !suffix.is_empty()
+                    && suffix.bytes().all(|b| b.is_ascii_digit())
+                {
+                    if let Ok(n) = suffix.parse::<usize>() {
+                        file_path = Some(String::from(&arg[..colon]));
+                        target_line = n;
+                        i += 1;
+                        continue;
+                    }
+                }
+            }
             file_path = Some(arg.clone());
         }
         i += 1;
@@ -72,6 +92,9 @@ fn main() {
 
     if let Some(ref fp) = file_path {
         let _ = file_load(fp);
+        if target_line > 0 {
+            editor_jump_to_line(target_line);
+        }
         set_is_splash_screen(0);
         clear_screen();
         render_all_lines();

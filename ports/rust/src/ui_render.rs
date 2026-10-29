@@ -539,6 +539,11 @@ pub fn show_splash_screen() {
             if res != MODAL_RES_CANCEL {
                 if let Some(fname) = ui_browser_open_dialog() {
                     if file_load(&fname) == 0 {
+                        let tgt = get_browser_target_line();
+                        if tgt > 0 {
+                            set_browser_target_line(0);
+                            editor_jump_to_line(tgt);
+                        }
                         clear_screen();
                         set_is_splash_screen(0);
                         hal_console_set_cursor_vis(1);

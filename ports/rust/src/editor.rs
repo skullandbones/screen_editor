@@ -38,6 +38,35 @@ pub fn editor_apply_winch() {
     }
 }
 
+pub fn editor_jump_to_line(target: usize) {
+    if target == 0 {
+        return;
+    }
+    let (cr, _) = get_cur_pos();
+    pack_line(cr);
+    let (_, _, text_rows) = get_active_dims_with_text();
+    let t_rows = (text_rows as usize).max(1);
+    let new_row;
+    {
+        let mut b = buf_state().lock().unwrap();
+        let tot = b.lines.len().max(1);
+        let clamped = target.min(tot);
+        new_row = clamped - 1;
+        b.cur_row = new_row;
+        b.cur_col = 0;
+        b.target_vis_col = 0;
+        b.view_left_col = 0;
+        if b.cur_row < b.view_top_row
+            || b.cur_row >= b.view_top_row + t_rows
+        {
+            let half = t_rows / 2;
+            b.view_top_row = b.cur_row.saturating_sub(half);
+        }
+    }
+    unpack_line(new_row);
+    update_horizontal_pan();
+}
+
 pub fn editor_init() {
     editor_apply_winch();
     set_is_splash_screen(1);
@@ -688,6 +717,11 @@ pub fn editor_handle_key(k: u8) {
                     if let Some(fname) = ui_browser_open_dialog() {
                         cancel_block();
                         let _ = file_load(&fname);
+                        let tgt = get_browser_target_line();
+                        if tgt > 0 {
+                            set_browser_target_line(0);
+                            editor_jump_to_line(tgt);
+                        }
                     }
                     render_all_lines();
                 } else {
