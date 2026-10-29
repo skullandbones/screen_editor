@@ -7,14 +7,30 @@
 
 use crate::buffer::*;
 use crate::config::*;
+use crate::hal_linux::*;
 use std::fs;
 use std::path::Path;
+
+fn resolve_save_path(path: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+    let bytes = path.as_bytes();
+    if bytes.len() >= 2 && bytes[1] == b':' && !Path::new(path).exists() {
+        return String::from(&path[2..]);
+    }
+    if bytes.len() >= 3 && bytes[2] == b':' && !Path::new(path).exists() {
+        return String::from(&path[3..]);
+    }
+    String::from(path)
+}
 
 pub fn file_load(filename: &str) -> i32 {
     if filename.is_empty() {
         return -1;
     }
-    let data = match fs::read(Path::new(filename)) {
+    let real_path = case_insensitive_resolve(filename);
+    let data = match fs::read(Path::new(&real_path)) {
         Ok(d) => d,
         Err(_) => {
             buffer_reset_empty();
@@ -25,10 +41,33 @@ pub fn file_load(filename: &str) -> i32 {
         }
     };
 
+    let base_name = Path::new(&real_path)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| real_path.clone());
+    let fbytes = filename.as_bytes();
+    let disp_name = if fbytes.len() >= 2 && fbytes[1] == b':' {
+        format!("{}{}", &filename[..2], base_name)
+    } else if fbytes.len() >= 3 && fbytes[2] == b':' {
+        format!("{}{}", &filename[..3], base_name)
+    } else if let Some(par) = Path::new(filename).parent() {
+        if !par.as_os_str().is_empty() {
+            format!(
+                "{}/{}",
+                par.to_string_lossy().trim_end_matches('/'),
+                base_name
+            )
+        } else {
+            base_name
+        }
+    } else {
+        base_name
+    };
+
     buffer_reset_empty();
     {
         let mut b = buf_state().lock().unwrap();
-        b.current_filename = String::from(filename);
+        b.current_filename = disp_name;
         b.is_loading_file = 1;
     }
 
@@ -94,7 +133,8 @@ pub fn file_insert(filename: &str) -> i32 {
     if filename.is_empty() {
         return -1;
     }
-    let data = match fs::read(Path::new(filename)) {
+    let resolved = case_insensitive_resolve(filename);
+    let data = match fs::read(Path::new(&resolved)) {
         Ok(d) => d,
         Err(_) => return -1,
     };
@@ -163,7 +203,8 @@ pub fn file_save(filename: Option<&str>, format: u8) -> i32 {
         }
     }
 
-    if fs::write(Path::new(&target), &out).is_err() {
+    let disk_path = resolve_save_path(&target);
+    if fs::write(Path::new(&disk_path), &out).is_err() {
         return -1;
     }
 
@@ -209,7 +250,8 @@ pub fn file_save_block(
         }
     }
 
-    if fs::write(Path::new(filename), &out).is_ok() {
+    let disk_path = resolve_save_path(filename);
+    if fs::write(Path::new(&disk_path), &out).is_ok() {
         0
     } else {
         -1

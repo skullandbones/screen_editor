@@ -531,11 +531,71 @@ pub fn hal_storage_get_free_kb() -> u16 {
     32
 }
 
+pub fn case_insensitive_resolve(path: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+    let bytes = path.as_bytes();
+    let p_no_drive = if bytes.len() >= 2
+        && bytes[1] == b':'
+        && !Path::new(path).exists()
+    {
+        &path[2..]
+    } else if bytes.len() >= 3
+        && bytes[2] == b':'
+        && !Path::new(path).exists()
+    {
+        &path[3..]
+    } else {
+        path
+    };
+
+    if Path::new(p_no_drive).exists() {
+        return String::from(p_no_drive);
+    }
+
+    let p = Path::new(p_no_drive);
+    let dir_str = match p.parent() {
+        Some(par) if !par.as_os_str().is_empty() => {
+            par.to_string_lossy().into_owned()
+        }
+        _ => String::from("."),
+    };
+    let base_str = match p.file_name() {
+        Some(f) => f.to_string_lossy().into_owned(),
+        None => return String::from(p_no_drive),
+    };
+
+    if let Ok(entries) = fs::read_dir(&dir_str) {
+        for entry in entries.flatten() {
+            if let Ok(ft) = entry.file_type() {
+                if !ft.is_dir() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.eq_ignore_ascii_case(&base_str) {
+                        if dir_str == "." {
+                            return name;
+                        } else {
+                            return format!(
+                                "{}/{}",
+                                dir_str.trim_end_matches('/'),
+                                name
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    String::from(p_no_drive)
+}
+
 pub fn hal_storage_file_exists(filename: &str) -> u8 {
     if filename.is_empty() {
         return 0;
     }
-    if Path::new(filename).exists() {
+    let resolved = case_insensitive_resolve(filename);
+    if Path::new(&resolved).exists() {
         1
     } else {
         0

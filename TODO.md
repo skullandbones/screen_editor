@@ -2881,8 +2881,8 @@ have been resolved and archived.
   buffer, WordStar / SE keybindings, `SE.CFG` parser, dynamic plugin discovery.
 - **Build Target**: `make se-rs` / `make se-rust` (produces `se-rs`, verified
   via `make test-rust`).
-- **Status**: Active / 5 Open (Bugs 2.6.1–2.6.14 Resolved;
-  5 Open: 2.6.15–2.6.19).
+- **Status**: Active / 4 Open (Bugs 2.6.1–2.6.15 Resolved;
+  4 Open: 2.6.16–2.6.19).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.6.1: Line Feed (`\n`, `0x0A`) Not Accepted as Enter in Modals**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, Section 8.3.
@@ -3318,8 +3318,8 @@ have been resolved and archived.
       `ESC [ I` (`KEY_PGUP`), `ESC [ G` (`KEY_PGDN`), and multi-parameter CSI
       sequences (`;5H`, `;5F`, `1;5~`, `4;5~`, `2;5~`, `7^`, `8^`). Validated
       via Steps 24 and 60 of `tests/test_editor_headless.py --rust`.
-  - [ ] **Bug 2.6.15: Case-Sensitive File Resolution & CP/M Drive/User Prefix
-    Handling (`hal_linux.rs`, `file_io.rs`)**:
+  - [x] **Bug 2.6.15: Case-Sensitive File Resolution & CP/M Drive/User Prefix
+    Handling (`hal_linux.rs`, `file_io.rs`) [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5–7.8, 14.2;
       `tests/test_editor_headless.py --rust` (Steps 26–32, 55, 69).
     - *Issue*: In `ports/rust/src/hal_linux.rs` (`hal_storage_file_exists`) and
@@ -3337,6 +3337,13 @@ have been resolved and archived.
       existing files case-insensitively across `hal_storage_file_exists()`,
       `file_load()`, `file_insert()`, `file_save()`, and `file_save_block()`,
       while preserving display prefixes in `current_filename`.
+    - *Resolution*: Implemented `case_insensitive_resolve()` in
+      `ports/rust/src/hal_linux.rs` and `resolve_save_path()` in
+      `ports/rust/src/file_io.rs`, wired them into `hal_storage_file_exists()`,
+      `file_load()`, `file_insert()`, `file_save()`, and `file_save_block()`,
+      and preserved drive/user or directory prefixes in `current_filename`.
+      Validated via Steps 26–32, 55, and 69 of
+      `tests/test_editor_headless.py --rust`.
   - [ ] **Bug 2.6.16: Missing `filename:line` and `-l <line>` Target Line
     Navigation (`main.rs`, `ui_browser.rs`, `editor.rs`, `ui_render.rs`)**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 14.3;
