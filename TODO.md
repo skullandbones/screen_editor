@@ -2789,8 +2789,8 @@ have been resolved and archived.
     - *Resolution*: Updated Find footer to 46-character string with 2 spaces
       after Find in `src/core/search.c`, yielding 1-character symmetric padding
       inside the 50x7 modal box matching canonical `golden_screen_tour.txt`. 
-  - [ ] **Bug 2.4.65: Save Changes Confirmation Modal Button Bar Centering
-    Offset**:
+  - [x] **Bug 2.4.65: Save Changes Confirmation Modal Button Bar Centering
+    Offset [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3, 11;
       `tests/golden_screen_tour.txt` (Step 17).
     - *Issue*: In `src/core/ui_modal.c:171`, `modal_draw_row_centered()` is
@@ -2802,7 +2802,9 @@ have been resolved and archived.
     - *Required Fix*: In `src/core/ui_modal.c:171`, prefix the button string
       with 1 space (`" [Y]es      [N]o      [ESC]=Cancel"`), yielding 8 leading
       spaces and 7 trailing spaces inside the 50x7 modal box.
-    - *Resolution*: 
+    - *Resolution*: Prefixed button footer string with a leading space in
+      `src/core/ui_modal.c`, placing 8 spaces on the left and 7 on the right,
+      matching canonical `golden_screen_tour.txt` Step 17 exactly. 
   - [ ] **Bug 2.4.66: Context Plugin Menu Layout, Divider Rule & Framing**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3, 15.12;
       `tests/golden_screen_tour.txt` (Steps 5, 9).

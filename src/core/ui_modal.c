@@ -168,7 +168,7 @@ int modal_confirm(const char *title, const char *msg,
     modal_draw_row_centered(top + 4, left, MODAL_BOX_WIDTH,
                             btn1 ? btn1 : "Save changes?");
     modal_draw_row_centered(top + 5, left, MODAL_BOX_WIDTH,
-                            "[Y]es      [N]o      [ESC]=Cancel");
+                            " [Y]es      [N]o      [ESC]=Cancel");
 
     if (btn2) {
         hal_console_locate(top + 4, (uint8_t)(left + 40));
