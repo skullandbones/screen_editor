@@ -140,6 +140,7 @@ pub fn render_line(doc_row: usize) {
     let mut vis_col = 0usize;
     let mut printed = 0usize;
     let mut in_inv = false;
+    let blk_off = get_block_mode() == BLOCK_MODE_OFF;
     let row_in_blk = is_line_in_block(doc_row) != 0;
 
     for i in 0..len {
@@ -147,20 +148,24 @@ pub fn render_line(doc_row: usize) {
             break;
         }
         let ch = text[i];
-        let char_inv = row_in_blk && (is_char_in_block(doc_row, i) != 0);
-
-        if char_inv && !in_inv {
-            hal_console_set_attr(ATTR_INVERSE);
-            in_inv = true;
-        } else if !char_inv && in_inv {
-            hal_console_set_attr(ATTR_NORMAL);
-            in_inv = false;
-        }
+        let base_inv = row_in_blk && (is_char_in_block(doc_row, i) != 0);
 
         if ch == b'\t' {
             let spaces = tab_w - (vis_col % tab_w);
-            for _ in 0..spaces {
+            for s in 0..spaces {
                 if vis_col >= pan_left && printed < max_vis {
+                    let more_follow = (s + 1 < spaces) || (i + 1 < len);
+                    let edge_inv = blk_off
+                        && ((pan_left > 0 && printed == 0)
+                            || (printed + 1 == max_vis && more_follow));
+                    let char_inv = base_inv || edge_inv;
+                    if char_inv && !in_inv {
+                        hal_console_set_attr(ATTR_INVERSE);
+                        in_inv = true;
+                    } else if !char_inv && in_inv {
+                        hal_console_set_attr(ATTR_NORMAL);
+                        in_inv = false;
+                    }
                     hal_console_putc(b' ');
                     printed += 1;
                 }
@@ -168,6 +173,18 @@ pub fn render_line(doc_row: usize) {
             }
         } else {
             if vis_col >= pan_left && printed < max_vis {
+                let more_follow = (i + 1) < len;
+                let edge_inv = blk_off
+                    && ((pan_left > 0 && printed == 0)
+                        || (printed + 1 == max_vis && more_follow));
+                let char_inv = base_inv || edge_inv;
+                if char_inv && !in_inv {
+                    hal_console_set_attr(ATTR_INVERSE);
+                    in_inv = true;
+                } else if !char_inv && in_inv {
+                    hal_console_set_attr(ATTR_NORMAL);
+                    in_inv = false;
+                }
                 let out_ch = if (0x20..=0x7E).contains(&ch) {
                     ch
                 } else {

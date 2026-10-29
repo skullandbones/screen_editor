@@ -2881,8 +2881,8 @@ have been resolved and archived.
   buffer, WordStar / SE keybindings, `SE.CFG` parser, dynamic plugin discovery.
 - **Build Target**: `make se-rs` / `make se-rust` (produces `se-rs`, verified
   via `make test-rust`).
-- **Status**: Active / 3 Open (Bugs 2.6.1–2.6.16 Resolved;
-  3 Open: 2.6.17–2.6.19).
+- **Status**: Active / 2 Open (Bugs 2.6.1–2.6.17 Resolved;
+  2 Open: 2.6.18–2.6.19).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.6.1: Line Feed (`\n`, `0x0A`) Not Accepted as Enter in Modals**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, Section 8.3.
@@ -3369,8 +3369,8 @@ have been resolved and archived.
       `ports/rust/src/ui_browser.rs` with post-load jumps in
       `ports/rust/src/editor.rs` and `ports/rust/src/ui_render.rs`. Validated
       via Steps 51 and 55 of `tests/test_editor_headless.py --rust`.
-  - [ ] **Bug 2.6.17: Missing Right/Left Viewport Continuation Inverse
-    Highlighting (`ui_render.rs`)**:
+  - [x] **Bug 2.6.17: Missing Right/Left Viewport Continuation Inverse
+    Highlighting (`ui_render.rs`) [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 6.2;
       `tests/test_editor_headless.py --rust` (Step 59).
     - *Issue*: In `ports/rust/src/ui_render.rs` (`render_line`), lines that
@@ -3384,6 +3384,11 @@ have been resolved and archived.
       `view_left_col > 0`) and rightmost visible column (`printed + 1 ==
       max_vis` when more characters follow on the line) whenever
       `get_block_mode() == BLOCK_MODE_OFF`.
+    - *Resolution*: Updated `render_line()` in `ports/rust/src/ui_render.rs` to
+      enable `ATTR_INVERSE` on column 0 when `view_left_col > 0` and on column
+      `active_cols - 1` when additional characters follow on the line while
+      `BLOCK_MODE_OFF` is active. Validated via Step 59 of
+      `tests/test_editor_headless.py --rust`.
   - [ ] **Bug 2.6.18: Missing Viewport Cursor Clamping on Geometry Switch &
     Splash Quit Unsaved Redraw (`editor.rs`, `ui_render.rs`, `ui_modal.rs`)**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 6.4, 7.2, 8.3;
