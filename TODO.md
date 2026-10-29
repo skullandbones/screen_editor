@@ -2881,7 +2881,8 @@ have been resolved and archived.
   buffer, WordStar / SE keybindings, `SE.CFG` parser, dynamic plugin discovery.
 - **Build Target**: `make se-rs` / `make se-rust` (produces `se-rs`, verified
   via `make test-rust`).
-- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.12 Resolved; 0 Open).
+- **Status**: Active / 7 Open (Bugs 2.6.1–2.6.12 Resolved;
+  7 Open: 2.6.13–2.6.19).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.6.1: Line Feed (`\n`, `0x0A`) Not Accepted as Enter in Modals**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, Section 8.3.
@@ -3275,6 +3276,127 @@ have been resolved and archived.
       `ports/rust/src/editor.rs` to advance in `+40` quanta. Validated via all
       17 steps of `tests/test_screen_tour.py --rust --silver` and all 58 tests
       in `tests/test_linux_native.py --rust`.
+  - [ ] **Bug 2.6.13: Silent Boundary Clamping on Cursor & Page Navigation
+    (`editor.rs`)**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 6.1, 6.4, 10;
+      `tests/test_editor_headless.py --rust` (Step 10).
+    - *Issue*: In `ports/rust/src/editor.rs`, `move_up()`, `move_down()`,
+      `move_left()`, `move_right()`, `page_up()`, and `page_down()` return early
+      without calling `render_status_bar()` and `locate_cursor()` when the
+      cursor is already at the top (`cr == 0`) or bottom (`cr + 1 >= tot`) of
+      the document, emitting 0 bytes on boundary-clamped keystrokes and failing
+      Step 10 of `tests/test_editor_headless.py --rust`.
+    - *Required Fix*: Call `render_status_bar()` and `locate_cursor()` before
+      returning when clamped at document boundaries in `move_up()`,
+      `move_down()`, `move_left()`, `move_right()`, `page_up()`, and
+      `page_down()` in `ports/rust/src/editor.rs`.
+  - [ ] **Bug 2.6.14: Missing Extended CSI / Alt Navigation & Insert Sequences
+    (`hal_linux.rs`)**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 10;
+      `tests/test_editor_headless.py --rust` (Steps 24, 60).
+    - *Issue*: In `ports/rust/src/hal_linux.rs`, `hal_keyboard_get_key()` only
+      parses single-parameter CSI sequences (`ESC [ <digit> ~` and
+      `ESC [ <letter>`) and omits `ESC <` / `ESC t` (`Ctrl+Home`),
+      `ESC >` / `ESC b` (`Ctrl+End`), `ESC [ L` / `ESC [ @` (`Insert`),
+      `ESC [ I` (`PgUp`), `ESC [ G` (`PgDn`), and multi-parameter modified CSI
+      sequences (`ESC [ 1 ; 5 H`, `ESC [ 1 ; 5 F`, `ESC [ 1 ; 5 ~`,
+      `ESC [ 4 ; 5 ~`, `ESC [ 2 ; 5 ~`, `ESC [ 7 ^`, `ESC [ 8 ^`), failing
+      Steps 24 and 60 of `tests/test_editor_headless.py --rust`.
+    - *Required Fix*: Extend `hal_keyboard_get_key()` in
+      `ports/rust/src/hal_linux.rs` to decode Alt/Meta top/bottom shortcuts
+      (`ESC <`, `ESC >`, `ESC t`, `ESC b`), VT102/ICH insert and page sequences
+      (`ESC [ L`, `ESC [ @`, `ESC [ I`, `ESC [ G`), and multi-parameter CSI
+      sequences.
+  - [ ] **Bug 2.6.15: Case-Sensitive File Resolution & CP/M Drive/User Prefix
+    Handling (`hal_linux.rs`, `file_io.rs`)**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5–7.8, 14.2;
+      `tests/test_editor_headless.py --rust` (Steps 26–32, 55, 69).
+    - *Issue*: In `ports/rust/src/hal_linux.rs` (`hal_storage_file_exists`) and
+      `ports/rust/src/file_io.rs` (`file_load`, `file_insert`, `file_save`,
+      `file_save_block`), filenames typed in lowercase (e.g. `2.txt`,
+      `savefile.txt`) or prefixed with CP/M drive/user specifiers (e.g.
+      `1:U1FILE.TXT`, `C:30.TXT`, `1:SAVEU1.TXT`) are passed raw to Linux `fs`
+      calls without stripping the CP/M prefix or matching existing files
+      case-insensitively, and `file_load()` fails to preserve the directory or
+      CP/M prefix in `current_filename` when resolving matched filenames,
+      failing Steps 26–32, 55, and 69 of `tests/test_editor_headless.py --rust`.
+    - *Required Fix*: Implement `case_insensitive_resolve()` in
+      `ports/rust/src/hal_linux.rs` and `resolve_save_path()` in
+      `ports/rust/src/file_io.rs` to strip CP/M drive/user prefixes and resolve
+      existing files case-insensitively across `hal_storage_file_exists()`,
+      `file_load()`, `file_insert()`, `file_save()`, and `file_save_block()`,
+      while preserving display prefixes in `current_filename`.
+  - [ ] **Bug 2.6.16: Missing `filename:line` and `-l <line>` Target Line
+    Navigation (`main.rs`, `ui_browser.rs`, `editor.rs`, `ui_render.rs`)**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 14.3;
+      `tests/test_editor_headless.py --rust` (Steps 51, 55).
+    - *Issue*: Launching `se-rs` with `filename:line` or `-l <line>` on the
+      command line (`ports/rust/src/main.rs`) or entering `filename:line` (e.g.
+      `30.TXT:15`, `C:30.TXT:25`) in the Open File browser
+      (`ports/rust/src/ui_browser.rs`) treats `:line` as part of the literal
+      filename instead of parsing the target line number and jumping to that row
+      upon load, failing Steps 51 and 55 of
+      `tests/test_editor_headless.py --rust`.
+    - *Required Fix*: Implement `editor_jump_to_line()` in
+      `ports/rust/src/editor.rs`, parse `-l <line>` and `filename:line` in
+      `ports/rust/src/main.rs`, and parse `:line` suffixes via
+      `split_filename_and_line()` in `ports/rust/src/ui_browser.rs` with
+      post-load jumps in `ports/rust/src/editor.rs` (`KEY_CTRL_O`) and
+      `ports/rust/src/ui_render.rs` (`show_splash_screen`).
+  - [ ] **Bug 2.6.17: Missing Right/Left Viewport Continuation Inverse
+    Highlighting (`ui_render.rs`)**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 6.2;
+      `tests/test_editor_headless.py --rust` (Step 59).
+    - *Issue*: In `ports/rust/src/ui_render.rs` (`render_line`), lines that
+      extend past the right edge of the viewport (`printed + 1 == max_vis` with
+      more characters following) or pan past the left edge (`view_left_col > 0`
+      at `printed == 0`) are rendered in normal attribute instead of inverse
+      video (`\x1b[7m`) when `BLOCK_MODE_OFF` is active, failing Step 59 of
+      `tests/test_editor_headless.py --rust`.
+    - *Required Fix*: Update `render_line()` in `ports/rust/src/ui_render.rs` to
+      apply `ATTR_INVERSE` on the leftmost visible column (`printed == 0` when
+      `view_left_col > 0`) and rightmost visible column (`printed + 1 ==
+      max_vis` when more characters follow on the line) whenever
+      `get_block_mode() == BLOCK_MODE_OFF`.
+  - [ ] **Bug 2.6.18: Missing Viewport Cursor Clamping on Geometry Switch &
+    Splash Quit Unsaved Redraw (`editor.rs`, `ui_render.rs`, `ui_modal.rs`)**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 6.4, 7.2, 8.3;
+      `tests/test_editor_headless.py --rust` (Steps 53, 54, 62).
+    - *Issue*: In `ports/rust/src/editor.rs` and `ports/rust/src/ui_render.rs`:
+      1. Switching geometry from `120x40` to `80x24` (`'1'` on Splash) when
+         `cur_row` is past row 23 leaves `cur_row` outside the visible 23-row
+         viewport instead of clamping `cur_row` to `view_top_row + text_rows -
+         1` (Step 62).
+      2. Pressing `'q'` on the Splash Screen with unsaved modifications does not
+         redraw the editor viewport before displaying `Unsaved Modifications`,
+         nor does cancelling (`ESC`) remain in the editor viewport, and choosing
+         `'N'` in `modal_confirm_save_changes()` (`ports/rust/src/ui_modal.rs`)
+         does not clear `file_modified` (Steps 53, 54).
+    - *Required Fix*: Implement `constrain_cursor_viewport()` in
+      `ports/rust/src/editor.rs` and invoke it on geometry switches and Splash
+      resume in `ports/rust/src/ui_render.rs`; redraw the editor viewport before
+      `modal_confirm_save_changes()` on `'q'` in `show_splash_screen()` when
+      `file_modified != 0`; and clear `file_modified = 0` when `MODAL_RES_NO` is
+      selected in `modal_confirm_save_changes()` (`ports/rust/src/ui_modal.rs`).
+  - [ ] **Bug 2.6.19: Search Wrap-Around Guard & Out-of-Block Prefill
+    Cancellation (`search.rs`, `block.rs`)**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3, 9.2;
+      `tests/test_editor_headless.py --rust` (Steps 34–38).
+    - *Issue*: In `ports/rust/src/search.rs` and `ports/rust/src/block.rs`:
+      1. `get_selected_text()` (`block.rs:187`) pre-fills the Find box from a
+         solidified block even after the cursor has moved outside the block
+         bounds, instead of cancelling the block and returning `None`.
+      2. `find_next_from()` (`search.rs:90-95`) wraps around across
+         `0..=start_row` without checking `r < start_row || col < start_col`,
+         allowing a single occurrence on `start_row` before `start_col` or at
+         `start_col` to re-match indefinitely, and `do_ctrl_f_find()` /
+         `do_ctrl_n_next()` do not track `had_previous_match` to distinguish
+         `"Search Completed"` from `"Pattern Not Found"`.
+    - *Required Fix*: In `get_selected_text()` (`ports/rust/src/block.rs`),
+      cancel the block and return `None` if `(cr, cc)` is outside
+      `(sr, sc, er, ec)`. In `ports/rust/src/search.rs`, require
+      `r < start_row || col < start_col` during the wrap-around scan in
+      `find_next_from()` and track `had_previous_match` in `SearchState`.
 
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
