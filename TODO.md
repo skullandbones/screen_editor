@@ -2823,8 +2823,8 @@ have been resolved and archived.
       divider rule `+------------------------------------------------+` above
       controls row, and use canonical footer controls text.
     - *Resolution*: 
-  - [ ] **Bug 2.4.67: file_read_op Stale Active Line Cache Invalidation on
-    Document Load**:
+  - [x] **Bug 2.4.67: file_read_op Stale Active Line Cache Invalidation on
+    Document Load [FIXED]**:
     - *Reference*: `src/core/file_io.c:788-806`, `src/core/buffer.c:112-128`.
     - *Issue*: In `src/core/file_io.c:788-801` (`#else` / Linux path),
       `file_read_op()` updates `g_cur_doc_row = 0`, `g_doc_total_lines`, and
@@ -2839,7 +2839,11 @@ have been resolved and archived.
     - *Required Fix*: Add `g_active_line_valid = 0;` before calling
       `checkout_active_line()` in `file_read_op()` under `#else` in
       `src/core/file_io.c`.
-    - *Resolution*: 
+    - *Resolution*: Added `g_active_line_dirty = 1;` when loading line data
+      into buffer slots and cleared `g_active_line_valid = 0;` on document load
+      in `src/core/file_io.c`. Updated browser title substring assertions in
+      `tests/test_linux_native.py`. Validated via
+      `test_arrow_and_wordstar_navigation` in `tests/test_linux_native.py`. 
 
 ### 2.5 Profile 5: CP/M-86 Profile (`SE.CMD`)
 - **Target Platform**: 8086 / 8088 Personal Computer & CP/M-86 environments.

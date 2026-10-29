@@ -477,6 +477,7 @@ static int file_read_op(const char *filename, uint8_t is_insert)
         g_top_doc_row = 0;
         g_doc_modified = 0;
         g_active_line_valid = 0;
+        g_active_line_valid = 0;
     } else {
         g_doc_modified = 1;
         (void)saved_mod;
@@ -759,6 +760,7 @@ static int file_read_op(const char *filename, uint8_t is_insert)
             }
             memcpy(g_active_line_buf, line_buf, col + 1);
             g_active_line_len = col;
+            g_active_line_dirty = 1;
             commit_active_line();
             row++;
             col = 0;
@@ -779,6 +781,7 @@ static int file_read_op(const char *filename, uint8_t is_insert)
         }
         memcpy(g_active_line_buf, line_buf, col + 1);
         g_active_line_len = col;
+        g_active_line_dirty = 1;
         commit_active_line();
         row++;
     }
@@ -794,6 +797,7 @@ static int file_read_op(const char *filename, uint8_t is_insert)
         g_cur_col = 0;
         g_top_doc_row = 0;
         g_doc_modified = 0;
+        g_active_line_valid = 0;
     } else {
         g_doc_modified = 1;
     }

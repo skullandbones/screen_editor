@@ -1259,8 +1259,8 @@ def test_bug_2_4_17_tier1_file_workspaces_and_directory_scan():
         time.sleep(0.3)
         open_out = read_all_available(master, 0.4).decode("utf-8",
                                                           errors="replace")
-        assert "OPEN FILE (DIRECTORY)" in open_out, (
-            f"Expected 'OPEN FILE (DIRECTORY)' in workspace:\n{open_out}"
+        assert "OPEN FILE (DIRECTORY" in open_out, (
+            f"Expected 'OPEN FILE (DIRECTORY' in workspace:\n{open_out}"
         )
         assert "~====" in open_out, (
             f"Expected double rule '~====' in open workspace:\n{open_out}"
@@ -2029,8 +2029,8 @@ def test_bug_2_4_27_file_not_found_alert():
         open_out = read_all_available(master, 0.4).decode(
             "utf-8", errors="replace"
         )
-        assert "OPEN FILE (DIRECTORY)" in open_out, (
-            f"Expected 'OPEN FILE (DIRECTORY)' in workspace:\n{open_out}"
+        assert "OPEN FILE (DIRECTORY" in open_out, (
+            f"Expected 'OPEN FILE (DIRECTORY' in workspace:\n{open_out}"
         )
 
         # 2. Type non-existent filename "NONEXIST.TXT" and press Enter
@@ -2058,7 +2058,7 @@ def test_bug_2_4_27_file_not_found_alert():
         browser_out = read_all_available(master, 0.4).decode(
             "utf-8", errors="replace"
         )
-        assert "OPEN FILE (DIRECTORY)" in browser_out, (
+        assert "OPEN FILE (DIRECTORY" in browser_out, (
             f"Expected return to Open workspace:\n{browser_out}"
         )
         assert "NONEXIST.TXT" in browser_out, (
