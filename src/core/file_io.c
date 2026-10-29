@@ -26,7 +26,7 @@
 /* Global File Filename and Format State */
 uint8_t g_is_loading_file = 0;
 #ifdef __CPM__
-char    g_current_filename[32];
+char    g_current_filename[32] = {0};
 uint8_t g_file_format = FMT_CPM;
 #else
 char    g_current_filename[256];
@@ -39,7 +39,7 @@ uint8_t   g_doc_drive = 0;
 uint8_t   g_doc_user = 0;
 uint8_t   g_doc_is_fat = 0;
 uint8_t   g_doc_fat_unit = 0xFF;
-char      g_doc_fat_path[32];
+char      g_doc_fat_path[32] = {0};
 uint8_t   g_target_user = 0;
 #define s_cpm_sec_buf g_cpm_dma_buf
 #define s_cpm_io_fcb  g_cpm_fcb

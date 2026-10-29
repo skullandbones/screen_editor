@@ -5790,6 +5790,22 @@ have been resolved and archived.
       numbers for documents exceeding 999 lines.
     - *Resolution*: Replace custom offset logic with direct
       `strcpy(p, "Line: ")` and `se_append_u16(p + 6, lines)`.
+  - [x] **Bug 2.8.77: Context Plugin Modal Parity & High BSS Stack Shield**:
+    - *Reference*: `src/hal/cpm/hal_cpm_memory.c`, `src/core/file_io.c`,
+      `tests/test_screen_tour.py`.
+    - *Issue*: Step 9 of the screen tour golden comparison failed with
+      vertical and horizontal modal misalignment. `host_c_locate_rc()` applied
+      redundant +1 offsets to 1-based coordinates supplied by `plugin.asm`.
+      Furthermore, zero-initialized unallocated BSS buffers (`g_plugin_registry`
+      and `g_current_filename`) placed directly below SP (`0xD000`) collided
+      with execution stack frames, yielding phantom loaded slots and status bar
+      corruption.
+    - *Resolution*: Remove redundant 1-based coordinate increments in
+      `host_c_locate_rc()`. Relocate `g_plugin_registry[256]`,
+      `g_current_filename[32]`, and `g_doc_fat_path[32]` into initialized
+      `.data` so they reside safely at lower memory addresses, completely
+      immune to stack frame collisions while preserving CCP (`0xD000`). All 17
+      steps of `test_screen_tour.py --sec` achieve 100% golden parity.
 
 ### 2.9 Profile 9: Linux Native Pascal Profile (`ports/pascal/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi

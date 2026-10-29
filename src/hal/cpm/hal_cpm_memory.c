@@ -373,7 +373,7 @@ int hal_mem_write_slot(uint16_t slot_id, const uint8_t *src)
 /*==============================================================================
  * Upper Memory Host API Trampoline & Vector Table (Must reside >= 0x8000)
  *============================================================================*/
-uint8_t  g_plugin_registry[256];
+uint8_t  g_plugin_registry[256] = {0};
 uint8_t  g_plugin_far_bank = 0;
 uint8_t  g_plugin_is_far_exec = 0;
 uint8_t  g_plugin_mgr_bank = 0;
@@ -490,7 +490,7 @@ void host_c_locate_rc(void)
 {
     uint8_t r = (uint8_t)((g_tramp_hl_arg >> 8) & 0xFF);
     uint8_t c = (uint8_t)(g_tramp_hl_arg & 0xFF);
-    hal_console_locate((uint8_t)(r + 1), (uint8_t)(c + 1));
+    hal_console_locate(r, c);
 }
 
 int host_c_load_plugin(void)
