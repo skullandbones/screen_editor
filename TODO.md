@@ -2881,8 +2881,7 @@ have been resolved and archived.
   buffer, WordStar / SE keybindings, `SE.CFG` parser, dynamic plugin discovery.
 - **Build Target**: `make se-rs` / `make se-rust` (produces `se-rs`, verified
   via `make test-rust`).
-- **Status**: Active / 1 Open (Bugs 2.6.1–2.6.18 Resolved;
-  1 Open: 2.6.19).
+- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.19 Resolved; 0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.6.1: Line Feed (`\n`, `0x0A`) Not Accepted as Enter in Modals**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, Section 8.3.
@@ -3417,8 +3416,8 @@ have been resolved and archived.
       and cleared `file_modified` on `MODAL_RES_NO` in
       `ports/rust/src/ui_modal.rs`. Validated via Steps 53, 54, and 62 of
       `tests/test_editor_headless.py --rust`.
-  - [ ] **Bug 2.6.19: Search Wrap-Around Guard & Out-of-Block Prefill
-    Cancellation (`search.rs`, `block.rs`)**:
+  - [x] **Bug 2.6.19: Search Wrap-Around Guard & Out-of-Block Prefill
+    Cancellation (`search.rs`, `block.rs`) [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3, 9.2;
       `tests/test_editor_headless.py --rust` (Steps 34–38).
     - *Issue*: In `ports/rust/src/search.rs` and `ports/rust/src/block.rs`:
@@ -3436,6 +3435,13 @@ have been resolved and archived.
       `(sr, sc, er, ec)`. In `ports/rust/src/search.rs`, require
       `r < start_row || col < start_col` during the wrap-around scan in
       `find_next_from()` and track `had_previous_match` in `SearchState`.
+    - *Resolution*: Updated `get_selected_text()` in `ports/rust/src/block.rs`
+      to cancel the block and return `None` when the cursor lies outside the
+      solidified block bounds, and updated `find_next_from()`,
+      `do_ctrl_f_find()`, and `do_ctrl_n_next()` in `ports/rust/src/search.rs`
+      to enforce `r < start_row || col < start_col` on wrap-around and track
+      `had_previous_match`. Validated via Steps 34–38 of
+      `tests/test_editor_headless.py --rust`.
 
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
