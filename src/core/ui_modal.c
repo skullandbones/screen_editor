@@ -97,7 +97,7 @@ void modal_draw_row_left(uint8_t row, uint8_t left,
 }
 #endif
 
-static void draw_horiz_border(uint8_t row, uint8_t left, uint8_t width)
+void modal_draw_horiz_border(uint8_t row, uint8_t left, uint8_t width)
 {
     uint8_t c = (uint8_t)(width - 2);
     hal_console_locate(row, left);
@@ -114,13 +114,13 @@ void modal_draw_frame(uint8_t top, uint8_t left,
 {
     uint8_t r;
 
-    draw_horiz_border(top, left, width);
+    modal_draw_horiz_border(top, left, width);
     modal_draw_row_centered(top + 1, left, width, title ? title : "");
-    draw_horiz_border(top + 2, left, width);
+    modal_draw_horiz_border(top + 2, left, width);
     for (r = 3; r < height - 1; r++) {
         modal_draw_row_centered(top + r, left, width, "");
     }
-    draw_horiz_border(top + height - 1, left, width);
+    modal_draw_horiz_border(top + height - 1, left, width);
 }
 
 void modal_init_7row(uint8_t *top, uint8_t *left, const char *title)

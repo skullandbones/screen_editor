@@ -33,6 +33,7 @@ void modal_init_7row(uint8_t *top, uint8_t *left, const char *title);
 void modal_draw_frame(uint8_t top, uint8_t left,
                       uint8_t width, uint8_t height,
                       const char *title);
+void modal_draw_horiz_border(uint8_t row, uint8_t left, uint8_t width);
 void modal_draw_row_centered(uint8_t row, uint8_t left,
                             uint8_t width, const char *str);
 void modal_draw_row_left(uint8_t row, uint8_t left,

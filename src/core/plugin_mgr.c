@@ -190,12 +190,12 @@ typedef struct {
 } palette_item_t;
 
 static const palette_item_t s_palette_items[3] = {
-    {"ROT13", "Rotate letters by 13"},
-    {"WORDCNT", "Document word, line, count"},
-    {"BEAUTIFY", "Align Z80 assembly labels"}
+    {"WORDCNT", "Modal Dialog Summary"},
+    {"ROT13", "Mutates Active Document"},
+    {"BEAUTIFY", "Mutates Active Document"}
 };
 
-void show_plugin_palette(void)
+void show_plugin_palette_ctx(uint8_t ctx)
 {
     uint8_t num_items = 3;
     uint8_t selected = 0;
@@ -203,6 +203,31 @@ void show_plugin_palette(void)
     uint8_t height = 9;
     uint8_t top, left;
     uint8_t i;
+    const char *title;
+
+    switch (ctx) {
+    case PLUG_CTX_EDITOR:
+        title = "        Plugins for Editor (Run Plugin)         ";
+        break;
+    case PLUG_CTX_SPLASH:
+        title = "          All Available Installed Plugins       ";
+        break;
+    case PLUG_CTX_CONFIG:
+        title = "       Plugins with Configurable Settings       ";
+        break;
+    case PLUG_CTX_MEM_INFO:
+        title = "        Plugins with Far RAM Memory Usage       ";
+        break;
+    case PLUG_CTX_PLUGIN_MGR:
+        title = "            Installed Plugin Catalog            ";
+        break;
+    case PLUG_CTX_HELP:
+        title = "       Plugins with Embedded Documentation      ";
+        break;
+    default:
+        title = "          All Available Installed Plugins       ";
+        break;
+    }
 
     top = (uint8_t)(((g_active_rows - height) / 2) + 1);
     left = (uint8_t)(((g_active_cols - width) / 2) + 1);
@@ -210,22 +235,21 @@ void show_plugin_palette(void)
     hal_console_hide_cursor();
 
     while (1) {
-        modal_draw_frame(top, left, width, height, "Plugin Palette");
-        modal_draw_row_centered(top + 3, left, width,
-                                "Select a plugin to execute:");
+        modal_draw_frame(top, left, width, height, title);
 
         for (i = 0; i < num_items; i++) {
-            char line_buf[60];
-            snprintf(line_buf, sizeof(line_buf), "  %s%u. %-8s - %s",
-                     (i == selected) ? "> " : "  ",
-                     (unsigned)(i + 1),
+            char line_buf[50];
+            snprintf(line_buf, sizeof(line_buf), "%c[%u] %-13s%-30s",
+                     (i == selected) ? '>' : ' ',
+                     (unsigned)i,
                      s_palette_items[i].name,
                      s_palette_items[i].desc);
-            modal_draw_row_left(top + 4 + i, left, width, line_buf);
+            modal_draw_row_left(top + 3 + i, left, width, line_buf);
         }
 
-        modal_draw_row_centered(top + 4 + num_items, left, width,
-            "[Up/Down]=Select   [Enter]=Run   [ESC]=Cancel");
+        modal_draw_horiz_border(top + 6, left, width);
+        modal_draw_row_centered(top + 7, left, width,
+            " [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ");
 
         int k;
         while ((k = hal_console_getkey()) <= 0) {
@@ -240,17 +264,17 @@ void show_plugin_palette(void)
             }
             break;
         }
-        if (k >= '1' && k <= '3') {
-            selected = (uint8_t)(k - '1');
+        if (k >= '0' && k <= '2') {
+            selected = (uint8_t)(k - '0');
             k = KEY_ENTER;
         }
         if (k == KEY_ENTER || k == '\r' || k == '\n') {
             g_need_screen_render = 1;
             g_need_status_render = 1;
             if (selected == 0) {
-                exec_rot13();
-            } else if (selected == 1) {
                 exec_wordcnt();
+            } else if (selected == 1) {
+                exec_rot13();
             } else if (selected == 2) {
                 do_ctrl_y_beautify();
             }
@@ -267,10 +291,10 @@ void show_plugin_palette(void)
     g_need_status_render = 1;
 }
 
-void show_plugin_palette_ctx(uint8_t ctx)
+void show_plugin_palette(void)
 {
-    (void)ctx;
-    show_plugin_palette();
+    show_plugin_palette_ctx(g_is_splash_screen ? PLUG_CTX_SPLASH
+                                               : PLUG_CTX_EDITOR);
 }
 
 int plugin_find_vfs(void) { return -1; }

@@ -1409,8 +1409,8 @@ have been resolved and archived.
   Hardware Abstraction Layer (`src/hal/linux/`), `termios` raw mode ANSI
   terminal I/O, dynamic heap buffer management.
 - **Build Target**: `make se-linux` (verified via `make test-linux`).
-- **Status**: Active / 6 Open (Bugs 2.4.62–2.4.67 Open;
-  Bugs 2.4.1–2.4.61 Resolved).
+- **Status**: Resolved / Fully Verified (Bugs 2.4.1–2.4.67 Resolved;
+  All Screen Tour & Linux Native test suites passing).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.4.1: Status Bar Layout Inversion & Missing Canonical Fields**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3.
@@ -2812,7 +2812,8 @@ have been resolved and archived.
     - *Resolution*: Prefixed button footer string with a leading space in
       `src/core/ui_modal.c`, placing 8 spaces on the left and 7 on the right,
       matching canonical `golden_screen_tour.txt` Step 17 exactly. 
-  - [ ] **Bug 2.4.66: Context Plugin Menu Layout, Divider Rule & Framing**:
+  - [x] **Bug 2.4.66: Context Plugin Menu Layout, Divider Rule & Framing
+    [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3, 15.12;
       `tests/golden_screen_tour.txt` (Steps 5, 9).
     - *Issue*: In `src/core/plugin_mgr.c:198-268` (`show_plugin_palette`):
@@ -2833,7 +2834,13 @@ have been resolved and archived.
       with `[0]`, `[1]`, `[2]` bracket keys and `>` selection marker, insert
       divider rule `+------------------------------------------------+` above
       controls row, and use canonical footer controls text.
-    - *Resolution*: 
+    - *Resolution*: Updated `show_plugin_palette_ctx()` to select canonical
+      titles matching screen context, format entries with 0-indexed bracketed
+      selectors (`>[0] WORDCNT ...`), export and draw `modal_draw_horiz_border`
+      above footer, and use canonical `[Up]   [Down]=Select  [Enter]=Exec`
+      `[ESC]=Exit` footer prompt. Fixed active line commit ordering on forward
+      delete join in `src/core/editor.c`. Verified via `test_screen_tour.py`
+      Steps 5 and 9. 
   - [x] **Bug 2.4.67: file_read_op Stale Active Line Cache Invalidation on
     Document Load [FIXED]**:
     - *Reference*: `src/core/file_io.c:788-806`, `src/core/buffer.c:112-128`.

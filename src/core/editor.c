@@ -285,10 +285,12 @@ void do_delete(void)
             memcpy(g_active_line_buf + g_active_line_len, next_buf, next_len);
             g_active_line_len += next_len;
             g_active_line_buf[g_active_line_len] = '\0';
+            g_active_line_dirty = 1;
+            commit_active_line();
 
             delete_doc_row(g_cur_doc_row + 1);
+            checkout_active_line(g_cur_doc_row);
             g_target_col = calc_visual_col(g_active_line_buf, g_cur_col);
-            g_active_line_dirty = 1;
             g_doc_modified = 1;
             g_need_screen_render = 1;
         }
