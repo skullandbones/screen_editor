@@ -614,7 +614,7 @@ pub fn show_help_screen() {
             k = hal_keyboard_get_key();
         }
         if k == KEY_CTRL_P {
-            show_plugin_palette();
+            show_plugin_palette_ctx(PLUG_CTX_HELP);
             continue;
         }
         break;
@@ -683,7 +683,7 @@ pub fn show_mem_info_screen() {
             k = hal_keyboard_get_key();
         }
         if k == KEY_CTRL_P {
-            show_plugin_palette();
+            show_plugin_palette_ctx(PLUG_CTX_MEM_INFO);
             continue;
         }
         break;
@@ -816,7 +816,7 @@ pub fn show_config_screen() {
             break;
         }
         if k == KEY_CTRL_P {
-            show_plugin_palette();
+            show_plugin_palette_ctx(PLUG_CTX_CONFIG);
             continue;
         }
         if k == b'1' {

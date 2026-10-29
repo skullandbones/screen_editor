@@ -649,7 +649,9 @@ pub fn editor_handle_key(k: u8) {
         KEY_CTRL_C => do_copy_block(),
         KEY_CTRL_X => do_move_block(),
         KEY_CTRL_Y => beautify_buffer(),
-        KEY_CTRL_F => do_ctrl_f_find(),
+        KEY_CTRL_F => {
+            let _ = do_ctrl_f_find();
+        }
         KEY_CTRL_N => do_ctrl_n_next(),
         KEY_CTRL_R => do_ctrl_r_replace(),
         KEY_CTRL_P => show_plugin_palette(),

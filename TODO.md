@@ -2881,7 +2881,7 @@ have been resolved and archived.
   buffer, WordStar / SE keybindings, `SE.CFG` parser, dynamic plugin discovery.
 - **Build Target**: `make se-rs` / `make se-rust` (produces `se-rs`, verified
   via `make test-rust`).
-- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.10 Resolved; 0 Open).
+- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.11 Resolved; 0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.6.1: Line Feed (`\n`, `0x0A`) Not Accepted as Enter in Modals**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, Section 8.3.
@@ -3162,6 +3162,64 @@ have been resolved and archived.
       Manager, and preserved hidden cursor state on return to Splash. Validated
       via Steps 3, 4, and 8 of `tests/test_screen_tour.py --rust --silver` and
       `tests/test_linux_native.py --rust`.
+  - [x] **Bug 2.6.11: Tier 2 Modal Dialog Framing, Find/Replace/Goto/Confirm
+    Layouts & Context Plugin Menu (`ui_modal.rs`, `search.rs`,
+    `plugin_mgr.rs`) [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.2, 8.3, 8.4, 9.5, 15.10,
+      15.12; `tests/silver_linux_screen_tour.txt` (Steps 5, 9, 10, 11, 12, 17).
+    - *Issue*: In `ports/rust/src/ui_modal.rs`, `ports/rust/src/search.rs`, and
+      `ports/rust/src/plugin_mgr.rs`:
+      1. *Confirmation Modal 8-Row Height (`modal_confirm`,
+         `ui_modal.rs:164-263`)*: Uses `height = 8` (`top = 8` on 80x24) and
+         places `"[Y]es      [N]o      [ESC]=Cancel"` on `top + 6` (`Row 14`)
+         without a leading space, shifting the top border to Row 8 instead of
+         canonical 7-row framing (`top = 9`, `top + 5 = Row 14` with
+         `" [Y]es      [N]o      [ESC]=Cancel"`), failing Step 17 of
+         `tests/test_screen_tour.py --rust --silver`.
+      2. *Goto Line Modal Layout (`modal_goto_line`, `ui_modal.rs:507-540`)*:
+         Omits `"Enter line number to jump to"` on `top + 3` (`Row 12`) and
+         places `"Goto line: "` on `top + 3` instead of centered
+         `"Goto line: [     ]"` on `top + 4` (`Row 13`), failing Step 12 of
+         `tests/test_screen_tour.py --rust --silver`.
+      3. *Find & Replace Modals and Pattern Not Found Alert
+         (`search.rs:108-295`)*:
+         `do_ctrl_f_find()` splits `"Find: "` (`top + 3, left + 7`) from `[`
+         (`top + 3, left + 13`) via an ANSI cursor jump (breaking `"Find: ["`
+         in `test_modal_archetypes_and_framing`), omits `"Search Pattern:
+         [Case Sensitive  ]"` / `"[Case Insensitive]"` on `top + 3` (`Row 12`)
+         and `"[Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel"` on `top + 5`
+         (`Row 14`), and shows `modal_alert("Find Text", "Search string not
+         found.", "")` instead of `modal_alert("Pattern Not Found", "Pattern
+         not found.", "")` (breaking `test_bug_2_4_58` and Step 10/11).
+         Furthermore, `do_ctrl_r_replace()` calls `modal_prompt_text("Replace
+         Text (Step 1/2)", ...)` instead of `do_ctrl_f_find()` followed by the
+         canonical `"Replace Text"` box (`prompt_search_box`), failing Step 11
+         of `tests/test_screen_tour.py --rust --silver`.
+      4. *Context Plugin Menu (`show_plugin_palette`, `plugin_mgr.rs:65-151`)*:
+         Renders static title `"Plugin Palette"`, `"Select a plugin to
+         execute:"` on `top + 3`, 1-indexed items without a horizontal divider
+         border on `top + 6`, and non-canonical footer controls instead of
+         context-dependent titles (`"All Available Installed Plugins"` /
+         `"Plugins for Editor (Run Plugin)"`), 0-indexed `>[0] WORDCNT` rows on
+         `top + 3..5`, a horizontal divider on `top + 6`, and
+         `" [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit "` on `top + 7`.
+    - *Required Fix*: Update `modal_confirm()` and `modal_goto_line()` in
+      `ports/rust/src/ui_modal.rs`, `do_ctrl_f_find()` and
+      `do_ctrl_r_replace()` in `ports/rust/src/search.rs`, and
+      `show_plugin_palette()` in `ports/rust/src/plugin_mgr.rs` to match
+      canonical 50x7 / 50x9 layouts and titles.
+    - *Resolution*: Added `modal_draw_horiz_border()`,
+      `modal_draw_row_centered()`, and `modal_draw_row_left()` in
+      `ports/rust/src/ui_modal.rs`, updated `modal_confirm()` to 7-row framing
+      with `" [Y]es      [N]o      [ESC]=Cancel"`, updated `modal_goto_line()`
+      to display `"Enter line number to jump to"` on `top + 3` and
+      `"Goto line: [     ]"` on `top + 4`, implemented `prompt_search_box()` in
+      `ports/rust/src/search.rs` with `[Tab]=Toggle Case` and
+      `"Pattern Not Found"` alert, and updated `show_plugin_palette_ctx()` in
+      `ports/rust/src/plugin_mgr.rs` to render context titles, 0-indexed
+      `>[0] WORDCNT` items, a horizontal divider on `top + 6`, and canonical
+      controls on `top + 7`. Validated via Steps 5, 9, 10, 11, and 12 of
+      `tests/test_screen_tour.py --rust --silver`.
 
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
