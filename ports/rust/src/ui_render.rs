@@ -555,7 +555,12 @@ pub fn show_splash_screen() {
                 let (cr, _) = get_cur_pos();
                 pack_line(cr);
                 let fmt = buf_state().lock().unwrap().file_format;
-                let _ = file_save(Some(&fname), fmt);
+                if file_save(Some(&fname), fmt) == 0 {
+                    modal_notify_status(
+                        "Save Complete",
+                        "Document saved to disk.",
+                    );
+                }
             }
             set_is_splash_screen(1);
             hal_console_set_cursor_vis(0);

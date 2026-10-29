@@ -97,12 +97,6 @@ pub fn solidify_block() {
             bs.block_mode = BLOCK_MODE_SOLIDIFIED;
         }
         normalize_block_bounds();
-        let bs = *blk_state().lock().unwrap();
-        if bs.norm_start_row == bs.norm_end_row
-            && bs.norm_start_col == bs.norm_end_col
-        {
-            cancel_block();
-        }
     }
 }
 

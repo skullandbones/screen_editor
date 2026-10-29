@@ -95,8 +95,10 @@ pub fn modal_alert(title: &str, line1: &str, line2: &str) {
     );
 
     while hal_keyboard_get_key() == 0 {}
-    hal_console_set_cursor_vis(1);
-    render_all_lines();
+    if get_is_splash_screen() == 0 {
+        hal_console_set_cursor_vis(1);
+        render_all_lines();
+    }
 }
 
 pub fn modal_notify_status(title: &str, msg: &str) {

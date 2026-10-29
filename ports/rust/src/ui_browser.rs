@@ -104,47 +104,51 @@ fn render_browser_prompt(
     input_pos: usize,
     focus_grid: bool,
 ) {
-    let prompt_lbl = match mode {
-        BROWSER_MODE_SAVE => "  Enter filename to save: [",
-        BROWSER_MODE_SAVE_BLOCK => "  Save block as filename: [",
-        BROWSER_MODE_INSERT => "  Insert file at cursor:  [",
-        _ => "  Enter filename to open: [",
+    let prompt_txt = match mode {
+        BROWSER_MODE_SAVE | BROWSER_MODE_SAVE_BLOCK => {
+            "Enter filename to save:"
+        }
+        BROWSER_MODE_INSERT => "Enter filename to insert:",
+        _ => "Enter filename to open:",
     };
 
-    let mut prompt_line = String::from(prompt_lbl);
     let mut scroll_off = 0usize;
     if input_pos >= box_width {
         scroll_off = input_pos - box_width + 1;
     }
+    let mut box_str = String::with_capacity(box_width);
     for i in 0..box_width {
         let idx = scroll_off + i;
         if idx < input_buf.len() {
-            prompt_line.push(input_buf[idx] as char);
+            box_str.push(input_buf[idx] as char);
         } else {
-            prompt_line.push(' ');
+            box_str.push(' ');
         }
     }
-    prompt_line.push(']');
     let mode_hint = if focus_grid {
-        "  [TAB]=Edit Name  [Enter]=OK"
+        "]  [TAB]=Edit Name  [Enter]=OK"
     } else {
-        "  [TAB]=Select File"
+        "]  [TAB]=Select File          "
     };
-    prompt_line.push_str(mode_hint);
 
     hal_console_locate(prompt_row, 1);
     hal_console_putc(b'~');
     for _ in 0..left_pad {
         hal_console_putc(b' ');
     }
-    hal_console_puts(&prompt_line);
+    hal_console_set_attr(ATTR_INVERSE);
+    hal_console_puts(prompt_txt);
+    hal_console_set_attr(ATTR_NORMAL);
+    hal_console_puts(" [");
+    hal_console_puts(&box_str);
+    hal_console_puts(mode_hint);
     hal_console_clear_eol();
 
     if focus_grid {
         hal_console_set_cursor_vis(0);
     } else {
         let prompt_col =
-            (2 + left_pad + prompt_lbl.len() + (input_pos - scroll_off)) as u8;
+            (left_pad + prompt_txt.len() + 4 + (input_pos - scroll_off)) as u8;
         hal_console_locate(prompt_row, prompt_col);
         hal_console_set_cursor_vis(1);
     }
@@ -177,13 +181,9 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
     if mode == BROWSER_MODE_SAVE {
         let cur_name = buf_state().lock().unwrap().current_filename.clone();
         if !cur_name.is_empty() {
-            let base = cur_name
-                .rsplit('/')
-                .next()
-                .unwrap_or(&cur_name)
-                .as_bytes();
-            let copy_len = base.len().min(MAX_FILENAME_LEN - 1);
-            input_buf.extend_from_slice(&base[..copy_len]);
+            let bytes = cur_name.as_bytes();
+            let copy_len = bytes.len().min(MAX_FILENAME_LEN - 1);
+            input_buf.extend_from_slice(&bytes[..copy_len]);
             input_pos = input_buf.len();
         }
     }
@@ -257,14 +257,16 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
             cur_page = total_pages - 1;
         }
 
-        let prompt_lbl = match mode {
-            BROWSER_MODE_SAVE => "  Enter filename to save: [",
-            BROWSER_MODE_SAVE_BLOCK => "  Save block as filename: [",
-            BROWSER_MODE_INSERT => "  Insert file at cursor:  [",
-            _ => "  Enter filename to open: [",
+        let prompt_txt = match mode {
+            BROWSER_MODE_SAVE | BROWSER_MODE_SAVE_BLOCK => {
+                "Enter filename to save:"
+            }
+            BROWSER_MODE_INSERT => "Enter filename to insert:",
+            _ => "Enter filename to open:",
         };
-        let avail_box = (active_cols as usize)
-            .saturating_sub(left_pad + prompt_lbl.len() + 32);
+        let box_col = left_pad + prompt_txt.len() + 4;
+        let avail_box =
+            (active_cols as usize).saturating_sub(box_col + 32);
         let box_width = avail_box.clamp(20, 45);
 
         let double_rule = "=".repeat(rule_width);
@@ -333,9 +335,7 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
             for _ in 0..title_spaces {
                 hal_console_putc(b' ');
             }
-            hal_console_set_attr(ATTR_BOLD);
             hal_console_puts(&title);
-            hal_console_set_attr(ATTR_NORMAL);
             hal_console_clear_eol();
             cur_row += 1;
 
@@ -351,7 +351,7 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
                 for _ in 0..left_pad {
                     hal_console_putc(b' ');
                 }
-                hal_console_puts("  (No matching files found)");
+                hal_console_puts("[No files found in directory]");
                 hal_console_clear_eol();
                 cur_row += 1;
             } else {
@@ -361,10 +361,9 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
                     for _ in 0..left_pad {
                         hal_console_putc(b' ');
                     }
-                    hal_console_puts("  ");
                     for gc in 0..num_cols {
                         let idx = page_start + gr * num_cols + gc;
-                        if idx < files.len() {
+                        if idx < page_start + page_files_count {
                             let fname = &files[idx];
                             let max_text = col_width.saturating_sub(2).max(1);
                             let trunc_fn = if fname.len() > max_text {
@@ -414,7 +413,7 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
                     hal_console_putc(b' ');
                 }
                 let page_str = format!(
-                    "  [Page {}/{}]  <PgUp>/<PgDn>=Page",
+                    "[Page {}/{}]  <PgUp>/<PgDn>=Page",
                     cur_page + 1,
                     total_pages
                 );
@@ -436,7 +435,7 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
                     "CP/M"
                 };
                 let guide = format!(
-                    "  Format: [{}]   [^F]=Toggle Format",
+                    "Format: [{}]   [^F]=Toggle Format",
                     fmt_lbl
                 );
                 hal_console_puts(&guide);
@@ -450,7 +449,7 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
                 hal_console_putc(b' ');
             }
             hal_console_puts(
-                "  [ESC]=Cancel  Enter [path/][pattern] to list \
+                "[ESC]=Cancel  Enter [path/][pattern] to list \
                  (e.g. src/, *.c, *.txt)",
             );
             hal_console_clear_eol();

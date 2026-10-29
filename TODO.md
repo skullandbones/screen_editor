@@ -2881,7 +2881,7 @@ have been resolved and archived.
   buffer, WordStar / SE keybindings, `SE.CFG` parser, dynamic plugin discovery.
 - **Build Target**: `make se-rs` / `make se-rust` (produces `se-rs`, verified
   via `make test-rust`).
-- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.11 Resolved; 0 Open).
+- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.12 Resolved; 0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.6.1: Line Feed (`\n`, `0x0A`) Not Accepted as Enter in Modals**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, Section 8.3.
@@ -3220,6 +3220,61 @@ have been resolved and archived.
       `>[0] WORDCNT` items, a horizontal divider on `top + 6`, and canonical
       controls on `top + 7`. Validated via Steps 5, 9, 10, 11, and 12 of
       `tests/test_screen_tour.py --rust --silver`.
+  - [x] **Bug 2.6.12: Block Selection Zero-Length Solidification, File Browser
+    Padding/Prompts, `Ctrl+S` Save Browser Dispatch & Horizontal Pan Step
+    (`block.rs`, `ui_browser.rs`, `editor.rs`, `ui_render.rs`, `ui_modal.rs`)
+    [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 6.2, 7.5–7.8, 9.1–9.3, 15.7;
+      `tests/silver_linux_screen_tour.txt` (Steps 6, 13, 15, 16, 17).
+    - *Issue*: In `ports/rust/src/block.rs`, `ports/rust/src/ui_browser.rs`,
+      `ports/rust/src/editor.rs`, `ports/rust/src/ui_render.rs`, and
+      `ports/rust/src/ui_modal.rs`:
+      1. *Zero-Length Block Cancelled in `solidify_block()`
+         (`block.rs:89-107`)*: `solidify_block()` cancels the selection when
+         `norm_start_row == norm_end_row && norm_start_col == norm_end_col`.
+         When `Ctrl+S` or `Ctrl+O` is pressed on a 0-char active selection
+         (Step 15 of `test_screen_tour.py`), `solidify_block()` cancels the
+         block and falls through to normal document save or ignores the block,
+         cascading into Steps 15, 16, and 17.
+      2. *File Browser Extra 2-Space Indentation, Non-Canonical Save Block /
+         Insert Prompts, and Directory Stripping on Pre-fill
+         (`ui_browser.rs:107-460`)*: `ui_browser_workspace()` outputs `"  "` in
+         addition to `left_pad` (`2` spaces on 80x24) on grid and footer rows,
+         uses `"Save block as filename:"` and `"Insert file at cursor:"`
+         instead of canonical `"Enter filename to save:"` and
+         `"Enter filename to insert:"`, omits trailing spaces on
+         `"]  [TAB]=Select File          "`, and strips directory paths from
+         `current_filename` when pre-filling the Save box.
+      3. *`Ctrl+S` Bypasses Save File Browser When `has_name` Is True
+         (`editor.rs:708-735` & `ui_render.rs:553-559`)*: Pressing `Ctrl+S` on a
+         named document saves silently without opening
+         `ui_browser_save_dialog()`, and saving from Splash (`'s'`) omits the
+         `"Save Complete"` modal.
+      4. *Horizontal Pan Jumps to `[Pan +80]` Instead of `+40` Quanta
+         (`editor.rs:95-136`)*: `update_horizontal_pan()` computes
+         `((vis_col - 1) / 40) * 40`, jumping to `80` when `vis_col = 94` or
+         `100` on an 80-column screen even though `view_left_col = 40` already
+         contains columns `40..119`, failing `test_bug_2_4_16` and
+         `test_bug_2_4_54`.
+    - *Required Fix*: Remove the zero-length cancellation in `solidify_block()`
+      in `ports/rust/src/block.rs`, align `ui_browser_workspace()` padding,
+      prompt labels, and pre-fill handling in `ports/rust/src/ui_browser.rs`,
+      always open `ui_browser_save_dialog()` on `Ctrl+S` in
+      `ports/rust/src/editor.rs` (and show `"Save Complete"` from Splash in
+      `ui_render.rs` / `ui_modal.rs`), and advance `view_left_col` in `+40`
+      increments until `vis_col < view_left_col + cols` in
+      `update_horizontal_pan()`.
+    - *Resolution*: Removed the zero-length block cancellation check from
+      `solidify_block()` in `ports/rust/src/block.rs`, aligned file browser row
+      padding, inverse prompt labels (`"Enter filename to save:"`, `"Enter
+      filename to insert:"`), and path pre-fill in
+      `ports/rust/src/ui_browser.rs`, dispatched `ui_browser_save_dialog()` on
+      all `Ctrl+S` saves in `ports/rust/src/editor.rs` and showed `"Save
+      Complete"` on Splash saves in `ports/rust/src/ui_render.rs` and
+      `ports/rust/src/ui_modal.rs`, and updated `update_horizontal_pan()` in
+      `ports/rust/src/editor.rs` to advance in `+40` quanta. Validated via all
+      17 steps of `tests/test_screen_tour.py --rust --silver` and all 58 tests
+      in `tests/test_linux_native.py --rust`.
 
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5

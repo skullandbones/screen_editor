@@ -100,31 +100,31 @@ pub fn update_horizontal_pan() -> u8 {
 
     let mut b = buf_state().lock().unwrap();
     let old_pan = b.view_left_col;
-    let right_limit = b.view_left_col + cols.saturating_sub(1);
+    let mut view_right = b.view_left_col + cols;
 
-    let mut need_pan_right = false;
-    if vis_col > right_limit {
-        need_pan_right = true;
-    } else if vis_col == right_limit {
-        if (b.cur_col + 1) < b.active_line_buf.len() {
-            need_pan_right = true;
-        }
+    if vis_col == view_right.saturating_sub(1)
+        && b.cur_col < b.active_line_buf.len()
+        && (b.cur_col + 1) < b.active_line_buf.len()
+    {
+        b.view_left_col += pan_step;
+        view_right = b.view_left_col + cols;
     }
 
-    if need_pan_right {
-        b.view_left_col = ((vis_col.saturating_sub(1)) / pan_step) * pan_step;
-        if b.view_left_col == 0 {
-            b.view_left_col = pan_step;
-        }
-        if b.view_left_col + cols > MAX_LINE_CHARS {
-            b.view_left_col = MAX_LINE_CHARS.saturating_sub(cols);
-        }
-    } else if vis_col < b.view_left_col {
-        if vis_col == 0 {
-            b.view_left_col = 0;
-        } else {
+    while vis_col >= view_right {
+        b.view_left_col += pan_step;
+        view_right = b.view_left_col + cols;
+    }
+
+    if b.view_left_col + cols > MAX_LINE_CHARS {
+        b.view_left_col = MAX_LINE_CHARS.saturating_sub(cols);
+    }
+
+    if b.view_left_col > 0 && vis_col <= b.view_left_col {
+        if vis_col > 0 {
             b.view_left_col =
                 ((vis_col.saturating_sub(1)) / pan_step) * pan_step;
+        } else {
+            b.view_left_col = 0;
         }
     }
 
@@ -707,30 +707,19 @@ pub fn editor_handle_key(k: u8) {
             } else {
                 let (cr, _) = get_cur_pos();
                 pack_line(cr);
-                let (has_name, fmt) = {
-                    let b = buf_state().lock().unwrap();
-                    (!b.current_filename.is_empty(), b.file_format)
-                };
-                if !has_name {
-                    if let Some(fname) = ui_browser_save_dialog() {
-                        let fmt_now = buf_state().lock().unwrap().file_format;
-                        if file_save(Some(&fname), fmt_now) == 0 {
-                            render_all_lines();
-                            modal_notify_status(
-                                "Save Complete",
-                                "Document saved to disk.",
-                            );
-                        } else {
-                            render_all_lines();
-                        }
+                if let Some(fname) = ui_browser_save_dialog() {
+                    let fmt_now = buf_state().lock().unwrap().file_format;
+                    if file_save(Some(&fname), fmt_now) == 0 {
+                        render_all_lines();
+                        modal_notify_status(
+                            "Save Complete",
+                            "Document saved to disk.",
+                        );
                     } else {
                         render_all_lines();
                     }
-                } else if file_save(None, fmt) == 0 {
-                    modal_notify_status(
-                        "Save Complete",
-                        "Document saved to disk.",
-                    );
+                } else {
+                    render_all_lines();
                 }
             }
         }
