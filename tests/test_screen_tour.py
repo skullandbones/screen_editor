@@ -859,6 +859,9 @@ def main():
                         help="Record new golden reference tour file")
     parser.add_argument("--compare", type=str, default=None,
                         help="Validate against golden reference tour file")
+    parser.add_argument("--silver", action="store_true", default=False,
+                        help="Validate against silver Linux C native tour "
+                             "reference (tests/silver_linux_screen_tour.txt)")
 
     args = parser.parse_args()
 
@@ -879,11 +882,16 @@ def main():
     elif args.a68:
         target_prof = "a68"
 
+    compare_target = args.compare
+    if args.silver and not compare_target and not args.record:
+        compare_target = os.path.join(REPO_ROOT, "tests",
+                                      "silver_linux_screen_tour.txt")
+
     ok = run_tour(
         profile_name=target_prof,
         output_file=args.output,
         record_file=args.record,
-        compare_file=args.compare,
+        compare_file=compare_target,
     )
     sys.exit(0 if ok else 1)
 

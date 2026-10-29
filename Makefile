@@ -96,7 +96,7 @@ CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 	tests/test_editor_headless.py test-paging test-config test-32k \
 	test-cpm3 test-plugins test-beautifier test-popup test-slots \
 	test-plugin-cfg test-fatfs test-fatfs-slot test-fatfs-vfs \
-	test-fatfs-hook test-full clean
+	test-fatfs-hook test-full test-silver-tour record-silver-tour clean
 
 
 
@@ -432,10 +432,20 @@ test-tour: $(TARGET_LINUX)
 	python3 tests/test_screen_tour.py --linux \
 		--compare tests/golden_screen_tour.txt
 
+test-silver-tour: $(TARGET_LINUX)
+	@echo "==> Running tour regression against silver reference..."
+	python3 tests/test_screen_tour.py --linux --silver
+
 record-tour: image
 	@echo "==> Recording golden reference screen tour on CP/M SE.COM..."
 	python3 tests/test_screen_tour.py --cpm \
 		--record tests/golden_screen_tour.txt
+
+record-silver-tour: $(TARGET_LINUX)
+	@echo "==> Recording silver reference screen tour on Linux C native..."
+	python3 tests/test_screen_tour.py --linux \
+		--record tests/silver_linux_screen_tour.txt
+	ln -sf silver_linux_screen_tour.txt tests/silver_screen_tour.txt
 
 test-monkey: image
 	@echo "==> Running SE.COM drunken monkey chaos test suite..."
