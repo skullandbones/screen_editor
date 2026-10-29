@@ -2769,8 +2769,8 @@ have been resolved and archived.
       `"Config Status      : [Default (No SE.CFG found)]"`, and center footer
       `"[1-5]=Toggle Option   [S]=Save Config   [ESC]=Exit"`.
     - *Resolution*: 
-  - [ ] **Bug 2.4.64: Find & Replace Modal Dialog Footer Left-Border
-    Collision & Padding**:
+  - [x] **Bug 2.4.64: Find & Replace Modal Dialog Footer Left-Border
+    Collision & Padding [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3;
       `tests/golden_screen_tour.txt` (Steps 10, 11);
       `src/core/plugin_mgr.asm:4178`.
@@ -2786,7 +2786,9 @@ have been resolved and archived.
       `"[Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel"` (46 characters),
       yielding `pad = 1` and producing symmetric 1-character interior padding.
       For Replace, format as `"[Enter]=Replace [Tab]=Toggle Case [ESC]=Cancel"`.
-    - *Resolution*: 
+    - *Resolution*: Updated Find footer to 46-character string with 2 spaces
+      after Find in `src/core/search.c`, yielding 1-character symmetric padding
+      inside the 50x7 modal box matching canonical `golden_screen_tour.txt`. 
   - [ ] **Bug 2.4.65: Save Changes Confirmation Modal Button Bar Centering
     Offset**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3, 11;
