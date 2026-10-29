@@ -31,8 +31,6 @@ pub fn editor_apply_winch() {
         let r = if nr >= ROWS_24 { nr } else { ROWS_24 };
         let c = if nc >= COLS_80 { nc } else { COLS_80 };
         set_active_dims(r, c);
-    } else if nc >= COLS_120 && nr >= ROWS_40 {
-        set_active_dims(ROWS_40, COLS_120);
     } else if cfg.screen_mode == MODE_120X40 {
         set_active_dims(ROWS_40, COLS_120);
     } else {

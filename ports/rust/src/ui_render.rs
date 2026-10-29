@@ -408,22 +408,8 @@ pub fn show_splash_screen() {
                 "Active Screen : [80x24 (Classic Terminal)]"
             };
 
-            let ram_line = match cfg.ramdrive_mode {
-                RAMDRV_MODE_DISABLED => "RAM Drive     : [None Detected]",
-                RAMDRV_MODE_OVERWRITE => {
-                    "RAM Drive (A:): [Overwritten (Max RAM)]"
-                }
-                RAMDRV_MODE_HIBERNATE => {
-                    "RAM Drive (A:): [Hibernated (Temp Image)]"
-                }
-                _ => "RAM Drive (A:): [Preserved (Active)]",
-            };
-
-            let plug_line = match cfg.plugin_mode {
-                PLUGIN_MODE_DISABLED => "Plugin System : [Disabled]",
-                PLUGIN_MODE_ONDEMAND => "Plugin System : [On Demand]",
-                _ => "Plugin System : [Operational]",
-            };
+            let ram_line = "RAM Drive     : [None Detected]";
+            let plug_line = "Plugin System : [Builtin]";
 
             let lines_line = if cfg.lines_mode != 0 {
                 "Max Lines     : [32,768 lines]"
@@ -517,15 +503,6 @@ pub fn show_splash_screen() {
                 set_exit_flag(1);
                 return;
             }
-            need_render = true;
-        } else if k == b'h'
-            || k == b'H'
-            || k == b'?'
-            || k == KEY_CTRL_K
-        {
-            show_help_screen();
-            set_is_splash_screen(1);
-            hal_console_set_cursor_vis(0);
             need_render = true;
         } else if k == b'm' || k == b'M' {
             show_mem_info_screen();
@@ -636,7 +613,7 @@ const ABOUT_LINES: [&str; 9] = [
     "        version 1.1.7 (2026-10-27) (Rust)",
     "                 by Dean Jenkins",
     "",
-    "Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
+    "  Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
     "",
     "   Open source software under the MIT License",
     "",

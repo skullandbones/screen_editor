@@ -2881,7 +2881,7 @@ have been resolved and archived.
   buffer, WordStar / SE keybindings, `SE.CFG` parser, dynamic plugin discovery.
 - **Build Target**: `make se-rs` / `make se-rust` (produces `se-rs`, verified
   via `make test-rust`).
-- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.6 Resolved; 0 Open).
+- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.9 Resolved; 0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.6.1: Line Feed (`\n`, `0x0A`) Not Accepted as Enter in Modals**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, Section 8.3.
@@ -3083,6 +3083,45 @@ have been resolved and archived.
       for Native screen mode. Expanded `MAX_FILENAME_LEN` to 256 in
       `ports/rust/src/config.rs`. Validated via
       `tests/test_long_filenames_and_native_browser.py --rust`.
+  - [x] **Bug 2.6.9: Splash Screen Linux Diagnostics, Undocumented Help Key
+    Intercept, Default 80x24 Geometry Override & About Row 12 Centering
+    [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.2, 7.12, 14.1, 14.8, 15.1,
+      15.2.
+    - *Issue*: In `ports/rust/src/ui_render.rs` and `ports/rust/src/editor.rs`:
+      1. *Non-Canonical Linux Splash Diagnostics*: `show_splash_screen()`
+         (`ui_render.rs:414-426`) formats CP/M `RAM Drive (A:): [...]` and
+         `Plugin System : [Operational]`/`[Disabled]`/`[On Demand]` instead of
+         canonical Linux native `"RAM Drive     : [None Detected]"` and
+         `"Plugin System : [Builtin]"` (Section 14.8, Section 15.1.4).
+      2. *Undocumented Help Keys on Splash Screen*: `show_splash_screen()`
+         (`ui_render.rs:521-529`) intercepts `h`, `H`, `?`, and `Ctrl+K` to open
+         `show_help_screen()`, violating Section 7.2 (`test_bug_2_4_9` and
+         `test_bug_2_4_55`).
+      3. *Default 80x24 Geometry Overridden by Wide Host PTY*:
+         `editor_apply_winch()` (`editor.rs:34-35`) checks
+         `else if nc >= COLS_120 && nr >= ROWS_40` before checking
+         `cfg.screen_mode == MODE_120X40`, overriding the default `80x24` mode
+         whenever the host PTY is $\ge 120 \times 40$ (`test_bug_2_4_59`).
+      4. *About Screen Row 12 AI Attribution Indentation*: `ABOUT_LINES[4]`
+         (`ui_render.rs:639`) omits the 2 leading spaces required inside the
+         48-column centered block (`"  Google Antigravity 2.26.0 & Gemini 3.8
+         FLASH"`), shifting Row 12 left by 2 columns (`Col 17` instead of
+         `Col 19`) and failing Step 2 of `tests/test_screen_tour.py --rust
+         --silver`.
+    - *Required Fix*: Set `ram_line = "RAM Drive     : [None Detected]"` and
+      `plug_line = "Plugin System : [Builtin]"` in `show_splash_screen()`,
+      remove the `h`/`H`/`?`/`Ctrl+K` branch from `show_splash_screen()`,
+      respect `cfg.screen_mode` in `editor_apply_winch()`, and indent
+      `ABOUT_LINES[4]` by 2 spaces in `ports/rust/src/ui_render.rs`.
+    - *Resolution*: Updated `show_splash_screen()` and `ABOUT_LINES` in
+      `ports/rust/src/ui_render.rs` and `editor_apply_winch()` in
+      `ports/rust/src/editor.rs` to display `"RAM Drive     : [None Detected]"`
+      and `"Plugin System : [Builtin]"`, ignore undocumented `?`/`h`/`H`/`^K`
+      keys on Splash, preserve default `80x24` geometry on wide PTYs unless
+      `MODE_NATIVE` or `MODE_120X40` is active, and center `ABOUT_LINES[4]` at
+      column 19. Validated via `tests/test_screen_tour.py --rust --silver`
+      Steps 1–2 and `tests/test_linux_native.py --rust`.
 
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
