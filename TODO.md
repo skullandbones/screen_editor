@@ -3092,7 +3092,7 @@ have been resolved and archived.
   `SE.CFG` reader/writer, modular Python plugins.
 - **Build Target**: `make se-py` (verified via `make test-py`).
 - **Status**: Active / 4 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
-  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.92–2.7.94 Resolved; Bugs 2.7.45, 2.7.64,
+  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.92–2.7.97 Resolved; Bugs 2.7.45, 2.7.64,
   2.7.72 Rejected; 4 Open: 2.7.88–2.7.91).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.7.1: Unreachable File Save (Ctrl+S) Due to Dispatch Collision**:
@@ -4456,6 +4456,43 @@ have been resolved and archived.
          displayed native dimensions in the status bar in
          `ports/python/se/ui.py` and `ports/python/se/editor.py`. Validated via
          `tests/test_long_filenames_and_native_browser.py --python`.
+  - [x] **Bug 2.7.97: Screen Tour Modal Dialog Geometry (50x7) & Status Bar
+    Field 4 Selection Metrics [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 8.3;
+      `tests/silver_linux_screen_tour.txt` (Steps 11, 12, 14, 17).
+    - *Issue*: In `ports/python/se/modal.py`, `ports/python/se/editor.py`, and
+      `ports/python/se/ui.py`:
+      1. *Replace Step 1 Dialog*: `Editor.action_replace()` opens a 52x8
+         `show_input(title="Search and Replace", ...)` dialog instead of the
+         canonical 50x7 `Find Text` dialog (`show_find_dialog()`) with
+         `[Tab]=Toggle Case`.
+      2. *Goto Line & Confirm Dialog Geometry*: `ModalDialog.show_input()` and
+         `ModalDialog.show_confirm()` render 52x8 boxes with an extra blank
+         row before the footer instead of canonical 50x7 boxes, and
+         `Editor.action_goto_line()` uses `"Enter target line number to jump
+         to"`, `max_len=20`, and `"[Enter]=Confirm      [ESC]=Cancel"` instead
+         of `"Enter line number to jump to"`, `max_len=5`, and
+         `"[Enter]=Goto Line     [ESC]=Cancel"`.
+      3. *Status Bar Field 4 & Field 5 Indicators*: `UIRenderer.render_status_bar`
+         places `[SEL]`, `[BLK LOCK]`, and `[Pan +<N>]` inside Field 5 instead
+         of rendering `Sel: <N> char(s)/line(s)`, `Block: <N> char(s)/line(s)`,
+         and `[Pan +<N>]` in Field 4 while keeping Field 5 fixed-width.
+    - *Required Fix*: Update `show_confirm()` and `show_input()` in
+      `ports/python/se/modal.py` to canonical 50x7 geometry; update
+      `action_replace()` and `action_goto_line()` in `ports/python/se/editor.py`
+      to use canonical prompts and footers; and update `render_status_bar()` in
+      `ports/python/se/ui.py` to render selection, block, and pan indicators in
+      Field 4.
+    - *Resolution*: Updated `show_confirm()` and `show_input()` in
+      `ports/python/se/modal.py` to 50x7 geometry (`width = 50, height = 7`, 5
+      interior lines), updated `action_replace()` Step 1 to invoke
+      `show_find_dialog()` and `action_goto_line()` to pass canonical 5-char
+      input and options text in `ports/python/se/editor.py`, and updated
+      `render_status_bar()` in `ports/python/se/ui.py` to format `Sel:`,
+      `Block:`, and `[Pan +<N>]` in Field 4 while preserving fixed-width
+      Field 5. Validated via `tests/test_screen_tour.py --python --silver`
+      (17/17 steps) and `test_bug_2_7_97_screen_tour_modals_and_status_bar_parity`
+      in `ports/python/tests/test_editor.py`.
 
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,

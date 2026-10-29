@@ -125,8 +125,8 @@ class ModalDialog:
         Display a Tier 2 query modal (e.g. Save Changes, Overwrite).
         Returns 'y'/'Y', 'n'/'N', or None on ESC.
         """
-        width = 52
-        height = 8
+        width = 50
+        height = 7
         top, left = self.compute_popup_pos(width, height)
 
         lines = [
@@ -134,7 +134,6 @@ class ModalDialog:
             "---",
             desc,
             query,
-            "",
             options_text,
         ]
         self.draw_box(top, left, width, lines)
@@ -203,8 +202,8 @@ class ModalDialog:
         Display a Tier 2 single-line text input modal (e.g. Goto Line, Find).
         Returns entered text or None on ESC.
         """
-        width = 52
-        height = 8
+        width = 50
+        height = 7
         top, left = self.compute_popup_pos(width, height)
 
         buf = list(initial_text[:max_len])
@@ -212,7 +211,6 @@ class ModalDialog:
 
         while True:
             # Format input line: "Label: [  text  ]"
-            input_box_w = max_len + 2
             field = "".join(buf).ljust(max_len)
             query_line = f"{label} [{field}]"
 
@@ -221,7 +219,6 @@ class ModalDialog:
                 "---",
                 desc,
                 query_line,
-                "",
                 options_text,
             ]
             self.draw_box(top, left, width, lines)

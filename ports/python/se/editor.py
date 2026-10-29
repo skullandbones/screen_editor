@@ -305,8 +305,10 @@ class Editor:
         """Prompt for line number in Tier 2 modal and jump cursor."""
         ans = self.modal.show_input(
             title="Goto Line",
-            desc="Enter target line number to jump to",
+            desc="Enter line number to jump to",
             label="Goto line:",
+            max_len=5,
+            options_text="[Enter]=Goto Line     [ESC]=Cancel",
         )
         if ans and ans.strip().isdigit():
             target_line = int(ans.strip())
@@ -420,12 +422,11 @@ class Editor:
 
     def action_replace(self):
         """Search and replace prompt workflow."""
-        find_q = self.modal.show_input(
-            title="Search and Replace",
-            desc="Enter search string to match",
-            label="Find:",
+        find_q, case_sens = self.modal.show_find_dialog(
             initial_text=self.search_query,
+            initial_case_sensitive=self.case_sensitive,
         )
+        self.case_sensitive = case_sens
         if not find_q:
             return
         self.search_query = find_q
@@ -436,7 +437,7 @@ class Editor:
             desc="Enter replacement text to substitute for match",
             label="Replace with:",
             initial_text=self.replace_query,
-            options_text="[Enter]=Confirm      [ESC]=Cancel",
+            options_text="[Enter]=Replace     [ESC]=Cancel",
         )
         if rep_q is None:
             return

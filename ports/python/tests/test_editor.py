@@ -143,9 +143,9 @@ class TestEditor(unittest.TestCase):
         )
 
     def test_modal_dialog_framing_layout(self):
-        """Step 5: Verify modal dialog framing and 8-row height (Bug 2.7.6)."""
+        """Step 5: Verify modal dialog framing and 7-row height (Bug 2.7.6)."""
         print(
-            "[*] Step 5: Testing modal dialog framing and 8-row layout...",
+            "[*] Step 5: Testing modal dialog framing and 7-row layout...",
             flush=True,
         )
         captured_boxes = []
@@ -162,11 +162,11 @@ class TestEditor(unittest.TestCase):
         )
         self.assertEqual(ans, "y")
         self.assertEqual(len(captured_boxes), 1)
-        _, _, _, lines = captured_boxes[0]
-        # 6 lines + 2 borders = 8 rows total
-        self.assertEqual(len(lines), 6)
-        self.assertEqual(lines[4], "")  # Empty row before options
-        self.assertIn("[Y]es", lines[5])
+        _, _, width, lines = captured_boxes[0]
+        # 5 lines + 2 borders = 7 rows total, 50 cols wide
+        self.assertEqual(width, 50)
+        self.assertEqual(len(lines), 5)
+        self.assertIn("[Y]es", lines[4])
 
         # Test show_input (Archetype C)
         captured_boxes.clear()
@@ -176,13 +176,13 @@ class TestEditor(unittest.TestCase):
         )
         self.assertEqual(res, "")
         self.assertEqual(len(captured_boxes), 1)
-        _, _, _, lines = captured_boxes[0]
-        self.assertEqual(len(lines), 6)
-        self.assertEqual(lines[4], "")  # Empty row before options
-        self.assertIn("[Enter]=Confirm", lines[5])
+        _, _, width, lines = captured_boxes[0]
+        self.assertEqual(width, 50)
+        self.assertEqual(len(lines), 5)
+        self.assertIn("[Enter]=Confirm", lines[4])
 
         print(
-            "[+] Step 5: Modal dialog framing and 8-row layout verified.",
+            "[+] Step 5: Modal dialog framing and 7-row layout verified.",
             flush=True,
         )
 
@@ -375,8 +375,7 @@ class TestEditor(unittest.TestCase):
 
         status_texts = [w for w in written if not w.startswith("\x1b")]
         self.assertEqual(len(status_texts[0]), 80)
-        self.assertIn("^K: Editor keys |", status_texts[0])
-        self.assertIn("[SEL]", status_texts[0])
+        self.assertIn("| Sel: 5 chars    |", status_texts[0])
 
         # Multi-line selection (dynamic follows cursor)
         written.clear()
@@ -387,8 +386,7 @@ class TestEditor(unittest.TestCase):
 
         status_texts_multi = [w for w in written if not w.startswith("\x1b")]
         self.assertEqual(len(status_texts_multi[0]), 80)
-        self.assertIn("^K: Editor keys |", status_texts_multi[0])
-        self.assertIn("[SEL]", status_texts_multi[0])
+        self.assertIn("| Sel: 3 lines    |", status_texts_multi[0])
 
         # Solidified block (uses block_end_row / block_end_col)
         written.clear()
@@ -399,8 +397,7 @@ class TestEditor(unittest.TestCase):
 
         status_texts_solid = [w for w in written if not w.startswith("\x1b")]
         self.assertEqual(len(status_texts_solid[0]), 80)
-        self.assertIn("^K: Editor keys |", status_texts_solid[0])
-        self.assertIn("[BLK LOCK]", status_texts_solid[0])
+        self.assertIn("| Block: 3 lines  |", status_texts_solid[0])
 
         print(
             "[+] Step 11: Status bar block indicators verified without spill.",
@@ -654,26 +651,26 @@ class TestEditor(unittest.TestCase):
         )
         self.assertEqual(len(captured), 1)
         top, left, width = captured[-1]
-        self.assertEqual(width, 52)
-        # On 80-col screen, left should be (80 - 52) // 2 + 1 = 15
-        self.assertEqual(left, 15)
+        self.assertEqual(width, 50)
+        # On 80-col screen, left should be (80 - 50) // 2 + 1 = 16
+        self.assertEqual(left, 16)
 
-        # On 120-col screen, left should be (120 - 52) // 2 + 1 = 35
+        # On 120-col screen, left should be (120 - 50) // 2 + 1 = 36
         self.editor.terminal.cols = 120
         self.editor.terminal.rows = 40
         self.editor.modal.show_confirm(
             title="Save", desc="Unsaved edits", query="Save?"
         )
         top, left, width = captured[-1]
-        self.assertEqual(width, 52)
-        self.assertEqual(left, 35)
+        self.assertEqual(width, 50)
+        self.assertEqual(left, 36)
 
         # 2. Text input modal (Archetype C)
         self.editor.terminal.get_key = MagicMock(return_value="\r")
         self.editor.modal.show_input(
             title="Goto", desc="Jump line", label="Line:"
         )
-        self.assertEqual(captured[-1][2], 52)
+        self.assertEqual(captured[-1][2], 50)
 
         # 3. Find dialog (Archetype C with toggle, canonical 50-col)
         self.editor.modal.show_find_dialog(initial_text="test")
@@ -1392,10 +1389,7 @@ class TestEditor(unittest.TestCase):
         self.editor.renderer.render_status_bar(self.editor.buffer)
         t1 = [w for w in written if not w.startswith("\x1b")][0]
         self.assertEqual(len(t1), 80)
-        self.assertIn("^K: Editor keys |", t1)
-        self.assertIn("[SEL]", t1)
-        self.assertNotIn("[BLK LOCK]", t1)
-        self.assertNotIn("Sel:", t1)
+        self.assertIn("| Sel: 6 chars    |", t1)
 
         # 3. Solidified block active (block_active == 2)
         written.clear()
@@ -1405,10 +1399,7 @@ class TestEditor(unittest.TestCase):
         self.editor.renderer.render_status_bar(self.editor.buffer)
         t2 = [w for w in written if not w.startswith("\x1b")][0]
         self.assertEqual(len(t2), 80)
-        self.assertIn("^K: Editor keys |", t2)
-        self.assertIn("[BLK LOCK]", t2)
-        self.assertNotIn("[SEL]", t2)
-        self.assertNotIn("Block:", t2)
+        self.assertIn("| Block: 6 chars  |", t2)
 
         # 4. Horizontal pan indicator (pan_col > 0) on 80x24
         written.clear()
@@ -1417,8 +1408,7 @@ class TestEditor(unittest.TestCase):
         self.editor.renderer.render_status_bar(self.editor.buffer)
         t3 = [w for w in written if not w.startswith("\x1b")][0]
         self.assertEqual(len(t3), 80)
-        self.assertIn("^K: Editor keys |", t3)
-        self.assertIn("[Pan +40]", t3)
+        self.assertIn("| [Pan +40]       |", t3)
 
         # 5. Pan and block mode flag simultaneously on 120x40
         written.clear()
@@ -1432,9 +1422,7 @@ class TestEditor(unittest.TestCase):
         )
         t4 = [w for w in written if not w.startswith("\x1b")][0]
         self.assertEqual(len(t4), 120)
-        self.assertIn("^K: Editor keys |", t4)
-        self.assertIn("[Pan +40]", t4)
-        self.assertIn("[BLK LOCK]", t4)
+        self.assertIn("| Block: 6 chars  |", t4)
 
         print(
             "[+] Step 33: Field 4 invariance & Field 5 flags verified.",
@@ -2585,7 +2573,7 @@ class TestEditor(unittest.TestCase):
         self.assertIn("| very_long_docu |", bar)
         self.assertIn("Line    2/2    Col 3   |", bar)
 
-        # 2. With [Pan +40] and [SEL]: Field 5 never clipped
+        # 2. With [Pan +40] and active selection: Field 5 remains fixed-width
         written.clear()
         self.editor.buffer.pan_col = 40
         self.editor.buffer.block_active = 1
@@ -2594,7 +2582,8 @@ class TestEditor(unittest.TestCase):
         )
         bar_flags = [w for w in written if not w.startswith("\x1b")][0]
         self.assertEqual(len(bar_flags), 80)
-        self.assertIn("Line 2/2 Col 3 [Pan +40] [SEL] |", bar_flags)
+        self.assertIn("Line    2/2    Col 3   |", bar_flags)
+        self.assertIn("| Sel: 2 lines    |", bar_flags)
 
         print(
             "[+] Step 56: Status bar Field 1 14-char truncation verified.",
@@ -3045,6 +3034,68 @@ class TestEditor(unittest.TestCase):
 
         print(
             "[+] Step 63: About version, attribution & centering verified.",
+            flush=True,
+        )
+
+    def test_bug_2_7_97_screen_tour_modals_and_status_bar_parity(self):
+        """Step 64: Verify Screen Tour modals and status bar (Bug 2.7.97)."""
+        print(
+            "[*] Step 64: Testing Screen Tour modals & status bar parity...",
+            flush=True,
+        )
+        captured_boxes = []
+
+        def mock_draw_box(top, left, width, lines):
+            captured_boxes.append((top, left, width, list(lines)))
+
+        self.editor.modal.draw_box = mock_draw_box
+        self.editor.terminal.cols = 80
+        self.editor.terminal.rows = 24
+
+        # 1. Replace Step 1 opens canonical 50x7 Find Text dialog
+        self.editor.terminal.get_key = MagicMock(return_value="\x1b")
+        self.editor.action_replace()
+        self.assertEqual(len(captured_boxes), 1)
+        top, left, width, lines = captured_boxes[0]
+        self.assertEqual((top, left, width), (9, 16, 50))
+        self.assertEqual(len(lines), 5)
+        self.assertEqual(lines[0], "Find Text")
+        self.assertEqual(
+            lines[4], "[Enter]=Find   [Tab]=Toggle Case   [ESC]=Cancel"
+        )
+
+        # 2. Goto Line opens canonical 50x7 Goto Line dialog
+        captured_boxes.clear()
+        self.editor.terminal.get_key = MagicMock(return_value="\x1b")
+        self.editor.action_goto_line()
+        self.assertEqual(len(captured_boxes), 1)
+        top, left, width, lines = captured_boxes[0]
+        self.assertEqual((top, left, width), (9, 16, 50))
+        self.assertEqual(len(lines), 5)
+        self.assertEqual(lines[0], "Goto Line")
+        self.assertEqual(lines[2], "Enter line number to jump to")
+        self.assertIn("Goto line: [     ]", lines[3])
+        self.assertEqual(lines[4], "[Enter]=Goto Line     [ESC]=Cancel")
+
+        # 3. Unsaved modifications confirm dialog is canonical 50x7
+        captured_boxes.clear()
+        self.editor.buffer.modified = True
+        self.editor.terminal.get_key = MagicMock(return_value="\x1b")
+        res = self.editor.action_close_file(to_splash=False)
+        self.assertFalse(res)
+        self.assertEqual(len(captured_boxes), 1)
+        top, left, width, lines = captured_boxes[0]
+        self.assertEqual((top, left, width), (9, 16, 50))
+        self.assertEqual(len(lines), 5)
+        self.assertEqual(lines[0], "Unsaved Modifications")
+        self.assertEqual(
+            lines[2], "Any unsaved edits will be lost if discarded."
+        )
+        self.assertEqual(lines[3], "Save changes?")
+        self.assertEqual(lines[4], "[Y]es      [N]o      [ESC]=Cancel")
+
+        print(
+            "[+] Step 64: Screen Tour modals & status bar parity verified.",
             flush=True,
         )
 

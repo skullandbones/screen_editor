@@ -58,55 +58,58 @@ class UIRenderer:
         fmt_str = "CP/M " if buf.format_cpm else "Linux"
         fmt_field = f" {fmt_str} |"
 
-        # Field 4 (Help Hint / Context, 18 chars)
+        # Field 4 (Dynamic Context / Mode, 18 chars: 15 chars content + ' |')
         if not is_editor:
             help_field = "                 |"
+        elif buf.block_active == 1:
+            r1, c1, r2, c2 = buf.get_normalized_block()
+            if r1 == r2:
+                chars = c2 - c1
+                unit = "char" if chars == 1 else "chars"
+                metric = f"Sel: {chars} {unit}"
+            else:
+                lines_spanned = r2 - r1 + (1 if c2 > 0 else 0)
+                unit = "line" if lines_spanned == 1 else "lines"
+                metric = f"Sel: {lines_spanned} {unit}"
+            help_field = f" {metric:<15.15} |"
+        elif buf.block_active == 2:
+            r1, c1, r2, c2 = buf.get_normalized_block()
+            if r1 == r2:
+                chars = c2 - c1
+                if chars >= 100:
+                    metric = f"Block: {chars}c"
+                else:
+                    unit = "char" if chars == 1 else "chars"
+                    metric = f"Block: {chars} {unit}"
+            else:
+                lines_spanned = r2 - r1 + (1 if c2 > 0 else 0)
+                if lines_spanned >= 100:
+                    metric = f"Block: {lines_spanned}L"
+                else:
+                    unit = "line" if lines_spanned == 1 else "lines"
+                    metric = f"Block: {lines_spanned} {unit}"
+            help_field = f" {metric:<15.15} |"
+        elif buf.pan_col > 0:
+            metric = f"[Pan +{buf.pan_col}]"
+            help_field = f" {metric:<15.15} |"
         elif getattr(buf, "overwrite_mode", False):
             help_field = " Overwrite mode  |"
         else:
             help_field = " ^K: Editor keys |"
 
-        # Cursor, pan position, and block mode field (Field 5)
+        # Field 5 (Fixed Cursor Coordinates, 24 chars: 22 chars content + ' |')
         cur_line = buf.cursor_row + 1
         tot_lines = buf.total_lines
         cur_col = buf.get_visual_col()
-        pan_str = f" [Pan +{buf.pan_col}]" if buf.pan_col > 0 else ""
-        if buf.block_active == 1:
-            blk_str = " [SEL]"
-        elif buf.block_active == 2:
-            blk_str = " [BLK LOCK]"
-        else:
-            blk_str = ""
-
         pos_field = (
             f" Line {cur_line:>4}/{tot_lines:<4} "
-            f"Col {cur_col:<3}{pan_str}{blk_str} |"
+            f"Col {cur_col:<3} |"
         )
 
         # Assemble full status bar content
         core = (
             f"{name_field}{geom_field}{fmt_field}{help_field}{pos_field}"
         )
-
-        # In 80-col mode with mode flags, compact column spacing if needed
-        if len(core) > cols and (pan_str or blk_str):
-            compact_pos = (
-                f" Line {cur_line}/{tot_lines} "
-                f"Col {cur_col}{pan_str}{blk_str} |"
-            )
-            compact_geom = f" {geometry_str} |"
-            compact_core = (
-                f"{name_field}{compact_geom}{fmt_field}"
-                f"{help_field}{compact_pos}"
-            )
-            if len(compact_core) > cols:
-                max_n = max(4, 14 - (len(compact_core) - cols))
-                short_name = f"| {raw_name:<{max_n}.{max_n}} |"
-                compact_core = (
-                    f"{short_name}{compact_geom}{fmt_field}"
-                    f"{help_field}{compact_pos}"
-                )
-            core = compact_core
 
         # Pad or center across terminal width
         if len(core) < cols:
