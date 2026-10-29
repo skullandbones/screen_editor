@@ -831,51 +831,88 @@ void show_about_screen(void)
     show_tier1_screen(s_about_lines, 9, 48, PLUG_CTX_ABOUT);
 }
 
-static const char *s_cfg_lines[11] = {
-    "SE - Configuration Manager",
-    "",
-    NULL,
-    "",
-    NULL,
-    NULL,
-    NULL,
-    NULL,
-    NULL,
-    "",
-    "[1-5]=Toggle Option  [S]=Save Config  [ESC]=Exit"
-};
+static char s_cfg_line_bufs[11][80];
+static const char *s_cfg_lines[11];
 
 static void render_config_content(void)
 {
-    s_cfg_lines[2] = s_cfg_saved_flag ?
-        "Config Status: Saved to local drive" :
+    uint8_t title_pad, opt_pad, foot_pad;
+    size_t i;
+    const char *status_val;
+    const char *geom_val;
+    const char *ram_val;
+    const char *lines_val;
+    const char *tab_val;
+    const char *plug_val;
+
+    title_pad = (g_active_cols > 33)
+        ? (uint8_t)((g_active_cols - 1 - 32) / 2) : 1;
+    opt_pad = (g_active_cols > 60)
+        ? (uint8_t)((g_active_cols - 59) / 2) : 1;
+    foot_pad = (g_active_cols > 50)
+        ? (uint8_t)(((g_active_cols - 1 - 49) / 2) - 1) : 1;
+
+    status_val = s_cfg_saved_flag ?
+        "[Saved to local drive (SE.CFG)]" :
         (g_config_loaded ?
-         "Config Status: Loaded from SE.CFG" :
-         "Config Status: Defaults");
-    s_cfg_lines[4] = (g_config.screen_mode == MODE_120X40) ?
-        "1. Screen Geometry  : 120x40" :
-        "1. Screen Geometry  : 80x24";
-    s_cfg_lines[5] = (g_config.ramdrive_mode == RAMDRV_MODE_ENABLED) ?
-        "2. RAM Drive Mode   : Overwrite" :
+         "[Loaded from local drive (SE.CFG)]" :
+         "[Default (No SE.CFG found)]");
+
+    geom_val = (g_config.screen_mode == MODE_120X40) ?
+        "[120x40 (Modern Default)]" :
+        "[80x24 (Classic Terminal)]";
+
+    ram_val = (g_config.ramdrive_mode == RAMDRV_MODE_ENABLED) ?
+        "[Overwrite]" :
         ((g_config.ramdrive_mode == RAMDRV_MODE_HIBERNATE) ?
-         "2. RAM Drive Mode   : Hibernate" :
-         "2. RAM Drive Mode   : Protected");
-    s_cfg_lines[6] = (g_config.lines_mode == 1) ?
-        "3. Max Doc Lines   : [32K (32,768 Lines)]" :
-        "3. Max Doc Lines   : [16K (16,384 Lines)]";
-    s_cfg_lines[7] = (g_config.tab_width == 8) ?
-        "4. Tab Width        : 8" :
-        "4. Tab Width        : 4";
+         "[Hibernate]" :
+         "[Protected]");
+
+    lines_val = (g_config.lines_mode == 1) ?
+        "[32K (32,768 Lines)]" :
+        "[16K (16,384 Lines)]";
+
+    tab_val = (g_config.tab_width == 8) ?
+        "[8 Spaces (Default)]" :
+        "[4 Spaces]";
+
 #ifdef __CPM__
-    s_cfg_lines[8] = (g_config.plugin_mode == PLUGIN_MODE_ONDEMAND) ?
-        "5. Plugin Manager   : Demand" :
+    plug_val = (g_config.plugin_mode == PLUGIN_MODE_ONDEMAND) ?
+        "[On Demand (Load When Used)]" :
         ((g_config.plugin_mode == PLUGIN_MODE_DISABLED) ?
-         "5. Plugin Manager   : Disabled" :
-         "5. Plugin Manager   : Autoload");
+         "[Disabled (Do Not Load)]" :
+         "[Autoload (Startup Load)]");
 #else
-    s_cfg_lines[8] = "5. Plugin Manager   : Builtin";
+    plug_val = "[Builtin]";
 #endif
-    render_tier1_workspace_screen(s_cfg_lines, 11, 48);
+
+    snprintf(s_cfg_line_bufs[0], sizeof(s_cfg_line_bufs[0]),
+             "%*s%s", (int)title_pad, "",
+             "SE - Screen Editor Configuration");
+    s_cfg_line_bufs[1][0] = '\0';
+    snprintf(s_cfg_line_bufs[2], sizeof(s_cfg_line_bufs[2]),
+             "%*sConfig Status      : %s", (int)opt_pad, "", status_val);
+    s_cfg_line_bufs[3][0] = '\0';
+    snprintf(s_cfg_line_bufs[4], sizeof(s_cfg_line_bufs[4]),
+             "%*s1. Screen Geometry : %s", (int)opt_pad, "", geom_val);
+    snprintf(s_cfg_line_bufs[5], sizeof(s_cfg_line_bufs[5]),
+             "%*s2. RAM Drive Mode   : %s", (int)opt_pad, "", ram_val);
+    snprintf(s_cfg_line_bufs[6], sizeof(s_cfg_line_bufs[6]),
+             "%*s3. Max Doc Lines   : %s", (int)opt_pad, "", lines_val);
+    snprintf(s_cfg_line_bufs[7], sizeof(s_cfg_line_bufs[7]),
+             "%*s4. Tab Width       : %s", (int)opt_pad, "", tab_val);
+    snprintf(s_cfg_line_bufs[8], sizeof(s_cfg_line_bufs[8]),
+             "%*s5. Plugin Manager  : %s", (int)opt_pad, "", plug_val);
+    s_cfg_line_bufs[9][0] = '\0';
+    snprintf(s_cfg_line_bufs[10], sizeof(s_cfg_line_bufs[10]),
+             "%*s%s", (int)foot_pad, "",
+             "[1-5]=Toggle Option   [S]=Save Config   [ESC]=Exit");
+
+    for (i = 0; i < 11; i++) {
+        s_cfg_lines[i] = s_cfg_line_bufs[i];
+    }
+    render_tier1_workspace_screen(s_cfg_lines, 11,
+        (g_active_cols > 2) ? (uint8_t)(g_active_cols - 2) : 78);
 }
 
 void show_config_screen(void)

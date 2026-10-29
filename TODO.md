@@ -2747,8 +2747,8 @@ have been resolved and archived.
       full 22-line canonical table, and expanded rule character loops to
       full terminal width (`g_active_cols`). All 22 lines match canonical
       `golden_screen_tour.txt` Step 8. 
-  - [ ] **Bug 2.4.63: Configuration Manager Title Centering, Bracket
-    Formatting & Hotkey Spacing**:
+  - [x] **Bug 2.4.63: Configuration Manager Title Centering, Bracket
+    Formatting & Hotkey Spacing [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.4, 15.1.5;
       `tests/golden_screen_tour.txt` (Step 4).
     - *Issue*: In `src/core/ui_render.c:830-875` (`render_config_content`):
@@ -2771,7 +2771,11 @@ have been resolved and archived.
       `((g_active_cols - 59) / 2)`, format Config Status as
       `"Config Status      : [Default (No SE.CFG found)]"`, and center footer
       `"[1-5]=Toggle Option   [S]=Save Config   [ESC]=Exit"`.
-    - *Resolution*: 
+    - *Resolution*: Updated `render_config_content()` in `src/core/ui_render.c`
+      to dynamically calculate centering for the canonical title, format all
+      values within standard brackets, align option prefixes to column 11,
+      and format footer with 3 spaces between buttons. Validated against
+      canonical `golden_screen_tour.txt` Step 4. 
   - [x] **Bug 2.4.64: Find & Replace Modal Dialog Footer Left-Border
     Collision & Padding [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3;
