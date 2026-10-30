@@ -6252,8 +6252,8 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.13 Resolved;
-  0 Open).
+- **Status**: 13 Defects Resolved, 2 Defects Open (Bugs 2.11.1–2.11.13 Resolved;
+  Bugs 2.11.14–2.11.15 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -6558,6 +6558,47 @@ have been resolved and archived.
       5. Validated via `tests/test_screen_redraw_perf.py`: Editor text buffer
          rendering dropped to 91.3 ms (80x24), and prompt redraw dropped to
          85.5 ms.
+  - [ ] **Bug 2.11.14: Tier 1 Directory Browser Top-Justified & Missing Framing
+    Double Rules [OPEN]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 7.9, 11 (Anti-Pattern 11),
+      14.1, 14.2, 15.3; `tests/test_directory_navigation.py`.
+    - *Issue*: In `ports/a68/src/se_ui_browser.a68` (`ui browser workspace`):
+      1. *Top Justification*: Rendering starts at row 1 without calculating
+         `top_pad` or vertical centering, violating Section 3 Tier 1 full-screen
+         workspace centering standards and triggering Anti-Pattern 11.
+      2. *Missing Double-Rule Framing*: The title banner is not framed by double
+         horizontal rules (`=`) above and below. Instead, the title begins on
+         row 1 followed by a single double rule on row 2.
+      3. *Native Geometry Adaptivity*: Fixed 80x24 layout is assumed without
+         centering margins or calculating top/bottom padding dynamically.
+    - *Required Fix*: In `ports/a68/src/se_ui_browser.a68`, compute `top_pad`
+      based on `active_rows` and `body_rows`, emit column 0 margin tildes (`~`)
+      on margin rows above and below the block, frame the centered title banner
+      with double horizontal rules (`=`) above and below, adapt rule widths to
+      `active_cols - 2`, and update `render_single_cell` row indexing.
+
+  - [ ] **Bug 2.11.15: Tier 1 Directory Browser Missing Subdirectory Trailing
+    Slashes & Interactive Directory Navigation [OPEN]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2;
+      `tests/test_directory_navigation.py`.
+    - *Issue*: In `ports/a68/src/se_ui_browser.a68` (`scan filtered files` and
+      `ui browser workspace`):
+      1. *Missing Subdirectory Trailing Slashes*: Subdirectories are listed
+         without trailing `/` indicator required by Section 14.2.
+      2. *Omission of Parent Directory (`../`)*: Parent directory `../` is not
+         prepended when browsing non-root directories (`current_dir /= "/"`).
+      3. *Static Directory Path in Banner*: Browser title header displays static
+         `OPEN FILE (DIRECTORY)` without active directory path context.
+      4. *Highlight Bar & Text Box Navigation*: Pressing `<Enter>` while
+         highlighted on a directory entry (or submitting a directory path in
+         the text box) fails to traverse directories, refresh file lists, or
+         reset pagination.
+    - *Required Fix*: Update `scan filtered files` to query directory status via
+      `file is directory`, format directories with trailing `/`, and prepend
+      `../` when not at filesystem root. Update `ui browser workspace` to track
+      `current dir`, format active directory path into the title banner, handle
+      directory traversal on `<Enter>` in both grid highlight mode and text box
+      input, and refresh listings while keeping the browser active.
 
 ---
 

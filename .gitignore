@@ -25,6 +25,7 @@ se-a68
 *.ali
 ports/ada/build/
 ports/a68/build/
+ports/a68/src/*.c
 ports/rust/target/
 ports/rust/Cargo.lock
 ports/pascal/build/

@@ -21,6 +21,7 @@ Supported profiles:
   --python / --se-py   Profile 7: Linux Native Python
   --pascal / --se-pas  Profile 9: Linux Native Pascal
   --ada / --se-ada     Profile 10: Linux Native Ada
+  --a68 / --se-a68     Profile 11: Linux Native Algol 68
 If no profile is specified, runs verification across all available profiles.
 """
 
@@ -115,11 +116,11 @@ def read_available(fd: int, timeout_sec: float = 0.5) -> bytes:
                 if not data:
                     break
                 chunks.append(data)
-                end_time = time.time() + 0.15
+                end_time = time.time() + 0.25
             except Exception:
                 break
         else:
-            if chunks:
+            if chunks and time.time() >= end_time:
                 break
     return b"".join(chunks)
 
@@ -185,7 +186,9 @@ def run_navigation_test(profile_key: str, bin_path: str, env_extra=None):
             os.close(slave)
             try:
                 # 1. Wait for splash screen
-                out = read_available(master, 0.6)
+                startup_to = 1.5 if (bin_path.endswith("se-a68") or
+                                    "--a68" in sys.argv) else 0.6
+                out = read_available(master, startup_to)
                 clean = clean_ansi(out)
                 assert (
                     b"Screen Editor" in clean or b"SE" in clean
@@ -392,6 +395,12 @@ def main():
             "env": None,
             "flag": "--ada",
             "alias": "--se-ada",
+        },
+        "Profile 11 (se-a68)": {
+            "bin": os.path.join(PROJECT_DIR, "se-a68"),
+            "env": None,
+            "flag": "--a68",
+            "alias": "--se-a68",
         },
     }
 
