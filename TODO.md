@@ -3134,9 +3134,9 @@ have been resolved and archived.
   `termios` / `tty` raw terminal driver, object-based line buffer paging,
   `SE.CFG` reader/writer, modular Python plugins.
 - **Build Target**: `make se-py` (verified via `make test-py`).
-- **Status**: Active / 1 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
-  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.97 Resolved; Bugs 2.7.45,
-  2.7.64, 2.7.72, 2.7.88, 2.7.90, 2.7.91 Rejected; 1 Open: 2.7.98).
+- **Status**: Complete / 0 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
+  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.98 Resolved; Bugs 2.7.45,
+  2.7.64, 2.7.72, 2.7.88, 2.7.90, 2.7.91 Rejected).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.7.1: Unreachable File Save (Ctrl+S) Due to Dispatch Collision**:
     - *Symptom*: Pressing `Ctrl+S` moves cursor left instead of saving file.
@@ -4550,7 +4550,7 @@ have been resolved and archived.
       (17/17 steps) and `test_bug_2_7_97_screen_tour_modals_and_status_bar_parity`
       in `ports/python/tests/test_editor.py`.
 
-  - [ ] **Bug 2.7.98: Open Screen Missing Prompt Label Highlighting [OPEN]**:
+  - [x] **Bug 2.7.98: Open Screen Missing Prompt Label Highlighting [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 15.3;
       `tests/test_directory_navigation.py` (Step 2d).
     - *Issue*: In `ports/python/se/ui.py` (`render_browser`), the prompt
@@ -4559,6 +4559,13 @@ have been resolved and archived.
     - *Required Fix*: In `ports/python/se/ui.py`, wrap the prompt label in
       ANSI inverse video escape sequences (`\x1b[7m` ... `\x1b[0m`) when in
       text input mode.
+    - *Resolution*: Wrapped the prompt label (`Enter filename to <verb>:`) in
+      ANSI inverse video (`\x1b[7m` ... `\x1b[0m`) in both
+      `UIRenderer.render_directory_workspace()` and
+      `UIRenderer.render_directory_prompt()` in `ports/python/se/ui.py` while
+      computing box width and cursor column from the unescaped plain prefix.
+      Verified via `tests/test_directory_navigation.py --python` and Step 66
+      unit test in `ports/python/tests/test_editor.py`.
 
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,

@@ -880,7 +880,7 @@ class TestEditor(unittest.TestCase):
         full_output = "".join(captured)
         self.assertIn("OPEN FILE (DIRECTORY -", full_output)
         self.assertIn("======", full_output)
-        self.assertIn("Enter filename to open: [", full_output)
+        self.assertIn("\x1b[7mEnter filename to open:\x1b[0m [", full_output)
         self.assertIn("[ESC]=Cancel", full_output)
 
         # Test Save Workspace renders format toggle and handles Ctrl+F
@@ -904,7 +904,9 @@ class TestEditor(unittest.TestCase):
             self.assertIn("SAVE FILE (DIRECTORY -", save_output)
             self.assertIn("Format:", save_output)
             self.assertIn("[^F]=Toggle Format", save_output)
-            self.assertIn("Enter filename to save: [", save_output)
+            self.assertIn(
+                "\x1b[7mEnter filename to save:\x1b[0m [", save_output
+            )
 
         print(
             "[+] Step 24: Tier 1 Directory Browser Open and Save verified.",
@@ -983,7 +985,9 @@ class TestEditor(unittest.TestCase):
             )
             browser_output = "".join(captured)
             self.assertIn("INSERT FILE (DIRECTORY -", browser_output)
-            self.assertIn("Enter filename to insert: [", browser_output)
+            self.assertIn(
+                "\x1b[7mEnter filename to insert:\x1b[0m [", browser_output
+            )
 
         print(
             "[+] Step 25: Block-active file insert and Ctrl+K R verified.",
@@ -3172,6 +3176,54 @@ class TestEditor(unittest.TestCase):
 
         print(
             "[+] Step 65: Canonical 22-line Help screen layout verified.",
+            flush=True,
+        )
+
+    def test_bug_2_7_98_browser_prompt_label_highlighting(self):
+        """Step 66: Verify browser prompt label inverse video (Bug 2.7.98)."""
+        print(
+            "[*] Step 66: Testing browser prompt label highlighting...",
+            flush=True,
+        )
+        self.editor.terminal.cols = 80
+        self.editor.terminal.rows = 24
+        captured = []
+        locates = []
+        self.editor.terminal.write = lambda s: captured.append(s)
+        self.editor.terminal.locate = lambda r, c: locates.append((r, c))
+
+        self.editor.renderer.render_directory_workspace(
+            mode="open",
+            current_dir="/tmp",
+            files=["README.MD"],
+            page_idx=0,
+            page_count=1,
+            input_text="abc",
+            cursor_pos=3,
+            buf=self.editor.buffer,
+            hl_active=False,
+        )
+        out = "".join(captured)
+        self.assertIn("\x1b[7mEnter filename to open:\x1b[0m [abc", out)
+        # Verify cursor col accounts for plain text length (not ANSI escapes)
+        # ~ (col 1) + 2 spaces left_pad + "  Enter filename to open: [" (27)
+        # = 30 cols before input text; cursor_pos=3 -> col 34
+        self.assertEqual(locates[-1][1], 34)
+
+        captured.clear()
+        locates.clear()
+        self.editor.renderer.render_directory_prompt(
+            mode="open",
+            input_text="abcd",
+            cursor_pos=4,
+            hl_active=False,
+        )
+        prompt_out = "".join(captured)
+        self.assertIn("\x1b[7mEnter filename to open:\x1b[0m [abcd", prompt_out)
+        self.assertEqual(locates[-1][1], 35)
+
+        print(
+            "[+] Step 66: Browser prompt label highlighting verified.",
             flush=True,
         )
 

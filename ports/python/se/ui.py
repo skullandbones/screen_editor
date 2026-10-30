@@ -461,8 +461,11 @@ class UIRenderer:
             "save_block": "save",
         }
         verb = verb_map.get(mode, "open")
-        prompt_prefix = pad_str + f"  Enter filename to {verb}: ["
-        avail_box = cols - len(prompt_prefix) - 32
+        prompt_plain = pad_str + f"  Enter filename to {verb}: ["
+        prompt_prefix = (
+            pad_str + f"  \x1b[7mEnter filename to {verb}:\x1b[0m ["
+        )
+        avail_box = cols - len(prompt_plain) - 32
         box_width = min(45, max(20, avail_box))
         offset = max(0, cursor_pos - box_width + 1)
         visible_text = input_text[offset : offset + box_width].ljust(box_width)
@@ -487,7 +490,7 @@ class UIRenderer:
         self._browser_prompt_row = prompt_screen_row
 
         cursor_offset = cursor_pos - offset
-        prompt_cursor_col = len(prompt_prefix) + cursor_offset + 2
+        prompt_cursor_col = len(prompt_plain) + cursor_offset + 2
 
         for screen_r in range(1, body_rows + 1):
             self.term.locate(screen_r, 1)
@@ -532,8 +535,11 @@ class UIRenderer:
             "save_block": "save",
         }
         verb = verb_map.get(mode, "open")
-        prompt_prefix = pad_str + f"  Enter filename to {verb}: ["
-        avail_box = cols - len(prompt_prefix) - 32
+        prompt_plain = pad_str + f"  Enter filename to {verb}: ["
+        prompt_prefix = (
+            pad_str + f"  \x1b[7mEnter filename to {verb}:\x1b[0m ["
+        )
+        avail_box = cols - len(prompt_plain) - 32
         box_width = min(45, max(20, avail_box))
         offset = max(0, cursor_pos - box_width + 1)
         visible_text = input_text[offset : offset + box_width].ljust(box_width)
@@ -545,7 +551,7 @@ class UIRenderer:
         prompt_line = f"{prompt_prefix}{visible_text}]{mode_hint}"
 
         cursor_offset = cursor_pos - offset
-        prompt_cursor_col = len(prompt_prefix) + cursor_offset + 2
+        prompt_cursor_col = len(prompt_plain) + cursor_offset + 2
         prompt_screen_row = getattr(
             self, "_browser_prompt_row", self.term.rows - 2
         )

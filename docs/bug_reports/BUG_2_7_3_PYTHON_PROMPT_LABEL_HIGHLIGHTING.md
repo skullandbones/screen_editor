@@ -1,12 +1,12 @@
 # Bug Report: Bug 2.7.3 — Open Screen Missing Prompt Label Highlighting
 
-**Status**: OPEN  
+**Status**: RESOLVED (Bug 2.7.98)  
 **Component**: Linux Native Python (`ports/python/se/ui.py`)  
 **Target Executable**: `ports/python/bin/se` (`se-py`)  
 **Classification**: Visual & UI/UX Standards Defect  
 **Severity**: Low / Cosmetic (Deviation from UI/UX Design System §7.9, §15.3)  
 **Report Date**: 2026-10-30  
-**Resolution Commit**: Pending  
+**Resolution Commit**: Resolved in `ports/python/se/ui.py`  
 
 ---
 
