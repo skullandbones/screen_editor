@@ -398,8 +398,15 @@ pub fn hal_keyboard_get_key() -> u8 {
         return KEY_ESC;
     }
 
+    if b1 == b'<' as i32 || b1 == b't' as i32 || b1 == b'T' as i32 {
+        return KEY_CTRL_T;
+    }
+    if b1 == b'>' as i32 || b1 == b'b' as i32 || b1 == b'B' as i32 {
+        return KEY_CTRL_G;
+    }
+
     if b1 == b'[' as i32 {
-        let b2 = get_raw_byte(25);
+        let mut b2 = get_raw_byte(25);
         if b2 < 0 {
             return 0;
         }
@@ -410,24 +417,84 @@ pub fn hal_keyboard_get_key() -> u8 {
             b'D' => return KEY_LEFT,
             b'H' => return KEY_HOME,
             b'F' => return KEY_END,
-            b'1'..=b'9' => {
-                let b3 = get_raw_byte(25);
-                if b3 == b'~' as i32 {
-                    match b2 as u8 {
-                        b'1' | b'7' => return KEY_HOME,
-                        b'2' => return KEY_INS,
-                        b'3' => return KEY_DEL,
-                        b'4' | b'8' => return KEY_END,
-                        b'5' => return KEY_PGUP,
-                        b'6' => return KEY_PGDN,
-                        _ => return 0,
+            b'L' | b'@' => return KEY_INS,
+            b'I' => return KEY_PGUP,
+            b'G' => return KEY_PGDN,
+            b'0'..=b'9' | b';' => {
+                let mut prefix: u32 = 0;
+                let mut modifier: u32 = 0;
+                let mut in_modifier = false;
+                while b2 >= 0
+                    && ((b'0'..=b'9').contains(&(b2 as u8))
+                        || b2 as u8 == b';')
+                {
+                    if b2 as u8 == b';' {
+                        in_modifier = true;
+                    } else if !in_modifier {
+                        prefix = prefix * 10 + (b2 as u32 - b'0' as u32);
+                    } else {
+                        modifier = modifier * 10 + (b2 as u32 - b'0' as u32);
                     }
-                } else if b3 >= 0 && !(0x40..=0x7E).contains(&b3) {
-                    drain_csi_sequence();
+                    b2 = get_raw_byte(25);
                 }
-                return 0;
+                if b2 < 0 {
+                    return 0;
+                }
+                match b2 as u8 {
+                    b'~' => match prefix {
+                        1 => {
+                            if modifier == 5 {
+                                return KEY_CTRL_T;
+                            }
+                            return KEY_HOME;
+                        }
+                        2 => return KEY_INS,
+                        3 => return KEY_DEL,
+                        4 => {
+                            if modifier == 5 {
+                                return KEY_CTRL_G;
+                            }
+                            return KEY_END;
+                        }
+                        5 => return KEY_PGUP,
+                        6 => return KEY_PGDN,
+                        7 => return KEY_HOME,
+                        8 => return KEY_END,
+                        _ => return 0,
+                    },
+                    b'^' => match prefix {
+                        7 => return KEY_CTRL_T,
+                        8 => return KEY_CTRL_G,
+                        _ => return 0,
+                    },
+                    b'A' => return KEY_UP,
+                    b'B' => return KEY_DOWN,
+                    b'C' => return KEY_RIGHT,
+                    b'D' => return KEY_LEFT,
+                    b'L' | b'@' => return KEY_INS,
+                    b'I' => return KEY_PGUP,
+                    b'G' => return KEY_PGDN,
+                    b'H' => {
+                        if modifier == 5 {
+                            return KEY_CTRL_T;
+                        }
+                        return KEY_HOME;
+                    }
+                    b'F' => {
+                        if modifier == 5 {
+                            return KEY_CTRL_G;
+                        }
+                        return KEY_END;
+                    }
+                    _ => {
+                        if !(0x40..=0x7E).contains(&b2) {
+                            drain_csi_sequence();
+                        }
+                        return 0;
+                    }
+                }
             }
-            b'0'..=b'?' => {
+            b':'..=b'?' => {
                 drain_csi_sequence();
                 return 0;
             }
@@ -464,11 +531,71 @@ pub fn hal_storage_get_free_kb() -> u16 {
     32
 }
 
+pub fn case_insensitive_resolve(path: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+    let bytes = path.as_bytes();
+    let p_no_drive = if bytes.len() >= 2
+        && bytes[1] == b':'
+        && !Path::new(path).exists()
+    {
+        &path[2..]
+    } else if bytes.len() >= 3
+        && bytes[2] == b':'
+        && !Path::new(path).exists()
+    {
+        &path[3..]
+    } else {
+        path
+    };
+
+    if Path::new(p_no_drive).exists() {
+        return String::from(p_no_drive);
+    }
+
+    let p = Path::new(p_no_drive);
+    let dir_str = match p.parent() {
+        Some(par) if !par.as_os_str().is_empty() => {
+            par.to_string_lossy().into_owned()
+        }
+        _ => String::from("."),
+    };
+    let base_str = match p.file_name() {
+        Some(f) => f.to_string_lossy().into_owned(),
+        None => return String::from(p_no_drive),
+    };
+
+    if let Ok(entries) = fs::read_dir(&dir_str) {
+        for entry in entries.flatten() {
+            if let Ok(ft) = entry.file_type() {
+                if !ft.is_dir() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.eq_ignore_ascii_case(&base_str) {
+                        if dir_str == "." {
+                            return name;
+                        } else {
+                            return format!(
+                                "{}/{}",
+                                dir_str.trim_end_matches('/'),
+                                name
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    String::from(p_no_drive)
+}
+
 pub fn hal_storage_file_exists(filename: &str) -> u8 {
     if filename.is_empty() {
         return 0;
     }
-    if Path::new(filename).exists() {
+    let resolved = case_insensitive_resolve(filename);
+    if Path::new(&resolved).exists() {
         1
     } else {
         0
@@ -485,6 +612,15 @@ pub fn hal_storage_list_dir(path: &str, max_entries: usize) -> Vec<String> {
     let mut dirs = Vec::new();
     let mut files = Vec::new();
 
+    let is_root = if let Ok(canon) = fs::canonicalize(dir_path) {
+        canon.to_str() == Some("/")
+    } else {
+        dir_path == "/"
+    };
+    if !is_root {
+        dirs.push(String::from("../"));
+    }
+
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') {
@@ -492,17 +628,23 @@ pub fn hal_storage_list_dir(path: &str, max_entries: usize) -> Vec<String> {
         }
         let full_path = entry.path();
         if full_path.is_dir() {
-            dirs.push(name);
+            dirs.push(format!("{}/", name));
         } else if full_path.is_file() {
             files.push(name);
         }
     }
 
     let cmp_ci = |a: &String, b: &String| {
-        a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase())
+        if a == "../" {
+            std::cmp::Ordering::Less
+        } else if b == "../" {
+            std::cmp::Ordering::Greater
+        } else {
+            a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase())
+        }
     };
     dirs.sort_by(cmp_ci);
-    files.sort_by(cmp_ci);
+    files.sort_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
 
     let mut out = Vec::new();
     for d in dirs {

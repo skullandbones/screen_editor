@@ -42,7 +42,7 @@ def test_bug_2_2_10():
     with open(bin_cpm, "rb") as f:
         code_cpm = f.read()
 
-    expected_version = b"version 1.1.6 (2026-10-26) (Z80 Assembly)"
+    expected_version = b"version 1.1.7 (2026-10-27) (Z80 Assembly)"
     assert expected_version in code_next, (
         f"Expected '{expected_version.decode()}' in SE_NEXT.COM"
     )

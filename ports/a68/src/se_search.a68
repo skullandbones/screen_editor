@@ -1,0 +1,305 @@
+#
+  Screen Editor (SE.COM) - Algol 68 Linux Native Profile
+  Search & Replace Engine
+  Compliant with docs/UI_UX_DESIGN.md.
+#
+
+STRING g search query := "";
+STRING g replace str := "";
+BOOL g search case sensitive := TRUE;
+BOOL g had previous match := FALSE;
+
+PROC find subslice = (
+  STRING haystack,
+  STRING needle,
+  INT start idx,
+  BOOL case sens,
+  REF INT match idx
+) BOOL: (
+  INT hlen = UPB haystack;
+  INT nlen = UPB needle;
+  IF nlen = 0 OR start idx + nlen - 1 > hlen THEN
+    FALSE
+  ELSE
+    BOOL found := FALSE;
+    FOR i FROM start idx TO hlen - nlen + 1 WHILE NOT found DO
+      BOOL matched := TRUE;
+      FOR j FROM 1 TO nlen WHILE matched DO
+        CHAR bh = haystack[i + j - 1];
+        CHAR bn = needle[j];
+        CHAR ch h = (NOT case sens AND (bh >= "a" AND bh <= "z") |
+                     to upper(bh) | bh);
+        CHAR ch n = (NOT case sens AND (bn >= "a" AND bn <= "z") |
+                     to upper(bn) | bn);
+        IF ch h /= ch n THEN matched := FALSE FI
+      OD;
+      IF matched THEN
+        match idx := i;
+        found := TRUE
+      FI
+    OD;
+    found
+  FI
+);
+
+PROC find next from = (
+  INT start r,
+  INT start c,
+  STRING query,
+  BOOL case sens,
+  REF INT match r,
+  REF INT match c
+) BOOL: (
+  IF UPB query = 0 THEN
+    FALSE
+  ELSE
+    pack line(g cur row);
+    INT tot = g total lines;
+    BOOL found := FALSE;
+
+    # 1. Search remaining part of start row #
+    IF start r < tot THEN
+      STRING cur l = get line str(start r);
+      INT sc = start c + 1;
+      INT mi := 0;
+      IF find subslice(cur l, query, sc, case sens, mi) THEN
+        match r := start r;
+        match c := mi - 1;
+        found := TRUE
+      FI
+    FI;
+
+    # 2. Search subsequent lines #
+    FOR r FROM start r + 1 TO tot - 1 WHILE NOT found DO
+      STRING l = get line str(r);
+      INT mi := 0;
+      IF find subslice(l, query, 1, case sens, mi) THEN
+        match r := r;
+        match c := mi - 1;
+        found := TRUE
+      FI
+    OD;
+
+    # 3. Wrap around from top up to start row #
+    FOR r FROM 0 TO start r WHILE NOT found DO
+      STRING l = get line str(r);
+      INT max col = (r = start r | start c | UPB l);
+      INT mi := 0;
+      IF find subslice(l, query, 1, case sens, mi) THEN
+        IF mi - 1 <= max col OR r < start r THEN
+          match r := r;
+          match c := mi - 1;
+          found := TRUE
+        FI
+      FI
+    OD;
+
+    found
+  FI
+);
+
+PROC draw find field = (
+  INT top,
+  INT left,
+  STRING buf,
+  INT cursor pos,
+  INT max vis
+) VOID: (
+  INT scroll off := 0;
+  IF cursor pos >= max vis THEN
+    scroll off := cursor pos - max vis + 1
+  FI;
+
+  hal console locate(top + 4, left);
+  hal console puts("|      Find: [");
+  hal console set attr(attr inverse);
+
+  INT buflen = UPB buf;
+  STRING field str := "";
+  IF scroll off < buflen THEN
+    INT avail = buflen - scroll off;
+    INT take = (avail > max vis | max vis | avail);
+    field str := buf[scroll off + 1:scroll off + take]
+  FI;
+  IF UPB field str < max vis THEN
+    field str +:= (max vis - UPB field str) * " "
+  FI;
+  hal console puts(field str);
+
+  hal console set attr(attr normal);
+  hal console puts("]      |");
+  INT cur vis = cursor pos - scroll off;
+  hal console locate(top + 4, left + 14 + cur vis)
+);
+
+PROC do ctrl f find = VOID: (
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+  INT width = 50;
+  INT height = 7;
+  INT max vis = 28;
+  INT inner w = width - 2;
+  INT avail rows = active rows - 1;
+  INT top = (avail rows > height | (avail rows - height) % 2 + 1 | 1);
+  INT left = (active cols > width | (active cols - width) % 2 + 1 | 1);
+
+  modal draw frame(top, left, width, height, "Find Text");
+
+  STRING desc := (g search case sensitive |
+                  "Search Pattern: [Case Sensitive  ]" |
+                  "Search Pattern: [Case Insensitive]");
+  INT desc pad = (inner w - UPB desc) % 2;
+  hal console locate(top + 3, left + 1 + desc pad);
+  hal console puts(desc);
+
+  STRING buf := "";
+  INT cursor pos := 0;
+
+  hal console set cursor vis(1);
+  draw find field(top, left, buf, cursor pos, max vis);
+
+  STRING footer = "[Enter]=Find   [Tab]=Toggle Case   [ESC]=Cancel";
+  INT fpad = (inner w - UPB footer) % 2;
+  hal console locate(top + 5, left + 1 + fpad);
+  hal console puts(footer);
+
+  BOOL done := FALSE;
+  BOOL cancel := FALSE;
+
+  WHILE NOT done DO
+    INT k = hal keyboard get key;
+    IF k = key esc THEN
+      cancel := TRUE;
+      done := TRUE
+    ELIF k = key enter THEN
+      done := TRUE
+    ELIF k = key tab THEN
+      g search case sensitive := NOT g search case sensitive;
+      desc := (g search case sensitive |
+               "Search Pattern: [Case Sensitive  ]" |
+               "Search Pattern: [Case Insensitive]");
+      hal console locate(top + 3, left + 1 + desc pad);
+      hal console puts(desc);
+      draw find field(top, left, buf, cursor pos, max vis)
+    ELIF k = key left THEN
+      IF cursor pos > 0 THEN
+        cursor pos -:= 1;
+        draw find field(top, left, buf, cursor pos, max vis)
+      FI
+    ELIF k = key right THEN
+      IF cursor pos < UPB buf THEN
+        cursor pos +:= 1;
+        draw find field(top, left, buf, cursor pos, max vis)
+      FI
+    ELIF k = key home OR k = key ctrl a THEN
+      IF cursor pos > 0 THEN
+        cursor pos := 0;
+        draw find field(top, left, buf, cursor pos, max vis)
+      FI
+    ELIF k = key end OR k = key ctrl e THEN
+      IF cursor pos < UPB buf THEN
+        cursor pos := UPB buf;
+        draw find field(top, left, buf, cursor pos, max vis)
+      FI
+    ELIF k = key bs OR k = key bs alt THEN
+      IF cursor pos > 0 THEN
+        STRING prefix = (cursor pos > 1 | buf[1:cursor pos - 1] | "");
+        STRING suffix = (cursor pos < UPB buf | buf[cursor pos + 1:UPB buf] |
+                         "");
+        buf := prefix + suffix;
+        cursor pos -:= 1;
+        draw find field(top, left, buf, cursor pos, max vis)
+      FI
+    ELIF k = key del OR k = key ctrl d THEN
+      IF cursor pos < UPB buf THEN
+        STRING prefix = (cursor pos > 0 | buf[1:cursor pos] | "");
+        STRING suffix = (cursor pos + 1 < UPB buf |
+                         buf[cursor pos + 2:UPB buf] | "");
+        buf := prefix + suffix;
+        draw find field(top, left, buf, cursor pos, max vis)
+      FI
+    ELIF k >= 32 AND k <= 126 AND UPB buf < 63 THEN
+      STRING prefix = (cursor pos > 0 | buf[1:cursor pos] | "");
+      STRING suffix = (cursor pos < UPB buf | buf[cursor pos + 1:UPB buf] | "");
+      buf := prefix + REPR k + suffix;
+      cursor pos +:= 1;
+      draw find field(top, left, buf, cursor pos, max vis)
+    FI
+  OD;
+
+  hal console set cursor vis(0);
+  clear screen;
+
+  IF NOT cancel THEN
+    IF UPB buf > 0 THEN
+      g search query := buf;
+      g had previous match := FALSE
+    FI;
+    IF UPB g search query > 0 THEN
+      INT mr := 0, mc := 0;
+      IF find next from(g cur row, g cur col, g search query,
+                        g search case sensitive, mr, mc) THEN
+        g had previous match := TRUE;
+        pack line(g cur row);
+        g cur row := mr;
+        g cur col := mc + UPB g search query;
+        unpack line(g cur row);
+        g target vis col := calc visual col;
+        constrain cursor viewport;
+        # Set solidified block highlighting match #
+        norm start row OF g block := mr;
+        norm start col OF g block := mc;
+        norm end row OF g block   := mr;
+        norm end col OF g block   := mc + UPB g search query;
+        block mode OF g block     := block mode solidified;
+        render all lines
+      ELIF g had previous match THEN
+        render all lines;
+        modal alert("Search Completed", "Search completed.", "");
+        render all lines
+      ELSE
+        cancel block;
+        render all lines;
+        modal alert("Pattern Not Found", "Pattern not found.", "");
+        render all lines
+      FI
+    ELSE
+      render all lines
+    FI
+  ELSE
+    render all lines
+  FI
+);
+
+PROC do ctrl n next = VOID: (
+  IF UPB g search query = 0 THEN
+    do ctrl f find
+  ELSE
+    INT mr := 0, mc := 0;
+    IF find next from(g cur row, g cur col + 1, g search query,
+                      g search case sensitive, mr, mc) THEN
+      g had previous match := TRUE;
+      pack line(g cur row);
+      g cur row := mr;
+      g cur col := mc + UPB g search query;
+      unpack line(g cur row);
+      g target vis col := calc visual col;
+      constrain cursor viewport;
+      norm start row OF g block := mr;
+      norm start col OF g block := mc;
+      norm end row OF g block   := mr;
+      norm end col OF g block   := mc + UPB g search query;
+      block mode OF g block     := block mode solidified;
+      render all lines
+    ELIF g had previous match THEN
+      render all lines;
+      modal alert("Search Completed", "Search completed.", "");
+      render all lines
+    ELSE
+      cancel block;
+      render all lines;
+      modal alert("Pattern Not Found", "Pattern not found.", "");
+      render all lines
+    FI
+  FI
+);

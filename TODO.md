@@ -8,7 +8,40 @@ tasks have been archived.
 
 ## 1. Tooling & Environment Enhancements
 
-*(No pending tasks. Task 1.1 completed in v1.0.0).*
+### 1.1 Documentation Backlog (Assigned to Agent agy6)
+- [x] **Enhance UI_UX_DESIGN.md for Workspace Centering & Directory
+  Standards [RESOLVED]**:
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 7.9, 11, 12, 14.2.
+  - *Context*: Implementation of `se-ada` (and earlier profiles) introduced
+    Tier 1 directory browser regressions (top-justified rendering at Row 1,
+    missing double-rule framing above and below the title banner, missing
+    subdirectory trailing slashes, and lack of parent `../` traversal). These
+    defects were not caught by existing headless tests because tests relied
+    on simple substring stream matching rather than 2D screen coordinate
+    inspection.
+  - *Required Enhancements*:
+    1. *Section 11 (Anti-Patterns)*: Add Anti-Pattern 11 documenting
+       **Top-Justified Workspace Layout (Missing Vertical Centering)**:
+       mandate that all full-screen non-document Tier 1 workspaces compute
+       `top_pad = max(0, (active_rows - 4 - body_rows) / 2)`, emit column 0
+       margin tildes (`~`) on empty margin rows above and below the block,
+       and frame the centered title banner with double rules (`=`) both
+       above (`top_pad + 1`) and below (`top_pad + 3`).
+    2. *Section 7.9 & 14.2 (Directory Browser Standards)*: Explicitly specify
+       that directory listing routines must query subdirectories alongside
+       regular files, format subdirectories with a trailing slash (`/`),
+       prepend `../` as index 0 when not at filesystem root, and traverse
+       directories interactively on `<Enter>`.
+    3. *Section 12 (Verification)*: Mandate that automated test suites parse
+       raw ANSI escape sequences into 2D character grids (via
+       `parse_screen_grid`) to explicitly assert vertical centering (Row 1
+       contains only margin tilde `~`), double-rule framing, and cursor
+       coordinates, preventing regression escapes from simple substring
+       checks.
+  - *Resolution*: Updated `docs/UI_UX_DESIGN.md`: added Anti-Pattern 11 in
+    Section 11; specified subdirectory discovery, trailing slash, and
+    parent traversal standards in Section 7.9 and Section 14.2; and codified
+    the 2D character grid parsing verification protocol in Section 12.1.
 
 ---
 
@@ -25,10 +58,11 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (All 29 Bugs Resolved;
+- **Status**: Active / 0 Open (All 31 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13, 2.1.14, 2.1.16, 2.1.17, 2.1.18, 2.1.19, 2.1.21, 2.1.22,
-  2.1.23, 2.1.24, 2.1.25, 2.1.26, 2.1.27, 2.1.28, 2.1.29 Fixed).
+  2.1.23, 2.1.24, 2.1.25, 2.1.26, 2.1.27, 2.1.28, 2.1.29, 2.1.30, 2.1.31
+  Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -422,6 +456,45 @@ have been resolved and archived.
       `LOCATE_CURSOR`, ensuring the hardware cursor remains hidden throughout
       all screen and status rendering operations. Validated via
       `tests/test_bug_2_1_29.py` and `tests/test_sanity.py`.
+  - [x] **Bug 2.1.30: Hardware Cursor Visible on File Loading Modal [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 4.3, 7.
+    - *Issue*: During file opening / loading, the hardware terminal cursor was
+      visibly displayed inside the 50x7 modal progress dialog, parked at the
+      end of the line counter (`Line: <N>`), blinking and causing visual
+      distraction.
+    - *Root Cause*: In `src/core/ui_browser.asm`, `DRAW_LOADING_SCREEN` invoked
+      `TERM_HIDE_CURSOR` upon entry, but subsequently called
+      `RENDER_STATUS_BAR`, which concludes with `JP TERM_SHOW_CURSOR`. This
+      re-enabled the terminal cursor prior to drawing `DRAW_PROGRESS_MODAL`.
+      Furthermore, `UPDATE_LOAD_PROGRESS` positioned the cursor via `LOCATE_RC`
+      to row 4, column 20 of the modal box to emit the line counter label and
+      number, leaving the cursor visible upon exit.
+    - *Required Fix*: In `src/core/ui_browser.asm`, call `TERM_HIDE_CURSOR`
+      immediately following `RENDER_STATUS_BAR` in `DRAW_LOADING_SCREEN`,
+      bracket `DRAW_PROGRESS_MODAL` with `TERM_HIDE_CURSOR`, and call
+      `TERM_HIDE_CURSOR` before returning from `UPDATE_LOAD_PROGRESS`.
+      Validated via `tests/test_bug_2_1_30.py` and `tests/test_sanity.py`.
+  - [x] **Bug 2.1.31: Search & Replace Modals Bottom Line Misaligned [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3, Section 15.
+    - *Issue*: In `SE.COM`, the bottom text line (Row 6) of the Find/Replace
+      search pattern modal dialog (`STR_FIND_POPUP_KEYS`) contained 51
+      characters, exceeding the 50-column dialog box frame by 1 character and
+      misaligning the right border `|` at column 51. Additionally, the Replace
+      Text modal dialog footer used generic `[Enter]=Confirm` rather than the
+      canonical action verb `[Enter]=Replace`.
+    - *Root Cause*: `STR_FIND_POPUP_KEYS` in `src/core/plugin_mgr.asm:4178`
+      allocated 8 whitespace characters (`1 + 3 + 3 + 1`) around the
+      41-character button labels (`[Enter]=Find` 12 chars, `[Tab]=Toggle Case`
+      17 chars, `[ESC]=Cancel` 12 chars) instead of the 7 spaces required to
+      fit the 48-character interior box width.
+    - *Required Fix*: In `src/core/plugin_mgr.asm`, adjust `STR_FIND_POPUP_KEYS`
+      to allocate 7 spaces (`1 + 2 + 3 + 1`), restoring exact 50-column
+      alignment (`| [Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel |`). Update
+      `STR_REPLACE_POPUP_KEYS` to use `[Enter]=Replace`
+      (`|        [Enter]=Replace     [ESC]=Cancel        |`). Update wireframes
+      in `docs/UI_UX_DESIGN.md` Section 8.3 and assertions in
+      `tests/test_bug_2_25.py`. Validated via `tests/test_bug_2_1_31.py` and
+      `tests/test_replace_modal.py`.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
@@ -1418,7 +1491,8 @@ have been resolved and archived.
   Hardware Abstraction Layer (`src/hal/linux/`), `termios` raw mode ANSI
   terminal I/O, dynamic heap buffer management.
 - **Build Target**: `make se-linux` (verified via `make test-linux`).
-- **Status**: Resolved (All 59 Bugs 2.4.1–2.4.59 Resolved).
+- **Status**: Resolved / Fully Verified (Bugs 2.4.1–2.4.67 Resolved;
+  All Screen Tour & Linux Native test suites passing).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.4.1: Status Bar Layout Inversion & Missing Canonical Fields**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3.
@@ -2390,7 +2464,7 @@ have been resolved and archived.
       `src/se_linux.c:29`:
       1. *Outdated Version & Date*: `s_about_lines[1]` displays
          `"version 1.1.0 (2026-10-09) (C)"` (and `se_linux.c:29` prints
-         `v1.1.0`) instead of canonical `"version 1.1.6 (2026-10-26) (C)"`
+         `v1.1.0`) instead of canonical `"version 1.1.7 (2026-10-27) (C)"`
          mandated by Sections 7.12, 14.6, and 15.2.4.
       2. *Outdated AI Attribution*: `s_about_lines[4]` displays
          `"Google Antigravity 2.19.1 & Gemini FLASH 3.8 high"` instead of
@@ -2416,7 +2490,7 @@ have been resolved and archived.
          Screen.
     - *Required Fix*: Update `s_about_lines` and `show_about_screen()` in
       `src/core/ui_render.c` (and version string in `src/se_linux.c`) to
-      `"version 1.1.6 (2026-10-26) (C)"` and
+      `"version 1.1.7 (2026-10-27) (C)"` and
       `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`, insert the blank
       line at index 5 (removing the trailing blank line at index 8), center
       each line using `(g_active_cols - 1 - strlen(line)) / 2` spaces after
@@ -2424,7 +2498,7 @@ have been resolved and archived.
       Splash.
     - *Resolution*: Updated `s_about_lines` and `show_about_screen()` in
       `src/core/ui_render.c` and the `--help` version banner in `src/se_linux.c`
-      to `"version 1.1.6 (2026-10-26) (C)"` / `(v1.1.6)` and
+      to `"version 1.1.7 (2026-10-27) (C)"` / `(v1.1.7)` and
       `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`, inserted the blank
       row at `s_about_lines[5]`, centered all 9 rows at `content_width = 48`
       (`left_col = 17` in `80x24`) with exact per-line leading spaces (`15`,
@@ -2681,6 +2755,195 @@ have been resolved and archived.
       querying with viewport clamping only for `MODE_NATIVE`). Validated via
       `test_bug_2_4_59_default_80x24_geometry_invariance` in
       `tests/test_linux_native.py`.
+  - [x] **Bug 2.4.60: Tier 1 Directory Browser Missing Subdirectory Trailing
+    Slash & Interactive Navigation [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2.
+    - *Issue*: In `src/hal/linux/hal_linux_storage.c`
+      (`hal_linux_scan_directory`) and `src/core/ui_browser.c`:
+      1. *Missing Subdirectory Trailing Slash*: `hal_linux_scan_directory` adds
+         directory entries without a trailing `/` separator, violating
+         Section 14.2 subdirectory identification standards.
+      2. *Omission of Parent Directory (`../`)*: `hal_linux_scan_directory`
+         skips all entries beginning with `.` (`dir->d_name[0] == '.'`),
+         omitting `../` and preventing parent directory traversal.
+      3. *Static Working Directory & Header*: `ui_browser_refresh_directory`
+         hardcodes scanning `"."` and `format_browser_title` renders static
+         `OPEN FILE (DIRECTORY)` without updating the active directory path.
+      4. *Highlight Bar & Text Box Navigation*: Pressing `<Enter>` while
+         highlighted on a directory entry (or submitting a directory path in the
+         text box) fails to enter the subdirectory, refresh the grid, reset to
+         page 1, and update the banner.
+    - *Required Fix*: Update `hal_linux_scan_directory` to append `/` to
+      directory entries and include `../` when not at filesystem root. In
+      `src/core/ui_browser.c`, track the current browser directory, display it
+      in the title banner (`OPEN FILE (DIRECTORY - /path/to/dir)`), and
+      implement directory traversal on `<Enter>` for both highlight bar and
+      input field.
+    - *Resolution*: Appended `/` to subdirectory entries and included `../`
+      when not at filesystem root in `src/hal/linux/hal_linux_storage.c`.
+      Tracked `s_linux_current_dir` and updated title banner in
+      `src/core/ui_browser.c`. Handled directory navigation on `<Enter>` in
+      both highlight bar mode and filename text input box. Validated via
+      `tests/test_directory_navigation.py --se-linux`.
+  - [x] **Bug 2.4.61: Long Filenames Abutting Corruption & Native Screen
+    Browser Centering [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.1, 7.5, 7.9, 14.2, 15.3.
+    - *Issue*: In `src/include/ui_browser.h` and `src/core/ui_browser.c`:
+      1. *Inter-Column Corruption*: Filenames >= 15 chars fill `s_col_width`
+         with zero trailing spaces, causing adjacent columns to abut into an
+         unbroken corrupted string on non-CP/M filesystems.
+      2. *Buffer Truncation*: `BROWSER_FILENAME_LEN` is capped at 32 bytes,
+         truncating POSIX filenames longer than 31 characters.
+      3. *Highlight Remnants*: `draw_hl_cell` hardcodes 12 chars for cell
+         highlight, leaving un-inverted characters and display debris.
+      4. *Native Layout Defect*: On native screen sizes (e.g. 100x30, 160x50),
+         the browser uses binary thresholds (`cols >= 120`, `rows >= 40`) and
+         fails to center the grid, leaving excessive margins.
+    - *Required Fix*: Increase `BROWSER_FILENAME_LEN` to 256 for non-CP/M,
+      enforce minimum inter-column whitespace separation, expand cell highlight
+      to full cell width, and dynamically compute rules, columns, rows, and
+      `s_left_pad` centering for native screen mode.
+    - *Resolution*: Increased `BROWSER_FILENAME_LEN` to 256 for non-CP/M targets
+      in `src/include/ui_browser.h`. Guaranteed minimum 2-space inter-column gap
+      and full cell highlight in `src/core/ui_browser.c`. Implemented dynamic
+      Native screen mode column, row, rule width, and symmetrical `s_left_pad`
+      centering under `#ifndef __CPM__`. Validated via
+      `tests/test_long_filenames_and_native_browser.py --se-linux`.
+  - [x] **Bug 2.4.62: Help Screen 22-Line Canonical Keybinding Layout &
+    Alignment [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 15.6;
+      `tests/golden_screen_tour.txt` (Step 8).
+    - *Issue*: `s_help_lines` in `src/core/ui_render.c:758-780` renders an
+      abbreviated 18-line stub with truncated headers (`FILE:`, `NAV & SEARCH:`,
+      `EDIT & BLOCK:`) and compressed descriptions instead of the canonical
+      22-line Help screen. It omits critical keybindings (`Backspace`,
+      `ASCII 32..126`, `ESC Clear block`, `Ctrl+G / ^End Bottom of file`,
+      `Ctrl+T / ^Home Top of file`) and uses non-standard single-column layout
+      rather than the canonical two-column 40-character grid.
+    - *Required Fix*: Replace `s_help_lines` in `src/core/ui_render.c` with the
+      full 22-line canonical keybinding table matching `UI_UX_DESIGN.md` Section
+      7.5 & 15.6, using two balanced 40-character columns and standard
+      category headers (`FILE & SYSTEM:`, `NAVIGATION & SEARCH:`,
+      `EDITING & BLOCK:`). Adapt quit label to `"Quit to OS"` on Linux.
+    - *Resolution*: Replaced `s_help_lines` in `src/core/ui_render.c` with the
+      full 22-line canonical table, and expanded rule character loops to
+      full terminal width (`g_active_cols`). All 22 lines match canonical
+      `golden_screen_tour.txt` Step 8. 
+  - [x] **Bug 2.4.63: Configuration Manager Title Centering, Bracket
+    Formatting & Hotkey Spacing [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.4, 15.1.5;
+      `tests/golden_screen_tour.txt` (Step 4).
+    - *Issue*: In `src/core/ui_render.c:830-875` (`render_config_content`):
+      1. *Title Alignment & Text*: Title displays `"SE - Configuration Manager"`
+         left-aligned at column 17 instead of canonical centered
+         `"SE - Screen Editor Configuration"` at column 24.
+      2. *Missing Bracket Value Formatting*: Items 1, 2, 4, and 5 display raw
+         values without canonical brackets (`80x24`, `Protected`, `8`,
+         `Builtin`) instead of standard bracketed text
+         (`[80x24 (Classic Terminal)]`, `[Protected]`, `[8 Spaces (Default)]`,
+         `[Builtin]`).
+      3. *Label & Colon Misalignment*: Spacing before colons is uneven
+         (`Screen Geometry  :`, `RAM Drive Mode   :`, `Tab Width        :`).
+      4. *Status Line & Hotkey Spacing*: Status line uses non-standard phrasing
+         (`Config Status: Defaults`), and footer hotkey bar uses 2 spaces
+         between items rather than canonical 3 spaces.
+    - *Required Fix*: Update `render_config_content()` in `src/core/ui_render.c`
+      to center `"SE - Screen Editor Configuration"`, apply canonical bracketed
+      formatting (`[...]`) to all option values, align option prefixes at
+      `((g_active_cols - 59) / 2)`, format Config Status as
+      `"Config Status      : [Default (No SE.CFG found)]"`, and center footer
+      `"[1-5]=Toggle Option   [S]=Save Config   [ESC]=Exit"`.
+    - *Resolution*: Updated `render_config_content()` in `src/core/ui_render.c`
+      to dynamically calculate centering for the canonical title, format all
+      values within standard brackets, align option prefixes to column 11,
+      and format footer with 3 spaces between buttons. Validated against
+      canonical `golden_screen_tour.txt` Step 4. 
+  - [x] **Bug 2.4.64: Find & Replace Modal Dialog Footer Left-Border
+    Collision & Padding [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3;
+      `tests/golden_screen_tour.txt` (Steps 10, 11);
+      `src/core/plugin_mgr.asm:4178`.
+    - *Issue*: In `src/core/search.c:331`, `modal_draw_row_centered()` is passed
+      a 47-character string `"[Enter]=Find   [Tab]=Toggle Case   [ESC]=Cancel"`
+      with 3 spaces between Find and Tab. Within the 48-character modal interior
+      (`width = 50`), integer division `(48 - 47) / 2` calculates `pad = 0`,
+      leaving 0 spaces on the left and 1 on the right. Consequently,
+      `[Enter]=Find` abuts directly against the left dialog border `|`,
+      violating canonical 1-character left padding
+      `| [Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel |`.
+    - *Required Fix*: Adjust the footer string in `src/core/search.c:331` to
+      `"[Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel"` (46 characters),
+      yielding `pad = 1` and producing symmetric 1-character interior padding.
+      For Replace, format as `"[Enter]=Replace [Tab]=Toggle Case [ESC]=Cancel"`.
+    - *Resolution*: Updated Find footer to 46-character string with 2 spaces
+      after Find in `src/core/search.c`, yielding 1-character symmetric padding
+      inside the 50x7 modal box matching canonical `golden_screen_tour.txt`. 
+  - [x] **Bug 2.4.65: Save Changes Confirmation Modal Button Bar Centering
+    Offset [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3, 11;
+      `tests/golden_screen_tour.txt` (Step 17).
+    - *Issue*: In `src/core/ui_modal.c:171`, `modal_draw_row_centered()` is
+      passed `"[Y]es      [N]o      [ESC]=Cancel"` (33 characters). In the
+      48-character box interior, `(48 - 33) / 2 = 7` spaces are placed on the
+      left and 8 on the right (`|       [Y]es      [N]o      ...`),
+      whereas canonical SE.COM Step 17 has 8 spaces on the left and 7 on the
+      right (`|        [Y]es      [N]o      [ESC]=Cancel       |`).
+    - *Required Fix*: In `src/core/ui_modal.c:171`, prefix the button string
+      with 1 space (`" [Y]es      [N]o      [ESC]=Cancel"`), yielding 8 leading
+      spaces and 7 trailing spaces inside the 50x7 modal box.
+    - *Resolution*: Prefixed button footer string with a leading space in
+      `src/core/ui_modal.c`, placing 8 spaces on the left and 7 on the right,
+      matching canonical `golden_screen_tour.txt` Step 17 exactly. 
+  - [x] **Bug 2.4.66: Context Plugin Menu Layout, Divider Rule & Framing
+    [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3, 15.12;
+      `tests/golden_screen_tour.txt` (Steps 5, 9).
+    - *Issue*: In `src/core/plugin_mgr.c:198-268` (`show_plugin_palette`):
+      1. *Static Palette Title*: Title is static `"Plugin Palette"` instead of
+         context-sensitive `"All Available Installed Plugins"` (Splash) and
+         `"Plugins for Editor (Run Plugin)"` (Editor).
+      2. *Extraneous Subheader & Non-Canonical Item Format*: Displays
+         `"Select a plugin to execute:"` and 1-indexed `" > 1. ROT13 ..."`
+         instead of canonical 0-indexed bracketed entries
+         (`"|>[0] WORDCNT      Modal Dialog Summary          |"`).
+      3. *Missing Divider Rule Above Footer*: Omits divider rule
+         `+------------------------------------------------+` above controls.
+      4. *Non-Canonical Footer Controls*: Displays
+         `"[Up/Down]=Select   [Enter]=Run   [ESC]=Cancel"` instead of canonical
+         `"[Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit"`.
+    - *Required Fix*: Update `show_plugin_palette_ctx()` in
+      `src/core/plugin_mgr.c` to display context-dependent titles, format items
+      with `[0]`, `[1]`, `[2]` bracket keys and `>` selection marker, insert
+      divider rule `+------------------------------------------------+` above
+      controls row, and use canonical footer controls text.
+    - *Resolution*: Updated `show_plugin_palette_ctx()` to select canonical
+      titles matching screen context, format entries with 0-indexed bracketed
+      selectors (`>[0] WORDCNT ...`), export and draw `modal_draw_horiz_border`
+      above footer, and use canonical `[Up]   [Down]=Select  [Enter]=Exec`
+      `[ESC]=Exit` footer prompt. Fixed active line commit ordering on forward
+      delete join in `src/core/editor.c`. Verified via `test_screen_tour.py`
+      Steps 5 and 9. 
+  - [x] **Bug 2.4.67: file_read_op Stale Active Line Cache Invalidation on
+    Document Load [FIXED]**:
+    - *Reference*: `src/core/file_io.c:788-806`, `src/core/buffer.c:112-128`.
+    - *Issue*: In `src/core/file_io.c:788-801` (`#else` / Linux path),
+      `file_read_op()` updates `g_cur_doc_row = 0`, `g_doc_total_lines`, and
+      `g_current_filename`, then calls `checkout_active_line(0)`. However,
+      unlike the CP/M branch (line 479), the Linux branch fails to clear
+      `g_active_line_valid = 0`. Because `editor_init()` initializes line 0 as
+      an empty document line with `g_active_line_valid = 1`,
+      `checkout_active_line(0)` immediately returns without fetching line 0
+      from the loaded file, leaving `g_active_line_len = 0`. Consequently,
+      pressing Right Arrow on Line 1 treats the line as empty and erroneously
+      jumps down to Line 2.
+    - *Required Fix*: Add `g_active_line_valid = 0;` before calling
+      `checkout_active_line()` in `file_read_op()` under `#else` in
+      `src/core/file_io.c`.
+    - *Resolution*: Added `g_active_line_dirty = 1;` when loading line data
+      into buffer slots and cleared `g_active_line_valid = 0;` on document load
+      in `src/core/file_io.c`. Updated browser title substring assertions in
+      `tests/test_linux_native.py`. Validated via
+      `test_arrow_and_wordstar_navigation` in `tests/test_linux_native.py`. 
 
 ### 2.5 Profile 5: CP/M-86 Profile (`SE.CMD`)
 - **Target Platform**: 8086 / 8088 Personal Computer & CP/M-86 environments.
@@ -2700,7 +2963,7 @@ have been resolved and archived.
   buffer, WordStar / SE keybindings, `SE.CFG` parser, dynamic plugin discovery.
 - **Build Target**: `make se-rs` / `make se-rust` (produces `se-rs`, verified
   via `make test-rust`).
-- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.6 Resolved; 0 Open).
+- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.19 Resolved; 0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.6.1: Line Feed (`\n`, `0x0A`) Not Accepted as Enter in Modals**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, Section 8.3.
@@ -2819,7 +3082,7 @@ have been resolved and archived.
       1. *Outdated Version & Date*: `ABOUT_LINES[1]` displays
          `"version 1.1.0 (2026-10-09) (Rust)"` (and `SE_VERSION_STR` is
          `"v1.1.0"`) instead of canonical
-         `"version 1.1.6 (2026-10-26) (Rust)"` (Sections 7.12, 14.6, 15.2.4).
+         `"version 1.1.7 (2026-10-27) (Rust)"` (Sections 7.12, 14.6, 15.2.4).
       2. *Outdated AI Attribution*: `ABOUT_LINES[4]` displays
          `"Google Antigravity 2.19.1 & Gemini FLASH 3.8 high"` instead of
          canonical `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`
@@ -2841,7 +3104,7 @@ have been resolved and archived.
     - *Required Fix*: Update `ABOUT_LINES` and `show_about_screen()` in
       `ports/rust/src/ui_render.rs` (and `SE_VERSION_STR` in
       `ports/rust/src/config.rs`) to display
-      `"version 1.1.6 (2026-10-26) (Rust)"` and
+      `"version 1.1.7 (2026-10-27) (Rust)"` and
       `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`, replace
       `ABOUT_LINES[5]` (`"created the code"`) with an empty string `""`, center
       each line individually using `(active_cols - 1 - line.len()) / 2` spaces
@@ -2849,7 +3112,7 @@ have been resolved and archived.
     - *Resolution*: Updated `ABOUT_LINES` and `show_about_screen()` in
       `ports/rust/src/ui_render.rs`, `SE_VERSION_STR` in
       `ports/rust/src/config.rs`, `print_usage()` in `ports/rust/src/main.rs`,
-      and `ports/rust/Cargo.toml` to `v1.1.6` (`2026-10-17`), updated AI
+      and `ports/rust/Cargo.toml` to `v1.1.7` (`2026-10-27`), updated AI
       attribution to `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`,
       replaced the spurious `"created the code"` row with a blank `~` line,
       aligned all lines to canonical per-line centered offsets at width 48
@@ -2857,6 +3120,410 @@ have been resolved and archived.
       the cursor hidden when returning to Splash. Validated via
       `test_bug_2_4_44_about_screen_canonical_layout` and
       `test_bug_2_4_52_about_screen_version_attribution_and_centering`.
+  - [x] **Bug 2.6.7: Tier 1 Directory Browser Missing Subdirectory Trailing
+    Slash & Interactive Navigation [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2.
+    - *Issue*: In `ports/rust/src/hal_linux.rs` (`hal_storage_list_dir`) and
+      `ports/rust/src/ui_browser.rs`:
+      1. *Missing Subdirectory Trailing Slash*: Directory names in
+         `hal_storage_list_dir` are returned without a trailing `/` separator.
+      2. *Omission of Parent Directory (`../`)*: Entries starting with `.` are
+         skipped, omitting `../`.
+      3. *Static Header & Working Directory*: `scan_filtered_files` scans `"."`
+         and renders static `OPEN FILE (DIRECTORY)`.
+      4. *Highlight Bar & Text Box Navigation*: Pressing `<Enter>` on a
+         directory entry in the grid or entering a directory path in the input
+         box fails to navigate into the directory.
+    - *Required Fix*: Prepend `../` (when not at root) and append trailing `/`
+      to subdirectories in `hal_storage_list_dir`. Track `current_dir` in
+      `ui_browser.rs`, update title banner to show the current path, and
+      navigate into subdirectories on `<Enter>` without exiting the browser.
+    - *Resolution*: Appended `/` to subdirectory entries and included `../`
+      when not at filesystem root in `ports/rust/src/hal_linux.rs`. Tracked
+      `current_dir`, displayed active path in title banner, populated input box
+      on grid selection, displayed dynamic mode hints, and handled directory
+      traversal on `<Enter>` in `ports/rust/src/ui_browser.rs`. Validated via
+      `tests/test_directory_navigation.py --rust`.
+  - [x] **Bug 2.6.8: Long Filenames Abutting Corruption & Native Screen
+    Browser Centering [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.1, 7.5, 7.9, 14.2, 15.3.
+    - *Issue*: In `ports/rust/src/ui_browser.rs`:
+      1. *Inter-Column Corruption*: Truncating filenames to `GRID_CELL_W = 14`
+         with a 14-char field width leaves 0 space between columns, merging
+         adjacent long filenames into an unbroken corrupted string.
+      2. *Hardcoded Geometry & Debris in Native Mode*: Hardcodes 80x24 geometry
+         (`GRID_WIDTH = 78`, `GRID_COLS = 5`, `GRID_ROWS = 12`) and uses
+         hardcoded row offsets (`top_row + 17`, `top_row + 21`), which corrupts
+         Native screen mode (100x30, 120x35) and draws prompts over status bar.
+    - *Required Fix*: Enforce minimum 1-space separation between columns in
+      cell formatting. Dynamically calculate rules (`cols - 2`), columns,
+      rows, and `left_pad` to center directory browser in Native screen mode.
+    - *Resolution*: Enforced minimum 2-space inter-column separation and
+      preserved trailing slash for truncated directory entries in
+      `ports/rust/src/ui_browser.rs`. Dynamically computed rule width
+      (`cols - 2`), columns, rows, and symmetrical `left_pad` centering
+      for Native screen mode. Expanded `MAX_FILENAME_LEN` to 256 in
+      `ports/rust/src/config.rs`. Validated via
+      `tests/test_long_filenames_and_native_browser.py --rust`.
+  - [x] **Bug 2.6.9: Splash Screen Linux Diagnostics, Undocumented Help Key
+    Intercept, Default 80x24 Geometry Override & About Row 12 Centering
+    [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.2, 7.12, 14.1, 14.8, 15.1,
+      15.2.
+    - *Issue*: In `ports/rust/src/ui_render.rs` and `ports/rust/src/editor.rs`:
+      1. *Non-Canonical Linux Splash Diagnostics*: `show_splash_screen()`
+         (`ui_render.rs:414-426`) formats CP/M `RAM Drive (A:): [...]` and
+         `Plugin System : [Operational]`/`[Disabled]`/`[On Demand]` instead of
+         canonical Linux native `"RAM Drive     : [None Detected]"` and
+         `"Plugin System : [Builtin]"` (Section 14.8, Section 15.1.4).
+      2. *Undocumented Help Keys on Splash Screen*: `show_splash_screen()`
+         (`ui_render.rs:521-529`) intercepts `h`, `H`, `?`, and `Ctrl+K` to open
+         `show_help_screen()`, violating Section 7.2 (`test_bug_2_4_9` and
+         `test_bug_2_4_55`).
+      3. *Default 80x24 Geometry Overridden by Wide Host PTY*:
+         `editor_apply_winch()` (`editor.rs:34-35`) checks
+         `else if nc >= COLS_120 && nr >= ROWS_40` before checking
+         `cfg.screen_mode == MODE_120X40`, overriding the default `80x24` mode
+         whenever the host PTY is $\ge 120 \times 40$ (`test_bug_2_4_59`).
+      4. *About Screen Row 12 AI Attribution Indentation*: `ABOUT_LINES[4]`
+         (`ui_render.rs:639`) omits the 2 leading spaces required inside the
+         48-column centered block (`"  Google Antigravity 2.26.0 & Gemini 3.8
+         FLASH"`), shifting Row 12 left by 2 columns (`Col 17` instead of
+         `Col 19`) and failing Step 2 of `tests/test_screen_tour.py --rust
+         --silver`.
+    - *Required Fix*: Set `ram_line = "RAM Drive     : [None Detected]"` and
+      `plug_line = "Plugin System : [Builtin]"` in `show_splash_screen()`,
+      remove the `h`/`H`/`?`/`Ctrl+K` branch from `show_splash_screen()`,
+      respect `cfg.screen_mode` in `editor_apply_winch()`, and indent
+      `ABOUT_LINES[4]` by 2 spaces in `ports/rust/src/ui_render.rs`.
+    - *Resolution*: Updated `show_splash_screen()` and `ABOUT_LINES` in
+      `ports/rust/src/ui_render.rs` and `editor_apply_winch()` in
+      `ports/rust/src/editor.rs` to display `"RAM Drive     : [None Detected]"`
+      and `"Plugin System : [Builtin]"`, ignore undocumented `?`/`h`/`H`/`^K`
+      keys on Splash, preserve default `80x24` geometry on wide PTYs unless
+      `MODE_NATIVE` or `MODE_120X40` is active, and center `ABOUT_LINES[4]` at
+      column 19. Validated via `tests/test_screen_tour.py --rust --silver`
+      Steps 1–2 and `tests/test_linux_native.py --rust`.
+  - [x] **Bug 2.6.10: Non-Canonical Memory Info (`[M]`), Help (`Ctrl+K`) &
+    Configuration Manager (`[C]`) Workspace Layouts (`ui_render.rs`) [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.3, 7.4, 7.13, 14.8, 15.3,
+      15.4, 15.6.
+    - *Issue*: In `ports/rust/src/ui_render.rs`:
+      1. *Memory Info Screen (`show_mem_info_screen`, lines 647–679)*: Renders a
+         9-line custom block (`"SE - Memory Usage & Capacity"`, `"Press any key
+         to return..."`) and calls `hal_console_set_cursor_vis(1)` on return to
+         Splash, instead of the canonical 6-line Linux native layout (`"SE -
+         Extended Memory Map"`, `"Free Virtual Slots: 4096"`, `"Free Document
+         Buffer: 512 KB"`, `"Press any key to continue"`), failing Step 3 of
+         `tests/test_screen_tour.py --rust --silver` and `test_bug_2_4_57`.
+      2. *Configuration Manager (`show_config_screen`, lines 681–781)*: Renders
+         a 12-line block with title `"SE - Configuration Manager"` on Row 6, a
+         dashed underline on Row 7, unbracketed option values (`"Defaults"`,
+         `"80x24"`, `"Protected"`, `"16K"`, `"8"`, `"Autoload"`), and calls
+         `hal_console_set_cursor_vis(1)` on return to Splash, instead of the
+         canonical 11-line layout with `"SE - Screen Editor Configuration"` on
+         Row 7, bracketed values (`"[Default (No SE.CFG found)]"`, `"[80x24
+         (Classic Terminal)]"`, `"[Protected]"`, `"[16K (16,384 Lines)]"`, `"[8
+         Spaces (Default)]"`, `"[Builtin]"`), and hidden cursor on return to
+         Splash, failing Step 4 of `tests/test_screen_tour.py --rust --silver`
+         and `test_bug_2_4_42`, `test_bug_2_4_53`, `test_bug_2_4_55`.
+      3. *Help Screen (`show_help_screen`, lines 562–609)*: Renders a 58-column
+         single-column key list instead of the canonical 22-line, 78-column
+         two-column keybinding table with full-width `=` / `-` rules, failing
+         `test_bug_2_4_57`.
+    - *Required Fix*: Update `render_centered_text_block()`,
+      `show_help_screen()`, `show_mem_info_screen()`, and `show_config_screen()`
+      in `ports/rust/src/ui_render.rs` to match canonical layouts, bracketed
+      Configuration Manager values, and cursor visibility rules.
+    - *Resolution*: Added full-width `=` and `-` rule support to
+      `render_centered_text_block()`, updated `show_help_screen()` to the
+      canonical 22-line 78-column layout, updated `show_mem_info_screen()` to
+      the canonical 6-line `"SE - Extended Memory Map"` layout, updated
+      `show_config_screen()` to the canonical 11-line `"SE - Screen Editor
+      Configuration"` layout with bracketed values and `[Builtin]` Plugin
+      Manager, and preserved hidden cursor state on return to Splash. Validated
+      via Steps 3, 4, and 8 of `tests/test_screen_tour.py --rust --silver` and
+      `tests/test_linux_native.py --rust`.
+  - [x] **Bug 2.6.11: Tier 2 Modal Dialog Framing, Find/Replace/Goto/Confirm
+    Layouts & Context Plugin Menu (`ui_modal.rs`, `search.rs`,
+    `plugin_mgr.rs`) [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.2, 8.3, 8.4, 9.5, 15.10,
+      15.12; `tests/silver_linux_screen_tour.txt` (Steps 5, 9, 10, 11, 12, 17).
+    - *Issue*: In `ports/rust/src/ui_modal.rs`, `ports/rust/src/search.rs`, and
+      `ports/rust/src/plugin_mgr.rs`:
+      1. *Confirmation Modal 8-Row Height (`modal_confirm`,
+         `ui_modal.rs:164-263`)*: Uses `height = 8` (`top = 8` on 80x24) and
+         places `"[Y]es      [N]o      [ESC]=Cancel"` on `top + 6` (`Row 14`)
+         without a leading space, shifting the top border to Row 8 instead of
+         canonical 7-row framing (`top = 9`, `top + 5 = Row 14` with
+         `" [Y]es      [N]o      [ESC]=Cancel"`), failing Step 17 of
+         `tests/test_screen_tour.py --rust --silver`.
+      2. *Goto Line Modal Layout (`modal_goto_line`, `ui_modal.rs:507-540`)*:
+         Omits `"Enter line number to jump to"` on `top + 3` (`Row 12`) and
+         places `"Goto line: "` on `top + 3` instead of centered
+         `"Goto line: [     ]"` on `top + 4` (`Row 13`), failing Step 12 of
+         `tests/test_screen_tour.py --rust --silver`.
+      3. *Find & Replace Modals and Pattern Not Found Alert
+         (`search.rs:108-295`)*:
+         `do_ctrl_f_find()` splits `"Find: "` (`top + 3, left + 7`) from `[`
+         (`top + 3, left + 13`) via an ANSI cursor jump (breaking `"Find: ["`
+         in `test_modal_archetypes_and_framing`), omits `"Search Pattern:
+         [Case Sensitive  ]"` / `"[Case Insensitive]"` on `top + 3` (`Row 12`)
+         and `"[Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel"` on `top + 5`
+         (`Row 14`), and shows `modal_alert("Find Text", "Search string not
+         found.", "")` instead of `modal_alert("Pattern Not Found", "Pattern
+         not found.", "")` (breaking `test_bug_2_4_58` and Step 10/11).
+         Furthermore, `do_ctrl_r_replace()` calls `modal_prompt_text("Replace
+         Text (Step 1/2)", ...)` instead of `do_ctrl_f_find()` followed by the
+         canonical `"Replace Text"` box (`prompt_search_box`), failing Step 11
+         of `tests/test_screen_tour.py --rust --silver`.
+      4. *Context Plugin Menu (`show_plugin_palette`, `plugin_mgr.rs:65-151`)*:
+         Renders static title `"Plugin Palette"`, `"Select a plugin to
+         execute:"` on `top + 3`, 1-indexed items without a horizontal divider
+         border on `top + 6`, and non-canonical footer controls instead of
+         context-dependent titles (`"All Available Installed Plugins"` /
+         `"Plugins for Editor (Run Plugin)"`), 0-indexed `>[0] WORDCNT` rows on
+         `top + 3..5`, a horizontal divider on `top + 6`, and
+         `" [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit "` on `top + 7`.
+    - *Required Fix*: Update `modal_confirm()` and `modal_goto_line()` in
+      `ports/rust/src/ui_modal.rs`, `do_ctrl_f_find()` and
+      `do_ctrl_r_replace()` in `ports/rust/src/search.rs`, and
+      `show_plugin_palette()` in `ports/rust/src/plugin_mgr.rs` to match
+      canonical 50x7 / 50x9 layouts and titles.
+    - *Resolution*: Added `modal_draw_horiz_border()`,
+      `modal_draw_row_centered()`, and `modal_draw_row_left()` in
+      `ports/rust/src/ui_modal.rs`, updated `modal_confirm()` to 7-row framing
+      with `" [Y]es      [N]o      [ESC]=Cancel"`, updated `modal_goto_line()`
+      to display `"Enter line number to jump to"` on `top + 3` and
+      `"Goto line: [     ]"` on `top + 4`, implemented `prompt_search_box()` in
+      `ports/rust/src/search.rs` with `[Tab]=Toggle Case` and
+      `"Pattern Not Found"` alert, and updated `show_plugin_palette_ctx()` in
+      `ports/rust/src/plugin_mgr.rs` to render context titles, 0-indexed
+      `>[0] WORDCNT` items, a horizontal divider on `top + 6`, and canonical
+      controls on `top + 7`. Validated via Steps 5, 9, 10, 11, and 12 of
+      `tests/test_screen_tour.py --rust --silver`.
+  - [x] **Bug 2.6.12: Block Selection Zero-Length Solidification, File Browser
+    Padding/Prompts, `Ctrl+S` Save Browser Dispatch & Horizontal Pan Step
+    (`block.rs`, `ui_browser.rs`, `editor.rs`, `ui_render.rs`, `ui_modal.rs`)
+    [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 6.2, 7.5–7.8, 9.1–9.3, 15.7;
+      `tests/silver_linux_screen_tour.txt` (Steps 6, 13, 15, 16, 17).
+    - *Issue*: In `ports/rust/src/block.rs`, `ports/rust/src/ui_browser.rs`,
+      `ports/rust/src/editor.rs`, `ports/rust/src/ui_render.rs`, and
+      `ports/rust/src/ui_modal.rs`:
+      1. *Zero-Length Block Cancelled in `solidify_block()`
+         (`block.rs:89-107`)*: `solidify_block()` cancels the selection when
+         `norm_start_row == norm_end_row && norm_start_col == norm_end_col`.
+         When `Ctrl+S` or `Ctrl+O` is pressed on a 0-char active selection
+         (Step 15 of `test_screen_tour.py`), `solidify_block()` cancels the
+         block and falls through to normal document save or ignores the block,
+         cascading into Steps 15, 16, and 17.
+      2. *File Browser Extra 2-Space Indentation, Non-Canonical Save Block /
+         Insert Prompts, and Directory Stripping on Pre-fill
+         (`ui_browser.rs:107-460`)*: `ui_browser_workspace()` outputs `"  "` in
+         addition to `left_pad` (`2` spaces on 80x24) on grid and footer rows,
+         uses `"Save block as filename:"` and `"Insert file at cursor:"`
+         instead of canonical `"Enter filename to save:"` and
+         `"Enter filename to insert:"`, omits trailing spaces on
+         `"]  [TAB]=Select File          "`, and strips directory paths from
+         `current_filename` when pre-filling the Save box.
+      3. *`Ctrl+S` Bypasses Save File Browser When `has_name` Is True
+         (`editor.rs:708-735` & `ui_render.rs:553-559`)*: Pressing `Ctrl+S` on a
+         named document saves silently without opening
+         `ui_browser_save_dialog()`, and saving from Splash (`'s'`) omits the
+         `"Save Complete"` modal.
+      4. *Horizontal Pan Jumps to `[Pan +80]` Instead of `+40` Quanta
+         (`editor.rs:95-136`)*: `update_horizontal_pan()` computes
+         `((vis_col - 1) / 40) * 40`, jumping to `80` when `vis_col = 94` or
+         `100` on an 80-column screen even though `view_left_col = 40` already
+         contains columns `40..119`, failing `test_bug_2_4_16` and
+         `test_bug_2_4_54`.
+    - *Required Fix*: Remove the zero-length cancellation in `solidify_block()`
+      in `ports/rust/src/block.rs`, align `ui_browser_workspace()` padding,
+      prompt labels, and pre-fill handling in `ports/rust/src/ui_browser.rs`,
+      always open `ui_browser_save_dialog()` on `Ctrl+S` in
+      `ports/rust/src/editor.rs` (and show `"Save Complete"` from Splash in
+      `ui_render.rs` / `ui_modal.rs`), and advance `view_left_col` in `+40`
+      increments until `vis_col < view_left_col + cols` in
+      `update_horizontal_pan()`.
+    - *Resolution*: Removed the zero-length block cancellation check from
+      `solidify_block()` in `ports/rust/src/block.rs`, aligned file browser row
+      padding, inverse prompt labels (`"Enter filename to save:"`, `"Enter
+      filename to insert:"`), and path pre-fill in
+      `ports/rust/src/ui_browser.rs`, dispatched `ui_browser_save_dialog()` on
+      all `Ctrl+S` saves in `ports/rust/src/editor.rs` and showed `"Save
+      Complete"` on Splash saves in `ports/rust/src/ui_render.rs` and
+      `ports/rust/src/ui_modal.rs`, and updated `update_horizontal_pan()` in
+      `ports/rust/src/editor.rs` to advance in `+40` quanta. Validated via all
+      17 steps of `tests/test_screen_tour.py --rust --silver` and all 58 tests
+      in `tests/test_linux_native.py --rust`.
+  - [x] **Bug 2.6.13: Silent Boundary Clamping on Cursor & Page Navigation
+    (`editor.rs`) [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 6.1, 6.4, 10;
+      `tests/test_editor_headless.py --rust` (Step 10).
+    - *Issue*: In `ports/rust/src/editor.rs`, `move_up()`, `move_down()`,
+      `move_left()`, `move_right()`, `page_up()`, and `page_down()` return early
+      without calling `render_status_bar()` and `locate_cursor()` when the
+      cursor is already at the top (`cr == 0`) or bottom (`cr + 1 >= tot`) of
+      the document, emitting 0 bytes on boundary-clamped keystrokes and failing
+      Step 10 of `tests/test_editor_headless.py --rust`.
+    - *Required Fix*: Call `render_status_bar()` and `locate_cursor()` before
+      returning when clamped at document boundaries in `move_up()`,
+      `move_down()`, `move_left()`, `move_right()`, `page_up()`, and
+      `page_down()` in `ports/rust/src/editor.rs`.
+    - *Resolution*: Updated `move_up()`, `move_down()`, `move_left()`, and
+      `move_right()` to call `render_status_bar()` and `locate_cursor()`, and
+      `page_up()` and `page_down()` to call `render_all_lines()` when clamped at
+      BOF/EOF in `ports/rust/src/editor.rs`. Validated via Step 10 of
+      `tests/test_editor_headless.py --rust`.
+  - [x] **Bug 2.6.14: Missing Extended CSI / Alt Navigation & Insert Sequences
+    (`hal_linux.rs`) [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 10;
+      `tests/test_editor_headless.py --rust` (Steps 24, 60).
+    - *Issue*: In `ports/rust/src/hal_linux.rs`, `hal_keyboard_get_key()` only
+      parses single-parameter CSI sequences (`ESC [ <digit> ~` and
+      `ESC [ <letter>`) and omits `ESC <` / `ESC t` (`Ctrl+Home`),
+      `ESC >` / `ESC b` (`Ctrl+End`), `ESC [ L` / `ESC [ @` (`Insert`),
+      `ESC [ I` (`PgUp`), `ESC [ G` (`PgDn`), and multi-parameter modified CSI
+      sequences (`ESC [ 1 ; 5 H`, `ESC [ 1 ; 5 F`, `ESC [ 1 ; 5 ~`,
+      `ESC [ 4 ; 5 ~`, `ESC [ 2 ; 5 ~`, `ESC [ 7 ^`, `ESC [ 8 ^`), failing
+      Steps 24 and 60 of `tests/test_editor_headless.py --rust`.
+    - *Required Fix*: Extend `hal_keyboard_get_key()` in
+      `ports/rust/src/hal_linux.rs` to decode Alt/Meta top/bottom shortcuts
+      (`ESC <`, `ESC >`, `ESC t`, `ESC b`), VT102/ICH insert and page sequences
+      (`ESC [ L`, `ESC [ @`, `ESC [ I`, `ESC [ G`), and multi-parameter CSI
+      sequences.
+    - *Resolution*: Extended `hal_keyboard_get_key()` in
+      `ports/rust/src/hal_linux.rs` to decode `ESC <`/`ESC t` (`KEY_CTRL_T`),
+      `ESC >`/`ESC b` (`KEY_CTRL_G`), `ESC [ L`/`ESC [ @` (`KEY_INS`),
+      `ESC [ I` (`KEY_PGUP`), `ESC [ G` (`KEY_PGDN`), and multi-parameter CSI
+      sequences (`;5H`, `;5F`, `1;5~`, `4;5~`, `2;5~`, `7^`, `8^`). Validated
+      via Steps 24 and 60 of `tests/test_editor_headless.py --rust`.
+  - [x] **Bug 2.6.15: Case-Sensitive File Resolution & CP/M Drive/User Prefix
+    Handling (`hal_linux.rs`, `file_io.rs`) [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5–7.8, 14.2;
+      `tests/test_editor_headless.py --rust` (Steps 26–32, 55, 69).
+    - *Issue*: In `ports/rust/src/hal_linux.rs` (`hal_storage_file_exists`) and
+      `ports/rust/src/file_io.rs` (`file_load`, `file_insert`, `file_save`,
+      `file_save_block`), filenames typed in lowercase (e.g. `2.txt`,
+      `savefile.txt`) or prefixed with CP/M drive/user specifiers (e.g.
+      `1:U1FILE.TXT`, `C:30.TXT`, `1:SAVEU1.TXT`) are passed raw to Linux `fs`
+      calls without stripping the CP/M prefix or matching existing files
+      case-insensitively, and `file_load()` fails to preserve the directory or
+      CP/M prefix in `current_filename` when resolving matched filenames,
+      failing Steps 26–32, 55, and 69 of `tests/test_editor_headless.py --rust`.
+    - *Required Fix*: Implement `case_insensitive_resolve()` in
+      `ports/rust/src/hal_linux.rs` and `resolve_save_path()` in
+      `ports/rust/src/file_io.rs` to strip CP/M drive/user prefixes and resolve
+      existing files case-insensitively across `hal_storage_file_exists()`,
+      `file_load()`, `file_insert()`, `file_save()`, and `file_save_block()`,
+      while preserving display prefixes in `current_filename`.
+    - *Resolution*: Implemented `case_insensitive_resolve()` in
+      `ports/rust/src/hal_linux.rs` and `resolve_save_path()` in
+      `ports/rust/src/file_io.rs`, wired them into `hal_storage_file_exists()`,
+      `file_load()`, `file_insert()`, `file_save()`, and `file_save_block()`,
+      and preserved drive/user or directory prefixes in `current_filename`.
+      Validated via Steps 26–32, 55, and 69 of
+      `tests/test_editor_headless.py --rust`.
+  - [x] **Bug 2.6.16: Missing `filename:line` and `-l <line>` Target Line
+    Navigation (`main.rs`, `ui_browser.rs`, `editor.rs`, `ui_render.rs`)
+    [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 14.3;
+      `tests/test_editor_headless.py --rust` (Steps 51, 55).
+    - *Issue*: Launching `se-rs` with `filename:line` or `-l <line>` on the
+      command line (`ports/rust/src/main.rs`) or entering `filename:line` (e.g.
+      `30.TXT:15`, `C:30.TXT:25`) in the Open File browser
+      (`ports/rust/src/ui_browser.rs`) treats `:line` as part of the literal
+      filename instead of parsing the target line number and jumping to that row
+      upon load, failing Steps 51 and 55 of
+      `tests/test_editor_headless.py --rust`.
+    - *Required Fix*: Implement `editor_jump_to_line()` in
+      `ports/rust/src/editor.rs`, parse `-l <line>` and `filename:line` in
+      `ports/rust/src/main.rs`, and parse `:line` suffixes via
+      `split_filename_and_line()` in `ports/rust/src/ui_browser.rs` with
+      post-load jumps in `ports/rust/src/editor.rs` (`KEY_CTRL_O`) and
+      `ports/rust/src/ui_render.rs` (`show_splash_screen`).
+    - *Resolution*: Added `editor_jump_to_line()` in
+      `ports/rust/src/editor.rs`, parsed `-l <line>` and `filename:line` CLI
+      arguments in `ports/rust/src/main.rs`, and added
+      `split_filename_and_line()` and `BROWSER_TARGET_LINE` in
+      `ports/rust/src/ui_browser.rs` with post-load jumps in
+      `ports/rust/src/editor.rs` and `ports/rust/src/ui_render.rs`. Validated
+      via Steps 51 and 55 of `tests/test_editor_headless.py --rust`.
+  - [x] **Bug 2.6.17: Missing Right/Left Viewport Continuation Inverse
+    Highlighting (`ui_render.rs`) [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 6.2;
+      `tests/test_editor_headless.py --rust` (Step 59).
+    - *Issue*: In `ports/rust/src/ui_render.rs` (`render_line`), lines that
+      extend past the right edge of the viewport (`printed + 1 == max_vis` with
+      more characters following) or pan past the left edge (`view_left_col > 0`
+      at `printed == 0`) are rendered in normal attribute instead of inverse
+      video (`\x1b[7m`) when `BLOCK_MODE_OFF` is active, failing Step 59 of
+      `tests/test_editor_headless.py --rust`.
+    - *Required Fix*: Update `render_line()` in `ports/rust/src/ui_render.rs` to
+      apply `ATTR_INVERSE` on the leftmost visible column (`printed == 0` when
+      `view_left_col > 0`) and rightmost visible column (`printed + 1 ==
+      max_vis` when more characters follow on the line) whenever
+      `get_block_mode() == BLOCK_MODE_OFF`.
+    - *Resolution*: Updated `render_line()` in `ports/rust/src/ui_render.rs` to
+      enable `ATTR_INVERSE` on column 0 when `view_left_col > 0` and on column
+      `active_cols - 1` when additional characters follow on the line while
+      `BLOCK_MODE_OFF` is active. Validated via Step 59 of
+      `tests/test_editor_headless.py --rust`.
+  - [x] **Bug 2.6.18: Missing Viewport Cursor Clamping on Geometry Switch &
+    Splash Quit Unsaved Redraw (`editor.rs`, `ui_render.rs`, `ui_modal.rs`)
+    [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 6.4, 7.2, 8.3;
+      `tests/test_editor_headless.py --rust` (Steps 53, 54, 62).
+    - *Issue*: In `ports/rust/src/editor.rs` and `ports/rust/src/ui_render.rs`:
+      1. Switching geometry from `120x40` to `80x24` (`'1'` on Splash) when
+         `cur_row` is past row 23 leaves `cur_row` outside the visible 23-row
+         viewport instead of clamping `cur_row` to `view_top_row + text_rows -
+         1` (Step 62).
+      2. Pressing `'q'` on the Splash Screen with unsaved modifications does not
+         redraw the editor viewport before displaying `Unsaved Modifications`,
+         nor does cancelling (`ESC`) remain in the editor viewport, and choosing
+         `'N'` in `modal_confirm_save_changes()` (`ports/rust/src/ui_modal.rs`)
+         does not clear `file_modified` (Steps 53, 54).
+    - *Required Fix*: Implement `constrain_cursor_viewport()` in
+      `ports/rust/src/editor.rs` and invoke it on geometry switches and Splash
+      resume in `ports/rust/src/ui_render.rs`; redraw the editor viewport before
+      `modal_confirm_save_changes()` on `'q'` in `show_splash_screen()` when
+      `file_modified != 0`; and clear `file_modified = 0` when `MODAL_RES_NO` is
+      selected in `modal_confirm_save_changes()` (`ports/rust/src/ui_modal.rs`).
+    - *Resolution*: Added `constrain_cursor_viewport()` in
+      `ports/rust/src/editor.rs` and called it on geometry switches and Splash
+      resume in `ports/rust/src/ui_render.rs`, redrew the editor viewport before
+      `modal_confirm_save_changes()` on Splash `'q'` when `file_modified != 0`,
+      and cleared `file_modified` on `MODAL_RES_NO` in
+      `ports/rust/src/ui_modal.rs`. Validated via Steps 53, 54, and 62 of
+      `tests/test_editor_headless.py --rust`.
+  - [x] **Bug 2.6.19: Search Wrap-Around Guard & Out-of-Block Prefill
+    Cancellation (`search.rs`, `block.rs`) [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3, 9.2;
+      `tests/test_editor_headless.py --rust` (Steps 34–38).
+    - *Issue*: In `ports/rust/src/search.rs` and `ports/rust/src/block.rs`:
+      1. `get_selected_text()` (`block.rs:187`) pre-fills the Find box from a
+         solidified block even after the cursor has moved outside the block
+         bounds, instead of cancelling the block and returning `None`.
+      2. `find_next_from()` (`search.rs:90-95`) wraps around across
+         `0..=start_row` without checking `r < start_row || col < start_col`,
+         allowing a single occurrence on `start_row` before `start_col` or at
+         `start_col` to re-match indefinitely, and `do_ctrl_f_find()` /
+         `do_ctrl_n_next()` do not track `had_previous_match` to distinguish
+         `"Search Completed"` from `"Pattern Not Found"`.
+    - *Required Fix*: In `get_selected_text()` (`ports/rust/src/block.rs`),
+      cancel the block and return `None` if `(cr, cc)` is outside
+      `(sr, sc, er, ec)`. In `ports/rust/src/search.rs`, require
+      `r < start_row || col < start_col` during the wrap-around scan in
+      `find_next_from()` and track `had_previous_match` in `SearchState`.
+    - *Resolution*: Updated `get_selected_text()` in `ports/rust/src/block.rs`
+      to cancel the block and return `None` when the cursor lies outside the
+      solidified block bounds, and updated `find_next_from()`,
+      `do_ctrl_f_find()`, and `do_ctrl_n_next()` in `ports/rust/src/search.rs`
+      to enforce `r < start_row || col < start_col` on wrap-around and track
+      `had_previous_match`. Validated via Steps 34–38 of
+      `tests/test_editor_headless.py --rust`.
 
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
@@ -2865,9 +3532,9 @@ have been resolved and archived.
   `termios` / `tty` raw terminal driver, object-based line buffer paging,
   `SE.CFG` reader/writer, modular Python plugins.
 - **Build Target**: `make se-py` (verified via `make test-py`).
-- **Status**: Active / 4 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
-  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.92–2.7.94 Resolved; Bugs 2.7.45, 2.7.64,
-  2.7.72 Rejected; 4 Open: 2.7.88–2.7.91).
+- **Status**: Complete / 0 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
+  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.98 Resolved; Bugs 2.7.45,
+  2.7.64, 2.7.72, 2.7.88, 2.7.90, 2.7.91 Rejected).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.7.1: Unreachable File Save (Ctrl+S) Due to Dispatch Collision**:
     - *Symptom*: Pressing `Ctrl+S` moves cursor left instead of saving file.
@@ -4035,36 +4702,50 @@ have been resolved and archived.
        screens and was not restored on entering the editor.
      - *Resolution*: Added `hide_cursor()` / `show_cursor()` discipline to
        the workspace renderers. Validated via Step 64.
-   - [ ] **Bug 2.7.88: Default Tab Width Is 8 (Native C Profile Uses 4)**:
-     - *Reference*: Bug 2.4.38, Bug 2.4.41.
-     - *Issue*: `tests/test_linux_native.py --python` fails
-       `test_bug_2_4_38_default_tab_width` and `..._41_tab_snap_forward`:
-       a Tab on an empty line reaches visual `Col 8`, not `Col 4`.
-     - *Root Cause*: `Config.DEFAULT_TAB_WIDTH = 8` in
-       `ports/python/se/config.py`.
-     - *Action*: Decide whether the Python profile should follow the
-       canonical default of 4; if so change the default and update
-       `test_editor.py` expectations.
-   - [ ] **Bug 2.7.89: Help Screen Lacks Dedicated PgUp / PgDn Lines**:
-     - *Reference*: Bug 2.4.47 (`test_bug_2_4_47_...`).
+   - [x] **Bug 2.7.88: Default Tab Width Is 8 (Native C Profile Uses 4)
+     [REJECTED / OBSOLETE]**:
+     - *Reference*: Bug 2.4.38, Bug 2.4.41; `docs/UI_UX_DESIGN.md` Section 6.2,
+       13.2.
+     - *Disposition*: **REJECTED / OBSOLETE**.
+     - *Rationale*: `docs/UI_UX_DESIGN.md` Section 6.2 and Section 13.2
+       explicitly mandate `TAB=8` (`CFG_TAB_WIDTH = 8`) as the canonical default
+       across all SE variants, and `tests/test_linux_native.py`
+       (`test_bug_2_4_38_default_tab_width` and
+       `test_bug_2_4_41_tab_snap_forward`) now asserts `Col 8` and passes on
+       `se-py`.
+   - [x] **Bug 2.7.89: Help Screen Lacks Dedicated PgUp / PgDn Lines [FIXED]**:
+     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.3, 15.6;
+       `tests/silver_linux_screen_tour.txt` (Step 8); Bug 2.4.47, Bug 2.4.57.
      - *Issue*: `action_help()` lists `PgUp / PgDn : Page Up / Down` on one
-       line; the canonical Help screen documents `PgDn` separately.
-     - *Action*: Align the Help text with `docs/UI_UX_DESIGN.md` Section 7.3.
-   - [ ] **Bug 2.7.90: Tier 1 Header Shows Host Path, Not Drive Label**:
-     - *Reference*: Bug 2.4.17, 2.4.27, 2.4.28, 2.4.29.
-     - *Issue*: Open/Save/Insert/Block-Save workspaces render
-       `(DIRECTORY - <host path>/)`; the native suite expects
-       `(DIRECTORY)` and the CP/M suite `(DIRECTORY - DRIVE C:)`.
-     - *Action*: Clarify the canonical Linux header in
-       `docs/UI_UX_DESIGN.md` and align `ports/python/se/ui.py`.
-   - [ ] **Bug 2.7.91: CRLF Status Label and Save-Flow Differences vs Native**:
-     - *Reference*: Bug 2.4.45; `tests/test_linux_native.py --python`.
-     - *Issue*: The native suite expects `CPM   |` for CRLF files and a
-       single-key `Ctrl+S` save, whereas Python SE shows `CP/M  |` and opens
-       the Save workspace. Eight native tests fail on these differences
-       (see the `--python` summary).
-     - *Action*: Decide whether the native tests or the Python profile is
-       canonical, then update one side.
+       line in a 17-line, 70-col block; the canonical Help screen uses a
+       22-line, 78-col two-column layout with full-width `===`/`---` rules and
+       documents `Ctrl+U / PgUp` and `Ctrl+V / PgDn` on separate lines.
+     - *Resolution*: Updated `action_help()` in `ports/python/se/editor.py` and
+       `render_centered_workspace()` in `ports/python/se/ui.py` to render the
+       canonical 22-line Help Screen with full-width `=` and `-` rules,
+       centered `EDITOR MODE KEYS` title, two-column key alignment (`Ctrl+O`,
+       `Ctrl+W`, `Ctrl+K`, `Ctrl+Z`, `Ctrl+U / PgUp`, `Ctrl+V / PgDn`), and
+       `"Quit to OS"`. Validated via Step 65 in
+       `ports/python/tests/test_editor.py` and `test_bug_2_4_47` /
+       `test_bug_2_4_57` in `tests/test_linux_native.py --python`.
+   - [x] **Bug 2.7.90: Tier 1 Header Shows Host Path, Not Drive Label
+     [REJECTED / OBSOLETE]**:
+     - *Reference*: Bug 2.4.17, 2.4.27, 2.4.28, 2.4.29; `docs/UI_UX_DESIGN.md`
+       Section 14.2.
+     - *Disposition*: **REJECTED / OBSOLETE**.
+     - *Rationale*: `docs/UI_UX_DESIGN.md` Section 14.2 standardizes POSIX/Linux
+       directory headers as `<MODE> (DIRECTORY - <host path>)`, and
+       `test_bug_2_4_17_tier1_file_workspaces_and_directory_scan` in
+       `tests/test_linux_native.py` passes on `se-py`.
+   - [x] **Bug 2.7.91: CRLF Status Label and Save-Flow Differences vs Native
+     [REJECTED / OBSOLETE]**:
+     - *Reference*: Bug 2.4.45; `docs/UI_UX_DESIGN.md` Section 4.3, 7.7;
+       `tests/test_linux_native.py --python`.
+     - *Disposition*: **REJECTED / OBSOLETE**.
+     - *Rationale*: `docs/UI_UX_DESIGN.md` Section 4.3 and Section 7.7 specify
+       `CP/M  |` for CRLF documents and the Tier 1 Save workspace on `Ctrl+S`,
+       and `test_bug_2_4_45_line_ending_decoupling` in
+       `tests/test_linux_native.py` passes on `se-py`.
    - [x] **Bug 2.7.92: Screen Transition and Modal Pop-up Display Debris**:
      - *Reference*: `docs/UI_UX_DESIGN.md` Section 5.2, 8.1, 8.4.
      - *Issue*: Changing screens or displaying sequential modal pop-ups leaves
@@ -4158,7 +4839,7 @@ have been resolved and archived.
       1. *Outdated Version & Date*: Line 867 displays
          `"version 1.1.0 (2026-10-09) (Python)"` (and `__version__ = "1.1.0"`
          in `__init__.py`) instead of canonical
-         `"version 1.1.6 (2026-10-26) (Python)"` (Sections 7.12, 14.6, 15.2.4).
+         `"version 1.1.7 (2026-10-27) (Python)"` (Sections 7.12, 14.6, 15.2.4).
       2. *Outdated AI Attribution*: Line 870 displays
          `"Google Antigravity 2.19.1 & Gemini FLASH 3.8 high"` instead of
          canonical `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`
@@ -4174,14 +4855,14 @@ have been resolved and archived.
          `~`).
     - *Required Fix*: Update `action_about()` in `ports/python/se/editor.py`
       (and `__version__` in `ports/python/se/__init__.py`) to
-      `"version 1.1.6 (2026-10-26) (Python)"` and
+      `"version 1.1.7 (2026-10-27) (Python)"` and
       `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`, and center each
       line individually per Section 15.2.2
       (`LeftPad = (cols - 1 - len(line)) // 2` spaces after `~`).
     - *Resolution*:
-      1. Updated `__version__ = "1.1.6"` in `ports/python/se/__init__.py` and
+      1. Updated `__version__ = "1.1.7"` in `ports/python/se/__init__.py` and
          updated `action_about()` in `ports/python/se/editor.py` to display
-         `"version 1.1.6 (2026-10-26) (Python)"` and
+         `"version 1.1.7 (2026-10-27) (Python)"` and
          `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`.
       2. Updated `render_centered_workspace()` in `ports/python/se/ui.py` to
          center each non-empty About Screen line individually at column
@@ -4190,6 +4871,100 @@ have been resolved and archived.
       3. Verified via Step 63 in `ports/python/tests/test_editor.py`
          (`test_bug_2_7_94_about_screen_version_attribution_and_centering`) and
          Step 65 in `tests/test_editor_headless.py --python`.
+  - [x] **Bug 2.7.95: Tier 1 Directory Browser Missing Highlight Bar `<Tab>`
+    Navigation & Mode Hint [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2.
+    - *Issue*: In `ports/python/se/editor.py` (`action_directory_browser`) and
+      `ports/python/se/ui.py` (`render_directory_workspace`):
+      1. *Missing Highlight Bar Mode*: Pressing `<Tab>` in the filename input
+         field does not activate directory listing highlight bar navigation or
+         display `[TAB]=Edit Name  [Enter]=OK`.
+      2. *Highlight Traversal & Directory Navigation*: Arrow key navigation
+         across grid cells and pressing `<Enter>` to enter a highlighted
+         subdirectory (or `../`) is not implemented.
+    - *Required Fix*: Implement `<Tab>` highlight bar toggle, arrow
+      navigation, on-screen mode hint, and directory traversal on `<Enter>` in
+      `action_directory_browser` and `render_directory_workspace`.
+    - *Resolution*: Implemented `<Tab>` highlight bar toggle, reverse-video
+      cell rendering, dynamic mode hint (`[TAB]=Edit Name  [Enter]=OK`), arrow
+      key grid navigation, and directory traversal on `<Enter>` in
+      `ports/python/se/ui.py` and `ports/python/se/editor.py`. Validated via
+      `tests/test_directory_navigation.py --python`.
+  - [x] **Bug 2.7.96: Long Filenames Abutting Corruption & Native Screen
+    Browser Centering [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.1, 7.5, 7.9, 14.2, 15.3.
+    - *Issue*: In `ports/python/se/ui.py` (`render_directory_workspace`):
+      1. *Rule Width & Centering Defect*: Hardcodes rule widths (68 or 108) and
+         omits horizontal centering `left_pad`, rendering the directory box
+         left-aligned against the column 0 tilde.
+      2. *Highlight Bar Truncation*: Inverts only 12 characters instead of full
+         cell width.
+      3. *Status Bar Discrepancy*: Status bar displays `80x24` instead of actual
+         native terminal dimensions.
+    - *Required Fix*: Update rule width to `cols - 2`, center directory box
+         horizontally with `left_pad`, scale highlight bar to full cell width,
+         and display native geometry in status bar.
+    - *Resolution*: Updated rule width to `cols - 2`, guaranteed 2 spaces gap
+         between columns, inverted full cell display width in highlight mode,
+         centered rules and directory box horizontally with symmetrical
+         `left_pad`, preserved trailing slash on directory entries, and
+         displayed native dimensions in the status bar in
+         `ports/python/se/ui.py` and `ports/python/se/editor.py`. Validated via
+         `tests/test_long_filenames_and_native_browser.py --python`.
+  - [x] **Bug 2.7.97: Screen Tour Modal Dialog Geometry (50x7) & Status Bar
+    Field 4 Selection Metrics [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 8.3;
+      `tests/silver_linux_screen_tour.txt` (Steps 11, 12, 14, 17).
+    - *Issue*: In `ports/python/se/modal.py`, `ports/python/se/editor.py`, and
+      `ports/python/se/ui.py`:
+      1. *Replace Step 1 Dialog*: `Editor.action_replace()` opens a 52x8
+         `show_input(title="Search and Replace", ...)` dialog instead of the
+         canonical 50x7 `Find Text` dialog (`show_find_dialog()`) with
+         `[Tab]=Toggle Case`.
+      2. *Goto Line & Confirm Dialog Geometry*: `ModalDialog.show_input()` and
+         `ModalDialog.show_confirm()` render 52x8 boxes with an extra blank
+         row before the footer instead of canonical 50x7 boxes, and
+         `Editor.action_goto_line()` uses `"Enter target line number to jump
+         to"`, `max_len=20`, and `"[Enter]=Confirm      [ESC]=Cancel"` instead
+         of `"Enter line number to jump to"`, `max_len=5`, and
+         `"[Enter]=Goto Line     [ESC]=Cancel"`.
+      3. *Status Bar Field 4 & Field 5 Indicators*: `UIRenderer.render_status_bar`
+         places `[SEL]`, `[BLK LOCK]`, and `[Pan +<N>]` inside Field 5 instead
+         of rendering `Sel: <N> char(s)/line(s)`, `Block: <N> char(s)/line(s)`,
+         and `[Pan +<N>]` in Field 4 while keeping Field 5 fixed-width.
+    - *Required Fix*: Update `show_confirm()` and `show_input()` in
+      `ports/python/se/modal.py` to canonical 50x7 geometry; update
+      `action_replace()` and `action_goto_line()` in `ports/python/se/editor.py`
+      to use canonical prompts and footers; and update `render_status_bar()` in
+      `ports/python/se/ui.py` to render selection, block, and pan indicators in
+      Field 4.
+    - *Resolution*: Updated `show_confirm()` and `show_input()` in
+      `ports/python/se/modal.py` to 50x7 geometry (`width = 50, height = 7`, 5
+      interior lines), updated `action_replace()` Step 1 to invoke
+      `show_find_dialog()` and `action_goto_line()` to pass canonical 5-char
+      input and options text in `ports/python/se/editor.py`, and updated
+      `render_status_bar()` in `ports/python/se/ui.py` to format `Sel:`,
+      `Block:`, and `[Pan +<N>]` in Field 4 while preserving fixed-width
+      Field 5. Validated via `tests/test_screen_tour.py --python --silver`
+      (17/17 steps) and `test_bug_2_7_97_screen_tour_modals_and_status_bar_parity`
+      in `ports/python/tests/test_editor.py`.
+
+  - [x] **Bug 2.7.98: Open Screen Missing Prompt Label Highlighting [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 15.3;
+      `tests/test_directory_navigation.py` (Step 2d).
+    - *Issue*: In `ports/python/se/ui.py` (`render_browser`), the prompt
+      label `"Enter filename to open:"` is emitted in standard normal video
+      rather than ANSI inverse video (`\x1b[7m`).
+    - *Required Fix*: In `ports/python/se/ui.py`, wrap the prompt label in
+      ANSI inverse video escape sequences (`\x1b[7m` ... `\x1b[0m`) when in
+      text input mode.
+    - *Resolution*: Wrapped the prompt label (`Enter filename to <verb>:`) in
+      ANSI inverse video (`\x1b[7m` ... `\x1b[0m`) in both
+      `UIRenderer.render_directory_workspace()` and
+      `UIRenderer.render_directory_prompt()` in `ports/python/se/ui.py` while
+      computing box width and cursor column from the unescaped plain prefix.
+      Verified via `tests/test_directory_navigation.py --python` and Step 66
+      unit test in `ports/python/tests/test_editor.py`.
 
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,
@@ -4197,7 +4972,7 @@ have been resolved and archived.
 - **Core Technology**: Portable C core modules (`src/core/*.c`), CP/M Hardware
   Abstraction Layer (`src/hal/cpm/`), z88dk cross-compiler toolchain (`+cpm`).
 - **Build Target**: `make sec-cpm` (or `make SEC.COM`).
-- **Status**: Complete / 0 Defects Open (Bugs 2.8.1–2.8.6, 2.8.8–2.8.64
+- **Status**: Complete / 0 Defects Open (Bugs 2.8.1–2.8.6, 2.8.8–2.8.78
   Resolved; Bug 2.8.7 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md & SE.COM Parity)**:
   - [x] **Bug 2.8.1: Full-Screen Redraw on Keystrokes in Directory Browser**:
@@ -4458,7 +5233,7 @@ have been resolved and archived.
       `src/sec_cpm.c:66`:
       1. *Outdated Version & Date*: `s_about_lines[1]` displays
          `"version 1.1.0 (2026-10-09) (C)"` (and `src/sec_cpm.c:66` prints
-         `v1.1.0`) instead of canonical `"version 1.1.6 (2026-10-26) (C)"`
+         `v1.1.0`) instead of canonical `"version 1.1.7 (2026-10-27) (C)"`
          (Sections 7.12, 14.6, 15.2.4).
       2. *Outdated AI Attribution*: `s_about_lines[4]` displays
          `"Google Antigravity 2.19.1 & Gemini FLASH 3.8 high"` instead of
@@ -4475,13 +5250,13 @@ have been resolved and archived.
          (instead of 27).
     - *Required Fix*: Update `s_about_lines` and `show_about_screen()` in
       `src/core/ui_render.c` (and version string in `src/sec_cpm.c`) to
-      `"version 1.1.6 (2026-10-26) (C)"` and
+      `"version 1.1.7 (2026-10-27) (C)"` and
       `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`, insert the blank
       line at index 5 (removing the trailing blank line at index 8), and center
       each line per Section 15.2.2.
     - *Resolution*: Updated `s_about_lines` and `show_about_screen()` in
       `src/core/ui_render.c` (and version string in `src/sec_cpm.c`) to display
-      `"version 1.1.6 (2026-10-26) (C)"` and
+      `"version 1.1.7 (2026-10-27) (C)"` and
       `"Google Antigravity 2.26.0 & Gemini 3.8 FLASH"`, inserted the blank
       row at index 5 (`s_about_lines[5] = ""`), passed `content_width = 48` to
       `render_tier1_workspace_screen` (`left_col = 17` in `80x24` / `37` in
@@ -5533,13 +6308,13 @@ have been resolved and archived.
   - [x] **Bug 2.8.65: About Screen Centering, Clear EOL & Stack Headroom**:
     - *Reference*: `docs/UI_UX_DESIGN.md` §7.12 & §15.2, `src/sec_cpm.c`,
       `src/core/ui_render.c`, `tests/test_sec_about_screen.py`.
-    - *Issue*: In `src/sec_cpm.c`, the header lacked the `(v1.1.6)` version tag
+    - *Issue*: In `src/sec_cpm.c`, the header lacked the `(v1.1.7)` version tag
       tested by `test_sec_about_screen.py`. In `src/core/ui_render.c`,
       `s_about_lines` did not have canonical 48-column centering spaces and
       tier 1 rendering omitted `hal_console_clear_eol()` (`\x1b[K`) on blank
       rows. Furthermore, stack-allocated `target_file[32]` and 1024 slot bitmap
       consumed scarce stack space below `0xD000`.
-    - *Resolution*: Add `(v1.1.6)` version tag to `src/sec_cpm.c`, set canonical
+    - *Resolution*: Add `(v1.1.7)` version tag to `src/sec_cpm.c`, set canonical
       centering padding in `s_about_lines` and call `hal_console_clear_eol()`
       after rendering each tier 1 row in `src/core/ui_render.c`, configure
       `MAX_ACTIVE_SLOTS=512` for CP/M in `src/include/config.h`, map
@@ -5621,6 +6396,707 @@ have been resolved and archived.
     - *Resolution*: Align Step 5 assertions in `test_sec_bugs_2_8_52_to_57.py`
       to verify that canceling Open File preserves the active document, and
       verify that `Ctrl+W` resets the document to `(Untitled)`.
+  - [x] **Bug 2.8.73: Large File Size Test Suite Missing `--sec` Parameter**:
+    - *Reference*: `tests/test_large_file_sizes.py:187-240`.
+    - *Issue*: When running `tests/test_large_file_sizes.py --sec`, execution
+      aborted with `TypeError: run_single_size_test() got an unexpected keyword
+      argument 'use_sec'`. In addition, `target_name`, `target_cpm`, and
+      `cmd_name` were referenced in `run_single_size_test()` without prior
+      definition.
+    - *Resolution*: Add `use_sec=False` parameter to `run_single_size_test()`,
+      forward `use_sec` to `find_paths()`, and define `target_name`,
+      `target_cpm`, and `cmd_name` appropriately for `SEC.COM` vs `SE.COM`.
+  - [x] **Bug 2.8.74: Large File Paging Test Suite Missing `--sec` Parameter**:
+    - *Reference*: `tests/test_large_file_paging.py:89-135`.
+    - *Issue*: When running `tests/test_large_file_paging.py --sec`, execution
+      aborted with `TypeError: run_paging_test() got an unexpected keyword
+      argument 'use_sec'`. In addition, `target_cpm` and `cmd_name` were
+      referenced without initialization.
+    - *Resolution*: Add `use_sec=False` parameter to `run_paging_test()`,
+      forward `use_sec` to `find_paths()`, and initialize `target_name`,
+      `target_cpm`, and `cmd_name` based on the `use_sec` flag.
+  - [x] **Bug 2.8.75: SEC.COM Parity for 32K Document Line Capacity Mode**:
+    - *Reference*: `src/core/ui_render.c`, `tests/test_32k_lines.py`.
+    - *Issue*: When running `tests/test_32k_lines.py --sec`, multiple assertions
+      failed: (1) Configuration manager Option 3 displayed `32K` instead of
+      `[32K (32,768 Lines)]` and `[16K (16,384 Lines)]`; (2) Config status
+      displayed `Saved to disk` instead of `Saved to local drive`; (3) Extended
+      Memory Map screen did not reflect Bank 12 `Active: Line Slots (16K..32K)`
+      alongside Bank 13 `Active: Line Slots (0..16K)` in 32K mode.
+    - *Resolution*: Format Option 3 and save status strings to match canonical
+      assembly parity. Adopt `show_tier1_screen` and
+      `render_tier1_workspace_screen` for memory map rendering, eliminate
+      unused CP/M shift arrow switch cases in `editor.c`, and maintain +161
+      bytes stack headroom below CCP (`0xD000`).
+  - [x] **Bug 2.8.76: Progress Tick Line Counter Truncation for Lines >= 1000**:
+    - *Reference*: `src/core/file_io.c:229-236`.
+    - *Issue*: In `draw_progress_tick`, line count formatting used fixed offset
+      calculations `p[5] = '\0'; off = 6;` which truncated or corrupted line
+      numbers for documents exceeding 999 lines.
+    - *Resolution*: Replace custom offset logic with direct
+      `strcpy(p, "Line: ")` and `se_append_u16(p + 6, lines)`.
+  - [x] **Bug 2.8.77: Context Plugin Modal Parity & High BSS Stack Shield**:
+    - *Reference*: `src/hal/cpm/hal_cpm_memory.c`, `src/core/file_io.c`,
+      `tests/test_screen_tour.py`.
+    - *Issue*: Step 9 of the screen tour golden comparison failed with
+      vertical and horizontal modal misalignment. `host_c_locate_rc()` applied
+      redundant +1 offsets to 1-based coordinates supplied by `plugin.asm`.
+      Furthermore, zero-initialized unallocated BSS buffers (`g_plugin_registry`
+      and `g_current_filename`) placed directly below SP (`0xD000`) collided
+      with execution stack frames, yielding phantom loaded slots and status bar
+      corruption.
+    - *Resolution*: Remove redundant 1-based coordinate increments in
+      `host_c_locate_rc()`. Relocate `g_plugin_registry[256]`,
+      `g_current_filename[32]`, and `g_doc_fat_path[32]` into initialized
+      `.data` so they reside safely at lower memory addresses, completely
+      immune to stack frame collisions while preserving CCP (`0xD000`). All 17
+      steps of `test_screen_tour.py --sec` achieve 100% golden parity.
+  - [x] **Bug 2.8.78: Restore CCP Headroom via CP/M Render Guards**:
+    - *Reference*: `src/core/ui_render.c`, `check_ccp.py`,
+      `docs/bug_reports/BUG_2_8_78_CPM_CCP_HEADROOM_RESTORATION.md`.
+    - *Issue*: Following the integration of upstream commits `e2240cc` and
+      `2b6ac3b`, `SEC.COM` memory top (`BSS_END`) expanded to `0xD9E7`,
+      penetrating 2,535 bytes into CP/M CCP (`0xD000`). Upstream additions
+      of dynamic `s_cfg_line_bufs[11][80]` (880 B BSS) and full-width 22-line
+      Help strings inflated the `.bss`, `.text`, and `.rodata` segments.
+    - *Resolution*: Gate dynamic configuration buffer allocation and full-width
+      Help strings under `#ifndef __CPM__` in `src/core/ui_render.c`, retaining
+      compact static tables for the CP/M target. Restores positive CCP headroom
+      (+116 bytes, `BSS_END = 0xCF8C <= 0xD000`). Verified via `check_ccp.py`,
+      `tests/test_sec_config_layout.py`, and 17/17 steps in
+      `test_screen_tour.py --sec`.
+  - [x] **Bug 2.8.79: CP/M CCP Stack Preservation & Dynamic Modal Positioning**:
+    - *Reference*: `src/core/file_io.c:226-258`, `check_ccp.py`,
+      `tests/test_ccp_stack_preservation.py`.
+    - *Issue*: In `src/core/file_io.c`, static variables `s_prog_top` and
+      `s_prog_left` allocated in upper BSS (`0xCF84..0xCF85`) were corrupted
+      by deep Z80 execution stack frames during `file_load()`, yielding
+      errant cursor coordinates (`\x1b[203;1H`) and triggering RomWBW reboot.
+      Additionally, `check_ccp.py` audited only `BSS_END` without validating
+      that stack boundaries (`LOCAL_STACK`, `REGISTER_SP`) preserve CCP.
+    - *Resolution*: Eliminate static `s_prog_top` and `s_prog_left` in BSS in
+      favor of localized, dynamic coordinate calculation, shielding progress
+      modals from stack frame collisions. Enhance `check_ccp.py` to audit
+      stack pointer boundaries against `ccp_base` (`0xD000`), asserting that
+      the stack has not splatted over the CCP. Verified via `check_ccp.py`,
+      `tests/test_ccp_stack_preservation.py`, and `tests/test_sanity.py --sec`.
+
+### 2.9 Profile 9: Linux Native Pascal Profile (`ports/pascal/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
+  (`arm-linux` / `aarch64-linux`).
+- **Core Technology**: Free Pascal 3.2+ implementation (`ports/pascal/src/`),
+  raw `termios` console HAL, dynamic line array buffer, canonical WordStar /
+  ANSI VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
+- **Build Target**: `make se-pas` (produces `se-pas`, verified via
+  `make test-pascal` and `python3 tests/test_linux_native.py --pascal`).
+- **Status**: All Identified Defects Resolved (Bugs 2.9.1–2.9.6 Remediated).
+- **Active Defects & Issue Tracking**:
+  - [x] **Bug 2.9.1: Find Text Modal Layout, Missing Case Toggle & Block Fill**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1534-1565`),
+      Section 10.
+    - *Issue*: `DoCtrlFFind` in `ports/pascal/src/SeSearch.pas` displays static
+      `'Case-Insensitive Search'` instead of
+      `Search Pattern: [Case Sensitive  ]` or
+      `Search Pattern: [Case Insensitive]`; omits `[Tab]=Toggle Case` key
+      handling and footer prompt
+      (`[Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel`);
+      fails to pre-fill active block text into the search input buffer; does not
+      repeat stored search pattern when `<Enter>` is pressed on an empty input
+      field; and does not display `'Search Completed'` alert upon wrap-around
+      when previous occurrences were matched.
+    - *Root Cause*: `DoCtrlFFind` implemented a static case-insensitive prompt
+      without tracking case sensitivity state, ignored `KEY_TAB`, and lacked
+      block pre-fill and wrap-around match accounting.
+    - *Resolution*: Implemented case sensitivity toggle on `KEY_TAB` /
+      `Ctrl+I`, updated modal framing and footer to canonical 50x7 layout,
+      pre-filled active block text, repeated stored pattern on empty `<Enter>`,
+      and distinguished `'Pattern Not Found'` vs `'Search Completed'`.
+  - [x] **Bug 2.9.2: Replace Modals Non-Conforming Layout & Missing Actions**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1500-1514`,
+      `lines 1567-1584`).
+    - *Issue*: `DoCtrlRReplace` in `ports/pascal/src/SeSearch.pas` invokes
+      generic `ModalPromptText('Search & Replace', ...)` instead of canonical
+      50x7 `Replace Text` dialog (`Enter replacement text to substitute...`,
+      `Replace with: [ ... ]`, `[Enter]=Replace [ESC]=Cancel`). Furthermore,
+      interactive prompts invoke generic `ModalConfirm('Replace String', ...)`
+      instead of canonical 50x7 `Replace Confirmation` modal (`Match found...`,
+      `Replace this occurrence?`, `[Y]es [N]o [A]ll [R]everse [ESC]=Cancel`),
+      omitting `[A]ll` unprompted replace and `[R]everse` directional search.
+    - *Root Cause*: `SeSearch.pas` reused generic Archetype B/C dialog helpers
+      instead of implementing dedicated 50x7 `Replace Text` and `Replace
+      Confirmation` modal routines.
+    - *Resolution*: Implemented dedicated `ModalPromptReplaceText` and
+      `ModalConfirmReplace` routines in `SeUiModal.pas` conforming to
+      canonical 50x7 framing and Archetype B/C specification. Wired
+      `DoCtrlRReplace` in `SeSearch.pas` to route through `DoCtrlFFind`,
+      prompt with `ModalPromptReplaceText`, and support `[Y]es`, `[N]o`,
+      `[A]ll`, and `[R]everse` options. Validated via `make test-pascal`.
+  - [x] **Bug 2.9.3: Goto Line Modal Dialog Omits Centered Description Line**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1585-1600`).
+    - *Issue*: `ModalGotoLine` in `ports/pascal/src/SeUiModal.pas` draws the
+      `Goto line: [ ]` input field directly on row 4 (`top + 3`) and leaves
+      row 5 blank, completely omitting the canonical description line
+      `Enter line number to jump to` on row 4.
+    - *Root Cause*: `ModalGotoLine` positioned the input prompt at `top + 3`
+      instead of `top + 4`, skipping the first body line of the Archetype C
+      modal frame.
+    - *Resolution*: Rendered `Enter line number to jump to` centered on
+      `top + 3`, positioned `Goto line: [     ]` on `top + 4`, and kept
+      action footer on `top + 5`.
+  - [x] **Bug 2.9.4: Editor Mode Missing Ctrl+Z Plugin Manager Keybinding**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.3 (`line 753`), Section 10
+      (`line 1977`), Section 15.7 (`line 2970`).
+    - *Issue*: `KEY_CTRL_Z` (`$1A`) is missing from
+      `ports/pascal/src/SeConfig.pas`, and `EditorHandleKey` in
+      `ports/pascal/src/SeEditor.pas` does not dispatch `KEY_CTRL_Z` to launch
+      the Plugin Manager workspace (`PluginManagerUi`), violating the canonical
+      keybinding matrix.
+    - *Root Cause*: Constant `KEY_CTRL_Z = $1A` was omitted during initial port
+      construction, and no case branch existed for `KEY_CTRL_Z` in
+      `SeEditor.pas`.
+    - *Resolution*: Defined `KEY_CTRL_Z = $1A` in `SeConfig.pas` and added
+      `KEY_CTRL_Z` dispatch handler in `SeEditor.pas` to invoke
+      `PluginManagerUi`, restore cursor visibility, and redraw lines.
+  - [x] **Bug 2.9.5: Premature Block Cancellation on Copy/Move and Insert**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.6 (`lines 935-940`),
+      Section 9.3 (`lines 1719-1726`), Section 10.
+    - *Issue*: In `ports/pascal/src/SeBlock.pas`, `DoCopyBlock` cancels block
+      selection after copy instead of preserving the source block; `DoMoveBlock`
+      clears the block instead of re-establishing boundaries around moved text;
+      and `DoBlockMenuPopup` and `KEY_CTRL_O` clear the block before
+      `FileInsert`, rather than solidifying inserted lines as active selection.
+    - *Root Cause*: `DoCopyBlock` and `DoMoveBlock` unconditionally set
+      `GBlock.block_mode := BLOCK_MODE_OFF`, and `FileInsert` callers invoked
+      `CancelBlock` prematurely.
+    - *Resolution*: Preserved solidified block selection in `DoCopyBlock`,
+      re-established block bounds around moved text at destination in
+      `DoMoveBlock`, and eliminated premature `CancelBlock` calls prior to
+      `FileInsert` in `DoBlockMenuPopup` and `KEY_CTRL_O`.
+  - [x] **Bug 2.9.6: File Browser Rules Truncated to 69 Instead of 78 Columns**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5 (`lines 880-920`),
+      Section 7.6 (`line 941`), Section 15.3 (`lines 2695-2735`).
+    - *Issue*: `UiBrowserWorkspace` in `ports/pascal/src/SeUiBrowser.pas`
+      defines `GRID_WIDTH = 70` and renders 69-character double (`===`) and
+      single (`---`) divider rules, whereas `docs/UI_UX_DESIGN.md` specifies
+      78-character enclosed divider rules across all Tier 1 directory browser
+      screens on 80-column terminals.
+    - *Root Cause*: `GRID_WIDTH` was set to `70` instead of aligning with
+      the 78-character full-width rules and 5x15 column layout.
+    - *Resolution*: Updated `GRID_WIDTH = 78` in `SeUiBrowser.pas` to generate
+      canonical 78-character `===` and `---` divider rules and centered title
+      padding per Section 7.5 and Section 15.3.
+  - [x] **Bug 2.9.7: Tier 1 Directory Browser Missing Subdirectory Trailing
+    Slash & Interactive Navigation [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2.
+    - *Issue*: In `ports/pascal/src/SeHal.pas` (`HalStorageListDir`) and
+      `ports/pascal/src/SeUiBrowser.pas`:
+      1. *Missing Subdirectory Trailing Slash*: Subdirectories are added
+         without a trailing `/` separator.
+      2. *Omission of Parent Directory (`../`)*: All `.` entries are skipped,
+         omitting `../`.
+      3. *Static Working Directory & Header*: Scans hardcoded `'.'` and
+         displays static `OPEN FILE (DIRECTORY)`.
+      4. *Highlight Bar & Text Box Navigation*: Pressing `<Enter>` on a
+         directory entry does not navigate into the directory.
+    - *Required Fix*: Add `../` and append `/` to directory entries in
+      `HalStorageListDir`. Track `currentDir` in `SeUiBrowser.pas`, display
+      active path in title banner, and navigate on `<Enter>`.
+    - *Resolution*: Appended `/` to subdirectories and prepended `../` in
+      `ports/pascal/src/SeHal.pas`. Tracked `currentDir` in `SeUiBrowser.pas`,
+      updated title banner with left-truncated directory path, added dynamic
+      prompt mode hints, and implemented directory traversal on `<Enter>` for
+      both highlight bar and text box. Validated via
+      `tests/test_directory_navigation.py --pascal`.
+  - [x] **Bug 2.9.8: Long Filenames Abutting Corruption & Native Screen
+    Browser Centering [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.1, 7.5, 7.9, 14.2, 15.3.
+    - *Issue*: In `ports/pascal/src/SeUiBrowser.pas`:
+      1. *Inter-Column Corruption*: Truncating filenames to `GRID_CELL_W = 14`
+         with `Format('%-14.14s', [trunc])` leaves 0 space between columns,
+         causing long filenames to abut into an unbroken corrupted string.
+      2. *Hardcoded Geometry & Debris in Native Mode*: Hardcodes 80x24 geometry
+         (`GRID_WIDTH = 78`, `GRID_COLS = 5`, `GRID_ROWS = 12`) and uses
+         hardcoded row offsets, breaking Native screen mode formatting and
+         displacing prompt rows over the status bar.
+    - *Required Fix*: Enforce minimum 1-space separation between columns in
+      cell formatting. Dynamically calculate rules (`cols - 2`), columns,
+      rows, and `left_pad` to center directory browser in Native screen mode.
+    - *Resolution*: Enforced minimum 2-space inter-column gap, scaled cell
+      highlighting to full cell display width, preserved trailing slash on
+      truncated directory names, and dynamically calculated rule width
+      (`cols - 2`), columns, rows, and symmetrical `left_pad` centering in
+      `ports/pascal/src/SeUiBrowser.pas`. Expanded `MAX_FILENAME_LEN` to 256 in
+      `ports/pascal/src/SeConfig.pas`. Validated via
+      `tests/test_long_filenames_and_native_browser.py --pascal`.
+
+  - [x] **Bug 2.9.9: Open Screen Missing Prompt Label Highlighting [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 15.3;
+      `tests/test_directory_navigation.py` (Step 2d).
+    - *Issue*: In `ports/pascal/src/SeUiBrowser.pas` (`RenderBrowserPrompt`),
+      the prompt label `"Enter filename to open:"` is emitted in standard
+      normal video rather than ANSI inverse video (`\x1b[7m`).
+    - *Required Fix*: In `ports/pascal/src/SeUiBrowser.pas`, emit
+      `HalConsoleSetAttr(ATTR_INVERSE)` before the prompt label string and
+      `HalConsoleSetAttr(ATTR_NORMAL)` before ` [`. Validated via
+      `tests/test_directory_navigation.py --pascal`.
+
+### 2.10 Profile 10: Linux Native Ada Profile (`ports/ada/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
+  (`arm-linux` / `aarch64-linux`).
+- **Core Technology**: GNAT Ada 2012 implementation (`ports/ada/src/`),
+  raw `termios` console HAL, dynamic line buffer storage, WordStar / ANSI
+  VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
+- **Build Target**: `make se-ada` (produces `se-ada`, verified via
+  `make test-ada` and `python3 tests/test_linux_native.py --ada`).
+- **Active Defects & Issue Tracking**:
+  - [x] **Bug 2.10.1: Missing --ada Flag in 75-Step Headless Harness [FIXED]**:
+    - *Reference*: `tests/test_editor_headless.py`.
+    - *Issue*: The 75-step headless regression test harness supported `--sec`,
+      `--python`, `--linux`, and `--pascal`, but lacked the `--ada` flag to
+      target the native Linux Ada binary (`se-ada`) via the CCP shell shim.
+    - *Root Cause*: `test_editor_headless.py` CLI parser and `test_se_execution`
+      dispatch logic had not been wired to accept `--ada` and resolve the
+      `se-ada` binary.
+    - *Resolution*: Added `--ada` flag parsing and integrated `use_ada`
+      execution routing into `test_editor_headless.py`.
+  - [ ] **Bug 2.10.2: Step 26 Directory Workspace Timeout / Failure [OPEN]**:
+    - *Reference*: `tests/test_editor_headless.py` (lines 1203–1370),
+      `docs/UI_UX_DESIGN.md` Section 7.5, `ports/ada/src/se_ui_browser.adb`.
+    - *Issue*: In the 75-step headless regression test suite executed via
+      `python3 tests/test_editor_headless.py --ada`, Step 26 ("Testing Open File
+      (:o) with Directory Listing") stalls or times out during interactive
+      file open, in-field amendment, and ESC cancellation verification.
+    - *Root Cause*: `se_ui_browser.adb` formats directory browser header titles
+      as static strings (`OPEN FILE (DIRECTORY)`, `SAVE FILE (DIRECTORY)`)
+      omitting the canonical drive/path indicator (` - DRIVE C:` or host path).
+      Additionally, in-field handling of escape sequences (`PgUp` / `PgDn`)
+      while focused on the text input box and subsequent ESC cancellation back
+      to the splash landing require alignment with the headless harness.
+    - *Planned Resolution*: Update `se_ui_browser.adb` to include canonical
+      drive/directory framing in directory browser titles, audit in-field
+      key handling and ESC exit state transitions, and verify Step 26 passes
+      cleanly in `test_editor_headless.py --ada`.
+
+  - [x] **Bug 2.10.3: Tier 1 Directory Browser Missing Subdirectory Trailing
+    Slash & Interactive Navigation [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2;
+      `tests/test_directory_navigation.py`.
+    - *Issue*: In `ports/ada/src/se_hal.adb` (`Hal_Storage_List_Dir`) and
+      `ports/ada/src/se_ui_browser.adb` (`Ui_Browser_Workspace`):
+      1. *Missing Subdirectory Trailing Slash*: `Hal_Storage_List_Dir` queries
+         `Ordinary_File => True` only, skipping subdirectories entirely, and
+         omits the trailing `/` indicator required by Section 14.2.
+      2. *Omission of Parent Directory (`../`)*: Parent directory `../` is not
+         prepended when browsing non-root directories.
+      3. *Static Directory Path in Banner*: Browser title header displays static
+         `OPEN FILE (DIRECTORY)` without active directory path context.
+      4. *Highlight Bar & Text Box Navigation*: Pressing `<Enter>` while
+         highlighted on a directory entry (or submitting a directory path in
+         the text box) fails to traverse directories, refresh file lists, or
+         reset pagination.
+    - *Resolution*: Updated `Hal_Storage_List_Dir` in `se_hal.adb` to scan both
+      subdirectories (with trailing `/`) and files, prepending `../` when not at
+      root. Updated `se_ui_browser.adb` to track the current working directory,
+      display it in the title banner, handle `<Tab>` highlight bar navigation,
+      and support directory traversal on `<Enter>`. Validated via
+      `tests/test_directory_navigation.py --ada`.
+
+  - [x] **Bug 2.10.4: Tier 1 Directory Browser Top-Justified & Missing Framing
+    Double Rules [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 7.9, 14.1, 14.2, 15.3;
+      `tests/test_directory_navigation.py`.
+    - *Issue*: In `ports/ada/src/se_ui_browser.adb` (`Ui_Browser_Workspace`):
+      1. *Top Justification*: Rendering starts at row 1 without calculating
+         `top_pad` or vertical centering, violating Section 3 Tier 1 full-screen
+         workspace centering standards.
+      2. *Missing Double-Rule Framing*: The title banner is not framed by double
+         horizontal rules (`=`) above and below. Instead, the title begins on
+         row 1 followed by a single double rule on row 2.
+      3. *Native Geometry Adaptivity*: Fixed 80x24 rows/columns are assumed
+         without adapting rule widths to `active_cols - 2` or centering
+         margins dynamically.
+    - *Resolution*: In `ports/ada/src/se_ui_browser.adb`, computed `top_pad`
+      based on `active_rows` and `body_rows`, emitted column 0 margin tildes
+      (`~`) on margin rows above and below the block, framed the centered
+      title banner with double horizontal rules (`=`) above and below, and
+      adapted rule widths to `active_cols - 2`. Validated via
+      `tests/test_directory_navigation.py --ada`.
+
+### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
+  (`arm-linux` / `aarch64-linux`).
+- **Core Technology**: Algol 68 Genie (`a68g`) implementation
+  (`ports/a68/src/`), raw `termios` console launcher (`se-a68`), line-slot
+  buffer storage, WordStar / ANSI VT100 keybindings, `SE.CFG` serialization,
+  built-in plugin engine.
+- **Build Target**: `./se-a68` (verified via
+  `python3 tests/test_linux_native.py --a68`).
+- **Status**: 15 Defects Resolved, 1 Defect Open (Bugs 2.11.1–2.11.15 Resolved;
+  Bug 2.11.16 Open).
+- **Active Defects & Issue Tracking**:
+  - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
+    - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
+      `docs/UI_UX_DESIGN.md` Section 14.1,
+      `tests/test_linux_native.py` (2.4.13).
+    - *Issue*: Console startup lacked canonical `TERM_INIT` sequence
+      (`\x1b[0m\x1b[?25h\x1b[2J\x1b[H`), and termination lacked canonical
+      exit banner (`Exiting SE. Returned to OS prompt.`). Trailing bytes
+      following standalone ESC were dropped.
+    - *Resolution*: Implemented `hal console init` and `hal console cleanup`.
+      Added `g ungot raw byte` buffering in `hal keyboard get key` to preserve
+      trailing characters following standalone ESC.
+  - [x] **Bug 2.11.2: Buffer Line Desync & Block Selection Tracking [FIXED]**:
+    - *Reference*: `ports/a68/src/se_buffer.a68`, `ports/a68/src/se_block.a68`,
+      `ports/a68/src/se_editor.a68`,
+      `tests/test_linux_native.py` (2.4.11, 2.4.12, 2.4.23, 2.4.24).
+    - *Issue*: `set line str` failed to sync `g lines[r + 1]` when editing the
+      active row, causing stale buffer overwrites on subsequent unpack. In block
+      mode, `solidify block` did not track active cursor coordinates, Enter
+      split lines instead of solidifying, and editing keys did not cancel block
+      selection.
+    - *Resolution*: Synchronized `g lines[r + 1]` and reset
+      `g active line dirty` in `set line str`. Bound `end row` / `end col`
+      to active cursor in `solidify block`, intercepted editing keys during
+      selection, and implemented clipboard extraction and insertion.
+  - [x] **Bug 2.11.3: Non-Conformant Find Text Dialog [FIXED]**:
+    - *Reference*: `ports/a68/src/se_search.a68`, `docs/UI_UX_DESIGN.md`
+      Section 8.4, `tests/test_linux_native.py` (2.4.31).
+    - *Issue*: Find prompt used an unadorned single-line prompt rather than the
+      canonical 50x7 framed modal dialog with Tab-based case sensitivity
+      toggling, in-field cursor navigation, and horizontal field scrolling.
+    - *Resolution*: Implemented `do ctrl f find` and `draw find field` in
+      `se_search.a68` with 50x7 modal framing, Tab toggling, Home/End/Del/BS
+      navigation, and viewport relocation upon match.
+  - [x] **Bug 2.11.4: Splash Hotkey Routing & Config Screen Layout [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_modal.a68`,
+      `ports/a68/src/se_ui_render.a68`, `docs/UI_UX_DESIGN.md` Section 7,
+      `tests/test_linux_native.py` (2.4.9, 2.4.37, 2.4.42).
+    - *Issue*: Splash screen hotkey handling caused screen flicker and improper
+      mode transitions; Configuration Manager used non-conforming modal box
+      instead of canonical 54-column 12-row centered layout with items 1-5;
+      status bar field formatting required strict adherence to design spec.
+    - *Resolution*: Refactored `show config screen` using 54-column centered
+      layout, streamlined splash screen key loop, and verified status bar
+      6-field canonical layout.
+  - [x] **Bug 2.11.5: Terminal State Corrupted & Phantom Trigger [FIXED]**:
+    - *Reference*: `se-a68`, `Makefile`, `ports/a68/src/se_hal.a68`,
+      `ports/a68/src/se_ui_browser.a68`, `ports/a68/src/se_a68.a68`.
+    - *Issue*: Exiting `./se-a68` via 'q' from the splash screen leaves the host
+      terminal in `raw -echo` mode; user keystrokes in the shell are invisible,
+      though commands execute when Enter (`\r`) is pressed. Running `./se-a68`
+      again from the degraded terminal bypasses the splash screen and directly
+      renders a raw, unaligned directory grid resembling memory corruption.
+    - *Root Cause Analysis*:
+      1. *TTY State Degradation*: `se-a68` puts the terminal into raw
+         non-blocking mode (`stty raw -echo min 0 time 1`) with a shell trap,
+         but then launches `a68g` using `exec "$A68G" ...`. Under POSIX
+         semantics, `exec` replaces the shell process image, permanently
+         discarding all shell trap handlers. When `a68g` terminates upon 'q',
+         `stty $OLD_TTY` is never invoked, leaving the calling shell in raw
+         mode with echo disabled (`-echo`).
+      2. *Residual TTY Buffer Ingestion*: While the host shell operates in
+         blind raw mode, keystrokes typed by the user (such as Tab completion,
+         `o`, `s`, or command line typeahead) are left unconsumed in the tty
+         input queue. When `./se-a68` is started a second time, `se_a68.a68`
+         does not drain the tty input buffer at startup. The pending characters
+         are immediately ingested by the splash screen loop as hotkeys (e.g.
+         `'o'` for open or `'s'` for save), instantly launching the directory
+         browser dialog before the splash screen can be perceived.
+      3. *Visual Resemblance to Memory Corruption*: In `se_ui_browser.a68`,
+         the directory grid renders without inter-column spacing margins and
+         enumerates hidden dotfiles (`.`, `..`, `.git`, `.gitignore`, etc.).
+         When displayed without cursor clearing or following a blind launch,
+         these abutting strings visually resemble corrupted memory dumps.
+      4. *No Runtime Memory Corruption*: Independent memory and execution tests
+         confirm `a68g` and the text buffer runtime do not suffer from memory
+         corruption or dangling pointers; the anomaly is entirely caused by tty
+         state leakage across process boundaries and un-drained stdin typeahead.
+    - *Resolution*: Eliminated `exec` in `se-a68` launcher rule in `Makefile`,
+      preserving the shell wrapper process to trap exits and signals, capture
+      child status (`$?`), and restore terminal cooked mode via
+      `stty "$OLD_TTY" 2>/dev/null || stty sane 2>/dev/null`. Implemented 7-step
+      automated regression test `tests/test_shell_terminal_restore.py` verifying
+      terminal echo restoration, cooked mode attributes, and clean splash
+      screen display upon secondary launch.
+  - [x] **Bug 2.11.6: Native UI/UX Parity & Modal Conformance [FIXED]**:
+    - *Reference*: `ports/a68/src/`, `tests/test_linux_native.py` (2.4.17-59).
+    - *Issue*: Profile lacked compliance across Tier 1 Directory Browser
+      canonical titles, lookahead horizontal panning at column 79, backspace
+      line join cursor anchoring, block-active deletion, Block Operations
+      menu, file insertion, canonical 9x54 About screen, and modal alerts.
+    - *Resolution*: Overhauled `se_ui_browser.a68` with canonical titles and
+      double rules; added col 79 lookahead panning in `se_editor.a68`;
+      implemented `file insert` in `se_file_io.a68`; conformed `about lines`,
+      `help lines`, and memory map in `se_ui_render.a68`; standardized modal
+      alert titles in `se_search.a68`. Verified 100% pass across all 50+
+      `test_linux_native.py --a68` test suites.
+  - [x] **Bug 2.11.7: Differential Test Parity Integration [FIXED]**:
+    - *Reference*: `tests/compare_cpm_linux.py`, `docs/UI_UX_DESIGN.md`.
+    - *Issue*: `tests/compare_cpm_linux.py` lacked `--a68` differential test
+      flag support, hardcoded worktree path resolution, and missed 3-tier
+      sequential assertion logging.
+    - *Resolution*: Updated `find_paths` to dynamically discover emulator
+      binaries and initialize workspace-isolated disk image; integrated
+      `--a68` and language target selectors; conformed test logging to Rule 9
+      3-tier format. Verified 100% pass across all 9 comparison steps.
+  - [x] **Bug 2.11.8: Sluggish Screen Redrawing & Unbuffered Terminal I/O
+    [FIXED]**:
+    - *Reference*: `ports/a68/src/se_hal.a68`,
+      `tests/test_screen_redraw_perf.py`, `docs/UI_UX_DESIGN.md`.
+    - *Issue*: Screen redrawing in `se-a68` exhibited severe latency across all
+      modal dialogs and buffer repainting, particularly during Open File
+      directory browser transitions and on wide console displays. On a 160x50
+      terminal (Native geometry), launching the Open File browser took
+      1,696 ms, and typing single characters into dialog text fields incurred
+      noticeable input-to-render delays (349 ms).
+    - *Root Cause Analysis*:
+      1. *Unbuffered Character-by-Character Transput*: `se_hal.a68` executed
+         Genie's built-in `print(c)` or `print(s)` immediately for every
+         individual character and VT100 escape sequence emitted.
+      2. *PTY Context-Switch Overhead*: Each `print` call in Algol 68 Genie
+         involves internal runtime transput formatting and individual POSIX
+         write calls to the pseudoterminal. Repainting a 160x50 dialog
+         involves thousands of individual character emissions (over 7,800 bytes
+         transferred per full frame), causing massive system call and
+         interpreter overhead.
+      3. *Lack of I/O Batching*: Neither escape sequences nor text runs were
+         buffered before transmission, multiplying context switches by orders
+         of magnitude.
+    - *Resolution*:
+      1. Introduced fixed-capacity output buffer `g out buf` (8,192 bytes)
+         and write pointer `g out buf len` in `ports/a68/src/se_hal.a68`.
+      2. Routed all terminal primitives (`hal set cursor pos`,
+         `hal clear screen`, `hal clear eol`, `hal set attr`,
+         `hal set cursor vis`, `hal putc`, and `hal puts`) through internal
+         buffering routine `hal buf put char`.
+      3. Implemented automatic flushing upon buffer exhaustion and pre-input
+         synchronous flushing in `hal keyboard get key`.
+      4. Measured redraw performance with `tests/test_screen_redraw_perf.py`:
+         Open File directory browser latency dropped from 668 ms to 403 ms
+         at 80x24 (40% faster), 1,217 ms to 550 ms at 120x40 (55% faster), and
+         1,696 ms to 531 ms at 160x50 Native (69% faster / 3.2x speedup).
+  - [x] **Bug 2.11.9: Interpreted Character Loops & Dynamic String Allocation
+    in UI Rules and Padding [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_browser.a68`,
+      `ports/a68/src/se_ui_modal.a68`, `ports/a68/src/se_search.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: Even with terminal output buffering active (Bug 2.11.8), modal
+      and directory browser redrawing spent excessive CPU cycles in interpreted
+      Algol 68 loops. Horizontal rules in `draw rule` iterated up to 158 times
+      in interpreted code emitting single characters, directory cell padding
+      repeatedly concatenated single spaces inside `WHILE` loops causing
+      hundreds of dynamic heap reallocations per frame, and modal borders and
+      prompts executed character-by-character loops.
+    - *Root Cause Analysis*:
+      1. *Interpreted Character Loops*: Rendering horizontal dividing rules and
+         padding spans via `FOR i FROM 1 TO n DO hal console putc(...) OD`
+         incurs heavy loop interpretation and function dispatch overhead.
+      2. *Repeated Dynamic Concatenation*: `WHILE UPB f trunc < grid cell w DO
+         f trunc := f trunc + " " OD` in the directory browser allocated new
+         strings on each iteration, causing up to 600 heap reallocations per
+         directory screen redraw.
+    - *Resolution*:
+      1. Replaced `draw rule` character loops with native Algol 68 string
+         multiplication:
+         `IF rule w > 0 THEN hal console puts(rule w * ch) FI`.
+      2. Replaced `WHILE` string concatenation loops in the directory grid with
+         single-step string multiplication padding:
+         `f trunc +:= (grid cell w - UPB f trunc) * " "`.
+      3. Replaced modal frame and row padding loops in `se_ui_modal.a68` with
+         native string multiplication (`inner w * "-"`, `inner w * " "`,
+         `rem pad * " "`, and `pad * " "`).
+      4. Replaced character-by-character loops in input prompt text boxes
+         in `se_ui_modal.a68`, `se_ui_browser.a68`, and `se_search.a68` with
+         batch slice extraction and space padding.
+      5. Validated performance via `tests/test_screen_redraw_perf.py`:
+         Open File directory browser redraw dropped from 489 ms down to 241 ms
+         at 80x24 (over 2x faster than buffered baseline, 2.7x faster than
+         unbuffered), from 566 ms to 368 ms at 120x40 (35% faster), and from
+         576 ms to 414 ms at 160x50 Native (28% faster).
+  - [x] **Bug 2.11.10: Column-by-Column Character Output & Status Bar Loops
+    in Text Rendering [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_render.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: During editor text buffer and viewport paging repainting,
+      `render line` iterated over every single visual column calling
+      `hal console putc(vis bytes[idx])` individually (80 to 160 function calls
+      per line, up to 7,800 calls per full screen). Furthermore, building
+      `vis bytes` reallocated dynamic memory character-by-character on tab-free
+      lines, and `render status bar` executed repetitive character loops for
+      centering and field padding.
+    - *Root Cause Analysis*:
+      1. *Column-by-Column Transput Dispatch*: Even with terminal buffering
+         active, calling `hal console putc` individually for each character in
+         a row incurred thousands of interpreted function dispatches per frame.
+      2. *Unoptimized Tab Expansion*: Tab-free lines performed character-by-
+         character concatenation (`vis bytes +:= ch`) across every character.
+      3. *Status Bar Centering Loops*: `render status bar` concatenated padding
+         spaces character-by-character inside loops across all 5 fields.
+    - *Resolution*:
+      1. Implemented run-length span buffering in `render line`
+         (`se_ui_render.a68`): accumulated contiguous characters sharing the
+         same visual attribute into slices and emitted them in batch spans via
+         `hal console puts(vis bytes[span start:span end])`.
+      2. Optimized tab expansion by detecting tab-free lines and assigning
+         `vis bytes := text` directly without reallocations.
+      3. Replaced character loops in `render status bar` with native string
+         multiplication padding for `core` fields and `full bar` centering.
+      4. Measured redraw performance via `tests/test_screen_redraw_perf.py`:
+         In Native 160x50 mode, Open Directory Browser dropped to 295 ms
+         (5.7x faster than unbuffered baseline), Viewport Paging Repaint dropped
+         from 392 ms to 230 ms, and Editor Initial Redraw dropped from 422 ms
+         to 233 ms. Cumulative native render time dropped to 1,849 ms.
+  - [x] **Bug 2.11.11: Full-Screen Repaint on Directory Grid Navigation & Tab
+    Toggling [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_browser.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: During directory browser interaction (`ui browser workspace`),
+      every arrow key press (`Left`, `Right`, `Up`, `Down`) within the file
+      grid, Tab key focus switch, and `Ctrl+F` format toggle set
+      `need render := TRUE`, executing `clear screen` (`\x1b[2J\x1b[H`) and
+      repainting all rows of the display. This caused visible full-screen
+      flicker and needless rendering latency during cursor navigation.
+    - *Root Cause Analysis*:
+      1. *Full-Screen Repaint on Cell Movement*: Navigating between adjacent
+         cells on the same page only alters the visual attributes of the
+         previous and newly selected cells; wiping and repainting the entire
+         screen re-emitted rules, headers, and unselected cells unnecessarily.
+      2. *Full-Screen Repaint on Tab & Format Toggle*: Switching focus between
+         the prompt box and grid only requires updating the selected cell and
+         prompt box attributes. Toggling format only requires updating the
+         format line and status bar.
+    - *Resolution*:
+      1. Implemented `render single cell(idx, is focused)` in
+         `se_ui_browser.a68` to update individual cell attributes and text
+         in-place at exact terminal coordinates without screen clearing.
+      2. Updated arrow key handlers (`Left`, `Right`, `Up`, `Down`): when
+         movement remains on the current page (`new page = cur page`),
+         only `old sel` (to normal) and `grid sel` (to inverse) are redrawn.
+         Full-page repaint is triggered only upon page boundary crossing.
+      3. Updated Tab handler: toggles `focus grid` and updates the selected
+         cell and prompt field in-place without setting `need render`.
+      4. Updated `Ctrl+F` format toggle: updates only `format row` and
+         status bar in-place without clearing the screen.
+      5. Validated via `tests/test_screen_redraw_perf.py`: Prompt input redraw
+         dropped to 78.8 ms in Native 160x50 mode, 87.1 ms in 80x24 mode, and
+         grid cell navigation latency became instantaneous (2 cell updates).
+  - [x] **Bug 2.11.12: Quadratic Selection Sort in Directory File Scanner
+    [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_browser.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: In `scan filtered files` (`se_ui_browser.a68`), sorting directory
+      entries relied on an $O(N^2)$ nested selection/bubble sort loop. In large
+      directories or source trees containing hundreds of files, sorting
+      incurred tens of thousands of interpreted loop iterations and string
+      comparisons, introducing noticeable delay before the directory dialog
+      could be rendered.
+    - *Root Cause Analysis*:
+      1. *Quadratic Complexity*: Sorting $N$ filenames via nested `FOR` loops
+         executed $(N \times (N-1)) / 2$ iterations, which grew quadratically
+         with file count.
+      2. *Interpreted Sorting Overhead*: In Algol 68 Genie, executing 45,000+
+         AST comparisons and element swaps inside nested loops placed heavy
+         CPU burden on the interpreter before displaying the first frame.
+    - *Resolution*:
+      1. Replaced the quadratic sort in `scan filtered files` with an in-place
+         recursive Quicksort algorithm (`qsort`) achieving $O(N \log N)$
+         complexity with median pivot partitioning.
+      2. Validated via `tests/test_screen_redraw_perf.py`: Directory browser
+         opening latency further dropped to 201.5 ms at 80x24 (3.3x faster than
+         unbuffered baseline), 269.0 ms at 120x40 (4.5x faster), and 269.6 ms
+         at 160x50 Native (6.2x faster than unbuffered baseline). Cumulative
+         120x40 render time dropped to 1,470.9 ms.
+  - [x] **Bug 2.11.13: Interpreted Execution Overhead & C Backend Compilation
+    [FIXED]**:
+    - *Reference*: `Makefile`, `ports/a68/src/se_a68.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: By default, `a68g` executes Algol 68 source code through its
+      internal bytecode interpreter (`genie`). In compute-intensive or
+      heavily looped code (such as terminal string formatting, file scans,
+      syntax highlighting, and screen buffer repaints), interpreted dispatch
+      introduced significant execution overhead compared to compiled native
+      executables.
+    - *Root Cause Analysis*:
+      1. *Interpreter Dispatch*: Interpreting AST nodes and bytecode yields
+         pointer chasing and dynamic mode checks on every expression.
+      2. *Built-in C Compilation Available*: `a68g` includes an optimizing C
+         translation backend (`-O2`, `-O3`) which converts Algol 68 parse trees
+         into C source and compiles them into a native shared library
+         (`se_a68.so`) via GCC.
+      3. *Rerun Native Execution*: Once compiled to `.so`, `a68g` can execute
+         the precompiled native shared object using `--rerun` without repeating
+         C compilation or running through the bytecode interpreter.
+    - *Resolution*:
+      1. Updated `Makefile` target `$(TARGET_A68)` to compile `se_a68.a68`
+         with `$(A68G) --quiet -O2 --norun ports/a68/src/se_a68.a68`, producing
+         the precompiled native shared library `ports/a68/src/se_a68.so`.
+      2. Updated launcher script `se-a68` to check for `se_a68.so` and pass
+         `--rerun` to `a68g` to execute the native shared library directly.
+      3. Updated `clean` target in `Makefile` to clean `ports/a68/src/*.so`.
+      4. Updated `.gitignore` to ignore `*.so` shared library artifacts.
+      5. Validated via `tests/test_screen_redraw_perf.py`: Editor text buffer
+         rendering dropped to 91.3 ms (80x24), and prompt redraw dropped to
+         85.5 ms.
+  - [x] **Bug 2.11.14: Tier 1 Directory Browser Top-Justified & Missing Framing
+    Double Rules [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 7.9, 11 (Anti-Pattern 11),
+      14.1, 14.2, 15.3; `tests/test_directory_navigation.py`.
+    - *Issue*: In `ports/a68/src/se_ui_browser.a68` (`ui browser workspace`):
+      1. *Top Justification*: Rendering starts at row 1 without calculating
+         `top_pad` or vertical centering, violating Section 3 Tier 1 full-screen
+         workspace centering standards and triggering Anti-Pattern 11.
+      2. *Missing Double-Rule Framing*: The title banner is not framed by double
+         horizontal rules (`=`) above and below. Instead, the title begins on
+         row 1 followed by a single double rule on row 2.
+      3. *Native Geometry Adaptivity*: Fixed 80x24 layout is assumed without
+         centering margins or calculating top/bottom padding dynamically.
+    - *Resolution*: In `ports/a68/src/se_ui_browser.a68`, computed `top_pad`
+      based on `active_text_rows` and `body_rows`, rendered margin tildes (`~`)
+      on rows `1..top_pad` and `prompt_row + 1..active_text_rows`, framed the
+      title banner with double horizontal rules (`=`) above (`top_pad + 1`) and
+      below (`top_pad + 3`), adapted rule widths to `active_cols - 2`, and
+      updated `render_single_cell` row indexing to `top_pad + 4 + gr`.
+      Validated via `tests/test_directory_navigation.py --a68`.
+
+  - [x] **Bug 2.11.15: Tier 1 Directory Browser Missing Subdirectory Trailing
+    Slashes & Interactive Directory Navigation [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2;
+      `tests/test_directory_navigation.py`.
+    - *Issue*: In `ports/a68/src/se_ui_browser.a68` (`scan filtered files` and
+      `ui browser workspace`):
+      1. *Missing Subdirectory Trailing Slashes*: Subdirectories are listed
+         without trailing `/` indicator required by Section 14.2.
+      2. *Omission of Parent Directory (`../`)*: Parent directory `../` is not
+         prepended when browsing non-root directories (`current_dir /= "/"`).
+      3. *Static Directory Path in Banner*: Browser title header displays static
+         `OPEN FILE (DIRECTORY)` without active directory path context.
+      4. *Highlight Bar & Text Box Navigation*: Pressing `<Enter>` while
+         highlighted on a directory entry (or submitting a directory path in
+         the text box) fails to traverse directories, refresh file lists, or
+         reset pagination.
+    - *Resolution*: Updated `scan filtered files` to query directory status via
+      `file is directory`, format directories with trailing `/`, prepend `../`
+      when not at filesystem root, and sort directories alphabetically before
+      regular files. Updated `ui browser workspace` to track `current dir`,
+      format active directory path into the title banner, handle directory
+      traversal on `<Enter>` in both grid highlight mode and text box input,
+      render `[TAB]=Edit Name  [Enter]=OK` hint when grid is focused, and
+      refresh listings while keeping the browser active. Validated via
+      `tests/test_directory_navigation.py --a68`.
+
+  - [ ] **Bug 2.11.16: Open Screen Inverted Prompt Label Defect [OPEN]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 15.3;
+      `tests/test_directory_navigation.py` (Step 2d).
+    - *Issue*: In `ports/a68/src/se_ui_browser.a68`:
+      1. *Prompt Label Omission*: The prompt label `"Enter filename to open:"`
+         is emitted in normal video rather than ANSI inverse video (`\x1b[7m`).
+      2. *Text Box Inversion*: `hal console set attr(attr inverse)` is wrapped
+         around the bracketed input contents (`[ ... ]`), inverting the text
+         box characters rather than the prompt label.
+    - *Required Fix*: In `ports/a68/src/se_ui_browser.a68`, wrap `prompt lbl`
+      in `hal console set attr(attr inverse)` /
+      `hal console set attr(attr normal)` when `focus grid = FALSE`, and render
+      the bracketed input box in normal video.
 
 ---
 

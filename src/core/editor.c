@@ -179,6 +179,7 @@ int do_char_insert(char c)
     g_active_line_buf[g_active_line_len] = '\0';
     g_cur_col++;
     g_target_col = calc_visual_col(g_active_line_buf, g_cur_col);
+    g_active_line_dirty = 1;
     g_doc_modified = 1;
     g_need_line_render = 1;
     g_need_status_render = 1;
@@ -207,6 +208,7 @@ void do_backspace(void)
         }
         g_cur_col--;
         g_target_col = calc_visual_col(g_active_line_buf, g_cur_col);
+        g_active_line_dirty = 1;
         g_doc_modified = 1;
         g_need_line_render = 1;
         g_need_status_render = 1;
@@ -238,6 +240,7 @@ void do_backspace(void)
             }
 
             g_target_col = calc_visual_col(g_active_line_buf, g_cur_col);
+            g_active_line_dirty = 1;
             g_doc_modified = 1;
             g_need_screen_render = 1;
             g_need_status_render = 1;
@@ -267,6 +270,7 @@ void do_delete(void)
         g_active_line_len--;
         g_active_line_buf[g_active_line_len] = '\0';
         g_target_col = calc_visual_col(g_active_line_buf, g_cur_col);
+        g_active_line_dirty = 1;
         g_doc_modified = 1;
         g_need_line_render = 1;
         g_need_status_render = 1;
@@ -281,8 +285,11 @@ void do_delete(void)
             memcpy(g_active_line_buf + g_active_line_len, next_buf, next_len);
             g_active_line_len += next_len;
             g_active_line_buf[g_active_line_len] = '\0';
+            g_active_line_dirty = 1;
+            commit_active_line();
 
             delete_doc_row(g_cur_doc_row + 1);
+            checkout_active_line(g_cur_doc_row);
             g_target_col = calc_visual_col(g_active_line_buf, g_cur_col);
             g_doc_modified = 1;
             g_need_screen_render = 1;
@@ -325,6 +332,7 @@ void do_enter(void)
 
     g_cur_col = 0;
     g_target_col = 0;
+    g_active_line_dirty = 1;
     g_doc_modified = 1;
     g_need_screen_render = 1;
 }
@@ -462,14 +470,20 @@ void jump_file_top(void)
 
 void jump_file_bottom(void)
 {
+    uint8_t vis_lines = g_active_rows ? (g_active_rows - 1) : 23;
     if (g_doc_total_lines > 0) {
         g_cur_doc_row = g_doc_total_lines - 1;
     } else {
         g_cur_doc_row = 0;
     }
+    if (g_doc_total_lines > vis_lines) {
+        g_top_doc_row = g_doc_total_lines - vis_lines;
+    } else {
+        g_top_doc_row = 0;
+    }
     checkout_active_line(g_cur_doc_row);
-    g_cur_col = 0;
-    g_target_col = 0;
+    g_cur_col = g_active_line_len;
+    g_target_col = calc_visual_col(g_active_line_buf, g_cur_col);
     g_need_screen_render = 1;
 }
 
@@ -527,6 +541,7 @@ int editor_handle_key(int key)
     case KEY_DOWN: cursor_down(); break;
     case KEY_LEFT: cursor_left(); break;
     case KEY_RIGHT: cursor_right(); break;
+#ifndef __CPM__
     case KEY_SHIFT_UP:
     case KEY_SHIFT_DOWN:
     case KEY_SHIFT_LEFT:
@@ -537,6 +552,7 @@ int editor_handle_key(int key)
         else if (key == KEY_SHIFT_LEFT) cursor_left();
         else cursor_right();
         break;
+#endif
     case KEY_CTRL_A:
     case KEY_HOME: cursor_home(); break;
     case KEY_CTRL_E:

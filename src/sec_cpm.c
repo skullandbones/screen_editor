@@ -6,7 +6,7 @@
  *   Initializes configuration, CP/M HAL, virtual buffers, and the event loop.
  *   Provides complete black-box parity with SE.COM on CP/M systems.
  *
- * Part of SE.COM / CP/M C Semantic Equivalent Profile (v1.1.6)
+ * Part of SE.COM / CP/M C Semantic Equivalent Profile (v1.1.7)
  *============================================================================*/
 
 #include <stdio.h>
@@ -46,14 +46,14 @@ static int parse_target_filename(char *out_buf, size_t max_len)
     return (out_idx > 0) ? 1 : 0;
 }
 
+static char s_target_file[32];
+
 int main(int argc, char **argv)
 {
-    char target_file[32];
-    int has_target = parse_target_filename(target_file, sizeof(target_file));
+    int has_target = parse_target_filename(s_target_file,
+                                           sizeof(s_target_file));
     (void)argc;
     (void)argv;
-
-
 
     config_init_defaults();
     config_load_file("SE.CFG");
@@ -66,18 +66,18 @@ int main(int argc, char **argv)
 
     if (has_target) {
         uint8_t fat_u = 0xFF;
-        const char *fat_p = cpm_parse_fat_path(target_file, &fat_u);
+        const char *fat_p = cpm_parse_fat_path(s_target_file, &fat_u);
         if (fat_p != NULL) {
             if (plugin_ensure_vfs() < 0) {
                 hal_console_puts("\r\nFATFS.PRL file not found\r\n");
                 goto clean_exit_sp;
             }
         }
-        if (file_load(target_file) != 0) {
+        if (file_load(s_target_file) != 0) {
             uint8_t drv = 0, usr = 0xFF;
             if (fat_p != NULL ||
-                cpm_parse_prefix(target_file, &drv, &usr) > target_file) {
-                const char *fn = target_file;
+                cpm_parse_prefix(s_target_file, &drv, &usr) > s_target_file) {
+                const char *fn = s_target_file;
                 if (fat_p == NULL) {
                     cpm_format_doc_filename(&g_cpm_fcb, g_target_user);
                     fn = g_current_filename;

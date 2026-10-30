@@ -5,26 +5,27 @@
 # If neither is set, fall back to $(WORKSPACE_ROOT)/tools.
 WORKSPACE_ROOT ?= ../..
 
-ifeq ($(TOOLS_DIR),)
-  TOOLS_DIR := $(TOOL_DIR)
-endif
-ifeq ($(TOOLS_DIR),)
-  TOOLS_DIR := $(WORKSPACE_ROOT)/tools
-endif
+# Candidate locations for tools root containing z88dk / romwbw_src / algol68g
+TOOLS_CANDIDATES = \
+	$(TOOLS_DIR) \
+	$(TOOL_DIR) \
+	$(TOOLS_DIR)/../.. \
+	$(TOOLS_DIR)/../../.. \
+	$(WORKSPACE_ROOT)/tools \
+	$(CURDIR)/../../tools \
+	$(CURDIR)/../tools \
+	$(CURDIR)/../../../tools \
+	/home/ai_user/projects/experiment/tools \
+	/home/ai_user/projects/experiment/src/tools
 
-# Convert TOOLS_DIR to an absolute path relative to current directory
-override TOOLS_DIR := $(abspath $(TOOLS_DIR))
-override TOOL_DIR := $(TOOLS_DIR)
+TOOLS_ROOT := $(firstword $(foreach dir,$(TOOLS_CANDIDATES),\
+	$(if $(wildcard $(dir)/z88dk),$(abspath $(dir)),\
+	$(if $(wildcard $(dir)/algol68g),$(abspath $(dir)),\
+	$(if $(wildcard $(dir)/romwbw_src),$(abspath $(dir)),)))))
 
-# If TOOLS_DIR was pointed directly at romwbw_src/Tools/Linux, navigate up
-ifeq ($(wildcard $(TOOLS_DIR)/z88dk),)
-  ifneq ($(wildcard $(TOOLS_DIR)/../../z88dk),)
-    TOOLS_ROOT := $(abspath $(TOOLS_DIR)/../..)
-  else
-    TOOLS_ROOT := $(TOOLS_DIR)
-  endif
-else
-  TOOLS_ROOT := $(TOOLS_DIR)
+ifeq ($(TOOLS_ROOT),)
+  TOOLS_DEFAULT := $(if $(TOOLS_DIR),$(TOOLS_DIR),$(WORKSPACE_ROOT)/tools)
+  TOOLS_ROOT := $(abspath $(TOOLS_DEFAULT))
 endif
 
 export TOOLS_DIR := $(TOOLS_ROOT)
@@ -53,7 +54,51 @@ ASM_SRC_NEXT = src/se_next.asm
 
 TARGET_LINUX = se-linux
 TARGET_RUST = se-rs
+TARGET_PASCAL = se-pas
+TARGET_ADA = se-ada
+TARGET_A68 = se-a68
 RUST_SRCS = $(wildcard ports/rust/src/*.rs) ports/rust/Cargo.toml
+PASCAL_SRCS = $(wildcard ports/pascal/src/*.pas)
+ADA_SRCS = $(wildcard ports/ada/src/*.ad[sb])
+A68_SRCS = $(wildcard ports/a68/src/*.a68)
+FPC_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/fpc/bin/fpc \
+	$(TOOLS_DIR)/fpc/bin/fpc \
+	$(WORKSPACE_ROOT)/tools/fpc/bin/fpc \
+	$(CURDIR)/../../tools/fpc/bin/fpc \
+	$(CURDIR)/../tools/fpc/bin/fpc \
+	$(CURDIR)/../../../tools/fpc/bin/fpc \
+	/home/ai_user/projects/experiment/tools/fpc/bin/fpc))
+FPC ?= $(if $(FPC_BIN),$(FPC_BIN),fpc)
+
+GNAT_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/gnat/bin/gnatmake \
+	$(TOOLS_DIR)/gnat/bin/gnatmake \
+	$(WORKSPACE_ROOT)/tools/gnat/bin/gnatmake \
+	$(CURDIR)/../../tools/gnat/bin/gnatmake \
+	$(CURDIR)/../tools/gnat/bin/gnatmake \
+	$(CURDIR)/../../../tools/gnat/bin/gnatmake \
+	/home/ai_user/projects/experiment/tools/gnat/bin/gnatmake))
+GNATMAKE ?= $(if $(GNAT_BIN),$(GNAT_BIN),gnatmake)
+
+A68G_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/algol68g/bin/a68g \
+	$(TOOLS_DIR)/algol68g/bin/a68g \
+	$(WORKSPACE_ROOT)/tools/algol68g/bin/a68g \
+	$(CURDIR)/../../tools/algol68g/bin/a68g \
+	$(CURDIR)/../tools/algol68g/bin/a68g \
+	$(CURDIR)/../../../tools/algol68g/bin/a68g \
+	/home/ai_user/projects/experiment/tools/algol68g/bin/a68g \
+	/home/ai_user/projects/experiment/src/tools/algol68g/bin/a68g))
+A68G ?= $(if $(A68G_BIN),$(A68G_BIN),a68g)
+
+ifeq ($(wildcard $(A68G)),)
+  ifeq ($(shell command -v $(A68G) 2>/dev/null),)
+    ifneq ($(A68G_BIN),)
+      override A68G := $(A68G_BIN)
+    endif
+  endif
+endif
 C_CORE_SRCS = src/core/buffer.c src/core/memory.c src/core/editor.c \
 	src/core/block.c src/core/search.c src/core/ui_render.c \
 	src/core/ui_modal.c src/core/ui_browser.c src/core/config.c \
@@ -72,18 +117,23 @@ export ZCCCFG
 CARGO ?= $(TOOLS_ROOT)/rust/bin/cargo
 RUSTC ?= $(TOOLS_ROOT)/rust/bin/rustc
 export RUSTC
-export PATH := $(TOOLS_ROOT)/z88dk/bin:$(TOOLS_ROOT)/rust/bin:$(PATH)
+export PATH := $(TOOLS_ROOT)/z88dk/bin:$(TOOLS_ROOT)/rust/bin:\
+	$(TOOLS_ROOT)/algol68g/bin:$(PATH)
+ifneq ($(A68G_BIN),)
+  export PATH := $(dir $(A68G_BIN)):$(PATH)
+endif
 CC ?= gcc
 CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 
 .PHONY: all sec-cpm se-py test-py test-linux se-rust test-rust \
-	se-next-cpm se-next-native test-next demo-next plugins image \
-	next-image init-image clean-image check-tpa check-ccp check-plugins \
-	check-lines test test-sec test-sanity test-conformity \
-	test_editor_headless.py tests/test_editor_headless.py test-paging \
-	test-config test-32k test-cpm3 test-plugins test-beautifier \
-	test-popup test-slots test-plugin-cfg test-fatfs test-fatfs-slot \
-	test-fatfs-vfs test-fatfs-hook test-full clean
+	test-pascal test-ada test-a68 se-next-cpm se-next-native test-next \
+	demo-next plugins image next-image init-image clean-image \
+	check-tpa check-ccp check-plugins check-lines test test-sec \
+	test-sanity test-conformity test_editor_headless.py \
+	tests/test_editor_headless.py test-paging test-config test-32k \
+	test-cpm3 test-plugins test-beautifier test-popup test-slots \
+	test-plugin-cfg test-fatfs test-fatfs-slot test-fatfs-vfs \
+	test-fatfs-hook test-full test-silver-tour record-silver-tour clean
 
 
 
@@ -92,8 +142,9 @@ all: $(TARGET) $(TARGET_SEC) $(TARGET_NEXT_CPM) plugins image
 sec-cpm: $(TARGET_SEC)
 
 $(TARGET_SEC): $(CPM_MAIN_SRC) $(C_CORE_SRCS) $(C_HAL_CPM_SRCS)
-	@echo "==> Compiling $(TARGET_SEC) with zcc +cpm..."
-	$(ZCC) +cpm -O3 -create-app -m -pragma-define:CRT_TRIM_BSS=1 \
+	@echo "==> Compiling $(TARGET_SEC) with zcc -compiler=sccz80 +cpm..."
+	$(ZCC) +cpm -compiler=sccz80 -O3 -create-app -m \
+		-pragma-define:CRT_TRIM_BSS=1 \
 		-pragma-define:REGISTER_SP=0xD000 \
 		-pragma-define:CRT_ENABLE_COMMANDLINE=0 \
 		-pragma-define:CRT_COMMANDLINE_REDIRECTION=0 \
@@ -118,6 +169,78 @@ $(TARGET_RUST): $(RUST_SRCS)
 	@echo "==> Compiling $(TARGET_RUST) with cargo..."
 	$(CARGO) build --release --manifest-path ports/rust/Cargo.toml
 	cp -f ports/rust/target/release/se-rs $(TARGET_RUST)
+
+$(TARGET_PASCAL): $(PASCAL_SRCS)
+	@echo "==> Compiling $(TARGET_PASCAL) with Free Pascal..."
+	mkdir -p ports/pascal/build
+	$(FPC) -O2 -gl -FUports/pascal/build -FE. -o$(TARGET_PASCAL) \
+		ports/pascal/src/se_pas.pas
+
+$(TARGET_ADA): $(ADA_SRCS)
+	@echo "==> Compiling $(TARGET_ADA) with gnatmake..."
+	mkdir -p ports/ada/build
+	$(GNATMAKE) -O2 -gnat2012 -D ports/ada/build -Iports/ada/src \
+		-o $(TARGET_ADA) ports/ada/src/se_ada.adb
+
+$(TARGET_A68): $(A68_SRCS)
+	@echo "==> Compiling $(TARGET_A68) with $(A68G) -O2 C backend..."
+	mkdir -p ports/a68/build
+	$(A68G) --quiet -O2 --norun ports/a68/src/se_a68.a68
+	@echo "==> Generating $(TARGET_A68) launcher..."
+	@echo '#!/bin/sh' > $(TARGET_A68)
+	@echo 'SCRIPT_DIR="$$(cd "$$(dirname "$$0")" && pwd)"' >> $(TARGET_A68)
+	@echo 'A68G="$${A68G:-$(strip $(A68G))}"' >> $(TARGET_A68)
+	@echo 'if [ ! -x "$$A68G" ] && \' >> $(TARGET_A68)
+	@echo '   ! command -v "$$A68G" >/dev/null 2>&1; then' >> $(TARGET_A68)
+	@echo '  for cand in \' >> $(TARGET_A68)
+	@echo '    "$$SCRIPT_DIR/../../tools/algol68g/bin/a68g" \' \
+		>> $(TARGET_A68)
+	@echo '    "$$SCRIPT_DIR/../tools/algol68g/bin/a68g" \' \
+		>> $(TARGET_A68)
+	@echo '    "$$SCRIPT_DIR/../../../tools/algol68g/bin/a68g" \' \
+		>> $(TARGET_A68)
+	@echo '   "/home/ai_user/projects/experiment/tools/algol68g/bin/a68g"' \
+		>> $(TARGET_A68)
+	@echo '  do' >> $(TARGET_A68)
+	@echo '    if [ -x "$$cand" ]; then' >> $(TARGET_A68)
+	@echo '      A68G="$$cand"' >> $(TARGET_A68)
+	@echo '      break' >> $(TARGET_A68)
+	@echo '    fi' >> $(TARGET_A68)
+	@echo '  done' >> $(TARGET_A68)
+	@echo 'fi' >> $(TARGET_A68)
+	@echo 'OLD_TTY=""' >> $(TARGET_A68)
+	@echo 'if [ -t 0 ] && [ "$$1" != "--help" ] && \' >> $(TARGET_A68)
+	@echo '   [ "$$1" != "-h" ]; then' >> $(TARGET_A68)
+	@echo '  SZ="$$(stty size 2>/dev/null)"' >> $(TARGET_A68)
+	@echo '  if [ -n "$$SZ" ]; then' >> $(TARGET_A68)
+	@echo '    LINES="$${SZ%% *}"' >> $(TARGET_A68)
+	@echo '    COLUMNS="$${SZ##* }"' >> $(TARGET_A68)
+	@echo '    export LINES COLUMNS' >> $(TARGET_A68)
+	@echo '  fi' >> $(TARGET_A68)
+	@echo '  OLD_TTY="$$(stty -g 2>/dev/null)"' >> $(TARGET_A68)
+	@echo '  stty raw -echo min 0 time 1 2>/dev/null' >> $(TARGET_A68)
+	@echo '  trap '\''if [ -n "$$OLD_TTY" ]; then \' >> $(TARGET_A68)
+	@echo '    stty "$$OLD_TTY" 2>/dev/null || \' >> $(TARGET_A68)
+	@echo '    stty sane 2>/dev/null; \' >> $(TARGET_A68)
+	@echo '  fi'\'' EXIT INT TERM HUP' >> $(TARGET_A68)
+	@echo 'fi' >> $(TARGET_A68)
+	@echo 'RUN_FLAG=""' >> $(TARGET_A68)
+	@echo 'if [ -f "$$SCRIPT_DIR/ports/a68/src/se_a68.so" ]; then' \
+		>> $(TARGET_A68)
+	@echo '  RUN_FLAG="--rerun"' >> $(TARGET_A68)
+	@echo 'else' >> $(TARGET_A68)
+	@echo '  RUN_FLAG="-O2"' >> $(TARGET_A68)
+	@echo 'fi' >> $(TARGET_A68)
+	@echo '"$$A68G" --quiet $$RUN_FLAG \' >> $(TARGET_A68)
+	@echo '  "$$SCRIPT_DIR/ports/a68/src/se_a68.a68" \' >> $(TARGET_A68)
+	@echo '  -- "$$@"' >> $(TARGET_A68)
+	@echo 'RC=$$?' >> $(TARGET_A68)
+	@echo 'if [ -n "$$OLD_TTY" ]; then' >> $(TARGET_A68)
+	@echo '  stty "$$OLD_TTY" 2>/dev/null || \' >> $(TARGET_A68)
+	@echo '  stty sane 2>/dev/null' >> $(TARGET_A68)
+	@echo 'fi' >> $(TARGET_A68)
+	@echo 'exit $$RC' >> $(TARGET_A68)
+	@chmod +x $(TARGET_A68)
 
 se-next-cpm: $(TARGET_NEXT_CPM)
 
@@ -354,6 +477,38 @@ test-rust: $(TARGET_RUST)
 	@echo "==> Running Linux Native Rust Profile automated test suite..."
 	python3 tests/test_linux_native.py --rust
 
+test-pascal: $(TARGET_PASCAL)
+	@echo "==> Running Linux Native Pascal Profile automated test suite..."
+	python3 tests/test_linux_native.py --pascal
+
+test-ada: $(TARGET_ADA)
+	@echo "==> Running Linux Native Ada Profile automated test suite..."
+	python3 tests/test_linux_native.py --ada
+
+test-a68: $(TARGET_A68)
+	@echo "==> Running Linux Native Algol-68 Profile test suite..."
+	python3 tests/test_linux_native.py --a68
+
+test-tour: $(TARGET_LINUX)
+	@echo "==> Running cross-profile screen tour regression suite..."
+	python3 tests/test_screen_tour.py --linux \
+		--compare tests/golden_screen_tour.txt
+
+test-silver-tour: $(TARGET_LINUX)
+	@echo "==> Running tour regression against silver reference..."
+	python3 tests/test_screen_tour.py --linux --silver
+
+record-tour: image
+	@echo "==> Recording golden reference screen tour on CP/M SE.COM..."
+	python3 tests/test_screen_tour.py --cpm \
+		--record tests/golden_screen_tour.txt
+
+record-silver-tour: $(TARGET_LINUX)
+	@echo "==> Recording silver reference screen tour on Linux C native..."
+	python3 tests/test_screen_tour.py --linux \
+		--record tests/silver_linux_screen_tour.txt
+	ln -sf silver_linux_screen_tour.txt tests/silver_screen_tour.txt
+
 test-monkey: image
 	@echo "==> Running SE.COM drunken monkey chaos test suite..."
 	python3 tests/test_drunken_monkey.py --steps $(or $(STEPS),50)
@@ -371,14 +526,23 @@ test-py:
 	@echo "==> Running native Python SE test suite..."
 	python3 tests/test_python_port.py
 
+test-ui-ux-compliance:
+	@echo "==> Running UI/UX Design System Compliance test suite..."
+	python3 tests/test_ui_ux_compliance.py $(ARGS)
+
 test-full: test-config test-32k test-cpm3 test-conformity test-plugins \
 	test-beautifier test-popup test-slots test-plugin-cfg test-fatfs \
 	test-fatfs-slot test-fatfs-vfs test-fatfs-hook test-next test-linux \
-	test-rust test-sec test-paging test-monkey test-py
+	test-rust test-pascal test-ada test-a68 test-sec test-paging \
+	test-monkey test-py test-ui-ux-compliance
 
 
 clean:
 	rm -f $(TARGET) $(TARGET_SEC) $(TARGET_LINUX) $(TARGET_RUST) \
+		$(TARGET_PASCAL) ports/pascal/build/*.ppu \
+		ports/pascal/build/*.o \
+		$(TARGET_ADA) ports/ada/build/*.ali ports/ada/build/*.o \
+		$(TARGET_A68) ports/a68/src/*.so ports/a68/build/* \
 		$(TARGET_NEXT_CPM) $(TARGET_NEXT_NEX) SE.nex \
 		$(TARGET_NEXT_DOT) SE SE_NEX.BIN dot_se.bin SEC.map *.lst \
 		src/*.lst *.obj src/*.obj *.lis *.def *.map *.sym src/*.o \

@@ -135,18 +135,32 @@ class VirtualTerminal:
         return "\n".join("".join(row) for row in self.grid)
 
 
-def find_paths(use_rust=False):
+def find_paths(lin_name="se-linux"):
     script_dir = os.path.dirname(os.path.abspath(__file__))
     repo_root = os.path.dirname(script_dir)
+    cur = repo_root
     workspace_root = os.path.abspath(os.path.join(repo_root, "..", ".."))
+    while cur and cur != "/":
+        if os.path.exists(os.path.join(cur, "tools", "rc2014_emu", "rc2014")):
+            workspace_root = cur
+            break
+        cur = os.path.dirname(cur)
 
     emu_bin = os.path.join(workspace_root, "tools", "rc2014_emu", "rc2014")
     rom_file = os.path.join(
         workspace_root, "tools", "romwbw_src", "Binary", "RC2014_std.rom"
     )
     img_file = os.path.join(repo_root, "disks", "hd1k_combo.img")
-    lin_name = "se-rs" if use_rust else "se-linux"
     se_linux_bin = os.path.join(repo_root, lin_name)
+
+    if not os.path.exists(img_file):
+        os.makedirs(os.path.dirname(img_file), exist_ok=True)
+        golden = os.path.join(
+            workspace_root, "tools", "romwbw_src", "Binary", "hd1k_combo.img"
+        )
+        if os.path.exists(golden):
+            subprocess.run(["cp", "--sparse=always", golden, img_file],
+                           check=True)
 
     return emu_bin, rom_file, img_file, se_linux_bin
 
@@ -187,11 +201,11 @@ def drain(fd, quiet_time=0.1, max_wait=2.0):
     return b"".join(chunks)
 
 
-def run_comparison(use_sec=False, use_rust=False):
+def run_comparison(use_sec=False, lin_label="se-linux"):
+    t_start = time.time()
     target_name = "SEC.COM" if use_sec else "SE.COM"
     cmd_name = b"sec" if use_sec else b"se"
-    lin_label = "se-rs" if use_rust else "se-linux"
-    emu_bin, rom_file, img_file, se_linux_bin = find_paths(use_rust=use_rust)
+    emu_bin, rom_file, img_file, se_linux_bin = find_paths(lin_name=lin_label)
 
     print("[*] Launching CP/M RC2014 emulator...", flush=True)
     cpm_master, cpm_slave = os.openpty()
@@ -250,39 +264,40 @@ def run_comparison(use_sec=False, use_rust=False):
         lin_splash_raw = drain(lin_master, quiet_time=0.2, max_wait=2.0)
 
         # Step 1: Compare Splash Screen
-        print("\n" + "=" * 78, flush=True)
-        print("STEP 1: Initial Launch & Splash Screen Comparison", flush=True)
-        print("=" * 78, flush=True)
+        print("[*] Step 1: Initial Launch & Splash Screen Comparison...",
+              flush=True)
         vt_cpm.feed(cpm_splash_raw)
         vt_lin.feed(lin_splash_raw)
 
-        print("--- CP/M SE.COM Splash (Rows 1-5 & 24) ---", flush=True)
-        for r in range(5):
-            print(f"Row {r+1:2d}: {vt_cpm.get_line(r)}", flush=True)
-        print(f"Row 24: {vt_cpm.get_line(23)}", flush=True)
-
-        print("\n--- Linux se-linux Splash (Rows 1-5 & 24) ---", flush=True)
-        for r in range(5):
-            print(f"Row {r+1:2d}: {vt_lin.get_line(r)}", flush=True)
-        print(f"Row 24: {vt_lin.get_line(23)}", flush=True)
-
-        # Step 2: Switch to 80x24 on CP/M (press '2')
-        print("\n" + "=" * 78, flush=True)
-        print("STEP 2: Geometry Mode Switch on CP/M (Option '2' -> 80x24)",
+        cpm_splash_text = vt_cpm.get_screen_text()
+        lin_splash_text = vt_lin.get_screen_text()
+        if "SE - Screen Editor" not in cpm_splash_text:
+            print(f"[-] Step 1: CP/M missing splash title. "
+                  f"Buffer: {repr(cpm_splash_text[:200])}", flush=True)
+            return False
+        if "SE - Screen Editor" not in lin_splash_text:
+            print(f"[-] Step 1: Linux missing splash title. "
+                  f"Buffer: {repr(lin_splash_text[:200])}", flush=True)
+            return False
+        print("[+] Step 1: Splash screen verified on CP/M and Linux.",
               flush=True)
-        print("=" * 78, flush=True)
-        os.write(cpm_master, b"2")
+
+        # Step 2: Switch to 80x24 on CP/M (press '1')
+        print("[*] Step 2: Geometry Mode Switch on CP/M (Option '1')...",
+              flush=True)
+        os.write(cpm_master, b"1")
         time.sleep(0.5)
         cpm_data = drain(cpm_master, quiet_time=0.2, max_wait=2.0)
         vt_cpm.clear_screen()
         vt_cpm.feed(cpm_data)
-        print("--- CP/M SE.COM in 80x24 Mode (Row 24) ---", flush=True)
-        print(f"Row 24: {vt_cpm.get_line(23)}", flush=True)
+        if "80x24" not in vt_cpm.get_line(23):
+            print(f"[-] Step 2: CP/M failed 80x24 switch. "
+                  f"Line 24: {repr(vt_cpm.get_line(23))}", flush=True)
+            return False
+        print("[+] Step 2: CP/M geometry set to 80x24.", flush=True)
 
         # Step 3: Enter Editor Mode ('e')
-        print("\n" + "=" * 78, flush=True)
-        print("STEP 3: Enter Editor Mode (Input: 'e')", flush=True)
-        print("=" * 78, flush=True)
+        print("[*] Step 3: Entering Editor Mode ('e')...", flush=True)
         os.write(cpm_master, b"e")
         os.write(lin_master, b"e")
         time.sleep(0.5)
@@ -294,22 +309,19 @@ def run_comparison(use_sec=False, use_rust=False):
         vt_lin.clear_screen()
         vt_lin.feed(lin_data)
 
-        print("--- CP/M SE.COM Editor Viewport ---", flush=True)
-        print(f"Row  1: {vt_cpm.get_line(0)}", flush=True)
-        print(f"Row  2: {vt_cpm.get_line(1)}", flush=True)
-        print(f"Row 23: {vt_cpm.get_line(22)}", flush=True)
-        print(f"Row 24: {vt_cpm.get_line(23)}", flush=True)
+        if "(Untitled)" not in vt_cpm.get_line(23):
+            print(f"[-] Step 3: CP/M editor status bar missing (Untitled). "
+                  f"Line 24: {repr(vt_cpm.get_line(23))}", flush=True)
+            return False
+        if "(Untitled)" not in vt_lin.get_line(23):
+            print(f"[-] Step 3: Linux editor status bar missing (Untitled). "
+                  f"Line 24: {repr(vt_lin.get_line(23))}", flush=True)
+            return False
+        print("[+] Step 3: Both platforms entered editor mode at Line 1.",
+              flush=True)
 
-        print("\n--- Linux se-linux Editor Viewport ---", flush=True)
-        print(f"Row  1: {vt_lin.get_line(0)}", flush=True)
-        print(f"Row  2: {vt_lin.get_line(1)}", flush=True)
-        print(f"Row 23: {vt_lin.get_line(22)}", flush=True)
-        print(f"Row 24: {vt_lin.get_line(23)}", flush=True)
-
-        # Step 4: Text Input
-        print("\n" + "=" * 78, flush=True)
-        print("STEP 4: Text Input ('PARALLEL TEST 123')", flush=True)
-        print("=" * 78, flush=True)
+        # Step 4: Text Input ('PARALLEL TEST 123')
+        print("[*] Step 4: Text Input ('PARALLEL TEST 123')...", flush=True)
         test_str = b"PARALLEL TEST 123"
         os.write(cpm_master, test_str)
         os.write(lin_master, test_str)
@@ -319,17 +331,21 @@ def run_comparison(use_sec=False, use_rust=False):
         vt_cpm.feed(cpm_data)
         vt_lin.feed(lin_data)
 
-        print(f"CP/M  Row  1: {vt_cpm.get_line(0)}", flush=True)
-        print(f"CP/M  Row 24: {vt_cpm.get_line(23)}", flush=True)
-        print(f"Linux Row  1: {vt_lin.get_line(0)}", flush=True)
-        print(f"Linux Row 24: {vt_lin.get_line(23)}", flush=True)
+        cpm_l1 = vt_cpm.get_line(0).strip()
+        lin_l1 = vt_lin.get_line(0).strip()
+        if "PARALLEL TEST 123" not in cpm_l1:
+            print(f"[-] Step 4: CP/M text mismatch. Line 1: {repr(cpm_l1)}",
+                  flush=True)
+            return False
+        if "PARALLEL TEST 123" not in lin_l1:
+            print(f"[-] Step 4: Linux text mismatch. Line 1: {repr(lin_l1)}",
+                  flush=True)
+            return False
+        print("[+] Step 4: Line 1 text matches on CP/M and Linux.", flush=True)
 
         # Step 5: ANSI Arrow Navigation
-        print("\n" + "=" * 78, flush=True)
-        print("STEP 5: ANSI Arrow Navigation (Left x3, Right x1, Home Ctrl+A)",
+        print("[*] Step 5: ANSI Arrow Navigation (Left x3, Right x1, Home)...",
               flush=True)
-        print("=" * 78, flush=True)
-        # ANSI Left: \x1b[D x 3, ANSI Right: \x1b[C x 1, Home: \x01
         ansi_nav = b"\x1b[D\x1b[D\x1b[D\x1b[C\x01"
         os.write(cpm_master, ansi_nav)
         os.write(lin_master, ansi_nav)
@@ -339,13 +355,21 @@ def run_comparison(use_sec=False, use_rust=False):
         vt_cpm.feed(cpm_data)
         vt_lin.feed(lin_data)
 
-        print(f"CP/M  Row 24: {vt_cpm.get_line(23)}", flush=True)
-        print(f"Linux Row 24: {vt_lin.get_line(23)}", flush=True)
+        cpm_l24 = vt_cpm.get_line(23)
+        lin_l24 = vt_lin.get_line(23)
+        if "Col 0" not in cpm_l24 and "Col  0" not in cpm_l24:
+            print(f"[-] Step 5: CP/M Home key did not reset to Col 0. "
+                  f"Line 24: {repr(cpm_l24)}", flush=True)
+            return False
+        if "Col 0" not in lin_l24 and "Col  0" not in lin_l24:
+            print(f"[-] Step 5: Linux Home key did not reset to Col 0. "
+                  f"Line 24: {repr(lin_l24)}", flush=True)
+            return False
+        print("[+] Step 5: Cursor navigation verified across both platforms.",
+              flush=True)
 
         # Step 6: Block Selection Mode (Ctrl+B)
-        print("\n" + "=" * 78, flush=True)
-        print("STEP 6: Block Selection Mode (Ctrl+B)", flush=True)
-        print("=" * 78, flush=True)
+        print("[*] Step 6: Block Selection Mode (Ctrl+B)...", flush=True)
         os.write(cpm_master, b"\x02")
         os.write(lin_master, b"\x02")
         time.sleep(0.5)
@@ -354,8 +378,18 @@ def run_comparison(use_sec=False, use_rust=False):
         vt_cpm.feed(cpm_data)
         vt_lin.feed(lin_data)
 
-        print(f"CP/M  Row 24 (Block On) : {vt_cpm.get_line(23)}", flush=True)
-        print(f"Linux Row 24 (Block On) : {vt_lin.get_line(23)}", flush=True)
+        cpm_l24 = vt_cpm.get_line(23).upper()
+        lin_l24 = vt_lin.get_line(23).upper()
+        if "SEL" not in cpm_l24 and "BLOCK" not in cpm_l24:
+            print(f"[-] Step 6: CP/M missing selection indicator. "
+                  f"Line 24: {repr(vt_cpm.get_line(23))}", flush=True)
+            return False
+        if "SEL" not in lin_l24 and "BLOCK" not in lin_l24:
+            print(f"[-] Step 6: Linux missing selection indicator. "
+                  f"Line 24: {repr(vt_lin.get_line(23))}", flush=True)
+            return False
+        print("[+] Step 6: Block selection indicator verified on both.",
+              flush=True)
 
         # Cancel Block Mode
         os.write(cpm_master, b"\x02")
@@ -365,9 +399,7 @@ def run_comparison(use_sec=False, use_rust=False):
         drain(lin_master, quiet_time=0.1, max_wait=1.0)
 
         # Step 7: Help Screen (Ctrl+K)
-        print("\n" + "=" * 78, flush=True)
-        print("STEP 7: Help Workspace (Ctrl+K)", flush=True)
-        print("=" * 78, flush=True)
+        print("[*] Step 7: Help Workspace (Ctrl+K)...", flush=True)
         os.write(cpm_master, b"\x0b")
         os.write(lin_master, b"\x0b")
         time.sleep(0.5)
@@ -379,60 +411,33 @@ def run_comparison(use_sec=False, use_rust=False):
         vt_lin.clear_screen()
         vt_lin.feed(lin_data)
 
-        print("--- CP/M Help Screen (Rows 1-5 & 24) ---", flush=True)
-        for r in range(5):
-            print(f"Row {r+1:2d}: {vt_cpm.get_line(r)}", flush=True)
-        print(f"Row 24: {vt_cpm.get_line(23)}", flush=True)
-
-        print("\n--- Linux Help Screen (Rows 1-5 & 24) ---", flush=True)
-        for r in range(5):
-            print(f"Row {r+1:2d}: {vt_lin.get_line(r)}", flush=True)
-        print(f"Row 24: {vt_lin.get_line(23)}", flush=True)
+        if "EDITOR MODE KEYS" not in vt_cpm.get_screen_text():
+            print(f"[-] Step 7: CP/M missing Help title. "
+                  f"Buffer: {repr(vt_cpm.get_screen_text()[:200])}",
+                  flush=True)
+            return False
+        if "EDITOR MODE KEYS" not in vt_lin.get_screen_text():
+            print(f"[-] Step 7: Linux missing Help title. "
+                  f"Buffer: {repr(vt_lin.get_screen_text()[:200])}",
+                  flush=True)
+            return False
+        print("[+] Step 7: Help screen layout verified on both platforms.",
+              flush=True)
 
         # Return from Help Screen (Enter)
         os.write(cpm_master, b"\r")
         os.write(lin_master, b"\r")
         time.sleep(0.3)
-        drain(cpm_master, quiet_time=0.1, max_wait=1.0)
-        drain(lin_master, quiet_time=0.1, max_wait=1.0)
+        read_until_match(cpm_master, b"^K: Editor keys", timeout=6.0)
+        drain(cpm_master, quiet_time=0.2, max_wait=2.0)
+        drain(lin_master, quiet_time=0.2, max_wait=2.0)
 
         # Step 8: Goto Line Modal (Ctrl+L)
-        print("\n" + "=" * 78, flush=True)
-        print("STEP 8: Goto Line Modal (Ctrl+L)", flush=True)
-        print("=" * 78, flush=True)
+        print("[*] Step 8: Goto Line Modal (Ctrl+L)...", flush=True)
         os.write(cpm_master, b"\x0c")
         os.write(lin_master, b"\x0c")
-        time.sleep(0.5)
-        cpm_data = drain(cpm_master, quiet_time=0.2, max_wait=2.0)
-        lin_data = drain(lin_master, quiet_time=0.2, max_wait=2.0)
-        vt_cpm.clear_screen()
-        vt_cpm.feed(cpm_data)
-        vt_lin.clear_screen()
-        vt_lin.feed(lin_data)
-
-        print("--- CP/M Goto Line (Rows 8-16) ---", flush=True)
-        for r in range(7, 16):
-            print(f"Row {r+1:2d}: {vt_cpm.get_line(r)}", flush=True)
-
-        print("\n--- Linux Goto Line (Rows 8-16) ---", flush=True)
-        for r in range(7, 16):
-            print(f"Row {r+1:2d}: {vt_lin.get_line(r)}", flush=True)
-
-        # Cancel Goto Line (ESC)
-        os.write(cpm_master, b"\x1b")
-        os.write(lin_master, b"\x1b")
         time.sleep(0.3)
-        drain(cpm_master, quiet_time=0.1, max_wait=1.0)
-        drain(lin_master, quiet_time=0.1, max_wait=1.0)
-
-        # Step 9: Safe Exit Modal (Ctrl+Q)
-        print("\n" + "=" * 78, flush=True)
-        print("STEP 9: Safe Exit Modal (Ctrl+Q)", flush=True)
-        print("=" * 78, flush=True)
-        os.write(cpm_master, b"\x11")
-        os.write(lin_master, b"\x11")
-        time.sleep(0.5)
-        cpm_data = read_until_match(cpm_master, b"Cancel", timeout=5.0)
+        cpm_data = read_until_match(cpm_master, b"Goto Line", timeout=6.0)
         cpm_data += drain(cpm_master, quiet_time=0.2, max_wait=2.0)
         lin_data = drain(lin_master, quiet_time=0.2, max_wait=2.0)
         vt_cpm.clear_screen()
@@ -440,13 +445,51 @@ def run_comparison(use_sec=False, use_rust=False):
         vt_lin.clear_screen()
         vt_lin.feed(lin_data)
 
-        print("--- CP/M Exit Modal (Rows 8-16) ---", flush=True)
-        for r in range(7, 16):
-            print(f"Row {r+1:2d}: {vt_cpm.get_line(r)}", flush=True)
+        if "GOTO LINE" not in vt_cpm.get_screen_text().upper():
+            print(f"[-] Step 8: CP/M missing Goto Line prompt. "
+                  f"Raw cpm_data: {repr(cpm_data[:300])}", flush=True)
+            return False
+        if "GOTO LINE" not in vt_lin.get_screen_text().upper():
+            print(f"[-] Step 8: Linux missing Goto Line prompt. "
+                  f"Raw lin_data: {repr(lin_data[:300])}", flush=True)
+            return False
+        print("[+] Step 8: Goto Line modal verified on both platforms.",
+              flush=True)
 
-        print("\n--- Linux Exit Modal (Rows 8-16) ---", flush=True)
-        for r in range(7, 16):
-            print(f"Row {r+1:2d}: {vt_lin.get_line(r)}", flush=True)
+        # Cancel Goto Line (ESC)
+        os.write(cpm_master, b"\x1b")
+        os.write(lin_master, b"\x1b")
+        time.sleep(0.3)
+        read_until_match(cpm_master, b"^K: Editor keys", timeout=6.0)
+        drain(cpm_master, quiet_time=0.2, max_wait=2.0)
+        drain(lin_master, quiet_time=0.2, max_wait=2.0)
+
+        # Step 9: Safe Exit Modal (Ctrl+Q)
+        print("[*] Step 9: Safe Exit Modal (Ctrl+Q)...", flush=True)
+        os.write(cpm_master, b"\x11")
+        os.write(lin_master, b"\x11")
+        time.sleep(0.3)
+        cpm_data = read_until_match(cpm_master, b"Cancel", timeout=6.0)
+        cpm_data += drain(cpm_master, quiet_time=0.2, max_wait=2.0)
+        lin_data = drain(lin_master, quiet_time=0.2, max_wait=2.0)
+        vt_cpm.clear_screen()
+        vt_cpm.feed(cpm_data)
+        vt_lin.clear_screen()
+        vt_lin.feed(lin_data)
+
+        cpm_text = vt_cpm.get_screen_text().upper()
+        lin_text = vt_lin.get_screen_text().upper()
+        if "UNSAVED MODIFICATIONS" not in cpm_text and \
+           "SAVE CHANGES" not in cpm_text:
+            print(f"[-] Step 9: CP/M missing Unsaved Modifications modal. "
+                  f"Raw cpm_data: {repr(cpm_data[:300])}", flush=True)
+            return False
+        if "UNSAVED MODIFICATIONS" not in lin_text and \
+           "SAVE CHANGES" not in lin_text:
+            print(f"[-] Step 9: Linux missing Unsaved Modifications modal. "
+                  f"Raw lin_data: {repr(lin_data[:300])}", flush=True)
+            return False
+        print("[+] Step 9: Unsaved Modifications modal verified.", flush=True)
 
         # Answer 'n' to exit both cleanly
         os.write(cpm_master, b"n")
@@ -455,8 +498,10 @@ def run_comparison(use_sec=False, use_rust=False):
         cpm_exit_out = drain(cpm_master, quiet_time=0.2, max_wait=2.0)
         lin_exit_out = drain(lin_master, quiet_time=0.2, max_wait=2.0)
 
-        print(f"\nCP/M Exit Result: {repr(cpm_exit_out[:100])}", flush=True)
-        print(f"Linux Exit Result: {repr(lin_exit_out[:100])}", flush=True)
+        elapsed = time.time() - t_start
+        print(f"[+] All Comparison ({lin_label}) tests PASSED in "
+              f"{elapsed:.2f}s!", flush=True)
+        return True
 
     finally:
         # Clean up processes
@@ -481,10 +526,22 @@ def run_comparison(use_sec=False, use_rust=False):
                 os.close(lin_master)
             except OSError:
                 pass
-        print("\n[+] Comparison run finished cleanly.", flush=True)
 
 
 if __name__ == "__main__":
     use_sec_arg = "--sec" in sys.argv
-    use_rust_arg = "--rust" in sys.argv
-    run_comparison(use_sec=use_sec_arg, use_rust=use_rust_arg)
+    if "--a68" in sys.argv:
+        target_label = "se-a68"
+    elif "--ada" in sys.argv:
+        target_label = "se-ada"
+    elif "--pascal" in sys.argv:
+        target_label = "se-pas"
+    elif "--rust" in sys.argv:
+        target_label = "se-rs"
+    elif "--python" in sys.argv:
+        target_label = "se-py"
+    else:
+        target_label = "se-linux"
+
+    success = run_comparison(use_sec=use_sec_arg, lin_label=target_label)
+    sys.exit(0 if success else 1)

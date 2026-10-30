@@ -1,0 +1,629 @@
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 01 / 17]
+Surface Name : Splash Screen
+Surface Tier : Tier 1 Workspace
+Profile      : linux (Native Linux)
+Trigger Key  : Initial Launch
+Exit Key     : None (Proceed)
+Specification: docs/UI_UX_DESIGN.md Section 7.2 / 15.1
+--------------------------------------------------------------------------------
+~                              SE - Screen Editor                               
+~                                                                               
+~                     type   [E]  or  [Enter] to edit                           
+~                     type   [N]              to new file                       
+~                     type   [O]  or  [^O]    to open file                      
+~                     type   [S]  or  [^S]    to save file                      
+~                     type   [W]  or  [^W]    to close file                     
+~                     type   [L]  or  [^L]    to goto line                      
+~                     type   [A]              for about                         
+~                     type   [M]              for memory info                   
+~                     type   [P]              for plugins                       
+~                     type   [^P]             for context plugin menu           
+~                     type   [C]              to configure                      
+~                     type   [1]              set 80x24                         
+~                     type   [2]              set 120x40                        
+~                     type   [3]              set native                        
+~                     type   [Q]  or  [^Q]    to exit                           
+~                                                                               
+~                   Active Screen : [80x24 (Classic Terminal)]                  
+~                   RAM Drive     : [None Detected]                             
+~                   Plugin System : [Builtin]                                   
+~                   Max Lines     : [16,384 lines]                              
+~                                                                               
+ | (Untitled)     |  80x24 | Linux |                 | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 24, Col: 81)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 02 / 17]
+Surface Name : About Screen
+Surface Tier : Tier 1 Workspace
+Profile      : linux (Native Linux)
+Trigger Key  : 'A' from Splash
+Exit Key     : [Enter]
+Specification: docs/UI_UX_DESIGN.md Section 7.12 / 15.2
+--------------------------------------------------------------------------------
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                              SE - Screen Editor                               
+~                        version 1.1.7 (2026-10-27) (C)                         
+~                                by Dean Jenkins                                
+~                                                                               
+~                 Google Antigravity 2.26.0 & Gemini 3.8 FLASH                  
+~                                                                               
+~                  Open source software under the MIT License                   
+~                                                                               
+~                           Press any key to continue                           
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)     |  80x24 | Linux |                 | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 24, Col: 81)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 03 / 17]
+Surface Name : Memory Info Screen
+Surface Tier : Tier 1 Workspace
+Profile      : linux (Native Linux)
+Trigger Key  : 'M' from Splash
+Exit Key     : [Enter]
+Specification: docs/UI_UX_DESIGN.md Section 7.13 / 15.3
+--------------------------------------------------------------------------------
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                          SE - Extended Memory Map                             
+~                                                                               
+~                       Free Virtual Slots: 4096                                
+~                       Free Document Buffer: 512 KB                            
+~                                                                               
+~                          Press any key to continue                            
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)     |  80x24 | Linux |                 | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 24, Col: 81)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 04 / 17]
+Surface Name : Configuration Manager
+Surface Tier : Tier 1 Workspace
+Profile      : linux (Native Linux)
+Trigger Key  : 'C' from Splash
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 7.4 / 15.4
+--------------------------------------------------------------------------------
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                       SE - Screen Editor Configuration                        
+~                                                                               
+~          Config Status      : [Default (No SE.CFG found)]                     
+~                                                                               
+~          1. Screen Geometry : [80x24 (Classic Terminal)]                      
+~          2. RAM Drive Mode   : [Protected]                                    
+~          3. Max Doc Lines   : [16K (16,384 Lines)]                            
+~          4. Tab Width       : [8 Spaces (Default)]                            
+~          5. Plugin Manager  : [Builtin]                                       
+~                                                                               
+~              [1-5]=Toggle Option   [S]=Save Config   [ESC]=Exit               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)     |  80x24 | Linux |                 | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 24, Col: 81)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 05 / 17]
+Surface Name : Context Plugin Menu (Splash)
+Surface Tier : Tier 2 Modal
+Profile      : linux (Native Linux)
+Trigger Key  : Ctrl+P from Splash
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 8.3 / 15.12
+--------------------------------------------------------------------------------
+~                              SE - Screen Editor                               
+~                                                                               
+~                     type   [E]  or  [Enter] to edit                           
+~                     type   [N]              to new file                       
+~                     type   [O]  or  [^O]    to open file                      
+~                     type   [S]  or  [^S]    to save file                      
+~                     type   [W]  or  [^W]    to close file                     
+~              +------------------------------------------------+               
+~              |          All Available Installed Plugins       |               
+~              +------------------------------------------------+               
+~              |>[0] WORDCNT      Modal Dialog Summary          |               
+~              | [1] ROT13        Mutates Active Document       |menu           
+~              | [2] BEAUTIFY     Mutates Active Document       |               
+~              +------------------------------------------------+               
+~              | [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit |               
+~              +------------------------------------------------+               
+~                     type   [Q]  or  [^Q]    to exit                           
+~                                                                               
+~                   Active Screen : [80x24 (Classic Terminal)]                  
+~                   RAM Drive     : [None Detected]                             
+~                   Plugin System : [Builtin]                                   
+~                   Max Lines     : [16,384 lines]                              
+~                                                                               
+ | (Untitled)     |  80x24 | Linux |                 | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 15, Col: 66)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 06 / 17]
+Surface Name : File Open Workspace
+Surface Tier : Tier 1 Workspace
+Profile      : linux (Native Linux)
+Trigger Key  : 'O' from Splash
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 7.5 / 15.7
+--------------------------------------------------------------------------------
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~============================================================================== 
+~ OPEN FILE (DIRECTORY - /home/ai_user/projects/experiment/src/se.com_dev/agy2_d
+~============================================================================== 
+~  ../            __pycache__/   core/          disks/         docs/            
+~  hal/           include/       plugins/       ports/         src/             
+~  tests/         tools/         -              2.TXT          30.TXT           
+~  AGENTS.md      AI_COLLABORAT  check_ccp.py   check_line_le  check_plugin.    
+~  check_tpa.py   CODING_GUIDEL  LICENSE        Makefile       README.md        
+~  README.TXT     requirements.  rot13_dump.pr  se-linux       se-pas           
+~  se-rs          SE.COM         SE.map         SE_NEXT.COM    SE_NEXT.map      
+~  SEC.COM        SEC.map        SEC_BSS.bin    send_binaries  TODO.md          
+~                                                                               
+~------------------------------------------------------------------------------ 
+~  [ESC]=Cancel  Enter [path/][pattern] to list (e.g. src/, *.c, *.txt)         
+~  Enter filename to open: [                    ]  [TAB]=Select File            
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)     |  80x24 | Linux |                 | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 19, Col: 29)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 07 / 17]
+Surface Name : Document Editor Workspace
+Surface Tier : Tier 1 Viewport
+Profile      : linux (Native Linux)
+Trigger Key  : 'E' from Splash
+Exit Key     : None (Proceed)
+Specification: docs/UI_UX_DESIGN.md Section 6 / 15.11
+--------------------------------------------------------------------------------
+                                                                                
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)     |  80x24 | Linux | ^K: Editor keys | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 1, Col: 1)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 08 / 17]
+Surface Name : Help Screen
+Surface Tier : Tier 1 Workspace
+Profile      : linux (Native Linux)
+Trigger Key  : Ctrl+K in Editor
+Exit Key     : [Enter]
+Specification: docs/UI_UX_DESIGN.md Section 7.3 / 15.6
+--------------------------------------------------------------------------------
+~===============================================================================
+~                               EDITOR MODE KEYS                                
+~===============================================================================
+~  FILE & SYSTEM:                                                               
+~    Ctrl+O           Open file screen        Ctrl+S          Save file screen  
+~    Ctrl+W           Close file to splash    Ctrl+Q          Quit to OS        
+~    Ctrl+K           Help / Solidify block   Ctrl+P          Plugins pop-up    
+~    Ctrl+Z           Plugin Manager          Ctrl+Y          Beautify text     
+~  NAVIGATION & SEARCH:                                                         
+~    Arrow Keys       Move Up/Down/Left/Right Ctrl+A / Home   Start of line     
+~    Ctrl+U / PgUp    Page Up                 Ctrl+E / End    End of line       
+~    Ctrl+V / PgDn    Page Down               Ctrl+T / ^Home  Top of file       
+~    Ctrl+L           Goto line number        Ctrl+G / ^End   Bottom of file    
+~    Ctrl+F           Find text               Ctrl+N          Find next         
+~    Ctrl+R           Search and Replace      Ctrl+I / Tab    Toggle find case  
+~  EDITING & BLOCK:                                                             
+~    Insert           Toggle Insert/Overwrite Enter           New line / Lock   
+~    ASCII 32..126    Insert/Overwrite text   Backspace       Delete left / join
+~    Delete / Ctrl+D  Delete char or block    Ctrl+B          Start/Toggle block
+~    Ctrl+C / Ctrl+X  Copy / Move block       ESC             Clear block       
+~-------------------------------------------------------------------------------
+~                          Press any key to continue                            
+~                                                                               
+ | (Untitled)     |  80x24 | Linux |                 | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 24, Col: 81)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 09 / 17]
+Surface Name : Context Plugin Menu (Editor)
+Surface Tier : Tier 2 Modal
+Profile      : linux (Native Linux)
+Trigger Key  : Ctrl+P in Editor
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 8.3 / 15.12
+--------------------------------------------------------------------------------
+                                                                                
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~              +------------------------------------------------+               
+~              |        Plugins for Editor (Run Plugin)         |               
+~              +------------------------------------------------+               
+~              |>[0] WORDCNT      Modal Dialog Summary          |               
+~              | [1] ROT13        Mutates Active Document       |               
+~              | [2] BEAUTIFY     Mutates Active Document       |               
+~              +------------------------------------------------+               
+~              | [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit |               
+~              +------------------------------------------------+               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)     |  80x24 | Linux | ^K: Editor keys | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 15, Col: 66)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 10 / 17]
+Surface Name : Find Modal Dialog
+Surface Tier : Tier 2 Modal
+Profile      : linux (Native Linux)
+Trigger Key  : Ctrl+F in Editor
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 8.3
+--------------------------------------------------------------------------------
+                                                                                
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~              +------------------------------------------------+               
+~              |                   Find Text                    |               
+~              +------------------------------------------------+               
+~              |       Search Pattern: [Case Sensitive  ]       |               
+~              |      Find: [                            ]      |               
+~              | [Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel |               
+~              +------------------------------------------------+               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)     |  80x24 | Linux | ^K: Editor keys | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 13, Col: 30)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 11 / 17]
+Surface Name : Replace Modal Dialog
+Surface Tier : Tier 2 Modal
+Profile      : linux (Native Linux)
+Trigger Key  : Ctrl+R in Editor
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 8.3
+--------------------------------------------------------------------------------
+                                                                                
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~              +------------------------------------------------+               
+~              |                   Find Text                    |               
+~              +------------------------------------------------+               
+~              |       Search Pattern: [Case Sensitive  ]       |               
+~              |      Find: [                            ]      |               
+~              | [Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel |               
+~              +------------------------------------------------+               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)     |  80x24 | Linux | ^K: Editor keys | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 13, Col: 30)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 12 / 17]
+Surface Name : Goto Line Modal (Editor)
+Surface Tier : Tier 2 Modal
+Profile      : linux (Native Linux)
+Trigger Key  : Ctrl+L in Editor
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 8.3
+--------------------------------------------------------------------------------
+                                                                                
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~              +------------------------------------------------+               
+~              |                   Goto Line                    |               
+~              +------------------------------------------------+               
+~              |          Enter line number to jump to          |               
+~              |               Goto line: [     ]               |               
+~              |       [Enter]=Goto Line     [ESC]=Cancel       |               
+~              +------------------------------------------------+               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)     |  80x24 | Linux | ^K: Editor keys | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 13, Col: 44)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 13 / 17]
+Surface Name : Save File Workspace
+Surface Tier : Tier 1 Workspace
+Profile      : linux (Native Linux)
+Trigger Key  : Ctrl+S in Editor
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 7.7 / 15.8
+--------------------------------------------------------------------------------
+~                                                                               
+~                                                                               
+~                                                                               
+~============================================================================== 
+~ SAVE FILE (DIRECTORY - /home/ai_user/projects/experiment/src/se.com_dev/agy2_d
+~============================================================================== 
+~  ../            __pycache__/   core/          disks/         docs/            
+~  hal/           include/       plugins/       ports/         src/             
+~  tests/         tools/         -              2.TXT          30.TXT           
+~  AGENTS.md      AI_COLLABORAT  check_ccp.py   check_line_le  check_plugin.    
+~  check_tpa.py   CODING_GUIDEL  LICENSE        Makefile       README.md        
+~  README.TXT     requirements.  rot13_dump.pr  se-linux       se-pas           
+~  se-rs          SE.COM         SE.map         SE_NEXT.COM    SE_NEXT.map      
+~  SEC.COM        SEC.map        SEC_BSS.bin    send_binaries  TODO.md          
+~                                                                               
+~------------------------------------------------------------------------------ 
+~  Format: [Linux]   [^F]=Toggle Format                                         
+~  [ESC]=Cancel  Enter [path/][pattern] to list (e.g. src/, *.c, *.txt)         
+~  Enter filename to save: [                    ]  [TAB]=Select File            
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)     |  80x24 | Linux |                 | Line    1/1    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 19, Col: 29)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 14 / 17]
+Surface Name : Block Selection Active
+Surface Tier : Tier 1 Viewport
+Profile      : linux (Native Linux)
+Trigger Key  : Ctrl+B in Editor
+Exit Key     : None (Proceed)
+Specification: docs/UI_UX_DESIGN.md Section 9
+--------------------------------------------------------------------------------
+TOUR DEMO TEXT                                                                  
+                                                                                
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)*    |  80x24 | Linux | Sel: 0 chars    | Line    2/2    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 2, Col: 1)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 15 / 17]
+Surface Name : Block Save Workspace
+Surface Tier : Tier 1 Workspace
+Profile      : linux (Native Linux)
+Trigger Key  : Ctrl+S with Block
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 7.8 / 15.9
+--------------------------------------------------------------------------------
+~                                                                               
+~                                                                               
+~                                                                               
+~============================================================================== 
+~ SAVE BLOCK (DIRECTORY - /home/ai_user/projects/experiment/src/se.com_dev/agy2_
+~============================================================================== 
+~  ../            __pycache__/   core/          disks/         docs/            
+~  hal/           include/       plugins/       ports/         src/             
+~  tests/         tools/         -              2.TXT          30.TXT           
+~  AGENTS.md      AI_COLLABORAT  check_ccp.py   check_line_le  check_plugin.    
+~  check_tpa.py   CODING_GUIDEL  LICENSE        Makefile       README.md        
+~  README.TXT     requirements.  rot13_dump.pr  se-linux       se-pas           
+~  se-rs          SE.COM         SE.map         SE_NEXT.COM    SE_NEXT.map      
+~  SEC.COM        SEC.map        SEC_BSS.bin    send_binaries  TODO.md          
+~                                                                               
+~------------------------------------------------------------------------------ 
+~  Format: [Linux]   [^F]=Toggle Format                                         
+~  [ESC]=Cancel  Enter [path/][pattern] to list (e.g. src/, *.c, *.txt)         
+~  Enter filename to save: [                    ]  [TAB]=Select File            
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)*    |  80x24 | Linux |                 | Line    2/2    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 19, Col: 29)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 16 / 17]
+Surface Name : Block Insert Workspace
+Surface Tier : Tier 1 Workspace
+Profile      : linux (Native Linux)
+Trigger Key  : Ctrl+O with Block
+Exit Key     : [ESC]
+Specification: docs/UI_UX_DESIGN.md Section 7.6 / 15.10
+--------------------------------------------------------------------------------
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~============================================================================== 
+~ INSERT FILE (DIRECTORY - /home/ai_user/projects/experiment/src/se.com_dev/agy2
+~============================================================================== 
+~  ../            __pycache__/   core/          disks/         docs/            
+~  hal/           include/       plugins/       ports/         src/             
+~  tests/         tools/         -              2.TXT          30.TXT           
+~  AGENTS.md      AI_COLLABORAT  check_ccp.py   check_line_le  check_plugin.    
+~  check_tpa.py   CODING_GUIDEL  LICENSE        Makefile       README.md        
+~  README.TXT     requirements.  rot13_dump.pr  se-linux       se-pas           
+~  se-rs          SE.COM         SE.map         SE_NEXT.COM    SE_NEXT.map      
+~  SEC.COM        SEC.map        SEC_BSS.bin    send_binaries  TODO.md          
+~                                                                               
+~------------------------------------------------------------------------------ 
+~  [ESC]=Cancel  Enter [path/][pattern] to list (e.g. src/, *.c, *.txt)         
+~  Enter filename to insert: [                    ]  [TAB]=Select File          
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)*    |  80x24 | Linux |                 | Line    2/2    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 19, Col: 31)
+================================================================================
+
+================================================================================
+SCREEN TOUR SNAPSHOT [Step 17 / 17]
+Surface Name : Unsaved Modifications Modal
+Surface Tier : Tier 2 Modal
+Profile      : linux (Native Linux)
+Trigger Key  : Ctrl+Q (Modified)
+Exit Key     : n
+Specification: docs/UI_UX_DESIGN.md Section 7.11 / 8.3
+--------------------------------------------------------------------------------
+TOUR DEMO TEXT                                                                  
+                                                                                
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~              +------------------------------------------------+               
+~              |             Unsaved Modifications              |               
+~              +------------------------------------------------+               
+~              |  Any unsaved edits will be lost if discarded.  |               
+~              |                 Save changes?                  |               
+~              |        [Y]es      [N]o      [ESC]=Cancel       |               
+~              +------------------------------------------------+               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+~                                                                               
+ | (Untitled)*    |  80x24 | Linux | Block: 0 chars  | Line    2/2    Col 0   | 
+--------------------------------------------------------------------------------
+Cursor: (Row: 14, Col: 66)
+================================================================================
+

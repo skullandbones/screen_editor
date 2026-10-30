@@ -500,7 +500,7 @@ static void render_tier1_workspace_screen(const char **lines,
             char ch = lines[line_idx][0];
             if ((ch == '=' || ch == '-') && lines[line_idx][1] == '\0') {
                 uint8_t c;
-                for (c = 1; c < g_active_cols - 1; c++) {
+                for (c = 1; c < g_active_cols; c++) {
                     hal_console_putc(ch);
                 }
             } else if (ch != '\0') {
@@ -633,7 +633,7 @@ void show_splash_screen(void)
     extern char g_editor_fname[24];
 #define dlg_fname g_editor_fname
 #else
-    char dlg_fname[32];
+    char dlg_fname[256];
 #endif
     uint8_t need_render = 1;
 
@@ -670,7 +670,7 @@ void show_splash_screen(void)
                 break;
             }
             dlg_fname[0] = '\0';
-            if (ui_browser_open_dialog(dlg_fname, 24) ==
+            if (ui_browser_open_dialog(dlg_fname, sizeof(dlg_fname)) ==
                 MODAL_RES_OK && dlg_fname[0]) {
                 file_load(dlg_fname);
                 break;
@@ -678,7 +678,7 @@ void show_splash_screen(void)
             need_render = 1;
         } else if (k == 'S' || k == KEY_CTRL_S) {
             strcpy(dlg_fname, g_current_filename);
-            if (ui_browser_save_dialog(dlg_fname, 24) ==
+            if (ui_browser_save_dialog(dlg_fname, sizeof(dlg_fname)) ==
                 MODAL_RES_OK && dlg_fname[0]) {
                 file_save(dlg_fname, g_file_format);
             }
@@ -755,6 +755,7 @@ static const char s_press_any_key[] =
 static const char s_eq[] = "=";
 static const char s_dash[] = "-";
 
+#ifdef __CPM__
 static const char *s_help_lines[22] = {
   s_eq,
   "                               EDITOR MODE KEYS",
@@ -779,10 +780,45 @@ static const char *s_help_lines[22] = {
   s_dash,
   s_press_any_key
 };
+#else
+static const char *s_help_lines[22] = {
+    s_eq,
+    "                               EDITOR MODE KEYS",
+    s_eq,
+    "  FILE & SYSTEM:",
+    "    Ctrl+O           Open file screen        Ctrl+S          "
+    "Save file screen",
+    "    Ctrl+W           Close file to splash    Ctrl+Q          Quit to OS",
+    "    Ctrl+K           Help / Solidify block   Ctrl+P          "
+    "Plugins pop-up",
+    "    Ctrl+Z           Plugin Manager          Ctrl+Y          "
+    "Beautify text",
+    "  NAVIGATION & SEARCH:",
+    "    Arrow Keys       Move Up/Down/Left/Right Ctrl+A / Home   "
+    "Start of line",
+    "    Ctrl+U / PgUp    Page Up                 Ctrl+E / End    End of line",
+    "    Ctrl+V / PgDn    Page Down               Ctrl+T / ^Home  Top of file",
+    "    Ctrl+L           Goto line number        Ctrl+G / ^End   "
+    "Bottom of file",
+    "    Ctrl+F           Find text               Ctrl+N          Find next",
+    "    Ctrl+R           Search and Replace      Ctrl+I / Tab    "
+    "Toggle find case",
+    "  EDITING & BLOCK:",
+    "    Insert           Toggle Insert/Overwrite Enter           "
+    "New line / Lock",
+    "    ASCII 32..126    Insert/Overwrite text   Backspace       "
+    "Delete left / join",
+    "    Delete / Ctrl+D  Delete char or block    Ctrl+B          "
+    "Start/Toggle block",
+    "    Ctrl+C / Ctrl+X  Copy / Move block       ESC             Clear block",
+    s_dash,
+    s_press_any_key
+};
+#endif
 
 static const char *s_about_lines[9] = {
     "               SE - Screen Editor",
-    "         version 1.1.6 (2026-10-26) (C)",
+    "         version 1.1.7 (2026-10-27) (C)",
     "                 by Dean Jenkins",
     "",
     "  Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
@@ -827,6 +863,7 @@ void show_about_screen(void)
     show_tier1_screen(s_about_lines, 9, 48, PLUG_CTX_ABOUT);
 }
 
+#ifdef __CPM__
 static const char *s_cfg_lines[11] = {
     "SE - Configuration Manager",
     "",
@@ -844,7 +881,7 @@ static const char *s_cfg_lines[11] = {
 static void render_config_content(void)
 {
     s_cfg_lines[2] = s_cfg_saved_flag ?
-        "Config Status: Saved to disk" :
+        "Config Status: Saved to local drive" :
         (g_config_loaded ?
          "Config Status: Loaded from SE.CFG" :
          "Config Status: Defaults");
@@ -857,22 +894,104 @@ static void render_config_content(void)
          "2. RAM Drive Mode   : Hibernate" :
          "2. RAM Drive Mode   : Protected");
     s_cfg_lines[6] = (g_config.lines_mode == 1) ?
-        "3. Max Doc Lines    : 32K" :
-        "3. Max Doc Lines    : 16K";
+        "3. Max Doc Lines    : [32K (32,768 Lines)]" :
+        "3. Max Doc Lines    : [16K (16,384 Lines)]";
     s_cfg_lines[7] = (g_config.tab_width == 8) ?
         "4. Tab Width        : 8" :
         "4. Tab Width        : 4";
-#ifdef __CPM__
     s_cfg_lines[8] = (g_config.plugin_mode == PLUGIN_MODE_ONDEMAND) ?
         "5. Plugin Manager   : Demand" :
         ((g_config.plugin_mode == PLUGIN_MODE_DISABLED) ?
          "5. Plugin Manager   : Disabled" :
          "5. Plugin Manager   : Autoload");
-#else
-    s_cfg_lines[8] = "5. Plugin Manager   : Builtin";
-#endif
     render_tier1_workspace_screen(s_cfg_lines, 11, 48);
 }
+#else
+static char s_cfg_line_bufs[11][80];
+static const char *s_cfg_lines[11];
+
+static void render_config_content(void)
+{
+    uint8_t title_pad, opt_pad, foot_pad;
+    size_t i;
+    const char *status_val;
+    const char *geom_val;
+    const char *ram_val;
+    const char *lines_val;
+    const char *tab_val;
+    const char *plug_val;
+
+    title_pad = (g_active_cols > 33)
+        ? (uint8_t)((g_active_cols - 1 - 32) / 2) : 1;
+    opt_pad = (g_active_cols > 60)
+        ? (uint8_t)((g_active_cols - 59) / 2) : 1;
+    foot_pad = (g_active_cols > 50)
+        ? (uint8_t)(((g_active_cols - 1 - 49) / 2) - 1) : 1;
+
+    status_val = s_cfg_saved_flag ?
+        "[Saved to local drive (SE.CFG)]" :
+        (g_config_loaded ?
+         "[Loaded from local drive (SE.CFG)]" :
+         "[Default (No SE.CFG found)]");
+
+    geom_val = (g_config.screen_mode == MODE_120X40) ?
+        "[120x40 (Modern Default)]" :
+        "[80x24 (Classic Terminal)]";
+
+    ram_val = (g_config.ramdrive_mode == RAMDRV_MODE_ENABLED) ?
+        "[Overwrite]" :
+        ((g_config.ramdrive_mode == RAMDRV_MODE_HIBERNATE) ?
+         "[Hibernate]" :
+         "[Protected]");
+
+    lines_val = (g_config.lines_mode == 1) ?
+        "[32K (32,768 Lines)]" :
+        "[16K (16,384 Lines)]";
+
+    tab_val = (g_config.tab_width == 8) ?
+        "[8 Spaces (Default)]" :
+        "[4 Spaces]";
+
+#ifdef __CPM__
+    plug_val = (g_config.plugin_mode == PLUGIN_MODE_ONDEMAND) ?
+        "[On Demand (Load When Used)]" :
+        ((g_config.plugin_mode == PLUGIN_MODE_DISABLED) ?
+         "[Disabled (Do Not Load)]" :
+         "[Autoload (Startup Load)]");
+#else
+    plug_val = "[Builtin]";
+#endif
+
+    snprintf(s_cfg_line_bufs[0], sizeof(s_cfg_line_bufs[0]),
+             "%*s%s", (int)title_pad, "",
+             "SE - Screen Editor Configuration");
+    s_cfg_line_bufs[1][0] = '\0';
+    snprintf(s_cfg_line_bufs[2], sizeof(s_cfg_line_bufs[2]),
+             "%*sConfig Status      : %s", (int)opt_pad, "", status_val);
+    s_cfg_line_bufs[3][0] = '\0';
+    snprintf(s_cfg_line_bufs[4], sizeof(s_cfg_line_bufs[4]),
+             "%*s1. Screen Geometry : %s", (int)opt_pad, "", geom_val);
+    snprintf(s_cfg_line_bufs[5], sizeof(s_cfg_line_bufs[5]),
+             "%*s2. RAM Drive Mode   : %s", (int)opt_pad, "", ram_val);
+    snprintf(s_cfg_line_bufs[6], sizeof(s_cfg_line_bufs[6]),
+             "%*s3. Max Doc Lines   : %s", (int)opt_pad, "", lines_val);
+    snprintf(s_cfg_line_bufs[7], sizeof(s_cfg_line_bufs[7]),
+             "%*s4. Tab Width       : %s", (int)opt_pad, "", tab_val);
+    snprintf(s_cfg_line_bufs[8], sizeof(s_cfg_line_bufs[8]),
+             "%*s5. Plugin Manager  : %s", (int)opt_pad, "", plug_val);
+    s_cfg_line_bufs[9][0] = '\0';
+    snprintf(s_cfg_line_bufs[10], sizeof(s_cfg_line_bufs[10]),
+             "%*s%s", (int)foot_pad, "",
+             "[1-5]=Toggle Option   [S]=Save Config   [ESC]=Exit");
+
+    for (i = 0; i < 11; i++) {
+        s_cfg_lines[i] = s_cfg_line_bufs[i];
+    }
+    render_tier1_workspace_screen(s_cfg_lines, 11,
+        (g_active_cols > 2) ? (uint8_t)(g_active_cols - 2) : 78);
+}
+
+#endif
 
 void show_config_screen(void)
 {
@@ -938,44 +1057,50 @@ void show_config_screen(void)
 }
 
 #ifdef __CPM__
-static const char *s_mem_lines[9] = {
+static const char *s_mem_lines[10] = {
     "SE.COM - Extended Memory Map",
     "HBIOS: RomWBW v3.4 | OS: CP/M 2.2 | RAM: 512 KB (16x32K) | SE: 192 KB",
     "",
     "Bank  Phys   Size   System / OS Role        SE.COM Usage",
     "00    80h    32K    HBIOS System Firmware   Reserved: Protected HBIOS",
     "01    81h    32K    RAM Disk (MD0:)         Preserved: RAM Disk Active",
-    "13    8Dh    32K    Application Memory      Active: 16K Line Slot Table",
-    "14    8Eh    32K    CP/M 2.2 TPA & Base     Active: SE Program & Cache",
-    s_press_any_key
+    NULL,
+    NULL,
+    NULL,
+    NULL
 };
-#endif
 
 void show_mem_info_screen(void)
 {
-#ifdef __CPM__
-    uint8_t r;
-    clear_screen();
-    for (r = 0; r < 9; r++) {
-        hal_console_putc('~');
-        hal_console_putc(' ');
-        hal_console_puts(s_mem_lines[r]);
-        hal_console_puts("\r\n");
+    if (g_config.lines_mode == 1) {
+        s_mem_lines[6] =
+            "12    8Ch    32K    Application Memory      "
+            "Active: Line Slots (16K..32K)";
+        s_mem_lines[7] =
+            "13    8Dh    32K    Application Memory      "
+            "Active: Line Slots (0..16K)";
+        s_mem_lines[8] =
+            "14    8Eh    32K    CP/M 2.2 TPA & Base     "
+            "Active: SE Program & Cache";
+        s_mem_lines[9] = s_press_any_key + 6;
+        show_tier1_screen(s_mem_lines, 10, 66, PLUG_CTX_MEM_INFO);
+    } else {
+        s_mem_lines[6] =
+            "13    8Dh    32K    Application Memory      "
+            "Active: 16K Line Slot Table";
+        s_mem_lines[7] =
+            "14    8Eh    32K    CP/M 2.2 TPA & Base     "
+            "Active: SE Program & Cache";
+        s_mem_lines[8] = s_press_any_key + 6;
+        show_tier1_screen(s_mem_lines, 9, 66, PLUG_CTX_MEM_INFO);
     }
-    for (; r < 23; r++) {
-        hal_console_puts("~\r\n");
-    }
-    render_status_bar();
-    while (hal_console_getkey() <= 0) {
-    }
-    clear_screen();
-    g_need_screen_render = 1;
+}
 #else
+void show_mem_info_screen(void)
+{
     char line1[44];
     char line2[44];
     const char *mem_lines[6];
-    int k;
-    uint8_t prev_splash = g_is_splash_screen;
     snprintf(line1, sizeof(line1), "       Free Virtual Slots: %u",
              (unsigned)mem_get_free_slots());
     snprintf(line2, sizeof(line2), "       Free Document Buffer: %u KB",
@@ -1004,7 +1129,8 @@ void redraw_base_screen(uint8_t ctx)
         render_config_content();
     } else if (ctx == PLUG_CTX_MEM_INFO) {
 #ifdef __CPM__
-        render_tier1_workspace_screen(s_mem_lines, 9, 56);
+        render_tier1_workspace_screen(s_mem_lines,
+                                      (g_config.lines_mode == 1) ? 10 : 9, 66);
 #endif
     } else if (ctx == PLUG_CTX_HELP) {
         render_tier1_workspace_screen(s_help_lines, 22, 78);

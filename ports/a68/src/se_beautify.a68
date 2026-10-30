@@ -1,0 +1,128 @@
+#
+  Screen Editor (SE.COM) - Algol 68 Linux Native Profile
+  Z80 Assembly & Text Beautifier
+  Compliant with docs/UI_UX_DESIGN.md.
+#
+
+[] STRING z80 mnemonics = (
+  "LD", "ADD", "ADC", "SUB", "SBC", "AND", "OR", "XOR", "CP", "INC", "DEC",
+  "JP", "JR", "CALL", "RET", "RETI", "RETN", "RST", "DJNZ", "PUSH", "POP",
+  "EX", "EXX", "LDI", "LDIR", "LDD", "LDDR", "CPI", "CPIR", "CPD", "CPDR",
+  "INI", "INIR", "IND", "INDR", "OUTI", "OTIR", "OUTD", "OTDR", "IN", "OUT",
+  "RLCA", "RLA", "RRCA", "RRA", "RLC", "RL", "RRC", "RR", "SLA", "SRA",
+  "SRL", "BIT", "SET", "RES", "DAA", "CPL", "NEG", "CCF", "SCF", "NOP",
+  "HALT", "DI", "EI", "IM", "DB", "DW", "DS", "EQU", "ORG", "INCLUDE",
+  "ALIGN", "PUBLIC", "EXTERN"
+);
+
+PROC is z80 mnemonic = (STRING w) BOOL: (
+  STRING u = str to upper(w);
+  BOOL found := FALSE;
+  FOR i FROM 1 TO UPB z80 mnemonics WHILE NOT found DO
+    IF u = z80 mnemonics[i] THEN found := TRUE FI
+  OD;
+  found
+);
+
+PROC beautify z80 line = (STRING src) STRING: (
+  INT slen = UPB src;
+  IF slen = 0 THEN
+    ""
+  ELSE
+    # Strip trailing whitespace #
+    INT last := slen;
+    WHILE (last >= 1 | src[last] = " " OR src[last] = REPR 9 | FALSE) DO
+      last -:= 1
+    OD;
+    IF last < 1 THEN
+      ""
+    ELSE
+      STRING s = src[1:last];
+      # Strip leading whitespace #
+      INT first := 1;
+      WHILE (first <= last | s[first] = " " OR s[first] = REPR 9 | FALSE) DO
+        first +:= 1
+      OD;
+
+      IF first > last THEN
+        ""
+      ELIF s[first] = ";" THEN
+        # Comment line stays intact #
+        s
+      ELSE
+        STRING trimmed = s[first:last];
+        INT tlen = UPB trimmed;
+
+        # Find first whitespace delimiter #
+        INT split pos := 0;
+        FOR i FROM 1 TO tlen WHILE split pos = 0 DO
+          IF trimmed[i] = " " OR trimmed[i] = REPR 9 THEN
+            split pos := i
+          FI
+        OD;
+
+        STRING label str := "";
+        STRING rest := trimmed;
+
+        IF split pos > 1 THEN
+          STRING tok = trimmed[1:split pos - 1];
+          IF (UPB tok > 0 AND (tok[UPB tok] = ":" OR NOT is z80 mnemonic(tok)))
+          THEN
+            label str := tok;
+            INT rf := split pos + 1;
+            WHILE (rf <= tlen | trimmed[rf] = " " OR trimmed[rf] = REPR 9 |
+                   FALSE) DO
+              rf +:= 1
+            OD;
+            IF rf <= tlen THEN rest := trimmed[rf:tlen] ELSE rest := "" FI
+          FI
+        FI;
+
+        IF label str /= "" THEN
+          label str + REPR 9 + rest
+        ELIF (trimmed /= "" | trimmed[tlen] = ":" | FALSE) THEN
+          trimmed
+        ELSE
+          REPR 9 + rest
+        FI
+      FI
+    FI
+  FI
+);
+
+PROC beautify buffer = VOID: (
+  pack line(g cur row);
+  STRING name = str to upper(g current filename);
+  BOOL is asm := (find subslice(name, ".ASM", 1, TRUE, LOC INT) OR
+                  find subslice(name, ".INC", 1, TRUE, LOC INT) OR
+                  find subslice(name, ".Z80", 1, TRUE, LOC INT));
+  INT tot = g total lines;
+  INT changed := 0;
+
+  FOR r FROM 1 TO tot DO
+    STRING orig = g lines[r];
+    STRING formatted := orig;
+    IF is asm THEN
+      formatted := beautify z80 line(orig)
+    ELSE
+      # Trim trailing whitespace #
+      INT l := UPB orig;
+      WHILE (l >= 1 | orig[l] = " " OR orig[l] = REPR 9 | FALSE) DO
+        l := l - 1
+      OD;
+      IF l < UPB orig THEN
+        formatted := (l > 0 | orig[1:l] | "")
+      FI
+    FI;
+
+    IF formatted /= orig THEN
+      g lines[r] := formatted;
+      changed +:= 1
+    FI
+  OD;
+
+  unpack line(g cur row);
+  IF changed > 0 THEN
+    g file modified := 1
+  FI
+);

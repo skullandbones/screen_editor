@@ -914,6 +914,9 @@ DLS_TILDE_LOOP:
 	; Render initial status bar on row ACTIVE_ROWS
 	CALL RENDER_STATUS_BAR
 
+	; Re-hide cursor because RENDER_STATUS_BAR restores visibility
+	CALL TERM_HIDE_CURSOR
+
 	; Determine modal title: "Inserting File" if block insert, else "Opening
 	; File"
 	LD DE,STR_POPUP_OPEN_TITLE
@@ -945,6 +948,7 @@ DLS_SHOW_MODAL:
 ;------------------------------------------------------------------------------
 DRAW_PROGRESS_MODAL:
 	PUSH DE				; Save title pointer
+	CALL TERM_HIDE_CURSOR
 
 	; 1. Calculate POPUP_COL = ((ACTIVE_COLS - 50) / 2) + 1
 	LD A,(ACTIVE_COLS)
@@ -1288,6 +1292,9 @@ ULP_PAD:
 ULP_NUM:
 	LD HL,(LOAD_PROGRESS_LINES)
 	CALL PRINT_DEC_WORD
+
+	; Ensure cursor remains hidden at end of line counter
+	CALL TERM_HIDE_CURSOR
 
 	POP HL
 	POP DE

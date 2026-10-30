@@ -188,6 +188,20 @@ How:
    * All changes must undergo rigorous local validation (sanity checks,
      regression test suites, line length checks, and TPA headroom audits)
      prior to requesting a merge.
+   * **Mandatory Shell Terminal Restoration Validation**:
+     - Whenever a patchset (dev branch) touches or affects one or more SE
+       variants (e.g. `se-linux`, `se-py`, `se-rs`, `se-pas`, `se-ada`,
+       `se-a68`), agents MUST execute `tests/test_shell_terminal_restore.py`
+       against every affected variant (e.g.
+       `python3 tests/test_shell_terminal_restore.py --<variant>`).
+     - Prior to running `tests/test_shell_terminal_restore.py`, agents MUST
+       perform `make clean` and a fresh build of the SE variant (e.g.
+       `make clean && make <variant>`) to ensure validation runs against a
+       freshly produced binary or launcher.
+     - Every affected variant must pass 100% cleanly without leaving terminal
+       echo disabled, leaving raw non-blocking modes active, or corrupting
+       subsequent shell commands. Broken SE variants MUST NOT be merged to
+       `master`.
    * Agents must provide a clear summary of their test results to the user
      before requesting permission to merge to `master`.
    * **Mandatory TPA Headroom Evidence**: As part of the evidence when
@@ -205,6 +219,13 @@ How:
      | CP/M Plus (Banked)   | 0xF600   | 61.25 KB | + 12,032 B |   PASS  |
      +----------------------+----------+---------+-----------+--------+
      ```
+   * **Strict Merge Authorization Scope**:
+     - User authorization to merge is strictly single-use and scoped ONLY to
+       the specific commits evaluated and approved at that moment.
+     - NEVER assume prior user merge approval carries forward to subsequent
+       bug fixes, remediation commits, or regression patches.
+     - Every newly created commit MUST independently complete full validation,
+       present evidence, and await fresh, explicit user approval before merge.
 
 9. **Validation Test Script Output Standards (MANDATORY & ENFORCED)**:
    * All version-controlled automated test scripts (under `tests/`) must adhere
@@ -425,7 +446,7 @@ Linux commands. Any attempt to use these commands is a critical violation.
 
 ## 4. Multi-Agent Workspace Architecture & On-boarding
 
-To allow multiple autonomous agents (e.g. `agy1`, `agy2`, `agy3`) to work
+To allow multiple autonomous agents (e.g. `agy1` through `agy11`) to work
 concurrently without colliding, the project uses isolated git worktrees
 and dedicated development branches.
 
@@ -434,13 +455,22 @@ and dedicated development branches.
   `projects/experiment/src/screen_editor`
   Dedicated solely to the `master` branch. Agents must never perform active
   feature development directly inside this directory.
-- **Agent Worktrees**:
+- **Agent Worktrees & Subsystem Responsibilities**:
   `projects/experiment/src/se.com_dev/agy<N>_dev`
   Each agent operates within its own dedicated directory checked out to its
-  corresponding dev branch: `agy<N>_dev_branch`.
-  - `agy1` -> `src/se.com_dev/agy1_dev` on `agy1_dev_branch`
-  - `agy2` -> `src/se.com_dev/agy2_dev` on `agy2_dev_branch`
-  - `agy3` -> `src/se.com_dev/agy3_dev` on `agy3_dev_branch`
+  corresponding dev branch (`agy<N>_dev_branch`). Specific subsystem
+  responsibilities are assigned as follows:
+  - `agy1` -> NEXT variants (`SE_NEXT.COM`, `SE.NEX`, `.se`, `dot_se`)
+  - `agy2` -> Linux C (`se-linux`, native POSIX C profile)
+  - `agy3` -> Linux Python (`se-py`, Python 3 native profile)
+  - `agy4` -> SEC.COM C CP/M-80 (CP/M 2.2 C profile)
+  - `agy5` -> SE.COM Z80 assembly CP/M-80 (core assembly, memory, paging)
+  - `agy6` -> UI_UX_DESIGN.md and docs (design specification & documentation)
+  - `agy7` -> Linux Rust (`se-rs`, native Rust profile)
+  - `agy8` -> Linux Pascal (`se-pas`, Free Pascal native profile)
+  - `agy9` -> Linux ADA (`se-ada`, GNAT Ada native profile)
+  - `agy10` -> Linux Algol-68 (`se-a68`, Algol 68 native profile)
+  - `agy11` -> SE.CMD CP/M-86 (16-bit CP/M-86 x86 assembly profile)
 - **Workspace-Isolated Storage**:
   `src/se.com_dev/agy<N>_dev/disks/`
   Each agent operates on its own isolated disk image (`disks/hd1k_combo.img`)
@@ -483,6 +513,10 @@ When initializing a new agent instance (e.g. `agy3`):
 3. **Promoting changes to master**:
    - **Mandatory Pre-Merge Validation**: Agents must not merge unvalidated
      commits. All changes must be fully built, tested, and verified.
+   - **Mandatory Terminal Restoration Audit**: Run
+     `python3 tests/test_shell_terminal_restore.py --<variant>` for all SE
+     variants touched by the branch. Broken terminal handling strictly blocks
+     merging to `master`.
    - **Mandatory Test Results Summary**: Agents must provide a comprehensive
      summary of test results to the user before requesting approval to merge
      into `master`.
@@ -495,6 +529,13 @@ When initializing a new agent instance (e.g. `agy3`):
      - Commit all work cleanly to `agy<N>_dev_branch`.
      - Merge `agy<N>_dev_branch` into `master` (in `src/screen_editor`).
      - Push both `master` and `agy<N>_dev_branch` to `colossus`.
+     - **Zero Carry-Forward Policy**: User approval applies strictly to the
+       exact commit hash(es) presented. Any subsequent commit created to fix
+       bugs, regressions, formatting, or test failures revokes merge eligibility
+       until a new test summary and TPA table are reviewed and approved.
+     - **No Autonomous Merging**: Agents must STOP after presenting evidence
+       and wait for explicit user instruction before touching the `master`
+       branch or pushing to `colossus/master`.
 
 ---
 
@@ -503,8 +544,8 @@ When initializing a new agent instance (e.g. `agy3`):
 The following branches are strictly protected from deletion, history
 rewriting (force pushes), and rogue direct commits:
 * `master`
-* `agy*_dev_branch` (e.g. `agy1_dev_branch`, `agy2_dev_branch`,
-  `agy3_dev_branch`)
+* `agy*_dev_branch` (e.g. `agy1_dev_branch`, `agy2_dev_branch`, ...,
+  `agy11_dev_branch`)
 
 Enforced by:
 1. Server-side `pre-receive` hook on Colossus (`/git_repos/screen_editor.git`).

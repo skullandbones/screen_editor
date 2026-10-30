@@ -1,0 +1,231 @@
+#
+  Screen Editor (SE.COM) - Algol 68 Linux Native Profile
+  File I/O Subsystem (Loading, Saving, Format Handling)
+  Compliant with docs/UI_UX_DESIGN.md.
+#
+
+PROC resolve save path = (STRING filename) STRING: (
+  clean drive prefix(filename)
+);
+
+PROC file load = (STRING filename) INT: (
+  IF UPB filename = 0 THEN
+    -1
+  ELSE
+    STRING fpath := filename;
+    IF NOT hal storage file exists(fpath) THEN
+      buffer reset empty;
+      g current filename := filename;
+      g file format := fmt linux;
+      0
+    ELSE
+      FILE f;
+      INT open rc := open(f, fpath, stand in channel);
+      IF open rc /= 0 THEN
+        STRING cp = clean drive prefix(fpath);
+        IF cp /= fpath THEN
+          fpath := cp;
+          open rc := open(f, fpath, stand in channel)
+        FI;
+        IF open rc /= 0 THEN
+          STRING up = str to upper(fpath);
+          IF up /= fpath THEN
+            fpath := up;
+            open rc := open(f, fpath, stand in channel)
+          FI
+        FI
+      FI;
+      IF open rc /= 0 THEN
+        buffer reset empty;
+        g current filename := filename;
+        g file format := fmt linux;
+        0
+      ELSE
+        buffer reset empty;
+        g is loading file := 1;
+        g current filename := fpath;
+
+        BOOL is cpm := FALSE;
+        INT loaded count := 0;
+
+        BOOL file ended := FALSE;
+        on logical file end(f, (REF FILE fl) BOOL:
+          ( file ended := TRUE; TRUE ));
+
+        WHILE NOT file ended DO
+          STRING s;
+          get(f, s);
+          IF NOT file ended THEN
+            STRING line str := s;
+            # Strip trailing CR if present #
+            IF (UPB line str >= 1 | line str[UPB line str] = REPR 13 | FALSE)
+            THEN
+              is cpm := TRUE;
+              line str := (UPB line str > 1 | line str[1:UPB line str - 1] | "")
+            FI;
+
+            # Strip trailing CP/M EOF marker (Ctrl+Z) if present #
+            IF (UPB line str >= 1 | line str[UPB line str] = REPR 26 | FALSE)
+            THEN
+              line str := (UPB line str > 1 | line str[1:UPB line str - 1] | "")
+            FI;
+
+            IF UPB line str > max line chars THEN
+              line str := line str[1:max line chars]
+            FI;
+
+            IF loaded count = 0 THEN
+              g lines[1] := line str;
+              loaded count := 1
+            ELSE
+              IF loaded count < g max doc lines THEN
+                loaded count +:= 1;
+                g lines[loaded count] := line str
+              FI
+            FI
+          FI;
+          IF NOT file ended THEN get(f, newline) FI
+        OD;
+
+        close(f);
+        IF loaded count = 0 THEN
+          loaded count := 1;
+          g lines[1] := ""
+        FI;
+
+        g total lines := loaded count;
+        g file format := (is cpm | fmt cpm | fmt linux);
+        g file modified := 0;
+        g is loading file := 0;
+        g cur row := 0;
+        g cur col := 0;
+        g target vis col := 0;
+        g view top row := 0;
+        g view left col := 0;
+        unpack line(g cur row);
+        0
+      FI
+    FI
+  FI
+);
+
+PROC file save = (STRING filename, INT format) INT: (
+  STRING target = (UPB filename > 0 | filename | g current filename);
+  IF UPB target = 0 THEN
+    -1
+  ELSE
+    pack line(g cur row);
+    STRING save path = resolve save path(target);
+    FILE f;
+    INT est rc := 0;
+    IF hal storage file exists(save path) THEN
+      est rc := open(f, save path, stand back channel);
+      IF est rc = 0 THEN reset(f) FI
+    ELSE
+      est rc := establish(f, save path, stand out channel)
+    FI;
+
+    IF est rc /= 0 THEN
+      -1
+    ELSE
+      STRING eol = (format = fmt cpm | REPR 13 + REPR 10 | REPR 10);
+      FOR r FROM 1 TO g total lines DO
+        put(f, (g lines[r], eol))
+      OD;
+      close(f);
+      g current filename := target;
+      g file format := format;
+      g file modified := 0;
+      0
+    FI
+  FI
+);
+
+PROC file save block = (STRING filename, INT sr, INT er, INT format) INT: (
+  IF UPB filename = 0 THEN
+    -1
+  ELSE
+    pack line(g cur row);
+    STRING save path = resolve save path(filename);
+    FILE f;
+    INT est rc := 0;
+    IF hal storage file exists(save path) THEN
+      est rc := open(f, save path, stand back channel);
+      IF est rc = 0 THEN reset(f) FI
+    ELSE
+      est rc := establish(f, save path, stand out channel)
+    FI;
+
+    IF est rc /= 0 THEN
+      -1
+    ELSE
+      STRING eol = (format = fmt cpm | REPR 13 + REPR 10 | REPR 10);
+      INT start idx := sr + 1;
+      INT end idx   := er + 1;
+      IF start idx < 1 THEN start idx := 1 FI;
+      IF end idx > g total lines THEN end idx := g total lines FI;
+      FOR r FROM start idx TO end idx DO
+        put(f, (g lines[r], eol))
+      OD;
+      close(f);
+      0
+    FI
+  FI
+);
+
+PROC file insert = (STRING filename) INT: (
+  IF UPB filename = 0 THEN
+    -1
+  ELIF NOT hal storage file exists(filename) THEN
+    -1
+  ELSE
+    STRING fpath := filename;
+    FILE f;
+    INT open rc := open(f, fpath, stand in channel);
+    IF open rc /= 0 THEN
+      STRING cp = clean drive prefix(fpath);
+      IF cp /= fpath THEN
+        fpath := cp;
+        open rc := open(f, fpath, stand in channel)
+      FI
+    FI;
+    IF open rc /= 0 THEN
+      -1
+    ELSE
+      pack line(g cur row);
+      INT base row = g cur row;
+      INT ins count := 0;
+      BOOL file ended := FALSE;
+      on logical file end(f, (REF FILE fl) BOOL:
+        ( file ended := TRUE; TRUE ));
+
+      WHILE NOT file ended DO
+        STRING s;
+        get(f, s);
+        IF NOT file ended THEN
+          STRING line str := s;
+          IF (UPB line str >= 1 | line str[UPB line str] = REPR 13 | FALSE)
+          THEN
+            line str := (UPB line str > 1 | line str[1:UPB line str - 1] | "")
+          FI;
+          IF (UPB line str >= 1 | line str[UPB line str] = REPR 26 | FALSE)
+          THEN
+            line str := (UPB line str > 1 | line str[1:UPB line str - 1] | "")
+          FI;
+          IF UPB line str > max line chars THEN
+            line str := line str[1:max line chars]
+          FI;
+
+          ins count +:= 1;
+          VOID(insert line at(base row + ins count, line str))
+        FI;
+        IF NOT file ended THEN get(f, newline) FI
+      OD;
+
+      close(f);
+      g file modified := 1;
+      unpack line(g cur row);
+      0
+    FI
+  FI
+);

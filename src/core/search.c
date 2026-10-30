@@ -327,8 +327,8 @@ static int prompt_search_box(uint8_t is_rep, char *input, uint8_t cur_len)
     hal_console_puts(is_rep ? "] |" : "]      |");
     modal_draw_row_centered(top + 5, left, 50,
                             is_rep ?
-                            "[Enter]=Replace  [Tab]=Toggle Case  [ESC]=Cancel" :
-                            "[Enter]=Find   [Tab]=Toggle Case   [ESC]=Cancel");
+                            "[Enter]=Replace [Tab]=Toggle Case [ESC]=Cancel" :
+                            "[Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel");
     hal_console_locate(top + 4, (uint8_t)(col + cur_len));
     hal_console_show_cursor();
 

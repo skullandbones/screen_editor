@@ -30,14 +30,63 @@ communicating over **Minicom** or any standard VT100/ANSI terminal emulator.
 
 ## Toolchain & Build Environment
 
-`SE.COM` and its companion plugin subsystem are built using the following
-tools:
+`SE.COM`, `SEC.COM`, and the companion plugin subsystem are built using the
+following tools:
 * **`z88dk-z80asm`**: Z80 macro assembler used to assemble `SE.COM` and
   assembly plugins (4K, 8K, 16K, 32K classes).
-* **`z88dk` (`zcc`)**: ANSI C cross-compiler used to build the FAT filesystem
-  plugin (`plugins/fat/FATFS.PRL`).
+* **`z88dk` (`zcc` with `sccz80`)**: C cross-compiler toolchain targeting CP/M
+  (`+cpm -compiler=sccz80`). Used to compile the C semantic equivalent CP/M
+  executable (`SEC.COM`) and the FAT filesystem plugin
+  (`plugins/fat/FATFS.PRL`).
+* **GNAT Ada (`gnatmake`)**: Ada 2012 compiler used to build the native
+  Linux Ada profile (`se-ada`).
+* **Algol 68 Genie (`a68g`)**: Algol 68 compiler-interpreter used to run
+  and validate the native Linux Algol-68 profile (`se-a68`).
 * **RomWBW Tools & `cpmtools`**: Host Linux tools (`cpmcp`, `cpmrm`, and
   `diskdefs`) used to create and manipulate CP/M disk images (`hd1k_combo.img`).
+
+### Installing the Z88DK Toolchain (`sccz80`)
+
+The Z88DK cross-compiler suite provides `zcc`, `sccz80`, and `z88dk-z80asm`.
+
+#### 1. System Package Prerequisites (Debian / Ubuntu)
+
+Install standard build prerequisites:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential libxml2-dev subversion bison flex \
+    zlib1g-dev libboost-all-dev texinfo m4
+```
+
+#### 2. Build and Install Z88DK from Source
+
+Clone and build the Z88DK repository:
+
+```bash
+cd /path/to/tools
+git clone --recursive https://github.com/z88dk/z88dk.git z88dk
+cd z88dk
+
+# Compile the z88dk toolchain (builds zcc, sccz80, z88dk-z80asm in bin/)
+./build.sh
+```
+
+#### 3. Environment Configuration
+
+Export `PATH` and `ZCCCFG` to activate Z88DK in your shell:
+
+```bash
+export PATH="/path/to/tools/z88dk/bin:$PATH"
+export ZCCCFG="/path/to/tools/z88dk/lib/config"
+```
+
+Verify that the compiler and assembler operate correctly:
+
+```bash
+zcc --help
+z88dk-z80asm -h
+```
 
 ### Tools Directory Structure
 
@@ -46,7 +95,7 @@ The build system expects the tools to be arranged in a standard layout:
 ```text
 <tools_directory>/
 ├── z88dk/
-│   ├── bin/ (z88dk-z80asm, zcc)
+│   ├── bin/ (z88dk-z80asm, zcc, z88dk-sccz80)
 │   └── lib/config/
 ├── romwbw_src/
 │   ├── Binary/ (hd1k_combo.img, RC2014_std.rom)
@@ -117,24 +166,33 @@ make all
 make se-next-cpm       # NextCPM 80-column binary (SE_NEXT.COM)
 make se-next-native    # Native NextZXOS binaries (SE.NEX, .se)
 
-# 3. Build plugins only (ROT13, WORDCNT, BEAUTIFY, FATFS, etc.):
+# 3. Build native Linux targets:
+make se-linux          # Linux native C profile
+make se-rs             # Linux native Rust profile
+make se-pas            # Linux native Free Pascal binary (se-pas)
+make se-ada            # Linux native Ada profile
+make se-a68            # Linux native Algol-68 profile (se-a68)
+
+# 4. Build plugins only (ROT13, WORDCNT, BEAUTIFY, FATFS, etc.):
 make plugins
 
-# 4. Create CP/M disk image and inject SE.COM and plugins:
+# 5. Create CP/M disk image and inject SE.COM and plugins:
 make image
 
-# 5. Check binary footprints and ABI conformance:
+# 6. Check binary footprints and ABI conformance:
 make check-tpa
 make check-plugins
 make check-lines
 
-# 6. Run test suites:
-make test          # Fast sanity integration test
-make test-conformity  # Full regression suite
-make test-monkey   # Drunken monkey chaos / fuzz test suite
-make view-monkey   # Launch visual HTML / TUI session player
+# 7. Run test suites:
+make test              # Fast sanity integration test
+make test-conformity   # Full regression suite
+make test-pascal       # Linux Native Pascal automated test suite
+make test-ada          # Linux native Ada test suite
+make test-monkey       # Drunken monkey chaos / fuzz test suite
+make view-monkey       # Launch visual HTML / TUI session player
 
-# 7. Clean build artifacts:
+# 8. Clean build artifacts:
 make clean
 ```
 
@@ -322,6 +380,152 @@ python3 tools/monkey_viewer.py tests/monkey_session.json --step 42
 # Dump all recorded frames sequentially:
 python3 tools/monkey_viewer.py tests/monkey_session.json --all
 ```
+
+---
+
+## Automated Screen Tour & Cross-Profile Regression Testing
+
+The test suite provides an automated, deterministic screen tour and visual
+regression testing engine (`tests/test_screen_tour.py`). It exercises all
+primary workspaces (Tier 1) and modal dialogs / popups (Tier 2) specified in
+[`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+The harness captures real-time terminal output through an internal ANSI/VT100
+virtual terminal emulator, generates formatted 80x24 bounded ASCII snapshots,
+and supports cross-profile visual regression comparisons against a golden
+reference artifact (`tests/golden_screen_tour.txt`).
+
+### 1. The 17-Step Tour Coverage
+
+The tour deterministically navigates 17 distinct visual surfaces:
+
+1. **Splash Screen**: Main launcher menu with version, geometry, and drives.
+2. **About Screen (`A`)**: Modal containing author and build metadata.
+3. **Configure Settings (`C`)**: Editor settings (tabs, screen geometry, etc.).
+4. **Memory Information (`M`)**: RomWBW CP/M bank tables or Linux buffers.
+5. **Plugin Manager (`P`)**: Operational plugin registry table.
+6. **Empty Document Buffer (`E`)**: Clean editor workspace with status bar.
+7. **Document Editing**: Inserted sample text and cursor positioning.
+8. **Open File Dialog (`^O`)**: Interactive file selection modal.
+9. **Save File Dialog (`^S`)**: File save destination modal.
+10. **Find / Search Dialog (`^F`)**: String query entry modal.
+11. **Goto Line Dialog (`^L`)**: Line number navigation modal.
+12. **Context Plugin Menu (`^P`)**: In-editor popup plugin actions.
+13. **Close / Discard Dialog (`^W`)**: Dirty buffer confirmation prompt.
+14. **Re-enter Editor (`E`)**: Restored document buffer.
+15. **Clean Exit to Splash (`^Q`)**: Transition back to root splash menu.
+16. **Exit Confirmation Modal (`Q`)**: Confirmation prompt before exiting.
+17. **CP/M Console / Shell Exit (`y`)**: Clean shutdown to system prompt.
+
+### 2. Using Make Targets
+
+```bash
+# Run cross-profile visual regression test (se-linux vs golden reference):
+make test-tour
+
+# Tour SE.COM in the RomWBW CP/M emulator and record fresh golden baseline:
+make record-tour
+```
+
+### 3. Running Standalone (`test_screen_tour.py`)
+
+The standalone test harness supports three operating modes across all SE
+target profiles.
+
+#### Passive Tour & Snapshot Export (`--output`)
+
+To take a tour and append all 17 bounded ASCII screen snapshots to a file
+without running regression comparisons:
+
+```bash
+# Tour CP/M-80 SE.COM in emulator and dump screens:
+python3 tests/test_screen_tour.py --cpm --output tour_cpm.txt
+
+# Tour native Linux C editor:
+python3 tests/test_screen_tour.py --linux --output tour_linux.txt
+
+# Tour native Linux Python editor:
+python3 tests/test_screen_tour.py --python --output tour_py.txt
+```
+
+#### Golden Reference Recording (`--record`)
+
+To record a canonical reference artifact for regression testing:
+
+```bash
+# Record RomWBW RC2014 CP/M golden baseline:
+python3 tests/test_screen_tour.py --cpm --record tests/golden_screen_tour.txt
+```
+
+#### Cross-Profile Regression Validation (`--compare`)
+
+To validate any profile against the golden reference file step-by-step:
+
+```bash
+# Define reference baseline path:
+GOLDEN=tests/golden_screen_tour.txt
+
+# Validate Linux C profile against golden reference:
+python3 tests/test_screen_tour.py --linux --compare $GOLDEN
+
+# Validate Python profile:
+python3 tests/test_screen_tour.py --python --compare $GOLDEN
+
+# Validate SEC.COM (CP/M C port):
+python3 tests/test_screen_tour.py --sec --compare $GOLDEN
+
+# Validate Rust, Pascal, Ada, or Algol-68 profiles:
+python3 tests/test_screen_tour.py --rust --compare $GOLDEN
+python3 tests/test_screen_tour.py --pascal --compare $GOLDEN
+python3 tests/test_screen_tour.py --ada --compare $GOLDEN
+python3 tests/test_screen_tour.py --a68 --compare $GOLDEN
+```
+
+If any unexpected visual regression occurs, the test halts immediately and
+reports the step number, description, and an exact coordinate diff showing
+the expected golden row versus the actual candidate row.
+
+### 4. Command-Line Arguments Reference
+
+| Option | Description |
+|---|---|
+| `--cpm` | Target CP/M-80 Z80 `SE.COM` in RC2014 RomWBW emulator (default). |
+| `--sec` | Target CP/M-80 C `SEC.COM` in RC2014 RomWBW emulator. |
+| `--linux` | Target native Linux C profile (`se-linux`). |
+| `--python` | Target native Linux Python 3 profile (`src/se-py/se.py`). |
+| `--rust` | Target native Linux Rust profile (`se-rs`). |
+| `--pascal` | Target native Linux Free Pascal profile (`se-pas`). |
+| `--ada` | Target native Linux GNAT Ada profile (`se-ada`). |
+| `--a68` | Target native Linux Algol 68 profile (`se-a68`). |
+| `--output <file>` | Append all 17 formatted ASCII screen captures to file. |
+| `--record <file>` | Record a new golden reference baseline file. |
+| `--compare <file>` | Compare tour steps against golden reference file. |
+
+### 5. Rule-Based Divergence Accommodation
+
+Because different host platforms have inherent environmental variations, the
+regression comparison engine applies rule-based normalizations to accommodate
+expected cross-profile divergencies while strictly enforcing spatial framing,
+prompts, borders, and UI/UX invariants:
+
+* **Status Bar Platform Tags**: The normalizer tolerates platform tags (`CP/M`,
+  `Linux`, `Python`, `FreePascal`, `Ada`, `Algol68`) and dynamic free memory
+  readouts on Row 24 while strictly validating status bar geometry, line/col
+  counters, and active filename indicators.
+* **About Screen Metadata**: Permitted variations in platform architecture
+  strings, compiler IDs, and release dates are accommodated while validating
+  modal borders, key action legends, and banner placement.
+* **Memory Map Architecture**: CP/M profiles display a 16-bank RomWBW RAM
+  layout; native Linux profiles display virtual memory and page slots.
+  Internal table content is normalized while preserving table outer borders.
+* **Directory Listings**: File sizes, dates, and host filesystem paths in the
+  File Open modal are masked to prevent false positives from local directory
+  contents.
+* **Splash Screen Options**: Splash menu geometry accommodates native profile
+  options (e.g. Option `[3] set native` on Linux terminals) by aligning
+  banners to canonical coordinates.
+* **Plugin Registry Counts**: Context and manager plugin menus accommodate
+  platform-specific registered plugin counts while verifying dialog frames.
 
 ---
 
@@ -538,6 +742,342 @@ PATH="../../tools/zesarux:$PATH" python3 tools/demo_next.py --target all
 
 ---
 
+## Linux Native Free Pascal Profile (`se-pas`)
+
+The repository includes a native Linux port of SE written in Free Pascal
+(`ports/pascal/src/`), providing a high-performance native terminal binary
+(`se-pas`) that runs directly on Linux without emulators while conforming
+100% to the canonical look and feel specified in
+[`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+### 1. Toolchain Installation
+
+The Pascal profile requires the Free Pascal Compiler (`fpc`), version 3.2.0
+or later (version 3.2.2 recommended).
+
+#### Option A: Host Package Manager
+
+Install the Free Pascal compiler using your Linux distribution package
+manager:
+
+* **Ubuntu / Debian / Linux Mint**:
+  ```bash
+  sudo apt-get update
+  sudo apt-get install -y fpc
+  ```
+
+* **Fedora / RHEL**:
+  ```bash
+  sudo dnf install -y fpc
+  ```
+
+* **Arch Linux / Manjaro**:
+  ```bash
+  sudo pacman -S --needed fpc
+  ```
+
+#### Option B: Standalone / Workspace Pre-bundled Toolchain
+
+If operating within an isolated development environment where `sudo` is
+unavailable, Free Pascal can be unpacked into the project retro tools
+directory at `<tools_directory>/fpc` (e.g. `../../tools/fpc` or `tools/fpc`).
+
+The build system (`Makefile`) automatically detects and uses the compiler at
+`$(TOOLS_DIR)/fpc/bin/fpc` if present, falling back to system `fpc` in `PATH`.
+
+#### Verify Installation
+
+Confirm that the Free Pascal compiler is operational:
+
+```bash
+fpc -iV
+```
+
+### 2. Building the Pascal SE Editor (`se-pas`)
+
+From the repository root:
+
+```bash
+# Compile se-pas using the detected or system Free Pascal compiler:
+make se-pas
+
+# Or explicitly pass the path to the FPC compiler binary:
+make se-pas FPC=/path/to/fpc
+
+# Or pass a custom TOOLS_DIR:
+make se-pas TOOLS_DIR=../../tools
+```
+
+The resulting executable is generated as `./se-pas` in the workspace root.
+Compiled units (`*.ppu`) and object files (`*.o`) are placed in
+`ports/pascal/build/`.
+
+To clean Pascal build artifacts:
+
+```bash
+make clean
+```
+
+### 3. Running `se-pas`
+
+Launch the native editor directly from your terminal:
+
+```bash
+# Open editor with an empty scratchpad:
+./se-pas
+
+# Open a specific file at Line 1:
+./se-pas document.txt
+
+# Open a file and jump directly to Line 42:
+./se-pas document.txt:42
+
+# Specify a custom configuration file:
+./se-pas --config my_custom.cfg document.txt
+
+# Display CLI help:
+./se-pas --help
+```
+
+#### Key Capabilities & Design Conformance
+
+* **Geometry Modes**: Supports `80x24` baseline, `120x40` extended console, and
+  `NATIVE` terminal modes with dynamic `SIGWINCH` resize handling.
+* **Full VT100 / ANSI Engine**: Complete keyboard escape burst parser, raw
+  termios console lifecycle, and non-blocking input handling.
+* **Canonical UI Workspaces**: Splash screen, 22-line Help screen, 9-line About
+  box, Extended Memory Map, Configuration Manager, and Directory Browser.
+* **Editing & Block Operations**: In-place block marking (`Ctrl+K`), copy, move,
+  delete, search & replace (`Ctrl+F`, `Ctrl+N`, `Ctrl+R`), and auto-indent.
+* **Built-in Plugins**: Built-in ROT13, Word Count, and Code Beautifier
+  executable via the Archetype D Plugin Palette dialog (`Ctrl+P`).
+
+### 4. Running Pascal SE Test Cases
+
+The Pascal profile is validated using the standardized Linux native automated
+test harness (`tests/test_linux_native.py`), which executes 42 rigorous tests
+verifying terminal lifecycles, viewport alignment, horizontal panning quanta,
+status bar invariance, modal dialog geometry, file I/O, search & replace, and
+block operations.
+
+#### Running Tests via Make
+
+```bash
+# Build se-pas and execute the automated Pascal test suite:
+make test-pascal
+```
+
+#### Running Tests via Python Harness Directly
+
+```bash
+# Run the automated test suite targeting the Pascal profile:
+python3 tests/test_linux_native.py --pascal
+
+# Test a specific custom binary path:
+python3 tests/test_linux_native.py --pascal --bin ./se-pas
+```
+
+---
+
+## Native Linux Ada Profile (`se-ada`)
+
+`se-ada` is the native Linux port of SE (Screen Editor) implemented in standard
+Ada 2012, strictly conforming to the canonical user experience and visual design
+specified in [`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+It provides high reliability through Ada's strong typing, modular packages,
+dynamic line buffering, Tier 1/2 UI state machines, termios raw terminal I/O,
+and built-in plugins (ROT13, Word Count, and Beautifier).
+
+### 1. Ada Toolchain Installation
+
+Building `se-ada` requires a GNAT Ada compiler supporting the Ada 2012 standard
+(GNAT 10 or later, such as GNAT 12 or 13).
+
+#### Package Manager Installation
+
+Install the GNAT compiler on your host Linux distribution:
+
+* **Ubuntu / Debian / Linux Mint**:
+  ```bash
+  sudo apt update
+  sudo apt install -y gnat
+  ```
+
+* **Fedora / RHEL**:
+  ```bash
+  sudo dnf install -y gcc-gnat
+  ```
+
+* **Arch Linux / Manjaro**:
+  ```bash
+  sudo pacman -S --needed gcc-ada
+  ```
+
+#### Workspace Toolchain
+
+If a local or user-space GNAT toolchain is installed in `tools/gnat/bin/` (e.g.
+`tools/gnat/bin/gnatmake`), the build system will automatically detect and use
+it. A custom path can also be provided explicitly via the `GNATMAKE` variable:
+```bash
+make se-ada GNATMAKE=/path/to/gnatmake
+```
+
+### 2. Building `se-ada`
+
+To compile the Ada native binary from the repository root:
+
+```bash
+# Build se-ada with default or detected gnatmake:
+make se-ada
+
+# Build se-ada using a specific gnatmake binary in PATH:
+make se-ada GNATMAKE=gnatmake
+
+# Clean compiler build artifacts (removes se-ada and ports/ada/build/):
+make clean
+```
+
+The resulting executable `se-ada` is placed in the project root directory.
+
+### 3. Running `se-ada`
+
+`se-ada` can be launched directly from the Linux terminal:
+
+```bash
+# Launch interactive editor with splash screen landing:
+./se-ada
+
+# Open an existing document:
+./se-ada document.txt
+
+# Open an existing document centered at a specific line number:
+./se-ada document.txt:42
+
+# Open in line numbers display mode:
+./se-ada -l document.txt
+
+# Load an alternative configuration file:
+./se-ada --config custom.cfg document.txt
+
+# Display command-line usage and options:
+./se-ada --help
+```
+
+Within the editor:
+* Press `e` at the splash screen to open an empty workspace.
+* Press `Ctrl+K` for the Block Operations menu.
+* Press `Ctrl+P` for the Archetype D Plugin Palette dialog.
+* Press `Ctrl+Z` to access the Plugin Manager.
+* Press `Ctrl+O` to open the file browser.
+* Press `Ctrl+S` to save.
+* Press `Ctrl+Q` to exit back to the Linux shell.
+
+### 4. Running Testcases
+
+Automated validation for `se-ada` is integrated into the native Linux test
+harness (`tests/test_linux_native.py`), validating 53 behavioral test phases
+including PTY lifecycle, status bar invariants, dialogs, dynamic blocks,
+horizontal panning, and plugins:
+
+```bash
+# Run the Ada automated test suite via make:
+make test-ada
+
+# Run the test suite standalone via Python:
+python3 tests/test_linux_native.py --ada
+
+# Run the complete project regression suite including Ada:
+make test-full
+```
+
+---
+
+## Native Linux Algol-68 Profile (`se-a68`)
+
+`se-a68` is the native Linux port of SE (Screen Editor) implemented in
+standard Algol 68 (Revised Report) using Algol 68 Genie (`a68g`), strictly
+conforming to the canonical user experience and visual design specified in
+[`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+### 1. Algol-68 Toolchain Installation
+
+Building and running `se-a68` requires Algol 68 Genie (`a68g`), version 3.x
+or later.
+
+#### Package Manager Installation
+
+Install Algol 68 Genie on host Linux distributions:
+
+* **Ubuntu / Debian / Linux Mint**:
+  ```bash
+  sudo apt update
+  sudo apt install -y algol68g
+  ```
+
+* **Fedora / RHEL**:
+  ```bash
+  sudo dnf install -y algol68g
+  ```
+
+* **Arch Linux / Manjaro**:
+  ```bash
+  sudo pacman -S --needed algol68g
+  ```
+
+#### Workspace Toolchain
+
+If a local or user-space toolchain is installed in `tools/algol68g/bin/` (e.g.
+`tools/algol68g/bin/a68g`), the build system will automatically detect and use
+it. A custom path can also be provided explicitly via the `A68G` variable:
+```bash
+make se-a68 A68G=/path/to/a68g
+```
+
+### 2. Building `se-a68`
+
+To validate syntax and generate the native launcher from the repository root:
+
+```bash
+# Build se-a68 with default or detected a68g:
+make se-a68
+
+# Build se-a68 using a specific a68g binary in PATH:
+make se-a68 A68G=a68g
+
+# Clean build artifacts:
+make clean
+```
+
+The resulting executable `se-a68` is placed in the project root directory.
+
+### 3. Running `se-a68`
+
+`se-a68` can be launched directly from the Linux terminal:
+
+```bash
+# Launch interactive editor:
+./se-a68
+
+# Display command-line usage and options:
+./se-a68 --help
+```
+
+### 4. Running Testcases
+
+Automated validation for `se-a68` is integrated into the native Linux test
+harness (`tests/test_linux_native.py`):
+
+```bash
+# Run the Algol-68 automated test suite via make:
+make test-a68
+
+# Run the test suite standalone via Python:
+python3 tests/test_linux_native.py --a68
+```
+
+---
+
 ## Project Structure
 
 ```
@@ -548,8 +1088,21 @@ screen_editor/
 ├── CODING_GUIDELINES.md    # Coding and formatting standards
 ├── requirements.txt        # Python dependencies for tests & tools
 ├── SE.COM                  # Assembled CP/M binary
+├── se-pas                  # Linux native Free Pascal binary
+├── se-ada                  # Linux native Ada binary
+├── se-a68                  # Linux native Algol-68 binary launcher
 ├── src/
 │   └── se.asm              # 100% Z80 assembly editor implementation
+├── ports/                  # Native multi-language platform ports
+│   ├── a68/                # Algol 68 native Linux profile (se-a68)
+│   │   ├── build/          # Build and validation directory
+│   │   └── src/            # Algol 68 source files (se_a68.a68, etc.)
+│   ├── ada/                # Linux native Ada 2012 profile (se-ada)
+│   ├── pascal/             # Free Pascal native Linux profile (se-pas)
+│   │   ├── build/          # Compiled Free Pascal unit outputs (.ppu, .o)
+│   │   └── src/            # Pascal units (SeBuffer, SeHal, SeUiRender, etc.)
+│   ├── python/             # Python 3 native Linux profile
+│   └── rust/               # Rust native Linux profile (se-rs)
 ├── plugins/                # Modular CP/M 3 plugin subsystem (PRL / OVL)
 │   ├── build_plugins.py    # Reference plugin packaging script
 │   ├── PLUGIN_ABI.md       # Plugin architecture and ABI specification

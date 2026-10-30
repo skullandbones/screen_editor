@@ -132,7 +132,7 @@ breaks another.
 7. Version Number Harmonization Mandate:
    All SE variants across all target platforms (CP/M, ZX Spectrum Next, Linux,
    Python, etc.) must use the exact same release version number as canonical
-   SE.COM (e.g. `v1.1.6`). Independent or divergent versioning across ports is
+   SE.COM (e.g. `v1.1.7`). Independent or divergent versioning across ports is
    strictly prohibited.
 
 3. Screen Surface Taxonomy (The Three Tiers)
@@ -514,18 +514,31 @@ viewport panning algorithms defined in `src/core/editor.asm` and
      - Field 5 remains strictly reserved for cursor coordinates, ensuring
        jitter-free coordinate tracking without column spill.
 
-7. Terminal Hardware Cursor Placement (`LOCATE_CURSOR`):
-   After all navigation, panning, or editing steps, the hardware cursor is
-   positioned on the terminal using 1-based ANSI escape codes:
-   - `ScreenRow = (CUR_DOC_ROW - TOP_DOC_ROW) + 1`
-     - Clamped to: `1 <= ScreenRow <= ACTIVE_ROWS - 1`.
-   - `ScreenCol = (CALC_VISUAL_COL(CUR_COL) - VIEW_LEFT_COL) + 1`
-     - Clamped to: `1 <= ScreenCol <= ACTIVE_COLS`.
-   - Hardware Escape Sequence:
-     `\x1b[{ScreenRow};{ScreenCol}H`.
-   Because `ScreenCol` derives strictly from `CALC_VISUAL_COL(CUR_COL)` where
-   `CUR_COL` is an integer byte offset, the hardware cursor always aligns to
-   discrete character boundaries and can never be positioned within a tab.
+7. Terminal Hardware Cursor Placement & Screen Redraw Discipline:
+   - Hardware Cursor Placement (`LOCATE_CURSOR`):
+     After all navigation, panning, or editing steps, the hardware cursor is
+     positioned on the terminal using 1-based ANSI escape codes:
+     - `ScreenRow = (CUR_DOC_ROW - TOP_DOC_ROW) + 1`
+       - Clamped to: `1 <= ScreenRow <= ACTIVE_ROWS - 1`.
+     - `ScreenCol = (CALC_VISUAL_COL(CUR_COL) - VIEW_LEFT_COL) + 1`
+       - Clamped to: `1 <= ScreenCol <= ACTIVE_COLS`.
+     - Hardware Escape Sequence:
+       `\x1b[{ScreenRow};{ScreenCol}H`.
+     Because `ScreenCol` derives strictly from `CALC_VISUAL_COL(CUR_COL)` where
+     `CUR_COL` is an integer byte offset, the hardware cursor always aligns to
+     discrete character boundaries and can never be positioned within a tab.
+   - Hardware Cursor Concealment During Redraws (Bug 2.1.29, Bug 2.1.30):
+     To eliminate visible cursor smearing, cursor dragging, and screen flicker
+     across serial lines and terminal emulators, all screen-drawing routines
+     (`RENDER_SCREEN`, `RENDER_ACTIVE_LINE`, `RENDER_STATUS_BAR`, and modal
+     box rendering) MUST bracket output sequences:
+     1. Hide hardware cursor upon entry: Emit `TERM_HIDE_CURSOR` (`\x1b[?25l`).
+     2. Stream full row text, status bar fields, or box borders to the terminal.
+     3. Position cursor at final editing or input coordinate via
+        `LOCATE_CURSOR`.
+     4. Restore hardware cursor visibility upon exit: Emit `TERM_SHOW_CURSOR`
+        (`\x1b[?25h`). On non-interactive surfaces (splash, memory map, or
+        progress dialogs), keep cursor hidden.
 
 8. Deletion Operations & Line Joining Dynamics (Backspace & Delete):
    Deletion mechanics govern both inline character removal and line structure
@@ -625,7 +638,7 @@ content blocks rather than top-aligned text.
      - `Option 3`: Native host terminal mode (if supported). Hotkey `3`
        (`DO_SET_NATIVE`). Added to the splash screen only when dynamic host
        terminal sizing is supported (e.g. on native Linux/POSIX ports).
-   - Visual Structure (Canonical SE.COM v1.1.6 80x24 Template — see Section 15.1
+   - Visual Structure (Canonical SE.COM v1.1.7 80x24 Template — see Section 15.1
      for full 1:1 grid and profile adaptation rules):
 ```text
 ~
@@ -731,7 +744,8 @@ content blocks rather than top-aligned text.
 3. Help Screen Layout (`Ctrl+K`):
    - Canonical Template: Canonical `SE.COM` (`plugins/help.asm` / `HELP.OVL`)
      serves as the authoritative Editor Mode Keys Help screen template for all
-     SE variants across all target platforms.
+     SE variants across all target platforms (see Section 15.7 for the full
+     1:1 24-row `80x24` layout).
    - Content Dimensions: Content Height: exactly 22 lines (`HELP_LINES = 22`).
      Content Width: 80 columns baseline (79 content chars + column 0 tilde `~`).
    - Activation Protocol:
@@ -827,20 +841,21 @@ content blocks rather than top-aligned text.
 
 4. Configuration Manager Workspace (`[C]` from Splash):
    - Displays active parameters, config file origin, and instant hotkey
-     toggling:
+     toggling (see Section 15.6 for the full 1:1 24-row `80x24` `SE.COM`
+     screen layout):
      ```text
      ~
-     ~                      SE - Configuration Manager
+     ~                       SE - Screen Editor Configuration
      ~
-     ~                   Config Status: Loaded from A:SE.CFG
+     ~          Config Status      : [Default (No SE.CFG found)]         
      ~
-     ~                   1. Screen Geometry  : 80x24
-     ~                   2. RAM Drive Mode   : Protected
-     ~                   3. Max Doc Lines    : 32K
-     ~                   4. Tab Width        : 8
-     ~                   5. Plugin Manager   : Autoload
+     ~          1. Screen Geometry : [80x24 (Classic Terminal)]          
+     ~          2. RAM Drive (B:)  : [Preserve (RAM Drive Active, 128KB)]
+     ~          3. Max Doc Lines   : [16K (16,384 Lines)]                
+     ~          4. Tab Width       : [8 Spaces (Default)]                
+     ~          5. Plugin Manager  : [Autoload (Startup Load)]           
      ~
-     ~             [1-5]=Toggle Option  [S]=Save Config  [ESC]=Exit
+     ~              [1-5]=Toggle Option   [S]=Save Config   [ESC]=Exit
      ~
      [STATUS BAR AT ROW 24]
      ```
@@ -881,6 +896,10 @@ content blocks rather than top-aligned text.
        2-space left margin after `~` (`DIR_LEFT_PAD = 2`).
      - 120x40 mode: 7 columns x 28 rows (196 files/page), column width 16 chars,
        3-space left margin after `~` (`DIR_LEFT_PAD = 3`).
+     - Native dynamic screen mode (POSIX/Linux ports): Columns (`5` to `10`),
+       column widths, rows (`12` to `active_rows - 12`), and page capacity
+       are calculated dynamically from terminal dimensions (Sections 14.1,
+       14.2, and 15.3.4).
    - Paging navigation via `<PgUp>` and `<PgDn>` when file count exceeds page.
    - Inverse-video prompt label (`Enter filename to open:`) followed by a
      20-character bracketed input field (`[J0:                 ]`) and mode
@@ -932,7 +951,8 @@ content blocks rather than top-aligned text.
 
 6. File Insert Workspace (`Ctrl+O` with Active Block):
    - Invoked when block selection is active in the editor (`DO_BLOCK_INSERT`).
-   - Solidifies dynamic block bounds and opens directory browser in insert mode.
+   - Solidifies dynamic block bounds and opens directory browser in insert mode
+     (see Section 15.10 for the full 1:1 24-row `80x24` layout).
    - Streams selected file content into document at cursor without replacing
      existing document lines.
    - Shares the identical 5-column x 15-char directory grid, 78-char `===`/`---`
@@ -962,7 +982,8 @@ content blocks rather than top-aligned text.
 
 7. Save File Workspace (`Ctrl+S` in Editor / `S` or `Ctrl+S` from Splash):
    - Full-screen Tier 1 save workspace displaying directory contents, target
-     filename input box, and line ending format indicator.
+     filename input box, and line ending format indicator (see Section 15.8 for
+     the full 1:1 24-row `80x24` layout).
    - Document End-of-Line Handling Specification (All Variants):
      Text file line ending format is strictly managed per-document across all
      SE variants (CP/M, ZX Spectrum Next, Linux, Python, Rust):
@@ -1009,7 +1030,8 @@ content blocks rather than top-aligned text.
 
 8. Block Save Workspace (`Ctrl+S` with Active Block):
    - Invoked when block selection is active in the editor (`DO_BLOCK_SAVE`).
-   - Solidifies dynamic block bounds and opens save dialog in block mode.
+   - Solidifies dynamic block bounds and opens save dialog in block mode
+     (see Section 15.9 for the full 1:1 24-row `80x24` layout).
    - Writes only the highlighted block lines and characters to target file.
    - Retains block selection state upon completion for subsequent editing.
    - Visual Structure (80x24 Mode):
@@ -1060,12 +1082,37 @@ content blocks rather than top-aligned text.
        box, and dynamically updates in-place to `[TAB]=Edit Name  [Enter]=OK`
        while the directory highlight bar is active.
      - Pressing `<Tab>` while in the filename input box activates a reverse-
-       video highlight bar (`12` columns wide) in the directory listing view,
-       starting at the top-left entry (index `0`) when at least one file is
-       present on the page, and hides the hardware cursor (`TERM_HIDE_CURSOR`).
+       video highlight bar in the directory listing view (spanning 12 columns
+       on CP/M-80 8.3 filenames, or full `max_text` cell display width on
+       native/long filename systems; Section 14.2), starting at top-left
+       entry (index `0`) when at least one file is present on the page,
+       and hides the hardware cursor (`TERM_HIDE_CURSOR`).
      - The filename input box is automatically populated in-place with the
        currently highlighted filename (prefixed with the active `<Drive><User>:`
        in CP/M mode).
+     - Subdirectory Discovery & Navigation Standards:
+       On platforms with hierarchical directory structures (Linux, Next native,
+       and foreign VFS plugins):
+       1. Querying & Enumeration: Directory listing routines MUST query and
+          enumerate subdirectories alongside regular files. Under NO
+          circumstances may directory scanners silently omit subdirectories.
+       2. Trailing Slash Identification: All subdirectory entries MUST be
+          formatted with a trailing slash (`/`, e.g. `src/`, `docs/`, `bin/`).
+       3. Parent Directory Traversal (`../`): The parent directory entry
+          MUST be prepended as index 0 (represented as `../`) whenever the
+          current working directory is not the filesystem root (`/`).
+       4. Interactive Traversal on `<Enter>`: Pressing `<Enter>` while
+          highlighting a directory entry (ending in `/`, including `../`)
+          immediately navigates into that directory, re-scans entries, resets
+          pagination to page 1, updates the title header banner, and positions
+          the highlight bar on the first entry without exiting the browser
+          workspace. Only pressing `<Enter>` on a regular file submits it for
+          loading or saving.
+       5. Path Input Field Synchronization: Selecting a directory entry
+          populates the filename text box with that entry name, and pressing
+          `<Enter>` inside the text box when it contains a directory path
+          (or trailing `/`) navigates into that directory rather than raising
+          a file error.
      - The highlight bar can be navigated across the multi-column file grid
        using the cursor keys (`<Left>`, `<Right>`, `<Up>`, `<Down>`), updating
        both the highlighted cell and the filename text box in-place without
@@ -1154,7 +1201,7 @@ content blocks rather than top-aligned text.
       `LeftPad = (ACTIVE_COLS - 1 - len(str)) / 2`).
     - All rows above `TopRow` (Rows 1..7 in 80x24) and below `TopRow + 9`
       (Rows 17..23 in 80x24) display `~`.
-    - Visual Structure (Canonical SE.COM v1.1.6 80x24 Template — see
+    - Visual Structure (Canonical SE.COM v1.1.7 80x24 Template — see
       Section 15.2 for full 1:1 24-row grid):
 ```text
 ~
@@ -1165,7 +1212,7 @@ content blocks rather than top-aligned text.
 ~
 ~
 ~                              SE - Screen Editor
-~                   version 1.1.6 (2026-10-26) (Z80 Assembly)
+~                   version 1.1.7 (2026-10-27) (Z80 Assembly)
 ~                                by Dean Jenkins
 ~
 ~                  Google Antigravity 2.26.0 & Gemini 3.8 FLASH
@@ -1188,24 +1235,24 @@ content blocks rather than top-aligned text.
       language used to create that specific SE port or binary, formatted as
       `version <version> (<date>) (<Language>)`:
       - 8-bit CP/M (`SE.COM`):
-        `version 1.1.6 (2026-10-26) (Z80 Assembly)`
+        `version 1.1.7 (2026-10-27) (Z80 Assembly)`
       - ZX Spectrum Next (`SE_NEXT.COM` / `SE.NEX` / `.se`):
-        `version 1.1.6 (2026-10-26) (Z80 Assembly)`
+        `version 1.1.7 (2026-10-27) (Z80 Assembly)`
       - 16-bit CP/M-86 (`SE.CMD`):
-        `version 1.1.6 (2026-10-26) (x86 Assembly)` (or `(C)`)
+        `version 1.1.7 (2026-10-27) (x86 Assembly)` (or `(C)`)
       - Linux Native C / CP/M C port (`se-linux` / `SEC.COM`):
-        `version 1.1.6 (2026-10-26) (C)`
+        `version 1.1.7 (2026-10-27) (C)`
       - Linux Native Python port (`se-py`):
-        `version 1.1.6 (2026-10-26) (Python)`
+        `version 1.1.7 (2026-10-27) (Python)`
       - Linux Native Rust / Ada / Algol 68 / Pascal ports (`se-rs`, `se-ada`,
         `se-a68`, `se-pas`):
-        `version 1.1.6 (2026-10-26) (Rust)` (or `(Ada)`, `(Algol 68)`,
+        `version 1.1.7 (2026-10-27) (Rust)` (or `(Ada)`, `(Algol 68)`,
         `(Pascal)`)
       Generic host OS labels (such as `(Linux)`) must not be used; each
       binary shall clearly state its predominant programming language on the
       About screen.
     - Version Harmonization: All SE variants share the exact same release
-      version number as canonical `SE.COM` (e.g. `v1.1.6`).
+      version number as canonical `SE.COM` (e.g. `v1.1.7`).
     - Dismissal: Any key press dismisses the About screen and returns to the
       Splash Screen.
 
@@ -1425,6 +1472,20 @@ or display notifications.
      - Legacy `Y:Yes, N:No` forms are strictly prohibited.
      - Never use `/` or `|` delimiters between options; separate choices with
        sufficient spacing.
+   - Exact Standard Dimensions (Bug 2.7.97, Bug 2.11.3):
+     - Standard Confirmations and Text Inputs (Archetypes A, B, and C) MUST
+       strictly measure 50 columns wide by 7 rows high (`50 cols x 7 rows`).
+     - Vertical row budget consists of exactly 7 screen rows:
+       - Row 1: Top border (`+` + 48 `-` + `+`).
+       - Row 2: Title line (`|` + 48 centered title chars + `|`).
+       - Row 3: Title divider rule (`+` + 48 `-` + `+`).
+       - Row 4: Description body line (`|` + 48 chars + `|`).
+       - Row 5: Query prompt or input box line (`|` + 48 chars + `|`).
+       - Row 6: Decision options or action triggers line (`|` + 48 chars + `|`).
+       - Row 7: Bottom border (`+` + 48 `-` + `+`).
+     - Non-conforming geometries (such as 52x8 boxes with extraneous blank
+       lines, or unadorned single-line prompts) are strictly prohibited across
+       all native and CP/M ports.
    - Dismissal & Cancellation Semantics:
      - Informational Pop-ups (no user input): Dismissible by ANY key.
      - "Press any key" statement: Unbracketed without ellipsis
@@ -1533,7 +1594,7 @@ or display notifications.
      +------------------------------------------------+
      |       Search Pattern: [Case Sensitive  ]       |
      |      Find: [                            ]      |
-     | [Enter]=Find   [Tab]=Toggle Case   [ESC]=Cancel |
+     | [Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel |
      +------------------------------------------------+
      ```
      - Toggle case mode with Tab / Ctrl+I (switches between `[Case Sensitive  ]`
@@ -1558,6 +1619,24 @@ or display notifications.
          if at least one occurrence was previously matched, the `"Search
          Completed"` modal alert (`"Search completed."`) is displayed while
          preserving the solidified block highlight on the last match.
+
+     Replace Text Modal Dialog (50 cols x 7 rows):
+     ```text
+     +------------------------------------------------+
+     |                  Replace Text                  |
+     +------------------------------------------------+
+     | Enter replacement text to substitute for match |
+     |  Replace with: [                             ] |
+     |        [Enter]=Replace     [ESC]=Cancel        |
+     +------------------------------------------------+
+     ```
+     - Displays in Step 2 of Search & Replace (`Ctrl+R`) after confirming
+       the search pattern.
+     - Exact Dimensions: 50 columns wide by 7 rows high (`50 cols x 7 rows`).
+     - Terminal cursor positioned directly inside `Replace with: [ ... ]`
+       at insertion offset.
+     - Action Footer strictly displays `[Enter]=Replace     [ESC]=Cancel`
+       utilizing explicit action verb `Replace`.
 
      Goto Line Modal Dialog (50 cols x 7 rows):
      ```text
@@ -1625,6 +1704,17 @@ or display notifications.
    - Step 3: Keep the child modal active until dismissed or confirmed.
    - Step 4: Restore and cleanly redraw the parent modal.
    - Rule: Multiple overlapping or stacked pop-up layers are prohibited.
+
+5. Underlying Surface Invalidation & Redraw on Modal Dismissal (Bug 2.11.6):
+   When any Tier 2 modal pop-up is dismissed (via confirmation, cancellation
+   with `ESC`, or completion of an action):
+   - The underlying screen surface (editor viewport text lines, row tildes `~`,
+     and status bar) MUST be immediately and cleanly refreshed.
+   - Ports must invalidate the affected screen lines or trigger
+     `NEED_SCREEN_RENDER = 1` so that no modal borders (`+---+`, `|`), interior
+     prompt remnants, or bracket artifacts linger on the screen.
+   - The hardware cursor must be cleanly repositioned to the document cursor
+     position via `LOCATE_CURSOR` and unhidden (`TERM_SHOW_CURSOR`).
 
 9. Block Selection & Highlighting
 --------------------------------------------------------------------------------
@@ -1953,10 +2043,10 @@ or display notifications.
    | `Ctrl+Y`        | `EXTEND + Y` (`CS + SS + Y`)       | Beautify code     |
    | `Ctrl+Z`        | `EXTEND + Z` (`CS + SS + Z`)       | Plugin Manager    |
 
-11. The Ten UI/UX Anti-Patterns Checklist
+11. The Eleven UI/UX Anti-Patterns Checklist
 --------------------------------------------------------------------------------
 Port authors and maintainers must audit all visual routines against these
-ten anti-patterns:
+eleven anti-patterns:
 
 1. Status Bar Squatting:
    - Writing command prompts, text inputs, or alerts on Row 24 / Row 40.
@@ -2009,6 +2099,19 @@ ten anti-patterns:
     - Remedy: Display `~` on column 0 of all non-document margin and unallocated
       rows; exclude from status bar and modal dialog interiors.
 
+11. Top-Justified Workspace Layout (Missing Vertical Centering):
+    - Rendering Tier 1 full-screen non-document workspaces (Directory Browsers,
+      Splash, Help, Configuration Manager, Memory Map) top-aligned starting at
+      Screen Row 1, omitting dynamic top padding or omitting double-rule framing
+      above and below the title banner.
+    - Remedy: All Tier 1 workspaces must calculate vertical centering:
+      `top_pad = max(0, (active_rows - 4 - body_rows) / 2)`
+      Emit margin tildes (`~`) in Column 1 on all empty rows above and below the
+      content block (`1..top_pad` and `prompt_row + 1..active_rows - 1`). Frame
+      the centered title banner with full-width double rules (`=`) both above
+      (`top_pad + 1`) and below (`top_pad + 3`). Row 1 must strictly contain
+      only a margin tilde `~` whenever `top_pad > 0`.
+
 12. Verification & Conformance Testing
 --------------------------------------------------------------------------------
 Every ported SE variant must include automated test harnesses verifying UI/UX
@@ -2024,6 +2127,17 @@ design and look-and-feel compliance:
      a tab).
    - Must verify clean shutdown, exit screen clear, exit message banner, and
      exit code 0.
+   - 2D Terminal Character Grid Verification Protocol:
+     Automated test suites MUST NOT rely solely on simple substring stream
+     matching (which can falsely pass top-justified or corrupted screens if the
+     expected substring merely appears anywhere in the escape stream). Test
+     harnesses MUST parse captured VT100 byte streams into a 2D character grid
+     (e.g. `parse_screen_grid`) to explicitly assert spatial coordinates:
+     - Verify vertical centering of Tier 1 workspaces: Screen Row 1 contains
+       strictly a margin tilde (`~`) and spaces whenever `top_pad > 0`.
+     - Verify double-rule framing: Title row is bounded by full-width double
+       rules (`=`) on rows `top_pad + 1` and `top_pad + 3`.
+     - Verify hardware cursor position and prompt coordinates.
 
 2. Comparative & Emulator Testing:
    - Parallel comparative tests (`compare_cpm_linux.py`, `compare_parallel.py`)
@@ -2165,6 +2279,63 @@ specific architectural adaptations.
        Prior to switching screen sizes (Option 1, 2, or 3), the screen must
        be explicitly cleared (emitting `\x1b[2J\x1b[H` / `TERM_INIT`) so that
        no artifacts or stale debris remain on the screen.
+     - Dynamic Native Screen Workspace Formatting Rules (Bugs 2.4.61,
+       2.6.8, 2.7.96, 2.9.8):
+       When running in dynamic native terminal mode (Option 3 / dynamic
+       console dimensions `active_cols x active_rows`), full-screen directory
+       workspaces (Open File, File Insert, Save File, Block Save) MUST format
+       and center all visual elements dynamically rather than assuming fixed
+       80x24 or 120x40 dimensions:
+       - Dynamic Rule Scaling (`rule_width`):
+         Both the double header rule (`=`) and divider dash rule (`-`) span
+         across `active_cols - 2` characters:
+         `rule_width = max(78, active_cols - 2)`
+         The rules start in Column 2 immediately following the Column 1
+         tilde `~` (spanning 1-based Columns `2 .. active_cols - 1`). Fixed
+         rule widths (such as hardcoded 78 or 118) are strictly prohibited in
+         native mode.
+       - Title Banner Centering:
+         The directory workspace title string (e.g. `OPEN FILE (DIRECTORY -
+         <path>)`) is dynamically centered within `active_cols`:
+         `title_pad = max(1, ((active_cols - title_len) / 2) - 1)`
+         Title rows start with `~` in Column 1 followed by `title_pad` spaces.
+         If path length causes `title_len > rule_width - 4`, the path is
+         safely truncated with an ellipsis (`.../subdir)`) to prevent line wrap.
+       - Symmetrical Horizontal Centering (`left_pad`):
+         Given total grid width `grid_w = num_cols * col_width`:
+         `left_pad = (rule_width > grid_w)`
+           `? max(2, (rule_width - grid_w) / 2) : 2`
+         Directory entry rows output `~` in Column 1 followed by `left_pad`
+         padding spaces, ensuring the file grid is symmetrically centered
+         within the bounding horizontal rules.
+       - Dynamic Vertical Sizing & Centering (`top_pad`, `grid_rows`):
+         Vertical row capacity adapts dynamically:
+         `max_rows = (active_rows > 26) ? (active_rows - 12) : 12`
+         If `active_rows >= 40` and `max_rows < 28`, `max_rows = 28`.
+         `grid_rows = max_rows`
+         `page_capacity = num_cols * grid_rows`
+         Total content block height is computed from actual displayed file
+         rows:
+         `file_area_rows = ceil(page_files / num_cols) + 1` (or 2 if 0 files)
+         `prompt_rows = (page_count > 1) ? 4 : 3`
+         `body_rows = file_area_rows + prompt_rows`
+         Top padding blank rows above the top `===` rule:
+         `top_pad = max(0, (active_rows - 4 - body_rows) / 2)`
+         All rows below the prompt footer down to `active_rows - 1` are filled
+         with `~` in Column 1 and cleared with `\x1b[K` (`CLEAR_TO_EOL`).
+       - Dynamic Filename Input Field Box Width (`box_width`):
+         On wide consoles, the bracketed input box expands beyond the retro
+         20-column width:
+         `avail_box = active_cols - left_pad - prompt_label_len - 32`
+         `box_width = clamp(avail_box, 20, 45)`
+         This allows reviewing longer pathnames without excessive horizontal
+         scrolling, while keeping mode hints on the prompt row without
+         wrapping.
+       - Universal Status Bar Dynamic Geometry Reporting:
+         The Universal Status Bar is anchored to `Row == active_rows`. Field 2
+         dynamically displays the live terminal geometry (e.g. `100x30 | `,
+         `209x48 | `). Static or hardcoded `80x24` indicators are prohibited in
+         native dynamic mode.
 
 2. Native Filesystem Differences vs. CP/M:
    - CP/M Flat Drive/User Namespace:
@@ -2174,6 +2345,45 @@ specific architectural adaptations.
    - Host POSIX Hierarchical Filesystems:
      Linux and modern OSes use hierarchical directory trees (`/path/to/dir`),
      case-sensitive long filenames, symlinks, and arbitrary path extensions.
+   - Subdirectory Identification & Suffix Notation (`/` and `\`):
+     - On hierarchical filesystems (POSIX/Linux `se-linux`, `se-py`, `se-rs`,
+       `se-pas`, `se-ada`, `se-a68`, native Next `SE.NEX`, and foreign VFS
+       plugins `FATFS.PRL` / `NEXTFS.PRL`), directory entries in the file
+       browser grid are explicitly identified by appending a trailing separator:
+       - POSIX / Linux / Next native / FAT VFS: Appends forward slash `/`
+         (e.g. `../`, `bin/`, `docs/`, `src/`).
+       - DOS / CP/M-86 paths (when using DOS conventions): May use backslash
+         `\` (e.g. `..\`, `SUBDIR\`).
+     - Subdirectory Discovery Mandate:
+       Directory scanning routines MUST query and include subdirectories
+       alongside regular files. Silently omitting subdirectories or failing
+       to distinguish them with a trailing delimiter is strictly prohibited.
+     - Parent Directory Prepending (`../`):
+       The parent directory entry MUST be consistently prepended at index 0
+       as `../` (or `..\`) whenever the active browser directory is not the
+       filesystem root (`/`), enabling upward directory tree traversal.
+     - Standardizing on trailing `/` provides immediate, unambiguous visual
+       differentiation between regular files and subdirectories without
+       requiring color attributes, preserving full VT100 mono compatibility.
+   - Interactive Directory Navigation Protocol:
+     - Highlight Bar Navigation (`<Enter>` on a directory entry):
+       When navigating the file grid with `<Tab>` and arrow keys, pressing
+       `<Enter>` while highlighted on a directory entry (ending in `/` or `\`):
+       1. Immediately enters the selected subdirectory (or parent directory
+          when selecting `../`).
+       2. Updates the current working directory path in the title header banner
+          (e.g. `OPEN FILE (DIRECTORY - /home/user/projects/docs)`).
+       3. Resets the directory listing to page 1 (`Page 1/N`), scans the new
+          directory, and positions the highlight bar on the first entry.
+       4. Clears or updates the input text field to reflect the new path,
+          without closing the browser workspace or returning to the editor.
+     - Text Box Navigation:
+       Typing a directory path into the filename input field and pressing
+       `<Enter>` (e.g. `docs/`, `../`, `/tmp/`) re-scans and opens that target
+       directory in the browser rather than attempting to open it as a file.
+     - Confirmation to Open:
+       Only pressing `<Enter>` on a regular file entry (not ending in `/` or
+       `\`) submits the file to be opened into document memory.
    - File Selection UI Adaptation:
      - Native ports adapt the canonical Open/Save directory browser interface
        to support navigating hierarchical paths or entering host paths while
@@ -2181,6 +2391,57 @@ specific architectural adaptations.
        bracketed inputs).
      - Status bar and title bars display truncated or normalized relative
        pathnames to respect character budgets and prevent line spill.
+   - Long Filename Column Width & Grid Formatting Rules (Bugs 2.4.61,
+     2.6.8, 2.7.96, 2.9.8):
+     On non-CP/M filesystems (POSIX/Linux `se-linux`, `se-py`, `se-rs`,
+     `se-pas`, Next native), filenames frequently exceed the 8.3 12-character
+     format. Directory browsers must adhere to the following strict rules:
+     - Buffer Capacity Expansion:
+       All internal filename buffers, directory entry structures, and input
+       buffers must allocate at least 256 bytes (`MAX_FILENAME_LEN = 256` /
+       `BROWSER_FILENAME_LEN = 256`) to store full paths without truncation.
+     - Column Count (`num_cols`) & Column Width (`col_width`) Calculation:
+       Given horizontal rule width `rule_width = max(78, active_cols - 2)`:
+       - If `active_cols < 100`:
+         `num_cols = 5`, `col_width = 15`
+       - If `100 <= active_cols < 120`:
+         `num_cols = 5`, `col_width = (rule_width - 2) / 5`
+       - If `120 <= active_cols < 160`:
+         `num_cols = 7`, `col_width = max(16, (rule_width - 2) / 7)`
+       - If `active_cols >= 160`:
+         `num_cols = min(10, max(5, (rule_width - 2) / 20))`
+         `col_width = (rule_width - 2) / num_cols`
+     - Mandatory Inter-Column Whitespace Separation:
+       Inside each grid cell, printable text width is strictly budgeted:
+       `max_text = max(1, col_width - 2)`
+       Every cell MUST maintain a minimum of 2 whitespace characters between
+       adjacent columns (`col_width - max_text >= 2`). Under NO circumstances
+       may long filenames fill the entire `col_width` without trailing spaces;
+       adjacent columns must NEVER touch or abut into an unbroken corrupted
+       string (e.g. `doc1.txtbeta` or `doc1beta`).
+     - Filename Truncation & Trailing Slash Preservation:
+       - Filenames with length `len <= max_text` are printed in full, padded
+         with trailing spaces to `col_width`.
+       - Filenames with length `len > max_text`:
+         - Regular files are truncated to `max_text` characters.
+         - Directory entries ending in `/` (or `\`) MUST preserve the trailing
+           separator at the end of the truncated display string:
+           `trunc_name = fname[0 .. max_text - 2] + '/'`
+           Guarantees truncated subdirectories remain unambiguously
+           identifiable as directories in the grid.
+     - Highlight Cell Width Scaling:
+       In directory highlight mode (`[TAB]`), the inverse-video highlight bar
+       MUST span the full cell display width (`max_text`), never a hardcoded
+       12-character width. Highlighting only 12 characters leaves un-inverted
+       characters and visual debris on long filename entries. The trailing
+       2-space inter-column separation must remain un-inverted.
+     - Full Filename Inspection & In-Field Editing:
+       When an entry is highlighted in the directory grid (whether truncated
+       in the cell or not), its complete, non-truncated filename/path (up to
+       255 characters) is copied into the input buffer (`s_in_buf`). If the
+       path exceeds `box_width`, the bracketed input box provides horizontal
+       in-field scrolling so the user can inspect, edit, or submit the full
+       pathname.
 
 3. Foreign Filesystems via Modular Plugins:
    - Different platforms operate on different native filesystems, but foreign
@@ -2275,17 +2536,17 @@ specific architectural adaptations.
    version number and build date line on the Tier 1 About screen
    (Section 7.12). For example:
    - `SE.COM` / `SE_NEXT.COM` / `SE.NEX` / `.se`:
-     `version 1.1.6 (2026-10-26) (Z80 Assembly)`
+     `version 1.1.7 (2026-10-27) (Z80 Assembly)`
    - `SE.CMD`:
-     `version 1.1.6 (2026-10-26) (x86 Assembly)` (or `(C)`)
+     `version 1.1.7 (2026-10-27) (x86 Assembly)` (or `(C)`)
    - `se-linux` / `SEC.COM`:
-     `version 1.1.6 (2026-10-26) (C)`
+     `version 1.1.7 (2026-10-27) (C)`
    - `se-py`:
-     `version 1.1.6 (2026-10-26) (Python)`
+     `version 1.1.7 (2026-10-27) (Python)`
    - `se-rs` / `se-ada` / `se-a68` / `se-pas`:
-     `version 1.1.6 (2026-10-26) (Rust)` (or `(Ada)`, `(Algol 68)`, `(Pascal)`)
+     `version 1.1.7 (2026-10-27) (Rust)` (or `(Ada)`, `(Algol 68)`, `(Pascal)`)
    All SE variants shall share the identical version number as canonical
-   `SE.COM` (e.g. `v1.1.6`). Generic host OS labels (such as `(Linux)`) must
+   `SE.COM` (e.g. `v1.1.7`). Generic host OS labels (such as `(Linux)`) must
    not be used; each binary shall clearly state its predominant programming
    language on the About screen.
 
@@ -2389,7 +2650,7 @@ and its target profiles.
        `PRINT_SPLASH_PREFIX` (`19` spaces after `~` in `80x24`; `39` spaces
        after `~` in `120x40`).
 
-3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.1.6):
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.1.7):
 ```text
 ~
 ~                              SE - Screen Editor
@@ -2517,7 +2778,7 @@ and its target profiles.
        `LeftPad = (ACTIVE_COLS - 1 - len(str)) / 2` spaces:
        - Screen Row 8 (`"SE - Screen Editor"`, 18 chars): `30` spaces (`80x24`)
          or `50` spaces (`120x40`).
-       - Screen Row 9 (`"version 1.1.6 (2026-10-26) (Z80 Assembly)"`, 41 chars):
+       - Screen Row 9 (`"version 1.1.7 (2026-10-27) (Z80 Assembly)"`, 41 chars):
          `19` spaces (`80x24`) or `39` spaces (`120x40`).
        - Screen Row 10 (`"by Dean Jenkins"`, 15 chars): `32` spaces (`80x24`)
          or `52` spaces (`120x40`).
@@ -2533,7 +2794,7 @@ and its target profiles.
    - Universal Status Bar:
      - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`).
 
-3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.1.6):
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.1.7):
 ```text
 ~
 ~
@@ -2543,7 +2804,7 @@ and its target profiles.
 ~
 ~
 ~                              SE - Screen Editor
-~                   version 1.1.6 (2026-10-26) (Z80 Assembly)
+~                   version 1.1.7 (2026-10-27) (Z80 Assembly)
 ~                                by Dean Jenkins
 ~
 ~                  Google Antigravity 2.26.0 & Gemini 3.8 FLASH
@@ -2564,7 +2825,7 @@ and its target profiles.
 4. Notes for Other Profiles:
    - Predominant Programming Language Tag (Content Row 2 / Screen Row 9):
      All SE variants share the identical release version number and date as
-     canonical `SE.COM` (e.g. `version 1.1.6 (2026-10-26)`), appending their
+     canonical `SE.COM` (e.g. `version 1.1.7 (2026-10-27)`), appending their
      predominant implementation language in parentheses:
      - `SE.COM`, `SE_NEXT.COM`, `SE.NEX`, `.se`: `(Z80 Assembly)`
      - `SE.CMD`: `(x86 Assembly)` (or `(C)`)
@@ -2655,7 +2916,7 @@ and its target profiles.
      - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`), with
        Status Bar Field 4 displaying `Free: <N> KB`.
 
-3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.1.6,
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.1.7,
    42 Files on Drive J:, Single-Page):
 ```text
 ~
@@ -2692,9 +2953,12 @@ and its target profiles.
      - Native ZX Spectrum Next (`SE.NEX`, `.se`): Under `IFDEF
        TARGET_NEXT_NATIVE`, CP/M user areas do not exist; the hint line adapts
        to `[ESC]=Cancel  Enter [path][pattern] to list (e.g. /dot/, *.TXT)`.
-     - Linux / POSIX Native Profiles (`se-linux`, `se-py`, `se-rs`): Display the
-       host directory path in the title banner and accept standard POSIX paths
-       and filenames without a CP/M `<Drive><User>:` prefix.
+     - Linux / POSIX Native Profiles (`se-linux`, `se-py`, `se-rs`, `se-pas`):
+       Display host directory path in title banner, accept standard POSIX paths
+       and filenames without CP/M `<Drive><User>:` prefix, and dynamically
+       calculate native columns, column widths, rules, and horizontal
+       centering according to Sections 14.1 and 14.2 (Bugs 2.4.61, 2.6.8,
+       2.7.96, 2.9.8).
    - Status Bar Free Memory Indication (Field 4):
      As on the Splash and About screens (Sections 15.1.5 & 15.2.4), large-memory
      host profiles may omit `Free: <N> KB` in Status Bar Field 4.
@@ -2731,7 +2995,7 @@ and its target profiles.
    - Universal Status Bar:
      - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`).
 
-3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.1.6):
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.1.7):
 ```text
 ~                         SE.COM - Extended Memory Map
 ~   HBIOS: RomWBW v3.6 | OS: CP/M 2.2 | RAM: 512 KB (16x32K) | SE: 448 KB
@@ -2787,18 +3051,18 @@ and its target profiles.
    - Universal Status Bar:
      - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`).
 
-3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.1.6):
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.1.7):
 ```text
 ~
 ~
 ~
 ~              SE - Plugin Manager (4K/8K/16K/32K Dynamic Far RAM)
 ~
-~    Far RAM: [Bank 82h (32KB)]    Loaded: [1/8]    TPA Slot: [4KB Overlaid]
+~    Far RAM: [Bank 8Ah (32KB)]    Loaded: [1/8]    TPA Slot: [4KB Overlaid]
 ~
 ~   Slot Plugin Name      Type   Size    Exec Mode  Capabilities     Status 
 ~   ----+----------------+------+-------+----------+---------------+--------
-~   >[0] FATFS            PRL    31530B  FAR (32KB) Modal, Far      [Ready] 
+~   >[0] FATFS            PRL    31580B  FAR (32KB) Modal, Far      [Ready] 
 ~    [1] (empty slot)     --     --      --         --               [Free] 
 ~    [2] (empty slot)     --     --      --         --               [Free] 
 ~    [3] (empty slot)     --     --      --         --               [Free] 
@@ -2812,7 +3076,7 @@ and its target profiles.
 ~
 ~
 ~
- | (Untitled)     |  80x24 | CP/M  | Free: 288 KB    | Line    1/1    Col 0   | 
+ | (Untitled)*    |  80x24 | CP/M  | Free: 63 KB     | Line    1/1    Col 4   | 
 ```
 
 4. Notes on Status Banner & Profile Adaptations:
@@ -2823,6 +3087,392 @@ and its target profiles.
      Linux ports), the summary line and `Exec Mode` / `Type` columns adapt to
      the target's plugin mechanism (e.g. `16-bit PRL/OVL` on `SE.CMD` or
      `dlopen .so` / native module on 64-bit Linux).
+
+15.6 CP/M-80 `SE.COM` — Configuration Screen Layout (`SHOW_CONFIG_SCREEN`)
+--------------------------------------------------------------------------------
+1. Source Reference:
+   - Renderer: `SHOW_CONFIG_SCREEN`, `PRINT_CONFIG_PREFIX`,
+     `PRINT_CONFIG_BLANK_LINE` (`src/se.asm:2961-3340`)
+   - String Constants: `STR_CONFIG_*`, `STR_CFG_*`
+     (`src/core/plugin_mgr.asm:4308-4374`)
+   - Content Line Count: `CONFIG_MENU_LINES = 11` (`src/include/ui.inc:29`)
+
+2. Vertical & Horizontal Geometry Metrics:
+   - Available Workspace Rows: `AvailRows = ACTIVE_ROWS - 1` (`23` in `80x24`,
+     `39` in `120x40`).
+   - Top Padding (`CONFIG_TOP_PAD_COUNT = (AvailRows - 11) / 2`):
+     - `80x24` mode: `6` rows (Screen Rows `1..6` display `~`).
+     - `120x40` mode: `14` rows (Screen Rows `1..14` display `~`).
+   - Content Block Rows (`11` rows total):
+     - `80x24` mode: Screen Rows `7..17`.
+     - `120x40` mode: Screen Rows `15..25`.
+   - Bottom Padding (`AvailRows - CONFIG_TOP_PAD_COUNT - 11`):
+     - `80x24` mode: `6` rows (Screen Rows `18..23` display `~`).
+     - `120x40` mode: `14` rows (Screen Rows `26..39` display `~`).
+   - Horizontal Left Padding (`PRINT_CONFIG_PREFIX`):
+     - `PRINT_CONFIG_PREFIX` outputs `~` in Column 1 followed by
+       `(ACTIVE_COLS - 59) / 2` spaces (`10` spaces in `80x24`, `30` spaces in
+       `120x40`) to center the 59-column configuration block.
+   - Universal Status Bar:
+     - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`).
+
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.1.7,
+   Default with No `SE.CFG`):
+```text
+~
+~
+~
+~
+~
+~
+~                       SE - Screen Editor Configuration
+~
+~          Config Status      : [Default (No SE.CFG found)]         
+~
+~          1. Screen Geometry : [80x24 (Classic Terminal)]          
+~          2. RAM Drive (B:)  : [Preserve (RAM Drive Active, 128KB)]
+~          3. Max Doc Lines   : [16K (16,384 Lines)]                
+~          4. Tab Width       : [8 Spaces (Default)]                
+~          5. Plugin Manager  : [Autoload (Startup Load)]           
+~
+~              [1-5]=Toggle Option   [S]=Save Config   [ESC]=Exit
+~
+~
+~
+~
+~
+~
+ | (Untitled)     |  80x24 | CP/M  | Free: 64 KB     | Line    1/1    Col 0   | 
+```
+
+4. Exact 80x24 Screen Layout (Maximised Capacity: 32K Lines & Overwrite):
+```text
+~
+~
+~
+~
+~
+~
+~                       SE - Screen Editor Configuration
+~
+~          Config Status      : [Saved to local drive (J:SE.CFG)]          
+~
+~          1. Screen Geometry : [80x24 (Classic Terminal)]          
+~          2. RAM Drive (B:)  : [Overwrite (Sacrifice Drive, 384KB)]
+~          3. Max Doc Lines   : [32K (32,768 Lines)]                
+~          4. Tab Width       : [8 Spaces (Default)]                
+~          5. Plugin Manager  : [Autoload (Startup Load)]           
+~
+~              [1-5]=Toggle Option   [S]=Save Config   [ESC]=Exit
+~
+~
+~
+~
+~
+~
+ | (Untitled)     |  80x24 | CP/M  | Free: 351 KB    | Line    1/1    Col 0   | 
+```
+
+5. Notes for Other Profiles:
+   - See Section 7.4 and Section 13 for option toggle cycles (`1`–`5`), `SE.CFG`
+     persistence (`[S]`), and profile-specific adaptations (such as builtin
+     Plugin Manager invariance in Section 14.8).
+
+15.7 CP/M-80 `SE.COM` — Help Screen Layout (`plugins/help.asm` / `HELP.OVL`)
+--------------------------------------------------------------------------------
+1. Source Reference:
+   - Source: `plugins/help.asm` (`HELP.OVL`)
+   - Content Line Count: `HELP_LINES = 22`
+
+2. Vertical & Horizontal Geometry Metrics:
+   - Available Workspace Rows: `AvailRows = ACTIVE_ROWS - 1` (`23` in `80x24`,
+     `39` in `120x40`).
+   - Top Padding: `(AvailRows - 22) / 2`:
+     - `80x24` mode: `0` rows (Content begins directly on Screen Row 1).
+     - `120x40` mode: `8` rows (Screen Rows `1..8` display `~`).
+   - Content Block Rows (`22` rows total):
+     - `80x24` mode: Screen Rows `1..22`.
+     - `120x40` mode: Screen Rows `9..30`.
+   - Bottom Padding (`AvailRows - TopPad - 22`):
+     - `80x24` mode: `1` row (Screen Row 23 displays `~`).
+     - `120x40` mode: `9` rows (Screen Rows `31..39` display `~`).
+   - Universal Status Bar:
+     - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`).
+
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.1.7):
+```text
+~===============================================================================
+~                               EDITOR MODE KEYS
+~===============================================================================
+~  FILE & SYSTEM:
+~    Ctrl+O           Open file screen        Ctrl+S          Save file screen
+~    Ctrl+W           Close file to splash    Ctrl+Q          Quit to CP/M
+~    Ctrl+K           Help / Solidify block   Ctrl+P          Plugins pop-up
+~    Ctrl+Z           Plugin Manager          Ctrl+Y          Beautify text
+~  NAVIGATION & SEARCH:
+~    Arrow Keys       Move Up/Down/Left/Right Ctrl+A / Home   Start of line
+~    Ctrl+U / PgUp    Page Up                 Ctrl+E / End    End of line
+~    Ctrl+V / PgDn    Page Down               Ctrl+T / ^Home  Top of file
+~    Ctrl+L           Goto line number        Ctrl+G / ^End   Bottom of file
+~    Ctrl+F           Find text               Ctrl+N          Find next
+~    Ctrl+R           Search and Replace      Ctrl+I / Tab    Toggle find case
+~  EDITING & BLOCK:
+~    Insert           Toggle Insert/Overwrite Enter           New line / Lock
+~    ASCII 32..126    Insert/Overwrite text   Backspace       Delete left / join
+~    Delete / Ctrl+D  Delete char or block    Ctrl+B          Start/Toggle block
+~    Ctrl+C / Ctrl+X  Copy / Move block       ESC             Clear block
+~-------------------------------------------------------------------------------
+~                          Press any key to continue
+~
+ | (Untitled)     |  80x24 | CP/M  | Free: 63 KB     | Line    1/1    Col 0   | 
+```
+
+4. Notes for Other Profiles:
+   - On the ZX Spectrum Next (`HELPNEXT.OVL`), keybinding descriptions adapt to
+     Next hardware key combos (`EDIT` for `ESC`, `TRUE VIDEO` for `Tab`,
+     `INV VIDEO` for `PgUp`, `GRAPH` for `PgDn`, and `DELETE` for Backspace).
+   - On Linux native ports (`se-linux`, `se-py`, `se-rs`), `Quit to CP/M`
+     adapts to `Quit to shell` or `Quit to OS`.
+
+15.8 CP/M-80 `SE.COM` — Save File Screen Layout (`DO_SAVE_FILE_UI`)
+--------------------------------------------------------------------------------
+1. Source Reference:
+   - Entry Point & Page Loop: `DO_SAVE_FILE_UI` / `RENDER_SAVE_PAGE`
+     (`src/core/ui_browser.asm`)
+   - Layout & Rendering Routines: `INIT_DIR_LAYOUT`, `DISPLAY_SAVE_PROMPT`,
+     `DRAW_FILENAME_BOX`, `FINISH_UI_PAGE_AND_STATUS`
+     (`src/core/ui_browser.asm`)
+
+2. Vertical & Horizontal Geometry Metrics:
+   - Available Workspace Rows: `AvailRows = ACTIVE_ROWS - 1` (`23` in `80x24`,
+     `39` in `120x40`).
+   - Dynamic Vertical Centering: Includes 3 header rows, file grid rows, blank
+     row, divider rule, format toggle row (`Format: [CP/M]   [^F]=Toggle
+     Format`), navigation hint row, and the bracketed filename input row.
+   - Universal Status Bar:
+     - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`).
+
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.1.7,
+   44 Files on Drive J:, Single-Page):
+```text
+~
+~
+~
+~==============================================================================
+~                       SAVE FILE (DIRECTORY - DRIVE J:)
+~==============================================================================
+~  1.TXT          10.TXT         2.TXT          20.TXT         30.TXT         
+~  3328.TXT       40.TXT         50.TXT         BEAUTIFY.PRL   BIGPLUG.PRL    
+~  CALC.COM       CALC.SUB       DIAGBNK.COM    DIGIT5.AS      DIGIT5.ASM     
+~  DIGIT5.CPM     FATFS.PRL      FATTEST.COM    HALFPLUG.PRL   HELP.OVL       
+~  HELPNEXT.OVL   HIBERN.OVL     MIDPLUG.PRL    NEXTFS.PRL     OUTPUT.TXT     
+~  PLUGBAD.CFG    PLUGIN.CFG     PLUGIN.PRL     ROT13.PRL      SE.ASM         
+~  SE.COM         SEBIG.ASM      SEC.COM        SE_NEXT.COM    SNIP.TXT       
+~  TE.BKP         TEMP.TXT       TEMP2.TXT      TEST.TXT       TODO.MD        
+~  UP.SUB         VFSTEST.COM    WORDCNT.OVL    ZMC.COM        
+~
+~------------------------------------------------------------------------------
+~  Format: [CP/M]   [^F]=Toggle Format
+~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  Enter filename to save: [J0:                 ]  [TAB]=Select File          
+~
+~
+~
+ | (Untitled)     |  80x24 | CP/M  | Free: 63 KB     | Line    1/1    Col 0   | 
+```
+
+4. Notes for Other Profiles:
+   - Line Ending Format Toggle (`Ctrl+F`):
+     - Displays `Format: [CP/M]` on CP/M and Next targets (`SE.COM`,
+       `SE_NEXT.COM`, `SE.CMD`), and `Format: [Linux]` on Linux native targets
+       (`se-linux`, `se-py`, `se-rs`).
+     - Pressing `Ctrl+F` toggles between `[CP/M]` (CRLF) and `[Linux]` (LF)
+       without leaving the Save screen.
+   - Status Bar Field 3 updates in real-time to match the active save format.
+
+15.9 CP/M-80 `SE.COM` — Save Block Screen Layout (`DO_BLOCK_SAVE`)
+--------------------------------------------------------------------------------
+1. Source Reference:
+   - Entry Point & Execution: `DO_BLOCK_SAVE` (`src/core/block.asm` /
+     `src/core/ui_browser.asm`)
+   - Invocation: Triggered when `Ctrl+S` is pressed with an active marked block
+     (`BLOCK_ACTIVE != 0`), saving only the selected text.
+
+2. Vertical & Horizontal Geometry Metrics:
+   - Uses the identical dynamic vertical centering, 5-column directory grid,
+     and input prompt layout as the Save File workspace, updating the header
+     banner to `SAVE BLOCK (DIRECTORY - DRIVE <D>:)`.
+   - Universal Status Bar:
+     - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`),
+       reflecting current document state (`(Untitled)*`) and cursor position.
+
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.1.7,
+   44 Files on Drive J:, Single-Page):
+```text
+~
+~
+~
+~==============================================================================
+~                      SAVE BLOCK (DIRECTORY - DRIVE J:)
+~==============================================================================
+~  1.TXT          10.TXT         2.TXT          20.TXT         30.TXT         
+~  3328.TXT       40.TXT         50.TXT         BEAUTIFY.PRL   BIGPLUG.PRL    
+~  CALC.COM       CALC.SUB       DIAGBNK.COM    DIGIT5.AS      DIGIT5.ASM     
+~  DIGIT5.CPM     FATFS.PRL      FATTEST.COM    HALFPLUG.PRL   HELP.OVL       
+~  HELPNEXT.OVL   HIBERN.OVL     MIDPLUG.PRL    NEXTFS.PRL     OUTPUT.TXT     
+~  PLUGBAD.CFG    PLUGIN.CFG     PLUGIN.PRL     ROT13.PRL      SE.ASM         
+~  SE.COM         SEBIG.ASM      SEC.COM        SE_NEXT.COM    SNIP.TXT       
+~  TE.BKP         TEMP.TXT       TEMP2.TXT      TEST.TXT       TODO.MD        
+~  UP.SUB         VFSTEST.COM    WORDCNT.OVL    ZMC.COM        
+~
+~------------------------------------------------------------------------------
+~  Format: [CP/M]   [^F]=Toggle Format
+~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  Enter filename to save: [J0:                 ]  [TAB]=Select File          
+~
+~
+~
+ | (Untitled)*    |  80x24 | CP/M  | Free: 63 KB     | Line    1/1    Col 4   | 
+```
+
+4. Notes on Block Mode Interaction:
+   - Solidifies dynamic selection bounds (`BLOCK_ACTIVE = 2`) upon entry.
+   - Retains block selection in document memory upon completion so the user can
+     continue subsequent edits or copy/move operations.
+
+15.10 CP/M-80 `SE.COM` — Insert File Screen Layout (`DO_BLOCK_INSERT`)
+--------------------------------------------------------------------------------
+1. Source Reference:
+   - Entry Point & Execution: `DO_BLOCK_INSERT` (`src/core/block.asm` /
+     `src/core/ui_browser.asm`)
+   - Invocation: Triggered when `Ctrl+O` is pressed with an active marked block
+     (`BLOCK_ACTIVE != 0`), inserting selected file contents directly at the
+     cursor without replacing active document text.
+
+2. Vertical & Horizontal Geometry Metrics:
+   - Uses the identical dynamic vertical centering and 5-column directory grid
+     as the Open File workspace, presenting the `INSERT FILE` header and
+     `Enter filename to insert:` input row.
+   - Universal Status Bar:
+     - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`),
+       reflecting current document state (`(Untitled)*`) and cursor position.
+
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.1.7,
+   44 Files on Drive J:, Single-Page):
+```text
+~
+~
+~
+~==============================================================================
+~                      INSERT FILE (DIRECTORY - DRIVE J:)
+~==============================================================================
+~  1.TXT          10.TXT         2.TXT          20.TXT         30.TXT         
+~  3328.TXT       40.TXT         50.TXT         BEAUTIFY.PRL   BIGPLUG.PRL    
+~  CALC.COM       CALC.SUB       DIAGBNK.COM    DIGIT5.AS      DIGIT5.ASM     
+~  DIGIT5.CPM     FATFS.PRL      FATTEST.COM    HALFPLUG.PRL   HELP.OVL       
+~  HELPNEXT.OVL   HIBERN.OVL     MIDPLUG.PRL    NEXTFS.PRL     OUTPUT.TXT     
+~  PLUGBAD.CFG    PLUGIN.CFG     PLUGIN.PRL     ROT13.PRL      SE.ASM         
+~  SE.COM         SEBIG.ASM      SEC.COM        SE_NEXT.COM    SNIP.TXT       
+~  TE.BKP         TEMP.TXT       TEMP2.TXT      TEST.TXT       TODO.MD        
+~  UP.SUB         VFSTEST.COM    WORDCNT.OVL    ZMC.COM        
+~
+~------------------------------------------------------------------------------
+~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  Enter filename to insert: [J0:                 ]  [TAB]=Select File          
+~
+~
+~
+~
+ | (Untitled)*    |  80x24 | CP/M  | Free: 63 KB     | Line    1/1    Col 4   | 
+```
+
+4. Notes on File Insertion:
+   - Injects the opened text file directly into the document at the cursor
+     position, preserving any highlighted block markers and updating document
+     line counts in real-time.
+
+15.11 CP/M-80 `SE.COM` — Document Editor Viewport & Horizontal Panning
+--------------------------------------------------------------------------------
+1. Source Reference:
+   - Viewport Renderer: `RENDER_VIEWPORT`, `RENDER_ACTIVE_LINE`
+     (`src/core/ui_render.asm`)
+   - Cursor & Panning Mechanics: `ADJUST_HORIZ_VIEWPORT`, `CALC_VISUAL_COL`
+     (`src/core/editor.asm`)
+
+2. Vertical & Horizontal Geometry Metrics:
+   - Available Document Rows: Rows `1..23` (`ACTIVE_ROWS - 1`) display active
+     document lines (no column 0 tilde on active text rows).
+   - Universal Status Bar: Rendered on Screen Row `24` (`80x24`), displaying
+     active filename, terminal geometry, detected format (`Linux` / `CP/M`),
+     Field 4 mode indicator, and fixed Field 5 cursor coordinates.
+
+3. Standard 80x24 Document Editor Viewport (`VIEW_LEFT_COL = 0`, Default):
+```text
+; Line ending modes
+FMT_CPM         EQU     0               ; CR/LF (0x0D, 0x0A)
+FMT_LINUX       EQU     1               ; LF only (0x0A)
+
+; Screen Size Modes
+MODE_120X40     EQU     0               ; Modern 120 cols x 40 rows (Default)
+MODE_80X24      EQU     1               ; Classic 80 cols x 24 rows
+
+; RAM Drive Modes
+RAMDRV_MODE_PROTECTED   EQU     0       ; Preserve RAM disk (banks 0x81..0x88 sa
+RAMDRV_MODE_ENABLED     EQU     1       ; Raw overwrite for maximum RAM buffer
+RAMDRV_MODE_HIBERNATE   EQU     2       ; Automatic dump to RAMDRV.IMG & restore
+
+; Plugin Subsystem Modes
+PLUGIN_MODE_DISABLED    EQU     0       ; Never load (disabled by user / low RAM
+PLUGIN_MODE_AUTOLOAD    EQU     1       ; Autoload PLUGIN.PRL into Far RAM at bo
+PLUGIN_MODE_ONDEMAND    EQU     2       ; Load PLUGIN.PRL on demand when used
+
+RAMDRV_START_BANK       EQU     081H    ; RomWBW MD0:0 starts at bank 0x81
+RAMDRV_END_BANK         EQU     088H    ; RomWBW MD0:0 ends at bank 0x88 (8 bank
+
+;------------------------------------------------------------------------------
+; Main Entry Point
+ | J:SE.ASM       |  80x24 | Linux | ^K: Editor keys | Line   95/32114 Col 0   |
+```
+
+4. Horizontal Viewport Panning (`[Pan +40]`, `VIEW_LEFT_COL = 40`):
+```text
+; CR/LF (0x0D, 0x0A)
+; LF only (0x0A)
+
+
+; Modern 120 cols x 40 rows (Default)
+; Classic 80 cols x 24 rows
+
+
+; Preserve RAM disk (banks 0x81..0x88 safe)
+; Raw overwrite for maximum RAM buffer
+; Automatic dump to RAMDRV.IMG & restore on exit
+
+
+; Never load (disabled by user / low RAM)
+; Autoload PLUGIN.PRL into Far RAM at boot
+; Load PLUGIN.PRL on demand when used
+
+; RomWBW MD0:0 starts at bank 0x81
+; RomWBW MD0:0 ends at bank 0x88 (8 banks, 256KB)
+
+---------------------------------------
+
+ | J:SE.ASM       |  80x24 | Linux | [Pan +40]       | Line   95/32114 Col 83  |
+```
+
+5. Notes on Horizontal Panning Behavior:
+   - When cursor visual column advances beyond Column 79, the viewport shifts
+     horizontally in steps of 40 columns (`VIEW_LEFT_COL = 40, 80...`).
+   - Field 4 dynamically displays `[Pan +<offset>]` while panned, reverting to
+     `^K: Editor keys` (or mode cues) when `VIEW_LEFT_COL` returns to 0.
+   - Field 5 preserves fixed 24-character width without coordinate jitter.
+
+
+
+
+
+
 
 
 

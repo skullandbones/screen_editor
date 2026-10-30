@@ -1,0 +1,207 @@
+#
+  Screen Editor (SE.COM) - Algol 68 Linux Native Profile
+  Built-in Plugin System (ROT13, Word Count, Beautifier)
+  Compliant with docs/UI_UX_DESIGN.md.
+#
+
+PROC run rot13 line = VOID: (
+  INT len = UPB g active line buf;
+  FOR i FROM 1 TO len DO
+    CHAR ch = g active line buf[i];
+    IF ch >= "a" AND ch <= "z" THEN
+      g active line buf[i] := REPR (ABS "a" + (ABS ch - ABS "a" + 13) MOD 26)
+    ELIF ch >= "A" AND ch <= "Z" THEN
+      g active line buf[i] := REPR (ABS "A" + (ABS ch - ABS "A" + 13) MOD 26)
+    FI
+  OD;
+  g active line dirty := 1;
+  g file modified := 1;
+  pack line(g cur row)
+);
+
+PROC run word count = VOID: (
+  pack line(g cur row);
+  INT tot = g total lines;
+  INT words := 0;
+  INT chars := 0;
+
+  FOR r FROM 1 TO tot DO
+    STRING l = g lines[r];
+    INT llen = UPB l;
+    chars +:= llen;
+    BOOL in word := FALSE;
+    FOR i FROM 1 TO llen DO
+      CHAR ch = l[i];
+      IF ch = " " OR ch = REPR 9 THEN
+        in word := FALSE
+      ELIF NOT in word THEN
+        in word := TRUE;
+        words +:= 1
+      FI
+    OD
+  OD;
+
+  STRING line1 = "Lines: " + whole(tot, 0) + "  Words: " + whole(words, 0) +
+                 "  Chars: " + whole(chars, 0);
+  modal alert("Document Statistics", line1, "")
+);
+
+[] STRING palette items = (
+  "1. ROT13    - Cipher Active Line",
+  "2. WORDCNT  - Document Word Count",
+  "3. BEAUTIFY - Format Z80/C Source"
+);
+
+PROC show plugin palette = VOID: (
+  INT prev splash = get is splash screen;
+  set is splash screen(1);
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+  INT width = 50;
+  INT height = 9;
+  INT avail rows = active rows - 1;
+  INT top = (avail rows > height | (avail rows - height) % 2 + 1 | 1);
+  INT left = (active cols > width | (active cols - width) % 2 + 1 | 1);
+
+  modal draw frame(top, left, width, height, "Plugin Palette");
+  hal console locate(top + 3, left + 3);
+  hal console puts("Select a plugin to execute:");
+
+  STRING footer = "[Up/Down]=Select  [Enter]=Run  [ESC]=Cancel";
+  INT inner w = width - 2;
+  INT fpad = (inner w - UPB footer) % 2;
+  hal console locate(top + 7, left + 1 + fpad);
+  hal console puts(footer);
+
+  INT sel := 0;
+  hal console set cursor vis(0);
+
+  BOOL chosen := FALSE;
+  WHILE NOT chosen DO
+    FOR i FROM 0 TO 2 DO
+      hal console locate(top + 4 + i, left + 3);
+      IF i = sel THEN
+        hal console set attr(attr inverse);
+        hal console puts("> ")
+      ELSE
+        hal console set attr(attr normal);
+        hal console puts("  ")
+      FI;
+      STRING item str = palette items[i + 1];
+      STRING padded := item str;
+      WHILE UPB padded < 40 DO padded := padded + " " OD;
+      hal console puts(padded);
+      hal console set attr(attr normal)
+    OD;
+
+    INT k = hal keyboard get key;
+    IF k = key esc THEN
+      chosen := TRUE;
+      sel := -1
+    ELIF k = key up THEN
+      sel := (sel > 0 | sel - 1 | 2)
+    ELIF k = key down OR k = key tab THEN
+      sel := (sel < 2 | sel + 1 | 0)
+    ELIF k = ABS "1" OR k = ABS "r" OR k = ABS "R" THEN
+      sel := 0;
+      chosen := TRUE
+    ELIF k = ABS "2" OR k = ABS "w" OR k = ABS "W" THEN
+      sel := 1;
+      chosen := TRUE
+    ELIF k = ABS "3" OR k = ABS "b" OR k = ABS "B" THEN
+      sel := 2;
+      chosen := TRUE
+    ELIF k = key enter THEN
+      chosen := TRUE
+    FI
+  OD;
+
+  set is splash screen(prev splash);
+  IF sel = 0 THEN
+    run rot13 line;
+    render all lines
+  ELIF sel = 1 THEN
+    run word count;
+    render all lines
+  ELIF sel = 2 THEN
+    beautify buffer;
+    render all lines
+  FI;
+
+  IF prev splash = 0 THEN
+    hal console set cursor vis(1);
+    render all lines
+  FI
+);
+
+PROC plugin manager ui = VOID: (
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+  INT width = 50;
+  INT height = 9;
+  INT avail rows = active rows - 1;
+  INT top = (avail rows > height | (avail rows - height) % 2 + 1 | 1);
+  INT left = (active cols > width | (active cols - width) % 2 + 1 | 1);
+
+  modal draw frame(top, left, width, height, "Plugin Manager");
+  hal console locate(top + 3, left + 3);
+  hal console puts("Configure Plugin System:");
+
+  STRING footer = "[Up/Down]=Select  [Enter]=Apply  [ESC]=Cancel";
+  INT inner w = width - 2;
+  INT fpad = (inner w - UPB footer) % 2;
+  hal console locate(top + 7, left + 1 + fpad);
+  hal console puts(footer);
+
+  INT sel := plugin mode OF g config;
+  IF sel > 2 THEN sel := 0 FI;
+  hal console set cursor vis(0);
+
+  BOOL chosen := FALSE;
+  WHILE NOT chosen DO
+    hal console locate(top + 4, left + 3);
+    IF sel = plugin mode autoload THEN hal console set attr(attr inverse) FI;
+    hal console puts("1. Autoload Plugins");
+    hal console set attr(attr normal);
+
+    hal console locate(top + 5, left + 3);
+    IF sel = plugin mode ondemand THEN hal console set attr(attr inverse) FI;
+    hal console puts("2. Load on Demand");
+    hal console set attr(attr normal);
+
+    hal console locate(top + 6, left + 3);
+    IF sel = plugin mode disabled THEN hal console set attr(attr inverse) FI;
+    hal console puts("3. Disable Plugins");
+    hal console set attr(attr normal);
+
+    INT k = hal keyboard get key;
+    IF k = key esc THEN
+      chosen := TRUE;
+      sel := -1
+    ELIF k = key up AND sel > 0 THEN
+      sel -:= 1
+    ELIF k = key down AND sel < 2 THEN
+      sel +:= 1
+    ELIF k = ABS "1" THEN
+      sel := plugin mode autoload;
+      chosen := TRUE
+    ELIF k = ABS "2" THEN
+      sel := plugin mode ondemand;
+      chosen := TRUE
+    ELIF k = ABS "3" THEN
+      sel := plugin mode disabled;
+      chosen := TRUE
+    ELIF k = key enter THEN
+      chosen := TRUE
+    FI
+  OD;
+
+  IF sel >= 0 THEN
+    plugin mode OF g config := sel;
+    INT s rc = config save;
+    EMPTY
+  FI;
+  clear screen;
+  hal console set cursor vis(1);
+  IF g is splash screen = 0 THEN render all lines FI
+);

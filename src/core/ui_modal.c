@@ -97,7 +97,7 @@ void modal_draw_row_left(uint8_t row, uint8_t left,
 }
 #endif
 
-static void draw_horiz_border(uint8_t row, uint8_t left, uint8_t width)
+void modal_draw_horiz_border(uint8_t row, uint8_t left, uint8_t width)
 {
     uint8_t c = (uint8_t)(width - 2);
     hal_console_locate(row, left);
@@ -114,13 +114,13 @@ void modal_draw_frame(uint8_t top, uint8_t left,
 {
     uint8_t r;
 
-    draw_horiz_border(top, left, width);
+    modal_draw_horiz_border(top, left, width);
     modal_draw_row_centered(top + 1, left, width, title ? title : "");
-    draw_horiz_border(top + 2, left, width);
+    modal_draw_horiz_border(top + 2, left, width);
     for (r = 3; r < height - 1; r++) {
         modal_draw_row_centered(top + r, left, width, "");
     }
-    draw_horiz_border(top + height - 1, left, width);
+    modal_draw_horiz_border(top + height - 1, left, width);
 }
 
 void modal_init_7row(uint8_t *top, uint8_t *left, const char *title)
@@ -168,7 +168,7 @@ int modal_confirm(const char *title, const char *msg,
     modal_draw_row_centered(top + 4, left, MODAL_BOX_WIDTH,
                             btn1 ? btn1 : "Save changes?");
     modal_draw_row_centered(top + 5, left, MODAL_BOX_WIDTH,
-                            "[Y]es      [N]o      [ESC]=Cancel");
+                            " [Y]es      [N]o      [ESC]=Cancel");
 
     if (btn2) {
         hal_console_locate(top + 4, (uint8_t)(left + 40));
@@ -475,12 +475,6 @@ void modal_show_notification(const char *title, const char *message)
 
 void modal_alert_file_not_found(const char *fname)
 {
-    char msg[48];
-
-    msg[0] = '\'';
-    strncpy(msg + 1, fname ? fname : "FILE", 26);
-    msg[27] = '\0';
-    strcat(msg, "' was not found.");
-    modal_alert("File Not Found", msg,
-                "Specified file not found on disk.");
+    modal_alert("File Not Found", fname ? fname : "File",
+                "not found on disk.");
 }

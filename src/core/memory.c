@@ -17,7 +17,57 @@
 #include "../include/memory.h"
 #include "../include/hal.h"
 
-/* Fixed Slot Allocation Bitmap/Tracking Table */
+#ifdef __CPM__
+static uint16_t   s_next_fresh_slot = 0;
+static uint16_t   s_first_free_slot = SLOT_TERM;
+static uint16_t   s_total_allocations = 0;
+static far_slot_t s_slot_io;
+
+void mem_init_paging(void)
+{
+    s_next_fresh_slot = 0;
+    s_first_free_slot = SLOT_TERM;
+    s_total_allocations = 0;
+    hal_mem_init();
+}
+
+uint16_t mem_alloc_slot(void)
+{
+    uint16_t slot_id;
+    uint16_t max_slots = (uint16_t)g_ext_bank_count * 256;
+    if (max_slots == 0 || max_slots > MAX_ACTIVE_SLOTS) {
+        max_slots = MAX_ACTIVE_SLOTS;
+    }
+    if (s_first_free_slot != SLOT_TERM) {
+        slot_id = s_first_free_slot;
+        if (hal_mem_read_slot(slot_id, (uint8_t *)&s_slot_io) == 0) {
+            s_first_free_slot = s_slot_io.next_slot;
+        } else {
+            s_first_free_slot = SLOT_TERM;
+        }
+        s_total_allocations++;
+        return slot_id;
+    }
+    if (s_next_fresh_slot < max_slots) {
+        slot_id = s_next_fresh_slot++;
+        s_total_allocations++;
+        return slot_id;
+    }
+    return SLOT_TERM;
+}
+
+void mem_free_slot(uint16_t slot_id)
+{
+    if (slot_id < MAX_ACTIVE_SLOTS) {
+        s_slot_io.next_slot = s_first_free_slot;
+        hal_mem_write_slot(slot_id, (const uint8_t *)&s_slot_io);
+        s_first_free_slot = slot_id;
+        if (s_total_allocations > 0) {
+            s_total_allocations--;
+        }
+    }
+}
+#else
 #ifndef MAX_ACTIVE_SLOTS
 #define MAX_ACTIVE_SLOTS        4096
 #endif
@@ -56,8 +106,12 @@ void mem_init_paging(void)
 
 uint16_t mem_alloc_slot(void)
 {
-    uint16_t idx = s_free_slot_hint;
+    uint16_t idx;
     uint16_t i;
+    if (s_total_allocations >= MAX_ACTIVE_SLOTS) {
+        return SLOT_TERM;
+    }
+    idx = s_free_slot_hint;
     for (i = 0; i < MAX_ACTIVE_SLOTS; i++) {
         if (!is_slot_allocated(idx)) {
             set_slot_allocated(idx);
@@ -86,6 +140,7 @@ void mem_free_slot(uint16_t slot_id)
         }
     }
 }
+#endif
 
 void mem_free_line_chain(uint16_t slot_id)
 {

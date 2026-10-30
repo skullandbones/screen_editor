@@ -56,19 +56,25 @@ fn run_wordcount() {
     modal_alert("Document Statistics", &msg, "");
 }
 
-const PALETTE_ITEMS: [&str; 3] = [
-    "1. ROT13    - Cipher Active Line",
-    "2. WORDCNT  - Document Word Count",
-    "3. BEAUTIFY - Format Z80/C Source",
+pub const PLUG_CTX_EDITOR: u8 = 0;
+pub const PLUG_CTX_SPLASH: u8 = 1;
+pub const PLUG_CTX_CONFIG: u8 = 2;
+pub const PLUG_CTX_MEM_INFO: u8 = 3;
+pub const PLUG_CTX_PLUGIN_MGR: u8 = 4;
+pub const PLUG_CTX_HELP: u8 = 5;
+
+const PALETTE_ITEMS: [(&str, &str); 3] = [
+    ("WORDCNT", "Modal Dialog Summary"),
+    ("ROT13", "Mutates Active Document"),
+    ("BEAUTIFY", "Mutates Active Document"),
 ];
 
-pub fn show_plugin_palette() {
+pub fn show_plugin_palette_ctx(ctx: u8) {
     let (active_rows, active_cols) = get_active_dims();
     let width: u8 = 50;
     let height: u8 = 9;
-    let avail_rows = active_rows.saturating_sub(1);
-    let top = if avail_rows > height {
-        ((avail_rows - height) / 2) + 1
+    let top = if active_rows > height {
+        ((active_rows - height) / 2) + 1
     } else {
         1
     };
@@ -78,76 +84,95 @@ pub fn show_plugin_palette() {
         1
     };
 
-    modal_draw_frame(top, left, width, height, "Plugin Palette");
-    hal_console_locate(top + 3, left + 3);
-    hal_console_puts("Select a plugin to execute:");
-
-    let footer = "[Up/Down]=Select  [Enter]=Run  [ESC]=Cancel";
-    let inner_w = (width - 2) as usize;
-    let f_pad = (inner_w.saturating_sub(footer.len())) / 2;
-    hal_console_locate(top + 7, left + 1 + f_pad as u8);
-    hal_console_puts(footer);
+    let title = match ctx {
+        PLUG_CTX_EDITOR => "        Plugins for Editor (Run Plugin)         ",
+        PLUG_CTX_SPLASH => "          All Available Installed Plugins       ",
+        PLUG_CTX_CONFIG => "       Plugins with Configurable Settings       ",
+        PLUG_CTX_MEM_INFO => "        Plugins with Far RAM Memory Usage       ",
+        PLUG_CTX_PLUGIN_MGR => {
+            "            Installed Plugin Catalog            "
+        }
+        PLUG_CTX_HELP => "       Plugins with Embedded Documentation      ",
+        _ => "          All Available Installed Plugins       ",
+    };
 
     let mut sel = 0usize;
     hal_console_set_cursor_vis(0);
 
     loop {
+        modal_draw_frame(top, left, width, height, title);
+
         for i in 0..3 {
-            hal_console_locate(top + 4 + i as u8, left + 3);
-            if i == sel {
-                hal_console_set_attr(ATTR_INVERSE);
-                hal_console_puts("> ");
-            } else {
-                hal_console_set_attr(ATTR_NORMAL);
-                hal_console_puts("  ");
-            }
-            hal_console_puts(&format!("{:<40}", PALETTE_ITEMS[i]));
-            hal_console_set_attr(ATTR_NORMAL);
+            let marker = if i == sel { '>' } else { ' ' };
+            let (name, desc) = PALETTE_ITEMS[i];
+            let line_str = format!(
+                "{}[{}] {:<13}{:<30}",
+                marker, i, name, desc
+            );
+            modal_draw_row_left(top + 3 + i as u8, left, width, &line_str);
         }
+
+        modal_draw_horiz_border(top + 6, left, width);
+        modal_draw_row_centered(
+            top + 7,
+            left,
+            width,
+            " [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ",
+        );
 
         let k = hal_keyboard_get_key();
         if k == 0 {
             continue;
         }
-        if k == KEY_ESC {
-            hal_console_set_cursor_vis(1);
+        if k == KEY_ESC || k == KEY_CTRL_P || k == b'q' || k == b'Q' {
             if get_is_splash_screen() == 0 {
+                hal_console_set_cursor_vis(1);
                 render_all_lines();
             }
             return;
         }
         if k == KEY_UP {
             sel = if sel > 0 { sel - 1 } else { 2 };
-        } else if k == KEY_DOWN || k == KEY_TAB {
+            continue;
+        }
+        if k == KEY_DOWN || k == KEY_TAB {
             sel = (sel + 1) % 3;
-        } else if k == b'1' {
-            sel = 0;
+            continue;
+        }
+        if (b'0'..=b'2').contains(&k) {
+            sel = (k - b'0') as usize;
             break;
-        } else if k == b'2' {
-            sel = 1;
-            break;
-        } else if k == b'3' {
-            sel = 2;
-            break;
-        } else if k == KEY_ENTER {
+        }
+        if k == KEY_ENTER {
             break;
         }
     }
 
-    hal_console_set_cursor_vis(1);
+    if get_is_splash_screen() == 0 {
+        hal_console_set_cursor_vis(1);
+    }
     if sel == 0 {
-        run_rot13_line();
-        if get_is_splash_screen() == 0 {
-            render_all_lines();
-        }
-    } else if sel == 1 {
         if get_is_splash_screen() == 0 {
             render_all_lines();
         }
         run_wordcount();
+    } else if sel == 1 {
+        run_rot13_line();
+        if get_is_splash_screen() == 0 {
+            render_all_lines();
+        }
     } else if sel == 2 {
         beautify_buffer();
     }
+}
+
+pub fn show_plugin_palette() {
+    let ctx = if get_is_splash_screen() != 0 {
+        PLUG_CTX_SPLASH
+    } else {
+        PLUG_CTX_EDITOR
+    };
+    show_plugin_palette_ctx(ctx);
 }
 
 const PLUG_LINES: [&str; 12] = [

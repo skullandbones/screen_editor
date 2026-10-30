@@ -1,0 +1,330 @@
+#
+  Screen Editor (SE.COM) - Algol 68 Linux Native Profile
+  Hardware Abstraction Layer (HAL): Console & Terminal I/O
+  Compliant with docs/UI_UX_DESIGN.md.
+#
+
+INT attr normal  = 0;
+INT attr inverse = 1;
+INT attr dim     = 2;
+INT attr bold    = 3;
+
+INT max dir files = 256;
+
+STRING esc = REPR 27;
+
+BOOL g resize pending := FALSE;
+
+INT cached native rows := 24;
+INT cached native cols := 80;
+
+INT out buf cap = 8192;
+[1:out buf cap] CHAR g out buf;
+INT g out len := 0;
+
+PROC hal console flush = VOID: (
+  IF g out len > 0 THEN
+    print(g out buf[1:g out len]);
+    g out len := 0
+  FI
+);
+
+PROC hal console putc = (CHAR c) VOID: (
+  IF g out len >= out buf cap THEN
+    hal console flush
+  FI;
+  g out len +:= 1;
+  g out buf[g out len] := c
+);
+
+PROC hal console puts = (STRING s) VOID: (
+  INT slen = UPB s;
+  FOR i FROM 1 TO slen DO
+    IF g out len >= out buf cap THEN
+      hal console flush
+    FI;
+    g out len +:= 1;
+    g out buf[g out len] := s[i]
+  OD
+);
+
+PROC hal console init = VOID: (
+  hal console puts(esc + "[0m" + esc + "[?25h" + esc + "[2J" + esc + "[H");
+  hal console flush
+);
+
+PROC hal console cleanup = VOID: (
+  hal console puts(esc + "[0m" + esc + "[?25h" + esc + "[2J" + esc + "[H");
+  hal console flush;
+  print((REPR 13, REPR 10, "Exiting SE. Returned to OS prompt.",
+         REPR 13, REPR 10))
+);
+
+PROC hal console clear = VOID: (
+  hal console puts(esc + "[2J" + esc + "[H")
+);
+
+PROC hal console clear eol = VOID: (
+  hal console puts(esc + "[K")
+);
+
+PROC hal console locate = (INT r, INT c) VOID: (
+  hal console puts(esc + "[" + whole(r, 0) + ";" + whole(c, 0) + "H")
+);
+
+PROC hal console set attr = (INT attr) VOID: (
+  IF attr = attr inverse THEN
+    hal console puts(esc + "[7m")
+  ELIF attr = attr dim THEN
+    hal console puts(esc + "[2m")
+  ELIF attr = attr bold THEN
+    hal console puts(esc + "[1m")
+  ELSE
+    hal console puts(esc + "[0m")
+  FI
+);
+
+PROC hal console set cursor vis = (INT vis) VOID: (
+  IF vis = 0 THEN
+    hal console puts(esc + "[?25l")
+  ELSE
+    hal console puts(esc + "[?25h")
+  FI
+);
+
+PROC hal console get native size = (REF INT r, REF INT c) VOID: (
+  STRING env lines = getenv("LINES");
+  STRING env cols = getenv("COLUMNS");
+  INT parsed rows := 0, parsed cols := 0;
+  IF UPB env lines > 0 THEN
+    FOR i FROM 1 TO UPB env lines DO
+      IF env lines[i] >= "0" AND env lines[i] <= "9" THEN
+        parsed rows := parsed rows * 10 + (ABS env lines[i] - ABS "0")
+      FI
+    OD
+  FI;
+  IF UPB env cols > 0 THEN
+    FOR i FROM 1 TO UPB env cols DO
+      IF env cols[i] >= "0" AND env cols[i] <= "9" THEN
+        parsed cols := parsed cols * 10 + (ABS env cols[i] - ABS "0")
+      FI
+    OD
+  FI;
+  IF parsed rows >= 10 AND parsed cols >= 40 THEN
+    cached native rows := parsed rows;
+    cached native cols := parsed cols
+  FI;
+  r := cached native rows;
+  c := cached native cols
+);
+
+PROC hal console get size = (REF INT r, REF INT c) VOID: (
+  IF screen mode OF g config = mode 80x24 THEN
+    r := rows 24;
+    c := cols 80
+  ELIF screen mode OF g config = mode 120x40 THEN
+    r := rows 40;
+    c := cols 120
+  ELSE
+    INT nr, nc;
+    hal console get native size(nr, nc);
+    IF nr < rows 24 THEN nr := rows 24 FI;
+    IF nc < cols 80 THEN nc := cols 80 FI;
+    r := nr;
+    c := nc
+  FI
+);
+
+PROC clean drive prefix = (STRING path) STRING: (
+  STRING p := clean trim(path);
+  IF UPB p >= 2 AND p[2] = ":" THEN
+    IF UPB p >= 3 AND (p[3] = "/" OR p[3] = "\") THEN
+      p[4:UPB p]
+    ELSE
+      p[3:UPB p]
+    FI
+  ELIF UPB p >= 3 AND p[1] >= "0" AND p[1] <= "9" AND p[2] = ":" THEN
+    p[3:UPB p]
+  ELIF UPB p >= 4 AND p[2] >= "0" AND p[2] <= "9" AND p[3] = ":" THEN
+    p[4:UPB p]
+  ELIF UPB p >= 4 AND ((p[1] >= "a" AND p[1] <= "z") OR
+                       (p[1] >= "A" AND p[1] <= "Z")) AND
+                      (p[2] >= "0" AND p[2] <= "9") AND p[3] = ":" THEN
+    p[4:UPB p]
+  ELIF UPB p >= 4 AND (p[1] >= "0" AND p[1] <= "9") AND
+                      ((p[2] >= "a" AND p[2] <= "z") OR
+                       (p[2] >= "A" AND p[2] <= "Z")) AND p[3] = ":" THEN
+    p[4:UPB p]
+  ELSE
+    p
+  FI
+);
+
+PROC hal storage file exists = (STRING path) BOOL: (
+  FILE f;
+  INT rc = open(f, path, stand in channel);
+  IF rc = 0 THEN
+    close(f);
+    TRUE
+  ELSE
+    STRING cp = clean drive prefix(path);
+    IF cp /= path AND UPB cp > 0 THEN
+      INT rc2 = open(f, cp, stand in channel);
+      IF rc2 = 0 THEN
+        close(f);
+        TRUE
+      ELSE
+        STRING up = str to upper(cp);
+        IF up /= cp THEN
+          INT rc3 = open(f, up, stand in channel);
+          IF rc3 = 0 THEN close(f); TRUE ELSE FALSE FI
+        ELSE
+          FALSE
+        FI
+      FI
+    ELSE
+      STRING up = str to upper(path);
+      IF up /= path THEN
+        INT rc3 = open(f, up, stand in channel);
+        IF rc3 = 0 THEN close(f); TRUE ELSE FALSE FI
+      ELSE
+        FALSE
+      FI
+    FI
+  FI
+);
+
+PROC hal storage get free kb = INT: 49152;
+
+# Setup non-blocking logical EOF, line end & page end handlers #
+on logical file end(stand in, (REF FILE f) BOOL: TRUE);
+BOOL g page end flag := FALSE;
+BOOL g line end flag := FALSE;
+INT g ungot raw byte := -1;
+on page end(stand in, (REF FILE f) BOOL: (g page end flag := TRUE; FALSE));
+on line end(stand in, (REF FILE f) BOOL: (g line end flag := TRUE; FALSE));
+
+PROC get raw byte = INT: (
+  IF g ungot raw byte >= 0 THEN
+    INT ret = g ungot raw byte;
+    g ungot raw byte := -1;
+    ret
+  ELSE
+    CHAR ch := REPR 0;
+    get(stand in, ch);
+    IF g page end flag THEN
+      g page end flag := FALSE;
+      IF ABS ch /= 0 THEN g ungot raw byte := ABS ch FI;
+      12
+    ELIF g line end flag THEN
+      g line end flag := FALSE;
+      IF ABS ch /= 0 THEN g ungot raw byte := ABS ch FI;
+      10
+    ELSE
+      ABS ch
+    FI
+  FI
+);
+
+PROC drain csi sequence = VOID: (
+  INT b := get raw byte;
+  WHILE b /= 0 AND (b < 64 OR b > 126) DO
+    b := get raw byte
+  OD
+);
+
+PROC hal keyboard get key = INT: (
+  hal console flush;
+  INT b0 := 0;
+  WHILE b0 = 0 DO
+    b0 := get raw byte
+  OD;
+
+  IF b0 = key bs alt THEN
+    key bs
+  ELIF b0 = 10 THEN
+    key enter
+  ELIF b0 /= key esc THEN
+    b0
+  ELSE
+    INT b1 = get raw byte;
+    IF b1 = 0 THEN
+      key esc
+    ELIF b1 = ABS "<" OR b1 = ABS "t" OR b1 = ABS "T" THEN
+      key ctrl t
+    ELIF b1 = ABS ">" OR b1 = ABS "b" OR b1 = ABS "B" THEN
+      key ctrl g
+    ELIF b1 = ABS "[" THEN
+      INT b2 := get raw byte;
+      IF b2 = 0 THEN
+        0
+      ELIF b2 = ABS "A" THEN
+        key up
+      ELIF b2 = ABS "B" THEN
+        key down
+      ELIF b2 = ABS "C" THEN
+        key right
+      ELIF b2 = ABS "D" THEN
+        key left
+      ELIF b2 = ABS "H" THEN
+        key home
+      ELIF b2 = ABS "F" THEN
+        key end
+      ELIF b2 = ABS "L" OR b2 = ABS "@" THEN
+        key ins
+      ELIF (b2 >= ABS "0" AND b2 <= ABS "9") OR b2 = ABS ";" THEN
+        INT prefix := 0;
+        INT modifier := 0;
+        BOOL in mod := FALSE;
+        WHILE (b2 >= ABS "0" AND b2 <= ABS "9") OR b2 = ABS ";" DO
+          IF b2 = ABS ";" THEN
+            in mod := TRUE
+          ELIF NOT in mod THEN
+            prefix := prefix * 10 + (b2 - ABS "0")
+          ELSE
+            modifier := modifier * 10 + (b2 - ABS "0")
+          FI;
+          b2 := get raw byte
+        OD;
+
+        IF b2 = ABS "~" THEN
+          IF prefix = 1 OR prefix = 7 THEN key home
+          ELIF prefix = 2 THEN key ins
+          ELIF prefix = 3 THEN key del
+          ELIF prefix = 4 OR prefix = 8 THEN key end
+          ELIF prefix = 5 THEN key pgup
+          ELIF prefix = 6 THEN key pgdn
+          ELSE 0 FI
+        ELIF b2 = ABS "A" THEN key up
+        ELIF b2 = ABS "B" THEN key down
+        ELIF b2 = ABS "C" THEN key right
+        ELIF b2 = ABS "D" THEN key left
+        ELIF b2 = ABS "L" OR b2 = ABS "@" THEN key ins
+        ELIF b2 = ABS "H" THEN
+          IF modifier = 5 THEN key ctrl t ELSE key home FI
+        ELIF b2 = ABS "F" THEN
+          IF modifier = 5 THEN key ctrl g ELSE key end FI
+        ELSE
+          IF NOT (b2 >= 64 AND b2 <= 126) THEN drain csi sequence FI;
+          0
+        FI
+      ELSE
+        IF NOT (b2 >= 64 AND b2 <= 126) THEN drain csi sequence FI;
+        0
+      FI
+    ELIF b1 = ABS "O" THEN
+      INT b2 := get raw byte;
+      IF b2 = ABS "A" THEN key up
+      ELIF b2 = ABS "B" THEN key down
+      ELIF b2 = ABS "C" THEN key right
+      ELIF b2 = ABS "D" THEN key left
+      ELIF b2 = ABS "H" THEN key home
+      ELIF b2 = ABS "F" THEN key end
+      ELSE 0 FI
+    ELSE
+      # Trailing character arrived after standalone ESC #
+      g ungot raw byte := b1;
+      key esc
+    FI
+  FI
+);

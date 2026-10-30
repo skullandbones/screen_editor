@@ -39,6 +39,7 @@ cpm_fcb_t g_cpm_fcb;
 uint16_t g_active_line_len = 0;
 uint16_t g_active_line_row = 0;
 uint8_t  g_active_line_valid = 0;
+uint8_t  g_active_line_dirty = 0;
 uint16_t g_cur_doc_row = 0;
 uint16_t g_doc_total_lines = 0;
 uint8_t  g_doc_modified = 0;
@@ -54,6 +55,7 @@ void buffer_init(void)
     g_active_line_len = 0;
     g_active_line_row = 0;
     g_active_line_valid = 0;
+    g_active_line_dirty = 0;
     g_cur_doc_row = 0;
     g_doc_total_lines = 0;
     g_doc_modified = 0;
@@ -113,7 +115,7 @@ void checkout_active_line(uint16_t line_idx)
         return;
     }
 
-    if (g_active_line_valid) {
+    if (g_active_line_valid && g_active_line_dirty) {
         commit_active_line();
     }
 
@@ -122,18 +124,22 @@ void checkout_active_line(uint16_t line_idx)
                                              MAX_ACTIVE_PAYLOAD);
     g_active_line_buf[g_active_line_len] = '\0';
     g_active_line_valid = 1;
+    g_active_line_dirty = 0;
 }
 
 void commit_active_line(void)
 {
     uint16_t slot_id;
 
-    if (!g_active_line_valid) {
+    if (!g_active_line_valid || !g_active_line_dirty) {
+        g_active_line_valid = 0;
+        g_active_line_dirty = 0;
         return;
     }
 
     if (g_active_line_row >= g_doc_total_lines) {
         g_active_line_valid = 0;
+    g_active_line_dirty = 0;
         return;
     }
 
@@ -149,11 +155,13 @@ void commit_active_line(void)
     }
 
     g_active_line_valid = 0;
+    g_active_line_dirty = 0;
 }
 
 void invalidate_active_line(void)
 {
     g_active_line_valid = 0;
+    g_active_line_dirty = 0;
     g_active_line_len = 0;
     g_active_line_buf[0] = '\0';
 }

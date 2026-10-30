@@ -305,8 +305,10 @@ class Editor:
         """Prompt for line number in Tier 2 modal and jump cursor."""
         ans = self.modal.show_input(
             title="Goto Line",
-            desc="Enter target line number to jump to",
+            desc="Enter line number to jump to",
             label="Goto line:",
+            max_len=5,
+            options_text="[Enter]=Goto Line     [ESC]=Cancel",
         )
         if ans and ans.strip().isdigit():
             target_line = int(ans.strip())
@@ -420,12 +422,11 @@ class Editor:
 
     def action_replace(self):
         """Search and replace prompt workflow."""
-        find_q = self.modal.show_input(
-            title="Search and Replace",
-            desc="Enter search string to match",
-            label="Find:",
+        find_q, case_sens = self.modal.show_find_dialog(
             initial_text=self.search_query,
+            initial_case_sensitive=self.case_sensitive,
         )
+        self.case_sensitive = case_sens
         if not find_q:
             return
         self.search_query = find_q
@@ -436,7 +437,7 @@ class Editor:
             desc="Enter replacement text to substitute for match",
             label="Replace with:",
             initial_text=self.replace_query,
-            options_text="[Enter]=Confirm      [ESC]=Cancel",
+            options_text="[Enter]=Replace     [ESC]=Cancel",
         )
         if rep_q is None:
             return
@@ -460,30 +461,44 @@ class Editor:
         )
 
     def action_help(self):
-        """Display full-screen Help workspace (17 lines, 70 cols)."""
+        """Display canonical 22-line Help workspace (Section 7.3, 15.6)."""
         lines = [
-            "SE - EDITOR MODE KEYS".center(70),
-            "",
-            "  Cursor Navigation:".ljust(38) + "Block Operations:",
-            "    Arrow Keys / Arrows / ANSI VT100".ljust(38)
-            + "Ctrl+B: Toggle Block",
-            "    Ctrl+A / Ctrl+E: Home / End".ljust(38)
-            + "Ctrl+C: Copy Block to Cursor",
-            "    Ctrl+T / Ctrl+G: Top / Bottom".ljust(38)
-            + "Ctrl+X: Move Block to Cursor",
-            "    PgUp / PgDn : Page Up / Down".ljust(38)
-            + "Ctrl+D: Delete Block",
-            "",
-            "  Search & Replace:".ljust(38) + "File & System:",
-            "    Ctrl+F: Find Text".ljust(38) + "Ctrl+S: Save File",
-            "    Ctrl+N: Find Next".ljust(38) + "Ctrl+O: Open File",
-            "    Ctrl+R: Search and Replace".ljust(38) + "Ctrl+Q: Safe Quit",
-            "    Ctrl+L: Goto Line Number".ljust(38) + "Ctrl+P: Plugin Palette",
-            "    Ctrl+Y: Beautify Source Code".ljust(38)
-            + "ESC   : Splash Screen",
-            "",
-            "Press any key to continue".center(70),
-            "",
+            "=",
+            "                               EDITOR MODE KEYS",
+            "=",
+            "  FILE & SYSTEM:",
+            "    Ctrl+O           Open file screen        "
+            "Ctrl+S          Save file screen",
+            "    Ctrl+W           Close file to splash    "
+            "Ctrl+Q          Quit to OS",
+            "    Ctrl+K           Help / Solidify block   "
+            "Ctrl+P          Plugins pop-up",
+            "    Ctrl+Z           Plugin Manager          "
+            "Ctrl+Y          Beautify text",
+            "  NAVIGATION & SEARCH:",
+            "    Arrow Keys       Move Up/Down/Left/Right "
+            "Ctrl+A / Home   Start of line",
+            "    Ctrl+U / PgUp    Page Up                 "
+            "Ctrl+E / End    End of line",
+            "    Ctrl+V / PgDn    Page Down               "
+            "Ctrl+T / ^Home  Top of file",
+            "    Ctrl+L           Goto line number        "
+            "Ctrl+G / ^End   Bottom of file",
+            "    Ctrl+F           Find text               "
+            "Ctrl+N          Find next",
+            "    Ctrl+R           Search and Replace      "
+            "Ctrl+I / Tab    Toggle find case",
+            "  EDITING & BLOCK:",
+            "    Insert           Toggle Insert/Overwrite "
+            "Enter           New line / Lock",
+            "    ASCII 32..126    Insert/Overwrite text   "
+            "Backspace       Delete left / join",
+            "    Delete / Ctrl+D  Delete char or block    "
+            "Ctrl+B          Start/Toggle block",
+            "    Ctrl+C / Ctrl+X  Copy / Move block       "
+            "ESC             Clear block",
+            "-",
+            "                          Press any key to continue",
         ]
         geom = f"{self.terminal.cols}x{self.terminal.rows}"
         self.renderer.render_centered_workspace(
@@ -534,10 +549,10 @@ class Editor:
         input_text = initial_text
         cursor_pos = len(input_text)
         page_idx = 0
+        hl_active = False
+        hl_index = 0
         fmt_cpm = self.buffer.format_cpm
         geometry_str = f"{self.terminal.cols}x{self.terminal.rows}"
-        if geometry_str not in ("80x24", "120x40"):
-            geometry_str = "80x24"
 
         need_full_render = True
         all_entries: List[str] = []
@@ -548,12 +563,24 @@ class Editor:
             if self.terminal.resized:
                 self.terminal.update_geometry()
                 geometry_str = f"{self.terminal.cols}x{self.terminal.rows}"
-                if geometry_str not in ("80x24", "120x40"):
-                    geometry_str = "80x24"
                 need_full_render = True
 
-            num_cols = 7 if self.terminal.cols >= 120 else 5
-            grid_rows = 28 if self.terminal.rows >= 40 else 12
+            rule_w = max(78, self.terminal.cols - 2)
+            if self.terminal.cols < 100:
+                num_cols = 5
+            elif self.terminal.cols < 120:
+                num_cols = 5
+            elif self.terminal.cols < 160:
+                num_cols = 7
+            else:
+                num_cols = min(10, max(5, (rule_w - 2) // 20))
+
+            max_rows = (
+                (self.terminal.rows - 12) if self.terminal.rows > 26 else 12
+            )
+            if self.terminal.rows >= 40 and max_rows < 28:
+                max_rows = 28
+            grid_rows = max_rows
             page_capacity = num_cols * grid_rows
 
             if need_full_render:
@@ -576,6 +603,8 @@ class Editor:
                     buf=self.buffer,
                     format_cpm=fmt_cpm,
                     geometry_str=geometry_str,
+                    hl_active=hl_active,
+                    hl_index=hl_index,
                 )
                 need_full_render = False
             else:
@@ -584,6 +613,7 @@ class Editor:
                     input_text=input_text,
                     cursor_pos=cursor_pos,
                     grid_rows=grid_rows,
+                    hl_active=hl_active,
                 )
 
             key = self.terminal.get_key()
@@ -592,7 +622,58 @@ class Editor:
 
             if key == KEY_ESC:
                 return None
-            elif key == KEY_ENTER:
+            elif key == KEY_TAB:
+                if all_entries:
+                    hl_active = not hl_active
+                    if hl_active:
+                        hl_index = 0
+                        start_idx = page_idx * page_capacity
+                        if start_idx + hl_index < len(all_entries):
+                            input_text = all_entries[start_idx + hl_index]
+                            cursor_pos = len(input_text)
+                    need_full_render = True
+                continue
+
+            if hl_active:
+                start_idx = page_idx * page_capacity
+                page_files_len = min(
+                    page_capacity, len(all_entries) - start_idx
+                )
+                prev_hl = hl_index
+                if key == KEY_LEFT and hl_index > 0:
+                    hl_index -= 1
+                elif key == KEY_RIGHT and hl_index + 1 < page_files_len:
+                    hl_index += 1
+                elif key == KEY_UP and hl_index >= num_cols:
+                    hl_index -= num_cols
+                elif key == KEY_DOWN and hl_index + num_cols < page_files_len:
+                    hl_index += num_cols
+
+                if hl_index != prev_hl:
+                    input_text = all_entries[start_idx + hl_index]
+                    cursor_pos = len(input_text)
+                    need_full_render = True
+                    continue
+
+                if key != KEY_ENTER:
+                    if key in (KEY_PGUP, KEY_CTRL_U):
+                        if page_idx > 0:
+                            page_idx -= 1
+                            hl_index = 0
+                            need_full_render = True
+                    elif key in (KEY_PGDN, KEY_CTRL_V):
+                        if (page_idx + 1) * page_capacity < len(all_entries):
+                            page_idx += 1
+                            hl_index = 0
+                            need_full_render = True
+                    elif 32 <= key <= 126:
+                        hl_active = False
+                        input_text += chr(key)
+                        cursor_pos = len(input_text)
+                        need_full_render = True
+                    continue
+
+            if key == KEY_ENTER:
                 cleaned = input_text.strip()
                 if not cleaned:
                     continue
@@ -626,15 +707,30 @@ class Editor:
                 )
                 if os.path.isdir(target):
                     current_dir = target
-                    input_text = ""
-                    cursor_pos = 0
+                    try:
+                        os.chdir(current_dir)
+                    except OSError:
+                        pass
                     page_idx = 0
+                    hl_index = 0
+                    all_entries = self._get_dir_entries(
+                        current_dir, filter_pattern
+                    )
+                    if hl_active and all_entries:
+                        input_text = all_entries[0]
+                    else:
+                        input_text = ""
+                    cursor_pos = len(input_text)
                     need_full_render = True
                     continue
                 if mode in ("open", "insert") and not os.path.isfile(target):
                     self.modal.show_file_not_found(cleaned)
                     need_full_render = True
                     continue
+                try:
+                    os.chdir(current_dir)
+                except OSError:
+                    pass
                 return (target, fmt_cpm)
             elif key == KEY_PGUP or key == KEY_CTRL_U:
                 if page_idx > 0:
@@ -655,13 +751,13 @@ class Editor:
                 cursor_pos = 0
             elif key in (KEY_END, KEY_CTRL_E):
                 cursor_pos = len(input_text)
-            elif key == KEY_BACKSPACE:
+            elif key in (KEY_BACKSPACE, KEY_DELETE):
                 if cursor_pos > 0:
                     input_text = (
                         input_text[: cursor_pos - 1] + input_text[cursor_pos:]
                     )
                     cursor_pos -= 1
-            elif key in (KEY_DELETE, KEY_CTRL_D):
+            elif key == KEY_CTRL_D:
                 if cursor_pos < len(input_text):
                     input_text = (
                         input_text[:cursor_pos] + input_text[cursor_pos + 1 :]
@@ -866,7 +962,7 @@ class Editor:
         """Display Tier 1 About screen workspace."""
         lines = [
             "SE - Screen Editor",
-            "version 1.1.6 (2026-10-26) (Python)",
+            "version 1.1.7 (2026-10-27) (Python)",
             "by Dean Jenkins",
             "",
             "Google Antigravity 2.26.0 & Gemini 3.8 FLASH",

@@ -58,55 +58,58 @@ class UIRenderer:
         fmt_str = "CP/M " if buf.format_cpm else "Linux"
         fmt_field = f" {fmt_str} |"
 
-        # Field 4 (Help Hint / Context, 18 chars)
+        # Field 4 (Dynamic Context / Mode, 18 chars: 15 chars content + ' |')
         if not is_editor:
             help_field = "                 |"
+        elif buf.block_active == 1:
+            r1, c1, r2, c2 = buf.get_normalized_block()
+            if r1 == r2:
+                chars = c2 - c1
+                unit = "char" if chars == 1 else "chars"
+                metric = f"Sel: {chars} {unit}"
+            else:
+                lines_spanned = r2 - r1 + (1 if c2 > 0 else 0)
+                unit = "line" if lines_spanned == 1 else "lines"
+                metric = f"Sel: {lines_spanned} {unit}"
+            help_field = f" {metric:<15.15} |"
+        elif buf.block_active == 2:
+            r1, c1, r2, c2 = buf.get_normalized_block()
+            if r1 == r2:
+                chars = c2 - c1
+                if chars >= 100:
+                    metric = f"Block: {chars}c"
+                else:
+                    unit = "char" if chars == 1 else "chars"
+                    metric = f"Block: {chars} {unit}"
+            else:
+                lines_spanned = r2 - r1 + (1 if c2 > 0 else 0)
+                if lines_spanned >= 100:
+                    metric = f"Block: {lines_spanned}L"
+                else:
+                    unit = "line" if lines_spanned == 1 else "lines"
+                    metric = f"Block: {lines_spanned} {unit}"
+            help_field = f" {metric:<15.15} |"
+        elif buf.pan_col > 0:
+            metric = f"[Pan +{buf.pan_col}]"
+            help_field = f" {metric:<15.15} |"
         elif getattr(buf, "overwrite_mode", False):
             help_field = " Overwrite mode  |"
         else:
             help_field = " ^K: Editor keys |"
 
-        # Cursor, pan position, and block mode field (Field 5)
+        # Field 5 (Fixed Cursor Coordinates, 24 chars: 22 chars content + ' |')
         cur_line = buf.cursor_row + 1
         tot_lines = buf.total_lines
         cur_col = buf.get_visual_col()
-        pan_str = f" [Pan +{buf.pan_col}]" if buf.pan_col > 0 else ""
-        if buf.block_active == 1:
-            blk_str = " [SEL]"
-        elif buf.block_active == 2:
-            blk_str = " [BLK LOCK]"
-        else:
-            blk_str = ""
-
         pos_field = (
             f" Line {cur_line:>4}/{tot_lines:<4} "
-            f"Col {cur_col:<3}{pan_str}{blk_str} |"
+            f"Col {cur_col:<3} |"
         )
 
         # Assemble full status bar content
         core = (
             f"{name_field}{geom_field}{fmt_field}{help_field}{pos_field}"
         )
-
-        # In 80-col mode with mode flags, compact column spacing if needed
-        if len(core) > cols and (pan_str or blk_str):
-            compact_pos = (
-                f" Line {cur_line}/{tot_lines} "
-                f"Col {cur_col}{pan_str}{blk_str} |"
-            )
-            compact_geom = f" {geometry_str} |"
-            compact_core = (
-                f"{name_field}{compact_geom}{fmt_field}"
-                f"{help_field}{compact_pos}"
-            )
-            if len(compact_core) > cols:
-                max_n = max(4, 14 - (len(compact_core) - cols))
-                short_name = f"| {raw_name:<{max_n}.{max_n}} |"
-                compact_core = (
-                    f"{short_name}{compact_geom}{fmt_field}"
-                    f"{help_field}{compact_pos}"
-                )
-            core = compact_core
 
         # Pad or center across terminal width
         if len(core) < cols:
@@ -268,8 +271,11 @@ class UIRenderer:
         content_h = len(lines)
         is_splash = any("Active Screen :" in ln for ln in lines)
         is_about = any("by Dean Jenkins" in ln for ln in lines)
+        is_help = any("EDITOR MODE KEYS" in ln for ln in lines)
         if is_splash:
             content_w = 40
+        elif is_help:
+            content_w = 78
         else:
             content_w = max((len(ln) for ln in lines), default=0)
         top_row, left_col = compute_centering(
@@ -291,19 +297,23 @@ class UIRenderer:
             if 0 <= content_idx < content_h:
                 line_str = lines[content_idx]
                 if line_str:
-                    if is_about:
-                        left_pad = max(0, (cols - 1 - len(line_str)) // 2)
-                        line_col = 2 + left_pad
+                    if line_str in ("=", "-"):
+                        self.term.locate(screen_r, 2)
+                        self.term.write(line_str * max(1, cols - 1))
                     else:
-                        line_col = left_col
-                    self.term.locate(screen_r, line_col)
-                    self.term.write(line_str)
-                    if any(
-                        p in line_str
-                        for p in ("Enter choice:", "Enter option:")
-                    ):
-                        prompt_row = screen_r
-                        prompt_col = line_col + len(line_str)
+                        if is_about:
+                            left_pad = max(0, (cols - 1 - len(line_str)) // 2)
+                            line_col = 2 + left_pad
+                        else:
+                            line_col = left_col
+                        self.term.locate(screen_r, line_col)
+                        self.term.write(line_str)
+                        if any(
+                            p in line_str
+                            for p in ("Enter choice:", "Enter option:")
+                        ):
+                            prompt_row = screen_r
+                            prompt_col = line_col + len(line_str)
                 self.term.clear_eol()
 
         # Bottom row status bar (blank Field 4 on non-editor screens)
@@ -332,6 +342,8 @@ class UIRenderer:
         buf: DocumentBuffer,
         format_cpm: bool = True,
         geometry_str: str = "80x24",
+        hl_active: bool = False,
+        hl_index: int = 0,
     ):
         """
         Render full-screen Tier 1 Directory Browser workspace.
@@ -341,10 +353,31 @@ class UIRenderer:
         rows = self.term.rows
         body_rows = rows - 1
 
-        num_cols = 7 if cols >= 120 else 5
-        col_width = 16 if cols >= 120 else 15
-        grid_rows = 28 if rows >= 40 else 12
-        rule_width = min(cols - 2, 108 if cols >= 120 else 68)
+        rule_width = max(78, cols - 2)
+
+        if cols < 100:
+            num_cols = 5
+            col_width = 15
+        elif cols < 120:
+            num_cols = 5
+            col_width = (rule_width - 2) // 5
+        elif cols < 160:
+            num_cols = 7
+            col_width = max(16, (rule_width - 2) // 7)
+        else:
+            num_cols = min(10, max(5, (rule_width - 2) // 20))
+            col_width = (rule_width - 2) // num_cols
+
+        grid_w = num_cols * col_width
+        left_pad = (
+            max(2, (rule_width - grid_w) // 2) if rule_width > grid_w else 2
+        )
+        self._browser_left_pad = left_pad
+
+        max_rows = (rows - 12) if rows > 26 else 12
+        if rows >= 40 and max_rows < 28:
+            max_rows = 28
+        grid_rows = max_rows
         page_capacity = num_cols * grid_rows
 
         mode_titles = {
@@ -353,50 +386,73 @@ class UIRenderer:
             "insert": "INSERT FILE",
             "save_block": "SAVE BLOCK",
         }
-        title_mode = mode_titles.get(mode, "DIRECTORY")
-        dir_label = os.path.basename(current_dir) or current_dir
-        title_str = f"{title_mode} (DIRECTORY - {dir_label}/)"
-        if len(title_str) > rule_width:
-            title_str = title_str[: rule_width - 4] + "...)"
+        title_mode = mode_titles.get(mode, "OPEN FILE")
+        title_str = f"{title_mode} (DIRECTORY - {current_dir})"
+        if len(title_str) > rule_width - 4:
+            title_str = title_str[: max(10, rule_width - 8)] + "...)"
 
         hr_eq = "=" * rule_width
         hr_dash = "-" * rule_width
-        title_centered = title_str.center(rule_width)
+
+        tlen = len(title_str)
+        title_spaces = (
+            max(1, ((cols - tlen) // 2) - 1) if cols > tlen + 2 else 1
+        )
+        title_line = " " * title_spaces + f"[1m{title_str}[0m"
 
         start_idx = page_idx * page_capacity
         page_files = files[start_idx : start_idx + page_capacity]
+        actual_grid_rows = (
+            (len(page_files) + num_cols - 1) // num_cols if page_files else 0
+        )
+        pad_str = " " * left_pad
+        max_text = max(1, col_width - 2)
 
         grid_lines = []
-        for r in range(grid_rows):
-            r_files = page_files[r * num_cols : (r + 1) * num_cols]
-            if r_files:
-                line_items = [
-                    f[: col_width - 1].ljust(col_width) for f in r_files
-                ]
-                grid_lines.append("  " + "".join(line_items).rstrip())
-            elif r == 0 and not files:
-                grid_lines.append("  [No files found on current drive]")
-            else:
-                grid_lines.append("")
+        if not page_files:
+            grid_lines.append(pad_str + "  (No matching files found)")
+        else:
+            for r in range(actual_grid_rows):
+                r_files = page_files[r * num_cols : (r + 1) * num_cols]
+                line_parts = []
+                for c, f in enumerate(r_files):
+                    item_idx = r * num_cols + c
+                    if len(f) > max_text:
+                        if f.endswith("/"):
+                            trunc_f = f[: max_text - 1] + "/"
+                        else:
+                            trunc_f = f[:max_text]
+                    else:
+                        trunc_f = f
+                    cell_text = trunc_f.ljust(max_text)
+                    if hl_active and item_idx == hl_index:
+                        bar = f"[7m{cell_text}[0m  "
+                    else:
+                        bar = f"{cell_text}  "
+                    line_parts.append(bar)
+                grid_lines.append(
+                    pad_str + "  " + "".join(line_parts).rstrip()
+                )
 
         if mode in ("save", "save_block"):
-            fmt_str = "CP/M" if format_cpm else "Linux"
-            if page_count > 1:
-                info_line = (
-                    f"  [Page {page_idx + 1}/{page_count}]"
-                    f"  <PgUp>/<PgDn>=Page   "
-                    f"Format: [{fmt_str}]   [^F]=Toggle Format"
-                )
-            else:
-                info_line = f"  Format: [{fmt_str}]   [^F]=Toggle Format"
+            fmt_str = "Linux" if not format_cpm else "CP/M"
+            fmt_line = pad_str + f"  Format: [{fmt_str}]   [^F]=Toggle Format"
         else:
-            if page_count > 1:
-                info_line = (
-                    f"  [Page {page_idx + 1}/{page_count}]"
-                    f"  <PgUp>/<PgDn>=Page"
-                )
-            else:
-                info_line = ""
+            fmt_line = ""
+
+        if page_count > 1:
+            page_line = (
+                pad_str
+                + f"  [Page {page_idx + 1}/{page_count}]  <PgUp>/<PgDn>=Page"
+            )
+        else:
+            page_line = ""
+
+        esc_line = (
+            pad_str
+            + "  [ESC]=Cancel  Enter [path/][pattern] to list "
+            "(e.g. src/, *.c, *.txt)"
+        )
 
         verb_map = {
             "open": "open",
@@ -405,27 +461,36 @@ class UIRenderer:
             "save_block": "save",
         }
         verb = verb_map.get(mode, "open")
-        prompt_prefix = f"  Enter filename to {verb}: ["
-        box_width = min(30, max(12, cols - len(prompt_prefix) - 6))
+        prompt_plain = pad_str + f"  Enter filename to {verb}: ["
+        prompt_prefix = (
+            pad_str + f"  \x1b[7mEnter filename to {verb}:\x1b[0m ["
+        )
+        avail_box = cols - len(prompt_plain) - 32
+        box_width = min(45, max(20, avail_box))
         offset = max(0, cursor_pos - box_width + 1)
         visible_text = input_text[offset : offset + box_width].ljust(box_width)
-        prompt_line = f"{prompt_prefix} {visible_text} ]"
-
-        esc_line = (
-            "  [ESC]=Cancel  [d:][u:][pattern] to list (e.g. B:, C1:, *.TXT)"
+        mode_hint = (
+            "  [TAB]=Edit Name  [Enter]=OK"
+            if hl_active
+            else "  [TAB]=Select File"
         )
+        prompt_line = f"{prompt_prefix}{visible_text}]{mode_hint}"
 
-        content = (
-            [hr_eq, title_centered, hr_eq]
-            + grid_lines
-            + [info_line, hr_dash, esc_line, prompt_line]
-        )
+        content = [hr_eq, title_line, hr_eq] + grid_lines + ["", hr_dash]
+        if page_count > 1:
+            content.append(page_line)
+        if mode in ("save", "save_block"):
+            content.append(fmt_line)
+        content.append(esc_line)
+        content.append(prompt_line)
 
         content_h = len(content)
         top_row = max(1, (body_rows - content_h) // 2 + 1)
         prompt_screen_row = top_row + content_h - 1
+        self._browser_prompt_row = prompt_screen_row
+
         cursor_offset = cursor_pos - offset
-        prompt_cursor_col = len(prompt_prefix) + cursor_offset + 3
+        prompt_cursor_col = len(prompt_plain) + cursor_offset + 2
 
         for screen_r in range(1, body_rows + 1):
             self.term.locate(screen_r, 1)
@@ -440,8 +505,11 @@ class UIRenderer:
         self.render_status_bar(
             buf, geometry_str=geometry_str, is_editor=False
         )
-        self.term.locate(prompt_screen_row, prompt_cursor_col)
-        self.term.show_cursor()
+        if hl_active:
+            self.term.hide_cursor()
+        else:
+            self.term.locate(prompt_screen_row, prompt_cursor_col)
+            self.term.show_cursor()
         self.term.flush()
 
     def render_directory_prompt(
@@ -450,20 +518,15 @@ class UIRenderer:
         input_text: str,
         cursor_pos: int,
         grid_rows: Optional[int] = None,
+        hl_active: bool = False,
     ):
         """
         Redraw only prompt row and update hardware cursor in-place,
         avoiding full-screen redraws on typing per Section 7.10.
         """
         cols = self.term.cols
-        rows = self.term.rows
-        body_rows = rows - 1
-        if grid_rows is None:
-            grid_rows = 28 if rows >= 40 else 12
-
-        content_h = 3 + grid_rows + 4
-        top_row = max(1, (body_rows - content_h) // 2 + 1)
-        prompt_screen_row = top_row + content_h - 1
+        left_pad = getattr(self, "_browser_left_pad", 2)
+        pad_str = " " * left_pad
 
         verb_map = {
             "open": "open",
@@ -472,18 +535,33 @@ class UIRenderer:
             "save_block": "save",
         }
         verb = verb_map.get(mode, "open")
-        prompt_prefix = f"  Enter filename to {verb}: ["
-        box_width = min(30, max(12, cols - len(prompt_prefix) - 6))
+        prompt_plain = pad_str + f"  Enter filename to {verb}: ["
+        prompt_prefix = (
+            pad_str + f"  \x1b[7mEnter filename to {verb}:\x1b[0m ["
+        )
+        avail_box = cols - len(prompt_plain) - 32
+        box_width = min(45, max(20, avail_box))
         offset = max(0, cursor_pos - box_width + 1)
         visible_text = input_text[offset : offset + box_width].ljust(box_width)
-        prompt_line = f"{prompt_prefix} {visible_text} ]"
+        mode_hint = (
+            "  [TAB]=Edit Name  [Enter]=OK"
+            if hl_active
+            else "  [TAB]=Select File"
+        )
+        prompt_line = f"{prompt_prefix}{visible_text}]{mode_hint}"
 
         cursor_offset = cursor_pos - offset
-        prompt_cursor_col = len(prompt_prefix) + cursor_offset + 3
+        prompt_cursor_col = len(prompt_plain) + cursor_offset + 2
+        prompt_screen_row = getattr(
+            self, "_browser_prompt_row", self.term.rows - 2
+        )
 
         self.term.locate(prompt_screen_row, 1)
         self.term.write("~" + prompt_line)
         self.term.clear_eol()
-        self.term.locate(prompt_screen_row, prompt_cursor_col)
+        if hl_active:
+            self.term.hide_cursor()
+        else:
+            self.term.locate(prompt_screen_row, prompt_cursor_col)
+            self.term.show_cursor()
         self.term.flush()
-

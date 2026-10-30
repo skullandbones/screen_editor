@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
-pub const SE_VERSION_STR: &str = "v1.1.6";
+pub const SE_VERSION_STR: &str = "v1.1.7";
 
 pub const COLS_80: u8 = 80;
 pub const ROWS_24: u8 = 24;
@@ -24,7 +24,7 @@ pub const MODE_NATIVE: u8 = 2;
 
 pub const MAX_LINE_CHARS: usize = 1000;
 pub const MAX_INPUT_LINE_CHARS: usize = 1000;
-pub const MAX_FILENAME_LEN: usize = 64;
+pub const MAX_FILENAME_LEN: usize = 256;
 
 pub const KEY_CTRL_A: u8 = 0x01;
 pub const KEY_CTRL_B: u8 = 0x02;

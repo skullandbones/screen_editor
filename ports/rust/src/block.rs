@@ -97,12 +97,6 @@ pub fn solidify_block() {
             bs.block_mode = BLOCK_MODE_SOLIDIFIED;
         }
         normalize_block_bounds();
-        let bs = *blk_state().lock().unwrap();
-        if bs.norm_start_row == bs.norm_end_row
-            && bs.norm_start_col == bs.norm_end_col
-        {
-            cancel_block();
-        }
     }
 }
 
@@ -195,7 +189,15 @@ pub fn get_selected_text() -> Option<String> {
         return None;
     }
     let (sr, sc, er, ec) = get_norm_bounds();
-    let cr = get_cur_pos().0;
+    let (cr, cc) = get_cur_pos();
+    if cr < sr
+        || cr > er
+        || (cr == sr && cc < sc)
+        || (cr == er && cc > ec)
+    {
+        cancel_block();
+        return None;
+    }
     pack_line(cr);
 
     let line = get_line_bytes(sr);

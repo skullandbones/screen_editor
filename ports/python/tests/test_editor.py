@@ -143,9 +143,9 @@ class TestEditor(unittest.TestCase):
         )
 
     def test_modal_dialog_framing_layout(self):
-        """Step 5: Verify modal dialog framing and 8-row height (Bug 2.7.6)."""
+        """Step 5: Verify modal dialog framing and 7-row height (Bug 2.7.6)."""
         print(
-            "[*] Step 5: Testing modal dialog framing and 8-row layout...",
+            "[*] Step 5: Testing modal dialog framing and 7-row layout...",
             flush=True,
         )
         captured_boxes = []
@@ -162,11 +162,11 @@ class TestEditor(unittest.TestCase):
         )
         self.assertEqual(ans, "y")
         self.assertEqual(len(captured_boxes), 1)
-        _, _, _, lines = captured_boxes[0]
-        # 6 lines + 2 borders = 8 rows total
-        self.assertEqual(len(lines), 6)
-        self.assertEqual(lines[4], "")  # Empty row before options
-        self.assertIn("[Y]es", lines[5])
+        _, _, width, lines = captured_boxes[0]
+        # 5 lines + 2 borders = 7 rows total, 50 cols wide
+        self.assertEqual(width, 50)
+        self.assertEqual(len(lines), 5)
+        self.assertIn("[Y]es", lines[4])
 
         # Test show_input (Archetype C)
         captured_boxes.clear()
@@ -176,13 +176,13 @@ class TestEditor(unittest.TestCase):
         )
         self.assertEqual(res, "")
         self.assertEqual(len(captured_boxes), 1)
-        _, _, _, lines = captured_boxes[0]
-        self.assertEqual(len(lines), 6)
-        self.assertEqual(lines[4], "")  # Empty row before options
-        self.assertIn("[Enter]=Confirm", lines[5])
+        _, _, width, lines = captured_boxes[0]
+        self.assertEqual(width, 50)
+        self.assertEqual(len(lines), 5)
+        self.assertIn("[Enter]=Confirm", lines[4])
 
         print(
-            "[+] Step 5: Modal dialog framing and 8-row layout verified.",
+            "[+] Step 5: Modal dialog framing and 7-row layout verified.",
             flush=True,
         )
 
@@ -375,8 +375,7 @@ class TestEditor(unittest.TestCase):
 
         status_texts = [w for w in written if not w.startswith("\x1b")]
         self.assertEqual(len(status_texts[0]), 80)
-        self.assertIn("^K: Editor keys |", status_texts[0])
-        self.assertIn("[SEL]", status_texts[0])
+        self.assertIn("| Sel: 5 chars    |", status_texts[0])
 
         # Multi-line selection (dynamic follows cursor)
         written.clear()
@@ -387,8 +386,7 @@ class TestEditor(unittest.TestCase):
 
         status_texts_multi = [w for w in written if not w.startswith("\x1b")]
         self.assertEqual(len(status_texts_multi[0]), 80)
-        self.assertIn("^K: Editor keys |", status_texts_multi[0])
-        self.assertIn("[SEL]", status_texts_multi[0])
+        self.assertIn("| Sel: 3 lines    |", status_texts_multi[0])
 
         # Solidified block (uses block_end_row / block_end_col)
         written.clear()
@@ -399,8 +397,7 @@ class TestEditor(unittest.TestCase):
 
         status_texts_solid = [w for w in written if not w.startswith("\x1b")]
         self.assertEqual(len(status_texts_solid[0]), 80)
-        self.assertIn("^K: Editor keys |", status_texts_solid[0])
-        self.assertIn("[BLK LOCK]", status_texts_solid[0])
+        self.assertIn("| Block: 3 lines  |", status_texts_solid[0])
 
         print(
             "[+] Step 11: Status bar block indicators verified without spill.",
@@ -582,7 +579,7 @@ class TestEditor(unittest.TestCase):
         self.editor.action_about()
         about_text = "\n".join(rendered_lines)
         self.assertIn("SE - Screen Editor", about_text)
-        self.assertIn("version 1.1.6 (2026-10-26) (Python)", about_text)
+        self.assertIn("version 1.1.7 (2026-10-27) (Python)", about_text)
         self.assertIn("by Dean Jenkins", about_text)
         self.assertIn("MIT License", about_text)
         self.assertIn("Press any key to continue", about_text)
@@ -654,26 +651,26 @@ class TestEditor(unittest.TestCase):
         )
         self.assertEqual(len(captured), 1)
         top, left, width = captured[-1]
-        self.assertEqual(width, 52)
-        # On 80-col screen, left should be (80 - 52) // 2 + 1 = 15
-        self.assertEqual(left, 15)
+        self.assertEqual(width, 50)
+        # On 80-col screen, left should be (80 - 50) // 2 + 1 = 16
+        self.assertEqual(left, 16)
 
-        # On 120-col screen, left should be (120 - 52) // 2 + 1 = 35
+        # On 120-col screen, left should be (120 - 50) // 2 + 1 = 36
         self.editor.terminal.cols = 120
         self.editor.terminal.rows = 40
         self.editor.modal.show_confirm(
             title="Save", desc="Unsaved edits", query="Save?"
         )
         top, left, width = captured[-1]
-        self.assertEqual(width, 52)
-        self.assertEqual(left, 35)
+        self.assertEqual(width, 50)
+        self.assertEqual(left, 36)
 
         # 2. Text input modal (Archetype C)
         self.editor.terminal.get_key = MagicMock(return_value="\r")
         self.editor.modal.show_input(
             title="Goto", desc="Jump line", label="Line:"
         )
-        self.assertEqual(captured[-1][2], 52)
+        self.assertEqual(captured[-1][2], 50)
 
         # 3. Find dialog (Archetype C with toggle, canonical 50-col)
         self.editor.modal.show_find_dialog(initial_text="test")
@@ -712,16 +709,16 @@ class TestEditor(unittest.TestCase):
 
         self.editor.action_help()
 
-        # 1. Height must be exactly 17 lines
-        self.assertEqual(len(rendered_lines), 17)
+        # 1. Height must be 22 lines (canonical Section 7.3)
+        self.assertEqual(len(rendered_lines), 22)
 
-        # 2. Width must be exactly 70 columns
+        # 2. Max line width must be 79 columns (79 content chars + col 0 tilde)
         max_w = max(len(ln) for ln in rendered_lines)
-        self.assertEqual(max_w, 70)
+        self.assertEqual(max_w, 79)
 
-        # 3. Must display Arrows / ANSI VT100 and no WordStar references
+        # 3. Must display Arrow Keys and no WordStar references
         help_text = "\n".join(rendered_lines)
-        self.assertIn("Arrows / ANSI VT100", help_text)
+        self.assertIn("Arrow Keys", help_text)
         self.assertNotIn("WordStar", help_text)
         self.assertNotIn("^S,^D,^E,^X", help_text)
         self.assertIn("Press any key to continue", help_text)
@@ -883,7 +880,7 @@ class TestEditor(unittest.TestCase):
         full_output = "".join(captured)
         self.assertIn("OPEN FILE (DIRECTORY -", full_output)
         self.assertIn("======", full_output)
-        self.assertIn("Enter filename to open: [", full_output)
+        self.assertIn("\x1b[7mEnter filename to open:\x1b[0m [", full_output)
         self.assertIn("[ESC]=Cancel", full_output)
 
         # Test Save Workspace renders format toggle and handles Ctrl+F
@@ -907,7 +904,9 @@ class TestEditor(unittest.TestCase):
             self.assertIn("SAVE FILE (DIRECTORY -", save_output)
             self.assertIn("Format:", save_output)
             self.assertIn("[^F]=Toggle Format", save_output)
-            self.assertIn("Enter filename to save: [", save_output)
+            self.assertIn(
+                "\x1b[7mEnter filename to save:\x1b[0m [", save_output
+            )
 
         print(
             "[+] Step 24: Tier 1 Directory Browser Open and Save verified.",
@@ -986,7 +985,9 @@ class TestEditor(unittest.TestCase):
             )
             browser_output = "".join(captured)
             self.assertIn("INSERT FILE (DIRECTORY -", browser_output)
-            self.assertIn("Enter filename to insert: [", browser_output)
+            self.assertIn(
+                "\x1b[7mEnter filename to insert:\x1b[0m [", browser_output
+            )
 
         print(
             "[+] Step 25: Block-active file insert and Ctrl+K R verified.",
@@ -1392,10 +1393,7 @@ class TestEditor(unittest.TestCase):
         self.editor.renderer.render_status_bar(self.editor.buffer)
         t1 = [w for w in written if not w.startswith("\x1b")][0]
         self.assertEqual(len(t1), 80)
-        self.assertIn("^K: Editor keys |", t1)
-        self.assertIn("[SEL]", t1)
-        self.assertNotIn("[BLK LOCK]", t1)
-        self.assertNotIn("Sel:", t1)
+        self.assertIn("| Sel: 6 chars    |", t1)
 
         # 3. Solidified block active (block_active == 2)
         written.clear()
@@ -1405,10 +1403,7 @@ class TestEditor(unittest.TestCase):
         self.editor.renderer.render_status_bar(self.editor.buffer)
         t2 = [w for w in written if not w.startswith("\x1b")][0]
         self.assertEqual(len(t2), 80)
-        self.assertIn("^K: Editor keys |", t2)
-        self.assertIn("[BLK LOCK]", t2)
-        self.assertNotIn("[SEL]", t2)
-        self.assertNotIn("Block:", t2)
+        self.assertIn("| Block: 6 chars  |", t2)
 
         # 4. Horizontal pan indicator (pan_col > 0) on 80x24
         written.clear()
@@ -1417,8 +1412,7 @@ class TestEditor(unittest.TestCase):
         self.editor.renderer.render_status_bar(self.editor.buffer)
         t3 = [w for w in written if not w.startswith("\x1b")][0]
         self.assertEqual(len(t3), 80)
-        self.assertIn("^K: Editor keys |", t3)
-        self.assertIn("[Pan +40]", t3)
+        self.assertIn("| [Pan +40]       |", t3)
 
         # 5. Pan and block mode flag simultaneously on 120x40
         written.clear()
@@ -1432,9 +1426,7 @@ class TestEditor(unittest.TestCase):
         )
         t4 = [w for w in written if not w.startswith("\x1b")][0]
         self.assertEqual(len(t4), 120)
-        self.assertIn("^K: Editor keys |", t4)
-        self.assertIn("[Pan +40]", t4)
-        self.assertIn("[BLK LOCK]", t4)
+        self.assertIn("| Block: 6 chars  |", t4)
 
         print(
             "[+] Step 33: Field 4 invariance & Field 5 flags verified.",
@@ -2374,7 +2366,7 @@ class TestEditor(unittest.TestCase):
         self.editor.terminal.get_key = MagicMock(return_value=" ")
         self.editor.action_about()
         about_str = "\n".join(rendered)
-        self.assertIn("version 1.1.6 (2026-10-26) (Python)", about_str)
+        self.assertIn("version 1.1.7 (2026-10-27) (Python)", about_str)
         self.assertNotIn("(Linux)", about_str)
         print(
             "[+] Step 50: About screen predominant language verified.",
@@ -2514,23 +2506,24 @@ class TestEditor(unittest.TestCase):
         self.editor.terminal.get_key = lambda timeout=None: " "
         self.editor.action_help()
 
-        # 1. Height and width
-        self.assertEqual(len(rendered_lines), 17)
-        self.assertEqual(max(len(ln) for ln in rendered_lines), 70)
+        # 1. Height and width (22 lines, 79 columns)
+        self.assertEqual(len(rendered_lines), 22)
+        self.assertEqual(max(len(ln) for ln in rendered_lines), 79)
 
         help_text = "\n".join(rendered_lines)
 
-        # 2. ASCII title without Unicode em-dash
-        self.assertIn("SE - EDITOR MODE KEYS", help_text)
+        # 2. ASCII title without Unicode em-dash or application prefix
+        self.assertIn("EDITOR MODE KEYS", help_text)
+        self.assertNotIn("SE - EDITOR MODE KEYS", help_text)
         self.assertNotIn("—", help_text)
 
         # 3. Canonical block operations
-        self.assertIn("Ctrl+C: Copy Block to Cursor", help_text)
-        self.assertIn("Ctrl+X: Move Block to Cursor", help_text)
-        self.assertIn("Ctrl+D: Delete Block", help_text)
+        self.assertIn("Ctrl+C / Ctrl+X  Copy / Move block", help_text)
+        self.assertIn("Delete / Ctrl+D  Delete char or block", help_text)
 
-        # 4. Canonical navigation
-        self.assertIn("PgUp / PgDn : Page Up / Down", help_text)
+        # 4. Dedicated PgUp and PgDn lines
+        self.assertIn("Ctrl+U / PgUp    Page Up", help_text)
+        self.assertIn("Ctrl+V / PgDn    Page Down", help_text)
 
         # 5. Obsolete references removed
         self.assertNotIn("Paste Block", help_text)
@@ -2585,7 +2578,7 @@ class TestEditor(unittest.TestCase):
         self.assertIn("| very_long_docu |", bar)
         self.assertIn("Line    2/2    Col 3   |", bar)
 
-        # 2. With [Pan +40] and [SEL]: Field 5 never clipped
+        # 2. With [Pan +40] and active selection: Field 5 remains fixed-width
         written.clear()
         self.editor.buffer.pan_col = 40
         self.editor.buffer.block_active = 1
@@ -2594,7 +2587,8 @@ class TestEditor(unittest.TestCase):
         )
         bar_flags = [w for w in written if not w.startswith("\x1b")][0]
         self.assertEqual(len(bar_flags), 80)
-        self.assertIn("Line 2/2 Col 3 [Pan +40] [SEL] |", bar_flags)
+        self.assertIn("Line    2/2    Col 3   |", bar_flags)
+        self.assertIn("| Sel: 2 lines    |", bar_flags)
 
         print(
             "[+] Step 56: Status bar Field 1 14-char truncation verified.",
@@ -2978,7 +2972,7 @@ class TestEditor(unittest.TestCase):
         )
         import se
 
-        self.assertEqual(se.__version__, "1.1.6")
+        self.assertEqual(se.__version__, "1.1.7")
 
         cols, rows = 80, 24
         self.editor.terminal.cols = cols
@@ -3022,7 +3016,7 @@ class TestEditor(unittest.TestCase):
         # Content block is 9 rows on Screen Rows 8..16 (0-indexed 7..15)
         expected_lines = [
             "SE - Screen Editor",
-            "version 1.1.6 (2026-10-26) (Python)",
+            "version 1.1.7 (2026-10-27) (Python)",
             "by Dean Jenkins",
             "",
             "Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
@@ -3045,6 +3039,191 @@ class TestEditor(unittest.TestCase):
 
         print(
             "[+] Step 63: About version, attribution & centering verified.",
+            flush=True,
+        )
+
+    def test_bug_2_7_97_screen_tour_modals_and_status_bar_parity(self):
+        """Step 64: Verify Screen Tour modals and status bar (Bug 2.7.97)."""
+        print(
+            "[*] Step 64: Testing Screen Tour modals & status bar parity...",
+            flush=True,
+        )
+        captured_boxes = []
+
+        def mock_draw_box(top, left, width, lines):
+            captured_boxes.append((top, left, width, list(lines)))
+
+        self.editor.modal.draw_box = mock_draw_box
+        self.editor.terminal.cols = 80
+        self.editor.terminal.rows = 24
+
+        # 1. Replace Step 1 opens canonical 50x7 Find Text dialog
+        self.editor.terminal.get_key = MagicMock(return_value="\x1b")
+        self.editor.action_replace()
+        self.assertEqual(len(captured_boxes), 1)
+        top, left, width, lines = captured_boxes[0]
+        self.assertEqual((top, left, width), (9, 16, 50))
+        self.assertEqual(len(lines), 5)
+        self.assertEqual(lines[0], "Find Text")
+        self.assertEqual(
+            lines[4], "[Enter]=Find   [Tab]=Toggle Case   [ESC]=Cancel"
+        )
+
+        # 2. Goto Line opens canonical 50x7 Goto Line dialog
+        captured_boxes.clear()
+        self.editor.terminal.get_key = MagicMock(return_value="\x1b")
+        self.editor.action_goto_line()
+        self.assertEqual(len(captured_boxes), 1)
+        top, left, width, lines = captured_boxes[0]
+        self.assertEqual((top, left, width), (9, 16, 50))
+        self.assertEqual(len(lines), 5)
+        self.assertEqual(lines[0], "Goto Line")
+        self.assertEqual(lines[2], "Enter line number to jump to")
+        self.assertIn("Goto line: [     ]", lines[3])
+        self.assertEqual(lines[4], "[Enter]=Goto Line     [ESC]=Cancel")
+
+        # 3. Unsaved modifications confirm dialog is canonical 50x7
+        captured_boxes.clear()
+        self.editor.buffer.modified = True
+        self.editor.terminal.get_key = MagicMock(return_value="\x1b")
+        res = self.editor.action_close_file(to_splash=False)
+        self.assertFalse(res)
+        self.assertEqual(len(captured_boxes), 1)
+        top, left, width, lines = captured_boxes[0]
+        self.assertEqual((top, left, width), (9, 16, 50))
+        self.assertEqual(len(lines), 5)
+        self.assertEqual(lines[0], "Unsaved Modifications")
+        self.assertEqual(
+            lines[2], "Any unsaved edits will be lost if discarded."
+        )
+        self.assertEqual(lines[3], "Save changes?")
+        self.assertEqual(lines[4], "[Y]es      [N]o      [ESC]=Cancel")
+
+        print(
+            "[+] Step 64: Screen Tour modals & status bar parity verified.",
+            flush=True,
+        )
+
+    def test_bug_2_7_89_help_screen_canonical_22_line_layout(self):
+        """Step 65: Verify canonical 22-line Help screen layout (2.7.89)."""
+        print(
+            "[*] Step 65: Testing canonical 22-line Help screen layout...",
+            flush=True,
+        )
+        cols, rows = 80, 24
+        self.editor.terminal.cols = cols
+        self.editor.terminal.rows = rows
+        grid = [[" " for _ in range(cols)] for _ in range(rows)]
+        cur = [1, 1]
+
+        def sim_locate(r, c):
+            cur[0] = max(1, min(rows, r))
+            cur[1] = max(1, min(cols, c))
+
+        def sim_write(text):
+            if text.startswith("\x1b"):
+                return
+            r_idx = cur[0] - 1
+            for ch in text:
+                c_idx = cur[1] - 1
+                if 0 <= r_idx < rows and 0 <= c_idx < cols:
+                    grid[r_idx][c_idx] = ch
+                cur[1] = min(cols + 1, cur[1] + 1)
+
+        def sim_clear_eol():
+            r_idx = cur[0] - 1
+            if 0 <= r_idx < rows:
+                for c_idx in range(cur[1] - 1, cols):
+                    grid[r_idx][c_idx] = " "
+
+        self.editor.terminal.locate = sim_locate
+        self.editor.terminal.write = sim_write
+        self.editor.terminal.clear_eol = sim_clear_eol
+        self.editor.terminal.flush = MagicMock()
+        self.editor.terminal.get_key = MagicMock(return_value=" ")
+
+        self.editor.action_help()
+        body_rows = ["".join(r).rstrip() for r in grid[:-1]]
+
+        self.assertEqual(body_rows[0], "~" + ("=" * 79))
+        self.assertEqual(body_rows[1], "~" + (" " * 31) + "EDITOR MODE KEYS")
+        self.assertEqual(body_rows[2], "~" + ("=" * 79))
+        self.assertIn(
+            "Ctrl+O           Open file screen        "
+            "Ctrl+S          Save file screen",
+            body_rows[4],
+        )
+        self.assertIn(
+            "Ctrl+W           Close file to splash    "
+            "Ctrl+Q          Quit to OS",
+            body_rows[5],
+        )
+        self.assertIn(
+            "Ctrl+U / PgUp    Page Up                 "
+            "Ctrl+E / End    End of line",
+            body_rows[10],
+        )
+        self.assertIn(
+            "Ctrl+V / PgDn    Page Down               "
+            "Ctrl+T / ^Home  Top of file",
+            body_rows[11],
+        )
+        self.assertEqual(body_rows[20], "~" + ("-" * 79))
+        self.assertEqual(
+            body_rows[21], "~" + (" " * 26) + "Press any key to continue"
+        )
+        self.assertEqual(body_rows[22], "~")
+
+        print(
+            "[+] Step 65: Canonical 22-line Help screen layout verified.",
+            flush=True,
+        )
+
+    def test_bug_2_7_98_browser_prompt_label_highlighting(self):
+        """Step 66: Verify browser prompt label inverse video (Bug 2.7.98)."""
+        print(
+            "[*] Step 66: Testing browser prompt label highlighting...",
+            flush=True,
+        )
+        self.editor.terminal.cols = 80
+        self.editor.terminal.rows = 24
+        captured = []
+        locates = []
+        self.editor.terminal.write = lambda s: captured.append(s)
+        self.editor.terminal.locate = lambda r, c: locates.append((r, c))
+
+        self.editor.renderer.render_directory_workspace(
+            mode="open",
+            current_dir="/tmp",
+            files=["README.MD"],
+            page_idx=0,
+            page_count=1,
+            input_text="abc",
+            cursor_pos=3,
+            buf=self.editor.buffer,
+            hl_active=False,
+        )
+        out = "".join(captured)
+        self.assertIn("\x1b[7mEnter filename to open:\x1b[0m [abc", out)
+        # Verify cursor col accounts for plain text length (not ANSI escapes)
+        # ~ (col 1) + 2 spaces left_pad + "  Enter filename to open: [" (27)
+        # = 30 cols before input text; cursor_pos=3 -> col 34
+        self.assertEqual(locates[-1][1], 34)
+
+        captured.clear()
+        locates.clear()
+        self.editor.renderer.render_directory_prompt(
+            mode="open",
+            input_text="abcd",
+            cursor_pos=4,
+            hl_active=False,
+        )
+        prompt_out = "".join(captured)
+        self.assertIn("\x1b[7mEnter filename to open:\x1b[0m [abcd", prompt_out)
+        self.assertEqual(locates[-1][1], 35)
+
+        print(
+            "[+] Step 66: Browser prompt label highlighting verified.",
             flush=True,
         )
 
