@@ -4535,26 +4535,35 @@ STR_MEM_PROMPT_PAD:
 STR_MEM_RETURN_PROMPT:
 	DB "Press any key to continue",13,10,"$"
 
+	IFNDEF TARGET_NEXT
 STR_MEM_SUM_PREFIX:	DB	"HBIOS: ","$"
 STR_MEM_SUM_NONE:	DB	"None","$"
 STR_MEM_SUM_ROMWBW:	DB	"RomWBW v","$"
+	ENDIF
 STR_MEM_SUM_OS:		DB	" | OS: ","$"
 STR_MEM_SUM_RAM:	DB	" | RAM: ","$"
+	IFNDEF TARGET_NEXT
 STR_MEM_SUM_RAM_BASE:	DB	"64 KB Base","$"
+	ENDIF
 STR_MEM_SUM_KB_MID:	DB	" KB (","$"
 STR_MEM_SUM_X32K:	DB	"x32K)","$"
 STR_MEM_SUM_SE:		DB	" | SE: ","$"
 STR_MEM_SUM_KB_END:	DB	" KB",13,10,"$"
+	IFNDEF TARGET_NEXT
 STR_MEM_SUM_64K_END:	DB	"64 KB",13,10,"$"
+	ENDIF
 
 STR_OS_ZSYS:		DB	"Z-System","$"
 STR_OS_CPM31:		DB	"CP/M 3.1","$"
 STR_OS_CPM30:		DB	"CP/M 3.0","$"
 STR_OS_CPM22:		DB	"CP/M 2.2","$"
 
+	IFNDEF TARGET_NEXT
 STR_ROLE_HBIOS:		DB	"HBIOS System Firmware","$"
 STR_ROLE_RAMDISK:	DB	"RAM Disk (MD0:)      ","$"
+	ENDIF
 STR_ROLE_APP:		DB	"Application Memory   ","$"
+	IFNDEF TARGET_NEXT
 STR_ROLE_TPA_CPM2:	DB	"CP/M 2.2 TPA & Base  ","$"
 STR_ROLE_TPA_CPM3:	DB	"CP/M 3.1 TPA & Base  ","$"
 STR_ROLE_TPA_ZSYS:	DB	"Z-System TPA & Base  ","$"
@@ -4565,20 +4574,29 @@ STR_USAGE_HBIOS:	DB	"Reserved: Protected HBIOS   ","$"
 STR_USAGE_RAMDISK_PRESERVED:
 			DB "Preserved: RAM Disk Active  ","$"
 STR_USAGE_SE_PROG:	DB	"Active: SE Program & Cache  ","$"
+	ENDIF
 STR_USAGE_LINE_TABLE:	DB	"Active: 16K Line Slot Table ","$"
 STR_USAGE_LINE_TABLE_0:	DB	"Active: Line Slots (0..16K) ","$"
 STR_USAGE_LINE_TABLE_1:	DB	"Active: Line Slots (16K..32K)","$"
+	IFNDEF TARGET_NEXT
 STR_USAGE_PLUGIN_MGR:	DB	"Active: PLUGIN.PRL Subsystem","$"
+	ENDIF
 STR_USAGE_FAR_PLUGINS:	DB	"Active: Far RAM Plugins     ","$"
 STR_USAGE_DOC_PFX:	DB	"Active: Doc Buffer Bank ","$"
+	IFNDEF TARGET_NEXT
 STR_USAGE_OS:		DB	"Reserved: Operating System  ","$"
 STR_USAGE_CPM3_BUFS:	DB	"Reserved: CP/M 3 Buffers    ","$"
+	ENDIF
 STR_USAGE_FREE:		DB	"Free / Unallocated          ","$"
+	IFNDEF TARGET_NEXT
 STR_USAGE_NOT_PRES:	DB	"Not Present                 ","$"
+	ENDIF
 
 STR_MEM_SIZE_32K:	DB	"32K ","$"
+	IFNDEF TARGET_NEXT
 STR_MEM_SIZE_NONE:	DB	" -- ","$"
 STR_MEM_SIZE_64K:	DB	"64K ","$"
+	ENDIF
 STR_MEM_SPACES_4:	DB	' '
 STR_MEM_SPACES_3:	DB	' '
 STR_MEM_SPACES_2:	DB	' ', ' ', '$'
