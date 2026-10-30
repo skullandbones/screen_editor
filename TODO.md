@@ -6066,6 +6066,21 @@ have been resolved and archived.
       (+116 bytes, `BSS_END = 0xCF8C <= 0xD000`). Verified via `check_ccp.py`,
       `tests/test_sec_config_layout.py`, and 17/17 steps in
       `test_screen_tour.py --sec`.
+  - [x] **Bug 2.8.79: CP/M CCP Stack Preservation & Dynamic Modal Positioning**:
+    - *Reference*: `src/core/file_io.c:226-258`, `check_ccp.py`,
+      `tests/test_ccp_stack_preservation.py`.
+    - *Issue*: In `src/core/file_io.c`, static variables `s_prog_top` and
+      `s_prog_left` allocated in upper BSS (`0xCF84..0xCF85`) were corrupted
+      by deep Z80 execution stack frames during `file_load()`, yielding
+      errant cursor coordinates (`\x1b[203;1H`) and triggering RomWBW reboot.
+      Additionally, `check_ccp.py` audited only `BSS_END` without validating
+      that stack boundaries (`LOCAL_STACK`, `REGISTER_SP`) preserve CCP.
+    - *Resolution*: Eliminate static `s_prog_top` and `s_prog_left` in BSS in
+      favor of localized, dynamic coordinate calculation, shielding progress
+      modals from stack frame collisions. Enhance `check_ccp.py` to audit
+      stack pointer boundaries against `ccp_base` (`0xD000`), asserting that
+      the stack has not splatted over the CCP. Verified via `check_ccp.py`,
+      `tests/test_ccp_stack_preservation.py`, and `tests/test_sanity.py --sec`.
 
 ### 2.9 Profile 9: Linux Native Pascal Profile (`ports/pascal/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
