@@ -232,6 +232,40 @@ def run_navigation_test(profile_key: str, bin_path: str, env_extra=None):
                     f"{title_row + 1}: {screen[title_row + 1]!r}"
                 )
 
+                # 2c. Verify horizontal title centering (not right-justified)
+                title_line = screen[title_row]
+                t_clean = title_line.lstrip("~").strip()
+                t_start = title_line.find("OPEN FILE (DIRECTORY")
+                t_end = title_line.rfind(")")
+                assert t_start != -1 and t_end != -1, (
+                    f"Malformed title line: {title_line!r}"
+                )
+                left_space = t_start - (title_line.find("~") + 1)
+                right_space = len(title_line) - (t_end + 1)
+                assert abs(left_space - right_space) <= 4, (
+                    f"Title must be horizontally centered, not "
+                    f"right-justified or offset (left={left_space}, "
+                    f"right={right_space}): {title_line!r}"
+                )
+
+                # 2d. Verify prompt label highlighting (§7.9, §15.3):
+                # Prompt label 'Enter filename to open:' must be highlighted
+                # in ANSI inverse video (\x1b[7m), and the input text box
+                # must NOT be highlighted before Tab is pressed.
+                assert (
+                    b"\x1b[7mEnter filename to open:\x1b[0m" in out or
+                    b"\x1b[7mEnter filename to open:" in out
+                ), (
+                    f"Prompt label 'Enter filename to open:' must be "
+                    f"highlighted in inverse video (\\x1b[7m):\n{out!r}"
+                )
+                assert (
+                    b"[\x1b[7m" not in out
+                ), (
+                    f"Text entry box must not be inverted in inverse video "
+                    f"while prompt label is highlighted:\n{out!r}"
+                )
+
                 # 3. Check subdirectory trailing slashes
                 assert (
                     b"subdir_a/" in clean
