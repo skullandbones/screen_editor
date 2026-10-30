@@ -6252,8 +6252,8 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: 14 Defects Resolved, 1 Defect Open (Bugs 2.11.1–2.11.14 Resolved;
-  Bug 2.11.15 Open).
+- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.15 Resolved;
+  0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -6579,8 +6579,8 @@ have been resolved and archived.
       updated `render_single_cell` row indexing to `top_pad + 4 + gr`.
       Validated via `tests/test_directory_navigation.py --a68`.
 
-  - [ ] **Bug 2.11.15: Tier 1 Directory Browser Missing Subdirectory Trailing
-    Slashes & Interactive Directory Navigation [OPEN]**:
+  - [x] **Bug 2.11.15: Tier 1 Directory Browser Missing Subdirectory Trailing
+    Slashes & Interactive Directory Navigation [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2;
       `tests/test_directory_navigation.py`.
     - *Issue*: In `ports/a68/src/se_ui_browser.a68` (`scan filtered files` and
@@ -6595,12 +6595,15 @@ have been resolved and archived.
          highlighted on a directory entry (or submitting a directory path in
          the text box) fails to traverse directories, refresh file lists, or
          reset pagination.
-    - *Required Fix*: Update `scan filtered files` to query directory status via
-      `file is directory`, format directories with trailing `/`, and prepend
-      `../` when not at filesystem root. Update `ui browser workspace` to track
-      `current dir`, format active directory path into the title banner, handle
-      directory traversal on `<Enter>` in both grid highlight mode and text box
-      input, and refresh listings while keeping the browser active.
+    - *Resolution*: Updated `scan filtered files` to query directory status via
+      `file is directory`, format directories with trailing `/`, prepend `../`
+      when not at filesystem root, and sort directories alphabetically before
+      regular files. Updated `ui browser workspace` to track `current dir`,
+      format active directory path into the title banner, handle directory
+      traversal on `<Enter>` in both grid highlight mode and text box input,
+      render `[TAB]=Edit Name  [Enter]=OK` hint when grid is focused, and
+      refresh listings while keeping the browser active. Validated via
+      `tests/test_directory_navigation.py --a68`.
 
 ---
 

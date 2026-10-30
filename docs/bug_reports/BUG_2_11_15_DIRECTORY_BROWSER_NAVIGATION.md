@@ -1,6 +1,6 @@
 # Bug Report: Bug 2.11.15 — Directory Slashes & Interactive Navigation
 
-**Status**: OPEN  
+**Status**: FIXED  
 **Component**: Linux Native Algol 68 (`ports/a68/src/se_ui_browser.a68`)  
 **Target Executable**: `./se-a68`  
 **Classification**: Functional Defect / Directory Traversal  
@@ -44,16 +44,37 @@ directory traversal or subdirectory formatting:
 
 ---
 
-## 3. Required Resolution
+## 3. Implementation Details & Resolution
 
-1. Update `scan filtered files` to test each entry with `file is directory`:
-   - Append `/` to all subdirectory names.
-   - Prepend `../` when `dir` is not at filesystem root.
+1. Updated `scan filtered files` to test each entry with `file is directory`:
+   - Formatted all subdirectories with trailing slashes (`/`).
+   - Prepended `../` when `dir` is not at filesystem root (`/`).
+   - Sorted subdirectories alphabetically using Quicksort.
+   - Sorted regular files alphabetically using Quicksort.
+   - Merged subdirectories first, followed by regular files.
 2. In `ui browser workspace`:
-   - Track `current dir` and format the active directory path into the title
-     banner (e.g. `OPEN FILE (DIRECTORY - /path/to/dir)`).
+   - Dynamically formatted active directory path into the title banner
+     (`OPEN FILE (DIRECTORY - /path/to/dir)`).
    - In grid highlight mode: on `<Enter>`, if the selected item is `../` or ends
-     with `/`, update `current dir`, reload file list, reset `cur page := 0` and
-     `grid sel := 0`, and keep `in browser := TRUE`.
+     with `/`, invoked `set pwd`, updated `current dir := get pwd`, reloaded
+     file list, reset `cur page := 0` and `grid sel := 0`, and set
+     `need render := TRUE`.
    - In text box input: on `<Enter>`, if the entered path is a directory (or
-     ends in `/`), navigate into that directory without closing the browser.
+     ends in `/`), traversed into that directory without closing the browser.
+   - Rendered dynamic mode hint `[TAB]=Edit Name  [Enter]=OK` when grid is
+     focused and `[TAB]=Select File          ` when text field is active.
+   - Synchronized `input buf` with highlighted cell upon Tab and arrow moves.
+
+---
+
+## 4. Verification
+
+Validated via `tests/test_directory_navigation.py --a68`:
+- Verified presence of `../`, `subdir_a/`, `subdir_b/`, and `file_root.txt`.
+- Verified Tab toggles highlight mode with `[TAB]=Edit Name  [Enter]=OK`.
+- Verified arrow navigation to `subdir_a/` and traversal via `<Enter>`.
+- Verified listing files within subdirectory (`child_a1.txt`, `child_a2.txt`).
+- Verified navigation back to parent directory via `../`.
+- Verified text box path entry and navigation (`subdir_b/`).
+- Verified opening file inside subdirectory.
+- Result: 100% PASS across all directory navigation assertions.
