@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""UI/UX Design System Specification Compliance Test Suite.
+"""UI/UX Design System Specification Comprehensive Compliance Test Suite.
 
 Validates that any Screen Editor (SE) implementation strictly conforms
 to the authoritative visual layouts, screen surface hierarchies, modal
@@ -89,11 +89,13 @@ def parse_screen_grid(raw_bytes: bytes, rows: int = 24, cols: int = 80):
     return ["".join(row) for row in grid]
 
 
-def read_available(fd: int, timeout_sec: float = 0.5) -> bytes:
-    """Read all available output from fd until quiet."""
+def read_available(fd: int, timeout_sec: float = 0.5,
+                   max_total_sec: float = 3.0) -> bytes:
+    """Read all available output from fd until quiet or hard ceiling."""
     chunks = []
+    hard_deadline = time.time() + max_total_sec
     end_time = time.time() + timeout_sec
-    while time.time() < end_time:
+    while time.time() < end_time and time.time() < hard_deadline:
         r, _, _ = select.select([fd], [], [], 0.05)
         if r:
             try:
@@ -101,7 +103,7 @@ def read_available(fd: int, timeout_sec: float = 0.5) -> bytes:
                 if not data:
                     break
                 chunks.append(data)
-                end_time = time.time() + 0.25
+                end_time = min(hard_deadline, time.time() + 0.25)
             except Exception:
                 break
         else:
@@ -146,17 +148,59 @@ def wait_process(pid: int, timeout_sec: float = 3.0) -> int:
     return -1
 
 
-def run_compliance_tests(profile_name: str, cmd_args: list) -> bool:
+def verify_status_bar_invariants(sb_row: str, filename_substr: str = "",
+                                 expected_context: str = "") -> tuple:
+    """Verify Universal Status Bar 78-character budget & fixed fields."""
+    if len(sb_row) < 78:
+        return False, f"Status bar length {len(sb_row)} < 78 chars"
+    if not (sb_row.startswith(" | ") or sb_row.startswith("| ")):
+        return False, f"Status bar left enclosure invalid: {repr(sb_row[:5])}"
+    if not (sb_row.endswith(" | ") or sb_row.endswith(" |") or
+            sb_row.endswith("|")):
+        return False, f"Status bar right enclosure invalid: {repr(sb_row[-5:])}"
+    if "80x24" not in sb_row and "120x40" not in sb_row:
+        return False, f"Field 2 missing geometry indicator: {repr(sb_row)}"
+    if filename_substr and filename_substr not in sb_row:
+        return False, f"Field 1 missing {filename_substr}: {repr(sb_row)}"
+    if expected_context and expected_context not in sb_row:
+        return False, f"Field 4 missing {expected_context}: {repr(sb_row)}"
+    return True, "OK"
+
+
+def verify_modal_box_geometry(grid: list, expected_title: str) -> tuple:
+    """Verify 50x7 modal box geometry, centering, and title separator."""
+    box_rows = []
+    for idx, row_text in enumerate(grid):
+        if "+------------------------------------------------+" in row_text:
+            box_rows.append(idx)
+    if len(box_rows) < 2:
+        return False, f"50-col modal borders not found in grid: {grid[8:18]}"
+    top_border = box_rows[0]
+    bot_border = box_rows[-1]
+    height = (bot_border - top_border) + 1
+    if height != 7:
+        return False, f"Modal height is {height} rows (must be exactly 7)"
+    if expected_title not in grid[top_border + 1]:
+        return False, f"Title {expected_title} missing on row {top_border + 2}"
+    if "+------------------------------------------------+" not in \
+       grid[top_border + 2]:
+        return False, f"Title divider rule missing on row {top_border + 3}"
+    return True, (top_border, bot_border)
+
+
+def run_compliance_tests(profile_name: str, cmd_args: list,
+                         expected_lang: str = "") -> bool:
     """Execute complete UI_UX_DESIGN.md compliance test suite on target."""
-    print(f"[*] Starting UI/UX Design System Compliance Suite: {profile_name}",
+    print(f"[*] Starting Comprehensive UI/UX Compliance Suite: {profile_name}",
           flush=True)
     t0 = time.time()
 
     test_dir = tempfile.mkdtemp(prefix="se_compliance_")
     try:
-        # Create test directory with subdirectory and files
+        # Create test directory with subdirectories and sample files
         os.makedirs(os.path.join(test_dir, "test_subdir/"), exist_ok=True)
-        with open(os.path.join(test_dir, "sample.txt"), "w") as f:
+        sample_path = os.path.join(test_dir, "sample.txt")
+        with open(sample_path, "w") as f:
             f.write("Line 1 of sample text.\nLine 2 of sample text.\n")
 
         master, slave = pty.openpty()
@@ -199,7 +243,7 @@ def run_compliance_tests(profile_name: str, cmd_args: list) -> bool:
             return False
 
         grid = parse_screen_grid(out, 24, 80)
-        # Verify Splash Screen Presence: contains '~' on Column 1 of Row 1
+        # Splash Row 1 margin tilde
         if not grid[0].startswith("~"):
             print(f"[-] Step 1: Splash screen Row 1 missing margin '~': "
                   f"{repr(grid[0])}", flush=True)
@@ -207,33 +251,137 @@ def run_compliance_tests(profile_name: str, cmd_args: list) -> bool:
             wait_process(pid, 1.0)
             return False
 
-        # Verify Universal Status Bar on Row 24 (§4.1, §4.2, §4.3)
-        sb_row = grid[23]
-        if not (sb_row.startswith(" | ") or sb_row.startswith("| ")):
-            print(f"[-] Step 1: Universal Status Bar missing on Row 24: "
-                  f"{repr(sb_row)}", flush=True)
+        # Status Bar on Row 24
+        ok, msg = verify_status_bar_invariants(grid[23], "(Untitled)")
+        if not ok:
+            print(f"[-] Step 1: Status bar invalid: {msg}. Row: "
+                  f"{repr(grid[23])}", flush=True)
             os.close(master)
             wait_process(pid, 1.0)
             return False
-        if "80x24" not in sb_row:
-            print(f"[-] Step 1: Status bar missing '80x24' geometry indicator: "
-                  f"{repr(sb_row)}", flush=True)
+
+        # Clean Header Mandate (§7.2): No version or programming language
+        # on the Splash Screen (those belong on About screen)
+        splash_text = "\n".join(grid[:18])
+        if "version 1.1" in splash_text:
+            print(f"[-] Step 1: Splash screen displays version (violates §7.2)",
+                  flush=True)
             os.close(master)
             wait_process(pid, 1.0)
             return False
-        print("[+] Step 1: Startup hygiene and splash screen layout verified.",
+        # Prohibition of "Enter option:" prompt on splash
+        if "Enter option:" in splash_text or "Enter choice:" in splash_text:
+            print(f"[-] Step 1: Splash displays prohibited interactive prompt",
+                  flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+
+        print("[+] Step 1: Terminal startup and splash screen layout verified.",
               flush=True)
 
         # -------------------------------------------------------------
-        # Step 2: Tier 1 Open File Workspace Centering & Framing (§7.5, §14.2)
+        # Step 2: About Screen Centering & Predominant Language (§7.12)
         # -------------------------------------------------------------
-        print("[*] Step 2: Auditing Open File Workspace Centering & Framing...",
+        print("[*] Step 2: Auditing About Screen Centering & Language...",
+              flush=True)
+        os.write(master, b"a")  # Show About screen
+        out = read_available(master, timeout_sec=0.5)
+        clean = clean_ansi(out)
+        grid = parse_screen_grid(out, 24, 80)
+
+        # Content height is 9 lines mathematically centered vertically
+        # TopRow = max(1, ((23 - 9) // 2) + 1) = 8 (Screen Rows 8..16)
+        # Rows 1..7 must contain strictly margin '~'
+        for r in range(0, 7):
+            if grid[r].strip() != "~":
+                print(f"[-] Step 2: About margin Row {r + 1} not empty tilde: "
+                      f"{repr(grid[r])}", flush=True)
+                os.close(master)
+                wait_process(pid, 1.0)
+                return False
+
+        # Rows 17..23 must contain strictly margin '~'
+        for r in range(16, 23):
+            if grid[r].strip() != "~":
+                print(f"[-] Step 2: About margin Row {r + 1} not empty tilde: "
+                      f"{repr(grid[r])}", flush=True)
+                os.close(master)
+                wait_process(pid, 1.0)
+                return False
+
+        # Verify predominant programming language display mandate
+        about_body = "\n".join(grid[7:16])
+        if expected_lang and f"({expected_lang})" not in about_body:
+            print(f"[-] Step 2: About missing language '({expected_lang})': "
+                  f"{repr(about_body)}", flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+        if "Dean Jenkins" not in about_body:
+            print(f"[-] Step 2: About missing author: {repr(about_body)}",
+                  flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+
+        # Single key dismissal back to splash
+        os.write(master, b" ")
+        read_until(master, b"Screen Editor", timeout_sec=2.0)
+        print("[+] Step 2: About screen centering and language verified.",
+              flush=True)
+
+        # -------------------------------------------------------------
+        # Step 3: Configuration Manager Workspace (§7.4)
+        # -------------------------------------------------------------
+        print("[*] Step 3: Auditing Configuration Manager Workspace...",
+              flush=True)
+        os.write(master, b"c")  # Open Config
+        out = read_available(master, timeout_sec=0.5)
+        clean = clean_ansi(out)
+        grid = parse_screen_grid(out, 24, 80)
+
+        # Verify vertical centering (Row 1 margin tilde)
+        if grid[0].strip() != "~":
+            print(f"[-] Step 3: Config workspace Row 1 missing margin '~': "
+                  f"{repr(grid[0])}", flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+
+        # Verify hotkey toggle options present
+        config_text = "\n".join(grid)
+        if "Screen Geometry" not in config_text or \
+           "Tab Width" not in config_text:
+            print(f"[-] Step 3: Config missing expected options: "
+                  f"{repr(config_text[:300])}", flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+
+        # Verify instant hotkey prompt line (no 'Enter option:')
+        if "Enter option:" in config_text:
+            print(f"[-] Step 3: Config displays prohibited prompt line",
+                  flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+
+        # Exit config with ESC back to splash
+        os.write(master, b"\x1b")
+        read_until(master, b"Screen Editor", timeout_sec=2.0)
+        print("[+] Step 3: Configuration Manager layout verified.", flush=True)
+
+        # -------------------------------------------------------------
+        # Step 4: Tier 1 Open File Workspace Centering & Framing (§7.5, §14.2)
+        # -------------------------------------------------------------
+        print("[*] Step 4: Auditing Open File Workspace Centering & Framing...",
               flush=True)
         os.write(master, b"o")
         out = read_available(master, timeout_sec=0.6)
         clean = clean_ansi(out)
         if b"OPEN FILE (DIRECTORY" not in clean:
-            print(f"[-] Step 2: Missing 'OPEN FILE (DIRECTORY' title banner. "
+            print(f"[-] Step 4: Missing 'OPEN FILE (DIRECTORY' title banner. "
                   f"Buffer: {repr(clean[-300:])}", flush=True)
             os.close(master)
             wait_process(pid, 1.0)
@@ -242,7 +390,7 @@ def run_compliance_tests(profile_name: str, cmd_args: list) -> bool:
         grid = parse_screen_grid(out, 24, 80)
         # Verify Row 1 margin tilde (not top-justified, Anti-Pattern 11)
         if grid[0].strip() != "~":
-            print(f"[-] Step 2: Open File workspace top-justified at Row 1 "
+            print(f"[-] Step 4: Open File workspace top-justified at Row 1 "
                   f"(Anti-Pattern 11 violation): {repr(grid[0])}", flush=True)
             os.close(master)
             wait_process(pid, 1.0)
@@ -255,7 +403,7 @@ def run_compliance_tests(profile_name: str, cmd_args: list) -> bool:
                 title_idx = idx
                 break
         if title_idx < 2:
-            print(f"[-] Step 2: Title row not vertically centered (row "
+            print(f"[-] Step 4: Title row not vertically centered (row "
                   f"{title_idx + 1}): {repr(grid[:4])}", flush=True)
             os.close(master)
             wait_process(pid, 1.0)
@@ -264,7 +412,7 @@ def run_compliance_tests(profile_name: str, cmd_args: list) -> bool:
         top_rule = grid[title_idx - 1]
         bot_rule = grid[title_idx + 1]
         if "=" * 40 not in top_rule or "=" * 40 not in bot_rule:
-            print(f"[-] Step 2: Title row not framed by double rules ('='): "
+            print(f"[-] Step 4: Title row not framed by double rules ('='): "
                   f"Top: {repr(top_rule)}, Bot: {repr(bot_rule)}", flush=True)
             os.close(master)
             wait_process(pid, 1.0)
@@ -272,22 +420,56 @@ def run_compliance_tests(profile_name: str, cmd_args: list) -> bool:
 
         # Verify subdirectory formatted with trailing slash '/'
         if b"test_subdir/" not in clean:
-            print(f"[-] Step 2: Subdirectory missing trailing slash '/': "
+            print(f"[-] Step 4: Subdirectory missing trailing slash '/': "
                   f"Buffer: {repr(clean)}", flush=True)
             os.close(master)
             wait_process(pid, 1.0)
             return False
 
+        # Verify single-page pagination footer suppression (§7.5):
+        # When file count <= 1 page, '[Page %d/%d]' must be suppressed
+        if "[Page " in "\n".join(grid):
+            print(f"[-] Step 4: Premature pagination footer on single page",
+                  flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+
+        # Verify directory highlight bar toggle via TAB (§7.9)
+        # Initially displays [TAB]=Select File
+        if "[TAB]=Select File" not in "\n".join(grid):
+            print(f"[-] Step 4: Missing '[TAB]=Select File' prompt hint",
+                  flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+
+        # Press TAB to activate directory highlight bar
+        os.write(master, b"\t")
+        out_tab = read_available(master, 0.4)
+        grid_tab = parse_screen_grid(out_tab, 24, 80)
+        # Should now show [TAB]=Edit Name
+        if "[TAB]=Edit Name" not in "\n".join(grid_tab):
+            print(f"[-] Step 4: Pressing TAB failed to toggle to Edit Name "
+                  f"mode hint: {repr(out_tab[-300:])}", flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+
+        # Press TAB again to return to filename edit mode
+        os.write(master, b"\t")
+        read_available(master, 0.3)
+
         # Cancel back to splash with ESC
         os.write(master, b"\x1b")
         read_until(master, b"Screen Editor", timeout_sec=2.0)
-        print("[+] Step 2: Open File workspace centering and framing verified.",
-              flush=True)
+        print("[+] Step 4: Open File workspace centering and navigation "
+              "verified.", flush=True)
 
         # -------------------------------------------------------------
-        # Step 3: Editor Viewport & Column 0 Tilde Discipline (§5, §6)
+        # Step 5: Editor Viewport & Column 0 Tilde Discipline (§5, §6)
         # -------------------------------------------------------------
-        print("[*] Step 3: Auditing Editor Viewport & Column 0 Tildes...",
+        print("[*] Step 5: Auditing Editor Viewport & Column 0 Tildes...",
               flush=True)
         os.write(master, b"e")  # Edit (Untitled)
         out = read_until(master, b"^K: Editor keys", timeout_sec=3.0)
@@ -296,7 +478,7 @@ def run_compliance_tests(profile_name: str, cmd_args: list) -> bool:
         # In a new untitled document, Row 1 is the single document line.
         # Row 1 must NOT start with '~' (Anti-Pattern 10).
         if grid[0].startswith("~"):
-            print(f"[-] Step 3: Document line Row 1 has invalid tilde: "
+            print(f"[-] Step 5: Document line Row 1 has invalid tilde: "
                   f"{repr(grid[0])}", flush=True)
             os.close(master)
             wait_process(pid, 1.0)
@@ -305,7 +487,7 @@ def run_compliance_tests(profile_name: str, cmd_args: list) -> bool:
         # Rows 2 to 23 are unallocated document margin rows and MUST have '~'
         for r in range(1, 23):
             if not grid[r].startswith("~"):
-                print(f"[-] Step 3: Unallocated Row {r + 1} missing '~': "
+                print(f"[-] Step 5: Unallocated Row {r + 1} missing '~': "
                       f"{repr(grid[r])}", flush=True)
                 os.close(master)
                 wait_process(pid, 1.0)
@@ -313,7 +495,7 @@ def run_compliance_tests(profile_name: str, cmd_args: list) -> bool:
 
         # Status Bar on Row 24 must NOT have '~'
         if grid[23].startswith("~"):
-            print(f"[-] Step 3: Universal Status Bar has invalid tilde '~': "
+            print(f"[-] Step 5: Universal Status Bar has invalid tilde '~': "
                   f"{repr(grid[23])}", flush=True)
             os.close(master)
             wait_process(pid, 1.0)
@@ -322,106 +504,272 @@ def run_compliance_tests(profile_name: str, cmd_args: list) -> bool:
         # Check Field 5 fixed coordinate layout: 'Line    1/1    Col 0'
         sb = grid[23]
         if not re.search(r"Line\s+\d+/\d+\s+Col\s+\d+", sb):
-            print(f"[-] Step 3: Status bar Field 5 coordinate layout invalid: "
+            print(f"[-] Step 5: Status bar Field 5 coordinate layout invalid: "
                   f"{repr(sb)}", flush=True)
             os.close(master)
             wait_process(pid, 1.0)
             return False
-        print("[+] Step 3: Editor viewport and column 0 tilde rules verified.",
+        print("[+] Step 5: Editor viewport and column 0 tilde rules verified.",
               flush=True)
 
         # -------------------------------------------------------------
-        # Step 4: Tier 2 Modal Pop-up Geometry (50x7, §8.2, §8.3)
+        # Step 6: Full-Screen Help Workspace Layout (§7.3)
         # -------------------------------------------------------------
-        print("[*] Step 4: Auditing Tier 2 Modal Pop-up Geometry (50x7)...",
+        print("[*] Step 6: Auditing Full-Screen Help Workspace Layout...",
               flush=True)
-        # Open Goto Line modal via Ctrl+L (\x0c)
+        # Open Help workspace via Ctrl+K (\x0b)
+        os.write(master, b"\x0b")
+        out = read_until(master, b"Press any key to continue", timeout_sec=2.0)
+        grid = parse_screen_grid(out, 24, 80)
+
+        # Row 1: '=' double-rule
+        if "=" * 40 not in grid[0]:
+            print(f"[-] Step 6: Help Row 1 missing double-rule: "
+                  f"{repr(grid[0])}", flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+        # Row 2: Title 'EDITOR MODE KEYS'
+        if "EDITOR MODE KEYS" not in grid[1]:
+            print(f"[-] Step 6: Help Row 2 missing title: {repr(grid[1])}",
+                  flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+        # Functional category headers
+        help_text = "\n".join(grid)
+        for cat in ["FILE & SYSTEM:", "NAVIGATION & SEARCH:",
+                    "EDITING & BLOCK:"]:
+            if cat not in help_text:
+                print(f"[-] Step 6: Help missing category header '{cat}'",
+                      flush=True)
+                os.close(master)
+                wait_process(pid, 1.0)
+                return False
+
+        # Footer return prompt: 'Press any key to continue' (no ellipsis)
+        if "Press any key to continue" not in help_text:
+            print(f"[-] Step 6: Help missing canonical return prompt: "
+                  f"{repr(help_text[-300:])}", flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+        if "Press any key to continue..." in help_text:
+            print(f"[-] Step 6: Help return prompt has invalid ellipsis",
+                  flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+
+        # Dismiss Help with Space back to editor
+        os.write(master, b" ")
+        read_until(master, b"^K: Editor keys", timeout_sec=2.0)
+        print("[+] Step 6: Full-screen Help workspace layout verified.",
+              flush=True)
+
+        # -------------------------------------------------------------
+        # Step 7: Tier 2 Modal Pop-up Archetypes A, B, C, D (§8.2, §8.3)
+        # -------------------------------------------------------------
+        print("[*] Step 7: Auditing Tier 2 Modal Pop-up Archetypes...",
+              flush=True)
+
+        # Archetype C: Goto Line modal via Ctrl+L (\x0c)
         os.write(master, b"\x0c")
         out = read_available(master, timeout_sec=0.5)
-        clean = clean_ansi(out)
-        if b"Goto Line" not in clean:
-            print(f"[-] Step 4: Failed to open Goto Line modal dialog. "
-                  f"Buffer: {repr(clean[-300:])}", flush=True)
-            os.close(master)
-            wait_process(pid, 1.0)
-            return False
-
         grid = parse_screen_grid(out, 24, 80)
-        # Find modal box borders (+---+ and |)
-        box_rows = []
-        for idx, row_text in enumerate(grid):
-            if "+------------------------------------------------+" in row_text:
-                box_rows.append(idx)
-        if len(box_rows) < 2:
-            print(f"[-] Step 4: Modal 50-col borders not found in grid: "
-                  f"{repr(grid[8:18])}", flush=True)
+        ok, res = verify_modal_box_geometry(grid, "Goto Line")
+        if not ok:
+            print(f"[-] Step 7: Goto Line modal failed: {res}", flush=True)
             os.close(master)
             wait_process(pid, 1.0)
             return False
-
-        # Exactly 7 rows total height (top border to bottom border)
-        top_border = box_rows[0]
-        bot_border = box_rows[-1]
-        modal_height = (bot_border - top_border) + 1
-        if modal_height != 7:
-            print(f"[-] Step 4: Modal height is {modal_height} rows (must be "
-                  f"exactly 7 rows for 50x7 geometry): "
-                  f"{repr(grid[top_border:bot_border + 1])}", flush=True)
-            os.close(master)
-            wait_process(pid, 1.0)
-            return False
-
-        # Assert action footer uses explicit action verb: [Enter]=Goto Line
-        action_row = grid[bot_border - 1]
+        top_b, bot_b = res
+        # Canonical action verb footer: [Enter]=Goto Line     [ESC]=Cancel
+        action_row = grid[bot_b - 1]
         if "[Enter]=Goto Line" not in action_row or \
            "[ESC]=Cancel" not in action_row:
-            print(f"[-] Step 4: Action footer missing canonical phrasing: "
+            print(f"[-] Step 7: Goto Line missing canonical footer: "
                   f"{repr(action_row)}", flush=True)
             os.close(master)
             wait_process(pid, 1.0)
             return False
-
-        # Cancel modal with ESC (\x1b)
+        # Cancel with ESC
         os.write(master, b"\x1b")
         out = read_available(master, 0.4)
         grid = parse_screen_grid(out, 24, 80)
         # Verify surface refresh on dismissal (Section 8.5): zero modal debris
-        for row_text in grid[top_border:bot_border + 1]:
+        for row_text in grid[top_b:bot_b + 1]:
             if "+------------------------------------------------+" in row_text:
-                print(f"[-] Step 4: Modal debris lingering after dismissal "
-                      f"(Section 8.5 violation): {repr(row_text)}", flush=True)
+                print(f"[-] Step 7: Modal debris lingering after dismissal",
+                      flush=True)
                 os.close(master)
                 wait_process(pid, 1.0)
                 return False
-        print("[+] Step 4: Modal 50x7 geometry and surface refresh verified.",
+
+        # Archetype C: Find Text modal via Ctrl+F (\x06)
+        os.write(master, b"\x06")
+        out = read_available(master, timeout_sec=0.5)
+        grid = parse_screen_grid(out, 24, 80)
+        ok, res = verify_modal_box_geometry(grid, "Find Text")
+        if not ok:
+            print(f"[-] Step 7: Find Text modal failed: {res}", flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+        top_b, bot_b = res
+        action_row = grid[bot_b - 1]
+        if "[Enter]=Find" not in action_row or "[ESC]=Cancel" not in action_row:
+            print(f"[-] Step 7: Find Text missing canonical footer: "
+                  f"{repr(action_row)}", flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+        # Cancel with ESC
+        os.write(master, b"\x1b")
+        read_available(master, 0.3)
+
+        # Archetype D: Plugin Palette via Ctrl+P (\x10)
+        os.write(master, b"\x10")
+        out = read_available(master, timeout_sec=0.5)
+        grid = parse_screen_grid(out, 24, 80)
+        # Palette uses 50-col border
+        found_palette = False
+        for r_text in grid:
+            if "Plugin" in r_text and ("Palette" in r_text or
+                                       "Plugins for Editor" in r_text):
+                found_palette = True
+                break
+        if not found_palette:
+            print(f"[-] Step 7: Plugin Palette missing title: "
+                  f"{repr(grid[8:18])}", flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+        # Dismiss Palette with ESC
+        os.write(master, b"\x1b")
+        read_available(master, 0.3)
+
+        print("[+] Step 7: Tier 2 Modal Pop-up Archetypes verified.",
               flush=True)
 
         # -------------------------------------------------------------
-        # Step 5: Clean Exit Discipline (§2.5)
+        # Step 8: Block Selection Highlighting & Status Metrics (§9)
         # -------------------------------------------------------------
-        print("[*] Step 5: Auditing Clean Session Exit Discipline...",
+        print("[*] Step 8: Auditing Block Selection & Status Metrics...",
               flush=True)
-        # Close document via Ctrl+W (\x17)
+        # Type some text into line 1
+        os.write(master, b"Hello World Testing SE UI Compliance\r")
+        out = read_available(master, 0.4)
+
+        # Start block selection via Ctrl+B (\x02)
+        os.write(master, b"\x02")
+        # Move right a few chars
+        os.write(master, b"\x1b[C\x1b[C\x1b[C")
+        out = read_available(master, 0.4)
+        grid = parse_screen_grid(out, 24, 80)
+
+        # Status Bar Field 4 should show dynamic selection: 'Sel: '
+        sb = grid[23]
+        if "Sel:" not in sb and "Block:" not in sb:
+            print(f"[-] Step 8: Status bar missing block metric in Field 4: "
+                  f"{repr(sb)}", flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+
+        # Clear block via ESC
+        os.write(master, b"\x1b")
+        out = read_available(master, 0.3)
+        grid = parse_screen_grid(out, 24, 80)
+        if "Sel:" in grid[23]:
+            print(f"[-] Step 8: Block metric lingering after ESC: "
+                  f"{repr(grid[23])}", flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+
+        print("[+] Step 8: Block selection mechanics and status metrics "
+              "verified.", flush=True)
+
+        # -------------------------------------------------------------
+        # Step 9: Save File Workspace & Format Override (§7.7)
+        # -------------------------------------------------------------
+        print("[*] Step 9: Auditing Save File Workspace & Format Toggle...",
+              flush=True)
+        # Open Save workspace via Ctrl+S (\x13)
+        os.write(master, b"\x13")
+        out = read_until(master, b"[TAB]=Select File", timeout_sec=2.0)
+        grid = parse_screen_grid(out, 24, 80)
+
+        save_text = "\n".join(grid)
+        if "Format:" not in save_text:
+            print(f"[-] Step 9: Save workspace missing Format indicator: "
+                  f"{repr(save_text[:300])}", flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+        if "[^F]=Toggle Format" not in save_text:
+            print(f"[-] Step 9: Save workspace missing [^F]=Toggle Format hint",
+                  flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+
+        # Cancel Save with ESC back to editor
+        os.write(master, b"\x1b")
+        read_until(master, b"^K: Editor keys", timeout_sec=2.0)
+        print("[+] Step 9: Save File workspace and format toggle verified.",
+              flush=True)
+
+        # -------------------------------------------------------------
+        # Step 10: Archetype B Confirmation (Unsaved Edits) & Clean Exit (§8.3)
+        # -------------------------------------------------------------
+        print("[*] Step 10: Auditing Confirmation Modal & Exit...", flush=True)
+        # Document was modified above; Ctrl+W (\x17) triggers Archetype B modal
         os.write(master, b"\x17")
+        out = read_available(master, 0.5)
+        grid = parse_screen_grid(out, 24, 80)
+
+        ok, res = verify_modal_box_geometry(grid, "Unsaved Modifications")
+        if not ok:
+            print(f"[-] Step 10: Unsaved Modifications modal failed: {res}",
+                  flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+        top_b, bot_b = res
+        decision_row = grid[bot_b - 1]
+        # Decisions formatted with spaces only - no slashes or pipes
+        if "[Y]es" not in decision_row or "[N]o" not in decision_row or \
+           "[ESC]=Cancel" not in decision_row:
+            print(f"[-] Step 10: Unsaved modal decision options invalid: "
+                  f"{repr(decision_row)}", flush=True)
+            os.close(master)
+            wait_process(pid, 1.0)
+            return False
+
+        # Press 'n' to discard edits and return to splash screen
+        os.write(master, b"n")
         read_until(master, b"Screen Editor", timeout_sec=2.0)
-        # Exit program via 'q' from splash
+
+        # Quit SE via 'q'
         os.write(master, b"q")
         time.sleep(0.2)
         out = read_available(master, 0.5)
-
         exit_code = wait_process(pid, 2.0)
         os.close(master)
 
         clean = clean_ansi(out)
         if b"Exiting" not in clean and b"Returned" not in clean:
-            print(f"[-] Step 5: Missing canonical exit banner. Buffer: "
+            print(f"[-] Step 10: Missing canonical exit banner. Buffer: "
                   f"{repr(clean[-300:])}", flush=True)
             return False
         if exit_code != 0:
-            print(f"[-] Step 5: Program exited with non-zero code: {exit_code}",
+            print(f"[-] Step 10: Program exited with non-zero: {exit_code}",
                   flush=True)
             return False
-        print("[+] Step 5: Clean session exit discipline verified.", flush=True)
+        print("[+] Step 10: Unsaved confirmation and clean exit verified.",
+              flush=True)
 
         elapsed = time.time() - t0
         print(f"[+] All UI/UX Compliance tests PASSED for {profile_name} "
@@ -435,18 +783,24 @@ def main():
     """CLI dispatcher supporting individual or multi-profile test runs."""
     profiles = {
         "c": ("Profile 4: Linux Native C (se-linux)",
-              [os.path.join(PROJECT_DIR, "se-linux")]),
+              [os.path.join(PROJECT_DIR, "se-linux")],
+              "C"),
         "rust": ("Profile 6: Linux Native Rust (se-rs)",
-                 [os.path.join(PROJECT_DIR, "se-rs")]),
+                 [os.path.join(PROJECT_DIR, "se-rs")],
+                 "Rust"),
         "python": ("Profile 7: Linux Native Python (se-py)",
                    [sys.executable,
-                    os.path.join(PROJECT_DIR, "ports", "python", "bin", "se")]),
+                    os.path.join(PROJECT_DIR, "ports", "python", "bin", "se")],
+                   "Python"),
         "pascal": ("Profile 9: Linux Native Pascal (se-pas)",
-                   [os.path.join(PROJECT_DIR, "se-pas")]),
+                   [os.path.join(PROJECT_DIR, "se-pas")],
+                   "Pascal"),
         "ada": ("Profile 10: Linux Native Ada (se-ada)",
-                [os.path.join(PROJECT_DIR, "se-ada")]),
+                [os.path.join(PROJECT_DIR, "se-ada")],
+                "Ada"),
         "a68": ("Profile 11: Linux Native Algol 68 (se-a68)",
-                [os.path.join(PROJECT_DIR, "se-a68")]),
+                [os.path.join(PROJECT_DIR, "se-a68")],
+                "Algol 68"),
     }
 
     selected = []
@@ -459,7 +813,7 @@ def main():
 
     if not selected:
         # Default: test all existing executable profiles
-        for k, (name, args) in profiles.items():
+        for k, (name, args, lang) in profiles.items():
             if os.path.exists(args[0]):
                 selected.append(k)
 
@@ -470,13 +824,13 @@ def main():
     passed = 0
     failed = 0
     for k in selected:
-        name, args = profiles[k]
+        name, args, lang = profiles[k]
         if not os.path.exists(args[0]):
             print(f"[-] Binary not found: {args[0]} (skipping {name})",
                   flush=True)
             failed += 1
             continue
-        ok = run_compliance_tests(name, args)
+        ok = run_compliance_tests(name, args, lang)
         if ok:
             passed += 1
         else:
