@@ -188,6 +188,16 @@ How:
    * All changes must undergo rigorous local validation (sanity checks,
      regression test suites, line length checks, and TPA headroom audits)
      prior to requesting a merge.
+   * **Mandatory Shell Terminal Restoration Validation**:
+     - Whenever a patchset (dev branch) touches or affects one or more SE
+       variants (e.g. `se-linux`, `se-py`, `se-rs`, `se-pas`, `se-ada`,
+       `se-a68`), agents MUST execute `tests/test_shell_terminal_restore.py`
+       against every affected variant (e.g.
+       `python3 tests/test_shell_terminal_restore.py --<variant>`).
+     - Every affected variant must pass 100% cleanly without leaving terminal
+       echo disabled, leaving raw non-blocking modes active, or corrupting
+       subsequent shell commands. Broken SE variants MUST NOT be merged to
+       `master`.
    * Agents must provide a clear summary of their test results to the user
      before requesting permission to merge to `master`.
    * **Mandatory TPA Headroom Evidence**: As part of the evidence when
@@ -499,6 +509,10 @@ When initializing a new agent instance (e.g. `agy3`):
 3. **Promoting changes to master**:
    - **Mandatory Pre-Merge Validation**: Agents must not merge unvalidated
      commits. All changes must be fully built, tested, and verified.
+   - **Mandatory Terminal Restoration Audit**: Run
+     `python3 tests/test_shell_terminal_restore.py --<variant>` for all SE
+     variants touched by the branch. Broken terminal handling strictly blocks
+     merging to `master`.
    - **Mandatory Test Results Summary**: Agents must provide a comprehensive
      summary of test results to the user before requesting approval to merge
      into `master`.
