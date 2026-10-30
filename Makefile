@@ -5,26 +5,27 @@
 # If neither is set, fall back to $(WORKSPACE_ROOT)/tools.
 WORKSPACE_ROOT ?= ../..
 
-ifeq ($(TOOLS_DIR),)
-  TOOLS_DIR := $(TOOL_DIR)
-endif
-ifeq ($(TOOLS_DIR),)
-  TOOLS_DIR := $(WORKSPACE_ROOT)/tools
-endif
+# Candidate locations for tools root containing z88dk / romwbw_src / algol68g
+TOOLS_CANDIDATES = \
+	$(TOOLS_DIR) \
+	$(TOOL_DIR) \
+	$(TOOLS_DIR)/../.. \
+	$(TOOLS_DIR)/../../.. \
+	$(WORKSPACE_ROOT)/tools \
+	$(CURDIR)/../../tools \
+	$(CURDIR)/../tools \
+	$(CURDIR)/../../../tools \
+	/home/ai_user/projects/experiment/tools \
+	/home/ai_user/projects/experiment/src/tools
 
-# Convert TOOLS_DIR to an absolute path relative to current directory
-override TOOLS_DIR := $(abspath $(TOOLS_DIR))
-override TOOL_DIR := $(TOOLS_DIR)
+TOOLS_ROOT := $(firstword $(foreach dir,$(TOOLS_CANDIDATES),\
+	$(if $(wildcard $(dir)/z88dk),$(abspath $(dir)),\
+	$(if $(wildcard $(dir)/algol68g),$(abspath $(dir)),\
+	$(if $(wildcard $(dir)/romwbw_src),$(abspath $(dir)),)))))
 
-# If TOOLS_DIR was pointed directly at romwbw_src/Tools/Linux, navigate up
-ifeq ($(wildcard $(TOOLS_DIR)/z88dk),)
-  ifneq ($(wildcard $(TOOLS_DIR)/../../z88dk),)
-    TOOLS_ROOT := $(abspath $(TOOLS_DIR)/../..)
-  else
-    TOOLS_ROOT := $(TOOLS_DIR)
-  endif
-else
-  TOOLS_ROOT := $(TOOLS_DIR)
+ifeq ($(TOOLS_ROOT),)
+  TOOLS_DEFAULT := $(if $(TOOLS_DIR),$(TOOLS_DIR),$(WORKSPACE_ROOT)/tools)
+  TOOLS_ROOT := $(abspath $(TOOLS_DEFAULT))
 endif
 
 export TOOLS_DIR := $(TOOLS_ROOT)
@@ -60,11 +61,44 @@ RUST_SRCS = $(wildcard ports/rust/src/*.rs) ports/rust/Cargo.toml
 PASCAL_SRCS = $(wildcard ports/pascal/src/*.pas)
 ADA_SRCS = $(wildcard ports/ada/src/*.ad[sb])
 A68_SRCS = $(wildcard ports/a68/src/*.a68)
-FPC ?= $(TOOLS_ROOT)/fpc/bin/fpc
-GNATMAKE ?= $(if $(wildcard $(TOOLS_ROOT)/gnat/bin/gnatmake),\
-	$(TOOLS_ROOT)/gnat/bin/gnatmake,gnatmake)
-A68G ?= $(strip $(if $(wildcard $(TOOLS_ROOT)/algol68g/bin/a68g),\
-	$(TOOLS_ROOT)/algol68g/bin/a68g,a68g))
+FPC_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/fpc/bin/fpc \
+	$(TOOLS_DIR)/fpc/bin/fpc \
+	$(WORKSPACE_ROOT)/tools/fpc/bin/fpc \
+	$(CURDIR)/../../tools/fpc/bin/fpc \
+	$(CURDIR)/../tools/fpc/bin/fpc \
+	$(CURDIR)/../../../tools/fpc/bin/fpc \
+	/home/ai_user/projects/experiment/tools/fpc/bin/fpc))
+FPC ?= $(if $(FPC_BIN),$(FPC_BIN),fpc)
+
+GNAT_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/gnat/bin/gnatmake \
+	$(TOOLS_DIR)/gnat/bin/gnatmake \
+	$(WORKSPACE_ROOT)/tools/gnat/bin/gnatmake \
+	$(CURDIR)/../../tools/gnat/bin/gnatmake \
+	$(CURDIR)/../tools/gnat/bin/gnatmake \
+	$(CURDIR)/../../../tools/gnat/bin/gnatmake \
+	/home/ai_user/projects/experiment/tools/gnat/bin/gnatmake))
+GNATMAKE ?= $(if $(GNAT_BIN),$(GNAT_BIN),gnatmake)
+
+A68G_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/algol68g/bin/a68g \
+	$(TOOLS_DIR)/algol68g/bin/a68g \
+	$(WORKSPACE_ROOT)/tools/algol68g/bin/a68g \
+	$(CURDIR)/../../tools/algol68g/bin/a68g \
+	$(CURDIR)/../tools/algol68g/bin/a68g \
+	$(CURDIR)/../../../tools/algol68g/bin/a68g \
+	/home/ai_user/projects/experiment/tools/algol68g/bin/a68g \
+	/home/ai_user/projects/experiment/src/tools/algol68g/bin/a68g))
+A68G ?= $(if $(A68G_BIN),$(A68G_BIN),a68g)
+
+ifeq ($(wildcard $(A68G)),)
+  ifeq ($(shell command -v $(A68G) 2>/dev/null),)
+    ifneq ($(A68G_BIN),)
+      override A68G := $(A68G_BIN)
+    endif
+  endif
+endif
 C_CORE_SRCS = src/core/buffer.c src/core/memory.c src/core/editor.c \
 	src/core/block.c src/core/search.c src/core/ui_render.c \
 	src/core/ui_modal.c src/core/ui_browser.c src/core/config.c \
@@ -85,6 +119,9 @@ RUSTC ?= $(TOOLS_ROOT)/rust/bin/rustc
 export RUSTC
 export PATH := $(TOOLS_ROOT)/z88dk/bin:$(TOOLS_ROOT)/rust/bin:\
 	$(TOOLS_ROOT)/algol68g/bin:$(PATH)
+ifneq ($(A68G_BIN),)
+  export PATH := $(dir $(A68G_BIN)):$(PATH)
+endif
 CC ?= gcc
 CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 
@@ -153,6 +190,24 @@ $(TARGET_A68): $(A68_SRCS)
 	@echo '#!/bin/sh' > $(TARGET_A68)
 	@echo 'SCRIPT_DIR="$$(cd "$$(dirname "$$0")" && pwd)"' >> $(TARGET_A68)
 	@echo 'A68G="$${A68G:-$(strip $(A68G))}"' >> $(TARGET_A68)
+	@echo 'if [ ! -x "$$A68G" ] && \' >> $(TARGET_A68)
+	@echo '   ! command -v "$$A68G" >/dev/null 2>&1; then' >> $(TARGET_A68)
+	@echo '  for cand in \' >> $(TARGET_A68)
+	@echo '    "$$SCRIPT_DIR/../../tools/algol68g/bin/a68g" \' \
+		>> $(TARGET_A68)
+	@echo '    "$$SCRIPT_DIR/../tools/algol68g/bin/a68g" \' \
+		>> $(TARGET_A68)
+	@echo '    "$$SCRIPT_DIR/../../../tools/algol68g/bin/a68g" \' \
+		>> $(TARGET_A68)
+	@echo '   "/home/ai_user/projects/experiment/tools/algol68g/bin/a68g"' \
+		>> $(TARGET_A68)
+	@echo '  do' >> $(TARGET_A68)
+	@echo '    if [ -x "$$cand" ]; then' >> $(TARGET_A68)
+	@echo '      A68G="$$cand"' >> $(TARGET_A68)
+	@echo '      break' >> $(TARGET_A68)
+	@echo '    fi' >> $(TARGET_A68)
+	@echo '  done' >> $(TARGET_A68)
+	@echo 'fi' >> $(TARGET_A68)
 	@echo 'OLD_TTY=""' >> $(TARGET_A68)
 	@echo 'if [ -t 0 ] && [ "$$1" != "--help" ] && \' >> $(TARGET_A68)
 	@echo '   [ "$$1" != "-h" ]; then' >> $(TARGET_A68)
