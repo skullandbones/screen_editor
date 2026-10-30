@@ -1,6 +1,6 @@
 # Bug Report: Bug 2.11.14 — Directory Browser Top-Justified & Missing Framing
 
-**Status**: OPEN  
+**Status**: FIXED  
 **Component**: Linux Native Algol 68 (`ports/a68/src/se_ui_browser.a68`)  
 **Target Executable**: `./se-a68`  
 **Classification**: UI/UX Conformance Defect / Layout Centering  
@@ -48,16 +48,35 @@ non-centered content on Row 1): '~                            OPEN FILE
 
 ---
 
-## 3. Required Resolution
+## 3. Implementation Resolution
 
-1. Calculate `body_rows := file_area_rows + prompt_rows`.
-2. Compute `top_pad := (active_text_rows - 4 - body_rows) % 2` when
-   `active_text_rows > 4 + body_rows`, else 0.
-3. Render margin tildes (`~`) on all rows from 1 to `top_pad`.
-4. Emit double rule (`=`) at `top_pad + 1`.
-5. Emit centered title banner at `top_pad + 2`.
-6. Emit double rule (`=`) at `top_pad + 3`.
-7. Position directory grid starting at `top_pad + 4`.
-8. Render trailing margin tildes (`~`) from the end of the body to
-   `active_text_rows`.
-9. Update `render single cell` to place cells at `top_pad + 4 + gr`.
+1. In `ports/a68/src/se_ui_browser.a68`, computed body rows and dynamic top
+   padding:
+   ```a68
+   INT prompt rows := 2;
+   IF total pages > 1 THEN prompt rows +:= 1 FI;
+   IF b mode = browser mode save OR
+      b mode = browser mode save block THEN prompt rows +:= 1 FI;
+   INT file area rows = grid rows + 1;
+   INT body rows = file area rows + prompt rows;
+   top pad := (active text rows > 4 + body rows |
+               (active text rows - 4 - body rows) % 2 | 0);
+   ```
+2. Rendered top margin tildes (`~`) on lines `1..top pad` with `clear eol`.
+3. Rendered full-width framing double rule at `top pad + 1`.
+4. Rendered centered title banner at `top pad + 2`.
+5. Rendered full-width framing double rule at `top pad + 3`.
+6. Positioned file grid starting at `top pad + 4`.
+7. Rendered bottom margin tildes on rows `prompt row + 1..active text rows`.
+8. Updated `render single cell` to compute row index as `top pad + 4 + gr`.
+
+---
+
+## 4. Verification
+
+Validated via `python3 tests/test_directory_navigation.py --a68`:
+- Asserted `screen[0].strip() == "~"` [PASS].
+- Asserted `title_row > 1` (row 4) [PASS].
+- Asserted double rule above title row (`screen[title_row - 1]`) [PASS].
+- Asserted double rule below title row (`screen[title_row + 1]`) [PASS].
+- Audited line lengths via `python3 check_line_length.py` [PASS].

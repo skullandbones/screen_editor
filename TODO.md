@@ -6252,8 +6252,8 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: 13 Defects Resolved, 2 Defects Open (Bugs 2.11.1–2.11.13 Resolved;
-  Bugs 2.11.14–2.11.15 Open).
+- **Status**: 14 Defects Resolved, 1 Defect Open (Bugs 2.11.1–2.11.14 Resolved;
+  Bug 2.11.15 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -6558,8 +6558,8 @@ have been resolved and archived.
       5. Validated via `tests/test_screen_redraw_perf.py`: Editor text buffer
          rendering dropped to 91.3 ms (80x24), and prompt redraw dropped to
          85.5 ms.
-  - [ ] **Bug 2.11.14: Tier 1 Directory Browser Top-Justified & Missing Framing
-    Double Rules [OPEN]**:
+  - [x] **Bug 2.11.14: Tier 1 Directory Browser Top-Justified & Missing Framing
+    Double Rules [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 7.9, 11 (Anti-Pattern 11),
       14.1, 14.2, 15.3; `tests/test_directory_navigation.py`.
     - *Issue*: In `ports/a68/src/se_ui_browser.a68` (`ui browser workspace`):
@@ -6571,11 +6571,13 @@ have been resolved and archived.
          row 1 followed by a single double rule on row 2.
       3. *Native Geometry Adaptivity*: Fixed 80x24 layout is assumed without
          centering margins or calculating top/bottom padding dynamically.
-    - *Required Fix*: In `ports/a68/src/se_ui_browser.a68`, compute `top_pad`
-      based on `active_rows` and `body_rows`, emit column 0 margin tildes (`~`)
-      on margin rows above and below the block, frame the centered title banner
-      with double horizontal rules (`=`) above and below, adapt rule widths to
-      `active_cols - 2`, and update `render_single_cell` row indexing.
+    - *Resolution*: In `ports/a68/src/se_ui_browser.a68`, computed `top_pad`
+      based on `active_text_rows` and `body_rows`, rendered margin tildes (`~`)
+      on rows `1..top_pad` and `prompt_row + 1..active_text_rows`, framed the
+      title banner with double horizontal rules (`=`) above (`top_pad + 1`) and
+      below (`top_pad + 3`), adapted rule widths to `active_cols - 2`, and
+      updated `render_single_cell` row indexing to `top_pad + 4 + gr`.
+      Validated via `tests/test_directory_navigation.py --a68`.
 
   - [ ] **Bug 2.11.15: Tier 1 Directory Browser Missing Subdirectory Trailing
     Slashes & Interactive Directory Navigation [OPEN]**:

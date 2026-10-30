@@ -192,6 +192,7 @@ PROC ui browser workspace = (INT b mode) STRING: (
 
   INT prompt row := 0;
   INT format row := 0;
+  INT top pad := 0;
 
   PROC render single cell = (INT idx, BOOL is focused) VOID: (
     IF idx >= 0 AND idx < UPB files THEN
@@ -200,7 +201,7 @@ PROC ui browser workspace = (INT b mode) STRING: (
         INT page idx = idx - page * page items;
         INT gr = page idx % grid cols;
         INT gc = page idx MOD grid cols;
-        INT r = 3 + gr;
+        INT r = top pad + 4 + gr;
         INT c = left pad + 4 + gc * grid cell w;
         STRING nm = files[idx + 1];
         STRING f trunc := nm;
@@ -230,17 +231,39 @@ PROC ui browser workspace = (INT b mode) STRING: (
 
     IF need render THEN
       clear screen;
-      INT cur row := 0;
 
-      # Row 1: Title #
+      INT prompt rows := 2; # hint + prompt #
+      IF total pages > 1 THEN prompt rows +:= 1 FI;
+      IF b mode = browser mode save OR
+         b mode = browser mode save block THEN prompt rows +:= 1 FI;
+      INT file area rows = grid rows + 1; # grid + single rule #
+      INT body rows = file area rows + prompt rows;
+      top pad := (active text rows > 4 + body rows |
+                  (active text rows - 4 - body rows) % 2 | 0);
+
+      # Margin rows above content #
+      FOR r FROM 1 TO top pad DO
+        hal console locate(r, 1);
+        hal console putc("~");
+        hal console clear eol
+      OD;
+
+      INT cur row := top pad;
+
+      # Header double rule above title #
+      cur row +:= 1;
+      draw rule(cur row, "=", active cols);
+
+      # Title row #
       cur row +:= 1;
       hal console locate(cur row, 1);
       hal console putc("~");
       IF left pad > 0 THEN hal console puts(left pad * " ") FI;
       IF title pad > 0 THEN hal console puts(title pad * " ") FI;
       hal console puts(title str);
+      hal console clear eol;
 
-      # Row 2: Double rule #
+      # Header double rule below title #
       cur row +:= 1;
       draw rule(cur row, "=", active cols);
 
