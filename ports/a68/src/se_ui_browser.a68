@@ -82,16 +82,30 @@ PROC scan filtered files = (STRING dir, STRING pat) [] STRING: (
     FI
   OD;
 
-  # Alphabetical sort #
-  FOR i FROM 1 TO count - 1 DO
-    FOR j FROM i + 1 TO count DO
-      IF filtered[i] > filtered[j] THEN
-        STRING tmp = filtered[i];
-        filtered[i] := filtered[j];
-        filtered[j] := tmp
-      FI
-    OD
-  OD;
+  # Alphabetical sort via Quicksort (O(N log N)) #
+  PROC qsort = (REF [] STRING arr, INT low, INT high) VOID: (
+    IF low < high THEN
+      INT i := low, j := high;
+      STRING pivot = arr[(low + high) % 2];
+      WHILE i <= j DO
+        WHILE arr[i] < pivot DO i +:= 1 OD;
+        WHILE arr[j] > pivot DO j -:= 1 OD;
+        IF i <= j THEN
+          STRING tmp = arr[i];
+          arr[i] := arr[j];
+          arr[j] := tmp;
+          i +:= 1;
+          j -:= 1
+        FI
+      OD;
+      IF low < j THEN qsort(arr, low, j) FI;
+      IF i < high THEN qsort(arr, i, high) FI
+    FI
+  );
+
+  IF count > 1 THEN
+    qsort(filtered, 1, count)
+  FI;
 
   filtered
 );

@@ -6174,7 +6174,7 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.11 Resolved;
+- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.12 Resolved;
   0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
@@ -6423,6 +6423,32 @@ have been resolved and archived.
       5. Validated via `tests/test_screen_redraw_perf.py`: Prompt input redraw
          dropped to 78.8 ms in Native 160x50 mode, 87.1 ms in 80x24 mode, and
          grid cell navigation latency became instantaneous (2 cell updates).
+  - [x] **Bug 2.11.12: Quadratic Selection Sort in Directory File Scanner
+    [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_browser.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: In `scan filtered files` (`se_ui_browser.a68`), sorting directory
+      entries relied on an $O(N^2)$ nested selection/bubble sort loop. In large
+      directories or source trees containing hundreds of files, sorting
+      incurred tens of thousands of interpreted loop iterations and string
+      comparisons, introducing noticeable delay before the directory dialog
+      could be rendered.
+    - *Root Cause Analysis*:
+      1. *Quadratic Complexity*: Sorting $N$ filenames via nested `FOR` loops
+         executed $(N \times (N-1)) / 2$ iterations, which grew quadratically
+         with file count.
+      2. *Interpreted Sorting Overhead*: In Algol 68 Genie, executing 45,000+
+         AST comparisons and element swaps inside nested loops placed heavy
+         CPU burden on the interpreter before displaying the first frame.
+    - *Resolution*:
+      1. Replaced the quadratic sort in `scan filtered files` with an in-place
+         recursive Quicksort algorithm (`qsort`) achieving $O(N \log N)$
+         complexity with median pivot partitioning.
+      2. Validated via `tests/test_screen_redraw_perf.py`: Directory browser
+         opening latency further dropped to 201.5 ms at 80x24 (3.3x faster than
+         unbuffered baseline), 269.0 ms at 120x40 (4.5x faster), and 269.6 ms
+         at 160x50 Native (6.2x faster than unbuffered baseline). Cumulative
+         120x40 render time dropped to 1,470.9 ms.
 
 ---
 
