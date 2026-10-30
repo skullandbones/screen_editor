@@ -706,60 +706,65 @@ pub fn show_config_screen() {
     set_is_splash_screen(1);
     hal_console_set_cursor_vis(0);
 
+    let mut need_render = true;
     loop {
-        let cfg = get_config();
-        let status_line = if cfg.config_loaded != 0 {
-            "  Config Status: Loaded from SE.CFG"
-        } else {
-            "  Config Status: Defaults"
-        };
+        if need_render {
+            let cfg = get_config();
+            let status_line = if cfg.config_loaded != 0 {
+                "  Config Status: Loaded from SE.CFG"
+            } else {
+                "  Config Status: Defaults"
+            };
 
-        let geom_val = match cfg.screen_mode {
-            MODE_80X24 => "80x24",
-            MODE_NATIVE => "Native",
-            _ => "120x40",
-        };
-        let geom_line = format!("  1. Screen Geometry  : {}", geom_val);
+            let geom_val = match cfg.screen_mode {
+                MODE_80X24 => "80x24",
+                MODE_NATIVE => "Native",
+                _ => "120x40",
+            };
+            let geom_line = format!("  1. Screen Geometry  : {}", geom_val);
 
-        let ram_val = match cfg.ramdrive_mode {
-            RAMDRV_MODE_OVERWRITE => "Overwrite",
-            RAMDRV_MODE_HIBERNATE => "Hibernate",
-            RAMDRV_MODE_DISABLED => "Disabled",
-            _ => "Protected",
-        };
-        let ram_line = format!("  2. RAM Drive Mode   : {}", ram_val);
+            let ram_val = match cfg.ramdrive_mode {
+                RAMDRV_MODE_OVERWRITE => "Overwrite",
+                RAMDRV_MODE_HIBERNATE => "Hibernate",
+                RAMDRV_MODE_DISABLED => "Disabled",
+                _ => "Protected",
+            };
+            let ram_line = format!("  2. RAM Drive Mode   : {}", ram_val);
 
-        let lines_val = if cfg.lines_mode != 0 { "32K" } else { "16K" };
-        let lines_line = format!("  3. Max Doc Lines    : {}", lines_val);
+            let lines_val = if cfg.lines_mode != 0 { "32K" } else { "16K" };
+            let lines_line = format!("  3. Max Doc Lines    : {}", lines_val);
 
-        let tab_line = format!("  4. Tab Width        : {}", cfg.tab_width);
+            let tab_line = format!("  4. Tab Width        : {}", cfg.tab_width);
 
-        let plug_val = match cfg.plugin_mode {
-            PLUGIN_MODE_ONDEMAND => "Demand",
-            PLUGIN_MODE_DISABLED => "Disabled",
-            _ => "Autoload",
-        };
-        let plug_line = format!("  5. Plugin Manager   : {}", plug_val);
+            let plug_val = match cfg.plugin_mode {
+                PLUGIN_MODE_ONDEMAND => "Demand",
+                PLUGIN_MODE_DISABLED => "Disabled",
+                _ => "Autoload",
+            };
+            let plug_line = format!("  5. Plugin Manager   : {}", plug_val);
 
-        let cfg_lines: [&str; 12] = [
-            "            SE - Configuration Manager            ",
-            "            --------------------------            ",
-            "",
-            status_line,
-            "",
-            &geom_line,
-            &ram_line,
-            &lines_line,
-            &tab_line,
-            &plug_line,
-            "",
-            "  [1-5]=Toggle Option  [S]=Save Config  [ESC]=Exit",
-        ];
+            let cfg_lines: [&str; 12] = [
+                "            SE - Configuration Manager            ",
+                "            --------------------------            ",
+                "",
+                status_line,
+                "",
+                &geom_line,
+                &ram_line,
+                &lines_line,
+                &tab_line,
+                &plug_line,
+                "",
+                "  [1-5]=Toggle Option  [S]=Save Config  [ESC]=Exit",
+            ];
 
-        render_centered_text_block(&cfg_lines, 52);
+            render_centered_text_block(&cfg_lines, 52);
+            need_render = false;
+        }
 
         let k = hal_keyboard_get_key();
         if k == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
             continue;
         }
         if k == KEY_ESC || k == KEY_ENTER || k == b'q' || k == b'Q' {
@@ -775,24 +780,30 @@ pub fn show_config_screen() {
                 };
             });
             editor_sync_geometry();
+            need_render = true;
         } else if k == b'2' {
             set_config(|c| {
                 c.ramdrive_mode = (c.ramdrive_mode + 1) % 4;
             });
+            need_render = true;
         } else if k == b'3' {
             set_config(|c| {
                 c.lines_mode = if c.lines_mode != 0 { 0 } else { 1 };
             });
+            need_render = true;
         } else if k == b'4' {
             set_config(|c| {
                 c.tab_width = if c.tab_width == 4 { 8 } else { 4 };
             });
+            need_render = true;
         } else if k == b'5' {
             set_config(|c| {
                 c.plugin_mode = (c.plugin_mode + 1) % 3;
             });
+            need_render = true;
         } else if k == b's' || k == b'S' {
             let _ = config_save();
+            need_render = true;
         }
     }
 
