@@ -6188,6 +6188,26 @@ have been resolved and archived.
       display it in the title banner, handle `<Tab>` highlight bar navigation,
       and support directory traversal on `<Enter>`.
 
+  - [ ] **Bug 2.10.4: Tier 1 Directory Browser Top-Justified & Missing Framing
+    Double Rules [OPEN]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 7.9, 14.1, 14.2, 15.3;
+      `tests/test_directory_navigation.py`.
+    - *Issue*: In `ports/ada/src/se_ui_browser.adb` (`Ui_Browser_Workspace`):
+      1. *Top Justification*: Rendering starts at row 1 without calculating
+         `top_pad` or vertical centering, violating Section 3 Tier 1 full-screen
+         workspace centering standards.
+      2. *Missing Double-Rule Framing*: The title banner is not framed by double
+         horizontal rules (`=`) above and below. Instead, the title begins on
+         row 1 followed by a single double rule on row 2.
+      3. *Native Geometry Adaptivity*: Fixed 80x24 rows/columns are assumed
+         without adapting rule widths to `active_cols - 2` or centering
+         margins dynamically.
+    - *Required Fix*: In `ports/ada/src/se_ui_browser.adb`, compute `top_pad`
+      based on `active_rows` and `body_rows`, emit column 0 margin tildes (`~`)
+      on margin rows above and below the block, frame the centered title banner
+      with double horizontal rules (`=`) both above and below, and adapt rule
+      widths to `active_cols - 2`.
+
 ### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
