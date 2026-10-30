@@ -205,6 +205,13 @@ How:
      | CP/M Plus (Banked)   | 0xF600   | 61.25 KB | + 12,032 B |   PASS  |
      +----------------------+----------+---------+-----------+--------+
      ```
+   * **Strict Merge Authorization Scope**:
+     - User authorization to merge is strictly single-use and scoped ONLY to
+       the specific commits evaluated and approved at that moment.
+     - NEVER assume prior user merge approval carries forward to subsequent
+       bug fixes, remediation commits, or regression patches.
+     - Every newly created commit MUST independently complete full validation,
+       present evidence, and await fresh, explicit user approval before merge.
 
 9. **Validation Test Script Output Standards (MANDATORY & ENFORCED)**:
    * All version-controlled automated test scripts (under `tests/`) must adhere
@@ -504,6 +511,13 @@ When initializing a new agent instance (e.g. `agy3`):
      - Commit all work cleanly to `agy<N>_dev_branch`.
      - Merge `agy<N>_dev_branch` into `master` (in `src/screen_editor`).
      - Push both `master` and `agy<N>_dev_branch` to `colossus`.
+     - **Zero Carry-Forward Policy**: User approval applies strictly to the
+       exact commit hash(es) presented. Any subsequent commit created to fix
+       bugs, regressions, formatting, or test failures revokes merge eligibility
+       until a new test summary and TPA table are reviewed and approved.
+     - **No Autonomous Merging**: Agents must STOP after presenting evidence
+       and wait for explicit user instruction before touching the `master`
+       branch or pushing to `colossus/master`.
 
 ---
 
