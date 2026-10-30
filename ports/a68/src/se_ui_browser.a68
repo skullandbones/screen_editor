@@ -59,41 +59,111 @@ PROC match wildcard = (STRING pattern, STRING text) BOOL: (
 );
 
 PROC scan filtered files = (STRING dir, STRING pat) [] STRING: (
-  [] STRING all files = getdirectory(dir);
-  INT count := 0;
+  STRING target dir = (dir = "" | "." | dir);
+  [] STRING all files = getdirectory(target dir);
+
+  STRING abs dir = (target dir = "." | get pwd | target dir);
+  BOOL at root = (abs dir = "/");
+
+  INT dir count := (at root | 0 | 1);
+  INT file count := 0;
+
   FOR i FROM 1 TO UPB all files DO
     STRING fn = all files[i];
     IF fn /= "." AND fn /= ".." THEN
-      IF pat = "" OR pat = "*" OR match wildcard(pat, fn) THEN
-        count +:= 1
+      BOOL allow = (fn[1] /= "." OR (UPB pat > 0 | pat[1] = "." | FALSE));
+      IF allow THEN
+        STRING full = (target dir = "." | fn |
+                      (target dir = "/" | "/" + fn | target dir + "/" + fn));
+        IF file is directory(full) THEN
+          STRING entry = fn + "/";
+          IF pat = "" OR pat = "*" OR match wildcard(pat, entry) OR
+             match wildcard(pat, fn) THEN
+            dir count +:= 1
+          FI
+        ELSE
+          IF pat = "" OR pat = "*" OR match wildcard(pat, fn) THEN
+            file count +:= 1
+          FI
+        FI
       FI
     FI
   OD;
 
-  [1:count] STRING filtered;
-  INT idx := 0;
+  [1:dir count] STRING dir list;
+  [1:file count] STRING file list;
+
+  INT d idx := 0;
+  IF NOT at root THEN
+    d idx +:= 1;
+    dir list[d idx] := "../"
+  FI;
+
+  INT f idx := 0;
   FOR i FROM 1 TO UPB all files DO
     STRING fn = all files[i];
     IF fn /= "." AND fn /= ".." THEN
-      IF pat = "" OR pat = "*" OR match wildcard(pat, fn) THEN
-        idx +:= 1;
-        filtered[idx] := fn
+      BOOL allow = (fn[1] /= "." OR (UPB pat > 0 | pat[1] = "." | FALSE));
+      IF allow THEN
+        STRING full = (target dir = "." | fn |
+                      (target dir = "/" | "/" + fn | target dir + "/" + fn));
+        IF file is directory(full) THEN
+          STRING entry = fn + "/";
+          IF pat = "" OR pat = "*" OR match wildcard(pat, entry) OR
+             match wildcard(pat, fn) THEN
+            d idx +:= 1;
+            dir list[d idx] := entry
+          FI
+        ELSE
+          IF pat = "" OR pat = "*" OR match wildcard(pat, fn) THEN
+            f idx +:= 1;
+            file list[f idx] := fn
+          FI
+        FI
       FI
     FI
   OD;
 
-  # Alphabetical sort #
-  FOR i FROM 1 TO count - 1 DO
-    FOR j FROM i + 1 TO count DO
-      IF filtered[i] > filtered[j] THEN
-        STRING tmp = filtered[i];
-        filtered[i] := filtered[j];
-        filtered[j] := tmp
-      FI
-    OD
+  # Alphabetical sort via Quicksort (O(N log N)) #
+  PROC qsort = (REF [] STRING arr, INT low, INT high) VOID: (
+    IF low < high THEN
+      INT i := low, j := high;
+      STRING pivot = arr[(low + high) % 2];
+      WHILE i <= j DO
+        WHILE arr[i] < pivot DO i +:= 1 OD;
+        WHILE arr[j] > pivot DO j -:= 1 OD;
+        IF i <= j THEN
+          STRING tmp = arr[i];
+          arr[i] := arr[j];
+          arr[j] := tmp;
+          i +:= 1;
+          j -:= 1
+        FI
+      OD;
+      IF low < j THEN qsort(arr, low, j) FI;
+      IF i < high THEN qsort(arr, i, high) FI
+    FI
+  );
+
+  INT d start = (at root | 1 | 2);
+  IF dir count >= d start + 1 THEN
+    qsort(dir list, d start, dir count)
+  FI;
+
+  IF file count > 1 THEN
+    qsort(file list, 1, file count)
+  FI;
+
+  INT total count = dir count + file count;
+  [1:total count] STRING result;
+  FOR i FROM 1 TO dir count DO
+    result[i] := dir list[i]
+  OD;
+  FOR i FROM 1 TO file count DO
+    result[dir count + i] := file list[i]
   OD;
 
-  filtered
+  result
 );
 
 PROC split filename and line = (STRING input str, REF STRING out path,
@@ -132,9 +202,7 @@ PROC draw rule = (INT row, CHAR ch, INT cols) VOID: (
   INT rule w = (cols > 2 | cols - 2 | 78);
   hal console locate(row, 1);
   hal console putc("~");
-  FOR i FROM 1 TO rule w DO
-    hal console putc(ch)
-  OD;
+  IF rule w > 0 THEN hal console puts(rule w * ch) FI;
   hal console clear eol
 );
 
@@ -143,16 +211,16 @@ PROC ui browser workspace = (INT b mode) STRING: (
   set is splash screen(1);
   g browser target line := 0;
 
-  STRING current dir := ".";
+  STRING current dir := get pwd;
   STRING filter spec := "*";
   FLEX [1:0] STRING files;
   files := scan filtered files(current dir, filter spec);
 
-  STRING title str =
-    IF b mode = browser mode save THEN "SAVE FILE (DIRECTORY)"
-    ELIF b mode = browser mode save block THEN "SAVE BLOCK (DIRECTORY)"
-    ELIF b mode = browser mode insert THEN "INSERT FILE (DIRECTORY)"
-    ELSE "OPEN FILE (DIRECTORY)" FI;
+  STRING mode noun =
+    IF b mode = browser mode save THEN "SAVE FILE"
+    ELIF b mode = browser mode save block THEN "SAVE BLOCK"
+    ELIF b mode = browser mode insert THEN "INSERT FILE"
+    ELSE "OPEN FILE" FI;
 
   STRING prompt lbl =
     IF b mode = browser mode save THEN "Enter filename to save: "
@@ -174,11 +242,36 @@ PROC ui browser workspace = (INT b mode) STRING: (
   hal console get size(active rows, active cols);
   INT active text rows = active rows - 1;
   INT left pad = (active cols > 80 | (active cols - 80) % 2 | 0);
-  INT title pad := (active cols > UPB title str + 2 |
-                   (active cols - UPB title str) % 2 - 1 | 1);
-  IF title pad < 1 THEN title pad := 1 FI;
+  INT title pad := 1;
 
   INT prompt row := 0;
+  INT format row := 0;
+  INT top pad := 0;
+
+  PROC render single cell = (INT idx, BOOL is focused) VOID: (
+    IF idx >= 0 AND idx < UPB files THEN
+      INT page = idx % page items;
+      IF page = cur page THEN
+        INT page idx = idx - page * page items;
+        INT gr = page idx % grid cols;
+        INT gc = page idx MOD grid cols;
+        INT r = top pad + 4 + gr;
+        INT c = left pad + 4 + gc * grid cell w;
+        STRING nm = files[idx + 1];
+        STRING f trunc := nm;
+        IF UPB f trunc > grid cell w THEN
+          f trunc := f trunc[1:grid cell w]
+        FI;
+        IF UPB f trunc < grid cell w THEN
+          f trunc +:= (grid cell w - UPB f trunc) * " "
+        FI;
+        hal console locate(r, c);
+        IF is focused THEN hal console set attr(attr inverse) FI;
+        hal console puts(f trunc);
+        IF is focused THEN hal console set attr(attr normal) FI
+      FI
+    FI
+  );
 
   WHILE in browser DO
     INT matched count = UPB files;
@@ -192,17 +285,51 @@ PROC ui browser workspace = (INT b mode) STRING: (
 
     IF need render THEN
       clear screen;
-      INT cur row := 0;
 
-      # Row 1: Title #
+      INT prompt rows := 2; # hint + prompt #
+      IF total pages > 1 THEN prompt rows +:= 1 FI;
+      IF b mode = browser mode save OR
+         b mode = browser mode save block THEN prompt rows +:= 1 FI;
+      INT file area rows = grid rows + 1; # grid + single rule #
+      INT body rows = file area rows + prompt rows;
+      top pad := (active text rows > 4 + body rows |
+                  (active text rows - 4 - body rows) % 2 | 0);
+
+      # Margin rows above content #
+      FOR r FROM 1 TO top pad DO
+        hal console locate(r, 1);
+        hal console putc("~");
+        hal console clear eol
+      OD;
+
+      INT cur row := top pad;
+
+      # Header double rule above title #
       cur row +:= 1;
+      draw rule(cur row, "=", active cols);
+
+      # Title row #
+      cur row +:= 1;
+      STRING dir disp := current dir;
+      INT max dir = active cols - UPB mode noun - 18;
+      IF max dir > 10 AND UPB dir disp > max dir THEN
+        dir disp := "..." + dir disp[UPB dir disp - max dir + 4:UPB dir disp]
+      FI;
+      STRING title str = mode noun + " (DIRECTORY" +
+                         (current dir = "." OR current dir = "" | "" |
+                          " - " + dir disp) + ")";
+      INT title pad := (active cols > UPB title str + 2 |
+                       (active cols - UPB title str) % 2 - 1 | 1);
+      IF title pad < 1 THEN title pad := 1 FI;
+
       hal console locate(cur row, 1);
       hal console putc("~");
-      FOR i FROM 1 TO left pad DO hal console putc(" ") OD;
-      FOR i FROM 1 TO title pad DO hal console putc(" ") OD;
+      IF left pad > 0 THEN hal console puts(left pad * " ") FI;
+      IF title pad > 0 THEN hal console puts(title pad * " ") FI;
       hal console puts(title str);
+      hal console clear eol;
 
-      # Row 2: Double rule #
+      # Header double rule below title #
       cur row +:= 1;
       draw rule(cur row, "=", active cols);
 
@@ -212,7 +339,7 @@ PROC ui browser workspace = (INT b mode) STRING: (
         cur row +:= 1;
         hal console locate(cur row, 1);
         hal console putc("~");
-        FOR i FROM 1 TO left pad DO hal console putc(" ") OD;
+        IF left pad > 0 THEN hal console puts(left pad * " ") FI;
         hal console puts("  ");
         FOR gc FROM 0 TO grid cols - 1 DO
           INT idx = page start + gr * grid cols + gc;
@@ -225,9 +352,9 @@ PROC ui browser workspace = (INT b mode) STRING: (
             IF UPB f trunc > grid cell w THEN
               f trunc := f trunc[1:grid cell w]
             FI;
-            WHILE UPB f trunc < grid cell w DO
-              f trunc := f trunc + " "
-            OD;
+            IF UPB f trunc < grid cell w THEN
+              f trunc +:= (grid cell w - UPB f trunc) * " "
+            FI;
             hal console puts(f trunc);
             IF focus grid AND idx = grid sel THEN
               hal console set attr(attr normal)
@@ -245,7 +372,7 @@ PROC ui browser workspace = (INT b mode) STRING: (
         cur row +:= 1;
         hal console locate(cur row, 1);
         hal console putc("~");
-        FOR i FROM 1 TO left pad DO hal console putc(" ") OD;
+        IF left pad > 0 THEN hal console puts(left pad * " ") FI;
         hal console puts("  [Page " + whole(cur page + 1, 0) + "/" +
                          whole(total pages, 0) + "]  <PgUp>/<PgDn>=Page")
       FI;
@@ -254,9 +381,10 @@ PROC ui browser workspace = (INT b mode) STRING: (
       IF b mode = browser mode save OR
          b mode = browser mode save block THEN
         cur row +:= 1;
+        format row := cur row;
         hal console locate(cur row, 1);
         hal console putc("~");
-        FOR i FROM 1 TO left pad DO hal console putc(" ") OD;
+        IF left pad > 0 THEN hal console puts(left pad * " ") FI;
         STRING fmt lbl = (g file format = fmt cpm | "CP/M" | "Linux");
         hal console puts("  Format: [" + fmt lbl + "]   [^F]=Toggle Format")
       FI;
@@ -265,7 +393,7 @@ PROC ui browser workspace = (INT b mode) STRING: (
       cur row +:= 1;
       hal console locate(cur row, 1);
       hal console putc("~");
-      FOR i FROM 1 TO left pad DO hal console putc(" ") OD;
+      IF left pad > 0 THEN hal console puts(left pad * " ") FI;
       hal console puts("  [ESC]=Cancel  Enter [path/][pattern] to list " +
                        "(e.g. src/, *.c, *.txt)");
 
@@ -288,24 +416,32 @@ PROC ui browser workspace = (INT b mode) STRING: (
     # Render prompt input #
     hal console locate(prompt row, 1);
     hal console putc("~");
-    FOR i FROM 1 TO left pad DO hal console putc(" ") OD;
+    IF left pad > 0 THEN hal console puts(left pad * " ") FI;
     hal console puts("  " + prompt lbl + "[");
     IF NOT focus grid THEN
       hal console set attr(attr inverse)
     FI;
     INT scroll off := (input pos >= 20 | input pos - 20 + 1 | 0);
-    FOR i FROM 0 TO 19 DO
-      INT idx = scroll off + i + 1;
-      IF idx <= UPB input buf THEN
-        hal console putc(input buf[idx])
-      ELSE
-        hal console putc(" ")
-      FI
-    OD;
+    STRING disp str := "";
+    IF scroll off < UPB input buf THEN
+      INT avail = UPB input buf - scroll off;
+      INT take = (avail > 20 | 20 | avail);
+      disp str := input buf[scroll off + 1:scroll off + take]
+    FI;
+    IF UPB disp str < 20 THEN
+      disp str +:= (20 - UPB disp str) * " "
+    FI;
+    hal console puts(disp str);
     IF NOT focus grid THEN
       hal console set attr(attr normal)
     FI;
     hal console puts("]");
+    IF focus grid THEN
+      hal console puts("  [TAB]=Edit Name  [Enter]=OK")
+    ELSE
+      hal console puts("  [TAB]=Select File          ")
+    FI;
+    hal console clear eol;
 
     IF NOT focus grid THEN
       hal console set cursor vis(1);
@@ -323,46 +459,117 @@ PROC ui browser workspace = (INT b mode) STRING: (
       ELIF (b mode = browser mode save OR
             b mode = browser mode save block) AND k = key ctrl f THEN
         g file format := (g file format = fmt cpm | fmt linux | fmt cpm);
-        need render := TRUE
+        IF format row > 0 THEN
+          hal console locate(format row, 1);
+          hal console putc("~");
+          IF left pad > 0 THEN hal console puts(left pad * " ") FI;
+          STRING fmt lbl = (g file format = fmt cpm | "CP/M" | "Linux");
+          hal console puts("  Format: [" + fmt lbl + "]   [^F]=Toggle Format");
+          render status bar
+        ELSE
+          need render := TRUE
+        FI
       ELIF k = key tab THEN
         focus grid := NOT focus grid;
-        need render := TRUE
+        IF focus grid AND matched count > 0 THEN
+          input buf := files[grid sel + 1];
+          input pos := UPB input buf
+        FI;
+        render single cell(grid sel, focus grid)
       ELIF focus grid THEN
         IF k = key left THEN
-          IF grid sel > 0 THEN grid sel -:= 1 FI;
-          cur page := grid sel % page items;
-          need render := TRUE
+          IF grid sel > 0 THEN
+            INT old sel = grid sel;
+            grid sel -:= 1;
+            input buf := files[grid sel + 1];
+            input pos := UPB input buf;
+            INT new page = grid sel % page items;
+            IF new page = cur page THEN
+              render single cell(old sel, FALSE);
+              render single cell(grid sel, TRUE)
+            ELSE
+              cur page := new page;
+              need render := TRUE
+            FI
+          FI
         ELIF k = key right THEN
-          IF grid sel + 1 < matched count THEN grid sel +:= 1 FI;
-          cur page := grid sel % page items;
-          need render := TRUE
+          IF grid sel + 1 < matched count THEN
+            INT old sel = grid sel;
+            grid sel +:= 1;
+            input buf := files[grid sel + 1];
+            input pos := UPB input buf;
+            INT new page = grid sel % page items;
+            IF new page = cur page THEN
+              render single cell(old sel, FALSE);
+              render single cell(grid sel, TRUE)
+            ELSE
+              cur page := new page;
+              need render := TRUE
+            FI
+          FI
         ELIF k = key up THEN
-          IF grid sel >= grid cols THEN grid sel -:= grid cols FI;
-          cur page := grid sel % page items;
-          need render := TRUE
+          IF grid sel >= grid cols THEN
+            INT old sel = grid sel;
+            grid sel -:= grid cols;
+            input buf := files[grid sel + 1];
+            input pos := UPB input buf;
+            INT new page = grid sel % page items;
+            IF new page = cur page THEN
+              render single cell(old sel, FALSE);
+              render single cell(grid sel, TRUE)
+            ELSE
+              cur page := new page;
+              need render := TRUE
+            FI
+          FI
         ELIF k = key down THEN
           IF grid sel + grid cols < matched count THEN
-            grid sel +:= grid cols
-          FI;
-          cur page := grid sel % page items;
-          need render := TRUE
+            INT old sel = grid sel;
+            grid sel +:= grid cols;
+            input buf := files[grid sel + 1];
+            input pos := UPB input buf;
+            INT new page = grid sel % page items;
+            IF new page = cur page THEN
+              render single cell(old sel, FALSE);
+              render single cell(grid sel, TRUE)
+            ELSE
+              cur page := new page;
+              need render := TRUE
+            FI
+          FI
         ELIF k = key pgup THEN
           IF cur page > 0 THEN
             cur page -:= 1;
             grid sel := cur page * page items;
+            input buf := files[grid sel + 1];
+            input pos := UPB input buf;
             need render := TRUE
           FI
         ELIF k = key pgdn THEN
           IF cur page + 1 < total pages THEN
             cur page +:= 1;
             grid sel := cur page * page items;
+            input buf := files[grid sel + 1];
+            input pos := UPB input buf;
             need render := TRUE
           FI
         ELIF k = key enter THEN
           IF matched count > 0 THEN
             STRING sel name = files[grid sel + 1];
-            IF b mode = browser mode save OR
-               b mode = browser mode save block THEN
+            BOOL is sel dir = (sel name = "../" OR
+                               (UPB sel name > 0 |
+                                sel name[UPB sel name] = "/" | FALSE));
+            IF is sel dir THEN
+              VOID(set pwd(sel name));
+              current dir := get pwd;
+              files := scan filtered files(".", filter spec);
+              cur page := 0;
+              grid sel := 0;
+              input buf := "";
+              input pos := 0;
+              need render := TRUE
+            ELIF b mode = browser mode save OR
+                 b mode = browser mode save block THEN
               IF hal storage file exists(sel name) THEN
                 IF modal confirm overwrite /= modal res yes THEN
                   need render := TRUE
@@ -392,43 +599,74 @@ PROC ui browser workspace = (INT b mode) STRING: (
             OD;
             IF has wildcard THEN
               filter spec := input buf;
-              files := scan filtered files(current dir, filter spec);
+              files := scan filtered files(".", filter spec);
               cur page := 0;
               grid sel := 0;
               input buf := "";
               input pos := 0;
               need render := TRUE
             ELSE
-              STRING out p;
-              INT out l;
-              split filename and line(input buf, out p, out l);
-              g browser target line := out l;
-              IF b mode = browser mode save OR
-                 b mode = browser mode save block THEN
-                IF hal storage file exists(out p) THEN
-                  IF modal confirm overwrite /= modal res yes THEN
-                    need render := TRUE
+              STRING typed = input buf;
+              BOOL is typed dir = (typed = ".." OR typed = "../" OR
+                                   (UPB typed > 0 |
+                                    typed[UPB typed] = "/" | FALSE) OR
+                                   file is directory(typed));
+              IF is typed dir THEN
+                VOID(set pwd(typed));
+                current dir := get pwd;
+                files := scan filtered files(".", filter spec);
+                cur page := 0;
+                grid sel := 0;
+                input buf := "";
+                input pos := 0;
+                need render := TRUE
+              ELSE
+                STRING out p;
+                INT out l;
+                split filename and line(input buf, out p, out l);
+                g browser target line := out l;
+                IF b mode = browser mode save OR
+                   b mode = browser mode save block THEN
+                  IF hal storage file exists(out p) THEN
+                    IF modal confirm overwrite /= modal res yes THEN
+                      need render := TRUE
+                    ELSE
+                      result path := out p;
+                      in browser := FALSE
+                    FI
                   ELSE
                     result path := out p;
                     in browser := FALSE
                   FI
                 ELSE
-                  result path := out p;
-                  in browser := FALSE
-                FI
-              ELSE
-                IF NOT hal storage file exists(out p) THEN
-                  modal file not found(out p);
-                  need render := TRUE
-                ELSE
-                  result path := out p;
-                  in browser := FALSE
+                  IF NOT hal storage file exists(out p) THEN
+                    modal file not found(out p);
+                    need render := TRUE
+                  ELSE
+                    result path := out p;
+                    in browser := FALSE
+                  FI
                 FI
               FI
             FI
           ELIF matched count > 0 THEN
-            result path := files[grid sel + 1];
-            in browser := FALSE
+            STRING sel name = files[grid sel + 1];
+            BOOL is sel dir = (sel name = "../" OR
+                               (UPB sel name > 0 |
+                                sel name[UPB sel name] = "/" | FALSE));
+            IF is sel dir THEN
+              VOID(set pwd(sel name));
+              current dir := get pwd;
+              files := scan filtered files(".", filter spec);
+              cur page := 0;
+              grid sel := 0;
+              input buf := "";
+              input pos := 0;
+              need render := TRUE
+            ELSE
+              result path := sel name;
+              in browser := FALSE
+            FI
           FI
         ELIF k = key left THEN
           IF input pos > 0 THEN input pos -:= 1 FI

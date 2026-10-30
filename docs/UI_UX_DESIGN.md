@@ -514,18 +514,31 @@ viewport panning algorithms defined in `src/core/editor.asm` and
      - Field 5 remains strictly reserved for cursor coordinates, ensuring
        jitter-free coordinate tracking without column spill.
 
-7. Terminal Hardware Cursor Placement (`LOCATE_CURSOR`):
-   After all navigation, panning, or editing steps, the hardware cursor is
-   positioned on the terminal using 1-based ANSI escape codes:
-   - `ScreenRow = (CUR_DOC_ROW - TOP_DOC_ROW) + 1`
-     - Clamped to: `1 <= ScreenRow <= ACTIVE_ROWS - 1`.
-   - `ScreenCol = (CALC_VISUAL_COL(CUR_COL) - VIEW_LEFT_COL) + 1`
-     - Clamped to: `1 <= ScreenCol <= ACTIVE_COLS`.
-   - Hardware Escape Sequence:
-     `\x1b[{ScreenRow};{ScreenCol}H`.
-   Because `ScreenCol` derives strictly from `CALC_VISUAL_COL(CUR_COL)` where
-   `CUR_COL` is an integer byte offset, the hardware cursor always aligns to
-   discrete character boundaries and can never be positioned within a tab.
+7. Terminal Hardware Cursor Placement & Screen Redraw Discipline:
+   - Hardware Cursor Placement (`LOCATE_CURSOR`):
+     After all navigation, panning, or editing steps, the hardware cursor is
+     positioned on the terminal using 1-based ANSI escape codes:
+     - `ScreenRow = (CUR_DOC_ROW - TOP_DOC_ROW) + 1`
+       - Clamped to: `1 <= ScreenRow <= ACTIVE_ROWS - 1`.
+     - `ScreenCol = (CALC_VISUAL_COL(CUR_COL) - VIEW_LEFT_COL) + 1`
+       - Clamped to: `1 <= ScreenCol <= ACTIVE_COLS`.
+     - Hardware Escape Sequence:
+       `\x1b[{ScreenRow};{ScreenCol}H`.
+     Because `ScreenCol` derives strictly from `CALC_VISUAL_COL(CUR_COL)` where
+     `CUR_COL` is an integer byte offset, the hardware cursor always aligns to
+     discrete character boundaries and can never be positioned within a tab.
+   - Hardware Cursor Concealment During Redraws (Bug 2.1.29, Bug 2.1.30):
+     To eliminate visible cursor smearing, cursor dragging, and screen flicker
+     across serial lines and terminal emulators, all screen-drawing routines
+     (`RENDER_SCREEN`, `RENDER_ACTIVE_LINE`, `RENDER_STATUS_BAR`, and modal
+     box rendering) MUST bracket output sequences:
+     1. Hide hardware cursor upon entry: Emit `TERM_HIDE_CURSOR` (`\x1b[?25l`).
+     2. Stream full row text, status bar fields, or box borders to the terminal.
+     3. Position cursor at final editing or input coordinate via
+        `LOCATE_CURSOR`.
+     4. Restore hardware cursor visibility upon exit: Emit `TERM_SHOW_CURSOR`
+        (`\x1b[?25h`). On non-interactive surfaces (splash, memory map, or
+        progress dialogs), keep cursor hidden.
 
 8. Deletion Operations & Line Joining Dynamics (Backspace & Delete):
    Deletion mechanics govern both inline character removal and line structure
@@ -1077,13 +1090,29 @@ content blocks rather than top-aligned text.
      - The filename input box is automatically populated in-place with the
        currently highlighted filename (prefixed with the active `<Drive><User>:`
        in CP/M mode).
-     - Subdirectory Navigation via Highlight Bar:
+     - Subdirectory Discovery & Navigation Standards:
        On platforms with hierarchical directory structures (Linux, Next native,
-       and VFS plugins), directory entries are identified with a trailing
-       separator (`/` or `\`). Pressing `<Enter>` while highlighting a
-       directory entry (e.g. `../` or `subdir/`) navigates into that directory,
-       refreshes the listing, and updates the title banner. Only pressing
-       `<Enter>` on a regular file submits it for loading.
+       and foreign VFS plugins):
+       1. Querying & Enumeration: Directory listing routines MUST query and
+          enumerate subdirectories alongside regular files. Under NO
+          circumstances may directory scanners silently omit subdirectories.
+       2. Trailing Slash Identification: All subdirectory entries MUST be
+          formatted with a trailing slash (`/`, e.g. `src/`, `docs/`, `bin/`).
+       3. Parent Directory Traversal (`../`): The parent directory entry
+          MUST be prepended as index 0 (represented as `../`) whenever the
+          current working directory is not the filesystem root (`/`).
+       4. Interactive Traversal on `<Enter>`: Pressing `<Enter>` while
+          highlighting a directory entry (ending in `/`, including `../`)
+          immediately navigates into that directory, re-scans entries, resets
+          pagination to page 1, updates the title header banner, and positions
+          the highlight bar on the first entry without exiting the browser
+          workspace. Only pressing `<Enter>` on a regular file submits it for
+          loading or saving.
+       5. Path Input Field Synchronization: Selecting a directory entry
+          populates the filename text box with that entry name, and pressing
+          `<Enter>` inside the text box when it contains a directory path
+          (or trailing `/`) navigates into that directory rather than raising
+          a file error.
      - The highlight bar can be navigated across the multi-column file grid
        using the cursor keys (`<Left>`, `<Right>`, `<Up>`, `<Down>`), updating
        both the highlighted cell and the filename text box in-place without
@@ -1443,6 +1472,20 @@ or display notifications.
      - Legacy `Y:Yes, N:No` forms are strictly prohibited.
      - Never use `/` or `|` delimiters between options; separate choices with
        sufficient spacing.
+   - Exact Standard Dimensions (Bug 2.7.97, Bug 2.11.3):
+     - Standard Confirmations and Text Inputs (Archetypes A, B, and C) MUST
+       strictly measure 50 columns wide by 7 rows high (`50 cols x 7 rows`).
+     - Vertical row budget consists of exactly 7 screen rows:
+       - Row 1: Top border (`+` + 48 `-` + `+`).
+       - Row 2: Title line (`|` + 48 centered title chars + `|`).
+       - Row 3: Title divider rule (`+` + 48 `-` + `+`).
+       - Row 4: Description body line (`|` + 48 chars + `|`).
+       - Row 5: Query prompt or input box line (`|` + 48 chars + `|`).
+       - Row 6: Decision options or action triggers line (`|` + 48 chars + `|`).
+       - Row 7: Bottom border (`+` + 48 `-` + `+`).
+     - Non-conforming geometries (such as 52x8 boxes with extraneous blank
+       lines, or unadorned single-line prompts) are strictly prohibited across
+       all native and CP/M ports.
    - Dismissal & Cancellation Semantics:
      - Informational Pop-ups (no user input): Dismissible by ANY key.
      - "Press any key" statement: Unbracketed without ellipsis
@@ -1661,6 +1704,17 @@ or display notifications.
    - Step 3: Keep the child modal active until dismissed or confirmed.
    - Step 4: Restore and cleanly redraw the parent modal.
    - Rule: Multiple overlapping or stacked pop-up layers are prohibited.
+
+5. Underlying Surface Invalidation & Redraw on Modal Dismissal (Bug 2.11.6):
+   When any Tier 2 modal pop-up is dismissed (via confirmation, cancellation
+   with `ESC`, or completion of an action):
+   - The underlying screen surface (editor viewport text lines, row tildes `~`,
+     and status bar) MUST be immediately and cleanly refreshed.
+   - Ports must invalidate the affected screen lines or trigger
+     `NEED_SCREEN_RENDER = 1` so that no modal borders (`+---+`, `|`), interior
+     prompt remnants, or bracket artifacts linger on the screen.
+   - The hardware cursor must be cleanly repositioned to the document cursor
+     position via `LOCATE_CURSOR` and unhidden (`TERM_SHOW_CURSOR`).
 
 9. Block Selection & Highlighting
 --------------------------------------------------------------------------------
@@ -1989,10 +2043,10 @@ or display notifications.
    | `Ctrl+Y`        | `EXTEND + Y` (`CS + SS + Y`)       | Beautify code     |
    | `Ctrl+Z`        | `EXTEND + Z` (`CS + SS + Z`)       | Plugin Manager    |
 
-11. The Ten UI/UX Anti-Patterns Checklist
+11. The Eleven UI/UX Anti-Patterns Checklist
 --------------------------------------------------------------------------------
 Port authors and maintainers must audit all visual routines against these
-ten anti-patterns:
+eleven anti-patterns:
 
 1. Status Bar Squatting:
    - Writing command prompts, text inputs, or alerts on Row 24 / Row 40.
@@ -2045,6 +2099,19 @@ ten anti-patterns:
     - Remedy: Display `~` on column 0 of all non-document margin and unallocated
       rows; exclude from status bar and modal dialog interiors.
 
+11. Top-Justified Workspace Layout (Missing Vertical Centering):
+    - Rendering Tier 1 full-screen non-document workspaces (Directory Browsers,
+      Splash, Help, Configuration Manager, Memory Map) top-aligned starting at
+      Screen Row 1, omitting dynamic top padding or omitting double-rule framing
+      above and below the title banner.
+    - Remedy: All Tier 1 workspaces must calculate vertical centering:
+      `top_pad = max(0, (active_rows - 4 - body_rows) / 2)`
+      Emit margin tildes (`~`) in Column 1 on all empty rows above and below the
+      content block (`1..top_pad` and `prompt_row + 1..active_rows - 1`). Frame
+      the centered title banner with full-width double rules (`=`) both above
+      (`top_pad + 1`) and below (`top_pad + 3`). Row 1 must strictly contain
+      only a margin tilde `~` whenever `top_pad > 0`.
+
 12. Verification & Conformance Testing
 --------------------------------------------------------------------------------
 Every ported SE variant must include automated test harnesses verifying UI/UX
@@ -2060,6 +2127,17 @@ design and look-and-feel compliance:
      a tab).
    - Must verify clean shutdown, exit screen clear, exit message banner, and
      exit code 0.
+   - 2D Terminal Character Grid Verification Protocol:
+     Automated test suites MUST NOT rely solely on simple substring stream
+     matching (which can falsely pass top-justified or corrupted screens if the
+     expected substring merely appears anywhere in the escape stream). Test
+     harnesses MUST parse captured VT100 byte streams into a 2D character grid
+     (e.g. `parse_screen_grid`) to explicitly assert spatial coordinates:
+     - Verify vertical centering of Tier 1 workspaces: Screen Row 1 contains
+       strictly a margin tilde (`~`) and spaces whenever `top_pad > 0`.
+     - Verify double-rule framing: Title row is bounded by full-width double
+       rules (`=`) on rows `top_pad + 1` and `top_pad + 3`.
+     - Verify hardware cursor position and prompt coordinates.
 
 2. Comparative & Emulator Testing:
    - Parallel comparative tests (`compare_cpm_linux.py`, `compare_parallel.py`)
@@ -2269,18 +2347,24 @@ specific architectural adaptations.
      case-sensitive long filenames, symlinks, and arbitrary path extensions.
    - Subdirectory Identification & Suffix Notation (`/` and `\`):
      - On hierarchical filesystems (POSIX/Linux `se-linux`, `se-py`, `se-rs`,
-       native Next `SE.NEX`, and foreign VFS plugins `FATFS.PRL` /
-       `NEXTFS.PRL`), directory entries in the file browser grid are explicitly
-       identified by appending a trailing separator:
+       `se-pas`, `se-ada`, `se-a68`, native Next `SE.NEX`, and foreign VFS
+       plugins `FATFS.PRL` / `NEXTFS.PRL`), directory entries in the file
+       browser grid are explicitly identified by appending a trailing separator:
        - POSIX / Linux / Next native / FAT VFS: Appends forward slash `/`
          (e.g. `../`, `bin/`, `docs/`, `src/`).
        - DOS / CP/M-86 paths (when using DOS conventions): May use backslash
          `\` (e.g. `..\`, `SUBDIR\`).
+     - Subdirectory Discovery Mandate:
+       Directory scanning routines MUST query and include subdirectories
+       alongside regular files. Silently omitting subdirectories or failing
+       to distinguish them with a trailing delimiter is strictly prohibited.
+     - Parent Directory Prepending (`../`):
+       The parent directory entry MUST be consistently prepended at index 0
+       as `../` (or `..\`) whenever the active browser directory is not the
+       filesystem root (`/`), enabling upward directory tree traversal.
      - Standardizing on trailing `/` provides immediate, unambiguous visual
        differentiation between regular files and subdirectories without
        requiring color attributes, preserving full VT100 mono compatibility.
-     - The parent directory entry is consistently listed as `../` (or `..\`) at
-       the beginning of the listing (or index 0).
    - Interactive Directory Navigation Protocol:
      - Highlight Bar Navigation (`<Enter>` on a directory entry):
        When navigating the file grid with `<Tab>` and arrow keys, pressing

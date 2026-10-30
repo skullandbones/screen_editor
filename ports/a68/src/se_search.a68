@@ -115,14 +115,16 @@ PROC draw find field = (
   hal console set attr(attr inverse);
 
   INT buflen = UPB buf;
-  FOR i FROM 0 TO max vis - 1 DO
-    INT idx = scroll off + i + 1;
-    IF idx <= buflen THEN
-      hal console putc(buf[idx])
-    ELSE
-      hal console putc(" ")
-    FI
-  OD;
+  STRING field str := "";
+  IF scroll off < buflen THEN
+    INT avail = buflen - scroll off;
+    INT take = (avail > max vis | max vis | avail);
+    field str := buf[scroll off + 1:scroll off + take]
+  FI;
+  IF UPB field str < max vis THEN
+    field str +:= (max vis - UPB field str) * " "
+  FI;
+  hal console puts(field str);
 
   hal console set attr(attr normal);
   hal console puts("]      |");
@@ -150,17 +152,16 @@ PROC do ctrl f find = VOID: (
   hal console locate(top + 3, left + 1 + desc pad);
   hal console puts(desc);
 
+  STRING buf := "";
+  INT cursor pos := 0;
+
+  hal console set cursor vis(1);
+  draw find field(top, left, buf, cursor pos, max vis);
+
   STRING footer = "[Enter]=Find   [Tab]=Toggle Case   [ESC]=Cancel";
   INT fpad = (inner w - UPB footer) % 2;
   hal console locate(top + 5, left + 1 + fpad);
   hal console puts(footer);
-
-  STRING buf := g search query;
-  IF UPB buf > 63 THEN buf := buf[1:63] FI;
-  INT cursor pos := UPB buf;
-
-  hal console set cursor vis(1);
-  draw find field(top, left, buf, cursor pos, max vis);
 
   BOOL done := FALSE;
   BOOL cancel := FALSE;
@@ -229,29 +230,76 @@ PROC do ctrl f find = VOID: (
   hal console set cursor vis(0);
   clear screen;
 
-  IF NOT cancel AND UPB buf > 0 THEN
-    g search query := buf;
-    INT mr := 0, mc := 0;
-    IF find next from(g cur row, g cur col, buf, g search case sensitive,
-                      mr, mc) THEN
-      pack line(g cur row);
-      g cur row := mr;
-      g cur col := mc + UPB buf;
-      g target vis col := calc visual col;
-      unpack line(g cur row);
-      constrain cursor viewport;
-      # Set solidified block highlighting match #
-      norm start row OF g block := mr;
-      norm start col OF g block := mc;
-      norm end row OF g block   := mr;
-      norm end col OF g block   := mc + UPB buf;
-      block mode OF g block     := block mode solidified;
-      render all lines
+  IF NOT cancel THEN
+    IF UPB buf > 0 THEN
+      g search query := buf;
+      g had previous match := FALSE
+    FI;
+    IF UPB g search query > 0 THEN
+      INT mr := 0, mc := 0;
+      IF find next from(g cur row, g cur col, g search query,
+                        g search case sensitive, mr, mc) THEN
+        g had previous match := TRUE;
+        pack line(g cur row);
+        g cur row := mr;
+        g cur col := mc + UPB g search query;
+        unpack line(g cur row);
+        g target vis col := calc visual col;
+        constrain cursor viewport;
+        # Set solidified block highlighting match #
+        norm start row OF g block := mr;
+        norm start col OF g block := mc;
+        norm end row OF g block   := mr;
+        norm end col OF g block   := mc + UPB g search query;
+        block mode OF g block     := block mode solidified;
+        render all lines
+      ELIF g had previous match THEN
+        render all lines;
+        modal alert("Search Completed", "Search completed.", "");
+        render all lines
+      ELSE
+        cancel block;
+        render all lines;
+        modal alert("Pattern Not Found", "Pattern not found.", "");
+        render all lines
+      FI
     ELSE
-      render all lines;
-      modal alert("Pattern Not Found", "Pattern not found.", "")
+      render all lines
     FI
   ELSE
     render all lines
+  FI
+);
+
+PROC do ctrl n next = VOID: (
+  IF UPB g search query = 0 THEN
+    do ctrl f find
+  ELSE
+    INT mr := 0, mc := 0;
+    IF find next from(g cur row, g cur col + 1, g search query,
+                      g search case sensitive, mr, mc) THEN
+      g had previous match := TRUE;
+      pack line(g cur row);
+      g cur row := mr;
+      g cur col := mc + UPB g search query;
+      unpack line(g cur row);
+      g target vis col := calc visual col;
+      constrain cursor viewport;
+      norm start row OF g block := mr;
+      norm start col OF g block := mc;
+      norm end row OF g block   := mr;
+      norm end col OF g block   := mc + UPB g search query;
+      block mode OF g block     := block mode solidified;
+      render all lines
+    ELIF g had previous match THEN
+      render all lines;
+      modal alert("Search Completed", "Search completed.", "");
+      render all lines
+    ELSE
+      cancel block;
+      render all lines;
+      modal alert("Pattern Not Found", "Pattern not found.", "");
+      render all lines
+    FI
   FI
 );

@@ -29,7 +29,7 @@ PROC modal draw row = (
   IF attr /= attr normal THEN hal console set attr(attr) FI;
   IF len > 0 THEN hal console puts(str[1:len]) FI;
   IF attr /= attr normal THEN hal console set attr(attr normal) FI;
-  FOR i FROM 1 TO rem pad DO hal console putc(" ") OD;
+  IF rem pad > 0 THEN hal console puts(rem pad * " ") FI;
   hal console putc("|")
 );
 
@@ -48,11 +48,11 @@ PROC modal draw row centered = (
 
   hal console locate(r, left);
   hal console putc("|");
-  FOR i FROM 1 TO pad DO hal console putc(" ") OD;
+  IF pad > 0 THEN hal console puts(pad * " ") FI;
   IF attr /= attr normal THEN hal console set attr(attr) FI;
   IF len > 0 THEN hal console puts(s[1:len]) FI;
   IF attr /= attr normal THEN hal console set attr(attr normal) FI;
-  FOR i FROM 1 TO rem pad DO hal console putc(" ") OD;
+  IF rem pad > 0 THEN hal console puts(rem pad * " ") FI;
   hal console putc("|")
 );
 
@@ -68,33 +68,33 @@ PROC modal draw frame = (
   # Top border #
   hal console locate(top, left);
   hal console putc("+");
-  FOR i FROM 1 TO inner w DO hal console putc("-") OD;
+  IF inner w > 0 THEN hal console puts(inner w * "-") FI;
   hal console putc("+");
 
   # Row 1: Title centered, surrounded by vertical bars #
   hal console locate(top + 1, left);
   hal console putc("|");
-  FOR i FROM 1 TO inner w DO hal console putc(" ") OD;
+  IF inner w > 0 THEN hal console puts(inner w * " ") FI;
   hal console putc("|");
 
   # Row 2: Divider #
   hal console locate(top + 2, left);
   hal console putc("+");
-  FOR i FROM 1 TO inner w DO hal console putc("-") OD;
+  IF inner w > 0 THEN hal console puts(inner w * "-") FI;
   hal console putc("+");
 
   # Rows 3 to height - 2: Body rows #
   FOR r FROM top + 3 TO top + height - 2 DO
     hal console locate(r, left);
     hal console putc("|");
-    FOR i FROM 1 TO inner w DO hal console putc(" ") OD;
+    IF inner w > 0 THEN hal console puts(inner w * " ") FI;
     hal console putc("|")
   OD;
 
   # Bottom border #
   hal console locate(top + height - 1, left);
   hal console putc("+");
-  FOR i FROM 1 TO inner w DO hal console putc("-") OD;
+  IF inner w > 0 THEN hal console puts(inner w * "-") FI;
   hal console putc("+");
 
   IF UPB title > 0 THEN
@@ -130,7 +130,10 @@ PROC modal alert = (STRING title, STRING line1, STRING line2) VOID: (
   hal console set cursor vis(0);
   INT k := 0;
   WHILE k = 0 DO k := hal keyboard get key OD;
-  hal console set cursor vis(1)
+  hal console set cursor vis(1);
+  IF g is splash screen = 0 THEN
+    render all lines
+  FI
 );
 
 PROC modal notify status = (STRING title, STRING msg) VOID: (
@@ -162,7 +165,10 @@ PROC modal file not found = (STRING filename) VOID: (
   hal console set cursor vis(0);
   INT k := 0;
   WHILE k = 0 DO k := hal keyboard get key OD;
-  hal console set cursor vis(1)
+  hal console set cursor vis(1);
+  IF g is splash screen = 0 THEN
+    render all lines
+  FI
 );
 
 PROC modal confirm = (STRING title, STRING desc, STRING question) INT: (
@@ -325,14 +331,16 @@ PROC draw input field = (
   FI;
 
   INT buflen = UPB buf;
-  FOR i FROM 0 TO max vis - 1 DO
-    INT idx = scroll off + i + 1;
-    IF idx <= buflen THEN
-      hal console putc(buf[idx])
-    ELSE
-      hal console putc(" ")
-    FI
-  OD;
+  STRING field str := "";
+  IF scroll off < buflen THEN
+    INT avail = buflen - scroll off;
+    INT take = (avail > max vis | max vis | avail);
+    field str := buf[scroll off + 1:scroll off + take]
+  FI;
+  IF UPB field str < max vis THEN
+    field str +:= (max vis - UPB field str) * " "
+  FI;
+  hal console puts(field str);
 
   hal console set attr(attr normal);
   hal console putc("]");

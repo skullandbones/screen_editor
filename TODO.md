@@ -8,7 +8,40 @@ tasks have been archived.
 
 ## 1. Tooling & Environment Enhancements
 
-*(No pending tasks. Task 1.1 completed in v1.0.0).*
+### 1.1 Documentation Backlog (Assigned to Agent agy6)
+- [x] **Enhance UI_UX_DESIGN.md for Workspace Centering & Directory
+  Standards [RESOLVED]**:
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 7.9, 11, 12, 14.2.
+  - *Context*: Implementation of `se-ada` (and earlier profiles) introduced
+    Tier 1 directory browser regressions (top-justified rendering at Row 1,
+    missing double-rule framing above and below the title banner, missing
+    subdirectory trailing slashes, and lack of parent `../` traversal). These
+    defects were not caught by existing headless tests because tests relied
+    on simple substring stream matching rather than 2D screen coordinate
+    inspection.
+  - *Required Enhancements*:
+    1. *Section 11 (Anti-Patterns)*: Add Anti-Pattern 11 documenting
+       **Top-Justified Workspace Layout (Missing Vertical Centering)**:
+       mandate that all full-screen non-document Tier 1 workspaces compute
+       `top_pad = max(0, (active_rows - 4 - body_rows) / 2)`, emit column 0
+       margin tildes (`~`) on empty margin rows above and below the block,
+       and frame the centered title banner with double rules (`=`) both
+       above (`top_pad + 1`) and below (`top_pad + 3`).
+    2. *Section 7.9 & 14.2 (Directory Browser Standards)*: Explicitly specify
+       that directory listing routines must query subdirectories alongside
+       regular files, format subdirectories with a trailing slash (`/`),
+       prepend `../` as index 0 when not at filesystem root, and traverse
+       directories interactively on `<Enter>`.
+    3. *Section 12 (Verification)*: Mandate that automated test suites parse
+       raw ANSI escape sequences into 2D character grids (via
+       `parse_screen_grid`) to explicitly assert vertical centering (Row 1
+       contains only margin tilde `~`), double-rule framing, and cursor
+       coordinates, preventing regression escapes from simple substring
+       checks.
+  - *Resolution*: Updated `docs/UI_UX_DESIGN.md`: added Anti-Pattern 11 in
+    Section 11; specified subdirectory discovery, trailing slash, and
+    parent traversal standards in Section 7.9 and Section 14.2; and codified
+    the 2D character grid parsing verification protocol in Section 12.1.
 
 ---
 
@@ -3443,6 +3476,32 @@ have been resolved and archived.
       `had_previous_match`. Validated via Steps 34–38 of
       `tests/test_editor_headless.py --rust`.
 
+  - [ ] **Bug 2.6.9: Open Screen Missing Prompt Label Highlighting [OPEN]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 15.3;
+      `tests/test_directory_navigation.py` (Step 2d).
+    - *Issue*: In `ports/rust/src/ui_browser.rs` (`render_browser_prompt`),
+      the prompt label `"Enter filename to open:"` is emitted in standard
+      normal video rather than ANSI inverse video (`\x1b[7m`).
+    - *Required Fix*: In `ports/rust/src/ui_browser.rs`, wrap the prompt label
+      in `hal_console_set_attr(ATTR_INVERSE)` /
+      `hal_console_set_attr(ATTR_NORMAL)` when `focus_grid` is false.
+
+  - [ ] **Bug 2.6.10: Configuration Manager Redraw Busy-Loop on Idle [OPEN]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.4;
+      `tests/test_ui_ux_compliance.py` (Step 3).
+    - *Issue*: In `ports/rust/src/ui_render.rs:759-764`
+      (`show_config_screen`), the screen-drawing loop unconditionally calls
+      `render_centered_text_block(&cfg_lines, 52)` on every iteration when
+      `hal_keyboard_get_key()` returns `0`. This creates a tight busy-loop that
+      floods the terminal PTY stdout buffer with continuous 740-byte redraw
+      frames and consumes 100% CPU when idle, preventing quiet periods and
+      hanging automated test harnesses.
+    - *Required Fix*: In `ports/rust/src/ui_render.rs`, introduce a
+      `need_render` flag initialized to `true`. Render the configuration
+      workspace only when `need_render` is set, and poll/wait for user
+      keystrokes before looping (matching `src/core/ui_render.c:928-936`). Set
+      `need_render = true` only upon valid toggle keystrokes (`1`..`5`, `S`).
+
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
   (`aarch64`) running Python 3.10+.
@@ -3450,9 +3509,9 @@ have been resolved and archived.
   `termios` / `tty` raw terminal driver, object-based line buffer paging,
   `SE.CFG` reader/writer, modular Python plugins.
 - **Build Target**: `make se-py` (verified via `make test-py`).
-- **Status**: Active / 4 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
-  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.92–2.7.97 Resolved; Bugs 2.7.45, 2.7.64,
-  2.7.72 Rejected; 4 Open: 2.7.88–2.7.91).
+- **Status**: Complete / 0 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
+  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.98 Resolved; Bugs 2.7.45,
+  2.7.64, 2.7.72, 2.7.88, 2.7.90, 2.7.91 Rejected).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.7.1: Unreachable File Save (Ctrl+S) Due to Dispatch Collision**:
     - *Symptom*: Pressing `Ctrl+S` moves cursor left instead of saving file.
@@ -4620,36 +4679,50 @@ have been resolved and archived.
        screens and was not restored on entering the editor.
      - *Resolution*: Added `hide_cursor()` / `show_cursor()` discipline to
        the workspace renderers. Validated via Step 64.
-   - [ ] **Bug 2.7.88: Default Tab Width Is 8 (Native C Profile Uses 4)**:
-     - *Reference*: Bug 2.4.38, Bug 2.4.41.
-     - *Issue*: `tests/test_linux_native.py --python` fails
-       `test_bug_2_4_38_default_tab_width` and `..._41_tab_snap_forward`:
-       a Tab on an empty line reaches visual `Col 8`, not `Col 4`.
-     - *Root Cause*: `Config.DEFAULT_TAB_WIDTH = 8` in
-       `ports/python/se/config.py`.
-     - *Action*: Decide whether the Python profile should follow the
-       canonical default of 4; if so change the default and update
-       `test_editor.py` expectations.
-   - [ ] **Bug 2.7.89: Help Screen Lacks Dedicated PgUp / PgDn Lines**:
-     - *Reference*: Bug 2.4.47 (`test_bug_2_4_47_...`).
+   - [x] **Bug 2.7.88: Default Tab Width Is 8 (Native C Profile Uses 4)
+     [REJECTED / OBSOLETE]**:
+     - *Reference*: Bug 2.4.38, Bug 2.4.41; `docs/UI_UX_DESIGN.md` Section 6.2,
+       13.2.
+     - *Disposition*: **REJECTED / OBSOLETE**.
+     - *Rationale*: `docs/UI_UX_DESIGN.md` Section 6.2 and Section 13.2
+       explicitly mandate `TAB=8` (`CFG_TAB_WIDTH = 8`) as the canonical default
+       across all SE variants, and `tests/test_linux_native.py`
+       (`test_bug_2_4_38_default_tab_width` and
+       `test_bug_2_4_41_tab_snap_forward`) now asserts `Col 8` and passes on
+       `se-py`.
+   - [x] **Bug 2.7.89: Help Screen Lacks Dedicated PgUp / PgDn Lines [FIXED]**:
+     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.3, 15.6;
+       `tests/silver_linux_screen_tour.txt` (Step 8); Bug 2.4.47, Bug 2.4.57.
      - *Issue*: `action_help()` lists `PgUp / PgDn : Page Up / Down` on one
-       line; the canonical Help screen documents `PgDn` separately.
-     - *Action*: Align the Help text with `docs/UI_UX_DESIGN.md` Section 7.3.
-   - [ ] **Bug 2.7.90: Tier 1 Header Shows Host Path, Not Drive Label**:
-     - *Reference*: Bug 2.4.17, 2.4.27, 2.4.28, 2.4.29.
-     - *Issue*: Open/Save/Insert/Block-Save workspaces render
-       `(DIRECTORY - <host path>/)`; the native suite expects
-       `(DIRECTORY)` and the CP/M suite `(DIRECTORY - DRIVE C:)`.
-     - *Action*: Clarify the canonical Linux header in
-       `docs/UI_UX_DESIGN.md` and align `ports/python/se/ui.py`.
-   - [ ] **Bug 2.7.91: CRLF Status Label and Save-Flow Differences vs Native**:
-     - *Reference*: Bug 2.4.45; `tests/test_linux_native.py --python`.
-     - *Issue*: The native suite expects `CPM   |` for CRLF files and a
-       single-key `Ctrl+S` save, whereas Python SE shows `CP/M  |` and opens
-       the Save workspace. Eight native tests fail on these differences
-       (see the `--python` summary).
-     - *Action*: Decide whether the native tests or the Python profile is
-       canonical, then update one side.
+       line in a 17-line, 70-col block; the canonical Help screen uses a
+       22-line, 78-col two-column layout with full-width `===`/`---` rules and
+       documents `Ctrl+U / PgUp` and `Ctrl+V / PgDn` on separate lines.
+     - *Resolution*: Updated `action_help()` in `ports/python/se/editor.py` and
+       `render_centered_workspace()` in `ports/python/se/ui.py` to render the
+       canonical 22-line Help Screen with full-width `=` and `-` rules,
+       centered `EDITOR MODE KEYS` title, two-column key alignment (`Ctrl+O`,
+       `Ctrl+W`, `Ctrl+K`, `Ctrl+Z`, `Ctrl+U / PgUp`, `Ctrl+V / PgDn`), and
+       `"Quit to OS"`. Validated via Step 65 in
+       `ports/python/tests/test_editor.py` and `test_bug_2_4_47` /
+       `test_bug_2_4_57` in `tests/test_linux_native.py --python`.
+   - [x] **Bug 2.7.90: Tier 1 Header Shows Host Path, Not Drive Label
+     [REJECTED / OBSOLETE]**:
+     - *Reference*: Bug 2.4.17, 2.4.27, 2.4.28, 2.4.29; `docs/UI_UX_DESIGN.md`
+       Section 14.2.
+     - *Disposition*: **REJECTED / OBSOLETE**.
+     - *Rationale*: `docs/UI_UX_DESIGN.md` Section 14.2 standardizes POSIX/Linux
+       directory headers as `<MODE> (DIRECTORY - <host path>)`, and
+       `test_bug_2_4_17_tier1_file_workspaces_and_directory_scan` in
+       `tests/test_linux_native.py` passes on `se-py`.
+   - [x] **Bug 2.7.91: CRLF Status Label and Save-Flow Differences vs Native
+     [REJECTED / OBSOLETE]**:
+     - *Reference*: Bug 2.4.45; `docs/UI_UX_DESIGN.md` Section 4.3, 7.7;
+       `tests/test_linux_native.py --python`.
+     - *Disposition*: **REJECTED / OBSOLETE**.
+     - *Rationale*: `docs/UI_UX_DESIGN.md` Section 4.3 and Section 7.7 specify
+       `CP/M  |` for CRLF documents and the Tier 1 Save workspace on `Ctrl+S`,
+       and `test_bug_2_4_45_line_ending_decoupling` in
+       `tests/test_linux_native.py` passes on `se-py`.
    - [x] **Bug 2.7.92: Screen Transition and Modal Pop-up Display Debris**:
      - *Reference*: `docs/UI_UX_DESIGN.md` Section 5.2, 8.1, 8.4.
      - *Issue*: Changing screens or displaying sequential modal pop-ups leaves
@@ -4852,6 +4925,23 @@ have been resolved and archived.
       Field 5. Validated via `tests/test_screen_tour.py --python --silver`
       (17/17 steps) and `test_bug_2_7_97_screen_tour_modals_and_status_bar_parity`
       in `ports/python/tests/test_editor.py`.
+
+  - [x] **Bug 2.7.98: Open Screen Missing Prompt Label Highlighting [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 15.3;
+      `tests/test_directory_navigation.py` (Step 2d).
+    - *Issue*: In `ports/python/se/ui.py` (`render_browser`), the prompt
+      label `"Enter filename to open:"` is emitted in standard normal video
+      rather than ANSI inverse video (`\x1b[7m`).
+    - *Required Fix*: In `ports/python/se/ui.py`, wrap the prompt label in
+      ANSI inverse video escape sequences (`\x1b[7m` ... `\x1b[0m`) when in
+      text input mode.
+    - *Resolution*: Wrapped the prompt label (`Enter filename to <verb>:`) in
+      ANSI inverse video (`\x1b[7m` ... `\x1b[0m`) in both
+      `UIRenderer.render_directory_workspace()` and
+      `UIRenderer.render_directory_prompt()` in `ports/python/se/ui.py` while
+      computing box width and cursor column from the unescaped plain prefix.
+      Verified via `tests/test_directory_navigation.py --python` and Step 66
+      unit test in `ports/python/tests/test_editor.py`.
 
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,
@@ -6487,6 +6577,16 @@ have been resolved and archived.
       `ports/pascal/src/SeConfig.pas`. Validated via
       `tests/test_long_filenames_and_native_browser.py --pascal`.
 
+  - [ ] **Bug 2.9.9: Open Screen Missing Prompt Label Highlighting [OPEN]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 15.3;
+      `tests/test_directory_navigation.py` (Step 2d).
+    - *Issue*: In `ports/pascal/src/SeUiBrowser.pas` (`RenderBrowserPrompt`),
+      the prompt label `"Enter filename to open:"` is emitted in standard
+      normal video rather than ANSI inverse video (`\x1b[7m`).
+    - *Required Fix*: In `ports/pascal/src/SeUiBrowser.pas`, emit
+      `HalConsoleSetAttr(ATTR_INVERSE)` before the prompt label string and
+      `HalConsoleSetAttr(ATTR_NORMAL)` before ` [`.
+
 ### 2.10 Profile 10: Linux Native Ada Profile (`ports/ada/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -6524,6 +6624,51 @@ have been resolved and archived.
       key handling and ESC exit state transitions, and verify Step 26 passes
       cleanly in `test_editor_headless.py --ada`.
 
+  - [x] **Bug 2.10.3: Tier 1 Directory Browser Missing Subdirectory Trailing
+    Slash & Interactive Navigation [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2;
+      `tests/test_directory_navigation.py`.
+    - *Issue*: In `ports/ada/src/se_hal.adb` (`Hal_Storage_List_Dir`) and
+      `ports/ada/src/se_ui_browser.adb` (`Ui_Browser_Workspace`):
+      1. *Missing Subdirectory Trailing Slash*: `Hal_Storage_List_Dir` queries
+         `Ordinary_File => True` only, skipping subdirectories entirely, and
+         omits the trailing `/` indicator required by Section 14.2.
+      2. *Omission of Parent Directory (`../`)*: Parent directory `../` is not
+         prepended when browsing non-root directories.
+      3. *Static Directory Path in Banner*: Browser title header displays static
+         `OPEN FILE (DIRECTORY)` without active directory path context.
+      4. *Highlight Bar & Text Box Navigation*: Pressing `<Enter>` while
+         highlighted on a directory entry (or submitting a directory path in
+         the text box) fails to traverse directories, refresh file lists, or
+         reset pagination.
+    - *Resolution*: Updated `Hal_Storage_List_Dir` in `se_hal.adb` to scan both
+      subdirectories (with trailing `/`) and files, prepending `../` when not at
+      root. Updated `se_ui_browser.adb` to track the current working directory,
+      display it in the title banner, handle `<Tab>` highlight bar navigation,
+      and support directory traversal on `<Enter>`. Validated via
+      `tests/test_directory_navigation.py --ada`.
+
+  - [x] **Bug 2.10.4: Tier 1 Directory Browser Top-Justified & Missing Framing
+    Double Rules [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 7.9, 14.1, 14.2, 15.3;
+      `tests/test_directory_navigation.py`.
+    - *Issue*: In `ports/ada/src/se_ui_browser.adb` (`Ui_Browser_Workspace`):
+      1. *Top Justification*: Rendering starts at row 1 without calculating
+         `top_pad` or vertical centering, violating Section 3 Tier 1 full-screen
+         workspace centering standards.
+      2. *Missing Double-Rule Framing*: The title banner is not framed by double
+         horizontal rules (`=`) above and below. Instead, the title begins on
+         row 1 followed by a single double rule on row 2.
+      3. *Native Geometry Adaptivity*: Fixed 80x24 rows/columns are assumed
+         without adapting rule widths to `active_cols - 2` or centering
+         margins dynamically.
+    - *Resolution*: In `ports/ada/src/se_ui_browser.adb`, computed `top_pad`
+      based on `active_rows` and `body_rows`, emitted column 0 margin tildes
+      (`~`) on margin rows above and below the block, framed the centered
+      title banner with double horizontal rules (`=`) above and below, and
+      adapted rule widths to `active_cols - 2`. Validated via
+      `tests/test_directory_navigation.py --ada`.
+
 ### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -6533,6 +6678,8 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
+- **Status**: 15 Defects Resolved, 1 Defect Open (Bugs 2.11.1–2.11.15 Resolved;
+  Bug 2.11.16 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -6639,6 +6786,264 @@ have been resolved and archived.
       binaries and initialize workspace-isolated disk image; integrated
       `--a68` and language target selectors; conformed test logging to Rule 9
       3-tier format. Verified 100% pass across all 9 comparison steps.
+  - [x] **Bug 2.11.8: Sluggish Screen Redrawing & Unbuffered Terminal I/O
+    [FIXED]**:
+    - *Reference*: `ports/a68/src/se_hal.a68`,
+      `tests/test_screen_redraw_perf.py`, `docs/UI_UX_DESIGN.md`.
+    - *Issue*: Screen redrawing in `se-a68` exhibited severe latency across all
+      modal dialogs and buffer repainting, particularly during Open File
+      directory browser transitions and on wide console displays. On a 160x50
+      terminal (Native geometry), launching the Open File browser took
+      1,696 ms, and typing single characters into dialog text fields incurred
+      noticeable input-to-render delays (349 ms).
+    - *Root Cause Analysis*:
+      1. *Unbuffered Character-by-Character Transput*: `se_hal.a68` executed
+         Genie's built-in `print(c)` or `print(s)` immediately for every
+         individual character and VT100 escape sequence emitted.
+      2. *PTY Context-Switch Overhead*: Each `print` call in Algol 68 Genie
+         involves internal runtime transput formatting and individual POSIX
+         write calls to the pseudoterminal. Repainting a 160x50 dialog
+         involves thousands of individual character emissions (over 7,800 bytes
+         transferred per full frame), causing massive system call and
+         interpreter overhead.
+      3. *Lack of I/O Batching*: Neither escape sequences nor text runs were
+         buffered before transmission, multiplying context switches by orders
+         of magnitude.
+    - *Resolution*:
+      1. Introduced fixed-capacity output buffer `g out buf` (8,192 bytes)
+         and write pointer `g out buf len` in `ports/a68/src/se_hal.a68`.
+      2. Routed all terminal primitives (`hal set cursor pos`,
+         `hal clear screen`, `hal clear eol`, `hal set attr`,
+         `hal set cursor vis`, `hal putc`, and `hal puts`) through internal
+         buffering routine `hal buf put char`.
+      3. Implemented automatic flushing upon buffer exhaustion and pre-input
+         synchronous flushing in `hal keyboard get key`.
+      4. Measured redraw performance with `tests/test_screen_redraw_perf.py`:
+         Open File directory browser latency dropped from 668 ms to 403 ms
+         at 80x24 (40% faster), 1,217 ms to 550 ms at 120x40 (55% faster), and
+         1,696 ms to 531 ms at 160x50 Native (69% faster / 3.2x speedup).
+  - [x] **Bug 2.11.9: Interpreted Character Loops & Dynamic String Allocation
+    in UI Rules and Padding [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_browser.a68`,
+      `ports/a68/src/se_ui_modal.a68`, `ports/a68/src/se_search.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: Even with terminal output buffering active (Bug 2.11.8), modal
+      and directory browser redrawing spent excessive CPU cycles in interpreted
+      Algol 68 loops. Horizontal rules in `draw rule` iterated up to 158 times
+      in interpreted code emitting single characters, directory cell padding
+      repeatedly concatenated single spaces inside `WHILE` loops causing
+      hundreds of dynamic heap reallocations per frame, and modal borders and
+      prompts executed character-by-character loops.
+    - *Root Cause Analysis*:
+      1. *Interpreted Character Loops*: Rendering horizontal dividing rules and
+         padding spans via `FOR i FROM 1 TO n DO hal console putc(...) OD`
+         incurs heavy loop interpretation and function dispatch overhead.
+      2. *Repeated Dynamic Concatenation*: `WHILE UPB f trunc < grid cell w DO
+         f trunc := f trunc + " " OD` in the directory browser allocated new
+         strings on each iteration, causing up to 600 heap reallocations per
+         directory screen redraw.
+    - *Resolution*:
+      1. Replaced `draw rule` character loops with native Algol 68 string
+         multiplication:
+         `IF rule w > 0 THEN hal console puts(rule w * ch) FI`.
+      2. Replaced `WHILE` string concatenation loops in the directory grid with
+         single-step string multiplication padding:
+         `f trunc +:= (grid cell w - UPB f trunc) * " "`.
+      3. Replaced modal frame and row padding loops in `se_ui_modal.a68` with
+         native string multiplication (`inner w * "-"`, `inner w * " "`,
+         `rem pad * " "`, and `pad * " "`).
+      4. Replaced character-by-character loops in input prompt text boxes
+         in `se_ui_modal.a68`, `se_ui_browser.a68`, and `se_search.a68` with
+         batch slice extraction and space padding.
+      5. Validated performance via `tests/test_screen_redraw_perf.py`:
+         Open File directory browser redraw dropped from 489 ms down to 241 ms
+         at 80x24 (over 2x faster than buffered baseline, 2.7x faster than
+         unbuffered), from 566 ms to 368 ms at 120x40 (35% faster), and from
+         576 ms to 414 ms at 160x50 Native (28% faster).
+  - [x] **Bug 2.11.10: Column-by-Column Character Output & Status Bar Loops
+    in Text Rendering [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_render.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: During editor text buffer and viewport paging repainting,
+      `render line` iterated over every single visual column calling
+      `hal console putc(vis bytes[idx])` individually (80 to 160 function calls
+      per line, up to 7,800 calls per full screen). Furthermore, building
+      `vis bytes` reallocated dynamic memory character-by-character on tab-free
+      lines, and `render status bar` executed repetitive character loops for
+      centering and field padding.
+    - *Root Cause Analysis*:
+      1. *Column-by-Column Transput Dispatch*: Even with terminal buffering
+         active, calling `hal console putc` individually for each character in
+         a row incurred thousands of interpreted function dispatches per frame.
+      2. *Unoptimized Tab Expansion*: Tab-free lines performed character-by-
+         character concatenation (`vis bytes +:= ch`) across every character.
+      3. *Status Bar Centering Loops*: `render status bar` concatenated padding
+         spaces character-by-character inside loops across all 5 fields.
+    - *Resolution*:
+      1. Implemented run-length span buffering in `render line`
+         (`se_ui_render.a68`): accumulated contiguous characters sharing the
+         same visual attribute into slices and emitted them in batch spans via
+         `hal console puts(vis bytes[span start:span end])`.
+      2. Optimized tab expansion by detecting tab-free lines and assigning
+         `vis bytes := text` directly without reallocations.
+      3. Replaced character loops in `render status bar` with native string
+         multiplication padding for `core` fields and `full bar` centering.
+      4. Measured redraw performance via `tests/test_screen_redraw_perf.py`:
+         In Native 160x50 mode, Open Directory Browser dropped to 295 ms
+         (5.7x faster than unbuffered baseline), Viewport Paging Repaint dropped
+         from 392 ms to 230 ms, and Editor Initial Redraw dropped from 422 ms
+         to 233 ms. Cumulative native render time dropped to 1,849 ms.
+  - [x] **Bug 2.11.11: Full-Screen Repaint on Directory Grid Navigation & Tab
+    Toggling [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_browser.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: During directory browser interaction (`ui browser workspace`),
+      every arrow key press (`Left`, `Right`, `Up`, `Down`) within the file
+      grid, Tab key focus switch, and `Ctrl+F` format toggle set
+      `need render := TRUE`, executing `clear screen` (`\x1b[2J\x1b[H`) and
+      repainting all rows of the display. This caused visible full-screen
+      flicker and needless rendering latency during cursor navigation.
+    - *Root Cause Analysis*:
+      1. *Full-Screen Repaint on Cell Movement*: Navigating between adjacent
+         cells on the same page only alters the visual attributes of the
+         previous and newly selected cells; wiping and repainting the entire
+         screen re-emitted rules, headers, and unselected cells unnecessarily.
+      2. *Full-Screen Repaint on Tab & Format Toggle*: Switching focus between
+         the prompt box and grid only requires updating the selected cell and
+         prompt box attributes. Toggling format only requires updating the
+         format line and status bar.
+    - *Resolution*:
+      1. Implemented `render single cell(idx, is focused)` in
+         `se_ui_browser.a68` to update individual cell attributes and text
+         in-place at exact terminal coordinates without screen clearing.
+      2. Updated arrow key handlers (`Left`, `Right`, `Up`, `Down`): when
+         movement remains on the current page (`new page = cur page`),
+         only `old sel` (to normal) and `grid sel` (to inverse) are redrawn.
+         Full-page repaint is triggered only upon page boundary crossing.
+      3. Updated Tab handler: toggles `focus grid` and updates the selected
+         cell and prompt field in-place without setting `need render`.
+      4. Updated `Ctrl+F` format toggle: updates only `format row` and
+         status bar in-place without clearing the screen.
+      5. Validated via `tests/test_screen_redraw_perf.py`: Prompt input redraw
+         dropped to 78.8 ms in Native 160x50 mode, 87.1 ms in 80x24 mode, and
+         grid cell navigation latency became instantaneous (2 cell updates).
+  - [x] **Bug 2.11.12: Quadratic Selection Sort in Directory File Scanner
+    [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_browser.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: In `scan filtered files` (`se_ui_browser.a68`), sorting directory
+      entries relied on an $O(N^2)$ nested selection/bubble sort loop. In large
+      directories or source trees containing hundreds of files, sorting
+      incurred tens of thousands of interpreted loop iterations and string
+      comparisons, introducing noticeable delay before the directory dialog
+      could be rendered.
+    - *Root Cause Analysis*:
+      1. *Quadratic Complexity*: Sorting $N$ filenames via nested `FOR` loops
+         executed $(N \times (N-1)) / 2$ iterations, which grew quadratically
+         with file count.
+      2. *Interpreted Sorting Overhead*: In Algol 68 Genie, executing 45,000+
+         AST comparisons and element swaps inside nested loops placed heavy
+         CPU burden on the interpreter before displaying the first frame.
+    - *Resolution*:
+      1. Replaced the quadratic sort in `scan filtered files` with an in-place
+         recursive Quicksort algorithm (`qsort`) achieving $O(N \log N)$
+         complexity with median pivot partitioning.
+      2. Validated via `tests/test_screen_redraw_perf.py`: Directory browser
+         opening latency further dropped to 201.5 ms at 80x24 (3.3x faster than
+         unbuffered baseline), 269.0 ms at 120x40 (4.5x faster), and 269.6 ms
+         at 160x50 Native (6.2x faster than unbuffered baseline). Cumulative
+         120x40 render time dropped to 1,470.9 ms.
+  - [x] **Bug 2.11.13: Interpreted Execution Overhead & C Backend Compilation
+    [FIXED]**:
+    - *Reference*: `Makefile`, `ports/a68/src/se_a68.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: By default, `a68g` executes Algol 68 source code through its
+      internal bytecode interpreter (`genie`). In compute-intensive or
+      heavily looped code (such as terminal string formatting, file scans,
+      syntax highlighting, and screen buffer repaints), interpreted dispatch
+      introduced significant execution overhead compared to compiled native
+      executables.
+    - *Root Cause Analysis*:
+      1. *Interpreter Dispatch*: Interpreting AST nodes and bytecode yields
+         pointer chasing and dynamic mode checks on every expression.
+      2. *Built-in C Compilation Available*: `a68g` includes an optimizing C
+         translation backend (`-O2`, `-O3`) which converts Algol 68 parse trees
+         into C source and compiles them into a native shared library
+         (`se_a68.so`) via GCC.
+      3. *Rerun Native Execution*: Once compiled to `.so`, `a68g` can execute
+         the precompiled native shared object using `--rerun` without repeating
+         C compilation or running through the bytecode interpreter.
+    - *Resolution*:
+      1. Updated `Makefile` target `$(TARGET_A68)` to compile `se_a68.a68`
+         with `$(A68G) --quiet -O2 --norun ports/a68/src/se_a68.a68`, producing
+         the precompiled native shared library `ports/a68/src/se_a68.so`.
+      2. Updated launcher script `se-a68` to check for `se_a68.so` and pass
+         `--rerun` to `a68g` to execute the native shared library directly.
+      3. Updated `clean` target in `Makefile` to clean `ports/a68/src/*.so`.
+      4. Updated `.gitignore` to ignore `*.so` shared library artifacts.
+      5. Validated via `tests/test_screen_redraw_perf.py`: Editor text buffer
+         rendering dropped to 91.3 ms (80x24), and prompt redraw dropped to
+         85.5 ms.
+  - [x] **Bug 2.11.14: Tier 1 Directory Browser Top-Justified & Missing Framing
+    Double Rules [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 7.9, 11 (Anti-Pattern 11),
+      14.1, 14.2, 15.3; `tests/test_directory_navigation.py`.
+    - *Issue*: In `ports/a68/src/se_ui_browser.a68` (`ui browser workspace`):
+      1. *Top Justification*: Rendering starts at row 1 without calculating
+         `top_pad` or vertical centering, violating Section 3 Tier 1 full-screen
+         workspace centering standards and triggering Anti-Pattern 11.
+      2. *Missing Double-Rule Framing*: The title banner is not framed by double
+         horizontal rules (`=`) above and below. Instead, the title begins on
+         row 1 followed by a single double rule on row 2.
+      3. *Native Geometry Adaptivity*: Fixed 80x24 layout is assumed without
+         centering margins or calculating top/bottom padding dynamically.
+    - *Resolution*: In `ports/a68/src/se_ui_browser.a68`, computed `top_pad`
+      based on `active_text_rows` and `body_rows`, rendered margin tildes (`~`)
+      on rows `1..top_pad` and `prompt_row + 1..active_text_rows`, framed the
+      title banner with double horizontal rules (`=`) above (`top_pad + 1`) and
+      below (`top_pad + 3`), adapted rule widths to `active_cols - 2`, and
+      updated `render_single_cell` row indexing to `top_pad + 4 + gr`.
+      Validated via `tests/test_directory_navigation.py --a68`.
+
+  - [x] **Bug 2.11.15: Tier 1 Directory Browser Missing Subdirectory Trailing
+    Slashes & Interactive Directory Navigation [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2;
+      `tests/test_directory_navigation.py`.
+    - *Issue*: In `ports/a68/src/se_ui_browser.a68` (`scan filtered files` and
+      `ui browser workspace`):
+      1. *Missing Subdirectory Trailing Slashes*: Subdirectories are listed
+         without trailing `/` indicator required by Section 14.2.
+      2. *Omission of Parent Directory (`../`)*: Parent directory `../` is not
+         prepended when browsing non-root directories (`current_dir /= "/"`).
+      3. *Static Directory Path in Banner*: Browser title header displays static
+         `OPEN FILE (DIRECTORY)` without active directory path context.
+      4. *Highlight Bar & Text Box Navigation*: Pressing `<Enter>` while
+         highlighted on a directory entry (or submitting a directory path in
+         the text box) fails to traverse directories, refresh file lists, or
+         reset pagination.
+    - *Resolution*: Updated `scan filtered files` to query directory status via
+      `file is directory`, format directories with trailing `/`, prepend `../`
+      when not at filesystem root, and sort directories alphabetically before
+      regular files. Updated `ui browser workspace` to track `current dir`,
+      format active directory path into the title banner, handle directory
+      traversal on `<Enter>` in both grid highlight mode and text box input,
+      render `[TAB]=Edit Name  [Enter]=OK` hint when grid is focused, and
+      refresh listings while keeping the browser active. Validated via
+      `tests/test_directory_navigation.py --a68`.
+
+  - [ ] **Bug 2.11.16: Open Screen Inverted Prompt Label Defect [OPEN]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 15.3;
+      `tests/test_directory_navigation.py` (Step 2d).
+    - *Issue*: In `ports/a68/src/se_ui_browser.a68`:
+      1. *Prompt Label Omission*: The prompt label `"Enter filename to open:"`
+         is emitted in normal video rather than ANSI inverse video (`\x1b[7m`).
+      2. *Text Box Inversion*: `hal console set attr(attr inverse)` is wrapped
+         around the bracketed input contents (`[ ... ]`), inverting the text
+         box characters rather than the prompt label.
+    - *Required Fix*: In `ports/a68/src/se_ui_browser.a68`, wrap `prompt lbl`
+      in `hal console set attr(attr inverse)` /
+      `hal console set attr(attr normal)` when `focus grid = FALSE`, and render
+      the bracketed input box in normal video.
 
 ---
 

@@ -461,30 +461,44 @@ class Editor:
         )
 
     def action_help(self):
-        """Display full-screen Help workspace (17 lines, 70 cols)."""
+        """Display canonical 22-line Help workspace (Section 7.3, 15.6)."""
         lines = [
-            "SE - EDITOR MODE KEYS".center(70),
-            "",
-            "  Cursor Navigation:".ljust(38) + "Block Operations:",
-            "    Arrow Keys / Arrows / ANSI VT100".ljust(38)
-            + "Ctrl+B: Toggle Block",
-            "    Ctrl+A / Ctrl+E: Home / End".ljust(38)
-            + "Ctrl+C: Copy Block to Cursor",
-            "    Ctrl+T / Ctrl+G: Top / Bottom".ljust(38)
-            + "Ctrl+X: Move Block to Cursor",
-            "    PgUp / PgDn : Page Up / Down".ljust(38)
-            + "Ctrl+D: Delete Block",
-            "",
-            "  Search & Replace:".ljust(38) + "File & System:",
-            "    Ctrl+F: Find Text".ljust(38) + "Ctrl+S: Save File",
-            "    Ctrl+N: Find Next".ljust(38) + "Ctrl+O: Open File",
-            "    Ctrl+R: Search and Replace".ljust(38) + "Ctrl+Q: Safe Quit",
-            "    Ctrl+L: Goto Line Number".ljust(38) + "Ctrl+P: Plugin Palette",
-            "    Ctrl+Y: Beautify Source Code".ljust(38)
-            + "ESC   : Splash Screen",
-            "",
-            "Press any key to continue".center(70),
-            "",
+            "=",
+            "                               EDITOR MODE KEYS",
+            "=",
+            "  FILE & SYSTEM:",
+            "    Ctrl+O           Open file screen        "
+            "Ctrl+S          Save file screen",
+            "    Ctrl+W           Close file to splash    "
+            "Ctrl+Q          Quit to OS",
+            "    Ctrl+K           Help / Solidify block   "
+            "Ctrl+P          Plugins pop-up",
+            "    Ctrl+Z           Plugin Manager          "
+            "Ctrl+Y          Beautify text",
+            "  NAVIGATION & SEARCH:",
+            "    Arrow Keys       Move Up/Down/Left/Right "
+            "Ctrl+A / Home   Start of line",
+            "    Ctrl+U / PgUp    Page Up                 "
+            "Ctrl+E / End    End of line",
+            "    Ctrl+V / PgDn    Page Down               "
+            "Ctrl+T / ^Home  Top of file",
+            "    Ctrl+L           Goto line number        "
+            "Ctrl+G / ^End   Bottom of file",
+            "    Ctrl+F           Find text               "
+            "Ctrl+N          Find next",
+            "    Ctrl+R           Search and Replace      "
+            "Ctrl+I / Tab    Toggle find case",
+            "  EDITING & BLOCK:",
+            "    Insert           Toggle Insert/Overwrite "
+            "Enter           New line / Lock",
+            "    ASCII 32..126    Insert/Overwrite text   "
+            "Backspace       Delete left / join",
+            "    Delete / Ctrl+D  Delete char or block    "
+            "Ctrl+B          Start/Toggle block",
+            "    Ctrl+C / Ctrl+X  Copy / Move block       "
+            "ESC             Clear block",
+            "-",
+            "                          Press any key to continue",
         ]
         geom = f"{self.terminal.cols}x{self.terminal.rows}"
         self.renderer.render_centered_workspace(

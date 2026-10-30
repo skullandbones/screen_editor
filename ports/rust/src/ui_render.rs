@@ -744,114 +744,119 @@ pub fn show_config_screen() {
     hal_console_set_cursor_vis(0);
     let mut cfg_saved = false;
 
+    let mut need_render = true;
     loop {
-        let (_, active_cols) = get_active_dims();
-        let cols_u = active_cols as usize;
-        let title_pad = if cols_u > 33 {
-            (cols_u - 1 - 32) / 2
-        } else {
-            1
-        };
-        let opt_pad = if cols_u > 60 { (cols_u - 59) / 2 } else { 1 };
-        let foot_pad = if cols_u > 50 {
-            ((cols_u - 1 - 49) / 2) - 1
-        } else {
-            1
-        };
+        if need_render {
+            let (_, active_cols) = get_active_dims();
+            let cols_u = active_cols as usize;
+            let title_pad = if cols_u > 33 {
+                (cols_u - 1 - 32) / 2
+            } else {
+                1
+            };
+            let opt_pad = if cols_u > 60 { (cols_u - 59) / 2 } else { 1 };
+            let foot_pad = if cols_u > 50 {
+                ((cols_u - 1 - 49) / 2) - 1
+            } else {
+                1
+            };
 
-        let cfg = get_config();
-        let status_val = if cfg_saved {
-            "[Saved to local drive (SE.CFG)]"
-        } else if cfg.config_loaded != 0 {
-            "[Loaded from local drive (SE.CFG)]"
-        } else {
-            "[Default (No SE.CFG found)]"
-        };
+            let cfg = get_config();
+            let status_val = if cfg_saved {
+                "[Saved to local drive (SE.CFG)]"
+            } else if cfg.config_loaded != 0 {
+                "[Loaded from local drive (SE.CFG)]"
+            } else {
+                "[Default (No SE.CFG found)]"
+            };
 
-        let geom_val = match cfg.screen_mode {
-            MODE_120X40 => "[120x40 (Modern Default)]",
-            MODE_NATIVE => "[Native (Dynamic Console)]",
-            _ => "[80x24 (Classic Terminal)]",
-        };
+            let geom_val = match cfg.screen_mode {
+                MODE_120X40 => "[120x40 (Modern Default)]",
+                MODE_NATIVE => "[Native (Dynamic Console)]",
+                _ => "[80x24 (Classic Terminal)]",
+            };
 
-        let ram_val = match cfg.ramdrive_mode {
-            RAMDRV_MODE_OVERWRITE => "[Overwrite]",
-            RAMDRV_MODE_HIBERNATE => "[Hibernate]",
-            _ => "[Protected]",
-        };
+            let ram_val = match cfg.ramdrive_mode {
+                RAMDRV_MODE_OVERWRITE => "[Overwrite]",
+                RAMDRV_MODE_HIBERNATE => "[Hibernate]",
+                _ => "[Protected]",
+            };
 
-        let lines_val = if cfg.lines_mode != 0 {
-            "[32K (32,768 Lines)]"
-        } else {
-            "[16K (16,384 Lines)]"
-        };
+            let lines_val = if cfg.lines_mode != 0 {
+                "[32K (32,768 Lines)]"
+            } else {
+                "[16K (16,384 Lines)]"
+            };
 
-        let tab_val = if cfg.tab_width == 8 {
-            "[8 Spaces (Default)]"
-        } else {
-            "[4 Spaces]"
-        };
+            let tab_val = if cfg.tab_width == 8 {
+                "[8 Spaces (Default)]"
+            } else {
+                "[4 Spaces]"
+            };
 
-        let plug_val = "[Builtin]";
+            let plug_val = "[Builtin]";
 
-        let title_str = format!(
-            "{}SE - Screen Editor Configuration",
-            " ".repeat(title_pad)
-        );
-        let status_line = format!(
-            "{}Config Status      : {}",
-            " ".repeat(opt_pad),
-            status_val
-        );
-        let geom_line = format!(
-            "{}1. Screen Geometry : {}",
-            " ".repeat(opt_pad),
-            geom_val
-        );
-        let ram_line = format!(
-            "{}2. RAM Drive Mode   : {}",
-            " ".repeat(opt_pad),
-            ram_val
-        );
-        let lines_line = format!(
-            "{}3. Max Doc Lines   : {}",
-            " ".repeat(opt_pad),
-            lines_val
-        );
-        let tab_line = format!(
-            "{}4. Tab Width       : {}",
-            " ".repeat(opt_pad),
-            tab_val
-        );
-        let plug_line = format!(
-            "{}5. Plugin Manager  : {}",
-            " ".repeat(opt_pad),
-            plug_val
-        );
-        let foot_line = format!(
-            "{}[1-5]=Toggle Option   [S]=Save Config   [ESC]=Exit",
-            " ".repeat(foot_pad)
-        );
+            let title_str = format!(
+                "{}SE - Screen Editor Configuration",
+                " ".repeat(title_pad)
+            );
+            let status_line = format!(
+                "{}Config Status      : {}",
+                " ".repeat(opt_pad),
+                status_val
+            );
+            let geom_line = format!(
+                "{}1. Screen Geometry : {}",
+                " ".repeat(opt_pad),
+                geom_val
+            );
+            let ram_line = format!(
+                "{}2. RAM Drive Mode   : {}",
+                " ".repeat(opt_pad),
+                ram_val
+            );
+            let lines_line = format!(
+                "{}3. Max Doc Lines   : {}",
+                " ".repeat(opt_pad),
+                lines_val
+            );
+            let tab_line = format!(
+                "{}4. Tab Width       : {}",
+                " ".repeat(opt_pad),
+                tab_val
+            );
+            let plug_line = format!(
+                "{}5. Plugin Manager  : {}",
+                " ".repeat(opt_pad),
+                plug_val
+            );
+            let foot_line = format!(
+                "{}[1-5]=Toggle Option   [S]=Save Config   [ESC]=Exit",
+                " ".repeat(foot_pad)
+            );
 
-        let cfg_lines: [&str; 11] = [
-            &title_str,
-            "",
-            &status_line,
-            "",
-            &geom_line,
-            &ram_line,
-            &lines_line,
-            &tab_line,
-            &plug_line,
-            "",
-            &foot_line,
-        ];
+            let cfg_lines: [&str; 11] = [
+                &title_str,
+                "",
+                &status_line,
+                "",
+                &geom_line,
+                &ram_line,
+                &lines_line,
+                &tab_line,
+                &plug_line,
+                "",
+                &foot_line,
+            ];
 
-        let bw = active_cols.saturating_sub(2).max(78);
-        render_centered_text_block(&cfg_lines, bw);
+            let bw = active_cols.saturating_sub(2).max(78);
+            render_centered_text_block(&cfg_lines, bw);
+            need_render = false;
+        }
 
         let k = hal_keyboard_get_key();
         if k == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
             continue;
         }
         if k == KEY_ESC || k == KEY_ENTER || k == b'q' || k == b'Q' {
@@ -859,6 +864,7 @@ pub fn show_config_screen() {
         }
         if k == KEY_CTRL_P {
             show_plugin_palette_ctx(PLUG_CTX_CONFIG);
+            need_render = true;
             continue;
         }
         if k == b'1' {
@@ -871,6 +877,7 @@ pub fn show_config_screen() {
                 };
             });
             editor_sync_geometry();
+            need_render = true;
         } else if k == b'2' {
             set_config(|c| {
                 c.ramdrive_mode = match c.ramdrive_mode {
@@ -879,17 +886,21 @@ pub fn show_config_screen() {
                     _ => RAMDRV_MODE_PROTECTED,
                 };
             });
+            need_render = true;
         } else if k == b'3' {
             set_config(|c| {
                 c.lines_mode = if c.lines_mode != 0 { 0 } else { 1 };
             });
+            need_render = true;
         } else if k == b'4' {
             set_config(|c| {
                 c.tab_width = if c.tab_width == 4 { 8 } else { 4 };
             });
+            need_render = true;
         } else if k == b's' || k == b'S' {
             let _ = config_save();
             cfg_saved = true;
+            need_render = true;
         }
     }
 

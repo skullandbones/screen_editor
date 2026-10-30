@@ -545,14 +545,26 @@ def stage_headless_fixtures(work_dir: str, repo_root: str) -> None:
 
 def _resolve_ci(name: str) -> str:
     """Resolve filename case-insensitively in current directory."""
-    if ":" in name:
-        name = name.split(":", 1)[1]
-    if os.path.exists(name):
-        return name
-    low = name.lower()
+    line_spec = ""
+    base = name
+    if ":" in base:
+        parts = base.split(":")
+        if len(parts) == 2:
+            if parts[1].isdigit():
+                base = parts[0]
+                line_spec = ":" + parts[1]
+            else:
+                base = parts[1]
+        elif len(parts) == 3:
+            base = parts[1]
+            if parts[2].isdigit():
+                line_spec = ":" + parts[2]
+    if os.path.exists(base):
+        return base + line_spec
+    low = base.lower()
     for entry in os.listdir("."):
         if entry.lower() == low:
-            return entry
+            return entry + line_spec
     return name
 
 
@@ -620,10 +632,11 @@ def run_ccp_shim(se_bin_path: str) -> None:
                 parts = cmd_line.split()
                 with open(se_bin_path, "rb") as bf:
                     magic = bf.read(4)
-                if magic == b"\x7fELF":
-                    run_cmd = [se_bin_path] + parts[1:]
+                resolved_args = [_resolve_ci(p) for p in parts[1:]]
+                if magic == b"\x7fELF" or magic.startswith(b"#!"):
+                    run_cmd = [se_bin_path] + resolved_args
                 else:
-                    run_cmd = [sys.executable, se_bin_path] + parts[1:]
+                    run_cmd = [sys.executable, se_bin_path] + resolved_args
                 subprocess.run(run_cmd)
                 tty.setraw(sys.stdin.fileno())
 

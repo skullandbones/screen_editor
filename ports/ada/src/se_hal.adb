@@ -525,23 +525,64 @@ package body Se_Hal is
       Dir_Ent : Directory_Entry_Type;
       C_Path  : constant String := Clean_Path (Path);
       T_Path  : constant String := (if C_Path'Length = 0 then "." else C_Path);
-      Total   : Natural := 0;
+      Full_P  : constant String := Full_Name (T_Path);
+
+      Dir_Names : String_Array;
+      Dir_Lens  : String_Array_Lens;
+      Dir_Total : Natural := 0;
+
+      File_Names : String_Array;
+      File_Lens  : String_Array_Lens;
+      File_Total : Natural := 0;
+
+      Total : Natural := 0;
    begin
       Count := 0;
+
+      -- Add parent directory "../" when not at root
+      if Full_P'Length > 1 and then Full_P /= "/" then
+         Dir_Total := Dir_Total + 1;
+         Dir_Names (Dir_Total) := (others => ' ');
+         Dir_Names (Dir_Total) (1 .. 3) := "../";
+         Dir_Lens (Dir_Total) := 3;
+      end if;
+
       begin
          Start_Search (Search, T_Path, "*",
-                       (Ordinary_File => True, others => False));
-         while More_Entries (Search) and Total < MAX_DIR_FILES loop
+                       (Directory => True, Ordinary_File => True,
+                        others => False));
+         while More_Entries (Search) loop
             Get_Next_Entry (Search, Dir_Ent);
             declare
                Nm : constant String := Simple_Name (Dir_Ent);
+               K  : constant File_Kind := Kind (Dir_Ent);
             begin
                if Nm'Length > 0 and then Nm (Nm'First) /= '.' then
-                  Total := Total + 1;
-                  Lens (Total) := Natural'Min (Nm'Length, 64);
-                  Names (Total) := (others => ' ');
-                  Names (Total) (1 .. Lens (Total)) :=
-                    Nm (Nm'First .. Nm'First + Lens (Total) - 1);
+                  if K = Directory then
+                     if Dir_Total < MAX_DIR_FILES then
+                        Dir_Total := Dir_Total + 1;
+                        declare
+                           Suf_Len : constant Natural :=
+                             Natural'Min (Nm'Length + 1, 64);
+                        begin
+                           Dir_Lens (Dir_Total) := Suf_Len;
+                           Dir_Names (Dir_Total) := (others => ' ');
+                           Dir_Names (Dir_Total) (1 .. Suf_Len - 1) :=
+                             Nm (Nm'First .. Nm'First + Suf_Len - 2);
+                           Dir_Names (Dir_Total) (Suf_Len) := '/';
+                        end;
+                     end if;
+                  else
+                     if File_Total < MAX_DIR_FILES then
+                        File_Total := File_Total + 1;
+                        File_Lens (File_Total) :=
+                          Natural'Min (Nm'Length, 64);
+                        File_Names (File_Total) := (others => ' ');
+                        File_Names (File_Total) (1 .. File_Lens (File_Total)) :=
+                          Nm (Nm'First ..
+                              Nm'First + File_Lens (File_Total) - 1);
+                     end if;
+                  end if;
                end if;
             end;
          end loop;
@@ -551,31 +592,80 @@ package body Se_Hal is
             null;
       end;
 
-      -- Bubble sort alphabetically
-      if Total > 1 then
-         for I in 1 .. Total - 1 loop
-            for J in I + 1 .. Total loop
+      -- Sort subdirectories alphabetically (skipping index 1 if it is "../")
+      declare
+         Start_D : constant Positive :=
+           (if Dir_Total > 0 and then Dir_Lens (1) = 3 and then
+               Dir_Names (1) (1 .. 3) = "../" then 2 else 1);
+      begin
+         if Dir_Total > Start_D then
+            for I in Start_D .. Dir_Total - 1 loop
+               for J in I + 1 .. Dir_Total loop
+                  declare
+                     S1 : constant String :=
+                       To_Upper (Dir_Names (I) (1 .. Dir_Lens (I)));
+                     S2 : constant String :=
+                       To_Upper (Dir_Names (J) (1 .. Dir_Lens (J)));
+                  begin
+                     if S1 > S2 then
+                        declare
+                           Tmp_N : constant String (1 .. 64) := Dir_Names (I);
+                           Tmp_L : constant Natural := Dir_Lens (I);
+                        begin
+                           Dir_Names (I) := Dir_Names (J);
+                           Dir_Lens (I)  := Dir_Lens (J);
+                           Dir_Names (J) := Tmp_N;
+                           Dir_Lens (J)  := Tmp_L;
+                        end;
+                     end if;
+                  end;
+               end loop;
+            end loop;
+         end if;
+      end;
+
+      -- Sort regular files alphabetically
+      if File_Total > 1 then
+         for I in 1 .. File_Total - 1 loop
+            for J in I + 1 .. File_Total loop
                declare
                   S1 : constant String :=
-                    To_Upper (Names (I) (1 .. Lens (I)));
+                    To_Upper (File_Names (I) (1 .. File_Lens (I)));
                   S2 : constant String :=
-                    To_Upper (Names (J) (1 .. Lens (J)));
+                    To_Upper (File_Names (J) (1 .. File_Lens (J)));
                begin
                   if S1 > S2 then
                      declare
-                        Tmp_N : constant String (1 .. 64) := Names (I);
-                        Tmp_L : constant Natural := Lens (I);
+                        Tmp_N : constant String (1 .. 64) := File_Names (I);
+                        Tmp_L : constant Natural := File_Lens (I);
                      begin
-                        Names (I) := Names (J);
-                        Lens (I)  := Lens (J);
-                        Names (J) := Tmp_N;
-                        Lens (J)  := Tmp_L;
+                        File_Names (I) := File_Names (J);
+                        File_Lens (I)  := File_Lens (J);
+                        File_Names (J) := Tmp_N;
+                        File_Lens (J)  := Tmp_L;
                      end;
                   end if;
                end;
             end loop;
          end loop;
       end if;
+
+      -- Merge directories first, followed by regular files
+      for I in 1 .. Dir_Total loop
+         if Total < MAX_DIR_FILES then
+            Total := Total + 1;
+            Names (Total) := Dir_Names (I);
+            Lens (Total)  := Dir_Lens (I);
+         end if;
+      end loop;
+
+      for I in 1 .. File_Total loop
+         if Total < MAX_DIR_FILES then
+            Total := Total + 1;
+            Names (Total) := File_Names (I);
+            Lens (Total)  := File_Lens (I);
+         end if;
+      end loop;
 
       Count := Total;
    end Hal_Storage_List_Dir;

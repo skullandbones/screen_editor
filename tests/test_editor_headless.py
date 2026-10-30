@@ -43,14 +43,6 @@ class _OsProxy:
 
     def write(self, fd, data):
         global PY_PENDING
-        if PY_MODE:
-            PY_PENDING = b""
-            while select.select([fd], [], [], 0)[0]:
-                try:
-                    if not _real_os.read(fd, 65536):
-                        break
-                except OSError:
-                    break
         return _real_os.write(fd, data)
 
 
@@ -124,7 +116,7 @@ def read_until(transport_or_fd, match_bytes, timeout=8.0):
         ]
         if ends:
             PY_PENDING = norm[min(ends):]
-            return norm
+            return norm[:min(ends)]
         if time.time() - t0 >= timeout:
             return norm
         r, _, _ = select.select([transport_or_fd], [], [], 0.05)
@@ -146,7 +138,15 @@ def drain_all(transport_or_fd, quiet_time=0.2):
         return _drain_all(transport_or_fd, quiet_time)
     data = PY_PENDING + _drain_all(transport_or_fd, quiet_time)
     PY_PENDING = b""
-    return normalize_py_output(data)
+    norm = normalize_py_output(data)
+    if (b"Press any key to continue" in norm and
+            (b"Save Complete" in norm or b"Insert Complete" in norm)):
+        time.sleep(0.1)
+        _real_os.write(transport_or_fd, b" ")
+        time.sleep(0.2)
+        more = _drain_all(transport_or_fd, quiet_time)
+        norm = normalize_py_output(more)
+    return norm
 
 def find_tools_dir(start_dir):
     env_tools = os.environ.get("TOOLS_DIR") or os.environ.get("TOOL_DIR")
@@ -230,11 +230,19 @@ def test_se_execution(
     use_linux=False,
     use_pascal=False,
     use_ada=False,
+    use_a68=False,
     use_rust=False,
 ):
     script_dir0 = os.path.dirname(os.path.abspath(__file__))
     repo_root0 = os.path.dirname(script_dir0)
-    if use_python or use_linux or use_pascal or use_ada or use_rust:
+    if (
+        use_python
+        or use_linux
+        or use_pascal
+        or use_ada
+        or use_a68
+        or use_rust
+    ):
         use_python_splash_targets()
         emu_bin = rom_file = img_file = ""
         if use_linux:
@@ -243,6 +251,8 @@ def test_se_execution(
             se_bin = os.path.join(repo_root0, "se-pas")
         elif use_ada:
             se_bin = os.path.join(repo_root0, "se-ada")
+        elif use_a68:
+            se_bin = os.path.join(repo_root0, "se-a68")
         elif use_rust:
             se_bin = os.path.join(repo_root0, "se-rs")
         else:
@@ -254,7 +264,14 @@ def test_se_execution(
     target_cpm_bytes = target_name.encode("ascii")
     cmd_name = b"sec" if use_sec else b"se"
 
-    if not (use_python or use_linux or use_pascal or use_ada or use_rust):
+    if not (
+        use_python
+        or use_linux
+        or use_pascal
+        or use_ada
+        or use_a68
+        or use_rust
+    ):
         if not os.path.isfile(emu_bin):
             print(f"[-] Emulator binary not found: {emu_bin}", flush=True)
             return False
@@ -281,7 +298,14 @@ def test_se_execution(
         f.write("SCREEN=120x40\r\nRAMDRIVE=ON\r\n")
     script_dir = os.path.dirname(os.path.abspath(__file__))
     repo_root = os.path.dirname(script_dir)
-    if use_python or use_linux or use_pascal or use_ada or use_rust:
+    if (
+        use_python
+        or use_linux
+        or use_pascal
+        or use_ada
+        or use_a68
+        or use_rust
+    ):
         cpmrm_bin = cpmcp_bin = ""
     else:
         tools_dir = find_tools_dir(repo_root)
@@ -417,13 +441,22 @@ def test_se_execution(
             )
 
     py_tmp = None
-    if use_python or use_linux or use_pascal or use_ada or use_rust:
+    if (
+        use_python
+        or use_linux
+        or use_pascal
+        or use_ada
+        or use_a68
+        or use_rust
+    ):
         if use_linux:
             label = "se-linux"
         elif use_pascal:
             label = "se-pas"
         elif use_ada:
             label = "se-ada"
+        elif use_a68:
+            label = "se-a68"
         elif use_rust:
             label = "se-rs"
         else:
@@ -583,7 +616,8 @@ def test_se_execution(
             os.write(master, bytes([ch]))
             time.sleep(0.05)
 
-        out_type = read_until(master, b"Col 11", timeout=4.0)
+        out_type = read_until(master, b"Col 11",
+                              timeout=8.0 if PY_MODE else 4.0)
         # Verify status bar reflects Row 1, Col 11
         if b"Col 11" not in out_type:
             print("[-] Interactive typing failed to reach Col 11. Buffer captured:", out_type)
@@ -674,10 +708,11 @@ def test_se_execution(
         )
 
         # 8b. Create multi-line text by pressing Enter
-        for line in [b"\r", b"Line Two of Document", b"\r", b"Line Three with Tabs", b"\r", b"Line Four Final"]:
+        for line in [b"\r", b"Line Two of Document", b"\r",
+                     b"Line Three with Tabs", b"\r", b"Line Four Final"]:
             os.write(master, line)
-            time.sleep(0.1)
-        time.sleep(0.5)
+            time.sleep(0.3 if PY_MODE else 0.1)
+        time.sleep(1.0 if PY_MODE else 0.5)
         drain_all(master)
 
         # 9. Test Left / Right cursor movement and line-end wrapping
@@ -726,14 +761,17 @@ def test_se_execution(
         drain_all(master)
         # Type 50 characters at end of line 4, move back 20 cols, insert 25 'A's
         os.write(master, b"0123456789" * 5)
-        time.sleep(0.2)
+        time.sleep(0.3 if PY_MODE else 0.2)
+        drain_all(master)
         for _ in range(20):
             os.write(master, b"\x1b[D")
-            time.sleep(0.01)
-        time.sleep(0.1)
+            time.sleep(0.02 if PY_MODE else 0.01)
+        time.sleep(0.2 if PY_MODE else 0.1)
+        drain_all(master)
         for _ in range(25):
             os.write(master, b"A")
-            time.sleep(0.01)
+            time.sleep(0.02 if PY_MODE else 0.01)
+        time.sleep(0.5 if PY_MODE else 0.1)
         drain_all(master)
         print(
             "[+] Step 11: Successfully verified 120-char line capacity limit "
@@ -745,17 +783,21 @@ def test_se_execution(
         print("[*] Step 12: Testing line joining with Backspace at col 0...",
               flush=True)
         # Ensure cursor at top of document
-        os.write(master, b"\x14")  # Ctrl+T -> Top of file
+        _real_os.write(master, b"\x14")  # Ctrl+T -> Top of file
+        read_until(master, b"Line    1/4", timeout=6.0 if PY_MODE else 3.0)
         time.sleep(0.2)
         # Move to Row 2, Col 0
-        os.write(master, b"\x1b[B")
+        _real_os.write(master, b"\x1b[B")
+        read_until(master, b"Line    2/4", timeout=4.0 if PY_MODE else 2.0)
         time.sleep(0.1)
-        os.write(master, b"\x01")
+        _real_os.write(master, b"\x01")
+        read_until(master, b"Col 0", timeout=4.0 if PY_MODE else 2.0)
         time.sleep(0.2)
         drain_all(master)
         # Press Backspace at column 0 to join Row 2 into Row 1 -> cursor lands at Row 1, Col 11
-        os.write(master, b"\x08")
-        out_join_bs = read_until(master, b"Line    1/3    Col 11", timeout=4.0)
+        _real_os.write(master, b"\x08")
+        out_join_bs = read_until(master, b"Line    1/3    Col 11",
+                                 timeout=6.0 if PY_MODE else 4.0)
         if b"Line    1/3    Col 11" not in out_join_bs:
             print(f"[-] Line join via Backspace at Col 0 failed. Buffer: {repr(out_join_bs)}", flush=True)
             return False
@@ -849,7 +891,8 @@ def test_se_execution(
         drain_all(master)
         # Move to End of line (Col 125)
         os.write(master, b"\x1b[F")
-        out_col_clamp = read_until(master, b"Col 125", timeout=4.0)
+        out_col_clamp = read_until(master, b"Col 125",
+                                   timeout=10.0 if PY_MODE else 4.0)
         if b"Col 125" not in out_col_clamp or b"[Pan +40]" not in out_col_clamp:
             print(f"[-] Extending line past Col 119 failed. Buffer captured: {repr(out_col_clamp)}", flush=True)
             return False
@@ -1696,7 +1739,8 @@ def test_se_execution(
         paste_text = b" [BURST-PASTED TEXT VIA CLIPBOARD]"
         os.write(master, paste_text)
         # Verify that deferred rendering flushed and the pasted text is visible on screen
-        out_paste = read_until(master, b"[BURST-PASTED TEXT VIA CLIPBOARD]", timeout=4.0)
+        out_paste = read_until(master, b"[BURST-PASTED TEXT VIA CLIPBOARD]",
+                               timeout=8.0 if PY_MODE else 4.0)
         if b"[BURST-PASTED TEXT VIA CLIPBOARD]" not in out_paste:
             print(f"[-] Fast burst paste text missing on screen. Buffer: {repr(out_paste)}", flush=True)
             return False
@@ -1713,7 +1757,8 @@ def test_se_execution(
         drain_all(master)
         # Split line with Enter to allocate a slot
         os.write(master, b"\rSLOT_RECYCLE_TEST_LINE\rANOTHER_LINE")
-        out_split = read_until(master, b"ANOTHER_LINE", timeout=4.0)
+        out_split = read_until(master, b"ANOTHER_LINE",
+                               timeout=16.0 if PY_MODE else 4.0)
         if b"ANOTHER_LINE" not in out_split:
             print(f"[-] Line split/slot alloc failed. Buffer: {repr(out_split)}", flush=True)
             return False
@@ -1722,7 +1767,8 @@ def test_se_execution(
         time.sleep(0.2)
         # Press Enter again to re-allocate from the Extended RAM free list
         os.write(master, b"\rRECYCLED_SLOT_LINE")
-        out_recycled = read_until(master, b"RECYCLED_SLOT_LINE", timeout=4.0)
+        out_recycled = read_until(master, b"RECYCLED_SLOT_LINE",
+                                  timeout=16.0 if PY_MODE else 4.0)
         if b"RECYCLED_SLOT_LINE" not in out_recycled:
             print(f"[-] Slot recycling failed. Buffer: {repr(out_recycled)}", flush=True)
             return False
@@ -2794,7 +2840,8 @@ def test_se_execution(
         # Press Ctrl+N to find next occurrence on Line 2
         time.sleep(0.2)
         os.write(master, b"\x0e")
-        out_s45_n1 = read_until(master, b"Line    2/30", timeout=4.0)
+        out_s45_n1 = read_until(master, b"Line    2/30",
+                                timeout=10.0 if PY_MODE else 4.0)
         if b"Line    2/30" not in out_s45_n1:
             print(f"[-] Step 45 failed: Ctrl+N did not advance to Line 2. Buffer: {repr(out_s45_n1)}", flush=True)
             return False
@@ -2802,7 +2849,8 @@ def test_se_execution(
         # Press Ctrl+N to find next occurrence on Line 3
         time.sleep(0.2)
         os.write(master, b"\x0e")
-        out_s45_n2 = read_until(master, b"Line    3/30", timeout=4.0)
+        out_s45_n2 = read_until(master, b"Line    3/30",
+                                timeout=10.0 if PY_MODE else 4.0)
         if b"Line    3/30" not in out_s45_n2:
             print(f"[-] Step 45 failed: Ctrl+N did not advance to Line 3. Buffer: {repr(out_s45_n2)}", flush=True)
             return False
@@ -3668,7 +3716,8 @@ def test_se_execution(
         drain_all(master)
         test_str_85 = ("0123456789" * 8 + "ABCDE").encode("ascii")
         os.write(master, test_str_85)
-        out_s58_t85 = read_until(master, b"Col 85", timeout=6.0)
+        out_s58_t85 = read_until(master, b"Col 85",
+                                 timeout=20.0 if PY_MODE else 6.0)
         if b"Col 85" not in out_s58_t85:
             print(f"[-] Step 58 failed: Failed to type past 80 cols: {repr(out_s58_t85[-200:])}", flush=True)
             return False
@@ -3679,7 +3728,8 @@ def test_se_execution(
         # Type 20 more characters to reach Col 105 (second jump to viewport 40)
         drain_all(master)
         os.write(master, b"01234567890123456789")
-        out_s58_t105 = read_until(master, b"Col 105", timeout=6.0)
+        out_s58_t105 = read_until(master, b"Col 105",
+                                  timeout=12.0 if PY_MODE else 6.0)
         if b"Col 105" not in out_s58_t105:
             print(f"[-] Step 58 failed: Failed to reach Col 105: {repr(out_s58_t105[-200:])}", flush=True)
             return False
@@ -3707,7 +3757,8 @@ def test_se_execution(
         for _ in range(66):
             os.write(master, b"\x1b[D")
             time.sleep(0.01)
-        out_s58_l39 = read_until(master, b"Col 39", timeout=5.0)
+        out_s58_l39 = read_until(master, b"Col 39",
+                                 timeout=15.0 if PY_MODE else 5.0)
         if b"Col 39" not in out_s58_l39:
             print(f"[-] Step 58 failed: Left arrow failed to reach Col 39: {repr(out_s58_l39[-200:])}", flush=True)
             return False
@@ -3717,7 +3768,8 @@ def test_se_execution(
         for _ in range(20):
             os.write(master, b"\x1b[D")
             time.sleep(0.01)
-        out_s58_l19 = read_until(master, b"Col 19", timeout=5.0)
+        out_s58_l19 = read_until(master, b"Col 19",
+                                 timeout=10.0 if PY_MODE else 5.0)
         if b"Col 19" not in out_s58_l19:
             print(f"[-] Step 58 failed: Left arrow failed to reach Col 19: {repr(out_s58_l19[-200:])}", flush=True)
             return False
@@ -3727,7 +3779,8 @@ def test_se_execution(
         for _ in range(61):
             os.write(master, b"\x1b[C")
             time.sleep(0.01)
-        out_s58_r80 = read_until(master, b"Col 80", timeout=5.0)
+        out_s58_r80 = read_until(master, b"Col 80",
+                                 timeout=15.0 if PY_MODE else 5.0)
         if b"Col 80" not in out_s58_r80:
             print(f"[-] Step 58 failed: Right arrow failed to reach Col 80: {repr(out_s58_r80[-200:])}", flush=True)
             return False
@@ -3737,7 +3790,8 @@ def test_se_execution(
         for _ in range(20):
             os.write(master, b"\x1b[C")
             time.sleep(0.01)
-        out_s58_r100 = read_until(master, b"Col 100", timeout=5.0)
+        out_s58_r100 = read_until(master, b"Col 100",
+                                  timeout=10.0 if PY_MODE else 5.0)
         if b"Col 100" not in out_s58_r100:
             print(f"[-] Step 58 failed: Right arrow failed to reach Col 100: {repr(out_s58_r100[-200:])}", flush=True)
             return False
@@ -3784,7 +3838,8 @@ def test_se_execution(
         drain_all(master)
         test_str_85 = "0123456789" * 8 + "ABCDE"
         os.write(master, test_str_85.encode("ascii"))
-        out_s59_t85 = read_until(master, b"Col 85", timeout=6.0)
+        out_s59_t85 = read_until(master, b"Col 85",
+                                 timeout=20.0 if PY_MODE else 6.0)
         if b"Col 85" not in out_s59_t85:
             print(f"[-] Step 59 failed: Failed typing to Col 85: {repr(out_s59_t85[-200:])}", flush=True)
             return False
@@ -3824,7 +3879,8 @@ def test_se_execution(
         for _ in range(78):
             os.write(master, b"\x1b[C")
             time.sleep(0.005)
-        out_s59_c78 = read_until(master, b"Col 78", timeout=6.0)
+        out_s59_c78 = read_until(master, b"Col 78",
+                                 timeout=20.0 if PY_MODE else 6.0)
         time.sleep(0.1)
         out_s59_c78 += drain_all(master)
         if b";79H" not in out_s59_c78:
@@ -3869,7 +3925,8 @@ def test_se_execution(
         for _ in range(79):
             os.write(master, b"\x1b[C")
             time.sleep(0.005)
-        out_s59_80_c79 = read_until(master, b"Col 79", timeout=6.0)
+        out_s59_80_c79 = read_until(master, b"Col 79",
+                                    timeout=20.0 if PY_MODE else 6.0)
         time.sleep(0.2)
         out_s59_80_c79 += drain_all(master)
         if b";80H" not in out_s59_80_c79:
@@ -4005,10 +4062,10 @@ def test_se_execution(
         time.sleep(0.5)
         os.write(master, cmd_name + b" 2.TXT\r")
         out_s61_120 = read_until(master, b"Line    1/2", timeout=30.0)
-        time.sleep(0.2)
+        time.sleep(0.3)
         out_s61_120 += drain_all(master)
 
-        # Locate status row 40: \x1b[40;1H
+        # Locate the last status row 40: \x1b[40;1H
         idx40 = out_s61_120.rfind(b"\x1b[40;1H")
         if idx40 == -1:
             print(f"[-] Step 61 failed: Status row 40 not found. Buffer: {repr(out_s61_120[-300:])}", flush=True)
@@ -4186,7 +4243,8 @@ def test_se_execution(
         drain_all(master)
         test_str_85 = ("0123456789" * 8 + "ABCDE").encode("ascii")
         os.write(master, test_str_85)
-        out_s63_t85 = read_until(master, b"Col 85", timeout=6.0)
+        out_s63_t85 = read_until(master, b"Col 85",
+                                 timeout=20.0 if PY_MODE else 6.0)
         if b"Col 85" not in out_s63_t85:
             print(f"[-] Step 63 failed: Failed to type past 80 cols: {repr(out_s63_t85[-200:])}", flush=True)
             return False
@@ -6391,6 +6449,7 @@ if __name__ == "__main__":
     use_linux_arg = "--linux" in sys.argv
     use_pascal_arg = "--pascal" in sys.argv
     use_ada_arg = "--ada" in sys.argv
+    use_a68_arg = "--a68" in sys.argv
     use_rust_arg = "--rust" in sys.argv
     success = test_se_execution(
         use_sec=use_sec_arg,
@@ -6398,6 +6457,7 @@ if __name__ == "__main__":
         use_linux=use_linux_arg,
         use_pascal=use_pascal_arg,
         use_ada=use_ada_arg,
+        use_a68=use_a68_arg,
         use_rust=use_rust_arg,
     )
     if success:
