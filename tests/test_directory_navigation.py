@@ -47,6 +47,62 @@ def clean_ansi(raw_bytes: bytes) -> bytes:
     return ANSI_ESCAPE_RE.sub(b"", raw_bytes)
 
 
+def parse_screen_grid(raw_bytes: bytes, rows: int = 24, cols: int = 80):
+    """Parse raw VT100 terminal bytes into a 2D text character grid."""
+    grid = [[" " for _ in range(cols)] for _ in range(rows)]
+    r = 0
+    c = 0
+    i = 0
+    n = len(raw_bytes)
+    while i < n:
+        if raw_bytes[i:i + 1] == b"\x1b":
+            if raw_bytes[i:i + 2] == b"\x1b[":
+                j = i + 2
+                while j < n and (48 <= raw_bytes[j] <= 63 or
+                                 raw_bytes[j] == 59):
+                    j += 1
+                if j < n:
+                    cmd = chr(raw_bytes[j])
+                    param_str = raw_bytes[i + 2:j].decode(
+                        "latin1", errors="replace"
+                    )
+                    if cmd == "H":  # Cursor position
+                        parts = param_str.split(";")
+                        if len(parts) == 2 and parts[0] and parts[1]:
+                            r = int(parts[0]) - 1
+                            c = int(parts[1]) - 1
+                        else:
+                            r = 0
+                            c = 0
+                    elif cmd == "K":  # Clear line from cursor
+                        for cc in range(c, cols):
+                            if 0 <= r < rows:
+                                grid[r][cc] = " "
+                    elif cmd == "J":  # Clear screen
+                        if param_str in ("2", ""):
+                            for rr in range(rows):
+                                for cc in range(cols):
+                                    grid[rr][cc] = " "
+                            r = 0
+                            c = 0
+                    i = j + 1
+                    continue
+            i += 1
+        elif raw_bytes[i] == 10:  # LF
+            r = min(rows - 1, r + 1)
+            c = 0
+            i += 1
+        elif raw_bytes[i] == 13:  # CR
+            c = 0
+            i += 1
+        else:
+            if 0 <= r < rows and 0 <= c < cols:
+                grid[r][c] = chr(raw_bytes[i])
+                c += 1
+            i += 1
+    return ["".join(row) for row in grid]
+
+
 def read_available(fd: int, timeout_sec: float = 0.5) -> bytes:
     """Read all available output from fd until quiet."""
     chunks = []
@@ -142,6 +198,36 @@ def run_navigation_test(profile_key: str, bin_path: str, env_extra=None):
                 assert (
                     b"OPEN FILE (DIRECTORY" in clean
                 ), f"Missing OPEN FILE directory title banner:\n{clean!r}"
+
+                # 2b. Verify Tier 1 layout conformance (§3, §7.9, §14.2):
+                # Workspaces must be vertically centered with margin tildes (~).
+                # Row 1 must not contain title or double-rule (top-justified).
+                screen = parse_screen_grid(out, 24, 80)
+                r1_clean = screen[0].strip()
+                assert r1_clean == "~", (
+                    f"Tier 1 browser must be vertically centered with margin "
+                    f"tildes (found non-centered content on Row 1): "
+                    f"{screen[0]!r}"
+                )
+
+                # Find title row and verify double rule framing above and below
+                title_row = -1
+                for idx, row_text in enumerate(screen):
+                    if "OPEN FILE (DIRECTORY" in row_text:
+                        title_row = idx
+                        break
+                assert title_row > 1, (
+                    f"OPEN FILE title row must be vertically centered "
+                    f"(found at row {title_row + 1})"
+                )
+                assert "=" * 40 in screen[title_row - 1], (
+                    f"Missing top double rule framing above title row "
+                    f"{title_row + 1}: {screen[title_row - 1]!r}"
+                )
+                assert "=" * 40 in screen[title_row + 1], (
+                    f"Missing bottom double rule framing below title row "
+                    f"{title_row + 1}: {screen[title_row + 1]!r}"
+                )
 
                 # 3. Check subdirectory trailing slashes
                 assert (
