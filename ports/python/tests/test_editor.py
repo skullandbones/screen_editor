@@ -709,16 +709,16 @@ class TestEditor(unittest.TestCase):
 
         self.editor.action_help()
 
-        # 1. Height must be exactly 17 lines
-        self.assertEqual(len(rendered_lines), 17)
+        # 1. Height must be 22 lines (canonical Section 7.3)
+        self.assertEqual(len(rendered_lines), 22)
 
-        # 2. Width must be exactly 70 columns
+        # 2. Max line width must be 79 columns (79 content chars + col 0 tilde)
         max_w = max(len(ln) for ln in rendered_lines)
-        self.assertEqual(max_w, 70)
+        self.assertEqual(max_w, 79)
 
-        # 3. Must display Arrows / ANSI VT100 and no WordStar references
+        # 3. Must display Arrow Keys and no WordStar references
         help_text = "\n".join(rendered_lines)
-        self.assertIn("Arrows / ANSI VT100", help_text)
+        self.assertIn("Arrow Keys", help_text)
         self.assertNotIn("WordStar", help_text)
         self.assertNotIn("^S,^D,^E,^X", help_text)
         self.assertIn("Press any key to continue", help_text)
@@ -2502,23 +2502,24 @@ class TestEditor(unittest.TestCase):
         self.editor.terminal.get_key = lambda timeout=None: " "
         self.editor.action_help()
 
-        # 1. Height and width
-        self.assertEqual(len(rendered_lines), 17)
-        self.assertEqual(max(len(ln) for ln in rendered_lines), 70)
+        # 1. Height and width (22 lines, 79 columns)
+        self.assertEqual(len(rendered_lines), 22)
+        self.assertEqual(max(len(ln) for ln in rendered_lines), 79)
 
         help_text = "\n".join(rendered_lines)
 
-        # 2. ASCII title without Unicode em-dash
-        self.assertIn("SE - EDITOR MODE KEYS", help_text)
+        # 2. ASCII title without Unicode em-dash or application prefix
+        self.assertIn("EDITOR MODE KEYS", help_text)
+        self.assertNotIn("SE - EDITOR MODE KEYS", help_text)
         self.assertNotIn("—", help_text)
 
         # 3. Canonical block operations
-        self.assertIn("Ctrl+C: Copy Block to Cursor", help_text)
-        self.assertIn("Ctrl+X: Move Block to Cursor", help_text)
-        self.assertIn("Ctrl+D: Delete Block", help_text)
+        self.assertIn("Ctrl+C / Ctrl+X  Copy / Move block", help_text)
+        self.assertIn("Delete / Ctrl+D  Delete char or block", help_text)
 
-        # 4. Canonical navigation
-        self.assertIn("PgUp / PgDn : Page Up / Down", help_text)
+        # 4. Dedicated PgUp and PgDn lines
+        self.assertIn("Ctrl+U / PgUp    Page Up", help_text)
+        self.assertIn("Ctrl+V / PgDn    Page Down", help_text)
 
         # 5. Obsolete references removed
         self.assertNotIn("Paste Block", help_text)
@@ -3096,6 +3097,81 @@ class TestEditor(unittest.TestCase):
 
         print(
             "[+] Step 64: Screen Tour modals & status bar parity verified.",
+            flush=True,
+        )
+
+    def test_bug_2_7_89_help_screen_canonical_22_line_layout(self):
+        """Step 65: Verify canonical 22-line Help screen layout (2.7.89)."""
+        print(
+            "[*] Step 65: Testing canonical 22-line Help screen layout...",
+            flush=True,
+        )
+        cols, rows = 80, 24
+        self.editor.terminal.cols = cols
+        self.editor.terminal.rows = rows
+        grid = [[" " for _ in range(cols)] for _ in range(rows)]
+        cur = [1, 1]
+
+        def sim_locate(r, c):
+            cur[0] = max(1, min(rows, r))
+            cur[1] = max(1, min(cols, c))
+
+        def sim_write(text):
+            if text.startswith("\x1b"):
+                return
+            r_idx = cur[0] - 1
+            for ch in text:
+                c_idx = cur[1] - 1
+                if 0 <= r_idx < rows and 0 <= c_idx < cols:
+                    grid[r_idx][c_idx] = ch
+                cur[1] = min(cols + 1, cur[1] + 1)
+
+        def sim_clear_eol():
+            r_idx = cur[0] - 1
+            if 0 <= r_idx < rows:
+                for c_idx in range(cur[1] - 1, cols):
+                    grid[r_idx][c_idx] = " "
+
+        self.editor.terminal.locate = sim_locate
+        self.editor.terminal.write = sim_write
+        self.editor.terminal.clear_eol = sim_clear_eol
+        self.editor.terminal.flush = MagicMock()
+        self.editor.terminal.get_key = MagicMock(return_value=" ")
+
+        self.editor.action_help()
+        body_rows = ["".join(r).rstrip() for r in grid[:-1]]
+
+        self.assertEqual(body_rows[0], "~" + ("=" * 79))
+        self.assertEqual(body_rows[1], "~" + (" " * 31) + "EDITOR MODE KEYS")
+        self.assertEqual(body_rows[2], "~" + ("=" * 79))
+        self.assertIn(
+            "Ctrl+O           Open file screen        "
+            "Ctrl+S          Save file screen",
+            body_rows[4],
+        )
+        self.assertIn(
+            "Ctrl+W           Close file to splash    "
+            "Ctrl+Q          Quit to OS",
+            body_rows[5],
+        )
+        self.assertIn(
+            "Ctrl+U / PgUp    Page Up                 "
+            "Ctrl+E / End    End of line",
+            body_rows[10],
+        )
+        self.assertIn(
+            "Ctrl+V / PgDn    Page Down               "
+            "Ctrl+T / ^Home  Top of file",
+            body_rows[11],
+        )
+        self.assertEqual(body_rows[20], "~" + ("-" * 79))
+        self.assertEqual(
+            body_rows[21], "~" + (" " * 26) + "Press any key to continue"
+        )
+        self.assertEqual(body_rows[22], "~")
+
+        print(
+            "[+] Step 65: Canonical 22-line Help screen layout verified.",
             flush=True,
         )
 

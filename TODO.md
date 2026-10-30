@@ -3134,9 +3134,9 @@ have been resolved and archived.
   `termios` / `tty` raw terminal driver, object-based line buffer paging,
   `SE.CFG` reader/writer, modular Python plugins.
 - **Build Target**: `make se-py` (verified via `make test-py`).
-- **Status**: Active / 2 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
-  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.92–2.7.97 Resolved; Bugs 2.7.45, 2.7.64,
-  2.7.72, 2.7.88, 2.7.90, 2.7.91 Rejected; 2 Open: 2.7.89, 2.7.98).
+- **Status**: Active / 1 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
+  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.97 Resolved; Bugs 2.7.45,
+  2.7.64, 2.7.72, 2.7.88, 2.7.90, 2.7.91 Rejected; 1 Open: 2.7.98).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.7.1: Unreachable File Save (Ctrl+S) Due to Dispatch Collision**:
     - *Symptom*: Pressing `Ctrl+S` moves cursor left instead of saving file.
@@ -4314,11 +4314,21 @@ have been resolved and archived.
        across all SE variants, and `tests/test_linux_native.py`
        (`test_bug_2_4_38_default_tab_width` and `test_bug_2_4_41_tab_snap_forward`)
        now asserts `Col 8` and passes on `se-py`.
-   - [ ] **Bug 2.7.89: Help Screen Lacks Dedicated PgUp / PgDn Lines**:
-     - *Reference*: Bug 2.4.47 (`test_bug_2_4_47_...`).
+   - [x] **Bug 2.7.89: Help Screen Lacks Dedicated PgUp / PgDn Lines [FIXED]**:
+     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.3, 15.6;
+       `tests/silver_linux_screen_tour.txt` (Step 8); Bug 2.4.47, Bug 2.4.57.
      - *Issue*: `action_help()` lists `PgUp / PgDn : Page Up / Down` on one
-       line; the canonical Help screen documents `PgDn` separately.
-     - *Action*: Align the Help text with `docs/UI_UX_DESIGN.md` Section 7.3.
+       line in a 17-line, 70-col block; the canonical Help screen uses a
+       22-line, 78-col two-column layout with full-width `===`/`---` rules and
+       documents `Ctrl+U / PgUp` and `Ctrl+V / PgDn` on separate lines.
+     - *Resolution*: Updated `action_help()` in `ports/python/se/editor.py` and
+       `render_centered_workspace()` in `ports/python/se/ui.py` to render the
+       canonical 22-line Help Screen with full-width `=` and `-` rules,
+       centered `EDITOR MODE KEYS` title, two-column key alignment (`Ctrl+O`,
+       `Ctrl+W`, `Ctrl+K`, `Ctrl+Z`, `Ctrl+U / PgUp`, `Ctrl+V / PgDn`), and
+       `"Quit to OS"`. Validated via Step 65 in
+       `ports/python/tests/test_editor.py` and `test_bug_2_4_47` /
+       `test_bug_2_4_57` in `tests/test_linux_native.py --python`.
    - [x] **Bug 2.7.90: Tier 1 Header Shows Host Path, Not Drive Label
      [REJECTED / OBSOLETE]**:
      - *Reference*: Bug 2.4.17, 2.4.27, 2.4.28, 2.4.29; `docs/UI_UX_DESIGN.md`

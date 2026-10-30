@@ -271,8 +271,11 @@ class UIRenderer:
         content_h = len(lines)
         is_splash = any("Active Screen :" in ln for ln in lines)
         is_about = any("by Dean Jenkins" in ln for ln in lines)
+        is_help = any("EDITOR MODE KEYS" in ln for ln in lines)
         if is_splash:
             content_w = 40
+        elif is_help:
+            content_w = 78
         else:
             content_w = max((len(ln) for ln in lines), default=0)
         top_row, left_col = compute_centering(
@@ -294,19 +297,23 @@ class UIRenderer:
             if 0 <= content_idx < content_h:
                 line_str = lines[content_idx]
                 if line_str:
-                    if is_about:
-                        left_pad = max(0, (cols - 1 - len(line_str)) // 2)
-                        line_col = 2 + left_pad
+                    if line_str in ("=", "-"):
+                        self.term.locate(screen_r, 2)
+                        self.term.write(line_str * max(1, cols - 1))
                     else:
-                        line_col = left_col
-                    self.term.locate(screen_r, line_col)
-                    self.term.write(line_str)
-                    if any(
-                        p in line_str
-                        for p in ("Enter choice:", "Enter option:")
-                    ):
-                        prompt_row = screen_r
-                        prompt_col = line_col + len(line_str)
+                        if is_about:
+                            left_pad = max(0, (cols - 1 - len(line_str)) // 2)
+                            line_col = 2 + left_pad
+                        else:
+                            line_col = left_col
+                        self.term.locate(screen_r, line_col)
+                        self.term.write(line_str)
+                        if any(
+                            p in line_str
+                            for p in ("Enter choice:", "Enter option:")
+                        ):
+                            prompt_row = screen_r
+                            prompt_col = line_col + len(line_str)
                 self.term.clear_eol()
 
         # Bottom row status bar (blank Field 4 on non-editor screens)
