@@ -1505,11 +1505,7 @@ DO_PARSE_AND_LOAD:
 	; Check if target drive is unavailable RAM drive
 	LD A,(WORK_FCB)
 	CALL CHECK_TARGET_DRIVE_UNAVAILABLE
-	IFDEF TARGET_NEXT
 	JP C,OPEN_RAMDRV_UNAVAILABLE
-	ELSE
-	JR C,OPEN_RAMDRV_UNAVAILABLE
-	ENDIF
 
 	; Clear FAT document flag before loading CP/M file
 	XOR A
