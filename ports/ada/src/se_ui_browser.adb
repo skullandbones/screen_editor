@@ -1,5 +1,6 @@
 with Ada.Characters.Handling;
 with Ada.Strings.Fixed;
+with Ada.Directories;
 with Se_Config;
 with Se_Buffer;
 with Se_Hal;
@@ -10,17 +11,15 @@ package body Se_Ui_Browser is
 
    use Ada.Characters.Handling;
    use Ada.Strings.Fixed;
+   use Ada.Directories;
 
    BROWSER_MODE_OPEN       : constant := 0;
    BROWSER_MODE_SAVE       : constant := 1;
    BROWSER_MODE_INSERT     : constant := 2;
    BROWSER_MODE_SAVE_BLOCK : constant := 3;
 
-   GRID_WIDTH  : constant := 78;
    GRID_COLS   : constant := 5;
    GRID_CELL_W : constant := 14;
-   GRID_ROWS   : constant := 12;
-   PAGE_ITEMS  : constant := GRID_COLS * GRID_ROWS;
 
    function Match_Wildcard (Pattern, Text : String) return Boolean is
       P_Len  : constant Natural := Pattern'Length;
@@ -113,8 +112,7 @@ package body Se_Ui_Browser is
       end if;
    end Split_Filename_And_Line;
 
-   procedure Draw_Rule (Row : Natural; Ch : Character; Cols : Natural) is
-      Rule_W : constant Natural := (if Cols > 2 then Cols - 2 else 78);
+   procedure Draw_Rule (Row : Natural; Ch : Character; Rule_W : Natural) is
    begin
       Se_Hal.Hal_Console_Locate (Row, 1);
       Se_Hal.Hal_Console_Putc ('~');
@@ -127,59 +125,71 @@ package body Se_Ui_Browser is
    function Run_Browser (Mode : Natural) return String is
       Rows, Cols       : Natural;
       Active_Text_Rows : Natural;
+      Rule_W           : Natural;
       Left_Pad         : Natural := 0;
       Prompt_Row       : Natural := 0;
       Cur_Row          : Natural := 0;
-      Title_Str        : constant String :=
-        (if Mode = BROWSER_MODE_OPEN then "OPEN FILE (DIRECTORY)"
-         elsif Mode = BROWSER_MODE_SAVE then "SAVE FILE (DIRECTORY)"
-         elsif Mode = BROWSER_MODE_INSERT then "INSERT FILE (DIRECTORY)"
-         else "SAVE BLOCK (DIRECTORY)");
-      Title_Pad        : Natural;
-      Prompt_Lbl       : constant String :=
+      Top_Pad          : Natural := 0;
+
+      Mode_Noun : constant String :=
+        (if Mode = BROWSER_MODE_OPEN then "OPEN FILE"
+         elsif Mode = BROWSER_MODE_SAVE then "SAVE FILE"
+         elsif Mode = BROWSER_MODE_INSERT then "INSERT FILE"
+         else "SAVE BLOCK");
+
+      Prompt_Lbl : constant String :=
         (if Mode = BROWSER_MODE_OPEN then "Enter filename to open: "
          elsif Mode = BROWSER_MODE_SAVE then "Enter filename to save: "
          elsif Mode = BROWSER_MODE_INSERT then "Insert file at cursor:  "
          else "Save block as filename: ");
-      Input_Buf        : String (1 .. 256) := (others => ' ');
-      Input_Len        : Natural := 0;
-      Input_Pos        : Natural := 0;
-      Focus_Grid       : Boolean := False;
-      Grid_Sel         : Natural := 0;
-      Cur_Page         : Natural := 0;
-      Total_Pages      : Natural := 1;
-      File_Names       : Se_Hal.String_Array;
-      File_Lens        : Se_Hal.String_Array_Lens;
-      Total_Files      : Natural := 0;
-      Matched_Files    : Se_Hal.String_Array;
-      Matched_Lens     : Se_Hal.String_Array_Lens;
-      Matched_Count    : Natural := 0;
-      Filter_Pat       : String (1 .. 64) := (others => ' ');
-      Filter_Len       : Natural := 0;
-      K                : Natural;
-      Prev_Splash      : constant Natural :=
+
+      Input_Buf     : String (1 .. 256) := (others => ' ');
+      Input_Len     : Natural := 0;
+      Input_Pos     : Natural := 0;
+      Focus_Grid    : Boolean := False;
+      Grid_Sel      : Natural := 0;
+      Cur_Page      : Natural := 0;
+      Total_Pages   : Natural := 1;
+      File_Names    : Se_Hal.String_Array;
+      File_Lens     : Se_Hal.String_Array_Lens;
+      Total_Files   : Natural := 0;
+      Matched_Files : Se_Hal.String_Array;
+      Matched_Lens  : Se_Hal.String_Array_Lens;
+      Matched_Count : Natural := 0;
+      Filter_Pat    : String (1 .. 64) := (others => ' ');
+      Filter_Len    : Natural := 0;
+      K             : Natural;
+
+      Prev_Splash : constant Natural :=
         Se_Ui_Render.Get_Is_Splash_Screen;
-      Need_Scan        : Boolean := True;
-      Need_Render      : Boolean := True;
-      Page_Start       : Natural;
-      Idx              : Natural;
-      F_Trunc          : String (1 .. GRID_CELL_W);
+      Need_Scan   : Boolean := True;
+      Need_Render : Boolean := True;
+      Page_Start  : Natural;
+      Idx         : Natural;
+      F_Trunc     : String (1 .. GRID_CELL_W);
+
+      Cur_Dir : String (1 .. 512) := (others => ' ');
+      Dir_Len : Natural := 0;
+
+      Grid_Rows       : Natural := 12;
+      Page_Items      : Natural := GRID_COLS * 12;
+      Actual_Grid_Rows : Natural := 0;
+      File_Area_Rows  : Natural := 2;
+      Prompt_Rows     : Natural := 3;
+      Body_Rows       : Natural := 5;
    begin
       Se_Ui_Render.Set_Is_Splash_Screen (1);
       Se_Hal.Hal_Console_Get_Size (Rows, Cols);
       Active_Text_Rows := Rows - 1;
+      Rule_W := (if Cols > 2 then Cols - 2 else 78);
 
-      if Cols > 80 then
-         Left_Pad := (Cols - 80) / 2;
-      else
-         Left_Pad := 0;
-      end if;
-
-      if Cols > Title_Str'Length + 2 then
-         Title_Pad := ((Cols - Title_Str'Length) / 2) - 1;
-      else
-         Title_Pad := 1;
-      end if;
+      -- Initialize current working directory
+      declare
+         CD : constant String := Ada.Directories.Current_Directory;
+      begin
+         Dir_Len := Natural'Min (CD'Length, Cur_Dir'Length);
+         Cur_Dir (1 .. Dir_Len) := CD (CD'First .. CD'First + Dir_Len - 1);
+      end;
 
       if Mode = BROWSER_MODE_SAVE then
          declare
@@ -197,7 +207,7 @@ package body Se_Ui_Browser is
       loop
          if Need_Scan then
             Se_Hal.Hal_Storage_List_Dir
-              (".", File_Names, File_Lens, Total_Files);
+              (Cur_Dir (1 .. Dir_Len), File_Names, File_Lens, Total_Files);
             Matched_Count := 0;
             for I in 1 .. Total_Files loop
                declare
@@ -220,7 +230,7 @@ package body Se_Ui_Browser is
             end loop;
 
             if Matched_Count > 0 then
-               Total_Pages := ((Matched_Count - 1) / PAGE_ITEMS) + 1;
+               Total_Pages := ((Matched_Count - 1) / Page_Items) + 1;
             else
                Total_Pages := 1;
             end if;
@@ -237,60 +247,166 @@ package body Se_Ui_Browser is
 
          if Need_Render then
             Se_Hal.Hal_Console_Clear;
-            Cur_Row := 0;
 
-            -- Row 1: Title
+            -- Calculate vertical centering
+            if Matched_Count > 0 then
+               declare
+                  Start_P : constant Natural := Cur_Page * Page_Items;
+                  Count_P : constant Natural :=
+                    Natural'Min (Matched_Count - Start_P, Page_Items);
+               begin
+                  Actual_Grid_Rows := (Count_P + GRID_COLS - 1) / GRID_COLS;
+                  File_Area_Rows := Actual_Grid_Rows + 1;
+               end;
+            else
+               Actual_Grid_Rows := 0;
+               File_Area_Rows := 2;
+            end if;
+
+            Prompt_Rows := 3;
+            if Total_Pages >= 2 then
+               Prompt_Rows := Prompt_Rows + 1;
+            end if;
+            if Mode = BROWSER_MODE_SAVE
+              or else Mode = BROWSER_MODE_SAVE_BLOCK
+            then
+               Prompt_Rows := Prompt_Rows + 1;
+            end if;
+
+            Body_Rows := File_Area_Rows + Prompt_Rows;
+            if Active_Text_Rows > 4 + Body_Rows then
+               Top_Pad := (Active_Text_Rows - 4 - Body_Rows) / 2;
+            else
+               Top_Pad := 0;
+            end if;
+
+            -- Render top margin tildes
+            for R in 1 .. Top_Pad loop
+               Se_Hal.Hal_Console_Locate (R, 1);
+               Se_Hal.Hal_Console_Putc ('~');
+               Se_Hal.Hal_Console_Clear_Eol;
+            end loop;
+
+            Cur_Row := Top_Pad + 1;
+
+            -- Double rule above title
+            Draw_Rule (Cur_Row, '=', Rule_W);
+
+            -- Centered title line
             Cur_Row := Cur_Row + 1;
             Se_Hal.Hal_Console_Locate (Cur_Row, 1);
             Se_Hal.Hal_Console_Putc ('~');
-            for I in 1 .. Left_Pad loop Se_Hal.Hal_Console_Putc (' '); end loop;
-            for I in 1 .. Title_Pad loop
-               Se_Hal.Hal_Console_Putc (' ');
-            end loop;
-            Se_Hal.Hal_Console_Puts (Title_Str);
 
-            -- Row 2: Double rule
+            declare
+               Max_Dir : constant Integer := Rule_W - Mode_Noun'Length - 16;
+               Dir_D   : String (1 .. 128) := (others => ' ');
+               D_Len   : Natural := 0;
+            begin
+               if Dir_Len > Max_Dir and then Max_Dir >= 10 then
+                  Dir_D (1 .. 3) := "...";
+                  D_Len := Max_Dir;
+                  Dir_D (4 .. D_Len) :=
+                    Cur_Dir (Dir_Len - (Max_Dir - 3) + 1 .. Dir_Len);
+               else
+                  D_Len := Natural'Min (Dir_Len, 128);
+                  Dir_D (1 .. D_Len) := Cur_Dir (1 .. D_Len);
+               end if;
+
+               declare
+                  Full_Title : constant String :=
+                    Mode_Noun & " (DIRECTORY - " & Dir_D (1 .. D_Len) & ")";
+                  T_Spaces   : Natural;
+               begin
+                  if Cols > Full_Title'Length + 2 then
+                     T_Spaces := ((Cols - Full_Title'Length) / 2) - 1;
+                  else
+                     T_Spaces := 1;
+                  end if;
+                  for I in 1 .. T_Spaces loop
+                     Se_Hal.Hal_Console_Putc (' ');
+                  end loop;
+                  Se_Hal.Hal_Console_Set_Attr (Se_Hal.ATTR_BOLD);
+                  Se_Hal.Hal_Console_Puts (Full_Title);
+                  Se_Hal.Hal_Console_Set_Attr (Se_Hal.ATTR_NORMAL);
+               end;
+            end;
+            Se_Hal.Hal_Console_Clear_Eol;
+
+            -- Double rule below title
             Cur_Row := Cur_Row + 1;
-            Draw_Rule (Cur_Row, '=', Cols);
+            Draw_Rule (Cur_Row, '=', Rule_W);
 
             -- Grid rows
-            Page_Start := Cur_Page * PAGE_ITEMS;
-            for GR in 0 .. GRID_ROWS - 1 loop
+            Left_Pad := (if Cols > 80 then (Cols - 80) / 2 else 0);
+            Page_Start := Cur_Page * Page_Items;
+
+            if Actual_Grid_Rows = 0 then
                Cur_Row := Cur_Row + 1;
                Se_Hal.Hal_Console_Locate (Cur_Row, 1);
                Se_Hal.Hal_Console_Putc ('~');
                for I in 1 .. Left_Pad loop
                   Se_Hal.Hal_Console_Putc (' ');
                end loop;
-               Se_Hal.Hal_Console_Puts ("  ");
-               for GC in 0 .. GRID_COLS - 1 loop
-                  Idx := Page_Start + GR * GRID_COLS + GC;
-                  if Idx < Matched_Count then
-                     if Focus_Grid and then Idx = Grid_Sel then
-                        Se_Hal.Hal_Console_Set_Attr (Se_Hal.ATTR_INVERSE);
-                     end if;
-                     declare
-                        Nm  : constant String :=
-                          Matched_Files (Idx + 1)
-                            (1 .. Matched_Lens (Idx + 1));
-                        Len : constant Natural :=
-                          Natural'Min (Nm'Length, GRID_CELL_W);
-                     begin
-                        F_Trunc := (others => ' ');
-                        F_Trunc (1 .. Len) :=
-                          Nm (Nm'First .. Nm'First + Len - 1);
-                        Se_Hal.Hal_Console_Puts (F_Trunc);
-                     end;
-                     if Focus_Grid and then Idx = Grid_Sel then
-                        Se_Hal.Hal_Console_Set_Attr (Se_Hal.ATTR_NORMAL);
-                     end if;
-                  end if;
-               end loop;
-            end loop;
+               Se_Hal.Hal_Console_Puts ("  (No matching files found)");
+               Se_Hal.Hal_Console_Clear_Eol;
+            else
+               for GR in 0 .. Actual_Grid_Rows - 1 loop
+                  Cur_Row := Cur_Row + 1;
+                  Se_Hal.Hal_Console_Locate (Cur_Row, 1);
+                  Se_Hal.Hal_Console_Putc ('~');
+                  for I in 1 .. Left_Pad loop
+                     Se_Hal.Hal_Console_Putc (' ');
+                  end loop;
+                  Se_Hal.Hal_Console_Puts ("  ");
+                  for GC in 0 .. GRID_COLS - 1 loop
+                     Idx := Page_Start + GR * GRID_COLS + GC;
+                     if Idx < Matched_Count then
+                        declare
+                           Nm  : constant String :=
+                             Matched_Files (Idx + 1)
+                               (1 .. Matched_Lens (Idx + 1));
+                           Len : constant Natural :=
+                             Natural'Min (Nm'Length, GRID_CELL_W);
+                        begin
+                           F_Trunc := (others => ' ');
+                           if Nm'Length > GRID_CELL_W and then
+                              Nm (Nm'Last) = '/'
+                           then
+                              F_Trunc (1 .. GRID_CELL_W - 1) :=
+                                Nm (Nm'First ..
+                                    Nm'First + GRID_CELL_W - 2);
+                              F_Trunc (GRID_CELL_W) := '/';
+                           else
+                              F_Trunc (1 .. Len) :=
+                                Nm (Nm'First .. Nm'First + Len - 1);
+                           end if;
 
-            -- Single rule
+                           if Focus_Grid and then Idx = Grid_Sel then
+                              Se_Hal.Hal_Console_Set_Attr
+                                (Se_Hal.ATTR_INVERSE);
+                           end if;
+                           Se_Hal.Hal_Console_Puts (F_Trunc);
+                           if Focus_Grid and then Idx = Grid_Sel then
+                              Se_Hal.Hal_Console_Set_Attr
+                                (Se_Hal.ATTR_NORMAL);
+                           end if;
+                           Se_Hal.Hal_Console_Puts ("  ");
+                        end;
+                     end if;
+                  end loop;
+                  Se_Hal.Hal_Console_Clear_Eol;
+               end loop;
+            end if;
+
+            -- Blank separator row before divider rule
             Cur_Row := Cur_Row + 1;
-            Draw_Rule (Cur_Row, '-', Cols);
+            Se_Hal.Hal_Console_Locate (Cur_Row, 1);
+            Se_Hal.Hal_Console_Putc ('~');
+            Se_Hal.Hal_Console_Clear_Eol;
+
+            -- Single divider rule
+            Cur_Row := Cur_Row + 1;
+            Draw_Rule (Cur_Row, '-', Rule_W);
 
             if Total_Pages > 1 then
                Cur_Row := Cur_Row + 1;
@@ -309,6 +425,7 @@ package body Se_Ui_Browser is
                begin
                   Se_Hal.Hal_Console_Puts (P_Str);
                end;
+               Se_Hal.Hal_Console_Clear_Eol;
             end if;
 
             if Mode = BROWSER_MODE_SAVE
@@ -328,6 +445,7 @@ package body Se_Ui_Browser is
                   Se_Hal.Hal_Console_Puts
                     ("  Format: [" & Fmt_Lbl & "]   [^F]=Toggle Format");
                end;
+               Se_Hal.Hal_Console_Clear_Eol;
             end if;
 
             Cur_Row := Cur_Row + 1;
@@ -337,6 +455,7 @@ package body Se_Ui_Browser is
             Se_Hal.Hal_Console_Puts
               ("  [ESC]=Cancel  Enter [path/][pattern] to list " &
                "(e.g. src/, *.c, *.txt)");
+            Se_Hal.Hal_Console_Clear_Eol;
 
             Cur_Row := Cur_Row + 1;
             Prompt_Row := Cur_Row;
@@ -345,6 +464,7 @@ package body Se_Ui_Browser is
                Cur_Row := Cur_Row + 1;
                Se_Hal.Hal_Console_Locate (Cur_Row, 1);
                Se_Hal.Hal_Console_Putc ('~');
+               Se_Hal.Hal_Console_Clear_Eol;
             end loop;
 
             Se_Ui_Render.Render_Status_Bar;
@@ -381,6 +501,13 @@ package body Se_Ui_Browser is
             end if;
             Se_Hal.Hal_Console_Puts ("]");
 
+            if Focus_Grid then
+               Se_Hal.Hal_Console_Puts ("  [TAB]=Edit Name  [Enter]=OK");
+            else
+               Se_Hal.Hal_Console_Puts ("  [TAB]=Select File");
+            end if;
+            Se_Hal.Hal_Console_Clear_Eol;
+
             if not Focus_Grid then
                Se_Hal.Hal_Console_Set_Cursor_Vis (1);
                Se_Hal.Hal_Console_Locate
@@ -410,41 +537,120 @@ package body Se_Ui_Browser is
                end if;
                Need_Render := True;
             elsif K = Se_Config.KEY_TAB or else K = 9 then
-               Focus_Grid := not Focus_Grid;
-               Need_Render := True;
+               if Matched_Count > 0 then
+                  Focus_Grid := not Focus_Grid;
+                  if Focus_Grid then
+                     if Grid_Sel >= Matched_Count then
+                        Grid_Sel := 0;
+                     end if;
+                     declare
+                        Nm : constant String :=
+                          Matched_Files (Grid_Sel + 1)
+                            (1 .. Matched_Lens (Grid_Sel + 1));
+                     begin
+                        Input_Len := Natural'Min (Nm'Length, Input_Buf'Length);
+                        Input_Buf (1 .. Input_Len) :=
+                          Nm (Nm'First .. Nm'First + Input_Len - 1);
+                        Input_Pos := Input_Len;
+                     end;
+                  end if;
+                  Need_Render := True;
+               end if;
             elsif Focus_Grid then
                if K = Se_Config.KEY_LEFT then
-                  if Grid_Sel > 0 then Grid_Sel := Grid_Sel - 1; end if;
-                  Cur_Page := Grid_Sel / PAGE_ITEMS;
-                  Need_Render := True;
+                  if Grid_Sel > 0 then
+                     Grid_Sel := Grid_Sel - 1;
+                     Cur_Page := Grid_Sel / Page_Items;
+                     declare
+                        Nm : constant String :=
+                          Matched_Files (Grid_Sel + 1)
+                            (1 .. Matched_Lens (Grid_Sel + 1));
+                     begin
+                        Input_Len := Natural'Min (Nm'Length, Input_Buf'Length);
+                        Input_Buf (1 .. Input_Len) :=
+                          Nm (Nm'First .. Nm'First + Input_Len - 1);
+                        Input_Pos := Input_Len;
+                     end;
+                     Need_Render := True;
+                  end if;
                elsif K = Se_Config.KEY_RIGHT then
                   if Grid_Sel + 1 < Matched_Count then
                      Grid_Sel := Grid_Sel + 1;
+                     Cur_Page := Grid_Sel / Page_Items;
+                     declare
+                        Nm : constant String :=
+                          Matched_Files (Grid_Sel + 1)
+                            (1 .. Matched_Lens (Grid_Sel + 1));
+                     begin
+                        Input_Len := Natural'Min (Nm'Length, Input_Buf'Length);
+                        Input_Buf (1 .. Input_Len) :=
+                          Nm (Nm'First .. Nm'First + Input_Len - 1);
+                        Input_Pos := Input_Len;
+                     end;
+                     Need_Render := True;
                   end if;
-                  Cur_Page := Grid_Sel / PAGE_ITEMS;
-                  Need_Render := True;
                elsif K = Se_Config.KEY_UP then
                   if Grid_Sel >= GRID_COLS then
                      Grid_Sel := Grid_Sel - GRID_COLS;
+                     Cur_Page := Grid_Sel / Page_Items;
+                     declare
+                        Nm : constant String :=
+                          Matched_Files (Grid_Sel + 1)
+                            (1 .. Matched_Lens (Grid_Sel + 1));
+                     begin
+                        Input_Len := Natural'Min (Nm'Length, Input_Buf'Length);
+                        Input_Buf (1 .. Input_Len) :=
+                          Nm (Nm'First .. Nm'First + Input_Len - 1);
+                        Input_Pos := Input_Len;
+                     end;
+                     Need_Render := True;
                   end if;
-                  Cur_Page := Grid_Sel / PAGE_ITEMS;
-                  Need_Render := True;
                elsif K = Se_Config.KEY_DOWN then
                   if Grid_Sel + GRID_COLS < Matched_Count then
                      Grid_Sel := Grid_Sel + GRID_COLS;
+                     Cur_Page := Grid_Sel / Page_Items;
+                     declare
+                        Nm : constant String :=
+                          Matched_Files (Grid_Sel + 1)
+                            (1 .. Matched_Lens (Grid_Sel + 1));
+                     begin
+                        Input_Len := Natural'Min (Nm'Length, Input_Buf'Length);
+                        Input_Buf (1 .. Input_Len) :=
+                          Nm (Nm'First .. Nm'First + Input_Len - 1);
+                        Input_Pos := Input_Len;
+                     end;
+                     Need_Render := True;
                   end if;
-                  Cur_Page := Grid_Sel / PAGE_ITEMS;
-                  Need_Render := True;
                elsif K = Se_Config.KEY_PGUP then
                   if Cur_Page > 0 then
                      Cur_Page := Cur_Page - 1;
-                     Grid_Sel := Cur_Page * PAGE_ITEMS;
+                     Grid_Sel := Cur_Page * Page_Items;
+                     declare
+                        Nm : constant String :=
+                          Matched_Files (Grid_Sel + 1)
+                            (1 .. Matched_Lens (Grid_Sel + 1));
+                     begin
+                        Input_Len := Natural'Min (Nm'Length, Input_Buf'Length);
+                        Input_Buf (1 .. Input_Len) :=
+                          Nm (Nm'First .. Nm'First + Input_Len - 1);
+                        Input_Pos := Input_Len;
+                     end;
                      Need_Render := True;
                   end if;
                elsif K = Se_Config.KEY_PGDN then
                   if Cur_Page + 1 < Total_Pages then
                      Cur_Page := Cur_Page + 1;
-                     Grid_Sel := Cur_Page * PAGE_ITEMS;
+                     Grid_Sel := Cur_Page * Page_Items;
+                     declare
+                        Nm : constant String :=
+                          Matched_Files (Grid_Sel + 1)
+                            (1 .. Matched_Lens (Grid_Sel + 1));
+                     begin
+                        Input_Len := Natural'Min (Nm'Length, Input_Buf'Length);
+                        Input_Buf (1 .. Input_Len) :=
+                          Nm (Nm'First .. Nm'First + Input_Len - 1);
+                        Input_Pos := Input_Len;
+                     end;
                      Need_Render := True;
                   end if;
                elsif K = Se_Config.KEY_ENTER then
@@ -454,14 +660,44 @@ package body Se_Ui_Browser is
                           Matched_Files (Grid_Sel + 1)
                             (1 .. Matched_Lens (Grid_Sel + 1));
                      begin
-                        if Mode = BROWSER_MODE_SAVE
-                          or else Mode = BROWSER_MODE_SAVE_BLOCK
+                        -- Check if selected entry is a directory
+                        if Sel_Name = "../" or else
+                           (Sel_Name'Length > 0 and then
+                            Sel_Name (Sel_Name'Last) = '/')
                         then
-                           if Se_Hal.Hal_Storage_File_Exists (Sel_Name) then
-                              if Se_Ui_Modal.Modal_Confirm_Overwrite
-                                /= Se_Ui_Modal.MODAL_RES_YES
-                              then
-                                 Need_Render := True;
+                           begin
+                              Ada.Directories.Set_Directory (Sel_Name);
+                              declare
+                                 CD : constant String :=
+                                   Ada.Directories.Current_Directory;
+                              begin
+                                 Dir_Len :=
+                                   Natural'Min (CD'Length, Cur_Dir'Length);
+                                 Cur_Dir (1 .. Dir_Len) :=
+                                   CD (CD'First .. CD'First + Dir_Len - 1);
+                              end;
+                              Cur_Page := 0;
+                              Grid_Sel := 0;
+                              Need_Scan := True;
+                           exception
+                              when others =>
+                                 null;
+                           end;
+                        else
+                           if Mode = BROWSER_MODE_SAVE
+                             or else Mode = BROWSER_MODE_SAVE_BLOCK
+                           then
+                              if Se_Hal.Hal_Storage_File_Exists (Sel_Name) then
+                                 if Se_Ui_Modal.Modal_Confirm_Overwrite
+                                   /= Se_Ui_Modal.MODAL_RES_YES
+                                 then
+                                    Need_Render := True;
+                                 else
+                                    Se_Ui_Render.Set_Is_Splash_Screen
+                                      (Prev_Splash);
+                                    Se_Hal.Hal_Console_Set_Cursor_Vis (1);
+                                    return Sel_Name;
+                                 end if;
                               else
                                  Se_Ui_Render.Set_Is_Splash_Screen
                                    (Prev_Splash);
@@ -473,13 +709,20 @@ package body Se_Ui_Browser is
                               Se_Hal.Hal_Console_Set_Cursor_Vis (1);
                               return Sel_Name;
                            end if;
-                        else
-                           Se_Ui_Render.Set_Is_Splash_Screen (Prev_Splash);
-                           Se_Hal.Hal_Console_Set_Cursor_Vis (1);
-                           return Sel_Name;
                         end if;
                      end;
                   end if;
+               elsif K in 16#20# .. 16#7E# then
+                  Focus_Grid := False;
+                  if Input_Len < 255 then
+                     for I in reverse Input_Pos + 1 .. Input_Len loop
+                        Input_Buf (I + 1) := Input_Buf (I);
+                     end loop;
+                     Input_Buf (Input_Pos + 1) := Character'Val (K);
+                     Input_Len := Input_Len + 1;
+                     Input_Pos := Input_Pos + 1;
+                  end if;
+                  Need_Render := True;
                end if;
             else
                -- Focus in input field
@@ -491,7 +734,35 @@ package body Se_Ui_Browser is
                         Out_L : Natural;
                         T_Line : Natural;
                      begin
-                        if Index (Typed, "*") > 0
+                        -- Check if typed path is a directory navigation
+                        if Typed = ".." or else Typed = "../" or else
+                           (Typed'Length > 0 and then
+                            Typed (Typed'Last) = '/') or else
+                           (Ada.Directories.Exists (Typed) and then
+                            Ada.Directories.Kind (Typed) =
+                              Ada.Directories.Directory)
+                        then
+                           begin
+                              Ada.Directories.Set_Directory (Typed);
+                              declare
+                                 CD : constant String :=
+                                   Ada.Directories.Current_Directory;
+                              begin
+                                 Dir_Len :=
+                                   Natural'Min (CD'Length, Cur_Dir'Length);
+                                 Cur_Dir (1 .. Dir_Len) :=
+                                   CD (CD'First .. CD'First + Dir_Len - 1);
+                              end;
+                              Input_Len := 0;
+                              Input_Pos := 0;
+                              Cur_Page  := 0;
+                              Grid_Sel  := 0;
+                              Need_Scan := True;
+                           exception
+                              when others =>
+                                 null;
+                           end;
+                        elsif Index (Typed, "*") > 0
                           or else Index (Typed, "?") > 0
                         then
                            Filter_Len := Input_Len;

@@ -8,7 +8,35 @@ tasks have been archived.
 
 ## 1. Tooling & Environment Enhancements
 
-*(No pending tasks. Task 1.1 completed in v1.0.0).*
+### 1.1 Documentation Backlog (Assigned to Agent agy6)
+- [ ] **Enhance UI_UX_DESIGN.md for Workspace Centering & Directory Standards**:
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 7.9, 11, 12, 14.2.
+  - *Context*: Implementation of `se-ada` (and earlier profiles) introduced
+    Tier 1 directory browser regressions (top-justified rendering at Row 1,
+    missing double-rule framing above and below the title banner, missing
+    subdirectory trailing slashes, and lack of parent `../` traversal). These
+    defects were not caught by existing headless tests because tests relied
+    on simple substring stream matching rather than 2D screen coordinate
+    inspection.
+  - *Required Enhancements*:
+    1. *Section 11 (Anti-Patterns)*: Add Anti-Pattern 11 documenting
+       **Top-Justified Workspace Layout (Missing Vertical Centering)**:
+       mandate that all full-screen non-document Tier 1 workspaces compute
+       `top_pad = max(0, (active_rows - 4 - body_rows) / 2)`, emit column 0
+       margin tildes (`~`) on empty margin rows above and below the block,
+       and frame the centered title banner with double rules (`=`) both
+       above (`top_pad + 1`) and below (`top_pad + 3`).
+    2. *Section 7.9 & 14.2 (Directory Browser Standards)*: Explicitly specify
+       that directory listing routines must query subdirectories alongside
+       regular files, format subdirectories with a trailing slash (`/`),
+       prepend `../` as index 0 when not at filesystem root, and traverse
+       directories interactively on `<Enter>`.
+    3. *Section 12 (Verification)*: Mandate that automated test suites parse
+       raw ANSI escape sequences into 2D character grids (via
+       `parse_screen_grid`) to explicitly assert vertical centering (Row 1
+       contains only margin tilde `~`), double-rule framing, and cursor
+       coordinates, preventing regression escapes from simple substring
+       checks.
 
 ---
 
@@ -6164,6 +6192,51 @@ have been resolved and archived.
       drive/directory framing in directory browser titles, audit in-field
       key handling and ESC exit state transitions, and verify Step 26 passes
       cleanly in `test_editor_headless.py --ada`.
+
+  - [x] **Bug 2.10.3: Tier 1 Directory Browser Missing Subdirectory Trailing
+    Slash & Interactive Navigation [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2;
+      `tests/test_directory_navigation.py`.
+    - *Issue*: In `ports/ada/src/se_hal.adb` (`Hal_Storage_List_Dir`) and
+      `ports/ada/src/se_ui_browser.adb` (`Ui_Browser_Workspace`):
+      1. *Missing Subdirectory Trailing Slash*: `Hal_Storage_List_Dir` queries
+         `Ordinary_File => True` only, skipping subdirectories entirely, and
+         omits the trailing `/` indicator required by Section 14.2.
+      2. *Omission of Parent Directory (`../`)*: Parent directory `../` is not
+         prepended when browsing non-root directories.
+      3. *Static Directory Path in Banner*: Browser title header displays static
+         `OPEN FILE (DIRECTORY)` without active directory path context.
+      4. *Highlight Bar & Text Box Navigation*: Pressing `<Enter>` while
+         highlighted on a directory entry (or submitting a directory path in
+         the text box) fails to traverse directories, refresh file lists, or
+         reset pagination.
+    - *Resolution*: Updated `Hal_Storage_List_Dir` in `se_hal.adb` to scan both
+      subdirectories (with trailing `/`) and files, prepending `../` when not at
+      root. Updated `se_ui_browser.adb` to track the current working directory,
+      display it in the title banner, handle `<Tab>` highlight bar navigation,
+      and support directory traversal on `<Enter>`. Validated via
+      `tests/test_directory_navigation.py --ada`.
+
+  - [x] **Bug 2.10.4: Tier 1 Directory Browser Top-Justified & Missing Framing
+    Double Rules [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 7.9, 14.1, 14.2, 15.3;
+      `tests/test_directory_navigation.py`.
+    - *Issue*: In `ports/ada/src/se_ui_browser.adb` (`Ui_Browser_Workspace`):
+      1. *Top Justification*: Rendering starts at row 1 without calculating
+         `top_pad` or vertical centering, violating Section 3 Tier 1 full-screen
+         workspace centering standards.
+      2. *Missing Double-Rule Framing*: The title banner is not framed by double
+         horizontal rules (`=`) above and below. Instead, the title begins on
+         row 1 followed by a single double rule on row 2.
+      3. *Native Geometry Adaptivity*: Fixed 80x24 rows/columns are assumed
+         without adapting rule widths to `active_cols - 2` or centering
+         margins dynamically.
+    - *Resolution*: In `ports/ada/src/se_ui_browser.adb`, computed `top_pad`
+      based on `active_rows` and `body_rows`, emitted column 0 margin tildes
+      (`~`) on margin rows above and below the block, framed the centered
+      title banner with double horizontal rules (`=`) above and below, and
+      adapted rule widths to `active_cols - 2`. Validated via
+      `tests/test_directory_navigation.py --ada`.
 
 ### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
