@@ -6174,7 +6174,7 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.8 Resolved;
+- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.9 Resolved;
   0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
@@ -6318,6 +6318,44 @@ have been resolved and archived.
          Open File directory browser latency dropped from 668 ms to 403 ms
          at 80x24 (40% faster), 1,217 ms to 550 ms at 120x40 (55% faster), and
          1,696 ms to 531 ms at 160x50 Native (69% faster / 3.2x speedup).
+  - [x] **Bug 2.11.9: Interpreted Character Loops & Dynamic String Allocation
+    in UI Rules and Padding [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_browser.a68`,
+      `ports/a68/src/se_ui_modal.a68`, `ports/a68/src/se_search.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: Even with terminal output buffering active (Bug 2.11.8), modal
+      and directory browser redrawing spent excessive CPU cycles in interpreted
+      Algol 68 loops. Horizontal rules in `draw rule` iterated up to 158 times
+      in interpreted code emitting single characters, directory cell padding
+      repeatedly concatenated single spaces inside `WHILE` loops causing
+      hundreds of dynamic heap reallocations per frame, and modal borders and
+      prompts executed character-by-character loops.
+    - *Root Cause Analysis*:
+      1. *Interpreted Character Loops*: Rendering horizontal dividing rules and
+         padding spans via `FOR i FROM 1 TO n DO hal console putc(...) OD`
+         incurs heavy loop interpretation and function dispatch overhead.
+      2. *Repeated Dynamic Concatenation*: `WHILE UPB f trunc < grid cell w DO
+         f trunc := f trunc + " " OD` in the directory browser allocated new
+         strings on each iteration, causing up to 600 heap reallocations per
+         directory screen redraw.
+    - *Resolution*:
+      1. Replaced `draw rule` character loops with native Algol 68 string
+         multiplication:
+         `IF rule w > 0 THEN hal console puts(rule w * ch) FI`.
+      2. Replaced `WHILE` string concatenation loops in the directory grid with
+         single-step string multiplication padding:
+         `f trunc +:= (grid cell w - UPB f trunc) * " "`.
+      3. Replaced modal frame and row padding loops in `se_ui_modal.a68` with
+         native string multiplication (`inner w * "-"`, `inner w * " "`,
+         `rem pad * " "`, and `pad * " "`).
+      4. Replaced character-by-character loops in input prompt text boxes
+         in `se_ui_modal.a68`, `se_ui_browser.a68`, and `se_search.a68` with
+         batch slice extraction and space padding.
+      5. Validated performance via `tests/test_screen_redraw_perf.py`:
+         Open File directory browser redraw dropped from 489 ms down to 241 ms
+         at 80x24 (over 2x faster than buffered baseline, 2.7x faster than
+         unbuffered), from 566 ms to 368 ms at 120x40 (35% faster), and from
+         576 ms to 414 ms at 160x50 Native (28% faster).
 
 ---
 

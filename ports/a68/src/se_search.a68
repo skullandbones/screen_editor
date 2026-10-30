@@ -115,14 +115,16 @@ PROC draw find field = (
   hal console set attr(attr inverse);
 
   INT buflen = UPB buf;
-  FOR i FROM 0 TO max vis - 1 DO
-    INT idx = scroll off + i + 1;
-    IF idx <= buflen THEN
-      hal console putc(buf[idx])
-    ELSE
-      hal console putc(" ")
-    FI
-  OD;
+  STRING field str := "";
+  IF scroll off < buflen THEN
+    INT avail = buflen - scroll off;
+    INT take = (avail > max vis | max vis | avail);
+    field str := buf[scroll off + 1:scroll off + take]
+  FI;
+  IF UPB field str < max vis THEN
+    field str +:= (max vis - UPB field str) * " "
+  FI;
+  hal console puts(field str);
 
   hal console set attr(attr normal);
   hal console puts("]      |");

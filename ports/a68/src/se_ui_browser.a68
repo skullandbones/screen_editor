@@ -132,9 +132,7 @@ PROC draw rule = (INT row, CHAR ch, INT cols) VOID: (
   INT rule w = (cols > 2 | cols - 2 | 78);
   hal console locate(row, 1);
   hal console putc("~");
-  FOR i FROM 1 TO rule w DO
-    hal console putc(ch)
-  OD;
+  IF rule w > 0 THEN hal console puts(rule w * ch) FI;
   hal console clear eol
 );
 
@@ -198,8 +196,8 @@ PROC ui browser workspace = (INT b mode) STRING: (
       cur row +:= 1;
       hal console locate(cur row, 1);
       hal console putc("~");
-      FOR i FROM 1 TO left pad DO hal console putc(" ") OD;
-      FOR i FROM 1 TO title pad DO hal console putc(" ") OD;
+      IF left pad > 0 THEN hal console puts(left pad * " ") FI;
+      IF title pad > 0 THEN hal console puts(title pad * " ") FI;
       hal console puts(title str);
 
       # Row 2: Double rule #
@@ -212,7 +210,7 @@ PROC ui browser workspace = (INT b mode) STRING: (
         cur row +:= 1;
         hal console locate(cur row, 1);
         hal console putc("~");
-        FOR i FROM 1 TO left pad DO hal console putc(" ") OD;
+        IF left pad > 0 THEN hal console puts(left pad * " ") FI;
         hal console puts("  ");
         FOR gc FROM 0 TO grid cols - 1 DO
           INT idx = page start + gr * grid cols + gc;
@@ -225,9 +223,9 @@ PROC ui browser workspace = (INT b mode) STRING: (
             IF UPB f trunc > grid cell w THEN
               f trunc := f trunc[1:grid cell w]
             FI;
-            WHILE UPB f trunc < grid cell w DO
-              f trunc := f trunc + " "
-            OD;
+            IF UPB f trunc < grid cell w THEN
+              f trunc +:= (grid cell w - UPB f trunc) * " "
+            FI;
             hal console puts(f trunc);
             IF focus grid AND idx = grid sel THEN
               hal console set attr(attr normal)
@@ -245,7 +243,7 @@ PROC ui browser workspace = (INT b mode) STRING: (
         cur row +:= 1;
         hal console locate(cur row, 1);
         hal console putc("~");
-        FOR i FROM 1 TO left pad DO hal console putc(" ") OD;
+        IF left pad > 0 THEN hal console puts(left pad * " ") FI;
         hal console puts("  [Page " + whole(cur page + 1, 0) + "/" +
                          whole(total pages, 0) + "]  <PgUp>/<PgDn>=Page")
       FI;
@@ -256,7 +254,7 @@ PROC ui browser workspace = (INT b mode) STRING: (
         cur row +:= 1;
         hal console locate(cur row, 1);
         hal console putc("~");
-        FOR i FROM 1 TO left pad DO hal console putc(" ") OD;
+        IF left pad > 0 THEN hal console puts(left pad * " ") FI;
         STRING fmt lbl = (g file format = fmt cpm | "CP/M" | "Linux");
         hal console puts("  Format: [" + fmt lbl + "]   [^F]=Toggle Format")
       FI;
@@ -265,7 +263,7 @@ PROC ui browser workspace = (INT b mode) STRING: (
       cur row +:= 1;
       hal console locate(cur row, 1);
       hal console putc("~");
-      FOR i FROM 1 TO left pad DO hal console putc(" ") OD;
+      IF left pad > 0 THEN hal console puts(left pad * " ") FI;
       hal console puts("  [ESC]=Cancel  Enter [path/][pattern] to list " +
                        "(e.g. src/, *.c, *.txt)");
 
@@ -288,20 +286,22 @@ PROC ui browser workspace = (INT b mode) STRING: (
     # Render prompt input #
     hal console locate(prompt row, 1);
     hal console putc("~");
-    FOR i FROM 1 TO left pad DO hal console putc(" ") OD;
+    IF left pad > 0 THEN hal console puts(left pad * " ") FI;
     hal console puts("  " + prompt lbl + "[");
     IF NOT focus grid THEN
       hal console set attr(attr inverse)
     FI;
     INT scroll off := (input pos >= 20 | input pos - 20 + 1 | 0);
-    FOR i FROM 0 TO 19 DO
-      INT idx = scroll off + i + 1;
-      IF idx <= UPB input buf THEN
-        hal console putc(input buf[idx])
-      ELSE
-        hal console putc(" ")
-      FI
-    OD;
+    STRING disp str := "";
+    IF scroll off < UPB input buf THEN
+      INT avail = UPB input buf - scroll off;
+      INT take = (avail > 20 | 20 | avail);
+      disp str := input buf[scroll off + 1:scroll off + take]
+    FI;
+    IF UPB disp str < 20 THEN
+      disp str +:= (20 - UPB disp str) * " "
+    FI;
+    hal console puts(disp str);
     IF NOT focus grid THEN
       hal console set attr(attr normal)
     FI;
