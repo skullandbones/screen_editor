@@ -177,6 +177,32 @@ PROC ui browser workspace = (INT b mode) STRING: (
   IF title pad < 1 THEN title pad := 1 FI;
 
   INT prompt row := 0;
+  INT format row := 0;
+
+  PROC render single cell = (INT idx, BOOL is focused) VOID: (
+    IF idx >= 0 AND idx < UPB files THEN
+      INT page = idx % page items;
+      IF page = cur page THEN
+        INT page idx = idx - page * page items;
+        INT gr = page idx % grid cols;
+        INT gc = page idx MOD grid cols;
+        INT r = 3 + gr;
+        INT c = left pad + 4 + gc * grid cell w;
+        STRING nm = files[idx + 1];
+        STRING f trunc := nm;
+        IF UPB f trunc > grid cell w THEN
+          f trunc := f trunc[1:grid cell w]
+        FI;
+        IF UPB f trunc < grid cell w THEN
+          f trunc +:= (grid cell w - UPB f trunc) * " "
+        FI;
+        hal console locate(r, c);
+        IF is focused THEN hal console set attr(attr inverse) FI;
+        hal console puts(f trunc);
+        IF is focused THEN hal console set attr(attr normal) FI
+      FI
+    FI
+  );
 
   WHILE in browser DO
     INT matched count = UPB files;
@@ -252,6 +278,7 @@ PROC ui browser workspace = (INT b mode) STRING: (
       IF b mode = browser mode save OR
          b mode = browser mode save block THEN
         cur row +:= 1;
+        format row := cur row;
         hal console locate(cur row, 1);
         hal console putc("~");
         IF left pad > 0 THEN hal console puts(left pad * " ") FI;
@@ -323,29 +350,72 @@ PROC ui browser workspace = (INT b mode) STRING: (
       ELIF (b mode = browser mode save OR
             b mode = browser mode save block) AND k = key ctrl f THEN
         g file format := (g file format = fmt cpm | fmt linux | fmt cpm);
-        need render := TRUE
+        IF format row > 0 THEN
+          hal console locate(format row, 1);
+          hal console putc("~");
+          IF left pad > 0 THEN hal console puts(left pad * " ") FI;
+          STRING fmt lbl = (g file format = fmt cpm | "CP/M" | "Linux");
+          hal console puts("  Format: [" + fmt lbl + "]   [^F]=Toggle Format");
+          render status bar
+        ELSE
+          need render := TRUE
+        FI
       ELIF k = key tab THEN
         focus grid := NOT focus grid;
-        need render := TRUE
+        render single cell(grid sel, focus grid)
       ELIF focus grid THEN
         IF k = key left THEN
-          IF grid sel > 0 THEN grid sel -:= 1 FI;
-          cur page := grid sel % page items;
-          need render := TRUE
+          IF grid sel > 0 THEN
+            INT old sel = grid sel;
+            grid sel -:= 1;
+            INT new page = grid sel % page items;
+            IF new page = cur page THEN
+              render single cell(old sel, FALSE);
+              render single cell(grid sel, TRUE)
+            ELSE
+              cur page := new page;
+              need render := TRUE
+            FI
+          FI
         ELIF k = key right THEN
-          IF grid sel + 1 < matched count THEN grid sel +:= 1 FI;
-          cur page := grid sel % page items;
-          need render := TRUE
+          IF grid sel + 1 < matched count THEN
+            INT old sel = grid sel;
+            grid sel +:= 1;
+            INT new page = grid sel % page items;
+            IF new page = cur page THEN
+              render single cell(old sel, FALSE);
+              render single cell(grid sel, TRUE)
+            ELSE
+              cur page := new page;
+              need render := TRUE
+            FI
+          FI
         ELIF k = key up THEN
-          IF grid sel >= grid cols THEN grid sel -:= grid cols FI;
-          cur page := grid sel % page items;
-          need render := TRUE
+          IF grid sel >= grid cols THEN
+            INT old sel = grid sel;
+            grid sel -:= grid cols;
+            INT new page = grid sel % page items;
+            IF new page = cur page THEN
+              render single cell(old sel, FALSE);
+              render single cell(grid sel, TRUE)
+            ELSE
+              cur page := new page;
+              need render := TRUE
+            FI
+          FI
         ELIF k = key down THEN
           IF grid sel + grid cols < matched count THEN
-            grid sel +:= grid cols
-          FI;
-          cur page := grid sel % page items;
-          need render := TRUE
+            INT old sel = grid sel;
+            grid sel +:= grid cols;
+            INT new page = grid sel % page items;
+            IF new page = cur page THEN
+              render single cell(old sel, FALSE);
+              render single cell(grid sel, TRUE)
+            ELSE
+              cur page := new page;
+              need render := TRUE
+            FI
+          FI
         ELIF k = key pgup THEN
           IF cur page > 0 THEN
             cur page -:= 1;
