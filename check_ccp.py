@@ -107,6 +107,11 @@ def audit_ccp_headroom(
 
     # Determine BSS start, BSS end, and stack top
     local_stack = symbols.get("LOCAL_STACK")
+    register_sp = symbols.get("REGISTER_SP")
+    if register_sp is None:
+        register_sp = symbols.get("__register_sp")
+    stack_top = local_stack if local_stack is not None else register_sp
+
     bss_start = None
     for sym in (
         "BSS_START",
@@ -160,7 +165,13 @@ def audit_ccp_headroom(
     max_safe_code_end = ccp_base - line_storage_size
 
     # Status evaluation
-    if bss_end > ccp_base:
+    if stack_top is not None and stack_top > ccp_base:
+        status = "FAIL"
+        summary = (
+            f"OVERFLOW: Stack top (0x{stack_top:04X}) splats over CCP "
+            f"(0x{ccp_base:04X})!"
+        )
+    elif bss_end > ccp_base:
         status = "FAIL"
         summary = (
             f"OVERFLOW: Runtime memory penetrates {abs(ccp_headroom)} "
@@ -186,6 +197,8 @@ def audit_ccp_headroom(
         "load_origin": CPM_TPA_ORIGIN,
         "code_end": code_end,
         "local_stack": local_stack,
+        "register_sp": register_sp,
+        "stack_top": stack_top,
         "page_margin": page_margin,
         "bss_start": bss_start,
         "bss_end": bss_end,
@@ -241,6 +254,18 @@ def format_report(res):
             f"  CCP Headroom      : -{abs(res['ccp_headroom']):,} bytes "
             f"[CRITICAL: CCP OVERWRITTEN!]"
         )
+
+    if res["stack_top"] is not None:
+        if res["stack_top"] <= res["ccp_base"]:
+            lines.append(
+                f"  Stack Pointer Top : 0x{res['stack_top']:04X} "
+                f"[Stack has not splatted over CCP]"
+            )
+        else:
+            lines.append(
+                f"  Stack Pointer Top : 0x{res['stack_top']:04X} "
+                f"[CRITICAL: Stack splatted over CCP!]"
+            )
 
     lines.append(
         f"  Page Cliff Margin : {res['page_margin']} bytes before code "
