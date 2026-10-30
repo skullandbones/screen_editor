@@ -514,18 +514,31 @@ viewport panning algorithms defined in `src/core/editor.asm` and
      - Field 5 remains strictly reserved for cursor coordinates, ensuring
        jitter-free coordinate tracking without column spill.
 
-7. Terminal Hardware Cursor Placement (`LOCATE_CURSOR`):
-   After all navigation, panning, or editing steps, the hardware cursor is
-   positioned on the terminal using 1-based ANSI escape codes:
-   - `ScreenRow = (CUR_DOC_ROW - TOP_DOC_ROW) + 1`
-     - Clamped to: `1 <= ScreenRow <= ACTIVE_ROWS - 1`.
-   - `ScreenCol = (CALC_VISUAL_COL(CUR_COL) - VIEW_LEFT_COL) + 1`
-     - Clamped to: `1 <= ScreenCol <= ACTIVE_COLS`.
-   - Hardware Escape Sequence:
-     `\x1b[{ScreenRow};{ScreenCol}H`.
-   Because `ScreenCol` derives strictly from `CALC_VISUAL_COL(CUR_COL)` where
-   `CUR_COL` is an integer byte offset, the hardware cursor always aligns to
-   discrete character boundaries and can never be positioned within a tab.
+7. Terminal Hardware Cursor Placement & Screen Redraw Discipline:
+   - Hardware Cursor Placement (`LOCATE_CURSOR`):
+     After all navigation, panning, or editing steps, the hardware cursor is
+     positioned on the terminal using 1-based ANSI escape codes:
+     - `ScreenRow = (CUR_DOC_ROW - TOP_DOC_ROW) + 1`
+       - Clamped to: `1 <= ScreenRow <= ACTIVE_ROWS - 1`.
+     - `ScreenCol = (CALC_VISUAL_COL(CUR_COL) - VIEW_LEFT_COL) + 1`
+       - Clamped to: `1 <= ScreenCol <= ACTIVE_COLS`.
+     - Hardware Escape Sequence:
+       `\x1b[{ScreenRow};{ScreenCol}H`.
+     Because `ScreenCol` derives strictly from `CALC_VISUAL_COL(CUR_COL)` where
+     `CUR_COL` is an integer byte offset, the hardware cursor always aligns to
+     discrete character boundaries and can never be positioned within a tab.
+   - Hardware Cursor Concealment During Redraws (Bug 2.1.29, Bug 2.1.30):
+     To eliminate visible cursor smearing, cursor dragging, and screen flicker
+     across serial lines and terminal emulators, all screen-drawing routines
+     (`RENDER_SCREEN`, `RENDER_ACTIVE_LINE`, `RENDER_STATUS_BAR`, and modal
+     box rendering) MUST bracket output sequences:
+     1. Hide hardware cursor upon entry: Emit `TERM_HIDE_CURSOR` (`\x1b[?25l`).
+     2. Stream full row text, status bar fields, or box borders to the terminal.
+     3. Position cursor at final editing or input coordinate via
+        `LOCATE_CURSOR`.
+     4. Restore hardware cursor visibility upon exit: Emit `TERM_SHOW_CURSOR`
+        (`\x1b[?25h`). On non-interactive surfaces (splash, memory map, or
+        progress dialogs), keep cursor hidden.
 
 8. Deletion Operations & Line Joining Dynamics (Backspace & Delete):
    Deletion mechanics govern both inline character removal and line structure
@@ -1443,6 +1456,20 @@ or display notifications.
      - Legacy `Y:Yes, N:No` forms are strictly prohibited.
      - Never use `/` or `|` delimiters between options; separate choices with
        sufficient spacing.
+   - Exact Standard Dimensions (Bug 2.7.97, Bug 2.11.3):
+     - Standard Confirmations and Text Inputs (Archetypes A, B, and C) MUST
+       strictly measure 50 columns wide by 7 rows high (`50 cols x 7 rows`).
+     - Vertical row budget consists of exactly 7 screen rows:
+       - Row 1: Top border (`+` + 48 `-` + `+`).
+       - Row 2: Title line (`|` + 48 centered title chars + `|`).
+       - Row 3: Title divider rule (`+` + 48 `-` + `+`).
+       - Row 4: Description body line (`|` + 48 chars + `|`).
+       - Row 5: Query prompt or input box line (`|` + 48 chars + `|`).
+       - Row 6: Decision options or action triggers line (`|` + 48 chars + `|`).
+       - Row 7: Bottom border (`+` + 48 `-` + `+`).
+     - Non-conforming geometries (such as 52x8 boxes with extraneous blank
+       lines, or unadorned single-line prompts) are strictly prohibited across
+       all native and CP/M ports.
    - Dismissal & Cancellation Semantics:
      - Informational Pop-ups (no user input): Dismissible by ANY key.
      - "Press any key" statement: Unbracketed without ellipsis
@@ -1661,6 +1688,17 @@ or display notifications.
    - Step 3: Keep the child modal active until dismissed or confirmed.
    - Step 4: Restore and cleanly redraw the parent modal.
    - Rule: Multiple overlapping or stacked pop-up layers are prohibited.
+
+5. Underlying Surface Invalidation & Redraw on Modal Dismissal (Bug 2.11.6):
+   When any Tier 2 modal pop-up is dismissed (via confirmation, cancellation
+   with `ESC`, or completion of an action):
+   - The underlying screen surface (editor viewport text lines, row tildes `~`,
+     and status bar) MUST be immediately and cleanly refreshed.
+   - Ports must invalidate the affected screen lines or trigger
+     `NEED_SCREEN_RENDER = 1` so that no modal borders (`+---+`, `|`), interior
+     prompt remnants, or bracket artifacts linger on the screen.
+   - The hardware cursor must be cleanly repositioned to the document cursor
+     position via `LOCATE_CURSOR` and unhidden (`TERM_SHOW_CURSOR`).
 
 9. Block Selection & Highlighting
 --------------------------------------------------------------------------------
