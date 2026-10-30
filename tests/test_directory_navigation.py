@@ -20,6 +20,7 @@ Supported profiles:
   --rust / --se-rs     Profile 6: Linux Native Rust
   --python / --se-py   Profile 7: Linux Native Python
   --pascal / --se-pas  Profile 9: Linux Native Pascal
+  --ada / --se-ada     Profile 10: Linux Native Ada
 If no profile is specified, runs verification across all available profiles.
 """
 
@@ -299,6 +300,12 @@ def main():
             "env": None,
             "flag": "--pascal",
             "alias": "--se-pas",
+        },
+        "Profile 10 (se-ada)": {
+            "bin": os.path.join(PROJECT_DIR, "se-ada"),
+            "env": None,
+            "flag": "--ada",
+            "alias": "--se-ada",
         },
     }
 

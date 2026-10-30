@@ -6165,6 +6165,29 @@ have been resolved and archived.
       key handling and ESC exit state transitions, and verify Step 26 passes
       cleanly in `test_editor_headless.py --ada`.
 
+  - [ ] **Bug 2.10.3: Tier 1 Directory Browser Missing Subdirectory Trailing
+    Slash & Interactive Navigation [OPEN]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2;
+      `tests/test_directory_navigation.py`.
+    - *Issue*: In `ports/ada/src/se_hal.adb` (`Hal_Storage_List_Dir`) and
+      `ports/ada/src/se_ui_browser.adb` (`Ui_Browser_Workspace`):
+      1. *Missing Subdirectory Trailing Slash*: `Hal_Storage_List_Dir` queries
+         `Ordinary_File => True` only, skipping subdirectories entirely, and
+         omits the trailing `/` indicator required by Section 14.2.
+      2. *Omission of Parent Directory (`../`)*: Parent directory `../` is not
+         prepended when browsing non-root directories.
+      3. *Static Directory Path in Banner*: Browser title header displays static
+         `OPEN FILE (DIRECTORY)` without active directory path context.
+      4. *Highlight Bar & Text Box Navigation*: Pressing `<Enter>` while
+         highlighted on a directory entry (or submitting a directory path in
+         the text box) fails to traverse directories, refresh file lists, or
+         reset pagination.
+    - *Required Fix*: Update `Hal_Storage_List_Dir` in `se_hal.adb` to scan both
+      subdirectories (with trailing `/`) and files, prepending `../` when not at
+      root. Update `se_ui_browser.adb` to track the current working directory,
+      display it in the title banner, handle `<Tab>` highlight bar navigation,
+      and support directory traversal on `<Enter>`.
+
 ### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
