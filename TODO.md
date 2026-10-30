@@ -6174,7 +6174,7 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.12 Resolved;
+- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.13 Resolved;
   0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
@@ -6449,6 +6449,37 @@ have been resolved and archived.
          unbuffered baseline), 269.0 ms at 120x40 (4.5x faster), and 269.6 ms
          at 160x50 Native (6.2x faster than unbuffered baseline). Cumulative
          120x40 render time dropped to 1,470.9 ms.
+  - [x] **Bug 2.11.13: Interpreted Execution Overhead & C Backend Compilation
+    [FIXED]**:
+    - *Reference*: `Makefile`, `ports/a68/src/se_a68.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: By default, `a68g` executes Algol 68 source code through its
+      internal bytecode interpreter (`genie`). In compute-intensive or
+      heavily looped code (such as terminal string formatting, file scans,
+      syntax highlighting, and screen buffer repaints), interpreted dispatch
+      introduced significant execution overhead compared to compiled native
+      executables.
+    - *Root Cause Analysis*:
+      1. *Interpreter Dispatch*: Interpreting AST nodes and bytecode yields
+         pointer chasing and dynamic mode checks on every expression.
+      2. *Built-in C Compilation Available*: `a68g` includes an optimizing C
+         translation backend (`-O2`, `-O3`) which converts Algol 68 parse trees
+         into C source and compiles them into a native shared library
+         (`se_a68.so`) via GCC.
+      3. *Rerun Native Execution*: Once compiled to `.so`, `a68g` can execute
+         the precompiled native shared object using `--rerun` without repeating
+         C compilation or running through the bytecode interpreter.
+    - *Resolution*:
+      1. Updated `Makefile` target `$(TARGET_A68)` to compile `se_a68.a68`
+         with `$(A68G) --quiet -O2 --norun ports/a68/src/se_a68.a68`, producing
+         the precompiled native shared library `ports/a68/src/se_a68.so`.
+      2. Updated launcher script `se-a68` to check for `se_a68.so` and pass
+         `--rerun` to `a68g` to execute the native shared library directly.
+      3. Updated `clean` target in `Makefile` to clean `ports/a68/src/*.so`.
+      4. Updated `.gitignore` to ignore `*.so` shared library artifacts.
+      5. Validated via `tests/test_screen_redraw_perf.py`: Editor text buffer
+         rendering dropped to 91.3 ms (80x24), and prompt redraw dropped to
+         85.5 ms.
 
 ---
 

@@ -183,9 +183,9 @@ $(TARGET_ADA): $(ADA_SRCS)
 		-o $(TARGET_ADA) ports/ada/src/se_ada.adb
 
 $(TARGET_A68): $(A68_SRCS)
-	@echo "==> Validating $(TARGET_A68) with $(A68G)..."
+	@echo "==> Compiling $(TARGET_A68) with $(A68G) -O2 C backend..."
 	mkdir -p ports/a68/build
-	$(A68G) --quiet --check ports/a68/src/se_a68.a68
+	$(A68G) --quiet -O2 --norun ports/a68/src/se_a68.a68
 	@echo "==> Generating $(TARGET_A68) launcher..."
 	@echo '#!/bin/sh' > $(TARGET_A68)
 	@echo 'SCRIPT_DIR="$$(cd "$$(dirname "$$0")" && pwd)"' >> $(TARGET_A68)
@@ -224,7 +224,14 @@ $(TARGET_A68): $(A68_SRCS)
 	@echo '    stty sane 2>/dev/null; \' >> $(TARGET_A68)
 	@echo '  fi'\'' EXIT INT TERM HUP' >> $(TARGET_A68)
 	@echo 'fi' >> $(TARGET_A68)
-	@echo '"$$A68G" --quiet \' >> $(TARGET_A68)
+	@echo 'RUN_FLAG=""' >> $(TARGET_A68)
+	@echo 'if [ -f "$$SCRIPT_DIR/ports/a68/src/se_a68.so" ]; then' \
+		>> $(TARGET_A68)
+	@echo '  RUN_FLAG="--rerun"' >> $(TARGET_A68)
+	@echo 'else' >> $(TARGET_A68)
+	@echo '  RUN_FLAG="-O2"' >> $(TARGET_A68)
+	@echo 'fi' >> $(TARGET_A68)
+	@echo '"$$A68G" --quiet $$RUN_FLAG \' >> $(TARGET_A68)
 	@echo '  "$$SCRIPT_DIR/ports/a68/src/se_a68.a68" \' >> $(TARGET_A68)
 	@echo '  -- "$$@"' >> $(TARGET_A68)
 	@echo 'RC=$$?' >> $(TARGET_A68)
@@ -531,7 +538,7 @@ clean:
 		$(TARGET_PASCAL) ports/pascal/build/*.ppu \
 		ports/pascal/build/*.o \
 		$(TARGET_ADA) ports/ada/build/*.ali ports/ada/build/*.o \
-		$(TARGET_A68) ports/a68/build/* \
+		$(TARGET_A68) ports/a68/src/*.so ports/a68/build/* \
 		$(TARGET_NEXT_CPM) $(TARGET_NEXT_NEX) SE.nex \
 		$(TARGET_NEXT_DOT) SE SE_NEX.BIN dot_se.bin SEC.map *.lst \
 		src/*.lst *.obj src/*.obj *.lis *.def *.map *.sym src/*.o \
