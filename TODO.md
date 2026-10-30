@@ -8,7 +8,35 @@ tasks have been archived.
 
 ## 1. Tooling & Environment Enhancements
 
-*(No pending tasks. Task 1.1 completed in v1.0.0).*
+### 1.1 Documentation Backlog (Assigned to Agent agy6)
+- [ ] **Enhance UI_UX_DESIGN.md for Workspace Centering & Directory Standards**:
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 7.9, 11, 12, 14.2.
+  - *Context*: Implementation of `se-ada` (and earlier profiles) introduced
+    Tier 1 directory browser regressions (top-justified rendering at Row 1,
+    missing double-rule framing above and below the title banner, missing
+    subdirectory trailing slashes, and lack of parent `../` traversal). These
+    defects were not caught by existing headless tests because tests relied
+    on simple substring stream matching rather than 2D screen coordinate
+    inspection.
+  - *Required Enhancements*:
+    1. *Section 11 (Anti-Patterns)*: Add Anti-Pattern 11 documenting
+       **Top-Justified Workspace Layout (Missing Vertical Centering)**:
+       mandate that all full-screen non-document Tier 1 workspaces compute
+       `top_pad = max(0, (active_rows - 4 - body_rows) / 2)`, emit column 0
+       margin tildes (`~`) on empty margin rows above and below the block,
+       and frame the centered title banner with double rules (`=`) both
+       above (`top_pad + 1`) and below (`top_pad + 3`).
+    2. *Section 7.9 & 14.2 (Directory Browser Standards)*: Explicitly specify
+       that directory listing routines must query subdirectories alongside
+       regular files, format subdirectories with a trailing slash (`/`),
+       prepend `../` as index 0 when not at filesystem root, and traverse
+       directories interactively on `<Enter>`.
+    3. *Section 12 (Verification)*: Mandate that automated test suites parse
+       raw ANSI escape sequences into 2D character grids (via
+       `parse_screen_grid`) to explicitly assert vertical centering (Row 1
+       contains only margin tilde `~`), double-rule framing, and cursor
+       coordinates, preventing regression escapes from simple substring
+       checks.
 
 ---
 
