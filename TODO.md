@@ -3117,6 +3117,16 @@ have been resolved and archived.
       `ports/rust/src/config.rs`. Validated via
       `tests/test_long_filenames_and_native_browser.py --rust`.
 
+  - [ ] **Bug 2.6.9: Open Screen Missing Prompt Label Highlighting [OPEN]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 15.3;
+      `tests/test_directory_navigation.py` (Step 2d).
+    - *Issue*: In `ports/rust/src/ui_browser.rs` (`render_browser_prompt`),
+      the prompt label `"Enter filename to open:"` is emitted in standard
+      normal video rather than ANSI inverse video (`\x1b[7m`).
+    - *Required Fix*: In `ports/rust/src/ui_browser.rs`, wrap the prompt label
+      in `hal_console_set_attr(ATTR_INVERSE)` /
+      `hal_console_set_attr(ATTR_NORMAL)` when `focus_grid` is false.
+
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
   (`aarch64`) running Python 3.10+.
@@ -4526,6 +4536,16 @@ have been resolved and archived.
       Field 5. Validated via `tests/test_screen_tour.py --python --silver`
       (17/17 steps) and `test_bug_2_7_97_screen_tour_modals_and_status_bar_parity`
       in `ports/python/tests/test_editor.py`.
+
+  - [ ] **Bug 2.7.98: Open Screen Missing Prompt Label Highlighting [OPEN]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 15.3;
+      `tests/test_directory_navigation.py` (Step 2d).
+    - *Issue*: In `ports/python/se/ui.py` (`render_browser`), the prompt
+      label `"Enter filename to open:"` is emitted in standard normal video
+      rather than ANSI inverse video (`\x1b[7m`).
+    - *Required Fix*: In `ports/python/se/ui.py`, wrap the prompt label in
+      ANSI inverse video escape sequences (`\x1b[7m` ... `\x1b[0m`) when in
+      text input mode.
 
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,
@@ -6161,6 +6181,16 @@ have been resolved and archived.
       `ports/pascal/src/SeConfig.pas`. Validated via
       `tests/test_long_filenames_and_native_browser.py --pascal`.
 
+  - [ ] **Bug 2.9.9: Open Screen Missing Prompt Label Highlighting [OPEN]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 15.3;
+      `tests/test_directory_navigation.py` (Step 2d).
+    - *Issue*: In `ports/pascal/src/SeUiBrowser.pas` (`RenderBrowserPrompt`),
+      the prompt label `"Enter filename to open:"` is emitted in standard
+      normal video rather than ANSI inverse video (`\x1b[7m`).
+    - *Required Fix*: In `ports/pascal/src/SeUiBrowser.pas`, emit
+      `HalConsoleSetAttr(ATTR_INVERSE)` before the prompt label string and
+      `HalConsoleSetAttr(ATTR_NORMAL)` before ` [`.
+
 ### 2.10 Profile 10: Linux Native Ada Profile (`ports/ada/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -6252,8 +6282,8 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.15 Resolved;
-  0 Open).
+- **Status**: 15 Defects Resolved, 1 Defect Open (Bugs 2.11.1–2.11.15 Resolved;
+  Bug 2.11.16 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -6604,6 +6634,20 @@ have been resolved and archived.
       render `[TAB]=Edit Name  [Enter]=OK` hint when grid is focused, and
       refresh listings while keeping the browser active. Validated via
       `tests/test_directory_navigation.py --a68`.
+
+  - [ ] **Bug 2.11.16: Open Screen Inverted Prompt Label Defect [OPEN]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 15.3;
+      `tests/test_directory_navigation.py` (Step 2d).
+    - *Issue*: In `ports/a68/src/se_ui_browser.a68`:
+      1. *Prompt Label Omission*: The prompt label `"Enter filename to open:"`
+         is emitted in normal video rather than ANSI inverse video (`\x1b[7m`).
+      2. *Text Box Inversion*: `hal console set attr(attr inverse)` is wrapped
+         around the bracketed input contents (`[ ... ]`), inverting the text
+         box characters rather than the prompt label.
+    - *Required Fix*: In `ports/a68/src/se_ui_browser.a68`, wrap `prompt lbl`
+      in `hal console set attr(attr inverse)` /
+      `hal console set attr(attr normal)` when `focus grid = FALSE`, and render
+      the bracketed input box in normal video.
 
 ---
 
