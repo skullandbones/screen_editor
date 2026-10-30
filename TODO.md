@@ -6174,6 +6174,8 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
+- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.8 Resolved;
+  0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -6280,6 +6282,42 @@ have been resolved and archived.
       binaries and initialize workspace-isolated disk image; integrated
       `--a68` and language target selectors; conformed test logging to Rule 9
       3-tier format. Verified 100% pass across all 9 comparison steps.
+  - [x] **Bug 2.11.8: Sluggish Screen Redrawing & Unbuffered Terminal I/O
+    [FIXED]**:
+    - *Reference*: `ports/a68/src/se_hal.a68`,
+      `tests/test_screen_redraw_perf.py`, `docs/UI_UX_DESIGN.md`.
+    - *Issue*: Screen redrawing in `se-a68` exhibited severe latency across all
+      modal dialogs and buffer repainting, particularly during Open File
+      directory browser transitions and on wide console displays. On a 160x50
+      terminal (Native geometry), launching the Open File browser took
+      1,696 ms, and typing single characters into dialog text fields incurred
+      noticeable input-to-render delays (349 ms).
+    - *Root Cause Analysis*:
+      1. *Unbuffered Character-by-Character Transput*: `se_hal.a68` executed
+         Genie's built-in `print(c)` or `print(s)` immediately for every
+         individual character and VT100 escape sequence emitted.
+      2. *PTY Context-Switch Overhead*: Each `print` call in Algol 68 Genie
+         involves internal runtime transput formatting and individual POSIX
+         write calls to the pseudoterminal. Repainting a 160x50 dialog
+         involves thousands of individual character emissions (over 7,800 bytes
+         transferred per full frame), causing massive system call and
+         interpreter overhead.
+      3. *Lack of I/O Batching*: Neither escape sequences nor text runs were
+         buffered before transmission, multiplying context switches by orders
+         of magnitude.
+    - *Resolution*:
+      1. Introduced fixed-capacity output buffer `g out buf` (8,192 bytes)
+         and write pointer `g out buf len` in `ports/a68/src/se_hal.a68`.
+      2. Routed all terminal primitives (`hal set cursor pos`,
+         `hal clear screen`, `hal clear eol`, `hal set attr`,
+         `hal set cursor vis`, `hal putc`, and `hal puts`) through internal
+         buffering routine `hal buf put char`.
+      3. Implemented automatic flushing upon buffer exhaustion and pre-input
+         synchronous flushing in `hal keyboard get key`.
+      4. Measured redraw performance with `tests/test_screen_redraw_perf.py`:
+         Open File directory browser latency dropped from 668 ms to 403 ms
+         at 80x24 (40% faster), 1,217 ms to 550 ms at 120x40 (55% faster), and
+         1,696 ms to 531 ms at 160x50 Native (69% faster / 3.2x speedup).
 
 ---
 
