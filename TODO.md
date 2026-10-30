@@ -6165,8 +6165,8 @@ have been resolved and archived.
       key handling and ESC exit state transitions, and verify Step 26 passes
       cleanly in `test_editor_headless.py --ada`.
 
-  - [ ] **Bug 2.10.3: Tier 1 Directory Browser Missing Subdirectory Trailing
-    Slash & Interactive Navigation [OPEN]**:
+  - [x] **Bug 2.10.3: Tier 1 Directory Browser Missing Subdirectory Trailing
+    Slash & Interactive Navigation [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.2;
       `tests/test_directory_navigation.py`.
     - *Issue*: In `ports/ada/src/se_hal.adb` (`Hal_Storage_List_Dir`) and
@@ -6182,14 +6182,15 @@ have been resolved and archived.
          highlighted on a directory entry (or submitting a directory path in
          the text box) fails to traverse directories, refresh file lists, or
          reset pagination.
-    - *Required Fix*: Update `Hal_Storage_List_Dir` in `se_hal.adb` to scan both
+    - *Resolution*: Updated `Hal_Storage_List_Dir` in `se_hal.adb` to scan both
       subdirectories (with trailing `/`) and files, prepending `../` when not at
-      root. Update `se_ui_browser.adb` to track the current working directory,
+      root. Updated `se_ui_browser.adb` to track the current working directory,
       display it in the title banner, handle `<Tab>` highlight bar navigation,
-      and support directory traversal on `<Enter>`.
+      and support directory traversal on `<Enter>`. Validated via
+      `tests/test_directory_navigation.py --ada`.
 
-  - [ ] **Bug 2.10.4: Tier 1 Directory Browser Top-Justified & Missing Framing
-    Double Rules [OPEN]**:
+  - [x] **Bug 2.10.4: Tier 1 Directory Browser Top-Justified & Missing Framing
+    Double Rules [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 7.9, 14.1, 14.2, 15.3;
       `tests/test_directory_navigation.py`.
     - *Issue*: In `ports/ada/src/se_ui_browser.adb` (`Ui_Browser_Workspace`):
@@ -6202,11 +6203,12 @@ have been resolved and archived.
       3. *Native Geometry Adaptivity*: Fixed 80x24 rows/columns are assumed
          without adapting rule widths to `active_cols - 2` or centering
          margins dynamically.
-    - *Required Fix*: In `ports/ada/src/se_ui_browser.adb`, compute `top_pad`
-      based on `active_rows` and `body_rows`, emit column 0 margin tildes (`~`)
-      on margin rows above and below the block, frame the centered title banner
-      with double horizontal rules (`=`) both above and below, and adapt rule
-      widths to `active_cols - 2`.
+    - *Resolution*: In `ports/ada/src/se_ui_browser.adb`, computed `top_pad`
+      based on `active_rows` and `body_rows`, emitted column 0 margin tildes
+      (`~`) on margin rows above and below the block, framed the centered
+      title banner with double horizontal rules (`=`) above and below, and
+      adapted rule widths to `active_cols - 2`. Validated via
+      `tests/test_directory_navigation.py --ada`.
 
 ### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
