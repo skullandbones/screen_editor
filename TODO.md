@@ -6673,6 +6673,24 @@ have been resolved and archived.
       adapted rule widths to `active_cols - 2`. Validated via
       `tests/test_directory_navigation.py --ada`.
 
+  - [x] **Bug 2.10.5: Browser Prompt Inverse Highlighting & PTY Throttling
+    [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 15.3;
+      `tests/test_directory_navigation.py`.
+    - *Issue*: In `ports/ada/src/se_ui_browser.adb` (`Ui_Browser_Workspace`):
+      1. *Prompt Label Video Attribute Inversion*: Prompt label text was
+         rendered in normal video while the input brackets `[...]` were
+         rendered in inverse video, violating Section 7.9 / 15.3 formatting.
+      2. *Unthrottled Event Loop Redraws*: The prompt line and cursor position
+         were redrawn on every iteration of the non-blocking keyboard event
+         loop, flooding PTY buffers and causing automated test harnesses to
+         stall or time out.
+    - *Resolution*: Updated `ports/ada/src/se_ui_browser.adb` to render the
+      prompt label in inverse video (`\x1b[7m`) and the input box in normal
+      video. Added a `Need_Prompt_Render` guard ensuring prompt redraws occur
+      only upon user input or terminal state changes. Validated via
+      `tests/test_directory_navigation.py --ada` and `make test-ada`.
+
 ### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).

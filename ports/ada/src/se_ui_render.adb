@@ -437,7 +437,7 @@ package body Se_Ui_Render is
       end;
    end Render_Status_Bar;
 
-   type Text_Block_Array is array (Positive range <>) of String (1 .. 78);
+   type Text_Block_Array is array (Positive range <>) of String (1 .. 120);
    type Text_Block_Lens is array (Positive range <>) of Natural;
 
    procedure Render_Centered_Block
@@ -740,53 +740,53 @@ package body Se_Ui_Render is
             return "  FILE & SYSTEM:                                        "
               & "        ";
          when 5 =>
-            return "    Ctrl+O           Open file screen      "
-              & "Ctrl+S         Save file screen";
+            return "    Ctrl+O           Open file screen        "
+              & "Ctrl+S          Save file screen";
          when 6 =>
-            return "    Ctrl+W           Close file to splash  "
-              & "Ctrl+Q         Quit to OS      ";
+            return "    Ctrl+W           Close file to splash    "
+              & "Ctrl+Q          Quit to OS";
          when 7 =>
-            return "    Ctrl+K           Help / Solidify block "
-              & "Ctrl+P         Plugins pop-up  ";
+            return "    Ctrl+K           Help / Solidify block   "
+              & "Ctrl+P          Plugins pop-up";
          when 8 =>
-            return "    Ctrl+Z           Plugin Manager        "
-              & "Ctrl+Y         Beautify text   ";
+            return "    Ctrl+Z           Plugin Manager          "
+              & "Ctrl+Y          Beautify text";
          when 9 =>
             return "  NAVIGATION & SEARCH:                                  "
               & "        ";
          when 10 =>
-            return "    Arrow Keys       Move cursor           "
-              & "Ctrl+A / Home  Start of line   ";
+            return "    Arrow Keys       Move Up/Down/Left/Right "
+              & "Ctrl+A / Home   Start of line";
          when 11 =>
-            return "    Ctrl+U / PgUp    Page Up               "
-              & "Ctrl+E / End   End of line     ";
+            return "    Ctrl+U / PgUp    Page Up                 "
+              & "Ctrl+E / End    End of line";
          when 12 =>
-            return "    Ctrl+V / PgDn    Page Down             "
-              & "Ctrl+T / ^Home Top of file     ";
+            return "    Ctrl+V / PgDn    Page Down               "
+              & "Ctrl+T / ^Home  Top of file";
          when 13 =>
-            return "    Ctrl+L           Goto line number      "
-              & "Ctrl+G / ^End  Bottom of file  ";
+            return "    Ctrl+L           Goto line number        "
+              & "Ctrl+G / ^End   Bottom of file";
          when 14 =>
-            return "    Ctrl+F           Find text             "
-              & "Ctrl+N         Find next       ";
+            return "    Ctrl+F           Find text               "
+              & "Ctrl+N          Find next";
          when 15 =>
-            return "    Ctrl+R           Search and Replace    "
-              & "Ctrl+I / Tab   Toggle find case";
+            return "    Ctrl+R           Search and Replace      "
+              & "Ctrl+I / Tab    Toggle find case";
          when 16 =>
             return "  EDITING & BLOCK:                                      "
               & "        ";
          when 17 =>
-            return "    Insert           Toggle Insert/Ovr     "
-              & "Enter          New line / Lock ";
+            return "    Insert           Toggle Insert/Overwrite "
+              & "Enter           New line / Lock";
          when 18 =>
-            return "    ASCII 32..126    Insert/Overwrite text "
-              & "Backspace      Delete left/join";
+            return "    ASCII 32..126    Insert/Overwrite text   "
+              & "Backspace       Delete left / join";
          when 19 =>
-            return "    Delete / Ctrl+D  Delete char or block  "
-              & "Ctrl+B         Start/Toggle blk";
+            return "    Delete / Ctrl+D  Delete char or block    "
+              & "Ctrl+B          Start/Toggle block";
          when 20 =>
-            return "    Ctrl+C / Ctrl+X  Copy / Move block     "
-              & "ESC            Clear block     ";
+            return "    Ctrl+C / Ctrl+X  Copy / Move block       "
+              & "ESC             Clear block";
          when 21 =>
             return "----------------------------------------"
               & "--------------------------------";
@@ -819,7 +819,7 @@ package body Se_Ui_Render is
          end;
       end loop;
 
-      Render_Centered_Block (H_Lines, H_Lens, 22, 72);
+      Render_Centered_Block (H_Lines, H_Lens, 22, 78);
       while Se_Hal.Hal_Keyboard_Get_Key = 0 loop null; end loop;
 
       Set_Is_Splash_Screen (Prev_Splash);
@@ -917,18 +917,25 @@ package body Se_Ui_Render is
       Set_Is_Splash_Screen (1);
       Se_Hal.Hal_Console_Set_Cursor_Vis (0);
 
-      M_Lines (1) := Pad_Right ("          SE - Extended Memory Map", 78);
-      M_Lens (1)  := 34;
-      M_Lines (2) := (others => ' ');
-      M_Lens (2)  := 0;
-      M_Lines (3) := Pad_Right (Line_Buf, 78);
-      M_Lens (3)  := Line_Buf'Length;
-      M_Lines (4) := Pad_Right (Free_Buf, 78);
-      M_Lens (4)  := Free_Buf'Length;
-      M_Lines (5) := (others => ' ');
-      M_Lens (5)  := 0;
-      M_Lines (6) := Pad_Right ("          Press any key to continue", 78);
-      M_Lens (6)  := 35;
+      for I in 1 .. 6 loop
+         M_Lines (I) := (others => ' ');
+      end loop;
+
+      declare
+         S1 : constant String := "          SE - Extended Memory Map";
+         S6 : constant String := "          Press any key to continue";
+      begin
+         M_Lines (1) (1 .. S1'Length) := S1;
+         M_Lens (1)  := S1'Length;
+         M_Lens (2)  := 0;
+         M_Lines (3) (1 .. Line_Buf'Length) := Line_Buf;
+         M_Lens (3)  := Line_Buf'Length;
+         M_Lines (4) (1 .. Free_Buf'Length) := Free_Buf;
+         M_Lens (4)  := Free_Buf'Length;
+         M_Lens (5)  := 0;
+         M_Lines (6) (1 .. S6'Length) := S6;
+         M_Lens (6)  := S6'Length;
+      end;
 
       Render_Centered_Block (M_Lines, M_Lens, 6, 46);
       while Se_Hal.Hal_Keyboard_Get_Key = 0 loop null; end loop;
