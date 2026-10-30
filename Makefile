@@ -526,11 +526,15 @@ test-py:
 	@echo "==> Running native Python SE test suite..."
 	python3 tests/test_python_port.py
 
+test-ui-ux-compliance:
+	@echo "==> Running UI/UX Design System Compliance test suite..."
+	python3 tests/test_ui_ux_compliance.py $(ARGS)
+
 test-full: test-config test-32k test-cpm3 test-conformity test-plugins \
 	test-beautifier test-popup test-slots test-plugin-cfg test-fatfs \
 	test-fatfs-slot test-fatfs-vfs test-fatfs-hook test-next test-linux \
 	test-rust test-pascal test-ada test-a68 test-sec test-paging \
-	test-monkey test-py
+	test-monkey test-py test-ui-ux-compliance
 
 
 clean:
