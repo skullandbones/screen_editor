@@ -6174,7 +6174,7 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.9 Resolved;
+- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.10 Resolved;
   0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
@@ -6356,6 +6356,39 @@ have been resolved and archived.
          at 80x24 (over 2x faster than buffered baseline, 2.7x faster than
          unbuffered), from 566 ms to 368 ms at 120x40 (35% faster), and from
          576 ms to 414 ms at 160x50 Native (28% faster).
+  - [x] **Bug 2.11.10: Column-by-Column Character Output & Status Bar Loops
+    in Text Rendering [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_render.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: During editor text buffer and viewport paging repainting,
+      `render line` iterated over every single visual column calling
+      `hal console putc(vis bytes[idx])` individually (80 to 160 function calls
+      per line, up to 7,800 calls per full screen). Furthermore, building
+      `vis bytes` reallocated dynamic memory character-by-character on tab-free
+      lines, and `render status bar` executed repetitive character loops for
+      centering and field padding.
+    - *Root Cause Analysis*:
+      1. *Column-by-Column Transput Dispatch*: Even with terminal buffering
+         active, calling `hal console putc` individually for each character in
+         a row incurred thousands of interpreted function dispatches per frame.
+      2. *Unoptimized Tab Expansion*: Tab-free lines performed character-by-
+         character concatenation (`vis bytes +:= ch`) across every character.
+      3. *Status Bar Centering Loops*: `render status bar` concatenated padding
+         spaces character-by-character inside loops across all 5 fields.
+    - *Resolution*:
+      1. Implemented run-length span buffering in `render line`
+         (`se_ui_render.a68`): accumulated contiguous characters sharing the
+         same visual attribute into slices and emitted them in batch spans via
+         `hal console puts(vis bytes[span start:span end])`.
+      2. Optimized tab expansion by detecting tab-free lines and assigning
+         `vis bytes := text` directly without reallocations.
+      3. Replaced character loops in `render status bar` with native string
+         multiplication padding for `core` fields and `full bar` centering.
+      4. Measured redraw performance via `tests/test_screen_redraw_perf.py`:
+         In Native 160x50 mode, Open Directory Browser dropped to 295 ms
+         (5.7x faster than unbuffered baseline), Viewport Paging Repaint dropped
+         from 392 ms to 230 ms, and Editor Initial Redraw dropped from 422 ms
+         to 233 ms. Cumulative native render time dropped to 1,849 ms.
 
 ---
 
