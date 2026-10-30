@@ -3476,32 +3476,6 @@ have been resolved and archived.
       `had_previous_match`. Validated via Steps 34–38 of
       `tests/test_editor_headless.py --rust`.
 
-  - [ ] **Bug 2.6.9: Open Screen Missing Prompt Label Highlighting [OPEN]**:
-    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 15.3;
-      `tests/test_directory_navigation.py` (Step 2d).
-    - *Issue*: In `ports/rust/src/ui_browser.rs` (`render_browser_prompt`),
-      the prompt label `"Enter filename to open:"` is emitted in standard
-      normal video rather than ANSI inverse video (`\x1b[7m`).
-    - *Required Fix*: In `ports/rust/src/ui_browser.rs`, wrap the prompt label
-      in `hal_console_set_attr(ATTR_INVERSE)` /
-      `hal_console_set_attr(ATTR_NORMAL)` when `focus_grid` is false.
-
-  - [ ] **Bug 2.6.10: Configuration Manager Redraw Busy-Loop on Idle [OPEN]**:
-    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.4;
-      `tests/test_ui_ux_compliance.py` (Step 3).
-    - *Issue*: In `ports/rust/src/ui_render.rs:759-764`
-      (`show_config_screen`), the screen-drawing loop unconditionally calls
-      `render_centered_text_block(&cfg_lines, 52)` on every iteration when
-      `hal_keyboard_get_key()` returns `0`. This creates a tight busy-loop that
-      floods the terminal PTY stdout buffer with continuous 740-byte redraw
-      frames and consumes 100% CPU when idle, preventing quiet periods and
-      hanging automated test harnesses.
-    - *Required Fix*: In `ports/rust/src/ui_render.rs`, introduce a
-      `need_render` flag initialized to `true`. Render the configuration
-      workspace only when `need_render` is set, and poll/wait for user
-      keystrokes before looping (matching `src/core/ui_render.c:928-936`). Set
-      `need_render = true` only upon valid toggle keystrokes (`1`..`5`, `S`).
-
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
   (`aarch64`) running Python 3.10+.
