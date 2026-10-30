@@ -1,6 +1,6 @@
 # Bug Report: Bug 2.9.2 — Open Screen Missing Prompt Label Highlighting
 
-**Status**: OPEN  
+**Status**: RESOLVED  
 **Component**: Linux Native Pascal (`ports/pascal/src/SeUiBrowser.pas`)  
 **Target Executable**: `./se-pas`  
 **Classification**: Visual & UI/UX Standards Defect  
@@ -48,3 +48,17 @@ b'...\x1b[15;1H~    Enter filename to open: [   ]  [TAB]=Select File'
 ```
 Assertion failure: Step 2d fails because `\x1b[7mEnter filename to open:`
 is not emitted by the renderer.
+
+---
+
+## 4. Remediation & Validation
+
+In `ports/pascal/src/SeUiBrowser.pas` (`RenderBrowserPrompt`):
+1. Separated the prompt label, box characters, and mode hint into distinct
+   variables without embedding ` [` or leading spaces in `promptLbl`.
+2. Emitted `HalConsolePuts('  ')`, `HalConsoleSetAttr(ATTR_INVERSE)`,
+   `HalConsolePuts(promptLbl)`, `HalConsoleSetAttr(ATTR_NORMAL)`, followed by
+   `' ['`, `boxStr`, and `modeHint`.
+3. Adjusted cursor locating offset to properly account for label length.
+4. Validated with `tests/test_directory_navigation.py --pascal` passing Step 2d.
+

@@ -6551,7 +6551,7 @@ have been resolved and archived.
       `ports/pascal/src/SeConfig.pas`. Validated via
       `tests/test_long_filenames_and_native_browser.py --pascal`.
 
-  - [ ] **Bug 2.9.9: Open Screen Missing Prompt Label Highlighting [OPEN]**:
+  - [x] **Bug 2.9.9: Open Screen Missing Prompt Label Highlighting [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 15.3;
       `tests/test_directory_navigation.py` (Step 2d).
     - *Issue*: In `ports/pascal/src/SeUiBrowser.pas` (`RenderBrowserPrompt`),
@@ -6559,7 +6559,8 @@ have been resolved and archived.
       normal video rather than ANSI inverse video (`\x1b[7m`).
     - *Required Fix*: In `ports/pascal/src/SeUiBrowser.pas`, emit
       `HalConsoleSetAttr(ATTR_INVERSE)` before the prompt label string and
-      `HalConsoleSetAttr(ATTR_NORMAL)` before ` [`.
+      `HalConsoleSetAttr(ATTR_NORMAL)` before ` [`. Validated via
+      `tests/test_directory_navigation.py --pascal`.
 
 ### 2.10 Profile 10: Linux Native Ada Profile (`ports/ada/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi

@@ -183,43 +183,48 @@ end;
 procedure RenderBrowserPrompt(promptRow, leftPad, boxWidth, mode: Byte;
   const inputBuf: TBytes; inputPos: Cardinal; focusGrid: Boolean);
 var
-  promptLbl, promptLine: string;
+  promptLbl, boxStr, modeHint: string;
   scrollOff, i, idx, curVis: Cardinal;
   promptCol: Byte;
 begin
   case mode of
-    BROWSER_MODE_SAVE:       promptLbl := '  Enter filename to save: [';
-    BROWSER_MODE_SAVE_BLOCK: promptLbl := '  Save block as filename: [';
-    BROWSER_MODE_INSERT:     promptLbl := '  Insert file at cursor:  [';
+    BROWSER_MODE_SAVE:       promptLbl := 'Enter filename to save:';
+    BROWSER_MODE_SAVE_BLOCK: promptLbl := 'Save block as filename:';
+    BROWSER_MODE_INSERT:     promptLbl := 'Insert file at cursor:';
   else
-    promptLbl := '  Enter filename to open: [';
+    promptLbl := 'Enter filename to open:';
   end;
 
-  promptLine := promptLbl;
   scrollOff := 0;
   if inputPos >= boxWidth then
     scrollOff := inputPos - boxWidth + 1;
 
+  boxStr := '';
   for i := 0 to boxWidth - 1 do
   begin
     idx := scrollOff + i;
     if idx < Cardinal(Length(inputBuf)) then
-      promptLine := promptLine + Chr(inputBuf[idx])
+      boxStr := boxStr + Chr(inputBuf[idx])
     else
-      promptLine := promptLine + ' ';
+      boxStr := boxStr + ' ';
   end;
-  promptLine := promptLine + ']';
 
   if focusGrid then
-    promptLine := promptLine + '  [TAB]=Edit Name  [Enter]=OK'
+    modeHint := ']  [TAB]=Edit Name  [Enter]=OK'
   else
-    promptLine := promptLine + '  [TAB]=Select File';
+    modeHint := ']  [TAB]=Select File';
 
   HalConsoleLocate(promptRow, 1);
   HalConsolePutc(Ord('~'));
   for i := 1 to leftPad do
     HalConsolePutc(32);
-  HalConsolePuts(promptLine);
+  HalConsolePuts('  ');
+  HalConsoleSetAttr(ATTR_INVERSE);
+  HalConsolePuts(promptLbl);
+  HalConsoleSetAttr(ATTR_NORMAL);
+  HalConsolePuts(' [');
+  HalConsolePuts(boxStr);
+  HalConsolePuts(modeHint);
   HalConsoleClearEol;
 
   if focusGrid then
@@ -227,7 +232,7 @@ begin
   else
   begin
     curVis := inputPos - scrollOff;
-    promptCol := Byte(2 + leftPad + Length(promptLbl) + curVis);
+    promptCol := Byte(2 + leftPad + 2 + Length(promptLbl) + 2 + curVis);
     HalConsoleLocate(promptRow, promptCol);
     HalConsoleSetCursorVis(1);
   end;

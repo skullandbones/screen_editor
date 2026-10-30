@@ -41,22 +41,27 @@ const
   '                               EDITOR MODE KEYS                         ',
   '========================================================================',
   '  FILE & SYSTEM:                                                        ',
-  '    Ctrl+O           Open file screen      Ctrl+S         Save file screen',
-  '    Ctrl+W           Close file to splash  Ctrl+Q         Quit to OS      ',
-  '    Ctrl+K           Help / Solidify block Ctrl+P         Plugins pop-up  ',
-  '    Ctrl+Z           Plugin Manager        Ctrl+Y         Beautify text   ',
+  '    Ctrl+O           Open file screen        Ctrl+S          ' +
+    'Save file screen',
+  '    Ctrl+W           Close file to splash    Ctrl+Q          Quit to OS',
+  '    Ctrl+K           Help / Solidify block   Ctrl+P          Plugins pop-up',
+  '    Ctrl+Z           Plugin Manager          Ctrl+Y          Beautify text',
   '  NAVIGATION & SEARCH:                                                  ',
-  '    Arrow Keys       Move cursor           Ctrl+A / Home  Start of line   ',
-  '    Ctrl+U / PgUp    Page Up               Ctrl+E / End   End of line     ',
-  '    Ctrl+V / PgDn    Page Down             Ctrl+T / ^Home Top of file     ',
-  '    Ctrl+L           Goto line number      Ctrl+G / ^End  Bottom of file  ',
-  '    Ctrl+F           Find text             Ctrl+N         Find next       ',
-  '    Ctrl+R           Search and Replace    Ctrl+I / Tab   Toggle find case',
+  '    Arrow Keys       Move Up/Down/Left/Right Ctrl+A / Home   Start of line',
+  '    Ctrl+U / PgUp    Page Up                 Ctrl+E / End    End of line',
+  '    Ctrl+V / PgDn    Page Down               Ctrl+T / ^Home  Top of file',
+  '    Ctrl+L           Goto line number        Ctrl+G / ^End   Bottom of file',
+  '    Ctrl+F           Find text               Ctrl+N          Find next',
+  '    Ctrl+R           Search and Replace      Ctrl+I / Tab    ' +
+    'Toggle find case',
   '  EDITING & BLOCK:                                                      ',
-  '    Insert           Toggle Insert/Ovr     Enter          New line / Lock ',
-  '    ASCII 32..126    Insert/Overwrite text Backspace      Delete left/join',
-  '    Delete / Ctrl+D  Delete char or block  Ctrl+B         Start/Toggle blk',
-  '    Ctrl+C / Ctrl+X  Copy / Move block     ESC            Clear block     ',
+  '    Insert           Toggle Insert/Overwrite Enter           ' +
+    'New line / Lock',
+  '    ASCII 32..126    Insert/Overwrite text   Backspace       ' +
+    'Delete left / join',
+  '    Delete / Ctrl+D  Delete char or block    Ctrl+B          ' +
+    'Start/Toggle block',
+  '    Ctrl+C / Ctrl+X  Copy / Move block       ESC             Clear block',
   '------------------------------------------------------------------------',
   '                          Press any key to continue                     '
   );
@@ -661,7 +666,7 @@ begin
   prevSplash := GetIsSplashScreen;
   SetIsSplashScreen(1);
   HalConsoleSetCursorVis(0);
-  RenderCenteredTextBlock(HELP_LINES, 72);
+  RenderCenteredTextBlock(HELP_LINES, 78);
 
   while HalKeyboardGetKey = 0 do ;
   SetIsSplashScreen(prevSplash);

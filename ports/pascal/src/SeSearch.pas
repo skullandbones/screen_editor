@@ -199,11 +199,6 @@ begin
   HalConsoleLocate(top + 3, left + 1 + descPad);
   HalConsolePuts(desc);
 
-  footer := '[Enter]=Find   [Tab]=Toggle Case   [ESC]=Cancel';
-  fPad := (innerW - Length(footer)) div 2;
-  HalConsoleLocate(top + 5, left + 1 + fPad);
-  HalConsolePuts(footer);
-
   blkText := GetSelectedBlockText;
   if blkText <> '' then
   begin
@@ -217,8 +212,15 @@ begin
     SetLength(buf, 63);
   cursorPos := Length(buf);
 
-  HalConsoleSetCursorVis(1);
   DrawFindField(top, left, buf, cursorPos, maxVis);
+
+  footer := '[Enter]=Find   [Tab]=Toggle Case   [ESC]=Cancel';
+  fPad := (innerW - Length(footer)) div 2;
+  HalConsoleLocate(top + 5, left + 1 + fPad);
+  HalConsolePuts(footer);
+
+  HalConsoleLocate(top + 4, left + 14 + cursorPos);
+  HalConsoleSetCursorVis(1);
 
   repeat
     k := HalKeyboardGetKey;
