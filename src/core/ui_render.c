@@ -755,34 +755,66 @@ static const char s_press_any_key[] =
 static const char s_eq[] = "=";
 static const char s_dash[] = "-";
 
+#ifdef __CPM__
+static const char *s_help_lines[22] = {
+  s_eq,
+  "                               EDITOR MODE KEYS",
+  s_eq,
+  " FILE:",
+  "    Ctrl+O: Open File Ctrl+S: Save",
+  "    Ctrl+W: Close  Ctrl+Q: Quit",
+  "    Ctrl+K: Help   Ctrl+P: Plugins",
+  "    Ctrl+Z Plugin Manager Ctrl+Y Beautify text",
+  " NAV & SEARCH:",
+  "    Arrows Ctrl+A / Home: Start",
+  "    Ctrl+U / PgUp Ctrl+E / End",
+  "    Ctrl+V / PgDn Ctrl+T: Top",
+  "    Ctrl+L: Line  Ctrl+G: End",
+  "    Ctrl+F: Find  Ctrl+N: Next",
+  "    Ctrl+R: Repl  Ctrl+I: Case",
+  " EDIT & BLOCK:",
+  "    Ins: Insert   New line / Lock",
+  "    Delete / Ctrl+D  Ctrl+B: Blk",
+  "    Ctrl+C / Ctrl+X Copy / Move block",
+  "",
+  s_dash,
+  s_press_any_key
+};
+#else
 static const char *s_help_lines[22] = {
     s_eq,
     "                               EDITOR MODE KEYS",
     s_eq,
     "  FILE & SYSTEM:",
-    "    Ctrl+O           Open file screen        Ctrl+S          Save file screen",
-#ifdef __CPM__
-    "    Ctrl+W           Close file to splash    Ctrl+Q          Quit to CP/M",
-#else
+    "    Ctrl+O           Open file screen        Ctrl+S          "
+    "Save file screen",
     "    Ctrl+W           Close file to splash    Ctrl+Q          Quit to OS",
-#endif
-    "    Ctrl+K           Help / Solidify block   Ctrl+P          Plugins pop-up",
-    "    Ctrl+Z           Plugin Manager          Ctrl+Y          Beautify text",
+    "    Ctrl+K           Help / Solidify block   Ctrl+P          "
+    "Plugins pop-up",
+    "    Ctrl+Z           Plugin Manager          Ctrl+Y          "
+    "Beautify text",
     "  NAVIGATION & SEARCH:",
-    "    Arrow Keys       Move Up/Down/Left/Right Ctrl+A / Home   Start of line",
+    "    Arrow Keys       Move Up/Down/Left/Right Ctrl+A / Home   "
+    "Start of line",
     "    Ctrl+U / PgUp    Page Up                 Ctrl+E / End    End of line",
     "    Ctrl+V / PgDn    Page Down               Ctrl+T / ^Home  Top of file",
-    "    Ctrl+L           Goto line number        Ctrl+G / ^End   Bottom of file",
+    "    Ctrl+L           Goto line number        Ctrl+G / ^End   "
+    "Bottom of file",
     "    Ctrl+F           Find text               Ctrl+N          Find next",
-    "    Ctrl+R           Search and Replace      Ctrl+I / Tab    Toggle find case",
+    "    Ctrl+R           Search and Replace      Ctrl+I / Tab    "
+    "Toggle find case",
     "  EDITING & BLOCK:",
-    "    Insert           Toggle Insert/Overwrite Enter           New line / Lock",
-    "    ASCII 32..126    Insert/Overwrite text   Backspace       Delete left / join",
-    "    Delete / Ctrl+D  Delete char or block    Ctrl+B          Start/Toggle block",
+    "    Insert           Toggle Insert/Overwrite Enter           "
+    "New line / Lock",
+    "    ASCII 32..126    Insert/Overwrite text   Backspace       "
+    "Delete left / join",
+    "    Delete / Ctrl+D  Delete char or block    Ctrl+B          "
+    "Start/Toggle block",
     "    Ctrl+C / Ctrl+X  Copy / Move block       ESC             Clear block",
     s_dash,
     s_press_any_key
 };
+#endif
 
 static const char *s_about_lines[9] = {
     "               SE - Screen Editor",
@@ -831,6 +863,50 @@ void show_about_screen(void)
     show_tier1_screen(s_about_lines, 9, 48, PLUG_CTX_ABOUT);
 }
 
+#ifdef __CPM__
+static const char *s_cfg_lines[11] = {
+    "SE - Configuration Manager",
+    "",
+    NULL,
+    "",
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    "",
+    "[1-5]=Toggle Option  [S]=Save Config  [ESC]=Exit"
+};
+
+static void render_config_content(void)
+{
+    s_cfg_lines[2] = s_cfg_saved_flag ?
+        "Config Status: Saved to local drive" :
+        (g_config_loaded ?
+         "Config Status: Loaded from SE.CFG" :
+         "Config Status: Defaults");
+    s_cfg_lines[4] = (g_config.screen_mode == MODE_120X40) ?
+        "1. Screen Geometry  : 120x40" :
+        "1. Screen Geometry  : 80x24";
+    s_cfg_lines[5] = (g_config.ramdrive_mode == RAMDRV_MODE_ENABLED) ?
+        "2. RAM Drive Mode   : Overwrite" :
+        ((g_config.ramdrive_mode == RAMDRV_MODE_HIBERNATE) ?
+         "2. RAM Drive Mode   : Hibernate" :
+         "2. RAM Drive Mode   : Protected");
+    s_cfg_lines[6] = (g_config.lines_mode == 1) ?
+        "3. Max Doc Lines    : [32K (32,768 Lines)]" :
+        "3. Max Doc Lines    : [16K (16,384 Lines)]";
+    s_cfg_lines[7] = (g_config.tab_width == 8) ?
+        "4. Tab Width        : 8" :
+        "4. Tab Width        : 4";
+    s_cfg_lines[8] = (g_config.plugin_mode == PLUGIN_MODE_ONDEMAND) ?
+        "5. Plugin Manager   : Demand" :
+        ((g_config.plugin_mode == PLUGIN_MODE_DISABLED) ?
+         "5. Plugin Manager   : Disabled" :
+         "5. Plugin Manager   : Autoload");
+    render_tier1_workspace_screen(s_cfg_lines, 11, 48);
+}
+#else
 static char s_cfg_line_bufs[11][80];
 static const char *s_cfg_lines[11];
 
@@ -914,6 +990,8 @@ static void render_config_content(void)
     render_tier1_workspace_screen(s_cfg_lines, 11,
         (g_active_cols > 2) ? (uint8_t)(g_active_cols - 2) : 78);
 }
+
+#endif
 
 void show_config_screen(void)
 {

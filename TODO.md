@@ -4573,7 +4573,7 @@ have been resolved and archived.
 - **Core Technology**: Portable C core modules (`src/core/*.c`), CP/M Hardware
   Abstraction Layer (`src/hal/cpm/`), z88dk cross-compiler toolchain (`+cpm`).
 - **Build Target**: `make sec-cpm` (or `make SEC.COM`).
-- **Status**: Complete / 0 Defects Open (Bugs 2.8.1–2.8.6, 2.8.8–2.8.64
+- **Status**: Complete / 0 Defects Open (Bugs 2.8.1–2.8.6, 2.8.8–2.8.78
   Resolved; Bug 2.8.7 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md & SE.COM Parity)**:
   - [x] **Bug 2.8.1: Full-Screen Redraw on Keystrokes in Directory Browser**:
@@ -6052,6 +6052,20 @@ have been resolved and archived.
       `.data` so they reside safely at lower memory addresses, completely
       immune to stack frame collisions while preserving CCP (`0xD000`). All 17
       steps of `test_screen_tour.py --sec` achieve 100% golden parity.
+  - [x] **Bug 2.8.78: Restore CCP Headroom via CP/M Render Guards**:
+    - *Reference*: `src/core/ui_render.c`, `check_ccp.py`,
+      `docs/bug_reports/BUG_2_8_78_CPM_CCP_HEADROOM_RESTORATION.md`.
+    - *Issue*: Following the integration of upstream commits `e2240cc` and
+      `2b6ac3b`, `SEC.COM` memory top (`BSS_END`) expanded to `0xD9E7`,
+      penetrating 2,535 bytes into CP/M CCP (`0xD000`). Upstream additions
+      of dynamic `s_cfg_line_bufs[11][80]` (880 B BSS) and full-width 22-line
+      Help strings inflated the `.bss`, `.text`, and `.rodata` segments.
+    - *Resolution*: Gate dynamic configuration buffer allocation and full-width
+      Help strings under `#ifndef __CPM__` in `src/core/ui_render.c`, retaining
+      compact static tables for the CP/M target. Restores positive CCP headroom
+      (+116 bytes, `BSS_END = 0xCF8C <= 0xD000`). Verified via `check_ccp.py`,
+      `tests/test_sec_config_layout.py`, and 17/17 steps in
+      `test_screen_tour.py --sec`.
 
 ### 2.9 Profile 9: Linux Native Pascal Profile (`ports/pascal/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
