@@ -194,6 +194,10 @@ How:
        `se-a68`), agents MUST execute `tests/test_shell_terminal_restore.py`
        against every affected variant (e.g.
        `python3 tests/test_shell_terminal_restore.py --<variant>`).
+     - Prior to running `tests/test_shell_terminal_restore.py`, agents MUST
+       perform `make clean` and a fresh build of the SE variant (e.g.
+       `make clean && make <variant>`) to ensure validation runs against a
+       freshly produced binary or launcher.
      - Every affected variant must pass 100% cleanly without leaving terminal
        echo disabled, leaving raw non-blocking modes active, or corrupting
        subsequent shell commands. Broken SE variants MUST NOT be merged to
