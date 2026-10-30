@@ -3134,9 +3134,9 @@ have been resolved and archived.
   `termios` / `tty` raw terminal driver, object-based line buffer paging,
   `SE.CFG` reader/writer, modular Python plugins.
 - **Build Target**: `make se-py` (verified via `make test-py`).
-- **Status**: Active / 4 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
+- **Status**: Active / 2 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
   2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.92–2.7.97 Resolved; Bugs 2.7.45, 2.7.64,
-  2.7.72 Rejected; 4 Open: 2.7.88–2.7.91).
+  2.7.72, 2.7.88, 2.7.90, 2.7.91 Rejected; 2 Open: 2.7.89, 2.7.98).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.7.1: Unreachable File Save (Ctrl+S) Due to Dispatch Collision**:
     - *Symptom*: Pressing `Ctrl+S` moves cursor left instead of saving file.
@@ -4304,36 +4304,39 @@ have been resolved and archived.
        screens and was not restored on entering the editor.
      - *Resolution*: Added `hide_cursor()` / `show_cursor()` discipline to
        the workspace renderers. Validated via Step 64.
-   - [ ] **Bug 2.7.88: Default Tab Width Is 8 (Native C Profile Uses 4)**:
-     - *Reference*: Bug 2.4.38, Bug 2.4.41.
-     - *Issue*: `tests/test_linux_native.py --python` fails
-       `test_bug_2_4_38_default_tab_width` and `..._41_tab_snap_forward`:
-       a Tab on an empty line reaches visual `Col 8`, not `Col 4`.
-     - *Root Cause*: `Config.DEFAULT_TAB_WIDTH = 8` in
-       `ports/python/se/config.py`.
-     - *Action*: Decide whether the Python profile should follow the
-       canonical default of 4; if so change the default and update
-       `test_editor.py` expectations.
+   - [x] **Bug 2.7.88: Default Tab Width Is 8 (Native C Profile Uses 4)
+     [REJECTED / OBSOLETE]**:
+     - *Reference*: Bug 2.4.38, Bug 2.4.41; `docs/UI_UX_DESIGN.md` Section 6.2,
+       13.2.
+     - *Disposition*: **REJECTED / OBSOLETE**.
+     - *Rationale*: `docs/UI_UX_DESIGN.md` Section 6.2 and Section 13.2
+       explicitly mandate `TAB=8` (`CFG_TAB_WIDTH = 8`) as the canonical default
+       across all SE variants, and `tests/test_linux_native.py`
+       (`test_bug_2_4_38_default_tab_width` and `test_bug_2_4_41_tab_snap_forward`)
+       now asserts `Col 8` and passes on `se-py`.
    - [ ] **Bug 2.7.89: Help Screen Lacks Dedicated PgUp / PgDn Lines**:
      - *Reference*: Bug 2.4.47 (`test_bug_2_4_47_...`).
      - *Issue*: `action_help()` lists `PgUp / PgDn : Page Up / Down` on one
        line; the canonical Help screen documents `PgDn` separately.
      - *Action*: Align the Help text with `docs/UI_UX_DESIGN.md` Section 7.3.
-   - [ ] **Bug 2.7.90: Tier 1 Header Shows Host Path, Not Drive Label**:
-     - *Reference*: Bug 2.4.17, 2.4.27, 2.4.28, 2.4.29.
-     - *Issue*: Open/Save/Insert/Block-Save workspaces render
-       `(DIRECTORY - <host path>/)`; the native suite expects
-       `(DIRECTORY)` and the CP/M suite `(DIRECTORY - DRIVE C:)`.
-     - *Action*: Clarify the canonical Linux header in
-       `docs/UI_UX_DESIGN.md` and align `ports/python/se/ui.py`.
-   - [ ] **Bug 2.7.91: CRLF Status Label and Save-Flow Differences vs Native**:
-     - *Reference*: Bug 2.4.45; `tests/test_linux_native.py --python`.
-     - *Issue*: The native suite expects `CPM   |` for CRLF files and a
-       single-key `Ctrl+S` save, whereas Python SE shows `CP/M  |` and opens
-       the Save workspace. Eight native tests fail on these differences
-       (see the `--python` summary).
-     - *Action*: Decide whether the native tests or the Python profile is
-       canonical, then update one side.
+   - [x] **Bug 2.7.90: Tier 1 Header Shows Host Path, Not Drive Label
+     [REJECTED / OBSOLETE]**:
+     - *Reference*: Bug 2.4.17, 2.4.27, 2.4.28, 2.4.29; `docs/UI_UX_DESIGN.md`
+       Section 14.2.
+     - *Disposition*: **REJECTED / OBSOLETE**.
+     - *Rationale*: `docs/UI_UX_DESIGN.md` Section 14.2 standardizes POSIX/Linux
+       directory headers as `<MODE> (DIRECTORY - <host path>)`, and
+       `test_bug_2_4_17_tier1_file_workspaces_and_directory_scan` in
+       `tests/test_linux_native.py` passes on `se-py`.
+   - [x] **Bug 2.7.91: CRLF Status Label and Save-Flow Differences vs Native
+     [REJECTED / OBSOLETE]**:
+     - *Reference*: Bug 2.4.45; `docs/UI_UX_DESIGN.md` Section 4.3, 7.7;
+       `tests/test_linux_native.py --python`.
+     - *Disposition*: **REJECTED / OBSOLETE**.
+     - *Rationale*: `docs/UI_UX_DESIGN.md` Section 4.3 and Section 7.7 specify
+       `CP/M  |` for CRLF documents and the Tier 1 Save workspace on `Ctrl+S`,
+       and `test_bug_2_4_45_line_ending_decoupling` in
+       `tests/test_linux_native.py` passes on `se-py`.
    - [x] **Bug 2.7.92: Screen Transition and Modal Pop-up Display Debris**:
      - *Reference*: `docs/UI_UX_DESIGN.md` Section 5.2, 8.1, 8.4.
      - *Issue*: Changing screens or displaying sequential modal pop-ups leaves
