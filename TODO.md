@@ -9,7 +9,8 @@ tasks have been archived.
 ## 1. Tooling & Environment Enhancements
 
 ### 1.1 Documentation Backlog (Assigned to Agent agy6)
-- [ ] **Enhance UI_UX_DESIGN.md for Workspace Centering & Directory Standards**:
+- [x] **Enhance UI_UX_DESIGN.md for Workspace Centering & Directory
+  Standards [RESOLVED]**:
   - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 7.9, 11, 12, 14.2.
   - *Context*: Implementation of `se-ada` (and earlier profiles) introduced
     Tier 1 directory browser regressions (top-justified rendering at Row 1,
@@ -37,6 +38,10 @@ tasks have been archived.
        contains only margin tilde `~`), double-rule framing, and cursor
        coordinates, preventing regression escapes from simple substring
        checks.
+  - *Resolution*: Updated `docs/UI_UX_DESIGN.md`: added Anti-Pattern 11 in
+    Section 11; specified subdirectory discovery, trailing slash, and
+    parent traversal standards in Section 7.9 and Section 14.2; and codified
+    the 2D character grid parsing verification protocol in Section 12.1.
 
 ---
 
