@@ -18,55 +18,79 @@ BOOL g resize pending := FALSE;
 INT cached native rows := 24;
 INT cached native cols := 80;
 
+INT out buf cap = 8192;
+[1:out buf cap] CHAR g out buf;
+INT g out len := 0;
+
+PROC hal console flush = VOID: (
+  IF g out len > 0 THEN
+    print(g out buf[1:g out len]);
+    g out len := 0
+  FI
+);
+
+PROC hal console putc = (CHAR c) VOID: (
+  IF g out len >= out buf cap THEN
+    hal console flush
+  FI;
+  g out len +:= 1;
+  g out buf[g out len] := c
+);
+
+PROC hal console puts = (STRING s) VOID: (
+  INT slen = UPB s;
+  FOR i FROM 1 TO slen DO
+    IF g out len >= out buf cap THEN
+      hal console flush
+    FI;
+    g out len +:= 1;
+    g out buf[g out len] := s[i]
+  OD
+);
+
 PROC hal console init = VOID: (
-  print((esc, "[0m", esc, "[?25h", esc, "[2J", esc, "[H"))
+  hal console puts(esc + "[0m" + esc + "[?25h" + esc + "[2J" + esc + "[H");
+  hal console flush
 );
 
 PROC hal console cleanup = VOID: (
-  print((esc, "[0m", esc, "[?25h", esc, "[2J", esc, "[H",
-         REPR 13, REPR 10, "Exiting SE. Returned to OS prompt.",
+  hal console puts(esc + "[0m" + esc + "[?25h" + esc + "[2J" + esc + "[H");
+  hal console flush;
+  print((REPR 13, REPR 10, "Exiting SE. Returned to OS prompt.",
          REPR 13, REPR 10))
 );
 
 PROC hal console clear = VOID: (
-  print((esc, "[2J", esc, "[H"))
+  hal console puts(esc + "[2J" + esc + "[H")
 );
 
 PROC hal console clear eol = VOID: (
-  print((esc, "[K"))
+  hal console puts(esc + "[K")
 );
 
 PROC hal console locate = (INT r, INT c) VOID: (
-  print((esc, "[", whole(r, 0), ";", whole(c, 0), "H"))
+  hal console puts(esc + "[" + whole(r, 0) + ";" + whole(c, 0) + "H")
 );
 
 PROC hal console set attr = (INT attr) VOID: (
   IF attr = attr inverse THEN
-    print((esc, "[7m"))
+    hal console puts(esc + "[7m")
   ELIF attr = attr dim THEN
-    print((esc, "[2m"))
+    hal console puts(esc + "[2m")
   ELIF attr = attr bold THEN
-    print((esc, "[1m"))
+    hal console puts(esc + "[1m")
   ELSE
-    print((esc, "[0m"))
+    hal console puts(esc + "[0m")
   FI
 );
 
 PROC hal console set cursor vis = (INT vis) VOID: (
   IF vis = 0 THEN
-    print((esc, "[?25l"))
+    hal console puts(esc + "[?25l")
   ELSE
-    print((esc, "[?25h"))
+    hal console puts(esc + "[?25h")
   FI
 );
-
-PROC hal console flush = VOID: (
-  # Genie flushes upon newline or buffer boundary; noop #
-  EMPTY
-);
-
-PROC hal console putc = (CHAR c) VOID: print(c);
-PROC hal console puts = (STRING s) VOID: print(s);
 
 PROC hal console get native size = (REF INT r, REF INT c) VOID: (
   STRING env lines = getenv("LINES");
@@ -210,6 +234,7 @@ PROC drain csi sequence = VOID: (
 );
 
 PROC hal keyboard get key = INT: (
+  hal console flush;
   INT b0 := 0;
   WHILE b0 = 0 DO
     b0 := get raw byte

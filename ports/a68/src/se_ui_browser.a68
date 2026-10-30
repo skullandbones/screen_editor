@@ -82,16 +82,30 @@ PROC scan filtered files = (STRING dir, STRING pat) [] STRING: (
     FI
   OD;
 
-  # Alphabetical sort #
-  FOR i FROM 1 TO count - 1 DO
-    FOR j FROM i + 1 TO count DO
-      IF filtered[i] > filtered[j] THEN
-        STRING tmp = filtered[i];
-        filtered[i] := filtered[j];
-        filtered[j] := tmp
-      FI
-    OD
-  OD;
+  # Alphabetical sort via Quicksort (O(N log N)) #
+  PROC qsort = (REF [] STRING arr, INT low, INT high) VOID: (
+    IF low < high THEN
+      INT i := low, j := high;
+      STRING pivot = arr[(low + high) % 2];
+      WHILE i <= j DO
+        WHILE arr[i] < pivot DO i +:= 1 OD;
+        WHILE arr[j] > pivot DO j -:= 1 OD;
+        IF i <= j THEN
+          STRING tmp = arr[i];
+          arr[i] := arr[j];
+          arr[j] := tmp;
+          i +:= 1;
+          j -:= 1
+        FI
+      OD;
+      IF low < j THEN qsort(arr, low, j) FI;
+      IF i < high THEN qsort(arr, i, high) FI
+    FI
+  );
+
+  IF count > 1 THEN
+    qsort(filtered, 1, count)
+  FI;
 
   filtered
 );
@@ -132,9 +146,7 @@ PROC draw rule = (INT row, CHAR ch, INT cols) VOID: (
   INT rule w = (cols > 2 | cols - 2 | 78);
   hal console locate(row, 1);
   hal console putc("~");
-  FOR i FROM 1 TO rule w DO
-    hal console putc(ch)
-  OD;
+  IF rule w > 0 THEN hal console puts(rule w * ch) FI;
   hal console clear eol
 );
 
@@ -179,6 +191,32 @@ PROC ui browser workspace = (INT b mode) STRING: (
   IF title pad < 1 THEN title pad := 1 FI;
 
   INT prompt row := 0;
+  INT format row := 0;
+
+  PROC render single cell = (INT idx, BOOL is focused) VOID: (
+    IF idx >= 0 AND idx < UPB files THEN
+      INT page = idx % page items;
+      IF page = cur page THEN
+        INT page idx = idx - page * page items;
+        INT gr = page idx % grid cols;
+        INT gc = page idx MOD grid cols;
+        INT r = 3 + gr;
+        INT c = left pad + 4 + gc * grid cell w;
+        STRING nm = files[idx + 1];
+        STRING f trunc := nm;
+        IF UPB f trunc > grid cell w THEN
+          f trunc := f trunc[1:grid cell w]
+        FI;
+        IF UPB f trunc < grid cell w THEN
+          f trunc +:= (grid cell w - UPB f trunc) * " "
+        FI;
+        hal console locate(r, c);
+        IF is focused THEN hal console set attr(attr inverse) FI;
+        hal console puts(f trunc);
+        IF is focused THEN hal console set attr(attr normal) FI
+      FI
+    FI
+  );
 
   WHILE in browser DO
     INT matched count = UPB files;
@@ -198,8 +236,8 @@ PROC ui browser workspace = (INT b mode) STRING: (
       cur row +:= 1;
       hal console locate(cur row, 1);
       hal console putc("~");
-      FOR i FROM 1 TO left pad DO hal console putc(" ") OD;
-      FOR i FROM 1 TO title pad DO hal console putc(" ") OD;
+      IF left pad > 0 THEN hal console puts(left pad * " ") FI;
+      IF title pad > 0 THEN hal console puts(title pad * " ") FI;
       hal console puts(title str);
 
       # Row 2: Double rule #
@@ -212,7 +250,7 @@ PROC ui browser workspace = (INT b mode) STRING: (
         cur row +:= 1;
         hal console locate(cur row, 1);
         hal console putc("~");
-        FOR i FROM 1 TO left pad DO hal console putc(" ") OD;
+        IF left pad > 0 THEN hal console puts(left pad * " ") FI;
         hal console puts("  ");
         FOR gc FROM 0 TO grid cols - 1 DO
           INT idx = page start + gr * grid cols + gc;
@@ -225,9 +263,9 @@ PROC ui browser workspace = (INT b mode) STRING: (
             IF UPB f trunc > grid cell w THEN
               f trunc := f trunc[1:grid cell w]
             FI;
-            WHILE UPB f trunc < grid cell w DO
-              f trunc := f trunc + " "
-            OD;
+            IF UPB f trunc < grid cell w THEN
+              f trunc +:= (grid cell w - UPB f trunc) * " "
+            FI;
             hal console puts(f trunc);
             IF focus grid AND idx = grid sel THEN
               hal console set attr(attr normal)
@@ -245,7 +283,7 @@ PROC ui browser workspace = (INT b mode) STRING: (
         cur row +:= 1;
         hal console locate(cur row, 1);
         hal console putc("~");
-        FOR i FROM 1 TO left pad DO hal console putc(" ") OD;
+        IF left pad > 0 THEN hal console puts(left pad * " ") FI;
         hal console puts("  [Page " + whole(cur page + 1, 0) + "/" +
                          whole(total pages, 0) + "]  <PgUp>/<PgDn>=Page")
       FI;
@@ -254,9 +292,10 @@ PROC ui browser workspace = (INT b mode) STRING: (
       IF b mode = browser mode save OR
          b mode = browser mode save block THEN
         cur row +:= 1;
+        format row := cur row;
         hal console locate(cur row, 1);
         hal console putc("~");
-        FOR i FROM 1 TO left pad DO hal console putc(" ") OD;
+        IF left pad > 0 THEN hal console puts(left pad * " ") FI;
         STRING fmt lbl = (g file format = fmt cpm | "CP/M" | "Linux");
         hal console puts("  Format: [" + fmt lbl + "]   [^F]=Toggle Format")
       FI;
@@ -265,7 +304,7 @@ PROC ui browser workspace = (INT b mode) STRING: (
       cur row +:= 1;
       hal console locate(cur row, 1);
       hal console putc("~");
-      FOR i FROM 1 TO left pad DO hal console putc(" ") OD;
+      IF left pad > 0 THEN hal console puts(left pad * " ") FI;
       hal console puts("  [ESC]=Cancel  Enter [path/][pattern] to list " +
                        "(e.g. src/, *.c, *.txt)");
 
@@ -288,20 +327,22 @@ PROC ui browser workspace = (INT b mode) STRING: (
     # Render prompt input #
     hal console locate(prompt row, 1);
     hal console putc("~");
-    FOR i FROM 1 TO left pad DO hal console putc(" ") OD;
+    IF left pad > 0 THEN hal console puts(left pad * " ") FI;
     hal console puts("  " + prompt lbl + "[");
     IF NOT focus grid THEN
       hal console set attr(attr inverse)
     FI;
     INT scroll off := (input pos >= 20 | input pos - 20 + 1 | 0);
-    FOR i FROM 0 TO 19 DO
-      INT idx = scroll off + i + 1;
-      IF idx <= UPB input buf THEN
-        hal console putc(input buf[idx])
-      ELSE
-        hal console putc(" ")
-      FI
-    OD;
+    STRING disp str := "";
+    IF scroll off < UPB input buf THEN
+      INT avail = UPB input buf - scroll off;
+      INT take = (avail > 20 | 20 | avail);
+      disp str := input buf[scroll off + 1:scroll off + take]
+    FI;
+    IF UPB disp str < 20 THEN
+      disp str +:= (20 - UPB disp str) * " "
+    FI;
+    hal console puts(disp str);
     IF NOT focus grid THEN
       hal console set attr(attr normal)
     FI;
@@ -323,29 +364,72 @@ PROC ui browser workspace = (INT b mode) STRING: (
       ELIF (b mode = browser mode save OR
             b mode = browser mode save block) AND k = key ctrl f THEN
         g file format := (g file format = fmt cpm | fmt linux | fmt cpm);
-        need render := TRUE
+        IF format row > 0 THEN
+          hal console locate(format row, 1);
+          hal console putc("~");
+          IF left pad > 0 THEN hal console puts(left pad * " ") FI;
+          STRING fmt lbl = (g file format = fmt cpm | "CP/M" | "Linux");
+          hal console puts("  Format: [" + fmt lbl + "]   [^F]=Toggle Format");
+          render status bar
+        ELSE
+          need render := TRUE
+        FI
       ELIF k = key tab THEN
         focus grid := NOT focus grid;
-        need render := TRUE
+        render single cell(grid sel, focus grid)
       ELIF focus grid THEN
         IF k = key left THEN
-          IF grid sel > 0 THEN grid sel -:= 1 FI;
-          cur page := grid sel % page items;
-          need render := TRUE
+          IF grid sel > 0 THEN
+            INT old sel = grid sel;
+            grid sel -:= 1;
+            INT new page = grid sel % page items;
+            IF new page = cur page THEN
+              render single cell(old sel, FALSE);
+              render single cell(grid sel, TRUE)
+            ELSE
+              cur page := new page;
+              need render := TRUE
+            FI
+          FI
         ELIF k = key right THEN
-          IF grid sel + 1 < matched count THEN grid sel +:= 1 FI;
-          cur page := grid sel % page items;
-          need render := TRUE
+          IF grid sel + 1 < matched count THEN
+            INT old sel = grid sel;
+            grid sel +:= 1;
+            INT new page = grid sel % page items;
+            IF new page = cur page THEN
+              render single cell(old sel, FALSE);
+              render single cell(grid sel, TRUE)
+            ELSE
+              cur page := new page;
+              need render := TRUE
+            FI
+          FI
         ELIF k = key up THEN
-          IF grid sel >= grid cols THEN grid sel -:= grid cols FI;
-          cur page := grid sel % page items;
-          need render := TRUE
+          IF grid sel >= grid cols THEN
+            INT old sel = grid sel;
+            grid sel -:= grid cols;
+            INT new page = grid sel % page items;
+            IF new page = cur page THEN
+              render single cell(old sel, FALSE);
+              render single cell(grid sel, TRUE)
+            ELSE
+              cur page := new page;
+              need render := TRUE
+            FI
+          FI
         ELIF k = key down THEN
           IF grid sel + grid cols < matched count THEN
-            grid sel +:= grid cols
-          FI;
-          cur page := grid sel % page items;
-          need render := TRUE
+            INT old sel = grid sel;
+            grid sel +:= grid cols;
+            INT new page = grid sel % page items;
+            IF new page = cur page THEN
+              render single cell(old sel, FALSE);
+              render single cell(grid sel, TRUE)
+            ELSE
+              cur page := new page;
+              need render := TRUE
+            FI
+          FI
         ELIF k = key pgup THEN
           IF cur page > 0 THEN
             cur page -:= 1;

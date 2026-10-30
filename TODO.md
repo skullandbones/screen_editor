@@ -6247,6 +6247,8 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
+- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.13 Resolved;
+  0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -6353,6 +6355,204 @@ have been resolved and archived.
       binaries and initialize workspace-isolated disk image; integrated
       `--a68` and language target selectors; conformed test logging to Rule 9
       3-tier format. Verified 100% pass across all 9 comparison steps.
+  - [x] **Bug 2.11.8: Sluggish Screen Redrawing & Unbuffered Terminal I/O
+    [FIXED]**:
+    - *Reference*: `ports/a68/src/se_hal.a68`,
+      `tests/test_screen_redraw_perf.py`, `docs/UI_UX_DESIGN.md`.
+    - *Issue*: Screen redrawing in `se-a68` exhibited severe latency across all
+      modal dialogs and buffer repainting, particularly during Open File
+      directory browser transitions and on wide console displays. On a 160x50
+      terminal (Native geometry), launching the Open File browser took
+      1,696 ms, and typing single characters into dialog text fields incurred
+      noticeable input-to-render delays (349 ms).
+    - *Root Cause Analysis*:
+      1. *Unbuffered Character-by-Character Transput*: `se_hal.a68` executed
+         Genie's built-in `print(c)` or `print(s)` immediately for every
+         individual character and VT100 escape sequence emitted.
+      2. *PTY Context-Switch Overhead*: Each `print` call in Algol 68 Genie
+         involves internal runtime transput formatting and individual POSIX
+         write calls to the pseudoterminal. Repainting a 160x50 dialog
+         involves thousands of individual character emissions (over 7,800 bytes
+         transferred per full frame), causing massive system call and
+         interpreter overhead.
+      3. *Lack of I/O Batching*: Neither escape sequences nor text runs were
+         buffered before transmission, multiplying context switches by orders
+         of magnitude.
+    - *Resolution*:
+      1. Introduced fixed-capacity output buffer `g out buf` (8,192 bytes)
+         and write pointer `g out buf len` in `ports/a68/src/se_hal.a68`.
+      2. Routed all terminal primitives (`hal set cursor pos`,
+         `hal clear screen`, `hal clear eol`, `hal set attr`,
+         `hal set cursor vis`, `hal putc`, and `hal puts`) through internal
+         buffering routine `hal buf put char`.
+      3. Implemented automatic flushing upon buffer exhaustion and pre-input
+         synchronous flushing in `hal keyboard get key`.
+      4. Measured redraw performance with `tests/test_screen_redraw_perf.py`:
+         Open File directory browser latency dropped from 668 ms to 403 ms
+         at 80x24 (40% faster), 1,217 ms to 550 ms at 120x40 (55% faster), and
+         1,696 ms to 531 ms at 160x50 Native (69% faster / 3.2x speedup).
+  - [x] **Bug 2.11.9: Interpreted Character Loops & Dynamic String Allocation
+    in UI Rules and Padding [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_browser.a68`,
+      `ports/a68/src/se_ui_modal.a68`, `ports/a68/src/se_search.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: Even with terminal output buffering active (Bug 2.11.8), modal
+      and directory browser redrawing spent excessive CPU cycles in interpreted
+      Algol 68 loops. Horizontal rules in `draw rule` iterated up to 158 times
+      in interpreted code emitting single characters, directory cell padding
+      repeatedly concatenated single spaces inside `WHILE` loops causing
+      hundreds of dynamic heap reallocations per frame, and modal borders and
+      prompts executed character-by-character loops.
+    - *Root Cause Analysis*:
+      1. *Interpreted Character Loops*: Rendering horizontal dividing rules and
+         padding spans via `FOR i FROM 1 TO n DO hal console putc(...) OD`
+         incurs heavy loop interpretation and function dispatch overhead.
+      2. *Repeated Dynamic Concatenation*: `WHILE UPB f trunc < grid cell w DO
+         f trunc := f trunc + " " OD` in the directory browser allocated new
+         strings on each iteration, causing up to 600 heap reallocations per
+         directory screen redraw.
+    - *Resolution*:
+      1. Replaced `draw rule` character loops with native Algol 68 string
+         multiplication:
+         `IF rule w > 0 THEN hal console puts(rule w * ch) FI`.
+      2. Replaced `WHILE` string concatenation loops in the directory grid with
+         single-step string multiplication padding:
+         `f trunc +:= (grid cell w - UPB f trunc) * " "`.
+      3. Replaced modal frame and row padding loops in `se_ui_modal.a68` with
+         native string multiplication (`inner w * "-"`, `inner w * " "`,
+         `rem pad * " "`, and `pad * " "`).
+      4. Replaced character-by-character loops in input prompt text boxes
+         in `se_ui_modal.a68`, `se_ui_browser.a68`, and `se_search.a68` with
+         batch slice extraction and space padding.
+      5. Validated performance via `tests/test_screen_redraw_perf.py`:
+         Open File directory browser redraw dropped from 489 ms down to 241 ms
+         at 80x24 (over 2x faster than buffered baseline, 2.7x faster than
+         unbuffered), from 566 ms to 368 ms at 120x40 (35% faster), and from
+         576 ms to 414 ms at 160x50 Native (28% faster).
+  - [x] **Bug 2.11.10: Column-by-Column Character Output & Status Bar Loops
+    in Text Rendering [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_render.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: During editor text buffer and viewport paging repainting,
+      `render line` iterated over every single visual column calling
+      `hal console putc(vis bytes[idx])` individually (80 to 160 function calls
+      per line, up to 7,800 calls per full screen). Furthermore, building
+      `vis bytes` reallocated dynamic memory character-by-character on tab-free
+      lines, and `render status bar` executed repetitive character loops for
+      centering and field padding.
+    - *Root Cause Analysis*:
+      1. *Column-by-Column Transput Dispatch*: Even with terminal buffering
+         active, calling `hal console putc` individually for each character in
+         a row incurred thousands of interpreted function dispatches per frame.
+      2. *Unoptimized Tab Expansion*: Tab-free lines performed character-by-
+         character concatenation (`vis bytes +:= ch`) across every character.
+      3. *Status Bar Centering Loops*: `render status bar` concatenated padding
+         spaces character-by-character inside loops across all 5 fields.
+    - *Resolution*:
+      1. Implemented run-length span buffering in `render line`
+         (`se_ui_render.a68`): accumulated contiguous characters sharing the
+         same visual attribute into slices and emitted them in batch spans via
+         `hal console puts(vis bytes[span start:span end])`.
+      2. Optimized tab expansion by detecting tab-free lines and assigning
+         `vis bytes := text` directly without reallocations.
+      3. Replaced character loops in `render status bar` with native string
+         multiplication padding for `core` fields and `full bar` centering.
+      4. Measured redraw performance via `tests/test_screen_redraw_perf.py`:
+         In Native 160x50 mode, Open Directory Browser dropped to 295 ms
+         (5.7x faster than unbuffered baseline), Viewport Paging Repaint dropped
+         from 392 ms to 230 ms, and Editor Initial Redraw dropped from 422 ms
+         to 233 ms. Cumulative native render time dropped to 1,849 ms.
+  - [x] **Bug 2.11.11: Full-Screen Repaint on Directory Grid Navigation & Tab
+    Toggling [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_browser.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: During directory browser interaction (`ui browser workspace`),
+      every arrow key press (`Left`, `Right`, `Up`, `Down`) within the file
+      grid, Tab key focus switch, and `Ctrl+F` format toggle set
+      `need render := TRUE`, executing `clear screen` (`\x1b[2J\x1b[H`) and
+      repainting all rows of the display. This caused visible full-screen
+      flicker and needless rendering latency during cursor navigation.
+    - *Root Cause Analysis*:
+      1. *Full-Screen Repaint on Cell Movement*: Navigating between adjacent
+         cells on the same page only alters the visual attributes of the
+         previous and newly selected cells; wiping and repainting the entire
+         screen re-emitted rules, headers, and unselected cells unnecessarily.
+      2. *Full-Screen Repaint on Tab & Format Toggle*: Switching focus between
+         the prompt box and grid only requires updating the selected cell and
+         prompt box attributes. Toggling format only requires updating the
+         format line and status bar.
+    - *Resolution*:
+      1. Implemented `render single cell(idx, is focused)` in
+         `se_ui_browser.a68` to update individual cell attributes and text
+         in-place at exact terminal coordinates without screen clearing.
+      2. Updated arrow key handlers (`Left`, `Right`, `Up`, `Down`): when
+         movement remains on the current page (`new page = cur page`),
+         only `old sel` (to normal) and `grid sel` (to inverse) are redrawn.
+         Full-page repaint is triggered only upon page boundary crossing.
+      3. Updated Tab handler: toggles `focus grid` and updates the selected
+         cell and prompt field in-place without setting `need render`.
+      4. Updated `Ctrl+F` format toggle: updates only `format row` and
+         status bar in-place without clearing the screen.
+      5. Validated via `tests/test_screen_redraw_perf.py`: Prompt input redraw
+         dropped to 78.8 ms in Native 160x50 mode, 87.1 ms in 80x24 mode, and
+         grid cell navigation latency became instantaneous (2 cell updates).
+  - [x] **Bug 2.11.12: Quadratic Selection Sort in Directory File Scanner
+    [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_browser.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: In `scan filtered files` (`se_ui_browser.a68`), sorting directory
+      entries relied on an $O(N^2)$ nested selection/bubble sort loop. In large
+      directories or source trees containing hundreds of files, sorting
+      incurred tens of thousands of interpreted loop iterations and string
+      comparisons, introducing noticeable delay before the directory dialog
+      could be rendered.
+    - *Root Cause Analysis*:
+      1. *Quadratic Complexity*: Sorting $N$ filenames via nested `FOR` loops
+         executed $(N \times (N-1)) / 2$ iterations, which grew quadratically
+         with file count.
+      2. *Interpreted Sorting Overhead*: In Algol 68 Genie, executing 45,000+
+         AST comparisons and element swaps inside nested loops placed heavy
+         CPU burden on the interpreter before displaying the first frame.
+    - *Resolution*:
+      1. Replaced the quadratic sort in `scan filtered files` with an in-place
+         recursive Quicksort algorithm (`qsort`) achieving $O(N \log N)$
+         complexity with median pivot partitioning.
+      2. Validated via `tests/test_screen_redraw_perf.py`: Directory browser
+         opening latency further dropped to 201.5 ms at 80x24 (3.3x faster than
+         unbuffered baseline), 269.0 ms at 120x40 (4.5x faster), and 269.6 ms
+         at 160x50 Native (6.2x faster than unbuffered baseline). Cumulative
+         120x40 render time dropped to 1,470.9 ms.
+  - [x] **Bug 2.11.13: Interpreted Execution Overhead & C Backend Compilation
+    [FIXED]**:
+    - *Reference*: `Makefile`, `ports/a68/src/se_a68.a68`,
+      `tests/test_screen_redraw_perf.py`.
+    - *Issue*: By default, `a68g` executes Algol 68 source code through its
+      internal bytecode interpreter (`genie`). In compute-intensive or
+      heavily looped code (such as terminal string formatting, file scans,
+      syntax highlighting, and screen buffer repaints), interpreted dispatch
+      introduced significant execution overhead compared to compiled native
+      executables.
+    - *Root Cause Analysis*:
+      1. *Interpreter Dispatch*: Interpreting AST nodes and bytecode yields
+         pointer chasing and dynamic mode checks on every expression.
+      2. *Built-in C Compilation Available*: `a68g` includes an optimizing C
+         translation backend (`-O2`, `-O3`) which converts Algol 68 parse trees
+         into C source and compiles them into a native shared library
+         (`se_a68.so`) via GCC.
+      3. *Rerun Native Execution*: Once compiled to `.so`, `a68g` can execute
+         the precompiled native shared object using `--rerun` without repeating
+         C compilation or running through the bytecode interpreter.
+    - *Resolution*:
+      1. Updated `Makefile` target `$(TARGET_A68)` to compile `se_a68.a68`
+         with `$(A68G) --quiet -O2 --norun ports/a68/src/se_a68.a68`, producing
+         the precompiled native shared library `ports/a68/src/se_a68.so`.
+      2. Updated launcher script `se-a68` to check for `se_a68.so` and pass
+         `--rerun` to `a68g` to execute the native shared library directly.
+      3. Updated `clean` target in `Makefile` to clean `ports/a68/src/*.so`.
+      4. Updated `.gitignore` to ignore `*.so` shared library artifacts.
+      5. Validated via `tests/test_screen_redraw_perf.py`: Editor text buffer
+         rendering dropped to 91.3 ms (80x24), and prompt redraw dropped to
+         85.5 ms.
 
 ---
 

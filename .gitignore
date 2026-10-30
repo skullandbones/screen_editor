@@ -20,6 +20,7 @@ se-rs
 se-pas
 se-ada
 se-a68
+*.so
 .Random.seed
 *.ali
 ports/ada/build/
