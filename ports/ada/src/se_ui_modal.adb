@@ -290,6 +290,8 @@ package body Se_Ui_Modal is
             end if;
             return MODAL_RES_YES;
          end if;
+      elsif Res = MODAL_RES_NO then
+         Se_Buffer.G_File_Modified := 0;
       end if;
 
       return Res;
