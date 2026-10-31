@@ -223,10 +223,10 @@ PROC ui browser workspace = (INT b mode) STRING: (
     ELSE "OPEN FILE" FI;
 
   STRING prompt lbl =
-    IF b mode = browser mode save THEN "Enter filename to save: "
-    ELIF b mode = browser mode save block THEN "Save block as filename: "
-    ELIF b mode = browser mode insert THEN "Insert file at cursor:  "
-    ELSE "Enter filename to open: " FI;
+    IF b mode = browser mode save THEN "Enter filename to save:"
+    ELIF b mode = browser mode save block THEN "Save block as filename:"
+    ELIF b mode = browser mode insert THEN "Insert file at cursor:"
+    ELSE "Enter filename to open:" FI;
 
   STRING input buf := (b mode = browser mode save | g current filename | "");
   INT input pos := UPB input buf;
@@ -417,10 +417,15 @@ PROC ui browser workspace = (INT b mode) STRING: (
     hal console locate(prompt row, 1);
     hal console putc("~");
     IF left pad > 0 THEN hal console puts(left pad * " ") FI;
-    hal console puts("  " + prompt lbl + "[");
+    hal console puts("  ");
     IF NOT focus grid THEN
       hal console set attr(attr inverse)
     FI;
+    hal console puts(prompt lbl);
+    IF NOT focus grid THEN
+      hal console set attr(attr normal)
+    FI;
+    hal console puts(" [");
     INT scroll off := (input pos >= 20 | input pos - 20 + 1 | 0);
     STRING disp str := "";
     IF scroll off < UPB input buf THEN
@@ -432,9 +437,6 @@ PROC ui browser workspace = (INT b mode) STRING: (
       disp str +:= (20 - UPB disp str) * " "
     FI;
     hal console puts(disp str);
-    IF NOT focus grid THEN
-      hal console set attr(attr normal)
-    FI;
     hal console puts("]");
     IF focus grid THEN
       hal console puts("  [TAB]=Edit Name  [Enter]=OK")
@@ -446,7 +448,7 @@ PROC ui browser workspace = (INT b mode) STRING: (
     IF NOT focus grid THEN
       hal console set cursor vis(1);
       hal console locate(prompt row,
-        1 + left pad + 2 + UPB prompt lbl + 1 + (input pos - scroll off))
+        1 + left pad + 2 + UPB prompt lbl + 2 + (input pos - scroll off))
     ELSE
       hal console set cursor vis(0)
     FI;
