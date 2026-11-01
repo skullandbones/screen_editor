@@ -720,6 +720,7 @@ PRINT_STRING_BC:
 	LD	(IN_BOLD_STATE),A
 	LD	(IN_ITALIC_STATE),A
 	LD	(IN_INLINE_CODE),A
+	LD	(IN_LINK_STATE),A
 
 	LD	A,(MAX_LINE_COLS)
 	LD	E,A			; E = maximum display columns
@@ -758,18 +759,121 @@ PSBC_LOOP:
 	OR	A
 	JR	NZ,PSBC_EMIT_RAW
 
-	; Check for bold or italic: '*' or '_'
+	; Reload character
 	LD	A,(HL)
+
+	; Check for markdown link: '[' or ']'
+	CP	'['
+	JP	Z,PSBC_CHECK_LINK_OPEN
+	CP	']'
+	JP	Z,PSBC_CHECK_LINK_CLOSE
+
+	; Check for bold or italic: '*' or '_'
 	CP	'*'
-	JR	Z,PSBC_CHECK_STAR
+	JP	Z,PSBC_CHECK_STAR
+
+	; If inside link, treat '_' as literal character (e.g. filenames)
+	LD	A,(IN_LINK_STATE)
+	OR	A
+	JR	NZ,PSBC_EMIT_RAW
+
+	LD	A,(HL)
 	CP	'_'
-	JR	Z,PSBC_CHECK_UNDERSCORE
+	JP	Z,PSBC_CHECK_UNDERSCORE
 
 PSBC_EMIT_RAW:
+	LD	A,(HL)
 	CALL	CALL_HOST_PUTC
 	INC	HL
 	DEC	BC
 	DEC	E
+	JP	PSBC_LOOP
+
+PSBC_CHECK_LINK_OPEN:
+	; Check if we are already inside a link
+	LD	A,(IN_LINK_STATE)
+	OR	A
+	JP	NZ,PSBC_EMIT_RAW
+
+	; Scan ahead to verify valid [text](url) structure
+	CALL	SCAN_MARKDOWN_LINK
+	JP	NC,PSBC_EMIT_RAW	; Not a valid link -> emit literal '['
+
+	; Valid link! Engage underline for anchor text
+	PUSH	DE
+	LD	DE,STR_ANSI_UNDERLINE
+	CALL	CALL_HOST_PRINT
+	POP	DE
+	LD	A,1
+	LD	(IN_LINK_STATE),A
+	; Skip opening '['
+	INC	HL
+	DEC	BC
+	JP	PSBC_LOOP
+
+PSBC_CHECK_LINK_CLOSE:
+	; Check if we are inside a link
+	LD	A,(IN_LINK_STATE)
+	OR	A
+	JP	Z,PSBC_EMIT_RAW
+
+	; Inside link: check if next character is '('
+	LD	A,B
+	OR	A
+	JR	NZ,PCLC_CHECK_NEXT
+	LD	A,C
+	CP	2
+	JP	C,PSBC_EMIT_RAW
+
+PCLC_CHECK_NEXT:
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	'('
+	JP	NZ,PSBC_EMIT_RAW
+
+	; Closing anchor text reached! Turn off underline
+	PUSH	DE
+	LD	DE,STR_ANSI_RESET
+	CALL	CALL_HOST_PRINT
+	; Restore bold if active
+	LD	A,(IN_BOLD_STATE)
+	OR	A
+	JR	Z,PCLC_NO_RESTORE_BD
+	LD	DE,STR_ANSI_BOLD
+	CALL	CALL_HOST_PRINT
+PCLC_NO_RESTORE_BD:
+	POP	DE
+	XOR	A
+	LD	(IN_LINK_STATE),A
+
+	; Skip ']' and '('
+	INC	HL
+	INC	HL
+	DEC	BC
+	DEC	BC
+
+	; Skip URL contents up to ')'
+PSBC_SKIP_URL_LOOP:
+	LD	A,B
+	OR	C
+	JP	Z,PSBC_LINE_END
+	LD	A,(HL)
+	CP	13
+	JP	Z,PSBC_LINE_END
+	CP	10
+	JP	Z,PSBC_LINE_END
+	OR	A
+	JP	Z,PSBC_LINE_END
+	CP	')'
+	JR	Z,PSBC_URL_FOUND_END
+	INC	HL
+	DEC	BC
+	JR	PSBC_SKIP_URL_LOOP
+
+PSBC_URL_FOUND_END:
+	INC	HL			; Skip closing ')'
+	DEC	BC
 	JP	PSBC_LOOP
 
 PSBC_CHECK_STAR:
@@ -931,6 +1035,9 @@ PSBC_LINE_END:
 	LD	D,A
 	LD	A,(IN_INLINE_CODE)
 	OR	D
+	LD	D,A
+	LD	A,(IN_LINK_STATE)
+	OR	D
 	JR	Z,PSBC_DONE
 
 	PUSH	DE
@@ -942,6 +1049,7 @@ PSBC_LINE_END:
 	LD	(IN_BOLD_STATE),A
 	LD	(IN_ITALIC_STATE),A
 	LD	(IN_INLINE_CODE),A
+	LD	(IN_LINK_STATE),A
 
 PSBC_DONE:
 	RET
@@ -1071,6 +1179,98 @@ SCS_FOUND:
 	RET
 
 SCS_NOT_FOUND:
+	POP	DE
+	POP	BC
+	POP	HL
+	OR	A
+	RET
+
+;------------------------------------------------------------------------------
+; SCAN_MARKDOWN_LINK: Verify if HL points to valid markdown link [text](url)
+; Input: HL = pointer to '[', BC = remaining line length
+; Output: CY = 1 if valid link structure, CY = 0 if not
+; Preserves: HL, BC, DE
+;------------------------------------------------------------------------------
+SCAN_MARKDOWN_LINK:
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+
+	; Need at least 5 chars for "[](x)"
+	LD	A,B
+	OR	A
+	JR	NZ,SML_LEN_OK
+	LD	A,C
+	CP	5
+	JR	C,SML_FAIL
+
+SML_LEN_OK:
+	INC	HL			; Skip '['
+	DEC	BC
+
+	; 1. Search for closing ']'
+SML_FIND_CLOSE_BRACKET:
+	LD	A,B
+	OR	C
+	JR	Z,SML_FAIL
+	LD	A,(HL)
+	CP	13
+	JR	Z,SML_FAIL
+	CP	10
+	JR	Z,SML_FAIL
+	OR	A
+	JR	Z,SML_FAIL
+	CP	']'
+	JR	Z,SML_FOUND_BRACKET
+	INC	HL
+	DEC	BC
+	JR	SML_FIND_CLOSE_BRACKET
+
+SML_FOUND_BRACKET:
+	; Next char must be '('
+	; Need at least 2 chars remaining (for '(' and ')')
+	LD	A,B
+	OR	A
+	JR	NZ,SML_BRACKET_OK
+	LD	A,C
+	CP	2
+	JR	C,SML_FAIL
+
+SML_BRACKET_OK:
+	INC	HL
+	DEC	BC
+	LD	A,(HL)
+	CP	'('
+	JR	NZ,SML_FAIL
+
+	; 2. Search for closing ')'
+	INC	HL
+	DEC	BC
+SML_FIND_CLOSE_PAREN:
+	LD	A,B
+	OR	C
+	JR	Z,SML_FAIL
+	LD	A,(HL)
+	CP	13
+	JR	Z,SML_FAIL
+	CP	10
+	JR	Z,SML_FAIL
+	OR	A
+	JR	Z,SML_FAIL
+	CP	')'
+	JR	Z,SML_SUCCESS
+	INC	HL
+	DEC	BC
+	JR	SML_FIND_CLOSE_PAREN
+
+SML_SUCCESS:
+	POP	DE
+	POP	BC
+	POP	HL
+	SCF
+	RET
+
+SML_FAIL:
 	POP	DE
 	POP	BC
 	POP	HL
@@ -1737,5 +1937,6 @@ LEAD_ZERO_FLAG:		DB	0	; Leading zero suppression flag
 IN_BOLD_STATE:		DB	0	; 1 if inside **bold**
 IN_ITALIC_STATE:	DB	0	; 1 if inside *italic*
 IN_INLINE_CODE:		DB	0	; 1 if inside `code`
+IN_LINK_STATE:		DB	0	; 1 if inside [link]
 TEMP_DEC_BUF:		DS	8
 STATUS_BAR_BUF:		DS	82

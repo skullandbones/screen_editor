@@ -98,6 +98,8 @@ def main():
         b"\r\n",
         b"## Introduction\r\n",
         b"This markdown is rendered in **SE** screen editor.\r\n",
+        (b"See [docs/HARDWARE_COMPATIBILITY.md]"
+         b"(docs/HARDWARE_COMPATIBILITY.md).\r\n"),
         b"---\r\n",
         b"- First item\r\n",
         b"- Second item\r\n",
@@ -107,7 +109,7 @@ def main():
         b"RET\r\n",
         b"```\r\n",
     ]
-    for i in range(13, 36):
+    for i in range(14, 36):
         readme_lines.append(f"Paragraph line {i} content text.\r\n".encode())
     with open(readme_path, "wb") as f:
         f.writelines(readme_lines)
@@ -247,6 +249,12 @@ def main():
         )
         assert b"**SE**" not in out, (
             f"Literal ** markers not stripped: {out[-300:]}"
+        )
+        assert b"\x1b[4mdocs/HARDWARE_COMPATIBILITY.md\x1b[0m" in out, (
+            f"Link anchor text not underlined: {out[-300:]}"
+        )
+        assert b"[docs/HARDWARE_COMPATIBILITY.md]" not in out, (
+            f"Link brackets not stripped: {out[-300:]}"
         )
         drain_all(master)
         print("[+] Step 7: MARKDOWN reader mode active on screen.", flush=True)
