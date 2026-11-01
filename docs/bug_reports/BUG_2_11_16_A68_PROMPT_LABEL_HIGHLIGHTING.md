@@ -1,6 +1,6 @@
 # Bug Report: Bug 2.11.16 — Open Screen Inverted Prompt Label Defect
 
-**Status**: OPEN  
+**Status**: FIXED  
 **Component**: Linux Native Algol 68 (`ports/a68/src/se_ui_browser.a68`)  
 **Target Executable**: `./se-a68`  
 **Classification**: Visual & UI/UX Standards Defect  
@@ -55,14 +55,14 @@ hal console puts("]");
 
 ---
 
-## 3. Test Reproduction
+## 3. Resolution & Verification
 
-Run `tests/test_directory_navigation.py --a68`:
-```text
-[*] Running directory navigation test for Profile 11 (se-a68)...
-    [!] Profile 11 (se-a68) FAILED: Prompt label 'Enter filename to open:'
-        must be highlighted in inverse video (\x1b[7m):
-b'...\x1b[20;1H~  Enter filename to open: [\x1b[7m                    \x1b[0m]'
-```
-Assertion failure: Step 2d fails because `\x1b[7mEnter filename to open:`
-is not present, and `[\x1b[7m` is detected.
+1. Updated `ports/a68/src/se_ui_browser.a68` to wrap `prompt lbl` in
+   `hal console set attr(attr inverse)` / `hal console set attr(attr normal)`
+   when `focus grid = FALSE`.
+2. Emitted the bracketed input text field `[ ... ]` in standard normal video,
+   preserving hardware cursor visibility inside the field.
+3. Adjusted cursor locate column to account for the space between the prompt
+   label and `[`.
+4. Verified via `tests/test_directory_navigation.py --a68`: Step 2d passed!
+5. Verified shell restoration via `tests/test_shell_terminal_restore.py --a68`.

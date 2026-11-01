@@ -138,10 +138,10 @@ package body Se_Ui_Browser is
          else "SAVE BLOCK");
 
       Prompt_Lbl : constant String :=
-        (if Mode = BROWSER_MODE_OPEN then "Enter filename to open: "
-         elsif Mode = BROWSER_MODE_SAVE then "Enter filename to save: "
-         elsif Mode = BROWSER_MODE_INSERT then "Insert file at cursor:  "
-         else "Save block as filename: ");
+        (if Mode = BROWSER_MODE_OPEN then "Enter filename to open:"
+         elsif Mode = BROWSER_MODE_SAVE then "Enter filename to save:"
+         elsif Mode = BROWSER_MODE_INSERT then "Insert file at cursor:"
+         else "Save block as filename:");
 
       Input_Buf     : String (1 .. 256) := (others => ' ');
       Input_Len     : Natural := 0;
@@ -162,8 +162,9 @@ package body Se_Ui_Browser is
 
       Prev_Splash : constant Natural :=
         Se_Ui_Render.Get_Is_Splash_Screen;
-      Need_Scan   : Boolean := True;
-      Need_Render : Boolean := True;
+      Need_Scan          : Boolean := True;
+      Need_Render        : Boolean := True;
+      Need_Prompt_Render : Boolean := True;
       Page_Start  : Natural;
       Idx         : Natural;
       F_Trunc     : String (1 .. GRID_CELL_W);
@@ -469,55 +470,61 @@ package body Se_Ui_Browser is
 
             Se_Ui_Render.Render_Status_Bar;
             Need_Render := False;
+            Need_Prompt_Render := True;
          end if;
 
-         -- Render input prompt
-         Se_Hal.Hal_Console_Locate (Prompt_Row, 1);
-         Se_Hal.Hal_Console_Putc ('~');
-         for I in 1 .. Left_Pad loop Se_Hal.Hal_Console_Putc (' '); end loop;
-         Se_Hal.Hal_Console_Puts ("  " & Prompt_Lbl & "[");
-         if not Focus_Grid then
-            Se_Hal.Hal_Console_Set_Attr (Se_Hal.ATTR_INVERSE);
-         end if;
-         declare
-            Scroll_Off : Natural := 0;
-         begin
-            if Input_Pos >= 20 then
-               Scroll_Off := Input_Pos - 20 + 1;
+         if Need_Prompt_Render then
+            -- Render input prompt
+            Se_Hal.Hal_Console_Locate (Prompt_Row, 1);
+            Se_Hal.Hal_Console_Putc ('~');
+            for I in 1 .. Left_Pad loop Se_Hal.Hal_Console_Putc (' '); end loop;
+            Se_Hal.Hal_Console_Puts ("  ");
+            if not Focus_Grid then
+               Se_Hal.Hal_Console_Set_Attr (Se_Hal.ATTR_INVERSE);
             end if;
-            for I in 0 .. 19 loop
-               declare
-                  Idx : constant Natural := Scroll_Off + I + 1;
-               begin
-                  if Idx <= Input_Len then
-                     Se_Hal.Hal_Console_Putc (Input_Buf (Idx));
-                  else
-                     Se_Hal.Hal_Console_Putc (' ');
-                  end if;
-               end;
-            end loop;
+            Se_Hal.Hal_Console_Puts (Prompt_Lbl);
             if not Focus_Grid then
                Se_Hal.Hal_Console_Set_Attr (Se_Hal.ATTR_NORMAL);
             end if;
-            Se_Hal.Hal_Console_Puts ("]");
+            Se_Hal.Hal_Console_Puts (" [");
+            declare
+               Scroll_Off : Natural := 0;
+            begin
+               if Input_Pos >= 20 then
+                  Scroll_Off := Input_Pos - 20 + 1;
+               end if;
+               for I in 0 .. 19 loop
+                  declare
+                     Idx : constant Natural := Scroll_Off + I + 1;
+                  begin
+                     if Idx <= Input_Len then
+                        Se_Hal.Hal_Console_Putc (Input_Buf (Idx));
+                     else
+                        Se_Hal.Hal_Console_Putc (' ');
+                     end if;
+                  end;
+               end loop;
+               Se_Hal.Hal_Console_Puts ("]");
 
-            if Focus_Grid then
-               Se_Hal.Hal_Console_Puts ("  [TAB]=Edit Name  [Enter]=OK");
-            else
-               Se_Hal.Hal_Console_Puts ("  [TAB]=Select File");
-            end if;
-            Se_Hal.Hal_Console_Clear_Eol;
+               if Focus_Grid then
+                  Se_Hal.Hal_Console_Puts ("  [TAB]=Edit Name  [Enter]=OK");
+               else
+                  Se_Hal.Hal_Console_Puts ("  [TAB]=Select File");
+               end if;
+               Se_Hal.Hal_Console_Clear_Eol;
 
-            if not Focus_Grid then
-               Se_Hal.Hal_Console_Set_Cursor_Vis (1);
-               Se_Hal.Hal_Console_Locate
-                 (Prompt_Row,
-                  1 + Left_Pad + 2 + Prompt_Lbl'Length + 1 +
-                    (Input_Pos - Scroll_Off));
-            else
-               Se_Hal.Hal_Console_Set_Cursor_Vis (0);
-            end if;
-         end;
+               if not Focus_Grid then
+                  Se_Hal.Hal_Console_Set_Cursor_Vis (1);
+                  Se_Hal.Hal_Console_Locate
+                    (Prompt_Row,
+                     1 + Left_Pad + 2 + Prompt_Lbl'Length + 2 +
+                       (Input_Pos - Scroll_Off));
+               else
+                  Se_Hal.Hal_Console_Set_Cursor_Vis (0);
+               end if;
+            end;
+            Need_Prompt_Render := False;
+         end if;
 
          K := Se_Hal.Hal_Keyboard_Get_Key;
          if K /= 0 then
@@ -830,17 +837,23 @@ package body Se_Ui_Browser is
                      end;
                   end if;
                elsif K = Se_Config.KEY_LEFT then
-                  if Input_Pos > 0 then Input_Pos := Input_Pos - 1; end if;
+                  if Input_Pos > 0 then
+                     Input_Pos := Input_Pos - 1;
+                     Need_Prompt_Render := True;
+                  end if;
                elsif K = Se_Config.KEY_RIGHT then
                   if Input_Pos < Input_Len then
                      Input_Pos := Input_Pos + 1;
+                     Need_Prompt_Render := True;
                   end if;
                elsif K = Se_Config.KEY_HOME or else K = Se_Config.KEY_CTRL_A
                then
                   Input_Pos := 0;
+                  Need_Prompt_Render := True;
                elsif K = Se_Config.KEY_END or else K = Se_Config.KEY_CTRL_E
                then
                   Input_Pos := Input_Len;
+                  Need_Prompt_Render := True;
                elsif K = Se_Config.KEY_BS or else K = Se_Config.KEY_BS_ALT
                then
                   if Input_Pos > 0 then
@@ -849,6 +862,7 @@ package body Se_Ui_Browser is
                      end loop;
                      Input_Len := Input_Len - 1;
                      Input_Pos := Input_Pos - 1;
+                     Need_Prompt_Render := True;
                   end if;
                elsif K = Se_Config.KEY_DEL or else K = Se_Config.KEY_CTRL_D
                then
@@ -857,6 +871,7 @@ package body Se_Ui_Browser is
                         Input_Buf (I) := Input_Buf (I + 1);
                      end loop;
                      Input_Len := Input_Len - 1;
+                     Need_Prompt_Render := True;
                   end if;
                elsif K in 16#20# .. 16#7E# and then Input_Len < 255 then
                   for I in reverse Input_Pos + 1 .. Input_Len loop
@@ -865,6 +880,7 @@ package body Se_Ui_Browser is
                   Input_Buf (Input_Pos + 1) := Character'Val (K);
                   Input_Len := Input_Len + 1;
                   Input_Pos := Input_Pos + 1;
+                  Need_Prompt_Render := True;
                end if;
             end if;
          end if;

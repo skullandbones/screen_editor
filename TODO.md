@@ -6648,6 +6648,7 @@ have been resolved and archived.
   VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-ada` (produces `se-ada`, verified via
   `make test-ada` and `python3 tests/test_linux_native.py --ada`).
+- **Status**: Complete / 0 Open (All 5 Defects Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.10.1: Missing --ada Flag in 75-Step Headless Harness [FIXED]**:
     - *Reference*: `tests/test_editor_headless.py`.
@@ -6659,23 +6660,28 @@ have been resolved and archived.
       `se-ada` binary.
     - *Resolution*: Added `--ada` flag parsing and integrated `use_ada`
       execution routing into `test_editor_headless.py`.
-  - [ ] **Bug 2.10.2: Step 26 Directory Workspace Timeout / Failure [OPEN]**:
+  - [x] **Bug 2.10.2: Step 26 Directory Workspace Timeout / Failure [FIXED]**:
     - *Reference*: `tests/test_editor_headless.py` (lines 1203–1370),
-      `docs/UI_UX_DESIGN.md` Section 7.5, `ports/ada/src/se_ui_browser.adb`.
+      `docs/UI_UX_DESIGN.md` Section 7.5, `ports/ada/src/se_ui_browser.adb`,
+      `ports/ada/src/se_search.adb`, `ports/ada/src/se_ui_modal.adb`.
     - *Issue*: In the 75-step headless regression test suite executed via
       `python3 tests/test_editor_headless.py --ada`, Step 26 ("Testing Open File
-      (:o) with Directory Listing") stalls or times out during interactive
-      file open, in-field amendment, and ESC cancellation verification.
-    - *Root Cause*: `se_ui_browser.adb` formats directory browser header titles
-      as static strings (`OPEN FILE (DIRECTORY)`, `SAVE FILE (DIRECTORY)`)
-      omitting the canonical drive/path indicator (` - DRIVE C:` or host path).
-      Additionally, in-field handling of escape sequences (`PgUp` / `PgDn`)
-      while focused on the text input box and subsequent ESC cancellation back
-      to the splash landing require alignment with the headless harness.
-    - *Planned Resolution*: Update `se_ui_browser.adb` to include canonical
-      drive/directory framing in directory browser titles, audit in-field
-      key handling and ESC exit state transitions, and verify Step 26 passes
-      cleanly in `test_editor_headless.py --ada`.
+      (:o) with Directory Listing") was unreachable or stalled due to
+      interactive modal and event loop timing issues:
+      1. In `se_search.adb`, the modal footer was rendered before the Find
+         prompt field, prematurely triggering harness `read_until` checks in
+         Step 16 and preventing progression to Step 26.
+      2. In `se_ui_browser.adb`, unthrottled prompt redraws flooded the PTY
+         buffer on non-blocking reads during in-field text entry.
+      3. In `se_ui_modal.adb`, discarding changes via `[N]o` failed to clear
+         `G_File_Modified`, causing spurious unsaved confirmation prompts in
+         subsequent open sequences.
+    - *Resolution*: Updated `se_search.adb` to render `Draw_Find_Field` before
+      the modal footer. Throttled browser prompt rendering with a
+      `Need_Prompt_Render` loop guard in `se_ui_browser.adb`. Cleared
+      `G_File_Modified := 0` when `MODAL_RES_NO` is selected in
+      `Modal_Confirm_Save_Changes` in `se_ui_modal.adb`. Validated 100% pass
+      across all 75 steps in `test_editor_headless.py --ada`.
 
   - [x] **Bug 2.10.3: Tier 1 Directory Browser Missing Subdirectory Trailing
     Slash & Interactive Navigation [FIXED]**:
@@ -6722,6 +6728,24 @@ have been resolved and archived.
       adapted rule widths to `active_cols - 2`. Validated via
       `tests/test_directory_navigation.py --ada`.
 
+  - [x] **Bug 2.10.5: Browser Prompt Inverse Highlighting & PTY Throttling
+    [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 15.3;
+      `tests/test_directory_navigation.py`.
+    - *Issue*: In `ports/ada/src/se_ui_browser.adb` (`Ui_Browser_Workspace`):
+      1. *Prompt Label Video Attribute Inversion*: Prompt label text was
+         rendered in normal video while the input brackets `[...]` were
+         rendered in inverse video, violating Section 7.9 / 15.3 formatting.
+      2. *Unthrottled Event Loop Redraws*: The prompt line and cursor position
+         were redrawn on every iteration of the non-blocking keyboard event
+         loop, flooding PTY buffers and causing automated test harnesses to
+         stall or time out.
+    - *Resolution*: Updated `ports/ada/src/se_ui_browser.adb` to render the
+      prompt label in inverse video (`\x1b[7m`) and the input box in normal
+      video. Added a `Need_Prompt_Render` guard ensuring prompt redraws occur
+      only upon user input or terminal state changes. Validated via
+      `tests/test_directory_navigation.py --ada` and `make test-ada`.
+
 ### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -6731,8 +6755,8 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: 15 Defects Resolved, 1 Defect Open (Bugs 2.11.1–2.11.15 Resolved;
-  Bug 2.11.16 Open).
+- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.16 Resolved;
+  0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -7084,19 +7108,20 @@ have been resolved and archived.
       refresh listings while keeping the browser active. Validated via
       `tests/test_directory_navigation.py --a68`.
 
-  - [ ] **Bug 2.11.16: Open Screen Inverted Prompt Label Defect [OPEN]**:
+  - [x] **Bug 2.11.16: Open Screen Inverted Prompt Label Defect [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 15.3;
       `tests/test_directory_navigation.py` (Step 2d).
     - *Issue*: In `ports/a68/src/se_ui_browser.a68`:
       1. *Prompt Label Omission*: The prompt label `"Enter filename to open:"`
-         is emitted in normal video rather than ANSI inverse video (`\x1b[7m`).
-      2. *Text Box Inversion*: `hal console set attr(attr inverse)` is wrapped
+         was emitted in normal video rather than ANSI inverse video (`\x1b[7m`).
+      2. *Text Box Inversion*: `hal console set attr(attr inverse)` was wrapped
          around the bracketed input contents (`[ ... ]`), inverting the text
          box characters rather than the prompt label.
-    - *Required Fix*: In `ports/a68/src/se_ui_browser.a68`, wrap `prompt lbl`
-      in `hal console set attr(attr inverse)` /
-      `hal console set attr(attr normal)` when `focus grid = FALSE`, and render
-      the bracketed input box in normal video.
+    - *Resolution*: Updated `ports/a68/src/se_ui_browser.a68` to wrap
+      `prompt lbl` in `hal console set attr(attr inverse)` /
+      `hal console set attr(attr normal)` when `focus grid = FALSE`, and
+      rendered the bracketed input box `[ ... ]` in normal video. Validated
+      via `tests/test_directory_navigation.py --a68`.
 
 ---
 

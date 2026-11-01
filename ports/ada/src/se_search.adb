@@ -219,10 +219,6 @@ package body Se_Search is
       Se_Hal.Hal_Console_Locate (Top + 3, Left + 1 + Desc_Pad);
       Se_Hal.Hal_Console_Puts (Desc (1 .. Desc_Len));
 
-      Footer_Pad := (Inner_W - Footer'Length) / 2;
-      Se_Hal.Hal_Console_Locate (Top + 5, Left + 1 + Footer_Pad);
-      Se_Hal.Hal_Console_Puts (Footer);
-
       declare
          Blk_Text : constant String := Se_Block.Get_Selected_Block_Text;
       begin
@@ -234,8 +230,14 @@ package body Se_Search is
       end;
       Cursor_Pos := Buf_Len;
 
-      Se_Hal.Hal_Console_Set_Cursor_Vis (1);
       Draw_Find_Field (Top, Left, Buf, Buf_Len, Cursor_Pos, Max_Vis);
+
+      Footer_Pad := (Inner_W - Footer'Length) / 2;
+      Se_Hal.Hal_Console_Locate (Top + 5, Left + 1 + Footer_Pad);
+      Se_Hal.Hal_Console_Puts (Footer);
+
+      Se_Hal.Hal_Console_Locate (Top + 4, Left + 14 + Cursor_Pos);
+      Se_Hal.Hal_Console_Set_Cursor_Vis (1);
 
       loop
          K := Se_Hal.Hal_Keyboard_Get_Key;
