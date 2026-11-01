@@ -95,6 +95,7 @@ ROWS_OK:
 	LD	E,(HL)
 	INC	HL
 	LD	D,(HL)			; DE = current host document row
+	LD	(ORIGINAL_DOC_ROW),DE
 	LD	(TOP_VISIBLE_ROW),DE
 
 MD_VIEW_LOOP:
@@ -168,11 +169,20 @@ MD_KEY_WAIT:
 ; ESC / VT100 Sequence Handler
 ;------------------------------------------------------------------------------
 MD_HANDLE_ESC:
-	; Check if next byte is immediately available (CSI)
+	; Wait for trailing byte with timeout loop (~15-20ms debounce)
+	LD	BC,5000			; 5000 loops matches ESC_TIMEOUT_LOOPS
+MD_WAIT_ESC_BYTE:
 	CALL	CALL_HOST_CHECK_KEY
-	JP	Z,MD_EXIT_VIEWER	; No byte pending -> standalone ESC
+	JR	NZ,MD_GOT_ESC_BYTE
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,MD_WAIT_ESC_BYTE
+	; Timeout: Standalone ESC key pressed -> exit viewer
+	JP	MD_EXIT_VIEWER
 
-	CALL	CALL_HOST_GETKEY	; Read second byte
+MD_GOT_ESC_BYTE:
+	CALL	CALL_HOST_GETKEY	; Read second byte ('[' or 'O')
 	CP	'['
 	JR	Z,MD_HANDLE_CSI
 	CP	'O'
@@ -181,6 +191,10 @@ MD_HANDLE_ESC:
 
 MD_HANDLE_SS3:
 	CALL	CALL_HOST_GETKEY
+	CP	'A'			; Up Arrow
+	JP	Z,MD_NAV_UP
+	CP	'B'			; Down Arrow
+	JP	Z,MD_NAV_DOWN
 	CP	'H'			; SS3 H = Home
 	JP	Z,MD_NAV_TOP
 	CP	'F'			; SS3 F = End
@@ -286,36 +300,42 @@ BOTTOM_STORE:
 	JP	MD_VIEW_LOOP
 
 ;------------------------------------------------------------------------------
-; Clamp Viewport: Ensure TOP_VISIBLE_ROW is in valid bounds
+; CLAMP_VIEWPORT: Ensure TOP_VISIBLE_ROW is in valid bounds [0 .. MAX_TOP]
+; Where MAX_TOP = max(0, DOC_TOTAL_LINES - VIEWPORT_ROWS)
 ;------------------------------------------------------------------------------
 CLAMP_VIEWPORT:
 	CALL	GET_DOC_TOTAL_LINES	; DE = total lines
 	LD	A,D
 	OR	E
-	JR	NZ,CLAMP_CHECK_MAX
-	LD	HL,0
-	LD	(TOP_VISIBLE_ROW),HL
-	RET
+	JR	Z,CLAMP_ZERO
 
-CLAMP_CHECK_MAX:
-	; If total lines <= VIEWPORT_ROWS, TOP_VISIBLE_ROW must be 0
+	; Check if DE <= VIEWPORT_ROWS
 	LD	A,(VIEWPORT_ROWS)
 	LD	L,A
 	LD	H,0
 	CALL	CMP_DE_HL		; DE < VIEWPORT_ROWS?
-	JR	NC,CLAMP_CHECK_TOP
-	LD	HL,0
-	LD	(TOP_VISIBLE_ROW),HL
-	RET
+	JR	C,CLAMP_ZERO
+	JR	Z,CLAMP_ZERO
 
-CLAMP_CHECK_TOP:
-	; Max top row = DE - 1
-	DEC	DE
+	; DE > VIEWPORT_ROWS: MAX_TOP = DE - VIEWPORT_ROWS
+	EX	DE,HL			; HL = total lines, DE = VIEWPORT_ROWS
+	OR	A
+	SBC	HL,DE			; HL = MAX_TOP
+	EX	DE,HL			; DE = MAX_TOP
+
+	; Check if TOP_VISIBLE_ROW > MAX_TOP
 	LD	HL,(TOP_VISIBLE_ROW)
-	CALL	CMP_HL_DE		; HL <= DE?
+	CALL	CMP_HL_DE		; HL <= MAX_TOP?
 	RET	C
 	RET	Z
+
+	; TOP_VISIBLE_ROW > MAX_TOP: Clamp to MAX_TOP
 	LD	(TOP_VISIBLE_ROW),DE
+	RET
+
+CLAMP_ZERO:
+	LD	HL,0
+	LD	(TOP_VISIBLE_ROW),HL
 	RET
 
 ;------------------------------------------------------------------------------
@@ -325,6 +345,9 @@ MD_EXIT_VIEWER:
 	CALL	CALL_HOST_SHOW_CUR
 	LD	DE,STR_ANSI_RESET
 	CALL	CALL_HOST_PRINT
+	; Restore original document line in host
+	LD	HL,(ORIGINAL_DOC_ROW)
+	CALL	CALL_HOST_CHECKOUT
 	XOR	A			; A = 0: Clean return (unmodified doc)
 	RET
 
@@ -337,7 +360,9 @@ INIT_ERR:
 ; RENDER_MD_VIEWPORT: Render display lines (Screen Rows 1..VIEWPORT_ROWS)
 ;------------------------------------------------------------------------------
 RENDER_MD_VIEWPORT:
-	LD	A,1
+	XOR	A
+	LD	(IN_CODE_BLOCK),A
+	INC	A
 	LD	(CURRENT_SCREEN_ROW),A
 
 VIEWPORT_ROW_LOOP:
@@ -760,9 +785,33 @@ RMSB_NO_LPAD:
 	CALL	STRCPY_FAST
 
 	; Current top visible line (1-indexed, right-justified in 4 chars)
+	PUSH	HL			; Save destination buffer pointer
 	LD	HL,(TOP_VISIBLE_ROW)
 	INC	HL
-	CALL	FORMAT_DEC_4_RJ
+	LD	B,H
+	LD	C,L			; BC = TOP_VISIBLE_ROW + 1
+	CALL	FORMAT_BC_DEC_5		; Formats into TEMP_DEC_BUF
+	POP	HL			; Restore destination buffer pointer
+
+	; Copy 4 right-justified characters (TEMP_DEC_BUF+1..+4) to (HL)
+	PUSH	DE
+	LD	DE,TEMP_DEC_BUF+1
+	LD	A,(DE)
+	LD	(HL),A
+	INC	DE
+	INC	HL
+	LD	A,(DE)
+	LD	(HL),A
+	INC	DE
+	INC	HL
+	LD	A,(DE)
+	LD	(HL),A
+	INC	DE
+	INC	HL
+	LD	A,(DE)
+	LD	(HL),A
+	INC	HL
+	POP	DE
 
 	; Slash (1 char)
 	LD	A,'/'
@@ -770,9 +819,14 @@ RMSB_NO_LPAD:
 	INC	HL
 
 	; Total lines (left-justified in 4 chars)
+	PUSH	HL			; Save destination buffer pointer
 	CALL	GET_DOC_TOTAL_LINES	; DE = total lines
-	EX	DE,HL
-	CALL	FORMAT_DEC_4_LJ
+	LD	B,D
+	LD	C,E			; BC = total lines
+	CALL	FORMAT_BC_DEC_5		; Formats into TEMP_DEC_BUF
+	POP	HL			; Restore destination buffer pointer
+
+	CALL	APPEND_DEC_4_LJ		; Writes 4 chars, advances HL
 
 	; Exit hint (" ^P:Edit |", 10 chars)
 	LD	DE,STR_SB_EXIT_HINT
@@ -884,68 +938,50 @@ D10_LOOP:
 D10_DONE:
 	RET
 
-FORMAT_DEC_4_RJ:
+;------------------------------------------------------------------------------
+; APPEND_DEC_4_LJ: Copy left-justified number from TEMP_DEC_BUF to (HL)
+; Writes exactly 4 characters into (HL) padded with spaces on the right.
+; Advances HL by 4.
+; Preserves: BC, DE
+;------------------------------------------------------------------------------
+APPEND_DEC_4_LJ:
 	PUSH	DE
+	PUSH	BC
 	LD	DE,TEMP_DEC_BUF
-	CALL	FORMAT_DEC_5		; 5 digits with leading spaces
-	POP	DE
-	PUSH	DE
-	LD	DE,TEMP_DEC_BUF+1
-	LD	A,(DE)
-	LD	(HL),A
-	INC	DE
-	INC	HL
-	LD	A,(DE)
-	LD	(HL),A
-	INC	DE
-	INC	HL
-	LD	A,(DE)
-	LD	(HL),A
-	INC	DE
-	INC	HL
-	LD	A,(DE)
-	LD	(HL),A
-	INC	HL
-	POP	DE
-	RET
-
-FORMAT_DEC_4_LJ:
-	PUSH	DE
-	LD	DE,TEMP_DEC_BUF
-	CALL	FORMAT_DEC_5		; 5 digits with leading spaces
-	POP	DE
-	PUSH	DE
-	LD	DE,TEMP_DEC_BUF
-FDL_FIND:
+ADL_FIND_NONSPACE:
 	LD	A,(DE)
 	CP	' '
-	JR	NZ,FDL_FOUND
+	JR	NZ,ADL_FOUND
 	INC	DE
-	JR	FDL_FIND
-FDL_FOUND:
-	LD	B,0			; B = character count
-FDL_COPY:
+	JR	ADL_FIND_NONSPACE
+
+ADL_FOUND:
+	LD	B,0			; Count written characters
+ADL_COPY_LOOP:
 	LD	A,(DE)
 	OR	A
-	JR	Z,FDL_PAD
+	JR	Z,ADL_PAD_SPACES
 	LD	(HL),A
-	INC	DE
 	INC	HL
+	INC	DE
 	INC	B
 	LD	A,B
 	CP	4
-	JR	Z,FDL_DONE
-	JR	FDL_COPY
-FDL_PAD:
+	JR	Z,ADL_DONE
+	JR	ADL_COPY_LOOP
+
+ADL_PAD_SPACES:
 	LD	A,B
 	CP	4
-	JR	NC,FDL_DONE
+	JR	NC,ADL_DONE
 	LD	A,' '
 	LD	(HL),A
 	INC	HL
 	INC	B
-	JR	FDL_PAD
-FDL_DONE:
+	JR	ADL_PAD_SPACES
+
+ADL_DONE:
+	POP	BC
 	POP	DE
 	RET
 
@@ -1040,40 +1076,75 @@ CMP_DE_HL:
 	CP	L
 	RET
 
-FORMAT_DEC_5:
-	PUSH	BC
-	PUSH	DE
+;------------------------------------------------------------------------------
+; FORMAT_BC_DEC_5: Format 16-bit unsigned BC into TEMP_DEC_BUF (5 characters)
+; Uses leading spaces for suppressed zeros (e.g. "    1", "   10", " 1066")
+; Always outputs 5 characters followed by null terminator at TEMP_DEC_BUF+5.
+; Preserves: HL, BC, DE
+;------------------------------------------------------------------------------
+FORMAT_BC_DEC_5:
 	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	LD	HL,BC			; HL = value to format
+	LD	DE,TEMP_DEC_BUF
+	LD	A,1
+	LD	(LEAD_ZERO_FLAG),A
+
 	LD	BC,-10000
-	CALL	FMT_DIGIT
+	CALL	FMT_DIGIT_NZ
 	LD	BC,-1000
-	CALL	FMT_DIGIT
+	CALL	FMT_DIGIT_NZ
 	LD	BC,-100
-	CALL	FMT_DIGIT
+	CALL	FMT_DIGIT_NZ
 	LD	BC,-10
-	CALL	FMT_DIGIT
+	CALL	FMT_DIGIT_NZ
+
+	; Units digit (1s): always output digit even if 0
 	LD	A,L
 	ADD	A,'0'
 	LD	(DE),A
 	INC	DE
 	XOR	A
-	LD	(DE),A
-	POP	HL
-	POP	DE
+	LD	(DE),A			; Null terminator
+
 	POP	BC
+	POP	DE
+	POP	HL
 	RET
 
-FMT_DIGIT:
+FMT_DIGIT_NZ:
 	LD	A,'0' - 1
-FMT_LOOP:
+FDNZ_LOOP:
 	INC	A
 	ADD	HL,BC
-	JR	C,FMT_LOOP
-	SBC	HL,BC
+	JR	C,FDNZ_LOOP
+	SBC	HL,BC			; Restore remainder
+
 	CP	'0'
-	JR	NZ,FMT_STORE
-	LD	A,' '
-FMT_STORE:
+	JR	Z,FDNZ_ZERO
+
+	; Non-zero digit encountered: clear leading zero flag
+	PUSH	AF
+	XOR	A
+	LD	(LEAD_ZERO_FLAG),A
+	POP	AF
+	LD	(DE),A
+	INC	DE
+	RET
+
+FDNZ_ZERO:
+	; Digit is '0': check if still leading zero
+	LD	A,(LEAD_ZERO_FLAG)
+	OR	A
+	JR	Z,FDNZ_STORE_ZERO
+	LD	A,' '			; Replace leading zero with space
+	LD	(DE),A
+	INC	DE
+	RET
+
+FDNZ_STORE_ZERO:
+	LD	A,'0'
 	LD	(DE),A
 	INC	DE
 	RET
@@ -1300,6 +1371,7 @@ STR_ABT_L11:	DB	"|        Press any key to continue         |", 0
 ;------------------------------------------------------------------------------
 ; Dynamic Variable State & Buffers
 ;------------------------------------------------------------------------------
+ORIGINAL_DOC_ROW:	DW	0	; Host document row at launch
 TOP_VISIBLE_ROW:	DW	0	; Top row currently displayed on screen
 CURRENT_SCREEN_ROW:	DB	1	; Screen row 1..VIEWPORT_ROWS
 CURRENT_DOC_ROW:	DW	0	; Document line index
@@ -1313,5 +1385,6 @@ SEP_ROW:		DB	23	; Separator row (HOST_ROWS - 1)
 VIEWPORT_ROWS:		DB	22	; Number of text rows (HOST_ROWS - 2)
 MAX_LINE_COLS:		DB	79	; Maximum line columns (HOST_COLS - 1)
 
+LEAD_ZERO_FLAG:		DB	0	; Leading zero suppression flag
 TEMP_DEC_BUF:		DS	8
 STATUS_BAR_BUF:		DS	82

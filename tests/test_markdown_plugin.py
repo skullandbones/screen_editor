@@ -91,24 +91,26 @@ def main():
     t_start = time.time()
     emu_bin, rom_file, img_file, se_bin, cpmcp, cpmrm = find_paths()
 
-    # Create sample README.MD for testing
+    # Create sample README.MD for testing (35 lines for multi-page scroll)
     readme_path = os.path.join(os.path.dirname(img_file), "README.MD")
+    readme_lines = [
+        b"# Sample Project Title\r\n",
+        b"\r\n",
+        b"## Introduction\r\n",
+        b"This is a demonstration document for MARKDOWN.PRL.\r\n",
+        b"---\r\n",
+        b"- First item\r\n",
+        b"- Second item\r\n",
+        b"> Blockquote sample text\r\n",
+        b"```\r\n",
+        b"LD A, 42\r\n",
+        b"RET\r\n",
+        b"```\r\n",
+    ]
+    for i in range(13, 36):
+        readme_lines.append(f"Paragraph line {i} content text.\r\n".encode())
     with open(readme_path, "wb") as f:
-        f.write(
-            b"# Sample Project Title\r\n"
-            b"\r\n"
-            b"## Introduction\r\n"
-            b"This is a demonstration document for MARKDOWN.PRL.\r\n"
-            b"---\r\n"
-            b"- First item\r\n"
-            b"- Second item\r\n"
-            b"> Blockquote sample text\r\n"
-            b"```\r\n"
-            b"LD A, 42\r\n"
-            b"RET\r\n"
-            b"```\r\n"
-            b"Final paragraph.\r\n"
-        )
+        f.writelines(readme_lines)
 
     # Inject README.MD and MARKDOWN.PRL onto drive C:
     for fmt in ["wbw_hd1k_0", "wbw_hd1k_3"]:
@@ -229,10 +231,13 @@ def main():
             # Fallback: navigate down 3 times and press Enter
             os.write(master, b"\x1b[B\x1b[B\x1b[B\r")
 
-        ok, out = read_until(master, b"[READ-ONLY: MARKDOWN]", timeout=12.0)
+        ok, out = read_until(master, b"^P:Edit |", timeout=12.0)
         assert ok, f"Markdown reader mode not active: {out[-300:]}"
         assert b"80x24" in out, (
             f"Screen geometry field missing in status: {out[-300:]}"
+        )
+        assert b"Line    1/35" in out, (
+            f"Line number missing in status bar: {out[-300:]}"
         )
         assert b"Sample Project Title" in out, (
             f"Rendered text missing or corrupted: {out[-300:]}"
@@ -240,13 +245,33 @@ def main():
         drain_all(master)
         print("[+] Step 7: MARKDOWN reader mode active on screen.", flush=True)
 
-        # Step 8: Test reader mode navigation (Down arrow, Up arrow)
+        # Step 8: Test reader mode navigation (Down, Up, Page/File jumps)
         print("[*] Step 8: Testing viewport navigation in reader mode...",
               flush=True)
-        time.sleep(0.2)
+        time.sleep(0.3)
         os.write(master, b"\x1b[B")	# Down arrow
-        time.sleep(0.2)
+        ok, out = read_until(master, b"Line    2/35", timeout=6.0)
+        assert ok, f"Cursor down failed to advance line number: {out[-300:]}"
+        time.sleep(0.3)
         os.write(master, b"\x1b[A")	# Up arrow
+        ok, out = read_until(master, b"Line    1/35", timeout=6.0)
+        assert ok, f"Cursor up failed to return to line 1: {out[-300:]}"
+        time.sleep(0.3)
+        os.write(master, b"j")		# 'j' down
+        ok, out = read_until(master, b"Line    2/35", timeout=6.0)
+        assert ok, f"'j' navigation failed: {out[-300:]}"
+        time.sleep(0.3)
+        os.write(master, b"k")		# 'k' up
+        ok, out = read_until(master, b"Line    1/35", timeout=6.0)
+        assert ok, f"'k' navigation failed: {out[-300:]}"
+        time.sleep(0.3)
+        os.write(master, b"\x14")	# Ctrl+T (jump to bottom)
+        ok, out = read_until(master, b"Line   14/35", timeout=6.0)
+        assert ok, f"Ctrl+T bottom jump failed: {out[-300:]}"
+        time.sleep(0.3)
+        os.write(master, b"\x07")	# Ctrl+G (jump to top)
+        ok, out = read_until(master, b"Line    1/35", timeout=6.0)
+        assert ok, f"Ctrl+G top jump failed: {out[-300:]}"
         drain_all(master)
         print("[+] Step 8: Viewport navigation verified.", flush=True)
 
