@@ -231,6 +231,12 @@ def main():
 
         ok, out = read_until(master, b"[READ-ONLY: MARKDOWN]", timeout=12.0)
         assert ok, f"Markdown reader mode not active: {out[-300:]}"
+        assert b"80x24" in out, (
+            f"Screen geometry field missing in status: {out[-300:]}"
+        )
+        assert b"Sample Project Title" in out, (
+            f"Rendered text missing or corrupted: {out[-300:]}"
+        )
         drain_all(master)
         print("[+] Step 7: MARKDOWN reader mode active on screen.", flush=True)
 
@@ -258,8 +264,8 @@ def main():
         print("[*] Step 10: Exiting SE cleanly...", flush=True)
         time.sleep(0.3)
         os.write(master, b"\x11")	# Ctrl+Q directly exits when unmodified
-        ok, out = read_until(master, b"C>", timeout=10.0)
-        assert ok, f"Failed to exit cleanly to C>: {out[-200:]}"
+        ok, out = read_until(master, b"Returned to CP/M", timeout=10.0)
+        assert ok, f"Failed to exit cleanly to CP/M: {out[-200:]}"
         print("[+] Step 10: Clean CP/M exit verified.", flush=True)
 
         elapsed = time.time() - t_start

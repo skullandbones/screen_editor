@@ -10,7 +10,7 @@
 ; Entry:
 ;   IX = Pointer to PLUGIN_HOST_API vector (Upper Common RAM)
 ; Returns:
-;   A  = 2 (Signal host to force screen & status bar redraw)
+;   A  = 0 (Clean return - document unmodified)
 ;   CY = 0 (Success)
 ;==============================================================================
 
@@ -44,10 +44,43 @@ EXEC_API_OK:
 	CP	'E'
 	JP	NZ,INIT_ERR
 
+	; Cache pointer to Host API table
+	PUSH	IX
+	POP	HL
+	LD	(HOST_API_PTR),HL
+
 	; Cache pointer to ACTIVE_LINE_BUF (HOST_API + 4)
 	LD	L,(IX+4)
 	LD	H,(IX+5)
 	LD	(HOST_LINE_BUF_PTR),HL
+
+	; Screen geometry from Host API (+14 cols, +16 rows)
+	LD	A,(IX+14)
+	OR	A
+	JR	NZ,COLS_OK
+	LD	A,80			; Default 80 cols
+COLS_OK:
+	LD	(HOST_COLS),A
+
+	LD	A,(IX+16)
+	OR	A
+	JR	NZ,ROWS_OK
+	LD	A,24			; Default 24 rows
+ROWS_OK:
+	LD	(HOST_ROWS),A
+
+	; Calculate derived geometry variables:
+	; SEP_ROW = HOST_ROWS - 1 (blank separator row)
+	; VIEWPORT_ROWS = HOST_ROWS - 2 (text display rows)
+	; MAX_LINE_COLS = HOST_COLS - 1 (maximum characters per line)
+	DEC	A
+	LD	(SEP_ROW),A
+	DEC	A
+	LD	(VIEWPORT_ROWS),A
+
+	LD	A,(HOST_COLS)
+	DEC	A
+	LD	(MAX_LINE_COLS),A
 
 	; Hide cursor during viewer navigation
 	CALL	CALL_HOST_HIDE_CUR
@@ -68,10 +101,10 @@ MD_VIEW_LOOP:
 	; Clamp TOP_VISIBLE_ROW <= (DOC_TOTAL_LINES - 1)
 	CALL	CLAMP_VIEWPORT
 
-	; Render 22 visible rows of markdown
+	; Render visible rows of markdown
 	CALL	RENDER_MD_VIEWPORT
 
-	; Render custom markdown status bar on row 24
+	; Render custom markdown status bar on bottom row
 	CALL	RENDER_MD_STATUS_BAR
 
 MD_KEY_WAIT:
@@ -210,7 +243,9 @@ MD_NAV_DOWN:
 
 MD_NAV_PGUP:
 	LD	HL,(TOP_VISIBLE_ROW)
-	LD	BC,22			; 22 visible rows
+	LD	A,(VIEWPORT_ROWS)
+	LD	C,A
+	LD	B,0
 	OR	A
 	SBC	HL,BC
 	JR	NC,PGUP_STORE
@@ -221,7 +256,9 @@ PGUP_STORE:
 
 MD_NAV_PGDN:
 	LD	HL,(TOP_VISIBLE_ROW)
-	LD	BC,22
+	LD	A,(VIEWPORT_ROWS)
+	LD	C,A
+	LD	B,0
 	ADD	HL,BC
 	LD	(TOP_VISIBLE_ROW),HL
 	JP	MD_VIEW_LOOP
@@ -237,7 +274,9 @@ MD_NAV_BOTTOM:
 	OR	E
 	JP	Z,MD_NAV_TOP
 	LD	HL,DE
-	LD	BC,22
+	LD	A,(VIEWPORT_ROWS)
+	LD	C,A
+	LD	B,0
 	OR	A
 	SBC	HL,BC
 	JR	NC,BOTTOM_STORE
@@ -259,9 +298,11 @@ CLAMP_VIEWPORT:
 	RET
 
 CLAMP_CHECK_MAX:
-	; If total lines <= 22, TOP_VISIBLE_ROW must be 0
-	LD	HL,22
-	CALL	CMP_DE_HL		; DE < 22?
+	; If total lines <= VIEWPORT_ROWS, TOP_VISIBLE_ROW must be 0
+	LD	A,(VIEWPORT_ROWS)
+	LD	L,A
+	LD	H,0
+	CALL	CMP_DE_HL		; DE < VIEWPORT_ROWS?
 	JR	NC,CLAMP_CHECK_TOP
 	LD	HL,0
 	LD	(TOP_VISIBLE_ROW),HL
@@ -284,7 +325,7 @@ MD_EXIT_VIEWER:
 	CALL	CALL_HOST_SHOW_CUR
 	LD	DE,STR_ANSI_RESET
 	CALL	CALL_HOST_PRINT
-	XOR	A			; A = 0: Clean return
+	XOR	A			; A = 0: Clean return (unmodified doc)
 	RET
 
 INIT_ERR:
@@ -293,7 +334,7 @@ INIT_ERR:
 	RET
 
 ;------------------------------------------------------------------------------
-; RENDER_MD_VIEWPORT: Render 22 display lines (Screen Rows 1..22)
+; RENDER_MD_VIEWPORT: Render display lines (Screen Rows 1..VIEWPORT_ROWS)
 ;------------------------------------------------------------------------------
 RENDER_MD_VIEWPORT:
 	LD	A,1
@@ -321,30 +362,36 @@ VIEWPORT_ROW_LOOP:
 	CALL	CMP_HL_DE
 	JR	C,RENDER_EXISTING_ROW
 
-	; Beyond document end: render blank row with '~' margin indicator
-	LD	DE,STR_TILDE_ROW
+	; Beyond document end: render '~' and clear to EOL
+	LD	A,'~'
+	CALL	CALL_HOST_PUTC
+	LD	DE,STR_CLEAR_EOL
 	CALL	CALL_HOST_PRINT
 	JR	VIEWPORT_NEXT_ROW
 
 RENDER_EXISTING_ROW:
 	; Checkout line into ACTIVE_LINE_BUF via HOST_CHECKOUT_LINE (IX+18)
 	LD	HL,(CURRENT_DOC_ROW)
-	CALL	CALL_HOST_CHECKOUT	; Returns BC = line length, HL = buffer
+	CALL	CALL_HOST_CHECKOUT	; Returns BC = line length
 	CALL	PARSE_AND_RENDER_MD_LINE
 
 VIEWPORT_NEXT_ROW:
 	; Advance to next screen row
 	LD	A,(CURRENT_SCREEN_ROW)
+	LD	HL,VIEWPORT_ROWS
+	CP	(HL)
+	JR	NC,VIEWPORT_ROWS_DONE
 	INC	A
 	LD	(CURRENT_SCREEN_ROW),A
-	CP	23			; Rows 1..22 rendered?
-	JR	C,VIEWPORT_ROW_LOOP
+	JP	VIEWPORT_ROW_LOOP
 
-	; Clear row 23 (blank separator row)
-	LD	H,23
+VIEWPORT_ROWS_DONE:
+	; Clear separator row (row SEP_ROW)
+	LD	A,(SEP_ROW)
+	LD	H,A
 	LD	L,1
 	CALL	CALL_HOST_LOCATE
-	LD	DE,STR_BLANK_ROW
+	LD	DE,STR_CLEAR_EOL
 	CALL	CALL_HOST_PRINT
 	RET
 
@@ -385,8 +432,7 @@ PML_NOT_EMPTY:
 	LD	A,(IN_CODE_BLOCK)
 	XOR	1
 	LD	(IN_CODE_BLOCK),A
-	LD	DE,STR_CODE_FENCE_RULE
-	CALL	CALL_HOST_PRINT
+	CALL	RENDER_CODE_FENCE_RULE
 	RET
 
 CHECK_HEADING_RESET:
@@ -424,8 +470,7 @@ TEST_HRULE_DASH:
 	LD	A,(HL)
 	CP	'-'
 	JR	NZ,NOT_HRULE_RESET
-	LD	DE,STR_HRULE_LINE
-	CALL	CALL_HOST_PRINT
+	CALL	RENDER_HRULE
 	RET
 
 TEST_HRULE_STAR:
@@ -437,8 +482,7 @@ TEST_HRULE_STAR:
 	LD	A,(HL)
 	CP	'*'
 	JR	NZ,NOT_HRULE_RESET
-	LD	DE,STR_HRULE_LINE
-	CALL	CALL_HOST_PRINT
+	CALL	RENDER_HRULE
 	RET
 
 NOT_HRULE_RESET:
@@ -533,7 +577,16 @@ CHECK_QUOTE:
 	JR	NZ,CHECK_LIST
 	INC	HL
 	DEC	BC
-	; Print quote bar prefix
+	; Skip space if present
+	LD	A,B
+	OR	C
+	JR	Z,CQ_PRINT
+	LD	A,(HL)
+	CP	' '
+	JR	NZ,CQ_PRINT
+	INC	HL
+	DEC	BC
+CQ_PRINT:
 	LD	DE,STR_QUOTE_PREFIX
 	CALL	CALL_HOST_PRINT
 	CALL	PRINT_STRING_BC
@@ -563,7 +616,7 @@ TEST_LIST_SPACE:
 	INC	HL
 	DEC	BC
 	DEC	BC
-	; Output clean bullet dot 'o '
+	; Output clean bullet dot '  * '
 	LD	DE,STR_BULLET_PREFIX
 	CALL	CALL_HOST_PRINT
 	CALL	PRINT_STRING_BC
@@ -575,7 +628,9 @@ PRINT_RAW_LINE_RESET:
 	LD	HL,(HOST_LINE_BUF_PTR)
 
 PRINT_RAW_LINE:
-	CALL	PRINT_ACTIVE_LINE_SAFE
+	CALL	PRINT_STRING_BC
+	LD	DE,STR_CLEAR_EOL
+	CALL	CALL_HOST_PRINT
 	RET
 
 PRINT_ACTIVE_LINE_SAFE:
@@ -586,13 +641,51 @@ PRINT_ACTIVE_LINE_SAFE:
 	RET
 
 ;------------------------------------------------------------------------------
-; PRINT_STRING_BC: Print BC characters from buffer at HL (up to 79 cols)
+; Dynamic Horizontal Rule Renderers (adapts to HOST_COLS)
+;------------------------------------------------------------------------------
+RENDER_HRULE:
+	LD	A,(HOST_COLS)
+	DEC	A
+	LD	B,A
+RHR_LOOP:
+	PUSH	BC
+	LD	A,'-'
+	CALL	CALL_HOST_PUTC
+	POP	BC
+	DJNZ	RHR_LOOP
+	LD	DE,STR_CLEAR_EOL
+	CALL	CALL_HOST_PRINT
+	RET
+
+RENDER_CODE_FENCE_RULE:
+	LD	DE,STR_CODE_FENCE_LABEL
+	CALL	CALL_HOST_PRINT
+	LD	A,(HOST_COLS)
+	SUB	21			; Subtract label length + margin
+	JR	C,RCF_DONE
+	JR	Z,RCF_DONE
+	LD	B,A
+RCF_LOOP:
+	PUSH	BC
+	LD	A,'-'
+	CALL	CALL_HOST_PUTC
+	POP	BC
+	DJNZ	RCF_LOOP
+RCF_DONE:
+	LD	DE,STR_CLEAR_EOL
+	CALL	CALL_HOST_PRINT
+	RET
+
+;------------------------------------------------------------------------------
+; PRINT_STRING_BC: Print BC characters from buffer at HL (up to MAX_LINE_COLS)
+; Preserves HL, BC, DE across character output calls.
 ;------------------------------------------------------------------------------
 PRINT_STRING_BC:
 	LD	A,B
 	OR	C
 	RET	Z
-	LD	E,79			; Maximum 79 display columns
+	LD	A,(MAX_LINE_COLS)
+	LD	E,A			; E = maximum display columns
 
 PSBC_LOOP:
 	LD	A,(HL)
@@ -605,7 +698,7 @@ PSBC_LOOP:
 	CALL	CALL_HOST_PUTC
 	INC	HL
 	DEC	E
-	RET	Z			; Reached 79 columns limit
+	RET	Z			; Reached display columns limit
 	DEC	BC
 	LD	A,B
 	OR	C
@@ -613,13 +706,14 @@ PSBC_LOOP:
 	RET
 
 ;------------------------------------------------------------------------------
-; RENDER_MD_STATUS_BAR: Render inverse status bar on Row 24
-; Format:
-; | README.MD        | [READ-ONLY: MARKDOWN] | Line X/Y | ^P: Return to Edit |
+; RENDER_MD_STATUS_BAR: Render inverse status bar on bottom row (HOST_ROWS)
+; Layout (78 enclosed chars centered on screen):
+; | README.MD    |  80x24 | [READ-ONLY: MARKDOWN]   | Line    1/13  ^P:Edit |
 ;------------------------------------------------------------------------------
 RENDER_MD_STATUS_BAR:
-	; Locate at Row 24, Col 1
-	LD	H,24
+	; Locate at bottom row: Row = HOST_ROWS, Col = 1
+	LD	A,(HOST_ROWS)
+	LD	H,A
 	LD	L,1
 	CALL	CALL_HOST_LOCATE
 
@@ -627,73 +721,236 @@ RENDER_MD_STATUS_BAR:
 	LD	DE,STR_ANSI_INVERSE
 	CALL	CALL_HOST_PRINT
 
-	; Build and format status bar components into STATUS_BAR_BUF
+	; Symmetrical Left Padding: (HOST_COLS - 78) / 2
+	LD	A,(HOST_COLS)
+	SUB	78
+	SRL	A
+	JR	Z,RMSB_NO_LPAD
+	LD	B,A
+RMSB_LPAD_LOOP:
+	PUSH	BC
+	LD	A,' '
+	CALL	CALL_HOST_PUTC
+	POP	BC
+	DJNZ	RMSB_LPAD_LOOP
+RMSB_NO_LPAD:
+
+	; Build 78-character status bar into STATUS_BAR_BUF
 	LD	HL,STATUS_BAR_BUF
-	LD	DE,STR_SB_PREFIX	; "| "
+	LD	DE,STR_SB_PREFIX	; "| " (2 chars)
 	CALL	STRCPY_FAST
 
-	; Insert filename or default "README.MD"
+	; Field 1: Filename (14 chars) + " | " (3 chars) = 17 chars
 	LD	DE,STR_SB_FILE_DEFAULT
 	CALL	STRCPY_FAST
-
-	LD	DE,STR_SB_DIVIDER	; " | "
+	LD	DE,STR_SB_DIVIDER
 	CALL	STRCPY_FAST
 
-	LD	DE,STR_SB_MODE_TAG	; "[READ-ONLY: MARKDOWN]"
+	; Field 2: Geometry (6 chars) + " | " (3 chars) = 9 chars
+	CALL	BUILD_FIELD_GEOMETRY
+
+	; Field 3+4: Mode Tag (23 chars) + " | " (3 chars) = 26 chars
+	LD	DE,STR_SB_MODE_TAG
+	CALL	STRCPY_FAST
+	LD	DE,STR_SB_DIVIDER
 	CALL	STRCPY_FAST
 
-	LD	DE,STR_SB_DIVIDER	; " | "
+	; Field 5: "Line %4d/%-4d ^P:Edit |" = 24 chars
+	LD	DE,STR_SB_LINE_LBL	; "Line " (5 chars)
 	CALL	STRCPY_FAST
 
-	LD	DE,STR_SB_LINE_LBL	; "Line "
-	CALL	STRCPY_FAST
-
-	; Format current line number (TOP_VISIBLE_ROW + 1)
+	; Current top visible line (1-indexed, right-justified in 4 chars)
 	LD	HL,(TOP_VISIBLE_ROW)
 	INC	HL
-	LD	DE,LINE_NUM_STR
-	CALL	FORMAT_DEC_5_TRIM
+	CALL	FORMAT_DEC_4_RJ
 
-	LD	HL,STATUS_BAR_BUF
-	CALL	FIND_BUF_END
-	LD	DE,LINE_NUM_STR
-	CALL	STRCPY_FAST
-
+	; Slash (1 char)
 	LD	A,'/'
 	LD	(HL),A
 	INC	HL
 
-	; Format total lines
+	; Total lines (left-justified in 4 chars)
 	CALL	GET_DOC_TOTAL_LINES	; DE = total lines
 	EX	DE,HL
-	LD	DE,LINE_NUM_STR
-	CALL	FORMAT_DEC_5_TRIM
+	CALL	FORMAT_DEC_4_LJ
 
-	LD	HL,STATUS_BAR_BUF
-	CALL	FIND_BUF_END
-	LD	DE,LINE_NUM_STR
+	; Exit hint (" ^P:Edit |", 10 chars)
+	LD	DE,STR_SB_EXIT_HINT
 	CALL	STRCPY_FAST
 
-	LD	DE,STR_SB_DIVIDER
-	CALL	STRCPY_FAST
-
-	LD	DE,STR_SB_HELP_TAG	; "^P: Return to Edit |"
-	CALL	STRCPY_FAST
-
-	; Pad status bar buffer with spaces up to column 79
-	LD	HL,STATUS_BAR_BUF
-	CALL	PAD_STATUS_BAR_79
+	; Null terminate STATUS_BAR_BUF
+	XOR	A
+	LD	(HL),A
 
 	; Print status bar buffer
 	LD	DE,STATUS_BAR_BUF
 	CALL	CALL_HOST_PRINT
+
+	; Symmetrical Right Padding: (HOST_COLS - 78) / 2
+	LD	A,(HOST_COLS)
+	SUB	78
+	SRL	A
+	JR	Z,RMSB_NO_RPAD
+	LD	B,A
+RMSB_RPAD_LOOP:
+	PUSH	BC
+	LD	A,' '
+	CALL	CALL_HOST_PUTC
+	POP	BC
+	DJNZ	RMSB_RPAD_LOOP
+RMSB_NO_RPAD:
 
 	; Reset video attributes
 	LD	DE,STR_ANSI_RESET
 	CALL	CALL_HOST_PRINT
 	RET
 
+;------------------------------------------------------------------------------
+; BUILD_FIELD_GEOMETRY: Format Field 2 (6 chars geometry + " | " = 9 chars)
+; Appends to (HL), advances HL.
+;------------------------------------------------------------------------------
+BUILD_FIELD_GEOMETRY:
+	CALL	FORMAT_COLS_3
+	LD	A,'x'
+	LD	(HL),A
+	INC	HL
+	CALL	FORMAT_ROWS_2
+	LD	DE,STR_SB_DIVIDER
+	CALL	STRCPY_FAST
+	RET
+
+FORMAT_COLS_3:
+	LD	A,(HOST_COLS)
+	CP	100
+	JR	NC,FC3_HUNDREDS
+	; Under 100: leading space
+	LD	A,' '
+	LD	(HL),A
+	INC	HL
+	LD	A,(HOST_COLS)
+	CALL	DIV_10			; B = tens, A = units
+	LD	C,A
+	LD	A,B
+	ADD	A,'0'
+	LD	(HL),A
+	INC	HL
+	LD	A,C
+	ADD	A,'0'
+	LD	(HL),A
+	INC	HL
+	RET
+
+FC3_HUNDREDS:
+	SUB	100
+	LD	C,A
+	LD	A,'1'
+	LD	(HL),A
+	INC	HL
+	LD	A,C
+	CALL	DIV_10			; B = tens, A = units
+	LD	C,A
+	LD	A,B
+	ADD	A,'0'
+	LD	(HL),A
+	INC	HL
+	LD	A,C
+	ADD	A,'0'
+	LD	(HL),A
+	INC	HL
+	RET
+
+FORMAT_ROWS_2:
+	LD	A,(HOST_ROWS)
+	CALL	DIV_10			; B = tens, A = units
+	LD	C,A
+	LD	A,B
+	ADD	A,'0'
+	LD	(HL),A
+	INC	HL
+	LD	A,C
+	ADD	A,'0'
+	LD	(HL),A
+	INC	HL
+	RET
+
+DIV_10:
+	LD	B,0
+D10_LOOP:
+	CP	10
+	JR	C,D10_DONE
+	SUB	10
+	INC	B
+	JR	D10_LOOP
+D10_DONE:
+	RET
+
+FORMAT_DEC_4_RJ:
+	PUSH	DE
+	LD	DE,TEMP_DEC_BUF
+	CALL	FORMAT_DEC_5		; 5 digits with leading spaces
+	POP	DE
+	PUSH	DE
+	LD	DE,TEMP_DEC_BUF+1
+	LD	A,(DE)
+	LD	(HL),A
+	INC	DE
+	INC	HL
+	LD	A,(DE)
+	LD	(HL),A
+	INC	DE
+	INC	HL
+	LD	A,(DE)
+	LD	(HL),A
+	INC	DE
+	INC	HL
+	LD	A,(DE)
+	LD	(HL),A
+	INC	HL
+	POP	DE
+	RET
+
+FORMAT_DEC_4_LJ:
+	PUSH	DE
+	LD	DE,TEMP_DEC_BUF
+	CALL	FORMAT_DEC_5		; 5 digits with leading spaces
+	POP	DE
+	PUSH	DE
+	LD	DE,TEMP_DEC_BUF
+FDL_FIND:
+	LD	A,(DE)
+	CP	' '
+	JR	NZ,FDL_FOUND
+	INC	DE
+	JR	FDL_FIND
+FDL_FOUND:
+	LD	B,0			; B = character count
+FDL_COPY:
+	LD	A,(DE)
+	OR	A
+	JR	Z,FDL_PAD
+	LD	(HL),A
+	INC	DE
+	INC	HL
+	INC	B
+	LD	A,B
+	CP	4
+	JR	Z,FDL_DONE
+	JR	FDL_COPY
+FDL_PAD:
+	LD	A,B
+	CP	4
+	JR	NC,FDL_DONE
+	LD	A,' '
+	LD	(HL),A
+	INC	HL
+	INC	B
+	JR	FDL_PAD
+FDL_DONE:
+	POP	DE
+	RET
+
 STRCPY_FAST:
+	; Copies null-terminated string at DE to (HL), advances HL
 	LD	A,(DE)
 	OR	A
 	RET	Z
@@ -702,42 +959,8 @@ STRCPY_FAST:
 	INC	DE
 	JR	STRCPY_FAST
 
-FIND_BUF_END:
-	LD	A,(HL)
-	OR	A
-	RET	Z
-	INC	HL
-	JR	FIND_BUF_END
-
-PAD_STATUS_BAR_79:
-	; Measure length in BC
-	LD	BC,0
-	LD	DE,STATUS_BAR_BUF
-MEASURE_SB:
-	LD	A,(DE)
-	OR	A
-	JR	Z,START_PAD
-	INC	BC
-	INC	DE
-	JR	MEASURE_SB
-
-START_PAD:
-	LD	HL,DE
-	LD	A,79
-	SUB	C
-	JR	C,FINISH_PAD
-	JR	Z,FINISH_PAD
-	LD	B,A
-PAD_SB_LOOP:
-	LD	(HL),' '
-	INC	HL
-	DJNZ	PAD_SB_LOOP
-FINISH_PAD:
-	LD	(HL),0
-	RET
-
 ;------------------------------------------------------------------------------
-; Action 1: About Screen (Modal UI)
+; Action 1: Modal About Dialog
 ;------------------------------------------------------------------------------
 DO_MD_ABOUT:
 	; Verify Host API Magic "SE"
@@ -754,26 +977,51 @@ ABT_API_OK:
 	CP	'E'
 	JP	NZ,INIT_ERR
 
+	PUSH	IX
+	POP	HL
+	LD	(HOST_API_PTR),HL
+
+	LD	A,(IX+14)
+	OR	A
+	JR	NZ,ABT_COLS_OK
+	LD	A,80
+ABT_COLS_OK:
+	LD	(HOST_COLS),A
+
+	LD	A,(IX+16)
+	OR	A
+	JR	NZ,ABT_ROWS_OK
+	LD	A,24
+ABT_ROWS_OK:
+	LD	(HOST_ROWS),A
+
+	CALL	CALL_HOST_HIDE_CUR
 	LD	HL,MD_ABOUT_TABLE
-	LD	B,11
-	LD	C,44
+	LD	B,11			; 11 lines
+	LD	C,44			; 44 columns wide
 	CALL	RENDER_CENTERED_BOX
 	CALL	CALL_HOST_GETKEY
 
-	XOR	A			; A = 0: Clean, document unmodified
-	OR	A			; Clear Carry (CY=0)
+	XOR	A			; A = 0: Clean return
+	OR	A
 	RET
 
 ;------------------------------------------------------------------------------
 ; Helper Functions & Box Renderer
 ;------------------------------------------------------------------------------
 GET_DOC_TOTAL_LINES:
-	; Read DOC_TOTAL_LINES pointer from IX+10
-	LD	L,(IX+10)
-	LD	H,(IX+11)
+	PUSH	HL
+	LD	HL,(HOST_API_PTR)
+	LD	BC,10			; Offset +10: DOC_TOTAL_LINES
+	ADD	HL,BC
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = pointer to DOC_TOTAL_LINES
+	EX	DE,HL
 	LD	E,(HL)
 	INC	HL
 	LD	D,(HL)			; DE = DOC_TOTAL_LINES
+	POP	HL
 	RET
 
 CMP_HL_DE:
@@ -791,29 +1039,6 @@ CMP_DE_HL:
 	LD	A,E
 	CP	L
 	RET
-
-FORMAT_DEC_5_TRIM:
-	; Formats HL into decimal ASCII at DE with leading spaces omitted
-	PUSH	DE
-	LD	DE,TEMP_DEC_BUF
-	CALL	FORMAT_DEC_5
-	POP	DE
-	; Copy from TEMP_DEC_BUF skipping leading spaces
-	LD	HL,TEMP_DEC_BUF
-SKIP_SPACES:
-	LD	A,(HL)
-	CP	' '
-	JR	NZ,COPY_DIGITS
-	INC	HL
-	JR	SKIP_SPACES
-COPY_DIGITS:
-	LD	A,(HL)
-	LD	(DE),A
-	INC	DE
-	OR	A
-	RET	Z
-	INC	HL
-	JR	COPY_DIGITS
 
 FORMAT_DEC_5:
 	PUSH	BC
@@ -847,7 +1072,6 @@ FMT_LOOP:
 	SBC	HL,BC
 	CP	'0'
 	JR	NZ,FMT_STORE
-	; Leading zero: replace with space
 	LD	A,' '
 FMT_STORE:
 	LD	(DE),A
@@ -856,13 +1080,13 @@ FMT_STORE:
 
 RENDER_CENTERED_BOX:
 	; B = line count, C = box width, HL = table of line string addresses
-	LD	A,(IX+16)		; Screen Rows
+	LD	A,(HOST_ROWS)
 	SUB	B
 	SRL	A
 	INC	A
 	LD	D,A			; D = StartRow
 
-	LD	A,(IX+14)		; Screen Cols
+	LD	A,(HOST_COLS)
 	SUB	C
 	SRL	A
 	INC	A
@@ -896,67 +1120,135 @@ RCB_LOOP:
 
 ;------------------------------------------------------------------------------
 ; Host API Trampoline Wrappers (Offsets defined in src/include/plugin.inc)
+; All routines preserve registers.
 ;------------------------------------------------------------------------------
 CALL_HOST_CHECKOUT:
-	PUSH	IX
-	POP	BC
+	; Input: HL = target line index (0-based)
+	; Output: BC = line length, ACTIVE_LINE_BUF populated
+	; Preserves: DE
+	PUSH	DE
+	LD	DE,(HOST_API_PTR)
 	PUSH	HL
-	LD	HL,18			; Offset +18: HOST_CHECKOUT_LINE
-	ADD	HL,BC
-	EX	(SP),HL
+	EX	DE,HL
+	LD	DE,18			; Offset +18: HOST_CHECKOUT_LINE
+	ADD	HL,DE
+	EX	DE,HL			; DE = target entry
+	POP	HL			; HL = target doc row
+	CALL	CALL_DE_ENTRY		; Returns BC = line length
+	POP	DE
 	RET
 
 CALL_HOST_PUTC:
-	PUSH	IX
+	; Input: A = character
+	; Preserves: HL, BC, DE
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	LD	HL,(HOST_API_PTR)
+	LD	DE,24			; Offset +24: PUTC
+	ADD	HL,DE
+	CALL	CALL_HL_ENTRY
+	POP	DE
+	POP	BC
 	POP	HL
-	LD	BC,24			; Offset +24: PUTC
-	ADD	HL,BC
-	JP	(HL)
+	RET
 
 CALL_HOST_PRINT:
-	PUSH	IX
-	POP	HL
+	; Input: DE = pointer to null-terminated string
+	; Preserves: HL, BC, DE
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	LD	HL,(HOST_API_PTR)
 	LD	BC,27			; Offset +27: PRINT_STR
 	ADD	HL,BC
-	JP	(HL)
+	CALL	CALL_HL_ENTRY
+	POP	DE
+	POP	BC
+	POP	HL
+	RET
 
 CALL_HOST_GETKEY:
-	PUSH	IX
-	POP	HL
+	; Output: A = key code
+	; Preserves: HL, BC, DE
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	LD	HL,(HOST_API_PTR)
 	LD	BC,30			; Offset +30: GET_KEY
 	ADD	HL,BC
-	JP	(HL)
+	CALL	CALL_HL_ENTRY
+	POP	DE
+	POP	BC
+	POP	HL
+	RET
 
 CALL_HOST_CHECK_KEY:
-	PUSH	IX
-	POP	HL
+	; Output: Zero flag set if no key, NZ if key ready
+	; Preserves: HL, BC, DE
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	LD	HL,(HOST_API_PTR)
 	LD	BC,46			; Offset +46: CHECK_KEY_READY
 	ADD	HL,BC
-	JP	(HL)
+	CALL	CALL_HL_ENTRY
+	POP	DE
+	POP	BC
+	POP	HL
+	RET
 
 CALL_HOST_LOCATE:
-	PUSH	IX
-	EX	(SP),HL
+	; Input: H = Row (1-based), L = Col (1-based)
+	; Preserves: BC, DE
 	PUSH	BC
-	LD	BC,52			; Offset +52: LOCATE_RC (H=Row, L=Col)
-	ADD	HL,BC
+	PUSH	DE
+	LD	DE,(HOST_API_PTR)
+	PUSH	HL
+	EX	DE,HL
+	LD	DE,52			; Offset +52: LOCATE_RC
+	ADD	HL,DE
+	EX	DE,HL			; DE = target entry
+	POP	HL			; HL = H:Row, L:Col
+	CALL	CALL_DE_ENTRY
+	POP	DE
 	POP	BC
-	EX	(SP),HL
 	RET
 
 CALL_HOST_HIDE_CUR:
-	PUSH	IX
-	POP	HL
+	; Preserves: HL, BC, DE
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	LD	HL,(HOST_API_PTR)
 	LD	BC,76			; Offset +76: TERM_HIDE_CURSOR
 	ADD	HL,BC
-	JP	(HL)
+	CALL	CALL_HL_ENTRY
+	POP	DE
+	POP	BC
+	POP	HL
+	RET
 
 CALL_HOST_SHOW_CUR:
-	PUSH	IX
-	POP	HL
+	; Preserves: HL, BC, DE
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	LD	HL,(HOST_API_PTR)
 	LD	BC,79			; Offset +79: TERM_SHOW_CURSOR
 	ADD	HL,BC
+	CALL	CALL_HL_ENTRY
+	POP	DE
+	POP	BC
+	POP	HL
+	RET
+
+CALL_HL_ENTRY:
 	JP	(HL)
+
+CALL_DE_ENTRY:
+	PUSH	DE
+	RET
 
 ;------------------------------------------------------------------------------
 ; Constant Strings & Tables
@@ -967,24 +1259,17 @@ STR_ANSI_BOLD:		DB	27, "[1m", 0
 STR_ANSI_BOLD_UNDER:	DB	27, "[1;4m", 0
 STR_CLEAR_EOL:		DB	27, "[K", 0
 
-STR_TILDE_ROW:		DB	"~", 27, "[K", 0
-STR_BLANK_ROW:		DB	27, "[K", 0
 STR_CODE_INDENT:	DB	"  ", 0
-STR_CODE_FENCE_RULE:
-	DB	"--- [code block] --------------------------------"
-	DB	"-------------", 27, "[K", 0
-STR_HRULE_LINE:
-	DB	"-------------------------------------------------"
-	DB	"-------------", 27, "[K", 0
+STR_CODE_FENCE_LABEL:	DB	"--- [code block] ---", 0
 STR_QUOTE_PREFIX:	DB	"| ", 0
 STR_BULLET_PREFIX:	DB	"  * ", 0
 
 STR_SB_PREFIX:		DB	"| ", 0
-STR_SB_FILE_DEFAULT:	DB	"README.MD", 0
+STR_SB_FILE_DEFAULT:	DB	"README.MD     ", 0
 STR_SB_DIVIDER:		DB	" | ", 0
-STR_SB_MODE_TAG:	DB	"[READ-ONLY: MARKDOWN]", 0
+STR_SB_MODE_TAG:	DB	"[READ-ONLY: MARKDOWN]  ", 0
 STR_SB_LINE_LBL:	DB	"Line ", 0
-STR_SB_HELP_TAG:	DB	"^P: Return to Edit |", 0
+STR_SB_EXIT_HINT:	DB	" ^P:Edit |", 0
 
 ; Modal About Dialog
 MD_ABOUT_TABLE:
@@ -1016,12 +1301,17 @@ STR_ABT_L11:	DB	"|        Press any key to continue         |", 0
 ; Dynamic Variable State & Buffers
 ;------------------------------------------------------------------------------
 TOP_VISIBLE_ROW:	DW	0	; Top row currently displayed on screen
-CURRENT_SCREEN_ROW:	DB	1	; Screen row 1..22
+CURRENT_SCREEN_ROW:	DB	1	; Screen row 1..VIEWPORT_ROWS
 CURRENT_DOC_ROW:	DW	0	; Document line index
 IN_CODE_BLOCK:		DB	0	; 1 if currently inside ``` code fence
 HOST_LINE_BUF_PTR:	DW	0	; Pointer to ACTIVE_LINE_BUF
+HOST_API_PTR:		DW	0	; Pointer to PLUGIN_HOST_API table
+
+HOST_COLS:		DB	80	; Screen columns (80 or 120)
+HOST_ROWS:		DB	24	; Screen rows (24 or 40)
+SEP_ROW:		DB	23	; Separator row (HOST_ROWS - 1)
+VIEWPORT_ROWS:		DB	22	; Number of text rows (HOST_ROWS - 2)
+MAX_LINE_COLS:		DB	79	; Maximum line columns (HOST_COLS - 1)
 
 TEMP_DEC_BUF:		DS	8
-LINE_NUM_STR:		DS	8
 STATUS_BAR_BUF:		DS	82
-
