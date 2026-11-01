@@ -703,31 +703,378 @@ RCF_DONE:
 
 ;------------------------------------------------------------------------------
 ; PRINT_STRING_BC: Print BC characters from buffer at HL (up to MAX_LINE_COLS)
+; Parses inline markdown formatting:
+;   **bold** or __bold__     -> ANSI Bold (\x1b[1m)
+;   *italic* or _italic_     -> ANSI Underline (\x1b[4m)
+;   `code`                   -> ANSI Inverse (\x1b[7m)
+; If IN_CODE_BLOCK == 1, characters are printed verbatim without parsing.
 ; Preserves HL, BC, DE across character output calls.
 ;------------------------------------------------------------------------------
 PRINT_STRING_BC:
 	LD	A,B
 	OR	C
 	RET	Z
+
+	; Reset inline formatting states for line
+	XOR	A
+	LD	(IN_BOLD_STATE),A
+	LD	(IN_ITALIC_STATE),A
+	LD	(IN_INLINE_CODE),A
+
 	LD	A,(MAX_LINE_COLS)
 	LD	E,A			; E = maximum display columns
 
 PSBC_LOOP:
-	LD	A,(HL)
-	OR	A
-	RET	Z
-	CP	13			; CR
-	RET	Z
-	CP	10			; LF
-	RET	Z
-	CALL	CALL_HOST_PUTC
-	INC	HL
-	DEC	E
-	RET	Z			; Reached display columns limit
-	DEC	BC
+	; Check if characters remaining
 	LD	A,B
 	OR	C
-	JR	NZ,PSBC_LOOP
+	JP	Z,PSBC_LINE_END
+
+	; Check if remaining display columns
+	LD	A,E
+	OR	A
+	JP	Z,PSBC_LINE_END
+
+	; Fetch current character
+	LD	A,(HL)
+	OR	A
+	JP	Z,PSBC_LINE_END
+	CP	13			; CR
+	JP	Z,PSBC_LINE_END
+	CP	10			; LF
+	JP	Z,PSBC_LINE_END
+
+	; If inside code block, print raw
+	LD	A,(IN_CODE_BLOCK)
+	OR	A
+	JR	NZ,PSBC_EMIT_RAW
+
+	; Check for backtick (inline code): `
+	CP	'`'
+	JP	Z,PSBC_CHECK_CODE
+
+	; If already inside inline code, print character literally
+	LD	A,(IN_INLINE_CODE)
+	OR	A
+	JR	NZ,PSBC_EMIT_RAW
+
+	; Check for bold or italic: '*' or '_'
+	LD	A,(HL)
+	CP	'*'
+	JR	Z,PSBC_CHECK_STAR
+	CP	'_'
+	JR	Z,PSBC_CHECK_UNDERSCORE
+
+PSBC_EMIT_RAW:
+	CALL	CALL_HOST_PUTC
+	INC	HL
+	DEC	BC
+	DEC	E
+	JP	PSBC_LOOP
+
+PSBC_CHECK_STAR:
+	LD	D,'*'
+	JR	PSBC_PROCESS_DELIM
+
+PSBC_CHECK_UNDERSCORE:
+	LD	D,'_'
+
+PSBC_PROCESS_DELIM:
+	; Check if double delimiter (D D)
+	LD	A,B
+	OR	A
+	JR	NZ,PPD_CAN_BE_DOUBLE
+	LD	A,C
+	CP	2
+	JR	C,PPD_SINGLE
+
+PPD_CAN_BE_DOUBLE:
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	D
+	JR	NZ,PPD_SINGLE
+
+	; We have double delimiter (D D) -> BOLD
+	LD	A,(IN_BOLD_STATE)
+	OR	A
+	JR	NZ,PPD_CLOSE_BOLD
+
+	; Check if closing pair exists on this line
+	LD	A,D
+	CALL	SCAN_CLOSING_DOUBLE
+	JP	NC,PSBC_EMIT_RAW	; No closing pair -> emit literal char
+
+	; Open BOLD
+	PUSH	DE
+	LD	DE,STR_ANSI_BOLD
+	CALL	CALL_HOST_PRINT
+	POP	DE
+	LD	A,1
+	LD	(IN_BOLD_STATE),A
+	; Skip both delimiter characters
+	INC	HL
+	INC	HL
+	DEC	BC
+	DEC	BC
+	JP	PSBC_LOOP
+
+PPD_CLOSE_BOLD:
+	PUSH	DE
+	LD	DE,STR_ANSI_RESET
+	CALL	CALL_HOST_PRINT
+	; Restore italic if it was active
+	LD	A,(IN_ITALIC_STATE)
+	OR	A
+	JR	Z,PPD_NO_RESTORE_IT
+	LD	DE,STR_ANSI_UNDERLINE
+	CALL	CALL_HOST_PRINT
+PPD_NO_RESTORE_IT:
+	POP	DE
+	XOR	A
+	LD	(IN_BOLD_STATE),A
+	INC	HL
+	INC	HL
+	DEC	BC
+	DEC	BC
+	JP	PSBC_LOOP
+
+PPD_SINGLE:
+	; Single delimiter D -> ITALIC / UNDERLINE
+	LD	A,(IN_ITALIC_STATE)
+	OR	A
+	JR	NZ,PPD_CLOSE_ITALIC
+
+	LD	A,D
+	CALL	SCAN_CLOSING_SINGLE
+	JP	NC,PSBC_EMIT_RAW
+
+	; Open ITALIC
+	PUSH	DE
+	LD	DE,STR_ANSI_UNDERLINE
+	CALL	CALL_HOST_PRINT
+	POP	DE
+	LD	A,1
+	LD	(IN_ITALIC_STATE),A
+	INC	HL
+	DEC	BC
+	JP	PSBC_LOOP
+
+PPD_CLOSE_ITALIC:
+	PUSH	DE
+	LD	DE,STR_ANSI_RESET
+	CALL	CALL_HOST_PRINT
+	; Restore bold if it was active
+	LD	A,(IN_BOLD_STATE)
+	OR	A
+	JR	Z,PPD_NO_RESTORE_BD
+	LD	DE,STR_ANSI_BOLD
+	CALL	CALL_HOST_PRINT
+PPD_NO_RESTORE_BD:
+	POP	DE
+	XOR	A
+	LD	(IN_ITALIC_STATE),A
+	INC	HL
+	DEC	BC
+	JP	PSBC_LOOP
+
+PSBC_CHECK_CODE:
+	; Inline code backtick `
+	LD	A,(IN_INLINE_CODE)
+	OR	A
+	JR	NZ,PCC_CLOSE_CODE
+
+	LD	A,'`'
+	CALL	SCAN_CLOSING_SINGLE
+	JP	NC,PSBC_EMIT_RAW	; No closing ` -> emit literal `
+
+	PUSH	DE
+	LD	DE,STR_ANSI_INVERSE
+	CALL	CALL_HOST_PRINT
+	POP	DE
+	LD	A,1
+	LD	(IN_INLINE_CODE),A
+	INC	HL
+	DEC	BC
+	JP	PSBC_LOOP
+
+PCC_CLOSE_CODE:
+	PUSH	DE
+	LD	DE,STR_ANSI_RESET
+	CALL	CALL_HOST_PRINT
+	; Restore bold/italic if active
+	LD	A,(IN_BOLD_STATE)
+	OR	A
+	JR	Z,PCC_NO_RESTORE_BD
+	LD	DE,STR_ANSI_BOLD
+	CALL	CALL_HOST_PRINT
+PCC_NO_RESTORE_BD:
+	LD	A,(IN_ITALIC_STATE)
+	OR	A
+	JR	Z,PCC_NO_RESTORE_IT
+	LD	DE,STR_ANSI_UNDERLINE
+	CALL	CALL_HOST_PRINT
+PCC_NO_RESTORE_IT:
+	POP	DE
+	XOR	A
+	LD	(IN_INLINE_CODE),A
+	INC	HL
+	DEC	BC
+	JP	PSBC_LOOP
+
+PSBC_LINE_END:
+	; If any attribute is still active, emit ANSI reset
+	LD	A,(IN_BOLD_STATE)
+	LD	D,A
+	LD	A,(IN_ITALIC_STATE)
+	OR	D
+	LD	D,A
+	LD	A,(IN_INLINE_CODE)
+	OR	D
+	JR	Z,PSBC_DONE
+
+	PUSH	DE
+	LD	DE,STR_ANSI_RESET
+	CALL	CALL_HOST_PRINT
+	POP	DE
+
+	XOR	A
+	LD	(IN_BOLD_STATE),A
+	LD	(IN_ITALIC_STATE),A
+	LD	(IN_INLINE_CODE),A
+
+PSBC_DONE:
+	RET
+
+;------------------------------------------------------------------------------
+; SCAN_CLOSING_DOUBLE: Search ahead in line for matching double delimiter (DD)
+; Input: A = delimiter char ('*' or '_'), HL = current pointer, BC = remaining
+; Output: CY = 1 if closing pair found, CY = 0 if not found
+; Preserves: HL, BC, DE
+;------------------------------------------------------------------------------
+SCAN_CLOSING_DOUBLE:
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	LD	D,A			; D = target delimiter char
+	; Skip current pair
+	INC	HL
+	INC	HL
+	DEC	BC
+	DEC	BC
+SCD_LOOP:
+	LD	A,B
+	OR	A
+	JR	NZ,SCD_CHECK
+	LD	A,C
+	CP	2
+	JR	C,SCD_NOT_FOUND
+
+SCD_CHECK:
+	LD	A,(HL)
+	CP	13
+	JR	Z,SCD_NOT_FOUND
+	CP	10
+	JR	Z,SCD_NOT_FOUND
+	OR	A
+	JR	Z,SCD_NOT_FOUND
+	CP	D
+	JR	NZ,SCD_ADVANCE
+
+	; First char matches D, check next char
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	D
+	JR	Z,SCD_FOUND
+
+SCD_ADVANCE:
+	INC	HL
+	DEC	BC
+	JR	SCD_LOOP
+
+SCD_FOUND:
+	POP	DE
+	POP	BC
+	POP	HL
+	SCF
+	RET
+
+SCD_NOT_FOUND:
+	POP	DE
+	POP	BC
+	POP	HL
+	OR	A
+	RET
+
+;------------------------------------------------------------------------------
+; SCAN_CLOSING_SINGLE: Search ahead in line for matching single delimiter
+; Input: A = delimiter char ('*', '_', or '`'), HL = pointer, BC = remaining
+; Output: CY = 1 if closing delimiter found, CY = 0 if not found
+; Preserves: HL, BC, DE
+;------------------------------------------------------------------------------
+SCAN_CLOSING_SINGLE:
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	LD	D,A			; D = target delimiter char
+	INC	HL			; Skip current opening delimiter
+	DEC	BC
+SCS_LOOP:
+	LD	A,B
+	OR	C
+	JR	Z,SCS_NOT_FOUND
+	LD	A,(HL)
+	CP	13
+	JR	Z,SCS_NOT_FOUND
+	CP	10
+	JR	Z,SCS_NOT_FOUND
+	OR	A
+	JR	Z,SCS_NOT_FOUND
+	CP	D
+	JR	Z,SCS_CHECK_PAIR
+	INC	HL
+	DEC	BC
+	JR	SCS_LOOP
+
+SCS_CHECK_PAIR:
+	; If target is '`', single backtick is always a match
+	LD	A,D
+	CP	'`'
+	JR	Z,SCS_FOUND
+
+	; For '*' or '_', verify it is NOT part of a double pair (e.g. not '**')
+	LD	A,B
+	OR	A
+	JR	NZ,SCS_PEEK
+	LD	A,C
+	CP	1
+	JR	Z,SCS_FOUND		; Last char on line -> single!
+SCS_PEEK:
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	D
+	JR	NZ,SCS_FOUND		; Next char is different -> single!
+	; Next char is also D, so it's a pair! Skip both
+	INC	HL
+	INC	HL
+	DEC	BC
+	DEC	BC
+	JR	SCS_LOOP
+
+SCS_FOUND:
+	POP	DE
+	POP	BC
+	POP	HL
+	SCF
+	RET
+
+SCS_NOT_FOUND:
+	POP	DE
+	POP	BC
+	POP	HL
+	OR	A
 	RET
 
 ;------------------------------------------------------------------------------
@@ -1328,6 +1675,7 @@ STR_ANSI_RESET:		DB	27, "[0m", 0
 STR_ANSI_INVERSE:	DB	27, "[7m", 0
 STR_ANSI_BOLD:		DB	27, "[1m", 0
 STR_ANSI_BOLD_UNDER:	DB	27, "[1;4m", 0
+STR_ANSI_UNDERLINE:	DB	27, "[4m", 0
 STR_CLEAR_EOL:		DB	27, "[K", 0
 
 STR_CODE_INDENT:	DB	"  ", 0
@@ -1386,5 +1734,8 @@ VIEWPORT_ROWS:		DB	22	; Number of text rows (HOST_ROWS - 2)
 MAX_LINE_COLS:		DB	79	; Maximum line columns (HOST_COLS - 1)
 
 LEAD_ZERO_FLAG:		DB	0	; Leading zero suppression flag
+IN_BOLD_STATE:		DB	0	; 1 if inside **bold**
+IN_ITALIC_STATE:	DB	0	; 1 if inside *italic*
+IN_INLINE_CODE:		DB	0	; 1 if inside `code`
 TEMP_DEC_BUF:		DS	8
 STATUS_BAR_BUF:		DS	82

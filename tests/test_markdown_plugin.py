@@ -97,7 +97,7 @@ def main():
         b"# Sample Project Title\r\n",
         b"\r\n",
         b"## Introduction\r\n",
-        b"This is a demonstration document for MARKDOWN.PRL.\r\n",
+        b"This markdown is rendered in **SE** screen editor.\r\n",
         b"---\r\n",
         b"- First item\r\n",
         b"- Second item\r\n",
@@ -241,6 +241,12 @@ def main():
         )
         assert b"Sample Project Title" in out, (
             f"Rendered text missing or corrupted: {out[-300:]}"
+        )
+        assert b"\x1b[1mSE\x1b[0m" in out, (
+            f"Bold **SE** not rendered with ANSI bold: {out[-300:]}"
+        )
+        assert b"**SE**" not in out, (
+            f"Literal ** markers not stripped: {out[-300:]}"
         )
         drain_all(master)
         print("[+] Step 7: MARKDOWN reader mode active on screen.", flush=True)
