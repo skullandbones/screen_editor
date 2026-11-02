@@ -351,6 +351,8 @@ image: $(IMAGE) $(TARGET) $(TARGET_SEC) $(TARGET_NEXT_CPM) plugins
 	$(CPMCP) -f wbw_hd1k_0 $(IMAGE) plugins/HELPNEXT.OVL 0:HELPNEXT.OVL
 	$(CPMRM) -f wbw_hd1k_0 $(IMAGE) 0:2.TXT 2>/dev/null || true
 	$(CPMCP) -f wbw_hd1k_0 $(IMAGE) 2.TXT 0:2.TXT
+	$(CPMRM) -f wbw_hd1k_0 $(IMAGE) 0:DEMO.MD 2>/dev/null || true
+	$(CPMCP) -f wbw_hd1k_0 $(IMAGE) DEMO.MD 0:DEMO.MD
 	$(CPMRM) -f wbw_hd1k_3 $(IMAGE) 0:SE.COM 0:se.com 2>/dev/null || true
 	$(CPMCP) -f wbw_hd1k_3 $(IMAGE) $(TARGET) 0:SE.COM
 	$(CPMRM) -f wbw_hd1k_3 $(IMAGE) 0:SEC.COM 0:sec.com 2>/dev/null || true
@@ -392,6 +394,8 @@ image: $(IMAGE) $(TARGET) $(TARGET_SEC) $(TARGET_NEXT_CPM) plugins
 	$(CPMCP) -f wbw_hd1k_3 $(IMAGE) plugins/HELPNEXT.OVL 0:HELPNEXT.OVL
 	$(CPMRM) -f wbw_hd1k_3 $(IMAGE) 0:2.TXT 2>/dev/null || true
 	$(CPMCP) -f wbw_hd1k_3 $(IMAGE) 2.TXT 0:2.TXT
+	$(CPMRM) -f wbw_hd1k_3 $(IMAGE) 0:DEMO.MD 2>/dev/null || true
+	$(CPMCP) -f wbw_hd1k_3 $(IMAGE) DEMO.MD 0:DEMO.MD
 
 next-image: se-next-cpm se-next-native plugins
 	@echo "==> Populating ZX Spectrum Next MMC image (tbblue.mmc)..."
