@@ -370,21 +370,25 @@ def main():
         drain_all(master)
         print("[+] Step 5: Viewport navigation verified.", flush=True)
 
-        # Step 6: Test Ctrl+K Help Dialog
-        print("[*] Step 6: Testing Ctrl+K Help screen modal...", flush=True)
+        # Step 6: Test Ctrl+K Help Screen
+        print("[*] Step 6: Testing Ctrl+K Help screen...", flush=True)
         time.sleep(0.4)
         os.write(master, b"\x0b")       # Ctrl+K
-        ok, out = read_until(master, b"Save rendered text file", timeout=8.0)
+        ok, out = read_until(master, b"Press any key to continue", timeout=8.0)
         if not ok:
-            print(f"[-] Step 6: Ctrl+K help dialog not displayed. "
+            print(f"[-] Step 6: Ctrl+K help screen not displayed. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"Markdown Viewer Keys" not in out:
+        if b"MARKDOWN VIEWER KEYS" not in out:
             print(f"[-] Step 6: Help header missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
+        if b"Save rendered text file" not in out:
+            print(f"[-] Step 6: Help content missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         time.sleep(0.4)
-        os.write(master, b" ")          # Dismiss help dialog with space
+        os.write(master, b" ")          # Dismiss help screen with space
         ok, out = read_until(master, b"Col 0   |", timeout=8.0)
         if not ok:
             print(f"[-] Step 6: Failed to restore viewer after help. "
@@ -501,7 +505,47 @@ def main():
             print(f"[-] Step 10: Failed to exit SE after opening README.TXT. "
                   f"Buffer: {repr(out[-200:])}", flush=True)
             return 1
+        read_until(master, b"C>", timeout=5.0)
         print("[+] Step 10: Saved README.TXT verified with TYPE and SE.",
+              flush=True)
+        drain_all(master)
+
+        # Step 11: Verify Ctrl+Q exits directly from Markdown mode
+        print("[*] Step 11: Testing direct Ctrl+Q exit from Markdown mode...",
+              flush=True)
+        time.sleep(0.5)
+        os.write(master, b"se README.MD\r")
+        ok, out = read_until(master, b"^K: Editor keys", timeout=45.0)
+        if not ok:
+            print(f"[-] Step 11: SE.COM failed to launch. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        drain_all(master)
+        time.sleep(0.5)
+        os.write(master, b"\x10")       # Ctrl+P
+        ok, out = read_until(master, b"MARKDOWN", timeout=12.0)
+        if not ok:
+            print(f"[-] Step 11: Context popup missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        drain_all(master)
+        time.sleep(0.5)
+        os.write(master, b"3\r")        # Option 3 is MARKDOWN
+        ok, out = read_until(master, b"Col 0   |", timeout=15.0)
+        if not ok:
+            print(f"[-] Step 11: Failed to enter Markdown mode. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        drain_all(master)
+        time.sleep(0.5)
+        os.write(master, b"\x11")       # Ctrl+Q directly in Markdown mode
+        ok, out = read_until(master, b"Returned to CP/M", timeout=10.0)
+        if not ok:
+            print(f"[-] Step 11: Failed to exit directly to CP/M via Ctrl+Q. "
+                  f"Buffer: {repr(out[-200:])}", flush=True)
+            return 1
+        read_until(master, b"C>", timeout=5.0)
+        print("[+] Step 11: Direct Ctrl+Q exit from Markdown verified.",
               flush=True)
 
         elapsed = time.time() - t_start
