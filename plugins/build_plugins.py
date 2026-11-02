@@ -345,7 +345,7 @@ def main():
                     os.path.join(plugin_dir, "nextfs_100.bin"),
                     os.path.join(plugin_dir, "nextfs_200.bin")], check=True)
 
-    # 12. Build MARKDOWN.PRL (4KB / 8KB TPA & Far RAM Markdown Viewer)
+    # 12. Build MARKDOWN.PRL (8KB Far RAM Markdown Viewer & Document Reader)
     subprocess.run([z80asm_bin, "-b",
                     f"-o={os.path.join(plugin_dir, 'markdown_100.bin')}",
                     os.path.join(plugin_dir, "markdown.asm")], check=True)
@@ -364,8 +364,7 @@ def main():
 
     subprocess.run([sys.executable, mkprl_bin, "-n", "MARKDOWN",
                     "-o", os.path.join(plugin_dir, "MARKDOWN.PRL"),
-                    "--size", "4k", "--tpa", "--far", "--mutate",
-                    "--has-about",
+                    "--size", "8k", "--far", "--mutate", "--has-about",
                     os.path.join(plugin_dir, "markdown_100.bin"),
                     os.path.join(plugin_dir, "markdown_200.bin")], check=True)
 

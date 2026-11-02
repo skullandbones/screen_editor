@@ -91,6 +91,13 @@ ROWS_OK:
 	LD	(CACHE_FENCE_ROW),HL
 	XOR	A
 	LD	(CACHE_FENCE_STATE),A
+	LD	(IS_SAVING_RENDERED),A
+
+	; Read document filename from Host API (HOST_API + 89)
+	CALL	INIT_DOCUMENT_FILENAME
+
+	; Resolve Common RAM BDOS buffers from Host API (+94, +96)
+	CALL	INIT_BDOS_HOST_BUFFERS
 
 	; Save current document row from host (IX+8) as start position
 	LD	L,(IX+8)
@@ -118,6 +125,14 @@ MD_KEY_WAIT:
 	; 1. Ctrl+P (16 / 0x10): Toggle Exit
 	CP	16
 	JP	Z,MD_EXIT_VIEWER
+
+	; Ctrl+K (11 / 0x0B): Help Screen
+	CP	11
+	JP	Z,MD_SHOW_HELP
+
+	; Ctrl+S (19 / 0x13): Save Rendered Text
+	CP	19
+	JP	Z,MD_DO_SAVE
 
 	; 2. ESC (27 / 0x1B): Check for VT100 sequence or standalone exit
 	CP	27
@@ -157,12 +172,12 @@ MD_KEY_WAIT:
 	CP	127
 	JP	Z,MD_NAV_PGUP
 
-	; 8. Navigation: Top of Document / Ctrl+G (7) / Home
-	CP	7
+	; 8. Navigation: Top of Document / Ctrl+T (20) / Home
+	CP	20
 	JP	Z,MD_NAV_TOP
 
-	; 9. Navigation: Bottom of Document / Ctrl+T (20) / End
-	CP	20
+	; 9. Navigation: Bottom of Document / Ctrl+G (7) / End
+	CP	7
 	JP	Z,MD_NAV_BOTTOM
 
 	; Unhandled key: loop back
@@ -1484,8 +1499,8 @@ RMSB_NO_LPAD:
 	LD	DE,STR_SB_PREFIX	; "| " (2 chars)
 	CALL	STRCPY_FAST
 
-	; Field 1: Filename (14 chars) + " | " (3 chars) = 17 chars
-	LD	DE,STR_SB_FILE_DEFAULT
+	; Field 1: Filename with '#' marker (14 chars) + " | " (3 chars)
+	LD	DE,CURRENT_MD_NAME
 	CALL	STRCPY_FAST
 	LD	DE,STR_SB_DIVIDER
 	CALL	STRCPY_FAST
@@ -1493,13 +1508,19 @@ RMSB_NO_LPAD:
 	; Field 2: Geometry (6 chars) + " | " (3 chars) = 9 chars
 	CALL	BUILD_FIELD_GEOMETRY
 
-	; Field 3+4: Mode Tag (23 chars) + " | " (3 chars) = 26 chars
-	LD	DE,STR_SB_MODE_TAG
+	; Field 3: Format ("CP/M  | ", 8 chars: 5 text + 3 " | ")
+	LD	DE,STR_SB_CPM_FMT
 	CALL	STRCPY_FAST
 	LD	DE,STR_SB_DIVIDER
 	CALL	STRCPY_FAST
 
-	; Field 5: "Line %4d/%-4d ^P:Edit |" = 24 chars
+	; Field 4: Help hint ("^K: Help screen | ", 18 chars)
+	LD	DE,STR_SB_HELP_HINT
+	CALL	STRCPY_FAST
+	LD	DE,STR_SB_DIVIDER
+	CALL	STRCPY_FAST
+
+	; Field 5: "Line %4d/%-4d Col 0  " (22 chars) + " |" (2 chars)
 	LD	DE,STR_SB_LINE_LBL	; "Line " (5 chars)
 	CALL	STRCPY_FAST
 
@@ -1547,8 +1568,8 @@ RMSB_NO_LPAD:
 
 	CALL	APPEND_DEC_4_LJ		; Writes 4 chars, advances HL
 
-	; Exit hint (" ^P:Edit |", 10 chars)
-	LD	DE,STR_SB_EXIT_HINT
+	; Column fixed field (" Col 0   |", 11 chars)
+	LD	DE,STR_SB_COL_FIXED
 	CALL	STRCPY_FAST
 
 	; Null terminate STATUS_BAR_BUF
@@ -1909,9 +1930,787 @@ RCB_LOOP:
 	RET
 
 ;------------------------------------------------------------------------------
+; INIT_BDOS_HOST_BUFFERS: Resolve BDOS DMA and FCB buffers in Common RAM
+; Host API (+94) provides pointer to 128B DMA buffer in Common RAM (>= 0x8000).
+; Host API (+96) provides pointer to 36B FCB buffer in Common RAM (>= 0x8000).
+;------------------------------------------------------------------------------
+INIT_BDOS_HOST_BUFFERS:
+	LD	HL,(HOST_API_PTR)
+	LD	DE,94			; Offset +94: Common RAM DMA buffer
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	(SAVE_DMA_PTR),DE
+
+	LD	HL,(HOST_API_PTR)
+	LD	DE,96			; Offset +96: Common RAM FCB buffer
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	(SAVE_FCB_PTR),DE
+	RET
+
+;------------------------------------------------------------------------------
+; Modal Help Screen (Ctrl+K)
+;------------------------------------------------------------------------------
+MD_SHOW_HELP:
+	LD	HL,MD_HELP_TABLE
+	LD	B,12			; 12 lines
+	LD	C,44			; 44 columns wide
+	CALL	RENDER_CENTERED_BOX
+	CALL	CALL_HOST_GETKEY
+	JP	MD_VIEW_LOOP
+
+;------------------------------------------------------------------------------
+; INIT_DOCUMENT_FILENAME: Initialize CURRENT_MD_NAME and SAVE_FILENAME_BUF
+; Reads WORK_FCB from HOST_API table at offset HOST_API_OFF_WORK_FCB (89).
+; CURRENT_MD_NAME format: 14 chars with '#' marker, e.g. "README.MD#    "
+; SAVE_FILENAME_BUF format: null-terminated default save name, e.g. "README.TXT"
+;------------------------------------------------------------------------------
+INIT_DOCUMENT_FILENAME:
+	LD	HL,(HOST_API_PTR)
+	LD	DE,89			; Offset +89: WORK_FCB pointer
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = WORK_FCB address
+	PUSH	DE
+
+	; 1. Format CURRENT_MD_NAME (14 chars)
+	LD	HL,CURRENT_MD_NAME
+	LD	C,0			; C = character count emitted (0..14)
+
+	; Check drive byte (DE+0)
+	LD	A,(DE)
+	OR	A
+	JR	Z,IDFN_NO_DRIVE
+	ADD	A,'A' - 1
+	LD	(HL),A
+	INC	HL
+	INC	C
+	LD	A,':'
+	LD	(HL),A
+	INC	HL
+	INC	C
+
+IDFN_NO_DRIVE:
+	; Copy name bytes (DE+1..+8) up to 8 chars
+	PUSH	DE
+	INC	DE			; DE points to name
+	LD	B,8
+IDFN_NAME_LOOP:
+	LD	A,(DE)
+	CP	' '
+	JR	Z,IDFN_NAME_END
+	OR	A
+	JR	Z,IDFN_NAME_END
+	LD	A,C
+	CP	13			; Reserve 1 char for '#'
+	JR	NC,IDFN_NAME_END
+	LD	A,(DE)
+	LD	(HL),A
+	INC	HL
+	INC	DE
+	INC	C
+	DJNZ	IDFN_NAME_LOOP
+IDFN_NAME_END:
+	POP	DE
+
+	; Check extension bytes (DE+9..+11)
+	PUSH	DE
+	LD	(HL_SAVE),HL
+	LD	HL,9
+	ADD	HL,DE
+	EX	DE,HL			; DE points to ext
+	LD	HL,(HL_SAVE)
+	LD	A,(DE)
+	CP	' '
+	JR	Z,IDFN_EXT_END
+	OR	A
+	JR	Z,IDFN_EXT_END
+
+	; Extension present: emit '.'
+	LD	A,C
+	CP	13
+	JR	NC,IDFN_EXT_END
+	LD	A,'.'
+	LD	(HL),A
+	INC	HL
+	INC	C
+
+	LD	B,3
+IDFN_EXT_LOOP:
+	LD	A,(DE)
+	CP	' '
+	JR	Z,IDFN_EXT_END
+	OR	A
+	JR	Z,IDFN_EXT_END
+	LD	A,C
+	CP	13
+	JR	NC,IDFN_EXT_END
+	LD	A,(DE)
+	LD	(HL),A
+	INC	HL
+	INC	DE
+	INC	C
+	DJNZ	IDFN_EXT_LOOP
+
+IDFN_EXT_END:
+	POP	DE
+
+	; Check if any name was emitted; if not, use "README.MD"
+	LD	A,C
+	OR	A
+	JR	NZ,IDFN_EMIT_MARKER
+	LD	DE,STR_DEFAULT_NAME_BASE
+	CALL	STRCPY_FAST
+	LD	C,9			; "README.MD" length
+
+IDFN_EMIT_MARKER:
+	; Emit '#' rendered marker
+	LD	A,'#'
+	LD	(HL),A
+	INC	HL
+	INC	C
+
+	; Pad remaining space up to 14 characters
+IDFN_PAD_LOOP:
+	LD	A,C
+	CP	14
+	JR	NC,IDFN_PAD_DONE
+	LD	A,' '
+	LD	(HL),A
+	INC	HL
+	INC	C
+	JR	IDFN_PAD_LOOP
+
+IDFN_PAD_DONE:
+	XOR	A
+	LD	(HL),A			; Null terminate CURRENT_MD_NAME
+
+	; 2. Format default SAVE_FILENAME_BUF (<NAME>.TXT)
+	POP	DE			; Restore WORK_FCB address
+	LD	HL,SAVE_FILENAME_BUF
+
+	; Drive prefix if present
+	LD	A,(DE)
+	OR	A
+	JR	Z,IDFN_SAVE_NO_DRV
+	ADD	A,'A' - 1
+	LD	(HL),A
+	INC	HL
+	LD	A,':'
+	LD	(HL),A
+	INC	HL
+
+IDFN_SAVE_NO_DRV:
+	; Copy up to 8 name characters
+	PUSH	DE
+	INC	DE
+	LD	B,8
+	LD	C,0			; Name chars copied
+IDFN_SAVE_NAME_LOOP:
+	LD	A,(DE)
+	CP	' '
+	JR	Z,IDFN_SAVE_NAME_END
+	OR	A
+	JR	Z,IDFN_SAVE_NAME_END
+	LD	(HL),A
+	INC	HL
+	INC	DE
+	INC	C
+	DJNZ	IDFN_SAVE_NAME_LOOP
+
+IDFN_SAVE_NAME_END:
+	POP	DE
+	LD	A,C
+	OR	A
+	JR	NZ,IDFN_SAVE_APPEND_EXT
+	; If name was empty, default to "OUTPUT"
+	LD	DE,STR_DEFAULT_SAVE_BASE
+	CALL	STRCPY_FAST
+
+IDFN_SAVE_APPEND_EXT:
+	LD	DE,STR_DEFAULT_SAVE_EXT	; ".TXT"
+	CALL	STRCPY_FAST
+	XOR	A
+	LD	(HL),A
+	RET
+
+STR_DEFAULT_NAME_BASE:	DB	"README.MD", 0
+STR_DEFAULT_SAVE_BASE:	DB	"OUTPUT", 0
+STR_DEFAULT_SAVE_EXT:	DB	".TXT", 0
+
+; Temporary storage for HL during 16-bit math
+HL_SAVE:	DW	0
+
+;------------------------------------------------------------------------------
+; Modal Save Prompt & Input Dialog (Ctrl+S)
+;------------------------------------------------------------------------------
+MD_DO_SAVE:
+	; Show cursor for interactive typing
+	CALL	CALL_HOST_SHOW_CUR
+
+	; Compute box row and column: B=8 rows, C=44 cols
+	LD	A,(HOST_ROWS)
+	SUB	8
+	SRL	A
+	INC	A
+	LD	(PROMPT_BOX_ROW),A
+
+	LD	A,(HOST_COLS)
+	SUB	44
+	SRL	A
+	INC	A
+	LD	(PROMPT_BOX_COL),A
+
+	; Render outer prompt box
+	LD	HL,MD_SAVE_PROMPT_BOX
+	LD	B,8
+	LD	C,44
+	CALL	RENDER_CENTERED_BOX
+
+	; Compute length of SAVE_FILENAME_BUF
+	LD	HL,SAVE_FILENAME_BUF
+	LD	B,0
+MD_INIT_LEN_LOOP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,MD_GOT_INIT_LEN
+	INC	HL
+	INC	B
+	JR	MD_INIT_LEN_LOOP
+
+MD_GOT_INIT_LEN:
+	LD	A,B
+	LD	(PROMPT_INPUT_LEN),A
+
+MD_REDRAW_FIELD:
+	; Format PROMPT_LINE_BUF: "| > " + filename + spaces to 38 + " |"
+	LD	HL,PROMPT_LINE_BUF
+	LD	A,'|'
+	LD	(HL),A
+	INC	HL
+	LD	A,' '
+	LD	(HL),A
+	INC	HL
+	LD	A,'>'
+	LD	(HL),A
+	INC	HL
+	LD	A,' '
+	LD	(HL),A
+	INC	HL
+
+	LD	DE,SAVE_FILENAME_BUF
+	LD	C,0			; Chars emitted into content field
+MD_FMT_FNAME_LOOP:
+	LD	A,(DE)
+	OR	A
+	JR	Z,MD_FMT_PAD_LOOP
+	LD	(HL),A
+	INC	HL
+	INC	DE
+	INC	C
+	JR	MD_FMT_FNAME_LOOP
+
+MD_FMT_PAD_LOOP:
+	LD	A,C
+	CP	38
+	JR	NC,MD_FMT_END_BAR
+	LD	A,' '
+	LD	(HL),A
+	INC	HL
+	INC	C
+	JR	MD_FMT_PAD_LOOP
+
+MD_FMT_END_BAR:
+	LD	A,' '
+	LD	(HL),A
+	INC	HL
+	LD	A,'|'
+	LD	(HL),A
+	INC	HL
+	XOR	A
+	LD	(HL),A
+
+	; Locate at row PROMPT_BOX_ROW + 4, col PROMPT_BOX_COL
+	LD	A,(PROMPT_BOX_ROW)
+	ADD	A,4
+	LD	H,A
+	LD	A,(PROMPT_BOX_COL)
+	LD	L,A
+	CALL	CALL_HOST_LOCATE
+	LD	DE,PROMPT_LINE_BUF
+	CALL	CALL_HOST_PRINT
+
+	; Position visual cursor at input column:
+	; Row = PROMPT_BOX_ROW + 4, Col = PROMPT_BOX_COL + 4 + PROMPT_INPUT_LEN
+	LD	A,(PROMPT_BOX_ROW)
+	ADD	A,4
+	LD	H,A
+	LD	A,(PROMPT_BOX_COL)
+	ADD	A,4
+	LD	D,A
+	LD	A,(PROMPT_INPUT_LEN)
+	ADD	A,D
+	LD	L,A
+	CALL	CALL_HOST_LOCATE
+
+MD_PROMPT_KEY_LOOP:
+	CALL	CALL_HOST_GETKEY
+
+	; 1. Enter (13 / 0x0D): Confirm & Save
+	CP	13
+	JP	Z,MD_CONFIRM_SAVE
+
+	; 2. ESC (27 / 0x1B): Cancel
+	CP	27
+	JP	Z,MD_CANCEL_SAVE
+
+	; 3. Backspace (8) or DEL (127)
+	CP	8
+	JR	Z,MD_PROMPT_BACKSPACE
+	CP	127
+	JR	Z,MD_PROMPT_BACKSPACE
+
+	; 4. Printable ASCII (32..126)
+	CP	32
+	JR	C,MD_PROMPT_KEY_LOOP
+	CP	127
+	JR	NC,MD_PROMPT_KEY_LOOP
+
+	; Check max filename length (14 chars)
+	LD	C,A
+	LD	A,(PROMPT_INPUT_LEN)
+	CP	14
+	JR	NC,MD_PROMPT_KEY_LOOP
+
+	; Convert lowercase to uppercase
+	LD	A,C
+	CP	'a'
+	JR	C,MD_CHAR_UPPER
+	CP	'z'+1
+	JR	NC,MD_CHAR_UPPER
+	SUB	32
+MD_CHAR_UPPER:
+	LD	C,A
+
+	; Append to SAVE_FILENAME_BUF
+	LD	HL,SAVE_FILENAME_BUF
+	LD	A,(PROMPT_INPUT_LEN)
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	LD	(HL),C
+	INC	HL
+	XOR	A
+	LD	(HL),A
+
+	; Increment length and redraw
+	LD	A,(PROMPT_INPUT_LEN)
+	INC	A
+	LD	(PROMPT_INPUT_LEN),A
+	JP	MD_REDRAW_FIELD
+
+MD_PROMPT_BACKSPACE:
+	LD	A,(PROMPT_INPUT_LEN)
+	OR	A
+	JR	Z,MD_PROMPT_KEY_LOOP
+
+	DEC	A
+	LD	(PROMPT_INPUT_LEN),A
+	LD	HL,SAVE_FILENAME_BUF
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	XOR	A
+	LD	(HL),A
+	JP	MD_REDRAW_FIELD
+
+MD_CANCEL_SAVE:
+	CALL	CALL_HOST_HIDE_CUR
+	JP	MD_VIEW_LOOP
+
+MD_CONFIRM_SAVE:
+	CALL	CALL_HOST_HIDE_CUR
+
+	; If input length is 0, cancel save
+	LD	A,(PROMPT_INPUT_LEN)
+	OR	A
+	JP	Z,MD_VIEW_LOOP
+
+	; Execute file save to CP/M filesystem
+	CALL	EXECUTE_SAVE_FILE
+	JP	MD_VIEW_LOOP
+
+;------------------------------------------------------------------------------
+; PARSE_SAVE_FILENAME_TO_FCB: Parse SAVE_FILENAME_BUF into (SAVE_FCB_PTR)
+; Sets drive byte (0=default, 1=A, 2=B, etc), space-padded 8.3 name, and zeros
+; remainder of 36-byte FCB located in Common RAM.
+;------------------------------------------------------------------------------
+PARSE_SAVE_FILENAME_TO_FCB:
+	; Zero entire 36 bytes of (SAVE_FCB_PTR)
+	LD	HL,(SAVE_FCB_PTR)
+	LD	B,36
+PSF_ZERO_LOOP:
+	LD	(HL),0
+	INC	HL
+	DJNZ	PSF_ZERO_LOOP
+
+	; Fill filename (1..8) and extension (9..11) with spaces
+	LD	HL,(SAVE_FCB_PTR)
+	INC	HL
+	LD	B,11
+PSF_SPACE_LOOP:
+	LD	(HL),' '
+	INC	HL
+	DJNZ	PSF_SPACE_LOOP
+
+	LD	HL,SAVE_FILENAME_BUF
+
+	; Check for drive prefix: 'A'..'P' followed by ':'
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	':'
+	JR	NZ,PSF_PARSE_NAME_NO_DRV
+
+	; Drive prefix matched
+	LD	A,(HL)
+	CP	'A'
+	JR	C,PSF_DEFAULT_DRV
+	CP	'P'+1
+	JR	NC,PSF_DEFAULT_DRV
+	SUB	'A' - 1
+	EX	DE,HL
+	LD	HL,(SAVE_FCB_PTR)
+	LD	(HL),A
+	EX	DE,HL
+	INC	HL
+	INC	HL			; Skip '<drive>:'
+	JR	PSF_PARSE_NAME_START
+
+PSF_DEFAULT_DRV:
+	; Fallback: copy drive from host WORK_FCB
+	PUSH	HL
+	LD	HL,(HOST_API_PTR)
+	LD	DE,89
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = WORK_FCB
+	LD	A,(DE)
+	LD	DE,(SAVE_FCB_PTR)
+	LD	(DE),A
+	POP	HL
+	INC	HL
+	INC	HL
+	JR	PSF_PARSE_NAME_START
+
+PSF_PARSE_NAME_NO_DRV:
+	; Copy default drive from host WORK_FCB
+	PUSH	HL
+	LD	HL,(HOST_API_PTR)
+	LD	DE,89
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = WORK_FCB
+	LD	A,(DE)
+	LD	DE,(SAVE_FCB_PTR)
+	LD	(DE),A
+	POP	HL
+
+PSF_PARSE_NAME_START:
+	; Copy up to 8 characters to (SAVE_FCB_PTR)+1..+8
+	LD	DE,(SAVE_FCB_PTR)
+	INC	DE
+	LD	B,8
+PSF_NAME_CHARS_LOOP:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CP	'.'
+	JR	Z,PSF_PARSE_EXT_START
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	PSF_NAME_CHARS_LOOP
+
+	; If more than 8 chars before '.', scan forward to '.'
+PSF_SCAN_DOT_LOOP:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CP	'.'
+	JR	Z,PSF_PARSE_EXT_START
+	INC	HL
+	JR	PSF_SCAN_DOT_LOOP
+
+PSF_PARSE_EXT_START:
+	INC	HL			; Skip '.'
+	LD	DE,(SAVE_FCB_PTR)
+	LD	A,9
+	ADD	A,E
+	LD	E,A
+	JR	NC,PSF_EXT_NO_CARRY
+	INC	D
+PSF_EXT_NO_CARRY:
+	LD	B,3
+PSF_EXT_CHARS_LOOP:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	PSF_EXT_CHARS_LOOP
+	RET
+
+;------------------------------------------------------------------------------
+; EXECUTE_SAVE_FILE: Render all document lines and write to CP/M file
+; Uses Host BDOS trampoline (+91) with buffers in Common RAM.
+; Preserves all host screen and document state.
+;------------------------------------------------------------------------------
+EXECUTE_SAVE_FILE:
+	CALL	PARSE_SAVE_FILENAME_TO_FCB
+
+	; 1. Set BDOS DMA buffer to (SAVE_DMA_PTR) (BDOS call 26)
+	LD	DE,(SAVE_DMA_PTR)
+	LD	C,26
+	CALL	CALL_HOST_BDOS
+
+	; 2. Delete existing file if present (BDOS call 19)
+	LD	DE,(SAVE_FCB_PTR)
+	LD	C,19
+	CALL	CALL_HOST_BDOS
+
+	; Clear current record, extent, and allocation map in (SAVE_FCB_PTR)
+	LD	HL,(SAVE_FCB_PTR)
+	LD	DE,12
+	ADD	HL,DE
+	LD	B,24
+ESF_CLEAR_FCB:
+	LD	(HL),0
+	INC	HL
+	DJNZ	ESF_CLEAR_FCB
+
+	; 3. Create new file (BDOS call 22)
+	LD	DE,(SAVE_FCB_PTR)
+	LD	C,22
+	CALL	CALL_HOST_BDOS
+	CP	0FFH
+	JR	Z,ESF_RESTORE_DMA
+
+	; Initialize DMA save stream state
+	XOR	A
+	LD	(SAVE_DMA_INDEX),A
+	LD	A,1
+	LD	(IS_SAVING_RENDERED),A
+
+	; Save and reset code block tracking state for complete document render
+	LD	HL,(TOP_VISIBLE_ROW)
+	PUSH	HL
+	LD	HL,(CACHE_FENCE_ROW)
+	PUSH	HL
+	LD	A,(CACHE_FENCE_STATE)
+	PUSH	AF
+
+	XOR	A
+	LD	(IN_CODE_BLOCK),A
+
+	; Iterate all document lines: LIDX = 0 .. DOC_TOTAL_LINES - 1
+	LD	HL,0
+	LD	(CURRENT_DOC_ROW),HL
+
+ESF_LINE_LOOP:
+	CALL	GET_DOC_TOTAL_LINES	; DE = total lines
+	LD	HL,(CURRENT_DOC_ROW)
+	CALL	CMP_HL_DE
+	JR	NC,ESF_ALL_LINES_DONE
+
+	; Checkout line into ACTIVE_LINE_BUF
+	CALL	CALL_HOST_CHECKOUT	; BC = length
+
+	; Parse and render line (routed through SAVE_STREAM_PUTC/PRINT)
+	CALL	PARSE_AND_RENDER_MD_LINE
+
+	; Append CRLF (0x0D, 0x0A)
+	LD	A,13
+	CALL	SAVE_STREAM_PUTC
+	LD	A,10
+	CALL	SAVE_STREAM_PUTC
+
+	; Advance CURRENT_DOC_ROW
+	LD	HL,(CURRENT_DOC_ROW)
+	INC	HL
+	LD	(CURRENT_DOC_ROW),HL
+	JR	ESF_LINE_LOOP
+
+ESF_ALL_LINES_DONE:
+	; Flush remaining sector buffer (pad with 1AH)
+	CALL	SAVE_STREAM_FLUSH
+
+	; Restore code block tracking state
+	POP	AF
+	LD	(CACHE_FENCE_STATE),A
+	POP	HL
+	LD	(CACHE_FENCE_ROW),HL
+	POP	HL
+	LD	(TOP_VISIBLE_ROW),HL
+
+	; Close output file (BDOS call 16)
+	LD	DE,(SAVE_FCB_PTR)
+	LD	C,16
+	CALL	CALL_HOST_BDOS
+
+	XOR	A
+	LD	(IS_SAVING_RENDERED),A
+
+ESF_RESTORE_DMA:
+	; Restore standard CP/M default DMA buffer at 0x0080
+	LD	DE,0080H
+	LD	C,26
+	CALL	CALL_HOST_BDOS
+	RET
+
+;------------------------------------------------------------------------------
+; SAVE_STREAM_PUTC: Write character to (SAVE_DMA_PTR), flushing every 128 bytes
+; Input: A = character
+; Preserves: HL, BC, DE
+;------------------------------------------------------------------------------
+SAVE_STREAM_PUTC:
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	PUSH	AF
+
+	LD	HL,(SAVE_DMA_PTR)
+	LD	A,(SAVE_DMA_INDEX)
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	POP	AF
+	LD	(HL),A
+
+	LD	A,(SAVE_DMA_INDEX)
+	INC	A
+	LD	(SAVE_DMA_INDEX),A
+	CP	128
+	JR	C,SSP_DONE
+
+	; Buffer full: write 128-byte sector via BDOS call 21
+	LD	DE,(SAVE_FCB_PTR)
+	LD	C,21
+	CALL	CALL_HOST_BDOS
+
+	XOR	A
+	LD	(SAVE_DMA_INDEX),A
+
+SSP_DONE:
+	POP	DE
+	POP	BC
+	POP	HL
+	RET
+
+;------------------------------------------------------------------------------
+; SAVE_STREAM_PRINT: Write string to file, suppressing STR_CLEAR_EOL (\x1b[K)
+; Input: DE = pointer to null-terminated string
+; Preserves: HL, BC, DE
+;------------------------------------------------------------------------------
+SAVE_STREAM_PRINT:
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+
+	; Check if string is STR_CLEAR_EOL (\x1b, '[', 'K', 0)
+	LD	A,(DE)
+	CP	27
+	JR	NZ,SSP_OUTPUT_STR
+	INC	DE
+	LD	A,(DE)
+	CP	'['
+	JR	NZ,SSP_REWIND_1
+	INC	DE
+	LD	A,(DE)
+	CP	'K'
+	JR	NZ,SSP_REWIND_2
+	; Matches \x1b[K: drop without writing to file
+	POP	DE
+	POP	BC
+	POP	HL
+	RET
+
+SSP_REWIND_2:
+	DEC	DE
+SSP_REWIND_1:
+	DEC	DE
+
+SSP_OUTPUT_STR:
+	LD	A,(DE)
+	OR	A
+	JR	Z,SSP_STR_DONE
+	CALL	SAVE_STREAM_PUTC
+	INC	DE
+	JR	SSP_OUTPUT_STR
+
+SSP_STR_DONE:
+	POP	DE
+	POP	BC
+	POP	HL
+	RET
+
+;------------------------------------------------------------------------------
+; SAVE_STREAM_FLUSH: Pad partial sector with 1AH (CP/M EOF) and write
+;------------------------------------------------------------------------------
+SAVE_STREAM_FLUSH:
+	LD	A,(SAVE_DMA_INDEX)
+	OR	A
+	RET	Z
+
+	; Fill remaining bytes with 1AH
+	LD	B,A
+SSF_PAD_LOOP:
+	LD	A,128
+	SUB	B
+	JR	Z,SSF_DO_WRITE
+	LD	A,1AH
+	CALL	SAVE_STREAM_PUTC
+	LD	A,(SAVE_DMA_INDEX)
+	LD	B,A
+	JR	SSF_PAD_LOOP
+
+SSF_DO_WRITE:
+	; Write final sector (already done by SAVE_STREAM_PUTC reaching 128)
+	XOR	A
+	LD	(SAVE_DMA_INDEX),A
+	RET
+
+;------------------------------------------------------------------------------
 ; Host API Trampoline Wrappers (Offsets defined in src/include/plugin.inc)
 ; All routines preserve registers.
 ;------------------------------------------------------------------------------
+CALL_HOST_BDOS:
+	; Input: C = BDOS function, DE = parameter
+	; Output: A = return status
+	; Preserves: BC, DE, HL
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	LD	HL,(HOST_API_PTR)
+	LD	BC,91			; Offset +91: TRAMP_BDOS
+	ADD	HL,BC
+	POP	DE
+	POP	BC
+	CALL	CALL_HL_ENTRY		; Jump to TRAMP_BDOS
+	POP	HL
+	RET
+
 CALL_HOST_CHECKOUT:
 	; Input: HL = target line index (0-based)
 	; Output: BC = line length, ACTIVE_LINE_BUF populated
@@ -1931,6 +2730,11 @@ CALL_HOST_CHECKOUT:
 CALL_HOST_PUTC:
 	; Input: A = character
 	; Preserves: HL, BC, DE
+	LD	(SAVED_PUTC_A),A
+	LD	A,(IS_SAVING_RENDERED)
+	OR	A
+	JR	NZ,CHP_SAVE_STREAM
+	LD	A,(SAVED_PUTC_A)
 	PUSH	HL
 	PUSH	BC
 	PUSH	DE
@@ -1943,9 +2747,16 @@ CALL_HOST_PUTC:
 	POP	HL
 	RET
 
+CHP_SAVE_STREAM:
+	LD	A,(SAVED_PUTC_A)
+	JP	SAVE_STREAM_PUTC
+
 CALL_HOST_PRINT:
 	; Input: DE = pointer to null-terminated string
 	; Preserves: HL, BC, DE
+	LD	A,(IS_SAVING_RENDERED)
+	OR	A
+	JP	NZ,SAVE_STREAM_PRINT
 	PUSH	HL
 	PUSH	BC
 	PUSH	DE
@@ -2056,11 +2867,11 @@ STR_QUOTE_PREFIX:	DB	"| ", 0
 STR_BULLET_PREFIX:	DB	"  * ", 0
 
 STR_SB_PREFIX:		DB	"| ", 0
-STR_SB_FILE_DEFAULT:	DB	"README.MD     ", 0
 STR_SB_DIVIDER:		DB	" | ", 0
-STR_SB_MODE_TAG:	DB	"[READ-ONLY: MARKDOWN]  ", 0
+STR_SB_CPM_FMT:		DB	"CP/M ", 0
+STR_SB_HELP_HINT:	DB	"^K: Help screen", 0
 STR_SB_LINE_LBL:	DB	"Line ", 0
-STR_SB_EXIT_HINT:	DB	" ^P:Edit |", 0
+STR_SB_COL_FIXED:	DB	" Col 0   |", 0
 
 ; Modal About Dialog
 MD_ABOUT_TABLE:
@@ -2088,6 +2899,54 @@ STR_ABT_L9:	DB	"| Target ABI  : SE.COM CP/M 3 Plugin ABI   |", 0
 STR_ABT_L10:	DB	"+------------------------------------------+", 0
 STR_ABT_L11:	DB	"|        Press any key to continue         |", 0
 
+; Modal Help Dialog (Ctrl+K)
+MD_HELP_TABLE:
+	DW	STR_HLP_L1
+	DW	STR_HLP_L2
+	DW	STR_HLP_L3
+	DW	STR_HLP_L4
+	DW	STR_HLP_L5
+	DW	STR_HLP_L6
+	DW	STR_HLP_L7
+	DW	STR_HLP_L8
+	DW	STR_HLP_L9
+	DW	STR_HLP_L10
+	DW	STR_HLP_L11
+	DW	STR_HLP_L12
+
+STR_HLP_L1:	DB	"+------------------------------------------+", 0
+STR_HLP_L2:	DB	"|          Markdown Viewer Keys            |", 0
+STR_HLP_L3:	DB	"+------------------------------------------+", 0
+STR_HLP_L4:	DB	"| Up / k       : Scroll up 1 line          |", 0
+STR_HLP_L5:	DB	"| Down / j     : Scroll down 1 line        |", 0
+STR_HLP_L6:	DB	"| PgUp / PgDn  : Page up / Page down       |", 0
+STR_HLP_L7:	DB	"| Home / End   : Jump to top / bottom      |", 0
+STR_HLP_L8:	DB	"| ^S           : Save rendered text file   |", 0
+STR_HLP_L9:	DB	"| ^P / ESC / q : Return to editor          |", 0
+STR_HLP_L10:	DB	"+------------------------------------------+", 0
+STR_HLP_L11:	DB	"|        Press any key to continue         |", 0
+STR_HLP_L12:	DB	"+------------------------------------------+", 0
+
+; Modal Save Prompt Box (Ctrl+S)
+MD_SAVE_PROMPT_BOX:
+	DW	STR_SPB_L1
+	DW	STR_SPB_L2
+	DW	STR_SPB_L3
+	DW	STR_SPB_L4
+	DW	STR_SPB_L5
+	DW	STR_SPB_L6
+	DW	STR_SPB_L7
+	DW	STR_SPB_L8
+
+STR_SPB_L1:	DB	"+------------------------------------------+", 0
+STR_SPB_L2:	DB	"|          Save Rendered Markdown          |", 0
+STR_SPB_L3:	DB	"+------------------------------------------+", 0
+STR_SPB_L4:	DB	"| Output Filename:                         |", 0
+STR_SPB_L5:	DB	"| >                                        |", 0
+STR_SPB_L6:	DB	"+------------------------------------------+", 0
+STR_SPB_L7:	DB	"|      [Enter] Save      [ESC] Cancel      |", 0
+STR_SPB_L8:	DB	"+------------------------------------------+", 0
+
 ;------------------------------------------------------------------------------
 ; Dynamic Variable State & Buffers
 ;------------------------------------------------------------------------------
@@ -2113,5 +2972,16 @@ IN_BOLD_STATE:		DB	0	; 1 if inside **bold**
 IN_ITALIC_STATE:	DB	0	; 1 if inside *italic*
 IN_INLINE_CODE:		DB	0	; 1 if inside `code`
 IN_LINK_STATE:		DB	0	; 1 if inside [link]
+SAVED_PUTC_A:		DB	0	; Preserved byte for CALL_HOST_PUTC
+IS_SAVING_RENDERED:	DB	0	; 1 if streaming rendered text to disk
+SAVE_DMA_INDEX:		DB	0	; Byte offset in SAVE_DMA_BUF (0..128)
+PROMPT_BOX_ROW:		DB	0	; Centered row for save prompt box
+PROMPT_BOX_COL:		DB	0	; Centered col for save prompt box
+PROMPT_INPUT_LEN:	DB	0	; Current length of filename in buffer
+CURRENT_MD_NAME:	DS	15	; 14-char name with '#' marker + null
+SAVE_FILENAME_BUF:	DS	16	; Default save filename null-terminated
+PROMPT_LINE_BUF:	DS	46	; Formatted prompt line 5 string buffer
 TEMP_DEC_BUF:		DS	8
 STATUS_BAR_BUF:		DS	82
+SAVE_DMA_PTR:		DW	0	; Pointer to 128B DMA buffer
+SAVE_FCB_PTR:		DW	0	; Pointer to 36B FCB buffer
