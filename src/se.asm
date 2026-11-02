@@ -4356,6 +4356,7 @@ IS_BLOCK_INSERT_UI:	DB	0
 IS_BLOCK_SAVE_UI:	DB	0
 PREV_DOC_IS_FAT:	DB	0	; Saved DOC_IS_FAT during Open UI
 IS_PLUGIN_LOAD_UI:	DB	0	; 1 if in Plugin Load Screen
+IS_PLUGIN_SAVE_UI:	DB	0	; 1 if in Plugin Save Screen
 IS_LOADING_FILE:	DB	0		; 1 if currently loading file
 IS_SAVING_FILE:		DB	0		; 1 if currently saving file
 ; Progress interval down-counter (100 lines)

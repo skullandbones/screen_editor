@@ -158,6 +158,7 @@ HOST_API_MGR_SLOT:
 	JP TRAMP_BDOS			; +91: Call BDOS_ENTRY (C=func, DE=parm)
 	DW FAR_BDOS_DMA			; +94: Pointer to 128B Common RAM DMA
 	DW FAR_BDOS_FCB			; +96: Pointer to 36B Common RAM FCB
+	JP TRAMP_SAVE_PLUGIN_UI		; +98: Call DO_SAVE_FILE_UI (plugin)
 
 ;------------------------------------------------------------------------------
 ; TRAMP_CHECKOUT_LINE: Host API trampoline for line checkout across memory banks
@@ -514,7 +515,7 @@ TLP_CPY_DONE:
 	POP HL
 	POP BC
 	LD HL,HOST_LOAD_PLUGIN_FAR
-	JR TRAMP_FAR_CALL
+	JP TRAMP_FAR_CALL
 
 HOST_LOAD_PLUGIN_FAR:
 	LD DE,TRAMP_NAME_BUF
@@ -543,13 +544,10 @@ TRAMP_UNLOAD_SLOT:
 	LD C,A
 	LD A,(PLUGIN_IS_FAR_EXEC)
 	OR A
-	JR Z,TUS_DIRECT
 	LD A,C
+	JP Z,UNLOAD_PLUGIN_SLOT
 	LD HL,UNLOAD_PLUGIN_SLOT
-	JR TRAMP_FAR_CALL
-TUS_DIRECT:
-	LD A,C
-	JP UNLOAD_PLUGIN_SLOT
+	JP TRAMP_FAR_CALL
 
 ;------------------------------------------------------------------------------
 ; TRAMP_REDRAW_BASE: Host API trampoline to repaint underlying screen context
@@ -574,13 +572,10 @@ TRAMP_REDRAW_BASE:
 	LD C,A
 	LD A,(PLUGIN_IS_FAR_EXEC)
 	OR A
-	JR Z,TRB_DIRECT
 	LD A,C
+	JP Z,HOST_REDRAW_BASE_FAR
 	LD HL,HOST_REDRAW_BASE_FAR
-	JR TRAMP_FAR_CALL
-TRB_DIRECT:
-	LD (POPUP_CONTEXT_ID),A
-	JP REDRAW_BASE_SCREEN
+	JP TRAMP_FAR_CALL
 
 HOST_REDRAW_BASE_FAR:
 	LD (POPUP_CONTEXT_ID),A
@@ -610,18 +605,77 @@ TRAMP_OPEN_PLUGIN_UI:
 	; Returns Carry=0, A=slot on success; Carry=1 on cancel
 	LD A,(PLUGIN_IS_FAR_EXEC)
 	OR A
-	JR Z,TOPU_DIRECT
+	JP Z,HOST_OPEN_PLUGIN_UI_FAR
 	LD HL,HOST_OPEN_PLUGIN_UI_FAR
-	JR TRAMP_FAR_CALL
-TOPU_DIRECT:
-	LD A,1
-	LD (IS_PLUGIN_LOAD_UI),A
-	JP DO_OPEN_FILE_UI
+	JP TRAMP_FAR_CALL
 
 HOST_OPEN_PLUGIN_UI_FAR:
 	LD A,1
 	LD (IS_PLUGIN_LOAD_UI),A
 	JP DO_OPEN_FILE_UI
+
+;------------------------------------------------------------------------------
+; TRAMP_SAVE_PLUGIN_UI: Host API trampoline for interactive plugin file save
+;
+; Purpose:
+;   Presents canonical Tier 1 Save File screen (DO_SAVE_FILE_UI) for plugins,
+;   prefilling INPUT_FILENAME_BUF with string from DE if provided.
+;   On confirmation, writes 36-byte target FCB to FAR_BDOS_FCB in Common RAM
+;   and restores original document WORK_FCB.
+;
+; Call Usage / Protocol:
+;   Called via PLUGIN_HOST_API jump vector (+98).
+;
+; Inputs:
+;   DE = Pointer to null-terminated prefilled filename string in caller bank,
+;        or 0 for no prefill.
+;
+; Outputs:
+;   Carry = 0 on confirm (FAR_BDOS_FCB contains 36-byte CP/M FCB).
+;   Carry = 1 on cancellation (ESC).
+;
+; Preserves / Modifies:
+;   Preserves caller bank context.
+;------------------------------------------------------------------------------
+TRAMP_SAVE_PLUGIN_UI:
+	LD A,(PLUGIN_IS_FAR_EXEC)
+	OR A
+	JP Z,HOST_SAVE_PLUGIN_UI_FAR
+	LD HL,HOST_SAVE_PLUGIN_UI_FAR
+	JP TRAMP_FAR_CALL
+
+HOST_SAVE_PLUGIN_UI_FAR:
+	LD HL,FAR_BDOS_DMA
+	LD A,(HL)
+	OR A
+	JR Z,HSPU_NO_STR
+	LD DE,INPUT_FILENAME_BUF
+	LD C,0
+HSPU_CPY_LOOP:
+	LD A,(HL)
+	LD (DE),A
+	OR A
+	JR Z,HSPU_CPY_DONE
+	INC HL
+	INC DE
+	INC C
+	JR HSPU_CPY_LOOP
+HSPU_CPY_DONE:
+	LD A,C
+	LD (INPUT_BUF_LEN),A
+	JR HSPU_INVOKE
+
+HSPU_NO_STR:
+	XOR A
+	LD (INPUT_BUF_LEN),A
+	LD (INPUT_FILENAME_BUF),A
+
+HSPU_INVOKE:
+	LD A,1
+	LD (IS_PLUGIN_SAVE_UI),A
+	CALL DO_SAVE_FILE_UI
+	; Returns Carry = 0 on confirm, Carry = 1 on cancel
+	RET
 
 ;------------------------------------------------------------------------------
 ; TRAMP_SAVE_PLUGIN_CFG: Host API trampoline to save plugin config to disk
@@ -837,25 +891,8 @@ TRAMP_BDOS:
 	JP Z,BDOS_ENTRY
 	PUSH BC
 	PUSH DE
-	PUSH HL
-	LD A,(CPM_USER_BANK)
-	IFDEF TARGET_NEXT
-	CALL NEXT_BNKSEL
-	ELSE
-	CALL 0FFF3H
-	ENDIF
-	EI
-	CALL BDOS_ENTRY
-	PUSH AF
-	DI
-	LD A,(PLUGIN_FAR_BANK)
-	IFDEF TARGET_NEXT
-	CALL NEXT_BNKSEL
-	ELSE
-	CALL 0FFF3H
-	ENDIF
-	POP AF
-	POP HL
+	LD HL,BDOS_ENTRY
+	CALL TRAMP_FAR_CALL
 	POP DE
 	POP BC
 	RET

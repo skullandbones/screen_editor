@@ -2498,10 +2498,13 @@ DO_SAVE_FILE_OK:
 	LD A,1
 	LD (IS_SAVE_UI),A
 	CALL DO_SAVE_FILE_UI_IMPL
+	PUSH AF
 	XOR A
 	LD (IS_SAVE_UI),A
+	LD (IS_PLUGIN_SAVE_UI),A
 	LD HL,0FFFFH
 	LD (CACHE_START_ROW),HL
+	POP AF
 	RET
 
 ;------------------------------------------------------------------------------
@@ -2592,6 +2595,9 @@ DO_SAVE_FILE_UI_IMPL:
 	LD A,(IS_BLOCK_SAVE_UI)
 	OR A
 	JR NZ,DSUI_EMPTY_BUF
+	LD A,(IS_PLUGIN_SAVE_UI)
+	OR A
+	JR NZ,DSUI_CHECK_PREFILL
 	LD A,(HAS_FILE_ARG)
 	OR A
 	JR Z,DSUI_EMPTY_BUF
@@ -2600,6 +2606,7 @@ DO_SAVE_FILE_UI_IMPL:
 	JR NZ,DSUI_PREFILL_FAT_FILE
 	CALL FCB_TO_FILENAME_STR
 
+DSUI_CHECK_PREFILL:
 	; Check if prefilled string explicitly contains a user area
 	LD HL,INPUT_FILENAME_BUF
 	CALL PARSE_DRIVE_USER_PREFIX
@@ -2751,6 +2758,7 @@ OW_DRAIN_BYTE:
 DO_OVERWRITE_CANCELLED:
 	CALL RESTORE_WORK_FCB_FROM_TEMP
 	CALL RESTORE_DOC_USER
+	SCF				; Carry = 1 (Cancelled)
 	RET
 
 DO_OVERWRITE_CONFIRMED:
@@ -2776,6 +2784,10 @@ DO_OVERWRITE_CONFIRMED:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 DO_ACTUAL_SAVE:
+	LD A,(IS_PLUGIN_SAVE_UI)
+	OR A
+	JR NZ,DO_ACTUAL_PLUGIN_SAVE
+
 	LD A,(IS_BLOCK_SAVE_UI)
 	OR A
 	JR NZ,DO_ACTUAL_BLOCK_SAVE
@@ -2790,6 +2802,21 @@ DO_ACTUAL_SAVE:
 	XOR A
 	LD (DOC_MODIFIED),A
 	LD (DOC_IS_FAT),A
+	OR A			; Carry = 0 (Saved)
+	RET
+
+DO_ACTUAL_PLUGIN_SAVE:
+	; Copy confirmed WORK_FCB (36 bytes) to FAR_BDOS_FCB in Upper Common RAM
+	LD HL,WORK_FCB
+	LD DE,FAR_BDOS_FCB
+	LD BC,36
+	LDIR
+
+	; Restore original document WORK_FCB and user area
+	CALL RESTORE_WORK_FCB_FROM_TEMP
+	CALL RESTORE_DOC_USER
+
+	OR A			; Carry = 0 (Confirmed)
 	RET
 
 DO_ACTUAL_BLOCK_SAVE:
@@ -2939,6 +2966,7 @@ CHECK_SAVE_PAGING_OR_CANCEL:
 	CP 3
 	JR Z,DO_SAVE_PREV_PAGE
 	CALL RESTORE_DOC_USER
+	SCF				; Carry = 1 (Cancelled)
 	RET				; Cancelled -> return
 
 DO_SAVE_PREV_PAGE:
