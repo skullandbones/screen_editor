@@ -363,9 +363,11 @@ INIT_ERR:
 ; CHECK_LINE_IS_FENCE: Check if line in ACTIVE_LINE_BUF is a code fence (```)
 ; Input: BC = line length, HL = buffer pointer
 ; Output: CY = 1 if code fence, CY = 0 if not
-; Preserves: DE
+; Preserves: HL, BC, DE
 ;------------------------------------------------------------------------------
 CHECK_LINE_IS_FENCE:
+	PUSH	HL
+	PUSH	BC
 	; Skip optional leading spaces (up to 3 spaces per markdown spec)
 CLIF_SKIP_SPACE:
 	LD	A,B
@@ -399,10 +401,14 @@ CLIF_LEN_OK:
 	LD	A,(HL)
 	CP	'`'
 	JR	NZ,CLIF_FAIL
+	POP	BC
+	POP	HL
 	SCF
 	RET
 
 CLIF_FAIL:
+	POP	BC
+	POP	HL
 	OR	A			; Clear Carry
 	RET
 

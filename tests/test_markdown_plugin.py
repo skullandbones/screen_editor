@@ -95,7 +95,6 @@ def main():
     readme_path = os.path.join(os.path.dirname(img_file), "README.MD")
     readme_lines = [
         b"# Sample Project Title\r\n",
-        b"\r\n",
         b"## Introduction\r\n",
         b"This markdown is rendered in **SE** screen editor.\r\n",
         (b"See [docs/HARDWARE_COMPATIBILITY.md]"
@@ -103,9 +102,11 @@ def main():
         (b"## Specifying the Tools Location "
          b"(`TOOLS_DIR` / `TOOL_DIR`)\r\n"),
         b"#### 1. System Package Prerequisites (Debian / Ubuntu)\r\n",
+        (b"  v3.6.0 and later. Interfaces directly with standardized "
+         b"HBIOS `RST 08H`\r\n"),
+        b"  protection. See\r\n",
         b"---\r\n",
         b"- First item\r\n",
-        b"- Second item\r\n",
         b"> Blockquote sample text\r\n",
         b"```\r\n",
         b"LD A, 42\r\n",
@@ -278,6 +279,12 @@ def main():
         )
         assert b"DIR`)" not in out, (
             f"Literal backtick left before paren: {out[-300:]}"
+        )
+        assert b"HBIOS \x1b[7mRST 08H\x1b[0m" in out, (
+            f"Indented line backticks not rendered: {out[-300:]}"
+        )
+        assert b"protection. See" in out, (
+            f"Indented line truncated at end: {out[-300:]}"
         )
         drain_all(master)
         print("[+] Step 7: MARKDOWN reader mode active on screen.", flush=True)
