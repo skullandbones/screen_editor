@@ -2147,330 +2147,34 @@ STR_DEFAULT_SAVE_EXT:	DB	".TXT", 0
 HL_SAVE:	DW	0
 
 ;------------------------------------------------------------------------------
-; Modal Save Prompt & Input Dialog (Ctrl+S)
+; MD_DO_SAVE: Interactive file save via Host Tier 1 Save File UI (Ctrl+S)
+; Copies default prefilled filename (SAVE_FILENAME_BUF) to Common RAM DMA,
+; invokes Host API (+98), and on confirmation executes streaming render.
 ;------------------------------------------------------------------------------
 MD_DO_SAVE:
-	; Show cursor for interactive typing
-	CALL	CALL_HOST_SHOW_CUR
-
-	; Compute box row and column: B=8 rows, C=44 cols
-	LD	A,(HOST_ROWS)
-	SUB	8
-	SRL	A
-	INC	A
-	LD	(PROMPT_BOX_ROW),A
-
-	LD	A,(HOST_COLS)
-	SUB	44
-	SRL	A
-	INC	A
-	LD	(PROMPT_BOX_COL),A
-
-	; Render outer prompt box
-	LD	HL,MD_SAVE_PROMPT_BOX
-	LD	B,8
-	LD	C,44
-	CALL	RENDER_CENTERED_BOX
-
-	; Compute length of SAVE_FILENAME_BUF
+	; Copy prefill filename (SAVE_FILENAME_BUF) to Common RAM DMA
 	LD	HL,SAVE_FILENAME_BUF
-	LD	B,0
-MD_INIT_LEN_LOOP:
+	LD	DE,(SAVE_DMA_PTR)
+MD_DS_CPY_LOOP:
 	LD	A,(HL)
+	LD	(DE),A
 	OR	A
-	JR	Z,MD_GOT_INIT_LEN
-	INC	HL
-	INC	B
-	JR	MD_INIT_LEN_LOOP
-
-MD_GOT_INIT_LEN:
-	LD	A,B
-	LD	(PROMPT_INPUT_LEN),A
-
-MD_REDRAW_FIELD:
-	; Format PROMPT_LINE_BUF: "| > " + filename + spaces to 38 + " |"
-	LD	HL,PROMPT_LINE_BUF
-	LD	A,'|'
-	LD	(HL),A
-	INC	HL
-	LD	A,' '
-	LD	(HL),A
-	INC	HL
-	LD	A,'>'
-	LD	(HL),A
-	INC	HL
-	LD	A,' '
-	LD	(HL),A
-	INC	HL
-
-	LD	DE,SAVE_FILENAME_BUF
-	LD	C,0			; Chars emitted into content field
-MD_FMT_FNAME_LOOP:
-	LD	A,(DE)
-	OR	A
-	JR	Z,MD_FMT_PAD_LOOP
-	LD	(HL),A
+	JR	Z,MD_DS_CPY_DONE
 	INC	HL
 	INC	DE
-	INC	C
-	JR	MD_FMT_FNAME_LOOP
+	JR	MD_DS_CPY_LOOP
 
-MD_FMT_PAD_LOOP:
-	LD	A,C
-	CP	38
-	JR	NC,MD_FMT_END_BAR
-	LD	A,' '
-	LD	(HL),A
-	INC	HL
-	INC	C
-	JR	MD_FMT_PAD_LOOP
+MD_DS_CPY_DONE:
+	; Invoke Host Tier 1 Save File UI trampoline (+98)
+	CALL	CALL_HOST_SAVE_UI
+	JR	C,MD_SAVE_ABORTED
 
-MD_FMT_END_BAR:
-	LD	A,' '
-	LD	(HL),A
-	INC	HL
-	LD	A,'|'
-	LD	(HL),A
-	INC	HL
-	XOR	A
-	LD	(HL),A
-
-	; Locate at row PROMPT_BOX_ROW + 4, col PROMPT_BOX_COL
-	LD	A,(PROMPT_BOX_ROW)
-	ADD	A,4
-	LD	H,A
-	LD	A,(PROMPT_BOX_COL)
-	LD	L,A
-	CALL	CALL_HOST_LOCATE
-	LD	DE,PROMPT_LINE_BUF
-	CALL	CALL_HOST_PRINT
-
-	; Position visual cursor at input column:
-	; Row = PROMPT_BOX_ROW + 4, Col = PROMPT_BOX_COL + 4 + PROMPT_INPUT_LEN
-	LD	A,(PROMPT_BOX_ROW)
-	ADD	A,4
-	LD	H,A
-	LD	A,(PROMPT_BOX_COL)
-	ADD	A,4
-	LD	D,A
-	LD	A,(PROMPT_INPUT_LEN)
-	ADD	A,D
-	LD	L,A
-	CALL	CALL_HOST_LOCATE
-
-MD_PROMPT_KEY_LOOP:
-	CALL	CALL_HOST_GETKEY
-
-	; 1. Enter (13 / 0x0D): Confirm & Save
-	CP	13
-	JP	Z,MD_CONFIRM_SAVE
-
-	; 2. ESC (27 / 0x1B): Cancel
-	CP	27
-	JP	Z,MD_CANCEL_SAVE
-
-	; 3. Backspace (8) or DEL (127)
-	CP	8
-	JR	Z,MD_PROMPT_BACKSPACE
-	CP	127
-	JR	Z,MD_PROMPT_BACKSPACE
-
-	; 4. Printable ASCII (32..126)
-	CP	32
-	JR	C,MD_PROMPT_KEY_LOOP
-	CP	127
-	JR	NC,MD_PROMPT_KEY_LOOP
-
-	; Check max filename length (14 chars)
-	LD	C,A
-	LD	A,(PROMPT_INPUT_LEN)
-	CP	14
-	JR	NC,MD_PROMPT_KEY_LOOP
-
-	; Convert lowercase to uppercase
-	LD	A,C
-	CP	'a'
-	JR	C,MD_CHAR_UPPER
-	CP	'z'+1
-	JR	NC,MD_CHAR_UPPER
-	SUB	32
-MD_CHAR_UPPER:
-	LD	C,A
-
-	; Append to SAVE_FILENAME_BUF
-	LD	HL,SAVE_FILENAME_BUF
-	LD	A,(PROMPT_INPUT_LEN)
-	LD	E,A
-	LD	D,0
-	ADD	HL,DE
-	LD	(HL),C
-	INC	HL
-	XOR	A
-	LD	(HL),A
-
-	; Increment length and redraw
-	LD	A,(PROMPT_INPUT_LEN)
-	INC	A
-	LD	(PROMPT_INPUT_LEN),A
-	JP	MD_REDRAW_FIELD
-
-MD_PROMPT_BACKSPACE:
-	LD	A,(PROMPT_INPUT_LEN)
-	OR	A
-	JR	Z,MD_PROMPT_KEY_LOOP
-
-	DEC	A
-	LD	(PROMPT_INPUT_LEN),A
-	LD	HL,SAVE_FILENAME_BUF
-	LD	E,A
-	LD	D,0
-	ADD	HL,DE
-	XOR	A
-	LD	(HL),A
-	JP	MD_REDRAW_FIELD
-
-MD_CANCEL_SAVE:
-	CALL	CALL_HOST_HIDE_CUR
-	JP	MD_VIEW_LOOP
-
-MD_CONFIRM_SAVE:
-	CALL	CALL_HOST_HIDE_CUR
-
-	; If input length is 0, cancel save
-	LD	A,(PROMPT_INPUT_LEN)
-	OR	A
-	JP	Z,MD_VIEW_LOOP
-
-	; Execute file save to CP/M filesystem
+	; Host confirmed save: execute streaming render to (SAVE_FCB_PTR)
 	CALL	EXECUTE_SAVE_FILE
+
+MD_SAVE_ABORTED:
+	CALL	CALL_HOST_HIDE_CUR
 	JP	MD_VIEW_LOOP
-
-;------------------------------------------------------------------------------
-; PARSE_SAVE_FILENAME_TO_FCB: Parse SAVE_FILENAME_BUF into (SAVE_FCB_PTR)
-; Sets drive byte (0=default, 1=A, 2=B, etc), space-padded 8.3 name, and zeros
-; remainder of 36-byte FCB located in Common RAM.
-;------------------------------------------------------------------------------
-PARSE_SAVE_FILENAME_TO_FCB:
-	; Zero entire 36 bytes of (SAVE_FCB_PTR)
-	LD	HL,(SAVE_FCB_PTR)
-	LD	B,36
-PSF_ZERO_LOOP:
-	LD	(HL),0
-	INC	HL
-	DJNZ	PSF_ZERO_LOOP
-
-	; Fill filename (1..8) and extension (9..11) with spaces
-	LD	HL,(SAVE_FCB_PTR)
-	INC	HL
-	LD	B,11
-PSF_SPACE_LOOP:
-	LD	(HL),' '
-	INC	HL
-	DJNZ	PSF_SPACE_LOOP
-
-	LD	HL,SAVE_FILENAME_BUF
-
-	; Check for drive prefix: 'A'..'P' followed by ':'
-	LD	A,(HL)
-	OR	A
-	RET	Z
-	INC	HL
-	LD	A,(HL)
-	DEC	HL
-	CP	':'
-	JR	NZ,PSF_PARSE_NAME_NO_DRV
-
-	; Drive prefix matched
-	LD	A,(HL)
-	CP	'A'
-	JR	C,PSF_DEFAULT_DRV
-	CP	'P'+1
-	JR	NC,PSF_DEFAULT_DRV
-	SUB	'A' - 1
-	EX	DE,HL
-	LD	HL,(SAVE_FCB_PTR)
-	LD	(HL),A
-	EX	DE,HL
-	INC	HL
-	INC	HL			; Skip '<drive>:'
-	JR	PSF_PARSE_NAME_START
-
-PSF_DEFAULT_DRV:
-	; Fallback: copy drive from host WORK_FCB
-	PUSH	HL
-	LD	HL,(HOST_API_PTR)
-	LD	DE,89
-	ADD	HL,DE
-	LD	E,(HL)
-	INC	HL
-	LD	D,(HL)			; DE = WORK_FCB
-	LD	A,(DE)
-	LD	DE,(SAVE_FCB_PTR)
-	LD	(DE),A
-	POP	HL
-	INC	HL
-	INC	HL
-	JR	PSF_PARSE_NAME_START
-
-PSF_PARSE_NAME_NO_DRV:
-	; Copy default drive from host WORK_FCB
-	PUSH	HL
-	LD	HL,(HOST_API_PTR)
-	LD	DE,89
-	ADD	HL,DE
-	LD	E,(HL)
-	INC	HL
-	LD	D,(HL)			; DE = WORK_FCB
-	LD	A,(DE)
-	LD	DE,(SAVE_FCB_PTR)
-	LD	(DE),A
-	POP	HL
-
-PSF_PARSE_NAME_START:
-	; Copy up to 8 characters to (SAVE_FCB_PTR)+1..+8
-	LD	DE,(SAVE_FCB_PTR)
-	INC	DE
-	LD	B,8
-PSF_NAME_CHARS_LOOP:
-	LD	A,(HL)
-	OR	A
-	RET	Z
-	CP	'.'
-	JR	Z,PSF_PARSE_EXT_START
-	LD	(DE),A
-	INC	HL
-	INC	DE
-	DJNZ	PSF_NAME_CHARS_LOOP
-
-	; If more than 8 chars before '.', scan forward to '.'
-PSF_SCAN_DOT_LOOP:
-	LD	A,(HL)
-	OR	A
-	RET	Z
-	CP	'.'
-	JR	Z,PSF_PARSE_EXT_START
-	INC	HL
-	JR	PSF_SCAN_DOT_LOOP
-
-PSF_PARSE_EXT_START:
-	INC	HL			; Skip '.'
-	LD	DE,(SAVE_FCB_PTR)
-	LD	A,9
-	ADD	A,E
-	LD	E,A
-	JR	NC,PSF_EXT_NO_CARRY
-	INC	D
-PSF_EXT_NO_CARRY:
-	LD	B,3
-PSF_EXT_CHARS_LOOP:
-	LD	A,(HL)
-	OR	A
-	RET	Z
-	LD	(DE),A
-	INC	HL
-	INC	DE
-	DJNZ	PSF_EXT_CHARS_LOOP
-	RET
 
 ;------------------------------------------------------------------------------
 ; EXECUTE_SAVE_FILE: Render all document lines and write to CP/M file
@@ -2478,8 +2182,6 @@ PSF_EXT_CHARS_LOOP:
 ; Preserves all host screen and document state.
 ;------------------------------------------------------------------------------
 EXECUTE_SAVE_FILE:
-	CALL	PARSE_SAVE_FILENAME_TO_FCB
-
 	; 1. Set BDOS DMA buffer to (SAVE_DMA_PTR) (BDOS call 26)
 	LD	DE,(SAVE_DMA_PTR)
 	LD	C,26
@@ -2685,6 +2387,22 @@ SSF_PAD_LOOP:
 ; Host API Trampoline Wrappers (Offsets defined in src/include/plugin.inc)
 ; All routines preserve registers.
 ;------------------------------------------------------------------------------
+CALL_HOST_SAVE_UI:
+	; Invokes Host Tier 1 Save File UI
+	; Output: Carry = 0 on confirm, Carry = 1 on cancel
+	; Preserves: BC, DE, HL
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	LD	HL,(HOST_API_PTR)
+	LD	DE,98			; Offset +98: TRAMP_SAVE_PLUGIN_UI
+	ADD	HL,DE
+	CALL	CALL_HL_ENTRY
+	POP	DE
+	POP	BC
+	POP	HL
+	RET
+
 CALL_HOST_BDOS:
 	; Input: C = BDOS function, DE = parameter
 	; Output: A = return status
@@ -2917,26 +2635,6 @@ STR_HLP_L10:	DB	"+------------------------------------------+", 0
 STR_HLP_L11:	DB	"|        Press any key to continue         |", 0
 STR_HLP_L12:	DB	"+------------------------------------------+", 0
 
-; Modal Save Prompt Box (Ctrl+S)
-MD_SAVE_PROMPT_BOX:
-	DW	STR_SPB_L1
-	DW	STR_SPB_L2
-	DW	STR_SPB_L3
-	DW	STR_SPB_L4
-	DW	STR_SPB_L5
-	DW	STR_SPB_L6
-	DW	STR_SPB_L7
-	DW	STR_SPB_L8
-
-STR_SPB_L1:	DB	"+------------------------------------------+", 0
-STR_SPB_L2:	DB	"|          Save Rendered Markdown          |", 0
-STR_SPB_L3:	DB	"+------------------------------------------+", 0
-STR_SPB_L4:	DB	"| Output Filename:                         |", 0
-STR_SPB_L5:	DB	"| >                                        |", 0
-STR_SPB_L6:	DB	"+------------------------------------------+", 0
-STR_SPB_L7:	DB	"|      [Enter] Save      [ESC] Cancel      |", 0
-STR_SPB_L8:	DB	"+------------------------------------------+", 0
-
 ;------------------------------------------------------------------------------
 ; Dynamic Variable State & Buffers
 ;------------------------------------------------------------------------------
@@ -2965,12 +2663,8 @@ IN_LINK_STATE:		DB	0	; 1 if inside [link]
 SAVED_PUTC_A:		DB	0	; Preserved byte for CALL_HOST_PUTC
 IS_SAVING_RENDERED:	DB	0	; 1 if streaming rendered text to disk
 SAVE_DMA_INDEX:		DB	0	; Byte offset in SAVE_DMA_BUF (0..128)
-PROMPT_BOX_ROW:		DB	0	; Centered row for save prompt box
-PROMPT_BOX_COL:		DB	0	; Centered col for save prompt box
-PROMPT_INPUT_LEN:	DB	0	; Current length of filename in buffer
 CURRENT_MD_NAME:	DS	15	; 14-char name with '#' marker + null
 SAVE_FILENAME_BUF:	DS	16	; Default save filename null-terminated
-PROMPT_LINE_BUF:	DS	46	; Formatted prompt line 5 string buffer
 TEMP_DEC_BUF:		DS	8
 STATUS_BAR_BUF:		DS	82
 SAVE_DMA_PTR:		DW	0	; Pointer to 128B DMA buffer
