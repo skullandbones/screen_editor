@@ -198,10 +198,10 @@ def main():
         # Step 5: Test Page Down navigation to verify GFM table
         print("[*] Step 5: Testing Page Down navigation to GFM tables...",
               flush=True)
-        # 4 Page Downs will advance from line 1 to line 89 (22 lines per page)
+        # 4 Page Downs via Ctrl+V will advance from line 1 to 89 (22 lines/page)
         for _ in range(4):
             time.sleep(0.5)
-            os.write(master, b" ")      # Space bar = Page Down
+            os.write(master, b"\x16")   # Ctrl+V = Page Down
         ok, out = read_until(master, b"89/134", timeout=15.0)
         if not ok:
             print(f"[-] Step 5: Failed to reach Line 89 after paging. "

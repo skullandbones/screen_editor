@@ -288,7 +288,7 @@ def main():
         print("[+] Step 4: MARKDOWN reader mode and status bar verified.",
               flush=True)
 
-        # Step 5: Test reader mode navigation (Down, Up, Page/File jumps)
+        # Step 5: Test navigation (Down, Up, Page/File jumps, Home/End)
         print("[*] Step 5: Testing viewport navigation in reader mode...",
               flush=True)
         time.sleep(0.4)
@@ -305,24 +305,37 @@ def main():
             print(f"[-] Step 5: Up arrow failed to return to line 1. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
+
+        # Test Enter key to scroll down
         time.sleep(0.4)
-        os.write(master, b"j")          # 'j' down
+        os.write(master, b"\r")         # Enter = scroll down 1 line
         ok, out = read_until(master, b"Line    2/35", timeout=8.0)
         if not ok:
-            print(f"[-] Step 5: 'j' down navigation failed. "
-                  f"Buffer: {repr(out[-300:])}", flush=True)
-            return 1
-        time.sleep(0.4)
-        os.write(master, b"k")          # 'k' up
-        ok, out = read_until(master, b"Line    1/35", timeout=8.0)
-        if not ok:
-            print(f"[-] Step 5: 'k' up navigation failed. "
+            print(f"[-] Step 5: Enter key failed to advance line. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
 
-        # Test scrolling past opening code fence (line 12) to line 13
+        # Verify extra keys j, k, space, backspace do not cause moves
+        time.sleep(0.2)
+        os.write(master, b"j")
+        time.sleep(0.2)
+        os.write(master, b"k")
+        time.sleep(0.2)
+        os.write(master, b" ")
+        time.sleep(0.2)
+        os.write(master, b"\x08")
+        time.sleep(0.3)
+        drain_all(master, quiet_time=0.2)
+        os.write(master, b"\x1b[A")     # Up arrow back to line 1
+        ok, out = read_until(master, b"Line    1/35", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 5: Extra keys caused unexpected move. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+
+        # Test scrolling past opening code fence (line 12) via Down Arrow
         for _ in range(12):
-            os.write(master, b"j")
+            os.write(master, b"\x1b[B")
             time.sleep(0.05)
         ok, out = read_until(master, b"Line   13/35", timeout=8.0)
         if not ok:
@@ -345,14 +358,8 @@ def main():
             print(f"[-] Step 5: Post-fence text wrongly indented. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        for _ in range(12):
-            os.write(master, b"k")
-            time.sleep(0.05)
-        ok, out = read_until(master, b"Line    1/35", timeout=8.0)
-        if not ok:
-            print(f"[-] Step 5: Failed to scroll back to line 1. "
-                  f"Buffer: {repr(out[-300:])}", flush=True)
-            return 1
+
+        # Test Ctrl+End (bottom of file) and Ctrl+Home (top of file)
         time.sleep(0.4)
         os.write(master, b"\x07")       # Ctrl+G (jump to bottom)
         ok, out = read_until(master, b"Line   14/35", timeout=8.0)
@@ -367,6 +374,71 @@ def main():
             print(f"[-] Step 5: Ctrl+T top jump failed. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
+
+        # Test ANSI Ctrl+Home / Ctrl+End sequences
+        time.sleep(0.4)
+        os.write(master, b"\x1b[1;5F")  # Ctrl+End
+        ok, out = read_until(master, b"Line   14/35", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 5: ESC [ 1 ; 5 F Ctrl+End jump failed. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.4)
+        os.write(master, b"\x1b[1;5H")  # Ctrl+Home
+        ok, out = read_until(master, b"Line    1/35", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 5: ESC [ 1 ; 5 H Ctrl+Home jump failed. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+
+        # Test Home and End per-line column panning
+        time.sleep(0.4)
+        os.write(master, b"\x1b[F")     # End key (per-line: pan to Col 40)
+        ok, out = read_until(master, b"Col 40  |", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 5: End key per-line pan failed. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.4)
+        os.write(master, b"\x1b[H")     # Home key (per-line: pan to Col 0)
+        ok, out = read_until(master, b"Col 0   |", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 5: Home key per-line pan failed. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+
+        # Test Ctrl+E and Ctrl+A shortcuts for End and Home
+        time.sleep(0.4)
+        os.write(master, b"\x05")       # Ctrl+E (End of line)
+        ok, out = read_until(master, b"Col 40  |", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 5: Ctrl+E End of line failed. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.4)
+        os.write(master, b"\x01")       # Ctrl+A (Start of line)
+        ok, out = read_until(master, b"Col 0   |", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 5: Ctrl+A Start of line failed. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+
+        # Test Ctrl+V (Page Down) and Ctrl+U (Page Up)
+        time.sleep(0.4)
+        os.write(master, b"\x16")       # Ctrl+V (Page Down)
+        ok, out = read_until(master, b"Line   14/35", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 5: Ctrl+V Page Down failed. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.4)
+        os.write(master, b"\x15")       # Ctrl+U (Page Up)
+        ok, out = read_until(master, b"Line    1/35", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 5: Ctrl+U Page Up failed. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+
         drain_all(master)
         print("[+] Step 5: Viewport navigation verified.", flush=True)
 
@@ -385,6 +457,18 @@ def main():
             return 1
         if b"Save rendered text file" not in out:
             print(f"[-] Step 6: Help content missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"Ctrl+U / PgUp" not in out or b"Ctrl+V / PgDn" not in out:
+            print(f"[-] Step 6: Page keys missing in help. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"Ctrl+A / Home" not in out or b"Ctrl+E / End" not in out:
+            print(f"[-] Step 6: Line keys missing in help. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"Ctrl+T / ^Home" not in out or b"Ctrl+G / ^End" not in out:
+            print(f"[-] Step 6: File jump keys missing in help. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         time.sleep(0.4)

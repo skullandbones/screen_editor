@@ -99,6 +99,12 @@ ROWS_OK:
 	; Resolve Common RAM BDOS buffers from Host API (+94, +96)
 	CALL	INIT_BDOS_HOST_BUFFERS
 
+	; Reset horizontal viewport column and clipping flags
+	XOR	A
+	LD	(VIEW_LEFT_COL),A
+	LD	(LINE_VIS_COL),A
+	LD	(LINE_VIS_COL_DISABLE),A
+
 	; Save current document row from host (IX+8) as start position
 	LD	L,(IX+8)
 	LD	H,(IX+9)
@@ -148,39 +154,31 @@ MD_KEY_WAIT:
 	CP	'Q'
 	JP	Z,MD_EXIT_VIEWER
 
-	; 4. Navigation: Down arrow / Ctrl+X (24) / Enter (13)
-	CP	24
-	JP	Z,MD_NAV_DOWN
+	; 4. Navigation: Enter (13 / 0x0D): Scroll down 1 line
 	CP	13
 	JP	Z,MD_NAV_DOWN
-	CP	'j'
-	JP	Z,MD_NAV_DOWN
 
-	; 5. Navigation: Up arrow / Ctrl+E (5)
+	; 5. Navigation: PgUp / Ctrl+U (21 / 0x15)
+	CP	21
+	JP	Z,MD_NAV_PGUP
+
+	; 6. Navigation: PgDn / Ctrl+V (22 / 0x16)
+	CP	22
+	JP	Z,MD_NAV_PGDN
+
+	; 7. Navigation: Start of line / Ctrl+A (1 / 0x01)
+	CP	1
+	JP	Z,MD_NAV_LINE_START
+
+	; 8. Navigation: End of line / Ctrl+E (5 / 0x05)
 	CP	5
-	JP	Z,MD_NAV_UP
-	CP	'k'
-	JP	Z,MD_NAV_UP
+	JP	Z,MD_NAV_LINE_END
 
-	; 6. Navigation: PgDn / Ctrl+C (3) / Space (32)
-	CP	3
-	JP	Z,MD_NAV_PGDN
-	CP	32
-	JP	Z,MD_NAV_PGDN
-
-	; 7. Navigation: PgUp / Ctrl+R (18) / Backspace (8) / DEL (127)
-	CP	18
-	JP	Z,MD_NAV_PGUP
-	CP	8
-	JP	Z,MD_NAV_PGUP
-	CP	127
-	JP	Z,MD_NAV_PGUP
-
-	; 8. Navigation: Top of Document / Ctrl+T (20) / Home
+	; 9. Navigation: Top of file / Ctrl+T (20 / 0x14)
 	CP	20
 	JP	Z,MD_NAV_TOP
 
-	; 9. Navigation: Bottom of Document / Ctrl+G (7) / End
+	; 10. Navigation: Bottom of file / Ctrl+G (7 / 0x07)
 	CP	7
 	JP	Z,MD_NAV_BOTTOM
 
@@ -217,10 +215,14 @@ MD_HANDLE_SS3:
 	JP	Z,MD_NAV_UP
 	CP	'B'			; Down Arrow
 	JP	Z,MD_NAV_DOWN
-	CP	'H'			; SS3 H = Home
-	JP	Z,MD_NAV_TOP
-	CP	'F'			; SS3 F = End
-	JP	Z,MD_NAV_BOTTOM
+	CP	'C'			; Right Arrow
+	JP	Z,MD_NAV_RIGHT
+	CP	'D'			; Left Arrow
+	JP	Z,MD_NAV_LEFT
+	CP	'H'			; SS3 H = Home (Start of line)
+	JP	Z,MD_NAV_LINE_START
+	CP	'F'			; SS3 F = End (End of line)
+	JP	Z,MD_NAV_LINE_END
 	JP	MD_KEY_WAIT
 
 MD_HANDLE_CSI:
@@ -229,35 +231,83 @@ MD_HANDLE_CSI:
 	JP	Z,MD_NAV_UP
 	CP	'B'			; Down Arrow
 	JP	Z,MD_NAV_DOWN
+	CP	'C'			; Right Arrow
+	JP	Z,MD_NAV_RIGHT
+	CP	'D'			; Left Arrow
+	JP	Z,MD_NAV_LEFT
+	CP	'H'			; Home (Start of line)
+	JP	Z,MD_NAV_LINE_START
+	CP	'F'			; End (End of line)
+	JP	Z,MD_NAV_LINE_END
 	CP	'5'			; PgUp prefix (ESC [ 5 ~)
 	JR	Z,MD_READ_TILDE_PGUP
 	CP	'6'			; PgDn prefix (ESC [ 6 ~)
 	JR	Z,MD_READ_TILDE_PGDN
-	CP	'H'			; Home
-	JP	Z,MD_NAV_TOP
-	CP	'F'			; End
-	JP	Z,MD_NAV_BOTTOM
-	CP	'1'			; Home prefix (ESC [ 1 ~)
-	JR	Z,MD_READ_TILDE_TOP
-	CP	'4'			; End prefix (ESC [ 4 ~)
-	JR	Z,MD_READ_TILDE_BOTTOM
+	CP	'1'			; Home / Ctrl+Home prefix
+	JR	Z,MD_READ_CSI_1
+	CP	'4'			; End / Ctrl+End prefix
+	JR	Z,MD_READ_CSI_4
+	CP	'7'			; rxvt Home / Ctrl+Home prefix
+	JR	Z,MD_READ_CSI_7
+	CP	'8'			; rxvt End / Ctrl+End prefix
+	JR	Z,MD_READ_CSI_8
 	JP	MD_KEY_WAIT
 
 MD_READ_TILDE_PGUP:
-	CALL	CALL_HOST_GETKEY
+	CALL	CALL_HOST_GETKEY	; Consume '~'
 	JP	MD_NAV_PGUP
 
 MD_READ_TILDE_PGDN:
-	CALL	CALL_HOST_GETKEY
+	CALL	CALL_HOST_GETKEY	; Consume '~'
 	JP	MD_NAV_PGDN
 
-MD_READ_TILDE_TOP:
+MD_READ_CSI_1:
 	CALL	CALL_HOST_GETKEY
-	JP	MD_NAV_TOP
+	CP	'~'
+	JP	Z,MD_NAV_LINE_START	; ESC [ 1 ~ -> Home (Start of line)
+	CP	';'
+	JP	NZ,MD_KEY_WAIT
+	CALL	CALL_HOST_GETKEY	; Modifier digit (e.g. '5')
+	CALL	CALL_HOST_GETKEY	; Terminating char
+	CP	'H'
+	JP	Z,MD_NAV_TOP		; ESC [ 1 ; 5 H -> Ctrl+Home
+	CP	'~'
+	JP	Z,MD_NAV_TOP		; ESC [ 1 ; 5 ~ -> Ctrl+Home
+	CP	'F'
+	JP	Z,MD_NAV_BOTTOM		; ESC [ 1 ; 5 F -> Ctrl+End
+	JP	MD_KEY_WAIT
 
-MD_READ_TILDE_BOTTOM:
+MD_READ_CSI_4:
 	CALL	CALL_HOST_GETKEY
-	JP	MD_NAV_BOTTOM
+	CP	'~'
+	JP	Z,MD_NAV_LINE_END	; ESC [ 4 ~ -> End (End of line)
+	CP	';'
+	JP	NZ,MD_KEY_WAIT
+	CALL	CALL_HOST_GETKEY	; Modifier digit (e.g. '5')
+	CALL	CALL_HOST_GETKEY	; Terminating char
+	CP	'F'
+	JP	Z,MD_NAV_BOTTOM		; ESC [ 4 ; 5 F -> Ctrl+End
+	CP	'~'
+	JP	Z,MD_NAV_BOTTOM		; ESC [ 4 ; 5 ~ -> Ctrl+End
+	CP	'H'
+	JP	Z,MD_NAV_TOP		; ESC [ 4 ; 5 H -> Ctrl+Home
+	JP	MD_KEY_WAIT
+
+MD_READ_CSI_7:
+	CALL	CALL_HOST_GETKEY
+	CP	'~'
+	JP	Z,MD_NAV_LINE_START	; ESC [ 7 ~ -> Home (Start of line)
+	CP	'^'
+	JP	Z,MD_NAV_TOP		; ESC [ 7 ^ -> rxvt Ctrl+Home
+	JP	MD_KEY_WAIT
+
+MD_READ_CSI_8:
+	CALL	CALL_HOST_GETKEY
+	CP	'~'
+	JP	Z,MD_NAV_LINE_END	; ESC [ 8 ~ -> End (End of line)
+	CP	'^'
+	JP	Z,MD_NAV_BOTTOM		; ESC [ 8 ^ -> rxvt Ctrl+End
+	JP	MD_KEY_WAIT
 
 ;------------------------------------------------------------------------------
 ; Viewport Navigation Handlers
@@ -302,6 +352,8 @@ MD_NAV_PGDN:
 MD_NAV_TOP:
 	LD	HL,0
 	LD	(TOP_VISIBLE_ROW),HL
+	XOR	A
+	LD	(VIEW_LEFT_COL),A
 	JP	MD_VIEW_LOOP
 
 MD_NAV_BOTTOM:
@@ -319,6 +371,43 @@ MD_NAV_BOTTOM:
 	LD	HL,0
 BOTTOM_STORE:
 	LD	(TOP_VISIBLE_ROW),HL
+	XOR	A
+	LD	(VIEW_LEFT_COL),A
+	JP	MD_VIEW_LOOP
+
+MD_NAV_LINE_START:
+	LD	A,(VIEW_LEFT_COL)
+	OR	A
+	JP	Z,MD_KEY_WAIT		; Already at Col 0
+	XOR	A
+	LD	(VIEW_LEFT_COL),A
+	JP	MD_VIEW_LOOP
+
+MD_NAV_LINE_END:
+	LD	A,(VIEW_LEFT_COL)
+	CP	40
+	JP	Z,MD_KEY_WAIT		; Already panned to Col 40
+	LD	A,40
+	LD	(VIEW_LEFT_COL),A
+	JP	MD_VIEW_LOOP
+
+MD_NAV_LEFT:
+	LD	A,(VIEW_LEFT_COL)
+	OR	A
+	JP	Z,MD_KEY_WAIT		; Already at Col 0
+	SUB	8
+	JR	NC,MNL_STORE
+	XOR	A
+MNL_STORE:
+	LD	(VIEW_LEFT_COL),A
+	JP	MD_VIEW_LOOP
+
+MD_NAV_RIGHT:
+	LD	A,(VIEW_LEFT_COL)
+	CP	80
+	JP	NC,MD_KEY_WAIT		; Clamped at 80
+	ADD	A,8
+	LD	(VIEW_LEFT_COL),A
 	JP	MD_VIEW_LOOP
 
 ;------------------------------------------------------------------------------
@@ -568,6 +657,9 @@ VIEWPORT_ROW_LOOP:
 	LD	L,1
 	CALL	CALL_HOST_LOCATE
 
+	XOR	A
+	LD	(LINE_VIS_COL),A	; Reset visual column counter for row
+
 	; Check if CURRENT_DOC_ROW < DOC_TOTAL_LINES
 	CALL	GET_DOC_TOTAL_LINES	; DE = total lines
 	LD	HL,(CURRENT_DOC_ROW)
@@ -646,7 +738,7 @@ CHECK_HEADING:
 	JR	Z,NOT_IN_CODE
 	; Inside code block: indent 2 spaces and print raw
 	LD	DE,STR_CODE_INDENT
-	CALL	CALL_HOST_PRINT
+	CALL	EMIT_PREFIX_STR
 	CALL	PRINT_ACTIVE_LINE_SAFE
 	RET
 
@@ -826,7 +918,7 @@ CHECK_QUOTE:
 	DEC	BC
 CQ_PRINT:
 	LD	DE,STR_QUOTE_PREFIX
-	CALL	CALL_HOST_PRINT
+	CALL	EMIT_PREFIX_STR
 	CALL	PRINT_STRING_BC
 	LD	DE,STR_CLEAR_EOL
 	CALL	CALL_HOST_PRINT
@@ -856,7 +948,7 @@ TEST_LIST_SPACE:
 	DEC	BC
 	; Output clean bullet dot '  * '
 	LD	DE,STR_BULLET_PREFIX
-	CALL	CALL_HOST_PRINT
+	CALL	EMIT_PREFIX_STR
 	CALL	PRINT_STRING_BC
 	LD	DE,STR_CLEAR_EOL
 	CALL	CALL_HOST_PRINT
@@ -1391,12 +1483,33 @@ RCF_DONE:
 	RET
 
 ;------------------------------------------------------------------------------
-; PRINT_STRING_BC: Print BC characters from buffer at HL (up to MAX_LINE_COLS)
+; EMIT_PREFIX_STR: Output null-terminated prefix string through PUTC windowing
+; Preserves: BC, DE, HL
+;------------------------------------------------------------------------------
+EMIT_PREFIX_STR:
+	PUSH	HL
+	PUSH	DE
+	EX	DE,HL
+EPS_LOOP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,EPS_DONE
+	CALL	CALL_HOST_PUTC
+	INC	HL
+	JR	EPS_LOOP
+EPS_DONE:
+	POP	DE
+	POP	HL
+	RET
+
+;------------------------------------------------------------------------------
+; PRINT_STRING_BC: Print BC characters from buffer at HL
 ; Parses inline markdown formatting:
 ;   **bold** or __bold__     -> ANSI Bold (\x1b[1m)
 ;   *italic* or _italic_     -> ANSI Underline (\x1b[4m)
 ;   `code`                   -> ANSI Inverse (\x1b[7m)
 ; If IN_CODE_BLOCK == 1, characters are printed verbatim without parsing.
+; Output is windowed to VIEW_LEFT_COL .. VIEW_LEFT_COL + MAX_LINE_COLS in PUTC.
 ; Preserves HL, BC, DE across character output calls.
 ;------------------------------------------------------------------------------
 PRINT_STRING_BC:
@@ -1411,18 +1524,10 @@ PRINT_STRING_BC:
 	LD	(IN_INLINE_CODE),A
 	LD	(IN_LINK_STATE),A
 
-	LD	A,(MAX_LINE_COLS)
-	LD	E,A			; E = maximum display columns
-
 PSBC_LOOP:
 	; Check if characters remaining
 	LD	A,B
 	OR	C
-	JP	Z,PSBC_LINE_END
-
-	; Check if remaining display columns
-	LD	A,E
-	OR	A
 	JP	Z,PSBC_LINE_END
 
 	; Fetch current character
@@ -1476,7 +1581,6 @@ PSBC_EMIT_RAW:
 	CALL	CALL_HOST_PUTC
 	INC	HL
 	DEC	BC
-	DEC	E
 	JP	PSBC_LOOP
 
 PSBC_CHECK_LINK_OPEN:
@@ -1963,6 +2067,10 @@ SML_FAIL:
 ; | README.MD    |  80x24 | [READ-ONLY: MARKDOWN]   | Line    1/13  ^P:Edit |
 ;------------------------------------------------------------------------------
 RENDER_MD_STATUS_BAR:
+	; Disable visual column windowing during status bar rendering
+	LD	A,1
+	LD	(LINE_VIS_COL_DISABLE),A
+
 	; Locate at bottom row: Row = HOST_ROWS, Col = 1
 	LD	A,(HOST_ROWS)
 	LD	H,A
@@ -2061,8 +2169,19 @@ RMSB_NO_LPAD:
 
 	CALL	APPEND_DEC_4_LJ		; Writes 4 chars, advances HL
 
-	; Column fixed field (" Col 0   |", 11 chars)
-	LD	DE,STR_SB_COL_FIXED
+	; Column field (" Col <col:3> |", 10 chars)
+	LD	DE,STR_SB_COL_LBL	; " Col " (5 chars)
+	CALL	STRCPY_FAST
+
+	PUSH	HL
+	LD	A,(VIEW_LEFT_COL)
+	LD	C,A
+	LD	B,0
+	CALL	FORMAT_BC_DEC_5
+	POP	HL
+	CALL	APPEND_DEC_3_LJ		; Writes 3 chars (e.g. "0  ", "40 ")
+
+	LD	DE,STR_SB_COL_END	; " |" (2 chars)
 	CALL	STRCPY_FAST
 
 	; Null terminate STATUS_BAR_BUF
@@ -2090,6 +2209,10 @@ RMSB_NO_RPAD:
 	; Reset video attributes
 	LD	DE,STR_ANSI_RESET
 	CALL	CALL_HOST_PRINT
+
+	; Re-enable visual column windowing
+	XOR	A
+	LD	(LINE_VIS_COL_DISABLE),A
 	RET
 
 ;------------------------------------------------------------------------------
@@ -2214,6 +2337,53 @@ ADL_PAD_SPACES:
 	JR	ADL_PAD_SPACES
 
 ADL_DONE:
+	POP	BC
+	POP	DE
+	RET
+
+;------------------------------------------------------------------------------
+; APPEND_DEC_3_LJ: Copy left-justified number from TEMP_DEC_BUF to (HL)
+; Writes exactly 3 characters into (HL) padded with spaces on the right.
+; Advances HL by 3.
+; Preserves: BC, DE
+;------------------------------------------------------------------------------
+APPEND_DEC_3_LJ:
+	PUSH	DE
+	PUSH	BC
+	LD	DE,TEMP_DEC_BUF
+AD3_FIND_NONSPACE:
+	LD	A,(DE)
+	CP	' '
+	JR	NZ,AD3_FOUND
+	INC	DE
+	JR	AD3_FIND_NONSPACE
+
+AD3_FOUND:
+	LD	B,0			; Count written characters
+AD3_COPY_LOOP:
+	LD	A,(DE)
+	OR	A
+	JR	Z,AD3_PAD_SPACES
+	LD	(HL),A
+	INC	HL
+	INC	DE
+	INC	B
+	LD	A,B
+	CP	3
+	JR	Z,AD3_DONE
+	JR	AD3_COPY_LOOP
+
+AD3_PAD_SPACES:
+	LD	A,B
+	CP	3
+	JR	NC,AD3_DONE
+	LD	A,' '
+	LD	(HL),A
+	INC	HL
+	INC	B
+	JR	AD3_PAD_SPACES
+
+AD3_DONE:
 	POP	BC
 	POP	DE
 	RET
@@ -2450,6 +2620,10 @@ INIT_BDOS_HOST_BUFFERS:
 ; Authoritative 22-line Help layout conforming to docs/UI_UX_DESIGN.md
 ;------------------------------------------------------------------------------
 MD_SHOW_HELP:
+	; Disable visual column windowing during help screen rendering
+	LD	A,1
+	LD	(LINE_VIS_COL_DISABLE),A
+
 	; Calculate vertical top padding: ((HOST_ROWS - 1) - 22) / 2
 	LD	A,(HOST_ROWS)
 	DEC	A			; Text rows available (23 in 80x24)
@@ -2547,6 +2721,8 @@ MD_HELP_DRAIN_ESC:
 	JR	MD_HELP_DRAIN_ESC
 
 MD_HELP_DONE:
+	XOR	A
+	LD	(LINE_VIS_COL_DISABLE),A
 	JP	MD_VIEW_LOOP
 
 ; Helper: Print '~' followed by CRLF
@@ -3135,23 +3311,54 @@ CALL_HOST_PUTC:
 	LD	(SAVED_PUTC_A),A
 	LD	A,(IS_SAVING_RENDERED)
 	OR	A
-	JR	NZ,CHP_SAVE_STREAM
+	JR	Z,CHP_NOT_SAVING
 	LD	A,(SAVED_PUTC_A)
+	JP	SAVE_STREAM_PUTC
+
+CHP_NOT_SAVING:
+
 	PUSH	HL
 	PUSH	BC
 	PUSH	DE
+
+	; Check if visual column windowing is disabled (status bar / help)
+	LD	A,(LINE_VIS_COL_DISABLE)
+	OR	A
+	JR	NZ,CHP_EMIT_DIRECT
+
+	; Check if character is printable (A >= 32)
+	LD	A,(SAVED_PUTC_A)
+	CP	32
+	JR	C,CHP_EMIT_DIRECT	; Control code / escape -> emit directly
+
+	; Track visual column for this line (0-based)
+	LD	A,(LINE_VIS_COL)
+	INC	A
+	LD	(LINE_VIS_COL),A
+	DEC	A			; A = visual column index (0-based)
+
+	; Check if column < VIEW_LEFT_COL
+	LD	HL,VIEW_LEFT_COL
+	SUB	(HL)
+	JR	C,CHP_SKIP_RESTORE	; Col < VIEW_LEFT_COL -> skip
+
+	; Check if column >= MAX_LINE_COLS
+	LD	HL,MAX_LINE_COLS
+	CP	(HL)
+	JR	NC,CHP_SKIP_RESTORE	; Col >= MAX_LINE_COLS -> skip
+
+CHP_EMIT_DIRECT:
+	LD	A,(SAVED_PUTC_A)
 	LD	HL,(HOST_API_PTR)
 	LD	DE,24			; Offset +24: PUTC
 	ADD	HL,DE
 	CALL	CALL_HL_ENTRY
+
+CHP_SKIP_RESTORE:
 	POP	DE
 	POP	BC
 	POP	HL
 	RET
-
-CHP_SAVE_STREAM:
-	LD	A,(SAVED_PUTC_A)
-	JP	SAVE_STREAM_PUTC
 
 CALL_HOST_PRINT:
 	; Input: DE = pointer to null-terminated string
@@ -3273,7 +3480,8 @@ STR_SB_DIVIDER:		DB	" | ", 0
 STR_SB_CPM_FMT:		DB	"CP/M ", 0
 STR_SB_HELP_HINT:	DB	"^K: Help screen", 0
 STR_SB_LINE_LBL:	DB	"Line ", 0
-STR_SB_COL_FIXED:	DB	" Col 0   |", 0
+STR_SB_COL_LBL:		DB	" Col ", 0
+STR_SB_COL_END:		DB	" |", 0
 
 ; Modal About Dialog
 MD_ABOUT_TABLE:
@@ -3316,16 +3524,15 @@ STR_MD_HELP_BODY:
 	DB	"    Ctrl+K           Markdown viewer help",13,10
 	DB	13,10
 	DB	"  NAVIGATION & SCROLLING:",13,10
-	DB	"    Up Arrow / k     Scroll up 1 line        "
-	DB	"Ctrl+E          Scroll up 1 line",13,10
-	DB	"    Down Arrow / j   Scroll down 1 line      "
-	DB	"Enter / Ctrl+X  Scroll down",13,10
-	DB	"    PgUp / Backspace Page Up                 "
-	DB	"Ctrl+R          Page Up",13,10
-	DB	"    PgDn / Space     Page Down               "
-	DB	"Ctrl+C          Page Down",13,10
-	DB	"    Home / Ctrl+T    Jump to top of file     "
-	DB	"End / Ctrl+G    Jump to bottom",13,10
+	DB	"    Up / Down Arrow  Scroll up / down 1 line "
+	DB	"Enter           Scroll down 1 line",13,10
+	DB	"    Ctrl+U / PgUp    Page Up                 "
+	DB	"Ctrl+V / PgDn   Page Down",13,10
+	DB	"    Ctrl+A / Home    Start of line           "
+	DB	"Ctrl+E / End    End of line",13,10
+	DB	"    Ctrl+T / ^Home   Top of file             "
+	DB	"Ctrl+G / ^End   Bottom of file",13,10
+	DB	"    Left / Right     Pan left / right",13,10
 	DB	13,10
 	DB	"  MARKDOWN RENDERING:",13,10
 	DB	"    Headers (#, ##)  Bold / inverse headers  "
@@ -3378,3 +3585,6 @@ TABLE_WIDTH_PTR:	DW	0	; Pointer to active column width
 TABLE_COL_WIDTHS:	DS	8	; Width of each column (up to 8 cols)
 MD_HELP_TOP_PAD:	DB	0	; Vertical top padding for help screen
 MD_HELP_LEFT_PAD:	DB	0	; Left padding for full-screen help
+VIEW_LEFT_COL:		DB	0	; Viewport horizontal col offset (0..80)
+LINE_VIS_COL:		DB	0	; Active line visual column counter
+LINE_VIS_COL_DISABLE:	DB	0	; 1 to bypass visual column windowing
