@@ -79,6 +79,7 @@ HOST_API_OFF_LOAD_CFG	EQU	70	; JP to HOST_LOAD_PLUGIN_CFG
 HOST_API_OFF_RENDER_STAT EQU	73	; JP to RENDER_STATUS_BAR
 HOST_API_OFF_HIDE_CUR	EQU	76	; JP to TERM_HIDE_CURSOR
 HOST_API_OFF_SHOW_CUR	EQU	79	; JP to TERM_SHOW_CURSOR
+HOST_API_OFF_WORK_FCB	EQU	89	; Pointer to WORK_FCB (36 bytes)
 
 ;------------------------------------------------------------------------------
 ; Plugin Subsystem Function Entry Points & Register Contracts

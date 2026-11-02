@@ -151,7 +151,10 @@ HOST_API_MGR_SLOT:
 	JP TRAMP_NEXTCPM_USERF		; +82: Call NextCPM BIOS USERF gate
 	DW NEXTCPM_CPM_TO_NEXT		; +85: Ptr to CP/M -> Next table
 	DW NEXTCPM_NEXT_TO_CPM		; +87: Ptr to Next -> CP/M table
+	ELSE
+	DS 7, 0				; +82..+88: Padding to match NEXTCPM
 	ENDIF
+	DW WORK_FCB			; +89: Pointer to WORK_FCB (36 bytes)
 
 ;------------------------------------------------------------------------------
 ; TRAMP_CHECKOUT_LINE: Host API trampoline for line checkout across memory banks
