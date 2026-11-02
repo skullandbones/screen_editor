@@ -126,6 +126,10 @@ MD_KEY_WAIT:
 	CP	16
 	JP	Z,MD_EXIT_VIEWER
 
+	; Ctrl+Q (17 / 0x11): Exit Editor
+	CP	17
+	JP	Z,MD_EXIT_QUIT
+
 	; Ctrl+K (11 / 0x0B): Help Screen
 	CP	11
 	JP	Z,MD_SHOW_HELP
@@ -367,6 +371,19 @@ MD_EXIT_VIEWER:
 	LD	HL,(ORIGINAL_DOC_ROW)
 	CALL	CALL_HOST_CHECKOUT
 	XOR	A			; A = 0: Clean return (unmodified doc)
+	RET
+
+;------------------------------------------------------------------------------
+; Exit SE Editor Directly (Ctrl+Q)
+; Returns A = 17 (KEY_CTRL_Q) to trigger clean editor termination or save prompt
+;------------------------------------------------------------------------------
+MD_EXIT_QUIT:
+	CALL	CALL_HOST_SHOW_CUR
+	LD	DE,STR_ANSI_RESET
+	CALL	CALL_HOST_PRINT
+	LD	HL,(ORIGINAL_DOC_ROW)
+	CALL	CALL_HOST_CHECKOUT
+	LD	A,17			; Return code 17: KEY_CTRL_Q
 	RET
 
 INIT_ERR:
@@ -2429,15 +2446,216 @@ INIT_BDOS_HOST_BUFFERS:
 	RET
 
 ;------------------------------------------------------------------------------
-; Modal Help Screen (Ctrl+K)
+; Full-Screen Help Screen (Ctrl+K)
+; Authoritative 22-line Help layout conforming to docs/UI_UX_DESIGN.md
 ;------------------------------------------------------------------------------
 MD_SHOW_HELP:
-	LD	HL,MD_HELP_TABLE
-	LD	B,12			; 12 lines
-	LD	C,44			; 44 columns wide
-	CALL	RENDER_CENTERED_BOX
+	; Calculate vertical top padding: ((HOST_ROWS - 1) - 22) / 2
+	LD	A,(HOST_ROWS)
+	DEC	A			; Text rows available (23 in 80x24)
+	SUB	22			; 23 - 22 = 1 (80x24)
+	JR	Z,MRHS_NO_TOP_PAD
+	JR	C,MRHS_NO_TOP_PAD
+	SRL	A			; 0 in 80x24, 8 in 120x40
+	LD	(MD_HELP_TOP_PAD),A
+	JR	MRHS_TOP_PAD_DONE
+MRHS_NO_TOP_PAD:
+	XOR	A
+	LD	(MD_HELP_TOP_PAD),A
+MRHS_TOP_PAD_DONE:
+
+	; Calculate horizontal left padding for help body:
+	; ((HOST_COLS - 80) / 2)
+	LD	A,(HOST_COLS)
+	SUB	80
+	JR	Z,MRHS_NO_LEFT_PAD
+	JR	C,MRHS_NO_LEFT_PAD
+	SRL	A			; 0 in 80x24, 20 in 120x40
+	LD	(MD_HELP_LEFT_PAD),A
+	JR	MRHS_LEFT_PAD_DONE
+MRHS_NO_LEFT_PAD:
+	XOR	A
+	LD	(MD_HELP_LEFT_PAD),A
+MRHS_LEFT_PAD_DONE:
+
+	CALL	CALL_HOST_HIDE_CUR
+	LD	DE,STR_MD_CLEAR_SCREEN
+	CALL	CALL_HOST_PRINT
+
+	; 1. Top margin blank tildes (if any)
+	LD	A,(MD_HELP_TOP_PAD)
+	OR	A
+	JR	Z,MRHS_TOP_PADDING_DONE
+	LD	B,A
+MRHS_TOP_PADDING_LOOP:
+	CALL	MD_PRINT_TILDE_CRLF
+	DJNZ	MRHS_TOP_PADDING_LOOP
+MRHS_TOP_PADDING_DONE:
+
+	; 2. Content Block Row 1: Horizontal Rule ('=')
+	CALL	MD_PRINT_HR_EQUAL
+
+	; 3. Content Block Row 2: Centered Title
+	CALL	MD_RENDER_HELP_TITLE
+
+	; 4. Content Block Row 3: Horizontal Rule ('=')
+	CALL	MD_PRINT_HR_EQUAL
+
+	; 5. Content Block Rows 4..20: Help Key Descriptions (17 lines)
+	CALL	MD_RENDER_HELP_BODY
+
+	; 6. Content Block Row 21: Horizontal Dash Rule ('-')
+	CALL	MD_PRINT_HR_DASH
+
+	; 7. Content Block Row 22: Centered Return Prompt
+	CALL	MD_RENDER_HELP_FOOTER
+
+	; 8. Bottom margin blank tildes:
+	; (HOST_ROWS - 1) - MD_HELP_TOP_PAD - 22
+	LD	A,(HOST_ROWS)
+	DEC	A			; Text rows available
+	LD	HL,MD_HELP_TOP_PAD
+	SUB	(HL)
+	SUB	22
+	JR	Z,MRHS_BOTTOM_DONE
+	JR	C,MRHS_BOTTOM_DONE
+	LD	B,A
+MRHS_BOTTOM_LOOP:
+	CALL	MD_PRINT_TILDE_CRLF
+	DJNZ	MRHS_BOTTOM_LOOP
+MRHS_BOTTOM_DONE:
+
+	; 9. Row HOST_ROWS: Status Bar
+	CALL	RENDER_MD_STATUS_BAR
+	LD	DE,STR_MD_CURSOR_HOME
+	CALL	CALL_HOST_PRINT
+	CALL	CALL_HOST_HIDE_CUR
+
+MD_HELP_KEY_LOOP:
 	CALL	CALL_HOST_GETKEY
+	CP	17			; Ctrl+Q: Exit SE Editor
+	JP	Z,MD_EXIT_QUIT
+	CP	27			; ESC
+	JR	NZ,MD_HELP_DONE
+
+	; Standalone ESC or escape sequence -> drain extra keys
+MD_HELP_DRAIN_ESC:
+	CALL	CALL_HOST_CHECK_KEY
+	OR	A
+	JR	Z,MD_HELP_DONE
+	CALL	CALL_HOST_GETKEY
+	JR	MD_HELP_DRAIN_ESC
+
+MD_HELP_DONE:
 	JP	MD_VIEW_LOOP
+
+; Helper: Print '~' followed by CRLF
+MD_PRINT_TILDE_CRLF:
+	LD	A,'~'
+	CALL	CALL_HOST_PUTC
+	LD	A,13
+	CALL	CALL_HOST_PUTC
+	LD	A,10
+	CALL	CALL_HOST_PUTC
+	RET
+
+; Helper: Render Row 1 & 3 Horizontal Rule of '=' across HOST_COLS
+MD_PRINT_HR_EQUAL:
+	LD	A,'~'
+	CALL	CALL_HOST_PUTC
+	LD	A,(HOST_COLS)
+	DEC	A
+	LD	B,A
+MPHE_LOOP:
+	LD	A,'='
+	CALL	CALL_HOST_PUTC
+	DJNZ	MPHE_LOOP
+	LD	A,13
+	CALL	CALL_HOST_PUTC
+	LD	A,10
+	CALL	CALL_HOST_PUTC
+	RET
+
+; Helper: Render Row 21 Horizontal Dash Rule of '-' across HOST_COLS
+MD_PRINT_HR_DASH:
+	LD	A,'~'
+	CALL	CALL_HOST_PUTC
+	LD	A,(HOST_COLS)
+	DEC	A
+	LD	B,A
+MPHD_LOOP:
+	LD	A,'-'
+	CALL	CALL_HOST_PUTC
+	DJNZ	MPHD_LOOP
+	LD	A,13
+	CALL	CALL_HOST_PUTC
+	LD	A,10
+	CALL	CALL_HOST_PUTC
+	RET
+
+; Helper: Render Row 2 Centered Title
+MD_RENDER_HELP_TITLE:
+	LD	A,'~'
+	CALL	CALL_HOST_PUTC
+	LD	A,(HOST_COLS)
+	SUB	20			; Title string length without CRLF
+	SRL	A
+	DEC	A
+	LD	B,A
+MRHT_PAD_LOOP:
+	LD	A,' '
+	CALL	CALL_HOST_PUTC
+	DJNZ	MRHT_PAD_LOOP
+	LD	DE,STR_MD_HELP_TITLE
+	CALL	CALL_HOST_PRINT
+	RET
+
+; Helper: Render Row 22 Centered Return Prompt
+MD_RENDER_HELP_FOOTER:
+	LD	A,'~'
+	CALL	CALL_HOST_PUTC
+	LD	A,(HOST_COLS)
+	SUB	25			; Return prompt length without CRLF
+	SRL	A
+	DEC	A
+	LD	B,A
+MRHF_PAD_LOOP:
+	LD	A,' '
+	CALL	CALL_HOST_PUTC
+	DJNZ	MRHF_PAD_LOOP
+	LD	DE,STR_MD_HELP_RETURN_PROMPT
+	CALL	CALL_HOST_PRINT
+	RET
+
+; Helper: Render Rows 4..20 Help Key Descriptions (17 lines)
+MD_RENDER_HELP_BODY:
+	LD	HL,STR_MD_HELP_BODY
+MRHB_LINE_START:
+	LD	A,(HL)
+	CP	'$'
+	RET	Z			; End of help body
+
+	; Column 0: '~'
+	LD	A,'~'
+	CALL	CALL_HOST_PUTC
+
+	; Left horizontal padding spaces (if any)
+	LD	A,(MD_HELP_LEFT_PAD)
+	OR	A
+	JR	Z,MRHB_CHAR_LOOP
+	LD	B,A
+MRHB_PAD_LOOP:
+	LD	A,' '
+	CALL	CALL_HOST_PUTC
+	DJNZ	MRHB_PAD_LOOP
+
+MRHB_CHAR_LOOP:
+	LD	A,(HL)
+	INC	HL
+	CALL	CALL_HOST_PUTC
+	CP	10			; Line Feed ends current line
+	JR	NZ,MRHB_CHAR_LOOP
+	JR	MRHB_LINE_START
 
 ;------------------------------------------------------------------------------
 ; INIT_DOCUMENT_FILENAME: Initialize CURRENT_MD_NAME and SAVE_FILENAME_BUF
@@ -3083,33 +3301,40 @@ STR_ABT_L9:	DB	"| Target ABI  : SE.COM CP/M 3 Plugin ABI   |", 0
 STR_ABT_L10:	DB	"+------------------------------------------+", 0
 STR_ABT_L11:	DB	"|        Press any key to continue         |", 0
 
-; Modal Help Dialog (Ctrl+K)
-MD_HELP_TABLE:
-	DW	STR_HLP_L1
-	DW	STR_HLP_L2
-	DW	STR_HLP_L3
-	DW	STR_HLP_L4
-	DW	STR_HLP_L5
-	DW	STR_HLP_L6
-	DW	STR_HLP_L7
-	DW	STR_HLP_L8
-	DW	STR_HLP_L9
-	DW	STR_HLP_L10
-	DW	STR_HLP_L11
-	DW	STR_HLP_L12
+; Full-Screen Help Screen Data (Ctrl+K)
+STR_MD_CLEAR_SCREEN:	DB	27, "[2J", 27, "[H", 0
+STR_MD_CURSOR_HOME:	DB	27, "[H", 0
+STR_MD_HELP_TITLE:	DB	"MARKDOWN VIEWER KEYS", 13, 10, 0
+STR_MD_HELP_RETURN_PROMPT: DB	"Press any key to continue", 13, 10, 0
 
-STR_HLP_L1:	DB	"+------------------------------------------+", 0
-STR_HLP_L2:	DB	"|          Markdown Viewer Keys            |", 0
-STR_HLP_L3:	DB	"+------------------------------------------+", 0
-STR_HLP_L4:	DB	"| Up / k       : Scroll up 1 line          |", 0
-STR_HLP_L5:	DB	"| Down / j     : Scroll down 1 line        |", 0
-STR_HLP_L6:	DB	"| PgUp / PgDn  : Page up / Page down       |", 0
-STR_HLP_L7:	DB	"| Home / End   : Jump to top / bottom      |", 0
-STR_HLP_L8:	DB	"| ^S           : Save rendered text file   |", 0
-STR_HLP_L9:	DB	"| ^P / ESC / q : Return to editor          |", 0
-STR_HLP_L10:	DB	"+------------------------------------------+", 0
-STR_HLP_L11:	DB	"|        Press any key to continue         |", 0
-STR_HLP_L12:	DB	"+------------------------------------------+", 0
+STR_MD_HELP_BODY:
+	DB	"  FILE & SYSTEM:",13,10
+	DB	"    Ctrl+S           Save rendered text file "
+	DB	"Ctrl+Q          Quit to CP/M",13,10
+	DB	"    Ctrl+P / ESC     Return to editor        "
+	DB	"q / Q           Return to editor",13,10
+	DB	"    Ctrl+K           Markdown viewer help",13,10
+	DB	13,10
+	DB	"  NAVIGATION & SCROLLING:",13,10
+	DB	"    Up Arrow / k     Scroll up 1 line        "
+	DB	"Ctrl+E          Scroll up 1 line",13,10
+	DB	"    Down Arrow / j   Scroll down 1 line      "
+	DB	"Enter / Ctrl+X  Scroll down",13,10
+	DB	"    PgUp / Backspace Page Up                 "
+	DB	"Ctrl+R          Page Up",13,10
+	DB	"    PgDn / Space     Page Down               "
+	DB	"Ctrl+C          Page Down",13,10
+	DB	"    Home / Ctrl+T    Jump to top of file     "
+	DB	"End / Ctrl+G    Jump to bottom",13,10
+	DB	13,10
+	DB	"  MARKDOWN RENDERING:",13,10
+	DB	"    Headers (#, ##)  Bold / inverse headers  "
+	DB	"Rules (---)     Horizontal rules",13,10
+	DB	"    Lists (*, -, 1.) Formatted bullet lists  "
+	DB	"Tables (|)      GFM boxed grid",13,10
+	DB	"    Quotes (>)       Blockquote indent bar   "
+	DB	"Code (```)      Code block fence",13,10
+	DB	13,10,"$"
 
 ;------------------------------------------------------------------------------
 ; Dynamic Variable State & Buffers
@@ -3151,3 +3376,5 @@ TABLE_COL_COUNT:	DB	0	; Number of columns (1..6)
 TABLE_COL_REMAIN:	DB	0	; Loop counter for remaining columns
 TABLE_WIDTH_PTR:	DW	0	; Pointer to active column width
 TABLE_COL_WIDTHS:	DS	8	; Width of each column (up to 8 cols)
+MD_HELP_TOP_PAD:	DB	0	; Vertical top padding for help screen
+MD_HELP_LEFT_PAD:	DB	0	; Left padding for full-screen help
