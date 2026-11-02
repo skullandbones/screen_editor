@@ -385,22 +385,19 @@ def main():
         drain_all(master)
         print("[+] Step 6: Ctrl+K Help screen verified.", flush=True)
 
-        # Step 7: Test Ctrl+S Save Rendered Screen
+        # Step 7: Test Ctrl+S Save Rendered Screen (Canonical Save File UI)
         print("[*] Step 7: Testing Ctrl+S Save rendered text...", flush=True)
         time.sleep(0.4)
         os.write(master, b"\x13")       # Ctrl+S
-        ok, out = read_until(master, b"README.TXT", timeout=8.0)
+        ok, out = read_until(master, b"SAVE FILE (DIRECTORY", timeout=8.0)
         if not ok:
-            print(f"[-] Step 7: Ctrl+S save prompt box not displayed. "
+            print(f"[-] Step 7: Save File screen not displayed. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"Save Rendered Markdown" not in out:
-            print(f"[-] Step 7: Save dialog header missing. "
-                  f"Buffer: {repr(out[-300:])}", flush=True)
-            return 1
-        if b"README.TXT" not in out:
+        ok_fn, out_fn = read_until(master, b"README.TXT", timeout=8.0)
+        if not ok_fn:
             print(f"[-] Step 7: Default save filename missing. "
-                  f"Buffer: {repr(out[-300:])}", flush=True)
+                  f"Buffer: {repr(out_fn[-300:])}", flush=True)
             return 1
         drain_all(master, quiet_time=0.2)
         time.sleep(0.4)
