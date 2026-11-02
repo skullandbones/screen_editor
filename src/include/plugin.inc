@@ -80,6 +80,9 @@ HOST_API_OFF_RENDER_STAT EQU	73	; JP to RENDER_STATUS_BAR
 HOST_API_OFF_HIDE_CUR	EQU	76	; JP to TERM_HIDE_CURSOR
 HOST_API_OFF_SHOW_CUR	EQU	79	; JP to TERM_SHOW_CURSOR
 HOST_API_OFF_WORK_FCB	EQU	89	; Pointer to WORK_FCB (36 bytes)
+HOST_API_OFF_BDOS	EQU	91	; JP to TRAMP_BDOS (C=func, DE=param)
+HOST_API_OFF_BDOS_DMA	EQU	94	; Ptr to Common RAM DMA buffer (128B)
+HOST_API_OFF_BDOS_FCB	EQU	96	; Pointer to Common RAM FCB (36B)
 
 ;------------------------------------------------------------------------------
 ; Plugin Subsystem Function Entry Points & Register Contracts

@@ -4247,6 +4247,10 @@ HIB_FCB			EQU	SHARED_TEMP_FCB
 DIR_TEMP_ENTRY		EQU	LINE_STORAGE + 4644	; 16 bytes
 INPUT_FILENAME_BUF	EQU	LINE_STORAGE + 4660	; 32 bytes
 
+; Common RAM BDOS DMA buffer (128B) and FCB (36B) for Far RAM plugins
+FAR_BDOS_DMA		EQU	LINE_STORAGE + 4800
+FAR_BDOS_FCB		EQU	LINE_STORAGE + 4928
+
 ; Bounce buffer for Far RAM Line Table block shifts (256 bytes)
 ; Overlaid on upper half of SPLIT_LINE_TEMP to keep BSS strictly below CCP
 LINE_SHIFT_BUF_SIZE EQU	256

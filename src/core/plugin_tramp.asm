@@ -155,6 +155,9 @@ HOST_API_MGR_SLOT:
 	DS 7, 0				; +82..+88: Padding to match NEXTCPM
 	ENDIF
 	DW WORK_FCB			; +89: Pointer to WORK_FCB (36 bytes)
+	JP TRAMP_BDOS			; +91: Call BDOS_ENTRY (C=func, DE=parm)
+	DW FAR_BDOS_DMA			; +94: Pointer to 128B Common RAM DMA
+	DW FAR_BDOS_FCB			; +96: Pointer to 36B Common RAM FCB
 
 ;------------------------------------------------------------------------------
 ; TRAMP_CHECKOUT_LINE: Host API trampoline for line checkout across memory banks
@@ -810,6 +813,52 @@ TNU_RESTORE_FAR:
 	POP AF
 	RET
 	ENDIF
+
+;------------------------------------------------------------------------------
+; TRAMP_BDOS: Host API trampoline to execute BDOS calls from Far RAM plugins
+;
+; Purpose:
+;   Executes BDOS call across memory banks. Switches from Far RAM to
+;   CPM_USER_BANK, invokes BDOS_ENTRY, and restores caller bank context.
+;
+; Inputs:
+;   C = BDOS function code
+;   DE = BDOS parameter (must point to Common RAM >= 0x8000)
+;
+; Outputs:
+;   A = BDOS return status
+;
+; Preserves / Modifies:
+;   Preserves BC, DE, HL; caller bank context restored.
+;------------------------------------------------------------------------------
+TRAMP_BDOS:
+	LD A,(PLUGIN_IS_FAR_EXEC)
+	OR A
+	JP Z,BDOS_ENTRY
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	LD A,(CPM_USER_BANK)
+	IFDEF TARGET_NEXT
+	CALL NEXT_BNKSEL
+	ELSE
+	CALL 0FFF3H
+	ENDIF
+	EI
+	CALL BDOS_ENTRY
+	PUSH AF
+	DI
+	LD A,(PLUGIN_FAR_BANK)
+	IFDEF TARGET_NEXT
+	CALL NEXT_BNKSEL
+	ELSE
+	CALL 0FFF3H
+	ENDIF
+	POP AF
+	POP HL
+	POP DE
+	POP BC
+	RET
 
 	IFDEF TARGET_NEXT
 ;------------------------------------------------------------------------------
