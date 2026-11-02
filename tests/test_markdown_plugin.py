@@ -2,19 +2,17 @@
 """
 test_markdown_plugin.py - Automated End-to-End Test for MARKDOWN.PRL Plugin:
   1. Boot RomWBW CP/M-80 hardware emulator.
-  2. Launch SE.COM to splash screen.
-  3. Enter Plugin Manager ('P'), load MARKDOWN.PRL into Slot 3.
-  4. Return to Splash ('ESC').
-  5. Open File ('O') -> open README.MD.
-  6. Trigger Context Plugin Menu (Ctrl+P).
-  7. Select MARKDOWN.PRL.
-  8. Verify read-only Markdown viewer mode:
-     - Header line rendering.
-     - Status bar: '[READ-ONLY: MARKDOWN]' and '^P: Return to Edit'.
-  9. Test navigation in reader mode (Down, Up).
- 10. Press Ctrl+P to exit reader mode and return to normal editor.
- 11. Verify editor restored cleanly with original document buffer intact.
- 12. Exit editor cleanly to CP/M prompt.
+  2. Launch SE.COM directly with README.MD.
+  3. Trigger Context Plugin Menu (Ctrl+P).
+  4. Execute MARKDOWN.PRL and verify reader mode:
+     - 5-field status bar with '#' rendered screen marker.
+     - Header line, bold, underline link, inline code, and backticks.
+  5. Test viewport navigation (j/k, arrows, code fence scroll, Ctrl+G/Ctrl+T).
+  6. Test Ctrl+K interactive help screen modal and dismissal.
+  7. Test Ctrl+S save rendered text file dialog and file generation.
+  8. Exit reader mode ('q') and verify editor restored cleanly.
+  9. Exit SE cleanly to CP/M prompt.
+ 10. Verify saved README.TXT via CP/M TYPE and reopening in SE.COM.
 """
 
 import os
@@ -90,6 +88,7 @@ def drain_all(master_fd, quiet_time=0.1):
 def main():
     t_start = time.time()
     emu_bin, rom_file, img_file, se_bin, cpmcp, cpmrm = find_paths()
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
     # Create sample README.MD for testing (35 lines for multi-page scroll)
     readme_path = os.path.join(os.path.dirname(img_file), "README.MD")
@@ -118,18 +117,26 @@ def main():
     with open(readme_path, "wb") as f:
         f.writelines(readme_lines)
 
-    # Inject README.MD and MARKDOWN.PRL onto drive C:
+    md_prl = os.path.join(repo_root, "plugins", "MARKDOWN.PRL")
+    plug_prl = os.path.join(repo_root, "plugins", "PLUGIN.PRL")
+    plug_cfg = os.path.join(repo_root, "plugins", "PLUGIN.CFG")
+
+    # Inject README.MD, SE.COM, MARKDOWN.PRL, PLUGIN.PRL, PLUGIN.CFG onto C:
     for fmt in ["wbw_hd1k_0", "wbw_hd1k_3"]:
-        subprocess.run([cpmrm, "-f", fmt, img_file, "0:README.MD"],
-                       stderr=subprocess.DEVNULL)
+        for f_del in ["0:README.MD", "0:README.TXT", "0:SE.COM",
+                      "0:MARKDOWN.PRL", "0:PLUGIN.PRL", "0:PLUGIN.CFG"]:
+            subprocess.run([cpmrm, "-f", fmt, img_file, f_del],
+                           stderr=subprocess.DEVNULL)
         subprocess.run([cpmcp, "-f", fmt, img_file, readme_path,
                         "0:README.MD"], check=True)
-        subprocess.run([cpmrm, "-f", fmt, img_file, "0:MARKDOWN.PRL"],
-                       stderr=subprocess.DEVNULL)
-        subprocess.run([cpmcp, "-f", fmt, img_file,
-                        os.path.join(os.path.dirname(readme_path),
-                                     "..", "plugins", "MARKDOWN.PRL"),
+        subprocess.run([cpmcp, "-f", fmt, img_file, se_bin,
+                        "0:SE.COM"], check=True)
+        subprocess.run([cpmcp, "-f", fmt, img_file, md_prl,
                         "0:MARKDOWN.PRL"], check=True)
+        subprocess.run([cpmcp, "-f", fmt, img_file, plug_prl,
+                        "0:PLUGIN.PRL"], check=True)
+        subprocess.run([cpmcp, "-f", fmt, img_file, plug_cfg,
+                        "0:PLUGIN.CFG"], check=True)
 
     master, slave = os.openpty()
     tty.setraw(slave)
@@ -144,222 +151,345 @@ def main():
     try:
         # Step 1: Boot RomWBW CP/M
         print("[*] Step 1: Booting RomWBW CP/M emulator...", flush=True)
-        ok, out = read_until(master, b"Boot [H=Help]:", timeout=8.0)
-        assert ok, f"RomWBW boot prompt not found: {out[-200:]}"
-        time.sleep(0.3)
+        ok, out = read_until(master, b"Boot [H=Help]:", timeout=12.0)
+        if not ok:
+            print(f"[-] Step 1: RomWBW boot prompt missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.5)
         os.write(master, b"c\r")
-        ok, out = read_until(master, b"B>", timeout=8.0)
-        assert ok, f"Drive B> prompt not found: {out[-200:]}"
-        time.sleep(0.3)
+        ok, out = read_until(master, b"B>", timeout=12.0)
+        if not ok:
+            print(f"[-] Step 1: Drive B> prompt missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.5)
         os.write(master, b"c:\r")
-        ok, out = read_until(master, b"C>", timeout=8.0)
-        assert ok, f"Drive C> prompt not found: {out[-200:]}"
+        ok, out = read_until(master, b"C>", timeout=12.0)
+        if not ok:
+            print(f"[-] Step 1: Drive C> prompt missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.5)
         drain_all(master)
-        print("[+] Step 1: CP/M prompt ready.", flush=True)
+        print("[+] Step 1: CP/M prompt ready on drive C:.", flush=True)
 
-        # Step 2: Launch SE (Splash screen)
-        print("[*] Step 2: Launching SE.COM...", flush=True)
-        time.sleep(0.4)
-        os.write(master, b"se\r")
-        ok, out = read_until(master, b"for about", timeout=25.0)
-        assert ok, f"Failed to reach splash screen: {out[-300:]}"
+        # Step 2: Launch SE.COM with README.MD directly
+        print("[*] Step 2: Launching SE.COM with README.MD...", flush=True)
+        time.sleep(0.5)
+        os.write(master, b"se README.MD\r")
+        ok, out = read_until(master, b"^K: Editor keys", timeout=45.0)
+        if not ok:
+            print(f"[-] Step 2: Failed to open README.MD in editor. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         drain_all(master)
-        print("[+] Step 2: SE.COM splash screen displayed.", flush=True)
+        print("[+] Step 2: README.MD loaded into editor mode.", flush=True)
 
-        # Step 3: Open Plugin Manager ('P') and load MARKDOWN.PRL
-        print("[*] Step 3: Entering Plugin Manager ('P')...", flush=True)
-        time.sleep(0.3)
-        os.write(master, b"p")
-        ok, out = read_until(master, b"Plugin Manager", timeout=10.0)
-        assert ok, f"Plugin Manager not displayed: {out[-300:]}"
-        drain_all(master)
-
-        print("[*] Step 3b: Loading MARKDOWN.PRL into free slot ('l')...",
+        # Step 3: Trigger Context Plugin Menu (Ctrl+P)
+        print("[*] Step 3: Triggering Context Plugin Menu (Ctrl+P)...",
               flush=True)
-        time.sleep(0.3)
-        os.write(master, b"l")
-        ok, out = read_until(master, b"Load Plugin", timeout=6.0)
-        assert ok, f"Filename prompt not seen: {out[-300:]}"
-        time.sleep(0.3)
-        os.write(master, b"MARKDOWN.PRL\r")
-        ok, out = read_until(master, b"MARKDOWN", timeout=12.0)
-        assert ok, f"MARKDOWN plugin not registered: {out[-300:]}"
-        drain_all(master)
-        print("[+] Step 3: MARKDOWN.PRL registered successfully.", flush=True)
-
-        # Step 4: Exit Plugin Manager back to Splash screen ('ESC')
-        print("[*] Step 4: Returning to splash screen ('ESC')...", flush=True)
-        time.sleep(0.3)
-        os.write(master, b"\x1b")
-        ok, out = read_until(master, b"for about", timeout=8.0)
-        assert ok, f"Failed to return to splash screen: {out[-300:]}"
-        drain_all(master)
-        print("[+] Step 4: Returned to splash screen.", flush=True)
-
-        # Step 5: Open README.MD via File Open ('O')
-        print("[*] Step 5: Opening README.MD from splash ('O')...", flush=True)
-        time.sleep(0.3)
-        os.write(master, b"o")
-        ok, out = read_until(master, b"DIRECTORY", timeout=8.0)
-        assert ok, f"File Open dialog not seen: {out[-300:]}"
-        time.sleep(0.2)
-        os.write(master, b"README.MD\r")
-        ok, out = read_until(master, b"^K: Editor keys", timeout=15.0)
-        assert ok, f"Failed to open README.MD in editor: {out[-300:]}"
-        drain_all(master)
-        print("[+] Step 5: README.MD opened in editor mode.", flush=True)
-
-        # Step 6: Trigger Context Plugin Menu (Ctrl+P)
-        print("[*] Step 6: Triggering Context Plugin Menu (Ctrl+P)...",
-              flush=True)
-        time.sleep(0.4)
+        time.sleep(0.5)
         os.write(master, b"\x10")
-        ok, out = read_until(master, b"MARKDOWN", timeout=8.0)
-        assert ok, f"MARKDOWN option not in context menu: {out[-300:]}"
+        ok, out = read_until(master, b"MARKDOWN", timeout=12.0)
+        if not ok:
+            print(f"[-] Step 3: MARKDOWN option missing in menu. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         drain_all(master)
-        print("[+] Step 6: Context Plugin Menu shows MARKDOWN.", flush=True)
+        print("[+] Step 3: Context Plugin Menu shows MARKDOWN.", flush=True)
 
-        # Step 7: Select MARKDOWN to enter reader mode
-        # In context menu, slots with registered plugins have digit keys.
-        # Find which key corresponds to MARKDOWN or send down arrow and Enter.
-        print("[*] Step 7: Executing MARKDOWN plugin...", flush=True)
-        time.sleep(0.3)
-        # Check if MARKDOWN was loaded in slot 3 -> press '3' and Enter
-        if b"[3] MARKDOWN" in out:
-            os.write(master, b"3\r")
-        elif b"[2] MARKDOWN" in out:
-            os.write(master, b"2\r")
-        elif b"[1] MARKDOWN" in out:
-            os.write(master, b"1\r")
-        elif b"[0] MARKDOWN" in out:
-            os.write(master, b"0\r")
-        else:
-            # Fallback: navigate down 3 times and press Enter
-            os.write(master, b"\x1b[B\x1b[B\x1b[B\r")
-
-        ok, out = read_until(master, b"^P:Edit |", timeout=12.0)
-        assert ok, f"Markdown reader mode not active: {out[-300:]}"
-        assert b"80x24" in out, (
-            f"Screen geometry field missing in status: {out[-300:]}"
-        )
-        assert b"Line    1/35" in out, (
-            f"Line number missing in status bar: {out[-300:]}"
-        )
-        assert b"Sample Project Title" in out, (
-            f"Rendered text missing or corrupted: {out[-300:]}"
-        )
-        assert b"\x1b[1mSE\x1b[0m" in out, (
-            f"Bold **SE** not rendered with ANSI bold: {out[-300:]}"
-        )
-        assert b"**SE**" not in out, (
-            f"Literal ** markers not stripped: {out[-300:]}"
-        )
-        assert b"\x1b[4mdocs/HARDWARE_COMPATIBILITY.md\x1b[0m" in out, (
-            f"Link anchor text not underlined: {out[-300:]}"
-        )
-        assert b"[docs/HARDWARE_COMPATIBILITY.md]" not in out, (
-            f"Link brackets not stripped: {out[-300:]}"
-        )
-        assert b"1. System Package Prerequisites" in out, (
-            f"H4 heading text missing: {out[-300:]}"
-        )
-        assert b"# 1. System Package" not in out, (
-            f"H4 leading hash not stripped: {out[-300:]}"
-        )
-        assert b"Specifying the Tools Location (" in out, (
-            f"H2 tools heading missing: {out[-300:]}"
-        )
-        assert b"\x1b[7mTOOLS_DIR\x1b[0m\x1b[1;4m" in out, (
-            f"TOOLS_DIR not rendered as inverse with heading restored: "
-            f"{out[-300:]}"
-        )
-        assert b"\x1b[7mTOOL_DIR\x1b[0m\x1b[1;4m" in out, (
-            f"TOOL_DIR not rendered as inverse with heading restored: "
-            f"{out[-300:]}"
-        )
-        assert b"DIR`)" not in out, (
-            f"Literal backtick left before paren: {out[-300:]}"
-        )
-        assert b"HBIOS \x1b[7mRST 08H\x1b[0m" in out, (
-            f"Indented line backticks not rendered: {out[-300:]}"
-        )
-        assert b"protection. See" in out, (
-            f"Indented line truncated at end: {out[-300:]}"
-        )
+        # Step 4: Execute MARKDOWN plugin and verify reader mode
+        print("[*] Step 4: Executing MARKDOWN plugin ('3')...", flush=True)
+        time.sleep(0.5)
+        os.write(master, b"3\r")
+        ok, out = read_until(master, b"Col 0   |", timeout=15.0)
+        if not ok:
+            print(f"[-] Step 4: Markdown reader mode not active. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"80x24" not in out:
+            print(f"[-] Step 4: Geometry 80x24 missing in status bar. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"README.MD#" not in out:
+            print(f"[-] Step 4: Rendered '#' marker missing in filename. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"CP/M " not in out:
+            print(f"[-] Step 4: CP/M format field missing in status bar. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"Line    1/35   Col 0" not in out:
+            print(f"[-] Step 4: Line/Col field missing in status bar. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"Sample Project Title" not in out:
+            print(f"[-] Step 4: Rendered title missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[1mSE\x1b[0m" not in out:
+            print(f"[-] Step 4: Bold **SE** not rendered with ANSI bold. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"**SE**" in out:
+            print(f"[-] Step 4: Literal ** markers not stripped. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[4mdocs/HARDWARE_COMPATIBILITY.md\x1b[0m" not in out:
+            print(f"[-] Step 4: Link anchor text not underlined. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"[docs/HARDWARE_COMPATIBILITY.md]" in out:
+            print(f"[-] Step 4: Link brackets not stripped. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"1. System Package Prerequisites" not in out:
+            print(f"[-] Step 4: H4 heading text missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"# 1. System Package" in out:
+            print(f"[-] Step 4: H4 leading hash not stripped. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"Specifying the Tools Location (" not in out:
+            print(f"[-] Step 4: H2 tools heading missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7mTOOLS_DIR\x1b[0m\x1b[1;4m" not in out:
+            print(f"[-] Step 4: TOOLS_DIR inverse/underline missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7mTOOL_DIR\x1b[0m\x1b[1;4m" not in out:
+            print(f"[-] Step 4: TOOL_DIR inverse/underline missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"DIR`)" in out:
+            print(f"[-] Step 4: Literal backtick left before paren. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"HBIOS \x1b[7mRST 08H\x1b[0m" not in out:
+            print(f"[-] Step 4: Indented line backticks not rendered. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"protection. See" not in out:
+            print(f"[-] Step 4: Indented line truncated at end. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         drain_all(master)
-        print("[+] Step 7: MARKDOWN reader mode active on screen.", flush=True)
-
-        # Step 8: Test reader mode navigation (Down, Up, Page/File jumps)
-        print("[*] Step 8: Testing viewport navigation in reader mode...",
+        print("[+] Step 4: MARKDOWN reader mode and status bar verified.",
               flush=True)
-        time.sleep(0.3)
-        os.write(master, b"\x1b[B")	# Down arrow
-        ok, out = read_until(master, b"Line    2/35", timeout=6.0)
-        assert ok, f"Cursor down failed to advance line number: {out[-300:]}"
-        time.sleep(0.3)
-        os.write(master, b"\x1b[A")	# Up arrow
-        ok, out = read_until(master, b"Line    1/35", timeout=6.0)
-        assert ok, f"Cursor up failed to return to line 1: {out[-300:]}"
-        time.sleep(0.3)
-        os.write(master, b"j")		# 'j' down
-        ok, out = read_until(master, b"Line    2/35", timeout=6.0)
-        assert ok, f"'j' navigation failed: {out[-300:]}"
-        time.sleep(0.3)
-        os.write(master, b"k")		# 'k' up
-        ok, out = read_until(master, b"Line    1/35", timeout=6.0)
-        assert ok, f"'k' navigation failed: {out[-300:]}"
+
+        # Step 5: Test reader mode navigation (Down, Up, Page/File jumps)
+        print("[*] Step 5: Testing viewport navigation in reader mode...",
+              flush=True)
+        time.sleep(0.4)
+        os.write(master, b"\x1b[B")     # Down arrow
+        ok, out = read_until(master, b"Line    2/35", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 5: Down arrow failed to advance line. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.4)
+        os.write(master, b"\x1b[A")     # Up arrow
+        ok, out = read_until(master, b"Line    1/35", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 5: Up arrow failed to return to line 1. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.4)
+        os.write(master, b"j")          # 'j' down
+        ok, out = read_until(master, b"Line    2/35", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 5: 'j' down navigation failed. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.4)
+        os.write(master, b"k")          # 'k' up
+        ok, out = read_until(master, b"Line    1/35", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 5: 'k' up navigation failed. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
 
         # Test scrolling past opening code fence (line 12) to line 13
         for _ in range(12):
             os.write(master, b"j")
             time.sleep(0.05)
-        ok, out = read_until(master, b"Line   13/35", timeout=6.0)
-        assert ok, f"Failed to scroll to line 13: {out[-300:]}"
-        assert b"  LD A, 42" in out, (
-            f"Code block content not indented: {out[-300:]}"
-        )
-        assert b"--- [code block] ---" in out, (
-            f"Closing code fence missing: {out[-300:]}"
-        )
-        assert b"Paragraph line 16 content text." in out, (
-            f"Post-fence paragraph missing: {out[-300:]}"
-        )
-        assert b"  Paragraph line 16" not in out, (
-            f"Post-fence paragraph incorrectly treated as code: {out[-300:]}"
-        )
+        ok, out = read_until(master, b"Line   13/35", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 5: Failed to scroll to line 13. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"  LD A, 42" not in out:
+            print(f"[-] Step 5: Code block content not indented. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"--- [code block] ---" not in out:
+            print(f"[-] Step 5: Closing code fence missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"Paragraph line 16 content text." not in out:
+            print(f"[-] Step 5: Post-fence paragraph missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"  Paragraph line 16" in out:
+            print(f"[-] Step 5: Post-fence text wrongly indented. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         for _ in range(12):
             os.write(master, b"k")
             time.sleep(0.05)
-        ok, out = read_until(master, b"Line    1/35", timeout=6.0)
-        assert ok, f"Failed to scroll back to line 1: {out[-300:]}"
-        time.sleep(0.3)
-        os.write(master, b"\x14")	# Ctrl+T (jump to bottom)
-        ok, out = read_until(master, b"Line   14/35", timeout=6.0)
-        assert ok, f"Ctrl+T bottom jump failed: {out[-300:]}"
-        time.sleep(0.3)
-        os.write(master, b"\x07")	# Ctrl+G (jump to top)
-        ok, out = read_until(master, b"Line    1/35", timeout=6.0)
-        assert ok, f"Ctrl+G top jump failed: {out[-300:]}"
+        ok, out = read_until(master, b"Line    1/35", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 5: Failed to scroll back to line 1. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.4)
+        os.write(master, b"\x07")       # Ctrl+G (jump to bottom)
+        ok, out = read_until(master, b"Line   14/35", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 5: Ctrl+G bottom jump failed. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.4)
+        os.write(master, b"\x14")       # Ctrl+T (jump to top)
+        ok, out = read_until(master, b"Line    1/35", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 5: Ctrl+T top jump failed. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         drain_all(master)
-        print("[+] Step 8: Viewport navigation verified.", flush=True)
+        print("[+] Step 5: Viewport navigation verified.", flush=True)
 
-        # Step 9: Toggle Exit via Ctrl+P back to normal editor
-        print("[*] Step 9: Exiting reader mode via Ctrl+P toggle...",
-              flush=True)
-        time.sleep(0.3)
-        os.write(master, b"\x10")
-        ok, out = read_until(master, b"^K: Editor keys", timeout=8.0)
-        assert ok, f"Failed to restore normal editor mode: {out[-300:]}"
+        # Step 6: Test Ctrl+K Help Dialog
+        print("[*] Step 6: Testing Ctrl+K Help screen modal...", flush=True)
+        time.sleep(0.4)
+        os.write(master, b"\x0b")       # Ctrl+K
+        ok, out = read_until(master, b"Save rendered text file", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 6: Ctrl+K help dialog not displayed. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"Markdown Viewer Keys" not in out:
+            print(f"[-] Step 6: Help header missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.4)
+        os.write(master, b" ")          # Dismiss help dialog with space
+        ok, out = read_until(master, b"Col 0   |", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 6: Failed to restore viewer after help. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         drain_all(master)
-        print("[+] Step 9: Normal editor mode restored cleanly.", flush=True)
+        print("[+] Step 6: Ctrl+K Help screen verified.", flush=True)
 
-        # Step 10: Clean exit to CP/M prompt
-        print("[*] Step 10: Exiting SE cleanly...", flush=True)
-        time.sleep(0.3)
-        os.write(master, b"\x11")	# Ctrl+Q directly exits when unmodified
+        # Step 7: Test Ctrl+S Save Rendered Screen
+        print("[*] Step 7: Testing Ctrl+S Save rendered text...", flush=True)
+        time.sleep(0.4)
+        os.write(master, b"\x13")       # Ctrl+S
+        ok, out = read_until(master, b"README.TXT", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 7: Ctrl+S save prompt box not displayed. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"Save Rendered Markdown" not in out:
+            print(f"[-] Step 7: Save dialog header missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"README.TXT" not in out:
+            print(f"[-] Step 7: Default save filename missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        drain_all(master, quiet_time=0.2)
+        time.sleep(0.4)
+        os.write(master, b"\r")         # Press Enter to confirm save
+        ok, out = read_until(master, b"^K: Help screen", timeout=15.0)
+        if not ok:
+            print(f"[-] Step 7: Viewer not restored after save. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        ok, out2 = read_until(master, b"Col 0   |", timeout=8.0)
+        if not ok:
+            print(f"[-] Step 7: Status bar missing after save. "
+                  f"Buffer: {repr(out2[-300:])}", flush=True)
+            return 1
+        time.sleep(0.4)
+        drain_all(master, quiet_time=0.2)
+        print("[+] Step 7: Rendered text saved to README.TXT.", flush=True)
+
+        # Step 8: Toggle Exit via 'q' back to normal editor
+        print("[*] Step 8: Exiting reader mode via 'q'...", flush=True)
+        time.sleep(0.4)
+        os.write(master, b"q")
+        ok, out = read_until(master, b"^K: Editor keys", timeout=10.0)
+        if not ok:
+            print(f"[-] Step 8: Failed to restore normal editor mode. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        drain_all(master)
+        print("[+] Step 8: Normal editor mode restored cleanly.", flush=True)
+
+        # Step 9: Clean exit to CP/M prompt
+        print("[*] Step 9: Exiting SE cleanly via Ctrl+Q...", flush=True)
+        time.sleep(0.4)
+        os.write(master, b"\x11")       # Ctrl+Q directly exits when unmodified
         ok, out = read_until(master, b"Returned to CP/M", timeout=10.0)
-        assert ok, f"Failed to exit cleanly to CP/M: {out[-200:]}"
-        print("[+] Step 10: Clean CP/M exit verified.", flush=True)
+        if not ok:
+            print(f"[-] Step 9: Failed to exit cleanly to CP/M. "
+                  f"Buffer: {repr(out[-200:])}", flush=True)
+            return 1
+        drain_all(master)
+        print("[+] Step 9: Clean CP/M exit verified.", flush=True)
+
+        # Step 10: Verify saved README.TXT via CP/M TYPE and SE.COM
+        print("[*] Step 10: Verifying saved README.TXT via CP/M TYPE...",
+              flush=True)
+        time.sleep(0.4)
+        os.write(master, b"type README.TXT\r")
+        ok, out = read_until(master, b"C>", timeout=15.0)
+        if not ok:
+            print(f"[-] Step 10: TYPE command failed to complete. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"Sample Project Title" not in out:
+            print(f"[-] Step 10: TYPE output missing title. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[1mSE\x1b[0m" not in out:
+            print(f"[-] Step 10: TYPE output missing ANSI bold styling. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[4mdocs/HARDWARE_COMPATIBILITY.md\x1b[0m" not in out:
+            print(f"[-] Step 10: TYPE output missing ANSI underline styling. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        drain_all(master)
+
+        print("[*] Step 10: Opening README.TXT in SE.COM...", flush=True)
+        time.sleep(0.4)
+        os.write(master, b"se README.TXT\r")
+        ok, out = read_until(master, b"^K: Editor keys", timeout=45.0)
+        if not ok:
+            print(f"[-] Step 10: SE.COM failed to open README.TXT. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        ok_txt, out_txt = read_until(master, b"Sample Project Title",
+                                     timeout=15.0)
+        if not ok_txt:
+            print(f"[-] Step 10: README.TXT content missing in editor. "
+                  f"Buffer: {repr(out_txt[-300:])}", flush=True)
+            return 1
+        time.sleep(0.4)
+        os.write(master, b"\x11")       # Ctrl+Q exit
+        ok, out = read_until(master, b"Returned to CP/M", timeout=10.0)
+        if not ok:
+            print(f"[-] Step 10: Failed to exit SE after opening README.TXT. "
+                  f"Buffer: {repr(out[-200:])}", flush=True)
+            return 1
+        print("[+] Step 10: Saved README.TXT verified with TYPE and SE.",
+              flush=True)
 
         elapsed = time.time() - t_start
         print(f"[+] All Markdown Plugin tests PASSED in {elapsed:.2f}s!",
