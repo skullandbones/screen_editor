@@ -100,6 +100,8 @@ def main():
         b"This markdown is rendered in **SE** screen editor.\r\n",
         (b"See [docs/HARDWARE_COMPATIBILITY.md]"
          b"(docs/HARDWARE_COMPATIBILITY.md).\r\n"),
+        (b"## Specifying the Tools Location "
+         b"(`TOOLS_DIR` / `TOOL_DIR`)\r\n"),
         b"#### 1. System Package Prerequisites (Debian / Ubuntu)\r\n",
         b"---\r\n",
         b"- First item\r\n",
@@ -110,7 +112,7 @@ def main():
         b"RET\r\n",
         b"```\r\n",
     ]
-    for i in range(15, 36):
+    for i in range(16, 36):
         readme_lines.append(f"Paragraph line {i} content text.\r\n".encode())
     with open(readme_path, "wb") as f:
         f.writelines(readme_lines)
@@ -263,6 +265,20 @@ def main():
         assert b"# 1. System Package" not in out, (
             f"H4 leading hash not stripped: {out[-300:]}"
         )
+        assert b"Specifying the Tools Location (" in out, (
+            f"H2 tools heading missing: {out[-300:]}"
+        )
+        assert b"\x1b[7mTOOLS_DIR\x1b[0m\x1b[1;4m" in out, (
+            f"TOOLS_DIR not rendered as inverse with heading restored: "
+            f"{out[-300:]}"
+        )
+        assert b"\x1b[7mTOOL_DIR\x1b[0m\x1b[1;4m" in out, (
+            f"TOOL_DIR not rendered as inverse with heading restored: "
+            f"{out[-300:]}"
+        )
+        assert b"DIR`)" not in out, (
+            f"Literal backtick left before paren: {out[-300:]}"
+        )
         drain_all(master)
         print("[+] Step 7: MARKDOWN reader mode active on screen.", flush=True)
 
@@ -286,25 +302,25 @@ def main():
         ok, out = read_until(master, b"Line    1/35", timeout=6.0)
         assert ok, f"'k' navigation failed: {out[-300:]}"
 
-        # Test scrolling past opening code fence (line 11) to line 12
-        for _ in range(11):
+        # Test scrolling past opening code fence (line 12) to line 13
+        for _ in range(12):
             os.write(master, b"j")
             time.sleep(0.05)
-        ok, out = read_until(master, b"Line   12/35", timeout=6.0)
-        assert ok, f"Failed to scroll to line 12: {out[-300:]}"
+        ok, out = read_until(master, b"Line   13/35", timeout=6.0)
+        assert ok, f"Failed to scroll to line 13: {out[-300:]}"
         assert b"  LD A, 42" in out, (
             f"Code block content not indented: {out[-300:]}"
         )
         assert b"--- [code block] ---" in out, (
             f"Closing code fence missing: {out[-300:]}"
         )
-        assert b"Paragraph line 15 content text." in out, (
+        assert b"Paragraph line 16 content text." in out, (
             f"Post-fence paragraph missing: {out[-300:]}"
         )
-        assert b"  Paragraph line 15" not in out, (
+        assert b"  Paragraph line 16" not in out, (
             f"Post-fence paragraph incorrectly treated as code: {out[-300:]}"
         )
-        for _ in range(11):
+        for _ in range(12):
             os.write(master, b"k")
             time.sleep(0.05)
         ok, out = read_until(master, b"Line    1/35", timeout=6.0)
