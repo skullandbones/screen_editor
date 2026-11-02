@@ -819,7 +819,7 @@ CHECK_LIST:
 	; 5. Check for List Item: '- ' or '* ' or '+ '
 	LD	A,C
 	CP	2
-	JR	C,PRINT_RAW_LINE
+	JR	C,CHECK_TABLE_LINE
 	LD	A,(HL)
 	CP	'-'
 	JR	Z,TEST_LIST_SPACE
@@ -827,7 +827,7 @@ CHECK_LIST:
 	JR	Z,TEST_LIST_SPACE
 	CP	'+'
 	JR	Z,TEST_LIST_SPACE
-	JP	PRINT_RAW_LINE
+	JP	CHECK_TABLE_LINE
 
 TEST_LIST_SPACE:
 	INC	HL
@@ -848,7 +848,483 @@ TEST_LIST_SPACE:
 PRINT_RAW_LINE_RESET:
 	LD	HL,(HOST_LINE_BUF_PTR)
 
+;------------------------------------------------------------------------------
+; Markdown Table Formatting Module (GFM Extension)
+; Aligns columns into clean rectangular grids with headers and dividers.
+;------------------------------------------------------------------------------
+CHECK_TABLE_LINE:
+	LD	HL,(HOST_LINE_BUF_PTR)
+	PUSH	BC
+CTL_SKIP_SP:
+	LD	A,B
+	OR	C
+	JR	Z,CTL_NOT_TABLE
+	LD	A,(HL)
+	CP	' '
+	JR	NZ,CTL_CHECK_PIPE
+	INC	HL
+	DEC	BC
+	JR	CTL_SKIP_SP
+
+CTL_CHECK_PIPE:
+	CP	'|'
+	JR	NZ,CTL_NOT_TABLE
+
+	; Check if there is at least one more '|' in the line
+	PUSH	HL
+	PUSH	BC
+	INC	HL
+	DEC	BC
+CTL_FIND_SECOND_PIPE:
+	LD	A,B
+	OR	C
+	JR	Z,CTL_SECOND_FAIL
+	LD	A,(HL)
+	CP	'|'
+	JR	Z,CTL_SECOND_FOUND
+	INC	HL
+	DEC	BC
+	JR	CTL_FIND_SECOND_PIPE
+
+CTL_SECOND_FAIL:
+	POP	BC
+	POP	HL
+CTL_NOT_TABLE:
+	POP	BC
+	XOR	A
+	LD	(LAST_LINE_WAS_TABLE),A
+	JP	PRINT_RAW_LINE
+
+CTL_SECOND_FOUND:
+	POP	BC
+	POP	HL
+	POP	BC			; BC = original line length
+
+	; Scan line to see if it is a delimiter row
+	LD	HL,(HOST_LINE_BUF_PTR)
+	PUSH	BC
+	LD	D,0			; D = count of '-' characters
+CTL_DELIM_SCAN:
+	LD	A,B
+	OR	C
+	JR	Z,CTL_DELIM_END
+	LD	A,(HL)
+	CP	13
+	JR	Z,CTL_DELIM_END
+	CP	10
+	JR	Z,CTL_DELIM_END
+	OR	A
+	JR	Z,CTL_DELIM_END
+	CP	' '
+	JR	Z,CTL_DELIM_NEXT
+	CP	'|'
+	JR	Z,CTL_DELIM_NEXT
+	CP	':'
+	JR	Z,CTL_DELIM_NEXT
+	CP	'-'
+	JR	NZ,CTL_NOT_DELIM
+	INC	D			; Found '-'
+CTL_DELIM_NEXT:
+	INC	HL
+	DEC	BC
+	JR	CTL_DELIM_SCAN
+
+CTL_NOT_DELIM:
+	POP	BC
+	JR	CTL_PROCESS_ROW
+
+CTL_DELIM_END:
+	POP	BC
+	LD	A,D
+	OR	A
+	JR	Z,CTL_PROCESS_ROW	; No '-' found -> not a delimiter row
+	LD	A,1
+	LD	(LAST_LINE_WAS_TABLE),A
+	JP	RENDER_TABLE_DELIMITER
+
+CTL_PROCESS_ROW:
+	; If LAST_LINE_WAS_TABLE == 0: this is a Header Row!
+	; Else: this is a Data Row!
+	LD	A,(LAST_LINE_WAS_TABLE)
+	OR	A
+	JR	NZ,CPR_IS_DATA
+	LD	A,1
+	LD	(IS_TABLE_HEADER),A
+	LD	(LAST_LINE_WAS_TABLE),A
+	JR	CPR_GO_RENDER
+CPR_IS_DATA:
+	XOR	A
+	LD	(IS_TABLE_HEADER),A
+CPR_GO_RENDER:
+	JP	RENDER_TABLE_ROW
+
+;------------------------------------------------------------------------------
+; EMIT_N_SPACES: Output B spaces
+; Preserves C, DE, HL
+;------------------------------------------------------------------------------
+EMIT_N_SPACES:
+	LD	A,B
+	OR	A
+	RET	Z
+ENS_LOOP:
+	LD	A,' '
+	CALL	CALL_HOST_PUTC
+	DJNZ	ENS_LOOP
+	RET
+
+;------------------------------------------------------------------------------
+; EMIT_N_HYPHENS: Output B hyphens
+; Preserves C, DE, HL
+;------------------------------------------------------------------------------
+EMIT_N_HYPHENS:
+	LD	A,B
+	OR	A
+	RET	Z
+ENH_LOOP:
+	LD	A,'-'
+	CALL	CALL_HOST_PUTC
+	DJNZ	ENH_LOOP
+	RET
+
+;------------------------------------------------------------------------------
+; COUNT_TABLE_COLUMNS: Count columns in ACTIVE_LINE_BUF
+; Returns: A = column count K (1..6), stored in (TABLE_COL_COUNT)
+;------------------------------------------------------------------------------
+COUNT_TABLE_COLUMNS:
+	LD	HL,(HOST_LINE_BUF_PTR)
+	LD	C,0			; Pipe counter
+	LD	B,0			; Non-space after last pipe
+CTC_LOOP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CTC_END
+	CP	13
+	JR	Z,CTC_END
+	CP	10
+	JR	Z,CTC_END
+	CP	'|'
+	JR	NZ,CTC_NOT_PIPE
+	INC	C
+	LD	B,0			; Reset non-space flag
+	INC	HL
+	JR	CTC_LOOP
+
+CTC_NOT_PIPE:
+	CP	' '
+	JR	Z,CTC_NEXT
+	LD	B,1			; Seen non-space after last pipe
+CTC_NEXT:
+	INC	HL
+	JR	CTC_LOOP
+
+CTC_END:
+	LD	A,C
+	LD	C,B
+	LD	B,0
+	DEC	A
+	JR	Z,CTC_MIN_ONE
+	LD	D,A
+	LD	A,C
+	OR	A
+	JR	Z,CTC_HAVE_K
+	INC	D
+CTC_HAVE_K:
+	LD	A,D
+	JR	CTC_CLAMP
+
+CTC_MIN_ONE:
+	LD	A,1
+
+CTC_CLAMP:
+	OR	A
+	JR	NZ,CTC_NOT_ZERO
+	INC	A
+CTC_NOT_ZERO:
+	CP	7
+	JR	C,CTC_OK
+	LD	A,6
+CTC_OK:
+	LD	(TABLE_COL_COUNT),A
+	RET
+
+;------------------------------------------------------------------------------
+; CALC_TABLE_COL_WIDTHS: Calculate width for each column in TABLE_COL_COUNT
+; Populates TABLE_COL_WIDTHS
+;------------------------------------------------------------------------------
+CALC_TABLE_COL_WIDTHS:
+	LD	A,(TABLE_COL_COUNT)
+	LD	B,A			; B = K
+	LD	A,(MAX_LINE_COLS)
+	SUB	B
+	DEC	A
+	LD	C,A			; C = W_avail
+
+	LD	A,B
+	CP	1
+	JR	NZ,CTCW_CHECK_2
+	LD	A,C
+	LD	(TABLE_COL_WIDTHS),A
+	RET
+
+CTCW_CHECK_2:
+	CP	2
+	JR	NZ,CTCW_CHECK_3
+	LD	A,(HOST_COLS)
+	CP	100
+	JR	NC,CTCW_2_WIDE
+	; 80 columns: Col 1 = 28, Col 2 = C - 28
+	LD	A,28
+	LD	(TABLE_COL_WIDTHS),A
+	LD	A,C
+	SUB	28
+	LD	(TABLE_COL_WIDTHS+1),A
+	RET
+CTCW_2_WIDE:
+	; 120 columns: Col 1 = 34, Col 2 = C - 34
+	LD	A,34
+	LD	(TABLE_COL_WIDTHS),A
+	LD	A,C
+	SUB	34
+	LD	(TABLE_COL_WIDTHS+1),A
+	RET
+
+CTCW_CHECK_3:
+	CP	3
+	JR	NZ,CTCW_GENERIC
+	LD	A,(HOST_COLS)
+	CP	100
+	JR	NC,CTCW_3_WIDE
+	; 80 columns: Col 1 = 20, Col 2 = 24, Col 3 = C - 44
+	LD	A,20
+	LD	(TABLE_COL_WIDTHS),A
+	LD	A,24
+	LD	(TABLE_COL_WIDTHS+1),A
+	LD	A,C
+	SUB	44
+	LD	(TABLE_COL_WIDTHS+2),A
+	RET
+CTCW_3_WIDE:
+	; 120 columns: Col 1 = 28, Col 2 = 36, Col 3 = C - 64
+	LD	A,28
+	LD	(TABLE_COL_WIDTHS),A
+	LD	A,36
+	LD	(TABLE_COL_WIDTHS+1),A
+	LD	A,C
+	SUB	64
+	LD	(TABLE_COL_WIDTHS+2),A
+	RET
+
+CTCW_GENERIC:
+	LD	E,0			; E = quotient
+	LD	A,C
+CTCW_DIV_LOOP:
+	SUB	B
+	JR	C,CTCW_DIV_DONE
+	INC	E
+	JR	CTCW_DIV_LOOP
+CTCW_DIV_DONE:
+	ADD	A,B			; A = remainder
+	LD	D,A
+	LD	HL,TABLE_COL_WIDTHS
+	PUSH	BC
+	DEC	B
+CTCW_FILL_LOOP:
+	LD	(HL),E
+	INC	HL
+	DJNZ	CTCW_FILL_LOOP
+	LD	A,E
+	ADD	A,D
+	LD	(HL),A
+	POP	BC
+	RET
+
+;------------------------------------------------------------------------------
+; RENDER_TABLE_DELIMITER: Render horizontal table divider grid line
+;------------------------------------------------------------------------------
+RENDER_TABLE_DELIMITER:
+	CALL	COUNT_TABLE_COLUMNS
+	CALL	CALC_TABLE_COL_WIDTHS
+
+	LD	A,(TABLE_COL_COUNT)
+	LD	B,A
+	LD	HL,TABLE_COL_WIDTHS
+RTD_COL_LOOP:
+	LD	A,'+'
+	CALL	CALL_HOST_PUTC
+	PUSH	BC
+	LD	B,(HL)			; B = column width
+	CALL	EMIT_N_HYPHENS
+	POP	BC
+	INC	HL
+	DJNZ	RTD_COL_LOOP
+
+	LD	A,'+'
+	CALL	CALL_HOST_PUTC
+	LD	DE,STR_CLEAR_EOL
+	CALL	CALL_HOST_PRINT
+	RET
+
+;------------------------------------------------------------------------------
+; RENDER_TABLE_ROW: Render aligned table row with column padding & borders
+;------------------------------------------------------------------------------
+RENDER_TABLE_ROW:
+	CALL	COUNT_TABLE_COLUMNS
+	CALL	CALC_TABLE_COL_WIDTHS
+
+	LD	HL,TABLE_COL_WIDTHS
+	LD	(TABLE_WIDTH_PTR),HL
+	LD	A,(TABLE_COL_COUNT)
+	LD	(TABLE_COL_REMAIN),A
+
+	LD	HL,(HOST_LINE_BUF_PTR)
+RTR_SEEK_FIRST_PIPE:
+	LD	A,(HL)
+	CP	'|'
+	JR	Z,RTR_FOUND_P1
+	INC	HL
+	JR	RTR_SEEK_FIRST_PIPE
+RTR_FOUND_P1:
+	INC	HL
+
+RTR_CELL_LOOP:
+	; Skip leading spaces in cell
+RTR_SKIP_LEAD:
+	LD	A,(HL)
+	CP	' '
+	JR	NZ,RTR_LEAD_OK
+	INC	HL
+	JR	RTR_SKIP_LEAD
+
+RTR_LEAD_OK:
+	LD	E,L
+	LD	D,H			; DE = cell text start
+RTR_SCAN_END:
+	LD	A,(HL)
+	OR	A
+	JR	Z,RTR_END_FOUND
+	CP	13
+	JR	Z,RTR_END_FOUND
+	CP	10
+	JR	Z,RTR_END_FOUND
+	CP	'|'
+	JR	Z,RTR_END_FOUND
+	INC	HL
+	JR	RTR_SCAN_END
+
+RTR_END_FOUND:
+	PUSH	HL			; Save scan position
+
+	; Trim trailing spaces backwards from HL
+RTR_TRIM_TRAILING:
+	LD	A,H
+	CP	D
+	JR	NZ,RTR_CHECK_TRAIL
+	LD	A,L
+	CP	E
+	JR	Z,RTR_TRIM_DONE
+RTR_CHECK_TRAIL:
+	DEC	HL
+	LD	A,(HL)
+	CP	' '
+	JR	Z,RTR_TRIM_TRAILING
+	INC	HL
+RTR_TRIM_DONE:
+	LD	A,L
+	SUB	E
+	LD	B,A			; B = trimmed character count
+
+	; Allocated cell width W = *(TABLE_WIDTH_PTR)
+	PUSH	BC
+	LD	HL,(TABLE_WIDTH_PTR)
+	LD	A,(HL)
+	INC	HL
+	LD	(TABLE_WIDTH_PTR),HL
+	SUB	2			; A = C_max (width - 2)
+	LD	H,A			; H = C_max
+	POP	BC
+
+	; Determine printed text length B and padding spaces L
+	LD	A,B
+	CP	H
+	JR	C,RTR_TEXT_FITS
+	; Text >= C_max: clamp to C_max, padding = 0
+	LD	B,H
+	LD	L,0
+	JR	RTR_DO_EMIT_CELL
+RTR_TEXT_FITS:
+	LD	A,H
+	SUB	B
+	LD	L,A			; L = padding spaces count
+
+RTR_DO_EMIT_CELL:
+	LD	A,'|'
+	CALL	CALL_HOST_PUTC
+	LD	A,' '
+	CALL	CALL_HOST_PUTC
+
+	LD	A,(IS_TABLE_HEADER)
+	OR	A
+	JR	Z,RTR_NO_HEADER_BOLD
+	PUSH	DE
+	PUSH	HL
+	LD	DE,STR_ANSI_BOLD
+	CALL	CALL_HOST_PRINT
+	POP	HL
+	POP	DE
+
+RTR_NO_HEADER_BOLD:
+	; Emit B text characters from DE
+	LD	A,B
+	OR	A
+	JR	Z,RTR_TEXT_EMITTED
+RTR_EMIT_TEXT_LOOP:
+	LD	A,(DE)
+	CALL	CALL_HOST_PUTC
+	INC	DE
+	DJNZ	RTR_EMIT_TEXT_LOOP
+
+RTR_TEXT_EMITTED:
+	LD	A,(IS_TABLE_HEADER)
+	OR	A
+	JR	Z,RTR_NO_HEADER_RESET
+	PUSH	DE
+	PUSH	HL
+	LD	DE,STR_ANSI_RESET
+	CALL	CALL_HOST_PRINT
+	POP	HL
+	POP	DE
+
+RTR_NO_HEADER_RESET:
+	; Emit L padding spaces
+	PUSH	HL
+	LD	B,L
+	CALL	EMIT_N_SPACES
+	POP	HL
+
+	LD	A,' '
+	CALL	CALL_HOST_PUTC
+
+	POP	HL			; Restore scan position
+	LD	A,(HL)
+	CP	'|'
+	JR	NZ,RTR_NO_ADV_PIPE
+	INC	HL
+RTR_NO_ADV_PIPE:
+	LD	A,(TABLE_COL_REMAIN)
+	DEC	A
+	LD	(TABLE_COL_REMAIN),A
+	JP	NZ,RTR_CELL_LOOP
+
+	; Final closing pipe
+	LD	A,'|'
+	CALL	CALL_HOST_PUTC
+	LD	DE,STR_CLEAR_EOL
+	CALL	CALL_HOST_PRINT
+	RET
+
 PRINT_RAW_LINE:
+	XOR	A
+	LD	(LAST_LINE_WAS_TABLE),A
 	CALL	PRINT_STRING_BC
 	LD	DE,STR_CLEAR_EOL
 	CALL	CALL_HOST_PRINT
@@ -2669,3 +3145,9 @@ TEMP_DEC_BUF:		DS	8
 STATUS_BAR_BUF:		DS	82
 SAVE_DMA_PTR:		DW	0	; Pointer to 128B DMA buffer
 SAVE_FCB_PTR:		DW	0	; Pointer to 36B FCB buffer
+IS_TABLE_HEADER:	DB	0	; 1 if table row is a header row
+LAST_LINE_WAS_TABLE:	DB	0	; 1 if previous line was a table row
+TABLE_COL_COUNT:	DB	0	; Number of columns (1..6)
+TABLE_COL_REMAIN:	DB	0	; Loop counter for remaining columns
+TABLE_WIDTH_PTR:	DW	0	; Pointer to active column width
+TABLE_COL_WIDTHS:	DS	8	; Width of each column (up to 8 cols)
