@@ -285,6 +285,30 @@ def main():
         os.write(master, b"k")		# 'k' up
         ok, out = read_until(master, b"Line    1/35", timeout=6.0)
         assert ok, f"'k' navigation failed: {out[-300:]}"
+
+        # Test scrolling past opening code fence (line 11) to line 12
+        for _ in range(11):
+            os.write(master, b"j")
+            time.sleep(0.05)
+        ok, out = read_until(master, b"Line   12/35", timeout=6.0)
+        assert ok, f"Failed to scroll to line 12: {out[-300:]}"
+        assert b"  LD A, 42" in out, (
+            f"Code block content not indented: {out[-300:]}"
+        )
+        assert b"--- [code block] ---" in out, (
+            f"Closing code fence missing: {out[-300:]}"
+        )
+        assert b"Paragraph line 15 content text." in out, (
+            f"Post-fence paragraph missing: {out[-300:]}"
+        )
+        assert b"  Paragraph line 15" not in out, (
+            f"Post-fence paragraph incorrectly treated as code: {out[-300:]}"
+        )
+        for _ in range(11):
+            os.write(master, b"k")
+            time.sleep(0.05)
+        ok, out = read_until(master, b"Line    1/35", timeout=6.0)
+        assert ok, f"Failed to scroll back to line 1: {out[-300:]}"
         time.sleep(0.3)
         os.write(master, b"\x14")	# Ctrl+T (jump to bottom)
         ok, out = read_until(master, b"Line   14/35", timeout=6.0)

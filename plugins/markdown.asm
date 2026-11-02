@@ -88,6 +88,9 @@ ROWS_OK:
 	; Initialize viewport state
 	LD	HL,0
 	LD	(TOP_VISIBLE_ROW),HL
+	LD	(CACHE_FENCE_ROW),HL
+	XOR	A
+	LD	(CACHE_FENCE_STATE),A
 
 	; Save current document row from host (IX+8) as start position
 	LD	L,(IX+8)
@@ -357,12 +360,158 @@ INIT_ERR:
 	RET
 
 ;------------------------------------------------------------------------------
+; CHECK_LINE_IS_FENCE: Check if line in ACTIVE_LINE_BUF is a code fence (```)
+; Input: BC = line length, HL = buffer pointer
+; Output: CY = 1 if code fence, CY = 0 if not
+; Preserves: DE
+;------------------------------------------------------------------------------
+CHECK_LINE_IS_FENCE:
+	; Skip optional leading spaces (up to 3 spaces per markdown spec)
+CLIF_SKIP_SPACE:
+	LD	A,B
+	OR	C
+	JR	Z,CLIF_FAIL
+	LD	A,(HL)
+	CP	' '
+	JR	NZ,CLIF_CHECK_BACKTICK
+	INC	HL
+	DEC	BC
+	JR	CLIF_SKIP_SPACE
+
+CLIF_CHECK_BACKTICK:
+	; Require at least 3 characters remaining
+	LD	A,B
+	OR	A
+	JR	NZ,CLIF_LEN_OK
+	LD	A,C
+	CP	3
+	JR	C,CLIF_FAIL
+
+CLIF_LEN_OK:
+	LD	A,(HL)
+	CP	'`'
+	JR	NZ,CLIF_FAIL
+	INC	HL
+	LD	A,(HL)
+	CP	'`'
+	JR	NZ,CLIF_FAIL
+	INC	HL
+	LD	A,(HL)
+	CP	'`'
+	JR	NZ,CLIF_FAIL
+	SCF
+	RET
+
+CLIF_FAIL:
+	OR	A			; Clear Carry
+	RET
+
+;------------------------------------------------------------------------------
+; SYNC_CODE_BLOCK_STATE: Synchronize IN_CODE_BLOCK for TOP_VISIBLE_ROW
+; Uses CACHE_FENCE_ROW / CACHE_FENCE_STATE to minimize line checkouts.
+;------------------------------------------------------------------------------
+SYNC_CODE_BLOCK_STATE:
+	LD	HL,(TOP_VISIBLE_ROW)
+	LD	A,H
+	OR	L
+	JR	NZ,SCBS_CHECK_CACHE
+	; TOP_VISIBLE_ROW == 0: always reset to outside
+	LD	(CACHE_FENCE_ROW),HL
+	XOR	A
+	LD	(CACHE_FENCE_STATE),A
+	LD	(IN_CODE_BLOCK),A
+	RET
+
+SCBS_CHECK_CACHE:
+	; Compare TOP_VISIBLE_ROW with CACHE_FENCE_ROW
+	LD	DE,(CACHE_FENCE_ROW)
+	; Check if TOP_VISIBLE_ROW == CACHE_FENCE_ROW
+	LD	A,H
+	CP	D
+	JR	NZ,SCBS_NOT_EQUAL
+	LD	A,L
+	CP	E
+	JP	Z,SCBS_DONE
+
+SCBS_NOT_EQUAL:
+	; Check if TOP_VISIBLE_ROW == CACHE_FENCE_ROW - 1 (scrolled up 1 line)
+	PUSH	DE			; Save CACHE_FENCE_ROW
+	DEC	DE
+	LD	A,H
+	CP	D
+	JR	NZ,SCBS_NOT_MINUS_ONE
+	LD	A,L
+	CP	E
+	JR	NZ,SCBS_NOT_MINUS_ONE
+	POP	DE			; Discard saved DE
+	; Single line scrolled UP: check line TOP_VISIBLE_ROW
+	CALL	CALL_HOST_CHECKOUT	; Checkout row HL (TOP_VISIBLE_ROW)
+	LD	HL,(HOST_LINE_BUF_PTR)
+	CALL	CHECK_LINE_IS_FENCE
+	JR	NC,SCBS_STORE_DEC_CACHE
+	; Toggle state
+	LD	A,(CACHE_FENCE_STATE)
+	XOR	1
+	LD	(CACHE_FENCE_STATE),A
+SCBS_STORE_DEC_CACHE:
+	LD	HL,(TOP_VISIBLE_ROW)
+	LD	(CACHE_FENCE_ROW),HL
+	JP	SCBS_DONE
+
+SCBS_NOT_MINUS_ONE:
+	POP	DE			; Restore CACHE_FENCE_ROW
+	; Check if TOP_VISIBLE_ROW < CACHE_FENCE_ROW (jumped backwards)
+	CALL	CMP_HL_DE		; HL < DE?
+	JR	NC,SCBS_SCAN_FORWARD
+	; Jumped backwards: reset cache to 0 and scan forward from 0
+	LD	DE,0
+	LD	(CACHE_FENCE_ROW),DE
+	XOR	A
+	LD	(CACHE_FENCE_STATE),A
+
+SCBS_SCAN_FORWARD:
+	; Loop: scan from CACHE_FENCE_ROW up to TOP_VISIBLE_ROW - 1
+	; DE = current scan row (starts at CACHE_FENCE_ROW)
+	LD	DE,(CACHE_FENCE_ROW)
+SCBS_FWD_LOOP:
+	LD	HL,(TOP_VISIBLE_ROW)
+	; Check if DE == TOP_VISIBLE_ROW
+	LD	A,D
+	CP	H
+	JR	NZ,SCBS_DO_CHECKOUT
+	LD	A,E
+	CP	L
+	JR	Z,SCBS_FWD_DONE
+
+SCBS_DO_CHECKOUT:
+	PUSH	DE
+	EX	DE,HL			; HL = target scan row
+	CALL	CALL_HOST_CHECKOUT	; Populates ACTIVE_LINE_BUF, BC = len
+	LD	HL,(HOST_LINE_BUF_PTR)
+	CALL	CHECK_LINE_IS_FENCE
+	JR	NC,SCBS_ADVANCE_SCAN
+	; Toggle fence state
+	LD	A,(CACHE_FENCE_STATE)
+	XOR	1
+	LD	(CACHE_FENCE_STATE),A
+SCBS_ADVANCE_SCAN:
+	POP	DE
+	INC	DE
+	LD	(CACHE_FENCE_ROW),DE
+	JR	SCBS_FWD_LOOP
+
+SCBS_FWD_DONE:
+SCBS_DONE:
+	LD	A,(CACHE_FENCE_STATE)
+	LD	(IN_CODE_BLOCK),A
+	RET
+
+;------------------------------------------------------------------------------
 ; RENDER_MD_VIEWPORT: Render display lines (Screen Rows 1..VIEWPORT_ROWS)
 ;------------------------------------------------------------------------------
 RENDER_MD_VIEWPORT:
-	XOR	A
-	LD	(IN_CODE_BLOCK),A
-	INC	A
+	CALL	SYNC_CODE_BLOCK_STATE
+	LD	A,1
 	LD	(CURRENT_SCREEN_ROW),A
 
 VIEWPORT_ROW_LOOP:
@@ -439,20 +588,8 @@ PML_NOT_EMPTY:
 	LD	HL,(HOST_LINE_BUF_PTR)
 
 	; 1. Check for Code Block Fence: ```
-	LD	A,C
-	CP	3
-	JR	C,CHECK_HEADING
-	LD	A,(HL)
-	CP	'`'
-	JR	NZ,CHECK_HEADING
-	INC	HL
-	LD	A,(HL)
-	CP	'`'
-	JR	NZ,CHECK_HEADING_RESET
-	INC	HL
-	LD	A,(HL)
-	CP	'`'
-	JR	NZ,CHECK_HEADING_RESET
+	CALL	CHECK_LINE_IS_FENCE
+	JR	NC,CHECK_HEADING
 	; Code fence detected! Toggle in_code state and render rule
 	LD	A,(IN_CODE_BLOCK)
 	XOR	1
@@ -460,10 +597,8 @@ PML_NOT_EMPTY:
 	CALL	RENDER_CODE_FENCE_RULE
 	RET
 
-CHECK_HEADING_RESET:
-	LD	HL,(HOST_LINE_BUF_PTR)
-
 CHECK_HEADING:
+	LD	HL,(HOST_LINE_BUF_PTR)
 	; If inside code block, print raw with dim/indented style
 	LD	A,(IN_CODE_BLOCK)
 	OR	A
@@ -1953,6 +2088,8 @@ TOP_VISIBLE_ROW:	DW	0	; Top row currently displayed on screen
 CURRENT_SCREEN_ROW:	DB	1	; Screen row 1..VIEWPORT_ROWS
 CURRENT_DOC_ROW:	DW	0	; Document line index
 IN_CODE_BLOCK:		DB	0	; 1 if currently inside ``` code fence
+CACHE_FENCE_ROW:	DW	0	; Row index matching CACHE_FENCE_STATE
+CACHE_FENCE_STATE:	DB	0	; 1 if inside ``` fence at cache row
 HOST_LINE_BUF_PTR:	DW	0	; Pointer to ACTIVE_LINE_BUF
 HOST_API_PTR:		DW	0	; Pointer to PLUGIN_HOST_API table
 
