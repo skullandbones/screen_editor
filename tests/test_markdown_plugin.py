@@ -112,8 +112,16 @@ def main():
         b"RET\r\n",
         b"```\r\n",
     ]
-    for i in range(16, 36):
+    for i in range(16, 32):
         readme_lines.append(f"Paragraph line {i} content text.\r\n".encode())
+    readme_lines.extend([
+        b"| Option | Description |\r\n",
+        b"|---|---|\r\n",
+        (b"| --tools-dir <dir> | Retro tools path "
+         b"(or TOOLS_DIR environment var). |\r\n"),
+        (b"| --steps <N> | Number of random chaos actions "
+         b"to send (default: 100). |\r\n"),
+    ])
     with open(readme_path, "wb") as f:
         f.writelines(readme_lines)
 
@@ -460,6 +468,14 @@ def main():
             return 1
         if b"\x1b[4mdocs/HARDWARE_COMPATIBILITY.md\x1b[0m" not in out:
             print(f"[-] Step 10: TYPE output missing ANSI underline styling. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"+----------------------------+" not in out:
+            print(f"[-] Step 10: TYPE output missing table divider rule. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"| --tools-dir <dir>" not in out:
+            print(f"[-] Step 10: TYPE output missing formatted table cell. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         drain_all(master)
