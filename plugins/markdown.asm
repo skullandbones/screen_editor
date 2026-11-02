@@ -514,59 +514,94 @@ NOT_HRULE_RESET:
 	LD	HL,(HOST_LINE_BUF_PTR)
 
 NOT_HRULE:
-	; 3. Check for Headings: '#', '##', '###'
+	; 3. Check for Headings: '#' (Levels 1 to 6)
 	LD	A,(HL)
 	CP	'#'
-	JR	NZ,CHECK_QUOTE
+	JP	NZ,CHECK_QUOTE
 
+	; Count and strip all leading '#' characters
+	LD	D,0			; D = heading level
+PML_COUNT_HASH:
+	INC	D
 	INC	HL
 	DEC	BC
 	LD	A,B
 	OR	C
-	JP	Z,PRINT_RAW_LINE
-
+	JR	Z,PML_EMPTY_HEADING
 	LD	A,(HL)
 	CP	'#'
-	JR	NZ,IS_H1
+	JR	NZ,PML_HASH_COUNTED
+	; Cap heading level counter at 6
+	LD	A,D
+	CP	6
+	JR	NC,PML_SKIP_EXTRA_HASH
+	JR	PML_COUNT_HASH
 
+PML_SKIP_EXTRA_HASH:
+	; More than 6 hashes: continue consuming extra hashes
 	INC	HL
 	DEC	BC
 	LD	A,B
 	OR	C
-	JP	Z,PRINT_RAW_LINE
-
+	JR	Z,PML_EMPTY_HEADING
 	LD	A,(HL)
 	CP	'#'
-	JR	NZ,IS_H2
+	JR	Z,PML_SKIP_EXTRA_HASH
 
-	; It's H3 (###)
-	INC	HL
-	DEC	BC
-	; Skip optional space
+PML_HASH_COUNTED:
+	; Skip whitespace after '#' (spaces and tabs)
+PML_SKIP_HASH_SPACES:
 	LD	A,(HL)
 	CP	' '
-	JR	NZ,PML_H3_PRINT
+	JR	Z,PML_EAT_HASH_SPACE
+	CP	9			; Tab
+	JR	NZ,PML_RENDER_HEADING
+PML_EAT_HASH_SPACE:
 	INC	HL
 	DEC	BC
-PML_H3_PRINT:
+	LD	A,B
+	OR	C
+	JR	NZ,PML_SKIP_HASH_SPACES
+
+PML_EMPTY_HEADING:
+	LD	DE,STR_CLEAR_EOL
+	CALL	CALL_HOST_PRINT
+	RET
+
+PML_RENDER_HEADING:
+	; Check if any characters remain after spaces
+	LD	A,B
+	OR	C
+	JR	Z,PML_EMPTY_HEADING
+	LD	A,(HL)
+	CP	13
+	JR	Z,PML_EMPTY_HEADING
+	CP	10
+	JR	Z,PML_EMPTY_HEADING
+
+	; D = heading level (1 to 6)
+	LD	A,D
+	DEC	A
+	JR	Z,PML_DO_H1		; Level 1: Inverse banner
+	DEC	A
+	JR	Z,PML_DO_H2		; Level 2: Bold Underline
+	DEC	A
+	JR	Z,PML_DO_H3		; Level 3: Bold
+	DEC	A
+	JR	Z,PML_DO_H4		; Level 4: Bold
+	; Level 5 & 6: Underline
+	LD	DE,STR_ANSI_UNDERLINE
+	JR	PML_PRINT_WITH_DE
+
+PML_DO_H3:
+PML_DO_H4:
 	LD	DE,STR_ANSI_BOLD
-	CALL	CALL_HOST_PRINT
-	CALL	PRINT_STRING_BC
-	LD	DE,STR_ANSI_RESET
-	CALL	CALL_HOST_PRINT
-	LD	DE,STR_CLEAR_EOL
-	CALL	CALL_HOST_PRINT
-	RET
+	JR	PML_PRINT_WITH_DE
 
-IS_H2:
-	; Heading Level 2 (##)
-	LD	A,(HL)
-	CP	' '
-	JR	NZ,PML_H2_PRINT
-	INC	HL
-	DEC	BC
-PML_H2_PRINT:
+PML_DO_H2:
 	LD	DE,STR_ANSI_BOLD_UNDER
+
+PML_PRINT_WITH_DE:
 	CALL	CALL_HOST_PRINT
 	CALL	PRINT_STRING_BC
 	LD	DE,STR_ANSI_RESET
@@ -575,14 +610,8 @@ PML_H2_PRINT:
 	CALL	CALL_HOST_PRINT
 	RET
 
-IS_H1:
+PML_DO_H1:
 	; Heading Level 1 (#) - Inverse Video Full Bar
-	LD	A,(HL)
-	CP	' '
-	JR	NZ,PML_H1_PRINT
-	INC	HL
-	DEC	BC
-PML_H1_PRINT:
 	LD	DE,STR_ANSI_INVERSE
 	CALL	CALL_HOST_PRINT
 	LD	A,' '
