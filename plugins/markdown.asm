@@ -2673,22 +2673,12 @@ SAVE_STREAM_FLUSH:
 	OR	A
 	RET	Z
 
-	; Fill remaining bytes with 1AH
-	LD	B,A
 SSF_PAD_LOOP:
-	LD	A,128
-	SUB	B
-	JR	Z,SSF_DO_WRITE
 	LD	A,1AH
 	CALL	SAVE_STREAM_PUTC
 	LD	A,(SAVE_DMA_INDEX)
-	LD	B,A
-	JR	SSF_PAD_LOOP
-
-SSF_DO_WRITE:
-	; Write final sector (already done by SAVE_STREAM_PUTC reaching 128)
-	XOR	A
-	LD	(SAVE_DMA_INDEX),A
+	OR	A
+	JR	NZ,SSF_PAD_LOOP
 	RET
 
 ;------------------------------------------------------------------------------
