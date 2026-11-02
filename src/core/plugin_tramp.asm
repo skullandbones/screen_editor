@@ -51,7 +51,7 @@ POPUP_ACTION_MODAL:	DB	0
 PLUGIN_MGR_SLOT:	DB	0FFH
 PLUGIN_MGR_BANK:	DB	0
 PLUGIN_MGR_LOADED:	DB	0
-TRAMP_NAME_BUF:		DS	16
+TRAMP_NAME_BUF		EQU	INPUT_FILENAME_BUF
 CFG_AUTOLOAD_PLUGIN_MGR: DB	1
 PLUGIN_SAVED_DOC_ROW:	DW	0
 PLUGIN_SAVED_COL:	DW	0
@@ -350,11 +350,8 @@ TPS_DONE:
 ;   Preserves BC, DE, HL.
 ;------------------------------------------------------------------------------
 TRAMP_GET_KEY:
-	LD A,(PLUGIN_IS_FAR_EXEC)
-	OR A
-	JP Z,GET_KEY
 	LD HL,GET_KEY
-	JP TRAMP_FAR_CALL
+	JP TRAMP_DISPATCH_HL
 
 ;------------------------------------------------------------------------------
 ; TRAMP_SET_STATUS_MSG: Host API trampoline to display popup status notification
@@ -398,11 +395,8 @@ TRAMP_SET_STATUS_MSG:
 ;   Preserves BC, DE, HL.
 ;------------------------------------------------------------------------------
 TRAMP_CHECK_KEY:
-	LD A,(PLUGIN_IS_FAR_EXEC)
-	OR A
-	JP Z,CHECK_KEY_READY
 	LD HL,CHECK_KEY_READY
-	JP TRAMP_FAR_CALL
+	JP TRAMP_DISPATCH_HL
 
 ;------------------------------------------------------------------------------
 ; TRAMP_CLEAR_DOCUMENT: Host API trampoline to clear document across banks
@@ -423,11 +417,8 @@ TRAMP_CHECK_KEY:
 ;   Preserves caller bank context.
 ;------------------------------------------------------------------------------
 TRAMP_CLEAR_DOCUMENT:
-	LD A,(PLUGIN_IS_FAR_EXEC)
-	OR A
-	JP Z,HOST_CLEAR_DOCUMENT
 	LD HL,HOST_CLEAR_DOCUMENT
-	JP TRAMP_FAR_CALL
+	JP TRAMP_DISPATCH_HL
 
 ;------------------------------------------------------------------------------
 ; TRAMP_LOCATE_RC: Host API trampoline for cursor positioning across banks
@@ -603,11 +594,8 @@ HOST_REDRAW_BASE_FAR:
 TRAMP_OPEN_PLUGIN_UI:
 	; Interactive file selector for plugin files (.PRL/.OVL)
 	; Returns Carry=0, A=slot on success; Carry=1 on cancel
-	LD A,(PLUGIN_IS_FAR_EXEC)
-	OR A
-	JP Z,HOST_OPEN_PLUGIN_UI_FAR
 	LD HL,HOST_OPEN_PLUGIN_UI_FAR
-	JP TRAMP_FAR_CALL
+	JP TRAMP_DISPATCH_HL
 
 HOST_OPEN_PLUGIN_UI_FAR:
 	LD A,1
@@ -638,17 +626,11 @@ HOST_OPEN_PLUGIN_UI_FAR:
 ;   Preserves caller bank context.
 ;------------------------------------------------------------------------------
 TRAMP_SAVE_PLUGIN_UI:
-	LD A,(PLUGIN_IS_FAR_EXEC)
-	OR A
-	JP Z,HOST_SAVE_PLUGIN_UI_FAR
 	LD HL,HOST_SAVE_PLUGIN_UI_FAR
-	JP TRAMP_FAR_CALL
+	JP TRAMP_DISPATCH_HL
 
 HOST_SAVE_PLUGIN_UI_FAR:
 	LD HL,FAR_BDOS_DMA
-	LD A,(HL)
-	OR A
-	JR Z,HSPU_NO_STR
 	LD DE,INPUT_FILENAME_BUF
 	LD C,0
 HSPU_CPY_LOOP:
@@ -663,19 +645,9 @@ HSPU_CPY_LOOP:
 HSPU_CPY_DONE:
 	LD A,C
 	LD (INPUT_BUF_LEN),A
-	JR HSPU_INVOKE
-
-HSPU_NO_STR:
-	XOR A
-	LD (INPUT_BUF_LEN),A
-	LD (INPUT_FILENAME_BUF),A
-
-HSPU_INVOKE:
 	LD A,1
 	LD (IS_PLUGIN_SAVE_UI),A
-	CALL DO_SAVE_FILE_UI
-	; Returns Carry = 0 on confirm, Carry = 1 on cancel
-	RET
+	JP DO_SAVE_FILE_UI
 
 ;------------------------------------------------------------------------------
 ; TRAMP_SAVE_PLUGIN_CFG: Host API trampoline to save plugin config to disk
@@ -782,6 +754,12 @@ TRAMP_RENDER_STATUS_BAR:
 ; Preserves / Modifies:
 ;   Preserves return flags from target function.
 ;------------------------------------------------------------------------------
+TRAMP_DISPATCH_HL:
+	LD A,(PLUGIN_IS_FAR_EXEC)
+	OR A
+	JP Z,CALL_HL
+	JR TRAMP_FAR_CALL
+
 TRAMP_FAR_CALL:
 	PUSH AF				; Preserve input AF (parameters)
 	LD A,(CPM_USER_BANK)
@@ -811,18 +789,12 @@ TRAMP_FAR_CALL:
 ;   Calls TERM_HIDE_CURSOR (+76) or TERM_SHOW_CURSOR (+79) across memory banks.
 ;------------------------------------------------------------------------------
 TRAMP_HIDE_CURSOR:
-	LD A,(PLUGIN_IS_FAR_EXEC)
-	OR A
-	JP Z,TERM_HIDE_CURSOR
 	LD HL,TERM_HIDE_CURSOR
-	JR TRAMP_FAR_CALL
+	JP TRAMP_DISPATCH_HL
 
 TRAMP_SHOW_CURSOR:
-	LD A,(PLUGIN_IS_FAR_EXEC)
-	OR A
-	JP Z,TERM_SHOW_CURSOR
 	LD HL,TERM_SHOW_CURSOR
-	JR TRAMP_FAR_CALL
+	JP TRAMP_DISPATCH_HL
 
 	IFDEF TARGET_NEXT_CPM
 ;------------------------------------------------------------------------------
