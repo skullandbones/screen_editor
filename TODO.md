@@ -7198,8 +7198,8 @@ have been resolved and archived.
       `Enter filename to open:`, and enclosed the input field within brackets
       `[ ... ]`. Validated via `tests/test_directory_navigation.py --go`.
 
-  - [ ] **Bug 2.12.4: Goto Line Modal Omits Centered Description &
-    Action Footer**:
+  - [x] **Bug 2.12.4: Goto Line Modal Omits Centered Description &
+    Action Footer [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1640-1650`).
     - *Issue*: In `ports/go/cmd/se-go/modal.go` (`modalGotoLine`):
       1. *Omission of Centered Description*: Row 4 (`top + 3`) directly renders
@@ -7210,9 +7210,10 @@ have been resolved and archived.
       3. *Missing Action Footer*: Row 6 (`top + 5`) does not render the
          canonical Archetype C action footer
          `"[Enter]=Goto Line     [ESC]=Cancel"`.
-    - *Required Fix*: Restructure `modalGotoLine` to adhere strictly to the
+    - *Resolution*: Restructured `modalGotoLine` to adhere strictly to the
       canonical 50x7 Archetype C layout: Line 4 centered description, Line 5
       `Goto line: [     ]`, and Line 6 `[Enter]=Goto Line     [ESC]=Cancel`.
+      Implemented in-place digit editing and cursor placement at `left + 28`.
 
   - [ ] **Bug 2.12.5: Missing Editor Mode Ctrl+Z Keybinding for Plugin
     Manager**:

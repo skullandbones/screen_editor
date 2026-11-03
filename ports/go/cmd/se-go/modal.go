@@ -325,15 +325,61 @@ func modalGotoLine() bool {
 
 	halConsoleSetCursorVis(0)
 	modalDrawFrame(top, left, width, height, "Goto Line")
-	val := modalPromptTextInBox(top+3, left+4, width-8, "Line Number: ", "")
-	if val == "" {
-		return false
+	modalDrawRowCentered(
+		top+3,
+		left,
+		width,
+		"Enter line number to jump to",
+	)
+	modalDrawRowCentered(top+4, left, width, "Goto line: [     ]")
+	modalDrawRowCentered(
+		top+5,
+		left,
+		width,
+		"[Enter]=Goto Line     [ESC]=Cancel",
+	)
+
+	// Position cursor at first digit inside brackets: left + 28
+	fieldCol := left + 28
+	halConsoleLocate(top+4, fieldCol)
+	halConsoleSetCursorVis(1)
+	halConsoleFlush()
+
+	var buf []byte
+	maxDigits := 5
+
+	for {
+		k := halKeyboardWaitKey()
+		if k == keyEnter {
+			halConsoleSetCursorVis(0)
+			if len(buf) == 0 {
+				return false
+			}
+			break
+		}
+		if k == keyEsc || k == keyCtrlU {
+			halConsoleSetCursorVis(0)
+			return false
+		}
+		if k == keyBs || k == 8 || k == 127 {
+			if len(buf) > 0 {
+				buf = buf[:len(buf)-1]
+				halConsolePuts("\x08 \x08")
+				halConsoleFlush()
+			}
+		} else if k >= '0' && k <= '9' {
+			if len(buf) < maxDigits {
+				buf = append(buf, byte(k))
+				halConsolePutc(byte(k))
+				halConsoleFlush()
+			}
+		}
 	}
 
+	val := string(buf)
 	if n, err := strconv.Atoi(strings.TrimSpace(val)); err == nil && n > 0 {
 		editorJumpToLine(n)
 		return true
 	}
-	modalAlert("Input Error", "Invalid line number.", "")
 	return false
 }
