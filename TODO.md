@@ -7123,6 +7123,124 @@ have been resolved and archived.
       rendered the bracketed input box `[ ... ]` in normal video. Validated
       via `tests/test_directory_navigation.py --a68`.
 
+### 2.12 Profile 12: Linux Native Go Profile (`ports/go/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
+  (`arm-linux` / `aarch64-linux`).
+- **Core Technology**: Go 1.27+ standard library implementation
+  (`ports/go/cmd/se-go/`), direct Linux syscalls for terminal raw mode,
+  unbounded document memory, ANSI VT100 / WordStar keybindings, `SE.CFG`
+  parser/serializer, built-in 64-bit plugin engine.
+- **Build Target**: `make se-go` (produces binary `se-go`, verified via
+  `make test-go` and `python3 tests/test_linux_native.py --go`).
+- **Status**: Active / 6 Open.
+- **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
+  - [ ] **Bug 2.12.1: Tier 1 Directory Browser Top-Justified & Missing
+    Framing Double Rules**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 7.5, 7.9, 11
+      (Anti-Pattern 11), 14.1, 14.2, 15.3; `tests/test_directory_navigation.py`.
+    - *Issue*: In `ports/go/cmd/se-go/browser.go` (`runBrowserDialog`):
+      1. *Top Justification*: Rendering starts directly at screen row 1 with
+         a simple `=== File Open ===` header without calculating vertical top
+         padding (`top_pad`) or centering the workspace vertically within
+         available rows (`availRows`), violating Section 3 Tier 1 full-screen
+         workspace centering standards and triggering Anti-Pattern 11.
+      2. *Missing Double-Rule Framing*: The title banner is not framed by
+         double horizontal rules (`=`) above and below. Instead, a simple
+         single-line string is emitted at row 1.
+      3. *Native Geometry Adaptivity*: Fixed 80x24 assumption is hardcoded
+         without adapting row count, rule width (`activeCols - 2`), or column
+         widths dynamically based on terminal dimensions.
+    - *Required Fix*: Compute `top_pad` based on `activeRows` and body rows,
+      render margin tildes (`~`) on empty rows before and after content, and
+      frame the centered title with double horizontal rules (`=`) above
+      (`top_pad + 1`) and below (`top_pad + 3`).
+
+  - [ ] **Bug 2.12.2: Tier 1 Directory Browser Missing Subdirectories &
+    Interactive Navigation**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 7.9, 14.2;
+      `tests/test_directory_navigation.py`.
+    - *Issue*: In `ports/go/cmd/se-go/browser.go` (`scanDirectory` and
+      `runBrowserDialog`):
+      1. *Subdirectories Omitted*: `scanDirectory` explicitly skips directory
+         entries (`if e.IsDir() { continue }`), preventing subdirectories from
+         appearing in the browser.
+      2. *Missing Subdirectory Trailing Slash & Parent Directory*: Directory
+         entries must be displayed with a trailing `/`, and `../` must be
+         prepended when browsing non-root directories.
+      3. *Static Title Context*: Browser title header displays static
+         `=== File Open ===` without active directory path context
+         (`OPEN FILE (DIRECTORY - /path/to/dir)`).
+      4. *Tab Highlight Bar & Directory Traversal*: The browser only supports
+         direct typing into the bottom input text box without Tab-based grid
+         focus, arrow key highlight selection across cells, or entering
+         subdirectories on `<Enter>`.
+    - *Required Fix*: Update `scanDirectory` to include subdirectories with
+      trailing `/` and prepend `../`. Implement Tab-switched grid highlight
+      navigation with `<Enter>` directory traversal and active path updates in
+      the title banner.
+
+  - [ ] **Bug 2.12.3: Directory Browser Missing Inverse Video Prompt
+    Label Highlighting**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 7.9, 15.3;
+      `tests/test_directory_navigation.py` (Step 2d).
+    - *Issue*: In `ports/go/cmd/se-go/browser.go` (`runBrowserDialog`):
+      1. *Normal Video Prompt*: Prompt label (`File to Open: `) is emitted in
+         normal video attributes rather than canonical ANSI inverse video
+         (`\x1b[7m`).
+      2. *Non-Canonical Prompt Text*: The prompt string is `"File to Open: "`
+         instead of the canonical `"Enter filename to open: "`.
+      3. *Missing Bracketed Field Box*: Input is rendered directly on the line
+         without canonical bracketed text box framing `[ ... ]` and mode hints
+         (`[TAB]=Select File`).
+    - *Required Fix*: Wrap canonical prompt label (`Enter filename to open:`) in
+      ANSI inverse video when the text box is focused, and format the input
+      field inside bracket delimiters `[ ... ]`.
+
+  - [ ] **Bug 2.12.4: Goto Line Modal Omits Centered Description &
+    Action Footer**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1640-1650`).
+    - *Issue*: In `ports/go/cmd/se-go/modal.go` (`modalGotoLine`):
+      1. *Omission of Centered Description*: Row 4 (`top + 3`) directly renders
+         `Line Number: ` instead of the canonical centered description line
+         `"Enter line number to jump to"`.
+      2. *Non-Canonical Input Prompt*: The input prompt is `"Line Number: "`
+         instead of canonical `"Goto line: [     ]"`.
+      3. *Missing Action Footer*: Row 6 (`top + 5`) does not render the
+         canonical Archetype C action footer
+         `"[Enter]=Goto Line     [ESC]=Cancel"`.
+    - *Required Fix*: Restructure `modalGotoLine` to adhere strictly to the
+      canonical 50x7 Archetype C layout: Line 4 centered description, Line 5
+      `Goto line: [     ]`, and Line 6 `[Enter]=Goto Line     [ESC]=Cancel`.
+
+  - [ ] **Bug 2.12.5: Missing Editor Mode Ctrl+Z Keybinding for Plugin
+    Manager**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.3, Section 10, Section 15.7.
+    - *Issue*: Constant `keyCtrlZ` (`0x1A`) is missing from
+      `ports/go/cmd/se-go/config.go`, and `editorHandleKey` in
+      `ports/go/cmd/se-go/editor.go` does not handle `Ctrl+Z` to launch the
+      Plugin Manager workspace (`pluginManagerUI()`), violating the canonical
+      keybinding matrix.
+    - *Required Fix*: Define `keyCtrlZ = 0x1A` in `config.go` and add a case
+      handler in `editorHandleKey` in `editor.go` to dispatch
+      `pluginManagerUI()`.
+
+  - [ ] **Bug 2.12.6: Direct In-Place Block Manipulation Mandate Violation**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 9.3 (`Direct In-Place Block
+      Manipulation Mandate`), Section 10.
+    - *Issue*: In `ports/go/cmd/se-go/block.go`:
+      1. *Intermediary Clipboard Usage*: `copyBlock()` extracts text into an
+         isolated `gBlock.clipboard` slice, and `cutBlock()` invokes
+         `deleteBlock()` followed by `pasteBlock()`. Section 9.3 strictly
+         mandates Direct In-Place Block Manipulation without intermediary
+         clipboards.
+      2. *Ctrl+C / Ctrl+X Destination Injection*: `do_copy_block` and
+         `do_move_block` must directly inject marked block text at the current
+         document cursor position and re-establish block boundaries around the
+         transferred text without intermediary copy/paste steps.
+    - *Required Fix*: Replace clipboard-based copy/cut/paste with direct
+      in-place block duplication (`doCopyBlock`) and relocation (`doMoveBlock`),
+      matching the canonical reference implementation in Rust and C.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization
