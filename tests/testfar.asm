@@ -197,12 +197,12 @@ P8B:
 	LD	BC,14
 	LDIR
 
-	; Restore Slot 3 back to Page 3 (0x03)
+	; Restore Slot 3 back to Page 11 (0x0B)
 	LD	BC,NEXT_REG_SEL
 	LD	A,053H
 	OUT	(C),A
 	LD	BC,NEXT_REG_DAT
-	LD	A,003H
+	LD	A,00BH
 	OUT	(C),A
 	EI
 
@@ -334,17 +334,30 @@ PTM_HEX:
 	DJNZ	PTM_HEX
 	CALL	PRINTCRLF
 
-	; Check results: return A should be 0xAA (inverted 0x55), marker 'P'
+	; Check results: return A should be 0xAA (inverted 0x55)
 	LD	A,(PING_RETURN_A)
 	CP	0AAH
 	JR	NZ,TFP_FAIL
 
-	LD	A,(0C0F0H)
-	CP	'P'
-	JR	NZ,TFP_FAIL
+	; Verify Plugin ABI Version in BC (0x0117)
+	LD	HL,(PING_RETURN_BC)
+	LD	DE,0117H
+	AND	A
+	SBC	HL,DE
+	JR	NZ,TFP_ABI_FAIL
 
 	LD	DE,STR_PING_PASS
 	CALL	PRINTS
+	RET
+
+TFP_ABI_FAIL:
+	LD	DE,STR_ABI_FAIL
+	CALL	PRINTS
+	LD	DE,STR_ABI_RET
+	CALL	PRINTS
+	LD	HL,(PING_RETURN_BC)
+	CALL	PRINTHEX16
+	CALL	PRINTCRLF
 	RET
 
 TFP_FAIL:
@@ -369,18 +382,20 @@ CALL_FAR_PING_SLOT3:
 	OUT	(C),A
 	POP	BC
 	POP	AF
+	EI
 
 	; Call DO_PING at 6106H in Far RAM (Slot 3)
 	CALL	6106H
+	LD	(PING_RETURN_BC),BC
 
-	; Restore Slot 3 back to Page 3 (0x03)
+	; Restore Slot 3 back to Page 11 (0x0B)
 	PUSH	AF
 	PUSH	BC
 	LD	BC,NEXT_REG_SEL
 	LD	A,053H
 	OUT	(C),A
 	LD	BC,NEXT_REG_DAT
-	LD	A,003H
+	LD	A,00BH
 	OUT	(C),A
 	POP	BC
 	POP	AF
@@ -533,6 +548,7 @@ CALL_FAR_VFS_DIR_SLOT3:
 	LD	A,FAR_PAGE
 	OUT	(C),A
 	POP	BC
+	EI
 
 	; Inputs to Action 3 (DO_VFS at 6109H in Slot 3):
 	;   DE = Pointer to VFS_REQ_PKT (0C100H)
@@ -543,14 +559,14 @@ CALL_FAR_VFS_DIR_SLOT3:
 	LD	IY,HOST_API_ADDR
 	CALL	6109H
 
-	; Restore Slot 3 back to Page 3 (0x03)
+	; Restore Slot 3 back to Page 11 (0x0B)
 	PUSH	AF
 	PUSH	BC
 	LD	BC,NEXT_REG_SEL
 	LD	A,053H
 	OUT	(C),A
 	LD	BC,NEXT_REG_DAT
-	LD	A,003H
+	LD	A,00BH
 	OUT	(C),A
 	POP	BC
 	POP	AF
@@ -574,9 +590,9 @@ INSTALL_UPPER_MEM:
 	INC	HL
 	LD	(HL),'E'
 
-	; +2: Version 0x0115
+	; +2: Host Version 0x0117 (v1.1.7)
 	INC	HL
-	LD	(HL),15H
+	LD	(HL),17H
 	INC	HL
 	LD	(HL),01H
 
@@ -613,6 +629,7 @@ CODE_TRAMP_START:
 	LD	(0C0F1H),A
 	POP	AF
 
+	EI
 	EXX
 	EX	AF,AF'
 	LD	C,1			; USERF Function 1 (inter-mode call)
@@ -620,17 +637,30 @@ CODE_TRAMP_START:
 	CALL	0C055H			; 0C055H contains JP (HL)
 	DI
 
-	; Save main registers directly after USERF to $C0D0..$C0D5
-	PUSH	AF
-	POP	HL
-	LD	(0C0D0H),HL
-	LD	(0C0D2H),BC
-	LD	(0C0D4H),DE
-	PUSH	AF
+	; Check if BIOS USERF succeeded (A == 0)
+	AND	A
+	JR	Z,CTS_OK
+	EX	AF,AF'
+	EXX
+	OR	A			; Carry = 0 (BIOS error)
+	JR	CTS_RESTORE_SLOT3
 
-	LD	A,'U'
-	LD	(0C0F2H),A
+CTS_OK:
+	EX	AF,AF'
+	EXX
+
+CTS_RESTORE_SLOT3:
+	PUSH	AF
+	PUSH	BC
+	LD	BC,NEXT_REG_SEL
+	LD	A,053H
+	OUT	(C),A
+	LD	BC,NEXT_REG_DAT
+	LD	A,FAR_PAGE
+	OUT	(C),A
+	POP	BC
 	POP	AF
+	EI
 	RET
 CODE_TRAMP_END:
 CODE_TRAMP_LEN	EQU	CODE_TRAMP_END - CODE_TRAMP_START
@@ -786,6 +816,7 @@ LOAD_PTR:		DW	0
 PAYLOAD_SIZE:		DW	0
 TRAILER_PTR:		DW	0
 PING_RETURN_A:		DB	0
+PING_RETURN_BC:		DW	0
 RELOC_BIAS:		DB	0
 RELOC_CUR_BYTE:		DB	0
 DIR_ENTRY_COUNT:	DW	0
@@ -820,8 +851,11 @@ STR_PING_START:
 STR_PING_TELEM:
 	DB	"  | Telemetry markers: ",'$'
 STR_PING_PASS:
-	DB	"[+] Far RAM PING returned: pong = 0xAA, marker = 'P' (PASS!)"
-	DB	13,10,'$'
+	DB	"[+] Far RAM PING: pong = 0xAA, ABI = 0x0117 (PASS!)",13,10,'$'
+STR_ABI_FAIL:
+	DB	"[-] Far RAM ABI Version Mismatch (expected 0x0117)",13,10,'$'
+STR_ABI_RET:
+	DB	"  | Returned ABI: 0x",'$'
 STR_PING_FAIL:
 	DB	"[-] Far RAM PING FAILED (did not return expected 0xAA)"
 	DB	13,10,'$'
