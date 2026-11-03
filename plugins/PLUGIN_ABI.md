@@ -356,9 +356,9 @@ PLUGIN_HOST_API (+0):
 | `+96` | Word | `PTR_FAR_BDOS_FCB` | Common RAM FCB buffer (36B). |
 | `+98` | Vector | `CALL_SAVE_PLUGIN_UI` | Interactive Save modal (prefill DE).|
 | `+101`| Vector | `CALL_VFS_EXEC` | Dispatch VFS packet (DE=packet). |
-| `+104`| Word | `PTR_DOC_IS_FAT` | Pointer to DOC_IS_FAT flag (1B). |
-| `+106`| Word | `PTR_FAT_DOC_UNIT` | Pointer to FAT_DOC_UNIT (1B). |
-| `+108`| Word | `PTR_FAT_DOC_PATH` | Pointer to FAT_DOC_PATH (128B). |
+| `+104`| Word | `PTR_DOC_IS_FAT` | Pointer to export/target IS_FAT flag.|
+| `+106`| Word | `PTR_FAT_DOC_UNIT` | Pointer to target FAT_UNIT (1B). |
+| `+108`| Word | `PTR_FAT_DOC_PATH` | Pointer to target FAT_PATH (128B). |
 
 ---
 
