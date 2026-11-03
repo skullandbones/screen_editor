@@ -58,7 +58,7 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (All 31 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.32 Open; 31 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13, 2.1.14, 2.1.16, 2.1.17, 2.1.18, 2.1.19, 2.1.21, 2.1.22,
   2.1.23, 2.1.24, 2.1.25, 2.1.26, 2.1.27, 2.1.28, 2.1.29, 2.1.30, 2.1.31
@@ -495,6 +495,38 @@ have been resolved and archived.
       in `docs/UI_UX_DESIGN.md` Section 8.3 and assertions in
       `tests/test_bug_2_25.py`. Validated via `tests/test_bug_2_1_31.py` and
       `tests/test_replace_modal.py`.
+
+  - [ ] **Bug 2.1.32: Status Bar Shows "U2:" After Markdown Save [OPEN]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, Section 14.1.
+    - *Issue*: When editing a CP/M document (e.g., `J0:README.MD`), opening the
+      Markdown viewer (`Ctrl+P` -> Markdown plugin, displaying view title
+      `J0:README.MD#`), saving the rendered output as a FAT file via `Ctrl+S`
+      (e.g., `U2:README.TXT`), and then exiting the rendered viewer back to the
+      editor via `ESC`, the editor status bar in Field 1 erroneously displays
+      `"U2:"` instead of restoring the original document filename
+      `"J0:README.MD"`.
+    - *Root Cause*: In `src/core/plugin_mgr.asm:3039` (`HSFF_DO_SAVE`), when
+      handling a confirmed FAT save from the plugin save file dialog
+      (`IS_PLUGIN_SAVE_UI == 1`), the routine directly mutates the editor's
+      persistent document metadata via `LD (DOC_IS_FAT),A` (setting
+      `DOC_IS_FAT = 1`) and updates `FAT_DOC_UNIT` to the target FAT unit (e.g.
+      `2`). Because the save target was an external plugin export rather than a
+      document switch, `FAT_DOC_FNAME` is left unpopulated and the main
+      document's original CP/M context (`DOC_IS_FAT = 0`) is not restored upon
+      viewer exit. During subsequent status bar repainting
+      (`PRINT_STATUS_FILENAME` in `src/core/ui_render.asm`), `DOC_IS_FAT != 0`
+      routes formatting through `PSF_FAT_FILE`, emitting `"U"` + unit digit
+      (`"2"`) + `":"` + empty filename, rendering `"U2:"` instead of
+      `"J0:README.MD"`.
+    - *Required Fix*: In `src/core/plugin_mgr.asm` (`HSFF_DO_SAVE`) and
+      `src/core/ui_browser.asm` (`DO_ACTUAL_PLUGIN_SAVE`), ensure that plugin
+      save dialog operations preserve the host document's active `DOC_IS_FAT`,
+      `FAT_DOC_UNIT`, and `FAT_DOC_PATH` state. Prevent `HSFF_DO_SAVE` from
+      mutating `DOC_IS_FAT` when `IS_PLUGIN_SAVE_UI` is active, or restore the
+      original document's FAT/CP/M metadata upon exit from `DO_SAVE_FILE_UI`.
+      Add an automated regression test simulating the Markdown FAT save and
+      viewer exit flow to verify status bar fidelity upon returning to the
+      editor.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
