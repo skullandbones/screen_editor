@@ -134,11 +134,11 @@ NEXT_SYSSETCPY:
 	RET
 
 ;------------------------------------------------------------------------------
-; NEXT_SYSBNKCPY: Copy memory between Local RAM and Next MMU Far RAM Slot 1
+; NEXT_SYSBNKCPY: Copy memory between Local RAM and Next MMU Far RAM Slot 3
 ;
 ; Purpose:
-;   Maps target Far RAM 8KB page into MMU Slot 1 ($2000-$3FFF) via NextReg 0x51,
-;   executes atomic LDIR with interrupts disabled, and restores original Slot 1.
+;   Maps target Far RAM 8KB page into MMU Slot 3 ($6000-$7FFF) via NextReg 0x53,
+;   executes atomic LDIR with interrupts disabled, and restores original Slot 3.
 ;
 ; Inputs:
 ;   HL = Source Address
@@ -170,10 +170,10 @@ NEXT_SYSBNKCPY:
 	ADD A,NEXT_FAR_RAM_BASE_PAGE
 	LD (NEXT_TARGET_FAR_PAGE),A
 
-	; Adjust Far Source Address to Slot 1 ($2000..$3FFF)
+	; Adjust Far Source Address to Slot 3 ($6000..$7FFF)
 	LD A,H
 	AND 01FH
-	OR 020H
+	OR 060H
 	LD H,A
 	JR NCSB_DO_TRANSFER
 
@@ -200,42 +200,128 @@ NCSB_SRC_IS_USER:
 	ADD A,NEXT_FAR_RAM_BASE_PAGE
 	LD (NEXT_TARGET_FAR_PAGE),A
 
-	; Adjust Far Destination Address to Slot 1 ($2000..$3FFF)
+	; Adjust Far Destination Address to Slot 3 ($6000..$7FFF)
 	LD A,D
 	AND 01FH
-	OR 020H
+	OR 060H
 	LD D,A
 
 NCSB_DO_TRANSFER:
 	DI
-	; Save current Slot 1 page and map Far Page into Slot 1
-	LD BC,NEXT_PORT_REG_SELECT
-	LD A,051H
-	OUT (C),A
-	LD BC,NEXT_PORT_REG_DATA
-	IN A,(C)
-	LD (NEXT_SAVED_SLOT1_PAGE),A
 	LD A,(NEXT_TARGET_FAR_PAGE)
-	OUT (C),A
+	CALL NEXT_MAP_SLOT3_PAGE_A
 
 	; Perform atomic transfer
 	LD BC,(NEXT_CPY_LEN)
 	LDIR
 
-	; Restore original Slot 1 page
-	LD BC,NEXT_PORT_REG_SELECT
-	LD A,051H
-	OUT (C),A
-	LD BC,NEXT_PORT_REG_DATA
-	LD A,(NEXT_SAVED_SLOT1_PAGE)
-	OUT (C),A
-	EI
+	; Restore original Slot 3 page (Page 11 in NextCPM)
+	CALL NEXT_RESTORE_SLOT3_PAGE11
 	RET
 
 NCSB_LOCAL_TO_LOCAL:
 	LD BC,(NEXT_CPY_LEN)
 	LDIR
 	RET
+
+;------------------------------------------------------------------------------
+; Next MMU Slot 1 ($2000..$3FFF) Mapping Helpers
+;------------------------------------------------------------------------------
+NEXT_MAP_SLOT1_PAGE_A:
+	LD BC,NEXT_PORT_REG_SELECT
+	PUSH AF
+	LD A,051H
+	OUT (C),A
+	POP AF
+	INC B				; BC = NEXT_PORT_REG_DATA (0x253B)
+	OUT (C),A
+	RET
+
+NEXT_RESTORE_SLOT1_PAGE9:
+	LD BC,NEXT_PORT_REG_SELECT
+	LD A,051H
+	OUT (C),A
+	INC B				; BC = NEXT_PORT_REG_DATA (0x253B)
+	LD A,009H			; Restore Page 9 (0x09) in NextCPM
+	OUT (C),A
+	RET
+
+;------------------------------------------------------------------------------
+; Next MMU Slot 3 ($6000..$7FFF) Mapping Helpers (used by NEXT_BNKCALL)
+;------------------------------------------------------------------------------
+NEXT_MAP_SLOT3_PAGE_A:
+	LD BC,NEXT_PORT_REG_SELECT
+	PUSH AF
+	LD A,053H
+	OUT (C),A
+	POP AF
+	INC B				; BC = NEXT_PORT_REG_DATA (0x253B)
+	OUT (C),A
+	RET
+
+NEXT_RESTORE_SLOT3_PAGE11:
+	LD BC,NEXT_PORT_REG_SELECT
+	LD A,053H
+	OUT (C),A
+	INC B				; BC = NEXT_PORT_REG_DATA (0x253B)
+	LD A,00BH			; Restore Page 11 (0x0B) in NextCPM
+	OUT (C),A
+	RET
+
+;------------------------------------------------------------------------------
+; NEXT_RELOCATE_FAR_PRL: Relocate Far RAM PRL in Slot 3 (executes from Slot 0)
+;
+; Inputs:
+;   A = Far RAM 8KB page
+;   BC = PROG_SIZE
+;------------------------------------------------------------------------------
+NEXT_RELOCATE_FAR_PRL:
+	DI
+	CALL NEXT_MAP_SLOT3_PAGE_A
+	LD A,060H
+	LD (NEXT_RELOC_BIAS),A
+	LD HL,06100H			; HL = payload start in Slot 3
+	PUSH HL
+	ADD HL,BC			; HL = 06100H + PROG_SIZE (bitmap)
+	EX DE,HL			; DE = bitmap stream
+	POP HL				; HL = payload (06100H)
+	CALL NRF_LOOP
+	CALL NEXT_RESTORE_SLOT3_PAGE11
+	RET
+
+NRF_LOOP:
+	LD A,B
+	OR C
+	RET Z
+	LD A,(DE)
+	INC DE
+	LD (NEXT_RELOC_CUR_BYTE),A
+	LD A,8
+NRF_BIT:
+	PUSH AF
+	LD A,(NEXT_RELOC_CUR_BYTE)
+	RLA
+	LD (NEXT_RELOC_CUR_BYTE),A
+	JR NC,NRF_SKIP
+	LD A,(NEXT_RELOC_BIAS)
+	ADD A,(HL)
+	LD (HL),A
+NRF_SKIP:
+	INC HL
+	DEC BC
+	LD A,B
+	OR C
+	JR Z,NRF_DONE
+	POP AF
+	DEC A
+	JR NZ,NRF_BIT
+	JR NRF_LOOP
+NRF_DONE:
+	POP AF
+	RET
+
+NEXT_RELOC_BIAS:	DB	0
+NEXT_RELOC_CUR_BYTE:	DB	0
 
 ;------------------------------------------------------------------------------
 ; Far Memory Transfer State Variables
@@ -245,5 +331,6 @@ NEXT_CPY_SRC_BNK:	DB	0
 NEXT_CPY_LEN:		DW	0
 NEXT_SAVED_SLOT1_PAGE:	DB	0
 NEXT_TARGET_FAR_PAGE:	DB	0
+NEXT_CURRENT_SLOT3_FAR_PAGE: DB	0
 
 ; End of HAL_NEXTCPM_MEMORY.ASM

@@ -26,8 +26,16 @@
 ENTRY:
 	JP	DO_RUN			; +0: Action 0 (Main Execution / Info)
 	JP	DO_ABOUT		; +3: Action 1 (About Screen)
-	JP	DO_CONFIG		; +6: Action 2 (Config Screen)
+	JP	DO_PING			; +6: Action 2 (Ping Routine / Config)
 	JP	DO_VFS			; +9: Action 3 (Headless VFS Operations)
+
+;------------------------------------------------------------------------------
+; Fixed Plugin Signatures (for integrity and truncation verification)
+;------------------------------------------------------------------------------
+; +12 (010Ch): Pointer to trailer signature
+SIG_PTR_TAIL:	DW	SIG_TAIL
+; +14 (010Eh): 15-byte header signature
+SIG_HEAD:	DB	"NEXTFS_HEAD_OK",0
 
 ;------------------------------------------------------------------------------
 ; VFS Command Codes
@@ -43,6 +51,7 @@ VFS_CMD_CLOSE_FILE	EQU	7
 VFS_CMD_GET_DEF_UNIT	EQU	8
 VFS_CMD_SET_DEF_UNIT	EQU	9
 VFS_CMD_WRITE_CHUNK	EQU	10
+VFS_CMD_PING		EQU	11
 
 ;------------------------------------------------------------------------------
 ; VFS Status Codes
@@ -61,7 +70,7 @@ VFS_STAT_UNSUPPORTED	EQU	0FFH
 ;------------------------------------------------------------------------------
 DOS_OPEN		EQU	0106H
 DOS_CLOSE		EQU	0109H
-DOS_READ		EQU	0112H
+DOS_READ		EQU	010CH
 DOS_WRITE		EQU	0115H
 DOS_CATALOG		EQU	011EH
 
@@ -83,16 +92,26 @@ DO_ABOUT:
 	JP	SHOW_ABOUT_MODAL
 
 ;------------------------------------------------------------------------------
-; Action 2: Config Screen (No configuration required)
+; Action 2: Ping Routine (ENTRY+6) - Verify Far RAM execution and return
+; Inputs:
+;   A = ping token (e.g. 0x55)
+; Outputs:
+;   A = pong token (~A, e.g. 0xAA)
+;   BC = Plugin ABI Version (0117H for v1.1.7)
+;   Carry = 0 (Success)
 ;------------------------------------------------------------------------------
+DO_PING:
 DO_CONFIG:
-	XOR	A
+	CPL				; Invert A: pong = ~ping
+	LD	BC,0117H		; BC = Plugin ABI Version v1.1.7
+	OR	A			; Clear Carry flag
 	RET
 
 ;------------------------------------------------------------------------------
-; SAVE_HOST_API: Resolve and store host API pointer from IX or IY
+; SAVE_HOST_API: Resolve and validate host API pointer from IX or IY
 ;------------------------------------------------------------------------------
 SAVE_HOST_API:
+	PUSH	DE
 	LD	A,(IX+0)
 	CP	'S'
 	JR	NZ,SHA_TRY_IY
@@ -102,8 +121,27 @@ SAVE_HOST_API:
 SHA_TRY_IY:
 	PUSH	IY
 	POP	IX
+	LD	A,(IX+0)
+	CP	'S'
+	JR	NZ,SHA_ERR
+	LD	A,(IX+1)
+	CP	'E'
+	JR	NZ,SHA_ERR
 SHA_GOT_IX:
+	; Verify Host API Version >= 0115H (for USERF gate at +82)
+	LD	L,(IX+2)
+	LD	H,(IX+3)
+	LD	DE,0115H
+	AND	A
+	SBC	HL,DE
+	JR	C,SHA_ERR
 	LD	(HOST_API_PTR),IX
+	POP	DE
+	OR	A			; Clear Carry (Success)
+	RET
+SHA_ERR:
+	POP	DE
+	SCF				; Carry = 1 (Host ABI incompatible)
 	RET
 
 ;------------------------------------------------------------------------------
@@ -148,10 +186,12 @@ STR_ABOUT_MSG:
 ;------------------------------------------------------------------------------
 DO_VFS:
 	LD	(SAVED_SP),SP
-	CALL	SAVE_HOST_API
 	LD	(REQ_PKT_PTR),DE
+	CALL	SAVE_HOST_API
+	JR	C,DO_VFS_ABI_ERR
 
 	; Read command opcode at (DE+0)
+	LD	DE,(REQ_PKT_PTR)
 	LD	A,(DE)
 
 	CP	VFS_CMD_PROBE_MOUNT
@@ -184,7 +224,14 @@ DO_VFS:
 	CP	VFS_CMD_SET_DEF_UNIT
 	JP	Z,VFS_SET_DEF_UNIT
 
+	CP	VFS_CMD_PING
+	JP	Z,VFS_PING
+
 	; Unsupported opcode
+	LD	A,VFS_STAT_UNSUPPORTED
+	JP	VFS_SET_STATUS_ERR
+
+DO_VFS_ABI_ERR:
 	LD	A,VFS_STAT_UNSUPPORTED
 	JP	VFS_SET_STATUS_ERR
 
@@ -218,9 +265,51 @@ VFS_SET_DEF_UNIT:
 	JP	VFS_SET_STATUS_OK
 
 ;------------------------------------------------------------------------------
+; VFS_PING: Verify Headless VFS execution in Far RAM (VFS_CMD_PING = 11)
+; Inputs:
+;   req->count = ping input token (e.g. 0xAA55)
+; Outputs:
+;   req->count = pong output token (e.g. 0x55AA)
+;   req->status = VFS_STAT_OK (0)
+;   Carry = 0 (Success)
+;------------------------------------------------------------------------------
+VFS_PING:
+	LD	HL,(REQ_PKT_PTR)
+	LD	DE,10			; +10: req->count
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = input token
+	LD	A,D
+	OR	E
+	JR	NZ,VP_INVERT		; Non-zero -> invert token
+	; Zero input token: return Plugin ABI Version (0117H)
+	LD	(HL),01H
+	DEC	HL
+	LD	(HL),17H
+	JR	VP_DONE
+VP_INVERT:
+	LD	A,E
+	CPL
+	LD	E,A
+	LD	A,D
+	CPL
+	LD	D,A
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
+VP_DONE:
+	LD	BC,0117H		; BC = Plugin ABI Version (v1.1.7)
+	XOR	A
+	JP	VFS_SET_STATUS_OK
+
+;------------------------------------------------------------------------------
 ; VFS Status Return Helpers
 ;------------------------------------------------------------------------------
 VFS_SET_STATUS_OK:
+	PUSH	AF
+	LD	A,'O'
+	POP	AF
 	LD	HL,(REQ_PKT_PTR)
 	INC	HL
 	INC	HL			; +2: VFS_REQ_STATUS
@@ -229,6 +318,11 @@ VFS_SET_STATUS_OK:
 	RET
 
 VFS_SET_STATUS_ERR:
+	PUSH	BC
+	LD	B,A
+	LD	A,'E'
+	LD	A,B
+	POP	BC
 	LD	HL,(REQ_PKT_PTR)
 	INC	HL
 	INC	HL			; +2: VFS_REQ_STATUS
@@ -329,16 +423,24 @@ PREPARE_PATH:
 	CP	':'
 	JR	NZ,PP_NEEDS_DRIVE
 
-	; Path already has drive prefix (e.g. "C:FOO.TXT")
+	; Path already has drive prefix (e.g. "C:FOO.TXT" or "C:/FOO.TXT")
 PP_COPY_EXISTING:
-	LD	A,(DE)
+	LD	A,(DE)			; Drive letter
 	LD	(HL),A
 	INC	DE
 	INC	HL
-	OR	A
-	JR	NZ,PP_COPY_EXISTING
-	POP	HL
-	RET
+	LD	A,(DE)			; Colon
+	LD	(HL),A
+	INC	DE
+	INC	HL
+	LD	A,(DE)
+	CP	'/'
+	JR	Z,PP_COPY_REST
+	CP	'\\'
+	JR	Z,PP_COPY_REST
+	LD	(HL),'/'		; Ensure leading slash after drive colon
+	INC	HL
+	JR	PP_COPY_REST
 
 PP_NEEDS_DRIVE:
 	LD	(HL),C			; Drive letter
@@ -355,11 +457,18 @@ PP_NEEDS_DRIVE:
 
 PP_COPY_REST:
 	LD	A,(DE)
+	OR	A
+	JR	Z,PP_DONE
 	LD	(HL),A
 	INC	DE
 	INC	HL
-	OR	A
-	JR	NZ,PP_COPY_REST
+	JR	PP_COPY_REST
+
+PP_DONE:
+	LD	(HL),0FFH
+	INC	HL
+	LD	(HL),0
+	DEC	HL
 	POP	HL
 	RET
 
@@ -371,7 +480,10 @@ PP_EMPTY:
 	INC	HL
 	LD	(HL),'/'
 	INC	HL
+	LD	(HL),0FFH
+	INC	HL
 	LD	(HL),0
+	DEC	HL
 	POP	HL
 	RET
 
@@ -420,6 +532,7 @@ VLD_GOT_MAX:
 	LD	(CAT_MAX_ENTRIES),A
 	XOR	A
 	LD	(CAT_CUR_COUNT),A
+	LD	(CAT_HAS_WILDCARD),A
 
 	; Check if path represents subdirectory to synthesize ".." entry
 	LD	HL,(REQ_PKT_PTR)
@@ -458,26 +571,135 @@ VLD_START_CAT:
 	LD	D,(HL)			; DE = ACTIVE_LINE_BUF
 	LD	(CAT_BUF_PTR),DE
 
-	; Initialize Entry 0 (13 bytes) with zeroes to start from beginning
-	EX	DE,HL			; HL = CAT_BUF_PTR
-	XOR	A
-	LD	B,13
-VLD_CLR_ENTRY0:
-	LD	(HL),A
+	; Initialize entire catalog buffer (512 bytes) with zeroes
+	LD	HL,(CAT_BUF_PTR)
+	LD	E,L
+	LD	D,H
+	INC	DE
+	LD	BC,511
+	LD	(HL),0
+	LDIR
+
+	; Set CAT_FILESPEC_PTR to CAT_BUF_PTR + 512
+	LD	HL,(CAT_BUF_PTR)
+	LD	DE,512
+	ADD	HL,DE
+	LD	(CAT_FILESPEC_PTR),HL
+
+	; Construct filespec at CAT_FILESPEC_PTR: "<Drive>:<path>/*.*"
+	EX	DE,HL			; DE = destination in Upper Memory
+	LD	A,(CAT_DRV_IDX)
+	ADD	A,'A'
+	LD	(DE),A
+	INC	DE
+	LD	A,':'
+	LD	(DE),A
+	INC	DE
+
+	; Read req->path pointer from REQ_PKT_PTR + 4
+	LD	HL,(REQ_PKT_PTR)
 	INC	HL
-	DJNZ	VLD_CLR_ENTRY0
+	INC	HL
+	INC	HL
+	INC	HL			; HL = &req->path
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A			; HL = req->path
+
+	; Skip drive prefix if present in req->path (e.g. "C:")
+	LD	A,(HL)
+	OR	A
+	JR	Z,VLD_FMT_EMPTY_PATH
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	':'
+	JR	NZ,VLD_FMT_CHECK_SLASH
+	INC	HL
+	INC	HL			; Skip "<Drive>:"
+
+VLD_FMT_CHECK_SLASH:
+	; Ensure path starts with '/'
+	LD	A,(HL)
+	OR	A
+	JR	Z,VLD_FMT_EMPTY_PATH
+	CP	'/'
+	JR	Z,VLD_FMT_COPY_PATH
+	CP	'\\'
+	JR	Z,VLD_FMT_COPY_PATH
+	LD	A,'/'
+	LD	(DE),A
+	INC	DE
+
+VLD_FMT_COPY_PATH:
+	LD	A,(HL)
+	OR	A
+	JR	Z,VLD_FMT_PATH_DONE
+	CP	' '
+	JR	Z,VLD_FMT_PATH_DONE
+	CP	'*'
+	JR	Z,VLD_HAS_WILDCARD
+	CP	'?'
+	JR	NZ,VLD_NOT_WILDCARD
+VLD_HAS_WILDCARD:
+	PUSH	AF
+	LD	A,1
+	LD	(CAT_HAS_WILDCARD),A
+	POP	AF
+VLD_NOT_WILDCARD:
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	JR	VLD_FMT_COPY_PATH
+
+VLD_FMT_EMPTY_PATH:
+	LD	A,'/'
+	LD	(DE),A
+	INC	DE
+
+VLD_FMT_PATH_DONE:
+	; Check if path already contained a wildcard pattern
+	LD	A,(CAT_HAS_WILDCARD)
+	OR	A
+	JR	NZ,VLD_FMT_WILDCARD_DONE
+
+	; No wildcard: ensure trailing '/' and append "*.*"
+	DEC	DE
+	LD	A,(DE)
+	INC	DE
+	CP	'/'
+	JR	Z,VLD_FMT_APPEND_STAR
+	LD	A,'/'
+	LD	(DE),A
+	INC	DE
+
+VLD_FMT_APPEND_STAR:
+	; Append "*.*"
+	LD	A,'*'
+	LD	(DE),A
+	INC	DE
+	LD	A,'.'
+	LD	(DE),A
+	INC	DE
+	LD	A,'*'
+	LD	(DE),A
+	INC	DE
+
+VLD_FMT_WILDCARD_DONE:
+	LD	A,0FFH
+	LD	(DE),A			; 0xFF-terminate filespec for NextZXOS
 
 VLD_REQ_BATCH:
 	; Set up DOS_CATALOG ($011E) parameters:
 	;   DE = Pointer to catalog buffer (Entry 0 at CAT_BUF_PTR)
-	;   HL = Upper Memory scratch buffer (CAT_BUF_PTR)
+	;   HL = Pointer to filespec string (CAT_FILESPEC_PTR)
 	;   B  = CAT_BUF_ENTRIES (33 entries: Entry 0 parameter + 32 entries)
-	;   C  = Target drive index
+	;   C  = Search flags (1 = include system files)
 	;   IY = DOS_CATALOG ($011E)
 	LD	DE,(CAT_BUF_PTR)
-	LD	HL,(CAT_BUF_PTR)
-	LD	A,(CAT_DRV_IDX)
-	LD	C,A
+	LD	HL,(CAT_FILESPEC_PTR)
+	LD	C,1
 	LD	B,CAT_BUF_ENTRIES
 	LD	IY,DOS_CATALOG
 	CALL	CALL_USERF_GATE
@@ -507,7 +729,7 @@ VLD_ENTRY_LOOP:
 	; Inspect entry at HL (13 bytes: 8 name + 3 ext + attributes)
 	LD	A,(HL)
 	OR	A
-	JR	Z,VLD_SKIP_ENTRY
+	JP	Z,VLD_FINISH		; 0x00 indicates end of catalog entries
 	CP	0E5H
 	JR	Z,VLD_SKIP_ENTRY
 	CP	'.'
@@ -517,18 +739,11 @@ VLD_ENTRY_LOOP:
 
 	; Check if directory:
 	;   NextZXOS: bit 7 of char 7 (HL + 7) is AM_DIR
-	;   FAT: bit 4 of byte 11 (HL + 11) is AM_DIR (0x10)
 	PUSH	BC
 	PUSH	HL
 	LD	DE,7
 	ADD	HL,DE			; HL = entry + 7
-	BIT	7,(HL)
-	JR	NZ,VLD_IS_DIR
-	INC	HL
-	INC	HL
-	INC	HL
-	INC	HL			; HL = entry + 11
-	BIT	4,(HL)			; AM_DIR (0x10)
+	BIT	7,(HL)			; NextZXOS AM_DIR
 	JR	NZ,VLD_IS_DIR
 
 	; File: separator '.'
@@ -647,7 +862,7 @@ STR_PARENT_DIR_REC:
 ;------------------------------------------------------------------------------
 VFS_LOAD_FILE:
 	CALL	PREPARE_PATH		; HL = Filespec in Upper Memory
-	LD	DE,0002H		; Open existing file
+	LD	DE,0002H		; Open existing raw (E=2)
 	LD	BC,0001H		; File 0, mode read
 	LD	IY,DOS_OPEN
 	CALL	CALL_USERF_GATE
@@ -694,12 +909,19 @@ VLF_READ_LOOP:
 	LD	BC,0003H		; File 0, page 3
 	LD	IY,DOS_READ
 	CALL	CALL_USERF_GATE
+	JR	C,VLF_HAVE_CHUNK	; Carry set -> full chunk read
 
-	; Bytes read = 128 - DE
+	; Carry clear: check if EOF reached (NextZXOS error 0x19)
+	CP	019H
+	JR	NZ,VLF_READ_DONE	; Other error -> abort
+
+VLF_HAVE_CHUNK:
+	; Bytes actually read = 128 - DE (DE = unread bytes remaining)
 	LD	A,128
 	SUB	E
-	JR	Z,VLF_READ_DONE
-	LD	B,A			; B = Byte count read
+	JR	Z,VLF_READ_DONE		; 0 bytes read -> EOF
+	LD	(LOAD_CHUNK_BYTES),A	; Save chunk byte count
+	LD	B,A			; B = Byte loop counter
 	LD	HL,(LOAD_CHUNK_BUF)
 
 VLF_BYTE_LOOP:
@@ -757,11 +979,10 @@ VLF_COMMIT_LINE:
 VLF_NEXT_BYTE:
 	DJNZ	VLF_BYTE_LOOP
 
-	; Check if last chunk was partial (< 128 bytes)
-	LD	A,128
-	SUB	E
+	; Check if last chunk was full (128 bytes)
+	LD	A,(LOAD_CHUNK_BYTES)
 	CP	128
-	JR	Z,VLF_READ_LOOP		; Full chunk -> read more
+	JP	Z,VLF_READ_LOOP		; Full chunk -> read more
 
 VLF_READ_DONE:
 	; Check if trailing line pending
@@ -1010,7 +1231,7 @@ VFS_OPEN_FILE:
 
 VOF_DO_OPEN:
 	CALL	PREPARE_PATH
-	LD	DE,0002H		; Open existing
+	LD	DE,0002H		; Open existing raw (E=2)
 	LD	BC,0001H		; File 0, read
 	LD	IY,DOS_OPEN
 	CALL	CALL_USERF_GATE
@@ -1122,13 +1343,21 @@ CAT_CUR_COUNT:		DB	0
 CAT_BUF_PTR:		DW	0
 CAT_BATCH_COUNT:	DB	0
 CAT_DIR_SEP:		DB	0
+CAT_FILESPEC_PTR:	DW	0
+CAT_HAS_WILDCARD:	DB	0
 
 LOAD_LINE_NUM:		DW	0
 LOAD_LINE_POS:		DW	0
 LOAD_LINE_BUF:		DW	0
 LOAD_CHUNK_BUF:		DW	0
+LOAD_CHUNK_BYTES:	DB	0
 
 SAVE_TOTAL_LINES:	DW	0
 SAVE_CUR_LINE:		DW	0
 SAVE_END_LINE:		DW	0
 SAVE_WRITTEN_CNT:	DW	0
+
+;------------------------------------------------------------------------------
+; End-of-Plugin Trailer Signature (to verify full, non-truncated loading)
+;------------------------------------------------------------------------------
+SIG_TAIL:		DB	"NEXTFS_TAIL_OK",0

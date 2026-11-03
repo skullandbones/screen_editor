@@ -1217,6 +1217,55 @@ have been resolved and archived.
       2. Ensure `NEXTCPM_CLASSIFY_DRIVE` correctly classifies `M:` as a native
          NextOS drive, routing requests through `NEXTFS.PRL` instead of issuing
          CP/M BDOS calls.
+  - [x] **Bug 2.2.32: Plugin FCB Inherits Native Drive Causing BDOS
+    Invalid Drive Crash**:
+    - *Reference*: `src/core/plugin_mgr.asm:852-870, 1530-1545`;
+      `docs/HARDWARE_COMPATIBILITY.md` Section 5.4; Bug 2.2.29.
+    - *Issue*: In `SE_NEXT.COM`, when attempting to load `NEXTFS.PRL` while
+      browsing a native NextZXOS drive (e.g. `C:`), CP/M BDOS aborts with a
+      fatal error: `CP/M Error On C: Invalid Drive / BDOS Function = 15
+      File = NEXTFS .PRL`. Furthermore, issuing BDOS Function 16 (Close File)
+      on read-only plugin FCBs triggers BDOS invalid drive errors on CP/M 3.
+    - *Root Cause*: In `src/core/plugin_mgr.asm` (`PARSE_STRING_TO_PLUGIN_FCB`),
+      the plugin FCB inherited `CURRENT_DIR_DRIVE` (set to `3` for `C:`) from
+      `WORK_FCB` because `STR_NEXTFS_PRL` contains no explicit drive prefix.
+      Because drive `C:` is a native FAT volume rather than a CP/M filesystem,
+      BDOS Function 15 throws `Invalid Drive`. Additionally, closing read-only
+      plugin FCBs via BDOS Function 16 was redundant and hazardous on NextCPM.
+    - *Resolution*:
+      1. In `src/core/plugin_mgr.asm` (`PARSE_STRING_TO_PLUGIN_FCB`), invoked
+         `NEXTCPM_CLASSIFY_DRIVE` on `(PLUGIN_FCB)` under `IFDEF
+         TARGET_NEXT_CPM`. If classified as a native drive, forced
+         `(PLUGIN_FCB)` to 0 (default drive `A:`), ensuring plugins are always
+         loaded from the CP/M system drive.
+      2. Removed redundant BDOS Function 16 call in `LPBN_SECTORS_DONE`.
+      3. Added distinct error return codes (1..5) in `LPBN_CLEANUP_FAIL` to
+         disambiguate failure causes.
+  - [x] **Bug 2.2.33: Filter Pattern Drive Classification & VFS Autoload in UI
+    Browser**:
+    - *Reference*: `src/core/ui_browser.asm:4286-4310`;
+      `docs/UI_UX_DESIGN.md` Section 6; Bug 2.2.29.
+    - *Issue*: In `SE_NEXT.COM`, typing a drive prefix within a filter pattern
+      (e.g. `C:*.*` or `C:`) failed to switch the browser into VFS mode, leaving
+      `CURRENT_DIR_IS_FAT = 0` and triggering standard CP/M directory searches
+      on an invalid drive.
+    - *Root Cause*: `CHECK_FILTER_PATTERN` (`CFP_DRIVE_OK`) updated
+      `STR_DIR_DRIVE_CHAR` and `STR_SAVE_DRIVE_CHAR`, but lacked drive
+      classification logic for NextCPM native drives.
+    - *Resolution*: In `src/core/ui_browser.asm` (`CFP_DRIVE_OK`), added
+      `NEXTCPM_CLASSIFY_DRIVE` under `IFDEF TARGET_NEXT_CPM`. When native, set
+      `CURRENT_DIR_IS_FAT = 1`, configured `CURRENT_DIR_FAT_UNIT`, initialized
+      `CURRENT_DIR_FAT_PATH` to `"/"`, and invoked `ENSURE_VFS_PLUGIN_LOADED`.
+  - [x] **Bug 2.2.34: Autoload Plugin Error Message References FATFS Instead
+    of NEXTFS**:
+    - *Reference*: `src/se_next_cpm.asm:266-290`; Bug 2.2.29.
+    - *Issue*: In `SE_NEXT.COM`, when CLI autoload of a NextOS file failed due
+      to a missing VFS driver, the error message reported `FATFS.PRL file not
+      found` instead of `NEXTFS.PRL file not found`.
+    - *Root Cause*: `ALNF_FAT_PLUGIN_ERR` unconditionally loaded
+      `STR_FATFS_PRL`.
+    - *Resolution*: In `src/se_next_cpm.asm`, conditioned string pointer
+      selection to load `STR_NEXTFS_PRL` under `IFDEF TARGET_NEXT_CPM`.
 
 ### 2.3 Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)
 - **Target Platform**: NextZXOS / ESXDOS standalone browser executable and

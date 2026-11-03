@@ -33,7 +33,6 @@ PLUGIN_ACTION_INDEX:	DB	0
 PLUGIN_IS_FAR_EXEC:	DB	0
 PLUGIN_RET_CODE:	DB	0
 PLUGIN_STATUS_MSG_PTR:	DW	0
-PLUGIN_POPUP_MSG_BUF	EQU	FNF_POPUP_MSG1
 PLUGIN_ORIG_USER:	DB	0
 PLUGIN_USER_AREA:	DB	0
 PLUGIN_FCB:		DS	36
@@ -273,8 +272,8 @@ TRAMP_PUTC:
 	CALL NEXT_BNKSEL
 	ELSE
 	CALL 0FFF3H
-	ENDIF
 	EI
+	ENDIF
 	POP AF
 	PUSH AF
 	CALL PUTC
@@ -454,8 +453,8 @@ TRAMP_LOCATE_RC:
 	CALL NEXT_BNKSEL
 	ELSE
 	CALL 0FFF3H
-	ENDIF
 	EI
+	ENDIF
 	CALL LOCATE_RC
 	DI
 	LD A,(PLUGIN_FAR_BANK)
@@ -857,8 +856,8 @@ TRAMP_FAR_CALL:
 	CALL NEXT_BNKSEL
 	ELSE
 	CALL 0FFF3H
-	ENDIF
 	EI
+	ENDIF
 	POP AF				; Restore input AF
 	CALL CALL_HL		; Call target function with original AF, BC, DE
 	PUSH AF				; Preserve return AF (results & Carry)
@@ -885,50 +884,6 @@ TRAMP_HIDE_CURSOR:
 TRAMP_SHOW_CURSOR:
 	LD HL,TERM_SHOW_CURSOR
 	JP TRAMP_DISPATCH_HL
-
-	IFDEF TARGET_NEXT_CPM
-;------------------------------------------------------------------------------
-; TRAMP_NEXTCPM_USERF: Host API trampoline for NextCPM BIOS USERF calls
-;
-; Purpose:
-;   Executes NextCPM BIOS Function 30 (USERF) across memory banks. Handles
-;   switching to user bank (CPM_USER_BANK), executing USERF C=1 with alternate
-;   register sets, and restoring caller Far RAM bank before returning.
-;   Passes AF, BC, DE, HL cleanly through to NextZXOS.
-;------------------------------------------------------------------------------
-TRAMP_NEXTCPM_USERF:
-	PUSH AF
-	LD A,(CPM_USER_BANK)
-	CALL NEXT_BNKSEL
-	POP AF
-
-	; Inter-mode NextZXOS / +3DOS call (BIOS USERF Function 1)
-	; Caller passes arguments in AF, BC, DE, HL and call ID in IY.
-	EXX
-	EX AF,AF'
-	LD C,1
-	CALL NEXTCPM_CALL_USERF
-	AND A
-	JR Z,TNU_C1_OK
-
-	; USERF error: clear carry flag
-	EX AF,AF'
-	EXX
-	OR A				; Carry = 0 (error)
-	JR TNU_RESTORE_FAR
-
-TNU_C1_OK:
-	; USERF success: restore NextZXOS return registers and flags
-	EX AF,AF'
-	EXX
-
-TNU_RESTORE_FAR:
-	PUSH AF
-	LD A,(PLUGIN_FAR_BANK)
-	CALL NEXT_BNKSEL
-	POP AF
-	RET
-	ENDIF
 
 ;------------------------------------------------------------------------------
 ; TRAMP_BDOS: Host API trampoline to execute BDOS calls from Far RAM plugins
@@ -959,6 +914,110 @@ TRAMP_BDOS:
 	POP BC
 	RET
 
+	IFDEF TARGET_NEXT_CPM
+;------------------------------------------------------------------------------
+; TRAMP_NEXTCPM_USERF: Host API trampoline for NextCPM BIOS USERF calls
+;
+; Purpose:
+;   Executes NextCPM BIOS Function 30 (USERF). In Slot 3 mode, Slots 0..2
+;   and 4..7 remain mapped to CP/M system RAM; no bank switching is needed.
+;   Passes AF, BC, DE, HL cleanly through to NextZXOS.
+;------------------------------------------------------------------------------
+TRAMP_NEXTCPM_USERF:
+	EI
+	EXX
+	EX AF,AF'
+	LD C,1
+	CALL NEXTCPM_CALL_USERF
+	DI
+	AND A
+	JR Z,TNU_USERF_OK
+	EX AF,AF'
+	EXX
+	OR A				; Carry = 0 (BIOS error)
+	JR TNU_RESTORE_SLOT3
+
+TNU_USERF_OK:
+	EX AF,AF'
+	EXX
+
+TNU_RESTORE_SLOT3:
+	PUSH AF
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	LD A,(NEXT_CURRENT_SLOT3_FAR_PAGE)
+	OR A
+	JR Z,TNU_NO_MAP
+	CALL NEXT_MAP_SLOT3_PAGE_A
+TNU_NO_MAP:
+	POP HL
+	POP DE
+	POP BC
+	POP AF
+	EI
+	RET
+
+;------------------------------------------------------------------------------
+; NEXT_BNKCALL: Execute Far RAM entry point in Next MMU Slot 3 (6000H..7FFFH)
+;------------------------------------------------------------------------------
+NEXT_BNKCALL:
+	DI
+	PUSH BC
+	; Compute physical 8KB page:
+	;   NEXT_FAR_RAM_BASE_PAGE + (A * 4) + (IX_H >> 5)
+	ADD A,A
+	ADD A,A
+	LD C,A
+	PUSH IX
+	POP HL
+	LD A,H
+	RLCA
+	RLCA
+	RLCA
+	AND 07H
+	ADD A,C
+	ADD A,NEXT_FAR_RAM_BASE_PAGE
+
+	; Adjust entry address HL to Slot 3 ($6000..$7FFF)
+	LD C,A				; C = Physical 8KB page
+	LD A,H
+	AND 01FH
+	OR 060H
+	LD H,A				; HL = entry address in Slot 3
+
+	; Map Far Page into MMU Slot 3 ($6000..$7FFF) via NextReg 0x53
+	LD A,C
+	LD (NEXT_CURRENT_SLOT3_FAR_PAGE),A
+	CALL NEXT_MAP_SLOT3_PAGE_A
+	POP BC
+
+	; Pass IX = PLUGIN_HOST_API, IY = PLUGIN_HOST_API
+	PUSH IY
+	POP IX
+	EI
+	CALL CALL_HL_IN_SLOT3
+
+	; Preserve return AF from plugin routine
+	DI
+	PUSH AF
+	XOR A
+	LD (NEXT_CURRENT_SLOT3_FAR_PAGE),A
+	CALL NEXT_RESTORE_SLOT3_PAGE11
+	EI
+	POP AF
+	RET
+
+CALL_HL_IN_SLOT3:
+	JP (HL)
+
+;------------------------------------------------------------------------------
+; NEXT_BNKSEL: In Slot 3 mode, no bank switching needed for Host callbacks
+;------------------------------------------------------------------------------
+NEXT_BNKSEL:
+	RET
+
+	ELSE
 	IFDEF TARGET_NEXT
 ;------------------------------------------------------------------------------
 ; NEXT_BNKCALL: Execute Far RAM entry point (IX) in Next MMU Far RAM Bank A
@@ -1051,6 +1110,7 @@ NBS_DONE:
 
 NEXT_SAVED_MMU_SLOTS:
 	DS 4
+	ENDIF
 	ENDIF
 
 ;------------------------------------------------------------------------------

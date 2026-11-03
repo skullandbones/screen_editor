@@ -21,7 +21,7 @@ Specification (Digital Research CP/M Plus / CP/M 3 & GSX):
                   bit 1 (0x0002): FAR_EXEC   (Can run directly in Far RAM)
                   bit 2 (0x0004): DOC_MUTATE (Modifies document lines)
                   bit 3 (0x0008): MODAL_UI   (Draws modal dialog/screen)
-    1Eh..1Fh:   RESERVED (0000h)
+    1Eh..1Fh:   ABI_VERSION (16-bit word, little-endian: target ABI, 0117h)
     20h..FFh:   Zero padding to 256 bytes
   Body:
     Code and Initialized Data (assembled origin 0100h)
@@ -49,6 +49,8 @@ CAP_SIZE_16K   = 0x0080
 CAP_SIZE_32K   = 0x00C0
 CAP_SIZE_MASK  = 0x00C0
 CAP_HAS_VFS    = 0x0100
+
+DEFAULT_ABI_VERSION = 0x0117  # Standard SE.COM Plugin ABI Version (v1.1.7)
 
 SIZE_MAP = {
     "4k": CAP_SIZE_4K,
@@ -90,7 +92,8 @@ def build_reloc_bitmap(code_100: bytes, code_200: bytes) -> bytes:
     return bytes(bitmap)
 
 def create_header(name: str, prog_size: int, bss_size: int = 0,
-                  load_addr: int = 0, capabilities: int = 0) -> bytes:
+                  load_addr: int = 0, capabilities: int = 0,
+                  abi_version: int = DEFAULT_ABI_VERSION) -> bytes:
     header = bytearray(256)
     header[0] = 0x00
     struct.pack_into("<H", header, 0x01, prog_size)
@@ -106,13 +109,14 @@ def create_header(name: str, prog_size: int, bss_size: int = 0,
     header[0x0C+len(clean_name)] = 0x00
 
     struct.pack_into("<H", header, 0x1C, capabilities)
-    struct.pack_into("<H", header, 0x1E, 0x0000)
+    struct.pack_into("<H", header, 0x1E, abi_version)
 
     return bytes(header)
 
 def make_prl(name: str, code_100: bytes, code_200: bytes = None,
              bss_size: int = 0, load_addr: int = 0, is_ovl: bool = False,
-             capabilities: int = CAP_TPA_EXEC, size: str = "4k") -> bytes:
+             capabilities: int = CAP_TPA_EXEC, size: str = "4k",
+             abi_version: int = DEFAULT_ABI_VERSION) -> bytes:
     size = size.lower()
     if size not in SIZE_MAP:
         raise ValueError(
@@ -147,14 +151,17 @@ def make_prl(name: str, code_100: bytes, code_200: bytes = None,
         capabilities |= CAP_FAR_EXEC
 
     if is_ovl:
-        header = create_header(name, prog_size, bss_size, load_addr, capabilities)
+        header = create_header(name, prog_size, bss_size, load_addr,
+                               capabilities, abi_version)
         return header + code_100
     else:
         if code_200 is not None:
             bitmap = build_reloc_bitmap(code_100, code_200)
         else:
             bitmap = bytes((prog_size + 7) // 8)
-        header = create_header(name, prog_size, bss_size, load_addr=0, capabilities=capabilities)
+        header = create_header(name, prog_size, bss_size, load_addr=0,
+                               capabilities=capabilities,
+                               abi_version=abi_version)
         return header + code_100 + bitmap
 
 def main():
@@ -195,6 +202,9 @@ def main():
                         help="Implements Headless VFS (Action 3 at ENTRY+9)")
     parser.add_argument("--caps", type=lambda x: int(x, 0), default=None,
                         help="Explicit 16-bit capabilities bitmask override")
+    parser.add_argument("--abi-version", type=lambda x: int(x, 0),
+                        default=DEFAULT_ABI_VERSION,
+                        help="Target Plugin ABI version word (default: 0x0117)")
 
     args = parser.parse_args()
 
@@ -285,7 +295,8 @@ def main():
         load_addr=args.load_addr,
         is_ovl=args.ovl,
         capabilities=caps,
-        size=size
+        size=size,
+        abi_version=args.abi_version
     )
 
     with open(args.output, "wb") as f:
