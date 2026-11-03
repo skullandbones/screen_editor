@@ -215,8 +215,19 @@ NCSB_DO_TRANSFER:
 	LD BC,(NEXT_CPY_LEN)
 	LDIR
 
-	; Restore original Slot 3 page (Page 11 in NextCPM)
+	; Restore original Slot 3 page:
+	; If a Far RAM plugin is active in Slot 3, re-map its page.
+	; Otherwise restore default CP/M Page 11.
+	LD A,(NEXT_CURRENT_SLOT3_FAR_PAGE)
+	OR A
+	JR Z,NCSB_REST_P11
+	CALL NEXT_MAP_SLOT3_PAGE_A
+	EI
+	RET
+
+NCSB_REST_P11:
 	CALL NEXT_RESTORE_SLOT3_PAGE11
+	EI
 	RET
 
 NCSB_LOCAL_TO_LOCAL:
@@ -287,6 +298,7 @@ NEXT_RELOCATE_FAR_PRL:
 	POP HL				; HL = payload (06100H)
 	CALL NRF_LOOP
 	CALL NEXT_RESTORE_SLOT3_PAGE11
+	EI
 	RET
 
 NRF_LOOP:
