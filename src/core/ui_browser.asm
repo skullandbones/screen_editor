@@ -4009,7 +4009,37 @@ P2U_INVALID:
 ;   Clobbers AF, BC, HL; advances DE.
 ;------------------------------------------------------------------------------
 PARSE_DRIVE_USER_PREFIX:
-	PUSH HL
+	CALL	PDUP_PARSE_SINGLE
+	RET	NC			; No prefix -> Carry = 0
+
+	; First prefix found. Check if remainder contains another prefix
+	; (e.g. user entered "C:" over prefilled "A0:" -> "A0:C:")
+	PUSH	HL
+	LD	A,(PREFIX_DRIVE)
+	PUSH	AF
+	LD	A,(PREFIX_USER)
+	PUSH	AF
+	CALL	PDUP_PARSE_SINGLE
+	JR	NC,PDUP_KEEP_FIRST
+
+	; Second prefix found: discard previous prefix
+	POP	AF			; Discard first PREFIX_USER
+	POP	AF			; Discard first PREFIX_DRIVE
+	POP	AF			; Discard first HL pointer
+	SCF
+	RET
+
+PDUP_KEEP_FIRST:
+	POP	AF
+	LD	(PREFIX_USER),A
+	POP	AF
+	LD	(PREFIX_DRIVE),A
+	POP	HL
+	SCF
+	RET
+
+PDUP_PARSE_SINGLE:
+	PUSH	HL
 PDUP_SKIP_SPACES:
 	LD A,(HL)
 	CP ' '
