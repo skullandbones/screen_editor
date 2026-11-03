@@ -18,7 +18,7 @@ PR include "se_editor.a68" PR
 
 BEGIN
   PROC print usage = (STRING p) VOID: (
-    print(("SE.COM (v1.1.7) - Screen Editor (Linux Native Profile)", newline));
+    print(("SE.COM (v1.2.0) - Screen Editor (Linux Native Profile)", newline));
     print(("Usage: ", p, " [options] [filename[:line]]", newline));
     print(("Options:", newline));
     print(("  -l <line>         Jump to specified line number", newline));
