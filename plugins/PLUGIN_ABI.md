@@ -86,7 +86,7 @@ All plugins are standard Digital Research CP/M 3 binary files consisting of:
 | `0Ah..0Bh` | 2 | Word | `BIOS_LINK` | Zero (`0000h`) |
 | `0Ch..1Bh` | 16 | String | `NAME` | ASCII uppercase plugin name |
 | `1Ch..1Dh` | 2 | Word | `CAPABILITIES` | Capability bitflags |
-| `1Eh..1Fh` | 2 | Word | `RESERVED` | Zero (`0000h`) |
+| `1Eh..1Fh` | 2 | Word | `ABI_VERSION` | Target Plugin ABI (e.g. `0x0117`) |
 | `20h..FFh` | 224 | Bytes | `PADDING` | Zero-filled padding to 256B |
 
 ### Capabilities Bitflags (`1Ch..1Dh`)
@@ -265,6 +265,35 @@ and the corresponding capability bit (`CAP_HAS_ABOUT`, `CAP_HAS_CONFIG`, or
 | | `CY = 1`: Error occurred (`A` contains error code). |
 | `BC`, `DE`, `HL`, `IX`, `IY` | Scratch (do not need to be preserved). |
 | `SP` | Must be restored to the entry stack position. |
+
+### 5.1 Formal Plugin ABI Version Query & Compatibility Negotiation
+
+To guarantee mutual compatibility across revisions and prevent broken execution:
+
+1. **Header ABI Version Declaration (`+1Eh..+1Fh`)**:
+   - `HDR_ABI_VERSION` exports the 16-bit little-endian version (e.g. `0x0117`
+     for v1.1.7). A value of `0x0000` indicates a legacy baseline plugin.
+   - During `LOAD_PLUGIN_BY_NAME`, `SE.COM` asserts that `HDR_ABI_VERSION`
+     does not exceed `HOST_API_VERSION` (`0x0117`). Incompatible plugins are
+     rejected with load error code 5 (`LPBN_ABI_ERR`).
+
+2. **Action 2 Ping & ABI Version Query (`ENTRY + 6`)**:
+   - Standard ping calls pass token in `A` (e.g. `0x55` or `0x00`).
+   - The plugin returns:
+     - `A` = inverted token (`~A`, e.g. `0xAA`).
+     - `BC` = `PLUGIN_ABI_VERSION` (e.g. `0x0117`).
+     - `CY = 0` on success.
+
+3. **Action 3 VFS Ping Query (`VFS_CMD_PING = 10`)**:
+   - Passing `req->count = 0x0000` queries the plugin's ABI version.
+   - The plugin populates `req->count` with `PLUGIN_ABI_VERSION` (`0x0117`),
+     sets `BC = 0x0117`, clears `CY = 0`, and returns `req->status = 0`.
+
+4. **Host Version Verification on Entry**:
+   - Plugins receiving `IX` or `IY` must inspect `(IX + 2)` (`API_VERSION`).
+   - If `(IX + 2)` is lower than the minimum required version (e.g. `0x0115`
+     for NextCPM USERF gate), the plugin must return immediately with
+     `CY = 1` and `A = 0xFF` rather than invoking unsupported vectors.
 
 ---
 

@@ -37,6 +37,7 @@ HDR_BIOS_LINK = 0x0A
 HDR_NAME_OFFSET = 0x0C
 HDR_NAME_LEN = 16
 HDR_CAPS_OFFSET = 0x1C
+HDR_ABI_VERSION = 0x1E
 HDR_MIN_SIZE = 256
 
 # Capability Bitflags (PLUGIN_ABI.md Section 2)
@@ -181,6 +182,7 @@ def analyze_plugin_file(filepath):
         "ascii", errors="replace"
     ).strip()
     caps = struct.unpack_from("<H", hdr, HDR_CAPS_OFFSET)[0]
+    abi_version = struct.unpack_from("<H", hdr, HDR_ABI_VERSION)[0]
 
     # Format detection: PRL vs OVL
     ext = os.path.splitext(filepath)[1].upper()
@@ -439,6 +441,8 @@ def analyze_plugin_file(filepath):
         "load_addr": load_addr,
         "load_addr_hex": f"0x{load_addr:04X}",
         "bios_link": bios_link,
+        "abi_version": abi_version,
+        "abi_version_hex": f"0x{abi_version:04X}",
         "capabilities_raw": caps,
         "capabilities_hex": f"0x{caps:04X}",
         "capabilities": cap_flag_names,

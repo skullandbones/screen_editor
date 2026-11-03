@@ -96,21 +96,21 @@ DO_ABOUT:
 ;   A = ping token (e.g. 0x55)
 ; Outputs:
 ;   A = pong token (~A, e.g. 0xAA)
+;   BC = Plugin ABI Version (0117H for v1.1.7)
 ;   Carry = 0 (Success)
 ;------------------------------------------------------------------------------
 DO_PING:
 DO_CONFIG:
-	PUSH	AF
-	LD	A,'P'
-	POP	AF
 	CPL				; Invert A: pong = ~ping
+	LD	BC,0117H		; BC = Plugin ABI Version v1.1.7
 	OR	A			; Clear Carry flag
 	RET
 
 ;------------------------------------------------------------------------------
-; SAVE_HOST_API: Resolve and store host API pointer from IX or IY
+; SAVE_HOST_API: Resolve and validate host API pointer from IX or IY
 ;------------------------------------------------------------------------------
 SAVE_HOST_API:
+	PUSH	DE
 	LD	A,(IX+0)
 	CP	'S'
 	JR	NZ,SHA_TRY_IY
@@ -120,8 +120,27 @@ SAVE_HOST_API:
 SHA_TRY_IY:
 	PUSH	IY
 	POP	IX
+	LD	A,(IX+0)
+	CP	'S'
+	JR	NZ,SHA_ERR
+	LD	A,(IX+1)
+	CP	'E'
+	JR	NZ,SHA_ERR
 SHA_GOT_IX:
+	; Verify Host API Version >= 0115H (for USERF gate at +82)
+	LD	L,(IX+2)
+	LD	H,(IX+3)
+	LD	DE,0115H
+	AND	A
+	SBC	HL,DE
+	JR	C,SHA_ERR
 	LD	(HOST_API_PTR),IX
+	POP	DE
+	OR	A			; Clear Carry (Success)
+	RET
+SHA_ERR:
+	POP	DE
+	SCF				; Carry = 1 (Host ABI incompatible)
 	RET
 
 ;------------------------------------------------------------------------------
@@ -165,14 +184,13 @@ STR_ABOUT_MSG:
 ;   (DE+2) = VFS_REQ_STATUS
 ;------------------------------------------------------------------------------
 DO_VFS:
-	PUSH	AF
-	LD	A,'V'
-	POP	AF
 	LD	(SAVED_SP),SP
-	CALL	SAVE_HOST_API
 	LD	(REQ_PKT_PTR),DE
+	CALL	SAVE_HOST_API
+	JR	C,DO_VFS_ABI_ERR
 
 	; Read command opcode at (DE+0)
+	LD	DE,(REQ_PKT_PTR)
 	LD	A,(DE)
 
 	CP	VFS_CMD_PROBE_MOUNT
@@ -209,6 +227,10 @@ DO_VFS:
 	JP	Z,VFS_PING
 
 	; Unsupported opcode
+	LD	A,VFS_STAT_UNSUPPORTED
+	JP	VFS_SET_STATUS_ERR
+
+DO_VFS_ABI_ERR:
 	LD	A,VFS_STAT_UNSUPPORTED
 	JP	VFS_SET_STATUS_ERR
 
@@ -251,24 +273,32 @@ VFS_SET_DEF_UNIT:
 ;   Carry = 0 (Success)
 ;------------------------------------------------------------------------------
 VFS_PING:
-	PUSH	AF
-	LD	A,'P'
-	POP	AF
 	LD	HL,(REQ_PKT_PTR)
 	LD	DE,10			; +10: req->count
 	ADD	HL,DE
 	LD	E,(HL)
 	INC	HL
 	LD	D,(HL)			; DE = input token
+	LD	A,D
+	OR	E
+	JR	NZ,VP_INVERT		; Non-zero -> invert token
+	; Zero input token: return Plugin ABI Version (0117H)
+	LD	(HL),01H
+	DEC	HL
+	LD	(HL),17H
+	JR	VP_DONE
+VP_INVERT:
 	LD	A,E
 	CPL
 	LD	E,A
 	LD	A,D
 	CPL
-	LD	D,A			; DE = inverted token
+	LD	D,A
 	LD	(HL),D
 	DEC	HL
 	LD	(HL),E
+VP_DONE:
+	LD	BC,0117H		; BC = Plugin ABI Version (v1.1.7)
 	XOR	A
 	JP	VFS_SET_STATUS_OK
 
