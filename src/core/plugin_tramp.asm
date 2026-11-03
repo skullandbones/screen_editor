@@ -50,7 +50,7 @@ POPUP_ACTION_MODAL:	DB	0
 PLUGIN_MGR_SLOT:	DB	0FFH
 PLUGIN_MGR_BANK:	DB	0
 PLUGIN_MGR_LOADED:	DB	0
-TRAMP_NAME_BUF:		DS	16
+TRAMP_NAME_BUF		EQU	INPUT_FILENAME_BUF
 CFG_AUTOLOAD_PLUGIN_MGR: DB	1
 PLUGIN_SAVED_DOC_ROW:	DW	0
 PLUGIN_SAVED_COL:	DW	0
@@ -150,7 +150,18 @@ HOST_API_MGR_SLOT:
 	JP TRAMP_NEXTCPM_USERF		; +82: Call NextCPM BIOS USERF gate
 	DW NEXTCPM_CPM_TO_NEXT		; +85: Ptr to CP/M -> Next table
 	DW NEXTCPM_NEXT_TO_CPM		; +87: Ptr to Next -> CP/M table
+	ELSE
+	DS 7, 0				; +82..+88: Padding to match NEXTCPM
 	ENDIF
+	DW WORK_FCB			; +89: Pointer to WORK_FCB (36 bytes)
+	JP TRAMP_BDOS			; +91: Call BDOS_ENTRY (C=func, DE=parm)
+	DW FAR_BDOS_DMA			; +94: Pointer to 128B Common RAM DMA
+	DW FAR_BDOS_FCB			; +96: Pointer to 36B Common RAM FCB
+	JP TRAMP_SAVE_PLUGIN_UI		; +98: Call DO_SAVE_FILE_UI (plugin)
+	JP TRAMP_VFS_EXEC		; +101: Call VFS_EXEC_REQUEST (DE=req)
+	DW DOC_IS_FAT			; +104: Pointer to DOC_IS_FAT (1B)
+	DW FAT_DOC_UNIT			; +106: Pointer to FAT_DOC_UNIT (1B)
+	DW FAT_DOC_PATH			; +108: Pointer to FAT_DOC_PATH (128B)
 
 ;------------------------------------------------------------------------------
 ; TRAMP_CHECKOUT_LINE: Host API trampoline for line checkout across memory banks
@@ -342,11 +353,8 @@ TPS_DONE:
 ;   Preserves BC, DE, HL.
 ;------------------------------------------------------------------------------
 TRAMP_GET_KEY:
-	LD A,(PLUGIN_IS_FAR_EXEC)
-	OR A
-	JP Z,GET_KEY
 	LD HL,GET_KEY
-	JP TRAMP_FAR_CALL
+	JP TRAMP_DISPATCH_HL
 
 ;------------------------------------------------------------------------------
 ; TRAMP_SET_STATUS_MSG: Host API trampoline to display popup status notification
@@ -390,11 +398,8 @@ TRAMP_SET_STATUS_MSG:
 ;   Preserves BC, DE, HL.
 ;------------------------------------------------------------------------------
 TRAMP_CHECK_KEY:
-	LD A,(PLUGIN_IS_FAR_EXEC)
-	OR A
-	JP Z,CHECK_KEY_READY
 	LD HL,CHECK_KEY_READY
-	JP TRAMP_FAR_CALL
+	JP TRAMP_DISPATCH_HL
 
 ;------------------------------------------------------------------------------
 ; TRAMP_CLEAR_DOCUMENT: Host API trampoline to clear document across banks
@@ -415,11 +420,8 @@ TRAMP_CHECK_KEY:
 ;   Preserves caller bank context.
 ;------------------------------------------------------------------------------
 TRAMP_CLEAR_DOCUMENT:
-	LD A,(PLUGIN_IS_FAR_EXEC)
-	OR A
-	JP Z,HOST_CLEAR_DOCUMENT
 	LD HL,HOST_CLEAR_DOCUMENT
-	JP TRAMP_FAR_CALL
+	JP TRAMP_DISPATCH_HL
 
 ;------------------------------------------------------------------------------
 ; TRAMP_LOCATE_RC: Host API trampoline for cursor positioning across banks
@@ -507,7 +509,7 @@ TLP_CPY_DONE:
 	POP HL
 	POP BC
 	LD HL,HOST_LOAD_PLUGIN_FAR
-	JR TRAMP_FAR_CALL
+	JP TRAMP_FAR_CALL
 
 HOST_LOAD_PLUGIN_FAR:
 	LD DE,TRAMP_NAME_BUF
@@ -536,13 +538,10 @@ TRAMP_UNLOAD_SLOT:
 	LD C,A
 	LD A,(PLUGIN_IS_FAR_EXEC)
 	OR A
-	JR Z,TUS_DIRECT
 	LD A,C
+	JP Z,UNLOAD_PLUGIN_SLOT
 	LD HL,UNLOAD_PLUGIN_SLOT
-	JR TRAMP_FAR_CALL
-TUS_DIRECT:
-	LD A,C
-	JP UNLOAD_PLUGIN_SLOT
+	JP TRAMP_FAR_CALL
 
 ;------------------------------------------------------------------------------
 ; TRAMP_REDRAW_BASE: Host API trampoline to repaint underlying screen context
@@ -567,13 +566,10 @@ TRAMP_REDRAW_BASE:
 	LD C,A
 	LD A,(PLUGIN_IS_FAR_EXEC)
 	OR A
-	JR Z,TRB_DIRECT
 	LD A,C
+	JP Z,HOST_REDRAW_BASE_FAR
 	LD HL,HOST_REDRAW_BASE_FAR
-	JR TRAMP_FAR_CALL
-TRB_DIRECT:
-	LD (POPUP_CONTEXT_ID),A
-	JP REDRAW_BASE_SCREEN
+	JP TRAMP_FAR_CALL
 
 HOST_REDRAW_BASE_FAR:
 	LD (POPUP_CONTEXT_ID),A
@@ -601,20 +597,146 @@ HOST_REDRAW_BASE_FAR:
 TRAMP_OPEN_PLUGIN_UI:
 	; Interactive file selector for plugin files (.PRL/.OVL)
 	; Returns Carry=0, A=slot on success; Carry=1 on cancel
-	LD A,(PLUGIN_IS_FAR_EXEC)
-	OR A
-	JR Z,TOPU_DIRECT
 	LD HL,HOST_OPEN_PLUGIN_UI_FAR
-	JR TRAMP_FAR_CALL
-TOPU_DIRECT:
-	LD A,1
-	LD (IS_PLUGIN_LOAD_UI),A
-	JP DO_OPEN_FILE_UI
+	JP TRAMP_DISPATCH_HL
 
 HOST_OPEN_PLUGIN_UI_FAR:
 	LD A,1
 	LD (IS_PLUGIN_LOAD_UI),A
 	JP DO_OPEN_FILE_UI
+
+;------------------------------------------------------------------------------
+; TRAMP_SAVE_PLUGIN_UI: Host API trampoline for interactive plugin file save
+;
+; Purpose:
+;   Presents canonical Tier 1 Save File screen (DO_SAVE_FILE_UI) for plugins,
+;   prefilling INPUT_FILENAME_BUF with string from DE if provided.
+;   On confirmation, writes 36-byte target FCB to FAR_BDOS_FCB in Common RAM
+;   and restores original document WORK_FCB.
+;
+; Call Usage / Protocol:
+;   Called via PLUGIN_HOST_API jump vector (+98).
+;
+; Inputs:
+;   DE = Pointer to null-terminated prefilled filename string in caller bank,
+;        or 0 for no prefill.
+;
+; Outputs:
+;   Carry = 0 on confirm (FAR_BDOS_FCB contains 36-byte CP/M FCB).
+;   Carry = 1 on cancellation (ESC).
+;
+; Preserves / Modifies:
+;   Preserves caller bank context.
+;------------------------------------------------------------------------------
+TRAMP_SAVE_PLUGIN_UI:
+	LD HL,HOST_SAVE_PLUGIN_UI_FAR
+	JP TRAMP_DISPATCH_HL
+
+HOST_SAVE_PLUGIN_UI_FAR:
+	LD HL,FAR_BDOS_DMA
+	LD DE,INPUT_FILENAME_BUF
+	LD C,0
+HSPU_CPY_LOOP:
+	LD A,(HL)
+	LD (DE),A
+	OR A
+	JR Z,HSPU_CPY_DONE
+	INC HL
+	INC DE
+	INC C
+	JR HSPU_CPY_LOOP
+HSPU_CPY_DONE:
+	LD A,C
+	LD (INPUT_BUF_LEN),A
+	LD A,1
+	LD (IS_PLUGIN_SAVE_UI),A
+	JP DO_SAVE_FILE_UI
+
+;------------------------------------------------------------------------------
+; TRAMP_VFS_EXEC: Host API trampoline to execute VFS filesystem request packet
+;
+; Purpose:
+;   Copies request packet (or directly passes DE in Upper Common RAM) to
+;   VFS_EXEC_REQUEST to perform headless FAT operations on behalf of plugins.
+;
+; Call Usage / Protocol:
+;   Called via PLUGIN_HOST_API jump vector (+101).
+;
+; Inputs:
+;   DE = Pointer to FatVfsRequest structure (> 0x8000 in Upper Common RAM).
+;
+; Outputs:
+;   Carry = 0 on success, Carry = 1 on error; req->status contains result.
+;
+; Preserves / Modifies:
+;   Preserves caller bank context.
+;------------------------------------------------------------------------------
+TRAMP_VFS_EXEC:
+	PUSH BC
+	PUSH DE
+	PUSH HL
+
+	; Copy 16-byte FatVfsRequest from caller DE to VFS_REQ_PKT
+	PUSH DE
+	LD HL,VFS_REQ_PKT
+	EX DE,HL
+	LD BC,16
+	LDIR
+	POP IX
+
+	LD A,(PLUGIN_IS_FAR_EXEC)
+	OR A
+	JR Z,TVE_EXEC_DIRECT
+
+	; Preserve caller Far RAM bank
+	LD A,(PLUGIN_FAR_BANK)
+	PUSH AF
+
+	; Switch to CPM_USER_BANK to run host VFS subsystem
+	LD A,(CPM_USER_BANK)
+	IFDEF TARGET_NEXT
+	CALL NEXT_BNKSEL
+	ELSE
+	CALL 0FFF3H
+	ENDIF
+	EI
+
+	CALL VFS_EXEC_REQUEST
+	POP BC				; B = Caller Far RAM bank
+	PUSH AF				; Preserve VFS return status
+
+	; Restore caller Far RAM bank
+	DI
+	LD A,B
+	LD (PLUGIN_FAR_BANK),A
+	IFDEF TARGET_NEXT
+	CALL NEXT_BNKSEL
+	ELSE
+	CALL 0FFF3H
+	ENDIF
+	EI
+	LD A,1
+	LD (PLUGIN_IS_FAR_EXEC),A
+	POP AF				; Restore VFS return status
+	JR TVE_RESTORE_STATUS
+
+TVE_EXEC_DIRECT:
+	CALL VFS_EXEC_REQUEST
+
+TVE_RESTORE_STATUS:
+	; Copy status (+2) and count (+10..11) back to caller packet at (IX)
+	PUSH AF
+	LD A,(VFS_REQ_STATUS)
+	LD (IX+2),A
+	LD HL,(VFS_REQ_COUNT)
+	LD (IX+10),L
+	LD (IX+11),H
+
+	POP AF
+	POP HL
+	POP DE
+	POP BC
+	RET
 
 ;------------------------------------------------------------------------------
 ; TRAMP_SAVE_PLUGIN_CFG: Host API trampoline to save plugin config to disk
@@ -721,6 +843,12 @@ TRAMP_RENDER_STATUS_BAR:
 ; Preserves / Modifies:
 ;   Preserves return flags from target function.
 ;------------------------------------------------------------------------------
+TRAMP_DISPATCH_HL:
+	LD A,(PLUGIN_IS_FAR_EXEC)
+	OR A
+	JP Z,CALL_HL
+	JR TRAMP_FAR_CALL
+
 TRAMP_FAR_CALL:
 	PUSH AF				; Preserve input AF (parameters)
 	LD A,(CPM_USER_BANK)
@@ -750,18 +878,41 @@ TRAMP_FAR_CALL:
 ;   Calls TERM_HIDE_CURSOR (+76) or TERM_SHOW_CURSOR (+79) across memory banks.
 ;------------------------------------------------------------------------------
 TRAMP_HIDE_CURSOR:
-	LD A,(PLUGIN_IS_FAR_EXEC)
-	OR A
-	JP Z,TERM_HIDE_CURSOR
 	LD HL,TERM_HIDE_CURSOR
-	JR TRAMP_FAR_CALL
+	JP TRAMP_DISPATCH_HL
 
 TRAMP_SHOW_CURSOR:
+	LD HL,TERM_SHOW_CURSOR
+	JP TRAMP_DISPATCH_HL
+
+;------------------------------------------------------------------------------
+; TRAMP_BDOS: Host API trampoline to execute BDOS calls from Far RAM plugins
+;
+; Purpose:
+;   Executes BDOS call across memory banks. Switches from Far RAM to
+;   CPM_USER_BANK, invokes BDOS_ENTRY, and restores caller bank context.
+;
+; Inputs:
+;   C = BDOS function code
+;   DE = BDOS parameter (must point to Common RAM >= 0x8000)
+;
+; Outputs:
+;   A = BDOS return status
+;
+; Preserves / Modifies:
+;   Preserves BC, DE, HL; caller bank context restored.
+;------------------------------------------------------------------------------
+TRAMP_BDOS:
 	LD A,(PLUGIN_IS_FAR_EXEC)
 	OR A
-	JP Z,TERM_SHOW_CURSOR
-	LD HL,TERM_SHOW_CURSOR
-	JR TRAMP_FAR_CALL
+	JP Z,BDOS_ENTRY
+	PUSH BC
+	PUSH DE
+	LD HL,BDOS_ENTRY
+	CALL TRAMP_FAR_CALL
+	POP DE
+	POP BC
+	RET
 
 	IFDEF TARGET_NEXT_CPM
 ;------------------------------------------------------------------------------

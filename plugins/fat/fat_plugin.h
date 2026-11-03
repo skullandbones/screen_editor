@@ -36,6 +36,7 @@
 #define VFS_CMD_CLOSE_FILE   7   /* Close open chunk stream */
 #define VFS_CMD_GET_DEF_UNIT 8   /* Query default configured unit */
 #define VFS_CMD_SET_DEF_UNIT 9   /* Update default configured unit */
+#define VFS_CMD_WRITE_CHUNK  10  /* Write next chunk (up to N bytes) */
 
 /* Headless VFS Status Codes */
 #define VFS_STAT_OK          0   /* Success */

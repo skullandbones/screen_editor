@@ -3985,6 +3985,7 @@ IS_BLOCK_INSERT_UI:	DB	0
 IS_BLOCK_SAVE_UI:	DB	0
 PREV_DOC_IS_FAT:	DB	0	; Saved DOC_IS_FAT during Open UI
 IS_PLUGIN_LOAD_UI:	DB	0	; 1 if in Plugin Load Screen
+IS_PLUGIN_SAVE_UI:	DB	0	; 1 if in Plugin Save Screen
 IS_LOADING_FILE:	DB	0		; 1 if currently loading file
 IS_SAVING_FILE:		DB	0		; 1 if currently saving file
 ; Progress interval down-counter (100 lines)
@@ -4250,6 +4251,10 @@ HIB_FCB			EQU	SHARED_TEMP_FCB
 ; Scratch directory and input filename buffers overlaid onto LINE_STORAGE
 DIR_TEMP_ENTRY		EQU	LINE_STORAGE + 4644	; 16 bytes
 INPUT_FILENAME_BUF	EQU	LINE_STORAGE + 4660	; 32 bytes
+
+; Common RAM BDOS DMA buffer (128B) and FCB (36B) for Far RAM plugins
+FAR_BDOS_DMA		EQU	LINE_STORAGE + 4800
+FAR_BDOS_FCB		EQU	LINE_STORAGE + 4928
 
 ; Bounce buffer for Far RAM Line Table block shifts (256 bytes)
 ; Overlaid on upper half of SPLIT_LINE_TEMP to keep BSS strictly below CCP

@@ -345,6 +345,29 @@ def main():
                     os.path.join(plugin_dir, "nextfs_100.bin"),
                     os.path.join(plugin_dir, "nextfs_200.bin")], check=True)
 
+    # 12. Build MARKDOWN.PRL (8KB Far RAM Markdown Viewer & Document Reader)
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'markdown_100.bin')}",
+                    os.path.join(plugin_dir, "markdown.asm")], check=True)
+
+    markdown_200_asm = os.path.join(plugin_dir, "markdown_200.asm")
+    with open(os.path.join(plugin_dir, "markdown.asm"), "r") as f:
+        src = f.read().replace("ORG\t0100H", "ORG\t0200H")
+    with open(markdown_200_asm, "w") as f:
+        f.write(src)
+
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'markdown_200.bin')}",
+                    markdown_200_asm], check=True)
+    if os.path.exists(markdown_200_asm):
+        os.remove(markdown_200_asm)
+
+    subprocess.run([sys.executable, mkprl_bin, "-n", "MARKDOWN",
+                    "-o", os.path.join(plugin_dir, "MARKDOWN.PRL"),
+                    "--size", "8k", "--far", "--mutate", "--has-about",
+                    os.path.join(plugin_dir, "markdown_100.bin"),
+                    os.path.join(plugin_dir, "markdown_200.bin")], check=True)
+
     # Clean up temporary binaries
     for tmp in ["rot13_100.bin", "rot13_200.bin", "wordcnt.bin",
                 "beautify_100.bin", "beautify_200.bin",
@@ -355,7 +378,8 @@ def main():
                 "hibern_100.bin", "hibern_200.bin",
                 "help_100.bin", "help_200.bin",
                 "helpnext_100.bin", "helpnext_200.bin",
-                "nextfs_100.bin", "nextfs_200.bin"]:
+                "nextfs_100.bin", "nextfs_200.bin",
+                "markdown_100.bin", "markdown_200.bin"]:
         p = os.path.join(plugin_dir, tmp)
         if os.path.exists(p):
             os.remove(p)
@@ -389,6 +413,7 @@ def main():
     print(f"    - {os.path.join(plugin_dir, 'HELP.OVL')}")
     print(f"    - {os.path.join(plugin_dir, 'HELPNEXT.OVL')}")
     print(f"    - {os.path.join(plugin_dir, 'NEXTFS.PRL')}")
+    print(f"    - {os.path.join(plugin_dir, 'MARKDOWN.PRL')}")
 
 if __name__ == "__main__":
     main()

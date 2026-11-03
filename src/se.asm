@@ -4356,6 +4356,7 @@ IS_BLOCK_INSERT_UI:	DB	0
 IS_BLOCK_SAVE_UI:	DB	0
 PREV_DOC_IS_FAT:	DB	0	; Saved DOC_IS_FAT during Open UI
 IS_PLUGIN_LOAD_UI:	DB	0	; 1 if in Plugin Load Screen
+IS_PLUGIN_SAVE_UI:	DB	0	; 1 if in Plugin Save Screen
 IS_LOADING_FILE:	DB	0		; 1 if currently loading file
 IS_SAVING_FILE:		DB	0		; 1 if currently saving file
 ; Progress interval down-counter (100 lines)
@@ -4603,6 +4604,10 @@ PLUGIN_TPA_SLOT	EQU	LINE_STORAGE
 ; Overlay transient config and sector buffers onto LINE_STORAGE beyond plugin
 CFG_IO_BUF		EQU	LINE_STORAGE + 4096
 RAW_SECTOR_BUF		EQU	LINE_STORAGE + 4096 + 256
+
+; Common RAM BDOS DMA buffer (128B) and FCB (36B) for Far RAM plugins
+FAR_BDOS_DMA		EQU	LINE_STORAGE + 4800
+FAR_BDOS_FCB		EQU	LINE_STORAGE + 4928
 
 ; 65-byte transient input buffer for Find modal (DO_FIND_UI)
 ; Overlaid on base of SPLIT_LINE_TEMP (+0..64)

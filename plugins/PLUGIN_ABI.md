@@ -284,7 +284,7 @@ To guarantee mutual compatibility across revisions and prevent broken execution:
      - `BC` = `PLUGIN_ABI_VERSION` (e.g. `0x0117`).
      - `CY = 0` on success.
 
-3. **Action 3 VFS Ping Query (`VFS_CMD_PING = 10`)**:
+3. **Action 3 VFS Ping Query (`VFS_CMD_PING = 11`)**:
    - Passing `req->count = 0x0000` queries the plugin's ABI version.
    - The plugin populates `req->count` with `PLUGIN_ABI_VERSION` (`0x0117`),
      sets `BC = 0x0117`, clears `CY = 0`, and returns `req->status = 0`.
@@ -348,6 +348,17 @@ PLUGIN_HOST_API (+0):
 | `+67` | Vector | `CALL_SAVE_PLUGIN_CFG`| Save 128B plugin config from `DE`. |
 | `+70` | Vector | `CALL_LOAD_PLUGIN_CFG`| Load 128B plugin config to `DE`. |
 | `+73` | Vector | `CALL_RENDER_STATUS_BAR`| Render bottom status bar. |
+| `+76` | Vector | `CALL_TERM_HIDE_CURSOR`| Hide hardware cursor. |
+| `+79` | Vector | `CALL_TERM_SHOW_CURSOR`| Show hardware cursor. |
+| `+89` | Word | `PTR_WORK_FCB` | Pointer to 36B WORK_FCB in host. |
+| `+91` | Vector | `CALL_BDOS` | Call BDOS (C=func, DE=param). |
+| `+94` | Word | `PTR_FAR_BDOS_DMA` | Common RAM DMA buffer (128B). |
+| `+96` | Word | `PTR_FAR_BDOS_FCB` | Common RAM FCB buffer (36B). |
+| `+98` | Vector | `CALL_SAVE_PLUGIN_UI` | Interactive Save modal (prefill DE).|
+| `+101`| Vector | `CALL_VFS_EXEC` | Dispatch VFS packet (DE=packet). |
+| `+104`| Word | `PTR_DOC_IS_FAT` | Pointer to DOC_IS_FAT flag (1B). |
+| `+106`| Word | `PTR_FAT_DOC_UNIT` | Pointer to FAT_DOC_UNIT (1B). |
+| `+108`| Word | `PTR_FAT_DOC_PATH` | Pointer to FAT_DOC_PATH (128B). |
 
 ---
 
@@ -598,6 +609,8 @@ file save, block insert, and block save) without lower TPA RAM consumption.
 | `7` | `VFS_CMD_CLOSE_FILE` | Close active streaming file handle. |
 | `8` | `VFS_CMD_GET_DEF_UNIT` | Query default HBIOS unit into unit field. |
 | `9` | `VFS_CMD_SET_DEF_UNIT` | Set default HBIOS unit from unit field. |
+| `10` | `VFS_CMD_WRITE_CHUNK` | Write buffer_size bytes from buffer. |
+| `11` | `VFS_CMD_PING` | Ping headless VFS service in Far RAM. |
 
 ### VFS Return Status Codes (`status`)
 
