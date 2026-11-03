@@ -57,6 +57,7 @@ const (
 	keyCtrlW = 0x17
 	keyCtrlX = 0x18
 	keyCtrlY = 0x19
+	keyCtrlZ = 0x1A
 	keyEsc   = 0x1B
 	keyBs    = 0x7F
 	keyBsAlt = 0x08

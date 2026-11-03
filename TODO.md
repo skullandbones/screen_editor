@@ -7215,17 +7215,17 @@ have been resolved and archived.
       `Goto line: [     ]`, and Line 6 `[Enter]=Goto Line     [ESC]=Cancel`.
       Implemented in-place digit editing and cursor placement at `left + 28`.
 
-  - [ ] **Bug 2.12.5: Missing Editor Mode Ctrl+Z Keybinding for Plugin
-    Manager**:
+  - [x] **Bug 2.12.5: Missing Editor Mode Ctrl+Z Keybinding for Plugin
+    Manager [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.3, Section 10, Section 15.7.
     - *Issue*: Constant `keyCtrlZ` (`0x1A`) is missing from
       `ports/go/cmd/se-go/config.go`, and `editorHandleKey` in
       `ports/go/cmd/se-go/editor.go` does not handle `Ctrl+Z` to launch the
       Plugin Manager workspace (`pluginManagerUI()`), violating the canonical
       keybinding matrix.
-    - *Required Fix*: Define `keyCtrlZ = 0x1A` in `config.go` and add a case
+    - *Resolution*: Defined `keyCtrlZ = 0x1A` in `config.go` and added a case
       handler in `editorHandleKey` in `editor.go` to dispatch
-      `pluginManagerUI()`.
+      `pluginManagerUI()`, restore cursor visibility, and repaint lines.
 
   - [ ] **Bug 2.12.6: Direct In-Place Block Manipulation Mandate Violation**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 9.3 (`Direct In-Place Block

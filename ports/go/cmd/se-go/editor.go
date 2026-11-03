@@ -750,6 +750,10 @@ func editorHandleKey(k uint8) {
 		findRepeatNext()
 	case keyCtrlY:
 		beautifyAssemblyBuffer()
+	case keyCtrlZ:
+		pluginManagerUI()
+		halConsoleSetCursorVis(1)
+		renderAllLines()
 	case keyCtrlP:
 		showPluginPalette()
 	case keyCtrlW:
