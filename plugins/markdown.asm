@@ -3039,8 +3039,17 @@ MD_DS_CPY_DONE:
 	CALL	CALL_HOST_SAVE_UI
 	JR	C,MD_SAVE_ABORTED
 
-	; Host confirmed save: execute streaming render to (SAVE_FCB_PTR)
+	; Check if saved target is FAT filesystem or CP/M
+	CALL	CHECK_DOC_IS_FAT
+	JR	NZ,MD_SAVE_FAT
+
+	; Host confirmed CP/M save: execute streaming render to (SAVE_FCB_PTR)
 	CALL	EXECUTE_SAVE_FILE
+	JR	MD_SAVE_ABORTED
+
+MD_SAVE_FAT:
+	; Host confirmed FAT save: execute streaming render to FAT volume
+	CALL	EXECUTE_SAVE_FAT_FILE
 
 MD_SAVE_ABORTED:
 	CALL	CALL_HOST_HIDE_CUR
@@ -3152,6 +3161,97 @@ ESF_RESTORE_DMA:
 	RET
 
 ;------------------------------------------------------------------------------
+; EXECUTE_SAVE_FAT_FILE: Render all document lines and stream to FAT volume
+;------------------------------------------------------------------------------
+EXECUTE_SAVE_FAT_FILE:
+	; 1. Prepare VFS request packet for OPEN_FILE (with flags = 1 for write)
+	LD	A,5			; VFS_CMD_OPEN_FILE
+	LD	(VFS_PKT_CMD),A
+	CALL	GET_FAT_DOC_UNIT
+	LD	(VFS_PKT_UNIT),A
+	XOR	A
+	LD	(VFS_PKT_STATUS),A
+	INC	A			; flags = 1: FA_CREATE_ALWAYS | FA_WRITE
+	LD	(VFS_PKT_FLAGS),A
+	CALL	GET_FAT_DOC_PATH	; DE = pointer to FAT_DOC_PATH
+	LD	(VFS_PKT_PATH),DE
+	LD	HL,(SAVE_DMA_PTR)
+	LD	(VFS_PKT_BUFFER),HL
+	LD	HL,128
+	LD	(VFS_PKT_BUFSIZE),HL
+
+	LD	DE,VFS_PKT_CMD
+	CALL	CALL_HOST_VFS_EXEC
+	RET	C			; Error opening file
+
+	; Initialize DMA save stream state
+	XOR	A
+	LD	(SAVE_DMA_INDEX),A
+	LD	A,1
+	LD	(IS_SAVING_RENDERED),A
+
+	; Save and reset code block tracking state for complete document render
+	LD	HL,(TOP_VISIBLE_ROW)
+	PUSH	HL
+	LD	HL,(CACHE_FENCE_ROW)
+	PUSH	HL
+	LD	A,(CACHE_FENCE_STATE)
+	PUSH	AF
+
+	XOR	A
+	LD	(IN_CODE_BLOCK),A
+
+	; Iterate all document lines: LIDX = 0 .. DOC_TOTAL_LINES - 1
+	LD	HL,0
+	LD	(CURRENT_DOC_ROW),HL
+
+ESFF_LINE_LOOP:
+	CALL	GET_DOC_TOTAL_LINES	; DE = total lines
+	LD	HL,(CURRENT_DOC_ROW)
+	CALL	CMP_HL_DE
+	JR	NC,ESFF_ALL_LINES_DONE
+
+	; Checkout line into ACTIVE_LINE_BUF
+	CALL	CALL_HOST_CHECKOUT	; BC = length
+
+	; Parse and render line (routed through SAVE_STREAM_PUTC/PRINT)
+	CALL	PARSE_AND_RENDER_MD_LINE
+
+	; Append CRLF (0x0D, 0x0A)
+	LD	A,13
+	CALL	SAVE_STREAM_PUTC
+	LD	A,10
+	CALL	SAVE_STREAM_PUTC
+
+	; Advance CURRENT_DOC_ROW
+	LD	HL,(CURRENT_DOC_ROW)
+	INC	HL
+	LD	(CURRENT_DOC_ROW),HL
+	JR	ESFF_LINE_LOOP
+
+ESFF_ALL_LINES_DONE:
+	; Flush remaining sector buffer to FAT
+	CALL	SAVE_STREAM_FLUSH
+
+	; Restore code block tracking state
+	POP	AF
+	LD	(CACHE_FENCE_STATE),A
+	POP	HL
+	LD	(CACHE_FENCE_ROW),HL
+	POP	HL
+	LD	(TOP_VISIBLE_ROW),HL
+
+	; Close output file (VFS_CMD_CLOSE_FILE = 7)
+	LD	A,7
+	LD	(VFS_PKT_CMD),A
+	LD	DE,VFS_PKT_CMD
+	CALL	CALL_HOST_VFS_EXEC
+
+	XOR	A
+	LD	(IS_SAVING_RENDERED),A
+	RET
+
+;------------------------------------------------------------------------------
 ; SAVE_STREAM_PUTC: Write character to (SAVE_DMA_PTR), flushing every 128 bytes
 ; Input: A = character
 ; Preserves: HL, BC, DE
@@ -3176,11 +3276,22 @@ SAVE_STREAM_PUTC:
 	CP	128
 	JR	C,SSP_DONE
 
-	; Buffer full: write 128-byte sector via BDOS call 21
+	; Buffer full: check if saving to FAT or CP/M
+	CALL	CHECK_DOC_IS_FAT
+	JR	NZ,SSP_FLUSH_FAT
+
+	; CP/M buffer full: write 128-byte sector via BDOS call 21
 	LD	DE,(SAVE_FCB_PTR)
 	LD	C,21
 	CALL	CALL_HOST_BDOS
 
+	XOR	A
+	LD	(SAVE_DMA_INDEX),A
+	JR	SSP_DONE
+
+SSP_FLUSH_FAT:
+	; FAT buffer full: write 128 bytes via VFS_CMD_WRITE_CHUNK (10)
+	CALL	VFS_WRITE_CURRENT_DMA
 	XOR	A
 	LD	(SAVE_DMA_INDEX),A
 
@@ -3239,11 +3350,15 @@ SSP_STR_DONE:
 
 ;------------------------------------------------------------------------------
 ; SAVE_STREAM_FLUSH: Pad partial sector with 1AH (CP/M EOF) and write
+; For FAT files, flushes remaining SAVE_DMA_INDEX bytes without 1AH padding.
 ;------------------------------------------------------------------------------
 SAVE_STREAM_FLUSH:
 	LD	A,(SAVE_DMA_INDEX)
 	OR	A
 	RET	Z
+
+	CALL	CHECK_DOC_IS_FAT
+	JR	NZ,SSF_FLUSH_FAT
 
 SSF_PAD_LOOP:
 	LD	A,1AH
@@ -3251,6 +3366,35 @@ SSF_PAD_LOOP:
 	LD	A,(SAVE_DMA_INDEX)
 	OR	A
 	JR	NZ,SSF_PAD_LOOP
+	RET
+
+SSF_FLUSH_FAT:
+	CALL	VFS_WRITE_CURRENT_DMA
+	XOR	A
+	LD	(SAVE_DMA_INDEX),A
+	RET
+
+;------------------------------------------------------------------------------
+; VFS_WRITE_CURRENT_DMA: Write SAVE_DMA_INDEX bytes from (SAVE_DMA_PTR) to FAT
+;------------------------------------------------------------------------------
+VFS_WRITE_CURRENT_DMA:
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	LD	A,(SAVE_DMA_INDEX)
+	OR	A
+	JR	Z,VWCD_DONE
+	LD	L,A
+	LD	H,0
+	LD	(VFS_PKT_BUFSIZE),HL
+	LD	A,10			; VFS_CMD_WRITE_CHUNK
+	LD	(VFS_PKT_CMD),A
+	LD	DE,VFS_PKT_CMD
+	CALL	CALL_HOST_VFS_EXEC
+VWCD_DONE:
+	POP	DE
+	POP	BC
+	POP	HL
 	RET
 
 ;------------------------------------------------------------------------------
@@ -3270,6 +3414,70 @@ CALL_HOST_SAVE_UI:
 	CALL	CALL_HL_ENTRY
 	POP	DE
 	POP	BC
+	POP	HL
+	RET
+
+CALL_HOST_VFS_EXEC:
+	; Input: DE = pointer to 16-byte FatVfsRequest packet
+	; Output: Carry = 0 on success, Carry = 1 on error
+	; Preserves: BC, DE, HL
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	LD	HL,(HOST_API_PTR)
+	LD	BC,101			; Offset +101: TRAMP_VFS_EXEC
+	ADD	HL,BC
+	POP	DE
+	PUSH	DE
+	CALL	CALL_HL_ENTRY
+	POP	DE
+	POP	BC
+	POP	HL
+	RET
+
+CHECK_DOC_IS_FAT:
+	; Output: Z flag set if CP/M, NZ if FAT
+	; Preserves: BC, DE, HL
+	PUSH	HL
+	PUSH	DE
+	LD	HL,(HOST_API_PTR)
+	LD	DE,104			; Offset +104: PTR_DOC_IS_FAT
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = pointer to DOC_IS_FAT
+	LD	A,(DE)
+	OR	A
+	POP	DE
+	POP	HL
+	RET
+
+GET_FAT_DOC_UNIT:
+	; Output: A = FAT_DOC_UNIT (0..7, or 0xFF)
+	; Preserves: BC, DE, HL
+	PUSH	HL
+	PUSH	DE
+	LD	HL,(HOST_API_PTR)
+	LD	DE,106			; Offset +106: PTR_FAT_DOC_UNIT
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = pointer to FAT_DOC_UNIT
+	LD	A,(DE)
+	POP	DE
+	POP	HL
+	RET
+
+GET_FAT_DOC_PATH:
+	; Output: DE = pointer to FAT_DOC_PATH (null-terminated DOS path)
+	; Preserves: BC, HL
+	PUSH	HL
+	LD	HL,(HOST_API_PTR)
+	LD	DE,108			; Offset +108: PTR_FAT_DOC_PATH
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = pointer to FAT_DOC_PATH
 	POP	HL
 	RET
 
@@ -3588,3 +3796,13 @@ MD_HELP_LEFT_PAD:	DB	0	; Left padding for full-screen help
 VIEW_LEFT_COL:		DB	0	; Viewport horizontal col offset (0..80)
 LINE_VIS_COL:		DB	0	; Active line visual column counter
 LINE_VIS_COL_DISABLE:	DB	0	; 1 to bypass visual column windowing
+VFS_PKT_CMD:		DB	0	; +0: Command opcode (VFS_CMD_*)
+VFS_PKT_UNIT:		DB	0FFH	; +1: Disk unit
+VFS_PKT_STATUS:		DB	0	; +2: Status
+VFS_PKT_FLAGS:		DB	0	; +3: Flags
+VFS_PKT_PATH:		DW	0	; +4: Path pointer
+VFS_PKT_BUFFER:		DW	0	; +6: Buffer pointer
+VFS_PKT_BUFSIZE:	DW	0	; +8: Buffer capacity
+VFS_PKT_COUNT:		DW	0	; +10: Output count
+VFS_PKT_START_LINE:	DW	0	; +12: Start line
+VFS_PKT_END_LINE:	DW	0	; +14: End line
