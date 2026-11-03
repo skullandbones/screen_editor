@@ -497,11 +497,7 @@ LOAD_FILE:
 	JP C,LOAD_FILE_NOT_FOUND
 
 	; Zero FCB extent, s1, s2, rc, and record bytes
-	LD HL,WORK_FCB+12
-	LD (HL),0
-	LD DE,WORK_FCB+13
-	LD BC,23
-	LDIR
+	CALL ZERO_WORK_FCB_EXTENTS
 
 	; Check if filename is empty / spaces
 	LD A,(WORK_FCB+1)
@@ -520,11 +516,7 @@ LOAD_FILE:
 	LD (FILE_RECORDS_HI),A
 
 	; Zero FCB extent, s1, s2, rc, and record bytes before open
-	LD HL,WORK_FCB+12
-	LD (HL),0
-	LD DE,WORK_FCB+13
-	LD BC,23
-	LDIR
+	CALL ZERO_WORK_FCB_EXTENTS
 
 	LD DE,WORK_FCB
 	LD C,15				; BDOS Open File
@@ -2661,7 +2653,10 @@ RENDER_SAVE_PAGE:
 	CALL SHOW_POPUP_FAT_NO_PLUGIN
 	JP RENDER_SAVE_PAGE
 CFIS_DISPATCH_CHECK:
-	JP NZ,HANDLE_SAVE_FAT_DISPATCH
+	JR Z,CFIS_NOT_FAT_PATH
+	JP HANDLE_SAVE_FAT_DISPATCH
+
+CFIS_NOT_FAT_PATH:
 
 	; Check if user typed a drive specification (e.g. "A:")
 	CALL CHECK_DRIVE_SWITCH
@@ -2811,6 +2806,10 @@ DO_ACTUAL_PLUGIN_SAVE:
 	LD DE,FAR_BDOS_FCB
 	LD BC,36
 	LDIR
+
+	; Mark target as CP/M file (DOC_IS_FAT = 0)
+	XOR A
+	LD (DOC_IS_FAT),A
 
 	; Restore original document WORK_FCB and user area
 	CALL RESTORE_WORK_FCB_FROM_TEMP
@@ -6988,11 +6987,7 @@ SAVE_BLK_DRIVE_OK:
 
 DO_SAVE_BLK_EXISTING:
 	; Zero FCB extent and record bytes (bytes 12..35)
-	LD HL,WORK_FCB+12
-	LD (HL),0
-	LD DE,WORK_FCB+13
-	LD BC,23
-	LDIR
+	CALL ZERO_WORK_FCB_EXTENTS
 
 	; Delete old file
 	LD DE,WORK_FCB
@@ -7428,11 +7423,7 @@ SAVE_DRIVE_OK:
 
 DO_SAVE_EXISTING:
 	; Zero FCB extent and record bytes (bytes 12..35)
-	LD HL,WORK_FCB+12
-	LD (HL),0
-	LD DE,WORK_FCB+13
-	LD BC,23
-	LDIR
+	CALL ZERO_WORK_FCB_EXTENTS
 
 	; Delete old file
 	LD DE,WORK_FCB
@@ -7703,4 +7694,22 @@ DIV_HL_10_NEXT:
 	DJNZ DIV_HL_10_LOOP
 	POP BC
 	RET
+
+;------------------------------------------------------------------------------
+; ZERO_WORK_FCB_EXTENTS: Zero extent, s1, s2, rc, and record bytes in WORK_FCB
+;
+; Purpose:
+;   Clears bytes 12..35 (24 bytes) of WORK_FCB prior to file open/make calls.
+;
+; Preserves / Modifies:
+;   Clobbers AF, BC, DE, HL.
+;------------------------------------------------------------------------------
+ZERO_WORK_FCB_EXTENTS:
+	LD HL,WORK_FCB+12
+	LD (HL),0
+	LD DE,WORK_FCB+13
+	LD BC,23
+	LDIR
+	RET
+
 

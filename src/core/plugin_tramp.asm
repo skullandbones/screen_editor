@@ -159,6 +159,10 @@ HOST_API_MGR_SLOT:
 	DW FAR_BDOS_DMA			; +94: Pointer to 128B Common RAM DMA
 	DW FAR_BDOS_FCB			; +96: Pointer to 36B Common RAM FCB
 	JP TRAMP_SAVE_PLUGIN_UI		; +98: Call DO_SAVE_FILE_UI (plugin)
+	JP TRAMP_VFS_EXEC		; +101: Call VFS_EXEC_REQUEST (DE=req)
+	DW DOC_IS_FAT			; +104: Pointer to DOC_IS_FAT (1B)
+	DW FAT_DOC_UNIT			; +106: Pointer to FAT_DOC_UNIT (1B)
+	DW FAT_DOC_PATH			; +108: Pointer to FAT_DOC_PATH (128B)
 
 ;------------------------------------------------------------------------------
 ; TRAMP_CHECKOUT_LINE: Host API trampoline for line checkout across memory banks
@@ -648,6 +652,92 @@ HSPU_CPY_DONE:
 	LD A,1
 	LD (IS_PLUGIN_SAVE_UI),A
 	JP DO_SAVE_FILE_UI
+
+;------------------------------------------------------------------------------
+; TRAMP_VFS_EXEC: Host API trampoline to execute VFS filesystem request packet
+;
+; Purpose:
+;   Copies request packet (or directly passes DE in Upper Common RAM) to
+;   VFS_EXEC_REQUEST to perform headless FAT operations on behalf of plugins.
+;
+; Call Usage / Protocol:
+;   Called via PLUGIN_HOST_API jump vector (+101).
+;
+; Inputs:
+;   DE = Pointer to FatVfsRequest structure (> 0x8000 in Upper Common RAM).
+;
+; Outputs:
+;   Carry = 0 on success, Carry = 1 on error; req->status contains result.
+;
+; Preserves / Modifies:
+;   Preserves caller bank context.
+;------------------------------------------------------------------------------
+TRAMP_VFS_EXEC:
+	PUSH BC
+	PUSH DE
+	PUSH HL
+
+	; Copy 16-byte FatVfsRequest from caller DE to VFS_REQ_PKT
+	PUSH DE
+	LD HL,VFS_REQ_PKT
+	EX DE,HL
+	LD BC,16
+	LDIR
+	POP IX
+
+	LD A,(PLUGIN_IS_FAR_EXEC)
+	OR A
+	JR Z,TVE_EXEC_DIRECT
+
+	; Preserve caller Far RAM bank
+	LD A,(PLUGIN_FAR_BANK)
+	PUSH AF
+
+	; Switch to CPM_USER_BANK to run host VFS subsystem
+	LD A,(CPM_USER_BANK)
+	IFDEF TARGET_NEXT
+	CALL NEXT_BNKSEL
+	ELSE
+	CALL 0FFF3H
+	ENDIF
+	EI
+
+	CALL VFS_EXEC_REQUEST
+	POP BC				; B = Caller Far RAM bank
+	PUSH AF				; Preserve VFS return status
+
+	; Restore caller Far RAM bank
+	DI
+	LD A,B
+	LD (PLUGIN_FAR_BANK),A
+	IFDEF TARGET_NEXT
+	CALL NEXT_BNKSEL
+	ELSE
+	CALL 0FFF3H
+	ENDIF
+	EI
+	LD A,1
+	LD (PLUGIN_IS_FAR_EXEC),A
+	POP AF				; Restore VFS return status
+	JR TVE_RESTORE_STATUS
+
+TVE_EXEC_DIRECT:
+	CALL VFS_EXEC_REQUEST
+
+TVE_RESTORE_STATUS:
+	; Copy status (+2) and count (+10..11) back to caller packet at (IX)
+	PUSH AF
+	LD A,(VFS_REQ_STATUS)
+	LD (IX+2),A
+	LD HL,(VFS_REQ_COUNT)
+	LD (IX+10),L
+	LD (IX+11),H
+
+	POP AF
+	POP HL
+	POP DE
+	POP BC
+	RET
 
 ;------------------------------------------------------------------------------
 ; TRAMP_SAVE_PLUGIN_CFG: Host API trampoline to save plugin config to disk

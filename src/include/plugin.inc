@@ -84,6 +84,10 @@ HOST_API_OFF_BDOS	EQU	91	; JP to TRAMP_BDOS (C=func, DE=param)
 HOST_API_OFF_BDOS_DMA	EQU	94	; Ptr to Common RAM DMA buffer (128B)
 HOST_API_OFF_BDOS_FCB	EQU	96	; Pointer to Common RAM FCB (36B)
 HOST_API_OFF_SAVE_UI	EQU	98	; JP TRAMP_SAVE_PLUGIN_UI (DE=prefill)
+HOST_API_OFF_VFS_EXEC	EQU	101	; JP TRAMP_VFS_EXEC (DE=req packet)
+HOST_API_OFF_DOC_IS_FAT	EQU	104	; Pointer to DOC_IS_FAT (1 byte)
+HOST_API_OFF_FAT_UNIT	EQU	106	; Pointer to FAT_DOC_UNIT (1 byte)
+HOST_API_OFF_FAT_PATH	EQU	108	; Pointer to FAT_DOC_PATH (128 bytes)
 
 ;------------------------------------------------------------------------------
 ; Plugin Subsystem Function Entry Points & Register Contracts

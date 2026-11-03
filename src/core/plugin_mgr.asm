@@ -2701,32 +2701,7 @@ HBIF_FAIL:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 HANDLE_OPEN_FAT_FILE:
-	LD HL,INPUT_FILENAME_BUF
-	CALL PARSE_FAT_PATH		; A = unit, HL = path after ':'
-	LD (VFS_REQ_UNIT),A
-	LD (FAT_DOC_UNIT),A
-
-	; Copy path after ':' into FAT_DOC_PATH (prepending '/' if needed)
-	LD DE,FAT_DOC_PATH
-	LD A,(HL)
-	CP '/'
-	JR Z,HOFF_COPY_PATH
-	LD A,'/'
-	LD (DE),A
-	INC DE
-HOFF_COPY_PATH:
-	LD A,(HL)
-	OR A
-	JR Z,HOFF_PATH_DONE
-	CP ' '
-	JR Z,HOFF_PATH_DONE
-	LD (DE),A
-	INC HL
-	INC DE
-	JR HOFF_COPY_PATH
-HOFF_PATH_DONE:
-	XOR A
-	LD (DE),A
+	CALL POPULATE_FAT_DOC_PATH
 
 HOFF_DO_LOAD:
 	; Extract base filename into FAT_DOC_FNAME
@@ -2942,34 +2917,19 @@ HSFR_NOT_NAV:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 HANDLE_SAVE_FAT_FILE:
-	LD HL,INPUT_FILENAME_BUF
-	CALL PARSE_FAT_PATH		; A = unit, HL = path after ':'
-	LD (VFS_REQ_UNIT),A
-	LD (FAT_DOC_UNIT),A
-
-	; Copy path after ':' into FAT_DOC_PATH (prepending '/' if needed)
-	LD DE,FAT_DOC_PATH
-	LD A,(HL)
-	CP '/'
-	JR Z,HSFF_COPY_PATH
-	LD A,'/'
-	LD (DE),A
-	INC DE
-HSFF_COPY_PATH:
-	LD A,(HL)
-	OR A
-	JR Z,HSFF_PATH_DONE
-	CP ' '
-	JR Z,HSFF_PATH_DONE
-	LD (DE),A
-	INC HL
-	INC DE
-	JR HSFF_COPY_PATH
-HSFF_PATH_DONE:
-	XOR A
-	LD (DE),A
+	CALL POPULATE_FAT_DOC_PATH
 
 HSFF_DO_SAVE:
+	; If in Plugin Save UI, return confirmed without saving document lines
+	LD A,(IS_PLUGIN_SAVE_UI)
+	OR A
+	JR Z,HSFF_NOT_PLUGIN_SAVE
+	LD (DOC_IS_FAT),A
+	CALL RESTORE_DOC_USER
+	OR A				; Carry = 0 (Confirmed)
+	RET
+
+HSFF_NOT_PLUGIN_SAVE:
 	; Extract base filename into FAT_DOC_FNAME
 	LD HL,FAT_DOC_PATH
 	CALL EXTRACT_BASE_FILENAME
@@ -3451,6 +3411,43 @@ SDFP_DONE:
 	POP HL
 	POP DE
 	POP BC
+	RET
+
+;------------------------------------------------------------------------------
+; POPULATE_FAT_DOC_PATH: Parse INPUT_FILENAME_BUF and set FAT_DOC_UNIT/PATH
+;
+; Purpose:
+;   Parses FAT unit and path from INPUT_FILENAME_BUF, ensures leading slash,
+;   and null-terminates FAT_DOC_PATH.
+;
+; Preserves / Modifies:
+;   Clobbers AF, BC, DE, HL.
+;------------------------------------------------------------------------------
+POPULATE_FAT_DOC_PATH:
+	LD HL,INPUT_FILENAME_BUF
+	CALL PARSE_FAT_PATH		; A = unit, HL = path after ':'
+	LD (VFS_REQ_UNIT),A
+	LD (FAT_DOC_UNIT),A
+
+	; Copy path after ':' into FAT_DOC_PATH (prepending '/' if needed)
+	LD DE,FAT_DOC_PATH
+	LD A,(HL)
+	CP '/'
+	JR Z,PFDP_COPY_PATH
+	LD A,'/'
+	LD (DE),A
+	INC DE
+PFDP_COPY_PATH:
+	LD A,(HL)
+	CP ' ' + 1
+	JR C,PFDP_PATH_DONE
+	LD (DE),A
+	INC HL
+	INC DE
+	JR PFDP_COPY_PATH
+PFDP_PATH_DONE:
+	XOR A
+	LD (DE),A
 	RET
 
 ;------------------------------------------------------------------------------
