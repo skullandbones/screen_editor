@@ -69,7 +69,7 @@ VFS_STAT_UNSUPPORTED	EQU	0FFH
 ;------------------------------------------------------------------------------
 DOS_OPEN		EQU	0106H
 DOS_CLOSE		EQU	0109H
-DOS_READ		EQU	0112H
+DOS_READ		EQU	010CH
 DOS_WRITE		EQU	0115H
 DOS_CATALOG		EQU	011EH
 
@@ -96,14 +96,12 @@ DO_ABOUT:
 ;   A = ping token (e.g. 0x55)
 ; Outputs:
 ;   A = pong token (~A, e.g. 0xAA)
-;   (0C0F0H) = 'P' (Marker confirming ping reached in Far RAM)
 ;   Carry = 0 (Success)
 ;------------------------------------------------------------------------------
 DO_PING:
 DO_CONFIG:
 	PUSH	AF
 	LD	A,'P'
-	LD	(0C0F0H),A		; Telemetry: Far RAM PING reached!
 	POP	AF
 	CPL				; Invert A: pong = ~ping
 	OR	A			; Clear Carry flag
@@ -169,7 +167,6 @@ STR_ABOUT_MSG:
 DO_VFS:
 	PUSH	AF
 	LD	A,'V'
-	LD	(0C0F4H),A
 	POP	AF
 	LD	(SAVED_SP),SP
 	CALL	SAVE_HOST_API
@@ -251,13 +248,11 @@ VFS_SET_DEF_UNIT:
 ; Outputs:
 ;   req->count = pong output token (e.g. 0x55AA)
 ;   req->status = VFS_STAT_OK (0)
-;   (0C0F0H) = 'P' (Marker confirming ping reached in Far RAM)
 ;   Carry = 0 (Success)
 ;------------------------------------------------------------------------------
 VFS_PING:
 	PUSH	AF
 	LD	A,'P'
-	LD	(0C0F0H),A		; Telemetry: Far RAM VFS Ping reached
 	POP	AF
 	LD	HL,(REQ_PKT_PTR)
 	LD	DE,10			; +10: req->count
@@ -283,7 +278,6 @@ VFS_PING:
 VFS_SET_STATUS_OK:
 	PUSH	AF
 	LD	A,'O'
-	LD	(0C0F5H),A
 	POP	AF
 	LD	HL,(REQ_PKT_PTR)
 	INC	HL
@@ -296,7 +290,6 @@ VFS_SET_STATUS_ERR:
 	PUSH	BC
 	LD	B,A
 	LD	A,'E'
-	LD	(0C0F5H),A
 	LD	A,B
 	POP	BC
 	LD	HL,(REQ_PKT_PTR)
@@ -399,16 +392,24 @@ PREPARE_PATH:
 	CP	':'
 	JR	NZ,PP_NEEDS_DRIVE
 
-	; Path already has drive prefix (e.g. "C:FOO.TXT")
+	; Path already has drive prefix (e.g. "C:FOO.TXT" or "C:/FOO.TXT")
 PP_COPY_EXISTING:
-	LD	A,(DE)
+	LD	A,(DE)			; Drive letter
 	LD	(HL),A
 	INC	DE
 	INC	HL
-	OR	A
-	JR	NZ,PP_COPY_EXISTING
-	POP	HL
-	RET
+	LD	A,(DE)			; Colon
+	LD	(HL),A
+	INC	DE
+	INC	HL
+	LD	A,(DE)
+	CP	'/'
+	JR	Z,PP_COPY_REST
+	CP	'\\'
+	JR	Z,PP_COPY_REST
+	LD	(HL),'/'		; Ensure leading slash after drive colon
+	INC	HL
+	JR	PP_COPY_REST
 
 PP_NEEDS_DRIVE:
 	LD	(HL),C			; Drive letter
@@ -425,11 +426,18 @@ PP_NEEDS_DRIVE:
 
 PP_COPY_REST:
 	LD	A,(DE)
+	OR	A
+	JR	Z,PP_DONE
 	LD	(HL),A
 	INC	DE
 	INC	HL
-	OR	A
-	JR	NZ,PP_COPY_REST
+	JR	PP_COPY_REST
+
+PP_DONE:
+	LD	(HL),0FFH
+	INC	HL
+	LD	(HL),0
+	DEC	HL
 	POP	HL
 	RET
 
@@ -441,7 +449,10 @@ PP_EMPTY:
 	INC	HL
 	LD	(HL),'/'
 	INC	HL
+	LD	(HL),0FFH
+	INC	HL
 	LD	(HL),0
+	DEC	HL
 	POP	HL
 	RET
 
@@ -490,6 +501,7 @@ VLD_GOT_MAX:
 	LD	(CAT_MAX_ENTRIES),A
 	XOR	A
 	LD	(CAT_CUR_COUNT),A
+	LD	(CAT_HAS_WILDCARD),A
 
 	; Check if path represents subdirectory to synthesize ".." entry
 	LD	HL,(REQ_PKT_PTR)
@@ -595,6 +607,16 @@ VLD_FMT_COPY_PATH:
 	JR	Z,VLD_FMT_PATH_DONE
 	CP	' '
 	JR	Z,VLD_FMT_PATH_DONE
+	CP	'*'
+	JR	Z,VLD_HAS_WILDCARD
+	CP	'?'
+	JR	NZ,VLD_NOT_WILDCARD
+VLD_HAS_WILDCARD:
+	PUSH	AF
+	LD	A,1
+	LD	(CAT_HAS_WILDCARD),A
+	POP	AF
+VLD_NOT_WILDCARD:
 	LD	(DE),A
 	INC	HL
 	INC	DE
@@ -606,7 +628,12 @@ VLD_FMT_EMPTY_PATH:
 	INC	DE
 
 VLD_FMT_PATH_DONE:
-	; Check if trailing character is '/'
+	; Check if path already contained a wildcard pattern
+	LD	A,(CAT_HAS_WILDCARD)
+	OR	A
+	JR	NZ,VLD_FMT_WILDCARD_DONE
+
+	; No wildcard: ensure trailing '/' and append "*.*"
 	DEC	DE
 	LD	A,(DE)
 	INC	DE
@@ -617,7 +644,7 @@ VLD_FMT_PATH_DONE:
 	INC	DE
 
 VLD_FMT_APPEND_STAR:
-	; Append "*.*", 0FFH
+	; Append "*.*"
 	LD	A,'*'
 	LD	(DE),A
 	INC	DE
@@ -627,6 +654,8 @@ VLD_FMT_APPEND_STAR:
 	LD	A,'*'
 	LD	(DE),A
 	INC	DE
+
+VLD_FMT_WILDCARD_DONE:
 	LD	A,0FFH
 	LD	(DE),A			; 0xFF-terminate filespec for NextZXOS
 
@@ -643,7 +672,7 @@ VLD_REQ_BATCH:
 	LD	B,CAT_BUF_ENTRIES
 	LD	IY,DOS_CATALOG
 	CALL	CALL_USERF_GATE
-	JP	C,VLD_CHECK_EMPTY
+	JP	NC,VLD_CHECK_EMPTY
 
 VLD_PROCESS_BATCH:
 	; DOS_CATALOG returns Carry=1 on success.
@@ -802,7 +831,7 @@ STR_PARENT_DIR_REC:
 ;------------------------------------------------------------------------------
 VFS_LOAD_FILE:
 	CALL	PREPARE_PATH		; HL = Filespec in Upper Memory
-	LD	DE,0002H		; Open existing file
+	LD	DE,0002H		; Open existing raw (E=2)
 	LD	BC,0001H		; File 0, mode read
 	LD	IY,DOS_OPEN
 	CALL	CALL_USERF_GATE
@@ -849,12 +878,19 @@ VLF_READ_LOOP:
 	LD	BC,0003H		; File 0, page 3
 	LD	IY,DOS_READ
 	CALL	CALL_USERF_GATE
+	JR	C,VLF_HAVE_CHUNK	; Carry set -> full chunk read
 
-	; Bytes read = 128 - DE
+	; Carry clear: check if EOF reached (NextZXOS error 0x19)
+	CP	019H
+	JR	NZ,VLF_READ_DONE	; Other error -> abort
+
+VLF_HAVE_CHUNK:
+	; Bytes actually read = 128 - DE (DE = unread bytes remaining)
 	LD	A,128
 	SUB	E
-	JR	Z,VLF_READ_DONE
-	LD	B,A			; B = Byte count read
+	JR	Z,VLF_READ_DONE		; 0 bytes read -> EOF
+	LD	(LOAD_CHUNK_BYTES),A	; Save chunk byte count
+	LD	B,A			; B = Byte loop counter
 	LD	HL,(LOAD_CHUNK_BUF)
 
 VLF_BYTE_LOOP:
@@ -912,11 +948,10 @@ VLF_COMMIT_LINE:
 VLF_NEXT_BYTE:
 	DJNZ	VLF_BYTE_LOOP
 
-	; Check if last chunk was partial (< 128 bytes)
-	LD	A,128
-	SUB	E
+	; Check if last chunk was full (128 bytes)
+	LD	A,(LOAD_CHUNK_BYTES)
 	CP	128
-	JR	Z,VLF_READ_LOOP		; Full chunk -> read more
+	JP	Z,VLF_READ_LOOP		; Full chunk -> read more
 
 VLF_READ_DONE:
 	; Check if trailing line pending
@@ -1165,7 +1200,7 @@ VFS_OPEN_FILE:
 
 VOF_DO_OPEN:
 	CALL	PREPARE_PATH
-	LD	DE,0002H		; Open existing
+	LD	DE,0002H		; Open existing raw (E=2)
 	LD	BC,0001H		; File 0, read
 	LD	IY,DOS_OPEN
 	CALL	CALL_USERF_GATE
@@ -1278,11 +1313,13 @@ CAT_BUF_PTR:		DW	0
 CAT_BATCH_COUNT:	DB	0
 CAT_DIR_SEP:		DB	0
 CAT_FILESPEC_PTR:	DW	0
+CAT_HAS_WILDCARD:	DB	0
 
 LOAD_LINE_NUM:		DW	0
 LOAD_LINE_POS:		DW	0
 LOAD_LINE_BUF:		DW	0
 LOAD_CHUNK_BUF:		DW	0
+LOAD_CHUNK_BYTES:	DB	0
 
 SAVE_TOTAL_LINES:	DW	0
 SAVE_CUR_LINE:		DW	0
