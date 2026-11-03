@@ -22,6 +22,7 @@ Supported profiles:
   --pascal / --se-pas  Profile 9: Linux Native Pascal
   --ada / --se-ada     Profile 10: Linux Native Ada
   --a68 / --se-a68     Profile 11: Linux Native Algol 68
+  --go / --se-go       Profile 12: Linux Native Go
 If no profile is specified, runs verification across all available profiles.
 """
 
@@ -435,6 +436,12 @@ def main():
             "env": None,
             "flag": "--a68",
             "alias": "--se-a68",
+        },
+        "Profile 12 (se-go)": {
+            "bin": os.path.join(PROJECT_DIR, "se-go"),
+            "env": None,
+            "flag": "--go",
+            "alias": "--se-go",
         },
     }
 
