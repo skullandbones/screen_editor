@@ -123,6 +123,12 @@ INIT_BIOS_JUMPS:
 	DEC HL
 	DEC HL
 	DEC HL				; HL = BIOS Base (BOOT, +0)
+	LD A,H
+	CP 0F0H
+	JR NC,IBJ_BASE_OK
+	LD HL,0F800H			; Fallback to NextCPM BIOS base ($F800)
+IBJ_BASE_OK:
+	PUSH HL				; Save BIOS base pointer ($F800)
 	LD DE,6
 	ADD HL,DE			; HL = BIOS CONST (+6)
 	LD (REAL_BIOS_CONST_VEC),HL
@@ -141,10 +147,10 @@ INIT_BIOS_JUMPS:
 	LD HL,NEXTCPM_CONIN
 	LD (BIOS_CONIN_VEC),HL
 
-	; Resolve NextCPM BIOS USERF vector (Function 30: WBOOT + 87)
-	LD HL,(0001H)			; Address of BIOS WBOOT
-	LD DE,87			; USERF offset = 3 * (30 - 1)
-	ADD HL,DE
+	; Resolve NextCPM BIOS USERF vector (Function 30: BIOS base + 90)
+	POP HL				; Restore BIOS base pointer ($F800)
+	LD DE,90			; USERF offset = 3 * 30
+	ADD HL,DE			; HL = $F85A
 	LD (NEXTCPM_USERF_VEC),HL
 
 	; Query NextZXOS dynamic drive mapping tables via USERF C=2

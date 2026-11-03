@@ -97,10 +97,22 @@ NCD_GOT_INDEX:
 	CP	16
 	JR	NC,NCD_NOT_VALID
 	LD	C,A			; C = 0-based drive index (0..15)
+
+	; In NextCPM, CP/M only manages drives A: (0) and B: (1).
+	; Drives C: (2), D: (3), and M: (12) are always NextZXOS native host.
+	LD	A,C
+	CP	2			; C: (SD card slot 0)
+	JR	Z,NCD_IS_NATIVE
+	CP	3			; D: (SD card slot 1)
+	JR	Z,NCD_IS_NATIVE
+	CP	12			; M: (RAM disk)
+	JR	Z,NCD_IS_NATIVE
+
+	; For other drives, check dynamic mapping table if initialized
 	LD	HL,(NEXTCPM_NEXT_TO_CPM)
 	LD	A,H
 	OR	L
-	JR	Z,NCD_NOT_VALID		; Mapping table not yet initialized
+	JR	Z,NCD_NOT_VALID
 	LD	E,C
 	LD	D,0
 	ADD	HL,DE
@@ -108,7 +120,8 @@ NCD_GOT_INDEX:
 	CP	0FFH
 	JR	NZ,NCD_NOT_VALID
 
-	; Entry 0xFF -> Native NextZXOS host drive!
+NCD_IS_NATIVE:
+	; Entry 0xFF or known native host drive
 	LD	A,C			; A = 0-based drive index (0=A..15=P)
 	POP	HL
 	POP	DE

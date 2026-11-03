@@ -208,28 +208,59 @@ NCSB_SRC_IS_USER:
 
 NCSB_DO_TRANSFER:
 	DI
-	; Save current Slot 1 page and map Far Page into Slot 1
-	LD BC,NEXT_PORT_REG_SELECT
-	LD A,051H
-	OUT (C),A
-	LD BC,NEXT_PORT_REG_DATA
-	IN A,(C)
-	LD (NEXT_SAVED_SLOT1_PAGE),A
 	LD A,(NEXT_TARGET_FAR_PAGE)
-	OUT (C),A
+	CALL NEXT_MAP_SLOT1_PAGE_A
 
 	; Perform atomic transfer
 	LD BC,(NEXT_CPY_LEN)
 	LDIR
 
-	; Restore original Slot 1 page
+	; Restore original Slot 1 page (fixed Page 1 in NextCPM)
+	CALL NEXT_RESTORE_SLOT1_PAGE9
+	RET
+
+;------------------------------------------------------------------------------
+; Next MMU Slot 1 ($2000..$3FFF) Mapping Helpers (used by NEXT_SYSBNKCPY)
+;------------------------------------------------------------------------------
+NEXT_MAP_SLOT1_PAGE_A:
+	LD BC,NEXT_PORT_REG_SELECT
+	PUSH AF
+	LD A,051H
+	OUT (C),A
+	POP AF
+	INC B				; BC = NEXT_PORT_REG_DATA (0x253B)
+	OUT (C),A
+	RET
+
+NEXT_RESTORE_SLOT1_PAGE9:
 	LD BC,NEXT_PORT_REG_SELECT
 	LD A,051H
 	OUT (C),A
-	LD BC,NEXT_PORT_REG_DATA
-	LD A,(NEXT_SAVED_SLOT1_PAGE)
+	INC B				; BC = NEXT_PORT_REG_DATA (0x253B)
+	LD A,009H			; Restore Page 9 (0x09) in NextCPM
 	OUT (C),A
-	EI
+	RET
+
+;------------------------------------------------------------------------------
+; Next MMU Slot 3 ($6000..$7FFF) Mapping Helpers (used by NEXT_BNKCALL)
+;------------------------------------------------------------------------------
+NEXT_MAP_SLOT3_PAGE_A:
+	LD BC,NEXT_PORT_REG_SELECT
+	PUSH AF
+	LD A,053H
+	OUT (C),A
+	POP AF
+	INC B				; BC = NEXT_PORT_REG_DATA (0x253B)
+	OUT (C),A
+	RET
+
+NEXT_RESTORE_SLOT3_PAGE11:
+	LD BC,NEXT_PORT_REG_SELECT
+	LD A,053H
+	OUT (C),A
+	INC B				; BC = NEXT_PORT_REG_DATA (0x253B)
+	LD A,00BH			; Restore Page 11 (0x0B) in NextCPM
+	OUT (C),A
 	RET
 
 NCSB_LOCAL_TO_LOCAL:
@@ -245,5 +276,6 @@ NEXT_CPY_SRC_BNK:	DB	0
 NEXT_CPY_LEN:		DW	0
 NEXT_SAVED_SLOT1_PAGE:	DB	0
 NEXT_TARGET_FAR_PAGE:	DB	0
+NEXT_CURRENT_SLOT3_FAR_PAGE: DB	0
 
 ; End of HAL_NEXTCPM_MEMORY.ASM
