@@ -295,9 +295,9 @@ PLUGIN_HOST_API (+0):
 | `+10` | Word | `PTR_TOTAL_LINES` | Pointer to total line count word. |
 | `+12` | Word | `PTR_CUR_COL` | Pointer to cursor column word. |
 | `+14` | Byte | `ACTIVE_COLS` | Screen width (`80` or `120`). |
-| `+15` | Byte | `ACTIVE_CONTEXT` | Screen context ID (`0`..`6`: Editor, Splash, Config, Mem, Mgr, Help, About). |
+| `+15` | Byte | `ACTIVE_CONTEXT` | Screen context ID (`0`..`6`). |
 | `+16` | Byte | `ACTIVE_ROWS` | Screen height (`24` or `40`). |
-| `+17` | Byte | `PLUGIN_MGR_SLOT`| Plugin manager slot index (`0`..`7`, or `0xFF` if dedicated). |
+| `+17` | Byte | `PLUGIN_MGR_SLOT`| Manager slot (`0`..`7`, or `0xFF`). |
 | `+18` | Vector | `CALL_CHECKOUT_LINE` | Checkout document line `HL` to `DE`. |
 | `+21` | Vector | `CALL_COMMIT_LINE` | Commit line `HL` from `DE` (len `BC`).|
 | `+24` | Vector | `CALL_PUTC` | Output character in `A` to console. |
@@ -311,8 +311,8 @@ PLUGIN_HOST_API (+0):
 | `+44` | Word | `PTR_REGISTRY` | Pointer to 256B `PLUGIN_REGISTRY` table. |
 | `+46` | Vector | `CALL_CHECK_KEY` | Non-blocking key check (`Z`/`NZ`). |
 | `+49` | Vector | `CALL_CLEAR_DOCUMENT`| Reset document slots & buffer. |
-| `+52` | Vector | `CALL_LOCATE_RC` | Move hardware cursor to Row `H`, Col `L`. |
-| `+55` | Vector | `CALL_LOAD_PLUGIN` | Load plugin from disk (`DE` = filename). |
+| `+52` | Vector | `CALL_LOCATE_RC` | Cursor to Row `H`, Col `L`. |
+| `+55` | Vector | `CALL_LOAD_PLUGIN` | Load plugin (`DE` = filename). |
 | `+58` | Vector | `CALL_UNLOAD_SLOT` | Unload plugin in slot `A` (`0`..`7`). |
 | `+61` | Vector | `CALL_REDRAW_BASE` | Redraw host screen for context in `A`. |
 | `+64` | Vector | `CALL_OPEN_PLUGIN_UI`| Interactive plugin file selector UI. |
@@ -599,9 +599,9 @@ When executing `VFS_CMD_LIST_DIR`, entries are written sequentially into
 ## 11. Standalone Far RAM Modular Subsystem: Plugin Manager (`PLUGIN.PRL`)
 
 To maximize available TPA RAM for text editing and reduce core binary footprint,
-the full-screen interactive **Plugin Manager UI** and the **Context-Aware `Ctrl+P`
-Modal Subsystem** are extracted from `SE.COM` into a standalone 8KB Far RAM
-modular plugin: **`PLUGIN.PRL`**.
+the interactive **Plugin Manager UI** and the **Context-Aware `Ctrl+P` Modal
+Subsystem** are extracted from `SE.COM` into a standalone 8KB Far RAM modular
+plugin: **`PLUGIN.PRL`**.
 
 ### Architecture & Capabilities
 
@@ -635,4 +635,101 @@ python3 tools/mkprl.py -n PLUGIN -o plugins/PLUGIN.PRL \
   `TRAMP_UNLOAD_SLOT`, `TRAMP_REDRAW_BASE`) preserve caller Far RAM banks
   across inter-bank transitions to guarantee re-entrant execution between
   `PLUGIN.PRL` and user plugin slots.
+
+---
+
+## 12. ZX Spectrum Next NextCPM MMU Plugin Architecture (SE_NEXT.COM)
+
+Under CP/M Plus on the ZX Spectrum Next (NextCPM), `SE_NEXT.COM` utilizes the
+Z80N hardware Memory Management Unit (MMU) instead of RomWBW HBIOS bank calls.
+NextCPM operates in Mode 1 (NextReg `0x03 = 1`), dividing the 64KB Z80 address
+space into eight 8KB memory slots configured by NextRegs `0x50` through `0x57`.
+
+### 12.1 NextCPM Memory Map & MMU Slots
+
+```text
++------+----------------+---------+----------+---------------------------------+
+| Slot | Address Range  | NextReg | Mode 1   | Contents / Allocation Role      |
++------+----------------+---------+----------+---------------------------------+
+|  0   | 0x0000..0x1FFF |  0x50   | Fixed    | CP/M Page 8: TPA Origin (0x100) |
+|      |                |         | (Page 8) | HAL low vectors, relocator      |
++------+----------------+---------+----------+---------------------------------+
+|  1   | 0x2000..0x3FFF |  0x51   | Fixed    | CP/M Page 9: Local TPA RAM      |
+|      |                |         | (Page 9) | Core editor code (non-pageable) |
++------+----------------+---------+----------+---------------------------------+
+|  2   | 0x4000..0x5FFF |  0x52   | Pageable | CP/M Page 10: Local TPA RAM     |
+|      |                |         | (Page 10)| Text engine routines            |
++------+----------------+---------+----------+---------------------------------+
+|  3   | 0x6000..0x7FFF |  0x53   | Pageable | Safe Far RAM Plugin Window      |
+|      |                |         | (Page 11)| Normal: Page 11 (Browser/Plugin)|
+|      |                |         | (Paged)  | Exec: Far RAM Page (0x6100 base)|
++------+----------------+---------+----------+---------------------------------+
+|  4   | 0x8000..0x9FFF |  0x54   | Pageable | CP/M Page 12: Local TPA RAM     |
+|      |                |         | (Page 12)| Editor state & search tables    |
++------+----------------+---------+----------+---------------------------------+
+|  5   | 0xA000..0xBFFF |  0x55   | Pageable | CP/M Page 13: Local TPA RAM     |
+|      |                |         | (Page 13)| LOCAL_STACK, Host API vectors   |
++------+----------------+---------+----------+---------------------------------+
+|  6   | 0xC000..0xDFFF |  0x56   | Pageable | Common Page 6: Common RAM       |
+|      |                |         | (Page 6) | LINE_STORAGE (0xBA00..0xCE00)   |
++------+----------------+---------+----------+---------------------------------+
+|  7   | 0xE000..0xFFFF |  0x57   | Pageable | Common Page 7: CP/M BIOS / BDOS |
+|      |                |         | (Page 7) | System vectors, USERF call gate |
++------+----------------+---------+----------+---------------------------------+
+```
+
+### 12.2 Mode 1 Hardware Paging Constraints
+
+1. **Non-Pageable Slots 0 and 1**:
+   In NextCPM Mode 1, ZEsarUX and ZX Spectrum Next hardware lock Slots 0 and 1
+   to CP/M system Pages 8 and 9. Writes to NextRegs `0x50` and `0x51` are
+   ignored by the hardware. Direct Far RAM transfers targeting Slot 1 fall
+   through directly into Local TPA RAM, overwriting resident editor code.
+2. **Safe Transfer & Execution Window (Slot 3)**:
+   Slot 3 (`0x6000..0x7FFF`) is fully pageable via NextReg `0x53`.
+   `NEXT_SYSBNKCPY` and `NEXT_BNKCALL` route Far RAM operations through Slot 3,
+   preserving Slot 0 (entry point), Slot 5 (stack pointer), and Slot 6
+   (line storage cache).
+
+### 12.3 Far RAM Plugin Execution (`NEXT_BNKCALL`)
+
+When invoking a Far RAM plugin (e.g. `NEXTFS.PRL`):
+1. **Physical Page Calculation**:
+   Calculated from plugin bank `A` and entry page offset `H`:
+   $$\text{Page} = \text{NEXT\_FAR\_RAM\_BASE} + (A \times 4) + (H \gg 5)$$
+2. **Slot 3 Mapping**:
+   NextReg `0x53` maps the target physical 8KB page into Slot 3.
+3. **Execution Origin**:
+   The entry address is adjusted into Slot 3 (`AND 01FH; OR 060H`), executing
+   from base `0x6100`.
+4. **Context Restoration**:
+   Upon plugin completion, NextReg `0x53` restores default CP/M Page 11.
+
+### 12.4 Resident Slot 0 Relocation (`NEXT_RELOCATE_FAR_PRL`)
+
+Because the plugin loader (`LOAD_PLUGIN_BY_NAME`) executes from Page 11
+in Slot 3, mapping Slot 3 to Far RAM within `plugin_mgr.asm` would instantly
+unmap the loader code mid-execution. Relocation is therefore delegated to
+`NEXT_RELOCATE_FAR_PRL` in Slot 0 (`0x00EC`):
+- Executes from resident Slot 0 (Page 8), unaffected by Slot 3 mapping.
+- Maps the plugin Far RAM page into Slot 3 via NextReg `0x53`.
+- Applies CP/M 3 PRL relocation bitmask with bias `0x60` directly to the
+  code payload at `0x6100`.
+- Restores Page 11 into Slot 3 before returning to `plugin_mgr.asm`.
+
+### 12.5 NextCPM BIOS USERF Inter-Mode Call Gate
+
+Plugins accessing native NextZXOS filesystems (such as `NEXTFS.PRL`) invoke
+NextCPM BIOS Function 30 (USERF subfunction `C=1`) via `TRAMP_NEXTCPM_USERF`:
+- **Register Protocol**: NextZXOS syscall registers (`AF, BC, DE, HL`) are
+  passed via alternate register sets (`AF', BC', DE', HL'`), with primary
+  register `C = 1`.
+- **Interrupt Requirement (`EI`)**: Calls to NextZXOS kernel services must
+  execute with interrupts enabled (`EI`). Low-level NextZXOS SD card SPI
+  drivers rely on 50 Hz timer interrupts to service transfer completion;
+  disabling interrupts causes an indefinite spin-wait loop.
+- **Slot 3 Page Persistence**: Because NextCPM BIOS restores default CP/M
+  pages upon return, `TRAMP_NEXTCPM_USERF` re-maps the active Far RAM page
+  stored in `NEXT_CURRENT_SLOT3_FAR_PAGE` into Slot 3 before returning to
+  the plugin caller.
 
