@@ -206,6 +206,8 @@ if __name__ == "__main__":
             TARGET_BIN = "./se-pas"
         elif arg == "--rust":
             TARGET_BIN = "./se-rs"
+        elif arg == "--go":
+            TARGET_BIN = "./se-go"
         elif arg == "--python":
             TARGET_BIN = "./ports/python/bin/se"
 

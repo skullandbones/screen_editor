@@ -25,21 +25,26 @@ import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
+USE_GO = "--go" in sys.argv
 USE_RUST = "--rust" in sys.argv
 USE_PASCAL = "--pascal" in sys.argv
 USE_ADA = "--ada" in sys.argv
 USE_A68 = "--a68" in sys.argv
 PY_MODE = "--python" in sys.argv
 TARGET_NAME = (
-    "se-a68"
-    if USE_A68
+    "se-go"
+    if USE_GO
     else (
-        "se-ada"
-        if USE_ADA
+        "se-a68"
+        if USE_A68
         else (
-            "se-pas"
-            if USE_PASCAL
-            else ("se-rs" if USE_RUST else "se-linux")
+            "se-ada"
+            if USE_ADA
+            else (
+                "se-pas"
+                if USE_PASCAL
+                else ("se-rs" if USE_RUST else "se-linux")
+            )
         )
     )
 )
@@ -3407,18 +3412,26 @@ def test_bug_2_4_44_about_screen_canonical_layout():
 
         # 2. Canonical version with build date and predominant language
         lang_tag = (
-            "(Algol-68)"
-            if USE_A68
+            "(Go)"
+            if USE_GO
             else (
-                "(Ada)"
-                if USE_ADA
+                "(Algol-68)"
+                if USE_A68
                 else (
-                    "(Pascal)"
-                    if USE_PASCAL
+                    "(Ada)"
+                    if USE_ADA
                     else (
-                        "(Rust)"
-                        if USE_RUST
-                        else ("(Python)" if PY_MODE else "(C)")
+                        "(Pascal)"
+                        if USE_PASCAL
+                        else (
+                            "(Rust)"
+                            if USE_RUST
+                            else (
+                                "(Python)"
+                                if PY_MODE
+                                else "(C)"
+                            )
+                        )
                     )
                 )
             )
@@ -4240,7 +4253,9 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
         about_raw = read_all_available(master, 0.4)
         about_out = about_raw.decode("utf-8", errors="replace")
 
-        if USE_A68:
+        if USE_GO:
+            ver_row = "\x1b[9;17H         version 1.2.0 (2026-11-03) (Go)"
+        elif USE_A68:
             ver_row = "\x1b[9;17H     version 1.2.0 (2026-11-03) (Algol-68)"
         elif USE_ADA:
             ver_row = "\x1b[9;17H        version 1.2.0 (2026-11-03) (Ada)"
