@@ -705,13 +705,18 @@ static int vfs_list_dir(FatVfsRequest *req) {
 
 static int vfs_open_stream(FatVfsRequest *req) {
     FRESULT fr;
+    BYTE mode = FA_READ;
     if (s_vfs_stream_open) {
         f_close(&s_vfs_stream_fil);
         s_vfs_stream_open = 0;
     }
-    fr = f_open(&s_vfs_stream_fil, req->path, FA_READ);
+    if (req->flags & 1) {
+        mode = FA_CREATE_ALWAYS | FA_WRITE;
+    }
+    fr = f_open(&s_vfs_stream_fil, req->path, mode);
     if (fr != FR_OK) {
-        req->status = (fr == FR_NO_FILE || fr == FR_NO_PATH) ?
+        req->status = (fr == FR_WRITE_PROTECTED) ? VFS_STAT_READ_ONLY :
+                      (fr == FR_NO_FILE || fr == FR_NO_PATH) ?
                       VFS_STAT_NOT_FOUND : VFS_STAT_DISK_ERR;
         return (int)req->status;
     }
@@ -737,6 +742,24 @@ static int vfs_read_chunk(FatVfsRequest *req) {
     if (br == 0) {
         req->status = VFS_STAT_EOF;
         return VFS_STAT_EOF;
+    }
+    req->status = VFS_STAT_OK;
+    return VFS_STAT_OK;
+}
+
+static int vfs_write_chunk(FatVfsRequest *req) {
+    FRESULT fr;
+    UINT bw = 0;
+    if (!s_vfs_stream_open) {
+        req->count = 0;
+        req->status = VFS_STAT_DISK_ERR;
+        return VFS_STAT_DISK_ERR;
+    }
+    fr = f_write(&s_vfs_stream_fil, req->buffer, req->buffer_size, &bw);
+    req->count = bw;
+    if (fr != FR_OK) {
+        req->status = VFS_STAT_DISK_ERR;
+        return VFS_STAT_DISK_ERR;
     }
     req->status = VFS_STAT_OK;
     return VFS_STAT_OK;
@@ -778,6 +801,7 @@ int fat_vfs_dispatch(FatVfsRequest *req) {
     if (req->cmd != VFS_CMD_GET_DEF_UNIT &&
         req->cmd != VFS_CMD_SET_DEF_UNIT &&
         req->cmd != VFS_CMD_READ_CHUNK &&
+        req->cmd != VFS_CMD_WRITE_CHUNK &&
         req->cmd != VFS_CMD_CLOSE_FILE) {
         ret = vfs_ensure_mounted(req->unit);
         if (ret != VFS_STAT_OK) {
@@ -809,6 +833,9 @@ int fat_vfs_dispatch(FatVfsRequest *req) {
 
     case VFS_CMD_READ_CHUNK:
         return vfs_read_chunk(req);
+
+    case VFS_CMD_WRITE_CHUNK:
+        return vfs_write_chunk(req);
 
     case VFS_CMD_CLOSE_FILE:
         return vfs_close_stream(req);
