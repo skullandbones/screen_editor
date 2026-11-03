@@ -7134,8 +7134,8 @@ have been resolved and archived.
   `make test-go` and `python3 tests/test_linux_native.py --go`).
 - **Status**: Active / 6 Open.
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
-  - [ ] **Bug 2.12.1: Tier 1 Directory Browser Top-Justified & Missing
-    Framing Double Rules**:
+  - [x] **Bug 2.12.1: Tier 1 Directory Browser Top-Justified & Missing
+    Framing Double Rules [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 3, 7.5, 7.9, 11
       (Anti-Pattern 11), 14.1, 14.2, 15.3; `tests/test_directory_navigation.py`.
     - *Issue*: In `ports/go/cmd/se-go/browser.go` (`runBrowserDialog`):
@@ -7150,13 +7150,13 @@ have been resolved and archived.
       3. *Native Geometry Adaptivity*: Fixed 80x24 assumption is hardcoded
          without adapting row count, rule width (`activeCols - 2`), or column
          widths dynamically based on terminal dimensions.
-    - *Required Fix*: Compute `top_pad` based on `activeRows` and body rows,
-      render margin tildes (`~`) on empty rows before and after content, and
-      frame the centered title with double horizontal rules (`=`) above
-      (`top_pad + 1`) and below (`top_pad + 3`).
+    - *Resolution*: Implemented vertical centering with top padding, margin
+      tildes (`~`) on empty rows before and after content, and 78-col double
+      horizontal rule (`=`) framing above and below the horizontally centered
+      title banner. Validated via `tests/test_directory_navigation.py --go`.
 
-  - [ ] **Bug 2.12.2: Tier 1 Directory Browser Missing Subdirectories &
-    Interactive Navigation**:
+  - [x] **Bug 2.12.2: Tier 1 Directory Browser Missing Subdirectories &
+    Interactive Navigation [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 7.9, 14.2;
       `tests/test_directory_navigation.py`.
     - *Issue*: In `ports/go/cmd/se-go/browser.go` (`scanDirectory` and
@@ -7174,13 +7174,14 @@ have been resolved and archived.
          direct typing into the bottom input text box without Tab-based grid
          focus, arrow key highlight selection across cells, or entering
          subdirectories on `<Enter>`.
-    - *Required Fix*: Update `scanDirectory` to include subdirectories with
-      trailing `/` and prepend `../`. Implement Tab-switched grid highlight
-      navigation with `<Enter>` directory traversal and active path updates in
-      the title banner.
+    - *Resolution*: Replaced `scanDirectory` with `scanFilteredFiles` including
+      subdirectories with trailing `/` and `../` parent directory traversal.
+      Added Tab-switched grid highlight selection, `<Enter>` directory
+      navigation updating `currentDir` and title banner context, and dynamic
+      mode hints. Validated via `tests/test_directory_navigation.py --go`.
 
-  - [ ] **Bug 2.12.3: Directory Browser Missing Inverse Video Prompt
-    Label Highlighting**:
+  - [x] **Bug 2.12.3: Directory Browser Missing Inverse Video Prompt
+    Label Highlighting [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 7.9, 15.3;
       `tests/test_directory_navigation.py` (Step 2d).
     - *Issue*: In `ports/go/cmd/se-go/browser.go` (`runBrowserDialog`):
@@ -7192,9 +7193,10 @@ have been resolved and archived.
       3. *Missing Bracketed Field Box*: Input is rendered directly on the line
          without canonical bracketed text box framing `[ ... ]` and mode hints
          (`[TAB]=Select File`).
-    - *Required Fix*: Wrap canonical prompt label (`Enter filename to open:`) in
-      ANSI inverse video when the text box is focused, and format the input
-      field inside bracket delimiters `[ ... ]`.
+    - *Resolution*: Wrapped prompt label in ANSI inverse video (`\x1b[7m`)
+      when text input is focused, emitted canonical prompt text
+      `Enter filename to open:`, and enclosed the input field within brackets
+      `[ ... ]`. Validated via `tests/test_directory_navigation.py --go`.
 
   - [ ] **Bug 2.12.4: Goto Line Modal Omits Centered Description &
     Action Footer**:

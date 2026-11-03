@@ -112,226 +112,775 @@ func isFilterSpec(input string) bool {
 	return false
 }
 
-func scanDirectory(filter string) ([]string, string) {
-	scanDir := "."
-	pattern := "*.*"
-
-	if filter != "" {
-		if strings.Contains(filter, "/") {
-			scanDir = filepath.Dir(filter)
-			pattern = filepath.Base(filter)
-		} else {
-			pattern = filter
-		}
+func scanFilteredFiles(dirPath, filterSpec string) []string {
+	targetDir := dirPath
+	if targetDir == "" {
+		targetDir = "."
 	}
-
-	entries, err := os.ReadDir(scanDir)
+	entries, err := os.ReadDir(targetDir)
 	if err != nil {
-		return nil, pattern
+		return nil
 	}
 
+	var dirs []string
 	var files []string
-	patBytes := []byte(pattern)
+
+	absTarget, _ := filepath.Abs(targetDir)
+	isRoot := absTarget == "/"
+
+	if !isRoot {
+		dirs = append(dirs, "../")
+	}
+
 	for _, e := range entries {
-		if e.IsDir() {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") {
 			continue
 		}
-		name := e.Name()
-		if len(patBytes) > 0 && pattern != "*.*" && pattern != "*" {
-			if !matchWildcard(patBytes, []byte(name)) {
-				continue
-			}
-		}
-		files = append(files, name)
-		if len(files) >= maxBrowserFiles {
-			break
+		if e.IsDir() {
+			dirs = append(dirs, name+"/")
+		} else {
+			files = append(files, name)
 		}
 	}
 
-	sort.Strings(files)
-	return files, pattern
+	sort.Slice(dirs, func(i, j int) bool {
+		if dirs[i] == "../" {
+			return true
+		}
+		if dirs[j] == "../" {
+			return false
+		}
+		return strings.ToLower(dirs[i]) < strings.ToLower(dirs[j])
+	})
+	sort.Slice(files, func(i, j int) bool {
+		return strings.ToLower(files[i]) < strings.ToLower(files[j])
+	})
+
+	var rawList []string
+	for _, d := range dirs {
+		if len(rawList) >= maxBrowserFiles {
+			break
+		}
+		rawList = append(rawList, d)
+	}
+	for _, f := range files {
+		if len(rawList) >= maxBrowserFiles {
+			break
+		}
+		rawList = append(rawList, f)
+	}
+
+	pat := filterSpec
+	for {
+		idx := strings.IndexByte(pat, ':')
+		if idx < 0 {
+			break
+		}
+		pat = pat[idx+1:]
+	}
+	if pat == "" || pat == "*.*" || pat == "*" {
+		return rawList
+	}
+
+	patBytes := []byte(pat)
+	var filtered []string
+	for _, name := range rawList {
+		if name == "../" || strings.HasSuffix(name, "/") ||
+			matchWildcard(patBytes, []byte(name)) {
+			filtered = append(filtered, name)
+		}
+	}
+	return filtered
+}
+
+func renderBrowserPrompt(
+	promptRow uint8,
+	leftPad int,
+	boxWidth int,
+	mode uint8,
+	inputBuf []byte,
+	inputPos int,
+	focusGrid bool,
+) {
+	promptTxt := "Enter filename to open:"
+	switch mode {
+	case browserModeSave, browserModeSaveBlock:
+		promptTxt = "Enter filename to save:"
+	case browserModeInsert:
+		promptTxt = "Enter filename to insert:"
+	}
+
+	scrollOff := 0
+	if inputPos >= boxWidth {
+		scrollOff = inputPos - boxWidth + 1
+	}
+
+	var boxBuilder strings.Builder
+	for i := 0; i < boxWidth; i++ {
+		idx := scrollOff + i
+		if idx < len(inputBuf) {
+			boxBuilder.WriteByte(inputBuf[idx])
+		} else {
+			boxBuilder.WriteByte(' ')
+		}
+	}
+	boxStr := boxBuilder.String()
+
+	modeHint := "]  [TAB]=Select File          "
+	if focusGrid {
+		modeHint = "]  [TAB]=Edit Name  [Enter]=OK"
+	}
+
+	halConsoleLocate(promptRow, 1)
+	halConsolePutc('~')
+	for i := 0; i < leftPad; i++ {
+		halConsolePutc(' ')
+	}
+	halConsoleSetAttr(attrInverse)
+	halConsolePuts(promptTxt)
+	halConsoleSetAttr(attrNormal)
+	halConsolePuts(" [")
+	halConsolePuts(boxStr)
+	halConsolePuts(modeHint)
+	halConsoleClearEol()
+
+	if focusGrid {
+		halConsoleSetCursorVis(0)
+	} else {
+		promptCol := leftPad + len(promptTxt) + 4 +
+			(inputPos - scrollOff)
+		halConsoleLocate(promptRow, uint8(promptCol))
+		halConsoleSetCursorVis(1)
+	}
 }
 
 func runBrowserDialog(mode uint8, defaultName string) string {
-	activeRows, activeCols := getActiveDims()
-	availRows := int(activeRows) - 1
-	if availRows < 1 {
-		availRows = 23
-	}
+	prevSplash := getIsSplashScreen()
+	setIsSplashScreen(1)
+	defer setIsSplashScreen(prevSplash)
 
-	title := "File Open"
-	promptLabel := "File to Open: "
-	switch mode {
-	case browserModeSave:
-		title = "Save File"
-		promptLabel = "Save As: "
-	case browserModeInsert:
-		title = "Insert File"
-		promptLabel = "File to Insert: "
-	case browserModeSaveBlock:
-		title = "Save Block"
-		promptLabel = "Save Block As: "
+	currentDir, err := os.Getwd()
+	if err != nil {
+		currentDir = "."
 	}
+	filterSpec := "*.*"
+	files := scanFilteredFiles(currentDir, filterSpec)
+	setBrowserTargetLine(0)
 
-	filter := "*.*"
-	inputBuf := []byte(defaultName)
+	var inputBuf []byte
+	if mode == browserModeSave {
+		gBuf.mu.Lock()
+		curName := gBuf.currentFilename
+		gBuf.mu.Unlock()
+		if curName != "" {
+			copyLen := len(curName)
+			if copyLen > maxFilenameLen-1 {
+				copyLen = maxFilenameLen - 1
+			}
+			inputBuf = []byte(curName[:copyLen])
+		}
+	}
 	inputPos := len(inputBuf)
 
+	curPage := 0
+	gridSel := 0
+	focusGrid := false
+	needFullRender := true
+
+	var savedPromptRow uint8 = 20
+	savedLeftPad := 2
+	savedBoxWidth := 20
+
+	titlePrefix := "OPEN FILE"
+	switch mode {
+	case browserModeSave:
+		titlePrefix = "SAVE FILE"
+	case browserModeSaveBlock:
+		titlePrefix = "SAVE BLOCK"
+	case browserModeInsert:
+		titlePrefix = "INSERT FILE"
+	}
+
 	for {
-		files, actPat := scanDirectory(filter)
-		_ = actPat
-
-		clearScreen()
-		halConsoleLocate(1, 1)
-		halConsolePutc('~')
-		centerTitle := fmt.Sprintf("=== %s ===", title)
-		titleCol := 2
-		if int(activeCols) > len(centerTitle) {
-			titleCol = ((int(activeCols) - len(centerTitle)) / 2) +
-				1
-		}
-		halConsoleLocate(1, uint8(titleCol))
-		halConsolePuts(centerTitle)
-		halConsoleClearEol()
-
-		fileRows := availRows - 4
-		if fileRows < 1 {
-			fileRows = 1
-		}
-		numCols := 4
-		colWidth := int(activeCols) / numCols
-		if colWidth < 18 {
-			colWidth = 18
+		activeRows, activeCols := getActiveDims()
+		ruleWidth := int(activeCols) - 2
+		if ruleWidth < 78 {
+			ruleWidth = 78
 		}
 
-		for r := 0; r < fileRows; r++ {
-			screenRow := uint8(2 + r)
-			halConsoleLocate(screenRow, 1)
+		numCols := 5
+		colWidth := 15
+		if activeCols >= 160 {
+			numCols = (ruleWidth - 2) / 20
+			if numCols > 10 {
+				numCols = 10
+			}
+			if numCols < 5 {
+				numCols = 5
+			}
+			colWidth = (ruleWidth - 2) / numCols
+		} else if activeCols >= 120 {
+			numCols = 7
+			colWidth = (ruleWidth - 2) / 7
+			if colWidth < 16 {
+				colWidth = 16
+			}
+		} else if activeCols >= 100 {
+			numCols = 5
+			colWidth = (ruleWidth - 2) / 5
+		}
+
+		gridW := numCols * colWidth
+		leftPad := 2
+		if ruleWidth > gridW {
+			leftPad = (ruleWidth - gridW) / 2
+			if leftPad < 2 {
+				leftPad = 2
+			}
+		}
+
+		maxRows := 12
+		if activeRows > 26 {
+			maxRows = int(activeRows) - 12
+		}
+		gridRows := maxRows
+		if activeRows >= 40 && maxRows < 28 {
+			gridRows = 28
+		}
+		pageItems := numCols * gridRows
+
+		totalPages := 1
+		if len(files) > 0 {
+			totalPages = (len(files) + pageItems - 1) / pageItems
+		}
+		if curPage >= totalPages {
+			curPage = totalPages - 1
+		}
+
+		promptTxt := "Enter filename to open:"
+		switch mode {
+		case browserModeSave, browserModeSaveBlock:
+			promptTxt = "Enter filename to save:"
+		case browserModeInsert:
+			promptTxt = "Enter filename to insert:"
+		}
+		boxCol := leftPad + len(promptTxt) + 4
+		availBox := int(activeCols) - (boxCol + 32)
+		boxWidth := availBox
+		if boxWidth < 20 {
+			boxWidth = 20
+		}
+		if boxWidth > 45 {
+			boxWidth = 45
+		}
+
+		doubleRule := strings.Repeat("=", ruleWidth)
+		singleRule := strings.Repeat("-", ruleWidth)
+
+		if needFullRender {
+			for r := uint8(1); r < activeRows; r++ {
+				halConsoleLocate(r, 1)
+				halConsolePutc('~')
+				halConsoleClearEol()
+			}
+
+			pageStart := curPage * pageItems
+			pageFilesCount := len(files) - pageStart
+			if pageFilesCount < 0 {
+				pageFilesCount = 0
+			}
+			if pageFilesCount > pageItems {
+				pageFilesCount = pageItems
+			}
+
+			actualGridRows := 0
+			if pageFilesCount > 0 {
+				actualGridRows =
+					(pageFilesCount + numCols - 1) / numCols
+			}
+			fileAreaRows := 2
+			if pageFilesCount > 0 {
+				fileAreaRows = actualGridRows + 1
+			}
+
+			isSave := mode == browserModeSave ||
+				mode == browserModeSaveBlock
+			promptRows := 3
+			if totalPages >= 2 {
+				promptRows++
+			}
+			if isSave {
+				promptRows++
+			}
+			bodyRows := fileAreaRows + promptRows
+			availR := int(activeRows) - (4 + bodyRows)
+			if availR < 0 {
+				availR = 0
+			}
+			topPad := availR / 2
+
+			for r := 1; r <= topPad; r++ {
+				halConsoleLocate(uint8(r), 1)
+				halConsolePutc('~')
+				halConsoleClearEol()
+			}
+
+			curRow := uint8(topPad + 1)
+			halConsoleLocate(curRow, 1)
 			halConsolePutc('~')
-			for c := 0; c < numCols; c++ {
-				idx := c*fileRows + r
-				if idx < len(files) {
-					disp := files[idx]
-					if len(disp) > colWidth-2 {
-						disp = disp[:colWidth-2]
-					}
-					x := 3 + c*colWidth
-					if x < int(activeCols) {
-						halConsoleLocate(
-							screenRow,
-							uint8(x),
-						)
-						halConsolePuts(disp)
-					}
+			halConsolePuts(doubleRule)
+			halConsoleClearEol()
+			curRow++
+
+			halConsoleLocate(curRow, 1)
+			halConsolePutc('~')
+			titleFull := fmt.Sprintf(
+				"%s (DIRECTORY - %s)",
+				titlePrefix, currentDir,
+			)
+			title := titleFull
+			if len(titleFull) > ruleWidth-4 {
+				title = titleFull[:ruleWidth-8] + "...)"
+			}
+			titleSpaces := 1
+			if int(activeCols) > len(title)+2 {
+				titleSpaces = ((int(activeCols) - len(title)) /
+					2) - 1
+				if titleSpaces < 1 {
+					titleSpaces = 1
 				}
 			}
+			for i := 0; i < titleSpaces; i++ {
+				halConsolePutc(' ')
+			}
+			halConsolePuts(title)
 			halConsoleClearEol()
+			curRow++
+
+			halConsoleLocate(curRow, 1)
+			halConsolePutc('~')
+			halConsolePuts(doubleRule)
+			halConsoleClearEol()
+			curRow++
+
+			if pageFilesCount == 0 {
+				halConsoleLocate(curRow, 1)
+				halConsolePutc('~')
+				for i := 0; i < leftPad; i++ {
+					halConsolePutc(' ')
+				}
+				halConsolePuts("[No files found in directory]")
+				halConsoleClearEol()
+				curRow++
+			} else {
+				for gr := 0; gr < actualGridRows; gr++ {
+					renderGridRow(
+						curRow,
+						leftPad,
+						pageStart,
+						pageFilesCount,
+						gr,
+						numCols,
+						colWidth,
+						files,
+						focusGrid,
+						gridSel,
+					)
+					curRow++
+				}
+			}
+
+			halConsoleLocate(curRow, 1)
+			halConsolePutc('~')
+			halConsoleClearEol()
+			curRow++
+
+			halConsoleLocate(curRow, 1)
+			halConsolePutc('~')
+			halConsolePuts(singleRule)
+			halConsoleClearEol()
+			curRow++
+
+			if totalPages >= 2 {
+				halConsoleLocate(curRow, 1)
+				halConsolePutc('~')
+				for i := 0; i < leftPad; i++ {
+					halConsolePutc(' ')
+				}
+				pageStr := fmt.Sprintf(
+					"[Page %d/%d]  <PgUp>/<PgDn>=Page",
+					curPage+1, totalPages,
+				)
+				halConsolePuts(pageStr)
+				halConsoleClearEol()
+				curRow++
+			}
+
+			if isSave {
+				halConsoleLocate(curRow, 1)
+				halConsolePutc('~')
+				for i := 0; i < leftPad; i++ {
+					halConsolePutc(' ')
+				}
+				gBuf.mu.Lock()
+				fmtVal := gBuf.fileFormat
+				gBuf.mu.Unlock()
+				fmtLbl := "CP/M"
+				if fmtVal == fmtLinux {
+					fmtLbl = "Linux"
+				}
+				guide := fmt.Sprintf(
+					"Format: [%s]   [^F]=Toggle Format",
+					fmtLbl,
+				)
+				halConsolePuts(guide)
+				halConsoleClearEol()
+				curRow++
+			}
+
+			halConsoleLocate(curRow, 1)
+			halConsolePutc('~')
+			for i := 0; i < leftPad; i++ {
+				halConsolePutc(' ')
+			}
+			halConsolePuts(
+				"[ESC]=Cancel  " +
+					"Enter [path/][pattern] to list " +
+					"(e.g. src/, *.c, *.txt)",
+			)
+			halConsoleClearEol()
+			curRow++
+
+			savedPromptRow = curRow
+			savedLeftPad = leftPad
+			savedBoxWidth = boxWidth
+
+			renderBrowserPrompt(
+				savedPromptRow,
+				savedLeftPad,
+				savedBoxWidth,
+				mode,
+				inputBuf,
+				inputPos,
+				focusGrid,
+			)
+
+			botLimit := int(activeRows)
+			for r := int(savedPromptRow) + 1; r < botLimit; r++ {
+				halConsoleLocate(uint8(r), 1)
+				halConsolePutc('~')
+				halConsoleClearEol()
+			}
+
+			renderStatusBar()
+			needFullRender = false
 		}
-
-		divRow := uint8(availRows - 2)
-		halConsoleLocate(divRow, 1)
-		halConsolePutc('~')
-		for i := 2; i < int(activeCols); i++ {
-			halConsolePutc('-')
-		}
-		halConsoleClearEol()
-
-		promptRow := uint8(availRows - 1)
-		halConsoleLocate(promptRow, 1)
-		halConsolePutc('~')
-		halConsoleLocate(promptRow, 3)
-		halConsolePuts(promptLabel)
-		dispInput := string(inputBuf)
-		halConsolePuts(dispInput)
-		halConsoleClearEol()
-
-		helpRow := uint8(availRows)
-		halConsoleLocate(helpRow, 1)
-		halConsolePutc('~')
-		helpStr := "[Enter] Select/Filter  [ESC] Cancel"
-		halConsoleLocate(helpRow, 3)
-		halConsolePuts(helpStr)
-		halConsoleClearEol()
-
-		renderStatusBar()
-
-		cursorX := 3 + len(promptLabel) + inputPos
-		if cursorX > int(activeCols) {
-			cursorX = int(activeCols)
-		}
-		halConsoleLocate(promptRow, uint8(cursorX))
-		halConsoleSetCursorVis(1)
-		halConsoleFlush()
 
 		k := halKeyboardWaitKey()
-		switch k {
-		case keyEnter:
-			halConsoleSetCursorVis(0)
-			trimmed := strings.TrimSpace(string(inputBuf))
-			if trimmed == "" {
-				return ""
+		if k == 0 {
+			continue
+		}
+
+		if k == keyEsc {
+			halConsoleSetCursorVis(1)
+			return ""
+		}
+
+		isSave := mode == browserModeSave ||
+			mode == browserModeSaveBlock
+		if isSave && k == keyCtrlF {
+			gBuf.mu.Lock()
+			if gBuf.fileFormat == fmtCPM {
+				gBuf.fileFormat = fmtLinux
+			} else {
+				gBuf.fileFormat = fmtCPM
 			}
-			if isFilterSpec(trimmed) {
-				filter = trimmed
-				inputBuf = nil
-				inputPos = 0
+			gBuf.mu.Unlock()
+			needFullRender = true
+			continue
+		}
+
+		if k == keyPgUp || k == keyCtrlU {
+			if curPage > 0 {
+				curPage--
+				gridSel = curPage * pageItems
+				needFullRender = true
+			}
+			continue
+		}
+		if k == keyPgDn || k == keyCtrlV {
+			if curPage+1 < totalPages {
+				curPage++
+				gridSel = curPage * pageItems
+				needFullRender = true
+			}
+			continue
+		}
+
+		if k == keyTab {
+			if len(files) > 0 {
+				focusGrid = !focusGrid
+				if focusGrid {
+					inputBuf = []byte(files[gridSel])
+					inputPos = len(inputBuf)
+				}
+				needFullRender = true
+			}
+			continue
+		}
+
+		if focusGrid {
+			prevSel := gridSel
+			if k == keyLeft {
+				if gridSel > 0 {
+					gridSel--
+				}
+				curPage = gridSel / pageItems
+				needFullRender = true
+			} else if k == keyRight {
+				if gridSel+1 < len(files) {
+					gridSel++
+				}
+				curPage = gridSel / pageItems
+				needFullRender = true
+			} else if k == keyUp {
+				if gridSel >= numCols {
+					gridSel -= numCols
+				}
+				curPage = gridSel / pageItems
+				needFullRender = true
+			} else if k == keyDown {
+				if gridSel+numCols < len(files) {
+					gridSel += numCols
+				}
+				curPage = gridSel / pageItems
+				needFullRender = true
+			}
+
+			if gridSel != prevSel && gridSel < len(files) {
+				inputBuf = []byte(files[gridSel])
+				inputPos = len(inputBuf)
+			}
+
+			if k == keyEnter {
+				selected := files[gridSel]
+				if strings.HasSuffix(selected, "/") {
+					targetPath := ".."
+					if selected != "../" {
+						targetPath = strings.TrimSuffix(
+							selected, "/",
+						)
+					}
+					nextDir := doChdir(targetPath)
+					if nextDir != "" {
+						currentDir = nextDir
+					}
+					files = scanFilteredFiles(
+						currentDir, filterSpec,
+					)
+					curPage = 0
+					gridSel = 0
+					inputBuf = nil
+					if len(files) > 0 {
+						inputBuf = []byte(files[0])
+						inputPos = len(inputBuf)
+					} else {
+						inputPos = 0
+					}
+					needFullRender = true
+					continue
+				}
+
+				if isSave {
+					_, err := os.Stat(selected)
+					if err == nil {
+						ow := modalConfirmOverwrite(
+							selected,
+						)
+						if ow != modalResYes {
+							needFullRender = true
+							continue
+						}
+					}
+				}
+				halConsoleSetCursorVis(1)
+				return selected
+			} else if k >= 32 && k <= 126 {
+				focusGrid = false
+				if len(inputBuf)+1 < maxFilenameLen {
+					tailPart := append(
+						[]byte{k},
+						inputBuf[inputPos:]...,
+					)
+					inputBuf = append(
+						inputBuf[:inputPos],
+						tailPart...,
+					)
+					inputPos++
+				}
+				needFullRender = true
+			} else if k == keyBs {
+				focusGrid = false
+				if inputPos > 0 {
+					inputBuf = append(
+						inputBuf[:inputPos-1],
+						inputBuf[inputPos:]...,
+					)
+					inputPos--
+				}
+				needFullRender = true
+			}
+			continue
+		}
+
+		if k == keyEnter {
+			if len(inputBuf) == 0 {
 				continue
 			}
-			fname, line := splitFilenameAndLine(trimmed)
-			if line > 0 {
-				setBrowserTargetLine(line)
+			entered := string(inputBuf)
+			setBrowserTargetLine(0)
+
+			if mode == browserModeOpen {
+				baseName, tgtLine := splitFilenameAndLine(
+					entered,
+				)
+				if tgtLine > 0 {
+					entered = baseName
+					setBrowserTargetLine(tgtLine)
+				}
 			}
-			isSaveMode := mode == browserModeSave ||
-				mode == browserModeSaveBlock
-			if isSaveMode {
-				if _, err := os.Stat(fname); err == nil {
-					res := modalConfirmOverwrite(fname)
-					if res != modalResYes {
+
+			if isFilterSpec(entered) {
+				filterSpec = entered
+				files = scanFilteredFiles(
+					currentDir, filterSpec,
+				)
+				curPage = 0
+				gridSel = 0
+				inputBuf = nil
+				inputPos = 0
+				needFullRender = true
+				continue
+			}
+
+			isDir := false
+			if strings.HasSuffix(entered, "/") ||
+				entered == ".." {
+				isDir = true
+			} else if fi, err := os.Stat(entered); err == nil &&
+				fi.IsDir() {
+				isDir = true
+			}
+
+			if isDir {
+				targetPath := ".."
+				if entered != "../" && entered != ".." {
+					targetPath = strings.TrimSuffix(
+						entered, "/",
+					)
+				}
+				nextDir := doChdir(targetPath)
+				if nextDir != "" {
+					currentDir = nextDir
+				}
+				files = scanFilteredFiles(
+					currentDir, filterSpec,
+				)
+				curPage = 0
+				gridSel = 0
+				inputBuf = nil
+				inputPos = 0
+				needFullRender = true
+				continue
+			}
+
+			if mode == browserModeOpen ||
+				mode == browserModeInsert {
+				resolved := caseInsensitiveResolve(entered)
+				if _, err := os.Stat(resolved); err != nil {
+					modalFileNotFound(entered)
+					needFullRender = true
+					continue
+				}
+			} else if isSave {
+				if _, err := os.Stat(entered); err == nil {
+					ow := modalConfirmOverwrite(entered)
+					if ow != modalResYes {
+						needFullRender = true
 						continue
 					}
 				}
 			}
-			return fname
-		case keyEsc, keyCtrlU:
-			halConsoleSetCursorVis(0)
-			return ""
-		case keyBs:
+			halConsoleSetCursorVis(1)
+			return entered
+		}
+
+		promptChanged := false
+
+		if k == keyLeft {
+			if inputPos > 0 {
+				inputPos--
+				promptChanged = true
+			}
+		} else if k == keyRight {
+			if inputPos < len(inputBuf) {
+				inputPos++
+				promptChanged = true
+			}
+		} else if k == keyHome || k == keyCtrlA {
+			inputPos = 0
+			promptChanged = true
+		} else if k == keyEnd || k == keyCtrlE {
+			inputPos = len(inputBuf)
+			promptChanged = true
+		} else if k == keyUp || k == keyDown {
+			if len(files) > 0 {
+				focusGrid = true
+				needFullRender = true
+			}
+		} else if k == keyBs {
 			if inputPos > 0 {
 				inputBuf = append(
 					inputBuf[:inputPos-1],
 					inputBuf[inputPos:]...,
 				)
 				inputPos--
+				promptChanged = true
 			}
-		case keyDel:
+		} else if k == keyDel {
 			if inputPos < len(inputBuf) {
 				inputBuf = append(
 					inputBuf[:inputPos],
 					inputBuf[inputPos+1:]...,
 				)
+				promptChanged = true
 			}
-		case keyLeft:
-			if inputPos > 0 {
-				inputPos--
-			}
-		case keyRight:
-			if inputPos < len(inputBuf) {
-				inputPos++
-			}
-		case keyHome, keyCtrlA:
-			inputPos = 0
-		case keyEnd, keyCtrlE:
-			inputPos = len(inputBuf)
-		default:
-			if k >= 32 && k <= 126 &&
-				len(inputBuf) < maxFilenameLen {
+		} else if k >= 32 && k <= 126 {
+			if len(inputBuf)+1 < maxFilenameLen {
+				tailPart := append(
+					[]byte{k},
+					inputBuf[inputPos:]...,
+				)
 				inputBuf = append(
 					inputBuf[:inputPos],
-					append([]byte{k},
-						inputBuf[inputPos:]...)...,
+					tailPart...,
 				)
 				inputPos++
+				promptChanged = true
 			}
+		}
+
+		if promptChanged && !needFullRender {
+			renderBrowserPrompt(
+				savedPromptRow,
+				savedLeftPad,
+				savedBoxWidth,
+				mode,
+				inputBuf,
+				inputPos,
+				focusGrid,
+			)
 		}
 	}
 }
