@@ -42,6 +42,7 @@ VFS_CMD_READ_CHUNK	EQU	6
 VFS_CMD_CLOSE_FILE	EQU	7
 VFS_CMD_GET_DEF_UNIT	EQU	8
 VFS_CMD_SET_DEF_UNIT	EQU	9
+VFS_CMD_WRITE_CHUNK	EQU	10
 
 ;------------------------------------------------------------------------------
 ; VFS Status Codes

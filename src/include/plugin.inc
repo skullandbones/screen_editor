@@ -79,6 +79,15 @@ HOST_API_OFF_LOAD_CFG	EQU	70	; JP to HOST_LOAD_PLUGIN_CFG
 HOST_API_OFF_RENDER_STAT EQU	73	; JP to RENDER_STATUS_BAR
 HOST_API_OFF_HIDE_CUR	EQU	76	; JP to TERM_HIDE_CURSOR
 HOST_API_OFF_SHOW_CUR	EQU	79	; JP to TERM_SHOW_CURSOR
+HOST_API_OFF_WORK_FCB	EQU	89	; Pointer to WORK_FCB (36 bytes)
+HOST_API_OFF_BDOS	EQU	91	; JP to TRAMP_BDOS (C=func, DE=param)
+HOST_API_OFF_BDOS_DMA	EQU	94	; Ptr to Common RAM DMA buffer (128B)
+HOST_API_OFF_BDOS_FCB	EQU	96	; Pointer to Common RAM FCB (36B)
+HOST_API_OFF_SAVE_UI	EQU	98	; JP TRAMP_SAVE_PLUGIN_UI (DE=prefill)
+HOST_API_OFF_VFS_EXEC	EQU	101	; JP TRAMP_VFS_EXEC (DE=req packet)
+HOST_API_OFF_DOC_IS_FAT	EQU	104	; Pointer to DOC_IS_FAT (1 byte)
+HOST_API_OFF_FAT_UNIT	EQU	106	; Pointer to FAT_DOC_UNIT (1 byte)
+HOST_API_OFF_FAT_PATH	EQU	108	; Pointer to FAT_DOC_PATH (128 bytes)
 
 ;------------------------------------------------------------------------------
 ; Plugin Subsystem Function Entry Points & Register Contracts
