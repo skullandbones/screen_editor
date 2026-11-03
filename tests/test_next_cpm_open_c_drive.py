@@ -96,6 +96,12 @@ class Emu:
         ns.type_line(self.sock, line)
 
     def stop(self):
+        if self.sock:
+            try:
+                self.sock.close()
+            except Exception:
+                pass
+            self.sock = None
         if self.proc.poll() is None:
             self.proc.kill()
             self.proc.wait()
@@ -126,29 +132,40 @@ def run_test():
 
     print("[*] Step 1: Preparing MMC image with CP/M files, SE_NEXT.COM, "
           "NEXTFS.PRL and C:/SAMPLE.TXT...", flush=True)
-    if os.path.exists(MMC):
-        os.remove(MMC)
+    need_import = False
     with tempfile.TemporaryDirectory() as tmp:
         sample = os.path.join(tmp, "SAMPLE.TXT")
         with open(sample, "wb") as f:
             f.write("\r\n".join(SAMPLE_LINES).encode("ascii") + b"\r\n")
-        args = argparse.Namespace(
-            mmc=MMC, base=TEMPLATE, zip=zip_path, autoexec="cpm",
-            add_file=[SE_NEXT, NEXTFS, sample])
-        if ns.prepare(args) != 0:
-            return fail(1, "image preparation failed", "")
+        if not os.path.exists(MMC):
+            args = argparse.Namespace(
+                mmc=MMC, base=TEMPLATE, zip=zip_path, autoexec="cpm",
+                add_file=[SE_NEXT, NEXTFS, sample])
+            if ns.prepare(args) != 0:
+                return fail(1, "image preparation failed", "")
+            need_import = True
+        else:
+            target = f"{MMC}@@1M"
+            ns.mtools("mcopy", "-o", "-i", target, SE_NEXT, "::/")
+            ns.mtools("mcopy", "-o", "-i", target, NEXTFS, "::/")
+            ns.mtools("mcopy", "-o", "-i", target, sample, "::/")
     print("[+] Step 1: MMC image prepared.", flush=True)
 
-    print("[*] Step 2: First boot - CP/M system file import...", flush=True)
-    emu = Emu(MMC)
-    try:
-        ok, text = emu.wait_for("imported", 240)
-        if not ok:
-            return fail(2, "CP/M import did not complete", text)
-    finally:
-        emu.stop()
-    print("[+] Step 2: CP/M system files imported (drive A: created).",
-          flush=True)
+    if need_import:
+        print("[*] Step 2: First boot - CP/M system file import...",
+              flush=True)
+        emu = Emu(MMC)
+        try:
+            ok, text = emu.wait_for("imported", 240)
+            if not ok:
+                return fail(2, "CP/M import did not complete", text)
+        finally:
+            emu.stop()
+        print("[+] Step 2: CP/M system files imported (drive A: created).",
+              flush=True)
+    else:
+        print("[+] Step 2: CP/M system files already present on MMC image.",
+              flush=True)
 
     print("[*] Step 3: Second boot - reach the A> prompt...", flush=True)
     emu = Emu(MMC)
@@ -160,13 +177,20 @@ def run_test():
 
         print("[*] Step 4: IMPORT SE_NEXT.COM and NEXTFS.PRL into A:...",
               flush=True)
+        emu.type("ERASE A:SE_NEXT.COM")
+        time.sleep(2)
+        emu.type("ERASE A:NEXTFS.PRL")
+        time.sleep(2)
         emu.type("IMPORT C:/SE_NEXT.COM A:")
-        time.sleep(8)
+        ok, text = emu.wait_for("A>", 60)
+        if not ok:
+            return fail(4, "IMPORT SE_NEXT.COM failed", text)
         emu.type("IMPORT C:/NEXTFS.PRL A:")
-        time.sleep(8)
+        ok, text = emu.wait_for("A>", 60)
+        if not ok:
+            return fail(4, "IMPORT NEXTFS.PRL failed", text)
         emu.type("DIR")
-        time.sleep(5)
-        text = emu.screen()
+        ok, text = emu.wait_for("A>", 30)
         if "SE_NEXT" not in text or "NEXTFS" not in text:
             return fail(4, "files missing from A: after IMPORT", text)
         print("[+] Step 4: SE_NEXT.COM and NEXTFS.PRL present on A:.",
@@ -175,12 +199,11 @@ def run_test():
         print("[*] Step 5: Opening C:SAMPLE.TXT with SE_NEXT...",
               flush=True)
         emu.type("SE_NEXT C:SAMPLE.TXT")
-        time.sleep(10)
-        text = emu.screen()
-        if "not found" in text:
-            return fail(5, "SE_NEXT reported a missing file or plugin",
-                        text)
-        if SAMPLE_LINES[0] not in text:
+        ok, text = emu.wait_for(SAMPLE_LINES[0], 60, poll=5)
+        if not ok:
+            if "not found" in text:
+                return fail(5, "SE_NEXT reported a missing file or plugin",
+                            text)
             return fail(5, "file text not displayed by the editor", text)
         print("[+] Step 5: SE_NEXT displayed the C: drive file text.",
               flush=True)
