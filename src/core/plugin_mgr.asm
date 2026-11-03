@@ -580,6 +580,18 @@ LPBN_OPEN_OK:
 	OR A
 	JP NZ,LPBN_READ_ERR
 
+	; Verify Plugin ABI Version at offset 1Eh (LINE_STORAGE + 4096 + 30)
+	; If 0, plugin was built for baseline ABI (compatible).
+	; If non-zero, plugin ABI version must not exceed Host version (0117H).
+	LD HL,(LINE_STORAGE + 4096 + 30)
+	LD A,H
+	OR L
+	JR Z,LPBN_ABI_OK
+	LD DE,0118H			; Supported host ABI version (0117H) + 1
+	CALL CMP_HL_DE
+	JP NC,LPBN_ABI_ERR
+LPBN_ABI_OK:
+
 	; Parse Capabilities & Size Class from Header
 	; Capabilities word at offset 1Ch (LINE_STORAGE + 4096 + 28)
 	LD A,(LINE_STORAGE + 4096 + 28)
@@ -877,22 +889,8 @@ LPBN_SECTORS_DONE:
 	AND 07H
 	ADD A,C
 	ADD A,NEXT_FAR_RAM_BASE_PAGE
-	DI
-	CALL NEXT_MAP_SLOT1_PAGE_A
-
-	; Relocate payload at 2100H with bias 0x60 (to run at 6100H in Slot 3)
-	LD A,060H
-	LD (RELOC_BIAS),A
-	LD HL,02100H				; HL = payload start in Slot 1
-	LD DE,(LINE_STORAGE + 4096 + 1)		; DE = PROG_SIZE
-	LD B,D
-	LD C,E					; BC = PROG_SIZE
-	EX DE,HL
-	ADD HL,BC			; HL = 2100H + PROG_SIZE (bitmap)
-	EX DE,HL			; DE = bitmap, HL = payload (2100H)
-	CALL RELOCATE_PRL_LOOP
-
-	CALL NEXT_RESTORE_SLOT1_PAGE9
+	LD BC,(LINE_STORAGE + 4096 + 1)		; BC = PROG_SIZE
+	CALL NEXT_RELOCATE_FAR_PRL
 LPBN_NO_FAR_RELOC:
 	ENDIF
 	; Files opened read-only must not be closed via BDOS 16; doing so
@@ -927,6 +925,11 @@ LPBN_TOO_LARGE:
 
 LPBN_ALLOC_FAIL:
 	LD A,4
+	JR LPBN_CLEANUP_FAIL
+
+LPBN_ABI_ERR:
+	LD A,5
+	JR LPBN_CLEANUP_FAIL
 
 LPBN_CLEANUP_FAIL:
 	PUSH AF
@@ -1052,6 +1055,15 @@ RSM_SAVE_MODE:
 
 	; +28: File type ('P' = PRL, 'O' = OVL)
 	LD A,(PLUGIN_FCB+9)
+	LD (DE),A
+	INC DE
+
+	; +29..+30: Plugin ABI Version (word)
+	LD HL,(LINE_STORAGE + 4096 + 30)
+	LD A,L
+	LD (DE),A
+	INC DE
+	LD A,H
 	LD (DE),A
 
 	POP HL

@@ -33,7 +33,6 @@ PLUGIN_ACTION_INDEX:	DB	0
 PLUGIN_IS_FAR_EXEC:	DB	0
 PLUGIN_RET_CODE:	DB	0
 PLUGIN_STATUS_MSG_PTR:	DW	0
-PLUGIN_POPUP_MSG_BUF	EQU	FNF_POPUP_MSG1
 PLUGIN_ORIG_USER:	DB	0
 PLUGIN_USER_AREA:	DB	0
 PLUGIN_FCB:		DS	36
@@ -774,6 +773,7 @@ TRAMP_SHOW_CURSOR:
 ;   Passes AF, BC, DE, HL cleanly through to NextZXOS.
 ;------------------------------------------------------------------------------
 TRAMP_NEXTCPM_USERF:
+	EI
 	EXX
 	EX AF,AF'
 	LD C,1
@@ -804,6 +804,7 @@ TNU_NO_MAP:
 	POP DE
 	POP BC
 	POP AF
+	EI
 	RET
 
 ;------------------------------------------------------------------------------
@@ -843,13 +844,16 @@ NEXT_BNKCALL:
 	; Pass IX = PLUGIN_HOST_API, IY = PLUGIN_HOST_API
 	PUSH IY
 	POP IX
+	EI
 	CALL CALL_HL_IN_SLOT3
 
 	; Preserve return AF from plugin routine
+	DI
 	PUSH AF
 	XOR A
 	LD (NEXT_CURRENT_SLOT3_FAR_PAGE),A
 	CALL NEXT_RESTORE_SLOT3_PAGE11
+	EI
 	POP AF
 	RET
 
