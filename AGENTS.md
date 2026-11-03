@@ -343,6 +343,35 @@ How:
       - Keeps conversation logs concise, factual, and free of anthropomorphic
         affectations or subjective framing.
 
+12. **Specification Fidelity & Ambiguity Resolution (MANDATORY)**:
+    * **Prohibition of Guessing & Improvised Assumptions**:
+      - Agents must NEVER guess, assume, or improvise implementation details
+        when working from specification documents (e.g. `docs/UI_UX_DESIGN.md`,
+        `docs/ARCHITECTURE.md`, `plugins/PLUGIN_ABI.md`, or test requirements).
+      - Implementing unverified assumptions introduces cross-port divergence,
+        violates memory or platform constraints, and creates technical debt.
+    * **Mandatory Clarification Gate**:
+      - Whenever a specification is silent, incomplete, ambiguous, or contains
+        conflicting requirements, agents MUST pause implementation and request
+        explicit clarification from the user before writing or modifying code.
+      - Examples requiring clarification include:
+        * Missing error-handling policies or recovery behaviors.
+        * Unspecified boundary limits, buffer sizes, or overflow semantics.
+        * Ambiguous keyboard shortcuts, screen layouts, or prompt phrasing.
+        * Unclear register conventions, calling contracts, or ABI definitions.
+        * Conflicting statements across different specification documents.
+    * **Structured Inquiry Standards**:
+      - Clarification requests must be concise, concrete, and actionable:
+        1. Pinpoint the exact ambiguity, conflict, or omitted detail.
+        2. Identify the affected files, routines, or subsystem components.
+        3. Explain the technical trade-offs or architectural implications.
+        4. Present viable options (e.g. Option A vs. Option B) to assist
+           decision-making.
+    * **Specification Update Upon Clarification**:
+      - Once the user resolves an ambiguity, agents must immediately update
+        the authoritative specification document to record the clarification,
+        ensuring all other agent workspaces remain aligned.
+
 ---
 
 ## 3. Prohibited Linux Commands (STRICTLY FORBIDDEN)
