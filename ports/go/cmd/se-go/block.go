@@ -602,7 +602,8 @@ func doBlockMenuPopup() {
 			}
 			return
 		}
-		if k == keyCtrlX || k == 'x' || k == 'X' || k == 'm' || k == 'M' {
+		if k == keyCtrlX || k == 'x' || k == 'X' ||
+			k == 'm' || k == 'M' {
 			halConsoleSetCursorVis(1)
 			if mode == blockModeSelecting {
 				solidifyBlock()
@@ -625,7 +626,8 @@ func doBlockMenuPopup() {
 				solidifyBlock()
 			}
 			if getBlockMode() != blockModeOff {
-				if fname := uiBrowserSaveBlockDialog(); fname != "" {
+				fname := uiBrowserSaveBlockDialog()
+				if fname != "" {
 					cr, _ := getCurPos()
 					packLine(cr)
 					blockSaveToFile(fname)

@@ -776,7 +776,8 @@ func editorHandleKey(k uint8) {
 				solidifyBlock()
 			}
 			if getBlockMode() != blockModeOff {
-				if fname := uiBrowserSaveBlockDialog(); fname != "" {
+				fname := uiBrowserSaveBlockDialog()
+				if fname != "" {
 					cr, _ := getCurPos()
 					packLine(cr)
 					if blockSaveToFile(fname) == 0 {
