@@ -521,29 +521,29 @@ package body Se_Ui_Render is
                  (if Se_Config.G_Config.Lines_Mode /= 0
                   then "Max Lines     : [32,768 lines]"
                   else "Max Lines     : [16,384 lines]");
-               Raw_List : constant array (1 .. 22) of String (1 .. 45) :=
-                 ("           SE - Screen Editor                ",
-                  "                                             ",
-                  "  type   [E]  or  [Enter] to edit            ",
-                  "  type   [N]              to new file        ",
-                  "  type   [O]  or  [^O]    to open file       ",
-                  "  type   [S]  or  [^S]    to save file       ",
-                  "  type   [W]  or  [^W]    to close file      ",
-                  "  type   [L]  or  [^L]    to goto line       ",
-                  "  type   [A]              for about          ",
-                  "  type   [M]              for memory info    ",
-                  "  type   [P]              for plugins        ",
-                  "  type   [^P]             for context menu   ",
-                  "  type   [C]              to configure       ",
-                  "  type   [1]              set 80x24          ",
-                  "  type   [2]              set 120x40         ",
-                  "  type   [3]              set native         ",
-                  "  type   [Q]  or  [^Q]    to exit            ",
-                  "                                             ",
-                  Pad_Right (Scr_L, 45),
-                  "RAM Drive     : [None Detected]              ",
-                  "Plugin System : [Builtin]                    ",
-                  Pad_Right (Lin_L, 45));
+               Raw_List : constant array (1 .. 22) of String (1 .. 50) :=
+                 ("           SE - Screen Editor                     ",
+                  "                                                  ",
+                  "  type   [E]  or  [Enter] to edit                 ",
+                  "  type   [N]              to new file             ",
+                  "  type   [O]  or  [^O]    to open file            ",
+                  "  type   [S]  or  [^S]    to save file            ",
+                  "  type   [W]  or  [^W]    to close file           ",
+                  "  type   [L]  or  [^L]    to goto line            ",
+                  "  type   [A]              for about               ",
+                  "  type   [M]              for memory info         ",
+                  "  type   [P]              for plugins             ",
+                  "  type   [^P]             for context plugin menu ",
+                  "  type   [C]              to configure            ",
+                  "  type   [1]              set 80x24               ",
+                  "  type   [2]              set 120x40              ",
+                  "  type   [3]              set native              ",
+                  "  type   [Q]  or  [^Q]    to exit                 ",
+                  "                                                  ",
+                  Pad_Right (Scr_L, 50),
+                  Pad_Right ("RAM Drive     : [None Detected]", 50),
+                  Pad_Right ("Plugin System : [Builtin]", 50),
+                  Pad_Right (Lin_L, 50));
             begin
                for I in 1 .. 22 loop
                   S_Lines (I) := (others => ' ');
