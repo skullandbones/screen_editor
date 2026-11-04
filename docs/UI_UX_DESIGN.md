@@ -906,7 +906,7 @@ content blocks rather than top-aligned text.
      hint.
    - Directory highlight bar navigation via `TAB` (`[TAB]=Select File` <->
      `[TAB]=Edit Name  [Enter]=OK`). When the highlight bar is active,
-     pressing `<Del>` or `<Ctrl+D>` initiates safe file deletion via the
+     pressing `'d'` (`'D'`) or `<Del>` initiates safe file deletion via the
      Tier 2 confirmation modal (Section 7.9).
    - Single-Page vs. Multi-Page Invariant:
      - When `total_pages <= 1` (single-page mode), the pagination footer row
@@ -1132,17 +1132,18 @@ content blocks rather than top-aligned text.
        bar, restores the hardware cursor at the end of the filename in the
        text box (`TERM_SHOW_CURSOR`), and returns control to the filename text
        box so the user can continue editing the filename.
-     - In-Browser File Deletion Protocol (`<Del>` / `<Ctrl+D>`):
+     - In-Browser File Deletion Protocol (`'d'` / `<Del>`):
        1. Context & Gating: When the directory listing highlight bar is active
-          (`focus_grid == TRUE`), pressing `<Del>` (`0x7F`, `\x1b[3~`) or
-          `<Ctrl+D>` (`0x04`) initiates file deletion for the currently
-          highlighted entry. File deletion is strictly prohibited and ignored
-          when highlighting directory traversal entries (`../` or entries
-          ending with `/`).
-       2. Input Box Isolation: When the filename input box is focused, `<Del>`
-          and `<Ctrl+D>` retain their standard text-editing semantics (forward
-          character deletion within `[...]`), preventing accidental file
-          destruction during typing.
+          (`focus_grid == TRUE`), pressing `'d'` (`'D'`) or `<Del>` (`0x7F`,
+          `\x1b[3~`) initiates file deletion for the currently highlighted
+          entry (`Ctrl+D` is not used in grid highlight mode). File deletion
+          is strictly prohibited and ignored when highlighting directory
+          traversal entries (`../` or entries ending with `/`).
+       2. Input Box Isolation: When the filename input box is focused, typing
+          `d` inserts the character into the filename buffer, and `<Del>` or
+          `<Ctrl+D>` retains forward character deletion within `[...]`. File
+          deletion is strictly gated to grid highlight mode, preventing
+          accidental file destruction while typing.
        3. Confirmation Modal (Archetype B): To safeguard against unintended
           data loss, deletion is never performed immediately. A centered 50x7
           Tier 2 Archetype B confirmation modal pops up:
@@ -1171,9 +1172,9 @@ content blocks rather than top-aligned text.
             the filesystem, dismissing the modal and restoring the browser grid
             and highlight bar intact.
        5. Visual Mode Hint: When the highlight bar is active, the prompt mode
-          hint displays `[TAB]=Edit  [Del]=Delete  [Enter]=OK` (or
+          hint displays `[TAB]=Edit  [d]=Delete  [Enter]=OK` (or
           `[TAB]=Edit Name  [Enter]=OK` in compact 80-column viewports where
-          `[Del]=Delete File` is documented on the action footer).
+          `[d]=Delete File` is documented on the action footer).
 
 10. Workspace Prompt Input & Keystroke Rendering Discipline (SE.COM Parity):
     When entering filenames, paths, or drive specs in Tier 1 directory browsers
@@ -1636,7 +1637,7 @@ or display notifications.
      |          [Y]es             [N]o (Cancel)         |
      +--------------------------------------------------+
      ```
-     - Displays upon pressing `<Del>` or `<Ctrl+D>` with the directory
+     - Displays upon pressing `'d'` (`'D'`) or `<Del>` with the directory
        highlight bar focused on a regular file in a Tier 1 browser.
      - Confirmed via `Y`/`y`, cancelled via `N`/`n` or `ESC`.
 
@@ -1965,8 +1966,9 @@ or display notifications.
        text left without moving the cursor index; blocked at end of input text.
      - Tier 1 Directory Grid Highlight Context (Section 7.9): When the
        directory highlight bar is active (`focus_grid == TRUE`), pressing
-       `Delete` or `Ctrl+D` initiates the Tier 2 Archetype B Delete File
-       confirmation dialog for the highlighted file.
+       `Delete` (or `'d'` / `'D'`) initiates the Tier 2 Archetype B Delete
+       File confirmation dialog for the highlighted file (`Ctrl+D` is not
+       used for file deletion in grid highlight mode).
      - Tier 2 Modal Input Dialogs (Archetype C, Section 8.3): `Delete` (`0x7F`)
        acts as Backspace, erasing the character preceding the cursor in the
        linear input buffer.
