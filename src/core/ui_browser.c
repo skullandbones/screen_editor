@@ -1106,11 +1106,11 @@ static int ui_browser_workspace(int mode, char *selected_filename,
     ui_browser_refresh_directory(NULL);
 
 #ifdef __CPM__
-    s_num_cols = (g_active_cols >= 120) ? 7 : 5;
-    s_col_width = (g_active_cols >= 120) ? 16 : 15;
-    s_left_pad = (g_active_cols >= 120) ? 3 : 2;
-    s_files_per_page = (int)s_num_cols * ((g_active_rows >= 40) ? 28 : 12);
-    s_rule_width = (uint8_t)(g_active_cols - 2);
+    s_num_cols = 5;
+    s_col_width = 15;
+    s_left_pad = 2;
+    s_files_per_page = 60;
+    s_rule_width = 78;
     s_box_col = (uint8_t)(s_left_pad + strlen(prompt_txt) + 4);
 #else
     s_rule_width = (uint8_t)(g_active_cols - 2);
