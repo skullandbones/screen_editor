@@ -60,7 +60,9 @@
          (progn
            (editor-init)
            (when file-path
-             (file-load file-path)
+             (let ((res (file-load file-path)))
+               (when (/= res 0)
+                 (setf *current-filename* file-path)))
              (when (and target-line (> target-line 0))
                (editor-jump-to-line target-line))
              (setf *is-splash-screen* 0)

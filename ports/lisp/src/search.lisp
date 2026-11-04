@@ -158,84 +158,206 @@
                    (draw-search-input-chars (+ top 4) col buf
                                             cursor-pos flen)))))))))))
 
+(defun jump-and-highlight-match (m-row m-col qlen)
+  (multiple-value-bind (ar ac text-rows) (get-active-dims-with-text)
+    (declare (ignore ar ac))
+    (pack-line *cur-row*)
+    (setf *cur-row* m-row
+          *cur-col* (+ m-col qlen))
+    (when (or (< *cur-row* *view-top-row*)
+              (>= *cur-row* (+ *view-top-row* text-rows)))
+      (let ((half (floor text-rows 2)))
+        (setf *view-top-row* (max 0 (- *cur-row* half)))))
+    (unpack-line *cur-row*)
+    (set-block-bounds +block-mode-solidified+ m-row m-col m-row (+ m-col qlen))
+    (let ((vis (calc-visual-col)))
+      (setf *target-vis-col* vis))
+    (update-horizontal-pan)))
+
 (defun do-ctrl-f-find ()
-  (multiple-value-bind (query ok) (prompt-search-box *search-query* nil)
-    (when (and ok (> (length query) 0))
-      (setf *search-query* query)
-      (multiple-value-bind (row col found)
-          (find-next-from *cur-row* (1+ *cur-col*) query)
-        (if found
-            (progn
-              (pack-line *cur-row*)
-              (setf *cur-row* row
-                    *cur-col* col)
-              (unpack-line *cur-row*)
-              (let ((vis (calc-visual-col)))
-                (setf *target-vis-col* vis))
-              (update-horizontal-pan)
-              (setf *search-had-previous-match* t)
-              (render-all-lines))
-            (progn
-              (render-all-lines)
-              (modal-alert "Pattern Not Found"
-                           "Pattern not found in document" "")))))))
+  (let* ((sel (or (get-selected-text) ""))
+         (prefill (if (> (length sel) 28) (subseq sel 0 28) sel)))
+    (multiple-value-bind (entered ok) (prompt-search-box prefill nil)
+      (unless ok
+        (return-from do-ctrl-f-find nil))
+      (let ((query (if (zerop (length entered))
+                       (if (> (length prefill) 0)
+                           prefill
+                           *search-query*)
+                       (progn
+                         (setf *search-query* entered
+                               *search-had-previous-match* nil)
+                         entered))))
+        (when (zerop (length query))
+          (render-all-lines)
+          (return-from do-ctrl-f-find nil))
+        (setf *search-query* query)
+        (pack-line *cur-row*)
+        (let ((start-col (if (/= *block-mode* +block-mode-off+)
+                             (multiple-value-bind (sr sc er ec)
+                                 (get-norm-bounds)
+                               (declare (ignore sr er ec))
+                               sc)
+                             *cur-col*)))
+          (multiple-value-bind (row col found)
+              (find-next-from *cur-row* start-col query)
+            (if found
+                (progn
+                  (setf *search-had-previous-match* t)
+                  (jump-and-highlight-match row col (length query))
+                  (render-all-lines)
+                  t)
+                (if *search-had-previous-match*
+                    (progn
+                      (render-all-lines)
+                      (modal-alert "Search Completed" "Search completed." "")
+                      nil)
+                    (progn
+                      (cancel-block)
+                      (render-all-lines)
+                      (modal-alert "Pattern Not Found"
+                                   "Pattern not found." "")
+                      nil)))))))))
 
 (defun do-ctrl-n-next ()
   (when (zerop (length *search-query*))
-    (do-ctrl-f-find)
-    (return-from do-ctrl-n-next nil))
-  (multiple-value-bind (row col found)
-      (find-next-from *cur-row* (1+ *cur-col*) *search-query*)
-    (if found
-        (progn
-          (pack-line *cur-row*)
-          (setf *cur-row* row
-                *cur-col* col)
-          (unpack-line *cur-row*)
-          (let ((vis (calc-visual-col)))
-            (setf *target-vis-col* vis))
-          (update-horizontal-pan)
-          (setf *search-had-previous-match* t)
-          (render-all-lines))
-        (modal-alert "Pattern Not Found"
-                     "Pattern not found in document" ""))))
+    (return-from do-ctrl-n-next (do-ctrl-f-find)))
+  (pack-line *cur-row*)
+  (let ((search-c (if (/= *block-mode* +block-mode-off+)
+                      *cur-col*
+                      (1+ *cur-col*))))
+    (multiple-value-bind (row col found)
+        (find-next-from *cur-row* search-c *search-query*)
+      (if found
+          (progn
+            (setf *search-had-previous-match* t)
+            (jump-and-highlight-match row col (length *search-query*))
+            (render-all-lines)
+            t)
+          (if *search-had-previous-match*
+              (progn
+                (render-all-lines)
+                (modal-alert "Search Completed" "Search completed." "")
+                nil)
+              (progn
+                (cancel-block)
+                (render-all-lines)
+                (modal-alert "Pattern Not Found" "Pattern not found." "")
+                nil))))))
 
 (defun do-ctrl-r-replace ()
-  (multiple-value-bind (query ok) (prompt-search-box *search-query* nil)
-    (when (and ok (> (length query) 0))
-      (setf *search-query* query)
-      (multiple-value-bind (rep-str rep-ok)
-          (prompt-search-box *search-replace* t)
-        (when rep-ok
+  (let* ((sel (or (get-selected-text) ""))
+         (prefill (if (> (length sel) 28) (subseq sel 0 28) sel)))
+    (multiple-value-bind (entered ok) (prompt-search-box prefill nil)
+      (unless ok
+        (return-from do-ctrl-r-replace nil))
+      (let ((query (if (zerop (length entered))
+                       (if (> (length prefill) 0)
+                           prefill
+                           *search-query*)
+                       (progn
+                         (setf *search-query* entered
+                               *search-had-previous-match* nil)
+                         entered))))
+        (when (zerop (length query))
+          (render-all-lines)
+          (return-from do-ctrl-r-replace nil))
+        (setf *search-query* query)
+        (multiple-value-bind (rep-str rep-ok) (prompt-search-box "" t)
+          (unless rep-ok
+            (render-all-lines)
+            (return-from do-ctrl-r-replace nil))
           (setf *search-replace* rep-str)
-          (let ((q-len (length query))
-                (rep-len (length rep-str)))
-            (multiple-value-bind (row col found)
-                (find-next-from *cur-row* *cur-col* query)
-              (if found
-                  (progn
-                    (pack-line *cur-row*)
-                    (setf *cur-row* row
-                          *cur-col* col)
-                    (unpack-line *cur-row*)
-                    ;; Replace match in active line
-                    (let* ((line (get-line-string row))
-                           (before (subseq line 0 col))
-                           (after (subseq line
-                                          (min (length line) (+ col q-len))))
-                           (new-line (concatenate 'string
-                                                  before rep-str after)))
-                      (setf (aref *lines* row) new-line
-                            *cur-col* (+ col rep-len)
-                            *file-modified* 1
-                            *active-line-row* -1)
-                      (unpack-line row)
-                      (update-horizontal-pan)
-                      (render-all-lines)
-                      (modal-notify-status "Replace Complete"
-                                           "Text replaced successfully.")))
-                  (progn
+          (let ((qlen (length query))
+                (rlen (length rep-str))
+                (cur-r *cur-row*)
+                (cur-c (if (/= *block-mode* +block-mode-off+)
+                           (multiple-value-bind (sr sc er ec) (get-norm-bounds)
+                             (declare (ignore sr er ec))
+                             sc)
+                           *cur-col*))
+                (replace-all nil)
+                (replaced-count 0))
+            (multiple-value-bind (active-rows active-cols) (get-active-dims)
+              (let* ((width 50)
+                     (height 7)
+                     (top (if (> active-rows height)
+                              (1+ (floor (- active-rows height) 2))
+                              1))
+                     (left (if (> active-cols width)
+                               (1+ (floor (- active-cols width) 2))
+                               1)))
+                (loop
+                  (pack-line *cur-row*)
+                  (multiple-value-bind (mr mc found)
+                      (find-next-from cur-r cur-c query)
+                    (unless found
+                      (return))
+                    (jump-and-highlight-match mr mc qlen)
                     (render-all-lines)
-                    (modal-alert "Pattern Not Found"
-                                 "Pattern not found in document"
-                                 ""))))))))))
+                    (let ((do-rep t))
+                      (unless replace-all
+                        (hal-console-set-cursor-vis 0)
+                        (modal-draw-frame top left width height
+                                          "Replace Confirmation")
+                        (modal-draw-row-centered (+ top 3) left width
+                                                 "Pattern matched")
+                        (modal-draw-row-centered (+ top 4) left width
+                                                 "Replace this occurrence?")
+                        (modal-draw-row-centered
+                         (+ top 5) left width
+                         "[Y]es  [N]o  [A]ll  [R]everse   [ESC]=Cancel")
+                        (hal-console-locate (+ top 4) (+ left 36))
+                        (hal-console-set-cursor-vis 1)
+                        (hal-console-flush)
+                        (loop
+                          (let ((k (hal-keyboard-wait-key)))
+                            (cond
+                              ((or (= k (char-code #\y)) (= k (char-code #\Y))
+                                   (= k +key-enter+))
+                               (setf do-rep t)
+                               (return))
+                              ((or (= k (char-code #\n)) (= k (char-code #\N)))
+                               (setf do-rep nil)
+                               (return))
+                              ((or (= k (char-code #\a)) (= k (char-code #\A)))
+                               (setf replace-all t
+                                     do-rep t)
+                               (return))
+                              ((or (= k +key-esc+)
+                                   (= k (char-code #\q)) (= k (char-code #\Q)))
+                               (cancel-block)
+                               (render-all-lines)
+                               (modal-alert "Replace Done"
+                                            (format nil
+                                             "Replace done: ~D replacement(s)."
+                                             replaced-count)
+                                            "")
+                               (return-from do-ctrl-r-replace nil))))))
+                      (if do-rep
+                          (progn
+                            (unpack-line mr)
+                            (let* ((line (get-line-string mr))
+                                   (before (subseq line 0 mc))
+                                   (after (subseq line (min (length line)
+                                                            (+ mc qlen))))
+                                   (new-line (concatenate 'string
+                                              before rep-str after)))
+                              (setf (aref *lines* mr) new-line
+                                    *file-modified* 1
+                                    *active-line-row* -1)
+                              (unpack-line mr)
+                              (incf replaced-count)
+                              (pack-line mr)
+                              (setf cur-r mr
+                                    cur-c (+ mc rlen))))
+                          (setf cur-r mr
+                                cur-c (+ mc 1))))
+                    (when (> replaced-count 10000)
+                      (return))))
+                (cancel-block)
+                (render-all-lines)
+                (modal-alert "Replace Done"
+                             (format nil "Replace done: ~D replacement(s)."
+                                     replaced-count)
+                             "")))))))))

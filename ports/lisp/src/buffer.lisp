@@ -139,88 +139,132 @@
 
 ;;; File I/O Functions
 
+(defun resolve-cpm-path (path)
+  (if (or (null path) (zerop (length path)))
+      ""
+      (let ((p path))
+        (when (and (>= (length p) 2)
+                   (char= (char p 1) #\:)
+                   (not (probe-file p)))
+          (setf p (subseq p 2)))
+        (when (and (>= (length p) 2)
+                   (char= (char p 1) #\:)
+                   (not (probe-file p)))
+          (setf p (subseq p 2)))
+        (when (and (>= (length p) 3)
+                   (char= (char p 2) #\:)
+                   (not (probe-file p)))
+          (setf p (subseq p 3)))
+        p)))
+
+(defun case-insensitive-resolve (path)
+  (if (or (null path) (zerop (length path)))
+      ""
+      (let ((clean (resolve-cpm-path path)))
+        (when (probe-file clean)
+          (return-from case-insensitive-resolve clean))
+        (let* ((slash-pos (position #\/ clean :from-end t))
+               (dir-str (if slash-pos (subseq clean 0 (1+ slash-pos)) "./"))
+               (base-str (if slash-pos (subseq clean (1+ slash-pos)) clean)))
+          (handler-case
+              (let ((entries (directory (merge-pathnames "*.*" dir-str))))
+                (dolist (e entries)
+                  (let ((fn (file-namestring e)))
+                    (when (string-equal fn base-str)
+                      (return-from case-insensitive-resolve
+                        (if slash-pos
+                            (format nil "~A~A"
+                                    (subseq clean 0 (1+ slash-pos)) fn)
+                            fn))))))
+            (error ()))
+          clean))))
+
 (defun file-load (path)
-  (handler-case
-      (progn
-        (setf *is-loading* 1)
-        (with-open-file (stream path :direction :input
-                                     :element-type '(unsigned-byte 8)
-                                     :if-does-not-exist :error)
-          (let ((bytes (make-array (file-length stream)
-                                   :element-type '(unsigned-byte 8))))
-            (read-sequence bytes stream)
-            (let ((new-lines (make-array 16 :element-type 'string
-                                            :initial-element ""
-                                            :adjustable t
-                                            :fill-pointer 0))
-                  (has-crlf nil)
-                  (start 0)
-                  (len (length bytes)))
-              (loop while (< start len) do
-                (let ((pos start)
-                      (line-end len))
-                  (loop while (< pos len) do
-                    (when (= (aref bytes pos) 10) ; LF
-                      (if (and (> pos start) (= (aref bytes (1- pos)) 13))
-                          (progn
-                            (setf line-end (1- pos))
-                            (setf has-crlf t))
-                          (setf line-end pos))
-                      (return))
-                    (incf pos))
-                  (let ((str (make-string (- line-end start))))
-                    (loop for i from 0 below (- line-end start) do
-                      (setf (char str i) (code-char (aref bytes (+ start i)))))
-                    (vector-push-extend str new-lines))
-                  (setf start (if (< pos len) (1+ pos) len))))
-              (when (zerop (length new-lines))
-                (vector-push-extend "" new-lines))
-              (setf *lines* new-lines
-                    *file-format* (if has-crlf +fmt-cpm+ +fmt-linux+)
-                    *current-filename* path
-                    *file-modified* 0
-                    *cur-row* 0
-                    *cur-col* 0
-                    *view-top-row* 0
-                    *view-left-col* 0
-                    *target-vis-col* 0
-                    *active-line-row* -1
-                    *active-line-dirty* nil
-                    *is-loading* 0)
-              (unpack-line 0)
-              0))))
-    (error ()
-      (setf *is-loading* 0)
-      -1)))
+  (let ((real-path (case-insensitive-resolve path)))
+    (handler-case
+        (progn
+          (setf *is-loading* 1)
+          (with-open-file (stream real-path :direction :input
+                                            :element-type '(unsigned-byte 8)
+                                            :if-does-not-exist :error)
+            (let ((bytes (make-array (file-length stream)
+                                     :element-type '(unsigned-byte 8))))
+              (read-sequence bytes stream)
+              (let ((new-lines (make-array 16 :element-type 'string
+                                              :initial-element ""
+                                              :adjustable t
+                                              :fill-pointer 0))
+                    (has-crlf nil)
+                    (start 0)
+                    (len (length bytes)))
+                (loop while (< start len) do
+                  (let ((pos start)
+                        (line-end len))
+                    (loop while (< pos len) do
+                      (when (= (aref bytes pos) 10) ; LF
+                        (if (and (> pos start) (= (aref bytes (1- pos)) 13))
+                            (progn
+                              (setf line-end (1- pos))
+                              (setf has-crlf t))
+                            (setf line-end pos))
+                        (return))
+                      (incf pos))
+                    (let ((str (make-string (- line-end start))))
+                      (loop for i from 0 below (- line-end start) do
+                        (setf (char str i)
+                              (code-char (aref bytes (+ start i)))))
+                      (vector-push-extend str new-lines))
+                    (setf start (if (< pos len) (1+ pos) len))))
+                (when (zerop (length new-lines))
+                  (vector-push-extend "" new-lines))
+                (setf *lines* new-lines
+                      *file-format* (if has-crlf +fmt-cpm+ +fmt-linux+)
+                      *current-filename* path
+                      *file-modified* 0
+                      *cur-row* 0
+                      *cur-col* 0
+                      *view-top-row* 0
+                      *view-left-col* 0
+                      *target-vis-col* 0
+                      *active-line-row* -1
+                      *active-line-dirty* nil
+                      *is-loading* 0)
+                (unpack-line 0)
+                0))))
+      (error ()
+        (setf *is-loading* 0)
+        -1))))
 
 (defun file-save (path format-type)
-  (pack-line *cur-row*)
-  (handler-case
-      (with-open-file (stream path :direction :output
-                                   :element-type '(unsigned-byte 8)
-                                   :if-exists :supersede
-                                   :if-does-not-exist :create)
-        (loop for r from 0 below (length *lines*) do
-          (let ((line-str (aref *lines* r)))
-            (loop for ch across line-str do
-              (write-byte (char-code ch) stream))
-            (if (= format-type +fmt-cpm+)
-                (progn
-                  (write-byte 13 stream)
-                  (write-byte 10 stream))
-                (write-byte 10 stream))))
-        (setf *current-filename* path
-              *file-modified* 0
-              *file-format* format-type)
-        0)
-    (error () -1)))
+  (let ((real-path (resolve-cpm-path path)))
+    (pack-line *cur-row*)
+    (handler-case
+        (with-open-file (stream real-path :direction :output
+                                          :element-type '(unsigned-byte 8)
+                                          :if-exists :supersede
+                                          :if-does-not-exist :create)
+          (loop for r from 0 below (length *lines*) do
+            (let ((line-str (aref *lines* r)))
+              (loop for ch across line-str do
+                (write-byte (char-code ch) stream))
+              (if (= format-type +fmt-cpm+)
+                  (progn
+                    (write-byte 13 stream)
+                    (write-byte 10 stream))
+                  (write-byte 10 stream))))
+          (setf *current-filename* path
+                *file-modified* 0
+                *file-format* format-type)
+          0)
+      (error () -1))))
 
 (defun file-insert (path)
-  (pack-line *cur-row*)
-  (handler-case
-      (with-open-file (stream path :direction :input
-                                   :element-type '(unsigned-byte 8)
-                                   :if-does-not-exist :error)
+  (let ((real-path (case-insensitive-resolve path)))
+    (pack-line *cur-row*)
+    (handler-case
+        (with-open-file (stream real-path :direction :input
+                                          :element-type '(unsigned-byte 8)
+                                          :if-does-not-exist :error)
         (let ((bytes (make-array (file-length stream)
                                  :element-type '(unsigned-byte 8))))
           (read-sequence bytes stream)
@@ -264,4 +308,4 @@
                       *active-line-row* -1)
                 (unpack-line *cur-row*))
               0))))
-    (error () -1)))
+    (error () -1))))

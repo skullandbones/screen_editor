@@ -69,20 +69,45 @@
                (printed 0)
                (in-inv nil)
                (blk-off (= *block-mode* +block-mode-off+))
-               (row-in-blk (is-line-in-block doc-row)))
+               (row-in-blk (is-line-in-block doc-row))
+               (is-80-col (= active-cols 80))
+               (view-right (+ pan-left active-cols)))
           (loop for i from 0 below line-len do
             (when (>= printed max-vis)
               (return))
             (let* ((ch (char text i))
-                   (want-inv (and (not blk-off)
-                                  row-in-blk
-                                  (is-char-in-block doc-row i))))
+                   (want-blk-inv (and (not blk-off)
+                                      row-in-blk
+                                      (is-char-in-block doc-row i))))
               (if (char= ch #\Tab)
                   (let ((spaces (- tw (mod vis-col tw))))
                     (loop for s from 0 below spaces do
                       (when (>= printed max-vis)
                         (return))
                       (when (>= vis-col pan-left)
+                        (let* ((cont-hl (and is-80-col
+                                             blk-off
+                                             (= vis-col (1- view-right))
+                                             (or (< (1+ s) spaces)
+                                                 (< (1+ i) line-len))))
+                               (want-inv (or want-blk-inv cont-hl)))
+                          (if want-inv
+                              (unless in-inv
+                                (hal-console-set-attr +attr-inverse+)
+                                (setf in-inv t))
+                              (when in-inv
+                                (hal-console-set-attr +attr-normal+)
+                                (setf in-inv nil)))
+                          (hal-console-putc #\Space)
+                          (incf printed)))
+                      (incf vis-col)))
+                  (progn
+                    (when (>= vis-col pan-left)
+                      (let* ((cont-hl (and is-80-col
+                                           blk-off
+                                           (= vis-col (1- view-right))
+                                           (< (1+ i) line-len)))
+                             (want-inv (or want-blk-inv cont-hl)))
                         (if want-inv
                             (unless in-inv
                               (hal-console-set-attr +attr-inverse+)
@@ -90,20 +115,8 @@
                             (when in-inv
                               (hal-console-set-attr +attr-normal+)
                               (setf in-inv nil)))
-                        (hal-console-putc #\Space)
-                        (incf printed))
-                      (incf vis-col)))
-                  (progn
-                    (when (>= vis-col pan-left)
-                      (if want-inv
-                          (unless in-inv
-                            (hal-console-set-attr +attr-inverse+)
-                            (setf in-inv t))
-                          (when in-inv
-                            (hal-console-set-attr +attr-normal+)
-                            (setf in-inv nil)))
-                      (hal-console-putc ch)
-                      (incf printed))
+                        (hal-console-putc ch)
+                        (incf printed)))
                     (incf vis-col)))))
           (when in-inv
             (hal-console-set-attr +attr-normal+))

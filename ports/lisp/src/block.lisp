@@ -66,6 +66,24 @@
           *block-mode* +block-mode-solidified+)
     (normalize-block-bounds)))
 
+(defun get-selected-text ()
+  (when (/= *block-mode* +block-mode-off+)
+    (when (= *block-mode* +block-mode-selecting+)
+      (solidify-block))
+    (normalize-block-bounds)
+    (multiple-value-bind (sr sc er ec) (get-norm-bounds)
+      (when (or (< *cur-row* sr)
+                (> *cur-row* er)
+                (and (= *cur-row* sr) (< *cur-col* sc))
+                (and (= *cur-row* er) (> *cur-col* ec)))
+        (cancel-block)
+        (return-from get-selected-text nil))
+      (when (= sr er)
+        (let* ((line (get-line-string sr))
+               (len (length line)))
+          (when (< sc len)
+            (subseq line sc (min ec len))))))))
+
 (defun update-selecting-block-cursor ()
   (when (= *block-mode* +block-mode-selecting+)
     (setf *block-end-row* *cur-row*
@@ -295,14 +313,15 @@
       (unpack-line *cur-row*))))
 
 (defun block-save-to-file (path)
-  (pack-line *cur-row*)
-  (multiple-value-bind (sr sc er ec) (get-norm-bounds)
-    (declare (ignore sc ec))
-    (handler-case
-        (with-open-file (stream path :direction :output
-                                     :element-type '(unsigned-byte 8)
-                                     :if-exists :supersede
-                                     :if-does-not-exist :create)
+  (let ((real-path (resolve-cpm-path path)))
+    (pack-line *cur-row*)
+    (multiple-value-bind (sr sc er ec) (get-norm-bounds)
+      (declare (ignore sc ec))
+      (handler-case
+          (with-open-file (stream real-path :direction :output
+                                            :element-type '(unsigned-byte 8)
+                                            :if-exists :supersede
+                                            :if-does-not-exist :create)
           (loop for r from sr to (min er (1- (get-total-lines))) do
             (let ((line-str (get-line-string r)))
               (loop for ch across line-str do
@@ -313,4 +332,4 @@
                     (write-byte 10 stream))
                   (write-byte 10 stream))))
           0)
-      (error () -1))))
+      (error () -1)))))

@@ -504,13 +504,6 @@
                          ((= k +key-enter+)
                           (when (> (length input-buf) 0)
                             (let ((entered (copy-seq input-buf)))
-                              (set-browser-target-line 0)
-                              (when (= mode 0)
-                                (multiple-value-bind (base line)
-                                    (split-filename-and-line entered)
-                                  (when (> line 0)
-                                    (setf entered base)
-                                    (set-browser-target-line line))))
                               (if (is-filter-spec entered)
                                   (progn
                                     (setf filter-spec entered
@@ -549,23 +542,32 @@
                                                   (fill-pointer input-buf) 0
                                                   input-pos 0
                                                   need-full-render t)))
-                                        (cond
-                                          ((and (or (= mode 0) (= mode 2))
-                                                (not (probe-file entered)))
-                                           (modal-file-not-found entered)
-                                           (setf need-full-render t))
-                                          ((and (or (= mode 1) (= mode 3))
-                                                (probe-file entered)
-                                                (/= (modal-confirm-overwrite
-                                                     entered)
-                                                    +modal-res-yes+))
-                                           (setf need-full-render t))
-                                          (t
-                                           (hal-console-set-cursor-vis 1)
-                                           (setf *is-splash-screen*
-                                                 prev-splash)
-                                           (return-from run-browser-dialog
-                                             entered)))))))))
+                                        (multiple-value-bind (file-part
+                                                              target-line)
+                                            (split-filename-and-line entered)
+                                          (let ((real-file
+                                                  (case-insensitive-resolve
+                                                   file-part)))
+                                            (cond
+                                              ((and (or (= mode 0) (= mode 2))
+                                                    (not (probe-file
+                                                          real-file)))
+                                               (modal-file-not-found file-part)
+                                               (setf need-full-render t))
+                                              ((and (or (= mode 1) (= mode 3))
+                                                    (probe-file real-file)
+                                                    (/= (modal-confirm-overwrite
+                                                         file-part)
+                                                        +modal-res-yes+))
+                                               (setf need-full-render t))
+                                              (t
+                                               (set-browser-target-line
+                                                target-line)
+                                               (hal-console-set-cursor-vis 1)
+                                               (setf *is-splash-screen*
+                                                     prev-splash)
+                                               (return-from run-browser-dialog
+                                                 file-part)))))))))))
                          ((= k +key-left+)
                           (when (> input-pos 0)
                             (decf input-pos)
