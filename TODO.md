@@ -6549,7 +6549,7 @@ have been resolved and archived.
   ANSI VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-pas` (produces `se-pas`, verified via
   `make test-pascal` and `python3 tests/test_linux_native.py --pascal`).
-- **Status**: Active / 1 Open (Bug 2.9.10 Open; Bugs 2.9.1–2.9.9 Resolved).
+- **Status**: All Identified Defects Resolved (Bugs 2.9.1–2.9.10 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.9.1: Find Text Modal Layout, Missing Case Toggle & Block Fill**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1534-1565`),
@@ -6700,18 +6700,18 @@ have been resolved and archived.
       `HalConsoleSetAttr(ATTR_NORMAL)` before ` [`. Validated via
       `tests/test_directory_navigation.py --pascal`.
 
-  - [ ] **Bug 2.9.10: About Screen Attribution Row 12 Centering Width Offset**:
+  - [x] **Bug 2.9.10: About Screen Attribution Row 12 Centering Width Offset**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.4;
-      `ports/pascal/src/SeUiAbout.pas`;
+      `ports/pascal/src/SeUiRender.pas`;
       `tests/test_screen_tour.py --pascal --silver`.
-    - *Issue*: In `ports/pascal/src/SeUiAbout.pas`, `RenderCenteredTextBlock`
-      centers the attribution text block with a width of 48 instead of 54.
+    - *Issue*: In `ports/pascal/src/SeUiRender.pas`, `ABOUT_LINES[4]` omitted
+      2 leading spaces within the 48-column text block centering width.
       Consequently, row 12 (`Google Antigravity 2.26.0 & Gemini 3.8 FLASH`)
-      is indented by 14 spaces instead of canonical 16 spaces (`(80 - 48)/2`),
+      was indented by 14 spaces instead of canonical 16 spaces (`(80 - 48)/2`),
       failing Step 2 of `tests/test_screen_tour.py --pascal --silver`.
-    - *Required Fix*: Pass block width `54` (or canonical block centering width)
-      to `RenderCenteredTextBlock` in `ports/pascal/src/SeUiAbout.pas` so row 12
-      aligns with canonical silver reference indentation.
+    - *Required Fix*: Added 2 leading spaces to `ABOUT_LINES[4]` in
+      `ports/pascal/src/SeUiRender.pas` so row 12 aligns with canonical
+      silver reference indentation. Validated via `test_screen_tour.py`.
 
 ### 2.10 Profile 10: Linux Native Ada Profile (`ports/ada/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
@@ -6721,7 +6721,7 @@ have been resolved and archived.
   VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-ada` (produces `se-ada`, verified via
   `make test-ada` and `python3 tests/test_linux_native.py --ada`).
-- **Status**: Active / 1 Open (Bug 2.10.6 Open; Bugs 2.10.1–2.10.5 Resolved).
+- **Status**: Complete / 0 Open (All 6 Defects Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.10.1: Missing --ada Flag in 75-Step Headless Harness [FIXED]**:
     - *Reference*: `tests/test_editor_headless.py`.
@@ -6819,16 +6819,18 @@ have been resolved and archived.
       only upon user input or terminal state changes. Validated via
       `tests/test_directory_navigation.py --ada` and `make test-ada`.
 
-  - [ ] **Bug 2.10.6: Splash Screen Context Plugin Menu Label Discrepancy**:
+  - [x] **Bug 2.10.6: Splash Screen Context Plugin Menu Label Discrepancy
+    [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.2;
-      `ports/ada/src/se_ui_splash.adb`;
+      `ports/ada/src/se_ui_render.adb`;
       `tests/test_screen_tour.py --ada --silver`.
-    - *Issue*: In `ports/ada/src/se_ui_splash.adb`, Splash Screen command row 13
-      renders `type [^P] for context menu` instead of the canonical
+    - *Issue*: In `ports/ada/src/se_ui_render.adb`, Splash Screen command row 13
+      rendered `type [^P] for context menu` instead of the canonical
       `type [^P] for context plugin menu`, causing Step 1 of the screen tour
       regression suite (`tests/test_screen_tour.py --ada --silver`) to fail.
-    - *Required Fix*: Update the string literal in `se_ui_splash.adb` to
-      `type [^P] for context plugin menu` matching canonical silver baseline.
+    - *Resolution*: Updated the string literal and `Raw_List` array width in
+      `se_ui_render.adb` to `type [^P] for context plugin menu` matching the
+      canonical silver baseline. Validated via `test_screen_tour.py --ada`.
 
 ### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
@@ -6839,7 +6841,8 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: Active / 1 Open (Bug 2.11.17 Open; Bugs 2.11.1–2.11.16 Resolved).
+- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.17 Resolved;
+  0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -7206,18 +7209,20 @@ have been resolved and archived.
       rendered the bracketed input box `[ ... ]` in normal video. Validated
       via `tests/test_directory_navigation.py --a68`.
 
-  - [ ] **Bug 2.11.17: About Screen Attribution Row 12 Centering Width Offset**:
+  - [x] **Bug 2.11.17: About Screen Attribution Row 12 Centering Width Offset
+    [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.4;
-      `ports/a68/src/se_ui_about.a68`;
+      `ports/a68/src/se_ui_render.a68`;
       `tests/test_screen_tour.py --a68 --silver`.
-    - *Issue*: In `ports/a68/src/se_ui_about.a68`, the About screen attribution
-      block is formatted with width 48 instead of 54. Row 12
-      (`Google Antigravity 2.26.0 & Gemini 3.8 FLASH`) is indented by 14
-      spaces instead of canonical 16 spaces, failing Step 2 of
+    - *Issue*: In `ports/a68/src/se_ui_render.a68`, the About screen attribution
+      block was formatted with width 48. Row 12
+      (`Google Antigravity 2.26.0 & Gemini 3.8 FLASH`) was indented by 15
+      spaces instead of canonical 17 spaces, failing Step 2 of
       `tests/test_screen_tour.py --a68 --silver`.
-    - *Required Fix*: Adjust the text block width to `54` in
-      `ports/a68/src/se_ui_about.a68` to ensure row 12 matches canonical
-      silver reference indentation.
+    - *Resolution*: Added 2 leading spaces to line 5 of `about lines` in
+      `ports/a68/src/se_ui_render.a68` to ensure row 12 matches canonical
+      silver reference indentation at column 19. Verified via
+      `tests/test_screen_tour.py --a68 --silver` (Step 2 passing).
 
 ### 2.12 Profile 12: Linux Native Go Profile (`ports/go/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
