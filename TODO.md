@@ -6721,7 +6721,7 @@ have been resolved and archived.
   VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-ada` (produces `se-ada`, verified via
   `make test-ada` and `python3 tests/test_linux_native.py --ada`).
-- **Status**: Active / 1 Open (Bug 2.10.6 Open; Bugs 2.10.1–2.10.5 Resolved).
+- **Status**: Complete / 0 Open (All 6 Defects Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.10.1: Missing --ada Flag in 75-Step Headless Harness [FIXED]**:
     - *Reference*: `tests/test_editor_headless.py`.
@@ -6819,16 +6819,18 @@ have been resolved and archived.
       only upon user input or terminal state changes. Validated via
       `tests/test_directory_navigation.py --ada` and `make test-ada`.
 
-  - [ ] **Bug 2.10.6: Splash Screen Context Plugin Menu Label Discrepancy**:
+  - [x] **Bug 2.10.6: Splash Screen Context Plugin Menu Label Discrepancy
+    [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.2;
-      `ports/ada/src/se_ui_splash.adb`;
+      `ports/ada/src/se_ui_render.adb`;
       `tests/test_screen_tour.py --ada --silver`.
-    - *Issue*: In `ports/ada/src/se_ui_splash.adb`, Splash Screen command row 13
-      renders `type [^P] for context menu` instead of the canonical
+    - *Issue*: In `ports/ada/src/se_ui_render.adb`, Splash Screen command row 13
+      rendered `type [^P] for context menu` instead of the canonical
       `type [^P] for context plugin menu`, causing Step 1 of the screen tour
       regression suite (`tests/test_screen_tour.py --ada --silver`) to fail.
-    - *Required Fix*: Update the string literal in `se_ui_splash.adb` to
-      `type [^P] for context plugin menu` matching canonical silver baseline.
+    - *Resolution*: Updated the string literal and `Raw_List` array width in
+      `se_ui_render.adb` to `type [^P] for context plugin menu` matching the
+      canonical silver baseline. Validated via `test_screen_tour.py --ada`.
 
 ### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
