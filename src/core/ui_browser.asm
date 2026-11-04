@@ -2809,9 +2809,9 @@ DO_ACTUAL_PLUGIN_SAVE:
 	LD BC,36
 	LDIR
 
-	; Mark target as CP/M file (DOC_IS_FAT = 0)
+	; Mark export target as CP/M file (FAT_EXPORT_IS_FAT = 0)
 	XOR A
-	LD (DOC_IS_FAT),A
+	LD (FAT_EXPORT_IS_FAT),A
 
 	; Restore original document WORK_FCB and user area
 	CALL RESTORE_WORK_FCB_FROM_TEMP

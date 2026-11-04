@@ -269,8 +269,17 @@ def main():
             print(f"[-] Step 6: Failed to restore editor mode. "
                   f"Buffer: {repr(buf[-300:])}", flush=True)
             return 1
+        if b"README.MD" not in buf:
+            print(f"[-] Step 6: Filename README.MD missing in status bar. "
+                  f"Buffer: {repr(buf[-300:])}", flush=True)
+            return 1
+        if b"U2:" in buf:
+            print(f"[-] Step 6: Erroneous U2: found in editor status bar. "
+                  f"Buffer: {repr(buf[-300:])}", flush=True)
+            return 1
         drain_all(master)
-        print("[+] Step 6: Editor mode restored cleanly.", flush=True)
+        print("[+] Step 6: Editor mode restored cleanly with status bar "
+              "displaying original filename.", flush=True)
 
         print("[*] Step 7: Exiting SE via Ctrl+Q...", flush=True)
         time.sleep(0.3)
