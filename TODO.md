@@ -5020,8 +5020,8 @@ have been resolved and archived.
 - **Core Technology**: Portable C core modules (`src/core/*.c`), CP/M Hardware
   Abstraction Layer (`src/hal/cpm/`), z88dk cross-compiler toolchain (`+cpm`).
 - **Build Target**: `make sec-cpm` (or `make SEC.COM`).
-- **Status**: Active / 1 Open (Bug 2.8.80 Open; Bugs 2.8.1–2.8.6, 2.8.8–2.8.79
-  Resolved; Bug 2.8.7 Rejected).
+- **Status**: Active / All Identified Defects Resolved (Bugs 2.8.1–2.8.6,
+  2.8.8–2.8.80 Resolved; Bug 2.8.7 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md & SE.COM Parity)**:
   - [x] **Bug 2.8.1: Full-Screen Redraw on Keystrokes in Directory Browser**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 7.7, 7.10, 8.3;
@@ -6529,7 +6529,7 @@ have been resolved and archived.
       the stack has not splatted over the CCP. Verified via `check_ccp.py`,
       `tests/test_ccp_stack_preservation.py`, and `tests/test_sanity.py --sec`.
 
-  - [ ] **Bug 2.8.80: File Open Workspace Missing Action Footer & Input Prompt
+  - [x] **Bug 2.8.80: File Open Workspace Missing Action Footer & Input Prompt
     in SEC.COM**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 7.9, 14.2;
       `tests/test_screen_tour.py --sec`.
@@ -6537,9 +6537,11 @@ have been resolved and archived.
       In the File Open workspace, screen rows 19 and 20 omit the canonical
       action footer `~ [ESC]=Cancel <PgUp>/<PgDn>=Page` and the prompt
       `~ Enter filename: [ ]`.
-    - *Required Fix*: Update `src/core/browser.c` (or CP/M C workspace renderer)
-      so `SEC.COM` renders the action footer and filename input prompt on
-      rows 19 and 20 in conformance with canonical assembly `SE.COM`.
+    - *Required Fix*: Update `src/core/ui_browser.c` so `SEC.COM` renders the
+      action footer and filename input prompt on rows 19 and 20 in
+      conformance with canonical assembly `SE.COM`. Verified via
+      `tests/test_sec_browser_layout.py`, `tests/test_screen_tour.py --sec`,
+      and `check_ccp.py SEC.COM`.
 
 ### 2.9 Profile 9: Linux Native Pascal Profile (`ports/pascal/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
