@@ -675,31 +675,46 @@ func showHelpScreen() {
 	halConsoleSetCursorVis(0)
 
 	helpLines := []string{
-		"======================== Help ========================",
-		"  Ctrl+K H : Toggle Block",
-		"  Ctrl+K B : Mark Block Start",
-		"  Ctrl+K K : Mark Block End",
-		"  Ctrl+K C : Copy Block",
-		"  Ctrl+K V : Move Block",
-		"  Ctrl+K Y : Delete Block",
-		"  Ctrl+K W : Write Block",
-		"  Ctrl+K D : Drop Block / Cancel",
-		"  Ctrl+Q F : Find Text",
-		"  Ctrl+Q A : Replace Text",
-		"  Ctrl+L   : Repeat Last Find",
-		"  Ctrl+O   : Open File / Insert File",
-		"  Ctrl+S   : Save File",
-		"  Ctrl+W   : Close Document",
-		"  Ctrl+Y   : Beautify Assembly Code",
-		"  Ctrl+P   : Plugin Palette",
-		"  Ctrl+Q X : Exit Editor",
-		"  ESC      : Cancel Current Operation",
-		"======================================================",
-		"            Press any key to return",
+		"=",
+		"                               EDITOR MODE KEYS",
+		"=",
+		"  FILE & SYSTEM:",
+		"    Ctrl+O           Open file screen        " +
+			"Ctrl+S          Save file screen",
+		"    Ctrl+W           Close file to splash    " +
+			"Ctrl+Q          Quit to OS",
+		"    Ctrl+K           Help / Solidify block   " +
+			"Ctrl+P          Plugins pop-up",
+		"    Ctrl+Z           Plugin Manager          " +
+			"Ctrl+Y          Beautify text",
+		"  NAVIGATION & SEARCH:",
+		"    Arrow Keys       Move Up/Down/Left/Right " +
+			"Ctrl+A / Home   Start of line",
+		"    Ctrl+U / PgUp    Page Up                 " +
+			"Ctrl+E / End    End of line",
+		"    Ctrl+V / PgDn    Page Down               " +
+			"Ctrl+T / ^Home  Top of file",
+		"    Ctrl+L           Goto line number        " +
+			"Ctrl+G / ^End   Bottom of file",
+		"    Ctrl+F           Find text               " +
+			"Ctrl+N          Find next",
+		"    Ctrl+R           Search and Replace      " +
+			"Ctrl+I / Tab    Toggle find case",
+		"  EDITING & BLOCK:",
+		"    Insert           Toggle Insert/Overwrite " +
+			"Enter           New line / Lock",
+		"    ASCII 32..126    Insert/Overwrite text   " +
+			"Backspace       Delete left / join",
+		"    Delete / Ctrl+D  Delete char or block    " +
+			"Ctrl+B          Start/Toggle block",
+		"    Ctrl+C / Ctrl+X  Copy / Move block       " +
+			"ESC             Clear block",
+		"-",
+		"                          Press any key to continue",
 	}
 
 	for {
-		renderCenteredTextBlock(helpLines, 54)
+		renderCenteredTextBlock(helpLines, 78)
 		k := halKeyboardWaitKey()
 		if k == keyCtrlP {
 			showPluginPalette()
