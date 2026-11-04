@@ -232,6 +232,7 @@ def test_se_execution(
     use_ada=False,
     use_a68=False,
     use_rust=False,
+    use_go=False,
 ):
     script_dir0 = os.path.dirname(os.path.abspath(__file__))
     repo_root0 = os.path.dirname(script_dir0)
@@ -242,6 +243,7 @@ def test_se_execution(
         or use_ada
         or use_a68
         or use_rust
+        or use_go
     ):
         use_python_splash_targets()
         emu_bin = rom_file = img_file = ""
@@ -255,6 +257,8 @@ def test_se_execution(
             se_bin = os.path.join(repo_root0, "se-a68")
         elif use_rust:
             se_bin = os.path.join(repo_root0, "se-rs")
+        elif use_go:
+            se_bin = os.path.join(repo_root0, "se-go")
         else:
             se_bin = os.path.join(repo_root0, "ports", "python", "bin", "se")
     else:
@@ -271,6 +275,7 @@ def test_se_execution(
         or use_ada
         or use_a68
         or use_rust
+        or use_go
     ):
         if not os.path.isfile(emu_bin):
             print(f"[-] Emulator binary not found: {emu_bin}", flush=True)
@@ -448,6 +453,7 @@ def test_se_execution(
         or use_ada
         or use_a68
         or use_rust
+        or use_go
     ):
         if use_linux:
             label = "se-linux"
@@ -459,6 +465,8 @@ def test_se_execution(
             label = "se-a68"
         elif use_rust:
             label = "se-rs"
+        elif use_go:
+            label = "se-go"
         else:
             label = "Python SE"
         print(f"[*] Launching {label} via CCP shim...", flush=True)
@@ -6451,6 +6459,7 @@ if __name__ == "__main__":
     use_ada_arg = "--ada" in sys.argv
     use_a68_arg = "--a68" in sys.argv
     use_rust_arg = "--rust" in sys.argv
+    use_go_arg = "--go" in sys.argv
     success = test_se_execution(
         use_sec=use_sec_arg,
         use_python=use_python_arg,
@@ -6459,6 +6468,7 @@ if __name__ == "__main__":
         use_ada=use_ada_arg,
         use_a68=use_a68_arg,
         use_rust=use_rust_arg,
+        use_go=use_go_arg,
     )
     if success:
         print("[+] All automated SE.COM emulator tests PASSED.", flush=True)

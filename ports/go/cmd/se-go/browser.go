@@ -699,8 +699,7 @@ func runBrowserDialog(mode uint8, defaultName string) string {
 							selected,
 						)
 						if ow != modalResYes {
-							needFullRender = true
-							continue
+							return ""
 						}
 					}
 				}
@@ -807,8 +806,7 @@ func runBrowserDialog(mode uint8, defaultName string) string {
 				if _, err := os.Stat(entered); err == nil {
 					ow := modalConfirmOverwrite(entered)
 					if ow != modalResYes {
-						needFullRender = true
-						continue
+						return ""
 					}
 				}
 			}

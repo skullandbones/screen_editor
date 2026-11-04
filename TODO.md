@@ -7350,21 +7350,22 @@ have been resolved and archived.
       Updated `editorHandleKey` in `editor.go` to dispatch `Ctrl+B`, `Ctrl+C`,
       `Ctrl+X`, and `Ctrl+D` directly and conformed `fileInsert` in `fileio.go`.
 
-  - [ ] **Bug 2.12.7: Editor Mode Help Screen Omits Canonical 22-Line
-    Two-Column Layout**:
+  - [x] **Bug 2.12.7: Editor Mode Help Screen Omits Canonical 22-Line
+    Two-Column Layout [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.1, 14.1;
-      `ports/go/cmd/se-go/editor.go`; `tests/test_linux_native.py --go`.
-    - *Issue*: In `ports/go/cmd/se-go/editor.go` (`editorShowHelp`), pressing
+      `ports/go/cmd/se-go/render.go`; `tests/test_linux_native.py --go`.
+    - *Issue*: In `ports/go/cmd/se-go/render.go` (`showHelpScreen`), pressing
       `Ctrl+K` renders a non-conforming 20-line single-column menu with header
       `======================== Help ========================` and `Ctrl+K`
       key shortcuts instead of the canonical centered 22-line two-column
       `=================== EDITOR MODE KEYS ===================` table.
-    - *Required Fix*: Replace `editorShowHelp` in `ports/go/cmd/se-go/editor.go`
-      with the canonical 22-line two-column help screen layout defined in
-      `docs/UI_UX_DESIGN.md` Section 7.1.
+    - *Resolution*: Replaced `helpLines` in `showHelpScreen` in `render.go` with
+      the canonical 22-line two-column layout defined in `docs/UI_UX_DESIGN.md`
+      Section 7.1 with block width 78 and double/single horizontal rule framing.
+      Validated via `tests/test_linux_native.py --go`.
 
-  - [ ] **Bug 2.12.8: Terminal Screen Clear Sequence Unflushed on Exit in
-    halConsoleShutdown**:
+  - [x] **Bug 2.12.8: Terminal Screen Clear Sequence Unflushed on Exit in
+    halConsoleShutdown [FIXED]**:
     - *Reference*: `ports/go/cmd/se-go/hal.go`; AGENTS.md Section 2 Rule 9;
       `tests/test_shell_terminal_restore.py --go`.
     - *Issue*: In `ports/go/cmd/se-go/hal.go` (`halConsoleShutdown`),
@@ -7373,9 +7374,10 @@ have been resolved and archived.
       not called before `disableRawMode()` and process exit. The screen clear
       sequence remains unflushed in the Go output buffer, leaving the screen
       uncleared on exit and failing `tests/test_shell_terminal_restore.py --go`.
-    - *Required Fix*: Call `halConsoleFlush()` immediately following
-      `halConsoleClear()` inside `halConsoleShutdown()` in
-      `ports/go/cmd/se-go/hal.go` before disabling raw terminal mode.
+    - *Resolution*: Moved `halConsoleFlush()` immediately following
+      `halConsoleClear()` inside `halConsoleShutdown()` in `hal.go` so the ANSI
+      screen clear escape sequence is flushed to stdout before disabling raw
+      terminal mode. Validated via `tests/test_shell_terminal_restore.py --go`.
 
 ---
 

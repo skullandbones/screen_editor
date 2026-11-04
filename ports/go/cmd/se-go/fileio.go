@@ -28,15 +28,19 @@ func resolveSavePath(path string) string {
 }
 
 func caseInsensitiveResolve(filename string) string {
-	if _, err := os.Stat(filename); err == nil {
-		return filename
+	if filename == "" {
+		return ""
+	}
+	clean := resolveSavePath(filename)
+	if _, err := os.Stat(clean); err == nil {
+		return clean
 	}
 
-	dir := filepath.Dir(filename)
-	base := filepath.Base(filename)
+	dir := filepath.Dir(clean)
+	base := filepath.Base(clean)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return filename
+		return clean
 	}
 
 	for _, e := range entries {
@@ -47,7 +51,7 @@ func caseInsensitiveResolve(filename string) string {
 			return filepath.Join(dir, e.Name())
 		}
 	}
-	return filename
+	return clean
 }
 
 func fileLoad(filename string) int {
