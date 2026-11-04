@@ -6839,7 +6839,8 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: Active / 1 Open (Bug 2.11.17 Open; Bugs 2.11.1–2.11.16 Resolved).
+- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.17 Resolved;
+  0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -7206,18 +7207,20 @@ have been resolved and archived.
       rendered the bracketed input box `[ ... ]` in normal video. Validated
       via `tests/test_directory_navigation.py --a68`.
 
-  - [ ] **Bug 2.11.17: About Screen Attribution Row 12 Centering Width Offset**:
+  - [x] **Bug 2.11.17: About Screen Attribution Row 12 Centering Width Offset
+    [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.4;
-      `ports/a68/src/se_ui_about.a68`;
+      `ports/a68/src/se_ui_render.a68`;
       `tests/test_screen_tour.py --a68 --silver`.
-    - *Issue*: In `ports/a68/src/se_ui_about.a68`, the About screen attribution
-      block is formatted with width 48 instead of 54. Row 12
-      (`Google Antigravity 2.26.0 & Gemini 3.8 FLASH`) is indented by 14
-      spaces instead of canonical 16 spaces, failing Step 2 of
+    - *Issue*: In `ports/a68/src/se_ui_render.a68`, the About screen attribution
+      block was formatted with width 48. Row 12
+      (`Google Antigravity 2.26.0 & Gemini 3.8 FLASH`) was indented by 15
+      spaces instead of canonical 17 spaces, failing Step 2 of
       `tests/test_screen_tour.py --a68 --silver`.
-    - *Required Fix*: Adjust the text block width to `54` in
-      `ports/a68/src/se_ui_about.a68` to ensure row 12 matches canonical
-      silver reference indentation.
+    - *Resolution*: Added 2 leading spaces to line 5 of `about lines` in
+      `ports/a68/src/se_ui_render.a68` to ensure row 12 matches canonical
+      silver reference indentation at column 19. Verified via
+      `tests/test_screen_tour.py --a68 --silver` (Step 2 passing).
 
 ### 2.12 Profile 12: Linux Native Go Profile (`ports/go/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
