@@ -905,7 +905,9 @@ content blocks rather than top-aligned text.
      20-character bracketed input field (`[J0:                 ]`) and mode
      hint.
    - Directory highlight bar navigation via `TAB` (`[TAB]=Select File` <->
-     `[TAB]=Edit Name  [Enter]=OK`).
+     `[TAB]=Edit Name  [Enter]=OK`). When the highlight bar is active,
+     pressing `<Del>` or `<Ctrl+D>` initiates safe file deletion via the
+     Tier 2 confirmation modal (Section 7.9).
    - Single-Page vs. Multi-Page Invariant:
      - When `total_pages <= 1` (single-page mode), the pagination footer row
        (`[Page %d/%d]  <PgUp>/<PgDn>=Page`) is suppressed to avoid premature
@@ -1130,6 +1132,48 @@ content blocks rather than top-aligned text.
        bar, restores the hardware cursor at the end of the filename in the
        text box (`TERM_SHOW_CURSOR`), and returns control to the filename text
        box so the user can continue editing the filename.
+     - In-Browser File Deletion Protocol (`<Del>` / `<Ctrl+D>`):
+       1. Context & Gating: When the directory listing highlight bar is active
+          (`focus_grid == TRUE`), pressing `<Del>` (`0x7F`, `\x1b[3~`) or
+          `<Ctrl+D>` (`0x04`) initiates file deletion for the currently
+          highlighted entry. File deletion is strictly prohibited and ignored
+          when highlighting directory traversal entries (`../` or entries
+          ending with `/`).
+       2. Input Box Isolation: When the filename input box is focused, `<Del>`
+          and `<Ctrl+D>` retain their standard text-editing semantics (forward
+          character deletion within `[...]`), preventing accidental file
+          destruction during typing.
+       3. Confirmation Modal (Archetype B): To safeguard against unintended
+          data loss, deletion is never performed immediately. A centered 50x7
+          Tier 2 Archetype B confirmation modal pops up:
+          ```text
+          +--------------------------------------------------+
+          |                   Delete File                    |
+          +--------------------------------------------------+
+          | Delete file: DEMO.TXT?                           |
+          | This action is permanent and cannot be undone.   |
+          |                                                  |
+          |          [Y]es             [N]o (Cancel)         |
+          +--------------------------------------------------+
+          ```
+       4. User Response Handling:
+          - Pressing `Y` or `y` confirms the deletion. The backend invokes
+            platform-specific unlinking (CP/M BDOS Call 19, NextZXOS FAT
+            `M_DELFILE`, or POSIX `unlink()`).
+          - If deletion succeeds, the directory is immediately re-scanned,
+            pagination is updated, and the grid is re-rendered with the
+            highlight positioned on the current index (clamped to the new
+            file count).
+          - If deletion fails (e.g. read-only media or write permissions
+            error), a standard 50x7 Tier 2 Archetype A alert modal
+            (`File Deletion Failed`) is displayed.
+          - Pressing `N`, `n`, or `<ESC>` aborts the deletion without altering
+            the filesystem, dismissing the modal and restoring the browser grid
+            and highlight bar intact.
+       5. Visual Mode Hint: When the highlight bar is active, the prompt mode
+          hint displays `[TAB]=Edit  [Del]=Delete  [Enter]=OK` (or
+          `[TAB]=Edit Name  [Enter]=OK` in compact 80-column viewports where
+          `[Del]=Delete File` is documented on the action footer).
 
 10. Workspace Prompt Input & Keystroke Rendering Discipline (SE.COM Parity):
     When entering filenames, paths, or drive specs in Tier 1 directory browsers
@@ -1523,6 +1567,19 @@ or display notifications.
      - Dismissible by any keystroke; returns user directly back to the
        open or insert directory browser workspace with input buffer preserved.
 
+     File Deletion Failed Modal Alert (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |               File Deletion Failed               |
+     +--------------------------------------------------+
+     |         Could not delete 'FILENAME.EXT'.         |
+     |        File is read-only or access denied.       |
+     |            Press any key to continue             |
+     +--------------------------------------------------+
+     ```
+     - Displays if BDOS Call 19 returns error or POSIX unlink() fails.
+     - Dismissible by any keystroke; returns user back to the browser.
+
    Archetype B: Confirmation Query (`show_confirm`)
      Used for binary decisions (Save modifications?, Overwrite file?).
      Options formatted with spaces only—no slashes `/` or pipes `|`.
@@ -1567,6 +1624,21 @@ or display notifications.
      - Confirmed via `Y`/`y`/`Enter`, skipped via `N`/`n`, switched to
        unprompted Replace All via `A`/`a`, direction-reversed via `R`/`r`
        (or `P`/`p`), and cancelled via `ESC` (`[Q]uit` is prohibited).
+
+     Delete File Confirmation Modal Dialog (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |                   Delete File                    |
+     +--------------------------------------------------+
+     | Delete file: FILENAME.EXT?                       |
+     | This action is permanent and cannot be undone.   |
+     |                                                  |
+     |          [Y]es             [N]o (Cancel)         |
+     +--------------------------------------------------+
+     ```
+     - Displays upon pressing `<Del>` or `<Ctrl+D>` with the directory
+       highlight bar focused on a regular file in a Tier 1 browser.
+     - Confirmed via `Y`/`y`, cancelled via `N`/`n` or `ESC`.
 
    Archetype C: Single-Line Text Input (`show_input`)
      Used for text parameters (Find string, Replace string, Goto Line).
@@ -1891,6 +1963,10 @@ or display notifications.
      - Tier 1 Directory Filename Input Boxes (Section 7.9): Deletes the
        character directly under the cursor inside `[  ]`, shifting trailing
        text left without moving the cursor index; blocked at end of input text.
+     - Tier 1 Directory Grid Highlight Context (Section 7.9): When the
+       directory highlight bar is active (`focus_grid == TRUE`), pressing
+       `Delete` or `Ctrl+D` initiates the Tier 2 Archetype B Delete File
+       confirmation dialog for the highlighted file.
      - Tier 2 Modal Input Dialogs (Archetype C, Section 8.3): `Delete` (`0x7F`)
        acts as Backspace, erasing the character preceding the cursor in the
        linear input buffer.
@@ -2442,6 +2518,16 @@ specific architectural adaptations.
        path exceeds `box_width`, the bracketed input box provides horizontal
        in-field scrolling so the user can inspect, edit, or submit the full
        pathname.
+    - File Deletion Operations on Native Filesystems:
+      When executing an in-browser file deletion (Section 7.9):
+      - Platform Call: POSIX variants invoke `unlink(path)` via the HAL storage
+        interface (`HalStorageDeleteFile`).
+      - Error Policy: If `unlink()` returns non-zero (`ENOENT`, `EACCES`,
+        `EPERM`, `EROFS`), the operation fails cleanly and presents the
+        Tier 2 Archetype A `File Deletion Failed` modal alert.
+      - Directory Protection: Unlinking directories via this command is
+        strictly prohibited; `EISDIR` is guarded both at the UI layer
+        (ignoring entries ending in `/`) and the HAL layer.
 
 3. Foreign Filesystems via Modular Plugins:
    - Different platforms operate on different native filesystems, but foreign
