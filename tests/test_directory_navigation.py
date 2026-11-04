@@ -443,6 +443,12 @@ def main():
             "flag": "--go",
             "alias": "--se-go",
         },
+        "Profile 13 (se-lisp)": {
+            "bin": os.path.join(PROJECT_DIR, "se-lisp"),
+            "env": None,
+            "flag": "--lisp",
+            "alias": "--se-lisp",
+        },
     }
 
     selected = []

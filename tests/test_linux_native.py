@@ -25,6 +25,7 @@ import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
+USE_LISP = "--lisp" in sys.argv or "--se-lisp" in sys.argv
 USE_GO = "--go" in sys.argv
 USE_RUST = "--rust" in sys.argv
 USE_PASCAL = "--pascal" in sys.argv
@@ -32,18 +33,22 @@ USE_ADA = "--ada" in sys.argv
 USE_A68 = "--a68" in sys.argv
 PY_MODE = "--python" in sys.argv
 TARGET_NAME = (
-    "se-go"
-    if USE_GO
+    "se-lisp"
+    if USE_LISP
     else (
-        "se-a68"
-        if USE_A68
+        "se-go"
+        if USE_GO
         else (
-            "se-ada"
-            if USE_ADA
+            "se-a68"
+            if USE_A68
             else (
-                "se-pas"
-                if USE_PASCAL
-                else ("se-rs" if USE_RUST else "se-linux")
+                "se-ada"
+                if USE_ADA
+                else (
+                    "se-pas"
+                    if USE_PASCAL
+                    else ("se-rs" if USE_RUST else "se-linux")
+                )
             )
         )
     )
@@ -3412,8 +3417,11 @@ def test_bug_2_4_44_about_screen_canonical_layout():
 
         # 2. Canonical version with build date and predominant language
         lang_tag = (
-            "(Go)"
-            if USE_GO
+            "(Lisp)"
+            if USE_LISP
+            else (
+                "(Go)"
+                if USE_GO
             else (
                 "(Algol-68)"
                 if USE_A68
@@ -3435,6 +3443,7 @@ def test_bug_2_4_44_about_screen_canonical_layout():
                     )
                 )
             )
+        )
         )
         build_date = "2026-11-04"
         expected_ver = f"version 1.2.1 ({build_date}) {lang_tag}"
@@ -4253,7 +4262,9 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
         about_raw = read_all_available(master, 0.4)
         about_out = about_raw.decode("utf-8", errors="replace")
 
-        if USE_GO:
+        if USE_LISP:
+            ver_row = "\x1b[9;17H       version 1.2.1 (2026-11-04) (Lisp)"
+        elif USE_GO:
             ver_row = "\x1b[9;17H         version 1.2.1 (2026-11-04) (Go)"
         elif USE_A68:
             ver_row = "\x1b[9;17H     version 1.2.1 (2026-11-04) (Algol-68)"
