@@ -6549,7 +6549,7 @@ have been resolved and archived.
   ANSI VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-pas` (produces `se-pas`, verified via
   `make test-pascal` and `python3 tests/test_linux_native.py --pascal`).
-- **Status**: Active / 1 Open (Bug 2.9.10 Open; Bugs 2.9.1–2.9.9 Resolved).
+- **Status**: All Identified Defects Resolved (Bugs 2.9.1–2.9.10 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.9.1: Find Text Modal Layout, Missing Case Toggle & Block Fill**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1534-1565`),
@@ -6700,18 +6700,18 @@ have been resolved and archived.
       `HalConsoleSetAttr(ATTR_NORMAL)` before ` [`. Validated via
       `tests/test_directory_navigation.py --pascal`.
 
-  - [ ] **Bug 2.9.10: About Screen Attribution Row 12 Centering Width Offset**:
+  - [x] **Bug 2.9.10: About Screen Attribution Row 12 Centering Width Offset**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.4;
-      `ports/pascal/src/SeUiAbout.pas`;
+      `ports/pascal/src/SeUiRender.pas`;
       `tests/test_screen_tour.py --pascal --silver`.
-    - *Issue*: In `ports/pascal/src/SeUiAbout.pas`, `RenderCenteredTextBlock`
-      centers the attribution text block with a width of 48 instead of 54.
+    - *Issue*: In `ports/pascal/src/SeUiRender.pas`, `ABOUT_LINES[4]` omitted
+      2 leading spaces within the 48-column text block centering width.
       Consequently, row 12 (`Google Antigravity 2.26.0 & Gemini 3.8 FLASH`)
-      is indented by 14 spaces instead of canonical 16 spaces (`(80 - 48)/2`),
+      was indented by 14 spaces instead of canonical 16 spaces (`(80 - 48)/2`),
       failing Step 2 of `tests/test_screen_tour.py --pascal --silver`.
-    - *Required Fix*: Pass block width `54` (or canonical block centering width)
-      to `RenderCenteredTextBlock` in `ports/pascal/src/SeUiAbout.pas` so row 12
-      aligns with canonical silver reference indentation.
+    - *Required Fix*: Added 2 leading spaces to `ABOUT_LINES[4]` in
+      `ports/pascal/src/SeUiRender.pas` so row 12 aligns with canonical
+      silver reference indentation. Validated via `test_screen_tour.py`.
 
 ### 2.10 Profile 10: Linux Native Ada Profile (`ports/ada/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
