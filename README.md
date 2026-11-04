@@ -44,6 +44,9 @@ following tools:
   and validate the native Linux Algol-68 profile (`se-a68`).
 * **Go Toolchain (`go`)**: Go compiler and toolchain (version 1.22+ or 1.27+)
   used to build and validate the native Linux Go profile (`se-go`).
+* **Steel Bank Common Lisp (`sbcl`)**: Common Lisp compiler and runtime
+  (version 2.4+ or 2.6+) used to build and validate the native Linux LISP
+  profile (`se-lisp`).
 * **RomWBW Tools & `cpmtools`**: Host Linux tools (`cpmcp`, `cpmrm`, and
   `diskdefs`) used to create and manipulate CP/M disk images (`hd1k_combo.img`).
 
@@ -1171,6 +1174,103 @@ The resulting executable `se-go` is placed in the project root directory.
 
 ---
 
+## Native Linux LISP Profile (`se-lisp`)
+
+`se-lisp` is the native Linux port of SE (Screen Editor) implemented in
+Common Lisp (SBCL), strictly conforming to the canonical user experience
+and visual design specified in [`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+### 1. Common Lisp Toolchain Installation
+
+Building and running `se-lisp` requires Steel Bank Common Lisp (`sbcl`,
+version 2.4 or later; 2.6.10+ recommended).
+
+#### Package Manager Installation
+
+Install SBCL on host Linux distributions:
+
+* **Ubuntu / Debian / Linux Mint**:
+  ```bash
+  sudo apt update
+  sudo apt install -y sbcl
+  ```
+
+* **Fedora / RHEL**:
+  ```bash
+  sudo dnf install -y sbcl
+  ```
+
+* **Arch Linux / Manjaro**:
+  ```bash
+  sudo pacman -S --needed sbcl
+  ```
+
+#### Workspace Toolchain (Official Binary Release)
+
+If system package managers are unavailable or an unprivileged local toolchain
+is preferred, the official SBCL binary release archive can be unpacked and
+installed into the project tools directory:
+
+```bash
+# Download official SBCL release tarball:
+URL="http://prdownloads.sourceforge.net/sbcl"
+curl -L -o /tmp/sbcl.tar.bz2 \
+  "$URL/sbcl-2.6.10-x86-64-linux-binary.tar.bz2"
+
+# Verify SHA256 checksum:
+SHA="96e26b0be3aa6ca2a3f03dfd5fc117647fffb96790a9c235e8dcf27df2eba726"
+echo "$SHA  /tmp/sbcl.tar.bz2" | sha256sum -c -
+
+# Unpack and install into workspace tools directory:
+tar -C /tmp -xjf /tmp/sbcl.tar.bz2
+cd /tmp/sbcl-2.6.10-x86-64-linux
+INSTALL_ROOT=/home/ai_user/projects/experiment/tools/sbcl sh install.sh
+rm -f /tmp/sbcl.tar.bz2
+
+# Verify installation:
+/home/ai_user/projects/experiment/tools/sbcl/bin/sbcl --version
+```
+
+To configure shell access, add the SBCL binary path to `PATH` or create
+symlinks:
+
+```bash
+mkdir -p ~/.local/bin
+ln -sf /home/ai_user/projects/experiment/tools/sbcl/bin/sbcl ~/.local/bin/sbcl
+```
+
+### 2. Building `se-lisp`
+
+To compile the native Common Lisp standalone binary from the repository root:
+
+```bash
+# Build se-lisp binary:
+make se-lisp
+
+# Or build directly with SBCL:
+sbcl --noinform --non-interactive \
+  --load ports/lisp/build.lisp
+
+# Clean build artifacts:
+rm -f se-lisp
+```
+
+The resulting executable `se-lisp` is placed in the project root directory.
+
+### 3. Running `se-lisp`
+
+`se-lisp` can be launched directly from the Linux terminal:
+
+```bash
+# Launch interactive editor:
+./se-lisp
+
+# Display command-line usage and options:
+./se-lisp --help
+```
+
+---
+
 ## Project Structure
 
 ```
@@ -1185,6 +1285,7 @@ screen_editor/
 ├── se-ada                  # Linux native Ada binary
 ├── se-a68                  # Linux native Algol-68 binary launcher
 ├── se-go                   # Linux native Go binary
+├── se-lisp                 # Linux native Common Lisp binary
 ├── src/
 │   └── se.asm              # 100% Z80 assembly editor implementation
 ├── ports/                  # Native multi-language platform ports
@@ -1193,6 +1294,9 @@ screen_editor/
 │   │   └── src/            # Algol 68 source files (se_a68.a68, etc.)
 │   ├── ada/                # Linux native Ada 2012 profile (se-ada)
 │   ├── go/                 # Go native Linux profile (se-go)
+│   ├── lisp/               # Common Lisp native Linux profile (se-lisp)
+│   │   ├── build.lisp      # SBCL standalone image compilation script
+│   │   └── src/            # Common Lisp source files (main.lisp, etc.)
 │   ├── pascal/             # Free Pascal native Linux profile (se-pas)
 │   │   ├── build/          # Compiled Free Pascal unit outputs (.ppu, .o)
 │   │   └── src/            # Pascal units (SeBuffer, SeHal, SeUiRender, etc.)

@@ -21,7 +21,8 @@ TOOLS_CANDIDATES = \
 TOOLS_ROOT := $(firstword $(foreach dir,$(TOOLS_CANDIDATES),\
 	$(if $(wildcard $(dir)/z88dk),$(abspath $(dir)),\
 	$(if $(wildcard $(dir)/algol68g),$(abspath $(dir)),\
-	$(if $(wildcard $(dir)/romwbw_src),$(abspath $(dir)),)))))
+	$(if $(wildcard $(dir)/sbcl),$(abspath $(dir)),\
+	$(if $(wildcard $(dir)/romwbw_src),$(abspath $(dir)),))))))
 
 ifeq ($(TOOLS_ROOT),)
   TOOLS_DEFAULT := $(if $(TOOLS_DIR),$(TOOLS_DIR),$(WORKSPACE_ROOT)/tools)
@@ -58,11 +59,13 @@ TARGET_PASCAL = se-pas
 TARGET_ADA = se-ada
 TARGET_A68 = se-a68
 TARGET_GO = se-go
+TARGET_LISP = se-lisp
 RUST_SRCS = $(wildcard ports/rust/src/*.rs) ports/rust/Cargo.toml
 PASCAL_SRCS = $(wildcard ports/pascal/src/*.pas)
 ADA_SRCS = $(wildcard ports/ada/src/*.ad[sb])
 A68_SRCS = $(wildcard ports/a68/src/*.a68)
 GO_SRCS = $(wildcard ports/go/cmd/se-go/*.go) ports/go/go.mod
+LISP_SRCS = $(wildcard ports/lisp/src/*.lisp) ports/lisp/build.lisp
 GO_BIN := $(firstword $(wildcard \
 	$(TOOLS_ROOT)/go/bin/go \
 	$(TOOLS_DIR)/go/bin/go \
@@ -72,6 +75,15 @@ GO_BIN := $(firstword $(wildcard \
 	$(CURDIR)/../../../tools/go/bin/go \
 	/home/ai_user/projects/experiment/tools/go/bin/go))
 GO ?= $(if $(GO_BIN),$(GO_BIN),go)
+SBCL_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/sbcl/bin/sbcl \
+	$(TOOLS_DIR)/sbcl/bin/sbcl \
+	$(WORKSPACE_ROOT)/tools/sbcl/bin/sbcl \
+	$(CURDIR)/../../tools/sbcl/bin/sbcl \
+	$(CURDIR)/../tools/sbcl/bin/sbcl \
+	$(CURDIR)/../../../tools/sbcl/bin/sbcl \
+	/home/ai_user/projects/experiment/tools/sbcl/bin/sbcl))
+SBCL ?= $(if $(SBCL_BIN),$(SBCL_BIN),sbcl)
 FPC_BIN := $(firstword $(wildcard \
 	$(TOOLS_ROOT)/fpc/bin/fpc \
 	$(TOOLS_DIR)/fpc/bin/fpc \
@@ -137,7 +149,8 @@ CC ?= gcc
 CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 
 .PHONY: all sec-cpm se-py test-py test-linux se-rust test-rust \
-	test-pascal test-ada test-a68 se-go test-go se-next-cpm \
+	test-pascal test-ada test-a68 se-go test-go se-lisp test-lisp \
+	se-next-cpm \
 	se-next-native test-next \
 	demo-next plugins image next-image init-image clean-image \
 	check-tpa check-ccp check-plugins check-lines test test-sec \
@@ -257,6 +270,11 @@ $(TARGET_A68): $(A68_SRCS)
 $(TARGET_GO): $(GO_SRCS)
 	@echo "==> Compiling $(TARGET_GO) with Go..."
 	(cd ports/go && $(GO) build -o ../../$(TARGET_GO) ./cmd/se-go)
+
+$(TARGET_LISP): $(LISP_SRCS)
+	@echo "==> Compiling $(TARGET_LISP) with SBCL..."
+	$(SBCL) --noinform --non-interactive \
+		--load ports/lisp/build.lisp
 
 se-next-cpm: $(TARGET_NEXT_CPM)
 
@@ -517,6 +535,10 @@ test-go: $(TARGET_GO)
 	@echo "==> Running Linux Native Go Profile test suite..."
 	python3 tests/test_linux_native.py --go
 
+test-lisp: $(TARGET_LISP)
+	@echo "==> Running Linux Native Lisp Profile test suite..."
+	python3 tests/test_linux_native.py --lisp
+
 test-tour: $(TARGET_LINUX)
 	@echo "==> Running cross-profile screen tour regression suite..."
 	python3 tests/test_screen_tour.py --linux \
@@ -567,7 +589,7 @@ test-full: test-config test-32k test-cpm3 test-conformity test-plugins \
 
 clean:
 	rm -f $(TARGET) $(TARGET_SEC) $(TARGET_LINUX) $(TARGET_RUST) \
-		$(TARGET_GO) \
+		$(TARGET_GO) $(TARGET_LISP) \
 		$(TARGET_PASCAL) ports/pascal/build/*.ppu \
 		ports/pascal/build/*.o \
 		$(TARGET_ADA) ports/ada/build/*.ali ports/ada/build/*.o \

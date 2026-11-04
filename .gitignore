@@ -20,6 +20,8 @@ se-rs
 se-pas
 se-ada
 se-a68
+se-go
+se-lisp
 *.so
 .Random.seed
 *.ali
