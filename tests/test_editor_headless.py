@@ -233,6 +233,7 @@ def test_se_execution(
     use_a68=False,
     use_rust=False,
     use_go=False,
+    use_lisp=False,
 ):
     script_dir0 = os.path.dirname(os.path.abspath(__file__))
     repo_root0 = os.path.dirname(script_dir0)
@@ -244,6 +245,7 @@ def test_se_execution(
         or use_a68
         or use_rust
         or use_go
+        or use_lisp
     ):
         use_python_splash_targets()
         emu_bin = rom_file = img_file = ""
@@ -259,6 +261,8 @@ def test_se_execution(
             se_bin = os.path.join(repo_root0, "se-rs")
         elif use_go:
             se_bin = os.path.join(repo_root0, "se-go")
+        elif use_lisp:
+            se_bin = os.path.join(repo_root0, "se-lisp")
         else:
             se_bin = os.path.join(repo_root0, "ports", "python", "bin", "se")
     else:
@@ -276,6 +280,7 @@ def test_se_execution(
         or use_a68
         or use_rust
         or use_go
+        or use_lisp
     ):
         if not os.path.isfile(emu_bin):
             print(f"[-] Emulator binary not found: {emu_bin}", flush=True)
@@ -310,6 +315,8 @@ def test_se_execution(
         or use_ada
         or use_a68
         or use_rust
+        or use_go
+        or use_lisp
     ):
         cpmrm_bin = cpmcp_bin = ""
     else:
@@ -454,6 +461,7 @@ def test_se_execution(
         or use_a68
         or use_rust
         or use_go
+        or use_lisp
     ):
         if use_linux:
             label = "se-linux"
@@ -467,6 +475,8 @@ def test_se_execution(
             label = "se-rs"
         elif use_go:
             label = "se-go"
+        elif use_lisp:
+            label = "se-lisp"
         else:
             label = "Python SE"
         print(f"[*] Launching {label} via CCP shim...", flush=True)
@@ -6460,6 +6470,7 @@ if __name__ == "__main__":
     use_a68_arg = "--a68" in sys.argv
     use_rust_arg = "--rust" in sys.argv
     use_go_arg = "--go" in sys.argv
+    use_lisp_arg = "--lisp" in sys.argv or "--se-lisp" in sys.argv
     success = test_se_execution(
         use_sec=use_sec_arg,
         use_python=use_python_arg,
@@ -6469,6 +6480,7 @@ if __name__ == "__main__":
         use_a68=use_a68_arg,
         use_rust=use_rust_arg,
         use_go=use_go_arg,
+        use_lisp=use_lisp_arg,
     )
     if success:
         print("[+] All automated SE.COM emulator tests PASSED.", flush=True)
