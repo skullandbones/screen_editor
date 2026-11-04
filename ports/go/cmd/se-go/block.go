@@ -5,6 +5,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -26,7 +27,6 @@ type blockState struct {
 	normStartCol int
 	normEndRow   int
 	normEndCol   int
-	clipboard    [][]byte
 	mu           sync.Mutex
 }
 
@@ -171,257 +171,477 @@ func isCharInBlock(row, col int) int {
 	return 1
 }
 
-func copyBlock() {
+func isCursorInBlock() int {
 	if getBlockMode() == blockModeOff {
-		return
+		return 0
 	}
-	cr, _ := getCurPos()
-	packLine(cr)
-
-	sr, sc, er, ec := getNormBounds()
-	var clip [][]byte
-
-	if sr == er {
-		line := getLineBytes(sr)
-		if sc < len(line) {
-			end := ec
-			if end > len(line) {
-				end = len(line)
-			}
-			if end > sc {
-				part := make([]byte, end-sc)
-				copy(part, line[sc:end])
-				clip = append(clip, part)
-			}
-		}
-	} else {
-		first := getLineBytes(sr)
-		if sc < len(first) {
-			part := make([]byte, len(first)-sc)
-			copy(part, first[sc:])
-			clip = append(clip, part)
-		} else {
-			clip = append(clip, make([]byte, 0))
-		}
-		for r := sr + 1; r < er; r++ {
-			mid := getLineBytes(r)
-			part := make([]byte, len(mid))
-			copy(part, mid)
-			clip = append(clip, part)
-		}
-		last := getLineBytes(er)
-		end := ec
-		if end > len(last) {
-			end = len(last)
-		}
-		part := make([]byte, end)
-		copy(part, last[:end])
-		clip = append(clip, part)
-	}
-
-	gBlock.mu.Lock()
-	gBlock.clipboard = clip
-	gBlock.mu.Unlock()
-}
-
-func deleteBlock() {
-	if getBlockMode() == blockModeOff {
-		return
-	}
-	cr, _ := getCurPos()
-	packLine(cr)
-
-	sr, sc, er, ec := getNormBounds()
-
-	if sr == er {
-		line := getLineBytes(sr)
-		var newLine []byte
-		if sc < len(line) {
-			newLine = append(newLine, line[:sc]...)
-			if ec < len(line) {
-				newLine = append(newLine, line[ec:]...)
-			}
-		} else {
-			newLine = line
-		}
-		gBuf.mu.Lock()
-		gBuf.lines[sr] = newLine
-		gBuf.curRow = sr
-		gBuf.curCol = sc
-		gBuf.fileModified = 1
-		gBuf.mu.Unlock()
-	} else {
-		first := getLineBytes(sr)
-		last := getLineBytes(er)
-
-		var merged []byte
-		if sc < len(first) {
-			merged = append(merged, first[:sc]...)
-		} else {
-			merged = append(merged, first...)
-		}
-		if ec < len(last) {
-			merged = append(merged, last[ec:]...)
-		}
-
-		gBuf.mu.Lock()
-		gBuf.lines[sr] = merged
-		delCount := er - sr
-		gBuf.lines = append(gBuf.lines[:sr+1], gBuf.lines[er+1:]...)
-		if len(gBuf.lines) == 0 {
-			gBuf.lines = [][]byte{make([]byte, 0)}
-		}
-		gBuf.curRow = sr
-		gBuf.curCol = sc
-		gBuf.fileModified = 1
-		gBuf.mu.Unlock()
-		_ = delCount
-	}
-
-	cancelBlock()
-	unpackLine(sr)
-	vis := calcVisualCol()
-	gBuf.mu.Lock()
-	gBuf.targetVisCol = vis
-	gBuf.mu.Unlock()
-	updateHorizontalPan()
-	renderAllLines()
-}
-
-func cutBlock() {
-	copyBlock()
-	deleteBlock()
-}
-
-func pasteBlock() {
-	gBlock.mu.Lock()
-	clipLen := len(gBlock.clipboard)
-	if clipLen == 0 {
-		gBlock.mu.Unlock()
-		return
-	}
-	clip := make([][]byte, clipLen)
-	for i, c := range gBlock.clipboard {
-		cp := make([]byte, len(c))
-		copy(cp, c)
-		clip[i] = cp
-	}
-	gBlock.mu.Unlock()
-
 	cr, cc := getCurPos()
+	return isCharInBlock(cr, cc)
+}
+
+func getSelectedText() string {
+	if getBlockMode() == blockModeOff {
+		return ""
+	}
+	sr, sc, er, ec := getNormBounds()
+	cr, cc := getCurPos()
+	if cr < sr || cr > er ||
+		(cr == sr && cc < sc) ||
+		(cr == er && cc > ec) {
+		cancelBlock()
+		return ""
+	}
 	packLine(cr)
-	line := getLineBytes(cr)
 
-	if clipLen == 1 {
-		col := cc
-		if col > len(line) {
-			col = len(line)
+	line := getLineBytes(sr)
+	startCol := sc
+	if startCol > len(line) {
+		startCol = len(line)
+	}
+	endCol := ec
+	if sr != er {
+		endCol = len(line)
+	} else if endCol > len(line) {
+		endCol = len(line)
+	}
+	if endCol > startCol {
+		length := endCol - startCol
+		if length > 63 {
+			length = 63
 		}
-		var newLine []byte
-		newLine = append(newLine, line[:col]...)
-		newLine = append(newLine, clip[0]...)
-		newLine = append(newLine, line[col:]...)
+		return string(line[startCol : startCol+length])
+	}
+	return ""
+}
 
+func doDeleteBlock() {
+	if getBlockMode() == blockModeOff {
+		return
+	}
+	cr, _ := getCurPos()
+	packLine(cr)
+	sr, sc, er, ec := getNormBounds()
+
+	if sr == er {
+		unpackLine(sr)
 		gBuf.mu.Lock()
-		gBuf.lines[cr] = newLine
-		gBuf.curCol = col + len(clip[0])
-		gBuf.fileModified = 1
-		gBuf.mu.Unlock()
-		unpackLine(cr)
-	} else {
-		col := cc
-		if col > len(line) {
-			col = len(line)
+		lineLen := len(gBuf.activeLineBuf)
+		s := sc
+		if s > lineLen {
+			s = lineLen
 		}
-		prefix := line[:col]
-		suffix := line[col:]
-
-		var firstLine []byte
-		firstLine = append(firstLine, prefix...)
-		firstLine = append(firstLine, clip[0]...)
-
-		var lastLine []byte
-		lastLine = append(lastLine, clip[clipLen-1]...)
-		lastLine = append(lastLine, suffix...)
-
-		gBuf.mu.Lock()
-		gBuf.lines[cr] = firstLine
-		for i := 1; i < clipLen-1; i++ {
-			tailPart := gBuf.lines[cr+i:]
-			gBuf.lines = append(
-				gBuf.lines[:cr+i],
-				append([][]byte{clip[i]}, tailPart...)...,
+		e := ec
+		if e > lineLen {
+			e = lineLen
+		}
+		if e > s {
+			gBuf.activeLineBuf = append(
+				gBuf.activeLineBuf[:s],
+				gBuf.activeLineBuf[e:]...,
 			)
+			gBuf.activeLineDirty = 1
+			gBuf.fileModified = 1
 		}
-		insertIdx := cr + clipLen - 1
-		tailPart := gBuf.lines[insertIdx:]
-		gBuf.lines = append(
-			gBuf.lines[:insertIdx],
-			append([][]byte{lastLine}, tailPart...)...,
-		)
-		gBuf.curRow = insertIdx
-		gBuf.curCol = len(clip[clipLen-1])
-		gBuf.fileModified = 1
+		gBuf.curRow = sr
+		gBuf.curCol = s
 		gBuf.mu.Unlock()
-		unpackLine(insertIdx)
+		packLine(sr)
+	} else {
+		endLine := getLineBytes(er)
+		var tail []byte
+		if ec < len(endLine) {
+			tail = make([]byte, len(endLine)-ec)
+			copy(tail, endLine[ec:])
+		}
+		for r := er; r >= sr+1; r-- {
+			deleteLineAt(r)
+		}
+		unpackLine(sr)
+		gBuf.mu.Lock()
+		if sc < len(gBuf.activeLineBuf) {
+			gBuf.activeLineBuf = gBuf.activeLineBuf[:sc]
+		}
+		if len(gBuf.activeLineBuf)+len(tail) <= maxInputLineChars {
+			gBuf.activeLineBuf = append(gBuf.activeLineBuf, tail...)
+		}
+		gBuf.activeLineDirty = 1
+		gBuf.fileModified = 1
+		gBuf.curRow = sr
+		if sc < len(gBuf.activeLineBuf) {
+			gBuf.curCol = sc
+		} else {
+			gBuf.curCol = len(gBuf.activeLineBuf)
+		}
+		gBuf.mu.Unlock()
+		packLine(sr)
 	}
 
 	vis := calcVisualCol()
 	gBuf.mu.Lock()
 	gBuf.targetVisCol = vis
 	gBuf.mu.Unlock()
-	updateHorizontalPan()
+	cancelBlock()
 	renderAllLines()
 }
 
-func blockOperationsMenu() {
-	if getBlockMode() == blockModeOff {
-		modalAlert("Block Error", "No active block selected.", "")
+func doCopyBlock() {
+	mode := getBlockMode()
+	if mode == blockModeOff {
+		return
+	}
+	if mode == blockModeSelecting {
+		solidifyBlock()
+		if getBlockMode() == blockModeOff {
+			return
+		}
+	}
+	if isCursorInBlock() != 0 {
 		return
 	}
 
+	cr, _ := getCurPos()
+	packLine(cr)
+	sr, sc, er, ec := getNormBounds()
+
+	var extracted []byte
+	for r := sr; r <= er; r++ {
+		line := getLineBytes(r)
+		cStart := 0
+		if r == sr {
+			cStart = sc
+			if cStart > len(line) {
+				cStart = len(line)
+			}
+		}
+		cEnd := len(line)
+		if r == er {
+			cEnd = ec
+			if cEnd > len(line) {
+				cEnd = len(line)
+			}
+		}
+		if cEnd > cStart {
+			extracted = append(extracted, line[cStart:cEnd]...)
+		}
+		if r < er {
+			extracted = append(extracted, '\n')
+		}
+	}
+
+	if len(extracted) == 0 {
+		return
+	}
+
+	for _, ch := range extracted {
+		if ch == '\n' {
+			row, col := getCurPos()
+			packLine(row)
+			line := getLineBytes(row)
+			splitCol := col
+			if splitCol > len(line) {
+				splitCol = len(line)
+			}
+			left := make([]byte, splitCol)
+			copy(left, line[:splitCol])
+			right := make([]byte, len(line)-splitCol)
+			copy(right, line[splitCol:])
+			if insertLineAt(row+1, right) == 0 {
+				setLineBytes(row, left)
+				gBuf.mu.Lock()
+				gBuf.curRow = row + 1
+				gBuf.curCol = 0
+				gBuf.fileModified = 1
+				gBuf.mu.Unlock()
+				unpackLine(row + 1)
+			}
+		} else {
+			insertChar(ch)
+		}
+	}
+
+	row, _ := getCurPos()
+	packLine(row)
+	vis := calcVisualCol()
+	gBuf.mu.Lock()
+	gBuf.targetVisCol = vis
+	gBuf.mu.Unlock()
+	renderAllLines()
+}
+
+func doMoveBlock() {
+	mode := getBlockMode()
+	if mode == blockModeOff {
+		return
+	}
+	if mode == blockModeSelecting {
+		solidifyBlock()
+		if getBlockMode() == blockModeOff {
+			return
+		}
+	}
+	if isCursorInBlock() != 0 {
+		return
+	}
+
+	origCr, origCc := getCurPos()
+	packLine(origCr)
+	sr, sc, er, ec := getNormBounds()
+
+	var extracted []byte
+	for r := sr; r <= er; r++ {
+		line := getLineBytes(r)
+		cStart := 0
+		if r == sr {
+			cStart = sc
+			if cStart > len(line) {
+				cStart = len(line)
+			}
+		}
+		cEnd := len(line)
+		if r == er {
+			cEnd = ec
+			if cEnd > len(line) {
+				cEnd = len(line)
+			}
+		}
+		if cEnd > cStart {
+			extracted = append(extracted, line[cStart:cEnd]...)
+		}
+		if r < er {
+			extracted = append(extracted, '\n')
+		}
+	}
+
+	if len(extracted) == 0 {
+		return
+	}
+
+	targetRow := origCr
+	targetCol := origCc
+	if origCr > er || (origCr == er && origCc >= ec) {
+		if origCr == er {
+			if sr == er {
+				diff := ec - sc
+				if origCc > diff {
+					targetCol = origCc - diff
+				} else {
+					targetCol = 0
+				}
+			} else {
+				targetRow = sr
+				diff := 0
+				if origCc > ec {
+					diff = origCc - ec
+				}
+				targetCol = sc + diff
+			}
+		} else {
+			diff := er - sr
+			if origCr > diff {
+				targetRow = origCr - diff
+			} else {
+				targetRow = 0
+			}
+		}
+	}
+
+	doDeleteBlock()
+
+	gBuf.mu.Lock()
+	tot := len(gBuf.lines)
+	if targetRow >= tot {
+		if tot > 0 {
+			targetRow = tot - 1
+		} else {
+			targetRow = 0
+		}
+	}
+	gBuf.curRow = targetRow
+	gBuf.mu.Unlock()
+	unpackLine(targetRow)
+
+	gBuf.mu.Lock()
+	if targetCol > len(gBuf.activeLineBuf) {
+		targetCol = len(gBuf.activeLineBuf)
+	}
+	gBuf.curCol = targetCol
+	gBuf.mu.Unlock()
+
+	newSr := targetRow
+	newSc := targetCol
+
+	for _, ch := range extracted {
+		if ch == '\n' {
+			row, col := getCurPos()
+			packLine(row)
+			line := getLineBytes(row)
+			splitCol := col
+			if splitCol > len(line) {
+				splitCol = len(line)
+			}
+			left := make([]byte, splitCol)
+			copy(left, line[:splitCol])
+			right := make([]byte, len(line)-splitCol)
+			copy(right, line[splitCol:])
+			if insertLineAt(row+1, right) == 0 {
+				setLineBytes(row, left)
+				gBuf.mu.Lock()
+				gBuf.curRow = row + 1
+				gBuf.curCol = 0
+				gBuf.fileModified = 1
+				gBuf.mu.Unlock()
+				unpackLine(row + 1)
+			}
+		} else {
+			insertChar(ch)
+		}
+	}
+
+	endR, endC := getCurPos()
+	packLine(endR)
+	setBlockBounds(blockModeSolidified, newSr, newSc, endR, endC)
+	vis := calcVisualCol()
+	gBuf.mu.Lock()
+	gBuf.targetVisCol = vis
+	gBuf.mu.Unlock()
+	renderAllLines()
+}
+
+func doBlockMenuPopup() {
+	if getBlockMode() == blockModeOff {
+		return
+	}
+	sr, sc, er, ec := getNormBounds()
+	mode := getBlockMode()
 	activeRows, activeCols := getActiveDims()
+
 	width := uint8(50)
-	height := uint8(10)
+	height := uint8(7)
+	availRows := activeRows
+	if availRows > 0 {
+		availRows--
+	}
 	top := uint8(1)
-	if activeRows > height {
-		top = ((activeRows - height) / 2) + 1
+	if availRows > height {
+		top = ((availRows - height) / 2) + 1
 	}
 	left := uint8(1)
 	if activeCols > width {
 		left = ((activeCols - width) / 2) + 1
 	}
 
-	halConsoleSetCursorVis(0)
 	modalDrawFrame(top, left, width, height, "Block Operations")
-	modalDrawRowCentered(top+3, left, width, "[C] Copy block to cursor")
-	modalDrawRowCentered(top+4, left, width, "[M] Move block to cursor")
-	modalDrawRowCentered(top+5, left, width, "[D] Delete block")
-	modalDrawRowCentered(top+6, left, width, "[W] Write block to file")
-	modalDrawRowCentered(top+7, left, width, "[ESC] Cancel")
-	halConsoleFlush()
+
+	prefix := "Selection:"
+	if mode == blockModeSolidified {
+		prefix = "Marked Block:"
+	}
+
+	var line4 string
+	if sr == er {
+		chars := ec - sc
+		if chars < 0 {
+			chars = 0
+		}
+		unit := "chars"
+		if chars == 1 {
+			unit = "char"
+		}
+		line4 = fmt.Sprintf("  %s %d %s", prefix, chars, unit)
+	} else {
+		lines := (er - sr) + 1
+		unit := "lines"
+		if lines == 1 {
+			unit = "line"
+		}
+		line4 = fmt.Sprintf("  %s %d %s", prefix, lines, unit)
+	}
+
+	line5 := "  [Enter]=Lock/Set  [^X]=Move  [^D]=Del"
+	if mode == blockModeSolidified {
+		line5 = "  [^C]=Copy Block  [^X]=Move  [^D]=Del"
+	}
+	line6 := "  [^S]=Save  [^B]=Clear  [ESC]=Close"
+
+	innerW := int(width - 2)
+	halConsoleLocate(top+3, left+1)
+	halConsolePuts(fmt.Sprintf("%-*s", innerW, line4))
+	halConsoleLocate(top+4, left+1)
+	halConsolePuts(fmt.Sprintf("%-*s", innerW, line5))
+	halConsoleLocate(top+5, left+1)
+	halConsolePuts(fmt.Sprintf("%-*s", innerW, line6))
+	halConsoleSetCursorVis(0)
 
 	for {
 		k := halKeyboardWaitKey()
-		switch k {
-		case 'c', 'C':
-			copyBlock()
-			pasteBlock()
-			return
-		case 'm', 'M':
-			cutBlock()
-			pasteBlock()
-			return
-		case 'd', 'D', keyDel, keyCtrlY:
-			deleteBlock()
-			return
-		case 'w', 'W':
+		if k == keyEsc {
+			halConsoleSetCursorVis(1)
 			renderAllLines()
-			if fname := uiBrowserSaveBlockDialog(); fname != "" {
-				blockSaveToFile(fname)
+			return
+		}
+		if k == keyEnter && mode == blockModeSelecting {
+			halConsoleSetCursorVis(1)
+			solidifyBlock()
+			renderAllLines()
+			return
+		}
+		if k == keyCtrlB || k == 'b' || k == 'B' {
+			halConsoleSetCursorVis(1)
+			cancelBlock()
+			return
+		}
+		if k == keyCtrlC || k == 'c' || k == 'C' {
+			halConsoleSetCursorVis(1)
+			if mode == blockModeSelecting {
+				solidifyBlock()
+			}
+			if getBlockMode() != blockModeOff {
+				doCopyBlock()
+			} else {
+				renderAllLines()
 			}
 			return
-		case keyEsc, keyCtrlU:
+		}
+		if k == keyCtrlX || k == 'x' || k == 'X' || k == 'm' || k == 'M' {
+			halConsoleSetCursorVis(1)
+			if mode == blockModeSelecting {
+				solidifyBlock()
+			}
+			if getBlockMode() != blockModeOff {
+				doMoveBlock()
+			} else {
+				renderAllLines()
+			}
+			return
+		}
+		if k == keyCtrlD || k == keyDel || k == 'd' || k == 'D' {
+			halConsoleSetCursorVis(1)
+			doDeleteBlock()
+			return
+		}
+		if k == keyCtrlS || k == 's' || k == 'S' {
+			halConsoleSetCursorVis(1)
+			if mode == blockModeSelecting {
+				solidifyBlock()
+			}
+			if getBlockMode() != blockModeOff {
+				if fname := uiBrowserSaveBlockDialog(); fname != "" {
+					cr, _ := getCurPos()
+					packLine(cr)
+					blockSaveToFile(fname)
+				}
+			}
+			renderAllLines()
+			return
+		}
+		if k == keyCtrlO || k == 'r' || k == 'R' {
+			halConsoleSetCursorVis(1)
+			if fname := uiBrowserInsertDialog(); fname != "" {
+				cancelBlock()
+				cr, _ := getCurPos()
+				packLine(cr)
+				fileInsert(fname)
+			}
 			renderAllLines()
 			return
 		}
@@ -484,49 +704,5 @@ func blockSaveToFile(filename string) int {
 	}
 	base := filepath.Base(savePath)
 	modalNotifyStatus("Save Complete", "Block saved as "+base)
-	return 0
-}
-
-func blockInsertFromFile(filename string) int {
-	if filename == "" {
-		return -1
-	}
-	realPath := caseInsensitiveResolve(filename)
-	data, err := os.ReadFile(realPath)
-	if err != nil {
-		modalFileNotFound(filename)
-		return -1
-	}
-
-	var parsedLines [][]byte
-	var cur []byte
-	for i := 0; i < len(data); i++ {
-		ch := data[i]
-		if ch == 0x1A {
-			break
-		}
-		if ch == '\r' {
-			if i+1 < len(data) && data[i+1] == '\n' {
-				i++
-			}
-			parsedLines = append(parsedLines, cur)
-			cur = make([]byte, 0)
-		} else if ch == '\n' {
-			parsedLines = append(parsedLines, cur)
-			cur = make([]byte, 0)
-		} else {
-			if len(cur) < maxInputLineChars {
-				cur = append(cur, ch)
-			}
-		}
-	}
-	if len(cur) > 0 || len(parsedLines) == 0 {
-		parsedLines = append(parsedLines, cur)
-	}
-
-	gBlock.mu.Lock()
-	gBlock.clipboard = parsedLines
-	gBlock.mu.Unlock()
-	pasteBlock()
 	return 0
 }

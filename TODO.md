@@ -7227,7 +7227,8 @@ have been resolved and archived.
       handler in `editorHandleKey` in `editor.go` to dispatch
       `pluginManagerUI()`, restore cursor visibility, and repaint lines.
 
-  - [ ] **Bug 2.12.6: Direct In-Place Block Manipulation Mandate Violation**:
+  - [x] **Bug 2.12.6: Direct In-Place Block Manipulation Mandate Violation
+    [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 9.3 (`Direct In-Place Block
       Manipulation Mandate`), Section 10.
     - *Issue*: In `ports/go/cmd/se-go/block.go`:
@@ -7240,9 +7241,12 @@ have been resolved and archived.
          `do_move_block` must directly inject marked block text at the current
          document cursor position and re-establish block boundaries around the
          transferred text without intermediary copy/paste steps.
-    - *Required Fix*: Replace clipboard-based copy/cut/paste with direct
-      in-place block duplication (`doCopyBlock`) and relocation (`doMoveBlock`),
-      matching the canonical reference implementation in Rust and C.
+    - *Resolution*: Removed `clipboard` from `blockState`, replaced
+      clipboard-based routines with direct in-place duplication (`doCopyBlock`),
+      relocation (`doMoveBlock`), and deletion (`doDeleteBlock`). Replaced the
+      legacy 10-row menu with canonical 50x7 `doBlockMenuPopup` on `Ctrl+K`.
+      Updated `editorHandleKey` in `editor.go` to dispatch `Ctrl+B`, `Ctrl+C`,
+      `Ctrl+X`, and `Ctrl+D` directly and conformed `fileInsert` in `fileio.go`.
 
 ---
 

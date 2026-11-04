@@ -899,3 +899,7 @@ func uiBrowserSaveDialog() string {
 func uiBrowserSaveBlockDialog() string {
 	return runBrowserDialog(browserModeSaveBlock, "")
 }
+
+func uiBrowserInsertDialog() string {
+	return runBrowserDialog(browserModeInsert, "")
+}

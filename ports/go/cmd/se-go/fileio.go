@@ -218,10 +218,19 @@ func fileInsert(filename string) int {
 		parsedLines = append(parsedLines, cur)
 	}
 
-	gBlock.mu.Lock()
-	gBlock.clipboard = parsedLines
-	gBlock.mu.Unlock()
+	cr, _ := getCurPos()
+	packLine(cr)
 
-	pasteBlock()
+	insertIdx := cr
+	for _, l := range parsedLines {
+		if insertLineAt(insertIdx, l) == 0 {
+			insertIdx++
+		}
+	}
+
+	gBuf.mu.Lock()
+	gBuf.fileModified = 1
+	gBuf.mu.Unlock()
+	unpackLine(cr)
 	return 0
 }

@@ -655,8 +655,8 @@ func doBackspace() {
 }
 
 func doDelete() {
-	if getBlockMode() == blockModeSelecting {
-		deleteBlock()
+	if getBlockMode() != blockModeOff {
+		doDeleteBlock()
 		return
 	}
 
@@ -726,7 +726,7 @@ func editorHandleKey(k uint8) {
 		doCtrlEEnd()
 	case keyBs:
 		doBackspace()
-	case keyDel:
+	case keyDel, keyCtrlD:
 		doDelete()
 	case keyEnter:
 		doEnterSplit()
@@ -742,6 +742,14 @@ func editorHandleKey(k uint8) {
 		gBuf.mu.Unlock()
 		renderStatusBar()
 		locateCursor()
+	case keyCtrlB:
+		toggleBlockMode()
+		renderStatusBar()
+		locateCursor()
+	case keyCtrlC:
+		doCopyBlock()
+	case keyCtrlX:
+		doMoveBlock()
 	case keyCtrlT:
 		doCtrlTTop()
 	case keyCtrlG:
@@ -764,37 +772,53 @@ func editorHandleKey(k uint8) {
 		}
 	case keyCtrlS:
 		if getBlockMode() != blockModeOff {
-			renderAllLines()
-			if fname := uiBrowserSaveBlockDialog(); fname != "" {
-				blockSaveToFile(fname)
+			if getBlockMode() == blockModeSelecting {
+				solidifyBlock()
 			}
+			if getBlockMode() != blockModeOff {
+				if fname := uiBrowserSaveBlockDialog(); fname != "" {
+					cr, _ := getCurPos()
+					packLine(cr)
+					if blockSaveToFile(fname) == 0 {
+						renderAllLines()
+						modalNotifyStatus(
+							"Save Complete",
+							"Block saved to disk.",
+						)
+					}
+				}
+			}
+			renderAllLines()
 		} else {
 			cr, _ := getCurPos()
 			packLine(cr)
 			gBuf.mu.Lock()
-			curName := gBuf.currentFilename
 			fmtVal := gBuf.fileFormat
 			gBuf.mu.Unlock()
 
-			if curName == "" {
-				if fname := uiBrowserSaveDialog(); fname != "" {
-					fileSave(fname, fmtVal)
-				}
-			} else {
-				if fileSave(curName, fmtVal) == 0 {
+			if fname := uiBrowserSaveDialog(); fname != "" {
+				if fileSave(fname, fmtVal) == 0 {
+					renderAllLines()
 					modalNotifyStatus(
 						"Save Complete",
 						"Document saved to disk.",
 					)
 				}
 			}
+			renderAllLines()
 		}
 	case keyCtrlO:
 		if getBlockMode() != blockModeOff {
-			renderAllLines()
-			if fname := uiBrowserOpenDialog(); fname != "" {
-				blockInsertFromFile(fname)
+			if getBlockMode() == blockModeSelecting {
+				solidifyBlock()
 			}
+			if fname := uiBrowserInsertDialog(); fname != "" {
+				cancelBlock()
+				cr, _ := getCurPos()
+				packLine(cr)
+				fileInsert(fname)
+			}
+			renderAllLines()
 		} else {
 			if modalConfirmSaveChanges() != modalResCancel {
 				if fname := uiBrowserOpenDialog(); fname != "" {
@@ -813,58 +837,20 @@ func editorHandleKey(k uint8) {
 			}
 		}
 	case keyCtrlK:
-		k2 := halKeyboardWaitKey()
-		switch k2 {
-		case 'h', 'H':
-			toggleBlockMode()
-		case 'b', 'B':
-			cr, cc := getCurPos()
-			setBlockBounds(blockModeSelecting, cr, cc, cr, cc)
-			renderAllLines()
-		case 'k', 'K':
-			solidifyBlock()
-			renderAllLines()
-		case 'c', 'C':
-			copyBlock()
-			pasteBlock()
-		case 'v', 'V':
-			cutBlock()
-			pasteBlock()
-		case 'y', 'Y':
-			deleteBlock()
-		case 'w', 'W':
-			renderAllLines()
-			if fname := uiBrowserSaveBlockDialog(); fname != "" {
-				blockSaveToFile(fname)
-			}
-		case 'd', 'D':
-			cancelBlock()
-		case 'x', 'X', keyCtrlX:
-			if modalConfirmSaveChanges() != modalResCancel {
-				setExitFlag(1)
-			}
-		case '?':
+		if getBlockMode() != blockModeOff {
+			doBlockMenuPopup()
+		} else {
 			showHelpScreen()
 		}
 	case keyCtrlQ:
-		k2 := halKeyboardWaitKey()
-		switch k2 {
-		case 'f', 'F':
-			modalSearchReplaceDialog(false)
-		case 'a', 'A':
-			modalSearchReplaceDialog(true)
-		case 'x', 'X', keyCtrlX:
-			if modalConfirmSaveChanges() != modalResCancel {
-				setExitFlag(1)
-			}
-		case 't', 'T':
-			doCtrlTTop()
-		case 'b', 'B':
-			doCtrlGBottom()
+		if modalConfirmSaveChanges() != modalResCancel {
+			setExitFlag(1)
 		}
 	case keyEsc:
 		if getBlockMode() != blockModeOff {
 			cancelBlock()
+		} else {
+			showSplashScreen()
 		}
 	default:
 		if k >= 32 && k <= 126 {

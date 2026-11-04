@@ -181,6 +181,28 @@ func getLineLen(row int) int {
 	return len(gBuf.lines[row])
 }
 
+func setLineBytes(row int, data []byte) {
+	gBuf.mu.Lock()
+	defer gBuf.mu.Unlock()
+
+	if row < 0 || row >= len(gBuf.lines) {
+		return
+	}
+	copyLen := len(data)
+	if copyLen > maxLineChars {
+		copyLen = maxLineChars
+	}
+	cp := make([]byte, copyLen)
+	copy(cp, data[:copyLen])
+	gBuf.lines[row] = cp
+	if row == gBuf.curRow {
+		gBuf.activeLineBuf = make([]byte, copyLen)
+		copy(gBuf.activeLineBuf, cp)
+		gBuf.activeLineDirty = 0
+	}
+	gBuf.fileModified = 1
+}
+
 func getCurPos() (int, int) {
 	gBuf.mu.Lock()
 	defer gBuf.mu.Unlock()
