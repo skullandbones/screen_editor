@@ -181,10 +181,18 @@ func renderLine(docRow int) {
 			spaces := tabW - (visCol % tabW)
 			for s := 0; s < spaces; s++ {
 				if visCol >= panLeft && printed < maxVis {
-					if wantInv && !inInv {
+					mf := (s+1 < spaces) ||
+						(i+1 < lineLen)
+					edgeInv := blkOff &&
+						((panLeft > 0 &&
+							printed == 0) ||
+							(printed+1 == maxVis &&
+								mf))
+					charInv := wantInv || edgeInv
+					if charInv && !inInv {
 						halConsoleSetAttr(attrInverse)
 						inInv = true
-					} else if !wantInv && inInv {
+					} else if !charInv && inInv {
 						halConsoleSetAttr(attrNormal)
 						inInv = false
 					}
@@ -195,10 +203,17 @@ func renderLine(docRow int) {
 			}
 		} else {
 			if visCol >= panLeft && printed < maxVis {
-				if wantInv && !inInv {
+				mf := (i + 1) < lineLen
+				edgeInv := blkOff &&
+					((panLeft > 0 &&
+						printed == 0) ||
+						(printed+1 == maxVis &&
+							mf))
+				charInv := wantInv || edgeInv
+				if charInv && !inInv {
 					halConsoleSetAttr(attrInverse)
 					inInv = true
-				} else if !wantInv && inInv {
+				} else if !charInv && inInv {
 					halConsoleSetAttr(attrNormal)
 					inInv = false
 				}

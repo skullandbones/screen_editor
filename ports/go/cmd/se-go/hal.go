@@ -369,10 +369,17 @@ func halKeyboardGetKey() uint8 {
 		return keyEsc
 	}
 
+	if b1 == '<' || b1 == 't' || b1 == 'T' {
+		return keyCtrlT
+	}
+	if b1 == '>' || b1 == 'b' || b1 == 'B' {
+		return keyCtrlG
+	}
+
 	if b1 == '[' {
 		b2 := getRawByte(25)
 		if b2 < 0 {
-			return keyEsc
+			return 0
 		}
 		switch b2 {
 		case 'A':
@@ -387,56 +394,111 @@ func halKeyboardGetKey() uint8 {
 			return keyHome
 		case 'F':
 			return keyEnd
-		case '1', '7':
-			b3 := getRawByte(25)
-			if b3 == '~' {
-				return keyHome
-			}
-			drainCsiSequence()
-			return 0
-		case '4', '8':
-			b3 := getRawByte(25)
-			if b3 == '~' {
-				return keyEnd
-			}
-			drainCsiSequence()
-			return 0
-		case '2':
-			b3 := getRawByte(25)
-			if b3 == '~' {
-				return keyIns
-			}
-			drainCsiSequence()
-			return 0
-		case '3':
-			b3 := getRawByte(25)
-			if b3 == '~' {
-				return keyDel
-			}
-			drainCsiSequence()
-			return 0
-		case '5':
-			b3 := getRawByte(25)
-			if b3 == '~' {
-				return keyPgUp
-			}
-			drainCsiSequence()
-			return 0
-		case '6':
-			b3 := getRawByte(25)
-			if b3 == '~' {
-				return keyPgDn
-			}
-			drainCsiSequence()
-			return 0
+		case 'L', '@':
+			return keyIns
+		case 'I':
+			return keyPgUp
+		case 'G':
+			return keyPgDn
 		default:
-			drainCsiSequence()
+			if (b2 >= '0' && b2 <= '9') || b2 == ';' {
+				prefix := 0
+				modifier := 0
+				inModifier := false
+				for b2 >= 0 &&
+					((b2 >= '0' && b2 <= '9') ||
+						b2 == ';') {
+					if b2 == ';' {
+						inModifier = true
+					} else if !inModifier {
+						prefix = prefix*10 +
+							int(b2-'0')
+					} else {
+						modifier = modifier*10 +
+							int(b2-'0')
+					}
+					b2 = getRawByte(25)
+				}
+				if b2 < 0 {
+					return 0
+				}
+				switch b2 {
+				case '~':
+					switch prefix {
+					case 1:
+						if modifier == 5 {
+							return keyCtrlT
+						}
+						return keyHome
+					case 2:
+						return keyIns
+					case 3:
+						return keyDel
+					case 4:
+						if modifier == 5 {
+							return keyCtrlG
+						}
+						return keyEnd
+					case 5:
+						return keyPgUp
+					case 6:
+						return keyPgDn
+					case 7:
+						return keyHome
+					case 8:
+						return keyEnd
+					default:
+						return 0
+					}
+				case '^':
+					switch prefix {
+					case 7:
+						return keyCtrlT
+					case 8:
+						return keyCtrlG
+					default:
+						return 0
+					}
+				case 'A':
+					return keyUp
+				case 'B':
+					return keyDown
+				case 'C':
+					return keyRight
+				case 'D':
+					return keyLeft
+				case 'L', '@':
+					return keyIns
+				case 'I':
+					return keyPgUp
+				case 'G':
+					return keyPgDn
+				case 'H':
+					if modifier == 5 {
+						return keyCtrlT
+					}
+					return keyHome
+				case 'F':
+					if modifier == 5 {
+						return keyCtrlG
+					}
+					return keyEnd
+				default:
+					if b2 < 0x40 || b2 > 0x7E {
+						drainCsiSequence()
+					}
+					return 0
+				}
+			}
+			if b2 < 0x40 || b2 > 0x7E {
+				drainCsiSequence()
+			}
 			return 0
 		}
 	} else if b1 == 'O' {
 		b2 := getRawByte(25)
 		if b2 < 0 {
-			return keyEsc
+			return 0
 		}
 		switch b2 {
 		case 'A':

@@ -45,6 +45,7 @@ func constrainCursorViewport() {
 		tRows = 1
 	}
 
+	newRow := -1
 	gBuf.mu.Lock()
 	tot := len(gBuf.lines)
 	if tot == 0 {
@@ -53,6 +54,7 @@ func constrainCursorViewport() {
 	}
 	if gBuf.curRow >= tot {
 		gBuf.curRow = tot - 1
+		newRow = gBuf.curRow
 	}
 	if gBuf.curRow < gBuf.viewTopRow {
 		clamped := gBuf.viewTopRow
@@ -60,18 +62,21 @@ func constrainCursorViewport() {
 			clamped = tot - 1
 		}
 		gBuf.curRow = clamped
+		newRow = clamped
 	} else if gBuf.curRow >= gBuf.viewTopRow+tRows {
 		clamped := gBuf.viewTopRow + tRows - 1
 		if clamped >= tot {
 			clamped = tot - 1
 		}
 		gBuf.curRow = clamped
+		newRow = clamped
 	}
-	row := gBuf.curRow
 	gBuf.mu.Unlock()
 
-	unpackLine(row)
-	adjustColToTarget()
+	if newRow >= 0 {
+		unpackLine(newRow)
+		adjustColToTarget()
+	}
 	updateHorizontalPan()
 }
 
@@ -175,28 +180,43 @@ func adjustColToTarget() {
 
 func updateHorizontalPan() int {
 	_, activeCols := getActiveDims()
-	maxVis := int(activeCols)
-	vis := calcVisualCol()
+	cols := int(activeCols)
+	panStep := 40
+	visCol := calcVisualCol()
 
 	gBuf.mu.Lock()
 	oldPan := gBuf.viewLeftCol
-	pan := oldPan
+	viewRight := gBuf.viewLeftCol + cols
 
-	if vis < pan {
-		for vis < pan {
-			if pan >= 40 {
-				pan -= 40
-			} else {
-				pan = 0
-				break
-			}
-		}
-	} else if vis >= pan+maxVis {
-		for vis >= pan+maxVis {
-			pan += 40
+	if visCol == viewRight-1 &&
+		gBuf.curCol < len(gBuf.activeLineBuf) &&
+		(gBuf.curCol+1) < len(gBuf.activeLineBuf) {
+		gBuf.viewLeftCol += panStep
+		viewRight = gBuf.viewLeftCol + cols
+	}
+
+	for visCol >= viewRight {
+		gBuf.viewLeftCol += panStep
+		viewRight = gBuf.viewLeftCol + cols
+	}
+
+	if gBuf.viewLeftCol+cols > maxLineChars {
+		if maxLineChars > cols {
+			gBuf.viewLeftCol = maxLineChars - cols
+		} else {
+			gBuf.viewLeftCol = 0
 		}
 	}
-	gBuf.viewLeftCol = pan
+
+	if gBuf.viewLeftCol > 0 && visCol <= gBuf.viewLeftCol {
+		if visCol > 0 {
+			gBuf.viewLeftCol = ((visCol - 1) / panStep) * panStep
+		} else {
+			gBuf.viewLeftCol = 0
+		}
+	}
+
+	pan := gBuf.viewLeftCol
 	gBuf.mu.Unlock()
 
 	if pan != oldPan {
@@ -254,6 +274,8 @@ func doArrowRight() {
 func doArrowUp() {
 	cr, _ := getCurPos()
 	if cr == 0 {
+		renderStatusBar()
+		locateCursor()
 		return
 	}
 	packLine(cr)
@@ -277,6 +299,8 @@ func doArrowDown() {
 	cr, _ := getCurPos()
 	tot := getTotalLines()
 	if cr+1 >= tot {
+		renderStatusBar()
+		locateCursor()
 		return
 	}
 	packLine(cr)
@@ -716,9 +740,9 @@ func editorHandleKey(k uint8) {
 		doArrowLeft()
 	case keyRight:
 		doArrowRight()
-	case keyPgUp:
+	case keyPgUp, keyCtrlU:
 		doPageUp()
-	case keyPgDn:
+	case keyPgDn, keyCtrlV:
 		doPageDown()
 	case keyHome, keyCtrlA:
 		doCtrlAHome()
@@ -731,8 +755,17 @@ func editorHandleKey(k uint8) {
 	case keyEnter:
 		doEnterSplit()
 	case keyTab:
-		insertChar('\t')
-	case keyIns, keyCtrlV:
+		if getBlockMode() == blockModeSelecting {
+			cancelBlock()
+			renderStatusBar()
+			locateCursor()
+		} else {
+			if getBlockMode() == blockModeSolidified {
+				cancelBlock()
+			}
+			insertChar('\t')
+		}
+	case keyIns:
 		gBuf.mu.Lock()
 		if gBuf.insertMode != 0 {
 			gBuf.insertMode = 0
@@ -754,8 +787,14 @@ func editorHandleKey(k uint8) {
 		doCtrlTTop()
 	case keyCtrlG:
 		doCtrlGBottom()
+	case keyCtrlF:
+		doCtrlFFind()
+	case keyCtrlN:
+		doCtrlNNext()
+	case keyCtrlR:
+		doCtrlRReplace()
 	case keyCtrlL:
-		findRepeatNext()
+		modalGotoLine()
 	case keyCtrlY:
 		beautifyAssemblyBuffer()
 	case keyCtrlZ:
@@ -823,18 +862,20 @@ func editorHandleKey(k uint8) {
 		} else {
 			if modalConfirmSaveChanges() != modalResCancel {
 				if fname := uiBrowserOpenDialog(); fname != "" {
-					if fileLoad(fname) == 0 {
-						tgt := getBrowserTargetLine()
-						if tgt > 0 {
-							setBrowserTargetLine(0)
-							editorJumpToLine(tgt)
-						}
-						clearScreen()
-						setIsSplashScreen(0)
-						halConsoleSetCursorVis(1)
-						renderAllLines()
+					cancelBlock()
+					fileLoad(fname)
+					tgt := getBrowserTargetLine()
+					if tgt > 0 {
+						setBrowserTargetLine(0)
+						editorJumpToLine(tgt)
 					}
 				}
+				clearScreen()
+				setIsSplashScreen(0)
+				halConsoleSetCursorVis(1)
+				renderAllLines()
+			} else {
+				renderAllLines()
 			}
 		}
 	case keyCtrlK:
@@ -846,6 +887,8 @@ func editorHandleKey(k uint8) {
 	case keyCtrlQ:
 		if modalConfirmSaveChanges() != modalResCancel {
 			setExitFlag(1)
+		} else {
+			renderAllLines()
 		}
 	case keyEsc:
 		if getBlockMode() != blockModeOff {
@@ -855,7 +898,16 @@ func editorHandleKey(k uint8) {
 		}
 	default:
 		if k >= 32 && k <= 126 {
-			insertChar(k)
+			if getBlockMode() == blockModeSelecting {
+				cancelBlock()
+				renderStatusBar()
+				locateCursor()
+			} else {
+				if getBlockMode() == blockModeSolidified {
+					cancelBlock()
+				}
+				insertChar(k)
+			}
 		}
 	}
 }

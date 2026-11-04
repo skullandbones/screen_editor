@@ -120,7 +120,7 @@ func modalFileNotFound(filename string) {
 	}
 
 	halConsoleSetCursorVis(0)
-	modalDrawFrame(top, left, width, height, "File Error")
+	modalDrawFrame(top, left, width, height, "File Not Found")
 	modalDrawRowCentered(
 		top+3,
 		left,
@@ -146,9 +146,43 @@ func modalConfirmSaveChanges() uint8 {
 		return modalResNo
 	}
 
+	res := modalConfirm(
+		"Unsaved Modifications",
+		"Any unsaved edits will be lost if discarded.",
+		"Save changes?",
+	)
+	if res == modalResYes {
+		cr, _ := getCurPos()
+		packLine(cr)
+		gBuf.mu.Lock()
+		curName := gBuf.currentFilename
+		fmtVal := gBuf.fileFormat
+		gBuf.mu.Unlock()
+
+		if curName == "" {
+			if fname := uiBrowserSaveDialog(); fname != "" {
+				if fileSave(fname, fmtVal) == 0 {
+					return modalResYes
+				}
+			}
+			return modalResCancel
+		}
+		if fileSave(curName, fmtVal) == 0 {
+			return modalResYes
+		}
+		return modalResCancel
+	} else if res == modalResNo {
+		gBuf.mu.Lock()
+		gBuf.fileModified = 0
+		gBuf.mu.Unlock()
+	}
+	return res
+}
+
+func modalConfirm(title, desc, question string) uint8 {
 	activeRows, activeCols := getActiveDims()
 	width := uint8(modalBoxWidth)
-	height := uint8(8)
+	height := uint8(7)
 	top := uint8(1)
 	if activeRows > height {
 		top = ((activeRows - height) / 2) + 1
@@ -159,90 +193,61 @@ func modalConfirmSaveChanges() uint8 {
 	}
 
 	halConsoleSetCursorVis(0)
-	modalDrawFrame(top, left, width, height, "Unsaved Modifications")
+	modalDrawFrame(top, left, width, height, title)
+
+	if desc != "" {
+		modalDrawRowCentered(top+3, left, width, desc)
+	}
+	if question != "" {
+		modalDrawRowCentered(top+4, left, width, question)
+	}
 	modalDrawRowCentered(
-		top+3,
-		left,
-		width,
-		"Any unsaved edits will be lost if discarded.",
-	)
-	modalDrawRowCentered(top+4, left, width, "Save changes?")
-	modalDrawRowCentered(
-		top+6, left, width,
+		top+5, left, width,
 		"[Y]es      [N]o      [ESC]=Cancel",
 	)
 	halConsoleFlush()
 
+	sel := 0
 	for {
 		k := halKeyboardWaitKey()
 		switch k {
 		case 'y', 'Y':
-			cr, _ := getCurPos()
-			packLine(cr)
-			gBuf.mu.Lock()
-			curName := gBuf.currentFilename
-			fmtVal := gBuf.fileFormat
-			gBuf.mu.Unlock()
-
-			if curName == "" {
-				if fname := uiBrowserSaveDialog(); fname != "" {
-					if fileSave(fname, fmtVal) == 0 {
-						return modalResYes
-					}
-				}
-				return modalResCancel
-			}
-			if fileSave(curName, fmtVal) == 0 {
-				return modalResYes
-			}
-			return modalResCancel
+			halConsoleSetCursorVis(1)
+			return modalResYes
 		case 'n', 'N':
+			halConsoleSetCursorVis(1)
 			return modalResNo
 		case keyEsc, keyCtrlU:
+			halConsoleSetCursorVis(1)
 			return modalResCancel
+		case keyLeft:
+			if sel > 0 {
+				sel--
+			} else {
+				sel = 2
+			}
+		case keyRight, keyTab:
+			sel = (sel + 1) % 3
+		case keyEnter:
+			halConsoleSetCursorVis(1)
+			switch sel {
+			case 0:
+				return modalResYes
+			case 1:
+				return modalResNo
+			default:
+				return modalResCancel
+			}
 		}
 	}
 }
 
 func modalConfirmOverwrite(filename string) uint8 {
-	activeRows, activeCols := getActiveDims()
-	width := uint8(modalBoxWidth)
-	height := uint8(8)
-	top := uint8(1)
-	if activeRows > height {
-		top = ((activeRows - height) / 2) + 1
-	}
-	left := uint8(1)
-	if activeCols > width {
-		left = ((activeCols - width) / 2) + 1
-	}
-
-	halConsoleSetCursorVis(0)
-	modalDrawFrame(top, left, width, height, "File Exists")
-	modalDrawRowCentered(
-		top+3,
-		left,
-		width,
-		fmt.Sprintf("File '%s' already exists.", filename),
+	return modalConfirm(
+		"Overwrite File",
+		"Existing file contents will be lost",
+		"File already exists. Overwrite?",
 	)
-	modalDrawRowCentered(top+4, left, width, "Overwrite existing file?")
-	modalDrawRowCentered(
-		top+6, left, width,
-		"[Y]es      [N]o      [ESC]=Cancel",
-	)
-	halConsoleFlush()
-
-	for {
-		k := halKeyboardWaitKey()
-		switch k {
-		case 'y', 'Y':
-			return modalResYes
-		case 'n', 'N':
-			return modalResNo
-		case keyEsc, keyCtrlU:
-			return modalResCancel
-		}
-	}
 }
 
 func modalPromptTextInBox(
@@ -353,12 +358,20 @@ func modalGotoLine() bool {
 		if k == keyEnter {
 			halConsoleSetCursorVis(0)
 			if len(buf) == 0 {
+				if getIsSplashScreen() == 0 {
+					halConsoleSetCursorVis(1)
+					renderAllLines()
+				}
 				return false
 			}
 			break
 		}
 		if k == keyEsc || k == keyCtrlU {
 			halConsoleSetCursorVis(0)
+			if getIsSplashScreen() == 0 {
+				halConsoleSetCursorVis(1)
+				renderAllLines()
+			}
 			return false
 		}
 		if k == keyBs || k == 8 || k == 127 {
@@ -377,9 +390,14 @@ func modalGotoLine() bool {
 	}
 
 	val := string(buf)
+	jumped := false
 	if n, err := strconv.Atoi(strings.TrimSpace(val)); err == nil && n > 0 {
 		editorJumpToLine(n)
-		return true
+		jumped = true
 	}
-	return false
+	if getIsSplashScreen() == 0 {
+		halConsoleSetCursorVis(1)
+		renderAllLines()
+	}
+	return jumped
 }
