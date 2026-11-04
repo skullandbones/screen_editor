@@ -7359,8 +7359,8 @@ have been resolved and archived.
       Section 7.1 with block width 78 and double/single horizontal rule framing.
       Validated via `tests/test_linux_native.py --go`.
 
-  - [ ] **Bug 2.12.8: Terminal Screen Clear Sequence Unflushed on Exit in
-    halConsoleShutdown**:
+  - [x] **Bug 2.12.8: Terminal Screen Clear Sequence Unflushed on Exit in
+    halConsoleShutdown [FIXED]**:
     - *Reference*: `ports/go/cmd/se-go/hal.go`; AGENTS.md Section 2 Rule 9;
       `tests/test_shell_terminal_restore.py --go`.
     - *Issue*: In `ports/go/cmd/se-go/hal.go` (`halConsoleShutdown`),
@@ -7369,9 +7369,10 @@ have been resolved and archived.
       not called before `disableRawMode()` and process exit. The screen clear
       sequence remains unflushed in the Go output buffer, leaving the screen
       uncleared on exit and failing `tests/test_shell_terminal_restore.py --go`.
-    - *Required Fix*: Call `halConsoleFlush()` immediately following
-      `halConsoleClear()` inside `halConsoleShutdown()` in
-      `ports/go/cmd/se-go/hal.go` before disabling raw terminal mode.
+    - *Resolution*: Moved `halConsoleFlush()` immediately following
+      `halConsoleClear()` inside `halConsoleShutdown()` in `hal.go` so the ANSI
+      screen clear escape sequence is flushed to stdout before disabling raw
+      terminal mode. Validated via `tests/test_shell_terminal_restore.py --go`.
 
 ---
 

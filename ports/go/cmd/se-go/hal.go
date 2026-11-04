@@ -147,10 +147,10 @@ func halConsoleInit() {
 }
 
 func halConsoleShutdown() {
-	halConsoleFlush()
 	halConsoleSetAttr(attrNormal)
 	halConsoleSetCursorVis(1)
 	halConsoleClear()
+	halConsoleFlush()
 	exitMsg := "\r\nExiting SE. Returned to OS prompt.\r\n"
 	os.Stdout.WriteString(exitMsg)
 	disableRawMode()
