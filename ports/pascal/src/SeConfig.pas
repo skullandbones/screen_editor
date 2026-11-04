@@ -5,7 +5,7 @@ unit SeConfig;
 interface
 
 const
-  SE_VERSION_STR = 'v1.2.0';
+  SE_VERSION_STR = 'v1.2.1';
 
   COLS_80 = 80;
   ROWS_24 = 24;
