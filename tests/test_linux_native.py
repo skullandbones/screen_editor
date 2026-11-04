@@ -25,21 +25,26 @@ import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
+USE_GO = "--go" in sys.argv
 USE_RUST = "--rust" in sys.argv
 USE_PASCAL = "--pascal" in sys.argv
 USE_ADA = "--ada" in sys.argv
 USE_A68 = "--a68" in sys.argv
 PY_MODE = "--python" in sys.argv
 TARGET_NAME = (
-    "se-a68"
-    if USE_A68
+    "se-go"
+    if USE_GO
     else (
-        "se-ada"
-        if USE_ADA
+        "se-a68"
+        if USE_A68
         else (
-            "se-pas"
-            if USE_PASCAL
-            else ("se-rs" if USE_RUST else "se-linux")
+            "se-ada"
+            if USE_ADA
+            else (
+                "se-pas"
+                if USE_PASCAL
+                else ("se-rs" if USE_RUST else "se-linux")
+            )
         )
     )
 )
@@ -3407,24 +3412,32 @@ def test_bug_2_4_44_about_screen_canonical_layout():
 
         # 2. Canonical version with build date and predominant language
         lang_tag = (
-            "(Algol-68)"
-            if USE_A68
+            "(Go)"
+            if USE_GO
             else (
-                "(Ada)"
-                if USE_ADA
+                "(Algol-68)"
+                if USE_A68
                 else (
-                    "(Pascal)"
-                    if USE_PASCAL
+                    "(Ada)"
+                    if USE_ADA
                     else (
-                        "(Rust)"
-                        if USE_RUST
-                        else ("(Python)" if PY_MODE else "(C)")
+                        "(Pascal)"
+                        if USE_PASCAL
+                        else (
+                            "(Rust)"
+                            if USE_RUST
+                            else (
+                                "(Python)"
+                                if PY_MODE
+                                else "(C)"
+                            )
+                        )
                     )
                 )
             )
         )
-        build_date = "2026-11-03"
-        expected_ver = f"version 1.2.0 ({build_date}) {lang_tag}"
+        build_date = "2026-11-04"
+        expected_ver = f"version 1.2.1 ({build_date}) {lang_tag}"
         expected_credits = (
             "Google Antigravity 2.26.0 & Gemini 3.8 FLASH"
         )
@@ -4207,7 +4220,7 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
         "[*] Testing About version, attribution & centering (Bug 2.4.52)..."
     )
 
-    # 1. Verify CLI --help version banner is updated to v1.2.0
+    # 1. Verify CLI --help version banner is updated to v1.2.1
     if not PY_MODE:
         res = subprocess.run(
             [SE_LINUX_BIN, "--help"],
@@ -4216,8 +4229,8 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
             cwd=PROJECT_DIR,
         )
         assert res.returncode == 0, f"--help failed: {res.returncode}"
-        assert "(v1.2.0)" in res.stdout, (
-            f"Expected '(v1.2.0)' in --help output:\n{res.stdout}"
+        assert "(v1.2.1)" in res.stdout, (
+            f"Expected '(v1.2.1)' in --help output:\n{res.stdout}"
         )
 
     # 2. Verify live About screen layout, blank rows, and per-line centering
@@ -4240,16 +4253,18 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
         about_raw = read_all_available(master, 0.4)
         about_out = about_raw.decode("utf-8", errors="replace")
 
-        if USE_A68:
-            ver_row = "\x1b[9;17H     version 1.2.0 (2026-11-03) (Algol-68)"
+        if USE_GO:
+            ver_row = "\x1b[9;17H         version 1.2.1 (2026-11-04) (Go)"
+        elif USE_A68:
+            ver_row = "\x1b[9;17H     version 1.2.1 (2026-11-04) (Algol-68)"
         elif USE_ADA:
-            ver_row = "\x1b[9;17H        version 1.2.0 (2026-11-03) (Ada)"
+            ver_row = "\x1b[9;17H        version 1.2.1 (2026-11-04) (Ada)"
         elif USE_PASCAL:
-            ver_row = "\x1b[9;17H       version 1.2.0 (2026-11-03) (Pascal)"
+            ver_row = "\x1b[9;17H       version 1.2.1 (2026-11-04) (Pascal)"
         elif USE_RUST:
-            ver_row = "\x1b[9;17H        version 1.2.0 (2026-11-03) (Rust)"
+            ver_row = "\x1b[9;17H        version 1.2.1 (2026-11-04) (Rust)"
         else:
-            ver_row = "\x1b[9;17H         version 1.2.0 (2026-11-03) (C)"
+            ver_row = "\x1b[9;17H         version 1.2.1 (2026-11-04) (C)"
         expected_rows = [
             "\x1b[8;17H               SE - Screen Editor",
             ver_row,

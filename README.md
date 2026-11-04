@@ -42,6 +42,8 @@ following tools:
   Linux Ada profile (`se-ada`).
 * **Algol 68 Genie (`a68g`)**: Algol 68 compiler-interpreter used to run
   and validate the native Linux Algol-68 profile (`se-a68`).
+* **Go Toolchain (`go`)**: Go compiler and toolchain (version 1.22+ or 1.27+)
+  used to build and validate the native Linux Go profile (`se-go`).
 * **RomWBW Tools & `cpmtools`**: Host Linux tools (`cpmcp`, `cpmrm`, and
   `diskdefs`) used to create and manipulate CP/M disk images (`hd1k_combo.img`).
 
@@ -1078,6 +1080,97 @@ python3 tests/test_linux_native.py --a68
 
 ---
 
+## Native Linux Go Profile (`se-go`)
+
+`se-go` is the native Linux port of SE (Screen Editor) implemented in Go,
+strictly conforming to the canonical user experience and visual design
+specified in [`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+### 1. Go Toolchain Installation
+
+Building and running `se-go` requires the Go toolchain (version 1.22 or
+later; 1.27+ recommended).
+
+#### Package Manager Installation
+
+Install Go on host Linux distributions:
+
+* **Ubuntu / Debian / Linux Mint**:
+  ```bash
+  sudo apt update
+  sudo apt install -y golang-go
+  ```
+
+* **Fedora / RHEL**:
+  ```bash
+  sudo dnf install -y golang
+  ```
+
+* **Arch Linux / Manjaro**:
+  ```bash
+  sudo pacman -S --needed go
+  ```
+
+#### Workspace Toolchain (Official Binary Tarball)
+
+If system package managers are unavailable or an unprivileged local toolchain
+is preferred, the official Go binary archive can be unpacked into the project
+tools directory:
+
+```bash
+# Download official Go release tarball:
+curl -L -o /tmp/go.tar.gz https://go.dev/dl/go1.27.3.linux-amd64.tar.gz
+
+# Verify SHA256 checksum:
+SHA="65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40"
+echo "$SHA  /tmp/go.tar.gz" | sha256sum -c -
+
+# Extract into workspace tools directory:
+tar -C /home/ai_user/projects/experiment/tools -xzf /tmp/go.tar.gz
+rm -f /tmp/go.tar.gz
+
+# Verify installation:
+/home/ai_user/projects/experiment/tools/go/bin/go version
+```
+
+To configure shell access, add the Go binary path to `PATH` or create
+symlinks:
+
+```bash
+mkdir -p ~/.local/bin
+ln -sf /home/ai_user/projects/experiment/tools/go/bin/go ~/.local/bin/go
+ln -sf /home/ai_user/projects/experiment/tools/go/bin/gofmt \
+  ~/.local/bin/gofmt
+```
+
+### 2. Building `se-go`
+
+To compile the Go native binary from the repository root:
+
+```bash
+# Build se-go binary:
+go build -o se-go ./ports/go/cmd/se-go
+
+# Clean build artifacts:
+rm -f se-go
+```
+
+The resulting executable `se-go` is placed in the project root directory.
+
+### 3. Running `se-go`
+
+`se-go` can be launched directly from the Linux terminal:
+
+```bash
+# Launch interactive editor:
+./se-go
+
+# Display command-line usage and options:
+./se-go --help
+```
+
+---
+
 ## Project Structure
 
 ```
@@ -1091,6 +1184,7 @@ screen_editor/
 ├── se-pas                  # Linux native Free Pascal binary
 ├── se-ada                  # Linux native Ada binary
 ├── se-a68                  # Linux native Algol-68 binary launcher
+├── se-go                   # Linux native Go binary
 ├── src/
 │   └── se.asm              # 100% Z80 assembly editor implementation
 ├── ports/                  # Native multi-language platform ports
@@ -1098,6 +1192,7 @@ screen_editor/
 │   │   ├── build/          # Build and validation directory
 │   │   └── src/            # Algol 68 source files (se_a68.a68, etc.)
 │   ├── ada/                # Linux native Ada 2012 profile (se-ada)
+│   ├── go/                 # Go native Linux profile (se-go)
 │   ├── pascal/             # Free Pascal native Linux profile (se-pas)
 │   │   ├── build/          # Compiled Free Pascal unit outputs (.ppu, .o)
 │   │   └── src/            # Pascal units (SeBuffer, SeHal, SeUiRender, etc.)

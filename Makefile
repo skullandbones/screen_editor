@@ -57,10 +57,21 @@ TARGET_RUST = se-rs
 TARGET_PASCAL = se-pas
 TARGET_ADA = se-ada
 TARGET_A68 = se-a68
+TARGET_GO = se-go
 RUST_SRCS = $(wildcard ports/rust/src/*.rs) ports/rust/Cargo.toml
 PASCAL_SRCS = $(wildcard ports/pascal/src/*.pas)
 ADA_SRCS = $(wildcard ports/ada/src/*.ad[sb])
 A68_SRCS = $(wildcard ports/a68/src/*.a68)
+GO_SRCS = $(wildcard ports/go/cmd/se-go/*.go) ports/go/go.mod
+GO_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/go/bin/go \
+	$(TOOLS_DIR)/go/bin/go \
+	$(WORKSPACE_ROOT)/tools/go/bin/go \
+	$(CURDIR)/../../tools/go/bin/go \
+	$(CURDIR)/../tools/go/bin/go \
+	$(CURDIR)/../../../tools/go/bin/go \
+	/home/ai_user/projects/experiment/tools/go/bin/go))
+GO ?= $(if $(GO_BIN),$(GO_BIN),go)
 FPC_BIN := $(firstword $(wildcard \
 	$(TOOLS_ROOT)/fpc/bin/fpc \
 	$(TOOLS_DIR)/fpc/bin/fpc \
@@ -126,7 +137,8 @@ CC ?= gcc
 CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 
 .PHONY: all sec-cpm se-py test-py test-linux se-rust test-rust \
-	test-pascal test-ada test-a68 se-next-cpm se-next-native test-next \
+	test-pascal test-ada test-a68 se-go test-go se-next-cpm \
+	se-next-native test-next \
 	demo-next plugins image next-image init-image clean-image \
 	check-tpa check-ccp check-plugins check-lines test test-sec \
 	test-sanity test-conformity test_editor_headless.py \
@@ -241,6 +253,10 @@ $(TARGET_A68): $(A68_SRCS)
 	@echo 'fi' >> $(TARGET_A68)
 	@echo 'exit $$RC' >> $(TARGET_A68)
 	@chmod +x $(TARGET_A68)
+
+$(TARGET_GO): $(GO_SRCS)
+	@echo "==> Compiling $(TARGET_GO) with Go..."
+	(cd ports/go && $(GO) build -o ../../$(TARGET_GO) ./cmd/se-go)
 
 se-next-cpm: $(TARGET_NEXT_CPM)
 
@@ -497,6 +513,10 @@ test-a68: $(TARGET_A68)
 	@echo "==> Running Linux Native Algol-68 Profile test suite..."
 	python3 tests/test_linux_native.py --a68
 
+test-go: $(TARGET_GO)
+	@echo "==> Running Linux Native Go Profile test suite..."
+	python3 tests/test_linux_native.py --go
+
 test-tour: $(TARGET_LINUX)
 	@echo "==> Running cross-profile screen tour regression suite..."
 	python3 tests/test_screen_tour.py --linux \
@@ -547,6 +567,7 @@ test-full: test-config test-32k test-cpm3 test-conformity test-plugins \
 
 clean:
 	rm -f $(TARGET) $(TARGET_SEC) $(TARGET_LINUX) $(TARGET_RUST) \
+		$(TARGET_GO) \
 		$(TARGET_PASCAL) ports/pascal/build/*.ppu \
 		ports/pascal/build/*.o \
 		$(TARGET_ADA) ports/ada/build/*.ali ports/ada/build/*.o \
