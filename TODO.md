@@ -1310,8 +1310,8 @@ have been resolved and archived.
   tile/text layer (80x25 / 80x32), NextRegs MMU 8KB SRAM banking (1MB/2MB),
   NextZXOS filesystem API (`RST 08h`).
 - **Build Target**: `make se-next-native` (produces `SE.NEX` and `.se`).
-- **Status**: Active / 0 Open (Bugs 2.3.1, 2.3.3, 2.3.4, 2.3.5, 2.3.9,
-  2.3.10, 2.3.11, 2.3.12, 2.3.13, 2.3.14 Resolved; Bugs 2.3.2, 2.3.6,
+- **Status**: Active / 1 Open (Bug 2.3.15 Open; Bugs 2.3.1, 2.3.3, 2.3.4, 2.3.5,
+  2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13, 2.3.14 Resolved; Bugs 2.3.2, 2.3.6,
   2.3.7, 2.3.8 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.3.1: Dedicated Arrow Keys Mapped to WordStar Diamond Commands**:
@@ -1519,6 +1519,18 @@ have been resolved and archived.
       defined `SPLASH_MENU_LINES EQU 20` under `IFDEF TARGET_NEXT` in
       `src/include/ui.inc`, and verified on `SE.NEX` and `.se` via
       `tests/test_bug_2_3_14.py`.
+
+  - [ ] **Bug 2.3.15: Standalone Next Target Build Failure on Undefined
+    BDOS & Plugin Symbols**:
+    - *Reference*: `Makefile` target `se-next-native`; `src/se_next.asm`.
+    - *Issue*: Running `make se-next-native` fails to assemble `src/se_next.asm`
+      due to undefined symbols: `FAR_BDOS_FCB` and `FAR_BDOS_DMA` in
+      `src/core/ui_browser.asm`, and `PLUGIN_POPUP_MSG_BUF` in
+      `src/core/plugin_tramp.asm` when compiling standalone native Next binary.
+    - *Required Fix*: Provide stub definitions or conditional compilation guards
+      around CP/M BDOS references under `IFDEF TARGET_NEXT` in
+      `src/core/ui_browser.asm` and `src/core/plugin_tramp.asm` so standalone
+      native Next builds assemble cleanly without undefined symbols.
 
 ### 2.4 Profile 4: Linux Native C Profile (`se-linux`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
@@ -5008,7 +5020,7 @@ have been resolved and archived.
 - **Core Technology**: Portable C core modules (`src/core/*.c`), CP/M Hardware
   Abstraction Layer (`src/hal/cpm/`), z88dk cross-compiler toolchain (`+cpm`).
 - **Build Target**: `make sec-cpm` (or `make SEC.COM`).
-- **Status**: Complete / 0 Defects Open (Bugs 2.8.1–2.8.6, 2.8.8–2.8.78
+- **Status**: Active / 1 Open (Bug 2.8.80 Open; Bugs 2.8.1–2.8.6, 2.8.8–2.8.79
   Resolved; Bug 2.8.7 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md & SE.COM Parity)**:
   - [x] **Bug 2.8.1: Full-Screen Redraw on Keystrokes in Directory Browser**:
@@ -6517,6 +6529,18 @@ have been resolved and archived.
       the stack has not splatted over the CCP. Verified via `check_ccp.py`,
       `tests/test_ccp_stack_preservation.py`, and `tests/test_sanity.py --sec`.
 
+  - [ ] **Bug 2.8.80: File Open Workspace Missing Action Footer & Input Prompt
+    in SEC.COM**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 7.9, 14.2;
+      `tests/test_screen_tour.py --sec`.
+    - *Issue*: Step 6 of the screen tour regression suite fails on `SEC.COM`.
+      In the File Open workspace, screen rows 19 and 20 omit the canonical
+      action footer `~ [ESC]=Cancel <PgUp>/<PgDn>=Page` and the prompt
+      `~ Enter filename: [ ]`.
+    - *Required Fix*: Update `src/core/browser.c` (or CP/M C workspace renderer)
+      so `SEC.COM` renders the action footer and filename input prompt on
+      rows 19 and 20 in conformance with canonical assembly `SE.COM`.
+
 ### 2.9 Profile 9: Linux Native Pascal Profile (`ports/pascal/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -6525,7 +6549,7 @@ have been resolved and archived.
   ANSI VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-pas` (produces `se-pas`, verified via
   `make test-pascal` and `python3 tests/test_linux_native.py --pascal`).
-- **Status**: All Identified Defects Resolved (Bugs 2.9.1–2.9.6 Remediated).
+- **Status**: Active / 1 Open (Bug 2.9.10 Open; Bugs 2.9.1–2.9.9 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.9.1: Find Text Modal Layout, Missing Case Toggle & Block Fill**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1534-1565`),
@@ -6676,6 +6700,19 @@ have been resolved and archived.
       `HalConsoleSetAttr(ATTR_NORMAL)` before ` [`. Validated via
       `tests/test_directory_navigation.py --pascal`.
 
+  - [ ] **Bug 2.9.10: About Screen Attribution Row 12 Centering Width Offset**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.4;
+      `ports/pascal/src/SeUiAbout.pas`;
+      `tests/test_screen_tour.py --pascal --silver`.
+    - *Issue*: In `ports/pascal/src/SeUiAbout.pas`, `RenderCenteredTextBlock`
+      centers the attribution text block with a width of 48 instead of 54.
+      Consequently, row 12 (`Google Antigravity 2.26.0 & Gemini 3.8 FLASH`)
+      is indented by 14 spaces instead of canonical 16 spaces (`(80 - 48)/2`),
+      failing Step 2 of `tests/test_screen_tour.py --pascal --silver`.
+    - *Required Fix*: Pass block width `54` (or canonical block centering width)
+      to `RenderCenteredTextBlock` in `ports/pascal/src/SeUiAbout.pas` so row 12
+      aligns with canonical silver reference indentation.
+
 ### 2.10 Profile 10: Linux Native Ada Profile (`ports/ada/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -6684,7 +6721,7 @@ have been resolved and archived.
   VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-ada` (produces `se-ada`, verified via
   `make test-ada` and `python3 tests/test_linux_native.py --ada`).
-- **Status**: Complete / 0 Open (All 5 Defects Resolved).
+- **Status**: Active / 1 Open (Bug 2.10.6 Open; Bugs 2.10.1–2.10.5 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.10.1: Missing --ada Flag in 75-Step Headless Harness [FIXED]**:
     - *Reference*: `tests/test_editor_headless.py`.
@@ -6782,6 +6819,17 @@ have been resolved and archived.
       only upon user input or terminal state changes. Validated via
       `tests/test_directory_navigation.py --ada` and `make test-ada`.
 
+  - [ ] **Bug 2.10.6: Splash Screen Context Plugin Menu Label Discrepancy**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.2;
+      `ports/ada/src/se_ui_splash.adb`;
+      `tests/test_screen_tour.py --ada --silver`.
+    - *Issue*: In `ports/ada/src/se_ui_splash.adb`, Splash Screen command row 13
+      renders `type [^P] for context menu` instead of the canonical
+      `type [^P] for context plugin menu`, causing Step 1 of the screen tour
+      regression suite (`tests/test_screen_tour.py --ada --silver`) to fail.
+    - *Required Fix*: Update the string literal in `se_ui_splash.adb` to
+      `type [^P] for context plugin menu` matching canonical silver baseline.
+
 ### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -6791,8 +6839,7 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.16 Resolved;
-  0 Open).
+- **Status**: Active / 1 Open (Bug 2.11.17 Open; Bugs 2.11.1–2.11.16 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -7159,6 +7206,19 @@ have been resolved and archived.
       rendered the bracketed input box `[ ... ]` in normal video. Validated
       via `tests/test_directory_navigation.py --a68`.
 
+  - [ ] **Bug 2.11.17: About Screen Attribution Row 12 Centering Width Offset**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.4;
+      `ports/a68/src/se_ui_about.a68`;
+      `tests/test_screen_tour.py --a68 --silver`.
+    - *Issue*: In `ports/a68/src/se_ui_about.a68`, the About screen attribution
+      block is formatted with width 48 instead of 54. Row 12
+      (`Google Antigravity 2.26.0 & Gemini 3.8 FLASH`) is indented by 14
+      spaces instead of canonical 16 spaces, failing Step 2 of
+      `tests/test_screen_tour.py --a68 --silver`.
+    - *Required Fix*: Adjust the text block width to `54` in
+      `ports/a68/src/se_ui_about.a68` to ensure row 12 matches canonical
+      silver reference indentation.
+
 ### 2.12 Profile 12: Linux Native Go Profile (`ports/go/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -7168,7 +7228,8 @@ have been resolved and archived.
   parser/serializer, built-in 64-bit plugin engine.
 - **Build Target**: `make se-go` (produces binary `se-go`, verified via
   `make test-go` and `python3 tests/test_linux_native.py --go`).
-- **Status**: Active / 6 Open.
+- **Status**: Active / 2 Open (Bugs 2.12.7, 2.12.8 Open; Bugs 2.12.1–2.12.6
+  Resolved).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.12.1: Tier 1 Directory Browser Top-Justified & Missing
     Framing Double Rules [FIXED]**:
@@ -7283,6 +7344,33 @@ have been resolved and archived.
       legacy 10-row menu with canonical 50x7 `doBlockMenuPopup` on `Ctrl+K`.
       Updated `editorHandleKey` in `editor.go` to dispatch `Ctrl+B`, `Ctrl+C`,
       `Ctrl+X`, and `Ctrl+D` directly and conformed `fileInsert` in `fileio.go`.
+
+  - [ ] **Bug 2.12.7: Editor Mode Help Screen Omits Canonical 22-Line
+    Two-Column Layout**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.1, 14.1;
+      `ports/go/cmd/se-go/editor.go`; `tests/test_linux_native.py --go`.
+    - *Issue*: In `ports/go/cmd/se-go/editor.go` (`editorShowHelp`), pressing
+      `Ctrl+K` renders a non-conforming 20-line single-column menu with header
+      `======================== Help ========================` and `Ctrl+K`
+      key shortcuts instead of the canonical centered 22-line two-column
+      `=================== EDITOR MODE KEYS ===================` table.
+    - *Required Fix*: Replace `editorShowHelp` in `ports/go/cmd/se-go/editor.go`
+      with the canonical 22-line two-column help screen layout defined in
+      `docs/UI_UX_DESIGN.md` Section 7.1.
+
+  - [ ] **Bug 2.12.8: Terminal Screen Clear Sequence Unflushed on Exit in
+    halConsoleShutdown**:
+    - *Reference*: `ports/go/cmd/se-go/hal.go`; AGENTS.md Section 2 Rule 9;
+      `tests/test_shell_terminal_restore.py --go`.
+    - *Issue*: In `ports/go/cmd/se-go/hal.go` (`halConsoleShutdown`),
+      `halConsoleClear()` writes the ANSI screen-clear escape sequence
+      (`\x1b[2J\x1b[H`) into `gConsole.outBuf`, but `halConsoleFlush()` is
+      not called before `disableRawMode()` and process exit. The screen clear
+      sequence remains unflushed in the Go output buffer, leaving the screen
+      uncleared on exit and failing `tests/test_shell_terminal_restore.py --go`.
+    - *Required Fix*: Call `halConsoleFlush()` immediately following
+      `halConsoleClear()` inside `halConsoleShutdown()` in
+      `ports/go/cmd/se-go/hal.go` before disabling raw terminal mode.
 
 ---
 
