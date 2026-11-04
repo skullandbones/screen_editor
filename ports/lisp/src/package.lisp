@@ -4,4 +4,5 @@
 (defpackage :se-lisp
   (:use :cl)
   (:export #:main
-           #:*version*))
+           #:*version*
+           #:start-editor))
