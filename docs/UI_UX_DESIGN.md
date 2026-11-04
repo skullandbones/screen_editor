@@ -906,8 +906,9 @@ content blocks rather than top-aligned text.
      hint.
    - Directory highlight bar navigation via `TAB` (`[TAB]=Select File` <->
      `[TAB]=Edit Name  [Enter]=OK`). When the highlight bar is active,
-     pressing `'d'` (`'D'`) or `<Del>` initiates safe file deletion via the
-     Tier 2 confirmation modal (Section 7.9).
+     pressing `'d'` (or `<Del>`) initiates Delete, `'r'` initiates Rename,
+     `'c'` initiates Copy, and `'n'` creates a New Directory (FAT) via
+     Tier 2 modals (Section 7.9). Command keys are case-insensitive.
    - Single-Page vs. Multi-Page Invariant:
      - When `total_pages <= 1` (single-page mode), the pagination footer row
        (`[Page %d/%d]  <PgUp>/<PgDn>=Page`) is suppressed to avoid premature
@@ -1132,49 +1133,84 @@ content blocks rather than top-aligned text.
        bar, restores the hardware cursor at the end of the filename in the
        text box (`TERM_SHOW_CURSOR`), and returns control to the filename text
        box so the user can continue editing the filename.
-     - In-Browser File Deletion Protocol (`'d'` / `<Del>`):
+     - In-Browser File & Directory Management Protocol ('d', 'r', 'c', 'n'):
        1. Context & Gating: When the directory listing highlight bar is active
-          (`focus_grid == TRUE`), pressing `'d'` (`'D'`) or `<Del>` (`0x7F`,
-          `\x1b[3~`) initiates file deletion for the currently highlighted
-          entry (`Ctrl+D` is not used in grid highlight mode). File deletion
-          is strictly prohibited and ignored when highlighting directory
-          traversal entries (`../` or entries ending with `/`).
-       2. Input Box Isolation: When the filename input box is focused, typing
-          `d` inserts the character into the filename buffer, and `<Del>` or
-          `<Ctrl+D>` retains forward character deletion within `[...]`. File
-          deletion is strictly gated to grid highlight mode, preventing
-          accidental file destruction while typing.
-       3. Confirmation Modal (Archetype B): To safeguard against unintended
-          data loss, deletion is never performed immediately. A centered 50x7
-          Tier 2 Archetype B confirmation modal pops up:
-          ```text
-          +--------------------------------------------------+
-          |                   Delete File                    |
-          +--------------------------------------------------+
-          | Delete file: DEMO.TXT?                           |
-          | This action is permanent and cannot be undone.   |
-          |                                                  |
-          |          [Y]es             [N]o (Cancel)         |
-          +--------------------------------------------------+
-          ```
-       4. User Response Handling:
-          - Pressing `Y` or `y` confirms the deletion. The backend invokes
-            platform-specific unlinking (CP/M BDOS Call 19, NextZXOS FAT
-            `M_DELFILE`, or POSIX `unlink()`).
-          - If deletion succeeds, the directory is immediately re-scanned,
-            pagination is updated, and the grid is re-rendered with the
-            highlight positioned on the current index (clamped to the new
-            file count).
-          - If deletion fails (e.g. read-only media or write permissions
-            error), a standard 50x7 Tier 2 Archetype A alert modal
-            (`File Deletion Failed`) is displayed.
-          - Pressing `N`, `n`, or `<ESC>` aborts the deletion without altering
-            the filesystem, dismissing the modal and restoring the browser grid
-            and highlight bar intact.
-       5. Visual Mode Hint: When the highlight bar is active, the prompt mode
-          hint displays `[TAB]=Edit  [d]=Delete  [Enter]=OK` (or
-          `[TAB]=Edit Name  [Enter]=OK` in compact 80-column viewports where
-          `[d]=Delete File` is documented on the action footer).
+          (`focus_grid == TRUE`), single-key filesystem commands are active:
+          - Command Case-Insensitivity: All command keystrokes (`'d'`, `'r'`,
+            `'c'`, `'n'`) are strictly case-insensitive, accepting lowercase
+            or uppercase equally (`'d'`/`'D'`, `'r'`/`'R'`, `'c'`/`'C'`,
+            `'n'`/`'N'`).
+          - Regular Files: Delete (`'d'`), Rename (`'r'`), and Copy (`'c'`).
+          - Subdirectories on FAT & Hierarchical Volumes: Subdirectories
+            (entries ending in `/`, excluding `../`) allow Delete (`'d'` /
+            `<Del>`) and Rename (`'r'`). Copying directories (`'c'`) is
+            strictly prohibited.
+          - Directory Creation on FAT & Hierarchical Volumes: Pressing `'n'` /
+            `'N'` creates a new subdirectory in the active working directory.
+          - Parent Directory Entry (`../`): Immutably protected across all
+            filesystems. Delete, Rename, and Copy commands are strictly blocked
+            and ignored on `../`.
+       2. Input Box Isolation: When the filename input box is focused
+          (`focus_grid == FALSE`), typing `d`, `r`, `c`, or `n` inserts those
+          characters normally into the text buffer. Gating filesystem actions
+          strictly behind active grid focus prevents accidental modifications
+          while typing filenames.
+       3. Delete Operations (`'d'` / `'D'`, `<Del>`):
+          - Regular File: Prompts 50x7 Tier 2 Archetype B modal confirmation
+            (`Delete File: FILENAME.EXT? This action is permanent...`).
+          - Subdirectory (FAT / Native): Prompts 50x7 Tier 2 Archetype B
+            modal confirmation (`Delete Directory: DIRNAME/? Must be empty.`).
+          - Confirmed via `[Y]es` (triggers platform unlinking: CP/M BDOS
+            Call 19, FatFs `f_unlink()`, NextZXOS FAT `M_DELFILE`, or POSIX
+            `unlink()` / `rmdir()`).
+          - Cancelled via `[N]o` or `<ESC>`.
+       4. Rename Operations (`'r'` / `'R'`):
+          - Regular File or Subdirectory: Prompts a centered 50x7 Tier 2
+            Archetype C modal input dialog (`Enter new name for '...'`).
+          - The input buffer is pre-populated with the existing name for
+            convenient in-place editing.
+          - Pressing `<Enter>` validates the new name. If destination
+            already exists, prompts an Archetype B overwrite query.
+          - Confirmed rename invokes the platform rename backend (CP/M BDOS
+            Call 23, FatFs `f_rename()`, NextZXOS `M_RENFILE`, POSIX
+            `rename()`).
+       5. Copy Operations (`'c'` / `'C'`):
+          - Regular Files Only: Prompts 50x7 Tier 2 Archetype C modal input
+            dialog (`Enter destination copy filename`).
+          - Proposes a default target (e.g. `FILENAME.BAK` or current name).
+          - If the destination file already exists, prompts an Archetype B
+            overwrite confirmation dialog.
+          - Confirmed copy duplicates file contents to destination filename
+            via platform chunked streaming.
+       6. Create Directory Operations (`'n'` / `'N'`):
+          - Active on FAT & Hierarchical Volumes: Prompts a centered 50x7
+            Tier 2 Archetype C modal input dialog (`Create Directory`).
+          - The input buffer starts empty, allowing the user to enter the
+            new directory name (e.g. `DOCS` or `PROJECTS`).
+          - Pressing `<Enter>` submits the directory name. The backend invokes
+            platform directory creation (FatFs `f_mkdir()`, NextZXOS
+            `M_MAKEDIR`, or POSIX `mkdir(path, 0755)`).
+          - On standard CP/M flat drives (A:..P:), directory creation is
+            unsupported; pressing `'n'` is a silent no-op.
+       7. Post-Operation Invariants & Error Alerts:
+          - Upon successful Delete, Rename, Copy, or Create Directory, the
+            directory is re-scanned, pagination updated, and the grid
+            re-rendered with the highlight positioned on the target entry.
+          - If an operation fails (e.g. read-only media, directory not empty,
+            directory already exists, access denied, or disk full), a standard
+            50x7 Tier 2 Archetype A alert modal (`File Deletion Failed`,
+            `Directory Deletion Failed`, `File Rename Failed`,
+            `File Copy Failed`, or `Create Directory Failed`) is displayed.
+          - Pressing `<ESC>` during any modal aborts the operation cleanly with
+            zero filesystem changes.
+       8. Action Footer & Visual Mode Hint:
+          - When the highlight bar is active, the action footer (Row 20)
+            displays available actions:
+            - Single-Page:
+              `[ESC]=Cancel [d]=Del [r]=Ren [c]=Copy [n]=NewDir Enter [d:][u:]`
+            - Multi-Page:
+              `[ESC]=Cancel [d]=Del [r]=Ren [c]=Copy [n]=NewDir <PgUp>/<PgDn>`
+          - Prompt mode hint (Row 21) displays `[TAB]=Edit  [Enter]=OK`.
 
 10. Workspace Prompt Input & Keystroke Rendering Discipline (SE.COM Parity):
     When entering filenames, paths, or drive specs in Tier 1 directory browsers
@@ -1581,6 +1617,60 @@ or display notifications.
      - Displays if BDOS Call 19 returns error or POSIX unlink() fails.
      - Dismissible by any keystroke; returns user back to the browser.
 
+     Directory Deletion Failed Modal Alert (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |            Directory Deletion Failed             |
+     +--------------------------------------------------+
+     |       Could not delete directory 'DIRNAME'.      |
+     |       Directory is not empty or access denied.   |
+     |            Press any key to continue             |
+     +--------------------------------------------------+
+     ```
+     - Displays if directory is not empty (`ENOTEMPTY`, `EEXIST`, `FR_DENIED`)
+       or write access is denied.
+     - Dismissible by any keystroke; returns user back to the browser.
+
+     Create Directory Failed Modal Alert (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |             Create Directory Failed              |
+     +--------------------------------------------------+
+     |       Could not create directory 'DIRNAME'.      |
+     |       Directory exists, disk full or denied.     |
+     |            Press any key to continue             |
+     +--------------------------------------------------+
+     ```
+     - Displays if FatFs `f_mkdir()`, NextZXOS `M_MAKEDIR`, or POSIX `mkdir()`
+       returns an error.
+     - Dismissible by any keystroke; returns user back to the browser.
+
+     File Rename Failed Modal Alert (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |                File Rename Failed                |
+     +--------------------------------------------------+
+     |        Could not rename 'FILENAME.EXT'.          |
+     |        File already exists or access denied.     |
+     |            Press any key to continue             |
+     +--------------------------------------------------+
+     ```
+     - Displays if BDOS Call 23 or POSIX rename() returns error.
+     - Dismissible by any keystroke; returns user back to the browser.
+
+     File Copy Failed Modal Alert (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |                 File Copy Failed                 |
+     +--------------------------------------------------+
+     |         Could not copy 'FILENAME.EXT'.           |
+     |        Disk full, read-only, or access denied.   |
+     |            Press any key to continue             |
+     +--------------------------------------------------+
+     ```
+     - Displays if file copy stream or VFS chunk write fails.
+     - Dismissible by any keystroke; returns user back to the browser.
+
    Archetype B: Confirmation Query (`show_confirm`)
      Used for binary decisions (Save modifications?, Overwrite file?).
      Options formatted with spaces only—no slashes `/` or pipes `|`.
@@ -1639,6 +1729,21 @@ or display notifications.
      ```
      - Displays upon pressing `'d'` (`'D'`) or `<Del>` with the directory
        highlight bar focused on a regular file in a Tier 1 browser.
+     - Confirmed via `Y`/`y`, cancelled via `N`/`n` or `ESC`.
+
+     Delete Directory Confirmation Modal Dialog (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |                 Delete Directory                 |
+     +--------------------------------------------------+
+     | Delete directory: DIRNAME/?                      |
+     | Directory must be empty. Cannot be undone.       |
+     |                                                  |
+     |          [Y]es             [N]o (Cancel)         |
+     +--------------------------------------------------+
+     ```
+     - Displays upon pressing `'d'` (`'D'`) or `<Del>` with the directory
+       highlight bar focused on a subdirectory on FAT or hierarchical volumes.
      - Confirmed via `Y`/`y`, cancelled via `N`/`n` or `ESC`.
 
    Archetype C: Single-Line Text Input (`show_input`)
@@ -1746,6 +1851,61 @@ or display notifications.
        redraws the editor and status bar smoothly without a screen flash.
        Pressing `<Enter>` with an empty buffer or pressing `<ESC>` cancels and
        dismisses the modal cleanly without moving the document cursor.
+
+     Rename File Modal Dialog (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |                   Rename File                    |
+     +--------------------------------------------------+
+     | Enter new filename for 'FILENAME.EXT'            |
+     | New name: [FILENAME.EXT                  ]       |
+     | [Enter]=Rename                  [ESC]=Cancel     |
+     +--------------------------------------------------+
+     ```
+     - Pre-populates the bracketed input box with the existing filename.
+     - In-field editing allows modifying the name in place.
+     - Confirmed via `<Enter>` (`[Enter]=Rename`); canceled via `<ESC>`.
+
+     Rename Directory Modal Dialog (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |                 Rename Directory                 |
+     +--------------------------------------------------+
+     | Enter new name for directory 'DIRNAME'           |
+     | New name: [DIRNAME                       ]       |
+     | [Enter]=Rename                  [ESC]=Cancel     |
+     +--------------------------------------------------+
+     ```
+     - Pre-populates the bracketed input box with existing directory name.
+     - Strips trailing slash during editing; appends `/` on submission.
+     - Confirmed via `<Enter>` (`[Enter]=Rename`); canceled via `<ESC>`.
+
+     Copy File Modal Dialog (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |                    Copy File                     |
+     +--------------------------------------------------+
+     | Enter destination copy filename                  |
+     | Copy to:  [FILENAME.BAK                  ]       |
+     | [Enter]=Copy                    [ESC]=Cancel     |
+     +--------------------------------------------------+
+     ```
+     - Pre-populates default destination (e.g. `FILENAME.BAK`).
+     - Confirmed via `<Enter>` (`[Enter]=Copy`); canceled via `<ESC>`.
+
+     Create Directory Modal Dialog (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |                 Create Directory                 |
+     +--------------------------------------------------+
+     | Enter new directory name to create               |
+     | Directory: [                             ]       |
+     | [Enter]=Create                  [ESC]=Cancel     |
+     +--------------------------------------------------+
+     ```
+     - Displays upon pressing `'n'` or `'N'` with the directory highlight bar
+       focused on a FAT or hierarchical filesystem.
+     - Confirmed via `<Enter>` (`[Enter]=Create`); canceled via `<ESC>`.
 
    Archetype D: Selection Menu (`show_menu` / Plugin Palette, 50 cols)
      Used for choosing from a dynamic list (Plugin Palette).
@@ -1998,7 +2158,28 @@ or display notifications.
      `Ctrl+D`, `Ctrl+E`, `Ctrl+X`) are strictly not supported for navigation
      in any editor workspace or modal input dialog.
 
-3. Escape Sequence Tokenization & Leakage Prevention:
+3. Operational Descriptions for Directory Grid Highlight Keys:
+   When navigating the file grid in Tier 1 directory browsers (Section 7.9):
+   - Command Case-Insensitivity: All command keystrokes ('d', 'r', 'c', 'n')
+     are strictly case-insensitive, accepting lowercase or uppercase equally
+     ('d'/'D', 'r'/'R', 'c'/'C', 'n'/'N').
+   - `<Enter>`: Accepts highlighted file to open or save (or navigates into
+     directory entry ending in `/`).
+   - `<Tab>`: Toggles focus back to the bracketed filename input box `[...]`.
+   - `<ESC>`: Cancels directory browser and returns to previous screen.
+   - `'d'` / `'D'` (or `<Del>`): Initiates Delete File (or Delete Directory for
+     subdirectories on FAT/hierarchical filesystems) via Tier 2 Archetype B.
+   - `'r'` / `'R'`: Initiates Rename File (or Rename Directory on
+     FAT/hierarchical filesystems) via Tier 2 Archetype C modal.
+   - `'c'` / `'C'`: Initiates Copy File via Tier 2 Archetype C modal (copying
+     directories is not supported).
+   - `'n'` / `'N'`: Initiates Create Directory on FAT and hierarchical
+     filesystems via Tier 2 Archetype C modal input dialog. On standard CP/M
+     flat drives (A:..P:), directory creation is unsupported and ignored.
+   - Arrow Keys: Navigates cell highlight across grid columns and rows.
+   - `PgUp` / `PgDn`: Advances or steps back full directory pages.
+
+4. Escape Sequence Tokenization & Leakage Prevention:
    - Atomic Escape Sequence Parsing:
      All terminal implementations (CP/M BIOS, Linux POSIX stdin, Next)
      must discretely tokenize multi-byte escape sequences (e.g. `\x1b[A`,
@@ -2015,7 +2196,7 @@ or display notifications.
      parameters) be leaked back into the console stream as regular typed
      keystrokes, as doing so corrupts document text buffers.
 
-4. Using the Non-Standard ZX Spectrum Next Keyboard:
+5. Using the Non-Standard ZX Spectrum Next Keyboard:
    Unlike standard PC or VT100 terminal keyboards that provide dedicated
    `Ctrl`, `Esc`, `Tab`, `Home`, `End`, `PgUp`, `PgDn`, and separate
    `Backspace` / `Delete` keys, the ZX Spectrum Next features a non-standard
@@ -2520,16 +2701,25 @@ specific architectural adaptations.
        path exceeds `box_width`, the bracketed input box provides horizontal
        in-field scrolling so the user can inspect, edit, or submit the full
        pathname.
-    - File Deletion Operations on Native Filesystems:
-      When executing an in-browser file deletion (Section 7.9):
-      - Platform Call: POSIX variants invoke `unlink(path)` via the HAL storage
-        interface (`HalStorageDeleteFile`).
-      - Error Policy: If `unlink()` returns non-zero (`ENOENT`, `EACCES`,
-        `EPERM`, `EROFS`), the operation fails cleanly and presents the
-        Tier 2 Archetype A `File Deletion Failed` modal alert.
-      - Directory Protection: Unlinking directories via this command is
-        strictly prohibited; `EISDIR` is guarded both at the UI layer
-        (ignoring entries ending in `/`) and the HAL layer.
+    - File & Directory Operations on Native and FAT Filesystems:
+      When executing in-browser management operations (Section 7.9):
+      - Deletion: POSIX variants invoke `unlink(path)` for regular files and
+        `rmdir(path)` for subdirectories via `HalStorageDeleteFile` /
+        `HalStorageDeleteDir`. On FAT volumes, plugins invoke `f_unlink()`.
+        Errors (`ENOENT`, `EACCES`, `ENOTEMPTY`, `EPERM`) trigger Tier 2
+        Archetype A failure alerts. Parent directory `../` is immutably
+        protected against deletion.
+      - Renaming: POSIX variants invoke `rename(old, new)` via
+        `HalStorageRenameFile`. On FAT volumes, plugins invoke `f_rename()`.
+        Applies to regular files and subdirectories (excluding `../`). Errors
+        (`EACCES`, `EPERM`, `EEXIST`) trigger Tier 2 Archetype A alerts.
+      - Copying: Performed strictly on regular files via stream copy or
+        `copy_file_range()`. Directory copying is unsupported.
+      - Directory Creation: POSIX variants invoke `mkdir(path, 0755)` via
+        `HalStorageCreateDir`. On FAT volumes, plugins invoke FatFs
+        `f_mkdir()` (or NextZXOS `M_MAKEDIR`). Errors (`EEXIST`, `ENOSPC`,
+        `EACCES`, `EROFS`) trigger Tier 2 Archetype A failure alerts.
+        Directory creation is not available on flat CP/M volumes.
 
 3. Foreign Filesystems via Modular Plugins:
    - Different platforms operate on different native filesystems, but foreign
