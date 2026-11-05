@@ -7679,3 +7679,245 @@ platform hardware abstraction, targeting three primary operating profiles:
 - [x] Target platforms:
   - Python 3.10+ on PC (`x86_64`) and Raspberry Pi 4 / 5 (`aarch64`).
 - [x] Add executable script and package setup under `ports/python/`.
+
+---
+
+## 8. In-Browser File & Directory Management: Profile Work Breakdown
+
+This section operationalizes the in-browser file and directory management
+protocol specified in `docs/UI_UX_DESIGN.md` (commits `a52c1ba`, `7dccfc2`,
+`9cd24a5`). It establishes the cross-platform specification and breaks down
+the implementation across all SE profiles so that each agent ("Agy") can
+implement their assigned profile independently without coupling to core
+assembly modifications.
+
+### 8.1 Global Architectural Specification & Protocol Invariants
+- **Reference**: `docs/UI_UX_DESIGN.md` Section 7.5, 7.9, 8.3, 10.1, 10.3, 14.2.
+- **Focus Gating & Context Isolation Invariant**:
+  - Keystrokes `'d'`, `'r'`, `'c'`, `'n'` are active **only** when the file
+    grid highlight bar is focused (`focus_grid == TRUE`).
+  - When the bracketed filename input box is focused (`focus_grid == FALSE`),
+    typing `d`, `r`, `c`, `n` inserts those characters normally into the text
+    buffer. Filesystem management actions must NEVER fire while typing.
+- **Command Case-Insensitivity**:
+  - All command keystrokes are strictly case-insensitive: `'d'`/`'D'`,
+    `'r'`/`'R'`, `'c'`/`'C'`, `'n'`/`'N'`.
+- **Target Entity Action Matrix**:
+  - `Delete ('d' / 'D', <Del>)`:
+    - Regular file: Centered 50x7 Tier 2 Archetype B modal confirmation
+      (`Delete file: <NAME>? This action is permanent...`). Confirmed with
+      `[Y]es` -> platform unlink. Cancelled with `[N]o` or `<ESC>`.
+    - Subdirectory (`dir/`): Allowed on FAT / hierarchical filesystems; 50x7
+      Archetype B confirmation (`Delete directory: <NAME>/? Must be empty.`).
+    - Parent directory (`../`): Immutably protected. Command is ignored.
+  - `Rename ('r' / 'R')`:
+    - Regular file or subdirectory: Centered 50x7 Tier 2 Archetype C modal
+      input dialog (`Enter new name for '<NAME>'`), pre-populated with
+      existing name for in-place editing.
+    - If target already exists, prompt 50x7 Archetype B overwrite confirmation.
+    - Parent directory (`../`): Immutably protected. Command is ignored.
+  - `Copy ('c' / 'C')`:
+    - Regular files only: Centered 50x7 Tier 2 Archetype C modal input dialog
+      (`Enter destination copy filename`), proposing default target (e.g.
+      `<NAME>.BAK`).
+    - If destination exists, prompt 50x7 Archetype B overwrite confirmation.
+    - Subdirectories (`dir/`): Copying directories is strictly prohibited.
+  - `Create Directory ('n' / 'N')`:
+    - FAT & Hierarchical volumes: Centered 50x7 Tier 2 Archetype C modal input
+      dialog (`Enter new directory name to create`), starting with empty input.
+    - Standard CP/M flat drives (A:..P:): Silent no-op.
+- **Action Footer & Mode Hint**:
+  - Row 20 when highlight active:
+    - Single-page:
+      `[ESC]=Cancel [d]=Del [r]=Ren [c]=Copy [n]=NewDir Enter [d:][u:]`
+    - Multi-page:
+      `[ESC]=Cancel [d]=Del [r]=Ren [c]=Copy [n]=NewDir <PgUp>/<PgDn>`
+  - Row 21 Mode Hint: `[TAB]=Edit  [Enter]=OK`.
+- **Error Handling Alerts (Archetype A, 50x7)**:
+  - Failures (read-only, disk full, non-empty dir, access denied) present:
+    `File Deletion Failed`, `Directory Deletion Failed`, `File Rename Failed`,
+    `File Copy Failed`, or `Create Directory Failed`.
+- **Post-Operation Invariants**:
+  - Successful actions immediately re-scan directory, update pagination, and
+    re-render grid with highlight positioned on the affected entry.
+  - Modal dismissal cleanly restores the underlying browser screen surface.
+
+### 8.2 Profile 1: Standard CP/M 2.2 / 3.0 (`SE.COM`) — Core Z80 Assembly
+- **Assigned Component**: Core Z80 Assembly (`src/core/ui_browser.asm`).
+- **Dependencies**: None (Canonical reference implementation).
+- [ ] Add case-insensitive dispatch in `DIR_NAV_LOOP` (`ui_browser.asm`)
+  for `'d'/'D'`, `'r'/'R'`, `'c'/'C'`, `'n'/'N'`, and `<Del>`.
+- [ ] Implement entry guard: verify `focus_grid == TRUE`; check `LOAD_LINE_TEMP`
+  to block actions on `"../"` and block `'c'` on directories.
+- [ ] Render 50x7 Archetype B modals: `Delete File` and `Delete Directory`.
+- [ ] Render 50x7 Archetype C modals: `Rename File`, `Copy File`, `Create Dir`
+  reusing `POPUP_PRINT_BORDER`, `POPUP_LOCATE_NEXT`, and `POPUP_COL`.
+- [ ] Implement CP/M storage backends:
+  - BDOS Call 19 (Delete File) with `WORK_FCB`.
+  - BDOS Call 23 (Rename File) with 36-byte dual FCB.
+  - BDOS Call 15/22/20/21/16 sequential chunked stream copy.
+- [ ] Connect FAT volume operations via `plugins/fat/` on FAT drives.
+- [ ] Update Row 20 & 21 action footers in `DRAW_DIR_BROWSER_FRAME`.
+- [ ] Validate TPA headroom (`python3 check_tpa.py SE.COM`) maintains positive
+  headroom below `0xD800`.
+
+### 8.3 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
+- **Assigned Component**: NextCPM Coordinator (`src/se_next_cpm.asm`).
+- **Dependencies**: Profile 1 (`src/core/ui_browser.asm`).
+- [ ] Verify scratch buffer overlay allocations (`LOAD_LINE_TEMP`,
+  `SPLIT_LINE_TEMP`) maintain 0-byte CCP headroom margin.
+- [ ] Ensure NextCPM keyboard adapter (`hal_nextcpm_keyboard.asm`)
+  correctly forwards dedicated Next Delete key (`0x7F`) to browser grid loop.
+- [ ] Validate build: `make clean && make SE_NEXT.COM && make check-tpa`.
+
+### 8.4 Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)
+- **Assigned Component**: Next Native Storage HAL (`src/hal/next_native/`).
+- **Dependencies**: Profile 1 (`src/core/ui_browser.asm`).
+- [ ] Implement NextZXOS / ESXDOS file management in `hal_next_storage.asm`:
+  - `M_DELFILE` / `F_UNLINK`: Unlink regular files and empty directories.
+  - `M_RENFILE` / `F_RENAME`: In-place file and directory rename.
+  - `M_MAKEDIR` / `F_MKDIR`: Create new subdirectory on SD card FAT volume.
+- [ ] Validate dedicated Next keyboard input in `hal_next_keyboard.asm`.
+
+### 8.5 Profile 4: Linux Native C Profile (`se-linux`)
+- **Assigned Component**: Linux C (`src/se_linux.c`, `src/core/ui_browser.c`).
+- **Dependencies**: Independent from Z80 assembly changes.
+- [ ] Add case-insensitive dispatch in `ui_browser.c` grid navigation loop.
+- [ ] Implement POSIX HAL storage handlers:
+  - `unlink(path)` for regular files.
+  - `rmdir(path)` for subdirectories (rejecting non-empty directories).
+  - `rename(old_path, new_path)` with overwrite confirmation on `EEXIST`.
+  - `mkdir(path, 0755)` for directory creation.
+  - File copy via `copy_file_range()` or chunked `read()`/`write()`.
+- [ ] Implement 50x7 Archetype B and Archetype C modals in `ui_modal.c`.
+- [ ] Validate with `python3 tests/test_directory_navigation.py --c` and
+  `python3 tests/test_shell_terminal_restore.py --c`.
+
+### 8.6 Profile 5: CP/M-86 Profile (`SE.CMD`)
+- **Assigned Component**: CP/M-86 C Port (`src/hal/cpm86/`).
+- **Dependencies**: Profile 8 (`src/core/ui_browser.c`).
+- [ ] Implement CP/M-86 BDOS Call 19 (Delete) and BDOS Call 23 (Rename).
+- [ ] Connect chunked file copy using BDOS sequential record I/O.
+
+### 8.7 Profile 6: Linux Native Rust Profile (`se-rs` / `ports/rust/`)
+- **Assigned Component**: Rust Port (`ports/rust/`).
+- **Dependencies**: Completely independent from other profiles.
+- [ ] Add `'d'`, `'r'`, `'c'`, `'n'` case-insensitive key dispatch in
+  `ports/rust/src/ui_browser.rs` when `focus_grid` is active.
+- [ ] Enforce text input isolation when `focus_grid == false`.
+- [ ] Guard `../` against deletion, rename, and copy.
+- [ ] Implement Archetype B (`Delete File`, `Delete Directory`) and Archetype C
+  (`Rename File`, `Rename Directory`, `Copy File`, `Create Directory`) in
+  `ports/rust/src/ui_modal.rs`.
+- [ ] Implement filesystem operations using `std::fs`:
+  - `std::fs::remove_file` and `std::fs::remove_dir`.
+  - `std::fs::rename` with destination existence check.
+  - `std::fs::copy` for regular files.
+  - `std::fs::create_dir` for directory creation.
+- [ ] Validate with `python3 tests/test_directory_navigation.py --rust` and
+  `python3 tests/test_shell_terminal_restore.py --rust`.
+
+### 8.8 Profile 7: Linux Native Python Profile (`se-py` / `ports/python/`)
+- **Assigned Component**: Python Port (`ports/python/se/ui.py`, `modal.py`).
+- **Dependencies**: Completely independent from other profiles.
+- [ ] Update `DirectoryBrowser.handle_key` in `ports/python/se/ui.py`:
+  - Intercept `'d'/'D'`, `'r'/'R'`, `'c'/'C'`, `'n'/'N'`, and `KEY_DEL`.
+  - Route to modal handlers only when `self.focus_grid` is true.
+  - Protect `../` entry from any modification.
+- [ ] Implement modals in `ports/python/se/modal.py`:
+  - Archetype B confirmation: `show_confirm_delete()`.
+  - Archetype C text input: `show_input_rename()`, `show_input_copy()`,
+    `show_input_mkdir()`.
+- [ ] Implement filesystem backends in `ports/python/se/`:
+  - `os.unlink()` and `os.rmdir()`.
+  - `os.rename()` with overwrite modal prompt on destination conflict.
+  - `shutil.copy2()` for regular files.
+  - `os.mkdir()` with `0o755`.
+- [ ] Update Row 20 action footer and Row 21 mode hint.
+- [ ] Validate with `python3 tests/test_directory_navigation.py --python` and
+  `python3 tests/test_shell_terminal_restore.py --python`.
+
+### 8.9 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
+- **Assigned Component**: C Semantic Core (`src/core/ui_browser.c`).
+- **Dependencies**: Z88DK / SDCC toolchain for CP/M.
+- [ ] Implement browser grid key dispatch in `src/core/ui_browser.c`.
+- [ ] Implement CP/M BDOS 19, 23, and sequential copy in C HAL (`src/hal/cpm/`).
+- [ ] Verify functional equivalence against `SE.COM`.
+
+### 8.10 Profile 9: Linux Native Pascal Profile (`se-pas` / `ports/pascal/`)
+- **Assigned Component**: Pascal Port (`ports/pascal/src/SeUiBrowser.pas`).
+- **Dependencies**: Completely independent from other profiles.
+- [ ] Add `'d'`, `'r'`, `'c'`, `'n'` grid navigation handlers in
+  `SeUiBrowser.pas`.
+- [ ] Implement Archetype B & C modal dialogs in `SeUiModal.pas`.
+- [ ] Implement filesystem backends in `SeHal.pas` using `SysUtils`:
+  - `DeleteFile()` and `RemoveDir()`.
+  - `RenameFile()` with overwrite check.
+  - File stream copy for regular files.
+  - `CreateDir()`.
+- [ ] Validate with `python3 tests/test_directory_navigation.py --pascal` and
+  `python3 tests/test_shell_terminal_restore.py --pascal`.
+
+### 8.11 Profile 10: Linux Native Ada Profile (`se-ada` / `ports/ada/`)
+- **Assigned Component**: Ada Port (`ports/ada/src/se_ui_browser.adb`).
+- **Dependencies**: Completely independent from other profiles.
+- [ ] Add case-insensitive command dispatch in `se_ui_browser.adb`.
+- [ ] Implement Archetype B & C modal prompts in `se_ui_modal.adb`.
+- [ ] Implement POSIX filesystem bindings in `se_hal.adb` / `se_file_io.adb`:
+  - `Ada.Directories.Delete_File` and `Delete_Directory`.
+  - `Ada.Directories.Rename` with destination validation.
+  - `Ada.Directories.Copy_File`.
+  - `Ada.Directories.Create_Directory`.
+- [ ] Validate with `python3 tests/test_directory_navigation.py --ada` and
+  `python3 tests/test_shell_terminal_restore.py --ada`.
+
+### 8.12 Profile 11: Linux Native Algol 68 Profile (`se-a68` / `ports/a68/`)
+- **Assigned Component**: Algol 68 Port (`ports/a68/src/se_ui_browser.a68`).
+- **Dependencies**: Completely independent from other profiles.
+- [ ] Add grid key dispatch in `se_ui_browser.a68`.
+- [ ] Implement modal rendering in `se_ui_modal.a68`.
+- [ ] Implement POSIX C bridge in `ports/a68/src/se_a68.c` for `unlink()`,
+  `rmdir()`, `rename()`, `mkdir()`, and stream copy.
+- [ ] Validate with `python3 tests/test_directory_navigation.py --a68` and
+  `python3 tests/test_shell_terminal_restore.py --a68`.
+
+### 8.13 Profile 12: Linux Native Go Profile (`se-go` / `ports/go/`)
+- **Assigned Component**: Go Port (`ports/go/cmd/se-go/browser.go`).
+- **Dependencies**: Completely independent from other profiles.
+- [ ] Add `'d'`, `'r'`, `'c'`, `'n'` grid navigation handlers in `browser.go`.
+- [ ] Enforce input box isolation when `focusGrid` is false.
+- [ ] Implement Archetype B & C modal dialogs in `modal.go`.
+- [ ] Implement filesystem operations using standard `os` package:
+  - `os.Remove()` for files and empty directories.
+  - `os.Rename()` with conflict prompt.
+  - `io.Copy()` for chunked file copy.
+  - `os.Mkdir(path, 0755)`.
+- [ ] Validate with `python3 tests/test_directory_navigation.py --go` and
+  `python3 tests/test_shell_terminal_restore.py --go`.
+
+### 8.14 Profile 13: Common Lisp Profile (`ports/lisp/`)
+- **Assigned Component**: Lisp Port (`ports/lisp/src/browser.lisp`).
+- **Dependencies**: Completely independent from other profiles.
+- [ ] Add grid key dispatch in `browser.lisp`.
+- [ ] Implement modal dialogs in `modal.lisp`.
+- [ ] Implement filesystem calls in `hal.lisp` via `uiop`:
+  - `uiop:delete-file-if-exists` and `uiop:delete-directory-tree`.
+  - `uiop:rename-file-overwriting-target`.
+  - `uiop:copy-file`.
+  - `ensure-directories-exist`.
+
+### 8.15 Shared Verification Suite & Quality Assurance Protocol
+- [ ] Implement unified automated verification script:
+  `tests/test_browser_file_management.py` supporting all profile flags
+  (`--c`, `--rust`, `--python`, `--pascal`, `--ada`, `--a68`, `--go`):
+  - Step 1: Input box isolation (typing `d`, `r`, `c`, `n` inside `[...]`).
+  - Step 2: Parent directory `../` immutable protection.
+  - Step 3: Delete File (`'d'`, `'D'`, `<Del>`) modal confirmation & unlinking.
+  - Step 4: Rename File (`'r'`, `'R'`) in-place edit & execution.
+  - Step 5: Copy File (`'c'`, `'C'`) default `.BAK` & duplicate verification.
+  - Step 6: Create Directory (`'n'`, `'N'`) on hierarchical volumes.
+  - Step 7: Delete Directory (empty success vs non-empty error alert).
+  - Step 8: Case-insensitivity verification across all commands.
+- [ ] Execute `make check-lines` to enforce <= 80 characters per line.
+- [ ] Execute `make check-tpa` to enforce CP/M TPA headroom.
+
