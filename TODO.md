@@ -7696,44 +7696,47 @@ assembly modifications.
 ### 8.1 Global Architectural Specification & Protocol Invariants
 - **Reference**: `docs/UI_UX_DESIGN.md` Section 7.5, 7.9, 8.3, 10.1, 10.3, 14.2.
 - **Focus Gating & Context Isolation Invariant**:
-  - Keystrokes `'d'`, `'r'`, `'c'`, `'n'` are active **only** when the file
-    grid highlight bar is focused (`focus_grid == TRUE`).
+  - Keystrokes `'D'`, `'R'`, `'C'`, `'N'` (or lowercase `'d'`, `'r'`, `'c'`,
+    `'n'`) are active **only** when the file grid highlight bar is focused
+    (`focus_grid == TRUE`).
   - When the bracketed filename input box is focused (`focus_grid == FALSE`),
-    typing `d`, `r`, `c`, `n` inserts those characters normally into the text
-    buffer. Filesystem management actions must NEVER fire while typing.
-- **Command Case-Insensitivity**:
-  - All command keystrokes are strictly case-insensitive: `'d'`/`'D'`,
-    `'r'`/`'R'`, `'c'`/`'C'`, `'n'`/`'N'`.
+    typing `D`, `R`, `C`, `N` (or lowercase) inserts those characters normally
+    into the text buffer. Management actions must NEVER fire while typing.
+- **Command Case-Insensitivity & Uppercase Hint Keys**:
+  - All command keystrokes are strictly case-insensitive: `'D'`/`'d'`,
+    `'R'`/`'r'`, `'C'`/`'c'`, `'N'`/`'n'`.
+  - On-screen action footers and modal hints now strictly use uppercase
+    hint keys: `[D]=Del`, `[R]=Ren`, `[C]=Copy`, `[N]=NewDir`, and `[D:][U:]`.
 - **Target Entity Action Matrix**:
-  - `Delete ('d' / 'D', <Del>)`:
+  - `Delete ('D' / 'd', <Del>)`:
     - Regular file: Centered 50x7 Tier 2 Archetype B modal confirmation
       (`Delete file: <NAME>? This action is permanent...`). Confirmed with
       `[Y]es` -> platform unlink. Cancelled with `[N]o` or `<ESC>`.
     - Subdirectory (`dir/`): Allowed on FAT / hierarchical filesystems; 50x7
       Archetype B confirmation (`Delete directory: <NAME>/? Must be empty.`).
     - Parent directory (`../`): Immutably protected. Command is ignored.
-  - `Rename ('r' / 'R')`:
+  - `Rename ('R' / 'r')`:
     - Regular file or subdirectory: Centered 50x7 Tier 2 Archetype C modal
       input dialog (`Enter new name for '<NAME>'`), pre-populated with
       existing name for in-place editing.
     - If target already exists, prompt 50x7 Archetype B overwrite confirmation.
     - Parent directory (`../`): Immutably protected. Command is ignored.
-  - `Copy ('c' / 'C')`:
+  - `Copy ('C' / 'c')`:
     - Regular files only: Centered 50x7 Tier 2 Archetype C modal input dialog
       (`Enter destination copy filename`), proposing default target (e.g.
       `<NAME>.BAK`).
     - If destination exists, prompt 50x7 Archetype B overwrite confirmation.
     - Subdirectories (`dir/`): Copying directories is strictly prohibited.
-  - `Create Directory ('n' / 'N')`:
+  - `Create Directory ('N' / 'n')`:
     - FAT & Hierarchical volumes: Centered 50x7 Tier 2 Archetype C modal input
       dialog (`Enter new directory name to create`), starting with empty input.
     - Standard CP/M flat drives (A:..P:): Silent no-op.
 - **Action Footer & Mode Hint**:
-  - Row 20 when highlight active:
+  - Row 20 when highlight active (displaying uppercase hint keys):
     - Single-page:
-      `[ESC]=Cancel [d]=Del [r]=Ren [c]=Copy [n]=NewDir Enter [d:][u:]`
+      `[ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir Enter [D:][U:]`
     - Multi-page:
-      `[ESC]=Cancel [d]=Del [r]=Ren [c]=Copy [n]=NewDir <PgUp>/<PgDn>`
+      `[ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir <PgUp>/<PgDn>`
   - Row 21 Mode Hint: `[TAB]=Edit  [Enter]=OK`.
 - **Error Handling Alerts (Archetype A, 50x7)**:
   - Failures (read-only, disk full, non-empty dir, access denied) present:
@@ -7762,7 +7765,9 @@ assembly modifications.
   - [x] BDOS Call 23 (Rename File) with 36-byte dual FCB.
   - [x] BDOS Call 15/22/20/21/16 sequential chunked stream copy.
 - [ ] Connect FAT volume operations via `plugins/fat/` on FAT drives.
-- [ ] Update Row 20 & 21 action footers in `DRAW_DIR_BROWSER_FRAME`.
+- [ ] Update Row 20 & 21 action footers in `DRAW_DIR_BROWSER_FRAME` to
+  display uppercase `'D'`, `'R'`, `'C'`, `'N'` hint keys (`[D]=Del
+  [R]=Ren [C]=Copy [N]=NewDir Enter [D:][U:]`).
 - [x] Validate TPA headroom (`python3 check_tpa.py SE.COM`) maintains positive
   headroom below `0xD800` (+2,048 B, CCP headroom +0 B).
 
@@ -7789,7 +7794,8 @@ assembly modifications.
 - **Dependencies**: Independent from Z80 assembly changes.
 - **Detailed Implementation**: See Section 8.16 below for itemized phased
   work breakdown and verification gates.
-- [ ] Add case-insensitive dispatch in `ui_browser.c` grid navigation loop.
+- [ ] Add case-insensitive dispatch in `ui_browser.c` grid navigation loop
+  supporting uppercase `'D'`, `'R'`, `'C'`, `'N'` hint keys.
 - [ ] Implement POSIX HAL storage handlers:
   - `unlink(path)` for regular files.
   - `rmdir(path)` for subdirectories (rejecting non-empty directories).
@@ -7809,8 +7815,9 @@ assembly modifications.
 ### 8.7 Profile 6: Linux Native Rust Profile (`se-rs` / `ports/rust/`)
 - **Assigned Component**: Rust Port (`ports/rust/`).
 - **Dependencies**: Completely independent from other profiles.
-- [ ] Add `'d'`, `'r'`, `'c'`, `'n'` case-insensitive key dispatch in
-  `ports/rust/src/ui_browser.rs` when `focus_grid` is active.
+- [ ] Add case-insensitive key dispatch in `ports/rust/src/ui_browser.rs`
+  when `focus_grid` is active, displaying uppercase `'D'`, `'R'`, `'C'`,
+  `'N'` hint keys (`[D]=Del  [R]=Ren  [C]=Copy  [N]=NewDir`).
 - [ ] Enforce text input isolation when `focus_grid == false`.
 - [ ] Guard `../` against deletion, rename, and copy.
 - [ ] Implement Archetype B (`Delete File`, `Delete Directory`) and Archetype C
@@ -7828,7 +7835,7 @@ assembly modifications.
 - **Assigned Component**: Python Port (`ports/python/se/ui.py`, `modal.py`).
 - **Dependencies**: Completely independent from other profiles.
 - [ ] Update `DirectoryBrowser.handle_key` in `ports/python/se/ui.py`:
-  - Intercept `'d'/'D'`, `'r'/'R'`, `'c'/'C'`, `'n'/'N'`, and `KEY_DEL`.
+  - Intercept `'D'/'d'`, `'R'/'r'`, `'C'/'c'`, `'N'/'n'`, and `KEY_DEL`.
   - Route to modal handlers only when `self.focus_grid` is true.
   - Protect `../` entry from any modification.
 - [ ] Implement modals in `ports/python/se/modal.py`:
@@ -7840,22 +7847,25 @@ assembly modifications.
   - `os.rename()` with overwrite modal prompt on destination conflict.
   - `shutil.copy2()` for regular files.
   - `os.mkdir()` with `0o755`.
-- [ ] Update Row 20 action footer and Row 21 mode hint.
+- [ ] Update Row 20 action footer to use uppercase `'D'`, `'R'`, `'C'`,
+  `'N'` hint keys (`[D]=Del [R]=Ren [C]=Copy [N]=NewDir`) and Row 21 hint.
 - [ ] Validate with `python3 tests/test_directory_navigation.py --python` and
   `python3 tests/test_shell_terminal_restore.py --python`.
 
 ### 8.9 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Assigned Component**: C Semantic Core (`src/core/ui_browser.c`).
 - **Dependencies**: Z88DK / SDCC toolchain for CP/M.
-- [ ] Implement browser grid key dispatch in `src/core/ui_browser.c`.
+- [ ] Implement browser grid key dispatch in `src/core/ui_browser.c`
+  displaying uppercase `'D'`, `'R'`, `'C'`, `'N'` hint keys.
 - [ ] Implement CP/M BDOS 19, 23, and sequential copy in C HAL (`src/hal/cpm/`).
 - [ ] Verify functional equivalence against `SE.COM`.
 
 ### 8.10 Profile 9: Linux Native Pascal Profile (`se-pas` / `ports/pascal/`)
 - **Assigned Component**: Pascal Port (`ports/pascal/src/SeUiBrowser.pas`).
 - **Dependencies**: Completely independent from other profiles.
-- [ ] Add `'d'`, `'r'`, `'c'`, `'n'` grid navigation handlers in
-  `SeUiBrowser.pas`.
+- [ ] Add grid navigation handlers in `SeUiBrowser.pas` displaying
+  uppercase `'D'`, `'R'`, `'C'`, `'N'` hint keys (`[D]=Del [R]=Ren
+  [C]=Copy [N]=NewDir`).
 - [ ] Implement Archetype B & C modal dialogs in `SeUiModal.pas`.
 - [ ] Implement filesystem backends in `SeHal.pas` using `SysUtils`:
   - `DeleteFile()` and `RemoveDir()`.
@@ -7868,7 +7878,8 @@ assembly modifications.
 ### 8.11 Profile 10: Linux Native Ada Profile (`se-ada` / `ports/ada/`)
 - **Assigned Component**: Ada Port (`ports/ada/src/se_ui_browser.adb`).
 - **Dependencies**: Completely independent from other profiles.
-- [ ] Add case-insensitive command dispatch in `se_ui_browser.adb`.
+- [ ] Add case-insensitive command dispatch in `se_ui_browser.adb` with
+  uppercase `'D'`, `'R'`, `'C'`, `'N'` hint keys.
 - [ ] Implement Archetype B & C modal prompts in `se_ui_modal.adb`.
 - [ ] Implement POSIX filesystem bindings in `se_hal.adb` / `se_file_io.adb`:
   - `Ada.Directories.Delete_File` and `Delete_Directory`.
@@ -7881,7 +7892,8 @@ assembly modifications.
 ### 8.12 Profile 11: Linux Native Algol 68 Profile (`se-a68` / `ports/a68/`)
 - **Assigned Component**: Algol 68 Port (`ports/a68/src/se_ui_browser.a68`).
 - **Dependencies**: Completely independent from other profiles.
-- [ ] Add grid key dispatch in `se_ui_browser.a68`.
+- [ ] Add grid key dispatch in `se_ui_browser.a68` with uppercase
+  `'D'`, `'R'`, `'C'`, `'N'` hint keys.
 - [ ] Implement modal rendering in `se_ui_modal.a68`.
 - [ ] Implement POSIX C bridge in `ports/a68/src/se_a68.c` for `unlink()`,
   `rmdir()`, `rename()`, `mkdir()`, and stream copy.
@@ -7891,7 +7903,8 @@ assembly modifications.
 ### 8.13 Profile 12: Linux Native Go Profile (`se-go` / `ports/go/`)
 - **Assigned Component**: Go Port (`ports/go/cmd/se-go/browser.go`).
 - **Dependencies**: Completely independent from other profiles.
-- [ ] Add `'d'`, `'r'`, `'c'`, `'n'` grid navigation handlers in `browser.go`.
+- [ ] Add grid navigation handlers in `browser.go` displaying uppercase
+  `'D'`, `'R'`, `'C'`, `'N'` hint keys (`[D]=Del [R]=Ren [C]=Copy [N]=NewDir`).
 - [ ] Enforce input box isolation when `focusGrid` is false.
 - [ ] Implement Archetype B & C modal dialogs in `modal.go`.
 - [ ] Implement filesystem operations using standard `os` package:
@@ -7905,7 +7918,8 @@ assembly modifications.
 ### 8.14 Profile 13: Common Lisp Profile (`ports/lisp/`)
 - **Assigned Component**: Lisp Port (`ports/lisp/src/browser.lisp`).
 - **Dependencies**: Completely independent from other profiles.
-- [ ] Add grid key dispatch in `browser.lisp`.
+- [ ] Add grid key dispatch in `browser.lisp` with uppercase `'D'`,
+  `'R'`, `'C'`, `'N'` hint keys.
 - [ ] Implement modal dialogs in `modal.lisp`.
 - [ ] Implement filesystem calls in `hal.lisp` via `uiop`:
   - `uiop:delete-file-if-exists` and `uiop:delete-directory-tree`.
@@ -7917,14 +7931,16 @@ assembly modifications.
 - [ ] Implement unified automated verification script:
   `tests/test_browser_file_management.py` supporting all profile flags
   (`--c`, `--rust`, `--python`, `--pascal`, `--ada`, `--a68`, `--go`):
-  - Step 1: Input box isolation (typing `d`, `r`, `c`, `n` inside `[...]`).
+  - Step 1: Input box isolation (typing `D`, `R`, `C`, `N` inside `[...]`).
   - Step 2: Parent directory `../` immutable protection.
-  - Step 3: Delete File (`'d'`, `'D'`, `<Del>`) modal confirmation & unlinking.
-  - Step 4: Rename File (`'r'`, `'R'`) in-place edit & execution.
-  - Step 5: Copy File (`'c'`, `'C'`) default `.BAK` & duplicate verification.
-  - Step 6: Create Directory (`'n'`, `'N'`) on hierarchical volumes.
+  - Step 3: Delete File (`'D'`, `'d'`, `<Del>`) modal confirmation & unlinking.
+  - Step 4: Rename File (`'R'`, `'r'`) in-place edit & execution.
+  - Step 5: Copy File (`'C'`, `'c'`) default `.BAK` & duplicate verification.
+  - Step 6: Create Directory (`'N'`, `'n'`) on hierarchical volumes.
   - Step 7: Delete Directory (empty success vs non-empty error alert).
   - Step 8: Case-insensitivity verification across all commands.
+  - Step 9: Verify on-screen action footers display uppercase `'D'`, `'R'`,
+    `'C'`, `'N'` hint keys (`[D]=Del [R]=Ren [C]=Copy [N]=NewDir`).
 - [ ] Execute `make check-lines` to enforce <= 80 characters per line.
 - [ ] Execute `make check-tpa` to enforce CP/M TPA headroom.
 
@@ -7938,20 +7954,21 @@ assembly modifications.
 #### Phase 1: Grid Key Dispatch, Context Isolation & Action Footers
 - [ ] Add case-insensitive single-key dispatch in `ui_browser_workspace`
   (`src/core/ui_browser.c`) when `s_hl_active == 1` (grid highlight focused):
-  - `'d'` / `'D'` / `KEY_DEL`: Delete File / Delete Directory.
-  - `'r'` / `'R'`: Rename File / Rename Directory.
-  - `'c'` / `'C'`: Copy File (regular files only; blocked on directories).
-  - `'n'` / `'N'`: Create Directory.
+  - `'D'` / `'d'` / `KEY_DEL`: Delete File / Delete Directory.
+  - `'R'` / `'r'`: Rename File / Rename Directory.
+  - `'C'` / `'c'`: Copy File (regular files only; blocked on directories).
+  - `'N'` / `'n'`: Create Directory.
 - [ ] Enforce context isolation invariant:
-  - When `s_hl_active == 0` (input box focused), typing `'d'`, `'r'`, `'c'`,
-    `'n'` inserts characters normally into `s_in_buf`.
+  - When `s_hl_active == 0` (input box focused), typing `'D'`, `'R'`, `'C'`,
+    `'N'` (or lowercase) inserts characters normally into `s_in_buf`.
 - [ ] Safeguard parent traversal entry:
-  - Immutably block `'d'`, `'r'`, `'c'` when `../` is highlighted.
+  - Immutably block `'D'`, `'R'`, `'C'` when `../` is highlighted.
 - [ ] Guard directory copy:
-  - Block `'c'` on subdirectory entries (`entry->is_dir == 1`).
-- [ ] Update Row 20 & 21 action footers and mode hints in `ui_browser.c`:
+  - Block `'C'` on subdirectory entries (`entry->is_dir == 1`).
+- [ ] Update Row 20 & 21 action footers and mode hints in `ui_browser.c` to
+  display uppercase hint keys:
   - When `s_hl_active == 1`:
-    Row 20: `~ [d]=Delete  [r]=Rename  [c]=Copy  [n]=NewDir  [ESC]=Cancel`
+    Row 20: `~ [D]=Del  [R]=Ren  [C]=Copy  [N]=NewDir  [ESC]=Cancel`
     Row 21: `~ [TAB]=Type Filename  [Enter]=Select  <PgUp>/<PgDn>=Page`
   - When `s_hl_active == 0`:
     Row 20: `~ [Enter]=<Action>  [ESC]=Cancel  <PgUp>/<PgDn>=Page`
@@ -8021,8 +8038,10 @@ assembly modifications.
 #### Phase 6: Automated Test Verification
 - [ ] Support `--c` / `--linux` flag in automated browser management test
   suite (`tests/test_browser_file_management.py` or equivalent):
-  - Verify case-insensitive `'d'`, `'D'`, `'r'`, `'R'`, `'c'`, `'C'`,
-    `'n'`, `'N'`, and `<Del>` dispatch.
+  - Verify case-insensitive `'D'`, `'d'`, `'R'`, `'r'`, `'C'`, `'c'`,
+    `'N'`, `'n'`, and `<Del>` dispatch.
+  - Verify on-screen action footer displays uppercase `'D'`, `'R'`, `'C'`,
+    `'N'` hint keys (`[D]=Del [R]=Ren [C]=Copy [N]=NewDir`).
   - Verify input isolation when `s_hl_active == 0`.
   - Verify `../` immutable protection against deletion, rename, and copy.
   - Verify file deletion and directory deletion (empty vs non-empty).
