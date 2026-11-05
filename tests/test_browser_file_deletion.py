@@ -85,6 +85,107 @@ def drain_all(master_fd, quiet_time=0.25):
     return res
 
 
+def parse_screen_grid(raw_bytes: bytes, rows: int = 24, cols: int = 80):
+    """Parse raw VT100 terminal bytes into a 2D text character grid."""
+    grid = [[" " for _ in range(cols)] for _ in range(rows)]
+    r = 0
+    c = 0
+    i = 0
+    n = len(raw_bytes)
+    while i < n:
+        if raw_bytes[i:i + 1] == b"\x1b":
+            if raw_bytes[i:i + 2] == b"\x1b[":
+                j = i + 2
+                while j < n and (48 <= raw_bytes[j] <= 63 or
+                                 raw_bytes[j] == 59):
+                    j += 1
+                if j < n:
+                    cmd = chr(raw_bytes[j])
+                    param_str = raw_bytes[i + 2:j].decode(
+                        "latin1", errors="replace"
+                    )
+                    if cmd == "H":
+                        parts = param_str.split(";")
+                        if len(parts) == 2 and parts[0] and parts[1]:
+                            r = int(parts[0]) - 1
+                            c = int(parts[1]) - 1
+                        else:
+                            r = 0
+                            c = 0
+                    elif cmd == "K":
+                        for cc in range(c, cols):
+                            if 0 <= r < rows:
+                                grid[r][cc] = " "
+                    elif cmd == "J":
+                        if param_str in ("2", ""):
+                            for rr in range(rows):
+                                for cc in range(cols):
+                                    grid[rr][cc] = " "
+                            r = 0
+                            c = 0
+                    i = j + 1
+                    continue
+            i += 1
+        elif raw_bytes[i] == 10:
+            r = min(rows - 1, r + 1)
+            c = 0
+            i += 1
+        elif raw_bytes[i] == 13:
+            c = 0
+            i += 1
+        else:
+            if 0 <= r < rows and 0 <= c < cols:
+                grid[r][c] = chr(raw_bytes[i])
+                c += 1
+            i += 1
+    return ["".join(row) for row in grid]
+
+
+def verify_modal_50x7_alignment(grid, expected_title):
+    """Verify exact 2D box geometry and 50-col column boundary alignment."""
+    box_rows = []
+    for idx, row_text in enumerate(grid):
+        if "+------------------------------------------------+" in row_text:
+            box_rows.append(idx)
+    if len(box_rows) < 2:
+        return False, "50-col modal horizontal borders not found"
+    top_row = box_rows[0]
+    bot_row = box_rows[-1]
+    height = bot_row - top_row + 1
+    if height != 7:
+        return False, f"Modal height is {height} rows (expected 7)"
+
+    left_col = grid[top_row].find(
+        "+------------------------------------------------+"
+    )
+    right_col = left_col + 49
+
+    if expected_title not in grid[top_row + 1]:
+        return False, (f"Expected title '{expected_title}' not in row "
+                       f"{top_row + 1}")
+
+    for r in range(top_row, bot_row + 1):
+        line = grid[r]
+        expected_border = "+" if r in (top_row, top_row + 2, bot_row) else "|"
+        if line[left_col] != expected_border:
+            return False, (f"Row {r}: left border at col {left_col} is "
+                           f"'{line[left_col]}' (expected '{expected_border}')")
+        if line[right_col] != expected_border:
+            return False, (f"Row {r}: right border at col {right_col} is "
+                           f"'{line[right_col]}' "
+                           f"(expected '{expected_border}')")
+        if r not in (top_row, top_row + 2, bot_row):
+            if len(line) > right_col + 1:
+                for extra_col in range(right_col + 1,
+                                       min(len(line), right_col + 6)):
+                    if line[extra_col] in ("|", "+"):
+                        return False, (f"Row {r}: misaligned border "
+                                       f"'{line[extra_col]}' at col "
+                                       f"{extra_col} (expected at {right_col})")
+    return True, (f"50x7 modal aligned at rows {top_row}..{bot_row}, "
+                  f"cols {left_col}..{right_col}")
+
+
 def read_until(master_fd, match_bytes, timeout=15.0):
     buf = b""
     t0 = time.time()
@@ -217,6 +318,9 @@ def run_test():
         time.sleep(0.4)
         os.write(master, b"d")
         out_modal = read_until(master, b"[N]o (Cancel)", timeout=5.0)
+        # Drain remaining terminal bytes for full modal frame render
+        time.sleep(0.3)
+        out_modal += drain_all(master, quiet_time=0.2)
         if b"Delete File" not in out_modal or b"DEL01.TXT?" not in out_modal:
             buf_str = repr(out_modal[-300:])
             print(f"[-] Step 5: Delete modal failed. Buffer: {buf_str}",
@@ -226,6 +330,13 @@ def run_test():
             buf_str = repr(out_modal[-300:])
             print(f"[-] Step 5: Modal decision keys missing. Buffer: {buf_str}",
                   flush=True)
+            return False
+        grid = parse_screen_grid(out_modal, 24, 80)
+        ok_align, align_msg = verify_modal_50x7_alignment(grid, "Delete File")
+        if not ok_align:
+            buf_str = repr(out_modal[-300:])
+            print(f"[-] Step 5: Modal alignment failed: {align_msg}. "
+                  f"Buffer: {buf_str}", flush=True)
             return False
         print("[+] Step 5: 50x7 Delete File confirmation modal verified.",
               flush=True)
