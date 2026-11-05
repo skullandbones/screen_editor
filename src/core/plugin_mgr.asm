@@ -4886,14 +4886,14 @@ STR_HL_FOOTER_SFX_SINGLE:
 	DB "Enter [path]            ","$"
 	ELSE
 STR_ESC_CANCEL_TXT:
-	DB "[ESC]=Cancel  Enter [d:][u:][pattern] to list "
+	DB "[ESC]=Cancel  Enter [D:][U:][pattern] to list "
 	DB "(e.g. B:, C1:, 1C:, *.TXT)",13,10,"$"
 STR_HL_FOOTER_SFX_SINGLE:
-	DB "Enter [d:][u:]          ","$"
+	DB "Enter [D:][U:]          ","$"
 	ENDIF
 
 STR_HL_FOOTER_PFX:
-	DB "[ESC]=Cancel [d]=Del [r]=Ren [c]=Copy [n]=NewDir ","$"
+	DB "[ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir ","$"
 STR_HL_FOOTER_SFX_MULTI:
 	DB "<PgUp>/<PgDn>           ","$"
 

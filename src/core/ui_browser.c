@@ -18,6 +18,8 @@
 #ifndef __CPM__
 #include <strings.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
 #include <sys/stat.h>
 #include <fnmatch.h>
 #ifndef FNM_CASEFOLD
@@ -441,6 +443,41 @@ static void draw_tab_mode_hint(void)
     hal_console_clear_eol();
 }
 
+static void draw_action_footer(void)
+{
+    if (s_prompt_row <= 1) {
+        return;
+    }
+    uint8_t row = (uint8_t)(s_prompt_row - 1);
+    hal_console_locate(row, 1);
+    draw_tilde_eol(row);
+    emit_left_pad(row);
+    if (s_hl_active) {
+        hal_console_puts(
+            "[ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir ");
+        if (s_total_pages >= 2) {
+            hal_console_puts("<PgUp>/<PgDn>");
+        } else {
+#ifdef __CPM__
+            hal_console_puts("Enter [D:][U:]");
+#else
+            hal_console_puts("Enter [path/]");
+#endif
+        }
+    } else {
+#ifdef __CPM__
+        hal_console_puts(
+            "[ESC]=Cancel  Enter [D:][U:][pattern] to list "
+            "(e.g. B:, C1:, 1C:, *.TXT)");
+#else
+        hal_console_puts(
+            "[ESC]=Cancel  Enter [path/][pattern] to list "
+            "(e.g. src/, *.c, *.txt)");
+#endif
+    }
+    hal_console_clear_eol();
+}
+
 static void draw_save_fmt_row(uint8_t row)
 {
     emit_left_pad(row);
@@ -536,6 +573,7 @@ static void activate_hl_at(uint8_t idx)
     draw_hl_cell(1);
     apply_hl_to_box();
     draw_tab_mode_hint();
+    draw_action_footer();
 }
 
 #ifdef __CPM__
@@ -789,17 +827,8 @@ static void render_browser_screen(const char *op_str, const char *prompt_txt)
     }
 
     screen_row++;
-    emit_left_pad(screen_row);
-#ifdef __CPM__
-    hal_console_puts(
-        "[ESC]=Cancel  Enter [d:][u:][pattern] to list "
-        "(e.g. B:, C1:, 1C:, *.TXT)");
-#else
-    hal_console_puts(
-        "[ESC]=Cancel  Enter [path/][pattern] to list "
-        "(e.g. src/, *.c, *.txt)");
-#endif
-    hal_console_clear_eol();
+    s_prompt_row = (uint8_t)(screen_row + 1);
+    draw_action_footer();
 
     screen_row++;
     s_prompt_row = screen_row;
@@ -1017,6 +1046,329 @@ static int browser_handle_enter(int mode, char *selected_filename,
 #endif
 }
 
+#ifndef __CPM__
+static void reposition_hl_on(const char *target_name)
+{
+    int i;
+    for (i = 0; i < s_browser_count; i++) {
+        if (strcmp(s_browser_files[i].filename, target_name) == 0) {
+            s_cur_page = (s_files_per_page > 0)
+                ? (i / s_files_per_page) : 0;
+            s_hl_index = (uint8_t)((s_files_per_page > 0)
+                                   ? (i % s_files_per_page) : 0);
+            s_hl_active = 1;
+            return;
+        }
+    }
+    if (s_browser_count > 0) {
+        if (s_cur_page >= s_total_pages) {
+            s_cur_page = (s_total_pages > 0) ? (s_total_pages - 1) : 0;
+        }
+        s_page_start = s_cur_page * s_files_per_page;
+        s_page_files = s_browser_count - s_page_start;
+        if (s_page_files > s_files_per_page) {
+            s_page_files = s_files_per_page;
+        }
+        if (s_hl_index >= s_page_files) {
+            s_hl_index = (s_page_files > 0)
+                ? (uint8_t)(s_page_files - 1) : 0;
+        }
+        s_hl_active = 1;
+    } else {
+        s_hl_active = 0;
+        s_hl_index = 0;
+    }
+}
+
+static void browser_linux_delete(void)
+{
+    int entry_idx = s_page_start + s_hl_index;
+    if (entry_idx < 0 || entry_idx >= s_browser_count) return;
+    browser_entry_t *entry = &s_browser_files[entry_idx];
+    if (strcmp(entry->filename, "../") == 0) return;
+
+    if (entry->is_dir) {
+        char msg1[80];
+        char clean_name[256];
+        char full_path[1024];
+        snprintf(msg1, sizeof(msg1), " Delete directory: %s?",
+                 entry->filename);
+        if (modal_confirm_50x7(
+                "Delete Directory", msg1,
+                "Directory must be empty. Cannot be undone.")
+            != MODAL_RES_YES) {
+            return;
+        }
+        strncpy(clean_name, entry->filename, sizeof(clean_name) - 1);
+        clean_name[sizeof(clean_name) - 1] = '\0';
+        size_t clen = strlen(clean_name);
+        if (clen > 0 && clean_name[clen - 1] == '/') {
+            clean_name[clen - 1] = '\0';
+        }
+        snprintf(full_path, sizeof(full_path), "%s/%s",
+                 s_linux_current_dir, clean_name);
+        if (rmdir(full_path) != 0) {
+            if (errno == ENOTEMPTY || errno == EEXIST) {
+                modal_alert("Directory Deletion Failed",
+                            "Directory must be empty to delete.", NULL);
+            } else {
+                modal_alert("Directory Deletion Failed",
+                            "Directory is not empty or access denied.",
+                            NULL);
+            }
+            return;
+        }
+    } else {
+        char msg1[80];
+        char full_path[1024];
+        snprintf(msg1, sizeof(msg1), " Delete file: %s?",
+                 entry->filename);
+        if (modal_confirm_50x7(
+                "Delete File", msg1,
+                "This action is permanent and cannot be undone.")
+            != MODAL_RES_YES) {
+            return;
+        }
+        snprintf(full_path, sizeof(full_path), "%s/%s",
+                 s_linux_current_dir, entry->filename);
+        if (unlink(full_path) != 0) {
+            modal_alert("File Deletion Failed",
+                        "File is read-only or access denied.", NULL);
+            return;
+        }
+    }
+    ui_browser_refresh_directory(NULL);
+    reposition_hl_on("");
+}
+
+static void browser_linux_rename(void)
+{
+    int entry_idx = s_page_start + s_hl_index;
+    if (entry_idx < 0 || entry_idx >= s_browser_count) return;
+    browser_entry_t *entry = &s_browser_files[entry_idx];
+    if (strcmp(entry->filename, "../") == 0) return;
+
+    if (entry->is_dir) {
+        char orig_name[256];
+        char edit_buf[256];
+        char desc[80];
+        char old_path[1024];
+        char new_path[1024];
+        char final_entry[BROWSER_FILENAME_LEN + 16];
+
+        strncpy(orig_name, entry->filename, sizeof(orig_name) - 1);
+        orig_name[sizeof(orig_name) - 1] = '\0';
+        size_t olen = strlen(orig_name);
+        if (olen > 0 && orig_name[olen - 1] == '/') {
+            orig_name[olen - 1] = '\0';
+        }
+        strncpy(edit_buf, orig_name, sizeof(edit_buf) - 1);
+        edit_buf[sizeof(edit_buf) - 1] = '\0';
+
+        snprintf(desc, sizeof(desc),
+                 " Enter new name for directory '%s'", orig_name);
+        if (modal_prompt_input_50x7(
+                "Rename Directory", desc, "| New name: [",
+                "| [Enter]=Rename                [ESC]=Cancel     |",
+                edit_buf, sizeof(edit_buf)) != MODAL_RES_OK) {
+            return;
+        }
+        if (edit_buf[0] == '\0' || strcmp(edit_buf, orig_name) == 0) {
+            return;
+        }
+        snprintf(old_path, sizeof(old_path), "%s/%s",
+                 s_linux_current_dir, orig_name);
+        snprintf(new_path, sizeof(new_path), "%s/%s",
+                 s_linux_current_dir, edit_buf);
+        if (access(new_path, F_OK) == 0) {
+            if (modal_confirm_50x7(
+                    "Overwrite Directory",
+                    " Directory already exists. Overwrite?",
+                    "Existing contents will be replaced.") != MODAL_RES_YES) {
+                return;
+            }
+        }
+        if (rename(old_path, new_path) != 0) {
+            modal_alert("Directory Rename Failed",
+                        "Target exists, read-only, or access denied.",
+                        NULL);
+            return;
+        }
+        snprintf(final_entry, sizeof(final_entry), "%s/", edit_buf);
+        ui_browser_refresh_directory(NULL);
+        reposition_hl_on(final_entry);
+    } else {
+        char edit_buf[256];
+        char desc[80];
+        char old_path[1024];
+        char new_path[1024];
+
+        strncpy(edit_buf, entry->filename, sizeof(edit_buf) - 1);
+        edit_buf[sizeof(edit_buf) - 1] = '\0';
+
+        snprintf(desc, sizeof(desc),
+                 " Enter new filename for '%s'", entry->filename);
+        if (modal_prompt_input_50x7(
+                "Rename File", desc, "| New name: [",
+                "| [Enter]=Rename                [ESC]=Cancel     |",
+                edit_buf, sizeof(edit_buf)) != MODAL_RES_OK) {
+            return;
+        }
+        if (edit_buf[0] == '\0' || strcmp(edit_buf, entry->filename) == 0) {
+            return;
+        }
+        snprintf(old_path, sizeof(old_path), "%s/%s",
+                 s_linux_current_dir, entry->filename);
+        snprintf(new_path, sizeof(new_path), "%s/%s",
+                 s_linux_current_dir, edit_buf);
+        if (access(new_path, F_OK) == 0) {
+            if (modal_confirm_50x7(
+                    "Overwrite File",
+                    " File already exists. Overwrite?",
+                    "Existing contents will be replaced.") != MODAL_RES_YES) {
+                return;
+            }
+        }
+        if (rename(old_path, new_path) != 0) {
+            modal_alert("File Rename Failed",
+                        "Target exists, read-only, or access denied.",
+                        NULL);
+            return;
+        }
+        ui_browser_refresh_directory(NULL);
+        reposition_hl_on(edit_buf);
+    }
+}
+
+static void browser_linux_copy(void)
+{
+    int entry_idx = s_page_start + s_hl_index;
+    if (entry_idx < 0 || entry_idx >= s_browser_count) return;
+    browser_entry_t *entry = &s_browser_files[entry_idx];
+    if (strcmp(entry->filename, "../") == 0) return;
+    if (entry->is_dir) return;
+
+    char default_dest[256];
+    char src_path[1024];
+    char dst_path[1024];
+    char *dot = strrchr(entry->filename, '.');
+    if (dot && dot != entry->filename) {
+        size_t stem_len = (size_t)(dot - entry->filename);
+        if (stem_len >= sizeof(default_dest) - 5) {
+            stem_len = sizeof(default_dest) - 5;
+        }
+        strncpy(default_dest, entry->filename, stem_len);
+        default_dest[stem_len] = '\0';
+        strcat(default_dest, ".BAK");
+    } else {
+        snprintf(default_dest, sizeof(default_dest), "%s.BAK",
+                 entry->filename);
+    }
+
+    if (modal_prompt_input_50x7(
+            "Copy File", " Enter destination copy filename",
+            "| Copy to:  [",
+            "| [Enter]=Copy                  [ESC]=Cancel     |",
+            default_dest, sizeof(default_dest)) != MODAL_RES_OK) {
+        return;
+    }
+    if (default_dest[0] == '\0') {
+        return;
+    }
+
+    snprintf(src_path, sizeof(src_path), "%s/%s",
+             s_linux_current_dir, entry->filename);
+    snprintf(dst_path, sizeof(dst_path), "%s/%s",
+             s_linux_current_dir, default_dest);
+
+    if (strcmp(src_path, dst_path) == 0) {
+        return;
+    }
+
+    if (access(dst_path, F_OK) == 0) {
+        if (modal_confirm_50x7(
+                "Overwrite File",
+                " File already exists. Overwrite?",
+                "Existing contents will be replaced.") != MODAL_RES_YES) {
+            return;
+        }
+    }
+
+    int fd_in = open(src_path, O_RDONLY);
+    if (fd_in < 0) {
+        modal_alert("File Copy Failed",
+                    "Could not open source file.", NULL);
+        return;
+    }
+
+    int fd_out = open(dst_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd_out < 0) {
+        close(fd_in);
+        modal_alert("File Copy Failed",
+                    "Disk full, read-only, or access denied.", NULL);
+        return;
+    }
+
+    char chunk[4096];
+    ssize_t n_read;
+    int copy_ok = 1;
+    while ((n_read = read(fd_in, chunk, sizeof(chunk))) > 0) {
+        ssize_t n_written = write(fd_out, chunk, (size_t)n_read);
+        if (n_written != n_read) {
+            copy_ok = 0;
+            break;
+        }
+    }
+    if (n_read < 0) {
+        copy_ok = 0;
+    }
+    close(fd_in);
+    close(fd_out);
+
+    if (!copy_ok) {
+        unlink(dst_path);
+        modal_alert("File Copy Failed",
+                    "Disk full, read-only, or access denied.", NULL);
+        return;
+    }
+
+    ui_browser_refresh_directory(NULL);
+    reposition_hl_on(default_dest);
+}
+
+static void browser_linux_newdir(void)
+{
+    char dir_buf[256];
+    char full_path[1024];
+    char final_entry[BROWSER_FILENAME_LEN + 16];
+    dir_buf[0] = '\0';
+
+    if (modal_prompt_input_50x7(
+            "Create Directory", " Enter new directory name to create",
+            "| Directory: [",
+            "| [Enter]=Create                [ESC]=Cancel     |",
+            dir_buf, sizeof(dir_buf)) != MODAL_RES_OK) {
+        return;
+    }
+    if (dir_buf[0] == '\0') {
+        return;
+    }
+
+    snprintf(full_path, sizeof(full_path), "%s/%s",
+             s_linux_current_dir, dir_buf);
+    if (mkdir(full_path, 0755) != 0) {
+        modal_alert("Create Directory Failed",
+                    "Directory exists, invalid name, or access denied.",
+                    NULL);
+        return;
+    }
+
+    snprintf(final_entry, sizeof(final_entry), "%s/", dir_buf);
+    ui_browser_refresh_directory(NULL);
+    reposition_hl_on(final_entry);
+}
+#endif
+
 static int ui_browser_workspace(int mode, char *selected_filename,
                                 size_t max_len)
 {
@@ -1192,6 +1544,7 @@ static int ui_browser_workspace(int mode, char *selected_filename,
                 draw_hl_cell(0);
                 s_hl_active = 0;
                 draw_tab_mode_hint();
+                draw_action_footer();
                 locate_input_cursor();
             }
         } else if (k == KEY_PGUP || k == KEY_CTRL_U) {
@@ -1246,6 +1599,25 @@ static int ui_browser_workspace(int mode, char *selected_filename,
             need_full_render = 1;
             continue;
         } else if (s_hl_active) {
+#ifndef __CPM__
+            if (k == 'd' || k == 'D' || k == KEY_DEL) {
+                browser_linux_delete();
+                need_full_render = 1;
+                continue;
+            } else if (k == 'r' || k == 'R') {
+                browser_linux_rename();
+                need_full_render = 1;
+                continue;
+            } else if (k == 'c' || k == 'C') {
+                browser_linux_copy();
+                need_full_render = 1;
+                continue;
+            } else if (k == 'n' || k == 'N') {
+                browser_linux_newdir();
+                need_full_render = 1;
+                continue;
+            }
+#endif
             uint8_t new_idx = s_hl_index;
             if (k == KEY_LEFT && s_hl_index > 0) {
                 new_idx = (uint8_t)(s_hl_index - 1);

@@ -7794,17 +7794,17 @@ assembly modifications.
 - **Dependencies**: Independent from Z80 assembly changes.
 - **Detailed Implementation**: See Section 8.16 below for itemized phased
   work breakdown and verification gates.
-- [ ] Add case-insensitive dispatch in `ui_browser.c` grid navigation loop
+- [x] Add case-insensitive dispatch in `ui_browser.c` grid navigation loop
   supporting uppercase `'D'`, `'R'`, `'C'`, `'N'` hint keys.
-- [ ] Implement POSIX HAL storage handlers:
+- [x] Implement POSIX HAL storage handlers:
   - `unlink(path)` for regular files.
   - `rmdir(path)` for subdirectories (rejecting non-empty directories).
   - `rename(old_path, new_path)` with overwrite confirmation on `EEXIST`.
   - `mkdir(path, 0755)` for directory creation.
   - File copy via `copy_file_range()` or chunked `read()`/`write()`.
-- [ ] Implement 50x7 Archetype B and Archetype C modals in `ui_modal.c`.
-- [ ] Validate with `python3 tests/test_directory_navigation.py --c` and
-  `python3 tests/test_shell_terminal_restore.py --c`.
+- [x] Implement 50x7 Archetype B and Archetype C modals in `ui_modal.c`.
+- [x] Validate with `python3 tests/test_browser_file_management.py` and
+  `python3 tests/test_shell_terminal_restore.py --linux`.
 
 ### 8.6 Profile 5: CP/M-86 Profile (`SE.CMD`)
 - **Assigned Component**: CP/M-86 C Port (`src/hal/cpm86/`).
@@ -7952,20 +7952,20 @@ assembly modifications.
 - **Dependencies**: Completely independent from CP/M Z80 assembly.
 
 #### Phase 1: Grid Key Dispatch, Context Isolation & Action Footers
-- [ ] Add case-insensitive single-key dispatch in `ui_browser_workspace`
+- [x] Add case-insensitive single-key dispatch in `ui_browser_workspace`
   (`src/core/ui_browser.c`) when `s_hl_active == 1` (grid highlight focused):
   - `'D'` / `'d'` / `KEY_DEL`: Delete File / Delete Directory.
   - `'R'` / `'r'`: Rename File / Rename Directory.
   - `'C'` / `'c'`: Copy File (regular files only; blocked on directories).
   - `'N'` / `'n'`: Create Directory.
-- [ ] Enforce context isolation invariant:
+- [x] Enforce context isolation invariant:
   - When `s_hl_active == 0` (input box focused), typing `'D'`, `'R'`, `'C'`,
     `'N'` (or lowercase) inserts characters normally into `s_in_buf`.
-- [ ] Safeguard parent traversal entry:
+- [x] Safeguard parent traversal entry:
   - Immutably block `'D'`, `'R'`, `'C'` when `../` is highlighted.
-- [ ] Guard directory copy:
+- [x] Guard directory copy:
   - Block `'C'` on subdirectory entries (`entry->is_dir == 1`).
-- [ ] Update Row 20 & 21 action footers and mode hints in `ui_browser.c` to
+- [x] Update Row 20 & 21 action footers and mode hints in `ui_browser.c` to
   display uppercase hint keys:
   - When `s_hl_active == 1`:
     Row 20: `~ [D]=Del  [R]=Ren  [C]=Copy  [N]=NewDir  [ESC]=Cancel`
@@ -7975,68 +7975,68 @@ assembly modifications.
     Row 21: `~ [TAB]=Select File`
 
 #### Phase 2: In-Browser File & Directory Deletion (Archetype B)
-- [ ] Render 50x7 Archetype B `Delete File` confirmation modal in `ui_modal.c`:
+- [x] Render 50x7 Archetype B `Delete File` confirmation modal in `ui_modal.c`:
   - Title: `Delete File`
   - Body: `Delete file: <FILENAME>?`
           `This action is permanent and cannot be undone.`
   - Footer: `[Y]es      [N]o      [ESC]=Cancel`
-- [ ] Render 50x7 Archetype B `Delete Directory` confirmation modal:
+- [x] Render 50x7 Archetype B `Delete Directory` confirmation modal:
   - Title: `Delete Directory`
   - Body: `Delete directory: <DIRNAME>/?`
           `Directory must be empty. Cannot be undone.`
   - Footer: `[Y]es      [N]o      [ESC]=Cancel`
-- [ ] POSIX storage backend execution:
+- [x] POSIX storage backend execution:
   - On regular file: call POSIX `unlink(full_path)`.
   - On subdirectory: call POSIX `rmdir(full_path)`.
   - If `rmdir()` fails with `ENOTEMPTY` / `EEXIST`, display 50x7 Archetype A
     modal alert (`Directory Not Empty: Directory must be empty to delete.`).
-- [ ] Clean screen restoration and directory refresh on completion or cancel.
+- [x] Clean screen restoration and directory refresh on completion or cancel.
 
 #### Phase 3: In-Browser File & Directory Renaming (Archetype C)
-- [ ] Render 50x7 Archetype C `Rename File` modal dialog in `ui_modal.c`:
+- [x] Render 50x7 Archetype C `Rename File` modal dialog in `ui_modal.c`:
   - Title: `Rename File`
   - Description: `Enter new filename for '<FILENAME>'`
   - Prompt: `New name: [<FILENAME>                   ]`
   - Footer: `[Enter]=Rename                  [ESC]=Cancel`
   - Pre-populate buffer with existing name; support in-place editing.
-- [ ] Render 50x7 Archetype C `Rename Directory` modal dialog:
+- [x] Render 50x7 Archetype C `Rename Directory` modal dialog:
   - Strip trailing slash for in-place editing; re-append on submission.
-- [ ] Destination collision check:
+- [x] Destination collision check:
   - If destination file/directory exists (`access(new_path, F_OK) == 0`),
     prompt 50x7 Archetype B `Overwrite File` confirmation dialog.
-- [ ] POSIX storage backend execution:
+- [x] POSIX storage backend execution:
   - Call POSIX `rename(old_path, new_path)`.
   - On error, display 50x7 Archetype A error modal.
-- [ ] Refresh directory listing and position highlight on renamed item.
+- [x] Refresh directory listing and position highlight on renamed item.
 
 #### Phase 4: In-Browser File Copy (Archetype C)
-- [ ] Render 50x7 Archetype C `Copy File` modal dialog in `ui_modal.c`:
+- [x] Render 50x7 Archetype C `Copy File` modal dialog in `ui_modal.c`:
   - Title: `Copy File`
   - Description: `Enter destination copy filename`
   - Prompt: `Copy to:  [<FILENAME.BAK>               ]`
   - Footer: `[Enter]=Copy                    [ESC]=Cancel`
   - Propose default destination (e.g. `<stem>.BAK` or current name).
-- [ ] Destination collision check:
+- [x] Destination collision check:
   - If destination exists, prompt 50x7 Archetype B `Overwrite File` modal.
-- [ ] POSIX storage backend execution:
+- [x] POSIX storage backend execution:
   - Chunked stream copy via `read()` / `write()` with 4 KB buffer.
   - On write error or `ENOSPC`, clean up partial file and display 50x7
     Archetype A modal alert (`File Copy Failed`).
-- [ ] Refresh directory listing.
+- [x] Refresh directory listing.
 
 #### Phase 5: In-Browser Directory Creation (Archetype C)
-- [ ] Render 50x7 Archetype C `Create Directory` modal dialog in `ui_modal.c`:
+- [x] Render 50x7 Archetype C `Create Directory` modal dialog in `ui_modal.c`:
   - Title: `Create Directory`
   - Description: `Enter new directory name to create`
   - Prompt: `Directory: [                             ]`
   - Footer: `[Enter]=Create                  [ESC]=Cancel`
-- [ ] POSIX storage backend execution:
+- [x] POSIX storage backend execution:
   - Call POSIX `mkdir(full_path, 0755)`.
   - On error (`EEXIST`, `EACCES`), display Archetype A error modal.
-- [ ] Refresh directory listing and update browser contents.
+- [x] Refresh directory listing and update browser contents.
 
 #### Phase 6: Automated Test Verification
-- [ ] Support `--c` / `--linux` flag in automated browser management test
+- [x] Support `--c` / `--linux` flag in automated browser management test
   suite (`tests/test_browser_file_management.py` or equivalent):
   - Verify case-insensitive `'D'`, `'d'`, `'R'`, `'r'`, `'C'`, `'c'`,
     `'N'`, `'n'`, and `<Del>` dispatch.
@@ -8048,6 +8048,6 @@ assembly modifications.
   - Verify file rename and directory rename with overwrite prompt.
   - Verify file copy with default `.BAK` and overwrite prompt.
   - Verify directory creation.
-- [ ] Verify clean exit and terminal restoration via
+- [x] Verify clean exit and terminal restoration via
   `tests/test_shell_terminal_restore.py --linux`.
-- [ ] Enforce line length <= 80 characters (`make check-lines`).
+- [x] Enforce line length <= 80 characters (`make check-lines`).

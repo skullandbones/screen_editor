@@ -48,6 +48,11 @@ int  modal_confirm_3btn(const char *title, const char *msg,
                         const char *btn1, const char *btn2, const char *btn3);
 int  modal_prompt_text(const char *title, const char *prompt,
                        char *buffer, size_t max_len);
+int  modal_confirm_50x7(const char *title, const char *msg1,
+                       const char *msg2);
+int  modal_prompt_input_50x7(const char *title, const char *desc,
+                            const char *box_prompt, const char *keys,
+                            char *buffer, size_t max_len);
 #endif
 int  modal_goto_line(char *buffer, size_t max_len);
 int  modal_confirm_save_changes(void);

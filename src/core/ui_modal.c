@@ -352,6 +352,147 @@ int modal_prompt_text(const char *title, const char *prompt,
         }
     }
 }
+
+int modal_confirm_50x7(const char *title, const char *msg1,
+                       const char *msg2)
+{
+    uint8_t width = MODAL_BOX_WIDTH;
+    uint8_t height = 7;
+    uint8_t top = (uint8_t)(((g_active_rows - height) / 2) + 1);
+    uint8_t left = (uint8_t)(((g_active_cols - width) / 2) + 1);
+
+    hal_console_hide_cursor();
+    modal_draw_horiz_border(top, left, width);
+    modal_draw_row_centered(top + 1, left, width, title ? title : "");
+    modal_draw_horiz_border(top + 2, left, width);
+    modal_draw_row_left(top + 3, left, width, msg1 ? msg1 : "");
+    modal_draw_row_centered(top + 4, left, width, msg2 ? msg2 : "");
+    modal_draw_row_centered(top + 5, left, width,
+                            "[Y]es      [N]o      [ESC]=Cancel");
+    modal_draw_horiz_border(top + 6, left, width);
+
+    while (1) {
+        int k;
+        while ((k = hal_console_getkey()) <= 0) {
+            usleep(5000);
+        }
+        if (k == 'y' || k == 'Y') {
+            g_need_screen_render = 1;
+            return MODAL_RES_YES;
+        }
+        if (k == 'n' || k == 'N') {
+            g_need_screen_render = 1;
+            return MODAL_RES_NO;
+        }
+        if (k == KEY_ESC) {
+            while (hal_console_getkey() > 0) {}
+            g_need_screen_render = 1;
+            return MODAL_RES_CANCEL;
+        }
+    }
+}
+
+int modal_prompt_input_50x7(const char *title, const char *desc,
+                            const char *box_prompt, const char *keys,
+                            char *buffer, size_t max_len)
+{
+    uint8_t width = MODAL_BOX_WIDTH;
+    uint8_t height = 7;
+    uint8_t top = (uint8_t)(((g_active_rows - height) / 2) + 1);
+    uint8_t left = (uint8_t)(((g_active_cols - width) / 2) + 1);
+    size_t prompt_len = box_prompt ? strlen(box_prompt) : 0;
+    uint8_t field_len = (width > prompt_len + 9)
+        ? (uint8_t)(width - (prompt_len + 9)) : 20;
+    size_t cur_len = buffer ? strlen(buffer) : 0;
+    size_t cursor_pos = cur_len;
+    size_t i;
+
+    if (cur_len > field_len) {
+        cur_len = field_len;
+        buffer[cur_len] = '\0';
+        cursor_pos = cur_len;
+    }
+
+    modal_draw_horiz_border(top, left, width);
+    modal_draw_row_centered(top + 1, left, width, title ? title : "");
+    modal_draw_horiz_border(top + 2, left, width);
+    modal_draw_row_left(top + 3, left, width, desc ? desc : "");
+
+    hal_console_locate(top + 5, left);
+    hal_console_puts(keys ? keys : "");
+    modal_draw_horiz_border(top + 6, left, width);
+
+    while (1) {
+        hal_console_locate(top + 4, left);
+        hal_console_puts(box_prompt ? box_prompt : "");
+        for (i = 0; i < field_len; i++) {
+            if (i < cur_len) {
+                hal_console_putc(buffer[i]);
+            } else {
+                hal_console_putc(' ');
+            }
+        }
+        hal_console_puts("]       |");
+
+        hal_console_locate(top + 4,
+                           (uint8_t)(left + prompt_len + cursor_pos));
+        hal_console_show_cursor();
+
+        int k;
+        while ((k = hal_console_getkey()) <= 0) {
+            usleep(5000);
+        }
+
+        if (k == KEY_ENTER) {
+            hal_console_hide_cursor();
+            g_need_screen_render = 1;
+            if (cur_len == 0) {
+                continue;
+            }
+            return MODAL_RES_OK;
+        } else if (k == KEY_ESC) {
+            while (hal_console_getkey() > 0) {}
+            hal_console_hide_cursor();
+            g_need_screen_render = 1;
+            return MODAL_RES_CANCEL;
+        } else if (k == KEY_LEFT) {
+            if (cursor_pos > 0) {
+                cursor_pos--;
+            }
+        } else if (k == KEY_RIGHT) {
+            if (cursor_pos < cur_len) {
+                cursor_pos++;
+            }
+        } else if (k == KEY_HOME || k == KEY_CTRL_A) {
+            cursor_pos = 0;
+        } else if (k == KEY_END || k == KEY_CTRL_E) {
+            cursor_pos = cur_len;
+        } else if (k == KEY_BACKSPACE || k == 8 || k == 127) {
+            if (cursor_pos > 0) {
+                memmove(buffer + cursor_pos - 1, buffer + cursor_pos,
+                        cur_len - cursor_pos + 1);
+                cur_len--;
+                cursor_pos--;
+                buffer[cur_len] = '\0';
+            }
+        } else if (k == KEY_DEL || k == KEY_CTRL_D) {
+            if (cursor_pos < cur_len) {
+                memmove(buffer + cursor_pos, buffer + cursor_pos + 1,
+                        cur_len - cursor_pos);
+                cur_len--;
+                buffer[cur_len] = '\0';
+            }
+        } else if (k >= 32 && k <= 126 && cur_len + 1 < max_len &&
+                   cur_len < field_len) {
+            memmove(buffer + cursor_pos + 1, buffer + cursor_pos,
+                    cur_len - cursor_pos + 1);
+            buffer[cursor_pos] = (char)k;
+            cur_len++;
+            cursor_pos++;
+            buffer[cur_len] = '\0';
+        }
+    }
+}
 #endif
 
 int modal_goto_line(char *buffer, size_t max_len)

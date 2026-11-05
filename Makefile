@@ -514,6 +514,7 @@ demo-next: se-next-cpm se-next-native
 test-linux: $(TARGET_LINUX)
 	@echo "==> Running Linux Native Profile automated test suite..."
 	python3 tests/test_linux_native.py
+	python3 tests/test_browser_file_management.py
 
 test-rust: $(TARGET_RUST)
 	@echo "==> Running Linux Native Rust Profile automated test suite..."

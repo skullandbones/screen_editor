@@ -215,6 +215,13 @@ def run_test():
             print(f"[-] Step 4: Highlight activation failed. Buffer: {buf_str}",
                   flush=True)
             return False
+        if b"[D]=Del" not in out_tab or b"[R]=Ren" not in out_tab:
+            buf_str = repr(out_tab[-300:])
+            print(
+                f"[-] Step 4: Missing uppercase action hints: {buf_str}",
+                flush=True,
+            )
+            return False
         print("[+] Step 4: Highlight bar focused in directory grid.",
               flush=True)
 
