@@ -1724,7 +1724,7 @@ or display notifications.
      | Delete file: FILENAME.EXT?                     |
      | This action is permanent and cannot be undone. |
      |                                                |
-     |         [Y]es            [N]o (Cancel)         |
+     |        [Y]es      [N]o      [ESC]=Cancel       |
      +------------------------------------------------+
      ```
      - Displays upon pressing `'d'` (`'D'`) or `<Del>` with the directory
@@ -1739,7 +1739,7 @@ or display notifications.
      | Delete directory: DIRNAME/?                    |
      | Directory must be empty. Cannot be undone.     |
      |                                                |
-     |         [Y]es            [N]o (Cancel)         |
+     |        [Y]es      [N]o      [ESC]=Cancel       |
      +------------------------------------------------+
      ```
      - Displays upon pressing `'d'` (`'D'`) or `<Del>` with the directory
