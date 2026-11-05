@@ -4976,7 +4976,8 @@ have been resolved and archived.
          to"`, `max_len=20`, and `"[Enter]=Confirm      [ESC]=Cancel"` instead
          of `"Enter line number to jump to"`, `max_len=5`, and
          `"[Enter]=Goto Line     [ESC]=Cancel"`.
-      3. *Status Bar Field 4 & Field 5 Indicators*: `UIRenderer.render_status_bar`
+      3. *Status Bar Field 4 & Field 5 Indicators*:
+         `UIRenderer.render_status_bar`
          places `[SEL]`, `[BLK LOCK]`, and `[Pan +<N>]` inside Field 5 instead
          of rendering `Sel: <N> char(s)/line(s)`, `Block: <N> char(s)/line(s)`,
          and `[Pan +<N>]` in Field 4 while keeping Field 5 fixed-width.
@@ -4994,7 +4995,8 @@ have been resolved and archived.
       `render_status_bar()` in `ports/python/se/ui.py` to format `Sel:`,
       `Block:`, and `[Pan +<N>]` in Field 4 while preserving fixed-width
       Field 5. Validated via `tests/test_screen_tour.py --python --silver`
-      (17/17 steps) and `test_bug_2_7_97_screen_tour_modals_and_status_bar_parity`
+      (17/17 steps) and
+      `test_bug_2_7_97_screen_tour_modals_and_status_bar_parity`
       in `ports/python/tests/test_editor.py`.
 
   - [x] **Bug 2.7.98: Open Screen Missing Prompt Label Highlighting [FIXED]**:
@@ -7749,13 +7751,13 @@ assembly modifications.
   for `'d'/'D'`, `'r'/'R'`, `'c'/'C'`, `'n'/'N'`, and `<Del>`.
 - [x] Implement entry guard: verify `focus_grid == TRUE`; check `LOAD_LINE_TEMP`
   to block actions on `"../"` and block `'c'` on directories.
-- [ ] Render 50x7 Archetype B modals: `Delete File` and `Delete Directory`.
+- [x] Render 50x7 Archetype B modals: `Delete File` and `Delete Directory`.
 - [ ] Render 50x7 Archetype C modals: `Rename File`, `Copy File`, `Create Dir`
   reusing `POPUP_PRINT_BORDER`, `POPUP_LOCATE_NEXT`, and `POPUP_COL`.
 - [ ] Implement CP/M storage backends:
-  - BDOS Call 19 (Delete File) with `WORK_FCB`.
-  - BDOS Call 23 (Rename File) with 36-byte dual FCB.
-  - BDOS Call 15/22/20/21/16 sequential chunked stream copy.
+  - [x] BDOS Call 19 (Delete File) with `WORK_FCB`.
+  - [ ] BDOS Call 23 (Rename File) with 36-byte dual FCB.
+  - [ ] BDOS Call 15/22/20/21/16 sequential chunked stream copy.
 - [ ] Connect FAT volume operations via `plugins/fat/` on FAT drives.
 - [ ] Update Row 20 & 21 action footers in `DRAW_DIR_BROWSER_FRAME`.
 - [ ] Validate TPA headroom (`python3 check_tpa.py SE.COM`) maintains positive
@@ -7764,11 +7766,11 @@ assembly modifications.
 ### 8.3 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Assigned Component**: NextCPM Coordinator (`src/se_next_cpm.asm`).
 - **Dependencies**: Profile 1 (`src/core/ui_browser.asm`).
-- [ ] Verify scratch buffer overlay allocations (`LOAD_LINE_TEMP`,
+- [x] Verify scratch buffer overlay allocations (`LOAD_LINE_TEMP`,
   `SPLIT_LINE_TEMP`) maintain 0-byte CCP headroom margin.
 - [ ] Ensure NextCPM keyboard adapter (`hal_nextcpm_keyboard.asm`)
   correctly forwards dedicated Next Delete key (`0x7F`) to browser grid loop.
-- [ ] Validate build: `make clean && make SE_NEXT.COM && make check-tpa`.
+- [x] Validate build: `make clean && make SE_NEXT.COM && make check-tpa`.
 
 ### 8.4 Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)
 - **Assigned Component**: Next Native Storage HAL (`src/hal/next_native/`).
