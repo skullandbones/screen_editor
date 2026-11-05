@@ -4449,6 +4449,28 @@ STR_POPUP_FNF_MSG2:
 STR_FNF_MSG1_SFX:
 	DB "' was not found.", 0
 
+; Delete Modal Pop-up Strings (50 cols x 7 rows)
+STR_DEL_FILE_TITLE:
+	DB "Delete File", 0
+STR_DEL_DIR_TITLE:
+	DB "Delete Directory", 0
+STR_DEL_FILE_MSG2:
+	DB "This action is permanent and cannot be undone.", 0
+STR_DEL_DIR_MSG2:
+	DB "Directory must be empty. Cannot be undone.", 0
+STR_POPUP_CONFIRM_DEL_KEYS:
+	DB "|          [Y]es             [N]o (Cancel)         |", 0
+
+; Deletion Failed Alert Strings (50 cols x 7 rows)
+STR_DEL_FAIL_TITLE:
+	DB "File Deletion Failed", 0
+STR_DEL_FAIL_MSG2:
+	DB "File is read-only or access denied.", 0
+STR_DIR_DEL_FAIL_TITLE:
+	DB "Directory Deletion Failed", 0
+STR_DIR_DEL_FAIL_MSG2:
+	DB "Directory is not empty or access denied.", 0
+
 ; RAM Drive Unavailable Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_RAMDRV_TITLE:
 	DB "|              RAM Drive Unavailable             |", 0

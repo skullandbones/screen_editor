@@ -6645,15 +6645,511 @@ DNL_DO_DELETE:
 	CALL CLASSIFY_HL_ENTRY
 	JP C,DIR_NAV_LOOP		; Protected "../" -> ignore
 	JR Z,DNL_DEL_DIR		; Subdirectory
-	; Regular file delete: (Phase 1 placeholder, Phase 2 modal hook)
-	JP DIR_NAV_LOOP
+
+	; Regular file delete:
+	CALL FORMAT_DEL_FILE_MSG1
+	LD DE,STR_DEL_FILE_TITLE
+	LD HL,DEL_POPUP_MSG1
+	LD BC,STR_DEL_FILE_MSG2
+	LD IX,STR_POPUP_CONFIRM_DEL_KEYS
+	CALL BROWSER_PROMPT_CONFIRM_50X7
+	JP C,RESTORE_BROWSER_AFTER_MODAL
+
+	CALL DO_CPM_DELETE_FILE
+	JR C,DNL_DEL_FAILED
+	JP RESCAN_DIR_AND_RESTORE_HL
+
+DNL_DEL_FAILED:
+	CALL SHOW_DEL_FILE_FAILED
+	JP RESTORE_BROWSER_AFTER_MODAL
+
 DNL_DEL_DIR:
 	; Subdirectory delete: permitted only on FAT volumes
 	LD A,(CURRENT_DIR_IS_FAT)
 	OR A
 	JP Z,DIR_NAV_LOOP		; Flat CP/M drive -> ignore
-	; (Phase 1 placeholder, Phase 2 modal hook)
+
+	CALL FORMAT_DEL_DIR_MSG1
+	LD DE,STR_DEL_DIR_TITLE
+	LD HL,DEL_POPUP_MSG1
+	LD BC,STR_DEL_DIR_MSG2
+	LD IX,STR_POPUP_CONFIRM_DEL_KEYS
+	CALL BROWSER_PROMPT_CONFIRM_50X7
+	JP C,RESTORE_BROWSER_AFTER_MODAL
+
+	CALL SHOW_DIR_DEL_FAILED
+	JP RESTORE_BROWSER_AFTER_MODAL
+
+DEL_POPUP_MSG1		EQU	FNF_POPUP_MSG1
+
+;------------------------------------------------------------------------------
+; PRINT_POPUP_CENTERED_LINE: Print 50-col modal line centered between '|'
+; Inputs: DE = Pointer to null-terminated text string
+;------------------------------------------------------------------------------
+PRINT_POPUP_CENTERED_LINE:
+	CALL POPUP_LOCATE_NEXT
+	LD A,'|'
+	CALL PUTC
+	PUSH DE
+	LD H,D
+	LD L,E
+	LD C,0
+PPCL_LEN:
+	LD A,(HL)
+	OR A
+	JR Z,PPCL_GOT_LEN
+	INC HL
+	INC C
+	JR PPCL_LEN
+PPCL_GOT_LEN:
+	LD A,48
+	SUB C
+	SRL A				; A = left pad
+	LD B,A
+	PUSH AF
+	CALL PPCL_PRINT_SPACES
+	POP AF
+	LD B,A
+	LD A,48
+	SUB C
+	SUB B
+	LD B,A				; B = right pad
+	POP DE
+	CALL PRINT_STR
+	CALL PPCL_PRINT_SPACES
+	LD A,'|'
+	JP PUTC
+
+PPCL_PRINT_SPACES:
+	LD A,B
+	OR A
+	RET Z
+PPCL_SP_LOOP:
+	LD A,' '
+	CALL PUTC
+	DJNZ PPCL_SP_LOOP
+	RET
+
+;------------------------------------------------------------------------------
+; PRINT_POPUP_LEFT_LINE: Print 50-col modal line left-aligned with '| '
+; Inputs: DE = Pointer to null-terminated text string
+;------------------------------------------------------------------------------
+PRINT_POPUP_LEFT_LINE:
+	CALL POPUP_LOCATE_NEXT
+	LD A,'|'
+	CALL PUTC
+	LD A,' '
+	CALL PUTC
+	PUSH DE
+	LD H,D
+	LD L,E
+	LD C,0
+PPLL_LEN:
+	LD A,(HL)
+	OR A
+	JR Z,PPLL_GOT_LEN
+	INC HL
+	INC C
+	JR PPLL_LEN
+PPLL_GOT_LEN:
+	POP DE
+	CALL PRINT_STR
+	LD A,47
+	SUB C
+	JR C,PPLL_END
+	JR Z,PPLL_END
+	LD B,A
+PPLL_SP_LOOP:
+	LD A,' '
+	CALL PUTC
+	DJNZ PPLL_SP_LOOP
+PPLL_END:
+	LD A,'|'
+	JP PUTC
+
+;------------------------------------------------------------------------------
+; BROWSER_DRAW_MODAL_FRAME_50X7: Render canonical 50x7 modal dialog frame
+; Inputs:
+;   DE = Title string pointer (centered)
+;   HL = Msg1 string pointer (left-aligned)
+;   BC = Msg2 string pointer (centered)
+;   IX = Keys string pointer (50 cols formatted: "|...|")
+;------------------------------------------------------------------------------
+BROWSER_DRAW_MODAL_FRAME_50X7:
+	PUSH BC
+	PUSH HL
+	PUSH DE
+
+	; 1. Calculate POPUP_COL = ((ACTIVE_COLS - 50) / 2) + 1
+	LD A,(ACTIVE_COLS)
+	SUB 50
+	SRL A
+	INC A
+	LD (POPUP_COL),A
+
+	; 2. Calculate POPUP_ROW = ((ACTIVE_ROWS - 7) / 2) + 1
+	LD A,(ACTIVE_ROWS)
+	SUB 7
+	SRL A
+	INC A
+	LD (POPUP_ROW),A
+	LD (POPUP_START_ROW),A
+
+	CALL TERM_HIDE_CURSOR
+
+	; Row 1: Top Border
+	CALL POPUP_PRINT_BORDER
+
+	; Row 2: Title
+	POP DE
+	CALL PRINT_POPUP_CENTERED_LINE
+
+	; Row 3: Separator Border
+	CALL POPUP_PRINT_BORDER
+
+	; Row 4: Msg1
+	POP DE
+	CALL PRINT_POPUP_LEFT_LINE
+
+	; Row 5: Msg2
+	POP DE
+	CALL PRINT_POPUP_CENTERED_LINE
+
+	; Row 6: Keys
+	CALL POPUP_LOCATE_NEXT
+	PUSH IX
+	POP DE
+	CALL PRINT_STR
+
+	; Row 7: Bottom Border
+	JP POPUP_PRINT_BORDER
+
+;------------------------------------------------------------------------------
+; BROWSER_PROMPT_CONFIRM_50X7: Prompt Archetype B confirmation (50x7)
+; Outputs: Carry = 0 (Confirmed: 'y'/'Y'), Carry = 1 (Cancelled: 'n'/'N'/ESC)
+;------------------------------------------------------------------------------
+BROWSER_PROMPT_CONFIRM_50X7:
+	CALL BROWSER_DRAW_MODAL_FRAME_50X7
+BPC_KEY_LOOP:
+	CALL GET_KEY
+	CP 'y'
+	RET Z
+	CP 'Y'
+	RET Z
+
+	CP 'n'
+	JR Z,BPC_CANCELLED
+	CP 'N'
+	JR Z,BPC_CANCELLED
+	CP KEY_ESC
+	JR Z,BPC_CHECK_ESC
+	JR BPC_KEY_LOOP
+
+BPC_CHECK_ESC:
+	LD BC,ESC_TIMEOUT_LOOPS
+BPC_WAIT_ESC:
+	CALL CHECK_KEY_READY
+	JR NZ,BPC_DRAIN_ESC
+	DEC BC
+	LD A,B
+	OR C
+	JR NZ,BPC_WAIT_ESC
+	JR BPC_CANCELLED
+
+BPC_DRAIN_ESC:
+	CALL DRAIN_ESC_SEQUENCE
+	JR BPC_KEY_LOOP
+
+BPC_CANCELLED:
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; FORMAT_DEL_FILE_MSG1: Format "Delete file: <NAME>?" into DEL_POPUP_MSG1
+;------------------------------------------------------------------------------
+FORMAT_DEL_FILE_MSG1:
+	LD HL,STR_DEL_FILE_PFX
+	LD DE,DEL_POPUP_MSG1
+	CALL STRCPY_LOCAL
+	LD HL,LOAD_LINE_TEMP
+FDFM_NAME:
+	LD A,(HL)
+	OR A
+	JR Z,FDFM_DONE
+	CP ' '
+	JR Z,FDFM_DONE
+	CP '/'
+	JR Z,FDFM_DONE
+	LD (DE),A
+	INC HL
+	INC DE
+	JR FDFM_NAME
+FDFM_DONE:
+	LD A,'?'
+	LD (DE),A
+	INC DE
+	XOR A
+	LD (DE),A
+	RET
+
+STR_DEL_FILE_PFX:	DB	"Delete file: ", 0
+
+;------------------------------------------------------------------------------
+; FORMAT_DEL_DIR_MSG1: Format "Delete directory: <NAME>/?" into DEL_POPUP_MSG1
+;------------------------------------------------------------------------------
+FORMAT_DEL_DIR_MSG1:
+	LD HL,STR_DEL_DIR_PFX
+	LD DE,DEL_POPUP_MSG1
+	CALL STRCPY_LOCAL
+	LD HL,LOAD_LINE_TEMP
+FDDM_NAME:
+	LD A,(HL)
+	OR A
+	JR Z,FDDM_DONE
+	CP ' '
+	JR Z,FDDM_DONE
+	LD (DE),A
+	INC HL
+	INC DE
+	JR FDDM_NAME
+FDDM_DONE:
+	DEC DE
+	LD A,(DE)
+	INC DE
+	CP '/'
+	JR Z,FDDM_HAS_SLASH
+	LD A,'/'
+	LD (DE),A
+	INC DE
+FDDM_HAS_SLASH:
+	LD A,'?'
+	LD (DE),A
+	INC DE
+	XOR A
+	LD (DE),A
+	RET
+
+STR_DEL_DIR_PFX:	DB	"Delete directory: ", 0
+
+;------------------------------------------------------------------------------
+; FORMAT_DEL_FAIL_MSG1: Format "Could not delete '<NAME>'." into DEL_POPUP_MSG1
+;------------------------------------------------------------------------------
+FORMAT_DEL_FAIL_MSG1:
+	LD HL,STR_DEL_FAIL_PFX
+	LD DE,DEL_POPUP_MSG1
+	CALL STRCPY_LOCAL
+	LD HL,LOAD_LINE_TEMP
+FDFAIL_NAME:
+	LD A,(HL)
+	OR A
+	JR Z,FDFAIL_DONE
+	CP ' '
+	JR Z,FDFAIL_DONE
+	CP '/'
+	JR Z,FDFAIL_DONE
+	LD (DE),A
+	INC HL
+	INC DE
+	JR FDFAIL_NAME
+FDFAIL_DONE:
+	LD A,39				; "'"
+	LD (DE),A
+	INC DE
+	LD A,'.'
+	LD (DE),A
+	INC DE
+	XOR A
+	LD (DE),A
+	RET
+
+STR_DEL_FAIL_PFX:	DB	"Could not delete '", 0
+
+;------------------------------------------------------------------------------
+; FORMAT_DIR_DEL_FAIL_MSG1: Format "Could not delete directory 'DIR'."
+;------------------------------------------------------------------------------
+FORMAT_DIR_DEL_FAIL_MSG1:
+	LD HL,STR_DIR_DEL_FAIL_PFX
+	LD DE,DEL_POPUP_MSG1
+	CALL STRCPY_LOCAL
+	LD HL,LOAD_LINE_TEMP
+FDDFAIL_NAME:
+	LD A,(HL)
+	OR A
+	JR Z,FDDFAIL_DONE
+	CP ' '
+	JR Z,FDDFAIL_DONE
+	LD (DE),A
+	INC HL
+	INC DE
+	JR FDDFAIL_NAME
+FDDFAIL_DONE:
+	LD A,39				; "'"
+	LD (DE),A
+	INC DE
+	LD A,'.'
+	LD (DE),A
+	INC DE
+	XOR A
+	LD (DE),A
+	RET
+
+STR_DIR_DEL_FAIL_PFX:	DB	"Could not delete directory '", 0
+
+STRCPY_LOCAL:
+	LD A,(HL)
+	LD (DE),A
+	INC HL
+	INC DE
+	OR A
+	JR NZ,STRCPY_LOCAL
+	DEC DE				; Point to null terminator
+	RET
+
+;------------------------------------------------------------------------------
+; SHOW_DEL_FILE_FAILED: Display Archetype A File Deletion Failed Alert
+;------------------------------------------------------------------------------
+SHOW_DEL_FILE_FAILED:
+	CALL FORMAT_DEL_FAIL_MSG1
+	LD DE,STR_DEL_FAIL_TITLE
+	LD HL,DEL_POPUP_MSG1
+	LD BC,STR_DEL_FAIL_MSG2
+	LD IX,STR_POPUP_TRUNC_KEY
+	CALL BROWSER_DRAW_MODAL_FRAME_50X7
+	CALL GET_KEY
+	CP KEY_ESC
+	CALL Z,DRAIN_ESC_SEQUENCE
+	RET
+
+;------------------------------------------------------------------------------
+; SHOW_DIR_DEL_FAILED: Display Archetype A Directory Deletion Failed Alert
+;------------------------------------------------------------------------------
+SHOW_DIR_DEL_FAILED:
+	CALL FORMAT_DIR_DEL_FAIL_MSG1
+	LD DE,STR_DIR_DEL_FAIL_TITLE
+	LD HL,DEL_POPUP_MSG1
+	LD BC,STR_DIR_DEL_FAIL_MSG2
+	LD IX,STR_POPUP_TRUNC_KEY
+	CALL BROWSER_DRAW_MODAL_FRAME_50X7
+	CALL GET_KEY
+	CP KEY_ESC
+	CALL Z,DRAIN_ESC_SEQUENCE
+	RET
+
+;------------------------------------------------------------------------------
+; DO_CPM_DELETE_FILE: Delete regular file using CP/M BDOS Call 19
+; Outputs: Carry = 0 on success, Carry = 1 on failure
+;------------------------------------------------------------------------------
+DO_CPM_DELETE_FILE:
+	CALL PARSE_FILENAME_TO_FCB
+	CALL ZERO_WORK_FCB_EXTENTS
+
+	; Switch BDOS user area to WORK_FCB_USER
+	LD A,(WORK_FCB_USER)
+	LD E,A
+	LD C,32				; BDOS Set User Area
+	CALL BDOS_ENTRY
+
+	; Delete file
+	LD DE,WORK_FCB
+	LD C,19				; BDOS Delete File
+	CALL BDOS_ENTRY
+	PUSH AF
+
+	; Restore BDOS user area to CURRENT_DIR_USER
+	LD A,(CURRENT_DIR_USER)
+	LD E,A
+	LD C,32				; BDOS Set User Area
+	CALL BDOS_ENTRY
+
+	POP AF
+	CP 0FFH
+	JR Z,DCDF_FAIL
+	OR A				; Carry = 0 (Success)
+	RET
+DCDF_FAIL:
+	SCF				; Carry = 1 (Failure)
+	RET
+
+;------------------------------------------------------------------------------
+; REDRAW_CURRENT_BROWSER_PAGE: Repaint underlying browser screen
+;------------------------------------------------------------------------------
+REDRAW_CURRENT_BROWSER_PAGE:
+	CALL TERM_INIT
+	LD A,1
+	LD (IS_SPLASH_SCREEN),A
+	LD A,(IS_SAVE_UI)
+	OR A
+	JR NZ,RCBP_SAVE
+	CALL RENDER_DIR_TITLE
+	CALL DISPLAY_DIR_PAGE
+	CALL DISPLAY_OPEN_PROMPT
+	JP FINISH_UI_PAGE_AND_STATUS
+RCBP_SAVE:
+	CALL RENDER_SAVE_TITLE
+	CALL DISPLAY_DIR_PAGE
+	CALL DISPLAY_SAVE_PROMPT
+	JP FINISH_UI_PAGE_AND_STATUS
+
+;------------------------------------------------------------------------------
+; RESTORE_BROWSER_AFTER_MODAL: Repaint browser page and restore highlight focus
+;------------------------------------------------------------------------------
+RESTORE_BROWSER_AFTER_MODAL:
+	CALL REDRAW_CURRENT_BROWSER_PAGE
+	CALL DRAW_HL_ON
+	CALL DRAW_HL_FOOTER
 	JP DIR_NAV_LOOP
+
+;------------------------------------------------------------------------------
+; RESCAN_DIR_AND_RESTORE_HL: Re-scan directory and reposition highlight bar
+;------------------------------------------------------------------------------
+RESCAN_DIR_AND_RESTORE_HL:
+	CALL COLLECT_DIR_ENTRIES
+	CALL SORT_DIR_ENTRIES
+	CALL CALC_DIR_PAGES
+
+	LD A,(DIR_FILE_COUNT)
+	OR A
+	JR Z,RDAH_NO_FILES
+
+	LD A,(DIR_PAGE_COUNT)
+	LD B,A
+	LD A,(DIR_PAGE_INDEX)
+	CP B
+	JR C,RDAH_PAGE_OK
+	LD A,B
+	DEC A
+	LD (DIR_PAGE_INDEX),A
+RDAH_PAGE_OK:
+	CALL REDRAW_CURRENT_BROWSER_PAGE
+
+	LD A,(DIR_PAGE_FILE_CNT)
+	OR A
+	JR Z,RDAH_NO_FILES
+
+	LD B,A
+	LD A,(DIR_HL_INDEX)
+	CP B
+	JR C,RDAH_HL_OK
+	LD A,B
+	DEC A
+	LD (DIR_HL_INDEX),A
+RDAH_HL_OK:
+	CALL DRAW_HL_ON
+	CALL DRAW_HL_FOOTER
+	JP DIR_NAV_LOOP
+
+RDAH_NO_FILES:
+	XOR A
+	LD (DIR_PAGE_INDEX),A
+	LD (DIR_HL_INDEX),A
+	CALL REDRAW_CURRENT_BROWSER_PAGE
+	LD DE,STR_TAB_SELECT_HINT
+	CALL DRAW_TAB_MODE_HINT
+	CALL RESTORE_TEXTBOX_FOOTER
+	LD A,(INPUT_CURSOR_POS)
+	CALL LOCATE_INPUT_BOX_OFFSET_A
+	CALL TERM_SHOW_CURSOR
+	JP INPUT_CHAR_LOOP
 
 DNL_DO_RENAME:
 	CALL CLASSIFY_HL_ENTRY
