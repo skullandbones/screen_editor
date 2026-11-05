@@ -48,6 +48,10 @@ typedef struct {
 #endif
 } browser_entry_t;
 
+#ifdef __CPM__
+extern char g_browser_in_buf[32];
+#endif
+
 /* Browser Subsystem Function Entry Points */
 int  ui_browser_open_dialog(char *selected_filename, size_t max_len);
 int  ui_browser_save_dialog(char *selected_filename, size_t max_len);

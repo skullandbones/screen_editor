@@ -347,7 +347,8 @@ static int     s_total_pages;
 static int     s_files_per_page;
 
 #ifdef __CPM__
-static char s_in_buf[32];
+char g_browser_in_buf[32];
+#define s_in_buf g_browser_in_buf
 #define s_title_buf (g_scratch_line_buf)
 #define s_page_buf  (g_scratch_line_buf + 64)
 #define IN_BUF_CAP  32
@@ -1083,10 +1084,12 @@ static int ui_browser_workspace(int mode, char *selected_filename,
             reset_browser_input_prefix();
         }
     } else {
+        const char *src = (selected_filename && selected_filename[0])
+                          ? selected_filename : g_current_filename;
         const char *bare = "";
-        if (mode == BROWSER_MODE_SAVE && g_current_filename[0] != '\0') {
-            const char *col = strchr(g_current_filename, ':');
-            bare = col ? (col + 1) : g_current_filename;
+        if (mode == BROWSER_MODE_SAVE && src[0] != '\0') {
+            const char *col = strchr(src, ':');
+            bare = col ? (col + 1) : src;
         }
         format_drv_usr_str(s_in_buf, s_browser_drive, s_browser_user, bare);
     }
