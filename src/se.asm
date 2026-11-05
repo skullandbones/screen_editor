@@ -4499,7 +4499,19 @@ ACTIVE_LINE_DIRTY:	DB	0
 REND_TAB_SPACES:	DB	0
 ACT_VIS_ACC:		DW	0
 
-SPLIT_LINE_TEMP:	DS	1024	; 1024-byte scratch line for line splits
+SPLIT_LINE_TEMP:
+SEARCH_INPUT_BUF:	DS	65	; 65B input buffer (+0..64)
+FAT_EXPORT_PATH:	DS	128	; 128B FAT export path (+65..192)
+			DS	63	; Padding to align next page (+193..255)
+LOAD_LINE_TEMP:		DS	256	; 256B local line (+256..511)
+LINE_SHIFT_BUF:		DS	256	; 256B shift buffer (+512..767)
+SWAP_IO_BUF:		DS	128	; 128B swap buffer (+768..895)
+PROGRESS_FILENAME_STR:	DS	32	; 32B progress filename (+896..927)
+STR_POPUP_PROGRESS_FILE:
+FNF_POPUP_MSG1:
+REPLACE_DONE_POPUP_MSG2:
+BLOCK_POPUP_LINE4_BUF:
+PLUGIN_POPUP_MSG_BUF:	DS	96	; 96B modal scratch buffer (+928..1023)
 ; 16-bit byte length of line in ACTIVE_LINE_BUF
 ACTIVE_LINE_LEN:	DW	0
 ; 1024-byte dynamic workspace for active line
@@ -4615,32 +4627,9 @@ FAR_BDOS_FCB		EQU	LINE_STORAGE + 4928
 ; 128-byte scratch buffer for physical Far RAM transfers
 FAR_IO_BUF		EQU	LINE_STORAGE + 4964
 
-; 65-byte transient input buffer for Find modal (DO_FIND_UI)
-; Overlaid on base of SPLIT_LINE_TEMP (+0..64)
-SEARCH_INPUT_BUF	EQU	SPLIT_LINE_TEMP
-
-; 256-byte scratch line for local block/directory operations
-; Overlaid on second 256-byte page of SPLIT_LINE_TEMP (+256..511)
-LOAD_LINE_TEMP	EQU	SPLIT_LINE_TEMP + 256
-
-; Bounce buffer for Far RAM Line Table block shifts (256 bytes)
-; Overlaid on upper half of SPLIT_LINE_TEMP to keep BSS strictly below CCP
+; Buffer size constants for line shifts and virtual memory swap
 LINE_SHIFT_BUF_SIZE EQU	256
-LINE_SHIFT_BUF	EQU	SPLIT_LINE_TEMP + 512
-
-; Dedicated bounce buffer for swap file BDOS random I/O (128 bytes)
-; Overlaid on upper half of SPLIT_LINE_TEMP to keep BSS strictly below CCP
 SWAP_IO_BUF_SIZE EQU	128
-SWAP_IO_BUF	EQU	SPLIT_LINE_TEMP + 768
-
-; Scratch buffers for Tier 2 progress modal target filename
-; Overlaid on top 128 bytes of SPLIT_LINE_TEMP to keep binary within page
-PROGRESS_FILENAME_STR	EQU	SPLIT_LINE_TEMP + 896
-STR_POPUP_PROGRESS_FILE	EQU	SPLIT_LINE_TEMP + 928
-FNF_POPUP_MSG1		EQU	SPLIT_LINE_TEMP + 928
-REPLACE_DONE_POPUP_MSG2	EQU	SPLIT_LINE_TEMP + 928
-BLOCK_POPUP_LINE4_BUF	EQU	SPLIT_LINE_TEMP + 928
-PLUGIN_POPUP_MSG_BUF	EQU	SPLIT_LINE_TEMP + 928
 
 ; Block copy scratch buffers overlaid onto ACTIVE_LINE_BUF (1,024 bytes)
 ; Safe because DO_COPY_BLOCK invalidates ACTIVE_LINE_BUF on entry and exit
