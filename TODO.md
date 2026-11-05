@@ -7752,11 +7752,12 @@ assembly modifications.
 - [x] Implement entry guard: verify `focus_grid == TRUE`; check `LOAD_LINE_TEMP`
   to block actions on `"../"` and block `'c'` on directories.
 - [x] Render 50x7 Archetype B modals: `Delete File` and `Delete Directory`.
-- [ ] Render 50x7 Archetype C modals: `Rename File`, `Copy File`, `Create Dir`
-  reusing `POPUP_PRINT_BORDER`, `POPUP_LOCATE_NEXT`, and `POPUP_COL`.
+- [x] Render 50x7 Archetype C modal: `Rename File` (single-line editing,
+  Enter/ESC).
+- [ ] Render 50x7 Archetype C modals: `Copy File` and `Create Dir`.
 - [ ] Implement CP/M storage backends:
   - [x] BDOS Call 19 (Delete File) with `WORK_FCB`.
-  - [ ] BDOS Call 23 (Rename File) with 36-byte dual FCB.
+  - [x] BDOS Call 23 (Rename File) with 36-byte dual FCB.
   - [ ] BDOS Call 15/22/20/21/16 sequential chunked stream copy.
 - [ ] Connect FAT volume operations via `plugins/fat/` on FAT drives.
 - [ ] Update Row 20 & 21 action footers in `DRAW_DIR_BROWSER_FRAME`.
