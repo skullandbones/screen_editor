@@ -7745,9 +7745,9 @@ assembly modifications.
 ### 8.2 Profile 1: Standard CP/M 2.2 / 3.0 (`SE.COM`) — Core Z80 Assembly
 - **Assigned Component**: Core Z80 Assembly (`src/core/ui_browser.asm`).
 - **Dependencies**: None (Canonical reference implementation).
-- [ ] Add case-insensitive dispatch in `DIR_NAV_LOOP` (`ui_browser.asm`)
+- [x] Add case-insensitive dispatch in `DIR_NAV_LOOP` (`ui_browser.asm`)
   for `'d'/'D'`, `'r'/'R'`, `'c'/'C'`, `'n'/'N'`, and `<Del>`.
-- [ ] Implement entry guard: verify `focus_grid == TRUE`; check `LOAD_LINE_TEMP`
+- [x] Implement entry guard: verify `focus_grid == TRUE`; check `LOAD_LINE_TEMP`
   to block actions on `"../"` and block `'c'` on directories.
 - [ ] Render 50x7 Archetype B modals: `Delete File` and `Delete Directory`.
 - [ ] Render 50x7 Archetype C modals: `Rename File`, `Copy File`, `Create Dir`
