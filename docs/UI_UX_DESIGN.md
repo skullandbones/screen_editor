@@ -906,8 +906,8 @@ content blocks rather than top-aligned text.
      hint.
    - Directory highlight bar navigation via `TAB` (`[TAB]=Select File` <->
      `[TAB]=Edit Name  [Enter]=OK`). When the highlight bar is active,
-     pressing `'d'` (or `<Del>`) initiates Delete, `'r'` initiates Rename,
-     `'c'` initiates Copy, and `'n'` creates a New Directory (FAT) via
+     pressing `'D'` (or `<Del>`) initiates Delete, `'R'` initiates Rename,
+     `'C'` initiates Copy, and `'N'` creates a New Directory (FAT) via
      Tier 2 modals (Section 7.9). Command keys are case-insensitive.
    - Single-Page vs. Multi-Page Invariant:
      - When `total_pages <= 1` (single-page mode), the pagination footer row
@@ -936,7 +936,7 @@ content blocks rather than top-aligned text.
 ~  WORDCNT.OVL    ZMC.COM        
 ~
 ~------------------------------------------------------------------------------
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
 ~  Enter filename to open: [J0:                 ]  [TAB]=Select File          
 ~
 ~
@@ -970,7 +970,7 @@ content blocks rather than top-aligned text.
 ~  SE.COM         SNIPPET.ASM    TEST.C         
 ~
 ~------------------------------------------------------------------------------
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
 ~  Enter filename to insert: [A0:HEADER.INC       ]  [TAB]=Select File        
 ~
 [STATUS BAR AT ROW 24]
@@ -1017,7 +1017,7 @@ content blocks rather than top-aligned text.
 ~  README.DOC     SE.COM         TEST.C         
 ~
 ~------------------------------------------------------------------------------
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
 ~  Format: [CP/M]   [^F]=Toggle Format
 ~  Enter filename to save: [A0:MYPROG.ASM       ]  [TAB]=Select File          
 ~
@@ -1046,7 +1046,7 @@ content blocks rather than top-aligned text.
 ~  README.DOC     SE.COM         TEST.C         
 ~
 ~------------------------------------------------------------------------------
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
 ~  Format: [CP/M]   [^F]=Toggle Format
 ~  Enter filename to save: [A0:SNIPPET.TXT      ]  [TAB]=Select File          
 ~
@@ -1133,29 +1133,29 @@ content blocks rather than top-aligned text.
        bar, restores the hardware cursor at the end of the filename in the
        text box (`TERM_SHOW_CURSOR`), and returns control to the filename text
        box so the user can continue editing the filename.
-     - In-Browser File & Directory Management Protocol ('d', 'r', 'c', 'n'):
+     - In-Browser File & Directory Management Protocol ('D', 'R', 'C', 'N'):
        1. Context & Gating: When the directory listing highlight bar is active
           (`focus_grid == TRUE`), single-key filesystem commands are active:
-          - Command Case-Insensitivity: All command keystrokes (`'d'`, `'r'`,
-            `'c'`, `'n'`) are strictly case-insensitive, accepting lowercase
-            or uppercase equally (`'d'`/`'D'`, `'r'`/`'R'`, `'c'`/`'C'`,
-            `'n'`/`'N'`).
-          - Regular Files: Delete (`'d'`), Rename (`'r'`), and Copy (`'c'`).
+          - Command Case-Insensitivity: All command keystrokes (`'D'`, `'R'`,
+            `'C'`, `'N'`) are strictly case-insensitive, accepting uppercase
+            or lowercase equally (`'D'`/`'d'`, `'R'`/`'r'`, `'C'`/`'c'`,
+            `'N'`/`'n'`).
+          - Regular Files: Delete (`'D'`), Rename (`'R'`), and Copy (`'C'`).
           - Subdirectories on FAT & Hierarchical Volumes: Subdirectories
-            (entries ending in `/`, excluding `../`) allow Delete (`'d'` /
-            `<Del>`) and Rename (`'r'`). Copying directories (`'c'`) is
+            (entries ending in `/`, excluding `../`) allow Delete (`'D'` /
+            `<Del>`) and Rename (`'R'`). Copying directories (`'C'`) is
             strictly prohibited.
-          - Directory Creation on FAT & Hierarchical Volumes: Pressing `'n'` /
-            `'N'` creates a new subdirectory in the active working directory.
+          - Directory Creation on FAT & Hierarchical Volumes: Pressing `'N'` /
+            `'n'` creates a new subdirectory in the active working directory.
           - Parent Directory Entry (`../`): Immutably protected across all
             filesystems. Delete, Rename, and Copy commands are strictly blocked
             and ignored on `../`.
        2. Input Box Isolation: When the filename input box is focused
-          (`focus_grid == FALSE`), typing `d`, `r`, `c`, or `n` inserts those
-          characters normally into the text buffer. Gating filesystem actions
-          strictly behind active grid focus prevents accidental modifications
-          while typing filenames.
-       3. Delete Operations (`'d'` / `'D'`, `<Del>`):
+          (`focus_grid == FALSE`), typing `D`, `R`, `C`, or `N` (or lowercase
+          `d`, `r`, `c`, `n`) inserts those characters normally into the text
+          buffer. Gating filesystem actions strictly behind active grid focus
+          prevents accidental modifications while typing filenames.
+       3. Delete Operations (`'D'` / `'d'`, `<Del>`):
           - Regular File: Prompts 50x7 Tier 2 Archetype B modal confirmation
             (`Delete File: FILENAME.EXT? This action is permanent...`).
           - Subdirectory (FAT / Native): Prompts 50x7 Tier 2 Archetype B
@@ -1164,7 +1164,7 @@ content blocks rather than top-aligned text.
             Call 19, FatFs `f_unlink()`, NextZXOS FAT `M_DELFILE`, or POSIX
             `unlink()` / `rmdir()`).
           - Cancelled via `[N]o` or `<ESC>`.
-       4. Rename Operations (`'r'` / `'R'`):
+       4. Rename Operations (`'R'` / `'r'`):
           - Regular File or Subdirectory: Prompts a centered 50x7 Tier 2
             Archetype C modal input dialog (`Enter new name for '...'`).
           - The input buffer is pre-populated with the existing name for
@@ -1174,7 +1174,7 @@ content blocks rather than top-aligned text.
           - Confirmed rename invokes the platform rename backend (CP/M BDOS
             Call 23, FatFs `f_rename()`, NextZXOS `M_RENFILE`, POSIX
             `rename()`).
-       5. Copy Operations (`'c'` / `'C'`):
+       5. Copy Operations (`'C'` / `'c'`):
           - Regular Files Only: Prompts 50x7 Tier 2 Archetype C modal input
             dialog (`Enter destination copy filename`).
           - Proposes a default target (e.g. `FILENAME.BAK` or current name).
@@ -1182,7 +1182,7 @@ content blocks rather than top-aligned text.
             overwrite confirmation dialog.
           - Confirmed copy duplicates file contents to destination filename
             via platform chunked streaming.
-       6. Create Directory Operations (`'n'` / `'N'`):
+       6. Create Directory Operations (`'N'` / `'n'`):
           - Active on FAT & Hierarchical Volumes: Prompts a centered 50x7
             Tier 2 Archetype C modal input dialog (`Create Directory`).
           - The input buffer starts empty, allowing the user to enter the
@@ -1191,7 +1191,7 @@ content blocks rather than top-aligned text.
             platform directory creation (FatFs `f_mkdir()`, NextZXOS
             `M_MAKEDIR`, or POSIX `mkdir(path, 0755)`).
           - On standard CP/M flat drives (A:..P:), directory creation is
-            unsupported; pressing `'n'` is a silent no-op.
+            unsupported; pressing `'N'` is a silent no-op.
        7. Post-Operation Invariants & Error Alerts:
           - Upon successful Delete, Rename, Copy, or Create Directory, the
             directory is re-scanned, pagination updated, and the grid
@@ -1207,9 +1207,9 @@ content blocks rather than top-aligned text.
           - When the highlight bar is active, the action footer (Row 20)
             displays available actions:
             - Single-Page:
-              `[ESC]=Cancel [d]=Del [r]=Ren [c]=Copy [n]=NewDir Enter [d:][u:]`
+              `[ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir Enter [D:][U:]`
             - Multi-Page:
-              `[ESC]=Cancel [d]=Del [r]=Ren [c]=Copy [n]=NewDir <PgUp>/<PgDn>`
+              `[ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir <PgUp>/<PgDn>`
           - Prompt mode hint (Row 21) displays `[TAB]=Edit  [Enter]=OK`.
 
 10. Workspace Prompt Input & Keystroke Rendering Discipline (SE.COM Parity):
@@ -1727,7 +1727,7 @@ or display notifications.
      |        [Y]es      [N]o      [ESC]=Cancel       |
      +------------------------------------------------+
      ```
-     - Displays upon pressing `'d'` (`'D'`) or `<Del>` with the directory
+     - Displays upon pressing `'D'` (`'d'`) or `<Del>` with the directory
        highlight bar focused on a regular file in a Tier 1 browser.
      - Confirmed via `Y`/`y`, cancelled via `N`/`n` or `ESC`.
 
@@ -1742,7 +1742,7 @@ or display notifications.
      |        [Y]es      [N]o      [ESC]=Cancel       |
      +------------------------------------------------+
      ```
-     - Displays upon pressing `'d'` (`'D'`) or `<Del>` with the directory
+     - Displays upon pressing `'D'` (`'d'`) or `<Del>` with the directory
        highlight bar focused on a subdirectory on FAT or hierarchical volumes.
      - Confirmed via `Y`/`y`, cancelled via `N`/`n` or `ESC`.
 
@@ -1903,7 +1903,7 @@ or display notifications.
      | [Enter]=Create                  [ESC]=Cancel     |
      +--------------------------------------------------+
      ```
-     - Displays upon pressing `'n'` or `'N'` with the directory highlight bar
+     - Displays upon pressing `'N'` or `'n'` with the directory highlight bar
        focused on a FAT or hierarchical filesystem.
      - Confirmed via `<Enter>` (`[Enter]=Create`); canceled via `<ESC>`.
 
@@ -2126,7 +2126,7 @@ or display notifications.
        text left without moving the cursor index; blocked at end of input text.
      - Tier 1 Directory Grid Highlight Context (Section 7.9): When the
        directory highlight bar is active (`focus_grid == TRUE`), pressing
-       `Delete` (or `'d'` / `'D'`) initiates the Tier 2 Archetype B Delete
+       `Delete` (or `'D'` / `'d'`) initiates the Tier 2 Archetype B Delete
        File confirmation dialog for the highlighted file (`Ctrl+D` is not
        used for file deletion in grid highlight mode).
      - Tier 2 Modal Input Dialogs (Archetype C, Section 8.3): `Delete` (`0x7F`)
@@ -2160,20 +2160,20 @@ or display notifications.
 
 3. Operational Descriptions for Directory Grid Highlight Keys:
    When navigating the file grid in Tier 1 directory browsers (Section 7.9):
-   - Command Case-Insensitivity: All command keystrokes ('d', 'r', 'c', 'n')
-     are strictly case-insensitive, accepting lowercase or uppercase equally
-     ('d'/'D', 'r'/'R', 'c'/'C', 'n'/'N').
+   - Command Case-Insensitivity: All command keystrokes ('D', 'R', 'C', 'N')
+     are strictly case-insensitive, accepting uppercase or lowercase equally
+     ('D'/'d', 'R'/'r', 'C'/'c', 'N'/'n').
    - `<Enter>`: Accepts highlighted file to open or save (or navigates into
      directory entry ending in `/`).
    - `<Tab>`: Toggles focus back to the bracketed filename input box `[...]`.
    - `<ESC>`: Cancels directory browser and returns to previous screen.
-   - `'d'` / `'D'` (or `<Del>`): Initiates Delete File (or Delete Directory for
+   - `'D'` / `'d'` (or `<Del>`): Initiates Delete File (or Delete Directory for
      subdirectories on FAT/hierarchical filesystems) via Tier 2 Archetype B.
-   - `'r'` / `'R'`: Initiates Rename File (or Rename Directory on
+   - `'R'` / `'r'`: Initiates Rename File (or Rename Directory on
      FAT/hierarchical filesystems) via Tier 2 Archetype C modal.
-   - `'c'` / `'C'`: Initiates Copy File via Tier 2 Archetype C modal (copying
+   - `'C'` / `'c'`: Initiates Copy File via Tier 2 Archetype C modal (copying
      directories is not supported).
-   - `'n'` / `'N'`: Initiates Create Directory on FAT and hierarchical
+   - `'N'` / `'n'`: Initiates Create Directory on FAT and hierarchical
      filesystems via Tier 2 Archetype C modal input dialog. On standard CP/M
      flat drives (A:..P:), directory creation is unsupported and ignored.
    - Arrow Keys: Navigates cell highlight across grid columns and rows.
@@ -3175,7 +3175,7 @@ and its target profiles.
      - Optional Pagination Row (shown only when `DIR_PAGE_COUNT >= 2`):
        `~  [Page <cur>/<total>]  <PgUp>/<PgDn>=Page`
      - Command & Filter Hint Row (`STR_ESC_CANCEL_TXT`, prefixed by `~  `):
-       `[ESC]=Cancel  Enter [d:][u:][pattern] to list`
+       `[ESC]=Cancel  Enter [D:][U:][pattern] to list`
        `(e.g. B:, C1:, 1C:, *.TXT)`
      - Filename Input Row (`DRAW_FILENAME_BOX`):
        - Starts with `~  `, followed by `Enter filename to open:` rendered in
@@ -3214,7 +3214,7 @@ and its target profiles.
 ~  WORDCNT.OVL    ZMC.COM        
 ~
 ~------------------------------------------------------------------------------
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
 ~  Enter filename to open: [J0:                 ]  [TAB]=Select File          
 ~
 ~
@@ -3226,7 +3226,7 @@ and its target profiles.
 4. Notes for Other Profiles:
    - Native Path & Filter Hint Adaptation:
      - Standard CP/M profiles (`SE.COM`, `SE_NEXT.COM`, `SEC.COM`) display
-       CP/M drive, user area, and wildcard syntax (`[d:][u:][pattern]`) and
+       CP/M drive, user area, and wildcard syntax (`[D:][U:][pattern]`) and
        preload `<Drive><User>:` (e.g. `J0:`) in the 20-character input box.
      - Native ZX Spectrum Next (`SE.NEX`, `.se`): Under `IFDEF
        TARGET_NEXT_NATIVE`, CP/M user areas do not exist; the hint line adapts
@@ -3551,7 +3551,7 @@ and its target profiles.
 ~
 ~------------------------------------------------------------------------------
 ~  Format: [CP/M]   [^F]=Toggle Format
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
 ~  Enter filename to save: [J0:                 ]  [TAB]=Select File          
 ~
 ~
@@ -3605,7 +3605,7 @@ and its target profiles.
 ~
 ~------------------------------------------------------------------------------
 ~  Format: [CP/M]   [^F]=Toggle Format
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
 ~  Enter filename to save: [J0:                 ]  [TAB]=Select File          
 ~
 ~
@@ -3655,7 +3655,7 @@ and its target profiles.
 ~  UP.SUB         VFSTEST.COM    WORDCNT.OVL    ZMC.COM        
 ~
 ~------------------------------------------------------------------------------
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
 ~  Enter filename to insert: [J0:                 ]  [TAB]=Select File          
 ~
 ~
