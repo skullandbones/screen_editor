@@ -7754,15 +7754,17 @@ assembly modifications.
 - [x] Render 50x7 Archetype B modals: `Delete File` and `Delete Directory`.
 - [x] Render 50x7 Archetype C modal: `Rename File` (single-line editing,
   Enter/ESC).
-- [ ] Render 50x7 Archetype C modals: `Copy File` and `Create Dir`.
+- [x] Render 50x7 Archetype C modal: `Copy File` (single-line editing,
+  Enter/ESC, pre-populated `.BAK`).
+- [ ] Render 50x7 Archetype C modal: `Create Dir`.
 - [ ] Implement CP/M storage backends:
   - [x] BDOS Call 19 (Delete File) with `WORK_FCB`.
   - [x] BDOS Call 23 (Rename File) with 36-byte dual FCB.
-  - [ ] BDOS Call 15/22/20/21/16 sequential chunked stream copy.
+  - [x] BDOS Call 15/22/20/21/16 sequential chunked stream copy.
 - [ ] Connect FAT volume operations via `plugins/fat/` on FAT drives.
 - [ ] Update Row 20 & 21 action footers in `DRAW_DIR_BROWSER_FRAME`.
-- [ ] Validate TPA headroom (`python3 check_tpa.py SE.COM`) maintains positive
-  headroom below `0xD800`.
+- [x] Validate TPA headroom (`python3 check_tpa.py SE.COM`) maintains positive
+  headroom below `0xD800` (+2,048 B, CCP headroom +0 B).
 
 ### 8.3 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Assigned Component**: NextCPM Coordinator (`src/se_next_cpm.asm`).
