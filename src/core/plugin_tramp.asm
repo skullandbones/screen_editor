@@ -74,7 +74,8 @@ BLOCK_INSERT_IS_FAT:	DB	0		; 1 during FAT block insertion
 FAT_INSERT_PATH		EQU	CFG_IO_BUF
 FAT_EXPORT_IS_FAT:	DB	0	; 1 if plugin export target is FAT
 FAT_EXPORT_UNIT:	DB	0FFH	; Unit for plugin export save
-FAT_EXPORT_PATH:	DS	128	; Full path for plugin export save
+; Buffer for plugin export save (128B overlaid on SPLIT_LINE_TEMP + 65)
+FAT_EXPORT_PATH		EQU	SPLIT_LINE_TEMP + 65
 CMDLINE_IS_FAT:		DB	0	; 1 if startup argument was FAT file
 CMDLINE_FAT_UNIT:	DB	0FFH	; Unit from command line argument
 STR_SLASH:		DB	"/",0

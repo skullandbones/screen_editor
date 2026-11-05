@@ -1874,6 +1874,29 @@ DCPP_MISSING:
 
 
 ;------------------------------------------------------------------------------
+; CALC_POPUP_50X7_POS: Compute centered (ROW, COL) origin for 50x7 modal box
+; Outputs:
+;   POPUP_COL = ((ACTIVE_COLS - 50) / 2) + 1
+;   POPUP_ROW = ((ACTIVE_ROWS - 7) / 2) + 1
+;   POPUP_START_ROW = POPUP_ROW
+; Preserves / Modifies:
+;   Clobbers AF.
+;------------------------------------------------------------------------------
+CALC_POPUP_50X7_POS:
+	LD A,(ACTIVE_COLS)
+	SUB 50
+	SRL A
+	INC A
+	LD (POPUP_COL),A
+	LD A,(ACTIVE_ROWS)
+	SUB 7
+	SRL A
+	INC A
+	LD (POPUP_ROW),A
+	LD (POPUP_START_ROW),A
+	RET
+
+;------------------------------------------------------------------------------
 ; POPUP_LOCATE_NEXT: Move cursor to next row within popup modal border
 ;
 ; Purpose:
@@ -4484,6 +4507,22 @@ STR_REN_FAIL_MSG2:
 STR_DIR_REN_FAIL_TITLE:
 	DB "Directory Rename Failed", 0
 STR_DIR_REN_FAIL_MSG2	EQU	STR_REN_FAIL_MSG2
+
+; Copy Modal Pop-up Strings (50 cols x 7 rows)
+STR_COPY_FILE_TITLE:
+	DB "Copy File", 0
+STR_COPY_FILE_MSG1:
+	DB "Enter destination copy filename", 0
+STR_COPY_BOX_PROMPT:
+	DB "| Copy to:  [", 0
+STR_COPY_KEYS:
+	DB "| [Enter]=Copy                  [ESC]=Cancel     |", 0
+
+; Copy Failed Alert Strings (50 cols x 7 rows)
+STR_COPY_FAIL_TITLE:
+	DB "File Copy Failed", 0
+STR_COPY_FAIL_MSG2:
+	DB "Disk full, read-only, or access denied.", 0
 
 ; RAM Drive Unavailable Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_RAMDRV_TITLE:

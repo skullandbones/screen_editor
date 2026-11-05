@@ -4510,7 +4510,6 @@ SAVE_RECORD_NUM: DW	0
 
 
 WORK_FCB:	DS	36
-DIR_TEMP_FCB:	DS	36
 
 ; Active directory drive (1=A:, 2=B:, 3=C:, etc.)
 CURRENT_DIR_DRIVE:	DB	0
@@ -4607,6 +4606,7 @@ HIB_FCB			EQU	SHARED_TEMP_FCB
 ; Scratch directory and input filename buffers overlaid onto LINE_STORAGE
 DIR_TEMP_ENTRY		EQU	LINE_STORAGE + 4644	; 16 bytes
 INPUT_FILENAME_BUF	EQU	LINE_STORAGE + 4660	; 32 bytes
+DIR_TEMP_FCB		EQU	LINE_STORAGE + 4692	; 36 bytes
 
 ; Common RAM BDOS DMA buffer (128B) and FCB (36B) for Far RAM plugins
 FAR_BDOS_DMA		EQU	LINE_STORAGE + 4800
