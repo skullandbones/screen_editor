@@ -544,8 +544,16 @@ have been resolved and archived.
       with the VFS driver bank (Bank 2). When the Save dialog completed,
       `TRAMP_FAR_CALL` resumed execution into Bank 2 instead of `MARKDOWN.PRL`
       (Bank 1), causing a CPU crash/hang. Preserved `PLUGIN_FAR_BANK` and
-      `PLUGIN_IS_FAR_EXEC` on stack across `VFS_EXEC_REQUEST`. Validated via
-      `tests/test_markdown_fat_save.py` and `tests/test_markdown_plugin.py`.
+      `PLUGIN_IS_FAR_EXEC` on stack across `VFS_EXEC_REQUEST`. In
+      `plugins/fat/source/diskio.c`, added unit probe fallback (units 2..7)
+      when probing physical RomWBW media. In `src/core/plugin_mgr.asm` and
+      `plugins/markdown.asm`, synchronized active document FAT metadata to
+      prefill `U<n>:<name>.TXT` in Save dialog for files opened directly from
+      SD card (Scenario A). In `src/core/plugin_tramp.asm`, aligned
+      `LOCAL_STACK` size to 96 bytes to preserve CP/M CCP memory
+      (`BSS_END <= 0xD000`, 82B page margin). Validated 100% across all 17 steps
+      in `tests/test_markdown_fat_save.py`, `tests/test_fatfs_slot.py`, and
+      `tests/test_markdown_plugin.py`.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
