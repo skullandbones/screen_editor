@@ -2134,6 +2134,12 @@ VFS_EXEC_REQUEST:
 	LD B,A
 	CALL GET_REGISTRY_ENTRY_PTR
 
+	; Preserve caller plugin execution context
+	LD A,(PLUGIN_FAR_BANK)
+	PUSH AF
+	LD A,(PLUGIN_IS_FAR_EXEC)
+	PUSH AF
+
 	; HL = registry entry pointer
 	; Read FAR_BANK at HL+24
 	LD BC,24
@@ -2163,10 +2169,17 @@ VFS_EXEC_REQUEST:
 	EI
 	ENDIF
 
+	; Restore caller plugin execution context
 	PUSH AF
-	XOR A
+	POP DE				; DE = return AF
+	POP BC				; B = saved PLUGIN_IS_FAR_EXEC
+	LD A,B
 	LD (PLUGIN_IS_FAR_EXEC),A
-	POP AF
+	POP BC				; B = saved PLUGIN_FAR_BANK
+	LD A,B
+	LD (PLUGIN_FAR_BANK),A
+	PUSH DE
+	POP AF				; Restore return AF and Carry flag
 
 	; A now contains VFS return code, CY set on error
 	POP IY
