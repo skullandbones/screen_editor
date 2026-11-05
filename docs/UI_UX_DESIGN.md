@@ -1718,14 +1718,14 @@ or display notifications.
 
      Delete File Confirmation Modal Dialog (50 cols x 7 rows):
      ```text
-     +--------------------------------------------------+
-     |                   Delete File                    |
-     +--------------------------------------------------+
-     | Delete file: FILENAME.EXT?                       |
-     | This action is permanent and cannot be undone.   |
-     |                                                  |
-     |          [Y]es             [N]o (Cancel)         |
-     +--------------------------------------------------+
+     +------------------------------------------------+
+     |                  Delete File                   |
+     +------------------------------------------------+
+     | Delete file: FILENAME.EXT?                     |
+     | This action is permanent and cannot be undone. |
+     |                                                |
+     |         [Y]es            [N]o (Cancel)         |
+     +------------------------------------------------+
      ```
      - Displays upon pressing `'d'` (`'D'`) or `<Del>` with the directory
        highlight bar focused on a regular file in a Tier 1 browser.
@@ -1733,14 +1733,14 @@ or display notifications.
 
      Delete Directory Confirmation Modal Dialog (50 cols x 7 rows):
      ```text
-     +--------------------------------------------------+
-     |                 Delete Directory                 |
-     +--------------------------------------------------+
-     | Delete directory: DIRNAME/?                      |
-     | Directory must be empty. Cannot be undone.       |
-     |                                                  |
-     |          [Y]es             [N]o (Cancel)         |
-     +--------------------------------------------------+
+     +------------------------------------------------+
+     |                Delete Directory                |
+     +------------------------------------------------+
+     | Delete directory: DIRNAME/?                    |
+     | Directory must be empty. Cannot be undone.     |
+     |                                                |
+     |         [Y]es            [N]o (Cancel)         |
+     +------------------------------------------------+
      ```
      - Displays upon pressing `'d'` (`'D'`) or `<Del>` with the directory
        highlight bar focused on a subdirectory on FAT or hierarchical volumes.
