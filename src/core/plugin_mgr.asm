@@ -4883,19 +4883,19 @@ STR_ESC_CANCEL_TXT:
 	DB "[ESC]=Cancel  Enter [path][pattern] to list "
 	DB "(e.g. /dot/, *.TXT)",13,10,"$"
 STR_HL_FOOTER_SFX_SINGLE:
-	DB "Enter [path]          ","$"
+	DB "Enter [path]            ","$"
 	ELSE
 STR_ESC_CANCEL_TXT:
 	DB "[ESC]=Cancel  Enter [d:][u:][pattern] to list "
 	DB "(e.g. B:, C1:, 1C:, *.TXT)",13,10,"$"
 STR_HL_FOOTER_SFX_SINGLE:
-	DB "Enter [d:][u:]        ","$"
+	DB "Enter [d:][u:]          ","$"
 	ENDIF
 
 STR_HL_FOOTER_PFX:
 	DB "[ESC]=Cancel [d]=Del [r]=Ren [c]=Copy [n]=NewDir ","$"
 STR_HL_FOOTER_SFX_MULTI:
-	DB "<PgUp>/<PgDn>         ","$"
+	DB "<PgUp>/<PgDn>           ","$"
 
 STR_TILDE_CRLF:		DB	"~",13,10,"$"
 
