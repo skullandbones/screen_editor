@@ -4401,13 +4401,6 @@ STR_GOTO_POPUP_MSG:
 STR_GOTO_POPUP_KEYS:
 	DB "|       [Enter]=Goto Line     [ESC]=Cancel       |", 0
 
-; Overwrite Modal Pop-up Strings (50 cols x 7 rows)
-STR_OVERWRITE_POPUP_TITLE:
-	DB "|                 Overwrite File                 |", 0
-STR_OVERWRITE_POPUP_MSG1:
-	DB "|       Existing file contents will be lost      |", 0
-STR_OVERWRITE_POPUP_MSG2:
-	DB "|        File already exists. Overwrite?         |", 0
 STR_DEF_PLUGIN_MGR:	DB	"PLUGIN.PRL", 0
 STR_NAME_BEAUTIFY:	DB	"BEAUTIFY", 0
 
@@ -4470,6 +4463,27 @@ STR_DIR_DEL_FAIL_TITLE:
 	DB "Directory Deletion Failed", 0
 STR_DIR_DEL_FAIL_MSG2:
 	DB "Directory is not empty or access denied.", 0
+
+; Rename Modal Pop-up Strings (50 cols x 7 rows)
+STR_REN_FILE_TITLE:
+	DB "Rename File", 0
+STR_REN_DIR_TITLE:
+	DB "Rename Directory", 0
+STR_REN_BOX_PROMPT:
+	DB "| New name: [", 0
+STR_REN_BOX_CLOSE:
+	DB "]       |", 0
+STR_REN_KEYS:
+	DB "| [Enter]=Rename                [ESC]=Cancel     |", 0
+
+; Rename Failed Alert Strings (50 cols x 7 rows)
+STR_REN_FAIL_TITLE:
+	DB "File Rename Failed", 0
+STR_REN_FAIL_MSG2:
+	DB "Target exists, read-only, or access denied.", 0
+STR_DIR_REN_FAIL_TITLE:
+	DB "Directory Rename Failed", 0
+STR_DIR_REN_FAIL_MSG2	EQU	STR_REN_FAIL_MSG2
 
 ; RAM Drive Unavailable Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_RAMDRV_TITLE:
