@@ -58,7 +58,8 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (32 Bugs Resolved;
+- **Status**: Active / 1 Open (32 Bugs Resolved;
+  Bug 2.1.33 Open;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13, 2.1.14, 2.1.16, 2.1.17, 2.1.18, 2.1.19, 2.1.21, 2.1.22,
   2.1.23, 2.1.24, 2.1.25, 2.1.26, 2.1.27, 2.1.28, 2.1.29, 2.1.30, 2.1.31,
@@ -531,6 +532,20 @@ have been resolved and archived.
       `DOC_IS_FAT` is removed and `FAT_EXPORT_IS_FAT` is cleared instead.
       Validated via `tests/test_markdown_fat_save.py` (verifying status bar
       restores `README.MD` without `U2:`) and `tests/test_markdown_plugin.py`.
+
+  - [ ] **Bug 2.1.33: System Hang When Saving Rendered Markdown to SD Card
+    (FAT) [OPEN]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1; `TODO.md` Bug 2.1.32.
+    - *Issue*: A regression causes `SE.COM` to hang/freeze when saving rendered
+      markdown output from the Markdown plugin to an SD card (FAT volume, e.g.
+      `U2:`). The system stops responding and requires a hard machine reset.
+    - *Suspected Area*: In-browser file management buffer overlays or FAT export
+      dispatch in `src/core/ui_browser.asm` and `src/core/plugin_mgr.asm`
+      (e.g., overlaying `FAT_EXPORT_PATH` on `SPLIT_LINE_TEMP + 65` or clobbered
+      buffer state during `DO_ACTUAL_PLUGIN_SAVE` / FatFs SD writes).
+    - *Action Required*: Reproduce the hang under RomWBW RC2014 emulation with
+      SD card image, isolate the clobbered register or corrupted buffer,
+      implement fix, and add automated regression test in `tests/`.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
