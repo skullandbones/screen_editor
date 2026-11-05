@@ -4475,7 +4475,7 @@ STR_DEL_FILE_MSG2:
 STR_DEL_DIR_MSG2:
 	DB "Directory must be empty. Cannot be undone.", 0
 STR_POPUP_CONFIRM_DEL_KEYS:
-	DB "|          [Y]es             [N]o (Cancel)         |", 0
+	DB "|         [Y]es            [N]o (Cancel)         |", 0
 
 ; Deletion Failed Alert Strings (50 cols x 7 rows)
 STR_DEL_FAIL_TITLE:
