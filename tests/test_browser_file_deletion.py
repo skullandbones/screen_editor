@@ -374,9 +374,26 @@ def run_test():
         time.sleep(0.4)
         os.write(master, b"y")
         out_del1 = read_until(master, b"DEL02.TXT", timeout=10.0)
+        time.sleep(0.3)
+        out_del1 += drain_all(master, quiet_time=0.2)
         if b"DEL02.TXT" not in out_del1:
             print(f"[-] Step 7: DEL02.TXT not on screen. Buffer: "
                   f"{repr(out_del1[-300:])}", flush=True)
+            return False
+
+        # Verify no trailing debris on footer and cursor is hidden
+        grid_del1 = parse_screen_grid(out_del1, 24, 80)
+        for row_str in grid_del1:
+            if "Del" in row_str and "Copy" in row_str:
+                if row_str.rstrip().endswith(")"):
+                    print(f"[-] Step 7: Erroneous debris in footer: "
+                          f"{repr(row_str)}", flush=True)
+                    return False
+        last_show = out_del1.rfind(b"\x1b[?25h")
+        last_hide = out_del1.rfind(b"\x1b[?25l")
+        if last_hide < 0 or last_show > last_hide:
+            print("[-] Step 7: Cursor left visible in highlight mode!",
+                  flush=True)
             return False
         print("[+] Step 7: DEL01.TXT unlinked and highlight repositioned.",
               flush=True)
