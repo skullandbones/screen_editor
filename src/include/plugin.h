@@ -108,6 +108,7 @@ int  plugin_vfs_exec_cmd(uint8_t cmd, uint8_t unit, const char *path,
 uint8_t plugin_vfs_last_unit(void);
 void plugin_alert_fat_missing(void);
 int  plugin_load_by_name(const char *filename);
+int  host_c_save_plugin_ui(void);
 void plugin_unload_slot(uint8_t slot);
 int  plugin_exec_slot(uint8_t slot, uint8_t action);
 void plugin_manager_ui(void);

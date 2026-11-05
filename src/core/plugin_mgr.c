@@ -20,6 +20,7 @@
 #include "../include/block.h"
 #include "../include/beautify.h"
 #include "../include/file_io.h"
+#include "../include/ui_browser.h"
 #include "../include/hal.h"
 #ifdef __CPM__
 #include <cpm.h>
@@ -492,6 +493,11 @@ static void sync_host_api_state(void)
     g_host_api_context = g_popup_context_id;
     g_host_api_rows = g_active_rows;
     g_host_api_mgr_slot = 0xFF;
+#ifdef __CPM__
+    if (g_current_filename[0]) {
+        file_populate_fcb(g_current_filename, &g_cpm_work_fcb);
+    }
+#endif
 }
 
 static void exec_plugin_mgr_action(uint8_t action)
@@ -850,6 +856,13 @@ void show_plugin_palette_ctx(uint8_t ctx)
         redraw_base_screen(ctx);
     }
 
+    if (s_plugin_ret_code == KEY_CTRL_Q) {
+        if (modal_confirm_save_changes() == MODAL_RES_OK) {
+            g_editor_exit_flag = 1;
+        }
+        return;
+    }
+
     if (s_plugin_ret_code == 2) {
         g_is_splash_screen = 0;
         g_need_screen_render = 1;
@@ -937,5 +950,14 @@ void plugin_alert_fat_missing(void)
     modal_alert("FAT Subsystem Missing",
                 "Feature requires FATFS.PRL.",
                 "FAT filesystem plugin is not loaded.");
+}
+
+int host_c_save_plugin_ui(void)
+{
+    if (ui_browser_save_dialog(g_scratch_line_buf, 32) == 1) {
+        file_populate_fcb(g_scratch_line_buf, &g_cpm_work_fcb);
+        return 0;
+    }
+    return -1;
 }
 #endif
