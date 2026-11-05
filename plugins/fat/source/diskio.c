@@ -140,8 +140,8 @@ void set_hbios_disk_unit(unsigned char unit) {
 DSTATUS disk_initialize (BYTE pdrv) {
     if (pdrv != 0) return STA_NOINIT;
     s_hbios_bank = hbios_get_current_bank();
-    if (!s_unit_configured && hbios_dio_status(s_hbios_unit) != 0) {
-        /* Default unit (2) not ready; probe other physical units (e.g. unit 4 on RC2014) */
+    if (hbios_dio_status(s_hbios_unit) != 0) {
+        /* Unit not ready; probe other physical units (e.g. unit 4 on RC2014) */
         unsigned char u;
         for (u = 2; u < 8; u++) {
             if (hbios_dio_status(u) == 0) {
@@ -158,6 +158,16 @@ DSTATUS disk_initialize (BYTE pdrv) {
 
 DSTATUS disk_status (BYTE pdrv) {
     if (pdrv != 0) return STA_NOINIT;
+    if (hbios_dio_status(s_hbios_unit) != 0) {
+        /* Unit not ready; probe other physical units */
+        unsigned char u;
+        for (u = 2; u < 8; u++) {
+            if (hbios_dio_status(u) == 0) {
+                s_hbios_unit = u;
+                break;
+            }
+        }
+    }
     if (hbios_dio_status(s_hbios_unit) != 0) {
         return STA_NOINIT;
     }
