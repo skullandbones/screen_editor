@@ -572,14 +572,24 @@ void plugin_tramp_dummy_anchor(void)
     PUBLIC _g_host_api_rows
     PUBLIC _g_host_api_mgr_slot
     PUBLIC _tramp_far_bdos
+    PUBLIC _tramp_save_plugin_ui
+    PUBLIC _tramp_vfs_exec
+    PUBLIC _g_cpm_work_fcb
+    PUBLIC _g_far_save_fcb
     PUBLIC _g_cpm_dma_buf
     defc _g_cpm_dma_buf = $0080
     PUBLIC _g_cpm_fcb
     defc _g_cpm_fcb = $005C
 
+_g_cpm_work_fcb:
+_g_far_save_fcb:
+    defb 0
+    defm "OUTPUT  TXT"
+    defs 24, 0
+
 _g_plugin_host_api:
     defb 'S', 'E'
-    defw 0115h
+    defw 0121h
     defw _g_active_line_buf
     defw _g_active_line_len
     defw _g_cur_doc_row
@@ -616,6 +626,16 @@ _g_host_api_mgr_slot:
     jp _tramp_render_status_bar
     jp _tramp_hide_cursor
     jp _tramp_show_cursor
+    defs 7, 0
+    defw _g_cpm_work_fcb
+    jp _tramp_far_bdos
+    defw _g_scratch_line_buf
+    defw _g_far_save_fcb
+    jp _tramp_save_plugin_ui
+    jp _tramp_vfs_exec
+    defw _g_doc_is_fat
+    defw _g_doc_fat_unit
+    defw _g_doc_fat_path
 
 _tramp_enter_user_bank:
     ld a, (_g_plugin_is_far_exec)
@@ -900,6 +920,14 @@ _tramp_show_cursor:
     push hl
     ld hl, _hal_console_show_cursor
     jp _tramp_common_void_pop_hl
+
+_tramp_save_plugin_ui:
+    ld hl, _host_c_save_plugin_ui
+    jp _tramp_common_int
+
+_tramp_vfs_exec:
+    scf
+    ret
 
 _tramp_far_bdos:
     ld a, c

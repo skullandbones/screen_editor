@@ -119,10 +119,11 @@ void checkout_active_line(uint16_t line_idx)
         commit_active_line();
     }
 
-    g_active_line_row = line_idx;
+    g_active_line_valid = 0;
     g_active_line_len = fetch_line_to_buffer(line_idx, g_active_line_buf,
                                              MAX_ACTIVE_PAYLOAD);
     g_active_line_buf[g_active_line_len] = '\0';
+    g_active_line_row = line_idx;
     g_active_line_valid = 1;
     g_active_line_dirty = 0;
 }

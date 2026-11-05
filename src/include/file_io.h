@@ -48,6 +48,8 @@ extern uint8_t  g_is_loading_file;
 #ifdef __CPM__
 extern uint8_t   g_cpm_dma_buf[128];
 extern cpm_fcb_t g_cpm_fcb;
+extern cpm_fcb_t g_cpm_work_fcb;
+extern cpm_fcb_t g_far_save_fcb;
 extern uint8_t   g_doc_drive;
 extern uint8_t   g_doc_user;
 extern uint8_t   g_doc_is_fat;
