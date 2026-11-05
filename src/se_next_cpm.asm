@@ -4138,8 +4138,6 @@ REND_CHAR_IDX:		DW	0
 REND_TAB_SPACES:	DB	0
 ACT_VIS_ACC:		DW	0
 
-; 128-byte scratch buffer for physical Far RAM transfers
-FAR_IO_BUF:		DS	128
 SPLIT_LINE_TEMP:	DS	1024	; 1024-byte scratch line for line splits
 ; 16-bit byte length of line in ACTIVE_LINE_BUF
 ACTIVE_LINE_LEN:	DW	0
@@ -4253,6 +4251,9 @@ INPUT_FILENAME_BUF	EQU	LINE_STORAGE + 4660	; 32 bytes
 ; Common RAM BDOS DMA buffer (128B) and FCB (36B) for Far RAM plugins
 FAR_BDOS_DMA		EQU	LINE_STORAGE + 4800
 FAR_BDOS_FCB		EQU	LINE_STORAGE + 4928
+
+; 128-byte scratch buffer for physical Far RAM transfers
+FAR_IO_BUF		EQU	LINE_STORAGE + 4964
 
 ; 256-byte scratch line for local block/directory operations
 ; Overlaid on second 256-byte page of SPLIT_LINE_TEMP (+256..511)

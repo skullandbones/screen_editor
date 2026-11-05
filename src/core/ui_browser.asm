@@ -6415,6 +6415,7 @@ ITDN_HAVE_INDEX:
 	LD DE,STR_TAB_EDIT_HINT
 	CALL DRAW_TAB_MODE_HINT
 	CALL DRAW_HL_ON
+	CALL DRAW_HL_FOOTER
 
 DIR_NAV_LOOP:
 	CALL GET_KEY
@@ -6435,15 +6436,33 @@ DIR_NAV_LOOP:
 
 DNL_CHK_TAB:
 	CP KEY_TAB
-	JR NZ,DNL_CHK_ENTER
+	JR NZ,DNL_CHK_ACTIONS
 	; Tab pressed in highlight mode -> erase highlight and return to box
 	CALL DRAW_HL_OFF
 	LD DE,STR_TAB_SELECT_HINT
 	CALL DRAW_TAB_MODE_HINT
+	CALL RESTORE_TEXTBOX_FOOTER
 	LD A,(INPUT_CURSOR_POS)
 	CALL LOCATE_INPUT_BOX_OFFSET_A
 	CALL TERM_SHOW_CURSOR
 	JP INPUT_CHAR_LOOP
+
+DNL_CHK_ACTIONS:
+	; In-browser action keys ('d'/'D'/Del, 'r'/'R', 'c'/'C', 'n'/'N')
+	CP KEY_DEL
+	JP Z,DNL_DO_DELETE
+
+	LD B,A
+	OR 20H				; Convert uppercase to lowercase
+	CP 'd'
+	JP Z,DNL_DO_DELETE
+	CP 'r'
+	JP Z,DNL_DO_RENAME
+	CP 'c'
+	JP Z,DNL_DO_COPY
+	CP 'n'
+	JP Z,DNL_DO_NEWDIR
+	LD A,B				; Restore original A
 
 DNL_CHK_ENTER:
 	CP KEY_ENTER
@@ -6474,7 +6493,7 @@ DNL_GOT_ESC_BYTE:
 	JR Z,DNL_CSI
 	CP 'O'
 	JR Z,DNL_SS3
-	JR DIR_NAV_LOOP
+	JP DIR_NAV_LOOP
 
 DNL_CSI:
 	CALL GET_KEY
@@ -6486,6 +6505,8 @@ DNL_CSI:
 	JP Z,DNL_MOVE_RIGHT
 	CP 'D'
 	JP Z,DNL_MOVE_LEFT
+	CP '3'				; Delete key (ESC [ 3 ~)
+	JR Z,DNL_CSI_DEL
 	CP '5'
 	JR Z,DNL_CSI_PGUP
 	CP '6'
@@ -6497,6 +6518,12 @@ DNL_CSI:
 DNL_DRAIN_CSI:
 	CALL DRAIN_CSI_TAIL
 	JP DIR_NAV_LOOP
+
+DNL_CSI_DEL:
+	CALL GET_KEY			; Consume trailing '~'
+	CP '~'
+	JP Z,DNL_DO_DELETE
+	JR DNL_DRAIN_CSI
 
 DNL_CSI_PGUP:
 	CALL GET_KEY
@@ -6578,6 +6605,130 @@ DNL_UPDATE_INDEX:
 	LD (DIR_HL_INDEX),A
 	CALL DRAW_HL_ON
 	JP DIR_NAV_LOOP
+
+;------------------------------------------------------------------------------
+; CLASSIFY_HL_ENTRY: Classify highlighted directory entry
+;
+; Purpose:
+;   Inspects LOAD_LINE_TEMP formatted entry.
+;   Rejects parent directory ("../") by returning Carry = 1.
+;   Identifies subdirectories (ending in '/') with Z = 1, Carry = 0.
+;   Identifies regular files with Z = 0, Carry = 0.
+;
+; Outputs:
+;   Carry = 1: Invalid / protected entry ("../").
+;   Carry = 0, Z = 1: Subdirectory (ends in '/').
+;   Carry = 0, Z = 0: Regular file.
+;
+; Preserves / Modifies:
+;   Clobbers AF, HL.
+;------------------------------------------------------------------------------
+CLASSIFY_HL_ENTRY:
+	LD HL,LOAD_LINE_TEMP
+	LD A,(HL)
+	CP '.'
+	SCF
+	RET Z				; Starts with '.' -> reject ("../")
+CHE_LOOP:
+	LD A,(HL)
+	OR A
+	JR Z,CHE_FOUND_END
+	INC HL
+	JR CHE_LOOP
+CHE_FOUND_END:
+	DEC HL
+	LD A,(HL)
+	CP '/'
+	RET				; If '/', Z=1, CY=0; else Z=0, CY=0
+
+DNL_DO_DELETE:
+	CALL CLASSIFY_HL_ENTRY
+	JP C,DIR_NAV_LOOP		; Protected "../" -> ignore
+	JR Z,DNL_DEL_DIR		; Subdirectory
+	; Regular file delete: (Phase 1 placeholder, Phase 2 modal hook)
+	JP DIR_NAV_LOOP
+DNL_DEL_DIR:
+	; Subdirectory delete: permitted only on FAT volumes
+	LD A,(CURRENT_DIR_IS_FAT)
+	OR A
+	JP Z,DIR_NAV_LOOP		; Flat CP/M drive -> ignore
+	; (Phase 1 placeholder, Phase 2 modal hook)
+	JP DIR_NAV_LOOP
+
+DNL_DO_RENAME:
+	CALL CLASSIFY_HL_ENTRY
+	JP C,DIR_NAV_LOOP		; Protected "../" -> ignore
+	JR Z,DNL_REN_DIR		; Subdirectory
+	; Regular file rename: (Phase 1 placeholder, Phase 2 modal hook)
+	JP DIR_NAV_LOOP
+DNL_REN_DIR:
+	LD A,(CURRENT_DIR_IS_FAT)
+	OR A
+	JP Z,DIR_NAV_LOOP		; Flat CP/M drive -> ignore
+	; (Phase 1 placeholder, Phase 2 modal hook)
+	JP DIR_NAV_LOOP
+
+DNL_DO_COPY:
+	CALL CLASSIFY_HL_ENTRY
+	JP C,DIR_NAV_LOOP		; Protected "../" -> ignore
+	JP Z,DIR_NAV_LOOP		; Directory copy strictly prohibited!
+	; Regular file copy: (Phase 1 placeholder, Phase 2 modal hook)
+	JP DIR_NAV_LOOP
+
+DNL_DO_NEWDIR:
+	; Directory creation strictly prohibited on standard flat CP/M drives
+	LD A,(CURRENT_DIR_IS_FAT)
+	OR A
+	JP Z,DIR_NAV_LOOP		; Flat CP/M drive -> silent no-op
+	; (Phase 1 placeholder, Phase 2 modal hook)
+	JP DIR_NAV_LOOP
+
+DRAW_HL_FOOTER:
+	PUSH AF
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	LD A,(UI_CUR_ROW)
+	DEC A
+	LD H,A
+	LD L,1
+	CALL LOCATE_RC
+	CALL PRINT_DIR_PREFIX
+	LD DE,STR_HL_FOOTER_PFX
+	CALL PRINT_STR
+	LD A,(DIR_PAGE_COUNT)
+	CP 2
+	JR NC,DHF_MULTI
+	LD DE,STR_HL_FOOTER_SFX_SINGLE
+	JR DHF_PRINT
+DHF_MULTI:
+	LD DE,STR_HL_FOOTER_SFX_MULTI
+DHF_PRINT:
+	CALL PRINT_STR
+	POP HL
+	POP DE
+	POP BC
+	POP AF
+	RET
+
+RESTORE_TEXTBOX_FOOTER:
+	PUSH AF
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	LD A,(UI_CUR_ROW)
+	DEC A
+	LD H,A
+	LD L,1
+	CALL LOCATE_RC
+	CALL PRINT_DIR_PREFIX
+	LD DE,STR_ESC_CANCEL_TXT
+	CALL PRINT_STR
+	POP HL
+	POP DE
+	POP BC
+	POP AF
+	RET
 
 DRAW_TAB_MODE_HINT:
 	PUSH DE
