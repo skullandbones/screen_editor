@@ -10,7 +10,7 @@ Verifies:
   4. Presses Tab to enter highlight mode on DEL01.TXT.
   5. Presses 'd' to open 50x7 Tier 2 Archetype B Delete File Confirmation:
      - Verifies 'Delete File' title and 'Delete file: DEL01.TXT?'.
-     - Verifies '[Y]es             [N]o (Cancel)'.
+     - Verifies '[Y]es      [N]o      [ESC]=Cancel'.
   6. Tests cancellation ('n'):
      - Verifies modal dismissal and clean screen restore with DEL01.TXT present.
   7. Tests confirmed deletion ('y'):
@@ -164,6 +164,14 @@ def verify_modal_50x7_alignment(grid, expected_title):
         return False, (f"Expected title '{expected_title}' not in row "
                        f"{top_row + 1}")
 
+    # Canonical Archetype B decision footer: [Y]es      [N]o      [ESC]=Cancel
+    action_row = grid[top_row + 5]
+    if "[Y]es" not in action_row or "[N]o" not in action_row or \
+       "[ESC]=Cancel" not in action_row:
+        return False, (f"Row {top_row + 5}: missing canonical Archetype B "
+                       f"options '[Y]es [N]o [ESC]=Cancel': "
+                       f"{repr(action_row)}")
+
     for r in range(top_row, bot_row + 1):
         line = grid[r]
         expected_border = "+" if r in (top_row, top_row + 2, bot_row) else "|"
@@ -316,8 +324,9 @@ def run_test():
         print("[*] Step 5: Pressing 'd' to trigger Delete File modal dialog...",
               flush=True)
         time.sleep(0.4)
+        drain_all(master, 0.2)
         os.write(master, b"d")
-        out_modal = read_until(master, b"[N]o (Cancel)", timeout=5.0)
+        out_modal = read_until(master, b"[Y]es", timeout=5.0)
         # Drain remaining terminal bytes for full modal frame render
         time.sleep(0.3)
         out_modal += drain_all(master, quiet_time=0.2)
@@ -326,7 +335,8 @@ def run_test():
             print(f"[-] Step 5: Delete modal failed. Buffer: {buf_str}",
                   flush=True)
             return False
-        if b"[Y]es" not in out_modal or b"[N]o (Cancel)" not in out_modal:
+        if b"[Y]es" not in out_modal or b"[N]o" not in out_modal or \
+           b"[ESC]=Cancel" not in out_modal:
             buf_str = repr(out_modal[-300:])
             print(f"[-] Step 5: Modal decision keys missing. Buffer: {buf_str}",
                   flush=True)
@@ -358,8 +368,9 @@ def run_test():
         print("[*] Step 7: Pressing 'd' and confirming deletion with 'y'...",
               flush=True)
         time.sleep(0.4)
+        drain_all(master, 0.2)
         os.write(master, b"d")
-        read_until(master, b"[N]o (Cancel)", timeout=5.0)
+        read_until(master, b"[Y]es", timeout=5.0)
         time.sleep(0.4)
         os.write(master, b"y")
         out_del1 = read_until(master, b"DEL02.TXT", timeout=10.0)
@@ -374,8 +385,11 @@ def run_test():
         print("[*] Step 8: Pressing dedicated Delete key on DEL02.TXT...",
               flush=True)
         time.sleep(0.4)
+        drain_all(master, 0.2)
         os.write(master, b"\x1b[3~")
-        out_del_key = read_until(master, b"[N]o (Cancel)", timeout=5.0)
+        out_del_key = read_until(master, b"[Y]es", timeout=5.0)
+        time.sleep(0.3)
+        out_del_key += drain_all(master, quiet_time=0.2)
         if b"DEL02.TXT?" not in out_del_key:
             buf_str = repr(out_del_key[-300:])
             print(f"[-] Step 8: Delete key failed. Buffer: {buf_str}",
@@ -397,8 +411,9 @@ def run_test():
         print("[*] Step 9: Deleting final remaining file (DEL03.TXT)...",
               flush=True)
         time.sleep(0.4)
+        drain_all(master, 0.2)
         os.write(master, b"d")
-        read_until(master, b"[N]o (Cancel)", timeout=5.0)
+        read_until(master, b"[Y]es", timeout=5.0)
         time.sleep(0.4)
         os.write(master, b"y")
         out_del3 = read_until(master, b"OPEN FILE", timeout=10.0)

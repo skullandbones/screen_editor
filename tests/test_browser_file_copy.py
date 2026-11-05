@@ -293,8 +293,11 @@ def run_test():
         os.write(master, b"\x08" * 9)
         time.sleep(0.2)
         os.write(master, b"EXIST.BAK\r")
-        out_coll = read_until(master, b"[N]o (Cancel)", timeout=5.0)
-        if b"Overwrite File" not in out_coll or b"[Y]es" not in out_coll:
+        out_coll = read_until(master, b"[Y]es", timeout=5.0)
+        time.sleep(0.3)
+        out_coll += drain_all(master, quiet_time=0.2)
+        if b"Overwrite File" not in out_coll or b"[Y]es" not in out_coll or \
+           b"[N]o" not in out_coll or b"[ESC]=Cancel" not in out_coll:
             buf_str = repr(out_coll[-300:])
             print(f"[-] Step 8: Overwrite modal missing. Buffer: {buf_str}",
                   flush=True)
@@ -325,7 +328,7 @@ def run_test():
         os.write(master, b"\x08" * 9)
         time.sleep(0.2)
         os.write(master, b"EXIST.BAK\r")
-        read_until(master, b"[N]o (Cancel)", timeout=5.0)
+        read_until(master, b"[Y]es", timeout=5.0)
         time.sleep(0.3)
         os.write(master, b"y")
         out_ow_ok = read_until(master, b"EXIST.BAK", timeout=10.0)
