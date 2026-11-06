@@ -326,7 +326,7 @@ int modal_prompt_text(const char *title, const char *prompt,
             cursor_pos = 0;
         } else if (k == KEY_END || k == KEY_CTRL_E) {
             cursor_pos = cur_len;
-        } else if (k == KEY_BACKSPACE || k == 8 || k == 127) {
+        } else if (k == KEY_BACKSPACE || k == 8) {
             if (cursor_pos > 0) {
                 memmove(buffer + cursor_pos - 1, buffer + cursor_pos,
                         cur_len - cursor_pos + 1);
@@ -467,7 +467,7 @@ int modal_prompt_input_50x7(const char *title, const char *desc,
             cursor_pos = 0;
         } else if (k == KEY_END || k == KEY_CTRL_E) {
             cursor_pos = cur_len;
-        } else if (k == KEY_BACKSPACE || k == 8 || k == 127) {
+        } else if (k == KEY_BACKSPACE || k == 8) {
             if (cursor_pos > 0) {
                 memmove(buffer + cursor_pos - 1, buffer + cursor_pos,
                         cur_len - cursor_pos + 1);
@@ -541,7 +541,7 @@ int modal_goto_line(char *buffer, size_t max_len)
             hal_console_hide_cursor();
             g_need_screen_render = 1;
             return MODAL_RES_CANCEL;
-        } else if (k == KEY_BACKSPACE || k == 8 || k == 127) {
+        } else if (k == KEY_BACKSPACE || k == 8) {
             if (len > 0) {
                 len--;
                 buffer[len] = '\0';

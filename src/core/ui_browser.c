@@ -1636,7 +1636,7 @@ static int ui_browser_workspace(int mode, char *selected_filename,
                 draw_hl_cell(1);
                 apply_hl_to_box();
             }
-        } else if (k == KEY_BACKSPACE || k == '\b' || k == 8 || k == 127) {
+        } else if (k == KEY_BACKSPACE || k == '\b' || k == 8) {
             if (s_cursor_pos > 0) {
                 s_cursor_pos--;
                 strcpy(&s_in_buf[s_cursor_pos], &s_in_buf[s_cursor_pos + 1]);
