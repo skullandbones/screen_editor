@@ -598,7 +598,40 @@ class Editor:
 
     def _browser_rename(self, current_dir: str, entry: str) -> Optional[str]:
         """Rename highlighted file or directory in browser."""
-        return None
+        if not entry or entry == "../":
+            return None
+        is_dir = entry.endswith("/")
+        orig_name = entry.rstrip("/") if is_dir else entry
+        new_name = self.modal.show_input_rename(entry, is_dir=is_dir)
+        if not new_name:
+            return None
+        new_name = new_name.strip().rstrip("/")
+        if not new_name or new_name == orig_name:
+            return None
+        old_path = os.path.join(current_dir, orig_name)
+        new_path = os.path.join(current_dir, new_name)
+        if os.path.exists(new_path):
+            if is_dir:
+                ans = self.modal.show_confirm(
+                    title="Overwrite Directory",
+                    desc="Existing contents will be replaced.",
+                    query="Directory already exists. Overwrite?",
+                )
+            else:
+                ans = self.modal.show_overwrite_dialog()
+            if ans != "y":
+                return None
+        try:
+            os.rename(old_path, new_path)
+        except OSError:
+            alert_title = (
+                "Directory Rename Failed" if is_dir else "File Rename Failed"
+            )
+            self.modal.show_alert_50x7(
+                alert_title, "Target exists, read-only, or access denied."
+            )
+            return None
+        return (new_name + "/") if is_dir else new_name
 
     def _browser_copy(self, current_dir: str, entry: str) -> Optional[str]:
         """Copy highlighted regular file in browser."""

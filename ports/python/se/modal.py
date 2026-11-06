@@ -300,6 +300,29 @@ class ModalDialog:
                     buf.insert(cursor_idx, k)
                     cursor_idx += 1
 
+    def show_input_rename(
+        self, target_name: str, is_dir: bool = False
+    ) -> Optional[str]:
+        """
+        Display canonical 50x7 Archetype C Rename File / Rename Directory
+        modal dialog with in-place editing of the existing name.
+        """
+        orig_name = target_name.rstrip("/") if is_dir else target_name
+        if is_dir:
+            title = "Rename Directory"
+            desc = f"Enter new name for directory '{orig_name}'"
+        else:
+            title = "Rename File"
+            desc = f"Enter new filename for '{orig_name}'"
+        return self.show_input(
+            title=title,
+            desc=desc,
+            label="New name:",
+            initial_text=orig_name,
+            max_len=28,
+            options_text="[Enter]=Rename                [ESC]=Cancel",
+        )
+
     def show_find_dialog(
         self,
         initial_text: str = "",
