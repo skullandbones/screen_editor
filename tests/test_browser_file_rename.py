@@ -109,6 +109,49 @@ def read_until(master_fd, match_bytes, timeout=15.0):
     return buf
 
 
+def validate_modal_filename_editing(master_fd, initial_text, target_text):
+    """
+    Validate Backspace, Delete, Left, Right, Home, and End keys inside
+    the Archetype C Rename File modal, transforming initial_text into
+    target_text before pressing Enter.
+    """
+    init_len = len(initial_text)
+    if init_len > 0:
+        # 1. Left arrow + Delete removes last character
+        os.write(master_fd, b"\x1b[D\x1b[3~")
+        time.sleep(0.1)
+        if init_len > 1:
+            # 2. Home + Delete removes first character
+            os.write(master_fd, b"\x1b[H\x1b[3~")
+            time.sleep(0.1)
+        if init_len > 2:
+            # 3. End + Backspace removes remaining characters
+            os.write(master_fd, b"\x1b[F" + (b"\x08" * (init_len - 2)))
+            time.sleep(0.1)
+
+    prefix = target_text[:2]
+    suffix = target_text[2:]
+    seeded = f"X{prefix}Y{suffix}Z".encode("ascii")
+    os.write(master_fd, seeded)
+    time.sleep(0.1)
+
+    # Backspace removes trailing 'Z'
+    os.write(master_fd, b"\x08")
+    time.sleep(0.1)
+
+    # Home jumps to index 0; Delete removes leading 'X'
+    os.write(master_fd, b"\x1b[H\x1b[3~")
+    time.sleep(0.1)
+
+    # Right arrow twice moves past prefix; Delete removes middle 'Y'
+    os.write(master_fd, b"\x1b[C\x1b[C\x1b[3~")
+    time.sleep(0.1)
+
+    # End jumps to end; type 'Q', Left arrow onto 'Q', Delete removes 'Q'
+    os.write(master_fd, b"\x1b[FQ\x1b[D\x1b[3~\r")
+    time.sleep(0.2)
+
+
 def run_test():
     start_time = time.time()
     emu_bin, rom, img, se_bin, cpmcp, cpmrm, cpmls = find_paths()
@@ -262,16 +305,13 @@ def run_test():
         print("[+] Step 6: ESC cancellation and clean screen restore verified.",
               flush=True)
 
-        # Step 7: Rename REN01.TXT -> REN99.TXT
+        # Step 7: Rename REN01.TXT -> REN99.TXT (validating modal editing keys)
         print("[*] Step 7: Renaming REN01.TXT to REN99.TXT...", flush=True)
         time.sleep(0.3)
         os.write(master, b"r")
         read_until(master, b"[ESC]=Cancel", timeout=5.0)
         time.sleep(0.3)
-        # Backspace 9 times to erase 'REN01.TXT'
-        os.write(master, b"\x08" * 9)
-        time.sleep(0.2)
-        os.write(master, b"REN99.TXT\r")
+        validate_modal_filename_editing(master, "REN01.TXT", "REN99.TXT")
         out_ren = read_until(master, b"REN99.TXT", timeout=10.0)
         if b"REN99.TXT" not in out_ren:
             buf_str = repr(out_ren[-300:])

@@ -108,6 +108,52 @@ def wait_pid_with_timeout(pid, timeout_sec=3.0):
     return -1
 
 
+def validate_modal_filename_editing(master, initial_text, target_text):
+    """
+    Validate Backspace, Delete, Left, Right, Home, and End keys inside
+    an Archetype C filename/directory input modal, transforming initial_text
+    into target_text before pressing Enter.
+    """
+    init_len = len(initial_text)
+    if init_len > 0:
+        # 1. Left arrow + Delete removes last character
+        os.write(master, b"\x1b[D\x1b[3~")
+        time.sleep(0.05)
+        if init_len > 1:
+            # 2. Home + Delete removes first character
+            os.write(master, b"\x1b[H\x1b[3~")
+            time.sleep(0.05)
+        if init_len > 2:
+            # 3. End + Backspace removes remaining characters
+            os.write(master, b"\x1b[F" + (b"\x08" * (init_len - 2)))
+            time.sleep(0.05)
+
+    # Field is now empty. Construct target_text with embedded extra chars
+    # 'X' (at start), 'Y' (after 2nd char), and 'Z' (at end), then remove
+    # them using Backspace, Home, Delete, Right, End, and Left:
+    prefix = target_text[:2]
+    suffix = target_text[2:]
+    seeded = f"X{prefix}Y{suffix}Z".encode("ascii")
+    os.write(master, seeded)
+    time.sleep(0.05)
+
+    # Backspace removes trailing 'Z'
+    os.write(master, b"\x08")
+    time.sleep(0.05)
+
+    # Home jumps to index 0; Delete removes leading 'X'
+    os.write(master, b"\x1b[H\x1b[3~")
+    time.sleep(0.05)
+
+    # Right arrow twice moves past prefix; Delete removes middle 'Y'
+    os.write(master, b"\x1b[C\x1b[C\x1b[3~")
+    time.sleep(0.05)
+
+    # End jumps to end; type 'Q', Left arrow onto 'Q', Delete removes 'Q'
+    os.write(master, b"\x1b[FQ\x1b[D\x1b[3~\r")
+    time.sleep(0.1)
+
+
 def test_browser_management():
     print(f"[*] Testing in-browser file management on {TARGET_BIN}...")
     temp_dir = tempfile.mkdtemp(prefix="se_mgmt_test_")
@@ -184,13 +230,13 @@ def test_browser_management():
             out_prot = read_all_available(master, 0.2)
             assert b"Copy File" not in out_prot, "Copy triggered on ../"
 
-            # Step 5: Directory creation via 'N'
+            # Step 5: Directory creation via 'N' (with modal editing check)
             print("    [*] Step 5: Create directory 'SUBDIR' ('N')...")
             os.write(master, b"N")
             out_mkdir = read_until(master, b"Create Directory", 3.0)
             assert b"Create Directory" in out_mkdir, "Missing Create Dir modal"
             assert b"Directory: [" in out_mkdir, "Missing Directory input box"
-            os.write(master, b"SUBDIR\r")
+            validate_modal_filename_editing(master, "", "SUBDIR")
             time.sleep(0.3)
             read_all_available(master, 0.3)
             assert os.path.isdir(os.path.join(temp_dir, "SUBDIR")), (
@@ -204,7 +250,7 @@ def test_browser_management():
             out_cdir = read_all_available(master, 0.2)
             assert b"Copy File" not in out_cdir, "Copy modal fired on dir!"
 
-            # Step 7: File copy ('C' on ALPHA.TXT)
+            # Step 7: File copy ('C' on ALPHA.TXT, with modal editing check)
             print("    [*] Step 7: File copy on ALPHA.TXT ('C')...")
             # Highlight was on SUBDIR/ (index 1); move right once to ALPHA.TXT
             os.write(master, b"\x1b[C")
@@ -215,8 +261,7 @@ def test_browser_management():
             out_cp = read_until(master, b"Copy File", 3.0)
             assert b"Copy File" in out_cp, "Missing Copy File modal"
             assert b"Copy to:  [" in out_cp, "Missing Copy to prompt"
-            # Enter confirms default destination ALPHA.BAK
-            os.write(master, b"\r")
+            validate_modal_filename_editing(master, "ALPHA.BAK", "ALPHA.BAK")
             time.sleep(0.3)
             read_all_available(master, 0.3)
             bak_path = os.path.join(temp_dir, "ALPHA.BAK")
@@ -224,13 +269,12 @@ def test_browser_management():
             with open(bak_path) as f:
                 assert f.read() == "Alpha contents\n", "Corrupt copied contents"
 
-            # Step 8: File rename ('R' on ALPHA.BAK -> GAMMA.TXT)
+            # Step 8: File rename ('R' on ALPHA.BAK -> GAMMA.TXT, modal edit)
             print("    [*] Step 8: Rename ALPHA.BAK to GAMMA.TXT ('R')...")
             os.write(master, b"R")
             out_ren = read_until(master, b"Rename File", 3.0)
             assert b"Rename File" in out_ren, "Missing Rename File modal"
-            # In-place edit: erase 9 chars ('ALPHA.BAK') and type 'GAMMA.TXT'
-            os.write(master, b"\x08" * 9 + b"GAMMA.TXT\r")
+            validate_modal_filename_editing(master, "ALPHA.BAK", "GAMMA.TXT")
             time.sleep(0.3)
             read_all_available(master, 0.3)
             gamma_path = os.path.join(temp_dir, "GAMMA.TXT")

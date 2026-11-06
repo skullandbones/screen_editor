@@ -3257,21 +3257,32 @@ class TestEditor(unittest.TestCase):
                 # 7. 'D' on 'GAMMA.TXT' -> Confirm 'y' (delete GAMMA.TXT)
                 # 8. Left -> highlight 'SUBDIR/', 'D' -> Confirm 'y'
                 # 9. ESC -> exit browser
+                def modal_edit_seq(initial_text: str, target_text: str):
+                    seq = []
+                    n = len(initial_text)
+                    if n > 0:
+                        seq.extend([KEY_LEFT, KEY_DELETE])
+                        if n > 1:
+                            seq.extend([KEY_HOME, KEY_DELETE])
+                        if n > 2:
+                            seq.append(KEY_END)
+                            seq.extend([KEY_BACKSPACE] * (n - 2))
+                    seeded = f"X{target_text[:2]}Y{target_text[2:]}Z"
+                    seq.extend(list(seeded))
+                    seq.append(KEY_BACKSPACE)
+                    seq.extend([KEY_HOME, KEY_DELETE])
+                    seq.extend([KEY_RIGHT, KEY_RIGHT, KEY_DELETE])
+                    seq.extend([KEY_END, "Q", KEY_LEFT, KEY_DELETE, KEY_ENTER])
+                    return seq
+
                 keys = (
                     [KEY_TAB, "D", "R", "C", "N"]
-                    + list("SUBDIR")
+                    + modal_edit_seq("", "SUBDIR")
+                    + ["C", KEY_RIGHT, "C"]
+                    + modal_edit_seq("ALPHA.BAK", "ALPHA.BAK")
+                    + ["R"]
+                    + modal_edit_seq("ALPHA.BAK", "GAMMA.TXT")
                     + [
-                        KEY_ENTER,
-                        "C",
-                        KEY_RIGHT,
-                        "C",
-                        KEY_ENTER,
-                        "R",
-                    ]
-                    + [KEY_BACKSPACE] * 9
-                    + list("GAMMA.TXT")
-                    + [
-                        KEY_ENTER,
                         "D",
                         "y",
                         KEY_LEFT,
