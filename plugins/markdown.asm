@@ -2840,6 +2840,9 @@ MRHB_CHAR_LOOP:
 ; SAVE_FILENAME_BUF format: null-terminated default save name, e.g. "README.TXT"
 ;------------------------------------------------------------------------------
 INIT_DOCUMENT_FILENAME:
+	CALL	CHECK_DOC_IS_FAT
+	JP	NZ,IDFN_FAT_DOC
+
 	LD	HL,(HOST_API_PTR)
 	LD	DE,89			; Offset +89: WORK_FCB pointer
 	ADD	HL,DE
@@ -3003,6 +3006,149 @@ IDFN_SAVE_NAME_END:
 	CALL	STRCPY_FAST
 
 IDFN_SAVE_APPEND_EXT:
+	LD	DE,STR_DEFAULT_SAVE_EXT	; ".TXT"
+	CALL	STRCPY_FAST
+	XOR	A
+	LD	(HL),A
+	RET
+
+IDFN_FAT_DOC:
+	; Document is from FAT volume
+	; 1. Format CURRENT_MD_NAME (14 chars), e.g. "U2:TESTA.MD#  "
+	LD	HL,CURRENT_MD_NAME
+	LD	C,0			; Character count
+
+	; Emit 'U'
+	LD	A,'U'
+	LD	(HL),A
+	INC	HL
+	INC	C
+
+	; Emit unit digit if not 0xFF
+	CALL	GET_FAT_DOC_UNIT	; A = unit (0..7, or 0xFF)
+	CP	0FFH
+	JR	Z,IDFN_FD_COLON
+	ADD	A,'0'
+	LD	(HL),A
+	INC	HL
+	INC	C
+
+IDFN_FD_COLON:
+	LD	A,':'
+	LD	(HL),A
+	INC	HL
+	INC	C
+
+	; Find filename start in FAT_EXPORT_PATH
+	CALL	GET_FAT_DOC_PATH	; DE = path (e.g. "/TESTA.MD")
+	; Scan forward to find start of basename (after last '/')
+	PUSH	DE
+IDFN_FD_FIND_NAME:
+	LD	A,(DE)
+	OR	A
+	JR	Z,IDFN_FD_FOUND_NAME
+	CP	'/'
+	JR	NZ,IDFN_FD_NEXT_CH
+	; Found slash: next char is start of name
+	POP	AF			; Discard old saved
+	INC	DE
+	PUSH	DE
+	JR	IDFN_FD_FIND_NAME
+IDFN_FD_NEXT_CH:
+	INC	DE
+	JR	IDFN_FD_FIND_NAME
+
+IDFN_FD_FOUND_NAME:
+	POP	DE			; DE = pointer to basename
+	PUSH	DE			; Save pointer for SAVE_FILENAME_BUF
+
+	; Copy basename up to 13 chars (reserving 1 char for '#')
+IDFN_FD_NAME_LOOP:
+	LD	A,(DE)
+	OR	A
+	JR	Z,IDFN_FD_NAME_END
+	CP	' '
+	JR	Z,IDFN_FD_NAME_END
+	LD	A,C
+	CP	13			; Reserve 1 char for '#'
+	JR	NC,IDFN_FD_NAME_END
+	LD	A,(DE)
+	LD	(HL),A
+	INC	HL
+	INC	DE
+	INC	C
+	JR	IDFN_FD_NAME_LOOP
+
+IDFN_FD_NAME_END:
+	; Emit '#' rendered marker
+	LD	A,'#'
+	LD	(HL),A
+	INC	HL
+	INC	C
+
+	; Pad remaining space up to 14 characters
+IDFN_FD_PAD_LOOP:
+	LD	A,C
+	CP	14
+	JR	NC,IDFN_FD_PAD_DONE
+	LD	A,' '
+	LD	(HL),A
+	INC	HL
+	INC	C
+	JR	IDFN_FD_PAD_LOOP
+
+IDFN_FD_PAD_DONE:
+	XOR	A
+	LD	(HL),A			; Null terminate CURRENT_MD_NAME
+
+	; 2. Format default SAVE_FILENAME_BUF (<U<n>:><BASE>.TXT)
+	POP	DE			; DE = basename pointer
+	LD	HL,SAVE_FILENAME_BUF
+
+	; Emit 'U'
+	LD	A,'U'
+	LD	(HL),A
+	INC	HL
+
+	; Emit unit digit if not 0xFF
+	CALL	GET_FAT_DOC_UNIT
+	CP	0FFH
+	JR	Z,IDFN_FD_SAVE_COLON
+	ADD	A,'0'
+	LD	(HL),A
+	INC	HL
+
+IDFN_FD_SAVE_COLON:
+	LD	A,':'
+	LD	(HL),A
+	INC	HL
+
+	; Copy basename up to '.' or end
+	LD	B,8			; Max 8 chars of base name
+	LD	C,0			; Chars copied
+IDFN_FD_BASE_LOOP:
+	LD	A,(DE)
+	OR	A
+	JR	Z,IDFN_FD_BASE_END
+	CP	'.'
+	JR	Z,IDFN_FD_BASE_END
+	CP	' '
+	JR	Z,IDFN_FD_BASE_END
+	LD	(HL),A
+	INC	HL
+	INC	DE
+	INC	C
+	DJNZ	IDFN_FD_BASE_LOOP
+
+IDFN_FD_BASE_END:
+	LD	A,C
+	OR	A
+	JR	NZ,IDFN_FD_SAVE_EXT
+	; If empty, use "OUTPUT"
+	LD	DE,STR_DEFAULT_SAVE_BASE
+	CALL	STRCPY_FAST
+
+IDFN_FD_SAVE_EXT:
 	LD	DE,STR_DEFAULT_SAVE_EXT	; ".TXT"
 	CALL	STRCPY_FAST
 	XOR	A

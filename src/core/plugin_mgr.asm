@@ -1221,6 +1221,16 @@ EXEC_PLUGIN_SLOT_ACTION:
 	LD (HOST_API_ROWS),A
 	LD A,(PLUGIN_MGR_SLOT)
 	LD (HOST_API_MGR_SLOT),A
+
+	; Synchronize active document FAT export context
+	LD A,(DOC_IS_FAT)
+	LD (FAT_EXPORT_IS_FAT),A
+	LD A,(FAT_DOC_UNIT)
+	LD (FAT_EXPORT_UNIT),A
+	LD HL,FAT_DOC_PATH
+	LD DE,FAT_EXPORT_PATH
+	LD BC,128
+	LDIR
 	LD A,(PLUGIN_CUR_SLOT)
 	LD B,A
 	CALL GET_REGISTRY_ENTRY_PTR
@@ -2134,6 +2144,12 @@ VFS_EXEC_REQUEST:
 	LD B,A
 	CALL GET_REGISTRY_ENTRY_PTR
 
+	; Preserve caller plugin execution context
+	LD A,(PLUGIN_FAR_BANK)
+	PUSH AF
+	LD A,(PLUGIN_IS_FAR_EXEC)
+	PUSH AF
+
 	; HL = registry entry pointer
 	; Read FAR_BANK at HL+24
 	LD BC,24
@@ -2163,10 +2179,17 @@ VFS_EXEC_REQUEST:
 	EI
 	ENDIF
 
+	; Restore caller plugin execution context
 	PUSH AF
-	XOR A
+	POP DE				; DE = return AF
+	POP BC				; B = saved PLUGIN_IS_FAR_EXEC
+	LD A,B
 	LD (PLUGIN_IS_FAR_EXEC),A
-	POP AF
+	POP BC				; B = saved PLUGIN_FAR_BANK
+	LD A,B
+	LD (PLUGIN_FAR_BANK),A
+	PUSH DE
+	POP AF				; Restore return AF and Carry flag
 
 	; A now contains VFS return code, CY set on error
 	POP IY

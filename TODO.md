@@ -58,11 +58,11 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (32 Bugs Resolved;
+- **Status**: Active / 0 Open (33 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13, 2.1.14, 2.1.16, 2.1.17, 2.1.18, 2.1.19, 2.1.21, 2.1.22,
   2.1.23, 2.1.24, 2.1.25, 2.1.26, 2.1.27, 2.1.28, 2.1.29, 2.1.30, 2.1.31,
-  2.1.32 Fixed).
+  2.1.32, 2.1.33 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -531,6 +531,29 @@ have been resolved and archived.
       `DOC_IS_FAT` is removed and `FAT_EXPORT_IS_FAT` is cleared instead.
       Validated via `tests/test_markdown_fat_save.py` (verifying status bar
       restores `README.MD` without `U2:`) and `tests/test_markdown_plugin.py`.
+
+  - [x] **Bug 2.1.33: System Hang When Saving Rendered Markdown to SD Card
+    (FAT) [RESOLVED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1; `TODO.md` Bug 2.1.32.
+    - *Issue*: A regression causes `SE.COM` to hang/freeze when saving rendered
+      markdown output from the Markdown plugin to an SD card (FAT volume, e.g.
+      `U2:`). The system stops responding and requires a hard machine reset.
+    - *Resolution*: In `src/core/plugin_mgr.asm` (`VFS_EXEC_REQUEST`),
+      nested VFS operations (such as `COLLECT_FAT_DIR_ENTRIES` triggered during
+      save file navigation) clobbered `PLUGIN_FAR_BANK` and `PLUGIN_IS_FAR_EXEC`
+      with the VFS driver bank (Bank 2). When the Save dialog completed,
+      `TRAMP_FAR_CALL` resumed execution into Bank 2 instead of `MARKDOWN.PRL`
+      (Bank 1), causing a CPU crash/hang. Preserved `PLUGIN_FAR_BANK` and
+      `PLUGIN_IS_FAR_EXEC` on stack across `VFS_EXEC_REQUEST`. In
+      `plugins/fat/source/diskio.c`, added unit probe fallback (units 2..7)
+      when probing physical RomWBW media. In `src/core/plugin_mgr.asm` and
+      `plugins/markdown.asm`, synchronized active document FAT metadata to
+      prefill `U<n>:<name>.TXT` in Save dialog for files opened directly from
+      SD card (Scenario A). In `src/core/plugin_tramp.asm`, aligned
+      `LOCAL_STACK` size to 96 bytes to preserve CP/M CCP memory
+      (`BSS_END <= 0xD000`, 82B page margin). Validated 100% across all 17 steps
+      in `tests/test_markdown_fat_save.py`, `tests/test_fatfs_slot.py`, and
+      `tests/test_markdown_plugin.py`.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
