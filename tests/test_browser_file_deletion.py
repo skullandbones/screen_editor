@@ -56,6 +56,7 @@ def find_paths():
         )
         os.chmod(img_file, 0o644)
     se_bin = os.path.join(repo_root, "SE.COM")
+    sec_bin = os.path.join(repo_root, "SEC.COM")
     cpmcp_bin = os.path.join(
         workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmcp"
     )
@@ -66,7 +67,8 @@ def find_paths():
         workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmls"
     )
 
-    return emu_bin, rom_file, img_file, se_bin, cpmcp_bin, cpmrm_bin, cpmls_bin
+    return (emu_bin, rom_file, img_file, se_bin, sec_bin,
+            cpmcp_bin, cpmrm_bin, cpmls_bin)
 
 
 def drain_all(master_fd, quiet_time=0.25):
@@ -214,21 +216,27 @@ def read_until(master_fd, match_bytes, timeout=15.0):
 
 def run_test():
     start_time = time.time()
-    emu_bin, rom, img, se_bin, cpmcp, cpmrm, cpmls = find_paths()
+    use_sec = "--sec" in sys.argv
+    (emu_bin, rom, img, se_bin, sec_bin,
+     cpmcp, cpmrm, cpmls) = find_paths()
+    target_name = "SEC.COM" if use_sec else "SE.COM"
+    target_bin = sec_bin if use_sec else se_bin
+    target_cmd = b"sec\r" if use_sec else b"se\r"
 
-    # Step 1: Inject SE.COM and test files onto C: user 8
-    print("[*] Step 1: Injecting SE.COM and test files onto C8:...", flush=True)
+    # Step 1: Inject target binary and test files onto C: user 8
+    print(f"[*] Step 1: Injecting {target_name} and test files onto C8:...",
+          flush=True)
     subprocess.run(
-        [cpmrm, "-f", "wbw_hd1k_0", img, "0:SE.COM", "8:*.*"],
+        [cpmrm, "-f", "wbw_hd1k_0", img, "0:SE.COM", "0:SEC.COM", "8:*.*"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
     subprocess.run(
-        [cpmcp, "-f", "wbw_hd1k_0", img, se_bin, "0:SE.COM"],
+        [cpmcp, "-f", "wbw_hd1k_0", img, target_bin, f"0:{target_name}"],
         check=True,
     )
     subprocess.run(
-        [cpmcp, "-f", "wbw_hd1k_0", img, se_bin, "8:SE.COM"],
+        [cpmcp, "-f", "wbw_hd1k_0", img, target_bin, f"8:{target_name}"],
         check=True,
     )
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -240,7 +248,8 @@ def run_test():
                 [cpmcp, "-f", "wbw_hd1k_0", img, p, f"8:{name}"],
                 check=True,
             )
-    print("[+] Step 1: Injected SE.COM and test files onto C8:.", flush=True)
+    print(f"[+] Step 1: Injected {target_name} and test files onto C8:.",
+          flush=True)
 
     # Step 2: Boot RomWBW CP/M and switch to C8:
     print("[*] Step 2: Booting RomWBW CP/M and switching to C8:...", flush=True)
@@ -284,11 +293,11 @@ def run_test():
             return False
         print("[+] Step 2: Booted RomWBW CP/M and active on C8:.", flush=True)
 
-        # Step 3: Launch SE.COM -> Open File screen ('o')
-        print("[*] Step 3: Launching SE.COM and opening Open screen ('o')...",
-              flush=True)
+        # Step 3: Launch target -> Open File screen ('o')
+        print(f"[*] Step 3: Launching {target_name} and opening Open "
+              f"screen ('o')...", flush=True)
         time.sleep(0.4)
-        os.write(master, b"se\r")
+        os.write(master, target_cmd)
         out_splash = read_until(master, b"for about", timeout=30.0)
         drain_all(master)
         if b"for about" not in out_splash:
@@ -445,9 +454,9 @@ def run_test():
         print("[+] Step 9: Final file deleted and empty directory handled.",
               flush=True)
 
-        # Step 10: Exit SE.COM and verify disk state
-        print("[*] Step 10: Exiting SE.COM and verifying disk state...",
-              flush=True)
+        # Step 10: Exit target and verify disk state
+        print(f"[*] Step 10: Exiting {target_name} and verifying disk "
+              f"state...", flush=True)
         time.sleep(0.4)
         os.write(master, b"\x1b")
         drain_all(master, 0.3)
