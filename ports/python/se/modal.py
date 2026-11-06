@@ -337,6 +337,19 @@ class ModalDialog:
             options_text="[Enter]=Copy                  [ESC]=Cancel",
         )
 
+    def show_input_mkdir(self) -> Optional[str]:
+        """
+        Display canonical 50x7 Archetype C Create Directory modal dialog.
+        """
+        return self.show_input(
+            title="Create Directory",
+            desc="Enter new directory name to create",
+            label="Directory:",
+            initial_text="",
+            max_len=28,
+            options_text="[Enter]=Create                [ESC]=Cancel",
+        )
+
     def show_find_dialog(
         self,
         initial_text: str = "",

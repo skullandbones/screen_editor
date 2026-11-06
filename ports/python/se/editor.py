@@ -669,7 +669,22 @@ class Editor:
 
     def _browser_mkdir(self, current_dir: str) -> Optional[str]:
         """Create new directory in browser."""
-        return None
+        dir_name = self.modal.show_input_mkdir()
+        if not dir_name:
+            return None
+        dir_name = dir_name.strip().rstrip("/")
+        if not dir_name:
+            return None
+        full_path = os.path.join(current_dir, dir_name)
+        try:
+            os.mkdir(full_path, 0o755)
+        except OSError:
+            self.modal.show_alert_50x7(
+                "Create Directory Failed",
+                "Directory exists, invalid name, or access denied.",
+            )
+            return None
+        return dir_name + "/"
 
     def action_directory_browser(
         self,
