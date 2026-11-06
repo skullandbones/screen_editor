@@ -220,19 +220,26 @@ static char *copy_padded(char *dst, const char *src, uint8_t width)
     return dst;
 }
 
+static uint16_t s_rsb_vis_col;
+static uint16_t s_rsb_cnt;
+static uint8_t s_rsb_pad;
+static const char *s_rsb_f4;
+
 void render_status_bar(void)
 {
-    char *raw_name = g_scratch_line_buf + 32;
-    char *sbuf = g_scratch_line_buf + 50;
-    char *core = g_scratch_line_buf + 68;
-    const char *f4 = "^K: Editor keys";
-    uint8_t pad, right_pad;
-    uint16_t vis_col = 0;
+#define nbuf     (g_scratch_line_buf + 0)
+#define raw_name (g_scratch_line_buf + 32)
+#define sbuf     (g_scratch_line_buf + 50)
+#define core     (g_scratch_line_buf + 68)
     char *p;
+    char *endp;
+
+    s_rsb_vis_col = 0;
+    s_rsb_f4 = "^K: Editor keys";
 
     if (g_doc_total_lines > 0 && g_cur_doc_row < g_doc_total_lines) {
         checkout_active_line(g_cur_doc_row);
-        vis_col = calc_visual_col(g_active_line_buf, g_cur_col);
+        s_rsb_vis_col = calc_visual_col(g_active_line_buf, g_cur_col);
     }
 
     if (!g_current_filename[0]) {
@@ -246,57 +253,56 @@ void render_status_bar(void)
         strncpy(raw_name, g_current_filename, 16);
         raw_name[16] = '\0';
     }
-    pad = (uint8_t)strlen(raw_name);
+    s_rsb_pad = (uint8_t)strlen(raw_name);
     if (g_doc_modified) {
-        if (pad > 13) {
-            pad = 13;
+        if (s_rsb_pad > 13) {
+            s_rsb_pad = 13;
         }
-        raw_name[pad] = '*';
-        raw_name[pad + 1] = '\0';
-    } else if (pad > 14) {
+        raw_name[s_rsb_pad] = '*';
+        raw_name[s_rsb_pad + 1] = '\0';
+    } else if (s_rsb_pad > 14) {
         raw_name[14] = '\0';
     }
 
     if (g_is_splash_screen) {
-        uint16_t free_kb = 320;
+        s_rsb_cnt = 320;
         if (g_doc_total_lines > 1) {
             uint16_t slots = (10 * 256 > g_doc_total_lines) ?
                              (10 * 256 - g_doc_total_lines) : 0;
-            free_kb = slots >> 3;
+            s_rsb_cnt = slots >> 3;
         }
         strcpy(sbuf, "Free: ");
-        p = append_u16(sbuf + 6, free_kb);
+        p = append_u16(sbuf + 6, s_rsb_cnt);
         strcpy(p, " KB");
-        f4 = sbuf;
+        s_rsb_f4 = sbuf;
     } else if (g_block_mode == BLOCK_MODE_SELECTING ||
                g_block_mode == BLOCK_MODE_SOLIDIFIED) {
         uint8_t is_sel = (g_block_mode == BLOCK_MODE_SELECTING);
-        uint16_t cnt;
         const char *unit;
         normalize_block_bounds();
         if (g_norm_start_row == g_norm_end_row) {
-            cnt = (g_norm_end_col >= g_norm_start_col) ?
+            s_rsb_cnt = (g_norm_end_col >= g_norm_start_col) ?
                 (g_norm_end_col - g_norm_start_col) : 0;
-            unit = (!is_sel && cnt >= 100) ? "c" :
-                   ((cnt == 1) ? " char" : " chars");
+            unit = (!is_sel && s_rsb_cnt >= 100) ? "c" :
+                   ((s_rsb_cnt == 1) ? " char" : " chars");
         } else {
-            cnt = (g_norm_end_row >= g_norm_start_row) ?
+            s_rsb_cnt = (g_norm_end_row >= g_norm_start_row) ?
                 (g_norm_end_row - g_norm_start_row +
                  ((g_norm_end_col > 0) ? 1 : 0)) : 1;
-            unit = (!is_sel && cnt >= 100) ? "L" :
-                   ((cnt == 1) ? " line" : " lines");
+            unit = (!is_sel && s_rsb_cnt >= 100) ? "L" :
+                   ((s_rsb_cnt == 1) ? " line" : " lines");
         }
         strcpy(sbuf, is_sel ? "Sel: " : "Block: ");
-        p = append_u16(sbuf + strlen(sbuf), cnt);
+        p = append_u16(sbuf + (is_sel ? 5 : 7), s_rsb_cnt);
         strcpy(p, unit);
-        f4 = sbuf;
+        s_rsb_f4 = sbuf;
     } else if (g_horiz_pan_offset > 0) {
         strcpy(sbuf, "[Pan +");
         p = append_u16(sbuf + 6, g_horiz_pan_offset);
         strcpy(p, "]");
-        f4 = sbuf;
+        s_rsb_f4 = sbuf;
     } else if (!g_insert_mode) {
-        f4 = "Overwrite mode";
+        s_rsb_f4 = "Overwrite mode";
     }
 
     p = core;
@@ -306,21 +312,17 @@ void render_status_bar(void)
     memcpy(p, (g_active_cols == SCREEN_COLS_120) ? " | 120x40 | "
                                                  : " |  80x24 | ", 12);
     p += 12;
+    memcpy(p, g_is_loading_file ? "      | " :
+              ((g_file_format == FMT_CPM) ? "CP/M  | " : "Linux | "), 8);
+    p += 8;
+    p = copy_padded(p, s_rsb_f4, 15);
+    memcpy(p, " | Line ", 8);
+    p += 8;
     if (g_is_loading_file) {
-        memcpy(p, "      | ", 8);
-        p += 8;
-        p = copy_padded(p, f4, 15);
-        strcpy(p, " | Line    1/---- Col 0   |");
+        strcpy(p, "   1/---- Col 0   |");
     } else {
-        char nbuf[8];
-        char *endp;
-        memcpy(p, (g_file_format == FMT_CPM) ? "CP/M  | " : "Linux | ", 8);
-        p += 8;
-        p = copy_padded(p, f4, 15);
-        memcpy(p, " | Line ", 8);
-        p += 8;
         endp = append_u16(nbuf, (uint16_t)(g_cur_doc_row + 1));
-        for (pad = (uint8_t)(endp - nbuf); pad < 4; pad++) {
+        for (s_rsb_pad = (uint8_t)(endp - nbuf); s_rsb_pad < 4; s_rsb_pad++) {
             *p++ = ' ';
         }
         strcpy(p, nbuf);
@@ -330,25 +332,28 @@ void render_status_bar(void)
         p = copy_padded(p, nbuf, 4);
         memcpy(p, " Col ", 5);
         p += 5;
-        append_u16(nbuf, vis_col);
+        append_u16(nbuf, s_rsb_vis_col);
         p = copy_padded(p, nbuf, 3);
         strcpy(p, " |");
     }
 
-    pad = (g_active_cols > 78) ? (uint8_t)((g_active_cols - 78) / 2) : 1;
-    right_pad = (g_active_cols > (78 + pad)) ?
-                (uint8_t)(g_active_cols - 78 - pad) : 1;
+    s_rsb_pad = (g_active_cols > 78) ? (uint8_t)((g_active_cols - 78) / 2) : 1;
 
     hal_console_locate(g_active_rows, 1);
     hal_console_inverse_on();
-    while (pad--) {
+    while (s_rsb_pad--) {
         hal_console_putc(' ');
     }
     hal_console_puts(core);
-    while (right_pad--) {
+    s_rsb_pad = (g_active_cols > 79) ? (uint8_t)(g_active_cols - 79) : 1;
+    while (s_rsb_pad--) {
         hal_console_putc(' ');
     }
     hal_console_inverse_off();
+#undef raw_name
+#undef sbuf
+#undef core
+#undef nbuf
 }
 #else
 void render_status_bar(void)
@@ -469,6 +474,51 @@ void render_status_bar(void)
 }
 #endif
 
+#ifdef __CPM__
+static uint8_t s_t1_top, s_t1_left, s_t1_r, s_t1_c;
+static char s_t1_ch;
+
+static void render_tier1_workspace_screen(const char **lines,
+                                          uint8_t count,
+                                          uint8_t content_width)
+{
+    clear_screen();
+    s_t1_top = (g_active_rows > 1) ? (uint8_t)(g_active_rows - 1) : 23;
+    if (s_t1_top > count) {
+        s_t1_top = (uint8_t)(((s_t1_top - count) / 2) + 1);
+    } else {
+        s_t1_top = 1;
+    }
+    s_t1_left = (g_active_cols > content_width)
+                ? (uint8_t)(((g_active_cols - content_width) / 2) + 1)
+                : 2;
+    if (s_t1_left < 2) {
+        s_t1_left = 2;
+    }
+
+    /* Column 0 Tilde Margin Discipline for all rows 1..avail_rows */
+    for (s_t1_r = 1; s_t1_r < g_active_rows; s_t1_r++) {
+        hal_console_locate(s_t1_r, 1);
+        hal_console_putc('~');
+        if (s_t1_r >= s_t1_top && s_t1_r < (uint8_t)(s_t1_top + count)) {
+            const char *lp = lines[s_t1_r - s_t1_top];
+            s_t1_ch = lp[0];
+            if ((s_t1_ch == '=' || s_t1_ch == '-') && lp[1] == '\0') {
+                for (s_t1_c = 1; s_t1_c < g_active_cols; s_t1_c++) {
+                    hal_console_putc(s_t1_ch);
+                }
+            } else if (s_t1_ch != '\0') {
+                hal_console_locate(s_t1_r, s_t1_left);
+                hal_console_puts(lp);
+            }
+        }
+        hal_console_clear_eol();
+    }
+
+    /* Universal Status Bar presence on Row HOST_ROWS */
+    render_status_bar();
+}
+#else
 static void render_tier1_workspace_screen(const char **lines,
                                           size_t count,
                                           size_t content_width)
@@ -514,6 +564,7 @@ static void render_tier1_workspace_screen(const char **lines,
     /* Universal Status Bar presence on Row HOST_ROWS */
     render_status_bar();
 }
+#endif
 
 #ifdef __CPM__
 extern char g_ramdrive_char;
@@ -626,25 +677,26 @@ static void apply_screen_mode(uint8_t mode)
     }
 }
 
+#ifdef __CPM__
+static int s_sss_k;
+static uint8_t s_prev_splash;
+#endif
+
 void show_splash_screen(void)
 {
-    int k;
 #ifdef __CPM__
-    extern char g_editor_fname[24];
-#define dlg_fname g_editor_fname
+#define k s_sss_k
+#define dlg_fname (g_scratch_line_buf + 32)
 #else
+    int k;
     char dlg_fname[256];
 #endif
-    uint8_t need_render = 1;
 
     hal_console_hide_cursor();
     g_is_splash_screen = 1;
 
     while (1) {
-        if (need_render) {
-            render_splash_content();
-            need_render = 0;
-        }
+        render_splash_content();
         while ((k = hal_console_getkey()) <= 0) {
             /* Wait for user keystroke */
         }
@@ -670,26 +722,23 @@ void show_splash_screen(void)
                 break;
             }
             dlg_fname[0] = '\0';
-            if (ui_browser_open_dialog(dlg_fname, sizeof(dlg_fname)) ==
+            if (ui_browser_open_dialog(dlg_fname, 24) ==
                 MODAL_RES_OK && dlg_fname[0]) {
                 file_load(dlg_fname);
                 break;
             }
-            need_render = 1;
         } else if (k == 'S' || k == KEY_CTRL_S) {
             strcpy(dlg_fname, g_current_filename);
-            if (ui_browser_save_dialog(dlg_fname, sizeof(dlg_fname)) ==
+            if (ui_browser_save_dialog(dlg_fname, 24) ==
                 MODAL_RES_OK && dlg_fname[0]) {
                 file_save(dlg_fname, g_file_format);
             }
-            need_render = 1;
         } else if (k == 'W' || k == KEY_CTRL_W) {
             if (!splash_confirm_save()) {
                 break;
             }
             init_empty_document();
             g_current_filename[0] = '\0';
-            need_render = 1;
         } else if (k == 'L' || k == KEY_CTRL_L) {
             dlg_fname[0] = '\0';
             if (modal_goto_line(dlg_fname, 16) == MODAL_RES_OK &&
@@ -700,31 +749,24 @@ void show_splash_screen(void)
                     break;
                 }
             }
-            need_render = 1;
         } else if (k == 'C') {
             show_config_screen();
-            need_render = 1;
         } else if (k == 'A') {
             show_about_screen();
-            need_render = 1;
         } else if (k == 'M') {
             show_mem_info_screen();
-            need_render = 1;
         } else if (k == 'P') {
             plugin_manager_ui();
             if (!g_is_splash_screen) {
                 break;
             }
-            need_render = 1;
         } else if (k == KEY_CTRL_P) {
             show_plugin_palette_ctx(PLUG_CTX_SPLASH);
             if (!g_is_splash_screen) {
                 break;
             }
-            need_render = 1;
         } else if (k == '1' || k == '2') {
             apply_screen_mode((k == '2') ? MODE_120X40 : MODE_80X24);
-            need_render = 1;
 #ifndef __CPM__
         } else if (k == '3') {
             uint8_t ncols = 0, nrows = 0;
@@ -738,10 +780,14 @@ void show_splash_screen(void)
                 g_active_cols = SCREEN_COLS_80;
                 g_active_rows = SCREEN_ROWS_24;
             }
-            need_render = 1;
+            render_splash_content();
 #endif
         }
     }
+#ifdef __CPM__
+#undef k
+#undef dlg_fname
+#endif
     if (!g_editor_exit_flag) {
         clear_screen();
         hal_console_show_cursor();
@@ -828,11 +874,20 @@ static const char *s_about_lines[9] = {
     s_press_any_key + 14
 };
 
+#ifdef __CPM__
+static void show_tier1_screen(const char **lines, uint8_t count,
+                              uint8_t width, uint8_t ctx)
+{
+#define k s_sss_k
+#define prev_splash s_prev_splash
+#else
 static void show_tier1_screen(const char **lines, size_t count,
                               size_t width, uint8_t ctx)
 {
     int k;
-    uint8_t prev_splash = g_is_splash_screen;
+    uint8_t prev_splash;
+#endif
+    prev_splash = g_is_splash_screen;
     g_is_splash_screen = 1;
     hal_console_hide_cursor();
     while (1) {
@@ -845,6 +900,9 @@ static void show_tier1_screen(const char **lines, size_t count,
         }
         break;
     }
+#ifdef __CPM__
+#undef k
+#endif
     clear_screen();
     g_is_splash_screen = prev_splash;
     if (!g_is_splash_screen) {
@@ -995,19 +1053,21 @@ static void render_config_content(void)
 
 void show_config_screen(void)
 {
+#ifdef __CPM__
+#define k s_sss_k
+#define prev_splash s_prev_splash
+#else
     int k;
-    uint8_t need_render = 1;
-    uint8_t prev_splash = g_is_splash_screen;
+    uint8_t prev_splash;
+#endif
 
     s_cfg_saved_flag = 0;
+    prev_splash = g_is_splash_screen;
     g_is_splash_screen = 1;
     hal_console_hide_cursor();
 
     while (1) {
-        if (need_render) {
-            render_config_content();
-            need_render = 0;
-        }
+        render_config_content();
 
         while ((k = hal_console_getkey()) <= 0) {
             /* Wait for user keystroke */
@@ -1021,31 +1081,24 @@ void show_config_screen(void)
             if (!g_is_splash_screen) {
                 return;
             }
-            need_render = 1;
         } else if (k == '1') {
             apply_screen_mode((g_config.screen_mode == MODE_80X24) ?
                               MODE_120X40 : MODE_80X24);
-            need_render = 1;
         } else if (k == '2') {
             g_config.ramdrive_mode = (g_config.ramdrive_mode == 0) ? 2 :
                                      ((g_config.ramdrive_mode == 2) ? 1 : 0);
-            need_render = 1;
         } else if (k == '3') {
             g_config.lines_mode ^= 1;
-            need_render = 1;
         } else if (k == '4') {
             g_config.tab_width = (g_config.tab_width == 4) ? 8 : 4;
-            need_render = 1;
 #ifdef __CPM__
         } else if (k == '5') {
             g_config.plugin_mode = (g_config.plugin_mode == 1) ? 2 :
                                    ((g_config.plugin_mode == 2) ? 0 : 1);
-            need_render = 1;
 #endif
         } else if (k == 'S') {
             config_save();
             s_cfg_saved_flag = 1;
-            need_render = 1;
         }
     }
     clear_screen();
@@ -1054,6 +1107,10 @@ void show_config_screen(void)
         hal_console_show_cursor();
     }
     g_need_screen_render = 1;
+#ifdef __CPM__
+#undef k
+#undef prev_splash
+#endif
 }
 
 #ifdef __CPM__
@@ -1064,9 +1121,9 @@ static const char *s_mem_lines[10] = {
     "Bank  Phys   Size   System / OS Role        SE.COM Usage",
     "00    80h    32K    HBIOS System Firmware   Reserved: Protected HBIOS",
     "01    81h    32K    RAM Disk (MD0:)         Preserved: RAM Disk Active",
-    NULL,
-    NULL,
-    NULL,
+    "13    8Dh    32K    Application Memory      Active: 16K Line Slot Table",
+    "14    8Eh    32K    CP/M 2.2 TPA & Base     Active: SE Program & Cache",
+    s_press_any_key + 6,
     NULL
 };
 
@@ -1084,16 +1141,16 @@ void show_mem_info_screen(void)
             "Active: SE Program & Cache";
         s_mem_lines[9] = s_press_any_key + 6;
         show_tier1_screen(s_mem_lines, 10, 66, PLUG_CTX_MEM_INFO);
-    } else {
-        s_mem_lines[6] =
-            "13    8Dh    32K    Application Memory      "
-            "Active: 16K Line Slot Table";
-        s_mem_lines[7] =
-            "14    8Eh    32K    CP/M 2.2 TPA & Base     "
-            "Active: SE Program & Cache";
-        s_mem_lines[8] = s_press_any_key + 6;
-        show_tier1_screen(s_mem_lines, 9, 66, PLUG_CTX_MEM_INFO);
+        return;
     }
+    s_mem_lines[6] =
+        "13    8Dh    32K    Application Memory      "
+        "Active: 16K Line Slot Table";
+    s_mem_lines[7] =
+        "14    8Eh    32K    CP/M 2.2 TPA & Base     "
+        "Active: SE Program & Cache";
+    s_mem_lines[8] = s_press_any_key + 6;
+    show_tier1_screen(s_mem_lines, 9, 66, PLUG_CTX_MEM_INFO);
 }
 #else
 void show_mem_info_screen(void)

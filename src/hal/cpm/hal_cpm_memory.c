@@ -256,25 +256,19 @@ void hal_dir_entry_shift(uint8_t idx, uint8_t count)
         return;
     }
     while (cur > idx) {
-        uint8_t chunk = (uint8_t)(cur - idx);
-        uint16_t bytes;
-        if (chunk > 7) {
-            chunk = 7;
-        }
-        cur -= chunk;
-        bytes = (uint16_t)chunk << 4;
+        cur--;
         g_hbios_dst_bank = g_cpm_user_bank;
         g_hbios_src_bank = (uint8_t)(g_cpm_user_bank - 1);
         g_hbios_src_addr = (uint16_t)(0x7800U + (cur << 4));
-        g_hbios_dst_addr = (uint16_t)(g_scratch_line_buf + 32);
-        g_hbios_len_tmp = bytes;
+        g_hbios_dst_addr = (uint16_t)g_scratch_line_buf;
+        g_hbios_len_tmp = 16;
         hbios_do_copy_len();
 
         g_hbios_dst_bank = (uint8_t)(g_cpm_user_bank - 1);
         g_hbios_src_bank = g_cpm_user_bank;
-        g_hbios_src_addr = (uint16_t)(g_scratch_line_buf + 32);
+        g_hbios_src_addr = (uint16_t)g_scratch_line_buf;
         g_hbios_dst_addr = (uint16_t)(0x7810U + (cur << 4));
-        g_hbios_len_tmp = bytes;
+        g_hbios_len_tmp = 16;
         hbios_do_copy_len();
     }
 }

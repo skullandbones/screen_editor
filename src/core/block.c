@@ -165,6 +165,106 @@ int get_line_block_range(uint16_t row, uint16_t *start_col, uint16_t *end_col)
 }
 #endif
 
+#ifdef __CPM__
+static uint16_t s_blk_orow, s_blk_ocol, s_blk_lines_add, s_blk_i, s_blk_len;
+static uint16_t s_blk_row, s_blk_cstart, s_blk_cend, s_blk_span;
+static uint16_t s_blk_md_row, s_blk_md_col, s_blk_ss_row, s_blk_ss_col;
+static uint16_t s_blk_se_row, s_blk_se_col;
+static uint8_t  s_blk_dest_before;
+
+int do_copy_block(void)
+{
+    if (g_block_mode == BLOCK_MODE_OFF) {
+        return -1;
+    }
+    if (g_block_mode == BLOCK_MODE_SELECTING) {
+        solidify_block();
+    }
+    normalize_block_bounds();
+
+    /* If cursor is inside block: ignore copy! */
+    if (check_cursor_in_block(g_cur_doc_row, g_cur_col)) {
+        return 0;
+    }
+
+    s_blk_len = 0;
+    s_blk_lines_add = 0;
+    commit_active_line();
+
+    for (s_blk_row = g_norm_start_row; s_blk_row <= g_norm_end_row;
+         s_blk_row++) {
+        s_blk_cend = fetch_line_to_buffer(s_blk_row, g_active_line_buf,
+                                          MAX_ACTIVE_PAYLOAD);
+        s_blk_cstart = 0;
+
+        if (s_blk_row == g_norm_start_row) {
+            s_blk_cstart = g_norm_start_col;
+            if (s_blk_cstart > s_blk_cend) s_blk_cstart = s_blk_cend;
+        }
+        if (s_blk_row == g_norm_end_row) {
+            if (g_norm_end_col < s_blk_cend) s_blk_cend = g_norm_end_col;
+        }
+
+        if (s_blk_cend > s_blk_cstart) {
+            s_blk_span = s_blk_cend - s_blk_cstart;
+            if (s_blk_len + s_blk_span + 2 < sizeof(g_scratch_line_buf)) {
+                memcpy(g_scratch_line_buf + s_blk_len,
+                       g_active_line_buf + s_blk_cstart, s_blk_span);
+                s_blk_len += s_blk_span;
+            }
+        }
+        if (s_blk_row < g_norm_end_row &&
+            s_blk_len + 1 < sizeof(g_scratch_line_buf)) {
+            g_scratch_line_buf[s_blk_len++] = '\n';
+        }
+    }
+    g_scratch_line_buf[s_blk_len] = '\0';
+
+    if (s_blk_len == 0) {
+        return 0;
+    }
+
+    for (s_blk_i = 0; s_blk_i < s_blk_len; s_blk_i++) {
+        if (g_scratch_line_buf[s_blk_i] == '\n') {
+            s_blk_lines_add++;
+        }
+    }
+
+    s_blk_orow = g_cur_doc_row;
+    s_blk_ocol = g_cur_col;
+
+    /* Insert the extracted block text directly at current cursor */
+    for (s_blk_i = 0; s_blk_i < s_blk_len; s_blk_i++) {
+        if (g_scratch_line_buf[s_blk_i] == '\n') {
+            do_enter();
+        } else {
+            do_char_insert(g_scratch_line_buf[s_blk_i]);
+        }
+    }
+
+    /* If copied before or on the block, adjust block coordinates */
+    if (s_blk_lines_add > 0) {
+        if (s_blk_orow < g_norm_start_row) {
+            g_block_anchor_row += s_blk_lines_add;
+            g_block_active_row += s_blk_lines_add;
+            normalize_block_bounds();
+        }
+    } else {
+        /* Single-line block */
+        if (s_blk_orow == g_norm_start_row &&
+            s_blk_ocol <= g_norm_start_col) {
+            g_block_anchor_col += s_blk_len;
+            g_block_active_col += s_blk_len;
+            normalize_block_bounds();
+        }
+    }
+
+    g_doc_modified = 1;
+    g_need_screen_render = 1;
+    g_need_status_render = 1;
+    return 0;
+}
+#else
 int do_copy_block(void)
 {
     uint16_t orig_cur_row;
@@ -279,10 +379,20 @@ int do_copy_block(void)
     g_need_status_render = 1;
     return 0;
 }
+#endif
 
 int do_delete_block(void)
 {
+#ifndef __CPM__
     uint16_t row;
+#else
+#define row        s_blk_row
+#define cut_end    s_blk_cend
+#define shift_len  s_blk_span
+#define tail_len   s_blk_len
+#define tail_start s_blk_cstart
+#define copy_cnt   s_blk_span
+#endif
 
     if (g_block_mode == BLOCK_MODE_OFF) {
         return -1;
@@ -292,10 +402,18 @@ int do_delete_block(void)
     if (g_norm_start_row == g_norm_end_row) {
         checkout_active_line(g_norm_start_row);
         if (g_norm_start_col < g_active_line_len) {
+#ifndef __CPM__
             uint16_t cut_end = g_norm_end_col;
+#else
+            cut_end = g_norm_end_col;
+#endif
             if (cut_end > g_active_line_len) cut_end = g_active_line_len;
             if (cut_end > g_norm_start_col) {
+#ifndef __CPM__
                 uint16_t shift_len = g_active_line_len - cut_end;
+#else
+                shift_len = g_active_line_len - cut_end;
+#endif
                 memmove(g_active_line_buf + g_norm_start_col,
                         g_active_line_buf + cut_end, shift_len);
                 g_active_line_len -= (cut_end - g_norm_start_col);
@@ -307,9 +425,15 @@ int do_delete_block(void)
     } else {
         /* Multi-line deletion */
         char *tail_buf = g_scratch_line_buf;
+#ifndef __CPM__
         uint16_t tail_len = fetch_line_to_buffer(g_norm_end_row, tail_buf,
                                                  MAX_ACTIVE_PAYLOAD);
         uint16_t tail_start = g_norm_end_col;
+#else
+        tail_len = fetch_line_to_buffer(g_norm_end_row, tail_buf,
+                                        MAX_ACTIVE_PAYLOAD);
+        tail_start = g_norm_end_col;
+#endif
         if (tail_start > tail_len) tail_start = tail_len;
 
         for (row = g_norm_end_row; row > g_norm_start_row; row--) {
@@ -320,7 +444,11 @@ int do_delete_block(void)
             g_active_line_len = g_norm_start_col;
         }
         if (tail_len > tail_start) {
+#ifndef __CPM__
             uint16_t copy_cnt = tail_len - tail_start;
+#else
+            copy_cnt = tail_len - tail_start;
+#endif
             if (g_active_line_len + copy_cnt <= MAX_INPUT_LINE_CHARS) {
                 memcpy(g_active_line_buf + g_active_line_len,
                        tail_buf + tail_start, copy_cnt);
@@ -339,8 +467,97 @@ int do_delete_block(void)
     g_need_screen_render = 1;
     g_need_status_render = 1;
     return 0;
+#ifdef __CPM__
+#undef row
+#undef cut_end
+#undef shift_len
+#undef tail_len
+#undef tail_start
+#undef copy_cnt
+#endif
 }
 
+#ifdef __CPM__
+int do_move_block(void)
+{
+    if (g_block_mode != BLOCK_MODE_SOLIDIFIED) {
+        return -1;
+    }
+    normalize_block_bounds();
+
+    /* Cannot move block into itself */
+    if (check_cursor_in_block(g_cur_doc_row, g_cur_col)) {
+        return 0;
+    }
+
+    s_blk_md_row = g_cur_doc_row;
+    s_blk_md_col = g_cur_col;
+
+    s_blk_ss_row = g_norm_start_row;
+    s_blk_ss_col = g_norm_start_col;
+    s_blk_se_row = g_norm_end_row;
+    s_blk_se_col = g_norm_end_col;
+
+    s_blk_dest_before = (s_blk_md_row < s_blk_ss_row ||
+        (s_blk_md_row == s_blk_ss_row && s_blk_md_col < s_blk_ss_col));
+
+    /* 1. Copy block to destination */
+    if (do_copy_block() != 0) {
+        return -1;
+    }
+
+    /* 2. Delete original block */
+    if (s_blk_dest_before) {
+        do_delete_block();
+        g_cur_doc_row = s_blk_md_row;
+        g_cur_col = s_blk_md_col;
+    } else {
+        g_block_anchor_row = s_blk_ss_row;
+        g_block_anchor_col = s_blk_ss_col;
+        g_block_active_row = s_blk_se_row;
+        g_block_active_col = s_blk_se_col;
+        g_block_mode = BLOCK_MODE_SOLIDIFIED;
+        normalize_block_bounds();
+        do_delete_block();
+
+        if (s_blk_ss_row == s_blk_se_row) {
+            if (s_blk_md_row == s_blk_ss_row) {
+                s_blk_span = s_blk_se_col - s_blk_ss_col;
+                g_cur_doc_row = s_blk_md_row;
+                g_cur_col = (s_blk_md_col >= s_blk_span) ?
+                            (s_blk_md_col - s_blk_span) : 0;
+            } else {
+                g_cur_doc_row = s_blk_md_row;
+                g_cur_col = s_blk_md_col;
+            }
+        } else {
+            s_blk_span = s_blk_se_row - s_blk_ss_row;
+            g_cur_doc_row = (s_blk_md_row >= s_blk_span) ?
+                            (s_blk_md_row - s_blk_span) : 0;
+            g_cur_col = s_blk_md_col;
+        }
+    }
+
+    /* Restore solidified block around the moved text */
+    g_block_mode = BLOCK_MODE_SOLIDIFIED;
+    g_block_anchor_row = g_cur_doc_row;
+    g_block_anchor_col = g_cur_col;
+    if (s_blk_ss_row == s_blk_se_row) {
+        g_block_active_row = g_cur_doc_row;
+        g_block_active_col = g_cur_col + (s_blk_se_col - s_blk_ss_col);
+    } else {
+        g_block_active_row = g_cur_doc_row + (s_blk_se_row - s_blk_ss_row);
+        g_block_active_col = s_blk_se_col;
+    }
+    normalize_block_bounds();
+
+    g_target_col = g_cur_col;
+    g_doc_modified = 1;
+    g_need_screen_render = 1;
+    g_need_status_render = 1;
+    return 0;
+}
+#else
 int do_move_block(void)
 {
     uint16_t move_dest_row;
@@ -431,73 +648,90 @@ int do_move_block(void)
     g_need_status_render = 1;
     return 0;
 }
+#endif
 
 int do_block_save_dialog(void)
 {
+#ifdef __CPM__
+#define fname g_scratch_line_buf
+#else
     char fname[24];
+#endif
     normalize_block_bounds();
     fname[0] = '\0';
-    if (ui_browser_save_block_dialog(fname, sizeof(fname)) ==
+    if (ui_browser_save_block_dialog(fname, 24) ==
         MODAL_RES_OK && fname[0]) {
         file_save_block(fname, g_norm_start_row,
                         g_norm_end_row, g_file_format);
         return 1;
     }
     return 0;
+#ifdef __CPM__
+#undef fname
+#endif
 }
 
 int do_block_insert_dialog(void)
 {
+#ifdef __CPM__
+#define fname g_scratch_line_buf
+#else
     char fname[24];
+#endif
     fname[0] = '\0';
-    if (ui_browser_insert_dialog(fname, sizeof(fname)) ==
+    if (ui_browser_insert_dialog(fname, 24) ==
         MODAL_RES_OK && fname[0]) {
         file_insert(fname);
         return 1;
     }
     return 0;
+#ifdef __CPM__
+#undef fname
+#endif
 }
+
+#ifdef __CPM__
+static int s_bmp_key;
+static uint16_t s_bmp_cnt;
+static char *s_bmp_p;
+#endif
 
 int do_block_menu_popup(void)
 {
-    uint8_t top, left;
+#ifdef __CPM__
+    char *metrics = g_scratch_line_buf + 64;
+#define key s_bmp_key
+#else
     char metrics[32];
     int key;
+#endif
 
     normalize_block_bounds();
-    modal_init_7row(&top, &left, "Block Operations");
-
-    /* Line 4: Dynamic Selection / Block count */
-    {
-        uint16_t cnt;
-        char *p;
-        strcpy(metrics, (g_block_mode == BLOCK_MODE_SOLIDIFIED) ?
-               "Marked Block: " : "Selection: ");
-        if (g_norm_start_row == g_norm_end_row) {
-            cnt = (g_norm_end_col >= g_norm_start_col) ?
-                  (g_norm_end_col - g_norm_start_col) : 0;
-        } else {
-            cnt = g_norm_end_row - g_norm_start_row +
-                  ((g_norm_end_col > 0) ? 1 : 0);
-        }
-        p = se_append_u16(metrics + strlen(metrics), cnt);
-        strcpy(p, (g_norm_start_row == g_norm_end_row) ?
-               ((cnt == 1) ? " char" : " chars") :
-               ((cnt == 1) ? " line" : " lines"));
+    modal_init_7row("Block Operations");
+    strcpy(metrics, (g_block_mode == BLOCK_MODE_SOLIDIFIED) ?
+           "Marked Block: " : "Selection: ");
+    if (g_norm_start_row == g_norm_end_row) {
+        s_bmp_cnt = (g_norm_end_col >= g_norm_start_col) ?
+              (g_norm_end_col - g_norm_start_col) : 0;
+    } else {
+        s_bmp_cnt = g_norm_end_row - g_norm_start_row +
+              ((g_norm_end_col > 0) ? 1 : 0);
     }
-    modal_draw_row_centered(top + 3, left, 50, metrics);
+    s_bmp_p = se_append_u16(metrics + strlen(metrics), s_bmp_cnt);
+    strcpy(s_bmp_p, (g_norm_start_row == g_norm_end_row) ?
+           ((s_bmp_cnt == 1) ? " char" : " chars") :
+           ((s_bmp_cnt == 1) ? " line" : " lines"));
+    modal_draw_row_centered(g_modal_top + 3, g_modal_left, 50, metrics);
 
-    /* Line 5: Primary Actions (Dynamic vs Solidified) */
     modal_draw_row_centered(
-        top + 4, left, 50,
+        g_modal_top + 4, g_modal_left, 50,
         (g_block_mode == BLOCK_MODE_SOLIDIFIED) ?
         "[^C]=Copy Block      [^X]=Move Block" :
         "[Enter]=Lock/Set    [^C]=Copy    [^X]=Move"
     );
 
-    /* Line 6: Commands */
     modal_draw_row_centered(
-        top + 5, left, 50,
+        g_modal_top + 5, g_modal_left, 50,
         "[^D]=Del  [^S]=Save  [^B]=Clear  [ESC]=Close"
     );
 
@@ -525,7 +759,8 @@ int do_block_menu_popup(void)
             do_move_block();
             break;
         }
-        if (key == KEY_CTRL_D || key == 'D' || key == KEY_DEL) {
+        if (key == KEY_CTRL_D || key == 'D' ||
+            key == KEY_DEL) {
             do_delete_block();
             break;
         }
@@ -538,6 +773,9 @@ int do_block_menu_popup(void)
             break;
         }
     }
+#ifdef __CPM__
+#undef key
+#endif
 
     g_need_screen_render = 1;
     g_need_status_render = 1;

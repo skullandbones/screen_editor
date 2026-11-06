@@ -539,11 +539,28 @@ static void close_plug_fcb(int orig_u)
     bdos(26, DEFAULT_DMA);
 }
 
+#ifdef __CPM__
+static uint8_t s_pln_slot, s_pln_sclass, s_pln_suballoc, s_pln_pcnt;
+static uint8_t s_pln_fbank, s_pln_bpage;
+static uint16_t s_pln_psize, s_pln_bss, s_pln_laddr, s_pln_caps, s_pln_fp;
+static uint16_t s_pln_pbytes, s_pln_sec, s_pln_baddr;
+static uint8_t *s_pln_ent;
+static int s_pln_origu;
+
+static uint16_t s_ppc_srow, s_ppc_scol, s_ppc_stcol, s_ppc_stop, s_ppc_span;
+static uint8_t  s_ppc_ismgr, s_ppc_ined, s_ppc_slot, s_ppc_act, s_ppc_modal;
+#endif
+
 static int ensure_plugin_mgr_loaded(void)
 {
+#ifndef __CPM__
     uint8_t *hdr = (uint8_t *)g_scratch_line_buf;
     uint16_t prog_size;
     int orig_u;
+#else
+#define orig_u s_pln_origu
+#define prog_size s_pln_psize
+#endif
 
     if (g_plugin_mgr_loaded) {
         return 0;
@@ -563,8 +580,8 @@ static int ensure_plugin_mgr_loaded(void)
         return -1;
     }
 
-    if (read_prl_header(hdr) < 0) goto mgr_err;
-    prog_size = (uint16_t)hdr[1] | ((uint16_t)hdr[2] << 8);
+    if (read_prl_header((uint8_t *)g_scratch_line_buf) < 0) goto mgr_err;
+    prog_size = *(uint16_t *)(g_scratch_line_buf + 1);
     if (read_sectors_to_bank(g_plugin_mgr_bank, 0x0100,
                              (uint16_t)((prog_size + 127U) >> 7)) < 0) {
         goto mgr_err;
@@ -578,6 +595,10 @@ static int ensure_plugin_mgr_loaded(void)
 mgr_err:
     close_plug_fcb(orig_u);
     return -1;
+#ifdef __CPM__
+#undef orig_u
+#undef prog_size
+#endif
 }
 
 void plugin_autoload_mgr(void)
@@ -589,6 +610,103 @@ void plugin_autoload_mgr(void)
 
 int plugin_load_by_name(const char *filename)
 {
+#ifdef __CPM__
+    if (!filename || filename[0] == '\0' || !g_cpm_hbios_present) {
+        return -1;
+    }
+
+    for (s_pln_slot = 0; s_pln_slot < PLUGIN_MAX_SLOTS; s_pln_slot++) {
+        if (g_plugin_registry[s_pln_slot * 32 + 22] == 0) {
+            break;
+        }
+    }
+    if (s_pln_slot >= PLUGIN_MAX_SLOTS) {
+        return -1;
+    }
+
+    file_populate_fcb(filename, &s_plug_fcb);
+    s_pln_origu = bdos(32, 0xFF);
+    bdos(32, g_target_user);
+
+    if (s_plug_fcb.ext[0] == ' ') {
+        memcpy(s_plug_fcb.ext, "PRL", 3);
+        if ((uint8_t)bdos(15, (int)&s_plug_fcb) == 0xFF) {
+            memcpy(s_plug_fcb.ext, "OVL", 3);
+            memset(&s_plug_fcb.extent, 0, 24);
+            if ((uint8_t)bdos(15, (int)&s_plug_fcb) == 0xFF) goto load_err;
+        }
+    } else if ((uint8_t)bdos(15, (int)&s_plug_fcb) == 0xFF) {
+        goto load_err;
+    }
+
+    if (read_prl_header((uint8_t *)g_scratch_line_buf) < 0) goto load_err;
+
+    s_pln_psize = *(uint16_t *)(g_scratch_line_buf + 1);
+    s_pln_bss = *(uint16_t *)(g_scratch_line_buf + 4);
+    s_pln_laddr = *(uint16_t *)(g_scratch_line_buf + 7);
+    s_pln_caps = *(uint16_t *)(g_scratch_line_buf + 28);
+    s_pln_sclass = (uint8_t)((s_pln_caps >> 6) & 3);
+
+    if (s_pln_psize > (uint16_t)(4096U << s_pln_sclass)) goto load_err;
+    if (s_pln_sclass >= 2 && (s_pln_caps & CAP_TPA_EXEC)) goto load_err;
+    if (s_pln_sclass == 1 && (s_pln_caps & CAP_TPA_EXEC)) {
+        s_pln_fp = s_pln_psize + s_pln_bss + 256;
+        if (s_pln_laddr == 0) s_pln_fp += (s_pln_psize + 7) >> 3;
+        if (s_pln_fp > 5120) goto load_err;
+    }
+
+    s_pln_pbytes = s_pln_psize;
+    if (s_pln_laddr == 0 && (s_pln_caps & CAP_TPA_EXEC)) {
+        s_pln_pbytes += (uint16_t)((s_pln_psize + 7U) >> 3);
+    }
+    s_pln_sec = (uint16_t)((s_pln_pbytes + 127U) >> 7);
+
+    if ((s_pln_caps & CAP_TPA_EXEC) || (s_pln_sclass == 0)) {
+        s_pln_suballoc = 1;
+        s_pln_pcnt = (s_pln_caps & CAP_TPA_EXEC) ?
+            (uint8_t)((s_pln_sec + 3U) >> 1) : 16;
+    } else {
+        s_pln_suballoc = 0;
+        s_pln_pcnt = (uint8_t)(16 << s_pln_sclass);
+    }
+
+    s_pln_fbank = 0;
+    s_pln_bpage = 0;
+    if (alloc_far_plugin_slot(s_pln_suballoc, s_pln_pcnt,
+                              &s_pln_fbank, &s_pln_bpage) < 0) {
+        goto load_err;
+    }
+
+    s_pln_baddr = (uint16_t)s_pln_bpage << 8;
+
+    s_pln_ent = &g_plugin_registry[s_pln_slot * 32];
+    memcpy(s_pln_ent, g_scratch_line_buf + 12, 16);
+    *(uint16_t *)(s_pln_ent + 16) = s_pln_psize;
+    *(uint16_t *)(s_pln_ent + 18) = s_pln_laddr;
+    *(uint16_t *)(s_pln_ent + 20) = s_pln_caps;
+    s_pln_ent[22] = 1;
+    s_pln_ent[23] = ((s_pln_caps & CAP_FAR_EXEC) &&
+               (s_pln_laddr != 0 || s_pln_bpage == 0)) ? 1 : 0;
+    s_pln_ent[24] = s_pln_fbank;
+    s_pln_ent[25] = s_pln_bpage;
+    s_pln_ent[26] = s_pln_sclass;
+    s_pln_ent[27] = s_pln_pcnt;
+    s_pln_ent[28] = (uint8_t)s_plug_fcb.ext[0];
+
+    read_sectors_to_bank(s_pln_fbank, (uint16_t)(s_pln_baddr + 256U),
+                         s_pln_sec);
+    close_plug_fcb(s_pln_origu);
+
+    if (s_pln_bpage == 0) {
+        init_far_bank_page0(s_pln_fbank);
+    }
+
+    return (int)s_pln_slot;
+
+load_err:
+    close_plug_fcb(s_pln_origu);
+    return -1;
+#else
     uint8_t slot;
     uint8_t *hdr = (uint8_t *)g_scratch_line_buf;
     uint16_t prog_size, bss_size, load_addr, caps, payload_bytes, sectors;
@@ -708,6 +826,8 @@ int plugin_load_by_name(const char *filename)
 load_err:
     close_plug_fcb(orig_u);
     return -1;
+#endif
+}
 }
 
 void plugin_unload_slot(uint8_t slot)
@@ -799,6 +919,91 @@ void plugin_manager_ui(void)
 
 void show_plugin_palette_ctx(uint8_t ctx)
 {
+#ifdef __CPM__
+    s_ppc_srow = g_cur_doc_row;
+    s_ppc_scol = g_cur_col;
+    s_ppc_stcol = g_target_col;
+    s_ppc_stop = g_top_doc_row;
+    s_ppc_span = g_horiz_pan_offset;
+    s_ppc_ismgr = (uint8_t)(ctx == 0xFF);
+    s_ppc_ined = s_ppc_ismgr ? (uint8_t)(!g_is_splash_screen)
+                             : (uint8_t)(ctx == PLUG_CTX_EDITOR);
+
+    if (!s_ppc_ismgr) {
+        g_popup_context_id = ctx;
+    }
+    s_plugin_ret_code = 0;
+
+    if (s_ppc_ined) {
+        checkout_active_line(g_cur_doc_row);
+        commit_active_line();
+    }
+
+    if (ensure_plugin_mgr_loaded() < 0) {
+        show_need_plugin_mgr_popup();
+        if (s_ppc_ismgr) {
+            g_need_screen_render = 1;
+        } else {
+            redraw_base_screen(ctx);
+        }
+        return;
+    }
+
+    while (1) {
+        exec_plugin_mgr_action(s_ppc_ismgr ? 0 : 1);
+        if (g_far_ret_carry) {
+            break;
+        }
+        s_ppc_slot = g_far_ret_a;
+        s_ppc_act = g_far_ret_c;
+        if (s_ppc_ismgr) {
+            plugin_exec_slot(s_ppc_slot, s_ppc_act);
+            if (s_plugin_ret_code == 2 ||
+                (s_plugin_ret_code == 1 && s_ppc_ined)) {
+                break;
+            }
+            continue;
+        }
+        s_ppc_modal = (uint8_t)(s_ppc_act != 0 ||
+            (g_plugin_registry[s_ppc_slot * 32 + 20] & CAP_MODAL_UI));
+        if (s_ppc_modal) {
+            redraw_base_screen(ctx);
+        }
+        plugin_exec_slot(s_ppc_slot, s_ppc_act);
+        if (!s_ppc_modal) {
+            break;
+        }
+        redraw_base_screen(ctx);
+    }
+
+    if (s_plugin_ret_code == KEY_CTRL_Q) {
+        if (modal_confirm_save_changes() == MODAL_RES_OK) {
+            g_editor_exit_flag = 1;
+        }
+        return;
+    }
+
+    if (s_plugin_ret_code == 2) {
+        g_is_splash_screen = 0;
+        g_need_screen_render = 1;
+        g_need_status_render = 1;
+        return;
+    }
+    if (s_ppc_ined && s_plugin_ret_code == 0) {
+        g_cur_doc_row = s_ppc_srow;
+        g_cur_col = s_ppc_scol;
+        g_target_col = s_ppc_stcol;
+        g_top_doc_row = s_ppc_stop;
+        g_horiz_pan_offset = s_ppc_span;
+        checkout_active_line(g_cur_doc_row);
+    }
+    if (s_ppc_ismgr) {
+        g_need_screen_render = 1;
+        g_need_status_render = 1;
+    } else {
+        redraw_base_screen(ctx);
+    }
+#else
     uint16_t saved_row = g_cur_doc_row;
     uint16_t saved_col = g_cur_col;
     uint16_t saved_tcol = g_target_col;
@@ -883,6 +1088,7 @@ void show_plugin_palette_ctx(uint8_t ctx)
     } else {
         redraw_base_screen(ctx);
     }
+#endif
 }
 
 int plugin_find_vfs(void)
