@@ -3,8 +3,10 @@ Core Editor controller and interactive command dispatch loop for SE editor.
 Implements WordStar keybindings, workspace transitions, and modal workflows.
 """
 
+import errno
 import fnmatch
 import os
+import shutil
 from typing import List, Optional, Tuple
 from se.buffer import DocumentBuffer
 from se.config import Config
@@ -535,6 +537,155 @@ class Editor:
                     files.append(name)
         return dirs + files
 
+    @staticmethod
+    def _reposition_browser_hl(
+        all_entries: List[str],
+        target_name: str,
+        page_capacity: int,
+        page_idx: int,
+        hl_index: int,
+    ) -> Tuple[int, int, bool]:
+        """Reposition browser highlight onto target_name or clamp to bounds."""
+        if target_name and target_name in all_entries:
+            idx = all_entries.index(target_name)
+            cap = max(1, page_capacity)
+            return idx // cap, idx % cap, True
+        if all_entries:
+            cap = max(1, page_capacity)
+            total_pages = max(1, (len(all_entries) + cap - 1) // cap)
+            page_idx = max(0, min(page_idx, total_pages - 1))
+            page_start = page_idx * cap
+            page_files = min(cap, len(all_entries) - page_start)
+            hl_index = max(0, min(hl_index, max(0, page_files - 1)))
+            return page_idx, hl_index, True
+        return 0, 0, False
+
+    def _browser_delete(self, current_dir: str, entry: str) -> bool:
+        """Delete highlighted file or empty directory in browser."""
+        if not entry or entry == "../":
+            return False
+        is_dir = entry.endswith("/")
+        ans = self.modal.show_confirm_delete(entry, is_dir=is_dir)
+        if ans != "y":
+            return False
+        if is_dir:
+            clean_name = entry.rstrip("/")
+            full_path = os.path.join(current_dir, clean_name)
+            try:
+                os.rmdir(full_path)
+            except OSError as exc:
+                if exc.errno in (errno.ENOTEMPTY, errno.EEXIST):
+                    self.modal.show_alert_50x7(
+                        "Directory Deletion Failed",
+                        "Directory must be empty to delete.",
+                    )
+                else:
+                    self.modal.show_alert_50x7(
+                        "Directory Deletion Failed",
+                        "Directory is not empty or access denied.",
+                    )
+                return False
+        else:
+            full_path = os.path.join(current_dir, entry)
+            try:
+                os.unlink(full_path)
+            except OSError:
+                self.modal.show_alert_50x7(
+                    "File Deletion Failed",
+                    "File is read-only or access denied.",
+                )
+                return False
+        return True
+
+    def _browser_rename(self, current_dir: str, entry: str) -> Optional[str]:
+        """Rename highlighted file or directory in browser."""
+        if not entry or entry == "../":
+            return None
+        is_dir = entry.endswith("/")
+        orig_name = entry.rstrip("/") if is_dir else entry
+        new_name = self.modal.show_input_rename(entry, is_dir=is_dir)
+        if not new_name:
+            return None
+        new_name = new_name.strip().rstrip("/")
+        if not new_name or new_name == orig_name:
+            return None
+        old_path = os.path.join(current_dir, orig_name)
+        new_path = os.path.join(current_dir, new_name)
+        if os.path.exists(new_path):
+            if is_dir:
+                ans = self.modal.show_confirm(
+                    title="Overwrite Directory",
+                    desc="Existing contents will be replaced.",
+                    query="Directory already exists. Overwrite?",
+                )
+            else:
+                ans = self.modal.show_overwrite_dialog()
+            if ans != "y":
+                return None
+        try:
+            os.rename(old_path, new_path)
+        except OSError:
+            alert_title = (
+                "Directory Rename Failed" if is_dir else "File Rename Failed"
+            )
+            self.modal.show_alert_50x7(
+                alert_title, "Target exists, read-only, or access denied."
+            )
+            return None
+        return (new_name + "/") if is_dir else new_name
+
+    def _browser_copy(self, current_dir: str, entry: str) -> Optional[str]:
+        """Copy highlighted regular file in browser."""
+        if not entry or entry == "../" or entry.endswith("/"):
+            return None
+        if "." in entry and not entry.startswith("."):
+            stem, _ = entry.rsplit(".", 1)
+            default_dest = f"{stem}.BAK"
+        else:
+            default_dest = f"{entry}.BAK"
+        dest_name = self.modal.show_input_copy(default_dest)
+        if not dest_name:
+            return None
+        dest_name = dest_name.strip()
+        if not dest_name:
+            return None
+        src_path = os.path.join(current_dir, entry)
+        dst_path = os.path.join(current_dir, dest_name)
+        if os.path.abspath(src_path) == os.path.abspath(dst_path):
+            return None
+        if os.path.exists(dst_path):
+            ans = self.modal.show_overwrite_dialog()
+            if ans != "y":
+                return None
+        try:
+            shutil.copy2(src_path, dst_path)
+        except OSError:
+            self.modal.show_alert_50x7(
+                "File Copy Failed",
+                "Disk full, read-only, or access denied.",
+            )
+            return None
+        return dest_name
+
+    def _browser_mkdir(self, current_dir: str) -> Optional[str]:
+        """Create new directory in browser."""
+        dir_name = self.modal.show_input_mkdir()
+        if not dir_name:
+            return None
+        dir_name = dir_name.strip().rstrip("/")
+        if not dir_name:
+            return None
+        full_path = os.path.join(current_dir, dir_name)
+        try:
+            os.mkdir(full_path, 0o755)
+        except OSError:
+            self.modal.show_alert_50x7(
+                "Create Directory Failed",
+                "Directory exists, invalid name, or access denied.",
+            )
+            return None
+        return dir_name + "/"
+
     def action_directory_browser(
         self,
         mode: str = "open",
@@ -639,6 +790,105 @@ class Editor:
                 page_files_len = min(
                     page_capacity, len(all_entries) - start_idx
                 )
+                sel_entry = (
+                    all_entries[start_idx + hl_index]
+                    if 0 <= start_idx + hl_index < len(all_entries)
+                    else ""
+                )
+
+                if key in ("d", "D", KEY_DELETE):
+                    if sel_entry and sel_entry != "../":
+                        if self._browser_delete(current_dir, sel_entry):
+                            all_entries = self._get_dir_entries(
+                                current_dir, filter_pattern
+                            )
+                            page_idx, hl_index, hl_active = (
+                                self._reposition_browser_hl(
+                                    all_entries,
+                                    "",
+                                    page_capacity,
+                                    page_idx,
+                                    hl_index,
+                                )
+                            )
+                            if hl_active:
+                                idx = page_idx * page_capacity + hl_index
+                                input_text = all_entries[idx]
+                            else:
+                                input_text = ""
+                            cursor_pos = len(input_text)
+                        need_full_render = True
+                    continue
+                elif key in ("r", "R"):
+                    if sel_entry and sel_entry != "../":
+                        renamed = self._browser_rename(current_dir, sel_entry)
+                        if renamed:
+                            all_entries = self._get_dir_entries(
+                                current_dir, filter_pattern
+                            )
+                            page_idx, hl_index, hl_active = (
+                                self._reposition_browser_hl(
+                                    all_entries,
+                                    renamed,
+                                    page_capacity,
+                                    page_idx,
+                                    hl_index,
+                                )
+                            )
+                            if hl_active:
+                                idx = page_idx * page_capacity + hl_index
+                                input_text = all_entries[idx]
+                                cursor_pos = len(input_text)
+                        need_full_render = True
+                    continue
+                elif key in ("c", "C"):
+                    if (
+                        sel_entry
+                        and sel_entry != "../"
+                        and not sel_entry.endswith("/")
+                    ):
+                        copied = self._browser_copy(current_dir, sel_entry)
+                        if copied:
+                            all_entries = self._get_dir_entries(
+                                current_dir, filter_pattern
+                            )
+                            page_idx, hl_index, hl_active = (
+                                self._reposition_browser_hl(
+                                    all_entries,
+                                    copied,
+                                    page_capacity,
+                                    page_idx,
+                                    hl_index,
+                                )
+                            )
+                            if hl_active:
+                                idx = page_idx * page_capacity + hl_index
+                                input_text = all_entries[idx]
+                                cursor_pos = len(input_text)
+                        need_full_render = True
+                    continue
+                elif key in ("n", "N"):
+                    created = self._browser_mkdir(current_dir)
+                    if created:
+                        all_entries = self._get_dir_entries(
+                            current_dir, filter_pattern
+                        )
+                        page_idx, hl_index, hl_active = (
+                            self._reposition_browser_hl(
+                                all_entries,
+                                created,
+                                page_capacity,
+                                page_idx,
+                                hl_index,
+                            )
+                        )
+                        if hl_active:
+                            idx = page_idx * page_capacity + hl_index
+                            input_text = all_entries[idx]
+                            cursor_pos = len(input_text)
+                    need_full_render = True
+                    continue
+
                 prev_hl = hl_index
                 if key == KEY_LEFT and hl_index > 0:
                     hl_index -= 1
@@ -660,17 +910,16 @@ class Editor:
                         if page_idx > 0:
                             page_idx -= 1
                             hl_index = 0
+                            input_text = all_entries[page_idx * page_capacity]
+                            cursor_pos = len(input_text)
                             need_full_render = True
                     elif key in (KEY_PGDN, KEY_CTRL_V):
                         if (page_idx + 1) * page_capacity < len(all_entries):
                             page_idx += 1
                             hl_index = 0
+                            input_text = all_entries[page_idx * page_capacity]
+                            cursor_pos = len(input_text)
                             need_full_render = True
-                    elif 32 <= key <= 126:
-                        hl_active = False
-                        input_text += chr(key)
-                        cursor_pos = len(input_text)
-                        need_full_render = True
                     continue
 
             if key == KEY_ENTER:

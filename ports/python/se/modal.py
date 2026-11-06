@@ -114,6 +114,47 @@ class ModalDialog:
         self.term.get_key()
         self.term.show_cursor()
 
+    def show_alert_50x7(self, title: str, msg1: str, msg2: str = ""):
+        """
+        Display canonical 50x7 Archetype A alert modal.
+        Dismissible by any key.
+        """
+        width = 50
+        height = 7
+        top, left = self.compute_popup_pos(width, height)
+        lines = [
+            title,
+            "---",
+            msg1,
+            msg2,
+            "Press any key to continue",
+        ]
+        self.draw_box(top, left, width, lines)
+        self.term.get_key()
+        self.term.show_cursor()
+
+    def show_confirm_delete(
+        self, target_name: str, is_dir: bool = False
+    ) -> Optional[str]:
+        """
+        Display canonical 50x7 Archetype B Delete File / Delete Directory
+        confirmation modal. Returns 'y', 'n', or None on ESC.
+        """
+        if is_dir:
+            title = "Delete Directory"
+            desc = f"Delete directory: {target_name}?"
+            query = "Directory must be empty. Cannot be undone."
+        else:
+            title = "Delete File"
+            desc = f"Delete file: {target_name}?"
+            query = "This action is permanent and cannot be undone."
+        return self.show_confirm(
+            title=title,
+            desc=desc,
+            query=query,
+            options_text="[Y]es      [N]o      [ESC]=Cancel",
+        )
+
     def show_confirm(
         self,
         title: str,
@@ -258,6 +299,56 @@ class ModalDialog:
                 if len(buf) < max_len:
                     buf.insert(cursor_idx, k)
                     cursor_idx += 1
+
+    def show_input_rename(
+        self, target_name: str, is_dir: bool = False
+    ) -> Optional[str]:
+        """
+        Display canonical 50x7 Archetype C Rename File / Rename Directory
+        modal dialog with in-place editing of the existing name.
+        """
+        orig_name = target_name.rstrip("/") if is_dir else target_name
+        if is_dir:
+            title = "Rename Directory"
+            desc = f"Enter new name for directory '{orig_name}'"
+        else:
+            title = "Rename File"
+            desc = f"Enter new filename for '{orig_name}'"
+        return self.show_input(
+            title=title,
+            desc=desc,
+            label="New name:",
+            initial_text=orig_name,
+            max_len=28,
+            options_text="[Enter]=Rename                [ESC]=Cancel",
+        )
+
+    def show_input_copy(self, default_dest: str) -> Optional[str]:
+        """
+        Display canonical 50x7 Archetype C Copy File modal dialog
+        proposing default destination (e.g. <stem>.BAK).
+        """
+        return self.show_input(
+            title="Copy File",
+            desc="Enter destination copy filename",
+            label="Copy to: ",
+            initial_text=default_dest,
+            max_len=28,
+            options_text="[Enter]=Copy                  [ESC]=Cancel",
+        )
+
+    def show_input_mkdir(self) -> Optional[str]:
+        """
+        Display canonical 50x7 Archetype C Create Directory modal dialog.
+        """
+        return self.show_input(
+            title="Create Directory",
+            desc="Enter new directory name to create",
+            label="Directory:",
+            initial_text="",
+            max_len=28,
+            options_text="[Enter]=Create                [ESC]=Cancel",
+        )
 
     def show_find_dialog(
         self,

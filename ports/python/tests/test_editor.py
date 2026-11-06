@@ -3227,6 +3227,125 @@ class TestEditor(unittest.TestCase):
             flush=True,
         )
 
+    def test_in_browser_file_and_directory_management(self):
+        """Step 67: Verify in-browser file & directory management (Sec 8.8)."""
+        print(
+            "[*] Step 67: Testing in-browser file & directory management...",
+            flush=True,
+        )
+        import tempfile
+
+        self.editor.terminal.cols = 80
+        self.editor.terminal.rows = 24
+        captured = []
+        self.editor.terminal.write = lambda s: captured.append(s)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            alpha = os.path.join(tmp_dir, "ALPHA.TXT")
+            with open(alpha, "w") as f:
+                f.write("Alpha\n")
+            orig_cwd = os.getcwd()
+            try:
+                os.chdir(tmp_dir)
+                # Key sequence:
+                # 1. Tab -> highlight '../' (0)
+                # 2. 'D', 'R', 'C' on '../' -> ignored
+                # 3. 'N' -> Create Directory 'SUBDIR'
+                # 4. 'C' on 'SUBDIR/' -> ignored
+                # 5. Right -> highlight 'ALPHA.TXT', 'C' -> Copy to 'ALPHA.BAK'
+                # 6. 'R' on 'ALPHA.BAK' -> Rename to 'GAMMA.TXT'
+                # 7. 'D' on 'GAMMA.TXT' -> Confirm 'y' (delete GAMMA.TXT)
+                # 8. Left -> highlight 'SUBDIR/', 'D' -> Confirm 'y'
+                # 9. ESC -> exit browser
+                def modal_edit_seq(initial_text: str, target_text: str):
+                    seq = []
+                    n = len(initial_text)
+                    if n > 0:
+                        seq.extend([KEY_LEFT, KEY_DELETE])
+                        if n > 1:
+                            seq.extend([KEY_HOME, KEY_BACKSPACE, KEY_DELETE])
+                        if n > 2:
+                            seq.extend([KEY_END, KEY_DELETE])
+                            seq.extend([KEY_BACKSPACE] * (n - 2))
+                    seeded = f"X{target_text[:2]}WY{target_text[2:]}Z"
+                    seq.extend(list(seeded))
+                    # Backspace at EOL removes 'Z'
+                    seq.append(KEY_BACKSPACE)
+                    # Home + Delete at BOL removes 'X'
+                    seq.extend([KEY_HOME, KEY_DELETE])
+                    # Right x3 places cursor between W and Y:
+                    # Backspace deletes 'W' (left), Delete deletes 'Y' (at cur)
+                    seq.extend(
+                        [
+                            KEY_RIGHT,
+                            KEY_RIGHT,
+                            KEY_RIGHT,
+                            KEY_BACKSPACE,
+                            KEY_DELETE,
+                        ]
+                    )
+                    # End + 'PQ' + Left places cursor between P and Q:
+                    # Backspace deletes 'P' (left), Delete deletes 'Q' (at cur)
+                    seq.extend(
+                        [
+                            KEY_END,
+                            "P",
+                            "Q",
+                            KEY_LEFT,
+                            KEY_BACKSPACE,
+                            KEY_DELETE,
+                            KEY_ENTER,
+                        ]
+                    )
+                    return seq
+
+                keys = (
+                    [KEY_TAB, "D", "R", "C", "N"]
+                    + modal_edit_seq("", "SUBDIR")
+                    + ["C", KEY_RIGHT, "C"]
+                    + modal_edit_seq("ALPHA.BAK", "ALPHA.BAK")
+                    + ["R"]
+                    + modal_edit_seq("ALPHA.BAK", "GAMMA.TXT")
+                    + [
+                        "D",
+                        "y",
+                        KEY_LEFT,
+                        "D",
+                        "y",
+                        KEY_ESC,
+                    ]
+                )
+                self.editor.terminal.get_key = MagicMock(side_effect=keys)
+                res = self.editor.action_directory_browser(mode="open")
+                self.assertIsNone(res)
+                self.assertTrue(os.path.isfile(alpha))
+                self.assertFalse(
+                    os.path.exists(os.path.join(tmp_dir, "ALPHA.BAK"))
+                )
+                self.assertFalse(
+                    os.path.exists(os.path.join(tmp_dir, "GAMMA.TXT"))
+                )
+                self.assertFalse(
+                    os.path.exists(os.path.join(tmp_dir, "SUBDIR"))
+                )
+            finally:
+                os.chdir(orig_cwd)
+
+        full_out = "".join(captured)
+        self.assertIn(
+            "[ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir", full_out
+        )
+        self.assertIn("Create Directory", full_out)
+        self.assertIn("Copy File", full_out)
+        self.assertIn("Rename File", full_out)
+        self.assertIn("Delete File", full_out)
+        self.assertIn("Delete Directory", full_out)
+
+        print(
+            "[+] Step 67: In-browser file & directory management verified.",
+            flush=True,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

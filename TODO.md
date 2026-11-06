@@ -7857,22 +7857,22 @@ assembly modifications.
 ### 8.8 Profile 7: Linux Native Python Profile (`se-py` / `ports/python/`)
 - **Assigned Component**: Python Port (`ports/python/se/ui.py`, `modal.py`).
 - **Dependencies**: Completely independent from other profiles.
-- [ ] Update `DirectoryBrowser.handle_key` in `ports/python/se/ui.py`:
+- [x] Update `DirectoryBrowser.handle_key` in `ports/python/se/ui.py`:
   - Intercept `'D'/'d'`, `'R'/'r'`, `'C'/'c'`, `'N'/'n'`, and `KEY_DEL`.
   - Route to modal handlers only when `self.focus_grid` is true.
   - Protect `../` entry from any modification.
-- [ ] Implement modals in `ports/python/se/modal.py`:
+- [x] Implement modals in `ports/python/se/modal.py`:
   - Archetype B confirmation: `show_confirm_delete()`.
   - Archetype C text input: `show_input_rename()`, `show_input_copy()`,
     `show_input_mkdir()`.
-- [ ] Implement filesystem backends in `ports/python/se/`:
+- [x] Implement filesystem backends in `ports/python/se/`:
   - `os.unlink()` and `os.rmdir()`.
   - `os.rename()` with overwrite modal prompt on destination conflict.
   - `shutil.copy2()` for regular files.
   - `os.mkdir()` with `0o755`.
-- [ ] Update Row 20 action footer to use uppercase `'D'`, `'R'`, `'C'`,
+- [x] Update Row 20 action footer to use uppercase `'D'`, `'R'`, `'C'`,
   `'N'` hint keys (`[D]=Del [R]=Ren [C]=Copy [N]=NewDir`) and Row 21 hint.
-- [ ] Validate with `python3 tests/test_directory_navigation.py --python` and
+- [x] Validate with `python3 tests/test_directory_navigation.py --python` and
   `python3 tests/test_shell_terminal_restore.py --python`.
 
 ### 8.9 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)

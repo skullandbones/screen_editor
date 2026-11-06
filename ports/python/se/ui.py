@@ -448,11 +448,19 @@ class UIRenderer:
         else:
             page_line = ""
 
-        esc_line = (
-            pad_str
-            + "  [ESC]=Cancel  Enter [path/][pattern] to list "
-            "(e.g. src/, *.c, *.txt)"
-        )
+        if hl_active:
+            tail = "<PgUp>/<PgDn>" if page_count > 1 else "Enter [path/]"
+            esc_line = (
+                pad_str
+                + "  [ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir "
+                + tail
+            )
+        else:
+            esc_line = (
+                pad_str
+                + "  [ESC]=Cancel  Enter [path/][pattern] to list "
+                "(e.g. src/, *.c, *.txt)"
+            )
 
         verb_map = {
             "open": "open",

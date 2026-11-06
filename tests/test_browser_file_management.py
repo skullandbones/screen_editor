@@ -44,6 +44,8 @@ elif "--go" in sys.argv or "--se-go" in sys.argv:
     TARGET_BIN = "se-go"
 elif "--lisp" in sys.argv or "--se-lisp" in sys.argv:
     TARGET_BIN = "se-lisp"
+elif "--python" in sys.argv or "--se-py" in sys.argv:
+    TARGET_BIN = os.path.join("ports", "python", "bin", "se")
 
 EXE_PATH = os.path.join(PROJECT_DIR, TARGET_BIN)
 
@@ -104,6 +106,87 @@ def wait_pid_with_timeout(pid, timeout_sec=3.0):
     os.kill(pid, 9)
     os.waitpid(pid, 0)
     return -1
+
+
+def validate_modal_filename_editing(master, initial_text, target_text):
+    """
+    Validate Backspace, Delete, Left, Right, Home, and End keys inside
+    an Archetype C filename/directory input modal, verifying the directional
+    difference between Backspace (deletes left of cursor) and Delete
+    (deletes at cursor) at BOL, mid-string ('W|Y'), and EOL.
+    """
+    init_len = len(initial_text)
+    if init_len > 0:
+        # 1. Left arrow + Delete removes last character (not second-to-last)
+        os.write(master, b"\x1b[D\x1b[3~")
+        exp_a = f"[{initial_text[:-1]} ".encode("ascii")
+        out_a = read_until(master, exp_a, 2.0)
+        assert exp_a in out_a, (
+            f"Left+Delete failed on {initial_text!r}: expected {exp_a!r}"
+        )
+        if init_len > 1:
+            # 2. Home + Backspace (no-op at col 0) + Delete removes first char
+            os.write(master, b"\x1b[H\x08\x1b[3~")
+            exp_b = f"[{initial_text[1:-1]} ".encode("ascii")
+            out_b = read_until(master, exp_b, 2.0)
+            assert exp_b in out_b, (
+                f"Home+Delete failed on {initial_text!r}: expected {exp_b!r}"
+            )
+        if init_len > 2:
+            # 3. End + Delete (no-op at EOL) + Backspace clears remaining chars
+            os.write(
+                master, b"\x1b[F\x1b[3~" + (b"\x08" * (init_len - 2))
+            )
+            exp_c = b"[        "
+            out_c = read_until(master, exp_c, 2.0)
+            assert exp_c in out_c, "End+Backspace failed to clear input field"
+
+    # Field is now empty. Seed "X<prefix>WY<suffix>Z"
+    prefix = target_text[:2]
+    suffix = target_text[2:]
+    seeded_str = f"X{prefix}WY{suffix}Z"
+    os.write(master, seeded_str.encode("ascii"))
+    exp_seed = f"[{seeded_str} ".encode("ascii")
+    out_seed = read_until(master, exp_seed, 2.0)
+    assert exp_seed in out_seed, f"Failed to seed {seeded_str!r}"
+
+    # 4. Backspace at EOL removes trailing 'Z'
+    os.write(master, b"\x08")
+    exp_no_z = f"[X{prefix}WY{suffix} ".encode("ascii")
+    out_no_z = read_until(master, exp_no_z, 2.0)
+    assert exp_no_z in out_no_z, "Backspace at EOL failed to remove 'Z'"
+
+    # 5. Home jumps to col 0; Delete removes leading 'X'
+    os.write(master, b"\x1b[H\x1b[3~")
+    exp_no_x = f"[{prefix}WY{suffix} ".encode("ascii")
+    out_no_x = read_until(master, exp_no_x, 2.0)
+    assert exp_no_x in out_no_x, "Home+Delete at BOL failed to remove 'X'"
+
+    # 6. Right arrow x3 positions cursor between 'W' (left) and 'Y' (at cursor)
+    #    Backspace must delete 'W' (leaving 'Y'); Delete must then delete 'Y'.
+    os.write(master, b"\x1b[C\x1b[C\x1b[C\x08")
+    exp_no_w = f"[{prefix}Y{suffix} ".encode("ascii")
+    out_no_w = read_until(master, exp_no_w, 2.0)
+    assert exp_no_w in out_no_w, (
+        "Mid-string Backspace between W|Y failed to delete 'W' (left of cursor)"
+    )
+
+    os.write(master, b"\x1b[3~")
+    exp_no_y = f"[{target_text} ".encode("ascii")
+    out_no_y = read_until(master, exp_no_y, 2.0)
+    assert exp_no_y in out_no_y, (
+        "Mid-string Delete after Backspace failed to delete 'Y' (at cursor)"
+    )
+
+    # 7. End jumps to EOL; type 'PQ', Left arrow places cursor between P|Q:
+    #    Backspace deletes 'P' (left), Delete deletes 'Q' (at cursor), Enter.
+    os.write(master, b"\x1b[FPQ\x1b[D\x08")
+    exp_no_p = f"[{target_text}Q ".encode("ascii")
+    out_no_p = read_until(master, exp_no_p, 2.0)
+    assert exp_no_p in out_no_p, "Backspace between P|Q failed to delete 'P'"
+
+    os.write(master, b"\x1b[3~\r")
+    time.sleep(0.1)
 
 
 def test_browser_management():
@@ -182,13 +265,13 @@ def test_browser_management():
             out_prot = read_all_available(master, 0.2)
             assert b"Copy File" not in out_prot, "Copy triggered on ../"
 
-            # Step 5: Directory creation via 'N'
+            # Step 5: Directory creation via 'N' (with modal editing check)
             print("    [*] Step 5: Create directory 'SUBDIR' ('N')...")
             os.write(master, b"N")
             out_mkdir = read_until(master, b"Create Directory", 3.0)
             assert b"Create Directory" in out_mkdir, "Missing Create Dir modal"
             assert b"Directory: [" in out_mkdir, "Missing Directory input box"
-            os.write(master, b"SUBDIR\r")
+            validate_modal_filename_editing(master, "", "SUBDIR")
             time.sleep(0.3)
             read_all_available(master, 0.3)
             assert os.path.isdir(os.path.join(temp_dir, "SUBDIR")), (
@@ -202,7 +285,7 @@ def test_browser_management():
             out_cdir = read_all_available(master, 0.2)
             assert b"Copy File" not in out_cdir, "Copy modal fired on dir!"
 
-            # Step 7: File copy ('C' on ALPHA.TXT)
+            # Step 7: File copy ('C' on ALPHA.TXT, with modal editing check)
             print("    [*] Step 7: File copy on ALPHA.TXT ('C')...")
             # Highlight was on SUBDIR/ (index 1); move right once to ALPHA.TXT
             os.write(master, b"\x1b[C")
@@ -213,8 +296,7 @@ def test_browser_management():
             out_cp = read_until(master, b"Copy File", 3.0)
             assert b"Copy File" in out_cp, "Missing Copy File modal"
             assert b"Copy to:  [" in out_cp, "Missing Copy to prompt"
-            # Enter confirms default destination ALPHA.BAK
-            os.write(master, b"\r")
+            validate_modal_filename_editing(master, "ALPHA.BAK", "ALPHA.BAK")
             time.sleep(0.3)
             read_all_available(master, 0.3)
             bak_path = os.path.join(temp_dir, "ALPHA.BAK")
@@ -222,13 +304,12 @@ def test_browser_management():
             with open(bak_path) as f:
                 assert f.read() == "Alpha contents\n", "Corrupt copied contents"
 
-            # Step 8: File rename ('R' on ALPHA.BAK -> GAMMA.TXT)
+            # Step 8: File rename ('R' on ALPHA.BAK -> GAMMA.TXT, modal edit)
             print("    [*] Step 8: Rename ALPHA.BAK to GAMMA.TXT ('R')...")
             os.write(master, b"R")
             out_ren = read_until(master, b"Rename File", 3.0)
             assert b"Rename File" in out_ren, "Missing Rename File modal"
-            # In-place edit: erase 9 chars ('ALPHA.BAK') and type 'GAMMA.TXT'
-            os.write(master, b"\x08" * 9 + b"GAMMA.TXT\r")
+            validate_modal_filename_editing(master, "ALPHA.BAK", "GAMMA.TXT")
             time.sleep(0.3)
             read_all_available(master, 0.3)
             gamma_path = os.path.join(temp_dir, "GAMMA.TXT")
