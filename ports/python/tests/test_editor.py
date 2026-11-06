@@ -3227,6 +3227,90 @@ class TestEditor(unittest.TestCase):
             flush=True,
         )
 
+    def test_in_browser_file_and_directory_management(self):
+        """Step 67: Verify in-browser file & directory management (Sec 8.8)."""
+        print(
+            "[*] Step 67: Testing in-browser file & directory management...",
+            flush=True,
+        )
+        import tempfile
+
+        self.editor.terminal.cols = 80
+        self.editor.terminal.rows = 24
+        captured = []
+        self.editor.terminal.write = lambda s: captured.append(s)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            alpha = os.path.join(tmp_dir, "ALPHA.TXT")
+            with open(alpha, "w") as f:
+                f.write("Alpha\n")
+            orig_cwd = os.getcwd()
+            try:
+                os.chdir(tmp_dir)
+                # Key sequence:
+                # 1. Tab -> highlight '../' (0)
+                # 2. 'D', 'R', 'C' on '../' -> ignored
+                # 3. 'N' -> Create Directory 'SUBDIR'
+                # 4. 'C' on 'SUBDIR/' -> ignored
+                # 5. Right -> highlight 'ALPHA.TXT', 'C' -> Copy to 'ALPHA.BAK'
+                # 6. 'R' on 'ALPHA.BAK' -> Rename to 'GAMMA.TXT'
+                # 7. 'D' on 'GAMMA.TXT' -> Confirm 'y' (delete GAMMA.TXT)
+                # 8. Left -> highlight 'SUBDIR/', 'D' -> Confirm 'y'
+                # 9. ESC -> exit browser
+                keys = (
+                    [KEY_TAB, "D", "R", "C", "N"]
+                    + list("SUBDIR")
+                    + [
+                        KEY_ENTER,
+                        "C",
+                        KEY_RIGHT,
+                        "C",
+                        KEY_ENTER,
+                        "R",
+                    ]
+                    + [KEY_BACKSPACE] * 9
+                    + list("GAMMA.TXT")
+                    + [
+                        KEY_ENTER,
+                        "D",
+                        "y",
+                        KEY_LEFT,
+                        "D",
+                        "y",
+                        KEY_ESC,
+                    ]
+                )
+                self.editor.terminal.get_key = MagicMock(side_effect=keys)
+                res = self.editor.action_directory_browser(mode="open")
+                self.assertIsNone(res)
+                self.assertTrue(os.path.isfile(alpha))
+                self.assertFalse(
+                    os.path.exists(os.path.join(tmp_dir, "ALPHA.BAK"))
+                )
+                self.assertFalse(
+                    os.path.exists(os.path.join(tmp_dir, "GAMMA.TXT"))
+                )
+                self.assertFalse(
+                    os.path.exists(os.path.join(tmp_dir, "SUBDIR"))
+                )
+            finally:
+                os.chdir(orig_cwd)
+
+        full_out = "".join(captured)
+        self.assertIn(
+            "[ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir", full_out
+        )
+        self.assertIn("Create Directory", full_out)
+        self.assertIn("Copy File", full_out)
+        self.assertIn("Rename File", full_out)
+        self.assertIn("Delete File", full_out)
+        self.assertIn("Delete Directory", full_out)
+
+        print(
+            "[+] Step 67: In-browser file & directory management verified.",
+            flush=True,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

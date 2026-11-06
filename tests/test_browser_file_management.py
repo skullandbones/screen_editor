@@ -44,6 +44,8 @@ elif "--go" in sys.argv or "--se-go" in sys.argv:
     TARGET_BIN = "se-go"
 elif "--lisp" in sys.argv or "--se-lisp" in sys.argv:
     TARGET_BIN = "se-lisp"
+elif "--python" in sys.argv or "--se-py" in sys.argv:
+    TARGET_BIN = os.path.join("ports", "python", "bin", "se")
 
 EXE_PATH = os.path.join(PROJECT_DIR, TARGET_BIN)
 
