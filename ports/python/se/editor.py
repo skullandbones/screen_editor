@@ -3,6 +3,7 @@ Core Editor controller and interactive command dispatch loop for SE editor.
 Implements WordStar keybindings, workspace transitions, and modal workflows.
 """
 
+import errno
 import fnmatch
 import os
 from typing import List, Optional, Tuple
@@ -560,7 +561,40 @@ class Editor:
 
     def _browser_delete(self, current_dir: str, entry: str) -> bool:
         """Delete highlighted file or empty directory in browser."""
-        return False
+        if not entry or entry == "../":
+            return False
+        is_dir = entry.endswith("/")
+        ans = self.modal.show_confirm_delete(entry, is_dir=is_dir)
+        if ans != "y":
+            return False
+        if is_dir:
+            clean_name = entry.rstrip("/")
+            full_path = os.path.join(current_dir, clean_name)
+            try:
+                os.rmdir(full_path)
+            except OSError as exc:
+                if exc.errno in (errno.ENOTEMPTY, errno.EEXIST):
+                    self.modal.show_alert_50x7(
+                        "Directory Deletion Failed",
+                        "Directory must be empty to delete.",
+                    )
+                else:
+                    self.modal.show_alert_50x7(
+                        "Directory Deletion Failed",
+                        "Directory is not empty or access denied.",
+                    )
+                return False
+        else:
+            full_path = os.path.join(current_dir, entry)
+            try:
+                os.unlink(full_path)
+            except OSError:
+                self.modal.show_alert_50x7(
+                    "File Deletion Failed",
+                    "File is read-only or access denied.",
+                )
+                return False
+        return True
 
     def _browser_rename(self, current_dir: str, entry: str) -> Optional[str]:
         """Rename highlighted file or directory in browser."""

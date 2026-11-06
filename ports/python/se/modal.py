@@ -114,6 +114,47 @@ class ModalDialog:
         self.term.get_key()
         self.term.show_cursor()
 
+    def show_alert_50x7(self, title: str, msg1: str, msg2: str = ""):
+        """
+        Display canonical 50x7 Archetype A alert modal.
+        Dismissible by any key.
+        """
+        width = 50
+        height = 7
+        top, left = self.compute_popup_pos(width, height)
+        lines = [
+            title,
+            "---",
+            msg1,
+            msg2,
+            "Press any key to continue",
+        ]
+        self.draw_box(top, left, width, lines)
+        self.term.get_key()
+        self.term.show_cursor()
+
+    def show_confirm_delete(
+        self, target_name: str, is_dir: bool = False
+    ) -> Optional[str]:
+        """
+        Display canonical 50x7 Archetype B Delete File / Delete Directory
+        confirmation modal. Returns 'y', 'n', or None on ESC.
+        """
+        if is_dir:
+            title = "Delete Directory"
+            desc = f"Delete directory: {target_name}?"
+            query = "Directory must be empty. Cannot be undone."
+        else:
+            title = "Delete File"
+            desc = f"Delete file: {target_name}?"
+            query = "This action is permanent and cannot be undone."
+        return self.show_confirm(
+            title=title,
+            desc=desc,
+            query=query,
+            options_text="[Y]es      [N]o      [ESC]=Cancel",
+        )
+
     def show_confirm(
         self,
         title: str,
