@@ -535,6 +535,45 @@ class Editor:
                     files.append(name)
         return dirs + files
 
+    @staticmethod
+    def _reposition_browser_hl(
+        all_entries: List[str],
+        target_name: str,
+        page_capacity: int,
+        page_idx: int,
+        hl_index: int,
+    ) -> Tuple[int, int, bool]:
+        """Reposition browser highlight onto target_name or clamp to bounds."""
+        if target_name and target_name in all_entries:
+            idx = all_entries.index(target_name)
+            cap = max(1, page_capacity)
+            return idx // cap, idx % cap, True
+        if all_entries:
+            cap = max(1, page_capacity)
+            total_pages = max(1, (len(all_entries) + cap - 1) // cap)
+            page_idx = max(0, min(page_idx, total_pages - 1))
+            page_start = page_idx * cap
+            page_files = min(cap, len(all_entries) - page_start)
+            hl_index = max(0, min(hl_index, max(0, page_files - 1)))
+            return page_idx, hl_index, True
+        return 0, 0, False
+
+    def _browser_delete(self, current_dir: str, entry: str) -> bool:
+        """Delete highlighted file or empty directory in browser."""
+        return False
+
+    def _browser_rename(self, current_dir: str, entry: str) -> Optional[str]:
+        """Rename highlighted file or directory in browser."""
+        return None
+
+    def _browser_copy(self, current_dir: str, entry: str) -> Optional[str]:
+        """Copy highlighted regular file in browser."""
+        return None
+
+    def _browser_mkdir(self, current_dir: str) -> Optional[str]:
+        """Create new directory in browser."""
+        return None
+
     def action_directory_browser(
         self,
         mode: str = "open",
@@ -639,6 +678,105 @@ class Editor:
                 page_files_len = min(
                     page_capacity, len(all_entries) - start_idx
                 )
+                sel_entry = (
+                    all_entries[start_idx + hl_index]
+                    if 0 <= start_idx + hl_index < len(all_entries)
+                    else ""
+                )
+
+                if key in ("d", "D", KEY_DELETE):
+                    if sel_entry and sel_entry != "../":
+                        if self._browser_delete(current_dir, sel_entry):
+                            all_entries = self._get_dir_entries(
+                                current_dir, filter_pattern
+                            )
+                            page_idx, hl_index, hl_active = (
+                                self._reposition_browser_hl(
+                                    all_entries,
+                                    "",
+                                    page_capacity,
+                                    page_idx,
+                                    hl_index,
+                                )
+                            )
+                            if hl_active:
+                                idx = page_idx * page_capacity + hl_index
+                                input_text = all_entries[idx]
+                            else:
+                                input_text = ""
+                            cursor_pos = len(input_text)
+                        need_full_render = True
+                    continue
+                elif key in ("r", "R"):
+                    if sel_entry and sel_entry != "../":
+                        renamed = self._browser_rename(current_dir, sel_entry)
+                        if renamed:
+                            all_entries = self._get_dir_entries(
+                                current_dir, filter_pattern
+                            )
+                            page_idx, hl_index, hl_active = (
+                                self._reposition_browser_hl(
+                                    all_entries,
+                                    renamed,
+                                    page_capacity,
+                                    page_idx,
+                                    hl_index,
+                                )
+                            )
+                            if hl_active:
+                                idx = page_idx * page_capacity + hl_index
+                                input_text = all_entries[idx]
+                                cursor_pos = len(input_text)
+                        need_full_render = True
+                    continue
+                elif key in ("c", "C"):
+                    if (
+                        sel_entry
+                        and sel_entry != "../"
+                        and not sel_entry.endswith("/")
+                    ):
+                        copied = self._browser_copy(current_dir, sel_entry)
+                        if copied:
+                            all_entries = self._get_dir_entries(
+                                current_dir, filter_pattern
+                            )
+                            page_idx, hl_index, hl_active = (
+                                self._reposition_browser_hl(
+                                    all_entries,
+                                    copied,
+                                    page_capacity,
+                                    page_idx,
+                                    hl_index,
+                                )
+                            )
+                            if hl_active:
+                                idx = page_idx * page_capacity + hl_index
+                                input_text = all_entries[idx]
+                                cursor_pos = len(input_text)
+                        need_full_render = True
+                    continue
+                elif key in ("n", "N"):
+                    created = self._browser_mkdir(current_dir)
+                    if created:
+                        all_entries = self._get_dir_entries(
+                            current_dir, filter_pattern
+                        )
+                        page_idx, hl_index, hl_active = (
+                            self._reposition_browser_hl(
+                                all_entries,
+                                created,
+                                page_capacity,
+                                page_idx,
+                                hl_index,
+                            )
+                        )
+                        if hl_active:
+                            idx = page_idx * page_capacity + hl_index
+                            input_text = all_entries[idx]
+                            cursor_pos = len(input_text)
+                    need_full_render = True
+                    continue
+
                 prev_hl = hl_index
                 if key == KEY_LEFT and hl_index > 0:
                     hl_index -= 1
@@ -660,17 +798,16 @@ class Editor:
                         if page_idx > 0:
                             page_idx -= 1
                             hl_index = 0
+                            input_text = all_entries[page_idx * page_capacity]
+                            cursor_pos = len(input_text)
                             need_full_render = True
                     elif key in (KEY_PGDN, KEY_CTRL_V):
                         if (page_idx + 1) * page_capacity < len(all_entries):
                             page_idx += 1
                             hl_index = 0
+                            input_text = all_entries[page_idx * page_capacity]
+                            cursor_pos = len(input_text)
                             need_full_render = True
-                    elif 32 <= key <= 126:
-                        hl_active = False
-                        input_text += chr(key)
-                        cursor_pos = len(input_text)
-                        need_full_render = True
                     continue
 
             if key == KEY_ENTER:
