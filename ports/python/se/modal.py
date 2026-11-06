@@ -323,6 +323,20 @@ class ModalDialog:
             options_text="[Enter]=Rename                [ESC]=Cancel",
         )
 
+    def show_input_copy(self, default_dest: str) -> Optional[str]:
+        """
+        Display canonical 50x7 Archetype C Copy File modal dialog
+        proposing default destination (e.g. <stem>.BAK).
+        """
+        return self.show_input(
+            title="Copy File",
+            desc="Enter destination copy filename",
+            label="Copy to: ",
+            initial_text=default_dest,
+            max_len=28,
+            options_text="[Enter]=Copy                  [ESC]=Cancel",
+        )
+
     def show_find_dialog(
         self,
         initial_text: str = "",

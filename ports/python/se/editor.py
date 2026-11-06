@@ -6,6 +6,7 @@ Implements WordStar keybindings, workspace transitions, and modal workflows.
 import errno
 import fnmatch
 import os
+import shutil
 from typing import List, Optional, Tuple
 from se.buffer import DocumentBuffer
 from se.config import Config
@@ -635,7 +636,36 @@ class Editor:
 
     def _browser_copy(self, current_dir: str, entry: str) -> Optional[str]:
         """Copy highlighted regular file in browser."""
-        return None
+        if not entry or entry == "../" or entry.endswith("/"):
+            return None
+        if "." in entry and not entry.startswith("."):
+            stem, _ = entry.rsplit(".", 1)
+            default_dest = f"{stem}.BAK"
+        else:
+            default_dest = f"{entry}.BAK"
+        dest_name = self.modal.show_input_copy(default_dest)
+        if not dest_name:
+            return None
+        dest_name = dest_name.strip()
+        if not dest_name:
+            return None
+        src_path = os.path.join(current_dir, entry)
+        dst_path = os.path.join(current_dir, dest_name)
+        if os.path.abspath(src_path) == os.path.abspath(dst_path):
+            return None
+        if os.path.exists(dst_path):
+            ans = self.modal.show_overwrite_dialog()
+            if ans != "y":
+                return None
+        try:
+            shutil.copy2(src_path, dst_path)
+        except OSError:
+            self.modal.show_alert_50x7(
+                "File Copy Failed",
+                "Disk full, read-only, or access denied.",
+            )
+            return None
+        return dest_name
 
     def _browser_mkdir(self, current_dir: str) -> Optional[str]:
         """Create new directory in browser."""
