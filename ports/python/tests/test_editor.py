@@ -3263,16 +3263,40 @@ class TestEditor(unittest.TestCase):
                     if n > 0:
                         seq.extend([KEY_LEFT, KEY_DELETE])
                         if n > 1:
-                            seq.extend([KEY_HOME, KEY_DELETE])
+                            seq.extend([KEY_HOME, KEY_BACKSPACE, KEY_DELETE])
                         if n > 2:
-                            seq.append(KEY_END)
+                            seq.extend([KEY_END, KEY_DELETE])
                             seq.extend([KEY_BACKSPACE] * (n - 2))
-                    seeded = f"X{target_text[:2]}Y{target_text[2:]}Z"
+                    seeded = f"X{target_text[:2]}WY{target_text[2:]}Z"
                     seq.extend(list(seeded))
+                    # Backspace at EOL removes 'Z'
                     seq.append(KEY_BACKSPACE)
+                    # Home + Delete at BOL removes 'X'
                     seq.extend([KEY_HOME, KEY_DELETE])
-                    seq.extend([KEY_RIGHT, KEY_RIGHT, KEY_DELETE])
-                    seq.extend([KEY_END, "Q", KEY_LEFT, KEY_DELETE, KEY_ENTER])
+                    # Right x3 places cursor between W and Y:
+                    # Backspace deletes 'W' (left), Delete deletes 'Y' (at cur)
+                    seq.extend(
+                        [
+                            KEY_RIGHT,
+                            KEY_RIGHT,
+                            KEY_RIGHT,
+                            KEY_BACKSPACE,
+                            KEY_DELETE,
+                        ]
+                    )
+                    # End + 'PQ' + Left places cursor between P and Q:
+                    # Backspace deletes 'P' (left), Delete deletes 'Q' (at cur)
+                    seq.extend(
+                        [
+                            KEY_END,
+                            "P",
+                            "Q",
+                            KEY_LEFT,
+                            KEY_BACKSPACE,
+                            KEY_DELETE,
+                            KEY_ENTER,
+                        ]
+                    )
                     return seq
 
                 keys = (
