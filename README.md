@@ -47,6 +47,8 @@ following tools:
 * **Steel Bank Common Lisp (`sbcl`)**: Common Lisp compiler and runtime
   (version 2.4+ or 2.6+) used to build and validate the native Linux LISP
   profile (`se-lisp`).
+* **Perl 5 (`perl`)**: Perl 5 interpreter (version 5.20+ or 5.38+) used to run
+  and validate the native Linux Perl profile (`se-pl`).
 * **RomWBW Tools & `cpmtools`**: Host Linux tools (`cpmcp`, `cpmrm`, and
   `diskdefs`) used to create and manipulate CP/M disk images (`hd1k_combo.img`).
 
@@ -177,6 +179,9 @@ make se-rs             # Linux native Rust profile
 make se-pas            # Linux native Free Pascal binary (se-pas)
 make se-ada            # Linux native Ada profile
 make se-a68            # Linux native Algol-68 profile (se-a68)
+make se-go             # Linux native Go profile (se-go)
+make se-lisp           # Linux native Common Lisp profile (se-lisp)
+make se-pl             # Linux native Perl profile (se-pl)
 
 # 4. Build plugins only (ROT13, WORDCNT, BEAUTIFY, FATFS, etc.):
 make plugins
@@ -194,6 +199,9 @@ make test              # Fast sanity integration test
 make test-conformity   # Full regression suite
 make test-pascal       # Linux Native Pascal automated test suite
 make test-ada          # Linux native Ada test suite
+make test-go           # Linux native Go test suite
+make test-lisp         # Linux native Common Lisp test suite
+make test-pl           # Linux native Perl automated test suite
 make test-monkey       # Drunken monkey chaos / fuzz test suite
 make view-monkey       # Launch visual HTML / TUI session player
 
@@ -1271,6 +1279,85 @@ The resulting executable `se-lisp` is placed in the project root directory.
 
 ---
 
+## Native Linux Perl Profile (`se-pl`)
+
+`se-pl` is the native Linux port of SE (Screen Editor) implemented in Perl 5,
+strictly conforming to the canonical user experience and visual design
+specified in [`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+### 1. Perl Toolchain Installation
+
+Running and validating `se-pl` requires Perl 5 (version 5.20 or later; 5.38+
+recommended). Core modules utilized (`POSIX`, `IO::Select`, `FindBin`,
+`Getopt::Long`, `File::Basename`) are included in standard Perl distributions.
+
+#### Package Manager Installation
+
+Install Perl 5 on host Linux distributions:
+
+* **Ubuntu / Debian / Linux Mint**:
+  ```bash
+  sudo apt update
+  sudo apt install -y perl perl-base
+  ```
+
+* **Fedora / RHEL**:
+  ```bash
+  sudo dnf install -y perl
+  ```
+
+* **Arch Linux / Manjaro**:
+  ```bash
+  sudo pacman -S --needed perl
+  ```
+
+### 2. Building `se-pl`
+
+To stage and install the Perl executable launcher in the repository root:
+
+```bash
+# Build / stage se-pl launcher:
+make se-pl
+
+# Or install manually from ports directory:
+cp ports/perl/bin/se-pl se-pl
+chmod +x se-pl
+
+# Clean build artifacts:
+rm -f se-pl
+```
+
+The resulting executable `se-pl` is placed in the project root directory.
+
+### 3. Running `se-pl`
+
+`se-pl` can be launched directly from the Linux terminal:
+
+```bash
+# Launch interactive editor:
+./se-pl
+
+# Open a specific file directly:
+./se-pl filename.txt
+
+# Display command-line usage and options:
+./se-pl --help
+```
+
+### 4. Running the Perl Test Suite
+
+The native Linux test harness validates `se-pl` across headless PTY sessions:
+
+```bash
+# Run test suite via make:
+make test-pl
+
+# Or execute test runner directly:
+python3 tests/test_linux_native.py --pl
+```
+
+---
+
 ## Project Structure
 
 ```
@@ -1286,6 +1373,7 @@ screen_editor/
 ├── se-a68                  # Linux native Algol-68 binary launcher
 ├── se-go                   # Linux native Go binary
 ├── se-lisp                 # Linux native Common Lisp binary
+├── se-pl                   # Linux native Perl launcher / binary
 ├── src/
 │   └── se.asm              # 100% Z80 assembly editor implementation
 ├── ports/                  # Native multi-language platform ports
@@ -1300,6 +1388,9 @@ screen_editor/
 │   ├── pascal/             # Free Pascal native Linux profile (se-pas)
 │   │   ├── build/          # Compiled Free Pascal unit outputs (.ppu, .o)
 │   │   └── src/            # Pascal units (SeBuffer, SeHal, SeUiRender, etc.)
+│   ├── perl/               # Perl 5 native Linux profile (se-pl)
+│   │   ├── bin/            # Executable launcher scripts (se-pl)
+│   │   └── lib/SE/         # Modular Perl packages (Buffer, Modal, etc.)
 │   ├── python/             # Python 3 native Linux profile
 │   └── rust/               # Rust native Linux profile (se-rs)
 ├── plugins/                # Modular CP/M 3 plugin subsystem (PRL / OVL)
