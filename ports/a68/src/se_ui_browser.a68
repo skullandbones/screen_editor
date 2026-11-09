@@ -248,6 +248,252 @@ PROC ui browser workspace = (INT b mode) STRING: (
   INT format row := 0;
   INT top pad := 0;
 
+  PROC reposition hl on = (STRING target name) VOID: (
+    BOOL found := FALSE;
+    IF target name /= "" THEN
+      FOR i FROM 1 TO UPB files WHILE NOT found DO
+        IF files[i] = target name THEN
+          grid sel := i - 1;
+          cur page := (page items > 0 | (i - 1) % page items | 0);
+          focus grid := TRUE;
+          input buf := files[i];
+          input pos := UPB input buf;
+          found := TRUE
+        FI
+      OD
+    FI;
+    IF NOT found THEN
+      IF UPB files > 0 THEN
+        IF grid sel >= UPB files THEN
+          grid sel := UPB files - 1
+        FI;
+        cur page := (page items > 0 | grid sel % page items | 0);
+        focus grid := TRUE;
+        input buf := files[grid sel + 1];
+        input pos := UPB input buf
+      ELSE
+        grid sel := 0;
+        cur page := 0;
+        focus grid := FALSE;
+        input buf := "";
+        input pos := 0
+      FI
+    FI
+  );
+
+  PROC browser linux delete = VOID: (
+    IF grid sel < UPB files THEN
+      STRING entry name = files[grid sel + 1];
+      IF entry name /= "../" THEN
+        IF UPB entry name > 0 AND entry name[UPB entry name] = "/" THEN
+          STRING msg1 = " Delete directory: " + entry name + "?";
+          IF modal confirm 50x7(
+               "Delete Directory",
+               msg1,
+               "Directory must be empty. Cannot be undone."
+             ) = modal res yes THEN
+            STRING clean name = entry name[1:UPB entry name - 1];
+            STRING full path = current dir + "/" + clean name;
+            IF NOT hal storage delete dir(full path) THEN
+              modal alert(
+                "Directory Deletion Failed",
+                "Directory is not empty or access denied.",
+                ""
+              )
+            ELSE
+              files := scan filtered files(".", filter spec);
+              reposition hl on("")
+            FI
+          FI
+        ELSE
+          STRING msg1 = " Delete file: " + entry name + "?";
+          IF modal confirm 50x7(
+               "Delete File",
+               msg1,
+               "This action is permanent and cannot be undone."
+             ) = modal res yes THEN
+            STRING full path = current dir + "/" + entry name;
+            IF NOT hal storage delete file(full path) THEN
+              modal alert(
+                "File Deletion Failed",
+                "File is read-only or access denied.",
+                ""
+              )
+            ELSE
+              files := scan filtered files(".", filter spec);
+              reposition hl on("")
+            FI
+          FI
+        FI
+      FI
+    FI
+  );
+
+  PROC browser linux rename = VOID: (
+    IF grid sel < UPB files THEN
+      STRING entry name = files[grid sel + 1];
+      IF entry name /= "../" THEN
+        IF UPB entry name > 0 AND entry name[UPB entry name] = "/" THEN
+          STRING orig name = entry name[1:UPB entry name - 1];
+          STRING edit buf := orig name;
+          STRING desc = " Enter new name for directory '" + orig name + "'";
+          IF modal prompt input 50x7(
+               "Rename Directory",
+               desc,
+               "| New name: [",
+               "| [Enter]=Rename                [ESC]=Cancel     |",
+               edit buf,
+               256
+             ) = modal res yes THEN
+            IF edit buf /= "" AND edit buf /= orig name THEN
+              STRING old path = current dir + "/" + orig name;
+              STRING new path = current dir + "/" + edit buf;
+              BOOL can rename := TRUE;
+              IF hal storage file exists(new path) THEN
+                IF modal confirm 50x7(
+                     "Overwrite Directory",
+                     " Directory already exists. Overwrite?",
+                     "Existing contents will be replaced."
+                   ) /= modal res yes THEN
+                  can rename := FALSE
+                FI
+              FI;
+              IF can rename THEN
+                IF NOT hal storage rename(old path, new path) THEN
+                  modal alert(
+                    "Directory Rename Failed",
+                    "Target exists, read-only, or access denied.",
+                    ""
+                  )
+                ELSE
+                  files := scan filtered files(".", filter spec);
+                  reposition hl on(edit buf + "/")
+                FI
+              FI
+            FI
+          FI
+        ELSE
+          STRING orig name = entry name;
+          STRING edit buf := orig name;
+          STRING desc = " Enter new filename for '" + orig name + "'";
+          IF modal prompt input 50x7(
+               "Rename File",
+               desc,
+               "| New name: [",
+               "| [Enter]=Rename                [ESC]=Cancel     |",
+               edit buf,
+               256
+             ) = modal res yes THEN
+            IF edit buf /= "" AND edit buf /= orig name THEN
+              STRING old path = current dir + "/" + orig name;
+              STRING new path = current dir + "/" + edit buf;
+              BOOL can rename := TRUE;
+              IF hal storage file exists(new path) THEN
+                IF modal confirm 50x7(
+                     "Overwrite File",
+                     " File already exists. Overwrite?",
+                     "Existing contents will be replaced."
+                   ) /= modal res yes THEN
+                  can rename := FALSE
+                FI
+              FI;
+              IF can rename THEN
+                IF NOT hal storage rename(old path, new path) THEN
+                  modal alert(
+                    "File Rename Failed",
+                    "Target exists, read-only, or access denied.",
+                    ""
+                  )
+                ELSE
+                  files := scan filtered files(".", filter spec);
+                  reposition hl on(edit buf)
+                FI
+              FI
+            FI
+          FI
+        FI
+      FI
+    FI
+  );
+
+  PROC browser linux copy = VOID: (
+    IF grid sel < UPB files THEN
+      STRING entry name = files[grid sel + 1];
+      IF entry name /= "../" AND
+         NOT (UPB entry name > 0 AND entry name[UPB entry name] = "/") THEN
+        INT dot := 0;
+        FOR i FROM UPB entry name BY -1 TO 1 WHILE dot = 0 DO
+          IF entry name[i] = "." THEN dot := i FI
+        OD;
+        STRING base = (dot > 1 | entry name[1:dot - 1] | entry name);
+        STRING default dest := base + ".BAK";
+        IF modal prompt input 50x7(
+             "Copy File",
+             " Enter destination copy filename",
+             "| Copy to:  [",
+             "| [Enter]=Copy                  [ESC]=Cancel     |",
+             default dest,
+             256
+           ) = modal res yes THEN
+          IF default dest /= "" THEN
+            STRING src path = current dir + "/" + entry name;
+            STRING dst path = current dir + "/" + default dest;
+            IF src path /= dst path THEN
+              BOOL can copy := TRUE;
+              IF hal storage file exists(dst path) THEN
+                IF modal confirm 50x7(
+                     "Overwrite File",
+                     " File already exists. Overwrite?",
+                     "Existing contents will be replaced."
+                   ) /= modal res yes THEN
+                  can copy := FALSE
+                FI
+              FI;
+              IF can copy THEN
+                IF NOT hal storage copy file(src path, dst path) THEN
+                  modal alert(
+                    "File Copy Failed",
+                    "Disk full, read-only, or access denied.",
+                    ""
+                  )
+                ELSE
+                  files := scan filtered files(".", filter spec);
+                  reposition hl on(default dest)
+                FI
+              FI
+            FI
+          FI
+        FI
+      FI
+    FI
+  );
+
+  PROC browser linux newdir = VOID: (
+    STRING dir buf := "";
+    IF modal prompt input 50x7(
+         "Create Directory",
+         " Enter new directory name to create",
+         "| Directory: [",
+         "| [Enter]=Create                [ESC]=Cancel     |",
+         dir buf,
+         256
+       ) = modal res yes THEN
+      IF dir buf /= "" THEN
+        STRING full path = current dir + "/" + dir buf;
+        IF NOT hal storage create dir(full path) THEN
+          modal alert(
+            "Create Directory Failed",
+            "Directory exists, invalid name, or access denied.",
+            ""
+          )
+        ELSE
+          files := scan filtered files(".", filter spec);
+          reposition hl on(dir buf + "/")
+        FI
+      FI
+    FI
+  );
+
   PROC render single cell = (INT idx, BOOL is focused) VOID: (
     IF idx >= 0 AND idx < UPB files THEN
       INT page = idx % page items;
@@ -394,8 +640,17 @@ PROC ui browser workspace = (INT b mode) STRING: (
       hal console locate(cur row, 1);
       hal console putc("~");
       IF left pad > 0 THEN hal console puts(left pad * " ") FI;
-      hal console puts("  [ESC]=Cancel  Enter [path/][pattern] to list " +
-                       "(e.g. src/, *.c, *.txt)");
+      IF focus grid THEN
+        hal console puts("  [ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir ");
+        IF total pages >= 2 THEN
+          hal console puts("<PgUp>/<PgDn>")
+        ELSE
+          hal console puts("Enter [path/]")
+        FI
+      ELSE
+        hal console puts("  [ESC]=Cancel  Enter [path/][pattern] to list " +
+                         "(e.g. src/, *.c, *.txt)")
+      FI;
 
       # Prompt row #
       cur row +:= 1;
@@ -477,9 +732,21 @@ PROC ui browser workspace = (INT b mode) STRING: (
           input buf := files[grid sel + 1];
           input pos := UPB input buf
         FI;
-        render single cell(grid sel, focus grid)
+        need render := TRUE
       ELIF focus grid THEN
-        IF k = key left THEN
+        IF k = ABS "d" OR k = ABS "D" OR k = key del THEN
+          browser linux delete;
+          need render := TRUE
+        ELIF k = ABS "r" OR k = ABS "R" THEN
+          browser linux rename;
+          need render := TRUE
+        ELIF k = ABS "c" OR k = ABS "C" THEN
+          browser linux copy;
+          need render := TRUE
+        ELIF k = ABS "n" OR k = ABS "N" THEN
+          browser linux newdir;
+          need render := TRUE
+        ELIF k = key left THEN
           IF grid sel > 0 THEN
             INT old sel = grid sel;
             grid sel -:= 1;
