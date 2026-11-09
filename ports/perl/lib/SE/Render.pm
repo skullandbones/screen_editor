@@ -185,19 +185,28 @@ sub render_line {
     my $vright = $vleft + $max_vis;
     my $printed = 0;
     my $in_inv = 0;
+    my $blk_off = ($SE::Block::block_mode == SE::Block::BLOCK_MODE_OFF);
 
     for (my $c = 0; $c < length($line); $c++) {
+        last if $printed >= $max_vis;
         my $ch = substr($line, $c, 1);
-        my $in_blk = SE::Block::is_char_in_block($doc_row, $c);
+        my $base_inv = SE::Block::is_char_in_block($doc_row, $c);
 
         if ($ch eq "\t") {
             my $span = $tab_w - ($vcol % $tab_w);
             for (my $t = 0; $t < $span; $t++) {
-                if ($vcol >= $vleft && $vcol < $vright) {
-                    if ($in_blk && !$in_inv) {
+                if ($vcol >= $vleft && $printed < $max_vis) {
+                    my $more_follow = ($t + 1 < $span) ||
+                        ($c + 1 < length($line));
+                    my $edge_inv = $blk_off &&
+                        (($vleft > 0 && $printed == 0) ||
+                         ($printed + 1 == $max_vis && $more_follow));
+                    my $char_inv = $base_inv || $edge_inv;
+
+                    if ($char_inv && !$in_inv) {
                         SE::HAL::set_attr(SE::HAL::ATTR_INVERSE);
                         $in_inv = 1;
-                    } elsif (!$in_blk && $in_inv) {
+                    } elsif (!$char_inv && $in_inv) {
                         SE::HAL::set_attr(SE::HAL::ATTR_NORMAL);
                         $in_inv = 0;
                     }
@@ -207,11 +216,17 @@ sub render_line {
                 $vcol++;
             }
         } else {
-            if ($vcol >= $vleft && $vcol < $vright) {
-                if ($in_blk && !$in_inv) {
+            if ($vcol >= $vleft && $printed < $max_vis) {
+                my $more_follow = ($c + 1 < length($line));
+                my $edge_inv = $blk_off &&
+                    (($vleft > 0 && $printed == 0) ||
+                     ($printed + 1 == $max_vis && $more_follow));
+                my $char_inv = $base_inv || $edge_inv;
+
+                if ($char_inv && !$in_inv) {
                     SE::HAL::set_attr(SE::HAL::ATTR_INVERSE);
                     $in_inv = 1;
-                } elsif (!$in_blk && $in_inv) {
+                } elsif (!$char_inv && $in_inv) {
                     SE::HAL::set_attr(SE::HAL::ATTR_NORMAL);
                     $in_inv = 0;
                 }

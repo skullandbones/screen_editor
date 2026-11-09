@@ -802,7 +802,15 @@ sub run_browser_dialog {
                     next;
                 } else {
                     if ($mode == MODE_OPEN || $mode == MODE_INSERT) {
-                        if (! -e $input_buf) {
+                        my $check_name = $input_buf;
+                        if ($check_name =~ /^(.*?):(\d+)$/) {
+                            $check_name = $1;
+                        }
+                        if ($check_name =~ /^[A-Za-z]:(.*)$/ &&
+                            !-e $check_name) {
+                            $check_name = $1;
+                        }
+                        if (! -e $check_name) {
                             SE::Modal::file_not_found($input_buf);
                             $need_full_render = 1;
                             next;

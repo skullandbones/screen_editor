@@ -235,6 +235,12 @@ sub get_key {
         if ($b1 < 0) {
             return KEY_ESC;
         }
+        if ($b1 == ord('<') || $b1 == ord('t') || $b1 == ord('T')) {
+            return KEY_CTRL_HOME;
+        }
+        if ($b1 == ord('>') || $b1 == ord('b') || $b1 == ord('B')) {
+            return KEY_CTRL_END;
+        }
         if ($b1 == ord('[')) {
             my $b2 = read_byte_timeout(0.05);
             return KEY_ESC if $b2 < 0;
@@ -244,6 +250,7 @@ sub get_key {
             if ($b2 == ord('D')) { return KEY_LEFT; }
             if ($b2 == ord('H')) { return KEY_HOME; }
             if ($b2 == ord('F')) { return KEY_END; }
+            if ($b2 == ord('L') || $b2 == ord('@')) { return KEY_INSERT; }
 
             my $prefix = 0;
             my $modifier = 0;
@@ -300,6 +307,7 @@ sub get_key {
             if ($b2 == ord('D')) { return KEY_LEFT; }
             if ($b2 == ord('H')) { return KEY_HOME; }
             if ($b2 == ord('F')) { return KEY_END; }
+            if ($b2 == ord('L') || $b2 == ord('@')) { return KEY_INSERT; }
             return -1;
         }
         return KEY_ESC;

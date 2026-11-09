@@ -34,23 +34,42 @@ sub adjust_col_to_target {
 
 sub update_horizontal_pan {
     my $vcol = SE::Render::calc_visual_col();
-    my $max_vis = $SE::HAL::active_cols - 2;
-    my $changed = 0;
+    my $cols = $SE::HAL::active_cols;
+    my $pan_step = 40;
+    my $old_pan = $SE::Buffer::view_left_col;
+    my $view_right = $SE::Buffer::view_left_col + $cols;
+    my $r = $SE::Buffer::cur_row;
+    my $line = $SE::Buffer::lines[$r] // "";
 
-    if ($vcol >= $SE::Buffer::view_left_col + $max_vis) {
-        my $pan = (int(($vcol - $max_vis) / 40) + 1) * 40;
-        if ($pan != $SE::Buffer::view_left_col) {
-            $SE::Buffer::view_left_col = $pan;
-            $changed = 1;
-        }
-    } elsif ($vcol < $SE::Buffer::view_left_col) {
-        my $pan = int($vcol / 40) * 40;
-        if ($pan != $SE::Buffer::view_left_col) {
-            $SE::Buffer::view_left_col = $pan;
-            $changed = 1;
+    if ($vcol == $view_right - 1 &&
+        $SE::Buffer::cur_col < length($line) &&
+        ($SE::Buffer::cur_col + 1) < length($line)) {
+        $SE::Buffer::view_left_col += $pan_step;
+        $view_right = $SE::Buffer::view_left_col + $cols;
+    }
+
+    while ($vcol >= $view_right) {
+        $SE::Buffer::view_left_col += $pan_step;
+        $view_right = $SE::Buffer::view_left_col + $cols;
+    }
+
+    if ($SE::Buffer::view_left_col + $cols > MAX_LINE_CHARS) {
+        my $max_pan = MAX_LINE_CHARS - $cols;
+        $max_pan = 0 if $max_pan < 0;
+        $SE::Buffer::view_left_col = $max_pan;
+    }
+
+    if ($SE::Buffer::view_left_col > 0 &&
+        $vcol <= $SE::Buffer::view_left_col) {
+        if ($vcol > 0) {
+            $SE::Buffer::view_left_col =
+                int(($vcol - 1) / $pan_step) * $pan_step;
+        } else {
+            $SE::Buffer::view_left_col = 0;
         }
     }
-    return $changed;
+
+    return ($SE::Buffer::view_left_col != $old_pan) ? 1 : 0;
 }
 
 sub do_arrow_left {
@@ -504,12 +523,39 @@ sub do_open_file {
         return if $cres == SE::Modal::MODAL_RES_CANCEL;
         if ($cres == SE::Modal::MODAL_RES_YES) {
             do_save_file();
+        } elsif ($cres == SE::Modal::MODAL_RES_NO) {
+            $SE::Buffer::file_modified = 0;
         }
     }
 
     my $fname = SE::Browser::open_dialog();
     if (defined $fname && length($fname) > 0) {
+        my $target_line = undef;
+        if ($fname =~ /^(.*?):(\d+)$/) {
+            $fname = $1;
+            $target_line = int($2);
+        }
+        if ($fname =~ /^[A-Za-z]:(.*)$/ && !-e $fname) {
+            $fname = $1;
+        }
         if (SE::Buffer::load_file($fname) == 0) {
+            if (defined $target_line && $target_line > 0) {
+                my $tot = scalar(@SE::Buffer::lines);
+                $target_line = $tot if $target_line > $tot;
+                $SE::Buffer::cur_row = $target_line - 1;
+                $SE::Buffer::cur_col = 0;
+                $SE::Buffer::target_col = 0;
+                $SE::Buffer::view_left_col = 0;
+                my $t_rows = $SE::HAL::active_rows - 1;
+                if ($SE::Buffer::cur_row < $SE::Buffer::view_top_row ||
+                    $SE::Buffer::cur_row >=
+                    $SE::Buffer::view_top_row + $t_rows) {
+                    my $half = int($t_rows / 2);
+                    my $top = $SE::Buffer::cur_row - $half;
+                    $top = 0 if $top < 0;
+                    $SE::Buffer::view_top_row = $top;
+                }
+            }
             $SE::Render::is_splash_screen = 0;
             SE::HAL::clear_screen();
             SE::Render::render_all_lines();
@@ -524,6 +570,7 @@ sub run_editor_loop {
     SE::Config::discover_and_load();
 
     my $need_full_render = 1;
+    my $need_splash_render = 1;
 
     while (!$SE::Render::exit_flag) {
         if ($SE::HAL::resize_pending) {
@@ -531,13 +578,17 @@ sub run_editor_loop {
             SE::HAL::update_geometry();
             SE::HAL::clear_screen();
             $need_full_render = 1;
+            $need_splash_render = 1;
         }
 
         if ($SE::Render::is_splash_screen) {
-            my $slines = SE::Render::get_splash_lines();
-            SE::Render::render_centered_text_block($slines, 40);
-            SE::HAL::set_cursor_vis(0);
-            SE::HAL::flush();
+            if ($need_splash_render) {
+                my $slines = SE::Render::get_splash_lines();
+                SE::Render::render_centered_text_block($slines, 40);
+                SE::HAL::set_cursor_vis(0);
+                SE::HAL::flush();
+                $need_splash_render = 0;
+            }
 
             my $k = SE::HAL::wait_key();
             next if $k == -2 || $k == -1;
@@ -549,7 +600,10 @@ sub run_editor_loop {
             } elsif ($k == ord('n') || $k == ord('N')) {
                 if ($SE::Buffer::file_modified) {
                     my $cres = SE::Modal::confirm_save_changes();
-                    next if $cres == SE::Modal::MODAL_RES_CANCEL;
+                    if ($cres == SE::Modal::MODAL_RES_CANCEL) {
+                        $need_splash_render = 1;
+                        next;
+                    }
                     do_save_file() if $cres == SE::Modal::MODAL_RES_YES;
                 }
                 SE::Buffer::init();
@@ -559,56 +613,77 @@ sub run_editor_loop {
             } elsif ($k == ord('o') || $k == ord('O') ||
                      $k == SE::HAL::KEY_CTRL_O) {
                 do_open_file();
-                $need_full_render = 1;
+                $need_splash_render = 1;
             } elsif ($k == ord('s') || $k == ord('S') ||
                      $k == SE::HAL::KEY_CTRL_S) {
                 do_save_file();
-                $need_full_render = 1;
+                $need_splash_render = 1;
             } elsif ($k == ord('w') || $k == ord('W') ||
                      $k == SE::HAL::KEY_CTRL_W) {
                 if ($SE::Buffer::file_modified) {
                     my $cres = SE::Modal::confirm_save_changes();
-                    next if $cres == SE::Modal::MODAL_RES_CANCEL;
+                    if ($cres == SE::Modal::MODAL_RES_CANCEL) {
+                        $need_splash_render = 1;
+                        next;
+                    }
                     do_save_file() if $cres == SE::Modal::MODAL_RES_YES;
                 }
                 SE::Buffer::init();
                 $SE::Render::is_splash_screen = 1;
+                $need_splash_render = 1;
             } elsif ($k == ord('l') || $k == ord('L') ||
                      $k == SE::HAL::KEY_CTRL_L) {
+                $SE::Render::is_splash_screen = 0;
+                SE::HAL::clear_screen();
+                SE::Render::render_all_lines();
                 SE::Modal::modal_goto_line();
-                $need_full_render = 1;
+                SE::Render::render_all_lines();
             } elsif ($k == ord('a') || $k == ord('A')) {
                 SE::Render::show_about_screen();
-                $need_full_render = 1;
+                $need_splash_render = 1;
             } elsif ($k == ord('m') || $k == ord('M')) {
                 SE::Render::show_mem_info_screen();
-                $need_full_render = 1;
+                $need_splash_render = 1;
             } elsif ($k == ord('p') || $k == ord('P')) {
                 SE::Plugin::manager_ui();
-                $need_full_render = 1;
+                $need_splash_render = 1;
             } elsif ($k == SE::HAL::KEY_CTRL_P) {
                 SE::Plugin::show_palette();
-                $need_full_render = 1;
+                $need_splash_render = 1;
             } elsif ($k == ord('c') || $k == ord('C')) {
                 SE::Render::show_config_screen();
-                $need_full_render = 1;
+                $need_splash_render = 1;
             } elsif ($k == ord('1')) {
                 $SE::Config::screen_mode = SE::Config::MODE_80X24;
                 SE::HAL::update_geometry();
+                my $t_rows = $SE::HAL::active_rows - 1;
+                if ($SE::Buffer::cur_row >=
+                    $SE::Buffer::view_top_row + $t_rows) {
+                    $SE::Buffer::cur_row =
+                        $SE::Buffer::view_top_row + $t_rows - 1;
+                }
                 SE::HAL::clear_screen();
-                $need_full_render = 1;
+                $need_splash_render = 1;
             } elsif ($k == ord('2')) {
                 $SE::Config::screen_mode = SE::Config::MODE_120X40;
                 SE::HAL::update_geometry();
                 SE::HAL::clear_screen();
-                $need_full_render = 1;
+                $need_splash_render = 1;
             } elsif ($k == ord('3')) {
                 $SE::Config::screen_mode = SE::Config::MODE_NATIVE;
                 SE::HAL::update_geometry();
                 SE::HAL::clear_screen();
-                $need_full_render = 1;
+                $need_splash_render = 1;
             } elsif ($k == ord('q') || $k == ord('Q') ||
                      $k == SE::HAL::KEY_CTRL_Q) {
+                if ($SE::Buffer::file_modified) {
+                    my $cres = SE::Modal::confirm_save_changes();
+                    if ($cres == SE::Modal::MODAL_RES_CANCEL) {
+                        $need_splash_render = 1;
+                        next;
+                    }
+                    do_save_file() if $cres == SE::Modal::MODAL_RES_YES;
+                }
                 $SE::Render::exit_flag = 1;
             }
         } else {
@@ -687,21 +762,27 @@ sub run_editor_loop {
                     SE::Render::show_help_screen();
                 }
             } elsif ($k == SE::HAL::KEY_CTRL_L) {
-                if (SE::Modal::modal_goto_line()) {
-                    SE::Render::render_all_lines();
-                }
+                SE::Modal::modal_goto_line();
+                SE::Render::render_all_lines();
             } elsif ($k == SE::HAL::KEY_CTRL_W) {
                 if ($SE::Buffer::file_modified) {
                     my $cres = SE::Modal::confirm_save_changes();
-                    next if $cres == SE::Modal::MODAL_RES_CANCEL;
+                    if ($cres == SE::Modal::MODAL_RES_CANCEL) {
+                        SE::Render::render_all_lines();
+                        next;
+                    }
                     do_save_file() if $cres == SE::Modal::MODAL_RES_YES;
                 }
                 SE::Buffer::init();
                 $SE::Render::is_splash_screen = 1;
+                $need_splash_render = 1;
             } elsif ($k == SE::HAL::KEY_CTRL_Q) {
                 if ($SE::Buffer::file_modified) {
                     my $cres = SE::Modal::confirm_save_changes();
-                    next if $cres == SE::Modal::MODAL_RES_CANCEL;
+                    if ($cres == SE::Modal::MODAL_RES_CANCEL) {
+                        SE::Render::render_all_lines();
+                        next;
+                    }
                     do_save_file() if $cres == SE::Modal::MODAL_RES_YES;
                 }
                 $SE::Render::exit_flag = 1;
@@ -718,6 +799,9 @@ sub run_editor_loop {
                 if ($SE::Block::block_mode != SE::Block::BLOCK_MODE_OFF) {
                     SE::Block::cancel_block();
                     SE::Render::render_all_lines();
+                } else {
+                    $SE::Render::is_splash_screen = 1;
+                    $need_splash_render = 1;
                 }
             } elsif ($k == 9) {
                 if ($SE::Block::block_mode ==

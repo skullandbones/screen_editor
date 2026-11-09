@@ -167,23 +167,41 @@ sub prompt_search_box {
 }
 
 sub do_find {
-    my ($query, $ok) = prompt_search_box(0, $search_query);
+    my ($query, $ok) = prompt_search_box(0, "");
     return unless $ok;
-    return if length($query) == 0;
-    $search_query = $query;
+    if (length($query) > 0) {
+        $search_query = $query;
+    }
+    return if length($search_query) == 0;
 
     my ($row, $col, $found) = find_next_from(
-        $SE::Buffer::cur_row, $SE::Buffer::cur_col, $query
+        $SE::Buffer::cur_row, $SE::Buffer::cur_col, $search_query
     );
     if ($found) {
         $SE::Buffer::cur_row = $row;
         $SE::Buffer::cur_col = $col;
+        $SE::Buffer::target_col = $col;
+        my $t_rows = $SE::HAL::active_rows - 1;
+        if ($SE::Buffer::cur_row < $SE::Buffer::view_top_row ||
+            $SE::Buffer::cur_row >=
+            $SE::Buffer::view_top_row + $t_rows) {
+            my $half = int($t_rows / 2);
+            my $top = $SE::Buffer::cur_row - $half;
+            $top = 0 if $top < 0;
+            $SE::Buffer::view_top_row = $top;
+        }
+        my $t_cols = $SE::HAL::active_cols;
+        if ($col < $SE::Buffer::view_left_col ||
+            $col >= $SE::Buffer::view_left_col + $t_cols) {
+            $SE::Buffer::view_left_col = int($col / 40) * 40;
+        }
     } else {
         SE::Modal::alert("Pattern Not Found", "Pattern not found.", "");
     }
 }
 
 sub do_find_next {
+    return if length($search_query) == 0;
     my $start_col = $SE::Buffer::cur_col + 1;
     my $start_row = $SE::Buffer::cur_row;
     my $line_len = length($SE::Buffer::lines[$start_row] // "");
@@ -199,6 +217,21 @@ sub do_find_next {
     if ($found) {
         $SE::Buffer::cur_row = $row;
         $SE::Buffer::cur_col = $col;
+        $SE::Buffer::target_col = $col;
+        my $t_rows = $SE::HAL::active_rows - 1;
+        if ($SE::Buffer::cur_row < $SE::Buffer::view_top_row ||
+            $SE::Buffer::cur_row >=
+            $SE::Buffer::view_top_row + $t_rows) {
+            my $half = int($t_rows / 2);
+            my $top = $SE::Buffer::cur_row - $half;
+            $top = 0 if $top < 0;
+            $SE::Buffer::view_top_row = $top;
+        }
+        my $t_cols = $SE::HAL::active_cols;
+        if ($col < $SE::Buffer::view_left_col ||
+            $col >= $SE::Buffer::view_left_col + $t_cols) {
+            $SE::Buffer::view_left_col = int($col / 40) * 40;
+        }
     } else {
         SE::Modal::alert(
             "Pattern Not Found", "No further occurrences found.", ""
@@ -207,11 +240,14 @@ sub do_find_next {
 }
 
 sub do_replace {
-    my ($query, $ok1) = prompt_search_box(0, $search_query);
-    return unless $ok1 && length($query) > 0;
-    $search_query = $query;
+    my ($query, $ok1) = prompt_search_box(0, "");
+    return unless $ok1;
+    if (length($query) > 0) {
+        $search_query = $query;
+    }
+    return if length($search_query) == 0;
 
-    my ($rep, $ok2) = prompt_search_box(1, $search_replace);
+    my ($rep, $ok2) = prompt_search_box(1, "");
     return unless $ok2;
     $search_replace = $rep;
 
@@ -227,6 +263,21 @@ sub do_replace {
 
     $SE::Buffer::cur_row = $row;
     $SE::Buffer::cur_col = $col;
+    $SE::Buffer::target_col = $col;
+    my $t_rows = $SE::HAL::active_rows - 1;
+    if ($SE::Buffer::cur_row < $SE::Buffer::view_top_row ||
+        $SE::Buffer::cur_row >=
+        $SE::Buffer::view_top_row + $t_rows) {
+        my $half = int($t_rows / 2);
+        my $top = $SE::Buffer::cur_row - $half;
+        $top = 0 if $top < 0;
+        $SE::Buffer::view_top_row = $top;
+    }
+    my $t_cols = $SE::HAL::active_cols;
+    if ($col < $SE::Buffer::view_left_col ||
+        $col >= $SE::Buffer::view_left_col + $t_cols) {
+        $SE::Buffer::view_left_col = int($col / 40) * 40;
+    }
 
     my $line = $SE::Buffer::lines[$row] // "";
     my $new_line = substr($line, 0, $col) . $rep .

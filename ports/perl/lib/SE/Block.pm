@@ -242,10 +242,67 @@ sub move_block {
     return if $block_mode == BLOCK_MODE_OFF;
     solidify_block() if $block_mode == BLOCK_MODE_SELECTING;
     normalize_bounds();
+    my ($sr, $sc, $er, $ec) = (
+        $norm_start_row, $norm_start_col, $norm_end_row, $norm_end_col
+    );
     return if is_char_in_block($SE::Buffer::cur_row, $SE::Buffer::cur_col);
 
+    my $orig_row = $SE::Buffer::cur_row;
+    my $orig_col = $SE::Buffer::cur_col;
+    my $dest_is_before =
+        ($orig_row < $sr || ($orig_row == $sr && $orig_col < $sc));
+
     copy_block();
-    delete_block();
+
+    if ($dest_is_before) {
+        delete_block();
+        $SE::Buffer::cur_row = $orig_row;
+        $SE::Buffer::cur_col = $orig_col;
+    } else {
+        $norm_start_row = $sr;
+        $norm_start_col = $sc;
+        $norm_end_row   = $er;
+        $norm_end_col   = $ec;
+        $block_start_row = $sr;
+        $block_start_col = $sc;
+        $block_end_row   = $er;
+        $block_end_col   = $ec;
+        $block_mode = BLOCK_MODE_SOLIDIFIED;
+        delete_block();
+
+        if ($sr == $er) {
+            if ($orig_row == $sr) {
+                my $blk_len = $ec - $sc;
+                $SE::Buffer::cur_row = $orig_row;
+                my $new_c = $orig_col - $blk_len;
+                $new_c = 0 if $new_c < 0;
+                $SE::Buffer::cur_col = $new_c;
+            } else {
+                $SE::Buffer::cur_row = $orig_row;
+                $SE::Buffer::cur_col = $orig_col;
+            }
+        } else {
+            my $k = $er - $sr;
+            my $new_r = $orig_row - $k;
+            $new_r = 0 if $new_r < 0;
+            $SE::Buffer::cur_row = $new_r;
+            $SE::Buffer::cur_col = $orig_col;
+        }
+    }
+
+    $block_mode = BLOCK_MODE_SOLIDIFIED;
+    $block_start_row = $SE::Buffer::cur_row;
+    $block_start_col = $SE::Buffer::cur_col;
+    if ($sr == $er) {
+        $block_end_row = $SE::Buffer::cur_row;
+        $block_end_col = $SE::Buffer::cur_col + ($ec - $sc);
+    } else {
+        my $k = $er - $sr;
+        $block_end_row = $SE::Buffer::cur_row + $k;
+        $block_end_col = $ec;
+    }
+    normalize_bounds();
+    $SE::Buffer::file_modified = 1;
 }
 
 1;

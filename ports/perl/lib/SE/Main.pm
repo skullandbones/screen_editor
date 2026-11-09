@@ -32,16 +32,23 @@ sub run {
     my (@args) = @_;
 
     my $target_file = undef;
-    for my $arg (@args) {
+    my $target_line = undef;
+    my $i = 0;
+    while ($i < scalar(@args)) {
+        my $arg = $args[$i];
         if ($arg eq '--help' || $arg eq '-h') {
             print_help();
             return 0;
         } elsif ($arg eq '--version' || $arg eq '-v') {
             print_version();
             return 0;
+        } elsif ($arg eq '-l' || $arg eq '--line') {
+            $i++;
+            $target_line = int($args[$i]) if $i < scalar(@args);
         } elsif (!defined $target_file && $arg !~ /^-/) {
             $target_file = $arg;
         }
+        $i++;
     }
 
     SE::Config::init_defaults();
@@ -49,11 +56,34 @@ sub run {
     SE::Buffer::init();
 
     if (defined $target_file) {
+        if ($target_file =~ /^(.*?):(\d+)$/) {
+            $target_file = $1;
+            $target_line //= int($2);
+        }
+        if ($target_file =~ /^[A-Za-z]:(.*)$/ && !-e $target_file) {
+            $target_file = $1;
+        }
         if (-f $target_file) {
             SE::Buffer::load_file($target_file);
         } else {
             $SE::Buffer::current_filename = $target_file;
             $SE::Buffer::file_modified = 0;
+        }
+        if (defined $target_line && $target_line > 0) {
+            my $tot = scalar(@SE::Buffer::lines);
+            $target_line = $tot if $target_line > $tot;
+            $SE::Buffer::cur_row = $target_line - 1;
+            $SE::Buffer::cur_col = 0;
+            $SE::Buffer::target_col = 0;
+            $SE::Buffer::view_left_col = 0;
+            my $t_rows = $SE::HAL::active_rows - 1;
+            if ($SE::Buffer::cur_row < $SE::Buffer::view_top_row ||
+                $SE::Buffer::cur_row >= $SE::Buffer::view_top_row + $t_rows) {
+                my $half = int($t_rows / 2);
+                my $top = $SE::Buffer::cur_row - $half;
+                $top = 0 if $top < 0;
+                $SE::Buffer::view_top_row = $top;
+            }
         }
         $SE::Render::is_splash_screen = 0;
     } else {

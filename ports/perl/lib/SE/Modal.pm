@@ -203,12 +203,12 @@ sub confirm_save_changes {
 
 sub modal_goto_line {
     my $tot = scalar(@SE::Buffer::lines);
-    my $desc = sprintf(" Enter line number to jump to (1..%d)", $tot);
+    my $desc = "Enter line number to jump to";
     my ($res, $num_str) = prompt_input_50x7(
         "Goto Line",
         $desc,
-        "| Line number: [",
-        "| [Enter]=Jump                   [ESC]=Cancel     |",
+        "| Goto line: [",
+        "| [Enter]=Goto Line             [ESC]=Cancel     |",
         "", 256
     );
     if ($res == MODAL_RES_YES && $num_str =~ /(\d+)/) {
