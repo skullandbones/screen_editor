@@ -242,11 +242,184 @@ func modalConfirm(title, desc, question string) uint8 {
 	}
 }
 
+func modalConfirm50x7(title, msg1, msg2 string) uint8 {
+	activeRows, activeCols := getActiveDims()
+	width := uint8(modalBoxWidth)
+	height := uint8(7)
+	top := uint8(1)
+	if activeRows > height {
+		top = ((activeRows - height) / 2) + 1
+	}
+	left := uint8(1)
+	if activeCols > width {
+		left = ((activeCols - width) / 2) + 1
+	}
+
+	halConsoleSetCursorVis(0)
+	modalDrawFrame(top, left, width, height, title)
+
+	if msg1 != "" {
+		modalDrawRowLeft(top+3, left, width, msg1)
+	}
+	if msg2 != "" {
+		modalDrawRowCentered(top+4, left, width, msg2)
+	}
+	modalDrawRowCentered(
+		top+5, left, width,
+		" [Y]es      [N]o      [ESC]=Cancel",
+	)
+	halConsoleFlush()
+
+	sel := 0
+	for {
+		k := halKeyboardWaitKey()
+		if k == 0 {
+			continue
+		}
+		switch k {
+		case 'y', 'Y':
+			halConsoleSetCursorVis(1)
+			return modalResYes
+		case 'n', 'N':
+			halConsoleSetCursorVis(1)
+			return modalResNo
+		case keyEsc, keyCtrlU:
+			halConsoleSetCursorVis(1)
+			return modalResCancel
+		case keyLeft:
+			if sel > 0 {
+				sel--
+			} else {
+				sel = 2
+			}
+		case keyRight, keyTab:
+			sel = (sel + 1) % 3
+		case keyEnter:
+			halConsoleSetCursorVis(1)
+			switch sel {
+			case 0:
+				return modalResYes
+			case 1:
+				return modalResNo
+			default:
+				return modalResCancel
+			}
+		}
+	}
+}
+
+func modalPromptInput50x7(
+	title, desc, boxPrompt, keys string,
+	bufStr *string, maxLen int,
+) uint8 {
+	activeRows, activeCols := getActiveDims()
+	width := uint8(modalBoxWidth)
+	height := uint8(7)
+	top := uint8(1)
+	if activeRows > height {
+		top = ((activeRows - height) / 2) + 1
+	}
+	left := uint8(1)
+	if activeCols > width {
+		left = ((activeCols - width) / 2) + 1
+	}
+
+	buf := []byte(*bufStr)
+	if len(buf) > 24 {
+		buf = buf[:24]
+	}
+	cursorPos := len(buf)
+
+	halConsoleSetCursorVis(0)
+	modalDrawFrame(top, left, width, height, title)
+	modalDrawRowLeft(top+3, left, width, desc)
+	cleanKeys := strings.Trim(keys, "| ")
+	modalDrawRowCentered(top+5, left, width, cleanKeys)
+
+	for {
+		halConsoleLocate(top+4, left)
+		halConsolePuts(boxPrompt)
+		for i := 0; i < 24; i++ {
+			if i < len(buf) {
+				halConsolePutc(buf[i])
+			} else {
+				halConsolePutc(' ')
+			}
+		}
+		suffixPad := int(width) - (len(boxPrompt) + 24 + 2)
+		if suffixPad < 0 {
+			suffixPad = 0
+		}
+		halConsolePutc(']')
+		for i := 0; i < suffixPad; i++ {
+			halConsolePutc(' ')
+		}
+		halConsolePutc('|')
+
+		halConsoleLocate(
+			top+4,
+			left+uint8(len(boxPrompt))+uint8(cursorPos),
+		)
+		halConsoleSetCursorVis(1)
+		halConsoleFlush()
+
+		k := halKeyboardWaitKey()
+		if k == 0 {
+			continue
+		}
+		if k == keyEnter {
+			halConsoleSetCursorVis(0)
+			if len(buf) == 0 {
+				continue
+			}
+			*bufStr = string(buf)
+			return modalResYes
+		}
+		if k == keyEsc || k == keyCtrlU {
+			halConsoleSetCursorVis(0)
+			return modalResCancel
+		}
+		if k == keyLeft {
+			if cursorPos > 0 {
+				cursorPos--
+			}
+		} else if k == keyRight {
+			if cursorPos < len(buf) {
+				cursorPos++
+			}
+		} else if k == keyHome || k == keyCtrlA {
+			cursorPos = 0
+		} else if k == keyEnd || k == keyCtrlE {
+			cursorPos = len(buf)
+		} else if k == keyBs || k == keyBsAlt {
+			if cursorPos > 0 {
+				buf = append(
+					buf[:cursorPos-1],
+					buf[cursorPos:]...,
+				)
+				cursorPos--
+			}
+		} else if k == keyDel || k == keyCtrlD {
+			if cursorPos < len(buf) {
+				buf = append(
+					buf[:cursorPos],
+					buf[cursorPos+1:]...,
+				)
+			}
+		} else if k >= 32 && k <= 126 &&
+			len(buf)+1 < maxLen && len(buf) < 24 {
+			tail := append([]byte{k}, buf[cursorPos:]...)
+			buf = append(buf[:cursorPos], tail...)
+			cursorPos++
+		}
+	}
+}
+
 func modalConfirmOverwrite(filename string) uint8 {
-	return modalConfirm(
+	return modalConfirm50x7(
 		"Overwrite File",
-		"Existing file contents will be lost",
-		"File already exists. Overwrite?",
+		" File already exists. Overwrite?",
+		"Existing contents will be replaced.",
 	)
 }
 

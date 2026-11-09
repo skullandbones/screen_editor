@@ -7927,17 +7927,18 @@ assembly modifications.
 ### 8.13 Profile 12: Linux Native Go Profile (`se-go` / `ports/go/`)
 - **Assigned Component**: Go Port (`ports/go/cmd/se-go/browser.go`).
 - **Dependencies**: Completely independent from other profiles.
-- [ ] Add grid navigation handlers in `browser.go` displaying uppercase
+- [x] Add grid navigation handlers in `browser.go` displaying uppercase
   `'D'`, `'R'`, `'C'`, `'N'` hint keys (`[D]=Del [R]=Ren [C]=Copy [N]=NewDir`).
-- [ ] Enforce input box isolation when `focusGrid` is false.
-- [ ] Implement Archetype B & C modal dialogs in `modal.go`.
-- [ ] Implement filesystem operations using standard `os` package:
+- [x] Enforce input box isolation when `focusGrid` is false.
+- [x] Implement Archetype B & C modal dialogs in `modal.go`.
+- [x] Implement filesystem operations using standard `os` package:
   - `os.Remove()` for files and empty directories.
   - `os.Rename()` with conflict prompt.
   - `io.Copy()` for chunked file copy.
   - `os.Mkdir(path, 0755)`.
-- [ ] Validate with `python3 tests/test_directory_navigation.py --go` and
-  `python3 tests/test_shell_terminal_restore.py --go`.
+- [x] Validate with `python3 tests/test_directory_navigation.py --go`,
+  `python3 tests/test_shell_terminal_restore.py --go`, and
+  `python3 tests/test_browser_file_management.py --go`.
 
 ### 8.14 Profile 13: Common Lisp Profile (`ports/lisp/`)
 - **Assigned Component**: Lisp Port (`ports/lisp/src/browser.lisp`).

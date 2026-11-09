@@ -6,6 +6,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -192,6 +193,350 @@ func scanFilteredFiles(dirPath, filterSpec string) []string {
 		}
 	}
 	return filtered
+}
+
+func repositionHlOn(
+	targetName string,
+	files []string,
+	gridSel, curPage *int,
+	pageItems int,
+	focusGrid *bool,
+	inputBuf *[]byte,
+	inputPos *int,
+) {
+	if len(files) == 0 {
+		*gridSel = 0
+		*curPage = 0
+		*focusGrid = false
+		*inputBuf = nil
+		*inputPos = 0
+		return
+	}
+	found := -1
+	if targetName != "" {
+		for i, f := range files {
+			if f == targetName {
+				found = i
+				break
+			}
+		}
+	}
+	if found >= 0 {
+		*gridSel = found
+	} else if *gridSel >= len(files) {
+		*gridSel = len(files) - 1
+	}
+	if pageItems > 0 {
+		*curPage = *gridSel / pageItems
+	} else {
+		*curPage = 0
+	}
+	*focusGrid = true
+	*inputBuf = []byte(files[*gridSel])
+	*inputPos = len(*inputBuf)
+}
+
+func browserLinuxDelete(
+	currentDir, filterSpec string,
+	files *[]string,
+	gridSel, curPage *int,
+	pageItems int,
+	focusGrid *bool,
+	inputBuf *[]byte,
+	inputPos *int,
+) {
+	if *gridSel >= len(*files) {
+		return
+	}
+	entryName := (*files)[*gridSel]
+	if entryName == "../" {
+		return
+	}
+
+	if strings.HasSuffix(entryName, "/") {
+		msg1 := fmt.Sprintf(" Delete directory: %s?", entryName)
+		if modalConfirm50x7(
+			"Delete Directory",
+			msg1,
+			"Directory must be empty. Cannot be undone.",
+		) != modalResYes {
+			return
+		}
+		cleanName := strings.TrimSuffix(entryName, "/")
+		fullPath := filepath.Join(currentDir, cleanName)
+		if err := os.Remove(fullPath); err != nil {
+			modalAlert(
+				"Directory Deletion Failed",
+				"Directory is not empty or access denied.",
+				"",
+			)
+			return
+		}
+	} else {
+		msg1 := fmt.Sprintf(" Delete file: %s?", entryName)
+		if modalConfirm50x7(
+			"Delete File",
+			msg1,
+			"This action is permanent and cannot be undone.",
+		) != modalResYes {
+			return
+		}
+		fullPath := filepath.Join(currentDir, entryName)
+		if err := os.Remove(fullPath); err != nil {
+			modalAlert(
+				"File Deletion Failed",
+				"File is read-only or access denied.",
+				"",
+			)
+			return
+		}
+	}
+
+	*files = scanFilteredFiles(currentDir, filterSpec)
+	repositionHlOn(
+		"", *files, gridSel, curPage, pageItems,
+		focusGrid, inputBuf, inputPos,
+	)
+}
+
+func browserLinuxRename(
+	currentDir, filterSpec string,
+	files *[]string,
+	gridSel, curPage *int,
+	pageItems int,
+	focusGrid *bool,
+	inputBuf *[]byte,
+	inputPos *int,
+) {
+	if *gridSel >= len(*files) {
+		return
+	}
+	entryName := (*files)[*gridSel]
+	if entryName == "../" {
+		return
+	}
+
+	if strings.HasSuffix(entryName, "/") {
+		origName := strings.TrimSuffix(entryName, "/")
+		editBuf := origName
+		desc := fmt.Sprintf(
+			" Enter new name for directory '%s'", origName,
+		)
+		if modalPromptInput50x7(
+			"Rename Directory",
+			desc,
+			"| New name: [",
+			"| [Enter]=Rename                [ESC]=Cancel     |",
+			&editBuf,
+			256,
+		) != modalResYes {
+			return
+		}
+		if editBuf == "" || editBuf == origName {
+			return
+		}
+		oldPath := filepath.Join(currentDir, origName)
+		newPath := filepath.Join(currentDir, editBuf)
+		if _, err := os.Stat(newPath); err == nil {
+			if modalConfirm50x7(
+				"Overwrite Directory",
+				" Directory already exists. Overwrite?",
+				"Existing contents will be replaced.",
+			) != modalResYes {
+				return
+			}
+		}
+		if err := os.Rename(oldPath, newPath); err != nil {
+			modalAlert(
+				"Directory Rename Failed",
+				"Target exists, read-only, or access denied.",
+				"",
+			)
+			return
+		}
+		finalEntry := editBuf + "/"
+		*files = scanFilteredFiles(currentDir, filterSpec)
+		repositionHlOn(
+			finalEntry, *files, gridSel, curPage, pageItems,
+			focusGrid, inputBuf, inputPos,
+		)
+	} else {
+		editBuf := entryName
+		desc := fmt.Sprintf(" Enter new filename for '%s'", entryName)
+		if modalPromptInput50x7(
+			"Rename File",
+			desc,
+			"| New name: [",
+			"| [Enter]=Rename                [ESC]=Cancel     |",
+			&editBuf,
+			256,
+		) != modalResYes {
+			return
+		}
+		if editBuf == "" || editBuf == entryName {
+			return
+		}
+		oldPath := filepath.Join(currentDir, entryName)
+		newPath := filepath.Join(currentDir, editBuf)
+		if _, err := os.Stat(newPath); err == nil {
+			if modalConfirm50x7(
+				"Overwrite File",
+				" File already exists. Overwrite?",
+				"Existing contents will be replaced.",
+			) != modalResYes {
+				return
+			}
+		}
+		if err := os.Rename(oldPath, newPath); err != nil {
+			modalAlert(
+				"File Rename Failed",
+				"Target exists, read-only, or access denied.",
+				"",
+			)
+			return
+		}
+		*files = scanFilteredFiles(currentDir, filterSpec)
+		repositionHlOn(
+			editBuf, *files, gridSel, curPage, pageItems,
+			focusGrid, inputBuf, inputPos,
+		)
+	}
+}
+
+func browserLinuxCopy(
+	currentDir, filterSpec string,
+	files *[]string,
+	gridSel, curPage *int,
+	pageItems int,
+	focusGrid *bool,
+	inputBuf *[]byte,
+	inputPos *int,
+) {
+	if *gridSel >= len(*files) {
+		return
+	}
+	entryName := (*files)[*gridSel]
+	if entryName == "../" || strings.HasSuffix(entryName, "/") {
+		return
+	}
+
+	defaultDest := entryName
+	if dot := strings.LastIndexByte(entryName, '.'); dot > 0 {
+		defaultDest = entryName[:dot] + ".BAK"
+	} else {
+		defaultDest = entryName + ".BAK"
+	}
+
+	if modalPromptInput50x7(
+		"Copy File",
+		" Enter destination copy filename",
+		"| Copy to:  [",
+		"| [Enter]=Copy                  [ESC]=Cancel     |",
+		&defaultDest,
+		256,
+	) != modalResYes {
+		return
+	}
+	if defaultDest == "" {
+		return
+	}
+
+	srcPath := filepath.Join(currentDir, entryName)
+	dstPath := filepath.Join(currentDir, defaultDest)
+	if srcPath == dstPath {
+		return
+	}
+
+	if _, err := os.Stat(dstPath); err == nil {
+		if modalConfirm50x7(
+			"Overwrite File",
+			" File already exists. Overwrite?",
+			"Existing contents will be replaced.",
+		) != modalResYes {
+			return
+		}
+	}
+
+	srcFile, err := os.Open(srcPath)
+	if err != nil {
+		modalAlert(
+			"File Copy Failed",
+			"Disk full, read-only, or access denied.",
+			"",
+		)
+		return
+	}
+	defer srcFile.Close()
+
+	dstFile, err := os.Create(dstPath)
+	if err != nil {
+		modalAlert(
+			"File Copy Failed",
+			"Disk full, read-only, or access denied.",
+			"",
+		)
+		return
+	}
+
+	_, copyErr := io.Copy(dstFile, srcFile)
+	dstFile.Close()
+	if copyErr != nil {
+		os.Remove(dstPath)
+		modalAlert(
+			"File Copy Failed",
+			"Disk full, read-only, or access denied.",
+			"",
+		)
+		return
+	}
+
+	*files = scanFilteredFiles(currentDir, filterSpec)
+	repositionHlOn(
+		defaultDest, *files, gridSel, curPage, pageItems,
+		focusGrid, inputBuf, inputPos,
+	)
+}
+
+func browserLinuxNewDir(
+	currentDir, filterSpec string,
+	files *[]string,
+	gridSel, curPage *int,
+	pageItems int,
+	focusGrid *bool,
+	inputBuf *[]byte,
+	inputPos *int,
+) {
+	dirBuf := ""
+	if modalPromptInput50x7(
+		"Create Directory",
+		" Enter new directory name to create",
+		"| Directory: [",
+		"| [Enter]=Create                [ESC]=Cancel     |",
+		&dirBuf,
+		256,
+	) != modalResYes {
+		return
+	}
+	if dirBuf == "" {
+		return
+	}
+
+	fullPath := filepath.Join(currentDir, dirBuf)
+	if err := os.Mkdir(fullPath, 0755); err != nil {
+		modalAlert(
+			"Create Directory Failed",
+			"Directory exists, invalid name, or access denied.",
+			"",
+		)
+		return
+	}
+
+	finalEntry := dirBuf + "/"
+	*files = scanFilteredFiles(currentDir, filterSpec)
+	repositionHlOn(
+		finalEntry, *files, gridSel, curPage, pageItems,
+		focusGrid, inputBuf, inputPos,
+	)
 }
 
 func renderBrowserPrompt(
@@ -544,11 +889,24 @@ func runBrowserDialog(mode uint8, defaultName string) string {
 			for i := 0; i < leftPad; i++ {
 				halConsolePutc(' ')
 			}
-			halConsolePuts(
-				"[ESC]=Cancel  " +
-					"Enter [path/][pattern] to list " +
-					"(e.g. src/, *.c, *.txt)",
-			)
+			if focusGrid {
+				halConsolePuts(
+					"[ESC]=Cancel [D]=Del [R]=Ren " +
+						"[C]=Copy [N]=NewDir ",
+				)
+				if totalPages >= 2 {
+					halConsolePuts("<PgUp>/<PgDn>")
+				} else {
+					halConsolePuts("Enter [path/]")
+				}
+			} else {
+				halConsolePuts(
+					"[ESC]=Cancel  " +
+						"Enter [path/][pattern] " +
+						"to list " +
+						"(e.g. src/, *.c, *.txt)",
+				)
+			}
 			halConsoleClearEol()
 			curRow++
 
@@ -622,6 +980,13 @@ func runBrowserDialog(mode uint8, defaultName string) string {
 			if len(files) > 0 {
 				focusGrid = !focusGrid
 				if focusGrid {
+					pageStart := curPage * pageItems
+					maxIdx := pageStart + pageItems
+					if gridSel < pageStart ||
+						gridSel >= maxIdx ||
+						gridSel >= len(files) {
+						gridSel = pageStart
+					}
 					inputBuf = []byte(files[gridSel])
 					inputPos = len(inputBuf)
 				}
@@ -631,6 +996,44 @@ func runBrowserDialog(mode uint8, defaultName string) string {
 		}
 
 		if focusGrid {
+			if k == 'd' || k == 'D' || k == keyDel {
+				browserLinuxDelete(
+					currentDir, filterSpec,
+					&files, &gridSel, &curPage,
+					pageItems, &focusGrid,
+					&inputBuf, &inputPos,
+				)
+				needFullRender = true
+				continue
+			} else if k == 'r' || k == 'R' {
+				browserLinuxRename(
+					currentDir, filterSpec,
+					&files, &gridSel, &curPage,
+					pageItems, &focusGrid,
+					&inputBuf, &inputPos,
+				)
+				needFullRender = true
+				continue
+			} else if k == 'c' || k == 'C' {
+				browserLinuxCopy(
+					currentDir, filterSpec,
+					&files, &gridSel, &curPage,
+					pageItems, &focusGrid,
+					&inputBuf, &inputPos,
+				)
+				needFullRender = true
+				continue
+			} else if k == 'n' || k == 'N' {
+				browserLinuxNewDir(
+					currentDir, filterSpec,
+					&files, &gridSel, &curPage,
+					pageItems, &focusGrid,
+					&inputBuf, &inputPos,
+				)
+				needFullRender = true
+				continue
+			}
+
 			prevSel := gridSel
 			if k == keyLeft {
 				if gridSel > 0 {
@@ -699,36 +1102,13 @@ func runBrowserDialog(mode uint8, defaultName string) string {
 							selected,
 						)
 						if ow != modalResYes {
-							return ""
+							needFullRender = true
+							continue
 						}
 					}
 				}
 				halConsoleSetCursorVis(1)
 				return selected
-			} else if k >= 32 && k <= 126 {
-				focusGrid = false
-				if len(inputBuf)+1 < maxFilenameLen {
-					tailPart := append(
-						[]byte{k},
-						inputBuf[inputPos:]...,
-					)
-					inputBuf = append(
-						inputBuf[:inputPos],
-						tailPart...,
-					)
-					inputPos++
-				}
-				needFullRender = true
-			} else if k == keyBs {
-				focusGrid = false
-				if inputPos > 0 {
-					inputBuf = append(
-						inputBuf[:inputPos-1],
-						inputBuf[inputPos:]...,
-					)
-					inputPos--
-				}
-				needFullRender = true
 			}
 			continue
 		}
@@ -806,7 +1186,8 @@ func runBrowserDialog(mode uint8, defaultName string) string {
 				if _, err := os.Stat(entered); err == nil {
 					ow := modalConfirmOverwrite(entered)
 					if ow != modalResYes {
-						return ""
+						needFullRender = true
+						continue
 					}
 				}
 			}
