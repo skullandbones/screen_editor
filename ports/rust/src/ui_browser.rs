@@ -189,6 +189,372 @@ impl Drop for PrevBrowserGuard {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn reposition_hl_on(
+    target_name: &str,
+    files: &[String],
+    grid_sel: &mut usize,
+    cur_page: &mut usize,
+    page_items: usize,
+    focus_grid: &mut bool,
+    input_buf: &mut Vec<u8>,
+    input_pos: &mut usize,
+) {
+    if !target_name.is_empty() {
+        for (i, f) in files.iter().enumerate() {
+            if f == target_name {
+                *grid_sel = i;
+                *cur_page = if page_items > 0 { i / page_items } else { 0 };
+                *focus_grid = true;
+                input_buf.clear();
+                input_buf.extend_from_slice(files[*grid_sel].as_bytes());
+                *input_pos = input_buf.len();
+                return;
+            }
+        }
+    }
+    if !files.is_empty() {
+        if *grid_sel >= files.len() {
+            *grid_sel = files.len() - 1;
+        }
+        *cur_page = if page_items > 0 {
+            *grid_sel / page_items
+        } else {
+            0
+        };
+        *focus_grid = true;
+        input_buf.clear();
+        input_buf.extend_from_slice(files[*grid_sel].as_bytes());
+        *input_pos = input_buf.len();
+    } else {
+        *grid_sel = 0;
+        *cur_page = 0;
+        *focus_grid = false;
+        input_buf.clear();
+        *input_pos = 0;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn browser_linux_delete(
+    current_dir: &str,
+    filter_spec: &str,
+    files: &mut Vec<String>,
+    grid_sel: &mut usize,
+    cur_page: &mut usize,
+    page_items: usize,
+    focus_grid: &mut bool,
+    input_buf: &mut Vec<u8>,
+    input_pos: &mut usize,
+) {
+    if *grid_sel >= files.len() {
+        return;
+    }
+    let entry_name = files[*grid_sel].clone();
+    if entry_name == "../" {
+        return;
+    }
+
+    if entry_name.ends_with('/') {
+        let msg1 = format!(" Delete directory: {}?", entry_name);
+        if modal_confirm_50x7(
+            "Delete Directory",
+            &msg1,
+            "Directory must be empty. Cannot be undone.",
+        ) != MODAL_RES_YES
+        {
+            return;
+        }
+        let clean_name = entry_name.trim_end_matches('/');
+        let full_path = format!("{}/{}", current_dir, clean_name);
+        if std::fs::remove_dir(&full_path).is_err() {
+            modal_alert(
+                "Directory Deletion Failed",
+                "Directory is not empty or access denied.",
+                "",
+            );
+            return;
+        }
+    } else {
+        let msg1 = format!(" Delete file: {}?", entry_name);
+        if modal_confirm_50x7(
+            "Delete File",
+            &msg1,
+            "This action is permanent and cannot be undone.",
+        ) != MODAL_RES_YES
+        {
+            return;
+        }
+        let full_path = format!("{}/{}", current_dir, entry_name);
+        if std::fs::remove_file(&full_path).is_err() {
+            modal_alert(
+                "File Deletion Failed",
+                "File is read-only or access denied.",
+                "",
+            );
+            return;
+        }
+    }
+
+    *files = scan_filtered_files(current_dir, filter_spec);
+    reposition_hl_on(
+        "", files, grid_sel, cur_page, page_items, focus_grid, input_buf,
+        input_pos,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn browser_linux_rename(
+    current_dir: &str,
+    filter_spec: &str,
+    files: &mut Vec<String>,
+    grid_sel: &mut usize,
+    cur_page: &mut usize,
+    page_items: usize,
+    focus_grid: &mut bool,
+    input_buf: &mut Vec<u8>,
+    input_pos: &mut usize,
+) {
+    if *grid_sel >= files.len() {
+        return;
+    }
+    let entry_name = files[*grid_sel].clone();
+    if entry_name == "../" {
+        return;
+    }
+
+    if entry_name.ends_with('/') {
+        let orig_name = entry_name.trim_end_matches('/').to_string();
+        let mut edit_buf = orig_name.clone();
+        let desc = format!(" Enter new name for directory '{}'", orig_name);
+        if modal_prompt_input_50x7(
+            "Rename Directory",
+            &desc,
+            "| New name: [",
+            "| [Enter]=Rename                [ESC]=Cancel     |",
+            &mut edit_buf,
+            256,
+        ) != MODAL_RES_YES
+        {
+            return;
+        }
+        if edit_buf.is_empty() || edit_buf == orig_name {
+            return;
+        }
+        let old_path = format!("{}/{}", current_dir, orig_name);
+        let new_path = format!("{}/{}", current_dir, edit_buf);
+        if std::path::Path::new(&new_path).exists() {
+            if modal_confirm_50x7(
+                "Overwrite Directory",
+                " Directory already exists. Overwrite?",
+                "Existing contents will be replaced.",
+            ) != MODAL_RES_YES
+            {
+                return;
+            }
+        }
+        if std::fs::rename(&old_path, &new_path).is_err() {
+            modal_alert(
+                "Directory Rename Failed",
+                "Target exists, read-only, or access denied.",
+                "",
+            );
+            return;
+        }
+        let final_entry = format!("{}/", edit_buf);
+        *files = scan_filtered_files(current_dir, filter_spec);
+        reposition_hl_on(
+            &final_entry,
+            files,
+            grid_sel,
+            cur_page,
+            page_items,
+            focus_grid,
+            input_buf,
+            input_pos,
+        );
+    } else {
+        let mut edit_buf = entry_name.clone();
+        let desc = format!(" Enter new filename for '{}'", entry_name);
+        if modal_prompt_input_50x7(
+            "Rename File",
+            &desc,
+            "| New name: [",
+            "| [Enter]=Rename                [ESC]=Cancel     |",
+            &mut edit_buf,
+            256,
+        ) != MODAL_RES_YES
+        {
+            return;
+        }
+        if edit_buf.is_empty() || edit_buf == entry_name {
+            return;
+        }
+        let old_path = format!("{}/{}", current_dir, entry_name);
+        let new_path = format!("{}/{}", current_dir, edit_buf);
+        if std::path::Path::new(&new_path).exists() {
+            if modal_confirm_50x7(
+                "Overwrite File",
+                " File already exists. Overwrite?",
+                "Existing contents will be replaced.",
+            ) != MODAL_RES_YES
+            {
+                return;
+            }
+        }
+        if std::fs::rename(&old_path, &new_path).is_err() {
+            modal_alert(
+                "File Rename Failed",
+                "Target exists, read-only, or access denied.",
+                "",
+            );
+            return;
+        }
+        *files = scan_filtered_files(current_dir, filter_spec);
+        reposition_hl_on(
+            &edit_buf, files, grid_sel, cur_page, page_items, focus_grid,
+            input_buf, input_pos,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn browser_linux_copy(
+    current_dir: &str,
+    filter_spec: &str,
+    files: &mut Vec<String>,
+    grid_sel: &mut usize,
+    cur_page: &mut usize,
+    page_items: usize,
+    focus_grid: &mut bool,
+    input_buf: &mut Vec<u8>,
+    input_pos: &mut usize,
+) {
+    if *grid_sel >= files.len() {
+        return;
+    }
+    let entry_name = files[*grid_sel].clone();
+    if entry_name == "../" || entry_name.ends_with('/') {
+        return;
+    }
+
+    let mut default_dest = if let Some(dot) = entry_name.rfind('.') {
+        if dot > 0 {
+            format!("{}.BAK", &entry_name[..dot])
+        } else {
+            format!("{}.BAK", entry_name)
+        }
+    } else {
+        format!("{}.BAK", entry_name)
+    };
+
+    if modal_prompt_input_50x7(
+        "Copy File",
+        " Enter destination copy filename",
+        "| Copy to:  [",
+        "| [Enter]=Copy                  [ESC]=Cancel     |",
+        &mut default_dest,
+        256,
+    ) != MODAL_RES_YES
+    {
+        return;
+    }
+    if default_dest.is_empty() {
+        return;
+    }
+
+    let src_path = format!("{}/{}", current_dir, entry_name);
+    let dst_path = format!("{}/{}", current_dir, default_dest);
+    if src_path == dst_path {
+        return;
+    }
+
+    if std::path::Path::new(&dst_path).exists() {
+        if modal_confirm_50x7(
+            "Overwrite File",
+            " File already exists. Overwrite?",
+            "Existing contents will be replaced.",
+        ) != MODAL_RES_YES
+        {
+            return;
+        }
+    }
+
+    if std::fs::copy(&src_path, &dst_path).is_err() {
+        let _ = std::fs::remove_file(&dst_path);
+        modal_alert(
+            "File Copy Failed",
+            "Disk full, read-only, or access denied.",
+            "",
+        );
+        return;
+    }
+
+    *files = scan_filtered_files(current_dir, filter_spec);
+    reposition_hl_on(
+        &default_dest,
+        files,
+        grid_sel,
+        cur_page,
+        page_items,
+        focus_grid,
+        input_buf,
+        input_pos,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn browser_linux_newdir(
+    current_dir: &str,
+    filter_spec: &str,
+    files: &mut Vec<String>,
+    grid_sel: &mut usize,
+    cur_page: &mut usize,
+    page_items: usize,
+    focus_grid: &mut bool,
+    input_buf: &mut Vec<u8>,
+    input_pos: &mut usize,
+) {
+    let mut dir_buf = String::new();
+    if modal_prompt_input_50x7(
+        "Create Directory",
+        " Enter new directory name to create",
+        "| Directory: [",
+        "| [Enter]=Create                [ESC]=Cancel     |",
+        &mut dir_buf,
+        256,
+    ) != MODAL_RES_YES
+    {
+        return;
+    }
+    if dir_buf.is_empty() {
+        return;
+    }
+
+    let full_path = format!("{}/{}", current_dir, dir_buf);
+    if std::fs::create_dir(&full_path).is_err() {
+        modal_alert(
+            "Create Directory Failed",
+            "Directory exists, invalid name, or access denied.",
+            "",
+        );
+        return;
+    }
+
+    let final_entry = format!("{}/", dir_buf);
+    *files = scan_filtered_files(current_dir, filter_spec);
+    reposition_hl_on(
+        &final_entry,
+        files,
+        grid_sel,
+        cur_page,
+        page_items,
+        focus_grid,
+        input_buf,
+        input_pos,
+    );
+}
+
 fn ui_browser_workspace(mode: u8) -> Option<String> {
     let prev_splash = get_is_splash_screen();
     set_is_splash_screen(1);
@@ -474,10 +840,21 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
             for _ in 0..left_pad {
                 hal_console_putc(b' ');
             }
-            hal_console_puts(
-                "[ESC]=Cancel  Enter [path/][pattern] to list \
-                 (e.g. src/, *.c, *.txt)",
-            );
+            if focus_grid {
+                hal_console_puts(
+                    "[ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir ",
+                );
+                if total_pages >= 2 {
+                    hal_console_puts("<PgUp>/<PgDn>");
+                } else {
+                    hal_console_puts("Enter [path/]");
+                }
+            } else {
+                hal_console_puts(
+                    "[ESC]=Cancel  Enter [path/][pattern] to list \
+                     (e.g. src/, *.c, *.txt)",
+                );
+            }
             hal_console_clear_eol();
             cur_row += 1;
 
@@ -551,6 +928,13 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
             if !files.is_empty() {
                 focus_grid = !focus_grid;
                 if focus_grid {
+                    let page_start = cur_page * page_items;
+                    if grid_sel < page_start
+                        || grid_sel >= page_start + page_items
+                        || grid_sel >= files.len()
+                    {
+                        grid_sel = page_start;
+                    }
                     input_buf.clear();
                     input_buf.extend_from_slice(files[grid_sel].as_bytes());
                     input_pos = input_buf.len();
@@ -561,6 +945,64 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
         }
 
         if focus_grid {
+            if k == b'd' || k == b'D' || k == KEY_DEL {
+                browser_linux_delete(
+                    &current_dir,
+                    &filter_spec,
+                    &mut files,
+                    &mut grid_sel,
+                    &mut cur_page,
+                    page_items,
+                    &mut focus_grid,
+                    &mut input_buf,
+                    &mut input_pos,
+                );
+                need_full_render = true;
+                continue;
+            } else if k == b'r' || k == b'R' {
+                browser_linux_rename(
+                    &current_dir,
+                    &filter_spec,
+                    &mut files,
+                    &mut grid_sel,
+                    &mut cur_page,
+                    page_items,
+                    &mut focus_grid,
+                    &mut input_buf,
+                    &mut input_pos,
+                );
+                need_full_render = true;
+                continue;
+            } else if k == b'c' || k == b'C' {
+                browser_linux_copy(
+                    &current_dir,
+                    &filter_spec,
+                    &mut files,
+                    &mut grid_sel,
+                    &mut cur_page,
+                    page_items,
+                    &mut focus_grid,
+                    &mut input_buf,
+                    &mut input_pos,
+                );
+                need_full_render = true;
+                continue;
+            } else if k == b'n' || k == b'N' {
+                browser_linux_newdir(
+                    &current_dir,
+                    &filter_spec,
+                    &mut files,
+                    &mut grid_sel,
+                    &mut cur_page,
+                    page_items,
+                    &mut focus_grid,
+                    &mut input_buf,
+                    &mut input_pos,
+                );
+                need_full_render = true;
+                continue;
+            }
+
             let prev_sel = grid_sel;
             if k == KEY_LEFT {
                 if grid_sel > 0 {
@@ -631,13 +1073,6 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
                 }
                 hal_console_set_cursor_vis(1);
                 return Some(selected);
-            } else if (0x20..=0x7E).contains(&k) {
-                focus_grid = false;
-                if input_buf.len() + 1 < MAX_FILENAME_LEN {
-                    input_buf.insert(input_pos, k);
-                    input_pos += 1;
-                }
-                need_full_render = true;
             }
             continue;
         }

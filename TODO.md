@@ -7838,20 +7838,20 @@ assembly modifications.
 ### 8.7 Profile 6: Linux Native Rust Profile (`se-rs` / `ports/rust/`)
 - **Assigned Component**: Rust Port (`ports/rust/`).
 - **Dependencies**: Completely independent from other profiles.
-- [ ] Add case-insensitive key dispatch in `ports/rust/src/ui_browser.rs`
+- [x] Add case-insensitive key dispatch in `ports/rust/src/ui_browser.rs`
   when `focus_grid` is active, displaying uppercase `'D'`, `'R'`, `'C'`,
   `'N'` hint keys (`[D]=Del  [R]=Ren  [C]=Copy  [N]=NewDir`).
-- [ ] Enforce text input isolation when `focus_grid == false`.
-- [ ] Guard `../` against deletion, rename, and copy.
-- [ ] Implement Archetype B (`Delete File`, `Delete Directory`) and Archetype C
+- [x] Enforce text input isolation when `focus_grid == false`.
+- [x] Guard `../` against deletion, rename, and copy.
+- [x] Implement Archetype B (`Delete File`, `Delete Directory`) and Archetype C
   (`Rename File`, `Rename Directory`, `Copy File`, `Create Directory`) in
   `ports/rust/src/ui_modal.rs`.
-- [ ] Implement filesystem operations using `std::fs`:
+- [x] Implement filesystem operations using `std::fs`:
   - `std::fs::remove_file` and `std::fs::remove_dir`.
   - `std::fs::rename` with destination existence check.
   - `std::fs::copy` for regular files.
   - `std::fs::create_dir` for directory creation.
-- [ ] Validate with `python3 tests/test_directory_navigation.py --rust` and
+- [x] Validate with `python3 tests/test_directory_navigation.py --rust` and
   `python3 tests/test_shell_terminal_restore.py --rust`.
 
 ### 8.8 Profile 7: Linux Native Python Profile (`se-py` / `ports/python/`)
