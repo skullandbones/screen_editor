@@ -449,6 +449,12 @@ def main():
             "flag": "--lisp",
             "alias": "--se-lisp",
         },
+        "Profile 14 (se-pl)": {
+            "bin": os.path.join(PROJECT_DIR, "se-pl"),
+            "env": None,
+            "flag": "--pl",
+            "alias": "--se-pl",
+        },
     }
 
     selected = []
