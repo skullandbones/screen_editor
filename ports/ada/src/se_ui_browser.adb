@@ -178,6 +178,363 @@ package body Se_Ui_Browser is
       File_Area_Rows  : Natural := 2;
       Prompt_Rows     : Natural := 3;
       Body_Rows       : Natural := 5;
+
+      Target_After_Scan     : String (1 .. 256) := (others => ' ');
+      Target_After_Scan_Len : Natural := 0;
+      Have_Target_After     : Boolean := False;
+
+      procedure Browser_Delete is
+      begin
+         if Grid_Sel >= Matched_Count then
+            return;
+         end if;
+         declare
+            Entry_Name : constant String :=
+              Matched_Files (Grid_Sel + 1)
+                (1 .. Matched_Lens (Grid_Sel + 1));
+         begin
+            if Entry_Name = "../" then
+               return;
+            end if;
+
+            if Entry_Name'Length > 0 and then
+               Entry_Name (Entry_Name'Last) = '/'
+            then
+               declare
+                  Msg1 : constant String :=
+                    " Delete directory: " & Entry_Name & "?";
+                  Clean_Name : constant String :=
+                    Entry_Name (Entry_Name'First .. Entry_Name'Last - 1);
+                  Full_Path : constant String :=
+                    Cur_Dir (1 .. Dir_Len) & "/" & Clean_Name;
+               begin
+                  if Se_Ui_Modal.Modal_Confirm_50x7
+                       ("Delete Directory",
+                        Msg1,
+                        "Directory must be empty. Cannot be undone.") /=
+                     Se_Ui_Modal.MODAL_RES_YES
+                  then
+                     return;
+                  end if;
+                  if not Se_Hal.Hal_Storage_Delete_Dir (Full_Path) then
+                     Se_Ui_Modal.Modal_Alert
+                       ("Directory Deletion Failed",
+                        "Directory is not empty or access denied.",
+                        "");
+                     return;
+                  end if;
+               end;
+            else
+               declare
+                  Msg1 : constant String :=
+                    " Delete file: " & Entry_Name & "?";
+                  Full_Path : constant String :=
+                    Cur_Dir (1 .. Dir_Len) & "/" & Entry_Name;
+               begin
+                  if Se_Ui_Modal.Modal_Confirm_50x7
+                       ("Delete File",
+                        Msg1,
+                        "This action is permanent and cannot be undone.") /=
+                     Se_Ui_Modal.MODAL_RES_YES
+                  then
+                     return;
+                  end if;
+                  if not Se_Hal.Hal_Storage_Delete_File (Full_Path) then
+                     Se_Ui_Modal.Modal_Alert
+                       ("File Deletion Failed",
+                        "File is read-only or access denied.",
+                        "");
+                     return;
+                  end if;
+               end;
+            end if;
+         end;
+
+         Have_Target_After := False;
+         Target_After_Scan_Len := 0;
+         Need_Scan := True;
+      end Browser_Delete;
+
+      procedure Browser_Rename is
+      begin
+         if Grid_Sel >= Matched_Count then
+            return;
+         end if;
+         declare
+            Entry_Name : constant String :=
+              Matched_Files (Grid_Sel + 1)
+                (1 .. Matched_Lens (Grid_Sel + 1));
+         begin
+            if Entry_Name = "../" then
+               return;
+            end if;
+
+            if Entry_Name'Length > 0 and then
+               Entry_Name (Entry_Name'Last) = '/'
+            then
+               declare
+                  Orig_Name : constant String :=
+                    Entry_Name (Entry_Name'First .. Entry_Name'Last - 1);
+                  Desc : constant String :=
+                    " Enter new name for directory '" & Orig_Name & "'";
+                  Edit_Buf : String (1 .. 256) := (others => ' ');
+                  Edit_Len : Natural := Orig_Name'Length;
+               begin
+                  Edit_Buf (1 .. Edit_Len) := Orig_Name;
+                  if Se_Ui_Modal.Modal_Prompt_Input_50x7
+                       ("Rename Directory",
+                        Desc,
+                        "| New name: [",
+                        "| [Enter]=Rename                " &
+                        "[ESC]=Cancel     |",
+                        Edit_Buf,
+                        Edit_Len,
+                        256) /= Se_Ui_Modal.MODAL_RES_YES
+                  then
+                     return;
+                  end if;
+                  if Edit_Len = 0 or else
+                     Edit_Buf (1 .. Edit_Len) = Orig_Name
+                  then
+                     return;
+                  end if;
+                  declare
+                     New_Name : constant String := Edit_Buf (1 .. Edit_Len);
+                     Old_Path : constant String :=
+                       Cur_Dir (1 .. Dir_Len) & "/" & Orig_Name;
+                     New_Path : constant String :=
+                       Cur_Dir (1 .. Dir_Len) & "/" & New_Name;
+                  begin
+                     if Ada.Directories.Exists (New_Path) then
+                        if Se_Ui_Modal.Modal_Confirm_50x7
+                             ("Overwrite Directory",
+                              " Directory already exists. Overwrite?",
+                              "Existing contents will be replaced.") /=
+                           Se_Ui_Modal.MODAL_RES_YES
+                        then
+                           return;
+                        end if;
+                     end if;
+                     if not Se_Hal.Hal_Storage_Rename (Old_Path, New_Path) then
+                        Se_Ui_Modal.Modal_Alert
+                          ("Directory Rename Failed",
+                           "Target exists, read-only, or access denied.",
+                           "");
+                        return;
+                     end if;
+                     Target_After_Scan_Len := New_Name'Length + 1;
+                     Target_After_Scan (1 .. Target_After_Scan_Len) :=
+                       New_Name & "/";
+                     Have_Target_After := True;
+                     Need_Scan := True;
+                  end;
+               end;
+            else
+               declare
+                  Desc : constant String :=
+                    " Enter new filename for '" & Entry_Name & "'";
+                  Edit_Buf : String (1 .. 256) := (others => ' ');
+                  Edit_Len : Natural := Entry_Name'Length;
+               begin
+                  Edit_Buf (1 .. Edit_Len) := Entry_Name;
+                  if Se_Ui_Modal.Modal_Prompt_Input_50x7
+                       ("Rename File",
+                        Desc,
+                        "| New name: [",
+                        "| [Enter]=Rename                " &
+                        "[ESC]=Cancel     |",
+                        Edit_Buf,
+                        Edit_Len,
+                        256) /= Se_Ui_Modal.MODAL_RES_YES
+                  then
+                     return;
+                  end if;
+                  if Edit_Len = 0 or else
+                     Edit_Buf (1 .. Edit_Len) = Entry_Name
+                  then
+                     return;
+                  end if;
+                  declare
+                     New_Name : constant String := Edit_Buf (1 .. Edit_Len);
+                     Old_Path : constant String :=
+                       Cur_Dir (1 .. Dir_Len) & "/" & Entry_Name;
+                     New_Path : constant String :=
+                       Cur_Dir (1 .. Dir_Len) & "/" & New_Name;
+                  begin
+                     if Ada.Directories.Exists (New_Path) then
+                        if Se_Ui_Modal.Modal_Confirm_50x7
+                             ("Overwrite File",
+                              " File already exists. Overwrite?",
+                              "Existing contents will be replaced.") /=
+                           Se_Ui_Modal.MODAL_RES_YES
+                        then
+                           return;
+                        end if;
+                     end if;
+                     if not Se_Hal.Hal_Storage_Rename (Old_Path, New_Path) then
+                        Se_Ui_Modal.Modal_Alert
+                          ("File Rename Failed",
+                           "Target exists, read-only, or access denied.",
+                           "");
+                        return;
+                     end if;
+                     Target_After_Scan_Len := New_Name'Length;
+                     Target_After_Scan (1 .. Target_After_Scan_Len) :=
+                       New_Name;
+                     Have_Target_After := True;
+                     Need_Scan := True;
+                  end;
+               end;
+            end if;
+         end;
+      end Browser_Rename;
+
+      procedure Browser_Copy is
+      begin
+         if Grid_Sel >= Matched_Count then
+            return;
+         end if;
+         declare
+            Entry_Name : constant String :=
+              Matched_Files (Grid_Sel + 1)
+                (1 .. Matched_Lens (Grid_Sel + 1));
+         begin
+            if Entry_Name = "../" or else
+               (Entry_Name'Length > 0 and then
+                Entry_Name (Entry_Name'Last) = '/')
+            then
+               return;
+            end if;
+
+            declare
+               Dot_Idx : Natural := 0;
+               Default_Dest : String (1 .. 256) := (others => ' ');
+               Dest_Len     : Natural := 0;
+            begin
+               for I in reverse Entry_Name'Range loop
+                  if Entry_Name (I) = '.' then
+                     Dot_Idx := I;
+                     exit;
+                  end if;
+               end loop;
+
+               if Dot_Idx > Entry_Name'First then
+                  declare
+                     Base : constant String :=
+                       Entry_Name (Entry_Name'First .. Dot_Idx - 1);
+                  begin
+                     Dest_Len := Base'Length + 4;
+                     Default_Dest (1 .. Dest_Len) := Base & ".BAK";
+                  end;
+               else
+                  Dest_Len := Entry_Name'Length + 4;
+                  Default_Dest (1 .. Dest_Len) := Entry_Name & ".BAK";
+               end if;
+
+               if Se_Ui_Modal.Modal_Prompt_Input_50x7
+                    ("Copy File",
+                     " Enter destination copy filename",
+                     "| Copy to:  [",
+                     "| [Enter]=Copy                  " &
+                     "[ESC]=Cancel     |",
+                     Default_Dest,
+                     Dest_Len,
+                     256) /= Se_Ui_Modal.MODAL_RES_YES
+               then
+                  return;
+               end if;
+               if Dest_Len = 0 then
+                  return;
+               end if;
+
+               declare
+                  Target_Name : constant String :=
+                    Default_Dest (1 .. Dest_Len);
+                  Src_Path    : constant String :=
+                    Cur_Dir (1 .. Dir_Len) & "/" & Entry_Name;
+                  Dst_Path    : constant String :=
+                    Cur_Dir (1 .. Dir_Len) & "/" & Target_Name;
+               begin
+                  if Src_Path = Dst_Path then
+                     return;
+                  end if;
+
+                  if Ada.Directories.Exists (Dst_Path) then
+                     if Se_Ui_Modal.Modal_Confirm_50x7
+                          ("Overwrite File",
+                           " File already exists. Overwrite?",
+                           "Existing contents will be replaced.") /=
+                        Se_Ui_Modal.MODAL_RES_YES
+                     then
+                        return;
+                     end if;
+                  end if;
+
+                  if not Se_Hal.Hal_Storage_Copy_File (Src_Path, Dst_Path) then
+                     if Ada.Directories.Exists (Dst_Path) then
+                        begin
+                           Ada.Directories.Delete_File (Dst_Path);
+                        exception
+                           when others => null;
+                        end;
+                     end if;
+                     Se_Ui_Modal.Modal_Alert
+                       ("File Copy Failed",
+                        "Disk full, read-only, or access denied.",
+                        "");
+                     return;
+                  end if;
+
+                  Target_After_Scan_Len := Target_Name'Length;
+                  Target_After_Scan (1 .. Target_After_Scan_Len) :=
+                    Target_Name;
+                  Have_Target_After := True;
+                  Need_Scan := True;
+               end;
+            end;
+         end;
+      end Browser_Copy;
+
+      procedure Browser_Newdir is
+         Dir_Buf : String (1 .. 256) := (others => ' ');
+         Dir_Buf_Len : Natural := 0;
+      begin
+         if Se_Ui_Modal.Modal_Prompt_Input_50x7
+              ("Create Directory",
+               " Enter new directory name to create",
+               "| Directory: [",
+               "| [Enter]=Create                " &
+               "[ESC]=Cancel     |",
+               Dir_Buf,
+               Dir_Buf_Len,
+               256) /= Se_Ui_Modal.MODAL_RES_YES
+         then
+            return;
+         end if;
+         if Dir_Buf_Len = 0 then
+            return;
+         end if;
+
+         declare
+            New_Dir_Name : constant String := Dir_Buf (1 .. Dir_Buf_Len);
+            Full_Path    : constant String :=
+              Cur_Dir (1 .. Dir_Len) & "/" & New_Dir_Name;
+         begin
+            if not Se_Hal.Hal_Storage_Create_Dir (Full_Path) then
+               Se_Ui_Modal.Modal_Alert
+                 ("Create Directory Failed",
+                  "Directory exists, invalid name, or access denied.",
+                  "");
+               return;
+            end if;
+
+            Target_After_Scan_Len := New_Dir_Name'Length + 1;
+            Target_After_Scan (1 .. Target_After_Scan_Len) :=
+              New_Dir_Name & "/";
+            Have_Target_After := True;
+            Need_Scan := True;
+         end;
+      end Browser_Newdir;
    begin
       Se_Ui_Render.Set_Is_Splash_Screen (1);
       Se_Hal.Hal_Console_Get_Size (Rows, Cols);
@@ -242,6 +599,84 @@ package body Se_Ui_Browser is
                Grid_Sel := (if Matched_Count > 0 then Matched_Count - 1
                             else 0);
             end if;
+
+            if Have_Target_After and then Target_After_Scan_Len > 0 then
+               declare
+                  Tgt : constant String :=
+                    Target_After_Scan (1 .. Target_After_Scan_Len);
+                  Found_Idx : Natural := 0;
+               begin
+                  for I in 1 .. Matched_Count loop
+                     if Matched_Files (I) (1 .. Matched_Lens (I)) = Tgt then
+                        Found_Idx := I;
+                        exit;
+                     end if;
+                  end loop;
+                  if Found_Idx > 0 then
+                     Grid_Sel := Found_Idx - 1;
+                     Cur_Page := Grid_Sel / Page_Items;
+                     Focus_Grid := True;
+                     declare
+                        Nm : constant String :=
+                          Matched_Files (Grid_Sel + 1)
+                            (1 .. Matched_Lens (Grid_Sel + 1));
+                     begin
+                        Input_Len := Natural'Min (Nm'Length, Input_Buf'Length);
+                        Input_Buf (1 .. Input_Len) :=
+                          Nm (Nm'First .. Nm'First + Input_Len - 1);
+                        Input_Pos := Input_Len;
+                     end;
+                  elsif Matched_Count > 0 then
+                     if Grid_Sel >= Matched_Count then
+                        Grid_Sel := Matched_Count - 1;
+                     end if;
+                     Cur_Page := Grid_Sel / Page_Items;
+                     Focus_Grid := True;
+                     declare
+                        Nm : constant String :=
+                          Matched_Files (Grid_Sel + 1)
+                            (1 .. Matched_Lens (Grid_Sel + 1));
+                     begin
+                        Input_Len := Natural'Min (Nm'Length, Input_Buf'Length);
+                        Input_Buf (1 .. Input_Len) :=
+                          Nm (Nm'First .. Nm'First + Input_Len - 1);
+                        Input_Pos := Input_Len;
+                     end;
+                  else
+                     Grid_Sel := 0;
+                     Cur_Page := 0;
+                     Focus_Grid := False;
+                     Input_Len := 0;
+                     Input_Pos := 0;
+                  end if;
+               end;
+               Have_Target_After := False;
+               Target_After_Scan_Len := 0;
+            elsif Focus_Grid then
+               if Matched_Count > 0 then
+                  if Grid_Sel >= Matched_Count then
+                     Grid_Sel := Matched_Count - 1;
+                  end if;
+                  Cur_Page := Grid_Sel / Page_Items;
+                  declare
+                     Nm : constant String :=
+                       Matched_Files (Grid_Sel + 1)
+                         (1 .. Matched_Lens (Grid_Sel + 1));
+                  begin
+                     Input_Len := Natural'Min (Nm'Length, Input_Buf'Length);
+                     Input_Buf (1 .. Input_Len) :=
+                       Nm (Nm'First .. Nm'First + Input_Len - 1);
+                     Input_Pos := Input_Len;
+                  end;
+               else
+                  Grid_Sel := 0;
+                  Cur_Page := 0;
+                  Focus_Grid := False;
+                  Input_Len := 0;
+                  Input_Pos := 0;
+               end if;
+            end if;
+
             Need_Scan := False;
             Need_Render := True;
          end if;
@@ -453,9 +888,19 @@ package body Se_Ui_Browser is
             Se_Hal.Hal_Console_Locate (Cur_Row, 1);
             Se_Hal.Hal_Console_Putc ('~');
             for I in 1 .. Left_Pad loop Se_Hal.Hal_Console_Putc (' '); end loop;
-            Se_Hal.Hal_Console_Puts
-              ("  [ESC]=Cancel  Enter [path/][pattern] to list " &
-               "(e.g. src/, *.c, *.txt)");
+            if Focus_Grid then
+               Se_Hal.Hal_Console_Puts
+                 ("  [ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir ");
+               if Total_Pages > 1 then
+                  Se_Hal.Hal_Console_Puts ("<PgUp>/<PgDn>");
+               else
+                  Se_Hal.Hal_Console_Puts ("Enter [path/]");
+               end if;
+            else
+               Se_Hal.Hal_Console_Puts
+                 ("  [ESC]=Cancel  Enter [path/][pattern] to list " &
+                  "(e.g. src/, *.c, *.txt)");
+            end if;
             Se_Hal.Hal_Console_Clear_Eol;
 
             Cur_Row := Cur_Row + 1;
@@ -564,7 +1009,27 @@ package body Se_Ui_Browser is
                   Need_Render := True;
                end if;
             elsif Focus_Grid then
-               if K = Se_Config.KEY_LEFT then
+               if K = Character'Pos ('d') or else K = Character'Pos ('D')
+                 or else K = Se_Config.KEY_DEL
+               then
+                  Browser_Delete;
+                  Need_Render := True;
+               elsif K = Character'Pos ('r')
+                 or else K = Character'Pos ('R')
+               then
+                  Browser_Rename;
+                  Need_Render := True;
+               elsif K = Character'Pos ('c')
+                 or else K = Character'Pos ('C')
+               then
+                  Browser_Copy;
+                  Need_Render := True;
+               elsif K = Character'Pos ('n')
+                 or else K = Character'Pos ('N')
+               then
+                  Browser_Newdir;
+                  Need_Render := True;
+               elsif K = Se_Config.KEY_LEFT then
                   if Grid_Sel > 0 then
                      Grid_Sel := Grid_Sel - 1;
                      Cur_Page := Grid_Sel / Page_Items;
@@ -719,17 +1184,6 @@ package body Se_Ui_Browser is
                         end if;
                      end;
                   end if;
-               elsif K in 16#20# .. 16#7E# then
-                  Focus_Grid := False;
-                  if Input_Len < 255 then
-                     for I in reverse Input_Pos + 1 .. Input_Len loop
-                        Input_Buf (I + 1) := Input_Buf (I);
-                     end loop;
-                     Input_Buf (Input_Pos + 1) := Character'Val (K);
-                     Input_Len := Input_Len + 1;
-                     Input_Pos := Input_Pos + 1;
-                  end if;
-                  Need_Render := True;
                end if;
             else
                -- Focus in input field

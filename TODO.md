@@ -7901,15 +7901,15 @@ assembly modifications.
 ### 8.11 Profile 10: Linux Native Ada Profile (`se-ada` / `ports/ada/`)
 - **Assigned Component**: Ada Port (`ports/ada/src/se_ui_browser.adb`).
 - **Dependencies**: Completely independent from other profiles.
-- [ ] Add case-insensitive command dispatch in `se_ui_browser.adb` with
+- [x] Add case-insensitive command dispatch in `se_ui_browser.adb` with
   uppercase `'D'`, `'R'`, `'C'`, `'N'` hint keys.
-- [ ] Implement Archetype B & C modal prompts in `se_ui_modal.adb`.
-- [ ] Implement POSIX filesystem bindings in `se_hal.adb` / `se_file_io.adb`:
+- [x] Implement Archetype B & C modal prompts in `se_ui_modal.adb`.
+- [x] Implement POSIX filesystem bindings in `se_hal.adb` / `se_file_io.adb`:
   - `Ada.Directories.Delete_File` and `Delete_Directory`.
   - `Ada.Directories.Rename` with destination validation.
   - `Ada.Directories.Copy_File`.
   - `Ada.Directories.Create_Directory`.
-- [ ] Validate with `python3 tests/test_directory_navigation.py --ada` and
+- [x] Validate with `python3 tests/test_directory_navigation.py --ada` and
   `python3 tests/test_shell_terminal_restore.py --ada`.
 
 ### 8.12 Profile 11: Linux Native Algol 68 Profile (`se-a68` / `ports/a68/`)

@@ -514,6 +514,80 @@ package body Se_Hal is
          return False;
    end Hal_Storage_File_Exists;
 
+   function Hal_Storage_Delete_File (Path : String) return Boolean is
+      C_Path : constant String := Clean_Path (Path);
+   begin
+      if Ada.Directories.Exists (Path) then
+         Ada.Directories.Delete_File (Path);
+         return True;
+      elsif C_Path'Length > 0 and then Ada.Directories.Exists (C_Path) then
+         Ada.Directories.Delete_File (C_Path);
+         return True;
+      else
+         Ada.Directories.Delete_File (Path);
+         return True;
+      end if;
+   exception
+      when others =>
+         return False;
+   end Hal_Storage_Delete_File;
+
+   function Hal_Storage_Delete_Dir (Path : String) return Boolean is
+      C_Path : constant String := Clean_Path (Path);
+   begin
+      if Ada.Directories.Exists (Path) then
+         Ada.Directories.Delete_Directory (Path);
+         return True;
+      elsif C_Path'Length > 0 and then Ada.Directories.Exists (C_Path) then
+         Ada.Directories.Delete_Directory (C_Path);
+         return True;
+      else
+         Ada.Directories.Delete_Directory (Path);
+         return True;
+      end if;
+   exception
+      when others =>
+         return False;
+   end Hal_Storage_Delete_Dir;
+
+   function Hal_Storage_Rename (Old_Path, New_Path : String) return Boolean is
+      C_Old : constant String := Clean_Path (Old_Path);
+      C_New : constant String := Clean_Path (New_Path);
+      O_Use : constant String :=
+        (if Ada.Directories.Exists (Old_Path) then Old_Path else C_Old);
+   begin
+      Ada.Directories.Rename (O_Use, C_New);
+      return True;
+   exception
+      when others =>
+         return False;
+   end Hal_Storage_Rename;
+
+   function Hal_Storage_Copy_File
+     (Src_Path, Dst_Path : String) return Boolean
+   is
+      C_Src : constant String := Clean_Path (Src_Path);
+      C_Dst : constant String := Clean_Path (Dst_Path);
+      S_Use : constant String :=
+        (if Ada.Directories.Exists (Src_Path) then Src_Path else C_Src);
+   begin
+      Ada.Directories.Copy_File (S_Use, C_Dst);
+      return True;
+   exception
+      when others =>
+         return False;
+   end Hal_Storage_Copy_File;
+
+   function Hal_Storage_Create_Dir (Path : String) return Boolean is
+      C_Path : constant String := Clean_Path (Path);
+   begin
+      Ada.Directories.Create_Directory (C_Path);
+      return True;
+   exception
+      when others =>
+         return False;
+   end Hal_Storage_Create_Dir;
+
    procedure Hal_Storage_List_Dir
      (Path  : String;
       Names : out String_Array;
