@@ -196,6 +196,44 @@ PROC hal storage file exists = (STRING path) BOOL: (
 
 PROC hal storage get free kb = INT: 49152;
 
+CHAR sh quote = REPR 34;
+
+PROC safe sh arg = (STRING s) STRING: (
+  STRING res := "";
+  FOR i FROM 1 TO UPB s DO
+    IF s[i] = sh quote OR s[i] = "\" OR s[i] = "$" OR s[i] = "`" THEN
+      res +:= "\" + s[i]
+    ELSE
+      res +:= s[i]
+    FI
+  OD;
+  sh quote + res + sh quote
+);
+
+PROC hal storage delete file = (STRING path) BOOL: (
+  system("test -f " + safe sh arg(path) + " && rm -f -- " +
+         safe sh arg(path) + " 2>/dev/null") = 0
+);
+
+PROC hal storage delete dir = (STRING path) BOOL: (
+  system("test -d " + safe sh arg(path) + " && rmdir -- " +
+         safe sh arg(path) + " 2>/dev/null") = 0
+);
+
+PROC hal storage rename = (STRING o, STRING n) BOOL: (
+  system("mv -f -- " + safe sh arg(o) + " " +
+         safe sh arg(n) + " 2>/dev/null") = 0
+);
+
+PROC hal storage copy file = (STRING s, STRING d) BOOL: (
+  system("cp -f -- " + safe sh arg(s) + " " +
+         safe sh arg(d) + " 2>/dev/null") = 0
+);
+
+PROC hal storage create dir = (STRING p) BOOL: (
+  system("mkdir -- " + safe sh arg(p) + " 2>/dev/null") = 0
+);
+
 # Setup non-blocking logical EOF, line end & page end handlers #
 on logical file end(stand in, (REF FILE f) BOOL: TRUE);
 BOOL g page end flag := FALSE;

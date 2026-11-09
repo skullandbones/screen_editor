@@ -7915,13 +7915,14 @@ assembly modifications.
 ### 8.12 Profile 11: Linux Native Algol 68 Profile (`se-a68` / `ports/a68/`)
 - **Assigned Component**: Algol 68 Port (`ports/a68/src/se_ui_browser.a68`).
 - **Dependencies**: Completely independent from other profiles.
-- [ ] Add grid key dispatch in `se_ui_browser.a68` with uppercase
+- [x] Add grid key dispatch in `se_ui_browser.a68` with uppercase
   `'D'`, `'R'`, `'C'`, `'N'` hint keys.
-- [ ] Implement modal rendering in `se_ui_modal.a68`.
-- [ ] Implement POSIX C bridge in `ports/a68/src/se_a68.c` for `unlink()`,
-  `rmdir()`, `rename()`, `mkdir()`, and stream copy.
-- [ ] Validate with `python3 tests/test_directory_navigation.py --a68` and
-  `python3 tests/test_shell_terminal_restore.py --a68`.
+- [x] Implement modal rendering in `se_ui_modal.a68`.
+- [x] Implement POSIX storage operations in `ports/a68/src/se_hal.a68` for
+  `unlink()`, `rmdir()`, `rename()`, `mkdir()`, and stream copy.
+- [x] Validate with `python3 tests/test_directory_navigation.py --a68`,
+  `python3 tests/test_shell_terminal_restore.py --a68`, and
+  `python3 tests/test_browser_file_management.py --a68`.
 
 ### 8.13 Profile 12: Linux Native Go Profile (`se-go` / `ports/go/`)
 - **Assigned Component**: Go Port (`ports/go/cmd/se-go/browser.go`).
