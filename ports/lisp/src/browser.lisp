@@ -205,6 +205,241 @@
           cwd))
     (error () nil)))
 
+(defun reposition-hl-on (target-name files-vec page-items)
+  (let ((found -1)
+        (n (length files-vec)))
+    (if (and target-name (> (length target-name) 0))
+        (loop for i from 0 below n do
+          (when (string= (aref files-vec i) target-name)
+            (setf found i)
+            (return)))
+        nil)
+    (let* ((new-sel (cond
+                      ((>= found 0) found)
+                      ((>= n 1) (min (max 0 (length files-vec)) (1- n)))
+                      (t 0)))
+           (new-page (if (> page-items 0)
+                         (floor new-sel page-items)
+                         0)))
+      (values new-sel new-page))))
+
+(defun browser-linux-delete (current-dir filter-spec files-vec grid-sel
+                             cur-page page-items)
+  (if (>= grid-sel (length files-vec))
+      (values files-vec grid-sel cur-page)
+      (let ((entry-name (aref files-vec grid-sel)))
+        (if (string= entry-name "../")
+            (values files-vec grid-sel cur-page)
+            (progn
+              (if (string-has-suffix-p entry-name "/")
+                  (let ((msg1 (format nil " Delete directory: ~A?" entry-name)))
+                    (if (/= (modal-confirm-50x7
+                             "Delete Directory"
+                             msg1
+                             "Directory must be empty. Cannot be undone.")
+                            +modal-res-yes+)
+                        (return-from browser-linux-delete
+                          (values files-vec grid-sel cur-page))
+                        (let* ((clean-name (subseq entry-name 0
+                                                   (1- (length entry-name))))
+                               (full-path (format nil "~A/~A" current-dir
+                                                  clean-name)))
+                          (unless (hal-fs-delete-directory full-path)
+                            (modal-alert
+                             "Directory Deletion Failed"
+                             "Directory is not empty or access denied."
+                             "")
+                            (return-from browser-linux-delete
+                              (values files-vec grid-sel cur-page))))))
+                  (let ((msg1 (format nil " Delete file: ~A?" entry-name)))
+                    (if (/= (modal-confirm-50x7
+                             "Delete File"
+                             msg1
+                             "This action is permanent and cannot be undone.")
+                            +modal-res-yes+)
+                        (return-from browser-linux-delete
+                          (values files-vec grid-sel cur-page))
+                        (let ((full-path (format nil "~A/~A" current-dir
+                                                 entry-name)))
+                          (unless (hal-fs-delete-file full-path)
+                            (modal-alert
+                             "File Deletion Failed"
+                             "File is read-only or access denied."
+                             "")
+                            (return-from browser-linux-delete
+                              (values files-vec grid-sel cur-page)))))))
+              (let ((new-files (scan-filtered-files current-dir filter-spec)))
+                (multiple-value-bind (ns np)
+                    (reposition-hl-on "" new-files page-items)
+                  (values new-files ns np))))))))
+
+(defun browser-linux-rename (current-dir filter-spec files-vec grid-sel
+                             cur-page page-items)
+  (if (>= grid-sel (length files-vec))
+      (values files-vec grid-sel cur-page)
+      (let ((entry-name (aref files-vec grid-sel)))
+        (if (string= entry-name "../")
+            (values files-vec grid-sel cur-page)
+            (if (string-has-suffix-p entry-name "/")
+                (let* ((orig-name (subseq entry-name 0 (1- (length entry-name))))
+                       (desc (format nil " Enter new name for directory '~A'"
+                                     orig-name)))
+                  (multiple-value-bind (res new-name)
+                      (modal-prompt-input-50x7
+                       "Rename Directory"
+                       desc
+                       "| New name: ["
+                       "| [Enter]=Rename                [ESC]=Cancel     |"
+                       orig-name
+                       256)
+                    (if (or (/= res +modal-res-yes+)
+                            (zerop (length new-name))
+                            (string= new-name orig-name))
+                        (values files-vec grid-sel cur-page)
+                        (let ((old-path (format nil "~A/~A" current-dir
+                                                orig-name))
+                              (new-path (format nil "~A/~A" current-dir
+                                                new-name)))
+                          (when (probe-file new-path)
+                            (when (/= (modal-confirm-50x7
+                                       "Overwrite Directory"
+                                       " Directory already exists. Overwrite?"
+                                       "Existing contents will be replaced.")
+                                      +modal-res-yes+)
+                              (return-from browser-linux-rename
+                                (values files-vec grid-sel cur-page))))
+                          (unless (hal-fs-rename old-path new-path)
+                            (modal-alert
+                             "Directory Rename Failed"
+                             "Target exists, read-only, or access denied."
+                             "")
+                            (return-from browser-linux-rename
+                              (values files-vec grid-sel cur-page)))
+                          (let* ((final-entry (format nil "~A/" new-name))
+                                 (new-files (scan-filtered-files current-dir
+                                                                filter-spec)))
+                            (multiple-value-bind (ns np)
+                                (reposition-hl-on final-entry new-files
+                                                  page-items)
+                              (values new-files ns np)))))))
+                (let* ((desc (format nil " Enter new filename for '~A'"
+                                     entry-name)))
+                  (multiple-value-bind (res new-name)
+                      (modal-prompt-input-50x7
+                       "Rename File"
+                       desc
+                       "| New name: ["
+                       "| [Enter]=Rename                [ESC]=Cancel     |"
+                       entry-name
+                       256)
+                    (if (or (/= res +modal-res-yes+)
+                            (zerop (length new-name))
+                            (string= new-name entry-name))
+                        (values files-vec grid-sel cur-page)
+                        (let ((old-path (format nil "~A/~A" current-dir
+                                                entry-name))
+                              (new-path (format nil "~A/~A" current-dir
+                                                new-name)))
+                          (when (probe-file new-path)
+                            (when (/= (modal-confirm-50x7
+                                       "Overwrite File"
+                                       " File already exists. Overwrite?"
+                                       "Existing contents will be replaced.")
+                                      +modal-res-yes+)
+                              (return-from browser-linux-rename
+                                (values files-vec grid-sel cur-page))))
+                          (unless (hal-fs-rename old-path new-path)
+                            (modal-alert
+                             "File Rename Failed"
+                             "Target exists, read-only, or access denied."
+                             "")
+                            (return-from browser-linux-rename
+                              (values files-vec grid-sel cur-page)))
+                          (let ((new-files (scan-filtered-files current-dir
+                                                               filter-spec)))
+                            (multiple-value-bind (ns np)
+                                (reposition-hl-on new-name new-files page-items)
+                              (values new-files ns np))))))))))))
+
+(defun browser-linux-copy (current-dir filter-spec files-vec grid-sel
+                           cur-page page-items)
+  (if (>= grid-sel (length files-vec))
+      (values files-vec grid-sel cur-page)
+      (let ((entry-name (aref files-vec grid-sel)))
+        (if (or (string= entry-name "../")
+                (string-has-suffix-p entry-name "/"))
+            (values files-vec grid-sel cur-page)
+            (let* ((dot (position #\. entry-name :from-end t))
+                   (default-dest (if (and dot (> dot 0))
+                                     (format nil "~A.BAK"
+                                             (subseq entry-name 0 dot))
+                                     (format nil "~A.BAK" entry-name))))
+              (multiple-value-bind (res new-dest)
+                  (modal-prompt-input-50x7
+                   "Copy File"
+                   " Enter destination copy filename"
+                   "| Copy to:  ["
+                   "| [Enter]=Copy                  [ESC]=Cancel     |"
+                   default-dest
+                   256)
+                (if (or (/= res +modal-res-yes+)
+                        (zerop (length new-dest)))
+                    (values files-vec grid-sel cur-page)
+                    (let ((src-path (format nil "~A/~A" current-dir entry-name))
+                          (dst-path (format nil "~A/~A" current-dir new-dest)))
+                      (if (string= src-path dst-path)
+                          (values files-vec grid-sel cur-page)
+                          (progn
+                            (when (probe-file dst-path)
+                              (when (/= (modal-confirm-50x7
+                                         "Overwrite File"
+                                         " File already exists. Overwrite?"
+                                         "Existing contents will be replaced.")
+                                        +modal-res-yes+)
+                                (return-from browser-linux-copy
+                                  (values files-vec grid-sel cur-page))))
+                            (unless (hal-fs-copy-file src-path dst-path)
+                              (modal-alert
+                               "File Copy Failed"
+                               "Disk full, read-only, or access denied."
+                               "")
+                              (return-from browser-linux-copy
+                                (values files-vec grid-sel cur-page)))
+                            (let ((new-files (scan-filtered-files current-dir
+                                                                 filter-spec)))
+                              (multiple-value-bind (ns np)
+                                  (reposition-hl-on new-dest new-files
+                                                    page-items)
+                                (values new-files ns np)))))))))))))
+
+(defun browser-linux-newdir (current-dir filter-spec files-vec grid-sel
+                            cur-page page-items)
+  (multiple-value-bind (res dir-name)
+      (modal-prompt-input-50x7
+       "Create Directory"
+       " Enter new directory name to create"
+       "| Directory: ["
+       "| [Enter]=Create                [ESC]=Cancel     |"
+       ""
+       256)
+    (if (or (/= res +modal-res-yes+)
+            (zerop (length dir-name)))
+        (values files-vec grid-sel cur-page)
+        (let ((full-path (format nil "~A/~A" current-dir dir-name)))
+          (unless (hal-fs-create-directory full-path)
+            (modal-alert
+             "Create Directory Failed"
+             "Directory exists, invalid name, or access denied."
+             "")
+            (return-from browser-linux-newdir
+              (values files-vec grid-sel cur-page)))
+          (let* ((final-entry (format nil "~A/" dir-name))
+                 (new-files (scan-filtered-files current-dir filter-spec)))
+            (multiple-value-bind (ns np)
+                (reposition-hl-on final-entry new-files page-items)
+              (values new-files ns np)))))))
+
+
 (defun run-browser-dialog (mode default-name)
   (let ((prev-splash *is-splash-screen*)
         (current-dir (sb-posix:getcwd))
@@ -375,11 +610,18 @@
                       (hal-console-putc #\~)
                       (loop for i from 0 below left-pad do
                         (hal-console-putc #\Space))
-                      (hal-console-puts
-                       (concatenate 'string
-                                    "[ESC]=Cancel  "
-                                    "Enter [path/][pattern] to list "
-                                    "(e.g. src/, *.c, *.txt)"))
+                      (if focus-grid
+                          (progn
+                            (hal-console-puts
+                             "[ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir ")
+                            (if (>= total-pages 2)
+                                (hal-console-puts "<PgUp>/<PgDn>")
+                                (hal-console-puts "Enter [path/]")))
+                          (hal-console-puts
+                           (concatenate 'string
+                                        "[ESC]=Cancel  "
+                                        "Enter [path/][pattern] to list "
+                                        "(e.g. src/, *.c, *.txt)")))
                       (hal-console-clear-eol)
                       (incf cur-r)
                       (setf saved-prompt-row cur-r
@@ -421,84 +663,145 @@
                        (when (> (length files) 0)
                          (setf focus-grid (not focus-grid))
                          (when focus-grid
+                           (let ((page-start (* cur-page page-items)))
+                             (when (or (< grid-sel page-start)
+                                       (>= grid-sel (+ page-start page-items))
+                                       (>= grid-sel (length files)))
+                               (setf grid-sel page-start)))
                            (setf (fill-pointer input-buf) 0)
                            (loop for ch across (aref files grid-sel) do
                              (vector-push-extend ch input-buf))
                            (setf input-pos (length input-buf)))
                          (setf need-full-render t)))
                       (focus-grid
-                       (let ((prev-sel grid-sel))
-                         (cond
-                           ((= k +key-left+)
-                            (when (> grid-sel 0) (decf grid-sel))
-                            (setf cur-page (floor grid-sel page-items)
-                                  need-full-render t))
-                           ((= k +key-right+)
-                            (when (< (1+ grid-sel) (length files))
-                              (incf grid-sel))
-                            (setf cur-page (floor grid-sel page-items)
-                                  need-full-render t))
-                           ((= k +key-up+)
-                            (when (>= grid-sel num-cols)
-                              (decf grid-sel num-cols))
-                            (setf cur-page (floor grid-sel page-items)
-                                  need-full-render t))
-                           ((= k +key-down+)
-                            (when (< (+ grid-sel num-cols) (length files))
-                              (incf grid-sel num-cols))
-                            (setf cur-page (floor grid-sel page-items)
-                                  need-full-render t))
-                           ((= k +key-enter+)
-                            (let ((selected (aref files grid-sel)))
-                              (if (string-has-suffix-p selected "/")
-                                  (let* ((raw (if (string= selected "../")
-                                                  ".."
-                                                  (subseq selected 0
-                                                          (1- (length
-                                                               selected)))))
-                                         (nd (browser-do-chdir raw)))
-                                    (when nd
-                                      (setf current-dir nd
-                                            files (scan-filtered-files
-                                                   current-dir filter-spec)
-                                            cur-page 0
-                                            grid-sel 0
-                                            (fill-pointer input-buf) 0)
-                                      (when (> (length files) 0)
-                                        (loop for ch across (aref files 0) do
-                                          (vector-push-extend ch input-buf)))
-                                      (setf input-pos (length input-buf)
-                                            need-full-render t)))
-                                  (cond
-                                    ((and (or (= mode 1) (= mode 3))
-                                          (probe-file selected)
-                                          (/= (modal-confirm-overwrite
-                                               selected)
-                                              +modal-res-yes+))
-                                     (setf need-full-render t))
-                                    (t
-                                     (hal-console-set-cursor-vis 1)
-                                     (setf *is-splash-screen* prev-splash)
-                                     (return-from run-browser-dialog
-                                       selected))))))
-                           ((and (>= k 32) (<= k 126))
-                            (setf focus-grid nil)
-                            (vector-push-extend (code-char k) input-buf)
-                            (setf input-pos (length input-buf)
-                                  need-full-render t))
-                           ((= k +key-bs+)
-                            (setf focus-grid nil)
-                            (when (> input-pos 0)
-                              (decf (fill-pointer input-buf))
-                              (decf input-pos)
-                              (setf need-full-render t))))
-                         (when (and (/= grid-sel prev-sel)
-                                    (< grid-sel (length files)))
-                           (setf (fill-pointer input-buf) 0)
-                           (loop for ch across (aref files grid-sel) do
-                             (vector-push-extend ch input-buf))
-                           (setf input-pos (length input-buf)
-                                 need-full-render t))))
+                       (cond
+                         ((or (= k (char-code #\d))
+                              (= k (char-code #\D))
+                              (= k +key-del+))
+                          (multiple-value-bind (nf ng np)
+                              (browser-linux-delete current-dir filter-spec
+                                                    files grid-sel cur-page
+                                                    page-items)
+                            (setf files nf
+                                  grid-sel ng
+                                  cur-page np
+                                  focus-grid (> (length files) 0)
+                                  need-full-render t)
+                            (setf (fill-pointer input-buf) 0)
+                            (when (> (length files) 0)
+                              (loop for ch across (aref files grid-sel) do
+                                (vector-push-extend ch input-buf)))
+                            (setf input-pos (length input-buf))))
+                         ((or (= k (char-code #\r))
+                              (= k (char-code #\R)))
+                          (multiple-value-bind (nf ng np)
+                              (browser-linux-rename current-dir filter-spec
+                                                    files grid-sel cur-page
+                                                    page-items)
+                            (setf files nf
+                                  grid-sel ng
+                                  cur-page np
+                                  focus-grid (> (length files) 0)
+                                  need-full-render t)
+                            (setf (fill-pointer input-buf) 0)
+                            (when (> (length files) 0)
+                              (loop for ch across (aref files grid-sel) do
+                                (vector-push-extend ch input-buf)))
+                            (setf input-pos (length input-buf))))
+                         ((or (= k (char-code #\c))
+                              (= k (char-code #\C)))
+                          (multiple-value-bind (nf ng np)
+                              (browser-linux-copy current-dir filter-spec
+                                                  files grid-sel cur-page
+                                                  page-items)
+                            (setf files nf
+                                  grid-sel ng
+                                  cur-page np
+                                  focus-grid (> (length files) 0)
+                                  need-full-render t)
+                            (setf (fill-pointer input-buf) 0)
+                            (when (> (length files) 0)
+                              (loop for ch across (aref files grid-sel) do
+                                (vector-push-extend ch input-buf)))
+                            (setf input-pos (length input-buf))))
+                         ((or (= k (char-code #\n))
+                              (= k (char-code #\N)))
+                          (multiple-value-bind (nf ng np)
+                              (browser-linux-newdir current-dir filter-spec
+                                                    files grid-sel cur-page
+                                                    page-items)
+                            (setf files nf
+                                  grid-sel ng
+                                  cur-page np
+                                  focus-grid (> (length files) 0)
+                                  need-full-render t)
+                            (setf (fill-pointer input-buf) 0)
+                            (when (> (length files) 0)
+                              (loop for ch across (aref files grid-sel) do
+                                (vector-push-extend ch input-buf)))
+                            (setf input-pos (length input-buf))))
+                         (t
+                          (let ((prev-sel grid-sel))
+                            (cond
+                              ((= k +key-left+)
+                               (when (> grid-sel 0) (decf grid-sel))
+                               (setf cur-page (floor grid-sel page-items)
+                                     need-full-render t))
+                              ((= k +key-right+)
+                               (when (< (1+ grid-sel) (length files))
+                                 (incf grid-sel))
+                               (setf cur-page (floor grid-sel page-items)
+                                     need-full-render t))
+                              ((= k +key-up+)
+                               (when (>= grid-sel num-cols)
+                                 (decf grid-sel num-cols))
+                               (setf cur-page (floor grid-sel page-items)
+                                     need-full-render t))
+                              ((= k +key-down+)
+                               (when (< (+ grid-sel num-cols) (length files))
+                                 (incf grid-sel num-cols))
+                               (setf cur-page (floor grid-sel page-items)
+                                     need-full-render t))
+                              ((= k +key-enter+)
+                               (let ((selected (aref files grid-sel)))
+                                 (if (string-has-suffix-p selected "/")
+                                     (let* ((raw (if (string= selected "../")
+                                                     ".."
+                                                     (subseq selected 0
+                                                             (1- (length
+                                                                  selected)))))
+                                            (nd (browser-do-chdir raw)))
+                                       (when nd
+                                         (setf current-dir nd
+                                               files (scan-filtered-files
+                                                      current-dir filter-spec)
+                                               cur-page 0
+                                               grid-sel 0
+                                               (fill-pointer input-buf) 0)
+                                         (when (> (length files) 0)
+                                           (loop for ch across (aref files 0) do
+                                             (vector-push-extend ch input-buf)))
+                                         (setf input-pos (length input-buf)
+                                               need-full-render t)))
+                                     (cond
+                                       ((and (or (= mode 1) (= mode 3))
+                                             (probe-file selected)
+                                             (/= (modal-confirm-overwrite
+                                                  selected)
+                                                 +modal-res-yes+))
+                                        (setf need-full-render t))
+                                       (t
+                                        (hal-console-set-cursor-vis 1)
+                                        (setf *is-splash-screen* prev-splash)
+                                        (return-from run-browser-dialog
+                                          selected)))))))
+                            (when (and (/= grid-sel prev-sel)
+                                       (< grid-sel (length files)))
+                              (setf (fill-pointer input-buf) 0)
+                              (loop for ch across (aref files grid-sel) do
+                                (vector-push-extend ch input-buf))
+                              (setf input-pos (length input-buf)
+                                    need-full-render t))))))
                       (t
                        (cond
                          ((= k +key-enter+)

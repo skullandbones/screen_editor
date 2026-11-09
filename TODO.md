@@ -7943,14 +7943,17 @@ assembly modifications.
 ### 8.14 Profile 13: Common Lisp Profile (`ports/lisp/`)
 - **Assigned Component**: Lisp Port (`ports/lisp/src/browser.lisp`).
 - **Dependencies**: Completely independent from other profiles.
-- [ ] Add grid key dispatch in `browser.lisp` with uppercase `'D'`,
+- [x] Add grid key dispatch in `browser.lisp` with uppercase `'D'`,
   `'R'`, `'C'`, `'N'` hint keys.
-- [ ] Implement modal dialogs in `modal.lisp`.
-- [ ] Implement filesystem calls in `hal.lisp` via `uiop`:
-  - `uiop:delete-file-if-exists` and `uiop:delete-directory-tree`.
-  - `uiop:rename-file-overwriting-target`.
-  - `uiop:copy-file`.
-  - `ensure-directories-exist`.
+- [x] Implement modal dialogs in `modal.lisp`.
+- [x] Implement filesystem calls in `hal.lisp` via `uiop` and `sb-posix`:
+  - `hal-fs-delete-file` and `hal-fs-delete-directory`.
+  - `hal-fs-rename`.
+  - `hal-fs-copy-file`.
+  - `hal-fs-create-directory`.
+- [x] Validate with `python3 tests/test_directory_navigation.py --lisp`,
+  `python3 tests/test_shell_terminal_restore.py --lisp`, and
+  `python3 tests/test_browser_file_management.py --lisp`.
 
 ### 8.15 Shared Verification Suite & Quality Assurance Protocol
 - [ ] Implement unified automated verification script:
