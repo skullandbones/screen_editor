@@ -455,6 +455,12 @@ def main():
             "flag": "--pl",
             "alias": "--se-pl",
         },
+        "Profile 15 (se-for)": {
+            "bin": os.path.join(PROJECT_DIR, "se-for"),
+            "env": None,
+            "flag": "--for",
+            "alias": "--se-for",
+        },
     }
 
     selected = []

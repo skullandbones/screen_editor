@@ -231,6 +231,8 @@ if __name__ == "__main__":
             TARGET_BIN = "./se-lisp"
         elif arg in ("--pl", "--se-pl", "--perl"):
             TARGET_BIN = "./se-pl"
+        elif arg in ("--for", "--se-for", "--fortran"):
+            TARGET_BIN = "./se-for"
         elif arg == "--python":
             TARGET_BIN = "./ports/python/bin/se"
 

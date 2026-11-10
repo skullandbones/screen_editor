@@ -25,6 +25,9 @@ import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
+USE_FORTRAN = (
+    "--for" in sys.argv or "--se-for" in sys.argv or "--fortran" in sys.argv
+)
 USE_LISP = "--lisp" in sys.argv or "--se-lisp" in sys.argv
 USE_PERL = "--perl" in sys.argv or "--pl" in sys.argv or "--se-pl" in sys.argv
 USE_GO = "--go" in sys.argv
@@ -34,24 +37,28 @@ USE_ADA = "--ada" in sys.argv
 USE_A68 = "--a68" in sys.argv
 PY_MODE = "--python" in sys.argv
 TARGET_NAME = (
-    "se-lisp"
-    if USE_LISP
+    "se-for"
+    if USE_FORTRAN
     else (
-        "se-pl"
-        if USE_PERL
+        "se-lisp"
+        if USE_LISP
         else (
-            "se-go"
-            if USE_GO
+            "se-pl"
+            if USE_PERL
             else (
-                "se-a68"
-                if USE_A68
+                "se-go"
+                if USE_GO
                 else (
-                    "se-ada"
-                    if USE_ADA
+                    "se-a68"
+                    if USE_A68
                     else (
-                        "se-pas"
-                        if USE_PASCAL
-                        else ("se-rs" if USE_RUST else "se-linux")
+                        "se-ada"
+                        if USE_ADA
+                        else (
+                            "se-pas"
+                            if USE_PASCAL
+                            else ("se-rs" if USE_RUST else "se-linux")
+                        )
                     )
                 )
             )
@@ -3433,6 +3440,8 @@ def test_bug_2_4_44_about_screen_canonical_layout():
             lang_tag = "(Ada)"
         elif USE_PASCAL:
             lang_tag = "(Pascal)"
+        elif USE_FORTRAN:
+            lang_tag = "(Fortran)"
         elif USE_RUST:
             lang_tag = "(Rust)"
         elif PY_MODE:
@@ -4268,6 +4277,8 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
             ver_row = "\x1b[9;17H        version 1.2.1 (2026-11-04) (Ada)"
         elif USE_PASCAL:
             ver_row = "\x1b[9;17H       version 1.2.1 (2026-11-04) (Pascal)"
+        elif USE_FORTRAN:
+            ver_row = "\x1b[9;17H      version 1.2.1 (2026-11-04) (Fortran)"
         elif USE_RUST:
             ver_row = "\x1b[9;17H        version 1.2.1 (2026-11-04) (Rust)"
         else:

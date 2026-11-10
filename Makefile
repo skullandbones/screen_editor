@@ -61,6 +61,7 @@ TARGET_A68 = se-a68
 TARGET_GO = se-go
 TARGET_LISP = se-lisp
 TARGET_PERL = se-pl
+TARGET_FORTRAN = se-for
 RUST_SRCS = $(wildcard ports/rust/src/*.rs) ports/rust/Cargo.toml
 PASCAL_SRCS = $(wildcard ports/pascal/src/*.pas)
 ADA_SRCS = $(wildcard ports/ada/src/*.ad[sb])
@@ -68,6 +69,16 @@ A68_SRCS = $(wildcard ports/a68/src/*.a68)
 PERL_SRCS = $(wildcard ports/perl/lib/SE/*.pm) ports/perl/bin/se-pl
 GO_SRCS = $(wildcard ports/go/cmd/se-go/*.go) ports/go/go.mod
 LISP_SRCS = $(wildcard ports/lisp/src/*.lisp) ports/lisp/build.lisp
+FORTRAN_SRCS = $(wildcard ports/fortran/src/*.f90)
+GFORTRAN_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/gfortran/bin/gfortran \
+	$(TOOLS_DIR)/gfortran/bin/gfortran \
+	$(WORKSPACE_ROOT)/tools/gfortran/bin/gfortran \
+	$(CURDIR)/../../tools/gfortran/bin/gfortran \
+	$(CURDIR)/../tools/gfortran/bin/gfortran \
+	$(CURDIR)/../../../tools/gfortran/bin/gfortran \
+	/home/ai_user/projects/experiment/tools/gfortran/bin/gfortran))
+GFORTRAN ?= $(if $(GFORTRAN_BIN),$(GFORTRAN_BIN),gfortran)
 GO_BIN := $(firstword $(wildcard \
 	$(TOOLS_ROOT)/go/bin/go \
 	$(TOOLS_DIR)/go/bin/go \
@@ -152,7 +163,7 @@ CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 
 .PHONY: all sec-cpm se-py test-py test-linux se-rust test-rust \
 	test-pascal test-ada test-a68 se-go test-go se-lisp test-lisp \
-	se-pl test-perl test-pl \
+	se-pl test-perl test-pl test-for test-fortran \
 	se-next-cpm \
 	se-next-native test-next \
 	demo-next plugins image next-image init-image clean-image \
@@ -283,6 +294,71 @@ $(TARGET_PERL): $(PERL_SRCS)
 	@echo "==> Generating $(TARGET_PERL) launcher..."
 	cp -f ports/perl/bin/se-pl $(TARGET_PERL)
 	chmod +x $(TARGET_PERL)
+
+$(TARGET_FORTRAN): $(FORTRAN_SRCS)
+	@echo "==> Compiling $(TARGET_FORTRAN) with GFortran..."
+	mkdir -p ports/fortran/build
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_constants.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_constants.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_c_posix.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_c_posix.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_config.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_config.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_hal.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_hal.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_buffer.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_buffer.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_fileio.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_fileio.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_block.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_block.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_beautify.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_beautify.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_ui_modal.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_ui_modal.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_ui_render.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_ui_render.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_search.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_search.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_ui_browser.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_ui_browser.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_plugin_mgr.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_plugin_mgr.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_editor.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_editor.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_for.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_for.o
+	$(GFORTRAN) -O2 ports/fortran/build/se_constants.o \
+		ports/fortran/build/se_c_posix.o \
+		ports/fortran/build/se_config.o \
+		ports/fortran/build/se_hal.o \
+		ports/fortran/build/se_buffer.o \
+		ports/fortran/build/se_fileio.o \
+		ports/fortran/build/se_block.o \
+		ports/fortran/build/se_beautify.o \
+		ports/fortran/build/se_ui_modal.o \
+		ports/fortran/build/se_ui_render.o \
+		ports/fortran/build/se_search.o \
+		ports/fortran/build/se_ui_browser.o \
+		ports/fortran/build/se_plugin_mgr.o \
+		ports/fortran/build/se_editor.o \
+		ports/fortran/build/se_for.o \
+		-o $(TARGET_FORTRAN)
 
 se-next-cpm: $(TARGET_NEXT_CPM)
 
@@ -557,6 +633,14 @@ test-perl: $(TARGET_PERL)
 
 test-pl: test-perl
 
+test-for: $(TARGET_FORTRAN)
+	@echo "==> Running Linux Native Fortran Profile test suite..."
+	python3 tests/test_linux_native.py --for
+	python3 tests/test_directory_navigation.py --for
+	python3 tests/test_shell_terminal_restore.py --for
+
+test-fortran: test-for
+
 test-tour: $(TARGET_LINUX)
 	@echo "==> Running cross-profile screen tour regression suite..."
 	python3 tests/test_screen_tour.py --linux \
@@ -607,7 +691,8 @@ test-full: test-config test-32k test-cpm3 test-conformity test-plugins \
 
 clean:
 	rm -f $(TARGET) $(TARGET_SEC) $(TARGET_LINUX) $(TARGET_RUST) \
-		$(TARGET_GO) $(TARGET_LISP) $(TARGET_PERL) \
+		$(TARGET_GO) $(TARGET_LISP) $(TARGET_PERL) $(TARGET_FORTRAN) \
+		ports/fortran/build/*.o ports/fortran/build/*.mod \
 		$(TARGET_PASCAL) ports/pascal/build/*.ppu \
 		ports/pascal/build/*.o \
 		$(TARGET_ADA) ports/ada/build/*.ali ports/ada/build/*.o \

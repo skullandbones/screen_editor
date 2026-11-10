@@ -23,12 +23,15 @@ se-a68
 se-go
 se-lisp
 /se-pl
+se-for
+*.mod
 *.so
 .Random.seed
 *.ali
 ports/ada/build/
 ports/a68/build/
 ports/a68/src/*.c
+ports/fortran/build/
 ports/rust/target/
 ports/rust/Cargo.lock
 ports/pascal/build/
