@@ -325,6 +325,20 @@ contains
 
       numCols = 5
       colWidth = 15
+      if (activeCols >= 160) then
+        numCols = (ruleWidth - 2) / 20
+        if (numCols > 10) numCols = 10
+        if (numCols < 5) numCols = 5
+        colWidth = (ruleWidth - 2) / numCols
+      else if (activeCols >= 120) then
+        numCols = 7
+        colWidth = (ruleWidth - 2) / 7
+        if (colWidth < 16) colWidth = 16
+      else if (activeCols >= 100) then
+        numCols = 5
+        colWidth = (ruleWidth - 2) / 5
+      end if
+
       gridW = numCols * colWidth
       leftPad = 2
       if (ruleWidth > gridW) then
@@ -373,10 +387,9 @@ contains
         if (pageFilesCount > 0) then
           actualGridRows = (pageFilesCount + numCols - 1) / numCols
         end if
-        fileAreaRows = 2
-        if (pageFilesCount > 0) fileAreaRows = actualGridRows + 1
+        fileAreaRows = max(1, actualGridRows)
 
-        promptRows = 3
+        promptRows = 2
         if (totalPages >= 2) promptRows = promptRows + 1
         if (isSave) promptRows = promptRows + 1
         bodyRows = fileAreaRows + promptRows
@@ -422,25 +435,33 @@ contains
         call halConsolePuts(doubleRule(1:ruleWidth))
         call halConsoleClearEol()
 
-        curRow = curRow + 1
-        call halConsoleLocate(curRow, 1)
-        call halConsolePutc('~')
-        call halConsoleClearEol()
-
-        do gr = 0, actualGridRows - 1
+        if (pageFilesCount == 0) then
           curRow = curRow + 1
           call halConsoleLocate(curRow, 1)
           call halConsolePutc('~')
-          call halConsoleLocate(curRow, leftPad)
-          do gc = 0, numCols - 1
-            idx = pageStart + gr * numCols + gc + 1
-            if (idx <= pageStart + pageFilesCount) then
-              call renderGridCell(files(idx), colWidth, &
-                (focusGrid .and. idx == gridSel))
-            end if
+          do i = 1, leftPad
+            call halConsolePutc(' ')
           end do
+          call halConsolePuts("[No files found in directory]")
           call halConsoleClearEol()
-        end do
+        else
+          do gr = 0, actualGridRows - 1
+            curRow = curRow + 1
+            call halConsoleLocate(curRow, 1)
+            call halConsolePutc('~')
+            do i = 1, leftPad
+              call halConsolePutc(' ')
+            end do
+            do gc = 0, numCols - 1
+              idx = pageStart + gr * numCols + gc + 1
+              if (idx <= pageStart + pageFilesCount) then
+                call renderGridCell(files(idx), colWidth, &
+                  (focusGrid .and. idx == gridSel))
+              end if
+            end do
+            call halConsoleClearEol()
+          end do
+        end if
 
         curRow = curRow + 1
         call halConsoleLocate(curRow, 1)
@@ -452,7 +473,9 @@ contains
           curRow = curRow + 1
           call halConsoleLocate(curRow, 1)
           call halConsolePutc('~')
-          call halConsoleLocate(curRow, leftPad)
+          do i = 1, leftPad
+            call halConsolePutc(' ')
+          end do
           write(titleStr, '("[Page ", I0, "/", I0, "]  <PgUp>/<PgDn>=Page")') &
             curPage + 1, totalPages
           call halConsolePuts(trim(titleStr))
@@ -463,7 +486,9 @@ contains
           curRow = curRow + 1
           call halConsoleLocate(curRow, 1)
           call halConsolePutc('~')
-          call halConsoleLocate(curRow, leftPad)
+          do i = 1, leftPad
+            call halConsolePutc(' ')
+          end do
           if (fileFormat == fmtLinux) then
             call halConsolePuts("Format: [Linux]   [^F]=Toggle Format")
           else
@@ -475,7 +500,9 @@ contains
         curRow = curRow + 1
         call halConsoleLocate(curRow, 1)
         call halConsolePutc('~')
-        call halConsoleLocate(curRow, leftPad)
+        do i = 1, leftPad
+          call halConsolePutc(' ')
+        end do
         if (focusGrid) then
           call halConsolePuts( &
             "[ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir ")
@@ -495,7 +522,9 @@ contains
         promptRow = curRow
         call halConsoleLocate(curRow, 1)
         call halConsolePutc('~')
-        call halConsoleLocate(curRow, leftPad)
+        do i = 1, leftPad
+          call halConsolePutc(' ')
+        end do
         call halConsoleSetAttr(attrInverse)
         call halConsolePuts(trim(promptTxt))
         call halConsoleSetAttr(attrNormal)
@@ -524,8 +553,7 @@ contains
       if (focusGrid) then
         call halConsoleSetCursorVis(0)
       else
-        call halConsoleLocate(promptRow, &
-          leftPad + len_trim(promptTxt) + 2 + inputPos)
+        call halConsoleLocate(promptRow, boxCol + inputPos)
         call halConsoleSetCursorVis(1)
       end if
       call halConsoleFlush()
