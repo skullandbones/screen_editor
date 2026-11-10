@@ -951,6 +951,19 @@ content blocks rather than top-aligned text.
      directory browser execution. On variants lacking dynamic memory reading,
      Field 4 is left blank (`               | `), conforming strictly to
      Section 4.3.
+   - Host Filesystem Path & CP/M Drive Prefix Resolution (POSIX Ports):
+     On native Linux/POSIX ports (`se-linux`, `se-py`, `se-rs`, `se-pas`,
+     `se-ada`, `se-a68`, `se-go`, `se-for`, `se-pl`):
+     - When an explicit CP/M-style drive prefix (e.g. `C:`, `A:`, `C:FILE.EXT`)
+       is entered in the Open/Save/Insert filename field or passed via CLI:
+       - Disk File Existence & I/O: Ports check existence and perform file I/O
+         against the local filesystem. If the prefixed path does not exist
+         literally on disk, the drive prefix (`[A-Za-z]:`) is stripped to
+         resolve the target file in the current working directory.
+       - Status Bar Representation: The verbatim filename including any
+         explicit drive prefix (e.g. `C:30.TXT`) is preserved in the active
+         document filename buffer (`currentFilename`) so Status Bar Field 1
+         accurately displays the user-requested identifier without alteration.
 
 6. File Insert Workspace (`Ctrl+O` with Active Block):
    - Invoked when block selection is active in the editor (`DO_BLOCK_INSERT`).
@@ -1789,6 +1802,20 @@ or display notifications.
          the end of the matched block (`CUR_COL = match_col + search_len`).
        - Pressing `<Enter>` on an empty `Find: [ ... ]` input field repeats the
          most recent search pattern if one is stored (`SEARCH_LEN > 0`).
+       - Directional Navigation (Find Next vs. Find Previous / Reverse Search):
+         - Forward Search (`Ctrl+N`): Advances search forward through the
+           document towards EOF, highlighting the next match.
+         - Reverse Search / Find Previous (`Ctrl+P`): When an active search
+           query is stored (`SEARCH_LEN > 0` or active search session),
+           pressing `Ctrl+P` in editor mode dynamically reverses search
+           direction, searching backward towards document start (Row 0) and
+           wrapping around from Row 0 to EOF. When no search pattern is active,
+           `Ctrl+P` dispatches the context-aware Plugin Palette (Section 8.2).
+         - Dynamic Reversal in Replace Confirmation: When prompted with the
+           Replace Confirmation dialog (Section 8.1), pressing `'R'` / `'r'`
+           (or `'P'` / `'p'`) dynamically toggles search direction between
+           forward and backward without interrupting the active replace
+           session.
        - Both forward and reverse searches wrap around the document boundary
          (`DOC_TOTAL_LINES - 1 -> 0` or `0 -> DOC_TOTAL_LINES - 1`) back to the
          search start origin. If no occurrence of the pattern was ever found in
@@ -2024,6 +2051,9 @@ or display notifications.
        dynamic selection is active (1), implies solidify first. Relocates block
        text to destination cursor location and deletes the original block,
        re-establishing block bounds around the moved text at destination.
+       Upon completing the move, the document cursor is explicitly positioned
+       at the start of the relocated block `(newStartRow, newStartCol)` rather
+       than at the end of the inserted content.
      - `Ctrl+D` / `Delete`: Delete marked block range (`DO_DELETE_BLOCK`).
        Deletes all characters and lines within the highlighted block, closes
        the gap, returns cursor to block start, and clears block selection.
@@ -2053,7 +2083,7 @@ or display notifications.
 | `Ctrl+L`     | `0x0C`| `KEY_CTRL_L`  | Open Goto Line Number modal dialog  |
 | `Ctrl+N`     | `0x0E`| `KEY_CTRL_N`  | Find Next search match              |
 | `Ctrl+O`     | `0x0F`| `KEY_CTRL_O`  | Open File directory browser         |
-| `Ctrl+P`     | `0x10`| `KEY_CTRL_P`  | Open context-aware Plugin Palette   |
+| `Ctrl+P`     | `0x10`| `KEY_CTRL_P`  | Find Prev (search) / Plugin Palette |
 | `Ctrl+Q`     | `0x11`| `KEY_CTRL_Q`  | Safe exit (prompts if unsaved edits)|
 | `Ctrl+R`     | `0x12`| `KEY_CTRL_R`  | Open Search & Replace modal dialog  |
 | `Ctrl+S`     | `0x13`| `KEY_CTRL_S`  | Save File to disk                   |
@@ -2073,6 +2103,13 @@ or display notifications.
 | `Right Arrow`| ANSI  | `KEY_RIGHT`   | Move cursor Right one character     |
 | `PgUp`       | ANSI  | `KEY_PGUP`    | Page Up (viewport rows - 2)         |
 | `PgDn`       | ANSI  | `KEY_PGDN`    | Page Down (viewport rows - 2)       |
+
+* `Ctrl+P` Context Dual-Binding: In Editor mode, when an active search query is
+  stored (`SEARCH_LEN > 0` or active search session), `Ctrl+P` functions as
+  Find Previous (reverse search direction). When no search query is active, or
+  in non-editor workspaces (e.g. Splash, Help, About, Memory Map, Config),
+  `Ctrl+P` dispatches the context-aware Plugin Palette
+  (`DO_CONTEXT_PLUGIN_POPUP`).
 
 > [!IMPORTANT]
 > Architectural Policy on Navigation Keys & WordStar Diamond Deprecation:
