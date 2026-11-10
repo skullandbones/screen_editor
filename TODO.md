@@ -7529,7 +7529,7 @@ have been resolved and archived.
   WordStar keybindings, `SE.CFG` parser/serializer.
 - **Build Target**: `make se-for` (produces binary `se-for`, verified via
   `make test-for` and `python3 tests/test_linux_native.py --for`).
-- **Status**: Active / In Progress.
+- **Status**: Stable / Fully Verified (0 Open; Bugs 2.13.1–2.13.14 Resolved).
 
 #### 75-Step Regression Suite Non-Conformities (se-for Profile)
 
@@ -7727,8 +7727,8 @@ have been resolved and archived.
     ensuring `(activeCols - 78) / 2` calculates exact symmetrical margins
     (21 spaces for 120x40, 1 space for 80x24) across terminal geometries.
 
-- [ ] **Bug 2.13.14: Directory Browser Hardcoded 5 Columns, Extra Row
-  Spacing & Misaligned Left Padding in Expanded Geometries**:
+- [x] **Bug 2.13.14: Directory Browser Hardcoded 5 Columns, Extra Row
+  Spacing & Misaligned Left Padding in Expanded Geometries [FIXED]**:
   - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1, 14.2, 15.3.2;
     `ports/fortran/src/se_ui_browser.f90:326-332, 424-428`.
   - *Issue*: In `se_ui_browser.f90`, the directory browser hardcodes 5
@@ -7738,13 +7738,15 @@ have been resolved and archived.
     Furthermore, it inserts an extraneous blank line at row `title_row + 2`,
     shifting the grid down by one row and applying an incorrect hardcoded left
     padding of 19 instead of canonical `left_pad = 3` (for 120x40).
-  - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
-    --for`: `Column 1/7 empty on row 1 at cols 4..20`.
-  - *Remediation Plan*: Update `se_ui_browser.f90` to eliminate the
-    extraneous blank row at `title_row + 2`, dynamically calculate
-    `rule_width`, `num_cols`, `col_width`, and `left_pad` per §14.2, and
-    truncate filenames to `max_text = col_width - 2`. Verify via
-    `python3 tests/test_directory_navigation.py --for`.
+  - *Resolution*: Updated `ports/fortran/src/se_ui_browser.f90` to eliminate
+    the extraneous blank row between the bottom double rule and grid row 1,
+    dynamically calculate `numCols`, `colWidth`, and `leftPad` across all 4
+    geometry brackets per §14.2, write exact left padding via spaces rather
+    than cursor jumps, and truncate displayed filenames to `colWidth - 2`. In
+    `ports/fortran/src/se_ui_modal.f90`, removed escape sequence injection
+    between typed digits in `modalPromptGotoLine`. Validated via
+    `tests/test_directory_navigation.py --for` and
+    `tests/test_linux_native.py --for`.
 
 ### 2.14 Profile 14: Linux Native Perl Profile (`ports/perl/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi

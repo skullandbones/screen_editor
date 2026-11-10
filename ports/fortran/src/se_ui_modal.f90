@@ -405,16 +405,13 @@ contains
       else if (k == keyBs .or. k == keyBsAlt .or. k == 8 .or. k == 127) then
         if (bufLen > 0) then
           bufLen = bufLen - 1
-          call halConsoleLocate(top + 4, fieldCol + bufLen)
-          call halConsolePutc(' ')
-          call halConsoleLocate(top + 4, fieldCol + bufLen)
+          call halConsolePuts(achar(8) // " " // achar(8))
           call halConsoleFlush()
         end if
       else if (k >= iachar('0') .and. k <= iachar('9')) then
         if (bufLen < maxDigits) then
           bufLen = bufLen + 1
           buf(bufLen:bufLen) = achar(k)
-          call halConsoleLocate(top + 4, fieldCol + bufLen - 1)
           call halConsolePutc(achar(k))
           call halConsoleFlush()
         end if
