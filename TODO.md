@@ -7493,6 +7493,22 @@ have been resolved and archived.
     `case (keyTab)`, and `case default` in `ports/fortran/src/se_editor.f90`
     to invoke `renderAllLines()` when block selection is toggled or cancelled.
 
+- [x] **Bug 2.13.3**: Redundant Redraw on No-Op Block Operations and Exclusive
+  End-Row Metric
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 9.2 (Hybrid Block Selection
+    Model).
+  - *Issue*: `doCopyBlock()` and `doCutBlock()` executed `renderAllLines()`
+    unconditionally even when no block was active or when the cursor was inside
+    the block (no-op operations). Additionally, `renderStatusBar()` in
+    `se_ui_render.f90` computed multi-line block height as `(er - sr) + 1`
+    unconditionally, failing to recognize that when `ec == 0`, the end row
+    is exclusive and contributes 0 characters (`Block: 1 line`).
+  - *Resolution*: Converted `doCopyBlock()`, `doMoveBlock()`, and
+    `doCutBlock()` to functions returning logical success, calling
+    `renderAllLines()` in `se_editor.f90` only on actual modification.
+    Corrected line count calculation in `renderStatusBar()` to account for
+    exclusive `ec == 0` boundaries (`lines = er - sr; if (ec > 0)...`).
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization

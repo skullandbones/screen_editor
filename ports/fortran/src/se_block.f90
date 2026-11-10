@@ -178,7 +178,9 @@ contains
     end do
   end subroutine extractBlockToClipboard
 
-  subroutine doCopyBlock()
+  function doCopyBlock() result(didCopy)
+    logical :: didCopy
+    didCopy = .false.
     if (blockMode == blockModeOff) return
     if (blockMode == blockModeSelecting) then
       call solidifyBlock()
@@ -190,7 +192,8 @@ contains
     call doPasteBlock()
     call packLine(curRow)
     targetVisCol = calcVisualCol()
-  end subroutine doCopyBlock
+    didCopy = .true.
+  end function doCopyBlock
 
   subroutine doDeleteBlock()
     integer :: sr, sc, er, ec, r, delCount, i, keepLen
@@ -248,9 +251,11 @@ contains
     call cancelBlock()
   end subroutine doDeleteBlock
 
-  subroutine doMoveBlock()
+  function doMoveBlock() result(didMove)
+    logical :: didMove
     integer :: origCr, origCc, targetRow, targetCol, sr, sc, er, ec
     integer :: newSr, newSc, endR, endC, tot
+    didMove = .false.
 
     if (blockMode == blockModeOff) return
     if (blockMode == blockModeSelecting) then
@@ -305,11 +310,13 @@ contains
     endC = curCol
     call setBlockBounds(blockModeSolidified, newSr, newSc, endR, endC)
     targetVisCol = calcVisualCol()
-  end subroutine doMoveBlock
+    didMove = .true.
+  end function doMoveBlock
 
-  subroutine doCutBlock()
-    call doMoveBlock()
-  end subroutine doCutBlock
+  function doCutBlock() result(didCut)
+    logical :: didCut
+    didCut = doMoveBlock()
+  end function doCutBlock
 
   subroutine doPasteBlock()
     integer :: i, l

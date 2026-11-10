@@ -743,12 +743,14 @@ contains
       if (key == keyEnter) exit
 
       if (key == keyCtrlC .or. key == ichar('C')) then
-        call doCopyBlock()
+        if (doCopyBlock()) then
+        end if
         exit
       end if
 
       if (key == keyCtrlX .or. key == ichar('X') .or. key == ichar('M')) then
-        call doCutBlock()
+        if (doCutBlock()) then
+        end if
         exit
       end if
 
@@ -1045,6 +1047,7 @@ contains
     case (keyDel, keyCtrlD)
       if (blockMode /= blockModeOff) then
         call doDeleteBlock()
+        call renderAllLines()
       else
         call doDelete()
       end if
@@ -1063,11 +1066,9 @@ contains
       call renderAllLines()
 
     case (keyCtrlC)
-      call doCopyBlock()
-      call renderAllLines()
+      if (doCopyBlock()) call renderAllLines()
     case (keyCtrlX)
-      call doCutBlock()
-      call renderAllLines()
+      if (doCutBlock()) call renderAllLines()
     case (keyCtrlY)
       call beautifyBuffer()
     case (keyCtrlZ)

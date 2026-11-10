@@ -240,7 +240,12 @@ contains
           write(field4, '("Sel: ", I0, " chars")') chars
         end if
       else
-        lines = (er - sr) + 1
+        lines = er - sr
+        if (ec > 0) then
+          lines = lines + 1
+        else if (lines == 0) then
+          lines = 1
+        end if
         if (lines == 1) then
           field4 = "Sel: 1 line"
         else
@@ -263,7 +268,12 @@ contains
           write(field4, '("Block: ", I0, " chars")') chars
         end if
       else
-        lines = (er - sr) + 1
+        lines = er - sr
+        if (ec > 0) then
+          lines = lines + 1
+        else if (lines == 0) then
+          lines = 1
+        end if
         if (lines == 1) then
           field4 = "Block: 1 line"
         else if (lines >= 100) then
