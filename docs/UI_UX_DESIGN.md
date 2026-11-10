@@ -2184,6 +2184,30 @@ or display notifications.
      All terminal implementations (CP/M BIOS, Linux POSIX stdin, Next)
      must discretely tokenize multi-byte escape sequences (e.g. `\x1b[A`,
      `\x1b[B`, `\x1b[C`, `\x1b[D`, `\x1b[1~`..`\x1b[6~`, `\x1bOA`..`\x1bOF`).
+   - Standalone ESC Disambiguation & Peeking Timeout:
+     In VT100/ANSI terminals, both a standalone press of the `ESC` key
+     (`0x1B`) and multi-byte escape sequences share the identical initial byte
+     `0x1B` (`27`). To distinguish between a user pressing standalone `ESC`
+     (e.g. to exit the editor mode and return to the Splash screen, cancel a
+     modal dialog, or unmark an active text block) and the start of an ANSI
+     sequence (such as `\x1b[A` for Up Arrow or `\x1b[5~` for Page Up), input
+     decoders must employ a non-blocking or timed peeking poll:
+     1. When `0x1B` is dequeued from the console input stream, the decoder must
+        immediately initiate a short timed read/poll on the input descriptor
+        with a timeout window of 25–50 ms (e.g. `poll(&pfd, 1, 30)` in POSIX).
+     2. If no subsequent byte arrives before the timeout expires (timed read
+        returns timeout / -1), the event is unambiguously resolved as a
+        standalone `ESC` keypress (`KEY_ESC`), promptly triggering the
+        associated UI action (Splash screen return, dialog dismissal, or block
+        cancellation).
+     3. If a trailing byte arrives within the timeout window:
+        - If the byte is `[` (CSI) or `O` (SS3), sequence decoding proceeds
+          immediately without delay to parse the sequence body.
+        - If the byte is an unrecognized modifier, the decoder either ungets
+          the byte or resolves the sequence per the terminal standard.
+     4. This timed disambiguation algorithm guarantees crisp response when the
+        user presses `ESC` while eliminating accidental triggers when cursor
+        navigation or editing keys are pressed in rapid succession.
    - Anti-Leakage Invariant:
      When an escape sequence begins with `ESC` followed by `[` or `O`, the
      input decoder must wait with sufficient timeout to assemble the entire
