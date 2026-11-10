@@ -66,6 +66,10 @@ module se_constants
   integer, parameter :: keyPgDn = 135
   integer, parameter :: keyDel = 136
   integer, parameter :: keyIns = 137
+  integer, parameter :: keyShiftUp = 138
+  integer, parameter :: keyShiftDown = 139
+  integer, parameter :: keyShiftLeft = 140
+  integer, parameter :: keyShiftRight = 141
 
   integer, parameter :: fmtCPM = 0
   integer, parameter :: fmtLinux = 1

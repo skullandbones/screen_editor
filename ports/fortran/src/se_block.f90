@@ -86,14 +86,18 @@ contains
     call normalizeBlockBounds()
   end subroutine cancelBlock
 
+  subroutine startNewBlockAtCursor()
+    blockMode = blockModeSelecting
+    blockStartRow = curRow
+    blockStartCol = curCol
+    blockEndRow = curRow
+    blockEndCol = curCol
+    call normalizeBlockBounds()
+  end subroutine startNewBlockAtCursor
+
   subroutine toggleBlockMode()
     if (blockMode == blockModeOff) then
-      blockMode = blockModeSelecting
-      blockStartRow = curRow
-      blockStartCol = curCol
-      blockEndRow = curRow
-      blockEndCol = curCol
-      call normalizeBlockBounds()
+      call startNewBlockAtCursor()
     else
       call cancelBlock()
     end if

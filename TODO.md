@@ -7523,6 +7523,19 @@ have been resolved and archived.
     `AnchorCol + 1`). Updated `solidifyBlock()` to freeze normalized bounds
     into `blockStart*` and `blockEnd*`.
 
+- [x] **Bug 2.13.5**: Shift + Arrow Block Selection Initiation Missing
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 9.1 (Shift + Arrow Keys).
+  - *Issue*: In `se_hal.f90`, CSI arrow escape sequences containing modifier 2
+    or prefix 2 (`\x1b[1;2A`..`\x1b[1;2D`, `\x1b[a`..`\x1b[d`) were decoded
+    as plain unshifted arrow keys. Consequently, pressing Shift+Right or
+    Shift+Down did not initiate a fresh dynamic block selection anchored at the
+    cursor, failing Step 39.
+  - *Resolution*: Added `keyShiftUp`, `keyShiftDown`, `keyShiftLeft`,
+    `keyShiftRight` in `se_constants.f90`. Updated CSI sequence decoding in
+    `se_hal.f90` to map modifier 2 / prefix 2 and lowercase `a`..`d` to
+    `keyShift*`. In `se_editor.f90`, routed `keyShift*` to
+    `startNewBlockAtCursor()` followed by directional cursor movement.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization

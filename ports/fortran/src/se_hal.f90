@@ -323,6 +323,14 @@ contains
         k = keyRight
       case (iachar('D'))
         k = keyLeft
+      case (iachar('a'))
+        k = keyShiftUp
+      case (iachar('b'))
+        k = keyShiftDown
+      case (iachar('c'))
+        k = keyShiftRight
+      case (iachar('d'))
+        k = keyShiftLeft
       case (iachar('H'))
         k = keyHome
       case (iachar('F'))
@@ -394,14 +402,30 @@ contains
             case default
               k = 0
             end select
-          case (iachar('A'))
-            k = keyUp
-          case (iachar('B'))
-            k = keyDown
-          case (iachar('C'))
-            k = keyRight
-          case (iachar('D'))
-            k = keyLeft
+          case (iachar('A'), iachar('a'))
+            if (modifier == 2 .or. prefix == 2) then
+              k = keyShiftUp
+            else
+              k = keyUp
+            end if
+          case (iachar('B'), iachar('b'))
+            if (modifier == 2 .or. prefix == 2) then
+              k = keyShiftDown
+            else
+              k = keyDown
+            end if
+          case (iachar('C'), iachar('c'))
+            if (modifier == 2 .or. prefix == 2) then
+              k = keyShiftRight
+            else
+              k = keyRight
+            end if
+          case (iachar('D'), iachar('d'))
+            if (modifier == 2 .or. prefix == 2) then
+              k = keyShiftLeft
+            else
+              k = keyLeft
+            end if
           case (iachar('H'))
             if (modifier == 5) then
               k = keyCtrlT
@@ -439,6 +463,14 @@ contains
         k = keyRight
       case (iachar('D'))
         k = keyLeft
+      case (iachar('a'))
+        k = keyShiftUp
+      case (iachar('b'))
+        k = keyShiftDown
+      case (iachar('c'))
+        k = keyShiftRight
+      case (iachar('d'))
+        k = keyShiftLeft
       case (iachar('H'))
         k = keyHome
       case (iachar('F'))
