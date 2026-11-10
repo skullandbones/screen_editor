@@ -294,6 +294,7 @@ contains
     integer :: pageStart, pageFilesCount, actualGridRows, fileAreaRows
     integer :: promptRows, bodyRows, availR, boxCol, boxWidth
     integer :: k, i, gr, gc, idx, prevSel, promptRow, inputPos, inputLen
+    integer :: prevSplash
     logical :: focusGrid, needFullRender, isSave, fileExists
     character(len=256) :: doubleRule, singleRule, titleStr, promptTxt
     character(len=maxFilenameLen) :: inputBuf
@@ -313,6 +314,8 @@ contains
     focusGrid = .false.
     needFullRender = .true.
     isSave = (bMode == browserModeSave .or. bMode == browserModeSaveBlock)
+    prevSplash = getIsSplashScreen()
+    call setIsSplashScreen(1)
 
     do
       call halConsoleGetSize(activeRows, activeCols)
@@ -529,6 +532,7 @@ contains
       k = halKeyboardWaitKey()
       if (k == 0) cycle
       if (k == keyEsc) then
+        call setIsSplashScreen(prevSplash)
         chosenFile = ""
         return
       end if
@@ -693,6 +697,7 @@ contains
                 cycle
               end if
             end if
+            call setIsSplashScreen(prevSplash)
             return
           end if
         end if
@@ -735,6 +740,7 @@ contains
                   cycle
                 end if
               end if
+              call setIsSplashScreen(prevSplash)
               return
             end if
           end if

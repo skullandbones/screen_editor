@@ -7451,6 +7451,34 @@ have been resolved and archived.
       screen clear escape sequence is flushed to stdout before disabling raw
       terminal mode. Validated via `tests/test_shell_terminal_restore.py --go`.
 
+### 2.13 Profile 13: Linux Native Fortran Profile (`ports/fortran/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
+  (`arm-linux` / `aarch64-linux`).
+- **Core Technology**: Fortran 2008 / 2018 (`gfortran`) implementation
+  (`ports/fortran/src/`), POSIX C interop (`iso_c_binding`) for terminal raw
+  mode and directory operations, dynamic document line arrays, ANSI VT100 /
+  WordStar keybindings, `SE.CFG` parser/serializer.
+- **Build Target**: `make se-for` (produces binary `se-for`, verified via
+  `make test-for` and `python3 tests/test_linux_native.py --for`).
+- **Status**: Active / In Progress.
+
+#### 75-Step Regression Suite Non-Conformities (se-for Profile)
+
+- [x] **Bug 2.13.1**: Directory Browser Status Bar Displays Editor Mode Key
+  Hint (`^K: Editor keys`)
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3 (Status Bar Fields) and
+    Section 7.5 (Non-Editor Workspaces Status Bar Suppression).
+  - *Issue*: In `runBrowserDialog()`, `renderStatusBar()` was called with
+    `isSplashScreen == 0`, causing Field 4 to render `^K: Editor keys` instead
+    of 17 blanks. When cancelling or leaving the browser dialog with ESC,
+    the lingering `^K: Editor keys` status text matched premature PTY read
+    assertions in headless tests (e.g., Step 29).
+  - *Resolution*: In `ports/fortran/src/se_ui_browser.f90`, saved
+    `prevSplash = getIsSplashScreen()` and set `call setIsSplashScreen(1)`
+    on entry to `runBrowserDialog()`, restoring `prevSplash` before returning
+    on ESC or file selection. Field 4 remains cleanly blanked during browser
+    dialog displays.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization
