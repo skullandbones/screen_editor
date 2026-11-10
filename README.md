@@ -49,6 +49,8 @@ following tools:
   profile (`se-lisp`).
 * **Perl 5 (`perl`)**: Perl 5 interpreter (version 5.20+ or 5.38+) used to run
   and validate the native Linux Perl profile (`se-pl`).
+* **GNU Fortran (`gfortran`)**: Modern Fortran (Fortran 2008/2018) compiler
+  used to build the native Linux Fortran profile (`se-for`).
 * **RomWBW Tools & `cpmtools`**: Host Linux tools (`cpmcp`, `cpmrm`, and
   `diskdefs`) used to create and manipulate CP/M disk images (`hd1k_combo.img`).
 
@@ -182,6 +184,7 @@ make se-a68            # Linux native Algol-68 profile (se-a68)
 make se-go             # Linux native Go profile (se-go)
 make se-lisp           # Linux native Common Lisp profile (se-lisp)
 make se-pl             # Linux native Perl profile (se-pl)
+make se-for            # Linux native Fortran profile (se-for)
 
 # 4. Build plugins only (ROT13, WORDCNT, BEAUTIFY, FATFS, etc.):
 make plugins
@@ -510,6 +513,7 @@ the expected golden row versus the actual candidate row.
 | `--pascal` | Target native Linux Free Pascal profile (`se-pas`). |
 | `--ada` | Target native Linux GNAT Ada profile (`se-ada`). |
 | `--a68` | Target native Linux Algol 68 profile (`se-a68`). |
+| `--fortran` | Target native Linux Fortran profile (`se-for`). |
 | `--output <file>` | Append all 17 formatted ASCII screen captures to file. |
 | `--record <file>` | Record a new golden reference baseline file. |
 | `--compare <file>` | Compare tour steps against golden reference file. |
@@ -522,9 +526,9 @@ expected cross-profile divergencies while strictly enforcing spatial framing,
 prompts, borders, and UI/UX invariants:
 
 * **Status Bar Platform Tags**: The normalizer tolerates platform tags (`CP/M`,
-  `Linux`, `Python`, `FreePascal`, `Ada`, `Algol68`) and dynamic free memory
-  readouts on Row 24 while strictly validating status bar geometry, line/col
-  counters, and active filename indicators.
+  `Linux`, `Python`, `FreePascal`, `Ada`, `Algol68`, `Fortran`) and dynamic
+  free memory readouts on Row 24 while strictly validating status bar
+  geometry, line/col counters, and active filename indicators.
 * **About Screen Metadata**: Permitted variations in platform architecture
   strings, compiler IDs, and release dates are accommodated while validating
   modal borders, key action legends, and banner placement.
@@ -1358,6 +1362,97 @@ python3 tests/test_linux_native.py --pl
 
 ---
 
+## Native Linux Fortran Profile (`se-for`)
+
+`se-for` is the native Linux port of SE (Screen Editor) implemented in modern
+Fortran (Fortran 2008/2018), strictly conforming to the canonical user
+experience and visual design specified in
+[`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+### 1. Fortran Toolchain Installation
+
+Building and running `se-for` requires GNU Fortran (`gfortran`) version 9 or
+later (11+ recommended), supporting modern Fortran standard features and the
+`ISO_C_BINDING` module for POSIX system call interoperability.
+
+#### Package Manager Installation
+
+Install GNU Fortran on host Linux distributions:
+
+* **Ubuntu / Debian / Linux Mint**:
+  ```bash
+  sudo apt update
+  sudo apt install -y gfortran
+  ```
+
+* **Fedora / RHEL / CentOS**:
+  ```bash
+  sudo dnf install -y gcc-gfortran
+  ```
+
+* **Arch Linux / Manjaro**:
+  ```bash
+  sudo pacman -S --needed gcc-fortran
+  ```
+
+* **Verify Installation**:
+  ```bash
+  gfortran --version
+  ```
+
+### 2. Building `se-for`
+
+From the repository root:
+
+```bash
+# Compile se-for using the detected or system GFortran compiler:
+make se-for
+
+# Or explicitly pass the path to the GFortran compiler binary:
+make se-for GFORTRAN=/path/to/gfortran
+
+# Clean build artifacts:
+make clean
+```
+
+The resulting executable `se-for` is placed in the project root directory.
+Compiled module interfaces (`*.mod`) and object files (`*.o`) are placed in
+`ports/fortran/build/`.
+
+### 3. Running `se-for`
+
+`se-for` can be launched directly from the Linux terminal:
+
+```bash
+# Launch interactive editor with an empty scratchpad:
+./se-for
+
+# Open a specific file at Line 1:
+./se-for filename.txt
+
+# Open a file and jump directly to Line 42:
+./se-for filename.txt:42
+
+# Display command-line usage and options:
+./se-for --help
+```
+
+### 4. Running the Fortran Test Suite
+
+The native Linux test harness validates `se-for` across headless PTY sessions:
+
+```bash
+# Run Fortran test suite via make:
+make test-for
+
+# Or execute individual test harnesses directly:
+python3 tests/test_editor_headless.py --fortran
+python3 tests/test_shell_terminal_restore.py --fortran
+python3 tests/test_directory_navigation.py --fortran
+```
+
+---
+
 ## Project Structure
 
 ```
@@ -1374,6 +1469,7 @@ screen_editor/
 ├── se-go                   # Linux native Go binary
 ├── se-lisp                 # Linux native Common Lisp binary
 ├── se-pl                   # Linux native Perl launcher / binary
+├── se-for                  # Linux native Fortran binary
 ├── src/
 │   └── se.asm              # 100% Z80 assembly editor implementation
 ├── ports/                  # Native multi-language platform ports
@@ -1381,6 +1477,9 @@ screen_editor/
 │   │   ├── build/          # Build and validation directory
 │   │   └── src/            # Algol 68 source files (se_a68.a68, etc.)
 │   ├── ada/                # Linux native Ada 2012 profile (se-ada)
+│   ├── fortran/            # Fortran native Linux profile (se-for)
+│   │   ├── build/          # Compiled module (.mod) and object (.o) outputs
+│   │   └── src/            # Fortran source modules (se_editor.f90, etc.)
 │   ├── go/                 # Go native Linux profile (se-go)
 │   ├── lisp/               # Common Lisp native Linux profile (se-lisp)
 │   │   ├── build.lisp      # SBCL standalone image compilation script
