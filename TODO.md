@@ -3603,9 +3603,9 @@ have been resolved and archived.
   `termios` / `tty` raw terminal driver, object-based line buffer paging,
   `SE.CFG` reader/writer, modular Python plugins.
 - **Build Target**: `make se-py` (verified via `make test-py`).
-- **Status**: Complete / 0 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
-  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.98 Resolved; Bugs 2.7.45,
-  2.7.64, 2.7.72, 2.7.88, 2.7.90, 2.7.91 Rejected).
+- **Status**: Active / 1 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
+  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.100 Resolved, 1 Open;
+  Bugs 2.7.45, 2.7.64, 2.7.72, 2.7.88, 2.7.90, 2.7.91 Rejected).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.7.1: Unreachable File Save (Ctrl+S) Due to Dispatch Collision**:
     - *Symptom*: Pressing `Ctrl+S` moves cursor left instead of saving file.
@@ -5083,6 +5083,23 @@ have been resolved and archived.
       `_refresh_editor_screen()`, and refreshed screen upon match. Validated
       via `ports/python/tests/test_editor.py` (67/67 passing) and
       `tests/test_editor_headless.py --python` Steps 47–49 passing 100%.
+
+  - [ ] **Bug 2.7.101: Directory Browser 2-Space Left Padding Misalignment
+    in Expanded Geometries**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1, 14.2, 15.3.2;
+      `ports/python/se/ui.py:434`.
+    - *Issue*: In `render_browser_screen()` (`ports/python/se/ui.py`), each
+      rendered directory grid row is constructed by prefixing with
+      `pad_str + "  "`. This injects 2 extra spaces on top of the calculated
+      `left_pad` margin, shifting all directory grid columns 2 positions to
+      the right and causing column alignment checks to fail.
+    - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
+      --python`: `Column 2 violates 2-space inter-column separation:
+      '  a_very_long_te'`.
+    - *Remediation Plan*: Remove the extraneous `"  "` prefix from the row
+      assembly expression in `ports/python/se/ui.py:434` so the row starts
+      strictly with `pad_str` (`~` followed by `left_pad` spaces). Verify
+      with `python3 tests/test_directory_navigation.py --python`.
 
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,
@@ -6621,7 +6638,7 @@ have been resolved and archived.
   ANSI VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-pas` (produces `se-pas`, verified via
   `make test-pascal` and `python3 tests/test_linux_native.py --pascal`).
-- **Status**: All Identified Defects Resolved (Bugs 2.9.1–2.9.10 Resolved).
+- **Status**: Active / 1 Open (Bugs 2.9.1–2.9.10 Resolved, 1 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.9.1: Find Text Modal Layout, Missing Case Toggle & Block Fill**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1534-1565`),
@@ -6785,6 +6802,22 @@ have been resolved and archived.
       `ports/pascal/src/SeUiRender.pas` so row 12 aligns with canonical
       silver reference indentation. Validated via `test_screen_tour.py`.
 
+  - [ ] **Bug 2.9.11: Directory Browser Extraneous 2-Space Left Padding
+    Misalignment in Expanded Geometries**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1, 14.2, 15.3.2;
+      `ports/pascal/src/SeUiBrowser.pas:466`.
+    - *Issue*: In `RenderBrowserGrid()` (`ports/pascal/src/SeUiBrowser.pas`),
+      `HalConsolePuts('  ')` is executed immediately following `padStr`,
+      introducing 2 extraneous leading spaces before the first grid column.
+      This shifts all columns rightward, violating the canonical left padding
+      rule `left_pad = max(2, (rule_width - grid_w) // 2)`.
+    - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
+      --pascal`: `Column 2 violates 2-space inter-column separation:
+      '  a_very_long_te'`.
+    - *Remediation Plan*: Remove `HalConsolePuts('  ')` after emitting `padStr`
+      in `ports/pascal/src/SeUiBrowser.pas:466`. Verify with
+      `python3 tests/test_directory_navigation.py --pascal`.
+
 ### 2.10 Profile 10: Linux Native Ada Profile (`ports/ada/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -6793,7 +6826,7 @@ have been resolved and archived.
   VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-ada` (produces `se-ada`, verified via
   `make test-ada` and `python3 tests/test_linux_native.py --ada`).
-- **Status**: Complete / 0 Open (All 6 Defects Resolved).
+- **Status**: Active / 1 Open (Bugs 2.10.1–2.10.6 Resolved, 1 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.10.1: Missing --ada Flag in 75-Step Headless Harness [FIXED]**:
     - *Reference*: `tests/test_editor_headless.py`.
@@ -6904,6 +6937,24 @@ have been resolved and archived.
       `se_ui_render.adb` to `type [^P] for context plugin menu` matching the
       canonical silver baseline. Validated via `test_screen_tour.py --ada`.
 
+  - [ ] **Bug 2.10.7: Directory Browser Hardcoded 5-Column Grid Fails
+    Expanded & Native Geometries**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1, 14.2, 15.3.2;
+      `ports/ada/src/se_ui_browser.adb`.
+    - *Issue*: The Tier 1 directory browser in `se_ui_browser.adb` hardcodes
+      5 columns (`GRID_COLS : constant := 5`) and a 14-character column width
+      (`GRID_CELL_W : constant := 14`) regardless of active screen geometry.
+      When running under 120x40 (`SCREEN=120X40`) or wide/ultra-wide native
+      geometries, it fails to dynamically scale column count (expected 7
+      columns for 120-159 columns, 8 columns for >=160 columns) and cell
+      width, leaving columns 6 and 7 empty on row 1.
+    - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
+      --ada`: `Column 1/7 empty on row 1 at cols 4..20`.
+    - *Remediation Plan*: Update `se_ui_browser.adb` to compute `rule_width`,
+      `num_cols`, `col_width`, and `left_pad` dynamically per §14.2, sizing
+      entries to `max_text = col_width - 2` with >= 2 spaces padding. Verify
+      via `python3 tests/test_directory_navigation.py --ada`.
+
 ### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -6913,8 +6964,7 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.17 Resolved;
-  0 Open).
+- **Status**: Active / 1 Open (Bugs 2.11.1–2.11.17 Resolved, 1 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -7296,6 +7346,25 @@ have been resolved and archived.
       silver reference indentation at column 19. Verified via
       `tests/test_screen_tour.py --a68 --silver` (Step 2 passing).
 
+  - [ ] **Bug 2.11.18: Directory Browser Hardcoded 5 Columns and 0-Space
+    Inter-Column Separation in Expanded Geometries**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1, 14.2, 15.3.2;
+      `ports/a68/src/se_ui_browser.a68`.
+    - *Issue*: In `se_ui_browser.a68`, the directory browser hardcodes 5
+      columns (`grid cols = 5`) with 14-character cells (`grid cell w = 14`)
+      where filenames occupy all 14 columns with 0 separating spaces between
+      adjacent columns. When operating in 120x40 or wide native geometries,
+      it fails to dynamically allocate columns (expected 7 columns of width 16
+      in 120x40) and fails to preserve the mandatory >= 2 trailing spaces
+      per cell.
+    - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
+      --a68`: `Column 1/7 empty on row 1 at cols 4..20` and `Column 3 violates
+      2-space inter-column separation: 'a_very_long_tefile_0'`.
+    - *Remediation Plan*: Implement dynamic geometry adaptation in
+      `se_ui_browser.a68` per §14.2 (7 cols at 120x40, dynamic col_width,
+      max_text = col_width - 2 with >= 2 trailing spaces). Verify via
+      `python3 tests/test_directory_navigation.py --a68`.
+
 ### 2.12 Profile 12: Linux Native Go Profile (`ports/go/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -7657,6 +7726,78 @@ have been resolved and archived.
   - *Resolution*: Sized `coreStr` to `character(len=78)` and set `coreLen = 78`,
     ensuring `(activeCols - 78) / 2` calculates exact symmetrical margins
     (21 spaces for 120x40, 1 space for 80x24) across terminal geometries.
+
+- [ ] **Bug 2.13.14: Directory Browser Hardcoded 5 Columns, Extra Row
+  Spacing & Misaligned Left Padding in Expanded Geometries**:
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1, 14.2, 15.3.2;
+    `ports/fortran/src/se_ui_browser.f90:326-332, 424-428`.
+  - *Issue*: In `se_ui_browser.f90`, the directory browser hardcodes 5
+    columns (`numCols = 5`) and a 15-character column width (`colWidth = 15`)
+    regardless of active screen geometry. In 120x40 mode (and native dynamic
+    geometries), it fails to scale to 7 columns (or 8 columns for >= 160 cols).
+    Furthermore, it inserts an extraneous blank line at row `title_row + 2`,
+    shifting the grid down by one row and applying an incorrect hardcoded left
+    padding of 19 instead of canonical `left_pad = 3` (for 120x40).
+  - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
+    --for`: `Column 1/7 empty on row 1 at cols 4..20`.
+  - *Remediation Plan*: Update `se_ui_browser.f90` to eliminate the
+    extraneous blank row at `title_row + 2`, dynamically calculate
+    `rule_width`, `num_cols`, `col_width`, and `left_pad` per §14.2, and
+    truncate filenames to `max_text = col_width - 2`. Verify via
+    `python3 tests/test_directory_navigation.py --for`.
+
+### 2.14 Profile 14: Linux Native Perl Profile (`ports/perl/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi
+  (`aarch64`) running Perl 5.30+.
+- **Core Technology**: Perl 5 object-oriented implementation
+  (`ports/perl/lib/`), POSIX termios HAL, dynamic line array buffer,
+  WordStar / ANSI VT100 keybindings, `SE.CFG` parser/serializer.
+- **Build Target**: `make se-pl` (produces `se-pl`, verified via
+  `make test-pl` and `python3 tests/test_linux_native.py --pl`).
+- **Status**: Active / 1 Open.
+- **Active Defects & Issue Tracking**:
+  - [ ] **Bug 2.14.1: Directory Browser Allocates col_width - 1 Violating
+    2-Space Inter-Column Separation**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.2, 15.3.2;
+      `ports/perl/lib/SE/Browser.pm:302`.
+    - *Issue*: Filename truncation in the directory browser allocates
+      `col_width - 1` characters for filename text instead of canonical
+      `max_text = col_width - 2`. Consequently, long filenames only leave
+      1 trailing space, violating the strict 2-space inter-column whitespace
+      separation invariant.
+    - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
+      --pl`: `Column 2 violates 2-space inter-column separation:
+      'a_very_long_tes '`.
+    - *Remediation Plan*: Adjust filename truncation budget in
+      `ports/perl/lib/SE/Browser.pm:302` to `col_width - 2`, ensuring every
+      grid cell preserves at least 2 trailing whitespace characters. Verify
+      via `python3 tests/test_directory_navigation.py --pl`.
+
+### 2.15 Profile 15: Common Lisp Profile (`ports/lisp/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi
+  (`aarch64`) running Steel Bank Common Lisp (SBCL).
+- **Core Technology**: Common Lisp implementation (`ports/lisp/src/`),
+  SBCL POSIX / termios HAL (`sb-posix`), dynamic line buffer, WordStar /
+  ANSI VT100 keybindings, `SE.CFG` parser/serializer.
+- **Build Target**: `make se-lisp` (produces `se-lisp`, verified via
+  `make test-lisp` and `python3 tests/test_linux_native.py --lisp`).
+- **Status**: Active / 1 Open.
+- **Active Defects & Issue Tracking**:
+  - [ ] **Bug 2.15.1: Directory Browser Allocates col-width - 1 Violating
+    2-Space Inter-Column Separation**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.2, 15.3.2;
+      `ports/lisp/src/browser.lisp:124`.
+    - *Issue*: Filename truncation in the directory browser calculates
+      maximum text width as `(- col-width 1)` instead of canonical
+      `(- col-width 2)`. For long filenames, only 1 trailing space remains,
+      violating the mandatory 2-space inter-column separation invariant.
+    - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
+      --lisp`: `Column 2 violates 2-space inter-column separation:
+      'a_very_long_tes '`.
+    - *Remediation Plan*: Update filename truncation in
+      `ports/lisp/src/browser.lisp:124` to calculate `max-text` as
+      `(- col-width 2)`, ensuring all cells maintain >= 2 trailing spaces.
+      Verify via `python3 tests/test_directory_navigation.py --lisp`.
 
 ---
 
