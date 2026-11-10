@@ -355,23 +355,70 @@ contains
   function modalPromptGotoLine(outLine) result(ok)
     integer, intent(out) :: outLine
     logical :: ok
-    character(len=64) :: lineBuf
-    integer :: res, val, ios
+    integer :: activeRows, activeCols, top, left, fieldCol, k
+    integer :: val, ios, bufLen, maxDigits
+    character(len=5) :: buf
 
-    lineBuf = ""
-    res = modalPromptInput50x7("Goto Line", " Enter target line number:", &
-      "| Target:    [", "| [Enter]=Jump                  [ESC]=Cancel     |", &
-      lineBuf, 16)
-    if (res == modalResYes) then
-      read(lineBuf, *, iostat=ios) val
-      if (ios == 0 .and. val > 0) then
-        outLine = val
-        ok = .true.
-        return
-      end if
-    end if
-    outLine = 0
     ok = .false.
+    outLine = 0
+    buf = ""
+    bufLen = 0
+    maxDigits = 5
+
+    call halConsoleGetSize(activeRows, activeCols)
+    top = 1
+    if (activeRows > 7) top = ((activeRows - 7) / 2) + 1
+    left = 1
+    if (activeCols > modalBoxWidth) then
+      left = ((activeCols - modalBoxWidth) / 2) + 1
+    end if
+
+    call halConsoleSetCursorVis(0)
+    call modalDrawFrame(top, left, modalBoxWidth, 7, "Goto Line")
+    call modalDrawRowCentered(top + 3, left, modalBoxWidth, &
+      "Enter line number to jump to")
+    call modalDrawRowCentered(top + 4, left, modalBoxWidth, &
+      "Goto line: [     ]")
+    call modalDrawRowCentered(top + 5, left, modalBoxWidth, &
+      "[Enter]=Goto Line     [ESC]=Cancel")
+
+    fieldCol = left + 28
+    call halConsoleLocate(top + 4, fieldCol)
+    call halConsoleSetCursorVis(1)
+    call halConsoleFlush()
+
+    do
+      k = halKeyboardWaitKey()
+      if (k == keyEnter) then
+        call halConsoleSetCursorVis(0)
+        if (bufLen == 0) return
+        read(buf(1:bufLen), *, iostat=ios) val
+        if (ios == 0 .and. val > 0) then
+          outLine = val
+          ok = .true.
+        end if
+        return
+      else if (k == keyEsc) then
+        call halConsoleSetCursorVis(0)
+        return
+      else if (k == keyBs .or. k == keyBsAlt .or. k == 8 .or. k == 127) then
+        if (bufLen > 0) then
+          bufLen = bufLen - 1
+          call halConsoleLocate(top + 4, fieldCol + bufLen)
+          call halConsolePutc(' ')
+          call halConsoleLocate(top + 4, fieldCol + bufLen)
+          call halConsoleFlush()
+        end if
+      else if (k >= iachar('0') .and. k <= iachar('9')) then
+        if (bufLen < maxDigits) then
+          bufLen = bufLen + 1
+          buf(bufLen:bufLen) = achar(k)
+          call halConsoleLocate(top + 4, fieldCol + bufLen - 1)
+          call halConsolePutc(achar(k))
+          call halConsoleFlush()
+        end if
+      end if
+    end do
   end function modalPromptGotoLine
 
   function modalConfirmSaveChanges() result(res)

@@ -793,6 +793,7 @@ contains
     if (modalPromptGotoLine(targetLine)) then
       call editorJumpToLine(targetLine)
     end if
+    call halConsoleSetCursorVis(1)
     call renderAllLines()
   end subroutine modalGotoLine
 

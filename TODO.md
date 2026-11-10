@@ -7549,6 +7549,22 @@ have been resolved and archived.
     and `newSc`, and unpacked the active line via `unpackLine(curRow)` after
     completing block insertion.
 
+- [x] **Bug 2.13.7**: Goto Line Modal Dialog Layout and Prompt Non-Conformity
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.1 (Tier 2 Centered Modal
+    Pop-Ups); `src/core/plugin_mgr.asm:4438-4448`;
+    `src/core/ui_modal.c:497-503`.
+  - *Issue*: In `se_ui_modal.f90`, `modalPromptGotoLine()` invoked generic
+    `modalPromptInput50x7()` with prompt label `| Target:    [` and a 24-char
+    input box instead of the canonical 50x7 Goto Line dialog structure
+    (`Goto line: [     ]`, row top+3 `Enter line number to jump to`, row top+5
+    `[Enter]=Goto Line     [ESC]=Cancel`). This failed Step 42 assertion
+    `read_until(master, b"Goto line:")` and splash Goto line in Step 43.
+  - *Resolution*: Reimplemented `modalPromptGotoLine()` with canonical centered
+    50x7 frame, 5-digit bracketed entry box `Goto line: [     ]`, strict digit
+    filtering (`0`..`9`), Backspace deletion, Enter validation, and ESC cancel.
+    Added `call halConsoleSetCursorVis(1)` before redrawing editor lines on
+    modal return in `modalGotoLine()`.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization
