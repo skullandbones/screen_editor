@@ -7595,6 +7595,20 @@ have been resolved and archived.
     `renderAllLines()` after modal alert dismissals. Updated `findNextFrom()`
     wrap-around bounds checking and cursor landing to match canonical behavior.
 
+- [x] **Bug 2.13.10**: Replace Confirmation Modal Layout Non-Conformity
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (Replace Confirmation Modal
+    Dialog); `src/core/search.c:676-683`.
+  - *Issue*: In `modalReplaceConfirm()` (`se_ui_modal.f90`), the modal title was
+    `Replace Match` instead of canonical `Replace Confirmation`, row top+3
+    contained prompt text without `Pattern matched`, and row top+5 omitted the
+    `[R]everse` option (`[Y]es   [N]o   [A]ll   [ESC]=Cancel`). Step 47
+    assertions failed awaiting `Replace Confirmation` and `[R]everse`.
+  - *Resolution*: Updated `modalReplaceConfirm()` in `se_ui_modal.f90` to render
+    canonical 50x7 frame `Replace Confirmation`, row top+3 `Pattern matched`,
+    row top+4 `Replace this occurrence?`, and row top+5 action footer
+    `[Y]es  [N]o  [A]ll  [R]everse   [ESC]=Cancel`. Positioned hardware cursor
+    at col left+36 on row top+4, and supported `r`/`R`/`p`/`P` for reverse.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization

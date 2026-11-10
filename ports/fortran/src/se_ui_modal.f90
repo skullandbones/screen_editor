@@ -457,11 +457,14 @@ contains
     end if
 
     call halConsoleSetCursorVis(0)
-    call modalDrawFrame(top, left, modalBoxWidth, 7, "Replace Match")
-    call modalDrawRowCentered(top + 3, left, modalBoxWidth, &
+    call modalDrawFrame(top, left, modalBoxWidth, 7, "Replace Confirmation")
+    call modalDrawRowCentered(top + 3, left, modalBoxWidth, "Pattern matched")
+    call modalDrawRowCentered(top + 4, left, modalBoxWidth, &
       "Replace this occurrence?")
     call modalDrawRowCentered(top + 5, left, modalBoxWidth, &
-      "[Y]es   [N]o   [A]ll   [ESC]=Cancel")
+      "[Y]es  [N]o  [A]ll  [R]everse   [ESC]=Cancel")
+    call halConsoleLocate(top + 4, left + 36)
+    call halConsoleSetCursorVis(1)
     call halConsoleFlush()
 
     do
@@ -476,7 +479,7 @@ contains
       case (iachar('a'), iachar('A'))
         res = modalResAll
         exit
-      case (iachar('r'), iachar('R'))
+      case (iachar('r'), iachar('R'), iachar('p'), iachar('P'))
         res = modalResRev
         exit
       case (keyEsc, iachar('q'), iachar('Q'))
