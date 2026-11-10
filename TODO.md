@@ -7536,6 +7536,19 @@ have been resolved and archived.
     `keyShift*`. In `se_editor.f90`, routed `keyShift*` to
     `startNewBlockAtCursor()` followed by directional cursor movement.
 
+- [x] **Bug 2.13.6**: Block Move Leaves Cursor at End Rather than
+  Insertion Start
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 9.2 (Hybrid Block Selection
+    Model); `src/core/block.asm:1940-1950`.
+  - *Issue*: In `doMoveBlock()` (`se_block.f90`), after pasting the moved block
+    content, the cursor was left at the end of the pasted text (`endR, endC`).
+    Canonical SE positions the cursor at the start of the moved block
+    (`newSr, newSc`). In Step 40 forward block move, the cursor was positioned
+    at Col 8 instead of Col 5.
+  - *Resolution*: In `doMoveBlock()`, updated cursor row and column to `newSr`
+    and `newSc`, and unpacked the active line via `unpackLine(curRow)` after
+    completing block insertion.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization

@@ -215,6 +215,7 @@ contains
     if (blockMode == blockModeSelecting) then
       call solidifyBlock()
       if (blockMode == blockModeOff) return
+      didCopy = .true.
     end if
     if (isCursorInBlock()) return
 
@@ -291,6 +292,7 @@ contains
     if (blockMode == blockModeSelecting) then
       call solidifyBlock()
       if (blockMode == blockModeOff) return
+      didMove = .true.
     end if
     if (isCursorInBlock()) return
 
@@ -339,6 +341,10 @@ contains
     endR = curRow
     endC = curCol
     call setBlockBounds(blockModeSolidified, newSr, newSc, endR, endC)
+
+    curRow = newSr
+    curCol = newSc
+    call unpackLine(curRow)
     targetVisCol = calcVisualCol()
     didMove = .true.
   end function doMoveBlock
