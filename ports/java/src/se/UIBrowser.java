@@ -217,10 +217,22 @@ public final class UIBrowser {
             int ruleWidth = (activeCols > 2) ? activeCols - 2 : 78;
             if (ruleWidth < 78) ruleWidth = 78;
 
-            int numCols = 4;
-            int colWidth = (ruleWidth - 2) / numCols;
+            int numCols = 5;
+            int colWidth = 15;
+            if (activeCols >= 160) {
+                numCols = Math.max(5, Math.min(10, (ruleWidth - 2) / 20));
+                colWidth = (ruleWidth - 2) / numCols;
+            } else if (activeCols >= 120) {
+                numCols = 7;
+                colWidth = Math.max(16, (ruleWidth - 2) / 7);
+            } else if (activeCols >= 100) {
+                numCols = 5;
+                colWidth = (ruleWidth - 2) / 5;
+            }
+
             int gridW = numCols * colWidth;
-            int leftPad = Math.max(2, (ruleWidth - gridW) / 2);
+            int leftPad = (ruleWidth > gridW) ?
+                          Math.max(2, (ruleWidth - gridW) / 2) : 2;
 
             int maxRows = (activeRows > 26) ? (activeRows - 12) : 12;
             int gridRows = (activeRows >= 40 && maxRows < 28) ? 28 : maxRows;
@@ -311,22 +323,34 @@ public final class UIBrowser {
                         int itemIdx = pageStart + gr * numCols + gc;
                         if (itemIdx < files.size()) {
                             String fName = files.get(itemIdx);
+                            int maxText = (colWidth > 2) ? colWidth - 2 : 1;
+                            String truncFn;
+                            if (fName.length() > maxText) {
+                                if (fName.endsWith("/")) {
+                                    truncFn = fName.substring(
+                                        0, maxText - 1) + "/";
+                                } else {
+                                    truncFn = fName.substring(0, maxText);
+                                }
+                            } else {
+                                truncFn = fName;
+                            }
                             boolean isSelected = focusGrid &&
                                                  (itemIdx == gridSel);
                             if (isSelected) {
                                 HAL.consoleSetAttr(Constants.ATTR_INVERSE);
                             }
-                            String disp = fName;
-                            if (disp.length() > colWidth - 2) {
-                                disp = disp.substring(0, colWidth - 2);
-                            }
-                            HAL.consolePuts(disp);
-                            for (int s = disp.length(); s < colWidth; ++s) {
-                                HAL.consolePutc(' ');
+                            HAL.consolePuts(truncFn);
+                            if (truncFn.length() < maxText) {
+                                int diff = maxText - truncFn.length();
+                                for (int p = 0; p < diff; ++p) {
+                                    HAL.consolePutc(' ');
+                                }
                             }
                             if (isSelected) {
                                 HAL.consoleSetAttr(Constants.ATTR_NORMAL);
                             }
+                            HAL.consolePuts("  ");
                         }
                     }
                     HAL.consoleClearEol();

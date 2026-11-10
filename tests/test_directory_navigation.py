@@ -734,8 +734,7 @@ def main():
         "Profile 17 (se-java)": {
             "bin": os.path.join(PROJECT_DIR, "se-java"),
             "env": None,
-            "flag": "--java",
-            "alias": "--se-java",
+            "flags": ["--java", "--se-java"],
         },
     }
 
