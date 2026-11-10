@@ -7479,6 +7479,20 @@ have been resolved and archived.
     on ESC or file selection. Field 4 remains cleanly blanked during browser
     dialog displays.
 
+- [x] **Bug 2.13.2**: Screen Not Re-rendered Upon Toggling or Cancelling Block
+  Selection
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 9.1 (Visual Highlighting) and
+    Section 9.2 (Hybrid Block Selection Model).
+  - *Issue*: In `se_editor.f90`, `case (keyCtrlB)` only called
+    `renderStatusBar()` and `locateCursor()` instead of `renderAllLines()`.
+    Consequently, toggling block selection did not re-render document lines
+    to reflect visual selection highlights or clear old highlights when
+    cancelling via Ctrl+B, ESC, Backspace, or typing. This caused Step 34
+    to fail as document lines were missing from the PTY stream.
+  - *Resolution*: Updated `case (keyCtrlB)`, `case (keyEsc)`, `case (keyBs)`,
+    `case (keyTab)`, and `case default` in `ports/fortran/src/se_editor.f90`
+    to invoke `renderAllLines()` when block selection is toggled or cancelled.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization

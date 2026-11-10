@@ -1036,6 +1036,7 @@ contains
     case (keyBs, keyBsAlt)
       if (blockMode == blockModeSelecting) then
         call cancelBlock()
+        call renderAllLines()
       else
         if (blockMode == blockModeSolidified) call cancelBlock()
         call doBackspace()
@@ -1059,8 +1060,7 @@ contains
 
     case (keyCtrlB)
       call toggleBlockMode()
-      call renderStatusBar()
-      call locateCursor()
+      call renderAllLines()
 
     case (keyCtrlC)
       call doCopyBlock()
@@ -1165,6 +1165,7 @@ contains
     case (keyEsc)
       if (blockMode /= blockModeOff) then
         call cancelBlock()
+        call renderAllLines()
       else
         call showSplashScreen()
       end if
@@ -1180,8 +1181,7 @@ contains
     case (keyTab)
       if (blockMode == blockModeSelecting) then
         call cancelBlock()
-        call renderStatusBar()
-        call locateCursor()
+        call renderAllLines()
       else
         if (blockMode == blockModeSolidified) call cancelBlock()
         call insertChar(achar(9))
@@ -1191,8 +1191,7 @@ contains
       if (k >= 32 .and. k <= 126) then
         if (blockMode == blockModeSelecting) then
           call cancelBlock()
-          call renderStatusBar()
-          call locateCursor()
+          call renderAllLines()
         else
           if (blockMode == blockModeSolidified) call cancelBlock()
           call insertChar(achar(k))
