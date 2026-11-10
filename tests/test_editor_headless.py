@@ -235,6 +235,7 @@ def test_se_execution(
     use_go=False,
     use_lisp=False,
     use_perl=False,
+    use_fortran=False,
 ):
     script_dir0 = os.path.dirname(os.path.abspath(__file__))
     repo_root0 = os.path.dirname(script_dir0)
@@ -248,6 +249,7 @@ def test_se_execution(
         or use_go
         or use_lisp
         or use_perl
+        or use_fortran
     ):
         use_python_splash_targets()
         emu_bin = rom_file = img_file = ""
@@ -267,6 +269,8 @@ def test_se_execution(
             se_bin = os.path.join(repo_root0, "se-lisp")
         elif use_perl:
             se_bin = os.path.join(repo_root0, "se-pl")
+        elif use_fortran:
+            se_bin = os.path.join(repo_root0, "se-for")
         else:
             se_bin = os.path.join(repo_root0, "ports", "python", "bin", "se")
     else:
@@ -286,6 +290,7 @@ def test_se_execution(
         or use_go
         or use_lisp
         or use_perl
+        or use_fortran
     ):
         if not os.path.isfile(emu_bin):
             print(f"[-] Emulator binary not found: {emu_bin}", flush=True)
@@ -323,6 +328,7 @@ def test_se_execution(
         or use_go
         or use_lisp
         or use_perl
+        or use_fortran
     ):
         cpmrm_bin = cpmcp_bin = ""
     else:
@@ -469,6 +475,7 @@ def test_se_execution(
         or use_go
         or use_lisp
         or use_perl
+        or use_fortran
     ):
         if use_linux:
             label = "se-linux"
@@ -486,6 +493,8 @@ def test_se_execution(
             label = "se-lisp"
         elif use_perl:
             label = "se-pl"
+        elif use_fortran:
+            label = "se-for"
         else:
             label = "Python SE"
         print(f"[*] Launching {label} via CCP shim...", flush=True)
@@ -6481,6 +6490,9 @@ if __name__ == "__main__":
     use_go_arg = "--go" in sys.argv
     use_lisp_arg = "--lisp" in sys.argv or "--se-lisp" in sys.argv
     use_perl_arg = "--perl" in sys.argv or "--pl" in sys.argv
+    use_fortran_arg = (
+        "--fortran" in sys.argv or "--for" in sys.argv or "--se-for" in sys.argv
+    )
     success = test_se_execution(
         use_sec=use_sec_arg,
         use_python=use_python_arg,
@@ -6492,6 +6504,7 @@ if __name__ == "__main__":
         use_go=use_go_arg,
         use_lisp=use_lisp_arg,
         use_perl=use_perl_arg,
+        use_fortran=use_fortran_arg,
     )
     if success:
         print("[+] All automated SE.COM emulator tests PASSED.", flush=True)
