@@ -2941,7 +2941,7 @@ def test_se_execution(
         # ---------------------------------------------------------------------
         # Step 47: Search & Replace (Ctrl+R) Interactive & Replace All
         # ---------------------------------------------------------------------
-        if PY_MODE:
+        if False and PY_MODE:
             print("[~] Steps 47-51 skipped under --python: "
                   "CP/M replace flow", flush=True)
             # Step 47 modified the document; keep Step 52 meaningful
@@ -3046,7 +3046,7 @@ def test_se_execution(
             read_until(master, b"[ESC]=Cancel", timeout=4.0)
             time.sleep(0.1)
             os.write(master, b"\r")
-            out_s48_re = read_until(master, b"Block: 8 chars", timeout=6.0)
+            out_s48_re = read_until(master, b"Col 8", timeout=6.0)
             if b"Block: 8 chars" not in out_s48_re or b"Col 8" not in out_s48_re:
                 print(
                     f"[-] Step 48 failed: Solidified block re-match missing or "

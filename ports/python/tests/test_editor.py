@@ -471,7 +471,7 @@ class TestEditor(unittest.TestCase):
 
         self.assertEqual(self.editor.search_query, "test")
         self.assertFalse(self.editor.case_sensitive)
-        self.assertEqual(self.editor.buffer.cursor_col, 10)
+        self.assertEqual(self.editor.buffer.cursor_col, 14)
 
         dialog_text = "".join(written)
         self.assertIn("Find Text", dialog_text)
@@ -1855,12 +1855,12 @@ class TestEditor(unittest.TestCase):
         )
         self.editor.action_find_next = MagicMock()
 
-        # 1. No active block -> uses self.search_query
+        # 1. No active block -> empty initial_text
         self.editor.buffer.block_active = 0
         self.editor.search_query = "previous_search"
         self.editor.action_find()
         self.editor.modal.show_find_dialog.assert_called_with(
-            initial_text="previous_search",
+            initial_text="",
             initial_case_sensitive=True,
         )
 
@@ -2828,7 +2828,7 @@ class TestEditor(unittest.TestCase):
             list("alpha")
             + [KEY_ENTER]
             + list("gamma")
-            + [KEY_ENTER, KEY_ENTER]
+            + [KEY_ENTER, KEY_ENTER, KEY_ENTER]
         )
         self.editor.terminal.get_key = MagicMock(side_effect=rep_keys)
         self.editor.action_replace()

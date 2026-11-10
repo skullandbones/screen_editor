@@ -5066,6 +5066,24 @@ have been resolved and archived.
       `ports/python/se/buffer.py`. Validated via
       `tests/test_editor_headless.py --python` Steps 34–41 passing 100%.
 
+  - [x] **Bug 2.7.100: Interactive Replace Confirmation & Wrap Bounds [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 ("Replace Confirmation"),
+      Section 15.3; `src/core/search.c:165-245, 640-757`.
+    - *Issue*: In `ports/python/se/editor.py`, `action_replace()` lacked the
+      canonical 50x7 Replace Confirmation modal dialog
+      (`[Y]es [N]o [A]ll [R]everse [ESC]=Cancel`), search traversal did not
+      terminate when wrapping past start position causing infinite loops on
+      matches contained in replacements (e.g. `BetaLine 01` containing
+      `Line 01`), and `_refresh_editor_screen()` passed `is_editor=False`
+      wiping out Field 4 block selection metrics (`Block: N chars`).
+    - *Resolution*: Implemented `show_replace_confirmation()` in
+      `ports/python/se/modal.py`, bounded forward and backward search
+      wraparound in `ports/python/se/editor.py` (`_search_forward` and
+      `_search_backward`), restored `is_editor=True` in
+      `_refresh_editor_screen()`, and refreshed screen upon match. Validated
+      via `ports/python/tests/test_editor.py` (67/67 passing) and
+      `tests/test_editor_headless.py --python` Steps 47–49 passing 100%.
+
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,
   standard 64KB TPA).
