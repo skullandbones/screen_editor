@@ -4,6 +4,7 @@ module se_block
   use se_constants
   use se_buffer
   use se_hal
+  use se_fileio
   implicit none
   public
 
@@ -444,6 +445,7 @@ contains
     character(len=:), allocatable :: lineStr
     character(len=2) :: eolCpm
     character(len=1) :: eolLinux
+    character(len=maxFilenameLen) :: cleanPath
 
     rc = -1
     if (blockMode == blockModeOff .or. len_trim(filename) == 0) return
@@ -455,7 +457,8 @@ contains
     eolCpm = achar(13) // achar(10)
     eolLinux = achar(10)
 
-    open(newunit=u, file=trim(filename), access='stream', status='replace', &
+    cleanPath = resolveSavePath(trim(filename))
+    open(newunit=u, file=trim(cleanPath), access='stream', status='replace', &
          action='write', iostat=ios)
     if (ios /= 0) return
 

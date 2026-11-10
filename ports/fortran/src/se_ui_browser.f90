@@ -9,6 +9,7 @@ module se_ui_browser
   use se_hal
   use se_ui_modal
   use se_ui_render
+  use se_fileio
   implicit none
   public
 
@@ -682,7 +683,7 @@ contains
           else
             chosenFile = trim(selected)
             if (isSave) then
-              inquire(file=trim(chosenFile), exist=fileExists)
+              inquire(file=trim(resolveSavePath(chosenFile)), exist=fileExists)
               if (fileExists) then
                 if (modalConfirmOverwrite() /= modalResYes) then
                   needFullRender = .true.
@@ -690,7 +691,7 @@ contains
                 end if
               end if
             else
-              inquire(file=trim(chosenFile), exist=fileExists)
+              inquire(file=trim(resolveSavePath(chosenFile)), exist=fileExists)
               if (.not. fileExists) then
                 call modalFileNotFound(trim(chosenFile))
                 needFullRender = .true.
@@ -725,7 +726,8 @@ contains
               call splitFilenameAndLine(trim(inputBuf), chosenFile, &
                 browserTargetLine)
               if (isSave) then
-                inquire(file=trim(chosenFile), exist=fileExists)
+                inquire(file=trim(resolveSavePath(chosenFile)), &
+                        exist=fileExists)
                 if (fileExists) then
                   if (modalConfirmOverwrite() /= modalResYes) then
                     needFullRender = .true.
@@ -733,7 +735,8 @@ contains
                   end if
                 end if
               else
-                inquire(file=trim(chosenFile), exist=fileExists)
+                inquire(file=trim(resolveSavePath(chosenFile)), &
+                        exist=fileExists)
                 if (.not. fileExists) then
                   call modalFileNotFound(trim(chosenFile))
                   needFullRender = .true.

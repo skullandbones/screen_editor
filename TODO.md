@@ -7629,6 +7629,22 @@ have been resolved and archived.
     `doCtrlRReplace()` with dynamic direction toggle (`forward = .not. forward`)
     upon receiving `modalResRev`.
 
+- [x] **Bug 2.13.12**: CP/M Drive Prefix Resolution in File I/O and Browser
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 7.8; `src/core/file_io.c`.
+  - *Issue*: When opening files with explicit CP/M drive prefixes (e.g.
+    `C:30.TXT:25` in Step 55), `se_ui_browser.f90` checked existence using
+    literal `inquire(file="C:30.TXT")`, causing a "File Not Found" modal dialog
+    on Linux where the file exists without the drive prefix. Furthermore,
+    `fileLoad` replaced `currentFilename` with the stripped path, causing the
+    status bar to display `30.TXT` instead of the requested `C:30.TXT`.
+    Additionally, `fileSave`, `fileInsert`, and `blockSaveToFile` did not pass
+    prefixed paths through `resolveSavePath()`.
+  - *Resolution*: Wrapped file existence inquiries in `se_ui_browser.f90` with
+    `resolveSavePath()`. Preserved the original filename string in
+    `currentFilename` in `se_fileio.f90` for accurate status bar display while
+    using `resolveSavePath()` for stream I/O in `fileLoad()`, `fileSave()`,
+    `fileInsert()`, and `blockSaveToFile()`.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization

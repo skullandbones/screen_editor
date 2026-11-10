@@ -47,7 +47,7 @@ contains
     inquire(file=trim(cleanPath), exist=ex, size=fileSize)
     if (.not. ex) then
       call bufferResetEmpty()
-      currentFilename = trim(cleanPath)
+      currentFilename = trim(filename)
       fileFormat = fmtLinux
       fileModified = 0
       rc = 0
@@ -56,7 +56,7 @@ contains
 
     if (fileSize <= 0) then
       call bufferResetEmpty()
-      currentFilename = trim(cleanPath)
+      currentFilename = trim(filename)
       fileFormat = fmtLinux
       fileModified = 0
       rc = 0
@@ -74,7 +74,7 @@ contains
     close(u)
 
     call bufferResetEmpty()
-    currentFilename = trim(cleanPath)
+    currentFilename = trim(filename)
     isLoadingFile = 1
 
     docLineCount = 0
@@ -150,13 +150,15 @@ contains
     integer :: rc, u, ios, i
     character(len=:), allocatable :: lineData
     character(len=2) :: eolStr
+    character(len=maxFilenameLen) :: cleanPath
 
     rc = -1
     if (len_trim(filename) == 0) return
 
     call packLine(curRow)
 
-    open(newunit=u, file=trim(filename), access='stream', status='replace', &
+    cleanPath = resolveSavePath(trim(filename))
+    open(newunit=u, file=trim(cleanPath), access='stream', status='replace', &
          action='write', iostat=ios)
     if (ios /= 0) return
 
@@ -190,15 +192,17 @@ contains
     character :: ch, nextCh
     logical :: ex
     character(len=maxLineChars) :: curLine
+    character(len=maxFilenameLen) :: cleanPath
 
     rc = -1
     if (len_trim(filename) == 0) return
 
-    inquire(file=trim(filename), exist=ex, size=fileSize)
+    cleanPath = resolveSavePath(trim(filename))
+    inquire(file=trim(cleanPath), exist=ex, size=fileSize)
     if (.not. ex .or. fileSize <= 0) return
 
     allocate(character(len=fileSize) :: rawBytes)
-    open(newunit=u, file=trim(filename), access='stream', status='old', &
+    open(newunit=u, file=trim(cleanPath), access='stream', status='old', &
          action='read', iostat=ios)
     if (ios /= 0) then
       deallocate(rawBytes)
