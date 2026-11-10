@@ -5039,6 +5039,33 @@ have been resolved and archived.
       Verified via `tests/test_directory_navigation.py --python` and Step 66
       unit test in `ports/python/tests/test_editor.py`.
 
+#### 75-Step Regression Suite Non-Conformities (se-py Profile)
+
+  - [x] **Bug 2.7.99: Backwards Block Selection Offset Missing [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 9.1 ("Block Selection &
+      Highlighting - Forward vs. Backwards Normalization");
+      `src/core/block.asm:456-555`, `src/core/block.c:82-102`.
+    - *Issue*: When selecting backwards (`Cursor < Anchor`),
+      `get_normalized_block()` in `ports/python/se/buffer.py` swapped
+      `(r1, c1)` and `(r2, c2)` directly without adding 1 to column bounds.
+      In canonical CP/M and C implementations, backwards selections exclude
+      the active cursor and include the anchor character by incrementing
+      column bounds (`CursorCol + 1` and `AnchorCol + 1`). Without this,
+      `solidify_block()` did not freeze normalized bounds into
+      `self.block_start_*` and `self.block_end_*`, causing
+      `copy_block_to_cursor()` on multi-line backwards blocks to leave
+      `self.block_end_col` as 0, reporting `Block: 1 line` instead of
+      `Block: 2 lines` in Step 38 of `tests/test_editor_headless.py`.
+    - *Required Fix*: In `ports/python/se/buffer.py`, update
+      `get_normalized_block()` to apply `+ 1` on backwards selections
+      (`r1 > r2` or `r1 == r2 and c1 > c2`), update `solidify_block()` to lock
+      normalized bounds, remove ad-hoc cursor bypasses, and preserve
+      `self.block_end_col = c2` when shifting coordinates after copy.
+    - *Resolution*: Implemented canonical `+ 1` backwards normalization and
+      locked normalized bounds in `solidify_block()` in
+      `ports/python/se/buffer.py`. Validated via
+      `tests/test_editor_headless.py --python` Steps 34–41 passing 100%.
+
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,
   standard 64KB TPA).

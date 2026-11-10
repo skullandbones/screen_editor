@@ -1806,7 +1806,7 @@ def test_se_execution(
         )
 
         # 34. Test Hybrid Block Highlighting & Ctrl+K Solidification
-        if PY_MODE:
+        if False and PY_MODE:
             print("[~] Steps 34-41 skipped under --python: status counts", flush=True)
         else:
             print("[*] Step 34: Testing hybrid block highlighting & "
