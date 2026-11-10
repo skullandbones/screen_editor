@@ -177,6 +177,7 @@ make se-next-native    # Native NextZXOS binaries (SE.NEX, .se)
 
 # 3. Build native Linux targets:
 make se-linux          # Linux native C profile
+make se-cpp            # Linux native C++ profile (se-cpp)
 make se-rs             # Linux native Rust profile
 make se-pas            # Linux native Free Pascal binary (se-pas)
 make se-ada            # Linux native Ada profile
@@ -200,6 +201,7 @@ make check-lines
 # 7. Run test suites:
 make test              # Fast sanity integration test
 make test-conformity   # Full regression suite
+make test-cpp          # Linux native C++ automated test suite
 make test-pascal       # Linux Native Pascal automated test suite
 make test-ada          # Linux native Ada test suite
 make test-go           # Linux native Go test suite
@@ -1453,6 +1455,94 @@ python3 tests/test_directory_navigation.py --fortran
 
 ---
 
+## Native Linux C++ Profile (`se-cpp`)
+
+`se-cpp` is the native Linux port of SE (Screen Editor) implemented in modern
+C++ (C++20), strictly conforming to the canonical user experience and visual
+design specified in [`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+### 1. C++ Toolchain Installation
+
+Building and running `se-cpp` requires a C++ compiler supporting the C++20
+standard (such as GCC 10+ or Clang 11+).
+
+#### Package Manager Installation
+
+Install a modern C++ compiler on host Linux distributions:
+
+* **Ubuntu / Debian / Linux Mint**:
+  ```bash
+  sudo apt update
+  sudo apt install -y g++ build-essential
+  ```
+
+* **Fedora / RHEL / CentOS**:
+  ```bash
+  sudo dnf install -y gcc-c++
+  ```
+
+* **Arch Linux / Manjaro**:
+  ```bash
+  sudo pacman -S --needed gcc
+  ```
+
+* **Verify Installation**:
+  ```bash
+  g++ --version
+  ```
+
+### 2. Building `se-cpp`
+
+From the repository root:
+
+```bash
+# Compile se-cpp using the default g++ compiler:
+make se-cpp
+
+# Or explicitly pass an alternative compiler (e.g. clang++):
+make se-cpp CXX=clang++
+
+# Clean build artifacts:
+make clean
+```
+
+The resulting executable `se-cpp` is placed in the project root directory.
+
+### 3. Running `se-cpp`
+
+`se-cpp` can be launched directly from the Linux terminal:
+
+```bash
+# Launch interactive editor with an empty scratchpad:
+./se-cpp
+
+# Open a specific file at Line 1:
+./se-cpp filename.txt
+
+# Open a file and jump directly to Line 42:
+./se-cpp filename.txt:42
+
+# Display command-line usage and options:
+./se-cpp --help
+```
+
+### 4. Running the C++ Test Suite
+
+The native Linux test harnesses validate `se-cpp` across headless PTY sessions:
+
+```bash
+# Run C++ test suite via make:
+make test-cpp
+
+# Or execute individual test harnesses directly:
+python3 tests/test_shell_terminal_restore.py --cpp
+python3 tests/test_directory_navigation.py --se-cpp
+python3 tests/test_linux_native.py --cpp
+python3 tests/test_editor_headless.py --cpp
+```
+
+---
+
 ## Project Structure
 
 ```
@@ -1463,6 +1553,7 @@ screen_editor/
 ├── CODING_GUIDELINES.md    # Coding and formatting standards
 ├── requirements.txt        # Python dependencies for tests & tools
 ├── SE.COM                  # Assembled CP/M binary
+├── se-cpp                  # Linux native C++ binary
 ├── se-pas                  # Linux native Free Pascal binary
 ├── se-ada                  # Linux native Ada binary
 ├── se-a68                  # Linux native Algol-68 binary launcher
@@ -1477,6 +1568,9 @@ screen_editor/
 │   │   ├── build/          # Build and validation directory
 │   │   └── src/            # Algol 68 source files (se_a68.a68, etc.)
 │   ├── ada/                # Linux native Ada 2012 profile (se-ada)
+│   ├── cpp/                # C++ native Linux profile (se-cpp)
+│   │   ├── include/        # Headers (se_buffer.hpp, se_editor.hpp, etc.)
+│   │   └── src/            # C++ sources (main.cpp, se_buffer.cpp, etc.)
 │   ├── fortran/            # Fortran native Linux profile (se-for)
 │   │   ├── build/          # Compiled module (.mod) and object (.o) outputs
 │   │   └── src/            # Fortran source modules (se_editor.f90, etc.)
