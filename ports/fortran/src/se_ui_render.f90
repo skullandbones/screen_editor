@@ -186,7 +186,7 @@ contains
     character(len=64) :: geomStr, fmtStr, field4, field5
     character(len=4) :: totStr
     character(len=3) :: colStr
-    character(len=128) :: coreStr
+    character(len=78) :: coreStr
     character(len=256) :: fullBar
     integer :: visCol, curLineNum, totDisp, slashPos, chars, lines
     integer :: sr, sc, er, ec, coreLen, leftPad, rightPad, i
@@ -313,7 +313,7 @@ contains
       & A22, " |")') &
       rawName(1:14), geomStr(1:6), fmtStr(1:5), field4(1:15), field5(1:22)
 
-    coreLen = len(coreStr)
+    coreLen = 78
     leftPad = 0
     if (activeCols > coreLen) leftPad = (activeCols - coreLen) / 2
     rightPad = activeCols - (coreLen + leftPad)

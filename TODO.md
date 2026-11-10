@@ -7645,6 +7645,19 @@ have been resolved and archived.
     using `resolveSavePath()` for stream I/O in `fileLoad()`, `fileSave()`,
     `fileInsert()`, and `blockSaveToFile()`.
 
+- [x] **Bug 2.13.13**: Status Bar 120x40 Left and Right Centering Padding
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3;
+    `ports/python/se/ui.py:114-122`.
+  - *Issue*: In `renderStatusBar()` (`se_ui_render.f90`), `coreStr` was declared
+    as `character(len=128)` and `coreLen` was assigned via `len(coreStr)`, which
+    in Fortran evaluates to the declared size (128) rather than the formatted
+    content length (78). Because `activeCols` (120) was less than `coreLen`
+    (128), `leftPad` evaluated to 0 instead of 21, emitting the status bar
+    without the mandatory 21 leading spaces in 120x40 mode and failing Step 61.
+  - *Resolution*: Sized `coreStr` to `character(len=78)` and set `coreLen = 78`,
+    ensuring `(activeCols - 78) / 2` calculates exact symmetrical margins
+    (21 spaces for 120x40, 1 space for 80x24) across terminal geometries.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization
