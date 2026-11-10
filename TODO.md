@@ -7565,6 +7565,19 @@ have been resolved and archived.
     Added `call halConsoleSetCursorVis(1)` before redrawing editor lines on
     modal return in `modalGotoLine()`.
 
+- [x] **Bug 2.13.8**: Save Changes Modal Pop-Up Prompt Phrasing Non-Conformity
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.1 (Tier 2 Centered Modal
+    Pop-Ups); `src/core/plugin_mgr.asm:4312-4319`.
+  - *Issue*: In `se_ui_modal.f90`, `modalConfirmSaveChanges()` invoked
+    `modalConfirm()` with `Save changes to file before close?` instead of the
+    canonical 50x7 modal layout (`modalConfirm50x7()`) with `Save changes?`.
+    Headless tests expecting `Save changes?` in Step 43 timed out, leaving the
+    editor in the dialog and breaking subsequent CLI invocations (Step 44).
+  - *Resolution*: Updated `modalConfirmSaveChanges()` to invoke
+    `modalConfirm50x7()` with canonical strings (`Unsaved Modifications`,
+    `Any unsaved edits will be lost if discarded.`, `Save changes?`), saving the
+    document on `modalResYes` and clearing `fileModified` on `modalResNo`.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization

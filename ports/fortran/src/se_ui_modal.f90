@@ -4,6 +4,7 @@ module se_ui_modal
   use se_constants
   use se_hal
   use se_buffer
+  use se_fileio
   implicit none
   public
 
@@ -182,13 +183,13 @@ contains
     call halConsoleSetCursorVis(0)
     call modalDrawFrame(top, left, modalBoxWidth, 7, title)
     if (len_trim(msg1) > 0) then
-      call modalDrawRowLeft(top + 3, left, modalBoxWidth, msg1)
+      call modalDrawRowCentered(top + 3, left, modalBoxWidth, msg1)
     end if
     if (len_trim(msg2) > 0) then
       call modalDrawRowCentered(top + 4, left, modalBoxWidth, msg2)
     end if
     call modalDrawRowCentered(top + 5, left, modalBoxWidth, &
-      " [Y]es      [N]o      [ESC]=Cancel")
+      "[Y]es      [N]o      [ESC]=Cancel")
     call halConsoleFlush()
 
     do
@@ -427,8 +428,21 @@ contains
       res = modalResNo
       return
     end if
-    res = modalConfirm("Unsaved Modifications", &
-      "Save changes to file before close?")
+    res = modalConfirm50x7("Unsaved Modifications", &
+      "Any unsaved edits will be lost if discarded.", &
+      "Save changes?")
+    if (res == modalResYes) then
+      call packLine(curRow)
+      if (len_trim(currentFilename) > 0) then
+        if (fileSave(trim(currentFilename), fileFormat) == 0) then
+          fileModified = 0
+          return
+        end if
+      end if
+      res = modalResCancel
+    else if (res == modalResNo) then
+      fileModified = 0
+    end if
   end function modalConfirmSaveChanges
 
   function modalReplaceConfirm() result(res)
