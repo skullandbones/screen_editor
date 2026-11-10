@@ -62,6 +62,7 @@ TARGET_GO = se-go
 TARGET_LISP = se-lisp
 TARGET_PERL = se-pl
 TARGET_FORTRAN = se-for
+TARGET_CPP = se-cpp
 RUST_SRCS = $(wildcard ports/rust/src/*.rs) ports/rust/Cargo.toml
 PASCAL_SRCS = $(wildcard ports/pascal/src/*.pas)
 ADA_SRCS = $(wildcard ports/ada/src/*.ad[sb])
@@ -70,6 +71,10 @@ PERL_SRCS = $(wildcard ports/perl/lib/SE/*.pm) ports/perl/bin/se-pl
 GO_SRCS = $(wildcard ports/go/cmd/se-go/*.go) ports/go/go.mod
 LISP_SRCS = $(wildcard ports/lisp/src/*.lisp) ports/lisp/build.lisp
 FORTRAN_SRCS = $(wildcard ports/fortran/src/*.f90)
+CPP_SRCS = $(wildcard ports/cpp/src/*.cpp)
+CPP_HEADERS = $(wildcard ports/cpp/include/*.hpp)
+CXX ?= g++
+CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -pedantic -Iports/cpp/include
 GFORTRAN_BIN := $(firstword $(wildcard \
 	$(TOOLS_ROOT)/gfortran/bin/gfortran \
 	$(TOOLS_DIR)/gfortran/bin/gfortran \
@@ -164,6 +169,7 @@ CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 .PHONY: all sec-cpm se-py test-py test-linux se-rust test-rust \
 	test-pascal test-ada test-a68 se-go test-go se-lisp test-lisp \
 	se-pl test-perl test-pl test-for test-fortran \
+	se-cpp test-cpp test-se-cpp \
 	se-next-cpm \
 	se-next-native test-next \
 	demo-next plugins image next-image init-image clean-image \
@@ -359,6 +365,10 @@ $(TARGET_FORTRAN): $(FORTRAN_SRCS)
 		ports/fortran/build/se_editor.o \
 		ports/fortran/build/se_for.o \
 		-o $(TARGET_FORTRAN)
+
+$(TARGET_CPP): $(CPP_SRCS) $(CPP_HEADERS)
+	@echo "==> Compiling $(TARGET_CPP) with $(CXX)..."
+	$(CXX) $(CXXFLAGS) -o $(TARGET_CPP) $(CPP_SRCS)
 
 se-next-cpm: $(TARGET_NEXT_CPM)
 
@@ -641,6 +651,14 @@ test-for: $(TARGET_FORTRAN)
 
 test-fortran: test-for
 
+test-cpp: $(TARGET_CPP)
+	@echo "==> Running Linux Native C++ Profile test suite..."
+	python3 tests/test_linux_native.py --cpp
+	python3 tests/test_directory_navigation.py --se-cpp
+	python3 tests/test_shell_terminal_restore.py --cpp
+
+test-se-cpp: test-cpp
+
 test-tour: $(TARGET_LINUX)
 	@echo "==> Running cross-profile screen tour regression suite..."
 	python3 tests/test_screen_tour.py --linux \
@@ -692,6 +710,7 @@ test-full: test-config test-32k test-cpm3 test-conformity test-plugins \
 clean:
 	rm -f $(TARGET) $(TARGET_SEC) $(TARGET_LINUX) $(TARGET_RUST) \
 		$(TARGET_GO) $(TARGET_LISP) $(TARGET_PERL) $(TARGET_FORTRAN) \
+		$(TARGET_CPP) \
 		ports/fortran/build/*.o ports/fortran/build/*.mod \
 		$(TARGET_PASCAL) ports/pascal/build/*.ppu \
 		ports/pascal/build/*.o \

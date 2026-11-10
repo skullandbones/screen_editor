@@ -24,6 +24,7 @@ se-go
 se-lisp
 /se-pl
 se-for
+se-cpp
 *.mod
 *.so
 .Random.seed

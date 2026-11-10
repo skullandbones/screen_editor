@@ -461,6 +461,12 @@ def main():
             "flag": "--for",
             "alias": "--se-for",
         },
+        "Profile 16 (se-cpp)": {
+            "bin": os.path.join(PROJECT_DIR, "se-cpp"),
+            "env": None,
+            "flag": "--cpp",
+            "alias": "--se-cpp",
+        },
     }
 
     selected = []

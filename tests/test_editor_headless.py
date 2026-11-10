@@ -236,6 +236,7 @@ def test_se_execution(
     use_lisp=False,
     use_perl=False,
     use_fortran=False,
+    use_cpp=False,
 ):
     script_dir0 = os.path.dirname(os.path.abspath(__file__))
     repo_root0 = os.path.dirname(script_dir0)
@@ -250,11 +251,14 @@ def test_se_execution(
         or use_lisp
         or use_perl
         or use_fortran
+        or use_cpp
     ):
         use_python_splash_targets()
         emu_bin = rom_file = img_file = ""
         if use_linux:
             se_bin = os.path.join(repo_root0, "se-linux")
+        elif use_cpp:
+            se_bin = os.path.join(repo_root0, "se-cpp")
         elif use_pascal:
             se_bin = os.path.join(repo_root0, "se-pas")
         elif use_ada:
@@ -291,6 +295,7 @@ def test_se_execution(
         or use_lisp
         or use_perl
         or use_fortran
+        or use_cpp
     ):
         if not os.path.isfile(emu_bin):
             print(f"[-] Emulator binary not found: {emu_bin}", flush=True)
@@ -329,6 +334,7 @@ def test_se_execution(
         or use_lisp
         or use_perl
         or use_fortran
+        or use_cpp
     ):
         cpmrm_bin = cpmcp_bin = ""
     else:
@@ -476,9 +482,12 @@ def test_se_execution(
         or use_lisp
         or use_perl
         or use_fortran
+        or use_cpp
     ):
         if use_linux:
             label = "se-linux"
+        elif use_cpp:
+            label = "se-cpp"
         elif use_pascal:
             label = "se-pas"
         elif use_ada:
@@ -6493,6 +6502,7 @@ if __name__ == "__main__":
     use_fortran_arg = (
         "--fortran" in sys.argv or "--for" in sys.argv or "--se-for" in sys.argv
     )
+    use_cpp_arg = "--cpp" in sys.argv or "--se-cpp" in sys.argv
     success = test_se_execution(
         use_sec=use_sec_arg,
         use_python=use_python_arg,
@@ -6505,6 +6515,7 @@ if __name__ == "__main__":
         use_lisp=use_lisp_arg,
         use_perl=use_perl_arg,
         use_fortran=use_fortran_arg,
+        use_cpp=use_cpp_arg,
     )
     if success:
         print("[+] All automated SE.COM emulator tests PASSED.", flush=True)
