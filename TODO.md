@@ -7609,6 +7609,26 @@ have been resolved and archived.
     `[Y]es  [N]o  [A]ll  [R]everse   [ESC]=Cancel`. Positioned hardware cursor
     at col left+36 on row top+4, and supported `r`/`R`/`p`/`P` for reverse.
 
+- [x] **Bug 2.13.11**: Search Stop Boundary & Reverse Direction Support
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3, 10;
+    `src/core/search.c:203-228`.
+  - *Issue*: In `doCtrlNNext()` (`se_search.f90`), search started at
+    `normStartCol + 1` but passed the start column as the wrap-around limit,
+    causing wrap-around to re-match the active match at column 0 and failing
+    Step 50 ("Search completed."). In `doCtrlRReplace()`, advancing without
+    bounding wrap-around caused newly inserted replacement strings containing
+    the search query (e.g. `BetaLine 01` containing `Line 01`) to be repeatedly
+    re-matched and replaced on line 0 in an infinite loop, failing Step 48.
+    Additionally, dynamic reversal via `r`/`R`/`p`/`P` in Replace Confirmation
+    and `Ctrl+P` reverse search in editor mode were unimplemented, failing
+    Step 51.
+  - *Resolution*: Implemented `findNextBounded()` and `findPrevBounded()` with
+    explicit `stopRow, stopCol` boundaries that prevent re-matching the active
+    match or already replaced occurrences. Implemented `doCtrlPPrev()` and
+    bound `Ctrl+P` to reverse search when `searchQuery` is active. Updated
+    `doCtrlRReplace()` with dynamic direction toggle (`forward = .not. forward`)
+    upon receiving `modalResRev`.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization

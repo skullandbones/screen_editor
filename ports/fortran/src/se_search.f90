@@ -54,8 +54,9 @@ contains
     res = -1
   end function findSubslice
 
-  function findNextFrom(startRow, startCol, query, outRow, outCol) result(found)
-    integer, intent(in) :: startRow, startCol
+  function findNextBounded(startRow, startCol, stopRow, stopCol, query, &
+                           outRow, outCol) result(found)
+    integer, intent(in) :: startRow, startCol, stopRow, stopCol
     character(len=*), intent(in) :: query
     integer, intent(out) :: outRow, outCol
     logical :: found
@@ -69,6 +70,7 @@ contains
 
     call packLine(curRow)
     tot = getTotalLines()
+    if (tot <= 0) return
 
     do r = startRow, tot - 1
       call getLineText(r, lineStr)
@@ -83,11 +85,11 @@ contains
       end if
     end do
 
-    do r = 0, min(startRow, tot - 1)
+    do r = 0, min(stopRow, tot - 1)
       call getLineText(r, lineStr)
       col = findSubslice(lineStr, query, 0, searchCaseSensitive)
       if (col >= 0) then
-        if (r < startRow .or. col < startCol) then
+        if (r < stopRow .or. col < stopCol) then
           outRow = r
           outCol = col
           found = .true.
@@ -95,7 +97,82 @@ contains
         end if
       end if
     end do
+  end function findNextBounded
+
+  function findNextFrom(startRow, startCol, query, outRow, outCol) result(found)
+    integer, intent(in) :: startRow, startCol
+    character(len=*), intent(in) :: query
+    integer, intent(out) :: outRow, outCol
+    logical :: found
+    found = findNextBounded(startRow, startCol, startRow, startCol, query, &
+                            outRow, outCol)
   end function findNextFrom
+
+  function findPrevBounded(startRow, startCol, stopRow, stopCol, query, &
+                           outRow, outCol) result(found)
+    integer, intent(in) :: startRow, startCol, stopRow, stopCol
+    character(len=*), intent(in) :: query
+    integer, intent(out) :: outRow, outCol
+    logical :: found
+    integer :: r, tot, cStart, col, qLen
+    character(len=:), allocatable :: lineStr
+
+    found = .false.
+    outRow = 0
+    outCol = 0
+    qLen = len(query)
+    if (qLen == 0) return
+
+    call packLine(curRow)
+    tot = getTotalLines()
+    if (tot <= 0) return
+
+    do r = startRow, 0, -1
+      call getLineText(r, lineStr)
+      if (len(lineStr) >= qLen) then
+        cStart = len(lineStr) - qLen
+        if (r == startRow) then
+          if (startCol < cStart) cStart = startCol
+        end if
+        do col = cStart, 0, -1
+          if (findSubslice(lineStr, query, col, &
+                           searchCaseSensitive) == col) then
+            outRow = r
+            outCol = col
+            found = .true.
+            return
+          end if
+        end do
+      end if
+    end do
+
+    do r = tot - 1, max(stopRow, 0), -1
+      call getLineText(r, lineStr)
+      if (len(lineStr) >= qLen) then
+        cStart = len(lineStr) - qLen
+        do col = cStart, 0, -1
+          if (findSubslice(lineStr, query, col, &
+                           searchCaseSensitive) == col) then
+            if (r > stopRow .or. col > stopCol) then
+              outRow = r
+              outCol = col
+              found = .true.
+              return
+            end if
+          end if
+        end do
+      end if
+    end do
+  end function findPrevBounded
+
+  function findPrevFrom(startRow, startCol, query, outRow, outCol) result(found)
+    integer, intent(in) :: startRow, startCol
+    character(len=*), intent(in) :: query
+    integer, intent(out) :: outRow, outCol
+    logical :: found
+    found = findPrevBounded(startRow, startCol, startRow, startCol, query, &
+                            outRow, outCol)
+  end function findPrevFrom
 
   subroutine jumpAndHighlightMatch(mRow, mCol, qLen)
     integer, intent(in) :: mRow, mCol, qLen
@@ -349,18 +426,24 @@ contains
 
   subroutine doCtrlNNext()
     integer :: mr, mc
-    integer :: startCol
+    integer :: startCol, stopRow, stopCol
     if (len_trim(searchQuery) == 0) then
       if (doCtrlFFind()) return
       return
     end if
 
-    startCol = curCol + 1
     if (blockMode == blockModeSolidified .and. curRow == normStartRow) then
+      stopRow = normStartRow
+      stopCol = normStartCol
       startCol = normStartCol + 1
+    else
+      stopRow = curRow
+      stopCol = curCol
+      startCol = curCol + 1
     end if
 
-    if (findNextFrom(curRow, startCol, trim(searchQuery), mr, mc)) then
+    if (findNextBounded(curRow, startCol, stopRow, stopCol, &
+                        trim(searchQuery), mr, mc)) then
       hadPreviousMatch = .true.
       call jumpAndHighlightMatch(mr, mc, len_trim(searchQuery))
       call renderAllLines()
@@ -376,14 +459,60 @@ contains
     end if
   end subroutine doCtrlNNext
 
+  subroutine doCtrlPPrev()
+    integer :: mr, mc
+    integer :: startCol, stopRow, stopCol, tot
+    if (len_trim(searchQuery) == 0) then
+      if (doCtrlFFind()) return
+      return
+    end if
+
+    if (blockMode == blockModeSolidified .and. curRow == normStartRow) then
+      stopRow = normStartRow
+      stopCol = normStartCol
+      startCol = normStartCol - 1
+    else
+      stopRow = curRow
+      stopCol = curCol
+      startCol = curCol - 1
+    end if
+
+    tot = getTotalLines()
+    if (startCol < 0) then
+      if (curRow > 0) then
+        curRow = curRow - 1
+      else
+        curRow = tot - 1
+      end if
+      startCol = 9999
+    end if
+
+    if (findPrevBounded(curRow, startCol, stopRow, stopCol, &
+                        trim(searchQuery), mr, mc)) then
+      hadPreviousMatch = .true.
+      call jumpAndHighlightMatch(mr, mc, len_trim(searchQuery))
+      call renderAllLines()
+    else if (hadPreviousMatch) then
+      call modalAlert("Search Completed", "Search completed.", "")
+      call halConsoleSetCursorVis(1)
+      call renderAllLines()
+    else
+      call cancelBlock()
+      call modalAlert("Pattern Not Found", "Pattern not found.", "")
+      call halConsoleSetCursorVis(1)
+      call renderAllLines()
+    end if
+  end subroutine doCtrlPPrev
+
   subroutine doCtrlRReplace()
     character(len=64) :: rBuf
-    integer :: qLen, rLen, mr, mc, curR, curC, res, nextCol
+    integer :: qLen, rLen, mr, mc, curR, curC, res
+    integer :: origStartRow, origStartCol
     integer :: replaceCount
     character(len=:), allocatable :: sLine, newLine
     character(len=80) :: msg
     character(len=20) :: cntStr
-    logical :: replaceAll, doRep
+    logical :: replaceAll, doRep, forward, haveMatch
 
     if (.not. doCtrlFFind()) return
     if (.not. promptSearchBox(.true., "", rBuf)) return
@@ -393,6 +522,7 @@ contains
     rLen = len_trim(searchReplaceStr)
     replaceAll = .false.
     replaceCount = 0
+    forward = .true.
 
     if (blockMode == blockModeSolidified) then
       curR = normStartRow
@@ -406,7 +536,20 @@ contains
       end if
     end if
 
-    do while (findNextFrom(curR, curC, trim(searchQuery), mr, mc))
+    origStartRow = curR
+    origStartCol = curC
+
+    do
+      if (forward) then
+        haveMatch = findNextBounded(curR, curC, origStartRow, origStartCol, &
+                                    trim(searchQuery), mr, mc)
+      else
+        haveMatch = findPrevBounded(curR, curC, origStartRow, origStartCol, &
+                                    trim(searchQuery), mr, mc)
+      end if
+
+      if (.not. haveMatch) exit
+
       call jumpAndHighlightMatch(mr, mc, qLen)
       call renderAllLines()
 
@@ -420,13 +563,15 @@ contains
         else if (res == modalResAll) then
           replaceAll = .true.
           doRep = .true.
+          forward = .true.
         else if (res == modalResRev) then
-          if (mc > 0) then
-            curC = mc - 1
-          else
-            curC = 0
-          end if
+          forward = .not. forward
           curR = mr
+          if (forward) then
+            curC = mc + 1
+          else
+            curC = mc - 1
+          end if
           cycle
         end if
       end if
@@ -439,18 +584,29 @@ contains
             sLine(mc + qLen + 1:)
           call setLineText(mr, newLine)
           fileModified = 1
-          nextCol = mc + rLen
           replaceCount = replaceCount + 1
           call packLine(mr)
           curR = mr
-          curC = nextCol
+          if (forward) then
+            curC = mc + rLen
+          else
+            curC = mc - 1
+          end if
         else
           curR = mr
-          curC = mc + 1
+          if (forward) then
+            curC = mc + 1
+          else
+            curC = mc - 1
+          end if
         end if
       else
         curR = mr
-        curC = mc + 1
+        if (forward) then
+          curC = mc + 1
+        else
+          curC = mc - 1
+        end if
       end if
 
       if (replaceCount > 10000) exit

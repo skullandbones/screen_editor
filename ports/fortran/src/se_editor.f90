@@ -1098,7 +1098,11 @@ contains
     case (keyCtrlR)
       call doCtrlRReplace()
     case (keyCtrlP)
-      call showPluginPalette()
+      if (len_trim(searchQuery) > 0) then
+        call doCtrlPPrev()
+      else
+        call showPluginPalette()
+      end if
     case (keyCtrlL)
       call modalGotoLine()
 
