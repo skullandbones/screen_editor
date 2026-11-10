@@ -35,17 +35,36 @@ contains
       return
     end if
 
-    if (blockStartRow < blockEndRow .or. &
-        (blockStartRow == blockEndRow .and. blockStartCol <= blockEndCol)) then
+    if (blockMode == blockModeSolidified) then
       normStartRow = blockStartRow
       normStartCol = blockStartCol
       normEndRow = blockEndRow
       normEndCol = blockEndCol
+      return
+    end if
+
+    if (blockStartRow < blockEndRow) then
+      normStartRow = blockStartRow
+      normStartCol = blockStartCol
+      normEndRow = blockEndRow
+      normEndCol = blockEndCol
+    else if (blockStartRow == blockEndRow) then
+      if (blockStartCol <= blockEndCol) then
+        normStartRow = blockStartRow
+        normStartCol = blockStartCol
+        normEndRow = blockEndRow
+        normEndCol = blockEndCol
+      else
+        normStartRow = blockStartRow
+        normStartCol = blockEndCol + 1
+        normEndRow = blockStartRow
+        normEndCol = blockStartCol + 1
+      end if
     else
       normStartRow = blockEndRow
-      normStartCol = blockEndCol
+      normStartCol = blockEndCol + 1
       normEndRow = blockStartRow
-      normEndCol = blockStartCol
+      normEndCol = blockStartCol + 1
     end if
   end subroutine normalizeBlockBounds
 
@@ -56,7 +75,10 @@ contains
     blockStartCol = sc
     blockEndRow = er
     blockEndCol = ec
-    call normalizeBlockBounds()
+    normStartRow = sr
+    normStartCol = sc
+    normEndRow = er
+    normEndCol = ec
   end subroutine setBlockBounds
 
   subroutine cancelBlock()
@@ -81,8 +103,12 @@ contains
     if (blockMode == blockModeSelecting) then
       blockEndRow = curRow
       blockEndCol = curCol
-      blockMode = blockModeSolidified
       call normalizeBlockBounds()
+      blockStartRow = normStartRow
+      blockStartCol = normStartCol
+      blockEndRow = normEndRow
+      blockEndCol = normEndCol
+      blockMode = blockModeSolidified
     end if
   end subroutine solidifyBlock
 

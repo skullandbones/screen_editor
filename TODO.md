@@ -7509,6 +7509,20 @@ have been resolved and archived.
     Corrected line count calculation in `renderStatusBar()` to account for
     exclusive `ec == 0` boundaries (`lines = er - sr; if (ec > 0)...`).
 
+- [x] **Bug 2.13.4**: Backwards Block Selection Normalization Missing +1 Offset
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 9.1 (Forward vs. Backwards
+    Normalization); `src/core/block.asm:456-555`.
+  - *Issue*: In `normalizeBlockBounds()` (`se_block.f90`), backwards selections
+    (`Cursor < Anchor`) swapped row and column endpoints directly without
+    applying the required `+1` column offset. Consequently, backwards
+    selections included the cursor position within the normalized interval,
+    causing `isCursorInBlock()` to evaluate to true at the cursor position
+    (e.g., Row 9 Col 0 in Step 38) and improperly suppress `doCopyBlock()`.
+  - *Resolution*: Updated `normalizeBlockBounds()` to add `+1` to column bounds
+    on backwards single-line and multi-line selections (`CursorCol + 1` and
+    `AnchorCol + 1`). Updated `solidifyBlock()` to freeze normalized bounds
+    into `blockStart*` and `blockEnd*`.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization
