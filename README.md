@@ -51,6 +51,10 @@ following tools:
   and validate the native Linux Perl profile (`se-pl`).
 * **GNU Fortran (`gfortran`)**: Modern Fortran (Fortran 2008/2018) compiler
   used to build the native Linux Fortran profile (`se-for`).
+* **GCC / Clang C++ (`g++` / `clang++`)**: Modern C++ compiler supporting
+  C++20 used to build the native Linux C++ profile (`se-cpp`).
+* **OpenJDK (`javac` and `java`)**: Java Development Kit (version 21+)
+  used to compile and run the native Linux Java profile (`se-java`).
 * **RomWBW Tools & `cpmtools`**: Host Linux tools (`cpmcp`, `cpmrm`, and
   `diskdefs`) used to create and manipulate CP/M disk images (`hd1k_combo.img`).
 
@@ -178,6 +182,7 @@ make se-next-native    # Native NextZXOS binaries (SE.NEX, .se)
 # 3. Build native Linux targets:
 make se-linux          # Linux native C profile
 make se-cpp            # Linux native C++ profile (se-cpp)
+make se-java           # Linux native Java profile (se-java)
 make se-rs             # Linux native Rust profile
 make se-pas            # Linux native Free Pascal binary (se-pas)
 make se-ada            # Linux native Ada profile
@@ -202,6 +207,7 @@ make check-lines
 make test              # Fast sanity integration test
 make test-conformity   # Full regression suite
 make test-cpp          # Linux native C++ automated test suite
+make test-java         # Linux native Java automated test suite
 make test-pascal       # Linux Native Pascal automated test suite
 make test-ada          # Linux native Ada test suite
 make test-go           # Linux native Go test suite
@@ -1574,6 +1580,24 @@ Install OpenJDK 21 on host Linux distributions:
   sudo pacman -S --needed jdk21-openjdk
   ```
 
+#### Portable / Standalone Archive Installation
+
+Alternatively, download and extract an OpenJDK binary archive (e.g. Eclipse
+Temurin or Oracle OpenJDK):
+
+```bash
+# Extract JDK archive to tools directory:
+mkdir -p tools
+tar -xzf openjdk-21*_linux-x64_bin.tar.gz -C tools/
+
+# Symlink to standard tools/jdk location:
+ln -sfn tools/jdk-21* tools/jdk
+export PATH="$PWD/tools/jdk/bin:$PATH"
+```
+
+The `se-java` launcher and Makefile automatically inspect `tools/jdk/bin/javac`
+and standard system paths.
+
 * **Verify Installation**:
   ```bash
   javac -version
@@ -1585,8 +1609,17 @@ Install OpenJDK 21 on host Linux distributions:
 From the repository root:
 
 ```bash
-# Compile se-java using javac toolchain:
+# Compile se-java using javac toolchain via Makefile:
 make se-java
+
+# Or explicitly pass an alternative javac path (e.g. custom JDK):
+make se-java JAVAC=/path/to/jdk/bin/javac
+
+# Or compile manually using javac:
+mkdir -p ports/java/build
+javac -d ports/java/build ports/java/src/se/*.java
+cp -f ports/java/bin/se-java se-java
+chmod +x se-java
 
 # Clean build artifacts:
 make clean
