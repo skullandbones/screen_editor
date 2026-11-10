@@ -87,10 +87,12 @@ contains
       call getLineText(r, lineStr)
       col = findSubslice(lineStr, query, 0, searchCaseSensitive)
       if (col >= 0) then
-        outRow = r
-        outCol = col
-        found = .true.
-        return
+        if (r < startRow .or. col < startCol) then
+          outRow = r
+          outCol = col
+          found = .true.
+          return
+        end if
       end if
     end do
   end function findNextFrom
@@ -104,7 +106,7 @@ contains
 
     call packLine(curRow)
     curRow = mRow
-    curCol = mCol
+    curCol = mCol + qLen
 
     if (mRow < viewTopRow .or. mRow >= viewTopRow + textRows) then
       half = textRows / 2
@@ -309,11 +311,14 @@ contains
 
   function doCtrlFFind() result(res)
     logical :: res
-    character(len=64) :: entered
+    character(len=64) :: entered, prefill
     integer :: mr, mc
 
     res = .false.
-    if (.not. promptSearchBox(.false., trim(searchQuery), entered)) return
+    prefill = getSelectedText()
+    if (len_trim(prefill) > 28) prefill = prefill(1:28)
+
+    if (.not. promptSearchBox(.false., trim(prefill), entered)) return
 
     if (len_trim(entered) > 0) then
       searchQuery = trim(entered)
@@ -332,30 +337,42 @@ contains
       res = .true.
     else if (hadPreviousMatch) then
       call modalAlert("Search Completed", "Search completed.", "")
+      call halConsoleSetCursorVis(1)
+      call renderAllLines()
     else
       call cancelBlock()
-      call renderAllLines()
       call modalAlert("Pattern Not Found", "Pattern not found.", "")
+      call halConsoleSetCursorVis(1)
+      call renderAllLines()
     end if
   end function doCtrlFFind
 
   subroutine doCtrlNNext()
     integer :: mr, mc
+    integer :: startCol
     if (len_trim(searchQuery) == 0) then
       if (doCtrlFFind()) return
       return
     end if
 
-    if (findNextFrom(curRow, curCol + 1, trim(searchQuery), mr, mc)) then
+    startCol = curCol + 1
+    if (blockMode == blockModeSolidified .and. curRow == normStartRow) then
+      startCol = normStartCol + 1
+    end if
+
+    if (findNextFrom(curRow, startCol, trim(searchQuery), mr, mc)) then
       hadPreviousMatch = .true.
       call jumpAndHighlightMatch(mr, mc, len_trim(searchQuery))
       call renderAllLines()
     else if (hadPreviousMatch) then
       call modalAlert("Search Completed", "Search completed.", "")
+      call halConsoleSetCursorVis(1)
+      call renderAllLines()
     else
       call cancelBlock()
-      call renderAllLines()
       call modalAlert("Pattern Not Found", "Pattern not found.", "")
+      call halConsoleSetCursorVis(1)
+      call renderAllLines()
     end if
   end subroutine doCtrlNNext
 
@@ -444,5 +461,7 @@ contains
     write(cntStr, '(I0)') replaceCount
     msg = "Replace done: " // trim(cntStr) // " replacement(s)."
     call modalAlert("Replace Done", trim(msg), "")
+    call halConsoleSetCursorVis(1)
+    call renderAllLines()
   end subroutine doCtrlRReplace
 end module se_search

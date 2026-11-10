@@ -7578,6 +7578,23 @@ have been resolved and archived.
     `Any unsaved edits will be lost if discarded.`, `Save changes?`), saving the
     document on `modalResYes` and clearing `fileModified` on `modalResNo`.
 
+- [x] **Bug 2.13.9**: Search Prompt Pre-filling Query & Missing Alert Redraw
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (Find Text Modal Dialog);
+    `src/core/search.c:544-553`.
+  - *Issue*: In `doCtrlFFind()` (`se_search.f90`), `promptSearchBox()` was
+    passed `trim(searchQuery)` as initial input buffer, pre-filling prior search
+    queries instead of starting empty (or pre-filling single-line block
+    selection text). When subsequent searches were typed, input was appended
+    to the previous query (e.g. typing `content` produced `line 15content`).
+    In addition, dismissals of `modalAlert()` did not re-render document lines,
+    leaving modal frames on screen and failing Step 45.
+  - *Resolution*: Implemented `getSelectedText()` in `se_block.f90` to supply up
+    to 28 characters from active single-line block selections as initial prefill
+    (empty otherwise). In `se_search.f90`, updated `doCtrlFFind()` to prefill
+    from `getSelectedText()`, preserve existing query on empty Enter, and call
+    `renderAllLines()` after modal alert dismissals. Updated `findNextFrom()`
+    wrap-around bounds checking and cursor landing to match canonical behavior.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization

@@ -474,4 +474,36 @@ contains
     close(u)
     rc = 0
   end function blockSaveToFile
+
+  function getSelectedText() result(res)
+    character(len=64) :: res
+    character(len=:), allocatable :: sLine
+    integer :: l, n
+
+    res = ""
+    if (blockMode == blockModeOff) return
+    if (blockMode == blockModeSelecting) call solidifyBlock()
+    call normalizeBlockBounds()
+    if (curRow < normStartRow .or. curRow > normEndRow .or. &
+        (normStartRow == normEndRow .and. &
+         (curCol < normStartCol .or. curCol > normEndCol))) then
+      call cancelBlock()
+      return
+    end if
+
+    call packLine(curRow)
+    call getLineText(normStartRow, sLine)
+    l = len(sLine)
+    if (normStartCol < l) then
+      if (normStartRow == normEndRow) then
+        n = normEndCol - normStartCol
+      else
+        n = l - normStartCol
+      end if
+      if (n > 28) n = 28
+      if (n > 0) then
+        res = sLine(normStartCol + 1:normStartCol + n)
+      end if
+    end if
+  end function getSelectedText
 end module se_block
