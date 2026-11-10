@@ -25,6 +25,9 @@ se-lisp
 /se-pl
 se-for
 se-cpp
+/se-java
+ports/java/build/
+*.class
 *.mod
 *.so
 .Random.seed

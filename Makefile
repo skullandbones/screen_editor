@@ -63,6 +63,8 @@ TARGET_LISP = se-lisp
 TARGET_PERL = se-pl
 TARGET_FORTRAN = se-for
 TARGET_CPP = se-cpp
+TARGET_JAVA = se-java
+JAVA_SRCS = $(wildcard ports/java/src/se/*.java)
 RUST_SRCS = $(wildcard ports/rust/src/*.rs) ports/rust/Cargo.toml
 PASCAL_SRCS = $(wildcard ports/pascal/src/*.pas)
 ADA_SRCS = $(wildcard ports/ada/src/*.ad[sb])
@@ -133,6 +135,26 @@ A68G_BIN := $(firstword $(wildcard \
 	/home/ai_user/projects/experiment/src/tools/algol68g/bin/a68g))
 A68G ?= $(if $(A68G_BIN),$(A68G_BIN),a68g)
 
+JAVAC_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/jdk/bin/javac \
+	$(TOOLS_DIR)/jdk/bin/javac \
+	$(WORKSPACE_ROOT)/tools/jdk/bin/javac \
+	$(CURDIR)/../../tools/jdk/bin/javac \
+	$(CURDIR)/../tools/jdk/bin/javac \
+	$(CURDIR)/../../../tools/jdk/bin/javac \
+	/home/ai_user/projects/experiment/tools/jdk/bin/javac))
+JAVAC ?= $(if $(JAVAC_BIN),$(JAVAC_BIN),javac)
+
+JAVA_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/jdk/bin/java \
+	$(TOOLS_DIR)/jdk/bin/java \
+	$(WORKSPACE_ROOT)/tools/jdk/bin/java \
+	$(CURDIR)/../../tools/jdk/bin/java \
+	$(CURDIR)/../tools/jdk/bin/java \
+	$(CURDIR)/../../../tools/jdk/bin/java \
+	/home/ai_user/projects/experiment/tools/jdk/bin/java))
+JAVA ?= $(if $(JAVA_BIN),$(JAVA_BIN),java)
+
 ifeq ($(wildcard $(A68G)),)
   ifeq ($(shell command -v $(A68G) 2>/dev/null),)
     ifneq ($(A68G_BIN),)
@@ -170,6 +192,7 @@ CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 	test-pascal test-ada test-a68 se-go test-go se-lisp test-lisp \
 	se-pl test-perl test-pl test-for test-fortran \
 	se-cpp test-cpp test-se-cpp \
+	se-java test-java \
 	se-next-cpm \
 	se-next-native test-next \
 	demo-next plugins image next-image init-image clean-image \
@@ -369,6 +392,13 @@ $(TARGET_FORTRAN): $(FORTRAN_SRCS)
 $(TARGET_CPP): $(CPP_SRCS) $(CPP_HEADERS)
 	@echo "==> Compiling $(TARGET_CPP) with $(CXX)..."
 	$(CXX) $(CXXFLAGS) -o $(TARGET_CPP) $(CPP_SRCS)
+
+$(TARGET_JAVA): $(JAVA_SRCS)
+	@echo "==> Compiling $(TARGET_JAVA) with $(JAVAC)..."
+	mkdir -p ports/java/build
+	$(JAVAC) -d ports/java/build $(JAVA_SRCS)
+	cp -f ports/java/bin/se-java $(TARGET_JAVA)
+	chmod +x $(TARGET_JAVA)
 
 se-next-cpm: $(TARGET_NEXT_CPM)
 
@@ -659,6 +689,13 @@ test-cpp: $(TARGET_CPP)
 
 test-se-cpp: test-cpp
 
+test-java: $(TARGET_JAVA)
+	@echo "==> Running Linux Native Java Profile test suite..."
+	python3 tests/test_shell_terminal_restore.py --java
+	python3 tests/test_directory_navigation.py --java
+	python3 tests/test_browser_file_management.py --java
+	python3 tests/test_linux_native.py --java
+
 test-tour: $(TARGET_LINUX)
 	@echo "==> Running cross-profile screen tour regression suite..."
 	python3 tests/test_screen_tour.py --linux \
@@ -710,7 +747,7 @@ test-full: test-config test-32k test-cpm3 test-conformity test-plugins \
 clean:
 	rm -f $(TARGET) $(TARGET_SEC) $(TARGET_LINUX) $(TARGET_RUST) \
 		$(TARGET_GO) $(TARGET_LISP) $(TARGET_PERL) $(TARGET_FORTRAN) \
-		$(TARGET_CPP) \
+		$(TARGET_CPP) $(TARGET_JAVA) ports/java/build/*.class \
 		ports/fortran/build/*.o ports/fortran/build/*.mod \
 		$(TARGET_PASCAL) ports/pascal/build/*.ppu \
 		ports/pascal/build/*.o \

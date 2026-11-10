@@ -235,6 +235,8 @@ if __name__ == "__main__":
             TARGET_BIN = "./se-for"
         elif arg in ("--cpp", "--se-cpp"):
             TARGET_BIN = "./se-cpp"
+        elif arg in ("--java", "--se-java"):
+            TARGET_BIN = "./se-java"
         elif arg == "--python":
             TARGET_BIN = "./ports/python/bin/se"
 

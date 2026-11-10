@@ -46,6 +46,8 @@ elif "--lisp" in sys.argv or "--se-lisp" in sys.argv:
     TARGET_BIN = "se-lisp"
 elif "--pl" in sys.argv or "--se-pl" in sys.argv or "--perl" in sys.argv:
     TARGET_BIN = "se-pl"
+elif "--java" in sys.argv or "--se-java" in sys.argv:
+    TARGET_BIN = "se-java"
 elif "--python" in sys.argv or "--se-py" in sys.argv:
     TARGET_BIN = os.path.join("ports", "python", "bin", "se")
 

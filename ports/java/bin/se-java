@@ -1,0 +1,31 @@
+#!/bin/sh
+# ports/java/bin/se-java - Launcher for SE Java Profile (se-java)
+# Line width <= 80 characters strictly enforced.
+
+# Resolve repository root
+DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ -d "$DIR/ports/java/build" ]; then
+    ROOT="$DIR"
+else
+    ROOT="$(cd "$DIR/../.." && pwd)"
+fi
+
+JAVA_CMD=""
+for cand in \
+    "$ROOT/tools/jdk/bin/java" \
+    "$ROOT/../tools/jdk/bin/java" \
+    "$ROOT/../../tools/jdk/bin/java" \
+    /home/ai_user/projects/experiment/tools/jdk/bin/java \
+    "$(command -v java 2>/dev/null)"; do
+    if [ -x "$cand" ]; then
+        JAVA_CMD="$cand"
+        break
+    fi
+done
+
+if [ -z "$JAVA_CMD" ]; then
+    echo "se-java: error: java runtime not found." >&2
+    exit 127
+fi
+
+exec "$JAVA_CMD" -cp "$ROOT/ports/java/build" se.Main "$@"

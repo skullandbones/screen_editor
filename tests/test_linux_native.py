@@ -29,6 +29,7 @@ USE_FORTRAN = (
     "--for" in sys.argv or "--se-for" in sys.argv or "--fortran" in sys.argv
 )
 USE_CPP = "--cpp" in sys.argv or "--se-cpp" in sys.argv
+USE_JAVA = "--java" in sys.argv or "--se-java" in sys.argv
 USE_LISP = "--lisp" in sys.argv or "--se-lisp" in sys.argv
 USE_PERL = "--perl" in sys.argv or "--pl" in sys.argv or "--se-pl" in sys.argv
 USE_GO = "--go" in sys.argv
@@ -38,30 +39,34 @@ USE_ADA = "--ada" in sys.argv
 USE_A68 = "--a68" in sys.argv
 PY_MODE = "--python" in sys.argv
 TARGET_NAME = (
-    "se-cpp"
-    if USE_CPP
+    "se-java"
+    if USE_JAVA
     else (
-        "se-for"
-        if USE_FORTRAN
+        "se-cpp"
+        if USE_CPP
         else (
-            "se-lisp"
-            if USE_LISP
+            "se-for"
+            if USE_FORTRAN
             else (
-                "se-pl"
-                if USE_PERL
+                "se-lisp"
+                if USE_LISP
                 else (
-                    "se-go"
-                    if USE_GO
+                    "se-pl"
+                    if USE_PERL
                     else (
-                        "se-a68"
-                        if USE_A68
+                        "se-go"
+                        if USE_GO
                         else (
-                            "se-ada"
-                            if USE_ADA
+                            "se-a68"
+                            if USE_A68
                             else (
-                                "se-pas"
-                                if USE_PASCAL
-                                else ("se-rs" if USE_RUST else "se-linux")
+                                "se-ada"
+                                if USE_ADA
+                                else (
+                                    "se-pas"
+                                    if USE_PASCAL
+                                    else ("se-rs" if USE_RUST else "se-linux")
+                                )
                             )
                         )
                     )
@@ -3433,7 +3438,9 @@ def test_bug_2_4_44_about_screen_canonical_layout():
         )
 
         # 2. Canonical version with build date and predominant language
-        if USE_CPP:
+        if USE_JAVA:
+            lang_tag = "(Java)"
+        elif USE_CPP:
             lang_tag = "(C++)"
         elif USE_LISP:
             lang_tag = "(Lisp)"
@@ -4272,7 +4279,9 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
         about_raw = read_all_available(master, 0.4)
         about_out = about_raw.decode("utf-8", errors="replace")
 
-        if USE_CPP:
+        if USE_JAVA:
+            ver_row = "\x1b[9;17H       version 1.2.1 (2026-11-04) (Java)"
+        elif USE_CPP:
             ver_row = "\x1b[9;17H        version 1.2.1 (2026-11-04) (C++)"
         elif USE_LISP:
             ver_row = "\x1b[9;17H       version 1.2.1 (2026-11-04) (Lisp)"

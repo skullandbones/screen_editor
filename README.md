@@ -1543,6 +1543,92 @@ python3 tests/test_editor_headless.py --cpp
 
 ---
 
+## Native Linux Java Profile (`se-java`)
+
+`se-java` is the native Linux port of SE (Screen Editor) implemented in Java
+(OpenJDK 21+), strictly conforming to the canonical user experience and visual
+design specified in [`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+### 1. Java Toolchain Installation
+
+Building and running `se-java` requires OpenJDK 21 or later (`javac`
+and `java`).
+
+#### Package Manager Installation
+
+Install OpenJDK 21 on host Linux distributions:
+
+* **Ubuntu / Debian / Linux Mint**:
+  ```bash
+  sudo apt update
+  sudo apt install -y openjdk-21-jdk
+  ```
+
+* **Fedora / RHEL / CentOS**:
+  ```bash
+  sudo dnf install -y java-21-openjdk-devel
+  ```
+
+* **Arch Linux / Manjaro**:
+  ```bash
+  sudo pacman -S --needed jdk21-openjdk
+  ```
+
+* **Verify Installation**:
+  ```bash
+  javac -version
+  java -version
+  ```
+
+### 2. Building `se-java`
+
+From the repository root:
+
+```bash
+# Compile se-java using javac toolchain:
+make se-java
+
+# Clean build artifacts:
+make clean
+```
+
+The resulting launcher `se-java` is placed in the project root directory.
+
+### 3. Running `se-java`
+
+`se-java` can be launched directly from the Linux terminal:
+
+```bash
+# Launch interactive editor with an empty scratchpad:
+./se-java
+
+# Open a specific file at Line 1:
+./se-java filename.txt
+
+# Open a file and jump directly to Line 42:
+./se-java filename.txt:42
+
+# Display command-line usage and options:
+./se-java --help
+```
+
+### 4. Running the Java Test Suite
+
+The native Linux test harnesses validate `se-java` across headless PTY sessions:
+
+```bash
+# Run Java test suite via make:
+make test-java
+
+# Or execute individual test harnesses directly:
+python3 tests/test_shell_terminal_restore.py --java
+python3 tests/test_directory_navigation.py --java
+python3 tests/test_browser_file_management.py --java
+python3 tests/test_linux_native.py --java
+```
+
+---
+
 ## Project Structure
 
 ```
@@ -1554,6 +1640,7 @@ screen_editor/
 ├── requirements.txt        # Python dependencies for tests & tools
 ├── SE.COM                  # Assembled CP/M binary
 ├── se-cpp                  # Linux native C++ binary
+├── se-java                 # Linux native Java executable launcher
 ├── se-pas                  # Linux native Free Pascal binary
 ├── se-ada                  # Linux native Ada binary
 ├── se-a68                  # Linux native Algol-68 binary launcher
@@ -1575,6 +1662,10 @@ screen_editor/
 │   │   ├── build/          # Compiled module (.mod) and object (.o) outputs
 │   │   └── src/            # Fortran source modules (se_editor.f90, etc.)
 │   ├── go/                 # Go native Linux profile (se-go)
+│   ├── java/               # Java native Linux profile (se-java)
+│   │   ├── bin/            # Launcher script (se-java)
+│   │   ├── build/          # Compiled class files
+│   │   └── src/se/         # Java source files (Editor.java, HAL.java, etc.)
 │   ├── lisp/               # Common Lisp native Linux profile (se-lisp)
 │   │   ├── build.lisp      # SBCL standalone image compilation script
 │   │   └── src/            # Common Lisp source files (main.lisp, etc.)
