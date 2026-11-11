@@ -3603,9 +3603,9 @@ have been resolved and archived.
   `termios` / `tty` raw terminal driver, object-based line buffer paging,
   `SE.CFG` reader/writer, modular Python plugins.
 - **Build Target**: `make se-py` (verified via `make test-py`).
-- **Status**: Active / 1 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
-  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.100 Resolved, 1 Open;
-  Bugs 2.7.45, 2.7.64, 2.7.72, 2.7.88, 2.7.90, 2.7.91 Rejected).
+- **Status**: Complete / 0 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
+  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.101 Resolved; Bugs 2.7.45,
+  2.7.64, 2.7.72, 2.7.88, 2.7.90, 2.7.91 Rejected).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.7.1: Unreachable File Save (Ctrl+S) Due to Dispatch Collision**:
     - *Symptom*: Pressing `Ctrl+S` moves cursor left instead of saving file.
@@ -5084,22 +5084,26 @@ have been resolved and archived.
       via `ports/python/tests/test_editor.py` (67/67 passing) and
       `tests/test_editor_headless.py --python` Steps 47–49 passing 100%.
 
-  - [ ] **Bug 2.7.101: Directory Browser 2-Space Left Padding Misalignment
-    in Expanded Geometries**:
+  - [x] **Bug 2.7.101: Directory Browser 2-Space Left Padding Misalignment
+    in Expanded Geometries [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1, 14.2, 15.3.2;
       `ports/python/se/ui.py:434`.
-    - *Issue*: In `render_browser_screen()` (`ports/python/se/ui.py`), each
-      rendered directory grid row is constructed by prefixing with
-      `pad_str + "  "`. This injects 2 extra spaces on top of the calculated
-      `left_pad` margin, shifting all directory grid columns 2 positions to
-      the right and causing column alignment checks to fail.
+    - *Issue*: In `render_directory_workspace()` (`ports/python/se/ui.py`),
+      each rendered directory grid row and prompt footer row was constructed
+      by prefixing with `pad_str + "  "`. This injected 2 extra spaces on top
+      of the calculated `left_pad` margin, shifting all directory grid columns
+      2 positions to the right and causing column alignment checks to fail.
     - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
       --python`: `Column 2 violates 2-space inter-column separation:
       '  a_very_long_te'`.
-    - *Remediation Plan*: Remove the extraneous `"  "` prefix from the row
-      assembly expression in `ports/python/se/ui.py:434` so the row starts
-      strictly with `pad_str` (`~` followed by `left_pad` spaces). Verify
-      with `python3 tests/test_directory_navigation.py --python`.
+    - *Resolution*: Removed extraneous `"  "` prefixes from row assembly
+      expressions and prompt formatting in `ports/python/se/ui.py` so rows
+      start strictly with `pad_str` (`~` followed by `left_pad` spaces),
+      and corrected `top_row` calculation to `(rows - content_h) // 2 + 1`.
+      Updated `ports/python/tests/test_editor.py` cursor column assertions.
+      Validated via `python3 tests/test_directory_navigation.py --python`
+      (5/5 passed), `ports/python/tests/` (106/106 passed), and
+      `tests/test_ui_ux_compliance.py --python` (10/10 passed).
 
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,
