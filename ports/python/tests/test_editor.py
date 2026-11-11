@@ -3206,9 +3206,9 @@ class TestEditor(unittest.TestCase):
         out = "".join(captured)
         self.assertIn("\x1b[7mEnter filename to open:\x1b[0m [abc", out)
         # Verify cursor col accounts for plain text length (not ANSI escapes)
-        # ~ (col 1) + 2 spaces left_pad + "  Enter filename to open: [" (27)
-        # = 30 cols before input text; cursor_pos=3 -> col 34
-        self.assertEqual(locates[-1][1], 34)
+        # ~ (col 1) + 2 spaces left_pad + "Enter filename to open: [" (25)
+        # = 28 cols before input text; cursor_pos=3 -> col 32
+        self.assertEqual(locates[-1][1], 32)
 
         captured.clear()
         locates.clear()
@@ -3220,7 +3220,7 @@ class TestEditor(unittest.TestCase):
         )
         prompt_out = "".join(captured)
         self.assertIn("\x1b[7mEnter filename to open:\x1b[0m [abcd", prompt_out)
-        self.assertEqual(locates[-1][1], 35)
+        self.assertEqual(locates[-1][1], 33)
 
         print(
             "[+] Step 66: Browser prompt label highlighting verified.",
