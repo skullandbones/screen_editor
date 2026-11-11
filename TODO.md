@@ -8139,12 +8139,12 @@ assembly modifications.
   `plugins/markdown.so`).
 - **Specification Reference**: `plugins/markdown.asm`; `docs/UI_UX_DESIGN.md`
   Section 4.3 and 14.1.
-- [ ] Structure modular C plugin source tree:
+- [x] Structure modular C plugin source tree:
   - `plugins/markdown/markdown.c`: Entry points (`execute`, `about`,
     `se_plugin_get_descriptor`).
   - `plugins/markdown/md_parser.c`: Markdown token and block parser.
   - `plugins/markdown/md_render.c`: VT100 / ANSI terminal renderer.
-- [ ] Implement Markdown viewer reader mode with full feature parity:
+- [x] Implement Markdown viewer reader mode with full feature parity:
   - Document parsing: H1 (`#`), H2 (`##`), H3/H4 (`###`), bold (`**`),
     italic (`*`), blockquotes (`>`), bullet lists (`-`, `*`), code blocks
     (fenced ```), and horizontal rules (`---`).
@@ -8159,17 +8159,17 @@ assembly modifications.
 
 ### 9.4 Build System & Makefile Integration
 - **Assigned Component**: Build Pipeline (`Makefile`).
-- [ ] Update `se-linux` compilation flags:
+- [x] Update `se-linux` compilation flags:
   - Link with `-ldl` to support `dlopen`, `dlsym`, `dlclose`.
-- [ ] Add Makefile targets for compiling Linux shared object plugins:
+- [x] Add Makefile targets for compiling Linux shared object plugins:
   - `plugins/markdown.so`: Build `-fPIC -shared` shared library from
     `plugins/markdown/*.c`.
   - Optional sample plugins (e.g. `plugins/rot13.so`, `plugins/wordcnt.so`).
-- [ ] Integrate plugin build into default Linux build / test dependencies.
+- [x] Integrate plugin build into default Linux build / test dependencies.
 
 ### 9.5 Automated Verification & Regression Testing
 - **Assigned Component**: Test Automation (`tests/test_linux_plugins.py`).
-- [ ] Implement comprehensive automated PTY integration test suite:
+- [x] Implement comprehensive automated PTY integration test suite:
   - Verify dynamic compilation and loading of `plugins/markdown.so`.
   - Launch `se-linux` with sample Markdown document.
   - Trigger Context Plugin Palette (`Ctrl+P`) and verify `MARKDOWN` entry.
@@ -8177,5 +8177,5 @@ assembly modifications.
   - Test scrolling (Down/Up/PgDn/PgUp), Help modal (`'?'`), and exit (`'q'`).
   - Open Plugin Manager (`Ctrl+Z`), verify slot occupancy, test unload/reload.
   - Verify clean terminal restoration and memory hygiene on exit.
-- [ ] Add `test_linux_plugins.py` to `make test-linux` target.
-- [ ] Enforce line length <= 80 characters (`make check-lines`).
+- [x] Add `test_linux_plugins.py` to `make test-linux` target.
+- [x] Enforce line length <= 80 characters (`make check-lines`).

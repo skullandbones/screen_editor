@@ -188,6 +188,19 @@ $(TARGET_LINUX): $(LINUX_MAIN_SRC) $(C_CORE_SRCS) $(C_HAL_LINUX_SRCS)
 	$(CC) $(CFLAGS) -o $(TARGET_LINUX) $(LINUX_MAIN_SRC) $(C_CORE_SRCS) \
 		$(C_HAL_LINUX_SRCS) -ldl
 
+# Linux Dynamic Shared Object Plugins
+PLUGINS_LINUX_DIR = plugins
+MARKDOWN_SO       = $(PLUGINS_LINUX_DIR)/markdown.so
+MARKDOWN_SRCS     = $(PLUGINS_LINUX_DIR)/markdown/markdown.c \
+                    $(PLUGINS_LINUX_DIR)/markdown/md_parser.c \
+                    $(PLUGINS_LINUX_DIR)/markdown/md_render.c
+
+$(MARKDOWN_SO): $(MARKDOWN_SRCS) src/include/se_plugin_abi.h
+	@echo "==> Compiling $(MARKDOWN_SO) with $(CC)..."
+	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include -o $@ $(MARKDOWN_SRCS)
+
+plugins-linux: $(MARKDOWN_SO)
+
 se-rust: $(TARGET_RUST)
 
 $(TARGET_RUST): $(RUST_SRCS)
@@ -511,10 +524,11 @@ demo-next: se-next-cpm se-next-native
 	@echo "==> Running live ZX Spectrum Next emulator demo..."
 	python3 tools/demo_next.py --target all
 
-test-linux: $(TARGET_LINUX)
+test-linux: $(TARGET_LINUX) $(MARKDOWN_SO)
 	@echo "==> Running Linux Native Profile automated test suite..."
 	python3 tests/test_linux_native.py
 	python3 tests/test_browser_file_management.py
+	python3 tests/test_linux_plugins.py
 
 test-rust: $(TARGET_RUST)
 	@echo "==> Running Linux Native Rust Profile automated test suite..."
@@ -599,4 +613,4 @@ clean:
 		$(TARGET_NEXT_DOT) SE SE_NEX.BIN dot_se.bin SEC.map *.lst \
 		src/*.lst *.obj src/*.obj *.lis *.def *.map *.sym src/*.o \
 		src/*.map src/*.sym plugins/*.PRL plugins/*.OVL plugins/*.bin \
-		plugins/*.lst plugins/*.sym
+		plugins/*.lst plugins/*.sym plugins/*.so

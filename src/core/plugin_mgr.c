@@ -693,18 +693,22 @@ void plugin_manager_ui(void)
             char buf[52];
             const char *type_str = "---";
             const char *status_str = "(empty)";
+            const char *name_str = "--------";
 
             if (s_linux_slots[i].entry.active) {
                 status_str = "Active";
                 type_str = s_linux_slots[i].is_builtin ?
                            "Builtin" : "Shared Lib";
+                name_str = (s_linux_slots[i].desc &&
+                            s_linux_slots[i].desc->name[0]) ?
+                           s_linux_slots[i].desc->name :
+                           s_linux_slots[i].entry.name;
             }
 
             snprintf(buf, sizeof(buf), "  %c[%u]   %-8.8s  %-10s  %s",
                      (i == selected) ? '>' : ' ',
                      (unsigned)i,
-                     s_linux_slots[i].entry.active ?
-                         s_linux_slots[i].entry.name : "--------",
+                     name_str,
                      status_str,
                      type_str);
             modal_draw_row_left(top + 4 + i, left, width, buf);
