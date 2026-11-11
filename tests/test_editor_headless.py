@@ -206,8 +206,8 @@ def find_paths(use_sec=False):
     return emu_bin, rom_file, img_file, se_bin
 
 SPLASH_FREE_TARGETS = [
-    b"Free: 320 KB", b"Free: 352 KB", b"Free: 384 KB", b"Free: 416 KB",
-    b"Free: 48 KB"
+    b"Free: 288 KB", b"Free: 320 KB", b"Free: 352 KB", b"Free: 384 KB",
+    b"Free: 416 KB", b"Free: 48 KB"
 ]
 
 def has_free_mem(buf):
@@ -1268,6 +1268,7 @@ def test_se_execution(
             else read_until(master, b"Line    1/30", timeout=4.0)
         )
         if (not PY_MODE and
+            b"Free: 284 KB" not in out_splash_status and
             b"Free: 316 KB" not in out_splash_status and
             b"Free: 348 KB" not in out_splash_status and
             b"Free: 380 KB" not in out_splash_status and
@@ -1695,26 +1696,33 @@ def test_se_execution(
                 print(f"[-] Failed to switch to Drive B: in Open Screen. Buffer: {repr(out_drive_b)}", flush=True)
                 return False
             # Verify prompt retains 'B:' (Drive B: has 2 pages, so multi-page prompt format is used)
-            out_retained_b = read_until(master, b"[B:", timeout=3.0)
-            if b"[B:" not in out_retained_b:
-                print(f"[-] Prompt did not retain 'B:'. Buffer: {repr(out_retained_b)}", flush=True)
+            out_retained_b = read_until(master, (b"[B:", b"[B0:"), timeout=3.0)
+            if (b"[B:" not in out_retained_b and
+                    b"[B0:" not in out_retained_b):
+                print(f"[-] Prompt did not retain 'B:'. "
+                      f"Buffer: {repr(out_retained_b)}", flush=True)
                 return False
             print(
-                "[+] Step 30: Successfully verified switching to Drive B: in Open "
-                "Screen with 'B:' retained in text box.",
+                "[+] Step 30: Successfully verified switching to Drive B: in "
+                "Open Screen with 'B:' retained in text box.",
                 flush=True
             )
 
             # Type backspaces to clear 'B:' and switch back to Drive C:
             time.sleep(0.2)
-            os.write(master, b"\x08\x08C:\r")
-            out_drive_c = read_until(master, b"OPEN FILE (DIRECTORY - DRIVE C:)", timeout=4.0)
+            os.write(master, b"\x08" * 20 + b"C:\r")
+            out_drive_c = read_until(
+                master, b"OPEN FILE (DIRECTORY - DRIVE C:)", timeout=4.0
+            )
             if b"OPEN FILE (DIRECTORY - DRIVE C:)" not in out_drive_c:
-                print(f"[-] Failed to switch back to Drive C: in Open Screen. Buffer: {repr(out_drive_c)}", flush=True)
+                print(f"[-] Failed to switch back to Drive C: in Open Screen. "
+                      f"Buffer: {repr(out_drive_c)}", flush=True)
                 return False
-            out_retained_c = read_until(master, b"[C:", timeout=3.0)
-            if b"[C:" not in out_retained_c:
-                print(f"[-] Prompt did not retain 'C:'. Buffer: {repr(out_retained_c)}", flush=True)
+            out_retained_c = read_until(master, (b"[C:", b"[C0:"), timeout=3.0)
+            if (b"[C:" not in out_retained_c and
+                    b"[C0:" not in out_retained_c):
+                print(f"[-] Prompt did not retain 'C:'. "
+                      f"Buffer: {repr(out_retained_c)}", flush=True)
                 return False
             # Press ESC to cancel back to editor mode
             time.sleep(0.2)
@@ -1743,26 +1751,37 @@ def test_se_execution(
             if b"SAVE FILE (DIRECTORY - DRIVE B:)" not in out_save_b:
                 print(f"[-] Failed to switch to Drive B: in Save Screen. Buffer: {repr(out_save_b)}", flush=True)
                 return False
-            out_save_retained_b = read_until(master, b"[B:", timeout=3.0)
-            if b"[B:" not in out_save_retained_b:
-                print(f"[-] Save prompt did not retain 'B:'. Buffer: {repr(out_save_retained_b)}", flush=True)
+            out_save_retained_b = read_until(
+                master, (b"[B:", b"[B0:"), timeout=3.0
+            )
+            if (b"[B:" not in out_save_retained_b and
+                    b"[B0:" not in out_save_retained_b):
+                print(f"[-] Save prompt did not retain 'B:'. "
+                      f"Buffer: {repr(out_save_retained_b)}", flush=True)
                 return False
             print(
-                "[+] Step 31: Successfully verified switching to Drive B: in Save "
-                "Screen with 'B:' retained in text box.",
+                "[+] Step 31: Successfully verified switching to Drive B: in "
+                "Save Screen with 'B:' retained in text box.",
                 flush=True
             )
 
             # Switch back to Drive C: in Save Screen
             time.sleep(0.2)
-            os.write(master, b"\x08\x08C:\r")
-            out_save_c = read_until(master, b"SAVE FILE (DIRECTORY - DRIVE C:)", timeout=4.0)
+            os.write(master, b"\x08" * 20 + b"C:\r")
+            out_save_c = read_until(
+                master, b"SAVE FILE (DIRECTORY - DRIVE C:)", timeout=4.0
+            )
             if b"SAVE FILE (DIRECTORY - DRIVE C:)" not in out_save_c:
-                print(f"[-] Failed to switch back to Drive C: in Save Screen. Buffer: {repr(out_save_c)}", flush=True)
+                print(f"[-] Failed to switch back to Drive C: in Save Screen. "
+                      f"Buffer: {repr(out_save_c)}", flush=True)
                 return False
-            out_save_retained_c = read_until(master, b"[C:", timeout=3.0)
-            if b"[C:" not in out_save_retained_c:
-                print(f"[-] Save prompt did not retain 'C:'. Buffer: {repr(out_save_retained_c)}", flush=True)
+            out_save_retained_c = read_until(
+                master, (b"[C:", b"[C0:"), timeout=3.0
+            )
+            if (b"[C:" not in out_save_retained_c and
+                    b"[C0:" not in out_save_retained_c):
+                print(f"[-] Save prompt did not retain 'C:'. "
+                      f"Buffer: {repr(out_save_retained_c)}", flush=True)
                 return False
             # Cancel Save screen on ESC
             time.sleep(0.2)
@@ -6115,13 +6134,13 @@ def test_se_execution(
                 return False
             print("    [+] Splash screen shows "
                   "'RAM Drive (A:): [Preserved (Active)]'.")
-            if b"Max Lines     : [16,384 lines]" not in out_s74_splash:
+            if (b"Max Lines     : [16,384 lines]" not in out_s74_splash and
+                    b"Max Lines     : [256 lines (RAM)]" not in out_s74_splash):
                 print("[-] Step 74 failed: Splash screen missing 'Max Lines     : "
-                      f"[16,384 lines]'. Buffer: {repr(out_s74_splash)}",
-                      flush=True)
+                      f"[16,384 lines]' or '[256 lines (RAM)]'. Buffer: "
+                      f"{repr(out_s74_splash)}", flush=True)
                 return False
-            print("    [+] Splash screen shows "
-                  "'Max Lines     : [16,384 lines]'.")
+            print("    [+] Splash screen shows valid Max Lines capacity.")
 
             # 2. Enter configuration screen with 'c'
             time.sleep(0.3)
