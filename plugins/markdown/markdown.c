@@ -104,12 +104,18 @@ static int plugin_execute(const se_host_api_t *host, void *arg)
             break;
         }
 
-        if (k == KEY_UP || k == 'k' || k == KEY_CTRL_E) {
+        if (k == KEY_CTRL_Q) {
+            host->show_cursor();
+            host->print_str("\033[0m");
+            return KEY_CTRL_Q;
+        }
+
+        if (k == KEY_UP) {
             if (st.top_visible_row > 0) {
                 st.top_visible_row--;
             }
-        } else if (k == KEY_DOWN || k == 'j' || k == KEY_ENTER ||
-                   k == '\r' || k == '\n' || k == KEY_CTRL_X) {
+        } else if (k == KEY_DOWN || k == KEY_ENTER ||
+                   k == '\r' || k == '\n') {
             if (st.top_visible_row < max_top) {
                 st.top_visible_row++;
             }
@@ -119,15 +125,19 @@ static int plugin_execute(const se_host_api_t *host, void *arg)
             } else {
                 st.top_visible_row = 0;
             }
-        } else if (k == KEY_PGDN || k == KEY_CTRL_V || k == ' ') {
+        } else if (k == KEY_PGDN || k == KEY_CTRL_V) {
             st.top_visible_row += st.viewport_rows;
             if (st.top_visible_row > max_top) {
                 st.top_visible_row = max_top;
             }
-        } else if (k == KEY_HOME || k == KEY_CTRL_A || k == KEY_CTRL_T) {
+        } else if (k == KEY_CTRL_T) {
             st.top_visible_row = 0;
-        } else if (k == KEY_END || k == KEY_CTRL_G) {
+        } else if (k == KEY_CTRL_G) {
             st.top_visible_row = max_top;
+        } else if (k == KEY_HOME || k == KEY_CTRL_A || k == KEY_LEFT) {
+            st.view_left_col = 0;
+        } else if (k == KEY_END || k == KEY_CTRL_E || k == KEY_RIGHT) {
+            st.view_left_col = 40;
         } else if (k == '?' || k == 'h' || k == 'H' || k == KEY_CTRL_K) {
             md_show_help(&st);
             host->print_str("\033[2J\033[H");

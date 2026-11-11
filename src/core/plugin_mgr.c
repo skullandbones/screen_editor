@@ -326,6 +326,11 @@ static const char *host_api_get_doc_filename(void)
     return g_current_filename;
 }
 
+static int host_api_save_file_dialog(char *dest, size_t max_len)
+{
+    return ui_browser_save_dialog(dest, max_len);
+}
+
 static const se_host_api_t s_host_api = {
     sizeof(se_host_api_t),
     SE_PLUGIN_ABI_VERSION,
@@ -357,7 +362,8 @@ static const se_host_api_t s_host_api = {
     host_api_modal_alert,
     host_api_modal_confirm,
     host_api_get_block_bounds,
-    host_api_get_doc_filename
+    host_api_get_doc_filename,
+    host_api_save_file_dialog
 };
 
 static void safe_copy_name8(char *dest, const char *src)
@@ -852,15 +858,32 @@ void show_plugin_palette_ctx(uint8_t ctx)
             }
             break;
         }
-        if (k >= '0' && k < ('0' + num_items)) {
-            selected = (uint8_t)(k - '0');
-            k = KEY_ENTER;
+        if (k >= '0' && k <= '9') {
+            uint8_t target_slot = (uint8_t)(k - '0');
+            for (i = 0; i < num_items; i++) {
+                if (active_indices[i] == target_slot) {
+                    selected = i;
+                    k = KEY_ENTER;
+                    break;
+                }
+            }
         }
         if (k == KEY_ENTER || k == '\r' || k == '\n') {
             uint8_t slot_to_exec = active_indices[selected];
             g_need_screen_render = 1;
             g_need_status_render = 1;
-            plugin_exec_slot(slot_to_exec, 0);
+            while (hal_console_check_key()) {
+                int ch = hal_console_getkey();
+                if (ch != '\r' && ch != '\n' && ch > 0) {
+                    break;
+                }
+            }
+            int res = plugin_exec_slot(slot_to_exec, 0);
+            if (res == KEY_CTRL_Q || res == 17) {
+                if (modal_confirm_save_changes() == MODAL_RES_OK) {
+                    g_editor_exit_flag = 1;
+                }
+            }
             break;
         }
         if (k == KEY_UP) {

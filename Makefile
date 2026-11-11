@@ -653,6 +653,7 @@ test-linux: $(TARGET_LINUX) $(MARKDOWN_SO)
 	python3 tests/test_linux_native.py
 	python3 tests/test_browser_file_management.py
 	python3 tests/test_linux_plugins.py
+	python3 tests/test_linux_markdown_plugin.py
 
 test-rust: $(TARGET_RUST)
 	@echo "==> Running Linux Native Rust Profile automated test suite..."

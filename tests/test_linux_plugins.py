@@ -183,8 +183,8 @@ def test_markdown_viewer_interaction():
             )
 
             # Verify read-only status bar
-            assert "[READ-ONLY: MARKDOWN]" in view_out, (
-                f"Missing '[READ-ONLY: MARKDOWN]' status bar:\n{view_out}"
+            assert "^K: Help screen" in view_out, (
+                f"Missing '^K: Help screen' status bar:\n{view_out}"
             )
             assert "Heading 1 Header" in view_out, (
                 f"H1 Header not rendered:\n{view_out}"
@@ -232,7 +232,7 @@ def test_markdown_viewer_interaction():
                 "utf-8", errors="replace"
             )
             # Should return cleanly to editor
-            assert "[READ-ONLY: MARKDOWN]" not in exit_viewer_out, (
+            assert "^K: Help screen" not in exit_viewer_out, (
                 "Failed to exit read-only viewer mode"
             )
 
@@ -397,7 +397,7 @@ def test_markdown_load_run_unload_lifecycle():
             md_view_out = read_all_available(master, 0.4).decode(
                 "utf-8", errors="replace"
             )
-            assert "[READ-ONLY: MARKDOWN]" in md_view_out, (
+            assert "^K: Help screen" in md_view_out, (
                 f"Viewer status bar missing:\n{md_view_out}"
             )
             assert "Lifecycle Document" in md_view_out, (

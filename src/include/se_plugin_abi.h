@@ -94,6 +94,9 @@ struct se_host_api {
 
     /* Document Metadata */
     const char *(*get_doc_filename)(void);
+
+    /* Interactive Browser Dialogs */
+    int      (*save_file_dialog)(char *dest, size_t max_len);
 };
 
 /* Plugin Descriptor Record */

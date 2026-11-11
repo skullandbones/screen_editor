@@ -149,5 +149,42 @@ int md_parse_line(const char *raw, size_t len, int in_fence,
         }
     }
 
+    /* Markdown Tables (| cell | cell |) */
+    if (i < len && raw[i] == '|') {
+        size_t p2 = i + 1;
+        int has_second = 0;
+        while (p2 < len) {
+            if (raw[p2] == '|') {
+                has_second = 1;
+                break;
+            }
+            p2++;
+        }
+        if (has_second) {
+            int is_delim = 1;
+            int hyphen_count = 0;
+            size_t c;
+            for (c = i; c < len; c++) {
+                char ch = raw[c];
+                if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+                    continue;
+                }
+                if (ch == '|' || ch == ':') continue;
+                if (ch == '-') {
+                    hyphen_count++;
+                    continue;
+                }
+                is_delim = 0;
+                break;
+            }
+            if (is_delim && hyphen_count > 0) {
+                out->type = MD_LINE_TABLE_DELIM;
+                return 0;
+            }
+            out->type = MD_LINE_TABLE_ROW;
+            return 0;
+        }
+    }
+
     return 0;
 }

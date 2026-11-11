@@ -56,7 +56,9 @@ typedef enum {
     MD_LINE_BULLET,
     MD_LINE_NUMBERED,
     MD_LINE_CODE_FENCE,
-    MD_LINE_CODE
+    MD_LINE_CODE,
+    MD_LINE_TABLE_DELIM,
+    MD_LINE_TABLE_ROW
 } md_line_type_t;
 
 /* Parsed Line Descriptor */
