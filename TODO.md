@@ -7797,23 +7797,31 @@ have been resolved and archived.
   ANSI VT100 keybindings, `SE.CFG` parser/serializer.
 - **Build Target**: `make se-lisp` (produces `se-lisp`, verified via
   `make test-lisp` and `python3 tests/test_linux_native.py --lisp`).
-- **Status**: Active / 1 Open.
+- **Status**: Stable / Fully Verified (0 Open; Bug 2.15.1 Resolved).
 - **Active Defects & Issue Tracking**:
-  - [ ] **Bug 2.15.1: Directory Browser Allocates col-width - 1 Violating
-    2-Space Inter-Column Separation**:
+  - [x] **Bug 2.15.1: Directory Browser Allocates col-width - 1 Violating
+    2-Space Inter-Column Separation [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.2, 15.3.2;
-      `ports/lisp/src/browser.lisp:124`.
+      `ports/lisp/src/browser.lisp:124`,
+      `ports/fortran/src/se_ui_browser.f90:263`.
     - *Issue*: Filename truncation in the directory browser calculates
-      maximum text width as `(- col-width 1)` instead of canonical
-      `(- col-width 2)`. For long filenames, only 1 trailing space remains,
-      violating the mandatory 2-space inter-column separation invariant.
+      maximum text width as `col_width - 1` instead of canonical
+      `max_text = max(1, col_width - 2)`. For long filenames, only 1
+      trailing space remains, violating the mandatory 2-space inter-column
+      separation invariant.
     - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
       --lisp`: `Column 2 violates 2-space inter-column separation:
       'a_very_long_tes '`.
-    - *Remediation Plan*: Update filename truncation in
-      `ports/lisp/src/browser.lisp:124` to calculate `max-text` as
-      `(- col-width 2)`, ensuring all cells maintain >= 2 trailing spaces.
-      Verify via `python3 tests/test_directory_navigation.py --lisp`.
+    - *Resolution*: Updated filename truncation and inter-column padding in
+      `ports/lisp/src/browser.lisp:124` and
+      `ports/fortran/src/se_ui_browser.f90` to budget printable text width to
+      `max_text = max(1, col_width - 2)`. Ensured directory entries ending in
+      `/` preserve the trailing slash upon truncation, and guaranteed that
+      `inter_pad = max(2, col_width - max_text)` preserves at least 2
+      trailing un-inverted whitespace characters across all screen
+      geometries. Validated via `tests/test_directory_navigation.py --fortran`,
+      `tests/test_shell_terminal_restore.py --for`, and
+      `tests/test_linux_native.py --for`.
 
 ---
 

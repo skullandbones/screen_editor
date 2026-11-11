@@ -121,17 +121,28 @@
     (let ((idx (+ page-start (* grid-r num-cols) c)))
       (if (and (< idx (+ page-start page-count)) (< idx (length files)))
           (let* ((name (aref files idx))
-                 (trunc (if (> (length name) (1- col-width))
-                            (subseq name 0 (1- col-width))
+                 (max-text (max 1 (- col-width 2)))
+                 (trunc (if (> (length name) max-text)
+                            (if (and (string/= name "")
+                                     (char= (char name (1- (length name)))
+                                            #\/)
+                                     (> max-text 1))
+                                (concatenate 'string
+                                             (subseq name 0 (1- max-text))
+                                             "/")
+                                (subseq name 0 max-text))
                             name))
-                 (pad (max 0 (- col-width (length trunc))))
-                 (is-sel (and focus-grid (= idx grid-sel))))
+                 (is-sel (and focus-grid (= idx grid-sel)))
+                 (inter-pad (max 2 (- col-width max-text))))
             (when is-sel
               (hal-console-set-attr +attr-inverse+))
             (hal-console-puts trunc)
+            (when (< (length trunc) max-text)
+              (loop for p from 0 below (- max-text (length trunc)) do
+                (hal-console-putc #\Space)))
             (when is-sel
               (hal-console-set-attr +attr-normal+))
-            (loop for p from 0 below pad do
+            (loop for p from 0 below inter-pad do
               (hal-console-putc #\Space)))
           (loop for p from 0 below col-width do
             (hal-console-putc #\Space)))))

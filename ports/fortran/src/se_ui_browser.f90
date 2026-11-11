@@ -257,11 +257,10 @@ contains
     character(len=*), intent(in) :: fname
     integer, intent(in) :: colWidth
     logical, intent(in) :: isSel
-    integer :: maxTxt, l, p
+    integer :: maxTxt, l, p, interPad
     character(len=64) :: truncFn
 
-    maxTxt = colWidth - 2
-    if (maxTxt < 1) maxTxt = 1
+    maxTxt = max(1, colWidth - 2)
     truncFn = trim(fname)
     l = len_trim(truncFn)
     if (l > maxTxt) then
@@ -279,7 +278,11 @@ contains
       call halConsolePutc(' ')
     end do
     if (isSel) call halConsoleSetAttr(attrNormal)
-    call halConsolePuts("  ")
+    interPad = colWidth - maxTxt
+    if (interPad < 2) interPad = 2
+    do p = 1, interPad
+      call halConsolePutc(' ')
+    end do
   end subroutine renderGridCell
 
   function runBrowserDialog(bMode, defaultName) result(chosenFile)
