@@ -292,7 +292,8 @@
         (if (string= entry-name "../")
             (values files-vec grid-sel cur-page)
             (if (string-has-suffix-p entry-name "/")
-                (let* ((orig-name (subseq entry-name 0 (1- (length entry-name))))
+                (let* ((orig-name
+                        (subseq entry-name 0 (1- (length entry-name))))
                        (desc (format nil " Enter new name for directory '~A'"
                                      orig-name)))
                   (multiple-value-bind (res new-name)
@@ -624,7 +625,9 @@
                       (if focus-grid
                           (progn
                             (hal-console-puts
-                             "[ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir ")
+                             (concatenate 'string
+                              "[ESC]=Cancel [D]=Del [R]=Ren "
+                              "[C]=Copy [N]=NewDir "))
                             (if (>= total-pages 2)
                                 (hal-console-puts "<PgUp>/<PgDn>")
                                 (hal-console-puts "Enter [path/]")))
