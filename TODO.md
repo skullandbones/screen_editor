@@ -6836,7 +6836,7 @@ have been resolved and archived.
   VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-ada` (produces `se-ada`, verified via
   `make test-ada` and `python3 tests/test_linux_native.py --ada`).
-- **Status**: Active / 1 Open (Bugs 2.10.1–2.10.6 Resolved, 1 Open).
+- **Status**: Complete / 0 Open (Bugs 2.10.1–2.10.7 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.10.1: Missing --ada Flag in 75-Step Headless Harness [FIXED]**:
     - *Reference*: `tests/test_editor_headless.py`.
@@ -6947,8 +6947,8 @@ have been resolved and archived.
       `se_ui_render.adb` to `type [^P] for context plugin menu` matching the
       canonical silver baseline. Validated via `test_screen_tour.py --ada`.
 
-  - [ ] **Bug 2.10.7: Directory Browser Hardcoded 5-Column Grid Fails
-    Expanded & Native Geometries**:
+  - [x] **Bug 2.10.7: Directory Browser Hardcoded 5-Column Grid Fails
+    Expanded & Native Geometries [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1, 14.2, 15.3.2;
       `ports/ada/src/se_ui_browser.adb`.
     - *Issue*: The Tier 1 directory browser in `se_ui_browser.adb` hardcodes
@@ -6960,10 +6960,17 @@ have been resolved and archived.
       width, leaving columns 6 and 7 empty on row 1.
     - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
       --ada`: `Column 1/7 empty on row 1 at cols 4..20`.
-    - *Remediation Plan*: Update `se_ui_browser.adb` to compute `rule_width`,
-      `num_cols`, `col_width`, and `left_pad` dynamically per §14.2, sizing
-      entries to `max_text = col_width - 2` with >= 2 spaces padding. Verify
-      via `python3 tests/test_directory_navigation.py --ada`.
+    - *Resolution*: Updated `se_ui_browser.adb` to compute `rule_width`,
+      `num_cols`, `col_width`, and `left_pad` dynamically per §14.2. Sized
+      entries to `max_text = max(1, col_width - 2)` with mandatory 2-space
+      inter-column separation, preserved trailing slashes for subdirectories
+      upon truncation, removed extraneous `"  "` prefixes across browser rows,
+      and updated prompt cursor positioning. Validated via
+      `tests/test_directory_navigation.py --ada` (5/5 steps passed),
+      `tests/test_linux_native.py --ada` (all tests passed),
+      `tests/test_browser_file_management.py --ada` (12/12 steps passed),
+      `tests/test_shell_terminal_restore.py --ada` (7/7 steps passed), and
+      `tests/test_ui_ux_compliance.py` (10/10 steps passed).
 
 ### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
