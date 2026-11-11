@@ -340,16 +340,16 @@ int execute_find_backward(void)
 static uint16_t s_csb_len, s_csb_n;
 static uint8_t s_psb_col, s_psb_flen;
 static uint8_t s_psb_is_rep, s_psb_cur_len;
-static int s_psb_k;
 static uint8_t s_psb_i;
-static uint16_t s_rep_count;
-static uint8_t  s_rep_all, s_rep_dir;
-static int      s_rep_len, s_rep_ans;
-static uint16_t s_rep_i, s_rep_mcol;
 static int      s_cff_len;
 static uint16_t s_cfn_prow, s_cfn_pcol;
 static char    *s_srd_p;
 #endif
+static int s_psb_k;
+static uint16_t s_rep_count;
+static uint8_t  s_rep_all, s_rep_dir;
+static int      s_rep_len, s_rep_ans;
+static uint16_t s_rep_i, s_rep_mcol;
 
 static uint8_t check_start_from_block(char *input)
 {

@@ -692,9 +692,9 @@ int do_block_insert_dialog(void)
 
 #ifdef __CPM__
 static int s_bmp_key;
+#endif
 static uint16_t s_bmp_cnt;
 static char *s_bmp_p;
-#endif
 
 int do_block_menu_popup(void)
 {

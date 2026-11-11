@@ -16,6 +16,7 @@ Part of SE.COM / Multi-Platform Modular Screen Editor Architecture.
 import os
 import pty
 import select
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -67,9 +68,10 @@ def wait_pid_with_timeout(pid, timeout_sec=3.0):
 def test_plugin_build():
     """Verify compilation of Linux dynamic plugins."""
     print("[*] Testing Linux dynamic plugin compilation...")
-    cmd = ["make", "plugins-linux"]
+    cmd = ["make", "se-linux", "plugins-linux"]
     res = subprocess.run(cmd, capture_output=True, text=True, cwd=PROJECT_DIR)
     assert res.returncode == 0, f"make plugins-linux failed:\n{res.stderr}"
+    assert os.path.isfile(SE_LINUX_BIN), f"Missing binary: {SE_LINUX_BIN}"
     assert os.path.isfile(MARKDOWN_SO), f"Missing plugin: {MARKDOWN_SO}"
     print("    [+] plugins/markdown.so built successfully [PASS]")
 
@@ -129,9 +131,7 @@ def test_plugin_palette_and_autoload():
             assert exit_code == 0, f"Expected exit 0, got {exit_code}"
             print("    [+] Plugin palette & autoloading verified [PASS]")
     finally:
-        if os.path.exists(test_file):
-            os.remove(test_file)
-        os.rmdir(temp_dir)
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def test_markdown_viewer_interaction():
@@ -245,9 +245,7 @@ def test_markdown_viewer_interaction():
             assert exit_code == 0, f"Expected exit 0, got {exit_code}"
             print("    [+] Interactive Markdown viewer verified [PASS]")
     finally:
-        if os.path.exists(test_file):
-            os.remove(test_file)
-        os.rmdir(temp_dir)
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def test_plugin_manager_interactive():
@@ -316,9 +314,7 @@ def test_plugin_manager_interactive():
             assert exit_code == 0, f"Expected exit 0, got {exit_code}"
             print("    [+] Interactive Plugin Manager UI verified [PASS]")
     finally:
-        if os.path.exists(test_file):
-            os.remove(test_file)
-        os.rmdir(temp_dir)
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def test_markdown_load_run_unload_lifecycle():
@@ -456,9 +452,7 @@ def test_markdown_load_run_unload_lifecycle():
             assert exit_code == 0, f"Expected exit 0, got {exit_code}"
             print("    [+] Full lifecycle (load -> run -> unload) [PASS]")
     finally:
-        if os.path.exists(test_file):
-            os.remove(test_file)
-        os.rmdir(temp_dir)
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def main():

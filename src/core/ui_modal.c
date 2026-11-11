@@ -455,7 +455,8 @@ do_del_char:
                 }
                 mpi_cur_len--;
             }
-        } else if (mpi_k >= 32 && mpi_k <= 126 && mpi_cur_len + 1 < max_len &&
+        } else if (mpi_k >= 32 && mpi_k <= 126 &&
+                   (size_t)(mpi_cur_len + 1) < max_len &&
                    mpi_cur_len < 24) {
             for (mpi_i = mpi_cur_len; mpi_i > mpi_cursor_pos; mpi_i--) {
                 buffer[mpi_i] = buffer[mpi_i - 1];
