@@ -8085,7 +8085,7 @@ assembly modifications.
 - **Assigned Component**: Host Header & ABI Specification
   (`src/include/se_plugin_abi.h`).
 - **Dependencies**: Completely independent from CP/M Z80 banking.
-- [ ] Define canonical 64-bit plugin descriptor struct `se_plugin_desc_t`:
+- [x] Define canonical 64-bit plugin descriptor struct `se_plugin_desc_t`:
   - `uint32_t magic`: `"SEPL"` (`0x4C504553` Little-Endian).
   - `uint16_t abi_version`: `0x0117`.
   - `uint16_t capabilities`: Semantic bitmask (`CAP_DOC_MUTATE`, `CAP_MODAL_UI`,
@@ -8097,7 +8097,7 @@ assembly modifications.
     - `int (*about)(const se_host_api_t *host, void *arg)`
     - `int (*config)(const se_host_api_t *host, void *arg)`
     - `int (*vfs_dispatch)(const se_host_api_t *host, void *arg)`
-- [ ] Define canonical host API dispatch table `se_host_api_t`:
+- [x] Define canonical host API dispatch table `se_host_api_t`:
   - Buffer access: `checkout_line`, `commit_line`, `insert_line`, `delete_line`,
     `clear_document`, `get_total_lines`.
   - Cursor & geometry: `get_cursor`, `set_cursor`, `get_geometry`.
@@ -8106,32 +8106,32 @@ assembly modifications.
     `show_modal_confirm`, `redraw_screen`, `render_status_bar`, `hide_cursor`,
     `show_cursor`.
   - Metadata: `get_doc_filename`.
-- [ ] Mandate exported symbol entry point:
+- [x] Mandate exported symbol entry point:
   - Each `.so` plugin must export unmangled C symbol `se_plugin_get_descriptor`.
 
 ### 9.2 Host Plugin Manager Refactoring (`src/core/plugin_mgr.c`)
 - **Assigned Component**: Host Plugin Manager (`src/core/plugin_mgr.c`,
   `src/include/plugin.h`).
-- [ ] Implement POSIX dynamic library loader routines under `#ifndef __CPM__`:
+- [x] Implement POSIX dynamic library loader routines under `#ifndef __CPM__`:
   - Replace static stubs with `dlopen(path, RTLD_NOW | RTLD_LOCAL)`.
   - Resolve `se_plugin_get_descriptor` via `dlsym()`.
   - Validate magic (`magic == 0x4C504553`), ABI version, and non-null `execute`.
   - Maintain 8 slots (`s_plugin_registry[0..7]`), tracking `dl_handle`, `desc`,
     and slot state.
   - Implement clean unloading via `dlclose()` in `plugin_unload_slot()`.
-- [ ] Implement plugin autoloading (`plugin_autoload_mgr`):
+- [x] Implement plugin autoloading (`plugin_autoload_mgr`):
   - Parse `plugins/PLUGIN.CFG` on Linux (mapping `.PRL` filenames to `.so` or
     reading direct `.so` paths).
   - Probe `plugins/` and `./` directories for default plugin libraries.
-- [ ] Upgrade Context Plugin Palette (`show_plugin_palette_ctx` / `Ctrl+P`):
+- [x] Upgrade Context Plugin Palette (`show_plugin_palette_ctx` / `Ctrl+P`):
   - Replace hardcoded 3-item static list with dynamic enumeration of active
     plugins loaded in registry slots.
   - Display registered name and description from plugin descriptors.
   - Dispatch selection to `desc->execute(&s_host_api, NULL)`.
-- [ ] Upgrade interactive Plugin Manager UI (`plugin_manager_ui` / `Ctrl+Z`):
+- [x] Upgrade interactive Plugin Manager UI (`plugin_manager_ui` / `Ctrl+Z`):
   - Display loaded `.so` names, active status, and capabilities across slots.
   - Support interactive load / unload of `.so` files from disk.
-- [ ] Ensure host cleanup on exit:
+- [x] Ensure host cleanup on exit:
   - Call `dlclose()` on all open plugin handles when exiting `se-linux`.
 
 ### 9.3 Reimplement `MARKDOWN.PRL` as Native Shared Object (`markdown.so`)
