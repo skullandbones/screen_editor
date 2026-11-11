@@ -6981,7 +6981,7 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: Active / 1 Open (Bugs 2.11.1–2.11.17 Resolved, 1 Open).
+- **Status**: Complete / 0 Open (Bugs 2.11.1–2.11.18 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -7363,24 +7363,31 @@ have been resolved and archived.
       silver reference indentation at column 19. Verified via
       `tests/test_screen_tour.py --a68 --silver` (Step 2 passing).
 
-  - [ ] **Bug 2.11.18: Directory Browser Hardcoded 5 Columns and 0-Space
-    Inter-Column Separation in Expanded Geometries**:
+  - [x] **Bug 2.11.18: Directory Browser Hardcoded 5 Columns and 0-Space
+    Inter-Column Separation in Expanded Geometries [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1, 14.2, 15.3.2;
       `ports/a68/src/se_ui_browser.a68`.
-    - *Issue*: In `se_ui_browser.a68`, the directory browser hardcodes 5
+    - *Issue*: In `se_ui_browser.a68`, the directory browser hardcoded 5
       columns (`grid cols = 5`) with 14-character cells (`grid cell w = 14`)
-      where filenames occupy all 14 columns with 0 separating spaces between
+      where filenames occupied all 14 columns with 0 separating spaces between
       adjacent columns. When operating in 120x40 or wide native geometries,
-      it fails to dynamically allocate columns (expected 7 columns of width 16
-      in 120x40) and fails to preserve the mandatory >= 2 trailing spaces
+      it failed to dynamically allocate columns (expected 7 columns of width 16
+      in 120x40) and failed to preserve the mandatory >= 2 trailing spaces
       per cell.
     - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
       --a68`: `Column 1/7 empty on row 1 at cols 4..20` and `Column 3 violates
       2-space inter-column separation: 'a_very_long_tefile_0'`.
-    - *Remediation Plan*: Implement dynamic geometry adaptation in
-      `se_ui_browser.a68` per §14.2 (7 cols at 120x40, dynamic col_width,
-      max_text = col_width - 2 with >= 2 trailing spaces). Verify via
-      `python3 tests/test_directory_navigation.py --a68`.
+    - *Resolution*: Updated `ports/a68/src/se_ui_browser.a68` to dynamically
+      calculate `rule_width`, `num_cols`, `col_width`, and `left_pad` per
+      Section 14.1 and Section 14.2 across retro and native geometries.
+      Enforced `max_text = max(1, col_width - 2)` with mandatory >= 2
+      un-inverted spaces between adjacent columns, preserved directory
+      trailing slashes upon truncation, centered the title line within
+      `active_cols`, and removed extraneous leading spaces from grid and
+      prompt rows. Validated via `tests/test_directory_navigation.py --a68`
+      (all 5 steps passed), `tests/test_screen_tour.py --a68` (all 17 steps
+      passed), and `tests/test_shell_terminal_restore.py --a68` (all 7 steps
+      passed).
 
 ### 2.12 Profile 12: Linux Native Go Profile (`ports/go/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
