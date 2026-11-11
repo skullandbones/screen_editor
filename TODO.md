@@ -7663,6 +7663,8 @@ platform hardware abstraction, targeting three primary operating profiles:
   - PC / Workstation: `x86_64` (Linux).
   - Raspberry Pi: `aarch64` (Raspberry Pi 4 and Raspberry Pi 5).
 - [ ] Add `se-linux` target in `Makefile` with cross-compilation support.
+- [ ] Support dynamic C shared object (`.so`) plugins (see Section 9 for
+  phased implementation plan and Markdown viewer).
 
 ### 7.3 CP/M-86 Executable using C Modules
 - [ ] Construct CP/M-86 executable (`SE.CMD`) compiled from C core modules.
@@ -8074,3 +8076,106 @@ assembly modifications.
 - [x] Verify clean exit and terminal restoration via
   `tests/test_shell_terminal_restore.py --linux`.
 - [x] Enforce line length <= 80 characters (`make check-lines`).
+
+## 9. Dynamic Plugins for Linux SE (`se-linux`): Shared Objects (`.so`)
+
+### 9.1 Specification & 64-Bit System V C ABI Contract (`se_plugin_abi.h`)
+- **Reference**: `docs/ARCHITECTURE.md` Section 7 ("Canonical 64-Bit C ABI
+  Contract (`se_plugin_abi.h`)"); `docs/UI_UX_DESIGN.md` Section 14.
+- **Assigned Component**: Host Header & ABI Specification
+  (`src/include/se_plugin_abi.h`).
+- **Dependencies**: Completely independent from CP/M Z80 banking.
+- [ ] Define canonical 64-bit plugin descriptor struct `se_plugin_desc_t`:
+  - `uint32_t magic`: `"SEPL"` (`0x4C504553` Little-Endian).
+  - `uint16_t abi_version`: `0x0117`.
+  - `uint16_t capabilities`: Semantic bitmask (`CAP_DOC_MUTATE`, `CAP_MODAL_UI`,
+    `CAP_HAS_ABOUT`, `CAP_HAS_CONFIG`, `CAP_HAS_VFS`).
+  - `char name[16]`: Null-terminated plugin identifier (e.g. `"MARKDOWN"`).
+  - `char description[48]`: Short human-readable summary for palette display.
+  - Entry point function pointers:
+    - `int (*execute)(const se_host_api_t *host, void *arg)`
+    - `int (*about)(const se_host_api_t *host, void *arg)`
+    - `int (*config)(const se_host_api_t *host, void *arg)`
+    - `int (*vfs_dispatch)(const se_host_api_t *host, void *arg)`
+- [ ] Define canonical host API dispatch table `se_host_api_t`:
+  - Buffer access: `checkout_line`, `commit_line`, `insert_line`, `delete_line`,
+    `clear_document`, `get_total_lines`.
+  - Cursor & geometry: `get_cursor`, `set_cursor`, `get_geometry`.
+  - Console & text I/O: `putc`, `print_str`, `get_key`, `check_key`, `locate`.
+  - UI & notifications: `set_status_msg`, `show_modal_alert`,
+    `show_modal_confirm`, `redraw_screen`, `render_status_bar`, `hide_cursor`,
+    `show_cursor`.
+  - Metadata: `get_doc_filename`.
+- [ ] Mandate exported symbol entry point:
+  - Each `.so` plugin must export unmangled C symbol `se_plugin_get_descriptor`.
+
+### 9.2 Host Plugin Manager Refactoring (`src/core/plugin_mgr.c`)
+- **Assigned Component**: Host Plugin Manager (`src/core/plugin_mgr.c`,
+  `src/include/plugin.h`).
+- [ ] Implement POSIX dynamic library loader routines under `#ifndef __CPM__`:
+  - Replace static stubs with `dlopen(path, RTLD_NOW | RTLD_LOCAL)`.
+  - Resolve `se_plugin_get_descriptor` via `dlsym()`.
+  - Validate magic (`magic == 0x4C504553`), ABI version, and non-null `execute`.
+  - Maintain 8 slots (`s_plugin_registry[0..7]`), tracking `dl_handle`, `desc`,
+    and slot state.
+  - Implement clean unloading via `dlclose()` in `plugin_unload_slot()`.
+- [ ] Implement plugin autoloading (`plugin_autoload_mgr`):
+  - Parse `plugins/PLUGIN.CFG` on Linux (mapping `.PRL` filenames to `.so` or
+    reading direct `.so` paths).
+  - Probe `plugins/` and `./` directories for default plugin libraries.
+- [ ] Upgrade Context Plugin Palette (`show_plugin_palette_ctx` / `Ctrl+P`):
+  - Replace hardcoded 3-item static list with dynamic enumeration of active
+    plugins loaded in registry slots.
+  - Display registered name and description from plugin descriptors.
+  - Dispatch selection to `desc->execute(&s_host_api, NULL)`.
+- [ ] Upgrade interactive Plugin Manager UI (`plugin_manager_ui` / `Ctrl+Z`):
+  - Display loaded `.so` names, active status, and capabilities across slots.
+  - Support interactive load / unload of `.so` files from disk.
+- [ ] Ensure host cleanup on exit:
+  - Call `dlclose()` on all open plugin handles when exiting `se-linux`.
+
+### 9.3 Reimplement `MARKDOWN.PRL` as Native Shared Object (`markdown.so`)
+- **Assigned Component**: C Plugin Implementation (`plugins/markdown/`,
+  `plugins/markdown.so`).
+- **Specification Reference**: `plugins/markdown.asm`; `docs/UI_UX_DESIGN.md`
+  Section 4.3 and 14.1.
+- [ ] Structure modular C plugin source tree:
+  - `plugins/markdown/markdown.c`: Entry points (`execute`, `about`,
+    `se_plugin_get_descriptor`).
+  - `plugins/markdown/md_parser.c`: Markdown token and block parser.
+  - `plugins/markdown/md_render.c`: VT100 / ANSI terminal renderer.
+- [ ] Implement Markdown viewer reader mode with full feature parity:
+  - Document parsing: H1 (`#`), H2 (`##`), H3/H4 (`###`), bold (`**`),
+    italic (`*`), blockquotes (`>`), bullet lists (`-`, `*`), code blocks
+    (fenced ```), and horizontal rules (`---`).
+  - Read-only viewport scrolling: Up / Down arrow, PgUp / PgDn, Home / End.
+  - Status bar rendering: `| {doc_name} | {geom} | [READ-ONLY: MARKDOWN] |
+    Line ... Col ... |`.
+  - Navigation keybindings:
+    - `'q'`, `KEY_ESC`, or `Ctrl+P`: Exit reader mode and restore editor.
+    - `'?'` or `'h'`: Display `MARKDOWN VIEWER KEYS` Help modal dialog.
+    - `'a'` or `'A'`: Display About modal dialog.
+    - `'s'` or `'S'`: Export rendered document to disk file.
+
+### 9.4 Build System & Makefile Integration
+- **Assigned Component**: Build Pipeline (`Makefile`).
+- [ ] Update `se-linux` compilation flags:
+  - Link with `-ldl` to support `dlopen`, `dlsym`, `dlclose`.
+- [ ] Add Makefile targets for compiling Linux shared object plugins:
+  - `plugins/markdown.so`: Build `-fPIC -shared` shared library from
+    `plugins/markdown/*.c`.
+  - Optional sample plugins (e.g. `plugins/rot13.so`, `plugins/wordcnt.so`).
+- [ ] Integrate plugin build into default Linux build / test dependencies.
+
+### 9.5 Automated Verification & Regression Testing
+- **Assigned Component**: Test Automation (`tests/test_linux_plugins.py`).
+- [ ] Implement comprehensive automated PTY integration test suite:
+  - Verify dynamic compilation and loading of `plugins/markdown.so`.
+  - Launch `se-linux` with sample Markdown document.
+  - Trigger Context Plugin Palette (`Ctrl+P`) and verify `MARKDOWN` entry.
+  - Execute `MARKDOWN` and assert `[READ-ONLY: MARKDOWN]` status bar.
+  - Test scrolling (Down/Up/PgDn/PgUp), Help modal (`'?'`), and exit (`'q'`).
+  - Open Plugin Manager (`Ctrl+Z`), verify slot occupancy, test unload/reload.
+  - Verify clean terminal restoration and memory hygiene on exit.
+- [ ] Add `test_linux_plugins.py` to `make test-linux` target.
+- [ ] Enforce line length <= 80 characters (`make check-lines`).
