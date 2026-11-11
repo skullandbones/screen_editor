@@ -410,7 +410,7 @@ class UIRenderer:
 
         grid_lines = []
         if not page_files:
-            grid_lines.append(pad_str + "  (No matching files found)")
+            grid_lines.append(pad_str + "(No matching files found)")
         else:
             for r in range(actual_grid_rows):
                 r_files = page_files[r * num_cols : (r + 1) * num_cols]
@@ -431,19 +431,19 @@ class UIRenderer:
                         bar = f"{cell_text}  "
                     line_parts.append(bar)
                 grid_lines.append(
-                    pad_str + "  " + "".join(line_parts).rstrip()
+                    pad_str + "".join(line_parts).rstrip()
                 )
 
         if mode in ("save", "save_block"):
             fmt_str = "Linux" if not format_cpm else "CP/M"
-            fmt_line = pad_str + f"  Format: [{fmt_str}]   [^F]=Toggle Format"
+            fmt_line = pad_str + f"Format: [{fmt_str}]   [^F]=Toggle Format"
         else:
             fmt_line = ""
 
         if page_count > 1:
             page_line = (
                 pad_str
-                + f"  [Page {page_idx + 1}/{page_count}]  <PgUp>/<PgDn>=Page"
+                + f"[Page {page_idx + 1}/{page_count}]  <PgUp>/<PgDn>=Page"
             )
         else:
             page_line = ""
@@ -452,13 +452,13 @@ class UIRenderer:
             tail = "<PgUp>/<PgDn>" if page_count > 1 else "Enter [path/]"
             esc_line = (
                 pad_str
-                + "  [ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir "
+                + "[ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir "
                 + tail
             )
         else:
             esc_line = (
                 pad_str
-                + "  [ESC]=Cancel  Enter [path/][pattern] to list "
+                + "[ESC]=Cancel  Enter [path/][pattern] to list "
                 "(e.g. src/, *.c, *.txt)"
             )
 
@@ -469,9 +469,9 @@ class UIRenderer:
             "save_block": "save",
         }
         verb = verb_map.get(mode, "open")
-        prompt_plain = pad_str + f"  Enter filename to {verb}: ["
+        prompt_plain = pad_str + f"Enter filename to {verb}: ["
         prompt_prefix = (
-            pad_str + f"  \x1b[7mEnter filename to {verb}:\x1b[0m ["
+            pad_str + f"\x1b[7mEnter filename to {verb}:\x1b[0m ["
         )
         avail_box = cols - len(prompt_plain) - 32
         box_width = min(45, max(20, avail_box))
@@ -493,7 +493,7 @@ class UIRenderer:
         content.append(prompt_line)
 
         content_h = len(content)
-        top_row = max(1, (body_rows - content_h) // 2 + 1)
+        top_row = max(1, (rows - content_h) // 2 + 1)
         prompt_screen_row = top_row + content_h - 1
         self._browser_prompt_row = prompt_screen_row
 
@@ -543,9 +543,9 @@ class UIRenderer:
             "save_block": "save",
         }
         verb = verb_map.get(mode, "open")
-        prompt_plain = pad_str + f"  Enter filename to {verb}: ["
+        prompt_plain = pad_str + f"Enter filename to {verb}: ["
         prompt_prefix = (
-            pad_str + f"  \x1b[7mEnter filename to {verb}:\x1b[0m ["
+            pad_str + f"\x1b[7mEnter filename to {verb}:\x1b[0m ["
         )
         avail_box = cols - len(prompt_plain) - 32
         box_width = min(45, max(20, avail_box))

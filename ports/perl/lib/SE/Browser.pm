@@ -299,21 +299,32 @@ sub render_grid_row {
         my $idx = $page_start + ($grid_r * $num_cols) + $c;
         if ($idx < $page_start + $page_count && $idx < scalar(@$files_ref)) {
             my $name = $files_ref->[$idx];
-            my $max_n = $col_width - 1;
-            my $trunc = (length($name) > $max_n) ?
-                substr($name, 0, $max_n) : $name;
-            my $pad = $col_width - length($trunc);
-            $pad = 0 if $pad < 0;
+            my $max_text = ($col_width > 2) ? ($col_width - 2) : 1;
+            my $trunc;
+            if (length($name) > $max_text) {
+                if (substr($name, -1) eq "/" && $max_text > 1) {
+                    $trunc = substr($name, 0, $max_text - 1) . "/";
+                } else {
+                    $trunc = substr($name, 0, $max_text);
+                }
+            } else {
+                $trunc = $name;
+            }
             my $is_sel = ($focus_grid && $idx == $grid_sel);
 
             if ($is_sel) {
                 SE::HAL::set_attr(SE::HAL::ATTR_INVERSE);
             }
             SE::HAL::puts($trunc);
+            if (length($trunc) < $max_text) {
+                SE::HAL::puts(" " x ($max_text - length($trunc)));
+            }
             if ($is_sel) {
                 SE::HAL::set_attr(SE::HAL::ATTR_NORMAL);
             }
-            SE::HAL::puts(" " x $pad);
+            my $inter_pad = $col_width - $max_text;
+            $inter_pad = 2 if $inter_pad < 2;
+            SE::HAL::puts(" " x $inter_pad);
         } else {
             SE::HAL::puts(" " x $col_width);
         }

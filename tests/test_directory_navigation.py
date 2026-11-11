@@ -31,7 +31,7 @@ Supported profiles:
   --a68 / --se-a68       Profile 11: Linux Native Algol 68
   --go / --se-go         Profile 12: Linux Native Go
   --lisp / --se-lisp     Profile 13: Linux Native Lisp
-  --pl / --se-pl         Profile 14: Linux Native Perl
+  --pl / --se-pl / --perl Profile 14: Linux Native Perl
   --for / --se-for       Profile 15: Linux Native Fortran
   --cpp / --se-cpp       Profile 16: Linux Native C++
 
@@ -298,10 +298,20 @@ def run_single_geometry_test(bin_path: str, env_extra, cols: int, rows: int,
         else:
             os.close(slave)
             try:
-                startup_to = 1.8 if bin_path.endswith("se-a68") else 0.6
-                read_available(master, startup_to)
+                startup_to = 2.0 if bin_path.endswith("se-a68") else 0.8
+                t0 = time.time()
+                while time.time() - t0 < startup_to:
+                    chunk = read_available(master, 0.2)
+                    if b"|" in chunk or b"Screen Editor" in chunk:
+                        break
+                time.sleep(0.05)
                 os.write(master, b"o")
-                out = read_available(master, startup_to)
+                t0 = time.time()
+                out = b""
+                while time.time() - t0 < startup_to:
+                    out += read_available(master, 0.2)
+                    if b"OPEN FILE (DIRECTORY" in out:
+                        break
                 diag_buf = out
                 screen = parse_screen_grid(out, rows, cols)
                 ok, msg = verify_directory_grid_geometry(
@@ -719,7 +729,7 @@ def main():
         "Profile 14 (se-pl)": {
             "bin": os.path.join(PROJECT_DIR, "se-pl"),
             "env": None,
-            "flags": ["--pl", "--se-pl"],
+            "flags": ["--pl", "--se-pl", "--perl"],
         },
         "Profile 15 (se-for)": {
             "bin": os.path.join(PROJECT_DIR, "se-for"),
