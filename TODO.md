@@ -555,6 +555,30 @@ have been resolved and archived.
       in `tests/test_markdown_fat_save.py`, `tests/test_fatfs_slot.py`, and
       `tests/test_markdown_plugin.py`.
 
+  - [x] **Bug 2.1.34: Premature Screen Repaint in Find Dialog Execution
+    [RESOLVED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.2, Section 15.3.
+    - *Issue*: Repeating a search pattern via `Ctrl+F` followed by `Enter`
+      invoked an unneeded pre-search screen repaint in `FIND_EXEC_SEARCH`
+      before `FIND_STRING_FORWARD` executed. When the cursor was already at the
+      match column, this intermediate repaint emitted pre-search editor text
+      and an unsolidified status bar (`^K: Editor keys`), corrupting the
+      solidified block highlight stream and failing Step 48 in
+      `tests/test_editor_headless.py`.
+    - *Root Cause*: In `src/core/search.asm` (`FIND_EXEC_SEARCH`),
+      `CALL RENDER_SCREEN` was invoked before `FIND_STRING_FORWARD` under the
+      premise of clearing the Find modal pop-up. Because `FIND_STRING_FORWARD`
+      sets `NEED_SCREEN_RENDER = 1` and `NEED_STATUS_RENDER = 1`, the first
+      redraw was redundant and output stale status bar metrics.
+    - *Resolution*: Removed the premature `CALL RENDER_SCREEN` in
+      `FIND_EXEC_SEARCH` within `src/core/search.asm`. Added `PUSH AF`,
+      `CALL FLUSH_DEFERRED_RENDER`, `POP AF` after `FIND_STRING_FORWARD` to
+      guarantee an immediate single-pass screen and status update. Updated
+      `tests/test_editor_headless.py` to recognize `[B0:` and `[C0:` user
+      area prefixes in drive prompts, Far RAM free memory targets, and
+      `[256 lines (RAM)]` conventional fallback in Step 74. Validated 100%
+      across all 75 steps of `tests/test_editor_headless.py`.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
