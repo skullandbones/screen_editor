@@ -31,7 +31,7 @@ Supported profiles:
   --a68 / --se-a68       Profile 11: Linux Native Algol 68
   --go / --se-go         Profile 12: Linux Native Go
   --lisp / --se-lisp     Profile 13: Linux Native Lisp
-  --pl / --se-pl         Profile 14: Linux Native Perl
+  --pl / --se-pl / --perl Profile 14: Linux Native Perl
   --for / --se-for       Profile 15: Linux Native Fortran
   --cpp / --se-cpp       Profile 16: Linux Native C++
 
@@ -719,7 +719,7 @@ def main():
         "Profile 14 (se-pl)": {
             "bin": os.path.join(PROJECT_DIR, "se-pl"),
             "env": None,
-            "flags": ["--pl", "--se-pl"],
+            "flags": ["--pl", "--se-pl", "--perl"],
         },
         "Profile 15 (se-for)": {
             "bin": os.path.join(PROJECT_DIR, "se-for"),

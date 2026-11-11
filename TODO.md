@@ -7756,10 +7756,10 @@ have been resolved and archived.
   WordStar / ANSI VT100 keybindings, `SE.CFG` parser/serializer.
 - **Build Target**: `make se-pl` (produces `se-pl`, verified via
   `make test-pl` and `python3 tests/test_linux_native.py --pl`).
-- **Status**: Active / 1 Open.
+- **Status**: Stable / Fully Verified (0 Open; Bug 2.14.1 Resolved).
 - **Active Defects & Issue Tracking**:
-  - [ ] **Bug 2.14.1: Directory Browser Allocates col_width - 1 Violating
-    2-Space Inter-Column Separation**:
+  - [x] **Bug 2.14.1: Directory Browser Allocates col_width - 1 Violating
+    2-Space Inter-Column Separation [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.2, 15.3.2;
       `ports/perl/lib/SE/Browser.pm:302`.
     - *Issue*: Filename truncation in the directory browser allocates
@@ -7770,10 +7770,14 @@ have been resolved and archived.
     - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
       --pl`: `Column 2 violates 2-space inter-column separation:
       'a_very_long_tes '`.
-    - *Remediation Plan*: Adjust filename truncation budget in
-      `ports/perl/lib/SE/Browser.pm:302` to `col_width - 2`, ensuring every
-      grid cell preserves at least 2 trailing whitespace characters. Verify
-      via `python3 tests/test_directory_navigation.py --pl`.
+    - *Resolution*: Updated `render_grid_row` in
+      `ports/perl/lib/SE/Browser.pm` to budget printable text width to
+      `max_text = max(1, col_width - 2)`. Ensured directory entries ending in
+      `/` preserve the trailing slash upon truncation and inverse highlight
+      spans `max_text` while leaving at least 2 trailing whitespace characters
+      un-inverted across all screen geometries. Validated via
+      `tests/test_directory_navigation.py --perl` and
+      `tests/test_linux_native.py --perl`.
 
 ### 2.15 Profile 15: Common Lisp Profile (`ports/lisp/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi
