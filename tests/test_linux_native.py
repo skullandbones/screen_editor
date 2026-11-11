@@ -25,7 +25,13 @@ import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
+USE_FORTRAN = (
+    "--for" in sys.argv or "--se-for" in sys.argv or "--fortran" in sys.argv
+)
+USE_CPP = "--cpp" in sys.argv or "--se-cpp" in sys.argv
+USE_JAVA = "--java" in sys.argv or "--se-java" in sys.argv
 USE_LISP = "--lisp" in sys.argv or "--se-lisp" in sys.argv
+USE_PERL = "--perl" in sys.argv or "--pl" in sys.argv or "--se-pl" in sys.argv
 USE_GO = "--go" in sys.argv
 USE_RUST = "--rust" in sys.argv
 USE_PASCAL = "--pascal" in sys.argv
@@ -33,21 +39,37 @@ USE_ADA = "--ada" in sys.argv
 USE_A68 = "--a68" in sys.argv
 PY_MODE = "--python" in sys.argv
 TARGET_NAME = (
-    "se-lisp"
-    if USE_LISP
+    "se-java"
+    if USE_JAVA
     else (
-        "se-go"
-        if USE_GO
+        "se-cpp"
+        if USE_CPP
         else (
-            "se-a68"
-            if USE_A68
+            "se-for"
+            if USE_FORTRAN
             else (
-                "se-ada"
-                if USE_ADA
+                "se-lisp"
+                if USE_LISP
                 else (
-                    "se-pas"
-                    if USE_PASCAL
-                    else ("se-rs" if USE_RUST else "se-linux")
+                    "se-pl"
+                    if USE_PERL
+                    else (
+                        "se-go"
+                        if USE_GO
+                        else (
+                            "se-a68"
+                            if USE_A68
+                            else (
+                                "se-ada"
+                                if USE_ADA
+                                else (
+                                    "se-pas"
+                                    if USE_PASCAL
+                                    else ("se-rs" if USE_RUST else "se-linux")
+                                )
+                            )
+                        )
+                    )
                 )
             )
         )
@@ -3416,35 +3438,30 @@ def test_bug_2_4_44_about_screen_canonical_layout():
         )
 
         # 2. Canonical version with build date and predominant language
-        lang_tag = (
-            "(Lisp)"
-            if USE_LISP
-            else (
-                "(Go)"
-                if USE_GO
-            else (
-                "(Algol-68)"
-                if USE_A68
-                else (
-                    "(Ada)"
-                    if USE_ADA
-                    else (
-                        "(Pascal)"
-                        if USE_PASCAL
-                        else (
-                            "(Rust)"
-                            if USE_RUST
-                            else (
-                                "(Python)"
-                                if PY_MODE
-                                else "(C)"
-                            )
-                        )
-                    )
-                )
-            )
-        )
-        )
+        if USE_JAVA:
+            lang_tag = "(Java)"
+        elif USE_CPP:
+            lang_tag = "(C++)"
+        elif USE_LISP:
+            lang_tag = "(Lisp)"
+        elif USE_PERL:
+            lang_tag = "(Perl)"
+        elif USE_GO:
+            lang_tag = "(Go)"
+        elif USE_A68:
+            lang_tag = "(Algol-68)"
+        elif USE_ADA:
+            lang_tag = "(Ada)"
+        elif USE_PASCAL:
+            lang_tag = "(Pascal)"
+        elif USE_FORTRAN:
+            lang_tag = "(Fortran)"
+        elif USE_RUST:
+            lang_tag = "(Rust)"
+        elif PY_MODE:
+            lang_tag = "(Python)"
+        else:
+            lang_tag = "(C)"
         build_date = "2026-11-04"
         expected_ver = f"version 1.2.1 ({build_date}) {lang_tag}"
         expected_credits = (
@@ -4262,8 +4279,14 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
         about_raw = read_all_available(master, 0.4)
         about_out = about_raw.decode("utf-8", errors="replace")
 
-        if USE_LISP:
+        if USE_JAVA:
+            ver_row = "\x1b[9;17H       version 1.2.1 (2026-11-04) (Java)"
+        elif USE_CPP:
+            ver_row = "\x1b[9;17H        version 1.2.1 (2026-11-04) (C++)"
+        elif USE_LISP:
             ver_row = "\x1b[9;17H       version 1.2.1 (2026-11-04) (Lisp)"
+        elif USE_PERL:
+            ver_row = "\x1b[9;17H       version 1.2.1 (2026-11-04) (Perl)"
         elif USE_GO:
             ver_row = "\x1b[9;17H         version 1.2.1 (2026-11-04) (Go)"
         elif USE_A68:
@@ -4272,6 +4295,8 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
             ver_row = "\x1b[9;17H        version 1.2.1 (2026-11-04) (Ada)"
         elif USE_PASCAL:
             ver_row = "\x1b[9;17H       version 1.2.1 (2026-11-04) (Pascal)"
+        elif USE_FORTRAN:
+            ver_row = "\x1b[9;17H      version 1.2.1 (2026-11-04) (Fortran)"
         elif USE_RUST:
             ver_row = "\x1b[9;17H        version 1.2.1 (2026-11-04) (Rust)"
         else:

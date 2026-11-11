@@ -31,6 +31,11 @@ package Se_Hal is
 
    function Hal_Storage_Get_Free_Kb return Natural;
    function Hal_Storage_File_Exists (Filename : String) return Boolean;
+   function Hal_Storage_Delete_File (Path : String) return Boolean;
+   function Hal_Storage_Delete_Dir (Path : String) return Boolean;
+   function Hal_Storage_Rename (Old_Path, New_Path : String) return Boolean;
+   function Hal_Storage_Copy_File (Src_Path, Dst_Path : String) return Boolean;
+   function Hal_Storage_Create_Dir (Path : String) return Boolean;
    procedure Hal_Storage_List_Dir
      (Path  : String;
       Names : out String_Array;

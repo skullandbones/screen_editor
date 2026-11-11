@@ -2,6 +2,7 @@
 (in-package :se-lisp)
 
 (require :sb-posix)
+(require :asdf)
 
 ;;; POSIX Alien Definitions
 
@@ -394,3 +395,48 @@
       (c-write 1 (sb-alien:alien-sap c-str) (length msg))
       (sb-alien:free-alien c-str)))
   (disable-raw-mode))
+
+;;; Filesystem Operations (Section 8.14)
+
+(defun hal-fs-delete-file (path)
+  "Delete a regular file from disk. Return t on success, nil on error."
+  (handler-case
+      (progn
+        (sb-posix:unlink path)
+        t)
+    (error () nil)))
+
+(defun hal-fs-delete-directory (path)
+  "Delete an empty directory from disk. Return t on success, nil on error."
+  (handler-case
+      (progn
+        (sb-posix:rmdir path)
+        t)
+    (error () nil)))
+
+(defun hal-fs-rename (old-path new-path)
+  "Rename a file or directory. Return t on success, nil on error."
+  (handler-case
+      (progn
+        (sb-posix:rename old-path new-path)
+        t)
+    (error () nil)))
+
+(defun hal-fs-copy-file (src-path dst-path)
+  "Copy a file from src-path to dst-path. Return t on success, nil on error."
+  (handler-case
+      (progn
+        (uiop:copy-file src-path dst-path)
+        t)
+    (error ()
+      (ignore-errors (sb-posix:unlink dst-path))
+      nil)))
+
+(defun hal-fs-create-directory (path)
+  "Create a new directory on disk. Return t on success, nil on error."
+  (handler-case
+      (progn
+        (sb-posix:mkdir path #o755)
+        t)
+    (error () nil)))
+

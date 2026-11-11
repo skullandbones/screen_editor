@@ -157,22 +157,48 @@ static const char s_find_mode_sens[] =
 static const char s_find_mode_insens[] =
     "Search Pattern: [Case Insensitive]";
 
+#ifdef __CPM__
+static uint16_t s_fs_row, s_fs_len, s_fs_max_col, s_fs_cand_col;
+static uint8_t  s_fs_first, s_fs_wrap;
+#endif
+
 static int find_string_forward_cont(void)
 {
+#ifdef __CPM__
+#define row        s_fs_row
+#define first_line s_fs_first
+#define wrapped    s_fs_wrap
+#define len        s_fs_len
+#define max_col    s_fs_max_col
+#define cand_col   s_fs_cand_col
+#define line_buf   g_scratch_line_buf
+#else
     uint16_t row = g_cur_doc_row;
     uint8_t first_line = 1;
     uint8_t wrapped = 0;
     char *line_buf = g_scratch_line_buf;
+#endif
+
+    row = g_cur_doc_row;
+    first_line = 1;
+    wrapped = 0;
 
     if (g_search_len == 0) {
         return -1;
     }
 
     while (1) {
+#ifndef __CPM__
         uint16_t len = fetch_line_to_buffer(row, line_buf, MAX_ACTIVE_PAYLOAD);
         if (len >= g_search_len) {
             uint16_t max_col = len - g_search_len;
             uint16_t cand_col = first_line ? g_cur_col : 0;
+#else
+        len = fetch_line_to_buffer(row, line_buf, MAX_ACTIVE_PAYLOAD);
+        if (len >= g_search_len) {
+            max_col = len - g_search_len;
+            cand_col = first_line ? g_cur_col : 0;
+#endif
             while (cand_col <= max_col) {
                 if (wrapped && row == s_search_start_row) {
                     if (s_search_ever_found ?
@@ -200,6 +226,15 @@ static int find_string_forward_cont(void)
             return handle_search_not_found();
         }
     }
+#ifdef __CPM__
+#undef row
+#undef first_line
+#undef wrapped
+#undef len
+#undef max_col
+#undef cand_col
+#undef line_buf
+#endif
 }
 
 int execute_find_forward(void)
@@ -211,20 +246,41 @@ int execute_find_forward(void)
 
 static int find_string_backward_cont(void)
 {
+#ifdef __CPM__
+#define row        s_fs_row
+#define first_line s_fs_first
+#define wrapped    s_fs_wrap
+#define len        s_fs_len
+#define max_col    s_fs_max_col
+#define cand_col   s_fs_cand_col
+#define line_buf   g_scratch_line_buf
+#else
     uint16_t row = g_cur_doc_row;
     uint8_t first_line = 1;
     uint8_t wrapped = 0;
     char *line_buf = g_scratch_line_buf;
+#endif
+
+    row = g_cur_doc_row;
+    first_line = 1;
+    wrapped = 0;
 
     if (g_search_len == 0) {
         return -1;
     }
 
     while (1) {
+#ifndef __CPM__
         uint16_t len = fetch_line_to_buffer(row, line_buf, MAX_ACTIVE_PAYLOAD);
         if (len >= g_search_len) {
             uint16_t max_col = len - g_search_len;
             uint16_t cand_col = max_col;
+#else
+        len = fetch_line_to_buffer(row, line_buf, MAX_ACTIVE_PAYLOAD);
+        if (len >= g_search_len) {
+            max_col = len - g_search_len;
+            cand_col = max_col;
+#endif
             if (first_line) {
                 if (g_cur_col < max_col) {
                     cand_col = g_cur_col;
@@ -262,6 +318,15 @@ static int find_string_backward_cont(void)
             return handle_search_not_found();
         }
     }
+#ifdef __CPM__
+#undef row
+#undef first_line
+#undef wrapped
+#undef len
+#undef max_col
+#undef cand_col
+#undef line_buf
+#endif
 }
 
 int execute_find_backward(void)
@@ -270,6 +335,21 @@ int execute_find_backward(void)
     s_search_start_col = g_cur_col;
     return find_string_backward_cont();
 }
+
+#ifdef __CPM__
+static uint16_t s_csb_len, s_csb_n;
+static uint8_t s_psb_col, s_psb_flen;
+static uint8_t s_psb_is_rep, s_psb_cur_len;
+static int s_psb_k;
+static uint8_t s_psb_i;
+static uint16_t s_rep_count;
+static uint8_t  s_rep_all, s_rep_dir;
+static int      s_rep_len, s_rep_ans;
+static uint16_t s_rep_i, s_rep_mcol;
+static int      s_cff_len;
+static uint16_t s_cfn_prow, s_cfn_pcol;
+static char    *s_srd_p;
+#endif
 
 static uint8_t check_start_from_block(char *input)
 {
@@ -285,11 +365,18 @@ static uint8_t check_start_from_block(char *input)
     g_cur_doc_row = g_norm_start_row;
     g_cur_col = g_norm_start_col;
     g_target_col = g_cur_col;
+#ifdef __CPM__
+#define len s_csb_len
+#define n   s_csb_n
+#else
     {
-        uint16_t len = fetch_line_to_buffer(g_cur_doc_row, g_scratch_line_buf,
+        uint16_t len;
+        uint16_t n;
+#endif
+        len = fetch_line_to_buffer(g_cur_doc_row, g_scratch_line_buf,
                                             MAX_ACTIVE_PAYLOAD);
         if (g_norm_start_col < len) {
-            uint16_t n = (g_norm_start_row == g_norm_end_row) ?
+            n = (g_norm_start_row == g_norm_end_row) ?
                 (g_norm_end_col - g_norm_start_col) :
                 (len - g_norm_start_col);
             if (n > FIND_POPUP_FIELD_LEN) n = FIND_POPUP_FIELD_LEN;
@@ -297,22 +384,41 @@ static uint8_t check_start_from_block(char *input)
             input[n] = '\0';
             return (uint8_t)n;
         }
+#ifdef __CPM__
+#undef len
+#undef n
+#else
     }
+#endif
     return 0;
 }
 
+#ifdef __CPM__
+static int prompt_search_box(void)
+{
+#define is_rep   s_psb_is_rep
+#define input    g_scratch_line_buf
+#define cur_len  s_psb_cur_len
+#define top      g_modal_top
+#define left     g_modal_left
+#define col      s_psb_col
+#define flen     s_psb_flen
+#define k        s_psb_k
+#define i        s_psb_i
+    s_psb_flen = is_rep ? REPLACE_POPUP_FIELD_LEN : FIND_POPUP_FIELD_LEN;
+#else
 static int prompt_search_box(uint8_t is_rep, char *input, uint8_t cur_len)
 {
-    uint8_t top, left;
     uint8_t flen = is_rep ? REPLACE_POPUP_FIELD_LEN : FIND_POPUP_FIELD_LEN;
     uint8_t col;
     uint8_t i;
     int k;
-#ifndef __CPM__
     uint8_t cur_pos = cur_len;
+#define top      g_modal_top
+#define left     g_modal_left
 #endif
 
-    modal_init_7row(&top, &left, is_rep ? "Replace Text" : "Find Text");
+    modal_init_7row(is_rep ? "Replace Text" : "Find Text");
     col = left + (is_rep ? 17 : 14);
     modal_draw_row_centered(top + 3, left, 50,
                             is_rep ?
@@ -417,15 +523,34 @@ static int prompt_search_box(uint8_t is_rep, char *input, uint8_t cur_len)
         hal_console_locate(top + 4, (uint8_t)(col + cur_pos));
 #endif
     }
+#ifdef __CPM__
+#undef is_rep
+#undef input
+#undef cur_len
+#undef top
+#undef left
+#undef col
+#undef flen
+#undef k
+#undef i
+#endif
 }
 
 int do_ctrl_f_find(void)
 {
+#ifdef __CPM__
+#define input g_scratch_line_buf
+#define len   s_cff_len
+    input[0] = '\0';
+    s_psb_is_rep = 0;
+    s_psb_cur_len = check_start_from_block(input);
+    len = prompt_search_box();
+#else
     char input[32];
     int len;
-
     input[0] = '\0';
     len = prompt_search_box(0, input, check_start_from_block(input));
+#endif
     if (len < 0) {
         return -1;
     }
@@ -438,12 +563,23 @@ int do_ctrl_f_find(void)
         return -1;
     }
     return execute_find_forward();
+#ifdef __CPM__
+#undef input
+#undef len
+#endif
 }
 
 int do_ctrl_n_find_next(void)
 {
+#ifdef __CPM__
+#define prev_row s_cfn_prow
+#define prev_col s_cfn_pcol
+    prev_row = g_cur_doc_row;
+    prev_col = g_cur_col;
+#else
     uint16_t prev_row = g_cur_doc_row;
     uint16_t prev_col = g_cur_col;
+#endif
 
     if (g_search_len == 0) {
         return do_ctrl_f_find();
@@ -465,6 +601,10 @@ int do_ctrl_n_find_next(void)
     g_target_col = prev_col;
     locate_cursor();
     return -1;
+#ifdef __CPM__
+#undef prev_row
+#undef prev_col
+#endif
 }
 
 #ifndef __CPM__
@@ -499,102 +639,108 @@ int do_find_prev(void)
 
 int do_ctrl_r_replace(void)
 {
-    char input[32];
-    uint16_t replaced_count = 0;
-    uint8_t replace_all = 0;
-    uint8_t search_dir = 0;
-    int len;
+#ifdef __CPM__
+#define input g_scratch_line_buf
+#else
+    char *input = g_scratch_line_buf;
+#endif
+    s_rep_count = 0;
+    s_rep_all = 0;
+    s_rep_dir = 0;
 
     if (do_ctrl_f_find() < 0) {
         return 0;
     }
 
     input[0] = '\0';
-    len = prompt_search_box(1, input, 0);
-    if (len < 0) {
+#ifdef __CPM__
+    s_psb_is_rep = 1;
+    s_psb_cur_len = 0;
+    s_rep_len = prompt_search_box();
+#else
+    s_rep_len = prompt_search_box(1, input, 0);
+#endif
+    if (s_rep_len < 0) {
         return 0;
     }
     strncpy(g_replace_buf, input, sizeof(g_replace_buf) - 1);
     g_replace_buf[sizeof(g_replace_buf) - 1] = '\0';
-    g_replace_len = (uint16_t)len;
+    g_replace_len = (uint16_t)s_rep_len;
     s_replace_active = 1;
     s_search_start_row = g_norm_start_row;
     s_search_start_col = g_norm_start_col;
 
     while (1) {
-        int ans = MODAL_RES_YES;
-        if (!replace_all) {
-            uint8_t top, left;
-            modal_init_7row(&top, &left, "Replace Confirmation");
-            modal_draw_row_centered(top + 3, left, 50,
+        s_rep_ans = MODAL_RES_YES;
+        if (!s_rep_all) {
+            modal_init_7row("Replace Confirmation");
+            modal_draw_row_centered(g_modal_top + 3, g_modal_left, 50,
                                     "Pattern matched");
-            modal_draw_row_centered(top + 4, left, 50,
+            modal_draw_row_centered(g_modal_top + 4, g_modal_left, 50,
                                     "Replace this occurrence?");
             modal_draw_row_centered(
-                top + 5, left, 50,
+                g_modal_top + 5, g_modal_left, 50,
                 "[Y]es  [N]o  [A]ll  [R]everse   [ESC]=Cancel");
-            hal_console_locate(top + 4, (uint8_t)(left + 36));
+            hal_console_locate(g_modal_top + 4, (uint8_t)(g_modal_left + 36));
             hal_console_show_cursor();
             while (1) {
-                int k;
-                while ((k = hal_console_getkey()) <= 0) {
+                while ((s_psb_k = hal_console_getkey()) <= 0) {
 #ifndef __CPM__
                     usleep(5000);
 #endif
                 }
-                if (k >= 'a' && k <= 'z') k -= 32;
-                if (k == KEY_ESC) {
+                if (s_psb_k >= 'a' && s_psb_k <= 'z') s_psb_k -= 32;
+                if (s_psb_k == KEY_ESC) {
 #ifndef __CPM__
                     while (hal_console_getkey() > 0) {}
 #endif
-                    ans = MODAL_RES_CANCEL;
+                    s_rep_ans = MODAL_RES_CANCEL;
                     break;
                 }
-                if (k == 'Y' || k == KEY_ENTER) {
-                    ans = MODAL_RES_YES;
+                if (s_psb_k == 'Y' || s_psb_k == KEY_ENTER) {
+                    s_rep_ans = MODAL_RES_YES;
                     break;
                 }
-                if (k == 'N') {
-                    ans = MODAL_RES_NO;
+                if (s_psb_k == 'N') {
+                    s_rep_ans = MODAL_RES_NO;
                     break;
                 }
-                if (k == 'A') {
-                    search_dir = 0;
-                    replace_all = 1;
-                    ans = MODAL_RES_YES;
+                if (s_psb_k == 'A') {
+                    s_rep_dir = 0;
+                    s_rep_all = 1;
+                    s_rep_ans = MODAL_RES_YES;
                     break;
                 }
-                if (k == 'R' || k == 'P') {
-                    search_dir ^= 1;
-                    ans = MODAL_RES_NO;
+                if (s_psb_k == 'R' || s_psb_k == 'P') {
+                    s_rep_dir ^= 1;
+                    s_rep_ans = MODAL_RES_NO;
                     break;
                 }
             }
         }
-        if (ans == MODAL_RES_CANCEL) {
+        if (s_rep_ans == MODAL_RES_CANCEL) {
             break;
         }
-        if (ans == MODAL_RES_YES) {
-            uint16_t i;
-            uint16_t match_col = g_norm_start_col;
+        if (s_rep_ans == MODAL_RES_YES) {
+            s_rep_mcol = g_norm_start_col;
             do_delete_block();
-            for (i = 0; i < g_replace_len; i++) {
-                do_char_insert(g_replace_buf[i]);
+            for (s_rep_i = 0; s_rep_i < g_replace_len; s_rep_i++) {
+                do_char_insert(g_replace_buf[s_rep_i]);
             }
-            replaced_count++;
-            if (search_dir) {
-                g_cur_col = match_col;
+            s_rep_count++;
+            if (s_rep_dir) {
+                g_cur_col = s_rep_mcol;
                 step_back_one_char();
             }
         } else {
             g_cur_col = g_norm_start_col;
-            if (search_dir) {
+            if (s_rep_dir) {
                 step_back_one_char();
             } else {
                 g_cur_col++;
             }
         }
-        if ((search_dir ? find_string_backward_cont() :
+        if ((s_rep_dir ? find_string_backward_cont() :
              find_string_forward_cont()) != 0) {
             break;
         }
@@ -602,26 +748,37 @@ int do_ctrl_r_replace(void)
 
     s_replace_active = 0;
     cancel_block();
-    show_popup_replace_done(replaced_count);
+    show_popup_replace_done(s_rep_count);
     restore_editor_screen();
+#ifdef __CPM__
+#undef input
+#endif
     return 0;
 }
 
 void show_popup_not_found(void)
 {
-    modal_alert("Pattern Not Found", "Pattern not found.", NULL);
+    modal_alert("Pattern Not Found", "Pattern Not Found", NULL);
 }
 
 void show_popup_search_completed(void)
 {
-    modal_alert("Search Completed", "Search completed.", NULL);
+    modal_alert("Search Completed", "Search Completed", NULL);
 }
 
 void show_popup_replace_done(uint16_t count)
 {
-    char *p = g_scratch_line_buf + 64;
+#ifdef __CPM__
+#define p s_srd_p
+#else
+    char *p;
+#endif
+    p = g_scratch_line_buf + 64;
     strcpy(p, "Replace done: ");
     p = se_append_u16(p + 14, count);
     strcpy(p, " replacement(s).");
     modal_alert("Replace Done", g_scratch_line_buf + 64, NULL);
+#ifdef __CPM__
+#undef p
+#endif
 }

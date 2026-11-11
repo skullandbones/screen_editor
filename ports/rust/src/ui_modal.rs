@@ -211,6 +211,175 @@ pub fn modal_confirm(title: &str, desc: &str, question: &str) -> u8 {
     }
 }
 
+pub fn modal_confirm_50x7(title: &str, msg1: &str, msg2: &str) -> u8 {
+    let (active_rows, active_cols) = get_active_dims();
+    let width = MODAL_BOX_WIDTH;
+    let height: u8 = 7;
+    let top = if active_rows > height {
+        ((active_rows - height) / 2) + 1
+    } else {
+        1
+    };
+    let left = if active_cols > width {
+        ((active_cols - width) / 2) + 1
+    } else {
+        1
+    };
+
+    hal_console_set_cursor_vis(0);
+    modal_draw_frame(top, left, width, height, title);
+
+    if !msg1.is_empty() {
+        modal_draw_row_left(top + 3, left, width, msg1);
+    }
+    if !msg2.is_empty() {
+        modal_draw_row_centered(top + 4, left, width, msg2);
+    }
+    modal_draw_row_centered(
+        top + 5,
+        left,
+        width,
+        " [Y]es      [N]o      [ESC]=Cancel",
+    );
+
+    let mut sel = 0u8;
+    loop {
+        let k = hal_keyboard_get_key();
+        if k == 0 {
+            continue;
+        }
+        if k == b'y' || k == b'Y' {
+            hal_console_set_cursor_vis(1);
+            return MODAL_RES_YES;
+        }
+        if k == b'n' || k == b'N' {
+            hal_console_set_cursor_vis(1);
+            return MODAL_RES_NO;
+        }
+        if k == KEY_ESC {
+            hal_console_set_cursor_vis(1);
+            return MODAL_RES_CANCEL;
+        }
+        if k == KEY_LEFT {
+            sel = if sel > 0 { sel - 1 } else { 2 };
+        } else if k == KEY_RIGHT || k == KEY_TAB {
+            sel = (sel + 1) % 3;
+        } else if k == KEY_ENTER {
+            hal_console_set_cursor_vis(1);
+            return match sel {
+                0 => MODAL_RES_YES,
+                1 => MODAL_RES_NO,
+                _ => MODAL_RES_CANCEL,
+            };
+        }
+    }
+}
+
+pub fn modal_prompt_input_50x7(
+    title: &str,
+    desc: &str,
+    box_prompt: &str,
+    keys: &str,
+    buf_str: &mut String,
+    max_len: usize,
+) -> u8 {
+    let (active_rows, active_cols) = get_active_dims();
+    let width = MODAL_BOX_WIDTH;
+    let height: u8 = 7;
+    let top = if active_rows > height {
+        ((active_rows - height) / 2) + 1
+    } else {
+        1
+    };
+    let left = if active_cols > width {
+        ((active_cols - width) / 2) + 1
+    } else {
+        1
+    };
+
+    let mut buf: Vec<u8> = buf_str.as_bytes().to_vec();
+    if buf.len() > 24 {
+        buf.truncate(24);
+    }
+    let mut cursor_pos = buf.len();
+
+    hal_console_set_cursor_vis(0);
+    modal_draw_frame(top, left, width, height, title);
+    modal_draw_row_left(top + 3, left, width, desc);
+    hal_console_locate(top + 5, left);
+    hal_console_puts(keys);
+
+    loop {
+        hal_console_locate(top + 4, left);
+        hal_console_puts(box_prompt);
+        for i in 0..24 {
+            if i < buf.len() {
+                hal_console_putc(buf[i]);
+            } else {
+                hal_console_putc(b' ');
+            }
+        }
+        let suffix_pad =
+            (width as usize).saturating_sub(box_prompt.len() + 24 + 2);
+        hal_console_putc(b']');
+        for _ in 0..suffix_pad {
+            hal_console_putc(b' ');
+        }
+        hal_console_putc(b'|');
+
+        hal_console_locate(
+            top + 4,
+            left + (box_prompt.len() as u8) + (cursor_pos as u8),
+        );
+        hal_console_set_cursor_vis(1);
+
+        let k = hal_keyboard_get_key();
+        if k == 0 {
+            continue;
+        }
+        if k == KEY_ENTER {
+            hal_console_set_cursor_vis(0);
+            if buf.is_empty() {
+                continue;
+            }
+            *buf_str = String::from_utf8_lossy(&buf).into_owned();
+            return MODAL_RES_YES;
+        }
+        if k == KEY_ESC {
+            hal_console_set_cursor_vis(0);
+            return MODAL_RES_CANCEL;
+        }
+        if k == KEY_LEFT {
+            if cursor_pos > 0 {
+                cursor_pos -= 1;
+            }
+        } else if k == KEY_RIGHT {
+            if cursor_pos < buf.len() {
+                cursor_pos += 1;
+            }
+        } else if k == KEY_HOME || k == KEY_CTRL_A {
+            cursor_pos = 0;
+        } else if k == KEY_END || k == KEY_CTRL_E {
+            cursor_pos = buf.len();
+        } else if k == KEY_BS || k == KEY_BS_ALT {
+            if cursor_pos > 0 {
+                buf.remove(cursor_pos - 1);
+                cursor_pos -= 1;
+            }
+        } else if k == KEY_DEL || k == KEY_CTRL_D {
+            if cursor_pos < buf.len() {
+                buf.remove(cursor_pos);
+            }
+        } else if (0x20..=0x7E).contains(&k)
+            && buf.len() + 1 < max_len
+            && buf.len() < 24
+        {
+            buf.insert(cursor_pos, k);
+            cursor_pos += 1;
+        }
+    }
+}
+
 pub fn modal_confirm_overwrite() -> u8 {
     modal_confirm(
         "Overwrite File",

@@ -3604,7 +3604,7 @@ have been resolved and archived.
   `SE.CFG` reader/writer, modular Python plugins.
 - **Build Target**: `make se-py` (verified via `make test-py`).
 - **Status**: Complete / 0 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
-  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.98 Resolved; Bugs 2.7.45,
+  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.101 Resolved; Bugs 2.7.45,
   2.7.64, 2.7.72, 2.7.88, 2.7.90, 2.7.91 Rejected).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.7.1: Unreachable File Save (Ctrl+S) Due to Dispatch Collision**:
@@ -5038,6 +5038,72 @@ have been resolved and archived.
       computing box width and cursor column from the unescaped plain prefix.
       Verified via `tests/test_directory_navigation.py --python` and Step 66
       unit test in `ports/python/tests/test_editor.py`.
+
+#### 75-Step Regression Suite Non-Conformities (se-py Profile)
+
+  - [x] **Bug 2.7.99: Backwards Block Selection Offset Missing [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 9.1 ("Block Selection &
+      Highlighting - Forward vs. Backwards Normalization");
+      `src/core/block.asm:456-555`, `src/core/block.c:82-102`.
+    - *Issue*: When selecting backwards (`Cursor < Anchor`),
+      `get_normalized_block()` in `ports/python/se/buffer.py` swapped
+      `(r1, c1)` and `(r2, c2)` directly without adding 1 to column bounds.
+      In canonical CP/M and C implementations, backwards selections exclude
+      the active cursor and include the anchor character by incrementing
+      column bounds (`CursorCol + 1` and `AnchorCol + 1`). Without this,
+      `solidify_block()` did not freeze normalized bounds into
+      `self.block_start_*` and `self.block_end_*`, causing
+      `copy_block_to_cursor()` on multi-line backwards blocks to leave
+      `self.block_end_col` as 0, reporting `Block: 1 line` instead of
+      `Block: 2 lines` in Step 38 of `tests/test_editor_headless.py`.
+    - *Required Fix*: In `ports/python/se/buffer.py`, update
+      `get_normalized_block()` to apply `+ 1` on backwards selections
+      (`r1 > r2` or `r1 == r2 and c1 > c2`), update `solidify_block()` to lock
+      normalized bounds, remove ad-hoc cursor bypasses, and preserve
+      `self.block_end_col = c2` when shifting coordinates after copy.
+    - *Resolution*: Implemented canonical `+ 1` backwards normalization and
+      locked normalized bounds in `solidify_block()` in
+      `ports/python/se/buffer.py`. Validated via
+      `tests/test_editor_headless.py --python` Steps 34–41 passing 100%.
+
+  - [x] **Bug 2.7.100: Interactive Replace Confirmation & Wrap Bounds [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 ("Replace Confirmation"),
+      Section 15.3; `src/core/search.c:165-245, 640-757`.
+    - *Issue*: In `ports/python/se/editor.py`, `action_replace()` lacked the
+      canonical 50x7 Replace Confirmation modal dialog
+      (`[Y]es [N]o [A]ll [R]everse [ESC]=Cancel`), search traversal did not
+      terminate when wrapping past start position causing infinite loops on
+      matches contained in replacements (e.g. `BetaLine 01` containing
+      `Line 01`), and `_refresh_editor_screen()` passed `is_editor=False`
+      wiping out Field 4 block selection metrics (`Block: N chars`).
+    - *Resolution*: Implemented `show_replace_confirmation()` in
+      `ports/python/se/modal.py`, bounded forward and backward search
+      wraparound in `ports/python/se/editor.py` (`_search_forward` and
+      `_search_backward`), restored `is_editor=True` in
+      `_refresh_editor_screen()`, and refreshed screen upon match. Validated
+      via `ports/python/tests/test_editor.py` (67/67 passing) and
+      `tests/test_editor_headless.py --python` Steps 47–49 passing 100%.
+
+  - [x] **Bug 2.7.101: Directory Browser 2-Space Left Padding Misalignment
+    in Expanded Geometries [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1, 14.2, 15.3.2;
+      `ports/python/se/ui.py:434`.
+    - *Issue*: In `render_directory_workspace()` (`ports/python/se/ui.py`),
+      each rendered directory grid row and prompt footer row was constructed
+      by prefixing with `pad_str + "  "`. This injected 2 extra spaces on top
+      of the calculated `left_pad` margin, shifting all directory grid columns
+      2 positions to the right and causing column alignment checks to fail.
+    - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
+      --python`: `Column 2 violates 2-space inter-column separation:
+      '  a_very_long_te'`.
+    - *Resolution*: Removed extraneous `"  "` prefixes from row assembly
+      expressions and prompt formatting in `ports/python/se/ui.py` so rows
+      start strictly with `pad_str` (`~` followed by `left_pad` spaces),
+      and corrected `top_row` calculation to `(rows - content_h) // 2 + 1`.
+      Updated `ports/python/tests/test_editor.py` cursor column assertions.
+      Validated via `python3 tests/test_directory_navigation.py --python`
+      (5/5 passed), `ports/python/tests/` (106/106 passed), and
+      `tests/test_ui_ux_compliance.py --python` (10/10 passed).
 
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,
@@ -6576,7 +6642,7 @@ have been resolved and archived.
   ANSI VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-pas` (produces `se-pas`, verified via
   `make test-pascal` and `python3 tests/test_linux_native.py --pascal`).
-- **Status**: All Identified Defects Resolved (Bugs 2.9.1–2.9.10 Resolved).
+- **Status**: Complete / 0 Open (Bugs 2.9.1–2.9.11 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.9.1: Find Text Modal Layout, Missing Case Toggle & Block Fill**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1534-1565`),
@@ -6740,6 +6806,28 @@ have been resolved and archived.
       `ports/pascal/src/SeUiRender.pas` so row 12 aligns with canonical
       silver reference indentation. Validated via `test_screen_tour.py`.
 
+  - [x] **Bug 2.9.11: Directory Browser Extraneous 2-Space Left Padding
+    Misalignment in Expanded Geometries [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1, 14.2, 15.3.2;
+      `ports/pascal/src/SeUiBrowser.pas:466`.
+    - *Issue*: In `RenderBrowserGrid()` (`ports/pascal/src/SeUiBrowser.pas`),
+      `HalConsolePuts('  ')` was executed immediately following `padStr`,
+      introducing 2 extraneous leading spaces before the first grid column.
+      This shifted all columns rightward, violating the canonical left padding
+      rule `left_pad = max(2, (rule_width - grid_w) // 2)`.
+    - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
+      --pascal`: `Column 2 violates 2-space inter-column separation:
+      '  a_very_long_te'`.
+    - *Resolution*: Removed `HalConsolePuts('  ')` following `leftPad` spaces
+      in `ports/pascal/src/SeUiBrowser.pas` across directory grid rows, format
+      hint, page indicator, ESC cancel prompt, and filename input prompt,
+      and updated prompt cursor column calculation to
+      `leftPad + Length(promptLbl) + 4 + curVis`. Validated via
+      `tests/test_directory_navigation.py --pascal` (5/5 steps passed),
+      `tests/test_linux_native.py --pascal` (59/59 tests passed),
+      `tests/test_ui_ux_compliance.py` (all tests passed), and
+      `tests/test_shell_terminal_restore.py --pascal` (7/7 steps passed).
+
 ### 2.10 Profile 10: Linux Native Ada Profile (`ports/ada/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -6748,7 +6836,7 @@ have been resolved and archived.
   VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-ada` (produces `se-ada`, verified via
   `make test-ada` and `python3 tests/test_linux_native.py --ada`).
-- **Status**: Complete / 0 Open (All 6 Defects Resolved).
+- **Status**: Complete / 0 Open (Bugs 2.10.1–2.10.7 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.10.1: Missing --ada Flag in 75-Step Headless Harness [FIXED]**:
     - *Reference*: `tests/test_editor_headless.py`.
@@ -6859,6 +6947,31 @@ have been resolved and archived.
       `se_ui_render.adb` to `type [^P] for context plugin menu` matching the
       canonical silver baseline. Validated via `test_screen_tour.py --ada`.
 
+  - [x] **Bug 2.10.7: Directory Browser Hardcoded 5-Column Grid Fails
+    Expanded & Native Geometries [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1, 14.2, 15.3.2;
+      `ports/ada/src/se_ui_browser.adb`.
+    - *Issue*: The Tier 1 directory browser in `se_ui_browser.adb` hardcodes
+      5 columns (`GRID_COLS : constant := 5`) and a 14-character column width
+      (`GRID_CELL_W : constant := 14`) regardless of active screen geometry.
+      When running under 120x40 (`SCREEN=120X40`) or wide/ultra-wide native
+      geometries, it fails to dynamically scale column count (expected 7
+      columns for 120-159 columns, 8 columns for >=160 columns) and cell
+      width, leaving columns 6 and 7 empty on row 1.
+    - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
+      --ada`: `Column 1/7 empty on row 1 at cols 4..20`.
+    - *Resolution*: Updated `se_ui_browser.adb` to compute `rule_width`,
+      `num_cols`, `col_width`, and `left_pad` dynamically per §14.2. Sized
+      entries to `max_text = max(1, col_width - 2)` with mandatory 2-space
+      inter-column separation, preserved trailing slashes for subdirectories
+      upon truncation, removed extraneous `"  "` prefixes across browser rows,
+      and updated prompt cursor positioning. Validated via
+      `tests/test_directory_navigation.py --ada` (5/5 steps passed),
+      `tests/test_linux_native.py --ada` (all tests passed),
+      `tests/test_browser_file_management.py --ada` (12/12 steps passed),
+      `tests/test_shell_terminal_restore.py --ada` (7/7 steps passed), and
+      `tests/test_ui_ux_compliance.py` (10/10 steps passed).
+
 ### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -6868,8 +6981,7 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: All Identified Defects Resolved (Bugs 2.11.1–2.11.17 Resolved;
-  0 Open).
+- **Status**: Complete / 0 Open (Bugs 2.11.1–2.11.18 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -7251,6 +7363,32 @@ have been resolved and archived.
       silver reference indentation at column 19. Verified via
       `tests/test_screen_tour.py --a68 --silver` (Step 2 passing).
 
+  - [x] **Bug 2.11.18: Directory Browser Hardcoded 5 Columns and 0-Space
+    Inter-Column Separation in Expanded Geometries [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1, 14.2, 15.3.2;
+      `ports/a68/src/se_ui_browser.a68`.
+    - *Issue*: In `se_ui_browser.a68`, the directory browser hardcoded 5
+      columns (`grid cols = 5`) with 14-character cells (`grid cell w = 14`)
+      where filenames occupied all 14 columns with 0 separating spaces between
+      adjacent columns. When operating in 120x40 or wide native geometries,
+      it failed to dynamically allocate columns (expected 7 columns of width 16
+      in 120x40) and failed to preserve the mandatory >= 2 trailing spaces
+      per cell.
+    - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
+      --a68`: `Column 1/7 empty on row 1 at cols 4..20` and `Column 3 violates
+      2-space inter-column separation: 'a_very_long_tefile_0'`.
+    - *Resolution*: Updated `ports/a68/src/se_ui_browser.a68` to dynamically
+      calculate `rule_width`, `num_cols`, `col_width`, and `left_pad` per
+      Section 14.1 and Section 14.2 across retro and native geometries.
+      Enforced `max_text = max(1, col_width - 2)` with mandatory >= 2
+      un-inverted spaces between adjacent columns, preserved directory
+      trailing slashes upon truncation, centered the title line within
+      `active_cols`, and removed extraneous leading spaces from grid and
+      prompt rows. Validated via `tests/test_directory_navigation.py --a68`
+      (all 5 steps passed), `tests/test_screen_tour.py --a68` (all 17 steps
+      passed), and `tests/test_shell_terminal_restore.py --a68` (all 7 steps
+      passed).
+
 ### 2.12 Profile 12: Linux Native Go Profile (`ports/go/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -7405,6 +7543,299 @@ have been resolved and archived.
       `halConsoleClear()` inside `halConsoleShutdown()` in `hal.go` so the ANSI
       screen clear escape sequence is flushed to stdout before disabling raw
       terminal mode. Validated via `tests/test_shell_terminal_restore.py --go`.
+
+### 2.13 Profile 13: Linux Native Fortran Profile (`ports/fortran/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
+  (`arm-linux` / `aarch64-linux`).
+- **Core Technology**: Fortran 2008 / 2018 (`gfortran`) implementation
+  (`ports/fortran/src/`), POSIX C interop (`iso_c_binding`) for terminal raw
+  mode and directory operations, dynamic document line arrays, ANSI VT100 /
+  WordStar keybindings, `SE.CFG` parser/serializer.
+- **Build Target**: `make se-for` (produces binary `se-for`, verified via
+  `make test-for` and `python3 tests/test_linux_native.py --for`).
+- **Status**: Stable / Fully Verified (0 Open; Bugs 2.13.1–2.13.14 Resolved).
+
+#### 75-Step Regression Suite Non-Conformities (se-for Profile)
+
+- [x] **Bug 2.13.1**: Directory Browser Status Bar Displays Editor Mode Key
+  Hint (`^K: Editor keys`)
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3 (Status Bar Fields) and
+    Section 7.5 (Non-Editor Workspaces Status Bar Suppression).
+  - *Issue*: In `runBrowserDialog()`, `renderStatusBar()` was called with
+    `isSplashScreen == 0`, causing Field 4 to render `^K: Editor keys` instead
+    of 17 blanks. When cancelling or leaving the browser dialog with ESC,
+    the lingering `^K: Editor keys` status text matched premature PTY read
+    assertions in headless tests (e.g., Step 29).
+  - *Resolution*: In `ports/fortran/src/se_ui_browser.f90`, saved
+    `prevSplash = getIsSplashScreen()` and set `call setIsSplashScreen(1)`
+    on entry to `runBrowserDialog()`, restoring `prevSplash` before returning
+    on ESC or file selection. Field 4 remains cleanly blanked during browser
+    dialog displays.
+
+- [x] **Bug 2.13.2**: Screen Not Re-rendered Upon Toggling or Cancelling Block
+  Selection
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 9.1 (Visual Highlighting) and
+    Section 9.2 (Hybrid Block Selection Model).
+  - *Issue*: In `se_editor.f90`, `case (keyCtrlB)` only called
+    `renderStatusBar()` and `locateCursor()` instead of `renderAllLines()`.
+    Consequently, toggling block selection did not re-render document lines
+    to reflect visual selection highlights or clear old highlights when
+    cancelling via Ctrl+B, ESC, Backspace, or typing. This caused Step 34
+    to fail as document lines were missing from the PTY stream.
+  - *Resolution*: Updated `case (keyCtrlB)`, `case (keyEsc)`, `case (keyBs)`,
+    `case (keyTab)`, and `case default` in `ports/fortran/src/se_editor.f90`
+    to invoke `renderAllLines()` when block selection is toggled or cancelled.
+
+- [x] **Bug 2.13.3**: Redundant Redraw on No-Op Block Operations and Exclusive
+  End-Row Metric
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 9.2 (Hybrid Block Selection
+    Model).
+  - *Issue*: `doCopyBlock()` and `doCutBlock()` executed `renderAllLines()`
+    unconditionally even when no block was active or when the cursor was inside
+    the block (no-op operations). Additionally, `renderStatusBar()` in
+    `se_ui_render.f90` computed multi-line block height as `(er - sr) + 1`
+    unconditionally, failing to recognize that when `ec == 0`, the end row
+    is exclusive and contributes 0 characters (`Block: 1 line`).
+  - *Resolution*: Converted `doCopyBlock()`, `doMoveBlock()`, and
+    `doCutBlock()` to functions returning logical success, calling
+    `renderAllLines()` in `se_editor.f90` only on actual modification.
+    Corrected line count calculation in `renderStatusBar()` to account for
+    exclusive `ec == 0` boundaries (`lines = er - sr; if (ec > 0)...`).
+
+- [x] **Bug 2.13.4**: Backwards Block Selection Normalization Missing +1 Offset
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 9.1 (Forward vs. Backwards
+    Normalization); `src/core/block.asm:456-555`.
+  - *Issue*: In `normalizeBlockBounds()` (`se_block.f90`), backwards selections
+    (`Cursor < Anchor`) swapped row and column endpoints directly without
+    applying the required `+1` column offset. Consequently, backwards
+    selections included the cursor position within the normalized interval,
+    causing `isCursorInBlock()` to evaluate to true at the cursor position
+    (e.g., Row 9 Col 0 in Step 38) and improperly suppress `doCopyBlock()`.
+  - *Resolution*: Updated `normalizeBlockBounds()` to add `+1` to column bounds
+    on backwards single-line and multi-line selections (`CursorCol + 1` and
+    `AnchorCol + 1`). Updated `solidifyBlock()` to freeze normalized bounds
+    into `blockStart*` and `blockEnd*`.
+
+- [x] **Bug 2.13.5**: Shift + Arrow Block Selection Initiation Missing
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 9.1 (Shift + Arrow Keys).
+  - *Issue*: In `se_hal.f90`, CSI arrow escape sequences containing modifier 2
+    or prefix 2 (`\x1b[1;2A`..`\x1b[1;2D`, `\x1b[a`..`\x1b[d`) were decoded
+    as plain unshifted arrow keys. Consequently, pressing Shift+Right or
+    Shift+Down did not initiate a fresh dynamic block selection anchored at the
+    cursor, failing Step 39.
+  - *Resolution*: Added `keyShiftUp`, `keyShiftDown`, `keyShiftLeft`,
+    `keyShiftRight` in `se_constants.f90`. Updated CSI sequence decoding in
+    `se_hal.f90` to map modifier 2 / prefix 2 and lowercase `a`..`d` to
+    `keyShift*`. In `se_editor.f90`, routed `keyShift*` to
+    `startNewBlockAtCursor()` followed by directional cursor movement.
+
+- [x] **Bug 2.13.6**: Block Move Leaves Cursor at End Rather than
+  Insertion Start
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 9.2 (Hybrid Block Selection
+    Model); `src/core/block.asm:1940-1950`.
+  - *Issue*: In `doMoveBlock()` (`se_block.f90`), after pasting the moved block
+    content, the cursor was left at the end of the pasted text (`endR, endC`).
+    Canonical SE positions the cursor at the start of the moved block
+    (`newSr, newSc`). In Step 40 forward block move, the cursor was positioned
+    at Col 8 instead of Col 5.
+  - *Resolution*: In `doMoveBlock()`, updated cursor row and column to `newSr`
+    and `newSc`, and unpacked the active line via `unpackLine(curRow)` after
+    completing block insertion.
+
+- [x] **Bug 2.13.7**: Goto Line Modal Dialog Layout and Prompt Non-Conformity
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.1 (Tier 2 Centered Modal
+    Pop-Ups); `src/core/plugin_mgr.asm:4438-4448`;
+    `src/core/ui_modal.c:497-503`.
+  - *Issue*: In `se_ui_modal.f90`, `modalPromptGotoLine()` invoked generic
+    `modalPromptInput50x7()` with prompt label `| Target:    [` and a 24-char
+    input box instead of the canonical 50x7 Goto Line dialog structure
+    (`Goto line: [     ]`, row top+3 `Enter line number to jump to`, row top+5
+    `[Enter]=Goto Line     [ESC]=Cancel`). This failed Step 42 assertion
+    `read_until(master, b"Goto line:")` and splash Goto line in Step 43.
+  - *Resolution*: Reimplemented `modalPromptGotoLine()` with canonical centered
+    50x7 frame, 5-digit bracketed entry box `Goto line: [     ]`, strict digit
+    filtering (`0`..`9`), Backspace deletion, Enter validation, and ESC cancel.
+    Added `call halConsoleSetCursorVis(1)` before redrawing editor lines on
+    modal return in `modalGotoLine()`.
+
+- [x] **Bug 2.13.8**: Save Changes Modal Pop-Up Prompt Phrasing Non-Conformity
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.1 (Tier 2 Centered Modal
+    Pop-Ups); `src/core/plugin_mgr.asm:4312-4319`.
+  - *Issue*: In `se_ui_modal.f90`, `modalConfirmSaveChanges()` invoked
+    `modalConfirm()` with `Save changes to file before close?` instead of the
+    canonical 50x7 modal layout (`modalConfirm50x7()`) with `Save changes?`.
+    Headless tests expecting `Save changes?` in Step 43 timed out, leaving the
+    editor in the dialog and breaking subsequent CLI invocations (Step 44).
+  - *Resolution*: Updated `modalConfirmSaveChanges()` to invoke
+    `modalConfirm50x7()` with canonical strings (`Unsaved Modifications`,
+    `Any unsaved edits will be lost if discarded.`, `Save changes?`), saving the
+    document on `modalResYes` and clearing `fileModified` on `modalResNo`.
+
+- [x] **Bug 2.13.9**: Search Prompt Pre-filling Query & Missing Alert Redraw
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (Find Text Modal Dialog);
+    `src/core/search.c:544-553`.
+  - *Issue*: In `doCtrlFFind()` (`se_search.f90`), `promptSearchBox()` was
+    passed `trim(searchQuery)` as initial input buffer, pre-filling prior search
+    queries instead of starting empty (or pre-filling single-line block
+    selection text). When subsequent searches were typed, input was appended
+    to the previous query (e.g. typing `content` produced `line 15content`).
+    In addition, dismissals of `modalAlert()` did not re-render document lines,
+    leaving modal frames on screen and failing Step 45.
+  - *Resolution*: Implemented `getSelectedText()` in `se_block.f90` to supply up
+    to 28 characters from active single-line block selections as initial prefill
+    (empty otherwise). In `se_search.f90`, updated `doCtrlFFind()` to prefill
+    from `getSelectedText()`, preserve existing query on empty Enter, and call
+    `renderAllLines()` after modal alert dismissals. Updated `findNextFrom()`
+    wrap-around bounds checking and cursor landing to match canonical behavior.
+
+- [x] **Bug 2.13.10**: Replace Confirmation Modal Layout Non-Conformity
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (Replace Confirmation Modal
+    Dialog); `src/core/search.c:676-683`.
+  - *Issue*: In `modalReplaceConfirm()` (`se_ui_modal.f90`), the modal title was
+    `Replace Match` instead of canonical `Replace Confirmation`, row top+3
+    contained prompt text without `Pattern matched`, and row top+5 omitted the
+    `[R]everse` option (`[Y]es   [N]o   [A]ll   [ESC]=Cancel`). Step 47
+    assertions failed awaiting `Replace Confirmation` and `[R]everse`.
+  - *Resolution*: Updated `modalReplaceConfirm()` in `se_ui_modal.f90` to render
+    canonical 50x7 frame `Replace Confirmation`, row top+3 `Pattern matched`,
+    row top+4 `Replace this occurrence?`, and row top+5 action footer
+    `[Y]es  [N]o  [A]ll  [R]everse   [ESC]=Cancel`. Positioned hardware cursor
+    at col left+36 on row top+4, and supported `r`/`R`/`p`/`P` for reverse.
+
+- [x] **Bug 2.13.11**: Search Stop Boundary & Reverse Direction Support
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3, 10;
+    `src/core/search.c:203-228`.
+  - *Issue*: In `doCtrlNNext()` (`se_search.f90`), search started at
+    `normStartCol + 1` but passed the start column as the wrap-around limit,
+    causing wrap-around to re-match the active match at column 0 and failing
+    Step 50 ("Search completed."). In `doCtrlRReplace()`, advancing without
+    bounding wrap-around caused newly inserted replacement strings containing
+    the search query (e.g. `BetaLine 01` containing `Line 01`) to be repeatedly
+    re-matched and replaced on line 0 in an infinite loop, failing Step 48.
+    Additionally, dynamic reversal via `r`/`R`/`p`/`P` in Replace Confirmation
+    and `Ctrl+P` reverse search in editor mode were unimplemented, failing
+    Step 51.
+  - *Resolution*: Implemented `findNextBounded()` and `findPrevBounded()` with
+    explicit `stopRow, stopCol` boundaries that prevent re-matching the active
+    match or already replaced occurrences. Implemented `doCtrlPPrev()` and
+    bound `Ctrl+P` to reverse search when `searchQuery` is active. Updated
+    `doCtrlRReplace()` with dynamic direction toggle (`forward = .not. forward`)
+    upon receiving `modalResRev`.
+
+- [x] **Bug 2.13.12**: CP/M Drive Prefix Resolution in File I/O and Browser
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 7.8; `src/core/file_io.c`.
+  - *Issue*: When opening files with explicit CP/M drive prefixes (e.g.
+    `C:30.TXT:25` in Step 55), `se_ui_browser.f90` checked existence using
+    literal `inquire(file="C:30.TXT")`, causing a "File Not Found" modal dialog
+    on Linux where the file exists without the drive prefix. Furthermore,
+    `fileLoad` replaced `currentFilename` with the stripped path, causing the
+    status bar to display `30.TXT` instead of the requested `C:30.TXT`.
+    Additionally, `fileSave`, `fileInsert`, and `blockSaveToFile` did not pass
+    prefixed paths through `resolveSavePath()`.
+  - *Resolution*: Wrapped file existence inquiries in `se_ui_browser.f90` with
+    `resolveSavePath()`. Preserved the original filename string in
+    `currentFilename` in `se_fileio.f90` for accurate status bar display while
+    using `resolveSavePath()` for stream I/O in `fileLoad()`, `fileSave()`,
+    `fileInsert()`, and `blockSaveToFile()`.
+
+- [x] **Bug 2.13.13**: Status Bar 120x40 Left and Right Centering Padding
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3;
+    `ports/python/se/ui.py:114-122`.
+  - *Issue*: In `renderStatusBar()` (`se_ui_render.f90`), `coreStr` was declared
+    as `character(len=128)` and `coreLen` was assigned via `len(coreStr)`, which
+    in Fortran evaluates to the declared size (128) rather than the formatted
+    content length (78). Because `activeCols` (120) was less than `coreLen`
+    (128), `leftPad` evaluated to 0 instead of 21, emitting the status bar
+    without the mandatory 21 leading spaces in 120x40 mode and failing Step 61.
+  - *Resolution*: Sized `coreStr` to `character(len=78)` and set `coreLen = 78`,
+    ensuring `(activeCols - 78) / 2` calculates exact symmetrical margins
+    (21 spaces for 120x40, 1 space for 80x24) across terminal geometries.
+
+- [x] **Bug 2.13.14: Directory Browser Hardcoded 5 Columns, Extra Row
+  Spacing & Misaligned Left Padding in Expanded Geometries [FIXED]**:
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1, 14.2, 15.3.2;
+    `ports/fortran/src/se_ui_browser.f90:326-332, 424-428`.
+  - *Issue*: In `se_ui_browser.f90`, the directory browser hardcodes 5
+    columns (`numCols = 5`) and a 15-character column width (`colWidth = 15`)
+    regardless of active screen geometry. In 120x40 mode (and native dynamic
+    geometries), it fails to scale to 7 columns (or 8 columns for >= 160 cols).
+    Furthermore, it inserts an extraneous blank line at row `title_row + 2`,
+    shifting the grid down by one row and applying an incorrect hardcoded left
+    padding of 19 instead of canonical `left_pad = 3` (for 120x40).
+  - *Resolution*: Updated `ports/fortran/src/se_ui_browser.f90` to eliminate
+    the extraneous blank row between the bottom double rule and grid row 1,
+    dynamically calculate `numCols`, `colWidth`, and `leftPad` across all 4
+    geometry brackets per §14.2, write exact left padding via spaces rather
+    than cursor jumps, and truncate displayed filenames to `colWidth - 2`. In
+    `ports/fortran/src/se_ui_modal.f90`, removed escape sequence injection
+    between typed digits in `modalPromptGotoLine`. Validated via
+    `tests/test_directory_navigation.py --for` and
+    `tests/test_linux_native.py --for`.
+
+### 2.14 Profile 14: Linux Native Perl Profile (`ports/perl/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi
+  (`aarch64`) running Perl 5.30+.
+- **Core Technology**: Perl 5 object-oriented implementation
+  (`ports/perl/lib/`), POSIX termios HAL, dynamic line array buffer,
+  WordStar / ANSI VT100 keybindings, `SE.CFG` parser/serializer.
+- **Build Target**: `make se-pl` (produces `se-pl`, verified via
+  `make test-pl` and `python3 tests/test_linux_native.py --pl`).
+- **Status**: Stable / Fully Verified (0 Open; Bug 2.14.1 Resolved).
+- **Active Defects & Issue Tracking**:
+  - [x] **Bug 2.14.1: Directory Browser Allocates col_width - 1 Violating
+    2-Space Inter-Column Separation [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.2, 15.3.2;
+      `ports/perl/lib/SE/Browser.pm:302`.
+    - *Issue*: Filename truncation in the directory browser allocates
+      `col_width - 1` characters for filename text instead of canonical
+      `max_text = col_width - 2`. Consequently, long filenames only leave
+      1 trailing space, violating the strict 2-space inter-column whitespace
+      separation invariant.
+    - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
+      --pl`: `Column 2 violates 2-space inter-column separation:
+      'a_very_long_tes '`.
+    - *Resolution*: Updated `render_grid_row` in
+      `ports/perl/lib/SE/Browser.pm` to budget printable text width to
+      `max_text = max(1, col_width - 2)`. Ensured directory entries ending in
+      `/` preserve the trailing slash upon truncation and inverse highlight
+      spans `max_text` while leaving at least 2 trailing whitespace characters
+      un-inverted across all screen geometries. Validated via
+      `tests/test_directory_navigation.py --perl` and
+      `tests/test_linux_native.py --perl`.
+
+### 2.15 Profile 15: Common Lisp Profile (`ports/lisp/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi
+  (`aarch64`) running Steel Bank Common Lisp (SBCL).
+- **Core Technology**: Common Lisp implementation (`ports/lisp/src/`),
+  SBCL POSIX / termios HAL (`sb-posix`), dynamic line buffer, WordStar /
+  ANSI VT100 keybindings, `SE.CFG` parser/serializer.
+- **Build Target**: `make se-lisp` (produces `se-lisp`, verified via
+  `make test-lisp` and `python3 tests/test_linux_native.py --lisp`).
+- **Status**: Stable / Fully Verified (0 Open; Bug 2.15.1 Resolved).
+- **Active Defects & Issue Tracking**:
+  - [x] **Bug 2.15.1: Directory Browser Allocates col-width - 1 Violating
+    2-Space Inter-Column Separation [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.2, 15.3.2;
+      `ports/lisp/src/browser.lisp:124`,
+      `ports/fortran/src/se_ui_browser.f90:263`.
+    - *Issue*: Filename truncation in the directory browser calculates
+      maximum text width as `col_width - 1` instead of canonical
+      `max_text = max(1, col_width - 2)`. For long filenames, only 1
+      trailing space remains, violating the mandatory 2-space inter-column
+      separation invariant.
+    - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
+      --lisp`: `Column 2 violates 2-space inter-column separation:
+      'a_very_long_tes '`.
+    - *Resolution*: Updated filename truncation and inter-column padding in
+      `ports/lisp/src/browser.lisp:124` and
+      `ports/fortran/src/se_ui_browser.f90` to budget printable text width to
+      `max_text = max(1, col_width - 2)`. Ensured directory entries ending in
+      `/` preserve the trailing slash upon truncation, and guaranteed that
+      `inter_pad = max(2, col_width - max_text)` preserves at least 2
+      trailing un-inverted whitespace characters across all screen
+      geometries. Validated via `tests/test_directory_navigation.py --fortran`,
+      `tests/test_shell_terminal_restore.py --for`, and
+      `tests/test_linux_native.py --for`.
 
 ---
 
@@ -7840,20 +8271,20 @@ assembly modifications.
 ### 8.7 Profile 6: Linux Native Rust Profile (`se-rs` / `ports/rust/`)
 - **Assigned Component**: Rust Port (`ports/rust/`).
 - **Dependencies**: Completely independent from other profiles.
-- [ ] Add case-insensitive key dispatch in `ports/rust/src/ui_browser.rs`
+- [x] Add case-insensitive key dispatch in `ports/rust/src/ui_browser.rs`
   when `focus_grid` is active, displaying uppercase `'D'`, `'R'`, `'C'`,
   `'N'` hint keys (`[D]=Del  [R]=Ren  [C]=Copy  [N]=NewDir`).
-- [ ] Enforce text input isolation when `focus_grid == false`.
-- [ ] Guard `../` against deletion, rename, and copy.
-- [ ] Implement Archetype B (`Delete File`, `Delete Directory`) and Archetype C
+- [x] Enforce text input isolation when `focus_grid == false`.
+- [x] Guard `../` against deletion, rename, and copy.
+- [x] Implement Archetype B (`Delete File`, `Delete Directory`) and Archetype C
   (`Rename File`, `Rename Directory`, `Copy File`, `Create Directory`) in
   `ports/rust/src/ui_modal.rs`.
-- [ ] Implement filesystem operations using `std::fs`:
+- [x] Implement filesystem operations using `std::fs`:
   - `std::fs::remove_file` and `std::fs::remove_dir`.
   - `std::fs::rename` with destination existence check.
   - `std::fs::copy` for regular files.
   - `std::fs::create_dir` for directory creation.
-- [ ] Validate with `python3 tests/test_directory_navigation.py --rust` and
+- [x] Validate with `python3 tests/test_directory_navigation.py --rust` and
   `python3 tests/test_shell_terminal_restore.py --rust`.
 
 ### 8.8 Profile 7: Linux Native Python Profile (`se-py` / `ports/python/`)
@@ -7903,54 +8334,59 @@ assembly modifications.
 ### 8.11 Profile 10: Linux Native Ada Profile (`se-ada` / `ports/ada/`)
 - **Assigned Component**: Ada Port (`ports/ada/src/se_ui_browser.adb`).
 - **Dependencies**: Completely independent from other profiles.
-- [ ] Add case-insensitive command dispatch in `se_ui_browser.adb` with
+- [x] Add case-insensitive command dispatch in `se_ui_browser.adb` with
   uppercase `'D'`, `'R'`, `'C'`, `'N'` hint keys.
-- [ ] Implement Archetype B & C modal prompts in `se_ui_modal.adb`.
-- [ ] Implement POSIX filesystem bindings in `se_hal.adb` / `se_file_io.adb`:
+- [x] Implement Archetype B & C modal prompts in `se_ui_modal.adb`.
+- [x] Implement POSIX filesystem bindings in `se_hal.adb` / `se_file_io.adb`:
   - `Ada.Directories.Delete_File` and `Delete_Directory`.
   - `Ada.Directories.Rename` with destination validation.
   - `Ada.Directories.Copy_File`.
   - `Ada.Directories.Create_Directory`.
-- [ ] Validate with `python3 tests/test_directory_navigation.py --ada` and
+- [x] Validate with `python3 tests/test_directory_navigation.py --ada` and
   `python3 tests/test_shell_terminal_restore.py --ada`.
 
 ### 8.12 Profile 11: Linux Native Algol 68 Profile (`se-a68` / `ports/a68/`)
 - **Assigned Component**: Algol 68 Port (`ports/a68/src/se_ui_browser.a68`).
 - **Dependencies**: Completely independent from other profiles.
-- [ ] Add grid key dispatch in `se_ui_browser.a68` with uppercase
+- [x] Add grid key dispatch in `se_ui_browser.a68` with uppercase
   `'D'`, `'R'`, `'C'`, `'N'` hint keys.
-- [ ] Implement modal rendering in `se_ui_modal.a68`.
-- [ ] Implement POSIX C bridge in `ports/a68/src/se_a68.c` for `unlink()`,
-  `rmdir()`, `rename()`, `mkdir()`, and stream copy.
-- [ ] Validate with `python3 tests/test_directory_navigation.py --a68` and
-  `python3 tests/test_shell_terminal_restore.py --a68`.
+- [x] Implement modal rendering in `se_ui_modal.a68`.
+- [x] Implement POSIX storage operations in `ports/a68/src/se_hal.a68` for
+  `unlink()`, `rmdir()`, `rename()`, `mkdir()`, and stream copy.
+- [x] Validate with `python3 tests/test_directory_navigation.py --a68`,
+  `python3 tests/test_shell_terminal_restore.py --a68`, and
+  `python3 tests/test_browser_file_management.py --a68`.
 
 ### 8.13 Profile 12: Linux Native Go Profile (`se-go` / `ports/go/`)
 - **Assigned Component**: Go Port (`ports/go/cmd/se-go/browser.go`).
 - **Dependencies**: Completely independent from other profiles.
-- [ ] Add grid navigation handlers in `browser.go` displaying uppercase
+- [x] Add grid navigation handlers in `browser.go` displaying uppercase
   `'D'`, `'R'`, `'C'`, `'N'` hint keys (`[D]=Del [R]=Ren [C]=Copy [N]=NewDir`).
-- [ ] Enforce input box isolation when `focusGrid` is false.
-- [ ] Implement Archetype B & C modal dialogs in `modal.go`.
-- [ ] Implement filesystem operations using standard `os` package:
+- [x] Enforce input box isolation when `focusGrid` is false.
+- [x] Implement Archetype B & C modal dialogs in `modal.go`.
+- [x] Implement filesystem operations using standard `os` package:
   - `os.Remove()` for files and empty directories.
   - `os.Rename()` with conflict prompt.
   - `io.Copy()` for chunked file copy.
   - `os.Mkdir(path, 0755)`.
-- [ ] Validate with `python3 tests/test_directory_navigation.py --go` and
-  `python3 tests/test_shell_terminal_restore.py --go`.
+- [x] Validate with `python3 tests/test_directory_navigation.py --go`,
+  `python3 tests/test_shell_terminal_restore.py --go`, and
+  `python3 tests/test_browser_file_management.py --go`.
 
 ### 8.14 Profile 13: Common Lisp Profile (`ports/lisp/`)
 - **Assigned Component**: Lisp Port (`ports/lisp/src/browser.lisp`).
 - **Dependencies**: Completely independent from other profiles.
-- [ ] Add grid key dispatch in `browser.lisp` with uppercase `'D'`,
+- [x] Add grid key dispatch in `browser.lisp` with uppercase `'D'`,
   `'R'`, `'C'`, `'N'` hint keys.
-- [ ] Implement modal dialogs in `modal.lisp`.
-- [ ] Implement filesystem calls in `hal.lisp` via `uiop`:
-  - `uiop:delete-file-if-exists` and `uiop:delete-directory-tree`.
-  - `uiop:rename-file-overwriting-target`.
-  - `uiop:copy-file`.
-  - `ensure-directories-exist`.
+- [x] Implement modal dialogs in `modal.lisp`.
+- [x] Implement filesystem calls in `hal.lisp` via `uiop` and `sb-posix`:
+  - `hal-fs-delete-file` and `hal-fs-delete-directory`.
+  - `hal-fs-rename`.
+  - `hal-fs-copy-file`.
+  - `hal-fs-create-directory`.
+- [x] Validate with `python3 tests/test_directory_navigation.py --lisp`,
+  `python3 tests/test_shell_terminal_restore.py --lisp`, and
+  `python3 tests/test_browser_file_management.py --lisp`.
 
 ### 8.15 Shared Verification Suite & Quality Assurance Protocol
 - [ ] Implement unified automated verification script:

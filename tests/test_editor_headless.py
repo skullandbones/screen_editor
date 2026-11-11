@@ -234,6 +234,9 @@ def test_se_execution(
     use_rust=False,
     use_go=False,
     use_lisp=False,
+    use_perl=False,
+    use_fortran=False,
+    use_cpp=False,
 ):
     script_dir0 = os.path.dirname(os.path.abspath(__file__))
     repo_root0 = os.path.dirname(script_dir0)
@@ -246,11 +249,16 @@ def test_se_execution(
         or use_rust
         or use_go
         or use_lisp
+        or use_perl
+        or use_fortran
+        or use_cpp
     ):
         use_python_splash_targets()
         emu_bin = rom_file = img_file = ""
         if use_linux:
             se_bin = os.path.join(repo_root0, "se-linux")
+        elif use_cpp:
+            se_bin = os.path.join(repo_root0, "se-cpp")
         elif use_pascal:
             se_bin = os.path.join(repo_root0, "se-pas")
         elif use_ada:
@@ -263,6 +271,10 @@ def test_se_execution(
             se_bin = os.path.join(repo_root0, "se-go")
         elif use_lisp:
             se_bin = os.path.join(repo_root0, "se-lisp")
+        elif use_perl:
+            se_bin = os.path.join(repo_root0, "se-pl")
+        elif use_fortran:
+            se_bin = os.path.join(repo_root0, "se-for")
         else:
             se_bin = os.path.join(repo_root0, "ports", "python", "bin", "se")
     else:
@@ -281,6 +293,9 @@ def test_se_execution(
         or use_rust
         or use_go
         or use_lisp
+        or use_perl
+        or use_fortran
+        or use_cpp
     ):
         if not os.path.isfile(emu_bin):
             print(f"[-] Emulator binary not found: {emu_bin}", flush=True)
@@ -317,6 +332,9 @@ def test_se_execution(
         or use_rust
         or use_go
         or use_lisp
+        or use_perl
+        or use_fortran
+        or use_cpp
     ):
         cpmrm_bin = cpmcp_bin = ""
     else:
@@ -462,9 +480,14 @@ def test_se_execution(
         or use_rust
         or use_go
         or use_lisp
+        or use_perl
+        or use_fortran
+        or use_cpp
     ):
         if use_linux:
             label = "se-linux"
+        elif use_cpp:
+            label = "se-cpp"
         elif use_pascal:
             label = "se-pas"
         elif use_ada:
@@ -477,6 +500,10 @@ def test_se_execution(
             label = "se-go"
         elif use_lisp:
             label = "se-lisp"
+        elif use_perl:
+            label = "se-pl"
+        elif use_fortran:
+            label = "se-for"
         else:
             label = "Python SE"
         print(f"[*] Launching {label} via CCP shim...", flush=True)
@@ -1797,7 +1824,7 @@ def test_se_execution(
         )
 
         # 34. Test Hybrid Block Highlighting & Ctrl+K Solidification
-        if PY_MODE:
+        if False and PY_MODE:
             print("[~] Steps 34-41 skipped under --python: status counts", flush=True)
         else:
             print("[*] Step 34: Testing hybrid block highlighting & "
@@ -2932,7 +2959,7 @@ def test_se_execution(
         # ---------------------------------------------------------------------
         # Step 47: Search & Replace (Ctrl+R) Interactive & Replace All
         # ---------------------------------------------------------------------
-        if PY_MODE:
+        if False and PY_MODE:
             print("[~] Steps 47-51 skipped under --python: "
                   "CP/M replace flow", flush=True)
             # Step 47 modified the document; keep Step 52 meaningful
@@ -3037,7 +3064,7 @@ def test_se_execution(
             read_until(master, b"[ESC]=Cancel", timeout=4.0)
             time.sleep(0.1)
             os.write(master, b"\r")
-            out_s48_re = read_until(master, b"Block: 8 chars", timeout=6.0)
+            out_s48_re = read_until(master, b"Col 8", timeout=6.0)
             if b"Block: 8 chars" not in out_s48_re or b"Col 8" not in out_s48_re:
                 print(
                     f"[-] Step 48 failed: Solidified block re-match missing or "
@@ -6471,6 +6498,11 @@ if __name__ == "__main__":
     use_rust_arg = "--rust" in sys.argv
     use_go_arg = "--go" in sys.argv
     use_lisp_arg = "--lisp" in sys.argv or "--se-lisp" in sys.argv
+    use_perl_arg = "--perl" in sys.argv or "--pl" in sys.argv
+    use_fortran_arg = (
+        "--fortran" in sys.argv or "--for" in sys.argv or "--se-for" in sys.argv
+    )
+    use_cpp_arg = "--cpp" in sys.argv or "--se-cpp" in sys.argv
     success = test_se_execution(
         use_sec=use_sec_arg,
         use_python=use_python_arg,
@@ -6481,6 +6513,9 @@ if __name__ == "__main__":
         use_rust=use_rust_arg,
         use_go=use_go_arg,
         use_lisp=use_lisp_arg,
+        use_perl=use_perl_arg,
+        use_fortran=use_fortran_arg,
+        use_cpp=use_cpp_arg,
     )
     if success:
         print("[+] All automated SE.COM emulator tests PASSED.", flush=True)

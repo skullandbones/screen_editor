@@ -8,7 +8,7 @@ import fnmatch
 import os
 import shutil
 from typing import List, Optional, Tuple
-from se.buffer import DocumentBuffer
+from se.buffer import DocumentBuffer, MAX_LINE_LENGTH
 from se.config import Config
 from se.modal import ModalDialog
 from se.plugin import PluginManager
@@ -259,7 +259,10 @@ class Editor:
         elif key == KEY_CTRL_W:
             self.action_close_file(to_splash=True)
         elif key == KEY_CTRL_P:
-            self.action_plugin_palette()
+            if self.search_query:
+                self.action_find_prev()
+            else:
+                self.action_plugin_palette()
         elif key == KEY_CTRL_Y:
             self.action_beautify()
         elif key == KEY_CTRL_Q:
@@ -283,7 +286,7 @@ class Editor:
         """Redraw active editor viewport to clear prior screen/modal debris."""
         geom = f"{self.terminal.cols}x{self.terminal.rows}"
         self.renderer.render_editor(
-            self.buffer, geometry_str=geom, is_editor=False
+            self.buffer, geometry_str=geom, is_editor=True
         )
 
     def action_quit(self):
@@ -322,13 +325,106 @@ class Editor:
             self.buffer.cursor_col = 0
             self.buffer.target_col = 0
 
+    def _search_forward(
+        self,
+        cur_row: int,
+        cur_col: int,
+        stop_row: int,
+        stop_col: int,
+        query: Optional[str] = None,
+    ) -> Optional[Tuple[int, int]]:
+        """Search forward wrapping around document, stopping at stop pos."""
+        tot = self.buffer.total_lines
+        if tot == 0:
+            return None
+        q = query if query is not None else self.search_query
+        if not q:
+            return None
+        target = q if self.case_sensitive else q.lower()
+        qlen = len(q)
+
+        row = cur_row
+        first_line = True
+        wrapped = False
+
+        while True:
+            line = self.buffer.get_line(row)
+            comp_line = line if self.case_sensitive else line.lower()
+            llen = len(comp_line)
+            if llen >= qlen:
+                max_col = llen - qlen
+                cand_col = cur_col if first_line else 0
+                while cand_col <= max_col:
+                    if wrapped and row == stop_row and cand_col >= stop_col:
+                        return None
+                    if comp_line[cand_col:cand_col + qlen] == target:
+                        return (row, cand_col)
+                    cand_col += 1
+
+            first_line = False
+            row += 1
+            if row >= tot:
+                if wrapped:
+                    return None
+                wrapped = True
+                row = 0
+            if wrapped and row > stop_row:
+                return None
+
+    def _search_backward(
+        self,
+        cur_row: int,
+        cur_col: int,
+        stop_row: int,
+        stop_col: int,
+        query: Optional[str] = None,
+    ) -> Optional[Tuple[int, int]]:
+        """Search backward wrapping around document, stopping at stop pos."""
+        tot = self.buffer.total_lines
+        if tot == 0:
+            return None
+        q = query if query is not None else self.search_query
+        if not q:
+            return None
+        target = q if self.case_sensitive else q.lower()
+        qlen = len(q)
+
+        row = cur_row
+        first_line = True
+        wrapped = False
+
+        while True:
+            line = self.buffer.get_line(row)
+            comp_line = line if self.case_sensitive else line.lower()
+            llen = len(comp_line)
+            if llen >= qlen:
+                max_col = llen - qlen
+                cand_col = min(cur_col, max_col) if first_line else max_col
+                while cand_col >= 0:
+                    if wrapped and row == stop_row and cand_col <= stop_col:
+                        return None
+                    if comp_line[cand_col:cand_col + qlen] == target:
+                        return (row, cand_col)
+                    if cand_col == 0:
+                        break
+                    cand_col -= 1
+
+            first_line = False
+            if row == 0:
+                if wrapped:
+                    return None
+                wrapped = True
+                row = tot - 1
+            else:
+                row -= 1
+            if wrapped and row < stop_row:
+                return None
+
     def action_find(self):
         """Prompt for search text with Tab case toggle and search forward."""
         orig_pos = (self.buffer.cursor_row, self.buffer.cursor_col)
-        initial = self.search_query
+        initial = ""
         if self.buffer.block_active == 2:
-            # SE.COM: if the cursor has left a locked block, cancel it
-            # and start Find with an empty prompt
             r1, c1, r2, c2 = self.buffer.get_normalized_block()
             row, col = orig_pos
             if (
@@ -338,31 +434,37 @@ class Editor:
             ):
                 self.buffer.cancel_block()
                 initial = ""
-        if self.buffer.block_active > 0:
+            else:
+                selected = self.buffer.get_selected_text()
+                if selected:
+                    initial = selected.split("\n")[0][:20]
+        elif self.buffer.block_active == 1:
+            self.buffer.solidify_block()
             selected = self.buffer.get_selected_text()
             if selected:
-                initial = selected.split("\n")[0]
-                self.buffer.cursor_row, self.buffer.cursor_col, _, _ = (
-                    self.buffer.get_normalized_block()
-                )
+                initial = selected.split("\n")[0][:20]
 
         query, case_sens = self.modal.show_find_dialog(
             initial_text=initial,
             initial_case_sensitive=self.case_sensitive,
         )
         self.case_sensitive = case_sens
-        if query:
-            self._refresh_editor_screen()
-            self.search_query = query
-            self._find_from_current = True
-            self._search_had_match = False
-            self._last_find_found = False
-            self.action_find_next()
-            if not self._last_find_found:
-                # SE.COM: a never-matched Find cancels the block and
-                # leaves the cursor where it was before the prompt
-                self.buffer.cancel_block()
-                self.buffer.cursor_row, self.buffer.cursor_col = orig_pos
+        if query is None:
+            return
+        if not query:
+            if self.search_query:
+                query = self.search_query
+            else:
+                return
+
+        self.search_query = query
+        self._find_from_current = True
+        self._search_had_match = False
+        self._last_find_found = False
+        self.action_find_next()
+        if not self._last_find_found:
+            self.buffer.cancel_block()
+            self.buffer.cursor_row, self.buffer.cursor_col = orig_pos
 
     def action_find_next(self):
         """Find next occurrence of search_query."""
@@ -372,66 +474,162 @@ class Editor:
         from_current = getattr(self, "_find_from_current", False)
         self._find_from_current = False
 
-        query = self.search_query
-        target = query if self.case_sensitive else query.lower()
-
-        start_row = self.buffer.cursor_row
-        start_col = self.buffer.cursor_col
-
-        found = False
-        tot = self.buffer.total_lines
-
-        if from_current:
-            search_rows = [(start_row + offset) % tot for offset in range(tot)]
+        if not from_current and self.buffer.block_active == 2:
+            sr, sc, _, _ = self.buffer.get_normalized_block()
+            stop_row = sr
+            stop_col = sc
+            start_row = sr
+            start_col = sc + 1
         else:
-            search_rows = list(range(start_row, tot))
+            stop_row = self.buffer.cursor_row
+            stop_col = self.buffer.cursor_col
+            start_row = self.buffer.cursor_row
+            start_col = (
+                self.buffer.cursor_col if from_current
+                else (self.buffer.cursor_col + 1)
+            )
 
-        for i, r in enumerate(search_rows):
-            line = self.buffer.get_line(r)
-            comp_line = line if self.case_sensitive else line.lower()
+        match = self._search_forward(
+            start_row, start_col, stop_row, stop_col
+        )
+        if match is not None:
+            mr, mc = match
+            self.buffer.cursor_row = mr
+            self.buffer.cursor_col = mc + len(self.search_query)
+            self.buffer.target_col = self.buffer.cursor_col
 
-            if i == 0:
-                c_from = start_col if from_current else (start_col + 1)
-            else:
-                c_from = 0
-            idx = comp_line.find(target, c_from)
-            if idx != -1:
-                self.buffer.cursor_row = r
-                self.buffer.cursor_col = idx
-                self.buffer.target_col = idx
+            self.buffer.block_active = 2
+            self.buffer.block_start_row = mr
+            self.buffer.block_start_col = mc
+            self.buffer.block_end_row = mr
+            self.buffer.block_end_col = mc + len(self.search_query)
 
-                # Lock highlighted block on match
-                self.buffer.block_active = 2
-                self.buffer.block_start_row = r
-                self.buffer.block_start_col = idx
-                self.buffer.block_end_row = r
-                self.buffer.block_end_col = idx + len(query)
-
-                self._search_had_match = True
-                found = True
-                break
-
-        self._last_find_found = found
-        if not found:
-            if not from_current and getattr(self, "_search_had_match", False):
+            self._search_had_match = True
+            self._last_find_found = True
+            self._refresh_editor_screen()
+        else:
+            self._last_find_found = False
+            if getattr(self, "_search_had_match", False):
                 msg = "Search completed."
             else:
                 msg = "Pattern not found."
-                # SE.COM does not retain a never-matched query as the
-                # pre-fill for the next Find prompt
                 self.search_query = ""
+            self._refresh_editor_screen()
+            self.modal.show_notification(title="Search Result", message=msg)
+
+    def action_find_prev(self):
+        """Find previous occurrence of search_query."""
+        if not self.search_query:
+            return
+
+        tot = self.buffer.total_lines
+        if self.buffer.block_active == 2:
+            sr, sc, _, _ = self.buffer.get_normalized_block()
+            stop_row = sr
+            stop_col = sc
+            start_row = sr
+            start_col = sc - 1
+        else:
+            stop_row = self.buffer.cursor_row
+            stop_col = self.buffer.cursor_col
+            start_row = self.buffer.cursor_row
+            start_col = self.buffer.cursor_col - 1
+
+        if start_col < 0:
+            if start_row > 0:
+                start_row -= 1
+            else:
+                start_row = tot - 1
+            start_col = len(self.buffer.get_line(start_row))
+
+        match = self._search_backward(
+            start_row, start_col, stop_row, stop_col
+        )
+        if match is not None:
+            mr, mc = match
+            self.buffer.cursor_row = mr
+            self.buffer.cursor_col = mc + len(self.search_query)
+            self.buffer.target_col = self.buffer.cursor_col
+
+            self.buffer.block_active = 2
+            self.buffer.block_start_row = mr
+            self.buffer.block_start_col = mc
+            self.buffer.block_end_row = mr
+            self.buffer.block_end_col = mc + len(self.search_query)
+
+            self._search_had_match = True
+            self._refresh_editor_screen()
+        else:
+            msg = "Search completed."
+            self._refresh_editor_screen()
             self.modal.show_notification(title="Search Result", message=msg)
 
     def action_replace(self):
-        """Search and replace prompt workflow."""
+        """Search and replace prompt workflow with interactive confirmation."""
+        orig_pos = (self.buffer.cursor_row, self.buffer.cursor_col)
+        initial = ""
+        if self.buffer.block_active == 2:
+            r1, c1, r2, c2 = self.buffer.get_normalized_block()
+            row, col = orig_pos
+            if (
+                row < r1
+                or row > r2
+                or (r1 == r2 and (col < c1 or col > c2))
+            ):
+                self.buffer.cancel_block()
+                initial = ""
+            else:
+                selected = self.buffer.get_selected_text()
+                if selected:
+                    initial = selected.split("\n")[0][:20]
+        elif self.buffer.block_active == 1:
+            self.buffer.solidify_block()
+            selected = self.buffer.get_selected_text()
+            if selected:
+                initial = selected.split("\n")[0][:20]
+
         find_q, case_sens = self.modal.show_find_dialog(
-            initial_text=self.search_query,
+            initial_text=initial,
             initial_case_sensitive=self.case_sensitive,
         )
         self.case_sensitive = case_sens
-        if not find_q:
+        if find_q is None:
             return
+        if not find_q:
+            if self.search_query:
+                find_q = self.search_query
+            else:
+                return
+
         self.search_query = find_q
+        self._refresh_editor_screen()
+
+        # Find first match from current position
+        first_match = self._search_forward(
+            self.buffer.cursor_row,
+            self.buffer.cursor_col,
+            self.buffer.cursor_row,
+            self.buffer.cursor_col,
+            query=find_q,
+        )
+        if not first_match:
+            self.buffer.cancel_block()
+            self.buffer.cursor_row, self.buffer.cursor_col = orig_pos
+            self._refresh_editor_screen()
+            self.modal.show_notification(
+                title="Search Result", message="Pattern not found."
+            )
+            return
+
+        mr, mc = first_match
+        self.buffer.cursor_row = mr
+        self.buffer.cursor_col = mc + len(find_q)
+        self.buffer.target_col = self.buffer.cursor_col
+        self.buffer.block_active = 2
+        self.buffer.block_start_row = mr
+        self.buffer.block_start_col = mc
+        self.buffer.block_end_row = mr
+        self.buffer.block_end_col = mc + len(find_q)
         self._refresh_editor_screen()
 
         rep_q = self.modal.show_input(
@@ -445,22 +643,118 @@ class Editor:
             return
         self.replace_query = rep_q
 
-        # Perform replacement loop on matches
-        replacements = 0
-        for r in range(self.buffer.total_lines):
-            line = self.buffer.get_line(r)
-            if find_q in line:
-                new_line = line.replace(find_q, rep_q)
-                self.buffer.set_line(r, new_line)
-                replacements += line.count(find_q)
+        stop_row, stop_col = mr, mc
+        replace_all = False
+        replaced_count = 0
+        forward = True
 
-        # Redraw editor before 7-row notification so 8-row input box leaves
-        # no bottom-border debris (Bug 2.7.92)
+        while True:
+            if not replace_all:
+                ans = self.modal.show_replace_confirmation()
+                if ans is None:
+                    break
+                if ans == "a":
+                    replace_all = True
+                    do_rep = True
+                elif ans == "r":
+                    forward = not forward
+                    if forward:
+                        cur_row = mr
+                        cur_col = mc + 1
+                    else:
+                        cur_row = mr
+                        cur_col = mc - 1
+                    if forward:
+                        nm = self._search_forward(
+                            cur_row, cur_col, stop_row, stop_col, query=find_q
+                        )
+                    else:
+                        nm = self._search_backward(
+                            cur_row, cur_col, stop_row, stop_col, query=find_q
+                        )
+                    if not nm:
+                        break
+                    mr, mc = nm
+                    self.buffer.cursor_row = mr
+                    self.buffer.cursor_col = mc + len(find_q)
+                    self.buffer.target_col = self.buffer.cursor_col
+                    self.buffer.block_active = 2
+                    self.buffer.block_start_row = mr
+                    self.buffer.block_start_col = mc
+                    self.buffer.block_end_row = mr
+                    self.buffer.block_end_col = mc + len(find_q)
+                    self._refresh_editor_screen()
+                    continue
+                elif ans == "y":
+                    do_rep = True
+                else:
+                    do_rep = False
+            else:
+                do_rep = True
+
+            if do_rep:
+                line = self.buffer.get_line(mr)
+                new_line = (
+                    line[:mc] + rep_q + line[mc + len(find_q):]
+                )[:MAX_LINE_LENGTH]
+                self.buffer.set_line(mr, new_line)
+                self.buffer.modified = True
+                replaced_count += 1
+                if forward:
+                    cur_row = mr
+                    cur_col = mc + len(rep_q)
+                else:
+                    cur_row = mr
+                    cur_col = mc - 1
+            else:
+                if forward:
+                    cur_row = mr
+                    cur_col = mc + 1
+                else:
+                    cur_row = mr
+                    cur_col = mc - 1
+
+            self.buffer.cursor_row = cur_row
+            self.buffer.cursor_col = cur_col
+            self.buffer.target_col = cur_col
+
+            if forward:
+                nm = self._search_forward(
+                    cur_row, cur_col, stop_row, stop_col, query=find_q
+                )
+            else:
+                tot = self.buffer.total_lines
+                if cur_col < 0:
+                    if cur_row > 0:
+                        cur_row -= 1
+                    else:
+                        cur_row = tot - 1
+                    cur_col = len(self.buffer.get_line(cur_row))
+                nm = self._search_backward(
+                    cur_row, cur_col, stop_row, stop_col, query=find_q
+                )
+
+            if not nm:
+                break
+
+            mr, mc = nm
+            self.buffer.cursor_row = mr
+            self.buffer.cursor_col = mc + len(find_q)
+            self.buffer.target_col = self.buffer.cursor_col
+            self.buffer.block_active = 2
+            self.buffer.block_start_row = mr
+            self.buffer.block_start_col = mc
+            self.buffer.block_end_row = mr
+            self.buffer.block_end_col = mc + len(find_q)
+            self._refresh_editor_screen()
+
+        self.buffer.cancel_block()
         self._refresh_editor_screen()
         self.modal.show_notification(
             title="Replace Complete",
-            message=f"Replace done: {replacements} replacement(s).",
+            message=f"Replace done: {replaced_count} replacement(s).",
         )
+        self._refresh_editor_screen()
 
     def action_help(self):
         """Display canonical 22-line Help workspace (Section 7.3, 15.6)."""

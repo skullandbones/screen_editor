@@ -61,6 +61,7 @@ def find_paths():
         )
         os.chmod(img_file, 0o644)
     se_bin = os.path.join(repo_root, "SE.COM")
+    sec_bin = os.path.join(repo_root, "SEC.COM")
     cpmcp_bin = os.path.join(
         workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmcp"
     )
@@ -71,7 +72,8 @@ def find_paths():
         workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmls"
     )
 
-    return emu_bin, rom_file, img_file, se_bin, cpmcp_bin, cpmrm_bin, cpmls_bin
+    return (emu_bin, rom_file, img_file, se_bin, sec_bin,
+            cpmcp_bin, cpmrm_bin, cpmls_bin)
 
 
 def drain_all(master_fd, quiet_time=0.25):
@@ -190,21 +192,27 @@ def validate_modal_filename_editing(master_fd, initial_text, target_text):
 
 def run_test():
     start_time = time.time()
-    emu_bin, rom, img, se_bin, cpmcp, cpmrm, cpmls = find_paths()
+    use_sec = "--sec" in sys.argv
+    (emu_bin, rom, img, se_bin, sec_bin,
+     cpmcp, cpmrm, cpmls) = find_paths()
+    target_name = "SEC.COM" if use_sec else "SE.COM"
+    target_bin = sec_bin if use_sec else se_bin
+    target_cmd = b"sec\r" if use_sec else b"se\r"
 
-    # Step 1: Inject SE.COM and test files onto C: user 8
-    print("[*] Step 1: Injecting SE.COM and test files onto C8:...", flush=True)
+    # Step 1: Inject target binary and test files onto C: user 8
+    print(f"[*] Step 1: Injecting {target_name} and test files onto C8:...",
+          flush=True)
     subprocess.run(
-        [cpmrm, "-f", "wbw_hd1k_0", img, "0:SE.COM", "8:*.*"],
+        [cpmrm, "-f", "wbw_hd1k_0", img, "0:SE.COM", "0:SEC.COM", "8:*.*"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
     subprocess.run(
-        [cpmcp, "-f", "wbw_hd1k_0", img, se_bin, "0:SE.COM"],
+        [cpmcp, "-f", "wbw_hd1k_0", img, target_bin, f"0:{target_name}"],
         check=True,
     )
     subprocess.run(
-        [cpmcp, "-f", "wbw_hd1k_0", img, se_bin, "8:SE.COM"],
+        [cpmcp, "-f", "wbw_hd1k_0", img, target_bin, f"8:{target_name}"],
         check=True,
     )
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -216,7 +224,8 @@ def run_test():
                 [cpmcp, "-f", "wbw_hd1k_0", img, p, f"8:{name}"],
                 check=True,
             )
-    print("[+] Step 1: Injected SE.COM and test files onto C8:.", flush=True)
+    print(f"[+] Step 1: Injected {target_name} and test files onto C8:.",
+          flush=True)
 
     # Step 2: Boot RomWBW CP/M and switch to C8:
     print("[*] Step 2: Booting RomWBW CP/M and switching to C8:...", flush=True)
@@ -260,11 +269,11 @@ def run_test():
             return False
         print("[+] Step 2: Booted RomWBW CP/M and active on C8:.", flush=True)
 
-        # Step 3: Launch SE.COM -> Open File screen ('o')
-        print("[*] Step 3: Launching SE.COM and opening Open screen ('o')...",
-              flush=True)
+        # Step 3: Launch target -> Open File screen ('o')
+        print(f"[*] Step 3: Launching {target_name} and opening Open "
+              f"screen ('o')...", flush=True)
         time.sleep(0.4)
-        os.write(master, b"se\r")
+        os.write(master, target_cmd)
         out_splash = read_until(master, b"for about", timeout=30.0)
         drain_all(master)
         if b"for about" not in out_splash:
@@ -317,7 +326,9 @@ def run_test():
         drain_all(master, 0.2)
         time.sleep(0.3)
         os.write(master, b"c")
-        out_modal = read_until(master, b"[ESC]=Cancel", timeout=5.0)
+        out_modal = read_until(master, b"SRC01.BAK", timeout=5.0)
+        time.sleep(0.3)
+        out_modal += drain_all(master, quiet_time=0.2)
         if b"Copy File" not in out_modal or b"SRC01.BAK" not in out_modal:
             buf_str = repr(out_modal[-300:])
             print(f"[-] Step 5: Copy modal failed. Buffer: {buf_str}",
@@ -342,22 +353,28 @@ def run_test():
             print(f"[-] Step 6: Modal cancel failed. Buffer: {buf_str}",
                   flush=True)
             return False
+        time.sleep(0.3)
+        drain_all(master, 0.3)
         print("[+] Step 6: ESC cancellation and clean screen restore verified.",
               flush=True)
 
         # Step 7: Copy SRC01.TXT -> SRC01.BAK (validating modal editing keys)
         print("[*] Step 7: Copying SRC01.TXT to SRC01.BAK...", flush=True)
-        time.sleep(0.3)
+        time.sleep(0.4)
+        drain_all(master, 0.2)
         os.write(master, b"c")
-        read_until(master, b"[ESC]=Cancel", timeout=5.0)
+        read_until(master, b"Copy File", timeout=5.0)
         time.sleep(0.3)
+        drain_all(master, 0.2)
         validate_modal_filename_editing(master, "SRC01.BAK", "SRC01.BAK")
-        out_cpy = read_until(master, b"SRC01.BAK", timeout=10.0)
+        out_cpy = read_until(master, b"\x1b[7mSRC01.BAK", timeout=10.0)
         if b"SRC01.BAK" not in out_cpy:
             buf_str = repr(out_cpy[-300:])
             print(f"[-] Step 7: SRC01.BAK missing after copy. "
                   f"Buffer: {buf_str}", flush=True)
             return False
+        time.sleep(0.3)
+        drain_all(master, 0.3)
         print("[+] Step 7: SRC01.TXT successfully copied to SRC01.BAK.",
               flush=True)
 
@@ -371,11 +388,13 @@ def run_test():
         drain_all(master, 0.2)
         time.sleep(0.2)
         os.write(master, b"\x1b[C")  # Right arrow
+        read_until(master, b"\x1b[7mSRC02.TXT", timeout=5.0)
         drain_all(master, 0.2)
         time.sleep(0.3)
         os.write(master, b"c")
-        read_until(master, b"[ESC]=Cancel", timeout=5.0)
+        read_until(master, b"Copy File", timeout=5.0)
         time.sleep(0.3)
+        drain_all(master, 0.2)
         # Erase prefilled 'SRC02.BAK' (9 chars)
         os.write(master, b"\x08" * 9)
         time.sleep(0.2)
@@ -402,6 +421,8 @@ def run_test():
             print(f"[-] Step 9: Overwrite cancel failed. Buffer: {buf_str}",
                   flush=True)
             return False
+        time.sleep(0.3)
+        drain_all(master, 0.3)
         print("[+] Step 9: Overwrite cancelled and EXIST.BAK preserved.",
               flush=True)
 
@@ -410,15 +431,16 @@ def run_test():
               flush=True)
         time.sleep(0.3)
         os.write(master, b"c")
-        read_until(master, b"[ESC]=Cancel", timeout=5.0)
+        read_until(master, b"Copy File", timeout=5.0)
         time.sleep(0.3)
+        drain_all(master, 0.2)
         os.write(master, b"\x08" * 9)
         time.sleep(0.2)
         os.write(master, b"EXIST.BAK\r")
         read_until(master, b"[Y]es", timeout=5.0)
         time.sleep(0.3)
         os.write(master, b"y")
-        out_ow_ok = read_until(master, b"EXIST.BAK", timeout=10.0)
+        out_ow_ok = read_until(master, b"\x1b[7mEXIST.BAK", timeout=10.0)
         drain_all(master, 0.4)
         if b"EXIST.BAK" not in out_ow_ok:
             buf_str = repr(out_ow_ok[-300:])
@@ -428,9 +450,9 @@ def run_test():
         print("[+] Step 10: Overwrite confirmed and highlight repositioned.",
               flush=True)
 
-        # Step 11: Exit SE.COM and verify disk state
-        print("[*] Step 11: Exiting SE.COM and verifying disk contents...",
-              flush=True)
+        # Step 11: Exit target and verify disk state
+        print(f"[*] Step 11: Exiting {target_name} and verifying disk "
+              f"contents...", flush=True)
         time.sleep(0.4)
         os.write(master, b"\x1b")
         drain_all(master, 0.3)

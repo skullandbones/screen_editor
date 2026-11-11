@@ -500,7 +500,7 @@ Linux commands. Any attempt to use these commands is a critical violation.
 
 ## 4. Multi-Agent Workspace Architecture & On-boarding
 
-To allow multiple autonomous agents (e.g. `agy1` through `agy13`) to work
+To allow multiple autonomous agents (e.g. `agy1` through `agy17`) to work
 concurrently without colliding, the project uses isolated git worktrees
 and dedicated development branches.
 
@@ -527,6 +527,10 @@ and dedicated development branches.
   - `agy11` -> SE.CMD CP/M-86 (16-bit CP/M-86 x86 assembly profile)
   - `agy12` -> Linux Go (`se-go`, native Go profile)
   - `agy13` -> Linux LISP (`se-lisp`, Common Lisp / Scheme native profile)
+  - `agy14` -> Linux Perl (`se-pl`, Perl 5 native profile)
+  - `agy15` -> Linux Fortran (`se-for`, Fortran 95/2003 native profile)
+  - `agy16` -> Linux C++ (`se-cpp`, native C++20 profile)
+  - `agy17` -> Linux Java (`se-java`, OpenJDK/JVM native profile)
 - **Workspace-Isolated Storage**:
   `src/se.com_dev/agy<N>_dev/disks/`
   Each agent operates on its own isolated disk image (`disks/hd1k_combo.img`)
@@ -601,7 +605,7 @@ The following branches are strictly protected from deletion, history
 rewriting (force pushes), and rogue direct commits:
 * `master`
 * `agy*_dev_branch` (e.g. `agy1_dev_branch`, `agy2_dev_branch`, ...,
-  `agy13_dev_branch`)
+  `agy17_dev_branch`)
 
 Enforced by:
 1. Server-side `pre-receive` hook on Colossus (`/git_repos/screen_editor.git`).

@@ -60,12 +60,32 @@ TARGET_ADA = se-ada
 TARGET_A68 = se-a68
 TARGET_GO = se-go
 TARGET_LISP = se-lisp
+TARGET_PERL = se-pl
+TARGET_FORTRAN = se-for
+TARGET_CPP = se-cpp
+TARGET_JAVA = se-java
+JAVA_SRCS = $(wildcard ports/java/src/se/*.java)
 RUST_SRCS = $(wildcard ports/rust/src/*.rs) ports/rust/Cargo.toml
 PASCAL_SRCS = $(wildcard ports/pascal/src/*.pas)
 ADA_SRCS = $(wildcard ports/ada/src/*.ad[sb])
 A68_SRCS = $(wildcard ports/a68/src/*.a68)
+PERL_SRCS = $(wildcard ports/perl/lib/SE/*.pm) ports/perl/bin/se-pl
 GO_SRCS = $(wildcard ports/go/cmd/se-go/*.go) ports/go/go.mod
 LISP_SRCS = $(wildcard ports/lisp/src/*.lisp) ports/lisp/build.lisp
+FORTRAN_SRCS = $(wildcard ports/fortran/src/*.f90)
+CPP_SRCS = $(wildcard ports/cpp/src/*.cpp)
+CPP_HEADERS = $(wildcard ports/cpp/include/*.hpp)
+CXX ?= g++
+CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -pedantic -Iports/cpp/include
+GFORTRAN_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/gfortran/bin/gfortran \
+	$(TOOLS_DIR)/gfortran/bin/gfortran \
+	$(WORKSPACE_ROOT)/tools/gfortran/bin/gfortran \
+	$(CURDIR)/../../tools/gfortran/bin/gfortran \
+	$(CURDIR)/../tools/gfortran/bin/gfortran \
+	$(CURDIR)/../../../tools/gfortran/bin/gfortran \
+	/home/ai_user/projects/experiment/tools/gfortran/bin/gfortran))
+GFORTRAN ?= $(if $(GFORTRAN_BIN),$(GFORTRAN_BIN),gfortran)
 GO_BIN := $(firstword $(wildcard \
 	$(TOOLS_ROOT)/go/bin/go \
 	$(TOOLS_DIR)/go/bin/go \
@@ -115,6 +135,26 @@ A68G_BIN := $(firstword $(wildcard \
 	/home/ai_user/projects/experiment/src/tools/algol68g/bin/a68g))
 A68G ?= $(if $(A68G_BIN),$(A68G_BIN),a68g)
 
+JAVAC_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/jdk/bin/javac \
+	$(TOOLS_DIR)/jdk/bin/javac \
+	$(WORKSPACE_ROOT)/tools/jdk/bin/javac \
+	$(CURDIR)/../../tools/jdk/bin/javac \
+	$(CURDIR)/../tools/jdk/bin/javac \
+	$(CURDIR)/../../../tools/jdk/bin/javac \
+	/home/ai_user/projects/experiment/tools/jdk/bin/javac))
+JAVAC ?= $(if $(JAVAC_BIN),$(JAVAC_BIN),javac)
+
+JAVA_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/jdk/bin/java \
+	$(TOOLS_DIR)/jdk/bin/java \
+	$(WORKSPACE_ROOT)/tools/jdk/bin/java \
+	$(CURDIR)/../../tools/jdk/bin/java \
+	$(CURDIR)/../tools/jdk/bin/java \
+	$(CURDIR)/../../../tools/jdk/bin/java \
+	/home/ai_user/projects/experiment/tools/jdk/bin/java))
+JAVA ?= $(if $(JAVA_BIN),$(JAVA_BIN),java)
+
 ifeq ($(wildcard $(A68G)),)
   ifeq ($(shell command -v $(A68G) 2>/dev/null),)
     ifneq ($(A68G_BIN),)
@@ -150,6 +190,9 @@ CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 
 .PHONY: all sec-cpm se-py test-py test-linux se-rust test-rust \
 	test-pascal test-ada test-a68 se-go test-go se-lisp test-lisp \
+	se-pl test-perl test-pl test-for test-fortran \
+	se-cpp test-cpp test-se-cpp \
+	se-java test-java \
 	se-next-cpm \
 	se-next-native test-next \
 	demo-next plugins image next-image init-image clean-image \
@@ -288,6 +331,87 @@ $(TARGET_LISP): $(LISP_SRCS)
 	@echo "==> Compiling $(TARGET_LISP) with SBCL..."
 	$(SBCL) --noinform --non-interactive \
 		--load ports/lisp/build.lisp
+
+$(TARGET_PERL): $(PERL_SRCS)
+	@echo "==> Generating $(TARGET_PERL) launcher..."
+	cp -f ports/perl/bin/se-pl $(TARGET_PERL)
+	chmod +x $(TARGET_PERL)
+
+$(TARGET_FORTRAN): $(FORTRAN_SRCS)
+	@echo "==> Compiling $(TARGET_FORTRAN) with GFortran..."
+	mkdir -p ports/fortran/build
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_constants.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_constants.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_c_posix.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_c_posix.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_config.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_config.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_hal.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_hal.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_buffer.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_buffer.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_fileio.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_fileio.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_block.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_block.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_beautify.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_beautify.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_ui_modal.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_ui_modal.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_ui_render.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_ui_render.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_search.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_search.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_ui_browser.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_ui_browser.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_plugin_mgr.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_plugin_mgr.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_editor.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_editor.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_for.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_for.o
+	$(GFORTRAN) -O2 ports/fortran/build/se_constants.o \
+		ports/fortran/build/se_c_posix.o \
+		ports/fortran/build/se_config.o \
+		ports/fortran/build/se_hal.o \
+		ports/fortran/build/se_buffer.o \
+		ports/fortran/build/se_fileio.o \
+		ports/fortran/build/se_block.o \
+		ports/fortran/build/se_beautify.o \
+		ports/fortran/build/se_ui_modal.o \
+		ports/fortran/build/se_ui_render.o \
+		ports/fortran/build/se_search.o \
+		ports/fortran/build/se_ui_browser.o \
+		ports/fortran/build/se_plugin_mgr.o \
+		ports/fortran/build/se_editor.o \
+		ports/fortran/build/se_for.o \
+		-o $(TARGET_FORTRAN)
+
+$(TARGET_CPP): $(CPP_SRCS) $(CPP_HEADERS)
+	@echo "==> Compiling $(TARGET_CPP) with $(CXX)..."
+	$(CXX) $(CXXFLAGS) -o $(TARGET_CPP) $(CPP_SRCS)
+
+$(TARGET_JAVA): $(JAVA_SRCS)
+	@echo "==> Compiling $(TARGET_JAVA) with $(JAVAC)..."
+	mkdir -p ports/java/build
+	$(JAVAC) -d ports/java/build $(JAVA_SRCS)
+	cp -f ports/java/bin/se-java $(TARGET_JAVA)
+	chmod +x $(TARGET_JAVA)
 
 se-next-cpm: $(TARGET_NEXT_CPM)
 
@@ -554,6 +678,38 @@ test-lisp: $(TARGET_LISP)
 	@echo "==> Running Linux Native Lisp Profile test suite..."
 	python3 tests/test_linux_native.py --lisp
 
+test-perl: $(TARGET_PERL)
+	@echo "==> Running Linux Native Perl Profile test suite..."
+	python3 tests/test_linux_native.py --pl
+	python3 tests/test_browser_file_management.py --pl
+	python3 tests/test_directory_navigation.py --pl
+	python3 tests/test_shell_terminal_restore.py --pl
+
+test-pl: test-perl
+
+test-for: $(TARGET_FORTRAN)
+	@echo "==> Running Linux Native Fortran Profile test suite..."
+	python3 tests/test_linux_native.py --for
+	python3 tests/test_directory_navigation.py --for
+	python3 tests/test_shell_terminal_restore.py --for
+
+test-fortran: test-for
+
+test-cpp: $(TARGET_CPP)
+	@echo "==> Running Linux Native C++ Profile test suite..."
+	python3 tests/test_linux_native.py --cpp
+	python3 tests/test_directory_navigation.py --se-cpp
+	python3 tests/test_shell_terminal_restore.py --cpp
+
+test-se-cpp: test-cpp
+
+test-java: $(TARGET_JAVA)
+	@echo "==> Running Linux Native Java Profile test suite..."
+	python3 tests/test_shell_terminal_restore.py --java
+	python3 tests/test_directory_navigation.py --java
+	python3 tests/test_browser_file_management.py --java
+	python3 tests/test_linux_native.py --java
+
 test-tour: $(TARGET_LINUX)
 	@echo "==> Running cross-profile screen tour regression suite..."
 	python3 tests/test_screen_tour.py --linux \
@@ -604,7 +760,9 @@ test-full: test-config test-32k test-cpm3 test-conformity test-plugins \
 
 clean:
 	rm -f $(TARGET) $(TARGET_SEC) $(TARGET_LINUX) $(TARGET_RUST) \
-		$(TARGET_GO) $(TARGET_LISP) \
+		$(TARGET_GO) $(TARGET_LISP) $(TARGET_PERL) $(TARGET_FORTRAN) \
+		$(TARGET_CPP) $(TARGET_JAVA) ports/java/build/*.class \
+		ports/fortran/build/*.o ports/fortran/build/*.mod \
 		$(TARGET_PASCAL) ports/pascal/build/*.ppu \
 		ports/pascal/build/*.o \
 		$(TARGET_ADA) ports/ada/build/*.ali ports/ada/build/*.o \

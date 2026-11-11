@@ -68,112 +68,116 @@ int hal_console_check_key(void)
 
 static int cpm_read_byte_timeout(uint16_t max_loops)
 {
-    uint16_t i;
-    for (i = 0; i < max_loops; i++) {
+    while (max_loops--) {
         if (bios_const()) {
-            return (int)(unsigned char)bios_conin();
+            return (int)(uint8_t)bios_conin();
         }
     }
     return -1;
 }
 
-static const uint16_t s_arrow_keys[4] = {
-    KEY_UP, KEY_DOWN, KEY_RIGHT, KEY_LEFT
-};
+static uint8_t s_gk_c;
+static int     s_gk_b;
+static uint8_t s_gk_pfx;
+static uint8_t s_gk_mod;
+static uint8_t s_gk_in_mod;
+static const uint8_t s_arrow_off[4] = { 0, 1, 3, 2 };
 
 int hal_console_getkey(void)
 {
-    unsigned char c = (unsigned char)bios_conin();
+    s_gk_c = (uint8_t)bios_conin();
 
     /* Handle ESC and ANSI Escape Sequences */
-    if (c == 27) {
-        int b1 = cpm_read_byte_timeout(10000);
-        if (b1 < 0) {
+    if (s_gk_c == 27) {
+        s_gk_b = cpm_read_byte_timeout(10000);
+        if (s_gk_b < 0) {
             return KEY_ESC;
         }
 
         /* CSI sequence: \033[... */
-        if (b1 == '[') {
-            int b = cpm_read_byte_timeout(20000);
-            int prefix = 0;
-            int modifier = 0;
-            int in_modifier = 0;
+        if (s_gk_b == '[') {
+            s_gk_b = cpm_read_byte_timeout(20000);
+            s_gk_pfx = 0;
+            s_gk_mod = 0;
+            s_gk_in_mod = 0;
 
-            if (b < 0) {
+            if (s_gk_b < 0) {
                 return 0; /* Incomplete sequence: discard cleanly */
             }
 
             /* Parse parameter bytes: 0-9 and ; */
-            while (b >= 0 && (b == ';' || (b >= '0' && b <= '9'))) {
-                if (b == ';') {
-                    in_modifier = 1;
-                } else if (!in_modifier) {
-                    prefix = prefix * 10 + (b - '0');
+            while (s_gk_b >= 0 && (s_gk_b == ';' ||
+                   (s_gk_b >= '0' && s_gk_b <= '9'))) {
+                if (s_gk_b == ';') {
+                    s_gk_in_mod = 1;
+                } else if (!s_gk_in_mod) {
+                    s_gk_pfx = (uint8_t)(s_gk_pfx * 10 + (s_gk_b - '0'));
                 } else {
-                    modifier = modifier * 10 + (b - '0');
+                    s_gk_mod = (uint8_t)(s_gk_mod * 10 + (s_gk_b - '0'));
                 }
-                b = cpm_read_byte_timeout(20000);
+                s_gk_b = cpm_read_byte_timeout(20000);
             }
 
             /* Drain any intermediate or private CSI bytes (0x20..0x3F) */
-            while (b >= 0x20 && b <= 0x3F) {
-                b = cpm_read_byte_timeout(20000);
+            while (s_gk_b >= 0x20 && s_gk_b <= 0x3F) {
+                s_gk_b = cpm_read_byte_timeout(20000);
             }
 
-            if (b < 0) {
+            if (s_gk_b < 0) {
                 return 0;
             }
 
             /* Terminal character dispatch */
-            if (b >= 'a' && b <= 'd') {
-                return s_arrow_keys[b - 'a'] + 9;
+            if (s_gk_b >= 'a' && s_gk_b <= 'd') {
+                return KEY_UP + 9 + s_arrow_off[s_gk_b - 'a'];
             }
-            if (b >= 'A' && b <= 'D') {
-                return s_arrow_keys[b - 'A'] + ((modifier == 2) ? 9 : 0);
+            if (s_gk_b >= 'A' && s_gk_b <= 'D') {
+                return KEY_UP + s_arrow_off[s_gk_b - 'A'] +
+                       ((s_gk_mod == 2) ? 9 : 0);
             }
-            if (b == 'H') return (modifier == 5) ? KEY_CTRL_T : KEY_HOME;
-            if (b == 'F') return (modifier == 5) ? KEY_CTRL_G : KEY_END;
-            if (b == 'I') return KEY_PGUP;
-            if (b == 'G') return KEY_PGDN;
-            if (b == 'L' || b == '@') return KEY_INS;
+            if (s_gk_b == 'H') return (s_gk_mod == 5) ? KEY_CTRL_T : KEY_HOME;
+            if (s_gk_b == 'F') return (s_gk_mod == 5) ? KEY_CTRL_G : KEY_END;
+            if (s_gk_b == 'I') return KEY_PGUP;
+            if (s_gk_b == 'G') return KEY_PGDN;
+            if (s_gk_b == 'L' || s_gk_b == '@') return KEY_INS;
 
-            if (b == '~') {
-                if (modifier == 5 && (prefix == 1 || prefix == 7)) {
+            if (s_gk_b == '~') {
+                if (s_gk_mod == 5 && (s_gk_pfx == 1 || s_gk_pfx == 7)) {
                     return KEY_CTRL_T;
                 }
-                if (modifier == 5 && (prefix == 4 || prefix == 8)) {
+                if (s_gk_mod == 5 && (s_gk_pfx == 4 || s_gk_pfx == 8)) {
                     return KEY_CTRL_G;
                 }
-                if (prefix == 1 || prefix == 7) return KEY_HOME;
-                if (prefix == 4 || prefix == 8) return KEY_END;
-                if (prefix == 2) return KEY_INS;
-                if (prefix == 3) return KEY_DEL;
-                if (prefix == 5) return KEY_PGUP;
-                if (prefix == 6) return KEY_PGDN;
+                if (s_gk_pfx == 1 || s_gk_pfx == 7) return KEY_HOME;
+                if (s_gk_pfx == 4 || s_gk_pfx == 8) return KEY_END;
+                if (s_gk_pfx == 2) return KEY_INS;
+                if (s_gk_pfx == 3) return KEY_DEL;
+                if (s_gk_pfx == 5) return KEY_PGUP;
+                if (s_gk_pfx == 6) return KEY_PGDN;
                 return 0;
             }
 
-            if (b == '^') {
-                if (prefix == 7) return KEY_CTRL_T;
-                if (prefix == 8) return KEY_CTRL_G;
+            if (s_gk_b == '^') {
+                if (s_gk_pfx == 7) return KEY_CTRL_T;
+                if (s_gk_pfx == 8) return KEY_CTRL_G;
                 return 0;
             }
 
             /* Discard any trailing CSI bytes */
             while (cpm_read_byte_timeout(1000) >= 0);
             return 0;
-        } else if (b1 == 'O') {
+        } else if (s_gk_b == 'O') {
             /* SS3 sequence: \033O... */
-            int b2 = cpm_read_byte_timeout(20000);
-            if (b2 >= 'A' && b2 <= 'D') {
-                return s_arrow_keys[b2 - 'A'];
+            s_gk_b = cpm_read_byte_timeout(20000);
+            if (s_gk_b >= 'A' && s_gk_b <= 'D') {
+                return KEY_UP + s_arrow_off[s_gk_b - 'A'];
             }
-            if (b2 == 'H') return KEY_HOME;
-            if (b2 == 'F') return KEY_END;
+            if (s_gk_b == 'H') return KEY_HOME;
+            if (s_gk_b == 'F') return KEY_END;
             return 0;
-        } else if (b1 == '<' || b1 == 't' || b1 == 'T') {
+        } else if (s_gk_b == '<' || s_gk_b == 't' || s_gk_b == 'T') {
             return KEY_CTRL_T;
-        } else if (b1 == '>' || b1 == 'b' || b1 == 'B') {
+        } else if (s_gk_b == '>' || s_gk_b == 'b' || s_gk_b == 'B') {
             return KEY_CTRL_G;
         }
 
@@ -183,17 +187,17 @@ int hal_console_getkey(void)
     }
 
     /* Translate Enter */
-    if (c == 10 || c == 13) {
+    if (s_gk_c == 10 || s_gk_c == 13) {
         return KEY_ENTER;
     }
 
     /* Translate Backspace and Rubout/Delete */
-    if (c == 8) {
+    if (s_gk_c == 8) {
         return KEY_BACKSPACE;
     }
-    if (c == 127) {
+    if (s_gk_c == 127) {
         return KEY_DEL;
     }
 
-    return (int)c;
+    return (int)s_gk_c;
 }

@@ -53,8 +53,73 @@ void config_init_defaults(void)
     memcpy(&g_config, &s_default_config, sizeof(editor_config_t));
 }
 
+#ifdef __CPM__
+static char *s_pcl_eq, *s_pcl_key, *s_pcl_val, *s_pcl_p;
+static int s_clf_i;
+static uint8_t s_clf_len;
+static const char *s_csf_ram, *s_csf_plug;
+static char *s_csf_p;
+#endif
+
 static void parse_config_line(char *line)
 {
+#ifdef __CPM__
+    s_pcl_p = line;
+    while (*s_pcl_p == ' ' || *s_pcl_p == '\t') s_pcl_p++;
+    if (*s_pcl_p == '#' || *s_pcl_p == ';' || *s_pcl_p == '\r' ||
+        *s_pcl_p == '\n' || *s_pcl_p == '\0') {
+        return;
+    }
+
+    s_pcl_eq = strchr(s_pcl_p, '=');
+    if (!s_pcl_eq) {
+        return;
+    }
+
+    *s_pcl_eq = '\0';
+    s_pcl_key = trim_whitespace(s_pcl_p);
+    s_pcl_val = trim_whitespace(s_pcl_eq + 1);
+
+    for (s_pcl_p = s_pcl_key; *s_pcl_p; s_pcl_p++) {
+        if (*s_pcl_p >= 'a' && *s_pcl_p <= 'z') {
+            *s_pcl_p = (char)(*s_pcl_p - 32);
+        }
+    }
+    for (s_pcl_p = s_pcl_val; *s_pcl_p; s_pcl_p++) {
+        if (*s_pcl_p >= 'a' && *s_pcl_p <= 'z') {
+            *s_pcl_p = (char)(*s_pcl_p - 32);
+        }
+    }
+    if (s_pcl_key[0] == 'S') {
+        g_config.screen_mode = (s_pcl_val[0] == '1' && s_pcl_val[1] == '2') ?
+                               MODE_120X40 : MODE_80X24;
+    } else if (s_pcl_key[0] == 'T') {
+        g_config.tab_width = (s_pcl_val[0] == '8') ? 8 : 4;
+    } else if (s_pcl_key[0] == 'L') {
+        g_config.lines_mode = (s_pcl_val[0] == '3') ? 1 : 0;
+    } else if (s_pcl_key[0] == 'R') {
+        if (s_pcl_val[0] == 'O' && s_pcl_val[1] != 'F') {
+            g_config.ramdrive_mode = RAMDRV_MODE_ENABLED;
+        } else if (s_pcl_val[0] == 'H' || s_pcl_val[0] == '2') {
+            g_config.ramdrive_mode = RAMDRV_MODE_HIBERNATE;
+        } else if (s_pcl_val[0] == 'D' || s_pcl_val[0] == '3') {
+            g_config.ramdrive_mode = RAMDRV_MODE_DISABLED;
+        } else {
+            g_config.ramdrive_mode = RAMDRV_MODE_PROTECTED;
+        }
+    } else if (s_pcl_key[0] == 'P') {
+        if (s_pcl_val[0] == 'D' || s_pcl_val[0] == '2') {
+            g_config.plugin_mode = PLUGIN_MODE_ONDEMAND;
+        } else if (s_pcl_val[0] == 'O' || s_pcl_val[0] == '0') {
+            g_config.plugin_mode = PLUGIN_MODE_DISABLED;
+        } else {
+            g_config.plugin_mode = PLUGIN_MODE_AUTOLOAD;
+        }
+    } else if (s_pcl_key[0] == 'A') {
+        g_config.auto_indent = (s_pcl_val[0] == '0' || s_pcl_val[0] == 'O' ||
+                                s_pcl_val[0] == 'N') ? 0 : 1;
+    }
+#else
     char *eq;
     char *key;
     char *val;
@@ -73,43 +138,6 @@ static void parse_config_line(char *line)
     *eq = '\0';
     key = trim_whitespace(p);
     val = trim_whitespace(eq + 1);
-#ifdef __CPM__
-    for (p = key; *p; p++) {
-        if (*p >= 'a' && *p <= 'z') *p = (char)(*p - 32);
-    }
-    for (p = val; *p; p++) {
-        if (*p >= 'a' && *p <= 'z') *p = (char)(*p - 32);
-    }
-    if (key[0] == 'S') {
-        g_config.screen_mode = (val[0] == '1' && val[1] == '2') ?
-                               MODE_120X40 : MODE_80X24;
-    } else if (key[0] == 'T') {
-        g_config.tab_width = (val[0] == '8') ? 8 : 4;
-    } else if (key[0] == 'L') {
-        g_config.lines_mode = (val[0] == '3') ? 1 : 0;
-    } else if (key[0] == 'R') {
-        if (val[0] == 'O' && val[1] != 'F') {
-            g_config.ramdrive_mode = RAMDRV_MODE_ENABLED;
-        } else if (val[0] == 'H' || val[0] == '2') {
-            g_config.ramdrive_mode = RAMDRV_MODE_HIBERNATE;
-        } else if (val[0] == 'D' || val[0] == '3') {
-            g_config.ramdrive_mode = RAMDRV_MODE_DISABLED;
-        } else {
-            g_config.ramdrive_mode = RAMDRV_MODE_PROTECTED;
-        }
-    } else if (key[0] == 'P') {
-        if (val[0] == 'D' || val[0] == '2') {
-            g_config.plugin_mode = PLUGIN_MODE_ONDEMAND;
-        } else if (val[0] == 'O' || val[0] == '0') {
-            g_config.plugin_mode = PLUGIN_MODE_DISABLED;
-        } else {
-            g_config.plugin_mode = PLUGIN_MODE_AUTOLOAD;
-        }
-    } else if (key[0] == 'A') {
-        g_config.auto_indent = (val[0] == '0' || val[0] == 'O' ||
-                                val[0] == 'N') ? 0 : 1;
-    }
-#else
 #define CFG_EQ(a, b) (strcasecmp((a), (b)) == 0)
     if (CFG_EQ(key, "SCREEN") ||
         CFG_EQ(key, "SCREEN_MODE")) {
@@ -183,9 +211,10 @@ static void parse_config_line(char *line)
 
 int config_load_file(const char *filename)
 {
-    int i;
+#define i s_clf_i
+#define line_len s_clf_len
     char *line = g_scratch_line_buf;
-    uint8_t line_len = 0;
+    line_len = 0;
 
     config_init_defaults();
 
@@ -234,6 +263,8 @@ cfg_load_done:
     bdos(16, (int)&s_cfg_fcb);
     bdos(26, DEFAULT_DMA);
     g_config_loaded = 1;
+#undef i
+#undef line_len
     return 0;
 }
 
@@ -247,9 +278,10 @@ static char *cfg_put(char *p, const char *s)
 
 int config_save_file(const char *filename)
 {
-    const char *ramdrv_str;
-    const char *plugin_str;
-    char *p = (char *)s_cfg_dma;
+#define ramdrv_str s_csf_ram
+#define plugin_str s_csf_plug
+#define p s_csf_p
+    p = (char *)s_cfg_dma;
 
     if (!filename) {
         filename = "SE.CFG";
@@ -288,6 +320,9 @@ int config_save_file(const char *filename)
     file_populate_fcb(filename, &s_cfg_fcb);
     bdos(19, (int)&s_cfg_fcb);
     if ((uint8_t)bdos(22, (int)&s_cfg_fcb) == 0xFF) {
+#undef ramdrv_str
+#undef plugin_str
+#undef p
         return -1;
     }
 
@@ -299,6 +334,9 @@ int config_save_file(const char *filename)
     bdos(16, (int)&s_cfg_fcb);
     bdos(26, DEFAULT_DMA);
     g_config_loaded = 1;
+#undef ramdrv_str
+#undef plugin_str
+#undef p
     return 0;
 }
 #else

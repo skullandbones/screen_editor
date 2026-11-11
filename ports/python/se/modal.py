@@ -195,6 +195,44 @@ class ModalDialog:
             if k and k.lower() in ("y", "n"):
                 return k.lower()
 
+    def show_replace_confirmation(self) -> Optional[str]:
+        """
+        Display Replace Confirmation modal (50 cols x 7 rows).
+        Returns 'y', 'n', 'a', 'r', or None on ESC.
+        """
+        width = 50
+        height = 7
+        top, left = self.compute_popup_pos(width, height)
+
+        lines = [
+            "Replace Confirmation",
+            "---",
+            "Match found for search pattern in text",
+            "Replace this occurrence?",
+            "[Y]es  [N]o  [A]ll  [R]everse   [ESC]=Cancel",
+        ]
+        self.draw_box(top, left, width, lines)
+
+        query_row = top + 4
+        interior_w = width - 2
+        query = "Replace this occurrence?"
+        query_lead_spaces = (interior_w - len(query)) // 2
+        cursor_c = left + 1 + query_lead_spaces + len(query) + 1
+        self.term.locate(query_row, cursor_c)
+        self.term.show_cursor()
+        self.term.flush()
+
+        while True:
+            k = self.term.get_key()
+            if k == KEY_ESC:
+                return None
+            if k in (KEY_ENTER, "\r"):
+                return "y"
+            if k and k.lower() in ("y", "n", "a", "r", "p"):
+                if k.lower() == "p":
+                    return "r"
+                return k.lower()
+
     def show_overwrite_dialog(self) -> Optional[str]:
         """
         Display canonical Archetype B Overwrite File modal dialog (50x7).

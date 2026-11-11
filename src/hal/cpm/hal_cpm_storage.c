@@ -68,3 +68,109 @@ int hal_storage_write_sec(void *handle, const uint8_t *buf)
     return (bdos(21, (int)fcb) == 0) ? 0 : 1;
 }
 #endif
+
+#ifdef __CPM__
+extern cpm_fcb_t g_cpm_fcb;
+extern char g_scratch_line_buf[];
+
+static uint8_t s_cpm_orig_u;
+static uint8_t s_cpm_res;
+
+int hal_cpm_file_exists(char drive, uint8_t user, const char *name)
+{
+    file_populate_fcb(name, &g_cpm_fcb);
+    g_cpm_fcb.drive = (uint8_t)(drive - 'A' + 1);
+    s_cpm_orig_u = bdos(32, 0xFF);
+    bdos(32, user);
+    s_cpm_res = bdos(15, (int)&g_cpm_fcb);
+    if (s_cpm_res != 0xFF) {
+        bdos(16, (int)&g_cpm_fcb);
+    }
+    bdos(32, s_cpm_orig_u);
+    return (s_cpm_res != 0xFF) ? 1 : 0;
+}
+
+int hal_cpm_file_delete(char drive, uint8_t user, const char *name)
+{
+    file_populate_fcb(name, &g_cpm_fcb);
+    g_cpm_fcb.drive = (uint8_t)(drive - 'A' + 1);
+    s_cpm_orig_u = bdos(32, 0xFF);
+    bdos(32, user);
+    s_cpm_res = bdos(19, (int)&g_cpm_fcb);
+    bdos(32, s_cpm_orig_u);
+    return (s_cpm_res != 0xFF) ? 0 : -1;
+}
+
+int hal_cpm_file_rename(char drive, uint8_t user, const char *old_name,
+                        const char *new_name)
+{
+    uint8_t *fcb = (uint8_t *)&g_cpm_fcb;
+    memset(fcb, 0, 36);
+    file_populate_fcb(old_name, &g_cpm_fcb);
+    fcb[0] = (uint8_t)(drive - 'A' + 1);
+
+    file_populate_fcb(new_name, (cpm_fcb_t *)(fcb + 16));
+    fcb[16] = 0;
+
+    s_cpm_orig_u = bdos(32, 0xFF);
+    bdos(32, user);
+    s_cpm_res = bdos(23, (int)fcb);
+    bdos(32, s_cpm_orig_u);
+    return (s_cpm_res != 0xFF) ? 0 : -1;
+}
+
+int hal_cpm_file_copy(char drive, uint8_t user, const char *src_name,
+                      const char *dst_name)
+{
+    cpm_fcb_t *dst_fcb = (cpm_fcb_t *)g_scratch_line_buf;
+
+    file_populate_fcb(src_name, &g_cpm_fcb);
+    g_cpm_fcb.drive = (uint8_t)(drive - 'A' + 1);
+
+    file_populate_fcb(dst_name, dst_fcb);
+    dst_fcb->drive = (uint8_t)(drive - 'A' + 1);
+
+    s_cpm_orig_u = bdos(32, 0xFF);
+    bdos(32, user);
+
+    if ((uint8_t)bdos(15, (int)&g_cpm_fcb) == 0xFF) {
+        bdos(32, s_cpm_orig_u);
+        return -1;
+    }
+
+    if ((uint8_t)bdos(22, (int)dst_fcb) == 0xFF) {
+        bdos(16, (int)&g_cpm_fcb);
+        bdos(32, s_cpm_orig_u);
+        return -1;
+    }
+
+    bdos(26, DEFAULT_DMA);
+
+    while (1) {
+        s_cpm_res = bdos(20, (int)&g_cpm_fcb);
+        if (s_cpm_res == 1) {
+            break;
+        }
+        if (s_cpm_res != 0) {
+            bdos(16, (int)&g_cpm_fcb);
+            bdos(16, (int)dst_fcb);
+            bdos(19, (int)dst_fcb);
+            bdos(32, s_cpm_orig_u);
+            return -1;
+        }
+        s_cpm_res = bdos(21, (int)dst_fcb);
+        if (s_cpm_res != 0) {
+            bdos(16, (int)&g_cpm_fcb);
+            bdos(16, (int)dst_fcb);
+            bdos(19, (int)dst_fcb);
+            bdos(32, s_cpm_orig_u);
+            return -1;
+        }
+    }
+
+    bdos(16, (int)&g_cpm_fcb);
+    bdos(16, (int)dst_fcb);
+    bdos(32, s_cpm_orig_u);
+    return 0;
+}
+#endif

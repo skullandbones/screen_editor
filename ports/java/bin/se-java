@@ -1,0 +1,42 @@
+#!/bin/sh
+# ports/java/bin/se-java - Launcher for SE Java Profile (se-java)
+# Line width <= 80 characters strictly enforced.
+
+# Resolve repository root and classpath
+DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ -d "$DIR/ports/java/build" ]; then
+    ROOT="$DIR"
+    BUILD_DIR="$DIR/ports/java/build"
+elif [ -d "$DIR/../build" ]; then
+    ROOT="$(cd "$DIR/../../.." && pwd)"
+    BUILD_DIR="$DIR/../build"
+else
+    ROOT="$(cd "$DIR/../../.." && pwd)"
+    BUILD_DIR="$ROOT/ports/java/build"
+fi
+
+JAVA_CMD=""
+for cand in \
+    "$JAVA" \
+    "${JAVA_HOME:+${JAVA_HOME%/}/bin/java}" \
+    "${TOOLS_DIR:+${TOOLS_DIR%/}/jdk/bin/java}" \
+    "${TOOLS_DIR:+${TOOLS_DIR%/}/bin/java}" \
+    "${TOOL_DIR:+${TOOL_DIR%/}/jdk/bin/java}" \
+    "${TOOL_DIR:+${TOOL_DIR%/}/bin/java}" \
+    "$ROOT/tools/jdk/bin/java" \
+    "$ROOT/../tools/jdk/bin/java" \
+    "$ROOT/../../tools/jdk/bin/java" \
+    /home/ai_user/projects/experiment/tools/jdk/bin/java \
+    "$(command -v java 2>/dev/null)"; do
+    if [ -n "$cand" ] && [ -x "$cand" ]; then
+        JAVA_CMD="$cand"
+        break
+    fi
+done
+
+if [ -z "$JAVA_CMD" ]; then
+    echo "se-java: error: java runtime not found." >&2
+    exit 127
+fi
+
+exec "$JAVA_CMD" -cp "$BUILD_DIR" se.Main "$@"

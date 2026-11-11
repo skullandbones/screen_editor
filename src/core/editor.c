@@ -34,8 +34,16 @@ uint8_t  g_insert_mode = 1;
 uint8_t  g_editor_exit_flag = 0;
 uint8_t  g_action_code = ACTION_EXIT;
 #ifdef __CPM__
-char g_editor_fname[24];
+#define g_editor_fname (g_scratch_line_buf + 32)
 #define s_editor_fname g_editor_fname
+static uint16_t s_ed_i, s_ed_prev_len, s_ed_join_col, s_ed_target_row;
+static uint16_t s_ed_tail_len, s_ed_next_len;
+static int      s_ed_key;
+static uint16_t s_cvc_vis, s_cvc_i;
+static uint8_t  s_cvc_tabw;
+static uint16_t s_uhp_vis, s_uhp_old, s_uhp_w, s_uhp_r;
+static uint8_t  s_lc_row, s_lc_col;
+static uint8_t  s_ed_vis_lines, s_ed_pstep;
 #else
 static char s_editor_fname[256];
 #endif
@@ -54,13 +62,20 @@ void editor_init(void)
 
 uint16_t calc_visual_col(const char *buf, uint16_t char_col)
 {
+#ifdef __CPM__
+#define vis_col s_cvc_vis
+#define i       s_cvc_i
+#define tab_w   s_cvc_tabw
+#else
     uint16_t vis_col = 0;
     uint16_t i;
     uint8_t tab_w = g_config.tab_width ? g_config.tab_width : 8;
-
+#endif
     if (!buf) {
         return 0;
     }
+    vis_col = 0;
+    tab_w = g_config.tab_width ? g_config.tab_width : 8;
 
     for (i = 0; i < char_col && buf[i] != '\0'; i++) {
         if (buf[i] == '\t') {
@@ -70,14 +85,28 @@ uint16_t calc_visual_col(const char *buf, uint16_t char_col)
         }
     }
     return vis_col;
+#ifdef __CPM__
+#undef vis_col
+#undef i
+#undef tab_w
+#endif
 }
 
 void update_horizontal_pan(void)
 {
+#ifdef __CPM__
+#define vis_col    s_uhp_vis
+#define old_pan    s_uhp_old
+#define view_width s_uhp_w
+#define view_right s_uhp_r
+#else
     uint16_t vis_col;
     uint16_t old_pan = g_horiz_pan_offset;
     uint16_t view_width = g_active_cols ? g_active_cols : SCREEN_COLS_80;
     uint16_t view_right;
+#endif
+    old_pan = g_horiz_pan_offset;
+    view_width = g_active_cols ? g_active_cols : SCREEN_COLS_80;
 
     vis_col = calc_visual_col(g_active_line_buf, g_cur_col);
     view_right = g_horiz_pan_offset + view_width;
@@ -115,19 +144,31 @@ void update_horizontal_pan(void)
         g_need_screen_render = 1;
         g_need_status_render = 1;
     }
+#ifdef __CPM__
+#undef vis_col
+#undef old_pan
+#undef view_width
+#undef view_right
+#endif
 }
 
 void locate_cursor(void)
 {
+#ifdef __CPM__
+#define screen_row s_lc_row
+#define vis_col    s_uhp_vis
+#define screen_col s_lc_col
+#else
     uint16_t screen_row;
     uint16_t vis_col;
     uint8_t  screen_col;
+#endif
 
     if (g_cur_doc_row < g_top_doc_row) {
         g_top_doc_row = g_cur_doc_row;
     }
 
-    screen_row = (g_cur_doc_row - g_top_doc_row) + 1;
+    screen_row = (uint8_t)((g_cur_doc_row - g_top_doc_row) + 1);
     vis_col = calc_visual_col(g_active_line_buf, g_cur_col);
 
     if (vis_col >= g_horiz_pan_offset) {
@@ -141,12 +182,21 @@ void locate_cursor(void)
     if (screen_col > g_active_cols) {
         screen_col = g_active_cols;
     }
-    hal_console_locate((uint8_t)screen_row, screen_col);
+    hal_console_locate(screen_row, screen_col);
+#ifdef __CPM__
+#undef screen_row
+#undef vis_col
+#undef screen_col
+#endif
 }
 
 int do_char_insert(char c)
 {
+#ifdef __CPM__
+#define i s_ed_i
+#else
     uint16_t i;
+#endif
 
     checkout_active_line(g_cur_doc_row);
 
@@ -183,9 +233,161 @@ int do_char_insert(char c)
     g_doc_modified = 1;
     g_need_line_render = 1;
     g_need_status_render = 1;
+#ifdef __CPM__
+#undef i
+#endif
     return 0;
 }
 
+#ifdef __CPM__
+void do_backspace(void)
+{
+    if (g_block_mode == BLOCK_MODE_SELECTING) {
+        cancel_block();
+        g_need_status_render = 1;
+        return;
+    }
+
+    checkout_active_line(g_cur_doc_row);
+
+    if (g_cur_col > 0) {
+        if (g_cur_col <= g_active_line_len) {
+            for (s_ed_i = g_cur_col - 1; s_ed_i + 1 <= g_active_line_len;
+                 s_ed_i++) {
+                g_active_line_buf[s_ed_i] = g_active_line_buf[s_ed_i + 1];
+            }
+            g_active_line_len--;
+            g_active_line_buf[g_active_line_len] = '\0';
+        }
+        g_cur_col--;
+        g_target_col = calc_visual_col(g_active_line_buf, g_cur_col);
+        g_active_line_dirty = 1;
+        g_doc_modified = 1;
+        g_need_line_render = 1;
+        g_need_status_render = 1;
+    } else if (g_cur_doc_row > 0) {
+        /* Join current line with previous line */
+        s_ed_prev_len = fetch_line_to_buffer(g_cur_doc_row - 1,
+                                             g_scratch_line_buf,
+                                             MAX_ACTIVE_PAYLOAD);
+        s_ed_join_col = s_ed_prev_len;
+
+        if (s_ed_prev_len + g_active_line_len <= MAX_INPUT_LINE_CHARS) {
+            memcpy(g_scratch_line_buf + s_ed_prev_len, g_active_line_buf,
+                   g_active_line_len);
+            s_ed_prev_len += g_active_line_len;
+            g_scratch_line_buf[s_ed_prev_len] = '\0';
+
+            s_ed_target_row = g_cur_doc_row - 1;
+            invalidate_active_line();
+            delete_doc_row(g_cur_doc_row);
+            g_cur_doc_row = s_ed_target_row;
+            checkout_active_line(g_cur_doc_row);
+
+            memcpy(g_active_line_buf, g_scratch_line_buf, s_ed_prev_len + 1);
+            g_active_line_len = s_ed_prev_len;
+            g_cur_col = s_ed_join_col;
+
+            if (g_cur_doc_row < g_top_doc_row) {
+                g_top_doc_row = g_cur_doc_row;
+            }
+
+            g_target_col = calc_visual_col(g_active_line_buf, g_cur_col);
+            g_active_line_dirty = 1;
+            g_doc_modified = 1;
+            g_need_screen_render = 1;
+            g_need_status_render = 1;
+        }
+    }
+}
+
+void do_delete(void)
+{
+    if (g_block_mode != BLOCK_MODE_OFF) {
+        if (g_block_mode == BLOCK_MODE_SELECTING) {
+            solidify_block();
+        }
+        do_delete_block();
+        g_target_col = calc_visual_col(g_active_line_buf, g_cur_col);
+        return;
+    }
+
+    checkout_active_line(g_cur_doc_row);
+
+    if (g_cur_col < g_active_line_len) {
+        for (s_ed_i = g_cur_col; s_ed_i + 1 <= g_active_line_len; s_ed_i++) {
+            g_active_line_buf[s_ed_i] = g_active_line_buf[s_ed_i + 1];
+        }
+        g_active_line_len--;
+        g_active_line_buf[g_active_line_len] = '\0';
+        g_target_col = calc_visual_col(g_active_line_buf, g_cur_col);
+        g_active_line_dirty = 1;
+        g_doc_modified = 1;
+        g_need_line_render = 1;
+        g_need_status_render = 1;
+    } else if (g_cur_doc_row + 1 < g_doc_total_lines) {
+        /* Pull up next line and join */
+        s_ed_next_len = fetch_line_to_buffer(g_cur_doc_row + 1,
+                                             g_scratch_line_buf,
+                                             MAX_ACTIVE_PAYLOAD);
+
+        if (g_active_line_len + s_ed_next_len <= MAX_INPUT_LINE_CHARS) {
+            memcpy(g_active_line_buf + g_active_line_len, g_scratch_line_buf,
+                   s_ed_next_len);
+            g_active_line_len += s_ed_next_len;
+            g_active_line_buf[g_active_line_len] = '\0';
+            g_active_line_dirty = 1;
+            commit_active_line();
+
+            delete_doc_row(g_cur_doc_row + 1);
+            checkout_active_line(g_cur_doc_row);
+            g_target_col = calc_visual_col(g_active_line_buf, g_cur_col);
+            g_doc_modified = 1;
+            g_need_screen_render = 1;
+        }
+    }
+}
+
+void do_enter(void)
+{
+    s_ed_tail_len = 0;
+
+    if (g_block_mode == BLOCK_MODE_SELECTING) {
+        solidify_block();
+        g_need_status_render = 1;
+        return;
+    }
+
+    checkout_active_line(g_cur_doc_row);
+
+    if (g_cur_col < g_active_line_len) {
+        s_ed_tail_len = g_active_line_len - g_cur_col;
+        memcpy(g_scratch_line_buf, g_active_line_buf + g_cur_col,
+               s_ed_tail_len);
+        g_scratch_line_buf[s_ed_tail_len] = '\0';
+
+        g_active_line_len = g_cur_col;
+        g_active_line_buf[g_cur_col] = '\0';
+    }
+
+    commit_active_line();
+    insert_blank_line(g_cur_doc_row + 1);
+    g_cur_doc_row++;
+    checkout_active_line(g_cur_doc_row);
+
+    if (s_ed_tail_len > 0) {
+        memcpy(g_active_line_buf, g_scratch_line_buf, s_ed_tail_len);
+        g_active_line_len = s_ed_tail_len;
+        g_active_line_buf[s_ed_tail_len] = '\0';
+    }
+
+    g_cur_col = 0;
+    g_target_col = 0;
+    g_active_line_dirty = 1;
+    g_doc_modified = 1;
+    g_need_screen_render = 1;
+}
+#else
 void do_backspace(void)
 {
     uint16_t i;
@@ -336,6 +538,7 @@ void do_enter(void)
     g_doc_modified = 1;
     g_need_screen_render = 1;
 }
+#endif
 
 void cursor_up(void)
 {
@@ -355,15 +558,23 @@ void cursor_up(void)
 void cursor_down(void)
 {
     if (g_cur_doc_row + 1 < g_doc_total_lines) {
-        uint8_t vis_lines = g_active_rows ? (g_active_rows - 1) : 23;
+#ifdef __CPM__
+#define vis_lines s_ed_vis_lines
+#else
+        uint8_t vis_lines;
+#endif
+        vis_lines = g_active_rows ? (uint8_t)(g_active_rows - 1) : 23;
         commit_active_line();
         g_cur_doc_row++;
         checkout_active_line(g_cur_doc_row);
         adjust_col_to_target(g_target_col);
         if (g_cur_doc_row >= g_top_doc_row + vis_lines) {
-            g_top_doc_row = g_cur_doc_row - vis_lines + 1;
+            g_top_doc_row = (uint16_t)(g_cur_doc_row - vis_lines + 1);
             g_need_screen_render = 1;
         }
+#ifdef __CPM__
+#undef vis_lines
+#endif
     }
     g_need_status_render = 1;
 }
@@ -394,16 +605,24 @@ void cursor_right(void)
         g_cur_col++;
         g_target_col = calc_visual_col(g_active_line_buf, g_cur_col);
     } else if (g_cur_doc_row + 1 < g_doc_total_lines) {
-        uint8_t vis_lines = g_active_rows ? (g_active_rows - 1) : 23;
+#ifdef __CPM__
+#define vis_lines s_ed_vis_lines
+#else
+        uint8_t vis_lines;
+#endif
+        vis_lines = g_active_rows ? (uint8_t)(g_active_rows - 1) : 23;
         commit_active_line();
         g_cur_doc_row++;
         checkout_active_line(g_cur_doc_row);
         g_cur_col = 0;
         g_target_col = 0;
         if (g_cur_doc_row >= g_top_doc_row + vis_lines) {
-            g_top_doc_row = g_cur_doc_row - vis_lines + 1;
+            g_top_doc_row = (uint16_t)(g_cur_doc_row - vis_lines + 1);
             g_need_screen_render = 1;
         }
+#ifdef __CPM__
+#undef vis_lines
+#endif
     }
     g_need_status_render = 1;
 }
@@ -425,7 +644,12 @@ void cursor_end(void)
 
 void page_up(void)
 {
-    uint8_t page_step = g_active_rows ? (g_active_rows - 2) : 22;
+#ifdef __CPM__
+#define page_step s_ed_pstep
+#else
+    uint8_t page_step;
+#endif
+    page_step = g_active_rows ? (uint8_t)(g_active_rows - 2) : 22;
     if (g_cur_doc_row > page_step) {
         g_cur_doc_row -= page_step;
     } else {
@@ -439,11 +663,19 @@ void page_up(void)
     checkout_active_line(g_cur_doc_row);
     adjust_col_to_target(g_target_col);
     g_need_screen_render = 1;
+#ifdef __CPM__
+#undef page_step
+#endif
 }
 
 void page_down(void)
 {
-    uint8_t page_step = g_active_rows ? (g_active_rows - 2) : 22;
+#ifdef __CPM__
+#define page_step s_ed_pstep
+#else
+    uint8_t page_step;
+#endif
+    page_step = g_active_rows ? (uint8_t)(g_active_rows - 2) : 22;
     if (g_cur_doc_row + page_step < g_doc_total_lines) {
         g_cur_doc_row += page_step;
     } else if (g_doc_total_lines > 0) {
@@ -456,6 +688,9 @@ void page_down(void)
     checkout_active_line(g_cur_doc_row);
     adjust_col_to_target(g_target_col);
     g_need_screen_render = 1;
+#ifdef __CPM__
+#undef page_step
+#endif
 }
 
 void jump_file_top(void)
@@ -591,8 +826,7 @@ int editor_handle_key(int key)
             break;
         }
         strcpy(s_editor_fname, g_current_filename);
-        if (ui_browser_save_dialog(s_editor_fname,
-                                   sizeof(s_editor_fname)) ==
+        if (ui_browser_save_dialog(s_editor_fname, 24) ==
             MODAL_RES_OK && s_editor_fname[0]) {
             file_save(s_editor_fname, g_file_format);
         }
@@ -600,6 +834,13 @@ int editor_handle_key(int key)
         g_need_status_render = 1;
         break;
     case KEY_CTRL_L: {
+#ifdef __CPM__
+        g_scratch_line_buf[0] = '\0';
+        if (modal_goto_line(g_scratch_line_buf, 16) == MODAL_RES_OK &&
+            g_scratch_line_buf[0]) {
+            goto_line((uint16_t)atoi(g_scratch_line_buf));
+        }
+#else
         char buf[16] = {0};
         if (modal_goto_line(buf, sizeof(buf)) == MODAL_RES_OK && buf[0]) {
             int line_num = atoi(buf);
@@ -607,6 +848,7 @@ int editor_handle_key(int key)
                 goto_line((uint16_t)line_num);
             }
         }
+#endif
         break;
     }
     case KEY_CTRL_O: {
@@ -624,8 +866,7 @@ int editor_handle_key(int key)
             break;
         }
         s_editor_fname[0] = '\0';
-        if (ui_browser_open_dialog(s_editor_fname,
-                                   sizeof(s_editor_fname)) == MODAL_RES_OK &&
+        if (ui_browser_open_dialog(s_editor_fname, 24) == MODAL_RES_OK &&
             s_editor_fname[0]) {
             file_load(s_editor_fname);
         }
@@ -698,7 +939,11 @@ int editor_handle_key(int key)
 void editor_main_loop(void)
 {
     while (!g_editor_exit_flag) {
+#ifdef __CPM__
+#define key s_ed_key
+#else
         int key;
+#endif
 
         if (!hal_console_check_key()) {
             if (g_need_screen_render || g_need_line_render ||
@@ -727,5 +972,8 @@ void editor_main_loop(void)
         if (key > 0) {
             editor_handle_key(key);
         }
+#ifdef __CPM__
+#undef key
+#endif
     }
 }

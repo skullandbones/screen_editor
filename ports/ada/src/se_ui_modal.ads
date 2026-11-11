@@ -18,6 +18,13 @@ package Se_Ui_Modal is
    function Modal_Confirm_Overwrite return Natural;
    function Modal_Confirm_Save_Changes return Natural;
    function Modal_Confirm_Replace return Natural;
+   function Modal_Confirm_50x7
+     (Title, Msg1, Msg2 : String) return Natural;
+   function Modal_Prompt_Input_50x7
+     (Title, Desc, Box_Prompt, Keys : String;
+      Buf_Str                       : in out String;
+      Buf_Len                       : in out Natural;
+      Max_Len                       : Natural) return Natural;
    function Modal_Prompt_Text
      (Title, Prompt_Label : String;
       Out_Str             : out String;

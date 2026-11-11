@@ -1,0 +1,10 @@
+#!/usr/bin/env perl
+# ports/perl/bin/se-pl - Linux Native Perl 5 Profile (se-pl)
+# Strictly adheres to docs/UI_UX_DESIGN.md and line width <= 80.
+use strict;
+use warnings;
+use FindBin;
+use lib "$FindBin::Bin/../lib", "$FindBin::Bin/ports/perl/lib";
+use SE::Main;
+
+exit(SE::Main::run(@ARGV));

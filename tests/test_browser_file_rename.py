@@ -62,6 +62,7 @@ def find_paths():
         )
         os.chmod(img_file, 0o644)
     se_bin = os.path.join(repo_root, "SE.COM")
+    sec_bin = os.path.join(repo_root, "SEC.COM")
     cpmcp_bin = os.path.join(
         workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmcp"
     )
@@ -72,7 +73,8 @@ def find_paths():
         workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmls"
     )
 
-    return emu_bin, rom_file, img_file, se_bin, cpmcp_bin, cpmrm_bin, cpmls_bin
+    return (emu_bin, rom_file, img_file, se_bin, sec_bin,
+            cpmcp_bin, cpmrm_bin, cpmls_bin)
 
 
 def drain_all(master_fd, quiet_time=0.25):
@@ -123,7 +125,8 @@ def validate_modal_filename_editing(master_fd, initial_text, target_text):
         exp_a = f"[{initial_text[:-1]} ".encode("ascii")
         out_a = read_until(master_fd, exp_a, timeout=5.0)
         assert exp_a in out_a, (
-            f"Left+Delete failed on {initial_text!r}: expected {exp_a!r}"
+            f"Left+Delete failed on {initial_text!r}: expected {exp_a!r}. "
+            f"Buffer: {repr(out_a[-200:])}"
         )
         if init_len > 1:
             # 2. Home + Backspace (no-op at col 0) + Delete removes first char
@@ -191,21 +194,27 @@ def validate_modal_filename_editing(master_fd, initial_text, target_text):
 
 def run_test():
     start_time = time.time()
-    emu_bin, rom, img, se_bin, cpmcp, cpmrm, cpmls = find_paths()
+    use_sec = "--sec" in sys.argv
+    (emu_bin, rom, img, se_bin, sec_bin,
+     cpmcp, cpmrm, cpmls) = find_paths()
+    target_name = "SEC.COM" if use_sec else "SE.COM"
+    target_bin = sec_bin if use_sec else se_bin
+    target_cmd = b"sec\r" if use_sec else b"se\r"
 
-    # Step 1: Inject SE.COM and test files onto C: user 8
-    print("[*] Step 1: Injecting SE.COM and test files onto C8:...", flush=True)
+    # Step 1: Inject target binary and test files onto C: user 8
+    print(f"[*] Step 1: Injecting {target_name} and test files onto C8:...",
+          flush=True)
     subprocess.run(
-        [cpmrm, "-f", "wbw_hd1k_0", img, "0:SE.COM", "8:*.*"],
+        [cpmrm, "-f", "wbw_hd1k_0", img, "0:SE.COM", "0:SEC.COM", "8:*.*"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
     subprocess.run(
-        [cpmcp, "-f", "wbw_hd1k_0", img, se_bin, "0:SE.COM"],
+        [cpmcp, "-f", "wbw_hd1k_0", img, target_bin, f"0:{target_name}"],
         check=True,
     )
     subprocess.run(
-        [cpmcp, "-f", "wbw_hd1k_0", img, se_bin, "8:SE.COM"],
+        [cpmcp, "-f", "wbw_hd1k_0", img, target_bin, f"8:{target_name}"],
         check=True,
     )
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -217,7 +226,8 @@ def run_test():
                 [cpmcp, "-f", "wbw_hd1k_0", img, p, f"8:{name}"],
                 check=True,
             )
-    print("[+] Step 1: Injected SE.COM and test files onto C8:.", flush=True)
+    print(f"[+] Step 1: Injected {target_name} and test files onto C8:.",
+          flush=True)
 
     # Step 2: Boot RomWBW CP/M and switch to C8:
     print("[*] Step 2: Booting RomWBW CP/M and switching to C8:...", flush=True)
@@ -261,11 +271,11 @@ def run_test():
             return False
         print("[+] Step 2: Booted RomWBW CP/M and active on C8:.", flush=True)
 
-        # Step 3: Launch SE.COM -> Open File screen ('o')
-        print("[*] Step 3: Launching SE.COM and opening Open screen ('o')...",
-              flush=True)
+        # Step 3: Launch target -> Open File screen ('o')
+        print(f"[*] Step 3: Launching {target_name} and opening Open "
+              f"screen ('o')...", flush=True)
         time.sleep(0.4)
-        os.write(master, b"se\r")
+        os.write(master, target_cmd)
         out_splash = read_until(master, b"for about", timeout=30.0)
         drain_all(master)
         if b"for about" not in out_splash:
@@ -339,22 +349,28 @@ def run_test():
             print(f"[-] Step 6: Modal cancel failed. Buffer: {buf_str}",
                   flush=True)
             return False
+        time.sleep(0.3)
+        drain_all(master, 0.3)
         print("[+] Step 6: ESC cancellation and clean screen restore verified.",
               flush=True)
 
         # Step 7: Rename REN01.TXT -> REN99.TXT (validating modal editing keys)
         print("[*] Step 7: Renaming REN01.TXT to REN99.TXT...", flush=True)
-        time.sleep(0.3)
+        time.sleep(0.4)
+        drain_all(master, 0.2)
         os.write(master, b"r")
-        read_until(master, b"[ESC]=Cancel", timeout=5.0)
+        out_r7 = read_until(master, b"Rename File", timeout=5.0)
         time.sleep(0.3)
+        drain_all(master, 0.2)
         validate_modal_filename_editing(master, "REN01.TXT", "REN99.TXT")
-        out_ren = read_until(master, b"REN99.TXT", timeout=10.0)
+        out_ren = read_until(master, b"\x1b[7mREN99.TXT", timeout=10.0)
         if b"REN99.TXT" not in out_ren:
             buf_str = repr(out_ren[-300:])
             print(f"[-] Step 7: REN99.TXT missing after rename. "
                   f"Buffer: {buf_str}", flush=True)
             return False
+        time.sleep(0.3)
+        drain_all(master, 0.3)
         print("[+] Step 7: REN01.TXT successfully renamed to REN99.TXT.",
               flush=True)
 
@@ -364,11 +380,13 @@ def run_test():
         time.sleep(0.3)
         # Move left to focus REN02.TXT (order: EXIST.TXT, REN02.TXT, REN99.TXT)
         os.write(master, b"\x1b[D")  # Left arrow
+        read_until(master, b"\x1b[7mREN02.TXT", timeout=5.0)
         drain_all(master, 0.2)
         time.sleep(0.3)
         os.write(master, b"r")
-        read_until(master, b"[ESC]=Cancel", timeout=5.0)
+        read_until(master, b"Rename File", timeout=5.0)
         time.sleep(0.3)
+        drain_all(master, 0.2)
         os.write(master, b"\x08" * 9)
         time.sleep(0.2)
         os.write(master, b"EXIST.TXT\r")
@@ -394,6 +412,8 @@ def run_test():
             print(f"[-] Step 9: Overwrite cancel failed. Buffer: {buf_str}",
                   flush=True)
             return False
+        time.sleep(0.3)
+        drain_all(master, 0.3)
         print("[+] Step 9: Overwrite cancelled and REN02.TXT preserved.",
               flush=True)
 
@@ -402,15 +422,16 @@ def run_test():
               flush=True)
         time.sleep(0.3)
         os.write(master, b"r")
-        read_until(master, b"[ESC]=Cancel", timeout=5.0)
+        read_until(master, b"Rename File", timeout=5.0)
         time.sleep(0.3)
+        drain_all(master, 0.2)
         os.write(master, b"\x08" * 9)
         time.sleep(0.2)
         os.write(master, b"EXIST.TXT\r")
         read_until(master, b"[Y]es", timeout=5.0)
         time.sleep(0.3)
         os.write(master, b"y")
-        out_ow_ok = read_until(master, b"EXIST.TXT", timeout=10.0)
+        out_ow_ok = read_until(master, b"\x1b[7mEXIST.TXT", timeout=10.0)
         drain_all(master, 0.4)
         if b"EXIST.TXT" not in out_ow_ok:
             buf_str = repr(out_ow_ok[-300:])
@@ -420,9 +441,9 @@ def run_test():
         print("[+] Step 10: Overwrite confirmed and highlight repositioned.",
               flush=True)
 
-        # Step 11: Exit SE.COM and verify disk state
-        print("[*] Step 11: Exiting SE.COM and verifying disk contents...",
-              flush=True)
+        # Step 11: Exit target and verify disk state
+        print(f"[*] Step 11: Exiting {target_name} and verifying disk "
+              f"contents...", flush=True)
         time.sleep(0.4)
         os.write(master, b"\x1b")
         drain_all(master, 0.3)
