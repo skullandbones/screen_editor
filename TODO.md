@@ -6642,7 +6642,7 @@ have been resolved and archived.
   ANSI VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-pas` (produces `se-pas`, verified via
   `make test-pascal` and `python3 tests/test_linux_native.py --pascal`).
-- **Status**: Active / 1 Open (Bugs 2.9.1–2.9.10 Resolved, 1 Open).
+- **Status**: Complete / 0 Open (Bugs 2.9.1–2.9.11 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.9.1: Find Text Modal Layout, Missing Case Toggle & Block Fill**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1534-1565`),
@@ -6806,21 +6806,27 @@ have been resolved and archived.
       `ports/pascal/src/SeUiRender.pas` so row 12 aligns with canonical
       silver reference indentation. Validated via `test_screen_tour.py`.
 
-  - [ ] **Bug 2.9.11: Directory Browser Extraneous 2-Space Left Padding
-    Misalignment in Expanded Geometries**:
+  - [x] **Bug 2.9.11: Directory Browser Extraneous 2-Space Left Padding
+    Misalignment in Expanded Geometries [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1, 14.2, 15.3.2;
       `ports/pascal/src/SeUiBrowser.pas:466`.
     - *Issue*: In `RenderBrowserGrid()` (`ports/pascal/src/SeUiBrowser.pas`),
-      `HalConsolePuts('  ')` is executed immediately following `padStr`,
+      `HalConsolePuts('  ')` was executed immediately following `padStr`,
       introducing 2 extraneous leading spaces before the first grid column.
-      This shifts all columns rightward, violating the canonical left padding
+      This shifted all columns rightward, violating the canonical left padding
       rule `left_pad = max(2, (rule_width - grid_w) // 2)`.
     - *Detection*: Detected in Step 2 of `tests/test_directory_navigation.py
       --pascal`: `Column 2 violates 2-space inter-column separation:
       '  a_very_long_te'`.
-    - *Remediation Plan*: Remove `HalConsolePuts('  ')` after emitting `padStr`
-      in `ports/pascal/src/SeUiBrowser.pas:466`. Verify with
-      `python3 tests/test_directory_navigation.py --pascal`.
+    - *Resolution*: Removed `HalConsolePuts('  ')` following `leftPad` spaces
+      in `ports/pascal/src/SeUiBrowser.pas` across directory grid rows, format
+      hint, page indicator, ESC cancel prompt, and filename input prompt,
+      and updated prompt cursor column calculation to
+      `leftPad + Length(promptLbl) + 4 + curVis`. Validated via
+      `tests/test_directory_navigation.py --pascal` (5/5 steps passed),
+      `tests/test_linux_native.py --pascal` (59/59 tests passed),
+      `tests/test_ui_ux_compliance.py` (all tests passed), and
+      `tests/test_shell_terminal_restore.py --pascal` (7/7 steps passed).
 
 ### 2.10 Profile 10: Linux Native Ada Profile (`ports/ada/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
