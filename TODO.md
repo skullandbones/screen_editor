@@ -8841,7 +8841,7 @@ assembly modifications.
   - C++20 `<dlfcn.h>` dynamic loader and `se_host_api_t` bridge.
 - [ ] **Profile 6: Linux Native Rust (`se-rs`)**
   - Rust FFI `libloading` dynamic loader and `extern "C"` host API.
-- [ ] **Profile 7: Linux Native Python (`se-py`)**
+- [x] **Profile 7: Linux Native Python (`se-py`)**
   - Python `ctypes` dynamic loader and `CFUNCTYPE` host callbacks.
 - [ ] **Profile 9: Linux Native Pascal (`se-pas`)**
   - Free Pascal `dynlibs` dynamic loader and `cdecl` procedural vectors.
