@@ -3634,7 +3634,7 @@ have been resolved and archived.
   `SE.CFG` reader/writer, modular Python plugins.
 - **Build Target**: `make se-py` (verified via `make test-py`).
 - **Status**: Complete / 0 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
-  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.109 Resolved; Bugs 2.7.45,
+  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.110 Resolved; Bugs 2.7.45,
   2.7.64, 2.7.72, 2.7.88, 2.7.90, 2.7.91 Rejected).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.7.1: Unreachable File Save (Ctrl+S) Due to Dispatch Collision**:
@@ -5223,6 +5223,28 @@ have been resolved and archived.
       self._skip_render = True` in `run()`, skipping redraws until pending
       keystrokes are processed. Validated via
       `test_horizontal_panning_and_line_barrier`.
+
+  - [x] **Bug 2.7.110: Plugin Save Dialog Prompt & Premature Palette Redraw**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 10, 14;
+      `plugins/PLUGIN_ABI.md` Section 2.1;
+      `ports/python/se/plugin.py`.
+    - *Issue*: In `se-py` (Profile 7):
+      1. `cb_save_file_dialog()` invoked a simplified Tier 2 modal text prompt
+         (`prompt_text`) instead of the canonical Tier 1 full-screen directory
+         browser workspace (`action_directory_browser(mode="save")`), returned
+         `0` instead of standard C ABI `1` on confirmed save, and failed to pass
+         the caller's prefill buffer (`README.TXT`).
+      2. `show_palette()` called `_refresh_editor_screen()` immediately before
+         invoking `exec_slot()`, contaminating PTY buffers with raw editor text
+         and failing to drain trailing enter keystrokes.
+    - *Resolution*:
+      1. Updated `cb_save_file_dialog()` to extract `dest` prefill and delegate
+         to `action_directory_browser(mode="save", initial_text=prefill)`.
+      2. Returned `1` on confirmed save and `0` on cancel.
+      3. Removed premature `_refresh_editor_screen()` call before plugin
+         execution and drained pending enter keystrokes.
+      4. Validated 100% pass across all 11 stages in
+         `tests/test_linux_markdown_plugin.py --python`.
 
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,
