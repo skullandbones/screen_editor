@@ -202,6 +202,77 @@ PROC do copy block = VOID: (
   FI
 );
 
+PROC do move block = VOID: (
+  IF block mode OF g block /= block mode off THEN
+    IF block mode OF g block = block mode selecting THEN
+      solidify block
+    FI;
+    IF block mode OF g block /= block mode off AND
+       NOT is char in block(g cur row, g cur col) THEN
+      pack line(g cur row);
+      INT orig cr = g cur row;
+      INT orig cc = g cur col;
+      normalize block bounds;
+      INT sr = norm start row OF g block;
+      INT sc = norm start col OF g block;
+      INT er = norm end row OF g block;
+      INT ec = norm end col OF g block;
+
+      extract block text;
+      IF g clipboard count > 0 THEN
+        INT target row := orig cr;
+        INT target col := orig cc;
+        IF orig cr > er OR (orig cr = er AND orig cc >= ec) THEN
+          IF orig cr = er THEN
+            IF sr = er THEN
+              target col := orig cc - (ec - sc)
+            ELSE
+              target row := sr;
+              target col := sc + (orig cc - ec)
+            FI
+          ELSE
+            target row := orig cr - (er - sr)
+          FI
+        FI;
+
+        do delete block;
+
+        INT tot = g total lines;
+        IF target row >= tot THEN
+          target row := (tot > 0 | tot - 1 | 0)
+        FI;
+        g cur row := target row;
+        unpack line(target row);
+        STRING cur l = get line str(target row);
+        IF target col > UPB cur l THEN
+          target col := UPB cur l
+        FI;
+        g cur col := target col;
+
+        INT new sr = target row;
+        INT new sc = target col;
+        insert extracted block;
+        INT end r = g cur row;
+        INT end c = g cur col;
+        pack line(end r);
+
+        block mode OF g block := block mode solidified;
+        start row OF g block := new sr;
+        start col OF g block := new sc;
+        end row OF g block   := end r;
+        end col OF g block   := end c;
+        normalize block bounds;
+
+        g cur row := new sr;
+        g cur col := new sc;
+        unpack line(g cur row);
+        g target vis col := calc visual col;
+        render all lines
+      FI
+    FI
+  FI
+);
+
 PROC do delete block = VOID: (
   IF block mode OF g block /= block mode off THEN
     normalize block bounds;
