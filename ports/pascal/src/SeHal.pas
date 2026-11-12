@@ -33,6 +33,7 @@ procedure HalConsolePutc(C: Byte);
 procedure HalConsolePuts(const S: string);
 
 function HalKeyboardGetKey: Byte;
+function HalConsoleCheckKey: LongInt;
 
 function HalStorageGetFreeKb: Word;
 function CaseInsensitiveResolve(const APath: string): string;
@@ -304,6 +305,22 @@ begin
     if (b >= $40) and (b <= $7E) then
       Break;
   end;
+end;
+
+function HalConsoleCheckKey: LongInt;
+var
+  pfd: TPollFd;
+  ret: LongInt;
+begin
+  if KeyHead < KeyTail then
+    Exit(1);
+  pfd.fd := 0;
+  pfd.events := POLLIN;
+  pfd.revents := 0;
+  ret := fpPoll(@pfd, 1, 0);
+  if (ret > 0) and ((pfd.revents and POLLIN) <> 0) then
+    Exit(1);
+  Exit(0);
 end;
 
 function HalKeyboardGetKey: Byte;
