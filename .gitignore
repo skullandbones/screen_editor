@@ -35,6 +35,7 @@ ports/java/build/
 ports/ada/build/
 ports/a68/build/
 ports/a68/src/*.c
+!ports/a68/src/se_plugin_bridge.c
 ports/fortran/build/
 ports/rust/target/
 ports/rust/Cargo.lock

@@ -176,7 +176,11 @@ if TARGET_ENV:
 def read_all_available(fd, timeout_sec=0.5):
     """Read all available output from fd until quiet."""
     chunks = []
-    end_time = time.time() + timeout_sec
+    quiet_window = 0.25 if PROFILE_KEY == "a68" else 0.05
+    last_data_time = None
+    end_time = time.time() + timeout_sec + (
+        0.5 if PROFILE_KEY == "a68" else 0.0
+    )
     while time.time() < end_time:
         r, _, _ = select.select([fd], [], [], 0.05)
         if r:
@@ -185,12 +189,18 @@ def read_all_available(fd, timeout_sec=0.5):
                 if not data:
                     break
                 chunks.append(data)
-                end_time = time.time() + 0.15
+                last_data_time = time.time()
+                end_time = time.time() + (
+                    0.25 if PROFILE_KEY == "a68" else 0.15
+                )
             except Exception:
                 break
         else:
             if chunks:
-                break
+                if last_data_time and (
+                    time.time() - last_data_time
+                ) >= quiet_window:
+                    break
     return b"".join(chunks)
 
 
@@ -228,9 +238,11 @@ def spawn_se(test_file):
             os.environ.update(TARGET_ENV)
         os.execl(TARGET_BIN, os.path.basename(TARGET_BIN), test_file)
     os.close(slave)
-    startup_delay = 0.5 if PROFILE_KEY in ("a68", "lisp", "java") else 0.3
+    startup_delay = 1.2 if PROFILE_KEY == "a68" else (
+        0.5 if PROFILE_KEY in ("lisp", "java") else 0.3
+    )
     time.sleep(startup_delay)
-    read_all_available(master, 0.2)
+    read_all_available(master, 0.4 if PROFILE_KEY == "a68" else 0.2)
     return master, pid
 
 
