@@ -217,7 +217,7 @@ func modalConfirm(title, desc, question string) uint8 {
 		case 'n', 'N':
 			halConsoleSetCursorVis(1)
 			return modalResNo
-		case keyEsc, keyCtrlU:
+		case keyEsc:
 			halConsoleSetCursorVis(1)
 			return modalResCancel
 		case keyLeft:
@@ -283,7 +283,7 @@ func modalConfirm50x7(title, msg1, msg2 string) uint8 {
 		case 'n', 'N':
 			halConsoleSetCursorVis(1)
 			return modalResNo
-		case keyEsc, keyCtrlU:
+		case keyEsc:
 			halConsoleSetCursorVis(1)
 			return modalResCancel
 		case keyLeft:
@@ -375,7 +375,7 @@ func modalPromptInput50x7(
 			*bufStr = string(buf)
 			return modalResYes
 		}
-		if k == keyEsc || k == keyCtrlU {
+		if k == keyEsc {
 			halConsoleSetCursorVis(0)
 			return modalResCancel
 		}
@@ -419,7 +419,7 @@ func modalConfirmOverwrite(filename string) uint8 {
 	return modalConfirm50x7(
 		"Overwrite File",
 		" File already exists. Overwrite?",
-		"Existing contents will be replaced.",
+		"Existing file contents will be lost",
 	)
 }
 
@@ -454,7 +454,7 @@ func modalPromptTextInBox(
 		case keyEnter:
 			halConsoleSetCursorVis(0)
 			return string(buf)
-		case keyEsc, keyCtrlU:
+		case keyEsc:
 			halConsoleSetCursorVis(0)
 			return ""
 		case keyBs:
@@ -539,7 +539,7 @@ func modalGotoLine() bool {
 			}
 			break
 		}
-		if k == keyEsc || k == keyCtrlU {
+		if k == keyEsc {
 			halConsoleSetCursorVis(0)
 			if getIsSplashScreen() == 0 {
 				halConsoleSetCursorVis(1)

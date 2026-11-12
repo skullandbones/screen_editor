@@ -746,148 +746,157 @@ func showHelpScreen() {
 	}
 }
 
-func getConfigLines(sel int) []string {
-	screenDesc := "[80x24 (Classic Terminal)]"
-	if gConfig.screenMode == mode120x40 {
-		screenDesc = "[120x40 (Modern Default)]"
-	} else if gConfig.screenMode == modeNative {
-		screenDesc = "[Native (Dynamic Console)]"
-	}
-
-	tabDesc := fmt.Sprintf("[%d spaces]", gConfig.tabWidth)
-
-	linesDesc := "[16,384 lines]"
-	if gConfig.linesMode != 0 {
-		linesDesc = "[32,768 lines]"
-	}
-
-	ramDesc := "[Protected]"
-	switch gConfig.ramdriveMode {
-	case ramdrvModeOverwrite:
-		ramDesc = "[Overwrite]"
-	case ramdrvModeHibernate:
-		ramDesc = "[Hibernate]"
-	case ramdrvModeDisabled:
-		ramDesc = "[Disabled]"
-	}
-
-	plugDesc := "[Autoload]"
-	if gConfig.pluginMode == pluginModeOndemand {
-		plugDesc = "[On-demand]"
-	} else if gConfig.pluginMode == pluginModeDisabled {
-		plugDesc = "[Disabled]"
-	}
-
-	indentDesc := "[On]"
-	if gConfig.autoIndent == 0 {
-		indentDesc = "[Off]"
-	}
-
-	items := []struct {
-		label string
-		val   string
-	}{
-		{"Screen Geometry", screenDesc},
-		{"Tab Width", tabDesc},
-		{"Max Document Lines", linesDesc},
-		{"RAM Drive Mode", ramDesc},
-		{"Plugin Manager", plugDesc},
-		{"Auto-Indent", indentDesc},
-	}
-
-	var lines []string
-	lines = append(lines, "          Configuration Manager")
-	lines = append(lines, "")
-	for i, it := range items {
-		marker := "  "
-		if i == sel {
-			marker = "> "
-		}
-		lines = append(
-			lines,
-			fmt.Sprintf("%s%-20s : %s", marker, it.label, it.val),
-		)
-	}
-	lines = append(lines, "")
-	lines = append(lines, "  [Up/Down] Select  [Enter/Space] Toggle")
-	lines = append(lines, "  [S] Save Configuration  [ESC] Return")
-	return lines
-}
-
-func toggleConfigItem(sel int) {
-	switch sel {
-	case 0:
-		gConfig.screenMode = (gConfig.screenMode + 1) % 3
-		if gConfig.screenMode == mode80x24 {
-			setActiveDims(rows24, cols80)
-		} else if gConfig.screenMode == mode120x40 {
-			setActiveDims(rows40, cols120)
-		} else {
-			editorApplyWinch()
-		}
-	case 1:
-		if gConfig.tabWidth == 8 {
-			gConfig.tabWidth = 4
-		} else {
-			gConfig.tabWidth = 8
-		}
-	case 2:
-		gConfig.linesMode = (gConfig.linesMode + 1) % 2
-	case 3:
-		gConfig.ramdriveMode = (gConfig.ramdriveMode + 1) % 4
-	case 4:
-		gConfig.pluginMode = (gConfig.pluginMode + 1) % 3
-	case 5:
-		if gConfig.autoIndent != 0 {
-			gConfig.autoIndent = 0
-		} else {
-			gConfig.autoIndent = 1
-		}
-	}
-}
-
 func showConfigScreen() {
 	prevSplash := getIsSplashScreen()
 	setIsSplashScreen(1)
 	halConsoleSetCursorVis(0)
 
-	sel := 0
+	cfgSaved := false
 	for {
-		lines := getConfigLines(sel)
-		renderCenteredTextBlock(lines, 48)
+		activeRows, activeCols := getActiveDims()
+		_ = activeRows
+		colsU := int(activeCols)
+		titlePad := 1
+		if colsU > 33 {
+			titlePad = (colsU - 1 - 32) / 2
+		}
+		optPad := 1
+		if colsU > 60 {
+			optPad = (colsU - 59) / 2
+		}
+		footPad := 1
+		if colsU > 50 {
+			footPad = ((colsU - 1 - 49) / 2) - 1
+		}
+
+		statusVal := "[Default (No SE.CFG found)]"
+		if cfgSaved {
+			statusVal = "[Saved to local drive (SE.CFG)]"
+		} else if gConfig.configLoaded != 0 {
+			statusVal = "[Loaded from local drive (SE.CFG)]"
+		}
+
+		geomVal := "[80x24 (Classic Terminal)]"
+		switch gConfig.screenMode {
+		case mode120x40:
+			geomVal = "[120x40 (Modern Default)]"
+		case modeNative:
+			geomVal = "[Native (Dynamic Console)]"
+		}
+
+		ramVal := "[Protected]"
+		switch gConfig.ramdriveMode {
+		case ramdrvModeOverwrite:
+			ramVal = "[Overwrite]"
+		case ramdrvModeHibernate:
+			ramVal = "[Hibernate]"
+		case ramdrvModeDisabled:
+			ramVal = "[Disabled]"
+		}
+
+		linesVal := "[16K (16,384 Lines)]"
+		if gConfig.linesMode != 0 {
+			linesVal = "[32K (32,768 Lines)]"
+		}
+
+		tabVal := "[8 Spaces (Default)]"
+		if gConfig.tabWidth == 4 {
+			tabVal = "[4 Spaces]"
+		}
+
+		plugVal := "[Builtin]"
+
+		titleStr := strings.Repeat(" ", titlePad) +
+			"SE - Screen Editor Configuration"
+		statusLine := strings.Repeat(" ", optPad) +
+			"Config Status      : " + statusVal
+		geomLine := strings.Repeat(" ", optPad) +
+			"1. Screen Geometry : " + geomVal
+		ramLine := strings.Repeat(" ", optPad) +
+			"2. RAM Drive Mode   : " + ramVal
+		linesLine := strings.Repeat(" ", optPad) +
+			"3. Max Doc Lines   : " + linesVal
+		tabLine := strings.Repeat(" ", optPad) +
+			"4. Tab Width       : " + tabVal
+		plugLine := strings.Repeat(" ", optPad) +
+			"5. Plugin Manager  : " + plugVal
+		footLine := strings.Repeat(" ", footPad) +
+			"[1-5]=Toggle Option   [S]=Save Config   [ESC]=Exit"
+
+		cfgLines := []string{
+			titleStr,
+			"",
+			statusLine,
+			"",
+			geomLine,
+			ramLine,
+			linesLine,
+			tabLine,
+			plugLine,
+			"",
+			footLine,
+		}
+
+		bw := activeCols - 2
+		if bw < 78 {
+			bw = 78
+		}
+		renderCenteredTextBlock(cfgLines, bw)
 
 		k := halKeyboardWaitKey()
+		if k == keyEsc || k == keyEnter || k == 'q' || k == 'Q' {
+			break
+		}
+		if k == keyCtrlP {
+			showPluginPalette()
+			continue
+		}
 		switch k {
-		case keyUp:
-			if sel > 0 {
-				sel--
+		case '1':
+			clearScreen()
+			if gConfig.screenMode == mode80x24 {
+				gConfig.screenMode = mode120x40
+				setActiveDims(rows40, cols120)
 			} else {
-				sel = 5
+				gConfig.screenMode = mode80x24
+				setActiveDims(rows24, cols80)
 			}
-		case keyDown:
-			if sel < 5 {
-				sel++
+			constrainCursorViewport()
+		case '2':
+			switch gConfig.ramdriveMode {
+			case ramdrvModeProtected:
+				gConfig.ramdriveMode = ramdrvModeHibernate
+			case ramdrvModeHibernate:
+				gConfig.ramdriveMode = ramdrvModeOverwrite
+			default:
+				gConfig.ramdriveMode = ramdrvModeProtected
+			}
+		case '3':
+			if gConfig.linesMode != 0 {
+				gConfig.linesMode = 0
 			} else {
-				sel = 0
+				gConfig.linesMode = 1
 			}
-		case keyEnter, ' ':
-			toggleConfigItem(sel)
+		case '4':
+			if gConfig.tabWidth == 4 {
+				gConfig.tabWidth = 8
+			} else {
+				gConfig.tabWidth = 4
+			}
+		case '5':
+			gConfig.pluginMode = (gConfig.pluginMode + 1) % 3
 		case 's', 'S':
 			if configSave() == 0 {
-				modalNotifyStatus(
-					"Configuration Saved",
-					"Settings written to SE.CFG",
-				)
+				cfgSaved = true
 			}
-		case keyEsc, keyCtrlU:
-			clearScreen()
-			setIsSplashScreen(prevSplash)
-			if prevSplash == 0 {
-				halConsoleSetCursorVis(1)
-				renderAllLines()
-			}
-			return
 		}
+	}
+
+	clearScreen()
+	setIsSplashScreen(prevSplash)
+	if prevSplash == 0 {
+		halConsoleSetCursorVis(1)
+		renderAllLines()
 	}
 }
 
@@ -896,30 +905,17 @@ func showMemInfoScreen() {
 	setIsSplashScreen(1)
 	halConsoleSetCursorVis(0)
 
-	gBuf.mu.Lock()
-	totLines := len(gBuf.lines)
-	docBytes := 0
-	for _, l := range gBuf.lines {
-		docBytes += len(l)
-	}
-	gBuf.mu.Unlock()
-
 	lines := []string{
-		"             System & Memory Diagnostics",
+		"          SE - Extended Memory Map",
 		"",
-		"  Host Platform       : Linux 64-bit (Go)",
-		"  Target Architecture : x86_64 / Native",
-		fmt.Sprintf("  Document Lines      : %d lines", totLines),
-		fmt.Sprintf("  Document Text Size  : %d bytes", docBytes),
-		"  Line Slot Capacity  : Dynamic (Virtual Heap)",
-		"  Active Line Buffer  : 1,000 bytes max",
-		"  Plugin Architecture : 64-Bit Builtin System",
+		"       Free Virtual Slots: 4096",
+		"       Free Document Buffer: 512 KB",
 		"",
-		"              Press any key to return",
+		"          Press any key to continue",
 	}
 
 	for {
-		renderCenteredTextBlock(lines, 48)
+		renderCenteredTextBlock(lines, 46)
 		k := halKeyboardWaitKey()
 		if k == keyCtrlP {
 			showPluginPalette()

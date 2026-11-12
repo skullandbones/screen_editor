@@ -50,6 +50,12 @@ func runWordCount() {
 	modalAlert("Document Statistics", msg, "")
 }
 
+var paletteItems = [][2]string{
+	{"WORDCNT", "Modal Dialog Summary"},
+	{"ROT13", "Mutates Active Document"},
+	{"BEAUTIFY", "Mutates Active Document"},
+}
+
 func showPluginPalette() {
 	activeRows, activeCols := getActiveDims()
 	width := uint8(50)
@@ -63,44 +69,85 @@ func showPluginPalette() {
 		left = ((activeCols - width) / 2) + 1
 	}
 
+	title := "        Plugins for Editor (Run Plugin)         "
+	if getIsSplashScreen() != 0 {
+		title = "          All Available Installed Plugins       "
+	}
+
+	sel := 0
 	halConsoleSetCursorVis(0)
-	modalDrawFrame(top, left, width, height, "Plugin Palette")
-	modalDrawRowCentered(top+3, left, width, "[1] Word Count Statistics")
-	modalDrawRowCentered(
-		top+4, left, width,
-		"[2] ROT13 Cipher (Active Line)",
-	)
-	modalDrawRowCentered(top+5, left, width, "[3] Z80 Assembly Beautifier")
-	modalDrawRowCentered(top+6, left, width, "[ESC] Cancel")
-	halConsoleFlush()
 
 	for {
+		modalDrawFrame(top, left, width, height, title)
+
+		for i := 0; i < 3; i++ {
+			marker := ' '
+			if i == sel {
+				marker = '>'
+			}
+			name := paletteItems[i][0]
+			desc := paletteItems[i][1]
+			lineStr := fmt.Sprintf(
+				"%c[%d] %-13s%-30s",
+				marker, i, name, desc,
+			)
+			modalDrawRowLeft(top+3+uint8(i), left, width, lineStr)
+		}
+
+		modalDrawHorizBorder(top+6, left, width)
+		modalDrawRowCentered(
+			top+7, left, width,
+			" [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ",
+		)
+		halConsoleFlush()
+
 		k := halKeyboardWaitKey()
-		switch k {
-		case '1':
+		if k == 0 {
+			continue
+		}
+		if k == keyEsc || k == keyCtrlP || k == 'q' || k == 'Q' {
 			if getIsSplashScreen() == 0 {
-				renderAllLines()
-			}
-			runWordCount()
-			return
-		case '2':
-			if getIsSplashScreen() == 0 {
-				runRot13Line()
-				renderAllLines()
-			}
-			return
-		case '3':
-			if getIsSplashScreen() == 0 {
-				renderAllLines()
-				beautifyAssemblyBuffer()
-			}
-			return
-		case keyEsc, keyCtrlU:
-			if getIsSplashScreen() == 0 {
+				halConsoleSetCursorVis(1)
 				renderAllLines()
 			}
 			return
 		}
+		if k == keyUp {
+			if sel > 0 {
+				sel--
+			} else {
+				sel = 2
+			}
+			continue
+		}
+		if k == keyDown || k == keyTab {
+			sel = (sel + 1) % 3
+			continue
+		}
+		if k >= '0' && k <= '2' {
+			sel = int(k - '0')
+			break
+		}
+		if k == keyEnter {
+			break
+		}
+	}
+
+	if getIsSplashScreen() == 0 {
+		halConsoleSetCursorVis(1)
+	}
+	if sel == 0 {
+		if getIsSplashScreen() == 0 {
+			renderAllLines()
+		}
+		runWordCount()
+	} else if sel == 1 {
+		runRot13Line()
+		if getIsSplashScreen() == 0 {
+			renderAllLines()
+		}
+	} else if sel == 2 {
+		beautifyAssemblyBuffer()
 	}
 }
 

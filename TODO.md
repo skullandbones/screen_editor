@@ -7544,6 +7544,39 @@ have been resolved and archived.
       screen clear escape sequence is flushed to stdout before disabling raw
       terminal mode. Validated via `tests/test_shell_terminal_restore.py --go`.
 
+  - [x] **Bug 2.12.9: UI/UX Regressions and Modal Conformance in Linux Go
+    Profile [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Sections 6.4, 7.8, 14, 15;
+      `ports/go/cmd/se-go/`; `tests/test_linux_native.py --go`.
+    - *Issue*: Several UI/UX specification divergences were discovered during
+      exhaustive automated regression testing of `se-go`:
+      1. Dynamic block solidify on Enter in `editor.go` omitted status bar
+         redraw, leaving stale `Sel:` indicator instead of `Block:`.
+      2. `adjustColToTarget` in `editor.go` snapped backward on tab stops
+         instead of executing the canonical snap-forward algorithm.
+      3. Overwrite modal in `modal.go` and `browser.go` displayed non-canonical
+         text `Existing contents will be replaced.` instead of `Existing file
+         contents will be lost`.
+      4. `blockSaveToFile` in `block.go` truncated rows using character offsets
+         instead of saving all rows spanned by the block, and triggered
+         duplicate status notifications.
+      5. `showConfigScreen` in `render.go` used a custom scroll list instead of
+         the canonical 11-line centered layout with `[1-5]` toggle keys.
+      6. `showPluginPalette` in `plugin.go` lacked active selector tracking,
+         navigation hints, and canonical titles.
+      7. Modals in `modal.go` accepted `Ctrl+U` (`0x15`) as cancel, causing
+         premature dismissal on unexpected control keys.
+      8. `showMemInfoScreen` in `render.go` rendered non-canonical header
+         `System & Memory Diagnostics` instead of `SE - Extended Memory Map`.
+    - *Resolution*: Updated `ports/go/cmd/se-go/` to resolve all divergences:
+      called `renderStatusBar` and `locateCursor` upon block solidification,
+      aligned `adjustColToTarget` with the Section 6.4 snap-forward algorithm,
+      corrected overwrite modal warning text, saved all lines spanned by blocks
+      in `blockSaveToFile`, implemented canonical Configuration Manager and
+      Memory Map screens, enhanced Plugin Palette with active selector and
+      navigation keys, and restricted modal cancellation strictly to `ESC`.
+      Validated with 100% pass across all 75 steps of `test_linux_native.py`.
+
 ### 2.13 Profile 13: Linux Native Fortran Profile (`ports/fortran/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).

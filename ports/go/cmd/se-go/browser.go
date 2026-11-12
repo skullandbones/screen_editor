@@ -382,7 +382,7 @@ func browserLinuxRename(
 			if modalConfirm50x7(
 				"Overwrite File",
 				" File already exists. Overwrite?",
-				"Existing contents will be replaced.",
+				"Existing file contents will be lost",
 			) != modalResYes {
 				return
 			}
@@ -451,7 +451,7 @@ func browserLinuxCopy(
 		if modalConfirm50x7(
 			"Overwrite File",
 			" File already exists. Overwrite?",
-			"Existing contents will be replaced.",
+			"Existing file contents will be lost",
 		) != modalResYes {
 			return
 		}

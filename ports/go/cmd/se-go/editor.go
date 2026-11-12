@@ -160,21 +160,19 @@ func adjustColToTarget() {
 	gBuf.mu.Lock()
 	tgt := gBuf.targetVisCol
 	lineLen := len(gBuf.activeLineBuf)
-	vis := 0
-	col := 0
-	for i := 0; i < lineLen; i++ {
-		step := 1
-		if gBuf.activeLineBuf[i] == '\t' {
-			step = tabW - (vis % tabW)
+	visAcc := 0
+	charIdx := 0
+	for charIdx < lineLen && visAcc < tgt {
+		if gBuf.activeLineBuf[charIdx] == '\t' {
+			spaces := tabW - (visAcc % tabW)
+			visAcc += spaces
+			charIdx++
+		} else {
+			visAcc++
+			charIdx++
 		}
-		if vis+step > tgt {
-			col = i
-			break
-		}
-		vis += step
-		col = i + 1
 	}
-	gBuf.curCol = col
+	gBuf.curCol = charIdx
 	gBuf.mu.Unlock()
 }
 
@@ -529,7 +527,12 @@ func insertChar(c byte) {
 func doEnterSplit() {
 	if getBlockMode() == blockModeSelecting {
 		solidifyBlock()
+		renderStatusBar()
+		locateCursor()
 		return
+	}
+	if getBlockMode() == blockModeSolidified {
+		cancelBlock()
 	}
 
 	cr, cc := getCurPos()
@@ -607,6 +610,9 @@ func doBackspace() {
 	if getBlockMode() == blockModeSelecting {
 		cancelBlock()
 		return
+	}
+	if getBlockMode() == blockModeSolidified {
+		cancelBlock()
 	}
 
 	cr, cc := getCurPos()
