@@ -41,17 +41,16 @@ static uint16_t s_host_cur_col = 0;
 static uint8_t s_host_doc_modified = 0;
 
 static void run_rot13_line() {
-    auto& b = get_buffer();
-    for (char& ch : b.active_line_buf) {
+    for (uint16_t i = 0; i < s_host_active_line_len; ++i) {
+        char ch = s_host_active_line_buf[i];
         if (ch >= 'a' && ch <= 'z') {
-            ch = static_cast<char>('a' + ((ch - 'a' + 13) % 26));
+            s_host_active_line_buf[i] =
+                static_cast<char>('a' + ((ch - 'a' + 13) % 26));
         } else if (ch >= 'A' && ch <= 'Z') {
-            ch = static_cast<char>('A' + ((ch - 'A' + 13) % 26));
+            s_host_active_line_buf[i] =
+                static_cast<char>('A' + ((ch - 'A' + 13) % 26));
         }
     }
-    b.active_line_dirty = 1;
-    b.file_modified = 1;
-    pack_line(b.cur_row);
 }
 
 static void run_wordcount() {

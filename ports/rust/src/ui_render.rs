@@ -185,12 +185,7 @@ pub fn render_line(doc_row: usize) {
                     hal_console_set_attr(ATTR_NORMAL);
                     in_inv = false;
                 }
-                let out_ch = if (0x20..=0x7E).contains(&ch) {
-                    ch
-                } else {
-                    b'.'
-                };
-                hal_console_putc(out_ch);
+                hal_console_putc(ch);
                 printed += 1;
             }
             vis_col += 1;

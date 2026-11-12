@@ -519,19 +519,19 @@ fn get_host_api() -> &'static SeHostApi {
 
 /* Built-in Plugin Execution Stubs */
 fn run_rot13_line() {
-    let mut b = buf_state().lock().unwrap();
-    for ch in &mut b.active_line_buf {
-        if *ch >= b'a' && *ch <= b'z' {
-            *ch = b'a' + ((*ch - b'a' + 13) % 26);
-        } else if *ch >= b'A' && *ch <= b'Z' {
-            *ch = b'A' + ((*ch - b'A' + 13) % 26);
+    unsafe {
+        let len = (G_ACTIVE_LINE_LEN as usize).min(1023);
+        for i in 0..len {
+            let ch = G_ACTIVE_LINE_BUF[i] as u8;
+            if ch >= b'a' && ch <= b'z' {
+                G_ACTIVE_LINE_BUF[i] =
+                    (b'a' + (ch - b'a' + 13) % 26) as c_char;
+            } else if ch >= b'A' && ch <= b'Z' {
+                G_ACTIVE_LINE_BUF[i] =
+                    (b'A' + (ch - b'A' + 13) % 26) as c_char;
+            }
         }
     }
-    b.active_line_dirty = 1;
-    b.file_modified = 1;
-    let cr = b.cur_row;
-    drop(b);
-    pack_line(cr);
 }
 
 fn run_wordcount() {
