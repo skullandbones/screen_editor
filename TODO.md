@@ -8808,7 +8808,8 @@ assembly modifications.
   - `worker-ada` (`agy9`): Implement Ada dynamic plugin manager in
     `ports/ada/src/se_plugin.adb` using `Interfaces.C` and `Convention => C`.
   - `worker-for` (`agy15`): Implement Fortran dynamic plugin manager in
-    `ports/fortran/src/se_plugin.f90` using `iso_c_binding` (`bind(C)`).
+    `ports/fortran/src/se_plugin_mgr.f90` using `iso_c_binding` (`bind(C)`).
+    [Completed - passes all dynamic plugin lifecycle tests]
   - `worker-lisp` (`agy13`): Implement Common Lisp dynamic plugin manager in
     `ports/lisp/src/plugin.lisp` using SBCL `sb-alien`.
 
@@ -8847,7 +8848,7 @@ assembly modifications.
   - Free Pascal `dynlibs` dynamic loader and `cdecl` procedural vectors.
 - [ ] **Profile 10: Linux Native Ada (`se-ada`)**
   - GNAT Ada `Interfaces.C` dynamic loader and `Convention => C` dispatch.
-- [ ] **Profile 13: Linux Native Fortran (`se-for`)**
+- [x] **Profile 13: Linux Native Fortran (`se-for`)**
   - GNU Fortran `iso_c_binding` dynamic loader and `bind(C)` dispatch.
 - [ ] **Profile 15: Common Lisp (`se-lisp`)**
   - SBCL `sb-alien` dynamic loader and alien callable host dispatch.

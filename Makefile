@@ -402,7 +402,7 @@ $(TARGET_FORTRAN): $(FORTRAN_SRCS)
 		ports/fortran/build/se_plugin_mgr.o \
 		ports/fortran/build/se_editor.o \
 		ports/fortran/build/se_for.o \
-		-o $(TARGET_FORTRAN)
+		-ldl -o $(TARGET_FORTRAN)
 
 $(TARGET_CPP): $(CPP_SRCS) $(CPP_HEADERS)
 	@echo "==> Compiling $(TARGET_CPP) with $(CXX)..."
