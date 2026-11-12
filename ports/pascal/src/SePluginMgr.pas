@@ -444,12 +444,15 @@ end;
 
 function HostApiSaveFileDialog(dest: PChar; max_len: SizeUInt): LongInt; cdecl;
 var
-  fn: string;
+  fn, prefill: string;
   len: Cardinal;
 begin
   if (dest = nil) or (max_len = 0) then
     Exit(0);
-  fn := UiBrowserSaveDialog;
+  prefill := '';
+  if dest^ <> #0 then
+    prefill := StrPas(dest);
+  fn := UiBrowserSaveDialogPrefill(prefill);
   if fn = '' then
     Exit(0);
   len := Length(fn);
@@ -780,18 +783,23 @@ begin
         val := Trim(Copy(p, 7, Length(p) - 6));
         if val <> '' then
         begin
-          base := val;
-          if Pos('.', base) > 0 then
-            base := Copy(base, 1, Pos('.', base) - 1);
-          base := LowerCase(base);
-          probePath := 'plugins/' + base + '.so';
-          if FileExists(probePath) then
-            PluginLoadSoIntoSlot(slot, probePath)
+          if FileExists(val) then
+            PluginLoadSoIntoSlot(slot, val)
           else
           begin
-            probePath := './' + base + '.so';
+            base := val;
+            if Pos('.', base) > 0 then
+              base := Copy(base, 1, Pos('.', base) - 1);
+            base := LowerCase(base);
+            probePath := 'plugins/' + base + '.so';
             if FileExists(probePath) then
-              PluginLoadSoIntoSlot(slot, probePath);
+              PluginLoadSoIntoSlot(slot, probePath)
+            else
+            begin
+              probePath := './' + base + '.so';
+              if FileExists(probePath) then
+                PluginLoadSoIntoSlot(slot, probePath);
+            end;
           end;
         end;
       end;
@@ -944,9 +952,11 @@ begin
     ModalDrawRowCentered(top + 4 + numItems, left, width,
                          ' [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ');
 
-    k := HalKeyboardGetKey;
-    if k = 0 then
-      Continue;
+    repeat
+      k := HalKeyboardGetKey;
+      if k = 0 then
+        Sleep(10);
+    until k <> 0;
 
     if (k = KEY_ESC) or (k = KEY_CTRL_P) or (k = Ord('q')) or
        (k = Ord('Q')) then
@@ -976,17 +986,27 @@ begin
 
     if (k = KEY_ENTER) or (k = 10) then
     begin
+      while HalConsoleCheckKey <> 0 do
+      begin
+        k := HalKeyboardGetKey;
+        if (k <> 13) and (k <> 10) and (k <> KEY_ENTER) and (k > 0) then
+          Break;
+      end;
       slotIdx := activeIndices[selected];
       SetIsSplashScreen(prevSplash);
       res := PluginExecSlot(slotIdx, 0);
       if (res = KEY_CTRL_Q) or (res = 17) then
       begin
         if ModalConfirmSaveChanges <> MODAL_RES_CANCEL then
+        begin
           SetExitFlag(1);
+          Exit;
+        end;
       end;
       if prevSplash = 0 then
       begin
         HalConsoleSetCursorVis(1);
+        ClearScreen;
         RenderAllLines;
       end;
       Exit;
@@ -1072,9 +1092,11 @@ begin
     ModalDrawRowCentered(top + 13, left, width,
       '[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit');
 
-    k := HalKeyboardGetKey;
-    if k = 0 then
-      Continue;
+    repeat
+      k := HalKeyboardGetKey;
+      if k = 0 then
+        Sleep(10);
+    until k <> 0;
 
     if (k = KEY_ESC) or (k = Ord('q')) or (k = Ord('Q')) then
       Break;

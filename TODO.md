@@ -6783,7 +6783,7 @@ have been resolved and archived.
   ANSI VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-pas` (produces `se-pas`, verified via
   `make test-pascal` and `python3 tests/test_linux_native.py --pascal`).
-- **Status**: Complete / 0 Open (Bugs 2.9.1–2.9.11 Resolved).
+- **Status**: Complete / 0 Open (Bugs 2.9.1–2.9.12 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.9.1: Find Text Modal Layout, Missing Case Toggle & Block Fill**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1534-1565`),
@@ -6968,6 +6968,31 @@ have been resolved and archived.
       `tests/test_linux_native.py --pascal` (59/59 tests passed),
       `tests/test_ui_ux_compliance.py` (all tests passed), and
       `tests/test_shell_terminal_restore.py --pascal` (7/7 steps passed).
+
+  - [x] **Bug 2.9.12: Plugin Palette Busy Loop, Autoload Path Probe,
+    Save Dialog Prefill, and Trailing Enter Draining [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 10, 14;
+      `plugins/PLUGIN_ABI.md` Section 2.1;
+      `ports/pascal/src/SePluginMgr.pas`, `ports/pascal/src/SeUiBrowser.pas`.
+    - *Issue*: In `se-pas` (Profile 9):
+      1. `ShowPluginPalette` and `PluginManagerUi` continuously redrew the modal
+         frame on every 50ms tick when no key was pressed (`if k = 0 then`),
+         flooding PTY output buffers and causing test harness drain loops to
+         hang indefinitely.
+      2. `PluginAutoloadMgr` stripped paths before probing, failing to load
+         shared libraries specified with paths (`plugins/markdown.so`).
+      3. `HostApiSaveFileDialog` failed to pass the caller's prefill buffer
+         (`README.TXT`) into `UiBrowserSaveDialog`.
+      4. Trailing enter keystrokes (`\r`) were not drained on plugin selection.
+    - *Resolution*:
+      1. Replaced busy-redraw loops with sleeping key waits in `SePluginMgr`.
+      2. Tested direct path existence before fallback stem guessing in
+         `PluginAutoloadMgr`.
+      3. Implemented `UiBrowserSaveDialogPrefill` in `SeUiBrowser.pas` and
+         passed caller prefill in `HostApiSaveFileDialog`.
+      4. Drained pending enter keystrokes prior to plugin execution.
+      5. Validated 100% pass across all 11 stages in
+         `tests/test_linux_markdown_plugin.py --pascal`.
 
 ### 2.10 Profile 10: Linux Native Ada Profile (`ports/ada/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi

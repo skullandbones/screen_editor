@@ -9,9 +9,11 @@ uses
 
 var
   GBrowserTargetLine: Cardinal = 0;
+  GBrowserPrefill: string = '';
 
 function UiBrowserOpenDialog: string;
 function UiBrowserSaveDialog: string;
+function UiBrowserSaveDialogPrefill(const APrefill: string): string;
 function UiBrowserInsertDialog: string;
 function UiBrowserSaveBlockDialog: string;
 
@@ -268,7 +270,16 @@ begin
 
   if mode = BROWSER_MODE_SAVE then
   begin
-    if GCurrentFilename <> '' then
+    if GBrowserPrefill <> '' then
+    begin
+      fname := GBrowserPrefill;
+      GBrowserPrefill := '';
+      SetLength(inputBuf, Length(fname));
+      if Length(fname) > 0 then
+        Move(fname[1], inputBuf[0], Length(fname));
+      inputPos := Length(inputBuf);
+    end
+    else if GCurrentFilename <> '' then
     begin
       fname := ExtractFileName(GCurrentFilename);
       SetLength(inputBuf, Length(fname));
@@ -905,6 +916,12 @@ end;
 
 function UiBrowserSaveDialog: string;
 begin
+  Result := UiBrowserWorkspace(BROWSER_MODE_SAVE);
+end;
+
+function UiBrowserSaveDialogPrefill(const APrefill: string): string;
+begin
+  GBrowserPrefill := APrefill;
   Result := UiBrowserWorkspace(BROWSER_MODE_SAVE);
 end;
 
