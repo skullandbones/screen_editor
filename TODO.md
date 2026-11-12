@@ -7002,7 +7002,7 @@ have been resolved and archived.
   VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-ada` (produces `se-ada`, verified via
   `make test-ada` and `python3 tests/test_linux_native.py --ada`).
-- **Status**: Complete / 0 Open (Bugs 2.10.1–2.10.7 Resolved).
+- **Status**: Complete / 0 Open (Bugs 2.10.1–2.10.8 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.10.1: Missing --ada Flag in 75-Step Headless Harness [FIXED]**:
     - *Reference*: `tests/test_editor_headless.py`.
@@ -7137,6 +7137,32 @@ have been resolved and archived.
       `tests/test_browser_file_management.py --ada` (12/12 steps passed),
       `tests/test_shell_terminal_restore.py --ada` (7/7 steps passed), and
       `tests/test_ui_ux_compliance.py` (10/10 steps passed).
+
+  - [x] **Bug 2.10.8: Plugin Palette Busy Loop, Autoload Path, and Save Prefill
+    [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7, 8; `plugins/PLUGIN_ABI.md`;
+      `ports/ada/src/se_plugin_mgr.adb`; `ports/ada/src/se_ui_browser.ads`;
+      `ports/ada/src/se_ui_browser.adb`.
+    - *Issue*: In `se_plugin_mgr.adb`, `Show_Plugin_Palette` and
+      `Plugin_Manager_Ui` polled for keystrokes in a tight loop when `K = 0`
+      without sleeping, redrawing modal frames repeatedly and flooding the PTY.
+      Trailing enter (`\r`) keystrokes from plugin selection leaked into the
+      plugin reader mode, advancing the initial document line. In addition,
+      `Host_Get_Key` returned unmapped internal keycodes for extended keys
+      rather than C ABI keycodes, `Host_Save_File_Dialog` discarded caller
+      filename prefill (`README.TXT`), and `Plugin_Autoload_Mgr` did not test
+      whether config paths (e.g. `plugins/markdown.so`) existed directly on
+      disk before attempting extension stripping.
+    - *Resolution*: Implemented `delay 0.01` polling wait in
+      `Show_Plugin_Palette` and `Plugin_Manager_Ui`, drained trailing enter
+      keystrokes prior to executing plugins, added `Prefill` parameter to
+      `Ui_Browser_Save_Dialog`, updated `Host_Get_Key` to map extended keys
+      to C ABI keycodes, and checked direct file existence in
+      `Plugin_Autoload_Mgr`. Validated via
+      `tests/test_linux_markdown_plugin.py --ada`,
+      `tests/test_shell_terminal_restore.py --ada`, and
+      `tests/test_directory_navigation.py --ada`.
+
 
 ### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
