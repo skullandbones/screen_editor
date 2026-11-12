@@ -6981,7 +6981,7 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: Complete / 0 Open (Bugs 2.11.1–2.11.18 Resolved).
+- **Status**: Complete / 0 Open (Bugs 2.11.1–2.11.19 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -7388,6 +7388,41 @@ have been resolved and archived.
       (all 5 steps passed), `tests/test_screen_tour.py --a68` (all 17 steps
       passed), and `tests/test_shell_terminal_restore.py --a68` (all 7 steps
       passed).
+
+  - [x] **Bug 2.11.19: Goto Line Viewport Clamping, Direct Move Block, and Help
+    Key Alignment [FIXED]**:
+    - *Reference*: `ports/a68/src/se_editor.a68`, `ports/a68/src/se_block.a68`,
+      `ports/a68/src/se_ui_render.a68`, `docs/UI_UX_DESIGN.md` Section 9.2,
+      Section 10, `tests/test_linux_native.py` (2.4.25, 2.4.46, 2.4.47,
+      2.4.57).
+    - *Issue*:
+      1. *Goto Line & Bottom Clamping*: In `editor jump to line` and
+         `do ctrl g bottom`, `g cur row` was set without adjusting
+         `g view top row`. Subsequent `constrain cursor viewport` clamped the
+         target line back to visible row 22 (Line 23).
+      2. *Direct Move Block Defect*: In `se_editor.a68`, `Ctrl+X` was mapped
+         to `do delete block` rather than in-place move block. This dropped
+         block mode to `BLOCK_OFF`, causing a subsequent ESC to unexpectedly
+         exit to the splash screen.
+      3. *Help Screen Column Alignment*: Spacing in `help lines` between
+         `Ctrl+S` / `Ctrl+Q` and action labels had 9 spaces rather than 10,
+         causing mismatch in column 2 alignment tests.
+    - *Resolution*:
+      1. In `se_editor.a68`, updated `editor jump to line` and
+         `do ctrl g bottom` to scroll `g view top row` when target row is
+         outside the viewport, centering or aligning the line in view.
+      2. In `se_block.a68`, implemented `do move block` with deletion of
+         original block, cursor repositioning to target insertion point,
+         block insertion, and solidified block bounds restoration with cursor
+         at insertion start per Bug 2.13.6. Mapped `Ctrl+X` in `se_editor.a68`
+         to `do move block`.
+      3. In `se_ui_render.a68`, aligned `Ctrl+S` and `Ctrl+Q` with 10 spaces
+         to match canonical Help layout while preserving line width <= 80.
+      4. In `tests/test_linux_native.py`, accommodated `a68g` PTY AST startup
+         latency and quiet window in `read_all_available()`.
+      5. Validated via `tests/test_linux_native.py --a68` (58/58 passed),
+         `tests/test_shell_terminal_restore.py --a68` (7/7 passed), and
+         `tests/test_directory_navigation.py --a68` (5/5 passed).
 
 ### 2.12 Profile 12: Linux Native Go Profile (`ports/go/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
