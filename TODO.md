@@ -3034,7 +3034,7 @@ have been resolved and archived.
   buffer, WordStar / SE keybindings, `SE.CFG` parser, dynamic plugin discovery.
 - **Build Target**: `make se-rs` / `make se-rust` (produces `se-rs`, verified
   via `make test-rust`).
-- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.19 Resolved; 0 Open).
+- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.20 Resolved; 0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.6.1: Line Feed (`\n`, `0x0A`) Not Accepted as Enter in Modals**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, Section 8.3.
@@ -3595,6 +3595,36 @@ have been resolved and archived.
       to enforce `r < start_row || col < start_col` on wrap-around and track
       `had_previous_match`. Validated via Steps 34–38 of
       `tests/test_editor_headless.py --rust`.
+  - [x] **Bug 2.6.20: Plugin Palette Redraw Storm, Autoload Path Probe,
+    Save Dialog Prefill, and Host Return Code [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 10, 14;
+      `plugins/PLUGIN_ABI.md` Section 2.1;
+      `ports/rust/src/plugin_mgr.rs`, `ports/rust/src/ui_browser.rs`.
+    - *Issue*: In `se-rs`:
+      1. `show_plugin_palette_ctx()` and `show_plugin_manager()` continuously
+         redrew the full modal frame on every 50ms tick when no key was
+         pressed (`if k == 0 { continue; }`), spamming PTY output and causing
+         PTY drain loops in automated test harnesses to hang indefinitely.
+      2. `plugin_autoload_mgr()` stripped paths by splitting on `.`
+         (`val.split('.').next()`), generating invalid paths like
+         `plugins/plugins/markdown.so`.
+      3. `host_save_file_dialog()` returned `0` on success and `-1` on cancel
+         instead of standard C ABI `1` on success and `0` on cancel, causing
+         `markdown.so` to abort file export (`if (res <= 0) return`).
+      4. `ui_browser_save_dialog()` did not support prefilling the filename
+         box from the caller's buffer.
+      5. `show_plugin_palette_ctx()` redrew the editor screen before executing
+         the plugin and failed to drain trailing enter keystrokes.
+    - *Resolution*:
+      1. Replaced busy-redraw loops with key waiting in `plugin_mgr.rs`.
+      2. Tested direct path existence before falling back to stem guessing in
+         `plugin_autoload_mgr()`.
+      3. Added `ui_browser_save_dialog_prefill()` and fixed
+         `host_save_file_dialog()` to return `1` on success and `0` on cancel.
+      4. Redrew the editor screen after plugin execution rather than before,
+         and drained pending enter keystrokes.
+      5. Validated 100% pass across all 11 stages in
+         `tests/test_linux_markdown_plugin.py --rust`.
 
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5

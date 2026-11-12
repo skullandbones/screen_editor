@@ -455,18 +455,24 @@ unsafe extern "C" fn host_save_file_dialog(
     max_len: usize,
 ) -> c_int {
     if dest.is_null() || max_len == 0 {
-        return -1;
+        return 0;
     }
-    if let Some(fname) = ui_browser_save_dialog() {
+    let prefill = if *dest != 0 {
+        CStr::from_ptr(dest).to_str().ok()
+    } else {
+        None
+    };
+    if let Some(fname) = ui_browser_save_dialog_prefill(prefill) {
         let bytes = fname.as_bytes();
         let copy_len = bytes.len().min(max_len.saturating_sub(1));
         for i in 0..copy_len {
             *dest.add(i) = bytes[i] as c_char;
         }
         *dest.add(copy_len) = 0;
-        0
+        1
     } else {
-        -1
+        *dest = 0;
+        0
     }
 }
 
@@ -852,14 +858,18 @@ pub fn plugin_autoload_mgr() {
                         let slot = (slot_char - b'0') as usize;
                         let val = trimmed[6..].trim();
                         if !val.is_empty() {
-                            let base = val.split('.').next().unwrap_or(val);
-                            let lower = base.to_lowercase();
-                            let p1 = format!("plugins/{}.so", lower);
-                            let p2 = format!("./{}.so", lower);
-                            if Path::new(&p1).exists() {
-                                plugin_load_so_into_slot(slot, &p1);
-                            } else if Path::new(&p2).exists() {
-                                plugin_load_so_into_slot(slot, &p2);
+                            if Path::new(val).exists() {
+                                plugin_load_so_into_slot(slot, val);
+                            } else {
+                                let base = val.split('.').next().unwrap_or(val);
+                                let lower = base.to_lowercase();
+                                let p1 = format!("plugins/{}.so", lower);
+                                let p2 = format!("./{}.so", lower);
+                                if Path::new(&p1).exists() {
+                                    plugin_load_so_into_slot(slot, &p1);
+                                } else if Path::new(&p2).exists() {
+                                    plugin_load_so_into_slot(slot, &p2);
+                                }
                             }
                         }
                     }
@@ -1058,9 +1068,10 @@ pub fn show_plugin_palette_ctx(ctx: u8) {
         );
         hal_console_flush();
 
-        let k = hal_keyboard_get_key();
-        if k == 0 {
-            continue;
+        let mut k = hal_keyboard_get_key();
+        while k == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            k = hal_keyboard_get_key();
         }
         if k == KEY_ESC || k == KEY_CTRL_P || k == b'q' || k == b'Q' {
             if get_is_splash_screen() == 0 {
@@ -1085,16 +1096,23 @@ pub fn show_plugin_palette_ctx(ctx: u8) {
                     break;
                 }
             }
+            while hal_keyboard_check_key() != 0 {
+                let ch = hal_keyboard_get_key();
+                if ch != b'\r' && ch != b'\n' && ch != KEY_ENTER && ch > 0 {
+                    break;
+                }
+            }
             break;
         }
         if k == KEY_ENTER {
+            while hal_keyboard_check_key() != 0 {
+                let ch = hal_keyboard_get_key();
+                if ch != b'\r' && ch != b'\n' && ch != KEY_ENTER && ch > 0 {
+                    break;
+                }
+            }
             break;
         }
-    }
-
-    if get_is_splash_screen() == 0 {
-        hal_console_set_cursor_vis(1);
-        render_all_lines();
     }
 
     let slot_to_exec = active_indices[sel];
@@ -1102,7 +1120,14 @@ pub fn show_plugin_palette_ctx(ctx: u8) {
     if res == KEY_CTRL_Q as c_int || res == 17 {
         if modal_confirm_save_changes() != MODAL_RES_CANCEL {
             set_exit_flag(1);
+            return;
         }
+    }
+
+    if get_is_splash_screen() == 0 {
+        hal_console_set_cursor_vis(1);
+        clear_screen();
+        render_all_lines();
     }
 }
 
@@ -1175,9 +1200,10 @@ pub fn plugin_manager_ui() {
         );
         hal_console_flush();
 
-        let k = hal_keyboard_get_key();
-        if k == 0 {
-            continue;
+        let mut k = hal_keyboard_get_key();
+        while k == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            k = hal_keyboard_get_key();
         }
 
         if k == KEY_ESC || k == b'q' || k == b'Q' {
