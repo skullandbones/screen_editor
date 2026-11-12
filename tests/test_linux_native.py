@@ -85,7 +85,10 @@ if PY_MODE:
 def read_all_available(fd, timeout_sec=0.5):
     """Read all available output from fd until quiet."""
     chunks = []
-    end_time = time.time() + timeout_sec
+    effective_timeout = timeout_sec + (1.2 if USE_A68 else 0.0)
+    quiet_window = 0.35 if USE_A68 else 0.05
+    end_time = time.time() + effective_timeout
+    last_data_time = None
     while time.time() < end_time:
         r, _, _ = select.select([fd], [], [], 0.05)
         if r:
@@ -94,12 +97,16 @@ def read_all_available(fd, timeout_sec=0.5):
                 if not data:
                     break
                 chunks.append(data)
-                end_time = time.time() + 0.15
+                last_data_time = time.time()
+                end_time = time.time() + (0.35 if USE_A68 else 0.15)
             except Exception:
                 break
         else:
             if chunks:
-                break
+                if last_data_time and (
+                    time.time() - last_data_time
+                ) >= quiet_window:
+                    break
     return b"".join(chunks)
 
 
@@ -156,12 +163,8 @@ def test_interactive_pty_startup():
         os.execl(SE_LINUX_BIN, "se-linux")
     else:
         os.close(slave)
-        time.sleep(0.3)
-        captured = b""
-        try:
-            captured += os.read(master, 4096)
-        except Exception:
-            pass
+        time.sleep(1.2 if USE_A68 else 0.3)
+        captured = read_all_available(master, 0.4)
 
         # Send Ctrl+Q (0x11) followed by Enter or 'n'
         os.write(master, b"\x11")
@@ -261,12 +264,8 @@ def test_status_bar_canonical_layout():
             os.execl(SE_LINUX_BIN, "se-linux", test_file_path)
         else:
             os.close(slave)
-            time.sleep(0.3)
-            output = b""
-            try:
-                output += os.read(master, 8192)
-            except Exception:
-                pass
+            time.sleep(1.2 if USE_A68 else 0.3)
+            output = read_all_available(master, 0.4)
 
             os.write(master, b"\x11\n")
             exit_code = wait_pid_with_timeout(pid, 2.0)
@@ -363,13 +362,9 @@ def test_arrow_and_wordstar_navigation():
             os.execl(SE_LINUX_BIN, "se-linux", test_file_path)
         else:
             os.close(slave)
-            time.sleep(0.3)
+            time.sleep(1.2 if USE_A68 else 0.3)
             # Read initial screen (at Line 1, Col 1)
-            output = b""
-            try:
-                output += os.read(master, 8192)
-            except Exception:
-                pass
+            output = read_all_available(master, 0.4)
 
             # Send ANSI Down Arrow: ESC [ B
             os.write(master, b"\x1b[B")
@@ -377,10 +372,7 @@ def test_arrow_and_wordstar_navigation():
             # Send ANSI Right Arrow: ESC [ C
             os.write(master, b"\x1b[C")
             time.sleep(0.15)
-            try:
-                output += os.read(master, 8192)
-            except Exception:
-                pass
+            output = read_all_available(master, 0.4)
 
             out_str = output.decode("utf-8", errors="replace")
             # Should show Line 2 and Col 1 in canonical status bar
@@ -391,11 +383,7 @@ def test_arrow_and_wordstar_navigation():
             # Send ANSI Up Arrow: ESC [ A
             os.write(master, b"\x1b[A")
             time.sleep(0.15)
-            output2 = b""
-            try:
-                output2 += os.read(master, 8192)
-            except Exception:
-                pass
+            output2 = read_all_available(master, 0.4)
             out_str2 = output2.decode("utf-8", errors="replace")
             assert "Line    1/3" in out_str2, (
                 f"ANSI Arrow Up failed to move up:\n{out_str2}"
@@ -404,11 +392,7 @@ def test_arrow_and_wordstar_navigation():
             # Send Ctrl+E (End of Line)
             os.write(master, b"\x05")
             time.sleep(0.15)
-            output3 = b""
-            try:
-                output3 += os.read(master, 8192)
-            except Exception:
-                pass
+            output3 = read_all_available(master, 0.4)
             out_str3 = output3.decode("utf-8", errors="replace")
             assert "Col 13" in out_str3 or "Col 14" in out_str3, (
                 f"Ctrl+E (End) failed to move to end of line:\n{out_str3}"
