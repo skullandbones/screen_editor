@@ -442,7 +442,6 @@
     (return-from plugin-load-so-into-slot nil))
   (unless (probe-file so-path)
     (return-from plugin-load-so-into-slot nil))
-  (plugin-unload-slot slot-idx)
   (handler-case
       (let* ((rtld-now 2)
              (rtld-local 0)
@@ -477,6 +476,7 @@
                       (return)
                       (setf (char desc-str i)
                             (code-char (logand code #xFF))))))
+              (plugin-unload-slot slot-idx)
               (ignore-errors (sb-alien:load-shared-object so-path))
               (setf (aref *plugin-slots* slot-idx)
                     (make-plugin-slot
@@ -534,9 +534,7 @@
                                         (subseq target 0 dot-pos)
                                         target)))
                              (probes (list (format nil "plugins/~A.so" base)
-                                           (format nil "./~A.so" base)
-                                           (format nil "plugins/~A" target)
-                                           target)))
+                                           (format nil "./~A.so" base))))
                         (dolist (p probes)
                           (when (probe-file p)
                             (plugin-load-so-into-slot slot-idx p)
