@@ -8852,8 +8852,8 @@ assembly modifications.
   - GNU Fortran `iso_c_binding` dynamic loader and `bind(C)` dispatch.
 - [x] **Profile 15: Common Lisp (`se-lisp`)**
   - SBCL `sb-alien` dynamic loader and alien callable host dispatch.
-- [ ] **Profile 12: Linux Native Go (`se-go`)**
-  - Go `cgo` / `purego` dynamic loader and C trampoline host dispatch.
+- [x] **Profile 12: Linux Native Go (`se-go`)**
+  - Go `cgo` dynamic loader and C trampoline host dispatch.
 - [ ] **Profile 17: Linux Native Java (`se-java`)**
   - Java 21 Foreign Function & Memory (FFM) API / JNI dynamic loader.
 - [ ] **Profile 14: Linux Native Perl (`se-pl`)**
