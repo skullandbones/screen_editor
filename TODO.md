@@ -8782,7 +8782,7 @@ assembly modifications.
 - **Target Plugin**: `plugins/markdown.so` (64-bit ELF System V C ABI).
 
 #### 9.6.1 Execution Phases & Swarm Roster
-- [ ] **Phase 1: Shared Verification Harness Parameterization**
+- [x] **Phase 1: Shared Verification Harness Parameterization**
   - Update `tests/test_linux_plugins.py` to support all Linux SE variants via
     CLI flags (`--cpp`, `--rust`, `--python`, `--pascal`, `--ada`, `--fortran`,
     `--lisp`, `--go`, `--java`, `--perl`, `--a68`).
