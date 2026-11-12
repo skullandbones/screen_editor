@@ -1,7 +1,11 @@
-// PluginManager.java - Built-in plugins and plugin palette for SE Java
+// PluginManager.java - Dynamic .so plugin loader, Host API, and Manager
 // Adheres strictly to docs/UI_UX_DESIGN.md. Line width <= 80 chars.
 
 package se;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
 
 public final class PluginManager {
     public static final int PLUG_CTX_EDITOR = 0;
@@ -11,13 +15,386 @@ public final class PluginManager {
     public static final int PLUG_CTX_PLUGIN_MGR = 4;
     public static final int PLUG_CTX_HELP = 5;
 
-    private static final String[][] PALETTE_ITEMS = {
-        {"WORDCNT", "Modal Dialog Summary"},
-        {"ROT13", "Mutates Active Document"},
-        {"BEAUTIFY", "Mutates Active Document"}
-    };
+    public static final int SE_CAP_DOC_MUTATE = 0x0004;
+    public static final int SE_CAP_MODAL_UI   = 0x0008;
+    public static final int SE_CAP_HAS_ABOUT  = 0x0010;
+    public static final int SE_CAP_HAS_CONFIG = 0x0020;
+    public static final int SE_CAP_HAS_VFS    = 0x0100;
+
+    public static final int SE_PLUGIN_OK       = 0;
+    public static final int SE_PLUGIN_LINE_MOD = 1;
+    public static final int SE_PLUGIN_DOC_MOD  = 2;
+    public static final int SE_PLUGIN_ERR      = -1;
+
+    public static class Slot {
+        public boolean active = false;
+        public boolean isBuiltin = false;
+        public String name = "--------";
+        public String description = "";
+        public int capabilities = 0;
+        public String soPath = "";
+    }
+
+    private static final Slot[] slots = new Slot[8];
+    private static boolean jniLoaded = false;
+
+    static {
+        try {
+            System.loadLibrary("se_plugin_jni");
+            jniLoaded = true;
+        } catch (UnsatisfiedLinkError e) {
+            try {
+                File f = new File("ports/java/build/libse_plugin_jni.so");
+                if (f.exists()) {
+                    System.load(f.getAbsolutePath());
+                    jniLoaded = true;
+                }
+            } catch (Throwable t) {
+                jniLoaded = false;
+            }
+        }
+    }
+
+    private static native int nativeInit();
+    private static native int nativeLoadSo(int slot, String path);
+    private static native void nativeUnloadSlot(int slot);
+    private static native int nativeExecSlot(int slot, int action);
+    private static native String nativeGetSlotName(int slot);
+    private static native String nativeGetSlotDesc(int slot);
+    private static native int nativeGetSlotCaps(int slot);
+    private static native String nativeGetActiveLineBuf();
+    private static native String nativeDlError();
 
     private PluginManager() {}
+
+    public static void initRegistry() {
+        for (int i = 0; i < 8; ++i) {
+            slots[i] = new Slot();
+        }
+
+        slots[0].active = true;
+        slots[0].isBuiltin = true;
+        slots[0].name = "WORDCNT";
+        slots[0].description = "Modal Dialog Summary";
+        slots[0].capabilities = SE_CAP_MODAL_UI;
+
+        slots[1].active = true;
+        slots[1].isBuiltin = true;
+        slots[1].name = "ROT13";
+        slots[1].description = "Mutates Active Document";
+        slots[1].capabilities = SE_CAP_DOC_MUTATE;
+
+        slots[2].active = true;
+        slots[2].isBuiltin = true;
+        slots[2].name = "BEAUTIFY";
+        slots[2].description = "Mutates Active Document";
+        slots[2].capabilities = SE_CAP_DOC_MUTATE;
+
+        if (jniLoaded) {
+            try {
+                nativeInit();
+            } catch (Throwable t) {}
+        }
+    }
+
+    public static int loadSoIntoSlot(int slot, String path) {
+        if (slot < 0 || slot >= 8 || path == null || path.isEmpty()) {
+            return -1;
+        }
+        if (!jniLoaded) {
+            return -1;
+        }
+        int res = nativeLoadSo(slot, path);
+        if (res < 0) {
+            return -1;
+        }
+
+        slots[slot].active = true;
+        slots[slot].isBuiltin = false;
+        slots[slot].soPath = path;
+        slots[slot].name = nativeGetSlotName(slot);
+        slots[slot].description = nativeGetSlotDesc(slot);
+        slots[slot].capabilities = nativeGetSlotCaps(slot);
+        return slot;
+    }
+
+    public static int loadSo(String path) {
+        if (path == null || path.isEmpty()) return -1;
+        for (int i = 0; i < 8; ++i) {
+            if (!slots[i].active) {
+                return loadSoIntoSlot(i, path);
+            }
+        }
+        return -1;
+    }
+
+    public static void unloadSlot(int slot) {
+        if (slot >= 0 && slot < 8 && slots[slot].active) {
+            if (!slots[slot].isBuiltin && jniLoaded) {
+                nativeUnloadSlot(slot);
+            }
+            slots[slot].active = false;
+            slots[slot].isBuiltin = false;
+            slots[slot].name = "--------";
+            slots[slot].description = "";
+            slots[slot].capabilities = 0;
+            slots[slot].soPath = "";
+        }
+    }
+
+    public static void cleanup() {
+        for (int i = 0; i < 8; ++i) {
+            unloadSlot(i);
+        }
+    }
+
+    public static int execSlot(int slot, int action) {
+        if (slot < 0 || slot >= 8 || !slots[slot].active) {
+            return -1;
+        }
+
+        Buffer b = Buffer.get();
+        b.packLine(b.curRow);
+        b.unpackLine(b.curRow);
+
+        if (slots[slot].isBuiltin) {
+            if (action == 0) {
+                if (slot == 0) {
+                    runWordCount();
+                    return SE_PLUGIN_OK;
+                } else if (slot == 1) {
+                    runRot13Line();
+                    return SE_PLUGIN_LINE_MOD;
+                } else if (slot == 2) {
+                    Beautify.beautifyBuffer();
+                    return SE_PLUGIN_DOC_MOD;
+                }
+            } else if (action == 1) {
+                String title = "About " + slots[slot].name;
+                UIModal.alert(title, slots[slot].description,
+                              "Built-in Editor Plugin");
+                return SE_PLUGIN_OK;
+            } else if (action == 2) {
+                UIModal.alert("Configuration",
+                              "This plugin has no configurable settings.",
+                              "Default parameters are active.");
+                return SE_PLUGIN_OK;
+            }
+            return SE_PLUGIN_OK;
+        }
+
+        if (!jniLoaded) {
+            return -1;
+        }
+
+        int res = nativeExecSlot(slot, action);
+
+        if (res == SE_PLUGIN_LINE_MOD) {
+            String modLine = nativeGetActiveLineBuf();
+            b.activeLineBuf.setLength(0);
+            b.activeLineBuf.append(modLine);
+            b.activeLineDirty = true;
+            b.fileModified = 1;
+            b.packLine(b.curRow);
+            UIRender.renderLine(b.curRow);
+            UIRender.renderStatusBar();
+        } else if (res == SE_PLUGIN_DOC_MOD) {
+            b.fileModified = 1;
+            b.packLine(b.curRow);
+            b.unpackLine(b.curRow);
+            UIRender.clearScreen();
+            UIRender.renderAllLines();
+        }
+
+        return res;
+    }
+
+    public static void autoload() {
+        File cfg = new File("plugins/PLUGIN.CFG");
+        if (!cfg.exists()) {
+            cfg = new File("PLUGIN.CFG");
+        }
+        if (cfg.exists()) {
+            try (BufferedReader br = new BufferedReader(new FileReader(cfg))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    line = line.trim();
+                    if (line.startsWith("SLOT") && line.length() >= 7 &&
+                        line.charAt(5) == '=') {
+                        int slot = line.charAt(4) - '0';
+                        if (slot >= 0 && slot < 8) {
+                            String name = line.substring(6).trim();
+                            int dot = name.lastIndexOf('.');
+                            String base = (dot > 0) ?
+                                          name.substring(0, dot) : name;
+                            base = base.toLowerCase();
+                            File probe1 = new File("plugins/" + base + ".so");
+                            File probe2 = new File("./" + base + ".so");
+                            if (probe1.exists()) {
+                                loadSoIntoSlot(slot, probe1.getPath());
+                            } else if (probe2.exists()) {
+                                loadSoIntoSlot(slot, probe2.getPath());
+                            }
+                        }
+                    }
+                }
+            } catch (Exception e) {}
+        }
+
+        if (!slots[3].active) {
+            File p1 = new File("plugins/markdown.so");
+            File p2 = new File("./markdown.so");
+            if (p1.exists()) {
+                loadSoIntoSlot(3, p1.getPath());
+            } else if (p2.exists()) {
+                loadSoIntoSlot(3, p2.getPath());
+            }
+        }
+    }
+
+    // Host API Callbacks invoked via JNI
+    public static String hostFetchLine(int row) {
+        Buffer b = Buffer.get();
+        if (row < 0 || row >= b.lines.size()) return "";
+        return b.getLineText(row);
+    }
+
+    public static int hostStoreLine(int row, String text) {
+        Buffer b = Buffer.get();
+        if (row < 0 || row >= b.lines.size()) return -1;
+        b.packLine(b.curRow);
+        if (text != null && text.length() > Constants.MAX_LINE_CHARS) {
+            text = text.substring(0, Constants.MAX_LINE_CHARS);
+        }
+        b.lines.set(row, text != null ? text : "");
+        b.fileModified = 1;
+        if (row == b.curRow) {
+            b.unpackLine(row);
+        }
+        return 0;
+    }
+
+    public static int hostInsertLine(int row, String text) {
+        Buffer b = Buffer.get();
+        if (row < 0 || row > b.lines.size()) return -1;
+        b.packLine(b.curRow);
+        if (text != null && text.length() > Constants.MAX_LINE_CHARS) {
+            text = text.substring(0, Constants.MAX_LINE_CHARS);
+        }
+        if (b.insertLineAt(row, text) != 0) return -1;
+        b.fileModified = 1;
+        if (b.curRow >= row) {
+            b.curRow++;
+        }
+        b.unpackLine(b.curRow);
+        return 0;
+    }
+
+    public static int hostDeleteLine(int row) {
+        Buffer b = Buffer.get();
+        if (row < 0 || row >= b.lines.size()) return -1;
+        b.packLine(b.curRow);
+        if (b.deleteLineAt(row) != 0) return -1;
+        b.fileModified = 1;
+        if (b.curRow >= b.lines.size()) {
+            b.curRow = b.lines.isEmpty() ? 0 : b.lines.size() - 1;
+        }
+        b.unpackLine(b.curRow);
+        return 0;
+    }
+
+    public static void hostClearDocument() {
+        Buffer.get().resetEmpty();
+    }
+
+    public static int hostGetTotalLines() {
+        return Buffer.get().lines.size();
+    }
+
+    public static int hostGetCursorRow() {
+        return Buffer.get().curRow;
+    }
+
+    public static int hostGetCursorCol() {
+        return Buffer.get().curCol;
+    }
+
+    public static void hostSetCursor(int row, int col) {
+        Buffer b = Buffer.get();
+        b.packLine(b.curRow);
+        if (row >= b.lines.size()) {
+            row = b.lines.isEmpty() ? 0 : b.lines.size() - 1;
+        }
+        b.curRow = row;
+        b.unpackLine(b.curRow);
+        if (col > b.activeLineBuf.length()) {
+            col = b.activeLineBuf.length();
+        }
+        b.curCol = col;
+    }
+
+    public static int hostGetRows() {
+        return HAL.getSize()[0];
+    }
+
+    public static int hostGetCols() {
+        return HAL.getSize()[1];
+    }
+
+    public static void hostPutc(char c) {
+        HAL.consolePutc(c);
+    }
+
+    public static void hostPrintStr(String s) {
+        HAL.consolePuts(s);
+    }
+
+    public static int hostGetKey() {
+        return HAL.keyboardGetKey();
+    }
+
+    public static void hostLocate(int row, int col) {
+        HAL.consoleLocate(row, col);
+    }
+
+    public static void hostHideCursor() {
+        HAL.consoleSetCursorVis(false);
+    }
+
+    public static void hostShowCursor() {
+        HAL.consoleSetCursorVis(true);
+    }
+
+    public static void hostRedrawScreen() {
+        UIRender.clearScreen();
+        UIRender.renderAllLines();
+    }
+
+    public static void hostRenderStatusBar() {
+        UIRender.renderStatusBar();
+    }
+
+    public static void hostModalAlert(String title, String m1, String m2) {
+        UIModal.alert(title, m1, m2);
+    }
+
+    public static int hostModalConfirm(String title, String msg) {
+        return UIModal.confirm(title, msg, "");
+    }
+
+    public static int[] hostGetBlockBounds() {
+        if (Block.getMode() == Constants.BLOCK_OFF) return null;
+        return Block.getNormBounds();
+    }
+
+    public static String hostGetDocFilename() {
+        return Buffer.get().currentFilename;
+    }
+
+    public static String hostSaveFileDialog() {
+        String res = UIBrowser.saveDialog();
+        return res != null ? res : "";
+    }
 
     public static void runRot13Line() {
         Buffer b = Buffer.get();
@@ -59,9 +436,9 @@ public final class PluginManager {
             }
         }
 
-        String msg = String.format("Lines: %d  Words: %d  Chars: %d",
-                                   tot, words, chars);
-        UIModal.alert("Document Statistics", msg, "");
+        String msg1 = String.format("Lines: %d    Words: %d", tot, words);
+        String msg2 = String.format("Characters: %d", chars);
+        UIModal.alert("Word Count", msg1, msg2);
     }
 
     public static void showPluginPalette() {
@@ -71,11 +448,25 @@ public final class PluginManager {
     }
 
     public static void showPluginPaletteCtx(int ctx) {
+        int[] activeIndices = new int[8];
+        int numItems = 0;
+        for (int i = 0; i < 8; ++i) {
+            if (slots[i].active) {
+                activeIndices[numItems++] = i;
+            }
+        }
+
+        if (numItems == 0) {
+            UIModal.alert("Plugin Palette", "No plugins are currently loaded.",
+                          "Use Ctrl+Z to load dynamic plugins.");
+            return;
+        }
+
         int[] dims = HAL.getSize();
         int activeRows = dims[0], activeCols = dims[1];
 
-        int width = Constants.MODAL_BOX_WIDTH;
-        int height = 9;
+        int width = 50;
+        int height = numItems + 6;
         int top = (activeRows > height) ? ((activeRows - height) / 2) + 1 : 1;
         int left = (activeCols > width) ? ((activeCols - width) / 2) + 1 : 1;
 
@@ -109,16 +500,18 @@ public final class PluginManager {
         while (true) {
             UIModal.drawFrame(top, left, width, height, title);
 
-            for (int i = 0; i < 3; ++i) {
+            for (int i = 0; i < numItems; ++i) {
                 char marker = (i == sel) ? '>' : ' ';
-                String lineStr = String.format("%c[%d] %-13s%-30s",
-                    marker, i, PALETTE_ITEMS[i][0], PALETTE_ITEMS[i][1]);
+                int slotIdx = activeIndices[i];
+                String lineStr = String.format("%c[%d] %-13.13s%-30.30s",
+                    marker, slotIdx, slots[slotIdx].name,
+                    slots[slotIdx].description);
                 UIModal.drawRowLeft(top + 3 + i, left, width, lineStr);
             }
 
-            UIModal.drawHorizBorder(top + 6, left, width);
+            UIModal.drawHorizBorder(top + 3 + numItems, left, width);
             UIModal.drawRowCentered(
-                top + 7, left, width,
+                top + 4 + numItems, left, width,
                 " [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ");
             HAL.consoleFlush();
 
@@ -127,42 +520,132 @@ public final class PluginManager {
                 k == 'q' || k == 'Q') {
                 if (UIRender.isSplashScreen == 0) {
                     HAL.consoleSetCursorVis(true);
+                    UIRender.clearScreen();
                     UIRender.renderAllLines();
                 }
                 return;
             }
             if (k == Constants.KEY_UP) {
-                sel = (sel > 0) ? sel - 1 : 2;
+                sel = (sel > 0) ? sel - 1 : numItems - 1;
                 continue;
             }
             if (k == Constants.KEY_DOWN || k == Constants.KEY_TAB) {
-                sel = (sel + 1) % 3;
+                sel = (sel + 1) % numItems;
                 continue;
             }
-            if (k >= '0' && k <= '2') {
-                sel = k - '0';
+            if (k >= '0' && k <= '7') {
+                int targetSlot = k - '0';
+                for (int i = 0; i < numItems; ++i) {
+                    if (activeIndices[i] == targetSlot) {
+                        sel = i;
+                        k = Constants.KEY_ENTER;
+                        break;
+                    }
+                }
+            }
+            if (k == Constants.KEY_ENTER || k == 10 || k == 13) {
+                int slotToExec = activeIndices[sel];
+                if (UIRender.isSplashScreen == 0) {
+                    HAL.consoleSetCursorVis(true);
+                }
+                int res = execSlot(slotToExec, 0);
+                if (res == Constants.KEY_CTRL_Q || res == 17) {
+                    if (UIModal.confirmSaveChanges() !=
+                        Constants.MODAL_RES_CANCEL) {
+                        UIRender.exitFlag = 1;
+                    }
+                }
+                if (UIRender.isSplashScreen == 0) {
+                    HAL.consoleSetCursorVis(true);
+                    UIRender.clearScreen();
+                    UIRender.renderAllLines();
+                }
+                return;
+            }
+        }
+    }
+
+    public static void pluginManagerUI() {
+        int[] dims = HAL.getSize();
+        int activeRows = dims[0], activeCols = dims[1];
+        int width = 60;
+        int height = 16;
+        int top = (activeRows > height) ? ((activeRows - height) / 2) + 1 : 1;
+        int left = (activeCols > width) ? ((activeCols - width) / 2) + 1 : 1;
+        int sel = 0;
+
+        HAL.consoleSetCursorVis(false);
+
+        while (true) {
+            UIModal.drawFrame(top, left, width, height, "Plugin Manager");
+            UIModal.drawRowLeft(top + 3, left, width,
+                                "   Slot  Name      Status      Type");
+
+            for (int i = 0; i < 8; ++i) {
+                String typeStr = "---";
+                String statusStr = "(empty)";
+                String nameStr = "--------";
+
+                if (slots[i].active) {
+                    statusStr = "Active";
+                    typeStr = slots[i].isBuiltin ? "Builtin" : "Shared Lib";
+                    nameStr = slots[i].name;
+                }
+
+                char marker = (i == sel) ? '>' : ' ';
+                String buf = String.format("  %c[%d]   %-8.8s  %-10s  %s",
+                    marker, i, nameStr, statusStr, typeStr);
+                UIModal.drawRowLeft(top + 4 + i, left, width, buf);
+            }
+
+            UIModal.drawHorizBorder(top + 12, left, width);
+            UIModal.drawRowCentered(
+                top + 13, left, width,
+                "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit");
+            HAL.consoleFlush();
+
+            int k = HAL.keyboardWaitKey();
+            if (k == Constants.KEY_ESC || k == 'q' || k == 'Q') {
                 break;
             }
-            if (k == Constants.KEY_ENTER) {
-                break;
+            if (k == Constants.KEY_UP) {
+                sel = (sel > 0) ? sel - 1 : 7;
+            } else if (k == Constants.KEY_DOWN || k == Constants.KEY_TAB) {
+                sel = (sel + 1) % 8;
+            } else if (k >= '0' && k <= '7') {
+                sel = k - '0';
+            } else if (k == 'u' || k == 'U') {
+                unloadSlot(sel);
+            } else if (k == 'l' || k == 'L') {
+                StringBuilder pathBuf = new StringBuilder();
+                int res = UIModal.promptText("Load Shared Object",
+                                             "Enter .so path:",
+                                             pathBuf, 128);
+                if (res == Constants.MODAL_RES_OK && pathBuf.length() > 0) {
+                    if (loadSoIntoSlot(sel, pathBuf.toString()) < 0) {
+                        String err = nativeDlError();
+                        UIModal.alert("Load Failed",
+                            "Could not load shared object.",
+                            (err != null && !err.isEmpty()) ?
+                            err : "Unknown error");
+                    }
+                }
+            } else if (k == 'a' || k == 'A') {
+                if (slots[sel].active) {
+                    execSlot(sel, 1);
+                }
+            } else if (k == Constants.KEY_ENTER || k == 10 || k == 13) {
+                if (slots[sel].active) {
+                    execSlot(sel, 0);
+                    break;
+                }
             }
         }
 
         if (UIRender.isSplashScreen == 0) {
             HAL.consoleSetCursorVis(true);
-        }
-        if (sel == 0) {
-            if (UIRender.isSplashScreen == 0) {
-                UIRender.renderAllLines();
-            }
-            runWordCount();
-        } else if (sel == 1) {
-            runRot13Line();
-            if (UIRender.isSplashScreen == 0) {
-                UIRender.renderAllLines();
-            }
-        } else if (sel == 2) {
-            Beautify.beautifyBuffer();
+            UIRender.clearScreen();
+            UIRender.renderAllLines();
         }
     }
 }

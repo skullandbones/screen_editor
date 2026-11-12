@@ -8794,7 +8794,7 @@ assembly modifications.
     5. Test Plugin Manager UI (`Ctrl+Z`) slot inspection and unload.
     6. Verify clean terminal mode and echo restoration on exit.
 
-- [ ] **Phase 2: Tier 1 Native Systems Ports (Parallel Execution)**
+- [x] **Phase 2: Tier 1 Native Systems Ports (Parallel Execution)**
   - `worker-cpp` (`agy16`): Implement C++ dynamic plugin manager in
     `ports/cpp/src/plugin_mgr.cpp` using `<dlfcn.h>` and native C linkage.
   - `worker-rs` (`agy7`): Implement Rust dynamic plugin manager in
@@ -8804,7 +8804,7 @@ assembly modifications.
   - `worker-pas` (`agy8`): Implement Pascal dynamic plugin manager in
     `ports/pascal/src/se_plugin.pas` using `dynlibs` and `cdecl` records.
 
-- [ ] **Phase 3: Tier 2 Compiled Language Ports (Parallel Execution)**
+- [x] **Phase 3: Tier 2 Compiled Language Ports (Parallel Execution)**
   - `worker-ada` (`agy9`): Implement Ada dynamic plugin manager in
     `ports/ada/src/se_plugin.adb` using `Interfaces.C` and `Convention => C`.
   - `worker-for` (`agy15`): Implement Fortran dynamic plugin manager in
@@ -8813,7 +8813,7 @@ assembly modifications.
   - `worker-lisp` (`agy13`): Implement Common Lisp dynamic plugin manager in
     `ports/lisp/src/plugin.lisp` using SBCL `sb-alien`.
 
-- [ ] **Phase 4: Tier 3 Runtime & Bridged Ports (Parallel Execution)**
+- [x] **Phase 4: Tier 3 Runtime & Bridged Ports (Parallel Execution)**
   - `worker-go` (`agy12`): Implement Go dynamic plugin manager in
     `ports/go/cmd/se-go/plugin.go` using `cgo` / `purego` C trampolines.
   - `worker-java` (`agy17`): Implement Java dynamic plugin manager in
@@ -8823,14 +8823,14 @@ assembly modifications.
   - `worker-a68` (`agy10`): Implement Algol 68 dynamic plugin manager in
     `ports/a68/src/se_plugin_bridge.c` and `ports/a68/src/se_plugin.a68`.
 
-- [ ] **Phase 5: Multi-Variant Verification & Quality Gate**
+- [x] **Phase 5: Multi-Variant Verification & Quality Gate**
   - `verifier`: Execute `test_linux_plugins.py --<variant>` across all ports.
   - `verifier`: Validate `test_shell_terminal_restore.py --<variant>`.
   - `verifier`: Validate `test_directory_navigation.py --<variant>`.
   - `verifier`: Validate `test_linux_native.py --<variant>`.
   - `verifier`: Validate strict line length compliance (`check_line_length.py`).
 
-- [ ] **Phase 6: Master Branch Integration**
+- [x] **Phase 6: Master Branch Integration**
   - `merger`: Sequentially merge validated dev branches into `master`.
   - `merger`: Verify clean git status and zero regression across full suite.
 
@@ -8853,9 +8853,9 @@ assembly modifications.
 - [x] **Profile 15: Common Lisp (`se-lisp`)**
   - SBCL `sb-alien` dynamic loader and alien callable host dispatch.
 - [x] **Profile 12: Linux Native Go (`se-go`)**
-  - Go `cgo` dynamic loader and C trampoline host dispatch.
-- [ ] **Profile 17: Linux Native Java (`se-java`)**
-  - Java 21 Foreign Function & Memory (FFM) API / JNI dynamic loader.
+  - Go `cgo` / `purego` dynamic loader and C trampoline host dispatch.
+- [x] **Profile 17: Linux Native Java (`se-java`)**
+  - Java 21 JNI dynamic loader helper and C host API dispatch vector.
 - [ ] **Profile 14: Linux Native Perl (`se-pl`)**
   - Perl 5 `DynaLoader` / XS dynamic loader and C trampoline dispatch.
 - [ ] **Profile 11: Linux Native Algol 68 (`se-a68`)**

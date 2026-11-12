@@ -289,4 +289,78 @@ public final class UIModal {
             }
         }
     }
+
+    public static int promptText(String title, String prompt,
+                                 StringBuilder buffer, int maxLen) {
+        int[] dims = HAL.getSize();
+        int activeRows = dims[0], activeCols = dims[1];
+        int width = Constants.MODAL_BOX_WIDTH;
+        int height = 7;
+        int top = (activeRows > height) ? ((activeRows - height) / 2) + 1 : 1;
+        int left = (activeCols > width) ? ((activeCols - width) / 2) + 1 : 1;
+        int fieldLen = 30;
+        int cursorPos = buffer.length();
+        int inputLeft = left + (width - (fieldLen + 4)) / 2;
+
+        drawFrame(top, left, width, height, title);
+        if (prompt != null && !prompt.isEmpty()) {
+            drawRowCentered(top + 3, left, width, prompt);
+        }
+        drawRowCentered(top + 5, left, width,
+                        "[Enter]=Confirm      [ESC]=Cancel");
+
+        while (true) {
+            HAL.consoleLocate(top + 4, inputLeft);
+            HAL.consolePuts("[ ");
+            HAL.consoleSetAttr(Constants.ATTR_INVERSE);
+            for (int i = 0; i < fieldLen; ++i) {
+                if (i < buffer.length()) {
+                    HAL.consolePutc(buffer.charAt(i));
+                } else {
+                    HAL.consolePutc(' ');
+                }
+            }
+            HAL.consoleSetAttr(Constants.ATTR_NORMAL);
+            HAL.consolePuts(" ]");
+
+            HAL.consoleLocate(top + 4, inputLeft + 2 + cursorPos);
+            HAL.consoleSetCursorVis(true);
+            HAL.consoleFlush();
+
+            int k = HAL.keyboardWaitKey();
+            if (k == Constants.KEY_ENTER || k == 10 || k == 13) {
+                HAL.consoleSetCursorVis(false);
+                return Constants.MODAL_RES_OK;
+            }
+            if (k == Constants.KEY_ESC) {
+                HAL.consoleSetCursorVis(false);
+                return Constants.MODAL_RES_CANCEL;
+            }
+            if (k == Constants.KEY_LEFT) {
+                if (cursorPos > 0) cursorPos--;
+            } else if (k == Constants.KEY_RIGHT) {
+                if (cursorPos < buffer.length()) cursorPos++;
+            } else if (k == Constants.KEY_HOME || k == Constants.KEY_CTRL_A) {
+                cursorPos = 0;
+            } else if (k == Constants.KEY_END || k == Constants.KEY_CTRL_E) {
+                cursorPos = buffer.length();
+            } else if (k == Constants.KEY_BS || k == Constants.KEY_BS_ALT ||
+                       k == 8 || k == 127) {
+                if (cursorPos > 0) {
+                    buffer.deleteCharAt(cursorPos - 1);
+                    cursorPos--;
+                }
+            } else if (k == Constants.KEY_DEL || k == Constants.KEY_CTRL_D) {
+                if (cursorPos < buffer.length()) {
+                    buffer.deleteCharAt(cursorPos);
+                }
+            } else if (k >= 32 && k <= 126) {
+                if (buffer.length() + 1 < maxLen &&
+                    buffer.length() < fieldLen) {
+                    buffer.insert(cursorPos, (char) k);
+                    cursorPos++;
+                }
+            }
+        }
+    }
 }

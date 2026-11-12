@@ -679,8 +679,8 @@ public final class UIRender {
                 isSplashScreen = 1;
                 HAL.consoleSetCursorVis(false);
                 needRender = true;
-            } else if (k == 'p' || k == 'P') {
-                PluginManager.showPluginPalette();
+            } else if (k == 'p' || k == 'P' || k == Constants.KEY_CTRL_Z) {
+                PluginManager.pluginManagerUI();
                 isSplashScreen = 1;
                 HAL.consoleSetCursorVis(false);
                 needRender = true;
