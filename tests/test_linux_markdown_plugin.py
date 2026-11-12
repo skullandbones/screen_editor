@@ -357,7 +357,8 @@ def run_conformance_suite(profile_key, profile):
         print("[*] Step 4: Executing MARKDOWN plugin ('3')...", flush=True)
         time.sleep(0.3)
         os.write(master, b"3\r")
-        ok, out = read_until(master, b"Col 0   |", timeout=10.0 * timeout_mult)
+        ok, out = read_until(master, b"README.MD#",
+                             timeout=10.0 * timeout_mult)
         if not ok:
             print(f"[-] Step 4: Markdown reader mode not active. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -835,7 +836,7 @@ def run_conformance_suite(profile_key, profile):
         drain_all(m3)
         time.sleep(0.3)
         os.write(m3, b"3\r")            # Option 3: MARKDOWN
-        ok, _ = read_until(m3, b"Col 0   |", timeout=10.0 * timeout_mult)
+        ok, _ = read_until(m3, b"README.MD#", timeout=10.0 * timeout_mult)
         if not ok:
             print("[-] Step 11: Failed to enter Markdown mode.", flush=True)
             proc3.kill()
