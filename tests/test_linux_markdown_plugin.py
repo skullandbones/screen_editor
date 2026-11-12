@@ -781,11 +781,30 @@ def run_conformance_suite(profile_key, profile):
             os.close(m2)
             return 1
         if b"Sample Project Title" not in out:
-            ok_txt, _ = read_until(m2, b"Sample Project Title",
-                                   timeout=8.0 * timeout_mult)
+            ok_txt, out_txt = read_until(m2, b"Sample Project Title",
+                                         timeout=8.0 * timeout_mult)
             if not ok_txt:
                 print("[-] Step 10: EXPORT.TXT content missing in editor.",
                       flush=True)
+                proc2.kill()
+                os.close(m2)
+                return 1
+            out = out + out_txt
+
+        # Verify that non-printable escape bytes are not sanitized to dots
+        if b".[1m" in out or b".[4m" in out or b".[0m" in out:
+            print(f"[-] Step 10: Character sanitization defect: raw escape "
+                  f"sequences rendered as literal dots. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            proc2.kill()
+            os.close(m2)
+            return 1
+        if b"\x1b[1mSE\x1b[0m" not in out:
+            ok_fmt, out_fmt = read_until(m2, b"\x1b[1mSE\x1b[0m",
+                                         timeout=4.0 * timeout_mult)
+            if not ok_fmt:
+                print(f"[-] Step 10: Formatted text passthrough missing. "
+                      f"Buffer: {repr((out + out_fmt)[-300:])}", flush=True)
                 proc2.kill()
                 os.close(m2)
                 return 1
