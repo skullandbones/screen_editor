@@ -1,12 +1,284 @@
-// plugin.go - Built-in plugins, Archetype D Plugin Palette, and Manager.
+// plugin.go - Dynamic Shared Object (.so) Plugin Architecture for Go SE.
 // Part of SE.COM / Linux Native Go Profile (se-go).
-// Adheres strictly to UI_UX_DESIGN.md Section 8.4 and Section 12.
+// Conforms strictly to 64-bit System V C ABI Contract (se_plugin_abi.h).
 
 package main
 
+/*
+#cgo CFLAGS: -I${SRCDIR}/../../../../src/include
+#cgo LDFLAGS: -ldl
+#include <dlfcn.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <se_plugin_abi.h>
+
+// Global C buffers and workspace pointers conforming to se_host_api_t
+static char     s_host_active_line_buf[1024];
+static uint16_t s_host_active_line_len = 0;
+static uint16_t s_host_cur_doc_row     = 0;
+static uint16_t s_host_cur_col         = 0;
+static uint8_t  s_host_doc_modified    = 0;
+static char     s_host_doc_filename[256];
+
+// Forward declarations of exported Go bridge functions
+extern uint16_t goHostFetchLine(uint16_t row, char *dest, size_t max_len);
+extern int      goHostStoreLine(uint16_t row, char *src);
+extern int      goHostInsertLine(uint16_t row, char *src);
+extern int      goHostDeleteLine(uint16_t row);
+extern void     goHostClearDocument(void);
+extern uint16_t goHostGetTotalLines(void);
+extern void     goHostGetCursor(uint16_t *row, uint16_t *col);
+extern void     goHostSetCursor(uint16_t row, uint16_t col);
+extern void     goHostGetGeometry(uint8_t *rows, uint8_t *cols);
+extern void     goHostPutc(char c);
+extern void     goHostPrintStr(char *str);
+extern int      goHostGetKey(void);
+extern int      goHostCheckKey(void);
+extern void     goHostLocate(uint8_t row, uint8_t col);
+extern void     goHostHideCursor(void);
+extern void     goHostShowCursor(void);
+extern void     goHostSetStatusMsg(char *msg);
+extern void     goHostRedrawScreen(void);
+extern void     goHostRenderStatusBar(void);
+extern void     goHostModalAlert(char *title, char *msg1, char *msg2);
+extern int      goHostModalConfirm(char *title, char *msg,
+                                   char *btn1, char *btn2);
+extern int      goHostGetBlockBounds(uint16_t *r1, uint16_t *c1,
+                                     uint16_t *r2, uint16_t *c2);
+extern char    *goHostGetDocFilename(void);
+extern int      goHostSaveFileDialog(char *dest, size_t max_len);
+
+// C Trampoline wrappers bridging se_host_api_t signatures to Go exports
+static uint16_t c_host_fetch_line(uint16_t row, char *dest, size_t max_len) {
+    return goHostFetchLine(row, dest, max_len);
+}
+static int c_host_store_line(uint16_t row, const char *src) {
+    return goHostStoreLine(row, (char*)src);
+}
+static int c_host_insert_line(uint16_t row, const char *src) {
+    return goHostInsertLine(row, (char*)src);
+}
+static int c_host_delete_line(uint16_t row) {
+    return goHostDeleteLine(row);
+}
+static void c_host_clear_document(void) {
+    goHostClearDocument();
+}
+static uint16_t c_host_get_total_lines(void) {
+    return goHostGetTotalLines();
+}
+static void c_host_get_cursor(uint16_t *row, uint16_t *col) {
+    goHostGetCursor(row, col);
+}
+static void c_host_set_cursor(uint16_t row, uint16_t col) {
+    goHostSetCursor(row, col);
+}
+static void c_host_get_geometry(uint8_t *rows, uint8_t *cols) {
+    goHostGetGeometry(rows, cols);
+}
+static void c_host_putc(char c) {
+    goHostPutc(c);
+}
+static void c_host_print_str(const char *str) {
+    goHostPrintStr((char*)str);
+}
+static int c_host_get_key(void) {
+    return goHostGetKey();
+}
+static int c_host_check_key(void) {
+    return goHostCheckKey();
+}
+static void c_host_locate(uint8_t row, uint8_t col) {
+    goHostLocate(row, col);
+}
+static void c_host_hide_cursor(void) {
+    goHostHideCursor();
+}
+static void c_host_show_cursor(void) {
+    goHostShowCursor();
+}
+static void c_host_set_status_msg(const char *msg) {
+    goHostSetStatusMsg((char*)msg);
+}
+static void c_host_redraw_screen(void) {
+    goHostRedrawScreen();
+}
+static void c_host_render_status_bar(void) {
+    goHostRenderStatusBar();
+}
+static void c_host_modal_alert(const char *title, const char *msg1,
+                               const char *msg2) {
+    goHostModalAlert((char*)title, (char*)msg1, (char*)msg2);
+}
+static int c_host_modal_confirm(const char *title, const char *msg,
+                                const char *btn1, const char *btn2) {
+    return goHostModalConfirm((char*)title, (char*)msg,
+                              (char*)btn1, (char*)btn2);
+}
+static int c_host_get_block_bounds(uint16_t *r1, uint16_t *c1,
+                                   uint16_t *r2, uint16_t *c2) {
+    return goHostGetBlockBounds(r1, c1, r2, c2);
+}
+static const char *c_host_get_doc_filename(void) {
+    return (const char*)goHostGetDocFilename();
+}
+static int c_host_save_file_dialog(char *dest, size_t max_len) {
+    return goHostSaveFileDialog(dest, max_len);
+}
+
+// Static Host API dispatch table instance
+static se_host_api_t s_host_api = {
+    sizeof(se_host_api_t),
+    SE_PLUGIN_ABI_VERSION,
+    0,
+    c_host_fetch_line,
+    c_host_store_line,
+    c_host_insert_line,
+    c_host_delete_line,
+    c_host_clear_document,
+    c_host_get_total_lines,
+    s_host_active_line_buf,
+    &s_host_active_line_len,
+    &s_host_cur_doc_row,
+    &s_host_cur_col,
+    &s_host_doc_modified,
+    c_host_get_cursor,
+    c_host_set_cursor,
+    c_host_get_geometry,
+    c_host_putc,
+    c_host_print_str,
+    c_host_get_key,
+    c_host_check_key,
+    c_host_locate,
+    c_host_hide_cursor,
+    c_host_show_cursor,
+    c_host_set_status_msg,
+    c_host_redraw_screen,
+    c_host_render_status_bar,
+    c_host_modal_alert,
+    c_host_modal_confirm,
+    c_host_get_block_bounds,
+    c_host_get_doc_filename,
+    c_host_save_file_dialog
+};
+
+static void *c_dlopen(const char *filename) {
+    return dlopen(filename, RTLD_NOW | RTLD_LOCAL);
+}
+
+static void *c_dlsym(void *handle, const char *symbol) {
+    return dlsym(handle, symbol);
+}
+
+static int c_dlclose(void *handle) {
+    return dlclose(handle);
+}
+
+static const char *c_dlerror(void) {
+    return dlerror();
+}
+
+static const se_plugin_desc_t *c_call_get_desc(void *fn_ptr) {
+    se_plugin_get_desc_fn fn = (se_plugin_get_desc_fn)fn_ptr;
+    return fn();
+}
+
+static int c_call_execute(const se_plugin_desc_t *desc) {
+    if (desc && desc->execute) {
+        return desc->execute(&s_host_api, NULL);
+    }
+    return SE_PLUGIN_ERR;
+}
+
+static int c_call_about(const se_plugin_desc_t *desc) {
+    if (desc && desc->about) {
+        return desc->about(&s_host_api, NULL);
+    }
+    return SE_PLUGIN_ERR;
+}
+
+static int c_call_config(const se_plugin_desc_t *desc) {
+    if (desc && desc->config) {
+        return desc->config(&s_host_api, NULL);
+    }
+    return SE_PLUGIN_ERR;
+}
+
+static void c_set_doc_filename(const char *name) {
+    if (name) {
+        strncpy(s_host_doc_filename, name, sizeof(s_host_doc_filename) - 1);
+        s_host_doc_filename[sizeof(s_host_doc_filename) - 1] = '\0';
+    } else {
+        s_host_doc_filename[0] = '\0';
+    }
+}
+
+static const char *c_get_doc_filename(void) {
+    return s_host_doc_filename;
+}
+
+static void c_sync_to_host(const char *active_buf, uint16_t len,
+                           uint16_t row, uint16_t col, uint8_t mod) {
+    if (active_buf && len > 0) {
+        if (len >= sizeof(s_host_active_line_buf)) {
+            len = sizeof(s_host_active_line_buf) - 1;
+        }
+        memcpy(s_host_active_line_buf, active_buf, len);
+        s_host_active_line_buf[len] = '\0';
+        s_host_active_line_len = len;
+    } else {
+        s_host_active_line_buf[0] = '\0';
+        s_host_active_line_len = 0;
+    }
+    s_host_cur_doc_row = row;
+    s_host_cur_col = col;
+    s_host_doc_modified = mod;
+}
+
+static uint16_t c_get_host_active_len(void) {
+    return s_host_active_line_len;
+}
+
+static const char *c_get_host_active_buf(void) {
+    return s_host_active_line_buf;
+}
+
+static uint8_t c_get_host_doc_modified(void) {
+    return s_host_doc_modified;
+}
+*/
+import "C"
+
 import (
+	"bufio"
 	"fmt"
+	"os"
+	"strings"
+	"unsafe"
 )
+
+const (
+	plugCtxEditor    = 0
+	plugCtxSplash    = 1
+	plugCtxConfig    = 2
+	plugCtxMemInfo   = 3
+	plugCtxPluginMgr = 4
+	plugCtxHelp      = 5
+)
+
+type pluginSlot struct {
+	active    bool
+	isBuiltin bool
+	name      string
+	descText  string
+	soPath    string
+	handle    unsafe.Pointer
+	cDesc     *C.se_plugin_desc_t
+	caps      uint16
+}
+
+var gPluginSlots [8]pluginSlot
 
 func runRot13Line() {
 	gBuf.mu.Lock()
@@ -50,16 +322,666 @@ func runWordCount() {
 	modalAlert("Document Statistics", msg, "")
 }
 
-var paletteItems = [][2]string{
-	{"WORDCNT", "Modal Dialog Summary"},
-	{"ROT13", "Mutates Active Document"},
-	{"BEAUTIFY", "Mutates Active Document"},
+//export goHostFetchLine
+func goHostFetchLine(
+	row C.uint16_t,
+	dest *C.char,
+	maxLen C.size_t,
+) C.uint16_t {
+	if dest == nil || maxLen == 0 {
+		return 0
+	}
+	r := int(row)
+	tot := getTotalLines()
+	if r >= tot {
+		*dest = 0
+		return 0
+	}
+	bytes := getLineBytes(r)
+	copyLen := len(bytes)
+	limit := int(maxLen) - 1
+	if copyLen > limit {
+		copyLen = limit
+	}
+	destSlice := unsafe.Slice((*byte)(unsafe.Pointer(dest)), maxLen)
+	copy(destSlice[:copyLen], bytes[:copyLen])
+	destSlice[copyLen] = 0
+	return C.uint16_t(copyLen)
+}
+
+//export goHostStoreLine
+func goHostStoreLine(row C.uint16_t, src *C.char) C.int {
+	r := int(row)
+	if r >= getTotalLines() {
+		return -1
+	}
+	var data []byte
+	if src != nil {
+		data = []byte(C.GoString(src))
+	}
+	setLineBytes(r, data)
+	gBuf.mu.Lock()
+	gBuf.fileModified = 1
+	gBuf.mu.Unlock()
+	return 0
+}
+
+//export goHostInsertLine
+func goHostInsertLine(row C.uint16_t, src *C.char) C.int {
+	r := int(row)
+	var data []byte
+	if src != nil {
+		data = []byte(C.GoString(src))
+	}
+	if insertLineAt(r, data) != 0 {
+		return -1
+	}
+	gBuf.mu.Lock()
+	if gBuf.curRow >= r {
+		gBuf.curRow++
+	}
+	gBuf.fileModified = 1
+	gBuf.mu.Unlock()
+	return 0
+}
+
+//export goHostDeleteLine
+func goHostDeleteLine(row C.uint16_t) C.int {
+	r := int(row)
+	if deleteLineAt(r) != 0 {
+		return -1
+	}
+	gBuf.mu.Lock()
+	tot := len(gBuf.lines)
+	if gBuf.curRow >= tot {
+		if tot > 0 {
+			gBuf.curRow = tot - 1
+		} else {
+			gBuf.curRow = 0
+		}
+	}
+	gBuf.fileModified = 1
+	cr := gBuf.curRow
+	gBuf.mu.Unlock()
+	unpackLine(cr)
+	return 0
+}
+
+//export goHostClearDocument
+func goHostClearDocument() {
+	bufferResetEmpty()
+}
+
+//export goHostGetTotalLines
+func goHostGetTotalLines() C.uint16_t {
+	return C.uint16_t(getTotalLines())
+}
+
+//export goHostGetCursor
+func goHostGetCursor(row *C.uint16_t, col *C.uint16_t) {
+	r, c := getCurPos()
+	if row != nil {
+		*row = C.uint16_t(r)
+	}
+	if col != nil {
+		*col = C.uint16_t(c)
+	}
+}
+
+//export goHostSetCursor
+func goHostSetCursor(row C.uint16_t, col C.uint16_t) {
+	r := int(row)
+	tot := getTotalLines()
+	if r >= tot && tot > 0 {
+		r = tot - 1
+	}
+	cr, _ := getCurPos()
+	packLine(cr)
+	setCurPos(r, int(col))
+	unpackLine(r)
+}
+
+//export goHostGetGeometry
+func goHostGetGeometry(rows *C.uint8_t, cols *C.uint8_t) {
+	r, c := getActiveDims()
+	if rows != nil {
+		*rows = C.uint8_t(r)
+	}
+	if cols != nil {
+		*cols = C.uint8_t(c)
+	}
+}
+
+//export goHostPutc
+func goHostPutc(c C.char) {
+	halConsolePutc(byte(c))
+}
+
+//export goHostPrintStr
+func goHostPrintStr(str *C.char) {
+	if str != nil {
+		halConsolePuts(C.GoString(str))
+	}
+}
+
+//export goHostGetKey
+func goHostGetKey() C.int {
+	k := halKeyboardGetKey()
+	if k == 0 {
+		return 0
+	}
+	switch k {
+	case keyUp:
+		return 256
+	case keyDown:
+		return 257
+	case keyLeft:
+		return 258
+	case keyRight:
+		return 259
+	case keyHome:
+		return 260
+	case keyEnd:
+		return 261
+	case keyPgUp:
+		return 262
+	case keyPgDn:
+		return 263
+	case keyIns:
+		return 264
+	case keyDel:
+		return 127
+	default:
+		return C.int(k)
+	}
+}
+
+//export goHostCheckKey
+func goHostCheckKey() C.int {
+	k := halKeyboardPollKey()
+	if k != 0 {
+		return 1
+	}
+	return 0
+}
+
+//export goHostLocate
+func goHostLocate(row C.uint8_t, col C.uint8_t) {
+	halConsoleLocate(uint8(row), uint8(col))
+}
+
+//export goHostHideCursor
+func goHostHideCursor() {
+	halConsoleSetCursorVis(0)
+}
+
+//export goHostShowCursor
+func goHostShowCursor() {
+	halConsoleSetCursorVis(1)
+}
+
+//export goHostSetStatusMsg
+func goHostSetStatusMsg(msg *C.char) {
+	if msg != nil {
+		modalNotifyStatus("Plugin", C.GoString(msg))
+	}
+}
+
+//export goHostRedrawScreen
+func goHostRedrawScreen() {
+	clearScreen()
+	renderAllLines()
+	halConsoleFlush()
+}
+
+//export goHostRenderStatusBar
+func goHostRenderStatusBar() {
+	renderStatusBar()
+	halConsoleFlush()
+}
+
+//export goHostModalAlert
+func goHostModalAlert(title *C.char, msg1 *C.char, msg2 *C.char) {
+	t := ""
+	if title != nil {
+		t = C.GoString(title)
+	}
+	m1 := ""
+	if msg1 != nil {
+		m1 = C.GoString(msg1)
+	}
+	m2 := ""
+	if msg2 != nil {
+		m2 = C.GoString(msg2)
+	}
+	modalAlert(t, m1, m2)
+}
+
+//export goHostModalConfirm
+func goHostModalConfirm(
+	title *C.char,
+	msg *C.char,
+	btn1 *C.char,
+	btn2 *C.char,
+) C.int {
+	t := ""
+	if title != nil {
+		t = C.GoString(title)
+	}
+	m := ""
+	if msg != nil {
+		m = C.GoString(msg)
+	}
+	b1 := ""
+	if btn1 != nil {
+		b1 = C.GoString(btn1)
+	}
+	if modalConfirm(t, m, b1) == modalResYes {
+		return 1
+	}
+	return 0
+}
+
+//export goHostGetBlockBounds
+func goHostGetBlockBounds(
+	r1 *C.uint16_t,
+	c1 *C.uint16_t,
+	r2 *C.uint16_t,
+	c2 *C.uint16_t,
+) C.int {
+	if getBlockMode() == blockModeOff {
+		return 0
+	}
+	sr, sc, er, ec := getNormBounds()
+	if r1 != nil {
+		*r1 = C.uint16_t(sr)
+	}
+	if c1 != nil {
+		*c1 = C.uint16_t(sc)
+	}
+	if r2 != nil {
+		*r2 = C.uint16_t(er)
+	}
+	if c2 != nil {
+		*c2 = C.uint16_t(ec)
+	}
+	return 1
+}
+
+//export goHostGetDocFilename
+func goHostGetDocFilename() *C.char {
+	gBuf.mu.Lock()
+	fn := gBuf.currentFilename
+	gBuf.mu.Unlock()
+	cName := C.CString(fn)
+	C.c_set_doc_filename(cName)
+	C.free(unsafe.Pointer(cName))
+	return C.c_get_doc_filename()
+}
+
+//export goHostSaveFileDialog
+func goHostSaveFileDialog(dest *C.char, maxLen C.size_t) C.int {
+	if dest == nil || maxLen == 0 {
+		return -1
+	}
+	fname := uiBrowserSaveDialog()
+	if fname == "" {
+		return -1
+	}
+	bytes := []byte(fname)
+	copyLen := len(bytes)
+	limit := int(maxLen) - 1
+	if copyLen > limit {
+		copyLen = limit
+	}
+	destSlice := unsafe.Slice((*byte)(unsafe.Pointer(dest)), maxLen)
+	copy(destSlice[:copyLen], bytes[:copyLen])
+	destSlice[copyLen] = 0
+	return 0
+}
+
+func pluginInitRegistry() {
+	for i := 0; i < 8; i++ {
+		gPluginSlots[i] = pluginSlot{}
+	}
+	gPluginSlots[0] = pluginSlot{
+		active:    true,
+		isBuiltin: true,
+		name:      "WORDCNT",
+		descText:  "Modal Dialog Summary",
+		caps:      C.SE_CAP_MODAL_UI,
+	}
+	gPluginSlots[1] = pluginSlot{
+		active:    true,
+		isBuiltin: true,
+		name:      "ROT13",
+		descText:  "Mutates Active Document",
+		caps:      C.SE_CAP_DOC_MUTATE,
+	}
+	gPluginSlots[2] = pluginSlot{
+		active:    true,
+		isBuiltin: true,
+		name:      "BEAUTIFY",
+		descText:  "Mutates Active Document",
+		caps:      C.SE_CAP_DOC_MUTATE,
+	}
+}
+
+func pluginLoadSoIntoSlot(slot int, soPath string) int {
+	if slot < 0 || slot >= 8 || soPath == "" {
+		return -1
+	}
+	cPath := C.CString(soPath)
+	defer C.free(unsafe.Pointer(cPath))
+
+	C.c_dlerror()
+	handle := C.c_dlopen(cPath)
+	if handle == nil {
+		return -1
+	}
+
+	C.c_dlerror()
+	cSym := C.CString("se_plugin_get_descriptor")
+	defer C.free(unsafe.Pointer(cSym))
+
+	entryFn := C.c_dlsym(handle, cSym)
+	if entryFn == nil {
+		C.c_dlclose(handle)
+		return -1
+	}
+
+	desc := C.c_call_get_desc(entryFn)
+	if desc == nil ||
+		desc.magic != C.SE_PLUGIN_MAGIC ||
+		desc.abi_version != C.SE_PLUGIN_ABI_VERSION ||
+		desc.execute == nil {
+		C.c_dlclose(handle)
+		return -1
+	}
+
+	if gPluginSlots[slot].active && gPluginSlots[slot].handle != nil {
+		C.c_dlclose(gPluginSlots[slot].handle)
+	}
+
+	name := C.GoString(&desc.name[0])
+	descText := C.GoString(&desc.description[0])
+
+	gPluginSlots[slot] = pluginSlot{
+		active:    true,
+		isBuiltin: false,
+		name:      name,
+		descText:  descText,
+		soPath:    soPath,
+		handle:    handle,
+		cDesc:     desc,
+		caps:      uint16(desc.capabilities),
+	}
+	return slot
+}
+
+func pluginLoadByName(filename string) int {
+	if filename == "" {
+		return -1
+	}
+	for i := 0; i < 8; i++ {
+		if gPluginSlots[i].active &&
+			strings.EqualFold(gPluginSlots[i].name, filename) {
+			return i
+		}
+	}
+	base := filename
+	if dot := strings.LastIndexByte(base, '.'); dot >= 0 {
+		base = base[:dot]
+	}
+	baseLower := strings.ToLower(base)
+
+	candidates := []string{
+		filename,
+		"plugins/" + baseLower + ".so",
+		"./" + baseLower + ".so",
+		"plugins/" + base + ".so",
+		"./" + base + ".so",
+	}
+	for _, cand := range candidates {
+		if strings.HasSuffix(cand, ".so") {
+			if _, err := os.Stat(cand); err == nil {
+				for s := 0; s < 8; s++ {
+					if !gPluginSlots[s].active {
+						return pluginLoadSoIntoSlot(
+							s, cand,
+						)
+					}
+				}
+			}
+		}
+	}
+	return -1
+}
+
+func pluginAutoloadMgr() {
+	cfgPaths := []string{"plugins/PLUGIN.CFG", "PLUGIN.CFG"}
+	for _, cp := range cfgPaths {
+		f, err := os.Open(cp)
+		if err != nil {
+			continue
+		}
+		scanner := bufio.NewScanner(f)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if strings.HasPrefix(line, "SLOT") &&
+				len(line) >= 7 &&
+				line[4] >= '0' && line[4] <= '7' &&
+				line[5] == '=' {
+				slot := int(line[4] - '0')
+				val := strings.TrimSpace(line[6:])
+				if val == "" {
+					continue
+				}
+				base := val
+				dot := strings.LastIndexByte(base, '.')
+				if dot >= 0 {
+					base = base[:dot]
+				}
+				baseLower := strings.ToLower(base)
+				p1 := "plugins/" + baseLower + ".so"
+				p2 := "./" + baseLower + ".so"
+				if _, err := os.Stat(p1); err == nil {
+					pluginLoadSoIntoSlot(slot, p1)
+				} else if _, err := os.Stat(p2); err == nil {
+					pluginLoadSoIntoSlot(slot, p2)
+				}
+			}
+		}
+		f.Close()
+		break
+	}
+
+	if !gPluginSlots[3].active {
+		if _, err := os.Stat("plugins/markdown.so"); err == nil {
+			pluginLoadSoIntoSlot(3, "plugins/markdown.so")
+		} else if _, err := os.Stat("./markdown.so"); err == nil {
+			pluginLoadSoIntoSlot(3, "./markdown.so")
+		}
+	}
+}
+
+func pluginUnloadSlot(slot int) {
+	if slot < 0 || slot >= 8 || !gPluginSlots[slot].active {
+		return
+	}
+	if gPluginSlots[slot].handle != nil {
+		C.c_dlclose(gPluginSlots[slot].handle)
+	}
+	gPluginSlots[slot] = pluginSlot{}
+}
+
+func pluginCleanup() {
+	for i := 0; i < 8; i++ {
+		if !gPluginSlots[i].isBuiltin {
+			pluginUnloadSlot(i)
+		}
+	}
+}
+
+func pluginExecSlot(slot int, action int) int {
+	if slot < 0 || slot >= 8 || !gPluginSlots[slot].active {
+		return -1
+	}
+
+	slotEntry := gPluginSlots[slot]
+	if slotEntry.isBuiltin {
+		if action == 0 {
+			if slot == 0 {
+				runWordCount()
+				return 0
+			} else if slot == 1 {
+				runRot13Line()
+				renderAllLines()
+				return 1
+			} else if slot == 2 {
+				beautifyAssemblyBuffer()
+				return 2
+			}
+		} else if action == 1 {
+			if slot == 0 {
+				modalAlert(
+					"About WORDCNT",
+					"Document Statistics summary counter",
+					"Built-in Screen Editor Plugin",
+				)
+			} else if slot == 1 {
+				modalAlert(
+					"About ROT13",
+					"ROT13 alphabetical shift cipher",
+					"Built-in Screen Editor Plugin",
+				)
+			} else if slot == 2 {
+				modalAlert(
+					"About BEAUTIFY",
+					"Z80 assembly code formatter",
+					"Built-in Screen Editor Plugin",
+				)
+			}
+			return 0
+		} else if action == 2 {
+			modalAlert("Configuration",
+				"This plugin has no configurable settings.",
+				"Default parameters are active.")
+			return 0
+		}
+		return 0
+	}
+
+	if slotEntry.cDesc == nil {
+		return -1
+	}
+
+	cr, cc := getCurPos()
+	packLine(cr)
+	unpackLine(cr)
+
+	gBuf.mu.Lock()
+	actLen := len(gBuf.activeLineBuf)
+	var cActBuf *C.char
+	if actLen > 0 {
+		cActBuf = (*C.char)(unsafe.Pointer(&gBuf.activeLineBuf[0]))
+	}
+	fmod := gBuf.fileModified
+	curFn := gBuf.currentFilename
+	gBuf.mu.Unlock()
+
+	C.c_sync_to_host(
+		cActBuf,
+		C.uint16_t(actLen),
+		C.uint16_t(cr),
+		C.uint16_t(cc),
+		C.uint8_t(fmod),
+	)
+	cFn := C.CString(curFn)
+	C.c_set_doc_filename(cFn)
+	C.free(unsafe.Pointer(cFn))
+
+	res := 0
+	if action == 0 {
+		res = int(C.c_call_execute(slotEntry.cDesc))
+	} else if action == 1 {
+		if slotEntry.cDesc.about != nil {
+			res = int(C.c_call_about(slotEntry.cDesc))
+		} else {
+			modalAlert("About "+slotEntry.name, slotEntry.descText,
+				"Native Linux Dynamic Shared Object")
+		}
+	} else if action == 2 {
+		if slotEntry.cDesc.config != nil {
+			res = int(C.c_call_config(slotEntry.cDesc))
+		} else {
+			modalAlert("Configuration",
+				"This plugin has no configurable settings.",
+				"Default parameters are active.")
+		}
+	}
+
+	if res == int(C.SE_PLUGIN_LINE_MOD) {
+		newLen := int(C.c_get_host_active_len())
+		cBuf := C.c_get_host_active_buf()
+		gBuf.mu.Lock()
+		gBuf.activeLineBuf = make([]byte, newLen)
+		if newLen > 0 {
+			copy(
+				gBuf.activeLineBuf,
+				C.GoBytes(unsafe.Pointer(cBuf), C.int(newLen)),
+			)
+		}
+		gBuf.activeLineDirty = 1
+		gBuf.fileModified = 1
+		row := gBuf.curRow
+		gBuf.mu.Unlock()
+		packLine(row)
+		renderAllLines()
+		renderStatusBar()
+	} else if res == int(C.SE_PLUGIN_DOC_MOD) {
+		gBuf.mu.Lock()
+		gBuf.fileModified = 1
+		row := gBuf.curRow
+		gBuf.mu.Unlock()
+		packLine(row)
+		unpackLine(row)
+		clearScreen()
+		renderAllLines()
+		renderStatusBar()
+	} else if C.c_get_host_doc_modified() != 0 {
+		gBuf.mu.Lock()
+		gBuf.fileModified = 1
+		gBuf.mu.Unlock()
+	}
+	return res
 }
 
 func showPluginPalette() {
+	ctx := plugCtxEditor
+	if getIsSplashScreen() != 0 {
+		ctx = plugCtxSplash
+	}
+	showPluginPaletteCtx(ctx)
+}
+
+func showPluginPaletteCtx(ctx int) {
+	var activeIndices []int
+	for i := 0; i < 8; i++ {
+		if gPluginSlots[i].active {
+			activeIndices = append(activeIndices, i)
+		}
+	}
+
+	if len(activeIndices) == 0 {
+		modalAlert("Plugin Palette", "No plugins are currently loaded.",
+			"Use Ctrl+Z to load dynamic plugins.")
+		return
+	}
+
 	activeRows, activeCols := getActiveDims()
 	width := uint8(50)
-	height := uint8(9)
+	height := uint8(len(activeIndices) + 6)
 	top := uint8(1)
 	if activeRows > height {
 		top = ((activeRows - height) / 2) + 1
@@ -69,9 +991,20 @@ func showPluginPalette() {
 		left = ((activeCols - width) / 2) + 1
 	}
 
-	title := "        Plugins for Editor (Run Plugin)         "
-	if getIsSplashScreen() != 0 {
+	title := "          All Available Installed Plugins       "
+	switch ctx {
+	case plugCtxEditor:
+		title = "        Plugins for Editor (Run Plugin)         "
+	case plugCtxSplash:
 		title = "          All Available Installed Plugins       "
+	case plugCtxConfig:
+		title = "       Plugins with Configurable Settings       "
+	case plugCtxMemInfo:
+		title = "        Plugins with Far RAM Memory Usage       "
+	case plugCtxPluginMgr:
+		title = "            Installed Plugin Catalog            "
+	case plugCtxHelp:
+		title = "       Plugins with Embedded Documentation      "
 	}
 
 	sel := 0
@@ -80,23 +1013,24 @@ func showPluginPalette() {
 	for {
 		modalDrawFrame(top, left, width, height, title)
 
-		for i := 0; i < 3; i++ {
+		for i, slotIdx := range activeIndices {
 			marker := ' '
 			if i == sel {
 				marker = '>'
 			}
-			name := paletteItems[i][0]
-			desc := paletteItems[i][1]
+			name := gPluginSlots[slotIdx].name
+			desc := gPluginSlots[slotIdx].descText
 			lineStr := fmt.Sprintf(
-				"%c[%d] %-13s%-30s",
-				marker, i, name, desc,
+				"%c[%d] %-13.13s%-30.30s",
+				marker, slotIdx, name, desc,
 			)
 			modalDrawRowLeft(top+3+uint8(i), left, width, lineStr)
 		}
 
-		modalDrawHorizBorder(top+6, left, width)
+		actCount := uint8(len(activeIndices))
+		modalDrawHorizBorder(top+3+actCount, left, width)
 		modalDrawRowCentered(
-			top+7, left, width,
+			top+4+actCount, left, width,
 			" [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ",
 		)
 		halConsoleFlush()
@@ -116,17 +1050,27 @@ func showPluginPalette() {
 			if sel > 0 {
 				sel--
 			} else {
-				sel = 2
+				sel = len(activeIndices) - 1
 			}
 			continue
 		}
 		if k == keyDown || k == keyTab {
-			sel = (sel + 1) % 3
+			sel = (sel + 1) % len(activeIndices)
 			continue
 		}
-		if k >= '0' && k <= '2' {
-			sel = int(k - '0')
-			break
+		if k >= '0' && k <= '7' {
+			targetSlot := int(k - '0')
+			found := false
+			for i, idx := range activeIndices {
+				if idx == targetSlot {
+					sel = i
+					found = true
+					break
+				}
+			}
+			if found {
+				break
+			}
 		}
 		if k == keyEnter {
 			break
@@ -136,54 +1080,225 @@ func showPluginPalette() {
 	if getIsSplashScreen() == 0 {
 		halConsoleSetCursorVis(1)
 	}
-	if sel == 0 {
-		if getIsSplashScreen() == 0 {
-			renderAllLines()
+	slotToExec := activeIndices[sel]
+	res := pluginExecSlot(slotToExec, 0)
+	if res == keyCtrlQ || res == 17 {
+		if modalConfirmSaveChanges() != modalResCancel {
+			setExitFlag(1)
 		}
-		runWordCount()
-	} else if sel == 1 {
-		runRot13Line()
-		if getIsSplashScreen() == 0 {
-			renderAllLines()
+	}
+	if getIsSplashScreen() == 0 {
+		halConsoleSetCursorVis(1)
+		renderAllLines()
+	}
+}
+
+func modalPromptText(title, prompt string, maxLen int) string {
+	activeRows, activeCols := getActiveDims()
+	width := uint8(50)
+	height := uint8(7)
+	top := uint8(1)
+	if activeRows > height {
+		top = ((activeRows - height) / 2) + 1
+	}
+	left := uint8(1)
+	if activeCols > width {
+		left = ((activeCols - width) / 2) + 1
+	}
+	fieldLen := 30
+	buf := make([]byte, 0, maxLen)
+	cursorPos := 0
+	inputLeft := left + uint8((int(width)-(fieldLen+4))/2)
+
+	halConsoleSetCursorVis(0)
+	for {
+		modalDrawFrame(top, left, width, height, title)
+		if prompt != "" {
+			modalDrawRowCentered(top+3, left, width, prompt)
 		}
-	} else if sel == 2 {
-		beautifyAssemblyBuffer()
+		modalDrawRowCentered(
+			top+5, left, width,
+			"[Enter]=Confirm      [ESC]=Cancel",
+		)
+
+		halConsoleLocate(top+4, inputLeft)
+		halConsolePuts("[ ")
+		halConsoleSetAttr(attrInverse)
+		disp := buf
+		if len(disp) > fieldLen {
+			disp = disp[len(disp)-fieldLen:]
+		}
+		for i := 0; i < fieldLen; i++ {
+			if i < len(disp) {
+				halConsolePutc(disp[i])
+			} else {
+				halConsolePutc(' ')
+			}
+		}
+		halConsoleSetAttr(attrNormal)
+		halConsolePuts(" ]")
+
+		cOffset := cursorPos
+		if len(buf) > fieldLen {
+			cOffset = fieldLen
+		}
+		halConsoleLocate(top+4, inputLeft+2+uint8(cOffset))
+		halConsoleSetCursorVis(1)
+		halConsoleFlush()
+
+		k := halKeyboardWaitKey()
+		if k == 0 {
+			continue
+		}
+		if k == keyEnter {
+			halConsoleSetCursorVis(0)
+			return string(buf)
+		}
+		if k == keyEsc {
+			halConsoleSetCursorVis(0)
+			return ""
+		}
+		if k == keyLeft {
+			if cursorPos > 0 {
+				cursorPos--
+			}
+		} else if k == keyRight {
+			if cursorPos < len(buf) {
+				cursorPos++
+			}
+		} else if k == keyHome || k == keyCtrlA {
+			cursorPos = 0
+		} else if k == keyEnd || k == keyCtrlE {
+			cursorPos = len(buf)
+		} else if k == keyBs || k == keyBsAlt {
+			if cursorPos > 0 {
+				buf = append(
+					buf[:cursorPos-1],
+					buf[cursorPos:]...,
+				)
+				cursorPos--
+			}
+		} else if k == keyDel || k == keyCtrlD {
+			if cursorPos < len(buf) {
+				buf = append(
+					buf[:cursorPos],
+					buf[cursorPos+1:]...,
+				)
+			}
+		} else if k >= 32 && k <= 126 && len(buf) < maxLen {
+			tail := append([]byte{k}, buf[cursorPos:]...)
+			buf = append(buf[:cursorPos], tail...)
+			cursorPos++
+		}
 	}
 }
 
 func pluginManagerUI() {
-	prevSplash := getIsSplashScreen()
-	setIsSplashScreen(1)
+	activeRows, activeCols := getActiveDims()
+	width := uint8(60)
+	height := uint8(16)
+	top := uint8(1)
+	if activeRows > height {
+		top = ((activeRows - height) / 2) + 1
+	}
+	left := uint8(1)
+	if activeCols > width {
+		left = ((activeCols - width) / 2) + 1
+	}
+	selected := 0
+
 	halConsoleSetCursorVis(0)
 
-	lines := []string{
-		"          Installed Plugin Subsystem",
-		"",
-		"  Slot 0 : WORDCNT  (Document Statistics) [Active]",
-		"  Slot 1 : ROT13    (ROT13 Cipher)        [Active]",
-		"  Slot 2 : BEAUTIFY (Z80 Formatter)       [Active]",
-		"  Slot 3 : [Empty Slot]",
-		"",
-		"  Status : Builtin Linux 64-Bit Subsystem",
-		"  Notice : All core plugins are permanently resident.",
-		"",
-		"              Press any key to return",
-	}
-
 	for {
-		renderCenteredTextBlock(lines, 54)
+		modalDrawFrame(top, left, width, height, "Plugin Manager")
+		modalDrawRowLeft(
+			top+3, left, width,
+			"   Slot  Name      Status      Type",
+		)
+
+		for i := 0; i < 8; i++ {
+			statusStr := "(empty)"
+			typeStr := "---"
+			nameStr := "--------"
+
+			if gPluginSlots[i].active {
+				statusStr = "Active"
+				if gPluginSlots[i].isBuiltin {
+					typeStr = "Builtin"
+				} else {
+					typeStr = "Shared Lib"
+				}
+				nameStr = gPluginSlots[i].name
+			}
+
+			marker := ' '
+			if i == selected {
+				marker = '>'
+			}
+			buf := fmt.Sprintf(
+				"  %c[%d]   %-8.8s  %-10s  %s",
+				marker, i, nameStr, statusStr, typeStr,
+			)
+			modalDrawRowLeft(top+4+uint8(i), left, width, buf)
+		}
+
+		helpLine := "[Up/Dn]=Sel  [L]=Load  " +
+			"[U]=Unload  [A]=About  [Q]=Exit"
+		modalDrawHorizBorder(top+12, left, width)
+		modalDrawRowCentered(top+13, left, width, helpLine)
+		halConsoleFlush()
+
 		k := halKeyboardWaitKey()
-		if k == keyCtrlP {
-			showPluginPalette()
+		if k == 0 {
 			continue
 		}
-		break
+		if k == keyEsc || k == 'q' || k == 'Q' {
+			break
+		}
+		if k == keyUp {
+			selected = (selected - 1 + 8) % 8
+		} else if k == keyDown || k == keyTab {
+			selected = (selected + 1) % 8
+		} else if k >= '0' && k <= '7' {
+			selected = int(k - '0')
+		} else if k == 'u' || k == 'U' {
+			pluginUnloadSlot(selected)
+		} else if k == 'l' || k == 'L' {
+			soPath := modalPromptText(
+				"Load Shared Object",
+				"Enter .so path:",
+				128,
+			)
+			if soPath != "" {
+				if pluginLoadSoIntoSlot(selected, soPath) < 0 {
+					errStr := "Could not load " +
+						"shared object."
+					cErr := C.c_dlerror()
+					if cErr != nil {
+						errStr = C.GoString(cErr)
+					}
+					modalAlert(
+						"Load Failed",
+						"Could not load shared object.",
+						errStr,
+					)
+				}
+			}
+		} else if k == 'a' || k == 'A' {
+			if gPluginSlots[selected].active {
+				pluginExecSlot(selected, 1)
+			}
+		} else if k == keyEnter {
+			if gPluginSlots[selected].active {
+				pluginExecSlot(selected, 0)
+				break
+			}
+		}
 	}
 
-	clearScreen()
-	setIsSplashScreen(prevSplash)
-	if prevSplash == 0 {
+	if getIsSplashScreen() == 0 {
 		halConsoleSetCursorVis(1)
+		clearScreen()
 		renderAllLines()
 	}
 }

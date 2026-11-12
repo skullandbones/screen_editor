@@ -598,7 +598,7 @@ func showSplashScreen() {
 			setIsSplashScreen(1)
 			halConsoleSetCursorVis(0)
 			needRender = true
-		case 'p', 'P':
+		case 'p', 'P', keyCtrlZ:
 			pluginManagerUI()
 			setIsSplashScreen(1)
 			halConsoleSetCursorVis(0)
