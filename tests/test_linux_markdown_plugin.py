@@ -659,8 +659,11 @@ def run_conformance_suite(profile_key, profile):
             print(f"[-] Step 7: Save File screen not displayed. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        ok_fn, out_fn = read_until(master, b"README.TXT",
-                                   timeout=8.0 * timeout_mult)
+        if b"README.TXT" in out:
+            ok_fn, out_fn = True, out
+        else:
+            ok_fn, out_fn = read_until(master, b"README.TXT",
+                                       timeout=8.0 * timeout_mult)
         if not ok_fn:
             print(f"[-] Step 7: Default save filename missing. "
                   f"Buffer: {repr(out_fn[-300:])}", flush=True)
