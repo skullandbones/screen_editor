@@ -477,6 +477,24 @@ package body Se_Hal is
       return Se_Config.KEY_ESC;
    end Hal_Keyboard_Get_Key;
 
+   function Hal_Keyboard_Check_Key return Natural is
+      Pfd : Pollfd;
+      Ret : int;
+   begin
+      if Key_Head < Key_Tail then
+         return 1;
+      end if;
+      Pfd.fd      := 0;
+      Pfd.events  := POLLIN;
+      Pfd.revents := 0;
+      Ret := C_Poll (Pfd'Address, 1, 0);
+      if Ret > 0 and then (Pfd.revents and POLLIN) /= 0 then
+         return 1;
+      else
+         return 0;
+      end if;
+   end Hal_Keyboard_Check_Key;
+
    function Hal_Storage_Get_Free_Kb return Natural is
    begin
       return 32;

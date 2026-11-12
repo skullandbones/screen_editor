@@ -262,7 +262,7 @@ $(TARGET_ADA): $(ADA_SRCS)
 	@echo "==> Compiling $(TARGET_ADA) with gnatmake..."
 	mkdir -p ports/ada/build
 	$(GNATMAKE) -O2 -gnat2012 -D ports/ada/build -Iports/ada/src \
-		-o $(TARGET_ADA) ports/ada/src/se_ada.adb
+		-o $(TARGET_ADA) ports/ada/src/se_ada.adb -largs -ldl
 
 $(TARGET_A68): $(A68_SRCS)
 	@echo "==> Compiling $(TARGET_A68) with $(A68G) -O2 C backend..."

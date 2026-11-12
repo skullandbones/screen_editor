@@ -9,6 +9,7 @@ with Se_Hal;
 with Se_File_Io;
 with Se_Ui_Render;
 with Se_Editor;
+with Se_Plugin_Mgr;
 
 procedure Se_Ada is
 
@@ -135,6 +136,8 @@ begin
       Dum_Res := Se_Buffer.Buffer_Init;
       Se_Hal.Hal_Console_Init;
       Se_Editor.Editor_Init;
+      Se_Plugin_Mgr.Plugin_Init_Registry;
+      Se_Plugin_Mgr.Plugin_Autoload_Mgr;
 
       if File_Len > 0 then
          Dum_Res := Se_File_Io.File_Load (File_Path (1 .. File_Len));
@@ -167,9 +170,11 @@ begin
          end if;
       end loop;
 
+      Se_Plugin_Mgr.Plugin_Cleanup;
       Se_Hal.Hal_Console_Cleanup;
    exception
       when others =>
+         Se_Plugin_Mgr.Plugin_Cleanup;
          Se_Hal.Hal_Console_Cleanup;
          raise;
    end;
