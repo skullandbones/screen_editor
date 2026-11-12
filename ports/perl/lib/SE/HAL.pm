@@ -206,6 +206,10 @@ sub read_byte_timeout {
     return -1;
 }
 
+sub check_key {
+    return (defined $io_select && $io_select->can_read(0)) ? 1 : 0;
+}
+
 sub wait_key {
     while (1) {
         if ($resize_pending) {

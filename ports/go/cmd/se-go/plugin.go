@@ -498,11 +498,7 @@ func goHostGetKey() C.int {
 
 //export goHostCheckKey
 func goHostCheckKey() C.int {
-	k := halKeyboardPollKey()
-	if k != 0 {
-		return 1
-	}
-	return 0
+	return C.int(halKeyboardCheckKey())
 }
 
 //export goHostLocate
@@ -622,11 +618,13 @@ func goHostGetDocFilename() *C.char {
 //export goHostSaveFileDialog
 func goHostSaveFileDialog(dest *C.char, maxLen C.size_t) C.int {
 	if dest == nil || maxLen == 0 {
-		return -1
+		return 0
 	}
-	fname := uiBrowserSaveDialog()
+	prefill := C.GoString(dest)
+	fname := uiBrowserSaveDialogPrefill(prefill)
 	if fname == "" {
-		return -1
+		*dest = 0
+		return 0
 	}
 	bytes := []byte(fname)
 	copyLen := len(bytes)
@@ -637,7 +635,7 @@ func goHostSaveFileDialog(dest *C.char, maxLen C.size_t) C.int {
 	destSlice := unsafe.Slice((*byte)(unsafe.Pointer(dest)), maxLen)
 	copy(destSlice[:copyLen], bytes[:copyLen])
 	destSlice[copyLen] = 0
-	return 0
+	return 1
 }
 
 func pluginInitRegistry() {
@@ -775,6 +773,10 @@ func pluginAutoloadMgr() {
 				slot := int(line[4] - '0')
 				val := strings.TrimSpace(line[6:])
 				if val == "" {
+					continue
+				}
+				if _, err := os.Stat(val); err == nil {
+					pluginLoadSoIntoSlot(slot, val)
 					continue
 				}
 				base := val
@@ -1077,6 +1079,13 @@ func showPluginPaletteCtx(ctx int) {
 		}
 	}
 
+	for halKeyboardCheckKey() != 0 {
+		dk := halKeyboardGetKey()
+		if dk != 13 && dk != 10 && dk != keyEnter && dk > 0 {
+			break
+		}
+	}
+
 	if getIsSplashScreen() == 0 {
 		halConsoleSetCursorVis(1)
 	}
@@ -1087,6 +1096,7 @@ func showPluginPaletteCtx(ctx int) {
 			setExitFlag(1)
 		}
 	}
+	halConsoleClear()
 	if getIsSplashScreen() == 0 {
 		halConsoleSetCursorVis(1)
 		renderAllLines()

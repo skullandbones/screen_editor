@@ -872,9 +872,11 @@ PROC show splash screen = VOID: (
         need render := TRUE
       ELIF k = key ctrl p THEN
         show plugin palette;
-        set is splash screen(1);
-        hal console set cursor vis(0);
-        need render := TRUE
+        IF get exit flag = 0 THEN
+          set is splash screen(1);
+          hal console set cursor vis(0);
+          need render := TRUE
+        FI
       ELIF k = ABS "o" OR k = ABS "O" OR k = key ctrl o THEN
         IF modal confirm save changes /= modal res cancel THEN
           STRING fname = ui browser open dialog;

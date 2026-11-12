@@ -649,6 +649,7 @@ sub run_editor_loop {
                 $need_splash_render = 1;
             } elsif ($k == SE::HAL::KEY_CTRL_P) {
                 SE::Plugin::show_palette();
+                last if $SE::Render::exit_flag;
                 $need_splash_render = 1;
             } elsif ($k == ord('c') || $k == ord('C')) {
                 SE::Render::show_config_screen();
@@ -788,6 +789,7 @@ sub run_editor_loop {
                 $SE::Render::exit_flag = 1;
             } elsif ($k == SE::HAL::KEY_CTRL_P) {
                 SE::Plugin::show_palette();
+                last if $SE::Render::exit_flag;
                 SE::Render::render_all_lines();
             } elsif ($k == SE::HAL::KEY_CTRL_Y) {
                 SE::Plugin::run_beautify();

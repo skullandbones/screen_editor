@@ -3034,7 +3034,7 @@ have been resolved and archived.
   buffer, WordStar / SE keybindings, `SE.CFG` parser, dynamic plugin discovery.
 - **Build Target**: `make se-rs` / `make se-rust` (produces `se-rs`, verified
   via `make test-rust`).
-- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.19 Resolved; 0 Open).
+- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.20 Resolved; 0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.6.1: Line Feed (`\n`, `0x0A`) Not Accepted as Enter in Modals**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, Section 8.3.
@@ -3595,6 +3595,36 @@ have been resolved and archived.
       to enforce `r < start_row || col < start_col` on wrap-around and track
       `had_previous_match`. Validated via Steps 34–38 of
       `tests/test_editor_headless.py --rust`.
+  - [x] **Bug 2.6.20: Plugin Palette Redraw Storm, Autoload Path Probe,
+    Save Dialog Prefill, and Host Return Code [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 10, 14;
+      `plugins/PLUGIN_ABI.md` Section 2.1;
+      `ports/rust/src/plugin_mgr.rs`, `ports/rust/src/ui_browser.rs`.
+    - *Issue*: In `se-rs`:
+      1. `show_plugin_palette_ctx()` and `show_plugin_manager()` continuously
+         redrew the full modal frame on every 50ms tick when no key was
+         pressed (`if k == 0 { continue; }`), spamming PTY output and causing
+         PTY drain loops in automated test harnesses to hang indefinitely.
+      2. `plugin_autoload_mgr()` stripped paths by splitting on `.`
+         (`val.split('.').next()`), generating invalid paths like
+         `plugins/plugins/markdown.so`.
+      3. `host_save_file_dialog()` returned `0` on success and `-1` on cancel
+         instead of standard C ABI `1` on success and `0` on cancel, causing
+         `markdown.so` to abort file export (`if (res <= 0) return`).
+      4. `ui_browser_save_dialog()` did not support prefilling the filename
+         box from the caller's buffer.
+      5. `show_plugin_palette_ctx()` redrew the editor screen before executing
+         the plugin and failed to drain trailing enter keystrokes.
+    - *Resolution*:
+      1. Replaced busy-redraw loops with key waiting in `plugin_mgr.rs`.
+      2. Tested direct path existence before falling back to stem guessing in
+         `plugin_autoload_mgr()`.
+      3. Added `ui_browser_save_dialog_prefill()` and fixed
+         `host_save_file_dialog()` to return `1` on success and `0` on cancel.
+      4. Redrew the editor screen after plugin execution rather than before,
+         and drained pending enter keystrokes.
+      5. Validated 100% pass across all 11 stages in
+         `tests/test_linux_markdown_plugin.py --rust`.
 
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
@@ -3604,7 +3634,7 @@ have been resolved and archived.
   `SE.CFG` reader/writer, modular Python plugins.
 - **Build Target**: `make se-py` (verified via `make test-py`).
 - **Status**: Complete / 0 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
-  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.109 Resolved; Bugs 2.7.45,
+  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.110 Resolved; Bugs 2.7.45,
   2.7.64, 2.7.72, 2.7.88, 2.7.90, 2.7.91 Rejected).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.7.1: Unreachable File Save (Ctrl+S) Due to Dispatch Collision**:
@@ -5194,6 +5224,28 @@ have been resolved and archived.
       keystrokes are processed. Validated via
       `test_horizontal_panning_and_line_barrier`.
 
+  - [x] **Bug 2.7.110: Plugin Save Dialog Prompt & Premature Palette Redraw**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 10, 14;
+      `plugins/PLUGIN_ABI.md` Section 2.1;
+      `ports/python/se/plugin.py`.
+    - *Issue*: In `se-py` (Profile 7):
+      1. `cb_save_file_dialog()` invoked a simplified Tier 2 modal text prompt
+         (`prompt_text`) instead of the canonical Tier 1 full-screen directory
+         browser workspace (`action_directory_browser(mode="save")`), returned
+         `0` instead of standard C ABI `1` on confirmed save, and failed to pass
+         the caller's prefill buffer (`README.TXT`).
+      2. `show_palette()` called `_refresh_editor_screen()` immediately before
+         invoking `exec_slot()`, contaminating PTY buffers with raw editor text
+         and failing to drain trailing enter keystrokes.
+    - *Resolution*:
+      1. Updated `cb_save_file_dialog()` to extract `dest` prefill and delegate
+         to `action_directory_browser(mode="save", initial_text=prefill)`.
+      2. Returned `1` on confirmed save and `0` on cancel.
+      3. Removed premature `_refresh_editor_screen()` call before plugin
+         execution and drained pending enter keystrokes.
+      4. Validated 100% pass across all 11 stages in
+         `tests/test_linux_markdown_plugin.py --python`.
+
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,
   standard 64KB TPA).
@@ -6731,7 +6783,7 @@ have been resolved and archived.
   ANSI VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-pas` (produces `se-pas`, verified via
   `make test-pascal` and `python3 tests/test_linux_native.py --pascal`).
-- **Status**: Complete / 0 Open (Bugs 2.9.1–2.9.11 Resolved).
+- **Status**: Complete / 0 Open (Bugs 2.9.1–2.9.12 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.9.1: Find Text Modal Layout, Missing Case Toggle & Block Fill**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1534-1565`),
@@ -6917,6 +6969,31 @@ have been resolved and archived.
       `tests/test_ui_ux_compliance.py` (all tests passed), and
       `tests/test_shell_terminal_restore.py --pascal` (7/7 steps passed).
 
+  - [x] **Bug 2.9.12: Plugin Palette Busy Loop, Autoload Path Probe,
+    Save Dialog Prefill, and Trailing Enter Draining [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 10, 14;
+      `plugins/PLUGIN_ABI.md` Section 2.1;
+      `ports/pascal/src/SePluginMgr.pas`, `ports/pascal/src/SeUiBrowser.pas`.
+    - *Issue*: In `se-pas` (Profile 9):
+      1. `ShowPluginPalette` and `PluginManagerUi` continuously redrew the modal
+         frame on every 50ms tick when no key was pressed (`if k = 0 then`),
+         flooding PTY output buffers and causing test harness drain loops to
+         hang indefinitely.
+      2. `PluginAutoloadMgr` stripped paths before probing, failing to load
+         shared libraries specified with paths (`plugins/markdown.so`).
+      3. `HostApiSaveFileDialog` failed to pass the caller's prefill buffer
+         (`README.TXT`) into `UiBrowserSaveDialog`.
+      4. Trailing enter keystrokes (`\r`) were not drained on plugin selection.
+    - *Resolution*:
+      1. Replaced busy-redraw loops with sleeping key waits in `SePluginMgr`.
+      2. Tested direct path existence before fallback stem guessing in
+         `PluginAutoloadMgr`.
+      3. Implemented `UiBrowserSaveDialogPrefill` in `SeUiBrowser.pas` and
+         passed caller prefill in `HostApiSaveFileDialog`.
+      4. Drained pending enter keystrokes prior to plugin execution.
+      5. Validated 100% pass across all 11 stages in
+         `tests/test_linux_markdown_plugin.py --pascal`.
+
 ### 2.10 Profile 10: Linux Native Ada Profile (`ports/ada/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -6925,7 +7002,7 @@ have been resolved and archived.
   VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-ada` (produces `se-ada`, verified via
   `make test-ada` and `python3 tests/test_linux_native.py --ada`).
-- **Status**: Complete / 0 Open (Bugs 2.10.1–2.10.7 Resolved).
+- **Status**: Complete / 0 Open (Bugs 2.10.1–2.10.8 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.10.1: Missing --ada Flag in 75-Step Headless Harness [FIXED]**:
     - *Reference*: `tests/test_editor_headless.py`.
@@ -7061,6 +7138,32 @@ have been resolved and archived.
       `tests/test_shell_terminal_restore.py --ada` (7/7 steps passed), and
       `tests/test_ui_ux_compliance.py` (10/10 steps passed).
 
+  - [x] **Bug 2.10.8: Plugin Palette Busy Loop, Autoload Path, and Save Prefill
+    [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7, 8; `plugins/PLUGIN_ABI.md`;
+      `ports/ada/src/se_plugin_mgr.adb`; `ports/ada/src/se_ui_browser.ads`;
+      `ports/ada/src/se_ui_browser.adb`.
+    - *Issue*: In `se_plugin_mgr.adb`, `Show_Plugin_Palette` and
+      `Plugin_Manager_Ui` polled for keystrokes in a tight loop when `K = 0`
+      without sleeping, redrawing modal frames repeatedly and flooding the PTY.
+      Trailing enter (`\r`) keystrokes from plugin selection leaked into the
+      plugin reader mode, advancing the initial document line. In addition,
+      `Host_Get_Key` returned unmapped internal keycodes for extended keys
+      rather than C ABI keycodes, `Host_Save_File_Dialog` discarded caller
+      filename prefill (`README.TXT`), and `Plugin_Autoload_Mgr` did not test
+      whether config paths (e.g. `plugins/markdown.so`) existed directly on
+      disk before attempting extension stripping.
+    - *Resolution*: Implemented `delay 0.01` polling wait in
+      `Show_Plugin_Palette` and `Plugin_Manager_Ui`, drained trailing enter
+      keystrokes prior to executing plugins, added `Prefill` parameter to
+      `Ui_Browser_Save_Dialog`, updated `Host_Get_Key` to map extended keys
+      to C ABI keycodes, and checked direct file existence in
+      `Plugin_Autoload_Mgr`. Validated via
+      `tests/test_linux_markdown_plugin.py --ada`,
+      `tests/test_shell_terminal_restore.py --ada`, and
+      `tests/test_directory_navigation.py --ada`.
+
+
 ### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -7070,7 +7173,7 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: Complete / 0 Open (Bugs 2.11.1–2.11.19 Resolved).
+- **Status**: Complete / 0 Open (Bugs 2.11.1–2.11.20 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -7512,6 +7615,32 @@ have been resolved and archived.
       5. Validated via `tests/test_linux_native.py --a68` (58/58 passed),
          `tests/test_shell_terminal_restore.py --a68` (7/7 passed), and
          `tests/test_directory_navigation.py --a68` (5/5 passed).
+  - [x] **Bug 2.11.20: Plugin Bridge Keycode Translation, Save Dialog, and
+    Exit Code Propagation [FIXED]**:
+    - *Reference*: `ports/a68/src/se_plugin_bridge.c`,
+      `ports/a68/src/se_plugin_mgr.a68`, `ports/a68/src/se_editor.a68`.
+    - *Issue*: `tests/test_linux_markdown_plugin.py --a68` identified four
+      plugin integration bugs in the Algol 68 profile:
+      1. `host_get_key` returned `BR_KEY_BS` (8) instead of 127 for keycode 127
+         and dropped extended escape sequences (`\x1b[1;5H` / `\x1b[1;5F`),
+         breaking DEL handling and Ctrl+Home / Ctrl+End navigation.
+      2. Trailing Enter (`\r`) keystrokes from palette selection remained in
+         `STDIN_FILENO`, causing Markdown reader mode to advance viewport to
+         Line 2 upon initialization.
+      3. `host_save_file_dialog` was stubbed returning -1 without rendering the
+         Tier 1 Save File Directory Browser.
+      4. `show plugin palette` in `se_plugin_mgr.a68` discarded the return code
+         from `plugin exec slot`, ignoring `KEY_CTRL_Q` (17) exit requests and
+         forcing redrawing of editor lines.
+    - *Resolution*: Updated `host_get_key` in `se_plugin_bridge.c` to return
+      127 for DEL and translate `\x1b[1;5H` / `\x1b[1;5F` to `KEY_CTRL_T` /
+      `KEY_CTRL_G`. Implemented pending Enter/Newline keystroke drain in
+      `se_bridge_exec_slot`. Implemented canonical Tier 1 Save File Directory
+      Browser in `host_save_file_dialog` conforming to `docs/UI_UX_DESIGN.md`
+      with caller prefill and editing. Updated `show plugin palette` in
+      `se_plugin_mgr.a68` and `se_editor.a68` to propagate `KEY_CTRL_Q` (17) to
+      `set exit flag(1)`. Validated 100% pass via
+      `python3 tests/test_linux_markdown_plugin.py --a68`.
 
 ### 2.12 Profile 12: Linux Native Go Profile (`ports/go/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
@@ -7522,8 +7651,7 @@ have been resolved and archived.
   parser/serializer, built-in 64-bit plugin engine.
 - **Build Target**: `make se-go` (produces binary `se-go`, verified via
   `make test-go` and `python3 tests/test_linux_native.py --go`).
-- **Status**: Active / 2 Open (Bugs 2.12.7, 2.12.8 Open; Bugs 2.12.1–2.12.6
-  Resolved).
+- **Status**: Stable / Fully Verified (0 Open; Bugs 2.12.1–2.12.10 Resolved).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.12.1: Tier 1 Directory Browser Top-Justified & Missing
     Framing Double Rules [FIXED]**:
@@ -7701,6 +7829,31 @@ have been resolved and archived.
       navigation keys, and restricted modal cancellation strictly to `ESC`.
       Validated with 100% pass across all 75 steps of `test_linux_native.py`.
 
+  - [x] **Bug 2.12.10: Plugin Save Dialog Prefill & Pending Key Drain
+    [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7, 8; `plugins/PLUGIN_ABI.md`;
+      `ports/go/cmd/se-go/plugin.go`; `ports/go/cmd/se-go/browser.go`;
+      `ports/go/cmd/se-go/hal.go`.
+    - *Issue*: In `ports/go/cmd/se-go/plugin.go`, `goHostSaveFileDialog`
+      returned `0` on success and `-1` on cancel (inverted C ABI), causing
+      `markdown.so` to abort saving rendered output. `goHostSaveFileDialog` and
+      `runBrowserDialog` in `browser.go` ignored the caller's prefill buffer
+      (`README.TXT`) and unconditionally populated the edit box from
+      `gBuf.currentFilename` (`README.MD`). `goHostCheckKey` invoked
+      `halKeyboardPollKey()` which destructively consumed keypresses,
+      `pluginAutoloadMgr` did not probe direct paths before extension stripping,
+      and `showPluginPaletteCtx` did not drain pending enter keystrokes.
+    - *Resolution*: Implemented non-destructive `halKeyboardCheckKey` in
+      `hal.go`, conformed `goHostSaveFileDialog` to return `1` on success and
+      `0` on cancel with caller prefill support in `uiBrowserSaveDialogPrefill`
+      and `runBrowserDialog`, probed direct file paths in `pluginAutoloadMgr`,
+      and drained trailing enter keystrokes before plugin execution in
+      `showPluginPaletteCtx`. Validated via
+      `tests/test_linux_markdown_plugin.py --go`,
+      `tests/test_shell_terminal_restore.py --go`, and
+      `tests/test_directory_navigation.py --go`.
+
+
 ### 2.13 Profile 13: Linux Native Fortran Profile (`ports/fortran/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -7710,7 +7863,7 @@ have been resolved and archived.
   WordStar keybindings, `SE.CFG` parser/serializer.
 - **Build Target**: `make se-for` (produces binary `se-for`, verified via
   `make test-for` and `python3 tests/test_linux_native.py --for`).
-- **Status**: Stable / Fully Verified (0 Open; Bugs 2.13.1–2.13.14 Resolved).
+- **Status**: Stable / Fully Verified (0 Open; Bugs 2.13.1–2.13.15 Resolved).
 
 #### 75-Step Regression Suite Non-Conformities (se-for Profile)
 
@@ -7929,6 +8082,30 @@ have been resolved and archived.
     `tests/test_directory_navigation.py --for` and
     `tests/test_linux_native.py --for`.
 
+- [x] **Bug 2.13.15: Keycode Translation, Pending Input Drain & Save Prefill
+  [FIXED]**:
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 7, 8; `plugins/PLUGIN_ABI.md`;
+    `ports/fortran/src/se_plugin_mgr.f90`; `ports/fortran/src/se_hal.f90`;
+    `ports/fortran/src/se_ui_browser.f90`.
+  - *Issue*: In `se_plugin_mgr.f90`, `hostGetKey` returned internal Fortran
+    keycodes (128..137) rather than C ABI keycodes (256..264, 127), breaking
+    markdown plugin reader navigation. `hostCheckKey` only polled fd 0 and
+    ignored bytes buffered in `se_hal`'s `keyBuf`, causing trailing enter
+    keystrokes to leak into plugin reader mode. `hostSaveFileDialog` and
+    `uiBrowserSaveDialog` discarded caller filename prefill (`README.TXT`),
+    `pluginAutoloadMgr` did not probe direct paths before stripping extensions,
+    and `showPluginPaletteCtx` did not handle plugin `Ctrl+Q` exit return codes.
+  - *Resolution*: Implemented `halKeyboardCheckKey` in `se_hal.f90` inspecting
+    both `keyBuf` and fd 0, updated `hostCheckKey` and `showPluginPaletteCtx` to
+    drain unconsumed enter keystrokes, mapped extended keys to C ABI keycodes in
+    `hostGetKey`, added `prefill` parameter to `uiBrowserSaveDialog`, probed
+    direct file existence in `pluginAutoloadMgr`, and handled `res == keyCtrlQ`
+    with `setExitFlag(1)`. Validated via
+    `tests/test_linux_markdown_plugin.py --for`,
+    `tests/test_shell_terminal_restore.py --for`, and
+    `tests/test_directory_navigation.py --for`.
+
+
 ### 2.14 Profile 14: Linux Native Perl Profile (`ports/perl/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi
   (`aarch64`) running Perl 5.30+.
@@ -7937,7 +8114,7 @@ have been resolved and archived.
   WordStar / ANSI VT100 keybindings, `SE.CFG` parser/serializer.
 - **Build Target**: `make se-pl` (produces `se-pl`, verified via
   `make test-pl` and `python3 tests/test_linux_native.py --pl`).
-- **Status**: Stable / Fully Verified (0 Open; Bug 2.14.1 Resolved).
+- **Status**: Stable / Fully Verified (0 Open; Bugs 2.14.1-2.14.2 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.14.1: Directory Browser Allocates col_width - 1 Violating
     2-Space Inter-Column Separation [FIXED]**:
@@ -7959,6 +8136,29 @@ have been resolved and archived.
       un-inverted across all screen geometries. Validated via
       `tests/test_directory_navigation.py --perl` and
       `tests/test_linux_native.py --perl`.
+  - [x] **Bug 2.14.2: Save Dialog Prefill, Autoload Probing, and Direct Exit
+    in Perl Plugin Bridge [FIXED]**:
+    - *Reference*: `ports/perl/c/se_plugin_bridge.c`,
+      `ports/perl/lib/SE/Plugin.pm`, `ports/perl/lib/SE/Browser.pm`,
+      `ports/perl/lib/SE/Modal.pm`, `ports/perl/lib/SE/Editor.pm`.
+    - *Issue*: `tests/test_linux_markdown_plugin.py --pl` revealed four
+      plugin integration bugs in the Perl profile:
+      1. `host_save_file_dialog` in `se_plugin_bridge.c` discarded caller
+         prefill destination string and inverted ABI return codes (0 on success,
+         -1 on cancel instead of 1 on save, 0 on cancel).
+      2. `cb_save_file_dialog` in `Plugin.pm` delegated to simple text prompt
+         instead of `SE::Browser::save_dialog($prefill)`.
+      3. `autoload_plugins` in `Plugin.pm` did not probe `$target` directly.
+      4. `confirm_save_changes` in `SE::Modal.pm` prompted unconditionally
+         even when `$SE::Buffer::file_modified` was 0, hanging direct `Ctrl+Q`
+         plugin exits in Step 11.
+    - *Resolution*: Updated `host_save_file_dialog` to forward caller prefill to
+      Perl and return 1 on save and 0 on cancel. Implemented prefill parameter
+      in `SE::Browser::save_dialog` and forwarded to `run_browser_dialog`.
+      Updated `confirm_save_changes` to return `MODAL_RES_NO` immediately when
+      `$file_modified` is 0. Added pending key drain in `show_palette` and
+      propagated `exit_flag` directly in `SE::Editor.pm`. Validated 100% pass
+      via `python3 tests/test_linux_markdown_plugin.py --pl`.
 
 ### 2.15 Profile 15: Common Lisp Profile (`ports/lisp/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi
@@ -7968,7 +8168,7 @@ have been resolved and archived.
   ANSI VT100 keybindings, `SE.CFG` parser/serializer.
 - **Build Target**: `make se-lisp` (produces `se-lisp`, verified via
   `make test-lisp` and `python3 tests/test_linux_native.py --lisp`).
-- **Status**: Stable / Fully Verified (0 Open; Bug 2.15.1 Resolved).
+- **Status**: Stable / Fully Verified (0 Open; Bugs 2.15.1–2.15.2 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.15.1: Directory Browser Allocates col-width - 1 Violating
     2-Space Inter-Column Separation [FIXED]**:
@@ -7993,6 +8193,109 @@ have been resolved and archived.
       geometries. Validated via `tests/test_directory_navigation.py --fortran`,
       `tests/test_shell_terminal_restore.py --for`, and
       `tests/test_linux_native.py --for`.
+
+  - [x] **Bug 2.15.2: Plugin Keycode Translation, Pending Enter Drain & Save
+    Prefill [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7, 8; `plugins/PLUGIN_ABI.md`;
+      `ports/lisp/src/plugin.lisp`; `ports/lisp/src/browser.lisp`;
+      `ports/lisp/src/render.lisp`.
+    - *Issue*: In `plugin.lisp`, `host-get-key` returned internal Lisp
+      keycodes (128..137) rather than C ABI keycodes (256..264, 127), breaking
+      viewport navigation in markdown reader mode. `host-save-file-dialog` and
+      `ui-browser-save-dialog` discarded caller filename prefill (`README.TXT`),
+      `plugin-autoload-mgr` did not test direct path existence before stripping
+      extensions, and `show-plugin-palette-ctx` did not drain pending enter
+      keystrokes or propagate plugin `Ctrl+Q` exit return codes to
+      `*exit-flag*`.
+    - *Resolution*: Mapped extended keys to C ABI keycodes in `host-get-key`,
+      added optional prefill parameter to `ui-browser-save-dialog` and updated
+      ftype declaim in `render.lisp`, probed direct path existence in
+      `plugin-autoload-mgr`, drained trailing enter keystrokes and handled
+      `res == +key-ctrl-q+` with `setf *exit-flag* 1` in
+      `show-plugin-palette-ctx`. Validated via
+      `tests/test_linux_markdown_plugin.py --lisp`,
+      `tests/test_shell_terminal_restore.py --lisp`, and
+      `tests/test_directory_navigation.py --lisp`.
+
+
+### 2.16 Profile 16: Linux Native C++20 Profile (`ports/cpp/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi
+  (`aarch64`) running modern C++20 (`g++` / `clang++`).
+- **Core Technology**: C++20 STL implementation (`ports/cpp/`), POSIX HAL,
+  dynamic line buffer, `<dlfcn.h>` plugin manager and Host API ABI bridge.
+- **Build Target**: `make se-cpp` (produces `se-cpp`, verified via
+  `tests/test_linux_markdown_plugin.py --cpp`,
+  `tests/test_directory_navigation.py --cpp`, and
+  `tests/test_shell_terminal_restore.py --cpp`).
+- **Status**: Stable / Fully Verified (0 Open; Bug 2.16.1 Resolved).
+- **Active Defects & Issue Tracking**:
+  - [x] **Bug 2.16.1: Host API Extended Key Translation, Save Dialog Prefill,
+    Palette Enter Drain, and Direct Ctrl+Q Exit [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 10, 14;
+      `plugins/PLUGIN_ABI.md` Section 2.1;
+      `ports/cpp/src/se_plugin_mgr.cpp`, `ports/cpp/src/se_hal.cpp`,
+      `ports/cpp/src/se_ui_browser.cpp`.
+    - *Issue*: In `se-cpp`, `host_get_key()` returned raw internal extended
+      keycodes (`KEY_UP = 128` instead of canonical C ABI `256`), causing
+      `markdown.so` viewport navigation keys to be ignored.
+      `host_save_file_dialog()` did not pass the caller's prefill buffer
+      (`README.TXT`) into `ui_browser_save_dialog()`. The plugin palette
+      failed to drain unconsumed enter bytes (`\r`) when launching plugins
+      via numeric shortcuts (`3\r`), leaking a newline into the launched
+      plugin viewer and causing unintended line scrolling. Additionally,
+      `modal_confirm_save_changes()` returning `MODAL_RES_NO` on unmodified
+      documents blocked `KEY_CTRL_Q` from cleanly terminating `se-cpp`.
+    - *Resolution*:
+      1. Updated `host_get_key()` in `ports/cpp/src/se_plugin_mgr.cpp` to map
+         internal extended keys `KEY_UP`..`KEY_PGDN`, `KEY_INS`,
+         `KEY_SHIFT_UP`/`DOWN`, and `KEY_DEL` to ABI codes `256`..`266` and
+         `127`.
+      2. Added `prefill` support to `ui_browser_save_dialog()` in
+         `ports/cpp/src/se_ui_browser.cpp` and passed `dest` from
+         `host_save_file_dialog()`.
+      3. Implemented `hal_keyboard_check_key()` in `ports/cpp/src/se_hal.cpp`
+         and drained pending enter characters in `se_plugin_mgr.cpp`.
+      4. Updated `KEY_CTRL_Q` plugin exit handler to terminate when
+         `modal_confirm_save_changes() != MODAL_RES_CANCEL`.
+      5. Validated 100% pass across all 11 stages in
+         `tests/test_linux_markdown_plugin.py --cpp`.
+
+### 2.17 Profile 17: Linux Native Java Profile (`ports/java/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi
+  (`aarch64`) running OpenJDK 21+.
+- **Core Technology**: Java 21 implementation (`ports/java/src/se/`),
+  JNI dynamic loader and Host API dispatch bridge
+  (`ports/java/c/se_plugin_jni.c`), POSIX terminal raw mode and key handling.
+- **Build Target**: `make se-java` (produces `se-java`, verified via
+  `tests/test_linux_markdown_plugin.py --java`,
+  `tests/test_directory_navigation.py --java`, and
+  `tests/test_shell_terminal_restore.py --java`).
+- **Status**: Stable / Fully Verified (0 Open; Bug 2.17.1 Resolved).
+- **Active Defects & Issue Tracking**:
+  - [x] **Bug 2.17.1: Host API Extended Key Translation, Save Prefill, and
+    Pending Enter Drain [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7, 8; `plugins/PLUGIN_ABI.md`;
+      `ports/java/c/se_plugin_jni.c`; `ports/java/src/se/PluginManager.java`;
+      `ports/java/src/se/UIBrowser.java`; `ports/java/src/se/HAL.java`.
+    - *Issue*: In `PluginManager.java`, `hostGetKey()` returned internal Java
+      keycodes (128..137) rather than C ABI keycodes (256..264, 127). In
+      `se_plugin_jni.c`, `host_save_file_dialog()` invoked `hostSaveFileDialog`
+      with no arguments, dropping the caller's prefill buffer (`README.TXT`).
+      `UIBrowser.saveDialog()` unconditionally populated `inputBuf` with
+      `currentFilename` (`README.MD`) instead of caller prefill. `autoload()`
+      did not check direct file paths before extension stripping, and
+      `showPluginPaletteCtx` did not drain unconsumed enter keystrokes.
+    - *Resolution*: Mapped extended keys to C ABI keycodes in `hostGetKey()`,
+      updated `host_save_file_dialog()` in `se_plugin_jni.c` and
+      `hostSaveFileDialog(String prefill)` in `PluginManager.java` to pass
+      caller prefill to `UIBrowser.saveDialog(prefill)`, implemented
+      `HAL.keyboardCheckKey()` and drained pending enter keystrokes in
+      `showPluginPaletteCtx`, and probed direct file existence in
+      `autoload()`. Validated via
+      `tests/test_linux_markdown_plugin.py --java`,
+      `tests/test_shell_terminal_restore.py --java`, and
+      `tests/test_directory_navigation.py --java`.
+
 
 ---
 

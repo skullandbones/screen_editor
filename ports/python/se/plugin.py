@@ -559,19 +559,25 @@ class PluginManager:
 
         def cb_save_file_dialog(dest, max_len):
             if not dest or max_len == 0:
-                return -1
-            fn = self.editor.modal.prompt_text(
-                title="Save Rendered Document",
-                prompt="Enter destination filename:",
-                initial_text="",
-                max_len=int(max_len),
-            )
-            if fn and fn.strip():
-                encoded = fn.strip().encode("utf-8")[: max_len - 1]
-                ctypes.memmove(dest, encoded, len(encoded))
-                ctypes.memset(dest + len(encoded), 0, 1)
                 return 0
-            return -1
+            prefill = ""
+            try:
+                raw_bytes = ctypes.string_at(dest)
+                prefill = raw_bytes.decode("latin1", errors="replace")
+            except Exception:
+                pass
+            res = self.editor.action_directory_browser(
+                mode="save",
+                initial_text=prefill,
+            )
+            if res is not None:
+                fn, _ = res
+                if fn and fn.strip():
+                    encoded = fn.strip().encode("latin1")[: max_len - 1]
+                    ctypes.memmove(dest, encoded, len(encoded))
+                    ctypes.memset(dest + len(encoded), 0, 1)
+                    return 1
+            return 0
 
         self._cbs = [
             FN_FETCH_LINE(cb_fetch_line),
@@ -893,20 +899,29 @@ class PluginManager:
                 if target is not None:
                     selected = target[0]
                     slot_to_exec = target[1]
-                    self.editor._refresh_editor_screen()
+                    while self.editor.terminal.is_key_ready(0.0):
+                        ch = self.editor.terminal.get_char(timeout=0.0)
+                        if ch not in ("\r", "\n", None):
+                            break
                     res = self.exec_slot(slot_to_exec, action=0)
                     if res == 17:
                         self.editor.action_quit()
+                        return
                     break
             elif k in (KEY_ENTER, "\r", "\n"):
                 slot_to_exec = active_slots[selected][0]
-                self.editor._refresh_editor_screen()
+                while self.editor.terminal.is_key_ready(0.0):
+                    ch = self.editor.terminal.get_char(timeout=0.0)
+                    if ch not in ("\r", "\n", None):
+                        break
                 res = self.exec_slot(slot_to_exec, action=0)
                 if res == 17:
                     self.editor.action_quit()
+                    return
                 break
 
-        self.editor._refresh_editor_screen()
+        if self.editor.running:
+            self.editor._refresh_editor_screen()
 
     def show_manager_ui(self):
         """

@@ -757,8 +757,33 @@ package body Se_Plugin_Mgr is
    pragma Convention (C, Host_Get_Key);
 
    function Host_Get_Key return Interfaces.C.int is
+      K : constant Natural := Se_Hal.Hal_Keyboard_Get_Key;
    begin
-      return Interfaces.C.int (Se_Hal.Hal_Keyboard_Get_Key);
+      if K = 0 then
+         return 0;
+      elsif K = Se_Config.KEY_UP then
+         return 256;
+      elsif K = Se_Config.KEY_DOWN then
+         return 257;
+      elsif K = Se_Config.KEY_LEFT then
+         return 258;
+      elsif K = Se_Config.KEY_RIGHT then
+         return 259;
+      elsif K = Se_Config.KEY_HOME then
+         return 260;
+      elsif K = Se_Config.KEY_END then
+         return 261;
+      elsif K = Se_Config.KEY_PGUP then
+         return 262;
+      elsif K = Se_Config.KEY_PGDN then
+         return 263;
+      elsif K = Se_Config.KEY_INS then
+         return 264;
+      elsif K = Se_Config.KEY_DEL then
+         return 127;
+      else
+         return Interfaces.C.int (K);
+      end if;
    end Host_Get_Key;
 
    function Host_Check_Key return Interfaces.C.int;
@@ -906,7 +931,10 @@ package body Se_Plugin_Mgr is
      (Dest : System.Address; Max_Len : Interfaces.C.size_t)
       return Interfaces.C.int
    is
-      Fname : constant String := Se_Ui_Browser.Ui_Browser_Save_Dialog;
+      Prefill : constant String :=
+        (if Dest = System.Null_Address then "" else C_Str_To_Ada (Dest));
+      Fname   : constant String :=
+        Se_Ui_Browser.Ui_Browser_Save_Dialog (Prefill);
    begin
       if Dest = System.Null_Address or else Max_Len = 0 then
          return 0;
@@ -1217,28 +1245,35 @@ package body Se_Plugin_Mgr is
                      Dot_Pos  : Natural := 0;
                   begin
                      if Val'Length > 0 then
-                        for J in Base'Range loop
-                           if Base (J) = '.' then
-                              Dot_Pos := J;
-                              exit;
-                           end if;
-                        end loop;
-                        declare
-                           Name_Only : constant String :=
-                             (if Dot_Pos > 0
-                              then To_Lower (Base (Base'First .. Dot_Pos - 1))
-                              else To_Lower (Base));
-                           P1        : constant String :=
-                             "plugins/" & Name_Only & ".so";
-                           P2        : constant String :=
-                             "./" & Name_Only & ".so";
-                        begin
-                           if Se_Hal.Hal_Storage_File_Exists (P1) then
-                              Dum := Plugin_Load_So_Into_Slot (Slot_Idx, P1);
-                           elsif Se_Hal.Hal_Storage_File_Exists (P2) then
-                              Dum := Plugin_Load_So_Into_Slot (Slot_Idx, P2);
-                           end if;
-                        end;
+                        if Se_Hal.Hal_Storage_File_Exists (Base) then
+                           Dum := Plugin_Load_So_Into_Slot (Slot_Idx, Base);
+                        else
+                           for J in Base'Range loop
+                              if Base (J) = '.' then
+                                 Dot_Pos := J;
+                                 exit;
+                              end if;
+                           end loop;
+                           declare
+                              Name_Only : constant String :=
+                                (if Dot_Pos > 0
+                                 then To_Lower
+                                        (Base (Base'First .. Dot_Pos - 1))
+                                 else To_Lower (Base));
+                              P1        : constant String :=
+                                "plugins/" & Name_Only & ".so";
+                              P2        : constant String :=
+                                "./" & Name_Only & ".so";
+                           begin
+                              if Se_Hal.Hal_Storage_File_Exists (P1) then
+                                 Dum := Plugin_Load_So_Into_Slot
+                                          (Slot_Idx, P1);
+                              elsif Se_Hal.Hal_Storage_File_Exists (P2) then
+                                 Dum := Plugin_Load_So_Into_Slot
+                                          (Slot_Idx, P2);
+                              end if;
+                           end;
+                        end if;
                      end if;
                   end;
                end if;
@@ -1414,64 +1449,79 @@ package body Se_Plugin_Mgr is
                " [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ");
             Se_Hal.Hal_Console_Flush;
 
-            K := Se_Hal.Hal_Keyboard_Get_Key;
-            if K /= 0 then
-               if K = Se_Config.KEY_ESC
-                 or else K = Se_Config.KEY_CTRL_P
-                 or else K = Character'Pos ('q')
-                 or else K = Character'Pos ('Q')
-               then
+            loop
+               K := Se_Hal.Hal_Keyboard_Get_Key;
+               exit when K /= 0;
+               delay 0.01;
+            end loop;
+
+            if K = Se_Config.KEY_ESC
+              or else K = Se_Config.KEY_CTRL_P
+              or else K = Character'Pos ('q')
+              or else K = Character'Pos ('Q')
+            then
+               Se_Ui_Render.Set_Is_Splash_Screen (Prev_Splash);
+               if Prev_Splash = 0 then
+                  Se_Hal.Hal_Console_Set_Cursor_Vis (1);
+                  Se_Ui_Render.Render_All_Lines;
+               end if;
+               return;
+            end if;
+
+            if K in Character'Pos ('0') .. Character'Pos ('7') then
+               Target_Slot := K - Character'Pos ('0');
+               for I in 0 .. Num_Items - 1 loop
+                  if Active_Indices (I) = Target_Slot then
+                     Selected := I;
+                     K := Se_Config.KEY_ENTER;
+                     exit;
+                  end if;
+               end loop;
+            end if;
+
+            if K = Se_Config.KEY_ENTER or else K = 10 or else K = 13 then
+               declare
+                  Exec_Slot : constant Natural := Active_Indices (Selected);
+               begin
+                  loop
+                     exit when Se_Hal.Hal_Keyboard_Check_Key = 0;
+                     declare
+                        Discard : constant Natural :=
+                          Se_Hal.Hal_Keyboard_Get_Key;
+                        pragma Unreferenced (Discard);
+                     begin
+                        null;
+                     end;
+                  end loop;
+
                   Se_Ui_Render.Set_Is_Splash_Screen (Prev_Splash);
+                  Res := Plugin_Exec_Slot (Exec_Slot, 0);
+                  if Res = Se_Config.KEY_CTRL_Q or else Res = 17 then
+                     if Se_Ui_Modal.Modal_Confirm_Save_Changes /=
+                        Se_Ui_Modal.MODAL_RES_CANCEL
+                     then
+                        Se_Ui_Render.Set_Exit_Flag (1);
+                     end if;
+                  end if;
+                  Se_Hal.Hal_Console_Clear;
                   if Prev_Splash = 0 then
                      Se_Hal.Hal_Console_Set_Cursor_Vis (1);
                      Se_Ui_Render.Render_All_Lines;
                   end if;
                   return;
-               end if;
+               end;
+            end if;
 
-               if K in Character'Pos ('0') .. Character'Pos ('7') then
-                  Target_Slot := K - Character'Pos ('0');
-                  for I in 0 .. Num_Items - 1 loop
-                     if Active_Indices (I) = Target_Slot then
-                        Selected := I;
-                        K := Se_Config.KEY_ENTER;
-                        exit;
-                     end if;
-                  end loop;
+            if K = Se_Config.KEY_UP then
+               if Selected = 0 then
+                  Selected := Num_Items - 1;
+               else
+                  Selected := Selected - 1;
                end if;
-
-               if K = Se_Config.KEY_ENTER or else K = 10 or else K = 13 then
-                  declare
-                     Exec_Slot : constant Natural := Active_Indices (Selected);
-                  begin
-                     Se_Ui_Render.Set_Is_Splash_Screen (Prev_Splash);
-                     Res := Plugin_Exec_Slot (Exec_Slot, 0);
-                     if Res = Se_Config.KEY_CTRL_Q or else Res = 17 then
-                        if Se_Ui_Modal.Modal_Confirm_Save_Changes /=
-                           Se_Ui_Modal.MODAL_RES_CANCEL
-                        then
-                           Se_Ui_Render.Set_Exit_Flag (1);
-                        end if;
-                     end if;
-                     if Prev_Splash = 0 then
-                        Se_Hal.Hal_Console_Set_Cursor_Vis (1);
-                        Se_Ui_Render.Render_All_Lines;
-                     end if;
-                     return;
-                  end;
-               end if;
-
-               if K = Se_Config.KEY_UP then
-                  if Selected = 0 then
-                     Selected := Num_Items - 1;
-                  else
-                     Selected := Selected - 1;
-                  end if;
-               elsif K = Se_Config.KEY_DOWN
-                 or else K = Se_Config.KEY_TAB
-               then
-                  Selected := (Selected + 1) mod Num_Items;
-               end if;
+            elsif K = Se_Config.KEY_DOWN
+              or else K = Se_Config.KEY_TAB
+            then
+               Selected := (Selected + 1) mod Num_Items;
             end if;
          end;
       end loop;
@@ -1564,64 +1614,67 @@ package body Se_Plugin_Mgr is
             "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit");
          Se_Hal.Hal_Console_Flush;
 
-         K := Se_Hal.Hal_Keyboard_Get_Key;
-         if K /= 0 then
-            if K = Se_Config.KEY_ESC
-              or else K = Character'Pos ('q')
-              or else K = Character'Pos ('Q')
-            then
-               exit;
-            end if;
+         loop
+            K := Se_Hal.Hal_Keyboard_Get_Key;
+            exit when K /= 0;
+            delay 0.01;
+         end loop;
 
-            if K = Se_Config.KEY_UP then
-               if Selected = 0 then
-                  Selected := PLUGIN_MAX_SLOTS - 1;
-               else
-                  Selected := Selected - 1;
-               end if;
-            elsif K = Se_Config.KEY_DOWN or else K = Se_Config.KEY_TAB then
-               Selected := (Selected + 1) mod PLUGIN_MAX_SLOTS;
-            elsif K in Character'Pos ('0') .. Character'Pos ('7') then
-               Selected := K - Character'Pos ('0');
-            elsif K = Character'Pos ('u') or else K = Character'Pos ('U') then
-               if G_Slots (Selected).Is_Builtin then
-                  Se_Ui_Modal.Modal_Alert
-                    ("Protected Slot",
-                     "Built-in plugins cannot be unloaded.", "");
-               else
-                  Plugin_Unload_Slot (Selected);
-               end if;
-            elsif K = Character'Pos ('l') or else K = Character'Pos ('L') then
-               declare
-                  Path_Buf : String (1 .. 128) := (others => ' ');
-                  Path_Len : Natural := 0;
-                  K_Res    : Natural;
-               begin
-                  K_Res :=
-                    Se_Ui_Modal.Modal_Prompt_Text
-                      ("Load Shared Object", "Enter .so path:",
-                       Path_Buf, Path_Len);
-                  if K_Res = Se_Config.KEY_ENTER and then Path_Len > 0 then
-                     if Plugin_Load_So_Into_Slot
-                          (Selected, Path_Buf (1 .. Path_Len)) < 0
-                     then
-                        Se_Ui_Modal.Modal_Alert
-                          ("Load Failed",
-                           "Could not load shared object.",
-                           "Invalid plugin or file not found.");
-                     end if;
+         if K = Se_Config.KEY_ESC
+           or else K = Character'Pos ('q')
+           or else K = Character'Pos ('Q')
+         then
+            exit;
+         end if;
+
+         if K = Se_Config.KEY_UP then
+            if Selected = 0 then
+               Selected := PLUGIN_MAX_SLOTS - 1;
+            else
+               Selected := Selected - 1;
+            end if;
+         elsif K = Se_Config.KEY_DOWN or else K = Se_Config.KEY_TAB then
+            Selected := (Selected + 1) mod PLUGIN_MAX_SLOTS;
+         elsif K in Character'Pos ('0') .. Character'Pos ('7') then
+            Selected := K - Character'Pos ('0');
+         elsif K = Character'Pos ('u') or else K = Character'Pos ('U') then
+            if G_Slots (Selected).Is_Builtin then
+               Se_Ui_Modal.Modal_Alert
+                 ("Protected Slot",
+                  "Built-in plugins cannot be unloaded.", "");
+            else
+               Plugin_Unload_Slot (Selected);
+            end if;
+         elsif K = Character'Pos ('l') or else K = Character'Pos ('L') then
+            declare
+               Path_Buf : String (1 .. 128) := (others => ' ');
+               Path_Len : Natural := 0;
+               K_Res    : Natural;
+            begin
+               K_Res :=
+                 Se_Ui_Modal.Modal_Prompt_Text
+                   ("Load Shared Object", "Enter .so path:",
+                    Path_Buf, Path_Len);
+               if K_Res = Se_Config.KEY_ENTER and then Path_Len > 0 then
+                  if Plugin_Load_So_Into_Slot
+                       (Selected, Path_Buf (1 .. Path_Len)) < 0
+                  then
+                     Se_Ui_Modal.Modal_Alert
+                       ("Load Failed",
+                        "Could not load shared object.",
+                        "Invalid plugin or file not found.");
                   end if;
-               end;
-            elsif K = Character'Pos ('a') or else K = Character'Pos ('A') then
-               if G_Slots (Selected).Active then
-                  Dum := Plugin_Exec_Slot (Selected, 1);
                end if;
-            elsif K = Se_Config.KEY_ENTER or else K = 10 or else K = 13 then
-               if G_Slots (Selected).Active then
-                  Se_Ui_Render.Set_Is_Splash_Screen (Prev_Splash);
-                  Dum := Plugin_Exec_Slot (Selected, 0);
-                  exit;
-               end if;
+            end;
+         elsif K = Character'Pos ('a') or else K = Character'Pos ('A') then
+            if G_Slots (Selected).Active then
+               Dum := Plugin_Exec_Slot (Selected, 1);
+            end if;
+         elsif K = Se_Config.KEY_ENTER or else K = 10 or else K = 13 then
+            if G_Slots (Selected).Active then
+               Se_Ui_Render.Set_Is_Splash_Screen (Prev_Splash);
+               Dum := Plugin_Exec_Slot (Selected, 0);
+               exit;
             end if;
          end if;
       end loop;
