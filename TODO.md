@@ -8095,7 +8095,7 @@ have been resolved and archived.
   ANSI VT100 keybindings, `SE.CFG` parser/serializer.
 - **Build Target**: `make se-lisp` (produces `se-lisp`, verified via
   `make test-lisp` and `python3 tests/test_linux_native.py --lisp`).
-- **Status**: Stable / Fully Verified (0 Open; Bug 2.15.1 Resolved).
+- **Status**: Stable / Fully Verified (0 Open; Bugs 2.15.1–2.15.2 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.15.1: Directory Browser Allocates col-width - 1 Violating
     2-Space Inter-Column Separation [FIXED]**:
@@ -8120,6 +8120,30 @@ have been resolved and archived.
       geometries. Validated via `tests/test_directory_navigation.py --fortran`,
       `tests/test_shell_terminal_restore.py --for`, and
       `tests/test_linux_native.py --for`.
+
+  - [x] **Bug 2.15.2: Plugin Keycode Translation, Pending Enter Drain & Save
+    Prefill [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7, 8; `plugins/PLUGIN_ABI.md`;
+      `ports/lisp/src/plugin.lisp`; `ports/lisp/src/browser.lisp`;
+      `ports/lisp/src/render.lisp`.
+    - *Issue*: In `plugin.lisp`, `host-get-key` returned internal Lisp
+      keycodes (128..137) rather than C ABI keycodes (256..264, 127), breaking
+      viewport navigation in markdown reader mode. `host-save-file-dialog` and
+      `ui-browser-save-dialog` discarded caller filename prefill (`README.TXT`),
+      `plugin-autoload-mgr` did not test direct path existence before stripping
+      extensions, and `show-plugin-palette-ctx` did not drain pending enter
+      keystrokes or propagate plugin `Ctrl+Q` exit return codes to
+      `*exit-flag*`.
+    - *Resolution*: Mapped extended keys to C ABI keycodes in `host-get-key`,
+      added optional prefill parameter to `ui-browser-save-dialog` and updated
+      ftype declaim in `render.lisp`, probed direct path existence in
+      `plugin-autoload-mgr`, drained trailing enter keystrokes and handled
+      `res == +key-ctrl-q+` with `setf *exit-flag* 1` in
+      `show-plugin-palette-ctx`. Validated via
+      `tests/test_linux_markdown_plugin.py --lisp`,
+      `tests/test_shell_terminal_restore.py --lisp`, and
+      `tests/test_directory_navigation.py --lisp`.
+
 
 ### 2.16 Profile 16: Linux Native C++20 Profile (`ports/cpp/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi

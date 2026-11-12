@@ -10,7 +10,7 @@
 (declaim (ftype (function () t) modal-confirm-save-changes))
 (declaim (ftype (function () t) modal-goto-line))
 (declaim (ftype (function () t) ui-browser-open-dialog))
-(declaim (ftype (function () t) ui-browser-save-dialog))
+(declaim (ftype (function (&optional t) t) ui-browser-save-dialog))
 (declaim (ftype (function () t) show-about-screen))
 (declaim (ftype (function () t) show-config-screen))
 (declaim (ftype (function () t) show-mem-info-screen))

@@ -960,8 +960,8 @@
 (defun ui-browser-open-dialog ()
   (run-browser-dialog 0 nil))
 
-(defun ui-browser-save-dialog ()
-  (run-browser-dialog 1 *current-filename*))
+(defun ui-browser-save-dialog (&optional (prefill *current-filename*))
+  (run-browser-dialog 1 (or prefill "")))
 
 (defun ui-browser-insert-dialog ()
   (run-browser-dialog 2 nil))
