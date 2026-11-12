@@ -325,7 +325,8 @@ $(TARGET_A68): $(A68_SRCS)
 
 $(TARGET_GO): $(GO_SRCS)
 	@echo "==> Compiling $(TARGET_GO) with Go..."
-	(cd ports/go && $(GO) build -o ../../$(TARGET_GO) ./cmd/se-go)
+	(cd ports/go && \
+		$(GO) build -ldflags="-s -w" -o ../../$(TARGET_GO) ./cmd/se-go)
 
 $(TARGET_LISP): $(LISP_SRCS)
 	@echo "==> Compiling $(TARGET_LISP) with SBCL..."

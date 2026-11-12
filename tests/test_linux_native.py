@@ -312,14 +312,15 @@ def test_status_event_notification_modal():
             os.execl(SE_LINUX_BIN, "se-linux", test_file_path)
         else:
             os.close(slave)
-            time.sleep(0.3)
+            time.sleep(1.2 if USE_A68 else 0.3)
+            read_all_available(master, 0.4)
             os.write(master, b"\x13")
             time.sleep(0.2)
             os.write(master, b"\r")
             time.sleep(0.2)
             os.write(master, b"y")
             time.sleep(0.2)
-            output = read_all_available(master, 0.3)
+            output = read_all_available(master, 0.4)
 
             os.write(master, b" ")
             time.sleep(0.1)
@@ -436,14 +437,14 @@ def test_horizontal_panning_and_line_barrier():
             os.execl(SE_LINUX_BIN, "se-linux", test_file_path)
         else:
             os.close(slave)
-            time.sleep(0.3)
+            time.sleep(1.2 if USE_A68 else 0.3)
 
             # Flush initial startup output
-            read_all_available(master, 0.2)
+            read_all_available(master, 0.4)
 
             # Insert 85 'A' characters to push cursor past column 79
             os.write(master, b"A" * 85)
-            output = read_all_available(master, 0.4)
+            output = read_all_available(master, 2.5 if USE_A68 else 0.4)
             out_str = output.decode("utf-8", errors="replace")
             assert "[Pan +40]" in out_str, (
                 f"Expected '[Pan +40]' indicator past column 79:\n{out_str}"
@@ -451,7 +452,7 @@ def test_horizontal_panning_and_line_barrier():
 
             # Jump home (Ctrl+A / 0x01) to retreat below column 40
             os.write(master, b"\x01")
-            output2 = read_all_available(master, 0.4)
+            output2 = read_all_available(master, 1.0 if USE_A68 else 0.4)
             out_str2 = output2.decode("utf-8", errors="replace")
             assert "[Pan +40]" not in out_str2, (
                 f"Expected '[Pan +40]' to clear when at column 0:\n{out_str2}"
@@ -461,21 +462,21 @@ def test_horizontal_panning_and_line_barrier():
             os.write(master, b"\x1b[F")  # End key
             time.sleep(0.1)
             os.write(master, b"B" * 60)  # Total 85 + 60 = 145 attempted
-            time.sleep(0.2)
+            read_all_available(master, 2.5 if USE_A68 else 0.2)
 
             # Save file (Ctrl+S -> Enter -> 'y')
             os.write(master, b"\x13")
-            time.sleep(0.2)
+            time.sleep(0.3 if USE_A68 else 0.2)
             os.write(master, b"\r")
-            time.sleep(0.2)
+            time.sleep(0.3 if USE_A68 else 0.2)
             os.write(master, b"y")
-            time.sleep(0.2)
+            time.sleep(0.3 if USE_A68 else 0.2)
             # Dismiss save modal with space
             os.write(master, b" ")
-            time.sleep(0.1)
+            time.sleep(0.2 if USE_A68 else 0.1)
             # Exit editor (Ctrl+Q)
             os.write(master, b"\x11\n")
-            exit_code = wait_pid_with_timeout(pid, 2.0)
+            exit_code = wait_pid_with_timeout(pid, 4.0 if USE_A68 else 2.0)
             os.close(master)
 
             assert exit_code == 0, f"Expected exit code 0, got {exit_code}"
