@@ -65,6 +65,8 @@ TARGET_FORTRAN = se-for
 TARGET_CPP = se-cpp
 TARGET_JAVA = se-java
 JAVA_SRCS = $(wildcard ports/java/src/se/*.java)
+JAVA_C_SRCS = ports/java/c/se_plugin_jni.c
+JAVA_JNI_LIB = ports/java/build/libse_plugin_jni.so
 RUST_SRCS = $(wildcard ports/rust/src/*.rs) ports/rust/Cargo.toml
 PASCAL_SRCS = $(wildcard ports/pascal/src/*.pas)
 ADA_SRCS = $(wildcard ports/ada/src/*.ad[sb])
@@ -155,6 +157,15 @@ JAVA_BIN := $(firstword $(wildcard \
 	$(CURDIR)/../../../tools/jdk/bin/java \
 	/home/ai_user/projects/experiment/tools/jdk/bin/java))
 JAVA ?= $(if $(JAVA_BIN),$(JAVA_BIN),java)
+
+JDK_DEFAULT_INC = usr/lib/jvm/java-21-openjdk-amd64/include
+JAVA_INCLUDE ?= $(firstword $(wildcard \
+	$(TOOLS_ROOT)/jdk/$(JDK_DEFAULT_INC) \
+	$(TOOLS_ROOT)/jdk/include \
+	$(TOOLS_DIR)/jdk/$(JDK_DEFAULT_INC) \
+	$(TOOLS_DIR)/jdk/include \
+	/usr/lib/jvm/java-21-openjdk-amd64/include \
+	/usr/lib/jvm/default-java/include))
 
 ifeq ($(wildcard $(A68G)),)
   ifeq ($(shell command -v $(A68G) 2>/dev/null),)
@@ -408,7 +419,14 @@ $(TARGET_CPP): $(CPP_SRCS) $(CPP_HEADERS)
 	@echo "==> Compiling $(TARGET_CPP) with $(CXX)..."
 	$(CXX) $(CXXFLAGS) -o $(TARGET_CPP) $(CPP_SRCS) -ldl
 
-$(TARGET_JAVA): $(JAVA_SRCS)
+$(JAVA_JNI_LIB): $(JAVA_C_SRCS)
+	@echo "==> Compiling $(JAVA_JNI_LIB)..."
+	mkdir -p ports/java/build
+	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include \
+		-I$(JAVA_INCLUDE) -I$(JAVA_INCLUDE)/linux \
+		-o $(JAVA_JNI_LIB) $(JAVA_C_SRCS) -ldl
+
+$(TARGET_JAVA): $(JAVA_SRCS) $(JAVA_JNI_LIB)
 	@echo "==> Compiling $(TARGET_JAVA) with $(JAVAC)..."
 	mkdir -p ports/java/build
 	$(JAVAC) -d ports/java/build $(JAVA_SRCS)
@@ -765,6 +783,7 @@ clean:
 	rm -f $(TARGET) $(TARGET_SEC) $(TARGET_LINUX) $(TARGET_RUST) \
 		$(TARGET_GO) $(TARGET_LISP) $(TARGET_PERL) $(TARGET_FORTRAN) \
 		$(TARGET_CPP) $(TARGET_JAVA) ports/java/build/*.class \
+		ports/java/build/*.so \
 		ports/fortran/build/*.o ports/fortran/build/*.mod \
 		$(TARGET_PASCAL) ports/pascal/build/*.ppu \
 		ports/pascal/build/*.o \
