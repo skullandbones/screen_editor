@@ -49,6 +49,7 @@ pub const KEY_CTRL_V: u8 = 0x16;
 pub const KEY_CTRL_W: u8 = 0x17;
 pub const KEY_CTRL_X: u8 = 0x18;
 pub const KEY_CTRL_Y: u8 = 0x19;
+pub const KEY_CTRL_Z: u8 = 0x1A;
 pub const KEY_ESC: u8 = 0x1B;
 pub const KEY_BS: u8 = 0x7F;
 pub const KEY_BS_ALT: u8 = 0x08;
