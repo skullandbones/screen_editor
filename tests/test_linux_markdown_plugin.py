@@ -87,7 +87,7 @@ PROFILES = {
         "env": {
             "PYTHONPATH": os.path.join(PROJECT_DIR, "ports", "python")
         },
-        "flags": ["--python", "--se-py"],
+        "flags": ["--python", "--se-py", "--py"],
     },
     "pascal": {
         "name": "Linux Native Pascal (se-pas)",
@@ -621,9 +621,13 @@ def run_conformance_suite(profile_key, profile):
         print("[*] Step 6: Testing Ctrl+K Help screen...", flush=True)
         time.sleep(0.3)
         os.write(master, b"\x0b")       # Ctrl+K
-        ok, out = read_until(master, b"MARKDOWN VIEWER KEYS",
+        ok, out = read_until(master, b"Press any key to continue",
                              timeout=8.0 * timeout_mult)
         if not ok:
+            print(f"[-] Step 6: Help modal footer missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"MARKDOWN VIEWER KEYS" not in out:
             print(f"[-] Step 6: Help modal title missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
