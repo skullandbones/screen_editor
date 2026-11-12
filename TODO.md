@@ -8211,6 +8211,43 @@ have been resolved and archived.
       5. Validated 100% pass across all 11 stages in
          `tests/test_linux_markdown_plugin.py --cpp`.
 
+### 2.17 Profile 17: Linux Native Java Profile (`ports/java/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi
+  (`aarch64`) running OpenJDK 21+.
+- **Core Technology**: Java 21 implementation (`ports/java/src/se/`),
+  JNI dynamic loader and Host API dispatch bridge
+  (`ports/java/c/se_plugin_jni.c`), POSIX terminal raw mode and key handling.
+- **Build Target**: `make se-java` (produces `se-java`, verified via
+  `tests/test_linux_markdown_plugin.py --java`,
+  `tests/test_directory_navigation.py --java`, and
+  `tests/test_shell_terminal_restore.py --java`).
+- **Status**: Stable / Fully Verified (0 Open; Bug 2.17.1 Resolved).
+- **Active Defects & Issue Tracking**:
+  - [x] **Bug 2.17.1: Host API Extended Key Translation, Save Prefill, and
+    Pending Enter Drain [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7, 8; `plugins/PLUGIN_ABI.md`;
+      `ports/java/c/se_plugin_jni.c`; `ports/java/src/se/PluginManager.java`;
+      `ports/java/src/se/UIBrowser.java`; `ports/java/src/se/HAL.java`.
+    - *Issue*: In `PluginManager.java`, `hostGetKey()` returned internal Java
+      keycodes (128..137) rather than C ABI keycodes (256..264, 127). In
+      `se_plugin_jni.c`, `host_save_file_dialog()` invoked `hostSaveFileDialog`
+      with no arguments, dropping the caller's prefill buffer (`README.TXT`).
+      `UIBrowser.saveDialog()` unconditionally populated `inputBuf` with
+      `currentFilename` (`README.MD`) instead of caller prefill. `autoload()`
+      did not check direct file paths before extension stripping, and
+      `showPluginPaletteCtx` did not drain unconsumed enter keystrokes.
+    - *Resolution*: Mapped extended keys to C ABI keycodes in `hostGetKey()`,
+      updated `host_save_file_dialog()` in `se_plugin_jni.c` and
+      `hostSaveFileDialog(String prefill)` in `PluginManager.java` to pass
+      caller prefill to `UIBrowser.saveDialog(prefill)`, implemented
+      `HAL.keyboardCheckKey()` and drained pending enter keystrokes in
+      `showPluginPaletteCtx`, and probed direct file existence in
+      `autoload()`. Validated via
+      `tests/test_linux_markdown_plugin.py --java`,
+      `tests/test_shell_terminal_restore.py --java`, and
+      `tests/test_directory_navigation.py --java`.
+
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization

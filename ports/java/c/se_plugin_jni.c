@@ -294,8 +294,11 @@ static const char *host_get_doc_filename(void) {
 
 static int host_save_file_dialog(char *dest, size_t max_len) {
     if (!dest || max_len == 0 || !s_current_env) return 0;
+    jstring jprefill = (*s_current_env)->NewStringUTF(s_current_env, dest);
     jstring jstr = (*s_current_env)->CallStaticObjectMethod(
-        s_current_env, g_cls_plugin_mgr, g_mid_host_save_file_dialog);
+        s_current_env, g_cls_plugin_mgr, g_mid_host_save_file_dialog,
+        jprefill);
+    (*s_current_env)->DeleteLocalRef(s_current_env, jprefill);
     if (!jstr) {
         dest[0] = '\0';
         return 0;
@@ -409,7 +412,8 @@ JNIEXPORT jint JNICALL Java_se_PluginManager_nativeInit(
     g_mid_host_get_doc_filename = (*env)->GetStaticMethodID(
         env, g_cls_plugin_mgr, "hostGetDocFilename", "()Ljava/lang/String;");
     g_mid_host_save_file_dialog = (*env)->GetStaticMethodID(
-        env, g_cls_plugin_mgr, "hostSaveFileDialog", "()Ljava/lang/String;");
+        env, g_cls_plugin_mgr, "hostSaveFileDialog",
+        "(Ljava/lang/String;)Ljava/lang/String;");
 
     for (int i = 0; i < 8; ++i) {
         s_slots[i].active = 0;

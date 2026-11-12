@@ -224,6 +224,11 @@ public final class PluginManager {
                         int slot = line.charAt(4) - '0';
                         if (slot >= 0 && slot < 8) {
                             String name = line.substring(6).trim();
+                            File direct = new File(name);
+                            if (direct.exists()) {
+                                loadSoIntoSlot(slot, direct.getPath());
+                                continue;
+                            }
                             int dot = name.lastIndexOf('.');
                             String base = (dot > 0) ?
                                           name.substring(0, dot) : name;
@@ -350,7 +355,21 @@ public final class PluginManager {
     }
 
     public static int hostGetKey() {
-        return HAL.keyboardGetKey();
+        int k = HAL.keyboardGetKey();
+        if (k == 0) return 0;
+        switch (k) {
+            case Constants.KEY_UP: return 256;
+            case Constants.KEY_DOWN: return 257;
+            case Constants.KEY_LEFT: return 258;
+            case Constants.KEY_RIGHT: return 259;
+            case Constants.KEY_HOME: return 260;
+            case Constants.KEY_END: return 261;
+            case Constants.KEY_PGUP: return 262;
+            case Constants.KEY_PGDN: return 263;
+            case Constants.KEY_INS: return 264;
+            case Constants.KEY_DEL: return 127;
+            default: return k;
+        }
     }
 
     public static void hostLocate(int row, int col) {
@@ -391,8 +410,8 @@ public final class PluginManager {
         return Buffer.get().currentFilename;
     }
 
-    public static String hostSaveFileDialog() {
-        String res = UIBrowser.saveDialog();
+    public static String hostSaveFileDialog(String prefill) {
+        String res = UIBrowser.saveDialog(prefill);
         return res != null ? res : "";
     }
 
@@ -544,6 +563,13 @@ public final class PluginManager {
                 }
             }
             if (k == Constants.KEY_ENTER || k == 10 || k == 13) {
+                while (HAL.keyboardCheckKey()) {
+                    int dk = HAL.keyboardGetKey();
+                    if (dk != 13 && dk != 10 &&
+                        dk != Constants.KEY_ENTER && dk > 0) {
+                        break;
+                    }
+                }
                 int slotToExec = activeIndices[sel];
                 if (UIRender.isSplashScreen == 0) {
                     HAL.consoleSetCursorVis(true);
@@ -555,6 +581,7 @@ public final class PluginManager {
                         UIRender.exitFlag = 1;
                     }
                 }
+                HAL.consoleClear();
                 if (UIRender.isSplashScreen == 0) {
                     HAL.consoleSetCursorVis(true);
                     UIRender.clearScreen();

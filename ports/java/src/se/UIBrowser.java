@@ -23,19 +23,23 @@ public final class UIBrowser {
     private UIBrowser() {}
 
     public static String openDialog() {
-        return runWorkspace(BROWSER_MODE_OPEN);
+        return runWorkspace(BROWSER_MODE_OPEN, null);
     }
 
     public static String saveDialog() {
-        return runWorkspace(BROWSER_MODE_SAVE);
+        return saveDialog(null);
+    }
+
+    public static String saveDialog(String prefill) {
+        return runWorkspace(BROWSER_MODE_SAVE, prefill);
     }
 
     public static String insertDialog() {
-        return runWorkspace(BROWSER_MODE_INSERT);
+        return runWorkspace(BROWSER_MODE_INSERT, null);
     }
 
     public static String saveBlockDialog() {
-        return runWorkspace(BROWSER_MODE_SAVE_BLOCK);
+        return runWorkspace(BROWSER_MODE_SAVE_BLOCK, null);
     }
 
     private static boolean matchWildcard(String pattern, String text) {
@@ -171,7 +175,7 @@ public final class UIBrowser {
         }
     }
 
-    private static String runWorkspace(int mode) {
+    private static String runWorkspace(int mode, String prefill) {
         int prevSplash = UIRender.isSplashScreen;
         UIRender.isSplashScreen = 1;
 
@@ -188,8 +192,9 @@ public final class UIBrowser {
         int inputPos = 0;
 
         if (mode == BROWSER_MODE_SAVE) {
-            String cur = Buffer.get().currentFilename;
-            if (!cur.isEmpty()) {
+            String cur = (prefill != null && !prefill.isEmpty()) ?
+                prefill : Buffer.get().currentFilename;
+            if (cur != null && !cur.isEmpty()) {
                 inputBuf.append(cur);
                 inputPos = inputBuf.length();
             }
