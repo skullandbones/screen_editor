@@ -22,6 +22,8 @@
 #include <poll.h>
 #include <termios.h>
 #include <sys/ioctl.h>
+#include <dirent.h>
+#include <sys/stat.h>
 #include "se_plugin_abi.h"
 
 #define MAX_SLOTS 8
@@ -207,7 +209,7 @@ static int host_get_key(void)
 {
     int b0 = raw_read_byte(20);
     if (b0 < 0) return 0;
-    if (b0 == 127) return BR_KEY_BS;
+    if (b0 == 127) return 127;
     if (b0 == 10) return BR_KEY_ENTER;
     if (b0 != BR_KEY_ESC) return b0;
 
@@ -224,14 +226,26 @@ static int host_get_key(void)
             case 'H': return BR_KEY_HOME;
             case 'F': return BR_KEY_END;
             default:
-                if (b2 >= '0' && b2 <= '9') {
-                    int num = b2 - '0';
-                    int b3 = raw_read_byte(25);
-                    if (b3 == '~') {
-                        switch (num) {
+                if ((b2 >= '0' && b2 <= '9') || b2 == ';') {
+                    int prefix = 0;
+                    int modifier = 0;
+                    bool in_mod = false;
+                    while ((b2 >= '0' && b2 <= '9') || b2 == ';') {
+                        if (b2 == ';') {
+                            in_mod = true;
+                        } else if (!in_mod) {
+                            prefix = prefix * 10 + (b2 - '0');
+                        } else {
+                            modifier = modifier * 10 + (b2 - '0');
+                        }
+                        b2 = raw_read_byte(25);
+                        if (b2 < 0) break;
+                    }
+                    if (b2 == '~') {
+                        switch (prefix) {
                             case 1: return BR_KEY_HOME;
                             case 2: return BR_KEY_INS;
-                            case 3: return BR_KEY_DEL;
+                            case 3: return 127;
                             case 4: return BR_KEY_END;
                             case 5: return BR_KEY_PGUP;
                             case 6: return BR_KEY_PGDN;
@@ -239,6 +253,18 @@ static int host_get_key(void)
                             case 8: return BR_KEY_END;
                             default: return 0;
                         }
+                    } else if (b2 == 'A') {
+                        return BR_KEY_UP;
+                    } else if (b2 == 'B') {
+                        return BR_KEY_DOWN;
+                    } else if (b2 == 'C') {
+                        return BR_KEY_RIGHT;
+                    } else if (b2 == 'D') {
+                        return BR_KEY_LEFT;
+                    } else if (b2 == 'H') {
+                        return (modifier == 5) ? 20 : BR_KEY_HOME;
+                    } else if (b2 == 'F') {
+                        return (modifier == 5) ? 7 : BR_KEY_END;
                     }
                 }
                 return 0;
@@ -397,10 +423,241 @@ static const char *host_get_doc_filename(void)
     return s_doc_filename;
 }
 
+typedef struct {
+    char name[260];
+    int is_dir;
+} bridge_file_entry_t;
+
+static int entry_cmp(const void *a, const void *b)
+{
+    const bridge_file_entry_t *ea = (const bridge_file_entry_t *)a;
+    const bridge_file_entry_t *eb = (const bridge_file_entry_t *)b;
+    if (strcmp(ea->name, "../") == 0) return -1;
+    if (strcmp(eb->name, "../") == 0) return 1;
+    if (ea->is_dir != eb->is_dir) return eb->is_dir - ea->is_dir;
+    return strcasecmp(ea->name, eb->name);
+}
+
+static int scan_local_dir(bridge_file_entry_t *entries, int max_entries)
+{
+    DIR *d = opendir(".");
+    if (!d) return 0;
+    int count = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL && count < max_entries) {
+        if (strcmp(de->d_name, ".") == 0) continue;
+        struct stat st;
+        int is_dir = 0;
+        if (stat(de->d_name, &st) == 0) {
+            is_dir = S_ISDIR(st.st_mode);
+        } else if (de->d_type == DT_DIR) {
+            is_dir = 1;
+        }
+        if (strcmp(de->d_name, "..") == 0) {
+            snprintf(entries[count].name, sizeof(entries[count].name), "../");
+            entries[count].is_dir = 1;
+            count++;
+        } else {
+            snprintf(entries[count].name, sizeof(entries[count].name),
+                     "%s%s", de->d_name, is_dir ? "/" : "");
+            entries[count].is_dir = is_dir;
+            count++;
+        }
+    }
+    closedir(d);
+    if (count > 1) {
+        qsort(entries, (size_t)count, sizeof(bridge_file_entry_t), entry_cmp);
+    }
+    return count;
+}
+
 static int host_save_file_dialog(char *dest, size_t max_len)
 {
-    (void)dest; (void)max_len;
-    return -1;
+    if (!dest || max_len == 0) return 0;
+    uint8_t rows = 24, cols = 80;
+    host_get_geometry(&rows, &cols);
+    int active_rows = (rows > 0) ? rows : 24;
+    int active_cols = (cols > 0) ? cols : 80;
+    int active_text_rows = active_rows - 1;
+    int rule_width = (active_cols - 2 > 78) ? active_cols - 2 : 78;
+    int num_cols = (active_cols >= 120) ? 7 : 5;
+    int col_width = (rule_width - 2) / num_cols;
+    int max_text = (col_width - 2 > 1) ? col_width - 2 : 1;
+    int grid_w = num_cols * col_width;
+    int left_pad = (rule_width > grid_w) ? ((rule_width - grid_w) / 2) : 2;
+    if (left_pad < 2) left_pad = 2;
+    int grid_rows = 12;
+
+    bridge_file_entry_t entries[256];
+    int num_entries = scan_local_dir(entries, 256);
+
+    int actual_grid_rows = (num_entries > 0)
+        ? ((num_entries + num_cols - 1) / num_cols) : 1;
+    if (actual_grid_rows > grid_rows) actual_grid_rows = grid_rows;
+    int file_area_rows = (num_entries == 0) ? 2 : (actual_grid_rows + 1);
+    int prompt_rows = 4;
+    int body_rows = file_area_rows + prompt_rows;
+    int top_pad = (active_rows > 4 + body_rows)
+        ? ((active_rows - 4 - body_rows) / 2) : 0;
+
+    char in_buf[256];
+    strncpy(in_buf, dest, sizeof(in_buf) - 1);
+    in_buf[sizeof(in_buf) - 1] = '\0';
+    int in_pos = (int)strlen(in_buf);
+
+    host_hide_cursor();
+    host_print_str("\033[2J\033[H");
+
+    for (int r = 1; r <= top_pad; ++r) {
+        host_locate((uint8_t)r, 1);
+        host_putc('~');
+        host_print_str("\033[K");
+    }
+
+    int cur_row = top_pad + 1;
+    host_locate((uint8_t)cur_row, 1);
+    host_putc('~');
+    for (int i = 0; i < rule_width; ++i) host_putc('=');
+    host_print_str("\033[K");
+
+    cur_row++;
+    host_locate((uint8_t)cur_row, 1);
+    host_putc('~');
+    const char *title = "SAVE FILE (DIRECTORY)";
+    int tpad = (active_cols > (int)strlen(title) + 2)
+        ? (active_cols - (int)strlen(title)) / 2 - 1 : 1;
+    for (int i = 0; i < tpad; ++i) host_putc(' ');
+    host_print_str(title);
+    host_print_str("\033[K");
+
+    cur_row++;
+    host_locate((uint8_t)cur_row, 1);
+    host_putc('~');
+    for (int i = 0; i < rule_width; ++i) host_putc('=');
+    host_print_str("\033[K");
+
+    for (int gr = 0; gr < actual_grid_rows; ++gr) {
+        cur_row++;
+        host_locate((uint8_t)cur_row, 1);
+        host_putc('~');
+        for (int i = 0; i < left_pad; ++i) host_putc(' ');
+        for (int gc = 0; gc < num_cols; ++gc) {
+            int idx = gr * num_cols + gc;
+            if (idx < num_entries) {
+                char ftrunc[64];
+                strncpy(ftrunc, entries[idx].name, max_text);
+                ftrunc[max_text] = '\0';
+                if (entries[idx].is_dir &&
+                    strlen(entries[idx].name) > (size_t)max_text) {
+                    ftrunc[max_text - 1] = '/';
+                }
+                host_print_str(ftrunc);
+                int plen = max_text - (int)strlen(ftrunc);
+                for (int p = 0; p < plen; ++p) host_putc(' ');
+                int inter = (col_width - max_text > 2)
+                    ? col_width - max_text : 2;
+                for (int p = 0; p < inter; ++p) host_putc(' ');
+            }
+        }
+        host_print_str("\033[K");
+    }
+
+    cur_row++;
+    host_locate((uint8_t)cur_row, 1);
+    host_putc('~');
+    host_print_str("\033[K");
+
+    cur_row++;
+    host_locate((uint8_t)cur_row, 1);
+    host_putc('~');
+    for (int i = 0; i < rule_width; ++i) host_putc('-');
+    host_print_str("\033[K");
+
+    cur_row++;
+    host_locate((uint8_t)cur_row, 1);
+    host_putc('~');
+    for (int i = 0; i < left_pad; ++i) host_putc(' ');
+    host_print_str("Format: [Linux]   [^F]=Toggle Format\033[K");
+
+    cur_row++;
+    host_locate((uint8_t)cur_row, 1);
+    host_putc('~');
+    for (int i = 0; i < left_pad; ++i) host_putc(' ');
+    host_print_str("[ESC]=Cancel  Enter [path/][pattern] to list "
+                   "(e.g. src/, *.c, *.txt)\033[K");
+
+    cur_row++;
+    int prompt_row = cur_row;
+    host_locate((uint8_t)cur_row, 1);
+    host_putc('~');
+    for (int i = 0; i < left_pad; ++i) host_putc(' ');
+    const char *prompt_lbl = "Enter filename to save:";
+    host_print_str("\033[7m");
+    host_print_str(prompt_lbl);
+    host_print_str("\033[0m [");
+    host_print_str(in_buf);
+    host_print_str("]\033[K");
+    int prompt_col = left_pad + 2 + (int)strlen(prompt_lbl) + 2;
+
+    while (cur_row < active_text_rows) {
+        cur_row++;
+        host_locate((uint8_t)cur_row, 1);
+        host_putc('~');
+        host_print_str("\033[K");
+    }
+
+    host_locate((uint8_t)active_rows, 1);
+    char sb[128];
+    snprintf(sb, sizeof(sb),
+             "\033[7m | SAVE FILE      |  %2dx%-2d | Linux | "
+             "                |                       | \033[0m\033[K",
+             active_cols, active_rows);
+    host_print_str(sb);
+
+    host_locate((uint8_t)prompt_row, (uint8_t)(prompt_col + in_pos));
+    host_show_cursor();
+
+    while (1) {
+        int k = host_get_key();
+        if (k <= 0) {
+            usleep(5000);
+            continue;
+        }
+        if (k == BR_KEY_BS || k == 8 || k == 127) {
+            if (in_pos > 0) {
+                in_pos--;
+                in_buf[in_pos] = '\0';
+                host_locate((uint8_t)prompt_row, (uint8_t)prompt_col);
+                host_print_str(in_buf);
+                host_print_str("]   \033[K");
+                host_locate((uint8_t)prompt_row,
+                            (uint8_t)(prompt_col + in_pos));
+            }
+        } else if (k == BR_KEY_ENTER || k == 10 || k == 13) {
+            if (in_pos > 0) {
+                strncpy(dest, in_buf, max_len - 1);
+                dest[max_len - 1] = '\0';
+                host_hide_cursor();
+                host_redraw_screen();
+                return 1;
+            }
+        } else if (k == BR_KEY_ESC || k == 27) {
+            host_hide_cursor();
+            host_redraw_screen();
+            return 0;
+        } else if (k >= 32 && k <= 126) {
+            if ((size_t)(in_pos + 1) < sizeof(in_buf) &&
+                (size_t)(in_pos + 1) < max_len) {
+                in_buf[in_pos++] = (char)k;
+                in_buf[in_pos] = '\0';
+                host_locate((uint8_t)prompt_row, (uint8_t)prompt_col);
+                host_print_str(in_buf);
+                host_print_str("]\033[K");
+                host_locate((uint8_t)prompt_row,
+                            (uint8_t)(prompt_col + in_pos));
+            }
+        }
+    }
 }
 
 static const se_host_api_t s_host_api = {
@@ -599,6 +856,16 @@ int se_bridge_autoload(void)
                             base[j] = (char)(base[j] + 32);
                         }
                     }
+                    snprintf(probe, sizeof(probe), "%s", name);
+                    if (access(probe, R_OK) == 0) {
+                        se_bridge_load_so(slot, probe);
+                        continue;
+                    }
+                    snprintf(probe, sizeof(probe), "plugins/%s", name);
+                    if (access(probe, R_OK) == 0) {
+                        se_bridge_load_so(slot, probe);
+                        continue;
+                    }
                     snprintf(probe, sizeof(probe), "plugins/%s.so", base);
                     if (access(probe, R_OK) == 0) {
                         se_bridge_load_so(slot, probe);
@@ -717,6 +984,12 @@ int se_bridge_exec_slot(int slot, int action)
     }
 
     if (!d->execute) return -1;
+    while (host_check_key()) {
+        int pk = host_get_key();
+        if (pk != 13 && pk != 10 && pk != '\r' && pk != '\n' && pk > 0) {
+            break;
+        }
+    }
     return d->execute(&s_host_api, NULL);
 }
 

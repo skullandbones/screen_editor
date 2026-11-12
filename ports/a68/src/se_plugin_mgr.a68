@@ -364,12 +364,19 @@ PROC show plugin palette = VOID: (
     set is splash screen(prev splash);
     IF sel >= 0 THEN
       INT chosen slot = active slots[sel + 1];
-      VOID(plugin exec slot(chosen slot, 0))
+      INT res = plugin exec slot(chosen slot, 0);
+      IF res = key ctrl q OR res = 17 THEN
+        IF modal confirm save changes /= modal res cancel THEN
+          set exit flag(1)
+        FI
+      FI
     FI;
 
-    clear screen;
-    hal console set cursor vis(1);
-    IF prev splash = 0 THEN render all lines FI
+    IF get exit flag = 0 THEN
+      clear screen;
+      hal console set cursor vis(1);
+      IF prev splash = 0 THEN render all lines FI
+    FI
   FI
 );
 

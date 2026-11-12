@@ -7173,7 +7173,7 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: Complete / 0 Open (Bugs 2.11.1–2.11.19 Resolved).
+- **Status**: Complete / 0 Open (Bugs 2.11.1–2.11.20 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -7615,6 +7615,32 @@ have been resolved and archived.
       5. Validated via `tests/test_linux_native.py --a68` (58/58 passed),
          `tests/test_shell_terminal_restore.py --a68` (7/7 passed), and
          `tests/test_directory_navigation.py --a68` (5/5 passed).
+  - [x] **Bug 2.11.20: Plugin Bridge Keycode Translation, Save Dialog, and
+    Exit Code Propagation [FIXED]**:
+    - *Reference*: `ports/a68/src/se_plugin_bridge.c`,
+      `ports/a68/src/se_plugin_mgr.a68`, `ports/a68/src/se_editor.a68`.
+    - *Issue*: `tests/test_linux_markdown_plugin.py --a68` identified four
+      plugin integration bugs in the Algol 68 profile:
+      1. `host_get_key` returned `BR_KEY_BS` (8) instead of 127 for keycode 127
+         and dropped extended escape sequences (`\x1b[1;5H` / `\x1b[1;5F`),
+         breaking DEL handling and Ctrl+Home / Ctrl+End navigation.
+      2. Trailing Enter (`\r`) keystrokes from palette selection remained in
+         `STDIN_FILENO`, causing Markdown reader mode to advance viewport to
+         Line 2 upon initialization.
+      3. `host_save_file_dialog` was stubbed returning -1 without rendering the
+         Tier 1 Save File Directory Browser.
+      4. `show plugin palette` in `se_plugin_mgr.a68` discarded the return code
+         from `plugin exec slot`, ignoring `KEY_CTRL_Q` (17) exit requests and
+         forcing redrawing of editor lines.
+    - *Resolution*: Updated `host_get_key` in `se_plugin_bridge.c` to return
+      127 for DEL and translate `\x1b[1;5H` / `\x1b[1;5F` to `KEY_CTRL_T` /
+      `KEY_CTRL_G`. Implemented pending Enter/Newline keystroke drain in
+      `se_bridge_exec_slot`. Implemented canonical Tier 1 Save File Directory
+      Browser in `host_save_file_dialog` conforming to `docs/UI_UX_DESIGN.md`
+      with caller prefill and editing. Updated `show plugin palette` in
+      `se_plugin_mgr.a68` and `se_editor.a68` to propagate `KEY_CTRL_Q` (17) to
+      `set exit flag(1)`. Validated 100% pass via
+      `python3 tests/test_linux_markdown_plugin.py --a68`.
 
 ### 2.12 Profile 12: Linux Native Go Profile (`ports/go/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
