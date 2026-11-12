@@ -259,15 +259,27 @@ static void host_print_str(const char* str) {
 }
 
 static int host_get_key() {
-    return hal_keyboard_get_key();
+    int k = hal_keyboard_get_key();
+    if (k == 0) return 0;
+    switch (k) {
+        case KEY_UP:          return 256;
+        case KEY_DOWN:        return 257;
+        case KEY_LEFT:        return 258;
+        case KEY_RIGHT:       return 259;
+        case KEY_HOME:        return 260;
+        case KEY_END:         return 261;
+        case KEY_PGUP:        return 262;
+        case KEY_PGDN:        return 263;
+        case KEY_INS:         return 264;
+        case KEY_SHIFT_UP:    return 265;
+        case KEY_SHIFT_DOWN:  return 266;
+        case KEY_DEL:         return 127;
+        default:              return k;
+    }
 }
 
 static int host_check_key() {
-    struct pollfd pfd;
-    pfd.fd = STDIN_FILENO;
-    pfd.events = POLLIN;
-    pfd.revents = 0;
-    return poll(&pfd, 1, 0) > 0 ? 1 : 0;
+    return hal_keyboard_check_key();
 }
 
 static void host_locate(uint8_t row, uint8_t col) {
@@ -325,7 +337,8 @@ static const char* host_get_doc_filename() {
 
 static int host_save_file_dialog(char* dest, size_t max_len) {
     if (!dest || max_len == 0) return 0;
-    auto opt = ui_browser_save_dialog();
+    std::string prefill = dest;
+    auto opt = ui_browser_save_dialog(prefill);
     if (!opt.has_value() || opt->empty()) {
         dest[0] = '\0';
         return 0;
@@ -694,13 +707,20 @@ void show_plugin_palette_ctx(int ctx) {
 
         if (k == KEY_ENTER || k == 10 || k == 13) {
             int slot_to_exec = active_indices[selected];
+            while (host_check_key()) {
+                int ch = hal_keyboard_get_key();
+                if (ch != '\r' && ch != '\n' && ch != KEY_ENTER && ch > 0) {
+                    break;
+                }
+            }
             if (get_is_splash_screen() == 0) {
                 hal_console_set_cursor_vis(true);
             }
             int res = plugin_exec_slot(slot_to_exec, 0);
             if (res == KEY_CTRL_Q || res == 17) {
-                if (modal_confirm_save_changes() == MODAL_RES_OK) {
+                if (modal_confirm_save_changes() != MODAL_RES_CANCEL) {
                     set_exit_flag(1);
+                    return;
                 }
             }
             if (get_is_splash_screen() == 0) {
@@ -798,7 +818,12 @@ void plugin_manager_ui() {
             }
         } else if (k == KEY_ENTER || k == 10 || k == 13) {
             if (s_slots[selected].active) {
-                plugin_exec_slot(selected, 0);
+                int res = plugin_exec_slot(selected, 0);
+                if (res == KEY_CTRL_Q || res == 17) {
+                    if (modal_confirm_save_changes() != MODAL_RES_CANCEL) {
+                        set_exit_flag(1);
+                    }
+                }
                 break;
             }
         }

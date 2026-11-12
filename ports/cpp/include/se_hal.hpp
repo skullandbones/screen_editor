@@ -27,6 +27,7 @@ void hal_console_get_size(int& out_rows, int& out_cols);
 void hal_console_get_native_size(int& out_rows, int& out_cols);
 
 int hal_keyboard_get_key();
+int hal_keyboard_check_key();
 int hal_keyboard_poll_key();
 int hal_keyboard_wait_key();
 

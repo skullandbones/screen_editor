@@ -7994,6 +7994,48 @@ have been resolved and archived.
       `tests/test_shell_terminal_restore.py --for`, and
       `tests/test_linux_native.py --for`.
 
+### 2.16 Profile 16: Linux Native C++20 Profile (`ports/cpp/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi
+  (`aarch64`) running modern C++20 (`g++` / `clang++`).
+- **Core Technology**: C++20 STL implementation (`ports/cpp/`), POSIX HAL,
+  dynamic line buffer, `<dlfcn.h>` plugin manager and Host API ABI bridge.
+- **Build Target**: `make se-cpp` (produces `se-cpp`, verified via
+  `tests/test_linux_markdown_plugin.py --cpp`,
+  `tests/test_directory_navigation.py --cpp`, and
+  `tests/test_shell_terminal_restore.py --cpp`).
+- **Status**: Stable / Fully Verified (0 Open; Bug 2.16.1 Resolved).
+- **Active Defects & Issue Tracking**:
+  - [x] **Bug 2.16.1: Host API Extended Key Translation, Save Dialog Prefill,
+    Palette Enter Drain, and Direct Ctrl+Q Exit [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 10, 14;
+      `plugins/PLUGIN_ABI.md` Section 2.1;
+      `ports/cpp/src/se_plugin_mgr.cpp`, `ports/cpp/src/se_hal.cpp`,
+      `ports/cpp/src/se_ui_browser.cpp`.
+    - *Issue*: In `se-cpp`, `host_get_key()` returned raw internal extended
+      keycodes (`KEY_UP = 128` instead of canonical C ABI `256`), causing
+      `markdown.so` viewport navigation keys to be ignored.
+      `host_save_file_dialog()` did not pass the caller's prefill buffer
+      (`README.TXT`) into `ui_browser_save_dialog()`. The plugin palette
+      failed to drain unconsumed enter bytes (`\r`) when launching plugins
+      via numeric shortcuts (`3\r`), leaking a newline into the launched
+      plugin viewer and causing unintended line scrolling. Additionally,
+      `modal_confirm_save_changes()` returning `MODAL_RES_NO` on unmodified
+      documents blocked `KEY_CTRL_Q` from cleanly terminating `se-cpp`.
+    - *Resolution*:
+      1. Updated `host_get_key()` in `ports/cpp/src/se_plugin_mgr.cpp` to map
+         internal extended keys `KEY_UP`..`KEY_PGDN`, `KEY_INS`,
+         `KEY_SHIFT_UP`/`DOWN`, and `KEY_DEL` to ABI codes `256`..`266` and
+         `127`.
+      2. Added `prefill` support to `ui_browser_save_dialog()` in
+         `ports/cpp/src/se_ui_browser.cpp` and passed `dest` from
+         `host_save_file_dialog()`.
+      3. Implemented `hal_keyboard_check_key()` in `ports/cpp/src/se_hal.cpp`
+         and drained pending enter characters in `se_plugin_mgr.cpp`.
+      4. Updated `KEY_CTRL_Q` plugin exit handler to terminate when
+         `modal_confirm_save_changes() != MODAL_RES_CANCEL`.
+      5. Validated 100% pass across all 11 stages in
+         `tests/test_linux_markdown_plugin.py --cpp`.
+
 ---
 
 ## 3. RAM Headroom & Memory Optimization
