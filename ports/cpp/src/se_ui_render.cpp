@@ -729,7 +729,7 @@ void show_splash_screen() {
             g_is_splash_screen = 1;
             hal_console_set_cursor_vis(false);
             need_render = true;
-        } else if (k == 'p' || k == 'P') {
+        } else if (k == 'p' || k == 'P' || k == KEY_CTRL_Z) {
             plugin_manager_ui();
             g_is_splash_screen = 1;
             hal_console_set_cursor_vis(false);

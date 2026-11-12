@@ -8837,7 +8837,7 @@ assembly modifications.
 - [x] **Profile 4: Linux Native C (`se-linux`)**
   - Reference implementation complete (`src/core/plugin_mgr.c`).
   - Passes all 7 lifecycle stages in `tests/test_linux_plugins.py`.
-- [ ] **Profile 16: Linux Native C++20 (`se-cpp`)**
+- [x] **Profile 16: Linux Native C++20 (`se-cpp`)**
   - C++20 `<dlfcn.h>` dynamic loader and `se_host_api_t` bridge.
 - [ ] **Profile 6: Linux Native Rust (`se-rs`)**
   - Rust FFI `libloading` dynamic loader and `extern "C"` host API.
