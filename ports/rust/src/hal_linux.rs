@@ -376,6 +376,26 @@ fn drain_csi_sequence() {
     }
 }
 
+pub fn hal_keyboard_check_key() -> i32 {
+    {
+        let kb = key_buf().lock().unwrap();
+        if kb.head < kb.tail {
+            return 1;
+        }
+    }
+    let mut pfd = PollFd {
+        fd: STDIN_FILENO,
+        events: POLLIN,
+        revents: 0,
+    };
+    let ret = unsafe { poll(&mut pfd, 1, 0) };
+    if ret > 0 && (pfd.revents & POLLIN) != 0 {
+        1
+    } else {
+        0
+    }
+}
+
 pub fn hal_keyboard_get_key() -> u8 {
     hal_console_flush();
     let b0 = get_raw_byte(50);
