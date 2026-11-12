@@ -8772,3 +8772,90 @@ assembly modifications.
   - Verify clean terminal restoration and memory hygiene on exit.
 - [x] Add `test_linux_plugins.py` to `make test-linux` target.
 - [x] Enforce line length <= 80 characters (`make check-lines`).
+
+
+### 9.6 Swarm-Based Multi-Profile Shared Object (.so) Implementation Plan
+- **Assigned Components**: Multi-Language Ports (`ports/*/`), Test Harness
+  (`tests/test_linux_plugins.py`), Build Pipeline (`Makefile`).
+- **Specification Reference**: `src/include/se_plugin_abi.h`;
+  `docs/UI_UX_DESIGN.md` Section 4.3 and 14; `plugins/PLUGIN_ABI.md`.
+- **Target Plugin**: `plugins/markdown.so` (64-bit ELF System V C ABI).
+
+#### 9.6.1 Execution Phases & Swarm Roster
+- [ ] **Phase 1: Shared Verification Harness Parameterization**
+  - Update `tests/test_linux_plugins.py` to support all Linux SE variants via
+    CLI flags (`--cpp`, `--rust`, `--python`, `--pascal`, `--ada`, `--fortran`,
+    `--lisp`, `--go`, `--java`, `--perl`, `--a68`).
+  - Standardize lifecycle test sequence across all variants:
+    1. Verify dynamic autoloading of `plugins/markdown.so` via `PLUGIN.CFG`.
+    2. Open Context Plugin Palette (`Ctrl+P`) and verify `MARKDOWN` entry.
+    3. Execute viewer and verify `[READ-ONLY: MARKDOWN]` status bar.
+    4. Test navigation (Down/Up/PgDn/PgUp/Home/End), Help (`?`), and Exit (`q`).
+    5. Test Plugin Manager UI (`Ctrl+Z`) slot inspection and unload.
+    6. Verify clean terminal mode and echo restoration on exit.
+
+- [ ] **Phase 2: Tier 1 Native Systems Ports (Parallel Execution)**
+  - `worker-cpp` (`agy16`): Implement C++ dynamic plugin manager in
+    `ports/cpp/src/plugin_mgr.cpp` using `<dlfcn.h>` and native C linkage.
+  - `worker-rs` (`agy7`): Implement Rust dynamic plugin manager in
+    `ports/rust/src/plugin.rs` using `libloading`/`libc` and `#[repr(C)]`.
+  - `worker-py` (`agy3`): Implement Python dynamic plugin manager in
+    `ports/python/se/plugin.py` using `ctypes` (`CDLL`, `CFUNCTYPE`).
+  - `worker-pas` (`agy8`): Implement Pascal dynamic plugin manager in
+    `ports/pascal/src/se_plugin.pas` using `dynlibs` and `cdecl` records.
+
+- [ ] **Phase 3: Tier 2 Compiled Language Ports (Parallel Execution)**
+  - `worker-ada` (`agy9`): Implement Ada dynamic plugin manager in
+    `ports/ada/src/se_plugin.adb` using `Interfaces.C` and `Convention => C`.
+  - `worker-for` (`agy15`): Implement Fortran dynamic plugin manager in
+    `ports/fortran/src/se_plugin.f90` using `iso_c_binding` (`bind(C)`).
+  - `worker-lisp` (`agy13`): Implement Common Lisp dynamic plugin manager in
+    `ports/lisp/src/plugin.lisp` using SBCL `sb-alien`.
+
+- [ ] **Phase 4: Tier 3 Runtime & Bridged Ports (Parallel Execution)**
+  - `worker-go` (`agy12`): Implement Go dynamic plugin manager in
+    `ports/go/cmd/se-go/plugin.go` using `cgo` / `purego` C trampolines.
+  - `worker-java` (`agy17`): Implement Java dynamic plugin manager in
+    `ports/java/src/PluginManager.java` using Java 21 FFM API or JNI.
+  - `worker-pl` (`agy14`): Implement Perl dynamic plugin manager in
+    `ports/perl/lib/SE/Plugin.pm` using `DynaLoader` / XS C bridge.
+  - `worker-a68` (`agy10`): Implement Algol 68 dynamic plugin manager in
+    `ports/a68/src/se_plugin_bridge.c` and `ports/a68/src/se_plugin.a68`.
+
+- [ ] **Phase 5: Multi-Variant Verification & Quality Gate**
+  - `verifier`: Execute `test_linux_plugins.py --<variant>` across all ports.
+  - `verifier`: Validate `test_shell_terminal_restore.py --<variant>`.
+  - `verifier`: Validate `test_directory_navigation.py --<variant>`.
+  - `verifier`: Validate `test_linux_native.py --<variant>`.
+  - `verifier`: Validate strict line length compliance (`check_line_length.py`).
+
+- [ ] **Phase 6: Master Branch Integration**
+  - `merger`: Sequentially merge validated dev branches into `master`.
+  - `merger`: Verify clean git status and zero regression across full suite.
+
+#### 9.6.2 Compatible Linux SE Profile Implementation Checklist
+- [x] **Profile 4: Linux Native C (`se-linux`)**
+  - Reference implementation complete (`src/core/plugin_mgr.c`).
+  - Passes all 7 lifecycle stages in `tests/test_linux_plugins.py`.
+- [ ] **Profile 16: Linux Native C++20 (`se-cpp`)**
+  - C++20 `<dlfcn.h>` dynamic loader and `se_host_api_t` bridge.
+- [ ] **Profile 6: Linux Native Rust (`se-rs`)**
+  - Rust FFI `libloading` dynamic loader and `extern "C"` host API.
+- [ ] **Profile 7: Linux Native Python (`se-py`)**
+  - Python `ctypes` dynamic loader and `CFUNCTYPE` host callbacks.
+- [ ] **Profile 9: Linux Native Pascal (`se-pas`)**
+  - Free Pascal `dynlibs` dynamic loader and `cdecl` procedural vectors.
+- [ ] **Profile 10: Linux Native Ada (`se-ada`)**
+  - GNAT Ada `Interfaces.C` dynamic loader and `Convention => C` dispatch.
+- [ ] **Profile 13: Linux Native Fortran (`se-for`)**
+  - GNU Fortran `iso_c_binding` dynamic loader and `bind(C)` dispatch.
+- [ ] **Profile 15: Common Lisp (`se-lisp`)**
+  - SBCL `sb-alien` dynamic loader and alien callable host dispatch.
+- [ ] **Profile 12: Linux Native Go (`se-go`)**
+  - Go `cgo` / `purego` dynamic loader and C trampoline host dispatch.
+- [ ] **Profile 17: Linux Native Java (`se-java`)**
+  - Java 21 Foreign Function & Memory (FFM) API / JNI dynamic loader.
+- [ ] **Profile 14: Linux Native Perl (`se-pl`)**
+  - Perl 5 `DynaLoader` / XS dynamic loader and C trampoline dispatch.
+- [ ] **Profile 11: Linux Native Algol 68 (`se-a68`)**
+  - Algol 68 Genie C module dynamic loader and `ALIEN` host dispatch.
