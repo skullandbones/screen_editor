@@ -8088,7 +8088,7 @@ have been resolved and archived.
   WordStar / ANSI VT100 keybindings, `SE.CFG` parser/serializer.
 - **Build Target**: `make se-pl` (produces `se-pl`, verified via
   `make test-pl` and `python3 tests/test_linux_native.py --pl`).
-- **Status**: Stable / Fully Verified (0 Open; Bug 2.14.1 Resolved).
+- **Status**: Stable / Fully Verified (0 Open; Bugs 2.14.1-2.14.2 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.14.1: Directory Browser Allocates col_width - 1 Violating
     2-Space Inter-Column Separation [FIXED]**:
@@ -8110,6 +8110,29 @@ have been resolved and archived.
       un-inverted across all screen geometries. Validated via
       `tests/test_directory_navigation.py --perl` and
       `tests/test_linux_native.py --perl`.
+  - [x] **Bug 2.14.2: Save Dialog Prefill, Autoload Probing, and Direct Exit
+    in Perl Plugin Bridge [FIXED]**:
+    - *Reference*: `ports/perl/c/se_plugin_bridge.c`,
+      `ports/perl/lib/SE/Plugin.pm`, `ports/perl/lib/SE/Browser.pm`,
+      `ports/perl/lib/SE/Modal.pm`, `ports/perl/lib/SE/Editor.pm`.
+    - *Issue*: `tests/test_linux_markdown_plugin.py --pl` revealed four
+      plugin integration bugs in the Perl profile:
+      1. `host_save_file_dialog` in `se_plugin_bridge.c` discarded caller
+         prefill destination string and inverted ABI return codes (0 on success,
+         -1 on cancel instead of 1 on save, 0 on cancel).
+      2. `cb_save_file_dialog` in `Plugin.pm` delegated to simple text prompt
+         instead of `SE::Browser::save_dialog($prefill)`.
+      3. `autoload_plugins` in `Plugin.pm` did not probe `$target` directly.
+      4. `confirm_save_changes` in `SE::Modal.pm` prompted unconditionally
+         even when `$SE::Buffer::file_modified` was 0, hanging direct `Ctrl+Q`
+         plugin exits in Step 11.
+    - *Resolution*: Updated `host_save_file_dialog` to forward caller prefill to
+      Perl and return 1 on save and 0 on cancel. Implemented prefill parameter
+      in `SE::Browser::save_dialog` and forwarded to `run_browser_dialog`.
+      Updated `confirm_save_changes` to return `MODAL_RES_NO` immediately when
+      `$file_modified` is 0. Added pending key drain in `show_palette` and
+      propagated `exit_flag` directly in `SE::Editor.pm`. Validated 100% pass
+      via `python3 tests/test_linux_markdown_plugin.py --pl`.
 
 ### 2.15 Profile 15: Common Lisp Profile (`ports/lisp/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi

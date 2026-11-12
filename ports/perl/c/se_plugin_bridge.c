@@ -461,18 +461,19 @@ static const char *host_get_doc_filename(void)
 
 static int host_save_file_dialog(char *dest, size_t max_len)
 {
-    if (!dest || max_len == 0) return -1;
+    if (!dest || max_len == 0) return 0;
     PERL_SET_CONTEXT(g_perl);
     dTHX;
     dSP;
     ENTER;
     SAVETMPS;
     PUSHMARK(SP);
+    XPUSHs(sv_2mortal(newSVpv(dest, 0)));
     XPUSHs(sv_2mortal(newSVuv(max_len)));
     PUTBACK;
     int count = call_pv("SE::Plugin::cb_save_file_dialog", G_SCALAR);
     SPAGAIN;
-    int res = -1;
+    int res = 0;
     if (count == 1) {
         SV *sv = POPs;
         if (SvOK(sv)) {
@@ -482,7 +483,7 @@ static int host_save_file_dialog(char *dest, size_t max_len)
                 if (slen >= max_len) slen = max_len - 1;
                 memcpy(dest, s, slen);
                 dest[slen] = '\0';
-                res = 0;
+                res = 1;
             }
         }
     }

@@ -899,7 +899,10 @@ sub open_dialog {
 }
 
 sub save_dialog {
-    return run_browser_dialog(MODE_SAVE, $SE::Buffer::current_filename);
+    my ($prefill) = @_;
+    my $def = (defined $prefill && length($prefill)) ? $prefill :
+              $SE::Buffer::current_filename;
+    return run_browser_dialog(MODE_SAVE, $def);
 }
 
 sub insert_dialog {

@@ -300,14 +300,10 @@ sub cb_get_doc_filename {
 }
 
 sub cb_save_file_dialog {
-    my ($max_len) = @_;
-    my $fn = SE::Modal::prompt_text(
-        "Save Rendered Document",
-        "Enter destination filename:",
-        "",
-        $max_len // 64
-    );
-    return $fn;
+    my ($prefill, $max_len) = @_;
+    require SE::Browser;
+    my $fn = SE::Browser::save_dialog($prefill);
+    return $fn // "";
 }
 
 # --- C Bridge Initialization & Shared Object Loader ---
@@ -478,10 +474,10 @@ sub autoload_plugins {
                         $base =~ s/\.[^.]+$//;
                         $base = lc($base);
                         my @probes = (
+                            $target,
+                            "plugins/$target",
                             "plugins/$base.so",
                             "./$base.so",
-                            "plugins/$target",
-                            $target,
                         );
                         for my $p (@probes) {
                             if (-f $p) {
@@ -620,18 +616,27 @@ sub show_palette {
                 if ($active[$i]->{slot_id} == $target_slot) {
                     $selected = $i;
                     my $slot_to_exec = $active[$selected]->{slot_id};
+                    while (SE::HAL::check_key()) {
+                        my $dk = SE::HAL::get_key(0.0);
+                        if (defined $dk && $dk != 13 && $dk != 10 &&
+                            $dk != SE::HAL::KEY_ENTER && $dk > 0) {
+                            last;
+                        }
+                    }
                     if (!$SE::Render::is_splash_screen) {
                         SE::HAL::set_cursor_vis(1);
-                        SE::HAL::clear_screen();
-                        SE::Render::render_all_lines();
                     }
                     my $res = exec_slot($slot_to_exec, 0);
                     if ($res == 17 || $res == SE::HAL::KEY_CTRL_Q) {
-                        $SE::Render::exit_flag = 1;
+                        if (SE::Modal::confirm_save_changes() !=
+                            SE::Modal::MODAL_RES_CANCEL) {
+                            $SE::Render::exit_flag = 1;
+                            return;
+                        }
                     }
+                    SE::HAL::clear_screen();
                     if (!$SE::Render::is_splash_screen) {
                         SE::HAL::set_cursor_vis(1);
-                        SE::HAL::clear_screen();
                         SE::Render::render_all_lines();
                     }
                     return;
@@ -639,18 +644,27 @@ sub show_palette {
             }
         } elsif ($k == SE::HAL::KEY_ENTER || $k == 10 || $k == 13) {
             my $slot_to_exec = $active[$selected]->{slot_id};
+            while (SE::HAL::check_key()) {
+                my $dk = SE::HAL::get_key(0.0);
+                if (defined $dk && $dk != 13 && $dk != 10 &&
+                    $dk != SE::HAL::KEY_ENTER && $dk > 0) {
+                    last;
+                }
+            }
             if (!$SE::Render::is_splash_screen) {
                 SE::HAL::set_cursor_vis(1);
-                SE::HAL::clear_screen();
-                SE::Render::render_all_lines();
             }
             my $res = exec_slot($slot_to_exec, 0);
             if ($res == 17 || $res == SE::HAL::KEY_CTRL_Q) {
-                $SE::Render::exit_flag = 1;
+                if (SE::Modal::confirm_save_changes() !=
+                    SE::Modal::MODAL_RES_CANCEL) {
+                    $SE::Render::exit_flag = 1;
+                    return;
+                }
             }
+            SE::HAL::clear_screen();
             if (!$SE::Render::is_splash_screen) {
                 SE::HAL::set_cursor_vis(1);
-                SE::HAL::clear_screen();
                 SE::Render::render_all_lines();
             }
             return;

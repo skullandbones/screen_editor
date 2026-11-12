@@ -194,6 +194,9 @@ sub confirm_overwrite {
 }
 
 sub confirm_save_changes {
+    if (!$SE::Buffer::file_modified) {
+        return MODAL_RES_NO;
+    }
     return confirm(
         "Unsaved Modifications",
         "Any unsaved edits will be lost if discarded.",
