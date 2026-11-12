@@ -527,6 +527,34 @@ func halKeyboardPollKey() uint8 {
 	return halKeyboardGetKey()
 }
 
+func halKeyboardCheckKey() int {
+	gKeyBuf.mu.Lock()
+	if gKeyBuf.head < gKeyBuf.tail {
+		gKeyBuf.mu.Unlock()
+		return 1
+	}
+	gKeyBuf.mu.Unlock()
+
+	var pfd pollFd
+	pfd.fd = int32(syscall.Stdin)
+	pfd.events = pollin
+
+	var pfdSlice [1]pollFd
+	pfdSlice[0] = pfd
+
+	_, _, err := syscall.Syscall6(
+		syscall.SYS_POLL,
+		uintptr(unsafe.Pointer(&pfdSlice[0])),
+		1,
+		0,
+		0, 0, 0,
+	)
+	if err == 0 && (pfdSlice[0].revents&pollin) != 0 {
+		return 1
+	}
+	return 0
+}
+
 func halKeyboardWaitKey() uint8 {
 	for {
 		k := halKeyboardGetKey()

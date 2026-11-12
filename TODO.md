@@ -7625,8 +7625,7 @@ have been resolved and archived.
   parser/serializer, built-in 64-bit plugin engine.
 - **Build Target**: `make se-go` (produces binary `se-go`, verified via
   `make test-go` and `python3 tests/test_linux_native.py --go`).
-- **Status**: Active / 2 Open (Bugs 2.12.7, 2.12.8 Open; Bugs 2.12.1–2.12.6
-  Resolved).
+- **Status**: Stable / Fully Verified (0 Open; Bugs 2.12.1–2.12.10 Resolved).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.12.1: Tier 1 Directory Browser Top-Justified & Missing
     Framing Double Rules [FIXED]**:
@@ -7803,6 +7802,31 @@ have been resolved and archived.
       Memory Map screens, enhanced Plugin Palette with active selector and
       navigation keys, and restricted modal cancellation strictly to `ESC`.
       Validated with 100% pass across all 75 steps of `test_linux_native.py`.
+
+  - [x] **Bug 2.12.10: Plugin Save Dialog Prefill & Pending Key Drain
+    [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7, 8; `plugins/PLUGIN_ABI.md`;
+      `ports/go/cmd/se-go/plugin.go`; `ports/go/cmd/se-go/browser.go`;
+      `ports/go/cmd/se-go/hal.go`.
+    - *Issue*: In `ports/go/cmd/se-go/plugin.go`, `goHostSaveFileDialog`
+      returned `0` on success and `-1` on cancel (inverted C ABI), causing
+      `markdown.so` to abort saving rendered output. `goHostSaveFileDialog` and
+      `runBrowserDialog` in `browser.go` ignored the caller's prefill buffer
+      (`README.TXT`) and unconditionally populated the edit box from
+      `gBuf.currentFilename` (`README.MD`). `goHostCheckKey` invoked
+      `halKeyboardPollKey()` which destructively consumed keypresses,
+      `pluginAutoloadMgr` did not probe direct paths before extension stripping,
+      and `showPluginPaletteCtx` did not drain pending enter keystrokes.
+    - *Resolution*: Implemented non-destructive `halKeyboardCheckKey` in
+      `hal.go`, conformed `goHostSaveFileDialog` to return `1` on success and
+      `0` on cancel with caller prefill support in `uiBrowserSaveDialogPrefill`
+      and `runBrowserDialog`, probed direct file paths in `pluginAutoloadMgr`,
+      and drained trailing enter keystrokes before plugin execution in
+      `showPluginPaletteCtx`. Validated via
+      `tests/test_linux_markdown_plugin.py --go`,
+      `tests/test_shell_terminal_restore.py --go`, and
+      `tests/test_directory_navigation.py --go`.
+
 
 ### 2.13 Profile 13: Linux Native Fortran Profile (`ports/fortran/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
