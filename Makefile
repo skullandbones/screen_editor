@@ -72,6 +72,8 @@ PASCAL_SRCS = $(wildcard ports/pascal/src/*.pas)
 ADA_SRCS = $(wildcard ports/ada/src/*.ad[sb])
 A68_SRCS = $(wildcard ports/a68/src/*.a68)
 PERL_SRCS = $(wildcard ports/perl/lib/SE/*.pm) ports/perl/bin/se-pl
+PERL_BRIDGE_SRC = ports/perl/c/se_plugin_bridge.c
+PERL_BRIDGE_SO = ports/perl/lib/se_plugin_bridge.so
 GO_SRCS = $(wildcard ports/go/cmd/se-go/*.go) ports/go/go.mod
 LISP_SRCS = $(wildcard ports/lisp/src/*.lisp) ports/lisp/build.lisp
 FORTRAN_SRCS = $(wildcard ports/fortran/src/*.f90)
@@ -345,7 +347,15 @@ $(TARGET_LISP): $(LISP_SRCS)
 	$(SBCL) --noinform --non-interactive \
 		--load ports/lisp/build.lisp
 
-$(TARGET_PERL): $(PERL_SRCS)
+$(PERL_BRIDGE_SO): $(PERL_BRIDGE_SRC) src/include/se_plugin_abi.h
+	@echo "==> Compiling Perl plugin bridge ($@)..."
+	mkdir -p $(dir $@)
+	$(CC) -shared -fPIC -O2 -Wall -Wextra \
+		$$(perl -MExtUtils::Embed -e ccopts) \
+		-Isrc/include \
+		$< -o $@ -ldl
+
+$(TARGET_PERL): $(PERL_SRCS) $(PERL_BRIDGE_SO)
 	@echo "==> Generating $(TARGET_PERL) launcher..."
 	cp -f ports/perl/bin/se-pl $(TARGET_PERL)
 	chmod +x $(TARGET_PERL)
@@ -793,4 +803,5 @@ clean:
 		$(TARGET_NEXT_DOT) SE SE_NEX.BIN dot_se.bin SEC.map *.lst \
 		src/*.lst *.obj src/*.obj *.lis *.def *.map *.sym src/*.o \
 		src/*.map src/*.sym plugins/*.PRL plugins/*.OVL plugins/*.bin \
-		plugins/*.lst plugins/*.sym plugins/*.so
+		plugins/*.lst plugins/*.sym plugins/*.so \
+		ports/perl/lib/se_plugin_bridge.so

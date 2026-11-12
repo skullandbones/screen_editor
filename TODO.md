@@ -8856,7 +8856,7 @@ assembly modifications.
   - Go `cgo` / `purego` dynamic loader and C trampoline host dispatch.
 - [x] **Profile 17: Linux Native Java (`se-java`)**
   - Java 21 JNI dynamic loader helper and C host API dispatch vector.
-- [ ] **Profile 14: Linux Native Perl (`se-pl`)**
+- [x] **Profile 14: Linux Native Perl (`se-pl`)**
   - Perl 5 `DynaLoader` / XS dynamic loader and C trampoline dispatch.
 - [ ] **Profile 11: Linux Native Algol 68 (`se-a68`)**
   - Algol 68 Genie C module dynamic loader and `ALIEN` host dispatch.
