@@ -68,7 +68,7 @@ JAVA_SRCS = $(wildcard ports/java/src/se/*.java)
 RUST_SRCS = $(wildcard ports/rust/src/*.rs) ports/rust/Cargo.toml
 PASCAL_SRCS = $(wildcard ports/pascal/src/*.pas)
 ADA_SRCS = $(wildcard ports/ada/src/*.ad[sb])
-A68_SRCS = $(wildcard ports/a68/src/*.a68)
+A68_SRCS = $(wildcard ports/a68/src/*.a68) ports/a68/src/se_plugin_bridge.c
 PERL_SRCS = $(wildcard ports/perl/lib/SE/*.pm) ports/perl/bin/se-pl
 GO_SRCS = $(wildcard ports/go/cmd/se-go/*.go) ports/go/go.mod
 LISP_SRCS = $(wildcard ports/lisp/src/*.lisp) ports/lisp/build.lisp
@@ -265,12 +265,21 @@ $(TARGET_ADA): $(ADA_SRCS)
 		-o $(TARGET_ADA) ports/ada/src/se_ada.adb -largs -ldl
 
 $(TARGET_A68): $(A68_SRCS)
-	@echo "==> Compiling $(TARGET_A68) with $(A68G) -O2 C backend..."
+	@echo "==> Compiling $(TARGET_A68) plugin bridge..."
 	mkdir -p ports/a68/build
+	$(CC) -shared -fPIC -O2 -Wall -Wextra ports/a68/src/se_plugin_bridge.c \
+		-Isrc/include -ldl -o ports/a68/build/se_plugin_bridge.so
+	@echo "==> Compiling $(TARGET_A68) with $(A68G) -O2 C backend..."
 	$(A68G) --quiet -O2 --norun ports/a68/src/se_a68.a68
 	@echo "==> Generating $(TARGET_A68) launcher..."
 	@echo '#!/bin/sh' > $(TARGET_A68)
 	@echo 'SCRIPT_DIR="$$(cd "$$(dirname "$$0")" && pwd)"' >> $(TARGET_A68)
+	@echo 'BRIDGE_SO="$$SCRIPT_DIR/ports/a68/build/se_plugin_bridge.so"' \
+		>> $(TARGET_A68)
+	@echo 'if [ -f "$$BRIDGE_SO" ]; then' >> $(TARGET_A68)
+	@echo '  export LD_PRELOAD="$$BRIDGE_SO$${LD_PRELOAD:+:$$LD_PRELOAD}"' \
+		>> $(TARGET_A68)
+	@echo 'fi' >> $(TARGET_A68)
 	@echo 'A68G="$${A68G:-$(strip $(A68G))}"' >> $(TARGET_A68)
 	@echo 'if [ ! -x "$$A68G" ] && \' >> $(TARGET_A68)
 	@echo '   ! command -v "$$A68G" >/dev/null 2>&1; then' >> $(TARGET_A68)
@@ -313,7 +322,7 @@ $(TARGET_A68): $(A68_SRCS)
 	@echo 'else' >> $(TARGET_A68)
 	@echo '  RUN_FLAG="-O2"' >> $(TARGET_A68)
 	@echo 'fi' >> $(TARGET_A68)
-	@echo '"$$A68G" --quiet $$RUN_FLAG \' >> $(TARGET_A68)
+	@echo '"$$A68G" --quiet --heap 67108864 $$RUN_FLAG \' >> $(TARGET_A68)
 	@echo '  "$$SCRIPT_DIR/ports/a68/src/se_a68.a68" \' >> $(TARGET_A68)
 	@echo '  -- "$$@"' >> $(TARGET_A68)
 	@echo 'RC=$$?' >> $(TARGET_A68)

@@ -8858,5 +8858,5 @@ assembly modifications.
   - Java 21 Foreign Function & Memory (FFM) API / JNI dynamic loader.
 - [ ] **Profile 14: Linux Native Perl (`se-pl`)**
   - Perl 5 `DynaLoader` / XS dynamic loader and C trampoline dispatch.
-- [ ] **Profile 11: Linux Native Algol 68 (`se-a68`)**
-  - Algol 68 Genie C module dynamic loader and `ALIEN` host dispatch.
+- [x] **Profile 11: Linux Native Algol 68 (`se-a68`)**
+  - Algol 68 Genie C bridge dynamic loader and host dispatch vector.

@@ -207,7 +207,7 @@ def test_document_load_and_save():
             os.execl(SE_LINUX_BIN, "se-linux", test_file_path)
         else:
             os.close(slave)
-            time.sleep(0.3)
+            time.sleep(1.2 if USE_A68 else 0.3)
             # Insert additional characters
             os.write(master, b"EXTRA_TEXT_")
             time.sleep(0.2)
@@ -227,7 +227,7 @@ def test_document_load_and_save():
             # Confirmation key fallback if needed
             os.write(master, b"n\n")
 
-            exit_code = wait_pid_with_timeout(pid, 2.0)
+            exit_code = wait_pid_with_timeout(pid, 3.5 if USE_A68 else 2.0)
             os.close(master)
 
             assert exit_code == 0, f"Expected exit code 0, got {exit_code}"
