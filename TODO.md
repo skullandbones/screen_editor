@@ -3604,7 +3604,7 @@ have been resolved and archived.
   `SE.CFG` reader/writer, modular Python plugins.
 - **Build Target**: `make se-py` (verified via `make test-py`).
 - **Status**: Complete / 0 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
-  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.101 Resolved; Bugs 2.7.45,
+  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.109 Resolved; Bugs 2.7.45,
   2.7.64, 2.7.72, 2.7.88, 2.7.90, 2.7.91 Rejected).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.7.1: Unreachable File Save (Ctrl+S) Due to Dispatch Collision**:
@@ -5104,6 +5104,95 @@ have been resolved and archived.
       Validated via `python3 tests/test_directory_navigation.py --python`
       (5/5 passed), `ports/python/tests/` (106/106 passed), and
       `tests/test_ui_ux_compliance.py --python` (10/10 passed).
+
+  - [x] **Bug 2.7.102: Modal Box Width Non-Conformance & Dialog Title**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.1;
+      `ports/python/se/modal.py`, `ports/python/se/editor.py`.
+    - *Issue*: `show_notification()` dynamically computed modal width using
+      `max(52, ...)` exceeding canonical 50-column width limit. In addition,
+      search failure dialog displayed title `"Search Result"` rather than
+      canonical `"Pattern Not Found"`.
+    - *Resolution*: Enforced strict 50-column box width in
+      `show_notification()` and canonical `"Pattern Not Found"` dialog title
+      in `action_find()`. Validated via
+      `test_bug_2_4_58_modal_box_width_50_and_esc_drain`.
+
+  - [x] **Bug 2.7.103: Buffer Filename Directory Stripping on Save**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 15.3;
+      `ports/python/se/buffer.py`, `ports/python/se/ui.py`.
+    - *Issue*: `load_file()` and `save_file()` stripped directory paths using
+      `os.path.basename(path)` when assigning `self.filename`. Subsequent
+      saves wrote to `./<basename>` instead of original target paths,
+      corrupting file locations and skipping overwrite checks.
+    - *Resolution*: Retained full filesystem path in `self.filename` while
+      displaying `os.path.basename(self.filename)` in Status Bar Field 1.
+      Validated via `test_document_load_and_save`.
+
+  - [x] **Bug 2.7.104: Block Save Slice Loss on Column Zero Anchor**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 9.1;
+      `ports/python/se/buffer.py`.
+    - *Issue*: `save_block()` exported characters using column slices between
+      `c1` and `c2`, discarding full lines when cursor was positioned at
+      column 0.
+    - *Resolution*: Updated `save_block()` to export full row slices across
+      normalized line bounds `[r1..r2]`. Validated via
+      `test_bug_2_4_29_block_save_and_insert`.
+
+  - [x] **Bug 2.7.105: Native Linux Splash & Config Plugin Discrepancy**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1, 14.3;
+      `ports/python/se/editor.py`.
+    - *Issue*: Splash and Configuration screens displayed dynamic CP/M plugin
+      and RAM drive states instead of Linux native invariant defaults
+      (`[None Detected]` and `[Builtin]`).
+    - *Resolution*: Hardcoded `RAM Drive : [None Detected]` and
+      `Plugin System : [Builtin]` on Splash, and disabled option 5 toggling
+      on Configuration Manager. Validated via
+      `test_bug_2_4_53_builtin_plugin_system` and
+      `test_bug_2_4_55_splash_ram_drive_and_config_cursor_state`.
+
+  - [x] **Bug 2.7.106: About Screen Layout Block Off-Center Alignment**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.4;
+      `ports/python/se/ui.py`, `ports/python/se/editor.py`.
+    - *Issue*: About screen centered individual text lines independently
+      rather than framing canonical 48-column text block at column 17 on
+      80-column display.
+    - *Resolution*: Set `content_w = 48` for About screen in
+      `render_centered_workspace()` and formatted text lines to canonical
+      48-column block width. Validated via
+      `test_bug_2_4_52_about_screen_version_attribution_and_centering`.
+
+  - [x] **Bug 2.7.107: File Insert Unsolicited Notification & Overwrite**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 6, 8.1;
+      `ports/python/se/editor.py`.
+    - *Issue*: `action_insert_file()` displayed an unsolicited modal
+      notification `"Insert Complete"` upon successful insertion, blocking
+      execution. In addition, overwrite confirmation was handled outside
+      the directory browser workspace.
+    - *Resolution*: Removed success notification modal from
+      `action_insert_file()` and integrated overwrite confirmation within
+      `action_directory_browser()`. Validated via
+      `test_bug_2_4_29_block_save_and_insert`.
+
+  - [x] **Bug 2.7.108: Configuration Workspace Exit Cursor Visibility**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 2.1, 7;
+      `ports/python/se/editor.py`.
+    - *Issue*: `action_config_screen()` explicitly called `show_cursor()` in a
+      `finally:` block on exit, improperly restoring hardware cursor when
+      returning to Splash screen.
+    - *Resolution*: Removed `finally: self.terminal.show_cursor()` in
+      `action_config_screen()`, leaving cursor hidden on Splash. Validated
+      via `test_bug_2_4_55_splash_ram_drive_and_config_cursor_state`.
+
+  - [x] **Bug 2.7.109: PTY Buffer Back-Pressure from Unbuffered Redraw**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 6.6, 7;
+      `ports/python/se/editor.py`.
+    - *Issue*: Interactive event loop performed full screen redraw on every
+      keystroke, creating PTY buffer overflow and deadlocks when burst input
+      (e.g. typing 60 characters) was transmitted without intervening reads.
+    - *Resolution*: Added typeahead check `if self.terminal.is_key_ready(0):
+      self._skip_render = True` in `run()`, skipping redraws until pending
+      keystrokes are processed. Validated via
+      `test_horizontal_panning_and_line_barrier`.
 
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,

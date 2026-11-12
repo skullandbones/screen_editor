@@ -50,7 +50,12 @@ class UIRenderer:
 
         # Filename section (padded and truncated to 14 chars)
         mod_char = "*" if buf.modified else " "
-        raw_name = buf.filename + mod_char
+        disp_name = (
+            os.path.basename(buf.filename)
+            if buf.filename != "(Untitled)"
+            else "(Untitled)"
+        )
+        raw_name = disp_name + mod_char
         name_field = f"| {raw_name:<14.14} |"
 
         # Geometry and format fields (8 chars each)
@@ -276,6 +281,8 @@ class UIRenderer:
             content_w = 40
         elif is_help:
             content_w = 78
+        elif is_about:
+            content_w = 48
         else:
             content_w = max((len(ln) for ln in lines), default=0)
         top_row, left_col = compute_centering(
@@ -301,11 +308,7 @@ class UIRenderer:
                         self.term.locate(screen_r, 2)
                         self.term.write(line_str * max(1, cols - 1))
                     else:
-                        if is_about:
-                            left_pad = max(0, (cols - 1 - len(line_str)) // 2)
-                            line_col = 2 + left_pad
-                        else:
-                            line_col = left_col
+                        line_col = left_col
                         self.term.locate(screen_r, line_col)
                         self.term.write(line_str)
                         if any(

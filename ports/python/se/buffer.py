@@ -571,14 +571,10 @@ class DocumentBuffer:
         if format_cpm is None:
             format_cpm = self.format_cpm
 
-        r1, c1, r2, c2 = self.get_normalized_block()
-        if r1 == r2:
-            parts = [self.lines[r1][c1:c2]]
-        else:
-            parts = [self.lines[r1][c1:]]
-            for r in range(r1 + 1, r2):
-                parts.append(self.lines[r])
-            parts.append(self.lines[r2][:c2])
+        r1, _c1, r2, _c2 = self.get_normalized_block()
+        parts = [
+            self.lines[r] for r in range(r1, min(r2 + 1, len(self.lines)))
+        ]
 
         sep = b"\r\n" if format_cpm else b"\n"
         try:
@@ -754,7 +750,7 @@ class DocumentBuffer:
             if not self.lines:
                 self.lines = [""]
 
-            self.filename = os.path.basename(path)
+            self.filename = path
             self.has_file = True
             self.cursor_row = 0
             self.cursor_col = 0
@@ -782,7 +778,7 @@ class DocumentBuffer:
                 if format_cpm:
                     f.write(b"\x1a")  # CP/M EOF marker
 
-            self.filename = os.path.basename(path)
+            self.filename = path
             self.has_file = True
             self.format_cpm = format_cpm
             self.modified = False

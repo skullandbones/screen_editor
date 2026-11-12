@@ -79,7 +79,7 @@ class ModalDialog:
         Display a Tier 2 status/notification pop-up.
         Dismissible by any key.
         """
-        width = max(52, len(title) + 10, len(message) + 8)
+        width = 50
         height = 7
         top, left = self.compute_popup_pos(width, height)
 

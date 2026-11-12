@@ -4283,6 +4283,8 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
             ver_row = "\x1b[9;17H      version 1.2.1 (2026-11-04) (Fortran)"
         elif USE_RUST:
             ver_row = "\x1b[9;17H        version 1.2.1 (2026-11-04) (Rust)"
+        elif PY_MODE:
+            ver_row = "\x1b[9;17H      version 1.2.1 (2026-11-04) (Python)"
         else:
             ver_row = "\x1b[9;17H         version 1.2.1 (2026-11-04) (C)"
         expected_rows = [
