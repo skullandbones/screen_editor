@@ -8839,13 +8839,13 @@ assembly modifications.
   - Passes all 7 lifecycle stages in `tests/test_linux_plugins.py`.
 - [x] **Profile 16: Linux Native C++20 (`se-cpp`)**
   - C++20 `<dlfcn.h>` dynamic loader and `se_host_api_t` bridge.
-- [ ] **Profile 6: Linux Native Rust (`se-rs`)**
+- [x] **Profile 6: Linux Native Rust (`se-rs`)**
   - Rust FFI `libloading` dynamic loader and `extern "C"` host API.
 - [x] **Profile 7: Linux Native Python (`se-py`)**
   - Python `ctypes` dynamic loader and `CFUNCTYPE` host callbacks.
 - [x] **Profile 9: Linux Native Pascal (`se-pas`)**
   - Free Pascal `dynlibs` dynamic loader and `cdecl` procedural vectors.
-- [ ] **Profile 10: Linux Native Ada (`se-ada`)**
+- [x] **Profile 10: Linux Native Ada (`se-ada`)**
   - GNAT Ada `Interfaces.C` dynamic loader and `Convention => C` dispatch.
 - [ ] **Profile 13: Linux Native Fortran (`se-for`)**
   - GNU Fortran `iso_c_binding` dynamic loader and `bind(C)` dispatch.
