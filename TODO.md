@@ -3034,7 +3034,7 @@ have been resolved and archived.
   buffer, WordStar / SE keybindings, `SE.CFG` parser, dynamic plugin discovery.
 - **Build Target**: `make se-rs` / `make se-rust` (produces `se-rs`, verified
   via `make test-rust`).
-- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.20 Resolved; 0 Open).
+- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.21 Resolved; 0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.6.1: Line Feed (`\n`, `0x0A`) Not Accepted as Enter in Modals**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, Section 8.3.
@@ -3625,6 +3625,24 @@ have been resolved and archived.
          and drained pending enter keystrokes.
       5. Validated 100% pass across all 11 stages in
          `tests/test_linux_markdown_plugin.py --rust`.
+  - [x] **Bug 2.6.21: Dot Sanitization of Non-Printable Bytes Corrupts
+    Escape Codes [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 5.1; `src/core/ui_render.c`.
+    - *Issue*: `ports/rust/src/ui_render.rs` in `render_line()` filtered all
+      characters with `if (0x20..=0x7E).contains(&ch) { ch } else { b'.' }`.
+      When opening formatted text files containing ANSI escape sequences
+      (such as `EXPORT.TXT` exported by Markdown Viewer via `Ctrl+S`), the
+      escape byte `\x1b` was replaced with a literal dot `b'.'`. This
+      corrupted terminal formatting and rendered visible text artifacts
+      (e.g. `.[1mBOLD.[0m`) on the screen instead of rendering bold and
+      underlined text.
+    - *Resolution*: Removed artificial dot sanitization in `render_line()` in
+      `ports/rust/src/ui_render.rs`, passing `ch` directly to
+      `hal_console_putc(ch)` consistent with `src/core/ui_render.c` and other
+      SE profiles. In `ports/rust/src/plugin_mgr.rs`, updated `run_rot13_line`
+      to mutate `G_ACTIVE_LINE_BUF` in place so `SE_PLUGIN_LINE_MOD` preserves
+      transformations. Validated via `tests/test_linux_markdown_plugin.py`
+      (`--rust`) and `tests/test_linux_native.py --rust`.
 
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
