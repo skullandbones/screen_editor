@@ -366,22 +366,37 @@ contains
 
   function hostGetKey() bind(C) result(res)
     integer(c_int) :: res
-    res = int(halKeyboardGetKey(), c_int)
+    integer :: k
+    k = halKeyboardGetKey()
+    select case (k)
+    case (keyUp)
+      res = 256_c_int
+    case (keyDown)
+      res = 257_c_int
+    case (keyLeft)
+      res = 258_c_int
+    case (keyRight)
+      res = 259_c_int
+    case (keyHome)
+      res = 260_c_int
+    case (keyEnd)
+      res = 261_c_int
+    case (keyPgUp)
+      res = 262_c_int
+    case (keyPgDn)
+      res = 263_c_int
+    case (keyIns)
+      res = 264_c_int
+    case (keyDel)
+      res = 127_c_int
+    case default
+      res = int(k, c_int)
+    end select
   end function hostGetKey
 
   function hostCheckKey() bind(C) result(res)
     integer(c_int) :: res
-    type(pollfd) :: pfd
-    integer(c_int) :: prc
-    pfd%fd = 0_c_int
-    pfd%events = POLLIN
-    pfd%revents = 0_c_int16_t
-    prc = poll(pfd, 1_8, 0_c_int)
-    if (prc > 0) then
-      res = 1_c_int
-    else
-      res = 0_c_int
-    end if
+    res = int(halKeyboardCheckKey(), c_int)
   end function hostCheckKey
 
   subroutine hostLocate(row, col) bind(C)
@@ -473,7 +488,7 @@ contains
     type(c_ptr), value :: dest_ptr
     integer(c_size_t), value :: max_len
     integer(c_int) :: res
-    character(len=maxFilenameLen) :: chosen
+    character(len=maxFilenameLen) :: chosen, prefill
     character(kind=c_char), pointer :: dest_arr(:)
     integer :: l, copy_len, i
 
@@ -481,7 +496,12 @@ contains
       res = 0_c_int
       return
     end if
-    chosen = uiBrowserSaveDialog()
+    prefill = cPtrToString(dest_ptr, maxFilenameLen)
+    if (len_trim(prefill) > 0) then
+      chosen = uiBrowserSaveDialog(trim(prefill))
+    else
+      chosen = uiBrowserSaveDialog()
+    end if
     l = len_trim(chosen)
     if (l == 0) then
       call c_f_pointer(dest_ptr, dest_arr, [1])
@@ -773,6 +793,11 @@ contains
           s = iachar(trimmedLine(5:5)) - iachar('0')
           valPart = adjustl(trimmedLine(7:))
           if (len_trim(valPart) > 0) then
+            inquire(file=trim(valPart), exist=ex)
+            if (ex) then
+              dummy = pluginLoadSoIntoSlot(s, trim(valPart))
+              cycle
+            end if
             baseName = trim(valPart)
             dotPos = scan(baseName, '.', back=.true.)
             if (dotPos > 0) baseName = baseName(1:dotPos - 1)
@@ -1019,14 +1044,23 @@ contains
       end if
 
       if (k == keyEnter) then
+        do while (halKeyboardCheckKey() /= 0)
+          k = halKeyboardGetKey()
+          if (k /= 13 .and. k /= 10 .and. k /= keyEnter .and. k > 0) exit
+        end do
         slotToExec = activeIndices(sel)
         if (getIsSplashScreen() == 0) then
           call halConsoleSetCursorVis(1)
         end if
         res = pluginExecSlot(slotToExec, 0)
+        if (res == keyCtrlQ .or. res == 17) then
+          if (modalConfirmSaveChanges() /= modalResCancel) then
+            call setExitFlag(1)
+          end if
+        end if
+        call halConsoleClear()
         if (getIsSplashScreen() == 0) then
           call halConsoleSetCursorVis(1)
-          call clearScreen()
           call renderAllLines()
         end if
         return

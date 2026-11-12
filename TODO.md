@@ -7813,7 +7813,7 @@ have been resolved and archived.
   WordStar keybindings, `SE.CFG` parser/serializer.
 - **Build Target**: `make se-for` (produces binary `se-for`, verified via
   `make test-for` and `python3 tests/test_linux_native.py --for`).
-- **Status**: Stable / Fully Verified (0 Open; Bugs 2.13.1–2.13.14 Resolved).
+- **Status**: Stable / Fully Verified (0 Open; Bugs 2.13.1–2.13.15 Resolved).
 
 #### 75-Step Regression Suite Non-Conformities (se-for Profile)
 
@@ -8031,6 +8031,30 @@ have been resolved and archived.
     between typed digits in `modalPromptGotoLine`. Validated via
     `tests/test_directory_navigation.py --for` and
     `tests/test_linux_native.py --for`.
+
+- [x] **Bug 2.13.15: Keycode Translation, Pending Input Drain & Save Prefill
+  [FIXED]**:
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 7, 8; `plugins/PLUGIN_ABI.md`;
+    `ports/fortran/src/se_plugin_mgr.f90`; `ports/fortran/src/se_hal.f90`;
+    `ports/fortran/src/se_ui_browser.f90`.
+  - *Issue*: In `se_plugin_mgr.f90`, `hostGetKey` returned internal Fortran
+    keycodes (128..137) rather than C ABI keycodes (256..264, 127), breaking
+    markdown plugin reader navigation. `hostCheckKey` only polled fd 0 and
+    ignored bytes buffered in `se_hal`'s `keyBuf`, causing trailing enter
+    keystrokes to leak into plugin reader mode. `hostSaveFileDialog` and
+    `uiBrowserSaveDialog` discarded caller filename prefill (`README.TXT`),
+    `pluginAutoloadMgr` did not probe direct paths before stripping extensions,
+    and `showPluginPaletteCtx` did not handle plugin `Ctrl+Q` exit return codes.
+  - *Resolution*: Implemented `halKeyboardCheckKey` in `se_hal.f90` inspecting
+    both `keyBuf` and fd 0, updated `hostCheckKey` and `showPluginPaletteCtx` to
+    drain unconsumed enter keystrokes, mapped extended keys to C ABI keycodes in
+    `hostGetKey`, added `prefill` parameter to `uiBrowserSaveDialog`, probed
+    direct file existence in `pluginAutoloadMgr`, and handled `res == keyCtrlQ`
+    with `setExitFlag(1)`. Validated via
+    `tests/test_linux_markdown_plugin.py --for`,
+    `tests/test_shell_terminal_restore.py --for`, and
+    `tests/test_directory_navigation.py --for`.
+
 
 ### 2.14 Profile 14: Linux Native Perl Profile (`ports/perl/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi
