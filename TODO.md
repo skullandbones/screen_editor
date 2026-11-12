@@ -8850,7 +8850,7 @@ assembly modifications.
   - GNAT Ada `Interfaces.C` dynamic loader and `Convention => C` dispatch.
 - [x] **Profile 13: Linux Native Fortran (`se-for`)**
   - GNU Fortran `iso_c_binding` dynamic loader and `bind(C)` dispatch.
-- [ ] **Profile 15: Common Lisp (`se-lisp`)**
+- [x] **Profile 15: Common Lisp (`se-lisp`)**
   - SBCL `sb-alien` dynamic loader and alien callable host dispatch.
 - [ ] **Profile 12: Linux Native Go (`se-go`)**
   - Go `cgo` / `purego` dynamic loader and C trampoline host dispatch.

@@ -1,5 +1,350 @@
-;;; plugin.lisp - Built-in plugins, Archetype D Plugin Palette, and Manager
+;;; plugin.lisp - Dynamic .so plugin loader, Host API, and Manager
+;;; Conforms strictly to src/include/se_plugin_abi.h and docs/UI_UX_DESIGN.md.
 (in-package :se-lisp)
+
+;;; POSIX Dynamic Linker Routines
+
+(sb-alien:define-alien-routine ("dlopen" c-dlopen) (* t)
+  (filename (sb-alien:c-string))
+  (flags sb-alien:int))
+
+(sb-alien:define-alien-routine ("dlsym" c-dlsym) (* t)
+  (handle (* t))
+  (symbol (sb-alien:c-string)))
+
+(sb-alien:define-alien-routine ("dlclose" c-dlclose) sb-alien:int
+  (handle (* t)))
+
+(sb-alien:define-alien-routine ("dlerror" c-dlerror) (sb-alien:c-string))
+
+;;; Foreign ABI Struct Types (64-Bit System V ABI)
+
+(sb-alien:define-alien-type se-host-api
+  (sb-alien:struct nil
+    (struct-size (sb-alien:unsigned 32))
+    (abi-version (sb-alien:unsigned 16))
+    (reserved (sb-alien:unsigned 16))
+    (fetch-line (* t))
+    (store-line (* t))
+    (insert-line (* t))
+    (delete-line (* t))
+    (clear-document (* t))
+    (get-total-lines (* t))
+    (active-line-buf (* sb-alien:char))
+    (active-line-len (* (sb-alien:unsigned 16)))
+    (cur-doc-row (* (sb-alien:unsigned 16)))
+    (cur-col (* (sb-alien:unsigned 16)))
+    (doc-modified (* (sb-alien:unsigned 8)))
+    (get-cursor (* t))
+    (set-cursor (* t))
+    (get-geometry (* t))
+    (putc (* t))
+    (print-str (* t))
+    (get-key (* t))
+    (check-key (* t))
+    (locate (* t))
+    (hide-cursor (* t))
+    (show-cursor (* t))
+    (set-status-msg (* t))
+    (redraw-screen (* t))
+    (render-status-bar (* t))
+    (modal-alert (* t))
+    (modal-confirm (* t))
+    (get-block-bounds (* t))
+    (get-doc-filename (* t))
+    (save-file-dialog (* t))))
+
+(sb-alien:define-alien-type se-plugin-desc
+  (sb-alien:struct nil
+    (magic (sb-alien:unsigned 32))
+    (abi-version (sb-alien:unsigned 16))
+    (capabilities (sb-alien:unsigned 16))
+    (name (sb-alien:array sb-alien:char 16))
+    (description (sb-alien:array sb-alien:char 48))
+    (execute (* (sb-alien:function sb-alien:int (* se-host-api) (* t))))
+    (about (* (sb-alien:function sb-alien:int (* se-host-api) (* t))))
+    (config (* (sb-alien:function sb-alien:int (* se-host-api) (* t))))
+    (vfs-dispatch (* (sb-alien:function sb-alien:int (* se-host-api) (* t))))))
+
+;;; Host API State Buffers
+
+(defparameter *host-api-alien* nil)
+(defparameter *host-active-line-buf* nil)
+(defparameter *host-active-line-len* nil)
+(defparameter *host-cur-doc-row* nil)
+(defparameter *host-cur-col* nil)
+(defparameter *host-doc-modified* nil)
+(defparameter *host-filename-buf* nil)
+
+;;; Host API Callbacks Bridging to Editor State
+
+(sb-alien:define-alien-callable host-fetch-line (sb-alien:unsigned 16)
+    ((row (sb-alien:unsigned 16))
+     (dest (* sb-alien:char))
+     (max-len sb-alien:size-t))
+  (if (or (sb-alien:null-alien dest) (<= max-len 0)
+          (>= row (get-total-lines)))
+      0
+      (let* ((str (get-line-string row))
+             (len (min (length str) (1- max-len))))
+        (loop for i from 0 below len do
+          (setf (sb-alien:deref dest i) (char-code (char str i))))
+        (setf (sb-alien:deref dest len) 0)
+        len)))
+
+(sb-alien:define-alien-callable host-store-line sb-alien:int
+    ((row (sb-alien:unsigned 16))
+     (src (sb-alien:c-string)))
+  (if (or (>= row (get-total-lines)) (null src))
+      -1
+      (progn
+        (buffer-store-line row src)
+        (setf (sb-alien:deref *host-doc-modified*) 1)
+        0)))
+
+(sb-alien:define-alien-callable host-insert-line sb-alien:int
+    ((row (sb-alien:unsigned 16))
+     (src (sb-alien:c-string)))
+  (if (or (> row (get-total-lines)) (null src))
+      -1
+      (progn
+        (buffer-insert-line row src)
+        (setf (sb-alien:deref *host-cur-doc-row*) *cur-row*
+              (sb-alien:deref *host-doc-modified*) 1)
+        0)))
+
+(sb-alien:define-alien-callable host-delete-line sb-alien:int
+    ((row (sb-alien:unsigned 16)))
+  (if (>= row (get-total-lines))
+      -1
+      (progn
+        (buffer-delete-line row)
+        (setf (sb-alien:deref *host-cur-doc-row*) *cur-row*
+              (sb-alien:deref *host-doc-modified*) 1)
+        0)))
+
+(sb-alien:define-alien-callable host-clear-document sb-alien:void ()
+  (buffer-reset-empty)
+  (setf (sb-alien:deref *host-cur-doc-row*) 0
+        (sb-alien:deref *host-cur-col*) 0
+        (sb-alien:deref *host-active-line-len*) 0
+        (sb-alien:deref *host-doc-modified*) 0
+        (sb-alien:deref *host-active-line-buf* 0) 0))
+
+(sb-alien:define-alien-callable host-get-total-lines (sb-alien:unsigned 16) ()
+  (get-total-lines))
+
+(sb-alien:define-alien-callable host-get-cursor sb-alien:void
+    ((row (* (sb-alien:unsigned 16)))
+     (col (* (sb-alien:unsigned 16))))
+  (unless (sb-alien:null-alien row)
+    (setf (sb-alien:deref row) *cur-row*))
+  (unless (sb-alien:null-alien col)
+    (setf (sb-alien:deref col) *cur-col*)))
+
+(sb-alien:define-alien-callable host-set-cursor sb-alien:void
+    ((row (sb-alien:unsigned 16))
+     (col (sb-alien:unsigned 16)))
+  (pack-line *cur-row*)
+  (let ((tot (get-total-lines)))
+    (setf *cur-row* (max 0 (min (1- tot) row))))
+  (unpack-line *cur-row*)
+  (setf *cur-col* (max 0 (min (length *active-line-buf*) col)))
+  (let ((len (min (length *active-line-buf*) 1023)))
+    (loop for i from 0 below len do
+      (setf (sb-alien:deref *host-active-line-buf* i)
+            (char-code (char *active-line-buf* i))))
+    (setf (sb-alien:deref *host-active-line-buf* len) 0
+          (sb-alien:deref *host-active-line-len*) len
+          (sb-alien:deref *host-cur-doc-row*) *cur-row*
+          (sb-alien:deref *host-cur-col*) *cur-col*)))
+
+(sb-alien:define-alien-callable host-get-geometry sb-alien:void
+    ((rows (* (sb-alien:unsigned 8)))
+     (cols (* (sb-alien:unsigned 8))))
+  (multiple-value-bind (r c) (get-active-dims)
+    (unless (sb-alien:null-alien rows)
+      (setf (sb-alien:deref rows) r))
+    (unless (sb-alien:null-alien cols)
+      (setf (sb-alien:deref cols) c))))
+
+(sb-alien:define-alien-callable host-putc sb-alien:void
+    ((ch sb-alien:char))
+  (hal-console-putc (code-char (logand ch #xFF))))
+
+(sb-alien:define-alien-callable host-print-str sb-alien:void
+    ((str (sb-alien:c-string)))
+  (when str
+    (hal-console-puts str)))
+
+(sb-alien:define-alien-callable host-get-key sb-alien:int ()
+  (hal-keyboard-get-key))
+
+(sb-alien:define-alien-callable host-check-key sb-alien:int ()
+  (hal-keyboard-check-key))
+
+(sb-alien:define-alien-callable host-locate sb-alien:void
+    ((row (sb-alien:unsigned 8))
+     (col (sb-alien:unsigned 8)))
+  (hal-console-locate row col))
+
+(sb-alien:define-alien-callable host-hide-cursor sb-alien:void ()
+  (hal-console-set-cursor-vis 0))
+
+(sb-alien:define-alien-callable host-show-cursor sb-alien:void ()
+  (hal-console-set-cursor-vis 1))
+
+(sb-alien:define-alien-callable host-set-status-msg sb-alien:void
+    ((msg (sb-alien:c-string)))
+  (when msg nil))
+
+(sb-alien:define-alien-callable host-redraw-screen sb-alien:void ()
+  (clear-screen)
+  (render-all-lines))
+
+(sb-alien:define-alien-callable host-render-status-bar sb-alien:void ()
+  (render-status-bar))
+
+(sb-alien:define-alien-callable host-modal-alert sb-alien:void
+    ((title (sb-alien:c-string))
+     (msg1 (sb-alien:c-string))
+     (msg2 (sb-alien:c-string)))
+  (modal-alert (or title "") (or msg1 "") (or msg2 "")))
+
+(sb-alien:define-alien-callable host-modal-confirm sb-alien:int
+    ((title (sb-alien:c-string))
+     (msg (sb-alien:c-string))
+     (btn1 (sb-alien:c-string))
+     (btn2 (sb-alien:c-string)))
+  (when (and btn1 btn2) nil)
+  (modal-confirm (or title "") (or msg "") ""))
+
+(sb-alien:define-alien-callable host-get-block-bounds sb-alien:int
+    ((r1 (* (sb-alien:unsigned 16)))
+     (c1 (* (sb-alien:unsigned 16)))
+     (r2 (* (sb-alien:unsigned 16)))
+     (c2 (* (sb-alien:unsigned 16))))
+  (if (= *block-mode* +block-mode-off+)
+      0
+      (multiple-value-bind (sr sc er ec) (get-norm-bounds)
+        (unless (sb-alien:null-alien r1) (setf (sb-alien:deref r1) sr))
+        (unless (sb-alien:null-alien c1) (setf (sb-alien:deref c1) sc))
+        (unless (sb-alien:null-alien r2) (setf (sb-alien:deref r2) er))
+        (unless (sb-alien:null-alien c2) (setf (sb-alien:deref c2) ec))
+        1)))
+
+(sb-alien:define-alien-callable host-get-doc-filename (* sb-alien:char) ()
+  (let* ((fn (or *current-filename* ""))
+         (len (min (length fn) 511)))
+    (loop for i from 0 below len do
+      (setf (sb-alien:deref *host-filename-buf* i)
+            (char-code (char fn i))))
+    (setf (sb-alien:deref *host-filename-buf* len) 0)
+    *host-filename-buf*))
+
+(sb-alien:define-alien-callable host-save-file-dialog sb-alien:int
+    ((dest (* sb-alien:char))
+     (max-len sb-alien:size-t))
+  (if (or (sb-alien:null-alien dest) (<= max-len 0))
+      0
+      (let ((chosen (ui-browser-save-dialog)))
+        (if (or (null chosen) (zerop (length chosen)))
+            (progn
+              (setf (sb-alien:deref dest 0) 0)
+              0)
+            (let ((len (min (length chosen) (1- max-len))))
+              (loop for i from 0 below len do
+                (setf (sb-alien:deref dest i) (char-code (char chosen i))))
+              (setf (sb-alien:deref dest len) 0)
+              1)))))
+
+(defun init-host-api ()
+  (unless *host-api-alien*
+    (setf *host-api-alien* (sb-alien:make-alien se-host-api)
+          *host-active-line-buf* (sb-alien:make-alien sb-alien:char 1024)
+          *host-active-line-len* (sb-alien:make-alien (sb-alien:unsigned 16))
+          *host-cur-doc-row* (sb-alien:make-alien (sb-alien:unsigned 16))
+          *host-cur-col* (sb-alien:make-alien (sb-alien:unsigned 16))
+          *host-doc-modified* (sb-alien:make-alien (sb-alien:unsigned 8))
+          *host-filename-buf* (sb-alien:make-alien sb-alien:char 512)))
+  (setf (sb-alien:slot *host-api-alien* 'struct-size) 240
+        (sb-alien:slot *host-api-alien* 'abi-version) +se-plugin-abi-version+
+        (sb-alien:slot *host-api-alien* 'reserved) 0
+        (sb-alien:slot *host-api-alien* 'fetch-line)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function 'host-fetch-line))
+        (sb-alien:slot *host-api-alien* 'store-line)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function 'host-store-line))
+        (sb-alien:slot *host-api-alien* 'insert-line)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function
+                             'host-insert-line))
+        (sb-alien:slot *host-api-alien* 'delete-line)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function
+                             'host-delete-line))
+        (sb-alien:slot *host-api-alien* 'clear-document)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function
+                             'host-clear-document))
+        (sb-alien:slot *host-api-alien* 'get-total-lines)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function
+                             'host-get-total-lines))
+        (sb-alien:slot *host-api-alien* 'active-line-buf)
+        *host-active-line-buf*
+        (sb-alien:slot *host-api-alien* 'active-line-len)
+        *host-active-line-len*
+        (sb-alien:slot *host-api-alien* 'cur-doc-row)
+        *host-cur-doc-row*
+        (sb-alien:slot *host-api-alien* 'cur-col)
+        *host-cur-col*
+        (sb-alien:slot *host-api-alien* 'doc-modified)
+        *host-doc-modified*
+        (sb-alien:slot *host-api-alien* 'get-cursor)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function 'host-get-cursor))
+        (sb-alien:slot *host-api-alien* 'set-cursor)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function 'host-set-cursor))
+        (sb-alien:slot *host-api-alien* 'get-geometry)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function
+                             'host-get-geometry))
+        (sb-alien:slot *host-api-alien* 'putc)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function 'host-putc))
+        (sb-alien:slot *host-api-alien* 'print-str)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function 'host-print-str))
+        (sb-alien:slot *host-api-alien* 'get-key)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function 'host-get-key))
+        (sb-alien:slot *host-api-alien* 'check-key)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function 'host-check-key))
+        (sb-alien:slot *host-api-alien* 'locate)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function 'host-locate))
+        (sb-alien:slot *host-api-alien* 'hide-cursor)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function
+                             'host-hide-cursor))
+        (sb-alien:slot *host-api-alien* 'show-cursor)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function
+                             'host-show-cursor))
+        (sb-alien:slot *host-api-alien* 'set-status-msg)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function
+                             'host-set-status-msg))
+        (sb-alien:slot *host-api-alien* 'redraw-screen)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function
+                             'host-redraw-screen))
+        (sb-alien:slot *host-api-alien* 'render-status-bar)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function
+                             'host-render-status-bar))
+        (sb-alien:slot *host-api-alien* 'modal-alert)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function
+                             'host-modal-alert))
+        (sb-alien:slot *host-api-alien* 'modal-confirm)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function
+                             'host-modal-confirm))
+        (sb-alien:slot *host-api-alien* 'get-block-bounds)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function
+                             'host-get-block-bounds))
+        (sb-alien:slot *host-api-alien* 'get-doc-filename)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function
+                             'host-get-doc-filename))
+        (sb-alien:slot *host-api-alien* 'save-file-dialog)
+        (sb-alien:alien-sap (sb-alien:alien-callable-function
+                             'host-save-file-dialog))))
+
+;;; Builtin Plugins
 
 (defun run-rot13-line ()
   (loop for i from 0 below (length *active-line-buf*) do
@@ -16,7 +361,8 @@
            (setf (aref *active-line-buf* i) (code-char n)))))))
   (setf *active-line-dirty* t
         *file-modified* 1)
-  (pack-line *cur-row*))
+  (pack-line *cur-row*)
+  +se-plugin-line-mod+)
 
 (defun run-word-count ()
   (pack-line *cur-row*)
@@ -33,91 +379,454 @@
               (unless in-word
                 (setf in-word t)
                 (incf words))))))
-    (let ((msg (format nil "Lines: ~D  Words: ~D  Chars: ~D" tot words chars)))
-      (modal-alert "Document Statistics" msg ""))))
+    (let ((msg1 (format nil "Lines: ~D    Words: ~D" tot words))
+          (msg2 (format nil "Characters: ~D" chars)))
+      (modal-alert "Word Count" msg1 msg2)))
+  +se-plugin-ok+)
+
+(defun run-beautify-buffer ()
+  (beautify-assembly-buffer)
+  +se-plugin-doc-mod+)
+
+;;; Plugin Registry and Slot Management
+
+(defstruct plugin-slot
+  (active nil :type boolean)
+  (is-builtin nil :type boolean)
+  (so-handle nil)
+  (so-path "" :type string)
+  (name "--------" :type string)
+  (description "" :type string)
+  (capabilities 0 :type (unsigned-byte 16))
+  (desc-alien nil)
+  (builtin-exec nil))
+
+(defparameter *plugin-slots*
+  (make-array +plugin-max-slots+ :element-type 'plugin-slot))
+
+(declaim (ftype (function (t) t) plugin-unload-slot))
+(declaim (ftype (function (t t) t) plugin-load-so-into-slot))
+
+(defun plugin-init-registry ()
+  (init-host-api)
+  (loop for i from 0 below +plugin-max-slots+ do
+    (setf (aref *plugin-slots* i) (make-plugin-slot)))
+
+  (setf (aref *plugin-slots* 0)
+        (make-plugin-slot :active t
+                          :is-builtin t
+                          :name "WORDCNT"
+                          :description "Modal Dialog Summary"
+                          :capabilities +se-cap-modal-ui+
+                          :builtin-exec #'run-word-count))
+
+  (setf (aref *plugin-slots* 1)
+        (make-plugin-slot :active t
+                          :is-builtin t
+                          :name "ROT13"
+                          :description "Mutates Active Document"
+                          :capabilities +se-cap-doc-mutate+
+                          :builtin-exec #'run-rot13-line))
+
+  (setf (aref *plugin-slots* 2)
+        (make-plugin-slot :active t
+                          :is-builtin t
+                          :name "BEAUTIFY"
+                          :description "Mutates Active Document"
+                          :capabilities +se-cap-doc-mutate+
+                          :builtin-exec #'run-beautify-buffer)))
+
+(defun plugin-load-so-into-slot (slot-idx so-path)
+  (when (or (< slot-idx 0) (>= slot-idx +plugin-max-slots+)
+            (null so-path) (zerop (length so-path)))
+    (return-from plugin-load-so-into-slot nil))
+  (unless (probe-file so-path)
+    (return-from plugin-load-so-into-slot nil))
+  (plugin-unload-slot slot-idx)
+  (handler-case
+      (let* ((rtld-now 2)
+             (rtld-local 0)
+             (flags (logior rtld-now rtld-local))
+             (handle (c-dlopen so-path flags)))
+        (when (sb-alien:null-alien handle)
+          (return-from plugin-load-so-into-slot nil))
+        (let ((sym (c-dlsym handle "se_plugin_get_descriptor")))
+          (when (sb-alien:null-alien sym)
+            (c-dlclose handle)
+            (return-from plugin-load-so-into-slot nil))
+          (let* ((fn-typed (sb-alien:cast sym
+                             (* (sb-alien:function (* se-plugin-desc)))))
+                 (desc (sb-alien:alien-funcall fn-typed)))
+            (when (or (sb-alien:null-alien desc)
+                      (/= (sb-alien:slot desc 'magic) +se-plugin-magic+)
+                      (/= (sb-alien:slot desc 'abi-version)
+                          +se-plugin-abi-version+))
+              (c-dlclose handle)
+              (return-from plugin-load-so-into-slot nil))
+            (let ((name (make-string 16 :initial-element #\Space))
+                  (desc-str (make-string 48 :initial-element #\Space)))
+              (loop for i from 0 below 16 do
+                (let ((code (sb-alien:deref (sb-alien:slot desc 'name) i)))
+                  (if (zerop code)
+                      (return)
+                      (setf (char name i) (code-char (logand code #xFF))))))
+              (loop for i from 0 below 48 do
+                (let ((code (sb-alien:deref
+                             (sb-alien:slot desc 'description) i)))
+                  (if (zerop code)
+                      (return)
+                      (setf (char desc-str i)
+                            (code-char (logand code #xFF))))))
+              (ignore-errors (sb-alien:load-shared-object so-path))
+              (setf (aref *plugin-slots* slot-idx)
+                    (make-plugin-slot
+                     :active t
+                     :is-builtin nil
+                     :so-handle handle
+                     :so-path so-path
+                     :name (string-trim " " name)
+                     :description (string-trim " " desc-str)
+                     :capabilities (sb-alien:slot desc 'capabilities)
+                     :desc-alien desc))
+              t))))
+    (error () nil)))
+
+(defun plugin-unload-slot (slot-idx)
+  (when (and (>= slot-idx 0) (< slot-idx +plugin-max-slots+))
+    (let ((slot (aref *plugin-slots* slot-idx)))
+      (when (plugin-slot-active slot)
+        (when (and (not (plugin-slot-is-builtin slot))
+                   (plugin-slot-so-handle slot))
+          (c-dlclose (plugin-slot-so-handle slot))
+          (ignore-errors
+            (sb-alien:unload-shared-object (plugin-slot-so-path slot))))
+        (setf (aref *plugin-slots* slot-idx) (make-plugin-slot))))))
+
+(defun plugin-cleanup ()
+  (loop for i from 0 below +plugin-max-slots+ do
+    (plugin-unload-slot i)))
+
+(defun plugin-autoload-mgr ()
+  (let ((cfg-paths (list "plugins/PLUGIN.CFG" "PLUGIN.CFG")))
+    (dolist (cfg-path cfg-paths)
+      (when (probe-file cfg-path)
+        (with-open-file (in cfg-path :direction :input
+                                     :if-does-not-exist nil)
+          (when in
+            (loop for raw-line = (read-line in nil nil)
+                  while raw-line do
+              (let ((line (string-trim '(#\Space #\Tab #\Return #\Newline)
+                                       raw-line)))
+                (when (and (>= (length line) 6)
+                           (string= (subseq line 0 4) "SLOT")
+                           (digit-char-p (char line 4))
+                           (char= (char line 5) #\=))
+                  (let* ((slot-idx (- (char-code (char line 4))
+                                      (char-code #\0)))
+                         (target (string-trim
+                                  '(#\Space #\Tab) (subseq line 6))))
+                    (when (and (>= slot-idx 0)
+                               (< slot-idx +plugin-max-slots+)
+                               (> (length target) 0))
+                      (let* ((dot-pos (position #\. target :from-end t))
+                             (base (string-downcase
+                                    (if dot-pos
+                                        (subseq target 0 dot-pos)
+                                        target)))
+                             (probes (list (format nil "plugins/~A.so" base)
+                                           (format nil "./~A.so" base)
+                                           (format nil "plugins/~A" target)
+                                           target)))
+                        (dolist (p probes)
+                          (when (probe-file p)
+                            (plugin-load-so-into-slot slot-idx p)
+                            (return))))))))))))))
+  (let ((slot3 (aref *plugin-slots* 3)))
+    (unless (plugin-slot-active slot3)
+      (let ((probes (list "plugins/markdown.so"
+                          "./markdown.so"
+                          "markdown.so")))
+        (dolist (p probes)
+          (when (probe-file p)
+            (plugin-load-so-into-slot 3 p)
+            (return)))))))
+
+(defun plugin-exec-slot (slot-idx action)
+  (when (or (< slot-idx 0) (>= slot-idx +plugin-max-slots+))
+    (return-from plugin-exec-slot -1))
+  (let ((slot (aref *plugin-slots* slot-idx)))
+    (unless (plugin-slot-active slot)
+      (return-from plugin-exec-slot -1))
+    (if (plugin-slot-is-builtin slot)
+        (cond
+          ((= action 0)
+           (if (plugin-slot-builtin-exec slot)
+               (funcall (plugin-slot-builtin-exec slot))
+               0))
+          ((= action 1)
+           (modal-alert (format nil "About ~A" (plugin-slot-name slot))
+                        (plugin-slot-description slot)
+                        "Builtin Native Subsystem Plugin")
+           0)
+          ((= action 2)
+           (modal-alert "Configuration"
+                        "This plugin has no configurable settings."
+                        "Default parameters are active.")
+           0)
+          (t 0))
+        (let ((desc (plugin-slot-desc-alien slot)))
+          (unless desc
+            (return-from plugin-exec-slot -1))
+          (pack-line *cur-row*)
+          (unpack-line *cur-row*)
+          (let ((len (min (length *active-line-buf*) 1023)))
+            (loop for i from 0 below len do
+              (setf (sb-alien:deref *host-active-line-buf* i)
+                    (char-code (char *active-line-buf* i))))
+            (setf (sb-alien:deref *host-active-line-buf* len) 0
+                  (sb-alien:deref *host-active-line-len*) len
+                  (sb-alien:deref *host-cur-doc-row*) *cur-row*
+                  (sb-alien:deref *host-cur-col*) *cur-col*
+                  (sb-alien:deref *host-doc-modified*) *file-modified*))
+          (let* ((fn (or *current-filename* ""))
+                 (flen (min (length fn) 511)))
+            (loop for i from 0 below flen do
+              (setf (sb-alien:deref *host-filename-buf* i)
+                    (char-code (char fn i))))
+            (setf (sb-alien:deref *host-filename-buf* flen) 0))
+
+          (let ((res 0))
+            (cond
+              ((= action 0)
+               (let ((fn-exec (sb-alien:slot desc 'execute)))
+                 (unless (sb-alien:null-alien fn-exec)
+                   (setf res (sb-alien:alien-funcall fn-exec
+                               *host-api-alien* nil)))))
+              ((= action 1)
+               (let ((fn-about (sb-alien:slot desc 'about)))
+                 (if (sb-alien:null-alien fn-about)
+                     (modal-alert (format nil "About ~A"
+                                          (plugin-slot-name slot))
+                                  (plugin-slot-description slot)
+                                  "Native Linux Dynamic Shared Object")
+                     (setf res (sb-alien:alien-funcall fn-about
+                                 *host-api-alien* nil)))))
+              ((= action 2)
+               (let ((fn-config (sb-alien:slot desc 'config)))
+                 (if (sb-alien:null-alien fn-config)
+                     (modal-alert "Configuration"
+                                  "This plugin has no configurable settings."
+                                  "Default parameters are active.")
+                     (setf res (sb-alien:alien-funcall fn-config
+                                 *host-api-alien* nil))))))
+
+            (cond
+              ((= res +se-plugin-line-mod+)
+               (let ((mod-len (sb-alien:deref *host-active-line-len*)))
+                 (setf (fill-pointer *active-line-buf*) 0)
+                 (loop for i from 0 below mod-len do
+                   (vector-push-extend
+                    (code-char (logand (sb-alien:deref
+                                        *host-active-line-buf* i) #xFF))
+                    *active-line-buf*))
+                 (setf *active-line-dirty* t
+                       *file-modified* 1)
+                 (pack-line *cur-row*)
+                 (render-line *cur-row*)
+                 (render-status-bar)))
+              ((= res +se-plugin-doc-mod+)
+               (setf *file-modified* 1)
+               (pack-line *cur-row*)
+               (unpack-line *cur-row*)
+               (clear-screen)
+               (render-all-lines))
+              ((/= (sb-alien:deref *host-doc-modified*) 0)
+               (setf *file-modified* 1)))
+
+            (when (or (= res 17) (= res +key-ctrl-q+))
+              (when (/= (modal-confirm-save-changes) +modal-res-cancel+)
+                (setf *exit-flag* 1)))
+            res)))))
+
+;;; Context Plugin Palette (Ctrl+P)
+
+(defun show-plugin-palette-ctx (ctx)
+  (let ((active-indices nil))
+    (loop for i from 0 below +plugin-max-slots+ do
+      (let ((slot (aref *plugin-slots* i)))
+        (when (plugin-slot-active slot)
+          (push i active-indices))))
+    (setf active-indices (nreverse active-indices))
+    (when (null active-indices)
+      (modal-alert "Plugin Palette"
+                   "No plugins are currently loaded."
+                   "Use Ctrl+Z to load dynamic plugins.")
+      (return-from show-plugin-palette-ctx nil))
+
+    (multiple-value-bind (active-rows active-cols) (get-active-dims)
+      (let* ((width 50)
+             (num-items (length active-indices))
+             (height (+ num-items 6))
+             (top (if (> active-rows height)
+                      (1+ (floor (- active-rows height) 2))
+                      1))
+             (left (if (> active-cols width)
+                       (1+ (floor (- active-cols width) 2))
+                       1))
+             (title (case ctx
+                      (#.+plug-ctx-editor+
+                       "        Plugins for Editor (Run Plugin)         ")
+                      (#.+plug-ctx-splash+
+                       "          All Available Installed Plugins       ")
+                      (#.+plug-ctx-config+
+                       "       Plugins with Configurable Settings       ")
+                      (#.+plug-ctx-mem-info+
+                       "        Plugins with Far RAM Memory Usage       ")
+                      (#.+plug-ctx-plugin-mgr+
+                       "            Installed Plugin Catalog            ")
+                      (#.+plug-ctx-help+
+                       "       Plugins with Embedded Documentation      ")
+                      (otherwise
+                       "        Plugins for Editor (Run Plugin)         ")))
+             (selected 0))
+        (hal-console-set-cursor-vis 0)
+        (loop
+          (modal-draw-frame top left width height title)
+          (loop for i from 0 below num-items do
+            (let* ((slot-idx (nth i active-indices))
+                   (slot (aref *plugin-slots* slot-idx))
+                   (marker (if (= i selected) #\> #\Space))
+                   (name (plugin-slot-name slot))
+                   (desc (plugin-slot-description slot))
+                   (n13 (if (> (length name) 13) (subseq name 0 13) name))
+                   (d30 (if (> (length desc) 30) (subseq desc 0 30) desc))
+                   (line-str (format nil "~C[~D] ~13A~30A"
+                                     marker slot-idx n13 d30)))
+              (modal-draw-row-left (+ top 3 i) left width line-str)))
+          (modal-draw-horiz-border (+ top 3 num-items) left width)
+          (modal-draw-row-centered
+           (+ top 4 num-items) left width
+           " [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ")
+          (hal-console-flush)
+          (let ((k (hal-keyboard-wait-key)))
+            (cond
+              ((or (= k +key-esc+) (= k +key-ctrl-p+)
+                   (= k (char-code #\q)) (= k (char-code #\Q)))
+               (when (zerop (get-is-splash-screen))
+                 (hal-console-set-cursor-vis 1)
+                 (clear-screen)
+                 (render-all-lines))
+               (return))
+              ((= k +key-up+)
+               (setf selected (if (> selected 0)
+                                  (1- selected)
+                                  (1- num-items))))
+              ((or (= k +key-down+) (= k +key-tab+))
+               (setf selected (mod (1+ selected) num-items)))
+              ((and (>= k (char-code #\0)) (<= k (char-code #\7)))
+               (let* ((target (- k (char-code #\0)))
+                      (pos (position target active-indices)))
+                 (when pos
+                   (when (zerop (get-is-splash-screen))
+                     (hal-console-set-cursor-vis 1))
+                   (plugin-exec-slot target 0)
+                   (when (zerop (get-is-splash-screen))
+                     (hal-console-set-cursor-vis 1)
+                     (clear-screen)
+                     (render-all-lines))
+                   (return))))
+              ((or (= k +key-enter+) (= k 10) (= k 13))
+               (let ((slot-to-exec (nth selected active-indices)))
+                 (when (zerop (get-is-splash-screen))
+                   (hal-console-set-cursor-vis 1))
+                 (plugin-exec-slot slot-to-exec 0)
+                 (when (zerop (get-is-splash-screen))
+                   (hal-console-set-cursor-vis 1)
+                   (clear-screen)
+                   (render-all-lines))
+                 (return))))))))))
 
 (defun show-plugin-palette ()
+  (let ((ctx (if (/= (get-is-splash-screen) 0)
+                 +plug-ctx-splash+
+                 +plug-ctx-editor+)))
+    (show-plugin-palette-ctx ctx)))
+
+;;; Interactive Plugin Manager UI (Ctrl+Z)
+
+(defun plugin-manager-ui ()
   (multiple-value-bind (active-rows active-cols) (get-active-dims)
-    (let* ((items (list (cons "ROT13" "Rotate letters by 13")
-                        (cons "WORDCNT" "Document word, line, count")
-                        (cons "BEAUTIFY" "Align Z80 assembly labels")))
-           (width 50)
-           (height (+ (length items) 6))
+    (let* ((width 60)
+           (height 16)
            (top (if (> active-rows height)
                     (1+ (floor (- active-rows height) 2))
                     1))
            (left (if (> active-cols width)
                      (1+ (floor (- active-cols width) 2))
                      1))
-           (selected-idx 0))
+           (selected 0))
       (hal-console-set-cursor-vis 0)
       (loop
-        (modal-draw-frame top left width height "Plugin Palette")
-        (modal-draw-row-centered (+ top 3) left width
-                                 "Select a plugin to execute:")
-        (loop for i from 0 below (length items) do
-          (let* ((it (nth i items))
-                 (name (car it))
-                 (desc (cdr it))
-                 (prefix (if (= i selected-idx) "> " "  "))
-                 (entry (format nil "~A~D. ~8A - ~A" prefix (1+ i) name desc)))
-            (modal-draw-row-left (+ top 4 i) left width
-                                 (format nil "  ~A" entry))))
-        (modal-draw-row-centered (+ top (+ 4 (length items))) left width
-                                 "[Up/Down]=Select [Enter]=Run [ESC]=Cancel")
+        (modal-draw-frame top left width height "Plugin Manager")
+        (modal-draw-row-left (+ top 3) left width
+                             "   Slot  Name      Status      Type")
+        (loop for i from 0 below +plugin-max-slots+ do
+          (let* ((slot (aref *plugin-slots* i))
+                 (active (plugin-slot-active slot))
+                 (status-str (if active "Active" "(empty)"))
+                 (type-str (if active
+                               (if (plugin-slot-is-builtin slot)
+                                   "Builtin"
+                                   "Shared Lib")
+                               "---"))
+                 (name-str (if active
+                               (plugin-slot-name slot)
+                               "--------"))
+                 (marker (if (= i selected) #\> #\Space))
+                 (n8 (if (> (length name-str) 8)
+                         (subseq name-str 0 8)
+                         name-str))
+                 (line-buf (format nil "  ~C[~D]   ~8A  ~10A  ~A"
+                                   marker i n8 status-str type-str)))
+            (modal-draw-row-left (+ top 4 i) left width line-buf)))
+        (modal-draw-horiz-border (+ top 12) left width)
+        (modal-draw-row-centered
+         (+ top 13) left width
+         "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit")
         (hal-console-flush)
         (let ((k (hal-keyboard-wait-key)))
           (cond
-            ((or (= k +key-esc+) (= k +key-ctrl-p+)
-                 (= k (char-code #\q)) (= k (char-code #\Q)))
-             (when (zerop *is-splash-screen*)
-               (render-all-lines))
+            ((or (= k +key-esc+)
+                 (= k (char-code #\q))
+                 (= k (char-code #\Q)))
              (return))
             ((= k +key-up+)
-             (setf selected-idx (mod (1- selected-idx) (length items))))
-            ((= k +key-down+)
-             (setf selected-idx (mod (1+ selected-idx) (length items))))
-            ((or (= k +key-enter+)
-                 (= k (char-code #\1))
-                 (= k (char-code #\2))
-                 (= k (char-code #\3)))
-             (let ((idx (if (= k +key-enter+)
-                            selected-idx
-                            (- k (char-code #\1)))))
-               (when (zerop *is-splash-screen*)
-                 (render-all-lines))
-               (case idx
-                 (0 (run-rot13-line))
-                 (1 (run-word-count))
-                 (2 (beautify-assembly-buffer)))
-               (when (zerop *is-splash-screen*)
-                 (render-all-lines))
-               (return)))))))))
-
-(defun plugin-manager-ui ()
-  (let ((prev-splash *is-splash-screen*))
-    (setf *is-splash-screen* 1)
-    (hal-console-set-cursor-vis 0)
-    (let ((lines (list "          Installed Plugin Subsystem"
-                       ""
-                       "  Slot 0 : WORDCNT  (Document Statistics) [Active]"
-                       "  Slot 1 : ROT13    (ROT13 Cipher)        [Active]"
-                       "  Slot 2 : BEAUTIFY (Z80 Formatter)       [Active]"
-                       "  Slot 3 : [Empty Slot]"
-                       ""
-                       "  Status : Builtin Linux 64-Bit Subsystem"
-                       "  Notice : All core plugins are permanently resident."
-                       ""
-                       "              Press any key to return")))
-      (loop
-        (render-centered-text-block lines 54)
-        (let ((k (hal-keyboard-wait-key)))
-          (when (= k +key-ctrl-p+)
-            (show-plugin-palette)
-            (return)))
-        (return)))
-    (clear-screen)
-    (setf *is-splash-screen* prev-splash)
-    (when (zerop prev-splash)
+             (setf selected (if (> selected 0) (1- selected) 7)))
+            ((or (= k +key-down+) (= k +key-tab+))
+             (setf selected (mod (1+ selected) 8)))
+            ((and (>= k (char-code #\0)) (<= k (char-code #\7)))
+             (setf selected (- k (char-code #\0))))
+            ((or (= k (char-code #\u)) (= k (char-code #\U)))
+             (plugin-unload-slot selected))
+            ((or (= k (char-code #\l)) (= k (char-code #\L)))
+             (let ((path (modal-prompt-text "Load Shared Object"
+                                            "Enter .so path:")))
+               (when (and path (> (length (string-trim " " path)) 0))
+                 (let ((trimmed (string-trim " " path)))
+                   (unless (plugin-load-so-into-slot selected trimmed)
+                     (modal-alert "Load Failed"
+                                  "Could not load shared object."
+                                  (or (c-dlerror) "Unknown error")))))))
+            ((or (= k (char-code #\a)) (= k (char-code #\A)))
+             (let ((slot (aref *plugin-slots* selected)))
+               (when (plugin-slot-active slot)
+                 (plugin-exec-slot selected 1))))
+            ((or (= k +key-enter+) (= k 10) (= k 13))
+             (let ((slot (aref *plugin-slots* selected)))
+               (when (plugin-slot-active slot)
+                 (plugin-exec-slot selected 0)
+                 (return))))))))
+    (when (zerop (get-is-splash-screen))
       (hal-console-set-cursor-vis 1)
+      (clear-screen)
       (render-all-lines))))

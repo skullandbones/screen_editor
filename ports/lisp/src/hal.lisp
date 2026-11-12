@@ -351,6 +351,12 @@
       (when (> k 0)
         (return k)))))
 
+(defun hal-keyboard-check-key ()
+  (if (< *key-head* *key-tail*)
+      1
+      (let ((n (fill-raw-buf 0)))
+        (if (and n (> n 0)) 1 0))))
+
 ;;; Initialization & Shutdown Lifecycle
 
 (declaim (ftype (function () t) hal-console-shutdown))
