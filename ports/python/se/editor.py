@@ -49,6 +49,7 @@ from se.terminal import (
     KEY_CTRL_W,
     KEY_CTRL_X,
     KEY_CTRL_Y,
+    KEY_CTRL_Z,
 )
 from se.ui import UIRenderer
 
@@ -261,10 +262,9 @@ class Editor:
         elif key == KEY_CTRL_W:
             self.action_close_file(to_splash=True)
         elif key == KEY_CTRL_P:
-            if self.search_query:
-                self.action_find_prev()
-            else:
-                self.action_plugin_palette()
+            self.action_plugin_palette()
+        elif key == KEY_CTRL_Z:
+            self.action_plugin_manager()
         elif key == KEY_CTRL_Y:
             self.action_beautify()
         elif key == KEY_CTRL_Q:
@@ -1652,6 +1652,9 @@ class Editor:
             elif ch == "p" or k == KEY_CTRL_P:
                 self.action_plugin_palette()
                 need_render = True
+            elif k == KEY_CTRL_Z:
+                self.action_plugin_manager()
+                need_render = True
             elif ch == "c":
                 self.action_config_screen()
                 need_render = True
@@ -1690,25 +1693,11 @@ class Editor:
 
     def action_plugin_palette(self):
         """Display context-aware plugin palette modal and execute choice."""
-        plugins = self.plugin_mgr.list_plugins()
-        if not plugins:
-            self.modal.show_notification(
-                title="Plugin Palette",
-                message="No plugins loaded.",
-            )
-            return
+        self.plugin_mgr.show_palette()
 
-        choice = self.modal.show_menu(
-            title="Plugin Palette",
-            desc="Select a plugin to execute:",
-            items=plugins,
-        )
-        if choice is not None and 0 <= choice < len(plugins):
-            # Child pop-up isolation protocol (Section 8.4): clear parent menu
-            geom = f"{self.terminal.cols}x{self.terminal.rows}"
-            self.renderer.render_editor(self.buffer, geometry_str=geom)
-            plugin_name, _ = plugins[choice]
-            self.plugin_mgr.execute(plugin_name)
+    def action_plugin_manager(self):
+        """Display interactive Plugin Manager UI (Ctrl+Z)."""
+        self.plugin_mgr.show_manager_ui()
 
     def action_beautify(self):
         """Execute BEAUTIFY plugin on current block or document."""

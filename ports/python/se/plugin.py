@@ -1,16 +1,216 @@
 """
 Plugin subsystem and Host API bridge for native Python SE editor.
-Reflects Upper Memory Host API vectors matching Z80 ABI specifications.
+Supports dynamic shared object (.so) plugins conforming to se_plugin_abi.h,
+along with built-in modules and legacy Python plugin extensions.
 """
 
-import importlib.util
+import ctypes
 import os
-from typing import Callable, Dict, List, Optional, Tuple
+import sys
+from typing import Callable, List, Optional, Tuple
+
+from se.terminal import (
+    KEY_ESC,
+    KEY_ENTER,
+    KEY_TAB,
+    KEY_BACKSPACE,
+    KEY_DELETE,
+    KEY_UP,
+    KEY_DOWN,
+    KEY_LEFT,
+    KEY_RIGHT,
+    KEY_HOME,
+    KEY_END,
+    KEY_PGUP,
+    KEY_PGDN,
+    KEY_INSERT,
+    KEY_CTRL_A,
+    KEY_CTRL_D,
+    KEY_CTRL_E,
+    KEY_CTRL_G,
+    KEY_CTRL_P,
+    KEY_CTRL_T,
+)
+
+# Identification Constants conforming to se_plugin_abi.h
+SE_PLUGIN_MAGIC = 0x4C504553
+SE_PLUGIN_ABI_VERSION = 0x0117
+SE_PLUGIN_ENTRY_SYM = "se_plugin_get_descriptor"
+
+# Capability Bitflags
+SE_CAP_DOC_MUTATE = 0x0004
+SE_CAP_MODAL_UI = 0x0008
+SE_CAP_HAS_ABOUT = 0x0010
+SE_CAP_HAS_CONFIG = 0x0020
+SE_CAP_HAS_VFS = 0x0100
+
+# Execution Return Codes
+SE_PLUGIN_OK = 0
+SE_PLUGIN_LINE_MOD = 1
+SE_PLUGIN_DOC_MOD = 2
+SE_PLUGIN_ERR = -1
+
+PLUGIN_MAX_SLOTS = 8
+
+# Key mapping from Python terminal symbolic keys to C config.h keycodes
+KEY_MAP = {
+    KEY_UP: 256,
+    KEY_DOWN: 257,
+    KEY_LEFT: 258,
+    KEY_RIGHT: 259,
+    KEY_HOME: 260,
+    KEY_END: 261,
+    KEY_PGUP: 262,
+    KEY_PGDN: 263,
+    KEY_INSERT: 264,
+    KEY_DELETE: 127,
+    "SHIFT_UP": 265,
+    "SHIFT_DOWN": 266,
+    "SHIFT_LEFT": 267,
+    "SHIFT_RIGHT": 268,
+    "JUMP_TOP": 20,
+    "JUMP_BOTTOM": 7,
+}
+
+# Host API Callback Function Prototypes (64-Bit System V ABI)
+FN_FETCH_LINE = ctypes.CFUNCTYPE(
+    ctypes.c_uint16, ctypes.c_uint16, ctypes.c_void_p, ctypes.c_size_t
+)
+FN_STORE_LINE = ctypes.CFUNCTYPE(
+    ctypes.c_int, ctypes.c_uint16, ctypes.c_char_p
+)
+FN_INSERT_LINE = ctypes.CFUNCTYPE(
+    ctypes.c_int, ctypes.c_uint16, ctypes.c_char_p
+)
+FN_DELETE_LINE = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_uint16)
+FN_CLEAR_DOC = ctypes.CFUNCTYPE(None)
+FN_GET_TOTAL_LINES = ctypes.CFUNCTYPE(ctypes.c_uint16)
+
+FN_GET_CURSOR = ctypes.CFUNCTYPE(
+    None, ctypes.POINTER(ctypes.c_uint16), ctypes.POINTER(ctypes.c_uint16)
+)
+FN_SET_CURSOR = ctypes.CFUNCTYPE(None, ctypes.c_uint16, ctypes.c_uint16)
+FN_GET_GEOMETRY = ctypes.CFUNCTYPE(
+    None, ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8)
+)
+
+FN_PUTC = ctypes.CFUNCTYPE(None, ctypes.c_char)
+FN_PRINT_STR = ctypes.CFUNCTYPE(None, ctypes.c_char_p)
+FN_GET_KEY = ctypes.CFUNCTYPE(ctypes.c_int)
+FN_CHECK_KEY = ctypes.CFUNCTYPE(ctypes.c_int)
+FN_LOCATE = ctypes.CFUNCTYPE(None, ctypes.c_uint8, ctypes.c_uint8)
+FN_HIDE_CURSOR = ctypes.CFUNCTYPE(None)
+FN_SHOW_CURSOR = ctypes.CFUNCTYPE(None)
+
+FN_SET_STATUS_MSG = ctypes.CFUNCTYPE(None, ctypes.c_char_p)
+FN_REDRAW_SCREEN = ctypes.CFUNCTYPE(None)
+FN_RENDER_STATUS_BAR = ctypes.CFUNCTYPE(None)
+FN_MODAL_ALERT = ctypes.CFUNCTYPE(
+    None, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p
+)
+FN_MODAL_CONFIRM = ctypes.CFUNCTYPE(
+    ctypes.c_int,
+    ctypes.c_char_p,
+    ctypes.c_char_p,
+    ctypes.c_char_p,
+    ctypes.c_char_p,
+)
+
+FN_GET_BLOCK_BOUNDS = ctypes.CFUNCTYPE(
+    ctypes.c_int,
+    ctypes.POINTER(ctypes.c_uint16),
+    ctypes.POINTER(ctypes.c_uint16),
+    ctypes.POINTER(ctypes.c_uint16),
+    ctypes.POINTER(ctypes.c_uint16),
+)
+FN_GET_DOC_FILENAME = ctypes.CFUNCTYPE(ctypes.c_char_p)
+FN_SAVE_FILE_DIALOG = ctypes.CFUNCTYPE(
+    ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t
+)
+
+FN_PLUGIN_ACTION = ctypes.CFUNCTYPE(
+    ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p
+)
+
+
+class SeHostAPI(ctypes.Structure):
+    """
+    Host API Dispatch Table matching se_host_api_t in se_plugin_abi.h.
+    """
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint16),
+        ("reserved", ctypes.c_uint16),
+        ("fetch_line", FN_FETCH_LINE),
+        ("store_line", FN_STORE_LINE),
+        ("insert_line", FN_INSERT_LINE),
+        ("delete_line", FN_DELETE_LINE),
+        ("clear_document", FN_CLEAR_DOC),
+        ("get_total_lines", FN_GET_TOTAL_LINES),
+        ("active_line_buf", ctypes.c_void_p),
+        ("active_line_len", ctypes.POINTER(ctypes.c_uint16)),
+        ("cur_doc_row", ctypes.POINTER(ctypes.c_uint16)),
+        ("cur_col", ctypes.POINTER(ctypes.c_uint16)),
+        ("doc_modified", ctypes.POINTER(ctypes.c_uint8)),
+        ("get_cursor", FN_GET_CURSOR),
+        ("set_cursor", FN_SET_CURSOR),
+        ("get_geometry", FN_GET_GEOMETRY),
+        ("putc", FN_PUTC),
+        ("print_str", FN_PRINT_STR),
+        ("get_key", FN_GET_KEY),
+        ("check_key", FN_CHECK_KEY),
+        ("locate", FN_LOCATE),
+        ("hide_cursor", FN_HIDE_CURSOR),
+        ("show_cursor", FN_SHOW_CURSOR),
+        ("set_status_msg", FN_SET_STATUS_MSG),
+        ("redraw_screen", FN_REDRAW_SCREEN),
+        ("render_status_bar", FN_RENDER_STATUS_BAR),
+        ("modal_alert", FN_MODAL_ALERT),
+        ("modal_confirm", FN_MODAL_CONFIRM),
+        ("get_block_bounds", FN_GET_BLOCK_BOUNDS),
+        ("get_doc_filename", FN_GET_DOC_FILENAME),
+        ("save_file_dialog", FN_SAVE_FILE_DIALOG),
+    ]
+
+
+class SePluginDesc(ctypes.Structure):
+    """
+    Plugin Descriptor Record matching se_plugin_desc_t in se_plugin_abi.h.
+    """
+
+    _fields_ = [
+        ("magic", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint16),
+        ("capabilities", ctypes.c_uint16),
+        ("name", ctypes.c_char * 16),
+        ("description", ctypes.c_char * 48),
+        ("execute", FN_PLUGIN_ACTION),
+        ("about", FN_PLUGIN_ACTION),
+        ("config", FN_PLUGIN_ACTION),
+        ("vfs_dispatch", FN_PLUGIN_ACTION),
+    ]
+
+
+class PluginSlot:
+    """Represents a single plugin slot within the 8-slot registry."""
+
+    def __init__(self, slot_id: int):
+        self.slot_id = slot_id
+        self.active = False
+        self.is_builtin = False
+        self.name = "--------"
+        self.description = ""
+        self.capabilities = 0
+        self.cdll = None
+        self.desc: Optional[SePluginDesc] = None
+        self.so_path = ""
+        self.builtin_exec: Optional[Callable[[], int]] = None
 
 
 class HostAPI:
     """
-    Host API interface exposed to Python plugins.
+    Host API interface exposed to legacy Python plugins.
     Mirrors Z80 Upper Memory Host API trampoline vector table.
     """
 
@@ -71,67 +271,757 @@ class PluginBase:
 
 class PluginManager:
     """
-    Manages discovery, loading, and execution of Python SE plugins.
+    Manages discovery, dynamic loading, and execution of SE plugins.
+    Conforms strictly to 64-bit System V C ABI (se_plugin_abi.h).
     """
 
     def __init__(self, editor):
         self.editor = editor
         self.api = HostAPI(editor)
-        self.plugins: Dict[str, PluginBase] = {}
-        self.discover_plugins()
-
-    def discover_plugins(self):
-        """Discover plugins located in plugins directory."""
-        plugins_dir = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "plugins",
-        )
-        if not os.path.isdir(plugins_dir):
-            return
-
-        canonical = ("rot13.py", "wordcnt.py", "beautify.py")
-        all_py = [
-            f
-            for f in os.listdir(plugins_dir)
-            if f.endswith(".py") and not f.startswith("__")
+        self.slots: List[PluginSlot] = [
+            PluginSlot(i) for i in range(PLUGIN_MAX_SLOTS)
         ]
-        ordered = [f for f in canonical if f in all_py] + sorted(
-            f for f in all_py if f not in canonical
-        )
-        for fname in ordered:
-            plugin_path = os.path.join(plugins_dir, fname)
-            self.load_plugin_file(plugin_path)
+        self._init_builtins()
+        self._init_host_api()
+        self.autoload_plugins()
 
-    def load_plugin_file(self, path: str) -> bool:
-        """Load a plugin from a Python file path."""
-        mod_name = os.path.splitext(os.path.basename(path))[0]
+    def _init_builtins(self):
+        """Register permanent built-in plugins in slots 0, 1, and 2."""
+        s0 = self.slots[0]
+        s0.active = True
+        s0.is_builtin = True
+        s0.name = "WORDCNT"
+        s0.description = "Modal Dialog Summary"
+        s0.capabilities = SE_CAP_MODAL_UI
+        s0.builtin_exec = self._exec_builtin_wordcnt
+
+        s1 = self.slots[1]
+        s1.active = True
+        s1.is_builtin = True
+        s1.name = "ROT13"
+        s1.description = "Mutates Active Document"
+        s1.capabilities = SE_CAP_DOC_MUTATE
+        s1.builtin_exec = self._exec_builtin_rot13
+
+        s2 = self.slots[2]
+        s2.active = True
+        s2.is_builtin = True
+        s2.name = "BEAUTIFY"
+        s2.description = "Mutates Active Document"
+        s2.capabilities = SE_CAP_DOC_MUTATE
+        s2.builtin_exec = self._exec_builtin_beautify
+
+    def _exec_builtin_wordcnt(self) -> int:
+        total = self.editor.buffer.total_lines
+        chars = 0
+        words = 0
+        for r in range(total):
+            line = self.editor.buffer.get_line(r)
+            chars += len(line)
+            words += len(line.split())
+        msg1 = f"Lines: {total}    Words: {words}"
+        msg2 = f"Characters: {chars}"
+        self.editor.modal.show_alert_50x7("Word Count", msg1, msg2)
+        return SE_PLUGIN_OK
+
+    def _exec_builtin_rot13(self) -> int:
+        r = self.editor.buffer.cursor_row
+        line = self.editor.buffer.get_line(r)
+        out = []
+        for c in line:
+            if "a" <= c <= "z":
+                out.append(chr(ord("a") + (ord(c) - ord("a") + 13) % 26))
+            elif "A" <= c <= "Z":
+                out.append(chr(ord("A") + (ord(c) - ord("A") + 13) % 26))
+            else:
+                out.append(c)
+        self.editor.buffer.set_line(r, "".join(out))
+        self.editor.buffer.modified = True
+        return SE_PLUGIN_LINE_MOD
+
+    def _exec_builtin_beautify(self) -> int:
+        self.editor.action_beautify()
+        return SE_PLUGIN_DOC_MOD
+
+    def _sync_host_api(self):
+        """Sync host API workspace pointers with current editor state."""
+        row = self.editor.buffer.cursor_row
+        line = self.editor.buffer.get_line(row)
+        encoded = line.encode("latin1", errors="replace")[:255]
+        self._c_active_line_buf.value = encoded
+        self._c_active_line_len.value = len(encoded)
+        self._c_cur_doc_row.value = row
+        self._c_cur_col.value = self.editor.buffer.cursor_col
+        self._c_doc_modified.value = 1 if self.editor.buffer.modified else 0
+
+    def _init_host_api(self):
+        """Initialize ctypes SeHostAPI structure and callbacks."""
+        self._c_active_line_buf = ctypes.create_string_buffer(256)
+        self._c_active_line_len = ctypes.c_uint16(0)
+        self._c_cur_doc_row = ctypes.c_uint16(0)
+        self._c_cur_col = ctypes.c_uint16(0)
+        self._c_doc_modified = ctypes.c_uint8(0)
+        self._cached_fn_bytes = b""
+
+        def cb_fetch_line(row, dest, max_len):
+            if (
+                row >= self.editor.buffer.total_lines
+                or not dest
+                or max_len == 0
+            ):
+                return 0
+            line = self.editor.buffer.get_line(row)
+            encoded = line.encode("utf-8", errors="replace")[: max_len - 1]
+            ctypes.memmove(dest, encoded, len(encoded))
+            ctypes.memset(dest + len(encoded), 0, 1)
+            return len(encoded)
+
+        def cb_store_line(row, src):
+            if row >= self.editor.buffer.total_lines:
+                return -1
+            text = src.decode("utf-8", errors="replace") if src else ""
+            self.editor.buffer.set_line(row, text)
+            self.editor.buffer.modified = True
+            return 0
+
+        def cb_insert_line(row, src):
+            if row > self.editor.buffer.total_lines:
+                return -1
+            text = src.decode("utf-8", errors="replace") if src else ""
+            self.editor.buffer.lines.insert(row, text)
+            self.editor.buffer.modified = True
+            return 0
+
+        def cb_delete_line(row):
+            if row >= self.editor.buffer.total_lines:
+                return -1
+            self.editor.buffer.lines.pop(row)
+            if not self.editor.buffer.lines:
+                self.editor.buffer.lines = [""]
+            self.editor.buffer.modified = True
+            return 0
+
+        def cb_clear_doc():
+            self.editor.buffer.lines = [""]
+            self.editor.buffer.cursor_row = 0
+            self.editor.buffer.cursor_col = 0
+            self.editor.buffer.target_col = 0
+            self.editor.buffer.modified = False
+
+        def cb_get_total_lines():
+            return max(1, min(65535, self.editor.buffer.total_lines))
+
+        def cb_get_cursor(row_p, col_p):
+            if row_p:
+                row_p[0] = max(0, min(65535, self.editor.buffer.cursor_row))
+            if col_p:
+                col_p[0] = max(0, min(65535, self.editor.buffer.cursor_col))
+
+        def cb_set_cursor(row, col):
+            self.editor.buffer.cursor_row = max(
+                0, min(self.editor.buffer.total_lines - 1, row)
+            )
+            self.editor.buffer.cursor_col = max(0, col)
+            self.editor.buffer.target_col = self.editor.buffer.cursor_col
+
+        def cb_get_geometry(rows_p, cols_p):
+            cols = self.editor.terminal.cols
+            rows = self.editor.terminal.rows
+            if rows_p:
+                rows_p[0] = max(1, min(255, rows))
+            if cols_p:
+                cols_p[0] = max(1, min(255, cols))
+
+        def cb_putc(c):
+            if isinstance(c, bytes):
+                sys.stdout.write(c.decode("latin1", errors="replace"))
+            elif isinstance(c, int):
+                sys.stdout.write(chr(c & 0xFF))
+            else:
+                sys.stdout.write(str(c))
+            sys.stdout.flush()
+
+        def cb_print_str(s):
+            if s:
+                if isinstance(s, bytes):
+                    sys.stdout.write(s.decode("latin1", errors="replace"))
+                else:
+                    sys.stdout.write(str(s))
+                sys.stdout.flush()
+
+        def cb_get_key():
+            k = self.editor.terminal.get_key(timeout=0.0)
+            if k is None:
+                return 0
+            if k in KEY_MAP:
+                return KEY_MAP[k]
+            if len(k) == 1:
+                return ord(k)
+            return 0
+
+        def cb_check_key():
+            return 1 if self.editor.terminal.is_key_ready(timeout=0.0) else 0
+
+        def cb_locate(row, col):
+            self.editor.terminal.locate(row, col)
+            self.editor.terminal.flush()
+
+        def cb_hide_cursor():
+            self.editor.terminal.hide_cursor()
+            self.editor.terminal.flush()
+
+        def cb_show_cursor():
+            self.editor.terminal.show_cursor()
+            self.editor.terminal.flush()
+
+        def cb_set_status_msg(msg):
+            if msg:
+                text = (
+                    msg.decode("utf-8", errors="replace")
+                    if isinstance(msg, bytes)
+                    else str(msg)
+                )
+                self.editor.status_msg = text
+            else:
+                self.editor.status_msg = ""
+
+        def cb_redraw_screen():
+            geom = f"{self.editor.terminal.cols}x{self.editor.terminal.rows}"
+            self.editor.renderer.render_editor(
+                self.editor.buffer, geometry_str=geom
+            )
+            self.editor.terminal.flush()
+
+        def cb_render_status_bar():
+            geom = f"{self.editor.terminal.cols}x{self.editor.terminal.rows}"
+            self.editor.renderer.render_status_bar(
+                self.editor.buffer, geometry_str=geom
+            )
+            self.editor.terminal.flush()
+
+        def cb_modal_alert(title, msg1, msg2):
+            t_str = (
+                title.decode("utf-8", errors="replace")
+                if isinstance(title, bytes)
+                else str(title or "")
+            )
+            m1_str = (
+                msg1.decode("utf-8", errors="replace")
+                if isinstance(msg1, bytes)
+                else str(msg1 or "")
+            )
+            m2_str = (
+                msg2.decode("utf-8", errors="replace")
+                if isinstance(msg2, bytes)
+                else str(msg2 or "")
+            )
+            self.editor.modal.show_alert_50x7(t_str, m1_str, m2_str)
+
+        def cb_modal_confirm(title, msg, btn1, btn2):
+            t_str = (
+                title.decode("utf-8", errors="replace")
+                if isinstance(title, bytes)
+                else str(title or "")
+            )
+            m_str = (
+                msg.decode("utf-8", errors="replace")
+                if isinstance(msg, bytes)
+                else str(msg or "")
+            )
+            res = self.editor.modal.show_confirm(
+                title=t_str,
+                desc=m_str,
+                query="",
+            )
+            return 1 if res == "y" else 0
+
+        def cb_get_block_bounds(r1_p, c1_p, r2_p, c2_p):
+            if self.editor.buffer.block_active <= 0:
+                return 0
+            bounds = self.editor.buffer.get_normalized_block()
+            if bounds:
+                sr, sc, er, ec = bounds
+                if r1_p:
+                    r1_p[0] = sr
+                if c1_p:
+                    c1_p[0] = sc
+                if r2_p:
+                    r2_p[0] = er
+                if c2_p:
+                    c2_p[0] = ec
+                return 1
+            return 0
+
+        def cb_get_doc_filename():
+            fn = self.editor.buffer.filename or ""
+            self._cached_fn_bytes = fn.encode("utf-8")
+            return self._cached_fn_bytes
+
+        def cb_save_file_dialog(dest, max_len):
+            if not dest or max_len == 0:
+                return -1
+            fn = self.editor.modal.prompt_text(
+                title="Save Rendered Document",
+                prompt="Enter destination filename:",
+                initial_text="",
+                max_len=int(max_len),
+            )
+            if fn and fn.strip():
+                encoded = fn.strip().encode("utf-8")[: max_len - 1]
+                ctypes.memmove(dest, encoded, len(encoded))
+                ctypes.memset(dest + len(encoded), 0, 1)
+                return 0
+            return -1
+
+        self._cbs = [
+            FN_FETCH_LINE(cb_fetch_line),
+            FN_STORE_LINE(cb_store_line),
+            FN_INSERT_LINE(cb_insert_line),
+            FN_DELETE_LINE(cb_delete_line),
+            FN_CLEAR_DOC(cb_clear_doc),
+            FN_GET_TOTAL_LINES(cb_get_total_lines),
+            FN_GET_CURSOR(cb_get_cursor),
+            FN_SET_CURSOR(cb_set_cursor),
+            FN_GET_GEOMETRY(cb_get_geometry),
+            FN_PUTC(cb_putc),
+            FN_PRINT_STR(cb_print_str),
+            FN_GET_KEY(cb_get_key),
+            FN_CHECK_KEY(cb_check_key),
+            FN_LOCATE(cb_locate),
+            FN_HIDE_CURSOR(cb_hide_cursor),
+            FN_SHOW_CURSOR(cb_show_cursor),
+            FN_SET_STATUS_MSG(cb_set_status_msg),
+            FN_REDRAW_SCREEN(cb_redraw_screen),
+            FN_RENDER_STATUS_BAR(cb_render_status_bar),
+            FN_MODAL_ALERT(cb_modal_alert),
+            FN_MODAL_CONFIRM(cb_modal_confirm),
+            FN_GET_BLOCK_BOUNDS(cb_get_block_bounds),
+            FN_GET_DOC_FILENAME(cb_get_doc_filename),
+            FN_SAVE_FILE_DIALOG(cb_save_file_dialog),
+        ]
+
+        active_ptr = ctypes.cast(
+            self._c_active_line_buf, ctypes.c_void_p
+        ).value
+        self.c_host_api = SeHostAPI(
+            struct_size=ctypes.sizeof(SeHostAPI),
+            abi_version=SE_PLUGIN_ABI_VERSION,
+            reserved=0,
+            fetch_line=self._cbs[0],
+            store_line=self._cbs[1],
+            insert_line=self._cbs[2],
+            delete_line=self._cbs[3],
+            clear_document=self._cbs[4],
+            get_total_lines=self._cbs[5],
+            active_line_buf=active_ptr,
+            active_line_len=ctypes.pointer(self._c_active_line_len),
+            cur_doc_row=ctypes.pointer(self._c_cur_doc_row),
+            cur_col=ctypes.pointer(self._c_cur_col),
+            doc_modified=ctypes.pointer(self._c_doc_modified),
+            get_cursor=self._cbs[6],
+            set_cursor=self._cbs[7],
+            get_geometry=self._cbs[8],
+            putc=self._cbs[9],
+            print_str=self._cbs[10],
+            get_key=self._cbs[11],
+            check_key=self._cbs[12],
+            locate=self._cbs[13],
+            hide_cursor=self._cbs[14],
+            show_cursor=self._cbs[15],
+            set_status_msg=self._cbs[16],
+            redraw_screen=self._cbs[17],
+            render_status_bar=self._cbs[18],
+            modal_alert=self._cbs[19],
+            modal_confirm=self._cbs[20],
+            get_block_bounds=self._cbs[21],
+            get_doc_filename=self._cbs[22],
+            save_file_dialog=self._cbs[23],
+        )
+
+    def autoload_plugins(self):
+        """
+        Autoload dynamic shared libraries from PLUGIN.CFG or standard paths.
+        """
+        cfg_paths = [
+            "plugins/PLUGIN.CFG",
+            "PLUGIN.CFG",
+            os.path.join(
+                os.path.dirname(os.path.abspath(__file__)),
+                "..",
+                "..",
+                "..",
+                "plugins",
+                "PLUGIN.CFG",
+            ),
+        ]
+        for cfg_path in cfg_paths:
+            if os.path.isfile(cfg_path):
+                self._parse_plugin_cfg(cfg_path)
+                break
+
+        if not self.slots[3].active:
+            probes = [
+                "plugins/markdown.so",
+                "./markdown.so",
+                os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)),
+                    "..",
+                    "..",
+                    "..",
+                    "plugins",
+                    "markdown.so",
+                ),
+            ]
+            for p in probes:
+                if os.path.isfile(p):
+                    self.load_so_into_slot(3, p)
+                    break
+
+    def _parse_plugin_cfg(self, cfg_path: str):
+        """Parse slot assignment lines from PLUGIN.CFG."""
         try:
-            spec = importlib.util.spec_from_file_location(mod_name, path)
-            if spec and spec.loader:
-                mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
-                for attr in dir(mod):
-                    obj = getattr(mod, attr)
+            with open(cfg_path, "r", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    line = line.strip()
                     if (
-                        isinstance(obj, type)
-                        and issubclass(obj, PluginBase)
-                        and obj is not PluginBase
+                        line.startswith("SLOT")
+                        and len(line) >= 6
+                        and line[4].isdigit()
+                        and line[5] == "="
                     ):
-                        instance = obj()
-                        self.plugins[instance.NAME.upper()] = instance
-                        return True
+                        slot_id = int(line[4])
+                        target = line[6:].strip()
+                        if target and 0 <= slot_id < PLUGIN_MAX_SLOTS:
+                            base = os.path.splitext(target)[0].lower()
+                            probes = [
+                                f"plugins/{base}.so",
+                                f"./{base}.so",
+                                f"plugins/{target}",
+                            ]
+                            for p in probes:
+                                if os.path.isfile(p):
+                                    self.load_so_into_slot(slot_id, p)
+                                    break
         except Exception:
             pass
-        return False
+
+    def load_so_into_slot(self, slot_id: int, so_path: str) -> bool:
+        """
+        Dynamically load a shared object library (.so) into a specified slot.
+        """
+        if not (0 <= slot_id < PLUGIN_MAX_SLOTS) or not so_path:
+            return False
+        if not os.path.isfile(so_path):
+            return False
+
+        try:
+            cdll = ctypes.CDLL(so_path)
+            get_desc = getattr(cdll, SE_PLUGIN_ENTRY_SYM, None)
+            if not get_desc:
+                return False
+            get_desc.restype = ctypes.POINTER(SePluginDesc)
+            get_desc.argtypes = []
+            desc_ptr = get_desc()
+            if not desc_ptr:
+                return False
+            desc = desc_ptr.contents
+            if (
+                desc.magic != SE_PLUGIN_MAGIC
+                or desc.abi_version != SE_PLUGIN_ABI_VERSION
+                or not desc.execute
+            ):
+                return False
+
+            slot = self.slots[slot_id]
+            slot.cdll = cdll
+            slot.desc = desc
+            slot.so_path = so_path
+            slot.is_builtin = False
+            raw_name = desc.name.decode("latin1", errors="replace")
+            slot.name = raw_name.split("\x00")[0].strip()
+            raw_desc = desc.description.decode("latin1", errors="replace")
+            slot.description = raw_desc.split("\x00")[0].strip()
+            slot.capabilities = desc.capabilities
+            slot.active = True
+            return True
+        except Exception:
+            return False
+
+    def unload_slot(self, slot_id: int):
+        """Unload plugin at slot_id and reset slot to empty state."""
+        if 0 <= slot_id < PLUGIN_MAX_SLOTS:
+            slot = self.slots[slot_id]
+            slot.active = False
+            slot.is_builtin = False
+            slot.name = "--------"
+            slot.description = ""
+            slot.capabilities = 0
+            slot.cdll = None
+            slot.desc = None
+            slot.so_path = ""
+
+    def exec_slot(self, slot_id: int, action: int = 0) -> int:
+        """Execute action on slot (0=execute, 1=about, 2=config)."""
+        if not (0 <= slot_id < PLUGIN_MAX_SLOTS):
+            return -1
+        slot = self.slots[slot_id]
+        if not slot.active:
+            return -1
+
+        if slot.is_builtin:
+            if action == 0 and slot.builtin_exec:
+                return slot.builtin_exec()
+            elif action == 1:
+                self.editor.modal.show_alert_50x7(
+                    f"About {slot.name}",
+                    slot.description,
+                    "Builtin Native Subsystem Plugin",
+                )
+                return SE_PLUGIN_OK
+            return SE_PLUGIN_OK
+
+        if not slot.desc:
+            return -1
+
+        self._sync_host_api()
+        host_ptr = ctypes.byref(self.c_host_api)
+
+        res = SE_PLUGIN_OK
+        try:
+            if action == 0:
+                if slot.desc.execute:
+                    res = slot.desc.execute(host_ptr, None)
+            elif action == 1:
+                if slot.desc.about:
+                    res = slot.desc.about(host_ptr, None)
+                else:
+                    self.editor.modal.show_alert_50x7(
+                        f"About {slot.name}",
+                        slot.description,
+                        "Native Linux Dynamic Shared Object",
+                    )
+            elif action == 2:
+                if slot.desc.config:
+                    res = slot.desc.config(host_ptr, None)
+                else:
+                    self.editor.modal.show_alert_50x7(
+                        "Configuration",
+                        "This plugin has no configurable settings.",
+                        "Default parameters are active.",
+                    )
+        except Exception:
+            res = SE_PLUGIN_ERR
+
+        if self._c_doc_modified.value:
+            self.editor.buffer.modified = True
+
+        return res
+
+    def show_palette(self):
+        """
+        Display Archetype D Context Plugin Palette (Ctrl+P).
+        """
+        active_slots = [
+            (i, s) for i, s in enumerate(self.slots) if s.active
+        ]
+        if not active_slots:
+            self.editor.modal.show_alert_50x7(
+                "Plugin Palette",
+                "No plugins are currently loaded.",
+                "Use Ctrl+Z to load dynamic plugins.",
+            )
+            return
+
+        width = 50
+        num_items = len(active_slots)
+        height = num_items + 6
+        cols, rows = self.editor.terminal.cols, self.editor.terminal.rows
+        top = max(1, ((rows - height) // 2) + 1)
+        left = max(1, ((cols - width) // 2) + 1)
+        title = "        Plugins for Editor (Run Plugin)         "
+        selected = 0
+
+        self.editor.terminal.hide_cursor()
+
+        border_h = "+" + ("-" * (width - 2)) + "+"
+        footer = " [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit "
+
+        while True:
+            self.editor.terminal.locate(top, left)
+            self.editor.terminal.write(border_h)
+            self.editor.terminal.locate(top + 1, left)
+            self.editor.terminal.write(f"|{title.center(width - 2)}|")
+            self.editor.terminal.locate(top + 2, left)
+            self.editor.terminal.write(border_h)
+
+            for i, (slot_idx, slot) in enumerate(active_slots):
+                marker = ">" if i == selected else " "
+                row_str = (
+                    f"{marker}[{slot_idx}] "
+                    f"{slot.name:<13.13}{slot.description:<30.30}"
+                )
+                padded = f"|{row_str.ljust(width - 2)}|"
+                self.editor.terminal.locate(top + 3 + i, left)
+                self.editor.terminal.write(padded)
+
+            self.editor.terminal.locate(top + 3 + num_items, left)
+            self.editor.terminal.write(border_h)
+            self.editor.terminal.locate(top + 4 + num_items, left)
+            self.editor.terminal.write(f"|{footer.center(width - 2)}|")
+            self.editor.terminal.locate(top + 5 + num_items, left)
+            self.editor.terminal.write(border_h)
+            self.editor.terminal.flush()
+
+            k = self.editor.terminal.get_key()
+            if not k:
+                continue
+
+            if k in (KEY_ESC, KEY_CTRL_P, "q", "Q"):
+                break
+
+            if k == KEY_UP:
+                selected = (selected - 1) % num_items
+            elif k in (KEY_DOWN, KEY_TAB):
+                selected = (selected + 1) % num_items
+            elif k.isdigit():
+                digit = int(k)
+                target = None
+                for idx, (s_i, _) in enumerate(active_slots):
+                    if s_i == digit:
+                        target = (idx, s_i)
+                        break
+                if target is not None:
+                    selected = target[0]
+                    slot_to_exec = target[1]
+                    self.editor._refresh_editor_screen()
+                    res = self.exec_slot(slot_to_exec, action=0)
+                    if res == 17:
+                        self.editor.action_quit()
+                    break
+            elif k in (KEY_ENTER, "\r", "\n"):
+                slot_to_exec = active_slots[selected][0]
+                self.editor._refresh_editor_screen()
+                res = self.exec_slot(slot_to_exec, action=0)
+                if res == 17:
+                    self.editor.action_quit()
+                break
+
+        self.editor._refresh_editor_screen()
+
+    def show_manager_ui(self):
+        """
+        Display interactive Plugin Manager UI (Ctrl+Z).
+        """
+        width = 60
+        height = 16
+        cols, rows = self.editor.terminal.cols, self.editor.terminal.rows
+        top = max(1, ((rows - height) // 2) + 1)
+        left = max(1, ((cols - width) // 2) + 1)
+        selected = 0
+
+        self.editor.terminal.hide_cursor()
+
+        border_h = "+" + ("-" * (width - 2)) + "+"
+        title = "Plugin Manager"
+
+        while True:
+            self.editor.terminal.locate(top, left)
+            self.editor.terminal.write(border_h)
+            self.editor.terminal.locate(top + 1, left)
+            self.editor.terminal.write(f"|{title.center(width - 2)}|")
+            self.editor.terminal.locate(top + 2, left)
+            self.editor.terminal.write(border_h)
+
+            header = "   Slot  Name      Status      Type"
+            self.editor.terminal.locate(top + 3, left)
+            self.editor.terminal.write(f"|{header.ljust(width - 2)}|")
+
+            for i in range(PLUGIN_MAX_SLOTS):
+                slot = self.slots[i]
+                if slot.active:
+                    status_str = "Active"
+                    type_str = "Builtin" if slot.is_builtin else "Shared Lib"
+                    name_str = slot.name
+                else:
+                    status_str = "(empty)"
+                    type_str = "---"
+                    name_str = "--------"
+
+                marker = ">" if i == selected else " "
+                line_buf = (
+                    f"  {marker}[{i}]   {name_str:<8.8}  "
+                    f"{status_str:<10}  {type_str}"
+                )
+                self.editor.terminal.locate(top + 4 + i, left)
+                self.editor.terminal.write(f"|{line_buf.ljust(width - 2)}|")
+
+            self.editor.terminal.locate(top + 12, left)
+            self.editor.terminal.write(border_h)
+
+            footer = "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit"
+            self.editor.terminal.locate(top + 13, left)
+            self.editor.terminal.write(f"|{footer.center(width - 2)}|")
+
+            for r in range(14, height - 1):
+                self.editor.terminal.locate(top + r, left)
+                self.editor.terminal.write(f"|{' ' * (width - 2)}|")
+
+            self.editor.terminal.locate(top + height - 1, left)
+            self.editor.terminal.write(border_h)
+            self.editor.terminal.flush()
+
+            k = self.editor.terminal.get_key()
+            if not k:
+                continue
+
+            if k in (KEY_ESC, "q", "Q"):
+                break
+
+            if k == KEY_UP:
+                selected = (selected - 1) % PLUGIN_MAX_SLOTS
+            elif k in (KEY_DOWN, KEY_TAB):
+                selected = (selected + 1) % PLUGIN_MAX_SLOTS
+            elif k in ("0", "1", "2", "3", "4", "5", "6", "7"):
+                selected = int(k)
+            elif k in ("u", "U"):
+                self.unload_slot(selected)
+            elif k in ("l", "L"):
+                path = self.editor.modal.prompt_text(
+                    title="Load Shared Object",
+                    prompt="Enter .so path:",
+                    initial_text="",
+                    max_len=64,
+                )
+                if path and path.strip():
+                    so_path = path.strip()
+                    if not self.load_so_into_slot(selected, so_path):
+                        self.editor.modal.show_alert_50x7(
+                            "Load Failed",
+                            "Could not load shared object.",
+                            so_path,
+                        )
+            elif k in ("a", "A"):
+                if self.slots[selected].active:
+                    self.exec_slot(selected, action=1)
+            elif k in (KEY_ENTER, "\r", "\n"):
+                if self.slots[selected].active:
+                    self.editor._refresh_editor_screen()
+                    res = self.exec_slot(selected, action=0)
+                    if res == 17:
+                        self.editor.action_quit()
+                    break
+
+        self.editor._refresh_editor_screen()
 
     def list_plugins(self) -> List[Tuple[str, str]]:
-        """Return list of (NAME, DESCRIPTION) for registered plugins."""
-        return [(p.NAME, p.DESCRIPTION) for p in self.plugins.values()]
+        """Return list of (NAME, DESCRIPTION) for active registered plugins."""
+        return [(s.name, s.description) for s in self.slots if s.active]
 
     def execute(self, name: str) -> bool:
         """Execute named plugin."""
         norm_name = name.strip().upper()
-        plugin = self.plugins.get(norm_name)
-        if plugin:
-            return plugin.run(self.api)
+        for i, s in enumerate(self.slots):
+            if s.active and s.name.upper() == norm_name:
+                res = self.exec_slot(i, action=0)
+                return res >= 0
         return False
