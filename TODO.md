@@ -8245,7 +8245,7 @@ have been resolved and archived.
   `tests/test_linux_markdown_plugin.py --cpp`,
   `tests/test_directory_navigation.py --cpp`, and
   `tests/test_shell_terminal_restore.py --cpp`).
-- **Status**: Stable / Fully Verified (0 Open; Bug 2.16.1 Resolved).
+- **Status**: Stable / Fully Verified (0 Open; Bugs 2.16.1–2.16.2 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.16.1: Host API Extended Key Translation, Save Dialog Prefill,
     Palette Enter Drain, and Direct Ctrl+Q Exit [FIXED]**:
@@ -8277,6 +8277,25 @@ have been resolved and archived.
          `modal_confirm_save_changes() != MODAL_RES_CANCEL`.
       5. Validated 100% pass across all 11 stages in
          `tests/test_linux_markdown_plugin.py --cpp`.
+  - [x] **Bug 2.16.2: Dot Sanitization of Non-Printable Bytes Corrupts
+    Escape Codes [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 5.1; `src/core/ui_render.c`.
+    - *Issue*: `ports/cpp/src/se_ui_render.cpp` in `render_line()` filtered all
+      characters with `char out_ch = (ch >= 0x20 && ch <= 0x7E) ? ch : '.'`.
+      When opening formatted text files containing ANSI escape sequences
+      (such as `EXPORT.TXT` exported by Markdown Viewer via `Ctrl+S`), the
+      escape byte `\x1b` was replaced with a literal dot `'.'`. This
+      corrupted terminal formatting and rendered visible text artifacts
+      (e.g. `.[1mBOLD.[0m`) on the screen instead of rendering bold and
+      underlined text.
+    - *Resolution*: Removed artificial dot sanitization in `render_line()` in
+      `ports/cpp/src/se_ui_render.cpp`, passing `ch` directly to
+      `hal_console_putc(ch)` consistent with `src/core/ui_render.c` and other
+      SE profiles. In `ports/cpp/src/se_plugin_mgr.cpp`, updated
+      `run_rot13_line` to mutate `s_host_active_line_buf` in place so
+      `SE_PLUGIN_LINE_MOD` preserves transformations. Validated via
+      `tests/test_linux_markdown_plugin.py --cpp` and
+      `tests/test_linux_native.py --cpp`.
 
 ### 2.17 Profile 17: Linux Native Java Profile (`ports/java/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi

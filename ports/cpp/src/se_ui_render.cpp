@@ -148,8 +148,7 @@ void render_line(size_t doc_row) {
                     hal_console_set_attr(ATTR_NORMAL);
                     in_inv = false;
                 }
-                char out_ch = (ch >= 0x20 && ch <= 0x7E) ? ch : '.';
-                hal_console_putc(out_ch);
+                hal_console_putc(ch);
                 printed++;
             }
             vis_col++;
