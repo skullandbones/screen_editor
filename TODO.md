@@ -8843,7 +8843,7 @@ assembly modifications.
   - Rust FFI `libloading` dynamic loader and `extern "C"` host API.
 - [ ] **Profile 7: Linux Native Python (`se-py`)**
   - Python `ctypes` dynamic loader and `CFUNCTYPE` host callbacks.
-- [ ] **Profile 9: Linux Native Pascal (`se-pas`)**
+- [x] **Profile 9: Linux Native Pascal (`se-pas`)**
   - Free Pascal `dynlibs` dynamic loader and `cdecl` procedural vectors.
 - [ ] **Profile 10: Linux Native Ada (`se-ada`)**
   - GNAT Ada `Interfaces.C` dynamic loader and `Convention => C` dispatch.
