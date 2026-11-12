@@ -34,6 +34,8 @@ int modal_prompt_input_50x7(std::string_view title, std::string_view desc,
                             std::string_view box_prompt,
                             std::string_view keys, std::string& in_out_str,
                             size_t max_len);
+int modal_prompt_text(std::string_view title, std::string_view prompt,
+                      char* buffer, size_t max_len);
 bool modal_goto_line();
 bool modal_prompt_goto_line(int& out_line);
 

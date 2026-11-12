@@ -76,7 +76,8 @@ FORTRAN_SRCS = $(wildcard ports/fortran/src/*.f90)
 CPP_SRCS = $(wildcard ports/cpp/src/*.cpp)
 CPP_HEADERS = $(wildcard ports/cpp/include/*.hpp)
 CXX ?= g++
-CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -pedantic -Iports/cpp/include
+CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -pedantic \
+	-Iports/cpp/include -Isrc/include
 GFORTRAN_BIN := $(firstword $(wildcard \
 	$(TOOLS_ROOT)/gfortran/bin/gfortran \
 	$(TOOLS_DIR)/gfortran/bin/gfortran \
@@ -405,7 +406,7 @@ $(TARGET_FORTRAN): $(FORTRAN_SRCS)
 
 $(TARGET_CPP): $(CPP_SRCS) $(CPP_HEADERS)
 	@echo "==> Compiling $(TARGET_CPP) with $(CXX)..."
-	$(CXX) $(CXXFLAGS) -o $(TARGET_CPP) $(CPP_SRCS)
+	$(CXX) $(CXXFLAGS) -o $(TARGET_CPP) $(CPP_SRCS) -ldl
 
 $(TARGET_JAVA): $(JAVA_SRCS)
 	@echo "==> Compiling $(TARGET_JAVA) with $(JAVAC)..."
