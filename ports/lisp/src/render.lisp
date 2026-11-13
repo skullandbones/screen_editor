@@ -163,7 +163,10 @@
                (let ((chars (max 0 (- ec sc))))
                  (setf field4 (format nil "Sel: ~D ~A" chars
                                       (if (= chars 1) "char" "chars"))))
-               (let ((lines (1+ (- er sr))))
+               (let* ((diff (- er sr))
+                      (lines (cond ((> ec 0) (1+ diff))
+                                   ((zerop diff) 1)
+                                   (t diff))))
                  (setf field4 (format nil "Sel: ~D ~A" lines
                                       (if (= lines 1) "line" "lines")))))))
         ((= *block-mode* +block-mode-solidified+)
@@ -175,7 +178,10 @@
                                   (if (>= chars 100)
                                       (format nil "Block: ~Dc" chars)
                                       (format nil "Block: ~D chars" chars)))))
-               (let ((lines (1+ (- er sr))))
+               (let* ((diff (- er sr))
+                      (lines (cond ((> ec 0) (1+ diff))
+                                   ((zerop diff) 1)
+                                   (t diff))))
                  (setf field4 (if (= lines 1)
                                   "Block: 1 line"
                                   (if (>= lines 100)

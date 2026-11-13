@@ -30,7 +30,9 @@
           (return-from find-subslice (values i t)))))
     (values nil nil)))
 
-(defun find-next-from (start-row start-col query)
+(defun find-next-from (start-row start-col query
+                       &optional (stop-row start-row)
+                                 (stop-col start-col))
   (when (zerop (length query))
     (return-from find-next-from (values nil nil nil)))
   (pack-line *cur-row*)
@@ -44,9 +46,9 @@
           (when found
             (return-from find-next-from (values r col t))))))
     ;; Wrap around from row 0 to start-row
-    (loop for r from 0 to (min start-row (1- tot)) do
+    (loop for r from 0 to (min stop-row (1- tot)) do
       (let* ((line (get-line-string r))
-             (limit (if (= r start-row) start-col (length line))))
+             (limit (if (= r stop-row) stop-col (length line))))
         (multiple-value-bind (col found)
             (find-subslice line query 0 *search-case-sensitive*)
           (when (and found (< col limit))
@@ -223,11 +225,17 @@
   (when (zerop (length *search-query*))
     (return-from do-ctrl-n-next (do-ctrl-f-find)))
   (pack-line *cur-row*)
-  (let ((search-c (if (/= *block-mode* +block-mode-off+)
-                      *cur-col*
-                      (1+ *cur-col*))))
+  (let ((search-c (1+ *cur-col*))
+        (stop-r *cur-row*)
+        (stop-c *cur-col*))
+    (when (= *block-mode* +block-mode-solidified+)
+      (multiple-value-bind (bsr bsc ber bec) (get-norm-bounds)
+        (declare (ignore ber bec))
+        (when (= *cur-row* bsr)
+          (setf stop-r bsr stop-c bsc search-c (1+ bsc)))))
     (multiple-value-bind (row col found)
-        (find-next-from *cur-row* search-c *search-query*)
+        (find-next-from *cur-row* search-c *search-query*
+                        stop-r stop-c)
       (if found
           (progn
             (setf *search-had-previous-match* t)
@@ -287,10 +295,11 @@
                      (left (if (> active-cols width)
                                (1+ (floor (- active-cols width) 2))
                                1)))
-                (loop
+                (loop with orig-r = cur-r
+                      with orig-c = cur-c do
                   (pack-line *cur-row*)
                   (multiple-value-bind (mr mc found)
-                      (find-next-from cur-r cur-c query)
+                      (find-next-from cur-r cur-c query orig-r orig-c)
                     (unless found
                       (return))
                     (jump-and-highlight-match mr mc qlen)

@@ -40,6 +40,10 @@
 (defconstant +key-pgdn+   135)
 (defconstant +key-ins+    136)
 (defconstant +key-del+    137)
+(defconstant +key-shift-up+    138)
+(defconstant +key-shift-down+  139)
+(defconstant +key-shift-left+  140)
+(defconstant +key-shift-right+ 141)
 
 ;;; Visual text attributes
 (defconstant +attr-normal+  0)
