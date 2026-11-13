@@ -396,6 +396,10 @@ package body Se_Hal is
             when 'B' => return Se_Config.KEY_DOWN;
             when 'C' => return Se_Config.KEY_RIGHT;
             when 'D' => return Se_Config.KEY_LEFT;
+            when 'a' => return Se_Config.KEY_SHIFT_UP;
+            when 'b' => return Se_Config.KEY_SHIFT_DOWN;
+            when 'c' => return Se_Config.KEY_SHIFT_RIGHT;
+            when 'd' => return Se_Config.KEY_SHIFT_LEFT;
             when 'H' => return Se_Config.KEY_HOME;
             when 'F' => return Se_Config.KEY_END;
             when 'L' | '@' => return Se_Config.KEY_INS;
@@ -428,10 +432,34 @@ package body Se_Hal is
                         when 6     => return Se_Config.KEY_PGDN;
                         when others => return 0;
                      end case;
-                  when 'A' => return Se_Config.KEY_UP;
-                  when 'B' => return Se_Config.KEY_DOWN;
-                  when 'C' => return Se_Config.KEY_RIGHT;
-                  when 'D' => return Se_Config.KEY_LEFT;
+                  when 'A' | 'a' =>
+                     if Modifier = 2 or else Prefix = 2
+                       or else B2 = Character'Pos ('a')
+                     then
+                        return Se_Config.KEY_SHIFT_UP;
+                     end if;
+                     return Se_Config.KEY_UP;
+                  when 'B' | 'b' =>
+                     if Modifier = 2 or else Prefix = 2
+                       or else B2 = Character'Pos ('b')
+                     then
+                        return Se_Config.KEY_SHIFT_DOWN;
+                     end if;
+                     return Se_Config.KEY_DOWN;
+                  when 'C' | 'c' =>
+                     if Modifier = 2 or else Prefix = 2
+                       or else B2 = Character'Pos ('c')
+                     then
+                        return Se_Config.KEY_SHIFT_RIGHT;
+                     end if;
+                     return Se_Config.KEY_RIGHT;
+                  when 'D' | 'd' =>
+                     if Modifier = 2 or else Prefix = 2
+                       or else B2 = Character'Pos ('d')
+                     then
+                        return Se_Config.KEY_SHIFT_LEFT;
+                     end if;
+                     return Se_Config.KEY_LEFT;
                   when 'L' | '@' => return Se_Config.KEY_INS;
                   when 'H' =>
                      if Modifier = 5 then

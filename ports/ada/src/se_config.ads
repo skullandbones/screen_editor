@@ -54,6 +54,10 @@ package Se_Config is
    KEY_PGDN      : constant := 16#87#;
    KEY_DEL       : constant := 16#88#;
    KEY_INS       : constant := 16#89#;
+   KEY_SHIFT_UP    : constant := 16#8A#;
+   KEY_SHIFT_DOWN  : constant := 16#8B#;
+   KEY_SHIFT_LEFT  : constant := 16#8C#;
+   KEY_SHIFT_RIGHT : constant := 16#8D#;
 
    FMT_CPM       : constant := 0;
    FMT_LINUX     : constant := 1;
