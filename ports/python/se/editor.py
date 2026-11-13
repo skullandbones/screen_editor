@@ -48,7 +48,6 @@ from se.terminal import (
     KEY_CTRL_V,
     KEY_CTRL_W,
     KEY_CTRL_X,
-    KEY_CTRL_Y,
 )
 from se.ui import UIRenderer
 
@@ -262,8 +261,6 @@ class Editor:
             self.action_close_file(to_splash=True)
         elif key == KEY_CTRL_P:
             self.action_plugin_palette()
-        elif key == KEY_CTRL_Y:
-            self.action_beautify()
         elif key == KEY_CTRL_Q:
             self.action_quit()
         elif key == KEY_ESC:
@@ -778,7 +775,6 @@ class Editor:
             "Ctrl+Q          Quit to OS",
             "    Ctrl+K           Help / Solidify block   "
             "Ctrl+P          Plugins pop-up",
-            "    Ctrl+Y           Beautify text",
             "  NAVIGATION & SEARCH:",
             "    Arrow Keys       Move Up/Down/Left/Right "
             "Ctrl+A / Home   Start of line",

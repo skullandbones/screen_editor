@@ -303,14 +303,6 @@ class PluginManager:
         s1.capabilities = SE_CAP_DOC_MUTATE
         s1.builtin_exec = self._exec_builtin_rot13
 
-        s2 = self.slots[2]
-        s2.active = True
-        s2.is_builtin = True
-        s2.name = "BEAUTIFY"
-        s2.description = "Mutates Active Document"
-        s2.capabilities = SE_CAP_DOC_MUTATE
-        s2.builtin_exec = self._exec_builtin_beautify
-
     def _exec_builtin_wordcnt(self) -> int:
         total = self.editor.buffer.total_lines
         chars = 0
@@ -664,6 +656,24 @@ class PluginManager:
             if os.path.isfile(cfg_path):
                 self._parse_plugin_cfg(cfg_path)
                 break
+
+        if not self.slots[2].active:
+            probes = [
+                "plugins/beautify.so",
+                "./beautify.so",
+                os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)),
+                    "..",
+                    "..",
+                    "..",
+                    "plugins",
+                    "beautify.so",
+                ),
+            ]
+            for p in probes:
+                if os.path.isfile(p):
+                    self.load_so_into_slot(2, p)
+                    break
 
         if not self.slots[3].active:
             probes = [
