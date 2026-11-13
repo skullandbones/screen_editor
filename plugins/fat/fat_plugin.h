@@ -37,6 +37,9 @@
 #define VFS_CMD_GET_DEF_UNIT 8   /* Query default configured unit */
 #define VFS_CMD_SET_DEF_UNIT 9   /* Update default configured unit */
 #define VFS_CMD_WRITE_CHUNK  10  /* Write next chunk (up to N bytes) */
+#define VFS_CMD_DELETE_ENTRY 11  /* Unlink file or empty directory */
+#define VFS_CMD_RENAME_ENTRY 12  /* Rename file or directory */
+#define VFS_CMD_CREATE_DIR   13  /* Create directory */
 
 /* Headless VFS Status Codes */
 #define VFS_STAT_OK          0   /* Success */
