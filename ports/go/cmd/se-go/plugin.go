@@ -656,13 +656,6 @@ func pluginInitRegistry() {
 		descText:  "Mutates Active Document",
 		caps:      C.SE_CAP_DOC_MUTATE,
 	}
-	gPluginSlots[2] = pluginSlot{
-		active:    true,
-		isBuiltin: true,
-		name:      "BEAUTIFY",
-		descText:  "Mutates Active Document",
-		caps:      C.SE_CAP_DOC_MUTATE,
-	}
 }
 
 func pluginLoadSoIntoSlot(slot int, soPath string) int {
@@ -796,6 +789,14 @@ func pluginAutoloadMgr() {
 		}
 		f.Close()
 		break
+	}
+
+	if !gPluginSlots[2].active {
+		if _, err := os.Stat("plugins/beautify.so"); err == nil {
+			pluginLoadSoIntoSlot(2, "plugins/beautify.so")
+		} else if _, err := os.Stat("./beautify.so"); err == nil {
+			pluginLoadSoIntoSlot(2, "./beautify.so")
+		}
 	}
 
 	if !gPluginSlots[3].active {
