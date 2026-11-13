@@ -714,15 +714,6 @@ static const se_plugin_desc_t s_builtin_rot13 = {
     NULL, NULL, NULL, NULL
 };
 
-static const se_plugin_desc_t s_builtin_beautify = {
-    SE_PLUGIN_MAGIC,
-    SE_PLUGIN_ABI_VERSION,
-    SE_CAP_DOC_MUTATE,
-    "BEAUTIFY",
-    "Mutates Active Document",
-    NULL, NULL, NULL, NULL
-};
-
 /* Bridge Exported API */
 void se_bridge_init(void)
 {
@@ -745,14 +736,6 @@ void se_bridge_init(void)
     strncpy(s_slots[1].desc_str, "Mutates Active Document",
             sizeof(s_slots[1].desc_str) - 1);
     s_slots[1].capabilities = SE_CAP_DOC_MUTATE;
-
-    s_slots[2].active = 1;
-    s_slots[2].is_builtin = 1;
-    s_slots[2].desc = &s_builtin_beautify;
-    strncpy(s_slots[2].name, "BEAUTIFY", sizeof(s_slots[2].name) - 1);
-    strncpy(s_slots[2].desc_str, "Mutates Active Document",
-            sizeof(s_slots[2].desc_str) - 1);
-    s_slots[2].capabilities = SE_CAP_DOC_MUTATE;
 }
 
 int se_bridge_load_so(int slot, const char *path)
@@ -880,6 +863,14 @@ int se_bridge_autoload(void)
             }
         }
         fclose(fp);
+    }
+
+    if (!s_slots[2].active) {
+        if (access("plugins/beautify.so", R_OK) == 0) {
+            se_bridge_load_so(2, "plugins/beautify.so");
+        } else if (access("./beautify.so", R_OK) == 0) {
+            se_bridge_load_so(2, "./beautify.so");
+        }
     }
 
     if (!s_slots[3].active) {
