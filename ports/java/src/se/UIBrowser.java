@@ -826,6 +826,12 @@ public final class UIBrowser {
                         } catch (Exception e) {}
                     }
 
+                    // Strip optional CP/M drive prefix (e.g. "C:30.TXT")
+                    if (val.length() > 2 && val.charAt(1) == ':' &&
+                        Character.isLetter(val.charAt(0))) {
+                        val = val.substring(2);
+                    }
+
                     if ("../".equals(val) || "..".equals(val)) {
                         File parent = new File(currentDir).getParentFile();
                         if (parent != null) {

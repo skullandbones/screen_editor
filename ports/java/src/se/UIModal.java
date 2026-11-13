@@ -130,7 +130,7 @@ public final class UIModal {
 
         int res = confirm("Unsaved Modifications",
                           "Any unsaved edits will be lost if discarded.",
-                          "Save changes before exiting? (Y/N/Cancel)");
+                          "Save changes?");
         if (res == Constants.MODAL_RES_YES) {
             b.packLine(b.curRow);
             if (b.currentFilename.isEmpty()) {
@@ -241,19 +241,56 @@ public final class UIModal {
     }
 
     public static int promptGotoLine() {
-        Buffer b = Buffer.get();
-        int total = Math.max(1, b.lines.size());
-        StringBuilder val = new StringBuilder();
-        String desc = " Enter target line number (1-" + total + ")";
-        int res = promptInput50x7("Goto Line", desc, "| Line:      [",
-                                  "[Enter]=Jump   [ESC]=Cancel", val, 10);
-        if (res == Constants.MODAL_RES_YES) {
-            try {
-                int line = Integer.parseInt(val.toString().trim());
-                if (line > 0) return line;
-            } catch (Exception e) {}
+        int[] dims = HAL.getSize();
+        int activeRows = dims[0], activeCols = dims[1];
+        int top = (activeRows > 7) ? ((activeRows - 7) / 2) + 1 : 1;
+        int left = (activeCols > Constants.MODAL_BOX_WIDTH) ?
+                   ((activeCols - Constants.MODAL_BOX_WIDTH) / 2) + 1 : 1;
+        int width = Constants.MODAL_BOX_WIDTH;
+
+        HAL.consoleSetCursorVis(false);
+        drawFrame(top, left, width, 7, "Goto Line");
+        drawRowCentered(top + 3, left, width, "Enter line number to jump to");
+        drawRowCentered(top + 4, left, width, "Goto line: [     ]");
+        drawRowCentered(top + 5, left, width,
+                        "[Enter]=Goto Line     [ESC]=Cancel");
+        HAL.consoleLocate(top + 4, left + 28);
+        HAL.consoleSetCursorVis(true);
+        HAL.consoleFlush();
+
+        StringBuilder buf = new StringBuilder();
+        while (true) {
+            int k = HAL.keyboardWaitKey();
+            if (k == Constants.KEY_ENTER) {
+                HAL.consoleSetCursorVis(false);
+                if (buf.length() == 0) return 0;
+                try {
+                    int val = Integer.parseInt(buf.toString());
+                    if (val > 0) return val;
+                } catch (Exception e) {
+                    // fall through to cancel result
+                }
+                return 0;
+            }
+            if (k == Constants.KEY_ESC) {
+                HAL.consoleSetCursorVis(false);
+                return 0;
+            }
+            if (k == Constants.KEY_BS || k == Constants.KEY_BS_ALT ||
+                k == 8 || k == 127) {
+                if (buf.length() > 0) {
+                    buf.setLength(buf.length() - 1);
+                    HAL.consolePuts("\b \b");
+                    HAL.consoleFlush();
+                }
+            } else if (k >= '0' && k <= '9') {
+                if (buf.length() < 5) {
+                    buf.append((char) k);
+                    HAL.consolePutc((char) k);
+                    HAL.consoleFlush();
+                }
+            }
         }
-        return 0;
     }
 
     public static int promptMenu50x7(String title, String l1, String l2,

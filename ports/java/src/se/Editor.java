@@ -144,6 +144,9 @@ public final class Editor {
             b.adjustColToTarget();
             Block.updateSelectionEndpoint();
             UIRender.renderAllLines();
+        } else {
+            UIRender.renderStatusBar();
+            UIRender.locateCursor();
         }
     }
 
@@ -153,28 +156,78 @@ public final class Editor {
             b.curCol--;
             b.targetVisCol = b.calcVisualCol();
             Block.updateSelectionEndpoint();
-            if (updateHorizontalPan(UIRender.activeCols) != 0) {
+            if (updateHorizontalPan(UIRender.activeCols) != 0 ||
+                Block.getMode() == Constants.BLOCK_SELECTING) {
                 UIRender.renderAllLines();
             } else {
                 UIRender.renderStatusBar();
                 UIRender.locateCursor();
             }
+        } else if (b.curRow > 0) {
+            b.packLine(b.curRow);
+            int newRow = b.curRow - 1;
+            boolean scrolled = false;
+            b.curRow = newRow;
+            if (newRow < b.viewTopRow) {
+                b.viewTopRow = newRow;
+                scrolled = true;
+            }
+            b.unpackLine(newRow);
+            b.curCol = b.activeLineBuf.length();
+            b.targetVisCol = b.calcVisualCol();
+            Block.updateSelectionEndpoint();
+            if (updateHorizontalPan(UIRender.activeCols) != 0 || scrolled ||
+                Block.getMode() == Constants.BLOCK_SELECTING) {
+                UIRender.renderAllLines();
+            } else {
+                UIRender.renderStatusBar();
+                UIRender.locateCursor();
+            }
+        } else {
+            UIRender.renderStatusBar();
+            UIRender.locateCursor();
         }
     }
 
     public static void moveRight() {
         Buffer b = Buffer.get();
-        String line = b.getLineText(b.curRow);
-        if (b.curCol < line.length()) {
+        int lineLen = b.activeLineBuf.length();
+        int tot = b.lines.size();
+        if (b.curCol < lineLen) {
             b.curCol++;
             b.targetVisCol = b.calcVisualCol();
             Block.updateSelectionEndpoint();
-            if (updateHorizontalPan(UIRender.activeCols) != 0) {
+            if (updateHorizontalPan(UIRender.activeCols) != 0 ||
+                Block.getMode() == Constants.BLOCK_SELECTING) {
                 UIRender.renderAllLines();
             } else {
                 UIRender.renderStatusBar();
                 UIRender.locateCursor();
             }
+        } else if (b.curRow + 1 < tot) {
+            b.packLine(b.curRow);
+            int newRow = b.curRow + 1;
+            int tRows = Math.max(1, UIRender.activeTextRows);
+            boolean scrolled = false;
+            b.curRow = newRow;
+            b.curCol = 0;
+            b.targetVisCol = 0;
+            if (newRow >= b.viewTopRow + tRows) {
+                b.viewTopRow = newRow + 1 - tRows;
+                scrolled = true;
+            }
+            b.unpackLine(newRow);
+            Block.updateSelectionEndpoint();
+            if (updateHorizontalPan(UIRender.activeCols) != 0 || scrolled ||
+                Block.getMode() == Constants.BLOCK_SELECTING) {
+                UIRender.renderAllLines();
+            } else {
+                UIRender.renderStatusBar();
+                UIRender.locateCursor();
+            }
+        } else {
+            UIRender.renderStatusBar();
+            UIRender.locateCursor();
         }
     }
 
@@ -397,27 +450,61 @@ public final class Editor {
         }
     }
 
-    public static void doCtrlFFind() {
-        String q = Search.promptSearch(false, Search.getLastQuery());
-        if (q != null && !q.isEmpty()) {
-            Search.setLastQuery(q);
-            Buffer b = Buffer.get();
-            int[] f = Search.findNext(q, b.curRow, b.curCol + 1, true);
-            if (f != null) {
-                jumpToLine(f[0] + 1);
-                b.curCol = f[1];
-                b.targetVisCol = b.calcVisualCol();
-                updateHorizontalPan(UIRender.activeCols);
-                UIRender.renderAllLines();
-            } else {
-                UIRender.renderAllLines();
-                UIModal.alert("Pattern Not Found", "Pattern not found.",
-                              "");
-                UIRender.renderAllLines();
-            }
-        } else {
-            UIRender.renderAllLines();
+    private static void jumpAndHighlightMatch(int mRow, int mCol, int qlen) {
+        Buffer b = Buffer.get();
+        int tRows = Math.max(1, UIRender.activeTextRows);
+        b.curRow = mRow;
+        b.curCol = mCol + qlen;
+        if (b.curRow < b.viewTopRow || b.curRow >= b.viewTopRow + tRows) {
+            int half = tRows / 2;
+            b.viewTopRow = (mRow > half) ? (mRow - half) : 0;
         }
+        b.unpackLine(mRow);
+        Block.setBlockBounds(Constants.BLOCK_SOLIDIFIED, mRow, mCol,
+                             mRow, mCol + qlen);
+        b.targetVisCol = b.calcVisualCol();
+        updateHorizontalPan(UIRender.activeCols);
+    }
+
+    public static boolean doCtrlFFind() {
+        String prefill = Block.getSelectedText();
+        if (prefill.length() > 28) prefill = prefill.substring(0, 28);
+        String entered = Search.promptSearch(false, prefill);
+        if (entered == null) {
+            UIRender.renderAllLines();
+            return false;
+        }
+        String query;
+        if (entered.isEmpty()) {
+            query = Search.getLastQuery();
+        } else {
+            Search.setLastQuery(entered);
+            Search.setHadPreviousMatch(false);
+            query = entered;
+        }
+        if (query.isEmpty()) {
+            UIRender.renderAllLines();
+            return false;
+        }
+        Buffer b = Buffer.get();
+        int[] f = Search.findNextBounded(query, b.curRow, b.curCol,
+                                         b.curRow, b.curCol);
+        if (f != null) {
+            Search.setHadPreviousMatch(true);
+            jumpAndHighlightMatch(f[0], f[1], query.length());
+            UIRender.renderAllLines();
+            return true;
+        }
+        if (Search.getHadPreviousMatch()) {
+            UIModal.alert("Search Completed", "Search completed.", "");
+            UIRender.renderAllLines();
+            return false;
+        }
+        Block.cancelBlock();
+        UIRender.renderAllLines();
+        UIModal.alert("Pattern Not Found", "Pattern not found.", "");
+        UIRender.renderAllLines();
+        return false;
     }
 
     public static void doCtrlNNext() {
@@ -427,14 +514,29 @@ public final class Editor {
             return;
         }
         Buffer b = Buffer.get();
-        int[] f = Search.findNext(q, b.curRow, b.curCol + 1, true);
+        int startCol = b.curCol + 1;
+        int stopRow = b.curRow;
+        int stopCol = b.curCol;
+        if (Block.getMode() == Constants.BLOCK_SOLIDIFIED) {
+            int[] n = Block.getNormBounds();
+            if (b.curRow == n[0]) {
+                stopRow = n[0];
+                stopCol = n[1];
+                startCol = n[1] + 1;
+            }
+        }
+        int[] f = Search.findNextBounded(q, b.curRow, startCol,
+                                         stopRow, stopCol);
         if (f != null) {
-            jumpToLine(f[0] + 1);
-            b.curCol = f[1];
-            b.targetVisCol = b.calcVisualCol();
-            updateHorizontalPan(UIRender.activeCols);
+            Search.setHadPreviousMatch(true);
+            jumpAndHighlightMatch(f[0], f[1], q.length());
+            UIRender.renderAllLines();
+        } else if (Search.getHadPreviousMatch()) {
+            UIModal.alert("Search Completed", "Search completed.", "");
             UIRender.renderAllLines();
         } else {
+            Block.cancelBlock();
+            UIRender.renderAllLines();
             UIModal.alert("Pattern Not Found", "Pattern not found.", "");
             UIRender.renderAllLines();
         }
@@ -442,95 +544,172 @@ public final class Editor {
 
     public static void doCtrlPPrev() {
         String q = Search.getLastQuery();
-        if (q.isEmpty()) return;
+        if (q.isEmpty()) {
+            doCtrlFFind();
+            return;
+        }
         Buffer b = Buffer.get();
-        int[] f = Search.findNext(q, b.curRow, b.curCol, false);
+        int startRow = b.curRow;
+        int startCol = b.curCol - 1;
+        int stopRow = b.curRow;
+        int stopCol = b.curCol;
+        if (Block.getMode() == Constants.BLOCK_SOLIDIFIED) {
+            int[] n = Block.getNormBounds();
+            if (b.curRow == n[0]) {
+                stopRow = n[0];
+                stopCol = n[1];
+                startCol = n[1] - 1;
+            }
+        }
+        int tot = b.lines.size();
+        if (startCol < 0) {
+            if (startRow > 0) {
+                startRow--;
+            } else {
+                startRow = (tot > 0) ? tot - 1 : 0;
+            }
+            startCol = 9999;
+        }
+        int[] f = Search.findPrevBounded(q, startRow, startCol,
+                                         stopRow, stopCol);
         if (f != null) {
-            jumpToLine(f[0] + 1);
-            b.curCol = f[1];
-            b.targetVisCol = b.calcVisualCol();
-            updateHorizontalPan(UIRender.activeCols);
+            Search.setHadPreviousMatch(true);
+            jumpAndHighlightMatch(f[0], f[1], q.length());
+            UIRender.renderAllLines();
+        } else if (Search.getHadPreviousMatch()) {
+            UIModal.alert("Search Completed", "Search completed.", "");
             UIRender.renderAllLines();
         } else {
+            Block.cancelBlock();
+            UIRender.renderAllLines();
             UIModal.alert("Pattern Not Found", "Pattern not found.", "");
             UIRender.renderAllLines();
         }
     }
 
+    private static void replaceDoneAlert(int count) {
+        UIModal.alert("Replace Done",
+                      "Replace done: " + count + " replacement(s).", "");
+        UIRender.renderAllLines();
+    }
+
     public static void doCtrlRReplace() {
-        String findStr = Search.promptSearch(false, Search.getLastQuery());
-        if (findStr == null || findStr.isEmpty()) {
+        if (!doCtrlFFind()) return;
+        String rep = Search.promptSearch(true, "");
+        if (rep == null) {
             UIRender.renderAllLines();
             return;
         }
-        Search.setLastQuery(findStr);
+        Search.setLastReplace(rep);
 
-        String repStr = Search.promptSearch(true, Search.getLastReplace());
-        if (repStr == null) {
-            UIRender.renderAllLines();
-            return;
-        }
-        Search.setLastReplace(repStr);
-
-        String fPattern = findStr;
-        String rPattern = repStr;
-        Buffer b = Buffer.get();
-        int replacements = 0;
+        String q = Search.getLastQuery();
+        int qlen = q.length();
+        int rlen = rep.length();
         boolean replaceAll = false;
+        boolean forward = true;
+        int count = 0;
+        Buffer b = Buffer.get();
 
-        int searchRow = b.curRow;
-        int searchCol = b.curCol;
+        int curR = b.curRow;
+        int curC = b.curCol;
+        if (Block.getMode() == Constants.BLOCK_SOLIDIFIED) {
+            int[] n = Block.getNormBounds();
+            curR = n[0];
+            curC = n[1];
+        } else {
+            curC = (curC >= qlen) ? curC - qlen : 0;
+        }
+        int origR = curR;
+        int origC = curC;
 
         while (true) {
-            int[] hit = Search.findNext(fPattern, searchRow, searchCol, true);
-            if (hit == null) break;
-
-            int hr = hit[0];
-            int hc = hit[1];
-
-            // If wrap around back to starting point after replacements
-            if (replacements > 0 && hr == searchRow && hc == searchCol) {
-                break;
-            }
-
-            jumpToLine(hr + 1);
-            b.curCol = hc;
-            b.targetVisCol = b.calcVisualCol();
-            updateHorizontalPan(UIRender.activeCols);
+            int[] m = forward
+                ? Search.findNextBounded(q, curR, curC, origR, origC)
+                : Search.findPrevBounded(q, curR, curC, origR, origC);
+            if (m == null) break;
+            int mr = m[0];
+            int mc = m[1];
+            jumpAndHighlightMatch(mr, mc, qlen);
             UIRender.renderAllLines();
 
+            boolean doRep = true;
+            boolean skipAdvance = false;
             if (!replaceAll) {
-                int cf = UIModal.confirm("Replace Pattern",
-                    "Replace occurrence with '" + rPattern + "'?",
-                    "[Y]es  [N]o  [A]ll  [ESC]=Cancel");
-                if (cf == Constants.MODAL_RES_CANCEL) {
-                    break;
-                } else if (cf == Constants.MODAL_RES_NO) {
-                    searchRow = hr;
-                    searchCol = hc + fPattern.length();
-                    continue;
-                } else if (cf == Constants.MODAL_RES_ALL) {
-                    replaceAll = true;
+                int[] dims = HAL.getSize();
+                int width = 50;
+                int height = 7;
+                int top = (dims[0] > height) ?
+                          ((dims[0] - height) / 2) + 1 : 1;
+                int left = (dims[1] > width) ?
+                           ((dims[1] - width) / 2) + 1 : 1;
+                HAL.consoleSetCursorVis(false);
+                UIModal.drawFrame(top, left, width, height,
+                                  "Replace Confirmation");
+                UIModal.drawRowCentered(top + 3, left, width,
+                                        "Pattern matched");
+                UIModal.drawRowCentered(top + 4, left, width,
+                                        "Replace this occurrence?");
+                UIModal.drawRowCentered(top + 5, left, width,
+                    "[Y]es  [N]o  [A]ll  [R]everse   [ESC]=Cancel");
+                HAL.consoleLocate(top + 4, left + 36);
+                HAL.consoleSetCursorVis(true);
+                HAL.consoleFlush();
+                while (true) {
+                    int k = HAL.keyboardWaitKey();
+                    if (k == 'y' || k == 'Y' || k == Constants.KEY_ENTER) {
+                        doRep = true;
+                        break;
+                    } else if (k == 'n' || k == 'N') {
+                        doRep = false;
+                        break;
+                    } else if (k == 'a' || k == 'A') {
+                        replaceAll = true;
+                        doRep = true;
+                        forward = true;
+                        break;
+                    } else if (k == 'r' || k == 'R' || k == 'p' ||
+                               k == 'P') {
+                        forward = !forward;
+                        curR = mr;
+                        curC = forward ? mc + 1 : (mc > 0 ? mc - 1 : 0);
+                        doRep = false;
+                        skipAdvance = true;
+                        break;
+                    } else if (k == Constants.KEY_ESC || k == 'q' ||
+                               k == 'Q') {
+                        Block.cancelBlock();
+                        UIRender.renderAllLines();
+                        replaceDoneAlert(count);
+                        return;
+                    }
                 }
             }
 
-            // Perform replace
-            String lText = b.getLineText(hr);
-            String newL = lText.substring(0, hc) + rPattern +
-                          lText.substring(hc + fPattern.length());
-            b.lines.set(hr, newL);
-            b.unpackLine(hr);
-            b.fileModified = 1;
-            replacements++;
-
-            searchRow = hr;
-            searchCol = hc + rPattern.length();
+            if (doRep) {
+                String line = b.getLineText(mr);
+                if (line.length() - qlen + rlen <= Constants.MAX_INPUT_CHARS) {
+                    String newLine = line.substring(0, mc) + rep +
+                                     line.substring(mc + qlen);
+                    b.lines.set(mr, newLine);
+                    b.unpackLine(mr);
+                    b.fileModified = 1;
+                    count++;
+                    curR = mr;
+                    curC = forward ? mc + rlen : (mc > 0 ? mc - 1 : 0);
+                } else {
+                    curR = mr;
+                    curC = forward ? mc + 1 : (mc > 0 ? mc - 1 : 0);
+                }
+            } else if (!skipAdvance) {
+                curR = mr;
+                curC = forward ? mc + 1 : (mc > 0 ? mc - 1 : 0);
+            }
+            if (count > 10000) break;
         }
 
+        Block.cancelBlock();
         UIRender.renderAllLines();
-        UIModal.alert("Replace Finished",
-                      replacements + " occurrences replaced.", "");
-        UIRender.renderAllLines();
+        replaceDoneAlert(count);
     }
 
     public static void doBlockMenuPopup() {
@@ -792,12 +971,18 @@ public final class Editor {
                 UIRender.renderAllLines();
                 break;
             case Constants.KEY_CTRL_C:
-                Block.copyBlock();
-                UIRender.renderAllLines();
+                if (Block.getMode() != Constants.BLOCK_OFF &&
+                    !Block.isCursorInBlock()) {
+                    Block.copyBlock();
+                    UIRender.renderAllLines();
+                }
                 break;
             case Constants.KEY_CTRL_X:
-                Block.moveBlock();
-                UIRender.renderAllLines();
+                if (Block.getMode() != Constants.BLOCK_OFF &&
+                    !Block.isCursorInBlock()) {
+                    Block.moveBlock();
+                    UIRender.renderAllLines();
+                }
                 break;
             case Constants.KEY_CTRL_Y:
                 Beautify.beautifyBuffer();
@@ -929,6 +1114,8 @@ public final class Editor {
                 if (Block.getMode() != Constants.BLOCK_OFF) {
                     Block.cancelBlock();
                     UIRender.renderAllLines();
+                } else {
+                    UIRender.showSplashScreen();
                 }
                 break;
 
