@@ -7,6 +7,8 @@ use warnings;
 use SE::HAL;
 use SE::Buffer;
 use SE::Modal;
+use SE::Block;
+use SE::Render;
 
 our $search_query          = "";
 our $search_replace        = "";
@@ -33,7 +35,9 @@ sub find_subslice {
 }
 
 sub find_next_from {
-    my ($start_row, $start_col, $query) = @_;
+    my ($start_row, $start_col, $query, $stop_row, $stop_col) = @_;
+    $stop_row = $start_row unless defined $stop_row;
+    $stop_col = $start_col unless defined $stop_col;
     return (-1, -1, 0) if length($query) == 0;
     my $tot = scalar(@SE::Buffer::lines);
 
@@ -48,10 +52,10 @@ sub find_next_from {
     }
 
     # Wrap around to start of document
-    my $wrap_limit = ($start_row < $tot) ? $start_row : ($tot - 1);
+    my $wrap_limit = ($stop_row < $tot) ? $stop_row : ($tot - 1);
     for (my $r = 0; $r <= $wrap_limit; $r++) {
         my $line = $SE::Buffer::lines[$r] // "";
-        my $limit = ($r == $start_row) ? $start_col : length($line);
+        my $limit = ($r == $stop_row) ? $stop_col : length($line);
         my ($col, $found) = find_subslice(
             $line, $query, 0, $search_case_sensitive
         );
@@ -166,125 +170,223 @@ sub prompt_search_box {
     }
 }
 
-sub do_find {
-    my ($query, $ok) = prompt_search_box(0, "");
-    return unless $ok;
-    if (length($query) > 0) {
-        $search_query = $query;
-    }
-    return if length($search_query) == 0;
+our $had_previous_match = 0;
 
+sub get_selected_text {
+    return "" if $SE::Block::block_mode == SE::Block::BLOCK_MODE_OFF;
+    SE::Block::normalize_bounds();
+    my ($sr, $sc, $er, $ec) = (
+        $SE::Block::norm_start_row, $SE::Block::norm_start_col,
+        $SE::Block::norm_end_row, $SE::Block::norm_end_col
+    );
+    my ($cr, $cc) = ($SE::Buffer::cur_row, $SE::Buffer::cur_col);
+    if ($cr < $sr || $cr > $er ||
+        ($cr == $sr && $cc < $sc) || ($cr == $er && $cc > $ec)) {
+        SE::Block::cancel_block();
+        return "";
+    }
+    my $line = $SE::Buffer::lines[$sr] // "";
+    my $s = ($sc > length($line)) ? length($line) : $sc;
+    my $e = ($sr != $er || $ec > length($line)) ? length($line) : $ec;
+    return "" if $e <= $s;
+    my $len = $e - $s;
+    $len = 63 if $len > 63;
+    return substr($line, $s, $len);
+}
+
+sub jump_and_highlight_match {
+    my ($m_row, $m_col, $qlen) = @_;
+    my $t_rows = $SE::HAL::active_rows - 1;
+    $SE::Buffer::cur_row = $m_row;
+    $SE::Buffer::cur_col = $m_col + $qlen;
+    if ($SE::Buffer::cur_row < $SE::Buffer::view_top_row ||
+        $SE::Buffer::cur_row >= $SE::Buffer::view_top_row + $t_rows) {
+        my $half = int($t_rows / 2);
+        my $top = $m_row - $half;
+        $top = 0 if $top < 0;
+        $SE::Buffer::view_top_row = $top;
+    }
+    $SE::Buffer::target_col = $SE::Buffer::cur_col;
+    my $t_cols = $SE::HAL::active_cols;
+    my $cc = $SE::Buffer::cur_col;
+    if ($cc < $SE::Buffer::view_left_col ||
+        $cc >= $SE::Buffer::view_left_col + $t_cols) {
+        $SE::Buffer::view_left_col = int($cc / 40) * 40;
+    }
+    $SE::Block::block_mode = SE::Block::BLOCK_MODE_SOLIDIFIED;
+    $SE::Block::block_start_row = $m_row;
+    $SE::Block::block_start_col = $m_col;
+    $SE::Block::block_end_row   = $m_row;
+    $SE::Block::block_end_col   = $m_col + $qlen;
+    SE::Block::normalize_bounds();
+}
+
+sub do_find {
+    my $prefill = get_selected_text();
+    $prefill = substr($prefill, 0, 28) if length($prefill) > 28;
+    my ($entered, $ok) = prompt_search_box(0, $prefill);
+    return 0 unless $ok;
+    if (length($entered) > 0) {
+        $search_query = $entered;
+        $had_previous_match = 0;
+    }
+    if (length($search_query) == 0) {
+        return 0;
+    }
     my ($row, $col, $found) = find_next_from(
         $SE::Buffer::cur_row, $SE::Buffer::cur_col, $search_query
     );
     if ($found) {
-        $SE::Buffer::cur_row = $row;
-        $SE::Buffer::cur_col = $col;
-        $SE::Buffer::target_col = $col;
-        my $t_rows = $SE::HAL::active_rows - 1;
-        if ($SE::Buffer::cur_row < $SE::Buffer::view_top_row ||
-            $SE::Buffer::cur_row >=
-            $SE::Buffer::view_top_row + $t_rows) {
-            my $half = int($t_rows / 2);
-            my $top = $SE::Buffer::cur_row - $half;
-            $top = 0 if $top < 0;
-            $SE::Buffer::view_top_row = $top;
+        $had_previous_match = 1;
+        jump_and_highlight_match($row, $col, length($search_query));
+        return 1;
+    }
+    if ($had_previous_match) {
+        SE::Modal::alert("Search Completed", "Search completed.", "");
+        return 0;
+    }
+    SE::Block::cancel_block();
+    SE::Render::render_all_lines();
+    SE::Modal::alert("Pattern Not Found", "Pattern not found.", "");
+    return 0;
+}
+
+sub do_find_next {
+    if (length($search_query) == 0) {
+        do_find();
+        return;
+    }
+    my ($cr, $cc) = ($SE::Buffer::cur_row, $SE::Buffer::cur_col);
+    my ($start_col, $stop_row, $stop_col) = ($cc + 1, $cr, $cc);
+    if ($SE::Block::block_mode == SE::Block::BLOCK_MODE_SOLIDIFIED) {
+        SE::Block::normalize_bounds();
+        if ($cr == $SE::Block::norm_start_row) {
+            $stop_row = $cr;
+            $stop_col = $SE::Block::norm_start_col;
+            $start_col = $stop_col + 1;
         }
-        my $t_cols = $SE::HAL::active_cols;
-        if ($col < $SE::Buffer::view_left_col ||
-            $col >= $SE::Buffer::view_left_col + $t_cols) {
-            $SE::Buffer::view_left_col = int($col / 40) * 40;
-        }
+    }
+    my ($row, $col, $found) = find_next_from(
+        $cr, $start_col, $search_query, $stop_row, $stop_col
+    );
+    if ($found) {
+        $had_previous_match = 1;
+        jump_and_highlight_match($row, $col, length($search_query));
+        SE::Render::render_all_lines();
+    } elsif ($had_previous_match) {
+        SE::Modal::alert("Search Completed", "Search completed.", "");
     } else {
+        SE::Block::cancel_block();
+        SE::Render::render_all_lines();
         SE::Modal::alert("Pattern Not Found", "Pattern not found.", "");
     }
 }
 
-sub do_find_next {
-    return if length($search_query) == 0;
-    my $start_col = $SE::Buffer::cur_col + 1;
-    my $start_row = $SE::Buffer::cur_row;
-    my $line_len = length($SE::Buffer::lines[$start_row] // "");
-    if ($start_col >= $line_len) {
-        $start_row++;
-        $start_col = 0;
-        $start_row = 0 if $start_row >= scalar(@SE::Buffer::lines);
-    }
-
-    my ($row, $col, $found) = find_next_from(
-        $start_row, $start_col, $search_query
-    );
-    if ($found) {
-        $SE::Buffer::cur_row = $row;
-        $SE::Buffer::cur_col = $col;
-        $SE::Buffer::target_col = $col;
-        my $t_rows = $SE::HAL::active_rows - 1;
-        if ($SE::Buffer::cur_row < $SE::Buffer::view_top_row ||
-            $SE::Buffer::cur_row >=
-            $SE::Buffer::view_top_row + $t_rows) {
-            my $half = int($t_rows / 2);
-            my $top = $SE::Buffer::cur_row - $half;
-            $top = 0 if $top < 0;
-            $SE::Buffer::view_top_row = $top;
-        }
-        my $t_cols = $SE::HAL::active_cols;
-        if ($col < $SE::Buffer::view_left_col ||
-            $col >= $SE::Buffer::view_left_col + $t_cols) {
-            $SE::Buffer::view_left_col = int($col / 40) * 40;
-        }
-    } else {
-        SE::Modal::alert(
-            "Pattern Not Found", "No further occurrences found.", ""
-        );
-    }
-}
-
 sub do_replace {
-    my ($query, $ok1) = prompt_search_box(0, "");
-    return unless $ok1;
-    if (length($query) > 0) {
-        $search_query = $query;
-    }
-    return if length($search_query) == 0;
-
+    return unless do_find();
     my ($rep, $ok2) = prompt_search_box(1, "");
     return unless $ok2;
     $search_replace = $rep;
+    my $q    = $search_query;
+    my $qlen = length($q);
+    my $rlen = length($rep);
+    my $replace_all = 0;
+    my $count = 0;
 
-    my ($row, $col, $found) = find_next_from(
-        $SE::Buffer::cur_row, $SE::Buffer::cur_col, $search_query
-    );
-    if (!$found) {
-        SE::Modal::alert(
-            "Pattern Not Found", "Pattern not found.", ""
+    my $cur_r = $SE::Buffer::cur_row;
+    my $cur_c = $SE::Buffer::cur_col;
+    if ($SE::Block::block_mode == SE::Block::BLOCK_MODE_SOLIDIFIED) {
+        SE::Block::normalize_bounds();
+        $cur_r = $SE::Block::norm_start_row;
+        $cur_c = $SE::Block::norm_start_col;
+    } else {
+        $cur_c = ($cur_c >= $qlen) ? $cur_c - $qlen : 0;
+    }
+    my ($orig_r, $orig_c) = ($cur_r, $cur_c);
+
+    while (1) {
+        my ($mr, $mc, $found) = find_next_from(
+            $cur_r, $cur_c, $q, $orig_r, $orig_c
         );
-        return;
-    }
+        last unless $found;
+        jump_and_highlight_match($mr, $mc, $qlen);
+        SE::Render::render_all_lines();
 
-    $SE::Buffer::cur_row = $row;
-    $SE::Buffer::cur_col = $col;
-    $SE::Buffer::target_col = $col;
-    my $t_rows = $SE::HAL::active_rows - 1;
-    if ($SE::Buffer::cur_row < $SE::Buffer::view_top_row ||
-        $SE::Buffer::cur_row >=
-        $SE::Buffer::view_top_row + $t_rows) {
-        my $half = int($t_rows / 2);
-        my $top = $SE::Buffer::cur_row - $half;
-        $top = 0 if $top < 0;
-        $SE::Buffer::view_top_row = $top;
-    }
-    my $t_cols = $SE::HAL::active_cols;
-    if ($col < $SE::Buffer::view_left_col ||
-        $col >= $SE::Buffer::view_left_col + $t_cols) {
-        $SE::Buffer::view_left_col = int($col / 40) * 40;
-    }
+        my $do_rep = 1;
+        if (!$replace_all) {
+            my $width = 50;
+            my $height = 7;
+            my $top = ($SE::HAL::active_rows > $height) ?
+                int(($SE::HAL::active_rows - $height) / 2) + 1 : 1;
+            my $left = ($SE::HAL::active_cols > $width) ?
+                int(($SE::HAL::active_cols - $width) / 2) + 1 : 1;
+            SE::HAL::set_cursor_vis(0);
+            SE::Modal::draw_frame(
+                $top, $left, $width, $height, "Replace Confirmation"
+            );
+            SE::Modal::draw_row_centered(
+                $top + 3, $left, $width, "Pattern matched"
+            );
+            SE::Modal::draw_row_centered(
+                $top + 4, $left, $width, "Replace this occurrence?"
+            );
+            SE::Modal::draw_row_centered(
+                $top + 5, $left, $width,
+                "[Y]es  [N]o  [A]ll  [R]everse   [ESC]=Cancel"
+            );
+            SE::HAL::locate($top + 4, $left + 36);
+            SE::HAL::set_cursor_vis(1);
+            SE::HAL::flush();
+            while (1) {
+                my $k = SE::HAL::wait_key();
+                if ($k == ord('y') || $k == ord('Y') ||
+                    $k == SE::HAL::KEY_ENTER) {
+                    $do_rep = 1;
+                    last;
+                } elsif ($k == ord('n') || $k == ord('N')) {
+                    $do_rep = 0;
+                    last;
+                } elsif ($k == ord('a') || $k == ord('A')) {
+                    $replace_all = 1;
+                    $do_rep = 1;
+                    last;
+                } elsif ($k == SE::HAL::KEY_ESC || $k == ord('q') ||
+                         $k == ord('Q')) {
+                    SE::Block::cancel_block();
+                    SE::Render::render_all_lines();
+                    SE::Modal::alert(
+                        "Replace Done",
+                        "Replace done: $count replacement(s).", ""
+                    );
+                    return;
+                }
+            }
+        }
 
-    my $line = $SE::Buffer::lines[$row] // "";
-    my $new_line = substr($line, 0, $col) . $rep .
-                   substr($line, $col + length($search_query));
-    $SE::Buffer::lines[$row] = $new_line;
-    $SE::Buffer::cur_col = $col + length($rep);
-    $SE::Buffer::file_modified = 1;
+        if ($do_rep) {
+            my $line = $SE::Buffer::lines[$mr] // "";
+            if (length($line) - $qlen + $rlen <= 120) {
+                substr($line, $mc, $qlen, $rep);
+                $SE::Buffer::lines[$mr] = $line;
+                $SE::Buffer::file_modified = 1;
+                $count++;
+                $cur_r = $mr;
+                $cur_c = $mc + $rlen;
+            } else {
+                $cur_r = $mr;
+                $cur_c = $mc + 1;
+            }
+        } else {
+            $cur_r = $mr;
+            $cur_c = $mc + 1;
+        }
+        last if $count > 10000;
+    }
+    SE::Block::cancel_block();
+    SE::Render::render_all_lines();
+    SE::Modal::alert(
+        "Replace Done", "Replace done: $count replacement(s).", ""
+    );
 }
 
 1;

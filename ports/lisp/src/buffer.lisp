@@ -84,6 +84,69 @@
         *is-loading* 0)
   (unpack-line 0))
 
+(defun buffer-store-line (row str)
+  (when (and (>= row 0) (< row (length *lines*)))
+    (pack-line *cur-row*)
+    (let ((s (if (> (length str) +max-line-chars+)
+                 (subseq str 0 +max-line-chars+)
+                 str)))
+      (setf (aref *lines* row) s
+            *file-modified* 1)
+      (when (= row *cur-row*)
+        (setf *active-line-row* -1)
+        (unpack-line row))
+      0)))
+
+(defun buffer-insert-line (row str)
+  (when (and (>= row 0) (<= row (length *lines*)))
+    (pack-line *cur-row*)
+    (let ((s (if (> (length str) +max-line-chars+)
+                 (subseq str 0 +max-line-chars+)
+                 str))
+          (new-vec (make-array (1+ (length *lines*))
+                               :element-type 'string
+                               :initial-element ""
+                               :adjustable t
+                               :fill-pointer 0)))
+      (loop for r from 0 below row do
+        (vector-push-extend (aref *lines* r) new-vec))
+      (vector-push-extend s new-vec)
+      (loop for r from row below (length *lines*) do
+        (vector-push-extend (aref *lines* r) new-vec))
+      (setf *lines* new-vec
+            *file-modified* 1)
+      (when (>= *cur-row* row)
+        (incf *cur-row*))
+      (setf *active-line-row* -1)
+      (unpack-line *cur-row*)
+      0)))
+
+(defun buffer-delete-line (row)
+  (when (and (>= row 0) (< row (length *lines*)))
+    (pack-line *cur-row*)
+    (if (<= (length *lines*) 1)
+        (progn
+          (setf (aref *lines* 0) ""
+                *cur-row* 0
+                *cur-col* 0
+                *active-line-row* -1)
+          (unpack-line 0))
+        (let ((new-vec (make-array (1- (length *lines*))
+                                   :element-type 'string
+                                   :initial-element ""
+                                   :adjustable t
+                                   :fill-pointer 0)))
+          (loop for r from 0 below (length *lines*) do
+            (unless (= r row)
+              (vector-push-extend (aref *lines* r) new-vec)))
+          (setf *lines* new-vec)
+          (when (>= *cur-row* (length *lines*))
+            (setf *cur-row* (1- (length *lines*))))
+          (setf *active-line-row* -1)
+          (unpack-line *cur-row*)))
+    (setf *file-modified* 1)
+    0))
+
 (defun calc-visual-col ()
   (let ((line-str (get-line-string *cur-row*))
         (vis 0)

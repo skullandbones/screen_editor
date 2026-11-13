@@ -70,12 +70,23 @@ def test_sec_help_screen():
         return False
     print("[+] Step 3: Non-canonical 'Cut Block' eliminated.", flush=True)
 
-    # Step 4: Verify canonical Help strings present in SEC.COM binary
-    print("[*] Step 4: Verifying canonical Help key strings in SEC.COM...",
+    # Step 4: Verify Ctrl+Z / Plugin Manager is absent from Help screen
+    print("[*] Step 4: Verifying 'Ctrl+Z' is absent from Help screen...",
+          flush=True)
+    if "Ctrl+Z" in help_body or "Plugin Manager" in help_body:
+        print("[-] Step 4: 'Ctrl+Z Plugin Manager' found in s_help_lines.",
+              flush=True)
+        return False
+    if b"Ctrl+Z" in binary_data:
+        print("[-] Step 4: 'Ctrl+Z' found in SEC.COM binary.", flush=True)
+        return False
+    print("[+] Step 4: 'Ctrl+Z Plugin Manager' eliminated from Help screen.",
+          flush=True)
+
+    # Step 5: Verify canonical Help strings present in SEC.COM binary
+    print("[*] Step 5: Verifying canonical Help key strings in SEC.COM...",
           flush=True)
     expected_help_strings = [
-        b"Ctrl+Z",
-        b"Plugin Manager",
         b"Ctrl+Y",
         b"Beautify text",
         b"Ctrl+U / PgUp",
@@ -87,10 +98,10 @@ def test_sec_help_screen():
     ]
     missing = [s for s in expected_help_strings if s not in binary_data]
     if missing:
-        print(f"[-] Step 4: Missing expected Help strings: {missing}",
+        print(f"[-] Step 5: Missing expected Help strings: {missing}",
               flush=True)
         return False
-    print("[+] Step 4: All canonical Help keys and verbs verified.",
+    print("[+] Step 5: All canonical Help keys and verbs verified.",
           flush=True)
 
     elapsed = time.time() - start_time

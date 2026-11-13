@@ -40,6 +40,10 @@
 (defconstant +key-pgdn+   135)
 (defconstant +key-ins+    136)
 (defconstant +key-del+    137)
+(defconstant +key-shift-up+    138)
+(defconstant +key-shift-down+  139)
+(defconstant +key-shift-left+  140)
+(defconstant +key-shift-right+ 141)
 
 ;;; Visual text attributes
 (defconstant +attr-normal+  0)
@@ -71,6 +75,28 @@
 (defconstant +max-filename-len+  256)
 (defconstant +modal-box-width+   50)
 (defconstant +max-browser-files+ 512)
+
+;;; Plugin ABI constants conforming to se_plugin_abi.h
+(defconstant +se-plugin-magic+       #x4C504553)
+(defconstant +se-plugin-abi-version+ #x0117)
+(defconstant +se-cap-doc-mutate+     #x0004)
+(defconstant +se-cap-modal-ui+       #x0008)
+(defconstant +se-cap-has-about+      #x0010)
+(defconstant +se-cap-has-config+     #x0020)
+(defconstant +se-cap-has-vfs+        #x0100)
+(defconstant +se-plugin-ok+          0)
+(defconstant +se-plugin-line-mod+    1)
+(defconstant +se-plugin-doc-mod+     2)
+(defconstant +se-plugin-err+         -1)
+(defconstant +plugin-max-slots+      8)
+
+;;; Plugin palette context constants
+(defconstant +plug-ctx-editor+     0)
+(defconstant +plug-ctx-splash+     1)
+(defconstant +plug-ctx-config+     2)
+(defconstant +plug-ctx-mem-info+   3)
+(defconstant +plug-ctx-plugin-mgr+ 4)
+(defconstant +plug-ctx-help+       5)
 
 (defparameter *exit-flag* 0)
 (defparameter *max-lines* 16384)

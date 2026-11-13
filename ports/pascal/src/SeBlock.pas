@@ -34,6 +34,7 @@ procedure SetBlockBounds(AMode: Byte;
 procedure NormalizeBlockBounds;
 procedure GetNormBounds(out ASRow, ASCol, AERow, AECol: Cardinal);
 procedure ToggleBlockMode;
+procedure StartNewBlockAtCursor;
 procedure CancelBlock;
 procedure SolidifyBlock;
 function IsCharInBlock(ARow, ACol: Cardinal): Boolean;
@@ -57,6 +58,24 @@ procedure NormalizeBlockBounds;
 var
   cr, cc, sr, sc, er, ec: Cardinal;
 begin
+  if GBlock.block_mode = BLOCK_MODE_OFF then
+  begin
+    GBlock.norm_start_row := 0;
+    GBlock.norm_start_col := 0;
+    GBlock.norm_end_row := 0;
+    GBlock.norm_end_col := 0;
+    Exit;
+  end;
+
+  if GBlock.block_mode = BLOCK_MODE_SOLIDIFIED then
+  begin
+    GBlock.norm_start_row := GBlock.start_row;
+    GBlock.norm_start_col := GBlock.start_col;
+    GBlock.norm_end_row := GBlock.end_row;
+    GBlock.norm_end_col := GBlock.end_col;
+    Exit;
+  end;
+
   if GBlock.block_mode = BLOCK_MODE_SELECTING then
   begin
     GetCurPos(cr, cc);
@@ -69,19 +88,36 @@ begin
   er := GBlock.end_row;
   ec := GBlock.end_col;
 
-  if (sr > er) or ((sr = er) and (sc > ec)) then
-  begin
-    GBlock.norm_start_row := er;
-    GBlock.norm_start_col := ec;
-    GBlock.norm_end_row := sr;
-    GBlock.norm_end_col := sc;
-  end
-  else
+  if sr < er then
   begin
     GBlock.norm_start_row := sr;
     GBlock.norm_start_col := sc;
     GBlock.norm_end_row := er;
     GBlock.norm_end_col := ec;
+  end
+  else if sr = er then
+  begin
+    if sc <= ec then
+    begin
+      GBlock.norm_start_row := sr;
+      GBlock.norm_start_col := sc;
+      GBlock.norm_end_row := er;
+      GBlock.norm_end_col := ec;
+    end
+    else
+    begin
+      GBlock.norm_start_row := sr;
+      GBlock.norm_start_col := ec + 1;
+      GBlock.norm_end_row := sr;
+      GBlock.norm_end_col := sc + 1;
+    end;
+  end
+  else
+  begin
+    GBlock.norm_start_row := er;
+    GBlock.norm_start_col := ec + 1;
+    GBlock.norm_end_row := sr;
+    GBlock.norm_end_col := sc + 1;
   end;
 end;
 
@@ -105,20 +141,23 @@ begin
   AECol := GBlock.norm_end_col;
 end;
 
-procedure ToggleBlockMode;
+procedure StartNewBlockAtCursor;
 var
   cr, cc: Cardinal;
 begin
+  GetCurPos(cr, cc);
+  GBlock.block_mode := BLOCK_MODE_SELECTING;
+  GBlock.start_row := cr;
+  GBlock.start_col := cc;
+  GBlock.end_row := cr;
+  GBlock.end_col := cc;
+  NormalizeBlockBounds;
+end;
+
+procedure ToggleBlockMode;
+begin
   if GBlock.block_mode = BLOCK_MODE_OFF then
-  begin
-    GetCurPos(cr, cc);
-    GBlock.block_mode := BLOCK_MODE_SELECTING;
-    GBlock.start_row := cr;
-    GBlock.start_col := cc;
-    GBlock.end_row := cr;
-    GBlock.end_col := cc;
-    NormalizeBlockBounds;
-  end
+    StartNewBlockAtCursor
   else
     CancelBlock;
 end;
@@ -138,8 +177,12 @@ begin
     GetCurPos(cr, cc);
     GBlock.end_row := cr;
     GBlock.end_col := cc;
-    GBlock.block_mode := BLOCK_MODE_SOLIDIFIED;
     NormalizeBlockBounds;
+    GBlock.start_row := GBlock.norm_start_row;
+    GBlock.start_col := GBlock.norm_start_col;
+    GBlock.end_row := GBlock.norm_end_row;
+    GBlock.end_col := GBlock.norm_end_col;
+    GBlock.block_mode := BLOCK_MODE_SOLIDIFIED;
     if (GBlock.norm_start_row = GBlock.norm_end_row) and
        (GBlock.norm_start_col = GBlock.norm_end_col) then
       CancelBlock;
@@ -152,6 +195,9 @@ var
 begin
   if GBlock.block_mode = BLOCK_MODE_OFF then
     Exit(False);
+
+  if GBlock.block_mode = BLOCK_MODE_SELECTING then
+    NormalizeBlockBounds;
 
   sr := GBlock.norm_start_row;
   sc := GBlock.norm_start_col;
@@ -403,11 +449,15 @@ end;
 procedure DoCopyBlock;
 var
   blkLines: TLines;
+  cr, cc: Cardinal;
 begin
   if GBlock.block_mode = BLOCK_MODE_OFF then
     Exit;
   if GBlock.block_mode = BLOCK_MODE_SELECTING then
     SolidifyBlock;
+  GetCurPos(cr, cc);
+  if IsCharInBlock(cr, cc) then
+    Exit;
   PackLine(GCurRow);
   ExtractBlockText(blkLines);
   InsertExtractedBlock(blkLines);
@@ -420,29 +470,74 @@ procedure DoMoveBlock;
 var
   blkLines: TLines;
   bsr, bsc, ber, bec, cr, cc: Cardinal;
-  startR, startC, endR, endC: Cardinal;
+  origCr, origCc, targetRow, targetCol: Cardinal;
+  tot, newSr, newSc, endR, endC: Cardinal;
 begin
   if GBlock.block_mode = BLOCK_MODE_OFF then
     Exit;
   if GBlock.block_mode = BLOCK_MODE_SELECTING then
     SolidifyBlock;
 
-  GetNormBounds(bsr, bsc, ber, bec);
   GetCurPos(cr, cc);
-  if (cr > bsr) and (cr < ber) then
-    Exit;
-  if (cr = bsr) and (cc >= bsc) and (cc <= bec) then
-    Exit;
-  if (cr = ber) and (cc <= bec) then
+  if IsCharInBlock(cr, cc) then
     Exit;
 
-  PackLine(GCurRow);
+  origCr := cr;
+  origCc := cc;
+  PackLine(origCr);
+  GetNormBounds(bsr, bsc, ber, bec);
+
+  targetRow := origCr;
+  targetCol := origCc;
+  if (origCr > ber) or ((origCr = ber) and (origCc >= bec)) then
+  begin
+    if origCr = ber then
+    begin
+      if bsr = ber then
+      begin
+        if origCc >= (bec - bsc) then
+          targetCol := origCc - (bec - bsc)
+        else
+          targetCol := 0;
+      end
+      else
+      begin
+        targetRow := bsr;
+        targetCol := bsc + (origCc - bec);
+      end;
+    end
+    else
+      targetRow := origCr - (ber - bsr);
+  end;
+
   ExtractBlockText(blkLines);
   DoDeleteBlock;
-  GetCurPos(startR, startC);
+
+  tot := GetTotalLines;
+  if targetRow >= tot then
+  begin
+    if tot > 0 then
+      targetRow := tot - 1
+    else
+      targetRow := 0;
+  end;
+  GCurRow := targetRow;
+  UnpackLine(targetRow);
+  if targetCol > GetLineLen(targetRow) then
+    targetCol := GetLineLen(targetRow);
+  GCurCol := targetCol;
+
+  newSr := targetRow;
+  newSc := targetCol;
   InsertExtractedBlock(blkLines);
+  PackLine(GCurRow);
   GetCurPos(endR, endC);
-  SetBlockBounds(BLOCK_MODE_SOLIDIFIED, startR, startC, endR, endC);
+  SetBlockBounds(BLOCK_MODE_SOLIDIFIED, newSr, newSc, endR, endC);
+
+  GCurRow := newSr;
+  GCurCol := newSc;
+  UnpackLine(newSr);
+  GTargetVisCol := CalcVisualCol;
   RenderAllLines;
 end;
 

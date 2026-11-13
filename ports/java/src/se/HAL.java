@@ -374,6 +374,15 @@ public final class HAL {
         return Constants.KEY_ESC;
     }
 
+    public static boolean keyboardCheckKey() {
+        if (keyHead < keyTail) return true;
+        try {
+            return System.in.available() > 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public static int keyboardWaitKey() {
         while (true) {
             int k = keyboardGetKey();

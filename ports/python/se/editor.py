@@ -135,6 +135,8 @@ class Editor:
                     continue
 
                 self.dispatch_key(key)
+                if self.terminal.is_key_ready(0):
+                    self._skip_render = True
         finally:
             self.terminal.term_exit()
             self.terminal.exit_raw_mode()
@@ -259,10 +261,7 @@ class Editor:
         elif key == KEY_CTRL_W:
             self.action_close_file(to_splash=True)
         elif key == KEY_CTRL_P:
-            if self.search_query:
-                self.action_find_prev()
-            else:
-                self.action_plugin_palette()
+            self.action_plugin_palette()
         elif key == KEY_CTRL_Y:
             self.action_beautify()
         elif key == KEY_CTRL_Q:
@@ -515,7 +514,12 @@ class Editor:
                 msg = "Pattern not found."
                 self.search_query = ""
             self._refresh_editor_screen()
-            self.modal.show_notification(title="Search Result", message=msg)
+            t = (
+                "Pattern Not Found"
+                if msg == "Pattern not found."
+                else "Search Result"
+            )
+            self.modal.show_notification(title=t, message=msg)
 
     def action_find_prev(self):
         """Find previous occurrence of search_query."""
@@ -562,7 +566,12 @@ class Editor:
         else:
             msg = "Search completed."
             self._refresh_editor_screen()
-            self.modal.show_notification(title="Search Result", message=msg)
+            t = (
+                "Pattern Not Found"
+                if msg == "Pattern not found."
+                else "Search Result"
+            )
+            self.modal.show_notification(title=t, message=msg)
 
     def action_replace(self):
         """Search and replace prompt workflow with interactive confirmation."""
@@ -617,7 +626,7 @@ class Editor:
             self.buffer.cursor_row, self.buffer.cursor_col = orig_pos
             self._refresh_editor_screen()
             self.modal.show_notification(
-                title="Search Result", message="Pattern not found."
+                title="Pattern Not Found", message="Pattern not found."
             )
             return
 
@@ -769,8 +778,7 @@ class Editor:
             "Ctrl+Q          Quit to OS",
             "    Ctrl+K           Help / Solidify block   "
             "Ctrl+P          Plugins pop-up",
-            "    Ctrl+Z           Plugin Manager          "
-            "Ctrl+Y          Beautify text",
+            "    Ctrl+Y           Beautify text",
             "  NAVIGATION & SEARCH:",
             "    Arrow Keys       Move Up/Down/Left/Right "
             "Ctrl+A / Home   Start of line",
@@ -1270,6 +1278,15 @@ class Editor:
                     self.modal.show_file_not_found(cleaned)
                     need_full_render = True
                     continue
+                if (
+                    mode in ("save", "save_block")
+                    and os.path.exists(target)
+                    and not os.path.isdir(target)
+                ):
+                    ans = self.modal.show_overwrite_dialog()
+                    if ans != "y":
+                        need_full_render = True
+                        continue
                 try:
                     os.chdir(current_dir)
                 except OSError:
@@ -1359,12 +1376,7 @@ class Editor:
 
         ok = self.buffer.insert_file(filename)
         self._refresh_editor_screen()
-        if ok:
-            self.modal.show_notification(
-                title="Insert Complete",
-                message=f"Inserted {os.path.basename(filename)}",
-            )
-        else:
+        if not ok:
             self.modal.show_notification(
                 title="Insert Error",
                 message=f"Could not read {os.path.basename(filename)}",
@@ -1381,10 +1393,6 @@ class Editor:
         if not target:
             return False
         target_name, fmt_cpm = target
-        if os.path.exists(target_name) and target_name != self.buffer.filename:
-            ans = self.modal.show_overwrite_dialog()
-            if ans != "y":
-                return False
 
         self.buffer.format_cpm = fmt_cpm
         ok = self.buffer.save_file(target_name, format_cpm=fmt_cpm)
@@ -1414,10 +1422,6 @@ class Editor:
         if not target:
             return False
         target_name, fmt_cpm = target
-        if os.path.exists(target_name) and target_name != self.buffer.filename:
-            ans = self.modal.show_overwrite_dialog()
-            if ans != "y":
-                return False
 
         ok = self.buffer.save_block(target_name, format_cpm=fmt_cpm)
         self._refresh_editor_screen()
@@ -1504,15 +1508,15 @@ class Editor:
     def action_about(self):
         """Display Tier 1 About screen workspace."""
         lines = [
-            "SE - Screen Editor",
-            "version 1.2.1 (2026-11-04) (Python)",
-            "by Dean Jenkins",
+            "               SE - Screen Editor",
+            "      version 1.2.1 (2026-11-04) (Python)",
+            "                 by Dean Jenkins",
             "",
-            "Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
+            "  Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
             "",
-            "Open source software under the MIT License",
+            "   Open source software under the MIT License",
             "",
-            "Press any key to continue",
+            "            Press any key to continue",
         ]
         geom = f"{self.terminal.cols}x{self.terminal.rows}"
         self.renderer.render_centered_workspace(
@@ -1575,23 +1579,8 @@ class Editor:
                     max_lines_str = "32,768 lines"
                 else:
                     max_lines_str = f"{self.config.max_lines} lines"
-                cur_ram = self.config.get("RAMDRIVE", "PRESERVE").upper()
-                if cur_ram in ("DISABLED", "NONE", "OFF"):
-                    ram_line = "RAM Drive     : [None Detected]"
-                elif cur_ram in ("OVERWRITE", "ENABLED"):
-                    ram_line = "RAM Drive (A:): [Overwritten (Max RAM)]"
-                elif cur_ram == "HIBERNATE":
-                    ram_line = "RAM Drive (A:): [Hibernated (Temp Image)]"
-                else:
-                    ram_line = "RAM Drive (A:): [Preserved (Active)]"
-
-                cur_plg = self.config.get("PLUGIN", "AUTOLOAD").upper()
-                if cur_plg in ("DISABLED", "OFF"):
-                    plg_line = "Plugin System : [Disabled]"
-                elif cur_plg in ("DEMAND", "ONDEMAND"):
-                    plg_line = "Plugin System : [On Demand]"
-                else:
-                    plg_line = "Plugin System : [Operational]"
+                ram_line = "RAM Drive     : [None Detected]"
+                plg_line = "Plugin System : [Builtin]"
 
                 lines = [
                     "           SE - Screen Editor",
@@ -1656,14 +1645,14 @@ class Editor:
             elif ch == "m":
                 self.action_mem_info()
                 need_render = True
-            elif ch == "p" or k == KEY_CTRL_P:
+            elif ch == "p":
+                self.action_plugin_manager()
+                need_render = True
+            elif k == KEY_CTRL_P:
                 self.action_plugin_palette()
                 need_render = True
             elif ch == "c":
                 self.action_config_screen()
-                need_render = True
-            elif ch in ("?", "h") or k == KEY_CTRL_K:
-                self.action_help()
                 need_render = True
             elif ch == "1":
                 self.terminal.term_init()
@@ -1700,25 +1689,11 @@ class Editor:
 
     def action_plugin_palette(self):
         """Display context-aware plugin palette modal and execute choice."""
-        plugins = self.plugin_mgr.list_plugins()
-        if not plugins:
-            self.modal.show_notification(
-                title="Plugin Palette",
-                message="No plugins loaded.",
-            )
-            return
+        self.plugin_mgr.show_palette()
 
-        choice = self.modal.show_menu(
-            title="Plugin Palette",
-            desc="Select a plugin to execute:",
-            items=plugins,
-        )
-        if choice is not None and 0 <= choice < len(plugins):
-            # Child pop-up isolation protocol (Section 8.4): clear parent menu
-            geom = f"{self.terminal.cols}x{self.terminal.rows}"
-            self.renderer.render_editor(self.buffer, geometry_str=geom)
-            plugin_name, _ = plugins[choice]
-            self.plugin_mgr.execute(plugin_name)
+    def action_plugin_manager(self):
+        """Display interactive Plugin Manager UI."""
+        self.plugin_mgr.show_manager_ui()
 
     def action_beautify(self):
         """Execute BEAUTIFY plugin on current block or document."""
@@ -1733,106 +1708,88 @@ class Editor:
     def action_config_screen(self):
         """Display centered Configuration Screen workspace."""
         self.terminal.hide_cursor()
-        try:
-            while True:
-                cols = self.terminal.cols
-                rows = self.terminal.rows
-                cur_ram = self.config.get("RAMDRIVE", "PRESERVE").upper()
-                if cur_ram == "PRESERVE":
-                    ram_lbl = "Protected"
-                elif cur_ram == "DISABLED":
-                    ram_lbl = "Disabled"
+        while True:
+            cols = self.terminal.cols
+            rows = self.terminal.rows
+            cur_ram = self.config.get("RAMDRIVE", "PRESERVE").upper()
+            if cur_ram == "PRESERVE":
+                ram_lbl = "Protected"
+            elif cur_ram == "DISABLED":
+                ram_lbl = "Disabled"
+            else:
+                ram_lbl = cur_ram.capitalize()
+
+            geom_lbl = (
+                f"{cols}x{rows} (Native)"
+                if self.config.is_native_screen
+                else f"{cols}x{rows}"
+            )
+
+            cfg_origin = (
+                "Loaded from SE.CFG"
+                if os.path.exists("SE.CFG")
+                else "Defaults"
+            )
+
+            lines = [
+                "SE - Configuration Manager",
+                "",
+                f"Config Status: {cfg_origin}",
+                "",
+                f"1. Screen Geometry  : {geom_lbl}",
+                f"2. RAM Drive Mode   : {ram_lbl}",
+                f"3. Max Doc Lines    : {self.config.max_lines}",
+                f"4. Tab Width        : {self.config.tab_width}",
+                "5. Plugin Manager   : [Builtin]",
+                "",
+                "[1-5]=Toggle Option  [S]=Save Config  [ESC]=Exit",
+            ]
+            geom = f"{self.terminal.cols}x{self.terminal.rows}"
+            self.renderer.render_centered_workspace(
+                lines, self.buffer, geometry_str=geom
+            )
+
+            k = self.terminal.get_key()
+            if not k:
+                continue
+            ch = k.lower() if isinstance(k, str) else ""
+            if k in (KEY_ESC, KEY_ENTER, "\r", "\x1b") or ch == "q":
+                return
+            elif ch == "1":
+                self.terminal.term_init()
+                cur_screen = self.config.get("SCREEN", "120X40").upper()
+                if cur_screen == "80X24":
+                    self.config.set("SCREEN", "120x40")
+                    self.terminal.fixed_geometry = True
+                    self.terminal.default_cols = 120
+                    self.terminal.default_rows = 40
+                    self.terminal.cols = 120
+                    self.terminal.rows = 40
+                elif cur_screen == "120X40":
+                    self.config.set("SCREEN", "NATIVE")
+                    self.terminal.fixed_geometry = False
+                    self.terminal.update_geometry()
                 else:
-                    ram_lbl = cur_ram.capitalize()
-
-                geom_lbl = (
-                    f"{cols}x{rows} (Native)"
-                    if self.config.is_native_screen
-                    else f"{cols}x{rows}"
+                    self.config.set("SCREEN", "80x24")
+                    self.terminal.fixed_geometry = True
+                    self.terminal.default_cols = 80
+                    self.terminal.default_rows = 24
+                    self.terminal.cols = 80
+                    self.terminal.rows = 24
+            elif ch == "2":
+                new_ram = (
+                    "DISABLED" if cur_ram != "DISABLED" else "PRESERVE"
                 )
-
-                cur_plg = self.config.get("PLUGIN", "AUTOLOAD").upper()
-                if cur_plg in ("DEMAND", "ONDEMAND"):
-                    plugin_lbl = "Demand"
-                elif cur_plg in ("DISABLED", "OFF"):
-                    plugin_lbl = "Disabled"
-                else:
-                    plugin_lbl = "Autoload"
-
-                cfg_origin = (
-                    "Loaded from SE.CFG"
-                    if os.path.exists("SE.CFG")
-                    else "Defaults"
-                )
-
-                lines = [
-                    "SE - Configuration Manager",
-                    "",
-                    f"Config Status: {cfg_origin}",
-                    "",
-                    f"1. Screen Geometry  : {geom_lbl}",
-                    f"2. RAM Drive Mode   : {ram_lbl}",
-                    f"3. Max Doc Lines    : {self.config.max_lines}",
-                    f"4. Tab Width        : {self.config.tab_width}",
-                    f"5. Plugin Manager   : {plugin_lbl}",
-                    "",
-                    "[1-5]=Toggle Option  [S]=Save Config  [ESC]=Exit",
-                ]
-                geom = f"{self.terminal.cols}x{self.terminal.rows}"
-                self.renderer.render_centered_workspace(
-                    lines, self.buffer, geometry_str=geom
-                )
-
-                k = self.terminal.get_key()
-                if not k:
-                    continue
-                ch = k.lower() if isinstance(k, str) else ""
-                if k in (KEY_ESC, KEY_ENTER, "\r", "\x1b") or ch == "q":
-                    return
-                elif ch == "1":
-                    self.terminal.term_init()
-                    cur_screen = self.config.get("SCREEN", "120X40").upper()
-                    if cur_screen == "80X24":
-                        self.config.set("SCREEN", "120x40")
-                        self.terminal.fixed_geometry = True
-                        self.terminal.default_cols = 120
-                        self.terminal.default_rows = 40
-                        self.terminal.cols = 120
-                        self.terminal.rows = 40
-                    elif cur_screen == "120X40":
-                        self.config.set("SCREEN", "NATIVE")
-                        self.terminal.fixed_geometry = False
-                        self.terminal.update_geometry()
-                    else:
-                        self.config.set("SCREEN", "80x24")
-                        self.terminal.fixed_geometry = True
-                        self.terminal.default_cols = 80
-                        self.terminal.default_rows = 24
-                        self.terminal.cols = 80
-                        self.terminal.rows = 24
-                elif ch == "2":
-                    new_ram = (
-                        "DISABLED" if cur_ram != "DISABLED" else "PRESERVE"
-                    )
-                    self.config.set("RAMDRIVE", new_ram)
-                elif ch == "3":
-                    cur_cap = self.config.max_lines
-                    new_cap = "32K" if cur_cap == "16K" else "16K"
-                    self.config.set("MAXLINES", new_cap)
-                elif ch == "4":
-                    new_tab = "4" if self.config.tab_width == 8 else "8"
-                    self.config.set("TAB", new_tab)
-                elif ch == "5":
-                    cur_plg = self.config.get("PLUGIN", "AUTOLOAD").upper()
-                    if cur_plg in ("AUTOLOAD", "AUTO"):
-                        new_plg = "DEMAND"
-                    elif cur_plg in ("DEMAND", "ONDEMAND"):
-                        new_plg = "DISABLED"
-                    else:
-                        new_plg = "AUTOLOAD"
-                    self.config.set("PLUGIN", new_plg)
-                elif ch == "s":
-                    self.config.save_config()
-        finally:
-            self.terminal.show_cursor()
+                self.config.set("RAMDRIVE", new_ram)
+            elif ch == "3":
+                cur_cap = self.config.max_lines
+                new_cap = "32K" if cur_cap == "16K" else "16K"
+                self.config.set("MAXLINES", new_cap)
+            elif ch == "4":
+                new_tab = "4" if self.config.tab_width == 8 else "8"
+                self.config.set("TAB", new_tab)
+            elif ch == "5":
+                pass
+            elif ch == "s":
+                self.config.save_config()
 

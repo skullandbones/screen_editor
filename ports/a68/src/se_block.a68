@@ -28,26 +28,36 @@ INT g clipboard count := 0;
 PROC get block mode = INT: block mode OF g block;
 
 PROC normalize block bounds = VOID: (
-  IF block mode OF g block = block mode selecting THEN
-    end row OF g block := g cur row;
-    end col OF g block := g cur col
-  FI;
-
-  INT sr = start row OF g block;
-  INT sc = start col OF g block;
-  INT er = end row OF g block;
-  INT ec = end col OF g block;
-
-  IF (sr > er) OR (sr = er AND sc > ec) THEN
-    norm start row OF g block := er;
-    norm start col OF g block := ec;
-    norm end row OF g block   := sr;
-    norm end col OF g block   := sc
+  IF block mode OF g block = block mode off THEN
+    norm start row OF g block := 0;
+    norm start col OF g block := 0;
+    norm end row OF g block   := 0;
+    norm end col OF g block   := 0
+  ELIF block mode OF g block = block mode solidified THEN
+    norm start row OF g block := start row OF g block;
+    norm start col OF g block := start col OF g block;
+    norm end row OF g block   := end row OF g block;
+    norm end col OF g block   := end col OF g block
   ELSE
-    norm start row OF g block := sr;
-    norm start col OF g block := sc;
-    norm end row OF g block   := er;
-    norm end col OF g block   := ec
+    end row OF g block := g cur row;
+    end col OF g block := g cur col;
+
+    INT sr = start row OF g block;
+    INT sc = start col OF g block;
+    INT er = end row OF g block;
+    INT ec = end col OF g block;
+
+    IF (sr > er) OR (sr = er AND sc > ec) THEN
+      norm start row OF g block := er;
+      norm start col OF g block := ec + 1;
+      norm end row OF g block   := sr;
+      norm end col OF g block   := sc + 1
+    ELSE
+      norm start row OF g block := sr;
+      norm start col OF g block := sc;
+      norm end row OF g block   := er;
+      norm end col OF g block   := ec
+    FI
   FI
 );
 
@@ -65,8 +75,11 @@ PROC cancel block = VOID: (
 
 PROC solidify block = VOID: (
   IF block mode OF g block = block mode selecting THEN
-    end row OF g block := g cur row;
-    end col OF g block := g cur col;
+    normalize block bounds;
+    start row OF g block := norm start row OF g block;
+    start col OF g block := norm start col OF g block;
+    end row OF g block   := norm end row OF g block;
+    end col OF g block   := norm end col OF g block;
     block mode OF g block := block mode solidified;
     normalize block bounds;
     IF (norm start row OF g block = norm end row OF g block) AND
@@ -74,6 +87,24 @@ PROC solidify block = VOID: (
       cancel block
     FI
   FI
+);
+
+PROC set solidified block = (INT sr, INT sc, INT er, INT ec) VOID: (
+  block mode OF g block := block mode solidified;
+  start row OF g block := sr;
+  start col OF g block := sc;
+  end row OF g block   := er;
+  end col OF g block   := ec;
+  normalize block bounds
+);
+
+PROC start new block at cursor = VOID: (
+  block mode OF g block := block mode selecting;
+  start row OF g block := g cur row;
+  start col OF g block := g cur col;
+  end row OF g block   := g cur row;
+  end col OF g block   := g cur col;
+  normalize block bounds
 );
 
 PROC toggle block mode = VOID: (
@@ -111,6 +142,26 @@ PROC is char in block = (INT r, INT c) BOOL: (
       TRUE
     FI
   FI
+);
+
+PROC get selected block text = STRING: (
+  STRING res := "";
+  IF block mode OF g block /= block mode off THEN
+    normalize block bounds;
+    INT nsr = norm start row OF g block;
+    INT nsc = norm start col OF g block;
+    INT ner = norm end row OF g block;
+    INT nec = norm end col OF g block;
+    IF g cur row < nsr OR g cur row > ner OR
+       (nsr = ner AND (g cur col < nsc OR g cur col > nec)) THEN
+      cancel block
+    ELSE
+      STRING l = get line str(nsr);
+      INT last = (nsr = ner | (nec < UPB l | nec | UPB l) | UPB l);
+      IF nsc < last THEN res := l[nsc + 1:last] FI
+    FI
+  FI;
+  (UPB res > 63 | res[1:63] | res)
 );
 
 PROC extract block text = VOID: (
@@ -193,12 +244,86 @@ PROC do copy block = VOID: (
     IF block mode OF g block = block mode selecting THEN
       solidify block
     FI;
-    pack line(g cur row);
-    extract block text;
-    insert extracted block;
-    block mode OF g block := block mode solidified;
-    normalize block bounds;
-    render all lines
+    IF block mode OF g block /= block mode off AND
+       NOT is char in block(g cur row, g cur col) THEN
+      pack line(g cur row);
+      extract block text;
+      insert extracted block;
+      block mode OF g block := block mode solidified;
+      normalize block bounds;
+      render all lines
+    FI
+  FI
+);
+
+PROC do move block = VOID: (
+  IF block mode OF g block /= block mode off THEN
+    IF block mode OF g block = block mode selecting THEN
+      solidify block
+    FI;
+    IF block mode OF g block /= block mode off AND
+       NOT is char in block(g cur row, g cur col) THEN
+      pack line(g cur row);
+      INT orig cr = g cur row;
+      INT orig cc = g cur col;
+      normalize block bounds;
+      INT sr = norm start row OF g block;
+      INT sc = norm start col OF g block;
+      INT er = norm end row OF g block;
+      INT ec = norm end col OF g block;
+
+      extract block text;
+      IF g clipboard count > 0 THEN
+        INT target row := orig cr;
+        INT target col := orig cc;
+        IF orig cr > er OR (orig cr = er AND orig cc >= ec) THEN
+          IF orig cr = er THEN
+            IF sr = er THEN
+              target col := orig cc - (ec - sc)
+            ELSE
+              target row := sr;
+              target col := sc + (orig cc - ec)
+            FI
+          ELSE
+            target row := orig cr - (er - sr)
+          FI
+        FI;
+
+        do delete block;
+
+        INT tot = g total lines;
+        IF target row >= tot THEN
+          target row := (tot > 0 | tot - 1 | 0)
+        FI;
+        g cur row := target row;
+        unpack line(target row);
+        STRING cur l = get line str(target row);
+        IF target col > UPB cur l THEN
+          target col := UPB cur l
+        FI;
+        g cur col := target col;
+
+        INT new sr = target row;
+        INT new sc = target col;
+        insert extracted block;
+        INT end r = g cur row;
+        INT end c = g cur col;
+        pack line(end r);
+
+        block mode OF g block := block mode solidified;
+        start row OF g block := new sr;
+        start col OF g block := new sc;
+        end row OF g block   := end r;
+        end col OF g block   := end c;
+        normalize block bounds;
+
+        g cur row := new sr;
+        g cur col := new sc;
+        unpack line(g cur row);
+        g target vis col := calc visual col;
+        render all lines
+      FI
+    FI
   FI
 );
 

@@ -40,9 +40,9 @@ sub normalize_bounds {
         $norm_end_col   = $ec;
     } else {
         $norm_start_row = $er;
-        $norm_start_col = $ec;
+        $norm_start_col = $ec + 1;
         $norm_end_row   = $sr;
-        $norm_end_col   = $sc;
+        $norm_end_col   = $sc + 1;
     }
 }
 
@@ -68,8 +68,12 @@ sub solidify_block {
     if ($block_mode == BLOCK_MODE_SELECTING) {
         $block_end_row = $SE::Buffer::cur_row;
         $block_end_col = $SE::Buffer::cur_col;
-        $block_mode    = BLOCK_MODE_SOLIDIFIED;
         normalize_bounds();
+        $block_start_row = $norm_start_row;
+        $block_start_col = $norm_start_col;
+        $block_end_row   = $norm_end_row;
+        $block_end_col   = $norm_end_col;
+        $block_mode      = BLOCK_MODE_SOLIDIFIED;
     }
 }
 
@@ -176,6 +180,15 @@ sub delete_block {
     }
     $SE::Buffer::file_modified = 1;
     cancel_block();
+}
+
+sub active_outside_cursor {
+    return 0 if $block_mode == BLOCK_MODE_OFF;
+    solidify_block() if $block_mode == BLOCK_MODE_SELECTING;
+    normalize_bounds();
+    return is_char_in_block(
+        $SE::Buffer::cur_row, $SE::Buffer::cur_col
+    ) ? 0 : 1;
 }
 
 sub copy_block {

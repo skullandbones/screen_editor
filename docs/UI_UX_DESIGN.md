@@ -763,7 +763,7 @@ content blocks rather than top-aligned text.
      ~    Ctrl+O           Open file screen      Ctrl+S         Save file screen
      ~    Ctrl+W           Close file to splash  Ctrl+Q         Quit to CP/M
      ~    Ctrl+K           Help / Solidify block Ctrl+P         Plugins pop-up
-     ~    Ctrl+Z           Plugin Manager        Ctrl+Y         Beautify text
+     ~    Ctrl+Y           Beautify text
      ~  NAVIGATION & SEARCH:
      ~    Arrow Keys      Move cursor            Ctrl+A / Home  Start of line
      ~    Ctrl+U / PgUp   Page Up                Ctrl+E / End   End of line
@@ -2361,7 +2361,18 @@ or display notifications.
    | `Ctrl+W`        | `EXTEND + W` (`Sym Shift + W`)     | Close to splash   |
    | `Ctrl+X`        | `EXTEND + X` (`Sym Shift + X`)     | Move marked block |
    | `Ctrl+Y`        | `EXTEND + Y` (`CS + SS + Y`)       | Beautify code     |
-   | `Ctrl+Z`        | `EXTEND + Z` (`CS + SS + Z`)       | Plugin Manager    |
+   | `Ctrl+Z`        | (None / Ignored)                   | Ignored (No-op)   |
+
+   > [!IMPORTANT]
+   > **`Ctrl+Z` (`0x1A`) Inaction Mandate (All Profiles)**:
+   > `Ctrl+Z` is NOT bound to the Plugin Manager in Editor Mode across all
+   > SE profiles. In Editor Mode, `Ctrl+Z` is explicitly ignored (treated
+   > as a no-op). Furthermore, `Ctrl+Z` is NOT bound to stopping or
+   > suspending the process in terminal environments (e.g. `SIGTSTP` is
+   > not triggered; process execution continues uninterrupted). The Plugin
+   > Manager workspace is accessible exclusively from the startup Splash
+   > Screen via `P`/`p` (or via `Ctrl+W` to return to splash from Editor
+   > Mode).
 
 11. The Eleven UI/UX Anti-Patterns Checklist
 --------------------------------------------------------------------------------
@@ -3547,7 +3558,7 @@ and its target profiles.
 ~    Ctrl+O           Open file screen        Ctrl+S          Save file screen
 ~    Ctrl+W           Close file to splash    Ctrl+Q          Quit to CP/M
 ~    Ctrl+K           Help / Solidify block   Ctrl+P          Plugins pop-up
-~    Ctrl+Z           Plugin Manager          Ctrl+Y          Beautify text
+~    Ctrl+Y           Beautify text
 ~  NAVIGATION & SEARCH:
 ~    Arrow Keys       Move Up/Down/Left/Right Ctrl+A / Home   Start of line
 ~    Ctrl+U / PgUp    Page Up                 Ctrl+E / End    End of line

@@ -314,19 +314,25 @@ PROC modal confirm replace = INT: (
                           "[Y]es  [N]o  [A]ll  [R]everse   [ESC]=Cancel",
                           attr normal);
 
-  INT res := 0;
-  WHILE res = 0 DO
+  INT res := modal res cancel;
+  BOOL chosen := FALSE;
+  WHILE NOT chosen DO
     INT k = hal keyboard get key;
     IF k = ABS "y" OR k = ABS "Y" OR k = key enter THEN
-      res := modal res yes
+      res := modal res yes;
+      chosen := TRUE
     ELIF k = ABS "n" OR k = ABS "N" THEN
-      res := modal res no
+      res := modal res no;
+      chosen := TRUE
     ELIF k = ABS "a" OR k = ABS "A" THEN
-      res := modal res all
-    ELIF k = ABS "r" OR k = ABS "R" THEN
-      res := modal res rev
+      res := modal res all;
+      chosen := TRUE
+    ELIF k = ABS "r" OR k = ABS "R" OR k = ABS "p" OR k = ABS "P" THEN
+      res := modal res rev;
+      chosen := TRUE
     ELIF k = key esc THEN
-      res := modal res cancel
+      res := modal res cancel;
+      chosen := TRUE
     FI
   OD;
   res
@@ -447,6 +453,96 @@ PROC modal prompt text = (
       buf := prefix + REPR k + suffix;
       cursor pos +:= 1;
       draw input field(top + 3, field col, buf, cursor pos, max vis)
+    FI
+  OD;
+
+  hal console set cursor vis(0);
+  result key
+);
+
+PROC modal prompt replace text = (REF STRING replace str) INT: (
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+  INT width = modal box width;
+  INT height = 7;
+  INT max vis = 28;
+  INT avail rows = active rows - 1;
+  INT top = (avail rows > height | (avail rows - height) % 2 + 1 | 1);
+  INT left = (active cols > width | (active cols - width) % 2 + 1 | 1);
+  INT inner w = width - 2;
+
+  modal draw frame(top, left, width, height, "Replace Text");
+
+  STRING desc = "Enter replacement text to substitute for match";
+  INT dpad = (inner w - UPB desc) % 2;
+  hal console locate(top + 3, left + 1 + dpad);
+  hal console puts(desc);
+
+  hal console locate(top + 4, left + 2);
+  hal console puts("Replace with: ");
+  INT field col = left + 16;
+
+  STRING footer = "[Enter]=Replace     [ESC]=Cancel";
+  INT fpad = (inner w - UPB footer) % 2;
+  hal console locate(top + 5, left + 1 + fpad);
+  hal console puts(footer);
+
+  STRING buf := replace str;
+  IF UPB buf > 63 THEN buf := buf[1:63] FI;
+  INT cursor pos := UPB buf;
+
+  hal console set cursor vis(1);
+  draw input field(top + 4, field col, buf, cursor pos, max vis);
+
+  INT result key := 0;
+  WHILE result key = 0 DO
+    INT k = hal keyboard get key;
+    IF k = key enter OR k = key esc THEN
+      replace str := buf;
+      result key := k
+    ELIF k = key left THEN
+      IF cursor pos > 0 THEN
+        cursor pos -:= 1;
+        draw input field(top + 4, field col, buf, cursor pos, max vis)
+      FI
+    ELIF k = key right THEN
+      IF cursor pos < UPB buf THEN
+        cursor pos +:= 1;
+        draw input field(top + 4, field col, buf, cursor pos, max vis)
+      FI
+    ELIF k = key home OR k = key ctrl a THEN
+      IF cursor pos > 0 THEN
+        cursor pos := 0;
+        draw input field(top + 4, field col, buf, cursor pos, max vis)
+      FI
+    ELIF k = key end OR k = key ctrl e THEN
+      IF cursor pos < UPB buf THEN
+        cursor pos := UPB buf;
+        draw input field(top + 4, field col, buf, cursor pos, max vis)
+      FI
+    ELIF k = key bs OR k = key bs alt THEN
+      IF cursor pos > 0 THEN
+        STRING prefix = (cursor pos > 1 | buf[1:cursor pos - 1] | "");
+        STRING suffix = (cursor pos < UPB buf | buf[cursor pos + 1:UPB buf] |
+                         "");
+        buf := prefix + suffix;
+        cursor pos -:= 1;
+        draw input field(top + 4, field col, buf, cursor pos, max vis)
+      FI
+    ELIF k = key del OR k = key ctrl d THEN
+      IF cursor pos < UPB buf THEN
+        STRING prefix = (cursor pos > 0 | buf[1:cursor pos] | "");
+        STRING suffix = (cursor pos + 1 < UPB buf |
+                         buf[cursor pos + 2:UPB buf] | "");
+        buf := prefix + suffix;
+        draw input field(top + 4, field col, buf, cursor pos, max vis)
+      FI
+    ELIF k >= 32 AND k <= 126 AND UPB buf < 63 THEN
+      STRING prefix = (cursor pos > 0 | buf[1:cursor pos] | "");
+      STRING suffix = (cursor pos < UPB buf | buf[cursor pos + 1:UPB buf] | "");
+      buf := prefix + REPR k + suffix;
+      cursor pos +:= 1;
+      draw input field(top + 4, field col, buf, cursor pos, max vis)
     FI
   OD;
 

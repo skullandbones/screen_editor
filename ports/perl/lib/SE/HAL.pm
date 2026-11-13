@@ -47,8 +47,12 @@ use constant {
     KEY_PGDN      => 1008,
     KEY_INSERT    => 1009,
     KEY_DELETE    => 1010,
-    KEY_CTRL_HOME => 1011,
-    KEY_CTRL_END  => 1012,
+    KEY_CTRL_HOME   => 1011,
+    KEY_CTRL_END    => 1012,
+    KEY_SHIFT_UP    => 1013,
+    KEY_SHIFT_DOWN  => 1014,
+    KEY_SHIFT_LEFT  => 1015,
+    KEY_SHIFT_RIGHT => 1016,
 
     ATTR_NORMAL   => 0,
     ATTR_INVERSE  => 1,
@@ -206,6 +210,10 @@ sub read_byte_timeout {
     return -1;
 }
 
+sub check_key {
+    return (defined $io_select && $io_select->can_read(0)) ? 1 : 0;
+}
+
 sub wait_key {
     while (1) {
         if ($resize_pending) {
@@ -245,9 +253,13 @@ sub get_key {
             my $b2 = read_byte_timeout(0.05);
             return KEY_ESC if $b2 < 0;
             if ($b2 == ord('A')) { return KEY_UP; }
+            if ($b2 == ord('a')) { return KEY_SHIFT_UP; }
             if ($b2 == ord('B')) { return KEY_DOWN; }
+            if ($b2 == ord('b')) { return KEY_SHIFT_DOWN; }
             if ($b2 == ord('C')) { return KEY_RIGHT; }
+            if ($b2 == ord('c')) { return KEY_SHIFT_RIGHT; }
             if ($b2 == ord('D')) { return KEY_LEFT; }
+            if ($b2 == ord('d')) { return KEY_SHIFT_LEFT; }
             if ($b2 == ord('H')) { return KEY_HOME; }
             if ($b2 == ord('F')) { return KEY_END; }
             if ($b2 == ord('L') || $b2 == ord('@')) { return KEY_INSERT; }
@@ -269,10 +281,22 @@ sub get_key {
                 $b = read_byte_timeout(0.03);
             }
 
-            if ($b == ord('A')) { return KEY_UP; }
-            if ($b == ord('B')) { return KEY_DOWN; }
-            if ($b == ord('C')) { return KEY_RIGHT; }
-            if ($b == ord('D')) { return KEY_LEFT; }
+            if ($b == ord('A') || $b == ord('a')) {
+                return ($modifier == 2 || $prefix == 2) ?
+                    KEY_SHIFT_UP : KEY_UP;
+            }
+            if ($b == ord('B') || $b == ord('b')) {
+                return ($modifier == 2 || $prefix == 2) ?
+                    KEY_SHIFT_DOWN : KEY_DOWN;
+            }
+            if ($b == ord('C') || $b == ord('c')) {
+                return ($modifier == 2 || $prefix == 2) ?
+                    KEY_SHIFT_RIGHT : KEY_RIGHT;
+            }
+            if ($b == ord('D') || $b == ord('d')) {
+                return ($modifier == 2 || $prefix == 2) ?
+                    KEY_SHIFT_LEFT : KEY_LEFT;
+            }
             if ($b == ord('H')) {
                 return ($modifier == 5) ? KEY_CTRL_HOME : KEY_HOME;
             }

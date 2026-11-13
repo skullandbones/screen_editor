@@ -9,6 +9,7 @@
 #include "../include/se_ui_browser.hpp"
 #include "../include/se_fileio.hpp"
 #include <algorithm>
+#include <cstring>
 #include <string>
 
 namespace se {
@@ -340,6 +341,90 @@ bool modal_prompt_goto_line(int& out_line) {
                 buf.push_back(static_cast<char>(k));
                 hal_console_putc(static_cast<char>(k));
                 hal_console_flush();
+            }
+        }
+    }
+}
+
+int modal_prompt_text(std::string_view title, std::string_view prompt,
+                      char* buffer, size_t max_len) {
+    int active_rows = 24, active_cols = 80;
+    hal_console_get_size(active_rows, active_cols);
+    int width = MODAL_BOX_WIDTH;
+    int height = 7;
+    int top = (active_rows > height) ? ((active_rows - height) / 2) + 1 : 1;
+    int left = (active_cols > width) ? ((active_cols - width) / 2) + 1 : 1;
+    size_t field_len = 30;
+    size_t cur_len = buffer ? std::strlen(buffer) : 0;
+    size_t cursor_pos = cur_len;
+    int input_left = left + static_cast<int>((width - (field_len + 4)) / 2);
+
+    modal_draw_frame(top, left, width, height, title);
+    if (!prompt.empty()) {
+        modal_draw_row_centered(top + 3, left, width, prompt);
+    }
+    modal_draw_row_centered(top + 5, left, width,
+                            "[Enter]=Confirm      [ESC]=Cancel");
+
+    while (true) {
+        hal_console_locate(top + 4, input_left);
+        hal_console_puts("[ ");
+        hal_console_set_attr(ATTR_INVERSE);
+        for (size_t i = 0; i < field_len; ++i) {
+            if (buffer && i < cur_len) {
+                hal_console_putc(buffer[i]);
+            } else {
+                hal_console_putc(' ');
+            }
+        }
+        hal_console_set_attr(ATTR_NORMAL);
+        hal_console_puts(" ]");
+
+        hal_console_locate(top + 4, input_left + 2 +
+                                    static_cast<int>(cursor_pos));
+        hal_console_set_cursor_vis(true);
+        hal_console_flush();
+
+        int k = hal_keyboard_wait_key();
+        if (k == KEY_ENTER || k == 10 || k == 13) {
+            hal_console_set_cursor_vis(false);
+            return MODAL_RES_OK;
+        }
+        if (k == KEY_ESC) {
+            hal_console_set_cursor_vis(false);
+            return MODAL_RES_CANCEL;
+        }
+        if (k == KEY_LEFT) {
+            if (cursor_pos > 0) cursor_pos--;
+        } else if (k == KEY_RIGHT) {
+            if (cursor_pos < cur_len) cursor_pos++;
+        } else if (k == KEY_HOME || k == KEY_CTRL_A) {
+            cursor_pos = 0;
+        } else if (k == KEY_END || k == KEY_CTRL_E) {
+            cursor_pos = cur_len;
+        } else if (k == KEY_BS || k == KEY_BS_ALT || k == 8 || k == 127) {
+            if (buffer && cursor_pos > 0) {
+                std::memmove(buffer + cursor_pos - 1, buffer + cursor_pos,
+                             cur_len - cursor_pos + 1);
+                cur_len--;
+                cursor_pos--;
+                buffer[cur_len] = '\0';
+            }
+        } else if (k == KEY_DEL || k == KEY_CTRL_D) {
+            if (buffer && cursor_pos < cur_len) {
+                std::memmove(buffer + cursor_pos, buffer + cursor_pos + 1,
+                             cur_len - cursor_pos);
+                cur_len--;
+                buffer[cur_len] = '\0';
+            }
+        } else if (k >= 32 && k <= 126) {
+            if (buffer && cur_len + 1 < max_len && cur_len < field_len) {
+                std::memmove(buffer + cursor_pos + 1, buffer + cursor_pos,
+                             cur_len - cursor_pos + 1);
+                buffer[cursor_pos] = static_cast<char>(k);
+                cur_len++;
+                cursor_pos++;
+                buffer[cur_len] = '\0';
             }
         }
     }

@@ -1085,10 +1085,6 @@ contains
       if (doCutBlock()) call renderAllLines()
     case (keyCtrlY)
       call beautifyBuffer()
-    case (keyCtrlZ)
-      call pluginManagerUI()
-      call halConsoleSetCursorVis(1)
-      call renderAllLines()
     case (keyCtrlF)
       if (doCtrlFFind()) then
         ! Match found & highlighted

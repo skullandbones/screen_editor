@@ -10,7 +10,7 @@
 (declaim (ftype (function () t) modal-confirm-save-changes))
 (declaim (ftype (function () t) modal-goto-line))
 (declaim (ftype (function () t) ui-browser-open-dialog))
-(declaim (ftype (function () t) ui-browser-save-dialog))
+(declaim (ftype (function (&optional t) t) ui-browser-save-dialog))
 (declaim (ftype (function () t) show-about-screen))
 (declaim (ftype (function () t) show-config-screen))
 (declaim (ftype (function () t) show-mem-info-screen))
@@ -163,7 +163,10 @@
                (let ((chars (max 0 (- ec sc))))
                  (setf field4 (format nil "Sel: ~D ~A" chars
                                       (if (= chars 1) "char" "chars"))))
-               (let ((lines (1+ (- er sr))))
+               (let* ((diff (- er sr))
+                      (lines (cond ((> ec 0) (1+ diff))
+                                   ((zerop diff) 1)
+                                   (t diff))))
                  (setf field4 (format nil "Sel: ~D ~A" lines
                                       (if (= lines 1) "line" "lines")))))))
         ((= *block-mode* +block-mode-solidified+)
@@ -175,7 +178,10 @@
                                   (if (>= chars 100)
                                       (format nil "Block: ~Dc" chars)
                                       (format nil "Block: ~D chars" chars)))))
-               (let ((lines (1+ (- er sr))))
+               (let* ((diff (- er sr))
+                      (lines (cond ((> ec 0) (1+ diff))
+                                   ((zerop diff) 1)
+                                   (t diff))))
                  (setf field4 (if (= lines 1)
                                   "Block: 1 line"
                                   (if (>= lines 100)
@@ -482,9 +488,7 @@
              (concatenate 'string
                           "    Ctrl+K           Help / Solidify block   "
                           "Ctrl+P          Plugins pop-up")
-             (concatenate 'string
-                          "    Ctrl+Z           Plugin Manager          "
-                          "Ctrl+Y          Beautify text")
+             "    Ctrl+Y           Beautify text"
              "  NAVIGATION & SEARCH:"
              (concatenate 'string
                           "    Arrow Keys       Move Up/Down/Left/Right "

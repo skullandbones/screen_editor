@@ -555,7 +555,10 @@ fn browser_linux_newdir(
     );
 }
 
-fn ui_browser_workspace(mode: u8) -> Option<String> {
+fn ui_browser_workspace(
+    mode: u8,
+    prefill: Option<&str>,
+) -> Option<String> {
     let prev_splash = get_is_splash_screen();
     set_is_splash_screen(1);
     let _guard = PrevBrowserGuard { prev_splash };
@@ -571,12 +574,21 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
     let mut input_pos: usize = 0;
 
     if mode == BROWSER_MODE_SAVE {
-        let cur_name = buf_state().lock().unwrap().current_filename.clone();
-        if !cur_name.is_empty() {
-            let bytes = cur_name.as_bytes();
-            let copy_len = bytes.len().min(MAX_FILENAME_LEN - 1);
-            input_buf.extend_from_slice(&bytes[..copy_len]);
-            input_pos = input_buf.len();
+        if let Some(p) = prefill {
+            if !p.is_empty() {
+                let bytes = p.as_bytes();
+                let copy_len = bytes.len().min(MAX_FILENAME_LEN - 1);
+                input_buf.extend_from_slice(&bytes[..copy_len]);
+                input_pos = input_buf.len();
+            }
+        } else {
+            let cur_name = buf_state().lock().unwrap().current_filename.clone();
+            if !cur_name.is_empty() {
+                let bytes = cur_name.as_bytes();
+                let copy_len = bytes.len().min(MAX_FILENAME_LEN - 1);
+                input_buf.extend_from_slice(&bytes[..copy_len]);
+                input_pos = input_buf.len();
+            }
         }
     }
 
@@ -1204,17 +1216,23 @@ fn ui_browser_workspace(mode: u8) -> Option<String> {
 }
 
 pub fn ui_browser_open_dialog() -> Option<String> {
-    ui_browser_workspace(BROWSER_MODE_OPEN)
+    ui_browser_workspace(BROWSER_MODE_OPEN, None)
 }
 
 pub fn ui_browser_save_dialog() -> Option<String> {
-    ui_browser_workspace(BROWSER_MODE_SAVE)
+    ui_browser_workspace(BROWSER_MODE_SAVE, None)
+}
+
+pub fn ui_browser_save_dialog_prefill(
+    prefill: Option<&str>,
+) -> Option<String> {
+    ui_browser_workspace(BROWSER_MODE_SAVE, prefill)
 }
 
 pub fn ui_browser_insert_dialog() -> Option<String> {
-    ui_browser_workspace(BROWSER_MODE_INSERT)
+    ui_browser_workspace(BROWSER_MODE_INSERT, None)
 }
 
 pub fn ui_browser_save_block_dialog() -> Option<String> {
-    ui_browser_workspace(BROWSER_MODE_SAVE_BLOCK)
+    ui_browser_workspace(BROWSER_MODE_SAVE_BLOCK, None)
 }

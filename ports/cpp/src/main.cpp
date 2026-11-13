@@ -7,6 +7,7 @@
 #include "se_editor.hpp"
 #include "se_fileio.hpp"
 #include "se_hal.hpp"
+#include "se_plugin_mgr.hpp"
 #include "se_ui_render.hpp"
 #include <cstdio>
 #include <cstdlib>
@@ -77,6 +78,8 @@ int main(int argc, char** argv) {
     se::buffer_init();
     se::hal_console_init();
     se::editor_init();
+    se::plugin_init_registry();
+    se::plugin_autoload_mgr();
 
     if (!file_path.empty()) {
         se::file_load(file_path);
@@ -109,6 +112,7 @@ int main(int argc, char** argv) {
         }
     }
 
+    se::plugin_cleanup();
     se::hal_console_cleanup();
     return 0;
 }

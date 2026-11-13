@@ -67,7 +67,7 @@ public final class Block {
         if (startRow < endRow || (startRow == endRow && startCol <= endCol)) {
             return new int[]{startRow, startCol, endRow, endCol};
         } else {
-            return new int[]{endRow, endCol, startRow, startCol + 1};
+            return new int[]{endRow, endCol + 1, startRow, startCol + 1};
         }
     }
 
@@ -91,6 +91,26 @@ public final class Block {
             return col < n[3];
         }
         return true;
+    }
+
+    public static String getSelectedText() {
+        if (blockMode == Constants.BLOCK_OFF) return "";
+        Buffer b = Buffer.get();
+        int[] n = getNormBounds();
+        int sr = n[0], sc = n[1], er = n[2], ec = n[3];
+        int cr = b.curRow, cc = b.curCol;
+        if (cr < sr || cr > er || (cr == sr && cc < sc) ||
+            (cr == er && cc > ec)) {
+            cancelBlock();
+            return "";
+        }
+        b.packLine(cr);
+        String line = b.getLineText(sr);
+        int s0 = Math.min(sc, line.length());
+        int e0 = (sr != er) ? line.length() : Math.min(ec, line.length());
+        if (e0 <= s0) return "";
+        int len = Math.min(63, e0 - s0);
+        return line.substring(s0, s0 + len);
     }
 
     public static void copySelectedText() {

@@ -65,18 +65,23 @@ TARGET_FORTRAN = se-for
 TARGET_CPP = se-cpp
 TARGET_JAVA = se-java
 JAVA_SRCS = $(wildcard ports/java/src/se/*.java)
+JAVA_C_SRCS = ports/java/c/se_plugin_jni.c
+JAVA_JNI_LIB = ports/java/build/libse_plugin_jni.so
 RUST_SRCS = $(wildcard ports/rust/src/*.rs) ports/rust/Cargo.toml
 PASCAL_SRCS = $(wildcard ports/pascal/src/*.pas)
 ADA_SRCS = $(wildcard ports/ada/src/*.ad[sb])
-A68_SRCS = $(wildcard ports/a68/src/*.a68)
+A68_SRCS = $(wildcard ports/a68/src/*.a68) ports/a68/src/se_plugin_bridge.c
 PERL_SRCS = $(wildcard ports/perl/lib/SE/*.pm) ports/perl/bin/se-pl
+PERL_BRIDGE_SRC = ports/perl/c/se_plugin_bridge.c
+PERL_BRIDGE_SO = ports/perl/lib/se_plugin_bridge.so
 GO_SRCS = $(wildcard ports/go/cmd/se-go/*.go) ports/go/go.mod
 LISP_SRCS = $(wildcard ports/lisp/src/*.lisp) ports/lisp/build.lisp
 FORTRAN_SRCS = $(wildcard ports/fortran/src/*.f90)
 CPP_SRCS = $(wildcard ports/cpp/src/*.cpp)
 CPP_HEADERS = $(wildcard ports/cpp/include/*.hpp)
 CXX ?= g++
-CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -pedantic -Iports/cpp/include
+CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -pedantic \
+	-Iports/cpp/include -Isrc/include
 GFORTRAN_BIN := $(firstword $(wildcard \
 	$(TOOLS_ROOT)/gfortran/bin/gfortran \
 	$(TOOLS_DIR)/gfortran/bin/gfortran \
@@ -155,6 +160,15 @@ JAVA_BIN := $(firstword $(wildcard \
 	/home/ai_user/projects/experiment/tools/jdk/bin/java))
 JAVA ?= $(if $(JAVA_BIN),$(JAVA_BIN),java)
 
+JDK_DEFAULT_INC = usr/lib/jvm/java-21-openjdk-amd64/include
+JAVA_INCLUDE ?= $(firstword $(wildcard \
+	$(TOOLS_ROOT)/jdk/$(JDK_DEFAULT_INC) \
+	$(TOOLS_ROOT)/jdk/include \
+	$(TOOLS_DIR)/jdk/$(JDK_DEFAULT_INC) \
+	$(TOOLS_DIR)/jdk/include \
+	/usr/lib/jvm/java-21-openjdk-amd64/include \
+	/usr/lib/jvm/default-java/include))
+
 ifeq ($(wildcard $(A68G)),)
   ifeq ($(shell command -v $(A68G) 2>/dev/null),)
     ifneq ($(A68G_BIN),)
@@ -229,7 +243,20 @@ $(TARGET_SEC): $(CPM_MAIN_SRC) $(C_CORE_SRCS) $(C_HAL_CPM_SRCS)
 $(TARGET_LINUX): $(LINUX_MAIN_SRC) $(C_CORE_SRCS) $(C_HAL_LINUX_SRCS)
 	@echo "==> Compiling $(TARGET_LINUX) with $(CC)..."
 	$(CC) $(CFLAGS) -o $(TARGET_LINUX) $(LINUX_MAIN_SRC) $(C_CORE_SRCS) \
-		$(C_HAL_LINUX_SRCS)
+		$(C_HAL_LINUX_SRCS) -ldl
+
+# Linux Dynamic Shared Object Plugins
+PLUGINS_LINUX_DIR = plugins
+MARKDOWN_SO       = $(PLUGINS_LINUX_DIR)/markdown.so
+MARKDOWN_SRCS     = $(PLUGINS_LINUX_DIR)/markdown/markdown.c \
+                    $(PLUGINS_LINUX_DIR)/markdown/md_parser.c \
+                    $(PLUGINS_LINUX_DIR)/markdown/md_render.c
+
+$(MARKDOWN_SO): $(MARKDOWN_SRCS) src/include/se_plugin_abi.h
+	@echo "==> Compiling $(MARKDOWN_SO) with $(CC)..."
+	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include -o $@ $(MARKDOWN_SRCS)
+
+plugins-linux: $(MARKDOWN_SO)
 
 se-rust: $(TARGET_RUST)
 
@@ -248,15 +275,24 @@ $(TARGET_ADA): $(ADA_SRCS)
 	@echo "==> Compiling $(TARGET_ADA) with gnatmake..."
 	mkdir -p ports/ada/build
 	$(GNATMAKE) -O2 -gnat2012 -D ports/ada/build -Iports/ada/src \
-		-o $(TARGET_ADA) ports/ada/src/se_ada.adb
+		-o $(TARGET_ADA) ports/ada/src/se_ada.adb -largs -ldl
 
 $(TARGET_A68): $(A68_SRCS)
-	@echo "==> Compiling $(TARGET_A68) with $(A68G) -O2 C backend..."
+	@echo "==> Compiling $(TARGET_A68) plugin bridge..."
 	mkdir -p ports/a68/build
+	$(CC) -shared -fPIC -O2 -Wall -Wextra ports/a68/src/se_plugin_bridge.c \
+		-Isrc/include -ldl -o ports/a68/build/se_plugin_bridge.so
+	@echo "==> Compiling $(TARGET_A68) with $(A68G) -O2 C backend..."
 	$(A68G) --quiet -O2 --norun ports/a68/src/se_a68.a68
 	@echo "==> Generating $(TARGET_A68) launcher..."
 	@echo '#!/bin/sh' > $(TARGET_A68)
 	@echo 'SCRIPT_DIR="$$(cd "$$(dirname "$$0")" && pwd)"' >> $(TARGET_A68)
+	@echo 'BRIDGE_SO="$$SCRIPT_DIR/ports/a68/build/se_plugin_bridge.so"' \
+		>> $(TARGET_A68)
+	@echo 'if [ -f "$$BRIDGE_SO" ]; then' >> $(TARGET_A68)
+	@echo '  export LD_PRELOAD="$$BRIDGE_SO$${LD_PRELOAD:+:$$LD_PRELOAD}"' \
+		>> $(TARGET_A68)
+	@echo 'fi' >> $(TARGET_A68)
 	@echo 'A68G="$${A68G:-$(strip $(A68G))}"' >> $(TARGET_A68)
 	@echo 'if [ ! -x "$$A68G" ] && \' >> $(TARGET_A68)
 	@echo '   ! command -v "$$A68G" >/dev/null 2>&1; then' >> $(TARGET_A68)
@@ -299,7 +335,7 @@ $(TARGET_A68): $(A68_SRCS)
 	@echo 'else' >> $(TARGET_A68)
 	@echo '  RUN_FLAG="-O2"' >> $(TARGET_A68)
 	@echo 'fi' >> $(TARGET_A68)
-	@echo '"$$A68G" --quiet $$RUN_FLAG \' >> $(TARGET_A68)
+	@echo '"$$A68G" --quiet --heap 67108864 $$RUN_FLAG \' >> $(TARGET_A68)
 	@echo '  "$$SCRIPT_DIR/ports/a68/src/se_a68.a68" \' >> $(TARGET_A68)
 	@echo '  -- "$$@"' >> $(TARGET_A68)
 	@echo 'RC=$$?' >> $(TARGET_A68)
@@ -312,14 +348,23 @@ $(TARGET_A68): $(A68_SRCS)
 
 $(TARGET_GO): $(GO_SRCS)
 	@echo "==> Compiling $(TARGET_GO) with Go..."
-	(cd ports/go && $(GO) build -o ../../$(TARGET_GO) ./cmd/se-go)
+	(cd ports/go && \
+		$(GO) build -ldflags="-s -w" -o ../../$(TARGET_GO) ./cmd/se-go)
 
 $(TARGET_LISP): $(LISP_SRCS)
 	@echo "==> Compiling $(TARGET_LISP) with SBCL..."
 	$(SBCL) --noinform --non-interactive \
 		--load ports/lisp/build.lisp
 
-$(TARGET_PERL): $(PERL_SRCS)
+$(PERL_BRIDGE_SO): $(PERL_BRIDGE_SRC) src/include/se_plugin_abi.h
+	@echo "==> Compiling Perl plugin bridge ($@)..."
+	mkdir -p $(dir $@)
+	$(CC) -shared -fPIC -O2 -Wall -Wextra \
+		$$(perl -MExtUtils::Embed -e ccopts) \
+		-Isrc/include \
+		$< -o $@ -ldl
+
+$(TARGET_PERL): $(PERL_SRCS) $(PERL_BRIDGE_SO)
 	@echo "==> Generating $(TARGET_PERL) launcher..."
 	cp -f ports/perl/bin/se-pl $(TARGET_PERL)
 	chmod +x $(TARGET_PERL)
@@ -387,13 +432,20 @@ $(TARGET_FORTRAN): $(FORTRAN_SRCS)
 		ports/fortran/build/se_plugin_mgr.o \
 		ports/fortran/build/se_editor.o \
 		ports/fortran/build/se_for.o \
-		-o $(TARGET_FORTRAN)
+		-ldl -o $(TARGET_FORTRAN)
 
 $(TARGET_CPP): $(CPP_SRCS) $(CPP_HEADERS)
 	@echo "==> Compiling $(TARGET_CPP) with $(CXX)..."
-	$(CXX) $(CXXFLAGS) -o $(TARGET_CPP) $(CPP_SRCS)
+	$(CXX) $(CXXFLAGS) -o $(TARGET_CPP) $(CPP_SRCS) -ldl
 
-$(TARGET_JAVA): $(JAVA_SRCS)
+$(JAVA_JNI_LIB): $(JAVA_C_SRCS)
+	@echo "==> Compiling $(JAVA_JNI_LIB)..."
+	mkdir -p ports/java/build
+	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include \
+		-I$(JAVA_INCLUDE) -I$(JAVA_INCLUDE)/linux \
+		-o $(JAVA_JNI_LIB) $(JAVA_C_SRCS) -ldl
+
+$(TARGET_JAVA): $(JAVA_SRCS) $(JAVA_JNI_LIB)
 	@echo "==> Compiling $(TARGET_JAVA) with $(JAVAC)..."
 	mkdir -p ports/java/build
 	$(JAVAC) -d ports/java/build $(JAVA_SRCS)
@@ -635,10 +687,12 @@ demo-next: se-next-cpm se-next-native
 	@echo "==> Running live ZX Spectrum Next emulator demo..."
 	python3 tools/demo_next.py --target all
 
-test-linux: $(TARGET_LINUX)
+test-linux: $(TARGET_LINUX) $(MARKDOWN_SO)
 	@echo "==> Running Linux Native Profile automated test suite..."
 	python3 tests/test_linux_native.py
 	python3 tests/test_browser_file_management.py
+	python3 tests/test_linux_plugins.py
+	python3 tests/test_linux_markdown_plugin.py
 
 test-rust: $(TARGET_RUST)
 	@echo "==> Running Linux Native Rust Profile automated test suite..."
@@ -748,6 +802,7 @@ clean:
 	rm -f $(TARGET) $(TARGET_SEC) $(TARGET_LINUX) $(TARGET_RUST) \
 		$(TARGET_GO) $(TARGET_LISP) $(TARGET_PERL) $(TARGET_FORTRAN) \
 		$(TARGET_CPP) $(TARGET_JAVA) ports/java/build/*.class \
+		ports/java/build/*.so \
 		ports/fortran/build/*.o ports/fortran/build/*.mod \
 		$(TARGET_PASCAL) ports/pascal/build/*.ppu \
 		ports/pascal/build/*.o \
@@ -757,4 +812,5 @@ clean:
 		$(TARGET_NEXT_DOT) SE SE_NEX.BIN dot_se.bin SEC.map *.lst \
 		src/*.lst *.obj src/*.obj *.lis *.def *.map *.sym src/*.o \
 		src/*.map src/*.sym plugins/*.PRL plugins/*.OVL plugins/*.bin \
-		plugins/*.lst plugins/*.sym
+		plugins/*.lst plugins/*.sym plugins/*.so \
+		ports/perl/lib/se_plugin_bridge.so

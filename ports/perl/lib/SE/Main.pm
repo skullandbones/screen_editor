@@ -7,6 +7,7 @@ use warnings;
 use SE::HAL;
 use SE::Config;
 use SE::Buffer;
+use SE::Plugin;
 use SE::Editor;
 use SE::Render;
 
@@ -54,6 +55,7 @@ sub run {
     SE::Config::init_defaults();
     SE::Config::discover_and_load();
     SE::Buffer::init();
+    SE::Plugin::init();
 
     if (defined $target_file) {
         if ($target_file =~ /^(.*?):(\d+)$/) {
@@ -90,7 +92,9 @@ sub run {
         $SE::Render::is_splash_screen = 1;
     }
 
-    return SE::Editor::run_editor_loop();
+    my $exit_code = SE::Editor::run_editor_loop();
+    SE::Plugin::cleanup();
+    return $exit_code;
 }
 
 1;

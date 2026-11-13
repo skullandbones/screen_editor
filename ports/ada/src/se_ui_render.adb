@@ -317,7 +317,12 @@ package body Se_Ui_Render is
                  Msg (Msg'First .. Msg'First + F4_Len - 1);
             end;
          else
-            Lines_Cnt := (ER - SR) + 1;
+            Lines_Cnt := ER - SR;
+            if EC > 0 then
+               Lines_Cnt := Lines_Cnt + 1;
+            elsif Lines_Cnt = 0 then
+               Lines_Cnt := 1;
+            end if;
             declare
                L_S : constant String :=
                  Trim (Natural'Image (Lines_Cnt), Ada.Strings.Both);
@@ -347,7 +352,12 @@ package body Se_Ui_Render is
                  Msg (Msg'First .. Msg'First + F4_Len - 1);
             end;
          else
-            Lines_Cnt := (ER - SR) + 1;
+            Lines_Cnt := ER - SR;
+            if EC > 0 then
+               Lines_Cnt := Lines_Cnt + 1;
+            elsif Lines_Cnt = 0 then
+               Lines_Cnt := 1;
+            end if;
             declare
                L_S : constant String :=
                  Trim (Natural'Image (Lines_Cnt), Ada.Strings.Both);
@@ -749,8 +759,7 @@ package body Se_Ui_Render is
             return "    Ctrl+K           Help / Solidify block   "
               & "Ctrl+P          Plugins pop-up";
          when 8 =>
-            return "    Ctrl+Z           Plugin Manager          "
-              & "Ctrl+Y          Beautify text";
+            return "    Ctrl+Y           Beautify text";
          when 9 =>
             return "  NAVIGATION & SEARCH:                                  "
               & "        ";

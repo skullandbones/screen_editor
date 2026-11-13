@@ -69,6 +69,8 @@ public final class Main {
         Buffer.get().resetEmpty();
         HAL.consoleInit();
         Editor.syncGeometry();
+        PluginManager.initRegistry();
+        PluginManager.autoload();
 
         if (!filePath.isEmpty()) {
             FileIO.load(filePath);
@@ -101,6 +103,7 @@ public final class Main {
             }
         }
 
+        PluginManager.cleanup();
         HAL.consoleCleanup();
         System.exit(0);
     }

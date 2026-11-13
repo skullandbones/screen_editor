@@ -15,9 +15,12 @@ public final class FileIO {
     public static int load(String path) {
         File f = new File(path);
         if (!f.exists() || !f.isFile()) {
-            UIModal.alert("File Not Found", "'" + path + "' was not found.",
-                          "Specified file not found on disk.");
-            return -1;
+            // Non-existent file: start an empty document bound to the name
+            Buffer nb = Buffer.get();
+            nb.resetEmpty();
+            nb.currentFilename = path;
+            nb.fileFormat = Constants.FMT_LINUX;
+            return 0;
         }
 
         Buffer b = Buffer.get();

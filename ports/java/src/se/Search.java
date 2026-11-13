@@ -6,7 +6,8 @@ package se;
 public final class Search {
     private static String lastSearchQuery = "";
     private static String lastReplaceQuery = "";
-    private static boolean matchCase = false;
+    private static boolean matchCase = true;
+    private static boolean hadPreviousMatch = false;
 
     private Search() {}
 
@@ -144,6 +145,85 @@ public final class Search {
             HAL.consoleSetCursorVis(true);
             HAL.consoleFlush();
         }
+    }
+
+    public static boolean getHadPreviousMatch() {
+        return hadPreviousMatch;
+    }
+
+    public static void setHadPreviousMatch(boolean v) {
+        hadPreviousMatch = v;
+    }
+
+    public static int[] findNextBounded(String query, int startRow,
+                                        int startCol, int stopRow,
+                                        int stopCol) {
+        if (query == null || query.isEmpty()) return null;
+        Buffer b = Buffer.get();
+        b.packLine(b.curRow);
+        int total = b.lines.size();
+        if (total == 0) return null;
+        String target = matchCase ? query : query.toLowerCase();
+
+        for (int r = startRow; r < total; ++r) {
+            String line = b.getLineText(r);
+            String cmp = matchCase ? line : line.toLowerCase();
+            int from = (r == startRow) ? startCol : 0;
+            int idx = (from <= cmp.length()) ? cmp.indexOf(target, from) : -1;
+            if (idx >= 0) return new int[]{r, idx};
+        }
+        int endR = Math.min(stopRow, total - 1);
+        for (int r = 0; r <= endR; ++r) {
+            String line = b.getLineText(r);
+            String cmp = matchCase ? line : line.toLowerCase();
+            int idx = cmp.indexOf(target);
+            if (idx >= 0 && (r < stopRow || idx < stopCol)) {
+                return new int[]{r, idx};
+            }
+        }
+        return null;
+    }
+
+    public static int[] findPrevBounded(String query, int startRow,
+                                        int startCol, int stopRow,
+                                        int stopCol) {
+        if (query == null || query.isEmpty()) return null;
+        Buffer b = Buffer.get();
+        b.packLine(b.curRow);
+        int total = b.lines.size();
+        if (total == 0) return null;
+        String target = matchCase ? query : query.toLowerCase();
+
+        if (startRow < total) {
+            for (int r = startRow; r >= 0; --r) {
+                String line = b.getLineText(r);
+                String cmp = matchCase ? line : line.toLowerCase();
+                int maxCol = (r == startRow) ? startCol : line.length();
+                int last = -1;
+                int c = 0;
+                while (c <= maxCol && c < line.length()) {
+                    int found = cmp.indexOf(target, c);
+                    if (found < 0 || found > maxCol) break;
+                    last = found;
+                    c = found + 1;
+                }
+                if (last >= 0) return new int[]{r, last};
+            }
+        }
+        for (int r = total - 1; r >= stopRow; --r) {
+            String line = b.getLineText(r);
+            String cmp = matchCase ? line : line.toLowerCase();
+            int last = -1;
+            int c = 0;
+            while (c < line.length()) {
+                int found = cmp.indexOf(target, c);
+                if (found < 0) break;
+                if (r > stopRow || found > stopCol) last = found;
+                c = found + 1;
+            }
+            if (last >= 0) return new int[]{r, last};
+        }
+        return null;
     }
 
     public static int[] findNext(String query, int startRow, int startCol,

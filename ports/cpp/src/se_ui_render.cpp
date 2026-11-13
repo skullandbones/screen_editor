@@ -148,8 +148,7 @@ void render_line(size_t doc_row) {
                     hal_console_set_attr(ATTR_NORMAL);
                     in_inv = false;
                 }
-                char out_ch = (ch >= 0x20 && ch <= 0x7E) ? ch : '.';
-                hal_console_putc(out_ch);
+                hal_console_putc(ch);
                 printed++;
             }
             vis_col++;
@@ -434,8 +433,7 @@ static const std::vector<std::string> HELP_LINES = {
     "Ctrl+Q          Quit to OS",
     "    Ctrl+K           Help / Solidify block   "
     "Ctrl+P          Plugins pop-up",
-    "    Ctrl+Z           Plugin Manager          "
-    "Ctrl+Y          Beautify text",
+    "    Ctrl+Y           Beautify text",
     "  NAVIGATION & SEARCH:",
     "    Arrow Keys       Move Up/Down/Left/Right "
     "Ctrl+A / Home   Start of line",

@@ -852,9 +852,14 @@ contains
     fname = runBrowserDialog(browserModeOpen, "")
   end function uiBrowserOpenDialog
 
-  function uiBrowserSaveDialog() result(fname)
+  function uiBrowserSaveDialog(prefill) result(fname)
+    character(len=*), intent(in), optional :: prefill
     character(len=maxFilenameLen) :: fname
-    fname = runBrowserDialog(browserModeSave, currentFilename)
+    if (present(prefill)) then
+      fname = runBrowserDialog(browserModeSave, prefill)
+    else
+      fname = runBrowserDialog(browserModeSave, currentFilename)
+    end if
   end function uiBrowserSaveDialog
 
   function uiBrowserInsertDialog() result(fname)

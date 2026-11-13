@@ -304,6 +304,14 @@ PROC hal keyboard get key = INT: (
         key right
       ELIF b2 = ABS "D" THEN
         key left
+      ELIF b2 = ABS "a" THEN
+        key shift up
+      ELIF b2 = ABS "b" THEN
+        key shift down
+      ELIF b2 = ABS "c" THEN
+        key shift right
+      ELIF b2 = ABS "d" THEN
+        key shift left
       ELIF b2 = ABS "H" THEN
         key home
       ELIF b2 = ABS "F" THEN
@@ -333,10 +341,18 @@ PROC hal keyboard get key = INT: (
           ELIF prefix = 5 THEN key pgup
           ELIF prefix = 6 THEN key pgdn
           ELSE 0 FI
-        ELIF b2 = ABS "A" THEN key up
-        ELIF b2 = ABS "B" THEN key down
-        ELIF b2 = ABS "C" THEN key right
-        ELIF b2 = ABS "D" THEN key left
+        ELIF b2 = ABS "A" OR b2 = ABS "a" THEN
+          (modifier = 2 OR prefix = 2 OR b2 = ABS "a" | key shift up |
+           key up)
+        ELIF b2 = ABS "B" OR b2 = ABS "b" THEN
+          (modifier = 2 OR prefix = 2 OR b2 = ABS "b" | key shift down |
+           key down)
+        ELIF b2 = ABS "C" OR b2 = ABS "c" THEN
+          (modifier = 2 OR prefix = 2 OR b2 = ABS "c" | key shift right |
+           key right)
+        ELIF b2 = ABS "D" OR b2 = ABS "d" THEN
+          (modifier = 2 OR prefix = 2 OR b2 = ABS "d" | key shift left |
+           key left)
         ELIF b2 = ABS "L" OR b2 = ABS "@" THEN key ins
         ELIF b2 = ABS "H" THEN
           IF modifier = 5 THEN key ctrl t ELSE key home FI

@@ -119,7 +119,8 @@ package body Se_Ui_Browser is
       Se_Hal.Hal_Console_Clear_Eol;
    end Draw_Rule;
 
-   function Run_Browser (Mode : Natural) return String is
+   function Run_Browser
+     (Mode : Natural; Prefill : String := "") return String is
       Rows, Cols       : Natural;
       Active_Text_Rows : Natural;
       Rule_W           : Natural;
@@ -550,16 +551,23 @@ package body Se_Ui_Browser is
       end;
 
       if Mode = BROWSER_MODE_SAVE then
-         declare
-            Cur_Fn : constant String := Se_Buffer.Get_Current_Filename;
-         begin
-            if Cur_Fn'Length > 0 then
-               Input_Len := Natural'Min (Cur_Fn'Length, Input_Buf'Length);
-               Input_Buf (1 .. Input_Len) :=
-                 Cur_Fn (Cur_Fn'First .. Cur_Fn'First + Input_Len - 1);
-               Input_Pos := Input_Len;
-            end if;
-         end;
+         if Prefill'Length > 0 then
+            Input_Len := Natural'Min (Prefill'Length, Input_Buf'Length);
+            Input_Buf (1 .. Input_Len) :=
+              Prefill (Prefill'First .. Prefill'First + Input_Len - 1);
+            Input_Pos := Input_Len;
+         else
+            declare
+               Cur_Fn : constant String := Se_Buffer.Get_Current_Filename;
+            begin
+               if Cur_Fn'Length > 0 then
+                  Input_Len := Natural'Min (Cur_Fn'Length, Input_Buf'Length);
+                  Input_Buf (1 .. Input_Len) :=
+                    Cur_Fn (Cur_Fn'First .. Cur_Fn'First + Input_Len - 1);
+                  Input_Pos := Input_Len;
+               end if;
+            end;
+         end if;
       end if;
 
       loop
@@ -1423,9 +1431,9 @@ package body Se_Ui_Browser is
       return Run_Browser (BROWSER_MODE_OPEN);
    end Ui_Browser_Open_Dialog;
 
-   function Ui_Browser_Save_Dialog return String is
+   function Ui_Browser_Save_Dialog (Prefill : String := "") return String is
    begin
-      return Run_Browser (BROWSER_MODE_SAVE);
+      return Run_Browser (BROWSER_MODE_SAVE, Prefill);
    end Ui_Browser_Save_Dialog;
 
    function Ui_Browser_Insert_Dialog return String is

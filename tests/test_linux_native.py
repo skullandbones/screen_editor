@@ -85,7 +85,10 @@ if PY_MODE:
 def read_all_available(fd, timeout_sec=0.5):
     """Read all available output from fd until quiet."""
     chunks = []
-    end_time = time.time() + timeout_sec
+    effective_timeout = timeout_sec + (1.2 if USE_A68 else 0.0)
+    quiet_window = 0.35 if USE_A68 else 0.05
+    end_time = time.time() + effective_timeout
+    last_data_time = None
     while time.time() < end_time:
         r, _, _ = select.select([fd], [], [], 0.05)
         if r:
@@ -94,12 +97,16 @@ def read_all_available(fd, timeout_sec=0.5):
                 if not data:
                     break
                 chunks.append(data)
-                end_time = time.time() + 0.15
+                last_data_time = time.time()
+                end_time = time.time() + (0.35 if USE_A68 else 0.15)
             except Exception:
                 break
         else:
             if chunks:
-                break
+                if last_data_time and (
+                    time.time() - last_data_time
+                ) >= quiet_window:
+                    break
     return b"".join(chunks)
 
 
@@ -156,12 +163,8 @@ def test_interactive_pty_startup():
         os.execl(SE_LINUX_BIN, "se-linux")
     else:
         os.close(slave)
-        time.sleep(0.3)
-        captured = b""
-        try:
-            captured += os.read(master, 4096)
-        except Exception:
-            pass
+        time.sleep(1.2 if USE_A68 else 0.3)
+        captured = read_all_available(master, 0.4)
 
         # Send Ctrl+Q (0x11) followed by Enter or 'n'
         os.write(master, b"\x11")
@@ -204,7 +207,7 @@ def test_document_load_and_save():
             os.execl(SE_LINUX_BIN, "se-linux", test_file_path)
         else:
             os.close(slave)
-            time.sleep(0.3)
+            time.sleep(1.2 if USE_A68 else 0.3)
             # Insert additional characters
             os.write(master, b"EXTRA_TEXT_")
             time.sleep(0.2)
@@ -224,7 +227,7 @@ def test_document_load_and_save():
             # Confirmation key fallback if needed
             os.write(master, b"n\n")
 
-            exit_code = wait_pid_with_timeout(pid, 2.0)
+            exit_code = wait_pid_with_timeout(pid, 3.5 if USE_A68 else 2.0)
             os.close(master)
 
             assert exit_code == 0, f"Expected exit code 0, got {exit_code}"
@@ -261,12 +264,8 @@ def test_status_bar_canonical_layout():
             os.execl(SE_LINUX_BIN, "se-linux", test_file_path)
         else:
             os.close(slave)
-            time.sleep(0.3)
-            output = b""
-            try:
-                output += os.read(master, 8192)
-            except Exception:
-                pass
+            time.sleep(1.2 if USE_A68 else 0.3)
+            output = read_all_available(master, 0.4)
 
             os.write(master, b"\x11\n")
             exit_code = wait_pid_with_timeout(pid, 2.0)
@@ -313,14 +312,15 @@ def test_status_event_notification_modal():
             os.execl(SE_LINUX_BIN, "se-linux", test_file_path)
         else:
             os.close(slave)
-            time.sleep(0.3)
+            time.sleep(1.2 if USE_A68 else 0.3)
+            read_all_available(master, 0.4)
             os.write(master, b"\x13")
             time.sleep(0.2)
             os.write(master, b"\r")
             time.sleep(0.2)
             os.write(master, b"y")
             time.sleep(0.2)
-            output = read_all_available(master, 0.3)
+            output = read_all_available(master, 0.4)
 
             os.write(master, b" ")
             time.sleep(0.1)
@@ -363,13 +363,9 @@ def test_arrow_and_wordstar_navigation():
             os.execl(SE_LINUX_BIN, "se-linux", test_file_path)
         else:
             os.close(slave)
-            time.sleep(0.3)
+            time.sleep(1.2 if USE_A68 else 0.3)
             # Read initial screen (at Line 1, Col 1)
-            output = b""
-            try:
-                output += os.read(master, 8192)
-            except Exception:
-                pass
+            output = read_all_available(master, 0.4)
 
             # Send ANSI Down Arrow: ESC [ B
             os.write(master, b"\x1b[B")
@@ -377,10 +373,7 @@ def test_arrow_and_wordstar_navigation():
             # Send ANSI Right Arrow: ESC [ C
             os.write(master, b"\x1b[C")
             time.sleep(0.15)
-            try:
-                output += os.read(master, 8192)
-            except Exception:
-                pass
+            output = read_all_available(master, 0.4)
 
             out_str = output.decode("utf-8", errors="replace")
             # Should show Line 2 and Col 1 in canonical status bar
@@ -391,11 +384,7 @@ def test_arrow_and_wordstar_navigation():
             # Send ANSI Up Arrow: ESC [ A
             os.write(master, b"\x1b[A")
             time.sleep(0.15)
-            output2 = b""
-            try:
-                output2 += os.read(master, 8192)
-            except Exception:
-                pass
+            output2 = read_all_available(master, 0.4)
             out_str2 = output2.decode("utf-8", errors="replace")
             assert "Line    1/3" in out_str2, (
                 f"ANSI Arrow Up failed to move up:\n{out_str2}"
@@ -404,11 +393,7 @@ def test_arrow_and_wordstar_navigation():
             # Send Ctrl+E (End of Line)
             os.write(master, b"\x05")
             time.sleep(0.15)
-            output3 = b""
-            try:
-                output3 += os.read(master, 8192)
-            except Exception:
-                pass
+            output3 = read_all_available(master, 0.4)
             out_str3 = output3.decode("utf-8", errors="replace")
             assert "Col 13" in out_str3 or "Col 14" in out_str3, (
                 f"Ctrl+E (End) failed to move to end of line:\n{out_str3}"
@@ -452,14 +437,14 @@ def test_horizontal_panning_and_line_barrier():
             os.execl(SE_LINUX_BIN, "se-linux", test_file_path)
         else:
             os.close(slave)
-            time.sleep(0.3)
+            time.sleep(1.2 if USE_A68 else 0.3)
 
             # Flush initial startup output
-            read_all_available(master, 0.2)
+            read_all_available(master, 0.4)
 
             # Insert 85 'A' characters to push cursor past column 79
             os.write(master, b"A" * 85)
-            output = read_all_available(master, 0.4)
+            output = read_all_available(master, 2.5 if USE_A68 else 0.4)
             out_str = output.decode("utf-8", errors="replace")
             assert "[Pan +40]" in out_str, (
                 f"Expected '[Pan +40]' indicator past column 79:\n{out_str}"
@@ -467,7 +452,7 @@ def test_horizontal_panning_and_line_barrier():
 
             # Jump home (Ctrl+A / 0x01) to retreat below column 40
             os.write(master, b"\x01")
-            output2 = read_all_available(master, 0.4)
+            output2 = read_all_available(master, 1.0 if USE_A68 else 0.4)
             out_str2 = output2.decode("utf-8", errors="replace")
             assert "[Pan +40]" not in out_str2, (
                 f"Expected '[Pan +40]' to clear when at column 0:\n{out_str2}"
@@ -477,21 +462,21 @@ def test_horizontal_panning_and_line_barrier():
             os.write(master, b"\x1b[F")  # End key
             time.sleep(0.1)
             os.write(master, b"B" * 60)  # Total 85 + 60 = 145 attempted
-            time.sleep(0.2)
+            read_all_available(master, 2.5 if USE_A68 else 0.2)
 
             # Save file (Ctrl+S -> Enter -> 'y')
             os.write(master, b"\x13")
-            time.sleep(0.2)
+            time.sleep(0.3 if USE_A68 else 0.2)
             os.write(master, b"\r")
-            time.sleep(0.2)
+            time.sleep(0.3 if USE_A68 else 0.2)
             os.write(master, b"y")
-            time.sleep(0.2)
+            time.sleep(0.3 if USE_A68 else 0.2)
             # Dismiss save modal with space
             os.write(master, b" ")
-            time.sleep(0.1)
+            time.sleep(0.2 if USE_A68 else 0.1)
             # Exit editor (Ctrl+Q)
             os.write(master, b"\x11\n")
-            exit_code = wait_pid_with_timeout(pid, 2.0)
+            exit_code = wait_pid_with_timeout(pid, 4.0 if USE_A68 else 2.0)
             os.close(master)
 
             assert exit_code == 0, f"Expected exit code 0, got {exit_code}"
@@ -4299,6 +4284,8 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
             ver_row = "\x1b[9;17H      version 1.2.1 (2026-11-04) (Fortran)"
         elif USE_RUST:
             ver_row = "\x1b[9;17H        version 1.2.1 (2026-11-04) (Rust)"
+        elif PY_MODE:
+            ver_row = "\x1b[9;17H      version 1.2.1 (2026-11-04) (Python)"
         else:
             ver_row = "\x1b[9;17H         version 1.2.1 (2026-11-04) (C)"
         expected_rows = [

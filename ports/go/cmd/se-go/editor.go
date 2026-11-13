@@ -160,21 +160,19 @@ func adjustColToTarget() {
 	gBuf.mu.Lock()
 	tgt := gBuf.targetVisCol
 	lineLen := len(gBuf.activeLineBuf)
-	vis := 0
-	col := 0
-	for i := 0; i < lineLen; i++ {
-		step := 1
-		if gBuf.activeLineBuf[i] == '\t' {
-			step = tabW - (vis % tabW)
+	visAcc := 0
+	charIdx := 0
+	for charIdx < lineLen && visAcc < tgt {
+		if gBuf.activeLineBuf[charIdx] == '\t' {
+			spaces := tabW - (visAcc % tabW)
+			visAcc += spaces
+			charIdx++
+		} else {
+			visAcc++
+			charIdx++
 		}
-		if vis+step > tgt {
-			col = i
-			break
-		}
-		vis += step
-		col = i + 1
 	}
-	gBuf.curCol = col
+	gBuf.curCol = charIdx
 	gBuf.mu.Unlock()
 }
 
@@ -226,22 +224,55 @@ func updateHorizontalPan() int {
 }
 
 func doArrowLeft() {
-	gBuf.mu.Lock()
-	col := gBuf.curCol
+	cr, col := getCurPos()
 	if col > 0 {
+		gBuf.mu.Lock()
 		gBuf.curCol = col - 1
-	}
-	gBuf.mu.Unlock()
+		gBuf.mu.Unlock()
 
-	vis := calcVisualCol()
-	gBuf.mu.Lock()
-	gBuf.targetVisCol = vis
-	gBuf.mu.Unlock()
+		vis := calcVisualCol()
+		gBuf.mu.Lock()
+		gBuf.targetVisCol = vis
+		gBuf.mu.Unlock()
 
-	updateSelectingBlockCursor()
-	if updateHorizontalPan() != 0 ||
-		getBlockMode() == blockModeSelecting {
-		renderAllLines()
+		updateSelectingBlockCursor()
+		if updateHorizontalPan() != 0 ||
+			getBlockMode() == blockModeSelecting {
+			renderAllLines()
+		} else {
+			renderStatusBar()
+			locateCursor()
+		}
+	} else if cr > 0 {
+		packLine(cr)
+		newRow := cr - 1
+		scrolled := false
+		gBuf.mu.Lock()
+		gBuf.curRow = newRow
+		if newRow < gBuf.viewTopRow {
+			gBuf.viewTopRow = newRow
+			scrolled = true
+		}
+		gBuf.mu.Unlock()
+
+		unpackLine(newRow)
+		gBuf.mu.Lock()
+		gBuf.curCol = len(gBuf.activeLineBuf)
+		gBuf.mu.Unlock()
+
+		vis := calcVisualCol()
+		gBuf.mu.Lock()
+		gBuf.targetVisCol = vis
+		gBuf.mu.Unlock()
+
+		updateSelectingBlockCursor()
+		if updateHorizontalPan() != 0 || scrolled ||
+			getBlockMode() == blockModeSelecting {
+			renderAllLines()
+		} else {
+			renderStatusBar()
+			locateCursor()
+		}
 	} else {
 		renderStatusBar()
 		locateCursor()
@@ -249,22 +280,55 @@ func doArrowLeft() {
 }
 
 func doArrowRight() {
+	cr, col := getCurPos()
 	gBuf.mu.Lock()
-	col := gBuf.curCol
-	if col < len(gBuf.activeLineBuf) {
+	lineLen := len(gBuf.activeLineBuf)
+	gBuf.mu.Unlock()
+	tot := getTotalLines()
+
+	if col < lineLen {
+		gBuf.mu.Lock()
 		gBuf.curCol = col + 1
-	}
-	gBuf.mu.Unlock()
+		gBuf.mu.Unlock()
 
-	vis := calcVisualCol()
-	gBuf.mu.Lock()
-	gBuf.targetVisCol = vis
-	gBuf.mu.Unlock()
+		vis := calcVisualCol()
+		gBuf.mu.Lock()
+		gBuf.targetVisCol = vis
+		gBuf.mu.Unlock()
 
-	updateSelectingBlockCursor()
-	if updateHorizontalPan() != 0 ||
-		getBlockMode() == blockModeSelecting {
-		renderAllLines()
+		updateSelectingBlockCursor()
+		if updateHorizontalPan() != 0 ||
+			getBlockMode() == blockModeSelecting {
+			renderAllLines()
+		} else {
+			renderStatusBar()
+			locateCursor()
+		}
+	} else if cr+1 < tot {
+		packLine(cr)
+		newRow := cr + 1
+		_, _, textRows := getActiveDimsWithText()
+		tRows := int(textRows)
+		scrolled := false
+		gBuf.mu.Lock()
+		gBuf.curRow = newRow
+		gBuf.curCol = 0
+		gBuf.targetVisCol = 0
+		if newRow >= gBuf.viewTopRow+tRows {
+			gBuf.viewTopRow = newRow + 1 - tRows
+			scrolled = true
+		}
+		gBuf.mu.Unlock()
+
+		unpackLine(newRow)
+		updateSelectingBlockCursor()
+		if updateHorizontalPan() != 0 || scrolled ||
+			getBlockMode() == blockModeSelecting {
+			renderAllLines()
+		} else {
+			renderStatusBar()
+			locateCursor()
+		}
 	} else {
 		renderStatusBar()
 		locateCursor()
@@ -529,7 +593,12 @@ func insertChar(c byte) {
 func doEnterSplit() {
 	if getBlockMode() == blockModeSelecting {
 		solidifyBlock()
+		renderStatusBar()
+		locateCursor()
 		return
+	}
+	if getBlockMode() == blockModeSolidified {
+		cancelBlock()
 	}
 
 	cr, cc := getCurPos()
@@ -607,6 +676,9 @@ func doBackspace() {
 	if getBlockMode() == blockModeSelecting {
 		cancelBlock()
 		return
+	}
+	if getBlockMode() == blockModeSolidified {
+		cancelBlock()
 	}
 
 	cr, cc := getCurPos()
@@ -740,6 +812,38 @@ func editorHandleKey(k uint8) {
 		doArrowLeft()
 	case keyRight:
 		doArrowRight()
+	case keyShiftUp:
+		if getBlockMode() == blockModeOff {
+			startNewBlockAtCursor()
+		} else if getBlockMode() == blockModeSolidified {
+			cancelBlock()
+			startNewBlockAtCursor()
+		}
+		doArrowUp()
+	case keyShiftDown:
+		if getBlockMode() == blockModeOff {
+			startNewBlockAtCursor()
+		} else if getBlockMode() == blockModeSolidified {
+			cancelBlock()
+			startNewBlockAtCursor()
+		}
+		doArrowDown()
+	case keyShiftLeft:
+		if getBlockMode() == blockModeOff {
+			startNewBlockAtCursor()
+		} else if getBlockMode() == blockModeSolidified {
+			cancelBlock()
+			startNewBlockAtCursor()
+		}
+		doArrowLeft()
+	case keyShiftRight:
+		if getBlockMode() == blockModeOff {
+			startNewBlockAtCursor()
+		} else if getBlockMode() == blockModeSolidified {
+			cancelBlock()
+			startNewBlockAtCursor()
+		}
+		doArrowRight()
 	case keyPgUp, keyCtrlU:
 		doPageUp()
 	case keyPgDn, keyCtrlV:
@@ -777,8 +881,7 @@ func editorHandleKey(k uint8) {
 		locateCursor()
 	case keyCtrlB:
 		toggleBlockMode()
-		renderStatusBar()
-		locateCursor()
+		renderAllLines()
 	case keyCtrlC:
 		doCopyBlock()
 	case keyCtrlX:
@@ -797,10 +900,6 @@ func editorHandleKey(k uint8) {
 		modalGotoLine()
 	case keyCtrlY:
 		beautifyAssemblyBuffer()
-	case keyCtrlZ:
-		pluginManagerUI()
-		halConsoleSetCursorVis(1)
-		renderAllLines()
 	case keyCtrlP:
 		showPluginPalette()
 	case keyCtrlW:

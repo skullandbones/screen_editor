@@ -451,8 +451,7 @@ contains
                     "Ctrl+Q          Quit to OS"
     helpLines(7)  = "    Ctrl+K           Help / Solidify block   " // &
                     "Ctrl+P          Plugins pop-up"
-    helpLines(8)  = "    Ctrl+Z           Plugin Manager          " // &
-                    "Ctrl+Y          Beautify text"
+    helpLines(8)  = "    Ctrl+Y           Beautify text"
     helpLines(9)  = "  NAVIGATION & SEARCH:"
     helpLines(10) = "    Arrow Keys       Move Up/Down/Left/Right " // &
                     "Ctrl+A / Home   Start of line"

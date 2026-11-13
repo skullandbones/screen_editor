@@ -77,20 +77,28 @@ public final class UIRender {
         boolean inInv = false;
         boolean rowInBlk = Block.isLineInBlock(docRow);
 
-        for (int i = 0; i < text.length(); ++i) {
+        int lineLen = text.length();
+        boolean blkOff = (Block.getMode() == Constants.BLOCK_OFF);
+        for (int i = 0; i < lineLen; ++i) {
             if (printed >= maxVis) break;
             char ch = text.charAt(i);
-            boolean baseInv = rowInBlk && Block.isCharInBlock(docRow, i);
+            boolean wantInv = !blkOff && rowInBlk &&
+                              Block.isCharInBlock(docRow, i);
 
             if (ch == '\t') {
                 int spaces = tabW - (visCol % tabW);
-                for (int s = 0; s < spaces; ++s) {
+                for (int sp = 0; sp < spaces; ++sp) {
                     if (visCol >= panLeft && printed < maxVis) {
-                        if (baseInv != inInv) {
-                            HAL.consoleSetAttr(baseInv ?
+                        boolean mf = (sp + 1 < spaces) || (i + 1 < lineLen);
+                        boolean edgeInv = blkOff &&
+                            ((panLeft > 0 && printed == 0) ||
+                             (printed + 1 == maxVis && mf));
+                        boolean charInv = wantInv || edgeInv;
+                        if (charInv != inInv) {
+                            HAL.consoleSetAttr(charInv ?
                                 Constants.ATTR_INVERSE :
                                 Constants.ATTR_NORMAL);
-                            inInv = baseInv;
+                            inInv = charInv;
                         }
                         HAL.consolePutc(' ');
                         printed++;
@@ -99,11 +107,16 @@ public final class UIRender {
                 }
             } else {
                 if (visCol >= panLeft && printed < maxVis) {
-                    if (baseInv != inInv) {
-                        HAL.consoleSetAttr(baseInv ?
+                    boolean mf = (i + 1) < lineLen;
+                    boolean edgeInv = blkOff &&
+                        ((panLeft > 0 && printed == 0) ||
+                         (printed + 1 == maxVis && mf));
+                    boolean charInv = wantInv || edgeInv;
+                    if (charInv != inInv) {
+                        HAL.consoleSetAttr(charInv ?
                             Constants.ATTR_INVERSE :
                             Constants.ATTR_NORMAL);
-                        inInv = baseInv;
+                        inInv = charInv;
                     }
                     HAL.consolePutc(ch);
                     printed++;
@@ -115,7 +128,9 @@ public final class UIRender {
         if (inInv) {
             HAL.consoleSetAttr(Constants.ATTR_NORMAL);
         }
-        HAL.consoleClearEol();
+        if (printed < maxVis) {
+            HAL.consoleClearEol();
+        }
     }
 
     public static void renderAllLines() {
@@ -385,8 +400,7 @@ public final class UIRender {
             "Ctrl+Q          Quit to OS",
             "    Ctrl+K           Help / Solidify block   " +
             "Ctrl+P          Plugins pop-up",
-            "    Ctrl+Z           Plugin Manager          " +
-            "Ctrl+Y          Beautify text",
+            "    Ctrl+Y           Beautify text",
             "  NAVIGATION & SEARCH:",
             "    Arrow Keys       Move Up/Down/Left/Right " +
             "Ctrl+A / Home   Start of line",
@@ -679,8 +693,8 @@ public final class UIRender {
                 isSplashScreen = 1;
                 HAL.consoleSetCursorVis(false);
                 needRender = true;
-            } else if (k == 'p' || k == 'P') {
-                PluginManager.showPluginPalette();
+            } else if (k == 'p' || k == 'P' || k == Constants.KEY_CTRL_Z) {
+                PluginManager.pluginManagerUI();
                 isSplashScreen = 1;
                 HAL.consoleSetCursorVis(false);
                 needRender = true;

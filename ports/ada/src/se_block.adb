@@ -22,6 +22,22 @@ package body Se_Block is
       CR, CC         : Natural;
       SR, SC, ER, EC : Natural;
    begin
+      if G_Block.Block_Mode = BLOCK_MODE_OFF then
+         G_Block.Norm_Start_Row := 0;
+         G_Block.Norm_Start_Col := 0;
+         G_Block.Norm_End_Row   := 0;
+         G_Block.Norm_End_Col   := 0;
+         return;
+      end if;
+
+      if G_Block.Block_Mode = BLOCK_MODE_SOLIDIFIED then
+         G_Block.Norm_Start_Row := G_Block.Start_Row;
+         G_Block.Norm_Start_Col := G_Block.Start_Col;
+         G_Block.Norm_End_Row   := G_Block.End_Row;
+         G_Block.Norm_End_Col   := G_Block.End_Col;
+         return;
+      end if;
+
       if G_Block.Block_Mode = BLOCK_MODE_SELECTING then
          Se_Buffer.Get_Cur_Pos (CR, CC);
          G_Block.End_Row := CR;
@@ -35,9 +51,9 @@ package body Se_Block is
 
       if SR > ER or else (SR = ER and then SC > EC) then
          G_Block.Norm_Start_Row := ER;
-         G_Block.Norm_Start_Col := EC;
+         G_Block.Norm_Start_Col := EC + 1;
          G_Block.Norm_End_Row   := SR;
-         G_Block.Norm_End_Col   := SC;
+         G_Block.Norm_End_Col   := SC + 1;
       else
          G_Block.Norm_Start_Row := SR;
          G_Block.Norm_Start_Col := SC;
@@ -69,6 +85,18 @@ package body Se_Block is
       E_Col := G_Block.Norm_End_Col;
    end Get_Norm_Bounds;
 
+   procedure Start_New_Block_At_Cursor is
+      CR, CC : Natural;
+   begin
+      Se_Buffer.Get_Cur_Pos (CR, CC);
+      G_Block.Block_Mode := BLOCK_MODE_SELECTING;
+      G_Block.Start_Row  := CR;
+      G_Block.Start_Col  := CC;
+      G_Block.End_Row    := CR;
+      G_Block.End_Col    := CC;
+      Normalize_Block_Bounds;
+   end Start_New_Block_At_Cursor;
+
    procedure Toggle_Block_Mode is
       CR, CC : Natural;
    begin
@@ -98,6 +126,11 @@ package body Se_Block is
          Se_Buffer.Get_Cur_Pos (CR, CC);
          G_Block.End_Row    := CR;
          G_Block.End_Col    := CC;
+         Normalize_Block_Bounds;
+         G_Block.Start_Row  := G_Block.Norm_Start_Row;
+         G_Block.Start_Col  := G_Block.Norm_Start_Col;
+         G_Block.End_Row    := G_Block.Norm_End_Row;
+         G_Block.End_Col    := G_Block.Norm_End_Col;
          G_Block.Block_Mode := BLOCK_MODE_SOLIDIFIED;
          Normalize_Block_Bounds;
          if G_Block.Norm_Start_Row = G_Block.Norm_End_Row
@@ -113,6 +146,10 @@ package body Se_Block is
    begin
       if G_Block.Block_Mode = BLOCK_MODE_OFF then
          return False;
+      end if;
+
+      if G_Block.Block_Mode = BLOCK_MODE_SELECTING then
+         Normalize_Block_Bounds;
       end if;
 
       SR := G_Block.Norm_Start_Row;
@@ -393,6 +430,9 @@ package body Se_Block is
          return;
       end if;
       Normalize_Block_Bounds;
+      if Is_Char_In_Block (Se_Buffer.G_Cur_Row, Se_Buffer.G_Cur_Col) then
+         return;
+      end if;
       Se_Buffer.Pack_Line (Se_Buffer.G_Cur_Row);
       Extract_Block (Lines, Lens, Count);
       Insert_Block_Text (Lines, Lens, Count);
@@ -403,37 +443,89 @@ package body Se_Block is
    end Do_Copy_Block;
 
    procedure Do_Move_Block is
-      Lines    : Block_Lines;
-      Lens     : Block_Lens;
-      Count    : Natural;
-      Dest_Row : Natural;
-      Dest_Col : Natural;
-      End_Row  : Natural;
-      End_Col  : Natural;
-      Dum      : Natural;
+      Lines      : Block_Lines;
+      Lens       : Block_Lens;
+      Count      : Natural;
+      Orig_Cr    : Natural;
+      Orig_Cc    : Natural;
+      Target_Row : Natural;
+      Target_Col : Natural;
+      Tot        : Natural;
+      End_Row    : Natural;
+      End_Col    : Natural;
+      SR, SC     : Natural;
+      ER, EC     : Natural;
+      Dum        : Natural;
    begin
       if G_Block.Block_Mode = BLOCK_MODE_OFF then
          return;
       end if;
       Normalize_Block_Bounds;
-      Se_Buffer.Pack_Line (Se_Buffer.G_Cur_Row);
+      if Is_Char_In_Block (Se_Buffer.G_Cur_Row, Se_Buffer.G_Cur_Col) then
+         return;
+      end if;
+      Orig_Cr := Se_Buffer.G_Cur_Row;
+      Orig_Cc := Se_Buffer.G_Cur_Col;
+      Se_Buffer.Pack_Line (Orig_Cr);
+      SR := G_Block.Norm_Start_Row;
+      SC := G_Block.Norm_Start_Col;
+      ER := G_Block.Norm_End_Row;
+      EC := G_Block.Norm_End_Col;
+
+      Target_Row := Orig_Cr;
+      Target_Col := Orig_Cc;
+      if Orig_Cr > ER or else (Orig_Cr = ER and then Orig_Cc >= EC) then
+         if Orig_Cr = ER then
+            if SR = ER then
+               if Orig_Cc >= (EC - SC) then
+                  Target_Col := Orig_Cc - (EC - SC);
+               else
+                  Target_Col := 0;
+               end if;
+            else
+               Target_Row := SR;
+               Target_Col := SC + (Orig_Cc - EC);
+            end if;
+         else
+            Target_Row := Orig_Cr - (ER - SR);
+         end if;
+      end if;
+
       Extract_Block (Lines, Lens, Count);
       Do_Delete_Block;
 
-      Dest_Row := Se_Buffer.G_Cur_Row;
-      Dest_Col := Se_Buffer.G_Cur_Col;
+      Tot := Se_Buffer.Get_Total_Lines;
+      if Target_Row >= Tot then
+         if Tot > 0 then
+            Target_Row := Tot - 1;
+         else
+            Target_Row := 0;
+         end if;
+      end if;
+
+      Se_Buffer.G_Cur_Row := Target_Row;
+      Se_Buffer.Unpack_Line (Target_Row);
+      if Target_Col > Se_Buffer.Get_Line_Len (Target_Row) then
+         Target_Col := Se_Buffer.Get_Line_Len (Target_Row);
+      end if;
+      Se_Buffer.G_Cur_Col := Target_Col;
+
       Insert_Block_Text (Lines, Lens, Count);
 
       if Count = 1 then
-         End_Row := Dest_Row;
-         End_Col := Dest_Col + Lens (1);
+         End_Row := Target_Row;
+         End_Col := Target_Col + Lens (1);
       else
-         End_Row := Dest_Row + Count - 1;
+         End_Row := Target_Row + Count - 1;
          End_Col := Lens (Count);
       end if;
 
       Set_Block_Bounds
-        (BLOCK_MODE_SOLIDIFIED, Dest_Row, Dest_Col, End_Row, End_Col);
+        (BLOCK_MODE_SOLIDIFIED, Target_Row, Target_Col, End_Row, End_Col);
+
+      Se_Buffer.G_Cur_Row := Target_Row;
+      Se_Buffer.G_Cur_Col := Target_Col;
+      Se_Buffer.Unpack_Line (Target_Row);
       Dum := Se_Editor.Update_Horizontal_Pan;
       pragma Unreferenced (Dum);
       Se_Ui_Render.Render_All_Lines;
