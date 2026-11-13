@@ -379,16 +379,16 @@ sub init {
         builtin_exec => \&run_rot13,
     };
 
-    # Slot 2: BEAUTIFY (Built-in)
+    # Slot 2: Empty by default (loaded dynamically from beautify.so)
     $slots[2] = {
         slot_id      => 2,
-        active       => 1,
-        is_builtin   => 1,
-        name         => "BEAUTIFY",
-        description  => "Mutates Active Document",
-        capabilities => SE_CAP_DOC_MUTATE,
+        active       => 0,
+        is_builtin   => 0,
+        name         => "",
+        description  => "",
+        capabilities => 0,
         so_path      => "",
-        builtin_exec => \&run_beautify,
+        builtin_exec => undef,
     };
 
     load_bridge();
@@ -490,6 +490,22 @@ sub autoload_plugins {
             }
             close($fh);
             last;
+        }
+    }
+
+    if (!$slots[2]->{active}) {
+        my @probes = (
+            "plugins/beautify.so",
+            "./beautify.so",
+            "beautify.so",
+            "$FindBin::Bin/plugins/beautify.so",
+            "$FindBin::Bin/../plugins/beautify.so",
+        );
+        for my $p (@probes) {
+            if (-f $p) {
+                load_so_into_slot(2, $p);
+                last;
+            }
         }
     }
 

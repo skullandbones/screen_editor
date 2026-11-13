@@ -883,9 +883,6 @@ sub run_editor_loop {
                 SE::Plugin::show_palette();
                 last if $SE::Render::exit_flag;
                 SE::Render::render_all_lines();
-            } elsif ($k == SE::HAL::KEY_CTRL_Y) {
-                SE::Plugin::run_beautify();
-                SE::Render::render_all_lines();
             } elsif ($k == SE::HAL::KEY_ESC) {
                 if ($SE::Block::block_mode != SE::Block::BLOCK_MODE_OFF) {
                     SE::Block::cancel_block();
