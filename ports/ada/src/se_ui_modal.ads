@@ -1,3 +1,5 @@
+with Se_Hal;
+
 package Se_Ui_Modal is
 
    MODAL_RES_YES    : constant := 1;
@@ -10,6 +12,15 @@ package Se_Ui_Modal is
    procedure Modal_Draw_Frame
      (Top, Left, Width, Height : Natural;
       Title                    : String);
+   procedure Modal_Draw_Horiz_Border (Row, Left, Width : Natural);
+   procedure Modal_Draw_Row_Centered
+     (Row, Left, Width : Natural;
+      Str              : String;
+      Attr             : Natural := Se_Hal.ATTR_NORMAL);
+   procedure Modal_Draw_Row_Left
+     (Row, Left, Width : Natural;
+      Str              : String;
+      Attr             : Natural := Se_Hal.ATTR_NORMAL);
    procedure Modal_Alert (Title, Line1, Line2 : String);
    procedure Modal_Notify_Status (Title, Msg : String);
    procedure Modal_File_Not_Found (Filename : String);

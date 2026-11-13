@@ -435,7 +435,7 @@ contains
 
   subroutine showHelpScreen()
     integer :: prevSplash, k
-    character(len=80) :: helpLines(18)
+    character(len=80) :: helpLines(17)
 
     prevSplash = isSplashScreen
     isSplashScreen = 1
@@ -451,27 +451,25 @@ contains
                     "Ctrl+Q          Quit to OS"
     helpLines(7)  = "    Ctrl+K           Help / Solidify block   " // &
                     "Ctrl+P          Plugins pop-up"
-    helpLines(8)  = "    Ctrl+Z           Plugin Manager          " // &
-                    "Ctrl+Y          Beautify text"
-    helpLines(9)  = "  NAVIGATION & SEARCH:"
-    helpLines(10) = "    Arrow Keys       Move Up/Down/Left/Right " // &
+    helpLines(8)  = "  NAVIGATION & SEARCH:"
+    helpLines(9)  = "    Arrow Keys       Move Up/Down/Left/Right " // &
                     "Ctrl+A / Home   Start of line"
-    helpLines(11) = "    Ctrl+U / PgUp    Page Up                 " // &
+    helpLines(10) = "    Ctrl+U / PgUp    Page Up                 " // &
                     "Ctrl+E / End    End of line"
-    helpLines(12) = "    Ctrl+V / PgDn    Page Down               " // &
+    helpLines(11) = "    Ctrl+V / PgDn    Page Down               " // &
                     "Ctrl+T          Top of file"
-    helpLines(13) = "    Ctrl+J           Goto line number        " // &
+    helpLines(12) = "    Ctrl+J           Goto line number        " // &
                     "Ctrl+G          Bottom of file"
-    helpLines(14) = "    Ctrl+F           Find text               " // &
+    helpLines(13) = "    Ctrl+F           Find text               " // &
                     "Ctrl+R          Replace text"
-    helpLines(15) = "    Ctrl+N           Repeat last search"
-    helpLines(16) = "  BLOCK OPERATIONS: [Ctrl+B] Toggle/Select  " // &
+    helpLines(14) = "    Ctrl+N           Repeat last search"
+    helpLines(15) = "  BLOCK OPERATIONS: [Ctrl+B] Toggle/Select  " // &
                     "[Ctrl+C] Copy  [Ctrl+X] Cut"
-    helpLines(17) = "                    [Ctrl+D] Delete Block   " // &
+    helpLines(16) = "                    [Ctrl+D] Delete Block   " // &
                     "[Ctrl+K] Block Menu Pop-up"
-    helpLines(18) = "                    Press any key to continue"
+    helpLines(17) = "                    Press any key to continue"
 
-    call renderCenteredTextBlock(helpLines, 18, 76)
+    call renderCenteredTextBlock(helpLines, 17, 76)
     k = halKeyboardWaitKey()
 
     call clearScreen()

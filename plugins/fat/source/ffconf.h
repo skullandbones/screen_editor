@@ -7,11 +7,8 @@
 
 /* Function Configurations */
 #define FF_FS_READONLY    0   /* 0: Read/Write enabled */
-#ifdef FATTEST_APP
-#define FF_FS_MINIMIZE    0   /* 0: Full API for test harness: f_stat, f_mkdir, f_unlink, f_rename, f_truncate */
-#else
-#define FF_FS_MINIMIZE    1   /* 1: Removes f_stat, f_mkdir, etc. to fit in 32KB Far RAM slot */
-#endif
+#define FF_FS_MINIMIZE    1   /* 1: Removes f_stat, f_getfree, f_truncate */
+#define FF_ENABLE_DIR_OPS 1   /* Enable f_unlink, f_mkdir, f_rename */
 #define FF_USE_FIND       0   /* Disable filtered find */
 #define FF_USE_MKFS       0   /* Disable format (not needed) */
 #define FF_USE_FASTSEEK   0
@@ -54,7 +51,7 @@
 #define FF_NORTC_MON      9
 #define FF_NORTC_MDAY     24
 #define FF_NORTC_YEAR     2026
-#define FF_FS_NOFSINFO    0
+#define FF_FS_NOFSINFO    3
 #define FF_FS_LOCK        0
 #define FF_FS_REENTRANT   0
 #define FF_FS_TIMEOUT     1000

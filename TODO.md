@@ -555,6 +555,51 @@ have been resolved and archived.
       in `tests/test_markdown_fat_save.py`, `tests/test_fatfs_slot.py`, and
       `tests/test_markdown_plugin.py`.
 
+  - [x] **Bug 2.1.34: Premature Screen Repaint in Find Dialog Execution
+    [RESOLVED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.2, Section 15.3.
+    - *Issue*: Repeating a search pattern via `Ctrl+F` followed by `Enter`
+      invoked an unneeded pre-search screen repaint in `FIND_EXEC_SEARCH`
+      before `FIND_STRING_FORWARD` executed. When the cursor was already at the
+      match column, this intermediate repaint emitted pre-search editor text
+      and an unsolidified status bar (`^K: Editor keys`), corrupting the
+      solidified block highlight stream and failing Step 48 in
+      `tests/test_editor_headless.py`.
+    - *Root Cause*: In `src/core/search.asm` (`FIND_EXEC_SEARCH`),
+      `CALL RENDER_SCREEN` was invoked before `FIND_STRING_FORWARD` under the
+      premise of clearing the Find modal pop-up. Because `FIND_STRING_FORWARD`
+      sets `NEED_SCREEN_RENDER = 1` and `NEED_STATUS_RENDER = 1`, the first
+      redraw was redundant and output stale status bar metrics.
+    - *Resolution*: Removed the premature `CALL RENDER_SCREEN` in
+      `FIND_EXEC_SEARCH` within `src/core/search.asm`. Added `PUSH AF`,
+      `CALL FLUSH_DEFERRED_RENDER`, `POP AF` after `FIND_STRING_FORWARD` to
+      guarantee an immediate single-pass screen and status update. Updated
+      `tests/test_editor_headless.py` to recognize `[B0:` and `[C0:` user
+      area prefixes in drive prompts, Far RAM free memory targets, and
+      `[256 lines (RAM)]` conventional fallback in Step 74. Validated 100%
+      across all 75 steps of `tests/test_editor_headless.py`.
+
+  - [ ] **Bug 2.1.35: Redundant FATFS.PRL Standalone File Manager Modal
+    in Favor of Native Open File Screen [OPEN]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.2; `TODO.md` Section 8.2.
+    - *Issue*: Triggering `Ctrl+P` on the splash screen when `FATFS.PRL` is
+      active opens a standalone interactive FAT file manager modal. With
+      Profile 1 (`SE.COM`) providing full in-browser FAT file operations
+      (file deletion, directory deletion, renaming, directory creation)
+      directly within the canonical Open File screen (`'O'`), the standalone
+      file manager modal compiled into `FATFS.PRL` is redundant and occupies
+      precious Far RAM slot capacity and trampoline code.
+    - *Rationale*: Routing FAT navigation and management directly through
+      `SE.COM`'s native browser provides a unified, design-system-compliant
+      interface while freeing Far RAM in `FATFS.PRL` and eliminating
+      modal divergence.
+    - *Resolution Plan*: Deprecate/remove the interactive standalone file
+      manager modal from `FATFS.PRL`, retaining only the headless VFS service
+      dispatchers (`VFS_CMD_DELETE_ENTRY`, `VFS_CMD_RENAME_ENTRY`,
+      `VFS_CMD_CREATE_DIR`). In `SE.COM`, redirect splash screen `Ctrl+P` for
+      `FATFS.PRL` to the native Open File screen or eliminate the splash modal
+      trampoline to reclaim TPA memory.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
@@ -3034,7 +3079,7 @@ have been resolved and archived.
   buffer, WordStar / SE keybindings, `SE.CFG` parser, dynamic plugin discovery.
 - **Build Target**: `make se-rs` / `make se-rust` (produces `se-rs`, verified
   via `make test-rust`).
-- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.19 Resolved; 0 Open).
+- **Status**: Complete / Production Ready (Bugs 2.6.1–2.6.21 Resolved; 0 Open).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.6.1: Line Feed (`\n`, `0x0A`) Not Accepted as Enter in Modals**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, Section 8.3.
@@ -3595,6 +3640,54 @@ have been resolved and archived.
       to enforce `r < start_row || col < start_col` on wrap-around and track
       `had_previous_match`. Validated via Steps 34–38 of
       `tests/test_editor_headless.py --rust`.
+  - [x] **Bug 2.6.20: Plugin Palette Redraw Storm, Autoload Path Probe,
+    Save Dialog Prefill, and Host Return Code [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 10, 14;
+      `plugins/PLUGIN_ABI.md` Section 2.1;
+      `ports/rust/src/plugin_mgr.rs`, `ports/rust/src/ui_browser.rs`.
+    - *Issue*: In `se-rs`:
+      1. `show_plugin_palette_ctx()` and `show_plugin_manager()` continuously
+         redrew the full modal frame on every 50ms tick when no key was
+         pressed (`if k == 0 { continue; }`), spamming PTY output and causing
+         PTY drain loops in automated test harnesses to hang indefinitely.
+      2. `plugin_autoload_mgr()` stripped paths by splitting on `.`
+         (`val.split('.').next()`), generating invalid paths like
+         `plugins/plugins/markdown.so`.
+      3. `host_save_file_dialog()` returned `0` on success and `-1` on cancel
+         instead of standard C ABI `1` on success and `0` on cancel, causing
+         `markdown.so` to abort file export (`if (res <= 0) return`).
+      4. `ui_browser_save_dialog()` did not support prefilling the filename
+         box from the caller's buffer.
+      5. `show_plugin_palette_ctx()` redrew the editor screen before executing
+         the plugin and failed to drain trailing enter keystrokes.
+    - *Resolution*:
+      1. Replaced busy-redraw loops with key waiting in `plugin_mgr.rs`.
+      2. Tested direct path existence before falling back to stem guessing in
+         `plugin_autoload_mgr()`.
+      3. Added `ui_browser_save_dialog_prefill()` and fixed
+         `host_save_file_dialog()` to return `1` on success and `0` on cancel.
+      4. Redrew the editor screen after plugin execution rather than before,
+         and drained pending enter keystrokes.
+      5. Validated 100% pass across all 11 stages in
+         `tests/test_linux_markdown_plugin.py --rust`.
+  - [x] **Bug 2.6.21: Dot Sanitization of Non-Printable Bytes Corrupts
+    Escape Codes [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 5.1; `src/core/ui_render.c`.
+    - *Issue*: `ports/rust/src/ui_render.rs` in `render_line()` filtered all
+      characters with `if (0x20..=0x7E).contains(&ch) { ch } else { b'.' }`.
+      When opening formatted text files containing ANSI escape sequences
+      (such as `EXPORT.TXT` exported by Markdown Viewer via `Ctrl+S`), the
+      escape byte `\x1b` was replaced with a literal dot `b'.'`. This
+      corrupted terminal formatting and rendered visible text artifacts
+      (e.g. `.[1mBOLD.[0m`) on the screen instead of rendering bold and
+      underlined text.
+    - *Resolution*: Removed artificial dot sanitization in `render_line()` in
+      `ports/rust/src/ui_render.rs`, passing `ch` directly to
+      `hal_console_putc(ch)` consistent with `src/core/ui_render.c` and other
+      SE profiles. In `ports/rust/src/plugin_mgr.rs`, updated `run_rot13_line`
+      to mutate `G_ACTIVE_LINE_BUF` in place so `SE_PLUGIN_LINE_MOD` preserves
+      transformations. Validated via `tests/test_linux_markdown_plugin.py`
+      (`--rust`) and `tests/test_linux_native.py --rust`.
 
 ### 2.7 Profile 7: Linux Native Python Profile (`ports/python/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
@@ -3604,7 +3697,7 @@ have been resolved and archived.
   `SE.CFG` reader/writer, modular Python plugins.
 - **Build Target**: `make se-py` (verified via `make test-py`).
 - **Status**: Complete / 0 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
-  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.101 Resolved; Bugs 2.7.45,
+  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.110 Resolved; Bugs 2.7.45,
   2.7.64, 2.7.72, 2.7.88, 2.7.90, 2.7.91 Rejected).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.7.1: Unreachable File Save (Ctrl+S) Due to Dispatch Collision**:
@@ -5104,6 +5197,117 @@ have been resolved and archived.
       Validated via `python3 tests/test_directory_navigation.py --python`
       (5/5 passed), `ports/python/tests/` (106/106 passed), and
       `tests/test_ui_ux_compliance.py --python` (10/10 passed).
+
+  - [x] **Bug 2.7.102: Modal Box Width Non-Conformance & Dialog Title**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.1;
+      `ports/python/se/modal.py`, `ports/python/se/editor.py`.
+    - *Issue*: `show_notification()` dynamically computed modal width using
+      `max(52, ...)` exceeding canonical 50-column width limit. In addition,
+      search failure dialog displayed title `"Search Result"` rather than
+      canonical `"Pattern Not Found"`.
+    - *Resolution*: Enforced strict 50-column box width in
+      `show_notification()` and canonical `"Pattern Not Found"` dialog title
+      in `action_find()`. Validated via
+      `test_bug_2_4_58_modal_box_width_50_and_esc_drain`.
+
+  - [x] **Bug 2.7.103: Buffer Filename Directory Stripping on Save**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 15.3;
+      `ports/python/se/buffer.py`, `ports/python/se/ui.py`.
+    - *Issue*: `load_file()` and `save_file()` stripped directory paths using
+      `os.path.basename(path)` when assigning `self.filename`. Subsequent
+      saves wrote to `./<basename>` instead of original target paths,
+      corrupting file locations and skipping overwrite checks.
+    - *Resolution*: Retained full filesystem path in `self.filename` while
+      displaying `os.path.basename(self.filename)` in Status Bar Field 1.
+      Validated via `test_document_load_and_save`.
+
+  - [x] **Bug 2.7.104: Block Save Slice Loss on Column Zero Anchor**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 9.1;
+      `ports/python/se/buffer.py`.
+    - *Issue*: `save_block()` exported characters using column slices between
+      `c1` and `c2`, discarding full lines when cursor was positioned at
+      column 0.
+    - *Resolution*: Updated `save_block()` to export full row slices across
+      normalized line bounds `[r1..r2]`. Validated via
+      `test_bug_2_4_29_block_save_and_insert`.
+
+  - [x] **Bug 2.7.105: Native Linux Splash & Config Plugin Discrepancy**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.1, 14.3;
+      `ports/python/se/editor.py`.
+    - *Issue*: Splash and Configuration screens displayed dynamic CP/M plugin
+      and RAM drive states instead of Linux native invariant defaults
+      (`[None Detected]` and `[Builtin]`).
+    - *Resolution*: Hardcoded `RAM Drive : [None Detected]` and
+      `Plugin System : [Builtin]` on Splash, and disabled option 5 toggling
+      on Configuration Manager. Validated via
+      `test_bug_2_4_53_builtin_plugin_system` and
+      `test_bug_2_4_55_splash_ram_drive_and_config_cursor_state`.
+
+  - [x] **Bug 2.7.106: About Screen Layout Block Off-Center Alignment**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 14.4;
+      `ports/python/se/ui.py`, `ports/python/se/editor.py`.
+    - *Issue*: About screen centered individual text lines independently
+      rather than framing canonical 48-column text block at column 17 on
+      80-column display.
+    - *Resolution*: Set `content_w = 48` for About screen in
+      `render_centered_workspace()` and formatted text lines to canonical
+      48-column block width. Validated via
+      `test_bug_2_4_52_about_screen_version_attribution_and_centering`.
+
+  - [x] **Bug 2.7.107: File Insert Unsolicited Notification & Overwrite**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 6, 8.1;
+      `ports/python/se/editor.py`.
+    - *Issue*: `action_insert_file()` displayed an unsolicited modal
+      notification `"Insert Complete"` upon successful insertion, blocking
+      execution. In addition, overwrite confirmation was handled outside
+      the directory browser workspace.
+    - *Resolution*: Removed success notification modal from
+      `action_insert_file()` and integrated overwrite confirmation within
+      `action_directory_browser()`. Validated via
+      `test_bug_2_4_29_block_save_and_insert`.
+
+  - [x] **Bug 2.7.108: Configuration Workspace Exit Cursor Visibility**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 2.1, 7;
+      `ports/python/se/editor.py`.
+    - *Issue*: `action_config_screen()` explicitly called `show_cursor()` in a
+      `finally:` block on exit, improperly restoring hardware cursor when
+      returning to Splash screen.
+    - *Resolution*: Removed `finally: self.terminal.show_cursor()` in
+      `action_config_screen()`, leaving cursor hidden on Splash. Validated
+      via `test_bug_2_4_55_splash_ram_drive_and_config_cursor_state`.
+
+  - [x] **Bug 2.7.109: PTY Buffer Back-Pressure from Unbuffered Redraw**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 6.6, 7;
+      `ports/python/se/editor.py`.
+    - *Issue*: Interactive event loop performed full screen redraw on every
+      keystroke, creating PTY buffer overflow and deadlocks when burst input
+      (e.g. typing 60 characters) was transmitted without intervening reads.
+    - *Resolution*: Added typeahead check `if self.terminal.is_key_ready(0):
+      self._skip_render = True` in `run()`, skipping redraws until pending
+      keystrokes are processed. Validated via
+      `test_horizontal_panning_and_line_barrier`.
+
+  - [x] **Bug 2.7.110: Plugin Save Dialog Prompt & Premature Palette Redraw**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 10, 14;
+      `plugins/PLUGIN_ABI.md` Section 2.1;
+      `ports/python/se/plugin.py`.
+    - *Issue*: In `se-py` (Profile 7):
+      1. `cb_save_file_dialog()` invoked a simplified Tier 2 modal text prompt
+         (`prompt_text`) instead of the canonical Tier 1 full-screen directory
+         browser workspace (`action_directory_browser(mode="save")`), returned
+         `0` instead of standard C ABI `1` on confirmed save, and failed to pass
+         the caller's prefill buffer (`README.TXT`).
+      2. `show_palette()` called `_refresh_editor_screen()` immediately before
+         invoking `exec_slot()`, contaminating PTY buffers with raw editor text
+         and failing to drain trailing enter keystrokes.
+    - *Resolution*:
+      1. Updated `cb_save_file_dialog()` to extract `dest` prefill and delegate
+         to `action_directory_browser(mode="save", initial_text=prefill)`.
+      2. Returned `1` on confirmed save and `0` on cancel.
+      3. Removed premature `_refresh_editor_screen()` call before plugin
+         execution and drained pending enter keystrokes.
+      4. Validated 100% pass across all 11 stages in
+         `tests/test_linux_markdown_plugin.py --python`.
 
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,
@@ -6748,7 +6952,7 @@ have been resolved and archived.
   ANSI VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-pas` (produces `se-pas`, verified via
   `make test-pascal` and `python3 tests/test_linux_native.py --pascal`).
-- **Status**: Complete / 0 Open (Bugs 2.9.1–2.9.11 Resolved).
+- **Status**: Complete / 0 Open (Bugs 2.9.1–2.9.12 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.9.1: Find Text Modal Layout, Missing Case Toggle & Block Fill**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3 (`lines 1534-1565`),
@@ -6934,6 +7138,31 @@ have been resolved and archived.
       `tests/test_ui_ux_compliance.py` (all tests passed), and
       `tests/test_shell_terminal_restore.py --pascal` (7/7 steps passed).
 
+  - [x] **Bug 2.9.12: Plugin Palette Busy Loop, Autoload Path Probe,
+    Save Dialog Prefill, and Trailing Enter Draining [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 10, 14;
+      `plugins/PLUGIN_ABI.md` Section 2.1;
+      `ports/pascal/src/SePluginMgr.pas`, `ports/pascal/src/SeUiBrowser.pas`.
+    - *Issue*: In `se-pas` (Profile 9):
+      1. `ShowPluginPalette` and `PluginManagerUi` continuously redrew the modal
+         frame on every 50ms tick when no key was pressed (`if k = 0 then`),
+         flooding PTY output buffers and causing test harness drain loops to
+         hang indefinitely.
+      2. `PluginAutoloadMgr` stripped paths before probing, failing to load
+         shared libraries specified with paths (`plugins/markdown.so`).
+      3. `HostApiSaveFileDialog` failed to pass the caller's prefill buffer
+         (`README.TXT`) into `UiBrowserSaveDialog`.
+      4. Trailing enter keystrokes (`\r`) were not drained on plugin selection.
+    - *Resolution*:
+      1. Replaced busy-redraw loops with sleeping key waits in `SePluginMgr`.
+      2. Tested direct path existence before fallback stem guessing in
+         `PluginAutoloadMgr`.
+      3. Implemented `UiBrowserSaveDialogPrefill` in `SeUiBrowser.pas` and
+         passed caller prefill in `HostApiSaveFileDialog`.
+      4. Drained pending enter keystrokes prior to plugin execution.
+      5. Validated 100% pass across all 11 stages in
+         `tests/test_linux_markdown_plugin.py --pascal`.
+
 ### 2.10 Profile 10: Linux Native Ada Profile (`ports/ada/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -6942,7 +7171,7 @@ have been resolved and archived.
   VT100 keybindings, `SE.CFG` serialization, built-in plugin engine.
 - **Build Target**: `make se-ada` (produces `se-ada`, verified via
   `make test-ada` and `python3 tests/test_linux_native.py --ada`).
-- **Status**: Complete / 0 Open (Bugs 2.10.1–2.10.7 Resolved).
+- **Status**: Complete / 0 Open (Bugs 2.10.1–2.10.8 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.10.1: Missing --ada Flag in 75-Step Headless Harness [FIXED]**:
     - *Reference*: `tests/test_editor_headless.py`.
@@ -7078,6 +7307,32 @@ have been resolved and archived.
       `tests/test_shell_terminal_restore.py --ada` (7/7 steps passed), and
       `tests/test_ui_ux_compliance.py` (10/10 steps passed).
 
+  - [x] **Bug 2.10.8: Plugin Palette Busy Loop, Autoload Path, and Save Prefill
+    [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7, 8; `plugins/PLUGIN_ABI.md`;
+      `ports/ada/src/se_plugin_mgr.adb`; `ports/ada/src/se_ui_browser.ads`;
+      `ports/ada/src/se_ui_browser.adb`.
+    - *Issue*: In `se_plugin_mgr.adb`, `Show_Plugin_Palette` and
+      `Plugin_Manager_Ui` polled for keystrokes in a tight loop when `K = 0`
+      without sleeping, redrawing modal frames repeatedly and flooding the PTY.
+      Trailing enter (`\r`) keystrokes from plugin selection leaked into the
+      plugin reader mode, advancing the initial document line. In addition,
+      `Host_Get_Key` returned unmapped internal keycodes for extended keys
+      rather than C ABI keycodes, `Host_Save_File_Dialog` discarded caller
+      filename prefill (`README.TXT`), and `Plugin_Autoload_Mgr` did not test
+      whether config paths (e.g. `plugins/markdown.so`) existed directly on
+      disk before attempting extension stripping.
+    - *Resolution*: Implemented `delay 0.01` polling wait in
+      `Show_Plugin_Palette` and `Plugin_Manager_Ui`, drained trailing enter
+      keystrokes prior to executing plugins, added `Prefill` parameter to
+      `Ui_Browser_Save_Dialog`, updated `Host_Get_Key` to map extended keys
+      to C ABI keycodes, and checked direct file existence in
+      `Plugin_Autoload_Mgr`. Validated via
+      `tests/test_linux_markdown_plugin.py --ada`,
+      `tests/test_shell_terminal_restore.py --ada`, and
+      `tests/test_directory_navigation.py --ada`.
+
+
 ### 2.11 Profile 11: Linux Native Algol 68 Profile (`ports/a68/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -7087,7 +7342,7 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: Complete / 0 Open (Bugs 2.11.1–2.11.18 Resolved).
+- **Status**: Complete / 0 Open (Bugs 2.11.1–2.11.20 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -7495,6 +7750,67 @@ have been resolved and archived.
       passed), and `tests/test_shell_terminal_restore.py --a68` (all 7 steps
       passed).
 
+  - [x] **Bug 2.11.19: Goto Line Viewport Clamping, Direct Move Block, and Help
+    Key Alignment [FIXED]**:
+    - *Reference*: `ports/a68/src/se_editor.a68`, `ports/a68/src/se_block.a68`,
+      `ports/a68/src/se_ui_render.a68`, `docs/UI_UX_DESIGN.md` Section 9.2,
+      Section 10, `tests/test_linux_native.py` (2.4.25, 2.4.46, 2.4.47,
+      2.4.57).
+    - *Issue*:
+      1. *Goto Line & Bottom Clamping*: In `editor jump to line` and
+         `do ctrl g bottom`, `g cur row` was set without adjusting
+         `g view top row`. Subsequent `constrain cursor viewport` clamped the
+         target line back to visible row 22 (Line 23).
+      2. *Direct Move Block Defect*: In `se_editor.a68`, `Ctrl+X` was mapped
+         to `do delete block` rather than in-place move block. This dropped
+         block mode to `BLOCK_OFF`, causing a subsequent ESC to unexpectedly
+         exit to the splash screen.
+      3. *Help Screen Column Alignment*: Spacing in `help lines` between
+         `Ctrl+S` / `Ctrl+Q` and action labels had 9 spaces rather than 10,
+         causing mismatch in column 2 alignment tests.
+    - *Resolution*:
+      1. In `se_editor.a68`, updated `editor jump to line` and
+         `do ctrl g bottom` to scroll `g view top row` when target row is
+         outside the viewport, centering or aligning the line in view.
+      2. In `se_block.a68`, implemented `do move block` with deletion of
+         original block, cursor repositioning to target insertion point,
+         block insertion, and solidified block bounds restoration with cursor
+         at insertion start per Bug 2.13.6. Mapped `Ctrl+X` in `se_editor.a68`
+         to `do move block`.
+      3. In `se_ui_render.a68`, aligned `Ctrl+S` and `Ctrl+Q` with 10 spaces
+         to match canonical Help layout while preserving line width <= 80.
+      4. In `tests/test_linux_native.py`, accommodated `a68g` PTY AST startup
+         latency and quiet window in `read_all_available()`.
+      5. Validated via `tests/test_linux_native.py --a68` (58/58 passed),
+         `tests/test_shell_terminal_restore.py --a68` (7/7 passed), and
+         `tests/test_directory_navigation.py --a68` (5/5 passed).
+  - [x] **Bug 2.11.20: Plugin Bridge Keycode Translation, Save Dialog, and
+    Exit Code Propagation [FIXED]**:
+    - *Reference*: `ports/a68/src/se_plugin_bridge.c`,
+      `ports/a68/src/se_plugin_mgr.a68`, `ports/a68/src/se_editor.a68`.
+    - *Issue*: `tests/test_linux_markdown_plugin.py --a68` identified four
+      plugin integration bugs in the Algol 68 profile:
+      1. `host_get_key` returned `BR_KEY_BS` (8) instead of 127 for keycode 127
+         and dropped extended escape sequences (`\x1b[1;5H` / `\x1b[1;5F`),
+         breaking DEL handling and Ctrl+Home / Ctrl+End navigation.
+      2. Trailing Enter (`\r`) keystrokes from palette selection remained in
+         `STDIN_FILENO`, causing Markdown reader mode to advance viewport to
+         Line 2 upon initialization.
+      3. `host_save_file_dialog` was stubbed returning -1 without rendering the
+         Tier 1 Save File Directory Browser.
+      4. `show plugin palette` in `se_plugin_mgr.a68` discarded the return code
+         from `plugin exec slot`, ignoring `KEY_CTRL_Q` (17) exit requests and
+         forcing redrawing of editor lines.
+    - *Resolution*: Updated `host_get_key` in `se_plugin_bridge.c` to return
+      127 for DEL and translate `\x1b[1;5H` / `\x1b[1;5F` to `KEY_CTRL_T` /
+      `KEY_CTRL_G`. Implemented pending Enter/Newline keystroke drain in
+      `se_bridge_exec_slot`. Implemented canonical Tier 1 Save File Directory
+      Browser in `host_save_file_dialog` conforming to `docs/UI_UX_DESIGN.md`
+      with caller prefill and editing. Updated `show plugin palette` in
+      `se_plugin_mgr.a68` and `se_editor.a68` to propagate `KEY_CTRL_Q` (17) to
+      `set exit flag(1)`. Validated 100% pass via
+      `python3 tests/test_linux_markdown_plugin.py --a68`.
+
 ### 2.12 Profile 12: Linux Native Go Profile (`ports/go/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -7504,8 +7820,7 @@ have been resolved and archived.
   parser/serializer, built-in 64-bit plugin engine.
 - **Build Target**: `make se-go` (produces binary `se-go`, verified via
   `make test-go` and `python3 tests/test_linux_native.py --go`).
-- **Status**: Active / 2 Open (Bugs 2.12.7, 2.12.8 Open; Bugs 2.12.1–2.12.6
-  Resolved).
+- **Status**: Stable / Fully Verified (0 Open; Bugs 2.12.1–2.12.10 Resolved).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.12.1: Tier 1 Directory Browser Top-Justified & Missing
     Framing Double Rules [FIXED]**:
@@ -7650,6 +7965,64 @@ have been resolved and archived.
       screen clear escape sequence is flushed to stdout before disabling raw
       terminal mode. Validated via `tests/test_shell_terminal_restore.py --go`.
 
+  - [x] **Bug 2.12.9: UI/UX Regressions and Modal Conformance in Linux Go
+    Profile [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Sections 6.4, 7.8, 14, 15;
+      `ports/go/cmd/se-go/`; `tests/test_linux_native.py --go`.
+    - *Issue*: Several UI/UX specification divergences were discovered during
+      exhaustive automated regression testing of `se-go`:
+      1. Dynamic block solidify on Enter in `editor.go` omitted status bar
+         redraw, leaving stale `Sel:` indicator instead of `Block:`.
+      2. `adjustColToTarget` in `editor.go` snapped backward on tab stops
+         instead of executing the canonical snap-forward algorithm.
+      3. Overwrite modal in `modal.go` and `browser.go` displayed non-canonical
+         text `Existing contents will be replaced.` instead of `Existing file
+         contents will be lost`.
+      4. `blockSaveToFile` in `block.go` truncated rows using character offsets
+         instead of saving all rows spanned by the block, and triggered
+         duplicate status notifications.
+      5. `showConfigScreen` in `render.go` used a custom scroll list instead of
+         the canonical 11-line centered layout with `[1-5]` toggle keys.
+      6. `showPluginPalette` in `plugin.go` lacked active selector tracking,
+         navigation hints, and canonical titles.
+      7. Modals in `modal.go` accepted `Ctrl+U` (`0x15`) as cancel, causing
+         premature dismissal on unexpected control keys.
+      8. `showMemInfoScreen` in `render.go` rendered non-canonical header
+         `System & Memory Diagnostics` instead of `SE - Extended Memory Map`.
+    - *Resolution*: Updated `ports/go/cmd/se-go/` to resolve all divergences:
+      called `renderStatusBar` and `locateCursor` upon block solidification,
+      aligned `adjustColToTarget` with the Section 6.4 snap-forward algorithm,
+      corrected overwrite modal warning text, saved all lines spanned by blocks
+      in `blockSaveToFile`, implemented canonical Configuration Manager and
+      Memory Map screens, enhanced Plugin Palette with active selector and
+      navigation keys, and restricted modal cancellation strictly to `ESC`.
+      Validated with 100% pass across all 75 steps of `test_linux_native.py`.
+
+  - [x] **Bug 2.12.10: Plugin Save Dialog Prefill & Pending Key Drain
+    [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7, 8; `plugins/PLUGIN_ABI.md`;
+      `ports/go/cmd/se-go/plugin.go`; `ports/go/cmd/se-go/browser.go`;
+      `ports/go/cmd/se-go/hal.go`.
+    - *Issue*: In `ports/go/cmd/se-go/plugin.go`, `goHostSaveFileDialog`
+      returned `0` on success and `-1` on cancel (inverted C ABI), causing
+      `markdown.so` to abort saving rendered output. `goHostSaveFileDialog` and
+      `runBrowserDialog` in `browser.go` ignored the caller's prefill buffer
+      (`README.TXT`) and unconditionally populated the edit box from
+      `gBuf.currentFilename` (`README.MD`). `goHostCheckKey` invoked
+      `halKeyboardPollKey()` which destructively consumed keypresses,
+      `pluginAutoloadMgr` did not probe direct paths before extension stripping,
+      and `showPluginPaletteCtx` did not drain pending enter keystrokes.
+    - *Resolution*: Implemented non-destructive `halKeyboardCheckKey` in
+      `hal.go`, conformed `goHostSaveFileDialog` to return `1` on success and
+      `0` on cancel with caller prefill support in `uiBrowserSaveDialogPrefill`
+      and `runBrowserDialog`, probed direct file paths in `pluginAutoloadMgr`,
+      and drained trailing enter keystrokes before plugin execution in
+      `showPluginPaletteCtx`. Validated via
+      `tests/test_linux_markdown_plugin.py --go`,
+      `tests/test_shell_terminal_restore.py --go`, and
+      `tests/test_directory_navigation.py --go`.
+
+
 ### 2.13 Profile 13: Linux Native Fortran Profile (`ports/fortran/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
   (`arm-linux` / `aarch64-linux`).
@@ -7659,7 +8032,7 @@ have been resolved and archived.
   WordStar keybindings, `SE.CFG` parser/serializer.
 - **Build Target**: `make se-for` (produces binary `se-for`, verified via
   `make test-for` and `python3 tests/test_linux_native.py --for`).
-- **Status**: Stable / Fully Verified (0 Open; Bugs 2.13.1–2.13.14 Resolved).
+- **Status**: Stable / Fully Verified (0 Open; Bugs 2.13.1–2.13.15 Resolved).
 
 #### 75-Step Regression Suite Non-Conformities (se-for Profile)
 
@@ -7878,6 +8251,30 @@ have been resolved and archived.
     `tests/test_directory_navigation.py --for` and
     `tests/test_linux_native.py --for`.
 
+- [x] **Bug 2.13.15: Keycode Translation, Pending Input Drain & Save Prefill
+  [FIXED]**:
+  - *Reference*: `docs/UI_UX_DESIGN.md` Section 7, 8; `plugins/PLUGIN_ABI.md`;
+    `ports/fortran/src/se_plugin_mgr.f90`; `ports/fortran/src/se_hal.f90`;
+    `ports/fortran/src/se_ui_browser.f90`.
+  - *Issue*: In `se_plugin_mgr.f90`, `hostGetKey` returned internal Fortran
+    keycodes (128..137) rather than C ABI keycodes (256..264, 127), breaking
+    markdown plugin reader navigation. `hostCheckKey` only polled fd 0 and
+    ignored bytes buffered in `se_hal`'s `keyBuf`, causing trailing enter
+    keystrokes to leak into plugin reader mode. `hostSaveFileDialog` and
+    `uiBrowserSaveDialog` discarded caller filename prefill (`README.TXT`),
+    `pluginAutoloadMgr` did not probe direct paths before stripping extensions,
+    and `showPluginPaletteCtx` did not handle plugin `Ctrl+Q` exit return codes.
+  - *Resolution*: Implemented `halKeyboardCheckKey` in `se_hal.f90` inspecting
+    both `keyBuf` and fd 0, updated `hostCheckKey` and `showPluginPaletteCtx` to
+    drain unconsumed enter keystrokes, mapped extended keys to C ABI keycodes in
+    `hostGetKey`, added `prefill` parameter to `uiBrowserSaveDialog`, probed
+    direct file existence in `pluginAutoloadMgr`, and handled `res == keyCtrlQ`
+    with `setExitFlag(1)`. Validated via
+    `tests/test_linux_markdown_plugin.py --for`,
+    `tests/test_shell_terminal_restore.py --for`, and
+    `tests/test_directory_navigation.py --for`.
+
+
 ### 2.14 Profile 14: Linux Native Perl Profile (`ports/perl/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi
   (`aarch64`) running Perl 5.30+.
@@ -7886,7 +8283,7 @@ have been resolved and archived.
   WordStar / ANSI VT100 keybindings, `SE.CFG` parser/serializer.
 - **Build Target**: `make se-pl` (produces `se-pl`, verified via
   `make test-pl` and `python3 tests/test_linux_native.py --pl`).
-- **Status**: Stable / Fully Verified (0 Open; Bug 2.14.1 Resolved).
+- **Status**: Stable / Fully Verified (0 Open; Bugs 2.14.1-2.14.2 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.14.1: Directory Browser Allocates col_width - 1 Violating
     2-Space Inter-Column Separation [FIXED]**:
@@ -7908,6 +8305,29 @@ have been resolved and archived.
       un-inverted across all screen geometries. Validated via
       `tests/test_directory_navigation.py --perl` and
       `tests/test_linux_native.py --perl`.
+  - [x] **Bug 2.14.2: Save Dialog Prefill, Autoload Probing, and Direct Exit
+    in Perl Plugin Bridge [FIXED]**:
+    - *Reference*: `ports/perl/c/se_plugin_bridge.c`,
+      `ports/perl/lib/SE/Plugin.pm`, `ports/perl/lib/SE/Browser.pm`,
+      `ports/perl/lib/SE/Modal.pm`, `ports/perl/lib/SE/Editor.pm`.
+    - *Issue*: `tests/test_linux_markdown_plugin.py --pl` revealed four
+      plugin integration bugs in the Perl profile:
+      1. `host_save_file_dialog` in `se_plugin_bridge.c` discarded caller
+         prefill destination string and inverted ABI return codes (0 on success,
+         -1 on cancel instead of 1 on save, 0 on cancel).
+      2. `cb_save_file_dialog` in `Plugin.pm` delegated to simple text prompt
+         instead of `SE::Browser::save_dialog($prefill)`.
+      3. `autoload_plugins` in `Plugin.pm` did not probe `$target` directly.
+      4. `confirm_save_changes` in `SE::Modal.pm` prompted unconditionally
+         even when `$SE::Buffer::file_modified` was 0, hanging direct `Ctrl+Q`
+         plugin exits in Step 11.
+    - *Resolution*: Updated `host_save_file_dialog` to forward caller prefill to
+      Perl and return 1 on save and 0 on cancel. Implemented prefill parameter
+      in `SE::Browser::save_dialog` and forwarded to `run_browser_dialog`.
+      Updated `confirm_save_changes` to return `MODAL_RES_NO` immediately when
+      `$file_modified` is 0. Added pending key drain in `show_palette` and
+      propagated `exit_flag` directly in `SE::Editor.pm`. Validated 100% pass
+      via `python3 tests/test_linux_markdown_plugin.py --pl`.
 
 ### 2.15 Profile 15: Common Lisp Profile (`ports/lisp/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi
@@ -7917,7 +8337,7 @@ have been resolved and archived.
   ANSI VT100 keybindings, `SE.CFG` parser/serializer.
 - **Build Target**: `make se-lisp` (produces `se-lisp`, verified via
   `make test-lisp` and `python3 tests/test_linux_native.py --lisp`).
-- **Status**: Stable / Fully Verified (0 Open; Bug 2.15.1 Resolved).
+- **Status**: Stable / Fully Verified (0 Open; Bugs 2.15.1–2.15.2 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.15.1: Directory Browser Allocates col-width - 1 Violating
     2-Space Inter-Column Separation [FIXED]**:
@@ -7942,6 +8362,128 @@ have been resolved and archived.
       geometries. Validated via `tests/test_directory_navigation.py --fortran`,
       `tests/test_shell_terminal_restore.py --for`, and
       `tests/test_linux_native.py --for`.
+
+  - [x] **Bug 2.15.2: Plugin Keycode Translation, Pending Enter Drain & Save
+    Prefill [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7, 8; `plugins/PLUGIN_ABI.md`;
+      `ports/lisp/src/plugin.lisp`; `ports/lisp/src/browser.lisp`;
+      `ports/lisp/src/render.lisp`.
+    - *Issue*: In `plugin.lisp`, `host-get-key` returned internal Lisp
+      keycodes (128..137) rather than C ABI keycodes (256..264, 127), breaking
+      viewport navigation in markdown reader mode. `host-save-file-dialog` and
+      `ui-browser-save-dialog` discarded caller filename prefill (`README.TXT`),
+      `plugin-autoload-mgr` did not test direct path existence before stripping
+      extensions, and `show-plugin-palette-ctx` did not drain pending enter
+      keystrokes or propagate plugin `Ctrl+Q` exit return codes to
+      `*exit-flag*`.
+    - *Resolution*: Mapped extended keys to C ABI keycodes in `host-get-key`,
+      added optional prefill parameter to `ui-browser-save-dialog` and updated
+      ftype declaim in `render.lisp`, probed direct path existence in
+      `plugin-autoload-mgr`, drained trailing enter keystrokes and handled
+      `res == +key-ctrl-q+` with `setf *exit-flag* 1` in
+      `show-plugin-palette-ctx`. Validated via
+      `tests/test_linux_markdown_plugin.py --lisp`,
+      `tests/test_shell_terminal_restore.py --lisp`, and
+      `tests/test_directory_navigation.py --lisp`.
+
+
+### 2.16 Profile 16: Linux Native C++20 Profile (`ports/cpp/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi
+  (`aarch64`) running modern C++20 (`g++` / `clang++`).
+- **Core Technology**: C++20 STL implementation (`ports/cpp/`), POSIX HAL,
+  dynamic line buffer, `<dlfcn.h>` plugin manager and Host API ABI bridge.
+- **Build Target**: `make se-cpp` (produces `se-cpp`, verified via
+  `tests/test_linux_markdown_plugin.py --cpp`,
+  `tests/test_directory_navigation.py --cpp`, and
+  `tests/test_shell_terminal_restore.py --cpp`).
+- **Status**: Stable / Fully Verified (0 Open; Bugs 2.16.1–2.16.2 Resolved).
+- **Active Defects & Issue Tracking**:
+  - [x] **Bug 2.16.1: Host API Extended Key Translation, Save Dialog Prefill,
+    Palette Enter Drain, and Direct Ctrl+Q Exit [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 10, 14;
+      `plugins/PLUGIN_ABI.md` Section 2.1;
+      `ports/cpp/src/se_plugin_mgr.cpp`, `ports/cpp/src/se_hal.cpp`,
+      `ports/cpp/src/se_ui_browser.cpp`.
+    - *Issue*: In `se-cpp`, `host_get_key()` returned raw internal extended
+      keycodes (`KEY_UP = 128` instead of canonical C ABI `256`), causing
+      `markdown.so` viewport navigation keys to be ignored.
+      `host_save_file_dialog()` did not pass the caller's prefill buffer
+      (`README.TXT`) into `ui_browser_save_dialog()`. The plugin palette
+      failed to drain unconsumed enter bytes (`\r`) when launching plugins
+      via numeric shortcuts (`3\r`), leaking a newline into the launched
+      plugin viewer and causing unintended line scrolling. Additionally,
+      `modal_confirm_save_changes()` returning `MODAL_RES_NO` on unmodified
+      documents blocked `KEY_CTRL_Q` from cleanly terminating `se-cpp`.
+    - *Resolution*:
+      1. Updated `host_get_key()` in `ports/cpp/src/se_plugin_mgr.cpp` to map
+         internal extended keys `KEY_UP`..`KEY_PGDN`, `KEY_INS`,
+         `KEY_SHIFT_UP`/`DOWN`, and `KEY_DEL` to ABI codes `256`..`266` and
+         `127`.
+      2. Added `prefill` support to `ui_browser_save_dialog()` in
+         `ports/cpp/src/se_ui_browser.cpp` and passed `dest` from
+         `host_save_file_dialog()`.
+      3. Implemented `hal_keyboard_check_key()` in `ports/cpp/src/se_hal.cpp`
+         and drained pending enter characters in `se_plugin_mgr.cpp`.
+      4. Updated `KEY_CTRL_Q` plugin exit handler to terminate when
+         `modal_confirm_save_changes() != MODAL_RES_CANCEL`.
+      5. Validated 100% pass across all 11 stages in
+         `tests/test_linux_markdown_plugin.py --cpp`.
+  - [x] **Bug 2.16.2: Dot Sanitization of Non-Printable Bytes Corrupts
+    Escape Codes [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 5.1; `src/core/ui_render.c`.
+    - *Issue*: `ports/cpp/src/se_ui_render.cpp` in `render_line()` filtered all
+      characters with `char out_ch = (ch >= 0x20 && ch <= 0x7E) ? ch : '.'`.
+      When opening formatted text files containing ANSI escape sequences
+      (such as `EXPORT.TXT` exported by Markdown Viewer via `Ctrl+S`), the
+      escape byte `\x1b` was replaced with a literal dot `'.'`. This
+      corrupted terminal formatting and rendered visible text artifacts
+      (e.g. `.[1mBOLD.[0m`) on the screen instead of rendering bold and
+      underlined text.
+    - *Resolution*: Removed artificial dot sanitization in `render_line()` in
+      `ports/cpp/src/se_ui_render.cpp`, passing `ch` directly to
+      `hal_console_putc(ch)` consistent with `src/core/ui_render.c` and other
+      SE profiles. In `ports/cpp/src/se_plugin_mgr.cpp`, updated
+      `run_rot13_line` to mutate `s_host_active_line_buf` in place so
+      `SE_PLUGIN_LINE_MOD` preserves transformations. Validated via
+      `tests/test_linux_markdown_plugin.py --cpp` and
+      `tests/test_linux_native.py --cpp`.
+
+### 2.17 Profile 17: Linux Native Java Profile (`ports/java/`)
+- **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi
+  (`aarch64`) running OpenJDK 21+.
+- **Core Technology**: Java 21 implementation (`ports/java/src/se/`),
+  JNI dynamic loader and Host API dispatch bridge
+  (`ports/java/c/se_plugin_jni.c`), POSIX terminal raw mode and key handling.
+- **Build Target**: `make se-java` (produces `se-java`, verified via
+  `tests/test_linux_markdown_plugin.py --java`,
+  `tests/test_directory_navigation.py --java`, and
+  `tests/test_shell_terminal_restore.py --java`).
+- **Status**: Stable / Fully Verified (0 Open; Bug 2.17.1 Resolved).
+- **Active Defects & Issue Tracking**:
+  - [x] **Bug 2.17.1: Host API Extended Key Translation, Save Prefill, and
+    Pending Enter Drain [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7, 8; `plugins/PLUGIN_ABI.md`;
+      `ports/java/c/se_plugin_jni.c`; `ports/java/src/se/PluginManager.java`;
+      `ports/java/src/se/UIBrowser.java`; `ports/java/src/se/HAL.java`.
+    - *Issue*: In `PluginManager.java`, `hostGetKey()` returned internal Java
+      keycodes (128..137) rather than C ABI keycodes (256..264, 127). In
+      `se_plugin_jni.c`, `host_save_file_dialog()` invoked `hostSaveFileDialog`
+      with no arguments, dropping the caller's prefill buffer (`README.TXT`).
+      `UIBrowser.saveDialog()` unconditionally populated `inputBuf` with
+      `currentFilename` (`README.MD`) instead of caller prefill. `autoload()`
+      did not check direct file paths before extension stripping, and
+      `showPluginPaletteCtx` did not drain unconsumed enter keystrokes.
+    - *Resolution*: Mapped extended keys to C ABI keycodes in `hostGetKey()`,
+      updated `host_save_file_dialog()` in `se_plugin_jni.c` and
+      `hostSaveFileDialog(String prefill)` in `PluginManager.java` to pass
+      caller prefill to `UIBrowser.saveDialog(prefill)`, implemented
+      `HAL.keyboardCheckKey()` and drained pending enter keystrokes in
+      `showPluginPaletteCtx`, and probed direct file existence in
+      `autoload()`. Validated via
+      `tests/test_linux_markdown_plugin.py --java`,
+      `tests/test_shell_terminal_restore.py --java`, and
+      `tests/test_directory_navigation.py --java`.
+
 
 ---
 
@@ -8200,6 +8742,8 @@ platform hardware abstraction, targeting three primary operating profiles:
   - PC / Workstation: `x86_64` (Linux).
   - Raspberry Pi: `aarch64` (Raspberry Pi 4 and Raspberry Pi 5).
 - [ ] Add `se-linux` target in `Makefile` with cross-compilation support.
+- [ ] Support dynamic C shared object (`.so`) plugins (see Section 9 for
+  phased implementation plan and Markdown viewer).
 
 ### 7.3 CP/M-86 Executable using C Modules
 - [ ] Construct CP/M-86 executable (`SE.CMD`) compiled from C core modules.
@@ -8319,13 +8863,13 @@ assembly modifications.
   Enter/ESC).
 - [x] Render 50x7 Archetype C modal: `Copy File` (single-line editing,
   Enter/ESC, pre-populated `.BAK`).
-- [ ] Render 50x7 Archetype C modal: `Create Dir`.
-- [ ] Implement CP/M storage backends:
+- [x] Render 50x7 Archetype C modal: `Create Dir`.
+- [x] Implement CP/M storage backends:
   - [x] BDOS Call 19 (Delete File) with `WORK_FCB`.
   - [x] BDOS Call 23 (Rename File) with 36-byte dual FCB.
   - [x] BDOS Call 15/22/20/21/16 sequential chunked stream copy.
-- [ ] Connect FAT volume operations via `plugins/fat/` on FAT drives.
-- [ ] Update Row 20 & 21 action footers in `DRAW_DIR_BROWSER_FRAME` to
+- [x] Connect FAT volume operations via `plugins/fat/` on FAT drives.
+- [x] Update Row 20 & 21 action footers in `DRAW_DIR_BROWSER_FRAME` to
   display uppercase `'D'`, `'R'`, `'C'`, `'N'` hint keys (`[D]=Del
   [R]=Ren [C]=Copy [N]=NewDir Enter [D:][U:]`).
 - [x] Validate TPA headroom (`python3 check_tpa.py SE.COM`) maintains positive
@@ -8616,3 +9160,598 @@ assembly modifications.
 - [x] Verify clean exit and terminal restoration via
   `tests/test_shell_terminal_restore.py --linux`.
 - [x] Enforce line length <= 80 characters (`make check-lines`).
+
+## 9. Dynamic Plugins for Linux SE (`se-linux`): Shared Objects (`.so`)
+
+### 9.1 Specification & 64-Bit System V C ABI Contract (`se_plugin_abi.h`)
+- **Reference**: `docs/ARCHITECTURE.md` Section 7 ("Canonical 64-Bit C ABI
+  Contract (`se_plugin_abi.h`)"); `docs/UI_UX_DESIGN.md` Section 14.
+- **Assigned Component**: Host Header & ABI Specification
+  (`src/include/se_plugin_abi.h`).
+- **Dependencies**: Completely independent from CP/M Z80 banking.
+- [x] Define canonical 64-bit plugin descriptor struct `se_plugin_desc_t`:
+  - `uint32_t magic`: `"SEPL"` (`0x4C504553` Little-Endian).
+  - `uint16_t abi_version`: `0x0117`.
+  - `uint16_t capabilities`: Semantic bitmask (`CAP_DOC_MUTATE`, `CAP_MODAL_UI`,
+    `CAP_HAS_ABOUT`, `CAP_HAS_CONFIG`, `CAP_HAS_VFS`).
+  - `char name[16]`: Null-terminated plugin identifier (e.g. `"MARKDOWN"`).
+  - `char description[48]`: Short human-readable summary for palette display.
+  - Entry point function pointers:
+    - `int (*execute)(const se_host_api_t *host, void *arg)`
+    - `int (*about)(const se_host_api_t *host, void *arg)`
+    - `int (*config)(const se_host_api_t *host, void *arg)`
+    - `int (*vfs_dispatch)(const se_host_api_t *host, void *arg)`
+- [x] Define canonical host API dispatch table `se_host_api_t`:
+  - Buffer access: `checkout_line`, `commit_line`, `insert_line`, `delete_line`,
+    `clear_document`, `get_total_lines`.
+  - Cursor & geometry: `get_cursor`, `set_cursor`, `get_geometry`.
+  - Console & text I/O: `putc`, `print_str`, `get_key`, `check_key`, `locate`.
+  - UI & notifications: `set_status_msg`, `show_modal_alert`,
+    `show_modal_confirm`, `redraw_screen`, `render_status_bar`, `hide_cursor`,
+    `show_cursor`.
+  - Metadata: `get_doc_filename`.
+- [x] Mandate exported symbol entry point:
+  - Each `.so` plugin must export unmangled C symbol `se_plugin_get_descriptor`.
+
+### 9.2 Host Plugin Manager Refactoring (`src/core/plugin_mgr.c`)
+- **Assigned Component**: Host Plugin Manager (`src/core/plugin_mgr.c`,
+  `src/include/plugin.h`).
+- [x] Implement POSIX dynamic library loader routines under `#ifndef __CPM__`:
+  - Replace static stubs with `dlopen(path, RTLD_NOW | RTLD_LOCAL)`.
+  - Resolve `se_plugin_get_descriptor` via `dlsym()`.
+  - Validate magic (`magic == 0x4C504553`), ABI version, and non-null `execute`.
+  - Maintain 8 slots (`s_plugin_registry[0..7]`), tracking `dl_handle`, `desc`,
+    and slot state.
+  - Implement clean unloading via `dlclose()` in `plugin_unload_slot()`.
+- [x] Implement plugin autoloading (`plugin_autoload_mgr`):
+  - Parse `plugins/PLUGIN.CFG` on Linux (mapping `.PRL` filenames to `.so` or
+    reading direct `.so` paths).
+  - Probe `plugins/` and `./` directories for default plugin libraries.
+- [x] Upgrade Context Plugin Palette (`show_plugin_palette_ctx` / `Ctrl+P`):
+  - Replace hardcoded 3-item static list with dynamic enumeration of active
+    plugins loaded in registry slots.
+  - Display registered name and description from plugin descriptors.
+  - Dispatch selection to `desc->execute(&s_host_api, NULL)`.
+- [x] Upgrade interactive Plugin Manager UI (`plugin_manager_ui` / `Ctrl+Z`):
+  - Display loaded `.so` names, active status, and capabilities across slots.
+  - Support interactive load / unload of `.so` files from disk.
+- [x] Ensure host cleanup on exit:
+  - Call `dlclose()` on all open plugin handles when exiting `se-linux`.
+
+### 9.3 Reimplement `MARKDOWN.PRL` as Native Shared Object (`markdown.so`)
+- **Assigned Component**: C Plugin Implementation (`plugins/markdown/`,
+  `plugins/markdown.so`).
+- **Specification Reference**: `plugins/markdown.asm`; `docs/UI_UX_DESIGN.md`
+  Section 4.3 and 14.1.
+- [x] Structure modular C plugin source tree:
+  - `plugins/markdown/markdown.c`: Entry points (`execute`, `about`,
+    `se_plugin_get_descriptor`).
+  - `plugins/markdown/md_parser.c`: Markdown token and block parser.
+  - `plugins/markdown/md_render.c`: VT100 / ANSI terminal renderer.
+- [x] Implement Markdown viewer reader mode with full feature parity:
+  - Document parsing: H1 (`#`), H2 (`##`), H3/H4 (`###`), bold (`**`),
+    italic (`*`), blockquotes (`>`), bullet lists (`-`, `*`), code blocks
+    (fenced ```), and horizontal rules (`---`).
+  - Read-only viewport scrolling: Up / Down arrow, PgUp / PgDn, Home / End.
+  - Status bar rendering: `| {doc_name} | {geom} | [READ-ONLY: MARKDOWN] |
+    Line ... Col ... |`.
+  - Navigation keybindings:
+    - `'q'`, `KEY_ESC`, or `Ctrl+P`: Exit reader mode and restore editor.
+    - `'?'` or `'h'`: Display `MARKDOWN VIEWER KEYS` Help modal dialog.
+    - `'a'` or `'A'`: Display About modal dialog.
+    - `'s'` or `'S'`: Export rendered document to disk file.
+
+### 9.4 Build System & Makefile Integration
+- **Assigned Component**: Build Pipeline (`Makefile`).
+- [x] Update `se-linux` compilation flags:
+  - Link with `-ldl` to support `dlopen`, `dlsym`, `dlclose`.
+- [x] Add Makefile targets for compiling Linux shared object plugins:
+  - `plugins/markdown.so`: Build `-fPIC -shared` shared library from
+    `plugins/markdown/*.c`.
+  - Optional sample plugins (e.g. `plugins/rot13.so`, `plugins/wordcnt.so`).
+- [x] Integrate plugin build into default Linux build / test dependencies.
+
+### 9.5 Automated Verification & Regression Testing
+- **Assigned Component**: Test Automation (`tests/test_linux_plugins.py`).
+- [x] Implement comprehensive automated PTY integration test suite:
+  - Verify dynamic compilation and loading of `plugins/markdown.so`.
+  - Launch `se-linux` with sample Markdown document.
+  - Trigger Context Plugin Palette (`Ctrl+P`) and verify `MARKDOWN` entry.
+  - Execute `MARKDOWN` and assert `[READ-ONLY: MARKDOWN]` status bar.
+  - Test scrolling (Down/Up/PgDn/PgUp), Help modal (`'?'`), and exit (`'q'`).
+  - Open Plugin Manager (`Ctrl+Z`), verify slot occupancy, test unload/reload.
+  - Verify clean terminal restoration and memory hygiene on exit.
+- [x] Add `test_linux_plugins.py` to `make test-linux` target.
+- [x] Enforce line length <= 80 characters (`make check-lines`).
+
+
+### 9.6 Swarm-Based Multi-Profile Shared Object (.so) Implementation Plan
+- **Assigned Components**: Multi-Language Ports (`ports/*/`), Test Harness
+  (`tests/test_linux_plugins.py`), Build Pipeline (`Makefile`).
+- **Specification Reference**: `src/include/se_plugin_abi.h`;
+  `docs/UI_UX_DESIGN.md` Section 4.3 and 14; `plugins/PLUGIN_ABI.md`.
+- **Target Plugin**: `plugins/markdown.so` (64-bit ELF System V C ABI).
+
+#### 9.6.1 Execution Phases & Swarm Roster
+- [x] **Phase 1: Shared Verification Harness Parameterization**
+  - Update `tests/test_linux_plugins.py` to support all Linux SE variants via
+    CLI flags (`--cpp`, `--rust`, `--python`, `--pascal`, `--ada`, `--fortran`,
+    `--lisp`, `--go`, `--java`, `--perl`, `--a68`).
+  - Standardize lifecycle test sequence across all variants:
+    1. Verify dynamic autoloading of `plugins/markdown.so` via `PLUGIN.CFG`.
+    2. Open Context Plugin Palette (`Ctrl+P`) and verify `MARKDOWN` entry.
+    3. Execute viewer and verify `[READ-ONLY: MARKDOWN]` status bar.
+    4. Test navigation (Down/Up/PgDn/PgUp/Home/End), Help (`?`), and Exit (`q`).
+    5. Test Plugin Manager UI (`Ctrl+Z`) slot inspection and unload.
+    6. Verify clean terminal mode and echo restoration on exit.
+
+- [x] **Phase 2: Tier 1 Native Systems Ports (Parallel Execution)**
+  - `worker-cpp` (`agy16`): Implement C++ dynamic plugin manager in
+    `ports/cpp/src/plugin_mgr.cpp` using `<dlfcn.h>` and native C linkage.
+  - `worker-rs` (`agy7`): Implement Rust dynamic plugin manager in
+    `ports/rust/src/plugin.rs` using `libloading`/`libc` and `#[repr(C)]`.
+  - `worker-py` (`agy3`): Implement Python dynamic plugin manager in
+    `ports/python/se/plugin.py` using `ctypes` (`CDLL`, `CFUNCTYPE`).
+  - `worker-pas` (`agy8`): Implement Pascal dynamic plugin manager in
+    `ports/pascal/src/se_plugin.pas` using `dynlibs` and `cdecl` records.
+
+- [x] **Phase 3: Tier 2 Compiled Language Ports (Parallel Execution)**
+  - `worker-ada` (`agy9`): Implement Ada dynamic plugin manager in
+    `ports/ada/src/se_plugin.adb` using `Interfaces.C` and `Convention => C`.
+  - `worker-for` (`agy15`): Implement Fortran dynamic plugin manager in
+    `ports/fortran/src/se_plugin_mgr.f90` using `iso_c_binding` (`bind(C)`).
+    [Completed - passes all dynamic plugin lifecycle tests]
+  - `worker-lisp` (`agy13`): Implement Common Lisp dynamic plugin manager in
+    `ports/lisp/src/plugin.lisp` using SBCL `sb-alien`.
+
+- [x] **Phase 4: Tier 3 Runtime & Bridged Ports (Parallel Execution)**
+  - `worker-go` (`agy12`): Implement Go dynamic plugin manager in
+    `ports/go/cmd/se-go/plugin.go` using `cgo` / `purego` C trampolines.
+  - `worker-java` (`agy17`): Implement Java dynamic plugin manager in
+    `ports/java/src/PluginManager.java` using Java 21 FFM API or JNI.
+  - `worker-pl` (`agy14`): Implement Perl dynamic plugin manager in
+    `ports/perl/lib/SE/Plugin.pm` using `DynaLoader` / XS C bridge.
+  - `worker-a68` (`agy10`): Implement Algol 68 dynamic plugin manager in
+    `ports/a68/src/se_plugin_bridge.c` and `ports/a68/src/se_plugin.a68`.
+
+- [x] **Phase 5: Multi-Variant Verification & Quality Gate**
+  - `verifier`: Execute `test_linux_plugins.py --<variant>` across all ports.
+  - `verifier`: Validate `test_shell_terminal_restore.py --<variant>`.
+  - `verifier`: Validate `test_directory_navigation.py --<variant>`.
+  - `verifier`: Validate `test_linux_native.py --<variant>`.
+  - `verifier`: Validate strict line length compliance (`check_line_length.py`).
+
+- [x] **Phase 6: Master Branch Integration**
+  - `merger`: Sequentially merge validated dev branches into `master`.
+  - `merger`: Verify clean git status and zero regression across full suite.
+
+#### 9.6.2 Compatible Linux SE Profile Implementation Checklist
+- [x] **Profile 4: Linux Native C (`se-linux`)**
+  - Reference implementation complete (`src/core/plugin_mgr.c`).
+  - Passes all 7 lifecycle stages in `tests/test_linux_plugins.py`.
+- [x] **Profile 16: Linux Native C++20 (`se-cpp`)**
+  - C++20 `<dlfcn.h>` dynamic loader and `se_host_api_t` bridge.
+- [x] **Profile 6: Linux Native Rust (`se-rs`)**
+  - Rust FFI `libloading` dynamic loader and `extern "C"` host API.
+- [x] **Profile 7: Linux Native Python (`se-py`)**
+  - Python `ctypes` dynamic loader and `CFUNCTYPE` host callbacks.
+- [x] **Profile 9: Linux Native Pascal (`se-pas`)**
+  - Free Pascal `dynlibs` dynamic loader and `cdecl` procedural vectors.
+- [x] **Profile 10: Linux Native Ada (`se-ada`)**
+  - GNAT Ada `Interfaces.C` dynamic loader and `Convention => C` dispatch.
+- [x] **Profile 13: Linux Native Fortran (`se-for`)**
+  - GNU Fortran `iso_c_binding` dynamic loader and `bind(C)` dispatch.
+- [x] **Profile 15: Common Lisp (`se-lisp`)**
+  - SBCL `sb-alien` dynamic loader and alien callable host dispatch.
+- [x] **Profile 12: Linux Native Go (`se-go`)**
+  - Go `cgo` / `purego` dynamic loader and C trampoline host dispatch.
+- [x] **Profile 17: Linux Native Java (`se-java`)**
+  - Java 21 JNI dynamic loader helper and C host API dispatch vector.
+- [x] **Profile 14: Linux Native Perl (`se-pl`)**
+  - Perl 5 `DynaLoader` / XS dynamic loader and C trampoline dispatch.
+- [x] **Profile 11: Linux Native Algol 68 (`se-a68`)**
+  - Algol 68 Genie C bridge dynamic loader and host dispatch vector.
+
+
+## 10. Deprecation and Removal of Ctrl-Z across All SE Profiles
+
+### 10.1 Architectural Overview & Core Inaction Policy
+- **Background & Rationalization**:
+  - `Ctrl+Z` was historically bound in Editor Mode to invoke the full
+    Plugin Manager screen.
+  - The Plugin Manager is an administrative management tool (inspecting
+    memory slots, loading/unloading `.PRL`/`.OVL`/`.so` shared modules, and
+    saving `PLUGIN.CFG`). In regular editor usage, plugin operations are
+    handled through `Ctrl+P` (Plugin Palette modal).
+  - The full Plugin Manager workspace is always accessible from the startup
+    Splash Screen via `P`/`p` (or via `Ctrl+W` from Editor Mode to return to
+    the Splash Screen).
+- **Core Inaction Mandate**:
+  - `Ctrl+Z` (`0x1A` / ASCII 26) MUST be completely unmapped in Editor Mode
+    across all SE profiles.
+  - In terminal and host environments, `Ctrl+Z` MUST NOT be bound to stopping
+    or suspending the process (i.e. `SIGTSTP` is NOT triggered; execution
+    continues uninterrupted).
+  - When `Ctrl+Z` is received in Editor Mode, it must be treated strictly
+    as an unassigned no-op and ignored.
+  - Help screens and overlays must be updated across all profiles to remove
+    `Ctrl+Z Plugin Manager` from the `FILE & SYSTEM` section.
+
+### 10.2 Profile-by-Profile Work Breakdown
+
+- [ ] **Profile 1: Standard CP/M 2.2 / 3.0 (`SE.COM`)**
+  - Assigned files: `src/core/editor.asm`, `src/se.asm`, `plugins/help.asm`.
+  - Remove `CP KEY_CTRL_Z` check from the main editor key dispatch loop in
+    `src/se.asm` and `src/core/editor.asm`.
+  - Remove `Ctrl+Z Plugin Manager` string from `plugins/help.asm` (`HELP.OVL`).
+  - Ensure pressing `Ctrl+Z` in editor mode does not trigger
+    `DO_MANAGE_PLUGINS`.
+
+- [ ] **Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)**
+  - Assigned files: `src/se_next_cpm.asm`, `plugins/helpnext.asm`.
+  - Remove `CP KEY_CTRL_Z` dispatch from `src/se_next_cpm.asm`.
+  - Update `plugins/helpnext.asm` (`HELPNEXT.OVL`) to remove `Ctrl+Z`.
+  - Ensure `Ctrl+Z` is ignored in editor mode.
+
+- [ ] **Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)**
+  - Assigned files: `src/se_next.asm`, `plugins/helpnext.asm`.
+  - Remove `CP KEY_CTRL_Z` dispatch from `src/se_next.asm`.
+  - Ensure `EXTEND + Z` is unmapped and ignored.
+
+- [x] **Profile 4: Linux Native C Profile (`se-linux`)**
+  - Assigned files: `src/core/editor.c`, `src/core/ui_render.c`.
+  - Remove `case KEY_CTRL_Z:` dispatch in `src/core/editor.c`.
+  - Update Help screen layout in `src/core/ui_render.c` to remove `Ctrl+Z`.
+  - Ensure raw `termios` leaves `Ctrl+Z` ignored (no `SIGTSTP` stop/suspend).
+
+- [ ] **Profile 5: CP/M-86 Profile (`SE.CMD`)**
+  - Assigned files: `src/core/editor.c`, `src/core/ui_render.c`.
+  - Inherits changes from C core (`editor.c` and `ui_render.c`).
+  - Verify `Ctrl+Z` is ignored in 8086 CP/M-86 environment.
+
+- [x] **Profile 6: Linux Native Rust Profile (`se-rs` / `ports/rust/`)**
+  - Assigned files: `ports/rust/src/editor.rs`, `ports/rust/src/ui_render.rs`.
+  - Remove `KEY_CTRL_Z` arm from `editor_handle_key()` in `editor.rs`.
+  - Update Help screen rendering in `ui_render.rs` to remove `Ctrl+Z`.
+  - Verify terminal raw mode ignores `0x1A` without suspending process.
+
+- [x] **Profile 7: Linux Native Python Profile (`se-py` / `ports/python/`)**
+  - Assigned files: `ports/python/se/editor.py`, `ports/python/se/ui.py`.
+  - Remove `elif key == KEY_CTRL_Z:` dispatch in `editor.py`.
+  - Update Help screen in `ui.py` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+- [ ] **Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)**
+  - Assigned files: `src/core/editor.c`, `src/core/ui_render.c`.
+  - Built from C core; verify `SEC.COM` binary ignores `Ctrl+Z`.
+
+- [x] **Profile 9: Linux Native Pascal Profile (`se-pas` / `ports/pascal/`)**
+  - Assigned files: `ports/pascal/src/SeEditor.pas`,
+    `ports/pascal/src/SeUiRender.pas`.
+  - Remove `KEY_CTRL_Z:` branch from `EditorHandleKey` in `SeEditor.pas`.
+  - Update Help screen in `SeUiRender.pas` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+- [x] **Profile 10: Linux Native Ada Profile (`se-ada` / `ports/ada/`)**
+  - Assigned files: `ports/ada/src/se_editor.adb`,
+    `ports/ada/src/se_ui_render.adb`.
+  - Remove `when Se_Config.KEY_CTRL_Z =>` in `se_editor.adb`.
+  - Update Help screen in `se_ui_render.adb` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+- [x] **Profile 11: Linux Native Algol 68 Profile (`se-a68` / `ports/a68/`)**
+  - Assigned files: `ports/a68/src/se_editor.a68`,
+    `ports/a68/src/se_ui_render.a68`.
+  - Remove `KEY_CTRL_Z` dispatch in `se_editor.a68`.
+  - Update Help screen in `se_ui_render.a68` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+- [x] **Profile 12: Linux Native Go Profile (`se-go` / `ports/go/`)**
+  - Assigned files: `ports/go/cmd/se-go/editor.go`,
+    `ports/go/cmd/se-go/render.go`.
+  - Remove `KEY_CTRL_Z` case in `editor.go`.
+  - Update Help screen in `render.go` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+- [x] **Profile 13: Linux Native Fortran Profile (`se-for` / `ports/fortran/`)**
+  - Assigned files: `ports/fortran/src/se_editor.f90`,
+    `ports/fortran/src/se_ui_render.f90`.
+  - Remove `KEY_CTRL_Z` case in `se_editor.f90`.
+  - Update Help screen in `se_ui_render.f90` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+- [x] **Profile 14: Linux Native Perl Profile (`se-pl` / `ports/perl/`)**
+  - Assigned files: `ports/perl/lib/SE/Editor.pm`,
+    `ports/perl/lib/SE/Render.pm`.
+  - Remove `KEY_CTRL_Z` dispatch in `Editor.pm`.
+  - Update Help screen in `Render.pm` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+- [x] **Profile 15: Common Lisp Profile (`se-lisp` / `ports/lisp/`)**
+  - Assigned files: `ports/lisp/src/editor.lisp`,
+    `ports/lisp/src/render.lisp`.
+  - Remove `KEY_CTRL_Z` dispatch in `editor.lisp`.
+  - Update Help screen in `render.lisp` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+- [x] **Profile 16: Linux Native C++20 Profile (`se-cpp` / `ports/cpp/`)**
+  - Assigned files: `ports/cpp/src/se_editor.cpp`,
+    `ports/cpp/src/se_ui_render.cpp`.
+  - Remove `case KEY_CTRL_Z:` in `se_editor.cpp`.
+  - Update Help screen in `se_ui_render.cpp` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+- [x] **Profile 17: Linux Native Java Profile (`se-java` / `ports/java/`)**
+  - Assigned files: `ports/java/src/se/Editor.java`,
+    `ports/java/src/se/UIRender.java`.
+  - Remove `case Constants.KEY_CTRL_Z:` in `Editor.java`.
+  - Update Help screen in `UIRender.java` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+### 10.3 Test Automation & Regression Updates
+- [x] Update `tests/test_linux_plugins.py` Step 6: replace `Ctrl+Z` editor
+  invocation with returning to Splash Screen via `Ctrl+W` and pressing `P`.
+- [x] Update `tests/test_ctrl_p_popup.py` Test 6.
+- [x] Update `tests/test_sec_help_screen.py` and
+  `tests/test_bugs_2_1_21_to_27.py` assertions for Help screen text.
+- [ ] Re-record `tests/golden_screen_tour.txt` and
+  `tests/silver_linux_screen_tour.txt`.
+
+
+## 11. Architectural Plan: Transition Linux BEAUTIFY to Shared Library (.so)
+
+### 11.1 Architectural Rationale & Decoupling Mandate
+- **Motivation**:
+  - The BEAUTIFY subsystem is currently hardcoded into slot 2 as a built-in
+    plugin across Linux SE ports.
+  - Hardcoding violates the modular dynamic plugin architecture established by
+    `plugins/markdown.so` and `plugins/PLUGIN_ABI.md`.
+  - Converting BEAUTIFY into a dynamically loaded shared library
+    (`plugins/beautify.so`) ensures document formatting logic is fully
+    decoupled from the core editor binaries and shared uniformly across all
+    12 Linux language ports via standard dynamic loading.
+- **Architectural Tenets**:
+  - Decouple source code: relocate beautifier formatting logic from
+    `src/core/beautify.c` into modular plugin directory `plugins/beautify/`.
+  - ABI compliance: export canonical `se_plugin_get_descriptor()` entry
+    point adhering to `se_plugin_desc_t` (ABI version 1, `SE_CAP_DOC_MUTATE`).
+  - Zero private access: interact with the document buffer exclusively
+    via `se_host_api_t` function pointers (`fetch_line`, `store_line`,
+    `get_total_lines`, `get_block_bounds`, `redraw_screen`, `set_status_msg`).
+
+### 11.2 Host API Interface & Document Manipulation Specification
+- **Host Vector Entry Points**:
+  - `host->get_block_bounds(&r1, &c1, &r2, &c2)`: determines if formatting
+    applies to a highlighted line block or to the entire document.
+  - `host->fetch_line(row, buf, sizeof(buf))`: retrieves lines sequentially.
+  - `host->store_line(row, formatted_buf)`: writes formatted lines back.
+  - `host->set_status_msg("Beautify complete")`: displays user feedback.
+  - `host->redraw_screen()`: refreshes the viewport upon completion.
+- **Plugin Descriptor Structure**:
+  - Magic: `SE_PLUGIN_MAGIC` (`0x4C504553`).
+  - ABI Version: `SE_PLUGIN_ABI_VERSION` (`0x0100`).
+  - Capabilities: `SE_CAP_DOC_MUTATE | SE_CAP_HAS_ABOUT`.
+  - Name: `"BEAUTIFY"`.
+  - Description: `"Z80 Assembly Code Formatter & Column Align"`.
+  - `exec`: `beautify_exec(const se_host_api_t *host, void *arg)`.
+  - `about`: `beautify_about(const se_host_api_t *host, void *arg)`.
+
+### 11.3 Dynamic Autoload & Fallback Discovery Sequence
+- **Autoload Discovery in `plugin_autoload_mgr()`**:
+  - In `src/core/plugin_mgr.c`, remove `register_builtin_slot(2, ...)`.
+  - Implement probing sequence for slot 2:
+    1. Probe `plugins/beautify.so` via `access(..., R_OK)`.
+    2. Fallback probe `./beautify.so`.
+    3. If found, load into slot 2 via `plugin_load_so_into_slot(2, path)`.
+  - If dynamic library is absent, slot 2 remains empty or unassigned without
+    crashing the editor.
+
+### 11.4 Build System & Packaging (`Makefile`)
+- **Compilation Targets**:
+  - Source tree: `plugins/beautify/beautify.c`, `plugins/beautify/beautify.h`,
+    `plugins/beautify/asm_parser.c`.
+  - Build rule:
+    ```makefile
+    BEAUTIFY_SO = $(PLUGINS_LINUX_DIR)/beautify.so
+    $(BEAUTIFY_SO): $(BEAUTIFY_SRCS) src/include/se_plugin_abi.h
+    	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include -o $@ $(BEAUTIFY_SRCS)
+    ```
+  - Integrate `$(BEAUTIFY_SO)` into `plugins-linux` target.
+
+### 11.5 Cross-Port Dynamic Loader Integration
+- All 12 Linux language variants consume `plugins/beautify.so` using their
+  respective native dynamic loading facilities:
+  - C (`se-linux`) / C++ (`se-cpp`): `dlopen` / `dlsym`.
+  - Rust (`se-rs`): `libloading` dynamic library symbol resolution.
+  - Python (`se-py`): `ctypes.CDLL` loading and descriptor struct binding.
+  - Pascal (`se-pas`): `dynlibs` (`LoadLibrary` / `GetProcedureAddress`).
+  - Ada (`se-ada`): `System.Address` and POSIX `dlopen` bindings.
+  - Algol 68 (`se-a68`): Algol 68 Genie C dynamic bridge.
+  - Go (`se-go`): cgo `dlopen` wrapper or Go `plugin` package.
+  - Fortran (`se-for`): ISO_C_BINDING `dlopen` interface.
+  - Perl (`se-pl`): `DynaLoader` / XS C bridge.
+  - Common Lisp (`se-lisp`): CFFI foreign library loading.
+  - Java (`se-java`): JNI / Foreign Function & Memory (FFM) API.
+
+
+## 12. Deprecation of Ctrl-Y across All Linux SE Profiles (Work Item 1)
+
+### 12.1 Architectural Overview & Inaction Policy
+- **Background & Rationalization**:
+  - `Ctrl-Y` (`0x19` / 25) was historically bound to Beautify text in Editor
+    Mode.
+  - Hardcoding `Ctrl-Y` in the core editor conflicts with the modular plugin
+    design, where beautification is a document action provided by the
+    `BEAUTIFY` plugin.
+  - Beautification is accessible via the Plugin Palette (`Ctrl+P`, Action 2)
+    or the Plugin Manager (`Splash Screen` -> `P`).
+  - In modern and standard terminal environments, `Ctrl-Y` is often associated
+    with Redo, Paste, or Delete Line; its association with assembly source
+    formatting in the core editor is an anti-pattern.
+- **Inaction Mandate**:
+  - In Editor Mode, receipt of `Ctrl-Y` (`0x19`) MUST be treated strictly as
+    an unmapped no-op and ignored without side effects.
+  - Help screens across all 12 Linux profiles must remove
+    `Ctrl+Y           Beautify text`.
+  - Status bar cues and help text must reflect clean 3-row, 2-column balance
+    in the `FILE & SYSTEM` section.
+
+### 12.2 Profile-by-Profile Work Breakdown (Linux SE Profiles)
+
+- [x] **Profile 4: Linux Native C Profile (`se-linux`)**
+  - Assigned files: `src/core/editor.c`, `src/core/ui_render.c`.
+  - Remove `case KEY_CTRL_Y:` dispatch in `src/core/editor.c`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in
+    `src/core/ui_render.c`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 6: Linux Native Rust Profile (`se-rs` / `ports/rust/`)**
+  - Assigned files: `ports/rust/src/editor.rs`, `ports/rust/src/ui_render.rs`.
+  - Remove `KEY_CTRL_Y` match arm in `editor.rs`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in `ui_render.rs`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 7: Linux Native Python Profile (`se-py` / `ports/python/`)**
+  - Assigned files: `ports/python/se/editor.py`.
+  - Remove `elif key == KEY_CTRL_Y:` branch in `editor.py`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in `editor.py`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 9: Linux Native Pascal Profile (`se-pas` / `ports/pascal/`)**
+  - Assigned files: `ports/pascal/src/SeEditor.pas`,
+    `ports/pascal/src/SeUiRender.pas`.
+  - Remove `KEY_CTRL_Y:` case arm in `SeEditor.pas`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in
+    `SeUiRender.pas`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 10: Linux Native Ada Profile (`se-ada` / `ports/ada/`)**
+  - Assigned files: `ports/ada/src/se_editor.adb`,
+    `ports/ada/src/se_ui_render.adb`.
+  - Remove `when Se_Config.KEY_CTRL_Y =>` arm in `se_editor.adb`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in
+    `se_ui_render.adb`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 11: Linux Native Algol 68 Profile (`se-a68` / `ports/a68/`)**
+  - Assigned files: `ports/a68/src/se_editor.a68`,
+    `ports/a68/src/se_ui_render.a68`.
+  - Remove `KEY_CTRL_Y` handling in `se_editor.a68`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in
+    `se_ui_render.a68`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 12: Linux Native Go Profile (`se-go` / `ports/go/`)**
+  - Assigned files: `ports/go/cmd/se-go/editor.go`,
+    `ports/go/cmd/se-go/render.go`.
+  - Remove `KEY_CTRL_Y` case arm in `editor.go`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in `render.go`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 13: Linux Native Fortran Profile (`se-for` / `ports/fortran/`)**
+  - Assigned files: `ports/fortran/src/se_editor.f90`,
+    `ports/fortran/src/se_ui_render.f90`.
+  - Remove `KEY_CTRL_Y` case arm in `se_editor.f90`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in
+    `se_ui_render.f90`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 14: Linux Native Perl Profile (`se-pl` / `ports/perl/`)**
+  - Assigned files: `ports/perl/lib/SE/Editor.pm`,
+    `ports/perl/lib/SE/Render.pm`.
+  - Remove `KEY_CTRL_Y` branch in `Editor.pm`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in `Render.pm`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 15: Common Lisp Profile (`se-lisp` / `ports/lisp/`)**
+  - Assigned files: `ports/lisp/src/editor.lisp`,
+    `ports/lisp/src/render.lisp`.
+  - Remove `KEY_CTRL_Y` branch in `editor.lisp`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in `render.lisp`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 16: Linux Native C++20 Profile (`se-cpp` / `ports/cpp/`)**
+  - Assigned files: `ports/cpp/src/se_editor.cpp`,
+    `ports/cpp/src/se_ui_render.cpp`.
+  - Remove `case KEY_CTRL_Y:` in `se_editor.cpp`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in
+    `se_ui_render.cpp`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 17: Linux Native Java Profile (`se-java` / `ports/java/`)**
+  - Assigned files: `ports/java/src/se/Editor.java`,
+    `ports/java/src/se/UIRender.java`.
+  - Remove `case Constants.KEY_CTRL_Y:` in `Editor.java`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in `UIRender.java`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+### 12.3 Test Automation & Validation
+- [x] Verify `tests/test_linux_native.py` and `tests/test_all_variants_75.py`
+  pass 100% across all 12 Linux variants.
+- [x] Verify `tests/test_shell_terminal_restore.py` passes 100% across all
+  12 Linux variants.
+- [x] Verify `tests/test_directory_navigation.py` passes 100% across all
+  12 Linux variants.
+
+
+## 13. Deprecation of Ctrl-Y across Non-Linux SE Profiles (Work Item 2)
+
+### 13.1 Architectural Overview & CP/M Memory Optimization
+- **Rationale & Scope (Separate Work Item)**:
+  - Non-Linux SE variants run on memory-constrained platforms (Z80 CP/M 2.2/3.0,
+    ZX Spectrum Next, CP/M-86).
+  - Removing `Ctrl-Y` dispatch from the core editor assembly loops saves
+    valuable TPA bytes below BDOS (`0xD800`).
+  - Formatting capability remains fully available when the `BEAUTIFY.PRL` or
+    `BEAUTIFY.OVL` plugin is loaded into a plugin slot, triggered via the
+    Plugin Palette (`Ctrl+P` -> Action 2 / Beautify).
+- **Core Inaction Mandate**:
+  - In Editor Mode, receipt of `Ctrl-Y` (`0x19`) falls through key dispatch
+    as an unhandled/ignored no-op.
+  - Help screens and overlays (`plugins/help.asm`, `plugins/helpnext.asm`)
+    are updated to eliminate `Ctrl+Y Beautify text`.
+
+### 13.2 Profile-by-Profile Work Breakdown (Non-Linux SE Profiles)
+
+- [ ] **Profile 1: Standard CP/M 2.2 / 3.0 (`SE.COM`)**
+  - Assigned files: `src/core/editor.asm`, `src/se.asm`, `plugins/help.asm`,
+    `src/core/beautify.asm`.
+  - Remove `CP KEY_CTRL_Y` check from main editor loop in `src/se.asm` and
+    `src/core/editor.asm`.
+  - Eliminate `Ctrl+Y          Beautify text` from `plugins/help.asm`.
+  - Verify TPA headroom with `python3 check_tpa.py SE.COM`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [ ] **Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)**
+  - Assigned files: `src/se_next.asm`, `plugins/helpnext.asm`.
+  - Remove `CP KEY_CTRL_Y` check from `src/se_next.asm`.
+  - Eliminate `Ctrl+Y          Beautify text` from `plugins/helpnext.asm`.
+  - Verify Next RomWBW execution and TPA headroom.
+
+- [ ] **Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)**
+  - Assigned files: `src/se_next.asm`, `plugins/helpnext.asm`.
+  - Remove `CP KEY_CTRL_Y` check and keyboard extend shortcut (`EXTEND + Y`).
+  - Eliminate `Ctrl+Y` entry from `HELPNEXT.OVL`.
+
+- [ ] **Profile 5: CP/M-86 Profile (`SE.CMD`)**
+  - Assigned files: `ports/cpm86/` (or target assembly source).
+  - Remove `KEY_CTRL_Y` key dispatch and update Help screen overlay.
+  - Verify `0x19` is treated as an unmapped no-op.
+
+- [ ] **Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)**
+  - Assigned files: `src/sec_cpm.c`, `src/core/editor.c`,
+    `src/core/ui_render.c`.
+  - Remove `case KEY_CTRL_Y:` dispatch.
+  - Update Help screen layout in `src/core/ui_render.c`.
+  - Update `tests/test_sec_help_screen.py` assertions.
+  - Verify `SEC.COM` binary size and headroom.
+
+### 13.3 Test Automation & Regression Updates
+- [ ] Update `tests/test_beautifier_cpm.py` to trigger beautification via
+  Plugin Palette (`Ctrl+P`) rather than direct `Ctrl-Y`.
+- [ ] Update `tests/test_sec_help_screen.py` to assert absence of `Ctrl+Y` and
+  `Beautify text` in Help screen.
+- [ ] Update `tests/test_missing_notices.py` to trigger missing plugin checks
+  via Plugin Palette instead of `Ctrl-Y`.
+- [ ] Update `tests/test_sec_bugs_2_8_52_to_57.py` and
+  `tests/test_bugs_2_1_21_to_27.py`.

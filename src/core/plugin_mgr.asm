@@ -2618,14 +2618,12 @@ HOFD_CHECK_DESCENT:
 ; Preserves / Modifies:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
-HANDLE_OPEN_FAT_SUBDIR_SWITCH:
+APPLY_FAT_DIR_SWITCH:
 	LD A,1
 	LD (CURRENT_DIR_IS_FAT),A
 	LD A,(VFS_REQ_UNIT)
 	LD (CURRENT_DIR_FAT_UNIT),A
-	CALL SET_DIR_FROM_PATH_HL
 	IFDEF TARGET_NEXT_CPM
-	LD A,(CURRENT_DIR_FAT_UNIT)
 	ADD A,'A'
 	ELSE
 	LD A,'U'
@@ -2635,6 +2633,12 @@ HANDLE_OPEN_FAT_SUBDIR_SWITCH:
 	CALL RESET_DIR_FILTER
 	XOR A
 	LD (SHOWING_FNF_MSG),A
+	RET
+
+HANDLE_OPEN_FAT_SUBDIR_SWITCH:
+	CALL SET_DIR_FROM_PATH_HL
+	CALL APPLY_FAT_DIR_SWITCH
+OPEN_FAT_SWITCH_DONE:
 	CALL PRELOAD_DRIVE_USER_PREFIX
 	LD HL,0
 	LD (OPEN_GOTO_LINE),HL
@@ -2662,28 +2666,9 @@ HANDLE_OPEN_FAT_SUBDIR_SWITCH:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 HANDLE_OPEN_FAT_DRIVE_SWITCH:
-	LD A,1
-	LD (CURRENT_DIR_IS_FAT),A
-	LD A,(VFS_REQ_UNIT)
-	LD (CURRENT_DIR_FAT_UNIT),A
 	CALL FAT_PATH_SET_ROOT
-	IFDEF TARGET_NEXT_CPM
-	LD A,(CURRENT_DIR_FAT_UNIT)
-	ADD A,'A'
-	ELSE
-	LD A,'U'
-	ENDIF
-	LD (STR_DIR_DRIVE_CHAR),A
-	LD (STR_SAVE_DRIVE_CHAR),A
-	CALL RESET_DIR_FILTER
-	XOR A
-	LD (SHOWING_FNF_MSG),A
-	CALL PRELOAD_DRIVE_USER_PREFIX
-	LD HL,0
-	LD (OPEN_GOTO_LINE),HL
-	XOR A
-	LD (DIR_PAGE_INDEX),A
-	JP REFRESH_OPEN_DIR
+	CALL APPLY_FAT_DIR_SWITCH
+	JR OPEN_FAT_SWITCH_DONE
 
 ;------------------------------------------------------------------------------
 ; HANDLE_OPEN_FAT_RELATIVE: Resolve relative path against active FAT directory
@@ -2975,22 +2960,8 @@ HSFD_CHECK_DESCENT:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 HANDLE_SAVE_FAT_SUBDIR_SWITCH:
-	LD A,1
-	LD (CURRENT_DIR_IS_FAT),A
-	LD A,(VFS_REQ_UNIT)
-	LD (CURRENT_DIR_FAT_UNIT),A
 	CALL SET_DIR_FROM_PATH_HL
-	IFDEF TARGET_NEXT_CPM
-	LD A,(CURRENT_DIR_FAT_UNIT)
-	ADD A,'A'
-	ELSE
-	LD A,'U'
-	ENDIF
-	LD (STR_SAVE_DRIVE_CHAR),A
-	LD (STR_DIR_DRIVE_CHAR),A
-	CALL RESET_DIR_FILTER
-	XOR A
-	LD (SHOWING_FNF_MSG),A
+	CALL APPLY_FAT_DIR_SWITCH
 	JP REFRESH_SAVE_DIR
 
 ;------------------------------------------------------------------------------
@@ -3012,22 +2983,8 @@ HANDLE_SAVE_FAT_SUBDIR_SWITCH:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 HANDLE_SAVE_FAT_DRIVE_SWITCH:
-	LD A,1
-	LD (CURRENT_DIR_IS_FAT),A
-	LD A,(VFS_REQ_UNIT)
-	LD (CURRENT_DIR_FAT_UNIT),A
 	CALL FAT_PATH_SET_ROOT
-	IFDEF TARGET_NEXT_CPM
-	LD A,(CURRENT_DIR_FAT_UNIT)
-	ADD A,'A'
-	ELSE
-	LD A,'U'
-	ENDIF
-	LD (STR_SAVE_DRIVE_CHAR),A
-	LD (STR_DIR_DRIVE_CHAR),A
-	CALL RESET_DIR_FILTER
-	XOR A
-	LD (SHOWING_FNF_MSG),A
+	CALL APPLY_FAT_DIR_SWITCH
 	JP REFRESH_SAVE_DIR
 
 ;------------------------------------------------------------------------------
@@ -4497,8 +4454,7 @@ STR_DEL_FILE_MSG2:
 	DB "This action is permanent and cannot be undone.", 0
 STR_DEL_DIR_MSG2:
 	DB "Directory must be empty. Cannot be undone.", 0
-STR_POPUP_CONFIRM_DEL_KEYS:
-	DB "|        [Y]es      [N]o      [ESC]=Cancel       |", 0
+STR_POPUP_CONFIRM_DEL_KEYS EQU STR_POPUP_SAVE_KEYS
 
 ; Deletion Failed Alert Strings (50 cols x 7 rows)
 STR_DEL_FAIL_TITLE:
@@ -4517,8 +4473,6 @@ STR_REN_DIR_TITLE:
 	DB "Rename Directory", 0
 STR_REN_BOX_PROMPT:
 	DB "| New name: [", 0
-STR_REN_BOX_CLOSE:
-	DB "]       |", 0
 STR_REN_KEYS:
 	DB "| [Enter]=Rename                [ESC]=Cancel     |", 0
 
@@ -4546,6 +4500,24 @@ STR_COPY_FAIL_TITLE:
 	DB "File Copy Failed", 0
 STR_COPY_FAIL_MSG2:
 	DB "Disk full, read-only, or access denied.", 0
+
+; Create Directory Modal Pop-up Strings (50 cols x 7 rows)
+STR_MKDIR_TITLE:
+	DB "Create Directory", 0
+STR_MKDIR_MSG1:
+	DB "Enter new directory name to create", 0
+STR_MKDIR_BOX_PROMPT:
+	DB "| Directory: [", 0
+STR_MKDIR_KEYS:
+	DB "| [Enter]=Create                [ESC]=Cancel     |", 0
+
+; Create Directory Failed Alert Strings (50 cols x 7 rows)
+STR_MKDIR_FAIL_TITLE:
+	DB "Create Directory Failed", 0
+STR_MKDIR_FAIL_PFX:
+	DB "Could not create directory '", 0
+STR_MKDIR_FAIL_MSG2:
+	DB "Directory exists, disk full or denied.", 0
 
 ; RAM Drive Unavailable Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_RAMDRV_TITLE:
@@ -4610,10 +4582,8 @@ STR_SPLASH_CMDS:
 	DB "  type   [P]              for plugins",13,10
 	DB "  type   [^P]             for context plugin menu",13,10
 	DB "  type   [C]              to configure",13,10
-	IFDEF TARGET_NEXT
 	DB "  type   [1]              set 80x24",13,10
-	ELSE
-	DB "  type   [1]              set 80x24",13,10
+	IFNDEF TARGET_NEXT
 	DB "  type   [2]              set 120x40",13,10
 	ENDIF
 	DB "  type   [Q]  or  [^Q]    to exit",13,10

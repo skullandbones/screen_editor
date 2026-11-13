@@ -362,6 +362,11 @@ int hal_keyboard_get_key() {
     return KEY_ESC;
 }
 
+int hal_keyboard_check_key() {
+    if (g_key_head < g_key_tail) return 1;
+    return fill_raw_buf(0) > 0 ? 1 : 0;
+}
+
 int hal_keyboard_poll_key() {
     return hal_keyboard_get_key();
 }

@@ -28,9 +28,9 @@
                   *norm-end-row* er
                   *norm-end-col* ec)
             (setf *norm-start-row* er
-                  *norm-start-col* ec
+                  *norm-start-col* (1+ ec)
                   *norm-end-row* sr
-                  *norm-end-col* sc)))))
+                  *norm-end-col* (1+ sc))))))
 
 (defun get-norm-bounds ()
   (values *norm-start-row* *norm-start-col*
@@ -48,23 +48,29 @@
   (setf *block-mode* +block-mode-off+)
   (normalize-block-bounds))
 
+(defun start-new-block-at-cursor ()
+  (setf *block-mode* +block-mode-selecting+
+        *block-start-row* *cur-row*
+        *block-start-col* *cur-col*
+        *block-end-row* *cur-row*
+        *block-end-col* *cur-col*)
+  (normalize-block-bounds))
+
 (defun toggle-block-mode ()
   (if (= *block-mode* +block-mode-off+)
-      (progn
-        (setf *block-mode* +block-mode-selecting+
-              *block-start-row* *cur-row*
-              *block-start-col* *cur-col*
-              *block-end-row* *cur-row*
-              *block-end-col* *cur-col*)
-        (normalize-block-bounds))
+      (start-new-block-at-cursor)
       (cancel-block)))
 
 (defun solidify-block ()
   (when (= *block-mode* +block-mode-selecting+)
     (setf *block-end-row* *cur-row*
-          *block-end-col* *cur-col*
-          *block-mode* +block-mode-solidified+)
-    (normalize-block-bounds)))
+          *block-end-col* *cur-col*)
+    (normalize-block-bounds)
+    (setf *block-start-row* *norm-start-row*
+          *block-start-col* *norm-start-col*
+          *block-end-row* *norm-end-row*
+          *block-end-col* *norm-end-col*
+          *block-mode* +block-mode-solidified+)))
 
 (defun get-selected-text ()
   (when (/= *block-mode* +block-mode-off+)

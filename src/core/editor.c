@@ -21,7 +21,6 @@
 #include "../include/ui_modal.h"
 #include "../include/ui_browser.h"
 #include "../include/file_io.h"
-#include "../include/beautify.h"
 #include "../include/plugin.h"
 #include "../include/hal.h"
 
@@ -36,6 +35,7 @@ uint8_t  g_action_code = ACTION_EXIT;
 #ifdef __CPM__
 #define g_editor_fname (g_scratch_line_buf + 32)
 #define s_editor_fname g_editor_fname
+#define EDITOR_FNAME_MAX 24
 static uint16_t s_ed_i, s_ed_prev_len, s_ed_join_col, s_ed_target_row;
 static uint16_t s_ed_tail_len, s_ed_next_len;
 static int      s_ed_key;
@@ -46,6 +46,7 @@ static uint8_t  s_lc_row, s_lc_col;
 static uint8_t  s_ed_vis_lines, s_ed_pstep;
 #else
 static char s_editor_fname[256];
+#define EDITOR_FNAME_MAX sizeof(s_editor_fname)
 #endif
 
 void editor_init(void)
@@ -824,7 +825,7 @@ int editor_handle_key(int key)
             break;
         }
         strcpy(s_editor_fname, g_current_filename);
-        if (ui_browser_save_dialog(s_editor_fname, 24) ==
+        if (ui_browser_save_dialog(s_editor_fname, EDITOR_FNAME_MAX) ==
             MODAL_RES_OK && s_editor_fname[0]) {
             file_save(s_editor_fname, g_file_format);
         }
@@ -864,8 +865,8 @@ int editor_handle_key(int key)
             break;
         }
         s_editor_fname[0] = '\0';
-        if (ui_browser_open_dialog(s_editor_fname, 24) == MODAL_RES_OK &&
-            s_editor_fname[0]) {
+        if (ui_browser_open_dialog(s_editor_fname, EDITOR_FNAME_MAX) ==
+            MODAL_RES_OK && s_editor_fname[0]) {
             file_load(s_editor_fname);
         }
         g_need_screen_render = 1;
@@ -879,8 +880,6 @@ int editor_handle_key(int key)
             show_splash_screen();
         }
         break;
-    case KEY_CTRL_Y: do_ctrl_y_beautify(); break;
-    case KEY_CTRL_Z: plugin_manager_ui(); break;
     case KEY_CTRL_K:
         if (g_block_mode != BLOCK_MODE_OFF) {
             do_block_menu_popup();

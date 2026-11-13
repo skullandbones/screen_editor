@@ -83,5 +83,12 @@ module se_constants
   integer, parameter :: pluginModeOndemand = 1
   integer, parameter :: pluginModeDisabled = 2
 
+  integer, parameter :: plugCtxEditor    = 0
+  integer, parameter :: plugCtxSplash    = 1
+  integer, parameter :: plugCtxConfig    = 2
+  integer, parameter :: plugCtxMemInfo   = 3
+  integer, parameter :: plugCtxPluginMgr = 4
+  integer, parameter :: plugCtxHelp      = 5
+
   character(len=*), parameter :: configFilename = "SE.CFG"
 end module se_constants

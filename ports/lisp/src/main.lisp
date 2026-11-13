@@ -55,6 +55,8 @@
         (config-load-file cfg-path)
         (config-load))
     (buffer-reset-empty)
+    (plugin-init-registry)
+    (plugin-autoload-mgr)
     (hal-console-init)
     (unwind-protect
          (progn
@@ -69,5 +71,6 @@
              (clear-screen)
              (render-all-lines))
            (editor-main-loop))
+      (plugin-cleanup)
       (hal-console-shutdown))
     (sb-ext:exit :code 0)))

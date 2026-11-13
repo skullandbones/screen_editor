@@ -384,12 +384,20 @@ func halKeyboardGetKey() uint8 {
 		switch b2 {
 		case 'A':
 			return keyUp
+		case 'a':
+			return keyShiftUp
 		case 'B':
 			return keyDown
+		case 'b':
+			return keyShiftDown
 		case 'C':
 			return keyRight
+		case 'c':
+			return keyShiftRight
 		case 'D':
 			return keyLeft
+		case 'd':
+			return keyShiftLeft
 		case 'H':
 			return keyHome
 		case 'F':
@@ -459,13 +467,25 @@ func halKeyboardGetKey() uint8 {
 					default:
 						return 0
 					}
-				case 'A':
+				case 'A', 'a':
+					if modifier == 2 || prefix == 2 {
+						return keyShiftUp
+					}
 					return keyUp
-				case 'B':
+				case 'B', 'b':
+					if modifier == 2 || prefix == 2 {
+						return keyShiftDown
+					}
 					return keyDown
-				case 'C':
+				case 'C', 'c':
+					if modifier == 2 || prefix == 2 {
+						return keyShiftRight
+					}
 					return keyRight
-				case 'D':
+				case 'D', 'd':
+					if modifier == 2 || prefix == 2 {
+						return keyShiftLeft
+					}
 					return keyLeft
 				case 'L', '@':
 					return keyIns
@@ -503,12 +523,20 @@ func halKeyboardGetKey() uint8 {
 		switch b2 {
 		case 'A':
 			return keyUp
+		case 'a':
+			return keyShiftUp
 		case 'B':
 			return keyDown
+		case 'b':
+			return keyShiftDown
 		case 'C':
 			return keyRight
+		case 'c':
+			return keyShiftRight
 		case 'D':
 			return keyLeft
+		case 'd':
+			return keyShiftLeft
 		case 'H':
 			return keyHome
 		case 'F':
@@ -525,6 +553,34 @@ func halKeyboardGetKey() uint8 {
 
 func halKeyboardPollKey() uint8 {
 	return halKeyboardGetKey()
+}
+
+func halKeyboardCheckKey() int {
+	gKeyBuf.mu.Lock()
+	if gKeyBuf.head < gKeyBuf.tail {
+		gKeyBuf.mu.Unlock()
+		return 1
+	}
+	gKeyBuf.mu.Unlock()
+
+	var pfd pollFd
+	pfd.fd = int32(syscall.Stdin)
+	pfd.events = pollin
+
+	var pfdSlice [1]pollFd
+	pfdSlice[0] = pfd
+
+	_, _, err := syscall.Syscall6(
+		syscall.SYS_POLL,
+		uintptr(unsafe.Pointer(&pfdSlice[0])),
+		1,
+		0,
+		0, 0, 0,
+	)
+	if err == 0 && (pfdSlice[0].revents&pollin) != 0 {
+		return 1
+	}
+	return 0
 }
 
 func halKeyboardWaitKey() uint8 {

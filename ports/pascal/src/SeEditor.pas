@@ -725,6 +725,15 @@ var
   cr, cc, curLen, tot: Cardinal;
   nextBytes: TBytes;
 begin
+  if GetBlockMode <> BLOCK_MODE_OFF then
+  begin
+    if GetBlockMode = BLOCK_MODE_SELECTING then
+      SolidifyBlock;
+    DoDeleteBlock;
+    GTargetVisCol := CalcVisualCol;
+    Exit;
+  end;
+
   GetCurPos(cr, cc);
   curLen := GetLineLen(cr);
   tot := GetTotalLines;
@@ -771,6 +780,26 @@ begin
     KEY_DOWN:  MoveDown;
     KEY_LEFT:  MoveLeft;
     KEY_RIGHT: MoveRight;
+    KEY_SHIFT_UP:
+      begin
+        StartNewBlockAtCursor;
+        MoveUp;
+      end;
+    KEY_SHIFT_DOWN:
+      begin
+        StartNewBlockAtCursor;
+        MoveDown;
+      end;
+    KEY_SHIFT_LEFT:
+      begin
+        StartNewBlockAtCursor;
+        MoveLeft;
+      end;
+    KEY_SHIFT_RIGHT:
+      begin
+        StartNewBlockAtCursor;
+        MoveRight;
+      end;
     KEY_PGUP, KEY_CTRL_U: PageUp;
     KEY_PGDN, KEY_CTRL_V: PageDown;
     KEY_HOME, KEY_CTRL_A: DoCtrlAHome;
@@ -824,23 +853,19 @@ begin
     KEY_CTRL_B:
       begin
         ToggleBlockMode;
-        RenderStatusBar;
-        LocateCursor;
+        RenderAllLines;
       end;
 
     KEY_CTRL_C: DoCopyBlock;
     KEY_CTRL_X: DoMoveBlock;
-    KEY_CTRL_Y: BeautifyBuffer;
-    KEY_CTRL_Z:
-      begin
-        PluginManagerUi;
-        HalConsoleSetCursorVis(1);
-        RenderAllLines;
-      end;
     KEY_CTRL_F: DoCtrlFFind;
     KEY_CTRL_N: DoCtrlNNext;
     KEY_CTRL_R: DoCtrlRReplace;
-    KEY_CTRL_P: ShowPluginPalette;
+    KEY_CTRL_P:
+      if Length(GSearchQuery) > 0 then
+        DoCtrlPPrev
+      else
+        ShowPluginPalette;
     KEY_CTRL_L: ModalGotoLine;
 
     KEY_CTRL_O:

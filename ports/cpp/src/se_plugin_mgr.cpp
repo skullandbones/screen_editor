@@ -1,31 +1,56 @@
-// se_plugin_mgr.cpp - Built-in plugins, Plugin Palette, and Manager
+// se_plugin_mgr.cpp - Dynamic .so plugin loader, Host API, and Manager
 // Adheres strictly to docs/UI_UX_DESIGN.md. Line width <= 80 chars.
 
 #include "se_plugin_mgr.hpp"
 #include "se_beautify.hpp"
+#include "se_block.hpp"
 #include "se_buffer.hpp"
 #include "se_constants.hpp"
 #include "se_hal.hpp"
+#include "se_plugin_abi.h"
+#include "se_ui_browser.hpp"
 #include "se_ui_modal.hpp"
 #include "se_ui_render.hpp"
+#include <algorithm>
 #include <cstdio>
+#include <cstring>
+#include <dlfcn.h>
+#include <poll.h>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
 namespace se {
 
+struct PluginSlot {
+    bool active{false};
+    bool is_builtin{false};
+    void* dl_handle{nullptr};
+    const se_plugin_desc_t* desc{nullptr};
+    std::string so_path{};
+    std::string name{};
+    uint16_t capabilities{0};
+};
+
+static PluginSlot s_slots[8];
+
+static char s_host_active_line_buf[MAX_LINE_CHARS + 16];
+static uint16_t s_host_active_line_len = 0;
+static uint16_t s_host_cur_doc_row = 0;
+static uint16_t s_host_cur_col = 0;
+static uint8_t s_host_doc_modified = 0;
+
 static void run_rot13_line() {
-    auto& b = get_buffer();
-    for (char& ch : b.active_line_buf) {
+    for (uint16_t i = 0; i < s_host_active_line_len; ++i) {
+        char ch = s_host_active_line_buf[i];
         if (ch >= 'a' && ch <= 'z') {
-            ch = static_cast<char>('a' + ((ch - 'a' + 13) % 26));
+            s_host_active_line_buf[i] =
+                static_cast<char>('a' + ((ch - 'a' + 13) % 26));
         } else if (ch >= 'A' && ch <= 'Z') {
-            ch = static_cast<char>('A' + ((ch - 'A' + 13) % 26));
+            s_host_active_line_buf[i] =
+                static_cast<char>('A' + ((ch - 'A' + 13) % 26));
         }
     }
-    b.active_line_dirty = 1;
-    b.file_modified = 1;
-    pack_line(b.cur_row);
 }
 
 static void run_wordcount() {
@@ -49,31 +74,551 @@ static void run_wordcount() {
         }
     }
 
-    char msg[128];
-    std::snprintf(msg, sizeof(msg),
-                  "Lines: %zu  Words: %zu  Chars: %zu",
-                  tot, words, chars);
-    modal_alert("Document Statistics", msg, "");
+    char msg1[64];
+    char msg2[64];
+    std::snprintf(msg1, sizeof(msg1), "Lines: %zu    Words: %zu", tot, words);
+    std::snprintf(msg2, sizeof(msg2), "Characters: %zu", chars);
+    modal_alert("Word Count", msg1, msg2);
 }
 
-struct PaletteItem {
-    const char* name;
-    const char* desc;
+static int builtin_wordcnt_exec(const se_host_api_t* host, void* arg) {
+    (void)host; (void)arg;
+    run_wordcount();
+    return SE_PLUGIN_OK;
+}
+
+static const se_plugin_desc_t s_desc_wordcnt = {
+    SE_PLUGIN_MAGIC,
+    SE_PLUGIN_ABI_VERSION,
+    SE_CAP_MODAL_UI,
+    "WORDCNT",
+    "Modal Dialog Summary",
+    builtin_wordcnt_exec,
+    nullptr,
+    nullptr,
+    nullptr
 };
 
-static const PaletteItem PALETTE_ITEMS[3] = {
-    {"WORDCNT", "Modal Dialog Summary"},
-    {"ROT13", "Mutates Active Document"},
-    {"BEAUTIFY", "Mutates Active Document"}
+static int builtin_rot13_exec(const se_host_api_t* host, void* arg) {
+    (void)host; (void)arg;
+    run_rot13_line();
+    return SE_PLUGIN_LINE_MOD;
+}
+
+static const se_plugin_desc_t s_desc_rot13 = {
+    SE_PLUGIN_MAGIC,
+    SE_PLUGIN_ABI_VERSION,
+    SE_CAP_DOC_MUTATE,
+    "ROT13",
+    "Mutates Active Document",
+    builtin_rot13_exec,
+    nullptr,
+    nullptr,
+    nullptr
 };
+
+static int builtin_beautify_exec(const se_host_api_t* host, void* arg) {
+    (void)host; (void)arg;
+    beautify_buffer();
+    return SE_PLUGIN_DOC_MOD;
+}
+
+static const se_plugin_desc_t s_desc_beautify = {
+    SE_PLUGIN_MAGIC,
+    SE_PLUGIN_ABI_VERSION,
+    SE_CAP_DOC_MUTATE,
+    "BEAUTIFY",
+    "Mutates Active Document",
+    builtin_beautify_exec,
+    nullptr,
+    nullptr,
+    nullptr
+};
+
+static uint16_t host_fetch_line(uint16_t row, char* dest, size_t max_len) {
+    if (!dest || max_len == 0) return 0;
+    auto& b = get_buffer();
+    if (row >= b.lines.size()) return 0;
+    if (row == b.cur_row) {
+        size_t len = s_host_active_line_len;
+        if (len >= max_len) len = max_len - 1;
+        std::memcpy(dest, s_host_active_line_buf, len);
+        dest[len] = '\0';
+        return static_cast<uint16_t>(len);
+    }
+    const std::string& line = b.lines[row];
+    size_t len = line.size();
+    if (len >= max_len) len = max_len - 1;
+    std::memcpy(dest, line.data(), len);
+    dest[len] = '\0';
+    return static_cast<uint16_t>(len);
+}
+
+static int host_store_line(uint16_t row, const char* src) {
+    auto& b = get_buffer();
+    if (row >= b.lines.size()) return -1;
+    pack_line(b.cur_row);
+    std::string s = src ? src : "";
+    if (s.size() > MAX_LINE_CHARS) s.resize(MAX_LINE_CHARS);
+    set_line_text(row, s);
+    b.file_modified = 1;
+    s_host_doc_modified = 1;
+    if (row == b.cur_row) {
+        size_t len = s.size();
+        std::memcpy(s_host_active_line_buf, s.data(), len);
+        s_host_active_line_buf[len] = '\0';
+        s_host_active_line_len = static_cast<uint16_t>(len);
+    }
+    return 0;
+}
+
+static int host_insert_line(uint16_t row, const char* src) {
+    auto& b = get_buffer();
+    if (row > b.lines.size()) return -1;
+    pack_line(b.cur_row);
+    std::string s = src ? src : "";
+    if (s.size() > MAX_LINE_CHARS) s.resize(MAX_LINE_CHARS);
+    if (insert_line_at(row, s) != 0) return -1;
+    b.file_modified = 1;
+    s_host_doc_modified = 1;
+    if (b.cur_row >= row) {
+        b.cur_row++;
+        s_host_cur_doc_row = static_cast<uint16_t>(b.cur_row);
+    }
+    return 0;
+}
+
+static int host_delete_line(uint16_t row) {
+    auto& b = get_buffer();
+    if (row >= b.lines.size()) return -1;
+    pack_line(b.cur_row);
+    if (delete_line_at(row) != 0) return -1;
+    b.file_modified = 1;
+    s_host_doc_modified = 1;
+    if (b.cur_row >= b.lines.size()) {
+        b.cur_row = b.lines.empty() ? 0 : b.lines.size() - 1;
+    }
+    s_host_cur_doc_row = static_cast<uint16_t>(b.cur_row);
+    unpack_line(b.cur_row);
+    return 0;
+}
+
+static void host_clear_document() {
+    buffer_init();
+    s_host_cur_doc_row = 0;
+    s_host_cur_col = 0;
+    s_host_active_line_buf[0] = '\0';
+    s_host_active_line_len = 0;
+    s_host_doc_modified = 0;
+}
+
+static uint16_t host_get_total_lines() {
+    return static_cast<uint16_t>(get_total_lines());
+}
+
+static void host_get_cursor(uint16_t* row, uint16_t* col) {
+    auto& b = get_buffer();
+    if (row) *row = static_cast<uint16_t>(b.cur_row);
+    if (col) *col = static_cast<uint16_t>(b.cur_col);
+}
+
+static void host_set_cursor(uint16_t row, uint16_t col) {
+    auto& b = get_buffer();
+    pack_line(b.cur_row);
+    if (row >= b.lines.size()) {
+        row = b.lines.empty() ? 0 : static_cast<uint16_t>(b.lines.size() - 1);
+    }
+    b.cur_row = row;
+    unpack_line(b.cur_row);
+    if (col > b.active_line_buf.size()) {
+        col = static_cast<uint16_t>(b.active_line_buf.size());
+    }
+    b.cur_col = col;
+    s_host_cur_doc_row = row;
+    s_host_cur_col = col;
+    size_t len = std::min(b.active_line_buf.size(), (size_t)MAX_LINE_CHARS);
+    std::memcpy(s_host_active_line_buf, b.active_line_buf.data(), len);
+    s_host_active_line_buf[len] = '\0';
+    s_host_active_line_len = static_cast<uint16_t>(len);
+}
+
+static void host_get_geometry(uint8_t* rows, uint8_t* cols) {
+    int r = 24, c = 80;
+    get_active_dims(r, c);
+    if (rows) *rows = static_cast<uint8_t>(r);
+    if (cols) *cols = static_cast<uint8_t>(c);
+}
+
+static void host_putc(char c) {
+    hal_console_putc(c);
+}
+
+static void host_print_str(const char* str) {
+    if (str) hal_console_puts(str);
+}
+
+static int host_get_key() {
+    int k = hal_keyboard_get_key();
+    if (k == 0) return 0;
+    switch (k) {
+        case KEY_UP:          return 256;
+        case KEY_DOWN:        return 257;
+        case KEY_LEFT:        return 258;
+        case KEY_RIGHT:       return 259;
+        case KEY_HOME:        return 260;
+        case KEY_END:         return 261;
+        case KEY_PGUP:        return 262;
+        case KEY_PGDN:        return 263;
+        case KEY_INS:         return 264;
+        case KEY_SHIFT_UP:    return 265;
+        case KEY_SHIFT_DOWN:  return 266;
+        case KEY_DEL:         return 127;
+        default:              return k;
+    }
+}
+
+static int host_check_key() {
+    return hal_keyboard_check_key();
+}
+
+static void host_locate(uint8_t row, uint8_t col) {
+    hal_console_locate(row, col);
+}
+
+static void host_hide_cursor() {
+    hal_console_set_cursor_vis(false);
+}
+
+static void host_show_cursor() {
+    hal_console_set_cursor_vis(true);
+}
+
+static void host_set_status_msg(const char* msg) {
+    (void)msg;
+}
+
+static void host_redraw_screen() {
+    clear_screen();
+    render_all_lines();
+}
+
+static void host_render_status_bar() {
+    render_status_bar();
+}
+
+static void host_modal_alert(const char* title, const char* msg1,
+                             const char* msg2) {
+    modal_alert(title ? title : "", msg1 ? msg1 : "", msg2 ? msg2 : "");
+}
+
+static int host_modal_confirm(const char* title, const char* msg,
+                              const char* btn1, const char* btn2) {
+    (void)btn1; (void)btn2;
+    return modal_confirm(title ? title : "", msg ? msg : "", "");
+}
+
+static int host_get_block_bounds(uint16_t* r1, uint16_t* c1,
+                                 uint16_t* r2, uint16_t* c2) {
+    if (get_block_mode() == BLOCK_OFF) return 0;
+    size_t sr = 0, sc = 0, er = 0, ec = 0;
+    get_norm_bounds(sr, sc, er, ec);
+    if (r1) *r1 = static_cast<uint16_t>(sr);
+    if (c1) *c1 = static_cast<uint16_t>(sc);
+    if (r2) *r2 = static_cast<uint16_t>(er);
+    if (c2) *c2 = static_cast<uint16_t>(ec);
+    return 1;
+}
+
+static const char* host_get_doc_filename() {
+    auto& b = get_buffer();
+    return b.current_filename.c_str();
+}
+
+static int host_save_file_dialog(char* dest, size_t max_len) {
+    if (!dest || max_len == 0) return 0;
+    std::string prefill = dest;
+    auto opt = ui_browser_save_dialog(prefill);
+    if (!opt.has_value() || opt->empty()) {
+        dest[0] = '\0';
+        return 0;
+    }
+    size_t len = opt->size();
+    if (len >= max_len) len = max_len - 1;
+    std::memcpy(dest, opt->data(), len);
+    dest[len] = '\0';
+    return 1;
+}
+
+static const se_host_api_t s_host_api = {
+    sizeof(se_host_api_t),
+    SE_PLUGIN_ABI_VERSION,
+    0,
+    host_fetch_line,
+    host_store_line,
+    host_insert_line,
+    host_delete_line,
+    host_clear_document,
+    host_get_total_lines,
+    s_host_active_line_buf,
+    &s_host_active_line_len,
+    &s_host_cur_doc_row,
+    &s_host_cur_col,
+    &s_host_doc_modified,
+    host_get_cursor,
+    host_set_cursor,
+    host_get_geometry,
+    host_putc,
+    host_print_str,
+    host_get_key,
+    host_check_key,
+    host_locate,
+    host_hide_cursor,
+    host_show_cursor,
+    host_set_status_msg,
+    host_redraw_screen,
+    host_render_status_bar,
+    host_modal_alert,
+    host_modal_confirm,
+    host_get_block_bounds,
+    host_get_doc_filename,
+    host_save_file_dialog
+};
+
+void plugin_init_registry() {
+    for (int i = 0; i < 8; ++i) {
+        s_slots[i] = PluginSlot{};
+    }
+
+    s_slots[0].active = true;
+    s_slots[0].is_builtin = true;
+    s_slots[0].desc = &s_desc_wordcnt;
+    s_slots[0].name = s_desc_wordcnt.name;
+    s_slots[0].capabilities = s_desc_wordcnt.capabilities;
+
+    s_slots[1].active = true;
+    s_slots[1].is_builtin = true;
+    s_slots[1].desc = &s_desc_rot13;
+    s_slots[1].name = s_desc_rot13.name;
+    s_slots[1].capabilities = s_desc_rot13.capabilities;
+}
+
+int plugin_load_so_into_slot(int slot, const char* so_path) {
+    if (slot < 0 || slot >= 8 || !so_path || so_path[0] == '\0') {
+        return -1;
+    }
+    dlerror();
+    void* handle = dlopen(so_path, RTLD_NOW | RTLD_LOCAL);
+    if (!handle) {
+        return -1;
+    }
+    dlerror();
+    auto get_desc = reinterpret_cast<se_plugin_get_desc_fn>(
+        dlsym(handle, SE_PLUGIN_ENTRY_SYM));
+    const char* err = dlerror();
+    if (err != nullptr || !get_desc) {
+        dlclose(handle);
+        return -1;
+    }
+    const se_plugin_desc_t* desc = get_desc();
+    if (!desc || desc->magic != SE_PLUGIN_MAGIC ||
+        desc->abi_version != SE_PLUGIN_ABI_VERSION || !desc->execute) {
+        dlclose(handle);
+        return -1;
+    }
+
+    if (s_slots[slot].dl_handle) {
+        dlclose(s_slots[slot].dl_handle);
+        s_slots[slot].dl_handle = nullptr;
+    }
+    s_slots[slot].dl_handle = handle;
+    s_slots[slot].desc = desc;
+    s_slots[slot].so_path = so_path;
+    s_slots[slot].is_builtin = false;
+    s_slots[slot].name = desc->name;
+    s_slots[slot].capabilities = desc->capabilities;
+    s_slots[slot].active = true;
+    return slot;
+}
+
+int plugin_load_so(const char* so_path) {
+    if (!so_path || so_path[0] == '\0') return -1;
+    for (int slot = 0; slot < 8; ++slot) {
+        if (!s_slots[slot].active) {
+            return plugin_load_so_into_slot(slot, so_path);
+        }
+    }
+    return -1;
+}
+
+void plugin_unload_slot(int slot) {
+    if (slot >= 0 && slot < 8 && s_slots[slot].active) {
+        if (s_slots[slot].dl_handle) {
+            dlclose(s_slots[slot].dl_handle);
+            s_slots[slot].dl_handle = nullptr;
+        }
+        s_slots[slot].desc = nullptr;
+        s_slots[slot].active = false;
+        s_slots[slot].is_builtin = false;
+        s_slots[slot].so_path.clear();
+        s_slots[slot].name.clear();
+        s_slots[slot].capabilities = 0;
+    }
+}
+
+void plugin_cleanup() {
+    for (int slot = 0; slot < 8; ++slot) {
+        plugin_unload_slot(slot);
+    }
+}
+
+int plugin_exec_slot(int slot, int action) {
+    if (slot < 0 || slot >= 8 || !s_slots[slot].active || !s_slots[slot].desc) {
+        return -1;
+    }
+    const auto* desc = s_slots[slot].desc;
+    auto& b = get_buffer();
+    pack_line(b.cur_row);
+    unpack_line(b.cur_row);
+
+    s_host_cur_doc_row = static_cast<uint16_t>(b.cur_row);
+    s_host_cur_col = static_cast<uint16_t>(b.cur_col);
+    s_host_doc_modified = static_cast<uint8_t>(b.file_modified);
+    size_t len = std::min(b.active_line_buf.size(), (size_t)MAX_LINE_CHARS);
+    std::memcpy(s_host_active_line_buf, b.active_line_buf.data(), len);
+    s_host_active_line_buf[len] = '\0';
+    s_host_active_line_len = static_cast<uint16_t>(len);
+
+    int res = 0;
+    if (action == 0) {
+        if (desc->execute) {
+            res = desc->execute(&s_host_api, nullptr);
+        }
+    } else if (action == 1) {
+        if (desc->about) {
+            res = desc->about(&s_host_api, nullptr);
+        } else {
+            std::string desc_title = "About " + std::string(desc->name);
+            modal_alert(desc_title, desc->description,
+                        "Native Linux Dynamic Shared Object");
+        }
+    } else if (action == 2) {
+        if (desc->config) {
+            res = desc->config(&s_host_api, nullptr);
+        } else {
+            modal_alert("Configuration",
+                        "This plugin has no configurable settings.",
+                        "Default parameters are active.");
+        }
+    }
+
+    if (res == SE_PLUGIN_LINE_MOD) {
+        b.active_line_buf.assign(s_host_active_line_buf,
+                                 s_host_active_line_len);
+        b.active_line_dirty = 1;
+        b.file_modified = 1;
+        pack_line(b.cur_row);
+        render_line(b.cur_row);
+        render_status_bar();
+    } else if (res == SE_PLUGIN_DOC_MOD) {
+        b.file_modified = 1;
+        pack_line(b.cur_row);
+        unpack_line(b.cur_row);
+        clear_screen();
+        render_all_lines();
+    } else if (s_host_doc_modified && !b.file_modified) {
+        b.file_modified = 1;
+    }
+    return res;
+}
+
+void plugin_autoload_mgr() {
+    std::FILE* fp = std::fopen("plugins/PLUGIN.CFG", "r");
+    if (!fp) {
+        fp = std::fopen("PLUGIN.CFG", "r");
+    }
+    if (fp) {
+        char line[128];
+        while (std::fgets(line, sizeof(line), fp)) {
+            char* p = line;
+            while (*p == ' ' || *p == '\t') p++;
+            if (std::strncmp(p, "SLOT", 4) == 0 &&
+                p[4] >= '0' && p[4] <= '7' && p[5] == '=') {
+                int slot = p[4] - '0';
+                char* name = p + 6;
+                char* end = name + std::strlen(name);
+                while (end > name && (*(end - 1) == '\r' ||
+                                      *(end - 1) == '\n' ||
+                                      *(end - 1) == ' ' ||
+                                      *(end - 1) == '\t')) {
+                    end--;
+                    *end = '\0';
+                }
+                if (*name != '\0') {
+                    char probe_path[256];
+                    char base[64];
+                    std::strncpy(base, name, sizeof(base) - 1);
+                    base[sizeof(base) - 1] = '\0';
+                    char* dot = std::strrchr(base, '.');
+                    if (dot) *dot = '\0';
+                    for (int j = 0; base[j]; ++j) {
+                        if (base[j] >= 'A' && base[j] <= 'Z') {
+                            base[j] = static_cast<char>(base[j] + 32);
+                        }
+                    }
+                    std::snprintf(probe_path, sizeof(probe_path),
+                                  "plugins/%s.so", base);
+                    if (access(probe_path, R_OK) == 0) {
+                        plugin_load_so_into_slot(slot, probe_path);
+                        continue;
+                    }
+                    std::snprintf(probe_path, sizeof(probe_path),
+                                  "./%s.so", base);
+                    if (access(probe_path, R_OK) == 0) {
+                        plugin_load_so_into_slot(slot, probe_path);
+                        continue;
+                    }
+                }
+            }
+        }
+        std::fclose(fp);
+    }
+
+    if (!s_slots[2].active) {
+        if (access("plugins/beautify.so", R_OK) == 0) {
+            plugin_load_so_into_slot(2, "plugins/beautify.so");
+        } else if (access("./beautify.so", R_OK) == 0) {
+            plugin_load_so_into_slot(2, "./beautify.so");
+        }
+    }
+
+    if (!s_slots[3].active) {
+        if (access("plugins/markdown.so", R_OK) == 0) {
+            plugin_load_so_into_slot(3, "plugins/markdown.so");
+        } else if (access("./markdown.so", R_OK) == 0) {
+            plugin_load_so_into_slot(3, "./markdown.so");
+        }
+    }
+}
 
 void show_plugin_palette_ctx(int ctx) {
-    int active_rows = 24;
-    int active_cols = 80;
-    get_active_dims(active_rows, active_cols);
+    int active_indices[8];
+    int num_items = 0;
+    for (int i = 0; i < 8; ++i) {
+        if (s_slots[i].active && s_slots[i].desc) {
+            active_indices[num_items++] = i;
+        }
+    }
 
+    if (num_items == 0) {
+        modal_alert("Plugin Palette", "No plugins are currently loaded.",
+                    "Use Ctrl+Z to load dynamic plugins.");
+        return;
+    }
+
+    int active_rows = 24, active_cols = 80;
+    get_active_dims(active_rows, active_cols);
     int width = 50;
-    int height = 9;
+    int height = num_items + 6;
     int top = (active_rows > height) ? ((active_rows - height) / 2) + 1 : 1;
     int left = (active_cols > width) ? ((active_cols - width) / 2) + 1 : 1;
 
@@ -98,74 +643,94 @@ void show_plugin_palette_ctx(int ctx) {
             title = "       Plugins with Embedded Documentation      ";
             break;
         default:
+            title = "          All Available Installed Plugins       ";
             break;
     }
 
-    int sel = 0;
-    hal_console_set_cursor_vis(0);
+    int selected = 0;
+    hal_console_set_cursor_vis(false);
 
     for (;;) {
         modal_draw_frame(top, left, width, height, title);
 
-        for (int i = 0; i < 3; ++i) {
-            char marker = (i == sel) ? '>' : ' ';
+        for (int i = 0; i < num_items; ++i) {
             char line_buf[64];
+            int slot_idx = active_indices[i];
+            const auto* desc = s_slots[slot_idx].desc;
             std::snprintf(line_buf, sizeof(line_buf),
-                          "%c[%d] %-13s%-30s",
-                          marker, i,
-                          PALETTE_ITEMS[i].name,
-                          PALETTE_ITEMS[i].desc);
+                          "%c[%d] %-13.13s%-30.30s",
+                          (i == selected) ? '>' : ' ',
+                          slot_idx,
+                          desc->name,
+                          desc->description);
             modal_draw_row_left(top + 3 + i, left, width, line_buf);
         }
 
-        modal_draw_horiz_border(top + 6, left, width);
+        modal_draw_horiz_border(top + 3 + num_items, left, width);
         modal_draw_row_centered(
-            top + 7, left, width,
+            top + 4 + num_items, left, width,
             " [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ");
+        hal_console_flush();
 
-        int k = hal_keyboard_get_key();
-        if (k == 0) {
-            continue;
+        int k;
+        while ((k = hal_keyboard_get_key()) == 0) {
+            usleep(5000);
         }
+
         if (k == KEY_ESC || k == KEY_CTRL_P || k == 'q' || k == 'Q') {
             if (get_is_splash_screen() == 0) {
-                hal_console_set_cursor_vis(1);
+                hal_console_set_cursor_vis(true);
+                clear_screen();
                 render_all_lines();
             }
             return;
         }
+
         if (k == KEY_UP) {
-            sel = (sel > 0) ? sel - 1 : 2;
+            selected = (selected > 0) ? selected - 1 : num_items - 1;
             continue;
         }
         if (k == KEY_DOWN || k == KEY_TAB) {
-            sel = (sel + 1) % 3;
+            selected = (selected + 1) % num_items;
             continue;
         }
-        if (k >= '0' && k <= '2') {
-            sel = k - '0';
-            break;
-        }
-        if (k == KEY_ENTER) {
-            break;
-        }
-    }
 
-    if (get_is_splash_screen() == 0) {
-        hal_console_set_cursor_vis(1);
-    }
-    if (sel == 0) {
-        if (get_is_splash_screen() == 0) {
-            render_all_lines();
+        if (k >= '0' && k <= '7') {
+            int target_slot = k - '0';
+            for (int i = 0; i < num_items; ++i) {
+                if (active_indices[i] == target_slot) {
+                    selected = i;
+                    k = KEY_ENTER;
+                    break;
+                }
+            }
         }
-        run_wordcount();
-    } else if (sel == 1) {
-        run_rot13_line();
-        if (get_is_splash_screen() == 0) {
-            render_all_lines();
+
+        if (k == KEY_ENTER || k == 10 || k == 13) {
+            int slot_to_exec = active_indices[selected];
+            while (host_check_key()) {
+                int ch = hal_keyboard_get_key();
+                if (ch != '\r' && ch != '\n' && ch != KEY_ENTER && ch > 0) {
+                    break;
+                }
+            }
+            if (get_is_splash_screen() == 0) {
+                hal_console_set_cursor_vis(true);
+            }
+            int res = plugin_exec_slot(slot_to_exec, 0);
+            if (res == KEY_CTRL_Q || res == 17) {
+                if (modal_confirm_save_changes() != MODAL_RES_CANCEL) {
+                    set_exit_flag(1);
+                    return;
+                }
+            }
+            if (get_is_splash_screen() == 0) {
+                hal_console_set_cursor_vis(true);
+                clear_screen();
+                render_all_lines();
+            }
+            return;
         }
-    } else if (sel == 2) {
-        beautify_buffer();
     }
 }
 
@@ -174,56 +739,100 @@ void show_plugin_palette() {
     show_plugin_palette_ctx(ctx);
 }
 
-static const std::vector<std::string> PLUG_LINES = {
-    "            SE.COM - Modular Plugin Manager           ",
-    "            -------------------------------           ",
-    "",
-    "  Slot 1 (4KB)  : ROT13     [Built-in: Line ROT13]    ",
-    "  Slot 2 (4KB)  : WORDCNT   [Built-in: Word Count]    ",
-    "  Slot 3 (16KB) : BEAUTIFY  [Built-in: Code Format]   ",
-    "  Slot 4 (32KB) : (Empty)                             ",
-    "",
-    "  [1] Run ROT13 on Active Line                        ",
-    "  [2] Run Document Word Count                         ",
-    "  [3] Run Code Beautifier (^Y)                        ",
-    "  [ESC] Return to Editor                              "
-};
-
 void plugin_manager_ui() {
-    int prev_splash = get_is_splash_screen();
-    set_is_splash_screen(1);
-    hal_console_set_cursor_vis(0);
-    render_centered_text_block(PLUG_LINES, 54);
+    int active_rows = 24, active_cols = 80;
+    get_active_dims(active_rows, active_cols);
+    int width = 60;
+    int height = 16;
+    int top = (active_rows > height) ? ((active_rows - height) / 2) + 1 : 1;
+    int left = (active_cols > width) ? ((active_cols - width) / 2) + 1 : 1;
+    int selected = 0;
+
+    hal_console_set_cursor_vis(false);
 
     for (;;) {
-        int k = hal_keyboard_get_key();
-        if (k == KEY_ESC || k == KEY_ENTER || k == 'q' || k == 'Q') {
-            break;
-        }
-        if (k == '1') {
-            run_rot13_line();
-            break;
-        }
-        if (k == '2') {
-            set_is_splash_screen(prev_splash);
-            hal_console_set_cursor_vis(1);
-            if (prev_splash == 0) {
-                render_all_lines();
+        modal_draw_frame(top, left, width, height, "Plugin Manager");
+
+        modal_draw_row_left(top + 3, left, width,
+                            "   Slot  Name      Status      Type");
+
+        for (int i = 0; i < 8; ++i) {
+            const char* type_str = "---";
+            const char* status_str = "(empty)";
+            const char* name_str = "--------";
+
+            if (s_slots[i].active) {
+                status_str = "Active";
+                type_str = s_slots[i].is_builtin ? "Builtin" : "Shared Lib";
+                name_str = (s_slots[i].desc && s_slots[i].desc->name[0]) ?
+                           s_slots[i].desc->name : s_slots[i].name.c_str();
             }
-            run_wordcount();
-            return;
+
+            char buf[64];
+            std::snprintf(buf, sizeof(buf),
+                          "  %c[%d]   %-8.8s  %-10s  %s",
+                          (i == selected) ? '>' : ' ',
+                          i,
+                          name_str,
+                          status_str,
+                          type_str);
+            modal_draw_row_left(top + 4 + i, left, width, buf);
         }
-        if (k == '3') {
-            set_is_splash_screen(prev_splash);
-            hal_console_set_cursor_vis(1);
-            beautify_buffer();
-            return;
+
+        modal_draw_horiz_border(top + 12, left, width);
+        modal_draw_row_centered(
+            top + 13, left, width,
+            "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit");
+        hal_console_flush();
+
+        int k;
+        while ((k = hal_keyboard_get_key()) == 0) {
+            usleep(5000);
+        }
+
+        if (k == KEY_ESC || k == 'q' || k == 'Q') {
+            break;
+        }
+
+        if (k == KEY_UP) {
+            selected = (selected > 0) ? selected - 1 : 7;
+        } else if (k == KEY_DOWN || k == KEY_TAB) {
+            selected = (selected + 1) % 8;
+        } else if (k >= '0' && k <= '7') {
+            selected = k - '0';
+        } else if (k == 'u' || k == 'U') {
+            plugin_unload_slot(selected);
+        } else if (k == 'l' || k == 'L') {
+            char path_buf[128] = "";
+            if (modal_prompt_text("Load Shared Object", "Enter .so path:",
+                                  path_buf, sizeof(path_buf)) == MODAL_RES_OK &&
+                path_buf[0] != '\0') {
+                if (plugin_load_so_into_slot(selected, path_buf) < 0) {
+                    const char* err = dlerror();
+                    modal_alert("Load Failed", "Could not load shared object.",
+                                err ? err : "Unknown error");
+                }
+            }
+        } else if (k == 'a' || k == 'A') {
+            if (s_slots[selected].active) {
+                plugin_exec_slot(selected, 1);
+            }
+        } else if (k == KEY_ENTER || k == 10 || k == 13) {
+            if (s_slots[selected].active) {
+                int res = plugin_exec_slot(selected, 0);
+                if (res == KEY_CTRL_Q || res == 17) {
+                    if (modal_confirm_save_changes() != MODAL_RES_CANCEL) {
+                        set_exit_flag(1);
+                    }
+                }
+                break;
+            }
         }
     }
 
-    set_is_splash_screen(prev_splash);
-    hal_console_set_cursor_vis(1);
-    if (prev_splash == 0) {
+    if (get_is_splash_screen() == 0) {
+        hal_console_set_cursor_vis(true);
+        clear_screen();
         render_all_lines();
     }
 }

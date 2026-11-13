@@ -31,16 +31,16 @@ uint16_t g_search_len = 0;
 char     g_replace_buf[SEARCH_BUF_MAX];
 uint16_t g_replace_len = 0;
 uint8_t  g_search_case_sensitive = 1;
+#ifdef __CPM__
+#define s_search_input_buf g_browser_in_buf
+#else
+static char s_search_input_buf[SEARCH_BUF_MAX];
+#endif
 
 static uint16_t s_search_start_row = 0;
 static uint16_t s_search_start_col = 0;
 static uint8_t  s_search_ever_found = 0;
 static uint8_t  s_replace_active = 0;
-#ifdef __CPM__
-#define s_search_input g_browser_in_buf
-#else
-static char     s_search_input[SEARCH_BUF_MAX];
-#endif
 
 static void restore_editor_screen(void)
 {
@@ -346,16 +346,16 @@ int execute_find_backward(void)
 static uint16_t s_csb_len, s_csb_n;
 static uint8_t s_psb_col, s_psb_flen;
 static uint8_t s_psb_is_rep, s_psb_cur_len;
-static int s_psb_k;
 static uint8_t s_psb_i;
-static uint16_t s_rep_count;
-static uint8_t  s_rep_all, s_rep_dir;
-static int      s_rep_len, s_rep_ans;
-static uint16_t s_rep_i, s_rep_mcol;
 static int      s_cff_len;
 static uint16_t s_cfn_prow, s_cfn_pcol;
 static char    *s_srd_p;
 #endif
+static int s_psb_k;
+static uint16_t s_rep_count;
+static uint8_t  s_rep_all, s_rep_dir;
+static int      s_rep_len, s_rep_ans;
+static uint16_t s_rep_i, s_rep_mcol;
 
 static uint8_t check_start_from_block(char *input)
 {
@@ -403,7 +403,7 @@ static uint8_t check_start_from_block(char *input)
 static int prompt_search_box(void)
 {
 #define is_rep   s_psb_is_rep
-#define input    s_search_input
+#define input    s_search_input_buf
 #define cur_len  s_psb_cur_len
 #define top      g_modal_top
 #define left     g_modal_left
@@ -460,6 +460,7 @@ static int prompt_search_box(uint8_t is_rep, char *input, uint8_t cur_len)
             return -1;
         }
         if (k == KEY_ENTER) {
+            hal_console_hide_cursor();
             return (int)cur_len;
         }
         if (k == KEY_TAB || k == KEY_CTRL_I) {
@@ -544,14 +545,14 @@ static int prompt_search_box(uint8_t is_rep, char *input, uint8_t cur_len)
 int do_ctrl_f_find(void)
 {
 #ifdef __CPM__
-#define input s_search_input
+#define input s_search_input_buf
 #define len   s_cff_len
     input[0] = '\0';
     s_psb_is_rep = 0;
     s_psb_cur_len = check_start_from_block(input);
     len = prompt_search_box();
 #else
-    char input[32];
+    char *input = s_search_input_buf;
     int len;
     input[0] = '\0';
     len = prompt_search_box(0, input, check_start_from_block(input));
@@ -646,9 +647,9 @@ int do_find_prev(void)
 int do_ctrl_r_replace(void)
 {
 #ifdef __CPM__
-#define input s_search_input
+#define input s_search_input_buf
 #else
-    char *input = s_search_input;
+    char *input = s_search_input_buf;
 #endif
     s_rep_count = 0;
     s_rep_all = 0;
@@ -729,7 +730,10 @@ int do_ctrl_r_replace(void)
         }
         if (s_rep_ans == MODAL_RES_YES) {
             s_rep_mcol = g_norm_start_col;
+            g_cur_doc_row = g_norm_start_row;
             do_delete_block();
+            g_cur_col = s_rep_mcol;
+            checkout_active_line(g_cur_doc_row);
             for (s_rep_i = 0; s_rep_i < g_replace_len; s_rep_i++) {
                 do_char_insert(g_replace_buf[s_rep_i]);
             }

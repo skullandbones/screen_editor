@@ -77,6 +77,9 @@ func main() {
 	defer halConsoleShutdown()
 
 	editorInit()
+	pluginInitRegistry()
+	pluginAutoloadMgr()
+	defer pluginCleanup()
 
 	if filePath != "" {
 		fileLoad(filePath)

@@ -382,7 +382,7 @@ func browserLinuxRename(
 			if modalConfirm50x7(
 				"Overwrite File",
 				" File already exists. Overwrite?",
-				"Existing contents will be replaced.",
+				"Existing file contents will be lost",
 			) != modalResYes {
 				return
 			}
@@ -451,7 +451,7 @@ func browserLinuxCopy(
 		if modalConfirm50x7(
 			"Overwrite File",
 			" File already exists. Overwrite?",
-			"Existing contents will be replaced.",
+			"Existing file contents will be lost",
 		) != modalResYes {
 			return
 		}
@@ -615,15 +615,18 @@ func runBrowserDialog(mode uint8, defaultName string) string {
 
 	var inputBuf []byte
 	if mode == browserModeSave {
-		gBuf.mu.Lock()
-		curName := gBuf.currentFilename
-		gBuf.mu.Unlock()
-		if curName != "" {
-			copyLen := len(curName)
+		initName := defaultName
+		if initName == "" {
+			gBuf.mu.Lock()
+			initName = gBuf.currentFilename
+			gBuf.mu.Unlock()
+		}
+		if initName != "" {
+			copyLen := len(initName)
 			if copyLen > maxFilenameLen-1 {
 				copyLen = maxFilenameLen - 1
 			}
-			inputBuf = []byte(curName[:copyLen])
+			inputBuf = []byte(initName[:copyLen])
 		}
 	}
 	inputPos := len(inputBuf)
@@ -1269,9 +1272,16 @@ func uiBrowserOpenDialog() string {
 }
 
 func uiBrowserSaveDialog() string {
-	gBuf.mu.Lock()
-	defName := gBuf.currentFilename
-	gBuf.mu.Unlock()
+	return uiBrowserSaveDialogPrefill("")
+}
+
+func uiBrowserSaveDialogPrefill(prefill string) string {
+	defName := prefill
+	if defName == "" {
+		gBuf.mu.Lock()
+		defName = gBuf.currentFilename
+		gBuf.mu.Unlock()
+	}
 	return runBrowserDialog(browserModeSave, defName)
 }
 

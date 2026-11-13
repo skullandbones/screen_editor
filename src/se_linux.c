@@ -17,6 +17,7 @@
 #include "include/editor.h"
 #include "include/ui.h"
 #include "include/file_io.h"
+#include "include/plugin.h"
 #include "include/hal.h"
 
 int main(int argc, char **argv)
@@ -38,6 +39,8 @@ int main(int argc, char **argv)
     buffer_init();
     ui_init();
     editor_init();
+    plugin_init_registry();
+    plugin_autoload_mgr();
 
     if (target_file) {
         char clean_name[256];
@@ -60,7 +63,8 @@ int main(int argc, char **argv)
 
     editor_main_loop();
 
-    /* Clean exit: Clear screen via TERM_INIT and emit canonical exit banner */
+    /* Clean exit: Unload plugins, reset terminal, emit canonical exit banner */
+    plugin_cleanup();
     hal_console_puts("\033[0m\033[?25h\033[2J\033[H");
     hal_console_puts("\r\nExiting SE. Returned to OS prompt.\r\n");
     hal_console_show_cursor();

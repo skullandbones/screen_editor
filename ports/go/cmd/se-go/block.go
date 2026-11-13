@@ -7,7 +7,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"sync"
 )
 
@@ -49,18 +48,22 @@ func setBlockBounds(mode uint8, sr, sc, er, ec int) {
 	normalizeBlockBounds()
 }
 
+func startNewBlockAtCursor() {
+	cr, cc := getCurPos()
+	gBlock.mu.Lock()
+	gBlock.blockMode = blockModeSelecting
+	gBlock.startRow = cr
+	gBlock.startCol = cc
+	gBlock.endRow = cr
+	gBlock.endCol = cc
+	gBlock.mu.Unlock()
+	normalizeBlockBounds()
+}
+
 func toggleBlockMode() {
 	mode := getBlockMode()
 	if mode == blockModeOff {
-		cr, cc := getCurPos()
-		gBlock.mu.Lock()
-		gBlock.blockMode = blockModeSelecting
-		gBlock.startRow = cr
-		gBlock.startCol = cc
-		gBlock.endRow = cr
-		gBlock.endCol = cc
-		gBlock.mu.Unlock()
-		normalizeBlockBounds()
+		startNewBlockAtCursor()
 	} else {
 		cancelBlock()
 	}
@@ -79,9 +82,15 @@ func solidifyBlock() {
 		gBlock.mu.Lock()
 		gBlock.endRow = cr
 		gBlock.endCol = cc
-		gBlock.blockMode = blockModeSolidified
 		gBlock.mu.Unlock()
 		normalizeBlockBounds()
+		gBlock.mu.Lock()
+		gBlock.startRow = gBlock.normStartRow
+		gBlock.startCol = gBlock.normStartCol
+		gBlock.endRow = gBlock.normEndRow
+		gBlock.endCol = gBlock.normEndCol
+		gBlock.blockMode = blockModeSolidified
+		gBlock.mu.Unlock()
 	}
 }
 
@@ -118,9 +127,9 @@ func normalizeBlockBounds() {
 		gBlock.normEndCol = ec
 	} else {
 		gBlock.normStartRow = er
-		gBlock.normStartCol = ec
+		gBlock.normStartCol = ec + 1
 		gBlock.normEndRow = sr
-		gBlock.normEndCol = sc
+		gBlock.normEndCol = sc + 1
 	}
 }
 
@@ -500,6 +509,12 @@ func doMoveBlock() {
 	endR, endC := getCurPos()
 	packLine(endR)
 	setBlockBounds(blockModeSolidified, newSr, newSc, endR, endC)
+
+	gBuf.mu.Lock()
+	gBuf.curRow = newSr
+	gBuf.curCol = newSc
+	gBuf.mu.Unlock()
+	unpackLine(newSr)
 	vis := calcVisualCol()
 	gBuf.mu.Lock()
 	gBuf.targetVisCol = vis
@@ -630,7 +645,13 @@ func doBlockMenuPopup() {
 				if fname != "" {
 					cr, _ := getCurPos()
 					packLine(cr)
-					blockSaveToFile(fname)
+					if blockSaveToFile(fname) == 0 {
+						renderAllLines()
+						modalNotifyStatus(
+							"Save Complete",
+							"Block saved to disk.",
+						)
+					}
 				}
 			}
 			renderAllLines()
@@ -654,57 +675,43 @@ func blockSaveToFile(filename string) int {
 	if getBlockMode() == blockModeOff || filename == "" {
 		return -1
 	}
-	sr, sc, er, ec := getNormBounds()
+	sr, _, er, _ := getNormBounds()
 	cr, _ := getCurPos()
 	packLine(cr)
 
-	var lines [][]byte
-	if sr == er {
-		line := getLineBytes(sr)
-		end := ec
-		if end > len(line) {
-			end = len(line)
-		}
-		if sc < end {
-			lines = append(lines, line[sc:end])
-		} else {
-			lines = append(lines, make([]byte, 0))
-		}
-	} else {
-		first := getLineBytes(sr)
-		if sc < len(first) {
-			lines = append(lines, first[sc:])
-		} else {
-			lines = append(lines, make([]byte, 0))
-		}
-		for r := sr + 1; r < er; r++ {
-			lines = append(lines, getLineBytes(r))
-		}
-		last := getLineBytes(er)
-		end := ec
-		if end > len(last) {
-			end = len(last)
-		}
-		lines = append(lines, last[:end])
+	gBuf.mu.Lock()
+	tot := len(gBuf.lines)
+	if tot == 0 {
+		gBuf.mu.Unlock()
+		return -1
+	}
+	if sr >= tot {
+		sr = tot - 1
+	}
+	if er >= tot {
+		er = tot - 1
+	}
+	if sr > er {
+		gBuf.mu.Unlock()
+		return -1
 	}
 
 	var data []byte
 	isCPM := gBuf.fileFormat == fmtCPM
-	for _, l := range lines {
-		data = append(data, l...)
+	for r := sr; r <= er; r++ {
+		data = append(data, gBuf.lines[r]...)
 		if isCPM {
 			data = append(data, '\r', '\n')
 		} else {
 			data = append(data, '\n')
 		}
 	}
+	gBuf.mu.Unlock()
 
 	savePath := resolveSavePath(filename)
 	if err := os.WriteFile(savePath, data, 0644); err != nil {
 		modalAlert("Save Error", "Failed to write block file.", "")
 		return -1
 	}
-	base := filepath.Base(savePath)
-	modalNotifyStatus("Save Complete", "Block saved as "+base)
 	return 0
 }

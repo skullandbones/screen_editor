@@ -75,12 +75,33 @@ sub update_horizontal_pan {
 sub do_arrow_left {
     if ($SE::Buffer::cur_col > 0) {
         $SE::Buffer::cur_col--;
-    }
-    $SE::Buffer::target_col = SE::Render::calc_visual_col();
-    SE::Block::update_selecting_cursor();
-    if (update_horizontal_pan() ||
-        $SE::Block::block_mode == SE::Block::BLOCK_MODE_SELECTING) {
-        SE::Render::render_all_lines();
+        $SE::Buffer::target_col = SE::Render::calc_visual_col();
+        SE::Block::update_selecting_cursor();
+        if (update_horizontal_pan() ||
+            $SE::Block::block_mode == SE::Block::BLOCK_MODE_SELECTING) {
+            SE::Render::render_all_lines();
+        } else {
+            SE::Render::render_status_bar();
+            SE::Render::locate_cursor();
+        }
+    } elsif ($SE::Buffer::cur_row > 0) {
+        my $new_row = $SE::Buffer::cur_row - 1;
+        my $scrolled = 0;
+        $SE::Buffer::cur_row = $new_row;
+        if ($new_row < $SE::Buffer::view_top_row) {
+            $SE::Buffer::view_top_row = $new_row;
+            $scrolled = 1;
+        }
+        $SE::Buffer::cur_col = length($SE::Buffer::lines[$new_row] // "");
+        $SE::Buffer::target_col = SE::Render::calc_visual_col();
+        SE::Block::update_selecting_cursor();
+        if (update_horizontal_pan() || $scrolled ||
+            $SE::Block::block_mode == SE::Block::BLOCK_MODE_SELECTING) {
+            SE::Render::render_all_lines();
+        } else {
+            SE::Render::render_status_bar();
+            SE::Render::locate_cursor();
+        }
     } else {
         SE::Render::render_status_bar();
         SE::Render::locate_cursor();
@@ -89,14 +110,37 @@ sub do_arrow_left {
 
 sub do_arrow_right {
     my $line = $SE::Buffer::lines[$SE::Buffer::cur_row] // "";
+    my $tot = scalar(@SE::Buffer::lines);
     if ($SE::Buffer::cur_col < length($line)) {
         $SE::Buffer::cur_col++;
-    }
-    $SE::Buffer::target_col = SE::Render::calc_visual_col();
-    SE::Block::update_selecting_cursor();
-    if (update_horizontal_pan() ||
-        $SE::Block::block_mode == SE::Block::BLOCK_MODE_SELECTING) {
-        SE::Render::render_all_lines();
+        $SE::Buffer::target_col = SE::Render::calc_visual_col();
+        SE::Block::update_selecting_cursor();
+        if (update_horizontal_pan() ||
+            $SE::Block::block_mode == SE::Block::BLOCK_MODE_SELECTING) {
+            SE::Render::render_all_lines();
+        } else {
+            SE::Render::render_status_bar();
+            SE::Render::locate_cursor();
+        }
+    } elsif ($SE::Buffer::cur_row + 1 < $tot) {
+        my $new_row = $SE::Buffer::cur_row + 1;
+        my $t_rows = $SE::Render::screen_text_rows || 22;
+        my $scrolled = 0;
+        $SE::Buffer::cur_row = $new_row;
+        $SE::Buffer::cur_col = 0;
+        $SE::Buffer::target_col = 0;
+        if ($new_row >= $SE::Buffer::view_top_row + $t_rows) {
+            $SE::Buffer::view_top_row = $new_row + 1 - $t_rows;
+            $scrolled = 1;
+        }
+        SE::Block::update_selecting_cursor();
+        if (update_horizontal_pan() || $scrolled ||
+            $SE::Block::block_mode == SE::Block::BLOCK_MODE_SELECTING) {
+            SE::Render::render_all_lines();
+        } else {
+            SE::Render::render_status_bar();
+            SE::Render::locate_cursor();
+        }
     } else {
         SE::Render::render_status_bar();
         SE::Render::locate_cursor();
@@ -571,6 +615,7 @@ sub run_editor_loop {
 
     my $need_full_render = 1;
     my $need_splash_render = 1;
+    my $skip_locate = 0;
 
     while (!$SE::Render::exit_flag) {
         if ($SE::HAL::resize_pending) {
@@ -649,6 +694,7 @@ sub run_editor_loop {
                 $need_splash_render = 1;
             } elsif ($k == SE::HAL::KEY_CTRL_P) {
                 SE::Plugin::show_palette();
+                last if $SE::Render::exit_flag;
                 $need_splash_render = 1;
             } elsif ($k == ord('c') || $k == ord('C')) {
                 SE::Render::show_config_screen();
@@ -693,8 +739,11 @@ sub run_editor_loop {
                 SE::Render::render_all_lines();
                 $need_full_render = 0;
             }
-            SE::Render::locate_cursor();
-            SE::HAL::flush();
+            if (!$skip_locate) {
+                SE::Render::locate_cursor();
+                SE::HAL::flush();
+            }
+            $skip_locate = 0;
 
             my $k = SE::HAL::wait_key();
             next if $k == -2 || $k == -1;
@@ -706,6 +755,42 @@ sub run_editor_loop {
             } elsif ($k == SE::HAL::KEY_LEFT) {
                 do_arrow_left();
             } elsif ($k == SE::HAL::KEY_RIGHT) {
+                do_arrow_right();
+            } elsif ($k == SE::HAL::KEY_SHIFT_UP) {
+                if ($SE::Block::block_mode == SE::Block::BLOCK_MODE_OFF) {
+                    SE::Block::toggle_block_mode();
+                } elsif ($SE::Block::block_mode ==
+                         SE::Block::BLOCK_MODE_SOLIDIFIED) {
+                    SE::Block::cancel_block();
+                    SE::Block::toggle_block_mode();
+                }
+                do_arrow_up();
+            } elsif ($k == SE::HAL::KEY_SHIFT_DOWN) {
+                if ($SE::Block::block_mode == SE::Block::BLOCK_MODE_OFF) {
+                    SE::Block::toggle_block_mode();
+                } elsif ($SE::Block::block_mode ==
+                         SE::Block::BLOCK_MODE_SOLIDIFIED) {
+                    SE::Block::cancel_block();
+                    SE::Block::toggle_block_mode();
+                }
+                do_arrow_down();
+            } elsif ($k == SE::HAL::KEY_SHIFT_LEFT) {
+                if ($SE::Block::block_mode == SE::Block::BLOCK_MODE_OFF) {
+                    SE::Block::toggle_block_mode();
+                } elsif ($SE::Block::block_mode ==
+                         SE::Block::BLOCK_MODE_SOLIDIFIED) {
+                    SE::Block::cancel_block();
+                    SE::Block::toggle_block_mode();
+                }
+                do_arrow_left();
+            } elsif ($k == SE::HAL::KEY_SHIFT_RIGHT) {
+                if ($SE::Block::block_mode == SE::Block::BLOCK_MODE_OFF) {
+                    SE::Block::toggle_block_mode();
+                } elsif ($SE::Block::block_mode ==
+                         SE::Block::BLOCK_MODE_SOLIDIFIED) {
+                    SE::Block::cancel_block();
+                    SE::Block::toggle_block_mode();
+                }
                 do_arrow_right();
             } elsif ($k == SE::HAL::KEY_HOME || $k == SE::HAL::KEY_CTRL_A) {
                 do_home();
@@ -735,11 +820,19 @@ sub run_editor_loop {
                 SE::Block::toggle_block_mode();
                 SE::Render::render_all_lines();
             } elsif ($k == SE::HAL::KEY_CTRL_C) {
-                SE::Block::copy_block();
-                SE::Render::render_all_lines();
+                if (SE::Block::active_outside_cursor()) {
+                    SE::Block::copy_block();
+                    SE::Render::render_all_lines();
+                } else {
+                    $skip_locate = 1;
+                }
             } elsif ($k == SE::HAL::KEY_CTRL_X) {
-                SE::Block::move_block();
-                SE::Render::render_all_lines();
+                if (SE::Block::active_outside_cursor()) {
+                    SE::Block::move_block();
+                    SE::Render::render_all_lines();
+                } else {
+                    $skip_locate = 1;
+                }
             } elsif ($k == SE::HAL::KEY_CTRL_F) {
                 SE::Search::do_find();
                 SE::Render::render_all_lines();
@@ -788,12 +881,7 @@ sub run_editor_loop {
                 $SE::Render::exit_flag = 1;
             } elsif ($k == SE::HAL::KEY_CTRL_P) {
                 SE::Plugin::show_palette();
-                SE::Render::render_all_lines();
-            } elsif ($k == SE::HAL::KEY_CTRL_Y) {
-                SE::Plugin::run_beautify();
-                SE::Render::render_all_lines();
-            } elsif ($k == SE::HAL::KEY_CTRL_Z) {
-                SE::Plugin::manager_ui();
+                last if $SE::Render::exit_flag;
                 SE::Render::render_all_lines();
             } elsif ($k == SE::HAL::KEY_ESC) {
                 if ($SE::Block::block_mode != SE::Block::BLOCK_MODE_OFF) {

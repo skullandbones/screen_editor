@@ -54,6 +54,12 @@ module se_c_posix
   integer(c_int32_t), parameter :: IEXTEN_C = int(z'8000', c_int32_t)
   integer(c_int32_t), parameter :: ISIG_C   = int(z'0001', c_int32_t)
 
+  ! dlopen mode constants
+  integer(c_int), parameter :: RTLD_LAZY   = 1_c_int
+  integer(c_int), parameter :: RTLD_NOW    = 2_c_int
+  integer(c_int), parameter :: RTLD_GLOBAL = 256_c_int
+  integer(c_int), parameter :: RTLD_LOCAL  = 0_c_int
+
   interface
     function tcgetattr(fd, termios_p) bind(c, name="tcgetattr")
       import :: c_int, termios
@@ -174,5 +180,30 @@ module se_c_posix
       import :: c_int
       integer(c_int), value :: status
     end subroutine c_exit
+
+    function dlopen(filename, flags) bind(c, name="dlopen")
+      import :: c_char, c_int, c_ptr
+      character(kind=c_char) :: filename(*)
+      integer(c_int), value :: flags
+      type(c_ptr) :: dlopen
+    end function dlopen
+
+    function dlsym(handle, symbol) bind(c, name="dlsym")
+      import :: c_char, c_ptr, c_funptr
+      type(c_ptr), value :: handle
+      character(kind=c_char) :: symbol(*)
+      type(c_funptr) :: dlsym
+    end function dlsym
+
+    function dlclose(handle) bind(c, name="dlclose")
+      import :: c_ptr, c_int
+      type(c_ptr), value :: handle
+      integer(c_int) :: dlclose
+    end function dlclose
+
+    function dlerror() bind(c, name="dlerror")
+      import :: c_ptr
+      type(c_ptr) :: dlerror
+    end function dlerror
   end interface
 end module se_c_posix

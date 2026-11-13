@@ -69,6 +69,17 @@ package body Se_Ui_Modal is
       Se_Hal.Hal_Console_Putc ('|');
    end Modal_Draw_Row_Left;
 
+   procedure Modal_Draw_Horiz_Border (Row, Left, Width : Natural) is
+      Inner_W : constant Natural := Width - 2;
+   begin
+      Se_Hal.Hal_Console_Locate (Row, Left);
+      Se_Hal.Hal_Console_Putc ('+');
+      for I in 1 .. Inner_W loop
+         Se_Hal.Hal_Console_Putc ('-');
+      end loop;
+      Se_Hal.Hal_Console_Putc ('+');
+   end Modal_Draw_Horiz_Border;
+
    procedure Modal_Draw_Frame
      (Top, Left, Width, Height : Natural;
       Title                    : String)

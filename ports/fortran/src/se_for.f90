@@ -8,6 +8,7 @@ program se_for
   use se_fileio
   use se_ui_render
   use se_editor
+  use se_plugin_mgr
   implicit none
 
   character(len=maxFilenameLen) :: prog, cfgPath, filePath, arg, nextArg
@@ -59,6 +60,8 @@ program se_for
   call bufferInit()
   call halConsoleInit()
   call editorInit()
+  call pluginInitRegistry()
+  call pluginAutoloadMgr()
 
   if (len_trim(filePath) > 0) then
     dummy = fileLoad(trim(filePath))
@@ -91,6 +94,7 @@ program se_for
     end if
   end do
 
+  call pluginCleanup()
   call halConsoleCleanup()
 
 contains

@@ -708,9 +708,6 @@ void editor_handle_key(int k) {
         case KEY_CTRL_X:
             do_move_block();
             break;
-        case KEY_CTRL_Y:
-            beautify_buffer();
-            break;
 
         case KEY_CTRL_F:
             do_ctrl_f_find();

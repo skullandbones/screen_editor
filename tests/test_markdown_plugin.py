@@ -92,6 +92,10 @@ def drain_all(master_fd, quiet_time=0.1):
     return buf
 
 def main():
+    if "--linux" in sys.argv:
+        from test_linux_markdown_plugin import run_conformance_suite
+        return run_conformance_suite()
+
     t_start = time.time()
     use_sec = "--sec" in sys.argv
     (emu_bin, rom_file, img_file, se_bin, sec_bin,

@@ -42,9 +42,35 @@ PROC find subslice = (
   FI
 );
 
-PROC find next from = (
+PROC match at = (
+  STRING line,
+  STRING needle,
+  INT col,
+  BOOL case sens
+) BOOL: (
+  INT nlen = UPB needle;
+  IF nlen = 0 OR col + nlen - 1 > UPB line THEN
+    FALSE
+  ELSE
+    BOOL matched := TRUE;
+    FOR j FROM 1 TO nlen WHILE matched DO
+      CHAR bh = line[col + j - 1];
+      CHAR bn = needle[j];
+      CHAR ch h = (NOT case sens AND (bh >= "a" AND bh <= "z") |
+                   to upper(bh) | bh);
+      CHAR ch n = (NOT case sens AND (bn >= "a" AND bn <= "z") |
+                   to upper(bn) | bn);
+      IF ch h /= ch n THEN matched := FALSE FI
+    OD;
+    matched
+  FI
+);
+
+PROC find next bounded = (
   INT start r,
   INT start c,
+  INT stop r,
+  INT stop c,
   STRING query,
   BOOL case sens,
   REF INT match r,
@@ -55,48 +81,118 @@ PROC find next from = (
   ELSE
     pack line(g cur row);
     INT tot = g total lines;
-    BOOL found := FALSE;
-
-    # 1. Search remaining part of start row #
-    IF start r < tot THEN
-      STRING cur l = get line str(start r);
-      INT sc = start c + 1;
-      INT mi := 0;
-      IF find subslice(cur l, query, sc, case sens, mi) THEN
-        match r := start r;
-        match c := mi - 1;
-        found := TRUE
-      FI
-    FI;
-
-    # 2. Search subsequent lines #
-    FOR r FROM start r + 1 TO tot - 1 WHILE NOT found DO
-      STRING l = get line str(r);
-      INT mi := 0;
-      IF find subslice(l, query, 1, case sens, mi) THEN
-        match r := r;
-        match c := mi - 1;
-        found := TRUE
-      FI
-    OD;
-
-    # 3. Wrap around from top up to start row #
-    FOR r FROM 0 TO start r WHILE NOT found DO
-      STRING l = get line str(r);
-      INT max col = (r = start r | start c | UPB l);
-      INT mi := 0;
-      IF find subslice(l, query, 1, case sens, mi) THEN
-        IF mi - 1 <= max col OR r < start r THEN
+    IF tot <= 0 THEN
+      FALSE
+    ELSE
+      BOOL found := FALSE;
+      FOR r FROM start r TO tot - 1 WHILE NOT found DO
+        STRING l = get line str(r);
+        INT sc = (r = start r | start c + 1 | 1);
+        INT mi := 0;
+        IF find subslice(l, query, sc, case sens, mi) THEN
           match r := r;
           match c := mi - 1;
           found := TRUE
         FI
-      FI
-    OD;
+      OD;
 
-    found
+      INT limit = (stop r >= tot | tot - 1 | stop r);
+      FOR r FROM 0 TO limit WHILE NOT found DO
+        STRING l = get line str(r);
+        INT mi := 0;
+        IF find subslice(l, query, 1, case sens, mi) THEN
+          IF r < stop r OR mi - 1 < stop c THEN
+            match r := r;
+            match c := mi - 1;
+            found := TRUE
+          FI
+        FI
+      OD;
+
+      found
+    FI
   FI
 );
+
+PROC find prev bounded = (
+  INT start r,
+  INT start c,
+  INT stop r,
+  INT stop c,
+  STRING query,
+  BOOL case sens,
+  REF INT match r,
+  REF INT match c
+) BOOL: (
+  INT qlen = UPB query;
+  IF qlen = 0 THEN
+    FALSE
+  ELSE
+    pack line(g cur row);
+    INT tot = g total lines;
+    IF tot <= 0 THEN
+      FALSE
+    ELSE
+      BOOL found := FALSE;
+      IF start r < tot THEN
+        INT r := start r;
+        WHILE r >= 0 AND NOT found DO
+          STRING l = get line str(r);
+          IF UPB l >= qlen THEN
+            INT c start := UPB l - qlen + 1;
+            IF r = start r AND start c + 1 < c start THEN
+              c start := start c + 1
+            FI;
+            INT col := c start;
+            WHILE col >= 1 AND NOT found DO
+              IF match at(l, query, col, case sens) THEN
+                match r := r;
+                match c := col - 1;
+                found := TRUE
+              FI;
+              col -:= 1
+            OD
+          FI;
+          r -:= 1
+        OD
+      FI;
+
+      INT min row = (stop r >= tot | 0 | stop r);
+      INT r := tot - 1;
+      WHILE r >= min row AND NOT found DO
+        STRING l = get line str(r);
+        IF UPB l >= qlen THEN
+          INT c start = UPB l - qlen + 1;
+          INT col := c start;
+          WHILE col >= 1 AND NOT found DO
+            IF match at(l, query, col, case sens) THEN
+              IF r > stop r OR col - 1 > stop c THEN
+                match r := r;
+                match c := col - 1;
+                found := TRUE
+              FI
+            FI;
+            col -:= 1
+          OD
+        FI;
+        r -:= 1
+      OD;
+
+      found
+    FI
+  FI
+);
+
+PROC find next from = (
+  INT start r,
+  INT start c,
+  STRING query,
+  BOOL case sens,
+  REF INT match r,
+  REF INT match c
+) BOOL:
+  find next bounded(start r, start c, start r, start c, query, case sens,
+                    match r, match c);
 
 PROC draw find field = (
   INT top,
@@ -112,7 +208,6 @@ PROC draw find field = (
 
   hal console locate(top + 4, left);
   hal console puts("|      Find: [");
-  hal console set attr(attr inverse);
 
   INT buflen = UPB buf;
   STRING field str := "";
@@ -126,7 +221,6 @@ PROC draw find field = (
   FI;
   hal console puts(field str);
 
-  hal console set attr(attr normal);
   hal console puts("]      |");
   INT cur vis = cursor pos - scroll off;
   hal console locate(top + 4, left + 14 + cur vis)
@@ -152,8 +246,8 @@ PROC do ctrl f find = VOID: (
   hal console locate(top + 3, left + 1 + desc pad);
   hal console puts(desc);
 
-  STRING buf := "";
-  INT cursor pos := 0;
+  STRING buf := get selected block text;
+  INT cursor pos := UPB buf;
 
   hal console set cursor vis(1);
   draw find field(top, left, buf, cursor pos, max vis);
@@ -247,11 +341,7 @@ PROC do ctrl f find = VOID: (
         g target vis col := calc visual col;
         constrain cursor viewport;
         # Set solidified block highlighting match #
-        norm start row OF g block := mr;
-        norm start col OF g block := mc;
-        norm end row OF g block   := mr;
-        norm end col OF g block   := mc + UPB g search query;
-        block mode OF g block     := block mode solidified;
+        set solidified block(mr, mc, mr, mc + UPB g search query);
         render all lines
       ELIF g had previous match THEN
         render all lines;
@@ -275,21 +365,35 @@ PROC do ctrl n next = VOID: (
   IF UPB g search query = 0 THEN
     do ctrl f find
   ELSE
+    INT qlen = UPB g search query;
+    INT stop r, stop c, start c;
+    IF get block mode = block mode solidified THEN
+      IF g cur row = norm start row OF g block THEN
+        stop r := norm start row OF g block;
+        stop c := norm start col OF g block;
+        start c := norm start col OF g block + 1
+      ELSE
+        stop r := g cur row;
+        stop c := g cur col;
+        start c := g cur col + 1
+      FI
+    ELSE
+      stop r := g cur row;
+      stop c := g cur col;
+      start c := g cur col + 1
+    FI;
+
     INT mr := 0, mc := 0;
-    IF find next from(g cur row, g cur col + 1, g search query,
-                      g search case sensitive, mr, mc) THEN
+    IF find next bounded(g cur row, start c, stop r, stop c, g search query,
+                         g search case sensitive, mr, mc) THEN
       g had previous match := TRUE;
       pack line(g cur row);
       g cur row := mr;
-      g cur col := mc + UPB g search query;
+      g cur col := mc + qlen;
       unpack line(g cur row);
       g target vis col := calc visual col;
       constrain cursor viewport;
-      norm start row OF g block := mr;
-      norm start col OF g block := mc;
-      norm end row OF g block   := mr;
-      norm end col OF g block   := mc + UPB g search query;
-      block mode OF g block     := block mode solidified;
+      set solidified block(mr, mc, mr, mc + qlen);
       render all lines
     ELIF g had previous match THEN
       render all lines;
@@ -299,6 +403,206 @@ PROC do ctrl n next = VOID: (
       cancel block;
       render all lines;
       modal alert("Pattern Not Found", "Pattern not found.", "");
+      render all lines
+    FI
+  FI
+);
+
+PROC do ctrl p prev = VOID: (
+  IF UPB g search query = 0 THEN
+    do ctrl f find
+  ELSE
+    INT qlen = UPB g search query;
+    INT stop r, stop c, start c;
+    IF get block mode = block mode solidified THEN
+      IF g cur row = norm start row OF g block THEN
+        stop r := norm start row OF g block;
+        stop c := norm start col OF g block;
+        start c := (norm start col OF g block > 0 |
+                    norm start col OF g block - 1 | 0)
+      ELSE
+        stop r := g cur row;
+        stop c := g cur col;
+        start c := (g cur col > 0 | g cur col - 1 | 0)
+      FI
+    ELSE
+      stop r := g cur row;
+      stop c := g cur col;
+      start c := (g cur col > 0 | g cur col - 1 | 0)
+    FI;
+
+    INT cr := g cur row;
+    INT tot = g total lines;
+    IF (get block mode = block mode solidified AND stop c = 0) OR
+       (get block mode /= block mode solidified AND g cur col = 0) THEN
+      IF cr > 0 THEN
+        cr -:= 1
+      ELIF tot > 0 THEN
+        cr := tot - 1
+      FI;
+      start c := 9999
+    FI;
+
+    INT mr := 0, mc := 0;
+    IF find prev bounded(cr, start c, stop r, stop c, g search query,
+                         g search case sensitive, mr, mc) THEN
+      g had previous match := TRUE;
+      pack line(g cur row);
+      g cur row := mr;
+      g cur col := mc + qlen;
+      unpack line(g cur row);
+      g target vis col := calc visual col;
+      constrain cursor viewport;
+      set solidified block(mr, mc, mr, mc + qlen);
+      render all lines
+    ELIF g had previous match THEN
+      render all lines;
+      modal alert("Search Completed", "Search completed.", "");
+      render all lines
+    ELSE
+      cancel block;
+      render all lines;
+      modal alert("Pattern Not Found", "Pattern not found.", "");
+      render all lines
+    FI
+  FI
+);
+
+PROC do ctrl r replace = VOID: (
+  do ctrl f find;
+  IF UPB g search query = 0 THEN
+    render all lines
+  ELSE
+    STRING rep str := g replace str;
+    INT k = modal prompt replace text(rep str);
+    IF k /= key enter THEN
+      render all lines
+    ELSE
+      g replace str := rep str;
+      INT qlen = UPB g search query;
+      INT rlen = UPB g replace str;
+      INT cur r := 0, cur c := 0;
+
+      IF get block mode = block mode solidified THEN
+        cur r := norm start row OF g block;
+        cur c := norm start col OF g block
+      ELSE
+        cur r := g cur row;
+        IF g cur col >= qlen THEN
+          cur c := g cur col - qlen
+        ELSE
+          cur c := 0
+        FI
+      FI;
+      INT orig r = cur r, orig c = cur c;
+
+      BOOL replace all := FALSE;
+      BOOL forward := TRUE;
+      INT replace count := 0;
+
+      BOOL loop done := FALSE;
+      WHILE NOT loop done DO
+        INT mr := 0, mc := 0;
+        BOOL has match := FALSE;
+        IF forward THEN
+          has match := find next bounded(cur r, cur c, orig r, orig c,
+                                         g search query,
+                                         g search case sensitive,
+                                         mr, mc)
+        ELSE
+          has match := find prev bounded(cur r, cur c, orig r, orig c,
+                                         g search query,
+                                         g search case sensitive,
+                                         mr, mc)
+        FI;
+
+        IF NOT has match THEN
+          loop done := TRUE
+        ELSE
+          pack line(g cur row);
+          g cur row := mr;
+          g cur col := mc + qlen;
+          unpack line(g cur row);
+          g target vis col := calc visual col;
+          constrain cursor viewport;
+          set solidified block(mr, mc, mr, mc + qlen);
+          render all lines;
+
+          BOOL do rep := TRUE;
+          INT res := 0;
+          IF NOT replace all THEN
+            res := modal confirm replace;
+            IF res = modal res cancel THEN
+              loop done := TRUE
+            ELIF res = modal res no THEN
+              do rep := FALSE
+            ELIF res = modal res all THEN
+              replace all := TRUE;
+              do rep := TRUE;
+              forward := TRUE
+            ELIF res = modal res rev THEN
+              forward := NOT forward;
+              cur r := mr;
+              IF forward THEN
+                cur c := mc + 1
+              ELIF mc > 0 THEN
+                cur c := mc - 1
+              ELSE
+                cur c := 0
+              FI
+            FI
+          FI;
+
+          IF NOT loop done THEN
+            IF do rep AND (replace all OR res /= modal res rev) THEN
+              STRING cur line = get line str(mr);
+              STRING head = (mc > 0 | cur line[1:mc] | "");
+              INT tail idx = mc + qlen;
+              STRING tail = (tail idx < UPB cur line |
+                             cur line[tail idx + 1:UPB cur line] | "");
+              IF UPB cur line + rlen - qlen <= 1000 THEN
+                set line str(mr, head + g replace str + tail);
+                g file modified := 1;
+                replace count +:= 1;
+                cur r := mr;
+                IF forward THEN
+                  cur c := mc + rlen
+                ELIF mc > 0 THEN
+                  cur c := mc - 1
+                ELSE
+                  cur c := 0
+                FI
+              ELSE
+                cur r := mr;
+                IF forward THEN
+                  cur c := mc + 1
+                ELIF mc > 0 THEN
+                  cur c := mc - 1
+                ELSE
+                  cur c := 0
+                FI
+              FI
+            ELIF NOT do rep THEN
+              cur r := mr;
+              IF forward THEN
+                cur c := mc + 1
+              ELIF mc > 0 THEN
+                cur c := mc - 1
+              ELSE
+                cur c := 0
+              FI
+            FI
+          FI;
+
+          IF replace count > 10000 THEN loop done := TRUE FI
+        FI
+      OD;
+
+      cancel block;
+      render all lines;
+      STRING cnt str := whole(replace count, 0);
+      modal alert("Replace Done",
+                  "Replace done: " + cnt str + " replacement(s).", "");
       render all lines
     FI
   FI

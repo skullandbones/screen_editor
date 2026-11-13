@@ -73,6 +73,8 @@ const char *cpm_parse_prefix(const char *path, uint8_t *out_drv,
     const char *col;
     uint8_t drv = 0;
     uint8_t usr = 0xFF;
+    char ch;
+    uint8_t d;
 #endif
     p = path;
     drv = 0;

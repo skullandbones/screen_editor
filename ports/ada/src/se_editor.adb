@@ -242,11 +242,32 @@ package body Se_Editor is
    end Move_Down;
 
    procedure Move_Left is
+      New_Row  : Natural;
+      Scrolled : Boolean := False;
    begin
       if Se_Buffer.G_Cur_Col > 0 then
          Se_Buffer.G_Cur_Col := Se_Buffer.G_Cur_Col - 1;
          Se_Buffer.G_Target_Vis_Col := Calc_Visual_Col;
          if Update_Horizontal_Pan /= 0 or else
+            Se_Block.Get_Block_Mode = Se_Block.BLOCK_MODE_SELECTING
+         then
+            Se_Ui_Render.Render_All_Lines;
+         else
+            Se_Ui_Render.Render_Status_Bar;
+            Se_Ui_Render.Locate_Cursor;
+         end if;
+      elsif Se_Buffer.G_Cur_Row > 0 then
+         Se_Buffer.Pack_Line (Se_Buffer.G_Cur_Row);
+         New_Row := Se_Buffer.G_Cur_Row - 1;
+         Se_Buffer.G_Cur_Row := New_Row;
+         if New_Row < Se_Buffer.G_View_Top_Row then
+            Se_Buffer.G_View_Top_Row := New_Row;
+            Scrolled := True;
+         end if;
+         Se_Buffer.Unpack_Line (New_Row);
+         Se_Buffer.G_Cur_Col := Se_Buffer.G_Active_Line_Len;
+         Se_Buffer.G_Target_Vis_Col := Calc_Visual_Col;
+         if Update_Horizontal_Pan /= 0 or else Scrolled or else
             Se_Block.Get_Block_Mode = Se_Block.BLOCK_MODE_SELECTING
          then
             Se_Ui_Render.Render_All_Lines;
@@ -261,11 +282,37 @@ package body Se_Editor is
    end Move_Left;
 
    procedure Move_Right is
+      Tot        : constant Natural := Se_Buffer.Get_Total_Lines;
+      New_Row    : Natural;
+      Rows, Cols : Natural;
+      Text_Rows  : Natural;
+      Scrolled   : Boolean := False;
    begin
       if Se_Buffer.G_Cur_Col < Se_Buffer.G_Active_Line_Len then
          Se_Buffer.G_Cur_Col := Se_Buffer.G_Cur_Col + 1;
          Se_Buffer.G_Target_Vis_Col := Calc_Visual_Col;
          if Update_Horizontal_Pan /= 0 or else
+            Se_Block.Get_Block_Mode = Se_Block.BLOCK_MODE_SELECTING
+         then
+            Se_Ui_Render.Render_All_Lines;
+         else
+            Se_Ui_Render.Render_Status_Bar;
+            Se_Ui_Render.Locate_Cursor;
+         end if;
+      elsif Se_Buffer.G_Cur_Row + 1 < Tot then
+         Se_Hal.Hal_Console_Get_Size (Rows, Cols);
+         Text_Rows := Rows - 1;
+         Se_Buffer.Pack_Line (Se_Buffer.G_Cur_Row);
+         New_Row := Se_Buffer.G_Cur_Row + 1;
+         Se_Buffer.G_Cur_Row := New_Row;
+         Se_Buffer.G_Cur_Col := 0;
+         Se_Buffer.G_Target_Vis_Col := 0;
+         if New_Row >= Se_Buffer.G_View_Top_Row + Text_Rows then
+            Se_Buffer.G_View_Top_Row := New_Row + 1 - Text_Rows;
+            Scrolled := True;
+         end if;
+         Se_Buffer.Unpack_Line (New_Row);
+         if Update_Horizontal_Pan /= 0 or else Scrolled or else
             Se_Block.Get_Block_Mode = Se_Block.BLOCK_MODE_SELECTING
          then
             Se_Ui_Render.Render_All_Lines;
@@ -693,6 +740,18 @@ package body Se_Editor is
             Move_Left;
          when Se_Config.KEY_RIGHT =>
             Move_Right;
+         when Se_Config.KEY_SHIFT_UP =>
+            Se_Block.Start_New_Block_At_Cursor;
+            Move_Up;
+         when Se_Config.KEY_SHIFT_DOWN =>
+            Se_Block.Start_New_Block_At_Cursor;
+            Move_Down;
+         when Se_Config.KEY_SHIFT_LEFT =>
+            Se_Block.Start_New_Block_At_Cursor;
+            Move_Left;
+         when Se_Config.KEY_SHIFT_RIGHT =>
+            Se_Block.Start_New_Block_At_Cursor;
+            Move_Right;
          when Se_Config.KEY_PGUP | Se_Config.KEY_CTRL_U =>
             Page_Up;
          when Se_Config.KEY_PGDN | Se_Config.KEY_CTRL_V =>
@@ -746,22 +805,13 @@ package body Se_Editor is
 
          when Se_Config.KEY_CTRL_B =>
             Se_Block.Toggle_Block_Mode;
-            Se_Ui_Render.Render_Status_Bar;
-            Se_Ui_Render.Locate_Cursor;
+            Se_Ui_Render.Render_All_Lines;
 
          when Se_Config.KEY_CTRL_C =>
             Se_Block.Do_Copy_Block;
 
          when Se_Config.KEY_CTRL_X =>
             Se_Block.Do_Move_Block;
-
-         when Se_Config.KEY_CTRL_Y =>
-            Se_Beautify.Beautify_Buffer;
-
-         when Se_Config.KEY_CTRL_Z =>
-            Se_Plugin_Mgr.Plugin_Manager_Ui;
-            Se_Hal.Hal_Console_Set_Cursor_Vis (1);
-            Se_Ui_Render.Render_All_Lines;
 
          when Se_Config.KEY_CTRL_F =>
             Se_Search.Do_Ctrl_F_Find;
@@ -773,7 +823,11 @@ package body Se_Editor is
             Se_Search.Do_Ctrl_R_Replace;
 
          when Se_Config.KEY_CTRL_P =>
-            Se_Plugin_Mgr.Show_Plugin_Palette;
+            if Se_Search.G_Search_Query_Len > 0 then
+               Se_Search.Do_Ctrl_P_Prev;
+            else
+               Se_Plugin_Mgr.Show_Plugin_Palette;
+            end if;
 
          when Se_Config.KEY_CTRL_L =>
             if Se_Ui_Modal.Modal_Goto_Line then

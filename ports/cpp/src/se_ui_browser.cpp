@@ -409,7 +409,8 @@ static void browser_linux_newdir(
                      focus_grid, input_buf, input_pos);
 }
 
-static std::optional<std::string> ui_browser_workspace(int mode) {
+static std::optional<std::string> ui_browser_workspace(
+    int mode, const std::string& prefill = "") {
     int prev_splash = get_is_splash_screen();
     set_is_splash_screen(1);
 
@@ -426,13 +427,21 @@ static std::optional<std::string> ui_browser_workspace(int mode) {
     size_t input_pos = 0;
 
     if (mode == BROWSER_MODE_SAVE) {
-        const auto& cur_name = get_buffer().current_filename;
-        if (!cur_name.empty()) {
-            input_buf = cur_name;
+        if (!prefill.empty()) {
+            input_buf = prefill;
             if (input_buf.size() > MAX_FILENAME_LEN - 1) {
                 input_buf.resize(MAX_FILENAME_LEN - 1);
             }
             input_pos = input_buf.size();
+        } else {
+            const auto& cur_name = get_buffer().current_filename;
+            if (!cur_name.empty()) {
+                input_buf = cur_name;
+                if (input_buf.size() > MAX_FILENAME_LEN - 1) {
+                    input_buf.resize(MAX_FILENAME_LEN - 1);
+                }
+                input_pos = input_buf.size();
+            }
         }
     }
 
@@ -997,8 +1006,9 @@ std::optional<std::string> ui_browser_open_dialog() {
     return ui_browser_workspace(BROWSER_MODE_OPEN);
 }
 
-std::optional<std::string> ui_browser_save_dialog() {
-    return ui_browser_workspace(BROWSER_MODE_SAVE);
+std::optional<std::string> ui_browser_save_dialog(
+    const std::string& prefill) {
+    return ui_browser_workspace(BROWSER_MODE_SAVE, prefill);
 }
 
 std::optional<std::string> ui_browser_insert_dialog() {

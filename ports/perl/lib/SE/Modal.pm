@@ -194,6 +194,9 @@ sub confirm_overwrite {
 }
 
 sub confirm_save_changes {
+    if (!$SE::Buffer::file_modified) {
+        return MODAL_RES_NO;
+    }
     return confirm(
         "Unsaved Modifications",
         "Any unsaved edits will be lost if discarded.",
@@ -231,6 +234,83 @@ sub modal_goto_line {
         }
     }
     return 0;
+}
+
+sub prompt_text {
+    my ($title, $prompt, $initial_text, $max_len) = @_;
+    $initial_text //= "";
+    $max_len //= 64;
+    my $width  = MODAL_BOX_WIDTH;
+    my $height = MODAL_BOX_HEIGHT;
+    my $top = ($SE::HAL::active_rows > $height) ?
+        int(($SE::HAL::active_rows - $height) / 2) + 1 : 1;
+    my $left = ($SE::HAL::active_cols > $width) ?
+        int(($SE::HAL::active_cols - $width) / 2) + 1 : 1;
+    my $field_len = 30;
+    my @buf = split(//, substr($initial_text, 0, $max_len));
+    my $cursor_pos = scalar(@buf);
+    my $input_left = $left + int(($width - ($field_len + 4)) / 2);
+
+    SE::HAL::set_cursor_vis(0);
+    while (1) {
+        draw_horiz_border($top, $left, $width);
+        draw_row_centered($top + 1, $left, $width, $title);
+        draw_horiz_border($top + 2, $left, $width);
+        draw_row_centered($top + 3, $left, $width, $prompt);
+        draw_row_centered(
+            $top + 5, $left, $width,
+            "[Enter]=Confirm      [ESC]=Cancel"
+        );
+        draw_horiz_border($top + 6, $left, $width);
+
+        SE::HAL::locate($top + 4, $input_left);
+        SE::HAL::puts("[ ");
+        SE::HAL::set_attr(SE::HAL::ATTR_INVERSE);
+        my $text_str = join("", @buf);
+        my $disp = substr($text_str, 0, $field_len);
+        if (length($disp) < $field_len) {
+            $disp .= " " x ($field_len - length($disp));
+        }
+        SE::HAL::puts($disp);
+        SE::HAL::set_attr(SE::HAL::ATTR_NORMAL);
+        SE::HAL::puts(" ]");
+
+        my $c_pos = ($cursor_pos > $field_len) ? $field_len : $cursor_pos;
+        SE::HAL::locate($top + 4, $input_left + 2 + $c_pos);
+        SE::HAL::set_cursor_vis(1);
+        SE::HAL::flush();
+
+        my $k = SE::HAL::wait_key();
+        if ($k == SE::HAL::KEY_ESC) {
+            SE::HAL::set_cursor_vis(0);
+            return undef;
+        } elsif ($k == SE::HAL::KEY_ENTER || $k == 10 || $k == 13) {
+            SE::HAL::set_cursor_vis(0);
+            return join("", @buf);
+        } elsif ($k == SE::HAL::KEY_BACKSPACE || $k == 8 || $k == 127) {
+            if ($cursor_pos > 0) {
+                $cursor_pos--;
+                splice(@buf, $cursor_pos, 1);
+            }
+        } elsif ($k == SE::HAL::KEY_DELETE || $k == SE::HAL::KEY_CTRL_D) {
+            if ($cursor_pos < scalar(@buf)) {
+                splice(@buf, $cursor_pos, 1);
+            }
+        } elsif ($k == SE::HAL::KEY_LEFT) {
+            $cursor_pos-- if $cursor_pos > 0;
+        } elsif ($k == SE::HAL::KEY_RIGHT) {
+            $cursor_pos++ if $cursor_pos < scalar(@buf);
+        } elsif ($k == SE::HAL::KEY_HOME || $k == SE::HAL::KEY_CTRL_A) {
+            $cursor_pos = 0;
+        } elsif ($k == SE::HAL::KEY_END || $k == SE::HAL::KEY_CTRL_E) {
+            $cursor_pos = scalar(@buf);
+        } elsif ($k >= 32 && $k <= 126) {
+            if (scalar(@buf) < $max_len) {
+                splice(@buf, $cursor_pos, 0, chr($k));
+                $cursor_pos++;
+            }
+        }
+    }
 }
 
 1;

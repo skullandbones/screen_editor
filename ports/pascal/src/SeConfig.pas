@@ -60,6 +60,10 @@ const
   KEY_PGDN   = $87;
   KEY_DEL    = $88;
   KEY_INS    = $89;
+  KEY_SHIFT_UP    = $8A;
+  KEY_SHIFT_DOWN  = $8B;
+  KEY_SHIFT_LEFT  = $8C;
+  KEY_SHIFT_RIGHT = $8D;
 
   FMT_CPM   = 0;
   FMT_LINUX = 1;

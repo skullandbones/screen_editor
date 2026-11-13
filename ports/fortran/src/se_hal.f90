@@ -491,6 +491,25 @@ contains
     k = halKeyboardGetKey()
   end function halKeyboardPollKey
 
+  function halKeyboardCheckKey() result(res)
+    integer :: res
+    type(pollfd) :: pfd
+    integer(c_int) :: rc
+    if (keyHead < keyTail) then
+      res = 1
+      return
+    end if
+    pfd%fd = 0_c_int
+    pfd%events = POLLIN
+    pfd%revents = 0_c_int16_t
+    rc = poll(pfd, 1_c_long, 0_c_int)
+    if (rc > 0 .and. iand(pfd%revents, POLLIN) /= 0) then
+      res = 1
+    else
+      res = 0
+    end if
+  end function halKeyboardCheckKey
+
   function halKeyboardWaitKey() result(k)
     integer :: k
     do

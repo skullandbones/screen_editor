@@ -63,6 +63,10 @@ INT key pgup   = 134;
 INT key pgdn   = 135;
 INT key del    = 136;
 INT key ins    = 137;
+INT key shift up    = 138;
+INT key shift down  = 139;
+INT key shift left  = 140;
+INT key shift right = 141;
 
 INT fmt cpm    = 0;
 INT fmt linux  = 1;

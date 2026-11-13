@@ -264,9 +264,13 @@
              (return-from hal-keyboard-get-key 0))
            (case (code-char b2)
              (#\A +key-up+)
+             (#\a +key-shift-up+)
              (#\B +key-down+)
+             (#\b +key-shift-down+)
              (#\C +key-right+)
+             (#\c +key-shift-right+)
              (#\D +key-left+)
+             (#\d +key-shift-left+)
              (#\H +key-home+)
              (#\F +key-end+)
              ((#\L #\@) +key-ins+)
@@ -312,10 +316,22 @@
                          (7 +key-ctrl-t+)
                          (8 +key-ctrl-g+)
                          (otherwise 0)))
-                      (#\A +key-up+)
-                      (#\B +key-down+)
-                      (#\C +key-right+)
-                      (#\D +key-left+)
+                      ((#\A #\a)
+                       (if (or (= modifier 2) (= prefix 2))
+                           +key-shift-up+
+                           +key-up+))
+                      ((#\B #\b)
+                       (if (or (= modifier 2) (= prefix 2))
+                           +key-shift-down+
+                           +key-down+))
+                      ((#\C #\c)
+                       (if (or (= modifier 2) (= prefix 2))
+                           +key-shift-right+
+                           +key-right+))
+                      ((#\D #\d)
+                       (if (or (= modifier 2) (= prefix 2))
+                           +key-shift-left+
+                           +key-left+))
                       ((#\L #\@) +key-ins+)
                       (#\I +key-pgup+)
                       (#\G +key-pgdn+)
@@ -335,9 +351,13 @@
              (return-from hal-keyboard-get-key 0))
            (case (code-char b2)
              (#\A +key-up+)
+             (#\a +key-shift-up+)
              (#\B +key-down+)
+             (#\b +key-shift-down+)
              (#\C +key-right+)
+             (#\c +key-shift-right+)
              (#\D +key-left+)
+             (#\d +key-shift-left+)
              (#\H +key-home+)
              (#\F +key-end+)
              (otherwise 0))))
@@ -350,6 +370,12 @@
     (let ((k (hal-keyboard-get-key)))
       (when (> k 0)
         (return k)))))
+
+(defun hal-keyboard-check-key ()
+  (if (< *key-head* *key-tail*)
+      1
+      (let ((n (fill-raw-buf 0)))
+        (if (and n (> n 0)) 1 0))))
 
 ;;; Initialization & Shutdown Lifecycle
 

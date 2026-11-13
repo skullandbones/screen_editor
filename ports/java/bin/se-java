@@ -39,4 +39,8 @@ if [ -z "$JAVA_CMD" ]; then
     exit 127
 fi
 
-exec "$JAVA_CMD" -cp "$BUILD_DIR" se.Main "$@"
+if [ -d "$BUILD_DIR" ]; then
+    export LD_LIBRARY_PATH="$BUILD_DIR:${LD_LIBRARY_PATH:-}"
+fi
+
+exec "$JAVA_CMD" -Djava.library.path="$BUILD_DIR" -cp "$BUILD_DIR" se.Main "$@"

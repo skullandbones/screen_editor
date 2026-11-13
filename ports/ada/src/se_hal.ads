@@ -28,6 +28,7 @@ package Se_Hal is
    procedure Hal_Console_Puts (S : String);
 
    function Hal_Keyboard_Get_Key return Natural;
+   function Hal_Keyboard_Check_Key return Natural;
 
    function Hal_Storage_Get_Free_Kb return Natural;
    function Hal_Storage_File_Exists (Filename : String) return Boolean;
