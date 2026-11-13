@@ -256,7 +256,16 @@ $(MARKDOWN_SO): $(MARKDOWN_SRCS) src/include/se_plugin_abi.h
 	@echo "==> Compiling $(MARKDOWN_SO) with $(CC)..."
 	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include -o $@ $(MARKDOWN_SRCS)
 
-plugins-linux: $(MARKDOWN_SO)
+BEAUTIFY_SO        = $(PLUGINS_LINUX_DIR)/beautify.so
+BEAUTIFY_SRCS      = $(PLUGINS_LINUX_DIR)/beautify/beautify.c \
+                     $(PLUGINS_LINUX_DIR)/beautify/asm_parser.c
+
+$(BEAUTIFY_SO): $(BEAUTIFY_SRCS) $(PLUGINS_LINUX_DIR)/beautify/beautify.h \
+                src/include/se_plugin_abi.h
+	@echo "==> Compiling $(BEAUTIFY_SO) with $(CC)..."
+	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include -o $@ $(BEAUTIFY_SRCS)
+
+plugins-linux: $(MARKDOWN_SO) $(BEAUTIFY_SO)
 
 se-rust: $(TARGET_RUST)
 
@@ -687,12 +696,13 @@ demo-next: se-next-cpm se-next-native
 	@echo "==> Running live ZX Spectrum Next emulator demo..."
 	python3 tools/demo_next.py --target all
 
-test-linux: $(TARGET_LINUX) $(MARKDOWN_SO)
+test-linux: $(TARGET_LINUX) $(MARKDOWN_SO) $(BEAUTIFY_SO)
 	@echo "==> Running Linux Native Profile automated test suite..."
 	python3 tests/test_linux_native.py
 	python3 tests/test_browser_file_management.py
 	python3 tests/test_linux_plugins.py
 	python3 tests/test_linux_markdown_plugin.py
+	python3 tests/test_linux_beautify_plugin.py
 
 test-rust: $(TARGET_RUST)
 	@echo "==> Running Linux Native Rust Profile automated test suite..."
