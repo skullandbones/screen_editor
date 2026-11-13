@@ -237,6 +237,7 @@ def test_se_execution(
     use_perl=False,
     use_fortran=False,
     use_cpp=False,
+    use_java=False,
 ):
     script_dir0 = os.path.dirname(os.path.abspath(__file__))
     repo_root0 = os.path.dirname(script_dir0)
@@ -252,6 +253,7 @@ def test_se_execution(
         or use_perl
         or use_fortran
         or use_cpp
+        or use_java
     ):
         use_python_splash_targets()
         emu_bin = rom_file = img_file = ""
@@ -275,6 +277,8 @@ def test_se_execution(
             se_bin = os.path.join(repo_root0, "se-pl")
         elif use_fortran:
             se_bin = os.path.join(repo_root0, "se-for")
+        elif use_java:
+            se_bin = os.path.join(repo_root0, "se-java")
         else:
             se_bin = os.path.join(repo_root0, "ports", "python", "bin", "se")
     else:
@@ -296,6 +300,7 @@ def test_se_execution(
         or use_perl
         or use_fortran
         or use_cpp
+        or use_java
     ):
         if not os.path.isfile(emu_bin):
             print(f"[-] Emulator binary not found: {emu_bin}", flush=True)
@@ -335,6 +340,7 @@ def test_se_execution(
         or use_perl
         or use_fortran
         or use_cpp
+        or use_java
     ):
         cpmrm_bin = cpmcp_bin = ""
     else:
@@ -483,6 +489,7 @@ def test_se_execution(
         or use_perl
         or use_fortran
         or use_cpp
+        or use_java
     ):
         if use_linux:
             label = "se-linux"
@@ -504,6 +511,8 @@ def test_se_execution(
             label = "se-pl"
         elif use_fortran:
             label = "se-for"
+        elif use_java:
+            label = "se-java"
         else:
             label = "Python SE"
         print(f"[*] Launching {label} via CCP shim...", flush=True)
@@ -6503,6 +6512,7 @@ if __name__ == "__main__":
         "--fortran" in sys.argv or "--for" in sys.argv or "--se-for" in sys.argv
     )
     use_cpp_arg = "--cpp" in sys.argv or "--se-cpp" in sys.argv
+    use_java_arg = "--java" in sys.argv or "--se-java" in sys.argv
     success = test_se_execution(
         use_sec=use_sec_arg,
         use_python=use_python_arg,
@@ -6516,6 +6526,7 @@ if __name__ == "__main__":
         use_perl=use_perl_arg,
         use_fortran=use_fortran_arg,
         use_cpp=use_cpp_arg,
+        use_java=use_java_arg,
     )
     if success:
         print("[+] All automated SE.COM emulator tests PASSED.", flush=True)
