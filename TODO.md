@@ -9447,7 +9447,7 @@ assembly modifications.
 
 ### 12.2 Profile-by-Profile Work Breakdown (Linux SE Profiles)
 
-- [ ] **Profile 4: Linux Native C Profile (`se-linux`)**
+- [x] **Profile 4: Linux Native C Profile (`se-linux`)**
   - Assigned files: `src/core/editor.c`, `src/core/ui_render.c`.
   - Remove `case KEY_CTRL_Y:` dispatch in `src/core/editor.c`.
   - Remove `Ctrl+Y           Beautify text` from Help screen in
