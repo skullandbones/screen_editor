@@ -67,6 +67,13 @@ func findNextFrom(
 	startRow, startCol int,
 	query string,
 ) (int, int, bool) {
+	return findNextBounded(startRow, startCol, startRow, startCol, query)
+}
+
+func findNextBounded(
+	startRow, startCol, stopRow, stopCol int,
+	query string,
+) (int, int, bool) {
 	qBytes := []byte(query)
 	if len(qBytes) == 0 {
 		return 0, 0, false
@@ -91,14 +98,14 @@ func findNextFrom(
 		}
 	}
 
-	limit := startRow
+	limit := stopRow
 	if limit >= tot {
 		limit = tot - 1
 	}
 	for r := 0; r <= limit; r++ {
 		line := getLineBytes(r)
 		if col, ok := findSubslice(line, qBytes, 0, caseSens); ok {
-			if r < startRow || col < startCol {
+			if r < stopRow || col < stopCol {
 				return r, col, true
 			}
 		}
@@ -393,7 +400,16 @@ func doCtrlNNext() {
 	}
 
 	cr, cc := getCurPos()
-	if mr, mc, ok := findNextFrom(cr, cc+1, query); ok {
+	startCol, stopRow, stopCol := cc+1, cr, cc
+	if getBlockMode() == blockModeSolidified {
+		bsr, bsc, _, _ := getNormBounds()
+		if cr == bsr {
+			stopRow, stopCol, startCol = bsr, bsc, bsc+1
+		}
+	}
+	if mr, mc, ok := findNextBounded(
+		cr, startCol, stopRow, stopCol, query,
+	); ok {
 		gSearch.mu.Lock()
 		gSearch.hadPreviousMatch = true
 		gSearch.mu.Unlock()
@@ -444,8 +460,9 @@ func doCtrlRReplace() {
 		curC = 0
 	}
 
+	origR, origC := curR, curC
 	for {
-		mr, mc, ok := findNextFrom(curR, curC, qBuf)
+		mr, mc, ok := findNextBounded(curR, curC, origR, origC, qBuf)
 		if !ok {
 			break
 		}

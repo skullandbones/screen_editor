@@ -48,18 +48,22 @@ func setBlockBounds(mode uint8, sr, sc, er, ec int) {
 	normalizeBlockBounds()
 }
 
+func startNewBlockAtCursor() {
+	cr, cc := getCurPos()
+	gBlock.mu.Lock()
+	gBlock.blockMode = blockModeSelecting
+	gBlock.startRow = cr
+	gBlock.startCol = cc
+	gBlock.endRow = cr
+	gBlock.endCol = cc
+	gBlock.mu.Unlock()
+	normalizeBlockBounds()
+}
+
 func toggleBlockMode() {
 	mode := getBlockMode()
 	if mode == blockModeOff {
-		cr, cc := getCurPos()
-		gBlock.mu.Lock()
-		gBlock.blockMode = blockModeSelecting
-		gBlock.startRow = cr
-		gBlock.startCol = cc
-		gBlock.endRow = cr
-		gBlock.endCol = cc
-		gBlock.mu.Unlock()
-		normalizeBlockBounds()
+		startNewBlockAtCursor()
 	} else {
 		cancelBlock()
 	}
@@ -78,9 +82,15 @@ func solidifyBlock() {
 		gBlock.mu.Lock()
 		gBlock.endRow = cr
 		gBlock.endCol = cc
-		gBlock.blockMode = blockModeSolidified
 		gBlock.mu.Unlock()
 		normalizeBlockBounds()
+		gBlock.mu.Lock()
+		gBlock.startRow = gBlock.normStartRow
+		gBlock.startCol = gBlock.normStartCol
+		gBlock.endRow = gBlock.normEndRow
+		gBlock.endCol = gBlock.normEndCol
+		gBlock.blockMode = blockModeSolidified
+		gBlock.mu.Unlock()
 	}
 }
 
@@ -117,9 +127,9 @@ func normalizeBlockBounds() {
 		gBlock.normEndCol = ec
 	} else {
 		gBlock.normStartRow = er
-		gBlock.normStartCol = ec
+		gBlock.normStartCol = ec + 1
 		gBlock.normEndRow = sr
-		gBlock.normEndCol = sc
+		gBlock.normEndCol = sc + 1
 	}
 }
 
@@ -499,6 +509,12 @@ func doMoveBlock() {
 	endR, endC := getCurPos()
 	packLine(endR)
 	setBlockBounds(blockModeSolidified, newSr, newSc, endR, endC)
+
+	gBuf.mu.Lock()
+	gBuf.curRow = newSr
+	gBuf.curCol = newSc
+	gBuf.mu.Unlock()
+	unpackLine(newSr)
 	vis := calcVisualCol()
 	gBuf.mu.Lock()
 	gBuf.targetVisCol = vis

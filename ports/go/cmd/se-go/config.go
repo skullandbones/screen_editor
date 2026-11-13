@@ -70,8 +70,12 @@ const (
 	keyEnd   = 0x85
 	keyPgUp  = 0x86
 	keyPgDn  = 0x87
-	keyDel   = 0x88
-	keyIns   = 0x89
+	keyDel        = 0x88
+	keyIns        = 0x89
+	keyShiftUp    = 0x8A
+	keyShiftDown  = 0x8B
+	keyShiftLeft  = 0x8C
+	keyShiftRight = 0x8D
 )
 
 const (

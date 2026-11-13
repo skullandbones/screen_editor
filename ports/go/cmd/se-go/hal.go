@@ -384,12 +384,20 @@ func halKeyboardGetKey() uint8 {
 		switch b2 {
 		case 'A':
 			return keyUp
+		case 'a':
+			return keyShiftUp
 		case 'B':
 			return keyDown
+		case 'b':
+			return keyShiftDown
 		case 'C':
 			return keyRight
+		case 'c':
+			return keyShiftRight
 		case 'D':
 			return keyLeft
+		case 'd':
+			return keyShiftLeft
 		case 'H':
 			return keyHome
 		case 'F':
@@ -459,13 +467,25 @@ func halKeyboardGetKey() uint8 {
 					default:
 						return 0
 					}
-				case 'A':
+				case 'A', 'a':
+					if modifier == 2 || prefix == 2 {
+						return keyShiftUp
+					}
 					return keyUp
-				case 'B':
+				case 'B', 'b':
+					if modifier == 2 || prefix == 2 {
+						return keyShiftDown
+					}
 					return keyDown
-				case 'C':
+				case 'C', 'c':
+					if modifier == 2 || prefix == 2 {
+						return keyShiftRight
+					}
 					return keyRight
-				case 'D':
+				case 'D', 'd':
+					if modifier == 2 || prefix == 2 {
+						return keyShiftLeft
+					}
 					return keyLeft
 				case 'L', '@':
 					return keyIns
@@ -503,12 +523,20 @@ func halKeyboardGetKey() uint8 {
 		switch b2 {
 		case 'A':
 			return keyUp
+		case 'a':
+			return keyShiftUp
 		case 'B':
 			return keyDown
+		case 'b':
+			return keyShiftDown
 		case 'C':
 			return keyRight
+		case 'c':
+			return keyShiftRight
 		case 'D':
 			return keyLeft
+		case 'd':
+			return keyShiftLeft
 		case 'H':
 			return keyHome
 		case 'F':

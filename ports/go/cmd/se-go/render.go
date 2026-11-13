@@ -306,7 +306,12 @@ func renderStatusBar() {
 			}
 			field4 = fmt.Sprintf("Sel: %d %s", chars, unit)
 		} else {
-			lines := (er - sr) + 1
+			lines := er - sr
+			if ec > 0 {
+				lines++
+			} else if lines == 0 {
+				lines = 1
+			}
 			unit := "lines"
 			if lines == 1 {
 				unit = "line"
@@ -328,7 +333,12 @@ func renderStatusBar() {
 				field4 = fmt.Sprintf("Block: %d chars", chars)
 			}
 		} else {
-			lines := (er - sr) + 1
+			lines := er - sr
+			if ec > 0 {
+				lines++
+			} else if lines == 0 {
+				lines = 1
+			}
 			if lines == 1 {
 				field4 = "Block: 1 line"
 			} else if lines >= 100 {
