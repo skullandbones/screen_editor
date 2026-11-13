@@ -9,7 +9,7 @@
 #define NAV_KEY_PGUP  0x83
 #define NAV_KEY_PGDN  0x84
 
-#define MAX_ENTRIES   32
+#define MAX_ENTRIES   16
 #define VISIBLE_ROWS  10
 
 typedef struct {
@@ -25,8 +25,8 @@ static FILINFO   s_fno;
 
 static FileEntry     s_entries[MAX_ENTRIES];
 static int           s_entry_count = 0;
-static char          s_line_buf[1024];
-static char          s_read_chunk[512];
+static char          s_line_buf[256];
+static char          s_read_chunk[256];
 static FIL           s_vfs_stream_fil;
 static unsigned char s_vfs_stream_open = 0;
 
@@ -56,29 +56,13 @@ static void host_print_num(unsigned int n) {
     }
 }
 
-static int num_digits(unsigned long n) {
+static int num_digits(unsigned int n) {
     int d = 1;
     while (n >= 10) {
         d++;
         n /= 10;
     }
     return d;
-}
-
-static void host_print_ulong(unsigned long n) {
-    char buf[11];
-    int i = 0;
-    if (n == 0) {
-        host_putc('0');
-        return;
-    }
-    while (n > 0) {
-        buf[i++] = (char)('0' + (n % 10));
-        n /= 10;
-    }
-    while (i > 0) {
-        host_putc(buf[--i]);
-    }
 }
 
 static void host_print_spaces(int count) {
@@ -105,6 +89,20 @@ static void vt_reverse(int on) {
 
 static void vt_clear_screen(void) {
     host_print("\x1b[2J\x1b[H");
+}
+
+static const char s_border_48[] =
+    "+------------------------------------------------+";
+static const char s_empty_48[] =
+    "|                                                |";
+static const char s_border_52[] =
+    "+----------------------------------------------------+";
+static const char s_border_56[] =
+    "+--------------------------------------------------------+";
+
+static void print_box_line(int row, int col, const char *s) {
+    vt_cursor(row, col);
+    host_print(s);
 }
 
 /* Read key with VT100 arrow key sequence decoding */
@@ -139,36 +137,31 @@ int fat_plugin_about(void) {
     int left_col = ((cols - 50) / 2) + 1;
     int r = top_row;
 
-    vt_cursor(r++, left_col);
-    host_print("+------------------------------------------------+");
-    vt_cursor(r++, left_col);
-    host_print("|          FAT Filesystem Plugin v0.1.0          |");
-    vt_cursor(r++, left_col);
-    host_print("|        Compatible with SE.COM >= v0.9.7        |");
-    vt_cursor(r++, left_col);
-    host_print("+------------------------------------------------+");
-    vt_cursor(r++, left_col);
-    host_print("| Features:                                      |");
-    vt_cursor(r++, left_col);
-    host_print("|  - FAT12 / FAT16 / FAT32 Filesystem Support    |");
-    vt_cursor(r++, left_col);
-    host_print("|  - Direct SD Card & CF Access via RomWBW HBIOS |");
-    vt_cursor(r++, left_col);
-    host_print("|  - MBR Partition Auto-Detection                |");
-    vt_cursor(r++, left_col);
-    host_print("|  - Seamless Editor Text Import and Export      |");
-    vt_cursor(r++, left_col);
-    host_print("|                                                |");
-    vt_cursor(r++, left_col);
-    host_print("| Engine: Elm-Chan FatFs R0.15 (1-Clause BSD)    |");
-    vt_cursor(r++, left_col);
-    host_print("| Driver: RomWBW HBIOS by Dean Jenkins           |");
-    vt_cursor(r++, left_col);
-    host_print("+------------------------------------------------+");
-    vt_cursor(r++, left_col);
-    host_print("|           Press any key to continue            |");
-    vt_cursor(r++, left_col);
-    host_print("+------------------------------------------------+");
+    print_box_line(r++, left_col, s_border_48);
+    print_box_line(r++, left_col,
+        "|          FAT Filesystem Plugin v0.1.0          |");
+    print_box_line(r++, left_col,
+        "|        Compatible with SE.COM >= v0.9.7        |");
+    print_box_line(r++, left_col, s_border_48);
+    print_box_line(r++, left_col,
+        "| Features:                                      |");
+    print_box_line(r++, left_col,
+        "|  - FAT12 / FAT16 / FAT32 Filesystem Support    |");
+    print_box_line(r++, left_col,
+        "|  - Direct SD Card & CF Access via RomWBW HBIOS |");
+    print_box_line(r++, left_col,
+        "|  - MBR Partition Auto-Detection                |");
+    print_box_line(r++, left_col,
+        "|  - Seamless Editor Text Import and Export      |");
+    print_box_line(r++, left_col, s_empty_48);
+    print_box_line(r++, left_col,
+        "| Engine: Elm-Chan FatFs R0.15 (1-Clause BSD)    |");
+    print_box_line(r++, left_col,
+        "| Driver: RomWBW HBIOS by Dean Jenkins           |");
+    print_box_line(r++, left_col, s_border_48);
+    print_box_line(r++, left_col,
+        "|           Press any key to continue            |");
+    print_box_line(r++, left_col, s_border_48);
 
     host_get_key();
     return PLUG_RET_CLEAN;
@@ -189,35 +182,30 @@ int fat_plugin_config(void) {
         int key;
         int r = top_row;
 
-        vt_cursor(r++, left_col);
-        host_print("+------------------------------------------------+");
-        vt_cursor(r++, left_col);
-        host_print("|           FAT Plugin Configuration             |");
-        vt_cursor(r++, left_col);
-        host_print("+------------------------------------------------+");
+        print_box_line(r++, left_col, s_border_48);
+        print_box_line(r++, left_col,
+            "|           FAT Plugin Configuration             |");
+        print_box_line(r++, left_col, s_border_48);
         vt_cursor(r++, left_col);
         host_print("| Current HBIOS Disk Unit: [ Unit ");
         host_print_num(cur_unit);
         host_print(" ]             |");
-        vt_cursor(r++, left_col);
-        host_print("|                                                |");
-        vt_cursor(r++, left_col);
-        host_print("|  [0] Unit 0 (Primary CF/IDE)  [1] Unit 1 (SD)  |");
-        vt_cursor(r++, left_col);
-        host_print("|  [2] Unit 2 (Secondary IDE)   [3] Unit 3 (Ext) |");
-        vt_cursor(r++, left_col);
-        host_print("|  [4] Unit 4 (RC2014 SD0)      [5..7] Extended  |");
-        vt_cursor(r++, left_col);
-        host_print("|                                                |");
-        vt_cursor(r++, left_col);
-        host_print("|     Select [0-7] to change    [ESC]=Cancel     |");
-        vt_cursor(r++, left_col);
-        host_print("+------------------------------------------------+");
+        print_box_line(r++, left_col, s_empty_48);
+        print_box_line(r++, left_col,
+            "|  [0] Unit 0 (Primary CF/IDE)  [1] Unit 1 (SD)  |");
+        print_box_line(r++, left_col,
+            "|  [2] Unit 2 (Secondary IDE)   [3] Unit 3 (Ext) |");
+        print_box_line(r++, left_col,
+            "|  [4] Unit 4 (RC2014 SD0)      [5..7] Extended  |");
+        print_box_line(r++, left_col, s_empty_48);
+        print_box_line(r++, left_col,
+            "|     Select [0-7] to change    [ESC]=Cancel     |");
+        print_box_line(r++, left_col, s_border_48);
 
         key = host_get_key();
         if (key >= '0' && key <= '7') {
             set_hbios_disk_unit((unsigned char)(key - '0'));
-        } else if (key == 0x1B || key == 'q' || key == 'Q' || key == 17) {
+        } else if (key == 0x1B) {
             break;
         }
     }
@@ -393,12 +381,10 @@ int fat_plugin_run(void) {
     fr = f_mount(&s_fs, "", 1);
     if (fr != FR_OK) {
         /* Mount failure dialog */
-        vt_cursor(7, 14);
-        host_print("+----------------------------------------------------+");
-        vt_cursor(8, 14);
-        host_print("|             FAT Filesystem Mount Error             |");
-        vt_cursor(9, 14);
-        host_print("+----------------------------------------------------+");
+        print_box_line(7, 14, s_border_52);
+        print_box_line(8, 14,
+            "|             FAT Filesystem Mount Error             |");
+        print_box_line(9, 14, s_border_52);
         vt_cursor(10, 14);
         host_print("| Could not mount FAT volume on RomWBW Unit ");
         host_print_num(get_hbios_disk_unit());
@@ -408,14 +394,13 @@ int fat_plugin_run(void) {
         host_print_num((unsigned int)fr);
         host_print_spaces(52 - 19 - ((fr >= 10) ? 2 : 1));
         host_print("|");
-        vt_cursor(12, 14);
-        host_print("|                                                    |");
-        vt_cursor(13, 14);
-        host_print("|  [C] Configure HBIOS Disk Unit                     |");
-        vt_cursor(14, 14);
-        host_print("|  [Q] Exit to Editor                                |");
-        vt_cursor(15, 14);
-        host_print("+----------------------------------------------------+");
+        print_box_line(12, 14,
+            "|                                                    |");
+        print_box_line(13, 14,
+            "|  [C] Configure HBIOS Disk Unit                     |");
+        print_box_line(14, 14,
+            "|  [Q] Exit to Editor                                |");
+        print_box_line(15, 14, s_border_52);
 
         while (1) {
             int k = host_get_key();
@@ -436,11 +421,8 @@ int fat_plugin_run(void) {
         int r, key;
 
         /* Header Box */
-        vt_cursor(2, 12);
-        host_print(
-            "+--------------------------------------------------------+");
-        vt_cursor(3, 12);
-        host_print(
+        print_box_line(2, 12, s_border_56);
+        print_box_line(3, 12,
             "|             FAT Filesystem Manager v0.1.0              |");
         vt_cursor(4, 12);
         host_print("| Drive: RomWBW Unit ");
@@ -449,9 +431,7 @@ int fat_plugin_run(void) {
         host_print_num(s_entry_count);
         host_print_spaces(24 - num_digits(s_entry_count));
         host_print("|");
-        vt_cursor(5, 12);
-        host_print(
-            "+--------------------------------------------------------+");
+        print_box_line(5, 12, s_border_56);
 
         /* File List Rows */
         for (r = 0; r < VISIBLE_ROWS; r++) {
@@ -478,10 +458,10 @@ int fat_plugin_run(void) {
                 host_print_spaces(13 - name_len);
 
                 if (!s_entries[idx].is_dir) {
-                    unsigned long sz = s_entries[idx].size;
+                    unsigned int sz = (unsigned int)s_entries[idx].size;
                     int sz_len = num_digits(sz) + 2;
                     if (sz_len < 12) host_print_spaces(12 - sz_len);
-                    host_print_ulong(sz);
+                    host_print_num(sz);
                     host_print(" B");
                 } else {
                     host_print_spaces(12);
@@ -496,15 +476,10 @@ int fat_plugin_run(void) {
         }
 
         /* Controls Footer */
-        vt_cursor(16, 12);
-        host_print(
-            "+--------------------------------------------------------+");
-        vt_cursor(17, 12);
-        host_print(
+        print_box_line(16, 12, s_border_56);
+        print_box_line(17, 12,
             "| [ENTER/O] Open  [S] Save Buffer  [U] Unit  [Q/ESC] Quit |");
-        vt_cursor(18, 12);
-        host_print(
-            "+--------------------------------------------------------+");
+        print_box_line(18, 12, s_border_56);
 
         key = get_nav_key();
 
@@ -703,9 +678,18 @@ static int vfs_list_dir(FatVfsRequest *req) {
     return VFS_STAT_OK;
 }
 
+static int map_fresult(FRESULT fr) {
+    if (fr == FR_OK) return VFS_STAT_OK;
+    if (fr == FR_NO_FILE || fr == FR_NO_PATH) return VFS_STAT_NOT_FOUND;
+    if (fr == FR_WRITE_PROTECTED || fr == FR_DENIED || fr == FR_EXIST)
+        return VFS_STAT_READ_ONLY;
+    return VFS_STAT_DISK_ERR;
+}
+
 static int vfs_open_stream(FatVfsRequest *req) {
     FRESULT fr;
     BYTE mode = FA_READ;
+    int ret;
     if (s_vfs_stream_open) {
         f_close(&s_vfs_stream_fil);
         s_vfs_stream_open = 0;
@@ -714,11 +698,10 @@ static int vfs_open_stream(FatVfsRequest *req) {
         mode = FA_CREATE_ALWAYS | FA_WRITE;
     }
     fr = f_open(&s_vfs_stream_fil, req->path, mode);
-    if (fr != FR_OK) {
-        req->status = (fr == FR_WRITE_PROTECTED) ? VFS_STAT_READ_ONLY :
-                      (fr == FR_NO_FILE || fr == FR_NO_PATH) ?
-                      VFS_STAT_NOT_FOUND : VFS_STAT_DISK_ERR;
-        return (int)req->status;
+    ret = map_fresult(fr);
+    if (ret != VFS_STAT_OK) {
+        req->status = (unsigned char)ret;
+        return ret;
     }
     s_vfs_stream_open = 1;
     req->status = VFS_STAT_OK;
@@ -795,6 +778,7 @@ static int vfs_ensure_mounted(unsigned char unit) {
 
 int fat_vfs_dispatch(FatVfsRequest *req) {
     int ret;
+    FRESULT fr;
 
     if (!req) return VFS_STAT_UNSUPPORTED;
 
@@ -854,6 +838,33 @@ int fat_vfs_dispatch(FatVfsRequest *req) {
         }
         req->status = VFS_STAT_INV_UNIT;
         return VFS_STAT_INV_UNIT;
+
+    case VFS_CMD_DELETE_ENTRY:
+        if (!req->path || !req->path[0]) {
+            req->status = VFS_STAT_NOT_FOUND;
+            return VFS_STAT_NOT_FOUND;
+        }
+        ret = map_fresult(f_unlink(req->path));
+        req->status = (unsigned char)ret;
+        return ret;
+
+    case VFS_CMD_RENAME_ENTRY:
+        if (!req->path || !req->buffer) {
+            req->status = VFS_STAT_NOT_FOUND;
+            return VFS_STAT_NOT_FOUND;
+        }
+        ret = map_fresult(f_rename(req->path, (const char *)req->buffer));
+        req->status = (unsigned char)ret;
+        return ret;
+
+    case VFS_CMD_CREATE_DIR:
+        if (!req->path || !req->path[0]) {
+            req->status = VFS_STAT_NOT_FOUND;
+            return VFS_STAT_NOT_FOUND;
+        }
+        ret = map_fresult(f_mkdir(req->path));
+        req->status = (unsigned char)ret;
+        return ret;
 
     default:
         req->status = VFS_STAT_UNSUPPORTED;

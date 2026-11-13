@@ -2563,7 +2563,7 @@ static FRESULT dir_register (	/* FR_OK:succeeded, FR_DENIED:no free entry or too
 
 
 
-#if !FF_FS_READONLY && FF_FS_MINIMIZE == 0
+#if !FF_FS_READONLY && (FF_FS_MINIMIZE == 0 || defined(FF_ENABLE_DIR_OPS))
 /*-----------------------------------------------------------------------*/
 /* Remove an object from the directory                                   */
 /*-----------------------------------------------------------------------*/
@@ -4951,10 +4951,10 @@ FRESULT f_truncate (
 
 	LEAVE_FF(fs, res);
 }
+#endif /* !FF_FS_READONLY */
+#endif /* FF_FS_MINIMIZE == 0 */
 
-
-
-
+#if !FF_FS_READONLY && (FF_FS_MINIMIZE == 0 || defined(FF_ENABLE_DIR_OPS))
 /*-----------------------------------------------------------------------*/
 /* Delete a File/Directory                                               */
 /*-----------------------------------------------------------------------*/
@@ -5045,10 +5045,6 @@ FRESULT f_unlink (
 
 	LEAVE_FF(fs, res);
 }
-
-
-
-
 /*-----------------------------------------------------------------------*/
 /* Create a Directory                                                    */
 /*-----------------------------------------------------------------------*/
@@ -5129,10 +5125,6 @@ FRESULT f_mkdir (
 
 	LEAVE_FF(fs, res);
 }
-
-
-
-
 /*-----------------------------------------------------------------------*/
 /* Rename a File/Directory                                               */
 /*-----------------------------------------------------------------------*/
@@ -5235,8 +5227,7 @@ FRESULT f_rename (
 	LEAVE_FF(fs, res);
 }
 
-#endif /* !FF_FS_READONLY */
-#endif /* FF_FS_MINIMIZE == 0 */
+#endif /* !FF_FS_READONLY && (FF_FS_MINIMIZE == 0 || FF_ENABLE_DIR_OPS) */
 #endif /* FF_FS_MINIMIZE <= 1 */
 #endif /* FF_FS_MINIMIZE <= 2 */
 
