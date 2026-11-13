@@ -451,12 +451,12 @@
                           :builtin-exec #'run-rot13-line))
 
   (setf (aref *plugin-slots* 2)
-        (make-plugin-slot :active t
-                          :is-builtin t
-                          :name "BEAUTIFY"
-                          :description "Mutates Active Document"
-                          :capabilities +se-cap-doc-mutate+
-                          :builtin-exec #'run-beautify-buffer)))
+        (make-plugin-slot :active nil
+                          :is-builtin nil
+                          :name ""
+                          :description ""
+                          :capabilities 0
+                          :builtin-exec nil)))
 
 (defun plugin-load-so-into-slot (slot-idx so-path)
   (when (or (< slot-idx 0) (>= slot-idx +plugin-max-slots+)
@@ -564,6 +564,15 @@
                           (when (probe-file p)
                             (plugin-load-so-into-slot slot-idx p)
                             (return))))))))))))))
+  (let ((slot2 (aref *plugin-slots* 2)))
+    (unless (plugin-slot-active slot2)
+      (let ((probes (list "plugins/beautify.so"
+                          "./beautify.so"
+                          "beautify.so")))
+        (dolist (p probes)
+          (when (probe-file p)
+            (plugin-load-so-into-slot 2 p)
+            (return))))))
   (let ((slot3 (aref *plugin-slots* 3)))
     (unless (plugin-slot-active slot3)
       (let ((probes (list "plugins/markdown.so"

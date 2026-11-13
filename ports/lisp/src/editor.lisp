@@ -594,7 +594,6 @@
     ((= k +key-ctrl-n+)  (do-ctrl-n-next))
     ((= k +key-ctrl-r+)  (do-ctrl-r-replace))
     ((= k +key-ctrl-l+)  (modal-goto-line))
-    ((= k +key-ctrl-y+)  (beautify-assembly-buffer))
     ((= k +key-ctrl-p+)  (show-plugin-palette))
     ((= k +key-ctrl-w+)
      (when (/= (modal-confirm-save-changes) +modal-res-cancel+)
