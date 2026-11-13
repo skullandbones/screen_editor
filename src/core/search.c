@@ -19,6 +19,7 @@
 #include "../include/search.h"
 #include "../include/ui.h"
 #include "../include/ui_modal.h"
+#include "../include/ui_browser.h"
 #include "../include/hal.h"
 #ifndef __CPM__
 #include <unistd.h>
@@ -35,6 +36,11 @@ static uint16_t s_search_start_row = 0;
 static uint16_t s_search_start_col = 0;
 static uint8_t  s_search_ever_found = 0;
 static uint8_t  s_replace_active = 0;
+#ifdef __CPM__
+#define s_search_input g_browser_in_buf
+#else
+static char     s_search_input[SEARCH_BUF_MAX];
+#endif
 
 static void restore_editor_screen(void)
 {
@@ -397,7 +403,7 @@ static uint8_t check_start_from_block(char *input)
 static int prompt_search_box(void)
 {
 #define is_rep   s_psb_is_rep
-#define input    g_scratch_line_buf
+#define input    s_search_input
 #define cur_len  s_psb_cur_len
 #define top      g_modal_top
 #define left     g_modal_left
@@ -454,7 +460,6 @@ static int prompt_search_box(uint8_t is_rep, char *input, uint8_t cur_len)
             return -1;
         }
         if (k == KEY_ENTER) {
-            restore_editor_screen();
             return (int)cur_len;
         }
         if (k == KEY_TAB || k == KEY_CTRL_I) {
@@ -539,7 +544,7 @@ static int prompt_search_box(uint8_t is_rep, char *input, uint8_t cur_len)
 int do_ctrl_f_find(void)
 {
 #ifdef __CPM__
-#define input g_scratch_line_buf
+#define input s_search_input
 #define len   s_cff_len
     input[0] = '\0';
     s_psb_is_rep = 0;
@@ -560,6 +565,7 @@ int do_ctrl_f_find(void)
         g_search_len = (uint16_t)len;
         s_search_ever_found = 0;
     } else if (g_search_len == 0) {
+        restore_editor_screen();
         return -1;
     }
     return execute_find_forward();
@@ -640,9 +646,9 @@ int do_find_prev(void)
 int do_ctrl_r_replace(void)
 {
 #ifdef __CPM__
-#define input g_scratch_line_buf
+#define input s_search_input
 #else
-    char *input = g_scratch_line_buf;
+    char *input = s_search_input;
 #endif
     s_rep_count = 0;
     s_rep_all = 0;
@@ -758,12 +764,12 @@ int do_ctrl_r_replace(void)
 
 void show_popup_not_found(void)
 {
-    modal_alert("Pattern Not Found", "Pattern Not Found", NULL);
+    modal_alert("Pattern Not Found", "Pattern not found.", NULL);
 }
 
 void show_popup_search_completed(void)
 {
-    modal_alert("Search Completed", "Search Completed", NULL);
+    modal_alert("Search Completed", "Search completed.", NULL);
 }
 
 void show_popup_replace_done(uint16_t count)

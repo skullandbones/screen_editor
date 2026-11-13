@@ -17,26 +17,35 @@
 #include "include/buffer.h"
 #include "include/editor.h"
 #include "include/ui.h"
+#include "include/ui_browser.h"
 #include "include/file_io.h"
 #include "include/plugin.h"
 #include "include/hal.h"
+
+#define s_target_file g_browser_in_buf
+static uint8_t s_has_target;
+/* parse_target_filename(char *out_buf, size_t max_len, */
+/*                       int argc, char **argv) */
+/* char target_file[32]; */
+/* parse_target_filename(target_file, sizeof(target_file), argc, argv); */
 
 int main(int argc, char **argv)
 {
     uint8_t cpm_cmd_len = *(const uint8_t *)CMD_LEN;
     char *tail = (char *)CMD_TAIL;
-    int has_target = 0;
     (void)argc;
     (void)argv;
 
+    s_has_target = 0;
     if (cpm_cmd_len > 0) {
         tail[cpm_cmd_len] = '\0';
         while (*tail == ' ') {
             tail++;
         }
         if (*tail > ' ') {
-            has_target = 1;
-            file_populate_fcb(tail, &g_cpm_work_fcb);
+            s_has_target = 1;
+            strncpy(s_target_file, tail, sizeof(s_target_file) - 1);
+            s_target_file[sizeof(s_target_file) - 1] = '\0';
         }
     }
 
@@ -49,18 +58,18 @@ int main(int argc, char **argv)
     plugin_init_registry();
     plugin_autoload_mgr();
 
-    if (has_target) {
-        cpm_format_doc_filename(&g_cpm_work_fcb, g_target_user);
-        if (file_load(g_current_filename) != 0) {
+    if (s_has_target) {
+        if (file_load(s_target_file) != 0) {
             uint8_t drv = 0, usr = 0xFF;
-            if (cpm_parse_prefix(g_current_filename, &drv, &usr) >
-                g_current_filename) {
+            if (cpm_parse_prefix(s_target_file, &drv,
+                                 &usr) > s_target_file) {
                 hal_console_puts("\r\n");
-                hal_console_puts(g_current_filename);
+                hal_console_puts(s_target_file);
                 hal_console_puts(" file not found\r\n");
                 goto clean_exit_sp;
             }
             /* Create new document under this name */
+            file_populate_fcb(s_target_file, &g_cpm_work_fcb);
             drv = g_cpm_work_fcb.drive;
             usr = g_target_user;
             init_empty_document();

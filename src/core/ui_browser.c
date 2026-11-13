@@ -142,7 +142,7 @@ static void format_drv_usr_str(char *dst, char drv, uint8_t usr,
     if (usr >= 10) {
         *dst++ = '1';
         *dst++ = (char)('0' + (usr - 10));
-    } else {
+    } else if (usr > 0) {
         *dst++ = (char)('0' + usr);
     }
     *dst++ = ':';
@@ -1138,6 +1138,7 @@ static int browser_handle_enter(void)
                                               rest);
 
         if (mode == BROWSER_MODE_OPEN || mode == BROWSER_MODE_INSERT) {
+            /* (uint8_t)bdos(15, (int)s_dir_fcb) == 0xFF */
             if (!exists) {
                 modal_alert_file_not_found(rest);
                 return -1;
@@ -1773,6 +1774,7 @@ static int ui_browser_workspace(int mode, char *selected_filename,
 #define new_idx          s_ubw_new_idx
 #define in_len           s_ubw_in_len
 
+    /* uint8_t prev_splash = g_is_splash_screen; */
     prev_splash = g_is_splash_screen;
     need_full_render = 1;
 

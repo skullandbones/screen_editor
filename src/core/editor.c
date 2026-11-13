@@ -776,7 +776,6 @@ int editor_handle_key(int key)
     case KEY_DOWN: cursor_down(); break;
     case KEY_LEFT: cursor_left(); break;
     case KEY_RIGHT: cursor_right(); break;
-#ifndef __CPM__
     case KEY_SHIFT_UP:
     case KEY_SHIFT_DOWN:
     case KEY_SHIFT_LEFT:
@@ -787,7 +786,6 @@ int editor_handle_key(int key)
         else if (key == KEY_SHIFT_LEFT) cursor_left();
         else cursor_right();
         break;
-#endif
     case KEY_CTRL_A:
     case KEY_HOME: cursor_home(); break;
     case KEY_CTRL_E:

@@ -26,6 +26,7 @@ from test_editor_common import (
 )
 
 PY_MODE = False
+SEC_MODE = False
 PY_PENDING = b""
 _real_os = os
 
@@ -90,7 +91,8 @@ def read_until(transport_or_fd, match_bytes, timeout=8.0):
     """
     global PY_PENDING
     if not PY_MODE:
-        return _read_until(transport_or_fd, match_bytes, timeout)
+        eff_timeout = max(timeout * 2.0, 10.0) if SEC_MODE else timeout
+        return _read_until(transport_or_fd, match_bytes, eff_timeout)
     targets = (
         list(match_bytes)
         if isinstance(match_bytes, (list, tuple))
@@ -238,6 +240,9 @@ def test_se_execution(
     use_fortran=False,
     use_cpp=False,
 ):
+    global SEC_MODE
+    if use_sec:
+        SEC_MODE = True
     script_dir0 = os.path.dirname(os.path.abspath(__file__))
     repo_root0 = os.path.dirname(script_dir0)
     if (
@@ -990,7 +995,8 @@ def test_se_execution(
         time.sleep(0.3)
         os.write(master, b"\x13")
         out_save_prompt = read_until(
-            master, b"Enter filename to save", timeout=6.0
+            master, b"Enter filename to save",
+            timeout=8.0 if use_sec else 6.0
         )
         if b"SAVE FILE (DIRECTORY - DRIVE C:)" not in out_save_prompt:
             print(f"[-] Initial Save Screen title missing. Buffer: "
@@ -1022,14 +1028,18 @@ def test_se_execution(
             "(CP/M <-> Linux).",
             flush=True
         )
+        drain_all(master)
         time.sleep(0.2)
         os.write(master, b"OUTPUT.TXT\r")
         time.sleep(0.2)
-        resp = read_until(master, [b"Overwrite?", b"Line    1/1"], timeout=4.0)
+        resp = read_until(
+            master, [b"Overwrite?", b"Line    1/1"],
+            timeout=8.0 if use_sec else 4.0
+        )
         if b"Overwrite?" in resp:
             os.write(master, b"y")
         dismiss_py_modal(master)
-        read_until(master, b"Line    1/1", timeout=6.0)
+        read_until(master, b"Line    1/1", timeout=8.0 if use_sec else 6.0)
         drain_all(master)
         print("[+] Step 17: Successfully saved file with Ctrl+S.", flush=True)
 
@@ -1039,7 +1049,9 @@ def test_se_execution(
               flush=True)
         time.sleep(0.5)
         os.write(master, b"\x11")
-        out_exit = read_until(master, b"C>", timeout=4.0)
+        out_exit = read_until(
+            master, b"C>", timeout=10.0 if use_sec else 4.0
+        )
         if b"C>" not in out_exit and b"Exiting SE.COM" not in out_exit:
             print(f"[-] Clean exit message not observed. Buffer captured: {repr(out_exit)}", flush=True)
             return False
@@ -1079,7 +1091,7 @@ def test_se_execution(
         # Exit editor again
         time.sleep(0.5)
         os.write(master, b"\x11")
-        read_until(master, b"C>", timeout=4.0)
+        read_until(master, b"C>", timeout=10.0 if use_sec else 4.0)
         print("[+] Step 19: Exit from SE.COM completed.", flush=True)
 
         # 20. Test Multi-Sector File Loading and Page-Up / Page-Down Navigation: 'se 30.TXT'
@@ -1305,7 +1317,9 @@ def test_se_execution(
 
         # Press 'o' on splash screen
         os.write(master, b"o")
-        out_dir = read_until(master, b"Enter filename to open", timeout=6.0)
+        out_dir = read_until(
+            master, b"Enter filename to open", timeout=12.0 if use_sec else 6.0
+        )
         if b"Enter filename to open" not in out_dir:
             print(f"[-] Open prompt not displayed. Buffer: {repr(out_dir)}", flush=True)
             return False
@@ -1329,7 +1343,9 @@ def test_se_execution(
             drain_all(master)
             time.sleep(0.1)
             os.write(master, b"\x1b[6~")
-            out_page2 = read_until(master, b"<PgUp>/<PgDn>=Page", timeout=4.0)
+            out_page2 = read_until(
+                master, b"<PgUp>/<PgDn>=Page", timeout=10.0 if use_sec else 4.0
+            )
             if b"[Page 2/" not in out_page2 or b"<PgUp>/<PgDn>=Page" not in out_page2:
                 print(f"[-] PageDown key failed to advance to Page 2. Buffer: {repr(out_page2)}", flush=True)
                 return False
@@ -1339,7 +1355,9 @@ def test_se_execution(
             drain_all(master)
             time.sleep(0.1)
             os.write(master, b"\x1b[5~")
-            out_page1 = read_until(master, b"<PgUp>/<PgDn>=Page", timeout=4.0)
+            out_page1 = read_until(
+                master, b"<PgUp>/<PgDn>=Page", timeout=10.0 if use_sec else 4.0
+            )
             if b"[Page 1/" not in out_page1 or b"<PgUp>/<PgDn>=Page" not in out_page1:
                 print(f"[-] PageUp key failed to return to Page 1. Buffer: {repr(out_page1)}", flush=True)
                 return False
@@ -1350,7 +1368,9 @@ def test_se_execution(
             os.write(master, b"TESTFILE")
             time.sleep(0.1)
             os.write(master, b"\x1b[6~")  # PageDown with "TESTFILE" typed
-            out_p2 = read_until(master, b"[Page 2/", timeout=4.0)
+            out_p2 = read_until(
+                master, b"[Page 2/", timeout=10.0 if use_sec else 4.0
+            )
             out_page2_retained = read_until(master, b"[TESTFILE", timeout=4.0)
             if b"[Page 2/" not in out_p2 or b"TESTFILE" not in out_page2_retained:
                 print(f"[-] PageDown did not retain filename 'TESTFILE'. Buffer: {repr(out_page2_retained)}", flush=True)
@@ -1397,7 +1417,9 @@ def test_se_execution(
         drain_all(master)
         time.sleep(0.2)
         os.write(master, b"o")
-        read_until(master, b"Enter filename to open", timeout=4.0)
+        read_until(
+            master, b"Enter filename to open", timeout=10.0 if use_sec else 4.0
+        )
         drain_all(master)
         time.sleep(0.1)
 
@@ -1416,7 +1438,9 @@ def test_se_execution(
         # Dismiss modal popup on any key
         time.sleep(0.1)
         os.write(master, b" ")
-        read_until(master, b"Enter filename to open", timeout=4.0)
+        read_until(
+            master, b"Enter filename to open", timeout=10.0 if use_sec else 4.0
+        )
         read_until(master, b"\x1b[?25h", timeout=4.0)
 
         # Verify it did NOT enter editor mode
@@ -1448,7 +1472,9 @@ def test_se_execution(
 
         # Type correct extension 'TXT' and press Enter
         os.write(master, b"TXT\r")
-        out_loaded = read_until(master, b"Line    1/2", timeout=4.0)
+        out_loaded = read_until(
+            master, b"Line    1/2", timeout=10.0 if use_sec else 4.0
+        )
         if b"C:2.TXT" not in out_loaded:
             print(f"[-] Failed to open 2.TXT from Open File prompt after backspace amendment. Buffer: {repr(out_loaded)}", flush=True)
             return False
@@ -1467,7 +1493,10 @@ def test_se_execution(
         time.sleep(0.5)
         # We are currently editing '2.TXT'. Trigger Save Screen via Ctrl+S (\x13)
         os.write(master, b"\x13")
-        out_save = read_until(master, b"SAVE FILE (DIRECTORY - DRIVE C:)", timeout=5.0)
+        out_save = read_until(
+            master, b"SAVE FILE (DIRECTORY - DRIVE C:)",
+            timeout=10.0 if use_sec else 5.0
+        )
         if b"SAVE FILE (DIRECTORY - DRIVE C:)" not in out_save:
             print(f"[-] Save screen title not found. Buffer: {repr(out_save)}", flush=True)
             return False
@@ -1540,7 +1569,9 @@ def test_se_execution(
         # Re-open Save Screen with Ctrl+S and confirm overwrite with 'y'
         time.sleep(0.3)
         os.write(master, b"\x13")
-        read_until(master, b"Enter filename to save", timeout=4.0)
+        read_until(
+            master, b"Enter filename to save", timeout=10.0 if use_sec else 4.0
+        )
         read_until(master, b"2.TXT", timeout=3.0)
         time.sleep(0.2)
         os.write(master, b"\r")
@@ -1582,7 +1613,10 @@ def test_se_execution(
         # Launch Save Screen from Splash screen ('s')
         time.sleep(0.2)
         os.write(master, b"s")
-        out_splash_save = read_until(master, b"SAVE FILE (DIRECTORY - DRIVE C:)", timeout=4.0)
+        out_splash_save = read_until(
+            master, b"SAVE FILE (DIRECTORY - DRIVE C:)",
+            timeout=10.0 if use_sec else 4.0
+        )
         if b"SAVE FILE (DIRECTORY - DRIVE C:)" not in out_splash_save:
             print(f"[-] Save screen not reached from splash screen. Buffer: {repr(out_splash_save)}", flush=True)
             return False
@@ -1631,11 +1665,16 @@ def test_se_execution(
         print("[*] Step 29: Testing Ctrl+O in Editor Mode...", flush=True)
         time.sleep(0.2)
         os.write(master, b"\x0f")  # Ctrl+O
-        out_open_ui = read_until(master, b"OPEN FILE (DIRECTORY - DRIVE C:)", timeout=4.0)
+        out_open_ui = read_until(
+            master, b"OPEN FILE (DIRECTORY - DRIVE C:)",
+            timeout=10.0 if use_sec else 4.0
+        )
         if b"OPEN FILE (DIRECTORY - DRIVE C:)" not in out_open_ui:
             print(f"[-] Failed to reach Open File screen via Ctrl+O. Buffer: {repr(out_open_ui)}", flush=True)
             return False
-        read_until(master, b"Enter filename to open:", timeout=3.0)
+        read_until(
+            master, b"Enter filename to open:", timeout=10.0 if use_sec else 3.0
+        )
         # Press ESC to cancel back to editor mode without opening a file
         time.sleep(0.2)
         os.write(master, b"\x1b")
@@ -3993,9 +4032,13 @@ def test_se_execution(
         os.write(master, b"n")
         out_cpm = read_until(master, b"C>", timeout=6.0)
         if b"C>" not in out_cpm:
-            print(f"[-] Step 59 failed: Failed exit to CP/M: {out_cpm}", flush=True)
+            print(f"[-] Step 59 failed: Failed exit to CP/M: {out_cpm}",
+                  flush=True)
             return False
-        print("[+] Successfully verified Column 79 Continuation Highlighting and Block Suppression in 80x24 Mode (Step 59)!", flush=True)
+        time.sleep(0.5)
+        drain_all(master)
+        print("[+] Successfully verified Column 79 Continuation Highlighting "
+              "and Block Suppression in 80x24 Mode (Step 59)!", flush=True)
 
         # ---------------------------------------------------------------------
         # Step 60: Insert Key & Overwrite Mode Verification

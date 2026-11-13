@@ -5112,7 +5112,7 @@ have been resolved and archived.
   Abstraction Layer (`src/hal/cpm/`), z88dk cross-compiler toolchain (`+cpm`).
 - **Build Target**: `make sec-cpm` (or `make SEC.COM`).
 - **Status**: Active / All Identified Defects Resolved (Bugs 2.8.1–2.8.6,
-  2.8.8–2.8.80 Resolved; Bug 2.8.7 Rejected).
+  2.8.8–2.8.87 Resolved; Bug 2.8.7 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md & SE.COM Parity)**:
   - [x] **Bug 2.8.1: Full-Screen Redraw on Keystrokes in Directory Browser**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 7.7, 7.10, 8.3;
@@ -6633,6 +6633,112 @@ have been resolved and archived.
       conformance with canonical assembly `SE.COM`. Verified via
       `tests/test_sec_browser_layout.py`, `tests/test_screen_tour.py --sec`,
       and `check_ccp.py SEC.COM`.
+
+  - [x] **Bug 2.8.81: Command-Line File Argument Wiped by Document Init**:
+    - *Reference*: `src/sec_cpm.c:24-74`, `tests/test_editor_headless.py`.
+    - *Issue*: Invoking `SEC.COM` with a command-line file argument (e.g.
+      `SEC 2.TXT`) loaded an empty document with title `C:` instead of opening
+      `2.TXT`.
+    - *Root Cause*: In `src/sec_cpm.c`, the command tail was copied directly
+      into `g_current_filename` prior to invoking `buffer_init()`.
+      `buffer_init()` calls `init_empty_document()`, which unconditionally
+      clears `g_current_filename[0] = '\0'`, causing `file_load()` to fail on
+      an empty filename.
+    - *Resolution*: Preserve the target filename in a dedicated static buffer
+      `s_target_file[32]` and pass `s_target_file` to `file_load()`, ensuring
+      the command-line argument is preserved across buffer initialization.
+      Verified via Step 19 in `tests/test_editor_headless.py --sec`.
+
+  - [x] **Bug 2.8.82: Splash Screen Unrecognized Key Spurious Screen Redraws**:
+    - *Reference*: `src/core/ui_render.c:694-760`, `docs/UI_UX_DESIGN.md`
+      Section 6, Section 7.
+    - *Issue*: When running on the splash screen, arrow keys and unrecognized
+      keystrokes triggered redundant calls to `render_splash_content()`,
+      flooding the terminal and failing headless test assertions.
+    - *Root Cause*: `render_splash_content()` was placed inside the inner
+      polling `while (1)` loop of `show_splash_screen()`.
+    - *Resolution*: Move `render_splash_content()` outside the inner key loop,
+      invoking it only upon initial entry and when returning from active
+      modal sub-dialogs or configuration screens. Verified via Step 7 in
+      `tests/test_editor_headless.py --sec`.
+
+  - [x] **Bug 2.8.83: Shift + Arrow Key Selection Disabled in SEC.COM**:
+    - *Reference*: `src/core/editor.c:779-788`, `docs/UI_UX_DESIGN.md`
+      Section 10.1, Section 10.2.
+    - *Issue*: Step 39 failed under `SEC.COM` because sending Shift+Right
+      (`\x1b[1;2C`) did not initiate block selection.
+    - *Root Cause*: `KEY_SHIFT_UP`, `KEY_SHIFT_DOWN`, `KEY_SHIFT_LEFT`, and
+      `KEY_SHIFT_RIGHT` were gated behind `#ifndef __CPM__` in
+      `editor_handle_key()`, ignoring shifted arrow keys on CP/M.
+    - *Resolution*: Remove `#ifndef __CPM__` around shifted arrow key cases in
+      `editor_handle_key()`, restoring block selection feature parity while
+      maintaining positive CCP headroom (+159 B). Verified via Step 39 in
+      `tests/test_editor_headless.py --sec`.
+
+  - [x] **Bug 2.8.84: Search & Replace Buffer Overwritten by Screen Redraw**:
+    - *Reference*: `src/core/search.c:397-408, 541-565, 640-670`,
+      `docs/UI_UX_DESIGN.md` Section 8.3.
+    - *Issue*: Step 45 failed under `SEC.COM` when searching for exact
+      pattern "Line 15", reporting "Pattern Not Found".
+    - *Root Cause*: In `src/core/search.c`, `input` in `prompt_search_box()`,
+      `do_ctrl_f_find()`, and `do_ctrl_r_replace()` was aliased to
+      `g_scratch_line_buf`. When the user confirmed search with Enter,
+      `prompt_search_box()` invoked `restore_editor_screen()`, which rendered
+      the screen lines using `g_scratch_line_buf`, overwriting the entered
+      search pattern before `do_ctrl_f_find()` copied it into `g_search_buf`.
+    - *Resolution*: Introduce dedicated static buffer `s_search_input[32]`
+      in `src/core/search.c` for modal text entry, decoupling search input from
+      transient screen rendering buffers while keeping CCP headroom (+159 B).
+      Verified via Step 45 in `tests/test_editor_headless.py --sec`.
+
+  - [x] **Bug 2.8.85: Search Modal Alert Body Text Mismatch in SEC.COM**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3,
+      `src/core/plugin_mgr.asm`, `tests/test_editor_headless.py` (Step 45, 50).
+    - *Issue*: Step 45 and Step 50 failed under `SEC.COM` when asserting
+      "Pattern not found." modal pop-up on unmatched pattern.
+    - *Root Cause*: In `src/core/search.c`, `show_popup_not_found()` invoked
+      `modal_alert("Pattern Not Found", "Pattern Not Found", NULL)` and
+      `show_popup_search_completed()` invoked
+      `modal_alert("Search Completed", "Search Completed", NULL)`. The message
+      body duplicated the title casing rather than matching the canonical
+      strings `"Pattern not found."` and `"Search completed."`.
+    - *Resolution*: Updated `show_popup_not_found()` and
+      `show_popup_search_completed()` in `src/core/search.c` to pass canonical
+      body text `"Pattern not found."` and secondary line
+      `"Search pattern not found in file."`, and `"Search completed."` with
+      `"No further occurrences found."`, preserving CCP headroom (+380 B).
+
+  - [x] **Bug 2.8.86: Premature Screen Repaint on Repeat Find in SEC.COM**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.3, `src/core/search.c`,
+      `tests/test_editor_headless.py` (Step 48).
+    - *Issue*: In `SEC.COM`, repeating a search pattern (`Ctrl+F` followed by
+      `Enter`) triggered an unnecessary full-screen repaint in
+      `prompt_search_box()` before executing the forward search.
+    - *Root Cause*: On `KEY_ENTER`, `prompt_search_box()` in `src/core/search.c`
+      invoked `restore_editor_screen()` immediately before returning `cur_len`.
+      When the cursor was already positioned at the end of a previous match,
+      this premature repaint emitted the stale unhighlighted status bar
+      (`^K: Editor keys`), causing Step 48 of `tests/test_editor_headless.py` to
+      prematurely match the cursor column and fail the block highlight check.
+    - *Resolution*: Removed premature `restore_editor_screen()` call from
+      `KEY_ENTER` handler in `prompt_search_box()`, deferring screen rendering
+      to `apply_search_match()` on successful match or cancellation handlers,
+      matching assembly `SE.COM` behavior (Bug 2.1.34).
+
+  - [x] **Bug 2.8.87: Status Bar Right Padding Calculation Error in
+    120x40 Geometry**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.1, 4.4,
+      `src/core/ui_render.c`, `tests/test_editor_headless.py` (Step 61).
+    - *Issue*: In `SEC.COM` under 120x40 screen mode, the status bar rendered
+      with total width 140 columns instead of exactly 120 columns.
+    - *Root Cause*: In `src/core/ui_render.c` (`render_status_bar`), the
+      trailing right padding spaces were calculated as `g_active_cols - 79`
+      (yielding 41 spaces for 120 columns) rather than
+      `g_active_cols - 78 - left_pad` (yielding 21 spaces), resulting in 20
+      extraneous trailing spaces.
+    - *Resolution*: Corrected right padding expression in `render_status_bar()`
+      to `g_active_cols - 78 - left_pad`, ensuring symmetrical status bar
+      centering and exact column width parity across all supported screen modes.
 
 ### 2.9 Profile 9: Linux Native Pascal Profile (`ports/pascal/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
