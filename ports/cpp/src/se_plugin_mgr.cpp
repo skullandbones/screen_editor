@@ -400,12 +400,6 @@ void plugin_init_registry() {
     s_slots[1].desc = &s_desc_rot13;
     s_slots[1].name = s_desc_rot13.name;
     s_slots[1].capabilities = s_desc_rot13.capabilities;
-
-    s_slots[2].active = true;
-    s_slots[2].is_builtin = true;
-    s_slots[2].desc = &s_desc_beautify;
-    s_slots[2].name = s_desc_beautify.name;
-    s_slots[2].capabilities = s_desc_beautify.capabilities;
 }
 
 int plugin_load_so_into_slot(int slot, const char* so_path) {
@@ -587,6 +581,14 @@ void plugin_autoload_mgr() {
             }
         }
         std::fclose(fp);
+    }
+
+    if (!s_slots[2].active) {
+        if (access("plugins/beautify.so", R_OK) == 0) {
+            plugin_load_so_into_slot(2, "plugins/beautify.so");
+        } else if (access("./beautify.so", R_OK) == 0) {
+            plugin_load_so_into_slot(2, "./beautify.so");
+        }
     }
 
     if (!s_slots[3].active) {
