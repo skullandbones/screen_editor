@@ -729,10 +729,6 @@ void editor_handle_key(int k) {
             }
             break;
 
-        case KEY_CTRL_Z:
-            plugin_manager_ui();
-            break;
-
         case KEY_CTRL_L:
             modal_goto_line();
             break;

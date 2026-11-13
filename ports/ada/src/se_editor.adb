@@ -758,11 +758,6 @@ package body Se_Editor is
          when Se_Config.KEY_CTRL_Y =>
             Se_Beautify.Beautify_Buffer;
 
-         when Se_Config.KEY_CTRL_Z =>
-            Se_Plugin_Mgr.Plugin_Manager_Ui;
-            Se_Hal.Hal_Console_Set_Cursor_Vis (1);
-            Se_Ui_Render.Render_All_Lines;
-
          when Se_Config.KEY_CTRL_F =>
             Se_Search.Do_Ctrl_F_Find;
 

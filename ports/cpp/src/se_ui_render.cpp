@@ -433,8 +433,7 @@ static const std::vector<std::string> HELP_LINES = {
     "Ctrl+Q          Quit to OS",
     "    Ctrl+K           Help / Solidify block   "
     "Ctrl+P          Plugins pop-up",
-    "    Ctrl+Z           Plugin Manager          "
-    "Ctrl+Y          Beautify text",
+    "    Ctrl+Y           Beautify text",
     "  NAVIGATION & SEARCH:",
     "    Arrow Keys       Move Up/Down/Left/Right "
     "Ctrl+A / Home   Start of line",
@@ -728,7 +727,7 @@ void show_splash_screen() {
             g_is_splash_screen = 1;
             hal_console_set_cursor_vis(false);
             need_render = true;
-        } else if (k == 'p' || k == 'P' || k == KEY_CTRL_Z) {
+        } else if (k == 'p' || k == 'P') {
             plugin_manager_ui();
             g_is_splash_screen = 1;
             hal_console_set_cursor_vis(false);

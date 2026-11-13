@@ -385,8 +385,7 @@ public final class UIRender {
             "Ctrl+Q          Quit to OS",
             "    Ctrl+K           Help / Solidify block   " +
             "Ctrl+P          Plugins pop-up",
-            "    Ctrl+Z           Plugin Manager          " +
-            "Ctrl+Y          Beautify text",
+            "    Ctrl+Y           Beautify text",
             "  NAVIGATION & SEARCH:",
             "    Arrow Keys       Move Up/Down/Left/Right " +
             "Ctrl+A / Home   Start of line",

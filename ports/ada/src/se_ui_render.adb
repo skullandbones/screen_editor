@@ -749,8 +749,7 @@ package body Se_Ui_Render is
             return "    Ctrl+K           Help / Solidify block   "
               & "Ctrl+P          Plugins pop-up";
          when 8 =>
-            return "    Ctrl+Z           Plugin Manager          "
-              & "Ctrl+Y          Beautify text";
+            return "    Ctrl+Y           Beautify text";
          when 9 =>
             return "  NAVIGATION & SEARCH:                                  "
               & "        ";

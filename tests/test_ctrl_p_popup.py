@@ -15,7 +15,7 @@ Tests Ctrl+P on every screen in SE.COM:
      executes Action 0 (WORDCNT modal dialog), returns and restores editor text cleanly.
   6. Help Screen (Ctrl+K): Displays updated 'Ctrl+P Plugins pop-up' in help body,
      Ctrl+P opens documentation pop-up, dismisses with ESC, returns to Help screen.
-  7. Plugin Manager (Ctrl+Z): Lists all plugins, dismisses with ESC, returns cleanly.
+  7. Plugin Manager (from Splash 'P'): Lists plugins, dismisses with ESC.
 """
 
 import os
@@ -461,15 +461,22 @@ def main(use_sec=False):
         print("[+] Test 5 PASSED: Editor and Help screen pop-ups verified.")
 
         # -----------------------------------------------------------------
-        # TEST 6: Plugin Manager (Ctrl+Z) Ctrl+P
+        # TEST 6: Plugin Manager Context Pop-up (via Splash Screen)
         # -----------------------------------------------------------------
         print("[*] TEST 6: Context Pop-up in Plugin Manager Screen...")
         time.sleep(0.3)
         drain_all(master)
-        os.write(master, b"\x1a")  # Ctrl+Z
+        # Return to Splash screen via Ctrl+W
+        os.write(master, b"\x17")
+        time.sleep(0.2)
+        # Discard unsaved changes if prompted
+        os.write(master, b"n")
+        time.sleep(0.3)
+        # Open Plugin Manager from Splash screen via 'P'
+        os.write(master, b"P")
         out = read_until(master, b"[Enter]=Unload", timeout=6.0)
         if b"Plugin Manager" not in out:
-            print(f"[-] Failed to open Plugin Manager via Ctrl+Z.")
+            print(f"[-] Failed to open Plugin Manager via Splash Screen.")
             return 1
 
         time.sleep(0.2)
@@ -489,12 +496,12 @@ def main(use_sec=False):
             print(f"[-] Test 6 failed: Return to Plugin Manager failed.")
             return 1
 
-        # Exit Plugin Manager back to Editor
+        # Exit Plugin Manager back to Splash Screen
         time.sleep(0.2)
         os.write(master, b"q")
-        out = read_until(master, b"Sample Document Text", timeout=4.0)
-        if b"Sample Document Text" not in out:
-            print(f"[-] Test 6 failed: Return to Editor from Plugin Manager failed.")
+        out = read_until(master, b"for about", timeout=4.0)
+        if b"for about" not in out:
+            print(f"[-] Test 6 failed: Return to Splash Screen failed.")
             return 1
         print("[+] Test 6 PASSED: Plugin Manager pop-up verified.")
 
@@ -503,10 +510,7 @@ def main(use_sec=False):
         # -----------------------------------------------------------------
         print("[*] Exiting SE.COM back to CP/M prompt...")
         time.sleep(0.2)
-        os.write(master, b"\x11")  # Ctrl+Q
-        # Unsaved changes confirmation: 'n' (discard changes)
-        time.sleep(0.2)
-        os.write(master, b"n")
+        os.write(master, b"q")
         out = read_until(master, b"C>", timeout=4.0)
         if b"C>" not in out:
             print(f"[-] Exit to CP/M prompt failed. Buffer: {repr(out)}")

@@ -482,9 +482,7 @@
              (concatenate 'string
                           "    Ctrl+K           Help / Solidify block   "
                           "Ctrl+P          Plugins pop-up")
-             (concatenate 'string
-                          "    Ctrl+Z           Plugin Manager          "
-                          "Ctrl+Y          Beautify text")
+             "    Ctrl+Y           Beautify text"
              "  NAVIGATION & SEARCH:"
              (concatenate 'string
                           "    Arrow Keys       Move Up/Down/Left/Right "

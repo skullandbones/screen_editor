@@ -810,7 +810,7 @@ static const char *s_help_lines[22] = {
   "    Ctrl+O: Open File Ctrl+S: Save",
   "    Ctrl+W: Close  Ctrl+Q: Quit",
   "    Ctrl+K: Help   Ctrl+P: Plugins",
-  "    Ctrl+Z Plugin Manager Ctrl+Y Beautify text",
+  "    Ctrl+Y Beautify text",
   " NAV & SEARCH:",
   "    Arrows Ctrl+A / Home: Start",
   "    Ctrl+U / PgUp Ctrl+E / End",
@@ -837,8 +837,7 @@ static const char *s_help_lines[22] = {
     "    Ctrl+W           Close file to splash    Ctrl+Q          Quit to OS",
     "    Ctrl+K           Help / Solidify block   Ctrl+P          "
     "Plugins pop-up",
-    "    Ctrl+Z           Plugin Manager          Ctrl+Y          "
-    "Beautify text",
+    "    Ctrl+Y           Beautify text",
     "  NAVIGATION & SEARCH:",
     "    Arrow Keys       Move Up/Down/Left/Right Ctrl+A / Home   "
     "Start of line",

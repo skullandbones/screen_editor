@@ -884,7 +884,6 @@ int editor_handle_key(int key)
         }
         break;
     case KEY_CTRL_Y: do_ctrl_y_beautify(); break;
-    case KEY_CTRL_Z: plugin_manager_ui(); break;
     case KEY_CTRL_K:
         if (g_block_mode != BLOCK_MODE_OFF) {
             do_block_menu_popup();

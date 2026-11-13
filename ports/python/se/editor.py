@@ -49,7 +49,6 @@ from se.terminal import (
     KEY_CTRL_W,
     KEY_CTRL_X,
     KEY_CTRL_Y,
-    KEY_CTRL_Z,
 )
 from se.ui import UIRenderer
 
@@ -263,8 +262,6 @@ class Editor:
             self.action_close_file(to_splash=True)
         elif key == KEY_CTRL_P:
             self.action_plugin_palette()
-        elif key == KEY_CTRL_Z:
-            self.action_plugin_manager()
         elif key == KEY_CTRL_Y:
             self.action_beautify()
         elif key == KEY_CTRL_Q:
@@ -781,8 +778,7 @@ class Editor:
             "Ctrl+Q          Quit to OS",
             "    Ctrl+K           Help / Solidify block   "
             "Ctrl+P          Plugins pop-up",
-            "    Ctrl+Z           Plugin Manager          "
-            "Ctrl+Y          Beautify text",
+            "    Ctrl+Y           Beautify text",
             "  NAVIGATION & SEARCH:",
             "    Arrow Keys       Move Up/Down/Left/Right "
             "Ctrl+A / Home   Start of line",
@@ -1649,11 +1645,11 @@ class Editor:
             elif ch == "m":
                 self.action_mem_info()
                 need_render = True
-            elif ch == "p" or k == KEY_CTRL_P:
-                self.action_plugin_palette()
-                need_render = True
-            elif k == KEY_CTRL_Z:
+            elif ch == "p":
                 self.action_plugin_manager()
+                need_render = True
+            elif k == KEY_CTRL_P:
+                self.action_plugin_palette()
                 need_render = True
             elif ch == "c":
                 self.action_config_screen()
@@ -1696,7 +1692,7 @@ class Editor:
         self.plugin_mgr.show_palette()
 
     def action_plugin_manager(self):
-        """Display interactive Plugin Manager UI (Ctrl+Z)."""
+        """Display interactive Plugin Manager UI."""
         self.plugin_mgr.show_manager_ui()
 
     def action_beautify(self):

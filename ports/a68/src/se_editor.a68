@@ -723,8 +723,6 @@ PROC editor handle key = (INT k) VOID: (
     FI
   ELIF k = key ctrl p THEN
     show plugin palette
-  ELIF k = key ctrl z THEN
-    plugin manager ui
   ELIF k = key ctrl q THEN
     IF modal confirm save changes /= modal res cancel THEN
       g exit flag := 1

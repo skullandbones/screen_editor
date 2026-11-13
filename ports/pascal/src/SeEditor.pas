@@ -831,12 +831,6 @@ begin
     KEY_CTRL_C: DoCopyBlock;
     KEY_CTRL_X: DoMoveBlock;
     KEY_CTRL_Y: BeautifyBuffer;
-    KEY_CTRL_Z:
-      begin
-        PluginManagerUi;
-        HalConsoleSetCursorVis(1);
-        RenderAllLines;
-      end;
     KEY_CTRL_F: DoCtrlFFind;
     KEY_CTRL_N: DoCtrlNNext;
     KEY_CTRL_R: DoCtrlRReplace;

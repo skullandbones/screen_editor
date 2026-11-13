@@ -794,9 +794,6 @@ sub run_editor_loop {
             } elsif ($k == SE::HAL::KEY_CTRL_Y) {
                 SE::Plugin::run_beautify();
                 SE::Render::render_all_lines();
-            } elsif ($k == SE::HAL::KEY_CTRL_Z) {
-                SE::Plugin::manager_ui();
-                SE::Render::render_all_lines();
             } elsif ($k == SE::HAL::KEY_ESC) {
                 if ($SE::Block::block_mode != SE::Block::BLOCK_MODE_OFF) {
                     SE::Block::cancel_block();

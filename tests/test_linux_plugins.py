@@ -7,7 +7,7 @@ Validates:
   3. Dynamic Context Plugin Palette (Ctrl+P) enumeration and selection.
   4. Execution of MARKDOWN viewer plugin in read-only mode with status bar.
   5. Navigation keys (arrows, PgUp/PgDn, Home/End) and Help/About modals.
-  6. Interactive Plugin Manager UI (Ctrl+Z) slot inspection and unload.
+  6. Interactive Plugin Manager UI (via Splash 'P') slot inspection/unload.
   7. Terminal cleanup and memory hygiene on exit.
 
 Supported Linux SE profile flags:
@@ -428,8 +428,8 @@ def test_markdown_viewer_interaction():
 
 
 def test_plugin_manager_interactive():
-    """Verify Plugin Manager UI (Ctrl+Z) slot inspection and unload."""
-    print("[*] Testing interactive Plugin Manager UI (Ctrl+Z)...",
+    """Verify Plugin Manager UI slot inspection and unload via Splash 'P'."""
+    print("[*] Testing interactive Plugin Manager UI (via Splash 'P')...",
           flush=True)
     temp_dir = tempfile.mkdtemp(prefix="se_pm_test_")
     test_file = os.path.join(temp_dir, "test.txt")
@@ -439,8 +439,13 @@ def test_plugin_manager_interactive():
     try:
         master, pid = spawn_se(test_file)
         try:
-            # Open Plugin Manager via Ctrl+Z (0x1A)
-            os.write(master, b"\x1a")
+            # Return to Splash Screen via Ctrl+W (0x17)
+            os.write(master, b"\x17")
+            time.sleep(0.2)
+            read_all_available(master, 0.2)
+
+            # Open Plugin Manager from Splash screen via 'P'
+            os.write(master, b"P")
             time.sleep(0.2)
             pm_out = read_all_available(master, 0.3).decode(
                 "utf-8", errors="replace"
@@ -467,15 +472,14 @@ def test_plugin_manager_interactive():
                 f"Slot 3 was not unloaded:\n{unload_out}"
             )
 
-            # Exit Plugin Manager ('q')
+            # Exit Plugin Manager ('q') -> returns to Splash Screen
             os.write(master, b"q")
             time.sleep(0.2)
             read_all_available(master, 0.1)
 
-            # Exit editor (Ctrl+Q)
-            os.write(master, b"\x11")
-            time.sleep(0.1)
+            # Exit SE from Splash Screen ('q')
             os.write(master, b"q")
+            time.sleep(0.1)
             exit_code = wait_pid_with_timeout(pid, 2.0)
             assert exit_code == 0, f"Expected exit 0, got {exit_code}"
             print("    [+] Interactive Plugin Manager UI verified [PASS]",
@@ -505,8 +509,11 @@ def test_markdown_load_run_unload_lifecycle():
     try:
         master, pid = spawn_se(test_file)
         try:
-            # Step 1: Open Plugin Manager and ensure slot 3 is unloaded
-            os.write(master, b"\x1a")  # Ctrl+Z
+            # Step 1: Return to Splash via Ctrl+W, open Plugin Manager, unload
+            os.write(master, b"\x17")  # Ctrl+W
+            time.sleep(0.2)
+            read_all_available(master, 0.2)
+            os.write(master, b"P")     # 'P' to open Plugin Manager
             time.sleep(0.2)
             read_all_available(master, 0.2)
             os.write(master, b"3")     # Select slot 3
@@ -536,10 +543,16 @@ def test_markdown_load_run_unload_lifecycle():
                 f"Expected Shared Lib status:\n{loaded_out}"
             )
 
-            # Return to editor ('q')
+            # Return to Splash Screen ('q') and enter Editor ('e')
             os.write(master, b"q")
             time.sleep(0.2)
             read_all_available(master, 0.1)
+            os.write(master, b"e")
+            time.sleep(0.2)
+            read_all_available(master, 0.1)
+            # Inject markdown content into editor buffer
+            os.write(master, b"# Lifecycle Document\r")
+            time.sleep(0.2)
 
             # Step 3: Run Markdown tests via Ctrl+P
             os.write(master, b"\x10")  # Ctrl+P
@@ -567,8 +580,13 @@ def test_markdown_load_run_unload_lifecycle():
             time.sleep(0.2)
             read_all_available(master, 0.1)
 
-            # Step 4: Unload MARKDOWN from slot 3 via Ctrl+Z
-            os.write(master, b"\x1a")  # Ctrl+Z
+            # Step 4: Return to Splash Screen via Ctrl+W and unload MARKDOWN
+            os.write(master, b"\x17")  # Ctrl+W
+            time.sleep(0.2)
+            os.write(master, b"n")     # Discard unsaved changes prompt
+            time.sleep(0.2)
+            read_all_available(master, 0.2)
+            os.write(master, b"P")     # Open Plugin Manager
             time.sleep(0.2)
             read_all_available(master, 0.2)
             os.write(master, b"3")     # Select slot 3
@@ -582,13 +600,13 @@ def test_markdown_load_run_unload_lifecycle():
                 f"Slot 3 not emptied after unload:\n{after_unload}"
             )
 
-            # Return to editor ('q')
+            # Return to Splash Screen ('q')
             os.write(master, b"q")
             time.sleep(0.2)
             read_all_available(master, 0.1)
 
             # Step 5: Verify MARKDOWN is no longer in Ctrl+P palette
-            os.write(master, b"\x10")  # Ctrl+P
+            os.write(master, b"\x10")  # Ctrl+P on Splash Screen
             time.sleep(0.2)
             pal_after = read_all_available(master, 0.3).decode(
                 "utf-8", errors="replace"
@@ -597,11 +615,8 @@ def test_markdown_load_run_unload_lifecycle():
                 f"MARKDOWN should not be in palette after unload:\n{pal_after}"
             )
 
-            # Dismiss palette (ESC) and exit editor (Ctrl+Q)
+            # Dismiss palette (ESC) and exit editor ('q')
             os.write(master, b"\x1b")
-            time.sleep(0.2)
-            read_all_available(master, 0.2)
-            os.write(master, b"\x11")
             time.sleep(0.2)
             read_all_available(master, 0.2)
             os.write(master, b"q")

@@ -821,10 +821,6 @@ public final class Editor {
                 }
                 break;
 
-            case Constants.KEY_CTRL_Z:
-                PluginManager.pluginManagerUI();
-                break;
-
             case Constants.KEY_CTRL_L:
                 int target = UIModal.promptGotoLine();
                 if (target > 0) {

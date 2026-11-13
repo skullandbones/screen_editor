@@ -728,10 +728,6 @@ pub fn editor_handle_key(k: u8) {
         KEY_CTRL_N => do_ctrl_n_next(),
         KEY_CTRL_R => do_ctrl_r_replace(),
         KEY_CTRL_P => show_plugin_palette(),
-        KEY_CTRL_Z => {
-            plugin_manager_ui();
-            render_all_lines();
-        }
         KEY_CTRL_L => {
             let _ = modal_goto_line();
         }
