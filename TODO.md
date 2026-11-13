@@ -9454,19 +9454,19 @@ assembly modifications.
     `src/core/ui_render.c`.
   - Verify `Ctrl-Y` is ignored in editor mode.
 
-- [ ] **Profile 6: Linux Native Rust Profile (`se-rs` / `ports/rust/`)**
+- [x] **Profile 6: Linux Native Rust Profile (`se-rs` / `ports/rust/`)**
   - Assigned files: `ports/rust/src/editor.rs`, `ports/rust/src/ui_render.rs`.
   - Remove `KEY_CTRL_Y` match arm in `editor.rs`.
   - Remove `Ctrl+Y           Beautify text` from Help screen in `ui_render.rs`.
   - Verify `Ctrl-Y` is ignored in editor mode.
 
-- [ ] **Profile 7: Linux Native Python Profile (`se-py` / `ports/python/`)**
+- [x] **Profile 7: Linux Native Python Profile (`se-py` / `ports/python/`)**
   - Assigned files: `ports/python/se/editor.py`.
   - Remove `elif key == KEY_CTRL_Y:` branch in `editor.py`.
   - Remove `Ctrl+Y           Beautify text` from Help screen in `editor.py`.
   - Verify `Ctrl-Y` is ignored in editor mode.
 
-- [ ] **Profile 9: Linux Native Pascal Profile (`se-pas` / `ports/pascal/`)**
+- [x] **Profile 9: Linux Native Pascal Profile (`se-pas` / `ports/pascal/`)**
   - Assigned files: `ports/pascal/src/SeEditor.pas`,
     `ports/pascal/src/SeUiRender.pas`.
   - Remove `KEY_CTRL_Y:` case arm in `SeEditor.pas`.
@@ -9474,7 +9474,7 @@ assembly modifications.
     `SeUiRender.pas`.
   - Verify `Ctrl-Y` is ignored in editor mode.
 
-- [ ] **Profile 10: Linux Native Ada Profile (`se-ada` / `ports/ada/`)**
+- [x] **Profile 10: Linux Native Ada Profile (`se-ada` / `ports/ada/`)**
   - Assigned files: `ports/ada/src/se_editor.adb`,
     `ports/ada/src/se_ui_render.adb`.
   - Remove `when Se_Config.KEY_CTRL_Y =>` arm in `se_editor.adb`.
@@ -9482,7 +9482,7 @@ assembly modifications.
     `se_ui_render.adb`.
   - Verify `Ctrl-Y` is ignored in editor mode.
 
-- [ ] **Profile 11: Linux Native Algol 68 Profile (`se-a68` / `ports/a68/`)**
+- [x] **Profile 11: Linux Native Algol 68 Profile (`se-a68` / `ports/a68/`)**
   - Assigned files: `ports/a68/src/se_editor.a68`,
     `ports/a68/src/se_ui_render.a68`.
   - Remove `KEY_CTRL_Y` handling in `se_editor.a68`.
@@ -9490,14 +9490,14 @@ assembly modifications.
     `se_ui_render.a68`.
   - Verify `Ctrl-Y` is ignored in editor mode.
 
-- [ ] **Profile 12: Linux Native Go Profile (`se-go` / `ports/go/`)**
+- [x] **Profile 12: Linux Native Go Profile (`se-go` / `ports/go/`)**
   - Assigned files: `ports/go/cmd/se-go/editor.go`,
     `ports/go/cmd/se-go/render.go`.
   - Remove `KEY_CTRL_Y` case arm in `editor.go`.
   - Remove `Ctrl+Y           Beautify text` from Help screen in `render.go`.
   - Verify `Ctrl-Y` is ignored in editor mode.
 
-- [ ] **Profile 13: Linux Native Fortran Profile (`se-for` / `ports/fortran/`)**
+- [x] **Profile 13: Linux Native Fortran Profile (`se-for` / `ports/fortran/`)**
   - Assigned files: `ports/fortran/src/se_editor.f90`,
     `ports/fortran/src/se_ui_render.f90`.
   - Remove `KEY_CTRL_Y` case arm in `se_editor.f90`.
@@ -9505,21 +9505,21 @@ assembly modifications.
     `se_ui_render.f90`.
   - Verify `Ctrl-Y` is ignored in editor mode.
 
-- [ ] **Profile 14: Linux Native Perl Profile (`se-pl` / `ports/perl/`)**
+- [x] **Profile 14: Linux Native Perl Profile (`se-pl` / `ports/perl/`)**
   - Assigned files: `ports/perl/lib/SE/Editor.pm`,
     `ports/perl/lib/SE/Render.pm`.
   - Remove `KEY_CTRL_Y` branch in `Editor.pm`.
   - Remove `Ctrl+Y           Beautify text` from Help screen in `Render.pm`.
   - Verify `Ctrl-Y` is ignored in editor mode.
 
-- [ ] **Profile 15: Common Lisp Profile (`se-lisp` / `ports/lisp/`)**
+- [x] **Profile 15: Common Lisp Profile (`se-lisp` / `ports/lisp/`)**
   - Assigned files: `ports/lisp/src/editor.lisp`,
     `ports/lisp/src/render.lisp`.
   - Remove `KEY_CTRL_Y` branch in `editor.lisp`.
   - Remove `Ctrl+Y           Beautify text` from Help screen in `render.lisp`.
   - Verify `Ctrl-Y` is ignored in editor mode.
 
-- [ ] **Profile 16: Linux Native C++20 Profile (`se-cpp` / `ports/cpp/`)**
+- [x] **Profile 16: Linux Native C++20 Profile (`se-cpp` / `ports/cpp/`)**
   - Assigned files: `ports/cpp/src/se_editor.cpp`,
     `ports/cpp/src/se_ui_render.cpp`.
   - Remove `case KEY_CTRL_Y:` in `se_editor.cpp`.
@@ -9527,7 +9527,7 @@ assembly modifications.
     `se_ui_render.cpp`.
   - Verify `Ctrl-Y` is ignored in editor mode.
 
-- [ ] **Profile 17: Linux Native Java Profile (`se-java` / `ports/java/`)**
+- [x] **Profile 17: Linux Native Java Profile (`se-java` / `ports/java/`)**
   - Assigned files: `ports/java/src/se/Editor.java`,
     `ports/java/src/se/UIRender.java`.
   - Remove `case Constants.KEY_CTRL_Y:` in `Editor.java`.
@@ -9535,11 +9535,11 @@ assembly modifications.
   - Verify `Ctrl-Y` is ignored in editor mode.
 
 ### 12.3 Test Automation & Validation
-- [ ] Verify `tests/test_linux_native.py` and `tests/test_all_variants_75.py`
+- [x] Verify `tests/test_linux_native.py` and `tests/test_all_variants_75.py`
   pass 100% across all 12 Linux variants.
-- [ ] Verify `tests/test_shell_terminal_restore.py` passes 100% across all
+- [x] Verify `tests/test_shell_terminal_restore.py` passes 100% across all
   12 Linux variants.
-- [ ] Verify `tests/test_directory_navigation.py` passes 100% across all
+- [x] Verify `tests/test_directory_navigation.py` passes 100% across all
   12 Linux variants.
 
 
