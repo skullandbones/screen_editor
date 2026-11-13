@@ -488,7 +488,6 @@
              (concatenate 'string
                           "    Ctrl+K           Help / Solidify block   "
                           "Ctrl+P          Plugins pop-up")
-             "    Ctrl+Y           Beautify text"
              "  NAVIGATION & SEARCH:"
              (concatenate 'string
                           "    Arrow Keys       Move Up/Down/Left/Right "

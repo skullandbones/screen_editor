@@ -813,9 +813,6 @@ package body Se_Editor is
          when Se_Config.KEY_CTRL_X =>
             Se_Block.Do_Move_Block;
 
-         when Se_Config.KEY_CTRL_Y =>
-            Se_Beautify.Beautify_Buffer;
-
          when Se_Config.KEY_CTRL_F =>
             Se_Search.Do_Ctrl_F_Find;
 

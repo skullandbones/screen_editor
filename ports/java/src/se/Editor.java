@@ -984,10 +984,6 @@ public final class Editor {
                     UIRender.renderAllLines();
                 }
                 break;
-            case Constants.KEY_CTRL_Y:
-                Beautify.beautifyBuffer();
-                UIRender.renderAllLines();
-                break;
 
             case Constants.KEY_CTRL_F:
                 doCtrlFFind();

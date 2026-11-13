@@ -9345,3 +9345,262 @@ assembly modifications.
   `tests/test_bugs_2_1_21_to_27.py` assertions for Help screen text.
 - [ ] Re-record `tests/golden_screen_tour.txt` and
   `tests/silver_linux_screen_tour.txt`.
+
+
+## 11. Architectural Plan: Transition Linux BEAUTIFY to Shared Library (.so)
+
+### 11.1 Architectural Rationale & Decoupling Mandate
+- **Motivation**:
+  - The BEAUTIFY subsystem is currently hardcoded into slot 2 as a built-in
+    plugin across Linux SE ports.
+  - Hardcoding violates the modular dynamic plugin architecture established by
+    `plugins/markdown.so` and `plugins/PLUGIN_ABI.md`.
+  - Converting BEAUTIFY into a dynamically loaded shared library
+    (`plugins/beautify.so`) ensures document formatting logic is fully
+    decoupled from the core editor binaries and shared uniformly across all
+    12 Linux language ports via standard dynamic loading.
+- **Architectural Tenets**:
+  - Decouple source code: relocate beautifier formatting logic from
+    `src/core/beautify.c` into modular plugin directory `plugins/beautify/`.
+  - ABI compliance: export canonical `se_plugin_get_descriptor()` entry
+    point adhering to `se_plugin_desc_t` (ABI version 1, `SE_CAP_DOC_MUTATE`).
+  - Zero private access: interact with the document buffer exclusively
+    via `se_host_api_t` function pointers (`fetch_line`, `store_line`,
+    `get_total_lines`, `get_block_bounds`, `redraw_screen`, `set_status_msg`).
+
+### 11.2 Host API Interface & Document Manipulation Specification
+- **Host Vector Entry Points**:
+  - `host->get_block_bounds(&r1, &c1, &r2, &c2)`: determines if formatting
+    applies to a highlighted line block or to the entire document.
+  - `host->fetch_line(row, buf, sizeof(buf))`: retrieves lines sequentially.
+  - `host->store_line(row, formatted_buf)`: writes formatted lines back.
+  - `host->set_status_msg("Beautify complete")`: displays user feedback.
+  - `host->redraw_screen()`: refreshes the viewport upon completion.
+- **Plugin Descriptor Structure**:
+  - Magic: `SE_PLUGIN_MAGIC` (`0x4C504553`).
+  - ABI Version: `SE_PLUGIN_ABI_VERSION` (`0x0100`).
+  - Capabilities: `SE_CAP_DOC_MUTATE | SE_CAP_HAS_ABOUT`.
+  - Name: `"BEAUTIFY"`.
+  - Description: `"Z80 Assembly Code Formatter & Column Align"`.
+  - `exec`: `beautify_exec(const se_host_api_t *host, void *arg)`.
+  - `about`: `beautify_about(const se_host_api_t *host, void *arg)`.
+
+### 11.3 Dynamic Autoload & Fallback Discovery Sequence
+- **Autoload Discovery in `plugin_autoload_mgr()`**:
+  - In `src/core/plugin_mgr.c`, remove `register_builtin_slot(2, ...)`.
+  - Implement probing sequence for slot 2:
+    1. Probe `plugins/beautify.so` via `access(..., R_OK)`.
+    2. Fallback probe `./beautify.so`.
+    3. If found, load into slot 2 via `plugin_load_so_into_slot(2, path)`.
+  - If dynamic library is absent, slot 2 remains empty or unassigned without
+    crashing the editor.
+
+### 11.4 Build System & Packaging (`Makefile`)
+- **Compilation Targets**:
+  - Source tree: `plugins/beautify/beautify.c`, `plugins/beautify/beautify.h`,
+    `plugins/beautify/asm_parser.c`.
+  - Build rule:
+    ```makefile
+    BEAUTIFY_SO = $(PLUGINS_LINUX_DIR)/beautify.so
+    $(BEAUTIFY_SO): $(BEAUTIFY_SRCS) src/include/se_plugin_abi.h
+    	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include -o $@ $(BEAUTIFY_SRCS)
+    ```
+  - Integrate `$(BEAUTIFY_SO)` into `plugins-linux` target.
+
+### 11.5 Cross-Port Dynamic Loader Integration
+- All 12 Linux language variants consume `plugins/beautify.so` using their
+  respective native dynamic loading facilities:
+  - C (`se-linux`) / C++ (`se-cpp`): `dlopen` / `dlsym`.
+  - Rust (`se-rs`): `libloading` dynamic library symbol resolution.
+  - Python (`se-py`): `ctypes.CDLL` loading and descriptor struct binding.
+  - Pascal (`se-pas`): `dynlibs` (`LoadLibrary` / `GetProcedureAddress`).
+  - Ada (`se-ada`): `System.Address` and POSIX `dlopen` bindings.
+  - Algol 68 (`se-a68`): Algol 68 Genie C dynamic bridge.
+  - Go (`se-go`): cgo `dlopen` wrapper or Go `plugin` package.
+  - Fortran (`se-for`): ISO_C_BINDING `dlopen` interface.
+  - Perl (`se-pl`): `DynaLoader` / XS C bridge.
+  - Common Lisp (`se-lisp`): CFFI foreign library loading.
+  - Java (`se-java`): JNI / Foreign Function & Memory (FFM) API.
+
+
+## 12. Deprecation of Ctrl-Y across All Linux SE Profiles (Work Item 1)
+
+### 12.1 Architectural Overview & Inaction Policy
+- **Background & Rationalization**:
+  - `Ctrl-Y` (`0x19` / 25) was historically bound to Beautify text in Editor
+    Mode.
+  - Hardcoding `Ctrl-Y` in the core editor conflicts with the modular plugin
+    design, where beautification is a document action provided by the
+    `BEAUTIFY` plugin.
+  - Beautification is accessible via the Plugin Palette (`Ctrl+P`, Action 2)
+    or the Plugin Manager (`Splash Screen` -> `P`).
+  - In modern and standard terminal environments, `Ctrl-Y` is often associated
+    with Redo, Paste, or Delete Line; its association with assembly source
+    formatting in the core editor is an anti-pattern.
+- **Inaction Mandate**:
+  - In Editor Mode, receipt of `Ctrl-Y` (`0x19`) MUST be treated strictly as
+    an unmapped no-op and ignored without side effects.
+  - Help screens across all 12 Linux profiles must remove
+    `Ctrl+Y           Beautify text`.
+  - Status bar cues and help text must reflect clean 3-row, 2-column balance
+    in the `FILE & SYSTEM` section.
+
+### 12.2 Profile-by-Profile Work Breakdown (Linux SE Profiles)
+
+- [x] **Profile 4: Linux Native C Profile (`se-linux`)**
+  - Assigned files: `src/core/editor.c`, `src/core/ui_render.c`.
+  - Remove `case KEY_CTRL_Y:` dispatch in `src/core/editor.c`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in
+    `src/core/ui_render.c`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 6: Linux Native Rust Profile (`se-rs` / `ports/rust/`)**
+  - Assigned files: `ports/rust/src/editor.rs`, `ports/rust/src/ui_render.rs`.
+  - Remove `KEY_CTRL_Y` match arm in `editor.rs`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in `ui_render.rs`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 7: Linux Native Python Profile (`se-py` / `ports/python/`)**
+  - Assigned files: `ports/python/se/editor.py`.
+  - Remove `elif key == KEY_CTRL_Y:` branch in `editor.py`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in `editor.py`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 9: Linux Native Pascal Profile (`se-pas` / `ports/pascal/`)**
+  - Assigned files: `ports/pascal/src/SeEditor.pas`,
+    `ports/pascal/src/SeUiRender.pas`.
+  - Remove `KEY_CTRL_Y:` case arm in `SeEditor.pas`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in
+    `SeUiRender.pas`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 10: Linux Native Ada Profile (`se-ada` / `ports/ada/`)**
+  - Assigned files: `ports/ada/src/se_editor.adb`,
+    `ports/ada/src/se_ui_render.adb`.
+  - Remove `when Se_Config.KEY_CTRL_Y =>` arm in `se_editor.adb`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in
+    `se_ui_render.adb`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 11: Linux Native Algol 68 Profile (`se-a68` / `ports/a68/`)**
+  - Assigned files: `ports/a68/src/se_editor.a68`,
+    `ports/a68/src/se_ui_render.a68`.
+  - Remove `KEY_CTRL_Y` handling in `se_editor.a68`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in
+    `se_ui_render.a68`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 12: Linux Native Go Profile (`se-go` / `ports/go/`)**
+  - Assigned files: `ports/go/cmd/se-go/editor.go`,
+    `ports/go/cmd/se-go/render.go`.
+  - Remove `KEY_CTRL_Y` case arm in `editor.go`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in `render.go`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 13: Linux Native Fortran Profile (`se-for` / `ports/fortran/`)**
+  - Assigned files: `ports/fortran/src/se_editor.f90`,
+    `ports/fortran/src/se_ui_render.f90`.
+  - Remove `KEY_CTRL_Y` case arm in `se_editor.f90`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in
+    `se_ui_render.f90`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 14: Linux Native Perl Profile (`se-pl` / `ports/perl/`)**
+  - Assigned files: `ports/perl/lib/SE/Editor.pm`,
+    `ports/perl/lib/SE/Render.pm`.
+  - Remove `KEY_CTRL_Y` branch in `Editor.pm`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in `Render.pm`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 15: Common Lisp Profile (`se-lisp` / `ports/lisp/`)**
+  - Assigned files: `ports/lisp/src/editor.lisp`,
+    `ports/lisp/src/render.lisp`.
+  - Remove `KEY_CTRL_Y` branch in `editor.lisp`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in `render.lisp`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 16: Linux Native C++20 Profile (`se-cpp` / `ports/cpp/`)**
+  - Assigned files: `ports/cpp/src/se_editor.cpp`,
+    `ports/cpp/src/se_ui_render.cpp`.
+  - Remove `case KEY_CTRL_Y:` in `se_editor.cpp`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in
+    `se_ui_render.cpp`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [x] **Profile 17: Linux Native Java Profile (`se-java` / `ports/java/`)**
+  - Assigned files: `ports/java/src/se/Editor.java`,
+    `ports/java/src/se/UIRender.java`.
+  - Remove `case Constants.KEY_CTRL_Y:` in `Editor.java`.
+  - Remove `Ctrl+Y           Beautify text` from Help screen in `UIRender.java`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+### 12.3 Test Automation & Validation
+- [x] Verify `tests/test_linux_native.py` and `tests/test_all_variants_75.py`
+  pass 100% across all 12 Linux variants.
+- [x] Verify `tests/test_shell_terminal_restore.py` passes 100% across all
+  12 Linux variants.
+- [x] Verify `tests/test_directory_navigation.py` passes 100% across all
+  12 Linux variants.
+
+
+## 13. Deprecation of Ctrl-Y across Non-Linux SE Profiles (Work Item 2)
+
+### 13.1 Architectural Overview & CP/M Memory Optimization
+- **Rationale & Scope (Separate Work Item)**:
+  - Non-Linux SE variants run on memory-constrained platforms (Z80 CP/M 2.2/3.0,
+    ZX Spectrum Next, CP/M-86).
+  - Removing `Ctrl-Y` dispatch from the core editor assembly loops saves
+    valuable TPA bytes below BDOS (`0xD800`).
+  - Formatting capability remains fully available when the `BEAUTIFY.PRL` or
+    `BEAUTIFY.OVL` plugin is loaded into a plugin slot, triggered via the
+    Plugin Palette (`Ctrl+P` -> Action 2 / Beautify).
+- **Core Inaction Mandate**:
+  - In Editor Mode, receipt of `Ctrl-Y` (`0x19`) falls through key dispatch
+    as an unhandled/ignored no-op.
+  - Help screens and overlays (`plugins/help.asm`, `plugins/helpnext.asm`)
+    are updated to eliminate `Ctrl+Y Beautify text`.
+
+### 13.2 Profile-by-Profile Work Breakdown (Non-Linux SE Profiles)
+
+- [ ] **Profile 1: Standard CP/M 2.2 / 3.0 (`SE.COM`)**
+  - Assigned files: `src/core/editor.asm`, `src/se.asm`, `plugins/help.asm`,
+    `src/core/beautify.asm`.
+  - Remove `CP KEY_CTRL_Y` check from main editor loop in `src/se.asm` and
+    `src/core/editor.asm`.
+  - Eliminate `Ctrl+Y          Beautify text` from `plugins/help.asm`.
+  - Verify TPA headroom with `python3 check_tpa.py SE.COM`.
+  - Verify `Ctrl-Y` is ignored in editor mode.
+
+- [ ] **Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)**
+  - Assigned files: `src/se_next.asm`, `plugins/helpnext.asm`.
+  - Remove `CP KEY_CTRL_Y` check from `src/se_next.asm`.
+  - Eliminate `Ctrl+Y          Beautify text` from `plugins/helpnext.asm`.
+  - Verify Next RomWBW execution and TPA headroom.
+
+- [ ] **Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)**
+  - Assigned files: `src/se_next.asm`, `plugins/helpnext.asm`.
+  - Remove `CP KEY_CTRL_Y` check and keyboard extend shortcut (`EXTEND + Y`).
+  - Eliminate `Ctrl+Y` entry from `HELPNEXT.OVL`.
+
+- [ ] **Profile 5: CP/M-86 Profile (`SE.CMD`)**
+  - Assigned files: `ports/cpm86/` (or target assembly source).
+  - Remove `KEY_CTRL_Y` key dispatch and update Help screen overlay.
+  - Verify `0x19` is treated as an unmapped no-op.
+
+- [ ] **Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)**
+  - Assigned files: `src/sec_cpm.c`, `src/core/editor.c`,
+    `src/core/ui_render.c`.
+  - Remove `case KEY_CTRL_Y:` dispatch.
+  - Update Help screen layout in `src/core/ui_render.c`.
+  - Update `tests/test_sec_help_screen.py` assertions.
+  - Verify `SEC.COM` binary size and headroom.
+
+### 13.3 Test Automation & Regression Updates
+- [ ] Update `tests/test_beautifier_cpm.py` to trigger beautification via
+  Plugin Palette (`Ctrl+P`) rather than direct `Ctrl-Y`.
+- [ ] Update `tests/test_sec_help_screen.py` to assert absence of `Ctrl+Y` and
+  `Beautify text` in Help screen.
+- [ ] Update `tests/test_missing_notices.py` to trigger missing plugin checks
+  via Plugin Palette instead of `Ctrl-Y`.
+- [ ] Update `tests/test_sec_bugs_2_8_52_to_57.py` and
+  `tests/test_bugs_2_1_21_to_27.py`.

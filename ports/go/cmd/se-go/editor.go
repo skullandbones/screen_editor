@@ -898,8 +898,6 @@ func editorHandleKey(k uint8) {
 		doCtrlRReplace()
 	case keyCtrlL:
 		modalGotoLine()
-	case keyCtrlY:
-		beautifyAssemblyBuffer()
 	case keyCtrlP:
 		showPluginPalette()
 	case keyCtrlW:

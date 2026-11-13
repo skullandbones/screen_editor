@@ -3049,6 +3049,9 @@ def test_bug_2_4_40_plugin_palette_modal():
     test_file = os.path.join(temp_dir, "test_palette.txt")
     with open(test_file, "w") as f:
         f.write("Hello world\n")
+    # BEAUTIFY is a dynamic plugin (slot 2); expose it via ./beautify.so
+    shutil.copy(os.path.join(PROJECT_DIR, "plugins", "beautify.so"),
+                os.path.join(temp_dir, "beautify.so"))
 
     try:
         master, slave = pty.openpty()

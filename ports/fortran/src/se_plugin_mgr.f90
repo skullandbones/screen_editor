@@ -635,12 +635,6 @@ contains
     gSlots(1)%description = "Mutates Active Document"
     gSlots(1)%capabilities = SE_CAP_DOC_MUTATE
 
-    gSlots(2)%active = .true.
-    gSlots(2)%is_builtin = .true.
-    gSlots(2)%name = "BEAUTIFY"
-    gSlots(2)%description = "Mutates Active Document"
-    gSlots(2)%capabilities = SE_CAP_DOC_MUTATE
-
     call hostApiInit()
   end subroutine pluginInitRegistry
 
@@ -822,6 +816,18 @@ contains
         end if
       end do
       close(u)
+    end if
+
+    if (.not. gSlots(2)%active) then
+      inquire(file="plugins/beautify.so", exist=ex)
+      if (ex) then
+        dummy = pluginLoadSoIntoSlot(2, "plugins/beautify.so")
+      else
+        inquire(file="./beautify.so", exist=ex)
+        if (ex) then
+          dummy = pluginLoadSoIntoSlot(2, "./beautify.so")
+        end if
+      end if
     end if
 
     if (.not. gSlots(3)%active) then

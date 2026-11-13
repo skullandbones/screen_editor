@@ -643,12 +643,6 @@ begin
   GPluginSlots[1].name := 'ROT13';
   GPluginSlots[1].capabilities := SE_CAP_DOC_MUTATE;
 
-  GPluginSlots[2].active := True;
-  GPluginSlots[2].is_builtin := True;
-  GPluginSlots[2].desc := @GDescBeautify;
-  GPluginSlots[2].name := 'BEAUTIFY';
-  GPluginSlots[2].capabilities := SE_CAP_DOC_MUTATE;
-
   GInitialized := True;
 end;
 
@@ -805,6 +799,15 @@ begin
       end;
     end;
     CloseFile(f);
+  end;
+
+  { Probe for beautify.so if slot 2 is empty }
+  if not GPluginSlots[2].active then
+  begin
+    if FileExists('plugins/beautify.so') then
+      PluginLoadSoIntoSlot(2, 'plugins/beautify.so')
+    else if FileExists('./beautify.so') then
+      PluginLoadSoIntoSlot(2, './beautify.so');
   end;
 
   { Probe for markdown.so if slot 3 is empty }

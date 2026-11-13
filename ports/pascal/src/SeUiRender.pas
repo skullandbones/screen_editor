@@ -36,7 +36,7 @@ uses
   SeHal, SeBlock, SeUiModal, SeUiBrowser, SeFileIo, SePluginMgr, SeEditor;
 
 const
-  HELP_LINES: array[0..21] of string = (
+  HELP_LINES: array[0..20] of string = (
   '========================================================================',
   '                               EDITOR MODE KEYS                         ',
   '========================================================================',
@@ -45,7 +45,6 @@ const
     'Save file screen',
   '    Ctrl+W           Close file to splash    Ctrl+Q          Quit to OS',
   '    Ctrl+K           Help / Solidify block   Ctrl+P          Plugins pop-up',
-  '    Ctrl+Y           Beautify text',
   '  NAVIGATION & SEARCH:                                                  ',
   '    Arrow Keys       Move Up/Down/Left/Right Ctrl+A / Home   Start of line',
   '    Ctrl+U / PgUp    Page Up                 Ctrl+E / End    End of line',

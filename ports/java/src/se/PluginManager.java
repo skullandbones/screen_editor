@@ -84,12 +84,6 @@ public final class PluginManager {
         slots[1].description = "Mutates Active Document";
         slots[1].capabilities = SE_CAP_DOC_MUTATE;
 
-        slots[2].active = true;
-        slots[2].isBuiltin = true;
-        slots[2].name = "BEAUTIFY";
-        slots[2].description = "Mutates Active Document";
-        slots[2].capabilities = SE_CAP_DOC_MUTATE;
-
         if (jniLoaded) {
             try {
                 nativeInit();
@@ -244,6 +238,16 @@ public final class PluginManager {
                     }
                 }
             } catch (Exception e) {}
+        }
+
+        if (!slots[2].active) {
+            File p1 = new File("plugins/beautify.so");
+            File p2 = new File("./beautify.so");
+            if (p1.exists()) {
+                loadSoIntoSlot(2, p1.getPath());
+            } else if (p2.exists()) {
+                loadSoIntoSlot(2, p2.getPath());
+            }
         }
 
         if (!slots[3].active) {

@@ -18,7 +18,6 @@
 #include "../include/plugin.h"
 #include "../include/editor.h"
 #include "../include/block.h"
-#include "../include/beautify.h"
 #include "../include/file_io.h"
 #include "../include/ui_browser.h"
 #include "../include/hal.h"
@@ -129,25 +128,6 @@ static const se_plugin_desc_t s_desc_rot13 = {
     "ROT13",
     "Mutates Active Document",
     builtin_rot13_exec,
-    NULL,
-    NULL,
-    NULL
-};
-
-static int builtin_beautify_exec(const se_host_api_t *host, void *arg)
-{
-    (void)host; (void)arg;
-    do_ctrl_y_beautify();
-    return SE_PLUGIN_DOC_MOD;
-}
-
-static const se_plugin_desc_t s_desc_beautify = {
-    SE_PLUGIN_MAGIC,
-    SE_PLUGIN_ABI_VERSION,
-    SE_CAP_DOC_MUTATE,
-    "BEAUTIFY",
-    "Mutates Active Document",
-    builtin_beautify_exec,
     NULL,
     NULL,
     NULL
@@ -399,7 +379,6 @@ void plugin_init_registry(void)
     s_plugin_count = 0;
     register_builtin_slot(0, &s_desc_wordcnt);
     register_builtin_slot(1, &s_desc_rot13);
-    register_builtin_slot(2, &s_desc_beautify);
 }
 
 const plugin_entry_t *plugin_get_entry(uint8_t slot)
@@ -597,6 +576,15 @@ void plugin_autoload_mgr(void)
             }
         }
         fclose(fp);
+    }
+
+    /* Probe for beautify.so if slot 2 is empty */
+    if (!s_linux_slots[2].entry.active) {
+        if (access("plugins/beautify.so", R_OK) == 0) {
+            plugin_load_so_into_slot(2, "plugins/beautify.so");
+        } else if (access("./beautify.so", R_OK) == 0) {
+            plugin_load_so_into_slot(2, "./beautify.so");
+        }
     }
 
     /* Probe for markdown.so if slot 3 is empty */
