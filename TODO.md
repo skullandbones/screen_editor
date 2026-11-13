@@ -9200,3 +9200,148 @@ assembly modifications.
   - Perl 5 `DynaLoader` / XS dynamic loader and C trampoline dispatch.
 - [x] **Profile 11: Linux Native Algol 68 (`se-a68`)**
   - Algol 68 Genie C bridge dynamic loader and host dispatch vector.
+
+
+## 10. Deprecation and Removal of Ctrl-Z across All SE Profiles
+
+### 10.1 Architectural Overview & Core Inaction Policy
+- **Background & Rationalization**:
+  - `Ctrl+Z` was historically bound in Editor Mode to invoke the full
+    Plugin Manager screen.
+  - The Plugin Manager is an administrative management tool (inspecting
+    memory slots, loading/unloading `.PRL`/`.OVL`/`.so` shared modules, and
+    saving `PLUGIN.CFG`). In regular editor usage, plugin operations are
+    handled through `Ctrl+P` (Plugin Palette modal).
+  - The full Plugin Manager workspace is always accessible from the startup
+    Splash Screen via `P`/`p` (or via `Ctrl+W` from Editor Mode to return to
+    the Splash Screen).
+- **Core Inaction Mandate**:
+  - `Ctrl+Z` (`0x1A` / ASCII 26) MUST be completely unmapped in Editor Mode
+    across all SE profiles.
+  - In terminal and host environments, `Ctrl+Z` MUST NOT be bound to stopping
+    or suspending the process (i.e. `SIGTSTP` is NOT triggered; execution
+    continues uninterrupted).
+  - When `Ctrl+Z` is received in Editor Mode, it must be treated strictly
+    as an unassigned no-op and ignored.
+  - Help screens and overlays must be updated across all profiles to remove
+    `Ctrl+Z Plugin Manager` from the `FILE & SYSTEM` section.
+
+### 10.2 Profile-by-Profile Work Breakdown
+
+- [ ] **Profile 1: Standard CP/M 2.2 / 3.0 (`SE.COM`)**
+  - Assigned files: `src/core/editor.asm`, `src/se.asm`, `plugins/help.asm`.
+  - Remove `CP KEY_CTRL_Z` check from the main editor key dispatch loop in
+    `src/se.asm` and `src/core/editor.asm`.
+  - Remove `Ctrl+Z Plugin Manager` string from `plugins/help.asm` (`HELP.OVL`).
+  - Ensure pressing `Ctrl+Z` in editor mode does not trigger
+    `DO_MANAGE_PLUGINS`.
+
+- [ ] **Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)**
+  - Assigned files: `src/se_next_cpm.asm`, `plugins/helpnext.asm`.
+  - Remove `CP KEY_CTRL_Z` dispatch from `src/se_next_cpm.asm`.
+  - Update `plugins/helpnext.asm` (`HELPNEXT.OVL`) to remove `Ctrl+Z`.
+  - Ensure `Ctrl+Z` is ignored in editor mode.
+
+- [ ] **Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)**
+  - Assigned files: `src/se_next.asm`, `plugins/helpnext.asm`.
+  - Remove `CP KEY_CTRL_Z` dispatch from `src/se_next.asm`.
+  - Ensure `EXTEND + Z` is unmapped and ignored.
+
+- [ ] **Profile 4: Linux Native C Profile (`se-linux`)**
+  - Assigned files: `src/core/editor.c`, `src/core/ui_render.c`.
+  - Remove `case KEY_CTRL_Z:` dispatch in `src/core/editor.c`.
+  - Update Help screen layout in `src/core/ui_render.c` to remove `Ctrl+Z`.
+  - Ensure raw `termios` leaves `Ctrl+Z` ignored (no `SIGTSTP` stop/suspend).
+
+- [ ] **Profile 5: CP/M-86 Profile (`SE.CMD`)**
+  - Assigned files: `src/core/editor.c`, `src/core/ui_render.c`.
+  - Inherits changes from C core (`editor.c` and `ui_render.c`).
+  - Verify `Ctrl+Z` is ignored in 8086 CP/M-86 environment.
+
+- [ ] **Profile 6: Linux Native Rust Profile (`se-rs` / `ports/rust/`)**
+  - Assigned files: `ports/rust/src/editor.rs`, `ports/rust/src/ui_render.rs`.
+  - Remove `KEY_CTRL_Z` arm from `editor_handle_key()` in `editor.rs`.
+  - Update Help screen rendering in `ui_render.rs` to remove `Ctrl+Z`.
+  - Verify terminal raw mode ignores `0x1A` without suspending process.
+
+- [ ] **Profile 7: Linux Native Python Profile (`se-py` / `ports/python/`)**
+  - Assigned files: `ports/python/se/editor.py`, `ports/python/se/ui.py`.
+  - Remove `elif key == KEY_CTRL_Z:` dispatch in `editor.py`.
+  - Update Help screen in `ui.py` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+- [ ] **Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)**
+  - Assigned files: `src/core/editor.c`, `src/core/ui_render.c`.
+  - Built from C core; verify `SEC.COM` binary ignores `Ctrl+Z`.
+
+- [ ] **Profile 9: Linux Native Pascal Profile (`se-pas` / `ports/pascal/`)**
+  - Assigned files: `ports/pascal/src/SeEditor.pas`,
+    `ports/pascal/src/SeUiRender.pas`.
+  - Remove `KEY_CTRL_Z:` branch from `EditorHandleKey` in `SeEditor.pas`.
+  - Update Help screen in `SeUiRender.pas` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+- [ ] **Profile 10: Linux Native Ada Profile (`se-ada` / `ports/ada/`)**
+  - Assigned files: `ports/ada/src/se_editor.adb`,
+    `ports/ada/src/se_ui_render.adb`.
+  - Remove `when Se_Config.KEY_CTRL_Z =>` in `se_editor.adb`.
+  - Update Help screen in `se_ui_render.adb` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+- [ ] **Profile 11: Linux Native Algol 68 Profile (`se-a68` / `ports/a68/`)**
+  - Assigned files: `ports/a68/src/se_editor.a68`,
+    `ports/a68/src/se_ui_render.a68`.
+  - Remove `KEY_CTRL_Z` dispatch in `se_editor.a68`.
+  - Update Help screen in `se_ui_render.a68` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+- [ ] **Profile 12: Linux Native Go Profile (`se-go` / `ports/go/`)**
+  - Assigned files: `ports/go/cmd/se-go/editor.go`,
+    `ports/go/cmd/se-go/render.go`.
+  - Remove `KEY_CTRL_Z` case in `editor.go`.
+  - Update Help screen in `render.go` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+- [ ] **Profile 13: Linux Native Fortran Profile (`se-for` / `ports/fortran/`)**
+  - Assigned files: `ports/fortran/src/se_editor.f90`,
+    `ports/fortran/src/se_ui_render.f90`.
+  - Remove `KEY_CTRL_Z` case in `se_editor.f90`.
+  - Update Help screen in `se_ui_render.f90` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+- [ ] **Profile 14: Linux Native Perl Profile (`se-pl` / `ports/perl/`)**
+  - Assigned files: `ports/perl/lib/SE/Editor.pm`,
+    `ports/perl/lib/SE/Render.pm`.
+  - Remove `KEY_CTRL_Z` dispatch in `Editor.pm`.
+  - Update Help screen in `Render.pm` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+- [ ] **Profile 15: Common Lisp Profile (`se-lisp` / `ports/lisp/`)**
+  - Assigned files: `ports/lisp/src/editor.lisp`,
+    `ports/lisp/src/render.lisp`.
+  - Remove `KEY_CTRL_Z` dispatch in `editor.lisp`.
+  - Update Help screen in `render.lisp` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+- [ ] **Profile 16: Linux Native C++20 Profile (`se-cpp` / `ports/cpp/`)**
+  - Assigned files: `ports/cpp/src/se_editor.cpp`,
+    `ports/cpp/src/se_ui_render.cpp`.
+  - Remove `case KEY_CTRL_Z:` in `se_editor.cpp`.
+  - Update Help screen in `se_ui_render.cpp` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+- [ ] **Profile 17: Linux Native Java Profile (`se-java` / `ports/java/`)**
+  - Assigned files: `ports/java/src/se/Editor.java`,
+    `ports/java/src/se/UIRender.java`.
+  - Remove `case Constants.KEY_CTRL_Z:` in `Editor.java`.
+  - Update Help screen in `UIRender.java` to remove `Ctrl+Z`.
+  - Verify `Ctrl+Z` is ignored in editor mode.
+
+### 10.3 Test Automation & Regression Updates
+- [ ] Update `tests/test_linux_plugins.py` Step 6: replace `Ctrl+Z` editor
+  invocation with returning to Splash Screen via `Ctrl+W` and pressing `P`.
+- [ ] Update `tests/test_ctrl_p_popup.py` Test 6.
+- [ ] Update `tests/test_sec_help_screen.py` and
+  `tests/test_bugs_2_1_21_to_27.py` assertions for Help screen text.
+- [ ] Re-record `tests/golden_screen_tour.txt` and
+  `tests/silver_linux_screen_tour.txt`.
