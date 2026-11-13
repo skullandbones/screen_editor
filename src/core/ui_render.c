@@ -680,6 +680,7 @@ static void apply_screen_mode(uint8_t mode)
 #ifdef __CPM__
 static int s_sss_k;
 static uint8_t s_prev_splash;
+static uint8_t s_sss_need_render;
 #endif
 
 void show_splash_screen(void)
@@ -687,16 +688,24 @@ void show_splash_screen(void)
 #ifdef __CPM__
 #define k s_sss_k
 #define dlg_fname (g_scratch_line_buf + 32)
+#define need_render s_sss_need_render
 #else
     int k;
     char dlg_fname[256];
+    uint8_t need_render = 1;
 #endif
 
     hal_console_hide_cursor();
     g_is_splash_screen = 1;
+#ifdef __CPM__
+    need_render = 1;
+#endif
 
     while (1) {
-        render_splash_content();
+        if (need_render) {
+            render_splash_content();
+            need_render = 0;
+        }
         while ((k = hal_console_getkey()) <= 0) {
             /* Wait for user keystroke */
         }
@@ -727,18 +736,21 @@ void show_splash_screen(void)
                 file_load(dlg_fname);
                 break;
             }
+            need_render = 1;
         } else if (k == 'S' || k == KEY_CTRL_S) {
             strcpy(dlg_fname, g_current_filename);
             if (ui_browser_save_dialog(dlg_fname, 24) ==
                 MODAL_RES_OK && dlg_fname[0]) {
                 file_save(dlg_fname, g_file_format);
             }
+            need_render = 1;
         } else if (k == 'W' || k == KEY_CTRL_W) {
             if (!splash_confirm_save()) {
                 break;
             }
             init_empty_document();
             g_current_filename[0] = '\0';
+            need_render = 1;
         } else if (k == 'L' || k == KEY_CTRL_L) {
             dlg_fname[0] = '\0';
             if (modal_goto_line(dlg_fname, 16) == MODAL_RES_OK &&
@@ -749,24 +761,31 @@ void show_splash_screen(void)
                     break;
                 }
             }
+            need_render = 1;
         } else if (k == 'C') {
             show_config_screen();
+            need_render = 1;
         } else if (k == 'A') {
             show_about_screen();
+            need_render = 1;
         } else if (k == 'M') {
             show_mem_info_screen();
+            need_render = 1;
         } else if (k == 'P') {
             plugin_manager_ui();
             if (!g_is_splash_screen) {
                 break;
             }
+            need_render = 1;
         } else if (k == KEY_CTRL_P) {
             show_plugin_palette_ctx(PLUG_CTX_SPLASH);
             if (!g_is_splash_screen) {
                 break;
             }
+            need_render = 1;
         } else if (k == '1' || k == '2') {
             apply_screen_mode((k == '2') ? MODE_120X40 : MODE_80X24);
+            need_render = 1;
 #ifndef __CPM__
         } else if (k == '3') {
             uint8_t ncols = 0, nrows = 0;
@@ -780,13 +799,14 @@ void show_splash_screen(void)
                 g_active_cols = SCREEN_COLS_80;
                 g_active_rows = SCREEN_ROWS_24;
             }
-            render_splash_content();
+            need_render = 1;
 #endif
         }
     }
 #ifdef __CPM__
 #undef k
 #undef dlg_fname
+#undef need_render
 #endif
     if (!g_editor_exit_flag) {
         clear_screen();
