@@ -435,6 +435,10 @@ pub fn hal_keyboard_get_key() -> u8 {
             b'B' => return KEY_DOWN,
             b'C' => return KEY_RIGHT,
             b'D' => return KEY_LEFT,
+            b'a' => return KEY_SHIFT_UP,
+            b'b' => return KEY_SHIFT_DOWN,
+            b'c' => return KEY_SHIFT_RIGHT,
+            b'd' => return KEY_SHIFT_LEFT,
             b'H' => return KEY_HOME,
             b'F' => return KEY_END,
             b'L' | b'@' => return KEY_INS,
@@ -487,10 +491,30 @@ pub fn hal_keyboard_get_key() -> u8 {
                         8 => return KEY_CTRL_G,
                         _ => return 0,
                     },
-                    b'A' => return KEY_UP,
-                    b'B' => return KEY_DOWN,
-                    b'C' => return KEY_RIGHT,
-                    b'D' => return KEY_LEFT,
+                    b'A' | b'a' => {
+                        if modifier == 2 || prefix == 2 {
+                            return KEY_SHIFT_UP;
+                        }
+                        return KEY_UP;
+                    }
+                    b'B' | b'b' => {
+                        if modifier == 2 || prefix == 2 {
+                            return KEY_SHIFT_DOWN;
+                        }
+                        return KEY_DOWN;
+                    }
+                    b'C' | b'c' => {
+                        if modifier == 2 || prefix == 2 {
+                            return KEY_SHIFT_RIGHT;
+                        }
+                        return KEY_RIGHT;
+                    }
+                    b'D' | b'd' => {
+                        if modifier == 2 || prefix == 2 {
+                            return KEY_SHIFT_LEFT;
+                        }
+                        return KEY_LEFT;
+                    }
                     b'L' | b'@' => return KEY_INS,
                     b'I' => return KEY_PGUP,
                     b'G' => return KEY_PGDN,
@@ -537,6 +561,10 @@ pub fn hal_keyboard_get_key() -> u8 {
             b'B' => return KEY_DOWN,
             b'C' => return KEY_RIGHT,
             b'D' => return KEY_LEFT,
+            b'a' => return KEY_SHIFT_UP,
+            b'b' => return KEY_SHIFT_DOWN,
+            b'c' => return KEY_SHIFT_RIGHT,
+            b'd' => return KEY_SHIFT_LEFT,
             _ => return 0,
         }
     }

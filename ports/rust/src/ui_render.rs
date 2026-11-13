@@ -281,7 +281,12 @@ pub fn render_status_bar() {
                 if chars == 1 { "char" } else { "chars" }
             )
         } else {
-            let lines = (er - sr) + 1;
+            let mut lines = er.saturating_sub(sr);
+            if ec > 0 {
+                lines += 1;
+            } else if lines == 0 {
+                lines = 1;
+            }
             format!(
                 "Sel: {} {}",
                 lines,
@@ -300,7 +305,12 @@ pub fn render_status_bar() {
                 format!("Block: {} chars", chars)
             }
         } else {
-            let lines = (er - sr) + 1;
+            let mut lines = er.saturating_sub(sr);
+            if ec > 0 {
+                lines += 1;
+            } else if lines == 0 {
+                lines = 1;
+            }
             if lines == 1 {
                 String::from("Block: 1 line")
             } else if lines >= 100 {

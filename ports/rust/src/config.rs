@@ -64,6 +64,10 @@ pub const KEY_PGUP: u8 = 0x86;
 pub const KEY_PGDN: u8 = 0x87;
 pub const KEY_DEL: u8 = 0x88;
 pub const KEY_INS: u8 = 0x89;
+pub const KEY_SHIFT_UP: u8 = 0x8A;
+pub const KEY_SHIFT_DOWN: u8 = 0x8B;
+pub const KEY_SHIFT_LEFT: u8 = 0x8C;
+pub const KEY_SHIFT_RIGHT: u8 = 0x8D;
 
 pub const FMT_CPM: u8 = 0;
 pub const FMT_LINUX: u8 = 1;

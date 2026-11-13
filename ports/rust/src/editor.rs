@@ -671,6 +671,42 @@ pub fn editor_handle_key(k: u8) {
         KEY_DOWN => move_down(),
         KEY_LEFT => move_left(),
         KEY_RIGHT => move_right(),
+        KEY_SHIFT_UP => {
+            if get_block_mode() == BLOCK_MODE_OFF {
+                start_new_block_at_cursor();
+            } else if get_block_mode() == BLOCK_MODE_SOLIDIFIED {
+                cancel_block();
+                start_new_block_at_cursor();
+            }
+            move_up();
+        }
+        KEY_SHIFT_DOWN => {
+            if get_block_mode() == BLOCK_MODE_OFF {
+                start_new_block_at_cursor();
+            } else if get_block_mode() == BLOCK_MODE_SOLIDIFIED {
+                cancel_block();
+                start_new_block_at_cursor();
+            }
+            move_down();
+        }
+        KEY_SHIFT_LEFT => {
+            if get_block_mode() == BLOCK_MODE_OFF {
+                start_new_block_at_cursor();
+            } else if get_block_mode() == BLOCK_MODE_SOLIDIFIED {
+                cancel_block();
+                start_new_block_at_cursor();
+            }
+            move_left();
+        }
+        KEY_SHIFT_RIGHT => {
+            if get_block_mode() == BLOCK_MODE_OFF {
+                start_new_block_at_cursor();
+            } else if get_block_mode() == BLOCK_MODE_SOLIDIFIED {
+                cancel_block();
+                start_new_block_at_cursor();
+            }
+            move_right();
+        }
         KEY_PGUP | KEY_CTRL_U => page_up(),
         KEY_PGDN | KEY_CTRL_V => page_down(),
         KEY_HOME | KEY_CTRL_A => do_ctrl_a_home(),
@@ -716,8 +752,7 @@ pub fn editor_handle_key(k: u8) {
         }
         KEY_CTRL_B => {
             toggle_block_mode();
-            render_status_bar();
-            locate_cursor();
+            render_all_lines();
         }
         KEY_CTRL_C => do_copy_block(),
         KEY_CTRL_X => do_move_block(),
@@ -727,7 +762,13 @@ pub fn editor_handle_key(k: u8) {
         }
         KEY_CTRL_N => do_ctrl_n_next(),
         KEY_CTRL_R => do_ctrl_r_replace(),
-        KEY_CTRL_P => show_plugin_palette(),
+        KEY_CTRL_P => {
+            if search_query_active() {
+                do_ctrl_p_prev();
+            } else {
+                show_plugin_palette();
+            }
+        }
         KEY_CTRL_L => {
             let _ = modal_goto_line();
         }

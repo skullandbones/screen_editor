@@ -60,19 +60,23 @@ pub fn set_block_bounds(
     normalize_block_bounds();
 }
 
+pub fn start_new_block_at_cursor() {
+    let (cr, cc) = get_cur_pos();
+    {
+        let mut bs = blk_state().lock().unwrap();
+        bs.block_mode = BLOCK_MODE_SELECTING;
+        bs.start_row = cr;
+        bs.start_col = cc;
+        bs.end_row = cr;
+        bs.end_col = cc;
+    }
+    normalize_block_bounds();
+}
+
 pub fn toggle_block_mode() {
     let mode = get_block_mode();
     if mode == BLOCK_MODE_OFF {
-        let (cr, cc) = get_cur_pos();
-        {
-            let mut bs = blk_state().lock().unwrap();
-            bs.block_mode = BLOCK_MODE_SELECTING;
-            bs.start_row = cr;
-            bs.start_col = cc;
-            bs.end_row = cr;
-            bs.end_col = cc;
-        }
-        normalize_block_bounds();
+        start_new_block_at_cursor();
     } else {
         cancel_block();
     }
@@ -89,36 +93,57 @@ pub fn cancel_block() {
 pub fn solidify_block() {
     let mode = get_block_mode();
     if mode == BLOCK_MODE_SELECTING {
-        let (cr, cc) = get_cur_pos();
-        {
-            let mut bs = blk_state().lock().unwrap();
-            bs.end_row = cr;
-            bs.end_col = cc;
-            bs.block_mode = BLOCK_MODE_SOLIDIFIED;
-        }
         normalize_block_bounds();
+        let mut bs = blk_state().lock().unwrap();
+        bs.start_row = bs.norm_start_row;
+        bs.start_col = bs.norm_start_col;
+        bs.end_row = bs.norm_end_row;
+        bs.end_col = bs.norm_end_col;
+        bs.block_mode = BLOCK_MODE_SOLIDIFIED;
     }
 }
 
 pub fn normalize_block_bounds() {
     let (cr, cc) = get_cur_pos();
     let mut bs = blk_state().lock().unwrap();
-    if bs.block_mode == BLOCK_MODE_SELECTING {
-        bs.end_row = cr;
-        bs.end_col = cc;
+    if bs.block_mode == BLOCK_MODE_OFF {
+        bs.norm_start_row = 0;
+        bs.norm_start_col = 0;
+        bs.norm_end_row = 0;
+        bs.norm_end_col = 0;
+        return;
     }
-    if bs.start_row < bs.end_row
-        || (bs.start_row == bs.end_row && bs.start_col <= bs.end_col)
-    {
+    if bs.block_mode == BLOCK_MODE_SOLIDIFIED {
         bs.norm_start_row = bs.start_row;
         bs.norm_start_col = bs.start_col;
         bs.norm_end_row = bs.end_row;
         bs.norm_end_col = bs.end_col;
+        return;
+    }
+    bs.end_row = cr;
+    bs.end_col = cc;
+    if bs.start_row < bs.end_row {
+        bs.norm_start_row = bs.start_row;
+        bs.norm_start_col = bs.start_col;
+        bs.norm_end_row = bs.end_row;
+        bs.norm_end_col = bs.end_col;
+    } else if bs.start_row == bs.end_row {
+        if bs.start_col <= bs.end_col {
+            bs.norm_start_row = bs.start_row;
+            bs.norm_start_col = bs.start_col;
+            bs.norm_end_row = bs.start_row;
+            bs.norm_end_col = bs.end_col;
+        } else {
+            bs.norm_start_row = bs.start_row;
+            bs.norm_start_col = bs.end_col + 1;
+            bs.norm_end_row = bs.start_row;
+            bs.norm_end_col = bs.start_col + 1;
+        }
     } else {
         bs.norm_start_row = bs.end_row;
-        bs.norm_start_col = bs.end_col;
+        bs.norm_start_col = bs.end_col + 1;
         bs.norm_end_row = bs.start_row;
-        bs.norm_end_col = bs.start_col;
+        bs.norm_end_col = bs.start_col + 1;
     }
 }
 
@@ -448,6 +473,12 @@ pub fn do_move_block() {
     let (end_r, end_c) = get_cur_pos();
     pack_line(end_r);
     set_block_bounds(BLOCK_MODE_SOLIDIFIED, new_sr, new_sc, end_r, end_c);
+    {
+        let mut b = buf_state().lock().unwrap();
+        b.cur_row = new_sr;
+        b.cur_col = new_sc;
+    }
+    unpack_line(new_sr);
     let vis = calc_visual_col();
     buf_state().lock().unwrap().target_vis_col = vis;
     render_all_lines();
