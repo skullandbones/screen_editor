@@ -763,7 +763,6 @@ content blocks rather than top-aligned text.
      ~    Ctrl+O           Open file screen      Ctrl+S         Save file screen
      ~    Ctrl+W           Close file to splash  Ctrl+Q         Quit to CP/M
      ~    Ctrl+K           Help / Solidify block Ctrl+P         Plugins pop-up
-     ~    Ctrl+Y           Beautify text
      ~  NAVIGATION & SEARCH:
      ~    Arrow Keys      Move cursor            Ctrl+A / Home  Start of line
      ~    Ctrl+U / PgUp   Page Up                Ctrl+E / End   End of line
@@ -2064,8 +2063,8 @@ or display notifications.
        block and opens save dialog in block mode, saving only highlighted text.
      - `Ctrl+O`: Insert file at cursor into block (`DO_BLOCK_INSERT_FILE`).
        Solidifies block and streams selected file content at cursor position.
-     - `Ctrl+Y`: Beautify marked block (`DO_CTRL_Y_BEAUTIFY`). Runs source code
-       formatter restricted to the highlighted line range.
+     - `Ctrl+P` (Plugin Palette): Beautify marked block via BEAUTIFY plugin.
+       Runs source code formatter restricted to the highlighted line range.
      - `ESC`: Clear/cancel active block selection and restore normal editing.
 
 10. Canonical Keybinding Matrix & Behavior
@@ -2091,7 +2090,7 @@ or display notifications.
 | `Ctrl+U`     | `0x15`| `KEY_CTRL_U`  | Page Up (viewport rows - 2)         |
 | `Ctrl+V`     | `0x16`| `KEY_CTRL_V`  | Page Down (viewport rows - 2)       |
 | `Ctrl+X`     | `0x18`| `KEY_CTRL_X`  | Move block directly to cursor       |
-| `Ctrl+Y`     | `0x19`| `KEY_CTRL_Y`  | Run BEAUTIFY code formatter plugin  |
+| `Ctrl+Y`     | `0x19`| (None)        | Ignored (unmapped no-op)            |
 | `ESC`        | `0x1B`| `KEY_ESC`     | Return to Splash / Cancel modal     |
 | `Enter`      | `0x0D`| `KEY_ENTER`   | Split line at cursor / Confirm modal|
 | `Backspace`  | `0x08`| `KEY_BACKSPACE`| Delete char left / join line       |
@@ -2360,8 +2359,16 @@ or display notifications.
    | `Ctrl+V` (`PgDn`)| `GRAPH` (`CS+9`) / `EXTEND+V`     | Page Down         |
    | `Ctrl+W`        | `EXTEND + W` (`Sym Shift + W`)     | Close to splash   |
    | `Ctrl+X`        | `EXTEND + X` (`Sym Shift + X`)     | Move marked block |
-   | `Ctrl+Y`        | `EXTEND + Y` (`CS + SS + Y`)       | Beautify code     |
+   | `Ctrl+Y`        | (None / Ignored)                   | Ignored (No-op)   |
    | `Ctrl+Z`        | (None / Ignored)                   | Ignored (No-op)   |
+
+   > [!IMPORTANT]
+   > **`Ctrl+Y` (`0x19`) Inaction Mandate (All Profiles)**:
+   > `Ctrl+Y` is NOT bound to the Beautifier subsystem in Editor Mode across
+   > all SE profiles. In Editor Mode, `Ctrl+Y` is explicitly ignored (treated
+   > as an unmapped no-op). Document and block beautification are accessible
+   > exclusively via the Plugin Palette (`Ctrl+P`) or the Plugin Manager
+   > workspace from the Splash Screen (`P`/`p`).
 
    > [!IMPORTANT]
    > **`Ctrl+Z` (`0x1A`) Inaction Mandate (All Profiles)**:
@@ -3558,7 +3565,6 @@ and its target profiles.
 ~    Ctrl+O           Open file screen        Ctrl+S          Save file screen
 ~    Ctrl+W           Close file to splash    Ctrl+Q          Quit to CP/M
 ~    Ctrl+K           Help / Solidify block   Ctrl+P          Plugins pop-up
-~    Ctrl+Y           Beautify text
 ~  NAVIGATION & SEARCH:
 ~    Arrow Keys       Move Up/Down/Left/Right Ctrl+A / Home   Start of line
 ~    Ctrl+U / PgUp    Page Up                 Ctrl+E / End    End of line
@@ -3573,6 +3579,7 @@ and its target profiles.
 ~    Ctrl+C / Ctrl+X  Copy / Move block       ESC             Clear block
 ~-------------------------------------------------------------------------------
 ~                          Press any key to continue
+~
 ~
  | (Untitled)     |  80x24 | CP/M  | Free: 63 KB     | Line    1/1    Col 0   | 
 ```
