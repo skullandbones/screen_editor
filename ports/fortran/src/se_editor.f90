@@ -1083,8 +1083,6 @@ contains
       if (doCopyBlock()) call renderAllLines()
     case (keyCtrlX)
       if (doCutBlock()) call renderAllLines()
-    case (keyCtrlY)
-      call beautifyBuffer()
     case (keyCtrlF)
       if (doCtrlFFind()) then
         ! Match found & highlighted
