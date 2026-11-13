@@ -1072,13 +1072,6 @@ package body Se_Plugin_Mgr is
       G_Slots (1).Name (1 .. 5) := "ROT13";
       G_Slots (1).Name_Len := 5;
       G_Slots (1).Capabilities := G_Desc_Rot13.Capabilities;
-
-      G_Slots (2).Active := True;
-      G_Slots (2).Is_Builtin := True;
-      G_Slots (2).Desc := G_Desc_Beautify'Unchecked_Access;
-      G_Slots (2).Name (1 .. 8) := "BEAUTIFY";
-      G_Slots (2).Name_Len := 8;
-      G_Slots (2).Capabilities := G_Desc_Beautify.Capabilities;
    end Plugin_Init_Registry;
 
    function Plugin_Load_So_Into_Slot
@@ -1280,6 +1273,14 @@ package body Se_Plugin_Mgr is
             end;
          end loop;
          Ada.Text_IO.Close (Cfg_File);
+      end if;
+
+      if not G_Slots (2).Active then
+         if Se_Hal.Hal_Storage_File_Exists ("plugins/beautify.so") then
+            Dum := Plugin_Load_So_Into_Slot (2, "plugins/beautify.so");
+         elsif Se_Hal.Hal_Storage_File_Exists ("./beautify.so") then
+            Dum := Plugin_Load_So_Into_Slot (2, "./beautify.so");
+         end if;
       end if;
 
       if not G_Slots (3).Active then
