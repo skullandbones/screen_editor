@@ -579,6 +579,27 @@ have been resolved and archived.
       `[256 lines (RAM)]` conventional fallback in Step 74. Validated 100%
       across all 75 steps of `tests/test_editor_headless.py`.
 
+  - [ ] **Bug 2.1.35: Redundant FATFS.PRL Standalone File Manager Modal
+    in Favor of Native Open File Screen [OPEN]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.2; `TODO.md` Section 8.2.
+    - *Issue*: Triggering `Ctrl+P` on the splash screen when `FATFS.PRL` is
+      active opens a standalone interactive FAT file manager modal. With
+      Profile 1 (`SE.COM`) providing full in-browser FAT file operations
+      (file deletion, directory deletion, renaming, directory creation)
+      directly within the canonical Open File screen (`'O'`), the standalone
+      file manager modal compiled into `FATFS.PRL` is redundant and occupies
+      precious Far RAM slot capacity and trampoline code.
+    - *Rationale*: Routing FAT navigation and management directly through
+      `SE.COM`'s native browser provides a unified, design-system-compliant
+      interface while freeing Far RAM in `FATFS.PRL` and eliminating
+      modal divergence.
+    - *Resolution Plan*: Deprecate/remove the interactive standalone file
+      manager modal from `FATFS.PRL`, retaining only the headless VFS service
+      dispatchers (`VFS_CMD_DELETE_ENTRY`, `VFS_CMD_RENAME_ENTRY`,
+      `VFS_CMD_CREATE_DIR`). In `SE.COM`, redirect splash screen `Ctrl+P` for
+      `FATFS.PRL` to the native Open File screen or eliminate the splash modal
+      trampoline to reclaim TPA memory.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
@@ -8736,13 +8757,13 @@ assembly modifications.
   Enter/ESC).
 - [x] Render 50x7 Archetype C modal: `Copy File` (single-line editing,
   Enter/ESC, pre-populated `.BAK`).
-- [ ] Render 50x7 Archetype C modal: `Create Dir`.
-- [ ] Implement CP/M storage backends:
+- [x] Render 50x7 Archetype C modal: `Create Dir`.
+- [x] Implement CP/M storage backends:
   - [x] BDOS Call 19 (Delete File) with `WORK_FCB`.
   - [x] BDOS Call 23 (Rename File) with 36-byte dual FCB.
   - [x] BDOS Call 15/22/20/21/16 sequential chunked stream copy.
-- [ ] Connect FAT volume operations via `plugins/fat/` on FAT drives.
-- [ ] Update Row 20 & 21 action footers in `DRAW_DIR_BROWSER_FRAME` to
+- [x] Connect FAT volume operations via `plugins/fat/` on FAT drives.
+- [x] Update Row 20 & 21 action footers in `DRAW_DIR_BROWSER_FRAME` to
   display uppercase `'D'`, `'R'`, `'C'`, `'N'` hint keys (`[D]=Del
   [R]=Ren [C]=Copy [N]=NewDir Enter [D:][U:]`).
 - [x] Validate TPA headroom (`python3 check_tpa.py SE.COM`) maintains positive
