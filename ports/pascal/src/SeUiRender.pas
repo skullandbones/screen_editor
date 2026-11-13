@@ -306,7 +306,11 @@ begin
     end
     else
     begin
-      linesCnt := (er - sr) + 1;
+      linesCnt := er - sr;
+      if ec > 0 then
+        Inc(linesCnt)
+      else if linesCnt = 0 then
+        linesCnt := 1;
       if linesCnt = 1 then
         field4 := 'Sel: 1 line'
       else
@@ -328,7 +332,11 @@ begin
     end
     else
     begin
-      linesCnt := (er - sr) + 1;
+      linesCnt := er - sr;
+      if ec > 0 then
+        Inc(linesCnt)
+      else if linesCnt = 0 then
+        linesCnt := 1;
       if linesCnt = 1 then
         field4 := 'Block: 1 line'
       else if linesCnt >= 100 then
