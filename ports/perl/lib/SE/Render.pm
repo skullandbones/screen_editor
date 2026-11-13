@@ -91,7 +91,12 @@ sub render_status_bar {
             my $unit = ($chars == 1) ? "char" : "chars";
             $field4 = sprintf("Sel: %d %s", $chars, $unit);
         } else {
-            my $lines = ($er - $sr) + 1;
+            my $lines = $er - $sr;
+            if ($ec > 0) {
+                $lines++;
+            } elsif ($lines == 0) {
+                $lines = 1;
+            }
             my $unit = ($lines == 1) ? "line" : "lines";
             $field4 = sprintf("Sel: %d %s", $lines, $unit);
         }
@@ -112,7 +117,12 @@ sub render_status_bar {
                 $field4 = sprintf("Block: %d chars", $chars);
             }
         } else {
-            my $lines = ($er - $sr) + 1;
+            my $lines = $er - $sr;
+            if ($ec > 0) {
+                $lines++;
+            } elsif ($lines == 0) {
+                $lines = 1;
+            }
             if ($lines == 1) {
                 $field4 = "Block: 1 line";
             } elsif ($lines >= 100) {
