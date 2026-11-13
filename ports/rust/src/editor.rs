@@ -5,7 +5,6 @@
  * Adheres strictly to UI_UX_DESIGN.md Section 6 and Section 10.
  */
 
-use crate::beautify::*;
 use crate::block::*;
 use crate::buffer::*;
 use crate::config::*;
@@ -756,7 +755,6 @@ pub fn editor_handle_key(k: u8) {
         }
         KEY_CTRL_C => do_copy_block(),
         KEY_CTRL_X => do_move_block(),
-        KEY_CTRL_Y => beautify_buffer(),
         KEY_CTRL_F => {
             let _ = do_ctrl_f_find();
         }

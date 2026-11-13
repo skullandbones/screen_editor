@@ -668,7 +668,7 @@ pub fn plugin_init_registry() {
             builtin_rot13_exec,
         )
     });
-    let db = DESC_BEAUTIFY.get_or_init(|| {
+    let _db = DESC_BEAUTIFY.get_or_init(|| {
         make_builtin_desc(
             "BEAUTIFY",
             "Mutates Active Document",
@@ -715,14 +715,14 @@ pub fn plugin_init_registry() {
         capabilities: SE_CAP_DOC_MUTATE,
     };
     reg[2] = PluginSlot {
-        active: true,
-        is_builtin: true,
+        active: false,
+        is_builtin: false,
         handle: ptr::null_mut(),
-        desc: db as *const SePluginDesc,
+        desc: ptr::null(),
         so_path: String::new(),
-        name: "BEAUTIFY".to_string(),
-        description: "Mutates Active Document".to_string(),
-        capabilities: SE_CAP_DOC_MUTATE,
+        name: String::new(),
+        description: String::new(),
+        capabilities: 0,
     };
 }
 
@@ -876,6 +876,18 @@ pub fn plugin_autoload_mgr() {
                 }
             }
             break;
+        }
+    }
+
+    let slot2_empty = {
+        let reg = get_registry().lock().unwrap();
+        !reg[2].active
+    };
+    if slot2_empty {
+        if Path::new("plugins/beautify.so").exists() {
+            plugin_load_so_into_slot(2, "plugins/beautify.so");
+        } else if Path::new("./beautify.so").exists() {
+            plugin_load_so_into_slot(2, "./beautify.so");
         }
     }
 
