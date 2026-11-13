@@ -565,6 +565,18 @@ PROC editor handle key = (INT k) VOID: (
     move left
   ELIF k = key right THEN
     move right
+  ELIF k = key shift up THEN
+    start new block at cursor;
+    move up
+  ELIF k = key shift down THEN
+    start new block at cursor;
+    move down
+  ELIF k = key shift left THEN
+    start new block at cursor;
+    move left
+  ELIF k = key shift right THEN
+    start new block at cursor;
+    move right
   ELIF k = key home OR k = key ctrl a THEN
     do ctrl a home
   ELIF k = key end OR k = key ctrl e THEN
@@ -623,8 +635,7 @@ PROC editor handle key = (INT k) VOID: (
     FI
   ELIF k = key ctrl b THEN
     toggle block mode;
-    render status bar;
-    locate cursor
+    render all lines
   ELIF k = key ctrl c THEN
     do copy block
   ELIF k = key ctrl x THEN
@@ -636,6 +647,8 @@ PROC editor handle key = (INT k) VOID: (
     do ctrl f find
   ELIF k = key ctrl n THEN
     do ctrl n next
+  ELIF k = key ctrl r THEN
+    do ctrl r replace
   ELIF k = key ctrl l THEN
     STRING line num str := "";
     INT res = modal prompt text("Goto Line", "Goto line: ",
@@ -722,7 +735,11 @@ PROC editor handle key = (INT k) VOID: (
       render all lines
     FI
   ELIF k = key ctrl p THEN
-    show plugin palette
+    IF UPB g search query > 0 THEN
+      do ctrl p prev
+    ELSE
+      show plugin palette
+    FI
   ELIF k = key ctrl q THEN
     IF modal confirm save changes /= modal res cancel THEN
       g exit flag := 1
