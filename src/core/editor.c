@@ -21,7 +21,6 @@
 #include "../include/ui_modal.h"
 #include "../include/ui_browser.h"
 #include "../include/file_io.h"
-#include "../include/beautify.h"
 #include "../include/plugin.h"
 #include "../include/hal.h"
 
@@ -883,7 +882,6 @@ int editor_handle_key(int key)
             show_splash_screen();
         }
         break;
-    case KEY_CTRL_Y: do_ctrl_y_beautify(); break;
     case KEY_CTRL_K:
         if (g_block_mode != BLOCK_MODE_OFF) {
             do_block_menu_popup();

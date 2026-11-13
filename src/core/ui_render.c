@@ -847,7 +847,7 @@ static const char *s_help_lines[22] = {
   s_press_any_key
 };
 #else
-static const char *s_help_lines[22] = {
+static const char *s_help_lines[21] = {
     s_eq,
     "                               EDITOR MODE KEYS",
     s_eq,
@@ -857,7 +857,6 @@ static const char *s_help_lines[22] = {
     "    Ctrl+W           Close file to splash    Ctrl+Q          Quit to OS",
     "    Ctrl+K           Help / Solidify block   Ctrl+P          "
     "Plugins pop-up",
-    "    Ctrl+Y           Beautify text",
     "  NAVIGATION & SEARCH:",
     "    Arrow Keys       Move Up/Down/Left/Right Ctrl+A / Home   "
     "Start of line",
@@ -932,7 +931,11 @@ static void show_tier1_screen(const char **lines, size_t count,
 
 void show_help_screen(void)
 {
+#ifdef __CPM__
     show_tier1_screen(s_help_lines, 22, 78, PLUG_CTX_HELP);
+#else
+    show_tier1_screen(s_help_lines, 21, 78, PLUG_CTX_HELP);
+#endif
 }
 
 void show_about_screen(void)
