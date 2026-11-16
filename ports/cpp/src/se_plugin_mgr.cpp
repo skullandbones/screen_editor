@@ -40,18 +40,6 @@ static uint16_t s_host_cur_doc_row = 0;
 static uint16_t s_host_cur_col = 0;
 static uint8_t s_host_doc_modified = 0;
 
-static void run_rot13_line() {
-    for (uint16_t i = 0; i < s_host_active_line_len; ++i) {
-        char ch = s_host_active_line_buf[i];
-        if (ch >= 'a' && ch <= 'z') {
-            s_host_active_line_buf[i] =
-                static_cast<char>('a' + ((ch - 'a' + 13) % 26));
-        } else if (ch >= 'A' && ch <= 'Z') {
-            s_host_active_line_buf[i] =
-                static_cast<char>('A' + ((ch - 'A' + 13) % 26));
-        }
-    }
-}
 
 static void run_wordcount() {
     auto& b = get_buffer();
@@ -99,23 +87,6 @@ static const se_plugin_desc_t s_desc_wordcnt = {
     nullptr
 };
 
-static int builtin_rot13_exec(const se_host_api_t* host, void* arg) {
-    (void)host; (void)arg;
-    run_rot13_line();
-    return SE_PLUGIN_LINE_MOD;
-}
-
-static const se_plugin_desc_t s_desc_rot13 = {
-    SE_PLUGIN_MAGIC,
-    SE_PLUGIN_ABI_VERSION,
-    SE_CAP_DOC_MUTATE,
-    "ROT13",
-    "Mutates Active Document",
-    builtin_rot13_exec,
-    nullptr,
-    nullptr,
-    nullptr
-};
 
 static int builtin_beautify_exec(const se_host_api_t* host, void* arg) {
     (void)host; (void)arg;
@@ -394,12 +365,6 @@ void plugin_init_registry() {
     s_slots[0].desc = &s_desc_wordcnt;
     s_slots[0].name = s_desc_wordcnt.name;
     s_slots[0].capabilities = s_desc_wordcnt.capabilities;
-
-    s_slots[1].active = true;
-    s_slots[1].is_builtin = true;
-    s_slots[1].desc = &s_desc_rot13;
-    s_slots[1].name = s_desc_rot13.name;
-    s_slots[1].capabilities = s_desc_rot13.capabilities;
 }
 
 int plugin_load_so_into_slot(int slot, const char* so_path) {
@@ -581,6 +546,14 @@ void plugin_autoload_mgr() {
             }
         }
         std::fclose(fp);
+    }
+
+    if (!s_slots[1].active) {
+        if (access("plugins/rot13.so", R_OK) == 0) {
+            plugin_load_so_into_slot(1, "plugins/rot13.so");
+        } else if (access("./rot13.so", R_OK) == 0) {
+            plugin_load_so_into_slot(1, "./rot13.so");
+        }
     }
 
     if (!s_slots[2].active) {

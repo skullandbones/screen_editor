@@ -20,6 +20,8 @@ import time
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
 SE_BIN = os.environ.get("SE_BIN", os.path.join(PROJECT_DIR, "se-linux"))
+if not os.path.isabs(SE_BIN):
+    SE_BIN = os.path.abspath(SE_BIN)
 SO_PATH = os.path.join(PROJECT_DIR, "plugins", "rot13.so")
 
 SRC = b"Hello World 123\n"
