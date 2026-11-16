@@ -36,6 +36,8 @@ public final class PluginManager {
     }
 
     private static final Slot[] slots = new Slot[8];
+    public static String searchPath = "plugins:./plugins:.";
+    public static boolean autoProbe = true;
     private static boolean jniLoaded = false;
 
     static {
@@ -185,6 +187,76 @@ public final class PluginManager {
         return res;
     }
 
+    public static String resolveSoPath(String name) {
+        if (name == null || name.isEmpty()) return null;
+        if (name.contains("/")) {
+            File f = new File(name);
+            return f.exists() ? f.getPath() : null;
+        }
+
+        int dot = name.lastIndexOf('.');
+        String base = (dot > 0) ? name.substring(0, dot) : name;
+        String baseLower = base.toLowerCase();
+
+        String[] dirs = searchPath.split(":");
+        for (String d : dirs) {
+            String dir = d.trim();
+            if (dir.isEmpty()) continue;
+            if (name.endsWith(".so")) {
+                File probe = new File(dir, name);
+                if (probe.exists()) return probe.getPath();
+            }
+            File probe = new File(dir, baseLower + ".so");
+            if (probe.exists()) return probe.getPath();
+        }
+        return null;
+    }
+
+    public static boolean savePluginCfg() {
+        File cfg = new File("plugins");
+        File target = cfg.exists() ? new File("plugins/PLUGIN.CFG")
+                                  : new File("PLUGIN.CFG");
+        try (java.io.PrintWriter pw = new java.io.PrintWriter(
+                new java.io.FileWriter(target))) {
+            pw.println("# Linux Screen Editor (SE) Plugin Configuration");
+            pw.println("SEARCH_PATH=" + searchPath);
+            pw.println("AUTO_PROBE=" + (autoProbe ? "1" : "0"));
+            pw.println();
+
+            for (int i = 0; i < 8; ++i) {
+                if (slots[i].active && slots[i].soPath != null &&
+                    !slots[i].soPath.isEmpty()) {
+                    File sf = new File(slots[i].soPath);
+                    pw.println("SLOT" + i + "=" + sf.getName());
+                } else {
+                    pw.println("SLOT" + i + "=");
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            try (java.io.PrintWriter pw = new java.io.PrintWriter(
+                    new java.io.FileWriter("PLUGIN.CFG"))) {
+                pw.println("# Linux Screen Editor (SE) Plugin Configuration");
+                pw.println("SEARCH_PATH=" + searchPath);
+                pw.println("AUTO_PROBE=" + (autoProbe ? "1" : "0"));
+                pw.println();
+
+                for (int i = 0; i < 8; ++i) {
+                    if (slots[i].active && slots[i].soPath != null &&
+                        !slots[i].soPath.isEmpty()) {
+                        File sf = new File(slots[i].soPath);
+                        pw.println("SLOT" + i + "=" + sf.getName());
+                    } else {
+                        pw.println("SLOT" + i + "=");
+                    }
+                }
+                return true;
+            } catch (Exception e2) {
+                return false;
+            }
+        }
+    }
+
     public static void autoload() {
         File cfg = new File("plugins/PLUGIN.CFG");
         if (!cfg.exists()) {
@@ -195,26 +267,35 @@ public final class PluginManager {
                 String line;
                 while ((line = br.readLine()) != null) {
                     line = line.trim();
+                    if (line.isEmpty() || line.startsWith("#") ||
+                        line.startsWith(";")) {
+                        continue;
+                    }
+                    if (line.startsWith("SEARCH_PATH=")) {
+                        String sp = line.substring(12).trim();
+                        if (sp.equals("default") || sp.isEmpty()) {
+                            searchPath = "plugins:./plugins:.";
+                        } else {
+                            searchPath = sp;
+                        }
+                        continue;
+                    }
+                    if (line.startsWith("AUTO_PROBE=")) {
+                        String v = line.substring(11).trim();
+                        autoProbe = v.equals("1") ||
+                                    v.equalsIgnoreCase("y");
+                        continue;
+                    }
                     if (line.startsWith("SLOT") && line.length() >= 7 &&
                         line.charAt(5) == '=') {
                         int slot = line.charAt(4) - '0';
                         if (slot >= 0 && slot < 8) {
                             String name = line.substring(6).trim();
-                            File direct = new File(name);
-                            if (direct.exists()) {
-                                loadSoIntoSlot(slot, direct.getPath());
-                                continue;
-                            }
-                            int dot = name.lastIndexOf('.');
-                            String base = (dot > 0) ?
-                                          name.substring(0, dot) : name;
-                            base = base.toLowerCase();
-                            File probe1 = new File("plugins/" + base + ".so");
-                            File probe2 = new File("./" + base + ".so");
-                            if (probe1.exists()) {
-                                loadSoIntoSlot(slot, probe1.getPath());
-                            } else if (probe2.exists()) {
-                                loadSoIntoSlot(slot, probe2.getPath());
+                            if (!name.isEmpty()) {
+                                String resolved = resolveSoPath(name);
+                                if (resolved != null) {
+                                    loadSoIntoSlot(slot, resolved);
+                                }
                             }
                         }
                     }
@@ -222,43 +303,22 @@ public final class PluginManager {
             } catch (Exception e) {}
         }
 
-        if (!slots[0].active) {
-            File p1 = new File("plugins/wordcnt.so");
-            File p2 = new File("./wordcnt.so");
-            if (p1.exists()) {
-                loadSoIntoSlot(0, p1.getPath());
-            } else if (p2.exists()) {
-                loadSoIntoSlot(0, p2.getPath());
+        if (autoProbe) {
+            if (!slots[0].active) {
+                String p = resolveSoPath("wordcnt.so");
+                if (p != null) loadSoIntoSlot(0, p);
             }
-        }
-
-        if (!slots[1].active) {
-            File p1 = new File("plugins/rot13.so");
-            File p2 = new File("./rot13.so");
-            if (p1.exists()) {
-                loadSoIntoSlot(1, p1.getPath());
-            } else if (p2.exists()) {
-                loadSoIntoSlot(1, p2.getPath());
+            if (!slots[1].active) {
+                String p = resolveSoPath("rot13.so");
+                if (p != null) loadSoIntoSlot(1, p);
             }
-        }
-
-        if (!slots[2].active) {
-            File p1 = new File("plugins/beautify.so");
-            File p2 = new File("./beautify.so");
-            if (p1.exists()) {
-                loadSoIntoSlot(2, p1.getPath());
-            } else if (p2.exists()) {
-                loadSoIntoSlot(2, p2.getPath());
+            if (!slots[2].active) {
+                String p = resolveSoPath("beautify.so");
+                if (p != null) loadSoIntoSlot(2, p);
             }
-        }
-
-        if (!slots[3].active) {
-            File p1 = new File("plugins/markdown.so");
-            File p2 = new File("./markdown.so");
-            if (p1.exists()) {
-                loadSoIntoSlot(3, p1.getPath());
-            } else if (p2.exists()) {
-                loadSoIntoSlot(3, p2.getPath());
+            if (!slots[3].active) {
+                String p = resolveSoPath("markdown.so");
+                if (p != null) loadSoIntoSlot(3, p);
             }
         }
     }
@@ -566,6 +626,10 @@ public final class PluginManager {
 
         while (true) {
             UIModal.drawFrame(top, left, width, height, "Plugin Manager");
+            String spDisp = (searchPath.length() > 46) ?
+                searchPath.substring(0, 46) : searchPath;
+            UIModal.drawRowLeft(top + 2, left, width,
+                String.format("  Search: %-46s", spDisp));
             UIModal.drawRowLeft(top + 3, left, width,
                                 "   Slot  Name      Status      Type");
 
@@ -589,7 +653,7 @@ public final class PluginManager {
             UIModal.drawHorizBorder(top + 12, left, width);
             UIModal.drawRowCentered(
                 top + 13, left, width,
-                "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit");
+                "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]");
             HAL.consoleFlush();
 
             int k = HAL.keyboardWaitKey();
@@ -602,6 +666,25 @@ public final class PluginManager {
                 sel = (sel + 1) % 8;
             } else if (k >= '0' && k <= '7') {
                 sel = k - '0';
+            } else if (k == 'p' || k == 'P') {
+                StringBuilder spBuf = new StringBuilder();
+                spBuf.append(searchPath);
+                int res = UIModal.promptText("Plugin Search Path",
+                                             "Path (colon-separated):",
+                                             spBuf, 128);
+                if (res == Constants.MODAL_RES_OK && spBuf.length() > 0) {
+                    searchPath = spBuf.toString().trim();
+                }
+            } else if (k == 's' || k == 'S') {
+                if (savePluginCfg()) {
+                    UIModal.alert("Save Plugin Configuration",
+                        "[Saved to PLUGIN.CFG]",
+                        "Press any key to continue");
+                } else {
+                    UIModal.alert("Save Failed",
+                        "Could not write to PLUGIN.CFG",
+                        "Press any key to continue");
+                }
             } else if (k == 'u' || k == 'U') {
                 unloadSlot(sel);
             } else if (k == 'l' || k == 'L') {
@@ -610,7 +693,10 @@ public final class PluginManager {
                                              "Enter .so path:",
                                              pathBuf, 128);
                 if (res == Constants.MODAL_RES_OK && pathBuf.length() > 0) {
-                    if (loadSoIntoSlot(sel, pathBuf.toString()) < 0) {
+                    String raw = pathBuf.toString().trim();
+                    String resolved = resolveSoPath(raw);
+                    String target = (resolved != null) ? resolved : raw;
+                    if (loadSoIntoSlot(sel, target) < 0) {
                         String err = nativeDlError();
                         UIModal.alert("Load Failed",
                             "Could not load shared object.",
