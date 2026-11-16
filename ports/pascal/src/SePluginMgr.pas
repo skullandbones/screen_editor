@@ -159,10 +159,6 @@ var
   HostDocModified: Byte;
   HostDocFilenameBuf: array[0..511] of AnsiChar;
 
-  { Built-in plugin descriptors }
-  GDescWordcnt: TSePluginDesc;
-  GDescBeautify: TSePluginDesc;
-
 function PadRight(const S: string; W: Integer): string;
 begin
   Result := S;
@@ -509,82 +505,11 @@ begin
   GHostApi.save_file_dialog := @HostApiSaveFileDialog;
 end;
 
-procedure RunWordCount;
-var
-  cr, cc, tot, r, i, lineLen, words, chars: Cardinal;
-  line: TBytes;
-  inWord: Boolean;
-  ch: Byte;
-  msg1, msg2: string;
-begin
-  GetCurPos(cr, cc);
-  PackLine(cr);
-  tot := GetTotalLines;
-  words := 0;
-  chars := 0;
-
-  for r := 0 to tot - 1 do
-  begin
-    line := GetLineBytes(r);
-    lineLen := Length(line);
-    Inc(chars, lineLen);
-    inWord := False;
-    if lineLen > 0 then
-      for i := 0 to lineLen - 1 do
-      begin
-        ch := line[i];
-        if (ch = 32) or (ch = 9) then
-          inWord := False
-        else if not inWord then
-        begin
-          inWord := True;
-          Inc(words);
-        end;
-      end;
-  end;
-
-  msg1 := 'Lines: ' + IntToStr(tot) + '    Words: ' + IntToStr(words);
-  msg2 := 'Characters: ' + IntToStr(chars);
-  ModalAlert('Word Count', msg1, msg2);
-end;
-
-function BuiltinWordcntExec(host: PSeHostApi; arg: Pointer): LongInt; cdecl;
-begin
-  RunWordCount;
-  Result := SE_PLUGIN_OK;
-end;
-
-function BuiltinBeautifyExec(host: PSeHostApi; arg: Pointer): LongInt; cdecl;
-begin
-  BeautifyBuffer;
-  Result := SE_PLUGIN_DOC_MOD;
-end;
-
-procedure InitBuiltinDescs;
-begin
-  FillChar(GDescWordcnt, SizeOf(GDescWordcnt), 0);
-  GDescWordcnt.magic := SE_PLUGIN_MAGIC;
-  GDescWordcnt.abi_version := SE_PLUGIN_ABI_VERSION;
-  GDescWordcnt.capabilities := SE_CAP_MODAL_UI;
-  StrPCopy(GDescWordcnt.name, 'WORDCNT');
-  StrPCopy(GDescWordcnt.description, 'Modal Dialog Summary');
-  GDescWordcnt.execute := @BuiltinWordcntExec;
-
-  FillChar(GDescBeautify, SizeOf(GDescBeautify), 0);
-  GDescBeautify.magic := SE_PLUGIN_MAGIC;
-  GDescBeautify.abi_version := SE_PLUGIN_ABI_VERSION;
-  GDescBeautify.capabilities := SE_CAP_DOC_MUTATE;
-  StrPCopy(GDescBeautify.name, 'BEAUTIFY');
-  StrPCopy(GDescBeautify.description, 'Mutates Active Document');
-  GDescBeautify.execute := @BuiltinBeautifyExec;
-end;
-
 procedure PluginInitRegistry;
 var
   i: Byte;
 begin
   InitHostApi;
-  InitBuiltinDescs;
 
   for i := 0 to PLUGIN_MAX_SLOTS - 1 do
   begin
@@ -596,12 +521,6 @@ begin
     GPluginSlots[i].name := '';
     GPluginSlots[i].capabilities := 0;
   end;
-
-  GPluginSlots[0].active := True;
-  GPluginSlots[0].is_builtin := True;
-  GPluginSlots[0].desc := @GDescWordcnt;
-  GPluginSlots[0].name := 'WORDCNT';
-  GPluginSlots[0].capabilities := SE_CAP_MODAL_UI;
 
   GInitialized := True;
 end;
@@ -759,6 +678,15 @@ begin
       end;
     end;
     CloseFile(f);
+  end;
+
+  { Probe for wordcnt.so if slot 0 is empty }
+  if not GPluginSlots[0].active then
+  begin
+    if FileExists('plugins/wordcnt.so') then
+      PluginLoadSoIntoSlot(0, 'plugins/wordcnt.so')
+    else if FileExists('./wordcnt.so') then
+      PluginLoadSoIntoSlot(0, './wordcnt.so');
   end;
 
   { Probe for rot13.so if slot 1 is empty }
