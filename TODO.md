@@ -9760,3 +9760,120 @@ assembly modifications.
   12 Linux variants.
 - [x] Verify `tests/test_directory_navigation.py` passes 100% across all
   12 Linux variants.
+
+
+## 15. Conversion of WORDCNT to a Shared Object (.so) Plugin (Linux SE)
+
+### 15.1 Architectural Overview & Shared Library Contract
+- **Objective**:
+  - Transition WORDCNT from a built-in hardcoded module in Slot 0 into an
+    external, dynamically loaded 64-bit Linux shared library
+    (`plugins/wordcnt.so`).
+  - Align with `BEAUTIFY` (`plugins/beautify.so`), `MARKDOWN`
+    (`plugins/markdown.so`), and `ROT13` (`plugins/rot13.so`) dynamic C ABI
+    architecture (`se_plugin_abi.h`).
+- **Shared Object Specification**:
+  - Source location: `plugins/wordcnt/wordcnt.c` and
+    `plugins/wordcnt/wordcnt.h`.
+  - Exported symbol: `const se_plugin_desc_t *se_plugin_get_descriptor(void)`.
+  - Capabilities: `SE_CAP_MODAL_UI | SE_CAP_HAS_ABOUT` (`0x0018`).
+  - Name: `"WORDCNT"`, Description: `"Document Statistics"`.
+  - Action 0 (`exec`): Document statistics calculation (lines, words, and
+    characters) presented via `host->modal_alert("Word Count", msg1, msg2)`.
+  - Action 1 (`about`): Modal alert displaying plugin version and metadata.
+
+### 15.2 Build System & Packaging
+- **Makefile Targets**:
+  - Define `WORDCNT_SO = $(PLUGINS_LINUX_DIR)/wordcnt.so`.
+  - Add build rule for `$(WORDCNT_SO)` using `plugins/wordcnt/wordcnt.c`.
+  - Include `$(WORDCNT_SO)` in `plugins-linux` and `test-linux` dependencies.
+
+### 15.3 Profile-by-Profile Work Breakdown (Linux SE Profiles)
+
+- [x] **Profile 4: Linux Native C Profile (`se-linux`)**
+  - Assigned file: `src/core/plugin_mgr.c`.
+  - Remove built-in `WORDCNT` registration and in-memory execution.
+  - Leave slot 0 inactive by default in `plugin_init_registry()`.
+  - Add autoload probe for `plugins/wordcnt.so` and `./wordcnt.so` into slot 0.
+  - Verify dynamic loading and execution.
+
+- [x] **Profile 16: Linux Native C++ Profile (`se-cpp` / `ports/cpp/`)**
+  - Assigned file: `ports/cpp/src/se_plugin_mgr.cpp`.
+  - Remove hardcoded `WORDCNT` built-in registration and in-memory execution.
+  - Add autoload probe for `plugins/wordcnt.so` and `./wordcnt.so` into slot 0.
+  - Verify dynamic loading and execution.
+
+- [x] **Profile 6: Linux Native Rust Profile (`se-rs` / `ports/rust/`)**
+  - Assigned file: `ports/rust/src/plugin_mgr.rs`.
+  - Remove hardcoded `WORDCNT` built-in registration and in-memory execution.
+  - Add autoload probe for `plugins/wordcnt.so` and `./wordcnt.so` into slot 0.
+  - Verify dynamic loading and execution.
+
+- [x] **Profile 7: Linux Native Python Profile (`se-py` / `ports/python/`)**
+  - Assigned file: `ports/python/se/plugin.py`.
+  - Remove hardcoded `WORDCNT` built-in registration and in-memory execution.
+  - Add autoload probe for `plugins/wordcnt.so` and `./wordcnt.so` into slot 0.
+  - Verify dynamic loading and execution.
+
+- [x] **Profile 9: Linux Native Pascal Profile (`se-pas` / `ports/pascal/`)**
+  - Assigned file: `ports/pascal/src/SePluginMgr.pas`.
+  - Remove hardcoded `WORDCNT` built-in registration and in-memory execution.
+  - Add autoload probe for `plugins/wordcnt.so` and `./wordcnt.so` into slot 0.
+  - Verify dynamic loading and execution.
+
+- [x] **Profile 10: Linux Native Ada Profile (`se-ada` / `ports/ada/`)**
+  - Assigned file: `ports/ada/src/se_plugin_mgr.adb`.
+  - Remove hardcoded `WORDCNT` built-in registration and in-memory execution.
+  - Add autoload probe for `plugins/wordcnt.so` and `./wordcnt.so` into slot 0.
+  - Verify dynamic loading and execution.
+
+- [x] **Profile 11: Linux Native Algol 68 Profile (`se-a68` / `ports/a68/`)**
+  - Assigned file: `ports/a68/src/se_plugin_bridge.c`, `se_plugin_mgr.a68`.
+  - Remove hardcoded `WORDCNT` built-in registration and in-memory execution.
+  - Add autoload probe for `plugins/wordcnt.so` and `./wordcnt.so` into slot 0.
+  - Verify dynamic loading and execution.
+
+- [x] **Profile 12: Linux Native Go Profile (`se-go` / `ports/go/`)**
+  - Assigned file: `ports/go/cmd/se-go/plugin.go`.
+  - Remove hardcoded `WORDCNT` built-in registration and in-memory execution.
+  - Add autoload probe for `plugins/wordcnt.so` and `./wordcnt.so` into slot 0.
+  - Verify dynamic loading and execution.
+
+- [x] **Profile 13: Linux Native Fortran Profile (`se-for` / `ports/fortran/`)**
+  - Assigned file: `ports/fortran/src/se_plugin_mgr.f90`.
+  - Remove hardcoded `WORDCNT` built-in registration and in-memory execution.
+  - Add autoload probe for `plugins/wordcnt.so` and `./wordcnt.so` into slot 0.
+  - Verify dynamic loading and execution.
+
+- [x] **Profile 14: Linux Native Perl Profile (`se-pl` / `ports/perl/`)**
+  - Assigned file: `ports/perl/lib/SE/Plugin.pm`.
+  - Remove hardcoded `WORDCNT` built-in registration and in-memory execution.
+  - Add autoload probe for `plugins/wordcnt.so` and `./wordcnt.so` into slot 0.
+  - Verify dynamic loading and execution.
+
+- [x] **Profile 15: Common Lisp Profile (`se-lisp` / `ports/lisp/`)**
+  - Assigned file: `ports/lisp/src/plugin.lisp`.
+  - Remove hardcoded `WORDCNT` built-in registration and in-memory execution.
+  - Add autoload probe for `plugins/wordcnt.so` and `./wordcnt.so` into slot 0.
+  - Verify dynamic loading and execution.
+
+- [x] **Profile 17: Linux Native Java Profile (`se-java` / `ports/java/`)**
+  - Assigned file: `ports/java/src/se/PluginManager.java`.
+  - Remove hardcoded `WORDCNT` built-in registration and in-memory execution.
+  - Add autoload probe for `plugins/wordcnt.so` and `./wordcnt.so` into slot 0.
+  - Verify dynamic loading and execution.
+
+### 15.4 Test Automation & Validation
+- [x] Create `tests/test_linux_wordcnt_plugin.py` to verify dynamic loading,
+  Plugin Palette execution, document statistics calculation, and modal dialog.
+- [x] Update `tests/test_linux_rot13_plugin.py`,
+  `tests/test_linux_beautify_plugin.py`, and `tests/test_linux_native.py`
+  fixture staging to expose `wordcnt.so` in temporary test directories.
+- [x] Verify `tests/test_linux_wordcnt_plugin.py` passes 100% across all
+  12 Linux variants.
+- [x] Verify `tests/test_linux_rot13_plugin.py` and
+  `tests/test_linux_beautify_plugin.py` pass 100% across all 12 Linux variants.
+- [x] Verify `tests/test_shell_terminal_restore.py` passes 100% across all
+  12 Linux variants.
+- [x] Verify `tests/test_directory_navigation.py` passes 100% across all
+  12 Linux variants.
