@@ -44,23 +44,6 @@ my %z80_mnemonics = map { $_ => 1 } (
     "ORG", "INCLUDE", "ALIGN", "PUBLIC", "EXTERN"
 );
 
-sub run_word_count {
-    my $tot = scalar(@SE::Buffer::lines);
-    my $words = 0;
-    my $chars = 0;
-
-    for my $line (@SE::Buffer::lines) {
-        $chars += length($line);
-        my @w = split(/\s+/, $line);
-        shift @w if scalar(@w) > 0 && $w[0] eq '';
-        $words += scalar(@w);
-    }
-    my $msg1 = sprintf("Lines: %d    Words: %d", $tot, $words);
-    my $msg2 = sprintf("Characters: %d", $chars);
-    SE::Modal::alert("Word Count", $msg1, $msg2);
-    return SE_PLUGIN_OK;
-}
-
 sub beautify_z80_line {
     my ($src) = @_;
     my $s = $src // "";
@@ -346,16 +329,16 @@ sub init {
         };
     }
 
-    # Slot 0: WORDCNT (Built-in)
+    # Slot 0: Empty by default (loaded dynamically from wordcnt.so)
     $slots[0] = {
         slot_id      => 0,
-        active       => 1,
-        is_builtin   => 1,
-        name         => "WORDCNT",
-        description  => "Modal Dialog Summary",
-        capabilities => SE_CAP_MODAL_UI,
+        active       => 0,
+        is_builtin   => 0,
+        name         => "",
+        description  => "",
+        capabilities => 0,
         so_path      => "",
-        builtin_exec => \&run_word_count,
+        builtin_exec => undef,
     };
 
     # Slot 1: Empty by default (loaded dynamically from rot13.so)
@@ -481,6 +464,22 @@ sub autoload_plugins {
             }
             close($fh);
             last;
+        }
+    }
+
+    if (!$slots[0]->{active}) {
+        my @probes = (
+            "plugins/wordcnt.so",
+            "./wordcnt.so",
+            "wordcnt.so",
+            "$FindBin::Bin/plugins/wordcnt.so",
+            "$FindBin::Bin/../plugins/wordcnt.so",
+        );
+        for my $p (@probes) {
+            if (-f $p) {
+                load_so_into_slot(0, $p);
+                last;
+            }
         }
     }
 
