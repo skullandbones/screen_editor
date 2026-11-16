@@ -280,23 +280,6 @@ type pluginSlot struct {
 
 var gPluginSlots [8]pluginSlot
 
-func runRot13Line() {
-	gBuf.mu.Lock()
-	for i := 0; i < len(gBuf.activeLineBuf); i++ {
-		ch := gBuf.activeLineBuf[i]
-		if ch >= 'a' && ch <= 'z' {
-			gBuf.activeLineBuf[i] = 'a' + ((ch - 'a' + 13) % 26)
-		} else if ch >= 'A' && ch <= 'Z' {
-			gBuf.activeLineBuf[i] = 'A' + ((ch - 'A' + 13) % 26)
-		}
-	}
-	gBuf.activeLineDirty = 1
-	gBuf.fileModified = 1
-	cr := gBuf.curRow
-	gBuf.mu.Unlock()
-	packLine(cr)
-}
-
 func runWordCount() {
 	cr, _ := getCurPos()
 	packLine(cr)
@@ -518,9 +501,7 @@ func goHostShowCursor() {
 
 //export goHostSetStatusMsg
 func goHostSetStatusMsg(msg *C.char) {
-	if msg != nil {
-		modalNotifyStatus("Plugin", C.GoString(msg))
-	}
+	_ = msg
 }
 
 //export goHostRedrawScreen
@@ -648,13 +629,6 @@ func pluginInitRegistry() {
 		name:      "WORDCNT",
 		descText:  "Modal Dialog Summary",
 		caps:      C.SE_CAP_MODAL_UI,
-	}
-	gPluginSlots[1] = pluginSlot{
-		active:    true,
-		isBuiltin: true,
-		name:      "ROT13",
-		descText:  "Mutates Active Document",
-		caps:      C.SE_CAP_DOC_MUTATE,
 	}
 }
 
@@ -791,6 +765,14 @@ func pluginAutoloadMgr() {
 		break
 	}
 
+	if !gPluginSlots[1].active {
+		if _, err := os.Stat("plugins/rot13.so"); err == nil {
+			pluginLoadSoIntoSlot(1, "plugins/rot13.so")
+		} else if _, err := os.Stat("./rot13.so"); err == nil {
+			pluginLoadSoIntoSlot(1, "./rot13.so")
+		}
+	}
+
 	if !gPluginSlots[2].active {
 		if _, err := os.Stat("plugins/beautify.so"); err == nil {
 			pluginLoadSoIntoSlot(2, "plugins/beautify.so")
@@ -837,10 +819,6 @@ func pluginExecSlot(slot int, action int) int {
 			if slot == 0 {
 				runWordCount()
 				return 0
-			} else if slot == 1 {
-				runRot13Line()
-				renderAllLines()
-				return 1
 			} else if slot == 2 {
 				beautifyAssemblyBuffer()
 				return 2

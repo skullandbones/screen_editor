@@ -161,7 +161,6 @@ var
 
   { Built-in plugin descriptors }
   GDescWordcnt: TSePluginDesc;
-  GDescRot13: TSePluginDesc;
   GDescBeautify: TSePluginDesc;
 
 function PadRight(const S: string; W: Integer): string;
@@ -196,9 +195,10 @@ begin
     GCurRow := HostCurDocRow;
     GCurCol := HostCurCol;
     GTargetVisCol := GCurCol;
-    UnpackLine(GCurRow);
   end;
-  GFileModified := HostDocModified;
+  UnpackLine(GCurRow);
+  if HostDocModified <> 0 then
+    GFileModified := 1;
 end;
 
 function HostApiFetchLine(row: Word; dest: PChar; max_len: SizeUInt): Word;
@@ -238,7 +238,10 @@ begin
   else
     SetLength(bytes, 0);
   SetLineBytes(row, bytes);
+  if row = GCurRow then
+    UnpackLine(row);
   GFileModified := 1;
+  HostDocModified := 1;
   Result := 0;
 end;
 
@@ -381,8 +384,7 @@ end;
 
 procedure HostApiSetStatusMsg(msg: PChar); cdecl;
 begin
-  if msg <> nil then
-    ModalNotifyStatus('Status', StrPas(msg));
+  { Non-blocking status message per ABI v1.17 }
 end;
 
 procedure HostApiRedrawScreen; cdecl;
@@ -507,28 +509,6 @@ begin
   GHostApi.save_file_dialog := @HostApiSaveFileDialog;
 end;
 
-procedure RunRot13Line;
-var
-  i, len: Cardinal;
-  ch: Byte;
-begin
-  PackLine(GCurRow);
-  UnpackLine(GCurRow);
-  len := Length(GActiveLineBuf);
-  if len > 0 then
-    for i := 0 to len - 1 do
-    begin
-      ch := GActiveLineBuf[i];
-      if (ch >= Ord('a')) and (ch <= Ord('z')) then
-        GActiveLineBuf[i] := Ord('a') + ((ch - Ord('a') + 13) mod 26)
-      else if (ch >= Ord('A')) and (ch <= Ord('Z')) then
-        GActiveLineBuf[i] := Ord('A') + ((ch - Ord('A') + 13) mod 26);
-    end;
-  GActiveLineDirty := 1;
-  GFileModified := 1;
-  PackLine(GCurRow);
-end;
-
 procedure RunWordCount;
 var
   cr, cc, tot, r, i, lineLen, words, chars: Cardinal;
@@ -574,12 +554,6 @@ begin
   Result := SE_PLUGIN_OK;
 end;
 
-function BuiltinRot13Exec(host: PSeHostApi; arg: Pointer): LongInt; cdecl;
-begin
-  RunRot13Line;
-  Result := SE_PLUGIN_LINE_MOD;
-end;
-
 function BuiltinBeautifyExec(host: PSeHostApi; arg: Pointer): LongInt; cdecl;
 begin
   BeautifyBuffer;
@@ -595,14 +569,6 @@ begin
   StrPCopy(GDescWordcnt.name, 'WORDCNT');
   StrPCopy(GDescWordcnt.description, 'Modal Dialog Summary');
   GDescWordcnt.execute := @BuiltinWordcntExec;
-
-  FillChar(GDescRot13, SizeOf(GDescRot13), 0);
-  GDescRot13.magic := SE_PLUGIN_MAGIC;
-  GDescRot13.abi_version := SE_PLUGIN_ABI_VERSION;
-  GDescRot13.capabilities := SE_CAP_DOC_MUTATE;
-  StrPCopy(GDescRot13.name, 'ROT13');
-  StrPCopy(GDescRot13.description, 'Mutates Active Document');
-  GDescRot13.execute := @BuiltinRot13Exec;
 
   FillChar(GDescBeautify, SizeOf(GDescBeautify), 0);
   GDescBeautify.magic := SE_PLUGIN_MAGIC;
@@ -636,12 +602,6 @@ begin
   GPluginSlots[0].desc := @GDescWordcnt;
   GPluginSlots[0].name := 'WORDCNT';
   GPluginSlots[0].capabilities := SE_CAP_MODAL_UI;
-
-  GPluginSlots[1].active := True;
-  GPluginSlots[1].is_builtin := True;
-  GPluginSlots[1].desc := @GDescRot13;
-  GPluginSlots[1].name := 'ROT13';
-  GPluginSlots[1].capabilities := SE_CAP_DOC_MUTATE;
 
   GInitialized := True;
 end;
@@ -799,6 +759,15 @@ begin
       end;
     end;
     CloseFile(f);
+  end;
+
+  { Probe for rot13.so if slot 1 is empty }
+  if not GPluginSlots[1].active then
+  begin
+    if FileExists('plugins/rot13.so') then
+      PluginLoadSoIntoSlot(1, 'plugins/rot13.so')
+    else if FileExists('./rot13.so') then
+      PluginLoadSoIntoSlot(1, './rot13.so');
   end;
 
   { Probe for beautify.so if slot 2 is empty }

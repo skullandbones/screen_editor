@@ -20,8 +20,11 @@ import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
-SE_BIN = os.path.join(PROJECT_DIR, "se-linux")
+SE_BIN = os.environ.get("SE_BIN", os.path.join(PROJECT_DIR, "se-linux"))
+if not os.path.isabs(SE_BIN):
+    SE_BIN = os.path.abspath(SE_BIN)
 SO_PATH = os.path.join(PROJECT_DIR, "plugins", "beautify.so")
+ROT13_SO = os.path.join(PROJECT_DIR, "plugins", "rot13.so")
 
 SRC = b"start: ld a,1 ; load\n  xor a\n; whole line\n"
 EXPECT = b"start:\tLD\ta,1\t; load\n\tXOR\ta\n; whole line\n"
@@ -80,6 +83,8 @@ def main():
         print("[*] Step 1: Preparing source file and ./beautify.so...",
               flush=True)
         shutil.copy(SO_PATH, os.path.join(temp_dir, "beautify.so"))
+        if os.path.exists(ROT13_SO):
+            shutil.copy(ROT13_SO, os.path.join(temp_dir, "rot13.so"))
         path = os.path.join(temp_dir, "t.asm")
         with open(path, "wb") as f:
             f.write(SRC)

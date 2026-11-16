@@ -48,20 +48,6 @@ static linux_plugin_slot_t s_linux_slots[PLUGIN_MAX_SLOTS];
 static uint8_t             s_plugin_count = 0;
 
 /* Built-in Plugin Forward Declarations & Stubs */
-static void exec_rot13(void)
-{
-    uint16_t i;
-    for (i = 0; i < g_active_line_len; i++) {
-        char c = g_active_line_buf[i];
-        if (c >= 'a' && c <= 'z') {
-            g_active_line_buf[i] = (char)('a' + (c - 'a' + 13) % 26);
-        } else if (c >= 'A' && c <= 'Z') {
-            g_active_line_buf[i] = (char)('A' + (c - 'A' + 13) % 26);
-        }
-    }
-    g_doc_modified = 1;
-}
-
 static void exec_wordcnt(void)
 {
     uint16_t r;
@@ -109,25 +95,6 @@ static const se_plugin_desc_t s_desc_wordcnt = {
     "WORDCNT",
     "Modal Dialog Summary",
     builtin_wordcnt_exec,
-    NULL,
-    NULL,
-    NULL
-};
-
-static int builtin_rot13_exec(const se_host_api_t *host, void *arg)
-{
-    (void)host; (void)arg;
-    exec_rot13();
-    return SE_PLUGIN_LINE_MOD;
-}
-
-static const se_plugin_desc_t s_desc_rot13 = {
-    SE_PLUGIN_MAGIC,
-    SE_PLUGIN_ABI_VERSION,
-    SE_CAP_DOC_MUTATE,
-    "ROT13",
-    "Mutates Active Document",
-    builtin_rot13_exec,
     NULL,
     NULL,
     NULL
@@ -378,7 +345,6 @@ void plugin_init_registry(void)
     memset(s_linux_slots, 0, sizeof(s_linux_slots));
     s_plugin_count = 0;
     register_builtin_slot(0, &s_desc_wordcnt);
-    register_builtin_slot(1, &s_desc_rot13);
 }
 
 const plugin_entry_t *plugin_get_entry(uint8_t slot)
@@ -576,6 +542,15 @@ void plugin_autoload_mgr(void)
             }
         }
         fclose(fp);
+    }
+
+    /* Probe for rot13.so if slot 1 is empty */
+    if (!s_linux_slots[1].entry.active) {
+        if (access("plugins/rot13.so", R_OK) == 0) {
+            plugin_load_so_into_slot(1, "plugins/rot13.so");
+        } else if (access("./rot13.so", R_OK) == 0) {
+            plugin_load_so_into_slot(1, "./rot13.so");
+        }
     }
 
     /* Probe for beautify.so if slot 2 is empty */

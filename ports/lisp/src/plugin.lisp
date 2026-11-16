@@ -368,24 +368,6 @@
 
 ;;; Builtin Plugins
 
-(defun run-rot13-line ()
-  (loop for i from 0 below (length *active-line-buf*) do
-    (let* ((ch (aref *active-line-buf* i))
-           (code (char-code ch)))
-      (cond
-        ((and (>= code (char-code #\a)) (<= code (char-code #\z)))
-         (let ((n (+ (char-code #\a)
-                     (mod (+ (- code (char-code #\a)) 13) 26))))
-           (setf (aref *active-line-buf* i) (code-char n))))
-        ((and (>= code (char-code #\A)) (<= code (char-code #\Z)))
-         (let ((n (+ (char-code #\A)
-                     (mod (+ (- code (char-code #\A)) 13) 26))))
-           (setf (aref *active-line-buf* i) (code-char n)))))))
-  (setf *active-line-dirty* t
-        *file-modified* 1)
-  (pack-line *cur-row*)
-  +se-plugin-line-mod+)
-
 (defun run-word-count ()
   (pack-line *cur-row*)
   (let ((tot (get-total-lines))
@@ -443,12 +425,12 @@
                           :builtin-exec #'run-word-count))
 
   (setf (aref *plugin-slots* 1)
-        (make-plugin-slot :active t
-                          :is-builtin t
-                          :name "ROT13"
-                          :description "Mutates Active Document"
-                          :capabilities +se-cap-doc-mutate+
-                          :builtin-exec #'run-rot13-line))
+        (make-plugin-slot :active nil
+                          :is-builtin nil
+                          :name ""
+                          :description ""
+                          :capabilities 0
+                          :builtin-exec nil))
 
   (setf (aref *plugin-slots* 2)
         (make-plugin-slot :active nil
@@ -564,6 +546,15 @@
                           (when (probe-file p)
                             (plugin-load-so-into-slot slot-idx p)
                             (return))))))))))))))
+  (let ((slot1 (aref *plugin-slots* 1)))
+    (unless (plugin-slot-active slot1)
+      (let ((probes (list "plugins/rot13.so"
+                          "./rot13.so"
+                          "rot13.so")))
+        (dolist (p probes)
+          (when (probe-file p)
+            (plugin-load-so-into-slot 1 p)
+            (return))))))
   (let ((slot2 (aref *plugin-slots* 2)))
     (unless (plugin-slot-active slot2)
       (let ((probes (list "plugins/beautify.so"
