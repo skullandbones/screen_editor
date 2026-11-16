@@ -277,6 +277,7 @@ type pluginSlot struct {
 	handle    unsafe.Pointer
 	cDesc     *C.se_plugin_desc_t
 	caps      uint16
+	fileSize  int64
 }
 
 var (
@@ -644,6 +645,11 @@ func pluginLoadSoIntoSlot(slot int, soPath string) int {
 	name := C.GoString(&desc.name[0])
 	descText := C.GoString(&desc.description[0])
 
+	var fSize int64
+	if fi, err := os.Stat(soPath); err == nil {
+		fSize = fi.Size()
+	}
+
 	gPluginSlots[slot] = pluginSlot{
 		active:    true,
 		isBuiltin: false,
@@ -653,6 +659,7 @@ func pluginLoadSoIntoSlot(slot int, soPath string) int {
 		handle:    handle,
 		cDesc:     desc,
 		caps:      uint16(desc.capabilities),
+		fileSize:  fSize,
 	}
 	return slot
 }
@@ -1226,66 +1233,103 @@ func modalPromptText(title, prompt string, maxLen int) string {
 }
 
 func pluginManagerUI() {
-	activeRows, activeCols := getActiveDims()
-	width := uint8(60)
-	height := uint8(16)
-	top := uint8(1)
-	if activeRows > height {
-		top = ((activeRows - height) / 2) + 1
-	}
-	left := uint8(1)
-	if activeCols > width {
-		left = ((activeCols - width) / 2) + 1
-	}
+	prevSplash := getIsSplashScreen()
+	setIsSplashScreen(1)
 	selected := 0
 
 	halConsoleSetCursorVis(0)
 
 	for {
-		modalDrawFrame(top, left, width, height, "Plugin Manager")
-		spDisp := gPluginSearchPath
-		if len(spDisp) > 46 {
-			spDisp = spDisp[:46]
+		activeCount := 0
+		for i := 0; i < 8; i++ {
+			if gPluginSlots[i].active {
+				activeCount++
+			}
 		}
-		modalDrawRowLeft(
-			top+2, left, width,
-			fmt.Sprintf("  Search: %-46s", spDisp),
+
+		spDisp := gPluginSearchPath
+		if len(spDisp) > 32 {
+			spDisp = spDisp[:32]
+		}
+
+		lines := make([]string, 16)
+		lines[0] = "              SE - Plugin Manager " +
+			"(64-Bit Dynamic Shared Objects)"
+		lines[1] = ""
+		lines[2] = fmt.Sprintf(
+			"   Search: [%-32.32s]                Loaded: [%d/8]",
+			spDisp, activeCount,
 		)
-		modalDrawRowLeft(
-			top+3, left, width,
-			"   Slot  Name      Status      Type",
-		)
+		lines[3] = ""
+		lines[4] = "   Slot Plugin Name      " +
+			"Type   Size    Exec Mode  " +
+			"Capabilities     Status "
+		lines[5] = "   ----+----------------+" +
+			"------+-------+----------+" +
+			"---------------+--------"
 
 		for i := 0; i < 8; i++ {
-			statusStr := "(empty)"
-			typeStr := "---"
-			nameStr := "--------"
-
-			if gPluginSlots[i].active {
-				statusStr = "Active"
-				if gPluginSlots[i].isBuiltin {
-					typeStr = "Builtin"
-				} else {
-					typeStr = "Shared Lib"
-				}
-				nameStr = gPluginSlots[i].name
-			}
-
 			marker := ' '
 			if i == selected {
 				marker = '>'
 			}
-			buf := fmt.Sprintf(
-				"  %c[%d]   %-8.8s  %-10s  %s",
-				marker, i, nameStr, statusStr, typeStr,
-			)
-			modalDrawRowLeft(top+4+uint8(i), left, width, buf)
+			if gPluginSlots[i].active {
+				nameStr := gPluginSlots[i].name
+				typeStr := "SO"
+				modeStr := "SHARED LIB"
+				if gPluginSlots[i].isBuiltin {
+					typeStr = "BUILTIN"
+					modeStr = "BUILTIN"
+				}
+				sizeStr := "--"
+				if gPluginSlots[i].fileSize > 0 {
+					sizeStr = fmt.Sprintf(
+						"%dB",
+						gPluginSlots[i].fileSize,
+					)
+				}
+				capStr := "Standard"
+				caps := gPluginSlots[i].caps
+				if (caps&0x0004) != 0 && (caps&0x0008) != 0 {
+					capStr = "Doc, Modal"
+				} else if (caps & 0x0004) != 0 {
+					capStr = "Doc Mutate"
+				} else if (caps & 0x0008) != 0 {
+					capStr = "Modal UI"
+				} else if (caps & 0x0001) != 0 {
+					capStr = "Filter"
+				} else if (caps & 0x0002) != 0 {
+					capStr = "Read Only"
+				}
+
+				lines[6+i] = fmt.Sprintf(
+					"  %c[%d] %-16.16s "+
+						"%-6.6s %-7.7s "+
+						"%-10.10s %-15.15s "+
+						"[Ready] ",
+					marker, i, nameStr,
+					typeStr, sizeStr,
+					modeStr, capStr,
+				)
+			} else {
+				lines[6+i] = fmt.Sprintf(
+					"  %c[%d] %-16.16s "+
+						"%-6.6s %-7.7s "+
+						"%-10.10s %-15.15s "+
+						"[Free]  ",
+					marker, i,
+					"(empty slot)",
+					"--", "--", "--", "--",
+				)
+			}
 		}
 
-		helpLine := "[Up/Dn]=Sel  [L]=Load  " +
-			"[U]=Unload  [P]=Path  [S]=Save  [Q]"
-		modalDrawHorizBorder(top+12, left, width)
-		modalDrawRowCentered(top+13, left, width, helpLine)
+		lines[14] = ""
+		lines[15] = " [Up/Dn]=Sel   [L]=Load   " +
+			"[U]=Unload   [P]=Path   " +
+			"[S]=Save Config   [Q]=Exit"
+
+		renderCenteredTextBlock(lines, 75)
 		halConsoleFlush()
 
 		k := halKeyboardWaitKey()
@@ -1364,9 +1408,10 @@ func pluginManagerUI() {
 		}
 	}
 
-	if getIsSplashScreen() == 0 {
-		halConsoleSetCursorVis(1)
-		clearScreen()
+	setIsSplashScreen(prevSplash)
+	clearScreen()
+	halConsoleSetCursorVis(1)
+	if prevSplash == 0 {
 		renderAllLines()
 	}
 }
