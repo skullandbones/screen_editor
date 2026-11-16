@@ -368,26 +368,6 @@
 
 ;;; Builtin Plugins
 
-(defun run-word-count ()
-  (pack-line *cur-row*)
-  (let ((tot (get-total-lines))
-        (words 0)
-        (chars 0))
-    (loop for r from 0 below tot do
-      (let ((line (get-line-string r))
-            (in-word nil))
-        (incf chars (length line))
-        (loop for ch across line do
-          (if (or (char= ch #\Space) (char= ch #\Tab))
-              (setf in-word nil)
-              (unless in-word
-                (setf in-word t)
-                (incf words))))))
-    (let ((msg1 (format nil "Lines: ~D    Words: ~D" tot words))
-          (msg2 (format nil "Characters: ~D" chars)))
-      (modal-alert "Word Count" msg1 msg2)))
-  +se-plugin-ok+)
-
 (defun run-beautify-buffer ()
   (beautify-assembly-buffer)
   +se-plugin-doc-mod+)
@@ -417,12 +397,12 @@
     (setf (aref *plugin-slots* i) (make-plugin-slot)))
 
   (setf (aref *plugin-slots* 0)
-        (make-plugin-slot :active t
-                          :is-builtin t
-                          :name "WORDCNT"
-                          :description "Modal Dialog Summary"
-                          :capabilities +se-cap-modal-ui+
-                          :builtin-exec #'run-word-count))
+        (make-plugin-slot :active nil
+                          :is-builtin nil
+                          :name ""
+                          :description ""
+                          :capabilities 0
+                          :builtin-exec nil))
 
   (setf (aref *plugin-slots* 1)
         (make-plugin-slot :active nil
@@ -546,6 +526,15 @@
                           (when (probe-file p)
                             (plugin-load-so-into-slot slot-idx p)
                             (return))))))))))))))
+  (let ((slot0 (aref *plugin-slots* 0)))
+    (unless (plugin-slot-active slot0)
+      (let ((probes (list "plugins/wordcnt.so"
+                          "./wordcnt.so"
+                          "wordcnt.so")))
+        (dolist (p probes)
+          (when (probe-file p)
+            (plugin-load-so-into-slot 0 p)
+            (return))))))
   (let ((slot1 (aref *plugin-slots* 1)))
     (unless (plugin-slot-active slot1)
       (let ((probes (list "plugins/rot13.so"
