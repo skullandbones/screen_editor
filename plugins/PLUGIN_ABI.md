@@ -811,8 +811,43 @@ The descriptor provides:
 ### 13.3 Dynamic Autoloading & Slot Disciplines
 Host implementations initialize all 8 plugin slots to inactive (`active = 0`,
 `is_builtin = 0`). During startup, `plugin_autoload_mgr()` inspects
-`plugins/PLUGIN.CFG` and probes canonical plugin shared libraries on disk:
+`PLUGIN.CFG` (probing `plugins/PLUGIN.CFG` followed by `./PLUGIN.CFG`) and
+resolves configured plugin shared libraries across the active `SEARCH_PATH`:
 - **Slot 0**: `plugins/wordcnt.so` or `./wordcnt.so` (`WORDCNT`)
 - **Slot 1**: `plugins/rot13.so` or `./rot13.so` (`ROT13`)
 - **Slot 2**: `plugins/beautify.so` or `./beautify.so` (`BEAUTIFY`)
 - **Slot 3**: `plugins/markdown.so` or `./markdown.so` (`MARKDOWN`)
+
+### 13.4 Linux Native Plugin Configuration File (`PLUGIN.CFG`) Specification
+All 12 Linux SE variants share a unified, human-readable configuration file
+(`PLUGIN.CFG`) with full functional parity to the CP/M-80 persistence model:
+
+1. **Discovery Hierarchy**:
+   - Host examines `plugins/PLUGIN.CFG` first.
+   - If not found, host falls back to `./PLUGIN.CFG`.
+   - On save, `plugins/PLUGIN.CFG` is written if directory `plugins/` exists;
+     otherwise `./PLUGIN.CFG` is created.
+
+2. **Configuration Directives**:
+   - `SEARCH_PATH`: Colon-separated list of directories searched for `.so`
+     files (e.g. `SEARCH_PATH=plugins:/usr/local/lib/se/plugins:.`).
+     If set to `default` or omitted, defaults to `plugins:./plugins:.`.
+   - `AUTO_PROBE`: Integer (`1` or `0`). When enabled (`1`), unoccupied slots
+     fall back to probing canonical plugins (`wordcnt.so`, `rot13.so`,
+     `beautify.so`, `markdown.so`).
+   - `SLOT0`..`SLOT7`: Assigned shared library filename or path for slots 0..7.
+     Empty assignment indicates a free slot.
+
+3. **Search Path Resolution Algorithm**:
+   - If a path contains `/` (absolute or relative, e.g. `./rot13.so`), probe
+     directly via `access(path, R_OK)`.
+   - Otherwise, iterate each directory in `SEARCH_PATH` in order:
+     probe `<dir>/<name>`, `<dir>/<name>.so`, and `<dir>/<lower(name)>.so`.
+   - For backward compatibility with CP/M `PLUGIN.CFG` files, `.PRL` and
+     `.OVL` extensions are automatically mapped to `<lower(name)>.so`.
+
+4. **Interactive Plugin Manager Editing (`[P]` Workspace)**:
+   - Keystroke `S` / `s`: Serializes the current active configuration to
+     `PLUGIN.CFG` and presents the centered Tier 2 modal pop-up
+     `Save Plugin Configuration` (`[Saved to PLUGIN.CFG]`).
+   - Keystroke `P` / `p`: Opens modal prompt to edit the runtime `SEARCH_PATH`.

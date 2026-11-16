@@ -1532,9 +1532,13 @@ content blocks rather than top-aligned text.
         plugin (if `CAP_HAS_ABOUT` is set).
       - `C` / `c`: Invoke Action 2 (`CONFIG`) configuration UI for the selected
         plugin (if `CAP_HAS_CONFIG` is set).
-      - `S` / `s`: Save active slot assignments (`SLOT0=..SLOT7=`) to
-        `PLUGIN.CFG`.
-      - `ESC`: Return to the Splash Screen.
+      - `P` / `p`: Edit dynamic plugin search path (`SEARCH_PATH`) via Tier 2
+        modal prompt (`Edit Search Path:`).
+      - `S` / `s`: Save active configuration (`SEARCH_PATH`, `AUTO_PROBE`, and
+        slot assignments `SLOT0=..SLOT7=`) to `PLUGIN.CFG`, presenting the
+        centered Tier 2 modal pop-up `Save Plugin Configuration`
+        (`[Saved to PLUGIN.CFG]`).
+      - `ESC` / `Q` / `q`: Return to the Splash Screen.
     - See Section 15.5 for the exact 1:1 80x24 CP/M-80 `SE.COM` Plugin Manager
       screen layout and example screenshot.
 
@@ -3453,6 +3457,11 @@ and its target profiles.
      Linux ports), the summary line and `Exec Mode` / `Type` columns adapt to
      the target's plugin mechanism (e.g. `16-bit PRL/OVL` on `SE.CMD` or
      `dlopen .so` / native module on 64-bit Linux).
+   - On 64-bit Linux ports, the status frame displays the active `SEARCH_PATH`
+     (`Search: [plugins:./plugins:.]`), provides keybindings
+     `[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]=Exit`, and
+     serializes configuration to `PLUGIN.CFG` via `[S]` with modal feedback
+     `[Saved to PLUGIN.CFG]`.
 
 15.6 CP/M-80 `SE.COM` — Configuration Screen Layout (`SHOW_CONFIG_SCREEN`)
 --------------------------------------------------------------------------------

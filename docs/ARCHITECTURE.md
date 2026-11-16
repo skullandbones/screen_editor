@@ -631,6 +631,35 @@ place of `.so` loading:
   are specific to their respective language runtime and are not interchangeable
   with CP/M-80 `.PRL`/`.OVL` or CP/M-86 `.PRL`/`.OVL` plugins.
 
+### 7.8 Linux Native Plugin Configuration Architecture (`PLUGIN.CFG`)
+
+On 64-bit Linux native SE variants (`se-linux`, `se-cpp`, `se-rs`, `se-py`,
+`se-pas`, `se-ada`, `se-a68`, `se-go`, `se-for`, `se-pl`, `se-lisp`, `se-java`),
+the plugin configuration architecture provides full functional and UI/UX
+parity with the CP/M-80 `PLUGIN.CFG` persistence model while adding dynamic
+search path resolution and modular `.so` loading:
+
+1. **Text-Based File Format**:
+   Unlike the 128-byte fixed-record structure of CP/M, Linux SE variants use
+   a line-oriented text format supporting comments (`#`), whitespace, and
+   flexible key-value pairs:
+   - `SEARCH_PATH=<dir1>:<dir2>:...`: Colon-delimited directory search path
+     searched in priority order for `.so` shared libraries. Defaults to
+     `plugins:./plugins:.` if omitted or set to `default`.
+   - `AUTO_PROBE=1`: When set, unoccupied slots auto-probe canonical plugins
+     (`wordcnt.so`, `rot13.so`, `beautify.so`, `markdown.so`).
+   - `SLOT0=`..`SLOT7=`: Explicit shared object bindings for slots 0 through 7.
+2. **Dynamic Search & Discovery**:
+   When loading a plugin filename (e.g. `wordcnt.so`), the loader checks
+   whether the path contains `/` (direct probe) or iterates the directories
+   in `SEARCH_PATH` in order. Basenames without `.so` or legacy `.PRL`/`.OVL`
+   filenames from CP/M configurations are automatically mapped to `<name>.so`.
+3. **Interactive Plugin Manager Persistence**:
+   The Tier 1 Plugin Manager UI (`[P]` from Splash / `Ctrl+P`) supports
+   the `S` / `s` keystroke, serializing active slot assignments and the
+   search path to `PLUGIN.CFG`, and displaying the canonical Tier 2 modal
+   dialog `Save Plugin Configuration` (`[Saved to PLUGIN.CFG]`).
+
 ---
 
 ## 8. Modular Multi-Platform Architecture & Hardware Abstraction Layer (HAL)
