@@ -205,6 +205,7 @@ class PluginSlot:
         self.cdll = None
         self.desc: Optional[SePluginDesc] = None
         self.so_path = ""
+        self.file_size = 0
         self.builtin_exec: Optional[Callable[[], int]] = None
 
 
@@ -725,6 +726,10 @@ class PluginManager:
             raw_desc = desc.description.decode("latin1", errors="replace")
             slot.description = raw_desc.split("\x00")[0].strip()
             slot.capabilities = desc.capabilities
+            try:
+                slot.file_size = os.path.getsize(so_path)
+            except OSError:
+                slot.file_size = 0
             slot.active = True
             return True
         except Exception:
@@ -739,6 +744,7 @@ class PluginManager:
             slot.name = "--------"
             slot.description = ""
             slot.capabilities = 0
+            slot.file_size = 0
             slot.cdll = None
             slot.desc = None
             slot.so_path = ""
@@ -904,65 +910,67 @@ class PluginManager:
         """
         Display interactive Plugin Manager UI (Ctrl+Z).
         """
-        width = 60
-        height = 16
-        cols, rows = self.editor.terminal.cols, self.editor.terminal.rows
-        top = max(1, ((rows - height) // 2) + 1)
-        left = max(1, ((cols - width) // 2) + 1)
         selected = 0
-
         self.editor.terminal.hide_cursor()
 
-        border_h = "+" + ("-" * (width - 2)) + "+"
-        title = "Plugin Manager"
-
         while True:
-            self.editor.terminal.locate(top, left)
-            self.editor.terminal.write(border_h)
-            self.editor.terminal.locate(top + 1, left)
-            self.editor.terminal.write(f"|{title.center(width - 2)}|")
-            s_line = f"   Search: [{self.search_path:<40.40}]"
-            self.editor.terminal.locate(top + 2, left)
-            self.editor.terminal.write(f"|{s_line.ljust(width - 2)}|")
-
-            header = "   Slot  Name      Status      Type"
-            self.editor.terminal.locate(top + 3, left)
-            self.editor.terminal.write(f"|{header.ljust(width - 2)}|")
-
+            active_count = sum(1 for s in self.slots if s.active)
+            slot_lines = []
             for i in range(PLUGIN_MAX_SLOTS):
                 slot = self.slots[i]
-                if slot.active:
-                    status_str = "Active"
-                    type_str = "Builtin" if slot.is_builtin else "Shared Lib"
-                    name_str = slot.name
-                else:
-                    status_str = "(empty)"
-                    type_str = "---"
-                    name_str = "--------"
-
                 marker = ">" if i == selected else " "
-                line_buf = (
-                    f"  {marker}[{i}]   {name_str:<8.8}  "
-                    f"{status_str:<10}  {type_str}"
-                )
-                self.editor.terminal.locate(top + 4 + i, left)
-                self.editor.terminal.write(f"|{line_buf.ljust(width - 2)}|")
+                if slot.active:
+                    name_str = slot.name
+                    type_str = "BUILTIN" if slot.is_builtin else "SO"
+                    mode_str = "BUILTIN" if slot.is_builtin else "SHARED LIB"
+                    size_str = (
+                        f"{slot.file_size}B" if slot.file_size > 0 else "--"
+                    )
+                    caps = slot.capabilities
+                    if (caps & 0x0004) and (caps & 0x0008):
+                        cap_str = "Doc, Modal"
+                    elif caps & 0x0004:
+                        cap_str = "Doc Mutate"
+                    elif caps & 0x0008:
+                        cap_str = "Modal UI"
+                    elif caps & 0x0001:
+                        cap_str = "Filter"
+                    elif caps & 0x0002:
+                        cap_str = "Read Only"
+                    else:
+                        cap_str = "Standard"
+                    slot_lines.append(
+                        f"  {marker}[{i}] {name_str:<16.16} {type_str:<6.6} "
+                        f"{size_str:<7.7} {mode_str:<10.10} {cap_str:<15.15} "
+                        f"[Ready] "
+                    )
+                else:
+                    slot_lines.append(
+                        f"  {marker}[{i}] {'(empty slot)':<16.16} {'--':<6.6} "
+                        f"{'--':<7.7} {'--':<10.10} {'--':<15.15} [Free]  "
+                    )
 
-            self.editor.terminal.locate(top + 12, left)
-            self.editor.terminal.write(border_h)
+            lines = [
+                "              SE - Plugin Manager "
+                "(64-Bit Dynamic Shared Objects)",
+                "",
+                f"   Search: [{self.search_path:<32.32}]                "
+                f"Loaded: [{active_count}/8]",
+                "",
+                "   Slot Plugin Name      Type   Size    Exec Mode  "
+                "Capabilities     Status ",
+                "   ----+----------------+------+-------+----------+"
+                "---------------+--------",
+            ] + slot_lines + [
+                "",
+                " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   "
+                "[S]=Save Config   [Q]=Exit",
+            ]
 
-            footer = (
-                "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]"
+            geom = f"{self.editor.terminal.cols}x{self.editor.terminal.rows}"
+            self.editor.renderer.render_centered_workspace(
+                lines, self.editor.buffer, geometry_str=geom
             )
-            self.editor.terminal.locate(top + 13, left)
-            self.editor.terminal.write(f"|{footer.center(width - 2)}|")
-
-            for r in range(14, height - 1):
-                self.editor.terminal.locate(top + r, left)
-                self.editor.terminal.write(f"|{' ' * (width - 2)}|")
-
-            self.editor.terminal.locate(top + height - 1, left)
-            self.editor.terminal.write(border_h)
             self.editor.terminal.flush()
 
             k = self.editor.terminal.get_key()
