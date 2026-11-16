@@ -447,13 +447,10 @@ package body Se_Ui_Render is
       end;
    end Render_Status_Bar;
 
-   type Text_Block_Array is array (Positive range <>) of String (1 .. 120);
-   type Text_Block_Lens is array (Positive range <>) of Natural;
-
    procedure Render_Centered_Block
-     (Lines : Text_Block_Array;
-      Lens  : Text_Block_Lens;
-      Count : Natural;
+     (Lines   : Text_Block_Array;
+      Lens    : Text_Block_Lens;
+      Count   : Natural;
       B_Width : Natural)
    is
       Rows, Cols : Natural;

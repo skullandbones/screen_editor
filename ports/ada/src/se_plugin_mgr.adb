@@ -2,6 +2,7 @@ with System;
 with Interfaces;
 with Interfaces.C;
 with Ada.Characters.Handling;
+with Ada.Directories;
 with Ada.Strings.Fixed;
 with Ada.Text_IO;
 with Ada.Unchecked_Conversion;
@@ -230,6 +231,7 @@ package body Se_Plugin_Mgr is
       Name         : String (1 .. 16) := (others => ' ');
       Name_Len     : Natural := 0;
       Capabilities : Interfaces.Unsigned_16 := 0;
+      File_Size    : Natural := 0;
    end record;
 
    type Host_Char_Array_272 is array (0 .. 271) of aliased Interfaces.C.char;
@@ -1158,6 +1160,12 @@ package body Se_Plugin_Mgr is
       end if;
       G_Slots (Slot).Capabilities := Desc.Capabilities;
 
+      if Ada.Directories.Exists (Path) then
+         G_Slots (Slot).File_Size := Natural (Ada.Directories.Size (Path));
+      else
+         G_Slots (Slot).File_Size := 0;
+      end if;
+
       return Slot;
    end Plugin_Load_So_Into_Slot;
 
@@ -1191,6 +1199,7 @@ package body Se_Plugin_Mgr is
          G_Slots (Slot).So_Path_Len := 0;
          G_Slots (Slot).Name_Len := 0;
          G_Slots (Slot).Capabilities := 0;
+         G_Slots (Slot).File_Size := 0;
       end if;
    end Plugin_Unload_Slot;
 
@@ -1561,104 +1570,144 @@ package body Se_Plugin_Mgr is
       end loop;
    end Show_Plugin_Palette;
 
+   function Pad_Right (S : String; W : Natural) return String is
+      Res : String (1 .. W) := (others => ' ');
+      Len : constant Natural := Natural'Min (S'Length, W);
+   begin
+      if Len > 0 then
+         Res (1 .. Len) := S (S'First .. S'First + Len - 1);
+      end if;
+      return Res;
+   end Pad_Right;
+
    procedure Plugin_Manager_Ui is
-      Active_Rows : Natural;
-      Active_Cols : Natural;
-      Top, Left   : Natural;
-      Width       : constant := 60;
-      Height      : constant := 16;
       Prev_Splash : constant Natural := Se_Ui_Render.Get_Is_Splash_Screen;
       Selected    : Natural := 0;
       K           : Natural;
       Dum         : Integer;
       pragma Unreferenced (Dum);
+      T_Lines     : Se_Ui_Render.Text_Block_Array (1 .. 16) :=
+        (others => (others => ' '));
+      T_Lens      : Se_Ui_Render.Text_Block_Lens (1 .. 16) := (others => 0);
    begin
       Ensure_Initialized;
       Se_Ui_Render.Set_Is_Splash_Screen (1);
-      Se_Hal.Hal_Console_Get_Size (Active_Rows, Active_Cols);
-      if Active_Rows - 1 > Height then
-         Top := ((Active_Rows - 1 - Height) / 2) + 1;
-      else
-         Top := 1;
-      end if;
-      if Active_Cols > Width then
-         Left := ((Active_Cols - Width) / 2) + 1;
-      else
-         Left := 1;
-      end if;
-
       Se_Hal.Hal_Console_Set_Cursor_Vis (0);
 
       loop
-         Se_Ui_Modal.Modal_Draw_Frame
-           (Top, Left, Width, Height, "Plugin Manager");
+         declare
+            S : constant String :=
+              "              SE - Plugin Manager " &
+              "(64-Bit Dynamic Shared Objects)";
+         begin
+            T_Lines (1) (1 .. S'Length) := S;
+            T_Lens (1) := S'Length;
+         end;
+         T_Lens (2) := 0;
 
          declare
-            Sp_Display : String (1 .. 46) := (others => ' ');
-            Sp_Actual  : constant String :=
-              G_Plugin_Search_Path (1 .. G_Plugin_Search_Path_Len);
-            Display_Len : constant Natural :=
-              Natural'Min (Sp_Actual'Length, 46);
+            Active_Count : Natural := 0;
          begin
-            Sp_Display (1 .. Display_Len) :=
-              Sp_Actual (Sp_Actual'First .. Sp_Actual'First + Display_Len - 1);
-            Se_Ui_Modal.Modal_Draw_Row_Left
-              (Top + 2, Left, Width, "  Search: " & Sp_Display);
+            for I in 0 .. PLUGIN_MAX_SLOTS - 1 loop
+               if G_Slots (I).Active then
+                  Active_Count := Active_Count + 1;
+               end if;
+            end loop;
+            declare
+               Act_Str : constant String :=
+                 Trim (Natural'Image (Active_Count), Ada.Strings.Both);
+               Sp : constant String :=
+                 Pad_Right
+                   (G_Plugin_Search_Path (1 .. G_Plugin_Search_Path_Len), 32);
+               Row3 : constant String :=
+                 "   Search: [" & Sp & "]                Loaded: [" &
+                 Act_Str & "/8]";
+            begin
+               T_Lines (3) (1 .. Row3'Length) := Row3;
+               T_Lens (3) := Row3'Length;
+            end;
          end;
+         T_Lens (4) := 0;
 
-         Se_Ui_Modal.Modal_Draw_Row_Left
-           (Top + 3, Left, Width, "   Slot  Name      Status      Type");
+         declare
+            Hdr : constant String :=
+              "   Slot Plugin Name      Type   Size    Exec Mode  " &
+              "Capabilities     Status ";
+            Div : constant String :=
+              "   ----+----------------+------+-------+----------+" &
+              "---------------+--------";
+         begin
+            T_Lines (5) (1 .. Hdr'Length) := Hdr;
+            T_Lens (5) := Hdr'Length;
+            T_Lines (6) (1 .. Div'Length) := Div;
+            T_Lens (6) := Div'Length;
+         end;
 
          for I in 0 .. PLUGIN_MAX_SLOTS - 1 loop
             declare
-               Marker     : constant Character :=
+               Marker    : constant Character :=
                  (if I = Selected then '>' else ' ');
-               Type_Str   : String (1 .. 10) := "---       ";
-               Status_Str : String (1 .. 10) := "(empty)   ";
-               Name_Str   : String (1 .. 8) := "--------";
-               Line_Buf   : String (1 .. 42);
-               Slot_Char  : constant Character :=
+               Slot_Char : constant Character :=
                  Character'Val (Character'Pos ('0') + I);
-            begin
-               if G_Slots (I).Active then
-                  Status_Str := "Active    ";
-                  if G_Slots (I).Is_Builtin then
-                     Type_Str := "Builtin   ";
+               Row_Str   : constant String :=
+                 (if G_Slots (I).Active then
+                    "  " & Marker & "[" & Slot_Char & "] " &
+                    Pad_Right
+                      (G_Slots (I).Name (1 .. G_Slots (I).Name_Len), 16) &
+                    " " &
+                    Pad_Right
+                      ((if G_Slots (I).Is_Builtin then "BUILTIN"
+                        else "SO"), 6) &
+                    " " &
+                    Pad_Right
+                      ((if G_Slots (I).File_Size > 0 then
+                          Trim (Natural'Image (G_Slots (I).File_Size),
+                                Ada.Strings.Both) & "B"
+                        else "--"), 7) &
+                    " " &
+                    Pad_Right
+                      ((if G_Slots (I).Is_Builtin then "BUILTIN"
+                        else "SHARED LIB"), 10) &
+                    " " &
+                    Pad_Right
+                      ((if (G_Slots (I).Capabilities and 16#0004#) /= 0 and then
+                           (G_Slots (I).Capabilities and 16#0008#) /= 0 then
+                          "Doc, Modal"
+                        elsif (G_Slots (I).Capabilities and 16#0004#) /= 0 then
+                          "Doc Mutate"
+                        elsif (G_Slots (I).Capabilities and 16#0008#) /= 0 then
+                          "Modal UI"
+                        elsif (G_Slots (I).Capabilities and 16#0001#) /= 0 then
+                          "Filter"
+                        elsif (G_Slots (I).Capabilities and 16#0002#) /= 0 then
+                          "Read Only"
+                        else "Standard"), 15) &
+                    " [Ready] "
                   else
-                     Type_Str := "Shared Lib";
-                  end if;
-                  if G_Slots (I).Name_Len > 0 then
-                     Name_Str := (others => ' ');
-                     declare
-                        L : constant Natural :=
-                          Natural'Min (G_Slots (I).Name_Len, 8);
-                     begin
-                        Name_Str (1 .. L) := G_Slots (I).Name (1 .. L);
-                     end;
-                  end if;
-               end if;
-
-               Line_Buf (1 .. 2) := "  ";
-               Line_Buf (3) := Marker;
-               Line_Buf (4) := '[';
-               Line_Buf (5) := Slot_Char;
-               Line_Buf (6 .. 9) := "]   ";
-               Line_Buf (10 .. 17) := Name_Str;
-               Line_Buf (18 .. 19) := "  ";
-               Line_Buf (20 .. 29) := Status_Str;
-               Line_Buf (30 .. 31) := "  ";
-               Line_Buf (32 .. 41) := Type_Str;
-               Line_Buf (42) := ' ';
-
-               Se_Ui_Modal.Modal_Draw_Row_Left
-                 (Top + 4 + I, Left, Width, Line_Buf);
+                    "  " & Marker & "[" & Slot_Char & "] " &
+                    Pad_Right ("(empty slot)", 16) & " " &
+                    Pad_Right ("--", 6) & " " &
+                    Pad_Right ("--", 7) & " " &
+                    Pad_Right ("--", 10) & " " &
+                    Pad_Right ("--", 15) & " [Free]  ");
+            begin
+               T_Lines (7 + I) (1 .. Row_Str'Length) := Row_Str;
+               T_Lens (7 + I) := Row_Str'Length;
             end;
          end loop;
 
-         Se_Ui_Modal.Modal_Draw_Horiz_Border (Top + 12, Left, Width);
-         Se_Ui_Modal.Modal_Draw_Row_Centered
-           (Top + 13, Left, Width,
-            "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]");
+         T_Lens (15) := 0;
+
+         declare
+            Foot : constant String :=
+              " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   " &
+              "[S]=Save Config   [Q]=Exit";
+         begin
+            T_Lines (16) (1 .. Foot'Length) := Foot;
+            T_Lens (16) := Foot'Length;
+         end;
+
+         Se_Ui_Render.Render_Centered_Block (T_Lines, T_Lens, 16, 75);
          Se_Hal.Hal_Console_Flush;
 
          loop
