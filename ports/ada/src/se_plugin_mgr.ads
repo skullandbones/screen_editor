@@ -11,5 +11,6 @@ package Se_Plugin_Mgr is
      (Slot : Natural; Action : Natural) return Integer;
    procedure Show_Plugin_Palette;
    procedure Plugin_Manager_Ui;
+   function Save_Plugin_Cfg return Boolean;
 
 end Se_Plugin_Mgr;

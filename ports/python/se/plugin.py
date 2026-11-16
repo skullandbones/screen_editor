@@ -205,6 +205,7 @@ class PluginSlot:
         self.cdll = None
         self.desc: Optional[SePluginDesc] = None
         self.so_path = ""
+        self.file_size = 0
         self.builtin_exec: Optional[Callable[[], int]] = None
 
 
@@ -278,6 +279,8 @@ class PluginManager:
     def __init__(self, editor):
         self.editor = editor
         self.api = HostAPI(editor)
+        self.search_path: str = "plugins:./plugins:."
+        self.auto_probe: bool = True
         self.slots: List[PluginSlot] = [
             PluginSlot(i) for i in range(PLUGIN_MAX_SLOTS)
         ]
@@ -285,55 +288,48 @@ class PluginManager:
         self._init_host_api()
         self.autoload_plugins()
 
+    def resolve_so_path(self, name: str) -> Optional[str]:
+        if not name:
+            return None
+        if "/" in name:
+            return name if os.path.isfile(name) else None
+        base = os.path.splitext(name)[0].lower()
+        for d in self.search_path.split(":"):
+            d = d.strip()
+            if not d:
+                continue
+            if name.endswith(".so"):
+                p = os.path.join(d, name)
+                if os.path.isfile(p):
+                    return p
+            p = os.path.join(d, f"{base}.so")
+            if os.path.isfile(p):
+                return p
+        return None
+
+    def save_plugin_cfg(self) -> bool:
+        cfg_path = (
+            "plugins/PLUGIN.CFG" if os.path.isdir("plugins") else "PLUGIN.CFG"
+        )
+        try:
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                f.write("# Linux Screen Editor (SE) Plugin Configuration\n")
+                f.write(f"SEARCH_PATH={self.search_path}\n")
+                f.write(f"AUTO_PROBE={'1' if self.auto_probe else '0'}\n\n")
+                for i in range(PLUGIN_MAX_SLOTS):
+                    s = self.slots[i]
+                    if s.active and s.so_path:
+                        fname = os.path.basename(s.so_path)
+                        f.write(f"SLOT{i}={fname}\n")
+                    else:
+                        f.write(f"SLOT{i}=\n")
+            return True
+        except OSError:
+            return False
+
     def _init_builtins(self):
-        """Register permanent built-in plugins in slots 0, 1, and 2."""
-        s0 = self.slots[0]
-        s0.active = True
-        s0.is_builtin = True
-        s0.name = "WORDCNT"
-        s0.description = "Modal Dialog Summary"
-        s0.capabilities = SE_CAP_MODAL_UI
-        s0.builtin_exec = self._exec_builtin_wordcnt
-
-        s1 = self.slots[1]
-        s1.active = True
-        s1.is_builtin = True
-        s1.name = "ROT13"
-        s1.description = "Mutates Active Document"
-        s1.capabilities = SE_CAP_DOC_MUTATE
-        s1.builtin_exec = self._exec_builtin_rot13
-
-    def _exec_builtin_wordcnt(self) -> int:
-        total = self.editor.buffer.total_lines
-        chars = 0
-        words = 0
-        for r in range(total):
-            line = self.editor.buffer.get_line(r)
-            chars += len(line)
-            words += len(line.split())
-        msg1 = f"Lines: {total}    Words: {words}"
-        msg2 = f"Characters: {chars}"
-        self.editor.modal.show_alert_50x7("Word Count", msg1, msg2)
-        return SE_PLUGIN_OK
-
-    def _exec_builtin_rot13(self) -> int:
-        r = self.editor.buffer.cursor_row
-        line = self.editor.buffer.get_line(r)
-        out = []
-        for c in line:
-            if "a" <= c <= "z":
-                out.append(chr(ord("a") + (ord(c) - ord("a") + 13) % 26))
-            elif "A" <= c <= "Z":
-                out.append(chr(ord("A") + (ord(c) - ord("A") + 13) % 26))
-            else:
-                out.append(c)
-        self.editor.buffer.set_line(r, "".join(out))
-        self.editor.buffer.modified = True
-        return SE_PLUGIN_LINE_MOD
-
-    def _exec_builtin_beautify(self) -> int:
-        self.editor.action_beautify()
-        return SE_PLUGIN_DOC_MOD
+        """Register permanent built-in plugins."""
+        pass
 
     def _sync_host_api(self):
         """Sync host API workspace pointers with current editor state."""
@@ -643,62 +639,41 @@ class PluginManager:
         cfg_paths = [
             "plugins/PLUGIN.CFG",
             "PLUGIN.CFG",
-            os.path.join(
-                os.path.dirname(os.path.abspath(__file__)),
-                "..",
-                "..",
-                "..",
-                "plugins",
-                "PLUGIN.CFG",
-            ),
         ]
         for cfg_path in cfg_paths:
             if os.path.isfile(cfg_path):
                 self._parse_plugin_cfg(cfg_path)
                 break
 
-        if not self.slots[2].active:
-            probes = [
-                "plugins/beautify.so",
-                "./beautify.so",
-                os.path.join(
-                    os.path.dirname(os.path.abspath(__file__)),
-                    "..",
-                    "..",
-                    "..",
-                    "plugins",
-                    "beautify.so",
-                ),
-            ]
-            for p in probes:
-                if os.path.isfile(p):
-                    self.load_so_into_slot(2, p)
-                    break
-
-        if not self.slots[3].active:
-            probes = [
-                "plugins/markdown.so",
-                "./markdown.so",
-                os.path.join(
-                    os.path.dirname(os.path.abspath(__file__)),
-                    "..",
-                    "..",
-                    "..",
-                    "plugins",
-                    "markdown.so",
-                ),
-            ]
-            for p in probes:
-                if os.path.isfile(p):
-                    self.load_so_into_slot(3, p)
-                    break
+        if self.auto_probe:
+            for slot_id, mod_name in enumerate(
+                ("wordcnt.so", "rot13.so", "beautify.so", "markdown.so")
+            ):
+                if not self.slots[slot_id].active:
+                    p = self.resolve_so_path(mod_name)
+                    if p:
+                        self.load_so_into_slot(slot_id, p)
 
     def _parse_plugin_cfg(self, cfg_path: str):
-        """Parse slot assignment lines from PLUGIN.CFG."""
+        """Parse directives and slot assignments from PLUGIN.CFG."""
         try:
             with open(cfg_path, "r", encoding="utf-8", errors="replace") as f:
                 for line in f:
                     line = line.strip()
+                    if not line or line.startswith("#") or line.startswith(";"):
+                        continue
+                    if line.startswith("SEARCH_PATH="):
+                        val = line[len("SEARCH_PATH=") :].strip()
+                        self.search_path = (
+                            "plugins:./plugins:."
+                            if val == "default" or not val
+                            else val
+                        )
+                        continue
+                    if line.startswith("AUTO_PROBE="):
+                        val = line[len("AUTO_PROBE=") :].strip()
+                        self.auto_probe = val in ("1", "y", "Y")
+                        continue
                     if (
                         line.startswith("SLOT")
                         and len(line) >= 6
@@ -708,16 +683,9 @@ class PluginManager:
                         slot_id = int(line[4])
                         target = line[6:].strip()
                         if target and 0 <= slot_id < PLUGIN_MAX_SLOTS:
-                            base = os.path.splitext(target)[0].lower()
-                            probes = [
-                                f"plugins/{base}.so",
-                                f"./{base}.so",
-                                f"plugins/{target}",
-                            ]
-                            for p in probes:
-                                if os.path.isfile(p):
-                                    self.load_so_into_slot(slot_id, p)
-                                    break
+                            p = self.resolve_so_path(target)
+                            if p:
+                                self.load_so_into_slot(slot_id, p)
         except Exception:
             pass
 
@@ -758,6 +726,10 @@ class PluginManager:
             raw_desc = desc.description.decode("latin1", errors="replace")
             slot.description = raw_desc.split("\x00")[0].strip()
             slot.capabilities = desc.capabilities
+            try:
+                slot.file_size = os.path.getsize(so_path)
+            except OSError:
+                slot.file_size = 0
             slot.active = True
             return True
         except Exception:
@@ -772,6 +744,7 @@ class PluginManager:
             slot.name = "--------"
             slot.description = ""
             slot.capabilities = 0
+            slot.file_size = 0
             slot.cdll = None
             slot.desc = None
             slot.so_path = ""
@@ -937,62 +910,67 @@ class PluginManager:
         """
         Display interactive Plugin Manager UI (Ctrl+Z).
         """
-        width = 60
-        height = 16
-        cols, rows = self.editor.terminal.cols, self.editor.terminal.rows
-        top = max(1, ((rows - height) // 2) + 1)
-        left = max(1, ((cols - width) // 2) + 1)
         selected = 0
-
         self.editor.terminal.hide_cursor()
 
-        border_h = "+" + ("-" * (width - 2)) + "+"
-        title = "Plugin Manager"
-
         while True:
-            self.editor.terminal.locate(top, left)
-            self.editor.terminal.write(border_h)
-            self.editor.terminal.locate(top + 1, left)
-            self.editor.terminal.write(f"|{title.center(width - 2)}|")
-            self.editor.terminal.locate(top + 2, left)
-            self.editor.terminal.write(border_h)
-
-            header = "   Slot  Name      Status      Type"
-            self.editor.terminal.locate(top + 3, left)
-            self.editor.terminal.write(f"|{header.ljust(width - 2)}|")
-
+            active_count = sum(1 for s in self.slots if s.active)
+            slot_lines = []
             for i in range(PLUGIN_MAX_SLOTS):
                 slot = self.slots[i]
-                if slot.active:
-                    status_str = "Active"
-                    type_str = "Builtin" if slot.is_builtin else "Shared Lib"
-                    name_str = slot.name
-                else:
-                    status_str = "(empty)"
-                    type_str = "---"
-                    name_str = "--------"
-
                 marker = ">" if i == selected else " "
-                line_buf = (
-                    f"  {marker}[{i}]   {name_str:<8.8}  "
-                    f"{status_str:<10}  {type_str}"
-                )
-                self.editor.terminal.locate(top + 4 + i, left)
-                self.editor.terminal.write(f"|{line_buf.ljust(width - 2)}|")
+                if slot.active:
+                    name_str = slot.name
+                    type_str = "BUILTIN" if slot.is_builtin else "SO"
+                    mode_str = "BUILTIN" if slot.is_builtin else "SHARED LIB"
+                    size_str = (
+                        f"{slot.file_size}B" if slot.file_size > 0 else "--"
+                    )
+                    caps = slot.capabilities
+                    if (caps & 0x0004) and (caps & 0x0008):
+                        cap_str = "Doc, Modal"
+                    elif caps & 0x0004:
+                        cap_str = "Doc Mutate"
+                    elif caps & 0x0008:
+                        cap_str = "Modal UI"
+                    elif caps & 0x0001:
+                        cap_str = "Filter"
+                    elif caps & 0x0002:
+                        cap_str = "Read Only"
+                    else:
+                        cap_str = "Standard"
+                    slot_lines.append(
+                        f"  {marker}[{i}] {name_str:<16.16} {type_str:<6.6} "
+                        f"{size_str:<7.7} {mode_str:<10.10} {cap_str:<15.15} "
+                        f"[Ready] "
+                    )
+                else:
+                    slot_lines.append(
+                        f"  {marker}[{i}] {'(empty slot)':<16.16} {'--':<6.6} "
+                        f"{'--':<7.7} {'--':<10.10} {'--':<15.15} [Free]  "
+                    )
 
-            self.editor.terminal.locate(top + 12, left)
-            self.editor.terminal.write(border_h)
+            lines = [
+                "              SE - Plugin Manager "
+                "(64-Bit Dynamic Shared Objects)",
+                "",
+                f"   Search: [{self.search_path:<32.32}]                "
+                f"Loaded: [{active_count}/8]",
+                "",
+                "   Slot Plugin Name      Type   Size    Exec Mode  "
+                "Capabilities     Status ",
+                "   ----+----------------+------+-------+----------+"
+                "---------------+--------",
+            ] + slot_lines + [
+                "",
+                " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   "
+                "[S]=Save Config   [Q]=Exit",
+            ]
 
-            footer = "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit"
-            self.editor.terminal.locate(top + 13, left)
-            self.editor.terminal.write(f"|{footer.center(width - 2)}|")
-
-            for r in range(14, height - 1):
-                self.editor.terminal.locate(top + r, left)
-                self.editor.terminal.write(f"|{' ' * (width - 2)}|")
-
-            self.editor.terminal.locate(top + height - 1, left)
-            self.editor.terminal.write(border_h)
+            geom = f"{self.editor.terminal.cols}x{self.editor.terminal.rows}"
+            self.editor.renderer.render_centered_workspace(
+                lines, self.editor.buffer, geometry_str=geom
+            )
             self.editor.terminal.flush()
 
             k = self.editor.terminal.get_key()
@@ -1019,12 +997,31 @@ class PluginManager:
                 )
                 if path and path.strip():
                     so_path = path.strip()
-                    if not self.load_so_into_slot(selected, so_path):
+                    resolved = self.resolve_so_path(so_path) or so_path
+                    if not self.load_so_into_slot(selected, resolved):
                         self.editor.modal.show_alert_50x7(
                             "Load Failed",
                             "Could not load shared object.",
                             so_path,
                         )
+            elif k in ("p", "P"):
+                path = self.editor.modal.prompt_text(
+                    title="Edit Search Path",
+                    prompt="Enter search path:",
+                    initial_text=self.search_path,
+                    max_len=256,
+                )
+                if path and path.strip():
+                    self.search_path = path.strip()
+            elif k in ("s", "S"):
+                ok = self.save_plugin_cfg()
+                self.editor.modal.show_alert_50x7(
+                    "Save Plugin Configuration",
+                    "[Saved to PLUGIN.CFG]"
+                    if ok
+                    else "[Error saving PLUGIN.CFG]",
+                    "",
+                )
             elif k in ("a", "A"):
                 if self.slots[selected].active:
                     self.exec_slot(selected, action=1)
@@ -1035,6 +1032,22 @@ class PluginManager:
                     if res == 17:
                         self.editor.action_quit()
                     break
+                else:
+                    path = self.editor.modal.prompt_text(
+                        title="Load Shared Object",
+                        prompt="Enter .so path:",
+                        initial_text="",
+                        max_len=64,
+                    )
+                    if path and path.strip():
+                        so_path = path.strip()
+                        resolved = self.resolve_so_path(so_path) or so_path
+                        if not self.load_so_into_slot(selected, resolved):
+                            self.editor.modal.show_alert_50x7(
+                                "Load Failed",
+                                "Could not load shared object.",
+                                so_path,
+                            )
 
         self.editor._refresh_editor_screen()
 

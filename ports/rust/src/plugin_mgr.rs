@@ -8,7 +8,6 @@
  * Part of SE.COM / Linux Native Rust Profile (se-rs).
  */
 
-use crate::beautify::*;
 use crate::block::*;
 use crate::buffer::*;
 use crate::config::*;
@@ -19,7 +18,87 @@ use crate::ui_render::*;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
+
+static PLUGIN_SEARCH_PATH: Mutex<Option<String>> = Mutex::new(None);
+static PLUGIN_AUTO_PROBE: AtomicBool = AtomicBool::new(true);
+
+pub fn get_plugin_search_path() -> String {
+    let guard = PLUGIN_SEARCH_PATH.lock().unwrap();
+    guard.clone().unwrap_or_else(|| "plugins:./plugins:.".to_string())
+}
+
+pub fn set_plugin_search_path(val: &str) {
+    let mut guard = PLUGIN_SEARCH_PATH.lock().unwrap();
+    if val == "default" || val.is_empty() {
+        *guard = Some("plugins:./plugins:.".to_string());
+    } else {
+        *guard = Some(val.to_string());
+    }
+}
+
+pub fn resolve_so_path(name: &str) -> Option<String> {
+    if name.is_empty() {
+        return None;
+    }
+    if name.contains('/') {
+        if Path::new(name).exists() {
+            return Some(name.to_string());
+        }
+        return None;
+    }
+    let base = name.split('.').next().unwrap_or(name).to_lowercase();
+    let sp = get_plugin_search_path();
+    for dir in sp.split(':') {
+        let dir = dir.trim();
+        if dir.is_empty() {
+            continue;
+        }
+        if name.ends_with(".so") {
+            let p = format!("{}/{}", dir, name);
+            if Path::new(&p).exists() {
+                return Some(p);
+            }
+        }
+        let p = format!("{}/{}.so", dir, base);
+        if Path::new(&p).exists() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+pub fn save_plugin_cfg() -> bool {
+    let cfg_path = if Path::new("plugins").is_dir() {
+        "plugins/PLUGIN.CFG"
+    } else {
+        "PLUGIN.CFG"
+    };
+    let sp = get_plugin_search_path();
+    let ap = PLUGIN_AUTO_PROBE.load(Ordering::SeqCst);
+    let mut content = String::new();
+    content.push_str("# Linux Screen Editor (SE) Plugin Configuration\n");
+    content.push_str(&format!("SEARCH_PATH={}\n", sp));
+    content.push_str(&format!("AUTO_PROBE={}\n\n", if ap { 1 } else { 0 }));
+
+    {
+        let reg = get_registry().lock().unwrap();
+        for i in 0..PLUGIN_MAX_SLOTS {
+            if reg[i].active && !reg[i].so_path.is_empty() {
+                let fname = Path::new(&reg[i].so_path)
+                    .file_name()
+                    .and_then(|f| f.to_str())
+                    .unwrap_or(&reg[i].so_path);
+                content.push_str(&format!("SLOT{}={}\n", i, fname));
+            } else {
+                content.push_str(&format!("SLOT{}=\n", i));
+            }
+        }
+    }
+
+    std::fs::write(cfg_path, content).is_ok()
+}
 
 /* Identification Constants */
 pub const SE_PLUGIN_MAGIC: u32 = 0x4C504553;
@@ -518,98 +597,6 @@ fn get_host_api() -> &'static SeHostApi {
 }
 
 /* Built-in Plugin Execution Stubs */
-fn run_rot13_line() {
-    unsafe {
-        let len = (G_ACTIVE_LINE_LEN as usize).min(1023);
-        for i in 0..len {
-            let ch = G_ACTIVE_LINE_BUF[i] as u8;
-            if ch >= b'a' && ch <= b'z' {
-                G_ACTIVE_LINE_BUF[i] =
-                    (b'a' + (ch - b'a' + 13) % 26) as c_char;
-            } else if ch >= b'A' && ch <= b'Z' {
-                G_ACTIVE_LINE_BUF[i] =
-                    (b'A' + (ch - b'A' + 13) % 26) as c_char;
-            }
-        }
-    }
-}
-
-fn run_wordcount() {
-    let (cr, _) = get_cur_pos();
-    pack_line(cr);
-    let tot = get_total_lines();
-    let mut words = 0usize;
-    let mut chars = 0usize;
-
-    for r in 0..tot {
-        let line = get_line_bytes(r);
-        chars += line.len();
-        let mut in_word = false;
-        for &c in &line {
-            if c == b' ' || c == b'\t' {
-                in_word = false;
-            } else if !in_word {
-                in_word = true;
-                words += 1;
-            }
-        }
-    }
-
-    let msg1 = format!("Lines: {}    Words: {}", tot, words);
-    let msg2 = format!("Characters: {}", chars);
-    modal_alert("Word Count", &msg1, &msg2);
-}
-
-unsafe extern "C" fn builtin_wordcnt_exec(
-    _host: *const SeHostApi,
-    _arg: *mut c_void,
-) -> c_int {
-    run_wordcount();
-    SE_PLUGIN_OK
-}
-
-unsafe extern "C" fn builtin_rot13_exec(
-    _host: *const SeHostApi,
-    _arg: *mut c_void,
-) -> c_int {
-    run_rot13_line();
-    SE_PLUGIN_LINE_MOD
-}
-
-unsafe extern "C" fn builtin_beautify_exec(
-    _host: *const SeHostApi,
-    _arg: *mut c_void,
-) -> c_int {
-    beautify_buffer();
-    SE_PLUGIN_DOC_MOD
-}
-
-fn make_builtin_desc(
-    name: &str,
-    desc: &str,
-    caps: u16,
-    exec: unsafe extern "C" fn(*const SeHostApi, *mut c_void) -> c_int,
-) -> SePluginDesc {
-    let mut name_arr = [0 as c_char; 16];
-    let mut desc_arr = [0 as c_char; 48];
-    for (i, &b) in name.as_bytes().iter().take(15).enumerate() {
-        name_arr[i] = b as c_char;
-    }
-    for (i, &b) in desc.as_bytes().iter().take(47).enumerate() {
-        desc_arr[i] = b as c_char;
-    }
-    SePluginDesc {
-        magic: SE_PLUGIN_MAGIC,
-        abi_version: SE_PLUGIN_ABI_VERSION,
-        capabilities: caps,
-        name: name_arr,
-        description: desc_arr,
-        execute: Some(exec),
-        about: None,
-        config: None,
-        vfs_dispatch: None,
-    }
-}
 
 /* Plugin Slot Tracking */
 #[derive(Clone)]
@@ -622,15 +609,13 @@ pub struct PluginSlot {
     pub name: String,
     pub description: String,
     pub capabilities: u16,
+    pub file_size: u64,
 }
 
 unsafe impl Send for PluginSlot {}
 unsafe impl Sync for PluginSlot {}
 
 static PLUGIN_REGISTRY: OnceLock<Mutex<Vec<PluginSlot>>> = OnceLock::new();
-static DESC_WORDCNT: OnceLock<SePluginDesc> = OnceLock::new();
-static DESC_ROT13: OnceLock<SePluginDesc> = OnceLock::new();
-static DESC_BEAUTIFY: OnceLock<SePluginDesc> = OnceLock::new();
 
 fn get_registry() -> &'static Mutex<Vec<PluginSlot>> {
     PLUGIN_REGISTRY.get_or_init(|| {
@@ -645,6 +630,7 @@ fn get_registry() -> &'static Mutex<Vec<PluginSlot>> {
                 name: String::new(),
                 description: String::new(),
                 capabilities: 0,
+                file_size: 0,
             });
         }
         Mutex::new(slots)
@@ -652,31 +638,6 @@ fn get_registry() -> &'static Mutex<Vec<PluginSlot>> {
 }
 
 pub fn plugin_init_registry() {
-    let dw = DESC_WORDCNT.get_or_init(|| {
-        make_builtin_desc(
-            "WORDCNT",
-            "Modal Dialog Summary",
-            SE_CAP_MODAL_UI,
-            builtin_wordcnt_exec,
-        )
-    });
-    let dr = DESC_ROT13.get_or_init(|| {
-        make_builtin_desc(
-            "ROT13",
-            "Mutates Active Document",
-            SE_CAP_DOC_MUTATE,
-            builtin_rot13_exec,
-        )
-    });
-    let _db = DESC_BEAUTIFY.get_or_init(|| {
-        make_builtin_desc(
-            "BEAUTIFY",
-            "Mutates Active Document",
-            SE_CAP_DOC_MUTATE,
-            builtin_beautify_exec,
-        )
-    });
-
     let mut reg = get_registry().lock().unwrap();
     for slot in reg.iter_mut() {
         if !slot.handle.is_null() {
@@ -693,37 +654,6 @@ pub fn plugin_init_registry() {
         slot.description.clear();
         slot.capabilities = 0;
     }
-
-    reg[0] = PluginSlot {
-        active: true,
-        is_builtin: true,
-        handle: ptr::null_mut(),
-        desc: dw as *const SePluginDesc,
-        so_path: String::new(),
-        name: "WORDCNT".to_string(),
-        description: "Modal Dialog Summary".to_string(),
-        capabilities: SE_CAP_MODAL_UI,
-    };
-    reg[1] = PluginSlot {
-        active: true,
-        is_builtin: true,
-        handle: ptr::null_mut(),
-        desc: dr as *const SePluginDesc,
-        so_path: String::new(),
-        name: "ROT13".to_string(),
-        description: "Mutates Active Document".to_string(),
-        capabilities: SE_CAP_DOC_MUTATE,
-    };
-    reg[2] = PluginSlot {
-        active: false,
-        is_builtin: false,
-        handle: ptr::null_mut(),
-        desc: ptr::null(),
-        so_path: String::new(),
-        name: String::new(),
-        description: String::new(),
-        capabilities: 0,
-    };
 }
 
 pub fn plugin_load_so_into_slot(slot: usize, so_path: &str) -> i32 {
@@ -782,6 +712,9 @@ pub fn plugin_load_so_into_slot(slot: usize, so_path: &str) -> i32 {
         let name = String::from_utf8_lossy(&name_bytes).into_owned();
         let description = String::from_utf8_lossy(&desc_bytes).into_owned();
         let caps = desc.capabilities;
+        let file_size = std::fs::metadata(so_path)
+            .map(|m| m.len())
+            .unwrap_or(0);
 
         let mut reg = get_registry().lock().unwrap();
         if !reg[slot].handle.is_null() {
@@ -796,6 +729,7 @@ pub fn plugin_load_so_into_slot(slot: usize, so_path: &str) -> i32 {
             name,
             description,
             capabilities: caps,
+            file_size,
         };
     }
     slot as i32
@@ -833,6 +767,7 @@ pub fn plugin_unload_slot(slot: usize) {
             name: String::new(),
             description: String::new(),
             capabilities: 0,
+            file_size: 0,
         };
     }
 }
@@ -851,6 +786,23 @@ pub fn plugin_autoload_mgr() {
         if let Ok(content) = std::fs::read_to_string(path) {
             for line in content.lines() {
                 let trimmed = line.trim();
+                if trimmed.starts_with('#') || trimmed.starts_with(';') ||
+                    trimmed.is_empty() {
+                    continue;
+                }
+                if trimmed.starts_with("SEARCH_PATH=") {
+                    let val = trimmed["SEARCH_PATH=".len()..].trim();
+                    set_plugin_search_path(val);
+                    continue;
+                }
+                if trimmed.starts_with("AUTO_PROBE=") {
+                    let val = trimmed["AUTO_PROBE=".len()..].trim();
+                    PLUGIN_AUTO_PROBE.store(
+                        val == "1" || val == "y" || val == "Y",
+                        Ordering::SeqCst,
+                    );
+                    continue;
+                }
                 if trimmed.starts_with("SLOT") && trimmed.len() >= 6 {
                     let slot_char = trimmed.as_bytes()[4];
                     let eq_char = trimmed.as_bytes()[5];
@@ -858,18 +810,8 @@ pub fn plugin_autoload_mgr() {
                         let slot = (slot_char - b'0') as usize;
                         let val = trimmed[6..].trim();
                         if !val.is_empty() {
-                            if Path::new(val).exists() {
-                                plugin_load_so_into_slot(slot, val);
-                            } else {
-                                let base = val.split('.').next().unwrap_or(val);
-                                let lower = base.to_lowercase();
-                                let p1 = format!("plugins/{}.so", lower);
-                                let p2 = format!("./{}.so", lower);
-                                if Path::new(&p1).exists() {
-                                    plugin_load_so_into_slot(slot, &p1);
-                                } else if Path::new(&p2).exists() {
-                                    plugin_load_so_into_slot(slot, &p2);
-                                }
+                            if let Some(resolved) = resolve_so_path(val) {
+                                plugin_load_so_into_slot(slot, &resolved);
                             }
                         }
                     }
@@ -879,27 +821,45 @@ pub fn plugin_autoload_mgr() {
         }
     }
 
-    let slot2_empty = {
-        let reg = get_registry().lock().unwrap();
-        !reg[2].active
-    };
-    if slot2_empty {
-        if Path::new("plugins/beautify.so").exists() {
-            plugin_load_so_into_slot(2, "plugins/beautify.so");
-        } else if Path::new("./beautify.so").exists() {
-            plugin_load_so_into_slot(2, "./beautify.so");
+    if PLUGIN_AUTO_PROBE.load(Ordering::SeqCst) {
+        let slot0_empty = {
+            let reg = get_registry().lock().unwrap();
+            !reg[0].active
+        };
+        if slot0_empty {
+            if let Some(p) = resolve_so_path("wordcnt.so") {
+                plugin_load_so_into_slot(0, &p);
+            }
         }
-    }
 
-    let slot3_empty = {
-        let reg = get_registry().lock().unwrap();
-        !reg[3].active
-    };
-    if slot3_empty {
-        if Path::new("plugins/markdown.so").exists() {
-            plugin_load_so_into_slot(3, "plugins/markdown.so");
-        } else if Path::new("./markdown.so").exists() {
-            plugin_load_so_into_slot(3, "./markdown.so");
+        let slot1_empty = {
+            let reg = get_registry().lock().unwrap();
+            !reg[1].active
+        };
+        if slot1_empty {
+            if let Some(p) = resolve_so_path("rot13.so") {
+                plugin_load_so_into_slot(1, &p);
+            }
+        }
+
+        let slot2_empty = {
+            let reg = get_registry().lock().unwrap();
+            !reg[2].active
+        };
+        if slot2_empty {
+            if let Some(p) = resolve_so_path("beautify.so") {
+                plugin_load_so_into_slot(2, &p);
+            }
+        }
+
+        let slot3_empty = {
+            let reg = get_registry().lock().unwrap();
+            !reg[3].active
+        };
+        if slot3_empty {
+            if let Some(p) = resolve_so_path("markdown.so") {
+                plugin_load_so_into_slot(3, &p);
+            }
         }
     }
 }
@@ -1153,63 +1113,98 @@ pub fn show_plugin_palette() {
 }
 
 pub fn plugin_manager_ui() {
-    let (active_rows, active_cols) = get_active_dims();
-    let width: u8 = 60;
-    let height: u8 = 16;
-    let top = if active_rows > height {
-        ((active_rows - height) / 2) + 1
-    } else {
-        1
-    };
-    let left = if active_cols > width {
-        ((active_cols - width) / 2) + 1
-    } else {
-        1
-    };
     let mut selected: usize = 0;
 
     hal_console_set_cursor_vis(0);
 
     loop {
-        modal_draw_frame(top, left, width, height, "Plugin Manager");
-
-        modal_draw_row_left(
-            top + 3,
-            left,
-            width,
-            "   Slot  Name      Status      Type",
-        );
-
-        {
+        let sp = get_plugin_search_path();
+        let (active_count, slot_lines) = {
             let reg = get_registry().lock().unwrap();
+            let mut count = 0;
+            let mut rows = Vec::with_capacity(PLUGIN_MAX_SLOTS);
             for i in 0..PLUGIN_MAX_SLOTS {
                 let marker = if i == selected { '>' } else { ' ' };
-                let (status_str, type_str, name_str) = if reg[i].active {
-                    let ts = if reg[i].is_builtin {
-                        "Builtin"
+                if reg[i].active {
+                    count += 1;
+                    let type_str = if reg[i].is_builtin {
+                        "BUILTIN"
                     } else {
-                        "Shared Lib"
+                        "SO"
                     };
-                    ("Active", ts, reg[i].name.as_str())
+                    let mode_str = if reg[i].is_builtin {
+                        "BUILTIN"
+                    } else {
+                        "SHARED LIB"
+                    };
+                    let size_str = if reg[i].file_size > 0 {
+                        format!("{}B", reg[i].file_size)
+                    } else {
+                        "--".to_string()
+                    };
+                    let caps = reg[i].capabilities;
+                    let cap_str = if (caps & 0x0004 != 0) &&
+                                     (caps & 0x0008 != 0) {
+                        "Doc, Modal"
+                    } else if caps & 0x0004 != 0 {
+                        "Doc Mutate"
+                    } else if caps & 0x0008 != 0 {
+                        "Modal UI"
+                    } else if caps & 0x0001 != 0 {
+                        "Filter"
+                    } else if caps & 0x0002 != 0 {
+                        "Read Only"
+                    } else {
+                        "Standard"
+                    };
+                    rows.push(format!(
+                        "  {}[{}] {:<16.16} {:<6.6} {:<7.7} {:<10.10} \
+                         {:<15.15} [Ready] ",
+                        marker, i, reg[i].name, type_str, size_str, mode_str,
+                        cap_str
+                    ));
                 } else {
-                    ("(empty)", "---", "--------")
-                };
-
-                let buf = format!(
-                    "  {}[{}]   {:<8.8}  {:<10}  {}",
-                    marker, i, name_str, status_str, type_str
-                );
-                modal_draw_row_left(top + 4 + i as u8, left, width, &buf);
+                    rows.push(format!(
+                        "  {}[{}] {:<16.16} {:<6.6} {:<7.7} {:<10.10} \
+                         {:<15.15} [Free]  ",
+                        marker, i, "(empty slot)", "--", "--", "--", "--"
+                    ));
+                }
             }
-        }
+            (count, rows)
+        };
 
-        modal_draw_horiz_border(top + 12, left, width);
-        modal_draw_row_centered(
-            top + 13,
-            left,
-            width,
-            "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit",
+        let l0 = "              SE - Plugin Manager \
+                  (64-Bit Dynamic Shared Objects)".to_string();
+        let l1 = String::new();
+        let l2 = format!(
+            "   Search: [{:<32.32}]                Loaded: [{}/8]",
+            sp, active_count
         );
+        let l3 = String::new();
+        let l4 = "   Slot Plugin Name      Type   Size    Exec Mode  \
+                  Capabilities     Status ".to_string();
+        let l5 = "   ----+----------------+------+-------+----------+\
+                  ---------------+--------".to_string();
+        let l14 = String::new();
+        let l15 = " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   \
+                   [S]=Save Config   [Q]=Exit".to_string();
+
+        let mut lines = Vec::with_capacity(16);
+        lines.push(l0.as_str());
+        lines.push(l1.as_str());
+        lines.push(l2.as_str());
+        lines.push(l3.as_str());
+        lines.push(l4.as_str());
+        lines.push(l5.as_str());
+        for r in &slot_lines {
+            lines.push(r.as_str());
+        }
+        lines.push(l14.as_str());
+        lines.push(l15.as_str());
+
+        crate::ui_render::render_centered_text_block(&lines, 75);
+        hal_console_flush();
         hal_console_flush();
 
         let mut k = hal_keyboard_get_key();
@@ -1243,7 +1238,9 @@ pub fn plugin_manager_ui() {
                 128,
             );
             if res == KEY_ENTER && !path_buf.trim().is_empty() {
-                if plugin_load_so_into_slot(selected, path_buf.trim()) < 0 {
+                let to_load = resolve_so_path(path_buf.trim())
+                    .unwrap_or_else(|| path_buf.trim().to_string());
+                if plugin_load_so_into_slot(selected, &to_load) < 0 {
                     modal_alert(
                         "Load Failed",
                         "Could not load shared object.",
@@ -1251,6 +1248,28 @@ pub fn plugin_manager_ui() {
                     );
                 }
             }
+        } else if k == b'p' || k == b'P' {
+            let mut path_buf = get_plugin_search_path();
+            let res = modal_prompt_text(
+                "Edit Search Path",
+                "Enter search path:",
+                &mut path_buf,
+                256,
+            );
+            if res == KEY_ENTER && !path_buf.trim().is_empty() {
+                set_plugin_search_path(path_buf.trim());
+            }
+        } else if k == b's' || k == b'S' {
+            let ok = save_plugin_cfg();
+            modal_alert(
+                "Save Plugin Configuration",
+                if ok {
+                    "[Saved to PLUGIN.CFG]"
+                } else {
+                    "[Error saving PLUGIN.CFG]"
+                },
+                "",
+            );
         } else if k == b'a' || k == b'A' {
             plugin_exec_slot(selected, 1);
         } else if k == KEY_ENTER {
@@ -1266,6 +1285,25 @@ pub fn plugin_manager_ui() {
                     }
                 }
                 break;
+            } else {
+                let mut path_buf = String::new();
+                let res = modal_prompt_text(
+                    "Load Shared Object",
+                    "Enter .so path:",
+                    &mut path_buf,
+                    128,
+                );
+                if res == KEY_ENTER && !path_buf.trim().is_empty() {
+                    let to_load = resolve_so_path(path_buf.trim())
+                        .unwrap_or_else(|| path_buf.trim().to_string());
+                    if plugin_load_so_into_slot(selected, &to_load) < 0 {
+                        modal_alert(
+                            "Load Failed",
+                            "Could not load shared object.",
+                            "Check file path and ABI version.",
+                        );
+                    }
+                }
             }
         }
     }

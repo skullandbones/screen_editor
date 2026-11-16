@@ -640,9 +640,6 @@ PROC editor handle key = (INT k) VOID: (
     do copy block
   ELIF k = key ctrl x THEN
     do move block
-  ELIF k = key ctrl y THEN
-    beautify buffer;
-    render all lines
   ELIF k = key ctrl f THEN
     do ctrl f find
   ELIF k = key ctrl n THEN

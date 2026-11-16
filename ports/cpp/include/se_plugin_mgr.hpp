@@ -20,6 +20,7 @@ int plugin_load_so(const char* so_path);
 int plugin_load_so_into_slot(int slot, const char* so_path);
 void plugin_unload_slot(int slot);
 int plugin_exec_slot(int slot, int action);
+int plugin_cfg_save();
 
 void show_plugin_palette();
 void show_plugin_palette_ctx(int ctx);

@@ -1,235 +1,489 @@
-# SE.COM Build Environment & Developer Setup Guide
+# SE Build Environment & Comprehensive Toolchain Setup Guide
 
-This guide describes how to configure the host build environment, compile
-**`SE.COM`** and its modular plugins, execute automated verification suites,
-and adhere to repository development standards.
+This guide describes how to configure the host build environment, set up the
+complete `tools/` directory containing all compilers, firmware, and emulators,
+build every Screen Editor (SE) variant, execute automated verification suites,
+and adhere to project development standards.
 
-> **Setting Up From Scratch?** If you are configuring a clean host machine from
-> zero, see the step-by-step [`REPLICATION_GUIDE.md`](REPLICATION_GUIDE.md) for
-> package installation commands, git repository cloning, and toolchain builds.
-
----
-
-## 1. System Requirements & Toolchain Prerequisites
-
-Development and testing of `SE.COM` require a Linux host system (Ubuntu,
-Debian, Fedora, or equivalent) with the following tools:
-
-### 1.1 Toolchain Components
-
-1. **Z80 Assembler (`z88dk-z80asm`)**:
-   - The primary macro assembler used to build `SE.COM` and assembly plugins.
-   - Bundled or located in `tools/z88dk/bin/z88dk-z80asm`.
-2. **CP/M Disk Utilities (`cpmtools`)**:
-   - `cpmcp` and `cpmrm` configured with RomWBW disk definitions.
-   - Bundled in `tools/romwbw_src/Tools/Linux/` with disk definitions at
-     `tools/romwbw_src/Tools/cpmtools/diskdefs`.
-3. **Hardware Emulator (`rc2014`)**:
-   - Native Linux Z80 RC2014 emulator supporting banked memory and RomWBW
-     HBIOS firmware calls (`RST 08H`).
-   - Located in `tools/rc2014_emu/rc2014`.
-4. **RomWBW Firmware & Golden Disk Images**:
-   - ROM image: `tools/romwbw_src/Binary/RC2014_std.rom`.
-   - Master disk image: `tools/romwbw_src/Binary/hd1k_combo.img`.
-5. **Python 3 Runtime (3.8+)**:
-   - Python 3 standard library with `pty`, `select`, `subprocess`, and `time`.
-   - Required for test automation, TPA checks, and line length audits.
-   - **Important Constraint**: Running one-liner scripts via `python -c` or
-     `python3 -c` is strictly prohibited by project guidelines. Always create
-     and invoke Python script files.
-
-### 1.2 Verified Tool & Component Versions
-
-The environment has been verified with the following tool versions:
-
-| Component | Version / Commit | Purpose / Origin |
-| :--- | :--- | :--- |
-| **Antigravity** | `2.19.1` | Agentic AI coding environment |
-| **`z88dk-z80asm`** | `v2.4+` (`b9b1d45`) | Z80 Macro Assembler (z88dk/z88dk) |
-| **`rc2014` Emulator** | Master (`b145b90`) | RC2014 hardware emulator |
-| **RomWBW** | `v3.6.0` (2026-03-28) | RC2014 ROM and master disk images |
-| **`cpmtools`** | RomWBW bundle | `cpmcp` / `cpmrm` disk utilities |
-| **`diskdefs`** | `wbw_hd1k_0` format | RomWBW 512B/sector disk geometry |
-| **Python** | `3.12.3` | Test harness & automation runner |
-| **`pyserial`** | `3.5` | Serial terminal emulation library |
-| **`xmodem`** | `0.5.0` | Hardware binary transfer protocol |
-| **GCC** | `13.3.0` | C compiler for emulator & plugins |
-| **GNU Make** | `4.3` | Build orchestration engine |
+> **Setting Up From Scratch?** If configuring a clean host machine from zero,
+> see also [`REPLICATION_GUIDE.md`](REPLICATION_GUIDE.md) for host package
+> installation commands and initial repository cloning instructions.
 
 ---
 
-## 2. Directory Structure & Environment Configuration
+## 1. System Requirements & Architecture Overview
 
-The standard workspace layout maps tools relative to repository root:
+The Screen Editor build system is engineered for dual-mode flexibility:
+1. **Hermetic Workspace `tools/` Installation (Unprivileged / Portable)**:
+   Compilers, emulators, runtimes, and firmware packages can reside inside a
+   workspace `tools/` directory (e.g. `experiment/tools/`), requiring no root
+   (`sudo`) privileges.
+2. **Host System Package Installation**:
+   Alternatively, standard distribution package managers (Debian, Ubuntu,
+   Fedora) can provide system compilers, with the `Makefile` automatically
+   falling back to system paths.
+
+### 1.1 Directory Layout
+
+The standard workspace layout maps toolchains relative to repository roots:
 
 ```text
 experiment/
-├── tools/
-│   ├── z88dk/bin/z88dk-z80asm      # Z80 Macro Assembler
-│   ├── rc2014_emu/rc2014           # RC2014 Hardware Emulator
-│   └── romwbw_src/                 # Firmware, cpmtools, and golden images
+├── tools/                          # Hermetic toolchains & emulators
+│   ├── z88dk/                      # Z80 assembler & C cross-compiler
+│   ├── romwbw_src/                 # RomWBW firmware, diskdefs & cpmtools
+│   ├── rc2014_emu/                 # RC2014 hardware emulator
+│   ├── zesarux/                    # ZX Spectrum Next emulator
+│   ├── fake_libs/                  # Headless library stubs for ZEsarUX
+│   ├── gfortran/                   # GNU Fortran compiler & wrappers
+│   ├── go/                         # Go language toolchain
+│   ├── sbcl/                       # Steel Bank Common Lisp
+│   ├── fpc/                        # Free Pascal Compiler & fpc.cfg
+│   ├── gnat/                       # GNAT Ada compiler & wrappers
+│   ├── algol68g/                   # Algol 68 Genie interpreter & wrappers
+│   ├── jdk/                        # OpenJDK Java compiler & runtime
+│   ├── rust/                       # Rust compiler (rustc) & Cargo
+│   └── cpmtools/                   # RomWBW diskdefs & disk utilities
 └── src/
+    └── screen_editor/              # Main repository (master branch)
     └── se.com_dev/
-        └── agy1_dev/               # Development worktree
-            ├── Makefile            # Main project build rules
-            ├── src/se.asm          # Primary SE.COM assembly source
-            ├── plugins/            # Modular plugin sources & build script
-            ├── tests/              # Test suites & test harnesses
-            └── docs/               # Technical specifications & guides
+        └── agy6_dev/               # Feature branch development worktree
+            ├── Makefile            # Main multi-target build orchestration
+            ├── src/                # SE.COM, SEC.COM, SE_NEXT, and core C
+            ├── ports/              # Linux native language ports
+            ├── plugins/            # Modular CP/M and Linux .so plugins
+            ├── tests/              # Automated headless test suites
+            └── docs/               # Architecture, UI/UX, and build guides
 ```
 
-### 2.1 Makefile Environment Variables
+### 1.2 Makefile Toolchain Resolution Algorithm
 
-The `Makefile` automatically discovers tool paths relative to `WORKSPACE_ROOT`.
-You may also set these variables explicitly in your shell:
+The `Makefile` resolves tool locations dynamically using candidate probing.
+The variable `TOOLS_ROOT` is resolved in the following priority order:
+1. Explicit shell override: `export TOOLS_DIR=/path/to/tools` or
+   `make TOOLS_DIR=/path/to/tools`.
+2. Workspace relative directories (`$(WORKSPACE_ROOT)/tools`,
+   `$(CURDIR)/../../tools`, `$(CURDIR)/../tools`).
+3. Well-known absolute development paths:
+   `/home/ai_user/projects/experiment/tools`.
+4. If a specific tool is not found under `TOOLS_ROOT`, the `Makefile` falls back
+   to the system PATH executable (e.g. `gfortran`, `go`, `sbcl`, `fpc`,
+   `gnatmake`, `javac`, `java`, `rustc`, `cargo`).
+
+### 1.3 General Host Prerequisites
+
+A Linux host system (Ubuntu, Debian, Fedora, or equivalent) requires the
+following standard utilities:
+* **GNU Make** (`4.3+`)
+* **Python** (`3.10+`) with standard library (`pty`, `select`, `subprocess`)
+* **GCC / Clang C & C++ Compilers** (`13.3.0+` recommended)
+* **Standard Build Tools**: `curl`, `unzip`, `tar`, `pkg-config`, `git`
+
+---
+
+## 2. SE Variant & Toolchain Matrix
+
+Screen Editor supports 17 distinct build profiles across vintage 8-bit CP/M
+systems and modern 64-bit Linux native environments. Every profile maps to
+a concrete toolchain in `tools/`:
+
+| Prof | Target Variant | Toolchain in `tools/` | Primary Compiler |
+| :--- | :--- | :--- | :--- |
+| **1** | `SE.COM` (CP/M) | `z88dk`, `romwbw_src` | `z88dk-z80asm` / `rc2014` |
+| **2** | `SE_NEXT.COM` | `z88dk`, `zesarux` | `z88dk-z80asm` / `zesarux` |
+| **3** | `SE.NEX` / `.se` | `z88dk`, `zesarux` | `z88dk-appmake` / `zesarux` |
+| **4** | `se-linux` (C) | Host / System GCC | `cc` / `gcc` |
+| **5** | `SEC.COM` (C CP/M)| `z88dk`, `romwbw_src` | `zcc` / `rc2014` |
+| **6** | `se-rs` (Rust) | `tools/rust` | `rustc` / `cargo` |
+| **7** | `se-py` (Python)| System Python 3.10+ | `python3` (`ctypes`) |
+| **9** | `se-pas` (Pascal)| `tools/fpc` | `fpc` (`ppcx64`) |
+| **10**| `se-ada` (Ada) | `tools/gnat` | `gnatmake` (GNAT 13+) |
+| **11**| `se-a68` (Algol)| `tools/algol68g` | `a68g` |
+| **12**| `se-go` (Go) | `tools/go` | `go` (1.22+) |
+| **13**| `se-for` (Fort) | `tools/gfortran` | `gfortran` (GCC 13+) |
+| **14**| `se-pl` (Perl) | System Perl 5.34+ | `perl` (`DynaLoader`) |
+| **15**| `se-lisp` (Lisp)| `tools/sbcl` | `sbcl` (SBCL 2.4+) |
+| **16**| `se-cpp` (C++) | Host / System G++ | `g++` (`-std=c++20`) |
+| **17**| `se-java` (Java)| `tools/jdk` | `javac` / `java` (JDK 21+) |
+
+---
+
+## 3. RomWBW Firmware & CP/M-80 Emulation Stack
+
+The primary CP/M target (`SE.COM`) runs on the RomWBW operating system for the
+RC2014 modular computer.
+
+### 3.1 RomWBW Firmware Distribution (`tools/romwbw_src/`)
+
+Obtain the official RomWBW release package (**v3.6.0 or later**, strictly
+required for `SE.COM` Far RAM banking and HBIOS support):
 
 ```bash
-export TOOLS_DIR=/path/to/experiment/tools
-export DISKDEFS=$TOOLS_DIR/romwbw_src/Tools/cpmtools/diskdefs
+cd tools
+mkdir -p romwbw_src
+cd romwbw_src
+
+# Download RomWBW distribution package
+curl -L -o romwbw.zip \
+  https://github.com/wwarthen/RomWBW/releases/latest/download/RomWBW.zip
+
+# Unpack distribution
+unzip -q romwbw.zip
+
+# Verify critical files
+ls -l Binary/RC2014_std.rom        # Standard RC2014 512KB ROM image
+ls -l Binary/hd1k_combo.img        # Master 512B/sector disk image
+ls -l Tools/cpmtools/diskdefs      # RomWBW disk geometry definitions
+ls -l Tools/Linux/uz80as           # Micro Z80 macro assembler
+
+# Ensure execution permissions on bundled Linux tools
+chmod +x Tools/Linux/* 2>/dev/null || true
+```
+
+### 3.2 CP/M Disk Utilities & Workspace Disk Isolation (`tools/cpmtools/`)
+
+`cpmtools` allows reading from and writing to RomWBW CP/M disk images on the
+Linux host.
+
+#### Disk Definitions Setup
+Copy or symlink the RomWBW disk definitions:
+```bash
+cd tools
+mkdir -p cpmtools
+cp romwbw_src/Tools/cpmtools/diskdefs cpmtools/diskdefs
+export DISKDEFS="$(pwd)/cpmtools/diskdefs"
+```
+
+#### Vendor Golden Image Immutability Mandate
+* The master disk image at `tools/romwbw_src/Binary/hd1k_combo.img` is strictly
+  immutable (`chmod 444`).
+* Under no circumstances may build scripts or tests inject files directly into
+  this golden base image.
+* Every workspace initializes an isolated, local disk image via copy-on-write
+  sparse allocation:
+  ```bash
+  make image
+  # Executes: cp --sparse=always tools/romwbw_src/Binary/hd1k_combo.img disks/
+  ```
+
+### 3.3 RC2014 Hardware Emulator (`tools/rc2014_emu/`)
+
+The automated CP/M test harness runs headlessly against Alan Cox's multi-system
+RC2014 emulator, which simulates Z80 CPU execution and RomWBW HBIOS banking:
+
+```bash
+cd tools
+git clone https://github.com/etchedpixels/RC2014.git rc2014_emu
+cd rc2014_emu
+make rc2014
+chmod +x rc2014
+
+# Verify emulator build
+./rc2014 -h 2>&1 | head -n 5
 ```
 
 ---
 
-## 3. Compilation & Build Targets
+## 4. Z80 Cross-Compilers & Spectrum Next Emulation
 
-All primary build tasks are managed through `make`:
+### 4.1 Z88DK Z80 Cross-Compiler & Assembler (`tools/z88dk/`)
 
-### 3.1 Assembling SE.COM
-
-To assemble `SE.COM` from `src/se.asm`:
-
-```bash
-make -B SE.COM
-```
-
-Flags passed to `z88dk-z80asm`:
-* `-b`: Generate raw CP/M binary (.COM file).
-* `-m`: Generate symbol map file (`SE.map`).
-* `-s`: Generate symbol table (`SE.sym`).
-* `-o=SE.COM`: Output binary name.
-
-### 3.2 Building Modular Plugins
-
-To compile all 10 plugin overlays and Far RAM modules:
+`SE.COM`, `SEC.COM`, `SE_NEXT.COM`, `SE.NEX`, `.se`, and all CP/M plugins are
+built using `z88dk-z80asm` and `zcc`:
 
 ```bash
-make plugins
+cd tools
+git clone --recursive https://github.com/z88dk/z88dk.git z88dk
+cd z88dk
+./build.sh
 ```
 
-This target invokes:
-1. `python3 plugins/build_plugins.py` to assemble 4K, 8K, 16K, and 32K modules:
-   * `ROT13.PRL`, `WORDCNT.OVL`, `HELP.OVL`, `HIBERN.OVL` (4K / TPA slot)
-   * `BEAUTIFY.PRL`, `PLUGIN.PRL`, `MIDPLUG.PRL` (8K Far RAM)
-   * `HALFPLUG.PRL` (16K Far RAM)
-   * `BIGPLUG.PRL` (32K Far RAM)
-2. `make -C plugins/fat all` to compile `FATFS.PRL` (FAT32 SD driver).
+Create the environment loader script `tools/source_z88dk`:
+```bash
+cat << 'EOF' > tools/source_z88dk
+EXP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PATH="$EXP_ROOT/z88dk/bin:$PATH"
+export ZCCCFG="$EXP_ROOT/z88dk/lib/config"
+EOF
+chmod +x tools/source_z88dk
+```
 
-### 3.3 Disk Image Initialization & Binary Injection
+### 4.2 ZEsarUX ZX Spectrum Next Emulator (`tools/zesarux/`)
 
-To create an isolated working disk image and populate it with binaries:
+Testing ZX Spectrum Next targets (`SE_NEXT.COM`, `SE.NEX`, `.se`) relies on the
+ZEsarUX emulator with NextZXOS SD card image (`tbblue.mmc`):
 
 ```bash
-make image
+cd tools
+# Unpack ZEsarUX Linux distribution into tools/zesarux
+# Ensure tools/zesarux/zesarux executable is present
+chmod +x zesarux/zesarux
 ```
 
-* Clones `tools/romwbw_src/Binary/hd1k_combo.img` into `disks/hd1k_combo.img`.
-* Uses `cpmcp` with format `wbw_hd1k_0` to inject `SE.COM`, plugins, and
-  configuration files into User 0 and User 3.
+#### Headless Decoupling via `tools/fake_libs/`
+To run ZEsarUX headlessly in CI and automated test environments without host
+sound cards or graphical X11/SDL dependencies, build stub shared libraries:
+```bash
+cd tools/fake_libs
+gcc -shared -fPIC -o libSDL-1.2.so.0 sdl.c
+gcc -shared -fPIC -o libncurses.so.6 ncurses.c
+gcc -shared -fPIC -o libpulse-simple.so.0 pulse.c
+gcc -shared -fPIC -o libsndfile.so.1 sndfile.c
+```
+The test harness launches ZEsarUX with:
+```bash
+export LD_LIBRARY_PATH="$TOOLS_DIR/fake_libs:$LD_LIBRARY_PATH"
+```
 
 ---
 
-## 4. Quality Assurance & Static Checks
+## 5. Linux Native Port Toolchains (Hermetic Setup & Wrappers)
 
-Before running functional tests, run the repository verification checks:
+To ensure full cross-variant reproducibility without requiring root privileges
+or polluting host system packages, native compilers can be extracted directly
+into `tools/` with standalone executable wrappers.
 
-### 4.1 TPA Memory Footprint Check (`make check-tpa`)
+### 5.1 GNU Fortran (`tools/gfortran/`)
+* **Role**: Builds Profile 13 (`se-for`).
+* **Installation**: Extract `gfortran-13` and library packages into
+  `tools/gfortran/usr/`.
+* **Wrapper Script** (`tools/gfortran/bin/gfortran`):
+  ```sh
+  #!/bin/sh
+  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+  GFORTRAN_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-Validates that `SE.COM` fits safely below the BDOS entry point (`0xD800`):
+  export LD_LIBRARY_PATH="$GFORTRAN_ROOT/usr/lib/x86_64-linux-gnu:\
+  $GFORTRAN_ROOT/usr/lib/gcc/x86_64-linux-gnu/13:$LD_LIBRARY_PATH"
+  export COMPILER_PATH="$GFORTRAN_ROOT/usr/libexec/gcc/x86_64-linux-gnu/13:\
+  $COMPILER_PATH"
+  export PATH="$GFORTRAN_ROOT/usr/bin:$PATH"
 
+  exec "$GFORTRAN_ROOT/usr/bin/x86_64-linux-gnu-gfortran-13" \
+      -B"$GFORTRAN_ROOT/usr/libexec/gcc/x86_64-linux-gnu/13/" \
+      -L"$GFORTRAN_ROOT/usr/lib/gcc/x86_64-linux-gnu/13" \
+      -L"$GFORTRAN_ROOT/usr/lib/x86_64-linux-gnu" \
+      -Wl,-rpath,"$GFORTRAN_ROOT/usr/lib/x86_64-linux-gnu" \
+      -Wl,-rpath,"$GFORTRAN_ROOT/usr/lib/gcc/x86_64-linux-gnu/13" \
+      "$@"
+  ```
+* **Verification**: `tools/gfortran/bin/gfortran --version`
+
+### 5.2 Go Toolchain (`tools/go/`)
+* **Role**: Builds Profile 12 (`se-go`).
+* **Installation**: Download official Go tarball (`go1.22+.linux-amd64.tar.gz`)
+  and unpack directly into `tools/go/`.
+* **Verification**: `tools/go/bin/go version`
+
+### 5.3 Steel Bank Common Lisp (`tools/sbcl/`)
+* **Role**: Builds Profile 15 (`se-lisp`).
+* **Installation**: Download SBCL binary tarball and unpack into `tools/sbcl/`.
+* **Verification**: `tools/sbcl/bin/sbcl --version`
+
+### 5.4 Free Pascal Compiler (`tools/fpc/`)
+* **Role**: Builds Profile 9 (`se-pas`).
+* **Installation**: Extract FPC packages into `tools/fpc/usr/`.
+* **Configuration** (`tools/fpc/etc/fpc.cfg`):
+  ```text
+  -Fu/path/to/tools/fpc/usr/lib/x86_64-linux-gnu/fpc/3.2.2/units/x86_64-linux/*
+  -Fl/usr/lib/x86_64-linux-gnu
+  -Fl/lib/x86_64-linux-gnu
+  ```
+* **Wrapper Script** (`tools/fpc/bin/fpc`):
+  ```sh
+  #!/bin/sh
+  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+  FPC_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+  exec "$FPC_ROOT/usr/lib/x86_64-linux-gnu/fpc/3.2.2/ppcx64" \
+      @"$FPC_ROOT/etc/fpc.cfg" "$@"
+  ```
+* **Verification**: `tools/fpc/bin/fpc -iV`
+
+### 5.5 GNAT Ada Compiler (`tools/gnat/`)
+* **Role**: Builds Profile 10 (`se-ada`).
+* **Installation**: Extract `gnat-13` packages into `tools/gnat/usr/`.
+* **Wrapper Script** (`tools/gnat/bin/gnatmake`):
+  ```sh
+  #!/bin/sh
+  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+  GNAT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+  export LD_LIBRARY_PATH="$GNAT_ROOT/usr/lib/x86_64-linux-gnu:\
+  $GNAT_ROOT/usr/lib/gcc/x86_64-linux-gnu/13/adalib:$LD_LIBRARY_PATH"
+  export COMPILER_PATH="$GNAT_ROOT/usr/libexec/gcc/x86_64-linux-gnu/13:\
+  $COMPILER_PATH"
+  export PATH="$GNAT_ROOT/usr/bin:$PATH"
+
+  RTS_ARG="--RTS=$GNAT_ROOT/usr/lib/gcc/x86_64-linux-gnu/13"
+  CARG="-B$GNAT_ROOT/usr/libexec/gcc/x86_64-linux-gnu/13/"
+  LARG1="-L$GNAT_ROOT/usr/lib/x86_64-linux-gnu"
+  LARG2="-Wl,-rpath=$GNAT_ROOT/usr/lib/x86_64-linux-gnu"
+  LARG3="-L$GNAT_ROOT/usr/lib/gcc/x86_64-linux-gnu/13/adalib"
+
+  exec "$GNAT_ROOT/usr/bin/x86_64-linux-gnu-gnatmake-13" \
+      "$RTS_ARG" "$@" -cargs "$CARG" -largs "$LARG1" "$LARG2" "$LARG3"
+  ```
+* **Verification**: `tools/gnat/bin/gnatmake --version`
+
+### 5.6 OpenJDK Java (`tools/jdk/`)
+* **Role**: Builds Profile 17 (`se-java`).
+* **Installation**: Extract OpenJDK 21 into `tools/jdk/`.
+* **Wrapper Script** (`tools/jdk/bin/javac`):
+  ```sh
+  #!/bin/sh
+  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+  JDK_HOME="$(cd "$SCRIPT_DIR/../usr/lib/jvm/java-21-openjdk-amd64" && pwd)"
+  export JAVA_HOME="$JDK_HOME"
+  exec "$JDK_HOME/bin/javac" "$@"
+  ```
+* **Verification**: `tools/jdk/bin/javac -version`
+
+### 5.7 Algol 68 Genie (`tools/algol68g/`)
+* **Role**: Builds Profile 11 (`se-a68`).
+* **Installation**: Extract or compile `a68g` into `tools/algol68g/`.
+* **Wrapper Script** (`tools/algol68g/bin/a68g`):
+  ```sh
+  #!/bin/sh
+  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+  A68G_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+  export CPATH="$A68G_ROOT/usr/include:$CPATH"
+  export C_INCLUDE_PATH="$A68G_ROOT/usr/include:$C_INCLUDE_PATH"
+  exec "$A68G_ROOT/usr/bin/a68g" "$@"
+  ```
+* **Verification**: `tools/algol68g/bin/a68g --version`
+
+### 5.8 Rust Toolchain (`tools/rust/`)
+* **Role**: Builds Profile 6 (`se-rs`).
+* **Installation**: Extract standalone Rust toolchain (`rustc`, `cargo`) into
+  `tools/rust/`.
+* **Verification**:
+  `tools/rust/bin/rustc --version` and
+  `tools/rust/bin/cargo --version`
+
+### 5.9 Linux Shared Object (.so) Plugin Discipline
+* **Mandate**: Built-in plugins must be strictly avoided in preference to using
+  loadable `.so` shared library plugins on Linux SE.
+* All plugins (`WORDCNT`, `ROT13`, `BEAUTIFY`, `MARKDOWN`) must be compiled to
+  64-bit ELF shared objects adhering to `src/include/se_plugin_abi.h`.
+* Build target: `make plugins-linux` outputs `plugins/*.so`.
+
+---
+
+## 6. Compilation & Build Targets
+
+All primary build targets are managed through the central `Makefile`:
+
+### 6.1 CP/M & ZX Spectrum Next Targets
 ```bash
-make check-tpa
+make SE.COM            # Primary Z80 assembly CP/M binary (47,872 bytes)
+make SEC.COM           # Semantic equivalent C CP/M binary via z88dk zcc
+make plugins           # Assemble all CP/M plugin overlays (ROT13, FATFS, etc.)
+make image             # Create isolated disks/hd1k_combo.img and inject files
+make se-next-cpm       # ZX Spectrum Next CP/M binary (SE_NEXT.COM)
+make se-next-nex       # ZX Spectrum Next standalone executable (SE.NEX)
+make se-next-dot       # ZX Spectrum Next dot command (.se)
 ```
 
-* Confirms Code + Data range (`0x0100..0xBC00`).
-* Confirms BSS allocations (`0xBC00..0xD000`).
-* Asserts positive headroom margin ($\ge +2,048$ bytes).
-* Verifies all plugin binaries fit their designated TPA and Far RAM slots.
+### 6.2 Linux Native Variant Targets
+```bash
+make se-linux          # Profile 4: Native C implementation
+make se-cpp            # Profile 16: C++20 implementation
+make se-rs             # Profile 6: Rust implementation
+make se-py             # Profile 7: Python implementation
+make se-pas            # Profile 9: Free Pascal implementation
+make se-ada            # Profile 10: Ada 2012 implementation
+make se-a68            # Profile 11: Algol 68 implementation
+make se-go             # Profile 12: Go implementation
+make se-for            # Profile 13: GNU Fortran implementation
+make se-pl             # Profile 14: Perl implementation
+make se-lisp           # Profile 15: Common Lisp implementation
+make se-java           # Profile 17: Java implementation
+make plugins-linux     # Build all Linux shared library plugins (*.so)
+```
 
-### 4.2 80-Column Line Length Enforcement (`make check-lines`)
+---
 
-Enforces the strict $\le 80$ characters per line limit across all source code,
-test scripts, and markdown documentation:
+## 7. Quality Assurance & Static Checks
 
+Before running functional tests, run repository static audit checks:
+
+### 7.1 Line Length Audit (`make check-lines`)
+Enforces strict $\le 80$ characters per line across all source code, tests,
+and markdown files:
 ```bash
 make check-lines
 ```
 
-Underlying script options:
-* `python3 check_line_length.py`: Audits git diff and modified files.
-* `python3 check_line_length.py --diff`: Audits unstaged git diff lines.
-* `python3 check_line_length.py --staged`: Audits staged git diff lines.
-* `python3 check_line_length.py <file>`: Audits a specific file.
+### 7.2 CP/M TPA Headroom Audit (`make check-tpa`)
+Asserts positive memory headroom below BDOS (`0xD800` / 55,296 bytes):
+```bash
+make check-tpa
+```
+
+### 7.3 Plugin ABI Conformance (`make check-plugins`)
+Audits all CP/M `.PRL` and `.OVL` binary headers against size classes (4K, 8K,
+16K, 32K) and relocatability bitmaps:
+```bash
+make check-plugins
+```
 
 ---
 
-## 5. Test Automation Suites
+## 8. Test Automation & Verification Suites
 
-The test suite runs headlessly against the `rc2014` emulator over pseudo-TTYS
-(`pty`), simulating realistic user keystrokes and verifying terminal output.
-
-### 5.1 Full Headless Regression Suite
-
-Runs all 74 conformity regression steps covering editing, scrolling, search,
-modal dialogs, configuration, user areas, and plugins:
-
+### 8.1 CP/M Headless Regression Suite
+Runs the 74-step automated regression test suite against the `rc2014` emulator:
 ```bash
 python3 tests/test_editor_headless.py
 ```
-
-### 5.2 Isolated Step Test Harness (`tests/isolate_step.py`)
-
-When debugging a specific step, use `isolate_step.py` to boot a clean emulator
-instance and execute only that step in seconds:
-
+To run an isolated single step:
 ```bash
 python3 tests/isolate_step.py 65        # Run Step 65 (About Screen)
-python3 tests/isolate_step.py 66        # Run Step 66 (Block Insert File)
-python3 tests/isolate_step.py 68        # Run Step 68 (Save Progress Indicator)
-python3 tests/isolate_step.py 70        # Run Step 70 (Directory Filter)
-python3 tests/isolate_step.py all       # Run all registered isolated steps
 ```
 
-### 5.3 Block Modal Test Suite (`tests/test_block_modal.py`)
-
-Validates the complete visual block lifecycle and modal dialogs (Tests 1-10):
-
+### 8.2 Linux Native Regression Harness (`test_linux_native.py`)
+Validates terminal lifecycle, screen geometry, horizontal panning, block ops,
+and modal dialogs across all native variants:
 ```bash
-python3 tests/test_block_modal.py
+python3 tests/test_linux_native.py --c
+python3 tests/test_linux_native.py --cpp
+python3 tests/test_linux_native.py --rust
+python3 tests/test_linux_native.py --python
+python3 tests/test_linux_native.py --pascal
+python3 tests/test_linux_native.py --ada
+python3 tests/test_linux_native.py --a68
+python3 tests/test_linux_native.py --go
+python3 tests/test_linux_native.py --for
+python3 tests/test_linux_native.py --pl
+python3 tests/test_linux_native.py --lisp
+python3 tests/test_linux_native.py --java
 ```
 
-Verifies:
-* Dynamic character and multi-line selection.
-* `Enter` in editor confirming/solidifying block.
-* `Ctrl-B` toggle behavior (start selection or clear active block).
-* Centered 50x7 Block Operations Modal (`Ctrl-K`).
-* Safe `ESC` dismissal preserving active block selection.
-* Modal operations: Solidify (`Enter`), Clear (`^B`), Delete (`^D`).
+### 8.3 Terminal Restoration & Navigation Audits
+Mandatory validation ensuring clean terminal restore and 5-geometry scaling:
+```bash
+python3 tests/test_shell_terminal_restore.py --<variant>
+python3 tests/test_directory_navigation.py --<variant>
+```
+
+### 8.4 Dynamic Shared Library Plugin Verification
+Verifies dynamic shared library loading and execution via the Plugin Palette:
+```bash
+python3 tests/test_linux_wordcnt_plugin.py
+python3 tests/test_linux_rot13_plugin.py
+python3 tests/test_linux_beautify_plugin.py
+```
 
 ---
 
-## 6. Git Workflow & Commit Guidelines
+## 9. Git Workflow & Conventional Commits
 
-The repository enforces strict commit standards via `.githooks/commit-msg`:
+Direct commits to `master` are strictly prohibited by repository hooks.
+All work must occur on dedicated feature branches (e.g. `agy6_dev_branch`).
 
-1. **Branch Policy**: Direct commits to `master` are prohibited. All development
-   must occur on feature branches (e.g. `agy1_dev_branch`) and be merged into
-   `master`.
-2. **Subject Header**:
-   - Maximum 72 characters.
-   - Conventional format: `<type>(<scope>): <summary>`.
-3. **Body Structure**:
-   - Line 2 must be blank.
-   - Must contain a non-empty `Why:` section explaining rationale.
-   - Must contain a non-empty `How:` section listing concrete changes.
-   - All body lines must be $\le 80$ characters.
-   - Bullet lists must be compact (single-spaced).
+Commit messages must satisfy `.githooks/commit-msg`:
+* **Subject line**: Maximum 72 characters, `<type>(<scope>): <summary>`
+* **Blank line** following subject.
+* **`Why:` section**: Compact bullet list detailing rationale.
+* **`How:` section**: Compact bullet list detailing implementation changes.
+* **Body line length**: Maximum 80 characters strictly across all lines.

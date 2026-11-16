@@ -2635,11 +2635,11 @@ class TestEditor(unittest.TestCase):
             "[*] Step 58: Testing 50-col plugin palette & slot order...",
             flush=True,
         )
-        # 1. Verify built-in plugin slot ordering: ROT13, WORDCNT, BEAUTIFY
+        # 1. Verify plugin slot ordering: WORDCNT, ROT13, BEAUTIFY
         plugins = self.editor.plugin_mgr.list_plugins()
         self.assertGreaterEqual(len(plugins), 3)
         names = [p[0] for p in plugins[:3]]
-        self.assertEqual(names, ["ROT13", "WORDCNT", "BEAUTIFY"])
+        self.assertEqual(names, ["WORDCNT", "ROT13", "BEAUTIFY"])
 
         # 2. Verify Archetype D menu renders a 50-column frame
         written = []
@@ -2649,9 +2649,9 @@ class TestEditor(unittest.TestCase):
         self.assertIsNone(res)
         stream = "".join(written)
         self.assertIn("+" + ("-" * 48) + "+", stream)
-        self.assertIn("> 1. ROT13", stream)
-        self.assertIn("2. WORDCNT", stream)
-        self.assertIn("3. BEAUTIFY", stream)
+        self.assertIn(">[0] WORDCNT", stream)
+        self.assertIn("[1] ROT13", stream)
+        self.assertIn("[2] BEAUTIFY", stream)
 
         print(
             "[+] Step 58: 50-col plugin palette & slot order verified.",

@@ -129,6 +129,8 @@ procedure PluginUnloadSlot(slot: Byte);
 function PluginExecSlot(slot: Byte; action: Byte): Integer;
 procedure ShowPluginPalette;
 procedure PluginManagerUi;
+function SavePluginCfg: Boolean;
+function ResolveSoPath(const name: String; var outPath: String): Boolean;
 
 implementation
 
@@ -144,12 +146,15 @@ type
     so_path: string;
     name: string;
     capabilities: Word;
+    file_size: Int64;
   end;
 
 var
   GPluginSlots: array[0..PLUGIN_MAX_SLOTS - 1] of TPluginSlot;
   GHostApi: TSeHostApi;
   GInitialized: Boolean = False;
+  GPluginSearchPath: string = 'plugins:./plugins:.';
+  GPluginAutoProbe: Boolean = True;
 
   { Storage buffers for host API pointers }
   HostActiveLineBuf: array[0..MAX_LINE_CHARS + 1] of AnsiChar;
@@ -159,10 +164,121 @@ var
   HostDocModified: Byte;
   HostDocFilenameBuf: array[0..511] of AnsiChar;
 
-  { Built-in plugin descriptors }
-  GDescWordcnt: TSePluginDesc;
-  GDescRot13: TSePluginDesc;
-  GDescBeautify: TSePluginDesc;
+function LastCharPos(c: Char; const s: string): Integer;
+var
+  i: Integer;
+begin
+  for i := Length(s) downto 1 do
+    if s[i] = c then Exit(i);
+  Result := 0;
+end;
+
+function ResolveSoPath(const name: String; var outPath: String): Boolean;
+var
+  base, sp, dir, probe: String;
+  p, colonPos: Integer;
+begin
+  outPath := '';
+  if name = '' then Exit(False);
+
+  if Pos('/', name) > 0 then
+  begin
+    if FileExists(name) then
+    begin
+      outPath := name;
+      Exit(True);
+    end;
+    Exit(False);
+  end;
+
+  base := name;
+  p := LastCharPos('.', base);
+  if p > 0 then
+    base := Copy(base, 1, p - 1);
+  base := LowerCase(base);
+
+  sp := GPluginSearchPath;
+  while Length(sp) > 0 do
+  begin
+    colonPos := Pos(':', sp);
+    if colonPos > 0 then
+    begin
+      dir := Trim(Copy(sp, 1, colonPos - 1));
+      sp := Copy(sp, colonPos + 1, Length(sp));
+    end
+    else
+    begin
+      dir := Trim(sp);
+      sp := '';
+    end;
+
+    if dir <> '' then
+    begin
+      if Pos('.so', name) > 0 then
+      begin
+        probe := dir + '/' + name;
+        if FileExists(probe) then
+        begin
+          outPath := probe;
+          Exit(True);
+        end;
+      end;
+      probe := dir + '/' + base + '.so';
+      if FileExists(probe) then
+      begin
+        outPath := probe;
+        Exit(True);
+      end;
+    end;
+  end;
+
+  Result := False;
+end;
+
+function SavePluginCfg: Boolean;
+var
+  f: TextFile;
+  cfgPath, fname, pStr: String;
+  i, p: Integer;
+begin
+  if DirectoryExists('plugins') then
+    cfgPath := 'plugins/PLUGIN.CFG'
+  else
+    cfgPath := 'PLUGIN.CFG';
+
+  AssignFile(f, cfgPath);
+  {$I-}
+  Rewrite(f);
+  {$I+}
+  if IOResult <> 0 then Exit(False);
+
+  WriteLn(f, '# Linux Screen Editor (SE) Plugin Configuration');
+  WriteLn(f, 'SEARCH_PATH=' + GPluginSearchPath);
+  if GPluginAutoProbe then
+    WriteLn(f, 'AUTO_PROBE=1')
+  else
+    WriteLn(f, 'AUTO_PROBE=0');
+  WriteLn(f);
+
+  for i := 0 to PLUGIN_MAX_SLOTS - 1 do
+  begin
+    if GPluginSlots[i].active and (GPluginSlots[i].so_path <> '') then
+    begin
+      pStr := GPluginSlots[i].so_path;
+      p := LastCharPos('/', pStr);
+      if p > 0 then
+        fname := Copy(pStr, p + 1, Length(pStr))
+      else
+        fname := pStr;
+      WriteLn(f, 'SLOT' + IntToStr(i) + '=' + fname);
+    end
+    else
+      WriteLn(f, 'SLOT' + IntToStr(i) + '=');
+  end;
+
+  CloseFile(f);
+  Result := True;
+end;
 
 function PadRight(const S: string; W: Integer): string;
 begin
@@ -196,9 +312,10 @@ begin
     GCurRow := HostCurDocRow;
     GCurCol := HostCurCol;
     GTargetVisCol := GCurCol;
-    UnpackLine(GCurRow);
   end;
-  GFileModified := HostDocModified;
+  UnpackLine(GCurRow);
+  if HostDocModified <> 0 then
+    GFileModified := 1;
 end;
 
 function HostApiFetchLine(row: Word; dest: PChar; max_len: SizeUInt): Word;
@@ -238,7 +355,10 @@ begin
   else
     SetLength(bytes, 0);
   SetLineBytes(row, bytes);
+  if row = GCurRow then
+    UnpackLine(row);
   GFileModified := 1;
+  HostDocModified := 1;
   Result := 0;
 end;
 
@@ -381,8 +501,7 @@ end;
 
 procedure HostApiSetStatusMsg(msg: PChar); cdecl;
 begin
-  if msg <> nil then
-    ModalNotifyStatus('Status', StrPas(msg));
+  { Non-blocking status message per ABI v1.17 }
 end;
 
 procedure HostApiRedrawScreen; cdecl;
@@ -507,118 +626,11 @@ begin
   GHostApi.save_file_dialog := @HostApiSaveFileDialog;
 end;
 
-procedure RunRot13Line;
-var
-  i, len: Cardinal;
-  ch: Byte;
-begin
-  PackLine(GCurRow);
-  UnpackLine(GCurRow);
-  len := Length(GActiveLineBuf);
-  if len > 0 then
-    for i := 0 to len - 1 do
-    begin
-      ch := GActiveLineBuf[i];
-      if (ch >= Ord('a')) and (ch <= Ord('z')) then
-        GActiveLineBuf[i] := Ord('a') + ((ch - Ord('a') + 13) mod 26)
-      else if (ch >= Ord('A')) and (ch <= Ord('Z')) then
-        GActiveLineBuf[i] := Ord('A') + ((ch - Ord('A') + 13) mod 26);
-    end;
-  GActiveLineDirty := 1;
-  GFileModified := 1;
-  PackLine(GCurRow);
-end;
-
-procedure RunWordCount;
-var
-  cr, cc, tot, r, i, lineLen, words, chars: Cardinal;
-  line: TBytes;
-  inWord: Boolean;
-  ch: Byte;
-  msg1, msg2: string;
-begin
-  GetCurPos(cr, cc);
-  PackLine(cr);
-  tot := GetTotalLines;
-  words := 0;
-  chars := 0;
-
-  for r := 0 to tot - 1 do
-  begin
-    line := GetLineBytes(r);
-    lineLen := Length(line);
-    Inc(chars, lineLen);
-    inWord := False;
-    if lineLen > 0 then
-      for i := 0 to lineLen - 1 do
-      begin
-        ch := line[i];
-        if (ch = 32) or (ch = 9) then
-          inWord := False
-        else if not inWord then
-        begin
-          inWord := True;
-          Inc(words);
-        end;
-      end;
-  end;
-
-  msg1 := 'Lines: ' + IntToStr(tot) + '    Words: ' + IntToStr(words);
-  msg2 := 'Characters: ' + IntToStr(chars);
-  ModalAlert('Word Count', msg1, msg2);
-end;
-
-function BuiltinWordcntExec(host: PSeHostApi; arg: Pointer): LongInt; cdecl;
-begin
-  RunWordCount;
-  Result := SE_PLUGIN_OK;
-end;
-
-function BuiltinRot13Exec(host: PSeHostApi; arg: Pointer): LongInt; cdecl;
-begin
-  RunRot13Line;
-  Result := SE_PLUGIN_LINE_MOD;
-end;
-
-function BuiltinBeautifyExec(host: PSeHostApi; arg: Pointer): LongInt; cdecl;
-begin
-  BeautifyBuffer;
-  Result := SE_PLUGIN_DOC_MOD;
-end;
-
-procedure InitBuiltinDescs;
-begin
-  FillChar(GDescWordcnt, SizeOf(GDescWordcnt), 0);
-  GDescWordcnt.magic := SE_PLUGIN_MAGIC;
-  GDescWordcnt.abi_version := SE_PLUGIN_ABI_VERSION;
-  GDescWordcnt.capabilities := SE_CAP_MODAL_UI;
-  StrPCopy(GDescWordcnt.name, 'WORDCNT');
-  StrPCopy(GDescWordcnt.description, 'Modal Dialog Summary');
-  GDescWordcnt.execute := @BuiltinWordcntExec;
-
-  FillChar(GDescRot13, SizeOf(GDescRot13), 0);
-  GDescRot13.magic := SE_PLUGIN_MAGIC;
-  GDescRot13.abi_version := SE_PLUGIN_ABI_VERSION;
-  GDescRot13.capabilities := SE_CAP_DOC_MUTATE;
-  StrPCopy(GDescRot13.name, 'ROT13');
-  StrPCopy(GDescRot13.description, 'Mutates Active Document');
-  GDescRot13.execute := @BuiltinRot13Exec;
-
-  FillChar(GDescBeautify, SizeOf(GDescBeautify), 0);
-  GDescBeautify.magic := SE_PLUGIN_MAGIC;
-  GDescBeautify.abi_version := SE_PLUGIN_ABI_VERSION;
-  GDescBeautify.capabilities := SE_CAP_DOC_MUTATE;
-  StrPCopy(GDescBeautify.name, 'BEAUTIFY');
-  StrPCopy(GDescBeautify.description, 'Mutates Active Document');
-  GDescBeautify.execute := @BuiltinBeautifyExec;
-end;
-
 procedure PluginInitRegistry;
 var
   i: Byte;
 begin
   InitHostApi;
-  InitBuiltinDescs;
 
   for i := 0 to PLUGIN_MAX_SLOTS - 1 do
   begin
@@ -629,19 +641,8 @@ begin
     GPluginSlots[i].so_path := '';
     GPluginSlots[i].name := '';
     GPluginSlots[i].capabilities := 0;
+    GPluginSlots[i].file_size := 0;
   end;
-
-  GPluginSlots[0].active := True;
-  GPluginSlots[0].is_builtin := True;
-  GPluginSlots[0].desc := @GDescWordcnt;
-  GPluginSlots[0].name := 'WORDCNT';
-  GPluginSlots[0].capabilities := SE_CAP_MODAL_UI;
-
-  GPluginSlots[1].active := True;
-  GPluginSlots[1].is_builtin := True;
-  GPluginSlots[1].desc := @GDescRot13;
-  GPluginSlots[1].name := 'ROT13';
-  GPluginSlots[1].capabilities := SE_CAP_DOC_MUTATE;
 
   GInitialized := True;
 end;
@@ -658,6 +659,7 @@ var
   getDescFn: TSePluginGetDescFn;
   pDesc: PSePluginDesc;
   resolvedPath: string;
+  fInfo: TSearchRec;
 begin
   EnsureInitialized;
   if (slot >= PLUGIN_MAX_SLOTS) or (soPath = '') then
@@ -706,6 +708,13 @@ begin
   GPluginSlots[slot].so_path := resolvedPath;
   GPluginSlots[slot].name := StrPas(pDesc^.name);
   GPluginSlots[slot].capabilities := pDesc^.capabilities;
+  if FindFirst(resolvedPath, faAnyFile, fInfo) = 0 then
+  begin
+    GPluginSlots[slot].file_size := fInfo.Size;
+    FindClose(fInfo);
+  end
+  else
+    GPluginSlots[slot].file_size := 0;
 
   Result := slot;
 end;
@@ -739,6 +748,7 @@ begin
     GPluginSlots[slot].so_path := '';
     GPluginSlots[slot].name := '';
     GPluginSlots[slot].capabilities := 0;
+    GPluginSlots[slot].file_size := 0;
   end;
 end;
 
@@ -770,6 +780,23 @@ begin
     begin
       ReadLn(f, line);
       p := Trim(line);
+      if (p = '') or (p[1] = '#') or (p[1] = ';') then
+        Continue;
+      if Copy(p, 1, 12) = 'SEARCH_PATH=' then
+      begin
+        val := Trim(Copy(p, 13, Length(p) - 12));
+        if (val = 'default') or (val = '') then
+          GPluginSearchPath := 'plugins:./plugins:.'
+        else
+          GPluginSearchPath := val;
+        Continue;
+      end;
+      if Copy(p, 1, 11) = 'AUTO_PROBE=' then
+      begin
+        val := Trim(Copy(p, 12, Length(p) - 11));
+        GPluginAutoProbe := (val = '1') or (val = 'y') or (val = 'Y');
+        Continue;
+      end;
       if (Copy(p, 1, 4) = 'SLOT') and (Length(p) >= 6) and
          (p[5] in ['0'..'7']) and (p[6] = '=') then
       begin
@@ -777,46 +804,28 @@ begin
         val := Trim(Copy(p, 7, Length(p) - 6));
         if val <> '' then
         begin
-          if FileExists(val) then
-            PluginLoadSoIntoSlot(slot, val)
-          else
-          begin
-            base := val;
-            if Pos('.', base) > 0 then
-              base := Copy(base, 1, Pos('.', base) - 1);
-            base := LowerCase(base);
-            probePath := 'plugins/' + base + '.so';
-            if FileExists(probePath) then
-              PluginLoadSoIntoSlot(slot, probePath)
-            else
-            begin
-              probePath := './' + base + '.so';
-              if FileExists(probePath) then
-                PluginLoadSoIntoSlot(slot, probePath);
-            end;
-          end;
+          if ResolveSoPath(val, probePath) then
+            PluginLoadSoIntoSlot(slot, probePath);
         end;
       end;
     end;
     CloseFile(f);
   end;
 
-  { Probe for beautify.so if slot 2 is empty }
-  if not GPluginSlots[2].active then
+  if GPluginAutoProbe then
   begin
-    if FileExists('plugins/beautify.so') then
-      PluginLoadSoIntoSlot(2, 'plugins/beautify.so')
-    else if FileExists('./beautify.so') then
-      PluginLoadSoIntoSlot(2, './beautify.so');
-  end;
-
-  { Probe for markdown.so if slot 3 is empty }
-  if not GPluginSlots[3].active then
-  begin
-    if FileExists('plugins/markdown.so') then
-      PluginLoadSoIntoSlot(3, 'plugins/markdown.so')
-    else if FileExists('./markdown.so') then
-      PluginLoadSoIntoSlot(3, './markdown.so');
+    if not GPluginSlots[0].active and
+       ResolveSoPath('wordcnt.so', probePath) then
+      PluginLoadSoIntoSlot(0, probePath);
+    if not GPluginSlots[1].active and
+       ResolveSoPath('rot13.so', probePath) then
+      PluginLoadSoIntoSlot(1, probePath);
+    if not GPluginSlots[2].active and
+       ResolveSoPath('beautify.so', probePath) then
+      PluginLoadSoIntoSlot(2, probePath);
+    if not GPluginSlots[3].active and
+       ResolveSoPath('markdown.so', probePath) then
+      PluginLoadSoIntoSlot(3, probePath);
   end;
 end;
 
@@ -1031,69 +1040,94 @@ end;
 
 procedure PluginManagerUi;
 var
-  activeRows, activeCols, availRows, top, left, width, height: Byte;
-  selected, i: Byte;
+  selected, i, activeCount: Byte;
   k: Byte;
-  pathBuf, typeStr, statusStr, nameStr, lineBuf: string;
+  pathBuf, probePath, typeStr, modeStr, sizeStr, capStr, nameStr: string;
+  caps: Word;
   marker: Char;
   prevSplash: Byte;
+  lines: array[0..15] of string;
 begin
   EnsureInitialized;
   prevSplash := GetIsSplashScreen;
   SetIsSplashScreen(1);
-  HalConsoleGetSize(activeRows, activeCols);
-  width := 60;
-  height := 16;
-  availRows := activeRows - 1;
-  if availRows > height then
-    top := ((availRows - height) div 2) + 1
-  else
-    top := 1;
-  if activeCols > width then
-    left := ((activeCols - width) div 2) + 1
-  else
-    left := 1;
-
   selected := 0;
   HalConsoleSetCursorVis(0);
 
   repeat
-    ModalDrawFrame(top, left, width, height, 'Plugin Manager');
+    activeCount := 0;
+    for i := 0 to PLUGIN_MAX_SLOTS - 1 do
+      if GPluginSlots[i].active then Inc(activeCount);
 
-    ModalDrawRowLeft(top + 3, left, width,
-                     '   Slot  Name      Status      Type');
+    lines[0] :=
+      '              SE - Plugin Manager (64-Bit Dynamic Shared Objects)';
+    lines[1] := '';
+    lines[2] := '   Search: [' + Copy(PadRight(GPluginSearchPath, 32), 1, 32) +
+                ']                Loaded: [' + IntToStr(activeCount) + '/8]';
+    lines[3] := '';
+    lines[4] := '   Slot Plugin Name      Type   Size    Exec Mode  ' +
+                'Capabilities     Status ';
+    lines[5] := '   ----+----------------+------+-------+----------+' +
+                '---------------+--------';
 
     for i := 0 to PLUGIN_MAX_SLOTS - 1 do
     begin
-      typeStr := '---';
-      statusStr := '(empty)';
-      nameStr := '--------';
-
+      if i = selected then marker := '>' else marker := ' ';
       if GPluginSlots[i].active then
       begin
-        statusStr := 'Active';
+        nameStr := GPluginSlots[i].name;
         if GPluginSlots[i].is_builtin then
-          typeStr := 'Builtin'
+        begin
+          typeStr := 'BUILTIN';
+          modeStr := 'BUILTIN';
+        end
         else
-          typeStr := 'Shared Lib';
-        if GPluginSlots[i].name <> '' then
-          nameStr := GPluginSlots[i].name;
-      end;
+        begin
+          typeStr := 'SO';
+          modeStr := 'SHARED LIB';
+        end;
+        if GPluginSlots[i].file_size > 0 then
+          sizeStr := IntToStr(GPluginSlots[i].file_size) + 'B'
+        else
+          sizeStr := '--';
+        caps := GPluginSlots[i].capabilities;
+        if ((caps and $0004) <> 0) and ((caps and $0008) <> 0) then
+          capStr := 'Doc, Modal'
+        else if (caps and $0004) <> 0 then
+          capStr := 'Doc Mutate'
+        else if (caps and $0008) <> 0 then
+          capStr := 'Modal UI'
+        else if (caps and $0001) <> 0 then
+          capStr := 'Filter'
+        else if (caps and $0002) <> 0 then
+          capStr := 'Read Only'
+        else
+          capStr := 'Standard';
 
-      if i = selected then
-        marker := '>'
+        lines[6 + i] := '  ' + marker + '[' + IntToStr(i) + '] ' +
+          Copy(PadRight(nameStr, 16), 1, 16) + ' ' +
+          Copy(PadRight(typeStr, 6), 1, 6) + ' ' +
+          Copy(PadRight(sizeStr, 7), 1, 7) + ' ' +
+          Copy(PadRight(modeStr, 10), 1, 10) + ' ' +
+          Copy(PadRight(capStr, 15), 1, 15) + ' [Ready] ';
+      end
       else
-        marker := ' ';
-
-      lineBuf := '  ' + marker + '[' + IntToStr(i) + ']   ' +
-                 Copy(PadRight(nameStr, 8), 1, 8) + '  ' +
-                 Copy(PadRight(statusStr, 10), 1, 10) + '  ' + typeStr;
-      ModalDrawRowLeft(top + 4 + i, left, width, lineBuf);
+      begin
+        lines[6 + i] := '  ' + marker + '[' + IntToStr(i) + '] ' +
+          Copy(PadRight('(empty slot)', 16), 1, 16) + ' ' +
+          Copy(PadRight('--', 6), 1, 6) + ' ' +
+          Copy(PadRight('--', 7), 1, 7) + ' ' +
+          Copy(PadRight('--', 10), 1, 10) + ' ' +
+          Copy(PadRight('--', 15), 1, 15) + ' [Free]  ';
+      end;
     end;
 
-    ModalDrawHorizBorder(top + 12, left, width);
-    ModalDrawRowCentered(top + 13, left, width,
-      '[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit');
+    lines[14] := '';
+    lines[15] := ' [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   ' +
+                 '[S]=Save Config   [Q]=Exit';
+
+    RenderCenteredTextBlock(lines, 75);
+    HalConsoleFlush;
 
     repeat
       k := HalKeyboardGetKey;
@@ -1132,10 +1166,30 @@ begin
       if (ModalPromptText('Load Shared Object', 'Enter .so path:',
                           pathBuf, 128) = KEY_ENTER) and (pathBuf <> '') then
       begin
-        if PluginLoadSoIntoSlot(selected, pathBuf) < 0 then
+        if not ResolveSoPath(Trim(pathBuf), probePath) then
+          probePath := Trim(pathBuf);
+        if PluginLoadSoIntoSlot(selected, probePath) < 0 then
           ModalAlert('Load Failed', 'Could not load shared object.',
                      'Invalid plugin or file not found.');
       end;
+    end
+    else if (k = Ord('p')) or (k = Ord('P')) then
+    begin
+      pathBuf := GPluginSearchPath;
+      if ModalPromptText('Edit Search Path', 'Enter search path:',
+                         pathBuf, 256) = KEY_ENTER then
+      begin
+        if Trim(pathBuf) <> '' then
+          GPluginSearchPath := Trim(pathBuf);
+      end;
+    end
+    else if (k = Ord('s')) or (k = Ord('S')) then
+    begin
+      if SavePluginCfg then
+        ModalAlert('Save Plugin Configuration', '[Saved to PLUGIN.CFG]', '')
+      else
+        ModalAlert('Save Plugin Configuration',
+                   '[Error saving PLUGIN.CFG]', '');
     end
     else if (k = Ord('a')) or (k = Ord('A')) then
     begin
@@ -1149,6 +1203,19 @@ begin
         SetIsSplashScreen(prevSplash);
         PluginExecSlot(selected, 0);
         Break;
+      end
+      else
+      begin
+        pathBuf := '';
+        if (ModalPromptText('Load Shared Object', 'Enter .so path:',
+                            pathBuf, 128) = KEY_ENTER) and (pathBuf <> '') then
+        begin
+          if not ResolveSoPath(Trim(pathBuf), probePath) then
+            probePath := Trim(pathBuf);
+          if PluginLoadSoIntoSlot(selected, probePath) < 0 then
+            ModalAlert('Load Failed', 'Could not load shared object.',
+                       'Invalid plugin or file not found.');
+        end;
       end;
     end;
   until False;

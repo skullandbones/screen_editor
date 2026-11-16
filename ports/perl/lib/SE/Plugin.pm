@@ -32,6 +32,8 @@ use constant {
 our @slots = ();
 our $bridge_loaded = 0;
 our $initialized = 0;
+our $search_path = "plugins:./plugins:.";
+our $auto_probe = 1;
 
 my %z80_mnemonics = map { $_ => 1 } (
     "LD", "ADD", "ADC", "SUB", "SBC", "AND", "OR", "XOR", "CP", "INC",
@@ -43,32 +45,6 @@ my %z80_mnemonics = map { $_ => 1 } (
     "NOP", "HALT", "DI", "EI", "IM", "DB", "DW", "DS", "EQU",
     "ORG", "INCLUDE", "ALIGN", "PUBLIC", "EXTERN"
 );
-
-sub run_rot13 {
-    my $r = $SE::Buffer::cur_row;
-    my $line = $SE::Buffer::lines[$r] // "";
-    $line =~ tr/a-zA-Z/n-za-mN-ZA-M/;
-    $SE::Buffer::lines[$r] = $line;
-    $SE::Buffer::file_modified = 1;
-    return SE_PLUGIN_LINE_MOD;
-}
-
-sub run_word_count {
-    my $tot = scalar(@SE::Buffer::lines);
-    my $words = 0;
-    my $chars = 0;
-
-    for my $line (@SE::Buffer::lines) {
-        $chars += length($line);
-        my @w = split(/\s+/, $line);
-        shift @w if scalar(@w) > 0 && $w[0] eq '';
-        $words += scalar(@w);
-    }
-    my $msg1 = sprintf("Lines: %d    Words: %d", $tot, $words);
-    my $msg2 = sprintf("Characters: %d", $chars);
-    SE::Modal::alert("Word Count", $msg1, $msg2);
-    return SE_PLUGIN_OK;
-}
 
 sub beautify_z80_line {
     my ($src) = @_;
@@ -355,28 +331,28 @@ sub init {
         };
     }
 
-    # Slot 0: WORDCNT (Built-in)
+    # Slot 0: Empty by default (loaded dynamically from wordcnt.so)
     $slots[0] = {
         slot_id      => 0,
-        active       => 1,
-        is_builtin   => 1,
-        name         => "WORDCNT",
-        description  => "Modal Dialog Summary",
-        capabilities => SE_CAP_MODAL_UI,
+        active       => 0,
+        is_builtin   => 0,
+        name         => "",
+        description  => "",
+        capabilities => 0,
         so_path      => "",
-        builtin_exec => \&run_word_count,
+        builtin_exec => undef,
     };
 
-    # Slot 1: ROT13 (Built-in)
+    # Slot 1: Empty by default (loaded dynamically from rot13.so)
     $slots[1] = {
         slot_id      => 1,
-        active       => 1,
-        is_builtin   => 1,
-        name         => "ROT13",
-        description  => "Mutates Active Document",
-        capabilities => SE_CAP_DOC_MUTATE,
+        active       => 0,
+        is_builtin   => 0,
+        name         => "",
+        description  => "",
+        capabilities => 0,
         so_path      => "",
-        builtin_exec => \&run_rot13,
+        builtin_exec => undef,
     };
 
     # Slot 2: Empty by default (loaded dynamically from beautify.so)
@@ -425,6 +401,7 @@ sub load_so_into_slot {
         name         => $name,
         description  => $desc,
         capabilities => $caps,
+        file_size    => (-s $so_path // 0),
         so_path      => $so_path,
         builtin_exec => undef,
     };
@@ -450,6 +427,65 @@ sub unload_slot {
     };
 }
 
+sub resolve_so_path {
+    my ($name) = @_;
+    return "" unless defined $name && length($name) > 0;
+
+    if ($name =~ /\//) {
+        return $name if -f $name;
+        return "";
+    }
+
+    my $base = $name;
+    $base =~ s/\.[^.]+$//;
+    my $base_lower = lc($base);
+
+    my @dirs = split(/:/, $search_path);
+    for my $d (@dirs) {
+        $d =~ s/^\s+//;
+        $d =~ s/\s+$//;
+        next if $d eq "";
+        if ($name =~ /\.so$/i) {
+            my $p = "$d/$name";
+            return $p if -f $p;
+        }
+        my $p = "$d/$base_lower.so";
+        return $p if -f $p;
+    }
+    return "";
+}
+
+sub save_plugin_cfg {
+    my $cfg_path = "plugins/PLUGIN.CFG";
+    $cfg_path = "PLUGIN.CFG" unless -d "plugins";
+
+    my $fh;
+    if (!open($fh, ">", $cfg_path)) {
+        if (!open($fh, ">", "PLUGIN.CFG")) {
+            return 0;
+        }
+    }
+
+    print $fh "# Linux Screen Editor (SE) Plugin Configuration\n";
+    print $fh "SEARCH_PATH=$search_path\n";
+    my $pb = $auto_probe ? 1 : 0;
+    print $fh "AUTO_PROBE=$pb\n\n";
+
+    for (my $i = 0; $i < PLUGIN_MAX_SLOTS; $i++) {
+        my $slot = $slots[$i];
+        if ($slot->{active} && defined $slot->{so_path} &&
+            $slot->{so_path} ne "") {
+            my $fname = $slot->{so_path};
+            $fname =~ s{^.*/}{};
+            print $fh "SLOT$i=$fname\n";
+        } else {
+            print $fh "SLOT$i=\n";
+        }
+    }
+    close($fh);
+    return 1;
+}
+
 sub autoload_plugins {
     my @cfg_paths = (
         "plugins/PLUGIN.CFG",
@@ -463,6 +499,25 @@ sub autoload_plugins {
             while (my $line = <$fh>) {
                 $line =~ s/^\s+//;
                 $line =~ s/\s+$//;
+                next if $line eq "" || $line =~ /^[#;]/;
+                if ($line =~ /^SEARCH_PATH=(.*)$/i) {
+                    my $sp = $1;
+                    $sp =~ s/^\s+//;
+                    $sp =~ s/\s+$//;
+                    if ($sp eq "default" || $sp eq "") {
+                        $search_path = "plugins:./plugins:.";
+                    } else {
+                        $search_path = $sp;
+                    }
+                    next;
+                }
+                if ($line =~ /^AUTO_PROBE=(.*)$/i) {
+                    my $v = $1;
+                    $v =~ s/^\s+//;
+                    $v =~ s/\s+$//;
+                    $auto_probe = ($v eq "1" || lc($v) eq "y") ? 1 : 0;
+                    next;
+                }
                 if ($line =~ /^SLOT(\d)=(.*)$/i) {
                     my $slot_id = int($1);
                     my $target = $2;
@@ -470,20 +525,9 @@ sub autoload_plugins {
                     $target =~ s/\s+$//;
                     if ($target ne "" && $slot_id >= 0 &&
                         $slot_id < PLUGIN_MAX_SLOTS) {
-                        my $base = $target;
-                        $base =~ s/\.[^.]+$//;
-                        $base = lc($base);
-                        my @probes = (
-                            $target,
-                            "plugins/$target",
-                            "plugins/$base.so",
-                            "./$base.so",
-                        );
-                        for my $p (@probes) {
-                            if (-f $p) {
-                                load_so_into_slot($slot_id, $p);
-                                last;
-                            }
+                        my $resolved = resolve_so_path($target);
+                        if ($resolved ne "") {
+                            load_so_into_slot($slot_id, $resolved);
                         }
                     }
                 }
@@ -493,35 +537,22 @@ sub autoload_plugins {
         }
     }
 
-    if (!$slots[2]->{active}) {
-        my @probes = (
-            "plugins/beautify.so",
-            "./beautify.so",
-            "beautify.so",
-            "$FindBin::Bin/plugins/beautify.so",
-            "$FindBin::Bin/../plugins/beautify.so",
-        );
-        for my $p (@probes) {
-            if (-f $p) {
-                load_so_into_slot(2, $p);
-                last;
-            }
+    if ($auto_probe) {
+        if (!$slots[0]->{active}) {
+            my $p = resolve_so_path("wordcnt.so");
+            load_so_into_slot(0, $p) if $p ne "";
         }
-    }
-
-    if (!$slots[3]->{active}) {
-        my @probes = (
-            "plugins/markdown.so",
-            "./markdown.so",
-            "markdown.so",
-            "$FindBin::Bin/plugins/markdown.so",
-            "$FindBin::Bin/../plugins/markdown.so",
-        );
-        for my $p (@probes) {
-            if (-f $p) {
-                load_so_into_slot(3, $p);
-                last;
-            }
+        if (!$slots[1]->{active}) {
+            my $p = resolve_so_path("rot13.so");
+            load_so_into_slot(1, $p) if $p ne "";
+        }
+        if (!$slots[2]->{active}) {
+            my $p = resolve_so_path("beautify.so");
+            load_so_into_slot(2, $p) if $p ne "";
+        }
+        if (!$slots[3]->{active}) {
+            my $p = resolve_so_path("markdown.so");
+            load_so_into_slot(3, $p) if $p ne "";
         }
     }
 }
@@ -690,49 +721,78 @@ sub show_palette {
 
 sub manager_ui {
     init() unless $initialized;
-    my $width  = 60;
-    my $height = 16;
-    my $top = ($SE::HAL::active_rows > $height) ?
-        int(($SE::HAL::active_rows - $height) / 2) + 1 : 1;
-    my $left = ($SE::HAL::active_cols > $width) ?
-        int(($SE::HAL::active_cols - $width) / 2) + 1 : 1;
-
+    my $prev_splash = $SE::Render::is_splash_screen;
+    $SE::Render::is_splash_screen = 1;
     my $selected = 0;
     SE::HAL::set_cursor_vis(0);
-    my $title = "Plugin Manager";
 
     while (1) {
-        SE::Modal::draw_frame($top, $left, $width, $height, $title);
-        SE::Modal::draw_row_left(
-            $top + 3, $left, $width,
-            "   Slot  Name      Status      Type"
+        my $active_count = 0;
+        for (my $i = 0; $i < PLUGIN_MAX_SLOTS; $i++) {
+            $active_count++ if $slots[$i]->{active};
+        }
+
+        my $sp_disp = substr($search_path, 0, 32);
+
+        my @lines;
+        $lines[0] = "              SE - Plugin Manager " .
+            "(64-Bit Dynamic Shared Objects)";
+        $lines[1] = "";
+        $lines[2] = sprintf(
+            "   Search: [%-32.32s]                Loaded: [%d/8]",
+            $sp_disp, $active_count
         );
+        $lines[3] = "";
+        $lines[4] = "   Slot Plugin Name      Type   Size    Exec Mode  " .
+            "Capabilities     Status ";
+        $lines[5] = "   ----+----------------+------+-------+----------+" .
+            "---------------+--------";
 
         for (my $i = 0; $i < PLUGIN_MAX_SLOTS; $i++) {
             my $slot = $slots[$i];
-            my $type_str = "---";
-            my $status_str = "(empty)";
-            my $name_str = "--------";
+            my $marker = ($i == $selected) ? ">" : " ";
 
             if ($slot->{active}) {
-                $status_str = "Active";
-                $type_str = $slot->{is_builtin} ? "Builtin" : "Shared Lib";
-                $name_str = $slot->{name};
-            }
+                my $name_str = $slot->{name} // "";
+                my $type_str = $slot->{is_builtin} ? "BUILTIN" : "SO";
+                my $mode_str = $slot->{is_builtin} ?
+                    "BUILTIN" : "SHARED LIB";
+                my $fsize = $slot->{file_size} // 0;
+                my $size_str = ($fsize > 0) ? "${fsize}B" : "--";
+                my $caps = $slot->{capabilities} // 0;
+                my $cap_str = "Standard";
+                if (($caps & 0x0004) && ($caps & 0x0008)) {
+                    $cap_str = "Doc, Modal";
+                } elsif ($caps & 0x0004) {
+                    $cap_str = "Doc Mutate";
+                } elsif ($caps & 0x0008) {
+                    $cap_str = "Modal UI";
+                } elsif ($caps & 0x0001) {
+                    $cap_str = "Filter";
+                } elsif ($caps & 0x0002) {
+                    $cap_str = "Read Only";
+                }
 
-            my $marker = ($i == $selected) ? ">" : " ";
-            my $line_buf = sprintf(
-                "  %s[%d]   %-8.8s  %-10s  %s",
-                $marker, $i, $name_str, $status_str, $type_str
-            );
-            SE::Modal::draw_row_left($top + 4 + $i, $left, $width, $line_buf);
+                $lines[6 + $i] = sprintf(
+                    "  %s[%d] %-16.16s %-6.6s %-7.7s %-10.10s %-15.15s " .
+                    "[Ready] ",
+                    $marker, $i, $name_str, $type_str, $size_str,
+                    $mode_str, $cap_str
+                );
+            } else {
+                $lines[6 + $i] = sprintf(
+                    "  %s[%d] %-16.16s %-6.6s %-7.7s %-10.10s %-15.15s " .
+                    "[Free]  ",
+                    $marker, $i, "(empty slot)", "--", "--", "--", "--"
+                );
+            }
         }
 
-        SE::Modal::draw_horiz_border($top + 12, $left, $width);
-        SE::Modal::draw_row_centered(
-            $top + 13, $left, $width,
-            "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit"
-        );
+        $lines[14] = "";
+        $lines[15] = " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   " .
+            "[S]=Save Config   [Q]=Exit";
+
+        SE::Render::render_centered_text_block(\@lines, 75);
         SE::HAL::flush();
 
         my $k = SE::HAL::wait_key();
@@ -744,16 +804,42 @@ sub manager_ui {
             $selected = ($selected + 1) % 8;
         } elsif ($k >= ord('0') && $k <= ord('7')) {
             $selected = $k - ord('0');
+        } elsif ($k == ord('p') || $k == ord('P')) {
+            my $sp = SE::Modal::prompt_text(
+                "Plugin Search Path", "Path (colon-separated):",
+                $search_path, 128
+            );
+            if (defined $sp && $sp =~ /\S/) {
+                $sp =~ s/^\s+//;
+                $sp =~ s/\s+$//;
+                $search_path = $sp;
+            }
+        } elsif ($k == ord('s') || $k == ord('S')) {
+            if (save_plugin_cfg()) {
+                SE::Modal::alert(
+                    "Save Plugin Configuration",
+                    "[Saved to PLUGIN.CFG]",
+                    "Press any key to continue"
+                );
+            } else {
+                SE::Modal::alert(
+                    "Save Failed",
+                    "Could not write to PLUGIN.CFG",
+                    "Press any key to continue"
+                );
+            }
         } elsif ($k == ord('u') || $k == ord('U')) {
             unload_slot($selected);
         } elsif ($k == ord('l') || $k == ord('L')) {
             my $path = SE::Modal::prompt_text(
-                "Load Shared Object", "Enter .so path:", "", 64
+                "Load Shared Object", "Enter .so path:", "", 128
             );
             if (defined $path && $path =~ /\S/) {
                 $path =~ s/^\s+//;
                 $path =~ s/\s+$//;
-                if (!load_so_into_slot($selected, $path)) {
+                my $resolved = resolve_so_path($path);
+                my $target = ($resolved ne "") ? $resolved : $path;
+                if (!load_so_into_slot($selected, $target)) {
                     SE::Modal::alert(
                         "Load Failed",
                         "Could not load shared object.",
@@ -767,7 +853,7 @@ sub manager_ui {
             }
         } elsif ($k == SE::HAL::KEY_ENTER || $k == 10 || $k == 13) {
             if ($slots[$selected]->{active}) {
-                if (!$SE::Render::is_splash_screen) {
+                if (!$prev_splash) {
                     SE::HAL::set_cursor_vis(1);
                     SE::HAL::clear_screen();
                     SE::Render::render_all_lines();
@@ -781,9 +867,10 @@ sub manager_ui {
         }
     }
 
-    if (!$SE::Render::is_splash_screen) {
+    $SE::Render::is_splash_screen = $prev_splash;
+    SE::HAL::clear_screen();
+    if (!$prev_splash) {
         SE::HAL::set_cursor_vis(1);
-        SE::HAL::clear_screen();
         SE::Render::render_all_lines();
     }
 }

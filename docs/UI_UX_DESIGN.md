@@ -1512,6 +1512,15 @@ content blocks rather than top-aligned text.
                `Slot Empty — Available` for unused slots.
 
 14. Plugin Manager Workspace (`[P]` from Splash):
+    - Universal Tier 1 Architecture Mandate:
+      - All SE variants—including 8-bit CP/M-80 (`SE.COM`, `SE_NEXT.COM` when
+        `PLUGIN.PRL` is loaded), 16-bit CP/M-86 (`SE.CMD`), native ZX Spectrum
+        Next (`SE.NEX`), and all 64-bit Linux variants (`se-linux`, `se-cpp`,
+        `se-rs`, `se-py`, `se-pas`, `se-ada`, `se-a68`, `se-go`, `se-for`,
+        `se-pl`, `se-lisp`, `se-java`)—implement the Plugin Manager as a
+        canonical Tier 1 full-screen workspace surface with Column 0 tildes
+        (`~`) and universal status bar on the bottom row, never as an obscured
+        or cropped Tier 2 pop-up box.
     - Invoked by pressing `P` / `p` on the Splash Screen
       (`DO_SPLASH_PLUGIN_SCREEN` / `DO_MANAGE_PLUGINS`).
     - Geometry & Centering Discipline:
@@ -1519,24 +1528,31 @@ content blocks rather than top-aligned text.
         vertically centered (`TopPad = (AvailRows - 16) / 2` = `3` rows in
         `80x24`, `11` rows in `120x40`).
       - Displays the centered title (`SE - Plugin Manager ...`), a 1-line
-        subsystem status banner (Far RAM bank, loaded slot count `[N/8]`, and
-        TPA overlay slot class `[4KB Overlaid]`), and an 8-slot registry table
-        (`Slot`, `Plugin Name`, `Type`, `Size`, `Exec Mode`, `Capabilities`,
-        `Status` `[Ready]` / `[Free]`) with active cursor selector `>[N]`.
+        subsystem status banner (Far RAM bank or Linux `Search: [...]` path,
+        loaded slot count `[N/8]`, and slot classification), and an 8-slot
+        registry table (`Slot`, `Plugin Name`, `Type`, `Size`, `Exec Mode`,
+        `Capabilities`, `Status` `[Ready]` / `[Free]`) with active cursor
+        selector `>[N]`.
     - Interactive Key Dispatch:
       - `<Up>` / `<Down>`: Move slot selector `>[0]`..`>[7]`.
-      - `<Enter>`: Load a plugin into a `[Free]` slot (opens the `.PRL`/`.OVL`
-        or native plugin directory browser) or unload a `[Ready]` slot (after
-        Tier 2 confirmation).
+      - Numeric keys `0`..`7`: Directly select target slot.
+      - `<Enter>`: Load a plugin into a `[Free]` slot (opens directory browser
+        or prompt) or unload a `[Ready]` slot.
+      - `L` / `l`: Load shared library / plugin into selected slot.
+      - `U` / `u`: Unload selected slot.
       - `A` / `a`: Invoke Action 1 (`ABOUT`) modal dialog for the selected
         plugin (if `CAP_HAS_ABOUT` is set).
       - `C` / `c`: Invoke Action 2 (`CONFIG`) configuration UI for the selected
         plugin (if `CAP_HAS_CONFIG` is set).
-      - `S` / `s`: Save active slot assignments (`SLOT0=..SLOT7=`) to
-        `PLUGIN.CFG`.
-      - `ESC`: Return to the Splash Screen.
-    - See Section 15.5 for the exact 1:1 80x24 CP/M-80 `SE.COM` Plugin Manager
-      screen layout and example screenshot.
+      - `P` / `p`: Edit dynamic plugin search path (`SEARCH_PATH`) via Tier 2
+        modal prompt (`Edit Search Path:`).
+      - `S` / `s`: Save active configuration (`SEARCH_PATH`, `AUTO_PROBE`, and
+        slot assignments `SLOT0=..SLOT7=`) to `PLUGIN.CFG`, presenting the
+        centered Tier 2 modal pop-up `Save Plugin Configuration`
+        (`[Saved to PLUGIN.CFG]`).
+      - `ESC` / `Q` / `q`: Return to the Splash Screen.
+    - See Section 15.5 for the exact 1:1 80x24 CP/M-80 and Linux SE Plugin
+      Manager screen layouts.
 
 8. Tier 2 Centered Boxed Modal Pop-ups
 --------------------------------------------------------------------------------
@@ -2962,6 +2978,24 @@ specific architectural adaptations.
      - See `docs/ARCHITECTURE.md` (Section 7) for the complete technical
        specification of the CP/M-80 plugin mechanism and cross-platform plugin
        architecture.
+   - Avoidance of Builtin Plugins in Preference to Loadable .so Plugins:
+     - While the Plugin Manager UI logic is builtin for non-CP/M executables,
+       hardcoded in-memory plugins (e.g. built-in WORDCNT, ROT13, BEAUTIFY)
+       should be strictly avoided in preference to using loadable `.so`
+       plugins for Linux SE variants.
+     - All plugin functionality must be packaged as external shared libraries
+       adhering to the 64-bit System V C ABI (`src/include/se_plugin_abi.h`).
+     - All plugin slots (0..7) start unpopulated by default, and plugins are
+       discovered and bound dynamically at startup via `plugin_autoload_mgr()`.
+   - Universal Tier 1 Screen Architecture Across All Variants:
+     - All SE variants—including 8-bit CP/M-80 (`SE.COM`, `SE_NEXT.COM` when
+       `PLUGIN.PRL` is loaded), 16-bit CP/M-86 (`SE.CMD`), and all 64-bit
+       Linux variants (`se-linux`, `se-cpp`, `se-rs`, `se-py`, `se-pas`,
+       `se-ada`, `se-a68`, `se-go`, `se-for`, `se-pl`, `se-lisp`, `se-java`)—
+       present the Plugin Manager as a full-screen Tier 1 workspace with
+       Column 0 tilde (`~`) discipline and the universal status bar at the
+       bottom row. Transient operations (loading, path prompt, config save)
+       use Tier 2 centered modal pop-ups over this workspace.
 
 15. Canonical Screen Layouts (SE.COM & Target Profiles)
 --------------------------------------------------------------------------------
@@ -3386,11 +3420,13 @@ and its target profiles.
      CP/M-86 (`SE.CMD`), and 64-bit Linux (`se-linux`, `se-py`, `se-rs`,
      `se-ada`, `se-a68`, `se-pas`) targets.
 
-15.5 CP/M-80 `SE.COM` — Plugin Manager Screen Layout (`DO_MANAGE_PLUGINS`)
+15.5 CP/M-80 & Linux SE — Plugin Manager Screen Layout (`DO_MANAGE_PLUGINS`)
 --------------------------------------------------------------------------------
 1. Source Reference:
-   - Renderer: `DO_MANAGE_PLUGINS`, `RENDER_PM_SCREEN`, `PRINT_PM_PREFIX`,
-     `PRINT_PM_SLOT_ROW` (`plugins/plugin.asm`)
+   - CP/M-80 Renderer: `DO_MANAGE_PLUGINS`, `RENDER_PM_SCREEN`,
+     `PRINT_PM_PREFIX`, `PRINT_PM_SLOT_ROW` (`plugins/plugin.asm`)
+   - Linux SE Renderer: `plugin_manager_ui` (`src/core/plugin_mgr.c`,
+     `ports/*/se_plugin_mgr.*`)
    - Content Line Count: `PM_SCREEN_LINES = 16`
 
 2. Vertical & Horizontal Geometry Metrics:
@@ -3436,7 +3472,35 @@ and its target profiles.
  | (Untitled)*    |  80x24 | CP/M  | Free: 63 KB     | Line    1/1    Col 4   | 
 ```
 
-4. Notes on Status Banner & Profile Adaptations:
+4. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, Linux SE):
+```text
+~
+~
+~
+~              SE - Plugin Manager (64-Bit Dynamic Shared Objects)
+~
+~   Search: [plugins:./plugins:.]                         Loaded: [1/8]
+~
+~   Slot Plugin Name      Type   Size    Exec Mode  Capabilities     Status 
+~   ----+----------------+------+-------+----------+---------------+--------
+~   >[0] ROT13            SO     16384B  SHARED LIB Doc Mutate       [Ready] 
+~    [1] (empty slot)     --     --      --         --               [Free] 
+~    [2] (empty slot)     --     --      --         --               [Free] 
+~    [3] (empty slot)     --     --      --         --               [Free] 
+~    [4] (empty slot)     --     --      --         --               [Free] 
+~    [5] (empty slot)     --     --      --         --               [Free] 
+~    [6] (empty slot)     --     --      --         --               [Free] 
+~    [7] (empty slot)     --     --      --         --               [Free] 
+~
+~ [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   [S]=Save Config   [Q]=Exit
+~
+~
+~
+~
+ | (Untitled)*    |  80x24 | LINUX | Free: 256 MB    | Line    1/1    Col 4   | 
+```
+
+5. Notes on Status Banner & Profile Adaptations:
    - `TPA Slot: [4KB Overlaid]`: Denotes the standard 4 KB TPA overlay size
      class (`CAP_SIZE_4K`) executed inside the 5,120-byte `LINE_STORAGE` buffer
      in Base TPA (see `docs/ARCHITECTURE.md` Section 7.5).
@@ -3444,6 +3508,11 @@ and its target profiles.
      Linux ports), the summary line and `Exec Mode` / `Type` columns adapt to
      the target's plugin mechanism (e.g. `16-bit PRL/OVL` on `SE.CMD` or
      `dlopen .so` / native module on 64-bit Linux).
+   - On 64-bit Linux ports, the status frame displays the active `SEARCH_PATH`
+     (`Search: [plugins:./plugins:.]`), provides keybindings
+     `[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]=Exit`, and
+     serializes configuration to `PLUGIN.CFG` via `[S]` with modal feedback
+     `[Saved to PLUGIN.CFG]`.
 
 15.6 CP/M-80 `SE.COM` — Configuration Screen Layout (`SHOW_CONFIG_SCREEN`)
 --------------------------------------------------------------------------------

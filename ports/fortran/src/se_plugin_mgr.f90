@@ -105,6 +105,7 @@ module se_plugin_mgr
     character(len=16) :: name = ""
     character(len=48) :: description = ""
     integer(c_int16_t) :: capabilities = 0_c_int16_t
+    integer(c_int64_t) :: file_size = 0_c_int64_t
   end type PluginSlot
 
   abstract interface
@@ -122,6 +123,8 @@ module se_plugin_mgr
   end interface
 
   type(PluginSlot), save :: gSlots(0:7)
+  character(len=256), save :: gPluginSearchPath = "plugins:./plugins:."
+  logical, save :: gPluginAutoProbe = .true.
   type(se_host_api_t), target, save :: gHostApi
 
   character(kind=c_char), target, save :: hostActiveLineBuf(maxLineChars + 16)
@@ -559,57 +562,6 @@ contains
     gHostApi%save_file_dialog = c_funloc(hostSaveFileDialog)
   end subroutine hostApiInit
 
-  subroutine runRot13Line()
-    integer :: i, c
-    character :: ch
-
-    do i = 1, activeLineLen
-      ch = activeLineBuf(i:i)
-      c = iachar(ch)
-      if (c >= iachar('a') .and. c <= iachar('z')) then
-        activeLineBuf(i:i) = achar(iachar('a') + mod(c - iachar('a') + 13, 26))
-      else if (c >= iachar('A') .and. c <= iachar('Z')) then
-        activeLineBuf(i:i) = achar(iachar('A') + mod(c - iachar('A') + 13, 26))
-      end if
-    end do
-    activeLineDirty = 1
-    fileModified = 1
-    call packLine(curRow)
-  end subroutine runRot13Line
-
-  subroutine runWordCount()
-    integer :: tot, words, chars, r, i, l
-    character(len=:), allocatable :: s
-    character :: ch
-    logical :: inWord
-    character(len=64) :: msg1, msg2
-
-    call packLine(curRow)
-    tot = getTotalLines()
-    words = 0
-    chars = 0
-
-    do r = 0, tot - 1
-      call getLineText(r, s)
-      l = len(s)
-      chars = chars + l
-      inWord = .false.
-      do i = 1, l
-        ch = s(i:i)
-        if (ch == ' ' .or. ch == achar(9)) then
-          inWord = .false.
-        else if (.not. inWord) then
-          inWord = .true.
-          words = words + 1
-        end if
-      end do
-    end do
-
-    write(msg1, '("Lines: ", I0, "    Words: ", I0)') tot, words
-    write(msg2, '("Characters: ", I0)') chars
-    call modalAlert("Document Statistics", trim(msg1), trim(msg2))
-  end subroutine runWordCount
-
   subroutine pluginInitRegistry()
     integer :: s
     do s = 0, 7
@@ -622,18 +574,6 @@ contains
       gSlots(s)%description = ""
       gSlots(s)%capabilities = 0_c_int16_t
     end do
-
-    gSlots(0)%active = .true.
-    gSlots(0)%is_builtin = .true.
-    gSlots(0)%name = "WORDCNT"
-    gSlots(0)%description = "Modal Dialog Summary"
-    gSlots(0)%capabilities = SE_CAP_MODAL_UI
-
-    gSlots(1)%active = .true.
-    gSlots(1)%is_builtin = .true.
-    gSlots(1)%name = "ROT13"
-    gSlots(1)%description = "Mutates Active Document"
-    gSlots(1)%capabilities = SE_CAP_DOC_MUTATE
 
     call hostApiInit()
   end subroutine pluginInitRegistry
@@ -711,6 +651,9 @@ contains
       gSlots(slot)%description(l:l) = desc_fptr%description(i)
     end do
 
+    gSlots(slot)%file_size = 0_c_int64_t
+    inquire(file=trim(soPath), size=gSlots(slot)%file_size)
+
     res = slot
   end function pluginLoadSoIntoSlot
 
@@ -756,9 +699,118 @@ contains
     end do
   end subroutine pluginCleanup
 
+  function resolveSoPath(name) result(resPath)
+    character(len=*), intent(in) :: name
+    character(len=256) :: resPath
+    character(len=64) :: baseName
+    character(len=256) :: dirPart, probePath
+    integer :: dotPos, k, startIdx, colonIdx, endIdx
+    logical :: ex
+
+    resPath = ""
+    if (len_trim(name) == 0) return
+
+    if (index(name, '/') > 0) then
+      inquire(file=trim(name), exist=ex)
+      if (ex) resPath = trim(name)
+      return
+    end if
+
+    baseName = trim(name)
+    dotPos = scan(baseName, '.', back=.true.)
+    if (dotPos > 0) baseName = baseName(1:dotPos - 1)
+    do k = 1, len_trim(baseName)
+      if (baseName(k:k) >= 'A' .and. baseName(k:k) <= 'Z') then
+        baseName(k:k) = achar(iachar(baseName(k:k)) + 32)
+      end if
+    end do
+
+    startIdx = 1
+    do while (startIdx <= len_trim(gPluginSearchPath))
+      colonIdx = index(gPluginSearchPath(startIdx:), ':')
+      if (colonIdx > 0) then
+        endIdx = startIdx + colonIdx - 2
+      else
+        endIdx = len_trim(gPluginSearchPath)
+      end if
+
+      if (endIdx >= startIdx) then
+        dirPart = adjustl(trim(gPluginSearchPath(startIdx:endIdx)))
+        if (len_trim(dirPart) > 0) then
+          if (len_trim(name) >= 3 .and. &
+              name(len_trim(name)-2:len_trim(name)) == ".so") then
+            probePath = trim(dirPart) // "/" // trim(name)
+            inquire(file=trim(probePath), exist=ex)
+            if (ex) then
+              resPath = trim(probePath)
+              return
+            end if
+          end if
+          probePath = trim(dirPart) // "/" // trim(baseName) // ".so"
+          inquire(file=trim(probePath), exist=ex)
+          if (ex) then
+            resPath = trim(probePath)
+            return
+          end if
+        end if
+      end if
+
+      if (colonIdx > 0) then
+        startIdx = startIdx + colonIdx
+      else
+        exit
+      end if
+    end do
+  end function resolveSoPath
+
+  function savePluginCfg() result(res)
+    logical :: res
+    integer :: u, ios, i, slashPos
+    character(len=256) :: cfgPath, fname
+    logical :: ex
+
+    cfgPath = "plugins/PLUGIN.CFG"
+    inquire(file="plugins", exist=ex)
+    if (.not. ex) cfgPath = "PLUGIN.CFG"
+
+    open(newunit=u, file=trim(cfgPath), status="replace", &
+         action="write", iostat=ios)
+    if (ios /= 0) then
+      open(newunit=u, file="PLUGIN.CFG", status="replace", &
+           action="write", iostat=ios)
+    end if
+    if (ios /= 0) then
+      res = .false.
+      return
+    end if
+
+    write(u, '(A)') "# Linux Screen Editor (SE) Plugin Configuration"
+    write(u, '(A, A)') "SEARCH_PATH=", trim(gPluginSearchPath)
+    if (gPluginAutoProbe) then
+      write(u, '(A)') "AUTO_PROBE=1"
+    else
+      write(u, '(A)') "AUTO_PROBE=0"
+    end if
+    write(u, '(A)') ""
+
+    do i = 0, 7
+      if (gSlots(i)%active .and. len_trim(gSlots(i)%so_path) > 0) then
+        fname = trim(gSlots(i)%so_path)
+        slashPos = scan(fname, '/', back=.true.)
+        if (slashPos > 0) fname = fname(slashPos + 1:)
+        write(u, '("SLOT", I1, "=", A)') i, trim(fname)
+      else
+        write(u, '("SLOT", I1, "=")') i
+      end if
+    end do
+
+    close(u)
+    res = .true.
+  end function savePluginCfg
+
   subroutine pluginAutoloadMgr()
-    integer :: u, ios, s, dotPos, k, dummy
-    character(len=256) :: line, trimmedLine, valPart, probePath, baseName
+    integer :: u, ios, s, dummy
+    character(len=256) :: line, trimmedLine, valPart, probePath
     logical :: ex
 
     inquire(file="plugins/PLUGIN.CFG", exist=ex)
@@ -780,6 +832,34 @@ contains
         read(u, '(A)', iostat=ios) line
         if (ios /= 0) exit
         trimmedLine = adjustl(line)
+        if (len_trim(trimmedLine) == 0 .or. &
+            trimmedLine(1:1) == '#' .or. &
+            trimmedLine(1:1) == ';') cycle
+
+        if (len_trim(trimmedLine) >= 12 .and. &
+            trimmedLine(1:12) == "SEARCH_PATH=") then
+          valPart = adjustl(trimmedLine(13:))
+          if (trim(valPart) == "default" .or. len_trim(valPart) == 0) then
+            gPluginSearchPath = "plugins:./plugins:."
+          else
+            gPluginSearchPath = trim(valPart)
+          end if
+          cycle
+        end if
+
+        if (len_trim(trimmedLine) >= 11 .and. &
+            trimmedLine(1:11) == "AUTO_PROBE=") then
+          valPart = adjustl(trimmedLine(12:))
+          if (trim(valPart) == "1" .or. &
+              trim(valPart) == "y" .or. &
+              trim(valPart) == "Y") then
+            gPluginAutoProbe = .true.
+          else
+            gPluginAutoProbe = .false.
+          end if
+          cycle
+        end if
+
         if (len_trim(trimmedLine) >= 6 .and. &
             trimmedLine(1:4) == "SLOT" .and. &
             trimmedLine(5:5) >= '0' .and. trimmedLine(5:5) <= '7' .and. &
@@ -787,30 +867,9 @@ contains
           s = iachar(trimmedLine(5:5)) - iachar('0')
           valPart = adjustl(trimmedLine(7:))
           if (len_trim(valPart) > 0) then
-            inquire(file=trim(valPart), exist=ex)
-            if (ex) then
-              dummy = pluginLoadSoIntoSlot(s, trim(valPart))
-              cycle
-            end if
-            baseName = trim(valPart)
-            dotPos = scan(baseName, '.', back=.true.)
-            if (dotPos > 0) baseName = baseName(1:dotPos - 1)
-            do k = 1, len_trim(baseName)
-              if (baseName(k:k) >= 'A' .and. baseName(k:k) <= 'Z') then
-                baseName(k:k) = achar(iachar(baseName(k:k)) + 32)
-              end if
-            end do
-            probePath = "plugins/" // trim(baseName) // ".so"
-            inquire(file=trim(probePath), exist=ex)
-            if (ex) then
+            probePath = resolveSoPath(trim(valPart))
+            if (len_trim(probePath) > 0) then
               dummy = pluginLoadSoIntoSlot(s, trim(probePath))
-              cycle
-            end if
-            probePath = "./" // trim(baseName) // ".so"
-            inquire(file=trim(probePath), exist=ex)
-            if (ex) then
-              dummy = pluginLoadSoIntoSlot(s, trim(probePath))
-              cycle
             end if
           end if
         end if
@@ -818,26 +877,32 @@ contains
       close(u)
     end if
 
-    if (.not. gSlots(2)%active) then
-      inquire(file="plugins/beautify.so", exist=ex)
-      if (ex) then
-        dummy = pluginLoadSoIntoSlot(2, "plugins/beautify.so")
-      else
-        inquire(file="./beautify.so", exist=ex)
-        if (ex) then
-          dummy = pluginLoadSoIntoSlot(2, "./beautify.so")
+    if (gPluginAutoProbe) then
+      if (.not. gSlots(0)%active) then
+        probePath = resolveSoPath("wordcnt.so")
+        if (len_trim(probePath) > 0) then
+          dummy = pluginLoadSoIntoSlot(0, trim(probePath))
         end if
       end if
-    end if
 
-    if (.not. gSlots(3)%active) then
-      inquire(file="plugins/markdown.so", exist=ex)
-      if (ex) then
-        dummy = pluginLoadSoIntoSlot(3, "plugins/markdown.so")
-      else
-        inquire(file="./markdown.so", exist=ex)
-        if (ex) then
-          dummy = pluginLoadSoIntoSlot(3, "./markdown.so")
+      if (.not. gSlots(1)%active) then
+        probePath = resolveSoPath("rot13.so")
+        if (len_trim(probePath) > 0) then
+          dummy = pluginLoadSoIntoSlot(1, trim(probePath))
+        end if
+      end if
+
+      if (.not. gSlots(2)%active) then
+        probePath = resolveSoPath("beautify.so")
+        if (len_trim(probePath) > 0) then
+          dummy = pluginLoadSoIntoSlot(2, trim(probePath))
+        end if
+      end if
+
+      if (.not. gSlots(3)%active) then
+        probePath = resolveSoPath("markdown.so")
+        if (len_trim(probePath) > 0) then
+          dummy = pluginLoadSoIntoSlot(3, trim(probePath))
         end if
       end if
     end if
@@ -855,12 +920,6 @@ contains
 
     if (gSlots(slot)%is_builtin) then
       select case (slot)
-      case (0)
-        call runWordCount()
-        res = SE_PLUGIN_OK
-      case (1)
-        call runRot13Line()
-        res = SE_PLUGIN_LINE_MOD
       case (2)
         call beautifyBuffer()
         call modalNotifyStatus("Beautifier Complete", &
@@ -1075,59 +1134,101 @@ contains
   end subroutine showPluginPaletteCtx
 
   subroutine pluginManagerUI()
-    integer :: activeRows, activeCols, top, left, width, height
-    integer :: prevSplash, k, sel, i, dummy
-    character(len=64) :: lineStr, typeStr, statusStr, nameStr, pathBuf
+    integer :: prevSplash, k, sel, i, dummy, activeCount
+    character(len=80) :: lines(16)
+    character(len=256) :: lineStr, pathBuf
+    character(len=16) :: nameStr
+    character(len=6) :: typeStr
+    character(len=7) :: sizeStr
+    character(len=10) :: modeStr
+    character(len=15) :: capStr
+    character(len=32) :: spDisp
     character :: marker
+    integer(c_int16_t) :: caps
 
     prevSplash = getIsSplashScreen()
     call setIsSplashScreen(1)
     call halConsoleSetCursorVis(0)
 
-    call halConsoleGetSize(activeRows, activeCols)
-    width = 60
-    height = 16
-    top = 1
-    if (activeRows - 1 > height) top = (((activeRows - 1) - height) / 2) + 1
-    left = 1
-    if (activeCols > width) left = ((activeCols - width) / 2) + 1
     sel = 0
 
     do
-      call modalDrawFrame(top, left, width, height, "Plugin Manager")
+      activeCount = 0
+      do i = 0, 7
+        if (gSlots(i)%active) activeCount = activeCount + 1
+      end do
 
-      call modalDrawRowLeft(top + 3, left, width, &
-        "   Slot  Name      Status      Type")
+      spDisp = gPluginSearchPath(1:min(len_trim(gPluginSearchPath), 32))
+
+      lines(1) = &
+        "              SE - Plugin Manager (64-Bit Dynamic Shared Objects)"
+      lines(2) = ""
+      write(lines(3), &
+        '("   Search: [", A32, "]                Loaded: [", I1, "/8]")') &
+        spDisp, activeCount
+      lines(4) = ""
+      lines(5) = &
+        "   Slot Plugin Name      Type   Size    Exec Mode  " // &
+        "Capabilities     Status "
+      lines(6) = &
+        "   ----+----------------+------+-------+----------+" // &
+        "---------------+--------"
 
       do i = 0, 7
-        typeStr = "---"
-        statusStr = "(empty)"
-        nameStr = "--------"
-
-        if (gSlots(i)%active) then
-          statusStr = "Active"
-          if (gSlots(i)%is_builtin) then
-            typeStr = "Builtin"
-          else
-            typeStr = "Shared Lib"
-          end if
-          nameStr = gSlots(i)%name
-        end if
-
         if (i == sel) then
           marker = '>'
         else
           marker = ' '
         end if
 
-        write(lineStr, '("  ", A1, "[", I1, "]   ", A8, "  ", A10, "  ", A)') &
-          marker, i, nameStr(1:8), statusStr(1:10), trim(typeStr)
-        call modalDrawRowLeft(top + 4 + i, left, width, trim(lineStr))
+        if (gSlots(i)%active) then
+          nameStr = gSlots(i)%name
+          if (gSlots(i)%is_builtin) then
+            typeStr = "BUILTIN"
+            modeStr = "BUILTIN"
+          else
+            typeStr = "SO"
+            modeStr = "SHARED LIB"
+          end if
+          if (gSlots(i)%file_size > 0_c_int64_t) then
+            write(sizeStr, '(I0, "B")') gSlots(i)%file_size
+          else
+            sizeStr = "--"
+          end if
+          caps = gSlots(i)%capabilities
+          if (iand(caps, 4_c_int16_t) /= 0 .and. &
+              iand(caps, 8_c_int16_t) /= 0) then
+            capStr = "Doc, Modal"
+          else if (iand(caps, 4_c_int16_t) /= 0) then
+            capStr = "Doc Mutate"
+          else if (iand(caps, 8_c_int16_t) /= 0) then
+            capStr = "Modal UI"
+          else if (iand(caps, 1_c_int16_t) /= 0) then
+            capStr = "Filter"
+          else if (iand(caps, 2_c_int16_t) /= 0) then
+            capStr = "Read Only"
+          else
+            capStr = "Standard"
+          end if
+
+          write(lines(7 + i), &
+            '("  ", A1, "[", I1, "] ", A16, " ", A6, " ", A7, " ", A10, &
+            & " ", A15, " [Ready] ")') &
+            marker, i, nameStr, typeStr, sizeStr, modeStr, capStr
+        else
+          write(lines(7 + i), &
+            '("  ", A1, "[", I1, "] ", A16, " ", A6, " ", A7, " ", A10, &
+            & " ", A15, " [Free]  ")') &
+            marker, i, "(empty slot)", "--", "--", "--", "--"
+        end if
       end do
 
-      call modalDrawHorizBorder(top + 12, left, width)
-      call modalDrawRowCentered(top + 13, left, width, &
-        "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit")
+      lines(15) = ""
+      lines(16) = &
+        " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   " // &
+        "[S]=Save Config   [Q]=Exit"
+
+      call renderCenteredTextBlock(lines, 16, 75)
       call halConsoleFlush()
 
       k = halKeyboardWaitKey()
@@ -1143,6 +1244,22 @@ contains
         sel = mod(sel + 1, 8)
       else if (k >= iachar('0') .and. k <= iachar('7')) then
         sel = k - iachar('0')
+      else if (k == iachar('p') .or. k == iachar('P')) then
+        pathBuf = gPluginSearchPath(1:min(len_trim(gPluginSearchPath), 128))
+        if (modalPromptInput50x7("Plugin Search Path", &
+            "Path (colon-separated):", " [> Path: [", &
+            "[Enter]=Save  [ESC]=Cancel", pathBuf, 128) == &
+            modalResYes .and. len_trim(pathBuf) > 0) then
+          gPluginSearchPath = trim(pathBuf)
+        end if
+      else if (k == iachar('s') .or. k == iachar('S')) then
+        if (savePluginCfg()) then
+          call modalAlert("Save Plugin Configuration", &
+            "[Saved to PLUGIN.CFG]", "Press any key to continue")
+        else
+          call modalAlert("Save Failed", &
+            "Could not write to PLUGIN.CFG", "Press any key to continue")
+        end if
       else if (k == iachar('u') .or. k == iachar('U')) then
         call pluginUnloadSlot(sel)
       else if (k == iachar('l') .or. k == iachar('L')) then
@@ -1150,7 +1267,9 @@ contains
         if (modalPromptInput50x7("Load Shared Object", "Enter .so path:", &
             " [> Path: [", "[Enter]=Load  [ESC]=Cancel", pathBuf, 128) == &
             modalResYes .and. len_trim(pathBuf) > 0) then
-          if (pluginLoadSoIntoSlot(sel, trim(pathBuf)) < 0) then
+          lineStr = resolveSoPath(trim(pathBuf))
+          if (len_trim(lineStr) == 0) lineStr = trim(pathBuf)
+          if (pluginLoadSoIntoSlot(sel, trim(lineStr)) < 0) then
             call modalAlert("Load Failed", "Could not load shared object.", &
               "Invalid plugin or file not found.")
           end if
@@ -1168,9 +1287,9 @@ contains
     end do
 
     call setIsSplashScreen(prevSplash)
+    call clearScreen()
     if (prevSplash == 0) then
       call halConsoleSetCursorVis(1)
-      call clearScreen()
       call renderAllLines()
     end if
   end subroutine pluginManagerUI

@@ -254,6 +254,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"unsafe"
 )
@@ -276,51 +277,14 @@ type pluginSlot struct {
 	handle    unsafe.Pointer
 	cDesc     *C.se_plugin_desc_t
 	caps      uint16
+	fileSize  int64
 }
 
-var gPluginSlots [8]pluginSlot
-
-func runRot13Line() {
-	gBuf.mu.Lock()
-	for i := 0; i < len(gBuf.activeLineBuf); i++ {
-		ch := gBuf.activeLineBuf[i]
-		if ch >= 'a' && ch <= 'z' {
-			gBuf.activeLineBuf[i] = 'a' + ((ch - 'a' + 13) % 26)
-		} else if ch >= 'A' && ch <= 'Z' {
-			gBuf.activeLineBuf[i] = 'A' + ((ch - 'A' + 13) % 26)
-		}
-	}
-	gBuf.activeLineDirty = 1
-	gBuf.fileModified = 1
-	cr := gBuf.curRow
-	gBuf.mu.Unlock()
-	packLine(cr)
-}
-
-func runWordCount() {
-	cr, _ := getCurPos()
-	packLine(cr)
-	tot := getTotalLines()
-	words := 0
-	chars := 0
-
-	for r := 0; r < tot; r++ {
-		line := getLineBytes(r)
-		chars += len(line)
-		inWord := false
-		for _, c := range line {
-			if c == ' ' || c == '\t' {
-				inWord = false
-			} else if !inWord {
-				inWord = true
-				words++
-			}
-		}
-	}
-
-	msg := fmt.Sprintf("Lines: %d  Words: %d  Chars: %d", tot, words, chars)
-	modalAlert("Document Statistics", msg, "")
-}
+var (
+	gPluginSlots      [8]pluginSlot
+	gPluginSearchPath = "plugins:./plugins:."
+	gPluginAutoProbe  = true
+)
 
 //export goHostFetchLine
 func goHostFetchLine(
@@ -518,9 +482,7 @@ func goHostShowCursor() {
 
 //export goHostSetStatusMsg
 func goHostSetStatusMsg(msg *C.char) {
-	if msg != nil {
-		modalNotifyStatus("Plugin", C.GoString(msg))
-	}
+	_ = msg
 }
 
 //export goHostRedrawScreen
@@ -642,20 +604,6 @@ func pluginInitRegistry() {
 	for i := 0; i < 8; i++ {
 		gPluginSlots[i] = pluginSlot{}
 	}
-	gPluginSlots[0] = pluginSlot{
-		active:    true,
-		isBuiltin: true,
-		name:      "WORDCNT",
-		descText:  "Modal Dialog Summary",
-		caps:      C.SE_CAP_MODAL_UI,
-	}
-	gPluginSlots[1] = pluginSlot{
-		active:    true,
-		isBuiltin: true,
-		name:      "ROT13",
-		descText:  "Mutates Active Document",
-		caps:      C.SE_CAP_DOC_MUTATE,
-	}
 }
 
 func pluginLoadSoIntoSlot(slot int, soPath string) int {
@@ -697,6 +645,11 @@ func pluginLoadSoIntoSlot(slot int, soPath string) int {
 	name := C.GoString(&desc.name[0])
 	descText := C.GoString(&desc.description[0])
 
+	var fSize int64
+	if fi, err := os.Stat(soPath); err == nil {
+		fSize = fi.Size()
+	}
+
 	gPluginSlots[slot] = pluginSlot{
 		active:    true,
 		isBuiltin: false,
@@ -706,6 +659,7 @@ func pluginLoadSoIntoSlot(slot int, soPath string) int {
 		handle:    handle,
 		cDesc:     desc,
 		caps:      uint16(desc.capabilities),
+		fileSize:  fSize,
 	}
 	return slot
 }
@@ -749,6 +703,80 @@ func pluginLoadByName(filename string) int {
 	return -1
 }
 
+func resolveSoPath(name string) string {
+	if name == "" {
+		return ""
+	}
+	if strings.ContainsRune(name, '/') {
+		if _, err := os.Stat(name); err == nil {
+			return name
+		}
+		return ""
+	}
+
+	base := name
+	dot := strings.LastIndexByte(base, '.')
+	if dot >= 0 {
+		base = base[:dot]
+	}
+	baseLower := strings.ToLower(base)
+
+	dirs := strings.Split(gPluginSearchPath, ":")
+	for _, d := range dirs {
+		dir := strings.TrimSpace(d)
+		if dir == "" {
+			continue
+		}
+		if strings.HasSuffix(name, ".so") {
+			p := filepath.Join(dir, name)
+			if _, err := os.Stat(p); err == nil {
+				return p
+			}
+		}
+		p := filepath.Join(dir, baseLower+".so")
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+func savePluginCfg() bool {
+	cfgPath := "plugins/PLUGIN.CFG"
+	if _, err := os.Stat("plugins"); os.IsNotExist(err) {
+		cfgPath = "PLUGIN.CFG"
+	}
+
+	f, err := os.Create(cfgPath)
+	if err != nil {
+		f, err = os.Create("PLUGIN.CFG")
+		if err != nil {
+			return false
+		}
+	}
+	defer f.Close()
+
+	w := bufio.NewWriter(f)
+	fmt.Fprintln(w, "# Linux Screen Editor (SE) Plugin Configuration")
+	fmt.Fprintf(w, "SEARCH_PATH=%s\n", gPluginSearchPath)
+	probeVal := 0
+	if gPluginAutoProbe {
+		probeVal = 1
+	}
+	fmt.Fprintf(w, "AUTO_PROBE=%d\n\n", probeVal)
+
+	for i := 0; i < 8; i++ {
+		if gPluginSlots[i].active && gPluginSlots[i].soPath != "" {
+			fname := filepath.Base(gPluginSlots[i].soPath)
+			fmt.Fprintf(w, "SLOT%d=%s\n", i, fname)
+		} else {
+			fmt.Fprintf(w, "SLOT%d=\n", i)
+		}
+	}
+	w.Flush()
+	return true
+}
+
 func pluginAutoloadMgr() {
 	cfgPaths := []string{"plugins/PLUGIN.CFG", "PLUGIN.CFG"}
 	for _, cp := range cfgPaths {
@@ -759,6 +787,25 @@ func pluginAutoloadMgr() {
 		scanner := bufio.NewScanner(f)
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
+			if strings.HasPrefix(line, "#") ||
+				strings.HasPrefix(line, ";") ||
+				line == "" {
+				continue
+			}
+			if strings.HasPrefix(line, "SEARCH_PATH=") {
+				sp := strings.TrimSpace(line[12:])
+				if sp == "default" || sp == "" {
+					sp = "plugins:./plugins:."
+				}
+				gPluginSearchPath = sp
+				continue
+			}
+			if strings.HasPrefix(line, "AUTO_PROBE=") {
+				v := strings.TrimSpace(line[11:])
+				gPluginAutoProbe = (v == "1" ||
+					v == "y" || v == "Y")
+				continue
+			}
 			if strings.HasPrefix(line, "SLOT") &&
 				len(line) >= 7 &&
 				line[4] >= '0' && line[4] <= '7' &&
@@ -768,22 +815,9 @@ func pluginAutoloadMgr() {
 				if val == "" {
 					continue
 				}
-				if _, err := os.Stat(val); err == nil {
-					pluginLoadSoIntoSlot(slot, val)
-					continue
-				}
-				base := val
-				dot := strings.LastIndexByte(base, '.')
-				if dot >= 0 {
-					base = base[:dot]
-				}
-				baseLower := strings.ToLower(base)
-				p1 := "plugins/" + baseLower + ".so"
-				p2 := "./" + baseLower + ".so"
-				if _, err := os.Stat(p1); err == nil {
-					pluginLoadSoIntoSlot(slot, p1)
-				} else if _, err := os.Stat(p2); err == nil {
-					pluginLoadSoIntoSlot(slot, p2)
+				p := resolveSoPath(val)
+				if p != "" {
+					pluginLoadSoIntoSlot(slot, p)
 				}
 			}
 		}
@@ -791,19 +825,26 @@ func pluginAutoloadMgr() {
 		break
 	}
 
-	if !gPluginSlots[2].active {
-		if _, err := os.Stat("plugins/beautify.so"); err == nil {
-			pluginLoadSoIntoSlot(2, "plugins/beautify.so")
-		} else if _, err := os.Stat("./beautify.so"); err == nil {
-			pluginLoadSoIntoSlot(2, "./beautify.so")
+	if gPluginAutoProbe {
+		if !gPluginSlots[0].active {
+			if p := resolveSoPath("wordcnt.so"); p != "" {
+				pluginLoadSoIntoSlot(0, p)
+			}
 		}
-	}
-
-	if !gPluginSlots[3].active {
-		if _, err := os.Stat("plugins/markdown.so"); err == nil {
-			pluginLoadSoIntoSlot(3, "plugins/markdown.so")
-		} else if _, err := os.Stat("./markdown.so"); err == nil {
-			pluginLoadSoIntoSlot(3, "./markdown.so")
+		if !gPluginSlots[1].active {
+			if p := resolveSoPath("rot13.so"); p != "" {
+				pluginLoadSoIntoSlot(1, p)
+			}
+		}
+		if !gPluginSlots[2].active {
+			if p := resolveSoPath("beautify.so"); p != "" {
+				pluginLoadSoIntoSlot(2, p)
+			}
+		}
+		if !gPluginSlots[3].active {
+			if p := resolveSoPath("markdown.so"); p != "" {
+				pluginLoadSoIntoSlot(3, p)
+			}
 		}
 	}
 }
@@ -834,25 +875,12 @@ func pluginExecSlot(slot int, action int) int {
 	slotEntry := gPluginSlots[slot]
 	if slotEntry.isBuiltin {
 		if action == 0 {
-			if slot == 0 {
-				runWordCount()
-				return 0
-			} else if slot == 1 {
-				runRot13Line()
-				renderAllLines()
-				return 1
-			} else if slot == 2 {
+			if slot == 2 {
 				beautifyAssemblyBuffer()
 				return 2
 			}
 		} else if action == 1 {
-			if slot == 0 {
-				modalAlert(
-					"About WORDCNT",
-					"Document Statistics summary counter",
-					"Built-in Screen Editor Plugin",
-				)
-			} else if slot == 1 {
+			if slot == 1 {
 				modalAlert(
 					"About ROT13",
 					"ROT13 alphabetical shift cipher",
@@ -1205,58 +1233,103 @@ func modalPromptText(title, prompt string, maxLen int) string {
 }
 
 func pluginManagerUI() {
-	activeRows, activeCols := getActiveDims()
-	width := uint8(60)
-	height := uint8(16)
-	top := uint8(1)
-	if activeRows > height {
-		top = ((activeRows - height) / 2) + 1
-	}
-	left := uint8(1)
-	if activeCols > width {
-		left = ((activeCols - width) / 2) + 1
-	}
+	prevSplash := getIsSplashScreen()
+	setIsSplashScreen(1)
 	selected := 0
 
 	halConsoleSetCursorVis(0)
 
 	for {
-		modalDrawFrame(top, left, width, height, "Plugin Manager")
-		modalDrawRowLeft(
-			top+3, left, width,
-			"   Slot  Name      Status      Type",
+		activeCount := 0
+		for i := 0; i < 8; i++ {
+			if gPluginSlots[i].active {
+				activeCount++
+			}
+		}
+
+		spDisp := gPluginSearchPath
+		if len(spDisp) > 32 {
+			spDisp = spDisp[:32]
+		}
+
+		lines := make([]string, 16)
+		lines[0] = "              SE - Plugin Manager " +
+			"(64-Bit Dynamic Shared Objects)"
+		lines[1] = ""
+		lines[2] = fmt.Sprintf(
+			"   Search: [%-32.32s]                Loaded: [%d/8]",
+			spDisp, activeCount,
 		)
+		lines[3] = ""
+		lines[4] = "   Slot Plugin Name      " +
+			"Type   Size    Exec Mode  " +
+			"Capabilities     Status "
+		lines[5] = "   ----+----------------+" +
+			"------+-------+----------+" +
+			"---------------+--------"
 
 		for i := 0; i < 8; i++ {
-			statusStr := "(empty)"
-			typeStr := "---"
-			nameStr := "--------"
-
-			if gPluginSlots[i].active {
-				statusStr = "Active"
-				if gPluginSlots[i].isBuiltin {
-					typeStr = "Builtin"
-				} else {
-					typeStr = "Shared Lib"
-				}
-				nameStr = gPluginSlots[i].name
-			}
-
 			marker := ' '
 			if i == selected {
 				marker = '>'
 			}
-			buf := fmt.Sprintf(
-				"  %c[%d]   %-8.8s  %-10s  %s",
-				marker, i, nameStr, statusStr, typeStr,
-			)
-			modalDrawRowLeft(top+4+uint8(i), left, width, buf)
+			if gPluginSlots[i].active {
+				nameStr := gPluginSlots[i].name
+				typeStr := "SO"
+				modeStr := "SHARED LIB"
+				if gPluginSlots[i].isBuiltin {
+					typeStr = "BUILTIN"
+					modeStr = "BUILTIN"
+				}
+				sizeStr := "--"
+				if gPluginSlots[i].fileSize > 0 {
+					sizeStr = fmt.Sprintf(
+						"%dB",
+						gPluginSlots[i].fileSize,
+					)
+				}
+				capStr := "Standard"
+				caps := gPluginSlots[i].caps
+				if (caps&0x0004) != 0 && (caps&0x0008) != 0 {
+					capStr = "Doc, Modal"
+				} else if (caps & 0x0004) != 0 {
+					capStr = "Doc Mutate"
+				} else if (caps & 0x0008) != 0 {
+					capStr = "Modal UI"
+				} else if (caps & 0x0001) != 0 {
+					capStr = "Filter"
+				} else if (caps & 0x0002) != 0 {
+					capStr = "Read Only"
+				}
+
+				lines[6+i] = fmt.Sprintf(
+					"  %c[%d] %-16.16s "+
+						"%-6.6s %-7.7s "+
+						"%-10.10s %-15.15s "+
+						"[Ready] ",
+					marker, i, nameStr,
+					typeStr, sizeStr,
+					modeStr, capStr,
+				)
+			} else {
+				lines[6+i] = fmt.Sprintf(
+					"  %c[%d] %-16.16s "+
+						"%-6.6s %-7.7s "+
+						"%-10.10s %-15.15s "+
+						"[Free]  ",
+					marker, i,
+					"(empty slot)",
+					"--", "--", "--", "--",
+				)
+			}
 		}
 
-		helpLine := "[Up/Dn]=Sel  [L]=Load  " +
-			"[U]=Unload  [A]=About  [Q]=Exit"
-		modalDrawHorizBorder(top+12, left, width)
-		modalDrawRowCentered(top+13, left, width, helpLine)
+		lines[14] = ""
+		lines[15] = " [Up/Dn]=Sel   [L]=Load   " +
+			"[U]=Unload   [P]=Path   " +
+			"[S]=Save Config   [Q]=Exit"
+
+		renderCenteredTextBlock(lines, 75)
 		halConsoleFlush()
 
 		k := halKeyboardWaitKey()
@@ -1272,6 +1345,29 @@ func pluginManagerUI() {
 			selected = (selected + 1) % 8
 		} else if k >= '0' && k <= '7' {
 			selected = int(k - '0')
+		} else if k == 'p' || k == 'P' {
+			sp := modalPromptText(
+				"Plugin Search Path",
+				"Path (colon-separated):",
+				128,
+			)
+			if sp != "" {
+				gPluginSearchPath = sp
+			}
+		} else if k == 's' || k == 'S' {
+			if savePluginCfg() {
+				modalAlert(
+					"Save Plugin Configuration",
+					"[Saved to PLUGIN.CFG]",
+					"Press any key to continue",
+				)
+			} else {
+				modalAlert(
+					"Save Failed",
+					"Could not write to PLUGIN.CFG",
+					"Press any key to continue",
+				)
+			}
 		} else if k == 'u' || k == 'U' {
 			pluginUnloadSlot(selected)
 		} else if k == 'l' || k == 'L' {
@@ -1281,7 +1377,12 @@ func pluginManagerUI() {
 				128,
 			)
 			if soPath != "" {
-				if pluginLoadSoIntoSlot(selected, soPath) < 0 {
+				resolved := resolveSoPath(soPath)
+				target := soPath
+				if resolved != "" {
+					target = resolved
+				}
+				if pluginLoadSoIntoSlot(selected, target) < 0 {
 					errStr := "Could not load " +
 						"shared object."
 					cErr := C.c_dlerror()
@@ -1307,9 +1408,10 @@ func pluginManagerUI() {
 		}
 	}
 
-	if getIsSplashScreen() == 0 {
-		halConsoleSetCursorVis(1)
-		clearScreen()
+	setIsSplashScreen(prevSplash)
+	clearScreen()
+	halConsoleSetCursorVis(1)
+	if prevSplash == 0 {
 		renderAllLines()
 	}
 }

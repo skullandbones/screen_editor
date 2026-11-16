@@ -19,6 +19,7 @@
 #include <string>
 #include <unistd.h>
 #include <vector>
+#include <sys/stat.h>
 
 namespace se {
 
@@ -30,92 +31,18 @@ struct PluginSlot {
     std::string so_path{};
     std::string name{};
     uint16_t capabilities{0};
+    size_t file_size{0};
 };
 
 static PluginSlot s_slots[8];
+static std::string s_plugin_search_path = "plugins:./plugins:.";
+static uint8_t s_plugin_auto_probe = 1;
 
 static char s_host_active_line_buf[MAX_LINE_CHARS + 16];
 static uint16_t s_host_active_line_len = 0;
 static uint16_t s_host_cur_doc_row = 0;
 static uint16_t s_host_cur_col = 0;
 static uint8_t s_host_doc_modified = 0;
-
-static void run_rot13_line() {
-    for (uint16_t i = 0; i < s_host_active_line_len; ++i) {
-        char ch = s_host_active_line_buf[i];
-        if (ch >= 'a' && ch <= 'z') {
-            s_host_active_line_buf[i] =
-                static_cast<char>('a' + ((ch - 'a' + 13) % 26));
-        } else if (ch >= 'A' && ch <= 'Z') {
-            s_host_active_line_buf[i] =
-                static_cast<char>('A' + ((ch - 'A' + 13) % 26));
-        }
-    }
-}
-
-static void run_wordcount() {
-    auto& b = get_buffer();
-    pack_line(b.cur_row);
-    size_t tot = get_total_lines();
-    size_t words = 0;
-    size_t chars = 0;
-
-    for (size_t r = 0; r < tot; ++r) {
-        std::string line = get_line_text(r);
-        chars += line.size();
-        bool in_word = false;
-        for (char c : line) {
-            if (c == ' ' || c == '\t') {
-                in_word = false;
-            } else if (!in_word) {
-                in_word = true;
-                words++;
-            }
-        }
-    }
-
-    char msg1[64];
-    char msg2[64];
-    std::snprintf(msg1, sizeof(msg1), "Lines: %zu    Words: %zu", tot, words);
-    std::snprintf(msg2, sizeof(msg2), "Characters: %zu", chars);
-    modal_alert("Word Count", msg1, msg2);
-}
-
-static int builtin_wordcnt_exec(const se_host_api_t* host, void* arg) {
-    (void)host; (void)arg;
-    run_wordcount();
-    return SE_PLUGIN_OK;
-}
-
-static const se_plugin_desc_t s_desc_wordcnt = {
-    SE_PLUGIN_MAGIC,
-    SE_PLUGIN_ABI_VERSION,
-    SE_CAP_MODAL_UI,
-    "WORDCNT",
-    "Modal Dialog Summary",
-    builtin_wordcnt_exec,
-    nullptr,
-    nullptr,
-    nullptr
-};
-
-static int builtin_rot13_exec(const se_host_api_t* host, void* arg) {
-    (void)host; (void)arg;
-    run_rot13_line();
-    return SE_PLUGIN_LINE_MOD;
-}
-
-static const se_plugin_desc_t s_desc_rot13 = {
-    SE_PLUGIN_MAGIC,
-    SE_PLUGIN_ABI_VERSION,
-    SE_CAP_DOC_MUTATE,
-    "ROT13",
-    "Mutates Active Document",
-    builtin_rot13_exec,
-    nullptr,
-    nullptr,
-    nullptr
-};
 
 static int builtin_beautify_exec(const se_host_api_t* host, void* arg) {
     (void)host; (void)arg;
@@ -388,18 +315,6 @@ void plugin_init_registry() {
     for (int i = 0; i < 8; ++i) {
         s_slots[i] = PluginSlot{};
     }
-
-    s_slots[0].active = true;
-    s_slots[0].is_builtin = true;
-    s_slots[0].desc = &s_desc_wordcnt;
-    s_slots[0].name = s_desc_wordcnt.name;
-    s_slots[0].capabilities = s_desc_wordcnt.capabilities;
-
-    s_slots[1].active = true;
-    s_slots[1].is_builtin = true;
-    s_slots[1].desc = &s_desc_rot13;
-    s_slots[1].name = s_desc_rot13.name;
-    s_slots[1].capabilities = s_desc_rot13.capabilities;
 }
 
 int plugin_load_so_into_slot(int slot, const char* so_path) {
@@ -434,6 +349,12 @@ int plugin_load_so_into_slot(int slot, const char* so_path) {
     s_slots[slot].desc = desc;
     s_slots[slot].so_path = so_path;
     s_slots[slot].is_builtin = false;
+    struct stat st;
+    if (stat(so_path, &st) == 0) {
+        s_slots[slot].file_size = static_cast<size_t>(st.st_size);
+    } else {
+        s_slots[slot].file_size = 0;
+    }
     s_slots[slot].name = desc->name;
     s_slots[slot].capabilities = desc->capabilities;
     s_slots[slot].active = true;
@@ -459,6 +380,7 @@ void plugin_unload_slot(int slot) {
         s_slots[slot].desc = nullptr;
         s_slots[slot].active = false;
         s_slots[slot].is_builtin = false;
+        s_slots[slot].file_size = 0;
         s_slots[slot].so_path.clear();
         s_slots[slot].name.clear();
         s_slots[slot].capabilities = 0;
@@ -531,6 +453,85 @@ int plugin_exec_slot(int slot, int action) {
     return res;
 }
 
+static int resolve_so_path(const std::string& name, std::string& out_path) {
+    if (name.empty()) return -1;
+    if (name.find('/') != std::string::npos) {
+        if (access(name.c_str(), R_OK) == 0) {
+            out_path = name;
+            return 0;
+        }
+        return -1;
+    }
+    std::string base = name;
+    size_t dot = base.rfind('.');
+    if (dot != std::string::npos) {
+        base = base.substr(0, dot);
+    }
+    for (char& c : base) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+    }
+
+    std::string sp = s_plugin_search_path;
+    size_t start = 0;
+    while (start < sp.size()) {
+        size_t end = sp.find(':', start);
+        if (end == std::string::npos) end = sp.size();
+        std::string dir = sp.substr(start, end - start);
+        start = end + 1;
+        while (!dir.empty() && (dir.front() == ' ' || dir.front() == '\t')) {
+            dir.erase(dir.begin());
+        }
+        while (!dir.empty() && (dir.back() == ' ' || dir.back() == '\t')) {
+            dir.pop_back();
+        }
+        if (!dir.empty()) {
+            if (name.find(".so") != std::string::npos) {
+                std::string probe = dir + "/" + name;
+                if (access(probe.c_str(), R_OK) == 0) {
+                    out_path = probe;
+                    return 0;
+                }
+            }
+            std::string probe = dir + "/" + base + ".so";
+            if (access(probe.c_str(), R_OK) == 0) {
+                out_path = probe;
+                return 0;
+            }
+        }
+    }
+    return -1;
+}
+
+int plugin_cfg_save() {
+    const char* cfg_path = "plugins/PLUGIN.CFG";
+    if (access("plugins", F_OK) != 0) {
+        cfg_path = "PLUGIN.CFG";
+    }
+    std::FILE* fp = std::fopen(cfg_path, "w");
+    if (!fp) {
+        fp = std::fopen("PLUGIN.CFG", "w");
+    }
+    if (!fp) return -1;
+
+    std::fprintf(fp, "# Linux Screen Editor (SE) Plugin Configuration\n");
+    std::fprintf(fp, "SEARCH_PATH=%s\n", s_plugin_search_path.c_str());
+    std::fprintf(fp, "AUTO_PROBE=%u\n\n", s_plugin_auto_probe ? 1 : 0);
+
+    for (int i = 0; i < 8; ++i) {
+        if (s_slots[i].active && !s_slots[i].so_path.empty()) {
+            size_t slash = s_slots[i].so_path.rfind('/');
+            std::string fname = (slash != std::string::npos) ?
+                s_slots[i].so_path.substr(slash + 1) : s_slots[i].so_path;
+            std::fprintf(fp, "SLOT%d=%s\n", i, fname.c_str());
+        } else {
+            std::fprintf(fp, "SLOT%d=\n", i);
+        }
+    }
+
+    std::fclose(fp);
+    return 0;
+}
+
 void plugin_autoload_mgr() {
     std::FILE* fp = std::fopen("plugins/PLUGIN.CFG", "r");
     if (!fp) {
@@ -541,6 +542,34 @@ void plugin_autoload_mgr() {
         while (std::fgets(line, sizeof(line), fp)) {
             char* p = line;
             while (*p == ' ' || *p == '\t') p++;
+            if (*p == '#' || *p == ';' || *p == '\r' ||
+                *p == '\n' || *p == '\0') {
+                continue;
+            }
+            if (std::strncmp(p, "SEARCH_PATH=", 12) == 0) {
+                char* val = p + 12;
+                char* end = val + std::strlen(val);
+                while (end > val && (*(end - 1) == '\r' ||
+                                     *(end - 1) == '\n' ||
+                                     *(end - 1) == ' ' ||
+                                     *(end - 1) == '\t')) {
+                    end--;
+                    *end = '\0';
+                }
+                if (std::strcmp(val, "default") == 0 || *val == '\0') {
+                    s_plugin_search_path = "plugins:./plugins:.";
+                } else {
+                    s_plugin_search_path = val;
+                }
+                continue;
+            }
+            if (std::strncmp(p, "AUTO_PROBE=", 11) == 0) {
+                char* val = p + 11;
+                while (*val == ' ' || *val == '\t') val++;
+                s_plugin_auto_probe = (*val == '1' || *val == 'y' ||
+                                       *val == 'Y') ? 1 : 0;
+                continue;
+            }
             if (std::strncmp(p, "SLOT", 4) == 0 &&
                 p[4] >= '0' && p[4] <= '7' && p[5] == '=') {
                 int slot = p[4] - '0';
@@ -549,33 +578,15 @@ void plugin_autoload_mgr() {
                 while (end > name && (*(end - 1) == '\r' ||
                                       *(end - 1) == '\n' ||
                                       *(end - 1) == ' ' ||
-                                      *(end - 1) == '\t')) {
+                                      *(end - 1) == '\t' ||
+                                      *(end - 1) == 0x1A)) {
                     end--;
                     *end = '\0';
                 }
                 if (*name != '\0') {
-                    char probe_path[256];
-                    char base[64];
-                    std::strncpy(base, name, sizeof(base) - 1);
-                    base[sizeof(base) - 1] = '\0';
-                    char* dot = std::strrchr(base, '.');
-                    if (dot) *dot = '\0';
-                    for (int j = 0; base[j]; ++j) {
-                        if (base[j] >= 'A' && base[j] <= 'Z') {
-                            base[j] = static_cast<char>(base[j] + 32);
-                        }
-                    }
-                    std::snprintf(probe_path, sizeof(probe_path),
-                                  "plugins/%s.so", base);
-                    if (access(probe_path, R_OK) == 0) {
-                        plugin_load_so_into_slot(slot, probe_path);
-                        continue;
-                    }
-                    std::snprintf(probe_path, sizeof(probe_path),
-                                  "./%s.so", base);
-                    if (access(probe_path, R_OK) == 0) {
-                        plugin_load_so_into_slot(slot, probe_path);
-                        continue;
+                    std::string resolved;
+                    if (resolve_so_path(name, resolved) == 0) {
+                        plugin_load_so_into_slot(slot, resolved.c_str());
                     }
                 }
             }
@@ -583,19 +594,27 @@ void plugin_autoload_mgr() {
         std::fclose(fp);
     }
 
-    if (!s_slots[2].active) {
-        if (access("plugins/beautify.so", R_OK) == 0) {
-            plugin_load_so_into_slot(2, "plugins/beautify.so");
-        } else if (access("./beautify.so", R_OK) == 0) {
-            plugin_load_so_into_slot(2, "./beautify.so");
+    if (s_plugin_auto_probe) {
+        std::string resolved;
+        if (!s_slots[0].active) {
+            if (resolve_so_path("wordcnt.so", resolved) == 0) {
+                plugin_load_so_into_slot(0, resolved.c_str());
+            }
         }
-    }
-
-    if (!s_slots[3].active) {
-        if (access("plugins/markdown.so", R_OK) == 0) {
-            plugin_load_so_into_slot(3, "plugins/markdown.so");
-        } else if (access("./markdown.so", R_OK) == 0) {
-            plugin_load_so_into_slot(3, "./markdown.so");
+        if (!s_slots[1].active) {
+            if (resolve_so_path("rot13.so", resolved) == 0) {
+                plugin_load_so_into_slot(1, resolved.c_str());
+            }
+        }
+        if (!s_slots[2].active) {
+            if (resolve_so_path("beautify.so", resolved) == 0) {
+                plugin_load_so_into_slot(2, resolved.c_str());
+            }
+        }
+        if (!s_slots[3].active) {
+            if (resolve_so_path("markdown.so", resolved) == 0) {
+                plugin_load_so_into_slot(3, resolved.c_str());
+            }
         }
     }
 }
@@ -740,49 +759,95 @@ void show_plugin_palette() {
 }
 
 void plugin_manager_ui() {
-    int active_rows = 24, active_cols = 80;
-    get_active_dims(active_rows, active_cols);
-    int width = 60;
-    int height = 16;
-    int top = (active_rows > height) ? ((active_rows - height) / 2) + 1 : 1;
-    int left = (active_cols > width) ? ((active_cols - width) / 2) + 1 : 1;
     int selected = 0;
 
     hal_console_set_cursor_vis(false);
 
     for (;;) {
-        modal_draw_frame(top, left, width, height, "Plugin Manager");
-
-        modal_draw_row_left(top + 3, left, width,
-                            "   Slot  Name      Status      Type");
-
+        size_t active_count = 0;
         for (int i = 0; i < 8; ++i) {
-            const char* type_str = "---";
-            const char* status_str = "(empty)";
-            const char* name_str = "--------";
-
             if (s_slots[i].active) {
-                status_str = "Active";
-                type_str = s_slots[i].is_builtin ? "Builtin" : "Shared Lib";
-                name_str = (s_slots[i].desc && s_slots[i].desc->name[0]) ?
-                           s_slots[i].desc->name : s_slots[i].name.c_str();
+                active_count++;
             }
-
-            char buf[64];
-            std::snprintf(buf, sizeof(buf),
-                          "  %c[%d]   %-8.8s  %-10s  %s",
-                          (i == selected) ? '>' : ' ',
-                          i,
-                          name_str,
-                          status_str,
-                          type_str);
-            modal_draw_row_left(top + 4 + i, left, width, buf);
         }
 
-        modal_draw_horiz_border(top + 12, left, width);
-        modal_draw_row_centered(
-            top + 13, left, width,
-            "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit");
+        std::vector<std::string> lines(16);
+        char buf[128];
+        lines[0] = "              SE - Plugin Manager "
+                   "(64-Bit Dynamic Shared Objects)";
+        lines[1] = "";
+
+        std::snprintf(buf, sizeof(buf),
+                      "   Search: [%-32.32s]                Loaded: [%u/8]",
+                      s_plugin_search_path.c_str(),
+                      static_cast<unsigned>(active_count));
+        lines[2] = buf;
+        lines[3] = "";
+
+        lines[4] = "   Slot Plugin Name      Type   Size    Exec Mode  "
+                   "Capabilities     Status ";
+        lines[5] = "   ----+----------------+------+-------+----------+"
+                   "---------------+--------";
+
+        for (int i = 0; i < 8; ++i) {
+            if (s_slots[i].active) {
+                const char* name_str =
+                    (s_slots[i].desc && s_slots[i].desc->name[0]) ?
+                    s_slots[i].desc->name : s_slots[i].name.c_str();
+                const char* type_str = s_slots[i].is_builtin ?
+                                       "BUILTIN" : "SO";
+                const char* mode_str = s_slots[i].is_builtin ?
+                                       "BUILTIN" : "SHARED LIB";
+                char size_str[24] = "--";
+                if (s_slots[i].file_size > 0) {
+                    std::snprintf(size_str, sizeof(size_str), "%luB",
+                        static_cast<unsigned long>(s_slots[i].file_size));
+                }
+                const char* cap_str = "Standard";
+                if (s_slots[i].desc) {
+                    uint16_t caps = s_slots[i].desc->capabilities;
+                    if ((caps & 0x0004) && (caps & 0x0008)) {
+                        cap_str = "Doc, Modal";
+                    } else if (caps & 0x0004) {
+                        cap_str = "Doc Mutate";
+                    } else if (caps & 0x0008) {
+                        cap_str = "Modal UI";
+                    } else if (caps & 0x0001) {
+                        cap_str = "Filter";
+                    } else if (caps & 0x0002) {
+                        cap_str = "Read Only";
+                    }
+                }
+                std::snprintf(buf, sizeof(buf),
+                              "  %c[%d] %-16.16s %-6.6s %-7.7s %-10.10s "
+                              "%-15.15s [Ready] ",
+                              (i == selected) ? '>' : ' ',
+                              i,
+                              name_str,
+                              type_str,
+                              size_str,
+                              mode_str,
+                              cap_str);
+            } else {
+                std::snprintf(buf, sizeof(buf),
+                              "  %c[%d] %-16.16s %-6.6s %-7.7s %-10.10s "
+                              "%-15.15s [Free]  ",
+                              (i == selected) ? '>' : ' ',
+                              i,
+                              "(empty slot)",
+                              "--",
+                              "--",
+                              "--",
+                              "--");
+            }
+            lines[6 + i] = buf;
+        }
+
+        lines[14] = "";
+        lines[15] = " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   "
+                    "[S]=Save Config   [Q]=Exit";
+
+        render_centered_text_block(lines, 75);
         hal_console_flush();
 
         int k;
@@ -807,12 +872,34 @@ void plugin_manager_ui() {
             if (modal_prompt_text("Load Shared Object", "Enter .so path:",
                                   path_buf, sizeof(path_buf)) == MODAL_RES_OK &&
                 path_buf[0] != '\0') {
-                if (plugin_load_so_into_slot(selected, path_buf) < 0) {
+                std::string resolved;
+                const char* to_load = path_buf;
+                if (resolve_so_path(path_buf, resolved) == 0) {
+                    to_load = resolved.c_str();
+                }
+                if (plugin_load_so_into_slot(selected, to_load) < 0) {
                     const char* err = dlerror();
                     modal_alert("Load Failed", "Could not load shared object.",
                                 err ? err : "Unknown error");
                 }
             }
+        } else if (k == 'p' || k == 'P') {
+            char path_buf[256];
+            std::strncpy(path_buf, s_plugin_search_path.c_str(),
+                         sizeof(path_buf) - 1);
+            path_buf[sizeof(path_buf) - 1] = '\0';
+            if (modal_prompt_text("Edit Search Path", "Enter search path:",
+                                  path_buf, sizeof(path_buf)) == MODAL_RES_OK) {
+                if (path_buf[0] != '\0') {
+                    s_plugin_search_path = path_buf;
+                }
+            }
+        } else if (k == 's' || k == 'S') {
+            int res = plugin_cfg_save();
+            modal_alert("Save Plugin Configuration",
+                        (res == 0) ? "[Saved to PLUGIN.CFG]" :
+                                     "[Error saving PLUGIN.CFG]",
+                        "");
         } else if (k == 'a' || k == 'A') {
             if (s_slots[selected].active) {
                 plugin_exec_slot(selected, 1);
@@ -826,6 +913,24 @@ void plugin_manager_ui() {
                     }
                 }
                 break;
+            } else {
+                char path_buf[128] = "";
+                if (modal_prompt_text("Load Shared Object", "Enter .so path:",
+                                      path_buf,
+                                      sizeof(path_buf)) == MODAL_RES_OK &&
+                    path_buf[0] != '\0') {
+                    std::string resolved;
+                    const char* to_load = path_buf;
+                    if (resolve_so_path(path_buf, resolved) == 0) {
+                        to_load = resolved.c_str();
+                    }
+                    if (plugin_load_so_into_slot(selected, to_load) < 0) {
+                        const char* err = dlerror();
+                        modal_alert("Load Failed",
+                                    "Could not load shared object.",
+                                    err ? err : "Unknown error");
+                    }
+                }
             }
         }
     }
