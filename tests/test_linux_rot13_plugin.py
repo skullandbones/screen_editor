@@ -81,6 +81,9 @@ def main():
         print("[*] Step 1: Preparing source file and ./rot13.so...",
               flush=True)
         shutil.copy(SO_PATH, os.path.join(temp_dir, "rot13.so"))
+        wc_path = os.path.join(PROJECT_DIR, "plugins", "wordcnt.so")
+        if os.path.exists(wc_path):
+            shutil.copy(wc_path, os.path.join(temp_dir, "wordcnt.so"))
         path = os.path.join(temp_dir, "test.txt")
         with open(path, "wb") as f:
             f.write(SRC)

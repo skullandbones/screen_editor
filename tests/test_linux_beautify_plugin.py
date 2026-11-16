@@ -83,6 +83,9 @@ def main():
         print("[*] Step 1: Preparing source file and ./beautify.so...",
               flush=True)
         shutil.copy(SO_PATH, os.path.join(temp_dir, "beautify.so"))
+        wc_so = os.path.join(PROJECT_DIR, "plugins", "wordcnt.so")
+        if os.path.exists(wc_so):
+            shutil.copy(wc_so, os.path.join(temp_dir, "wordcnt.so"))
         if os.path.exists(ROT13_SO):
             shutil.copy(ROT13_SO, os.path.join(temp_dir, "rot13.so"))
         path = os.path.join(temp_dir, "t.asm")

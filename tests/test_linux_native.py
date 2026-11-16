@@ -3049,7 +3049,10 @@ def test_bug_2_4_40_plugin_palette_modal():
     test_file = os.path.join(temp_dir, "test_palette.txt")
     with open(test_file, "w") as f:
         f.write("Hello world\n")
-    # Expose dynamic plugins in temp directory (slot 1 rot13, slot 2 beautify)
+    # Expose dynamic plugins in temp directory (slot 0 wc, 1 rot13, 2 beautify)
+    wc_so = os.path.join(PROJECT_DIR, "plugins", "wordcnt.so")
+    if os.path.exists(wc_so):
+        shutil.copy(wc_so, os.path.join(temp_dir, "wordcnt.so"))
     shutil.copy(os.path.join(PROJECT_DIR, "plugins", "rot13.so"),
                 os.path.join(temp_dir, "rot13.so"))
     shutil.copy(os.path.join(PROJECT_DIR, "plugins", "beautify.so"),

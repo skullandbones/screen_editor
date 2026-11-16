@@ -47,59 +47,6 @@ typedef struct {
 static linux_plugin_slot_t s_linux_slots[PLUGIN_MAX_SLOTS];
 static uint8_t             s_plugin_count = 0;
 
-/* Built-in Plugin Forward Declarations & Stubs */
-static void exec_wordcnt(void)
-{
-    uint16_t r;
-    uint16_t words = 0;
-    uint16_t chars = 0;
-    char *lbuf = g_scratch_line_buf;
-    char msg1[48];
-    char msg2[48];
-
-    commit_active_line();
-    for (r = 0; r < g_doc_total_lines; r++) {
-        uint16_t len = fetch_line_to_buffer(r, lbuf, MAX_ACTIVE_PAYLOAD);
-        const char *p = lbuf;
-        int in_word = 0;
-        chars += len;
-        while (*p) {
-            if ((unsigned char)*p > ' ') {
-                if (!in_word) {
-                    words++;
-                    in_word = 1;
-                }
-            } else {
-                in_word = 0;
-            }
-            p++;
-        }
-    }
-    snprintf(msg1, sizeof(msg1), "Lines: %u    Words: %u",
-             (unsigned)g_doc_total_lines, (unsigned)words);
-    snprintf(msg2, sizeof(msg2), "Characters: %u", (unsigned)chars);
-    modal_alert("Word Count", msg1, msg2);
-}
-
-static int builtin_wordcnt_exec(const se_host_api_t *host, void *arg)
-{
-    (void)host; (void)arg;
-    exec_wordcnt();
-    return SE_PLUGIN_OK;
-}
-
-static const se_plugin_desc_t s_desc_wordcnt = {
-    SE_PLUGIN_MAGIC,
-    SE_PLUGIN_ABI_VERSION,
-    SE_CAP_MODAL_UI,
-    "WORDCNT",
-    "Modal Dialog Summary",
-    builtin_wordcnt_exec,
-    NULL,
-    NULL,
-    NULL
-};
-
 /* Host API Implementation */
 static uint16_t host_api_fetch_line(uint16_t row, char *dest, size_t max_len)
 {
@@ -324,27 +271,10 @@ static void safe_copy_name8(char *dest, const char *src)
     dest[i] = '\0';
 }
 
-static void register_builtin_slot(uint8_t slot, const se_plugin_desc_t *desc)
-{
-    if (slot >= PLUGIN_MAX_SLOTS || !desc) return;
-    s_linux_slots[slot].desc = desc;
-    s_linux_slots[slot].dl_handle = NULL;
-    s_linux_slots[slot].so_path[0] = '\0';
-    s_linux_slots[slot].is_builtin = 1;
-    memset(s_linux_slots[slot].entry.name, 0,
-           sizeof(s_linux_slots[slot].entry.name));
-    safe_copy_name8(s_linux_slots[slot].entry.name, desc->name);
-    s_linux_slots[slot].entry.slot_id = slot;
-    s_linux_slots[slot].entry.active = 1;
-    s_linux_slots[slot].entry.capabilities = desc->capabilities;
-    s_plugin_count++;
-}
-
 void plugin_init_registry(void)
 {
     memset(s_linux_slots, 0, sizeof(s_linux_slots));
     s_plugin_count = 0;
-    register_builtin_slot(0, &s_desc_wordcnt);
 }
 
 const plugin_entry_t *plugin_get_entry(uint8_t slot)
@@ -542,6 +472,15 @@ void plugin_autoload_mgr(void)
             }
         }
         fclose(fp);
+    }
+
+    /* Probe for wordcnt.so if slot 0 is empty */
+    if (!s_linux_slots[0].entry.active) {
+        if (access("plugins/wordcnt.so", R_OK) == 0) {
+            plugin_load_so_into_slot(0, "plugins/wordcnt.so");
+        } else if (access("./wordcnt.so", R_OK) == 0) {
+            plugin_load_so_into_slot(0, "./wordcnt.so");
+        }
     }
 
     /* Probe for rot13.so if slot 1 is empty */
