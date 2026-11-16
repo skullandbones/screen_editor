@@ -559,24 +559,6 @@ contains
     gHostApi%save_file_dialog = c_funloc(hostSaveFileDialog)
   end subroutine hostApiInit
 
-  subroutine runRot13Line()
-    integer :: i, c
-    character :: ch
-
-    do i = 1, activeLineLen
-      ch = activeLineBuf(i:i)
-      c = iachar(ch)
-      if (c >= iachar('a') .and. c <= iachar('z')) then
-        activeLineBuf(i:i) = achar(iachar('a') + mod(c - iachar('a') + 13, 26))
-      else if (c >= iachar('A') .and. c <= iachar('Z')) then
-        activeLineBuf(i:i) = achar(iachar('A') + mod(c - iachar('A') + 13, 26))
-      end if
-    end do
-    activeLineDirty = 1
-    fileModified = 1
-    call packLine(curRow)
-  end subroutine runRot13Line
-
   subroutine runWordCount()
     integer :: tot, words, chars, r, i, l
     character(len=:), allocatable :: s
@@ -628,12 +610,6 @@ contains
     gSlots(0)%name = "WORDCNT"
     gSlots(0)%description = "Modal Dialog Summary"
     gSlots(0)%capabilities = SE_CAP_MODAL_UI
-
-    gSlots(1)%active = .true.
-    gSlots(1)%is_builtin = .true.
-    gSlots(1)%name = "ROT13"
-    gSlots(1)%description = "Mutates Active Document"
-    gSlots(1)%capabilities = SE_CAP_DOC_MUTATE
 
     call hostApiInit()
   end subroutine pluginInitRegistry
@@ -818,6 +794,18 @@ contains
       close(u)
     end if
 
+    if (.not. gSlots(1)%active) then
+      inquire(file="plugins/rot13.so", exist=ex)
+      if (ex) then
+        dummy = pluginLoadSoIntoSlot(1, "plugins/rot13.so")
+      else
+        inquire(file="./rot13.so", exist=ex)
+        if (ex) then
+          dummy = pluginLoadSoIntoSlot(1, "./rot13.so")
+        end if
+      end if
+    end if
+
     if (.not. gSlots(2)%active) then
       inquire(file="plugins/beautify.so", exist=ex)
       if (ex) then
@@ -858,9 +846,6 @@ contains
       case (0)
         call runWordCount()
         res = SE_PLUGIN_OK
-      case (1)
-        call runRot13Line()
-        res = SE_PLUGIN_LINE_MOD
       case (2)
         call beautifyBuffer()
         call modalNotifyStatus("Beautifier Complete", &
