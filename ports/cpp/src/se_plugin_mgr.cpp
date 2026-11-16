@@ -40,54 +40,6 @@ static uint16_t s_host_cur_doc_row = 0;
 static uint16_t s_host_cur_col = 0;
 static uint8_t s_host_doc_modified = 0;
 
-
-static void run_wordcount() {
-    auto& b = get_buffer();
-    pack_line(b.cur_row);
-    size_t tot = get_total_lines();
-    size_t words = 0;
-    size_t chars = 0;
-
-    for (size_t r = 0; r < tot; ++r) {
-        std::string line = get_line_text(r);
-        chars += line.size();
-        bool in_word = false;
-        for (char c : line) {
-            if (c == ' ' || c == '\t') {
-                in_word = false;
-            } else if (!in_word) {
-                in_word = true;
-                words++;
-            }
-        }
-    }
-
-    char msg1[64];
-    char msg2[64];
-    std::snprintf(msg1, sizeof(msg1), "Lines: %zu    Words: %zu", tot, words);
-    std::snprintf(msg2, sizeof(msg2), "Characters: %zu", chars);
-    modal_alert("Word Count", msg1, msg2);
-}
-
-static int builtin_wordcnt_exec(const se_host_api_t* host, void* arg) {
-    (void)host; (void)arg;
-    run_wordcount();
-    return SE_PLUGIN_OK;
-}
-
-static const se_plugin_desc_t s_desc_wordcnt = {
-    SE_PLUGIN_MAGIC,
-    SE_PLUGIN_ABI_VERSION,
-    SE_CAP_MODAL_UI,
-    "WORDCNT",
-    "Modal Dialog Summary",
-    builtin_wordcnt_exec,
-    nullptr,
-    nullptr,
-    nullptr
-};
-
-
 static int builtin_beautify_exec(const se_host_api_t* host, void* arg) {
     (void)host; (void)arg;
     beautify_buffer();
@@ -359,12 +311,6 @@ void plugin_init_registry() {
     for (int i = 0; i < 8; ++i) {
         s_slots[i] = PluginSlot{};
     }
-
-    s_slots[0].active = true;
-    s_slots[0].is_builtin = true;
-    s_slots[0].desc = &s_desc_wordcnt;
-    s_slots[0].name = s_desc_wordcnt.name;
-    s_slots[0].capabilities = s_desc_wordcnt.capabilities;
 }
 
 int plugin_load_so_into_slot(int slot, const char* so_path) {
@@ -546,6 +492,14 @@ void plugin_autoload_mgr() {
             }
         }
         std::fclose(fp);
+    }
+
+    if (!s_slots[0].active) {
+        if (access("plugins/wordcnt.so", R_OK) == 0) {
+            plugin_load_so_into_slot(0, "plugins/wordcnt.so");
+        } else if (access("./wordcnt.so", R_OK) == 0) {
+            plugin_load_so_into_slot(0, "./wordcnt.so");
+        }
     }
 
     if (!s_slots[1].active) {
