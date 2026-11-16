@@ -4563,9 +4563,11 @@ STR_INVERSE_ON:	DB	27,"[7m","$"
 
 STR_INVERSE_OFF:	DB	27,"[0m","$"
 
+	IFNDEF TARGET_NEXT_CPM
 STR_HIDE_CURSOR:	DB	27,"[?25l","$"
 
 STR_SHOW_CURSOR:	DB	27,"[?25h","$"
+	ENDIF
 
 STR_SPLASH_TITLE_PAD:	DB	"           ", "$"
 STR_SPLASH_TITLE:	DB	"SE - Screen Editor", 13, 10, "$"
@@ -4590,15 +4592,23 @@ STR_SPLASH_CMDS:
 	DB 0
 
 STR_SPLASH_CUR_MODE:	DB	"Active Screen : [$"
+	IFNDEF TARGET_NEXT
 STR_SPLASH_120X40_LBL:	DB	"120x40 (Modern Default)]",13,10,"$"
+	ENDIF
 STR_SPLASH_80X24_LBL:	DB	"80x24 (Classic Terminal)] ",13,10,"$"
 
+	IFNDEF TARGET_NEXT
 STR_SPLASH_RAM_PRE:	DB	"RAM Drive ("
 STR_SPLASH_RAM_LTR:	DB	"A:): [$"
+	ELSE
+STR_SPLASH_RAM_LTR:	DB	"A"
+	ENDIF
 STR_SPLASH_RAM_NONE:	DB	"RAM Drive     : [None Detected]",13,10,"$"
+	IFNDEF TARGET_NEXT
 STR_SPLASH_RAM_PRESERV:	DB	"Preserved (Active)]",13,10,"$"
 STR_SPLASH_RAM_OVERWR:	DB	"Overwritten (Max RAM)]",13,10,"$"
 STR_SPLASH_RAM_HIBERN:	DB	"Hibernated (Temp Image)]",13,10,"$"
+	ENDIF
 STR_SPLASH_PLUG_PRE:		DB	"Plugin System : [", "$"
 STR_SPLASH_PLUG_OPERATIONAL:	DB	"Operational]", 13, 10, "$"
 STR_SPLASH_PLUG_ONDEMAND:	DB	"On Demand]", 13, 10, "$"
@@ -4608,7 +4618,9 @@ STR_SPLASH_LINES_RAM:		DB	"256 lines (RAM)]", 13, 10, "$"
 STR_SPLASH_LINES_16K:		DB	"16,384 lines]", 13, 10, "$"
 STR_SPLASH_LINES_32K:		DB	"32,768 lines]", 13, 10, "$"
 
+	IFNDEF TARGET_NEXT
 STR_MODE_120X40_LBL:	DB	"120x40 (Modern Default)]           ",13,10,"$"
+	ENDIF
 
 STR_MODE_80X24_LBL:	DB	"80x24 (Classic Terminal)]          ",13,10,"$"
 
@@ -4617,8 +4629,10 @@ STR_CONFIG_TITLE:	DB	"SE - Screen Editor Configuration", "$"
 STR_CONFIG_STATUS_LBL:	DB	"Config Status      : [", "$"
 
 STR_CONFIG_CUR_MODE:	DB	"1. Screen Geometry : [", "$"
+	IFNDEF TARGET_NEXT
 STR_CONFIG_RAM_DRV_PRE:	DB	"2. RAM Drive (", "$"
 STR_CONFIG_RAM_DRV_POST:DB	":)  : [", "$"
+	ENDIF
 STR_CONFIG_RAM_NONE:	DB	"2. RAM Drive       : [", "$"
 	IFDEF TARGET_NEXT_CPM
 STR_RAM_PROTECTED_LBL:	DB	"None Detected (Next MMU 384KB)]    ",13,10,"$"
@@ -4707,13 +4721,14 @@ STR_MEM_INFO_TITLE_NEXT:
 STR_MEM_TABLE_HDR_NEXT:
 	DB "Bank  Phys   Size   System / OS Role        SE_NEXT.COM Usage",13,10
 	DB "$"
-	ENDIF
+	ELSE
 STR_MEM_TITLE_PAD:
 	DB "                      ","$"	; 22 spaces to center within 72 columns
 STR_MEM_INFO_TITLE:
 	DB "SE.COM - Extended Memory Map",13,10,"$"
 STR_MEM_TABLE_HDR:
 	DB "Bank  Phys   Size   System / OS Role        SE.COM Usage",13,10,"$"
+	ENDIF
 STR_MEM_TABLE_DIV:
 	DB "----  ----   ----   ---------------------   "
 	DB "----------------------------",13,10,"$"

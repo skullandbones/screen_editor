@@ -156,6 +156,9 @@ CFIH_HAVE_DRV:
 ;   Clobbers AF; preserves BC, DE, HL.
 ;------------------------------------------------------------------------------
 RESTORE_RAMDRIVE:
+	IFDEF TARGET_NEXT_CPM
+	RET
+	ELSE
 	LD A,(RAMDRIVE_IS_HIBERNATED)
 	OR A
 	RET Z				; Not hibernated -> nothing to do
@@ -167,10 +170,13 @@ RESTORE_RAMDRIVE:
 	XOR A
 	LD (RAMDRIVE_IS_HIBERNATED),A
 	RET
+	ENDIF
 
 
+	IFNDEF TARGET_NEXT_CPM
 STR_HIBERN_OVL_NAME:
 	DB "HIBERN  OVL"
+	ENDIF
 STR_HELP_OVL_NAME:
 	IFDEF TARGET_NEXT_CPM
 	DB "HELPNEXTOVL"
@@ -329,6 +335,7 @@ LOF_ERR:
 	SCF				; Carry = 1 (error)
 	RET
 
+	IFNDEF TARGET_NEXT_CPM
 ;------------------------------------------------------------------------------
 ; LOAD_HIBERN_OVERLAY: Load hibernation overlay (SEHIBERN.OVL) into TPA memory
 ;
@@ -351,6 +358,7 @@ LOF_ERR:
 LOAD_HIBERN_OVERLAY:
 	LD DE,STR_HIBERN_OVL_NAME
 	JP LOAD_OVERLAY_FILE
+	ENDIF
 
 ;------------------------------------------------------------------------------
 ; LOAD_HELP_OVERLAY: Load interactive help overlay (SEHELP.OVL) into TPA memory
@@ -375,6 +383,7 @@ LOAD_HELP_OVERLAY:
 	LD DE,STR_HELP_OVL_NAME
 	JP LOAD_OVERLAY_FILE
 
+	IFNDEF TARGET_NEXT_CPM
 ;------------------------------------------------------------------------------
 ; RUN_HIBERN_STARTUP: Probe and resume hibernated editor session on startup
 ;
@@ -443,6 +452,7 @@ RHS_LOAD_ERR:
 	LD (CFG_RAMDRIVE_FLAG),A
 	LD (RAMDRIVE_IS_HIBERNATED),A
 	RET
+	ENDIF
 
 ;------------------------------------------------------------------------------
 ; LOAD_FILE: Read text file from disk into far RAM line storage subsystem
