@@ -72,12 +72,6 @@ public final class PluginManager {
             slots[i] = new Slot();
         }
 
-        slots[0].active = true;
-        slots[0].isBuiltin = true;
-        slots[0].name = "WORDCNT";
-        slots[0].description = "Modal Dialog Summary";
-        slots[0].capabilities = SE_CAP_MODAL_UI;
-
         if (jniLoaded) {
             try {
                 nativeInit();
@@ -147,10 +141,7 @@ public final class PluginManager {
 
         if (slots[slot].isBuiltin) {
             if (action == 0) {
-                if (slot == 0) {
-                    runWordCount();
-                    return SE_PLUGIN_OK;
-                } else if (slot == 2) {
+                if (slot == 2) {
                     Beautify.beautifyBuffer();
                     return SE_PLUGIN_DOC_MOD;
                 }
@@ -229,6 +220,16 @@ public final class PluginManager {
                     }
                 }
             } catch (Exception e) {}
+        }
+
+        if (!slots[0].active) {
+            File p1 = new File("plugins/wordcnt.so");
+            File p2 = new File("./wordcnt.so");
+            if (p1.exists()) {
+                loadSoIntoSlot(0, p1.getPath());
+            } else if (p2.exists()) {
+                loadSoIntoSlot(0, p2.getPath());
+            }
         }
 
         if (!slots[1].active) {
@@ -418,33 +419,6 @@ public final class PluginManager {
     public static String hostSaveFileDialog(String prefill) {
         String res = UIBrowser.saveDialog(prefill);
         return res != null ? res : "";
-    }
-
-    public static void runWordCount() {
-        Buffer b = Buffer.get();
-        b.packLine(b.curRow);
-        int tot = b.lines.size();
-        int words = 0;
-        int chars = 0;
-
-        for (int r = 0; r < tot; ++r) {
-            String line = b.getLineText(r);
-            chars += line.length();
-            boolean inWord = false;
-            for (int i = 0; i < line.length(); ++i) {
-                char c = line.charAt(i);
-                if (c == ' ' || c == '\t') {
-                    inWord = false;
-                } else if (!inWord) {
-                    inWord = true;
-                    words++;
-                }
-            }
-        }
-
-        String msg1 = String.format("Lines: %d    Words: %d", tot, words);
-        String msg2 = String.format("Characters: %d", chars);
-        UIModal.alert("Word Count", msg1, msg2);
     }
 
     public static void showPluginPalette() {
