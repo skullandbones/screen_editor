@@ -9649,3 +9649,114 @@ assembly modifications.
   via Plugin Palette instead of `Ctrl-Y`.
 - [ ] Update `tests/test_sec_bugs_2_8_52_to_57.py` and
   `tests/test_bugs_2_1_21_to_27.py`.
+
+
+## 14. Conversion of ROT13 to a Shared Object (.so) Plugin (Linux SE)
+
+### 14.1 Architectural Overview & Shared Library Contract
+- **Objective**:
+  - Transition ROT13 from a built-in hardcoded module into an external,
+    dynamically loaded 64-bit Linux shared library (`plugins/rot13.so`).
+  - Align with `BEAUTIFY` (`plugins/beautify.so`) and `MARKDOWN`
+    (`plugins/markdown.so`) dynamic architecture.
+- **Contract Specification**:
+  - Source files: `plugins/rot13/rot13.c`, `plugins/rot13/rot13.h`.
+  - Binary: `plugins/rot13.so`.
+  - Exported symbol: `const se_plugin_desc_t *se_plugin_get_descriptor(void)`.
+  - Capabilities: `SE_CAP_DOC_MUTATE | SE_CAP_HAS_ABOUT`.
+  - Name: `"ROT13"`, Description: `"Rotate letters by 13"`.
+  - Action 0 (`exec`): Reversible ROT13 Caesar cipher across active block or
+    active line.
+  - Action 1 (`about`): Modal alert displaying plugin version and metadata.
+
+### 14.2 Build System & Packaging
+- **Makefile Targets**:
+  - Define `ROT13_SO = $(PLUGINS_LINUX_DIR)/rot13.so`.
+  - Add build rule for `$(ROT13_SO)` using `plugins/rot13/rot13.c`.
+  - Include `$(ROT13_SO)` in `plugins-linux` and `test-linux` dependencies.
+
+### 14.3 Profile-by-Profile Work Breakdown (Linux SE Profiles)
+
+- [ ] **Profile 4: Linux Native C Profile (`se-linux`)**
+  - Assigned file: `src/core/plugin_mgr.c`.
+  - Remove built-in `ROT13` registration from `plugin_init_registry()`.
+  - Add autoload probe for `plugins/rot13.so` and `./rot13.so` into slot 1.
+  - Verify dynamic loading and execution via Plugin Palette (`Ctrl+P` -> 1).
+
+- [ ] **Profile 16: Linux Native C++20 Profile (`se-cpp` / `ports/cpp/`)**
+  - Assigned file: `ports/cpp/src/se_plugin_mgr.cpp`.
+  - Remove hardcoded `ROT13` built-in registration.
+  - Add autoload probe for `plugins/rot13.so` and `./rot13.so` into slot 1.
+  - Verify dynamic loading and execution.
+
+- [ ] **Profile 6: Linux Native Rust Profile (`se-rs` / `ports/rust/`)**
+  - Assigned file: `ports/rust/src/plugin_mgr.rs`.
+  - Remove hardcoded `ROT13` built-in registration.
+  - Add autoload probe for `plugins/rot13.so` and `./rot13.so` into slot 1.
+  - Verify dynamic loading and execution.
+
+- [ ] **Profile 7: Linux Native Python Profile (`se-py` / `ports/python/`)**
+  - Assigned file: `ports/python/se/plugin.py`.
+  - Remove hardcoded `ROT13` built-in registration.
+  - Add autoload probe for `plugins/rot13.so` and `./rot13.so` into slot 1.
+  - Verify dynamic loading and execution.
+
+- [ ] **Profile 9: Linux Native Pascal Profile (`se-pas` / `ports/pascal/`)**
+  - Assigned file: `ports/pascal/src/SePluginMgr.pas`.
+  - Remove hardcoded `ROT13` built-in registration.
+  - Add autoload probe for `plugins/rot13.so` and `./rot13.so` into slot 1.
+  - Verify dynamic loading and execution.
+
+- [ ] **Profile 10: Linux Native Ada Profile (`se-ada` / `ports/ada/`)**
+  - Assigned file: `ports/ada/src/se_plugin_mgr.adb`.
+  - Remove hardcoded `ROT13` built-in registration.
+  - Add autoload probe for `plugins/rot13.so` and `./rot13.so` into slot 1.
+  - Verify dynamic loading and execution.
+
+- [ ] **Profile 11: Linux Native Algol 68 Profile (`se-a68` / `ports/a68/`)**
+  - Assigned file: `ports/a68/src/se_plugin_bridge.c`.
+  - Remove hardcoded `ROT13` built-in registration.
+  - Add autoload probe for `plugins/rot13.so` and `./rot13.so` into slot 1.
+  - Verify dynamic loading and execution.
+
+- [ ] **Profile 12: Linux Native Go Profile (`se-go` / `ports/go/`)**
+  - Assigned file: `ports/go/cmd/se-go/plugin.go`.
+  - Remove hardcoded `ROT13` built-in registration.
+  - Add autoload probe for `plugins/rot13.so` and `./rot13.so` into slot 1.
+  - Verify dynamic loading and execution.
+
+- [ ] **Profile 13: Linux Native Fortran Profile (`se-for` / `ports/fortran/`)**
+  - Assigned file: `ports/fortran/src/se_plugin_mgr.f90`.
+  - Remove hardcoded `ROT13` built-in registration.
+  - Add autoload probe for `plugins/rot13.so` and `./rot13.so` into slot 1.
+  - Verify dynamic loading and execution.
+
+- [ ] **Profile 14: Linux Native Perl Profile (`se-pl` / `ports/perl/`)**
+  - Assigned file: `ports/perl/lib/SE/Plugin.pm`.
+  - Remove hardcoded `ROT13` built-in registration.
+  - Add autoload probe for `plugins/rot13.so` and `./rot13.so` into slot 1.
+  - Verify dynamic loading and execution.
+
+- [ ] **Profile 15: Common Lisp Profile (`se-lisp` / `ports/lisp/`)**
+  - Assigned file: `ports/lisp/src/plugin.lisp`.
+  - Remove hardcoded `ROT13` built-in registration.
+  - Add autoload probe for `plugins/rot13.so` and `./rot13.so` into slot 1.
+  - Verify dynamic loading and execution.
+
+- [ ] **Profile 17: Linux Native Java Profile (`se-java` / `ports/java/`)**
+  - Assigned file: `ports/java/src/se/PluginManager.java`.
+  - Remove hardcoded `ROT13` built-in registration.
+  - Add autoload probe for `plugins/rot13.so` and `./rot13.so` into slot 1.
+  - Verify dynamic loading and execution.
+
+### 14.4 Test Automation & Validation
+- [ ] Create `tests/test_linux_rot13_plugin.py` to verify dynamic loading,
+  Plugin Palette execution, reversible round-trip ciphering, and About dialog.
+- [ ] Update `tests/test_linux_native.py` fixture staging to expose `rot13.so`
+  in temporary test directories alongside `beautify.so`.
+- [ ] Verify `tests/test_linux_native.py` 75-step native test passes 100%
+  across all 12 Linux variants.
+- [ ] Verify `tests/test_shell_terminal_restore.py` passes 100% across all
+  12 Linux variants.
+- [ ] Verify `tests/test_directory_navigation.py` passes 100% across all
+  12 Linux variants.
