@@ -78,12 +78,6 @@ public final class PluginManager {
         slots[0].description = "Modal Dialog Summary";
         slots[0].capabilities = SE_CAP_MODAL_UI;
 
-        slots[1].active = true;
-        slots[1].isBuiltin = true;
-        slots[1].name = "ROT13";
-        slots[1].description = "Mutates Active Document";
-        slots[1].capabilities = SE_CAP_DOC_MUTATE;
-
         if (jniLoaded) {
             try {
                 nativeInit();
@@ -156,9 +150,6 @@ public final class PluginManager {
                 if (slot == 0) {
                     runWordCount();
                     return SE_PLUGIN_OK;
-                } else if (slot == 1) {
-                    runRot13Line();
-                    return SE_PLUGIN_LINE_MOD;
                 } else if (slot == 2) {
                     Beautify.beautifyBuffer();
                     return SE_PLUGIN_DOC_MOD;
@@ -238,6 +229,16 @@ public final class PluginManager {
                     }
                 }
             } catch (Exception e) {}
+        }
+
+        if (!slots[1].active) {
+            File p1 = new File("plugins/rot13.so");
+            File p2 = new File("./rot13.so");
+            if (p1.exists()) {
+                loadSoIntoSlot(1, p1.getPath());
+            } else if (p2.exists()) {
+                loadSoIntoSlot(1, p2.getPath());
+            }
         }
 
         if (!slots[2].active) {
@@ -417,24 +418,6 @@ public final class PluginManager {
     public static String hostSaveFileDialog(String prefill) {
         String res = UIBrowser.saveDialog(prefill);
         return res != null ? res : "";
-    }
-
-    public static void runRot13Line() {
-        Buffer b = Buffer.get();
-        b.unpackLine(b.curRow);
-        for (int i = 0; i < b.activeLineBuf.length(); ++i) {
-            char ch = b.activeLineBuf.charAt(i);
-            if (ch >= 'a' && ch <= 'z') {
-                b.activeLineBuf.setCharAt(
-                    i, (char) ('a' + (ch - 'a' + 13) % 26));
-            } else if (ch >= 'A' && ch <= 'Z') {
-                b.activeLineBuf.setCharAt(
-                    i, (char) ('A' + (ch - 'A' + 13) % 26));
-            }
-        }
-        b.activeLineDirty = true;
-        b.fileModified = 1;
-        b.packLine(b.curRow);
     }
 
     public static void runWordCount() {
