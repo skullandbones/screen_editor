@@ -6,6 +6,8 @@ package se;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
+import java.util.ArrayList;
+import java.util.List;
 
 public final class PluginManager {
     public static final int PLUG_CTX_EDITOR = 0;
@@ -33,6 +35,7 @@ public final class PluginManager {
         public String description = "";
         public int capabilities = 0;
         public String soPath = "";
+        public long fileSize = 0;
     }
 
     private static final Slot[] slots = new Slot[8];
@@ -99,6 +102,12 @@ public final class PluginManager {
         slots[slot].name = nativeGetSlotName(slot);
         slots[slot].description = nativeGetSlotDesc(slot);
         slots[slot].capabilities = nativeGetSlotCaps(slot);
+        try {
+            File f = new File(path);
+            slots[slot].fileSize = f.exists() ? f.length() : 0;
+        } catch (Throwable t) {
+            slots[slot].fileSize = 0;
+        }
         return slot;
     }
 
@@ -123,6 +132,7 @@ public final class PluginManager {
             slots[slot].description = "";
             slots[slot].capabilities = 0;
             slots[slot].soPath = "";
+            slots[slot].fileSize = 0;
         }
     }
 
@@ -614,46 +624,76 @@ public final class PluginManager {
     }
 
     public static void pluginManagerUI() {
-        int[] dims = HAL.getSize();
-        int activeRows = dims[0], activeCols = dims[1];
-        int width = 60;
-        int height = 16;
-        int top = (activeRows > height) ? ((activeRows - height) / 2) + 1 : 1;
-        int left = (activeCols > width) ? ((activeCols - width) / 2) + 1 : 1;
+        int prevSplash = UIRender.isSplashScreen;
+        UIRender.isSplashScreen = 1;
         int sel = 0;
 
         HAL.consoleSetCursorVis(false);
 
         while (true) {
-            UIModal.drawFrame(top, left, width, height, "Plugin Manager");
-            String spDisp = (searchPath.length() > 46) ?
-                searchPath.substring(0, 46) : searchPath;
-            UIModal.drawRowLeft(top + 2, left, width,
-                String.format("  Search: %-46s", spDisp));
-            UIModal.drawRowLeft(top + 3, left, width,
-                                "   Slot  Name      Status      Type");
-
+            int activeCount = 0;
             for (int i = 0; i < 8; ++i) {
-                String typeStr = "---";
-                String statusStr = "(empty)";
-                String nameStr = "--------";
-
                 if (slots[i].active) {
-                    statusStr = "Active";
-                    typeStr = slots[i].isBuiltin ? "Builtin" : "Shared Lib";
-                    nameStr = slots[i].name;
+                    activeCount++;
                 }
-
-                char marker = (i == sel) ? '>' : ' ';
-                String buf = String.format("  %c[%d]   %-8.8s  %-10s  %s",
-                    marker, i, nameStr, statusStr, typeStr);
-                UIModal.drawRowLeft(top + 4 + i, left, width, buf);
             }
 
-            UIModal.drawHorizBorder(top + 12, left, width);
-            UIModal.drawRowCentered(
-                top + 13, left, width,
-                "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]");
+            String spDisp = (searchPath.length() > 32) ?
+                searchPath.substring(0, 32) : searchPath;
+
+            List<String> lines = new ArrayList<>(16);
+            lines.add("              SE - Plugin Manager " +
+                      "(64-Bit Dynamic Shared Objects)");
+            lines.add("");
+            lines.add(String.format(
+                "   Search: [%-32.32s]                Loaded: [%d/8]",
+                spDisp, activeCount));
+            lines.add("");
+            lines.add("   Slot Plugin Name      Type   Size    Exec Mode  " +
+                      "Capabilities     Status ");
+            lines.add("   ----+----------------+------+-------+----------+" +
+                      "---------------+--------");
+
+            for (int i = 0; i < 8; ++i) {
+                char marker = (i == sel) ? '>' : ' ';
+                if (slots[i].active) {
+                    String nameStr = slots[i].name;
+                    String typeStr = slots[i].isBuiltin ? "BUILTIN" : "SO";
+                    String modeStr = slots[i].isBuiltin ?
+                        "BUILTIN" : "SHARED LIB";
+                    String sizeStr = (slots[i].fileSize > 0) ?
+                        slots[i].fileSize + "B" : "--";
+                    int caps = slots[i].capabilities;
+                    String capStr = "Standard";
+                    if ((caps & 0x0004) != 0 && (caps & 0x0008) != 0) {
+                        capStr = "Doc, Modal";
+                    } else if ((caps & 0x0004) != 0) {
+                        capStr = "Doc Mutate";
+                    } else if ((caps & 0x0008) != 0) {
+                        capStr = "Modal UI";
+                    } else if ((caps & 0x0001) != 0) {
+                        capStr = "Filter";
+                    } else if ((caps & 0x0002) != 0) {
+                        capStr = "Read Only";
+                    }
+
+                    lines.add(String.format(
+                        "  %c[%d] %-16.16s %-6.6s %-7.7s %-10.10s %-15.15s " +
+                        "[Ready] ",
+                        marker, i, nameStr, typeStr, sizeStr, modeStr, capStr));
+                } else {
+                    lines.add(String.format(
+                        "  %c[%d] %-16.16s %-6.6s %-7.7s %-10.10s %-15.15s " +
+                        "[Free]  ",
+                        marker, i, "(empty slot)", "--", "--", "--", "--"));
+                }
+            }
+
+            lines.add("");
+            lines.add(" [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   " +
+                      "[S]=Save Config   [Q]=Exit");
+
+            UIRender.renderCenteredTextBlock(lines, 75);
             HAL.consoleFlush();
 
             int k = HAL.keyboardWaitKey();
@@ -716,9 +756,10 @@ public final class PluginManager {
             }
         }
 
-        if (UIRender.isSplashScreen == 0) {
+        UIRender.isSplashScreen = prevSplash;
+        UIRender.clearScreen();
+        if (prevSplash == 0) {
             HAL.consoleSetCursorVis(true);
-            UIRender.clearScreen();
             UIRender.renderAllLines();
         }
     }
