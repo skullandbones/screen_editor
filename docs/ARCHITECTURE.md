@@ -534,6 +534,22 @@ canonical **64-bit System V C ABI**. Where a language or runtime cannot emit or
 consume a `dlopen`-compatible shared library, a **language-specific fallback
 plugin mechanism** is permitted.
 
+#### Avoidance of Built-in Plugins in Preference to Loadable .so Plugins
+Built-in plugins (in-memory plugin routines compiled directly into the editor
+core) should be strictly avoided in preference to using loadable `.so` shared
+library plugins for all Linux SE variants. All plugin capabilities—including
+foundational utilities such as `WORDCNT`, `ROT13`, `BEAUTIFY`, and `MARKDOWN`—
+must be implemented as external shared objects (`plugins/<name>.so`) adhering
+to `se_plugin_abi.h`. This guarantees:
+1. **Host Core Minimality**: Eliminates hardcoded bloat and non-standard slot
+   bypasses from editor binaries across all languages.
+2. **Cross-Variant Uniformity**: Every Linux SE variant (C, C++, Rust, Python,
+   Pascal, Ada, Algol 68, Go, Fortran, Perl, Lisp, Java) shares identical
+   plugin behavior, capabilities, and dynamic slot discovery semantics.
+3. **Language Neutrality & Interoperability**: Plugins written in any compiled
+   language can be loaded dynamically into any host port on the same CPU
+   architecture without recompiling the editor.
+
 #### 1. Primary Cross-Language Mechanism: `dlopen()` Shared Libraries (`.so`)
 Every compiled or C-ABI-capable language on 64-bit Linux can both load `.so`
 shared libraries (via `dlopen`/`dlsym`) and export unmangled System V C ABI

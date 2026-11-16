@@ -874,8 +874,9 @@ Launch the native editor directly from your terminal:
   box, Extended Memory Map, Configuration Manager, and Directory Browser.
 * **Editing & Block Operations**: In-place block marking (`Ctrl+K`), copy, move,
   delete, search & replace (`Ctrl+F`, `Ctrl+N`, `Ctrl+R`), and auto-indent.
-* **Built-in Plugins**: Built-in ROT13, Word Count, and Code Beautifier
-  executable via the Archetype D Plugin Palette dialog (`Ctrl+P`).
+* **Loadable Plugins**: Loadable ROT13, Word Count, and Code Beautifier shared
+  libraries (`.so`) executable via Plugin Palette dialog (`Ctrl+P`).
+  Built-in plugins are avoided in preference to loadable `.so` plugins.
 
 ### 4. Running Pascal SE Test Cases
 
@@ -912,7 +913,7 @@ specified in [`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
 
 It provides high reliability through Ada's strong typing, modular packages,
 dynamic line buffering, Tier 1/2 UI state machines, termios raw terminal I/O,
-and built-in plugins (ROT13, Word Count, and Beautifier).
+and loadable `.so` plugins (ROT13, Word Count, and Beautifier).
 
 ### 1. Ada Toolchain Installation
 

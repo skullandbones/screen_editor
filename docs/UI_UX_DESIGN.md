@@ -2962,6 +2962,15 @@ specific architectural adaptations.
      - See `docs/ARCHITECTURE.md` (Section 7) for the complete technical
        specification of the CP/M-80 plugin mechanism and cross-platform plugin
        architecture.
+   - Avoidance of Builtin Plugins in Preference to Loadable .so Plugins:
+     - While the Plugin Manager UI logic is builtin for non-CP/M executables,
+       hardcoded in-memory plugins (e.g. built-in WORDCNT, ROT13, BEAUTIFY)
+       should be strictly avoided in preference to using loadable `.so`
+       plugins for Linux SE variants.
+     - All plugin functionality must be packaged as external shared libraries
+       adhering to the 64-bit System V C ABI (`src/include/se_plugin_abi.h`).
+     - All plugin slots (0..7) start unpopulated by default, and plugins are
+       discovered and bound dynamically at startup via `plugin_autoload_mgr()`.
 
 15. Canonical Screen Layouts (SE.COM & Target Profiles)
 --------------------------------------------------------------------------------

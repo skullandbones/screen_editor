@@ -775,3 +775,44 @@ NextCPM BIOS Function 30 (USERF subfunction `C=1`) via `TRAMP_NEXTCPM_USERF`:
   stored in `NEXT_CURRENT_SLOT3_FAR_PAGE` into Slot 3 before returning to
   the plugin caller.
 
+
+
+---
+
+## 13. 64-Bit Linux Shared Object (.so) Plugin Architecture
+
+### 13.1 Preference for Loadable .so Plugins Over Built-in Plugins
+On all 64-bit Linux SE variants (C `se-linux`, C++ `se-cpp`, Rust `se-rs`,
+Python `se-py`, Pascal `se-pas`, Ada `se-ada`, Algol 68 `se-a68`, Go `se-go`,
+Fortran `se-for`, Perl `se-pl`, Common Lisp `se-lisp`, Java `se-java`),
+built-in plugins (hardcoded in-memory plugin logic linked into the editor core)
+should be strictly avoided in preference to using loadable `.so` shared
+library plugins.
+
+All plugin functionality must be packaged as external shared libraries
+adhering to the canonical 64-bit System V C ABI specification defined in
+`src/include/se_plugin_abi.h`.
+
+### 13.2 Canonical Plugin Descriptor Contract (`se_plugin_desc_t`)
+Every compliant `.so` plugin must export a single public symbol:
+```c
+const se_plugin_desc_t *se_plugin_get_descriptor(void);
+```
+The descriptor provides:
+- `uint32_t magic`: `0x4C504553` (`"SEPL"` in little-endian format).
+- `uint16_t abi_version`: `0x0117` (SE Plugin ABI Version 1.17).
+- `uint16_t capabilities`: Bitmask combining capability flags
+  (`SE_CAP_DOC_MUTATE`, `SE_CAP_LINE_MUTATE`, `SE_CAP_MODAL_UI`,
+  `SE_CAP_HAS_ABOUT`, `SE_CAP_HAS_CONFIG`, `SE_CAP_HAS_VFS`).
+- `char name[16]`: Null-terminated ASCII plugin name (e.g. `"WORDCNT"`).
+- `char description[48]`: Null-terminated brief description.
+- Action entry points: `execute`, `about`, `config`, `vfs_dispatch`.
+
+### 13.3 Dynamic Autoloading & Slot Disciplines
+Host implementations initialize all 8 plugin slots to inactive (`active = 0`,
+`is_builtin = 0`). During startup, `plugin_autoload_mgr()` inspects
+`plugins/PLUGIN.CFG` and probes canonical plugin shared libraries on disk:
+- **Slot 0**: `plugins/wordcnt.so` or `./wordcnt.so` (`WORDCNT`)
+- **Slot 1**: `plugins/rot13.so` or `./rot13.so` (`ROT13`)
+- **Slot 2**: `plugins/beautify.so` or `./beautify.so` (`BEAUTIFY`)
+- **Slot 3**: `plugins/markdown.so` or `./markdown.so` (`MARKDOWN`)

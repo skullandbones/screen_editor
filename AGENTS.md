@@ -153,9 +153,15 @@ How:
    * SE.COM code, data, and BSS must fit below BDOS (`0xD800` / 55,296).
    * Always verify with `python3 check_tpa.py SE.COM` or `make check-tpa`.
    * Headroom must remain positive.
-4. **Plugin ABI Conformance**:
-   * All plugins (4KB, 16KB, 32KB) must pass validation via
+4. **Plugin ABI Conformance & Loadable Plugin Discipline**:
+   * All CP/M plugins (4KB, 16KB, 32KB) must pass validation via
      `python3 check_plugin.py --all` or `make check-plugins`.
+   * **Linux SE Loadable Plugin Mandate**: Built-in plugins should be strictly
+     avoided in preference to using loadable `.so` shared library plugins.
+     All plugin capabilities across Linux SE variants must be implemented as
+     external shared libraries adhering to `src/include/se_plugin_abi.h`.
+     Hardcoding in-memory plugin logic directly into the editor core is
+     strictly prohibited.
 5. **Hardware & Emulator Dual Compatibility**:
    * All changes must maintain compatibility with the RomWBW RC2014 emulator
      and SC131 real hardware (Z80 / Z180).
