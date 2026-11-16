@@ -146,6 +146,7 @@ type
     so_path: string;
     name: string;
     capabilities: Word;
+    file_size: Int64;
   end;
 
 var
@@ -640,6 +641,7 @@ begin
     GPluginSlots[i].so_path := '';
     GPluginSlots[i].name := '';
     GPluginSlots[i].capabilities := 0;
+    GPluginSlots[i].file_size := 0;
   end;
 
   GInitialized := True;
@@ -657,6 +659,7 @@ var
   getDescFn: TSePluginGetDescFn;
   pDesc: PSePluginDesc;
   resolvedPath: string;
+  fInfo: TSearchRec;
 begin
   EnsureInitialized;
   if (slot >= PLUGIN_MAX_SLOTS) or (soPath = '') then
@@ -705,6 +708,13 @@ begin
   GPluginSlots[slot].so_path := resolvedPath;
   GPluginSlots[slot].name := StrPas(pDesc^.name);
   GPluginSlots[slot].capabilities := pDesc^.capabilities;
+  if FindFirst(resolvedPath, faAnyFile, fInfo) = 0 then
+  begin
+    GPluginSlots[slot].file_size := fInfo.Size;
+    FindClose(fInfo);
+  end
+  else
+    GPluginSlots[slot].file_size := 0;
 
   Result := slot;
 end;
@@ -738,6 +748,7 @@ begin
     GPluginSlots[slot].so_path := '';
     GPluginSlots[slot].name := '';
     GPluginSlots[slot].capabilities := 0;
+    GPluginSlots[slot].file_size := 0;
   end;
 end;
 
@@ -1029,72 +1040,94 @@ end;
 
 procedure PluginManagerUi;
 var
-  activeRows, activeCols, availRows, top, left, width, height: Byte;
-  selected, i: Byte;
+  selected, i, activeCount: Byte;
   k: Byte;
-  pathBuf, probePath, typeStr, statusStr, nameStr, lineBuf: string;
+  pathBuf, probePath, typeStr, modeStr, sizeStr, capStr, nameStr: string;
+  caps: Word;
   marker: Char;
   prevSplash: Byte;
+  lines: array[0..15] of string;
 begin
   EnsureInitialized;
   prevSplash := GetIsSplashScreen;
   SetIsSplashScreen(1);
-  HalConsoleGetSize(activeRows, activeCols);
-  width := 60;
-  height := 16;
-  availRows := activeRows - 1;
-  if availRows > height then
-    top := ((availRows - height) div 2) + 1
-  else
-    top := 1;
-  if activeCols > width then
-    left := ((activeCols - width) div 2) + 1
-  else
-    left := 1;
-
   selected := 0;
   HalConsoleSetCursorVis(0);
 
   repeat
-    ModalDrawFrame(top, left, width, height, 'Plugin Manager');
+    activeCount := 0;
+    for i := 0 to PLUGIN_MAX_SLOTS - 1 do
+      if GPluginSlots[i].active then Inc(activeCount);
 
-    ModalDrawRowLeft(top + 2, left, width,
-      '   Search: [' + Copy(PadRight(GPluginSearchPath, 40), 1, 40) + ']');
-
-    ModalDrawRowLeft(top + 3, left, width,
-                     '   Slot  Name      Status      Type');
+    lines[0] :=
+      '              SE - Plugin Manager (64-Bit Dynamic Shared Objects)';
+    lines[1] := '';
+    lines[2] := '   Search: [' + Copy(PadRight(GPluginSearchPath, 32), 1, 32) +
+                ']                Loaded: [' + IntToStr(activeCount) + '/8]';
+    lines[3] := '';
+    lines[4] := '   Slot Plugin Name      Type   Size    Exec Mode  ' +
+                'Capabilities     Status ';
+    lines[5] := '   ----+----------------+------+-------+----------+' +
+                '---------------+--------';
 
     for i := 0 to PLUGIN_MAX_SLOTS - 1 do
     begin
-      typeStr := '---';
-      statusStr := '(empty)';
-      nameStr := '--------';
-
+      if i = selected then marker := '>' else marker := ' ';
       if GPluginSlots[i].active then
       begin
-        statusStr := 'Active';
+        nameStr := GPluginSlots[i].name;
         if GPluginSlots[i].is_builtin then
-          typeStr := 'Builtin'
+        begin
+          typeStr := 'BUILTIN';
+          modeStr := 'BUILTIN';
+        end
         else
-          typeStr := 'Shared Lib';
-        if GPluginSlots[i].name <> '' then
-          nameStr := GPluginSlots[i].name;
-      end;
+        begin
+          typeStr := 'SO';
+          modeStr := 'SHARED LIB';
+        end;
+        if GPluginSlots[i].file_size > 0 then
+          sizeStr := IntToStr(GPluginSlots[i].file_size) + 'B'
+        else
+          sizeStr := '--';
+        caps := GPluginSlots[i].capabilities;
+        if ((caps and $0004) <> 0) and ((caps and $0008) <> 0) then
+          capStr := 'Doc, Modal'
+        else if (caps and $0004) <> 0 then
+          capStr := 'Doc Mutate'
+        else if (caps and $0008) <> 0 then
+          capStr := 'Modal UI'
+        else if (caps and $0001) <> 0 then
+          capStr := 'Filter'
+        else if (caps and $0002) <> 0 then
+          capStr := 'Read Only'
+        else
+          capStr := 'Standard';
 
-      if i = selected then
-        marker := '>'
+        lines[6 + i] := '  ' + marker + '[' + IntToStr(i) + '] ' +
+          Copy(PadRight(nameStr, 16), 1, 16) + ' ' +
+          Copy(PadRight(typeStr, 6), 1, 6) + ' ' +
+          Copy(PadRight(sizeStr, 7), 1, 7) + ' ' +
+          Copy(PadRight(modeStr, 10), 1, 10) + ' ' +
+          Copy(PadRight(capStr, 15), 1, 15) + ' [Ready] ';
+      end
       else
-        marker := ' ';
-
-      lineBuf := '  ' + marker + '[' + IntToStr(i) + ']   ' +
-                 Copy(PadRight(nameStr, 8), 1, 8) + '  ' +
-                 Copy(PadRight(statusStr, 10), 1, 10) + '  ' + typeStr;
-      ModalDrawRowLeft(top + 4 + i, left, width, lineBuf);
+      begin
+        lines[6 + i] := '  ' + marker + '[' + IntToStr(i) + '] ' +
+          Copy(PadRight('(empty slot)', 16), 1, 16) + ' ' +
+          Copy(PadRight('--', 6), 1, 6) + ' ' +
+          Copy(PadRight('--', 7), 1, 7) + ' ' +
+          Copy(PadRight('--', 10), 1, 10) + ' ' +
+          Copy(PadRight('--', 15), 1, 15) + ' [Free]  ';
+      end;
     end;
 
-    ModalDrawHorizBorder(top + 12, left, width);
-    ModalDrawRowCentered(top + 13, left, width,
-      '[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]');
+    lines[14] := '';
+    lines[15] := ' [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   ' +
+                 '[S]=Save Config   [Q]=Exit';
+
+    RenderCenteredTextBlock(lines, 75);
+    HalConsoleFlush;
 
     repeat
       k := HalKeyboardGetKey;
