@@ -295,14 +295,6 @@ class PluginManager:
         s0.capabilities = SE_CAP_MODAL_UI
         s0.builtin_exec = self._exec_builtin_wordcnt
 
-        s1 = self.slots[1]
-        s1.active = True
-        s1.is_builtin = True
-        s1.name = "ROT13"
-        s1.description = "Mutates Active Document"
-        s1.capabilities = SE_CAP_DOC_MUTATE
-        s1.builtin_exec = self._exec_builtin_rot13
-
     def _exec_builtin_wordcnt(self) -> int:
         total = self.editor.buffer.total_lines
         chars = 0
@@ -315,21 +307,6 @@ class PluginManager:
         msg2 = f"Characters: {chars}"
         self.editor.modal.show_alert_50x7("Word Count", msg1, msg2)
         return SE_PLUGIN_OK
-
-    def _exec_builtin_rot13(self) -> int:
-        r = self.editor.buffer.cursor_row
-        line = self.editor.buffer.get_line(r)
-        out = []
-        for c in line:
-            if "a" <= c <= "z":
-                out.append(chr(ord("a") + (ord(c) - ord("a") + 13) % 26))
-            elif "A" <= c <= "Z":
-                out.append(chr(ord("A") + (ord(c) - ord("A") + 13) % 26))
-            else:
-                out.append(c)
-        self.editor.buffer.set_line(r, "".join(out))
-        self.editor.buffer.modified = True
-        return SE_PLUGIN_LINE_MOD
 
     def _exec_builtin_beautify(self) -> int:
         self.editor.action_beautify()
@@ -656,6 +633,24 @@ class PluginManager:
             if os.path.isfile(cfg_path):
                 self._parse_plugin_cfg(cfg_path)
                 break
+
+        if not self.slots[1].active:
+            probes = [
+                "plugins/rot13.so",
+                "./rot13.so",
+                os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)),
+                    "..",
+                    "..",
+                    "..",
+                    "plugins",
+                    "rot13.so",
+                ),
+            ]
+            for p in probes:
+                if os.path.isfile(p):
+                    self.load_so_into_slot(1, p)
+                    break
 
         if not self.slots[2].active:
             probes = [
