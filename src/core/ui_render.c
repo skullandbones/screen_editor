@@ -519,9 +519,9 @@ static void render_tier1_workspace_screen(const char **lines,
     render_status_bar();
 }
 #else
-static void render_tier1_workspace_screen(const char **lines,
-                                          size_t count,
-                                          size_t content_width)
+void render_tier1_workspace_screen(const char **lines,
+                                   size_t count,
+                                   size_t content_width)
 {
     uint8_t avail_rows;
     uint8_t top_row;

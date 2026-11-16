@@ -19,6 +19,7 @@
 #include <string>
 #include <unistd.h>
 #include <vector>
+#include <sys/stat.h>
 
 namespace se {
 
@@ -30,6 +31,7 @@ struct PluginSlot {
     std::string so_path{};
     std::string name{};
     uint16_t capabilities{0};
+    size_t file_size{0};
 };
 
 static PluginSlot s_slots[8];
@@ -347,6 +349,12 @@ int plugin_load_so_into_slot(int slot, const char* so_path) {
     s_slots[slot].desc = desc;
     s_slots[slot].so_path = so_path;
     s_slots[slot].is_builtin = false;
+    struct stat st;
+    if (stat(so_path, &st) == 0) {
+        s_slots[slot].file_size = static_cast<size_t>(st.st_size);
+    } else {
+        s_slots[slot].file_size = 0;
+    }
     s_slots[slot].name = desc->name;
     s_slots[slot].capabilities = desc->capabilities;
     s_slots[slot].active = true;
@@ -372,6 +380,7 @@ void plugin_unload_slot(int slot) {
         s_slots[slot].desc = nullptr;
         s_slots[slot].active = false;
         s_slots[slot].is_builtin = false;
+        s_slots[slot].file_size = 0;
         s_slots[slot].so_path.clear();
         s_slots[slot].name.clear();
         s_slots[slot].capabilities = 0;
@@ -750,54 +759,95 @@ void show_plugin_palette() {
 }
 
 void plugin_manager_ui() {
-    int active_rows = 24, active_cols = 80;
-    get_active_dims(active_rows, active_cols);
-    int width = 60;
-    int height = 16;
-    int top = (active_rows > height) ? ((active_rows - height) / 2) + 1 : 1;
-    int left = (active_cols > width) ? ((active_cols - width) / 2) + 1 : 1;
     int selected = 0;
 
     hal_console_set_cursor_vis(false);
 
     for (;;) {
-        modal_draw_frame(top, left, width, height, "Plugin Manager");
-
-        char s_buf[64];
-        std::snprintf(s_buf, sizeof(s_buf), "   Search: [%-40.40s]",
-                      s_plugin_search_path.c_str());
-        modal_draw_row_left(top + 2, left, width, s_buf);
-
-        modal_draw_row_left(top + 3, left, width,
-                            "   Slot  Name      Status      Type");
-
+        size_t active_count = 0;
         for (int i = 0; i < 8; ++i) {
-            const char* type_str = "---";
-            const char* status_str = "(empty)";
-            const char* name_str = "--------";
-
             if (s_slots[i].active) {
-                status_str = "Active";
-                type_str = s_slots[i].is_builtin ? "Builtin" : "Shared Lib";
-                name_str = (s_slots[i].desc && s_slots[i].desc->name[0]) ?
-                           s_slots[i].desc->name : s_slots[i].name.c_str();
+                active_count++;
             }
-
-            char buf[64];
-            std::snprintf(buf, sizeof(buf),
-                          "  %c[%d]   %-8.8s  %-10s  %s",
-                          (i == selected) ? '>' : ' ',
-                          i,
-                          name_str,
-                          status_str,
-                          type_str);
-            modal_draw_row_left(top + 4 + i, left, width, buf);
         }
 
-        modal_draw_horiz_border(top + 12, left, width);
-        modal_draw_row_centered(
-            top + 13, left, width,
-            "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]");
+        std::vector<std::string> lines(16);
+        char buf[128];
+        lines[0] = "              SE - Plugin Manager "
+                   "(64-Bit Dynamic Shared Objects)";
+        lines[1] = "";
+
+        std::snprintf(buf, sizeof(buf),
+                      "   Search: [%-32.32s]                Loaded: [%u/8]",
+                      s_plugin_search_path.c_str(),
+                      static_cast<unsigned>(active_count));
+        lines[2] = buf;
+        lines[3] = "";
+
+        lines[4] = "   Slot Plugin Name      Type   Size    Exec Mode  "
+                   "Capabilities     Status ";
+        lines[5] = "   ----+----------------+------+-------+----------+"
+                   "---------------+--------";
+
+        for (int i = 0; i < 8; ++i) {
+            if (s_slots[i].active) {
+                const char* name_str =
+                    (s_slots[i].desc && s_slots[i].desc->name[0]) ?
+                    s_slots[i].desc->name : s_slots[i].name.c_str();
+                const char* type_str = s_slots[i].is_builtin ?
+                                       "BUILTIN" : "SO";
+                const char* mode_str = s_slots[i].is_builtin ?
+                                       "BUILTIN" : "SHARED LIB";
+                char size_str[24] = "--";
+                if (s_slots[i].file_size > 0) {
+                    std::snprintf(size_str, sizeof(size_str), "%luB",
+                        static_cast<unsigned long>(s_slots[i].file_size));
+                }
+                const char* cap_str = "Standard";
+                if (s_slots[i].desc) {
+                    uint16_t caps = s_slots[i].desc->capabilities;
+                    if ((caps & 0x0004) && (caps & 0x0008)) {
+                        cap_str = "Doc, Modal";
+                    } else if (caps & 0x0004) {
+                        cap_str = "Doc Mutate";
+                    } else if (caps & 0x0008) {
+                        cap_str = "Modal UI";
+                    } else if (caps & 0x0001) {
+                        cap_str = "Filter";
+                    } else if (caps & 0x0002) {
+                        cap_str = "Read Only";
+                    }
+                }
+                std::snprintf(buf, sizeof(buf),
+                              "  %c[%d] %-16.16s %-6.6s %-7.7s %-10.10s "
+                              "%-15.15s [Ready] ",
+                              (i == selected) ? '>' : ' ',
+                              i,
+                              name_str,
+                              type_str,
+                              size_str,
+                              mode_str,
+                              cap_str);
+            } else {
+                std::snprintf(buf, sizeof(buf),
+                              "  %c[%d] %-16.16s %-6.6s %-7.7s %-10.10s "
+                              "%-15.15s [Free]  ",
+                              (i == selected) ? '>' : ' ',
+                              i,
+                              "(empty slot)",
+                              "--",
+                              "--",
+                              "--",
+                              "--");
+            }
+            lines[6 + i] = buf;
+        }
+
+        lines[14] = "";
+        lines[15] = " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   "
+                    "[S]=Save Config   [Q]=Exit";
+
+        render_centered_text_block(lines, 75);
         hal_console_flush();
 
         int k;

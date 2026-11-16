@@ -58,6 +58,8 @@ void ui_init(void);
 void render_screen(void);
 void render_status_bar(void);
 void clear_screen(void);
+void render_tier1_workspace_screen(const char **lines, size_t count,
+                                   size_t content_width);
 void show_splash_screen(void);
 void show_help_screen(void);
 void show_about_screen(void);
