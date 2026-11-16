@@ -195,8 +195,7 @@ DFP_BOX_CLOSE:
 	ADD A,B
 	LD L,A
 	CALL LOCATE_RC
-	CALL TERM_SHOW_CURSOR
-	RET
+	JP TERM_SHOW_CURSOR
 
 FIND_UI_CHECK_ESC:
 	; Check if escape sequence
@@ -345,8 +344,7 @@ CSFB_CHECK_SOLID:
 	; CUR_COL > BLOCK_END_COL: moved away!
 
 CSFB_CANCEL_OLD_BLOCK:
-	CALL CANCEL_BLOCK
-	RET				; Return with B=0 (empty prompt)
+	JP CANCEL_BLOCK
 
 CSFB_EXTRACT:
 
@@ -487,8 +485,7 @@ DFN_DO_SEARCH:
 	LD A,(PREV_START_COL_TEMP)
 	LD (CUR_COL),A
 	LD (TARGET_COL),A
-	CALL LOCATE_CURSOR
-	RET
+	JP LOCATE_CURSOR
 
 ;------------------------------------------------------------------------------
 ; STEP_BACK_ONE_CHAR: Move cursor back one character or wrap to preceding row
@@ -972,7 +969,6 @@ CHECK_BW_WRAP_LIMIT:
 	OR A
 	SBC HL,DE
 	JP NC,SEARCH_BW_LINE_LOOP	; CUR_DOC_ROW >= SEARCH_START_ROW: valid
-	JP SEARCH_NOT_FOUND	; CUR_DOC_ROW < SEARCH_START_ROW: passed origin!
 
 SEARCH_NOT_FOUND:
 	; Restore initial cursor position
@@ -1632,7 +1628,7 @@ FRDM_CPY_SFX:
 ;------------------------------------------------------------------------------
 FORMAT_DEC_WORD_RAM:
 	LD DE,DEC_WORD_BUF+5
-	LD A,0
+	XOR A
 	LD (DE),A
 FDWR_LOOP:
 	CALL DIV_HL_10
@@ -1963,8 +1959,7 @@ DRP_PAD_LOOP:
 	ADD A,18
 	LD L,A
 	CALL LOCATE_RC
-	CALL TERM_SHOW_CURSOR
-	RET
+	JP TERM_SHOW_CURSOR
 
 ;------------------------------------------------------------------------------
 ; DRAW_REPLACE_CONFIRM_POPUP: Render interactive Replace confirmation prompt
@@ -2020,8 +2015,7 @@ DRAW_REPLACE_CONFIRM_POPUP:
 	; Position cursor inside popup on prompt line after "Replace this
 	; occurrence? "
 	CALL LOCATE_REPLACE_CONFIRM_CURSOR
-	CALL TERM_SHOW_CURSOR
-	RET
+	JP TERM_SHOW_CURSOR
 
 ;------------------------------------------------------------------------------
 ; LOCATE_REPLACE_CONFIRM_CURSOR: Position cursor inside replace confirm prompt
@@ -2048,8 +2042,7 @@ LOCATE_REPLACE_CONFIRM_CURSOR:
 	LD A,(POPUP_COL)
 	ADD A,36
 	LD L,A
-	CALL LOCATE_RC
-	RET
+	JP LOCATE_RC
 
 REPLACE_SEARCH_NEXT:
 	; Check current search direction
@@ -2131,7 +2124,7 @@ REPLACE_DO_SKIP:
 	JR REPLACE_SKIP
 
 REPLACE_DO_SUBST:
-	JP REPLACE_EXECUTE_SUBST
+	JR REPLACE_EXECUTE_SUBST
 
 REPLACE_REVERSE_DIR:
 	; Toggle SEARCH_DIRECTION
@@ -2161,7 +2154,7 @@ REPLACE_ACTIVATE_ALL:
 	LD (SEARCH_DIRECTION),A	; Ensure forward direction for Replace All
 	LD A,1
 	LD (REPLACE_ALL_MODE),A
-	JP REPLACE_EXECUTE_SUBST
+	JR REPLACE_EXECUTE_SUBST
 
 REPLACE_SKIP:
 	; Skip this match: advance in current direction

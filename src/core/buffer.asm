@@ -65,8 +65,7 @@ BUFFER_INIT:
 	CALL INIT_FAR_RAM_BANKS
 	CALL INIT_SLOT_SYSTEM
 	CALL INVALIDATE_ACTIVE_LINE
-	CALL INIT_EMPTY_DOCUMENT
-	RET
+	JP INIT_EMPTY_DOCUMENT
 
 ;------------------------------------------------------------------------------
 ; INIT_FAR_RAM_BANKS: Probe RomWBW HBIOS banking and allocate Far RAM banks
@@ -91,8 +90,7 @@ BUFFER_INIT:
 ;------------------------------------------------------------------------------
 INIT_FAR_RAM_BANKS:
 	IFDEF TARGET_NEXT
-	CALL NEXT_MEM_INIT
-	RET
+	JP NEXT_MEM_INIT
 	ELSE
 	; 1. Query CP/M Active User Bank
 	PUSH IX
@@ -950,16 +948,14 @@ WRITE_LINE_SLOTS_FROM_RAM:
 	; Write Part 2: K2 lines to Bank 1 starting at index 0
 	LD BC,0				; In-bank line index = 0
 	LD A,(LINE_TABLE_BANK_1)
-	CALL WRITE_SLOTS_TO_ONE_BANK
-	RET
+	JP WRITE_SLOTS_TO_ONE_BANK
 
 WLSR_BANK_0_ALL:
 	LD A,(LINE_TABLE_BANK)
 	LD BC,(WLSR_DEST)
 	LD HL,(WLSR_SRC)
 	LD DE,(WLSR_K)
-	CALL WRITE_SLOTS_TO_ONE_BANK
-	RET
+	JP WRITE_SLOTS_TO_ONE_BANK
 
 WLSR_BANK_1:
 	; BC >= 16384: in-bank line index = BC - 16384 (clear bit 14)
@@ -967,8 +963,7 @@ WLSR_BANK_1:
 	LD A,(LINE_TABLE_BANK_1)
 	LD HL,(WLSR_SRC)
 	LD DE,(WLSR_K)
-	CALL WRITE_SLOTS_TO_ONE_BANK
-	RET
+	JP WRITE_SLOTS_TO_ONE_BANK
 
 
 INCLUDE "core/memory.asm"
@@ -1193,8 +1188,7 @@ INIT_SLOT_SYSTEM:
 	LD (NEXT_FRESH_SLOT),HL
 	LD HL,0FFFFH
 	LD (FIRST_FREE_SLOT),HL
-	CALL INIT_PAGING_SYSTEM
-	RET
+	JP INIT_PAGING_SYSTEM
 
 ;------------------------------------------------------------------------------
 ; WRITE_SLOT_NEXT_TERM: Write 0xFFFF termination to slot BC link header

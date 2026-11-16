@@ -1159,8 +1159,7 @@ UPS_CHECK_NEXT:
 
 	; No active slot uses bank C: release bank C back to EXT_BANK_TABLE
 	LD A,C
-	CALL RELEASE_FAR_BANK
-	RET
+	JP RELEASE_FAR_BANK
 
 ;------------------------------------------------------------------------------
 ; EXEC_PLUGIN_SLOT: Execute main action (Action 0) of registered plugin
@@ -1657,8 +1656,7 @@ DPS_DISMISS:
 	RET
 
 DPS_MISSING:
-	CALL SHOW_POPUP_NEED_PLUGIN_MGR
-	RET
+	JP SHOW_POPUP_NEED_PLUGIN_MGR
 
 ;------------------------------------------------------------------------------
 ; SAVE_EDITOR_PLUGIN_STATE: Preserve editor cursor and line state before plugin
@@ -1726,8 +1724,7 @@ RESTORE_EDITOR_PLUGIN_STATE:
 	CALL CHECKOUT_ACTIVE_LINE
 	CALL GET_CUR_ROW_LEN
 	LD (ACTIVE_LINE_LEN),DE
-	CALL RELOAD_CACHE_WINDOW_FORCE
-	RET
+	JP RELOAD_CACHE_WINDOW_FORCE
 
 ;------------------------------------------------------------------------------
 ; DO_EDITOR_PLUGIN_SCREEN: Run Plugin Manager while preserving editor state
@@ -1875,12 +1872,10 @@ DCPP_DISMISS:
 	LD A,(PLUGIN_RET_CODE)
 	CP 2
 	JP Z,ENTER_EDITOR_WITH_ACTIVE_LINE
-	CALL REDRAW_BASE_SCREEN
-	RET
+	JP REDRAW_BASE_SCREEN
 
 DCPP_MISSING:
-	CALL SHOW_POPUP_NEED_PLUGIN_MGR
-	RET
+	JP SHOW_POPUP_NEED_PLUGIN_MGR
 
 
 ;------------------------------------------------------------------------------
@@ -2007,23 +2002,19 @@ RBS_RENDER:
 	LD (NEED_STATUS_RENDER),A
 	CALL RENDER_SCREEN
 	CALL RENDER_STATUS_BAR
-	CALL LOCATE_CURSOR
-	RET
+	JP LOCATE_CURSOR
 PDR_NOT_EDITOR:
 	CP PLUG_CTX_SPLASH
 	JR NZ,PDR_NOT_SPLASH
-	CALL RENDER_SPLASH
-	RET
+	JP RENDER_SPLASH
 PDR_NOT_SPLASH:
 	CP PLUG_CTX_CONFIG
 	JR NZ,PDR_NOT_CONFIG
-	CALL SHOW_CONFIG_SCREEN
-	RET
+	JP SHOW_CONFIG_SCREEN
 PDR_NOT_CONFIG:
 	CP PLUG_CTX_MEM_INFO
 	JR NZ,PDR_NOT_MEM_INFO
-	CALL SHOW_MEM_INFO_SCREEN
-	RET
+	JP SHOW_MEM_INFO_SCREEN
 PDR_NOT_MEM_INFO:
 	CP PLUG_CTX_HELP
 	JR NZ,PDR_NOT_HELP
@@ -2031,16 +2022,14 @@ PDR_NOT_MEM_INFO:
 PDR_NOT_HELP:
 	CP PLUG_CTX_ABOUT
 	JR NZ,PDR_NOT_ABOUT
-	CALL SHOW_ABOUT_SCREEN
-	RET
+	JP SHOW_ABOUT_SCREEN
 PDR_NOT_ABOUT:
 	; Context is PLUG_CTX_PLUGIN_MGR
 	LD A,(PLUGIN_MGR_LOADED)
 	OR A
 	RET Z
 	LD C,0
-	CALL EXEC_PLUGIN_MGR_ACTION
-	RET
+	JP EXEC_PLUGIN_MGR_ACTION
 
 ;==============================================================================
 ; FAT Filesystem & Headless VFS Subsystem (Phase 2)
@@ -2415,8 +2404,7 @@ ENSURE_VFS_PLUGIN_LOADED:
 	ELSE
 	LD DE,STR_FATFS_PRL
 	ENDIF
-	CALL LOAD_PLUGIN_BY_NAME
-	RET
+	JP LOAD_PLUGIN_BY_NAME
 
 ;------------------------------------------------------------------------------
 ; CHECK_FAT_INPUT_OPEN: Check if Open File input specifies a FAT path
@@ -3957,8 +3945,7 @@ COLLECT_FAT_DIR_ENTRIES:
 	RET Z				; No filter -> done
 
 	; In-place filter DIR_NAMES_BUF against DIR_FILTER_FCB
-	CALL FILTER_FAT_DIR_ENTRIES
-	RET
+	JP FILTER_FAT_DIR_ENTRIES
 
 CFDE_EMPTY:
 	XOR A
@@ -4053,12 +4040,10 @@ FFDE_MISMATCH:
 	POP DE
 	POP BC
 	; Skip this entry: advance read pointer HL by 13
-	LD A,13
-	ADD A,L
-	LD L,A
-	LD A,0
-	ADC A,H
-	LD H,A
+	PUSH DE
+	LD DE,13
+	ADD HL,DE
+	POP DE
 	DEC B
 	JR NZ,FFDE_LOOP
 	JR FFDE_ALL_DONE
@@ -4081,12 +4066,8 @@ FFDE_DO_COPY:
 
 FFDE_ALREADY_IN_PLACE:
 	; Advance both HL and DE by 13
-	LD A,13
-	ADD A,L
-	LD L,A
-	LD A,0
-	ADC A,H
-	LD H,A
+	LD DE,13
+	ADD HL,DE
 	LD D,H
 	LD E,L
 
@@ -4568,7 +4549,7 @@ STR_HIDE_CURSOR:	DB	27,"[?25l","$"
 STR_SHOW_CURSOR:	DB	27,"[?25h","$"
 
 STR_SPLASH_TITLE_PAD:	DB	"           ", "$"
-STR_SPLASH_TITLE:	DB	"SE - Screen Editor", 13, 10, "$"
+STR_SPLASH_TITLE	EQU	STR_ABOUT_TITLE
 
 STR_SPLASH_CMDS:
 	DB "  type   [E]  or  [Enter] to edit",13,10
@@ -4720,8 +4701,7 @@ STR_MEM_TABLE_DIV:
 ; 23 spaces to center within 72 columns
 STR_MEM_PROMPT_PAD:
 	DB "                       ","$"
-STR_MEM_RETURN_PROMPT:
-	DB "Press any key to continue",13,10,"$"
+STR_MEM_RETURN_PROMPT EQU STR_ABOUT_RETURN
 
 	IFNDEF TARGET_NEXT
 STR_MEM_SUM_PREFIX:	DB	"HBIOS: ","$"

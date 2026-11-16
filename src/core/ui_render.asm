@@ -69,12 +69,7 @@ DO_RENDER_DOC_ROW:
 
 RENDER_TILDE_ROW:
 	CALL TERM_CLEAR_EOL
-	LD A,'~'
-	CALL PUTC
-	LD A,13
-	CALL PUTC
-	LD A,10
-	CALL PUTC
+	CALL PRINT_TILDE_CRLF
 
 RENDER_ROW_NEXT:
 	POP BC
@@ -559,8 +554,7 @@ FLUSH_DEFERRED_RENDER:
 	LD (NEED_SCREEN_RENDER),A
 	LD (NEED_LINE_RENDER),A
 	LD (NEED_STATUS_RENDER),A
-	CALL RENDER_SCREEN
-	RET
+	JP RENDER_SCREEN
 
 CHECK_DEFERRED_LINE:
 	LD A,(NEED_LINE_RENDER)
@@ -587,8 +581,7 @@ CHECK_DEFERRED_LINE:
 	XOR A
 	LD (NEED_LINE_RENDER),A
 	LD (NEED_STATUS_RENDER),A
-	CALL RENDER_CURRENT_LINE
-	RET
+	JP RENDER_CURRENT_LINE
 
 CDL_FULL_REDRAW:
 	XOR A
@@ -598,8 +591,7 @@ CDL_FULL_REDRAW:
 	CALL RELOAD_CACHE_WINDOW_FORCE
 	CALL RENDER_SCREEN
 	CALL RENDER_STATUS_BAR
-	CALL LOCATE_CURSOR
-	RET
+	JP LOCATE_CURSOR
 
 CHECK_DEFERRED_STATUS:
 	LD A,(NEED_STATUS_RENDER)
@@ -609,8 +601,7 @@ CHECK_DEFERRED_STATUS:
 	; Only status bar / cursor restore needed
 	XOR A
 	LD (NEED_STATUS_RENDER),A
-	CALL RENDER_STATUS_BAR
-	RET
+	JP RENDER_STATUS_BAR
 
 
 ;------------------------------------------------------------------------------
@@ -885,11 +876,7 @@ PRINT_LINE_END:
 	LD (LINE_IN_INVERSE),A
 
 RBL_DONE_CRLF:
-	LD A,13
-	CALL PUTC
-	LD A,10
-	CALL PUTC
-	RET
+	JP PRINT_CRLF
 
 ;------------------------------------------------------------------------------
 ; LOCATE_STATUS_ROW: Position cursor at column 1 of bottom status bar row
@@ -1398,8 +1385,7 @@ PSFM_PAD_LOOP:
 
 PSFM_DONE:
 	LD DE,STR_STATUS_SEP		; " | "
-	CALL PRINT_STR
-	RET
+	JP PRINT_STR
 
 ;------------------------------------------------------------------------------
 ; SET_OOM_STATUS: Flag out-of-memory condition and display error modal
@@ -1821,8 +1807,7 @@ PSF_PAD_SPACES:
 
 PSF_DONE:
 	LD DE,STR_STATUS_SEP
-	CALL PRINT_STR
-	RET
+	JP PRINT_STR
 
 ;------------------------------------------------------------------------------
 ; ADJUST_HORIZ_VIEWPORT: Auto-scroll horizontal viewport in 40-column steps

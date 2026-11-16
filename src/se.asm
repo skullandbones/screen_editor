@@ -259,10 +259,7 @@ AUTO_LOAD_FAT_NOT_FOUND:
 	JP AUTO_LOAD_LINE_DEFAULT
 
 ALNF_FAT_PLUGIN_ERR:
-	LD A,13
-	CALL PUTC
-	LD A,10
-	CALL PUTC
+	CALL PRINT_CRLF
 	LD DE,STR_FATFS_PRL
 	CALL PRINT_STR
 	LD DE,STR_FILE_NOT_FOUND_SUFFIX
@@ -289,10 +286,7 @@ ALNF_EXPLICIT_DRIVE:
 	; Command line specified drive ("SE <n:filename>"): report "<n:filename>
 	; file not found" and exit
 	CALL FCB_TO_FILENAME_STR
-	LD A,13
-	CALL PUTC
-	LD A,10
-	CALL PUTC
+	CALL PRINT_CRLF
 	LD DE,INPUT_FILENAME_BUF
 	CALL PRINT_STR
 	LD DE,STR_FILE_NOT_FOUND_SUFFIX
@@ -396,8 +390,7 @@ RESUME_EDITOR:
 	LD (IS_SPLASH_SCREEN),A
 	CALL CONSTRAIN_CURSOR_VIEWPORT
 	CALL TERM_INIT
-	CALL RENDER_SCREEN
-	RET
+	JP RENDER_SCREEN
 
 ;------------------------------------------------------------------------------
 ; ENTER_EDITOR_WITH_ACTIVE_LINE: Force transition to editor after plugin mutate
@@ -1380,8 +1373,7 @@ DO_CHAR_CANCEL_SETUP:
 ;------------------------------------------------------------------------------
 DO_TAB_INSERT:
 	LD A,KEY_TAB			; Insert literal ASCII 0x09 Tab byte
-	CALL DO_CHAR_INSERT
-	RET
+	JP DO_CHAR_INSERT
 
 ;------------------------------------------------------------------------------
 ; Exit, Close & New Document Handling with Unsaved Changes Protection
@@ -2037,8 +2029,7 @@ DO_NEW_DOCUMENT:
 	LD (IN_EDITOR_MODE),A
 	CALL TERM_INIT
 	CALL RENDER_SCREEN
-	CALL RENDER_STATUS_BAR
-	RET
+	JP RENDER_STATUS_BAR
 
 ;------------------------------------------------------------------------------
 ; EXIT_PROGRAM: Clean up system state and exit cleanly to CP/M
@@ -2256,8 +2247,7 @@ CCL_PATH_TERMINATE:
 
 	; Extract base filename into FAT_DOC_FNAME
 	LD HL,FAT_DOC_PATH
-	CALL EXTRACT_BASE_FILENAME
-	RET
+	JP EXTRACT_BASE_FILENAME
 
 CCL_NOT_FAT_ARG:
 	POP HL
@@ -2434,11 +2424,7 @@ FCLN_IS_DRIVE:
 PRINT_TILDE_CRLF:
 	LD A,'~'
 	CALL PUTC
-	LD A,13
-	CALL PUTC
-	LD A,10
-	CALL PUTC
-	RET
+	JP PRINT_CRLF
 
 ;------------------------------------------------------------------------------
 ; EMIT_SCREEN_TOP_PAD: Output vertical top margin to center screen menu
@@ -2551,6 +2537,7 @@ SPLASH_CONTENT_START:
 	CALL PRINT_STR
 	LD DE,STR_SPLASH_TITLE
 	CALL PRINT_STR
+	CALL PRINT_CRLF
 
 	; Row 2: Blank line
 	CALL PRINT_TILDE_CRLF
@@ -2760,10 +2747,7 @@ PAL_PAD_LOOP:
 
 PAL_NO_PAD:
 	CALL PRINT_STR
-	LD A,13
-	CALL PUTC
-	LD A,10
-	CALL PUTC
+	CALL PRINT_CRLF
 
 	POP HL
 	POP DE
@@ -3368,6 +3352,7 @@ MEM_BANK_ROW_LOOP:
 	CALL PRINT_STR
 	LD DE,STR_MEM_RETURN_PROMPT
 	CALL PRINT_STR
+	CALL PRINT_CRLF
 
 	LD C,MEM_INFO_LINES
 	JP FINISH_INFO_SCREEN
@@ -3475,8 +3460,7 @@ PMIS_SHOW_SE:
 	OR A
 	JR NZ,PMIS_SE_HBIOS
 	LD DE,STR_MEM_SUM_64K_END
-	CALL PRINT_STR
-	RET
+	JP PRINT_STR
 
 PMIS_SE_HBIOS:
 	; Calculate SE RAM: (1 [TPA] + (1 if LINE_TABLE_BANK!=0) + (1 if
@@ -3516,8 +3500,7 @@ PMIS_NO_PLUG_BANK:
 	ADD HL,HL			; x32 (KB)
 	CALL PRINT_DEC_WORD
 	LD DE,STR_MEM_SUM_KB_END
-	CALL PRINT_STR
-	RET
+	JP PRINT_STR
 
 ;------------------------------------------------------------------------------
 ; PRINT_MEM_BANK_ROW: Print single 32KB memory bank status row (0..15)
@@ -3582,8 +3565,7 @@ PRINT_MEM_BANK_ROW:
 	CALL PRINT_STR
 	LD DE,STR_USAGE_SE_PROG
 	CALL PRINT_STR
-	CALL PRINT_CRLF
-	RET
+	JP PRINT_CRLF
 
 PMBR_CHECK_RAM_COUNT:
 	LD A,(MEM_BANK_LOOP_IDX)
@@ -3641,8 +3623,7 @@ PMBR_EXT_PRINT_ROLE:
 	CALL PRINT_2DIGIT_DEC
 	LD DE,STR_MEM_SPACES_2
 	CALL PRINT_STR
-	CALL PRINT_CRLF
-	RET
+	JP PRINT_CRLF
 
 PMBR_NOT_IN_EXT:
 	; Check if bank is dedicated to PLUGIN.PRL
@@ -3694,8 +3675,7 @@ PMBR_PLUG_PRINT_ROLE:
 	CALL PRINT_STR
 	POP DE				; DE = usage string pointer
 	CALL PRINT_STR
-	CALL PRINT_CRLF
-	RET
+	JP PRINT_CRLF
 
 PMBR_CHK_LINE_0:
 	; 2. Check if E == LINE_TABLE_BANK (and != 0)
@@ -3715,13 +3695,11 @@ PMBR_CHK_LINE_0:
 	JR NZ,PMBR_LT0_SPLIT
 	LD DE,STR_USAGE_LINE_TABLE
 	CALL PRINT_STR
-	CALL PRINT_CRLF
-	RET
+	JP PRINT_CRLF
 PMBR_LT0_SPLIT:
 	LD DE,STR_USAGE_LINE_TABLE_0
 	CALL PRINT_STR
-	CALL PRINT_CRLF
-	RET
+	JP PRINT_CRLF
 
 PMBR_CHK_LINE_1:
 	; Check if E == LINE_TABLE_BANK_1 (and != 0)
@@ -3736,8 +3714,7 @@ PMBR_CHK_LINE_1:
 	CALL PRINT_STR
 	LD DE,STR_USAGE_LINE_TABLE_1
 	CALL PRINT_STR
-	CALL PRINT_CRLF
-	RET
+	JP PRINT_CRLF
 
 PMBR_CHK_CPM_USER:
 	; 3. Check if E == CPM_USER_BANK
@@ -3768,8 +3745,7 @@ PMBR_PRINT_TPA_ROLE:
 	CALL PRINT_STR
 	LD DE,STR_USAGE_SE_PROG
 	CALL PRINT_STR
-	CALL PRINT_CRLF
-	RET
+	JP PRINT_CRLF
 
 PMBR_CHK_HBIOS_BIOS:
 	; 4. Check if E == HBIOS_BIOS_BANK (e.g. 0x80)
@@ -3785,8 +3761,7 @@ PMBR_CHK_HBIOS_BIOS:
 	CALL PRINT_STR
 	LD DE,STR_USAGE_HBIOS
 	CALL PRINT_STR
-	CALL PRINT_CRLF
-	RET
+	JP PRINT_CRLF
 
 PMBR_CHK_RAMDISK_PRESERVED:
 	; 5. Check if E < HBIOS_APP_BANK (and not in EXT -> preserved RAM disk)
@@ -3804,8 +3779,7 @@ PMBR_CHK_RAMDISK_PRESERVED:
 	CALL PRINT_STR
 	LD DE,STR_USAGE_RAMDISK_PRESERVED
 	CALL PRINT_STR
-	CALL PRINT_CRLF
-	RET
+	JP PRINT_CRLF
 
 PMBR_CHK_OS_BANK:
 	; 6. Check if E > CPM_USER_BANK (e.g. 0x8F)
@@ -3822,8 +3796,7 @@ PMBR_CHK_OS_BANK:
 	CALL PRINT_STR
 	LD DE,STR_USAGE_OS
 	CALL PRINT_STR
-	CALL PRINT_CRLF
-	RET
+	JP PRINT_CRLF
 
 PMBR_FREE_APP:
 	; Check if this is CP/M 3.x Buffer Bank (CPM_USER_BANK - 1 = 0x8C)
@@ -3841,8 +3814,7 @@ PMBR_FREE_APP:
 	CALL PRINT_STR
 	LD DE,STR_USAGE_CPM3_BUFS
 	CALL PRINT_STR
-	CALL PRINT_CRLF
-	RET
+	JP PRINT_CRLF
 
 PMBR_FREE_ACTUAL:
 	; 7. Free / Unallocated Application Memory
@@ -3852,8 +3824,7 @@ PMBR_FREE_ACTUAL:
 	CALL PRINT_STR
 	LD DE,STR_USAGE_FREE
 	CALL PRINT_STR
-	CALL PRINT_CRLF
-	RET
+	JP PRINT_CRLF
 
 PMBR_NOT_INSTALLED:
 	; Bank not installed: Size = " -- ", Role = Not Installed, Usage = Not
@@ -3868,8 +3839,7 @@ PMBR_NOT_INSTALLED:
 	CALL PRINT_STR
 	LD DE,STR_USAGE_NOT_PRES
 	CALL PRINT_STR
-	CALL PRINT_CRLF
-	RET
+	JP PRINT_CRLF
 
 ;------------------------------------------------------------------------------
 ; PRINT_2DIGIT_DEC: Print 2-digit decimal number (00..99) in register A
@@ -3898,16 +3868,14 @@ PRINT_2DIGIT_DEC:
 	CALL PUTC
 	POP AF
 	ADD A,'0'
-	CALL PUTC
-	RET
+	JP PUTC
 P2D_TEN_PLUS:
 	LD A,'1'
 	CALL PUTC
 	POP AF
 	SUB 10
 	ADD A,'0'
-	CALL PUTC
-	RET
+	JP PUTC
 
 ;------------------------------------------------------------------------------
 ; PRINT_CRLF: Output carriage return and line feed to console
@@ -3931,8 +3899,7 @@ PRINT_CRLF:
 	LD A,13
 	CALL PUTC
 	LD A,10
-	CALL PUTC
-	RET
+	JP PUTC
 
 
 
@@ -4068,8 +4035,7 @@ PRINT_NIBBLE:
 	CP 10
 	JR C,PRINT_DIGIT
 	ADD A,'A'-10
-	CALL PUTC
-	RET
+	JP PUTC
 
 ;------------------------------------------------------------------------------
 ; PRINT_DIGIT: Print single decimal digit (0..9) in register A
@@ -4091,8 +4057,7 @@ PRINT_NIBBLE:
 ;------------------------------------------------------------------------------
 PRINT_DIGIT:
 	ADD A,'0'
-	CALL PUTC
-	RET
+	JP PUTC
 
 INCLUDE "core/block.asm"
 

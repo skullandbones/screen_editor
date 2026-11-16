@@ -412,8 +412,7 @@ RUN_HIBERN_STARTUP:
 	LD A,B
 	LD (RAMDRIVE_DRIVE_NUM),A
 	LD A,C
-	CALL SET_RAMDRIVE_CHAR
-	RET
+	JP SET_RAMDRIVE_CHAR
 
 RHS_ACTION_HIB:
 	; Action 1: Detect, Validate & Hibernate
@@ -429,8 +428,7 @@ RHS_ACTION_HIB:
 	LD A,B
 	LD (RAMDRIVE_DRIVE_NUM),A
 	LD A,C
-	CALL SET_RAMDRIVE_CHAR
-	RET
+	JP SET_RAMDRIVE_CHAR
 
 RHS_LOAD_ERR:
 	POP BC
@@ -886,12 +884,7 @@ DRAW_LOADING_SCREEN:
 	DEC A				; A = ACTIVE_ROWS - 1
 	LD B,A
 DLS_TILDE_LOOP:
-	LD A,'~'
-	CALL PUTC
-	LD A,13
-	CALL PUTC
-	LD A,10
-	CALL PUTC
+	CALL PRINT_TILDE_CRLF
 	DJNZ DLS_TILDE_LOOP
 
 	; Render initial status bar on row ACTIVE_ROWS
@@ -1332,8 +1325,7 @@ INIT_EMPTY_DOCUMENT:
 	; Invalidate and force reload local cache window
 	CALL INVALIDATE_ACTIVE_LINE
 	CALL CHECKOUT_ACTIVE_LINE
-	CALL RELOAD_CACHE_WINDOW_FORCE
-	RET
+	JP RELOAD_CACHE_WINDOW_FORCE
 
 ;------------------------------------------------------------------------------
 ; DO_OPEN_FILE_UI: Interactive Open File modal dialog and directory browser
@@ -2198,8 +2190,7 @@ DPBI_SET_SOLID_BLOCK:
 
 DPBI_NO_BLOCK:
 	; Adjust viewport (both vertical and horizontal)
-	CALL ADJUST_INSERT_VIEWPORT
-	RET
+	JP ADJUST_INSERT_VIEWPORT
 
 ;------------------------------------------------------------------------------
 ; PBI_APPEND_CHAR: Append character to staging line buffer during block insert
@@ -2417,8 +2408,7 @@ AIV_DO_SCROLL_DOWN:
 	LD (TOP_DOC_ROW),HL
 
 AIV_CHECK_HORIZ:
-	CALL ADJUST_HORIZ_VIEWPORT
-	RET
+	JP ADJUST_HORIZ_VIEWPORT
 
 ;------------------------------------------------------------------------------
 ; DO_SAVE_FILE_UI: Interactive Save / Save As modal dialog
@@ -2444,8 +2434,7 @@ DO_SAVE_FILE_UI:
 	LD A,(FILE_IS_TRUNCATED)
 	OR A
 	JR Z,DO_SAVE_FILE_OK
-	CALL SHOW_FILE_TRUNCATED_POPUP
-	RET
+	JP SHOW_FILE_TRUNCATED_POPUP
 
 DO_SAVE_FILE_OK:
 	; Invalidate active line and flush dirty cache before directory
@@ -2972,8 +2961,7 @@ PHE_LOOP:
 	LD A,'='
 	CALL PUTC
 	DJNZ PHE_LOOP
-	CALL PRINT_CRLF
-	RET
+	JP PRINT_CRLF
 
 ;------------------------------------------------------------------------------
 ; PRINT_HR_DASH: Print full-width horizontal rule with '-' characters
@@ -3004,8 +2992,7 @@ PHD_LOOP:
 	LD A,'-'
 	CALL PUTC
 	DJNZ PHD_LOOP
-	CALL PRINT_CRLF
-	RET
+	JP PRINT_CRLF
 
 ;------------------------------------------------------------------------------
 ; PRINT_DIR_PREFIX: Print directory line prefix and optional left margin padding
@@ -3510,8 +3497,7 @@ PFTP_DONE:
 	CP '/'
 	RET Z				; Already ended with '/'
 	LD A,'/'
-	CALL PUTC
-	RET
+	JP PUTC
 
 ;------------------------------------------------------------------------------
 ; INIT_DIR_DRIVE: Initialize directory browser drive and user area
@@ -3599,8 +3585,7 @@ RESTORE_DOC_USER:
 	LD (CURRENT_DIR_USER),A
 	LD E,A
 	LD C,32				; BDOS Set User Area
-	CALL BDOS_ENTRY
-	RET
+	JP BDOS_ENTRY
 
 ;------------------------------------------------------------------------------
 ; RESET_DIR_FILTER: Reset directory wildcard filter string to "*.*"
@@ -4614,8 +4599,7 @@ PRINT_SAVE_FMT_LINUX:
 	CALL PRINT_STR
 PRINT_SAVE_FMT_END:
 	LD DE,STR_SAVE_FMT_SUFFIX
-	CALL PRINT_STR
-	RET
+	JP PRINT_STR
 
 ;------------------------------------------------------------------------------
 ; COLLECT_DIR_ENTRIES: Query directory entries via BDOS and populate buffer
@@ -5169,8 +5153,7 @@ DISPLAY_DIR_PAGE:
 	INC (HL)
 	CALL PRINT_DIR_PREFIX
 	LD DE,STR_NO_FILES_FOUND_TXT
-	CALL PRINT_STR
-	RET
+	JP PRINT_STR
 
 DO_SHOW_PAGE:
 	; Calculate start file: DIR_START_FILE = DIR_PAGE_INDEX *
@@ -5244,8 +5227,7 @@ DISP_PAGE_DONE:
 	LD HL,UI_CUR_ROW
 	INC (HL)
 	LD DE,STR_TILDE_CRLF
-	CALL PRINT_STR
-	RET
+	JP PRINT_STR
 
 ;------------------------------------------------------------------------------
 ; PRINT_DIR_COL_ENTRY: Print single directory filename entry in table column
@@ -5464,10 +5446,7 @@ DFB_CLOSE_BOX:
 ;------------------------------------------------------------------------------
 FINISH_UI_PAGE_AND_STATUS:
 	; Print CRLF after the prompt box
-	LD A,13
-	CALL PUTC
-	LD A,10
-	CALL PUTC
+	CALL PRINT_CRLF
 
 	; Fill remaining rows down to ACTIVE_ROWS - 1 with '~'
 	LD A,(ACTIVE_ROWS)
@@ -7924,7 +7903,7 @@ PHC_DIV_DONE:
 	LD D,A
 	LD A,C
 	OR A
-	LD A,0
+	XOR A
 	JR Z,PHC_MUL_DONE
 	LD B,C
 PHC_MUL_LOOP:
@@ -8534,8 +8513,7 @@ WRITE_SAVE_LINE_ENDING:
 	CALL WRITE_BYTE_TO_DMA
 WSLE_LF_ONLY:
 	LD A,10
-	CALL WRITE_BYTE_TO_DMA
-	RET
+	JP WRITE_BYTE_TO_DMA
 
 ;------------------------------------------------------------------------------
 ; INIT_SAVE_PROGRESS: Initialize save progress indicator and display modal
