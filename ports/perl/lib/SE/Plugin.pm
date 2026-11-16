@@ -32,6 +32,8 @@ use constant {
 our @slots = ();
 our $bridge_loaded = 0;
 our $initialized = 0;
+our $search_path = "plugins:./plugins:.";
+our $auto_probe = 1;
 
 my %z80_mnemonics = map { $_ => 1 } (
     "LD", "ADD", "ADC", "SUB", "SBC", "AND", "OR", "XOR", "CP", "INC",
@@ -424,6 +426,65 @@ sub unload_slot {
     };
 }
 
+sub resolve_so_path {
+    my ($name) = @_;
+    return "" unless defined $name && length($name) > 0;
+
+    if ($name =~ /\//) {
+        return $name if -f $name;
+        return "";
+    }
+
+    my $base = $name;
+    $base =~ s/\.[^.]+$//;
+    my $base_lower = lc($base);
+
+    my @dirs = split(/:/, $search_path);
+    for my $d (@dirs) {
+        $d =~ s/^\s+//;
+        $d =~ s/\s+$//;
+        next if $d eq "";
+        if ($name =~ /\.so$/i) {
+            my $p = "$d/$name";
+            return $p if -f $p;
+        }
+        my $p = "$d/$base_lower.so";
+        return $p if -f $p;
+    }
+    return "";
+}
+
+sub save_plugin_cfg {
+    my $cfg_path = "plugins/PLUGIN.CFG";
+    $cfg_path = "PLUGIN.CFG" unless -d "plugins";
+
+    my $fh;
+    if (!open($fh, ">", $cfg_path)) {
+        if (!open($fh, ">", "PLUGIN.CFG")) {
+            return 0;
+        }
+    }
+
+    print $fh "# Linux Screen Editor (SE) Plugin Configuration\n";
+    print $fh "SEARCH_PATH=$search_path\n";
+    my $pb = $auto_probe ? 1 : 0;
+    print $fh "AUTO_PROBE=$pb\n\n";
+
+    for (my $i = 0; $i < PLUGIN_MAX_SLOTS; $i++) {
+        my $slot = $slots[$i];
+        if ($slot->{active} && defined $slot->{so_path} &&
+            $slot->{so_path} ne "") {
+            my $fname = $slot->{so_path};
+            $fname =~ s{^.*/}{};
+            print $fh "SLOT$i=$fname\n";
+        } else {
+            print $fh "SLOT$i=\n";
+        }
+    }
+    close($fh);
+    return 1;
+}
+
 sub autoload_plugins {
     my @cfg_paths = (
         "plugins/PLUGIN.CFG",
@@ -437,6 +498,25 @@ sub autoload_plugins {
             while (my $line = <$fh>) {
                 $line =~ s/^\s+//;
                 $line =~ s/\s+$//;
+                next if $line eq "" || $line =~ /^[#;]/;
+                if ($line =~ /^SEARCH_PATH=(.*)$/i) {
+                    my $sp = $1;
+                    $sp =~ s/^\s+//;
+                    $sp =~ s/\s+$//;
+                    if ($sp eq "default" || $sp eq "") {
+                        $search_path = "plugins:./plugins:.";
+                    } else {
+                        $search_path = $sp;
+                    }
+                    next;
+                }
+                if ($line =~ /^AUTO_PROBE=(.*)$/i) {
+                    my $v = $1;
+                    $v =~ s/^\s+//;
+                    $v =~ s/\s+$//;
+                    $auto_probe = ($v eq "1" || lc($v) eq "y") ? 1 : 0;
+                    next;
+                }
                 if ($line =~ /^SLOT(\d)=(.*)$/i) {
                     my $slot_id = int($1);
                     my $target = $2;
@@ -444,20 +524,9 @@ sub autoload_plugins {
                     $target =~ s/\s+$//;
                     if ($target ne "" && $slot_id >= 0 &&
                         $slot_id < PLUGIN_MAX_SLOTS) {
-                        my $base = $target;
-                        $base =~ s/\.[^.]+$//;
-                        $base = lc($base);
-                        my @probes = (
-                            $target,
-                            "plugins/$target",
-                            "plugins/$base.so",
-                            "./$base.so",
-                        );
-                        for my $p (@probes) {
-                            if (-f $p) {
-                                load_so_into_slot($slot_id, $p);
-                                last;
-                            }
+                        my $resolved = resolve_so_path($target);
+                        if ($resolved ne "") {
+                            load_so_into_slot($slot_id, $resolved);
                         }
                     }
                 }
@@ -467,67 +536,22 @@ sub autoload_plugins {
         }
     }
 
-    if (!$slots[0]->{active}) {
-        my @probes = (
-            "plugins/wordcnt.so",
-            "./wordcnt.so",
-            "wordcnt.so",
-            "$FindBin::Bin/plugins/wordcnt.so",
-            "$FindBin::Bin/../plugins/wordcnt.so",
-        );
-        for my $p (@probes) {
-            if (-f $p) {
-                load_so_into_slot(0, $p);
-                last;
-            }
+    if ($auto_probe) {
+        if (!$slots[0]->{active}) {
+            my $p = resolve_so_path("wordcnt.so");
+            load_so_into_slot(0, $p) if $p ne "";
         }
-    }
-
-    if (!$slots[1]->{active}) {
-        my @probes = (
-            "plugins/rot13.so",
-            "./rot13.so",
-            "rot13.so",
-            "$FindBin::Bin/plugins/rot13.so",
-            "$FindBin::Bin/../plugins/rot13.so",
-        );
-        for my $p (@probes) {
-            if (-f $p) {
-                load_so_into_slot(1, $p);
-                last;
-            }
+        if (!$slots[1]->{active}) {
+            my $p = resolve_so_path("rot13.so");
+            load_so_into_slot(1, $p) if $p ne "";
         }
-    }
-
-    if (!$slots[2]->{active}) {
-        my @probes = (
-            "plugins/beautify.so",
-            "./beautify.so",
-            "beautify.so",
-            "$FindBin::Bin/plugins/beautify.so",
-            "$FindBin::Bin/../plugins/beautify.so",
-        );
-        for my $p (@probes) {
-            if (-f $p) {
-                load_so_into_slot(2, $p);
-                last;
-            }
+        if (!$slots[2]->{active}) {
+            my $p = resolve_so_path("beautify.so");
+            load_so_into_slot(2, $p) if $p ne "";
         }
-    }
-
-    if (!$slots[3]->{active}) {
-        my @probes = (
-            "plugins/markdown.so",
-            "./markdown.so",
-            "markdown.so",
-            "$FindBin::Bin/plugins/markdown.so",
-            "$FindBin::Bin/../plugins/markdown.so",
-        );
-        for my $p (@probes) {
-            if (-f $p) {
-                load_so_into_slot(3, $p);
-                last;
-            }
+        if (!$slots[3]->{active}) {
+            my $p = resolve_so_path("markdown.so");
+            load_so_into_slot(3, $p) if $p ne "";
         }
     }
 }
@@ -709,6 +733,11 @@ sub manager_ui {
 
     while (1) {
         SE::Modal::draw_frame($top, $left, $width, $height, $title);
+        my $sp_disp = substr($search_path, 0, 46);
+        SE::Modal::draw_row_left(
+            $top + 2, $left, $width,
+            sprintf("  Search: %-46s", $sp_disp)
+        );
         SE::Modal::draw_row_left(
             $top + 3, $left, $width,
             "   Slot  Name      Status      Type"
@@ -737,7 +766,7 @@ sub manager_ui {
         SE::Modal::draw_horiz_border($top + 12, $left, $width);
         SE::Modal::draw_row_centered(
             $top + 13, $left, $width,
-            "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit"
+            "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]"
         );
         SE::HAL::flush();
 
@@ -750,16 +779,42 @@ sub manager_ui {
             $selected = ($selected + 1) % 8;
         } elsif ($k >= ord('0') && $k <= ord('7')) {
             $selected = $k - ord('0');
+        } elsif ($k == ord('p') || $k == ord('P')) {
+            my $sp = SE::Modal::prompt_text(
+                "Plugin Search Path", "Path (colon-separated):",
+                $search_path, 128
+            );
+            if (defined $sp && $sp =~ /\S/) {
+                $sp =~ s/^\s+//;
+                $sp =~ s/\s+$//;
+                $search_path = $sp;
+            }
+        } elsif ($k == ord('s') || $k == ord('S')) {
+            if (save_plugin_cfg()) {
+                SE::Modal::alert(
+                    "Save Plugin Configuration",
+                    "[Saved to PLUGIN.CFG]",
+                    "Press any key to continue"
+                );
+            } else {
+                SE::Modal::alert(
+                    "Save Failed",
+                    "Could not write to PLUGIN.CFG",
+                    "Press any key to continue"
+                );
+            }
         } elsif ($k == ord('u') || $k == ord('U')) {
             unload_slot($selected);
         } elsif ($k == ord('l') || $k == ord('L')) {
             my $path = SE::Modal::prompt_text(
-                "Load Shared Object", "Enter .so path:", "", 64
+                "Load Shared Object", "Enter .so path:", "", 128
             );
             if (defined $path && $path =~ /\S/) {
                 $path =~ s/^\s+//;
                 $path =~ s/\s+$//;
-                if (!load_so_into_slot($selected, $path)) {
+                my $resolved = resolve_so_path($path);
+                my $target = ($resolved ne "") ? $resolved : $path;
+                if (!load_so_into_slot($selected, $target)) {
                     SE::Modal::alert(
                         "Load Failed",
                         "Could not load shared object.",
