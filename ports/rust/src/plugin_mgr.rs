@@ -518,21 +518,6 @@ fn get_host_api() -> &'static SeHostApi {
 }
 
 /* Built-in Plugin Execution Stubs */
-fn run_rot13_line() {
-    unsafe {
-        let len = (G_ACTIVE_LINE_LEN as usize).min(1023);
-        for i in 0..len {
-            let ch = G_ACTIVE_LINE_BUF[i] as u8;
-            if ch >= b'a' && ch <= b'z' {
-                G_ACTIVE_LINE_BUF[i] =
-                    (b'a' + (ch - b'a' + 13) % 26) as c_char;
-            } else if ch >= b'A' && ch <= b'Z' {
-                G_ACTIVE_LINE_BUF[i] =
-                    (b'A' + (ch - b'A' + 13) % 26) as c_char;
-            }
-        }
-    }
-}
 
 fn run_wordcount() {
     let (cr, _) = get_cur_pos();
@@ -568,13 +553,6 @@ unsafe extern "C" fn builtin_wordcnt_exec(
     SE_PLUGIN_OK
 }
 
-unsafe extern "C" fn builtin_rot13_exec(
-    _host: *const SeHostApi,
-    _arg: *mut c_void,
-) -> c_int {
-    run_rot13_line();
-    SE_PLUGIN_LINE_MOD
-}
 
 unsafe extern "C" fn builtin_beautify_exec(
     _host: *const SeHostApi,
@@ -629,7 +607,6 @@ unsafe impl Sync for PluginSlot {}
 
 static PLUGIN_REGISTRY: OnceLock<Mutex<Vec<PluginSlot>>> = OnceLock::new();
 static DESC_WORDCNT: OnceLock<SePluginDesc> = OnceLock::new();
-static DESC_ROT13: OnceLock<SePluginDesc> = OnceLock::new();
 static DESC_BEAUTIFY: OnceLock<SePluginDesc> = OnceLock::new();
 
 fn get_registry() -> &'static Mutex<Vec<PluginSlot>> {
@@ -658,14 +635,6 @@ pub fn plugin_init_registry() {
             "Modal Dialog Summary",
             SE_CAP_MODAL_UI,
             builtin_wordcnt_exec,
-        )
-    });
-    let dr = DESC_ROT13.get_or_init(|| {
-        make_builtin_desc(
-            "ROT13",
-            "Mutates Active Document",
-            SE_CAP_DOC_MUTATE,
-            builtin_rot13_exec,
         )
     });
     let _db = DESC_BEAUTIFY.get_or_init(|| {
@@ -705,14 +674,14 @@ pub fn plugin_init_registry() {
         capabilities: SE_CAP_MODAL_UI,
     };
     reg[1] = PluginSlot {
-        active: true,
-        is_builtin: true,
+        active: false,
+        is_builtin: false,
         handle: ptr::null_mut(),
-        desc: dr as *const SePluginDesc,
+        desc: ptr::null(),
         so_path: String::new(),
-        name: "ROT13".to_string(),
-        description: "Mutates Active Document".to_string(),
-        capabilities: SE_CAP_DOC_MUTATE,
+        name: String::new(),
+        description: String::new(),
+        capabilities: 0,
     };
     reg[2] = PluginSlot {
         active: false,
@@ -876,6 +845,18 @@ pub fn plugin_autoload_mgr() {
                 }
             }
             break;
+        }
+    }
+
+    let slot1_empty = {
+        let reg = get_registry().lock().unwrap();
+        !reg[1].active
+    };
+    if slot1_empty {
+        if Path::new("plugins/rot13.so").exists() {
+            plugin_load_so_into_slot(1, "plugins/rot13.so");
+        } else if Path::new("./rot13.so").exists() {
+            plugin_load_so_into_slot(1, "./rot13.so");
         }
     }
 
