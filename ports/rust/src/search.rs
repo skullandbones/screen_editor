@@ -67,9 +67,11 @@ fn find_subslice(
     None
 }
 
-fn find_next_from(
+fn find_next_bounded(
     start_row: usize,
     start_col: usize,
+    stop_row: usize,
+    stop_col: usize,
     query: &str,
 ) -> Option<(usize, usize)> {
     let q_bytes = query.as_bytes();
@@ -80,6 +82,9 @@ fn find_next_from(
     let (cr, _) = get_cur_pos();
     pack_line(cr);
     let tot = get_total_lines();
+    if tot == 0 {
+        return None;
+    }
 
     for r in start_row..tot {
         let line = get_line_bytes(r);
@@ -89,15 +94,90 @@ fn find_next_from(
         }
     }
 
-    for r in 0..=start_row.min(tot.saturating_sub(1)) {
+    let end_r = stop_row.min(tot - 1);
+    for r in 0..=end_r {
         let line = get_line_bytes(r);
         if let Some(col) = find_subslice(&line, q_bytes, 0, case_sens) {
-            if r < start_row || col < start_col {
+            if r < stop_row || col < stop_col {
                 return Some((r, col));
             }
         }
     }
     None
+}
+
+fn last_match_in_line(
+    line: &[u8],
+    q_bytes: &[u8],
+    max_col: usize,
+    case_sens: bool,
+) -> Option<usize> {
+    let mut last = None;
+    let mut c = 0usize;
+    while c <= max_col && c < line.len() {
+        match find_subslice(line, q_bytes, c, case_sens) {
+            Some(f) if f <= max_col => {
+                last = Some(f);
+                c = f + 1;
+            }
+            _ => break,
+        }
+    }
+    last
+}
+
+fn find_prev_bounded(
+    start_row: usize,
+    start_col: usize,
+    stop_row: usize,
+    stop_col: usize,
+    query: &str,
+) -> Option<(usize, usize)> {
+    let q_bytes = query.as_bytes();
+    if q_bytes.is_empty() {
+        return None;
+    }
+    let case_sens = search_state().lock().unwrap().case_sensitive;
+    let (cr, _) = get_cur_pos();
+    pack_line(cr);
+    let tot = get_total_lines();
+    if tot == 0 {
+        return None;
+    }
+
+    if start_row < tot {
+        for r in (0..=start_row).rev() {
+            let line = get_line_bytes(r);
+            let max_col = if r == start_row { start_col } else { line.len() };
+            let lm = last_match_in_line(&line, q_bytes, max_col, case_sens);
+            if let Some(f) = lm {
+                return Some((r, f));
+            }
+        }
+    }
+
+    for r in (stop_row..tot).rev() {
+        let line = get_line_bytes(r);
+        let mut last = None;
+        let mut c = 0usize;
+        while c < line.len() {
+            let Some(f) = find_subslice(&line, q_bytes, c, case_sens) else {
+                break;
+            };
+            if r > stop_row || f > stop_col {
+                last = Some(f);
+            }
+            c = f + 1;
+        }
+        if let Some(f) = last {
+            return Some((r, f));
+        }
+    }
+    None
+}
+
+pub fn search_query_active() -> bool {
+    !search_state().lock().unwrap().query.is_empty()
 }
 
 fn jump_and_highlight_match(m_row: usize, m_col: usize, qlen: usize) {
@@ -322,7 +402,7 @@ pub fn do_ctrl_f_find() -> bool {
     }
 
     let (cr, cc) = get_cur_pos();
-    if let Some((mr, mc)) = find_next_from(cr, cc, &query) {
+    if let Some((mr, mc)) = find_next_bounded(cr, cc, cr, cc, &query) {
         search_state().lock().unwrap().had_previous_match = true;
         jump_and_highlight_match(mr, mc, query.len());
         render_all_lines();
@@ -345,7 +425,67 @@ pub fn do_ctrl_n_next() {
         return;
     }
     let (cr, cc) = get_cur_pos();
-    if let Some((mr, mc)) = find_next_from(cr, cc + 1, &query) {
+    let mut start_col = cc + 1;
+    let mut stop_row = cr;
+    let mut stop_col = cc;
+    if get_block_mode() == BLOCK_MODE_SOLIDIFIED {
+        let (sr, sc, _, _) = get_norm_bounds();
+        if cr == sr {
+            stop_row = sr;
+            stop_col = sc;
+            start_col = sc + 1;
+        }
+    }
+    if let Some((mr, mc)) =
+        find_next_bounded(cr, start_col, stop_row, stop_col, &query)
+    {
+        search_state().lock().unwrap().had_previous_match = true;
+        jump_and_highlight_match(mr, mc, query.len());
+        render_all_lines();
+    } else if search_state().lock().unwrap().had_previous_match {
+        modal_alert("Search Completed", "Search completed.", "");
+    } else {
+        cancel_block();
+        render_all_lines();
+        modal_alert("Pattern Not Found", "Pattern not found.", "");
+    }
+}
+
+pub fn do_ctrl_p_prev() {
+    let query = search_state().lock().unwrap().query.clone();
+    if query.is_empty() {
+        let _ = do_ctrl_f_find();
+        return;
+    }
+    let (cr, cc) = get_cur_pos();
+    let mut start_row = cr;
+    let mut start_col = cc as i64 - 1;
+    let mut stop_row = cr;
+    let mut stop_col = cc;
+    if get_block_mode() == BLOCK_MODE_SOLIDIFIED {
+        let (sr, sc, _, _) = get_norm_bounds();
+        if cr == sr {
+            stop_row = sr;
+            stop_col = sc;
+            start_col = sc as i64 - 1;
+        }
+    }
+    let tot = get_total_lines();
+    if start_col < 0 {
+        if start_row > 0 {
+            start_row -= 1;
+        } else {
+            start_row = tot.saturating_sub(1);
+        }
+        start_col = 9999;
+    }
+    if let Some((mr, mc)) = find_prev_bounded(
+        start_row,
+        start_col as usize,
+        stop_row,
+        stop_col,
+        &query,
+    ) {
         search_state().lock().unwrap().had_previous_match = true;
         jump_and_highlight_match(mr, mc, query.len());
         render_all_lines();
@@ -378,6 +518,7 @@ pub fn do_ctrl_r_replace() {
     let rlen = r_bytes.len();
     let mut replace_all = false;
     let mut replaced_count = 0usize;
+    let mut forward = true;
     let (mut cur_r, mut cur_c) = {
         let bs = blk_state().lock().unwrap();
         if bs.block_mode == BLOCK_MODE_SOLIDIFIED {
@@ -388,11 +529,22 @@ pub fn do_ctrl_r_replace() {
         }
     };
 
-    while let Some((mr, mc)) = find_next_from(cur_r, cur_c, &q_buf) {
+    let (orig_r, orig_c) = (cur_r, cur_c);
+
+    loop {
+        let found = if forward {
+            find_next_bounded(cur_r, cur_c, orig_r, orig_c, &q_buf)
+        } else {
+            find_prev_bounded(cur_r, cur_c, orig_r, orig_c, &q_buf)
+        };
+        let Some((mr, mc)) = found else {
+            break;
+        };
         jump_and_highlight_match(mr, mc, qlen);
         render_all_lines();
 
         let mut do_rep = true;
+        let mut toggled = false;
         if !replace_all {
             let (active_rows, active_cols) = get_active_dims();
             let width: u8 = 50;
@@ -436,6 +588,14 @@ pub fn do_ctrl_r_replace() {
                 } else if k == b'a' || k == b'A' {
                     replace_all = true;
                     do_rep = true;
+                    forward = true;
+                    break;
+                } else if k == b'r' || k == b'R' || k == b'p' || k == b'P' {
+                    forward = !forward;
+                    cur_r = mr;
+                    cur_c = if forward { mc + 1 } else { mc.saturating_sub(1) };
+                    do_rep = false;
+                    toggled = true;
                     break;
                 } else if k == KEY_ESC || k == b'q' || k == b'Q' {
                     cancel_block();
@@ -470,10 +630,12 @@ pub fn do_ctrl_r_replace() {
             }
             pack_line(mr);
             cur_r = mr;
-            cur_c = next_col;
+            cur_c = if forward { next_col } else { mc.saturating_sub(1) };
+        } else if toggled {
+            // direction toggle already repositioned the cursor
         } else {
             cur_r = mr;
-            cur_c = mc + 1;
+            cur_c = if forward { mc + 1 } else { mc.saturating_sub(1) };
         }
 
         if replaced_count > 10000 {

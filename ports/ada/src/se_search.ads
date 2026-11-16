@@ -9,6 +9,7 @@ package Se_Search is
 
    procedure Do_Ctrl_F_Find;
    procedure Do_Ctrl_N_Next;
+   procedure Do_Ctrl_P_Prev;
    procedure Do_Ctrl_R_Replace;
 
 end Se_Search;

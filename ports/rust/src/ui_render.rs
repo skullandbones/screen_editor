@@ -185,12 +185,7 @@ pub fn render_line(doc_row: usize) {
                     hal_console_set_attr(ATTR_NORMAL);
                     in_inv = false;
                 }
-                let out_ch = if (0x20..=0x7E).contains(&ch) {
-                    ch
-                } else {
-                    b'.'
-                };
-                hal_console_putc(out_ch);
+                hal_console_putc(ch);
                 printed += 1;
             }
             vis_col += 1;
@@ -286,7 +281,12 @@ pub fn render_status_bar() {
                 if chars == 1 { "char" } else { "chars" }
             )
         } else {
-            let lines = (er - sr) + 1;
+            let mut lines = er.saturating_sub(sr);
+            if ec > 0 {
+                lines += 1;
+            } else if lines == 0 {
+                lines = 1;
+            }
             format!(
                 "Sel: {} {}",
                 lines,
@@ -305,7 +305,12 @@ pub fn render_status_bar() {
                 format!("Block: {} chars", chars)
             }
         } else {
-            let lines = (er - sr) + 1;
+            let mut lines = er.saturating_sub(sr);
+            if ec > 0 {
+                lines += 1;
+            } else if lines == 0 {
+                lines = 1;
+            }
             if lines == 1 {
                 String::from("Block: 1 line")
             } else if lines >= 100 {
@@ -606,7 +611,7 @@ pub fn show_splash_screen() {
     }
 }
 
-const HELP_LINES: [&str; 22] = [
+const HELP_LINES: [&str; 21] = [
     "=",
     "                               EDITOR MODE KEYS",
     "=",
@@ -617,8 +622,6 @@ const HELP_LINES: [&str; 22] = [
      Ctrl+Q          Quit to OS",
     "    Ctrl+K           Help / Solidify block   \
      Ctrl+P          Plugins pop-up",
-    "    Ctrl+Z           Plugin Manager          \
-     Ctrl+Y          Beautify text",
     "  NAVIGATION & SEARCH:",
     "    Arrow Keys       Move Up/Down/Left/Right \
      Ctrl+A / Home   Start of line",
@@ -671,7 +674,7 @@ pub fn show_help_screen() {
 
 const ABOUT_LINES: [&str; 9] = [
     "               SE - Screen Editor",
-    "        version 1.2.0 (2026-11-03) (Rust)",
+    "        version 1.2.1 (2026-11-04) (Rust)",
     "                 by Dean Jenkins",
     "",
     "  Google Antigravity 2.26.0 & Gemini 3.8 FLASH",

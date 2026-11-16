@@ -125,20 +125,7 @@ FIND_UI_TOGGLE_CASE:
 	JR FIND_UI_KEY_LOOP
 
 DRAW_FIND_POPUP_FULL:
-	; 1. Calculate POPUP_COL = ((ACTIVE_COLS - 50) / 2) + 1
-	LD A,(ACTIVE_COLS)
-	SUB 50
-	SRL A
-	INC A
-	LD (POPUP_COL),A
-
-	; 2. Calculate POPUP_ROW = ((ACTIVE_ROWS - 7) / 2) + 1
-	LD A,(ACTIVE_ROWS)
-	SUB 7
-	SRL A
-	INC A
-	LD (POPUP_ROW),A
-	LD (POPUP_START_ROW),A
+	CALL CALC_POPUP_50X7_POS
 
 DRAW_FIND_POPUP_BODY:
 	CALL TERM_HIDE_CURSOR
@@ -273,9 +260,10 @@ FIND_CHECK_PREV:
 	JR Z,FIND_UI_CANCEL		; No previous pattern, cancel
 
 FIND_EXEC_SEARCH:
-	; Erase find popup dialog before running search so screen is clean
-	CALL RENDER_SCREEN
 	CALL FIND_STRING_FORWARD
+	PUSH AF
+	CALL FLUSH_DEFERRED_RENDER
+	POP AF
 	RET
 
 
@@ -1081,20 +1069,7 @@ SHOW_STATUS_EVENT_POPUP_MODAL:
 	PUSH BC				; Msg2
 	PUSH HL				; Msg1
 	PUSH DE				; Title
-
-	; 1. Calculate POPUP_COL = ((ACTIVE_COLS - 50) / 2) + 1
-	LD A,(ACTIVE_COLS)
-	SUB 50
-	SRL A
-	INC A
-	LD (POPUP_COL),A
-
-	; 2. Calculate POPUP_ROW = ((ACTIVE_ROWS - 7) / 2) + 1
-	LD A,(ACTIVE_ROWS)
-	SUB 7
-	SRL A
-	INC A
-	LD (POPUP_ROW),A
+	CALL CALC_POPUP_50X7_POS
 
 	; 3. Hide cursor
 	CALL TERM_HIDE_CURSOR
@@ -1938,21 +1913,7 @@ REPLACE_INPUT_CONFIRM:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 DRAW_REPLACE_POPUP_FULL:
-	; 1. Calculate POPUP_COL = ((ACTIVE_COLS - 50) / 2) + 1
-	LD A,(ACTIVE_COLS)
-	SUB 50
-	SRL A
-	INC A
-	LD (POPUP_COL),A
-
-	; 2. Calculate POPUP_ROW = ((ACTIVE_ROWS - 7) / 2) + 1
-	LD A,(ACTIVE_ROWS)
-	SUB 7
-	SRL A
-	INC A
-	LD (POPUP_ROW),A
-	LD (POPUP_START_ROW),A
-
+	CALL CALC_POPUP_50X7_POS
 	CALL TERM_HIDE_CURSOR
 
 	; Line 1: Border
@@ -2025,20 +1986,7 @@ DRP_PAD_LOOP:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 DRAW_REPLACE_CONFIRM_POPUP:
-	; 1. Calculate POPUP_COL = ((ACTIVE_COLS - 50) / 2) + 1
-	LD A,(ACTIVE_COLS)
-	SUB 50
-	SRL A
-	INC A
-	LD (POPUP_COL),A
-
-	; 2. Calculate POPUP_ROW = ((ACTIVE_ROWS - 7) / 2) + 1
-	LD A,(ACTIVE_ROWS)
-	SUB 7
-	SRL A
-	INC A
-	LD (POPUP_ROW),A
-	LD (POPUP_START_ROW),A
+	CALL CALC_POPUP_50X7_POS
 
 	; Line 1: Border
 	CALL POPUP_PRINT_BORDER

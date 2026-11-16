@@ -6,9 +6,9 @@ Validates that:
 1. Native Next binaries SE.NEX and .se build cleanly.
 2. Directory browser prompt string in SE.NEX and .se displays native path
    syntax '[path][pattern] to list (e.g. /dot/, *.TXT)' rather than CP/M
-   user areas '[d:][u:][pattern]'.
+   user areas '[D:][U:][pattern]'.
 3. Dot command binary size remains within the 48KB NextZXOS execution slot.
-4. NextCPM SE_NEXT.COM retains CP/M drive/user area notation '[d:][u:]'.
+4. NextCPM SE_NEXT.COM retains CP/M drive/user area notation '[D:][U:]'.
 5. RomWBW CP/M SE.COM byte-for-byte binary invariance is strictly preserved.
 """
 
@@ -42,7 +42,7 @@ def test_bug_2_3_12():
         b"[ESC]=Cancel  Enter [path][pattern] to list (e.g. /dot/, *.TXT)"
     )
     cpm_str = (
-        b"[ESC]=Cancel  Enter [d:][u:][pattern] to list "
+        b"[ESC]=Cancel  Enter [D:][U:][pattern] to list "
         b"(e.g. B:, C1:, 1C:, *.TXT)"
     )
 
@@ -53,7 +53,7 @@ def test_bug_2_3_12():
         "SE.NEX must contain native path prompt syntax"
     )
     assert cpm_str not in nex_data, (
-        "SE.NEX must not contain CP/M [d:][u:] prompt syntax"
+        "SE.NEX must not contain CP/M [D:][U:] prompt syntax"
     )
     print("    [+] SE.NEX displays native path syntax in file browser prompt")
 
@@ -64,7 +64,7 @@ def test_bug_2_3_12():
         ".se must contain native path prompt syntax"
     )
     assert cpm_str not in dot_data, (
-        ".se must not contain CP/M [d:][u:] prompt syntax"
+        ".se must not contain CP/M [D:][U:] prompt syntax"
     )
     assert len(dot_data) <= 49152, (
         f".se size {len(dot_data)} exceeds 48KB slot"
@@ -86,7 +86,7 @@ def test_bug_2_3_12():
     with open(TARGET_NEXT_CPM, "rb") as f:
         next_cpm_data = f.read()
     assert cpm_str in next_cpm_data, (
-        "SE_NEXT.COM must retain CP/M [d:][u:] prompt syntax"
+        "SE_NEXT.COM must retain CP/M [D:][U:] prompt syntax"
     )
     assert native_str not in next_cpm_data, (
         "SE_NEXT.COM must not contain native NextZXOS path syntax"

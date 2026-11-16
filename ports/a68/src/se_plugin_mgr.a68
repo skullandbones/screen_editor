@@ -1,207 +1,517 @@
 #
   Screen Editor (SE.COM) - Algol 68 Linux Native Profile
-  Built-in Plugin System (ROT13, Word Count, Beautifier)
-  Compliant with docs/UI_UX_DESIGN.md.
+  Dynamic Shared Object (.so) Plugin Subsystem & Manager UI
+  Compliant with docs/UI_UX_DESIGN.md and src/include/se_plugin_abi.h.
 #
 
-PROC run rot13 line = VOID: (
-  INT len = UPB g active line buf;
+# C Bridge Dynamic Linker & Dispatch Binding #
+PROC bridge load lib = VOID: CODE
+  "void *dlopen(const char *, int); ",
+  "static void *s_h = NULL; ",
+  "if (!s_h) { ",
+  "  s_h = dlopen(""ports/a68/build/se_plugin_bridge.so"", 0x102); ",
+  "  if (!s_h) ",
+  "    s_h = dlopen(""./ports/a68/build/se_plugin_bridge.so"", 0x102); ",
+  "  if (!s_h) s_h = dlopen(""se_plugin_bridge.so"", 0x102); ",
+  "}"
+EDOC;
+
+PROC bridge init = VOID: CODE
+  "void se_bridge_init(void); se_bridge_init();"
+EDOC;
+
+PROC bridge cleanup = VOID: CODE
+  "void se_bridge_cleanup(void); se_bridge_cleanup();"
+EDOC;
+
+PROC bridge autoload = INT: CODE
+  "int se_bridge_autoload(void); ",
+  "int rc = se_bridge_autoload(); ",
+  "PUSH_VALUE(p, rc, A68_INT);"
+EDOC;
+
+PROC bridge is slot active = (INT slot) INT: CODE
+  "int se_bridge_is_slot_active(int); ",
+  "A68_INT *arg0 = (A68_INT *) FRAME_OBJECT(0); ",
+  "int act = se_bridge_is_slot_active(VALUE(arg0)); ",
+  "PUSH_VALUE(p, act, A68_INT);"
+EDOC;
+
+PROC bridge is slot builtin = (INT slot) INT: CODE
+  "int se_bridge_is_slot_builtin(int); ",
+  "A68_INT *arg0 = (A68_INT *) FRAME_OBJECT(0); ",
+  "int bi = se_bridge_is_slot_builtin(VALUE(arg0)); ",
+  "PUSH_VALUE(p, bi, A68_INT);"
+EDOC;
+
+PROC bridge get slot caps = (INT slot) INT: CODE
+  "int se_bridge_get_slot_caps(int); ",
+  "A68_INT *arg0 = (A68_INT *) FRAME_OBJECT(0); ",
+  "int c = se_bridge_get_slot_caps(VALUE(arg0)); ",
+  "PUSH_VALUE(p, c, A68_INT);"
+EDOC;
+
+PROC bridge get slot size = (INT slot) INT: CODE
+  "int se_bridge_get_slot_size(int); ",
+  "A68_INT *arg0 = (A68_INT *) FRAME_OBJECT(0); ",
+  "int s = se_bridge_get_slot_size(VALUE(arg0)); ",
+  "PUSH_VALUE(p, s, A68_INT);"
+EDOC;
+
+PROC bridge unload slot = (INT slot) INT: CODE
+  "int se_bridge_unload_slot(int); ",
+  "A68_INT *arg0 = (A68_INT *) FRAME_OBJECT(0); ",
+  "int rc = se_bridge_unload_slot(VALUE(arg0)); ",
+  "PUSH_VALUE(p, rc, A68_INT);"
+EDOC;
+
+PROC bridge str clear = VOID: CODE
+  "void se_bridge_str_clear(void); se_bridge_str_clear();"
+EDOC;
+
+PROC bridge str put = (INT c) VOID: CODE
+  "void se_bridge_str_put(int); ",
+  "A68_INT *arg0 = (A68_INT *) FRAME_OBJECT(0); ",
+  "se_bridge_str_put(VALUE(arg0));"
+EDOC;
+
+PROC bridge str len = INT: CODE
+  "int se_bridge_str_len(void); ",
+  "int l = se_bridge_str_len(); ",
+  "PUSH_VALUE(p, l, A68_INT);"
+EDOC;
+
+PROC bridge str get = (INT idx) INT: CODE
+  "int se_bridge_str_get(int); ",
+  "A68_INT *arg0 = (A68_INT *) FRAME_OBJECT(0); ",
+  "int c = se_bridge_str_get(VALUE(arg0)); ",
+  "PUSH_VALUE(p, c, A68_INT);"
+EDOC;
+
+PROC bridge load so str = (INT slot) INT: CODE
+  "int se_bridge_load_so_str(int); ",
+  "A68_INT *arg0 = (A68_INT *) FRAME_OBJECT(0); ",
+  "int rc = se_bridge_load_so_str(VALUE(arg0)); ",
+  "PUSH_VALUE(p, rc, A68_INT);"
+EDOC;
+
+PROC bridge set state str = (INT r, INT c, INT m) VOID: CODE
+  "void se_bridge_set_state_str(int, int, int); ",
+  "A68_INT *a0 = (A68_INT *) FRAME_OBJECT(0); ",
+  "A68_INT *a1 = (A68_INT *) FRAME_OBJECT(16); ",
+  "A68_INT *a2 = (A68_INT *) FRAME_OBJECT(32); ",
+  "se_bridge_set_state_str(VALUE(a0), VALUE(a1), VALUE(a2));"
+EDOC;
+
+PROC bridge clear lines = VOID: CODE
+  "void se_bridge_clear_lines(void); se_bridge_clear_lines();"
+EDOC;
+
+PROC bridge append str buf line = VOID: CODE
+  "void se_bridge_append_str_buf_line(void); se_bridge_append_str_buf_line();"
+EDOC;
+
+PROC bridge exec slot = (INT slot, INT action) INT: CODE
+  "int se_bridge_exec_slot(int, int); ",
+  "A68_INT *a0 = (A68_INT *) FRAME_OBJECT(0); ",
+  "A68_INT *a1 = (A68_INT *) FRAME_OBJECT(16); ",
+  "int rc = se_bridge_exec_slot(VALUE(a0), VALUE(a1)); ",
+  "PUSH_VALUE(p, rc, A68_INT);"
+EDOC;
+
+PROC bridge get total lines = INT: CODE
+  "int se_bridge_get_total_lines(void); ",
+  "int tot = se_bridge_get_total_lines(); ",
+  "PUSH_VALUE(p, tot, A68_INT);"
+EDOC;
+
+PROC bridge get cur row = INT: CODE
+  "int se_bridge_get_cur_row(void); ",
+  "int r = se_bridge_get_cur_row(); ",
+  "PUSH_VALUE(p, r, A68_INT);"
+EDOC;
+
+PROC bridge get cur col = INT: CODE
+  "int se_bridge_get_cur_col(void); ",
+  "int c = se_bridge_get_cur_col(); ",
+  "PUSH_VALUE(p, c, A68_INT);"
+EDOC;
+
+PROC bridge get modified = INT: CODE
+  "int se_bridge_get_modified(void); ",
+  "int m = se_bridge_get_modified(); ",
+  "PUSH_VALUE(p, m, A68_INT);"
+EDOC;
+
+PROC bridge set line to str buf = (INT row) VOID: CODE
+  "void se_bridge_set_line_to_str_buf(int); ",
+  "A68_INT *a0 = (A68_INT *) FRAME_OBJECT(0); ",
+  "se_bridge_set_line_to_str_buf(VALUE(a0));"
+EDOC;
+
+PROC bridge set slot name to str buf = (INT slot) VOID: CODE
+  "void se_bridge_set_slot_name_to_str_buf(int); ",
+  "A68_INT *a0 = (A68_INT *) FRAME_OBJECT(0); ",
+  "se_bridge_set_slot_name_to_str_buf(VALUE(a0));"
+EDOC;
+
+PROC bridge set slot desc to str buf = (INT slot) VOID: CODE
+  "void se_bridge_set_slot_desc_to_str_buf(int); ",
+  "A68_INT *a0 = (A68_INT *) FRAME_OBJECT(0); ",
+  "se_bridge_set_slot_desc_to_str_buf(VALUE(a0));"
+EDOC;
+
+PROC bridge get search path to str buf = VOID: CODE
+  "void se_bridge_get_search_path_to_str_buf(void); ",
+  "se_bridge_get_search_path_to_str_buf();"
+EDOC;
+
+PROC bridge set search path from str buf = VOID: CODE
+  "void se_bridge_set_search_path_from_str_buf(void); ",
+  "se_bridge_set_search_path_from_str_buf();"
+EDOC;
+
+PROC bridge save cfg = INT: CODE
+  "int se_bridge_save_cfg(void); ",
+  "int rc = se_bridge_save_cfg(); ",
+  "PUSH_VALUE(p, rc, A68_INT);"
+EDOC;
+
+# String Transfer Helpers #
+PROC bridge send str = (STRING s) VOID: (
+  bridge str clear;
+  FOR i FROM 1 TO UPB s DO
+    bridge str put(ABS s[i])
+  OD
+);
+
+PROC bridge recv str = STRING: (
+  INT len = bridge str len;
+  STRING res := "";
   FOR i FROM 1 TO len DO
-    CHAR ch = g active line buf[i];
-    IF ch >= "a" AND ch <= "z" THEN
-      g active line buf[i] := REPR (ABS "a" + (ABS ch - ABS "a" + 13) MOD 26)
-    ELIF ch >= "A" AND ch <= "Z" THEN
-      g active line buf[i] := REPR (ABS "A" + (ABS ch - ABS "A" + 13) MOD 26)
-    FI
+    res +:= REPR bridge str get(i)
   OD;
-  g active line dirty := 1;
-  g file modified := 1;
-  pack line(g cur row)
+  res
 );
 
-PROC run word count = VOID: (
+PROC bridge get slot name = (INT s) STRING: (
+  bridge set slot name to str buf(s);
+  bridge recv str
+);
+
+PROC bridge get slot desc = (INT s) STRING: (
+  bridge set slot desc to str buf(s);
+  bridge recv str
+);
+
+PROC get plugin search path = STRING: (
+  bridge get search path to str buf;
+  bridge recv str
+);
+
+PROC set plugin search path = (STRING p) VOID: (
+  bridge send str(p);
+  bridge set search path from str buf
+);
+
+PROC save plugin cfg = BOOL: (
+  bridge save cfg = 0
+);
+
+PROC plugin init registry = VOID: (
+  bridge load lib;
+  bridge init
+);
+
+PROC plugin autoload mgr = VOID: (
+  INT rc = bridge autoload;
+  EMPTY
+);
+
+PROC plugin cleanup = VOID: (
+  bridge cleanup
+);
+
+PROC plugin exec slot = (INT slot, INT action) INT: (
   pack line(g cur row);
-  INT tot = g total lines;
-  INT words := 0;
-  INT chars := 0;
-
-  FOR r FROM 1 TO tot DO
-    STRING l = g lines[r];
-    INT llen = UPB l;
-    chars +:= llen;
-    BOOL in word := FALSE;
-    FOR i FROM 1 TO llen DO
-      CHAR ch = l[i];
-      IF ch = " " OR ch = REPR 9 THEN
-        in word := FALSE
-      ELIF NOT in word THEN
-        in word := TRUE;
-        words +:= 1
-      FI
-    OD
+  bridge clear lines;
+  FOR r FROM 1 TO g total lines DO
+    bridge send str(g lines[r]);
+    bridge append str buf line
   OD;
-
-  STRING line1 = "Lines: " + whole(tot, 0) + "  Words: " + whole(words, 0) +
-                 "  Chars: " + whole(chars, 0);
-  modal alert("Document Statistics", line1, "")
+  bridge send str(g current filename);
+  bridge set state str(g cur row, g cur col, g file modified);
+  INT res = bridge exec slot(slot, action);
+  IF res = 2 THEN # SE_PLUGIN_DOC_MOD #
+    INT tot = bridge get total lines;
+    IF tot > 0 THEN
+      g total lines := tot;
+      FOR r FROM 1 TO tot DO
+        bridge set line to str buf(r - 1);
+        g lines[r] := bridge recv str
+      OD;
+      g cur row := bridge get cur row;
+      g cur col := bridge get cur col;
+      g file modified := bridge get modified;
+      unpack line(g cur row)
+    FI
+  ELIF res = 1 THEN # SE_PLUGIN_LINE_MOD #
+    bridge set line to str buf(g cur row);
+    g lines[g cur row + 1] := bridge recv str;
+    g active line buf := g lines[g cur row + 1];
+    g file modified := 1
+  FI;
+  res
 );
 
-[] STRING palette items = (
-  "1. ROT13    - Cipher Active Line",
-  "2. WORDCNT  - Document Word Count",
-  "3. BEAUTIFY - Format Z80/C Source"
+PROC pad right = (STRING s, INT w) STRING: (
+  STRING res := s;
+  IF UPB res > w THEN res := res[1:w] FI;
+  WHILE UPB res < w DO res +:= " " OD;
+  res
 );
 
 PROC show plugin palette = VOID: (
   INT prev splash = get is splash screen;
-  set is splash screen(1);
-  INT active rows, active cols;
-  hal console get size(active rows, active cols);
-  INT width = 50;
-  INT height = 9;
-  INT avail rows = active rows - 1;
-  INT top = (avail rows > height | (avail rows - height) % 2 + 1 | 1);
-  INT left = (active cols > width | (active cols - width) % 2 + 1 | 1);
+  [1:8] INT active slots;
+  INT num items := 0;
 
-  modal draw frame(top, left, width, height, "Plugin Palette");
-  hal console locate(top + 3, left + 3);
-  hal console puts("Select a plugin to execute:");
-
-  STRING footer = "[Up/Down]=Select  [Enter]=Run  [ESC]=Cancel";
-  INT inner w = width - 2;
-  INT fpad = (inner w - UPB footer) % 2;
-  hal console locate(top + 7, left + 1 + fpad);
-  hal console puts(footer);
-
-  INT sel := 0;
-  hal console set cursor vis(0);
-
-  BOOL chosen := FALSE;
-  WHILE NOT chosen DO
-    FOR i FROM 0 TO 2 DO
-      hal console locate(top + 4 + i, left + 3);
-      IF i = sel THEN
-        hal console set attr(attr inverse);
-        hal console puts("> ")
-      ELSE
-        hal console set attr(attr normal);
-        hal console puts("  ")
-      FI;
-      STRING item str = palette items[i + 1];
-      STRING padded := item str;
-      WHILE UPB padded < 40 DO padded := padded + " " OD;
-      hal console puts(padded);
-      hal console set attr(attr normal)
-    OD;
-
-    INT k = hal keyboard get key;
-    IF k = key esc THEN
-      chosen := TRUE;
-      sel := -1
-    ELIF k = key up THEN
-      sel := (sel > 0 | sel - 1 | 2)
-    ELIF k = key down OR k = key tab THEN
-      sel := (sel < 2 | sel + 1 | 0)
-    ELIF k = ABS "1" OR k = ABS "r" OR k = ABS "R" THEN
-      sel := 0;
-      chosen := TRUE
-    ELIF k = ABS "2" OR k = ABS "w" OR k = ABS "W" THEN
-      sel := 1;
-      chosen := TRUE
-    ELIF k = ABS "3" OR k = ABS "b" OR k = ABS "B" THEN
-      sel := 2;
-      chosen := TRUE
-    ELIF k = key enter THEN
-      chosen := TRUE
+  FOR i FROM 0 TO 7 DO
+    IF bridge is slot active(i) /= 0 THEN
+      num items +:= 1;
+      active slots[num items] := i
     FI
   OD;
 
-  set is splash screen(prev splash);
-  IF sel = 0 THEN
-    run rot13 line;
-    render all lines
-  ELIF sel = 1 THEN
-    run word count;
-    render all lines
-  ELIF sel = 2 THEN
-    beautify buffer;
-    render all lines
-  FI;
+  IF num items = 0 THEN
+    modal alert("Plugin Palette", "No plugins are currently loaded.",
+                "Use Ctrl+Z to load dynamic plugins.")
+  ELSE
+    set is splash screen(1);
+    INT active rows, active cols;
+    hal console get size(active rows, active cols);
+    INT width = 50;
+    INT height = num items + 6;
+    INT avail rows = active rows - 1;
+    INT top = (avail rows > height | (avail rows - height) % 2 + 1 | 1);
+    INT left = (active cols > width | (active cols - width) % 2 + 1 | 1);
 
-  IF prev splash = 0 THEN
-    hal console set cursor vis(1);
-    render all lines
+    STRING title := (prev splash = 0 |
+      "        Plugins for Editor (Run Plugin)         " |
+      "          All Available Installed Plugins       ");
+
+    INT sel := 0;
+    hal console set cursor vis(0);
+
+    BOOL chosen := FALSE;
+    WHILE NOT chosen DO
+      modal draw frame(top, left, width, height, title);
+
+      FOR i FROM 1 TO num items DO
+        INT s = active slots[i];
+        STRING sname := bridge get slot name(s);
+        STRING sdesc := bridge get slot desc(s);
+        IF UPB sname > 13 THEN sname := sname[1:13] FI;
+        IF UPB sdesc > 30 THEN sdesc := sdesc[1:30] FI;
+
+        STRING pfx := (i - 1 = sel | ">" | " ");
+        STRING line buf = pfx + "[" + whole(s, 0) + "] " +
+                          pad right(sname, 13) + pad right(sdesc, 30);
+        modal draw row left(top + 3 + (i - 1), left, width, line buf)
+      OD;
+
+      hal console locate(top + 3 + num items, left);
+      hal console putc("+");
+      IF width - 2 > 0 THEN hal console puts((width - 2) * "-") FI;
+      hal console putc("+");
+      modal draw row centered(
+        top + 4 + num items, left, width,
+        " [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ",
+        attr normal
+      );
+      hal console flush;
+
+      INT k = hal keyboard get key;
+      IF k = key esc OR k = key ctrl p OR k = ABS "q" OR k = ABS "Q" THEN
+        chosen := TRUE;
+        sel := -1
+      ELIF k = key up THEN
+        sel := (sel > 0 | sel - 1 | num items - 1)
+      ELIF k = key down OR k = key tab THEN
+        sel := (sel + 1) MOD num items
+      ELIF k >= ABS "0" AND k <= ABS "7" THEN
+        INT target slot = k - ABS "0";
+        FOR i FROM 1 TO num items DO
+          IF active slots[i] = target slot THEN
+            sel := i - 1;
+            chosen := TRUE
+          FI
+        OD
+      ELIF k = key enter THEN
+        chosen := TRUE
+      FI
+    OD;
+
+    set is splash screen(prev splash);
+    IF sel >= 0 THEN
+      INT chosen slot = active slots[sel + 1];
+      INT res = plugin exec slot(chosen slot, 0);
+      IF res = key ctrl q OR res = 17 THEN
+        IF modal confirm save changes /= modal res cancel THEN
+          set exit flag(1)
+        FI
+      FI
+    FI;
+
+    IF get exit flag = 0 THEN
+      clear screen;
+      hal console set cursor vis(1);
+      IF prev splash = 0 THEN render all lines FI
+    FI
   FI
 );
 
 PROC plugin manager ui = VOID: (
-  INT active rows, active cols;
-  hal console get size(active rows, active cols);
-  INT width = 50;
-  INT height = 9;
-  INT avail rows = active rows - 1;
-  INT top = (avail rows > height | (avail rows - height) % 2 + 1 | 1);
-  INT left = (active cols > width | (active cols - width) % 2 + 1 | 1);
-
-  modal draw frame(top, left, width, height, "Plugin Manager");
-  hal console locate(top + 3, left + 3);
-  hal console puts("Configure Plugin System:");
-
-  STRING footer = "[Up/Down]=Select  [Enter]=Apply  [ESC]=Cancel";
-  INT inner w = width - 2;
-  INT fpad = (inner w - UPB footer) % 2;
-  hal console locate(top + 7, left + 1 + fpad);
-  hal console puts(footer);
-
-  INT sel := plugin mode OF g config;
-  IF sel > 2 THEN sel := 0 FI;
+  INT prev splash = get is splash screen;
+  set is splash screen(1);
+  INT sel := 0;
   hal console set cursor vis(0);
 
-  BOOL chosen := FALSE;
-  WHILE NOT chosen DO
-    hal console locate(top + 4, left + 3);
-    IF sel = plugin mode autoload THEN hal console set attr(attr inverse) FI;
-    hal console puts("1. Autoload Plugins");
-    hal console set attr(attr normal);
+  BOOL finished := FALSE;
+  WHILE NOT finished DO
+    INT active count := 0;
+    FOR i FROM 0 TO 7 DO
+      IF bridge is slot active(i) /= 0 THEN
+        active count +:= 1
+      FI
+    OD;
 
-    hal console locate(top + 5, left + 3);
-    IF sel = plugin mode ondemand THEN hal console set attr(attr inverse) FI;
-    hal console puts("2. Load on Demand");
-    hal console set attr(attr normal);
+    STRING spath := get plugin search path;
+    IF UPB spath > 32 THEN spath := spath[1:32] FI;
 
-    hal console locate(top + 6, left + 3);
-    IF sel = plugin mode disabled THEN hal console set attr(attr inverse) FI;
-    hal console puts("3. Disable Plugins");
-    hal console set attr(attr normal);
+    [1:16] STRING mgr lines;
+    mgr lines[1] :=
+      "              SE - Plugin Manager (64-Bit Dynamic Shared Objects)";
+    mgr lines[2] := "";
+    mgr lines[3] :=
+      "   Search: [" + pad right(spath, 32) + "]                Loaded: [" +
+      whole(active count, 0) + "/8]";
+    mgr lines[4] := "";
+    mgr lines[5] :=
+      "   Slot Plugin Name      Type   Size    Exec Mode  " +
+      "Capabilities     Status ";
+    mgr lines[6] :=
+      "   ----+----------------+------+-------+----------+" +
+      "---------------+--------";
+
+    FOR i FROM 0 TO 7 DO
+      CHAR marker = (i = sel | ">" | " ");
+      CHAR slot char = REPR (ABS "0" + i);
+      STRING row;
+
+      IF bridge is slot active(i) /= 0 THEN
+        STRING name str := bridge get slot name(i);
+        STRING type str := (bridge is slot builtin(i) /= 0 | "BUILTIN" | "SO");
+        STRING mode str := (bridge is slot builtin(i) /= 0 |
+                            "BUILTIN" | "SHARED LIB");
+        INT sz = bridge get slot size(i);
+        STRING size str := (sz > 0 | whole(sz, 0) + "B" | "--");
+        INT caps = bridge get slot caps(i);
+        STRING cap str := "Standard";
+        IF (caps OVER 4) MOD 2 /= 0 AND (caps OVER 8) MOD 2 /= 0 THEN
+          cap str := "Doc, Modal"
+        ELIF (caps OVER 4) MOD 2 /= 0 THEN
+          cap str := "Doc Mutate"
+        ELIF (caps OVER 8) MOD 2 /= 0 THEN
+          cap str := "Modal UI"
+        ELIF (caps OVER 1) MOD 2 /= 0 THEN
+          cap str := "Filter"
+        ELIF (caps OVER 2) MOD 2 /= 0 THEN
+          cap str := "Read Only"
+        FI;
+
+        row := "  " + marker + "[" + slot char + "] " +
+               pad right(name str, 16) + " " +
+               pad right(type str, 6) + " " +
+               pad right(size str, 7) + " " +
+               pad right(mode str, 10) + " " +
+               pad right(cap str, 15) + " [Ready] "
+      ELSE
+        row := "  " + marker + "[" + slot char + "] " +
+               pad right("(empty slot)", 16) + " " +
+               pad right("--", 6) + " " +
+               pad right("--", 7) + " " +
+               pad right("--", 10) + " " +
+               pad right("--", 15) + " [Free]  "
+      FI;
+      mgr lines[7 + i] := row
+    OD;
+
+    mgr lines[15] := "";
+    mgr lines[16] :=
+      " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   " +
+      "[S]=Save Config   [Q]=Exit";
+
+    render centered text block(mgr lines, 75);
+    hal console flush;
 
     INT k = hal keyboard get key;
-    IF k = key esc THEN
-      chosen := TRUE;
-      sel := -1
-    ELIF k = key up AND sel > 0 THEN
-      sel -:= 1
-    ELIF k = key down AND sel < 2 THEN
-      sel +:= 1
-    ELIF k = ABS "1" THEN
-      sel := plugin mode autoload;
-      chosen := TRUE
-    ELIF k = ABS "2" THEN
-      sel := plugin mode ondemand;
-      chosen := TRUE
-    ELIF k = ABS "3" THEN
-      sel := plugin mode disabled;
-      chosen := TRUE
-    ELIF k = key enter THEN
-      chosen := TRUE
+    IF k = key esc OR k = ABS "q" OR k = ABS "Q" THEN
+      finished := TRUE
+    ELIF k = key up THEN
+      sel := (sel > 0 | sel - 1 | 7)
+    ELIF k = key down OR k = key tab THEN
+      sel := (sel + 1) MOD 8
+    ELIF k >= ABS "0" AND k <= ABS "7" THEN
+      sel := k - ABS "0"
+    ELIF k = ABS "p" OR k = ABS "P" THEN
+      STRING cur sp := get plugin search path;
+      INT prc = modal prompt text("Plugin Search Path",
+                                  "Path (colon-separated):",
+                                  cur sp, 128);
+      IF prc = key enter AND UPB cur sp > 0 THEN
+        set plugin search path(cur sp)
+      FI
+    ELIF k = ABS "s" OR k = ABS "S" THEN
+      IF save plugin cfg THEN
+        modal alert("Save Plugin Configuration",
+                    "[Saved to PLUGIN.CFG]",
+                    "Press any key to continue")
+      ELSE
+        modal alert("Save Failed",
+                    "Could not write to PLUGIN.CFG",
+                    "Press any key to continue")
+      FI
+    ELIF k = ABS "u" OR k = ABS "U" THEN
+      IF bridge is slot active(sel) /= 0 AND
+         bridge is slot builtin(sel) = 0 THEN
+        VOID(bridge unload slot(sel))
+      FI
+    ELIF k = ABS "l" OR k = ABS "L" THEN
+      STRING so path := "";
+      INT prc = modal prompt text("Load Shared Object", "Enter .so path:",
+                                  so path, 128);
+      IF prc = key enter AND UPB so path > 0 THEN
+        bridge send str(so path);
+        INT lrc = bridge load so str(sel);
+        IF lrc < 0 THEN
+          modal alert("Load Error", "Failed to load plugin .so", "")
+        FI
+      FI
+    ELIF k = ABS "a" OR k = ABS "A" THEN
+      IF bridge is slot active(sel) /= 0 THEN
+        IF bridge is slot builtin(sel) /= 0 THEN
+          modal alert("About " + bridge get slot name(sel),
+                      "Built-in Screen Editor Plugin", "")
+        ELSE
+          VOID(plugin exec slot(sel, 1))
+        FI
+      FI
     FI
   OD;
 
-  IF sel >= 0 THEN
-    plugin mode OF g config := sel;
-    INT s rc = config save;
-    EMPTY
-  FI;
+  set is splash screen(prev splash);
   clear screen;
   hal console set cursor vis(1);
-  IF g is splash screen = 0 THEN render all lines FI
+  IF prev splash = 0 THEN render all lines FI
 );

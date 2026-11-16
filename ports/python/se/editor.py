@@ -3,10 +3,12 @@ Core Editor controller and interactive command dispatch loop for SE editor.
 Implements WordStar keybindings, workspace transitions, and modal workflows.
 """
 
+import errno
 import fnmatch
 import os
+import shutil
 from typing import List, Optional, Tuple
-from se.buffer import DocumentBuffer
+from se.buffer import DocumentBuffer, MAX_LINE_LENGTH
 from se.config import Config
 from se.modal import ModalDialog
 from se.plugin import PluginManager
@@ -46,7 +48,6 @@ from se.terminal import (
     KEY_CTRL_V,
     KEY_CTRL_W,
     KEY_CTRL_X,
-    KEY_CTRL_Y,
 )
 from se.ui import UIRenderer
 
@@ -133,6 +134,8 @@ class Editor:
                     continue
 
                 self.dispatch_key(key)
+                if self.terminal.is_key_ready(0):
+                    self._skip_render = True
         finally:
             self.terminal.term_exit()
             self.terminal.exit_raw_mode()
@@ -258,8 +261,6 @@ class Editor:
             self.action_close_file(to_splash=True)
         elif key == KEY_CTRL_P:
             self.action_plugin_palette()
-        elif key == KEY_CTRL_Y:
-            self.action_beautify()
         elif key == KEY_CTRL_Q:
             self.action_quit()
         elif key == KEY_ESC:
@@ -281,7 +282,7 @@ class Editor:
         """Redraw active editor viewport to clear prior screen/modal debris."""
         geom = f"{self.terminal.cols}x{self.terminal.rows}"
         self.renderer.render_editor(
-            self.buffer, geometry_str=geom, is_editor=False
+            self.buffer, geometry_str=geom, is_editor=True
         )
 
     def action_quit(self):
@@ -320,13 +321,106 @@ class Editor:
             self.buffer.cursor_col = 0
             self.buffer.target_col = 0
 
+    def _search_forward(
+        self,
+        cur_row: int,
+        cur_col: int,
+        stop_row: int,
+        stop_col: int,
+        query: Optional[str] = None,
+    ) -> Optional[Tuple[int, int]]:
+        """Search forward wrapping around document, stopping at stop pos."""
+        tot = self.buffer.total_lines
+        if tot == 0:
+            return None
+        q = query if query is not None else self.search_query
+        if not q:
+            return None
+        target = q if self.case_sensitive else q.lower()
+        qlen = len(q)
+
+        row = cur_row
+        first_line = True
+        wrapped = False
+
+        while True:
+            line = self.buffer.get_line(row)
+            comp_line = line if self.case_sensitive else line.lower()
+            llen = len(comp_line)
+            if llen >= qlen:
+                max_col = llen - qlen
+                cand_col = cur_col if first_line else 0
+                while cand_col <= max_col:
+                    if wrapped and row == stop_row and cand_col >= stop_col:
+                        return None
+                    if comp_line[cand_col:cand_col + qlen] == target:
+                        return (row, cand_col)
+                    cand_col += 1
+
+            first_line = False
+            row += 1
+            if row >= tot:
+                if wrapped:
+                    return None
+                wrapped = True
+                row = 0
+            if wrapped and row > stop_row:
+                return None
+
+    def _search_backward(
+        self,
+        cur_row: int,
+        cur_col: int,
+        stop_row: int,
+        stop_col: int,
+        query: Optional[str] = None,
+    ) -> Optional[Tuple[int, int]]:
+        """Search backward wrapping around document, stopping at stop pos."""
+        tot = self.buffer.total_lines
+        if tot == 0:
+            return None
+        q = query if query is not None else self.search_query
+        if not q:
+            return None
+        target = q if self.case_sensitive else q.lower()
+        qlen = len(q)
+
+        row = cur_row
+        first_line = True
+        wrapped = False
+
+        while True:
+            line = self.buffer.get_line(row)
+            comp_line = line if self.case_sensitive else line.lower()
+            llen = len(comp_line)
+            if llen >= qlen:
+                max_col = llen - qlen
+                cand_col = min(cur_col, max_col) if first_line else max_col
+                while cand_col >= 0:
+                    if wrapped and row == stop_row and cand_col <= stop_col:
+                        return None
+                    if comp_line[cand_col:cand_col + qlen] == target:
+                        return (row, cand_col)
+                    if cand_col == 0:
+                        break
+                    cand_col -= 1
+
+            first_line = False
+            if row == 0:
+                if wrapped:
+                    return None
+                wrapped = True
+                row = tot - 1
+            else:
+                row -= 1
+            if wrapped and row < stop_row:
+                return None
+
     def action_find(self):
         """Prompt for search text with Tab case toggle and search forward."""
         orig_pos = (self.buffer.cursor_row, self.buffer.cursor_col)
-        initial = self.search_query
+        initial = ""
         if self.buffer.block_active == 2:
-            # SE.COM: if the cursor has left a locked block, cancel it
-            # and start Find with an empty prompt
             r1, c1, r2, c2 = self.buffer.get_normalized_block()
             row, col = orig_pos
             if (
@@ -336,31 +430,37 @@ class Editor:
             ):
                 self.buffer.cancel_block()
                 initial = ""
-        if self.buffer.block_active > 0:
+            else:
+                selected = self.buffer.get_selected_text()
+                if selected:
+                    initial = selected.split("\n")[0][:20]
+        elif self.buffer.block_active == 1:
+            self.buffer.solidify_block()
             selected = self.buffer.get_selected_text()
             if selected:
-                initial = selected.split("\n")[0]
-                self.buffer.cursor_row, self.buffer.cursor_col, _, _ = (
-                    self.buffer.get_normalized_block()
-                )
+                initial = selected.split("\n")[0][:20]
 
         query, case_sens = self.modal.show_find_dialog(
             initial_text=initial,
             initial_case_sensitive=self.case_sensitive,
         )
         self.case_sensitive = case_sens
-        if query:
-            self._refresh_editor_screen()
-            self.search_query = query
-            self._find_from_current = True
-            self._search_had_match = False
-            self._last_find_found = False
-            self.action_find_next()
-            if not self._last_find_found:
-                # SE.COM: a never-matched Find cancels the block and
-                # leaves the cursor where it was before the prompt
-                self.buffer.cancel_block()
-                self.buffer.cursor_row, self.buffer.cursor_col = orig_pos
+        if query is None:
+            return
+        if not query:
+            if self.search_query:
+                query = self.search_query
+            else:
+                return
+
+        self.search_query = query
+        self._find_from_current = True
+        self._search_had_match = False
+        self._last_find_found = False
+        self.action_find_next()
+        if not self._last_find_found:
+            self.buffer.cancel_block()
+            self.buffer.cursor_row, self.buffer.cursor_col = orig_pos
 
     def action_find_next(self):
         """Find next occurrence of search_query."""
@@ -370,66 +470,172 @@ class Editor:
         from_current = getattr(self, "_find_from_current", False)
         self._find_from_current = False
 
-        query = self.search_query
-        target = query if self.case_sensitive else query.lower()
-
-        start_row = self.buffer.cursor_row
-        start_col = self.buffer.cursor_col
-
-        found = False
-        tot = self.buffer.total_lines
-
-        if from_current:
-            search_rows = [(start_row + offset) % tot for offset in range(tot)]
+        if not from_current and self.buffer.block_active == 2:
+            sr, sc, _, _ = self.buffer.get_normalized_block()
+            stop_row = sr
+            stop_col = sc
+            start_row = sr
+            start_col = sc + 1
         else:
-            search_rows = list(range(start_row, tot))
+            stop_row = self.buffer.cursor_row
+            stop_col = self.buffer.cursor_col
+            start_row = self.buffer.cursor_row
+            start_col = (
+                self.buffer.cursor_col if from_current
+                else (self.buffer.cursor_col + 1)
+            )
 
-        for i, r in enumerate(search_rows):
-            line = self.buffer.get_line(r)
-            comp_line = line if self.case_sensitive else line.lower()
+        match = self._search_forward(
+            start_row, start_col, stop_row, stop_col
+        )
+        if match is not None:
+            mr, mc = match
+            self.buffer.cursor_row = mr
+            self.buffer.cursor_col = mc + len(self.search_query)
+            self.buffer.target_col = self.buffer.cursor_col
 
-            if i == 0:
-                c_from = start_col if from_current else (start_col + 1)
-            else:
-                c_from = 0
-            idx = comp_line.find(target, c_from)
-            if idx != -1:
-                self.buffer.cursor_row = r
-                self.buffer.cursor_col = idx
-                self.buffer.target_col = idx
+            self.buffer.block_active = 2
+            self.buffer.block_start_row = mr
+            self.buffer.block_start_col = mc
+            self.buffer.block_end_row = mr
+            self.buffer.block_end_col = mc + len(self.search_query)
 
-                # Lock highlighted block on match
-                self.buffer.block_active = 2
-                self.buffer.block_start_row = r
-                self.buffer.block_start_col = idx
-                self.buffer.block_end_row = r
-                self.buffer.block_end_col = idx + len(query)
-
-                self._search_had_match = True
-                found = True
-                break
-
-        self._last_find_found = found
-        if not found:
-            if not from_current and getattr(self, "_search_had_match", False):
+            self._search_had_match = True
+            self._last_find_found = True
+            self._refresh_editor_screen()
+        else:
+            self._last_find_found = False
+            if getattr(self, "_search_had_match", False):
                 msg = "Search completed."
             else:
                 msg = "Pattern not found."
-                # SE.COM does not retain a never-matched query as the
-                # pre-fill for the next Find prompt
                 self.search_query = ""
-            self.modal.show_notification(title="Search Result", message=msg)
+            self._refresh_editor_screen()
+            t = (
+                "Pattern Not Found"
+                if msg == "Pattern not found."
+                else "Search Result"
+            )
+            self.modal.show_notification(title=t, message=msg)
+
+    def action_find_prev(self):
+        """Find previous occurrence of search_query."""
+        if not self.search_query:
+            return
+
+        tot = self.buffer.total_lines
+        if self.buffer.block_active == 2:
+            sr, sc, _, _ = self.buffer.get_normalized_block()
+            stop_row = sr
+            stop_col = sc
+            start_row = sr
+            start_col = sc - 1
+        else:
+            stop_row = self.buffer.cursor_row
+            stop_col = self.buffer.cursor_col
+            start_row = self.buffer.cursor_row
+            start_col = self.buffer.cursor_col - 1
+
+        if start_col < 0:
+            if start_row > 0:
+                start_row -= 1
+            else:
+                start_row = tot - 1
+            start_col = len(self.buffer.get_line(start_row))
+
+        match = self._search_backward(
+            start_row, start_col, stop_row, stop_col
+        )
+        if match is not None:
+            mr, mc = match
+            self.buffer.cursor_row = mr
+            self.buffer.cursor_col = mc + len(self.search_query)
+            self.buffer.target_col = self.buffer.cursor_col
+
+            self.buffer.block_active = 2
+            self.buffer.block_start_row = mr
+            self.buffer.block_start_col = mc
+            self.buffer.block_end_row = mr
+            self.buffer.block_end_col = mc + len(self.search_query)
+
+            self._search_had_match = True
+            self._refresh_editor_screen()
+        else:
+            msg = "Search completed."
+            self._refresh_editor_screen()
+            t = (
+                "Pattern Not Found"
+                if msg == "Pattern not found."
+                else "Search Result"
+            )
+            self.modal.show_notification(title=t, message=msg)
 
     def action_replace(self):
-        """Search and replace prompt workflow."""
+        """Search and replace prompt workflow with interactive confirmation."""
+        orig_pos = (self.buffer.cursor_row, self.buffer.cursor_col)
+        initial = ""
+        if self.buffer.block_active == 2:
+            r1, c1, r2, c2 = self.buffer.get_normalized_block()
+            row, col = orig_pos
+            if (
+                row < r1
+                or row > r2
+                or (r1 == r2 and (col < c1 or col > c2))
+            ):
+                self.buffer.cancel_block()
+                initial = ""
+            else:
+                selected = self.buffer.get_selected_text()
+                if selected:
+                    initial = selected.split("\n")[0][:20]
+        elif self.buffer.block_active == 1:
+            self.buffer.solidify_block()
+            selected = self.buffer.get_selected_text()
+            if selected:
+                initial = selected.split("\n")[0][:20]
+
         find_q, case_sens = self.modal.show_find_dialog(
-            initial_text=self.search_query,
+            initial_text=initial,
             initial_case_sensitive=self.case_sensitive,
         )
         self.case_sensitive = case_sens
-        if not find_q:
+        if find_q is None:
             return
+        if not find_q:
+            if self.search_query:
+                find_q = self.search_query
+            else:
+                return
+
         self.search_query = find_q
+        self._refresh_editor_screen()
+
+        # Find first match from current position
+        first_match = self._search_forward(
+            self.buffer.cursor_row,
+            self.buffer.cursor_col,
+            self.buffer.cursor_row,
+            self.buffer.cursor_col,
+            query=find_q,
+        )
+        if not first_match:
+            self.buffer.cancel_block()
+            self.buffer.cursor_row, self.buffer.cursor_col = orig_pos
+            self._refresh_editor_screen()
+            self.modal.show_notification(
+                title="Pattern Not Found", message="Pattern not found."
+            )
+            return
+
+        mr, mc = first_match
+        self.buffer.cursor_row = mr
+        self.buffer.cursor_col = mc + len(find_q)
+        self.buffer.target_col = self.buffer.cursor_col
+        self.buffer.block_active = 2
+        self.buffer.block_start_row = mr
+        self.buffer.block_start_col = mc
+        self.buffer.block_end_row = mr
+        self.buffer.block_end_col = mc + len(find_q)
         self._refresh_editor_screen()
 
         rep_q = self.modal.show_input(
@@ -443,22 +649,118 @@ class Editor:
             return
         self.replace_query = rep_q
 
-        # Perform replacement loop on matches
-        replacements = 0
-        for r in range(self.buffer.total_lines):
-            line = self.buffer.get_line(r)
-            if find_q in line:
-                new_line = line.replace(find_q, rep_q)
-                self.buffer.set_line(r, new_line)
-                replacements += line.count(find_q)
+        stop_row, stop_col = mr, mc
+        replace_all = False
+        replaced_count = 0
+        forward = True
 
-        # Redraw editor before 7-row notification so 8-row input box leaves
-        # no bottom-border debris (Bug 2.7.92)
+        while True:
+            if not replace_all:
+                ans = self.modal.show_replace_confirmation()
+                if ans is None:
+                    break
+                if ans == "a":
+                    replace_all = True
+                    do_rep = True
+                elif ans == "r":
+                    forward = not forward
+                    if forward:
+                        cur_row = mr
+                        cur_col = mc + 1
+                    else:
+                        cur_row = mr
+                        cur_col = mc - 1
+                    if forward:
+                        nm = self._search_forward(
+                            cur_row, cur_col, stop_row, stop_col, query=find_q
+                        )
+                    else:
+                        nm = self._search_backward(
+                            cur_row, cur_col, stop_row, stop_col, query=find_q
+                        )
+                    if not nm:
+                        break
+                    mr, mc = nm
+                    self.buffer.cursor_row = mr
+                    self.buffer.cursor_col = mc + len(find_q)
+                    self.buffer.target_col = self.buffer.cursor_col
+                    self.buffer.block_active = 2
+                    self.buffer.block_start_row = mr
+                    self.buffer.block_start_col = mc
+                    self.buffer.block_end_row = mr
+                    self.buffer.block_end_col = mc + len(find_q)
+                    self._refresh_editor_screen()
+                    continue
+                elif ans == "y":
+                    do_rep = True
+                else:
+                    do_rep = False
+            else:
+                do_rep = True
+
+            if do_rep:
+                line = self.buffer.get_line(mr)
+                new_line = (
+                    line[:mc] + rep_q + line[mc + len(find_q):]
+                )[:MAX_LINE_LENGTH]
+                self.buffer.set_line(mr, new_line)
+                self.buffer.modified = True
+                replaced_count += 1
+                if forward:
+                    cur_row = mr
+                    cur_col = mc + len(rep_q)
+                else:
+                    cur_row = mr
+                    cur_col = mc - 1
+            else:
+                if forward:
+                    cur_row = mr
+                    cur_col = mc + 1
+                else:
+                    cur_row = mr
+                    cur_col = mc - 1
+
+            self.buffer.cursor_row = cur_row
+            self.buffer.cursor_col = cur_col
+            self.buffer.target_col = cur_col
+
+            if forward:
+                nm = self._search_forward(
+                    cur_row, cur_col, stop_row, stop_col, query=find_q
+                )
+            else:
+                tot = self.buffer.total_lines
+                if cur_col < 0:
+                    if cur_row > 0:
+                        cur_row -= 1
+                    else:
+                        cur_row = tot - 1
+                    cur_col = len(self.buffer.get_line(cur_row))
+                nm = self._search_backward(
+                    cur_row, cur_col, stop_row, stop_col, query=find_q
+                )
+
+            if not nm:
+                break
+
+            mr, mc = nm
+            self.buffer.cursor_row = mr
+            self.buffer.cursor_col = mc + len(find_q)
+            self.buffer.target_col = self.buffer.cursor_col
+            self.buffer.block_active = 2
+            self.buffer.block_start_row = mr
+            self.buffer.block_start_col = mc
+            self.buffer.block_end_row = mr
+            self.buffer.block_end_col = mc + len(find_q)
+            self._refresh_editor_screen()
+
+        self.buffer.cancel_block()
         self._refresh_editor_screen()
         self.modal.show_notification(
             title="Replace Complete",
-            message=f"Replace done: {replacements} replacement(s).",
+            message=f"Replace done: {replaced_count} replacement(s).",
         )
+        self._refresh_editor_screen()
 
     def action_help(self):
         """Display canonical 22-line Help workspace (Section 7.3, 15.6)."""
@@ -473,8 +775,6 @@ class Editor:
             "Ctrl+Q          Quit to OS",
             "    Ctrl+K           Help / Solidify block   "
             "Ctrl+P          Plugins pop-up",
-            "    Ctrl+Z           Plugin Manager          "
-            "Ctrl+Y          Beautify text",
             "  NAVIGATION & SEARCH:",
             "    Arrow Keys       Move Up/Down/Left/Right "
             "Ctrl+A / Home   Start of line",
@@ -534,6 +834,155 @@ class Editor:
                 else:
                     files.append(name)
         return dirs + files
+
+    @staticmethod
+    def _reposition_browser_hl(
+        all_entries: List[str],
+        target_name: str,
+        page_capacity: int,
+        page_idx: int,
+        hl_index: int,
+    ) -> Tuple[int, int, bool]:
+        """Reposition browser highlight onto target_name or clamp to bounds."""
+        if target_name and target_name in all_entries:
+            idx = all_entries.index(target_name)
+            cap = max(1, page_capacity)
+            return idx // cap, idx % cap, True
+        if all_entries:
+            cap = max(1, page_capacity)
+            total_pages = max(1, (len(all_entries) + cap - 1) // cap)
+            page_idx = max(0, min(page_idx, total_pages - 1))
+            page_start = page_idx * cap
+            page_files = min(cap, len(all_entries) - page_start)
+            hl_index = max(0, min(hl_index, max(0, page_files - 1)))
+            return page_idx, hl_index, True
+        return 0, 0, False
+
+    def _browser_delete(self, current_dir: str, entry: str) -> bool:
+        """Delete highlighted file or empty directory in browser."""
+        if not entry or entry == "../":
+            return False
+        is_dir = entry.endswith("/")
+        ans = self.modal.show_confirm_delete(entry, is_dir=is_dir)
+        if ans != "y":
+            return False
+        if is_dir:
+            clean_name = entry.rstrip("/")
+            full_path = os.path.join(current_dir, clean_name)
+            try:
+                os.rmdir(full_path)
+            except OSError as exc:
+                if exc.errno in (errno.ENOTEMPTY, errno.EEXIST):
+                    self.modal.show_alert_50x7(
+                        "Directory Deletion Failed",
+                        "Directory must be empty to delete.",
+                    )
+                else:
+                    self.modal.show_alert_50x7(
+                        "Directory Deletion Failed",
+                        "Directory is not empty or access denied.",
+                    )
+                return False
+        else:
+            full_path = os.path.join(current_dir, entry)
+            try:
+                os.unlink(full_path)
+            except OSError:
+                self.modal.show_alert_50x7(
+                    "File Deletion Failed",
+                    "File is read-only or access denied.",
+                )
+                return False
+        return True
+
+    def _browser_rename(self, current_dir: str, entry: str) -> Optional[str]:
+        """Rename highlighted file or directory in browser."""
+        if not entry or entry == "../":
+            return None
+        is_dir = entry.endswith("/")
+        orig_name = entry.rstrip("/") if is_dir else entry
+        new_name = self.modal.show_input_rename(entry, is_dir=is_dir)
+        if not new_name:
+            return None
+        new_name = new_name.strip().rstrip("/")
+        if not new_name or new_name == orig_name:
+            return None
+        old_path = os.path.join(current_dir, orig_name)
+        new_path = os.path.join(current_dir, new_name)
+        if os.path.exists(new_path):
+            if is_dir:
+                ans = self.modal.show_confirm(
+                    title="Overwrite Directory",
+                    desc="Existing contents will be replaced.",
+                    query="Directory already exists. Overwrite?",
+                )
+            else:
+                ans = self.modal.show_overwrite_dialog()
+            if ans != "y":
+                return None
+        try:
+            os.rename(old_path, new_path)
+        except OSError:
+            alert_title = (
+                "Directory Rename Failed" if is_dir else "File Rename Failed"
+            )
+            self.modal.show_alert_50x7(
+                alert_title, "Target exists, read-only, or access denied."
+            )
+            return None
+        return (new_name + "/") if is_dir else new_name
+
+    def _browser_copy(self, current_dir: str, entry: str) -> Optional[str]:
+        """Copy highlighted regular file in browser."""
+        if not entry or entry == "../" or entry.endswith("/"):
+            return None
+        if "." in entry and not entry.startswith("."):
+            stem, _ = entry.rsplit(".", 1)
+            default_dest = f"{stem}.BAK"
+        else:
+            default_dest = f"{entry}.BAK"
+        dest_name = self.modal.show_input_copy(default_dest)
+        if not dest_name:
+            return None
+        dest_name = dest_name.strip()
+        if not dest_name:
+            return None
+        src_path = os.path.join(current_dir, entry)
+        dst_path = os.path.join(current_dir, dest_name)
+        if os.path.abspath(src_path) == os.path.abspath(dst_path):
+            return None
+        if os.path.exists(dst_path):
+            ans = self.modal.show_overwrite_dialog()
+            if ans != "y":
+                return None
+        try:
+            shutil.copy2(src_path, dst_path)
+        except OSError:
+            self.modal.show_alert_50x7(
+                "File Copy Failed",
+                "Disk full, read-only, or access denied.",
+            )
+            return None
+        return dest_name
+
+    def _browser_mkdir(self, current_dir: str) -> Optional[str]:
+        """Create new directory in browser."""
+        dir_name = self.modal.show_input_mkdir()
+        if not dir_name:
+            return None
+        dir_name = dir_name.strip().rstrip("/")
+        if not dir_name:
+            return None
+        full_path = os.path.join(current_dir, dir_name)
+        try:
+            os.mkdir(full_path, 0o755)
+        except OSError:
+            self.modal.show_alert_50x7(
+                "Create Directory Failed",
+                "Directory exists, invalid name, or access denied.",
+            )
+            return None
+        return dir_name + "/"
 
     def action_directory_browser(
         self,
@@ -639,6 +1088,105 @@ class Editor:
                 page_files_len = min(
                     page_capacity, len(all_entries) - start_idx
                 )
+                sel_entry = (
+                    all_entries[start_idx + hl_index]
+                    if 0 <= start_idx + hl_index < len(all_entries)
+                    else ""
+                )
+
+                if key in ("d", "D", KEY_DELETE):
+                    if sel_entry and sel_entry != "../":
+                        if self._browser_delete(current_dir, sel_entry):
+                            all_entries = self._get_dir_entries(
+                                current_dir, filter_pattern
+                            )
+                            page_idx, hl_index, hl_active = (
+                                self._reposition_browser_hl(
+                                    all_entries,
+                                    "",
+                                    page_capacity,
+                                    page_idx,
+                                    hl_index,
+                                )
+                            )
+                            if hl_active:
+                                idx = page_idx * page_capacity + hl_index
+                                input_text = all_entries[idx]
+                            else:
+                                input_text = ""
+                            cursor_pos = len(input_text)
+                        need_full_render = True
+                    continue
+                elif key in ("r", "R"):
+                    if sel_entry and sel_entry != "../":
+                        renamed = self._browser_rename(current_dir, sel_entry)
+                        if renamed:
+                            all_entries = self._get_dir_entries(
+                                current_dir, filter_pattern
+                            )
+                            page_idx, hl_index, hl_active = (
+                                self._reposition_browser_hl(
+                                    all_entries,
+                                    renamed,
+                                    page_capacity,
+                                    page_idx,
+                                    hl_index,
+                                )
+                            )
+                            if hl_active:
+                                idx = page_idx * page_capacity + hl_index
+                                input_text = all_entries[idx]
+                                cursor_pos = len(input_text)
+                        need_full_render = True
+                    continue
+                elif key in ("c", "C"):
+                    if (
+                        sel_entry
+                        and sel_entry != "../"
+                        and not sel_entry.endswith("/")
+                    ):
+                        copied = self._browser_copy(current_dir, sel_entry)
+                        if copied:
+                            all_entries = self._get_dir_entries(
+                                current_dir, filter_pattern
+                            )
+                            page_idx, hl_index, hl_active = (
+                                self._reposition_browser_hl(
+                                    all_entries,
+                                    copied,
+                                    page_capacity,
+                                    page_idx,
+                                    hl_index,
+                                )
+                            )
+                            if hl_active:
+                                idx = page_idx * page_capacity + hl_index
+                                input_text = all_entries[idx]
+                                cursor_pos = len(input_text)
+                        need_full_render = True
+                    continue
+                elif key in ("n", "N"):
+                    created = self._browser_mkdir(current_dir)
+                    if created:
+                        all_entries = self._get_dir_entries(
+                            current_dir, filter_pattern
+                        )
+                        page_idx, hl_index, hl_active = (
+                            self._reposition_browser_hl(
+                                all_entries,
+                                created,
+                                page_capacity,
+                                page_idx,
+                                hl_index,
+                            )
+                        )
+                        if hl_active:
+                            idx = page_idx * page_capacity + hl_index
+                            input_text = all_entries[idx]
+                            cursor_pos = len(input_text)
+                    need_full_render = True
+                    continue
+
                 prev_hl = hl_index
                 if key == KEY_LEFT and hl_index > 0:
                     hl_index -= 1
@@ -660,17 +1208,16 @@ class Editor:
                         if page_idx > 0:
                             page_idx -= 1
                             hl_index = 0
+                            input_text = all_entries[page_idx * page_capacity]
+                            cursor_pos = len(input_text)
                             need_full_render = True
                     elif key in (KEY_PGDN, KEY_CTRL_V):
                         if (page_idx + 1) * page_capacity < len(all_entries):
                             page_idx += 1
                             hl_index = 0
+                            input_text = all_entries[page_idx * page_capacity]
+                            cursor_pos = len(input_text)
                             need_full_render = True
-                    elif 32 <= key <= 126:
-                        hl_active = False
-                        input_text += chr(key)
-                        cursor_pos = len(input_text)
-                        need_full_render = True
                     continue
 
             if key == KEY_ENTER:
@@ -727,6 +1274,15 @@ class Editor:
                     self.modal.show_file_not_found(cleaned)
                     need_full_render = True
                     continue
+                if (
+                    mode in ("save", "save_block")
+                    and os.path.exists(target)
+                    and not os.path.isdir(target)
+                ):
+                    ans = self.modal.show_overwrite_dialog()
+                    if ans != "y":
+                        need_full_render = True
+                        continue
                 try:
                     os.chdir(current_dir)
                 except OSError:
@@ -816,12 +1372,7 @@ class Editor:
 
         ok = self.buffer.insert_file(filename)
         self._refresh_editor_screen()
-        if ok:
-            self.modal.show_notification(
-                title="Insert Complete",
-                message=f"Inserted {os.path.basename(filename)}",
-            )
-        else:
+        if not ok:
             self.modal.show_notification(
                 title="Insert Error",
                 message=f"Could not read {os.path.basename(filename)}",
@@ -838,10 +1389,6 @@ class Editor:
         if not target:
             return False
         target_name, fmt_cpm = target
-        if os.path.exists(target_name) and target_name != self.buffer.filename:
-            ans = self.modal.show_overwrite_dialog()
-            if ans != "y":
-                return False
 
         self.buffer.format_cpm = fmt_cpm
         ok = self.buffer.save_file(target_name, format_cpm=fmt_cpm)
@@ -871,10 +1418,6 @@ class Editor:
         if not target:
             return False
         target_name, fmt_cpm = target
-        if os.path.exists(target_name) and target_name != self.buffer.filename:
-            ans = self.modal.show_overwrite_dialog()
-            if ans != "y":
-                return False
 
         ok = self.buffer.save_block(target_name, format_cpm=fmt_cpm)
         self._refresh_editor_screen()
@@ -961,15 +1504,15 @@ class Editor:
     def action_about(self):
         """Display Tier 1 About screen workspace."""
         lines = [
-            "SE - Screen Editor",
-            "version 1.2.0 (2026-11-03) (Python)",
-            "by Dean Jenkins",
+            "               SE - Screen Editor",
+            "      version 1.2.1 (2026-11-04) (Python)",
+            "                 by Dean Jenkins",
             "",
-            "Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
+            "  Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
             "",
-            "Open source software under the MIT License",
+            "   Open source software under the MIT License",
             "",
-            "Press any key to continue",
+            "            Press any key to continue",
         ]
         geom = f"{self.terminal.cols}x{self.terminal.rows}"
         self.renderer.render_centered_workspace(
@@ -1032,23 +1575,8 @@ class Editor:
                     max_lines_str = "32,768 lines"
                 else:
                     max_lines_str = f"{self.config.max_lines} lines"
-                cur_ram = self.config.get("RAMDRIVE", "PRESERVE").upper()
-                if cur_ram in ("DISABLED", "NONE", "OFF"):
-                    ram_line = "RAM Drive     : [None Detected]"
-                elif cur_ram in ("OVERWRITE", "ENABLED"):
-                    ram_line = "RAM Drive (A:): [Overwritten (Max RAM)]"
-                elif cur_ram == "HIBERNATE":
-                    ram_line = "RAM Drive (A:): [Hibernated (Temp Image)]"
-                else:
-                    ram_line = "RAM Drive (A:): [Preserved (Active)]"
-
-                cur_plg = self.config.get("PLUGIN", "AUTOLOAD").upper()
-                if cur_plg in ("DISABLED", "OFF"):
-                    plg_line = "Plugin System : [Disabled]"
-                elif cur_plg in ("DEMAND", "ONDEMAND"):
-                    plg_line = "Plugin System : [On Demand]"
-                else:
-                    plg_line = "Plugin System : [Operational]"
+                ram_line = "RAM Drive     : [None Detected]"
+                plg_line = "Plugin System : [Builtin]"
 
                 lines = [
                     "           SE - Screen Editor",
@@ -1113,14 +1641,14 @@ class Editor:
             elif ch == "m":
                 self.action_mem_info()
                 need_render = True
-            elif ch == "p" or k == KEY_CTRL_P:
+            elif ch == "p":
+                self.action_plugin_manager()
+                need_render = True
+            elif k == KEY_CTRL_P:
                 self.action_plugin_palette()
                 need_render = True
             elif ch == "c":
                 self.action_config_screen()
-                need_render = True
-            elif ch in ("?", "h") or k == KEY_CTRL_K:
-                self.action_help()
                 need_render = True
             elif ch == "1":
                 self.terminal.term_init()
@@ -1157,25 +1685,11 @@ class Editor:
 
     def action_plugin_palette(self):
         """Display context-aware plugin palette modal and execute choice."""
-        plugins = self.plugin_mgr.list_plugins()
-        if not plugins:
-            self.modal.show_notification(
-                title="Plugin Palette",
-                message="No plugins loaded.",
-            )
-            return
+        self.plugin_mgr.show_palette()
 
-        choice = self.modal.show_menu(
-            title="Plugin Palette",
-            desc="Select a plugin to execute:",
-            items=plugins,
-        )
-        if choice is not None and 0 <= choice < len(plugins):
-            # Child pop-up isolation protocol (Section 8.4): clear parent menu
-            geom = f"{self.terminal.cols}x{self.terminal.rows}"
-            self.renderer.render_editor(self.buffer, geometry_str=geom)
-            plugin_name, _ = plugins[choice]
-            self.plugin_mgr.execute(plugin_name)
+    def action_plugin_manager(self):
+        """Display interactive Plugin Manager UI."""
+        self.plugin_mgr.show_manager_ui()
 
     def action_beautify(self):
         """Execute BEAUTIFY plugin on current block or document."""
@@ -1190,106 +1704,88 @@ class Editor:
     def action_config_screen(self):
         """Display centered Configuration Screen workspace."""
         self.terminal.hide_cursor()
-        try:
-            while True:
-                cols = self.terminal.cols
-                rows = self.terminal.rows
-                cur_ram = self.config.get("RAMDRIVE", "PRESERVE").upper()
-                if cur_ram == "PRESERVE":
-                    ram_lbl = "Protected"
-                elif cur_ram == "DISABLED":
-                    ram_lbl = "Disabled"
+        while True:
+            cols = self.terminal.cols
+            rows = self.terminal.rows
+            cur_ram = self.config.get("RAMDRIVE", "PRESERVE").upper()
+            if cur_ram == "PRESERVE":
+                ram_lbl = "Protected"
+            elif cur_ram == "DISABLED":
+                ram_lbl = "Disabled"
+            else:
+                ram_lbl = cur_ram.capitalize()
+
+            geom_lbl = (
+                f"{cols}x{rows} (Native)"
+                if self.config.is_native_screen
+                else f"{cols}x{rows}"
+            )
+
+            cfg_origin = (
+                "Loaded from SE.CFG"
+                if os.path.exists("SE.CFG")
+                else "Defaults"
+            )
+
+            lines = [
+                "SE - Configuration Manager",
+                "",
+                f"Config Status: {cfg_origin}",
+                "",
+                f"1. Screen Geometry  : {geom_lbl}",
+                f"2. RAM Drive Mode   : {ram_lbl}",
+                f"3. Max Doc Lines    : {self.config.max_lines}",
+                f"4. Tab Width        : {self.config.tab_width}",
+                "5. Plugin Manager   : [Builtin]",
+                "",
+                "[1-5]=Toggle Option  [S]=Save Config  [ESC]=Exit",
+            ]
+            geom = f"{self.terminal.cols}x{self.terminal.rows}"
+            self.renderer.render_centered_workspace(
+                lines, self.buffer, geometry_str=geom
+            )
+
+            k = self.terminal.get_key()
+            if not k:
+                continue
+            ch = k.lower() if isinstance(k, str) else ""
+            if k in (KEY_ESC, KEY_ENTER, "\r", "\x1b") or ch == "q":
+                return
+            elif ch == "1":
+                self.terminal.term_init()
+                cur_screen = self.config.get("SCREEN", "120X40").upper()
+                if cur_screen == "80X24":
+                    self.config.set("SCREEN", "120x40")
+                    self.terminal.fixed_geometry = True
+                    self.terminal.default_cols = 120
+                    self.terminal.default_rows = 40
+                    self.terminal.cols = 120
+                    self.terminal.rows = 40
+                elif cur_screen == "120X40":
+                    self.config.set("SCREEN", "NATIVE")
+                    self.terminal.fixed_geometry = False
+                    self.terminal.update_geometry()
                 else:
-                    ram_lbl = cur_ram.capitalize()
-
-                geom_lbl = (
-                    f"{cols}x{rows} (Native)"
-                    if self.config.is_native_screen
-                    else f"{cols}x{rows}"
+                    self.config.set("SCREEN", "80x24")
+                    self.terminal.fixed_geometry = True
+                    self.terminal.default_cols = 80
+                    self.terminal.default_rows = 24
+                    self.terminal.cols = 80
+                    self.terminal.rows = 24
+            elif ch == "2":
+                new_ram = (
+                    "DISABLED" if cur_ram != "DISABLED" else "PRESERVE"
                 )
-
-                cur_plg = self.config.get("PLUGIN", "AUTOLOAD").upper()
-                if cur_plg in ("DEMAND", "ONDEMAND"):
-                    plugin_lbl = "Demand"
-                elif cur_plg in ("DISABLED", "OFF"):
-                    plugin_lbl = "Disabled"
-                else:
-                    plugin_lbl = "Autoload"
-
-                cfg_origin = (
-                    "Loaded from SE.CFG"
-                    if os.path.exists("SE.CFG")
-                    else "Defaults"
-                )
-
-                lines = [
-                    "SE - Configuration Manager",
-                    "",
-                    f"Config Status: {cfg_origin}",
-                    "",
-                    f"1. Screen Geometry  : {geom_lbl}",
-                    f"2. RAM Drive Mode   : {ram_lbl}",
-                    f"3. Max Doc Lines    : {self.config.max_lines}",
-                    f"4. Tab Width        : {self.config.tab_width}",
-                    f"5. Plugin Manager   : {plugin_lbl}",
-                    "",
-                    "[1-5]=Toggle Option  [S]=Save Config  [ESC]=Exit",
-                ]
-                geom = f"{self.terminal.cols}x{self.terminal.rows}"
-                self.renderer.render_centered_workspace(
-                    lines, self.buffer, geometry_str=geom
-                )
-
-                k = self.terminal.get_key()
-                if not k:
-                    continue
-                ch = k.lower() if isinstance(k, str) else ""
-                if k in (KEY_ESC, KEY_ENTER, "\r", "\x1b") or ch == "q":
-                    return
-                elif ch == "1":
-                    self.terminal.term_init()
-                    cur_screen = self.config.get("SCREEN", "120X40").upper()
-                    if cur_screen == "80X24":
-                        self.config.set("SCREEN", "120x40")
-                        self.terminal.fixed_geometry = True
-                        self.terminal.default_cols = 120
-                        self.terminal.default_rows = 40
-                        self.terminal.cols = 120
-                        self.terminal.rows = 40
-                    elif cur_screen == "120X40":
-                        self.config.set("SCREEN", "NATIVE")
-                        self.terminal.fixed_geometry = False
-                        self.terminal.update_geometry()
-                    else:
-                        self.config.set("SCREEN", "80x24")
-                        self.terminal.fixed_geometry = True
-                        self.terminal.default_cols = 80
-                        self.terminal.default_rows = 24
-                        self.terminal.cols = 80
-                        self.terminal.rows = 24
-                elif ch == "2":
-                    new_ram = (
-                        "DISABLED" if cur_ram != "DISABLED" else "PRESERVE"
-                    )
-                    self.config.set("RAMDRIVE", new_ram)
-                elif ch == "3":
-                    cur_cap = self.config.max_lines
-                    new_cap = "32K" if cur_cap == "16K" else "16K"
-                    self.config.set("MAXLINES", new_cap)
-                elif ch == "4":
-                    new_tab = "4" if self.config.tab_width == 8 else "8"
-                    self.config.set("TAB", new_tab)
-                elif ch == "5":
-                    cur_plg = self.config.get("PLUGIN", "AUTOLOAD").upper()
-                    if cur_plg in ("AUTOLOAD", "AUTO"):
-                        new_plg = "DEMAND"
-                    elif cur_plg in ("DEMAND", "ONDEMAND"):
-                        new_plg = "DISABLED"
-                    else:
-                        new_plg = "AUTOLOAD"
-                    self.config.set("PLUGIN", new_plg)
-                elif ch == "s":
-                    self.config.save_config()
-        finally:
-            self.terminal.show_cursor()
+                self.config.set("RAMDRIVE", new_ram)
+            elif ch == "3":
+                cur_cap = self.config.max_lines
+                new_cap = "32K" if cur_cap == "16K" else "16K"
+                self.config.set("MAXLINES", new_cap)
+            elif ch == "4":
+                new_tab = "4" if self.config.tab_width == 8 else "8"
+                self.config.set("TAB", new_tab)
+            elif ch == "5":
+                pass
+            elif ch == "s":
+                self.config.save_config()
 

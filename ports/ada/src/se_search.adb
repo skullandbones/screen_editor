@@ -52,8 +52,35 @@ package body Se_Search is
       return False;
    end Find_Subslice;
 
-   function Find_Next_From
+   function Match_At
+     (Line      : String;
+      Needle    : String;
+      Col       : Natural;
+      Case_Sens : Boolean) return Boolean
+   is
+      N_Len : constant Natural := Needle'Length;
+      CH, CN : Character;
+   begin
+      if N_Len = 0 or else Col + N_Len > Line'Length then
+         return False;
+      end if;
+      for J in 0 .. N_Len - 1 loop
+         CH := Line (Line'First + Col + J);
+         CN := Needle (Needle'First + J);
+         if not Case_Sens then
+            CH := To_Upper (CH);
+            CN := To_Upper (CN);
+         end if;
+         if CH /= CN then
+            return False;
+         end if;
+      end loop;
+      return True;
+   end Match_At;
+
+   function Find_Next_Bounded
      (Start_Row, Start_Col : Natural;
+      Stop_Row, Stop_Col   : Natural;
       Query                : String;
       Case_Sens            : Boolean;
       Match_Row, Match_Col : out Natural) return Boolean
@@ -61,6 +88,7 @@ package body Se_Search is
       Tot     : constant Natural := Se_Buffer.Get_Total_Lines;
       C_Start : Natural;
       Col     : Natural;
+      Limit   : Natural;
    begin
       Match_Row := 0;
       Match_Col := 0;
@@ -87,12 +115,17 @@ package body Se_Search is
          end;
       end loop;
 
-      for R in 0 .. Start_Row loop
+      Limit := Stop_Row;
+      if Limit >= Tot then
+         Limit := Tot - 1;
+      end if;
+
+      for R in 0 .. Limit loop
          declare
             Line : constant String := Se_Buffer.Get_Line_Str (R);
          begin
             if Find_Subslice (Line, Query, 0, Case_Sens, Col) then
-               if R < Start_Row or else Col < Start_Col then
+               if R < Stop_Row or else Col < Stop_Col then
                   Match_Row := R;
                   Match_Col := Col;
                   return True;
@@ -102,6 +135,101 @@ package body Se_Search is
       end loop;
 
       return False;
+   end Find_Next_Bounded;
+
+   function Find_Prev_Bounded
+     (Start_Row, Start_Col : Natural;
+      Stop_Row, Stop_Col   : Natural;
+      Query                : String;
+      Case_Sens            : Boolean;
+      Match_Row, Match_Col : out Natural) return Boolean
+   is
+      Tot     : constant Natural := Se_Buffer.Get_Total_Lines;
+      Q_Len   : constant Natural := Query'Length;
+      C_Start : Natural;
+      Min_Row : Natural;
+      R       : Integer;
+      Col     : Integer;
+   begin
+      Match_Row := 0;
+      Match_Col := 0;
+      if Q_Len = 0 or else Tot = 0 then
+         return False;
+      end if;
+
+      Se_Buffer.Pack_Line (Se_Buffer.G_Cur_Row);
+
+      if Start_Row < Tot then
+         R := Integer (Start_Row);
+         while R >= 0 loop
+            declare
+               Line : constant String := Se_Buffer.Get_Line_Str (Natural (R));
+            begin
+               if Line'Length >= Q_Len then
+                  C_Start := Line'Length - Q_Len;
+                  if Natural (R) = Start_Row and then
+                     Start_Col < C_Start
+                  then
+                     C_Start := Start_Col;
+                  end if;
+                  Col := Integer (C_Start);
+                  while Col >= 0 loop
+                     if Match_At (Line, Query, Natural (Col), Case_Sens) then
+                        Match_Row := Natural (R);
+                        Match_Col := Natural (Col);
+                        return True;
+                     end if;
+                     Col := Col - 1;
+                  end loop;
+               end if;
+            end;
+            R := R - 1;
+         end loop;
+      end if;
+
+      Min_Row := Stop_Row;
+      if Min_Row >= Tot then
+         Min_Row := 0;
+      end if;
+
+      R := Integer (Tot - 1);
+      while R >= Integer (Min_Row) loop
+         declare
+            Line : constant String := Se_Buffer.Get_Line_Str (Natural (R));
+         begin
+            if Line'Length >= Q_Len then
+               C_Start := Line'Length - Q_Len;
+               Col := Integer (C_Start);
+               while Col >= 0 loop
+                  if Match_At (Line, Query, Natural (Col), Case_Sens) then
+                     if Natural (R) > Stop_Row or else
+                        Natural (Col) > Stop_Col
+                     then
+                        Match_Row := Natural (R);
+                        Match_Col := Natural (Col);
+                        return True;
+                     end if;
+                  end if;
+                  Col := Col - 1;
+               end loop;
+            end if;
+         end;
+         R := R - 1;
+      end loop;
+
+      return False;
+   end Find_Prev_Bounded;
+
+   function Find_Next_From
+     (Start_Row, Start_Col : Natural;
+      Query                : String;
+      Case_Sens            : Boolean;
+      Match_Row, Match_Col : out Natural) return Boolean
+   is
+   begin
+      return Find_Next_Bounded
+        (Start_Row, Start_Col, Start_Row, Start_Col, Query, Case_Sens,
+         Match_Row, Match_Col);
    end Find_Next_From;
 
    procedure Jump_And_Highlight_Match
@@ -151,7 +279,6 @@ package body Se_Search is
    begin
       Se_Hal.Hal_Console_Locate (Top + 4, Left);
       Se_Hal.Hal_Console_Puts ("|      Find: [");
-      Se_Hal.Hal_Console_Set_Attr (Se_Hal.ATTR_INVERSE);
 
       if Cursor_Pos >= Max_Vis then
          Scroll_Off := Cursor_Pos - Max_Vis + 1;
@@ -165,7 +292,6 @@ package body Se_Search is
             Se_Hal.Hal_Console_Putc (' ');
          end if;
       end loop;
-      Se_Hal.Hal_Console_Set_Attr (Se_Hal.ATTR_NORMAL);
       Se_Hal.Hal_Console_Puts ("]      |");
 
       Cur_Vis := Cursor_Pos - Scroll_Off;
@@ -348,8 +474,12 @@ package body Se_Search is
    end Do_Ctrl_F_Find;
 
    procedure Do_Ctrl_N_Next is
-      M_Row, M_Col : Natural;
-      Q_Len        : Natural;
+      M_Row, M_Col       : Natural;
+      Stop_Row, Stop_Col : Natural;
+      Start_Col          : Natural;
+      Q_Len              : Natural;
+      CR, CC             : Natural;
+      SR, SC, ER, EC     : Natural;
    begin
       if G_Search_Query_Len = 0 then
          Do_Ctrl_F_Find;
@@ -357,8 +487,28 @@ package body Se_Search is
       end if;
 
       Q_Len := G_Search_Query_Len;
-      if Find_Next_From
-        (Se_Buffer.G_Cur_Row, Se_Buffer.G_Cur_Col + 1,
+      CR := Se_Buffer.G_Cur_Row;
+      CC := Se_Buffer.G_Cur_Col;
+
+      if Se_Block.Get_Block_Mode = Se_Block.BLOCK_MODE_SOLIDIFIED then
+         Se_Block.Get_Norm_Bounds (SR, SC, ER, EC);
+         if CR = SR then
+            Stop_Row := SR;
+            Stop_Col := SC;
+            Start_Col := SC + 1;
+         else
+            Stop_Row := CR;
+            Stop_Col := CC;
+            Start_Col := CC + 1;
+         end if;
+      else
+         Stop_Row := CR;
+         Stop_Col := CC;
+         Start_Col := CC + 1;
+      end if;
+
+      if Find_Next_Bounded
+        (CR, Start_Col, Stop_Row, Stop_Col,
          G_Search_Query (1 .. Q_Len), G_Search_Case_Sensitive,
          M_Row, M_Col)
       then
@@ -375,16 +525,99 @@ package body Se_Search is
       end if;
    end Do_Ctrl_N_Next;
 
+   procedure Do_Ctrl_P_Prev is
+      M_Row, M_Col       : Natural;
+      Stop_Row, Stop_Col : Natural;
+      Start_Col          : Natural;
+      Q_Len              : Natural;
+      Tot                : Natural;
+      CR, CC             : Natural;
+      SR, SC, ER, EC     : Natural;
+   begin
+      if G_Search_Query_Len = 0 then
+         Do_Ctrl_F_Find;
+         return;
+      end if;
+
+      Q_Len := G_Search_Query_Len;
+      CR := Se_Buffer.G_Cur_Row;
+      CC := Se_Buffer.G_Cur_Col;
+
+      if Se_Block.Get_Block_Mode = Se_Block.BLOCK_MODE_SOLIDIFIED then
+         Se_Block.Get_Norm_Bounds (SR, SC, ER, EC);
+         if CR = SR then
+            Stop_Row := SR;
+            Stop_Col := SC;
+            if SC > 0 then
+               Start_Col := SC - 1;
+            else
+               Start_Col := 0;
+            end if;
+         else
+            Stop_Row := CR;
+            Stop_Col := CC;
+            if CC > 0 then
+               Start_Col := CC - 1;
+            else
+               Start_Col := 0;
+            end if;
+         end if;
+      else
+         Stop_Row := CR;
+         Stop_Col := CC;
+         if CC > 0 then
+            Start_Col := CC - 1;
+         else
+            Start_Col := 0;
+         end if;
+      end if;
+
+      Tot := Se_Buffer.Get_Total_Lines;
+      if ((Se_Block.Get_Block_Mode = Se_Block.BLOCK_MODE_SOLIDIFIED and then
+           Stop_Col = 0) or else
+          (Se_Block.Get_Block_Mode /= Se_Block.BLOCK_MODE_SOLIDIFIED and then
+           CC = 0))
+      then
+         if CR > 0 then
+            CR := CR - 1;
+         elsif Tot > 0 then
+            CR := Tot - 1;
+         end if;
+         Start_Col := 9999;
+      end if;
+
+      if Find_Prev_Bounded
+        (CR, Start_Col, Stop_Row, Stop_Col,
+         G_Search_Query (1 .. Q_Len), G_Search_Case_Sensitive,
+         M_Row, M_Col)
+      then
+         G_Had_Previous_Match := True;
+         Jump_And_Highlight_Match (M_Row, M_Col, Q_Len);
+      elsif G_Had_Previous_Match then
+         Se_Ui_Modal.Modal_Alert
+           ("Search Completed", "Search completed.", "");
+      else
+         Se_Block.Cancel_Block;
+         Se_Ui_Render.Render_All_Lines;
+         Se_Ui_Modal.Modal_Alert
+           ("Pattern Not Found", "Pattern not found.", "");
+      end if;
+   end Do_Ctrl_P_Prev;
+
    procedure Do_Ctrl_R_Replace is
-      K            : Natural;
-      M_Row, M_Col : Natural;
-      Q_Len        : Natural;
-      Rep_Len      : Natural;
-      Res          : Natural;
-      Replace_All  : Boolean := False;
-      Has_Match    : Boolean := False;
-      SR, SC       : Natural;
-      ER, EC       : Natural;
+      K             : Natural;
+      M_Row, M_Col  : Natural;
+      Q_Len         : Natural;
+      Rep_Len       : Natural;
+      Res           : Natural;
+      Replace_All   : Boolean := False;
+      Do_Rep        : Boolean := True;
+      Forward       : Boolean := True;
+      Has_Match     : Boolean := False;
+      Cur_R, Cur_C  : Natural;
+      Orig_R, Orig_C: Natural;
+      SR, SC, ER, EC: Natural;
+      Replace_Count : Natural := 0;
    begin
       Do_Ctrl_F_Find;
       if G_Search_Query_Len = 0 then
@@ -412,31 +645,63 @@ package body Se_Search is
 
       if Se_Block.Get_Block_Mode = Se_Block.BLOCK_MODE_SOLIDIFIED then
          Se_Block.Get_Norm_Bounds (SR, SC, ER, EC);
-         M_Row := SR;
-         M_Col := SC;
-         Has_Match := True;
+         Cur_R := SR;
+         Cur_C := SC;
       else
-         Has_Match := Find_Next_From
-           (Se_Buffer.G_Cur_Row, Se_Buffer.G_Cur_Col,
-            G_Search_Query (1 .. Q_Len), G_Search_Case_Sensitive,
-            M_Row, M_Col);
+         Cur_R := Se_Buffer.G_Cur_Row;
+         if Se_Buffer.G_Cur_Col >= Q_Len then
+            Cur_C := Se_Buffer.G_Cur_Col - Q_Len;
+         else
+            Cur_C := 0;
+         end if;
       end if;
+      Orig_R := Cur_R;
+      Orig_C := Cur_C;
 
-      while Has_Match loop
+      loop
+         if Forward then
+            Has_Match := Find_Next_Bounded
+              (Cur_R, Cur_C, Orig_R, Orig_C,
+               G_Search_Query (1 .. Q_Len), G_Search_Case_Sensitive,
+               M_Row, M_Col);
+         else
+            Has_Match := Find_Prev_Bounded
+              (Cur_R, Cur_C, Orig_R, Orig_C,
+               G_Search_Query (1 .. Q_Len), G_Search_Case_Sensitive,
+               M_Row, M_Col);
+         end if;
+
+         exit when not Has_Match;
+
          Jump_And_Highlight_Match (M_Row, M_Col, Q_Len);
 
+         Do_Rep := True;
          if not Replace_All then
             Res := Se_Ui_Modal.Modal_Confirm_Replace;
             if Res = Se_Ui_Modal.MODAL_RES_CANCEL then
-               Se_Block.Cancel_Block;
-               Se_Ui_Render.Render_All_Lines;
-               return;
+               exit;
+            elsif Res = Se_Ui_Modal.MODAL_RES_NO then
+               Do_Rep := False;
             elsif Res = Se_Ui_Modal.MODAL_RES_ALL then
                Replace_All := True;
+               Do_Rep := True;
+               Forward := True;
+            elsif Res = Se_Ui_Modal.MODAL_RES_REV then
+               Forward := not Forward;
+               Cur_R := M_Row;
+               if Forward then
+                  Cur_C := M_Col + 1;
+               elsif M_Col > 0 then
+                  Cur_C := M_Col - 1;
+               else
+                  Cur_C := 0;
+               end if;
             end if;
          end if;
 
-         if Replace_All or else Res = Se_Ui_Modal.MODAL_RES_YES then
+         if Do_Rep and then
+            (Replace_All or else Res /= Se_Ui_Modal.MODAL_RES_REV)
+         then
             declare
                Cur_Line : constant String :=
                  Se_Buffer.Get_Line_Str (M_Row);
@@ -451,24 +716,59 @@ package body Se_Search is
                Rep      : constant String :=
                  G_Replace_Str (1 .. Rep_Len);
             begin
-               Se_Buffer.Set_Line_Str (M_Row, Head & Rep & Tail);
-               Se_Buffer.G_File_Modified := 1;
-               Se_Buffer.G_Cur_Row := M_Row;
-               Se_Buffer.G_Cur_Col := M_Col + Rep_Len;
-               Se_Buffer.Unpack_Line (M_Row);
+               if Cur_Line'Length + Rep_Len - Q_Len <=
+                  Se_Config.MAX_INPUT_LINE_CHARS
+               then
+                  Se_Buffer.Set_Line_Str (M_Row, Head & Rep & Tail);
+                  Se_Buffer.G_File_Modified := 1;
+                  Replace_Count := Replace_Count + 1;
+                  Se_Buffer.G_Cur_Row := M_Row;
+                  Se_Buffer.G_Cur_Col := M_Col + Rep_Len;
+                  Se_Buffer.Unpack_Line (M_Row);
+                  Cur_R := M_Row;
+                  if Forward then
+                     Cur_C := M_Col + Rep_Len;
+                  elsif M_Col > 0 then
+                     Cur_C := M_Col - 1;
+                  else
+                     Cur_C := 0;
+                  end if;
+               else
+                  Cur_R := M_Row;
+                  if Forward then
+                     Cur_C := M_Col + 1;
+                  elsif M_Col > 0 then
+                     Cur_C := M_Col - 1;
+                  else
+                     Cur_C := 0;
+                  end if;
+               end if;
             end;
+         elsif not Do_Rep then
+            Cur_R := M_Row;
+            if Forward then
+               Cur_C := M_Col + 1;
+            elsif M_Col > 0 then
+               Cur_C := M_Col - 1;
+            else
+               Cur_C := 0;
+            end if;
          end if;
 
-         Has_Match := Find_Next_From
-           (Se_Buffer.G_Cur_Row, Se_Buffer.G_Cur_Col,
-            G_Search_Query (1 .. Q_Len), G_Search_Case_Sensitive,
-            M_Row, M_Col);
+         exit when Replace_Count > 10000;
       end loop;
 
       Se_Block.Cancel_Block;
       Se_Ui_Render.Render_All_Lines;
-      Se_Ui_Modal.Modal_Alert
-        ("Replace Completed", "Replace operation finished.", "");
+      declare
+         Cnt_Str : constant String :=
+           Ada.Strings.Fixed.Trim
+             (Natural'Image (Replace_Count), Ada.Strings.Left);
+      begin
+         Se_Ui_Modal.Modal_Alert
+           ("Replace Done",
+            "Replace done: " & Cnt_Str & " replacement(s).", "");
+      end;
    end Do_Ctrl_R_Replace;
 
 end Se_Search;

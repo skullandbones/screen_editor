@@ -43,6 +43,43 @@ package body Se_Ui_Modal is
       Se_Hal.Hal_Console_Putc ('|');
    end Modal_Draw_Row_Centered;
 
+   procedure Modal_Draw_Row_Left
+     (Row, Left, Width : Natural;
+      Str              : String;
+      Attr             : Natural := Se_Hal.ATTR_NORMAL)
+   is
+      Inner_W : constant Natural := Width - 2;
+      Len     : constant Natural := Natural'Min (Str'Length, Inner_W);
+      Rem_Pad : constant Natural := Inner_W - Len;
+   begin
+      Se_Hal.Hal_Console_Locate (Row, Left);
+      Se_Hal.Hal_Console_Putc ('|');
+      if Attr /= Se_Hal.ATTR_NORMAL then
+         Se_Hal.Hal_Console_Set_Attr (Attr);
+      end if;
+      if Len > 0 then
+         Se_Hal.Hal_Console_Puts (Str (Str'First .. Str'First + Len - 1));
+      end if;
+      if Attr /= Se_Hal.ATTR_NORMAL then
+         Se_Hal.Hal_Console_Set_Attr (Se_Hal.ATTR_NORMAL);
+      end if;
+      for I in 1 .. Rem_Pad loop
+         Se_Hal.Hal_Console_Putc (' ');
+      end loop;
+      Se_Hal.Hal_Console_Putc ('|');
+   end Modal_Draw_Row_Left;
+
+   procedure Modal_Draw_Horiz_Border (Row, Left, Width : Natural) is
+      Inner_W : constant Natural := Width - 2;
+   begin
+      Se_Hal.Hal_Console_Locate (Row, Left);
+      Se_Hal.Hal_Console_Putc ('+');
+      for I in 1 .. Inner_W loop
+         Se_Hal.Hal_Console_Putc ('-');
+      end loop;
+      Se_Hal.Hal_Console_Putc ('+');
+   end Modal_Draw_Horiz_Border;
+
    procedure Modal_Draw_Frame
      (Top, Left, Width, Height : Natural;
       Title                    : String)
@@ -349,6 +386,219 @@ package body Se_Ui_Modal is
          end if;
       end loop;
    end Modal_Confirm_Replace;
+
+   function Modal_Confirm_50x7
+     (Title, Msg1, Msg2 : String) return Natural
+   is
+      Rows, Cols : Natural;
+      Top, Left  : Natural;
+      Width      : constant := MODAL_BOX_WIDTH;
+      Height     : constant := 7;
+      Inner_W    : constant := Width - 2;
+      Opts       : constant String := " [Y]es      [N]o      [ESC]=Cancel";
+      O_Pad      : constant Natural := (Inner_W - Opts'Length) / 2;
+      Sel        : Natural := 0;
+      K          : Natural;
+   begin
+      Se_Hal.Hal_Console_Get_Size (Rows, Cols);
+      if Rows - 1 > Height then
+         Top := ((Rows - 1 - Height) / 2) + 1;
+      else
+         Top := 1;
+      end if;
+      if Cols > Width then
+         Left := ((Cols - Width) / 2) + 1;
+      else
+         Left := 1;
+      end if;
+
+      Se_Hal.Hal_Console_Set_Cursor_Vis (0);
+      Modal_Draw_Frame (Top, Left, Width, Height, Title);
+
+      if Msg1'Length > 0 then
+         Modal_Draw_Row_Left (Top + 3, Left, Width, Msg1);
+      end if;
+      if Msg2'Length > 0 then
+         Modal_Draw_Row_Centered (Top + 4, Left, Width, Msg2);
+      end if;
+
+      loop
+         Se_Hal.Hal_Console_Locate (Top + 5, Left + 1 + O_Pad);
+         Se_Hal.Hal_Console_Putc (' ');
+         if Sel = 0 then
+            Se_Hal.Hal_Console_Set_Attr (Se_Hal.ATTR_INVERSE);
+         end if;
+         Se_Hal.Hal_Console_Puts ("[Y]es");
+         Se_Hal.Hal_Console_Set_Attr (Se_Hal.ATTR_NORMAL);
+         Se_Hal.Hal_Console_Puts ("      ");
+
+         if Sel = 1 then
+            Se_Hal.Hal_Console_Set_Attr (Se_Hal.ATTR_INVERSE);
+         end if;
+         Se_Hal.Hal_Console_Puts ("[N]o");
+         Se_Hal.Hal_Console_Set_Attr (Se_Hal.ATTR_NORMAL);
+         Se_Hal.Hal_Console_Puts ("      ");
+
+         if Sel = 2 then
+            Se_Hal.Hal_Console_Set_Attr (Se_Hal.ATTR_INVERSE);
+         end if;
+         Se_Hal.Hal_Console_Puts ("[ESC]=Cancel");
+         Se_Hal.Hal_Console_Set_Attr (Se_Hal.ATTR_NORMAL);
+
+         K := Se_Hal.Hal_Keyboard_Get_Key;
+         if K /= 0 then
+            if K = Character'Pos ('y') or else K = Character'Pos ('Y') then
+               Se_Hal.Hal_Console_Set_Cursor_Vis (1);
+               return MODAL_RES_YES;
+            elsif K = Character'Pos ('n') or else K = Character'Pos ('N') then
+               Se_Hal.Hal_Console_Set_Cursor_Vis (1);
+               return MODAL_RES_NO;
+            elsif K = Se_Config.KEY_ESC then
+               Se_Hal.Hal_Console_Set_Cursor_Vis (1);
+               return MODAL_RES_CANCEL;
+            elsif K = Se_Config.KEY_LEFT then
+               if Sel > 0 then
+                  Sel := Sel - 1;
+               else
+                  Sel := 2;
+               end if;
+            elsif K = Se_Config.KEY_RIGHT or else K = Se_Config.KEY_TAB then
+               Sel := (Sel + 1) mod 3;
+            elsif K = Se_Config.KEY_ENTER then
+               Se_Hal.Hal_Console_Set_Cursor_Vis (1);
+               if Sel = 0 then
+                  return MODAL_RES_YES;
+               elsif Sel = 1 then
+                  return MODAL_RES_NO;
+               else
+                  return MODAL_RES_CANCEL;
+               end if;
+            end if;
+         end if;
+      end loop;
+   end Modal_Confirm_50x7;
+
+   function Modal_Prompt_Input_50x7
+     (Title, Desc, Box_Prompt, Keys : String;
+      Buf_Str                       : in out String;
+      Buf_Len                       : in out Natural;
+      Max_Len                       : Natural) return Natural
+   is
+      Rows, Cols : Natural;
+      Top, Left  : Natural;
+      Width      : constant := MODAL_BOX_WIDTH;
+      Height     : constant := 7;
+      Max_Vis    : constant := 24;
+      Buf        : String (1 .. 256) := (others => ' ');
+      Cur_Len    : Natural := 0;
+      Cursor_Pos : Natural := 0;
+      K          : Natural;
+      Suffix_Pad : Natural;
+   begin
+      Se_Hal.Hal_Console_Get_Size (Rows, Cols);
+      if Rows - 1 > Height then
+         Top := ((Rows - 1 - Height) / 2) + 1;
+      else
+         Top := 1;
+      end if;
+      if Cols > Width then
+         Left := ((Cols - Width) / 2) + 1;
+      else
+         Left := 1;
+      end if;
+
+      Cur_Len := Natural'Min (Buf_Len, Max_Vis);
+      if Cur_Len > 0 then
+         Buf (1 .. Cur_Len) :=
+           Buf_Str (Buf_Str'First .. Buf_Str'First + Cur_Len - 1);
+      end if;
+      Cursor_Pos := Cur_Len;
+
+      Se_Hal.Hal_Console_Set_Cursor_Vis (0);
+      Modal_Draw_Frame (Top, Left, Width, Height, Title);
+      Modal_Draw_Row_Left (Top + 3, Left, Width, Desc);
+      Se_Hal.Hal_Console_Locate (Top + 5, Left);
+      Se_Hal.Hal_Console_Puts (Keys);
+
+      if Width > Box_Prompt'Length + 24 + 2 then
+         Suffix_Pad := Width - (Box_Prompt'Length + 24 + 2);
+      else
+         Suffix_Pad := 0;
+      end if;
+
+      loop
+         Se_Hal.Hal_Console_Locate (Top + 4, Left);
+         Se_Hal.Hal_Console_Puts (Box_Prompt);
+         for I in 0 .. 23 loop
+            if I < Cur_Len then
+               Se_Hal.Hal_Console_Putc (Buf (I + 1));
+            else
+               Se_Hal.Hal_Console_Putc (' ');
+            end if;
+         end loop;
+         Se_Hal.Hal_Console_Putc (']');
+         for I in 1 .. Suffix_Pad loop
+            Se_Hal.Hal_Console_Putc (' ');
+         end loop;
+         Se_Hal.Hal_Console_Putc ('|');
+
+         Se_Hal.Hal_Console_Locate
+           (Top + 4, Left + Box_Prompt'Length + Cursor_Pos);
+         Se_Hal.Hal_Console_Set_Cursor_Vis (1);
+
+         K := Se_Hal.Hal_Keyboard_Get_Key;
+         if K /= 0 then
+            if K = Se_Config.KEY_ENTER then
+               Se_Hal.Hal_Console_Set_Cursor_Vis (0);
+               if Cur_Len > 0 then
+                  Buf_Len := Cur_Len;
+                  Buf_Str (Buf_Str'First .. Buf_Str'First + Cur_Len - 1) :=
+                    Buf (1 .. Cur_Len);
+                  return MODAL_RES_YES;
+               end if;
+            elsif K = Se_Config.KEY_ESC then
+               Se_Hal.Hal_Console_Set_Cursor_Vis (0);
+               return MODAL_RES_CANCEL;
+            elsif K = Se_Config.KEY_LEFT then
+               if Cursor_Pos > 0 then
+                  Cursor_Pos := Cursor_Pos - 1;
+               end if;
+            elsif K = Se_Config.KEY_RIGHT then
+               if Cursor_Pos < Cur_Len then
+                  Cursor_Pos := Cursor_Pos + 1;
+               end if;
+            elsif K = Se_Config.KEY_HOME or else K = Se_Config.KEY_CTRL_A then
+               Cursor_Pos := 0;
+            elsif K = Se_Config.KEY_END or else K = Se_Config.KEY_CTRL_E then
+               Cursor_Pos := Cur_Len;
+            elsif K = Se_Config.KEY_BS or else K = Se_Config.KEY_BS_ALT then
+               if Cursor_Pos > 0 then
+                  for I in Cursor_Pos .. Cur_Len - 1 loop
+                     Buf (I) := Buf (I + 1);
+                  end loop;
+                  Cur_Len := Cur_Len - 1;
+                  Cursor_Pos := Cursor_Pos - 1;
+               end if;
+            elsif K = Se_Config.KEY_DEL or else K = Se_Config.KEY_CTRL_D then
+               if Cursor_Pos < Cur_Len then
+                  for I in Cursor_Pos + 1 .. Cur_Len - 1 loop
+                     Buf (I) := Buf (I + 1);
+                  end loop;
+                  Cur_Len := Cur_Len - 1;
+               end if;
+            elsif K in 16#20# .. 16#7E# and then Cur_Len + 1 < Max_Len
+              and then Cur_Len < 24
+            then
+               for I in reverse Cursor_Pos + 1 .. Cur_Len loop
+                  Buf (I + 1) := Buf (I);
+               end loop;
+               Buf (Cursor_Pos + 1) := Character'Val (K);
+               Cur_Len := Cur_Len + 1;
+               Cursor_Pos := Cursor_Pos + 1;
+            end if;
+         end if;
+      end loop;
+   end Modal_Prompt_Input_50x7;
 
    procedure Draw_Input_Field
      (Row, Col   : Natural;

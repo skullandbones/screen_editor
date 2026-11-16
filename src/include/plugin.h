@@ -16,6 +16,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "config.h"
+#ifndef __CPM__
+#include "se_plugin_abi.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -108,12 +111,19 @@ int  plugin_vfs_exec_cmd(uint8_t cmd, uint8_t unit, const char *path,
 uint8_t plugin_vfs_last_unit(void);
 void plugin_alert_fat_missing(void);
 int  plugin_load_by_name(const char *filename);
+int  host_c_save_plugin_ui(void);
 void plugin_unload_slot(uint8_t slot);
 int  plugin_exec_slot(uint8_t slot, uint8_t action);
 void plugin_manager_ui(void);
 void show_plugin_palette(void);
 void show_plugin_palette_ctx(uint8_t ctx);
 const plugin_entry_t *plugin_get_entry(uint8_t slot);
+#ifndef __CPM__
+void plugin_cleanup(void);
+int  plugin_load_so(const char *so_path);
+const se_plugin_desc_t *plugin_get_so_desc(uint8_t slot);
+int  plugin_cfg_save(void);
+#endif
 
 #ifdef __cplusplus
 }

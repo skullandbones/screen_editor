@@ -17,6 +17,7 @@
 #include "include/editor.h"
 #include "include/ui.h"
 #include "include/file_io.h"
+#include "include/plugin.h"
 #include "include/hal.h"
 
 int main(int argc, char **argv)
@@ -26,7 +27,7 @@ int main(int argc, char **argv)
     if (argc > 1) {
         if (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0) {
             printf("Usage: %s [filename]\n", argv[0]);
-            printf("SE Screen Editor - Linux Native Profile (v1.2.0)\n");
+            printf("SE Screen Editor - Linux Native Profile (v1.2.1)\n");
             return 0;
         }
         target_file = argv[1];
@@ -38,6 +39,8 @@ int main(int argc, char **argv)
     buffer_init();
     ui_init();
     editor_init();
+    plugin_init_registry();
+    plugin_autoload_mgr();
 
     if (target_file) {
         char clean_name[256];
@@ -60,7 +63,8 @@ int main(int argc, char **argv)
 
     editor_main_loop();
 
-    /* Clean exit: Clear screen via TERM_INIT and emit canonical exit banner */
+    /* Clean exit: Unload plugins, reset terminal, emit canonical exit banner */
+    plugin_cleanup();
     hal_console_puts("\033[0m\033[?25h\033[2J\033[H");
     hal_console_puts("\r\nExiting SE. Returned to OS prompt.\r\n");
     hal_console_show_cursor();

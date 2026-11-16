@@ -42,6 +42,19 @@ following tools:
   Linux Ada profile (`se-ada`).
 * **Algol 68 Genie (`a68g`)**: Algol 68 compiler-interpreter used to run
   and validate the native Linux Algol-68 profile (`se-a68`).
+* **Go Toolchain (`go`)**: Go compiler and toolchain (version 1.22+ or 1.27+)
+  used to build and validate the native Linux Go profile (`se-go`).
+* **Steel Bank Common Lisp (`sbcl`)**: Common Lisp compiler and runtime
+  (version 2.4+ or 2.6+) used to build and validate the native Linux LISP
+  profile (`se-lisp`).
+* **Perl 5 (`perl`)**: Perl 5 interpreter (version 5.20+ or 5.38+) used to run
+  and validate the native Linux Perl profile (`se-pl`).
+* **GNU Fortran (`gfortran`)**: Modern Fortran (Fortran 2008/2018) compiler
+  used to build the native Linux Fortran profile (`se-for`).
+* **GCC / Clang C++ (`g++` / `clang++`)**: Modern C++ compiler supporting
+  C++20 used to build the native Linux C++ profile (`se-cpp`).
+* **OpenJDK (`javac` and `java`)**: Java Development Kit (version 21+)
+  used to compile and run the native Linux Java profile (`se-java`).
 * **RomWBW Tools & `cpmtools`**: Host Linux tools (`cpmcp`, `cpmrm`, and
   `diskdefs`) used to create and manipulate CP/M disk images (`hd1k_combo.img`).
 
@@ -168,10 +181,16 @@ make se-next-native    # Native NextZXOS binaries (SE.NEX, .se)
 
 # 3. Build native Linux targets:
 make se-linux          # Linux native C profile
+make se-cpp            # Linux native C++ profile (se-cpp)
+make se-java           # Linux native Java profile (se-java)
 make se-rs             # Linux native Rust profile
 make se-pas            # Linux native Free Pascal binary (se-pas)
 make se-ada            # Linux native Ada profile
 make se-a68            # Linux native Algol-68 profile (se-a68)
+make se-go             # Linux native Go profile (se-go)
+make se-lisp           # Linux native Common Lisp profile (se-lisp)
+make se-pl             # Linux native Perl profile (se-pl)
+make se-for            # Linux native Fortran profile (se-for)
 
 # 4. Build plugins only (ROT13, WORDCNT, BEAUTIFY, FATFS, etc.):
 make plugins
@@ -187,8 +206,13 @@ make check-lines
 # 7. Run test suites:
 make test              # Fast sanity integration test
 make test-conformity   # Full regression suite
+make test-cpp          # Linux native C++ automated test suite
+make test-java         # Linux native Java automated test suite
 make test-pascal       # Linux Native Pascal automated test suite
 make test-ada          # Linux native Ada test suite
+make test-go           # Linux native Go test suite
+make test-lisp         # Linux native Common Lisp test suite
+make test-pl           # Linux native Perl automated test suite
 make test-monkey       # Drunken monkey chaos / fuzz test suite
 make view-monkey       # Launch visual HTML / TUI session player
 
@@ -497,6 +521,7 @@ the expected golden row versus the actual candidate row.
 | `--pascal` | Target native Linux Free Pascal profile (`se-pas`). |
 | `--ada` | Target native Linux GNAT Ada profile (`se-ada`). |
 | `--a68` | Target native Linux Algol 68 profile (`se-a68`). |
+| `--fortran` | Target native Linux Fortran profile (`se-for`). |
 | `--output <file>` | Append all 17 formatted ASCII screen captures to file. |
 | `--record <file>` | Record a new golden reference baseline file. |
 | `--compare <file>` | Compare tour steps against golden reference file. |
@@ -509,9 +534,9 @@ expected cross-profile divergencies while strictly enforcing spatial framing,
 prompts, borders, and UI/UX invariants:
 
 * **Status Bar Platform Tags**: The normalizer tolerates platform tags (`CP/M`,
-  `Linux`, `Python`, `FreePascal`, `Ada`, `Algol68`) and dynamic free memory
-  readouts on Row 24 while strictly validating status bar geometry, line/col
-  counters, and active filename indicators.
+  `Linux`, `Python`, `FreePascal`, `Ada`, `Algol68`, `Fortran`) and dynamic
+  free memory readouts on Row 24 while strictly validating status bar
+  geometry, line/col counters, and active filename indicators.
 * **About Screen Metadata**: Permitted variations in platform architecture
   strings, compiler IDs, and release dates are accommodated while validating
   modal borders, key action legends, and banner placement.
@@ -849,8 +874,9 @@ Launch the native editor directly from your terminal:
   box, Extended Memory Map, Configuration Manager, and Directory Browser.
 * **Editing & Block Operations**: In-place block marking (`Ctrl+K`), copy, move,
   delete, search & replace (`Ctrl+F`, `Ctrl+N`, `Ctrl+R`), and auto-indent.
-* **Built-in Plugins**: Built-in ROT13, Word Count, and Code Beautifier
-  executable via the Archetype D Plugin Palette dialog (`Ctrl+P`).
+* **Loadable Plugins**: Loadable ROT13, Word Count, and Code Beautifier shared
+  libraries (`.so`) executable via Plugin Palette dialog (`Ctrl+P`).
+  Built-in plugins are avoided in preference to loadable `.so` plugins.
 
 ### 4. Running Pascal SE Test Cases
 
@@ -887,7 +913,7 @@ specified in [`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
 
 It provides high reliability through Ada's strong typing, modular packages,
 dynamic line buffering, Tier 1/2 UI state machines, termios raw terminal I/O,
-and built-in plugins (ROT13, Word Count, and Beautifier).
+and loadable `.so` plugins (ROT13, Word Count, and Beautifier).
 
 ### 1. Ada Toolchain Installation
 
@@ -1078,6 +1104,565 @@ python3 tests/test_linux_native.py --a68
 
 ---
 
+## Native Linux Go Profile (`se-go`)
+
+`se-go` is the native Linux port of SE (Screen Editor) implemented in Go,
+strictly conforming to the canonical user experience and visual design
+specified in [`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+### 1. Go Toolchain Installation
+
+Building and running `se-go` requires the Go toolchain (version 1.22 or
+later; 1.27+ recommended).
+
+#### Package Manager Installation
+
+Install Go on host Linux distributions:
+
+* **Ubuntu / Debian / Linux Mint**:
+  ```bash
+  sudo apt update
+  sudo apt install -y golang-go
+  ```
+
+* **Fedora / RHEL**:
+  ```bash
+  sudo dnf install -y golang
+  ```
+
+* **Arch Linux / Manjaro**:
+  ```bash
+  sudo pacman -S --needed go
+  ```
+
+#### Workspace Toolchain (Official Binary Tarball)
+
+If system package managers are unavailable or an unprivileged local toolchain
+is preferred, the official Go binary archive can be unpacked into the project
+tools directory:
+
+```bash
+# Download official Go release tarball:
+curl -L -o /tmp/go.tar.gz https://go.dev/dl/go1.27.3.linux-amd64.tar.gz
+
+# Verify SHA256 checksum:
+SHA="65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40"
+echo "$SHA  /tmp/go.tar.gz" | sha256sum -c -
+
+# Extract into workspace tools directory:
+tar -C /home/ai_user/projects/experiment/tools -xzf /tmp/go.tar.gz
+rm -f /tmp/go.tar.gz
+
+# Verify installation:
+/home/ai_user/projects/experiment/tools/go/bin/go version
+```
+
+To configure shell access, add the Go binary path to `PATH` or create
+symlinks:
+
+```bash
+mkdir -p ~/.local/bin
+ln -sf /home/ai_user/projects/experiment/tools/go/bin/go ~/.local/bin/go
+ln -sf /home/ai_user/projects/experiment/tools/go/bin/gofmt \
+  ~/.local/bin/gofmt
+```
+
+### 2. Building `se-go`
+
+To compile the Go native binary from the repository root:
+
+```bash
+# Build se-go binary:
+go build -o se-go ./ports/go/cmd/se-go
+
+# Clean build artifacts:
+rm -f se-go
+```
+
+The resulting executable `se-go` is placed in the project root directory.
+
+### 3. Running `se-go`
+
+`se-go` can be launched directly from the Linux terminal:
+
+```bash
+# Launch interactive editor:
+./se-go
+
+# Display command-line usage and options:
+./se-go --help
+```
+
+---
+
+## Native Linux LISP Profile (`se-lisp`)
+
+`se-lisp` is the native Linux port of SE (Screen Editor) implemented in
+Common Lisp (SBCL), strictly conforming to the canonical user experience
+and visual design specified in [`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+### 1. Common Lisp Toolchain Installation
+
+Building and running `se-lisp` requires Steel Bank Common Lisp (`sbcl`,
+version 2.4 or later; 2.6.10+ recommended).
+
+#### Package Manager Installation
+
+Install SBCL on host Linux distributions:
+
+* **Ubuntu / Debian / Linux Mint**:
+  ```bash
+  sudo apt update
+  sudo apt install -y sbcl
+  ```
+
+* **Fedora / RHEL**:
+  ```bash
+  sudo dnf install -y sbcl
+  ```
+
+* **Arch Linux / Manjaro**:
+  ```bash
+  sudo pacman -S --needed sbcl
+  ```
+
+#### Workspace Toolchain (Official Binary Release)
+
+If system package managers are unavailable or an unprivileged local toolchain
+is preferred, the official SBCL binary release archive can be unpacked and
+installed into the project tools directory:
+
+```bash
+# Download official SBCL release tarball:
+URL="http://prdownloads.sourceforge.net/sbcl"
+curl -L -o /tmp/sbcl.tar.bz2 \
+  "$URL/sbcl-2.6.10-x86-64-linux-binary.tar.bz2"
+
+# Verify SHA256 checksum:
+SHA="96e26b0be3aa6ca2a3f03dfd5fc117647fffb96790a9c235e8dcf27df2eba726"
+echo "$SHA  /tmp/sbcl.tar.bz2" | sha256sum -c -
+
+# Unpack and install into workspace tools directory:
+tar -C /tmp -xjf /tmp/sbcl.tar.bz2
+cd /tmp/sbcl-2.6.10-x86-64-linux
+INSTALL_ROOT=/home/ai_user/projects/experiment/tools/sbcl sh install.sh
+rm -f /tmp/sbcl.tar.bz2
+
+# Verify installation:
+/home/ai_user/projects/experiment/tools/sbcl/bin/sbcl --version
+```
+
+To configure shell access, add the SBCL binary path to `PATH` or create
+symlinks:
+
+```bash
+mkdir -p ~/.local/bin
+ln -sf /home/ai_user/projects/experiment/tools/sbcl/bin/sbcl ~/.local/bin/sbcl
+```
+
+### 2. Building `se-lisp`
+
+To compile the native Common Lisp standalone binary from the repository root:
+
+```bash
+# Build se-lisp binary:
+make se-lisp
+
+# Or build directly with SBCL:
+sbcl --noinform --non-interactive \
+  --load ports/lisp/build.lisp
+
+# Clean build artifacts:
+rm -f se-lisp
+```
+
+The resulting executable `se-lisp` is placed in the project root directory.
+
+### 3. Running `se-lisp`
+
+`se-lisp` can be launched directly from the Linux terminal:
+
+```bash
+# Launch interactive editor:
+./se-lisp
+
+# Display command-line usage and options:
+./se-lisp --help
+```
+
+---
+
+## Native Linux Perl Profile (`se-pl`)
+
+`se-pl` is the native Linux port of SE (Screen Editor) implemented in Perl 5,
+strictly conforming to the canonical user experience and visual design
+specified in [`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+### 1. Perl Toolchain Installation
+
+Running and validating `se-pl` requires Perl 5 (version 5.20 or later; 5.38+
+recommended). Core modules utilized (`POSIX`, `IO::Select`, `FindBin`,
+`Getopt::Long`, `File::Basename`) are included in standard Perl distributions.
+
+#### Package Manager Installation
+
+Install Perl 5 on host Linux distributions:
+
+* **Ubuntu / Debian / Linux Mint**:
+  ```bash
+  sudo apt update
+  sudo apt install -y perl perl-base
+  ```
+
+* **Fedora / RHEL**:
+  ```bash
+  sudo dnf install -y perl
+  ```
+
+* **Arch Linux / Manjaro**:
+  ```bash
+  sudo pacman -S --needed perl
+  ```
+
+### 2. Building `se-pl`
+
+To stage and install the Perl executable launcher in the repository root:
+
+```bash
+# Build / stage se-pl launcher:
+make se-pl
+
+# Or install manually from ports directory:
+cp ports/perl/bin/se-pl se-pl
+chmod +x se-pl
+
+# Clean build artifacts:
+rm -f se-pl
+```
+
+The resulting executable `se-pl` is placed in the project root directory.
+
+### 3. Running `se-pl`
+
+`se-pl` can be launched directly from the Linux terminal:
+
+```bash
+# Launch interactive editor:
+./se-pl
+
+# Open a specific file directly:
+./se-pl filename.txt
+
+# Display command-line usage and options:
+./se-pl --help
+```
+
+### 4. Running the Perl Test Suite
+
+The native Linux test harness validates `se-pl` across headless PTY sessions:
+
+```bash
+# Run test suite via make:
+make test-pl
+
+# Or execute test runner directly:
+python3 tests/test_linux_native.py --pl
+```
+
+---
+
+## Native Linux Fortran Profile (`se-for`)
+
+`se-for` is the native Linux port of SE (Screen Editor) implemented in modern
+Fortran (Fortran 2008/2018), strictly conforming to the canonical user
+experience and visual design specified in
+[`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+### 1. Fortran Toolchain Installation
+
+Building and running `se-for` requires GNU Fortran (`gfortran`) version 9 or
+later (11+ recommended), supporting modern Fortran standard features and the
+`ISO_C_BINDING` module for POSIX system call interoperability.
+
+#### Package Manager Installation
+
+Install GNU Fortran on host Linux distributions:
+
+* **Ubuntu / Debian / Linux Mint**:
+  ```bash
+  sudo apt update
+  sudo apt install -y gfortran
+  ```
+
+* **Fedora / RHEL / CentOS**:
+  ```bash
+  sudo dnf install -y gcc-gfortran
+  ```
+
+* **Arch Linux / Manjaro**:
+  ```bash
+  sudo pacman -S --needed gcc-fortran
+  ```
+
+* **Verify Installation**:
+  ```bash
+  gfortran --version
+  ```
+
+### 2. Building `se-for`
+
+From the repository root:
+
+```bash
+# Compile se-for using the detected or system GFortran compiler:
+make se-for
+
+# Or explicitly pass the path to the GFortran compiler binary:
+make se-for GFORTRAN=/path/to/gfortran
+
+# Clean build artifacts:
+make clean
+```
+
+The resulting executable `se-for` is placed in the project root directory.
+Compiled module interfaces (`*.mod`) and object files (`*.o`) are placed in
+`ports/fortran/build/`.
+
+### 3. Running `se-for`
+
+`se-for` can be launched directly from the Linux terminal:
+
+```bash
+# Launch interactive editor with an empty scratchpad:
+./se-for
+
+# Open a specific file at Line 1:
+./se-for filename.txt
+
+# Open a file and jump directly to Line 42:
+./se-for filename.txt:42
+
+# Display command-line usage and options:
+./se-for --help
+```
+
+### 4. Running the Fortran Test Suite
+
+The native Linux test harness validates `se-for` across headless PTY sessions:
+
+```bash
+# Run Fortran test suite via make:
+make test-for
+
+# Or execute individual test harnesses directly:
+python3 tests/test_editor_headless.py --fortran
+python3 tests/test_shell_terminal_restore.py --fortran
+python3 tests/test_directory_navigation.py --fortran
+```
+
+---
+
+## Native Linux C++ Profile (`se-cpp`)
+
+`se-cpp` is the native Linux port of SE (Screen Editor) implemented in modern
+C++ (C++20), strictly conforming to the canonical user experience and visual
+design specified in [`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+### 1. C++ Toolchain Installation
+
+Building and running `se-cpp` requires a C++ compiler supporting the C++20
+standard (such as GCC 10+ or Clang 11+).
+
+#### Package Manager Installation
+
+Install a modern C++ compiler on host Linux distributions:
+
+* **Ubuntu / Debian / Linux Mint**:
+  ```bash
+  sudo apt update
+  sudo apt install -y g++ build-essential
+  ```
+
+* **Fedora / RHEL / CentOS**:
+  ```bash
+  sudo dnf install -y gcc-c++
+  ```
+
+* **Arch Linux / Manjaro**:
+  ```bash
+  sudo pacman -S --needed gcc
+  ```
+
+* **Verify Installation**:
+  ```bash
+  g++ --version
+  ```
+
+### 2. Building `se-cpp`
+
+From the repository root:
+
+```bash
+# Compile se-cpp using the default g++ compiler:
+make se-cpp
+
+# Or explicitly pass an alternative compiler (e.g. clang++):
+make se-cpp CXX=clang++
+
+# Clean build artifacts:
+make clean
+```
+
+The resulting executable `se-cpp` is placed in the project root directory.
+
+### 3. Running `se-cpp`
+
+`se-cpp` can be launched directly from the Linux terminal:
+
+```bash
+# Launch interactive editor with an empty scratchpad:
+./se-cpp
+
+# Open a specific file at Line 1:
+./se-cpp filename.txt
+
+# Open a file and jump directly to Line 42:
+./se-cpp filename.txt:42
+
+# Display command-line usage and options:
+./se-cpp --help
+```
+
+### 4. Running the C++ Test Suite
+
+The native Linux test harnesses validate `se-cpp` across headless PTY sessions:
+
+```bash
+# Run C++ test suite via make:
+make test-cpp
+
+# Or execute individual test harnesses directly:
+python3 tests/test_shell_terminal_restore.py --cpp
+python3 tests/test_directory_navigation.py --se-cpp
+python3 tests/test_linux_native.py --cpp
+python3 tests/test_editor_headless.py --cpp
+```
+
+---
+
+## Native Linux Java Profile (`se-java`)
+
+`se-java` is the native Linux port of SE (Screen Editor) implemented in Java
+(OpenJDK 21+), strictly conforming to the canonical user experience and visual
+design specified in [`docs/UI_UX_DESIGN.md`](docs/UI_UX_DESIGN.md).
+
+### 1. Java Toolchain Installation
+
+Building and running `se-java` requires OpenJDK 21 or later (`javac`
+and `java`).
+
+#### Package Manager Installation
+
+Install OpenJDK 21 on host Linux distributions:
+
+* **Ubuntu / Debian / Linux Mint**:
+  ```bash
+  sudo apt update
+  sudo apt install -y openjdk-21-jdk
+  ```
+
+* **Fedora / RHEL / CentOS**:
+  ```bash
+  sudo dnf install -y java-21-openjdk-devel
+  ```
+
+* **Arch Linux / Manjaro**:
+  ```bash
+  sudo pacman -S --needed jdk21-openjdk
+  ```
+
+#### Portable / Standalone Archive Installation
+
+Alternatively, download and extract an OpenJDK binary archive (e.g. Eclipse
+Temurin or Oracle OpenJDK):
+
+```bash
+# Extract JDK archive to tools directory:
+mkdir -p tools
+tar -xzf openjdk-21*_linux-x64_bin.tar.gz -C tools/
+
+# Symlink to standard tools/jdk location:
+ln -sfn tools/jdk-21* tools/jdk
+export PATH="$PWD/tools/jdk/bin:$PATH"
+```
+
+The `se-java` launcher and Makefile automatically inspect `tools/jdk/bin/javac`
+and standard system paths.
+
+* **Verify Installation**:
+  ```bash
+  javac -version
+  java -version
+  ```
+
+### 2. Building `se-java`
+
+From the repository root:
+
+```bash
+# Compile se-java using javac toolchain via Makefile:
+make se-java
+
+# Or explicitly pass an alternative javac path (e.g. custom JDK):
+make se-java JAVAC=/path/to/jdk/bin/javac
+
+# Or compile manually using javac:
+mkdir -p ports/java/build
+javac -d ports/java/build ports/java/src/se/*.java
+cp -f ports/java/bin/se-java se-java
+chmod +x se-java
+
+# Clean build artifacts:
+make clean
+```
+
+The resulting launcher `se-java` is placed in the project root directory.
+
+### 3. Running `se-java`
+
+`se-java` can be launched directly from the Linux terminal:
+
+```bash
+# Launch interactive editor with an empty scratchpad:
+./se-java
+
+# Open a specific file at Line 1:
+./se-java filename.txt
+
+# Open a file and jump directly to Line 42:
+./se-java filename.txt:42
+
+# Display command-line usage and options:
+./se-java --help
+```
+
+### 4. Running the Java Test Suite
+
+The native Linux test harnesses validate `se-java` across headless PTY sessions:
+
+```bash
+# Run Java test suite via make:
+make test-java
+
+# Or execute individual test harnesses directly:
+python3 tests/test_shell_terminal_restore.py --java
+python3 tests/test_directory_navigation.py --java
+python3 tests/test_browser_file_management.py --java
+python3 tests/test_linux_native.py --java
+```
+
+---
+
 ## Project Structure
 
 ```
@@ -1088,9 +1673,15 @@ screen_editor/
 ├── CODING_GUIDELINES.md    # Coding and formatting standards
 ├── requirements.txt        # Python dependencies for tests & tools
 ├── SE.COM                  # Assembled CP/M binary
+├── se-cpp                  # Linux native C++ binary
+├── se-java                 # Linux native Java executable launcher
 ├── se-pas                  # Linux native Free Pascal binary
 ├── se-ada                  # Linux native Ada binary
 ├── se-a68                  # Linux native Algol-68 binary launcher
+├── se-go                   # Linux native Go binary
+├── se-lisp                 # Linux native Common Lisp binary
+├── se-pl                   # Linux native Perl launcher / binary
+├── se-for                  # Linux native Fortran binary
 ├── src/
 │   └── se.asm              # 100% Z80 assembly editor implementation
 ├── ports/                  # Native multi-language platform ports
@@ -1098,9 +1689,26 @@ screen_editor/
 │   │   ├── build/          # Build and validation directory
 │   │   └── src/            # Algol 68 source files (se_a68.a68, etc.)
 │   ├── ada/                # Linux native Ada 2012 profile (se-ada)
+│   ├── cpp/                # C++ native Linux profile (se-cpp)
+│   │   ├── include/        # Headers (se_buffer.hpp, se_editor.hpp, etc.)
+│   │   └── src/            # C++ sources (main.cpp, se_buffer.cpp, etc.)
+│   ├── fortran/            # Fortran native Linux profile (se-for)
+│   │   ├── build/          # Compiled module (.mod) and object (.o) outputs
+│   │   └── src/            # Fortran source modules (se_editor.f90, etc.)
+│   ├── go/                 # Go native Linux profile (se-go)
+│   ├── java/               # Java native Linux profile (se-java)
+│   │   ├── bin/            # Launcher script (se-java)
+│   │   ├── build/          # Compiled class files
+│   │   └── src/se/         # Java source files (Editor.java, HAL.java, etc.)
+│   ├── lisp/               # Common Lisp native Linux profile (se-lisp)
+│   │   ├── build.lisp      # SBCL standalone image compilation script
+│   │   └── src/            # Common Lisp source files (main.lisp, etc.)
 │   ├── pascal/             # Free Pascal native Linux profile (se-pas)
 │   │   ├── build/          # Compiled Free Pascal unit outputs (.ppu, .o)
 │   │   └── src/            # Pascal units (SeBuffer, SeHal, SeUiRender, etc.)
+│   ├── perl/               # Perl 5 native Linux profile (se-pl)
+│   │   ├── bin/            # Executable launcher scripts (se-pl)
+│   │   └── lib/SE/         # Modular Perl packages (Buffer, Modal, etc.)
 │   ├── python/             # Python 3 native Linux profile
 │   └── rust/               # Rust native Linux profile (se-rs)
 ├── plugins/                # Modular CP/M 3 plugin subsystem (PRL / OVL)

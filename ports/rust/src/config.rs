@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
-pub const SE_VERSION_STR: &str = "v1.2.0";
+pub const SE_VERSION_STR: &str = "v1.2.1";
 
 pub const COLS_80: u8 = 80;
 pub const ROWS_24: u8 = 24;
@@ -49,6 +49,7 @@ pub const KEY_CTRL_V: u8 = 0x16;
 pub const KEY_CTRL_W: u8 = 0x17;
 pub const KEY_CTRL_X: u8 = 0x18;
 pub const KEY_CTRL_Y: u8 = 0x19;
+pub const KEY_CTRL_Z: u8 = 0x1A;
 pub const KEY_ESC: u8 = 0x1B;
 pub const KEY_BS: u8 = 0x7F;
 pub const KEY_BS_ALT: u8 = 0x08;
@@ -63,6 +64,10 @@ pub const KEY_PGUP: u8 = 0x86;
 pub const KEY_PGDN: u8 = 0x87;
 pub const KEY_DEL: u8 = 0x88;
 pub const KEY_INS: u8 = 0x89;
+pub const KEY_SHIFT_UP: u8 = 0x8A;
+pub const KEY_SHIFT_DOWN: u8 = 0x8B;
+pub const KEY_SHIFT_LEFT: u8 = 0x8C;
+pub const KEY_SHIFT_RIGHT: u8 = 0x8D;
 
 pub const FMT_CPM: u8 = 0;
 pub const FMT_LINUX: u8 = 1;

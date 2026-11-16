@@ -18,7 +18,7 @@ PR include "se_editor.a68" PR
 
 BEGIN
   PROC print usage = (STRING p) VOID: (
-    print(("SE.COM (v1.2.0) - Screen Editor (Linux Native Profile)", newline));
+    print(("SE.COM (v1.2.1) - Screen Editor (Linux Native Profile)", newline));
     print(("Usage: ", p, " [options] [filename[:line]]", newline));
     print(("Options:", newline));
     print(("  -l <line>         Jump to specified line number", newline));
@@ -99,6 +99,10 @@ BEGIN
       VOID(config load)
     FI;
 
+    # Initialize plugin registry and autoload configured plugins #
+    plugin init registry;
+    plugin autoload mgr;
+
     # Initialize terminal and screen #
     hal console init;
 
@@ -135,6 +139,7 @@ BEGIN
     OD;
 
     # Clean exit and terminal restoration #
+    plugin cleanup;
     hal console cleanup
   FI
 END

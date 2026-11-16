@@ -338,8 +338,11 @@ class DocumentBuffer:
     def solidify_block(self):
         """Solidify dynamic block selection to locked bounds."""
         if self.block_active == 1:
-            self.block_end_row = self.cursor_row
-            self.block_end_col = self.cursor_col
+            sr, sc, er, ec = self.get_normalized_block()
+            self.block_start_row = sr
+            self.block_start_col = sc
+            self.block_end_row = er
+            self.block_end_col = ec
             self.block_active = 2
 
     def get_normalized_block(self) -> Tuple[int, int, int, int]:
@@ -347,14 +350,23 @@ class DocumentBuffer:
         Return normalized (start_row, start_col, end_row, end_col)
         where start <= end. Dynamic blocks follow the active cursor.
         """
+        if self.block_active == 2:
+            return (
+                self.block_start_row,
+                self.block_start_col,
+                self.block_end_row,
+                self.block_end_col,
+            )
+
         r1, c1 = self.block_start_row, self.block_start_col
-        if self.block_active == 1:
-            r2, c2 = self.cursor_row, self.cursor_col
+        r2, c2 = self.cursor_row, self.cursor_col
+
+        if r1 < r2 or (r1 == r2 and c1 <= c2):
+            return r1, c1, r2, c2
+        elif r1 > r2:
+            return r2, c2 + 1, r1, c1 + 1
         else:
-            r2, c2 = self.block_end_row, self.block_end_col
-        if (r1, c1) > (r2, c2):
-            return r2, c2, r1, c1
-        return r1, c1, r2, c2
+            return r1, c2 + 1, r1, c1 + 1
 
     def get_selected_text(self) -> str:
         """Return selected block text without modifying clipboard."""
@@ -399,10 +411,7 @@ class DocumentBuffer:
             self.solidify_block()
 
         r1, c1, r2, c2 = self.get_normalized_block()
-        if self.is_cursor_in_block() and (self.cursor_row, self.cursor_col) != (
-            r1,
-            c1,
-        ):
+        if self.is_cursor_in_block():
             return False
 
         text = self.get_selected_text()
@@ -448,6 +457,8 @@ class DocumentBuffer:
             if lines_added > 0:
                 self.block_start_row = r1 + lines_added
                 self.block_end_row = r2 + lines_added
+                self.block_start_col = c1
+                self.block_end_col = c2
         elif orig_cur_row == r1 and orig_cur_col <= c1:
             if lines_added > 0:
                 shift_col = len(parts[-1]) + (c1 - orig_cur_col)
@@ -456,6 +467,8 @@ class DocumentBuffer:
                 self.block_end_row = r2 + lines_added
                 if r1 == r2:
                     self.block_end_col = len(parts[-1]) + (c2 - orig_cur_col)
+                else:
+                    self.block_end_col = c2
             else:
                 span = len(parts[0])
                 self.block_start_row = r1
@@ -558,14 +571,10 @@ class DocumentBuffer:
         if format_cpm is None:
             format_cpm = self.format_cpm
 
-        r1, c1, r2, c2 = self.get_normalized_block()
-        if r1 == r2:
-            parts = [self.lines[r1][c1:c2]]
-        else:
-            parts = [self.lines[r1][c1:]]
-            for r in range(r1 + 1, r2):
-                parts.append(self.lines[r])
-            parts.append(self.lines[r2][:c2])
+        r1, _c1, r2, _c2 = self.get_normalized_block()
+        parts = [
+            self.lines[r] for r in range(r1, min(r2 + 1, len(self.lines)))
+        ]
 
         sep = b"\r\n" if format_cpm else b"\n"
         try:
@@ -741,7 +750,7 @@ class DocumentBuffer:
             if not self.lines:
                 self.lines = [""]
 
-            self.filename = os.path.basename(path)
+            self.filename = path
             self.has_file = True
             self.cursor_row = 0
             self.cursor_col = 0
@@ -769,7 +778,7 @@ class DocumentBuffer:
                 if format_cpm:
                     f.write(b"\x1a")  # CP/M EOF marker
 
-            self.filename = os.path.basename(path)
+            self.filename = path
             self.has_file = True
             self.format_cpm = format_cpm
             self.modified = False

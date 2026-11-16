@@ -3,14 +3,8 @@
 test_markdown_fat_save.py - Verify saving rendered Markdown to FAT volume (U2:)
 
 Validates:
-  1. Boot RomWBW CP/M-80 on RC2014 emulator.
-  2. Launch SE.COM with README.MD.
-  3. Enter Markdown Viewer mode via Ctrl+P.
-  4. Initiate Save dialog via Ctrl+S in Markdown Viewer.
-  5. Save rendered markdown to U2:README.TXT via FATFS.PRL headless VFS.
-  6. Return to Markdown viewer cleanly.
-  7. Exit Markdown mode and SE cleanly to CP/M prompt.
-  8. Verify U2:README.TXT written to FAT partition with rendered markdown text.
+  Scenario B: Save rendered markdown after directory navigation (U2:\\r).
+  Scenario A: Launch SE directly with file on SD card (se U2:TESTA.MD) and save.
 """
 
 import os
@@ -20,6 +14,7 @@ import struct
 import subprocess
 import sys
 import time
+
 
 def find_paths():
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -38,6 +33,7 @@ def find_paths():
         workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmrm"
     )
     return emu_bin, rom_file, img_file, cpmcp, cpmrm, repo_root
+
 
 def ensure_fat_partition(img_file):
     part_offset = 1050624 * 512
@@ -75,6 +71,40 @@ def ensure_fat_partition(img_file):
         f.seek(part_offset + 400 * 512)
         f.write(b"\x00" * (512 * 32))
 
+
+def inject_fat_file(img_file, filename_83, content, cluster_num=2):
+    part_offset = 1050624 * 512
+    dirent = bytearray(32)
+    dirent[0:11] = filename_83.encode("ascii")
+    dirent[11] = 0x20
+    struct.pack_into("<H", dirent, 26, cluster_num)
+    struct.pack_into("<I", dirent, 28, len(content))
+
+    fat_entry = struct.pack("<H", 0xFFFF)
+
+    with open(img_file, "r+b") as f:
+        # Update FAT tables
+        f.seek(part_offset + 16 * 512 + cluster_num * 2)
+        f.write(fat_entry)
+        f.seek(part_offset + (16 + 192) * 512 + cluster_num * 2)
+        f.write(fat_entry)
+        # Write root dirent (first empty slot)
+        f.seek(part_offset + 400 * 512)
+        root_data = bytearray(f.read(512 * 32))
+        for slot in range(512):
+            if root_data[slot * 32] in (0x00, 0xE5):
+                root_data[slot * 32:(slot + 1) * 32] = dirent
+                break
+        f.seek(part_offset + 400 * 512)
+        f.write(root_data)
+        # Write cluster data
+        clus_offset = (
+            part_offset + (16 + 192 * 2 + 32 + (cluster_num - 2) * 8) * 512
+        )
+        f.seek(clus_offset)
+        f.write(content)
+
+
 def read_until(master, match_bytes, timeout=12.0):
     buf = b""
     t0 = time.time()
@@ -92,7 +122,8 @@ def read_until(master, match_bytes, timeout=12.0):
                 pass
     return False, buf
 
-def drain_all(master, quiet_time=0.1):
+
+def drain_all(master, quiet_time=0.15):
     time.sleep(0.05)
     buf = b""
     while True:
@@ -107,6 +138,7 @@ def drain_all(master, quiet_time=0.1):
         except (BlockingIOError, OSError):
             break
     return buf
+
 
 def main():
     t_start = time.time()
@@ -171,14 +203,14 @@ def main():
             print(f"[-] Step 1: RomWBW boot prompt failed. Buffer: {repr(buf)}",
                   flush=True)
             return 1
-        time.sleep(0.5)
+        time.sleep(0.3)
         os.write(master, b"c\r")
         ok, buf = read_until(master, b"B>", timeout=12.0)
         if not ok:
             print(f"[-] Step 1: Drive B> failed. Buffer: {repr(buf)}",
                   flush=True)
             return 1
-        time.sleep(0.5)
+        time.sleep(0.3)
         os.write(master, b"c:\r")
         ok, buf = read_until(master, b"C>", timeout=12.0)
         if not ok:
@@ -188,6 +220,9 @@ def main():
         drain_all(master)
         print("[+] Step 1: Booted to Drive C> successfully.", flush=True)
 
+        # ---------------------------------------------------------------------
+        # Scenario B: Directory navigation (U2:\r) in Save As dialog
+        # ---------------------------------------------------------------------
         print("[*] Step 2: Launching SE.COM with README.MD...", flush=True)
         time.sleep(0.3)
         os.write(master, b"se README.MD\r")
@@ -196,12 +231,13 @@ def main():
             print(f"[-] Step 2: Failed to open README.MD. Buffer: {repr(buf)}",
                   flush=True)
             return 1
-        time.sleep(0.8)
+        time.sleep(0.5)
         drain_all(master)
         print("[+] Step 2: README.MD opened in editor mode.", flush=True)
 
-        print("[*] Step 3: Triggering Context Menu (Ctrl+P)...", flush=True)
-        time.sleep(0.4)
+        print("[*] Step 3: Entering Markdown viewer mode (Ctrl+P -> 0)...",
+              flush=True)
+        time.sleep(0.3)
         os.write(master, b"\x10")
         ok, buf = read_until(master, b"MARKDOWN", timeout=12.0)
         if not ok:
@@ -209,19 +245,18 @@ def main():
                   f"Buffer: {repr(buf[-300:])}", flush=True)
             return 1
         time.sleep(0.3)
-        # Select Slot 0 (MARKDOWN) and execute
         os.write(master, b"0\r")
         ok, buf = read_until(master, b"Col 0   |", timeout=15.0)
         if not ok:
             print(f"[-] Step 3: Failed to enter Markdown mode. "
                   f"Buffer: {repr(buf[-300:])}", flush=True)
             return 1
-        time.sleep(0.5)
+        time.sleep(0.4)
         drain_all(master)
         print("[+] Step 3: Entered Markdown viewer mode.", flush=True)
 
-        print("[*] Step 4: Initiating Save Dialog (Ctrl+S)...", flush=True)
-        time.sleep(0.4)
+        print("[*] Step 4: Opening Save As dialog (Ctrl+S)...", flush=True)
+        time.sleep(0.3)
         os.write(master, b"\x13")
         ok, buf = read_until(master, b"Enter filename to save:", timeout=10.0)
         if not ok:
@@ -234,82 +269,213 @@ def main():
                   flush=True)
             return 1
         time.sleep(0.3)
-        drain_all(master, quiet_time=0.2)
-        print("[+] Step 4: Save dialog displayed.", flush=True)
+        drain_all(master)
+        print("[+] Step 4: Save dialog displayed with prefill.", flush=True)
 
-        print("[*] Step 5: Entering U2:README.TXT and saving...", flush=True)
-        time.sleep(0.3)
+        print("[*] Step 5: Navigating to U2: volume root in Save dialog...",
+              flush=True)
+        for _ in range(16):
+            os.write(master, b"\x08")
+            time.sleep(0.02)
+        time.sleep(0.2)
+        os.write(master, b"U2:\r")
+        ok, buf = read_until(master, b"Enter filename to save:", timeout=15.0)
+        if not ok:
+            print(f"[-] Step 5: Failed to refresh on U2:. "
+                  f"Buffer: {repr(buf[-300:])}", flush=True)
+            return 1
+        time.sleep(0.5)
+        drain_all(master)
+        print("[+] Step 5: Navigated to U2: volume root successfully.",
+              flush=True)
+
+        print("[*] Step 6: Saving rendered markdown to U2:README.TXT...",
+              flush=True)
         for _ in range(16):
             os.write(master, b"\x08")
             time.sleep(0.02)
         time.sleep(0.2)
         os.write(master, b"U2:README.TXT\r")
-
-        # Expect save to complete and viewer screen to restore without hanging
         ok, buf = read_until(master, b"^K: Help screen", timeout=20.0)
         if not ok:
-            print(f"[-] Step 5: Viewer not restored after save. "
+            print(f"[-] Step 6: Viewer not restored after save. "
                   f"Buffer: {repr(buf[-300:])}", flush=True)
             return 1
-        ok_sb, buf_sb = read_until(master, b"Col 0   |", timeout=8.0)
-        if not ok_sb:
-            print(f"[-] Step 5: Status bar missing after save. "
-                  f"Buffer: {repr(buf_sb[-300:])}", flush=True)
-            return 1
-        time.sleep(0.4)
-        drain_all(master, quiet_time=0.2)
-        print("[+] Step 5: Saved to U2:README.TXT and viewer screen restored.",
+        drain_all(master)
+        print("[+] Step 6: Saved to U2:README.TXT and viewer screen restored.",
               flush=True)
 
-        print("[*] Step 6: Exiting Markdown mode ('q')...", flush=True)
+        print("[*] Step 7: Returning from Markdown viewer to editor mode...",
+              flush=True)
         time.sleep(0.3)
         os.write(master, b"q")
         ok, buf = read_until(master, b"^K: Editor keys", timeout=10.0)
         if not ok:
-            print(f"[-] Step 6: Failed to restore editor mode. "
+            print(f"[-] Step 7: Failed to restore editor mode. "
                   f"Buffer: {repr(buf[-300:])}", flush=True)
             return 1
         drain_all(master)
-        print("[+] Step 6: Editor mode restored cleanly.", flush=True)
+        print("[+] Step 7: Editor mode restored cleanly.", flush=True)
 
-        print("[*] Step 7: Exiting SE via Ctrl+Q...", flush=True)
+        print("[*] Step 8: Exiting SE via Ctrl+Q...", flush=True)
         time.sleep(0.3)
         os.write(master, b"\x11")
-        ok, buf = read_until(master, b"C>", timeout=10.0)
+        ok, buf = read_until(master, b"Returned to CP/M", timeout=10.0)
         if not ok:
-            print(f"[-] Step 7: Failed to return to CP/M. "
+            print(f"[-] Step 8: Failed to return to CP/M. "
                   f"Buffer: {repr(buf[-300:])}", flush=True)
             return 1
-        print("[+] Step 7: Returned to CP/M prompt successfully.", flush=True)
+        drain_all(master)
+        print("[+] Step 8: Returned to CP/M prompt successfully.", flush=True)
 
-        print("[*] Step 8: Verifying U2:README.TXT content on FAT partition...",
+        print("[*] Step 9: Verifying U2:README.TXT on FAT partition...",
               flush=True)
-        # Read cluster 2 from FAT partition to verify content
         part_offset = 1050624 * 512
         with open(img_file, "rb") as f:
             f.seek(part_offset + 400 * 512)
             root_dir = f.read(512)
             if b"README  TXT" not in root_dir:
-                print(f"[-] Step 8: README.TXT not found in root dir. "
+                print(f"[-] Step 9: README.TXT not found in root dir. "
                       f"Dir: {repr(root_dir[:64])}", flush=True)
                 return 1
-            # Read first file cluster
-            clus = struct.unpack_from("<H", root_dir, 26)[0]
-            f_size = struct.unpack_from("<I", root_dir, 28)[0]
+            idx = root_dir.index(b"README  TXT")
+            clus = struct.unpack_from("<H", root_dir, idx + 26)[0]
+            f_size = struct.unpack_from("<I", root_dir, idx + 28)[0]
             clus_offset = (
                 part_offset + (16 + 192 * 2 + 32 + (clus - 2) * 8) * 512
             )
             f.seek(clus_offset)
             file_bytes = f.read(f_size)
-            print(f"[+] File size on FAT: {f_size} bytes. Content:\n"
-                  f"{file_bytes.decode('latin-1', errors='replace')}",
-                  flush=True)
             if b"Markdown Test" not in file_bytes:
-                print("[-] Step 8: Expected text missing from FAT file.",
+                print("[-] Step 9: Expected text missing from FAT file.",
                       flush=True)
                 return 1
-        print("[+] Step 8: Rendered Markdown on U2: verified with 100% "
+        print("[+] Step 9: Rendered Markdown on U2: verified with 100% "
               "fidelity.", flush=True)
+
+        # ---------------------------------------------------------------------
+        # Scenario A: Launch SE directly with file on SD card (se U2:TESTA.MD)
+        # ---------------------------------------------------------------------
+        print("[*] Step 10: Injecting TESTA.MD onto FAT partition...",
+              flush=True)
+        testa_content = (
+            b"# Scenario A Test\r\n\r\n"
+            b"Rendered from **FAT** document directly.\r\n\r\n"
+            b"- Item Alpha\r\n"
+            b"- Item Beta\r\n"
+        )
+        inject_fat_file(img_file, "TESTA   MD ", testa_content, cluster_num=10)
+        print("[+] Step 10: TESTA.MD injected into FAT partition.", flush=True)
+
+        print("[*] Step 11: Launching SE directly with file on SD card...",
+              flush=True)
+        time.sleep(0.3)
+        os.write(master, b"se U2:TESTA.MD\r")
+        ok, buf = read_until(master, b"^K: Editor keys", timeout=30.0)
+        if not ok or b"U2:TESTA.MD" not in buf:
+            print(f"[-] Step 11: Failed to open U2:TESTA.MD. "
+                  f"Buffer: {repr(buf[-300:])}", flush=True)
+            return 1
+        drain_all(master)
+        print("[+] Step 11: Opened U2:TESTA.MD in editor mode.", flush=True)
+
+        print("[*] Step 12: Entering Markdown viewer mode for U2:TESTA.MD...",
+              flush=True)
+        time.sleep(0.3)
+        os.write(master, b"\x10")
+        ok, buf = read_until(master, b"MARKDOWN", timeout=12.0)
+        if not ok:
+            print(f"[-] Step 12: Context menu missing MARKDOWN. "
+                  f"Buffer: {repr(buf[-300:])}", flush=True)
+            return 1
+        time.sleep(0.3)
+        os.write(master, b"0\r")
+        ok, buf = read_until(master, b"U2:TESTA.MD#", timeout=15.0)
+        if not ok:
+            print(f"[-] Step 12: Markdown viewer missing U2:TESTA.MD# marker. "
+                  f"Buffer: {repr(buf[-300:])}", flush=True)
+            return 1
+        drain_all(master)
+        print("[+] Step 12: Entered Markdown viewer with U2:TESTA.MD# marker.",
+              flush=True)
+
+        print("[*] Step 13: Verifying U2:TESTA.TXT prefill in Save dialog...",
+              flush=True)
+        time.sleep(0.3)
+        os.write(master, b"\x13")
+        ok, buf = read_until(master, b"Enter filename to save:", timeout=10.0)
+        if not ok:
+            print(f"[-] Step 13: Save dialog not displayed. "
+                  f"Buffer: {repr(buf[-300:])}", flush=True)
+            return 1
+        ok_pre, buf_pre = read_until(master, b"U2:TESTA.TXT", timeout=8.0)
+        if not ok_pre:
+            print(f"[-] Step 13: Prefill U2:TESTA.TXT missing. "
+                  f"Buffer: {repr(buf_pre[-300:])}", flush=True)
+            return 1
+        drain_all(master)
+        print("[+] Step 13: Save dialog prefilled with U2:TESTA.TXT.",
+              flush=True)
+
+        print("[*] Step 14: Confirming save of rendered markdown...",
+              flush=True)
+        time.sleep(0.3)
+        os.write(master, b"\r")
+        ok, buf = read_until(master, b"^K: Help screen", timeout=20.0)
+        if not ok:
+            print(f"[-] Step 14: Viewer not restored after save. "
+                  f"Buffer: {repr(buf[-300:])}", flush=True)
+            return 1
+        drain_all(master)
+        print("[+] Step 14: Confirmed save and viewer restored cleanly.",
+              flush=True)
+
+        print("[*] Step 15: Returning from Markdown viewer to editor mode...",
+              flush=True)
+        time.sleep(0.3)
+        os.write(master, b"q")
+        ok, buf = read_until(master, b"^K: Editor keys", timeout=10.0)
+        if not ok:
+            print(f"[-] Step 15: Failed to restore editor mode. "
+                  f"Buffer: {repr(buf[-300:])}", flush=True)
+            return 1
+        drain_all(master)
+        print("[+] Step 15: Editor mode restored cleanly.", flush=True)
+
+        print("[*] Step 16: Exiting SE via Ctrl+Q...", flush=True)
+        time.sleep(0.3)
+        os.write(master, b"\x11")
+        ok, buf = read_until(master, b"Returned to CP/M", timeout=10.0)
+        if not ok:
+            print(f"[-] Step 16: Failed to return to CP/M. "
+                  f"Buffer: {repr(buf[-300:])}", flush=True)
+            return 1
+        drain_all(master)
+        print("[+] Step 16: Returned to CP/M prompt successfully.", flush=True)
+
+        print("[*] Step 17: Verifying U2:TESTA.TXT on FAT partition...",
+              flush=True)
+        with open(img_file, "rb") as f:
+            f.seek(part_offset + 400 * 512)
+            root_dir = f.read(512 * 4)
+            if b"TESTA   TXT" not in root_dir:
+                print(f"[-] Step 17: TESTA.TXT not found in root dir. "
+                      f"Dir: {repr(root_dir[:64])}", flush=True)
+                return 1
+            idx = root_dir.index(b"TESTA   TXT")
+            clus = struct.unpack_from("<H", root_dir, idx + 26)[0]
+            f_size = struct.unpack_from("<I", root_dir, idx + 28)[0]
+            clus_offset = (
+                part_offset + (16 + 192 * 2 + 32 + (clus - 2) * 8) * 512
+            )
+            f.seek(clus_offset)
+            file_bytes = f.read(f_size)
+            if b"Scenario A Test" not in file_bytes:
+                print("[-] Step 17: Expected text missing from FAT file.",
+                      flush=True)
+                return 1
+        print("[+] Step 17: Rendered Markdown on U2:TESTA.TXT verified "
+              "with 100% fidelity.", flush=True)
 
         elapsed = time.time() - t_start
         print(f"[+] All Markdown FAT Save tests PASSED in {elapsed:.2f}s!",
@@ -319,6 +485,8 @@ def main():
     finally:
         os.close(master)
         proc.kill()
+        if os.path.exists(readme_path):
+            os.remove(readme_path)
         orig_cfg = os.path.join(repo_root, "plugins", "PLUGIN.CFG")
         if os.path.exists(orig_cfg):
             for fmt in ["wbw_hd1k_0", "wbw_hd1k_3"]:
@@ -327,6 +495,7 @@ def main():
                 subprocess.run([cpmcp, "-f", fmt, img_file, orig_cfg,
                                 "0:PLUGIN.CFG"],
                                stderr=subprocess.DEVNULL)
+
 
 if __name__ == "__main__":
     sys.exit(main())

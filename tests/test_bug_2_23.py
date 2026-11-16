@@ -194,12 +194,12 @@ def test_bug_2_23(use_sec=False):
     ensure_fat_test_image(img_file)
 
     # Inject latest SE.COM and FATFS.PRL into test image
+    target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
+    target_lower = "0:sec.com" if use_sec else "0:se.com"
+    cmd_name = b"sec" if use_sec else b"se"
     subprocess.run(
-        target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
-        target_lower = "0:sec.com" if use_sec else "0:se.com"
-        subprocess.run(
-            [cpmrm_bin, "-f", "wbw_hd1k_0", img_file, target_cpm,
-             target_lower],
+        [cpmrm_bin, "-f", "wbw_hd1k_0", img_file, target_cpm,
+         target_lower],
         check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     subprocess.run(
@@ -246,9 +246,9 @@ def test_bug_2_23(use_sec=False):
         print("[+] Splash screen loaded.")
         drain_all(master)
 
-        # Ensure 80x24 Classic Mode ('2')
+        # Ensure 80x24 Classic Mode ('1')
         time.sleep(0.3)
-        os.write(master, b"2")
+        os.write(master, b"1")
         ok, out = read_until(master, b"80x24", timeout=6.0)
         assert ok, f"Failed to select 80x24 mode: {out}"
         drain_all(master)
@@ -371,7 +371,7 @@ def test_bug_2_23(use_sec=False):
         # ---------------------------------------------------------------------
         print("[*] Case 2: Testing 120x40 Mode Dialog Compliance...")
         time.sleep(0.3)
-        os.write(master, b"1")  # Switch to 120x40 mode
+        os.write(master, b"2")  # Switch to 120x40 mode
         ok, out = read_until(master, b"120x40", timeout=6.0)
         assert ok, f"Failed to switch to 120x40 mode: {out}"
         time.sleep(0.2)
@@ -389,7 +389,7 @@ def test_bug_2_23(use_sec=False):
         time.sleep(0.3)
         selected = False
         for _ in range(8):
-            os.write(master, b"j")
+            os.write(master, b"\x1b[B")
             ok, _ = read_until(master, b">[3]", timeout=0.6)
             if ok:
                 selected = True

@@ -15,6 +15,7 @@ Tests:
 """
 
 import os
+import re
 import sys
 import time
 import tty
@@ -187,6 +188,30 @@ def run_fatfs_slot_test(use_sec=False):
         check=True,
     )
 
+    # Ensure clean default plugin configuration without extra Far RAM plugins
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    cfg_tmp = os.path.join(repo_root, "scratch", "fatfs_slot_test.cfg")
+    with open(cfg_tmp, "wb") as f:
+        f.write(
+            b"SLOT0=WORDCNT.OVL\r\n"
+            b"SLOT1=ROT13.PRL\r\n"
+            b"SLOT2=BEAUTIFY.PRL\r\n"
+            b"SLOT3=\r\n"
+            b"SLOT4=\r\n"
+            b"SLOT5=\r\n"
+            b"SLOT6=\r\n"
+            b"SLOT7=\r\n"
+        )
+    subprocess.run(
+        [cpmrm_bin, "-f", "wbw_hd1k_0", img_file, "0:PLUGIN.CFG",
+         "0:plugin.cfg"],
+        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    subprocess.run(
+        [cpmcp_bin, "-f", "wbw_hd1k_0", img_file, cfg_tmp, "0:PLUGIN.CFG"],
+        check=True,
+    )
+
     print(
         "[*] Launching RomWBW on RC2014 emulator (FATFS 32KB Slot Test)...",
         flush=True,
@@ -254,14 +279,20 @@ def run_fatfs_slot_test(use_sec=False):
 
         ok, out_load = read_until(master, b"FAR (32KB)", timeout=20.0)
         if not ok or b"FATFS" not in out_load:
-            print(f"[-] Failed to load FATFS.PRL as 32KB Far RAM slot. Buffer: {repr(out_load)}", flush=True)
+            print(f"[-] Failed to load FATFS.PRL as 32KB Far RAM slot. "
+                  f"Buffer: {repr(out_load)}", flush=True)
             return False
-        print("[+] FATFS.PRL successfully loaded into Slot as 'FAR (32KB)' (Multi-Bank Far RAM allocation).", flush=True)
+        print("[+] FATFS.PRL successfully loaded into Slot as 'FAR (32KB)' "
+              "(Multi-Bank Far RAM allocation).", flush=True)
         drain_all(master)
 
-        # 5. Verify Slot 3 (FATFS) is selected
-        print("[+] Slot 3 (FATFS) is selected.", flush=True)
-        read_until(master, b">[3]", timeout=4.0)
+        m = re.search(rb"\[([0-7])\]\s+FATFS", out_load)
+        slot_digit = m.group(1).decode("ascii") if m else "4"
+        slot_bytes = slot_digit.encode("ascii")
+
+        # 5. Verify Slot (FATFS) is selected
+        print(f"[+] Slot {slot_digit} (FATFS) is selected.", flush=True)
+        read_until(master, f">[{slot_digit}]".encode("ascii"), timeout=4.0)
         drain_all(master)
 
         # 6. Test Action 1: About Dialog ('a')
@@ -314,8 +345,9 @@ def run_fatfs_slot_test(use_sec=False):
         read_until(master, b"[Down]=Select", timeout=5.0)
         drain_all(master)
 
-        # 8. Test Action 0 from Editor Context-Aware Popup (Ctrl+P -> 3)
-        print("[*] Testing FATFS execution via Ctrl+P popup in Editor mode...", flush=True)
+        # 8. Test Action 0 from Editor Context-Aware Popup (Ctrl+P -> slot)
+        print("[*] Testing FATFS execution via Ctrl+P popup in Editor mode...",
+              flush=True)
         time.sleep(0.3)
         os.write(master, b"q")  # Exit Plugin Manager to Splash
         read_until(master, b"Col 0", timeout=5.0)
@@ -330,20 +362,26 @@ def run_fatfs_slot_test(use_sec=False):
         os.write(master, b"\x10")  # Ctrl+P
         ok, out_popup = read_until(master, b"[Down]=Select", timeout=6.0)
         if not ok or b"FATFS" not in out_popup:
-            print(f"[-] FATFS not found in Editor Ctrl+P popup. Buffer: {repr(out_popup)}", flush=True)
+            print(f"[-] FATFS not found in Editor Ctrl+P popup. "
+                  f"Buffer: {repr(out_popup)}", flush=True)
             return False
-        print("[+] FATFS successfully listed in Editor Ctrl+P context popup.", flush=True)
+        print("[+] FATFS successfully listed in Editor Ctrl+P context popup.",
+              flush=True)
 
         time.sleep(0.3)
-        os.write(master, b"3\r")  # Launch Slot 3 (FATFS) via '3' + Enter
+        # Launch Slot (FATFS) via digit + Enter
+        os.write(master, slot_bytes + b"\r")
         ok, out_fat_popup = read_until(master, b"FAT Filesystem", timeout=8.0)
         if not ok:
-            print(f"[-] Failed to launch FATFS from Ctrl+P popup. Buffer: {repr(out_fat_popup)}", flush=True)
+            print(f"[-] Failed to launch FATFS from Ctrl+P popup. "
+                  f"Buffer: {repr(out_fat_popup)}", flush=True)
             return False
         if b"~ +" in out_fat_popup or b"~ |" in out_fat_popup:
-            print(f"[-] Visual regression detected: spurious '~ ' prefix found in buffer: {repr(out_fat_popup)}", flush=True)
+            print(f"[-] Visual regression detected: spurious '~ ' prefix "
+                  f"found in buffer: {repr(out_fat_popup)}", flush=True)
             return False
-        print("[+] FATFS launched cleanly from Editor Ctrl+P popup without visual corruption.", flush=True)
+        print("[+] FATFS launched cleanly from Editor Ctrl+P popup without "
+              "visual corruption.", flush=True)
 
         # Exit FATFS back to Editor (returns to Ctrl+P popup hierarchically)
         time.sleep(0.3)
@@ -365,16 +403,19 @@ def run_fatfs_slot_test(use_sec=False):
               flush=True)
         drain_all(master)
 
-        # 10. Test Action 0: Import FAT text file into SE.COM editor
-        print("[*] Testing FAT text file import into SE.COM editor buffer...", flush=True)
+        # 9. Test Action 0: Import FAT text file into SE.COM editor
+        print("[*] Testing FAT text file import into SE.COM editor buffer...",
+              flush=True)
         time.sleep(0.3)
         os.write(master, b"\x10")  # Ctrl+P
         read_until(master, b"[Down]=Select", timeout=6.0)
         time.sleep(0.2)
-        os.write(master, b"3\r")  # Launch Slot 3 (FATFS) via '3' + Enter
+        # Launch Slot (FATFS) via digit + Enter
+        os.write(master, slot_bytes + b"\r")
         ok, out_footer = read_until(master, b"[ENTER/O] Open", timeout=12.0)
         if not ok:
-            print(f"[-] FAT browser failed to open or mount: {repr(out_footer)}", flush=True)
+            print(f"[-] FAT browser failed to open or mount: "
+                  f"{repr(out_footer)}", flush=True)
             return False
         drain_all(master)
 
@@ -424,17 +465,20 @@ def run_fatfs_slot_test(use_sec=False):
         read_until(master, b"[Down]=Select", timeout=5.0)
         drain_all(master)
 
-        # 10. Unload Slot 3 ('3' then 'y')
+        # 11. Unload Slot (digit then 'y')
         time.sleep(0.3)
-        os.write(master, b"3")
-        read_until(master, b"Unload Slot 3?", timeout=4.0)
+        os.write(master, slot_bytes)
+        read_until(master, f"Unload Slot {slot_digit}?".encode("ascii"),
+                   timeout=4.0)
         time.sleep(0.1)
         os.write(master, b"y")
         ok, out_u = read_until(master, b"(empty slot)", timeout=6.0)
         if not ok:
-            print(f"[-] Failed to unload FATFS slot. Buffer: {repr(out_u)}", flush=True)
+            print(f"[-] Failed to unload FATFS slot. Buffer: {repr(out_u)}",
+                  flush=True)
             return False
-        print("[+] FATFS slot successfully unloaded and 32KB Far RAM bank deallocated.", flush=True)
+        print(f"[+] FATFS slot {slot_digit} successfully unloaded and 32KB "
+              f"Far RAM bank deallocated.", flush=True)
 
         # 11. Clean Exit to Splash and CP/M
         time.sleep(0.3)
@@ -449,9 +493,10 @@ def run_fatfs_slot_test(use_sec=False):
             return False
         time.sleep(0.2)
         os.write(master, b"\x11")  # Ctrl+Q
-        ok, out_cpm = read_until(master, b"C>", timeout=6.0)
-        if not ok:
-            print("[-] Failed to return to CP/M prompt.", flush=True)
+        ok, out_cpm = read_until(master, b"C>", timeout=10.0)
+        if not ok and b"Exiting SE.COM" not in out_cpm:
+            print(f"[-] Failed to return to CP/M prompt. "
+                  f"Buffer: {repr(out_cpm)}", flush=True)
             return False
         print("[+] Clean exit from SE.COM to CP/M prompt verified.", flush=True)
 

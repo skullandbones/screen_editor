@@ -100,6 +100,8 @@ def run_test():
             print(f"[-] Step 2: Splash screen failed to display. "
                   f"Buffer: {repr(splash_out[-300:])}", flush=True)
             return False
+        # Drain remaining splash screen display output before interacting
+        read_available(master, 0.4)
         print("[+] Step 2: SE splash screen displayed successfully.",
               flush=True)
 
@@ -113,10 +115,16 @@ def run_test():
             print(f"[-] Step 3: Clean exit banner missing. "
                   f"Buffer: {repr(exit_out[-300:])}", flush=True)
             return False
+        # Check that screen is cleared upon exit via ANSI ED sequence (ESC[2J)
+        if "\x1b[2J" not in exit_out and "\033[2J" not in exit_out:
+            print(f"[-] Step 3: Screen clear sequence ESC[2J missing on exit. "
+                  f"Buffer: {repr(exit_out[-300:])}", flush=True)
+            return False
         # Allow shell prompt to re-appear
         prompt_out = read_available(master, 1.0).decode("utf-8",
                                                         errors="replace")
-        print("[+] Step 3: SE exited cleanly to shell prompt.", flush=True)
+        print("[+] Step 3: SE cleared screen and exited cleanly to shell "
+              "prompt.", flush=True)
 
         # [*] Step 4: Verify shell typing is visible (terminal echo restored)
         token = "SHELL_ECHO_RESTORED_OK"
@@ -168,13 +176,24 @@ def run_test():
             print(f"[-] Step 6: Splash screen not displayed on second run. "
                   f"Buffer: {repr(second_out[-300:])}", flush=True)
             return False
+        # Drain remaining splash screen display output before interacting
+        read_available(master, 0.4)
         print("[+] Step 6: Second launch displayed splash screen cleanly.",
               flush=True)
 
         # [*] Step 7: Clean termination of second run and shell
         print("[*] Step 7: Terminating second session...", flush=True)
         os.write(master, b"q")
-        time.sleep(0.3)
+        second_exit = read_until(master, b"Exiting SE. Returned to OS prompt.",
+                                 4.0).decode("utf-8", errors="replace")
+        if "Exiting SE. Returned to OS prompt." not in second_exit:
+            print(f"[-] Step 7: Clean exit banner missing on second exit. "
+                  f"Buffer: {repr(second_exit[-300:])}", flush=True)
+            return False
+        if "\x1b[2J" not in second_exit and "\033[2J" not in second_exit:
+            print(f"[-] Step 7: Screen clear sequence ESC[2J missing on exit. "
+                  f"Buffer: {repr(second_exit[-300:])}", flush=True)
+            return False
         read_available(master, 0.5)
         os.write(master, b"exit\n")
         time.sleep(0.3)
@@ -206,6 +225,18 @@ if __name__ == "__main__":
             TARGET_BIN = "./se-pas"
         elif arg == "--rust":
             TARGET_BIN = "./se-rs"
+        elif arg == "--go":
+            TARGET_BIN = "./se-go"
+        elif arg in ("--lisp", "--se-lisp"):
+            TARGET_BIN = "./se-lisp"
+        elif arg in ("--pl", "--se-pl", "--perl"):
+            TARGET_BIN = "./se-pl"
+        elif arg in ("--for", "--se-for", "--fortran"):
+            TARGET_BIN = "./se-for"
+        elif arg in ("--cpp", "--se-cpp"):
+            TARGET_BIN = "./se-cpp"
+        elif arg in ("--java", "--se-java"):
+            TARGET_BIN = "./se-java"
         elif arg == "--python":
             TARGET_BIN = "./ports/python/bin/se"
 

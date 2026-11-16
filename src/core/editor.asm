@@ -1382,22 +1382,7 @@ PARSE_DEC_LOOP:
 ;------------------------------------------------------------------------------
 DO_GOTO_LINE_UI:
 	CALL CANCEL_BLOCK
-
-	; 1. Calculate POPUP_COL = ((ACTIVE_COLS - 50) / 2) + 1
-	LD A,(ACTIVE_COLS)
-	SUB 50
-	SRL A
-	INC A
-	LD (POPUP_COL),A
-
-	; 2. Calculate POPUP_ROW = ((ACTIVE_ROWS - 7) / 2) + 1
-	LD A,(ACTIVE_ROWS)
-	SUB 7
-	SRL A
-	INC A
-	LD (POPUP_ROW),A
-	LD (POPUP_START_ROW),A
-
+	CALL CALC_POPUP_50X7_POS
 	CALL DRAW_GOTO_POPUP_BODY
 
 	; Clear buffer

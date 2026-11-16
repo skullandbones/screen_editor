@@ -53,30 +53,8 @@ static void put_spaces(uint8_t count)
     }
 }
 
-void modal_draw_row_centered(uint8_t row, uint8_t left,
-                             uint8_t width, const char *str)
-{
-    size_t len = str ? strlen(str) : 0;
-    uint8_t interior_w = (width > 2) ? (width - 2) : 0;
-    uint8_t pad, i;
-
-    if (len > interior_w) {
-        len = interior_w;
-    }
-    pad = (uint8_t)((interior_w - len) / 2);
-    hal_console_locate(row, left);
-    hal_console_putc('|');
-    put_spaces(pad);
-    for (i = 0; i < len; i++) {
-        hal_console_putc(str[i]);
-    }
-    put_spaces((uint8_t)(interior_w - pad - (uint8_t)len));
-    hal_console_putc('|');
-}
-
-#ifndef __CPM__
-void modal_draw_row_left(uint8_t row, uint8_t left,
-                         uint8_t width, const char *str)
+static void modal_draw_row_pad(uint8_t row, uint8_t left,
+                               uint8_t width, const char *str, uint8_t pad)
 {
     size_t len = str ? strlen(str) : 0;
     uint8_t interior_w = (width > 2) ? (width - 2) : 0;
@@ -87,15 +65,28 @@ void modal_draw_row_left(uint8_t row, uint8_t left,
     }
     hal_console_locate(row, left);
     hal_console_putc('|');
+    put_spaces(pad);
     for (i = 0; i < len; i++) {
         hal_console_putc(str[i]);
     }
-    for (i = len; i < interior_w; i++) {
-        hal_console_putc(' ');
-    }
+    put_spaces((uint8_t)(interior_w - pad - (uint8_t)len));
     hal_console_putc('|');
 }
-#endif
+
+void modal_draw_row_centered(uint8_t row, uint8_t left,
+                             uint8_t width, const char *str)
+{
+    size_t len = str ? strlen(str) : 0;
+    uint8_t interior_w = (width > 2) ? (width - 2) : 0;
+    uint8_t pad = (len < interior_w) ? (uint8_t)((interior_w - len) / 2) : 0;
+    modal_draw_row_pad(row, left, width, str, pad);
+}
+
+void modal_draw_row_left(uint8_t row, uint8_t left,
+                         uint8_t width, const char *str)
+{
+    modal_draw_row_pad(row, left, width, str, 0);
+}
 
 void modal_draw_horiz_border(uint8_t row, uint8_t left, uint8_t width)
 {
@@ -123,27 +114,29 @@ void modal_draw_frame(uint8_t top, uint8_t left,
     modal_draw_horiz_border(top + height - 1, left, width);
 }
 
-void modal_init_7row(uint8_t *top, uint8_t *left, const char *title)
+uint8_t g_modal_top, g_modal_left;
+
+void modal_init_7row(const char *title)
 {
-    *top = (uint8_t)(((g_active_rows - 7) / 2) + 1);
-    *left = (uint8_t)(((g_active_cols - MODAL_BOX_WIDTH) / 2) + 1);
+    g_modal_top = (uint8_t)(((g_active_rows - 7) / 2) + 1);
+    g_modal_left = (uint8_t)(((g_active_cols - MODAL_BOX_WIDTH) / 2) + 1);
     hal_console_hide_cursor();
-    modal_draw_frame(*top, *left, MODAL_BOX_WIDTH, 7, title);
+    modal_draw_frame(g_modal_top, g_modal_left, MODAL_BOX_WIDTH, 7, title);
 }
 
 int modal_alert(const char *title, const char *msg1, const char *msg2)
 {
-    uint8_t top, left;
-
-    modal_init_7row(&top, &left, title);
+    modal_init_7row(title);
 
     if (msg1 && *msg1) {
-        modal_draw_row_centered(top + 3, left, MODAL_BOX_WIDTH, msg1);
+        modal_draw_row_centered(g_modal_top + 3, g_modal_left,
+                                MODAL_BOX_WIDTH, msg1);
     }
     if (msg2 && *msg2) {
-        modal_draw_row_centered(top + 4, left, MODAL_BOX_WIDTH, msg2);
+        modal_draw_row_centered(g_modal_top + 4, g_modal_left,
+                                MODAL_BOX_WIDTH, msg2);
     }
-    modal_draw_row_centered(top + 5, left, MODAL_BOX_WIDTH,
+    modal_draw_row_centered(g_modal_top + 5, g_modal_left, MODAL_BOX_WIDTH,
                             "Press any key to continue");
 
     while (hal_console_getkey() <= 0) {
@@ -155,41 +148,41 @@ int modal_alert(const char *title, const char *msg1, const char *msg2)
     return MODAL_RES_OK;
 }
 
-int modal_confirm(const char *title, const char *msg,
-                  const char *btn1, const char *btn2)
+static int modal_confirm_core(const char *title, const char *msg1,
+                              const char *msg2, uint8_t is_left,
+                              uint8_t show_curs)
 {
-    uint8_t top, left;
+    int k;
 
-    modal_init_7row(&top, &left, title);
+    modal_init_7row(title);
 
-    if (msg && *msg) {
-        modal_draw_row_centered(top + 3, left, MODAL_BOX_WIDTH, msg);
+    if (msg1 && *msg1) {
+        if (is_left) {
+            modal_draw_row_left(g_modal_top + 3, g_modal_left,
+                                MODAL_BOX_WIDTH, msg1);
+        } else {
+            modal_draw_row_centered(g_modal_top + 3, g_modal_left,
+                                    MODAL_BOX_WIDTH, msg1);
+        }
     }
-    modal_draw_row_centered(top + 4, left, MODAL_BOX_WIDTH,
-                            btn1 ? btn1 : "Save changes?");
-    modal_draw_row_centered(top + 5, left, MODAL_BOX_WIDTH,
-                            " [Y]es      [N]o      [ESC]=Cancel");
+    modal_draw_row_centered(g_modal_top + 4, g_modal_left, MODAL_BOX_WIDTH,
+                            msg2 ? msg2 : "Save changes?");
+    modal_draw_row_centered(g_modal_top + 5, g_modal_left, MODAL_BOX_WIDTH,
+                            "[Y]es      [N]o      [ESC]=Cancel");
 
-    if (btn2) {
-        hal_console_locate(top + 4, (uint8_t)(left + 40));
+    if (show_curs) {
+        hal_console_locate(g_modal_top + 4, (uint8_t)(g_modal_left + 40));
         hal_console_show_cursor();
     }
 
     while (1) {
-        int k;
-        while ((k = hal_console_getkey()) <= 0) {
-#ifndef __CPM__
-            usleep(5000);
-#endif
-        }
+        while ((k = hal_console_getkey()) <= 0);
         if (k >= 'a' && k <= 'z') {
             k -= 32;
         }
         if (k == KEY_ESC || k == 'Y' || k == KEY_ENTER || k == 'N') {
 #ifndef __CPM__
-            if (k == KEY_ESC) {
-                while (hal_console_getkey() > 0) {}
-            }
+            while (hal_console_getkey() > 0) {}
 #endif
             hal_console_hide_cursor();
             g_need_screen_render = 1;
@@ -199,6 +192,18 @@ int modal_confirm(const char *title, const char *msg,
             return (k == 'N') ? MODAL_RES_NO : MODAL_RES_YES;
         }
     }
+}
+
+int modal_confirm(const char *title, const char *msg,
+                  const char *btn1, const char *btn2)
+{
+    return modal_confirm_core(title, msg, btn1, 0, btn2 != NULL);
+}
+
+int modal_confirm_50x7(const char *title, const char *msg1,
+                       const char *msg2)
+{
+    return modal_confirm_core(title, msg1, msg2, 1, 0);
 }
 
 #ifndef __CPM__
@@ -304,7 +309,9 @@ int modal_prompt_text(const char *title, const char *prompt,
 
         int k;
         while ((k = hal_console_getkey()) <= 0) {
+#ifndef __CPM__
             usleep(5000);
+#endif
         }
         if (k == KEY_ENTER) {
             hal_console_hide_cursor();
@@ -326,7 +333,7 @@ int modal_prompt_text(const char *title, const char *prompt,
             cursor_pos = 0;
         } else if (k == KEY_END || k == KEY_CTRL_E) {
             cursor_pos = cur_len;
-        } else if (k == KEY_BACKSPACE || k == 8 || k == 127) {
+        } else if (k == KEY_BACKSPACE || k == 8) {
             if (cursor_pos > 0) {
                 memmove(buffer + cursor_pos - 1, buffer + cursor_pos,
                         cur_len - cursor_pos + 1);
@@ -354,19 +361,141 @@ int modal_prompt_text(const char *title, const char *prompt,
 }
 #endif
 
+
+#ifdef __CPM__
+static uint8_t s_mpi_cur_len, s_mpi_cursor_pos, s_mpi_i;
+static int s_mpi_k;
+#define mpi_cur_len    s_mpi_cur_len
+#define mpi_cursor_pos s_mpi_cursor_pos
+#define mpi_i          s_mpi_i
+#define mpi_k          s_mpi_k
+#endif
+#define mpi_top        g_modal_top
+#define mpi_left       g_modal_left
+
+int modal_prompt_input_50x7(const char *title, const char *desc,
+                            const char *box_prompt, const char *keys,
+                            char *buffer, size_t max_len)
+{
+#ifndef __CPM__
+    uint8_t mpi_cur_len, mpi_cursor_pos, mpi_i;
+    int mpi_k;
+#endif
+
+    mpi_cur_len = buffer ? (uint8_t)strlen(buffer) : 0;
+    if (mpi_cur_len > 24) {
+        mpi_cur_len = 24;
+        buffer[24] = '\0';
+    }
+    mpi_cursor_pos = mpi_cur_len;
+
+    modal_init_7row(title);
+    modal_draw_row_left(mpi_top + 3, mpi_left, MODAL_BOX_WIDTH, desc);
+    hal_console_locate(mpi_top + 5, mpi_left);
+    hal_console_puts(keys ? keys : "");
+
+    while (1) {
+        hal_console_locate(mpi_top + 4, mpi_left);
+        hal_console_puts(box_prompt);
+        for (mpi_i = 0; mpi_i < 24; mpi_i++) {
+            if (mpi_i < mpi_cur_len) {
+                hal_console_putc(buffer[mpi_i]);
+            } else {
+                hal_console_putc(' ');
+            }
+        }
+        hal_console_puts("]       |");
+
+        hal_console_locate(mpi_top + 4,
+                           (uint8_t)(mpi_left + 13 + mpi_cursor_pos));
+        hal_console_show_cursor();
+
+        while ((mpi_k = hal_console_getkey()) <= 0) {
+#ifndef __CPM__
+            usleep(5000);
+#endif
+        }
+
+        if (mpi_k == KEY_ENTER) {
+            hal_console_hide_cursor();
+            g_need_screen_render = 1;
+            if (mpi_cur_len == 0) {
+                continue;
+            }
+            return MODAL_RES_OK;
+        } else if (mpi_k == KEY_ESC) {
+#ifndef __CPM__
+            while (hal_console_getkey() > 0) {}
+#endif
+            hal_console_hide_cursor();
+            g_need_screen_render = 1;
+            return MODAL_RES_CANCEL;
+        } else if (mpi_k == KEY_LEFT) {
+            if (mpi_cursor_pos > 0) {
+                mpi_cursor_pos--;
+            }
+        } else if (mpi_k == KEY_RIGHT) {
+            if (mpi_cursor_pos < mpi_cur_len) {
+                mpi_cursor_pos++;
+            }
+        } else if (mpi_k == KEY_HOME || mpi_k == KEY_CTRL_A) {
+            mpi_cursor_pos = 0;
+        } else if (mpi_k == KEY_END || mpi_k == KEY_CTRL_E) {
+            mpi_cursor_pos = mpi_cur_len;
+        } else if (mpi_k == KEY_BACKSPACE || mpi_k == 8) {
+            if (mpi_cursor_pos > 0) {
+                mpi_cursor_pos--;
+                goto do_del_char;
+            }
+        } else if (mpi_k == KEY_DEL || mpi_k == KEY_CTRL_D) {
+            if (mpi_cursor_pos < mpi_cur_len) {
+do_del_char:
+                for (mpi_i = mpi_cursor_pos; mpi_i < mpi_cur_len; mpi_i++) {
+                    buffer[mpi_i] = buffer[mpi_i + 1];
+                }
+                mpi_cur_len--;
+            }
+        } else if (mpi_k >= 32 && mpi_k <= 126 &&
+                   (size_t)(mpi_cur_len + 1) < max_len &&
+                   mpi_cur_len < 24) {
+            for (mpi_i = mpi_cur_len; mpi_i > mpi_cursor_pos; mpi_i--) {
+                buffer[mpi_i] = buffer[mpi_i - 1];
+            }
+            buffer[mpi_cursor_pos++] = (char)mpi_k;
+            mpi_cur_len++;
+            buffer[mpi_cur_len] = '\0';
+        }
+    }
+}
+#ifdef __CPM__
+#undef mpi_top
+#undef mpi_left
+#undef mpi_cur_len
+#undef mpi_cursor_pos
+#undef mpi_i
+#undef mpi_k
+#endif
+
 int modal_goto_line(char *buffer, size_t max_len)
 {
     /* height = 7; width = 50; (Canonical Archetype C 50x7 framing) */
-    uint8_t top, left;
+#define top g_modal_top
+#define left g_modal_left
+#ifdef __CPM__
+#define len s_mpi_cur_len
+#define k s_mpi_k
+#else
     size_t len = 0;
     int k;
+#endif
 
     if (!buffer || max_len < 2) {
         return MODAL_RES_CANCEL;
     }
     buffer[0] = '\0';
+    len = 0;
 
-    modal_init_7row(&top, &left, "Goto Line");
+    modal_init_7row("Goto Line");
     modal_draw_row_centered(top + 3, left, MODAL_BOX_WIDTH,
                             "Enter line number to jump to");
     modal_draw_row_centered(top + 4, left, MODAL_BOX_WIDTH,
@@ -379,28 +508,20 @@ int modal_goto_line(char *buffer, size_t max_len)
     hal_console_show_cursor();
 
     while (1) {
-        k = hal_console_getkey();
-        if (k <= 0) {
-            continue;
-        }
+        while ((k = hal_console_getkey()) <= 0);
 
         if (k == KEY_ENTER) {
             hal_console_hide_cursor();
             g_need_screen_render = 1;
-            if (len == 0) {
-                return MODAL_RES_CANCEL;
-            }
-            return MODAL_RES_OK;
+            return (len > 0) ? MODAL_RES_OK : MODAL_RES_CANCEL;
         } else if (k == KEY_ESC) {
 #ifndef __CPM__
-            while (hal_console_getkey() > 0) {
-                /* Drain trailing escape sequence bytes */
-            }
+            while (hal_console_getkey() > 0) {}
 #endif
             hal_console_hide_cursor();
             g_need_screen_render = 1;
             return MODAL_RES_CANCEL;
-        } else if (k == KEY_BACKSPACE || k == 8 || k == 127) {
+        } else if (k == KEY_BACKSPACE || k == 8) {
             if (len > 0) {
                 len--;
                 buffer[len] = '\0';
@@ -415,6 +536,12 @@ int modal_goto_line(char *buffer, size_t max_len)
             }
         }
     }
+#ifdef __CPM__
+#undef top
+#undef left
+#undef len
+#undef k
+#endif
 }
 
 int modal_confirm_save_changes(void)
@@ -431,8 +558,7 @@ int modal_confirm_save_changes(void)
     if (res == MODAL_RES_YES) {
         if (!g_current_filename[0]) {
 #ifdef __CPM__
-            extern char g_editor_fname[24];
-#define dlg_fname g_editor_fname
+#define dlg_fname (g_scratch_line_buf + 32)
 #else
             char dlg_fname[32];
 #endif

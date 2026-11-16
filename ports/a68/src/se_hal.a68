@@ -196,6 +196,44 @@ PROC hal storage file exists = (STRING path) BOOL: (
 
 PROC hal storage get free kb = INT: 49152;
 
+CHAR sh quote = REPR 34;
+
+PROC safe sh arg = (STRING s) STRING: (
+  STRING res := "";
+  FOR i FROM 1 TO UPB s DO
+    IF s[i] = sh quote OR s[i] = "\" OR s[i] = "$" OR s[i] = "`" THEN
+      res +:= "\" + s[i]
+    ELSE
+      res +:= s[i]
+    FI
+  OD;
+  sh quote + res + sh quote
+);
+
+PROC hal storage delete file = (STRING path) BOOL: (
+  system("test -f " + safe sh arg(path) + " && rm -f -- " +
+         safe sh arg(path) + " 2>/dev/null") = 0
+);
+
+PROC hal storage delete dir = (STRING path) BOOL: (
+  system("test -d " + safe sh arg(path) + " && rmdir -- " +
+         safe sh arg(path) + " 2>/dev/null") = 0
+);
+
+PROC hal storage rename = (STRING o, STRING n) BOOL: (
+  system("mv -f -- " + safe sh arg(o) + " " +
+         safe sh arg(n) + " 2>/dev/null") = 0
+);
+
+PROC hal storage copy file = (STRING s, STRING d) BOOL: (
+  system("cp -f -- " + safe sh arg(s) + " " +
+         safe sh arg(d) + " 2>/dev/null") = 0
+);
+
+PROC hal storage create dir = (STRING p) BOOL: (
+  system("mkdir -- " + safe sh arg(p) + " 2>/dev/null") = 0
+);
+
 # Setup non-blocking logical EOF, line end & page end handlers #
 on logical file end(stand in, (REF FILE f) BOOL: TRUE);
 BOOL g page end flag := FALSE;
@@ -266,6 +304,14 @@ PROC hal keyboard get key = INT: (
         key right
       ELIF b2 = ABS "D" THEN
         key left
+      ELIF b2 = ABS "a" THEN
+        key shift up
+      ELIF b2 = ABS "b" THEN
+        key shift down
+      ELIF b2 = ABS "c" THEN
+        key shift right
+      ELIF b2 = ABS "d" THEN
+        key shift left
       ELIF b2 = ABS "H" THEN
         key home
       ELIF b2 = ABS "F" THEN
@@ -295,10 +341,18 @@ PROC hal keyboard get key = INT: (
           ELIF prefix = 5 THEN key pgup
           ELIF prefix = 6 THEN key pgdn
           ELSE 0 FI
-        ELIF b2 = ABS "A" THEN key up
-        ELIF b2 = ABS "B" THEN key down
-        ELIF b2 = ABS "C" THEN key right
-        ELIF b2 = ABS "D" THEN key left
+        ELIF b2 = ABS "A" OR b2 = ABS "a" THEN
+          (modifier = 2 OR prefix = 2 OR b2 = ABS "a" | key shift up |
+           key up)
+        ELIF b2 = ABS "B" OR b2 = ABS "b" THEN
+          (modifier = 2 OR prefix = 2 OR b2 = ABS "b" | key shift down |
+           key down)
+        ELIF b2 = ABS "C" OR b2 = ABS "c" THEN
+          (modifier = 2 OR prefix = 2 OR b2 = ABS "c" | key shift right |
+           key right)
+        ELIF b2 = ABS "D" OR b2 = ABS "d" THEN
+          (modifier = 2 OR prefix = 2 OR b2 = ABS "d" | key shift left |
+           key left)
         ELIF b2 = ABS "L" OR b2 = ABS "@" THEN key ins
         ELIF b2 = ABS "H" THEN
           IF modifier = 5 THEN key ctrl t ELSE key home FI

@@ -23,6 +23,7 @@ use crate::config::*;
 use crate::editor::*;
 use crate::file_io::*;
 use crate::hal_linux::*;
+use crate::plugin_mgr::*;
 use crate::ui_render::*;
 use std::env;
 
@@ -89,6 +90,7 @@ fn main() {
     buffer_init();
     hal_console_init();
     editor_init();
+    plugin_autoload_mgr();
 
     if let Some(ref fp) = file_path {
         let _ = file_load(fp);
@@ -121,5 +123,6 @@ fn main() {
         }
     }
 
+    plugin_cleanup();
     hal_console_cleanup();
 }

@@ -56,9 +56,7 @@ class TestPluginSubsystem(unittest.TestCase):
 
         ok = self.manager.execute("ROT13")
         self.assertTrue(ok)
-        # Characters 3..7 ("DEFG") -> "QRSF" ? D->Q, E->R, F->S, G->T
-        # 'D'(68)->Q, 'E'(69)->R, 'F'(70)->S, 'G'(71)->T
-        expected = "ABC" + rot13_text("DEFG") + "HIJ"
+        expected = rot13_text("ABCDEFGHIJ")
         self.assertEqual(self.editor.buffer.get_line(0), expected)
         print("[+] Step 2: ROT13 transformations verified.", flush=True)
 
@@ -71,16 +69,17 @@ class TestPluginSubsystem(unittest.TestCase):
         ]
         self.editor.buffer.block_active = 0
         modal_captures = []
-        self.editor.modal.show_notification = (
-            lambda title, msg: modal_captures.append((title, msg))
+        self.editor.modal.show_alert_50x7 = (
+            lambda title, m1, m2: modal_captures.append((title, m1, m2))
         )
         ok = self.manager.execute("WORDCNT")
         self.assertTrue(ok)
         self.assertEqual(len(modal_captures), 1)
-        title, msg = modal_captures[0]
+        title, m1, m2 = modal_captures[0]
         self.assertEqual(title, "Word Count")
-        self.assertIn("Lines     : 2", msg)
-        self.assertIn("Words     : 9", msg)
+        self.assertIn("Lines: 2", m1)
+        self.assertIn("Words: 9", m1)
+        self.assertIn("Characters: 42", m2)
         print("[+] Step 3: WORDCNT plugin execution verified.", flush=True)
 
     def test_04_beautify_formatting(self):

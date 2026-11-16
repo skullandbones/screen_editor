@@ -15,6 +15,11 @@ const
   MODAL_RES_REV    = 5;
   MODAL_BOX_WIDTH  = 50;
 
+procedure ModalDrawRowLeft(row, left, width: Byte; const str: string);
+procedure ModalDrawRowCentered(row, left, width: Byte; const str: string;
+  attr: Byte = 0);
+procedure ModalDrawHorizBorder(row, left, width: Byte);
+
 procedure ModalDrawFrame(top, left, width, height: Byte;
   const title: string);
 procedure ModalAlert(const title, line1, line2: string);
@@ -35,7 +40,7 @@ uses
   SeHal, SeUiRender, SeUiBrowser, SeFileIo, SeEditor;
 
 procedure ModalDrawRowCentered(row, left, width: Byte; const str: string;
-  attr: Byte = ATTR_NORMAL);
+  attr: Byte = 0);
 var
   innerW, pad, remPad, len: Cardinal;
 begin
@@ -53,6 +58,25 @@ begin
   if attr <> ATTR_NORMAL then
     HalConsoleSetAttr(ATTR_NORMAL);
   HalConsolePuts(StringOfChar(' ', remPad) + '|');
+end;
+
+procedure ModalDrawRowLeft(row, left, width: Byte; const str: string);
+var
+  innerW, len, remPad: Cardinal;
+begin
+  innerW := width - 2;
+  len := Length(str);
+  if len > innerW then
+    len := innerW;
+  remPad := innerW - len;
+  HalConsoleLocate(row, left);
+  HalConsolePuts('|' + Copy(str, 1, len) + StringOfChar(' ', remPad) + '|');
+end;
+
+procedure ModalDrawHorizBorder(row, left, width: Byte);
+begin
+  HalConsoleLocate(row, left);
+  HalConsolePuts('+' + StringOfChar('-', width - 2) + '+');
 end;
 
 procedure ModalDrawFrame(top, left, width, height: Byte;

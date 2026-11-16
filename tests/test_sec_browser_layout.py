@@ -208,7 +208,7 @@ def test_sec_browser_layout():
             )
             return False
         expected_guide = (
-            b"~  [ESC]=Cancel  Enter [d:][u:][pattern] to list "
+            b"~  [ESC]=Cancel  Enter [D:][U:][pattern] to list "
             b"(e.g. B:, C1:, 1C:, *.TXT)"
         )
         if expected_guide not in out_open:

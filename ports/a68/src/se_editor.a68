@@ -284,11 +284,23 @@ PROC do ctrl t top = VOID: (
 
 PROC do ctrl g bottom = VOID: (
   pack line(g cur row);
-  g cur row := g total lines - 1;
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+  INT text rows := active rows - 1;
+  IF text rows < 1 THEN text rows := 1 FI;
+
+  g cur row := (g total lines > 0 | g total lines - 1 | 0);
   g cur col := 0;
   g target vis col := 0;
+  g view left col := 0;
+  IF g total lines > text rows THEN
+    g view top row := g total lines - text rows
+  ELSE
+    g view top row := 0
+  FI;
   unpack line(g cur row);
-  constrain cursor viewport;
+  adjust col to target;
+  INT pan chg = update horizontal pan;
   render all lines
 );
 
@@ -300,8 +312,22 @@ PROC editor jump to line = (INT target) VOID: (
   g cur row := t;
   g cur col := 0;
   g target vis col := 0;
+  g view left col := 0;
+
+  INT active rows, active cols;
+  hal console get size(active rows, active cols);
+  INT text rows := active rows - 1;
+  IF text rows < 1 THEN text rows := 1 FI;
+
+  IF g cur row < g view top row OR
+     g cur row >= g view top row + text rows THEN
+    INT half = text rows % 2;
+    g view top row := (g cur row > half | g cur row - half | 0)
+  FI;
+
   unpack line(g cur row);
-  constrain cursor viewport;
+  adjust col to target;
+  INT pan chg = update horizontal pan;
   render all lines
 );
 
@@ -501,9 +527,7 @@ PROC do block menu popup = VOID: (
         done := TRUE
       ELIF key = key ctrl x OR key = ABS "x" OR key = ABS "X" THEN
         solidify block;
-        extract block text;
-        do delete block;
-        insert extracted block;
+        do move block;
         done := TRUE
       ELIF key = key ctrl d OR key = ABS "d" OR key = ABS "D"
            OR key = key del THEN
@@ -540,6 +564,18 @@ PROC editor handle key = (INT k) VOID: (
   ELIF k = key left THEN
     move left
   ELIF k = key right THEN
+    move right
+  ELIF k = key shift up THEN
+    start new block at cursor;
+    move up
+  ELIF k = key shift down THEN
+    start new block at cursor;
+    move down
+  ELIF k = key shift left THEN
+    start new block at cursor;
+    move left
+  ELIF k = key shift right THEN
+    start new block at cursor;
     move right
   ELIF k = key home OR k = key ctrl a THEN
     do ctrl a home
@@ -599,19 +635,17 @@ PROC editor handle key = (INT k) VOID: (
     FI
   ELIF k = key ctrl b THEN
     toggle block mode;
-    render status bar;
-    locate cursor
+    render all lines
   ELIF k = key ctrl c THEN
     do copy block
   ELIF k = key ctrl x THEN
-    do delete block
-  ELIF k = key ctrl y THEN
-    beautify buffer;
-    render all lines
+    do move block
   ELIF k = key ctrl f THEN
     do ctrl f find
   ELIF k = key ctrl n THEN
     do ctrl n next
+  ELIF k = key ctrl r THEN
+    do ctrl r replace
   ELIF k = key ctrl l THEN
     STRING line num str := "";
     INT res = modal prompt text("Goto Line", "Goto line: ",
@@ -698,9 +732,11 @@ PROC editor handle key = (INT k) VOID: (
       render all lines
     FI
   ELIF k = key ctrl p THEN
-    show plugin palette
-  ELIF k = key ctrl z THEN
-    plugin manager ui
+    IF UPB g search query > 0 THEN
+      do ctrl p prev
+    ELSE
+      show plugin palette
+    FI
   ELIF k = key ctrl q THEN
     IF modal confirm save changes /= modal res cancel THEN
       g exit flag := 1
@@ -848,9 +884,11 @@ PROC show splash screen = VOID: (
         need render := TRUE
       ELIF k = key ctrl p THEN
         show plugin palette;
-        set is splash screen(1);
-        hal console set cursor vis(0);
-        need render := TRUE
+        IF get exit flag = 0 THEN
+          set is splash screen(1);
+          hal console set cursor vis(0);
+          need render := TRUE
+        FI
       ELIF k = ABS "o" OR k = ABS "O" OR k = key ctrl o THEN
         IF modal confirm save changes /= modal res cancel THEN
           STRING fname = ui browser open dialog;

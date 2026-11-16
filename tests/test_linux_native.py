@@ -25,21 +25,53 @@ import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
+USE_FORTRAN = (
+    "--for" in sys.argv or "--se-for" in sys.argv or "--fortran" in sys.argv
+)
+USE_CPP = "--cpp" in sys.argv or "--se-cpp" in sys.argv
+USE_JAVA = "--java" in sys.argv or "--se-java" in sys.argv
+USE_LISP = "--lisp" in sys.argv or "--se-lisp" in sys.argv
+USE_PERL = "--perl" in sys.argv or "--pl" in sys.argv or "--se-pl" in sys.argv
+USE_GO = "--go" in sys.argv
 USE_RUST = "--rust" in sys.argv
 USE_PASCAL = "--pascal" in sys.argv
 USE_ADA = "--ada" in sys.argv
 USE_A68 = "--a68" in sys.argv
 PY_MODE = "--python" in sys.argv
 TARGET_NAME = (
-    "se-a68"
-    if USE_A68
+    "se-java"
+    if USE_JAVA
     else (
-        "se-ada"
-        if USE_ADA
+        "se-cpp"
+        if USE_CPP
         else (
-            "se-pas"
-            if USE_PASCAL
-            else ("se-rs" if USE_RUST else "se-linux")
+            "se-for"
+            if USE_FORTRAN
+            else (
+                "se-lisp"
+                if USE_LISP
+                else (
+                    "se-pl"
+                    if USE_PERL
+                    else (
+                        "se-go"
+                        if USE_GO
+                        else (
+                            "se-a68"
+                            if USE_A68
+                            else (
+                                "se-ada"
+                                if USE_ADA
+                                else (
+                                    "se-pas"
+                                    if USE_PASCAL
+                                    else ("se-rs" if USE_RUST else "se-linux")
+                                )
+                            )
+                        )
+                    )
+                )
+            )
         )
     )
 )
@@ -53,7 +85,10 @@ if PY_MODE:
 def read_all_available(fd, timeout_sec=0.5):
     """Read all available output from fd until quiet."""
     chunks = []
-    end_time = time.time() + timeout_sec
+    effective_timeout = timeout_sec + (1.2 if USE_A68 else 0.0)
+    quiet_window = 0.35 if USE_A68 else 0.05
+    end_time = time.time() + effective_timeout
+    last_data_time = None
     while time.time() < end_time:
         r, _, _ = select.select([fd], [], [], 0.05)
         if r:
@@ -62,12 +97,16 @@ def read_all_available(fd, timeout_sec=0.5):
                 if not data:
                     break
                 chunks.append(data)
-                end_time = time.time() + 0.15
+                last_data_time = time.time()
+                end_time = time.time() + (0.35 if USE_A68 else 0.15)
             except Exception:
                 break
         else:
             if chunks:
-                break
+                if last_data_time and (
+                    time.time() - last_data_time
+                ) >= quiet_window:
+                    break
     return b"".join(chunks)
 
 
@@ -124,12 +163,8 @@ def test_interactive_pty_startup():
         os.execl(SE_LINUX_BIN, "se-linux")
     else:
         os.close(slave)
-        time.sleep(0.3)
-        captured = b""
-        try:
-            captured += os.read(master, 4096)
-        except Exception:
-            pass
+        time.sleep(1.2 if USE_A68 else 0.3)
+        captured = read_all_available(master, 0.4)
 
         # Send Ctrl+Q (0x11) followed by Enter or 'n'
         os.write(master, b"\x11")
@@ -172,7 +207,7 @@ def test_document_load_and_save():
             os.execl(SE_LINUX_BIN, "se-linux", test_file_path)
         else:
             os.close(slave)
-            time.sleep(0.3)
+            time.sleep(1.2 if USE_A68 else 0.3)
             # Insert additional characters
             os.write(master, b"EXTRA_TEXT_")
             time.sleep(0.2)
@@ -192,7 +227,7 @@ def test_document_load_and_save():
             # Confirmation key fallback if needed
             os.write(master, b"n\n")
 
-            exit_code = wait_pid_with_timeout(pid, 2.0)
+            exit_code = wait_pid_with_timeout(pid, 3.5 if USE_A68 else 2.0)
             os.close(master)
 
             assert exit_code == 0, f"Expected exit code 0, got {exit_code}"
@@ -229,12 +264,8 @@ def test_status_bar_canonical_layout():
             os.execl(SE_LINUX_BIN, "se-linux", test_file_path)
         else:
             os.close(slave)
-            time.sleep(0.3)
-            output = b""
-            try:
-                output += os.read(master, 8192)
-            except Exception:
-                pass
+            time.sleep(1.2 if USE_A68 else 0.3)
+            output = read_all_available(master, 0.4)
 
             os.write(master, b"\x11\n")
             exit_code = wait_pid_with_timeout(pid, 2.0)
@@ -281,14 +312,15 @@ def test_status_event_notification_modal():
             os.execl(SE_LINUX_BIN, "se-linux", test_file_path)
         else:
             os.close(slave)
-            time.sleep(0.3)
+            time.sleep(1.2 if USE_A68 else 0.3)
+            read_all_available(master, 0.4)
             os.write(master, b"\x13")
             time.sleep(0.2)
             os.write(master, b"\r")
             time.sleep(0.2)
             os.write(master, b"y")
             time.sleep(0.2)
-            output = read_all_available(master, 0.3)
+            output = read_all_available(master, 0.4)
 
             os.write(master, b" ")
             time.sleep(0.1)
@@ -331,13 +363,9 @@ def test_arrow_and_wordstar_navigation():
             os.execl(SE_LINUX_BIN, "se-linux", test_file_path)
         else:
             os.close(slave)
-            time.sleep(0.3)
+            time.sleep(1.2 if USE_A68 else 0.3)
             # Read initial screen (at Line 1, Col 1)
-            output = b""
-            try:
-                output += os.read(master, 8192)
-            except Exception:
-                pass
+            output = read_all_available(master, 0.4)
 
             # Send ANSI Down Arrow: ESC [ B
             os.write(master, b"\x1b[B")
@@ -345,10 +373,7 @@ def test_arrow_and_wordstar_navigation():
             # Send ANSI Right Arrow: ESC [ C
             os.write(master, b"\x1b[C")
             time.sleep(0.15)
-            try:
-                output += os.read(master, 8192)
-            except Exception:
-                pass
+            output = read_all_available(master, 0.4)
 
             out_str = output.decode("utf-8", errors="replace")
             # Should show Line 2 and Col 1 in canonical status bar
@@ -359,11 +384,7 @@ def test_arrow_and_wordstar_navigation():
             # Send ANSI Up Arrow: ESC [ A
             os.write(master, b"\x1b[A")
             time.sleep(0.15)
-            output2 = b""
-            try:
-                output2 += os.read(master, 8192)
-            except Exception:
-                pass
+            output2 = read_all_available(master, 0.4)
             out_str2 = output2.decode("utf-8", errors="replace")
             assert "Line    1/3" in out_str2, (
                 f"ANSI Arrow Up failed to move up:\n{out_str2}"
@@ -372,11 +393,7 @@ def test_arrow_and_wordstar_navigation():
             # Send Ctrl+E (End of Line)
             os.write(master, b"\x05")
             time.sleep(0.15)
-            output3 = b""
-            try:
-                output3 += os.read(master, 8192)
-            except Exception:
-                pass
+            output3 = read_all_available(master, 0.4)
             out_str3 = output3.decode("utf-8", errors="replace")
             assert "Col 13" in out_str3 or "Col 14" in out_str3, (
                 f"Ctrl+E (End) failed to move to end of line:\n{out_str3}"
@@ -420,14 +437,14 @@ def test_horizontal_panning_and_line_barrier():
             os.execl(SE_LINUX_BIN, "se-linux", test_file_path)
         else:
             os.close(slave)
-            time.sleep(0.3)
+            time.sleep(1.2 if USE_A68 else 0.3)
 
             # Flush initial startup output
-            read_all_available(master, 0.2)
+            read_all_available(master, 0.4)
 
             # Insert 85 'A' characters to push cursor past column 79
             os.write(master, b"A" * 85)
-            output = read_all_available(master, 0.4)
+            output = read_all_available(master, 2.5 if USE_A68 else 0.4)
             out_str = output.decode("utf-8", errors="replace")
             assert "[Pan +40]" in out_str, (
                 f"Expected '[Pan +40]' indicator past column 79:\n{out_str}"
@@ -435,7 +452,7 @@ def test_horizontal_panning_and_line_barrier():
 
             # Jump home (Ctrl+A / 0x01) to retreat below column 40
             os.write(master, b"\x01")
-            output2 = read_all_available(master, 0.4)
+            output2 = read_all_available(master, 1.0 if USE_A68 else 0.4)
             out_str2 = output2.decode("utf-8", errors="replace")
             assert "[Pan +40]" not in out_str2, (
                 f"Expected '[Pan +40]' to clear when at column 0:\n{out_str2}"
@@ -445,21 +462,21 @@ def test_horizontal_panning_and_line_barrier():
             os.write(master, b"\x1b[F")  # End key
             time.sleep(0.1)
             os.write(master, b"B" * 60)  # Total 85 + 60 = 145 attempted
-            time.sleep(0.2)
+            read_all_available(master, 2.5 if USE_A68 else 0.2)
 
             # Save file (Ctrl+S -> Enter -> 'y')
             os.write(master, b"\x13")
-            time.sleep(0.2)
+            time.sleep(0.3 if USE_A68 else 0.2)
             os.write(master, b"\r")
-            time.sleep(0.2)
+            time.sleep(0.3 if USE_A68 else 0.2)
             os.write(master, b"y")
-            time.sleep(0.2)
+            time.sleep(0.3 if USE_A68 else 0.2)
             # Dismiss save modal with space
             os.write(master, b" ")
-            time.sleep(0.1)
+            time.sleep(0.2 if USE_A68 else 0.1)
             # Exit editor (Ctrl+Q)
             os.write(master, b"\x11\n")
-            exit_code = wait_pid_with_timeout(pid, 2.0)
+            exit_code = wait_pid_with_timeout(pid, 4.0 if USE_A68 else 2.0)
             os.close(master)
 
             assert exit_code == 0, f"Expected exit code 0, got {exit_code}"
@@ -3032,6 +3049,14 @@ def test_bug_2_4_40_plugin_palette_modal():
     test_file = os.path.join(temp_dir, "test_palette.txt")
     with open(test_file, "w") as f:
         f.write("Hello world\n")
+    # Expose dynamic plugins in temp directory (slot 0 wc, 1 rot13, 2 beautify)
+    wc_so = os.path.join(PROJECT_DIR, "plugins", "wordcnt.so")
+    if os.path.exists(wc_so):
+        shutil.copy(wc_so, os.path.join(temp_dir, "wordcnt.so"))
+    shutil.copy(os.path.join(PROJECT_DIR, "plugins", "rot13.so"),
+                os.path.join(temp_dir, "rot13.so"))
+    shutil.copy(os.path.join(PROJECT_DIR, "plugins", "beautify.so"),
+                os.path.join(temp_dir, "beautify.so"))
 
     try:
         master, slave = pty.openpty()
@@ -3406,25 +3431,32 @@ def test_bug_2_4_44_about_screen_canonical_layout():
         )
 
         # 2. Canonical version with build date and predominant language
-        lang_tag = (
-            "(Algol-68)"
-            if USE_A68
-            else (
-                "(Ada)"
-                if USE_ADA
-                else (
-                    "(Pascal)"
-                    if USE_PASCAL
-                    else (
-                        "(Rust)"
-                        if USE_RUST
-                        else ("(Python)" if PY_MODE else "(C)")
-                    )
-                )
-            )
-        )
-        build_date = "2026-11-03"
-        expected_ver = f"version 1.2.0 ({build_date}) {lang_tag}"
+        if USE_JAVA:
+            lang_tag = "(Java)"
+        elif USE_CPP:
+            lang_tag = "(C++)"
+        elif USE_LISP:
+            lang_tag = "(Lisp)"
+        elif USE_PERL:
+            lang_tag = "(Perl)"
+        elif USE_GO:
+            lang_tag = "(Go)"
+        elif USE_A68:
+            lang_tag = "(Algol-68)"
+        elif USE_ADA:
+            lang_tag = "(Ada)"
+        elif USE_PASCAL:
+            lang_tag = "(Pascal)"
+        elif USE_FORTRAN:
+            lang_tag = "(Fortran)"
+        elif USE_RUST:
+            lang_tag = "(Rust)"
+        elif PY_MODE:
+            lang_tag = "(Python)"
+        else:
+            lang_tag = "(C)"
+        build_date = "2026-11-04"
+        expected_ver = f"version 1.2.1 ({build_date}) {lang_tag}"
         expected_credits = (
             "Google Antigravity 2.26.0 & Gemini 3.8 FLASH"
         )
@@ -4207,7 +4239,7 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
         "[*] Testing About version, attribution & centering (Bug 2.4.52)..."
     )
 
-    # 1. Verify CLI --help version banner is updated to v1.2.0
+    # 1. Verify CLI --help version banner is updated to v1.2.1
     if not PY_MODE:
         res = subprocess.run(
             [SE_LINUX_BIN, "--help"],
@@ -4216,8 +4248,8 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
             cwd=PROJECT_DIR,
         )
         assert res.returncode == 0, f"--help failed: {res.returncode}"
-        assert "(v1.2.0)" in res.stdout, (
-            f"Expected '(v1.2.0)' in --help output:\n{res.stdout}"
+        assert "(v1.2.1)" in res.stdout, (
+            f"Expected '(v1.2.1)' in --help output:\n{res.stdout}"
         )
 
     # 2. Verify live About screen layout, blank rows, and per-line centering
@@ -4240,16 +4272,30 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
         about_raw = read_all_available(master, 0.4)
         about_out = about_raw.decode("utf-8", errors="replace")
 
-        if USE_A68:
-            ver_row = "\x1b[9;17H     version 1.2.0 (2026-11-03) (Algol-68)"
+        if USE_JAVA:
+            ver_row = "\x1b[9;17H       version 1.2.1 (2026-11-04) (Java)"
+        elif USE_CPP:
+            ver_row = "\x1b[9;17H        version 1.2.1 (2026-11-04) (C++)"
+        elif USE_LISP:
+            ver_row = "\x1b[9;17H       version 1.2.1 (2026-11-04) (Lisp)"
+        elif USE_PERL:
+            ver_row = "\x1b[9;17H       version 1.2.1 (2026-11-04) (Perl)"
+        elif USE_GO:
+            ver_row = "\x1b[9;17H         version 1.2.1 (2026-11-04) (Go)"
+        elif USE_A68:
+            ver_row = "\x1b[9;17H     version 1.2.1 (2026-11-04) (Algol-68)"
         elif USE_ADA:
-            ver_row = "\x1b[9;17H        version 1.2.0 (2026-11-03) (Ada)"
+            ver_row = "\x1b[9;17H        version 1.2.1 (2026-11-04) (Ada)"
         elif USE_PASCAL:
-            ver_row = "\x1b[9;17H       version 1.2.0 (2026-11-03) (Pascal)"
+            ver_row = "\x1b[9;17H       version 1.2.1 (2026-11-04) (Pascal)"
+        elif USE_FORTRAN:
+            ver_row = "\x1b[9;17H      version 1.2.1 (2026-11-04) (Fortran)"
         elif USE_RUST:
-            ver_row = "\x1b[9;17H        version 1.2.0 (2026-11-03) (Rust)"
+            ver_row = "\x1b[9;17H        version 1.2.1 (2026-11-04) (Rust)"
+        elif PY_MODE:
+            ver_row = "\x1b[9;17H      version 1.2.1 (2026-11-04) (Python)"
         else:
-            ver_row = "\x1b[9;17H         version 1.2.0 (2026-11-03) (C)"
+            ver_row = "\x1b[9;17H         version 1.2.1 (2026-11-04) (C)"
         expected_rows = [
             "\x1b[8;17H               SE - Screen Editor",
             ver_row,

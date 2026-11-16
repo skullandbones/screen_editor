@@ -79,7 +79,7 @@ class ModalDialog:
         Display a Tier 2 status/notification pop-up.
         Dismissible by any key.
         """
-        width = max(52, len(title) + 10, len(message) + 8)
+        width = 50
         height = 7
         top, left = self.compute_popup_pos(width, height)
 
@@ -113,6 +113,47 @@ class ModalDialog:
         self.draw_box(top, left, width, lines)
         self.term.get_key()
         self.term.show_cursor()
+
+    def show_alert_50x7(self, title: str, msg1: str, msg2: str = ""):
+        """
+        Display canonical 50x7 Archetype A alert modal.
+        Dismissible by any key.
+        """
+        width = 50
+        height = 7
+        top, left = self.compute_popup_pos(width, height)
+        lines = [
+            title,
+            "---",
+            msg1,
+            msg2,
+            "Press any key to continue",
+        ]
+        self.draw_box(top, left, width, lines)
+        self.term.get_key()
+        self.term.show_cursor()
+
+    def show_confirm_delete(
+        self, target_name: str, is_dir: bool = False
+    ) -> Optional[str]:
+        """
+        Display canonical 50x7 Archetype B Delete File / Delete Directory
+        confirmation modal. Returns 'y', 'n', or None on ESC.
+        """
+        if is_dir:
+            title = "Delete Directory"
+            desc = f"Delete directory: {target_name}?"
+            query = "Directory must be empty. Cannot be undone."
+        else:
+            title = "Delete File"
+            desc = f"Delete file: {target_name}?"
+            query = "This action is permanent and cannot be undone."
+        return self.show_confirm(
+            title=title,
+            desc=desc,
+            query=query,
+            options_text="[Y]es      [N]o      [ESC]=Cancel",
+        )
 
     def show_confirm(
         self,
@@ -152,6 +193,44 @@ class ModalDialog:
             if k == KEY_ESC:
                 return None
             if k and k.lower() in ("y", "n"):
+                return k.lower()
+
+    def show_replace_confirmation(self) -> Optional[str]:
+        """
+        Display Replace Confirmation modal (50 cols x 7 rows).
+        Returns 'y', 'n', 'a', 'r', or None on ESC.
+        """
+        width = 50
+        height = 7
+        top, left = self.compute_popup_pos(width, height)
+
+        lines = [
+            "Replace Confirmation",
+            "---",
+            "Match found for search pattern in text",
+            "Replace this occurrence?",
+            "[Y]es  [N]o  [A]ll  [R]everse   [ESC]=Cancel",
+        ]
+        self.draw_box(top, left, width, lines)
+
+        query_row = top + 4
+        interior_w = width - 2
+        query = "Replace this occurrence?"
+        query_lead_spaces = (interior_w - len(query)) // 2
+        cursor_c = left + 1 + query_lead_spaces + len(query) + 1
+        self.term.locate(query_row, cursor_c)
+        self.term.show_cursor()
+        self.term.flush()
+
+        while True:
+            k = self.term.get_key()
+            if k == KEY_ESC:
+                return None
+            if k in (KEY_ENTER, "\r"):
+                return "y"
+            if k and k.lower() in ("y", "n", "a", "r", "p"):
+                if k.lower() == "p":
+                    return "r"
                 return k.lower()
 
     def show_overwrite_dialog(self) -> Optional[str]:
@@ -258,6 +337,134 @@ class ModalDialog:
                 if len(buf) < max_len:
                     buf.insert(cursor_idx, k)
                     cursor_idx += 1
+
+    def prompt_text(
+        self,
+        title: str,
+        prompt: str,
+        initial_text: str = "",
+        max_len: int = 64,
+    ) -> Optional[str]:
+        """
+        Display canonical centered text input prompt dialog (e.g. Load .SO).
+        """
+        width = 50
+        height = 7
+        top, left = self.compute_popup_pos(width, height)
+        field_len = 30
+        buf = list(initial_text[:max_len])
+        cursor_pos = len(buf)
+        input_left = left + ((width - (field_len + 4)) // 2)
+
+        self.term.hide_cursor()
+        while True:
+            border_h = "+" + ("-" * (width - 2)) + "+"
+            self.term.locate(top, left)
+            self.term.write(border_h)
+            self.term.locate(top + 1, left)
+            self.term.write(f"|{title.center(width - 2)}|")
+            self.term.locate(top + 2, left)
+            self.term.write(border_h)
+            self.term.locate(top + 3, left)
+            self.term.write(f"|{prompt.center(width - 2)}|")
+            self.term.locate(top + 5, left)
+            footer = "[Enter]=Confirm      [ESC]=Cancel"
+            self.term.write(f"|{footer.center(width - 2)}|")
+            self.term.locate(top + 6, left)
+            self.term.write(border_h)
+
+            self.term.locate(top + 4, input_left)
+            self.term.write("[ ")
+            self.term.inverse_on()
+            text_str = "".join(buf)
+            disp = text_str[:field_len].ljust(field_len)
+            self.term.write(disp)
+            self.term.inverse_off()
+            self.term.write(" ]")
+
+            c_pos = min(cursor_pos, field_len)
+            self.term.locate(top + 4, input_left + 2 + c_pos)
+            self.term.show_cursor()
+            self.term.flush()
+
+            k = self.term.get_key()
+            if k == KEY_ESC:
+                self.term.hide_cursor()
+                return None
+            if k in (KEY_ENTER, "\r", "\n"):
+                self.term.hide_cursor()
+                return "".join(buf)
+            if k == KEY_BACKSPACE:
+                if cursor_pos > 0:
+                    cursor_pos -= 1
+                    buf.pop(cursor_pos)
+            elif k in (KEY_DELETE, KEY_CTRL_D, KEY_CTRL_G):
+                if cursor_pos < len(buf):
+                    buf.pop(cursor_pos)
+            elif k == KEY_LEFT:
+                if cursor_pos > 0:
+                    cursor_pos -= 1
+            elif k == KEY_RIGHT:
+                if cursor_pos < len(buf):
+                    cursor_pos += 1
+            elif k in (KEY_HOME, KEY_CTRL_A):
+                cursor_pos = 0
+            elif k in (KEY_END, KEY_CTRL_E):
+                cursor_pos = len(buf)
+            elif k and len(k) == 1 and 32 <= ord(k) <= 126:
+                if len(buf) < max_len:
+                    buf.insert(cursor_pos, k)
+                    cursor_pos += 1
+
+    def show_input_rename(
+        self, target_name: str, is_dir: bool = False
+    ) -> Optional[str]:
+        """
+        Display canonical 50x7 Archetype C Rename File / Rename Directory
+        modal dialog with in-place editing of the existing name.
+        """
+        orig_name = target_name.rstrip("/") if is_dir else target_name
+        if is_dir:
+            title = "Rename Directory"
+            desc = f"Enter new name for directory '{orig_name}'"
+        else:
+            title = "Rename File"
+            desc = f"Enter new filename for '{orig_name}'"
+        return self.show_input(
+            title=title,
+            desc=desc,
+            label="New name:",
+            initial_text=orig_name,
+            max_len=28,
+            options_text="[Enter]=Rename                [ESC]=Cancel",
+        )
+
+    def show_input_copy(self, default_dest: str) -> Optional[str]:
+        """
+        Display canonical 50x7 Archetype C Copy File modal dialog
+        proposing default destination (e.g. <stem>.BAK).
+        """
+        return self.show_input(
+            title="Copy File",
+            desc="Enter destination copy filename",
+            label="Copy to: ",
+            initial_text=default_dest,
+            max_len=28,
+            options_text="[Enter]=Copy                  [ESC]=Cancel",
+        )
+
+    def show_input_mkdir(self) -> Optional[str]:
+        """
+        Display canonical 50x7 Archetype C Create Directory modal dialog.
+        """
+        return self.show_input(
+            title="Create Directory",
+            desc="Enter new directory name to create",
+            label="Directory:",
+            initial_text="",
+            max_len=28,
+            options_text="[Enter]=Create                [ESC]=Cancel",
+        )
 
     def show_find_dialog(
         self,

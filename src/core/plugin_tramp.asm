@@ -72,6 +72,8 @@ CURRENT_DIR_FAT_PATH:	DS	64	; Active directory path (e.g. "/")
 BLOCK_INSERT_IS_FAT:	DB	0		; 1 during FAT block insertion
 ; Buffer for block insertion path (64B overlaid on CFG_IO_BUF)
 FAT_INSERT_PATH		EQU	CFG_IO_BUF
+FAT_EXPORT_IS_FAT:	DB	0	; 1 if plugin export target is FAT
+FAT_EXPORT_UNIT:	DB	0FFH	; Unit for plugin export save
 CMDLINE_IS_FAT:		DB	0	; 1 if startup argument was FAT file
 CMDLINE_FAT_UNIT:	DB	0FFH	; Unit from command line argument
 STR_SLASH:		DB	"/",0
@@ -105,9 +107,9 @@ ALIGN 4
 PLUGIN_HOST_API:
 	DB "SE"				; +0:  Magic
 	IFDEF TARGET_NEXT
-	DW 0120H			; +2:  Host version (v1.2.0)
+	DW 0121H			; +2:  Host version (v1.2.1)
 	ELSE
-	DW 0120H			; +2:  Host version (v1.2.0)
+	DW 0121H			; +2:  Host version (v1.2.1)
 	ENDIF
 	DW ACTIVE_LINE_BUF		; +4:  Pointer to ACTIVE_LINE_BUF
 
@@ -159,9 +161,9 @@ HOST_API_MGR_SLOT:
 	DW FAR_BDOS_FCB			; +96: Pointer to 36B Common RAM FCB
 	JP TRAMP_SAVE_PLUGIN_UI		; +98: Call DO_SAVE_FILE_UI (plugin)
 	JP TRAMP_VFS_EXEC		; +101: Call VFS_EXEC_REQUEST (DE=req)
-	DW DOC_IS_FAT			; +104: Pointer to DOC_IS_FAT (1B)
-	DW FAT_DOC_UNIT			; +106: Pointer to FAT_DOC_UNIT (1B)
-	DW FAT_DOC_PATH			; +108: Pointer to FAT_DOC_PATH (128B)
+	DW FAT_EXPORT_IS_FAT		; +104: Pointer to target IS_FAT (1B)
+	DW FAT_EXPORT_UNIT		; +106: Pointer to target FAT_UNIT (1B)
+	DW FAT_EXPORT_PATH		; +108: Pointer to FAT_PATH (128B)
 
 ;------------------------------------------------------------------------------
 ; TRAMP_CHECKOUT_LINE: Host API trampoline for line checkout across memory banks
@@ -1986,6 +1988,6 @@ SPSP_COPY_LOOP:
 	RET
 
 LOCAL_STACK_TOP:
-	DS 128
+	DS 96
 LOCAL_STACK:
 

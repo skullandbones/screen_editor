@@ -434,7 +434,7 @@ Base TPA bank 0), `PLUGIN_HOST_API` and all shared editor state buffers
 to `CPM_USER_BANK`, invokes the host routine in `SE.COM`, and restores
 `PLUGIN_FAR_BANK` before returning to the plugin:
 * `+0x00` (`MAGIC`, 2B): `"SE"` signature (`0x53, 0x45`).
-* `+0x02` (`VERSION`, 2B): Host ABI version word (`0x0120` = v1.2.0).
+* `+0x02` (`VERSION`, 2B): Host ABI version word (`0x0121` = v1.2.1).
 * `+0x04` (`LINE_BUF`, 2B): Pointer to 1,024-byte `ACTIVE_LINE_BUF`.
 * `+0x06` (`LINE_LEN`, 2B): Pointer to 16-bit `ACTIVE_LINE_LEN`.
 * `+0x08` (`CUR_ROW`, 2B): Pointer to 0-based `CUR_DOC_ROW`.
@@ -534,6 +534,22 @@ canonical **64-bit System V C ABI**. Where a language or runtime cannot emit or
 consume a `dlopen`-compatible shared library, a **language-specific fallback
 plugin mechanism** is permitted.
 
+#### Avoidance of Built-in Plugins in Preference to Loadable .so Plugins
+Built-in plugins (in-memory plugin routines compiled directly into the editor
+core) should be strictly avoided in preference to using loadable `.so` shared
+library plugins for all Linux SE variants. All plugin capabilities—including
+foundational utilities such as `WORDCNT`, `ROT13`, `BEAUTIFY`, and `MARKDOWN`—
+must be implemented as external shared objects (`plugins/<name>.so`) adhering
+to `se_plugin_abi.h`. This guarantees:
+1. **Host Core Minimality**: Eliminates hardcoded bloat and non-standard slot
+   bypasses from editor binaries across all languages.
+2. **Cross-Variant Uniformity**: Every Linux SE variant (C, C++, Rust, Python,
+   Pascal, Ada, Algol 68, Go, Fortran, Perl, Lisp, Java) shares identical
+   plugin behavior, capabilities, and dynamic slot discovery semantics.
+3. **Language Neutrality & Interoperability**: Plugins written in any compiled
+   language can be loaded dynamically into any host port on the same CPU
+   architecture without recompiling the editor.
+
 #### 1. Primary Cross-Language Mechanism: `dlopen()` Shared Libraries (`.so`)
 Every compiled or C-ABI-capable language on 64-bit Linux can both load `.so`
 shared libraries (via `dlopen`/`dlsym`) and export unmangled System V C ABI
@@ -614,6 +630,35 @@ place of `.so` loading:
   or `aarch64`), language-specific fallback plugins (such as pure `.py` modules)
   are specific to their respective language runtime and are not interchangeable
   with CP/M-80 `.PRL`/`.OVL` or CP/M-86 `.PRL`/`.OVL` plugins.
+
+### 7.8 Linux Native Plugin Configuration Architecture (`PLUGIN.CFG`)
+
+On 64-bit Linux native SE variants (`se-linux`, `se-cpp`, `se-rs`, `se-py`,
+`se-pas`, `se-ada`, `se-a68`, `se-go`, `se-for`, `se-pl`, `se-lisp`, `se-java`),
+the plugin configuration architecture provides full functional and UI/UX
+parity with the CP/M-80 `PLUGIN.CFG` persistence model while adding dynamic
+search path resolution and modular `.so` loading:
+
+1. **Text-Based File Format**:
+   Unlike the 128-byte fixed-record structure of CP/M, Linux SE variants use
+   a line-oriented text format supporting comments (`#`), whitespace, and
+   flexible key-value pairs:
+   - `SEARCH_PATH=<dir1>:<dir2>:...`: Colon-delimited directory search path
+     searched in priority order for `.so` shared libraries. Defaults to
+     `plugins:./plugins:.` if omitted or set to `default`.
+   - `AUTO_PROBE=1`: When set, unoccupied slots auto-probe canonical plugins
+     (`wordcnt.so`, `rot13.so`, `beautify.so`, `markdown.so`).
+   - `SLOT0=`..`SLOT7=`: Explicit shared object bindings for slots 0 through 7.
+2. **Dynamic Search & Discovery**:
+   When loading a plugin filename (e.g. `wordcnt.so`), the loader checks
+   whether the path contains `/` (direct probe) or iterates the directories
+   in `SEARCH_PATH` in order. Basenames without `.so` or legacy `.PRL`/`.OVL`
+   filenames from CP/M configurations are automatically mapped to `<name>.so`.
+3. **Interactive Plugin Manager Persistence**:
+   The Tier 1 Plugin Manager UI (`[P]` from Splash / `Ctrl+P`) supports
+   the `S` / `s` keystroke, serializing active slot assignments and the
+   search path to `PLUGIN.CFG`, and displaying the canonical Tier 2 modal
+   dialog `Save Plugin Configuration` (`[Saved to PLUGIN.CFG]`).
 
 ---
 

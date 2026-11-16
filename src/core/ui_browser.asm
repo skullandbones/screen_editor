@@ -297,9 +297,7 @@ LOF_READ_EOF:
 	CALL BDOS_ENTRY
 
 	; Restore default DMA
-	LD DE,DEFAULT_DMA
-	LD C,26				; BDOS Set DMA
-	CALL BDOS_ENTRY
+	CALL SET_DEFAULT_DMA
 
 	; Check if relocation needed (LOAD_ADDR == 0 at offset 7)
 	LD HL,(LINE_STORAGE + 7)
@@ -488,9 +486,7 @@ LOAD_FILE:
 	LD C,32				; BDOS Set User Area
 	CALL BDOS_ENTRY
 
-	LD DE,DEFAULT_DMA
-	LD C,26				; BDOS Set DMA
-	CALL BDOS_ENTRY
+	CALL SET_DEFAULT_DMA
 
 	; Guard: if target drive is hibernated RAM drive, reject load
 	CALL CHECK_FCB_IS_HIBERNATED
@@ -563,9 +559,7 @@ LOAD_FILE:
 	CALL DRAW_LOADING_SCREEN
 
 READ_SECTOR_LOOP:
-	LD DE,DEFAULT_DMA
-	LD C,26				; BDOS Set DMA
-	CALL BDOS_ENTRY
+	CALL SET_DEFAULT_DMA
 
 	LD DE,WORK_FCB
 	LD C,20				; BDOS Read Next Record
@@ -854,10 +848,7 @@ LOAD_INIT_CACHE:
 
 LOAD_FILE_NOT_FOUND:
 	; Restore BDOS user area to CURRENT_DIR_USER
-	LD A,(CURRENT_DIR_USER)
-	LD E,A
-	LD C,32				; BDOS Set User Area
-	CALL BDOS_ENTRY
+	CALL RESTORE_CURRENT_DIR_USER
 	XOR A
 	LD (IS_LOADING_FILE),A
 	CALL DRAIN_INPUT_BUFFER
@@ -941,21 +932,7 @@ DLS_SHOW_MODAL:
 DRAW_PROGRESS_MODAL:
 	PUSH DE				; Save title pointer
 	CALL TERM_HIDE_CURSOR
-
-	; 1. Calculate POPUP_COL = ((ACTIVE_COLS - 50) / 2) + 1
-	LD A,(ACTIVE_COLS)
-	SUB 50
-	SRL A
-	INC A
-	LD (POPUP_COL),A
-
-	; 2. Calculate POPUP_ROW = ((ACTIVE_ROWS - 7) / 2) + 1
-	LD A,(ACTIVE_ROWS)
-	SUB 7
-	SRL A
-	INC A
-	LD (POPUP_ROW),A
-	LD (POPUP_START_ROW),A
+	CALL CALC_POPUP_50X7_POS
 
 	; Line 1: Top Border
 	CALL POPUP_PRINT_BORDER
@@ -1759,10 +1736,7 @@ DO_PARSE_AND_INSERT:
 	JR NC,DPAI_PROBE_OK
 
 	; Probe failed: restore BDOS user area to CURRENT_DIR_USER
-	LD A,(CURRENT_DIR_USER)
-	LD E,A
-	LD C,32				; BDOS Set User Area
-	CALL BDOS_ENTRY
+	CALL RESTORE_CURRENT_DIR_USER
 	JP OPEN_FILE_NOT_FOUND
 
 DPAI_PROBE_OK:
@@ -1813,10 +1787,7 @@ DPAI_CLEANUP:
 	LD (NEED_STATUS_RENDER),A
 
 	; Restore BDOS user area to CURRENT_DIR_USER
-	LD A,(CURRENT_DIR_USER)
-	LD E,A
-	LD C,32				; BDOS Set User Area
-	CALL BDOS_ENTRY
+	CALL RESTORE_CURRENT_DIR_USER
 
 	; Reset stack and resume editor mode
 	LD SP,LOCAL_STACK
@@ -1845,9 +1816,7 @@ DPAI_CLEANUP:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 PROBE_INSERT_FILE:
-	LD DE,DEFAULT_DMA
-	LD C,26				; BDOS Set DMA (0080H)
-	CALL BDOS_ENTRY
+	CALL SET_DEFAULT_DMA
 
 	; Check if INSERT_FCB targets hibernated RAM drive
 	LD A,(RAMDRIVE_IS_HIBERNATED)
@@ -2015,9 +1984,7 @@ DPBI_READ_SECTOR:
 	OR A
 	JR NZ,DPBI_READ_FAT_CHUNK
 
-	LD DE,DEFAULT_DMA
-	LD C,26				; BDOS Set DMA (0080H)
-	CALL BDOS_ENTRY
+	CALL SET_DEFAULT_DMA
 
 	LD DE,INSERT_FCB
 	LD C,20				; BDOS Read Next Record
@@ -2694,71 +2661,14 @@ DO_PARSE_AND_SAVE:
 	JR NC,DO_ACTUAL_SAVE		; Does not exist -> save directly
 
 	; File already exists! Render Tier 2 centered modal warning popup
-	CALL DRAW_OVERWRITE_POPUP
-
-OVERWRITE_KEY_LOOP:
-	CALL GET_KEY
-	CP 'y'
-	JR Z,DO_OVERWRITE_CONFIRMED
-	CP 'Y'
-	JR Z,DO_OVERWRITE_CONFIRMED
-	CP KEY_ENTER
-	JR Z,DO_OVERWRITE_CONFIRMED
-
-	CP 'n'
-	JR Z,DO_OVERWRITE_CANCELLED
-	CP 'N'
-	JR Z,DO_OVERWRITE_CANCELLED
-
-	CP KEY_ESC
-	JR Z,OVERWRITE_CHECK_ESC
-
-	JR OVERWRITE_KEY_LOOP
-
-OVERWRITE_CHECK_ESC:
-	LD BC,ESC_TIMEOUT_LOOPS
-OW_WAIT_ESC:
-	CALL CHECK_KEY_READY
-	JR NZ,OW_DRAIN_ESC
-	DEC BC
-	LD A,B
-	OR C
-	JR NZ,OW_WAIT_ESC
-	; Standalone ESC key: cancel
-	JR DO_OVERWRITE_CANCELLED
-
-OW_DRAIN_ESC:
-	CALL GET_KEY			; Consume '[' or 'O'
-OW_DRAIN_MORE:
-	LD BC,500
-OW_DRAIN_WAIT:
-	CALL CHECK_KEY_READY
-	JR NZ,OW_DRAIN_BYTE
-	DEC BC
-	LD A,B
-	OR C
-	JR NZ,OW_DRAIN_WAIT
-	; Sequence drained: reposition cursor and resume key loop
-	LD A,(POPUP_START_ROW)
-	ADD A,4
-	LD H,A
-	LD A,(POPUP_COL)
-	ADD A,40
-	LD L,A
-	CALL LOCATE_RC
-	JR OVERWRITE_KEY_LOOP
-
-OW_DRAIN_BYTE:
-	CALL GET_KEY
-	JR OW_DRAIN_MORE
+	CALL PROMPT_OVERWRITE_MODAL
+	JR NC,DO_ACTUAL_SAVE
 
 DO_OVERWRITE_CANCELLED:
 	CALL RESTORE_WORK_FCB_FROM_TEMP
 	CALL RESTORE_DOC_USER
 	SCF				; Carry = 1 (Cancelled)
 	RET
-
-DO_OVERWRITE_CONFIRMED:
 
 ;------------------------------------------------------------------------------
 ; DO_ACTUAL_SAVE: Verify overwrite permission and execute file save
@@ -2809,9 +2719,9 @@ DO_ACTUAL_PLUGIN_SAVE:
 	LD BC,36
 	LDIR
 
-	; Mark target as CP/M file (DOC_IS_FAT = 0)
+	; Mark export target as CP/M file (FAT_EXPORT_IS_FAT = 0)
 	XOR A
-	LD (DOC_IS_FAT),A
+	LD (FAT_EXPORT_IS_FAT),A
 
 	; Restore original document WORK_FCB and user area
 	CALL RESTORE_WORK_FCB_FROM_TEMP
@@ -2824,75 +2734,6 @@ DO_ACTUAL_BLOCK_SAVE:
 	CALL SAVE_BLOCK_FILE
 	JP RESTORE_WORK_FCB_FROM_TEMP
 
-;------------------------------------------------------------------------------
-; DRAW_OVERWRITE_POPUP: Display overwrite confirmation modal dialog
-;
-; Purpose:
-;   Displays modal warning box: "File exists! Overwrite? (Y/N)", waiting for
-;   user confirmation before replacing existing file on disk.
-;
-; Call Usage / Protocol:
-;   Called via CALL from DO_ACTUAL_SAVE when target file already exists.
-;
-; Inputs:
-;   None.
-;
-; Outputs:
-;   Carry = 0 if confirmed ('Y'/'y'); Carry = 1 if aborted ('N'/'n'/Esc).
-;
-; Preserves / Modifies:
-;   Clobbers all working registers.
-;------------------------------------------------------------------------------
-DRAW_OVERWRITE_POPUP:
-	; 1. Calculate POPUP_COL = ((ACTIVE_COLS - 50) / 2) + 1
-	LD A,(ACTIVE_COLS)
-	SUB 50
-	SRL A
-	INC A
-	LD (POPUP_COL),A
-
-	; 2. Calculate POPUP_ROW = ((ACTIVE_ROWS - 7) / 2) + 1
-	LD A,(ACTIVE_ROWS)
-	SUB 7
-	SRL A
-	INC A
-	LD (POPUP_ROW),A
-	LD (POPUP_START_ROW),A
-
-	; 3. Render 7-line Pop-Up Box
-	CALL POPUP_PRINT_BORDER
-
-	CALL POPUP_LOCATE_NEXT
-	LD DE,STR_OVERWRITE_POPUP_TITLE
-	CALL PRINT_STR
-
-	CALL POPUP_PRINT_BORDER
-
-	CALL POPUP_LOCATE_NEXT
-	LD DE,STR_OVERWRITE_POPUP_MSG1
-	CALL PRINT_STR
-
-	CALL POPUP_LOCATE_NEXT
-	LD DE,STR_OVERWRITE_POPUP_MSG2
-	CALL PRINT_STR
-
-	CALL POPUP_LOCATE_NEXT
-	LD DE,STR_POPUP_SAVE_KEYS
-	CALL PRINT_STR
-
-	CALL POPUP_PRINT_BORDER
-
-	; Position cursor inside popup on prompt line after "Overwrite? "
-	; Row = POPUP_START_ROW + 4, Col = POPUP_COL + 40
-	LD A,(POPUP_START_ROW)
-	ADD A,4
-	LD H,A
-	LD A,(POPUP_COL)
-	ADD A,40
-	LD L,A
-	CALL LOCATE_RC
-	CALL TERM_SHOW_CURSOR
-	RET
 
 SAVE_RAMDRV_UNAVAILABLE:
 	CALL RESTORE_WORK_FCB_FROM_TEMP
@@ -3012,11 +2853,7 @@ SET_SAVE_NEXT_PAGE:
 ;   Clobbers AF, DE; preserves BC, HL.
 ;------------------------------------------------------------------------------
 CHECK_FILE_EXISTS:
-	; Set BDOS user area to WORK_FCB_USER before probing
-	LD A,(WORK_FCB_USER)
-	LD E,A
-	LD C,32				; BDOS Set User Area
-	CALL BDOS_ENTRY
+	CALL SET_WORK_FCB_USER
 
 	; Set DMA address to RAW_SECTOR_BUF
 	LD DE,RAW_SECTOR_BUF
@@ -3049,20 +2886,14 @@ CHECK_FILE_EXISTS:
 	CALL BDOS_ENTRY
 
 	; Restore BDOS user area to CURRENT_DIR_USER
-	LD A,(CURRENT_DIR_USER)
-	LD E,A
-	LD C,32				; BDOS Set User Area
-	CALL BDOS_ENTRY
+	CALL RESTORE_CURRENT_DIR_USER
 
 	SCF				; Carry = 1 (file exists)
 	RET
 
 FILE_NOT_EXISTS:
 	; Restore BDOS user area to CURRENT_DIR_USER
-	LD A,(CURRENT_DIR_USER)
-	LD E,A
-	LD C,32				; BDOS Set User Area
-	CALL BDOS_ENTRY
+	CALL RESTORE_CURRENT_DIR_USER
 
 	OR A				; Carry = 0 (file does not exist)
 	RET
@@ -4684,15 +4515,17 @@ FCB_CONV_DONE:
 ; Preserves / Modifies:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
-DISPLAY_SAVE_PROMPT:
-	LD A,(DIR_PAGE_COUNT)
-	CP 2
-	JR C,DISP_SINGLE_SAVE_PROMPT
-
-	; Multi-page prompt
+; RENDER_BROWSER_PAGE_INDICATOR: Render horizontal rule and page index if >1
+;------------------------------------------------------------------------------
+RENDER_BROWSER_PAGE_INDICATOR:
 	LD HL,UI_CUR_ROW
 	INC (HL)
 	CALL PRINT_HR_DASH
+	LD A,(DIR_PAGE_COUNT)
+	CP 2
+	RET C
+
+	LD HL,UI_CUR_ROW
 	INC (HL)
 	CALL PRINT_DIR_PREFIX
 	LD DE,STR_PAGE_PREFIX_TXT
@@ -4713,17 +4546,12 @@ DISPLAY_SAVE_PROMPT:
 	CALL PRINT_DEC_WORD
 
 	LD DE,STR_PAGE_SUFFIX
-	CALL PRINT_STR
-	CALL PRINT_SAVE_FMT_INFO
-	JR DISP_SAVE_PROMPT_BODY
+	JP PRINT_STR
 
-DISP_SINGLE_SAVE_PROMPT:
-	LD HL,UI_CUR_ROW
-	INC (HL)
-	CALL PRINT_HR_DASH
-	CALL PRINT_SAVE_FMT_INFO
-
-DISP_SAVE_PROMPT_BODY:
+;------------------------------------------------------------------------------
+; RENDER_PROMPT_ESC_CANCEL: Render ESC cancel hint and turn inverse video on
+;------------------------------------------------------------------------------
+RENDER_PROMPT_ESC_CANCEL:
 	LD HL,UI_CUR_ROW
 	INC (HL)			; For STR_ESC_CANCEL
 	INC (HL)			; For Prompt line itself!
@@ -4731,12 +4559,24 @@ DISP_SAVE_PROMPT_BODY:
 	LD DE,STR_ESC_CANCEL_TXT
 	CALL PRINT_STR
 	CALL PRINT_DIR_PREFIX
-	CALL TERM_INVERSE_ON
-	LD DE,STR_SAVE_PROMPT_TXT	; "Enter filename to save:"
+	JP TERM_INVERSE_ON
+
+;------------------------------------------------------------------------------
+; FINISH_FILENAME_PROMPT: Print prompt label, turn inverse off, draw input box
+; Inputs: DE = Prompt string
+;------------------------------------------------------------------------------
+FINISH_FILENAME_PROMPT:
 	CALL PRINT_STR
 	CALL TERM_INVERSE_OFF
-	CALL DRAW_FILENAME_BOX
-	RET
+	JP DRAW_FILENAME_BOX
+
+;------------------------------------------------------------------------------
+DISPLAY_SAVE_PROMPT:
+	CALL RENDER_BROWSER_PAGE_INDICATOR
+	CALL PRINT_SAVE_FMT_INFO
+	CALL RENDER_PROMPT_ESC_CANCEL
+	LD DE,STR_SAVE_PROMPT_TXT	; "Enter filename to save:"
+	JP FINISH_FILENAME_PROMPT
 
 ;------------------------------------------------------------------------------
 ; PRINT_SAVE_FMT_INFO: Print active line ending format indicator string
@@ -4843,10 +4683,7 @@ SET_SEARCH_ZEROS:
 	DJNZ SET_SEARCH_ZEROS
 
 	; Set BDOS user area to CURRENT_DIR_USER
-	LD A,(CURRENT_DIR_USER)
-	LD E,A
-	LD C,32				; BDOS Set User Area
-	CALL BDOS_ENTRY
+	CALL RESTORE_CURRENT_DIR_USER
 
 	; Search First (BDOS 17)
 	LD DE,DIR_SEARCH_FCB
@@ -5538,69 +5375,19 @@ PPE_SPACE_LOOP:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 DISPLAY_OPEN_PROMPT:
-	LD A,(DIR_PAGE_COUNT)
-	CP 2
-	JR C,DISP_SINGLE_PROMPT
-
-	; Multi-page prompt
-	LD HL,UI_CUR_ROW
-	INC (HL)
-	CALL PRINT_HR_DASH
-	INC (HL)
-	CALL PRINT_DIR_PREFIX
-	LD DE,STR_PAGE_PREFIX_TXT
-	CALL PRINT_STR
-
-	LD A,(DIR_PAGE_INDEX)
-	INC A
-	LD L,A
-	LD H,0
-	CALL PRINT_DEC_WORD
-
-	LD DE,STR_PAGE_MID
-	CALL PRINT_STR
-
-	LD A,(DIR_PAGE_COUNT)
-	LD L,A
-	LD H,0
-	CALL PRINT_DEC_WORD
-
-	LD DE,STR_PAGE_SUFFIX
-	CALL PRINT_STR
-	JR DISP_OPEN_PROMPT_BODY
-
-DISP_SINGLE_PROMPT:
-	LD HL,UI_CUR_ROW
-	INC (HL)
-	CALL PRINT_HR_DASH
-
-DISP_OPEN_PROMPT_BODY:
-	LD HL,UI_CUR_ROW
-	INC (HL)			; For STR_ESC_CANCEL
-	INC (HL)			; For Prompt line itself!
-	CALL PRINT_DIR_PREFIX
-	LD DE,STR_ESC_CANCEL_TXT
-	CALL PRINT_STR
-	CALL PRINT_DIR_PREFIX
-	CALL TERM_INVERSE_ON
+	CALL RENDER_BROWSER_PAGE_INDICATOR
+	CALL RENDER_PROMPT_ESC_CANCEL
 	LD A,(IS_BLOCK_INSERT_UI)
 	OR A
-	JR NZ,DOP_SHOW_INSERT
+	LD DE,STR_INSERT_PROMPT_TXT	; "Enter filename to insert:"
+	JR NZ,DOP_SHOW_TXT
 	LD A,(IS_PLUGIN_LOAD_UI)
 	OR A
-	JR NZ,DOP_SHOW_PLUGIN
-	LD DE,STR_OPEN_PROMPT_TXT	; "Enter filename to open:"
-	JR DOP_SHOW_TXT
-DOP_SHOW_INSERT:
-	LD DE,STR_INSERT_PROMPT_TXT	; "Enter filename to insert:"
-	JR DOP_SHOW_TXT
-DOP_SHOW_PLUGIN:
 	LD DE,STR_PLUG_LOAD_PROMPT_TXT	; "Load Plugin (.PRL/.OVL):"
+	JR NZ,DOP_SHOW_TXT
+	LD DE,STR_OPEN_PROMPT_TXT	; "Enter filename to open:"
 DOP_SHOW_TXT:
-	CALL PRINT_STR
-	CALL TERM_INVERSE_OFF
-	CALL DRAW_FILENAME_BOX
-	RET
+	JP FINISH_FILENAME_PROMPT
 
 ;------------------------------------------------------------------------------
 ; DRAW_FILENAME_BOX: Draw bracketed input box and position terminal cursor
@@ -6415,6 +6202,7 @@ ITDN_HAVE_INDEX:
 	LD DE,STR_TAB_EDIT_HINT
 	CALL DRAW_TAB_MODE_HINT
 	CALL DRAW_HL_ON
+	CALL DRAW_HL_FOOTER
 
 DIR_NAV_LOOP:
 	CALL GET_KEY
@@ -6435,15 +6223,33 @@ DIR_NAV_LOOP:
 
 DNL_CHK_TAB:
 	CP KEY_TAB
-	JR NZ,DNL_CHK_ENTER
+	JR NZ,DNL_CHK_ACTIONS
 	; Tab pressed in highlight mode -> erase highlight and return to box
 	CALL DRAW_HL_OFF
 	LD DE,STR_TAB_SELECT_HINT
 	CALL DRAW_TAB_MODE_HINT
+	CALL RESTORE_TEXTBOX_FOOTER
 	LD A,(INPUT_CURSOR_POS)
 	CALL LOCATE_INPUT_BOX_OFFSET_A
 	CALL TERM_SHOW_CURSOR
 	JP INPUT_CHAR_LOOP
+
+DNL_CHK_ACTIONS:
+	; In-browser action keys ('d'/'D'/Del, 'r'/'R', 'c'/'C', 'n'/'N')
+	CP KEY_DEL
+	JP Z,DNL_DO_DELETE
+
+	LD B,A
+	OR 20H				; Convert uppercase to lowercase
+	CP 'd'
+	JP Z,DNL_DO_DELETE
+	CP 'r'
+	JP Z,DNL_DO_RENAME
+	CP 'c'
+	JP Z,DNL_DO_COPY
+	CP 'n'
+	JP Z,DNL_DO_NEWDIR
+	LD A,B				; Restore original A
 
 DNL_CHK_ENTER:
 	CP KEY_ENTER
@@ -6474,7 +6280,7 @@ DNL_GOT_ESC_BYTE:
 	JR Z,DNL_CSI
 	CP 'O'
 	JR Z,DNL_SS3
-	JR DIR_NAV_LOOP
+	JP DIR_NAV_LOOP
 
 DNL_CSI:
 	CALL GET_KEY
@@ -6486,6 +6292,8 @@ DNL_CSI:
 	JP Z,DNL_MOVE_RIGHT
 	CP 'D'
 	JP Z,DNL_MOVE_LEFT
+	CP '3'				; Delete key (ESC [ 3 ~)
+	JR Z,DNL_CSI_DEL
 	CP '5'
 	JR Z,DNL_CSI_PGUP
 	CP '6'
@@ -6497,6 +6305,12 @@ DNL_CSI:
 DNL_DRAIN_CSI:
 	CALL DRAIN_CSI_TAIL
 	JP DIR_NAV_LOOP
+
+DNL_CSI_DEL:
+	CALL GET_KEY			; Consume trailing '~'
+	CP '~'
+	JP Z,DNL_DO_DELETE
+	JR DNL_DRAIN_CSI
 
 DNL_CSI_PGUP:
 	CALL GET_KEY
@@ -6579,6 +6393,1459 @@ DNL_UPDATE_INDEX:
 	CALL DRAW_HL_ON
 	JP DIR_NAV_LOOP
 
+;------------------------------------------------------------------------------
+; CLASSIFY_HL_ENTRY: Classify highlighted directory entry
+;
+; Purpose:
+;   Inspects LOAD_LINE_TEMP formatted entry.
+;   Rejects parent directory ("../") by returning Carry = 1.
+;   Identifies subdirectories (ending in '/') with Z = 1, Carry = 0.
+;   Identifies regular files with Z = 0, Carry = 0.
+;
+; Outputs:
+;   Carry = 1: Invalid / protected entry ("../").
+;   Carry = 0, Z = 1: Subdirectory (ends in '/').
+;   Carry = 0, Z = 0: Regular file.
+;
+; Preserves / Modifies:
+;   Clobbers AF, HL.
+;------------------------------------------------------------------------------
+CLASSIFY_HL_ENTRY:
+	LD HL,LOAD_LINE_TEMP
+	LD A,(HL)
+	CP '.'
+	SCF
+	RET Z				; Starts with '.' -> reject ("../")
+CHE_LOOP:
+	LD A,(HL)
+	OR A
+	JR Z,CHE_FOUND_END
+	INC HL
+	JR CHE_LOOP
+CHE_FOUND_END:
+	DEC HL
+	LD A,(HL)
+	CP '/'
+	RET				; If '/', Z=1, CY=0; else Z=0, CY=0
+
+DNL_DO_DELETE:
+	CALL CLASSIFY_HL_ENTRY
+	JP C,DIR_NAV_LOOP		; Protected "../" -> ignore
+	JR Z,DNL_DEL_DIR		; Subdirectory
+
+	; Regular file delete:
+	LD HL,STR_DEL_FILE_PFX
+	LD C,'?'
+	CALL FORMAT_MODAL_MSG
+	LD DE,STR_DEL_FILE_TITLE
+	LD BC,STR_DEL_FILE_MSG2
+	JR DNL_CONFIRM_DEL
+
+DNL_DEL_DIR:
+	; Subdirectory delete: permitted only on FAT volumes
+	LD A,(CURRENT_DIR_IS_FAT)
+	OR A
+	JP Z,DIR_NAV_LOOP		; Flat CP/M drive -> ignore
+
+	LD HL,STR_DEL_DIR_PFX
+	LD C,1					; "/?"
+	CALL FORMAT_MODAL_MSG
+	LD DE,STR_DEL_DIR_TITLE
+	LD BC,STR_DEL_DIR_MSG2
+
+DNL_CONFIRM_DEL:
+	LD HL,DEL_POPUP_MSG1
+	LD IX,STR_POPUP_CONFIRM_DEL_KEYS
+	CALL BROWSER_PROMPT_CONFIRM_50X7
+	JP C,RESTORE_BROWSER_AFTER_MODAL
+
+	CALL CLASSIFY_HL_ENTRY
+	JR Z,DNL_DEL_DIR_EXEC
+
+	LD A,(CURRENT_DIR_IS_FAT)
+	OR A
+	JR NZ,DNL_DEL_FAT
+
+	CALL DO_CPM_DELETE_FILE
+	JR C,DNL_DEL_FAILED
+	JP RESCAN_DIR_AND_RESTORE_HL
+
+DNL_DEL_FAT:
+	CALL DO_FAT_DELETE_FILE
+	JR C,DNL_DEL_FAILED
+	JP RESCAN_DIR_AND_RESTORE_HL
+
+DNL_DEL_FAILED:
+	CALL SHOW_DEL_FILE_FAILED
+	JP RESTORE_BROWSER_AFTER_MODAL
+
+DNL_DEL_DIR_EXEC:
+	CALL DO_FAT_DELETE_DIR
+	JR C,DNL_DEL_DIR_FAILED
+	JP RESCAN_DIR_AND_RESTORE_HL
+
+DNL_DEL_DIR_FAILED:
+	CALL SHOW_DIR_DEL_FAILED
+	JP RESTORE_BROWSER_AFTER_MODAL
+
+DEL_POPUP_MSG1		EQU	FNF_POPUP_MSG1
+RENAME_POPUP_MSG1	EQU	FNF_POPUP_MSG1
+RENAME_INPUT_BUF	EQU	SPLIT_LINE_TEMP
+REN_INPUT_LEN		EQU	SPLIT_LINE_TEMP + 64
+REN_PROMPT_LEN		EQU	SPLIT_LINE_TEMP + 65
+REN_BOX_PROMPT_PTR	EQU	SPLIT_LINE_TEMP + 66
+REN_CURSOR_POS		EQU	SPLIT_LINE_TEMP + 68
+REN_KEY_TEMP		EQU	SPLIT_LINE_TEMP + 69
+
+;------------------------------------------------------------------------------
+; STRLEN_HL: Compute length of null-terminated string at HL
+; Output: C = String length (up to 255)
+; Preserves: DE; clobbers A, HL
+;------------------------------------------------------------------------------
+STRLEN_HL:
+	LD C,0
+SLHL_LOOP:
+	LD A,(HL)
+	OR A
+	RET Z
+	INC HL
+	INC C
+	JR SLHL_LOOP
+
+;------------------------------------------------------------------------------
+; PRINT_POPUP_CENTERED_LINE: Print 50-col modal line centered between '|'
+; Inputs: DE = Pointer to null-terminated text string
+;------------------------------------------------------------------------------
+PRINT_POPUP_CENTERED_LINE:
+	CALL POPUP_LOCATE_NEXT
+	LD A,'|'
+	CALL PUTC
+	PUSH DE
+	LD H,D
+	LD L,E
+	CALL STRLEN_HL
+	LD A,48
+	SUB C
+	SRL A				; A = left pad
+	LD B,A
+	PUSH BC
+	CALL PPCL_PRINT_SPACES
+	POP BC
+	POP DE
+	CALL PRINT_STR
+	LD A,48
+	SUB C
+	SUB B
+	LD B,A				; B = right pad
+	CALL PPCL_PRINT_SPACES
+	LD A,'|'
+	JP PUTC
+
+PPCL_PRINT_SPACES:
+	LD A,B
+	OR A
+	RET Z
+PPCL_SP_LOOP:
+	LD A,' '
+	CALL PUTC
+	DJNZ PPCL_SP_LOOP
+	RET
+
+;------------------------------------------------------------------------------
+; PRINT_POPUP_LEFT_LINE: Print 50-col modal line left-aligned with '| '
+; Inputs: DE = Pointer to null-terminated text string
+;------------------------------------------------------------------------------
+PRINT_POPUP_LEFT_LINE:
+	CALL POPUP_LOCATE_NEXT
+	LD A,'|'
+	CALL PUTC
+	LD A,' '
+	CALL PUTC
+	PUSH DE
+	LD H,D
+	LD L,E
+	CALL STRLEN_HL
+	POP DE
+	CALL PRINT_STR
+	LD A,47
+	SUB C
+	JR C,PPLL_END
+	LD B,A
+	CALL PPCL_PRINT_SPACES
+PPLL_END:
+	LD A,'|'
+	JP PUTC
+
+;------------------------------------------------------------------------------
+;------------------------------------------------------------------------------
+; FORMAT_MODAL_MSG: Format modal prompt line 4 into DEL_POPUP_MSG1
+; Inputs:
+;   HL = Prefix string pointer
+;   C  = Suffix mode:
+;        0: no suffix
+;        1: "/?" (directory delete query)
+;        2: "'." (failure alert suffix)
+;        39: "'" (single quote suffix for rename/query)
+;        '?': '?' (query suffix for file delete)
+;------------------------------------------------------------------------------
+FORMAT_MODAL_MSG:
+	LD DE,DEL_POPUP_MSG1
+	CALL STRCPY_LOCAL
+	LD HL,LOAD_LINE_TEMP
+FMM_COPY:
+	LD A,(HL)
+	OR A
+	JR Z,FMM_SUFFIX
+	CP ' '
+	JR Z,FMM_SUFFIX
+	CP '/'
+	JR Z,FMM_SUFFIX
+	LD (DE),A
+	INC HL
+	INC DE
+	JR FMM_COPY
+FMM_SUFFIX:
+	LD A,C
+	OR A
+	JR Z,FMM_TERM
+	CP 1
+	JR NZ,FMM_CHK_FAIL
+	LD A,'/'
+	LD (DE),A
+	INC DE
+	LD A,'?'
+	LD (DE),A
+	INC DE
+	JR FMM_TERM
+FMM_CHK_FAIL:
+	CP 2
+	JR NZ,FMM_CHAR
+	LD A,39				; "'"
+	LD (DE),A
+	INC DE
+	LD A,'.'
+	LD (DE),A
+	INC DE
+	JR FMM_TERM
+FMM_CHAR:
+	LD (DE),A
+	INC DE
+FMM_TERM:
+	XOR A
+	LD (DE),A
+	RET
+
+STRCPY_LOCAL:
+	LD A,(HL)
+	LD (DE),A
+	INC HL
+	INC DE
+	OR A
+	JR NZ,STRCPY_LOCAL
+	DEC DE
+	RET
+
+STR_DEL_FILE_PFX:	DB	"Delete file: ", 0
+STR_DEL_DIR_PFX:	DB	"Delete directory: ", 0
+STR_DEL_FAIL_PFX:	DB	"Could not delete '", 0
+STR_DIR_DEL_FAIL_PFX:	DB	"Could not delete directory '", 0
+STR_REN_FILE_PFX:	DB	"Enter new filename for '", 0
+STR_REN_DIR_PFX:	DB	"Enter new name for directory '", 0
+STR_REN_FAIL_PFX:	DB	"Could not rename '", 0
+STR_DIR_REN_FAIL_PFX:	DB	"Could not rename directory '", 0
+STR_COPY_FAIL_PFX:	DB	"Could not copy '", 0
+STR_BAK_EXT:		DB	".BAK", 0
+
+;------------------------------------------------------------------------------
+; BROWSER_DRAW_MODAL_TOP: Draw 50x7 modal rows 1..4 (border, title, sep, msg1)
+; Inputs: DE = Title pointer, HL = Msg1 pointer
+;------------------------------------------------------------------------------
+BROWSER_DRAW_MODAL_TOP:
+	PUSH HL
+	PUSH DE
+	CALL CALC_POPUP_50X7_POS
+	CALL TERM_HIDE_CURSOR
+
+	; Row 1: Top Border
+	CALL POPUP_PRINT_BORDER
+
+	; Row 2: Title
+	POP DE
+	CALL PRINT_POPUP_CENTERED_LINE
+
+	; Row 3: Separator Border
+	CALL POPUP_PRINT_BORDER
+
+	; Row 4: Msg1
+	POP DE
+	JP PRINT_POPUP_LEFT_LINE
+
+;------------------------------------------------------------------------------
+; BROWSER_DRAW_MODAL_FRAME_50X7: Render canonical 50x7 modal dialog frame
+; Inputs:
+;   DE = Title string pointer (centered)
+;   HL = Msg1 string pointer (left-aligned)
+;   BC = Msg2 string pointer (centered)
+;   IX = Keys string pointer (50 cols formatted: "|...|")
+;------------------------------------------------------------------------------
+BROWSER_DRAW_MODAL_FRAME_50X7:
+	PUSH BC
+	CALL BROWSER_DRAW_MODAL_TOP
+
+	; Row 5: Msg2
+	POP DE
+	CALL PRINT_POPUP_CENTERED_LINE
+
+	; Row 6: Keys
+	CALL POPUP_LOCATE_NEXT
+	PUSH IX
+	POP DE
+	CALL PRINT_STR
+
+	; Row 7: Bottom Border
+	JP POPUP_PRINT_BORDER
+
+;------------------------------------------------------------------------------
+; BROWSER_PROMPT_CONFIRM_50X7: Prompt Archetype B confirmation (50x7)
+; Outputs: Carry = 0 (Confirmed: 'y'/'Y'), Carry = 1 (Cancelled: 'n'/'N'/ESC)
+;------------------------------------------------------------------------------
+BROWSER_PROMPT_CONFIRM_50X7:
+	CALL BROWSER_DRAW_MODAL_FRAME_50X7
+BPC_KEY_LOOP:
+	CALL GET_KEY
+	CP 'y'
+	RET Z
+	CP 'Y'
+	RET Z
+
+	CP 'n'
+	JR Z,BPC_CANCELLED
+	CP 'N'
+	JR Z,BPC_CANCELLED
+	CP KEY_ESC
+	JR Z,BPC_CHECK_ESC
+	JR BPC_KEY_LOOP
+
+BPC_CHECK_ESC:
+	LD BC,ESC_TIMEOUT_LOOPS
+BPC_WAIT_ESC:
+	CALL CHECK_KEY_READY
+	JR NZ,BPC_DRAIN_ESC
+	DEC BC
+	LD A,B
+	OR C
+	JR NZ,BPC_WAIT_ESC
+	JR BPC_CANCELLED
+
+BPC_DRAIN_ESC:
+	CALL DRAIN_ESC_SEQUENCE
+	JR BPC_KEY_LOOP
+
+BPC_CANCELLED:
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; SHOW_BROWSER_ALERT: Display 50x7 Archetype A alert dialog
+; Inputs: DE = Title, BC = Msg2
+;------------------------------------------------------------------------------
+SHOW_BROWSER_ALERT:
+	LD HL,DEL_POPUP_MSG1
+	LD IX,STR_POPUP_TRUNC_KEY
+	CALL BROWSER_DRAW_MODAL_FRAME_50X7
+	CALL GET_KEY
+	CP KEY_ESC
+	CALL Z,DRAIN_ESC_SEQUENCE
+	RET
+
+SHOW_BROWSER_ERR_MODAL:
+	LD C,2
+	CALL FORMAT_MODAL_MSG
+	JP SHOW_BROWSER_ALERT
+
+SHOW_DEL_FILE_FAILED:
+	LD HL,STR_DEL_FAIL_PFX
+	LD DE,STR_DEL_FAIL_TITLE
+	LD BC,STR_DEL_FILE_MSG2
+	JR SHOW_BROWSER_ERR_MODAL
+
+SHOW_DIR_DEL_FAILED:
+	LD HL,STR_DIR_DEL_FAIL_PFX
+	LD DE,STR_DIR_DEL_FAIL_TITLE
+	LD BC,STR_DIR_DEL_FAIL_MSG2
+	JR SHOW_BROWSER_ERR_MODAL
+
+SHOW_REN_FILE_FAILED:
+	LD HL,STR_REN_FAIL_PFX
+	LD DE,STR_REN_FAIL_TITLE
+	LD BC,STR_REN_FAIL_MSG2
+	JR SHOW_BROWSER_ERR_MODAL
+
+SHOW_DIR_REN_FAILED:
+	LD HL,STR_DIR_REN_FAIL_PFX
+	LD DE,STR_DIR_REN_FAIL_TITLE
+	LD BC,STR_REN_FAIL_MSG2
+	JR SHOW_BROWSER_ERR_MODAL
+
+SHOW_COPY_FILE_FAILED:
+	LD HL,STR_COPY_FAIL_PFX
+	LD DE,STR_COPY_FAIL_TITLE
+	LD BC,STR_COPY_FAIL_MSG2
+	JR SHOW_BROWSER_ERR_MODAL
+
+SHOW_MKDIR_FAILED:
+	LD HL,RENAME_INPUT_BUF
+	LD DE,LOAD_LINE_TEMP
+	CALL STRCPY_LOCAL
+	LD HL,STR_MKDIR_FAIL_PFX
+	LD DE,STR_MKDIR_FAIL_TITLE
+	LD BC,STR_MKDIR_FAIL_MSG2
+	JR SHOW_BROWSER_ERR_MODAL
+
+;------------------------------------------------------------------------------
+; BUILD_FAT_PATH_HL_TO_DE: Combine CURRENT_DIR_FAT_PATH and filename at HL
+; Inputs: HL = component name string pointer, DE = destination buffer pointer
+; Outputs: Null-terminated full path in DE
+;------------------------------------------------------------------------------
+BUILD_FAT_PATH_HL_TO_DE:
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	; Copy CURRENT_DIR_FAT_PATH to DE
+	LD HL,CURRENT_DIR_FAT_PATH
+BFPH_COPY_CUR:
+	LD A,(HL)
+	OR A
+	JR Z,BFPH_CHECK_SLASH
+	LD (DE),A
+	INC HL
+	INC DE
+	JR BFPH_COPY_CUR
+
+BFPH_CHECK_SLASH:
+	POP HL				; HL = component name pointer
+	; If component starts with '/', copy directly
+	LD A,(HL)
+	CP '/'
+	JR Z,BFPH_COPY_NAME
+
+	; Ensure trailing slash before appending name
+	DEC DE
+	LD A,(DE)
+	INC DE
+	CP '/'
+	JR Z,BFPH_COPY_NAME
+
+	LD A,'/'
+	LD (DE),A
+	INC DE
+
+BFPH_COPY_NAME:
+	LD A,(HL)
+	OR A
+	JR Z,BFPH_TERM
+	CP ' '
+	JR Z,BFPH_TERM
+	CP '/'
+	JR Z,BFPH_SKIP_SLASH
+	CALL TO_UPPER
+	LD (DE),A
+	INC DE
+BFPH_SKIP_SLASH:
+	INC HL
+	JR BFPH_COPY_NAME
+
+BFPH_TERM:
+	XOR A
+	LD (DE),A
+	POP DE
+	POP BC
+	RET
+
+;------------------------------------------------------------------------------
+; EXEC_FAT_VFS_CMD: Common helper to dispatch VFS packet for FAT operations
+; Inputs: A = Command opcode (VFS_CMD_*), DE = Buffer pointer (or 0)
+; Outputs: Carry = 0 on success, Carry = 1 on error
+;------------------------------------------------------------------------------
+EXEC_FAT_VFS_CMD:
+	LD (VFS_REQ_CMD),A
+	LD (VFS_REQ_BUFFER),DE
+	LD A,(CURRENT_DIR_FAT_UNIT)
+	LD (VFS_REQ_UNIT),A
+	XOR A
+	LD (VFS_REQ_FLAGS),A
+	LD (VFS_REQ_STATUS),A
+	LD HL,FAT_DOC_PATH
+	LD (VFS_REQ_PATH),HL
+	LD DE,VFS_REQ_PKT
+	CALL VFS_EXEC_REQUEST
+	RET C
+	LD A,(VFS_REQ_STATUS)
+	OR A
+	RET Z
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; DO_FAT_DELETE_FILE / DO_FAT_DELETE_DIR: Unlink entry via VFS_CMD_DELETE_ENTRY
+; Outputs: Carry = 0 on success, Carry = 1 on error
+;------------------------------------------------------------------------------
+DO_FAT_DELETE_FILE:
+DO_FAT_DELETE_DIR:
+	CALL ENSURE_VFS_PLUGIN_LOADED
+	RET C
+	LD HL,LOAD_LINE_TEMP
+	LD DE,FAT_DOC_PATH
+	CALL BUILD_FAT_PATH_HL_TO_DE
+	LD A,11				; VFS_CMD_DELETE_ENTRY
+	LD DE,0
+	JR EXEC_FAT_VFS_CMD
+
+;------------------------------------------------------------------------------
+; DO_FAT_RENAME_FILE / DO_FAT_RENAME_DIR: Rename entry via VFS_CMD_RENAME_ENTRY
+; Outputs: Carry = 0 on success, Carry = 1 on error
+;------------------------------------------------------------------------------
+DO_FAT_RENAME_FILE:
+DO_FAT_RENAME_DIR:
+	CALL ENSURE_VFS_PLUGIN_LOADED
+	RET C
+	LD HL,LOAD_LINE_TEMP
+	LD DE,FAT_DOC_PATH
+	CALL BUILD_FAT_PATH_HL_TO_DE
+	LD HL,RENAME_INPUT_BUF
+	LD DE,FAT_EXPORT_PATH
+	CALL BUILD_FAT_PATH_HL_TO_DE
+	LD A,12				; VFS_CMD_RENAME_ENTRY
+	LD DE,FAT_EXPORT_PATH
+	JR EXEC_FAT_VFS_CMD
+
+;------------------------------------------------------------------------------
+; DO_FAT_CREATE_DIR: Create new directory via VFS_CMD_CREATE_DIR
+; Outputs: Carry = 0 on success, Carry = 1 on error
+;------------------------------------------------------------------------------
+DO_FAT_CREATE_DIR:
+	CALL ENSURE_VFS_PLUGIN_LOADED
+	RET C
+	LD HL,RENAME_INPUT_BUF
+	LD DE,FAT_DOC_PATH
+	CALL BUILD_FAT_PATH_HL_TO_DE
+	LD A,13				; VFS_CMD_CREATE_DIR
+	LD DE,0
+	JR EXEC_FAT_VFS_CMD
+
+;------------------------------------------------------------------------------
+; BROWSER_PROMPT_INPUT_50X7: Render 50x7 Archetype C input modal and edit line
+; Inputs:
+;   DE = Title string pointer (centered)
+;   HL = Msg1 string pointer (left-aligned)
+;   BC = Box prompt pointer (e.g. STR_REN_BOX_PROMPT or STR_COPY_BOX_PROMPT)
+;   IX = Keys string pointer (50 cols formatted: "|...|")
+;   RENAME_INPUT_BUF = Pre-populated initial string (null-terminated)
+; Outputs:
+;   Carry = 0: User confirmed with Enter (RENAME_INPUT_BUF updated)
+;   Carry = 1: User cancelled with ESC
+;------------------------------------------------------------------------------
+BROWSER_PROMPT_INPUT_50X7:
+	LD (REN_BOX_PROMPT_PTR),BC
+	; Compute length of box prompt in BC
+	PUSH BC
+	LD H,B
+	LD L,C
+	CALL STRLEN_HL
+	LD A,C
+	LD (REN_PROMPT_LEN),A
+	POP BC
+
+	PUSH IX
+	PUSH HL
+	PUSH DE
+	LD HL,RENAME_INPUT_BUF
+	CALL STRLEN_HL
+	LD A,C
+	LD (REN_INPUT_LEN),A
+	LD (REN_CURSOR_POS),A
+	POP DE
+	POP HL
+	CALL BROWSER_DRAW_MODAL_TOP
+
+	; Row 5: Input box: box prompt + buf + spaces + "]" + right pad + "|"
+	CALL POPUP_LOCATE_NEXT
+	CALL BPI_PRINT_ROW_CONTENT
+
+	; Row 6: Keys
+	CALL POPUP_LOCATE_NEXT
+	POP DE
+	CALL PRINT_STR
+
+	; Row 7: Bottom Border
+	CALL POPUP_PRINT_BORDER
+
+	; Position cursor inside brackets and show
+	CALL BPI_LOCATE_CURSOR
+	CALL TERM_SHOW_CURSOR
+
+BPI_KEY_LOOP:
+	CALL GET_KEY
+	CP KEY_ENTER
+	JP Z,BPI_CONFIRM
+	CP 0AH
+	JP Z,BPI_CONFIRM
+
+	CP KEY_ESC
+	JP Z,BPI_CHECK_ESC
+
+	CP KEY_BACKSPACE
+	JP Z,BPI_BACKSPACE
+	CP 7FH
+	JP Z,BPI_BACKSPACE
+
+	CP 01H				; Ctrl+A (Home)
+	JR Z,BPI_HOME
+	CP 05H				; Ctrl+E (End)
+	JR Z,BPI_END
+	CP 04H				; Ctrl+D (Delete)
+	JP Z,BPI_DELETE
+
+	CP ' '
+	JP C,BPI_KEY_LOOP
+	CP 7FH
+	JP NC,BPI_KEY_LOOP
+
+	LD (REN_KEY_TEMP),A
+	LD A,(REN_INPUT_LEN)
+	CP 28
+	JP NC,BPI_KEY_LOOP
+
+	; Shift bytes right from REN_CURSOR_POS to REN_INPUT_LEN
+	LD A,(REN_INPUT_LEN)
+	LD E,A
+	LD D,0
+	LD HL,RENAME_INPUT_BUF
+	ADD HL,DE			; HL = Source end
+	LD D,H
+	LD E,L
+	INC DE				; DE = Dest end
+
+	LD A,(REN_INPUT_LEN)
+	LD C,A
+	LD A,(REN_CURSOR_POS)
+	SUB C				; A = P - L
+	NEG				; A = L - P
+	INC A				; +1 for null byte
+	LD C,A
+	LD B,0
+	LDDR
+
+	; Insert character at REN_CURSOR_POS
+	LD A,(REN_CURSOR_POS)
+	LD E,A
+	LD D,0
+	LD HL,RENAME_INPUT_BUF
+	ADD HL,DE
+	LD A,(REN_KEY_TEMP)
+	CALL TO_UPPER
+	LD (HL),A
+
+	LD HL,REN_INPUT_LEN
+	INC (HL)
+	LD HL,REN_CURSOR_POS
+	INC (HL)
+	CALL BPI_REDRAW_ROW
+	JP BPI_KEY_LOOP
+
+BPI_HOME:
+	XOR A
+	LD (REN_CURSOR_POS),A
+	CALL BPI_REDRAW_ROW
+	JP BPI_KEY_LOOP
+
+BPI_END:
+	LD A,(REN_INPUT_LEN)
+	LD (REN_CURSOR_POS),A
+	CALL BPI_REDRAW_ROW
+	JP BPI_KEY_LOOP
+
+BPI_LEFT:
+	LD A,(REN_CURSOR_POS)
+	OR A
+	JP Z,BPI_KEY_LOOP
+	DEC A
+	LD (REN_CURSOR_POS),A
+	CALL BPI_REDRAW_ROW
+	JP BPI_KEY_LOOP
+
+BPI_RIGHT:
+	LD A,(REN_CURSOR_POS)
+	LD HL,REN_INPUT_LEN
+	CP (HL)
+	JP NC,BPI_KEY_LOOP
+	INC A
+	LD (REN_CURSOR_POS),A
+	CALL BPI_REDRAW_ROW
+	JP BPI_KEY_LOOP
+
+BPI_BACKSPACE:
+	LD A,(REN_CURSOR_POS)
+	OR A
+	JP Z,BPI_KEY_LOOP
+	DEC A
+	LD (REN_CURSOR_POS),A
+	; Fall through to BPI_DELETE
+
+BPI_DELETE:
+	LD A,(REN_CURSOR_POS)
+	LD HL,REN_INPUT_LEN
+	CP (HL)
+	JP NC,BPI_KEY_LOOP
+
+	LD HL,REN_INPUT_LEN
+	DEC (HL)
+
+	LD A,(REN_CURSOR_POS)
+	LD E,A
+	LD D,0
+	LD HL,RENAME_INPUT_BUF
+	ADD HL,DE
+	EX DE,HL			; DE = Dest
+	LD H,D
+	LD L,E
+	INC HL				; HL = Source (DE + 1)
+
+	LD A,(REN_INPUT_LEN)
+	LD C,A
+	LD A,(REN_CURSOR_POS)
+	SUB C				; A = P - L
+	NEG				; A = L - P
+	INC A				; +1 for null byte
+	LD C,A
+	LD B,0
+	LDIR
+
+	CALL BPI_REDRAW_ROW
+	JP BPI_KEY_LOOP
+
+BPI_PRINT_ROW_CONTENT:
+	LD DE,(REN_BOX_PROMPT_PTR)
+	CALL PRINT_STR
+	LD DE,RENAME_INPUT_BUF
+	CALL PRINT_STR
+	LD A,(REN_INPUT_LEN)
+	LD B,A
+	LD A,28
+	SUB B
+	JR C,BPI_CLOSE_BRACKET
+	LD B,A
+	CALL PPCL_PRINT_SPACES
+BPI_CLOSE_BRACKET:
+	LD A,']'
+	CALL PUTC
+	LD A,(REN_PROMPT_LEN)
+	LD B,A
+	LD A,20
+	SUB B
+	JR C,BPI_CLOSE_PIPE
+	LD B,A
+	CALL PPCL_PRINT_SPACES
+BPI_CLOSE_PIPE:
+	LD A,'|'
+	JP PUTC
+
+BPI_REDRAW_ROW:
+	LD A,(POPUP_START_ROW)
+	ADD A,4
+	LD H,A
+	LD A,(POPUP_COL)
+	LD L,A
+	CALL LOCATE_RC
+	CALL BPI_PRINT_ROW_CONTENT
+BPI_LOCATE_CURSOR:
+	LD A,(POPUP_START_ROW)
+	ADD A,4
+	LD H,A
+	LD A,(POPUP_COL)
+	LD HL,REN_PROMPT_LEN
+	ADD A,(HL)
+	LD HL,REN_CURSOR_POS
+	ADD A,(HL)
+	LD L,A
+	JP LOCATE_RC
+
+BPI_CHECK_ESC:
+	LD BC,ESC_TIMEOUT_LOOPS
+BPI_WAIT_ESC:
+	CALL CHECK_KEY_READY
+	JR NZ,BPI_GOT_ESC_BYTE
+	DEC BC
+	LD A,B
+	OR C
+	JR NZ,BPI_WAIT_ESC
+	CALL TERM_HIDE_CURSOR
+	SCF
+	RET
+
+BPI_GOT_ESC_BYTE:
+	CALL GET_KEY
+	CP '['
+	JR Z,BPI_HANDLE_CSI
+	CP 'O'
+	JR Z,BPI_HANDLE_CSI
+
+BPI_DRAIN_ESC:
+	CALL DRAIN_ESC_SEQUENCE
+	JP BPI_KEY_LOOP
+
+BPI_HANDLE_CSI:
+	CALL GET_KEY
+	CP 'D'
+	JP Z,BPI_LEFT
+	CP 'C'
+	JP Z,BPI_RIGHT
+	CP 'H'
+	JP Z,BPI_HOME
+	CP 'F'
+	JP Z,BPI_END
+	CP '3'
+	JR Z,BPI_CSI_DEL
+	CP '1'
+	JR Z,BPI_CSI_HOME
+	CP '7'
+	JR Z,BPI_CSI_HOME
+	CP '4'
+	JR Z,BPI_CSI_END
+	CP '8'
+	JR Z,BPI_CSI_END
+	JP BPI_DRAIN_ESC
+
+BPI_CSI_DEL:
+	CALL GET_KEY
+	CP '~'
+	JP Z,BPI_DELETE
+	JP BPI_DRAIN_ESC
+
+BPI_CSI_HOME:
+	CALL GET_KEY
+	CP '~'
+	JP Z,BPI_HOME
+	JP BPI_DRAIN_ESC
+
+BPI_CSI_END:
+	CALL GET_KEY
+	CP '~'
+	JP Z,BPI_END
+	JP BPI_DRAIN_ESC
+
+BPI_CONFIRM:
+	LD A,(REN_INPUT_LEN)
+	OR A
+	JP Z,BPI_KEY_LOOP
+	CALL TERM_HIDE_CURSOR
+	OR A
+	RET
+
+;------------------------------------------------------------------------------
+; FIND_DIR_ENTRY_WORK_FCB: Search DIR_NAMES_BUF for entry matching WORK_FCB+1
+; Outputs: Carry = 1 if found, A = 0-based index; Carry = 0 if not found
+;------------------------------------------------------------------------------
+FIND_DIR_ENTRY_WORK_FCB:
+	LD A,(DIR_FILE_COUNT)
+	OR A
+	RET Z
+	LD B,A
+	LD HL,DIR_NAMES_BUF
+	LD C,0
+FDE_LOOP:
+	PUSH BC
+	PUSH HL
+	LD DE,WORK_FCB + 1
+	LD B,8
+FDE_CMP_NAME:
+	LD A,(DE)
+	CP (HL)
+	JR NZ,FDE_NEXT
+	INC HL
+	INC DE
+	DJNZ FDE_CMP_NAME
+	LD A,(HL)
+	CP '.'
+	JR NZ,FDE_NEXT
+	INC HL
+	LD B,3
+FDE_CMP_EXT:
+	LD A,(DE)
+	CP (HL)
+	JR NZ,FDE_NEXT
+	INC HL
+	INC DE
+	DJNZ FDE_CMP_EXT
+	; Match!
+	POP HL
+	POP BC
+	LD A,C
+	SCF
+	RET
+FDE_NEXT:
+	POP HL
+	LD DE,13
+	ADD HL,DE
+	POP BC
+	INC C
+	DJNZ FDE_LOOP
+	OR A
+	RET
+
+PROMPT_OVERWRITE_MODAL:
+	LD DE,STR_OVERWRITE_TITLE
+	LD HL,STR_OVERWRITE_MSG1
+	LD BC,STR_OVERWRITE_MSG2
+	LD IX,STR_POPUP_CONFIRM_DEL_KEYS
+	JP BROWSER_PROMPT_CONFIRM_50X7
+
+STR_OVERWRITE_TITLE:	DB "Overwrite File", 0
+STR_OVERWRITE_MSG1:		DB "File already exists. Overwrite?", 0
+STR_OVERWRITE_MSG2:		DB "Existing contents will be replaced.", 0
+
+;------------------------------------------------------------------------------
+; DO_CPM_DELETE_FILE: Delete regular file using CP/M BDOS Call 19
+; Outputs: Carry = 0 on success, Carry = 1 on failure
+;------------------------------------------------------------------------------
+DO_CPM_DELETE_FILE:
+	CALL PARSE_FILENAME_TO_FCB
+DO_DELETE_WORK_FCB:
+	CALL ZERO_WORK_FCB_EXTENTS
+	CALL SET_WORK_FCB_USER
+
+	LD DE,WORK_FCB
+	LD C,19				; BDOS Delete File
+	CALL BDOS_ENTRY
+	PUSH AF
+
+	CALL RESTORE_CURRENT_DIR_USER
+
+	POP AF
+	CP 0FFH
+	JR Z,DCDF_FAIL
+	OR A
+	RET
+DCDF_FAIL:
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; PREPARE_FILE_OP_FCBS: Prepare source & destination FCBs and check collision
+; Inputs:
+;   LOAD_LINE_TEMP   = Source filename string
+;   RENAME_INPUT_BUF = Destination filename string
+; Outputs:
+;   SHARED_TEMP_FCB = Source FCB (bytes 0..15)
+;   WORK_FCB        = Destination FCB (bytes 0..15)
+;   Carry = 0, Z = 0: Ready to proceed (no conflict, or overwrite confirmed)
+;   Carry = 0, Z = 1: Source and destination names are identical
+;   Carry = 1, A = 0: Cancelled by user in overwrite prompt
+;------------------------------------------------------------------------------
+PREPARE_FILE_OP_FCBS:
+	LD HL,LOAD_LINE_TEMP
+	CALL PARSE_STRING_TO_FCB
+	LD HL,WORK_FCB
+	LD DE,SHARED_TEMP_FCB
+	LD BC,16
+	LDIR
+
+	LD HL,RENAME_INPUT_BUF
+	CALL PARSE_STRING_TO_FCB
+	LD A,(SHARED_TEMP_FCB)
+	LD (WORK_FCB),A
+
+	; Compare 11 bytes (filename + extension)
+	LD HL,SHARED_TEMP_FCB + 1
+	LD DE,WORK_FCB + 1
+	LD B,11
+PFOF_CMP:
+	LD A,(DE)
+	CP (HL)
+	JR NZ,PFOF_DIFF
+	INC HL
+	INC DE
+	DJNZ PFOF_CMP
+	XOR A
+	RET
+
+PFOF_DIFF:
+	CALL FIND_DIR_ENTRY_WORK_FCB
+	JR NC,PFOF_OK
+
+	CALL PROMPT_OVERWRITE_MODAL
+	JR C,PFOF_CANCEL
+	CALL DO_DELETE_WORK_FCB
+
+PFOF_OK:
+	OR A
+	INC A
+	RET
+
+PFOF_CANCEL:
+	XOR A
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; DO_CPM_RENAME_FILE: Execute CP/M BDOS Call 23 (Rename File)
+; Inputs: LOAD_LINE_TEMP = Old filename, RENAME_INPUT_BUF = New filename
+; Outputs: Carry = 0: Success; Carry = 1, A = 0: Cancel; Carry = 1, A != 0: Fail
+;------------------------------------------------------------------------------
+DO_CPM_RENAME_FILE:
+	CALL PREPARE_FILE_OP_FCBS
+	RET C
+	JR Z,DCRF_SAME
+
+	LD HL,WORK_FCB
+	LD DE,SHARED_TEMP_FCB + 16
+	LD BC,16
+	LDIR
+
+	XOR A
+	LD (SHARED_TEMP_FCB + 12),A
+	LD (SHARED_TEMP_FCB + 13),A
+	LD (SHARED_TEMP_FCB + 14),A
+	LD (SHARED_TEMP_FCB + 15),A
+	LD HL,SHARED_TEMP_FCB + 28
+	LD B,8
+DCRF_ZERO:
+	LD (HL),A
+	INC HL
+	DJNZ DCRF_ZERO
+
+	CALL SET_WORK_FCB_USER
+
+	LD DE,SHARED_TEMP_FCB
+	LD C,23
+	CALL BDOS_ENTRY
+	PUSH AF
+
+	CALL RESTORE_CURRENT_DIR_USER
+
+	POP AF
+	CP 0FFH
+	JR Z,DCRF_FAIL
+DCRF_SAME:
+	OR A
+	RET
+
+DCRF_FAIL:
+	LD A,1
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; ZERO_SHARED_FCB_EXTENTS: Clear extents and record counts in SHARED_TEMP_FCB
+;------------------------------------------------------------------------------
+ZERO_SHARED_FCB_EXTENTS:
+	LD HL,SHARED_TEMP_FCB + 12
+ZERO_FCB_EXTENTS_HL:
+	LD (HL),0
+	LD D,H
+	LD E,L
+	INC DE
+	LD BC,23
+	LDIR
+	RET
+
+;------------------------------------------------------------------------------
+; DO_CPM_COPY_FILE: Execute sequential file copy via CP/M BDOS
+; Inputs: LOAD_LINE_TEMP = Source file, RENAME_INPUT_BUF = Destination file
+; Outputs: Carry = 0: Success; Carry = 1, A = 0: Cancel; Carry = 1, A != 0: Fail
+;------------------------------------------------------------------------------
+DO_CPM_COPY_FILE:
+	CALL PREPARE_FILE_OP_FCBS
+	RET C
+	JR Z,DCCF_SAME_ERR
+
+	CALL ZERO_SHARED_FCB_EXTENTS
+	CALL SET_WORK_FCB_USER
+
+	LD DE,SHARED_TEMP_FCB
+	LD C,15				; BDOS Open File
+	CALL BDOS_ENTRY
+	CP 0FFH
+	JR Z,DCCF_FAIL
+
+	CALL ZERO_WORK_FCB_EXTENTS
+	LD DE,WORK_FCB
+	LD C,22				; BDOS Make File
+	CALL BDOS_ENTRY
+	CP 0FFH
+	JR Z,DCCF_MAKE_FAIL
+
+	LD DE,FAR_IO_BUF
+	LD C,26				; BDOS Set DMA
+	CALL BDOS_ENTRY
+
+DCCF_LOOP:
+	LD DE,SHARED_TEMP_FCB
+	LD C,20				; BDOS Read Sequential
+	CALL BDOS_ENTRY
+	OR A
+	JR Z,DCCF_WRITE
+	CP 1				; A = 1: EOF
+	JR Z,DCCF_EOF
+	JR DCCF_ERR
+
+DCCF_WRITE:
+	LD DE,WORK_FCB
+	LD C,21				; BDOS Write Sequential
+	CALL BDOS_ENTRY
+	OR A
+	JR NZ,DCCF_ERR
+	JR DCCF_LOOP
+
+DCCF_EOF:
+	LD DE,WORK_FCB
+	LD C,16				; BDOS Close File
+	CALL BDOS_ENTRY
+	CALL DCCF_CLOSE_SHARED
+	OR A
+	RET
+
+DCCF_MAKE_FAIL:
+	JR DCCF_CLOSE_SHARED
+DCCF_FAIL:
+	CALL DCCF_CLEANUP
+DCCF_SAME_ERR:
+	LD A,1
+	SCF
+	RET
+
+DCCF_ERR:
+	LD DE,WORK_FCB
+	LD C,19				; BDOS Delete File
+	CALL BDOS_ENTRY
+	CALL DCCF_CLOSE_SHARED
+	LD A,1
+	SCF
+	RET
+
+DCCF_CLOSE_SHARED:
+	LD DE,SHARED_TEMP_FCB
+	LD C,16				; BDOS Close File
+	CALL BDOS_ENTRY
+	JR DCCF_CLEANUP
+
+DCCF_CLEANUP:
+	CALL RESTORE_CURRENT_DIR_USER
+	LD DE,0080H
+	LD C,26
+	JP BDOS_ENTRY
+
+;------------------------------------------------------------------------------
+; RESCAN_DIR_AND_RESTORE_HL: Re-scan directory and reposition highlight bar
+;------------------------------------------------------------------------------
+RESCAN_DIR_AND_RESTORE_HL:
+	CALL COLLECT_DIR_ENTRIES
+	CALL SORT_DIR_ENTRIES
+	CALL CALC_DIR_PAGES
+
+	LD A,(DIR_FILE_COUNT)
+	OR A
+	JR Z,RDAH_NO_FILES
+
+	LD A,(DIR_PAGE_COUNT)
+	LD B,A
+	LD A,(DIR_PAGE_INDEX)
+	CP B
+	JR C,RDAH_PAGE_OK
+	LD A,B
+	DEC A
+	LD (DIR_PAGE_INDEX),A
+RDAH_PAGE_OK:
+	CALL REDRAW_CURRENT_BROWSER_PAGE
+
+	LD A,(DIR_PAGE_FILE_CNT)
+	OR A
+	JR Z,RDAH_NO_FILES
+
+	LD B,A
+	LD A,(DIR_HL_INDEX)
+	CP B
+	JR C,RDAH_HL_OK
+	LD A,B
+	DEC A
+	LD (DIR_HL_INDEX),A
+RDAH_HL_OK:
+	JR RDAH_REDRAW
+
+;------------------------------------------------------------------------------
+; RESCAN_DIR_AND_REPOSITION_HL: Rescan dir and position highlight on new file
+;------------------------------------------------------------------------------
+RESCAN_DIR_AND_REPOSITION_HL:
+	CALL COLLECT_DIR_ENTRIES
+	CALL SORT_DIR_ENTRIES
+	CALL CALC_DIR_PAGES
+
+	LD A,(DIR_FILE_COUNT)
+	OR A
+	JR Z,RDAH_NO_FILES
+
+	LD HL,RENAME_INPUT_BUF
+	CALL PARSE_STRING_TO_FCB
+	CALL FIND_DIR_ENTRY_WORK_FCB
+	JR NC,RDAH_PAGE_OK
+
+	; Divide A by DIR_PAGE_CAPACITY
+	LD B,0
+	LD HL,DIR_PAGE_CAPACITY
+	LD C,(HL)
+RDRH_DIV:
+	CP C
+	JR C,RDRH_DIV_OK
+	SUB C
+	INC B
+	JR RDRH_DIV
+RDRH_DIV_OK:
+	LD C,A
+	LD A,B
+	LD (DIR_PAGE_INDEX),A
+	LD A,C
+	LD (DIR_HL_INDEX),A
+
+RESTORE_BROWSER_AFTER_MODAL:
+RDAH_REDRAW:
+	CALL REDRAW_CURRENT_BROWSER_PAGE
+	CALL TERM_HIDE_CURSOR
+	LD DE,STR_TAB_EDIT_HINT
+	CALL DRAW_TAB_MODE_HINT
+	CALL DRAW_HL_ON
+	CALL DRAW_HL_FOOTER
+	CALL PREP_HL_CELL
+	JP DIR_NAV_LOOP
+
+RDAH_NO_FILES:
+	XOR A
+	LD (DIR_PAGE_INDEX),A
+	LD (DIR_HL_INDEX),A
+	CALL REDRAW_CURRENT_BROWSER_PAGE
+	LD DE,STR_TAB_SELECT_HINT
+	CALL DRAW_TAB_MODE_HINT
+	CALL RESTORE_TEXTBOX_FOOTER
+	LD A,(INPUT_CURSOR_POS)
+	CALL LOCATE_INPUT_BOX_OFFSET_A
+	CALL TERM_SHOW_CURSOR
+	JP INPUT_CHAR_LOOP
+
+; REDRAW_CURRENT_BROWSER_PAGE: Repaint underlying browser screen
+;------------------------------------------------------------------------------
+REDRAW_CURRENT_BROWSER_PAGE:
+	CALL TERM_INIT
+	LD A,1
+	LD (IS_SPLASH_SCREEN),A
+	LD A,(IS_SAVE_UI)
+	OR A
+	JR NZ,RCBP_SAVE
+	CALL RENDER_DIR_TITLE
+	CALL DISPLAY_DIR_PAGE
+	CALL DISPLAY_OPEN_PROMPT
+	JR RCBP_FINISH
+RCBP_SAVE:
+	CALL RENDER_SAVE_TITLE
+	CALL DISPLAY_DIR_PAGE
+	CALL DISPLAY_SAVE_PROMPT
+RCBP_FINISH:
+	JP FINISH_UI_PAGE_AND_STATUS
+
+;------------------------------------------------------------------------------
+; COPY_LOAD_TEMP_CLEAN: Copy LOAD_LINE_TEMP to RENAME_INPUT_BUF (no slash/space)
+;------------------------------------------------------------------------------
+COPY_LOAD_TEMP_CLEAN:
+	LD HL,LOAD_LINE_TEMP
+	LD DE,RENAME_INPUT_BUF
+CLTC_LOOP:
+	LD A,(HL)
+	OR A
+	JR Z,CLTC_DONE
+	CP ' '
+	JR Z,CLTC_DONE
+	CP '/'
+	JR Z,CLTC_DONE
+	LD (DE),A
+	INC HL
+	INC DE
+	JR CLTC_LOOP
+CLTC_DONE:
+	XOR A
+	LD (DE),A
+	RET
+
+;------------------------------------------------------------------------------
+; COPY_LOAD_TEMP_BASENAME: Copy LOAD_LINE_TEMP up to '.'/slash/space into DE
+;------------------------------------------------------------------------------
+COPY_LOAD_TEMP_BASENAME:
+	LD HL,LOAD_LINE_TEMP
+	LD DE,RENAME_INPUT_BUF
+CLTB_LOOP:
+	LD A,(HL)
+	OR A
+	RET Z
+	CP ' '
+	RET Z
+	CP '/'
+	RET Z
+	CP '.'
+	RET Z
+	LD (DE),A
+	INC HL
+	INC DE
+	JR CLTB_LOOP
+
+DNL_DO_RENAME:
+	CALL CLASSIFY_HL_ENTRY
+	JP C,DIR_NAV_LOOP		; Protected "../" -> ignore
+	JR Z,DNL_REN_DIR		; Subdirectory
+
+	; Regular file rename:
+	CALL COPY_LOAD_TEMP_CLEAN
+	LD HL,STR_REN_FILE_PFX
+	LD C,39
+	CALL FORMAT_MODAL_MSG
+	LD DE,STR_REN_FILE_TITLE
+	JR DNL_PROMPT_RENAME
+
+DNL_REN_DIR:
+	LD A,(CURRENT_DIR_IS_FAT)
+	OR A
+	JP Z,DIR_NAV_LOOP		; Flat CP/M drive -> ignore
+
+	CALL COPY_LOAD_TEMP_CLEAN
+	LD HL,STR_REN_DIR_PFX
+	LD C,39
+	CALL FORMAT_MODAL_MSG
+	LD DE,STR_REN_DIR_TITLE
+
+DNL_PROMPT_RENAME:
+	LD HL,DEL_POPUP_MSG1
+	LD BC,STR_REN_BOX_PROMPT
+	LD IX,STR_REN_KEYS
+	CALL BROWSER_PROMPT_INPUT_50X7
+	JP C,RESTORE_BROWSER_AFTER_MODAL
+
+	CALL CLASSIFY_HL_ENTRY
+	JR Z,DNL_REN_DIR_EXEC
+
+	LD A,(CURRENT_DIR_IS_FAT)
+	OR A
+	JR NZ,DNL_REN_FAT
+
+	CALL DO_CPM_RENAME_FILE
+	JP NC,RESCAN_DIR_AND_REPOSITION_HL
+	OR A
+	JP Z,RESTORE_BROWSER_AFTER_MODAL
+	CALL SHOW_REN_FILE_FAILED
+	JP RESTORE_BROWSER_AFTER_MODAL
+
+DNL_REN_FAT:
+	CALL DO_FAT_RENAME_FILE
+	JP NC,RESCAN_DIR_AND_REPOSITION_HL
+	CALL SHOW_REN_FILE_FAILED
+	JP RESTORE_BROWSER_AFTER_MODAL
+
+DNL_REN_DIR_EXEC:
+	CALL DO_FAT_RENAME_DIR
+	JP NC,RESCAN_DIR_AND_REPOSITION_HL
+	CALL SHOW_DIR_REN_FAILED
+	JP RESTORE_BROWSER_AFTER_MODAL
+
+DNL_DO_COPY:
+	CALL CLASSIFY_HL_ENTRY
+	JP C,DIR_NAV_LOOP		; Protected "../" -> ignore
+	JP Z,DIR_NAV_LOOP		; Directory copy strictly prohibited!
+
+	; Pre-populate RENAME_INPUT_BUF with <NAME>.BAK
+	CALL COPY_LOAD_TEMP_BASENAME
+	LD HL,STR_BAK_EXT
+	CALL STRCPY_LOCAL
+
+	LD DE,STR_COPY_FILE_TITLE
+	LD HL,STR_COPY_FILE_MSG1
+	LD BC,STR_COPY_BOX_PROMPT
+	LD IX,STR_COPY_KEYS
+	CALL BROWSER_PROMPT_INPUT_50X7
+	JP C,RESTORE_BROWSER_AFTER_MODAL
+
+	CALL DO_CPM_COPY_FILE
+	JP NC,RESCAN_DIR_AND_REPOSITION_HL
+	OR A
+	JP Z,RESTORE_BROWSER_AFTER_MODAL
+	CALL SHOW_COPY_FILE_FAILED
+	JP RESTORE_BROWSER_AFTER_MODAL
+
+DNL_DO_NEWDIR:
+	; Directory creation strictly prohibited on standard flat CP/M drives
+	LD A,(CURRENT_DIR_IS_FAT)
+	OR A
+	JP Z,DIR_NAV_LOOP		; Flat CP/M drive -> silent no-op
+
+	; Clear input buffer for new directory
+	XOR A
+	LD (RENAME_INPUT_BUF),A
+	LD (REN_INPUT_LEN),A
+
+	LD DE,STR_MKDIR_TITLE
+	LD HL,STR_MKDIR_MSG1
+	LD BC,STR_MKDIR_BOX_PROMPT
+	LD IX,STR_MKDIR_KEYS
+	CALL BROWSER_PROMPT_INPUT_50X7
+	JP C,RESTORE_BROWSER_AFTER_MODAL
+
+	CALL DO_FAT_CREATE_DIR
+	JP NC,RESCAN_DIR_AND_REPOSITION_HL
+	CALL SHOW_MKDIR_FAILED
+	JP RESTORE_BROWSER_AFTER_MODAL
+
+DRAW_HL_FOOTER:
+	PUSH AF
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	LD A,(UI_CUR_ROW)
+	DEC A
+	LD H,A
+	LD L,1
+	CALL LOCATE_RC
+	CALL PRINT_DIR_PREFIX
+	LD DE,STR_HL_FOOTER_PFX
+	CALL PRINT_STR
+	LD A,(DIR_PAGE_COUNT)
+	CP 2
+	JR NC,DHF_MULTI
+	LD DE,STR_HL_FOOTER_SFX_SINGLE
+	JR DHF_PRINT
+DHF_MULTI:
+	LD DE,STR_HL_FOOTER_SFX_MULTI
+DHF_PRINT:
+	CALL PRINT_STR
+	CALL TERM_CLEAR_EOL
+	POP HL
+	POP DE
+	POP BC
+	POP AF
+	RET
+
+RESTORE_TEXTBOX_FOOTER:
+	PUSH AF
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	LD A,(UI_CUR_ROW)
+	DEC A
+	LD H,A
+	LD L,1
+	CALL LOCATE_RC
+	CALL PRINT_DIR_PREFIX
+	LD DE,STR_ESC_CANCEL_TXT
+	CALL PRINT_STR
+	POP HL
+	POP DE
+	POP BC
+	POP AF
+	RET
+
 DRAW_TAB_MODE_HINT:
 	PUSH DE
 	LD A,20				; Offset 20 is the closing ']'
@@ -6630,7 +7897,7 @@ DHO_COPY_DONE:
 	CALL REFRESH_BOX_FROM_CURSOR
 	LD A,(INPUT_BUF_LEN)
 	LD (INPUT_CURSOR_POS),A
-	RET
+	JP PREP_HL_CELL
 
 PREP_HL_CELL:
 	; Locate cursor at (DIR_HL_INDEX) grid cell and format entry into
@@ -7010,11 +8277,7 @@ SAVE_BLOCK_FILE:
 	RET
 
 SAVE_BLK_DRIVE_OK:
-	; Set BDOS user area to WORK_FCB_USER
-	LD A,(WORK_FCB_USER)
-	LD E,A
-	LD C,32				; BDOS Set User Area
-	CALL BDOS_ENTRY
+	CALL SET_WORK_FCB_USER
 
 	; Flush local cache dirty lines first
 	CALL FLUSH_DIRTY_CACHE
@@ -7053,10 +8316,7 @@ DO_SAVE_BLK_EXISTING:
 	JR NZ,MAKE_BLK_FILE_OK
 
 	; Restore BDOS user area to CURRENT_DIR_USER
-	LD A,(CURRENT_DIR_USER)
-	LD E,A
-	LD C,32				; BDOS Set User Area
-	CALL BDOS_ENTRY
+	CALL RESTORE_CURRENT_DIR_USER
 	SCF
 	RET
 
@@ -7107,12 +8367,7 @@ SBF_NON_EMPTY:
 	; Single-Line Block
 	;---------------------------------------------------------------------
 	LD BC,(BLOCK_START_ROW)
-	LD DE,SPLIT_LINE_TEMP
-	LD HL,MAX_ACTIVE_LINE_STRIDE-2
-	CALL READ_FAR_LINE_MAX
-
-	; Advance HL in SPLIT_LINE_TEMP to BLOCK_START_COL
-	LD HL,SPLIT_LINE_TEMP
+	CALL READ_FAR_LINE_TO_SPLIT
 	LD BC,(BLOCK_START_COL)
 SBF_SGL_ADV:
 	LD A,B
@@ -7163,11 +8418,7 @@ SBF_MULTILINE:
 	; Step 1: Head row (BLOCK_START_ROW), from BLOCK_START_COL to end of
 	; line
 	LD BC,(BLOCK_START_ROW)
-	LD DE,SPLIT_LINE_TEMP
-	LD HL,MAX_ACTIVE_LINE_STRIDE-2
-	CALL READ_FAR_LINE_MAX
-
-	LD HL,SPLIT_LINE_TEMP
+	CALL READ_FAR_LINE_TO_SPLIT
 	LD BC,(BLOCK_START_COL)
 SBF_ML_HEAD_ADV:
 	LD A,B
@@ -7205,11 +8456,7 @@ SBF_ML_MID_LOOP:
 	JR Z,SBF_ML_TAIL
 SBF_ML_MID_COMPARE:
 	PUSH BC
-	LD DE,SPLIT_LINE_TEMP
-	LD HL,MAX_ACTIVE_LINE_STRIDE-2
-	CALL READ_FAR_LINE_MAX
-
-	LD HL,SPLIT_LINE_TEMP
+	CALL READ_FAR_LINE_TO_SPLIT
 SBF_ML_MID_STREAM:
 	LD A,(HL)
 	OR A
@@ -7233,11 +8480,8 @@ SBF_ML_TAIL:
 	JP Z,SAVE_FLUSH_REMAINDER
 
 	LD BC,(BLOCK_END_ROW)
-	LD DE,SPLIT_LINE_TEMP
-	LD HL,MAX_ACTIVE_LINE_STRIDE-2
-	CALL READ_FAR_LINE_MAX
+	CALL READ_FAR_LINE_TO_SPLIT
 
-	LD HL,SPLIT_LINE_TEMP
 	LD BC,(BLOCK_END_COL)
 SBF_ML_TAIL_STREAM:
 	LD A,B
@@ -7255,6 +8499,13 @@ SBF_ML_TAIL_DONE:
 	CALL WRITE_SAVE_LINE_ENDING
 	CALL TICK_SAVE_PROGRESS
 	JP SAVE_FLUSH_REMAINDER
+
+READ_FAR_LINE_TO_SPLIT:
+	LD DE,SPLIT_LINE_TEMP
+	LD HL,MAX_ACTIVE_LINE_STRIDE-2
+	CALL READ_FAR_LINE_MAX
+	LD HL,SPLIT_LINE_TEMP
+	RET
 
 ;------------------------------------------------------------------------------
 ; WRITE_SAVE_LINE_ENDING: Emit line ending sequence to save DMA buffer
@@ -7446,11 +8697,7 @@ SAVE_FILE:
 	RET
 
 SAVE_DRIVE_OK:
-	; Set BDOS user area to WORK_FCB_USER
-	LD A,(WORK_FCB_USER)
-	LD E,A
-	LD C,32				; BDOS Set User Area
-	CALL BDOS_ENTRY
+	CALL SET_WORK_FCB_USER
 
 	; Flush local cache dirty lines first
 	CALL FLUSH_DIRTY_CACHE
@@ -7488,10 +8735,7 @@ DO_SAVE_EXISTING:
 	CP 0FFH
 	JR NZ,MAKE_FILE_OK
 	; Restore BDOS user area to CURRENT_DIR_USER
-	LD A,(CURRENT_DIR_USER)
-	LD E,A
-	LD C,32				; BDOS Set User Area
-	CALL BDOS_ENTRY
+	CALL RESTORE_CURRENT_DIR_USER
 	SCF
 	RET
 
@@ -7584,10 +8828,7 @@ CLOSE_OUTPUT_FILE:
 	JR NZ,CLOSE_FILE_OK
 	CALL CLEANUP_SAVE_PROGRESS
 	; Restore BDOS user area to CURRENT_DIR_USER
-	LD A,(CURRENT_DIR_USER)
-	LD E,A
-	LD C,32				; BDOS Set User Area
-	CALL BDOS_ENTRY
+	CALL RESTORE_CURRENT_DIR_USER
 	SCF
 	RET
 CLOSE_FILE_OK:
@@ -7601,10 +8842,7 @@ CLOSE_FILE_OK:
 	LD (CURRENT_DIR_USER),A
 CFO_IS_BLK:
 	; Restore BDOS user area to CURRENT_DIR_USER
-	LD A,(CURRENT_DIR_USER)
-	LD E,A
-	LD C,32				; BDOS Set User Area
-	CALL BDOS_ENTRY
+	CALL RESTORE_CURRENT_DIR_USER
 	OR A				; Carry = 0 (success)
 	RET
 
@@ -7642,9 +8880,7 @@ WRITE_BYTE_TO_DMA:
 
 	; Sector full: flush DMA to disk
 	PUSH DE
-	LD DE,DEFAULT_DMA
-	LD C,26				; BDOS Set DMA
-	CALL BDOS_ENTRY
+	CALL SET_DEFAULT_DMA
 
 	LD HL,(SAVE_RECORD_NUM)
 	LD (WORK_FCB+33),HL		; Set r0, r1 for BDOS Write Random
@@ -7757,10 +8993,23 @@ DIV_HL_10_NEXT:
 ;------------------------------------------------------------------------------
 ZERO_WORK_FCB_EXTENTS:
 	LD HL,WORK_FCB+12
-	LD (HL),0
-	LD DE,WORK_FCB+13
-	LD BC,23
-	LDIR
-	RET
+	JP ZERO_FCB_EXTENTS_HL
 
 
+
+RESTORE_CURRENT_DIR_USER:
+	LD A,(CURRENT_DIR_USER)
+	LD E,A
+	LD C,32				; BDOS Set User Area
+	JP BDOS_ENTRY
+
+SET_DEFAULT_DMA:
+	LD DE,DEFAULT_DMA
+	LD C,26				; BDOS Set DMA
+	JP BDOS_ENTRY
+
+SET_WORK_FCB_USER:
+	LD A,(WORK_FCB_USER)
+	LD E,A
+	LD C,32				; BDOS Set User Area
+	JP BDOS_ENTRY

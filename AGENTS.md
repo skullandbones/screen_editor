@@ -153,9 +153,15 @@ How:
    * SE.COM code, data, and BSS must fit below BDOS (`0xD800` / 55,296).
    * Always verify with `python3 check_tpa.py SE.COM` or `make check-tpa`.
    * Headroom must remain positive.
-4. **Plugin ABI Conformance**:
-   * All plugins (4KB, 16KB, 32KB) must pass validation via
+4. **Plugin ABI Conformance & Loadable Plugin Discipline**:
+   * All CP/M plugins (4KB, 16KB, 32KB) must pass validation via
      `python3 check_plugin.py --all` or `make check-plugins`.
+   * **Linux SE Loadable Plugin Mandate**: Built-in plugins should be strictly
+     avoided in preference to using loadable `.so` shared library plugins.
+     All plugin capabilities across Linux SE variants must be implemented as
+     external shared libraries adhering to `src/include/se_plugin_abi.h`.
+     Hardcoding in-memory plugin logic directly into the editor core is
+     strictly prohibited.
 5. **Hardware & Emulator Dual Compatibility**:
    * All changes must maintain compatibility with the RomWBW RC2014 emulator
      and SC131 real hardware (Z80 / Z180).
@@ -165,6 +171,22 @@ How:
      keybindings, and UI/UX anti-patterns.
    * When touching legacy UI routines, agents must proactively audit against
      `docs/UI_UX_DESIGN.md` and remediate any non-conformance.
+   * **Absolute Prohibition of Test-Driven Shortcuts & Stubbing**:
+     - Agents are strictly forbidden from implementing simplified, stubbed, or
+       partial UI/UX routines merely to satisfy coarse string matching or exit
+       codes in automated test suites (e.g. `tests/test_linux_native.py`).
+     - Passing test suite assertions does NOT grant permission to bypass the
+       authoritative specifications in `docs/UI_UX_DESIGN.md`.
+     - Whenever a visual surface or dialog is implemented or touched (e.g.
+       Tier 1 directory browser, Tier 2 modal pop-up, or status bar), it MUST
+       strictly satisfy all canonical layout metrics, mathematical vertical
+       centering (`top_pad`), double horizontal rule framing, inverse-video
+       prompt labels, bracketed input fields, and interaction contracts
+       detailed in Sections 3, 4, 7, 8, 9, 10, 11, 14, and 15 of
+       `docs/UI_UX_DESIGN.md`.
+     - Prior to claiming completion or requesting merge authorization, agents
+       MUST perform a line-by-line audit against the exact 1:1 character grid
+       templates in `docs/UI_UX_DESIGN.md`.
 7. **Prohibition of "python -c" & Mandatory Script Files (MANDATORY)**:
    * **Absolute Prohibition**: Invoking inline Python code via `python -c` or
      `python3 -c` (whether single-line or multi-line) is strictly prohibited
@@ -191,9 +213,9 @@ How:
    * **Mandatory Shell Terminal Restoration Validation**:
      - Whenever a patchset (dev branch) touches or affects one or more SE
        variants (e.g. `se-linux`, `se-py`, `se-rs`, `se-pas`, `se-ada`,
-       `se-a68`), agents MUST execute `tests/test_shell_terminal_restore.py`
-       against every affected variant (e.g.
-       `python3 tests/test_shell_terminal_restore.py --<variant>`).
+       `se-a68`, `se-go`), agents MUST execute
+       `tests/test_shell_terminal_restore.py` against every affected variant
+       (e.g. `python3 tests/test_shell_terminal_restore.py --<variant>`).
      - Prior to running `tests/test_shell_terminal_restore.py`, agents MUST
        perform `make clean` and a fresh build of the SE variant (e.g.
        `make clean && make <variant>`) to ensure validation runs against a
@@ -202,6 +224,15 @@ How:
        echo disabled, leaving raw non-blocking modes active, or corrupting
        subsequent shell commands. Broken SE variants MUST NOT be merged to
        `master`.
+   * **Mandatory Directory Navigation & UI Workspace Validation**:
+     - Whenever a patchset touches or affects one or more SE variants, agents
+       MUST execute `tests/test_directory_navigation.py` against every affected
+       variant (e.g. `python3 tests/test_directory_navigation.py --<variant>`).
+     - Directory navigation validation verifies that Tier 1 browser screens
+       adhere strictly to vertical centering (`top_pad`), double horizontal rule
+       framing, inverse-video prompt label highlighting, bracketed input box
+       discipline, and subdirectory traversal (`/`, `../`). Variants failing
+       `test_directory_navigation.py` MUST NOT be merged to `master`.
    * Agents must provide a clear summary of their test results to the user
      before requesting permission to merge to `master`.
    * **Mandatory TPA Headroom Evidence**: As part of the evidence when
@@ -475,7 +506,7 @@ Linux commands. Any attempt to use these commands is a critical violation.
 
 ## 4. Multi-Agent Workspace Architecture & On-boarding
 
-To allow multiple autonomous agents (e.g. `agy1` through `agy13`) to work
+To allow multiple autonomous agents (e.g. `agy1` through `agy17`) to work
 concurrently without colliding, the project uses isolated git worktrees
 and dedicated development branches.
 
@@ -502,6 +533,10 @@ and dedicated development branches.
   - `agy11` -> SE.CMD CP/M-86 (16-bit CP/M-86 x86 assembly profile)
   - `agy12` -> Linux Go (`se-go`, native Go profile)
   - `agy13` -> Linux LISP (`se-lisp`, Common Lisp / Scheme native profile)
+  - `agy14` -> Linux Perl (`se-pl`, Perl 5 native profile)
+  - `agy15` -> Linux Fortran (`se-for`, Fortran 95/2003 native profile)
+  - `agy16` -> Linux C++ (`se-cpp`, native C++20 profile)
+  - `agy17` -> Linux Java (`se-java`, OpenJDK/JVM native profile)
 - **Workspace-Isolated Storage**:
   `src/se.com_dev/agy<N>_dev/disks/`
   Each agent operates on its own isolated disk image (`disks/hd1k_combo.img`)
@@ -576,7 +611,7 @@ The following branches are strictly protected from deletion, history
 rewriting (force pushes), and rogue direct commits:
 * `master`
 * `agy*_dev_branch` (e.g. `agy1_dev_branch`, `agy2_dev_branch`, ...,
-  `agy13_dev_branch`)
+  `agy17_dev_branch`)
 
 Enforced by:
 1. Server-side `pre-receive` hook on Colossus (`/git_repos/screen_editor.git`).

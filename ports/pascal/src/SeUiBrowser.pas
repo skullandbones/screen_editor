@@ -9,9 +9,11 @@ uses
 
 var
   GBrowserTargetLine: Cardinal = 0;
+  GBrowserPrefill: string = '';
 
 function UiBrowserOpenDialog: string;
 function UiBrowserSaveDialog: string;
+function UiBrowserSaveDialogPrefill(const APrefill: string): string;
 function UiBrowserInsertDialog: string;
 function UiBrowserSaveBlockDialog: string;
 
@@ -218,7 +220,6 @@ begin
   HalConsolePutc(Ord('~'));
   for i := 1 to leftPad do
     HalConsolePutc(32);
-  HalConsolePuts('  ');
   HalConsoleSetAttr(ATTR_INVERSE);
   HalConsolePuts(promptLbl);
   HalConsoleSetAttr(ATTR_NORMAL);
@@ -232,7 +233,7 @@ begin
   else
   begin
     curVis := inputPos - scrollOff;
-    promptCol := Byte(2 + leftPad + 2 + Length(promptLbl) + 2 + curVis);
+    promptCol := Byte(leftPad + Length(promptLbl) + 4 + curVis);
     HalConsoleLocate(promptRow, promptCol);
     HalConsoleSetCursorVis(1);
   end;
@@ -269,7 +270,16 @@ begin
 
   if mode = BROWSER_MODE_SAVE then
   begin
-    if GCurrentFilename <> '' then
+    if GBrowserPrefill <> '' then
+    begin
+      fname := GBrowserPrefill;
+      GBrowserPrefill := '';
+      SetLength(inputBuf, Length(fname));
+      if Length(fname) > 0 then
+        Move(fname[1], inputBuf[0], Length(fname));
+      inputPos := Length(inputBuf);
+    end
+    else if GCurrentFilename <> '' then
     begin
       fname := ExtractFileName(GCurrentFilename);
       SetLength(inputBuf, Length(fname));
@@ -301,6 +311,8 @@ begin
     if activeCols > 2 then
       ruleWidth := Byte(activeCols - 2)
     else
+      ruleWidth := 78;
+    if ruleWidth < 78 then
       ruleWidth := 78;
 
     if activeCols < 100 then
@@ -451,7 +463,7 @@ begin
         HalConsoleLocate(curRow, 1);
         HalConsolePutc(Ord('~'));
         for i := 1 to leftPad do HalConsolePutc(32);
-        HalConsolePuts('  (No matching files found)');
+        HalConsolePuts('(No matching files found)');
         HalConsoleClearEol;
       end
       else
@@ -462,7 +474,6 @@ begin
           HalConsoleLocate(curRow, 1);
           HalConsolePutc(Ord('~'));
           for i := 1 to leftPad do HalConsolePutc(32);
-          HalConsolePuts('  ');
           for gc := 0 to numCols - 1 do
           begin
             idx := pageStart + gr * numCols + gc;
@@ -514,7 +525,7 @@ begin
         HalConsoleLocate(curRow, 1);
         HalConsolePutc(Ord('~'));
         for i := 1 to leftPad do HalConsolePutc(32);
-        pageStr := '  [Page ' + IntToStr(curPage + 1) + '/' +
+        pageStr := '[Page ' + IntToStr(curPage + 1) + '/' +
                    IntToStr(totalPages) + ']  <PgUp>/<PgDn>=Page';
         HalConsolePuts(pageStr);
         HalConsoleClearEol;
@@ -530,7 +541,7 @@ begin
         HalConsoleLocate(curRow, 1);
         HalConsolePutc(Ord('~'));
         for i := 1 to leftPad do HalConsolePutc(32);
-        HalConsolePuts('  Format: [' + fmtLbl + ']   [^F]=Toggle Format');
+        HalConsolePuts('Format: [' + fmtLbl + ']   [^F]=Toggle Format');
         HalConsoleClearEol;
       end;
 
@@ -538,7 +549,7 @@ begin
       HalConsoleLocate(curRow, 1);
       HalConsolePutc(Ord('~'));
       for i := 1 to leftPad do HalConsolePutc(32);
-      HalConsolePuts('  [ESC]=Cancel  Enter [path/][pattern] to list ' +
+      HalConsolePuts('[ESC]=Cancel  Enter [path/][pattern] to list ' +
                      '(e.g. src/, *.c, *.txt)');
       HalConsoleClearEol;
 
@@ -905,6 +916,12 @@ end;
 
 function UiBrowserSaveDialog: string;
 begin
+  Result := UiBrowserWorkspace(BROWSER_MODE_SAVE);
+end;
+
+function UiBrowserSaveDialogPrefill(const APrefill: string): string;
+begin
+  GBrowserPrefill := APrefill;
   Result := UiBrowserWorkspace(BROWSER_MODE_SAVE);
 end;
 

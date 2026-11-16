@@ -36,7 +36,7 @@ uses
   SeHal, SeBlock, SeUiModal, SeUiBrowser, SeFileIo, SePluginMgr, SeEditor;
 
 const
-  HELP_LINES: array[0..21] of string = (
+  HELP_LINES: array[0..20] of string = (
   '========================================================================',
   '                               EDITOR MODE KEYS                         ',
   '========================================================================',
@@ -45,7 +45,6 @@ const
     'Save file screen',
   '    Ctrl+W           Close file to splash    Ctrl+Q          Quit to OS',
   '    Ctrl+K           Help / Solidify block   Ctrl+P          Plugins pop-up',
-  '    Ctrl+Z           Plugin Manager          Ctrl+Y          Beautify text',
   '  NAVIGATION & SEARCH:                                                  ',
   '    Arrow Keys       Move Up/Down/Left/Right Ctrl+A / Home   Start of line',
   '    Ctrl+U / PgUp    Page Up                 Ctrl+E / End    End of line',
@@ -68,10 +67,10 @@ const
 
   ABOUT_LINES: array[0..8] of string = (
     '               SE - Screen Editor',
-    '       version 1.2.0 (2026-11-03) (Pascal)',
+    '       version 1.2.1 (2026-11-04) (Pascal)',
     '                 by Dean Jenkins',
     '',
-    'Google Antigravity 2.26.0 & Gemini 3.8 FLASH',
+    '  Google Antigravity 2.26.0 & Gemini 3.8 FLASH',
     '',
     '   Open source software under the MIT License',
     '',
@@ -306,7 +305,11 @@ begin
     end
     else
     begin
-      linesCnt := (er - sr) + 1;
+      linesCnt := er - sr;
+      if ec > 0 then
+        Inc(linesCnt)
+      else if linesCnt = 0 then
+        linesCnt := 1;
       if linesCnt = 1 then
         field4 := 'Sel: 1 line'
       else
@@ -328,7 +331,11 @@ begin
     end
     else
     begin
-      linesCnt := (er - sr) + 1;
+      linesCnt := er - sr;
+      if ec > 0 then
+        Inc(linesCnt)
+      else if linesCnt = 0 then
+        linesCnt := 1;
       if linesCnt = 1 then
         field4 := 'Block: 1 line'
       else if linesCnt >= 100 then

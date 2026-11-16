@@ -505,75 +505,51 @@ SPLASH_NOT_ESC:
 	JP Z,ENTER_EDITOR_WITH_ACTIVE_LINE
 	JP SPLASH_LOOP
 SPLASH_NOT_CTRL_P:
+	CP KEY_ENTER
+	JP Z,ENTER_EDITOR
+	CP ' '
+	JR NC,SPLASH_IS_PRINTABLE
+	ADD A,'@'			; Convert Ctrl+A..Ctrl+Z to A..Z
+SPLASH_IS_PRINTABLE:
+	CALL TO_UPPER
 
-	; Option: 'Q' or 'q' or Ctrl+Q -> Exit
-	CP 'q'
-	JP Z,HANDLE_SPLASH_EXIT
+	; Option: 'Q' -> Exit
 	CP 'Q'
 	JP Z,HANDLE_SPLASH_EXIT
-	CP KEY_CTRL_Q
-	JP Z,HANDLE_SPLASH_EXIT
 
-	; Option: 'N' or 'n' -> New File
-	CP 'n'
-	JP Z,HANDLE_SPLASH_NEW
+	; Option: 'N' -> New File
 	CP 'N'
 	JP Z,HANDLE_SPLASH_NEW
 
-	; Option: 'W' or 'w' or Ctrl+W -> Close File
-	CP 'w'
-	JP Z,HANDLE_SPLASH_CLOSE
+	; Option: 'W' -> Close File
 	CP 'W'
 	JP Z,HANDLE_SPLASH_CLOSE
-	CP KEY_CTRL_W
-	JP Z,HANDLE_SPLASH_CLOSE
 
-
-	; Option: 'O' or 'o' or Ctrl+O -> Open File Screen
-	CP 'o'
-	JP Z,HANDLE_SPLASH_OPEN
+	; Option: 'O' -> Open File Screen
 	CP 'O'
 	JP Z,HANDLE_SPLASH_OPEN
-	CP KEY_CTRL_O
-	JP Z,HANDLE_SPLASH_OPEN
 
-	; Option: 'S' or 's' or Ctrl+S -> Save File Screen
-	CP 's'
-	JP Z,DO_SPLASH_SAVE
+	; Option: 'S' -> Save File Screen
 	CP 'S'
 	JP Z,DO_SPLASH_SAVE
-	CP KEY_CTRL_S
-	JP Z,DO_SPLASH_SAVE
 
-	; Option: 'L' or 'l' or Ctrl+L -> Goto Line Screen
-	CP 'l'
-	JP Z,DO_SPLASH_GOTO_LINE
+	; Option: 'L' -> Goto Line Screen
 	CP 'L'
 	JP Z,DO_SPLASH_GOTO_LINE
-	CP KEY_CTRL_L
-	JP Z,DO_SPLASH_GOTO_LINE
 
-	; Option: 'A' or 'a' -> Show About Screen
-	CP 'a'
-	JP Z,DO_ABOUT_SCREEN
+	; Option: 'A' -> Show About Screen
 	CP 'A'
 	JP Z,DO_ABOUT_SCREEN
 
-	; Option: 'M' or 'm' -> Show Memory Info Screen
-	CP 'm'
-	JP Z,DO_MEM_INFO_SCREEN
+	; Option: 'M' -> Show Memory Info Screen
 	CP 'M'
 	JP Z,DO_MEM_INFO_SCREEN
 
-	; Option: 'P' or 'p' -> Show Plugin Manager Screen
-	CP 'p'
-	JP Z,DO_SPLASH_PLUGIN_SCREEN
+	; Option: 'P' -> Show Plugin Manager Screen
 	CP 'P'
 	JP Z,DO_SPLASH_PLUGIN_SCREEN
 
-	; Option: 'C' or 'c' -> Show Configuration Screen
-	CP 'c'
-	JP Z,DO_CONFIG_SCREEN
+	; Option: 'C' -> Show Configuration Screen
 	CP 'C'
 	JP Z,DO_CONFIG_SCREEN
 
@@ -585,12 +561,8 @@ SPLASH_NOT_CTRL_P:
 	CP '2'
 	JP Z,DO_SET_120X40
 
-	; Option: 'E' or 'e' or Enter -> Enter/Resume Editor
-	CP 'e'
-	JP Z,ENTER_EDITOR
+	; Option: 'E' -> Enter/Resume Editor
 	CP 'E'
-	JP Z,ENTER_EDITOR
-	CP KEY_ENTER
 	JP Z,ENTER_EDITOR
 
 	JP SPLASH_LOOP
@@ -606,28 +578,23 @@ DO_SET_80X24:
 
 DO_ABOUT_SCREEN:
 	CALL SHOW_ABOUT_SCREEN
-ABT_LOOP:
-	CALL GET_KEY
-	CP KEY_CTRL_P
-	JR NZ,ABT_NOT_CTRL_P
 	LD A,PLUG_CTX_ABOUT
-	CALL DO_CONTEXT_PLUGIN_POPUP
-	JR ABT_LOOP
-ABT_NOT_CTRL_P:
-	CP KEY_ESC
-	CALL Z,DRAIN_ESC_SEQUENCE
-	JP SHOW_SPLASH_SCREEN
+	JR DO_INFO_SCREEN_LOOP
 
 DO_MEM_INFO_SCREEN:
 	CALL SHOW_MEM_INFO_SCREEN
-MIS_LOOP:
+	LD A,PLUG_CTX_MEM_INFO
+
+DO_INFO_SCREEN_LOOP:
+	LD (POPUP_CONTEXT_ID),A
+DISL_LOOP:
 	CALL GET_KEY
 	CP KEY_CTRL_P
-	JR NZ,MIS_NOT_CTRL_P
-	LD A,PLUG_CTX_MEM_INFO
+	JR NZ,DISL_NOT_CTRL_P
+	LD A,(POPUP_CONTEXT_ID)
 	CALL DO_CONTEXT_PLUGIN_POPUP
-	JR MIS_LOOP
-MIS_NOT_CTRL_P:
+	JR DISL_LOOP
+DISL_NOT_CTRL_P:
 	CP KEY_ESC
 	CALL Z,DRAIN_ESC_SEQUENCE
 	JP SHOW_SPLASH_SCREEN
@@ -1053,9 +1020,13 @@ CHECK_CTRL_S:
 	OR A
 	JP NZ,DO_BLOCK_SAVE_FILE
 	CALL DO_SAVE_FILE_UI
+	JP FULL_REDRAW_AND_MAIN_LOOP
+
+FULL_REDRAW_AND_MAIN_LOOP:
 	CALL TERM_INIT
 	CALL RENDER_SCREEN
 	CALL RENDER_STATUS_BAR
+CLEAR_RENDER_FLAGS_JP_MAIN_LOOP:
 	XOR A
 	LD (NEED_SCREEN_RENDER),A
 	LD (NEED_LINE_RENDER),A
@@ -1138,11 +1109,7 @@ DHS_RETRY:
 	LD (IS_SPLASH_SCREEN),A
 	CALL RELOAD_CACHE_WINDOW_FORCE
 	CALL SHOW_POPUP_HELP_MISSING
-	XOR A
-	LD (NEED_SCREEN_RENDER),A
-	LD (NEED_LINE_RENDER),A
-	LD (NEED_STATUS_RENDER),A
-	JP MAIN_LOOP
+	JP CLEAR_RENDER_FLAGS_JP_MAIN_LOOP
 
 DHS_RUN:
 	LD IX,PLUGIN_HOST_API
@@ -1162,14 +1129,7 @@ DHS_RESTORE:
 
 DHS_EXIT:
 	CALL RELOAD_CACHE_WINDOW_FORCE
-	CALL TERM_INIT
-	CALL RENDER_SCREEN
-	CALL RENDER_STATUS_BAR
-	XOR A
-	LD (NEED_SCREEN_RENDER),A
-	LD (NEED_LINE_RENDER),A
-	LD (NEED_STATUS_RENDER),A
-	JP MAIN_LOOP
+	JP FULL_REDRAW_AND_MAIN_LOOP
 
 CHECK_CTRL_D:
 	; Command: Ctrl+D -> Delete character under cursor (Forward Delete)
@@ -1643,14 +1603,7 @@ DO_BLOCK_SAVE_FILE:
 	; Note: BLOCK_ACTIVE is intentionally retained at 2 (solidified)
 	; so the user can subsequently press Del (or Ctrl+D) to delete the
 	; block.
-	CALL TERM_INIT
-	CALL RENDER_SCREEN
-	CALL RENDER_STATUS_BAR
-	XOR A
-	LD (NEED_SCREEN_RENDER),A
-	LD (NEED_LINE_RENDER),A
-	LD (NEED_STATUS_RENDER),A
-	JP MAIN_LOOP
+	JP FULL_REDRAW_AND_MAIN_LOOP
 
 ;------------------------------------------------------------------------------
 ; DO_BLOCK_INSERT_FILE: Insert disk file contents into document at cursor
@@ -1922,11 +1875,7 @@ EXIT_CANCEL:
 	CALL RENDER_SCREEN
 	CALL RENDER_STATUS_BAR
 	CALL LOCATE_CURSOR
-	XOR A
-	LD (NEED_SCREEN_RENDER),A
-	LD (NEED_LINE_RENDER),A
-	LD (NEED_STATUS_RENDER),A
-	JP MAIN_LOOP
+	JP CLEAR_RENDER_FLAGS_JP_MAIN_LOOP
 
 ;------------------------------------------------------------------------------
 ; EXIT_SAVE_AND_QUIT: Save document changes and execute pending action
@@ -1975,11 +1924,7 @@ EXIT_SAVE_PROMPT_NAME:
 	CALL RENDER_SCREEN
 	CALL RENDER_STATUS_BAR
 	CALL LOCATE_CURSOR
-	XOR A
-	LD (NEED_SCREEN_RENDER),A
-	LD (NEED_LINE_RENDER),A
-	LD (NEED_STATUS_RENDER),A
-	JP MAIN_LOOP
+	JP CLEAR_RENDER_FLAGS_JP_MAIN_LOOP
 
 ;------------------------------------------------------------------------------
 ; EXEC_CONFIRM_ACTION: Dispatch confirmed exit/close/new/open action
@@ -2025,14 +1970,7 @@ DO_EXEC_OPEN:
 	XOR A
 	LD (DOC_MODIFIED),A
 	CALL DO_OPEN_FILE_UI
-	CALL TERM_INIT
-	CALL RENDER_SCREEN
-	CALL RENDER_STATUS_BAR
-	XOR A
-	LD (NEED_SCREEN_RENDER),A
-	LD (NEED_LINE_RENDER),A
-	LD (NEED_STATUS_RENDER),A
-	JP MAIN_LOOP
+	JP FULL_REDRAW_AND_MAIN_LOOP
 
 ;------------------------------------------------------------------------------
 ; DO_CLOSE_DOCUMENT: Close active document and free associated resources
@@ -2503,6 +2441,48 @@ PRINT_TILDE_CRLF:
 	RET
 
 ;------------------------------------------------------------------------------
+; EMIT_SCREEN_TOP_PAD: Output vertical top margin to center screen menu
+; Input: C = Menu content lines count
+;------------------------------------------------------------------------------
+EMIT_SCREEN_TOP_PAD:
+	LD A,(ACTIVE_ROWS)
+	DEC A
+	SUB C
+	JR Z,ESTP_ZERO
+	JR C,ESTP_ZERO
+	SRL A
+	JR Z,ESTP_ZERO
+	LD (UI_TOP_PAD_COUNT),A
+	LD B,A
+ESTP_LOOP:
+	CALL PRINT_TILDE_CRLF
+	DJNZ ESTP_LOOP
+	RET
+ESTP_ZERO:
+	XOR A
+	LD (UI_TOP_PAD_COUNT),A
+	RET
+
+;------------------------------------------------------------------------------
+; EMIT_SCREEN_BOTTOM_PAD: Output vertical bottom margin to center screen menu
+; Input: C = Menu content lines count
+;------------------------------------------------------------------------------
+EMIT_SCREEN_BOTTOM_PAD:
+	LD A,(ACTIVE_ROWS)
+	DEC A
+	LD HL,UI_TOP_PAD_COUNT
+	SUB (HL)
+	SUB C
+	RET Z
+	RET C
+	LD B,A
+ESBP_LOOP:
+	CALL PRINT_TILDE_CRLF
+	DJNZ ESBP_LOOP
+	RET
+
+
+;------------------------------------------------------------------------------
 ; PRINT_SPLASH_PREFIX: Print '~' followed by geometry-dependent left padding
 ;
 ; Purpose:
@@ -2524,13 +2504,11 @@ PRINT_TILDE_CRLF:
 PRINT_SPLASH_PREFIX:
 	LD A,'~'
 	CALL PUTC
+	LD B,19
 	LD A,(SCREEN_MODE)
 	CP MODE_120X40
-	JR NZ,PSP_80X24
+	JR NZ,PSP_LOOP
 	LD B,39
-	JR PSP_LOOP
-PSP_80X24:
-	LD B,19
 PSP_LOOP:
 	LD A,' '
 	CALL PUTC
@@ -2563,25 +2541,8 @@ RENDER_SPLASH:
 	CALL TERM_HIDE_CURSOR
 	CALL TERM_CLEAR_SCREEN
 
-	; Calculate vertical top padding: ((ACTIVE_ROWS - 1) -
-	; SPLASH_MENU_LINES) / 2
-	LD A,(ACTIVE_ROWS)
-	DEC A		; Text rows available (23 in 80x24, 39 in 120x40)
-	SUB SPLASH_MENU_LINES	; 23 - 21 = 2 (80x24), 39 - 21 = 18 (120x40)
-	JR Z,SPLASH_NO_TOP_PAD
-	JR C,SPLASH_NO_TOP_PAD
-	SRL A				; 1 (80x24), 9 (120x40)
-	JR Z,SPLASH_NO_TOP_PAD
-	LD (SPLASH_TOP_PAD_COUNT),A
-	LD B,A
-SPLASH_TOP_PAD_LOOP:
-	CALL PRINT_TILDE_CRLF
-	DJNZ SPLASH_TOP_PAD_LOOP
-	JR SPLASH_CONTENT_START
-
-SPLASH_NO_TOP_PAD:
-	XOR A
-	LD (SPLASH_TOP_PAD_COUNT),A
+	LD C,SPLASH_MENU_LINES
+	CALL EMIT_SCREEN_TOP_PAD
 
 SPLASH_CONTENT_START:
 	; Row 1: Title (centered within 41-col block with 11 spaces)
@@ -2729,25 +2690,12 @@ SPLASH_LINES_RAM:
 	CALL PRINT_STR
 
 RENDER_SPLASH_BOTTOM_PAD:
-	; Bottom padding: (ACTIVE_ROWS - 1) - SPLASH_TOP_PAD_COUNT -
-	; SPLASH_MENU_LINES
-	LD A,(ACTIVE_ROWS)
-	DEC A				; Text rows available
-	LD HL,SPLASH_TOP_PAD_COUNT
-	SUB (HL)
-	SUB SPLASH_MENU_LINES
-	JR Z,SPLASH_BOTTOM_DONE
-	JR C,SPLASH_BOTTOM_DONE
-	LD B,A
-SPLASH_BOTTOM_LOOP:
-	CALL PRINT_TILDE_CRLF
-	DJNZ SPLASH_BOTTOM_LOOP
-
-SPLASH_BOTTOM_DONE:
+	LD C,SPLASH_MENU_LINES
+FINISH_INFO_SCREEN:
+	CALL EMIT_SCREEN_BOTTOM_PAD
 	CALL RENDER_STATUS_BAR
 	CALL TERM_HOME
-	CALL TERM_HIDE_CURSOR
-	RET
+	JP TERM_HIDE_CURSOR
 
 ;------------------------------------------------------------------------------
 ; About Screen Renderer
@@ -2849,25 +2797,8 @@ SHOW_ABOUT_SCREEN:
 	CALL TERM_HIDE_CURSOR
 	CALL TERM_CLEAR_SCREEN
 
-	; Calculate vertical top padding: ((ACTIVE_ROWS - 1) - ABOUT_MENU_LINES)
-	; / 2
-	LD A,(ACTIVE_ROWS)
-	DEC A		; Text rows available (23 in 80x24, 39 in 120x40)
-	SUB ABOUT_MENU_LINES	; 23 - 9 = 14 (80x24), 39 - 9 = 30 (120x40)
-	JR Z,ABOUT_NO_TOP_PAD
-	JR C,ABOUT_NO_TOP_PAD
-	SRL A				; 7 in 80x24, 15 in 120x40
-	JR Z,ABOUT_NO_TOP_PAD
-	LD (ABOUT_TOP_PAD_COUNT),A
-	LD B,A
-ABOUT_TOP_PAD_LOOP:
-	CALL PRINT_TILDE_CRLF
-	DJNZ ABOUT_TOP_PAD_LOOP
-	JR ABOUT_CONTENT_START
-
-ABOUT_NO_TOP_PAD:
-	XOR A
-	LD (ABOUT_TOP_PAD_COUNT),A
+	LD C,ABOUT_MENU_LINES
+	CALL EMIT_SCREEN_TOP_PAD
 
 ABOUT_CONTENT_START:
 	; Row 1: Title
@@ -2903,25 +2834,8 @@ ABOUT_CONTENT_START:
 	LD DE,STR_ABOUT_RETURN
 	CALL PRINT_ABOUT_LINE
 
-	; Bottom padding: (ACTIVE_ROWS - 1) - ABOUT_TOP_PAD_COUNT -
-	; ABOUT_MENU_LINES
-	LD A,(ACTIVE_ROWS)
-	DEC A				; Text rows available
-	LD HL,ABOUT_TOP_PAD_COUNT
-	SUB (HL)
-	SUB ABOUT_MENU_LINES
-	JR Z,ABOUT_BOTTOM_DONE
-	JR C,ABOUT_BOTTOM_DONE
-	LD B,A
-ABOUT_BOTTOM_LOOP:
-	CALL PRINT_TILDE_CRLF
-	DJNZ ABOUT_BOTTOM_LOOP
-
-ABOUT_BOTTOM_DONE:
-	CALL RENDER_STATUS_BAR
-	CALL TERM_HOME
-	CALL TERM_HIDE_CURSOR
-	RET
+	LD C,ABOUT_MENU_LINES
+	JP FINISH_INFO_SCREEN
 
 ;------------------------------------------------------------------------------
 ; Configuration Screen Renderer
@@ -2995,14 +2909,7 @@ PCP_DONE:
 ; Preserves / Modifies:
 ;   Preserves BC, DE, HL; clobbers AF.
 ;------------------------------------------------------------------------------
-PRINT_CONFIG_BLANK_LINE:
-	LD A,'~'
-	CALL PUTC
-	LD A,13
-	CALL PUTC
-	LD A,10
-	CALL PUTC
-	RET
+PRINT_CONFIG_BLANK_LINE EQU PRINT_TILDE_CRLF
 
 ; CONFIG_MENU_LINES is defined in include/ui.inc
 
@@ -3032,25 +2939,8 @@ SHOW_CONFIG_SCREEN:
 	CALL TERM_HIDE_CURSOR
 	CALL TERM_CLEAR_SCREEN
 
-	; Calculate vertical top padding: ((ACTIVE_ROWS - 1) -
-	; CONFIG_MENU_LINES) / 2
-	LD A,(ACTIVE_ROWS)
-	DEC A		; Text rows available (23 in 80x24, 39 in 120x40)
-	SUB CONFIG_MENU_LINES	; 23 - 11 = 12 (80x24), 39 - 11 = 28 (120x40)
-	JR Z,CONFIG_NO_TOP_PAD
-	JR C,CONFIG_NO_TOP_PAD
-	SRL A				; 6 in 80x24, 14 in 120x40
-	JR Z,CONFIG_NO_TOP_PAD
-	LD (CONFIG_TOP_PAD_COUNT),A
-	LD B,A
-CONFIG_TOP_PAD_LOOP:
-	CALL PRINT_CONFIG_BLANK_LINE
-	DJNZ CONFIG_TOP_PAD_LOOP
-	JR CONFIG_CONTENT_START
-
-CONFIG_NO_TOP_PAD:
-	XOR A
-	LD (CONFIG_TOP_PAD_COUNT),A
+	LD C,CONFIG_MENU_LINES
+	CALL EMIT_SCREEN_TOP_PAD
 
 CONFIG_CONTENT_START:
 	; Row 1: Header (centered title)
@@ -3246,26 +3136,8 @@ SCS_AFTER_SETTINGS:
 	LD DE,STR_CONFIG_FOOTER
 	CALL PRINT_ABOUT_LINE
 
-	; Bottom padding: (ACTIVE_ROWS - 1) - CONFIG_TOP_PAD_COUNT -
-	; CONFIG_MENU_LINES
-	LD A,(ACTIVE_ROWS)
-	DEC A				; Text rows available
-	LD HL,CONFIG_TOP_PAD_COUNT
-	SUB (HL)
-	SUB CONFIG_MENU_LINES
-	JR Z,SCS_FOOTER_DONE
-	JR C,SCS_FOOTER_DONE
-	LD B,A
-SCS_MARGIN_LOOP:
-	CALL PRINT_CONFIG_BLANK_LINE
-	DJNZ SCS_MARGIN_LOOP
-
-SCS_FOOTER_DONE:
-	; Row ACTIVE_ROWS: Status bar
-	CALL RENDER_STATUS_BAR
-	CALL TERM_HOME
-	CALL TERM_HIDE_CURSOR
-	RET
+	LD C,CONFIG_MENU_LINES
+	JP FINISH_INFO_SCREEN
 
 
 ;------------------------------------------------------------------------------
@@ -3449,25 +3321,8 @@ SHOW_MEM_INFO_SCREEN:
 	CALL TERM_HIDE_CURSOR
 	CALL TERM_CLEAR_SCREEN
 
-	; Calculate vertical top padding: ((ACTIVE_ROWS - 1) - MEM_INFO_LINES) /
-	; 2
-	LD A,(ACTIVE_ROWS)
-	DEC A		; Text rows available (23 in 80x24, 39 in 120x40)
-	SUB MEM_INFO_LINES	; 23 - 23 = 0 (80x24), 39 - 23 = 16 (120x40)
-	JR Z,MEM_INFO_NO_TOP_PAD
-	JR C,MEM_INFO_NO_TOP_PAD
-	SRL A				; 0 (80x24), 8 (120x40)
-	JR Z,MEM_INFO_NO_TOP_PAD
-	LD (MEM_TOP_PAD_COUNT),A
-	LD B,A
-MEM_INFO_TOP_PAD_LOOP:
-	CALL PRINT_TILDE_CRLF
-	DJNZ MEM_INFO_TOP_PAD_LOOP
-	JR MEM_INFO_CONTENT_START
-
-MEM_INFO_NO_TOP_PAD:
-	XOR A
-	LD (MEM_TOP_PAD_COUNT),A
+	LD C,MEM_INFO_LINES
+	CALL EMIT_SCREEN_TOP_PAD
 
 MEM_INFO_CONTENT_START:
 	; Line 1: Title (centered within 72-col block)
@@ -3514,25 +3369,8 @@ MEM_BANK_ROW_LOOP:
 	LD DE,STR_MEM_RETURN_PROMPT
 	CALL PRINT_STR
 
-	; Calculate bottom padding: (ACTIVE_ROWS - 1) - MEM_TOP_PAD_COUNT -
-	; MEM_INFO_LINES
-	LD A,(ACTIVE_ROWS)
-	DEC A		; Text rows available (23 in 80x24, 39 in 120x40)
-	LD HL,MEM_TOP_PAD_COUNT
-	SUB (HL)
-	SUB MEM_INFO_LINES		; Remaining bottom padding
-	JR Z,MEM_INFO_BOTTOM_DONE
-	JR C,MEM_INFO_BOTTOM_DONE
-	LD B,A
-MEM_INFO_BOTTOM_LOOP:
-	CALL PRINT_TILDE_CRLF
-	DJNZ MEM_INFO_BOTTOM_LOOP
-
-MEM_INFO_BOTTOM_DONE:
-	CALL RENDER_STATUS_BAR
-	CALL TERM_HOME
-	CALL TERM_HIDE_CURSOR
-	RET
+	LD C,MEM_INFO_LINES
+	JP FINISH_INFO_SCREEN
 
 ;------------------------------------------------------------------------------
 ; PRINT_MEM_INFO_SUMMARY: Print memory screen system summary row
@@ -4499,9 +4337,18 @@ ACTIVE_LINE_DIRTY:	DB	0
 REND_TAB_SPACES:	DB	0
 ACT_VIS_ACC:		DW	0
 
-; 128-byte scratch buffer for physical Far RAM transfers
-FAR_IO_BUF:		DS	128
-SPLIT_LINE_TEMP:	DS	1024	; 1024-byte scratch line for line splits
+SPLIT_LINE_TEMP:
+SEARCH_INPUT_BUF:	DS	65	; 65B input buffer (+0..64)
+FAT_EXPORT_PATH:	DS	128	; 128B FAT export path (+65..192)
+LOAD_LINE_TEMP:		DS	256	; 256B local line (+193..448)
+LINE_SHIFT_BUF:		DS	256	; 256B shift buffer (+512..767)
+SWAP_IO_BUF:		DS	128	; 128B swap buffer (+768..895)
+PROGRESS_FILENAME_STR:	DS	32	; 32B progress filename (+896..927)
+STR_POPUP_PROGRESS_FILE:
+FNF_POPUP_MSG1:
+REPLACE_DONE_POPUP_MSG2:
+BLOCK_POPUP_LINE4_BUF:
+PLUGIN_POPUP_MSG_BUF:	DS	96	; 96B modal scratch buffer (+928..1023)
 ; 16-bit byte length of line in ACTIVE_LINE_BUF
 ACTIVE_LINE_LEN:	DW	0
 ; 1024-byte dynamic workspace for active line
@@ -4512,7 +4359,6 @@ SAVE_RECORD_NUM: DW	0
 
 
 WORK_FCB:	DS	36
-DIR_TEMP_FCB:	DS	36
 
 ; Active directory drive (1=A:, 2=B:, 3=C:, etc.)
 CURRENT_DIR_DRIVE:	DB	0
@@ -4528,12 +4374,6 @@ PREFIX_DRIVE:		DB	0	; Parsed prefix drive (1..16 or 0)
 PREFIX_USER:		DB	0FFH	; Parsed prefix user (0..15 or 0xFF)
 ; Consolidated transient CP/M File Control Block (36 bytes)
 ; Shared across sequential operations: dir search, raw disk, config, ramdrv
-SHARED_TEMP_FCB:	DS	36
-DIR_SEARCH_FCB		EQU	SHARED_TEMP_FCB
-RAW_TEST_FCB		EQU	SHARED_TEMP_FCB
-CFG_FCB			EQU	SHARED_TEMP_FCB
-COM_PROBE_FCB		EQU	SHARED_TEMP_FCB
-HIB_FCB			EQU	SHARED_TEMP_FCB
 DIR_FILE_COUNT:	DB	0
 DIR_PAGE_INDEX:	DB	0
 DIR_PAGE_COUNT:	DB	0
@@ -4544,11 +4384,9 @@ DIR_COL_WIDTH:		DB	15
 DIR_PAGE_CAPACITY:	DB	60
 DIR_LEFT_PAD:		DB	2
 DIR_TOP_PAD_COUNT:	DB	0
-DIR_TEMP_ENTRY:		DS	16
 INPUT_BUF_LEN:		DB	0
 INPUT_CURSOR_POS:	DB	0
 INPUT_CHAR_TEMP:	DB	0
-INPUT_FILENAME_BUF:	DS	32
 ; 11-byte FCB wildcard pattern (8 name + 3 ext)
 DIR_FILTER_FCB:		DB	"???????????"
 ; Display string for active filter (null-terminated)
@@ -4563,14 +4401,11 @@ CURRENT_DEFAULT_DRIVE:	DB	0
 CONFIG_SOURCE_DRIVE:	DB	0FFH
 ; 0=none/default, 1=loaded local, 2=loaded program, 3=saved local, 4=save error
 CONFIG_STATUS_FLAG:	DB	0
-; Number of top padding rows on splash screen
-SPLASH_TOP_PAD_COUNT:	DB	0
-; Number of top padding rows on memory screen
-MEM_TOP_PAD_COUNT:	DB	0
-; Number of top padding rows on about screen
-ABOUT_TOP_PAD_COUNT:	DB	0
-; Number of top padding rows on config screen
-CONFIG_TOP_PAD_COUNT:	DB	0
+UI_TOP_PAD_COUNT:	DB	0
+SPLASH_TOP_PAD_COUNT	EQU	UI_TOP_PAD_COUNT
+MEM_TOP_PAD_COUNT	EQU	UI_TOP_PAD_COUNT
+ABOUT_TOP_PAD_COUNT	EQU	UI_TOP_PAD_COUNT
+CONFIG_TOP_PAD_COUNT	EQU	UI_TOP_PAD_COUNT
 CFG_RAMDRIVE_FLAG:	DB	0	; 0=protected, 1=enabled, 2=hibernate
 CFG_TAB_WIDTH:		DB	8		; Tab width: 4 or 8 (default 8)
 CFG_TAB_MASK:		DB	7		; Tab mask: 3 or 7 (default 7)
@@ -4605,36 +4440,30 @@ PLUGIN_TPA_SLOT	EQU	LINE_STORAGE
 CFG_IO_BUF		EQU	LINE_STORAGE + 4096
 RAW_SECTOR_BUF		EQU	LINE_STORAGE + 4096 + 256
 
+; Consolidated transient CP/M File Control Block (36 bytes)
+; Shared across sequential operations: dir search, raw disk, config, ramdrv
+SHARED_TEMP_FCB		EQU	LINE_STORAGE + 4608
+DIR_SEARCH_FCB		EQU	SHARED_TEMP_FCB
+RAW_TEST_FCB		EQU	SHARED_TEMP_FCB
+CFG_FCB			EQU	SHARED_TEMP_FCB
+COM_PROBE_FCB		EQU	SHARED_TEMP_FCB
+HIB_FCB			EQU	SHARED_TEMP_FCB
+
+; Scratch directory and input filename buffers overlaid onto LINE_STORAGE
+DIR_TEMP_ENTRY		EQU	LINE_STORAGE + 4644	; 16 bytes
+INPUT_FILENAME_BUF	EQU	LINE_STORAGE + 4660	; 32 bytes
+DIR_TEMP_FCB		EQU	LINE_STORAGE + 4692	; 36 bytes
+
 ; Common RAM BDOS DMA buffer (128B) and FCB (36B) for Far RAM plugins
 FAR_BDOS_DMA		EQU	LINE_STORAGE + 4800
 FAR_BDOS_FCB		EQU	LINE_STORAGE + 4928
 
-; 65-byte transient input buffer for Find modal (DO_FIND_UI)
-; Overlaid on base of SPLIT_LINE_TEMP (+0..64)
-SEARCH_INPUT_BUF	EQU	SPLIT_LINE_TEMP
+; 128-byte scratch buffer for physical Far RAM transfers
+FAR_IO_BUF		EQU	LINE_STORAGE + 4964
 
-; 256-byte scratch line for local block/directory operations
-; Overlaid on second 256-byte page of SPLIT_LINE_TEMP (+256..511)
-LOAD_LINE_TEMP	EQU	SPLIT_LINE_TEMP + 256
-
-; Bounce buffer for Far RAM Line Table block shifts (256 bytes)
-; Overlaid on upper half of SPLIT_LINE_TEMP to keep BSS strictly below CCP
+; Buffer size constants for line shifts and virtual memory swap
 LINE_SHIFT_BUF_SIZE EQU	256
-LINE_SHIFT_BUF	EQU	SPLIT_LINE_TEMP + 512
-
-; Dedicated bounce buffer for swap file BDOS random I/O (128 bytes)
-; Overlaid on upper half of SPLIT_LINE_TEMP to keep BSS strictly below CCP
 SWAP_IO_BUF_SIZE EQU	128
-SWAP_IO_BUF	EQU	SPLIT_LINE_TEMP + 768
-
-; Scratch buffers for Tier 2 progress modal target filename
-; Overlaid on top 128 bytes of SPLIT_LINE_TEMP to keep binary within page
-PROGRESS_FILENAME_STR	EQU	SPLIT_LINE_TEMP + 896
-STR_POPUP_PROGRESS_FILE	EQU	SPLIT_LINE_TEMP + 928
-FNF_POPUP_MSG1		EQU	SPLIT_LINE_TEMP + 928
-REPLACE_DONE_POPUP_MSG2	EQU	SPLIT_LINE_TEMP + 928
-BLOCK_POPUP_LINE4_BUF	EQU	SPLIT_LINE_TEMP + 928
-PLUGIN_POPUP_MSG_BUF	EQU	SPLIT_LINE_TEMP + 928
 
 ; Block copy scratch buffers overlaid onto ACTIVE_LINE_BUF (1,024 bytes)
 ; Safe because DO_COPY_BLOCK invalidates ACTIVE_LINE_BUF on entry and exit

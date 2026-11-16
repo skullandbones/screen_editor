@@ -1221,6 +1221,16 @@ EXEC_PLUGIN_SLOT_ACTION:
 	LD (HOST_API_ROWS),A
 	LD A,(PLUGIN_MGR_SLOT)
 	LD (HOST_API_MGR_SLOT),A
+
+	; Synchronize active document FAT export context
+	LD A,(DOC_IS_FAT)
+	LD (FAT_EXPORT_IS_FAT),A
+	LD A,(FAT_DOC_UNIT)
+	LD (FAT_EXPORT_UNIT),A
+	LD HL,FAT_DOC_PATH
+	LD DE,FAT_EXPORT_PATH
+	LD BC,128
+	LDIR
 	LD A,(PLUGIN_CUR_SLOT)
 	LD B,A
 	CALL GET_REGISTRY_ENTRY_PTR
@@ -1874,6 +1884,29 @@ DCPP_MISSING:
 
 
 ;------------------------------------------------------------------------------
+; CALC_POPUP_50X7_POS: Compute centered (ROW, COL) origin for 50x7 modal box
+; Outputs:
+;   POPUP_COL = ((ACTIVE_COLS - 50) / 2) + 1
+;   POPUP_ROW = ((ACTIVE_ROWS - 7) / 2) + 1
+;   POPUP_START_ROW = POPUP_ROW
+; Preserves / Modifies:
+;   Clobbers AF.
+;------------------------------------------------------------------------------
+CALC_POPUP_50X7_POS:
+	LD A,(ACTIVE_COLS)
+	SUB 50
+	SRL A
+	INC A
+	LD (POPUP_COL),A
+	LD A,(ACTIVE_ROWS)
+	SUB 7
+	SRL A
+	INC A
+	LD (POPUP_ROW),A
+	LD (POPUP_START_ROW),A
+	RET
+
+;------------------------------------------------------------------------------
 ; POPUP_LOCATE_NEXT: Move cursor to next row within popup modal border
 ;
 ; Purpose:
@@ -2111,6 +2144,12 @@ VFS_EXEC_REQUEST:
 	LD B,A
 	CALL GET_REGISTRY_ENTRY_PTR
 
+	; Preserve caller plugin execution context
+	LD A,(PLUGIN_FAR_BANK)
+	PUSH AF
+	LD A,(PLUGIN_IS_FAR_EXEC)
+	PUSH AF
+
 	; HL = registry entry pointer
 	; Read FAR_BANK at HL+24
 	LD BC,24
@@ -2140,10 +2179,17 @@ VFS_EXEC_REQUEST:
 	EI
 	ENDIF
 
+	; Restore caller plugin execution context
 	PUSH AF
-	XOR A
+	POP DE				; DE = return AF
+	POP BC				; B = saved PLUGIN_IS_FAR_EXEC
+	LD A,B
 	LD (PLUGIN_IS_FAR_EXEC),A
-	POP AF
+	POP BC				; B = saved PLUGIN_FAR_BANK
+	LD A,B
+	LD (PLUGIN_FAR_BANK),A
+	PUSH DE
+	POP AF				; Restore return AF and Carry flag
 
 	; A now contains VFS return code, CY set on error
 	POP IY
@@ -2572,14 +2618,12 @@ HOFD_CHECK_DESCENT:
 ; Preserves / Modifies:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
-HANDLE_OPEN_FAT_SUBDIR_SWITCH:
+APPLY_FAT_DIR_SWITCH:
 	LD A,1
 	LD (CURRENT_DIR_IS_FAT),A
 	LD A,(VFS_REQ_UNIT)
 	LD (CURRENT_DIR_FAT_UNIT),A
-	CALL SET_DIR_FROM_PATH_HL
 	IFDEF TARGET_NEXT_CPM
-	LD A,(CURRENT_DIR_FAT_UNIT)
 	ADD A,'A'
 	ELSE
 	LD A,'U'
@@ -2589,6 +2633,12 @@ HANDLE_OPEN_FAT_SUBDIR_SWITCH:
 	CALL RESET_DIR_FILTER
 	XOR A
 	LD (SHOWING_FNF_MSG),A
+	RET
+
+HANDLE_OPEN_FAT_SUBDIR_SWITCH:
+	CALL SET_DIR_FROM_PATH_HL
+	CALL APPLY_FAT_DIR_SWITCH
+OPEN_FAT_SWITCH_DONE:
 	CALL PRELOAD_DRIVE_USER_PREFIX
 	LD HL,0
 	LD (OPEN_GOTO_LINE),HL
@@ -2616,28 +2666,9 @@ HANDLE_OPEN_FAT_SUBDIR_SWITCH:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 HANDLE_OPEN_FAT_DRIVE_SWITCH:
-	LD A,1
-	LD (CURRENT_DIR_IS_FAT),A
-	LD A,(VFS_REQ_UNIT)
-	LD (CURRENT_DIR_FAT_UNIT),A
 	CALL FAT_PATH_SET_ROOT
-	IFDEF TARGET_NEXT_CPM
-	LD A,(CURRENT_DIR_FAT_UNIT)
-	ADD A,'A'
-	ELSE
-	LD A,'U'
-	ENDIF
-	LD (STR_DIR_DRIVE_CHAR),A
-	LD (STR_SAVE_DRIVE_CHAR),A
-	CALL RESET_DIR_FILTER
-	XOR A
-	LD (SHOWING_FNF_MSG),A
-	CALL PRELOAD_DRIVE_USER_PREFIX
-	LD HL,0
-	LD (OPEN_GOTO_LINE),HL
-	XOR A
-	LD (DIR_PAGE_INDEX),A
-	JP REFRESH_OPEN_DIR
+	CALL APPLY_FAT_DIR_SWITCH
+	JR OPEN_FAT_SWITCH_DONE
 
 ;------------------------------------------------------------------------------
 ; HANDLE_OPEN_FAT_RELATIVE: Resolve relative path against active FAT directory
@@ -2872,7 +2903,16 @@ HANDLE_SAVE_FAT_DISPATCH:
 	LD HL,INPUT_FILENAME_BUF
 	CALL PARSE_FAT_PATH		; A = unit, HL = path after ':'
 	LD (VFS_REQ_UNIT),A
+	PUSH AF
+	LD A,(IS_PLUGIN_SAVE_UI)
+	OR A
+	JR NZ,HSFD_EXPORT_UNIT
+	POP AF
 	LD (FAT_DOC_UNIT),A
+	JR HSFD_CHECK_EMPTY
+HSFD_EXPORT_UNIT:
+	POP AF
+	LD (FAT_EXPORT_UNIT),A
 
 HSFD_CHECK_EMPTY:
 	LD A,(HL)
@@ -2920,22 +2960,8 @@ HSFD_CHECK_DESCENT:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 HANDLE_SAVE_FAT_SUBDIR_SWITCH:
-	LD A,1
-	LD (CURRENT_DIR_IS_FAT),A
-	LD A,(VFS_REQ_UNIT)
-	LD (CURRENT_DIR_FAT_UNIT),A
 	CALL SET_DIR_FROM_PATH_HL
-	IFDEF TARGET_NEXT_CPM
-	LD A,(CURRENT_DIR_FAT_UNIT)
-	ADD A,'A'
-	ELSE
-	LD A,'U'
-	ENDIF
-	LD (STR_SAVE_DRIVE_CHAR),A
-	LD (STR_DIR_DRIVE_CHAR),A
-	CALL RESET_DIR_FILTER
-	XOR A
-	LD (SHOWING_FNF_MSG),A
+	CALL APPLY_FAT_DIR_SWITCH
 	JP REFRESH_SAVE_DIR
 
 ;------------------------------------------------------------------------------
@@ -2957,22 +2983,8 @@ HANDLE_SAVE_FAT_SUBDIR_SWITCH:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 HANDLE_SAVE_FAT_DRIVE_SWITCH:
-	LD A,1
-	LD (CURRENT_DIR_IS_FAT),A
-	LD A,(VFS_REQ_UNIT)
-	LD (CURRENT_DIR_FAT_UNIT),A
 	CALL FAT_PATH_SET_ROOT
-	IFDEF TARGET_NEXT_CPM
-	LD A,(CURRENT_DIR_FAT_UNIT)
-	ADD A,'A'
-	ELSE
-	LD A,'U'
-	ENDIF
-	LD (STR_SAVE_DRIVE_CHAR),A
-	LD (STR_DIR_DRIVE_CHAR),A
-	CALL RESET_DIR_FILTER
-	XOR A
-	LD (SHOWING_FNF_MSG),A
+	CALL APPLY_FAT_DIR_SWITCH
 	JP REFRESH_SAVE_DIR
 
 ;------------------------------------------------------------------------------
@@ -3006,7 +3018,16 @@ HSFR_NOT_NAV:
 	CALL BUILD_RELATIVE_FAT_PATH
 	LD A,(CURRENT_DIR_FAT_UNIT)
 	LD (VFS_REQ_UNIT),A
+	PUSH AF
+	LD A,(IS_PLUGIN_SAVE_UI)
+	OR A
+	JR NZ,HSFR_EXPORT_UNIT
+	POP AF
 	LD (FAT_DOC_UNIT),A
+	JR HSFF_DO_SAVE
+HSFR_EXPORT_UNIT:
+	POP AF
+	LD (FAT_EXPORT_UNIT),A
 	JR HSFF_DO_SAVE
 
 ;------------------------------------------------------------------------------
@@ -3036,7 +3057,7 @@ HSFF_DO_SAVE:
 	LD A,(IS_PLUGIN_SAVE_UI)
 	OR A
 	JR Z,HSFF_NOT_PLUGIN_SAVE
-	LD (DOC_IS_FAT),A
+	LD (FAT_EXPORT_IS_FAT),A
 	CALL RESTORE_DOC_USER
 	OR A				; Carry = 0 (Confirmed)
 	RET
@@ -3390,13 +3411,19 @@ BRFP_SKIP_SP:
 	JR BRFP_SKIP_SP
 
 BRFP_START:
-	; If input starts with '/', copy directly to FAT_DOC_PATH
+	LD BC,FAT_DOC_PATH
+	LD A,(IS_PLUGIN_SAVE_UI)
+	OR A
+	JR Z,BRFP_TARGET_SET
+	LD BC,FAT_EXPORT_PATH
+BRFP_TARGET_SET:
+	; If input starts with '/', copy directly to destination path
+	LD A,(HL)
 	CP '/'
 	JR Z,BRFP_COPY_ABSOLUTE
 
-	; Copy CURRENT_DIR_FAT_PATH to FAT_DOC_PATH
+	; Copy CURRENT_DIR_FAT_PATH to destination path
 	LD DE,CURRENT_DIR_FAT_PATH
-	LD BC,FAT_DOC_PATH
 BRFP_COPY_CUR:
 	LD A,(DE)
 	OR A
@@ -3429,7 +3456,6 @@ BRFP_APPEND_NAME:
 	JR BRFP_APPEND_NAME
 
 BRFP_COPY_ABSOLUTE:
-	LD BC,FAT_DOC_PATH
 BRFP_ABS_LOOP:
 	LD A,(HL)
 	OR A
@@ -3539,10 +3565,21 @@ POPULATE_FAT_DOC_PATH:
 	LD HL,INPUT_FILENAME_BUF
 	CALL PARSE_FAT_PATH		; A = unit, HL = path after ':'
 	LD (VFS_REQ_UNIT),A
+	PUSH AF
+	LD A,(IS_PLUGIN_SAVE_UI)
+	OR A
+	JR NZ,PFDP_EXPORT_UNIT
+	POP AF
 	LD (FAT_DOC_UNIT),A
-
-	; Copy path after ':' into FAT_DOC_PATH (prepending '/' if needed)
 	LD DE,FAT_DOC_PATH
+	JR PFDP_PARSE_PATH
+PFDP_EXPORT_UNIT:
+	POP AF
+	LD (FAT_EXPORT_UNIT),A
+	LD DE,FAT_EXPORT_PATH
+
+PFDP_PARSE_PATH:
+	; Copy path after ':' into target path (prepending '/' if needed)
 	LD A,(HL)
 	CP '/'
 	JR Z,PFDP_COPY_PATH
@@ -4367,13 +4404,6 @@ STR_GOTO_POPUP_MSG:
 STR_GOTO_POPUP_KEYS:
 	DB "|       [Enter]=Goto Line     [ESC]=Cancel       |", 0
 
-; Overwrite Modal Pop-up Strings (50 cols x 7 rows)
-STR_OVERWRITE_POPUP_TITLE:
-	DB "|                 Overwrite File                 |", 0
-STR_OVERWRITE_POPUP_MSG1:
-	DB "|       Existing file contents will be lost      |", 0
-STR_OVERWRITE_POPUP_MSG2:
-	DB "|        File already exists. Overwrite?         |", 0
 STR_DEF_PLUGIN_MGR:	DB	"PLUGIN.PRL", 0
 STR_NAME_BEAUTIFY:	DB	"BEAUTIFY", 0
 
@@ -4414,6 +4444,80 @@ STR_POPUP_FNF_MSG2:
 	DB "|        Specified file not found on disk.       |", 0
 STR_FNF_MSG1_SFX:
 	DB "' was not found.", 0
+
+; Delete Modal Pop-up Strings (50 cols x 7 rows)
+STR_DEL_FILE_TITLE:
+	DB "Delete File", 0
+STR_DEL_DIR_TITLE:
+	DB "Delete Directory", 0
+STR_DEL_FILE_MSG2:
+	DB "This action is permanent and cannot be undone.", 0
+STR_DEL_DIR_MSG2:
+	DB "Directory must be empty. Cannot be undone.", 0
+STR_POPUP_CONFIRM_DEL_KEYS EQU STR_POPUP_SAVE_KEYS
+
+; Deletion Failed Alert Strings (50 cols x 7 rows)
+STR_DEL_FAIL_TITLE:
+	DB "File Deletion Failed", 0
+STR_DEL_FAIL_MSG2:
+	DB "File is read-only or access denied.", 0
+STR_DIR_DEL_FAIL_TITLE:
+	DB "Directory Deletion Failed", 0
+STR_DIR_DEL_FAIL_MSG2:
+	DB "Directory is not empty or access denied.", 0
+
+; Rename Modal Pop-up Strings (50 cols x 7 rows)
+STR_REN_FILE_TITLE:
+	DB "Rename File", 0
+STR_REN_DIR_TITLE:
+	DB "Rename Directory", 0
+STR_REN_BOX_PROMPT:
+	DB "| New name: [", 0
+STR_REN_KEYS:
+	DB "| [Enter]=Rename                [ESC]=Cancel     |", 0
+
+; Rename Failed Alert Strings (50 cols x 7 rows)
+STR_REN_FAIL_TITLE:
+	DB "File Rename Failed", 0
+STR_REN_FAIL_MSG2:
+	DB "Target exists, read-only, or access denied.", 0
+STR_DIR_REN_FAIL_TITLE:
+	DB "Directory Rename Failed", 0
+STR_DIR_REN_FAIL_MSG2	EQU	STR_REN_FAIL_MSG2
+
+; Copy Modal Pop-up Strings (50 cols x 7 rows)
+STR_COPY_FILE_TITLE:
+	DB "Copy File", 0
+STR_COPY_FILE_MSG1:
+	DB "Enter destination copy filename", 0
+STR_COPY_BOX_PROMPT:
+	DB "| Copy to:  [", 0
+STR_COPY_KEYS:
+	DB "| [Enter]=Copy                  [ESC]=Cancel     |", 0
+
+; Copy Failed Alert Strings (50 cols x 7 rows)
+STR_COPY_FAIL_TITLE:
+	DB "File Copy Failed", 0
+STR_COPY_FAIL_MSG2:
+	DB "Disk full, read-only, or access denied.", 0
+
+; Create Directory Modal Pop-up Strings (50 cols x 7 rows)
+STR_MKDIR_TITLE:
+	DB "Create Directory", 0
+STR_MKDIR_MSG1:
+	DB "Enter new directory name to create", 0
+STR_MKDIR_BOX_PROMPT:
+	DB "| Directory: [", 0
+STR_MKDIR_KEYS:
+	DB "| [Enter]=Create                [ESC]=Cancel     |", 0
+
+; Create Directory Failed Alert Strings (50 cols x 7 rows)
+STR_MKDIR_FAIL_TITLE:
+	DB "Create Directory Failed", 0
+STR_MKDIR_FAIL_PFX:
+	DB "Could not create directory '", 0
+STR_MKDIR_FAIL_MSG2:
+	DB "Directory exists, disk full or denied.", 0
 
 ; RAM Drive Unavailable Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_RAMDRV_TITLE:
@@ -4478,10 +4582,8 @@ STR_SPLASH_CMDS:
 	DB "  type   [P]              for plugins",13,10
 	DB "  type   [^P]             for context plugin menu",13,10
 	DB "  type   [C]              to configure",13,10
-	IFDEF TARGET_NEXT
 	DB "  type   [1]              set 80x24",13,10
-	ELSE
-	DB "  type   [1]              set 80x24",13,10
+	IFNDEF TARGET_NEXT
 	DB "  type   [2]              set 120x40",13,10
 	ENDIF
 	DB "  type   [Q]  or  [^Q]    to exit",13,10
@@ -4585,7 +4687,7 @@ STR_VAL_PLUG_DIS:	DB	"DISABLED",13,10,0
 ;------------------------------------------------------------------------------
 STR_ABOUT_TITLE:	DB	"SE - Screen Editor", "$"
 STR_ABOUT_VERSION:
-	DB	"version 1.2.0 (2026-11-03) (Z80 Assembly)", "$"
+	DB	"version 1.2.1 (2026-11-04) (Z80 Assembly)", "$"
 STR_ABOUT_AUTHOR:	DB	"by Dean Jenkins", "$"
 
 STR_ABOUT_AI:
@@ -4773,11 +4875,20 @@ STR_TAB_EDIT_HINT:	DB	"]  [TAB]=Edit Name  [Enter]=OK","$"
 STR_ESC_CANCEL_TXT:
 	DB "[ESC]=Cancel  Enter [path][pattern] to list "
 	DB "(e.g. /dot/, *.TXT)",13,10,"$"
+STR_HL_FOOTER_SFX_SINGLE:
+	DB "Enter [path]            ","$"
 	ELSE
 STR_ESC_CANCEL_TXT:
-	DB "[ESC]=Cancel  Enter [d:][u:][pattern] to list "
+	DB "[ESC]=Cancel  Enter [D:][U:][pattern] to list "
 	DB "(e.g. B:, C1:, 1C:, *.TXT)",13,10,"$"
+STR_HL_FOOTER_SFX_SINGLE:
+	DB "Enter [D:][U:]          ","$"
 	ENDIF
+
+STR_HL_FOOTER_PFX:
+	DB "[ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir ","$"
+STR_HL_FOOTER_SFX_MULTI:
+	DB "<PgUp>/<PgDn>           ","$"
 
 STR_TILDE_CRLF:		DB	"~",13,10,"$"
 

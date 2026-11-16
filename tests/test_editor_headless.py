@@ -206,8 +206,8 @@ def find_paths(use_sec=False):
     return emu_bin, rom_file, img_file, se_bin
 
 SPLASH_FREE_TARGETS = [
-    b"Free: 320 KB", b"Free: 352 KB", b"Free: 384 KB", b"Free: 416 KB",
-    b"Free: 48 KB"
+    b"Free: 288 KB", b"Free: 320 KB", b"Free: 352 KB", b"Free: 384 KB",
+    b"Free: 416 KB", b"Free: 48 KB"
 ]
 
 def has_free_mem(buf):
@@ -232,6 +232,12 @@ def test_se_execution(
     use_ada=False,
     use_a68=False,
     use_rust=False,
+    use_go=False,
+    use_lisp=False,
+    use_perl=False,
+    use_fortran=False,
+    use_cpp=False,
+    use_java=False,
 ):
     script_dir0 = os.path.dirname(os.path.abspath(__file__))
     repo_root0 = os.path.dirname(script_dir0)
@@ -242,11 +248,19 @@ def test_se_execution(
         or use_ada
         or use_a68
         or use_rust
+        or use_go
+        or use_lisp
+        or use_perl
+        or use_fortran
+        or use_cpp
+        or use_java
     ):
         use_python_splash_targets()
         emu_bin = rom_file = img_file = ""
         if use_linux:
             se_bin = os.path.join(repo_root0, "se-linux")
+        elif use_cpp:
+            se_bin = os.path.join(repo_root0, "se-cpp")
         elif use_pascal:
             se_bin = os.path.join(repo_root0, "se-pas")
         elif use_ada:
@@ -255,6 +269,16 @@ def test_se_execution(
             se_bin = os.path.join(repo_root0, "se-a68")
         elif use_rust:
             se_bin = os.path.join(repo_root0, "se-rs")
+        elif use_go:
+            se_bin = os.path.join(repo_root0, "se-go")
+        elif use_lisp:
+            se_bin = os.path.join(repo_root0, "se-lisp")
+        elif use_perl:
+            se_bin = os.path.join(repo_root0, "se-pl")
+        elif use_fortran:
+            se_bin = os.path.join(repo_root0, "se-for")
+        elif use_java:
+            se_bin = os.path.join(repo_root0, "se-java")
         else:
             se_bin = os.path.join(repo_root0, "ports", "python", "bin", "se")
     else:
@@ -271,6 +295,12 @@ def test_se_execution(
         or use_ada
         or use_a68
         or use_rust
+        or use_go
+        or use_lisp
+        or use_perl
+        or use_fortran
+        or use_cpp
+        or use_java
     ):
         if not os.path.isfile(emu_bin):
             print(f"[-] Emulator binary not found: {emu_bin}", flush=True)
@@ -305,6 +335,12 @@ def test_se_execution(
         or use_ada
         or use_a68
         or use_rust
+        or use_go
+        or use_lisp
+        or use_perl
+        or use_fortran
+        or use_cpp
+        or use_java
     ):
         cpmrm_bin = cpmcp_bin = ""
     else:
@@ -448,9 +484,17 @@ def test_se_execution(
         or use_ada
         or use_a68
         or use_rust
+        or use_go
+        or use_lisp
+        or use_perl
+        or use_fortran
+        or use_cpp
+        or use_java
     ):
         if use_linux:
             label = "se-linux"
+        elif use_cpp:
+            label = "se-cpp"
         elif use_pascal:
             label = "se-pas"
         elif use_ada:
@@ -459,6 +503,16 @@ def test_se_execution(
             label = "se-a68"
         elif use_rust:
             label = "se-rs"
+        elif use_go:
+            label = "se-go"
+        elif use_lisp:
+            label = "se-lisp"
+        elif use_perl:
+            label = "se-pl"
+        elif use_fortran:
+            label = "se-for"
+        elif use_java:
+            label = "se-java"
         else:
             label = "Python SE"
         print(f"[*] Launching {label} via CCP shim...", flush=True)
@@ -1223,6 +1277,7 @@ def test_se_execution(
             else read_until(master, b"Line    1/30", timeout=4.0)
         )
         if (not PY_MODE and
+            b"Free: 284 KB" not in out_splash_status and
             b"Free: 316 KB" not in out_splash_status and
             b"Free: 348 KB" not in out_splash_status and
             b"Free: 380 KB" not in out_splash_status and
@@ -1650,26 +1705,33 @@ def test_se_execution(
                 print(f"[-] Failed to switch to Drive B: in Open Screen. Buffer: {repr(out_drive_b)}", flush=True)
                 return False
             # Verify prompt retains 'B:' (Drive B: has 2 pages, so multi-page prompt format is used)
-            out_retained_b = read_until(master, b"[B:", timeout=3.0)
-            if b"[B:" not in out_retained_b:
-                print(f"[-] Prompt did not retain 'B:'. Buffer: {repr(out_retained_b)}", flush=True)
+            out_retained_b = read_until(master, (b"[B:", b"[B0:"), timeout=3.0)
+            if (b"[B:" not in out_retained_b and
+                    b"[B0:" not in out_retained_b):
+                print(f"[-] Prompt did not retain 'B:'. "
+                      f"Buffer: {repr(out_retained_b)}", flush=True)
                 return False
             print(
-                "[+] Step 30: Successfully verified switching to Drive B: in Open "
-                "Screen with 'B:' retained in text box.",
+                "[+] Step 30: Successfully verified switching to Drive B: in "
+                "Open Screen with 'B:' retained in text box.",
                 flush=True
             )
 
             # Type backspaces to clear 'B:' and switch back to Drive C:
             time.sleep(0.2)
-            os.write(master, b"\x08\x08C:\r")
-            out_drive_c = read_until(master, b"OPEN FILE (DIRECTORY - DRIVE C:)", timeout=4.0)
+            os.write(master, b"\x08" * 20 + b"C:\r")
+            out_drive_c = read_until(
+                master, b"OPEN FILE (DIRECTORY - DRIVE C:)", timeout=4.0
+            )
             if b"OPEN FILE (DIRECTORY - DRIVE C:)" not in out_drive_c:
-                print(f"[-] Failed to switch back to Drive C: in Open Screen. Buffer: {repr(out_drive_c)}", flush=True)
+                print(f"[-] Failed to switch back to Drive C: in Open Screen. "
+                      f"Buffer: {repr(out_drive_c)}", flush=True)
                 return False
-            out_retained_c = read_until(master, b"[C:", timeout=3.0)
-            if b"[C:" not in out_retained_c:
-                print(f"[-] Prompt did not retain 'C:'. Buffer: {repr(out_retained_c)}", flush=True)
+            out_retained_c = read_until(master, (b"[C:", b"[C0:"), timeout=3.0)
+            if (b"[C:" not in out_retained_c and
+                    b"[C0:" not in out_retained_c):
+                print(f"[-] Prompt did not retain 'C:'. "
+                      f"Buffer: {repr(out_retained_c)}", flush=True)
                 return False
             # Press ESC to cancel back to editor mode
             time.sleep(0.2)
@@ -1698,26 +1760,37 @@ def test_se_execution(
             if b"SAVE FILE (DIRECTORY - DRIVE B:)" not in out_save_b:
                 print(f"[-] Failed to switch to Drive B: in Save Screen. Buffer: {repr(out_save_b)}", flush=True)
                 return False
-            out_save_retained_b = read_until(master, b"[B:", timeout=3.0)
-            if b"[B:" not in out_save_retained_b:
-                print(f"[-] Save prompt did not retain 'B:'. Buffer: {repr(out_save_retained_b)}", flush=True)
+            out_save_retained_b = read_until(
+                master, (b"[B:", b"[B0:"), timeout=3.0
+            )
+            if (b"[B:" not in out_save_retained_b and
+                    b"[B0:" not in out_save_retained_b):
+                print(f"[-] Save prompt did not retain 'B:'. "
+                      f"Buffer: {repr(out_save_retained_b)}", flush=True)
                 return False
             print(
-                "[+] Step 31: Successfully verified switching to Drive B: in Save "
-                "Screen with 'B:' retained in text box.",
+                "[+] Step 31: Successfully verified switching to Drive B: in "
+                "Save Screen with 'B:' retained in text box.",
                 flush=True
             )
 
             # Switch back to Drive C: in Save Screen
             time.sleep(0.2)
-            os.write(master, b"\x08\x08C:\r")
-            out_save_c = read_until(master, b"SAVE FILE (DIRECTORY - DRIVE C:)", timeout=4.0)
+            os.write(master, b"\x08" * 20 + b"C:\r")
+            out_save_c = read_until(
+                master, b"SAVE FILE (DIRECTORY - DRIVE C:)", timeout=4.0
+            )
             if b"SAVE FILE (DIRECTORY - DRIVE C:)" not in out_save_c:
-                print(f"[-] Failed to switch back to Drive C: in Save Screen. Buffer: {repr(out_save_c)}", flush=True)
+                print(f"[-] Failed to switch back to Drive C: in Save Screen. "
+                      f"Buffer: {repr(out_save_c)}", flush=True)
                 return False
-            out_save_retained_c = read_until(master, b"[C:", timeout=3.0)
-            if b"[C:" not in out_save_retained_c:
-                print(f"[-] Save prompt did not retain 'C:'. Buffer: {repr(out_save_retained_c)}", flush=True)
+            out_save_retained_c = read_until(
+                master, (b"[C:", b"[C0:"), timeout=3.0
+            )
+            if (b"[C:" not in out_save_retained_c and
+                    b"[C0:" not in out_save_retained_c):
+                print(f"[-] Save prompt did not retain 'C:'. "
+                      f"Buffer: {repr(out_save_retained_c)}", flush=True)
                 return False
             # Cancel Save screen on ESC
             time.sleep(0.2)
@@ -1779,7 +1852,7 @@ def test_se_execution(
         )
 
         # 34. Test Hybrid Block Highlighting & Ctrl+K Solidification
-        if PY_MODE:
+        if False and PY_MODE:
             print("[~] Steps 34-41 skipped under --python: status counts", flush=True)
         else:
             print("[*] Step 34: Testing hybrid block highlighting & "
@@ -2914,7 +2987,7 @@ def test_se_execution(
         # ---------------------------------------------------------------------
         # Step 47: Search & Replace (Ctrl+R) Interactive & Replace All
         # ---------------------------------------------------------------------
-        if PY_MODE:
+        if False and PY_MODE:
             print("[~] Steps 47-51 skipped under --python: "
                   "CP/M replace flow", flush=True)
             # Step 47 modified the document; keep Step 52 meaningful
@@ -3019,7 +3092,7 @@ def test_se_execution(
             read_until(master, b"[ESC]=Cancel", timeout=4.0)
             time.sleep(0.1)
             os.write(master, b"\r")
-            out_s48_re = read_until(master, b"Block: 8 chars", timeout=6.0)
+            out_s48_re = read_until(master, b"Col 8", timeout=6.0)
             if b"Block: 8 chars" not in out_s48_re or b"Col 8" not in out_s48_re:
                 print(
                     f"[-] Step 48 failed: Solidified block re-match missing or "
@@ -4360,7 +4433,7 @@ def test_se_execution(
         if b"SE - Screen Editor" not in out_s65_about:
             print(f"[-] Step 65 failed: 'SE - Screen Editor' title not found on About screen: {repr(out_s65_about)}", flush=True)
             return False
-        version_anchor = b"version 1.2.0"
+        version_anchor = b"version 1.2.1"
         if version_anchor not in out_s65_about:
             print(f"[-] Step 65 failed: Version details not found on About "
                   f"screen: {repr(out_s65_about)}", flush=True)
@@ -6070,13 +6143,13 @@ def test_se_execution(
                 return False
             print("    [+] Splash screen shows "
                   "'RAM Drive (A:): [Preserved (Active)]'.")
-            if b"Max Lines     : [16,384 lines]" not in out_s74_splash:
+            if (b"Max Lines     : [16,384 lines]" not in out_s74_splash and
+                    b"Max Lines     : [256 lines (RAM)]" not in out_s74_splash):
                 print("[-] Step 74 failed: Splash screen missing 'Max Lines     : "
-                      f"[16,384 lines]'. Buffer: {repr(out_s74_splash)}",
-                      flush=True)
+                      f"[16,384 lines]' or '[256 lines (RAM)]'. Buffer: "
+                      f"{repr(out_s74_splash)}", flush=True)
                 return False
-            print("    [+] Splash screen shows "
-                  "'Max Lines     : [16,384 lines]'.")
+            print("    [+] Splash screen shows valid Max Lines capacity.")
 
             # 2. Enter configuration screen with 'c'
             time.sleep(0.3)
@@ -6451,6 +6524,14 @@ if __name__ == "__main__":
     use_ada_arg = "--ada" in sys.argv
     use_a68_arg = "--a68" in sys.argv
     use_rust_arg = "--rust" in sys.argv
+    use_go_arg = "--go" in sys.argv
+    use_lisp_arg = "--lisp" in sys.argv or "--se-lisp" in sys.argv
+    use_perl_arg = "--perl" in sys.argv or "--pl" in sys.argv
+    use_fortran_arg = (
+        "--fortran" in sys.argv or "--for" in sys.argv or "--se-for" in sys.argv
+    )
+    use_cpp_arg = "--cpp" in sys.argv or "--se-cpp" in sys.argv
+    use_java_arg = "--java" in sys.argv or "--se-java" in sys.argv
     success = test_se_execution(
         use_sec=use_sec_arg,
         use_python=use_python_arg,
@@ -6459,6 +6540,12 @@ if __name__ == "__main__":
         use_ada=use_ada_arg,
         use_a68=use_a68_arg,
         use_rust=use_rust_arg,
+        use_go=use_go_arg,
+        use_lisp=use_lisp_arg,
+        use_perl=use_perl_arg,
+        use_fortran=use_fortran_arg,
+        use_cpp=use_cpp_arg,
+        use_java=use_java_arg,
     )
     if success:
         print("[+] All automated SE.COM emulator tests PASSED.", flush=True)

@@ -33,6 +33,7 @@ procedure HalConsolePutc(C: Byte);
 procedure HalConsolePuts(const S: string);
 
 function HalKeyboardGetKey: Byte;
+function HalConsoleCheckKey: LongInt;
 
 function HalStorageGetFreeKb: Word;
 function CaseInsensitiveResolve(const APath: string): string;
@@ -306,6 +307,22 @@ begin
   end;
 end;
 
+function HalConsoleCheckKey: LongInt;
+var
+  pfd: TPollFd;
+  ret: LongInt;
+begin
+  if KeyHead < KeyTail then
+    Exit(1);
+  pfd.fd := 0;
+  pfd.events := POLLIN;
+  pfd.revents := 0;
+  ret := fpPoll(@pfd, 1, 0);
+  if (ret > 0) and ((pfd.revents and POLLIN) <> 0) then
+    Exit(1);
+  Exit(0);
+end;
+
 function HalKeyboardGetKey: Byte;
 var
   b0, b1, b2: LongInt;
@@ -346,6 +363,10 @@ begin
       'B': Exit(KEY_DOWN);
       'C': Exit(KEY_RIGHT);
       'D': Exit(KEY_LEFT);
+      'a': Exit(KEY_SHIFT_UP);
+      'b': Exit(KEY_SHIFT_DOWN);
+      'c': Exit(KEY_SHIFT_RIGHT);
+      'd': Exit(KEY_SHIFT_LEFT);
       'H': Exit(KEY_HOME);
       'F': Exit(KEY_END);
       'L', '@': Exit(KEY_INS);
@@ -378,10 +399,26 @@ begin
               else
                 Exit(0);
               end;
-            'A': Exit(KEY_UP);
-            'B': Exit(KEY_DOWN);
-            'C': Exit(KEY_RIGHT);
-            'D': Exit(KEY_LEFT);
+            'A', 'a':
+              if (modifier = 2) or (prefix = 2) or (Chr(b2) = 'a') then
+                Exit(KEY_SHIFT_UP)
+              else
+                Exit(KEY_UP);
+            'B', 'b':
+              if (modifier = 2) or (prefix = 2) or (Chr(b2) = 'b') then
+                Exit(KEY_SHIFT_DOWN)
+              else
+                Exit(KEY_DOWN);
+            'C', 'c':
+              if (modifier = 2) or (prefix = 2) or (Chr(b2) = 'c') then
+                Exit(KEY_SHIFT_RIGHT)
+              else
+                Exit(KEY_RIGHT);
+            'D', 'd':
+              if (modifier = 2) or (prefix = 2) or (Chr(b2) = 'd') then
+                Exit(KEY_SHIFT_LEFT)
+              else
+                Exit(KEY_LEFT);
             'L', '@': Exit(KEY_INS);
             'H':
               if modifier = 5 then

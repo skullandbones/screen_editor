@@ -26,6 +26,10 @@ def find_paths():
     script_dir = os.path.dirname(os.path.abspath(__file__))
     repo_root = os.path.dirname(script_dir)
     workspace_root = os.path.abspath(os.path.join(repo_root, "..", ".."))
+    if not os.path.isdir(os.path.join(workspace_root, "tools")):
+        workspace_root = os.path.abspath(
+            os.path.join(repo_root, "..", "screen_editor")
+        )
 
     emu_bin = os.path.join(workspace_root, "tools", "rc2014_emu", "rc2014")
     rom_file = os.path.join(
@@ -43,6 +47,7 @@ def find_paths():
         )
         os.chmod(img_file, 0o644)
     se_bin = os.path.join(repo_root, "SE.COM")
+    sec_bin = os.path.join(repo_root, "SEC.COM")
     cpmcp_bin = os.path.join(
         workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmcp"
     )
@@ -50,7 +55,8 @@ def find_paths():
         workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmrm"
     )
 
-    return emu_bin, rom_file, img_file, se_bin, cpmcp_bin, cpmrm_bin
+    return (emu_bin, rom_file, img_file, se_bin, sec_bin,
+            cpmcp_bin, cpmrm_bin)
 
 def read_until(master_fd, match_bytes, timeout=12.0):
     buf = b""
@@ -86,9 +92,18 @@ def drain_all(master_fd, quiet_time=0.1):
     return buf
 
 def main():
+    if "--linux" in sys.argv:
+        from test_linux_markdown_plugin import run_conformance_suite
+        return run_conformance_suite()
+
     t_start = time.time()
-    emu_bin, rom_file, img_file, se_bin, cpmcp, cpmrm = find_paths()
+    use_sec = "--sec" in sys.argv
+    (emu_bin, rom_file, img_file, se_bin, sec_bin,
+     cpmcp, cpmrm) = find_paths()
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    target_name = "SEC.COM" if use_sec else "SE.COM"
+    target_bin = sec_bin if use_sec else se_bin
+    target_cmd = b"sec" if use_sec else b"se"
 
     # Create sample README.MD for testing (35 lines for multi-page scroll)
     readme_path = os.path.join(os.path.dirname(img_file), "README.MD")
@@ -129,16 +144,16 @@ def main():
     plug_prl = os.path.join(repo_root, "plugins", "PLUGIN.PRL")
     plug_cfg = os.path.join(repo_root, "plugins", "PLUGIN.CFG")
 
-    # Inject README.MD, SE.COM, MARKDOWN.PRL, PLUGIN.PRL, PLUGIN.CFG onto C:
+    # Inject README.MD, target binary, MARKDOWN.PRL, PLUGIN.PRL, PLUGIN.CFG
     for fmt in ["wbw_hd1k_0", "wbw_hd1k_3"]:
-        for f_del in ["0:README.MD", "0:README.TXT", "0:SE.COM",
+        for f_del in ["0:README.MD", "0:README.TXT", "0:SE.COM", "0:SEC.COM",
                       "0:MARKDOWN.PRL", "0:PLUGIN.PRL", "0:PLUGIN.CFG"]:
             subprocess.run([cpmrm, "-f", fmt, img_file, f_del],
                            stderr=subprocess.DEVNULL)
         subprocess.run([cpmcp, "-f", fmt, img_file, readme_path,
                         "0:README.MD"], check=True)
-        subprocess.run([cpmcp, "-f", fmt, img_file, se_bin,
-                        "0:SE.COM"], check=True)
+        subprocess.run([cpmcp, "-f", fmt, img_file, target_bin,
+                        f"0:{target_name}"], check=True)
         subprocess.run([cpmcp, "-f", fmt, img_file, md_prl,
                         "0:MARKDOWN.PRL"], check=True)
         subprocess.run([cpmcp, "-f", fmt, img_file, plug_prl,
@@ -182,10 +197,11 @@ def main():
         drain_all(master)
         print("[+] Step 1: CP/M prompt ready on drive C:.", flush=True)
 
-        # Step 2: Launch SE.COM with README.MD directly
-        print("[*] Step 2: Launching SE.COM with README.MD...", flush=True)
+        # Step 2: Launch target with README.MD directly
+        print(f"[*] Step 2: Launching {target_name} with README.MD...",
+              flush=True)
         time.sleep(0.5)
-        os.write(master, b"se README.MD\r")
+        os.write(master, target_cmd + b" README.MD\r")
         ok, out = read_until(master, b"^K: Editor keys", timeout=45.0)
         if not ok:
             print(f"[-] Step 2: Failed to open README.MD in editor. "
@@ -568,12 +584,13 @@ def main():
             return 1
         drain_all(master)
 
-        print("[*] Step 10: Opening README.TXT in SE.COM...", flush=True)
+        print(f"[*] Step 10: Opening README.TXT in {target_name}...",
+              flush=True)
         time.sleep(0.4)
-        os.write(master, b"se README.TXT\r")
+        os.write(master, target_cmd + b" README.TXT\r")
         ok, out = read_until(master, b"^K: Editor keys", timeout=45.0)
         if not ok:
-            print(f"[-] Step 10: SE.COM failed to open README.TXT. "
+            print(f"[-] Step 10: {target_name} failed to open README.TXT. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         ok_txt, out_txt = read_until(master, b"Sample Project Title",
@@ -586,22 +603,22 @@ def main():
         os.write(master, b"\x11")       # Ctrl+Q exit
         ok, out = read_until(master, b"Returned to CP/M", timeout=10.0)
         if not ok:
-            print(f"[-] Step 10: Failed to exit SE after opening README.TXT. "
+            print(f"[-] Step 10: Failed to exit after opening README.TXT. "
                   f"Buffer: {repr(out[-200:])}", flush=True)
             return 1
         read_until(master, b"C>", timeout=5.0)
-        print("[+] Step 10: Saved README.TXT verified with TYPE and SE.",
-              flush=True)
+        print(f"[+] Step 10: Saved README.TXT verified with TYPE and "
+              f"{target_name}.", flush=True)
         drain_all(master)
 
         # Step 11: Verify Ctrl+Q exits directly from Markdown mode
         print("[*] Step 11: Testing direct Ctrl+Q exit from Markdown mode...",
               flush=True)
         time.sleep(0.5)
-        os.write(master, b"se README.MD\r")
+        os.write(master, target_cmd + b" README.MD\r")
         ok, out = read_until(master, b"^K: Editor keys", timeout=45.0)
         if not ok:
-            print(f"[-] Step 11: SE.COM failed to launch. "
+            print(f"[-] Step 11: {target_name} failed to launch. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         drain_all(master)

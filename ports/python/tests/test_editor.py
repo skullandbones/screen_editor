@@ -471,7 +471,7 @@ class TestEditor(unittest.TestCase):
 
         self.assertEqual(self.editor.search_query, "test")
         self.assertFalse(self.editor.case_sensitive)
-        self.assertEqual(self.editor.buffer.cursor_col, 10)
+        self.assertEqual(self.editor.buffer.cursor_col, 14)
 
         dialog_text = "".join(written)
         self.assertIn("Find Text", dialog_text)
@@ -524,7 +524,7 @@ class TestEditor(unittest.TestCase):
 
         # Verify status info
         self.assertIn("Active Screen : [", splash_text)
-        self.assertIn("Plugin System : [Operational]", splash_text)
+        self.assertIn("Plugin System : [Builtin]", splash_text)
         self.assertIn("Max Lines     : [", splash_text)
 
         # Verify geometry switching: initial 80x24 -> 120x40 -> 80x24
@@ -579,7 +579,7 @@ class TestEditor(unittest.TestCase):
         self.editor.action_about()
         about_text = "\n".join(rendered_lines)
         self.assertIn("SE - Screen Editor", about_text)
-        self.assertIn("version 1.2.0 (2026-11-03) (Python)", about_text)
+        self.assertIn("version 1.2.1 (2026-11-04) (Python)", about_text)
         self.assertIn("by Dean Jenkins", about_text)
         self.assertIn("MIT License", about_text)
         self.assertIn("Press any key to continue", about_text)
@@ -678,15 +678,15 @@ class TestEditor(unittest.TestCase):
 
         # 4. Notification dialog (Archetype A)
         self.editor.modal.show_notification("Info", "Operation complete")
-        self.assertEqual(captured[-1][2], 52)
+        self.assertEqual(captured[-1][2], 50)
 
-        # 5. Verify drawn borders produce exactly 52 chars (50 hyphens)
+        # 5. Verify drawn borders produce exactly 50 chars (48 hyphens)
         written = []
         real_draw_box = ModalDialog(self.editor.terminal).draw_box
         self.editor.terminal.write = lambda s: written.append(s)
-        real_draw_box(1, 15, 52, ["Title", "---", "Message"])
-        # Top border: + followed by 50 hyphens followed by +
-        self.assertIn("+" + ("-" * 50) + "+", written)
+        real_draw_box(1, 15, 50, ["Title", "---", "Message"])
+        # Top border: + followed by 48 hyphens followed by +
+        self.assertIn("+" + ("-" * 48) + "+", written)
 
         print(
             "[+] Step 18: Tier 2 modal 52-column width verified.",
@@ -1855,12 +1855,12 @@ class TestEditor(unittest.TestCase):
         )
         self.editor.action_find_next = MagicMock()
 
-        # 1. No active block -> uses self.search_query
+        # 1. No active block -> empty initial_text
         self.editor.buffer.block_active = 0
         self.editor.search_query = "previous_search"
         self.editor.action_find()
         self.editor.modal.show_find_dialog.assert_called_with(
-            initial_text="previous_search",
+            initial_text="",
             initial_case_sensitive=True,
         )
 
@@ -2022,11 +2022,11 @@ class TestEditor(unittest.TestCase):
         self.editor.action_splash_screen()
         self.editor.action_plugin_palette.assert_called_once()
 
-        # ? calls action_help
+        # Help keys are ignored on splash (Section 7.2, Bug 2.4.9, Bug 2.4.55)
         self.editor.action_help = MagicMock()
-        self.editor.terminal.get_key = MagicMock(side_effect=["?", "e"])
+        self.editor.terminal.get_key = MagicMock(side_effect=["h", "e"])
         self.editor.action_splash_screen()
-        self.editor.action_help.assert_called_once()
+        self.editor.action_help.assert_not_called()
 
         # q calls action_quit
         self.editor.action_quit = MagicMock()
@@ -2344,8 +2344,8 @@ class TestEditor(unittest.TestCase):
 
         # 3. 4 diagnostic status lines at bottom
         self.assertTrue(lines[-4].startswith("Active Screen : ["))
-        self.assertEqual(lines[-3], "RAM Drive (A:): [Preserved (Active)]")
-        self.assertEqual(lines[-2], "Plugin System : [Operational]")
+        self.assertEqual(lines[-3], "RAM Drive     : [None Detected]")
+        self.assertEqual(lines[-2], "Plugin System : [Builtin]")
         self.assertTrue(lines[-1].startswith("Max Lines     : ["))
 
         print(
@@ -2366,7 +2366,7 @@ class TestEditor(unittest.TestCase):
         self.editor.terminal.get_key = MagicMock(return_value=" ")
         self.editor.action_about()
         about_str = "\n".join(rendered)
-        self.assertIn("version 1.2.0 (2026-11-03) (Python)", about_str)
+        self.assertIn("version 1.2.1 (2026-11-04) (Python)", about_str)
         self.assertNotIn("(Linux)", about_str)
         print(
             "[+] Step 50: About screen predominant language verified.",
@@ -2385,13 +2385,13 @@ class TestEditor(unittest.TestCase):
                 rendered.append(list(lines))
             )
         )
-        # Test toggling option 5 (Plugin Manager: AUTOLOAD -> DEMAND)
+        # Test option 5 (Plugin Manager: permanently Builtin on Linux native)
         self.editor.config.set("PLUGIN", "AUTOLOAD")
         self.editor.terminal.get_key = MagicMock(side_effect=["5", "q"])
         self.editor.action_config_screen()
 
-        self.assertEqual(self.editor.config.get("PLUGIN"), "DEMAND")
         lines = rendered[0]
+        self.assertEqual(lines[8], "5. Plugin Manager   : [Builtin]")
 
         # 1. ASCII hyphen title
         self.assertEqual(lines[0], "SE - Configuration Manager")
@@ -2635,11 +2635,11 @@ class TestEditor(unittest.TestCase):
             "[*] Step 58: Testing 50-col plugin palette & slot order...",
             flush=True,
         )
-        # 1. Verify built-in plugin slot ordering: ROT13, WORDCNT, BEAUTIFY
+        # 1. Verify plugin slot ordering: WORDCNT, ROT13, BEAUTIFY
         plugins = self.editor.plugin_mgr.list_plugins()
         self.assertGreaterEqual(len(plugins), 3)
         names = [p[0] for p in plugins[:3]]
-        self.assertEqual(names, ["ROT13", "WORDCNT", "BEAUTIFY"])
+        self.assertEqual(names, ["WORDCNT", "ROT13", "BEAUTIFY"])
 
         # 2. Verify Archetype D menu renders a 50-column frame
         written = []
@@ -2649,9 +2649,9 @@ class TestEditor(unittest.TestCase):
         self.assertIsNone(res)
         stream = "".join(written)
         self.assertIn("+" + ("-" * 48) + "+", stream)
-        self.assertIn("> 1. ROT13", stream)
-        self.assertIn("2. WORDCNT", stream)
-        self.assertIn("3. BEAUTIFY", stream)
+        self.assertIn(">[0] WORDCNT", stream)
+        self.assertIn("[1] ROT13", stream)
+        self.assertIn("[2] BEAUTIFY", stream)
 
         print(
             "[+] Step 58: 50-col plugin palette & slot order verified.",
@@ -2685,19 +2685,9 @@ class TestEditor(unittest.TestCase):
             finally:
                 os.chdir(orig_cwd)
 
-        # Rendered frames: 0=Autoload, 1=Demand, 2=Disabled, 3=Autoload, 4=Saved
-        self.assertEqual(
-            rendered[0][8], "5. Plugin Manager   : Autoload"
-        )
-        self.assertEqual(
-            rendered[1][8], "5. Plugin Manager   : Demand"
-        )
-        self.assertEqual(
-            rendered[2][8], "5. Plugin Manager   : Disabled"
-        )
-        self.assertEqual(
-            rendered[3][8], "5. Plugin Manager   : Autoload"
-        )
+        # Option 5 is permanently Builtin on Linux native per Section 14.8
+        for frame in rendered:
+            self.assertEqual(frame[8], "5. Plugin Manager   : [Builtin]")
         self.assertEqual(
             rendered[4][2], "Config Status: Loaded from SE.CFG"
         )
@@ -2828,7 +2818,7 @@ class TestEditor(unittest.TestCase):
             list("alpha")
             + [KEY_ENTER]
             + list("gamma")
-            + [KEY_ENTER, KEY_ENTER]
+            + [KEY_ENTER, KEY_ENTER, KEY_ENTER]
         )
         self.editor.terminal.get_key = MagicMock(side_effect=rep_keys)
         self.editor.action_replace()
@@ -2942,22 +2932,14 @@ class TestEditor(unittest.TestCase):
         self.assertNotIn("^K: Editor keys", about_status)
         self.assertIn("|                 | Line", about_status)
 
-        # 2. Verify dynamic Plugin System and RAM Drive diagnostics
+        # 2. Verify Plugin System is Builtin and RAM Drive is None Detected
         self.editor.config.set("PLUGIN", "DEMAND")
         self.editor.config.set("RAMDRIVE", "DISABLED")
         self.editor.terminal.get_key = MagicMock(return_value="e")
         self.editor.action_splash_screen()
         dump_demand = "\n".join("".join(r) for r in grid[:-1])
-        self.assertIn("Plugin System : [On Demand]", dump_demand)
+        self.assertIn("Plugin System : [Builtin]", dump_demand)
         self.assertIn("RAM Drive     : [None Detected]", dump_demand)
-
-        self.editor.config.set("PLUGIN", "DISABLED")
-        self.editor.config.set("RAMDRIVE", "OVERWRITE")
-        self.editor.terminal.get_key = MagicMock(return_value="e")
-        self.editor.action_splash_screen()
-        dump_disabled = "\n".join("".join(r) for r in grid[:-1])
-        self.assertIn("Plugin System : [Disabled]", dump_disabled)
-        self.assertIn("RAM Drive (A:): [Overwritten (Max RAM)]", dump_disabled)
 
         print(
             "[+] Step 62: Splash labels, alignment & diagnostics verified.",
@@ -2972,7 +2954,7 @@ class TestEditor(unittest.TestCase):
         )
         import se
 
-        self.assertEqual(se.__version__, "1.2.0")
+        self.assertEqual(se.__version__, "1.2.1")
 
         cols, rows = 80, 24
         self.editor.terminal.cols = cols
@@ -3015,23 +2997,22 @@ class TestEditor(unittest.TestCase):
 
         # Content block is 9 rows on Screen Rows 8..16 (0-indexed 7..15)
         expected_lines = [
-            "SE - Screen Editor",
-            "version 1.2.0 (2026-11-03) (Python)",
-            "by Dean Jenkins",
+            "               SE - Screen Editor",
+            "      version 1.2.1 (2026-11-04) (Python)",
+            "                 by Dean Jenkins",
             "",
-            "Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
+            "  Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
             "",
-            "Open source software under the MIT License",
+            "   Open source software under the MIT License",
             "",
-            "Press any key to continue",
+            "            Press any key to continue",
         ]
         for idx, text in enumerate(expected_lines):
             row_str = body_rows[7 + idx]
             if text:
-                left_pad = (cols - 1 - len(text)) // 2
                 self.assertEqual(
                     row_str,
-                    "~" + (" " * left_pad) + text,
+                    "~" + (" " * 15) + text,
                     f"About row {idx} miscentered: {row_str!r}",
                 )
             else:
@@ -3206,9 +3187,9 @@ class TestEditor(unittest.TestCase):
         out = "".join(captured)
         self.assertIn("\x1b[7mEnter filename to open:\x1b[0m [abc", out)
         # Verify cursor col accounts for plain text length (not ANSI escapes)
-        # ~ (col 1) + 2 spaces left_pad + "  Enter filename to open: [" (27)
-        # = 30 cols before input text; cursor_pos=3 -> col 34
-        self.assertEqual(locates[-1][1], 34)
+        # ~ (col 1) + 2 spaces left_pad + "Enter filename to open: [" (25)
+        # = 28 cols before input text; cursor_pos=3 -> col 32
+        self.assertEqual(locates[-1][1], 32)
 
         captured.clear()
         locates.clear()
@@ -3220,10 +3201,129 @@ class TestEditor(unittest.TestCase):
         )
         prompt_out = "".join(captured)
         self.assertIn("\x1b[7mEnter filename to open:\x1b[0m [abcd", prompt_out)
-        self.assertEqual(locates[-1][1], 35)
+        self.assertEqual(locates[-1][1], 33)
 
         print(
             "[+] Step 66: Browser prompt label highlighting verified.",
+            flush=True,
+        )
+
+    def test_in_browser_file_and_directory_management(self):
+        """Step 67: Verify in-browser file & directory management (Sec 8.8)."""
+        print(
+            "[*] Step 67: Testing in-browser file & directory management...",
+            flush=True,
+        )
+        import tempfile
+
+        self.editor.terminal.cols = 80
+        self.editor.terminal.rows = 24
+        captured = []
+        self.editor.terminal.write = lambda s: captured.append(s)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            alpha = os.path.join(tmp_dir, "ALPHA.TXT")
+            with open(alpha, "w") as f:
+                f.write("Alpha\n")
+            orig_cwd = os.getcwd()
+            try:
+                os.chdir(tmp_dir)
+                # Key sequence:
+                # 1. Tab -> highlight '../' (0)
+                # 2. 'D', 'R', 'C' on '../' -> ignored
+                # 3. 'N' -> Create Directory 'SUBDIR'
+                # 4. 'C' on 'SUBDIR/' -> ignored
+                # 5. Right -> highlight 'ALPHA.TXT', 'C' -> Copy to 'ALPHA.BAK'
+                # 6. 'R' on 'ALPHA.BAK' -> Rename to 'GAMMA.TXT'
+                # 7. 'D' on 'GAMMA.TXT' -> Confirm 'y' (delete GAMMA.TXT)
+                # 8. Left -> highlight 'SUBDIR/', 'D' -> Confirm 'y'
+                # 9. ESC -> exit browser
+                def modal_edit_seq(initial_text: str, target_text: str):
+                    seq = []
+                    n = len(initial_text)
+                    if n > 0:
+                        seq.extend([KEY_LEFT, KEY_DELETE])
+                        if n > 1:
+                            seq.extend([KEY_HOME, KEY_BACKSPACE, KEY_DELETE])
+                        if n > 2:
+                            seq.extend([KEY_END, KEY_DELETE])
+                            seq.extend([KEY_BACKSPACE] * (n - 2))
+                    seeded = f"X{target_text[:2]}WY{target_text[2:]}Z"
+                    seq.extend(list(seeded))
+                    # Backspace at EOL removes 'Z'
+                    seq.append(KEY_BACKSPACE)
+                    # Home + Delete at BOL removes 'X'
+                    seq.extend([KEY_HOME, KEY_DELETE])
+                    # Right x3 places cursor between W and Y:
+                    # Backspace deletes 'W' (left), Delete deletes 'Y' (at cur)
+                    seq.extend(
+                        [
+                            KEY_RIGHT,
+                            KEY_RIGHT,
+                            KEY_RIGHT,
+                            KEY_BACKSPACE,
+                            KEY_DELETE,
+                        ]
+                    )
+                    # End + 'PQ' + Left places cursor between P and Q:
+                    # Backspace deletes 'P' (left), Delete deletes 'Q' (at cur)
+                    seq.extend(
+                        [
+                            KEY_END,
+                            "P",
+                            "Q",
+                            KEY_LEFT,
+                            KEY_BACKSPACE,
+                            KEY_DELETE,
+                            KEY_ENTER,
+                        ]
+                    )
+                    return seq
+
+                keys = (
+                    [KEY_TAB, "D", "R", "C", "N"]
+                    + modal_edit_seq("", "SUBDIR")
+                    + ["C", KEY_RIGHT, "C"]
+                    + modal_edit_seq("ALPHA.BAK", "ALPHA.BAK")
+                    + ["R"]
+                    + modal_edit_seq("ALPHA.BAK", "GAMMA.TXT")
+                    + [
+                        "D",
+                        "y",
+                        KEY_LEFT,
+                        "D",
+                        "y",
+                        KEY_ESC,
+                    ]
+                )
+                self.editor.terminal.get_key = MagicMock(side_effect=keys)
+                res = self.editor.action_directory_browser(mode="open")
+                self.assertIsNone(res)
+                self.assertTrue(os.path.isfile(alpha))
+                self.assertFalse(
+                    os.path.exists(os.path.join(tmp_dir, "ALPHA.BAK"))
+                )
+                self.assertFalse(
+                    os.path.exists(os.path.join(tmp_dir, "GAMMA.TXT"))
+                )
+                self.assertFalse(
+                    os.path.exists(os.path.join(tmp_dir, "SUBDIR"))
+                )
+            finally:
+                os.chdir(orig_cwd)
+
+        full_out = "".join(captured)
+        self.assertIn(
+            "[ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir", full_out
+        )
+        self.assertIn("Create Directory", full_out)
+        self.assertIn("Copy File", full_out)
+        self.assertIn("Rename File", full_out)
+        self.assertIn("Delete File", full_out)
+        self.assertIn("Delete Directory", full_out)
+
+        print(
+            "[+] Step 67: In-browser file & directory management verified.",
             flush=True,
         )
 

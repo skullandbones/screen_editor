@@ -121,6 +121,7 @@ begin
     BufferInit;
     HalConsoleInit;
     EditorInit;
+    PluginAutoloadMgr;
 
     if filePath <> '' then
     begin
@@ -155,10 +156,12 @@ begin
         EditorHandleKey(k);
     end;
 
+    PluginCleanup;
     HalConsoleCleanup;
   except
     on E: Exception do
     begin
+      PluginCleanup;
       HalConsoleCleanup;
       WriteLn(StdErr, 'Fatal Exception: ', E.ClassName, ': ', E.Message);
       Halt(1);

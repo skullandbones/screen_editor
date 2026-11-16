@@ -21,7 +21,8 @@ TOOLS_CANDIDATES = \
 TOOLS_ROOT := $(firstword $(foreach dir,$(TOOLS_CANDIDATES),\
 	$(if $(wildcard $(dir)/z88dk),$(abspath $(dir)),\
 	$(if $(wildcard $(dir)/algol68g),$(abspath $(dir)),\
-	$(if $(wildcard $(dir)/romwbw_src),$(abspath $(dir)),)))))
+	$(if $(wildcard $(dir)/sbcl),$(abspath $(dir)),\
+	$(if $(wildcard $(dir)/romwbw_src),$(abspath $(dir)),))))))
 
 ifeq ($(TOOLS_ROOT),)
   TOOLS_DEFAULT := $(if $(TOOLS_DIR),$(TOOLS_DIR),$(WORKSPACE_ROOT)/tools)
@@ -57,10 +58,57 @@ TARGET_RUST = se-rs
 TARGET_PASCAL = se-pas
 TARGET_ADA = se-ada
 TARGET_A68 = se-a68
+TARGET_GO = se-go
+TARGET_LISP = se-lisp
+TARGET_PERL = se-pl
+TARGET_FORTRAN = se-for
+TARGET_CPP = se-cpp
+TARGET_JAVA = se-java
+JAVA_SRCS = $(wildcard ports/java/src/se/*.java)
+JAVA_C_SRCS = ports/java/c/se_plugin_jni.c
+JAVA_JNI_LIB = ports/java/build/libse_plugin_jni.so
 RUST_SRCS = $(wildcard ports/rust/src/*.rs) ports/rust/Cargo.toml
 PASCAL_SRCS = $(wildcard ports/pascal/src/*.pas)
 ADA_SRCS = $(wildcard ports/ada/src/*.ad[sb])
-A68_SRCS = $(wildcard ports/a68/src/*.a68)
+A68_SRCS = $(wildcard ports/a68/src/*.a68) ports/a68/src/se_plugin_bridge.c
+PERL_SRCS = $(wildcard ports/perl/lib/SE/*.pm) ports/perl/bin/se-pl
+PERL_BRIDGE_SRC = ports/perl/c/se_plugin_bridge.c
+PERL_BRIDGE_SO = ports/perl/lib/se_plugin_bridge.so
+GO_SRCS = $(wildcard ports/go/cmd/se-go/*.go) ports/go/go.mod
+LISP_SRCS = $(wildcard ports/lisp/src/*.lisp) ports/lisp/build.lisp
+FORTRAN_SRCS = $(wildcard ports/fortran/src/*.f90)
+CPP_SRCS = $(wildcard ports/cpp/src/*.cpp)
+CPP_HEADERS = $(wildcard ports/cpp/include/*.hpp)
+CXX ?= g++
+CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -pedantic \
+	-Iports/cpp/include -Isrc/include
+GFORTRAN_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/gfortran/bin/gfortran \
+	$(TOOLS_DIR)/gfortran/bin/gfortran \
+	$(WORKSPACE_ROOT)/tools/gfortran/bin/gfortran \
+	$(CURDIR)/../../tools/gfortran/bin/gfortran \
+	$(CURDIR)/../tools/gfortran/bin/gfortran \
+	$(CURDIR)/../../../tools/gfortran/bin/gfortran \
+	/home/ai_user/projects/experiment/tools/gfortran/bin/gfortran))
+GFORTRAN ?= $(if $(GFORTRAN_BIN),$(GFORTRAN_BIN),gfortran)
+GO_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/go/bin/go \
+	$(TOOLS_DIR)/go/bin/go \
+	$(WORKSPACE_ROOT)/tools/go/bin/go \
+	$(CURDIR)/../../tools/go/bin/go \
+	$(CURDIR)/../tools/go/bin/go \
+	$(CURDIR)/../../../tools/go/bin/go \
+	/home/ai_user/projects/experiment/tools/go/bin/go))
+GO ?= $(if $(GO_BIN),$(GO_BIN),go)
+SBCL_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/sbcl/bin/sbcl \
+	$(TOOLS_DIR)/sbcl/bin/sbcl \
+	$(WORKSPACE_ROOT)/tools/sbcl/bin/sbcl \
+	$(CURDIR)/../../tools/sbcl/bin/sbcl \
+	$(CURDIR)/../tools/sbcl/bin/sbcl \
+	$(CURDIR)/../../../tools/sbcl/bin/sbcl \
+	/home/ai_user/projects/experiment/tools/sbcl/bin/sbcl))
+SBCL ?= $(if $(SBCL_BIN),$(SBCL_BIN),sbcl)
 FPC_BIN := $(firstword $(wildcard \
 	$(TOOLS_ROOT)/fpc/bin/fpc \
 	$(TOOLS_DIR)/fpc/bin/fpc \
@@ -91,6 +139,35 @@ A68G_BIN := $(firstword $(wildcard \
 	/home/ai_user/projects/experiment/tools/algol68g/bin/a68g \
 	/home/ai_user/projects/experiment/src/tools/algol68g/bin/a68g))
 A68G ?= $(if $(A68G_BIN),$(A68G_BIN),a68g)
+
+JAVAC_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/jdk/bin/javac \
+	$(TOOLS_DIR)/jdk/bin/javac \
+	$(WORKSPACE_ROOT)/tools/jdk/bin/javac \
+	$(CURDIR)/../../tools/jdk/bin/javac \
+	$(CURDIR)/../tools/jdk/bin/javac \
+	$(CURDIR)/../../../tools/jdk/bin/javac \
+	/home/ai_user/projects/experiment/tools/jdk/bin/javac))
+JAVAC ?= $(if $(JAVAC_BIN),$(JAVAC_BIN),javac)
+
+JAVA_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/jdk/bin/java \
+	$(TOOLS_DIR)/jdk/bin/java \
+	$(WORKSPACE_ROOT)/tools/jdk/bin/java \
+	$(CURDIR)/../../tools/jdk/bin/java \
+	$(CURDIR)/../tools/jdk/bin/java \
+	$(CURDIR)/../../../tools/jdk/bin/java \
+	/home/ai_user/projects/experiment/tools/jdk/bin/java))
+JAVA ?= $(if $(JAVA_BIN),$(JAVA_BIN),java)
+
+JDK_DEFAULT_INC = usr/lib/jvm/java-21-openjdk-amd64/include
+JAVA_INCLUDE ?= $(firstword $(wildcard \
+	$(TOOLS_ROOT)/jdk/$(JDK_DEFAULT_INC) \
+	$(TOOLS_ROOT)/jdk/include \
+	$(TOOLS_DIR)/jdk/$(JDK_DEFAULT_INC) \
+	$(TOOLS_DIR)/jdk/include \
+	/usr/lib/jvm/java-21-openjdk-amd64/include \
+	/usr/lib/jvm/default-java/include))
 
 ifeq ($(wildcard $(A68G)),)
   ifeq ($(shell command -v $(A68G) 2>/dev/null),)
@@ -126,7 +203,12 @@ CC ?= gcc
 CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 
 .PHONY: all sec-cpm se-py test-py test-linux se-rust test-rust \
-	test-pascal test-ada test-a68 se-next-cpm se-next-native test-next \
+	test-pascal test-ada test-a68 se-go test-go se-lisp test-lisp \
+	se-pl test-perl test-pl test-for test-fortran \
+	se-cpp test-cpp test-se-cpp \
+	se-java test-java \
+	se-next-cpm \
+	se-next-native test-next \
 	demo-next plugins image next-image init-image clean-image \
 	check-tpa check-ccp check-plugins check-lines test test-sec \
 	test-sanity test-conformity test_editor_headless.py \
@@ -161,7 +243,45 @@ $(TARGET_SEC): $(CPM_MAIN_SRC) $(C_CORE_SRCS) $(C_HAL_CPM_SRCS)
 $(TARGET_LINUX): $(LINUX_MAIN_SRC) $(C_CORE_SRCS) $(C_HAL_LINUX_SRCS)
 	@echo "==> Compiling $(TARGET_LINUX) with $(CC)..."
 	$(CC) $(CFLAGS) -o $(TARGET_LINUX) $(LINUX_MAIN_SRC) $(C_CORE_SRCS) \
-		$(C_HAL_LINUX_SRCS)
+		$(C_HAL_LINUX_SRCS) -ldl
+
+# Linux Dynamic Shared Object Plugins
+PLUGINS_LINUX_DIR = plugins
+MARKDOWN_SO       = $(PLUGINS_LINUX_DIR)/markdown.so
+MARKDOWN_SRCS     = $(PLUGINS_LINUX_DIR)/markdown/markdown.c \
+                    $(PLUGINS_LINUX_DIR)/markdown/md_parser.c \
+                    $(PLUGINS_LINUX_DIR)/markdown/md_render.c
+
+$(MARKDOWN_SO): $(MARKDOWN_SRCS) src/include/se_plugin_abi.h
+	@echo "==> Compiling $(MARKDOWN_SO) with $(CC)..."
+	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include -o $@ $(MARKDOWN_SRCS)
+
+BEAUTIFY_SO        = $(PLUGINS_LINUX_DIR)/beautify.so
+BEAUTIFY_SRCS      = $(PLUGINS_LINUX_DIR)/beautify/beautify.c \
+                     $(PLUGINS_LINUX_DIR)/beautify/asm_parser.c
+
+$(BEAUTIFY_SO): $(BEAUTIFY_SRCS) $(PLUGINS_LINUX_DIR)/beautify/beautify.h \
+                src/include/se_plugin_abi.h
+	@echo "==> Compiling $(BEAUTIFY_SO) with $(CC)..."
+	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include -o $@ $(BEAUTIFY_SRCS)
+
+ROT13_SO           = $(PLUGINS_LINUX_DIR)/rot13.so
+ROT13_SRCS         = $(PLUGINS_LINUX_DIR)/rot13/rot13.c
+
+$(ROT13_SO): $(ROT13_SRCS) $(PLUGINS_LINUX_DIR)/rot13/rot13.h \
+             src/include/se_plugin_abi.h
+	@echo "==> Compiling $(ROT13_SO) with $(CC)..."
+	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include -o $@ $(ROT13_SRCS)
+
+WORDCNT_SO         = $(PLUGINS_LINUX_DIR)/wordcnt.so
+WORDCNT_SRCS       = $(PLUGINS_LINUX_DIR)/wordcnt/wordcnt.c
+
+$(WORDCNT_SO): $(WORDCNT_SRCS) $(PLUGINS_LINUX_DIR)/wordcnt/wordcnt.h \
+              src/include/se_plugin_abi.h
+	@echo "==> Compiling $(WORDCNT_SO) with $(CC)..."
+	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include -o $@ $(WORDCNT_SRCS)
+
+plugins-linux: $(MARKDOWN_SO) $(BEAUTIFY_SO) $(ROT13_SO) $(WORDCNT_SO)
 
 se-rust: $(TARGET_RUST)
 
@@ -180,15 +300,24 @@ $(TARGET_ADA): $(ADA_SRCS)
 	@echo "==> Compiling $(TARGET_ADA) with gnatmake..."
 	mkdir -p ports/ada/build
 	$(GNATMAKE) -O2 -gnat2012 -D ports/ada/build -Iports/ada/src \
-		-o $(TARGET_ADA) ports/ada/src/se_ada.adb
+		-o $(TARGET_ADA) ports/ada/src/se_ada.adb -largs -ldl
 
 $(TARGET_A68): $(A68_SRCS)
-	@echo "==> Compiling $(TARGET_A68) with $(A68G) -O2 C backend..."
+	@echo "==> Compiling $(TARGET_A68) plugin bridge..."
 	mkdir -p ports/a68/build
+	$(CC) -shared -fPIC -O2 -Wall -Wextra ports/a68/src/se_plugin_bridge.c \
+		-Isrc/include -ldl -o ports/a68/build/se_plugin_bridge.so
+	@echo "==> Compiling $(TARGET_A68) with $(A68G) -O2 C backend..."
 	$(A68G) --quiet -O2 --norun ports/a68/src/se_a68.a68
 	@echo "==> Generating $(TARGET_A68) launcher..."
 	@echo '#!/bin/sh' > $(TARGET_A68)
 	@echo 'SCRIPT_DIR="$$(cd "$$(dirname "$$0")" && pwd)"' >> $(TARGET_A68)
+	@echo 'BRIDGE_SO="$$SCRIPT_DIR/ports/a68/build/se_plugin_bridge.so"' \
+		>> $(TARGET_A68)
+	@echo 'if [ -f "$$BRIDGE_SO" ]; then' >> $(TARGET_A68)
+	@echo '  export LD_PRELOAD="$$BRIDGE_SO$${LD_PRELOAD:+:$$LD_PRELOAD}"' \
+		>> $(TARGET_A68)
+	@echo 'fi' >> $(TARGET_A68)
 	@echo 'A68G="$${A68G:-$(strip $(A68G))}"' >> $(TARGET_A68)
 	@echo 'if [ ! -x "$$A68G" ] && \' >> $(TARGET_A68)
 	@echo '   ! command -v "$$A68G" >/dev/null 2>&1; then' >> $(TARGET_A68)
@@ -231,7 +360,7 @@ $(TARGET_A68): $(A68_SRCS)
 	@echo 'else' >> $(TARGET_A68)
 	@echo '  RUN_FLAG="-O2"' >> $(TARGET_A68)
 	@echo 'fi' >> $(TARGET_A68)
-	@echo '"$$A68G" --quiet $$RUN_FLAG \' >> $(TARGET_A68)
+	@echo '"$$A68G" --quiet --heap 67108864 $$RUN_FLAG \' >> $(TARGET_A68)
 	@echo '  "$$SCRIPT_DIR/ports/a68/src/se_a68.a68" \' >> $(TARGET_A68)
 	@echo '  -- "$$@"' >> $(TARGET_A68)
 	@echo 'RC=$$?' >> $(TARGET_A68)
@@ -241,6 +370,112 @@ $(TARGET_A68): $(A68_SRCS)
 	@echo 'fi' >> $(TARGET_A68)
 	@echo 'exit $$RC' >> $(TARGET_A68)
 	@chmod +x $(TARGET_A68)
+
+$(TARGET_GO): $(GO_SRCS)
+	@echo "==> Compiling $(TARGET_GO) with Go..."
+	(cd ports/go && \
+		$(GO) build -ldflags="-s -w" -o ../../$(TARGET_GO) ./cmd/se-go)
+
+$(TARGET_LISP): $(LISP_SRCS)
+	@echo "==> Compiling $(TARGET_LISP) with SBCL..."
+	$(SBCL) --noinform --non-interactive \
+		--load ports/lisp/build.lisp
+
+$(PERL_BRIDGE_SO): $(PERL_BRIDGE_SRC) src/include/se_plugin_abi.h
+	@echo "==> Compiling Perl plugin bridge ($@)..."
+	mkdir -p $(dir $@)
+	$(CC) -shared -fPIC -O2 -Wall -Wextra \
+		$$(perl -MExtUtils::Embed -e ccopts) \
+		-Isrc/include \
+		$< -o $@ -ldl
+
+$(TARGET_PERL): $(PERL_SRCS) $(PERL_BRIDGE_SO)
+	@echo "==> Generating $(TARGET_PERL) launcher..."
+	cp -f ports/perl/bin/se-pl $(TARGET_PERL)
+	chmod +x $(TARGET_PERL)
+
+$(TARGET_FORTRAN): $(FORTRAN_SRCS)
+	@echo "==> Compiling $(TARGET_FORTRAN) with GFortran..."
+	mkdir -p ports/fortran/build
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_constants.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_constants.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_c_posix.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_c_posix.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_config.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_config.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_hal.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_hal.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_buffer.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_buffer.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_fileio.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_fileio.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_block.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_block.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_beautify.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_beautify.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_ui_modal.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_ui_modal.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_ui_render.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_ui_render.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_search.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_search.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_ui_browser.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_ui_browser.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_plugin_mgr.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_plugin_mgr.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_editor.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_editor.o
+	$(GFORTRAN) -O2 -c ports/fortran/src/se_for.f90 \
+		-Jports/fortran/build -Iports/fortran/build \
+		-o ports/fortran/build/se_for.o
+	$(GFORTRAN) -O2 ports/fortran/build/se_constants.o \
+		ports/fortran/build/se_c_posix.o \
+		ports/fortran/build/se_config.o \
+		ports/fortran/build/se_hal.o \
+		ports/fortran/build/se_buffer.o \
+		ports/fortran/build/se_fileio.o \
+		ports/fortran/build/se_block.o \
+		ports/fortran/build/se_beautify.o \
+		ports/fortran/build/se_ui_modal.o \
+		ports/fortran/build/se_ui_render.o \
+		ports/fortran/build/se_search.o \
+		ports/fortran/build/se_ui_browser.o \
+		ports/fortran/build/se_plugin_mgr.o \
+		ports/fortran/build/se_editor.o \
+		ports/fortran/build/se_for.o \
+		-ldl -o $(TARGET_FORTRAN)
+
+$(TARGET_CPP): $(CPP_SRCS) $(CPP_HEADERS)
+	@echo "==> Compiling $(TARGET_CPP) with $(CXX)..."
+	$(CXX) $(CXXFLAGS) -o $(TARGET_CPP) $(CPP_SRCS) -ldl
+
+$(JAVA_JNI_LIB): $(JAVA_C_SRCS)
+	@echo "==> Compiling $(JAVA_JNI_LIB)..."
+	mkdir -p ports/java/build
+	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include \
+		-I$(JAVA_INCLUDE) -I$(JAVA_INCLUDE)/linux \
+		-o $(JAVA_JNI_LIB) $(JAVA_C_SRCS) -ldl
+
+$(TARGET_JAVA): $(JAVA_SRCS) $(JAVA_JNI_LIB)
+	@echo "==> Compiling $(TARGET_JAVA) with $(JAVAC)..."
+	mkdir -p ports/java/build
+	$(JAVAC) -d ports/java/build $(JAVA_SRCS)
+	cp -f ports/java/bin/se-java $(TARGET_JAVA)
+	chmod +x $(TARGET_JAVA)
 
 se-next-cpm: $(TARGET_NEXT_CPM)
 
@@ -477,9 +712,15 @@ demo-next: se-next-cpm se-next-native
 	@echo "==> Running live ZX Spectrum Next emulator demo..."
 	python3 tools/demo_next.py --target all
 
-test-linux: $(TARGET_LINUX)
+test-linux: $(TARGET_LINUX) $(MARKDOWN_SO) $(BEAUTIFY_SO) $(ROT13_SO) $(WORDCNT_SO)
 	@echo "==> Running Linux Native Profile automated test suite..."
 	python3 tests/test_linux_native.py
+	python3 tests/test_browser_file_management.py
+	python3 tests/test_linux_plugins.py
+	python3 tests/test_linux_markdown_plugin.py
+	python3 tests/test_linux_beautify_plugin.py
+	python3 tests/test_linux_rot13_plugin.py
+	python3 tests/test_linux_wordcnt_plugin.py
 
 test-rust: $(TARGET_RUST)
 	@echo "==> Running Linux Native Rust Profile automated test suite..."
@@ -496,6 +737,46 @@ test-ada: $(TARGET_ADA)
 test-a68: $(TARGET_A68)
 	@echo "==> Running Linux Native Algol-68 Profile test suite..."
 	python3 tests/test_linux_native.py --a68
+
+test-go: $(TARGET_GO)
+	@echo "==> Running Linux Native Go Profile test suite..."
+	python3 tests/test_linux_native.py --go
+
+test-lisp: $(TARGET_LISP)
+	@echo "==> Running Linux Native Lisp Profile test suite..."
+	python3 tests/test_linux_native.py --lisp
+
+test-perl: $(TARGET_PERL)
+	@echo "==> Running Linux Native Perl Profile test suite..."
+	python3 tests/test_linux_native.py --pl
+	python3 tests/test_browser_file_management.py --pl
+	python3 tests/test_directory_navigation.py --pl
+	python3 tests/test_shell_terminal_restore.py --pl
+
+test-pl: test-perl
+
+test-for: $(TARGET_FORTRAN)
+	@echo "==> Running Linux Native Fortran Profile test suite..."
+	python3 tests/test_linux_native.py --for
+	python3 tests/test_directory_navigation.py --for
+	python3 tests/test_shell_terminal_restore.py --for
+
+test-fortran: test-for
+
+test-cpp: $(TARGET_CPP)
+	@echo "==> Running Linux Native C++ Profile test suite..."
+	python3 tests/test_linux_native.py --cpp
+	python3 tests/test_directory_navigation.py --se-cpp
+	python3 tests/test_shell_terminal_restore.py --cpp
+
+test-se-cpp: test-cpp
+
+test-java: $(TARGET_JAVA)
+	@echo "==> Running Linux Native Java Profile test suite..."
+	python3 tests/test_shell_terminal_restore.py --java
+	python3 tests/test_directory_navigation.py --java
+	python3 tests/test_browser_file_management.py --java
+	python3 tests/test_linux_native.py --java
 
 test-tour: $(TARGET_LINUX)
 	@echo "==> Running cross-profile screen tour regression suite..."
@@ -547,6 +828,10 @@ test-full: test-config test-32k test-cpm3 test-conformity test-plugins \
 
 clean:
 	rm -f $(TARGET) $(TARGET_SEC) $(TARGET_LINUX) $(TARGET_RUST) \
+		$(TARGET_GO) $(TARGET_LISP) $(TARGET_PERL) $(TARGET_FORTRAN) \
+		$(TARGET_CPP) $(TARGET_JAVA) ports/java/build/*.class \
+		ports/java/build/*.so \
+		ports/fortran/build/*.o ports/fortran/build/*.mod \
 		$(TARGET_PASCAL) ports/pascal/build/*.ppu \
 		ports/pascal/build/*.o \
 		$(TARGET_ADA) ports/ada/build/*.ali ports/ada/build/*.o \
@@ -555,4 +840,5 @@ clean:
 		$(TARGET_NEXT_DOT) SE SE_NEX.BIN dot_se.bin SEC.map *.lst \
 		src/*.lst *.obj src/*.obj *.lis *.def *.map *.sym src/*.o \
 		src/*.map src/*.sym plugins/*.PRL plugins/*.OVL plugins/*.bin \
-		plugins/*.lst plugins/*.sym
+		plugins/*.lst plugins/*.sym plugins/*.so \
+		ports/perl/lib/se_plugin_bridge.so

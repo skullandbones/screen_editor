@@ -8,7 +8,7 @@
 OP +:= = (REF STRING a, STRING b) REF STRING: ( a := a + b; a );
 OP +:= = (REF STRING a, CHAR b) REF STRING: ( a := a + b; a );
 
-STRING se version str = "v1.2.0";
+STRING se version str = "v1.2.1";
 
 INT cols 80 = 80;
 INT rows 24 = 24;
@@ -63,6 +63,10 @@ INT key pgup   = 134;
 INT key pgdn   = 135;
 INT key del    = 136;
 INT key ins    = 137;
+INT key shift up    = 138;
+INT key shift down  = 139;
+INT key shift left  = 140;
+INT key shift right = 141;
 
 INT fmt cpm    = 0;
 INT fmt linux  = 1;

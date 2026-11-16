@@ -26,6 +26,7 @@ package Se_Block is
    procedure Normalize_Block_Bounds;
    procedure Get_Norm_Bounds
      (S_Row, S_Col, E_Row, E_Col : out Natural);
+   procedure Start_New_Block_At_Cursor;
    procedure Toggle_Block_Mode;
    procedure Cancel_Block;
    procedure Solidify_Block;

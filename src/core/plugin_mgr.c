@@ -18,51 +18,491 @@
 #include "../include/plugin.h"
 #include "../include/editor.h"
 #include "../include/block.h"
-#include "../include/beautify.h"
 #include "../include/file_io.h"
+#include "../include/ui_browser.h"
 #include "../include/hal.h"
 #ifdef __CPM__
 #include <cpm.h>
 #else
 #include <unistd.h>
+#include <dlfcn.h>
+#include <sys/stat.h>
 #endif
 
 #ifndef __CPM__
-static plugin_entry_t s_plugin_registry[PLUGIN_MAX_SLOTS];
-static uint8_t        s_plugin_count = 0;
+/* Global block normalized coordinates needed by host API */
+extern uint16_t g_norm_start_row;
+extern uint16_t g_norm_start_col;
+extern uint16_t g_norm_end_row;
+extern uint16_t g_norm_end_col;
+
+/* Linux Plugin Slot Tracking */
+typedef struct {
+    plugin_entry_t           entry;
+    void                    *dl_handle;
+    const se_plugin_desc_t  *desc;
+    char                     so_path[256];
+    uint8_t                  is_builtin;
+    size_t                   file_size;
+} linux_plugin_slot_t;
+
+static linux_plugin_slot_t s_linux_slots[PLUGIN_MAX_SLOTS];
+static uint8_t             s_plugin_count = 0;
+static char                s_plugin_search_path[256] = "plugins:./plugins:.";
+static uint8_t             s_plugin_auto_probe = 1;
+
+/* Host API Implementation */
+static uint16_t host_api_fetch_line(uint16_t row, char *dest, size_t max_len)
+{
+    if (row >= g_doc_total_lines || !dest || max_len == 0) return 0;
+    if (g_active_line_valid && g_active_line_row == row) {
+        size_t len = g_active_line_len;
+        if (len >= max_len) len = max_len - 1;
+        memcpy(dest, g_active_line_buf, len);
+        dest[len] = '\0';
+        return (uint16_t)len;
+    }
+    return fetch_line_to_buffer(row, dest, max_len);
+}
+
+static int host_api_store_line(uint16_t row, const char *src)
+{
+    if (row >= g_doc_total_lines) return -1;
+    commit_active_line();
+    checkout_active_line(row);
+    if (src) {
+        size_t len = strlen(src);
+        if (len > MAX_ACTIVE_PAYLOAD) len = MAX_ACTIVE_PAYLOAD;
+        memcpy(g_active_line_buf, src, len);
+        g_active_line_buf[len] = '\0';
+        g_active_line_len = (uint16_t)len;
+    } else {
+        g_active_line_buf[0] = '\0';
+        g_active_line_len = 0;
+    }
+    g_active_line_dirty = 1;
+    g_doc_modified = 1;
+    commit_active_line();
+    return 0;
+}
+
+static int host_api_insert_line(uint16_t row, const char *src)
+{
+    if (row > g_doc_total_lines) return -1;
+    if (insert_blank_line(row) != 0) return -1;
+    if (src && src[0] != '\0') {
+        return host_api_store_line(row, src);
+    }
+    return 0;
+}
+
+static int host_api_delete_line(uint16_t row)
+{
+    if (row >= g_doc_total_lines) return -1;
+    return delete_doc_row(row);
+}
+
+static void host_api_clear_document(void)
+{
+    commit_active_line();
+    buffer_init();
+}
+
+static uint16_t host_api_get_total_lines(void)
+{
+    return g_doc_total_lines;
+}
+
+static void host_api_get_cursor(uint16_t *row, uint16_t *col)
+{
+    if (row) *row = g_cur_doc_row;
+    if (col) *col = g_cur_col;
+}
+
+static void host_api_set_cursor(uint16_t row, uint16_t col)
+{
+    if (row >= g_doc_total_lines) {
+        row = g_doc_total_lines ? (uint16_t)(g_doc_total_lines - 1) : 0;
+    }
+    g_cur_doc_row = row;
+    g_cur_col = col;
+    checkout_active_line(row);
+    g_need_status_render = 1;
+}
+
+static void host_api_get_geometry(uint8_t *rows, uint8_t *cols)
+{
+    if (rows) *rows = g_active_rows;
+    if (cols) *cols = g_active_cols;
+}
+
+static void host_api_putc(char c)
+{
+    hal_console_putc(c);
+}
+
+static void host_api_print_str(const char *str)
+{
+    if (str) hal_console_puts(str);
+}
+
+static int host_api_get_key(void)
+{
+    return hal_console_getkey();
+}
+
+static int host_api_check_key(void)
+{
+    return hal_console_check_key();
+}
+
+static void host_api_locate(uint8_t row, uint8_t col)
+{
+    hal_console_locate(row, col);
+}
+
+static void host_api_hide_cursor(void)
+{
+    hal_console_hide_cursor();
+}
+
+static void host_api_show_cursor(void)
+{
+    hal_console_show_cursor();
+}
+
+static void host_api_set_status_msg(const char *msg)
+{
+    if (msg) {
+        strncpy(g_status_msg, msg, sizeof(g_status_msg) - 1);
+        g_status_msg[sizeof(g_status_msg) - 1] = '\0';
+    } else {
+        g_status_msg[0] = '\0';
+    }
+    g_need_status_render = 1;
+}
+
+static void host_api_redraw_screen(void)
+{
+    g_need_screen_render = 1;
+    g_need_status_render = 1;
+    render_screen();
+}
+
+static void host_api_render_status_bar(void)
+{
+    g_need_status_render = 1;
+    render_status_bar();
+}
+
+static void host_api_modal_alert(const char *title, const char *msg1,
+                                 const char *msg2)
+{
+    modal_alert(title, msg1, msg2);
+}
+
+static int host_api_modal_confirm(const char *title, const char *msg,
+                                  const char *btn1, const char *btn2)
+{
+    return modal_confirm(title, msg, btn1, btn2);
+}
+
+static int host_api_get_block_bounds(uint16_t *r1, uint16_t *c1,
+                                     uint16_t *r2, uint16_t *c2)
+{
+    if (g_block_mode == BLOCK_MODE_OFF) return 0;
+    normalize_block_bounds();
+    if (r1) *r1 = g_norm_start_row;
+    if (c1) *c1 = g_norm_start_col;
+    if (r2) *r2 = g_norm_end_row;
+    if (c2) *c2 = g_norm_end_col;
+    return 1;
+}
+
+static const char *host_api_get_doc_filename(void)
+{
+    return g_current_filename;
+}
+
+static int host_api_save_file_dialog(char *dest, size_t max_len)
+{
+    return ui_browser_save_dialog(dest, max_len);
+}
+
+static const se_host_api_t s_host_api = {
+    sizeof(se_host_api_t),
+    SE_PLUGIN_ABI_VERSION,
+    0,
+    host_api_fetch_line,
+    host_api_store_line,
+    host_api_insert_line,
+    host_api_delete_line,
+    host_api_clear_document,
+    host_api_get_total_lines,
+    g_active_line_buf,
+    &g_active_line_len,
+    &g_cur_doc_row,
+    &g_cur_col,
+    &g_doc_modified,
+    host_api_get_cursor,
+    host_api_set_cursor,
+    host_api_get_geometry,
+    host_api_putc,
+    host_api_print_str,
+    host_api_get_key,
+    host_api_check_key,
+    host_api_locate,
+    host_api_hide_cursor,
+    host_api_show_cursor,
+    host_api_set_status_msg,
+    host_api_redraw_screen,
+    host_api_render_status_bar,
+    host_api_modal_alert,
+    host_api_modal_confirm,
+    host_api_get_block_bounds,
+    host_api_get_doc_filename,
+    host_api_save_file_dialog
+};
+
+static void safe_copy_name8(char *dest, const char *src)
+{
+    size_t i = 0;
+    if (!dest || !src) return;
+    while (i < 7 && src[i] != '\0') {
+        dest[i] = src[i];
+        i++;
+    }
+    dest[i] = '\0';
+}
 
 void plugin_init_registry(void)
 {
-    memset(s_plugin_registry, 0, sizeof(s_plugin_registry));
+    memset(s_linux_slots, 0, sizeof(s_linux_slots));
     s_plugin_count = 0;
-}
-
-void plugin_autoload_mgr(void)
-{
 }
 
 const plugin_entry_t *plugin_get_entry(uint8_t slot)
 {
-    if (slot < PLUGIN_MAX_SLOTS && s_plugin_registry[slot].active) {
-        return &s_plugin_registry[slot];
+    if (slot < PLUGIN_MAX_SLOTS && s_linux_slots[slot].entry.active) {
+        return &s_linux_slots[slot].entry;
     }
     return NULL;
+}
+
+const se_plugin_desc_t *plugin_get_so_desc(uint8_t slot)
+{
+    if (slot < PLUGIN_MAX_SLOTS && s_linux_slots[slot].entry.active) {
+        return s_linux_slots[slot].desc;
+    }
+    return NULL;
+}
+
+int plugin_load_so_into_slot(uint8_t slot, const char *so_path)
+{
+    void *handle;
+    se_plugin_get_desc_fn get_desc;
+    const se_plugin_desc_t *desc;
+    const char *err;
+
+    if (slot >= PLUGIN_MAX_SLOTS || !so_path || so_path[0] == '\0') {
+        return -1;
+    }
+
+    dlerror();
+    handle = dlopen(so_path, RTLD_NOW | RTLD_LOCAL);
+    if (!handle) {
+        return -1;
+    }
+
+    dlerror();
+    get_desc = (se_plugin_get_desc_fn)dlsym(handle, SE_PLUGIN_ENTRY_SYM);
+    err = dlerror();
+    if (err != NULL || !get_desc) {
+        dlclose(handle);
+        return -1;
+    }
+
+    desc = get_desc();
+    if (!desc || desc->magic != SE_PLUGIN_MAGIC ||
+        desc->abi_version != SE_PLUGIN_ABI_VERSION || !desc->execute) {
+        dlclose(handle);
+        return -1;
+    }
+
+    if (s_linux_slots[slot].dl_handle) {
+        dlclose(s_linux_slots[slot].dl_handle);
+        s_linux_slots[slot].dl_handle = NULL;
+    }
+
+    s_linux_slots[slot].dl_handle = handle;
+    s_linux_slots[slot].desc = desc;
+    strncpy(s_linux_slots[slot].so_path, so_path,
+            sizeof(s_linux_slots[slot].so_path) - 1);
+    s_linux_slots[slot].so_path[sizeof(s_linux_slots[slot].so_path) - 1] = '\0';
+    s_linux_slots[slot].is_builtin = 0;
+
+    struct stat st;
+    if (stat(so_path, &st) == 0) {
+        s_linux_slots[slot].file_size = (size_t)st.st_size;
+    } else {
+        s_linux_slots[slot].file_size = 0;
+    }
+
+    memset(&s_linux_slots[slot].entry, 0, sizeof(plugin_entry_t));
+    safe_copy_name8(s_linux_slots[slot].entry.name, desc->name);
+    s_linux_slots[slot].entry.slot_id = slot;
+    s_linux_slots[slot].entry.capabilities = desc->capabilities;
+    s_linux_slots[slot].entry.active = 1;
+
+    return slot;
+}
+
+int plugin_load_so(const char *so_path)
+{
+    uint8_t slot;
+    if (!so_path || so_path[0] == '\0') return -1;
+
+    for (slot = 0; slot < PLUGIN_MAX_SLOTS; slot++) {
+        if (!s_linux_slots[slot].entry.active) {
+            return plugin_load_so_into_slot(slot, so_path);
+        }
+    }
+    return -1;
+}
+
+static int plugin_resolve_so_path(const char *name, char *out_path,
+                                  size_t out_size)
+{
+    char base[64];
+    char search_copy[256];
+    char *dir;
+    char *dot;
+    int j;
+
+    if (!name || name[0] == '\0' || !out_path || out_size == 0) return -1;
+
+    /* 1. If path contains slash, probe directly */
+    if (strchr(name, '/')) {
+        if (access(name, R_OK) == 0) {
+            strncpy(out_path, name, out_size - 1);
+            out_path[out_size - 1] = '\0';
+            return 0;
+        }
+        return -1;
+    }
+
+    /* Extract base name (strip extension and convert to lowercase) */
+    strncpy(base, name, sizeof(base) - 1);
+    base[sizeof(base) - 1] = '\0';
+    dot = strrchr(base, '.');
+    if (dot) *dot = '\0';
+    for (j = 0; base[j]; j++) {
+        if (base[j] >= 'A' && base[j] <= 'Z') {
+            base[j] = (char)(base[j] + 32);
+        }
+    }
+
+    /* 2. Search directories in s_plugin_search_path */
+    strncpy(search_copy, s_plugin_search_path, sizeof(search_copy) - 1);
+    search_copy[sizeof(search_copy) - 1] = '\0';
+
+    dir = strtok(search_copy, ":");
+    while (dir) {
+        char probe[256];
+        while (*dir == ' ' || *dir == '\t') dir++;
+        char *end = dir + strlen(dir);
+        while (end > dir && (*(end - 1) == ' ' || *(end - 1) == '\t')) {
+            end--;
+            *end = '\0';
+        }
+        if (*dir != '\0') {
+            if (strstr(name, ".so")) {
+                snprintf(probe, sizeof(probe), "%s/%s", dir, name);
+                if (access(probe, R_OK) == 0) {
+                    strncpy(out_path, probe, out_size - 1);
+                    out_path[out_size - 1] = '\0';
+                    return 0;
+                }
+            }
+            snprintf(probe, sizeof(probe), "%s/%s.so", dir, base);
+            if (access(probe, R_OK) == 0) {
+                strncpy(out_path, probe, out_size - 1);
+                out_path[out_size - 1] = '\0';
+                return 0;
+            }
+        }
+        dir = strtok(NULL, ":");
+    }
+
+    return -1;
+}
+
+int plugin_cfg_save(void)
+{
+    const char *cfg_path = "plugins/PLUGIN.CFG";
+    FILE *fp;
+    uint8_t i;
+
+    if (access("plugins", F_OK) != 0) {
+        cfg_path = "PLUGIN.CFG";
+    }
+
+    fp = fopen(cfg_path, "w");
+    if (!fp) {
+        fp = fopen("PLUGIN.CFG", "w");
+    }
+    if (!fp) return -1;
+
+    fprintf(fp, "# Linux Screen Editor (SE) Plugin Configuration\n");
+    fprintf(fp, "SEARCH_PATH=%s\n", s_plugin_search_path);
+    fprintf(fp, "AUTO_PROBE=%u\n\n", s_plugin_auto_probe ? 1 : 0);
+
+    for (i = 0; i < PLUGIN_MAX_SLOTS; i++) {
+        if (s_linux_slots[i].entry.active &&
+            s_linux_slots[i].so_path[0] != '\0') {
+            const char *p = strrchr(s_linux_slots[i].so_path, '/');
+            const char *fname = p ? (p + 1) : s_linux_slots[i].so_path;
+            fprintf(fp, "SLOT%u=%s\n", (unsigned)i, fname);
+        } else {
+            fprintf(fp, "SLOT%u=\n", (unsigned)i);
+        }
+    }
+
+    fclose(fp);
+    return 0;
 }
 
 int plugin_load_by_name(const char *filename)
 {
     uint8_t slot;
+    char probe_path[256];
 
     if (!filename || filename[0] == '\0') {
         return -1;
     }
 
+    /* Check if already active in registry */
     for (slot = 0; slot < PLUGIN_MAX_SLOTS; slot++) {
-        if (!s_plugin_registry[slot].active) {
-            strncpy(s_plugin_registry[slot].name, filename, 8);
-            s_plugin_registry[slot].slot_id = slot;
-            s_plugin_registry[slot].active = 1;
-            s_plugin_registry[slot].capabilities = CAP_FAR_EXEC |
+        if (s_linux_slots[slot].entry.active &&
+            strncmp(s_linux_slots[slot].entry.name, filename, 8) == 0) {
+            return slot;
+        }
+    }
+
+    if (plugin_resolve_so_path(filename, probe_path,
+                               sizeof(probe_path)) == 0) {
+        return plugin_load_so(probe_path);
+    }
+
+    /* Fallback: allocate inactive slot */
+    for (slot = 0; slot < PLUGIN_MAX_SLOTS; slot++) {
+        if (!s_linux_slots[slot].entry.active) {
+            memset(s_linux_slots[slot].entry.name, 0,
+                   sizeof(s_linux_slots[slot].entry.name));
+            safe_copy_name8(s_linux_slots[slot].entry.name, filename);
+            s_linux_slots[slot].entry.slot_id = slot;
+            s_linux_slots[slot].entry.active = 1;
+            s_linux_slots[slot].entry.capabilities = CAP_FAR_EXEC |
                                                    CAP_DOC_MUTATE;
             s_plugin_count++;
             return slot;
@@ -71,139 +511,387 @@ int plugin_load_by_name(const char *filename)
     return -1;
 }
 
+void plugin_autoload_mgr(void)
+{
+    FILE *fp = fopen("plugins/PLUGIN.CFG", "r");
+    if (!fp) {
+        fp = fopen("PLUGIN.CFG", "r");
+    }
+    if (fp) {
+        char line[128];
+        while (fgets(line, sizeof(line), fp)) {
+            char *p = line;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p == '#' || *p == ';' || *p == '\r' ||
+                *p == '\n' || *p == '\0') {
+                continue;
+            }
+            if (strncmp(p, "SEARCH_PATH=", 12) == 0) {
+                char *val = p + 12;
+                char *end = val + strlen(val);
+                while (end > val && (*(end - 1) == '\r' ||
+                                     *(end - 1) == '\n' ||
+                                     *(end - 1) == ' ' ||
+                                     *(end - 1) == '\t')) {
+                    end--;
+                    *end = '\0';
+                }
+                if (strcmp(val, "default") == 0 || *val == '\0') {
+                    strncpy(s_plugin_search_path, "plugins:./plugins:.",
+                            sizeof(s_plugin_search_path) - 1);
+                } else {
+                    strncpy(s_plugin_search_path, val,
+                            sizeof(s_plugin_search_path) - 1);
+                }
+                s_plugin_search_path[sizeof(s_plugin_search_path) - 1] = '\0';
+                continue;
+            }
+            if (strncmp(p, "AUTO_PROBE=", 11) == 0) {
+                char *val = p + 11;
+                while (*val == ' ' || *val == '\t') val++;
+                s_plugin_auto_probe = (*val == '1' || *val == 'y' ||
+                                       *val == 'Y') ? 1 : 0;
+                continue;
+            }
+            if (strncmp(p, "SLOT", 4) == 0 && p[4] >= '0' && p[4] <= '7' &&
+                p[5] == '=') {
+                uint8_t slot = (uint8_t)(p[4] - '0');
+                char *name = p + 6;
+                char *end = name + strlen(name);
+                char resolved[256];
+                while (end > name && (*(end - 1) == '\r' ||
+                                      *(end - 1) == '\n' ||
+                                      *(end - 1) == ' ' ||
+                                      *(end - 1) == '\t' ||
+                                      *(end - 1) == 0x1A)) {
+                    end--;
+                    *end = '\0';
+                }
+                if (*name != '\0') {
+                    if (plugin_resolve_so_path(name, resolved,
+                                               sizeof(resolved)) == 0) {
+                        plugin_load_so_into_slot(slot, resolved);
+                    }
+                }
+            }
+        }
+        fclose(fp);
+    }
+
+    if (s_plugin_auto_probe) {
+        char resolved[256];
+        /* Probe for wordcnt.so if slot 0 is empty */
+        if (!s_linux_slots[0].entry.active) {
+            if (plugin_resolve_so_path("wordcnt.so", resolved,
+                                       sizeof(resolved)) == 0) {
+                plugin_load_so_into_slot(0, resolved);
+            }
+        }
+        /* Probe for rot13.so if slot 1 is empty */
+        if (!s_linux_slots[1].entry.active) {
+            if (plugin_resolve_so_path("rot13.so", resolved,
+                                       sizeof(resolved)) == 0) {
+                plugin_load_so_into_slot(1, resolved);
+            }
+        }
+        /* Probe for beautify.so if slot 2 is empty */
+        if (!s_linux_slots[2].entry.active) {
+            if (plugin_resolve_so_path("beautify.so", resolved,
+                                       sizeof(resolved)) == 0) {
+                plugin_load_so_into_slot(2, resolved);
+            }
+        }
+        /* Probe for markdown.so if slot 3 is empty */
+        if (!s_linux_slots[3].entry.active) {
+            if (plugin_resolve_so_path("markdown.so", resolved,
+                                       sizeof(resolved)) == 0) {
+                plugin_load_so_into_slot(3, resolved);
+            }
+        }
+    }
+}
+
 void plugin_unload_slot(uint8_t slot)
 {
-    if (slot < PLUGIN_MAX_SLOTS && s_plugin_registry[slot].active) {
-        s_plugin_registry[slot].active = 0;
+    if (slot < PLUGIN_MAX_SLOTS && s_linux_slots[slot].entry.active) {
+        if (s_linux_slots[slot].dl_handle) {
+            dlclose(s_linux_slots[slot].dl_handle);
+            s_linux_slots[slot].dl_handle = NULL;
+        }
+        s_linux_slots[slot].desc = NULL;
+        s_linux_slots[slot].entry.active = 0;
+        s_linux_slots[slot].is_builtin = 0;
+        s_linux_slots[slot].file_size = 0;
+        s_linux_slots[slot].so_path[0] = '\0';
+        s_linux_slots[slot].entry.name[0] = '\0';
         if (s_plugin_count > 0) {
             s_plugin_count--;
         }
     }
 }
 
+void plugin_cleanup(void)
+{
+    uint8_t slot;
+    for (slot = 0; slot < PLUGIN_MAX_SLOTS; slot++) {
+        plugin_unload_slot(slot);
+    }
+}
+
 int plugin_exec_slot(uint8_t slot, uint8_t action)
 {
-    if (slot >= PLUGIN_MAX_SLOTS || !s_plugin_registry[slot].active) {
+    int res = 0;
+    if (slot >= PLUGIN_MAX_SLOTS || !s_linux_slots[slot].entry.active ||
+        !s_linux_slots[slot].desc) {
         return -1;
     }
-    (void)action;
-    /* Dispatch action to plugin */
-    return 0;
+
+    if (action == 0) {
+        if (s_linux_slots[slot].desc->execute) {
+            res = s_linux_slots[slot].desc->execute(&s_host_api, NULL);
+        }
+    } else if (action == 1) {
+        if (s_linux_slots[slot].desc->about) {
+            res = s_linux_slots[slot].desc->about(&s_host_api, NULL);
+        } else {
+            char desc_buf[64];
+            snprintf(desc_buf, sizeof(desc_buf), "About %s",
+                     s_linux_slots[slot].desc->name);
+            modal_alert(desc_buf, s_linux_slots[slot].desc->description,
+                        "Native Linux Dynamic Shared Object");
+        }
+    } else if (action == 2) {
+        if (s_linux_slots[slot].desc->config) {
+            res = s_linux_slots[slot].desc->config(&s_host_api, NULL);
+        } else {
+            modal_alert("Configuration",
+                        "This plugin has no configurable settings.",
+                        "Default parameters are active.");
+        }
+    }
+
+    if (res == SE_PLUGIN_DOC_MOD) {
+        g_need_screen_render = 1;
+        g_need_status_render = 1;
+    } else if (res == SE_PLUGIN_LINE_MOD) {
+        g_need_line_render = 1;
+        g_need_status_render = 1;
+    }
+
+    return res;
 }
 
 void plugin_manager_ui(void)
 {
-    uint8_t width = 60;
-    uint8_t height = 16;
-    uint8_t top = (uint8_t)(((g_active_rows - height) / 2) + 1);
-    uint8_t left = (uint8_t)(((g_active_cols - width) / 2) + 1);
+    uint8_t selected = 0;
     uint8_t i;
+    char line_bufs[16][80];
+    const char *lines[16];
 
     hal_console_hide_cursor();
-    modal_draw_frame(top, left, width, height, "Plugin Manager");
 
-    modal_draw_row_left(top + 3, left, width,
-                        "   Slot  Name      Status      Capabilities");
-
-    for (i = 0; i < PLUGIN_MAX_SLOTS; i++) {
-        char buf[48];
-        if (s_plugin_registry[i].active) {
-            snprintf(buf, sizeof(buf),
-                     "   [%u]   %-8.8s  Active      Far RAM Exec",
-                     (unsigned)i, s_plugin_registry[i].name);
-        } else {
-            snprintf(buf, sizeof(buf), "   [%u]   --------  (empty)     ---",
-                     (unsigned)i);
-        }
-        modal_draw_row_left(top + 4 + i, left, width, buf);
-    }
-
-    modal_draw_row_centered(top + 13, left, width,
-                            "[Q]/[ESC]=Return");
     while (1) {
+        size_t active_count = 0;
+        for (i = 0; i < PLUGIN_MAX_SLOTS; i++) {
+            if (s_linux_slots[i].entry.active) {
+                active_count++;
+            }
+        }
+
+        snprintf(line_bufs[0], sizeof(line_bufs[0]),
+            "              SE - Plugin Manager "
+            "(64-Bit Dynamic Shared Objects)");
+        line_bufs[1][0] = '\0';
+        snprintf(line_bufs[2], sizeof(line_bufs[2]),
+                 "   Search: [%-32.32s]                Loaded: [%u/8]",
+                 s_plugin_search_path, (unsigned)active_count);
+        line_bufs[3][0] = '\0';
+        snprintf(line_bufs[4], sizeof(line_bufs[4]),
+            "   Slot Plugin Name      Type   Size    Exec Mode  "
+            "Capabilities     Status ");
+        snprintf(line_bufs[5], sizeof(line_bufs[5]),
+            "   ----+----------------+------+-------+----------+"
+            "---------------+--------");
+
+        for (i = 0; i < PLUGIN_MAX_SLOTS; i++) {
+            if (s_linux_slots[i].entry.active) {
+                const char *name_str = (s_linux_slots[i].desc &&
+                                        s_linux_slots[i].desc->name[0]) ?
+                                       s_linux_slots[i].desc->name :
+                                       s_linux_slots[i].entry.name;
+                const char *type_str = s_linux_slots[i].is_builtin ?
+                                       "BUILTIN" : "SO";
+                const char *mode_str = s_linux_slots[i].is_builtin ?
+                                       "BUILTIN" : "SHARED LIB";
+                char size_str[24] = "--";
+                if (s_linux_slots[i].file_size > 0) {
+                    snprintf(size_str, sizeof(size_str), "%luB",
+                             (unsigned long)s_linux_slots[i].file_size);
+                }
+                const char *cap_str = "Standard";
+                if (s_linux_slots[i].desc) {
+                    uint16_t caps = s_linux_slots[i].desc->capabilities;
+                    if ((caps & 0x0004) && (caps & 0x0008)) {
+                        cap_str = "Doc, Modal";
+                    } else if (caps & 0x0004) {
+                        cap_str = "Doc Mutate";
+                    } else if (caps & 0x0008) {
+                        cap_str = "Modal UI";
+                    } else if (caps & 0x0001) {
+                        cap_str = "Filter";
+                    } else if (caps & 0x0002) {
+                        cap_str = "Read Only";
+                    }
+                }
+                snprintf(line_bufs[6 + i], sizeof(line_bufs[6 + i]),
+                         "  %c[%u] %-16.16s %-6.6s %-7.7s %-10.10s %-15.15s "
+                         "[Ready] ",
+                         (i == selected) ? '>' : ' ',
+                         (unsigned)i,
+                         name_str,
+                         type_str,
+                         size_str,
+                         mode_str,
+                         cap_str);
+            } else {
+                snprintf(line_bufs[6 + i], sizeof(line_bufs[6 + i]),
+                         "  %c[%u] %-16.16s %-6.6s %-7.7s %-10.10s %-15.15s "
+                         "[Free]  ",
+                         (i == selected) ? '>' : ' ',
+                         (unsigned)i,
+                         "(empty slot)",
+                         "--",
+                         "--",
+                         "--",
+                         "--");
+            }
+        }
+
+        line_bufs[14][0] = '\0';
+        snprintf(line_bufs[15], sizeof(line_bufs[15]),
+            " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   "
+            "[S]=Save Config   [Q]=Exit");
+
+        for (i = 0; i < 16; i++) {
+            lines[i] = line_bufs[i];
+        }
+        render_tier1_workspace_screen(lines, 16, 75);
+
         int k;
         while ((k = hal_console_getkey()) <= 0) {
             usleep(5000);
         }
+
         if (k == KEY_ESC || k == 'q' || k == 'Q') {
             if (k == KEY_ESC) {
                 while (hal_console_getkey() > 0) {
-                    /* Drain trailing escape sequence bytes */
+                    /* Drain trailing escape bytes */
                 }
             }
             break;
         }
+
+        if (k == KEY_UP) {
+            selected = (selected == 0) ?
+                       (PLUGIN_MAX_SLOTS - 1) : (selected - 1);
+        } else if (k == KEY_DOWN) {
+            selected = (selected + 1) % PLUGIN_MAX_SLOTS;
+        } else if (k >= '0' && k <= '7') {
+            selected = (uint8_t)(k - '0');
+        } else if (k == 'u' || k == 'U') {
+            plugin_unload_slot(selected);
+        } else if (k == 'l' || k == 'L') {
+            char path_buf[128] = "";
+            if (modal_prompt_text("Load Shared Object", "Enter .so path:",
+                                  path_buf, sizeof(path_buf)) == MODAL_RES_OK &&
+                path_buf[0] != '\0') {
+                char resolved[256];
+                const char *to_load = path_buf;
+                if (plugin_resolve_so_path(path_buf, resolved,
+                                           sizeof(resolved)) == 0) {
+                    to_load = resolved;
+                }
+                if (plugin_load_so_into_slot(selected, to_load) < 0) {
+                    modal_alert("Load Failed", "Could not load shared object.",
+                                dlerror());
+                }
+            }
+        } else if (k == 'p' || k == 'P') {
+            char path_buf[256];
+            strncpy(path_buf, s_plugin_search_path, sizeof(path_buf) - 1);
+            path_buf[sizeof(path_buf) - 1] = '\0';
+            if (modal_prompt_text("Edit Search Path", "Enter search path:",
+                                  path_buf, sizeof(path_buf)) == MODAL_RES_OK) {
+                if (path_buf[0] != '\0') {
+                    strncpy(s_plugin_search_path, path_buf,
+                            sizeof(s_plugin_search_path) - 1);
+                    s_plugin_search_path[sizeof(s_plugin_search_path) - 1] =
+                        '\0';
+                }
+            }
+        } else if (k == 's' || k == 'S') {
+            int res = plugin_cfg_save();
+            modal_alert("Save Plugin Configuration",
+                        (res == 0) ? "[Saved to PLUGIN.CFG]" :
+                                     "[Error saving PLUGIN.CFG]",
+                        NULL);
+        } else if (k == 'a' || k == 'A') {
+            if (s_linux_slots[selected].entry.active) {
+                plugin_exec_slot(selected, 1);
+            }
+        } else if (k == KEY_ENTER || k == '\r' || k == '\n') {
+            if (s_linux_slots[selected].entry.active) {
+                g_need_screen_render = 1;
+                g_need_status_render = 1;
+                plugin_exec_slot(selected, 0);
+                break;
+            } else {
+                char path_buf[128] = "";
+                if (modal_prompt_text("Load Shared Object", "Enter .so path:",
+                                      path_buf,
+                                      sizeof(path_buf)) == MODAL_RES_OK &&
+                    path_buf[0] != '\0') {
+                    char resolved[256];
+                    const char *to_load = path_buf;
+                    if (plugin_resolve_so_path(path_buf, resolved,
+                                               sizeof(resolved)) == 0) {
+                        to_load = resolved;
+                    }
+                    if (plugin_load_so_into_slot(selected, to_load) < 0) {
+                        modal_alert("Load Failed",
+                                    "Could not load shared object.",
+                                    dlerror());
+                    }
+                }
+            }
+        }
     }
+
     g_need_screen_render = 1;
 }
 
-static void exec_rot13(void)
-{
-    uint16_t i;
-    for (i = 0; i < g_active_line_len; i++) {
-        char c = g_active_line_buf[i];
-        if (c >= 'a' && c <= 'z') {
-            g_active_line_buf[i] = (char)('a' + (c - 'a' + 13) % 26);
-        } else if (c >= 'A' && c <= 'Z') {
-            g_active_line_buf[i] = (char)('A' + (c - 'A' + 13) % 26);
-        }
-    }
-    g_doc_modified = 1;
-}
-
-static void exec_wordcnt(void)
-{
-    uint16_t r;
-    uint16_t words = 0;
-    uint16_t chars = 0;
-    char *lbuf = g_scratch_line_buf;
-    char msg1[48];
-    char msg2[48];
-
-    commit_active_line();
-    for (r = 0; r < g_doc_total_lines; r++) {
-        uint16_t len = fetch_line_to_buffer(r, lbuf, MAX_ACTIVE_PAYLOAD);
-        const char *p = lbuf;
-        int in_word = 0;
-        chars += len;
-        while (*p) {
-            if ((unsigned char)*p > ' ') {
-                if (!in_word) {
-                    words++;
-                    in_word = 1;
-                }
-            } else {
-                in_word = 0;
-            }
-            p++;
-        }
-    }
-    snprintf(msg1, sizeof(msg1), "Lines: %u    Words: %u",
-             (unsigned)g_doc_total_lines, (unsigned)words);
-    snprintf(msg2, sizeof(msg2), "Characters: %u", (unsigned)chars);
-    modal_alert("Word Count", msg1, msg2);
-}
-
-typedef struct {
-    const char *name;
-    const char *desc;
-} palette_item_t;
-
-static const palette_item_t s_palette_items[3] = {
-    {"WORDCNT", "Modal Dialog Summary"},
-    {"ROT13", "Mutates Active Document"},
-    {"BEAUTIFY", "Mutates Active Document"}
-};
-
 void show_plugin_palette_ctx(uint8_t ctx)
 {
-    uint8_t num_items = 3;
+    uint8_t active_indices[PLUGIN_MAX_SLOTS];
+    uint8_t num_items = 0;
     uint8_t selected = 0;
     uint8_t width = 50;
-    uint8_t height = 9;
+    uint8_t height;
     uint8_t top, left;
     uint8_t i;
     const char *title;
+
+    for (i = 0; i < PLUGIN_MAX_SLOTS; i++) {
+        if (s_linux_slots[i].entry.active && s_linux_slots[i].desc) {
+            active_indices[num_items++] = i;
+        }
+    }
+
+    if (num_items == 0) {
+        modal_alert("Plugin Palette", "No plugins are currently loaded.",
+                    "Use Ctrl+Z to load dynamic plugins.");
+        return;
+    }
 
     switch (ctx) {
     case PLUG_CTX_EDITOR:
@@ -229,6 +917,7 @@ void show_plugin_palette_ctx(uint8_t ctx)
         break;
     }
 
+    height = (uint8_t)(num_items + 6);
     top = (uint8_t)(((g_active_rows - height) / 2) + 1);
     left = (uint8_t)(((g_active_cols - width) / 2) + 1);
 
@@ -238,17 +927,18 @@ void show_plugin_palette_ctx(uint8_t ctx)
         modal_draw_frame(top, left, width, height, title);
 
         for (i = 0; i < num_items; i++) {
-            char line_buf[50];
-            snprintf(line_buf, sizeof(line_buf), "%c[%u] %-13s%-30s",
+            char line_buf[128];
+            uint8_t slot_idx = active_indices[i];
+            snprintf(line_buf, sizeof(line_buf), "%c[%u] %-13.13s%-30.30s",
                      (i == selected) ? '>' : ' ',
                      (unsigned)i,
-                     s_palette_items[i].name,
-                     s_palette_items[i].desc);
+                     s_linux_slots[slot_idx].desc->name,
+                     s_linux_slots[slot_idx].desc->description);
             modal_draw_row_left(top + 3 + i, left, width, line_buf);
         }
 
-        modal_draw_horiz_border(top + 6, left, width);
-        modal_draw_row_centered(top + 7, left, width,
+        modal_draw_horiz_border(top + 3 + num_items, left, width);
+        modal_draw_row_centered(top + 4 + num_items, left, width,
             " [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ");
 
         int k;
@@ -264,19 +954,31 @@ void show_plugin_palette_ctx(uint8_t ctx)
             }
             break;
         }
-        if (k >= '0' && k <= '2') {
-            selected = (uint8_t)(k - '0');
-            k = KEY_ENTER;
+        if (k >= '0' && k <= '9') {
+            uint8_t target_slot = (uint8_t)(k - '0');
+            for (i = 0; i < num_items; i++) {
+                if (active_indices[i] == target_slot) {
+                    selected = i;
+                    k = KEY_ENTER;
+                    break;
+                }
+            }
         }
         if (k == KEY_ENTER || k == '\r' || k == '\n') {
+            uint8_t slot_to_exec = active_indices[selected];
             g_need_screen_render = 1;
             g_need_status_render = 1;
-            if (selected == 0) {
-                exec_wordcnt();
-            } else if (selected == 1) {
-                exec_rot13();
-            } else if (selected == 2) {
-                do_ctrl_y_beautify();
+            while (hal_console_check_key()) {
+                int ch = hal_console_getkey();
+                if (ch != '\r' && ch != '\n' && ch > 0) {
+                    break;
+                }
+            }
+            int res = plugin_exec_slot(slot_to_exec, 0);
+            if (res == KEY_CTRL_Q || res == 17) {
+                if (modal_confirm_save_changes() == MODAL_RES_OK) {
+                    g_editor_exit_flag = 1;
+                }
             }
             break;
         }
@@ -309,6 +1011,7 @@ int plugin_vfs_exec_cmd(uint8_t cmd, uint8_t unit, const char *path,
 }
 uint8_t plugin_vfs_last_unit(void) { return 0xFF; }
 void plugin_alert_fat_missing(void) {}
+int host_c_save_plugin_ui(void) { return -1; }
 #else
 /*==============================================================================
  * CP/M Far RAM Plugin Manager & PRL/OVL Loader Implementation (SEC.COM)
@@ -492,6 +1195,11 @@ static void sync_host_api_state(void)
     g_host_api_context = g_popup_context_id;
     g_host_api_rows = g_active_rows;
     g_host_api_mgr_slot = 0xFF;
+#ifdef __CPM__
+    if (g_current_filename[0]) {
+        file_populate_fcb(g_current_filename, &g_cpm_work_fcb);
+    }
+#endif
 }
 
 static void exec_plugin_mgr_action(uint8_t action)
@@ -533,11 +1241,28 @@ static void close_plug_fcb(int orig_u)
     bdos(26, DEFAULT_DMA);
 }
 
+#ifdef __CPM__
+static uint8_t s_pln_slot, s_pln_sclass, s_pln_suballoc, s_pln_pcnt;
+static uint8_t s_pln_fbank, s_pln_bpage;
+static uint16_t s_pln_psize, s_pln_bss, s_pln_laddr, s_pln_caps, s_pln_fp;
+static uint16_t s_pln_pbytes, s_pln_sec, s_pln_baddr;
+static uint8_t *s_pln_ent;
+static int s_pln_origu;
+
+static uint16_t s_ppc_srow, s_ppc_scol, s_ppc_stcol, s_ppc_stop, s_ppc_span;
+static uint8_t  s_ppc_ismgr, s_ppc_ined, s_ppc_slot, s_ppc_act, s_ppc_modal;
+#endif
+
 static int ensure_plugin_mgr_loaded(void)
 {
+#ifndef __CPM__
     uint8_t *hdr = (uint8_t *)g_scratch_line_buf;
     uint16_t prog_size;
     int orig_u;
+#else
+#define orig_u s_pln_origu
+#define prog_size s_pln_psize
+#endif
 
     if (g_plugin_mgr_loaded) {
         return 0;
@@ -557,8 +1282,8 @@ static int ensure_plugin_mgr_loaded(void)
         return -1;
     }
 
-    if (read_prl_header(hdr) < 0) goto mgr_err;
-    prog_size = (uint16_t)hdr[1] | ((uint16_t)hdr[2] << 8);
+    if (read_prl_header((uint8_t *)g_scratch_line_buf) < 0) goto mgr_err;
+    prog_size = *(uint16_t *)(g_scratch_line_buf + 1);
     if (read_sectors_to_bank(g_plugin_mgr_bank, 0x0100,
                              (uint16_t)((prog_size + 127U) >> 7)) < 0) {
         goto mgr_err;
@@ -572,6 +1297,10 @@ static int ensure_plugin_mgr_loaded(void)
 mgr_err:
     close_plug_fcb(orig_u);
     return -1;
+#ifdef __CPM__
+#undef orig_u
+#undef prog_size
+#endif
 }
 
 void plugin_autoload_mgr(void)
@@ -583,6 +1312,103 @@ void plugin_autoload_mgr(void)
 
 int plugin_load_by_name(const char *filename)
 {
+#ifdef __CPM__
+    if (!filename || filename[0] == '\0' || !g_cpm_hbios_present) {
+        return -1;
+    }
+
+    for (s_pln_slot = 0; s_pln_slot < PLUGIN_MAX_SLOTS; s_pln_slot++) {
+        if (g_plugin_registry[s_pln_slot * 32 + 22] == 0) {
+            break;
+        }
+    }
+    if (s_pln_slot >= PLUGIN_MAX_SLOTS) {
+        return -1;
+    }
+
+    file_populate_fcb(filename, &s_plug_fcb);
+    s_pln_origu = bdos(32, 0xFF);
+    bdos(32, g_target_user);
+
+    if (s_plug_fcb.ext[0] == ' ') {
+        memcpy(s_plug_fcb.ext, "PRL", 3);
+        if ((uint8_t)bdos(15, (int)&s_plug_fcb) == 0xFF) {
+            memcpy(s_plug_fcb.ext, "OVL", 3);
+            memset(&s_plug_fcb.extent, 0, 24);
+            if ((uint8_t)bdos(15, (int)&s_plug_fcb) == 0xFF) goto load_err;
+        }
+    } else if ((uint8_t)bdos(15, (int)&s_plug_fcb) == 0xFF) {
+        goto load_err;
+    }
+
+    if (read_prl_header((uint8_t *)g_scratch_line_buf) < 0) goto load_err;
+
+    s_pln_psize = *(uint16_t *)(g_scratch_line_buf + 1);
+    s_pln_bss = *(uint16_t *)(g_scratch_line_buf + 4);
+    s_pln_laddr = *(uint16_t *)(g_scratch_line_buf + 7);
+    s_pln_caps = *(uint16_t *)(g_scratch_line_buf + 28);
+    s_pln_sclass = (uint8_t)((s_pln_caps >> 6) & 3);
+
+    if (s_pln_psize > (uint16_t)(4096U << s_pln_sclass)) goto load_err;
+    if (s_pln_sclass >= 2 && (s_pln_caps & CAP_TPA_EXEC)) goto load_err;
+    if (s_pln_sclass == 1 && (s_pln_caps & CAP_TPA_EXEC)) {
+        s_pln_fp = s_pln_psize + s_pln_bss + 256;
+        if (s_pln_laddr == 0) s_pln_fp += (s_pln_psize + 7) >> 3;
+        if (s_pln_fp > 5120) goto load_err;
+    }
+
+    s_pln_pbytes = s_pln_psize;
+    if (s_pln_laddr == 0 && (s_pln_caps & CAP_TPA_EXEC)) {
+        s_pln_pbytes += (uint16_t)((s_pln_psize + 7U) >> 3);
+    }
+    s_pln_sec = (uint16_t)((s_pln_pbytes + 127U) >> 7);
+
+    if ((s_pln_caps & CAP_TPA_EXEC) || (s_pln_sclass == 0)) {
+        s_pln_suballoc = 1;
+        s_pln_pcnt = (s_pln_caps & CAP_TPA_EXEC) ?
+            (uint8_t)((s_pln_sec + 3U) >> 1) : 16;
+    } else {
+        s_pln_suballoc = 0;
+        s_pln_pcnt = (uint8_t)(16 << s_pln_sclass);
+    }
+
+    s_pln_fbank = 0;
+    s_pln_bpage = 0;
+    if (alloc_far_plugin_slot(s_pln_suballoc, s_pln_pcnt,
+                              &s_pln_fbank, &s_pln_bpage) < 0) {
+        goto load_err;
+    }
+
+    s_pln_baddr = (uint16_t)s_pln_bpage << 8;
+
+    s_pln_ent = &g_plugin_registry[s_pln_slot * 32];
+    memcpy(s_pln_ent, g_scratch_line_buf + 12, 16);
+    *(uint16_t *)(s_pln_ent + 16) = s_pln_psize;
+    *(uint16_t *)(s_pln_ent + 18) = s_pln_laddr;
+    *(uint16_t *)(s_pln_ent + 20) = s_pln_caps;
+    s_pln_ent[22] = 1;
+    s_pln_ent[23] = ((s_pln_caps & CAP_FAR_EXEC) &&
+               (s_pln_laddr != 0 || s_pln_bpage == 0)) ? 1 : 0;
+    s_pln_ent[24] = s_pln_fbank;
+    s_pln_ent[25] = s_pln_bpage;
+    s_pln_ent[26] = s_pln_sclass;
+    s_pln_ent[27] = s_pln_pcnt;
+    s_pln_ent[28] = (uint8_t)s_plug_fcb.ext[0];
+
+    read_sectors_to_bank(s_pln_fbank, (uint16_t)(s_pln_baddr + 256U),
+                         s_pln_sec);
+    close_plug_fcb(s_pln_origu);
+
+    if (s_pln_bpage == 0) {
+        init_far_bank_page0(s_pln_fbank);
+    }
+
+    return (int)s_pln_slot;
+
+load_err:
+    close_plug_fcb(s_pln_origu);
+    return -1;
+#else
     uint8_t slot;
     uint8_t *hdr = (uint8_t *)g_scratch_line_buf;
     uint16_t prog_size, bss_size, load_addr, caps, payload_bytes, sectors;
@@ -702,6 +1528,8 @@ int plugin_load_by_name(const char *filename)
 load_err:
     close_plug_fcb(orig_u);
     return -1;
+#endif
+}
 }
 
 void plugin_unload_slot(uint8_t slot)
@@ -793,6 +1621,91 @@ void plugin_manager_ui(void)
 
 void show_plugin_palette_ctx(uint8_t ctx)
 {
+#ifdef __CPM__
+    s_ppc_srow = g_cur_doc_row;
+    s_ppc_scol = g_cur_col;
+    s_ppc_stcol = g_target_col;
+    s_ppc_stop = g_top_doc_row;
+    s_ppc_span = g_horiz_pan_offset;
+    s_ppc_ismgr = (uint8_t)(ctx == 0xFF);
+    s_ppc_ined = s_ppc_ismgr ? (uint8_t)(!g_is_splash_screen)
+                             : (uint8_t)(ctx == PLUG_CTX_EDITOR);
+
+    if (!s_ppc_ismgr) {
+        g_popup_context_id = ctx;
+    }
+    s_plugin_ret_code = 0;
+
+    if (s_ppc_ined) {
+        checkout_active_line(g_cur_doc_row);
+        commit_active_line();
+    }
+
+    if (ensure_plugin_mgr_loaded() < 0) {
+        show_need_plugin_mgr_popup();
+        if (s_ppc_ismgr) {
+            g_need_screen_render = 1;
+        } else {
+            redraw_base_screen(ctx);
+        }
+        return;
+    }
+
+    while (1) {
+        exec_plugin_mgr_action(s_ppc_ismgr ? 0 : 1);
+        if (g_far_ret_carry) {
+            break;
+        }
+        s_ppc_slot = g_far_ret_a;
+        s_ppc_act = g_far_ret_c;
+        if (s_ppc_ismgr) {
+            plugin_exec_slot(s_ppc_slot, s_ppc_act);
+            if (s_plugin_ret_code == 2 ||
+                (s_plugin_ret_code == 1 && s_ppc_ined)) {
+                break;
+            }
+            continue;
+        }
+        s_ppc_modal = (uint8_t)(s_ppc_act != 0 ||
+            (g_plugin_registry[s_ppc_slot * 32 + 20] & CAP_MODAL_UI));
+        if (s_ppc_modal) {
+            redraw_base_screen(ctx);
+        }
+        plugin_exec_slot(s_ppc_slot, s_ppc_act);
+        if (!s_ppc_modal) {
+            break;
+        }
+        redraw_base_screen(ctx);
+    }
+
+    if (s_plugin_ret_code == KEY_CTRL_Q) {
+        if (modal_confirm_save_changes() == MODAL_RES_OK) {
+            g_editor_exit_flag = 1;
+        }
+        return;
+    }
+
+    if (s_plugin_ret_code == 2) {
+        g_is_splash_screen = 0;
+        g_need_screen_render = 1;
+        g_need_status_render = 1;
+        return;
+    }
+    if (s_ppc_ined && s_plugin_ret_code == 0) {
+        g_cur_doc_row = s_ppc_srow;
+        g_cur_col = s_ppc_scol;
+        g_target_col = s_ppc_stcol;
+        g_top_doc_row = s_ppc_stop;
+        g_horiz_pan_offset = s_ppc_span;
+        checkout_active_line(g_cur_doc_row);
+    }
+    if (s_ppc_ismgr) {
+        g_need_screen_render = 1;
+        g_need_status_render = 1;
+    } else {
+        redraw_base_screen(ctx);
+    }
+#else
     uint16_t saved_row = g_cur_doc_row;
     uint16_t saved_col = g_cur_col;
     uint16_t saved_tcol = g_target_col;
@@ -850,6 +1763,13 @@ void show_plugin_palette_ctx(uint8_t ctx)
         redraw_base_screen(ctx);
     }
 
+    if (s_plugin_ret_code == KEY_CTRL_Q) {
+        if (modal_confirm_save_changes() == MODAL_RES_OK) {
+            g_editor_exit_flag = 1;
+        }
+        return;
+    }
+
     if (s_plugin_ret_code == 2) {
         g_is_splash_screen = 0;
         g_need_screen_render = 1;
@@ -870,6 +1790,7 @@ void show_plugin_palette_ctx(uint8_t ctx)
     } else {
         redraw_base_screen(ctx);
     }
+#endif
 }
 
 int plugin_find_vfs(void)
@@ -937,5 +1858,14 @@ void plugin_alert_fat_missing(void)
     modal_alert("FAT Subsystem Missing",
                 "Feature requires FATFS.PRL.",
                 "FAT filesystem plugin is not loaded.");
+}
+
+int host_c_save_plugin_ui(void)
+{
+    if (ui_browser_save_dialog(g_scratch_line_buf, 32) == 1) {
+        file_populate_fcb(g_scratch_line_buf, &g_cpm_work_fcb);
+        return 0;
+    }
+    return -1;
 }
 #endif

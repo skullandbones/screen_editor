@@ -317,7 +317,12 @@ package body Se_Ui_Render is
                  Msg (Msg'First .. Msg'First + F4_Len - 1);
             end;
          else
-            Lines_Cnt := (ER - SR) + 1;
+            Lines_Cnt := ER - SR;
+            if EC > 0 then
+               Lines_Cnt := Lines_Cnt + 1;
+            elsif Lines_Cnt = 0 then
+               Lines_Cnt := 1;
+            end if;
             declare
                L_S : constant String :=
                  Trim (Natural'Image (Lines_Cnt), Ada.Strings.Both);
@@ -347,7 +352,12 @@ package body Se_Ui_Render is
                  Msg (Msg'First .. Msg'First + F4_Len - 1);
             end;
          else
-            Lines_Cnt := (ER - SR) + 1;
+            Lines_Cnt := ER - SR;
+            if EC > 0 then
+               Lines_Cnt := Lines_Cnt + 1;
+            elsif Lines_Cnt = 0 then
+               Lines_Cnt := 1;
+            end if;
             declare
                L_S : constant String :=
                  Trim (Natural'Image (Lines_Cnt), Ada.Strings.Both);
@@ -437,13 +447,10 @@ package body Se_Ui_Render is
       end;
    end Render_Status_Bar;
 
-   type Text_Block_Array is array (Positive range <>) of String (1 .. 120);
-   type Text_Block_Lens is array (Positive range <>) of Natural;
-
    procedure Render_Centered_Block
-     (Lines : Text_Block_Array;
-      Lens  : Text_Block_Lens;
-      Count : Natural;
+     (Lines   : Text_Block_Array;
+      Lens    : Text_Block_Lens;
+      Count   : Natural;
       B_Width : Natural)
    is
       Rows, Cols : Natural;
@@ -521,29 +528,29 @@ package body Se_Ui_Render is
                  (if Se_Config.G_Config.Lines_Mode /= 0
                   then "Max Lines     : [32,768 lines]"
                   else "Max Lines     : [16,384 lines]");
-               Raw_List : constant array (1 .. 22) of String (1 .. 45) :=
-                 ("           SE - Screen Editor                ",
-                  "                                             ",
-                  "  type   [E]  or  [Enter] to edit            ",
-                  "  type   [N]              to new file        ",
-                  "  type   [O]  or  [^O]    to open file       ",
-                  "  type   [S]  or  [^S]    to save file       ",
-                  "  type   [W]  or  [^W]    to close file      ",
-                  "  type   [L]  or  [^L]    to goto line       ",
-                  "  type   [A]              for about          ",
-                  "  type   [M]              for memory info    ",
-                  "  type   [P]              for plugins        ",
-                  "  type   [^P]             for context menu   ",
-                  "  type   [C]              to configure       ",
-                  "  type   [1]              set 80x24          ",
-                  "  type   [2]              set 120x40         ",
-                  "  type   [3]              set native         ",
-                  "  type   [Q]  or  [^Q]    to exit            ",
-                  "                                             ",
-                  Pad_Right (Scr_L, 45),
-                  "RAM Drive     : [None Detected]              ",
-                  "Plugin System : [Builtin]                    ",
-                  Pad_Right (Lin_L, 45));
+               Raw_List : constant array (1 .. 22) of String (1 .. 50) :=
+                 ("           SE - Screen Editor                     ",
+                  "                                                  ",
+                  "  type   [E]  or  [Enter] to edit                 ",
+                  "  type   [N]              to new file             ",
+                  "  type   [O]  or  [^O]    to open file            ",
+                  "  type   [S]  or  [^S]    to save file            ",
+                  "  type   [W]  or  [^W]    to close file           ",
+                  "  type   [L]  or  [^L]    to goto line            ",
+                  "  type   [A]              for about               ",
+                  "  type   [M]              for memory info         ",
+                  "  type   [P]              for plugins             ",
+                  "  type   [^P]             for context plugin menu ",
+                  "  type   [C]              to configure            ",
+                  "  type   [1]              set 80x24               ",
+                  "  type   [2]              set 120x40              ",
+                  "  type   [3]              set native              ",
+                  "  type   [Q]  or  [^Q]    to exit                 ",
+                  "                                                  ",
+                  Pad_Right (Scr_L, 50),
+                  Pad_Right ("RAM Drive     : [None Detected]", 50),
+                  Pad_Right ("Plugin System : [Builtin]", 50),
+                  Pad_Right (Lin_L, 50));
             begin
                for I in 1 .. 22 loop
                   S_Lines (I) := (others => ' ');
@@ -749,48 +756,45 @@ package body Se_Ui_Render is
             return "    Ctrl+K           Help / Solidify block   "
               & "Ctrl+P          Plugins pop-up";
          when 8 =>
-            return "    Ctrl+Z           Plugin Manager          "
-              & "Ctrl+Y          Beautify text";
-         when 9 =>
             return "  NAVIGATION & SEARCH:                                  "
               & "        ";
-         when 10 =>
+         when 9 =>
             return "    Arrow Keys       Move Up/Down/Left/Right "
               & "Ctrl+A / Home   Start of line";
-         when 11 =>
+         when 10 =>
             return "    Ctrl+U / PgUp    Page Up                 "
               & "Ctrl+E / End    End of line";
-         when 12 =>
+         when 11 =>
             return "    Ctrl+V / PgDn    Page Down               "
               & "Ctrl+T / ^Home  Top of file";
-         when 13 =>
+         when 12 =>
             return "    Ctrl+L           Goto line number        "
               & "Ctrl+G / ^End   Bottom of file";
-         when 14 =>
+         when 13 =>
             return "    Ctrl+F           Find text               "
               & "Ctrl+N          Find next";
-         when 15 =>
+         when 14 =>
             return "    Ctrl+R           Search and Replace      "
               & "Ctrl+I / Tab    Toggle find case";
-         when 16 =>
+         when 15 =>
             return "  EDITING & BLOCK:                                      "
               & "        ";
-         when 17 =>
+         when 16 =>
             return "    Insert           Toggle Insert/Overwrite "
               & "Enter           New line / Lock";
-         when 18 =>
+         when 17 =>
             return "    ASCII 32..126    Insert/Overwrite text   "
               & "Backspace       Delete left / join";
-         when 19 =>
+         when 18 =>
             return "    Delete / Ctrl+D  Delete char or block    "
               & "Ctrl+B          Start/Toggle block";
-         when 20 =>
+         when 19 =>
             return "    Ctrl+C / Ctrl+X  Copy / Move block       "
               & "ESC             Clear block";
-         when 21 =>
+         when 20 =>
             return "----------------------------------------"
               & "--------------------------------";
-         when 22 =>
+         when 21 =>
             return "                          Press any key to continue     "
               & "        ";
          when others =>
@@ -800,13 +804,13 @@ package body Se_Ui_Render is
 
    procedure Show_Help_Screen is
       Prev_Splash : constant Natural := Get_Is_Splash_Screen;
-      H_Lines     : Text_Block_Array (1 .. 22);
-      H_Lens      : Text_Block_Lens (1 .. 22);
+      H_Lines     : Text_Block_Array (1 .. 21);
+      H_Lens      : Text_Block_Lens (1 .. 21);
    begin
       Set_Is_Splash_Screen (1);
       Se_Hal.Hal_Console_Set_Cursor_Vis (0);
 
-      for I in 1 .. 22 loop
+      for I in 1 .. 21 loop
          H_Lines (I) := (others => ' ');
          declare
             L : constant String := Get_Help_Line (I);
@@ -819,7 +823,7 @@ package body Se_Ui_Render is
          end;
       end loop;
 
-      Render_Centered_Block (H_Lines, H_Lens, 22, 78);
+      Render_Centered_Block (H_Lines, H_Lens, 21, 78);
       while Se_Hal.Hal_Keyboard_Get_Key = 0 loop null; end loop;
 
       Set_Is_Splash_Screen (Prev_Splash);
@@ -837,7 +841,7 @@ package body Se_Ui_Render is
          when 1 =>
             return "               SE - Screen Editor";
          when 2 =>
-            return "        version 1.2.0 (2026-11-03) (Ada)";
+            return "        version 1.2.1 (2026-11-04) (Ada)";
          when 3 =>
             return "                 by Dean Jenkins";
          when 4 =>

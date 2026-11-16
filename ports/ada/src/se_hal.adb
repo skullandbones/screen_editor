@@ -396,6 +396,10 @@ package body Se_Hal is
             when 'B' => return Se_Config.KEY_DOWN;
             when 'C' => return Se_Config.KEY_RIGHT;
             when 'D' => return Se_Config.KEY_LEFT;
+            when 'a' => return Se_Config.KEY_SHIFT_UP;
+            when 'b' => return Se_Config.KEY_SHIFT_DOWN;
+            when 'c' => return Se_Config.KEY_SHIFT_RIGHT;
+            when 'd' => return Se_Config.KEY_SHIFT_LEFT;
             when 'H' => return Se_Config.KEY_HOME;
             when 'F' => return Se_Config.KEY_END;
             when 'L' | '@' => return Se_Config.KEY_INS;
@@ -428,10 +432,34 @@ package body Se_Hal is
                         when 6     => return Se_Config.KEY_PGDN;
                         when others => return 0;
                      end case;
-                  when 'A' => return Se_Config.KEY_UP;
-                  when 'B' => return Se_Config.KEY_DOWN;
-                  when 'C' => return Se_Config.KEY_RIGHT;
-                  when 'D' => return Se_Config.KEY_LEFT;
+                  when 'A' | 'a' =>
+                     if Modifier = 2 or else Prefix = 2
+                       or else B2 = Character'Pos ('a')
+                     then
+                        return Se_Config.KEY_SHIFT_UP;
+                     end if;
+                     return Se_Config.KEY_UP;
+                  when 'B' | 'b' =>
+                     if Modifier = 2 or else Prefix = 2
+                       or else B2 = Character'Pos ('b')
+                     then
+                        return Se_Config.KEY_SHIFT_DOWN;
+                     end if;
+                     return Se_Config.KEY_DOWN;
+                  when 'C' | 'c' =>
+                     if Modifier = 2 or else Prefix = 2
+                       or else B2 = Character'Pos ('c')
+                     then
+                        return Se_Config.KEY_SHIFT_RIGHT;
+                     end if;
+                     return Se_Config.KEY_RIGHT;
+                  when 'D' | 'd' =>
+                     if Modifier = 2 or else Prefix = 2
+                       or else B2 = Character'Pos ('d')
+                     then
+                        return Se_Config.KEY_SHIFT_LEFT;
+                     end if;
+                     return Se_Config.KEY_LEFT;
                   when 'L' | '@' => return Se_Config.KEY_INS;
                   when 'H' =>
                      if Modifier = 5 then
@@ -477,6 +505,24 @@ package body Se_Hal is
       return Se_Config.KEY_ESC;
    end Hal_Keyboard_Get_Key;
 
+   function Hal_Keyboard_Check_Key return Natural is
+      Pfd : Pollfd;
+      Ret : int;
+   begin
+      if Key_Head < Key_Tail then
+         return 1;
+      end if;
+      Pfd.fd      := 0;
+      Pfd.events  := POLLIN;
+      Pfd.revents := 0;
+      Ret := C_Poll (Pfd'Address, 1, 0);
+      if Ret > 0 and then (Pfd.revents and POLLIN) /= 0 then
+         return 1;
+      else
+         return 0;
+      end if;
+   end Hal_Keyboard_Check_Key;
+
    function Hal_Storage_Get_Free_Kb return Natural is
    begin
       return 32;
@@ -513,6 +559,80 @@ package body Se_Hal is
       when others =>
          return False;
    end Hal_Storage_File_Exists;
+
+   function Hal_Storage_Delete_File (Path : String) return Boolean is
+      C_Path : constant String := Clean_Path (Path);
+   begin
+      if Ada.Directories.Exists (Path) then
+         Ada.Directories.Delete_File (Path);
+         return True;
+      elsif C_Path'Length > 0 and then Ada.Directories.Exists (C_Path) then
+         Ada.Directories.Delete_File (C_Path);
+         return True;
+      else
+         Ada.Directories.Delete_File (Path);
+         return True;
+      end if;
+   exception
+      when others =>
+         return False;
+   end Hal_Storage_Delete_File;
+
+   function Hal_Storage_Delete_Dir (Path : String) return Boolean is
+      C_Path : constant String := Clean_Path (Path);
+   begin
+      if Ada.Directories.Exists (Path) then
+         Ada.Directories.Delete_Directory (Path);
+         return True;
+      elsif C_Path'Length > 0 and then Ada.Directories.Exists (C_Path) then
+         Ada.Directories.Delete_Directory (C_Path);
+         return True;
+      else
+         Ada.Directories.Delete_Directory (Path);
+         return True;
+      end if;
+   exception
+      when others =>
+         return False;
+   end Hal_Storage_Delete_Dir;
+
+   function Hal_Storage_Rename (Old_Path, New_Path : String) return Boolean is
+      C_Old : constant String := Clean_Path (Old_Path);
+      C_New : constant String := Clean_Path (New_Path);
+      O_Use : constant String :=
+        (if Ada.Directories.Exists (Old_Path) then Old_Path else C_Old);
+   begin
+      Ada.Directories.Rename (O_Use, C_New);
+      return True;
+   exception
+      when others =>
+         return False;
+   end Hal_Storage_Rename;
+
+   function Hal_Storage_Copy_File
+     (Src_Path, Dst_Path : String) return Boolean
+   is
+      C_Src : constant String := Clean_Path (Src_Path);
+      C_Dst : constant String := Clean_Path (Dst_Path);
+      S_Use : constant String :=
+        (if Ada.Directories.Exists (Src_Path) then Src_Path else C_Src);
+   begin
+      Ada.Directories.Copy_File (S_Use, C_Dst);
+      return True;
+   exception
+      when others =>
+         return False;
+   end Hal_Storage_Copy_File;
+
+   function Hal_Storage_Create_Dir (Path : String) return Boolean is
+      C_Path : constant String := Clean_Path (Path);
+   begin
+      Ada.Directories.Create_Directory (C_Path);
+      return True;
+   exception
+      when others =>
+         return False;
+   end Hal_Storage_Create_Dir;
 
    procedure Hal_Storage_List_Dir
      (Path  : String;

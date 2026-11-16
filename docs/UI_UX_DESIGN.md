@@ -132,7 +132,7 @@ breaks another.
 7. Version Number Harmonization Mandate:
    All SE variants across all target platforms (CP/M, ZX Spectrum Next, Linux,
    Python, etc.) must use the exact same release version number as canonical
-   SE.COM (e.g. `v1.2.0`). Independent or divergent versioning across ports is
+   SE.COM (e.g. `v1.2.1`). Independent or divergent versioning across ports is
    strictly prohibited.
 
 3. Screen Surface Taxonomy (The Three Tiers)
@@ -638,7 +638,7 @@ content blocks rather than top-aligned text.
      - `Option 3`: Native host terminal mode (if supported). Hotkey `3`
        (`DO_SET_NATIVE`). Added to the splash screen only when dynamic host
        terminal sizing is supported (e.g. on native Linux/POSIX ports).
-   - Visual Structure (Canonical SE.COM v1.2.0 80x24 Template — see Section 15.1
+   - Visual Structure (Canonical SE.COM v1.2.1 80x24 Template — see Section 15.1
      for full 1:1 grid and profile adaptation rules):
 ```text
 ~
@@ -763,7 +763,6 @@ content blocks rather than top-aligned text.
      ~    Ctrl+O           Open file screen      Ctrl+S         Save file screen
      ~    Ctrl+W           Close file to splash  Ctrl+Q         Quit to CP/M
      ~    Ctrl+K           Help / Solidify block Ctrl+P         Plugins pop-up
-     ~    Ctrl+Z           Plugin Manager        Ctrl+Y         Beautify text
      ~  NAVIGATION & SEARCH:
      ~    Arrow Keys      Move cursor            Ctrl+A / Home  Start of line
      ~    Ctrl+U / PgUp   Page Up                Ctrl+E / End   End of line
@@ -905,7 +904,10 @@ content blocks rather than top-aligned text.
      20-character bracketed input field (`[J0:                 ]`) and mode
      hint.
    - Directory highlight bar navigation via `TAB` (`[TAB]=Select File` <->
-     `[TAB]=Edit Name  [Enter]=OK`).
+     `[TAB]=Edit Name  [Enter]=OK`). When the highlight bar is active,
+     pressing `'D'` (or `<Del>`) initiates Delete, `'R'` initiates Rename,
+     `'C'` initiates Copy, and `'N'` creates a New Directory (FAT) via
+     Tier 2 modals (Section 7.9). Command keys are case-insensitive.
    - Single-Page vs. Multi-Page Invariant:
      - When `total_pages <= 1` (single-page mode), the pagination footer row
        (`[Page %d/%d]  <PgUp>/<PgDn>=Page`) is suppressed to avoid premature
@@ -933,7 +935,7 @@ content blocks rather than top-aligned text.
 ~  WORDCNT.OVL    ZMC.COM        
 ~
 ~------------------------------------------------------------------------------
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
 ~  Enter filename to open: [J0:                 ]  [TAB]=Select File          
 ~
 ~
@@ -948,6 +950,19 @@ content blocks rather than top-aligned text.
      directory browser execution. On variants lacking dynamic memory reading,
      Field 4 is left blank (`               | `), conforming strictly to
      Section 4.3.
+   - Host Filesystem Path & CP/M Drive Prefix Resolution (POSIX Ports):
+     On native Linux/POSIX ports (`se-linux`, `se-py`, `se-rs`, `se-pas`,
+     `se-ada`, `se-a68`, `se-go`, `se-for`, `se-pl`):
+     - When an explicit CP/M-style drive prefix (e.g. `C:`, `A:`, `C:FILE.EXT`)
+       is entered in the Open/Save/Insert filename field or passed via CLI:
+       - Disk File Existence & I/O: Ports check existence and perform file I/O
+         against the local filesystem. If the prefixed path does not exist
+         literally on disk, the drive prefix (`[A-Za-z]:`) is stripped to
+         resolve the target file in the current working directory.
+       - Status Bar Representation: The verbatim filename including any
+         explicit drive prefix (e.g. `C:30.TXT`) is preserved in the active
+         document filename buffer (`currentFilename`) so Status Bar Field 1
+         accurately displays the user-requested identifier without alteration.
 
 6. File Insert Workspace (`Ctrl+O` with Active Block):
    - Invoked when block selection is active in the editor (`DO_BLOCK_INSERT`).
@@ -967,7 +982,7 @@ content blocks rather than top-aligned text.
 ~  SE.COM         SNIPPET.ASM    TEST.C         
 ~
 ~------------------------------------------------------------------------------
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
 ~  Enter filename to insert: [A0:HEADER.INC       ]  [TAB]=Select File        
 ~
 [STATUS BAR AT ROW 24]
@@ -1014,7 +1029,7 @@ content blocks rather than top-aligned text.
 ~  README.DOC     SE.COM         TEST.C         
 ~
 ~------------------------------------------------------------------------------
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
 ~  Format: [CP/M]   [^F]=Toggle Format
 ~  Enter filename to save: [A0:MYPROG.ASM       ]  [TAB]=Select File          
 ~
@@ -1043,7 +1058,7 @@ content blocks rather than top-aligned text.
 ~  README.DOC     SE.COM         TEST.C         
 ~
 ~------------------------------------------------------------------------------
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
 ~  Format: [CP/M]   [^F]=Toggle Format
 ~  Enter filename to save: [A0:SNIPPET.TXT      ]  [TAB]=Select File          
 ~
@@ -1130,6 +1145,84 @@ content blocks rather than top-aligned text.
        bar, restores the hardware cursor at the end of the filename in the
        text box (`TERM_SHOW_CURSOR`), and returns control to the filename text
        box so the user can continue editing the filename.
+     - In-Browser File & Directory Management Protocol ('D', 'R', 'C', 'N'):
+       1. Context & Gating: When the directory listing highlight bar is active
+          (`focus_grid == TRUE`), single-key filesystem commands are active:
+          - Command Case-Insensitivity: All command keystrokes (`'D'`, `'R'`,
+            `'C'`, `'N'`) are strictly case-insensitive, accepting uppercase
+            or lowercase equally (`'D'`/`'d'`, `'R'`/`'r'`, `'C'`/`'c'`,
+            `'N'`/`'n'`).
+          - Regular Files: Delete (`'D'`), Rename (`'R'`), and Copy (`'C'`).
+          - Subdirectories on FAT & Hierarchical Volumes: Subdirectories
+            (entries ending in `/`, excluding `../`) allow Delete (`'D'` /
+            `<Del>`) and Rename (`'R'`). Copying directories (`'C'`) is
+            strictly prohibited.
+          - Directory Creation on FAT & Hierarchical Volumes: Pressing `'N'` /
+            `'n'` creates a new subdirectory in the active working directory.
+          - Parent Directory Entry (`../`): Immutably protected across all
+            filesystems. Delete, Rename, and Copy commands are strictly blocked
+            and ignored on `../`.
+       2. Input Box Isolation: When the filename input box is focused
+          (`focus_grid == FALSE`), typing `D`, `R`, `C`, or `N` (or lowercase
+          `d`, `r`, `c`, `n`) inserts those characters normally into the text
+          buffer. Gating filesystem actions strictly behind active grid focus
+          prevents accidental modifications while typing filenames.
+       3. Delete Operations (`'D'` / `'d'`, `<Del>`):
+          - Regular File: Prompts 50x7 Tier 2 Archetype B modal confirmation
+            (`Delete File: FILENAME.EXT? This action is permanent...`).
+          - Subdirectory (FAT / Native): Prompts 50x7 Tier 2 Archetype B
+            modal confirmation (`Delete Directory: DIRNAME/? Must be empty.`).
+          - Confirmed via `[Y]es` (triggers platform unlinking: CP/M BDOS
+            Call 19, FatFs `f_unlink()`, NextZXOS FAT `M_DELFILE`, or POSIX
+            `unlink()` / `rmdir()`).
+          - Cancelled via `[N]o` or `<ESC>`.
+       4. Rename Operations (`'R'` / `'r'`):
+          - Regular File or Subdirectory: Prompts a centered 50x7 Tier 2
+            Archetype C modal input dialog (`Enter new name for '...'`).
+          - The input buffer is pre-populated with the existing name for
+            convenient in-place editing.
+          - Pressing `<Enter>` validates the new name. If destination
+            already exists, prompts an Archetype B overwrite query.
+          - Confirmed rename invokes the platform rename backend (CP/M BDOS
+            Call 23, FatFs `f_rename()`, NextZXOS `M_RENFILE`, POSIX
+            `rename()`).
+       5. Copy Operations (`'C'` / `'c'`):
+          - Regular Files Only: Prompts 50x7 Tier 2 Archetype C modal input
+            dialog (`Enter destination copy filename`).
+          - Proposes a default target (e.g. `FILENAME.BAK` or current name).
+          - If the destination file already exists, prompts an Archetype B
+            overwrite confirmation dialog.
+          - Confirmed copy duplicates file contents to destination filename
+            via platform chunked streaming.
+       6. Create Directory Operations (`'N'` / `'n'`):
+          - Active on FAT & Hierarchical Volumes: Prompts a centered 50x7
+            Tier 2 Archetype C modal input dialog (`Create Directory`).
+          - The input buffer starts empty, allowing the user to enter the
+            new directory name (e.g. `DOCS` or `PROJECTS`).
+          - Pressing `<Enter>` submits the directory name. The backend invokes
+            platform directory creation (FatFs `f_mkdir()`, NextZXOS
+            `M_MAKEDIR`, or POSIX `mkdir(path, 0755)`).
+          - On standard CP/M flat drives (A:..P:), directory creation is
+            unsupported; pressing `'N'` is a silent no-op.
+       7. Post-Operation Invariants & Error Alerts:
+          - Upon successful Delete, Rename, Copy, or Create Directory, the
+            directory is re-scanned, pagination updated, and the grid
+            re-rendered with the highlight positioned on the target entry.
+          - If an operation fails (e.g. read-only media, directory not empty,
+            directory already exists, access denied, or disk full), a standard
+            50x7 Tier 2 Archetype A alert modal (`File Deletion Failed`,
+            `Directory Deletion Failed`, `File Rename Failed`,
+            `File Copy Failed`, or `Create Directory Failed`) is displayed.
+          - Pressing `<ESC>` during any modal aborts the operation cleanly with
+            zero filesystem changes.
+       8. Action Footer & Visual Mode Hint:
+          - When the highlight bar is active, the action footer (Row 20)
+            displays available actions:
+            - Single-Page:
+              `[ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir Enter [D:][U:]`
+            - Multi-Page:
+              `[ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir <PgUp>/<PgDn>`
+          - Prompt mode hint (Row 21) displays `[TAB]=Edit  [Enter]=OK`.
 
 10. Workspace Prompt Input & Keystroke Rendering Discipline (SE.COM Parity):
     When entering filenames, paths, or drive specs in Tier 1 directory browsers
@@ -1201,7 +1294,7 @@ content blocks rather than top-aligned text.
       `LeftPad = (ACTIVE_COLS - 1 - len(str)) / 2`).
     - All rows above `TopRow` (Rows 1..7 in 80x24) and below `TopRow + 9`
       (Rows 17..23 in 80x24) display `~`.
-    - Visual Structure (Canonical SE.COM v1.2.0 80x24 Template — see
+    - Visual Structure (Canonical SE.COM v1.2.1 80x24 Template — see
       Section 15.2 for full 1:1 24-row grid):
 ```text
 ~
@@ -1212,7 +1305,7 @@ content blocks rather than top-aligned text.
 ~
 ~
 ~                              SE - Screen Editor
-~                   version 1.2.0 (2026-11-03) (Z80 Assembly)
+~                   version 1.2.1 (2026-11-04) (Z80 Assembly)
 ~                                by Dean Jenkins
 ~
 ~                  Google Antigravity 2.26.0 & Gemini 3.8 FLASH
@@ -1235,24 +1328,24 @@ content blocks rather than top-aligned text.
       language used to create that specific SE port or binary, formatted as
       `version <version> (<date>) (<Language>)`:
       - 8-bit CP/M (`SE.COM`):
-        `version 1.2.0 (2026-11-03) (Z80 Assembly)`
+        `version 1.2.1 (2026-11-04) (Z80 Assembly)`
       - ZX Spectrum Next (`SE_NEXT.COM` / `SE.NEX` / `.se`):
-        `version 1.2.0 (2026-11-03) (Z80 Assembly)`
+        `version 1.2.1 (2026-11-04) (Z80 Assembly)`
       - 16-bit CP/M-86 (`SE.CMD`):
-        `version 1.2.0 (2026-11-03) (x86 Assembly)` (or `(C)`)
+        `version 1.2.1 (2026-11-04) (x86 Assembly)` (or `(C)`)
       - Linux Native C / CP/M C port (`se-linux` / `SEC.COM`):
-        `version 1.2.0 (2026-11-03) (C)`
+        `version 1.2.1 (2026-11-04) (C)`
       - Linux Native Python port (`se-py`):
-        `version 1.2.0 (2026-11-03) (Python)`
+        `version 1.2.1 (2026-11-04) (Python)`
       - Linux Native Rust / Ada / Algol 68 / Pascal ports (`se-rs`, `se-ada`,
         `se-a68`, `se-pas`):
-        `version 1.2.0 (2026-11-03) (Rust)` (or `(Ada)`, `(Algol 68)`,
+        `version 1.2.1 (2026-11-04) (Rust)` (or `(Ada)`, `(Algol 68)`,
         `(Pascal)`)
       Generic host OS labels (such as `(Linux)`) must not be used; each
       binary shall clearly state its predominant programming language on the
       About screen.
     - Version Harmonization: All SE variants share the exact same release
-      version number as canonical `SE.COM` (e.g. `v1.2.0`).
+      version number as canonical `SE.COM` (e.g. `v1.2.1`).
     - Dismissal: Any key press dismisses the About screen and returns to the
       Splash Screen.
 
@@ -1419,6 +1512,15 @@ content blocks rather than top-aligned text.
                `Slot Empty — Available` for unused slots.
 
 14. Plugin Manager Workspace (`[P]` from Splash):
+    - Universal Tier 1 Architecture Mandate:
+      - All SE variants—including 8-bit CP/M-80 (`SE.COM`, `SE_NEXT.COM` when
+        `PLUGIN.PRL` is loaded), 16-bit CP/M-86 (`SE.CMD`), native ZX Spectrum
+        Next (`SE.NEX`), and all 64-bit Linux variants (`se-linux`, `se-cpp`,
+        `se-rs`, `se-py`, `se-pas`, `se-ada`, `se-a68`, `se-go`, `se-for`,
+        `se-pl`, `se-lisp`, `se-java`)—implement the Plugin Manager as a
+        canonical Tier 1 full-screen workspace surface with Column 0 tildes
+        (`~`) and universal status bar on the bottom row, never as an obscured
+        or cropped Tier 2 pop-up box.
     - Invoked by pressing `P` / `p` on the Splash Screen
       (`DO_SPLASH_PLUGIN_SCREEN` / `DO_MANAGE_PLUGINS`).
     - Geometry & Centering Discipline:
@@ -1426,24 +1528,31 @@ content blocks rather than top-aligned text.
         vertically centered (`TopPad = (AvailRows - 16) / 2` = `3` rows in
         `80x24`, `11` rows in `120x40`).
       - Displays the centered title (`SE - Plugin Manager ...`), a 1-line
-        subsystem status banner (Far RAM bank, loaded slot count `[N/8]`, and
-        TPA overlay slot class `[4KB Overlaid]`), and an 8-slot registry table
-        (`Slot`, `Plugin Name`, `Type`, `Size`, `Exec Mode`, `Capabilities`,
-        `Status` `[Ready]` / `[Free]`) with active cursor selector `>[N]`.
+        subsystem status banner (Far RAM bank or Linux `Search: [...]` path,
+        loaded slot count `[N/8]`, and slot classification), and an 8-slot
+        registry table (`Slot`, `Plugin Name`, `Type`, `Size`, `Exec Mode`,
+        `Capabilities`, `Status` `[Ready]` / `[Free]`) with active cursor
+        selector `>[N]`.
     - Interactive Key Dispatch:
       - `<Up>` / `<Down>`: Move slot selector `>[0]`..`>[7]`.
-      - `<Enter>`: Load a plugin into a `[Free]` slot (opens the `.PRL`/`.OVL`
-        or native plugin directory browser) or unload a `[Ready]` slot (after
-        Tier 2 confirmation).
+      - Numeric keys `0`..`7`: Directly select target slot.
+      - `<Enter>`: Load a plugin into a `[Free]` slot (opens directory browser
+        or prompt) or unload a `[Ready]` slot.
+      - `L` / `l`: Load shared library / plugin into selected slot.
+      - `U` / `u`: Unload selected slot.
       - `A` / `a`: Invoke Action 1 (`ABOUT`) modal dialog for the selected
         plugin (if `CAP_HAS_ABOUT` is set).
       - `C` / `c`: Invoke Action 2 (`CONFIG`) configuration UI for the selected
         plugin (if `CAP_HAS_CONFIG` is set).
-      - `S` / `s`: Save active slot assignments (`SLOT0=..SLOT7=`) to
-        `PLUGIN.CFG`.
-      - `ESC`: Return to the Splash Screen.
-    - See Section 15.5 for the exact 1:1 80x24 CP/M-80 `SE.COM` Plugin Manager
-      screen layout and example screenshot.
+      - `P` / `p`: Edit dynamic plugin search path (`SEARCH_PATH`) via Tier 2
+        modal prompt (`Edit Search Path:`).
+      - `S` / `s`: Save active configuration (`SEARCH_PATH`, `AUTO_PROBE`, and
+        slot assignments `SLOT0=..SLOT7=`) to `PLUGIN.CFG`, presenting the
+        centered Tier 2 modal pop-up `Save Plugin Configuration`
+        (`[Saved to PLUGIN.CFG]`).
+      - `ESC` / `Q` / `q`: Return to the Splash Screen.
+    - See Section 15.5 for the exact 1:1 80x24 CP/M-80 and Linux SE Plugin
+      Manager screen layouts.
 
 8. Tier 2 Centered Boxed Modal Pop-ups
 --------------------------------------------------------------------------------
@@ -1523,6 +1632,73 @@ or display notifications.
      - Dismissible by any keystroke; returns user directly back to the
        open or insert directory browser workspace with input buffer preserved.
 
+     File Deletion Failed Modal Alert (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |               File Deletion Failed               |
+     +--------------------------------------------------+
+     |         Could not delete 'FILENAME.EXT'.         |
+     |        File is read-only or access denied.       |
+     |            Press any key to continue             |
+     +--------------------------------------------------+
+     ```
+     - Displays if BDOS Call 19 returns error or POSIX unlink() fails.
+     - Dismissible by any keystroke; returns user back to the browser.
+
+     Directory Deletion Failed Modal Alert (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |            Directory Deletion Failed             |
+     +--------------------------------------------------+
+     |       Could not delete directory 'DIRNAME'.      |
+     |       Directory is not empty or access denied.   |
+     |            Press any key to continue             |
+     +--------------------------------------------------+
+     ```
+     - Displays if directory is not empty (`ENOTEMPTY`, `EEXIST`, `FR_DENIED`)
+       or write access is denied.
+     - Dismissible by any keystroke; returns user back to the browser.
+
+     Create Directory Failed Modal Alert (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |             Create Directory Failed              |
+     +--------------------------------------------------+
+     |       Could not create directory 'DIRNAME'.      |
+     |       Directory exists, disk full or denied.     |
+     |            Press any key to continue             |
+     +--------------------------------------------------+
+     ```
+     - Displays if FatFs `f_mkdir()`, NextZXOS `M_MAKEDIR`, or POSIX `mkdir()`
+       returns an error.
+     - Dismissible by any keystroke; returns user back to the browser.
+
+     File Rename Failed Modal Alert (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |                File Rename Failed                |
+     +--------------------------------------------------+
+     |        Could not rename 'FILENAME.EXT'.          |
+     |        File already exists or access denied.     |
+     |            Press any key to continue             |
+     +--------------------------------------------------+
+     ```
+     - Displays if BDOS Call 23 or POSIX rename() returns error.
+     - Dismissible by any keystroke; returns user back to the browser.
+
+     File Copy Failed Modal Alert (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |                 File Copy Failed                 |
+     +--------------------------------------------------+
+     |         Could not copy 'FILENAME.EXT'.           |
+     |        Disk full, read-only, or access denied.   |
+     |            Press any key to continue             |
+     +--------------------------------------------------+
+     ```
+     - Displays if file copy stream or VFS chunk write fails.
+     - Dismissible by any keystroke; returns user back to the browser.
+
    Archetype B: Confirmation Query (`show_confirm`)
      Used for binary decisions (Save modifications?, Overwrite file?).
      Options formatted with spaces only—no slashes `/` or pipes `|`.
@@ -1568,6 +1744,36 @@ or display notifications.
        unprompted Replace All via `A`/`a`, direction-reversed via `R`/`r`
        (or `P`/`p`), and cancelled via `ESC` (`[Q]uit` is prohibited).
 
+     Delete File Confirmation Modal Dialog (50 cols x 7 rows):
+     ```text
+     +------------------------------------------------+
+     |                  Delete File                   |
+     +------------------------------------------------+
+     | Delete file: FILENAME.EXT?                     |
+     | This action is permanent and cannot be undone. |
+     |                                                |
+     |        [Y]es      [N]o      [ESC]=Cancel       |
+     +------------------------------------------------+
+     ```
+     - Displays upon pressing `'D'` (`'d'`) or `<Del>` with the directory
+       highlight bar focused on a regular file in a Tier 1 browser.
+     - Confirmed via `Y`/`y`, cancelled via `N`/`n` or `ESC`.
+
+     Delete Directory Confirmation Modal Dialog (50 cols x 7 rows):
+     ```text
+     +------------------------------------------------+
+     |                Delete Directory                |
+     +------------------------------------------------+
+     | Delete directory: DIRNAME/?                    |
+     | Directory must be empty. Cannot be undone.     |
+     |                                                |
+     |        [Y]es      [N]o      [ESC]=Cancel       |
+     +------------------------------------------------+
+     ```
+     - Displays upon pressing `'D'` (`'d'`) or `<Del>` with the directory
+       highlight bar focused on a subdirectory on FAT or hierarchical volumes.
+     - Confirmed via `Y`/`y`, cancelled via `N`/`n` or `ESC`.
+
    Archetype C: Single-Line Text Input (`show_input`)
      Used for text parameters (Find string, Replace string, Goto Line).
      Target input field enclosed in bracket pair `[  text  ]`.
@@ -1611,6 +1817,20 @@ or display notifications.
          the end of the matched block (`CUR_COL = match_col + search_len`).
        - Pressing `<Enter>` on an empty `Find: [ ... ]` input field repeats the
          most recent search pattern if one is stored (`SEARCH_LEN > 0`).
+       - Directional Navigation (Find Next vs. Find Previous / Reverse Search):
+         - Forward Search (`Ctrl+N`): Advances search forward through the
+           document towards EOF, highlighting the next match.
+         - Reverse Search / Find Previous (`Ctrl+P`): When an active search
+           query is stored (`SEARCH_LEN > 0` or active search session),
+           pressing `Ctrl+P` in editor mode dynamically reverses search
+           direction, searching backward towards document start (Row 0) and
+           wrapping around from Row 0 to EOF. When no search pattern is active,
+           `Ctrl+P` dispatches the context-aware Plugin Palette (Section 8.2).
+         - Dynamic Reversal in Replace Confirmation: When prompted with the
+           Replace Confirmation dialog (Section 8.1), pressing `'R'` / `'r'`
+           (or `'P'` / `'p'`) dynamically toggles search direction between
+           forward and backward without interrupting the active replace
+           session.
        - Both forward and reverse searches wrap around the document boundary
          (`DOC_TOTAL_LINES - 1 -> 0` or `0 -> DOC_TOTAL_LINES - 1`) back to the
          search start origin. If no occurrence of the pattern was ever found in
@@ -1673,6 +1893,61 @@ or display notifications.
        redraws the editor and status bar smoothly without a screen flash.
        Pressing `<Enter>` with an empty buffer or pressing `<ESC>` cancels and
        dismisses the modal cleanly without moving the document cursor.
+
+     Rename File Modal Dialog (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |                   Rename File                    |
+     +--------------------------------------------------+
+     | Enter new filename for 'FILENAME.EXT'            |
+     | New name: [FILENAME.EXT                  ]       |
+     | [Enter]=Rename                  [ESC]=Cancel     |
+     +--------------------------------------------------+
+     ```
+     - Pre-populates the bracketed input box with the existing filename.
+     - In-field editing allows modifying the name in place.
+     - Confirmed via `<Enter>` (`[Enter]=Rename`); canceled via `<ESC>`.
+
+     Rename Directory Modal Dialog (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |                 Rename Directory                 |
+     +--------------------------------------------------+
+     | Enter new name for directory 'DIRNAME'           |
+     | New name: [DIRNAME                       ]       |
+     | [Enter]=Rename                  [ESC]=Cancel     |
+     +--------------------------------------------------+
+     ```
+     - Pre-populates the bracketed input box with existing directory name.
+     - Strips trailing slash during editing; appends `/` on submission.
+     - Confirmed via `<Enter>` (`[Enter]=Rename`); canceled via `<ESC>`.
+
+     Copy File Modal Dialog (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |                    Copy File                     |
+     +--------------------------------------------------+
+     | Enter destination copy filename                  |
+     | Copy to:  [FILENAME.BAK                  ]       |
+     | [Enter]=Copy                    [ESC]=Cancel     |
+     +--------------------------------------------------+
+     ```
+     - Pre-populates default destination (e.g. `FILENAME.BAK`).
+     - Confirmed via `<Enter>` (`[Enter]=Copy`); canceled via `<ESC>`.
+
+     Create Directory Modal Dialog (50 cols x 7 rows):
+     ```text
+     +--------------------------------------------------+
+     |                 Create Directory                 |
+     +--------------------------------------------------+
+     | Enter new directory name to create               |
+     | Directory: [                             ]       |
+     | [Enter]=Create                  [ESC]=Cancel     |
+     +--------------------------------------------------+
+     ```
+     - Displays upon pressing `'N'` or `'n'` with the directory highlight bar
+       focused on a FAT or hierarchical filesystem.
+     - Confirmed via `<Enter>` (`[Enter]=Create`); canceled via `<ESC>`.
 
    Archetype D: Selection Menu (`show_menu` / Plugin Palette, 50 cols)
      Used for choosing from a dynamic list (Plugin Palette).
@@ -1791,6 +2066,9 @@ or display notifications.
        dynamic selection is active (1), implies solidify first. Relocates block
        text to destination cursor location and deletes the original block,
        re-establishing block bounds around the moved text at destination.
+       Upon completing the move, the document cursor is explicitly positioned
+       at the start of the relocated block `(newStartRow, newStartCol)` rather
+       than at the end of the inserted content.
      - `Ctrl+D` / `Delete`: Delete marked block range (`DO_DELETE_BLOCK`).
        Deletes all characters and lines within the highlighted block, closes
        the gap, returns cursor to block start, and clears block selection.
@@ -1801,8 +2079,8 @@ or display notifications.
        block and opens save dialog in block mode, saving only highlighted text.
      - `Ctrl+O`: Insert file at cursor into block (`DO_BLOCK_INSERT_FILE`).
        Solidifies block and streams selected file content at cursor position.
-     - `Ctrl+Y`: Beautify marked block (`DO_CTRL_Y_BEAUTIFY`). Runs source code
-       formatter restricted to the highlighted line range.
+     - `Ctrl+P` (Plugin Palette): Beautify marked block via BEAUTIFY plugin.
+       Runs source code formatter restricted to the highlighted line range.
      - `ESC`: Clear/cancel active block selection and restore normal editing.
 
 10. Canonical Keybinding Matrix & Behavior
@@ -1820,7 +2098,7 @@ or display notifications.
 | `Ctrl+L`     | `0x0C`| `KEY_CTRL_L`  | Open Goto Line Number modal dialog  |
 | `Ctrl+N`     | `0x0E`| `KEY_CTRL_N`  | Find Next search match              |
 | `Ctrl+O`     | `0x0F`| `KEY_CTRL_O`  | Open File directory browser         |
-| `Ctrl+P`     | `0x10`| `KEY_CTRL_P`  | Open context-aware Plugin Palette   |
+| `Ctrl+P`     | `0x10`| `KEY_CTRL_P`  | Find Prev (search) / Plugin Palette |
 | `Ctrl+Q`     | `0x11`| `KEY_CTRL_Q`  | Safe exit (prompts if unsaved edits)|
 | `Ctrl+R`     | `0x12`| `KEY_CTRL_R`  | Open Search & Replace modal dialog  |
 | `Ctrl+S`     | `0x13`| `KEY_CTRL_S`  | Save File to disk                   |
@@ -1828,7 +2106,7 @@ or display notifications.
 | `Ctrl+U`     | `0x15`| `KEY_CTRL_U`  | Page Up (viewport rows - 2)         |
 | `Ctrl+V`     | `0x16`| `KEY_CTRL_V`  | Page Down (viewport rows - 2)       |
 | `Ctrl+X`     | `0x18`| `KEY_CTRL_X`  | Move block directly to cursor       |
-| `Ctrl+Y`     | `0x19`| `KEY_CTRL_Y`  | Run BEAUTIFY code formatter plugin  |
+| `Ctrl+Y`     | `0x19`| (None)        | Ignored (unmapped no-op)            |
 | `ESC`        | `0x1B`| `KEY_ESC`     | Return to Splash / Cancel modal     |
 | `Enter`      | `0x0D`| `KEY_ENTER`   | Split line at cursor / Confirm modal|
 | `Backspace`  | `0x08`| `KEY_BACKSPACE`| Delete char left / join line       |
@@ -1840,6 +2118,13 @@ or display notifications.
 | `Right Arrow`| ANSI  | `KEY_RIGHT`   | Move cursor Right one character     |
 | `PgUp`       | ANSI  | `KEY_PGUP`    | Page Up (viewport rows - 2)         |
 | `PgDn`       | ANSI  | `KEY_PGDN`    | Page Down (viewport rows - 2)       |
+
+* `Ctrl+P` Context Dual-Binding: In Editor mode, when an active search query is
+  stored (`SEARCH_LEN > 0` or active search session), `Ctrl+P` functions as
+  Find Previous (reverse search direction). When no search query is active, or
+  in non-editor workspaces (e.g. Splash, Help, About, Memory Map, Config),
+  `Ctrl+P` dispatches the context-aware Plugin Palette
+  (`DO_CONTEXT_PLUGIN_POPUP`).
 
 > [!IMPORTANT]
 > Architectural Policy on Navigation Keys & WordStar Diamond Deprecation:
@@ -1891,6 +2176,11 @@ or display notifications.
      - Tier 1 Directory Filename Input Boxes (Section 7.9): Deletes the
        character directly under the cursor inside `[  ]`, shifting trailing
        text left without moving the cursor index; blocked at end of input text.
+     - Tier 1 Directory Grid Highlight Context (Section 7.9): When the
+       directory highlight bar is active (`focus_grid == TRUE`), pressing
+       `Delete` (or `'D'` / `'d'`) initiates the Tier 2 Archetype B Delete
+       File confirmation dialog for the highlighted file (`Ctrl+D` is not
+       used for file deletion in grid highlight mode).
      - Tier 2 Modal Input Dialogs (Archetype C, Section 8.3): `Delete` (`0x7F`)
        acts as Backspace, erasing the character preceding the cursor in the
        linear input buffer.
@@ -1920,11 +2210,56 @@ or display notifications.
      `Ctrl+D`, `Ctrl+E`, `Ctrl+X`) are strictly not supported for navigation
      in any editor workspace or modal input dialog.
 
-3. Escape Sequence Tokenization & Leakage Prevention:
+3. Operational Descriptions for Directory Grid Highlight Keys:
+   When navigating the file grid in Tier 1 directory browsers (Section 7.9):
+   - Command Case-Insensitivity: All command keystrokes ('D', 'R', 'C', 'N')
+     are strictly case-insensitive, accepting uppercase or lowercase equally
+     ('D'/'d', 'R'/'r', 'C'/'c', 'N'/'n').
+   - `<Enter>`: Accepts highlighted file to open or save (or navigates into
+     directory entry ending in `/`).
+   - `<Tab>`: Toggles focus back to the bracketed filename input box `[...]`.
+   - `<ESC>`: Cancels directory browser and returns to previous screen.
+   - `'D'` / `'d'` (or `<Del>`): Initiates Delete File (or Delete Directory for
+     subdirectories on FAT/hierarchical filesystems) via Tier 2 Archetype B.
+   - `'R'` / `'r'`: Initiates Rename File (or Rename Directory on
+     FAT/hierarchical filesystems) via Tier 2 Archetype C modal.
+   - `'C'` / `'c'`: Initiates Copy File via Tier 2 Archetype C modal (copying
+     directories is not supported).
+   - `'N'` / `'n'`: Initiates Create Directory on FAT and hierarchical
+     filesystems via Tier 2 Archetype C modal input dialog. On standard CP/M
+     flat drives (A:..P:), directory creation is unsupported and ignored.
+   - Arrow Keys: Navigates cell highlight across grid columns and rows.
+   - `PgUp` / `PgDn`: Advances or steps back full directory pages.
+
+4. Escape Sequence Tokenization & Leakage Prevention:
    - Atomic Escape Sequence Parsing:
      All terminal implementations (CP/M BIOS, Linux POSIX stdin, Next)
      must discretely tokenize multi-byte escape sequences (e.g. `\x1b[A`,
      `\x1b[B`, `\x1b[C`, `\x1b[D`, `\x1b[1~`..`\x1b[6~`, `\x1bOA`..`\x1bOF`).
+   - Standalone ESC Disambiguation & Peeking Timeout:
+     In VT100/ANSI terminals, both a standalone press of the `ESC` key
+     (`0x1B`) and multi-byte escape sequences share the identical initial byte
+     `0x1B` (`27`). To distinguish between a user pressing standalone `ESC`
+     (e.g. to exit the editor mode and return to the Splash screen, cancel a
+     modal dialog, or unmark an active text block) and the start of an ANSI
+     sequence (such as `\x1b[A` for Up Arrow or `\x1b[5~` for Page Up), input
+     decoders must employ a non-blocking or timed peeking poll:
+     1. When `0x1B` is dequeued from the console input stream, the decoder must
+        immediately initiate a short timed read/poll on the input descriptor
+        with a timeout window of 25–50 ms (e.g. `poll(&pfd, 1, 30)` in POSIX).
+     2. If no subsequent byte arrives before the timeout expires (timed read
+        returns timeout / -1), the event is unambiguously resolved as a
+        standalone `ESC` keypress (`KEY_ESC`), promptly triggering the
+        associated UI action (Splash screen return, dialog dismissal, or block
+        cancellation).
+     3. If a trailing byte arrives within the timeout window:
+        - If the byte is `[` (CSI) or `O` (SS3), sequence decoding proceeds
+          immediately without delay to parse the sequence body.
+        - If the byte is an unrecognized modifier, the decoder either ungets
+          the byte or resolves the sequence per the terminal standard.
+     4. This timed disambiguation algorithm guarantees crisp response when the
+        user presses `ESC` while eliminating accidental triggers when cursor
+        navigation or editing keys are pressed in rapid succession.
    - Anti-Leakage Invariant:
      When an escape sequence begins with `ESC` followed by `[` or `O`, the
      input decoder must wait with sufficient timeout to assemble the entire
@@ -1937,7 +2272,7 @@ or display notifications.
      parameters) be leaked back into the console stream as regular typed
      keystrokes, as doing so corrupts document text buffers.
 
-4. Using the Non-Standard ZX Spectrum Next Keyboard:
+5. Using the Non-Standard ZX Spectrum Next Keyboard:
    Unlike standard PC or VT100 terminal keyboards that provide dedicated
    `Ctrl`, `Esc`, `Tab`, `Home`, `End`, `PgUp`, `PgDn`, and separate
    `Backspace` / `Delete` keys, the ZX Spectrum Next features a non-standard
@@ -2040,8 +2375,27 @@ or display notifications.
    | `Ctrl+V` (`PgDn`)| `GRAPH` (`CS+9`) / `EXTEND+V`     | Page Down         |
    | `Ctrl+W`        | `EXTEND + W` (`Sym Shift + W`)     | Close to splash   |
    | `Ctrl+X`        | `EXTEND + X` (`Sym Shift + X`)     | Move marked block |
-   | `Ctrl+Y`        | `EXTEND + Y` (`CS + SS + Y`)       | Beautify code     |
-   | `Ctrl+Z`        | `EXTEND + Z` (`CS + SS + Z`)       | Plugin Manager    |
+   | `Ctrl+Y`        | (None / Ignored)                   | Ignored (No-op)   |
+   | `Ctrl+Z`        | (None / Ignored)                   | Ignored (No-op)   |
+
+   > [!IMPORTANT]
+   > **`Ctrl+Y` (`0x19`) Inaction Mandate (All Profiles)**:
+   > `Ctrl+Y` is NOT bound to the Beautifier subsystem in Editor Mode across
+   > all SE profiles. In Editor Mode, `Ctrl+Y` is explicitly ignored (treated
+   > as an unmapped no-op). Document and block beautification are accessible
+   > exclusively via the Plugin Palette (`Ctrl+P`) or the Plugin Manager
+   > workspace from the Splash Screen (`P`/`p`).
+
+   > [!IMPORTANT]
+   > **`Ctrl+Z` (`0x1A`) Inaction Mandate (All Profiles)**:
+   > `Ctrl+Z` is NOT bound to the Plugin Manager in Editor Mode across all
+   > SE profiles. In Editor Mode, `Ctrl+Z` is explicitly ignored (treated
+   > as a no-op). Furthermore, `Ctrl+Z` is NOT bound to stopping or
+   > suspending the process in terminal environments (e.g. `SIGTSTP` is
+   > not triggered; process execution continues uninterrupted). The Plugin
+   > Manager workspace is accessible exclusively from the startup Splash
+   > Screen via `P`/`p` (or via `Ctrl+W` to return to splash from Editor
+   > Mode).
 
 11. The Eleven UI/UX Anti-Patterns Checklist
 --------------------------------------------------------------------------------
@@ -2442,6 +2796,25 @@ specific architectural adaptations.
        path exceeds `box_width`, the bracketed input box provides horizontal
        in-field scrolling so the user can inspect, edit, or submit the full
        pathname.
+    - File & Directory Operations on Native and FAT Filesystems:
+      When executing in-browser management operations (Section 7.9):
+      - Deletion: POSIX variants invoke `unlink(path)` for regular files and
+        `rmdir(path)` for subdirectories via `HalStorageDeleteFile` /
+        `HalStorageDeleteDir`. On FAT volumes, plugins invoke `f_unlink()`.
+        Errors (`ENOENT`, `EACCES`, `ENOTEMPTY`, `EPERM`) trigger Tier 2
+        Archetype A failure alerts. Parent directory `../` is immutably
+        protected against deletion.
+      - Renaming: POSIX variants invoke `rename(old, new)` via
+        `HalStorageRenameFile`. On FAT volumes, plugins invoke `f_rename()`.
+        Applies to regular files and subdirectories (excluding `../`). Errors
+        (`EACCES`, `EPERM`, `EEXIST`) trigger Tier 2 Archetype A alerts.
+      - Copying: Performed strictly on regular files via stream copy or
+        `copy_file_range()`. Directory copying is unsupported.
+      - Directory Creation: POSIX variants invoke `mkdir(path, 0755)` via
+        `HalStorageCreateDir`. On FAT volumes, plugins invoke FatFs
+        `f_mkdir()` (or NextZXOS `M_MAKEDIR`). Errors (`EEXIST`, `ENOSPC`,
+        `EACCES`, `EROFS`) trigger Tier 2 Archetype A failure alerts.
+        Directory creation is not available on flat CP/M volumes.
 
 3. Foreign Filesystems via Modular Plugins:
    - Different platforms operate on different native filesystems, but foreign
@@ -2536,17 +2909,17 @@ specific architectural adaptations.
    version number and build date line on the Tier 1 About screen
    (Section 7.12). For example:
    - `SE.COM` / `SE_NEXT.COM` / `SE.NEX` / `.se`:
-     `version 1.2.0 (2026-11-03) (Z80 Assembly)`
+     `version 1.2.1 (2026-11-04) (Z80 Assembly)`
    - `SE.CMD`:
-     `version 1.2.0 (2026-11-03) (x86 Assembly)` (or `(C)`)
+     `version 1.2.1 (2026-11-04) (x86 Assembly)` (or `(C)`)
    - `se-linux` / `SEC.COM`:
-     `version 1.2.0 (2026-11-03) (C)`
+     `version 1.2.1 (2026-11-04) (C)`
    - `se-py`:
-     `version 1.2.0 (2026-11-03) (Python)`
+     `version 1.2.1 (2026-11-04) (Python)`
    - `se-rs` / `se-ada` / `se-a68` / `se-pas`:
-     `version 1.2.0 (2026-11-03) (Rust)` (or `(Ada)`, `(Algol 68)`, `(Pascal)`)
+     `version 1.2.1 (2026-11-04) (Rust)` (or `(Ada)`, `(Algol 68)`, `(Pascal)`)
    All SE variants shall share the identical version number as canonical
-   `SE.COM` (e.g. `v1.2.0`). Generic host OS labels (such as `(Linux)`) must
+   `SE.COM` (e.g. `v1.2.1`). Generic host OS labels (such as `(Linux)`) must
    not be used; each binary shall clearly state its predominant programming
    language on the About screen.
 
@@ -2605,6 +2978,24 @@ specific architectural adaptations.
      - See `docs/ARCHITECTURE.md` (Section 7) for the complete technical
        specification of the CP/M-80 plugin mechanism and cross-platform plugin
        architecture.
+   - Avoidance of Builtin Plugins in Preference to Loadable .so Plugins:
+     - While the Plugin Manager UI logic is builtin for non-CP/M executables,
+       hardcoded in-memory plugins (e.g. built-in WORDCNT, ROT13, BEAUTIFY)
+       should be strictly avoided in preference to using loadable `.so`
+       plugins for Linux SE variants.
+     - All plugin functionality must be packaged as external shared libraries
+       adhering to the 64-bit System V C ABI (`src/include/se_plugin_abi.h`).
+     - All plugin slots (0..7) start unpopulated by default, and plugins are
+       discovered and bound dynamically at startup via `plugin_autoload_mgr()`.
+   - Universal Tier 1 Screen Architecture Across All Variants:
+     - All SE variants—including 8-bit CP/M-80 (`SE.COM`, `SE_NEXT.COM` when
+       `PLUGIN.PRL` is loaded), 16-bit CP/M-86 (`SE.CMD`), and all 64-bit
+       Linux variants (`se-linux`, `se-cpp`, `se-rs`, `se-py`, `se-pas`,
+       `se-ada`, `se-a68`, `se-go`, `se-for`, `se-pl`, `se-lisp`, `se-java`)—
+       present the Plugin Manager as a full-screen Tier 1 workspace with
+       Column 0 tilde (`~`) discipline and the universal status bar at the
+       bottom row. Transient operations (loading, path prompt, config save)
+       use Tier 2 centered modal pop-ups over this workspace.
 
 15. Canonical Screen Layouts (SE.COM & Target Profiles)
 --------------------------------------------------------------------------------
@@ -2650,7 +3041,7 @@ and its target profiles.
        `PRINT_SPLASH_PREFIX` (`19` spaces after `~` in `80x24`; `39` spaces
        after `~` in `120x40`).
 
-3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.0):
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.1):
 ```text
 ~
 ~                              SE - Screen Editor
@@ -2778,7 +3169,7 @@ and its target profiles.
        `LeftPad = (ACTIVE_COLS - 1 - len(str)) / 2` spaces:
        - Screen Row 8 (`"SE - Screen Editor"`, 18 chars): `30` spaces (`80x24`)
          or `50` spaces (`120x40`).
-       - Screen Row 9 (`"version 1.2.0 (2026-11-03) (Z80 Assembly)"`, 41 chars):
+       - Screen Row 9 (`"version 1.2.1 (2026-11-04) (Z80 Assembly)"`, 41 chars):
          `19` spaces (`80x24`) or `39` spaces (`120x40`).
        - Screen Row 10 (`"by Dean Jenkins"`, 15 chars): `32` spaces (`80x24`)
          or `52` spaces (`120x40`).
@@ -2794,7 +3185,7 @@ and its target profiles.
    - Universal Status Bar:
      - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`).
 
-3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.0):
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.1):
 ```text
 ~
 ~
@@ -2804,7 +3195,7 @@ and its target profiles.
 ~
 ~
 ~                              SE - Screen Editor
-~                   version 1.2.0 (2026-11-03) (Z80 Assembly)
+~                   version 1.2.1 (2026-11-04) (Z80 Assembly)
 ~                                by Dean Jenkins
 ~
 ~                  Google Antigravity 2.26.0 & Gemini 3.8 FLASH
@@ -2825,7 +3216,7 @@ and its target profiles.
 4. Notes for Other Profiles:
    - Predominant Programming Language Tag (Content Row 2 / Screen Row 9):
      All SE variants share the identical release version number and date as
-     canonical `SE.COM` (e.g. `version 1.2.0 (2026-11-03)`), appending their
+     canonical `SE.COM` (e.g. `version 1.2.1 (2026-11-04)`), appending their
      predominant implementation language in parentheses:
      - `SE.COM`, `SE_NEXT.COM`, `SE.NEX`, `.se`: `(Z80 Assembly)`
      - `SE.CMD`: `(x86 Assembly)` (or `(C)`)
@@ -2897,7 +3288,7 @@ and its target profiles.
      - Optional Pagination Row (shown only when `DIR_PAGE_COUNT >= 2`):
        `~  [Page <cur>/<total>]  <PgUp>/<PgDn>=Page`
      - Command & Filter Hint Row (`STR_ESC_CANCEL_TXT`, prefixed by `~  `):
-       `[ESC]=Cancel  Enter [d:][u:][pattern] to list`
+       `[ESC]=Cancel  Enter [D:][U:][pattern] to list`
        `(e.g. B:, C1:, 1C:, *.TXT)`
      - Filename Input Row (`DRAW_FILENAME_BOX`):
        - Starts with `~  `, followed by `Enter filename to open:` rendered in
@@ -2916,7 +3307,7 @@ and its target profiles.
      - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`), with
        Status Bar Field 4 displaying `Free: <N> KB`.
 
-3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.0,
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.1,
    42 Files on Drive J:, Single-Page):
 ```text
 ~
@@ -2936,7 +3327,7 @@ and its target profiles.
 ~  WORDCNT.OVL    ZMC.COM        
 ~
 ~------------------------------------------------------------------------------
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
 ~  Enter filename to open: [J0:                 ]  [TAB]=Select File          
 ~
 ~
@@ -2948,7 +3339,7 @@ and its target profiles.
 4. Notes for Other Profiles:
    - Native Path & Filter Hint Adaptation:
      - Standard CP/M profiles (`SE.COM`, `SE_NEXT.COM`, `SEC.COM`) display
-       CP/M drive, user area, and wildcard syntax (`[d:][u:][pattern]`) and
+       CP/M drive, user area, and wildcard syntax (`[D:][U:][pattern]`) and
        preload `<Drive><User>:` (e.g. `J0:`) in the 20-character input box.
      - Native ZX Spectrum Next (`SE.NEX`, `.se`): Under `IFDEF
        TARGET_NEXT_NATIVE`, CP/M user areas do not exist; the hint line adapts
@@ -2995,7 +3386,7 @@ and its target profiles.
    - Universal Status Bar:
      - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`).
 
-3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.0):
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.1):
 ```text
 ~                         SE.COM - Extended Memory Map
 ~   HBIOS: RomWBW v3.6 | OS: CP/M 2.2 | RAM: 512 KB (16x32K) | SE: 448 KB
@@ -3029,11 +3420,13 @@ and its target profiles.
      CP/M-86 (`SE.CMD`), and 64-bit Linux (`se-linux`, `se-py`, `se-rs`,
      `se-ada`, `se-a68`, `se-pas`) targets.
 
-15.5 CP/M-80 `SE.COM` — Plugin Manager Screen Layout (`DO_MANAGE_PLUGINS`)
+15.5 CP/M-80 & Linux SE — Plugin Manager Screen Layout (`DO_MANAGE_PLUGINS`)
 --------------------------------------------------------------------------------
 1. Source Reference:
-   - Renderer: `DO_MANAGE_PLUGINS`, `RENDER_PM_SCREEN`, `PRINT_PM_PREFIX`,
-     `PRINT_PM_SLOT_ROW` (`plugins/plugin.asm`)
+   - CP/M-80 Renderer: `DO_MANAGE_PLUGINS`, `RENDER_PM_SCREEN`,
+     `PRINT_PM_PREFIX`, `PRINT_PM_SLOT_ROW` (`plugins/plugin.asm`)
+   - Linux SE Renderer: `plugin_manager_ui` (`src/core/plugin_mgr.c`,
+     `ports/*/se_plugin_mgr.*`)
    - Content Line Count: `PM_SCREEN_LINES = 16`
 
 2. Vertical & Horizontal Geometry Metrics:
@@ -3051,7 +3444,7 @@ and its target profiles.
    - Universal Status Bar:
      - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`).
 
-3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.0):
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.1):
 ```text
 ~
 ~
@@ -3079,7 +3472,35 @@ and its target profiles.
  | (Untitled)*    |  80x24 | CP/M  | Free: 63 KB     | Line    1/1    Col 4   | 
 ```
 
-4. Notes on Status Banner & Profile Adaptations:
+4. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, Linux SE):
+```text
+~
+~
+~
+~              SE - Plugin Manager (64-Bit Dynamic Shared Objects)
+~
+~   Search: [plugins:./plugins:.]                         Loaded: [1/8]
+~
+~   Slot Plugin Name      Type   Size    Exec Mode  Capabilities     Status 
+~   ----+----------------+------+-------+----------+---------------+--------
+~   >[0] ROT13            SO     16384B  SHARED LIB Doc Mutate       [Ready] 
+~    [1] (empty slot)     --     --      --         --               [Free] 
+~    [2] (empty slot)     --     --      --         --               [Free] 
+~    [3] (empty slot)     --     --      --         --               [Free] 
+~    [4] (empty slot)     --     --      --         --               [Free] 
+~    [5] (empty slot)     --     --      --         --               [Free] 
+~    [6] (empty slot)     --     --      --         --               [Free] 
+~    [7] (empty slot)     --     --      --         --               [Free] 
+~
+~ [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   [S]=Save Config   [Q]=Exit
+~
+~
+~
+~
+ | (Untitled)*    |  80x24 | LINUX | Free: 256 MB    | Line    1/1    Col 4   | 
+```
+
+5. Notes on Status Banner & Profile Adaptations:
    - `TPA Slot: [4KB Overlaid]`: Denotes the standard 4 KB TPA overlay size
      class (`CAP_SIZE_4K`) executed inside the 5,120-byte `LINE_STORAGE` buffer
      in Base TPA (see `docs/ARCHITECTURE.md` Section 7.5).
@@ -3087,6 +3508,11 @@ and its target profiles.
      Linux ports), the summary line and `Exec Mode` / `Type` columns adapt to
      the target's plugin mechanism (e.g. `16-bit PRL/OVL` on `SE.CMD` or
      `dlopen .so` / native module on 64-bit Linux).
+   - On 64-bit Linux ports, the status frame displays the active `SEARCH_PATH`
+     (`Search: [plugins:./plugins:.]`), provides keybindings
+     `[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]=Exit`, and
+     serializes configuration to `PLUGIN.CFG` via `[S]` with modal feedback
+     `[Saved to PLUGIN.CFG]`.
 
 15.6 CP/M-80 `SE.COM` — Configuration Screen Layout (`SHOW_CONFIG_SCREEN`)
 --------------------------------------------------------------------------------
@@ -3116,7 +3542,7 @@ and its target profiles.
    - Universal Status Bar:
      - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`).
 
-3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.0,
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.1,
    Default with No `SE.CFG`):
 ```text
 ~
@@ -3199,7 +3625,7 @@ and its target profiles.
    - Universal Status Bar:
      - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`).
 
-3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.0):
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.1):
 ```text
 ~===============================================================================
 ~                               EDITOR MODE KEYS
@@ -3208,7 +3634,6 @@ and its target profiles.
 ~    Ctrl+O           Open file screen        Ctrl+S          Save file screen
 ~    Ctrl+W           Close file to splash    Ctrl+Q          Quit to CP/M
 ~    Ctrl+K           Help / Solidify block   Ctrl+P          Plugins pop-up
-~    Ctrl+Z           Plugin Manager          Ctrl+Y          Beautify text
 ~  NAVIGATION & SEARCH:
 ~    Arrow Keys       Move Up/Down/Left/Right Ctrl+A / Home   Start of line
 ~    Ctrl+U / PgUp    Page Up                 Ctrl+E / End    End of line
@@ -3223,6 +3648,7 @@ and its target profiles.
 ~    Ctrl+C / Ctrl+X  Copy / Move block       ESC             Clear block
 ~-------------------------------------------------------------------------------
 ~                          Press any key to continue
+~
 ~
  | (Untitled)     |  80x24 | CP/M  | Free: 63 KB     | Line    1/1    Col 0   | 
 ```
@@ -3252,7 +3678,7 @@ and its target profiles.
    - Universal Status Bar:
      - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`).
 
-3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.0,
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.1,
    44 Files on Drive J:, Single-Page):
 ```text
 ~
@@ -3273,7 +3699,7 @@ and its target profiles.
 ~
 ~------------------------------------------------------------------------------
 ~  Format: [CP/M]   [^F]=Toggle Format
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
 ~  Enter filename to save: [J0:                 ]  [TAB]=Select File          
 ~
 ~
@@ -3306,7 +3732,7 @@ and its target profiles.
      - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`),
        reflecting current document state (`(Untitled)*`) and cursor position.
 
-3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.0,
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.1,
    44 Files on Drive J:, Single-Page):
 ```text
 ~
@@ -3327,7 +3753,7 @@ and its target profiles.
 ~
 ~------------------------------------------------------------------------------
 ~  Format: [CP/M]   [^F]=Toggle Format
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
 ~  Enter filename to save: [J0:                 ]  [TAB]=Select File          
 ~
 ~
@@ -3357,7 +3783,7 @@ and its target profiles.
      - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`),
        reflecting current document state (`(Untitled)*`) and cursor position.
 
-3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.0,
+3. Exact 80x24 Screen Layout (1:1 Character Grid, Rows 1..24, SE.COM v1.2.1,
    44 Files on Drive J:, Single-Page):
 ```text
 ~
@@ -3377,7 +3803,7 @@ and its target profiles.
 ~  UP.SUB         VFSTEST.COM    WORDCNT.OVL    ZMC.COM        
 ~
 ~------------------------------------------------------------------------------
-~  [ESC]=Cancel  Enter [d:][u:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
+~  [ESC]=Cancel  Enter [D:][U:][pattern] to list (e.g. B:, C1:, 1C:, *.TXT)
 ~  Enter filename to insert: [J0:                 ]  [TAB]=Select File          
 ~
 ~

@@ -228,7 +228,8 @@ PROC render status bar = VOID: (
       INT chs = (ec >= sc | ec - sc | 0);
       field4 := "Sel: " + whole(chs, 0) + (chs = 1 | " char" | " chars")
     ELSE
-      INT lns = (er - sr) + 1;
+      INT raw lns = er - sr;
+      INT lns := (ec > 0 | raw lns + 1 | (raw lns = 0 | 1 | raw lns));
       field4 := "Sel: " + whole(lns, 0) + (lns = 1 | " line" | " lines")
     FI
   ELIF get block mode = block mode solidified THEN
@@ -246,7 +247,8 @@ PROC render status bar = VOID: (
         field4 := "Block: " + whole(chs, 0) + " chars"
       FI
     ELSE
-      INT lns = (er - sr) + 1;
+      INT raw lns = er - sr;
+      INT lns := (ec > 0 | raw lns + 1 | (raw lns = 0 | 1 | raw lns));
       IF lns = 1 THEN
         field4 := "Block: 1 line"
       ELIF lns >= 100 THEN
@@ -352,10 +354,9 @@ PROC render centered text block = ([] STRING blk lines, INT block width) VOID: (
   "                               EDITOR MODE KEYS                         ",
   "========================================================================",
   "  FILE & SYSTEM:                                                        ",
-  "    Ctrl+O           Open file screen      Ctrl+S         Save file screen",
-  "    Ctrl+W           Close file to splash  Ctrl+Q         Quit to OS      ",
-  "    Ctrl+K           Help / Solidify block Ctrl+P         Plugins pop-up  ",
-  "    Ctrl+Z           Plugin Manager        Ctrl+Y         Beautify text   ",
+  "    Ctrl+O           Open file screen     Ctrl+S          Save file screen",
+  "    Ctrl+W           Close file to splash Ctrl+Q          Quit to OS      ",
+  "    Ctrl+K           Help / Solidify block Ctrl+P          Plugins pop-up  ",
   "  NAVIGATION & SEARCH:                                                  ",
   "    Arrow Keys       Move cursor           Ctrl+A / Home  Start of line   ",
   "    Ctrl+U / PgUp    Page Up               Ctrl+E / End   End of line     ",
@@ -391,10 +392,10 @@ PROC show help screen = VOID: (
 
 [] STRING about lines = (
   "               SE - Screen Editor",
-  "     version 1.2.0 (2026-11-03) (Algol-68)",
+  "     version 1.2.1 (2026-11-04) (Algol-68)",
   "                 by Dean Jenkins",
   "",
-  "Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
+  "  Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
   "",
   "   Open source software under the MIT License",
   "",
