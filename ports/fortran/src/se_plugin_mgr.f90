@@ -105,6 +105,7 @@ module se_plugin_mgr
     character(len=16) :: name = ""
     character(len=48) :: description = ""
     integer(c_int16_t) :: capabilities = 0_c_int16_t
+    integer(c_int64_t) :: file_size = 0_c_int64_t
   end type PluginSlot
 
   abstract interface
@@ -650,6 +651,9 @@ contains
       gSlots(slot)%description(l:l) = desc_fptr%description(i)
     end do
 
+    gSlots(slot)%file_size = 0_c_int64_t
+    inquire(file=trim(soPath), size=gSlots(slot)%file_size)
+
     res = slot
   end function pluginLoadSoIntoSlot
 
@@ -1130,63 +1134,101 @@ contains
   end subroutine showPluginPaletteCtx
 
   subroutine pluginManagerUI()
-    integer :: activeRows, activeCols, top, left, width, height
-    integer :: prevSplash, k, sel, i, dummy
+    integer :: prevSplash, k, sel, i, dummy, activeCount
+    character(len=80) :: lines(16)
     character(len=256) :: lineStr, pathBuf
-    character(len=64) :: typeStr, statusStr, nameStr
+    character(len=16) :: nameStr
+    character(len=6) :: typeStr
+    character(len=7) :: sizeStr
+    character(len=10) :: modeStr
+    character(len=15) :: capStr
+    character(len=32) :: spDisp
     character :: marker
+    integer(c_int16_t) :: caps
 
     prevSplash = getIsSplashScreen()
     call setIsSplashScreen(1)
     call halConsoleSetCursorVis(0)
 
-    call halConsoleGetSize(activeRows, activeCols)
-    width = 60
-    height = 16
-    top = 1
-    if (activeRows - 1 > height) top = (((activeRows - 1) - height) / 2) + 1
-    left = 1
-    if (activeCols > width) left = ((activeCols - width) / 2) + 1
     sel = 0
 
     do
-      call modalDrawFrame(top, left, width, height, "Plugin Manager")
+      activeCount = 0
+      do i = 0, 7
+        if (gSlots(i)%active) activeCount = activeCount + 1
+      end do
 
-      write(lineStr, '("  Search: ", A46)') gPluginSearchPath(1:46)
-      call modalDrawRowLeft(top + 2, left, width, trim(lineStr))
+      spDisp = gPluginSearchPath(1:min(len_trim(gPluginSearchPath), 32))
 
-      call modalDrawRowLeft(top + 3, left, width, &
-        "   Slot  Name      Status      Type")
+      lines(1) = &
+        "              SE - Plugin Manager (64-Bit Dynamic Shared Objects)"
+      lines(2) = ""
+      write(lines(3), &
+        '("   Search: [", A32, "]                Loaded: [", I1, "/8]")') &
+        spDisp, activeCount
+      lines(4) = ""
+      lines(5) = &
+        "   Slot Plugin Name      Type   Size    Exec Mode  " // &
+        "Capabilities     Status "
+      lines(6) = &
+        "   ----+----------------+------+-------+----------+" // &
+        "---------------+--------"
 
       do i = 0, 7
-        typeStr = "---"
-        statusStr = "(empty)"
-        nameStr = "--------"
-
-        if (gSlots(i)%active) then
-          statusStr = "Active"
-          if (gSlots(i)%is_builtin) then
-            typeStr = "Builtin"
-          else
-            typeStr = "Shared Lib"
-          end if
-          nameStr = gSlots(i)%name
-        end if
-
         if (i == sel) then
           marker = '>'
         else
           marker = ' '
         end if
 
-        write(lineStr, '("  ", A1, "[", I1, "]   ", A8, "  ", A10, "  ", A)') &
-          marker, i, nameStr(1:8), statusStr(1:10), trim(typeStr)
-        call modalDrawRowLeft(top + 4 + i, left, width, trim(lineStr))
+        if (gSlots(i)%active) then
+          nameStr = gSlots(i)%name
+          if (gSlots(i)%is_builtin) then
+            typeStr = "BUILTIN"
+            modeStr = "BUILTIN"
+          else
+            typeStr = "SO"
+            modeStr = "SHARED LIB"
+          end if
+          if (gSlots(i)%file_size > 0_c_int64_t) then
+            write(sizeStr, '(I0, "B")') gSlots(i)%file_size
+          else
+            sizeStr = "--"
+          end if
+          caps = gSlots(i)%capabilities
+          if (iand(caps, 4_c_int16_t) /= 0 .and. &
+              iand(caps, 8_c_int16_t) /= 0) then
+            capStr = "Doc, Modal"
+          else if (iand(caps, 4_c_int16_t) /= 0) then
+            capStr = "Doc Mutate"
+          else if (iand(caps, 8_c_int16_t) /= 0) then
+            capStr = "Modal UI"
+          else if (iand(caps, 1_c_int16_t) /= 0) then
+            capStr = "Filter"
+          else if (iand(caps, 2_c_int16_t) /= 0) then
+            capStr = "Read Only"
+          else
+            capStr = "Standard"
+          end if
+
+          write(lines(7 + i), &
+            '("  ", A1, "[", I1, "] ", A16, " ", A6, " ", A7, " ", A10, &
+            & " ", A15, " [Ready] ")') &
+            marker, i, nameStr, typeStr, sizeStr, modeStr, capStr
+        else
+          write(lines(7 + i), &
+            '("  ", A1, "[", I1, "] ", A16, " ", A6, " ", A7, " ", A10, &
+            & " ", A15, " [Free]  ")') &
+            marker, i, "(empty slot)", "--", "--", "--", "--"
+        end if
       end do
 
-      call modalDrawHorizBorder(top + 12, left, width)
-      call modalDrawRowCentered(top + 13, left, width, &
-        "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]")
+      lines(15) = ""
+      lines(16) = &
+        " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   " // &
+        "[S]=Save Config   [Q]=Exit"
+
+      call renderCenteredTextBlock(lines, 16, 75)
       call halConsoleFlush()
 
       k = halKeyboardWaitKey()
@@ -1245,9 +1287,9 @@ contains
     end do
 
     call setIsSplashScreen(prevSplash)
+    call clearScreen()
     if (prevSplash == 0) then
       call halConsoleSetCursorVis(1)
-      call clearScreen()
       call renderAllLines()
     end if
   end subroutine pluginManagerUI
