@@ -240,6 +240,193 @@ package body Se_Plugin_Mgr is
 
    G_Slots                : array (0 .. PLUGIN_MAX_SLOTS - 1) of Plugin_Slot;
    G_Registry_Initialized : Boolean := False;
+   G_Plugin_Search_Path     : String (1 .. 256) :=
+     "plugins:./plugins:." & (20 .. 256 => ' ');
+   G_Plugin_Search_Path_Len : Natural := 19;
+   G_Plugin_Auto_Probe      : Boolean := True;
+
+   function Resolve_So_Path
+     (Name : String; Out_Path : out String; Out_Len : out Natural)
+      return Boolean
+   is
+      Has_Slash : Boolean := False;
+   begin
+      Out_Len := 0;
+      if Name'Length = 0 then
+         return False;
+      end if;
+
+      for C of Name loop
+         if C = '/' then
+            Has_Slash := True;
+            exit;
+         end if;
+      end loop;
+
+      if Has_Slash then
+         if Se_Hal.Hal_Storage_File_Exists (Name) then
+            Out_Len := Natural'Min (Name'Length, Out_Path'Length);
+            Out_Path (Out_Path'First .. Out_Path'First + Out_Len - 1) :=
+              Name (Name'First .. Name'First + Out_Len - 1);
+            return True;
+         end if;
+         return False;
+      end if;
+
+      declare
+         Dot_Pos : Natural := 0;
+         Base    : String := Name;
+      begin
+         for J in Base'Range loop
+            if Base (J) = '.' then
+               Dot_Pos := J;
+               exit;
+            end if;
+         end loop;
+
+         declare
+            Name_Only : constant String :=
+              (if Dot_Pos > 0
+               then To_Lower (Base (Base'First .. Dot_Pos - 1))
+               else To_Lower (Base));
+            Sp_Str : constant String :=
+              G_Plugin_Search_Path (1 .. G_Plugin_Search_Path_Len);
+            Start_Idx : Positive := Sp_Str'First;
+         begin
+            while Start_Idx <= Sp_Str'Last loop
+               declare
+                  Colon_Idx : Natural := 0;
+               begin
+                  for K in Start_Idx .. Sp_Str'Last loop
+                     if Sp_Str (K) = ':' then
+                        Colon_Idx := K;
+                        exit;
+                     end if;
+                  end loop;
+
+                  declare
+                     End_Idx : constant Natural :=
+                       (if Colon_Idx > 0 then Colon_Idx - 1 else Sp_Str'Last);
+                     Raw_Dir : constant String :=
+                       Sp_Str (Start_Idx .. End_Idx);
+                     Dir : constant String :=
+                       Ada.Strings.Fixed.Trim (Raw_Dir, Ada.Strings.Both);
+                  begin
+                     if Dir'Length > 0 then
+                        if Name'Length >= 3
+                          and then Name (Name'Last - 2 .. Name'Last) = ".so"
+                        then
+                           declare
+                              P : constant String := Dir & "/" & Name;
+                           begin
+                              if Se_Hal.Hal_Storage_File_Exists (P) then
+                                 Out_Len := Natural'Min
+                                   (P'Length, Out_Path'Length);
+                                 Out_Path (Out_Path'First ..
+                                           Out_Path'First + Out_Len - 1) :=
+                                   P (P'First .. P'First + Out_Len - 1);
+                                 return True;
+                              end if;
+                           end;
+                        end if;
+
+                        declare
+                           P : constant String :=
+                             Dir & "/" & Name_Only & ".so";
+                        begin
+                           if Se_Hal.Hal_Storage_File_Exists (P) then
+                              Out_Len := Natural'Min
+                                (P'Length, Out_Path'Length);
+                              Out_Path (Out_Path'First ..
+                                        Out_Path'First + Out_Len - 1) :=
+                                P (P'First .. P'First + Out_Len - 1);
+                              return True;
+                           end if;
+                        end;
+                     end if;
+                  end;
+
+                  if Colon_Idx > 0 then
+                     Start_Idx := Colon_Idx + 1;
+                  else
+                     exit;
+                  end if;
+               end;
+            end loop;
+         end;
+      end;
+
+      return False;
+   end Resolve_So_Path;
+
+   function Save_Plugin_Cfg return Boolean is
+      Cfg_File : Ada.Text_IO.File_Type;
+      Cfg_Path : constant String :=
+        (if Se_Hal.Hal_Storage_File_Exists ("plugins")
+         then "plugins/PLUGIN.CFG"
+         else "PLUGIN.CFG");
+   begin
+      begin
+         Ada.Text_IO.Create
+           (File => Cfg_File,
+            Mode => Ada.Text_IO.Out_File,
+            Name => Cfg_Path);
+      exception
+         when others =>
+            return False;
+      end;
+
+      Ada.Text_IO.Put_Line
+        (Cfg_File,
+         "# Linux Screen Editor (SE) Plugin Configuration");
+      Ada.Text_IO.Put_Line
+        (Cfg_File,
+         "SEARCH_PATH=" &
+         G_Plugin_Search_Path (1 .. G_Plugin_Search_Path_Len));
+      if G_Plugin_Auto_Probe then
+         Ada.Text_IO.Put_Line (Cfg_File, "AUTO_PROBE=1");
+      else
+         Ada.Text_IO.Put_Line (Cfg_File, "AUTO_PROBE=0");
+      end if;
+      Ada.Text_IO.New_Line (Cfg_File);
+
+      for I in 0 .. PLUGIN_MAX_SLOTS - 1 loop
+         declare
+            Slot_Char : constant Character :=
+              Character'Val (Character'Pos ('0') + I);
+         begin
+            if G_Slots (I).Active and then G_Slots (I).So_Path_Len > 0 then
+               declare
+                  Full_Path : constant String :=
+                    G_Slots (I).So_Path (1 .. G_Slots (I).So_Path_Len);
+                  Slash_Pos : Natural := 0;
+               begin
+                  for K in reverse Full_Path'Range loop
+                     if Full_Path (K) = '/' then
+                        Slash_Pos := K;
+                        exit;
+                     end if;
+                  end loop;
+
+                  declare
+                     Base_Name : constant String :=
+                       (if Slash_Pos > 0
+                        then Full_Path (Slash_Pos + 1 .. Full_Path'Last)
+                        else Full_Path);
+                  begin
+                     Ada.Text_IO.Put_Line
+                       (Cfg_File, "SLOT" & Slot_Char & "=" & Base_Name);
+                  end;
+               end;
+            else
+               Ada.Text_IO.Put_Line (Cfg_File, "SLOT" & Slot_Char & "=");
+            end if;
+         end;
+      end loop;
+
+      Ada.Text_IO.Close (Cfg_File);
+      return True;
+   end Save_Plugin_Cfg;
 
    G_Host_Line_Buf        : aliased Host_Char_Array_272 :=
      (others => Interfaces.C.char'Val (0));
@@ -1037,50 +1224,62 @@ package body Se_Plugin_Mgr is
                Raw_Line : constant String := Ada.Text_IO.Get_Line (Cfg_File);
                Line     : constant String := Trim (Raw_Line, Ada.Strings.Both);
             begin
-               if Line'Length >= 6
+               if Line'Length = 0 or else Line (Line'First) = '#'
+                 or else Line (Line'First) = ';'
+               then
+                  null;
+               elsif Line'Length >= 12
+                 and then Line (Line'First .. Line'First + 11) = "SEARCH_PATH="
+               then
+                  declare
+                     Val : constant String :=
+                       Trim (Line (Line'First + 12 .. Line'Last),
+                             Ada.Strings.Both);
+                  begin
+                     if Val = "default" or else Val'Length = 0 then
+                        G_Plugin_Search_Path (1 .. 19) := "plugins:./plugins:.";
+                        G_Plugin_Search_Path_Len := 19;
+                     else
+                        G_Plugin_Search_Path_Len :=
+                          Natural'Min (Val'Length, G_Plugin_Search_Path'Length);
+                        G_Plugin_Search_Path (1 .. G_Plugin_Search_Path_Len) :=
+                          Val (Val'First ..
+                               Val'First + G_Plugin_Search_Path_Len - 1);
+                     end if;
+                  end;
+               elsif Line'Length >= 11
+                 and then Line (Line'First .. Line'First + 10) = "AUTO_PROBE="
+               then
+                  declare
+                     Val : constant String :=
+                       Trim (Line (Line'First + 11 .. Line'Last),
+                             Ada.Strings.Both);
+                  begin
+                     G_Plugin_Auto_Probe :=
+                       (Val'Length > 0 and then
+                        (Val (Val'First) = '1' or else
+                         Val (Val'First) = 'y' or else
+                         Val (Val'First) = 'Y'));
+                  end;
+               elsif Line'Length >= 6
                  and then Line (Line'First .. Line'First + 3) = "SLOT"
                  and then Line (Line'First + 4) in '0' .. '7'
                  and then Line (Line'First + 5) = '='
                then
                   declare
-                     Slot_Idx : constant Natural :=
+                     Slot_Idx  : constant Natural :=
                        Character'Pos (Line (Line'First + 4)) -
                        Character'Pos ('0');
-                     Val      : constant String :=
+                     Val       : constant String :=
                        Trim (Line (Line'First + 6 .. Line'Last),
                              Ada.Strings.Both);
-                     Base     : String (1 .. Val'Length) := Val;
-                     Dot_Pos  : Natural := 0;
+                     Probe_Buf : String (1 .. 256) := (others => ' ');
+                     Probe_Len : Natural := 0;
                   begin
                      if Val'Length > 0 then
-                        if Se_Hal.Hal_Storage_File_Exists (Base) then
-                           Dum := Plugin_Load_So_Into_Slot (Slot_Idx, Base);
-                        else
-                           for J in Base'Range loop
-                              if Base (J) = '.' then
-                                 Dot_Pos := J;
-                                 exit;
-                              end if;
-                           end loop;
-                           declare
-                              Name_Only : constant String :=
-                                (if Dot_Pos > 0
-                                 then To_Lower
-                                        (Base (Base'First .. Dot_Pos - 1))
-                                 else To_Lower (Base));
-                              P1        : constant String :=
-                                "plugins/" & Name_Only & ".so";
-                              P2        : constant String :=
-                                "./" & Name_Only & ".so";
-                           begin
-                              if Se_Hal.Hal_Storage_File_Exists (P1) then
-                                 Dum := Plugin_Load_So_Into_Slot
-                                          (Slot_Idx, P1);
-                              elsif Se_Hal.Hal_Storage_File_Exists (P2) then
-                                 Dum := Plugin_Load_So_Into_Slot
-                                          (Slot_Idx, P2);
-                              end if;
-                           end;
+                        if Resolve_So_Path (Val, Probe_Buf, Probe_Len) then
+                           Dum := Plugin_Load_So_Into_Slot
+                             (Slot_Idx, Probe_Buf (1 .. Probe_Len));
                         end if;
                      end if;
                   end;
@@ -1090,36 +1289,39 @@ package body Se_Plugin_Mgr is
          Ada.Text_IO.Close (Cfg_File);
       end if;
 
-      if not G_Slots (0).Active then
-         if Se_Hal.Hal_Storage_File_Exists ("plugins/wordcnt.so") then
-            Dum := Plugin_Load_So_Into_Slot (0, "plugins/wordcnt.so");
-         elsif Se_Hal.Hal_Storage_File_Exists ("./wordcnt.so") then
-            Dum := Plugin_Load_So_Into_Slot (0, "./wordcnt.so");
-         end if;
-      end if;
+      if G_Plugin_Auto_Probe then
+         declare
+            Probe_Buf : String (1 .. 256) := (others => ' ');
+            Probe_Len : Natural := 0;
+         begin
+            if not G_Slots (0).Active and then
+               Resolve_So_Path ("wordcnt.so", Probe_Buf, Probe_Len)
+            then
+               Dum := Plugin_Load_So_Into_Slot
+                 (0, Probe_Buf (1 .. Probe_Len));
+            end if;
 
-      if not G_Slots (1).Active then
-         if Se_Hal.Hal_Storage_File_Exists ("plugins/rot13.so") then
-            Dum := Plugin_Load_So_Into_Slot (1, "plugins/rot13.so");
-         elsif Se_Hal.Hal_Storage_File_Exists ("./rot13.so") then
-            Dum := Plugin_Load_So_Into_Slot (1, "./rot13.so");
-         end if;
-      end if;
+            if not G_Slots (1).Active and then
+               Resolve_So_Path ("rot13.so", Probe_Buf, Probe_Len)
+            then
+               Dum := Plugin_Load_So_Into_Slot
+                 (1, Probe_Buf (1 .. Probe_Len));
+            end if;
 
-      if not G_Slots (2).Active then
-         if Se_Hal.Hal_Storage_File_Exists ("plugins/beautify.so") then
-            Dum := Plugin_Load_So_Into_Slot (2, "plugins/beautify.so");
-         elsif Se_Hal.Hal_Storage_File_Exists ("./beautify.so") then
-            Dum := Plugin_Load_So_Into_Slot (2, "./beautify.so");
-         end if;
-      end if;
+            if not G_Slots (2).Active and then
+               Resolve_So_Path ("beautify.so", Probe_Buf, Probe_Len)
+            then
+               Dum := Plugin_Load_So_Into_Slot
+                 (2, Probe_Buf (1 .. Probe_Len));
+            end if;
 
-      if not G_Slots (3).Active then
-         if Se_Hal.Hal_Storage_File_Exists ("plugins/markdown.so") then
-            Dum := Plugin_Load_So_Into_Slot (3, "plugins/markdown.so");
-         elsif Se_Hal.Hal_Storage_File_Exists ("./markdown.so") then
-            Dum := Plugin_Load_So_Into_Slot (3, "./markdown.so");
-         end if;
+            if not G_Slots (3).Active and then
+               Resolve_So_Path ("markdown.so", Probe_Buf, Probe_Len)
+            then
+               Dum := Plugin_Load_So_Into_Slot
+                 (3, Probe_Buf (1 .. Probe_Len));
+            end if;
+         end;
       end if;
    end Plugin_Autoload_Mgr;
 
@@ -1391,6 +1593,19 @@ package body Se_Plugin_Mgr is
          Se_Ui_Modal.Modal_Draw_Frame
            (Top, Left, Width, Height, "Plugin Manager");
 
+         declare
+            Sp_Display : String (1 .. 46) := (others => ' ');
+            Sp_Actual  : constant String :=
+              G_Plugin_Search_Path (1 .. G_Plugin_Search_Path_Len);
+            Display_Len : constant Natural :=
+              Natural'Min (Sp_Actual'Length, 46);
+         begin
+            Sp_Display (1 .. Display_Len) :=
+              Sp_Actual (Sp_Actual'First .. Sp_Actual'First + Display_Len - 1);
+            Se_Ui_Modal.Modal_Draw_Row_Left
+              (Top + 2, Left, Width, "  Search: " & Sp_Display);
+         end;
+
          Se_Ui_Modal.Modal_Draw_Row_Left
            (Top + 3, Left, Width, "   Slot  Name      Status      Type");
 
@@ -1443,7 +1658,7 @@ package body Se_Plugin_Mgr is
          Se_Ui_Modal.Modal_Draw_Horiz_Border (Top + 12, Left, Width);
          Se_Ui_Modal.Modal_Draw_Row_Centered
            (Top + 13, Left, Width,
-            "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit");
+            "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]");
          Se_Hal.Hal_Console_Flush;
 
          loop
@@ -1469,6 +1684,39 @@ package body Se_Plugin_Mgr is
             Selected := (Selected + 1) mod PLUGIN_MAX_SLOTS;
          elsif K in Character'Pos ('0') .. Character'Pos ('7') then
             Selected := K - Character'Pos ('0');
+         elsif K = Character'Pos ('p') or else K = Character'Pos ('P') then
+            declare
+               Sp_Buf : String (1 .. 128) := (others => ' ');
+               Sp_Len : Natural := Natural'Min (G_Plugin_Search_Path_Len, 128);
+               K_Res  : Natural;
+            begin
+               if Sp_Len > 0 then
+                  Sp_Buf (1 .. Sp_Len) :=
+                    G_Plugin_Search_Path (1 .. Sp_Len);
+               end if;
+               K_Res :=
+                 Se_Ui_Modal.Modal_Prompt_Text
+                   ("Plugin Search Path", "Path (colon-separated):",
+                    Sp_Buf, Sp_Len);
+               if K_Res = Se_Config.KEY_ENTER and then Sp_Len > 0 then
+                  G_Plugin_Search_Path_Len :=
+                    Natural'Min (Sp_Len, G_Plugin_Search_Path'Length);
+                  G_Plugin_Search_Path (1 .. G_Plugin_Search_Path_Len) :=
+                    Sp_Buf (1 .. G_Plugin_Search_Path_Len);
+               end if;
+            end;
+         elsif K = Character'Pos ('s') or else K = Character'Pos ('S') then
+            if Save_Plugin_Cfg then
+               Se_Ui_Modal.Modal_Alert
+                 ("Save Plugin Configuration",
+                  "[Saved to PLUGIN.CFG]",
+                  "Press any key to continue");
+            else
+               Se_Ui_Modal.Modal_Alert
+                 ("Save Failed",
+                  "Could not write to PLUGIN.CFG",
+                  "Press any key to continue");
+            end if;
          elsif K = Character'Pos ('u') or else K = Character'Pos ('U') then
             if G_Slots (Selected).Is_Builtin then
                Se_Ui_Modal.Modal_Alert
@@ -1479,23 +1727,37 @@ package body Se_Plugin_Mgr is
             end if;
          elsif K = Character'Pos ('l') or else K = Character'Pos ('L') then
             declare
-               Path_Buf : String (1 .. 128) := (others => ' ');
-               Path_Len : Natural := 0;
-               K_Res    : Natural;
+               Path_Buf  : String (1 .. 128) := (others => ' ');
+               Path_Len  : Natural := 0;
+               Probe_Buf : String (1 .. 256) := (others => ' ');
+               Probe_Len : Natural := 0;
+               K_Res     : Natural;
             begin
                K_Res :=
                  Se_Ui_Modal.Modal_Prompt_Text
                    ("Load Shared Object", "Enter .so path:",
                     Path_Buf, Path_Len);
                if K_Res = Se_Config.KEY_ENTER and then Path_Len > 0 then
-                  if Plugin_Load_So_Into_Slot
-                       (Selected, Path_Buf (1 .. Path_Len)) < 0
-                  then
-                     Se_Ui_Modal.Modal_Alert
-                       ("Load Failed",
-                        "Could not load shared object.",
-                        "Invalid plugin or file not found.");
-                  end if;
+                  declare
+                     Raw_Input : constant String := Path_Buf (1 .. Path_Len);
+                  begin
+                     if Resolve_So_Path (Raw_Input, Probe_Buf, Probe_Len) then
+                        if Plugin_Load_So_Into_Slot
+                             (Selected, Probe_Buf (1 .. Probe_Len)) < 0
+                        then
+                           Se_Ui_Modal.Modal_Alert
+                             ("Load Failed",
+                              "Could not load shared object.",
+                              "Invalid plugin or symbol missing.");
+                        end if;
+                     elsif Plugin_Load_So_Into_Slot (Selected, Raw_Input) < 0
+                     then
+                        Se_Ui_Modal.Modal_Alert
+                          ("Load Failed",
+                           "Could not load shared object.",
+                           "Invalid plugin or file not found.");
+                     end if;
+                  end;
                end if;
             end;
          elsif K = Character'Pos ('a') or else K = Character'Pos ('A') then
