@@ -44,15 +44,6 @@ my %z80_mnemonics = map { $_ => 1 } (
     "ORG", "INCLUDE", "ALIGN", "PUBLIC", "EXTERN"
 );
 
-sub run_rot13 {
-    my $r = $SE::Buffer::cur_row;
-    my $line = $SE::Buffer::lines[$r] // "";
-    $line =~ tr/a-zA-Z/n-za-mN-ZA-M/;
-    $SE::Buffer::lines[$r] = $line;
-    $SE::Buffer::file_modified = 1;
-    return SE_PLUGIN_LINE_MOD;
-}
-
 sub run_word_count {
     my $tot = scalar(@SE::Buffer::lines);
     my $words = 0;
@@ -367,16 +358,16 @@ sub init {
         builtin_exec => \&run_word_count,
     };
 
-    # Slot 1: ROT13 (Built-in)
+    # Slot 1: Empty by default (loaded dynamically from rot13.so)
     $slots[1] = {
         slot_id      => 1,
-        active       => 1,
-        is_builtin   => 1,
-        name         => "ROT13",
-        description  => "Mutates Active Document",
-        capabilities => SE_CAP_DOC_MUTATE,
+        active       => 0,
+        is_builtin   => 0,
+        name         => "",
+        description  => "",
+        capabilities => 0,
         so_path      => "",
-        builtin_exec => \&run_rot13,
+        builtin_exec => undef,
     };
 
     # Slot 2: Empty by default (loaded dynamically from beautify.so)
@@ -490,6 +481,22 @@ sub autoload_plugins {
             }
             close($fh);
             last;
+        }
+    }
+
+    if (!$slots[1]->{active}) {
+        my @probes = (
+            "plugins/rot13.so",
+            "./rot13.so",
+            "rot13.so",
+            "$FindBin::Bin/plugins/rot13.so",
+            "$FindBin::Bin/../plugins/rot13.so",
+        );
+        for my $p (@probes) {
+            if (-f $p) {
+                load_so_into_slot(1, $p);
+                last;
+            }
         }
     }
 
