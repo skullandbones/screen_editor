@@ -401,6 +401,7 @@ sub load_so_into_slot {
         name         => $name,
         description  => $desc,
         capabilities => $caps,
+        file_size    => (-s $so_path // 0),
         so_path      => $so_path,
         builtin_exec => undef,
     };
@@ -720,54 +721,78 @@ sub show_palette {
 
 sub manager_ui {
     init() unless $initialized;
-    my $width  = 60;
-    my $height = 16;
-    my $top = ($SE::HAL::active_rows > $height) ?
-        int(($SE::HAL::active_rows - $height) / 2) + 1 : 1;
-    my $left = ($SE::HAL::active_cols > $width) ?
-        int(($SE::HAL::active_cols - $width) / 2) + 1 : 1;
-
+    my $prev_splash = $SE::Render::is_splash_screen;
+    $SE::Render::is_splash_screen = 1;
     my $selected = 0;
     SE::HAL::set_cursor_vis(0);
-    my $title = "Plugin Manager";
 
     while (1) {
-        SE::Modal::draw_frame($top, $left, $width, $height, $title);
-        my $sp_disp = substr($search_path, 0, 46);
-        SE::Modal::draw_row_left(
-            $top + 2, $left, $width,
-            sprintf("  Search: %-46s", $sp_disp)
+        my $active_count = 0;
+        for (my $i = 0; $i < PLUGIN_MAX_SLOTS; $i++) {
+            $active_count++ if $slots[$i]->{active};
+        }
+
+        my $sp_disp = substr($search_path, 0, 32);
+
+        my @lines;
+        $lines[0] = "              SE - Plugin Manager " .
+            "(64-Bit Dynamic Shared Objects)";
+        $lines[1] = "";
+        $lines[2] = sprintf(
+            "   Search: [%-32.32s]                Loaded: [%d/8]",
+            $sp_disp, $active_count
         );
-        SE::Modal::draw_row_left(
-            $top + 3, $left, $width,
-            "   Slot  Name      Status      Type"
-        );
+        $lines[3] = "";
+        $lines[4] = "   Slot Plugin Name      Type   Size    Exec Mode  " .
+            "Capabilities     Status ";
+        $lines[5] = "   ----+----------------+------+-------+----------+" .
+            "---------------+--------";
 
         for (my $i = 0; $i < PLUGIN_MAX_SLOTS; $i++) {
             my $slot = $slots[$i];
-            my $type_str = "---";
-            my $status_str = "(empty)";
-            my $name_str = "--------";
+            my $marker = ($i == $selected) ? ">" : " ";
 
             if ($slot->{active}) {
-                $status_str = "Active";
-                $type_str = $slot->{is_builtin} ? "Builtin" : "Shared Lib";
-                $name_str = $slot->{name};
-            }
+                my $name_str = $slot->{name} // "";
+                my $type_str = $slot->{is_builtin} ? "BUILTIN" : "SO";
+                my $mode_str = $slot->{is_builtin} ?
+                    "BUILTIN" : "SHARED LIB";
+                my $fsize = $slot->{file_size} // 0;
+                my $size_str = ($fsize > 0) ? "${fsize}B" : "--";
+                my $caps = $slot->{capabilities} // 0;
+                my $cap_str = "Standard";
+                if (($caps & 0x0004) && ($caps & 0x0008)) {
+                    $cap_str = "Doc, Modal";
+                } elsif ($caps & 0x0004) {
+                    $cap_str = "Doc Mutate";
+                } elsif ($caps & 0x0008) {
+                    $cap_str = "Modal UI";
+                } elsif ($caps & 0x0001) {
+                    $cap_str = "Filter";
+                } elsif ($caps & 0x0002) {
+                    $cap_str = "Read Only";
+                }
 
-            my $marker = ($i == $selected) ? ">" : " ";
-            my $line_buf = sprintf(
-                "  %s[%d]   %-8.8s  %-10s  %s",
-                $marker, $i, $name_str, $status_str, $type_str
-            );
-            SE::Modal::draw_row_left($top + 4 + $i, $left, $width, $line_buf);
+                $lines[6 + $i] = sprintf(
+                    "  %s[%d] %-16.16s %-6.6s %-7.7s %-10.10s %-15.15s " .
+                    "[Ready] ",
+                    $marker, $i, $name_str, $type_str, $size_str,
+                    $mode_str, $cap_str
+                );
+            } else {
+                $lines[6 + $i] = sprintf(
+                    "  %s[%d] %-16.16s %-6.6s %-7.7s %-10.10s %-15.15s " .
+                    "[Free]  ",
+                    $marker, $i, "(empty slot)", "--", "--", "--", "--"
+                );
+            }
         }
 
-        SE::Modal::draw_horiz_border($top + 12, $left, $width);
-        SE::Modal::draw_row_centered(
-            $top + 13, $left, $width,
-            "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]"
-        );
+        $lines[14] = "";
+        $lines[15] = " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   " .
+            "[S]=Save Config   [Q]=Exit";
+
+        SE::Render::render_centered_text_block(\@lines, 75);
         SE::HAL::flush();
 
         my $k = SE::HAL::wait_key();
@@ -828,7 +853,7 @@ sub manager_ui {
             }
         } elsif ($k == SE::HAL::KEY_ENTER || $k == 10 || $k == 13) {
             if ($slots[$selected]->{active}) {
-                if (!$SE::Render::is_splash_screen) {
+                if (!$prev_splash) {
                     SE::HAL::set_cursor_vis(1);
                     SE::HAL::clear_screen();
                     SE::Render::render_all_lines();
@@ -842,9 +867,10 @@ sub manager_ui {
         }
     }
 
-    if (!$SE::Render::is_splash_screen) {
+    $SE::Render::is_splash_screen = $prev_splash;
+    SE::HAL::clear_screen();
+    if (!$prev_splash) {
         SE::HAL::set_cursor_vis(1);
-        SE::HAL::clear_screen();
         SE::Render::render_all_lines();
     }
 }
