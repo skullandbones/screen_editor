@@ -286,31 +286,8 @@ class PluginManager:
         self.autoload_plugins()
 
     def _init_builtins(self):
-        """Register permanent built-in plugins in slots 0, 1, and 2."""
-        s0 = self.slots[0]
-        s0.active = True
-        s0.is_builtin = True
-        s0.name = "WORDCNT"
-        s0.description = "Modal Dialog Summary"
-        s0.capabilities = SE_CAP_MODAL_UI
-        s0.builtin_exec = self._exec_builtin_wordcnt
-
-    def _exec_builtin_wordcnt(self) -> int:
-        total = self.editor.buffer.total_lines
-        chars = 0
-        words = 0
-        for r in range(total):
-            line = self.editor.buffer.get_line(r)
-            chars += len(line)
-            words += len(line.split())
-        msg1 = f"Lines: {total}    Words: {words}"
-        msg2 = f"Characters: {chars}"
-        self.editor.modal.show_alert_50x7("Word Count", msg1, msg2)
-        return SE_PLUGIN_OK
-
-    def _exec_builtin_beautify(self) -> int:
-        self.editor.action_beautify()
-        return SE_PLUGIN_DOC_MOD
+        """Register permanent built-in plugins."""
+        pass
 
     def _sync_host_api(self):
         """Sync host API workspace pointers with current editor state."""
@@ -633,6 +610,24 @@ class PluginManager:
             if os.path.isfile(cfg_path):
                 self._parse_plugin_cfg(cfg_path)
                 break
+
+        if not self.slots[0].active:
+            probes = [
+                "plugins/wordcnt.so",
+                "./wordcnt.so",
+                os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)),
+                    "..",
+                    "..",
+                    "..",
+                    "plugins",
+                    "wordcnt.so",
+                ),
+            ]
+            for p in probes:
+                if os.path.isfile(p):
+                    self.load_so_into_slot(0, p)
+                    break
 
         if not self.slots[1].active:
             probes = [
