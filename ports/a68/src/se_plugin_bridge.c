@@ -54,6 +54,7 @@ typedef struct {
     char name[16];
     char desc_str[48];
     uint16_t capabilities;
+    size_t file_size;
 } bridge_slot_t;
 
 static bridge_slot_t s_slots[MAX_SLOTS];
@@ -741,6 +742,13 @@ int se_bridge_load_so(int slot, const char *path)
            sizeof(desc->description));
     s_slots[slot].desc_str[sizeof(s_slots[slot].desc_str) - 1] = '\0';
     s_slots[slot].capabilities = desc->capabilities;
+
+    struct stat st;
+    if (stat(path, &st) == 0) {
+        s_slots[slot].file_size = (size_t)st.st_size;
+    } else {
+        s_slots[slot].file_size = 0;
+    }
     return slot;
 }
 
@@ -992,6 +1000,14 @@ int se_bridge_get_slot_caps(int slot)
 {
     if (slot >= 0 && slot < MAX_SLOTS && s_slots[slot].active) {
         return (int)s_slots[slot].capabilities;
+    }
+    return 0;
+}
+
+int se_bridge_get_slot_size(int slot)
+{
+    if (slot >= 0 && slot < MAX_SLOTS && s_slots[slot].active) {
+        return (int)s_slots[slot].file_size;
     }
     return 0;
 }

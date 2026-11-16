@@ -44,6 +44,20 @@ PROC bridge is slot builtin = (INT slot) INT: CODE
   "PUSH_VALUE(p, bi, A68_INT);"
 EDOC;
 
+PROC bridge get slot caps = (INT slot) INT: CODE
+  "int se_bridge_get_slot_caps(int); ",
+  "A68_INT *arg0 = (A68_INT *) FRAME_OBJECT(0); ",
+  "int c = se_bridge_get_slot_caps(VALUE(arg0)); ",
+  "PUSH_VALUE(p, c, A68_INT);"
+EDOC;
+
+PROC bridge get slot size = (INT slot) INT: CODE
+  "int se_bridge_get_slot_size(int); ",
+  "A68_INT *arg0 = (A68_INT *) FRAME_OBJECT(0); ",
+  "int s = se_bridge_get_slot_size(VALUE(arg0)); ",
+  "PUSH_VALUE(p, s, A68_INT);"
+EDOC;
+
 PROC bridge unload slot = (INT slot) INT: CODE
   "int se_bridge_unload_slot(int); ",
   "A68_INT *arg0 = (A68_INT *) FRAME_OBJECT(0); ",
@@ -252,6 +266,7 @@ PROC plugin exec slot = (INT slot, INT action) INT: (
 
 PROC pad right = (STRING s, INT w) STRING: (
   STRING res := s;
+  IF UPB res > w THEN res := res[1:w] FI;
   WHILE UPB res < w DO res +:= " " OD;
   res
 );
@@ -358,60 +373,86 @@ PROC show plugin palette = VOID: (
 
 PROC plugin manager ui = VOID: (
   INT prev splash = get is splash screen;
-  INT active rows, active cols;
-  hal console get size(active rows, active cols);
-  INT width = 60;
-  INT height = 16;
-  INT avail rows = active rows - 1;
-  INT top = (avail rows > height | (avail rows - height) % 2 + 1 | 1);
-  INT left = (active cols > width | (active cols - width) % 2 + 1 | 1);
-
+  set is splash screen(1);
   INT sel := 0;
   hal console set cursor vis(0);
 
   BOOL finished := FALSE;
   WHILE NOT finished DO
-    modal draw frame(top, left, width, height, "Plugin Manager");
-    STRING spath := get plugin search path;
-    IF UPB spath > 46 THEN spath := spath[1:46] FI;
-    modal draw row left(top + 2, left, width,
-                        "  Search: " + pad right(spath, 46));
-    modal draw row left(top + 3, left, width,
-                        "   Slot  Name      Status      Type");
-
+    INT active count := 0;
     FOR i FROM 0 TO 7 DO
-      STRING status str;
-      STRING type str;
-      STRING name str := "";
-
       IF bridge is slot active(i) /= 0 THEN
-        status str := "Active";
-        type str := (bridge is slot builtin(i) /= 0 |
-                     "Builtin" | "Shared Lib");
-        name str := bridge get slot name(i)
-      ELSE
-        status str := "(empty)";
-        type str := "---";
-        name str := "--------"
-      FI;
-
-      IF UPB name str > 8 THEN name str := name str[1:8] FI;
-      STRING pfx := (i = sel | ">" | " ");
-      STRING line buf = "  " + pfx + "[" + whole(i, 0) + "]   " +
-                        pad right(name str, 8) + "  " +
-                        pad right(status str, 10) + "  " + type str;
-      modal draw row left(top + 4 + i, left, width, line buf)
+        active count +:= 1
+      FI
     OD;
 
-    hal console locate(top + 12, left);
-    hal console putc("+");
-    IF width - 2 > 0 THEN hal console puts((width - 2) * "-") FI;
-    hal console putc("+");
-    modal draw row centered(
-      top + 13, left, width,
-      "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]",
-      attr normal
-    );
+    STRING spath := get plugin search path;
+    IF UPB spath > 32 THEN spath := spath[1:32] FI;
+
+    [1:16] STRING mgr lines;
+    mgr lines[1] :=
+      "              SE - Plugin Manager (64-Bit Dynamic Shared Objects)";
+    mgr lines[2] := "";
+    mgr lines[3] :=
+      "   Search: [" + pad right(spath, 32) + "]                Loaded: [" +
+      whole(active count, 0) + "/8]";
+    mgr lines[4] := "";
+    mgr lines[5] :=
+      "   Slot Plugin Name      Type   Size    Exec Mode  " +
+      "Capabilities     Status ";
+    mgr lines[6] :=
+      "   ----+----------------+------+-------+----------+" +
+      "---------------+--------";
+
+    FOR i FROM 0 TO 7 DO
+      CHAR marker = (i = sel | ">" | " ");
+      CHAR slot char = REPR (ABS "0" + i);
+      STRING row;
+
+      IF bridge is slot active(i) /= 0 THEN
+        STRING name str := bridge get slot name(i);
+        STRING type str := (bridge is slot builtin(i) /= 0 | "BUILTIN" | "SO");
+        STRING mode str := (bridge is slot builtin(i) /= 0 |
+                            "BUILTIN" | "SHARED LIB");
+        INT sz = bridge get slot size(i);
+        STRING size str := (sz > 0 | whole(sz, 0) + "B" | "--");
+        INT caps = bridge get slot caps(i);
+        STRING cap str := "Standard";
+        IF (caps OVER 4) MOD 2 /= 0 AND (caps OVER 8) MOD 2 /= 0 THEN
+          cap str := "Doc, Modal"
+        ELIF (caps OVER 4) MOD 2 /= 0 THEN
+          cap str := "Doc Mutate"
+        ELIF (caps OVER 8) MOD 2 /= 0 THEN
+          cap str := "Modal UI"
+        ELIF (caps OVER 1) MOD 2 /= 0 THEN
+          cap str := "Filter"
+        ELIF (caps OVER 2) MOD 2 /= 0 THEN
+          cap str := "Read Only"
+        FI;
+
+        row := "  " + marker + "[" + slot char + "] " +
+               pad right(name str, 16) + " " +
+               pad right(type str, 6) + " " +
+               pad right(size str, 7) + " " +
+               pad right(mode str, 10) + " " +
+               pad right(cap str, 15) + " [Ready] "
+      ELSE
+        row := "  " + marker + "[" + slot char + "] " +
+               pad right("(empty slot)", 16) + " " +
+               pad right("--", 6) + " " +
+               pad right("--", 7) + " " +
+               pad right("--", 10) + " " +
+               pad right("--", 15) + " [Free]  "
+      FI;
+      mgr lines[7 + i] := row
+    OD;
+
+    mgr lines[15] := "";
+    mgr lines[16] :=
+      " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   " +
+      "[S]=Save Config   [Q]=Exit";
+
+    render centered text block(mgr lines, 75);
     hal console flush;
 
     INT k = hal keyboard get key;
