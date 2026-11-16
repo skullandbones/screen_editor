@@ -254,6 +254,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"unsafe"
 )
@@ -278,7 +279,11 @@ type pluginSlot struct {
 	caps      uint16
 }
 
-var gPluginSlots [8]pluginSlot
+var (
+	gPluginSlots      [8]pluginSlot
+	gPluginSearchPath = "plugins:./plugins:."
+	gPluginAutoProbe  = true
+)
 
 //export goHostFetchLine
 func goHostFetchLine(
@@ -691,6 +696,80 @@ func pluginLoadByName(filename string) int {
 	return -1
 }
 
+func resolveSoPath(name string) string {
+	if name == "" {
+		return ""
+	}
+	if strings.ContainsRune(name, '/') {
+		if _, err := os.Stat(name); err == nil {
+			return name
+		}
+		return ""
+	}
+
+	base := name
+	dot := strings.LastIndexByte(base, '.')
+	if dot >= 0 {
+		base = base[:dot]
+	}
+	baseLower := strings.ToLower(base)
+
+	dirs := strings.Split(gPluginSearchPath, ":")
+	for _, d := range dirs {
+		dir := strings.TrimSpace(d)
+		if dir == "" {
+			continue
+		}
+		if strings.HasSuffix(name, ".so") {
+			p := filepath.Join(dir, name)
+			if _, err := os.Stat(p); err == nil {
+				return p
+			}
+		}
+		p := filepath.Join(dir, baseLower+".so")
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+func savePluginCfg() bool {
+	cfgPath := "plugins/PLUGIN.CFG"
+	if _, err := os.Stat("plugins"); os.IsNotExist(err) {
+		cfgPath = "PLUGIN.CFG"
+	}
+
+	f, err := os.Create(cfgPath)
+	if err != nil {
+		f, err = os.Create("PLUGIN.CFG")
+		if err != nil {
+			return false
+		}
+	}
+	defer f.Close()
+
+	w := bufio.NewWriter(f)
+	fmt.Fprintln(w, "# Linux Screen Editor (SE) Plugin Configuration")
+	fmt.Fprintf(w, "SEARCH_PATH=%s\n", gPluginSearchPath)
+	probeVal := 0
+	if gPluginAutoProbe {
+		probeVal = 1
+	}
+	fmt.Fprintf(w, "AUTO_PROBE=%d\n\n", probeVal)
+
+	for i := 0; i < 8; i++ {
+		if gPluginSlots[i].active && gPluginSlots[i].soPath != "" {
+			fname := filepath.Base(gPluginSlots[i].soPath)
+			fmt.Fprintf(w, "SLOT%d=%s\n", i, fname)
+		} else {
+			fmt.Fprintf(w, "SLOT%d=\n", i)
+		}
+	}
+	w.Flush()
+	return true
+}
+
 func pluginAutoloadMgr() {
 	cfgPaths := []string{"plugins/PLUGIN.CFG", "PLUGIN.CFG"}
 	for _, cp := range cfgPaths {
@@ -701,6 +780,25 @@ func pluginAutoloadMgr() {
 		scanner := bufio.NewScanner(f)
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
+			if strings.HasPrefix(line, "#") ||
+				strings.HasPrefix(line, ";") ||
+				line == "" {
+				continue
+			}
+			if strings.HasPrefix(line, "SEARCH_PATH=") {
+				sp := strings.TrimSpace(line[12:])
+				if sp == "default" || sp == "" {
+					sp = "plugins:./plugins:."
+				}
+				gPluginSearchPath = sp
+				continue
+			}
+			if strings.HasPrefix(line, "AUTO_PROBE=") {
+				v := strings.TrimSpace(line[11:])
+				gPluginAutoProbe = (v == "1" ||
+					v == "y" || v == "Y")
+				continue
+			}
 			if strings.HasPrefix(line, "SLOT") &&
 				len(line) >= 7 &&
 				line[4] >= '0' && line[4] <= '7' &&
@@ -710,22 +808,9 @@ func pluginAutoloadMgr() {
 				if val == "" {
 					continue
 				}
-				if _, err := os.Stat(val); err == nil {
-					pluginLoadSoIntoSlot(slot, val)
-					continue
-				}
-				base := val
-				dot := strings.LastIndexByte(base, '.')
-				if dot >= 0 {
-					base = base[:dot]
-				}
-				baseLower := strings.ToLower(base)
-				p1 := "plugins/" + baseLower + ".so"
-				p2 := "./" + baseLower + ".so"
-				if _, err := os.Stat(p1); err == nil {
-					pluginLoadSoIntoSlot(slot, p1)
-				} else if _, err := os.Stat(p2); err == nil {
-					pluginLoadSoIntoSlot(slot, p2)
+				p := resolveSoPath(val)
+				if p != "" {
+					pluginLoadSoIntoSlot(slot, p)
 				}
 			}
 		}
@@ -733,35 +818,26 @@ func pluginAutoloadMgr() {
 		break
 	}
 
-	if !gPluginSlots[0].active {
-		if _, err := os.Stat("plugins/wordcnt.so"); err == nil {
-			pluginLoadSoIntoSlot(0, "plugins/wordcnt.so")
-		} else if _, err := os.Stat("./wordcnt.so"); err == nil {
-			pluginLoadSoIntoSlot(0, "./wordcnt.so")
+	if gPluginAutoProbe {
+		if !gPluginSlots[0].active {
+			if p := resolveSoPath("wordcnt.so"); p != "" {
+				pluginLoadSoIntoSlot(0, p)
+			}
 		}
-	}
-
-	if !gPluginSlots[1].active {
-		if _, err := os.Stat("plugins/rot13.so"); err == nil {
-			pluginLoadSoIntoSlot(1, "plugins/rot13.so")
-		} else if _, err := os.Stat("./rot13.so"); err == nil {
-			pluginLoadSoIntoSlot(1, "./rot13.so")
+		if !gPluginSlots[1].active {
+			if p := resolveSoPath("rot13.so"); p != "" {
+				pluginLoadSoIntoSlot(1, p)
+			}
 		}
-	}
-
-	if !gPluginSlots[2].active {
-		if _, err := os.Stat("plugins/beautify.so"); err == nil {
-			pluginLoadSoIntoSlot(2, "plugins/beautify.so")
-		} else if _, err := os.Stat("./beautify.so"); err == nil {
-			pluginLoadSoIntoSlot(2, "./beautify.so")
+		if !gPluginSlots[2].active {
+			if p := resolveSoPath("beautify.so"); p != "" {
+				pluginLoadSoIntoSlot(2, p)
+			}
 		}
-	}
-
-	if !gPluginSlots[3].active {
-		if _, err := os.Stat("plugins/markdown.so"); err == nil {
-			pluginLoadSoIntoSlot(3, "plugins/markdown.so")
-		} else if _, err := os.Stat("./markdown.so"); err == nil {
-			pluginLoadSoIntoSlot(3, "./markdown.so")
+		if !gPluginSlots[3].active {
+			if p := resolveSoPath("markdown.so"); p != "" {
+				pluginLoadSoIntoSlot(3, p)
+			}
 		}
 	}
 }
@@ -1167,6 +1243,14 @@ func pluginManagerUI() {
 
 	for {
 		modalDrawFrame(top, left, width, height, "Plugin Manager")
+		spDisp := gPluginSearchPath
+		if len(spDisp) > 46 {
+			spDisp = spDisp[:46]
+		}
+		modalDrawRowLeft(
+			top+2, left, width,
+			fmt.Sprintf("  Search: %-46s", spDisp),
+		)
 		modalDrawRowLeft(
 			top+3, left, width,
 			"   Slot  Name      Status      Type",
@@ -1199,7 +1283,7 @@ func pluginManagerUI() {
 		}
 
 		helpLine := "[Up/Dn]=Sel  [L]=Load  " +
-			"[U]=Unload  [A]=About  [Q]=Exit"
+			"[U]=Unload  [P]=Path  [S]=Save  [Q]"
 		modalDrawHorizBorder(top+12, left, width)
 		modalDrawRowCentered(top+13, left, width, helpLine)
 		halConsoleFlush()
@@ -1217,6 +1301,29 @@ func pluginManagerUI() {
 			selected = (selected + 1) % 8
 		} else if k >= '0' && k <= '7' {
 			selected = int(k - '0')
+		} else if k == 'p' || k == 'P' {
+			sp := modalPromptText(
+				"Plugin Search Path",
+				"Path (colon-separated):",
+				128,
+			)
+			if sp != "" {
+				gPluginSearchPath = sp
+			}
+		} else if k == 's' || k == 'S' {
+			if savePluginCfg() {
+				modalAlert(
+					"Save Plugin Configuration",
+					"[Saved to PLUGIN.CFG]",
+					"Press any key to continue",
+				)
+			} else {
+				modalAlert(
+					"Save Failed",
+					"Could not write to PLUGIN.CFG",
+					"Press any key to continue",
+				)
+			}
 		} else if k == 'u' || k == 'U' {
 			pluginUnloadSlot(selected)
 		} else if k == 'l' || k == 'L' {
@@ -1226,7 +1333,12 @@ func pluginManagerUI() {
 				128,
 			)
 			if soPath != "" {
-				if pluginLoadSoIntoSlot(selected, soPath) < 0 {
+				resolved := resolveSoPath(soPath)
+				target := soPath
+				if resolved != "" {
+					target = resolved
+				}
+				if pluginLoadSoIntoSlot(selected, target) < 0 {
 					errStr := "Could not load " +
 						"shared object."
 					cErr := C.c_dlerror()
