@@ -122,6 +122,7 @@ const plugin_entry_t *plugin_get_entry(uint8_t slot);
 void plugin_cleanup(void);
 int  plugin_load_so(const char *so_path);
 const se_plugin_desc_t *plugin_get_so_desc(uint8_t slot);
+int  plugin_cfg_save(void);
 #endif
 
 #ifdef __cplusplus

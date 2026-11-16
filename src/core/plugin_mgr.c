@@ -46,6 +46,8 @@ typedef struct {
 
 static linux_plugin_slot_t s_linux_slots[PLUGIN_MAX_SLOTS];
 static uint8_t             s_plugin_count = 0;
+static char                s_plugin_search_path[256] = "plugins:./plugins:.";
+static uint8_t             s_plugin_auto_probe = 1;
 
 /* Host API Implementation */
 static uint16_t host_api_fetch_line(uint16_t row, char *dest, size_t max_len)
@@ -359,12 +361,112 @@ int plugin_load_so(const char *so_path)
     return -1;
 }
 
+static int plugin_resolve_so_path(const char *name, char *out_path,
+                                  size_t out_size)
+{
+    char base[64];
+    char search_copy[256];
+    char *dir;
+    char *dot;
+    int j;
+
+    if (!name || name[0] == '\0' || !out_path || out_size == 0) return -1;
+
+    /* 1. If path contains slash, probe directly */
+    if (strchr(name, '/')) {
+        if (access(name, R_OK) == 0) {
+            strncpy(out_path, name, out_size - 1);
+            out_path[out_size - 1] = '\0';
+            return 0;
+        }
+        return -1;
+    }
+
+    /* Extract base name (strip extension and convert to lowercase) */
+    strncpy(base, name, sizeof(base) - 1);
+    base[sizeof(base) - 1] = '\0';
+    dot = strrchr(base, '.');
+    if (dot) *dot = '\0';
+    for (j = 0; base[j]; j++) {
+        if (base[j] >= 'A' && base[j] <= 'Z') {
+            base[j] = (char)(base[j] + 32);
+        }
+    }
+
+    /* 2. Search directories in s_plugin_search_path */
+    strncpy(search_copy, s_plugin_search_path, sizeof(search_copy) - 1);
+    search_copy[sizeof(search_copy) - 1] = '\0';
+
+    dir = strtok(search_copy, ":");
+    while (dir) {
+        char probe[256];
+        while (*dir == ' ' || *dir == '\t') dir++;
+        char *end = dir + strlen(dir);
+        while (end > dir && (*(end - 1) == ' ' || *(end - 1) == '\t')) {
+            end--;
+            *end = '\0';
+        }
+        if (*dir != '\0') {
+            if (strstr(name, ".so")) {
+                snprintf(probe, sizeof(probe), "%s/%s", dir, name);
+                if (access(probe, R_OK) == 0) {
+                    strncpy(out_path, probe, out_size - 1);
+                    out_path[out_size - 1] = '\0';
+                    return 0;
+                }
+            }
+            snprintf(probe, sizeof(probe), "%s/%s.so", dir, base);
+            if (access(probe, R_OK) == 0) {
+                strncpy(out_path, probe, out_size - 1);
+                out_path[out_size - 1] = '\0';
+                return 0;
+            }
+        }
+        dir = strtok(NULL, ":");
+    }
+
+    return -1;
+}
+
+int plugin_cfg_save(void)
+{
+    const char *cfg_path = "plugins/PLUGIN.CFG";
+    FILE *fp;
+    uint8_t i;
+
+    if (access("plugins", F_OK) != 0) {
+        cfg_path = "PLUGIN.CFG";
+    }
+
+    fp = fopen(cfg_path, "w");
+    if (!fp) {
+        fp = fopen("PLUGIN.CFG", "w");
+    }
+    if (!fp) return -1;
+
+    fprintf(fp, "# Linux Screen Editor (SE) Plugin Configuration\n");
+    fprintf(fp, "SEARCH_PATH=%s\n", s_plugin_search_path);
+    fprintf(fp, "AUTO_PROBE=%u\n\n", s_plugin_auto_probe ? 1 : 0);
+
+    for (i = 0; i < PLUGIN_MAX_SLOTS; i++) {
+        if (s_linux_slots[i].entry.active &&
+            s_linux_slots[i].so_path[0] != '\0') {
+            const char *p = strrchr(s_linux_slots[i].so_path, '/');
+            const char *fname = p ? (p + 1) : s_linux_slots[i].so_path;
+            fprintf(fp, "SLOT%u=%s\n", (unsigned)i, fname);
+        } else {
+            fprintf(fp, "SLOT%u=\n", (unsigned)i);
+        }
+    }
+
+    fclose(fp);
+    return 0;
+}
+
 int plugin_load_by_name(const char *filename)
 {
     uint8_t slot;
     char probe_path[256];
-    char base[64];
-    char *dot;
 
     if (!filename || filename[0] == '\0') {
         return -1;
@@ -378,24 +480,8 @@ int plugin_load_by_name(const char *filename)
         }
     }
 
-    /* Derive base name */
-    strncpy(base, filename, sizeof(base) - 1);
-    base[sizeof(base) - 1] = '\0';
-    dot = strrchr(base, '.');
-    if (dot) *dot = '\0';
-
-    /* 1. Try filename directly */
-    if (access(filename, R_OK) == 0 && strstr(filename, ".so")) {
-        return plugin_load_so(filename);
-    }
-    /* 2. Try plugins/<base>.so */
-    snprintf(probe_path, sizeof(probe_path), "plugins/%s.so", base);
-    if (access(probe_path, R_OK) == 0) {
-        return plugin_load_so(probe_path);
-    }
-    /* 3. Try ./<base>.so */
-    snprintf(probe_path, sizeof(probe_path), "./%s.so", base);
-    if (access(probe_path, R_OK) == 0) {
+    if (plugin_resolve_so_path(filename, probe_path,
+                               sizeof(probe_path)) == 0) {
         return plugin_load_so(probe_path);
     }
 
@@ -427,46 +513,55 @@ void plugin_autoload_mgr(void)
         while (fgets(line, sizeof(line), fp)) {
             char *p = line;
             while (*p == ' ' || *p == '\t') p++;
+            if (*p == '#' || *p == ';' || *p == '\r' ||
+                *p == '\n' || *p == '\0') {
+                continue;
+            }
+            if (strncmp(p, "SEARCH_PATH=", 12) == 0) {
+                char *val = p + 12;
+                char *end = val + strlen(val);
+                while (end > val && (*(end - 1) == '\r' ||
+                                     *(end - 1) == '\n' ||
+                                     *(end - 1) == ' ' ||
+                                     *(end - 1) == '\t')) {
+                    end--;
+                    *end = '\0';
+                }
+                if (strcmp(val, "default") == 0 || *val == '\0') {
+                    strncpy(s_plugin_search_path, "plugins:./plugins:.",
+                            sizeof(s_plugin_search_path) - 1);
+                } else {
+                    strncpy(s_plugin_search_path, val,
+                            sizeof(s_plugin_search_path) - 1);
+                }
+                s_plugin_search_path[sizeof(s_plugin_search_path) - 1] = '\0';
+                continue;
+            }
+            if (strncmp(p, "AUTO_PROBE=", 11) == 0) {
+                char *val = p + 11;
+                while (*val == ' ' || *val == '\t') val++;
+                s_plugin_auto_probe = (*val == '1' || *val == 'y' ||
+                                       *val == 'Y') ? 1 : 0;
+                continue;
+            }
             if (strncmp(p, "SLOT", 4) == 0 && p[4] >= '0' && p[4] <= '7' &&
                 p[5] == '=') {
                 uint8_t slot = (uint8_t)(p[4] - '0');
                 char *name = p + 6;
                 char *end = name + strlen(name);
+                char resolved[256];
                 while (end > name && (*(end - 1) == '\r' ||
                                       *(end - 1) == '\n' ||
                                       *(end - 1) == ' ' ||
-                                      *(end - 1) == '\t')) {
+                                      *(end - 1) == '\t' ||
+                                      *(end - 1) == 0x1A)) {
                     end--;
                     *end = '\0';
                 }
                 if (*name != '\0') {
-                    char probe_path[256];
-                    char base[64];
-                    char *dot;
-                    int j;
-
-                    strncpy(base, name, sizeof(base) - 1);
-                    base[sizeof(base) - 1] = '\0';
-                    dot = strrchr(base, '.');
-                    if (dot) *dot = '\0';
-
-                    for (j = 0; base[j]; j++) {
-                        if (base[j] >= 'A' && base[j] <= 'Z') {
-                            base[j] = (char)(base[j] + 32);
-                        }
-                    }
-
-                    snprintf(probe_path, sizeof(probe_path),
-                             "plugins/%s.so", base);
-                    if (access(probe_path, R_OK) == 0) {
-                        plugin_load_so_into_slot(slot, probe_path);
-                        continue;
-                    }
-                    snprintf(probe_path, sizeof(probe_path),
-                             "./%s.so", base);
-                    if (access(probe_path, R_OK) == 0) {
-                        plugin_load_so_into_slot(slot, probe_path);
-                        continue;
+                    if (plugin_resolve_so_path(name, resolved,
+                                               sizeof(resolved)) == 0) {
+                        plugin_load_so_into_slot(slot, resolved);
                     }
                 }
             }
@@ -474,39 +569,35 @@ void plugin_autoload_mgr(void)
         fclose(fp);
     }
 
-    /* Probe for wordcnt.so if slot 0 is empty */
-    if (!s_linux_slots[0].entry.active) {
-        if (access("plugins/wordcnt.so", R_OK) == 0) {
-            plugin_load_so_into_slot(0, "plugins/wordcnt.so");
-        } else if (access("./wordcnt.so", R_OK) == 0) {
-            plugin_load_so_into_slot(0, "./wordcnt.so");
+    if (s_plugin_auto_probe) {
+        char resolved[256];
+        /* Probe for wordcnt.so if slot 0 is empty */
+        if (!s_linux_slots[0].entry.active) {
+            if (plugin_resolve_so_path("wordcnt.so", resolved,
+                                       sizeof(resolved)) == 0) {
+                plugin_load_so_into_slot(0, resolved);
+            }
         }
-    }
-
-    /* Probe for rot13.so if slot 1 is empty */
-    if (!s_linux_slots[1].entry.active) {
-        if (access("plugins/rot13.so", R_OK) == 0) {
-            plugin_load_so_into_slot(1, "plugins/rot13.so");
-        } else if (access("./rot13.so", R_OK) == 0) {
-            plugin_load_so_into_slot(1, "./rot13.so");
+        /* Probe for rot13.so if slot 1 is empty */
+        if (!s_linux_slots[1].entry.active) {
+            if (plugin_resolve_so_path("rot13.so", resolved,
+                                       sizeof(resolved)) == 0) {
+                plugin_load_so_into_slot(1, resolved);
+            }
         }
-    }
-
-    /* Probe for beautify.so if slot 2 is empty */
-    if (!s_linux_slots[2].entry.active) {
-        if (access("plugins/beautify.so", R_OK) == 0) {
-            plugin_load_so_into_slot(2, "plugins/beautify.so");
-        } else if (access("./beautify.so", R_OK) == 0) {
-            plugin_load_so_into_slot(2, "./beautify.so");
+        /* Probe for beautify.so if slot 2 is empty */
+        if (!s_linux_slots[2].entry.active) {
+            if (plugin_resolve_so_path("beautify.so", resolved,
+                                       sizeof(resolved)) == 0) {
+                plugin_load_so_into_slot(2, resolved);
+            }
         }
-    }
-
-    /* Probe for markdown.so if slot 3 is empty */
-    if (!s_linux_slots[3].entry.active) {
-        if (access("plugins/markdown.so", R_OK) == 0) {
-            plugin_load_so_into_slot(3, "plugins/markdown.so");
-        } else if (access("./markdown.so", R_OK) == 0) {
-            plugin_load_so_into_slot(3, "./markdown.so");
+        /* Probe for markdown.so if slot 3 is empty */
+        if (!s_linux_slots[3].entry.active) {
+            if (plugin_resolve_so_path("markdown.so", resolved,
+                                       sizeof(resolved)) == 0) {
+                plugin_load_so_into_slot(3, resolved);
+            }
         }
     }
 }
@@ -594,6 +685,11 @@ void plugin_manager_ui(void)
     while (1) {
         modal_draw_frame(top, left, width, height, "Plugin Manager");
 
+        char s_buf[64];
+        snprintf(s_buf, sizeof(s_buf), "   Search: [%-40.40s]",
+                 s_plugin_search_path);
+        modal_draw_row_left(top + 2, left, width, s_buf);
+
         modal_draw_row_left(top + 3, left, width,
                             "   Slot  Name      Status      Type");
 
@@ -624,7 +720,7 @@ void plugin_manager_ui(void)
 
         modal_draw_horiz_border(top + 12, left, width);
         modal_draw_row_centered(top + 13, left, width,
-            "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit");
+            "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]");
 
         int k;
         while ((k = hal_console_getkey()) <= 0) {
@@ -654,11 +750,36 @@ void plugin_manager_ui(void)
             if (modal_prompt_text("Load Shared Object", "Enter .so path:",
                                   path_buf, sizeof(path_buf)) == MODAL_RES_OK &&
                 path_buf[0] != '\0') {
-                if (plugin_load_so_into_slot(selected, path_buf) < 0) {
+                char resolved[256];
+                const char *to_load = path_buf;
+                if (plugin_resolve_so_path(path_buf, resolved,
+                                           sizeof(resolved)) == 0) {
+                    to_load = resolved;
+                }
+                if (plugin_load_so_into_slot(selected, to_load) < 0) {
                     modal_alert("Load Failed", "Could not load shared object.",
                                 dlerror());
                 }
             }
+        } else if (k == 'p' || k == 'P') {
+            char path_buf[256];
+            strncpy(path_buf, s_plugin_search_path, sizeof(path_buf) - 1);
+            path_buf[sizeof(path_buf) - 1] = '\0';
+            if (modal_prompt_text("Edit Search Path", "Enter search path:",
+                                  path_buf, sizeof(path_buf)) == MODAL_RES_OK) {
+                if (path_buf[0] != '\0') {
+                    strncpy(s_plugin_search_path, path_buf,
+                            sizeof(s_plugin_search_path) - 1);
+                    s_plugin_search_path[sizeof(s_plugin_search_path) - 1] =
+                        '\0';
+                }
+            }
+        } else if (k == 's' || k == 'S') {
+            int res = plugin_cfg_save();
+            modal_alert("Save Plugin Configuration",
+                        (res == 0) ? "[Saved to PLUGIN.CFG]" :
+                                     "[Error saving PLUGIN.CFG]",
+                        NULL);
         } else if (k == 'a' || k == 'A') {
             if (s_linux_slots[selected].entry.active) {
                 plugin_exec_slot(selected, 1);
@@ -669,6 +790,24 @@ void plugin_manager_ui(void)
                 g_need_status_render = 1;
                 plugin_exec_slot(selected, 0);
                 break;
+            } else {
+                char path_buf[128] = "";
+                if (modal_prompt_text("Load Shared Object", "Enter .so path:",
+                                      path_buf,
+                                      sizeof(path_buf)) == MODAL_RES_OK &&
+                    path_buf[0] != '\0') {
+                    char resolved[256];
+                    const char *to_load = path_buf;
+                    if (plugin_resolve_so_path(path_buf, resolved,
+                                               sizeof(resolved)) == 0) {
+                        to_load = resolved;
+                    }
+                    if (plugin_load_so_into_slot(selected, to_load) < 0) {
+                        modal_alert("Load Failed",
+                                    "Could not load shared object.",
+                                    dlerror());
+                    }
+                }
             }
         }
     }
