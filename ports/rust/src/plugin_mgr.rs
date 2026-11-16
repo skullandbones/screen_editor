@@ -8,7 +8,6 @@
  * Part of SE.COM / Linux Native Rust Profile (se-rs).
  */
 
-use crate::beautify::*;
 use crate::block::*;
 use crate::buffer::*;
 use crate::config::*;
@@ -519,76 +518,6 @@ fn get_host_api() -> &'static SeHostApi {
 
 /* Built-in Plugin Execution Stubs */
 
-fn run_wordcount() {
-    let (cr, _) = get_cur_pos();
-    pack_line(cr);
-    let tot = get_total_lines();
-    let mut words = 0usize;
-    let mut chars = 0usize;
-
-    for r in 0..tot {
-        let line = get_line_bytes(r);
-        chars += line.len();
-        let mut in_word = false;
-        for &c in &line {
-            if c == b' ' || c == b'\t' {
-                in_word = false;
-            } else if !in_word {
-                in_word = true;
-                words += 1;
-            }
-        }
-    }
-
-    let msg1 = format!("Lines: {}    Words: {}", tot, words);
-    let msg2 = format!("Characters: {}", chars);
-    modal_alert("Word Count", &msg1, &msg2);
-}
-
-unsafe extern "C" fn builtin_wordcnt_exec(
-    _host: *const SeHostApi,
-    _arg: *mut c_void,
-) -> c_int {
-    run_wordcount();
-    SE_PLUGIN_OK
-}
-
-
-unsafe extern "C" fn builtin_beautify_exec(
-    _host: *const SeHostApi,
-    _arg: *mut c_void,
-) -> c_int {
-    beautify_buffer();
-    SE_PLUGIN_DOC_MOD
-}
-
-fn make_builtin_desc(
-    name: &str,
-    desc: &str,
-    caps: u16,
-    exec: unsafe extern "C" fn(*const SeHostApi, *mut c_void) -> c_int,
-) -> SePluginDesc {
-    let mut name_arr = [0 as c_char; 16];
-    let mut desc_arr = [0 as c_char; 48];
-    for (i, &b) in name.as_bytes().iter().take(15).enumerate() {
-        name_arr[i] = b as c_char;
-    }
-    for (i, &b) in desc.as_bytes().iter().take(47).enumerate() {
-        desc_arr[i] = b as c_char;
-    }
-    SePluginDesc {
-        magic: SE_PLUGIN_MAGIC,
-        abi_version: SE_PLUGIN_ABI_VERSION,
-        capabilities: caps,
-        name: name_arr,
-        description: desc_arr,
-        execute: Some(exec),
-        about: None,
-        config: None,
-        vfs_dispatch: None,
-    }
-}
-
 /* Plugin Slot Tracking */
 #[derive(Clone)]
 pub struct PluginSlot {
@@ -606,8 +535,6 @@ unsafe impl Send for PluginSlot {}
 unsafe impl Sync for PluginSlot {}
 
 static PLUGIN_REGISTRY: OnceLock<Mutex<Vec<PluginSlot>>> = OnceLock::new();
-static DESC_WORDCNT: OnceLock<SePluginDesc> = OnceLock::new();
-static DESC_BEAUTIFY: OnceLock<SePluginDesc> = OnceLock::new();
 
 fn get_registry() -> &'static Mutex<Vec<PluginSlot>> {
     PLUGIN_REGISTRY.get_or_init(|| {
@@ -629,23 +556,6 @@ fn get_registry() -> &'static Mutex<Vec<PluginSlot>> {
 }
 
 pub fn plugin_init_registry() {
-    let dw = DESC_WORDCNT.get_or_init(|| {
-        make_builtin_desc(
-            "WORDCNT",
-            "Modal Dialog Summary",
-            SE_CAP_MODAL_UI,
-            builtin_wordcnt_exec,
-        )
-    });
-    let _db = DESC_BEAUTIFY.get_or_init(|| {
-        make_builtin_desc(
-            "BEAUTIFY",
-            "Mutates Active Document",
-            SE_CAP_DOC_MUTATE,
-            builtin_beautify_exec,
-        )
-    });
-
     let mut reg = get_registry().lock().unwrap();
     for slot in reg.iter_mut() {
         if !slot.handle.is_null() {
@@ -662,37 +572,6 @@ pub fn plugin_init_registry() {
         slot.description.clear();
         slot.capabilities = 0;
     }
-
-    reg[0] = PluginSlot {
-        active: true,
-        is_builtin: true,
-        handle: ptr::null_mut(),
-        desc: dw as *const SePluginDesc,
-        so_path: String::new(),
-        name: "WORDCNT".to_string(),
-        description: "Modal Dialog Summary".to_string(),
-        capabilities: SE_CAP_MODAL_UI,
-    };
-    reg[1] = PluginSlot {
-        active: false,
-        is_builtin: false,
-        handle: ptr::null_mut(),
-        desc: ptr::null(),
-        so_path: String::new(),
-        name: String::new(),
-        description: String::new(),
-        capabilities: 0,
-    };
-    reg[2] = PluginSlot {
-        active: false,
-        is_builtin: false,
-        handle: ptr::null_mut(),
-        desc: ptr::null(),
-        so_path: String::new(),
-        name: String::new(),
-        description: String::new(),
-        capabilities: 0,
-    };
 }
 
 pub fn plugin_load_so_into_slot(slot: usize, so_path: &str) -> i32 {
@@ -845,6 +724,18 @@ pub fn plugin_autoload_mgr() {
                 }
             }
             break;
+        }
+    }
+
+    let slot0_empty = {
+        let reg = get_registry().lock().unwrap();
+        !reg[0].active
+    };
+    if slot0_empty {
+        if Path::new("plugins/wordcnt.so").exists() {
+            plugin_load_so_into_slot(0, "plugins/wordcnt.so");
+        } else if Path::new("./wordcnt.so").exists() {
+            plugin_load_so_into_slot(0, "./wordcnt.so");
         }
     }
 
