@@ -609,6 +609,7 @@ pub struct PluginSlot {
     pub name: String,
     pub description: String,
     pub capabilities: u16,
+    pub file_size: u64,
 }
 
 unsafe impl Send for PluginSlot {}
@@ -629,6 +630,7 @@ fn get_registry() -> &'static Mutex<Vec<PluginSlot>> {
                 name: String::new(),
                 description: String::new(),
                 capabilities: 0,
+                file_size: 0,
             });
         }
         Mutex::new(slots)
@@ -710,6 +712,9 @@ pub fn plugin_load_so_into_slot(slot: usize, so_path: &str) -> i32 {
         let name = String::from_utf8_lossy(&name_bytes).into_owned();
         let description = String::from_utf8_lossy(&desc_bytes).into_owned();
         let caps = desc.capabilities;
+        let file_size = std::fs::metadata(so_path)
+            .map(|m| m.len())
+            .unwrap_or(0);
 
         let mut reg = get_registry().lock().unwrap();
         if !reg[slot].handle.is_null() {
@@ -724,6 +729,7 @@ pub fn plugin_load_so_into_slot(slot: usize, so_path: &str) -> i32 {
             name,
             description,
             capabilities: caps,
+            file_size,
         };
     }
     slot as i32
@@ -761,6 +767,7 @@ pub fn plugin_unload_slot(slot: usize) {
             name: String::new(),
             description: String::new(),
             capabilities: 0,
+            file_size: 0,
         };
     }
 }
@@ -1106,67 +1113,98 @@ pub fn show_plugin_palette() {
 }
 
 pub fn plugin_manager_ui() {
-    let (active_rows, active_cols) = get_active_dims();
-    let width: u8 = 60;
-    let height: u8 = 16;
-    let top = if active_rows > height {
-        ((active_rows - height) / 2) + 1
-    } else {
-        1
-    };
-    let left = if active_cols > width {
-        ((active_cols - width) / 2) + 1
-    } else {
-        1
-    };
     let mut selected: usize = 0;
 
     hal_console_set_cursor_vis(0);
 
     loop {
-        modal_draw_frame(top, left, width, height, "Plugin Manager");
-
         let sp = get_plugin_search_path();
-        let s_buf = format!("   Search: [{:<40.40}]", sp);
-        modal_draw_row_left(top + 2, left, width, &s_buf);
-
-        modal_draw_row_left(
-            top + 3,
-            left,
-            width,
-            "   Slot  Name      Status      Type",
-        );
-
-        {
+        let (active_count, slot_lines) = {
             let reg = get_registry().lock().unwrap();
+            let mut count = 0;
+            let mut rows = Vec::with_capacity(PLUGIN_MAX_SLOTS);
             for i in 0..PLUGIN_MAX_SLOTS {
                 let marker = if i == selected { '>' } else { ' ' };
-                let (status_str, type_str, name_str) = if reg[i].active {
-                    let ts = if reg[i].is_builtin {
-                        "Builtin"
+                if reg[i].active {
+                    count += 1;
+                    let type_str = if reg[i].is_builtin {
+                        "BUILTIN"
                     } else {
-                        "Shared Lib"
+                        "SO"
                     };
-                    ("Active", ts, reg[i].name.as_str())
+                    let mode_str = if reg[i].is_builtin {
+                        "BUILTIN"
+                    } else {
+                        "SHARED LIB"
+                    };
+                    let size_str = if reg[i].file_size > 0 {
+                        format!("{}B", reg[i].file_size)
+                    } else {
+                        "--".to_string()
+                    };
+                    let caps = reg[i].capabilities;
+                    let cap_str = if (caps & 0x0004 != 0) &&
+                                     (caps & 0x0008 != 0) {
+                        "Doc, Modal"
+                    } else if caps & 0x0004 != 0 {
+                        "Doc Mutate"
+                    } else if caps & 0x0008 != 0 {
+                        "Modal UI"
+                    } else if caps & 0x0001 != 0 {
+                        "Filter"
+                    } else if caps & 0x0002 != 0 {
+                        "Read Only"
+                    } else {
+                        "Standard"
+                    };
+                    rows.push(format!(
+                        "  {}[{}] {:<16.16} {:<6.6} {:<7.7} {:<10.10} \
+                         {:<15.15} [Ready] ",
+                        marker, i, reg[i].name, type_str, size_str, mode_str,
+                        cap_str
+                    ));
                 } else {
-                    ("(empty)", "---", "--------")
-                };
-
-                let buf = format!(
-                    "  {}[{}]   {:<8.8}  {:<10}  {}",
-                    marker, i, name_str, status_str, type_str
-                );
-                modal_draw_row_left(top + 4 + i as u8, left, width, &buf);
+                    rows.push(format!(
+                        "  {}[{}] {:<16.16} {:<6.6} {:<7.7} {:<10.10} \
+                         {:<15.15} [Free]  ",
+                        marker, i, "(empty slot)", "--", "--", "--", "--"
+                    ));
+                }
             }
-        }
+            (count, rows)
+        };
 
-        modal_draw_horiz_border(top + 12, left, width);
-        modal_draw_row_centered(
-            top + 13,
-            left,
-            width,
-            "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]",
+        let l0 = "              SE - Plugin Manager \
+                  (64-Bit Dynamic Shared Objects)".to_string();
+        let l1 = String::new();
+        let l2 = format!(
+            "   Search: [{:<32.32}]                Loaded: [{}/8]",
+            sp, active_count
         );
+        let l3 = String::new();
+        let l4 = "   Slot Plugin Name      Type   Size    Exec Mode  \
+                  Capabilities     Status ".to_string();
+        let l5 = "   ----+----------------+------+-------+----------+\
+                  ---------------+--------".to_string();
+        let l14 = String::new();
+        let l15 = " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   \
+                   [S]=Save Config   [Q]=Exit".to_string();
+
+        let mut lines = Vec::with_capacity(16);
+        lines.push(l0.as_str());
+        lines.push(l1.as_str());
+        lines.push(l2.as_str());
+        lines.push(l3.as_str());
+        lines.push(l4.as_str());
+        lines.push(l5.as_str());
+        for r in &slot_lines {
+            lines.push(r.as_str());
+        }
+        lines.push(l14.as_str());
+        lines.push(l15.as_str());
+
+        crate::ui_render::render_centered_text_block(&lines, 75);
+        hal_console_flush();
         hal_console_flush();
 
         let mut k = hal_keyboard_get_key();
