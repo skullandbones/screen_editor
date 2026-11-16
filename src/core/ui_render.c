@@ -479,9 +479,9 @@ void render_status_bar(void)
 static uint8_t s_t1_top, s_t1_left, s_t1_r, s_t1_c;
 static char s_t1_ch;
 
-static void render_tier1_workspace_screen(const char **lines,
-                                          uint8_t count,
-                                          uint8_t content_width)
+void render_tier1_workspace_screen(const char **lines,
+                                   size_t count,
+                                   size_t content_width)
 {
     clear_screen();
     s_t1_top = (g_active_rows > 1) ? (uint8_t)(g_active_rows - 1) : 23;
