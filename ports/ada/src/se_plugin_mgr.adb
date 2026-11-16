@@ -322,33 +322,6 @@ package body Se_Plugin_Mgr is
       end if;
    end Write_U8;
 
-   procedure Run_Rot13_Line is
-      Ch : Character;
-   begin
-      Se_Buffer.Pack_Line (Se_Buffer.G_Cur_Row);
-      Se_Buffer.Unpack_Line (Se_Buffer.G_Cur_Row);
-      if Se_Buffer.G_Active_Line_Len > 0 then
-         for I in 1 .. Se_Buffer.G_Active_Line_Len loop
-            Ch := Se_Buffer.G_Active_Line_Buf (I);
-            if Ch in 'a' .. 'z' then
-               Se_Buffer.G_Active_Line_Buf (I) :=
-                 Character'Val
-                   (Character'Pos ('a') +
-                    ((Character'Pos (Ch) - Character'Pos ('a') + 13) mod 26));
-            elsif Ch in 'A' .. 'Z' then
-               Se_Buffer.G_Active_Line_Buf (I) :=
-                 Character'Val
-                   (Character'Pos ('A') +
-                    ((Character'Pos (Ch) - Character'Pos ('A') + 13) mod 26));
-            end if;
-         end loop;
-         Se_Buffer.G_Active_Line_Dirty := 1;
-         Se_Buffer.G_File_Modified := 1;
-         Se_Buffer.Pack_Line (Se_Buffer.G_Cur_Row);
-         Se_Buffer.Unpack_Line (Se_Buffer.G_Cur_Row);
-      end if;
-   end Run_Rot13_Line;
-
    procedure Run_Word_Count is
       Tot     : constant Natural := Se_Buffer.Get_Total_Lines;
       Words   : Natural := 0;
@@ -414,19 +387,6 @@ package body Se_Plugin_Mgr is
       return SE_PLUGIN_OK;
    end Builtin_Wordcnt_Exec;
 
-   function Builtin_Rot13_Exec
-     (Host : System.Address; Arg : System.Address) return Interfaces.C.int;
-   pragma Convention (C, Builtin_Rot13_Exec);
-
-   function Builtin_Rot13_Exec
-     (Host : System.Address; Arg : System.Address) return Interfaces.C.int
-   is
-      pragma Unreferenced (Host, Arg);
-   begin
-      Run_Rot13_Line;
-      return SE_PLUGIN_LINE_MOD;
-   end Builtin_Rot13_Exec;
-
    function Builtin_Beautify_Exec
      (Host : System.Address; Arg : System.Address) return Interfaces.C.int;
    pragma Convention (C, Builtin_Beautify_Exec);
@@ -467,17 +427,6 @@ package body Se_Plugin_Mgr is
       Name         => To_Char_16 ("WORDCNT"),
       Description  => To_Char_48 ("Modal Dialog Summary"),
       Execute      => Builtin_Wordcnt_Exec'Access,
-      About        => null,
-      Config       => null,
-      Vfs_Dispatch => null);
-
-   G_Desc_Rot13 : aliased Se_Plugin_Desc_T :=
-     (Magic        => SE_PLUGIN_MAGIC,
-      Abi_Version  => SE_PLUGIN_ABI_VERSION,
-      Capabilities => SE_CAP_DOC_MUTATE,
-      Name         => To_Char_16 ("ROT13"),
-      Description  => To_Char_48 ("Mutates Active Document"),
-      Execute      => Builtin_Rot13_Exec'Access,
       About        => null,
       Config       => null,
       Vfs_Dispatch => null);
@@ -1065,13 +1014,6 @@ package body Se_Plugin_Mgr is
       G_Slots (0).Name (1 .. 7) := "WORDCNT";
       G_Slots (0).Name_Len := 7;
       G_Slots (0).Capabilities := G_Desc_Wordcnt.Capabilities;
-
-      G_Slots (1).Active := True;
-      G_Slots (1).Is_Builtin := True;
-      G_Slots (1).Desc := G_Desc_Rot13'Unchecked_Access;
-      G_Slots (1).Name (1 .. 5) := "ROT13";
-      G_Slots (1).Name_Len := 5;
-      G_Slots (1).Capabilities := G_Desc_Rot13.Capabilities;
    end Plugin_Init_Registry;
 
    function Plugin_Load_So_Into_Slot
@@ -1273,6 +1215,14 @@ package body Se_Plugin_Mgr is
             end;
          end loop;
          Ada.Text_IO.Close (Cfg_File);
+      end if;
+
+      if not G_Slots (1).Active then
+         if Se_Hal.Hal_Storage_File_Exists ("plugins/rot13.so") then
+            Dum := Plugin_Load_So_Into_Slot (1, "plugins/rot13.so");
+         elsif Se_Hal.Hal_Storage_File_Exists ("./rot13.so") then
+            Dum := Plugin_Load_So_Into_Slot (1, "./rot13.so");
+         end if;
       end if;
 
       if not G_Slots (2).Active then
