@@ -559,39 +559,6 @@ contains
     gHostApi%save_file_dialog = c_funloc(hostSaveFileDialog)
   end subroutine hostApiInit
 
-  subroutine runWordCount()
-    integer :: tot, words, chars, r, i, l
-    character(len=:), allocatable :: s
-    character :: ch
-    logical :: inWord
-    character(len=64) :: msg1, msg2
-
-    call packLine(curRow)
-    tot = getTotalLines()
-    words = 0
-    chars = 0
-
-    do r = 0, tot - 1
-      call getLineText(r, s)
-      l = len(s)
-      chars = chars + l
-      inWord = .false.
-      do i = 1, l
-        ch = s(i:i)
-        if (ch == ' ' .or. ch == achar(9)) then
-          inWord = .false.
-        else if (.not. inWord) then
-          inWord = .true.
-          words = words + 1
-        end if
-      end do
-    end do
-
-    write(msg1, '("Lines: ", I0, "    Words: ", I0)') tot, words
-    write(msg2, '("Characters: ", I0)') chars
-    call modalAlert("Document Statistics", trim(msg1), trim(msg2))
-  end subroutine runWordCount
-
   subroutine pluginInitRegistry()
     integer :: s
     do s = 0, 7
@@ -604,12 +571,6 @@ contains
       gSlots(s)%description = ""
       gSlots(s)%capabilities = 0_c_int16_t
     end do
-
-    gSlots(0)%active = .true.
-    gSlots(0)%is_builtin = .true.
-    gSlots(0)%name = "WORDCNT"
-    gSlots(0)%description = "Modal Dialog Summary"
-    gSlots(0)%capabilities = SE_CAP_MODAL_UI
 
     call hostApiInit()
   end subroutine pluginInitRegistry
@@ -794,6 +755,18 @@ contains
       close(u)
     end if
 
+    if (.not. gSlots(0)%active) then
+      inquire(file="plugins/wordcnt.so", exist=ex)
+      if (ex) then
+        dummy = pluginLoadSoIntoSlot(0, "plugins/wordcnt.so")
+      else
+        inquire(file="./wordcnt.so", exist=ex)
+        if (ex) then
+          dummy = pluginLoadSoIntoSlot(0, "./wordcnt.so")
+        end if
+      end if
+    end if
+
     if (.not. gSlots(1)%active) then
       inquire(file="plugins/rot13.so", exist=ex)
       if (ex) then
@@ -843,9 +816,6 @@ contains
 
     if (gSlots(slot)%is_builtin) then
       select case (slot)
-      case (0)
-        call runWordCount()
-        res = SE_PLUGIN_OK
       case (2)
         call beautifyBuffer()
         call modalNotifyStatus("Beautifier Complete", &
