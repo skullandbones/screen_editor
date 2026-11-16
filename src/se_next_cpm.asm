@@ -2610,11 +2610,7 @@ SPLASH_LINES_RAM:
 
 RENDER_SPLASH_BOTTOM_PAD:
 	LD C,SPLASH_MENU_LINES
-FINISH_INFO_SCREEN:
-	CALL EMIT_SCREEN_BOTTOM_PAD
-	CALL RENDER_STATUS_BAR
-	CALL TERM_HOME
-	JP TERM_HIDE_CURSOR
+	JP FINISH_INFO_SCREEN
 
 ;------------------------------------------------------------------------------
 ; About Screen Renderer
