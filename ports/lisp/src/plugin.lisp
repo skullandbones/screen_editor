@@ -382,6 +382,7 @@
   (name "--------" :type string)
   (description "" :type string)
   (capabilities 0 :type (unsigned-byte 16))
+  (file-size 0 :type integer)
   (desc-alien nil)
   (builtin-exec nil))
 
@@ -465,16 +466,22 @@
                             (code-char (logand code #xFF))))))
               (plugin-unload-slot slot-idx)
               (ignore-errors (sb-alien:load-shared-object so-path))
-              (setf (aref *plugin-slots* slot-idx)
-                    (make-plugin-slot
-                     :active t
-                     :is-builtin nil
-                     :so-handle handle
-                     :so-path so-path
-                     :name (string-trim " " name)
-                     :description (string-trim " " desc-str)
-                     :capabilities (sb-alien:slot desc 'capabilities)
-                     :desc-alien desc))
+              (let ((fsize (or (ignore-errors
+                                 (with-open-file (s so-path :element-type
+                                                    '(unsigned-byte 8))
+                                   (file-length s)))
+                               0)))
+                (setf (aref *plugin-slots* slot-idx)
+                      (make-plugin-slot
+                       :active t
+                       :is-builtin nil
+                       :so-handle handle
+                       :so-path so-path
+                       :name (string-trim " " name)
+                       :description (string-trim " " desc-str)
+                       :capabilities (sb-alien:slot desc 'capabilities)
+                       :file-size fsize
+                       :desc-alien desc)))
               t))))
     (error () nil)))
 
@@ -826,49 +833,71 @@
 ;;; Interactive Plugin Manager UI (Ctrl+Z)
 
 (defun plugin-manager-ui ()
-  (multiple-value-bind (active-rows active-cols) (get-active-dims)
-    (let* ((width 60)
-           (height 16)
-           (top (if (> active-rows height)
-                    (1+ (floor (- active-rows height) 2))
-                    1))
-           (left (if (> active-cols width)
-                     (1+ (floor (- active-cols width) 2))
-                     1))
-           (selected 0))
-      (hal-console-set-cursor-vis 0)
-      (loop
-        (modal-draw-frame top left width height "Plugin Manager")
-        (let* ((sp-disp (if (> (length *plugin-search-path*) 46)
-                            (subseq *plugin-search-path* 0 46)
-                            *plugin-search-path*))
-               (sp-row (format nil "  Search: ~46A" sp-disp)))
-          (modal-draw-row-left (+ top 2) left width sp-row))
-        (modal-draw-row-left (+ top 3) left width
-                             "   Slot  Name      Status      Type")
+  (let ((prev-splash (get-is-splash-screen))
+        (selected 0))
+    (set-is-splash-screen 1)
+    (hal-console-set-cursor-vis 0)
+    (loop
+      (let* ((active-count (count-if #'plugin-slot-active *plugin-slots*))
+             (sp-disp (if (> (length *plugin-search-path*) 32)
+                          (subseq *plugin-search-path* 0 32)
+                          *plugin-search-path*))
+             (lines (make-list 16 :initial-element "")))
+        (setf (nth 0 lines)
+              (concatenate 'string
+                           "              SE - Plugin Manager "
+                           "(64-Bit Dynamic Shared Objects)"))
+        (setf (nth 1 lines) "")
+        (setf (nth 2 lines)
+              (format nil "   Search: [~32A]                Loaded: [~D/8]"
+                      sp-disp active-count))
+        (setf (nth 3 lines) "")
+        (setf (nth 4 lines)
+              (concatenate 'string
+                           "   Slot Plugin Name      Type   Size    "
+                           "Exec Mode  Capabilities     Status "))
+        (setf (nth 5 lines)
+              (concatenate 'string
+                           "   ----+----------------+------+-------+"
+                           "----------+---------------+--------"))
         (loop for i from 0 below +plugin-max-slots+ do
           (let* ((slot (aref *plugin-slots* i))
-                 (active (plugin-slot-active slot))
-                 (status-str (if active "Active" "(empty)"))
-                 (type-str (if active
-                               (if (plugin-slot-is-builtin slot)
-                                   "Builtin"
-                                   "Shared Lib")
-                               "---"))
-                 (name-str (if active
-                               (plugin-slot-name slot)
-                               "--------"))
-                 (marker (if (= i selected) #\> #\Space))
-                 (n8 (if (> (length name-str) 8)
-                         (subseq name-str 0 8)
-                         name-str))
-                 (line-buf (format nil "  ~C[~D]   ~8A  ~10A  ~A"
-                                   marker i n8 status-str type-str)))
-            (modal-draw-row-left (+ top 4 i) left width line-buf)))
-        (modal-draw-horiz-border (+ top 12) left width)
-        (modal-draw-row-centered
-         (+ top 13) left width
-         "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]")
+                 (marker (if (= i selected) #\> #\Space)))
+            (if (plugin-slot-active slot)
+                (let* ((name-str (plugin-slot-name slot))
+                       (type-str (if (plugin-slot-is-builtin slot)
+                                     "BUILTIN" "SO"))
+                       (mode-str (if (plugin-slot-is-builtin slot)
+                                     "BUILTIN" "SHARED LIB"))
+                       (fsize (plugin-slot-file-size slot))
+                       (size-str (if (> fsize 0)
+                                     (format nil "~DB" fsize)
+                                     "--"))
+                       (caps (plugin-slot-capabilities slot))
+                       (cap-str (cond
+                                  ((and (/= (logand caps 4) 0)
+                                        (/= (logand caps 8) 0))
+                                   "Doc, Modal")
+                                  ((/= (logand caps 4) 0) "Doc Mutate")
+                                  ((/= (logand caps 8) 0) "Modal UI")
+                                  ((/= (logand caps 1) 0) "Filter")
+                                  ((/= (logand caps 2) 0) "Read Only")
+                                  (t "Standard"))))
+                  (setf (nth (+ 6 i) lines)
+                        (format nil
+                                "  ~C[~D] ~16A ~6A ~7A ~10A ~15A [Ready] "
+                                marker i name-str type-str size-str
+                                mode-str cap-str)))
+                (setf (nth (+ 6 i) lines)
+                      (format nil
+                              "  ~C[~D] ~16A ~6A ~7A ~10A ~15A [Free]  "
+                              marker i "(empty slot)" "--" "--" "--" "--")))))
+        (setf (nth 14 lines) "")
+        (setf (nth 15 lines)
+              (concatenate 'string
+                           " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   "
+                           "[S]=Save Config   [Q]=Exit"))
+        (render-centered-text-block lines 75)
         (hal-console-flush)
         (let ((k (hal-keyboard-wait-key)))
           (cond
@@ -917,7 +946,8 @@
                (when (plugin-slot-active slot)
                  (plugin-exec-slot selected 0)
                  (return))))))))
-    (when (zerop (get-is-splash-screen))
+    (set-is-splash-screen prev-splash)
+    (clear-screen)
+    (when (zerop prev-splash)
       (hal-console-set-cursor-vis 1)
-      (clear-screen)
       (render-all-lines))))
