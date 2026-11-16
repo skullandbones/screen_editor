@@ -322,126 +322,6 @@ package body Se_Plugin_Mgr is
       end if;
    end Write_U8;
 
-   procedure Run_Word_Count is
-      Tot     : constant Natural := Se_Buffer.Get_Total_Lines;
-      Words   : Natural := 0;
-      Chars   : Natural := 0;
-      In_Word : Boolean;
-      Ch      : Character;
-      Msg1    : String (1 .. 64) := (others => ' ');
-      Msg2    : String (1 .. 64) := (others => ' ');
-      M1_Len  : Natural;
-      M2_Len  : Natural;
-   begin
-      Se_Buffer.Pack_Line (Se_Buffer.G_Cur_Row);
-
-      for R in 0 .. Tot - 1 loop
-         declare
-            Line : constant String := Se_Buffer.Get_Line_Str (R);
-         begin
-            Chars := Chars + Line'Length;
-            In_Word := False;
-            for I in Line'Range loop
-               Ch := Line (I);
-               if Ch = ' ' or else Ch = Character'Val (9) then
-                  In_Word := False;
-               elsif not In_Word then
-                  In_Word := True;
-                  Words := Words + 1;
-               end if;
-            end loop;
-         end;
-      end loop;
-
-      declare
-         S_Tot   : constant String :=
-           Trim (Natural'Image (Tot), Ada.Strings.Both);
-         S_Words : constant String :=
-           Trim (Natural'Image (Words), Ada.Strings.Both);
-         S_Chars : constant String :=
-           Trim (Natural'Image (Chars), Ada.Strings.Both);
-         R1      : constant String :=
-           "Lines: " & S_Tot & "    Words: " & S_Words;
-         R2      : constant String :=
-           "Characters: " & S_Chars;
-      begin
-         M1_Len := Natural'Min (R1'Length, Msg1'Length);
-         Msg1 (1 .. M1_Len) := R1 (R1'First .. R1'First + M1_Len - 1);
-         M2_Len := Natural'Min (R2'Length, Msg2'Length);
-         Msg2 (1 .. M2_Len) := R2 (R2'First .. R2'First + M2_Len - 1);
-         Se_Ui_Modal.Modal_Alert
-           ("Word Count", Msg1 (1 .. M1_Len), Msg2 (1 .. M2_Len));
-      end;
-   end Run_Word_Count;
-
-   function Builtin_Wordcnt_Exec
-     (Host : System.Address; Arg : System.Address) return Interfaces.C.int;
-   pragma Convention (C, Builtin_Wordcnt_Exec);
-
-   function Builtin_Wordcnt_Exec
-     (Host : System.Address; Arg : System.Address) return Interfaces.C.int
-   is
-      pragma Unreferenced (Host, Arg);
-   begin
-      Run_Word_Count;
-      return SE_PLUGIN_OK;
-   end Builtin_Wordcnt_Exec;
-
-   function Builtin_Beautify_Exec
-     (Host : System.Address; Arg : System.Address) return Interfaces.C.int;
-   pragma Convention (C, Builtin_Beautify_Exec);
-
-   function Builtin_Beautify_Exec
-     (Host : System.Address; Arg : System.Address) return Interfaces.C.int
-   is
-      pragma Unreferenced (Host, Arg);
-   begin
-      Se_Beautify.Beautify_Buffer;
-      return SE_PLUGIN_DOC_MOD;
-   end Builtin_Beautify_Exec;
-
-   function To_Char_16 (S : String) return Char_Array_16 is
-      Res : Char_Array_16 := (others => Interfaces.C.char'Val (0));
-   begin
-      for I in 1 .. Natural'Min (S'Length, 15) loop
-         Res (I - 1) :=
-           Interfaces.C.char'Val (Character'Pos (S (S'First + I - 1)));
-      end loop;
-      return Res;
-   end To_Char_16;
-
-   function To_Char_48 (S : String) return Char_Array_48 is
-      Res : Char_Array_48 := (others => Interfaces.C.char'Val (0));
-   begin
-      for I in 1 .. Natural'Min (S'Length, 47) loop
-         Res (I - 1) :=
-           Interfaces.C.char'Val (Character'Pos (S (S'First + I - 1)));
-      end loop;
-      return Res;
-   end To_Char_48;
-
-   G_Desc_Wordcnt : aliased Se_Plugin_Desc_T :=
-     (Magic        => SE_PLUGIN_MAGIC,
-      Abi_Version  => SE_PLUGIN_ABI_VERSION,
-      Capabilities => SE_CAP_MODAL_UI,
-      Name         => To_Char_16 ("WORDCNT"),
-      Description  => To_Char_48 ("Modal Dialog Summary"),
-      Execute      => Builtin_Wordcnt_Exec'Access,
-      About        => null,
-      Config       => null,
-      Vfs_Dispatch => null);
-
-   G_Desc_Beautify : aliased Se_Plugin_Desc_T :=
-     (Magic        => SE_PLUGIN_MAGIC,
-      Abi_Version  => SE_PLUGIN_ABI_VERSION,
-      Capabilities => SE_CAP_DOC_MUTATE,
-      Name         => To_Char_16 ("BEAUTIFY"),
-      Description  => To_Char_48 ("Mutates Active Document"),
-      Execute      => Builtin_Beautify_Exec'Access,
-      About        => null,
-      Config       => null,
-      Vfs_Dispatch => null);
-
    function Host_Fetch_Line
      (Row     : Interfaces.Unsigned_16;
       Dest    : System.Address;
@@ -1007,13 +887,6 @@ package body Se_Plugin_Mgr is
          G_Slots (I).Name_Len := 0;
          G_Slots (I).Capabilities := 0;
       end loop;
-
-      G_Slots (0).Active := True;
-      G_Slots (0).Is_Builtin := True;
-      G_Slots (0).Desc := G_Desc_Wordcnt'Unchecked_Access;
-      G_Slots (0).Name (1 .. 7) := "WORDCNT";
-      G_Slots (0).Name_Len := 7;
-      G_Slots (0).Capabilities := G_Desc_Wordcnt.Capabilities;
    end Plugin_Init_Registry;
 
    function Plugin_Load_So_Into_Slot
@@ -1215,6 +1088,14 @@ package body Se_Plugin_Mgr is
             end;
          end loop;
          Ada.Text_IO.Close (Cfg_File);
+      end if;
+
+      if not G_Slots (0).Active then
+         if Se_Hal.Hal_Storage_File_Exists ("plugins/wordcnt.so") then
+            Dum := Plugin_Load_So_Into_Slot (0, "plugins/wordcnt.so");
+         elsif Se_Hal.Hal_Storage_File_Exists ("./wordcnt.so") then
+            Dum := Plugin_Load_So_Into_Slot (0, "./wordcnt.so");
+         end if;
       end if;
 
       if not G_Slots (1).Active then
