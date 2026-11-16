@@ -174,34 +174,6 @@ PROC bridge get slot desc = (INT s) STRING: (
   bridge recv str
 );
 
-# Built-in Plugins #
-PROC run word count = VOID: (
-  pack line(g cur row);
-  INT tot = g total lines;
-  INT words := 0;
-  INT chars := 0;
-
-  FOR r FROM 1 TO tot DO
-    STRING l = g lines[r];
-    INT llen = UPB l;
-    chars +:= llen;
-    BOOL in word := FALSE;
-    FOR i FROM 1 TO llen DO
-      CHAR ch = l[i];
-      IF ch = " " OR ch = REPR 9 THEN
-        in word := FALSE
-      ELIF NOT in word THEN
-        in word := TRUE;
-        words +:= 1
-      FI
-    OD
-  OD;
-
-  STRING line1 = "Lines: " + whole(tot, 0) + "  Words: " + whole(words, 0) +
-                 "  Chars: " + whole(chars, 0);
-  modal alert("Document Statistics", line1, "")
-);
-
 PROC plugin init registry = VOID: (
   bridge load lib;
   bridge init
@@ -217,40 +189,35 @@ PROC plugin cleanup = VOID: (
 );
 
 PROC plugin exec slot = (INT slot, INT action) INT: (
-  IF slot = 0 AND action = 0 AND bridge is slot builtin(0) /= 0 THEN
-    run word count;
-    0
-  ELSE
-    pack line(g cur row);
-    bridge clear lines;
-    FOR r FROM 1 TO g total lines DO
-      bridge send str(g lines[r]);
-      bridge append str buf line
-    OD;
-    bridge send str(g current filename);
-    bridge set state str(g cur row, g cur col, g file modified);
-    INT res = bridge exec slot(slot, action);
-    IF res = 2 THEN # SE_PLUGIN_DOC_MOD #
-      INT tot = bridge get total lines;
-      IF tot > 0 THEN
-        g total lines := tot;
-        FOR r FROM 1 TO tot DO
-          bridge set line to str buf(r - 1);
-          g lines[r] := bridge recv str
-        OD;
-        g cur row := bridge get cur row;
-        g cur col := bridge get cur col;
-        g file modified := bridge get modified;
-        unpack line(g cur row)
-      FI
-    ELIF res = 1 THEN # SE_PLUGIN_LINE_MOD #
-      bridge set line to str buf(g cur row);
-      g lines[g cur row + 1] := bridge recv str;
-      g active line buf := g lines[g cur row + 1];
-      g file modified := 1
-    FI;
-    res
-  FI
+  pack line(g cur row);
+  bridge clear lines;
+  FOR r FROM 1 TO g total lines DO
+    bridge send str(g lines[r]);
+    bridge append str buf line
+  OD;
+  bridge send str(g current filename);
+  bridge set state str(g cur row, g cur col, g file modified);
+  INT res = bridge exec slot(slot, action);
+  IF res = 2 THEN # SE_PLUGIN_DOC_MOD #
+    INT tot = bridge get total lines;
+    IF tot > 0 THEN
+      g total lines := tot;
+      FOR r FROM 1 TO tot DO
+        bridge set line to str buf(r - 1);
+        g lines[r] := bridge recv str
+      OD;
+      g cur row := bridge get cur row;
+      g cur col := bridge get cur col;
+      g file modified := bridge get modified;
+      unpack line(g cur row)
+    FI
+  ELIF res = 1 THEN # SE_PLUGIN_LINE_MOD #
+    bridge set line to str buf(g cur row);
+    g lines[g cur row + 1] := bridge recv str;
+    g active line buf := g lines[g cur row + 1];
+    g file modified := 1
+  FI;
+  res
 );
 
 PROC pad right = (STRING s, INT w) STRING: (
