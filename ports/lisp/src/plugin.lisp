@@ -388,6 +388,9 @@
 (defparameter *plugin-slots*
   (make-array +plugin-max-slots+ :element-type 'plugin-slot))
 
+(defparameter *plugin-search-path* "plugins:./plugins:.")
+(defparameter *plugin-auto-probe* t)
+
 (declaim (ftype (function (t) t) plugin-unload-slot))
 (declaim (ftype (function (t t) t) plugin-load-so-into-slot))
 
@@ -490,6 +493,52 @@
   (loop for i from 0 below +plugin-max-slots+ do
     (plugin-unload-slot i)))
 
+(defun resolve-so-path (name)
+  (when (and name (> (length name) 0))
+    (if (find #\/ name)
+        (when (probe-file name) name)
+        (let* ((dot-pos (position #\. name :from-end t))
+               (base (string-downcase
+                      (if dot-pos (subseq name 0 dot-pos) name)))
+               (dirs (loop for start = 0 then (1+ colon)
+                           for colon = (position #\: *plugin-search-path*
+                                                 :start start)
+                           collect (string-trim '(#\Space #\Tab)
+                                                (subseq *plugin-search-path*
+                                                        start colon))
+                           while colon)))
+          (dolist (dir dirs nil)
+            (when (> (length dir) 0)
+              (when (and (>= (length name) 3)
+                         (string-equal (subseq name (- (length name) 3))
+                                       ".so"))
+                (let ((p (format nil "~A/~A" dir name)))
+                  (when (probe-file p) (return-from resolve-so-path p))))
+              (let ((p (format nil "~A/~A.so" dir base)))
+                (when (probe-file p) (return-from resolve-so-path p)))))))))
+
+(defun save-plugin-cfg ()
+  (let ((cfg-path (if (probe-file "plugins")
+                      "plugins/PLUGIN.CFG"
+                      "PLUGIN.CFG")))
+    (with-open-file (out cfg-path :direction :output
+                                  :if-exists :supersede
+                                  :if-does-not-exist :create)
+      (format out "# Linux Screen Editor (SE) Plugin Configuration~%")
+      (format out "SEARCH_PATH=~A~%" *plugin-search-path*)
+      (format out "AUTO_PROBE=~A~%~%" (if *plugin-auto-probe* "1" "0"))
+      (loop for i from 0 below +plugin-max-slots+ do
+        (let ((slot (aref *plugin-slots* i)))
+          (if (and (plugin-slot-active slot)
+                   (plugin-slot-so-path slot)
+                   (> (length (plugin-slot-so-path slot)) 0))
+              (let* ((p (plugin-slot-so-path slot))
+                     (slash (position #\/ p :from-end t))
+                     (fname (if slash (subseq p (1+ slash)) p)))
+                (format out "SLOT~D=~A~%" i fname))
+              (format out "SLOT~D=~%" i)))))
+    t))
+
 (defun plugin-autoload-mgr ()
   (let ((cfg-paths (list "plugins/PLUGIN.CFG" "PLUGIN.CFG")))
     (dolist (cfg-path cfg-paths)
@@ -501,67 +550,57 @@
                   while raw-line do
               (let ((line (string-trim '(#\Space #\Tab #\Return #\Newline)
                                        raw-line)))
-                (when (and (>= (length line) 6)
-                           (string= (subseq line 0 4) "SLOT")
-                           (digit-char-p (char line 4))
-                           (char= (char line 5) #\=))
-                  (let* ((slot-idx (- (char-code (char line 4))
-                                      (char-code #\0)))
-                         (target (string-trim
-                                  '(#\Space #\Tab) (subseq line 6))))
-                    (when (and (>= slot-idx 0)
-                               (< slot-idx +plugin-max-slots+)
-                               (> (length target) 0))
-                      (let* ((dot-pos (position #\. target :from-end t))
-                             (base (string-downcase
-                                    (if dot-pos
-                                        (subseq target 0 dot-pos)
-                                        target)))
-                             (probes (append
-                                      (when (probe-file target)
-                                        (list target))
-                                      (list (format nil "plugins/~A.so" base)
-                                            (format nil "./~A.so" base)))))
-                        (dolist (p probes)
-                          (when (probe-file p)
-                            (plugin-load-so-into-slot slot-idx p)
-                            (return))))))))))))))
-  (let ((slot0 (aref *plugin-slots* 0)))
-    (unless (plugin-slot-active slot0)
-      (let ((probes (list "plugins/wordcnt.so"
-                          "./wordcnt.so"
-                          "wordcnt.so")))
-        (dolist (p probes)
-          (when (probe-file p)
-            (plugin-load-so-into-slot 0 p)
-            (return))))))
-  (let ((slot1 (aref *plugin-slots* 1)))
-    (unless (plugin-slot-active slot1)
-      (let ((probes (list "plugins/rot13.so"
-                          "./rot13.so"
-                          "rot13.so")))
-        (dolist (p probes)
-          (when (probe-file p)
-            (plugin-load-so-into-slot 1 p)
-            (return))))))
-  (let ((slot2 (aref *plugin-slots* 2)))
-    (unless (plugin-slot-active slot2)
-      (let ((probes (list "plugins/beautify.so"
-                          "./beautify.so"
-                          "beautify.so")))
-        (dolist (p probes)
-          (when (probe-file p)
-            (plugin-load-so-into-slot 2 p)
-            (return))))))
-  (let ((slot3 (aref *plugin-slots* 3)))
-    (unless (plugin-slot-active slot3)
-      (let ((probes (list "plugins/markdown.so"
-                          "./markdown.so"
-                          "markdown.so")))
-        (dolist (p probes)
-          (when (probe-file p)
-            (plugin-load-so-into-slot 3 p)
-            (return)))))))
+                (unless (or (= (length line) 0)
+                            (char= (char line 0) #\#)
+                            (char= (char line 0) #\;))
+                  (cond
+                    ((and (>= (length line) 12)
+                          (string-equal (subseq line 0 12) "SEARCH_PATH="))
+                     (let ((val (string-trim '(#\Space #\Tab)
+                                             (subseq line 12))))
+                       (if (or (string= val "default") (= (length val) 0))
+                           (setf *plugin-search-path* "plugins:./plugins:.")
+                           (setf *plugin-search-path* val))))
+                    ((and (>= (length line) 11)
+                          (string-equal (subseq line 0 11) "AUTO_PROBE="))
+                     (let ((val (string-trim '(#\Space #\Tab)
+                                             (subseq line 11))))
+                       (setf *plugin-auto-probe*
+                             (or (string= val "1")
+                                 (string-equal val "y")))))
+                    ((and (>= (length line) 6)
+                          (string-equal (subseq line 0 4) "SLOT")
+                          (digit-char-p (char line 4))
+                          (char= (char line 5) #\=))
+                     (let* ((slot-idx (- (char-code (char line 4))
+                                         (char-code #\0)))
+                            (target (string-trim
+                                     '(#\Space #\Tab) (subseq line 6))))
+                       (when (and (>= slot-idx 0)
+                                  (< slot-idx +plugin-max-slots+)
+                                  (> (length target) 0))
+                         (let ((resolved (resolve-so-path target)))
+                           (when resolved
+                             (plugin-load-so-into-slot slot-idx
+                                                       resolved))))))))))))
+        (return))))
+  (when *plugin-auto-probe*
+    (let ((slot0 (aref *plugin-slots* 0)))
+      (unless (plugin-slot-active slot0)
+        (let ((p (resolve-so-path "wordcnt.so")))
+          (when p (plugin-load-so-into-slot 0 p)))))
+    (let ((slot1 (aref *plugin-slots* 1)))
+      (unless (plugin-slot-active slot1)
+        (let ((p (resolve-so-path "rot13.so")))
+          (when p (plugin-load-so-into-slot 1 p)))))
+    (let ((slot2 (aref *plugin-slots* 2)))
+      (unless (plugin-slot-active slot2)
+        (let ((p (resolve-so-path "beautify.so")))
+          (when p (plugin-load-so-into-slot 2 p)))))
+    (let ((slot3 (aref *plugin-slots* 3)))
+      (unless (plugin-slot-active slot3)
+        (let ((p (resolve-so-path "markdown.so")))
+          (when p (plugin-load-so-into-slot 3 p)))))))
 
 (defun plugin-exec-slot (slot-idx action)
   (when (or (< slot-idx 0) (>= slot-idx +plugin-max-slots+))
@@ -800,6 +839,11 @@
       (hal-console-set-cursor-vis 0)
       (loop
         (modal-draw-frame top left width height "Plugin Manager")
+        (let* ((sp-disp (if (> (length *plugin-search-path*) 46)
+                            (subseq *plugin-search-path* 0 46)
+                            *plugin-search-path*))
+               (sp-row (format nil "  Search: ~46A" sp-disp)))
+          (modal-draw-row-left (+ top 2) left width sp-row))
         (modal-draw-row-left (+ top 3) left width
                              "   Slot  Name      Status      Type")
         (loop for i from 0 below +plugin-max-slots+ do
@@ -824,7 +868,7 @@
         (modal-draw-horiz-border (+ top 12) left width)
         (modal-draw-row-centered
          (+ top 13) left width
-         "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit")
+         "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]")
         (hal-console-flush)
         (let ((k (hal-keyboard-wait-key)))
           (cond
@@ -838,14 +882,29 @@
              (setf selected (mod (1+ selected) 8)))
             ((and (>= k (char-code #\0)) (<= k (char-code #\7)))
              (setf selected (- k (char-code #\0))))
+            ((or (= k (char-code #\p)) (= k (char-code #\P)))
+             (let ((sp (modal-prompt-text "Plugin Search Path"
+                                          "Path (colon-separated):"
+                                          *plugin-search-path* 128)))
+               (when (and sp (> (length (string-trim " " sp)) 0))
+                 (setf *plugin-search-path* (string-trim " " sp)))))
+            ((or (= k (char-code #\s)) (= k (char-code #\S)))
+             (if (save-plugin-cfg)
+                 (modal-alert "Save Plugin Configuration"
+                              "[Saved to PLUGIN.CFG]"
+                              "Press any key to continue")
+                 (modal-alert "Save Failed"
+                              "Could not write to PLUGIN.CFG"
+                              "Press any key to continue")))
             ((or (= k (char-code #\u)) (= k (char-code #\U)))
              (plugin-unload-slot selected))
             ((or (= k (char-code #\l)) (= k (char-code #\L)))
              (let ((path (modal-prompt-text "Load Shared Object"
-                                            "Enter .so path:")))
+                                            "Enter .so path:" "" 128)))
                (when (and path (> (length (string-trim " " path)) 0))
-                 (let ((trimmed (string-trim " " path)))
-                   (unless (plugin-load-so-into-slot selected trimmed)
+                 (let* ((trimmed (string-trim " " path))
+                        (resolved (or (resolve-so-path trimmed) trimmed)))
+                   (unless (plugin-load-so-into-slot selected resolved)
                      (modal-alert "Load Failed"
                                   "Could not load shared object."
                                   (or (c-dlerror) "Unknown error")))))))
