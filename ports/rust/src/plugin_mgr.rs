@@ -18,7 +18,87 @@ use crate::ui_render::*;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
+
+static PLUGIN_SEARCH_PATH: Mutex<Option<String>> = Mutex::new(None);
+static PLUGIN_AUTO_PROBE: AtomicBool = AtomicBool::new(true);
+
+pub fn get_plugin_search_path() -> String {
+    let guard = PLUGIN_SEARCH_PATH.lock().unwrap();
+    guard.clone().unwrap_or_else(|| "plugins:./plugins:.".to_string())
+}
+
+pub fn set_plugin_search_path(val: &str) {
+    let mut guard = PLUGIN_SEARCH_PATH.lock().unwrap();
+    if val == "default" || val.is_empty() {
+        *guard = Some("plugins:./plugins:.".to_string());
+    } else {
+        *guard = Some(val.to_string());
+    }
+}
+
+pub fn resolve_so_path(name: &str) -> Option<String> {
+    if name.is_empty() {
+        return None;
+    }
+    if name.contains('/') {
+        if Path::new(name).exists() {
+            return Some(name.to_string());
+        }
+        return None;
+    }
+    let base = name.split('.').next().unwrap_or(name).to_lowercase();
+    let sp = get_plugin_search_path();
+    for dir in sp.split(':') {
+        let dir = dir.trim();
+        if dir.is_empty() {
+            continue;
+        }
+        if name.ends_with(".so") {
+            let p = format!("{}/{}", dir, name);
+            if Path::new(&p).exists() {
+                return Some(p);
+            }
+        }
+        let p = format!("{}/{}.so", dir, base);
+        if Path::new(&p).exists() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+pub fn save_plugin_cfg() -> bool {
+    let cfg_path = if Path::new("plugins").is_dir() {
+        "plugins/PLUGIN.CFG"
+    } else {
+        "PLUGIN.CFG"
+    };
+    let sp = get_plugin_search_path();
+    let ap = PLUGIN_AUTO_PROBE.load(Ordering::SeqCst);
+    let mut content = String::new();
+    content.push_str("# Linux Screen Editor (SE) Plugin Configuration\n");
+    content.push_str(&format!("SEARCH_PATH={}\n", sp));
+    content.push_str(&format!("AUTO_PROBE={}\n\n", if ap { 1 } else { 0 }));
+
+    {
+        let reg = get_registry().lock().unwrap();
+        for i in 0..PLUGIN_MAX_SLOTS {
+            if reg[i].active && !reg[i].so_path.is_empty() {
+                let fname = Path::new(&reg[i].so_path)
+                    .file_name()
+                    .and_then(|f| f.to_str())
+                    .unwrap_or(&reg[i].so_path);
+                content.push_str(&format!("SLOT{}={}\n", i, fname));
+            } else {
+                content.push_str(&format!("SLOT{}=\n", i));
+            }
+        }
+    }
+
+    std::fs::write(cfg_path, content).is_ok()
+}
 
 /* Identification Constants */
 pub const SE_PLUGIN_MAGIC: u32 = 0x4C504553;
@@ -699,6 +779,23 @@ pub fn plugin_autoload_mgr() {
         if let Ok(content) = std::fs::read_to_string(path) {
             for line in content.lines() {
                 let trimmed = line.trim();
+                if trimmed.starts_with('#') || trimmed.starts_with(';') ||
+                    trimmed.is_empty() {
+                    continue;
+                }
+                if trimmed.starts_with("SEARCH_PATH=") {
+                    let val = trimmed["SEARCH_PATH=".len()..].trim();
+                    set_plugin_search_path(val);
+                    continue;
+                }
+                if trimmed.starts_with("AUTO_PROBE=") {
+                    let val = trimmed["AUTO_PROBE=".len()..].trim();
+                    PLUGIN_AUTO_PROBE.store(
+                        val == "1" || val == "y" || val == "Y",
+                        Ordering::SeqCst,
+                    );
+                    continue;
+                }
                 if trimmed.starts_with("SLOT") && trimmed.len() >= 6 {
                     let slot_char = trimmed.as_bytes()[4];
                     let eq_char = trimmed.as_bytes()[5];
@@ -706,18 +803,8 @@ pub fn plugin_autoload_mgr() {
                         let slot = (slot_char - b'0') as usize;
                         let val = trimmed[6..].trim();
                         if !val.is_empty() {
-                            if Path::new(val).exists() {
-                                plugin_load_so_into_slot(slot, val);
-                            } else {
-                                let base = val.split('.').next().unwrap_or(val);
-                                let lower = base.to_lowercase();
-                                let p1 = format!("plugins/{}.so", lower);
-                                let p2 = format!("./{}.so", lower);
-                                if Path::new(&p1).exists() {
-                                    plugin_load_so_into_slot(slot, &p1);
-                                } else if Path::new(&p2).exists() {
-                                    plugin_load_so_into_slot(slot, &p2);
-                                }
+                            if let Some(resolved) = resolve_so_path(val) {
+                                plugin_load_so_into_slot(slot, &resolved);
                             }
                         }
                     }
@@ -727,51 +814,45 @@ pub fn plugin_autoload_mgr() {
         }
     }
 
-    let slot0_empty = {
-        let reg = get_registry().lock().unwrap();
-        !reg[0].active
-    };
-    if slot0_empty {
-        if Path::new("plugins/wordcnt.so").exists() {
-            plugin_load_so_into_slot(0, "plugins/wordcnt.so");
-        } else if Path::new("./wordcnt.so").exists() {
-            plugin_load_so_into_slot(0, "./wordcnt.so");
+    if PLUGIN_AUTO_PROBE.load(Ordering::SeqCst) {
+        let slot0_empty = {
+            let reg = get_registry().lock().unwrap();
+            !reg[0].active
+        };
+        if slot0_empty {
+            if let Some(p) = resolve_so_path("wordcnt.so") {
+                plugin_load_so_into_slot(0, &p);
+            }
         }
-    }
 
-    let slot1_empty = {
-        let reg = get_registry().lock().unwrap();
-        !reg[1].active
-    };
-    if slot1_empty {
-        if Path::new("plugins/rot13.so").exists() {
-            plugin_load_so_into_slot(1, "plugins/rot13.so");
-        } else if Path::new("./rot13.so").exists() {
-            plugin_load_so_into_slot(1, "./rot13.so");
+        let slot1_empty = {
+            let reg = get_registry().lock().unwrap();
+            !reg[1].active
+        };
+        if slot1_empty {
+            if let Some(p) = resolve_so_path("rot13.so") {
+                plugin_load_so_into_slot(1, &p);
+            }
         }
-    }
 
-    let slot2_empty = {
-        let reg = get_registry().lock().unwrap();
-        !reg[2].active
-    };
-    if slot2_empty {
-        if Path::new("plugins/beautify.so").exists() {
-            plugin_load_so_into_slot(2, "plugins/beautify.so");
-        } else if Path::new("./beautify.so").exists() {
-            plugin_load_so_into_slot(2, "./beautify.so");
+        let slot2_empty = {
+            let reg = get_registry().lock().unwrap();
+            !reg[2].active
+        };
+        if slot2_empty {
+            if let Some(p) = resolve_so_path("beautify.so") {
+                plugin_load_so_into_slot(2, &p);
+            }
         }
-    }
 
-    let slot3_empty = {
-        let reg = get_registry().lock().unwrap();
-        !reg[3].active
-    };
-    if slot3_empty {
-        if Path::new("plugins/markdown.so").exists() {
-            plugin_load_so_into_slot(3, "plugins/markdown.so");
-        } else if Path::new("./markdown.so").exists() {
-            plugin_load_so_into_slot(3, "./markdown.so");
+        let slot3_empty = {
+            let reg = get_registry().lock().unwrap();
+            !reg[3].active
+        };
+        if slot3_empty {
+            if let Some(p) = resolve_so_path("markdown.so") {
+                plugin_load_so_into_slot(3, &p);
+            }
         }
     }
 }
@@ -1045,6 +1126,10 @@ pub fn plugin_manager_ui() {
     loop {
         modal_draw_frame(top, left, width, height, "Plugin Manager");
 
+        let sp = get_plugin_search_path();
+        let s_buf = format!("   Search: [{:<40.40}]", sp);
+        modal_draw_row_left(top + 2, left, width, &s_buf);
+
         modal_draw_row_left(
             top + 3,
             left,
@@ -1080,7 +1165,7 @@ pub fn plugin_manager_ui() {
             top + 13,
             left,
             width,
-            "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit",
+            "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]",
         );
         hal_console_flush();
 
@@ -1115,7 +1200,9 @@ pub fn plugin_manager_ui() {
                 128,
             );
             if res == KEY_ENTER && !path_buf.trim().is_empty() {
-                if plugin_load_so_into_slot(selected, path_buf.trim()) < 0 {
+                let to_load = resolve_so_path(path_buf.trim())
+                    .unwrap_or_else(|| path_buf.trim().to_string());
+                if plugin_load_so_into_slot(selected, &to_load) < 0 {
                     modal_alert(
                         "Load Failed",
                         "Could not load shared object.",
@@ -1123,6 +1210,28 @@ pub fn plugin_manager_ui() {
                     );
                 }
             }
+        } else if k == b'p' || k == b'P' {
+            let mut path_buf = get_plugin_search_path();
+            let res = modal_prompt_text(
+                "Edit Search Path",
+                "Enter search path:",
+                &mut path_buf,
+                256,
+            );
+            if res == KEY_ENTER && !path_buf.trim().is_empty() {
+                set_plugin_search_path(path_buf.trim());
+            }
+        } else if k == b's' || k == b'S' {
+            let ok = save_plugin_cfg();
+            modal_alert(
+                "Save Plugin Configuration",
+                if ok {
+                    "[Saved to PLUGIN.CFG]"
+                } else {
+                    "[Error saving PLUGIN.CFG]"
+                },
+                "",
+            );
         } else if k == b'a' || k == b'A' {
             plugin_exec_slot(selected, 1);
         } else if k == KEY_ENTER {
@@ -1138,6 +1247,25 @@ pub fn plugin_manager_ui() {
                     }
                 }
                 break;
+            } else {
+                let mut path_buf = String::new();
+                let res = modal_prompt_text(
+                    "Load Shared Object",
+                    "Enter .so path:",
+                    &mut path_buf,
+                    128,
+                );
+                if res == KEY_ENTER && !path_buf.trim().is_empty() {
+                    let to_load = resolve_so_path(path_buf.trim())
+                        .unwrap_or_else(|| path_buf.trim().to_string());
+                    if plugin_load_so_into_slot(selected, &to_load) < 0 {
+                        modal_alert(
+                            "Load Failed",
+                            "Could not load shared object.",
+                            "Check file path and ABI version.",
+                        );
+                    }
+                }
             }
         }
     }
