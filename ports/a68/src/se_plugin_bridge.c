@@ -705,15 +705,6 @@ static const se_plugin_desc_t s_builtin_wordcnt = {
     NULL, NULL, NULL, NULL
 };
 
-static const se_plugin_desc_t s_builtin_rot13 = {
-    SE_PLUGIN_MAGIC,
-    SE_PLUGIN_ABI_VERSION,
-    SE_CAP_DOC_MUTATE,
-    "ROT13",
-    "Mutates Active Document",
-    NULL, NULL, NULL, NULL
-};
-
 /* Bridge Exported API */
 void se_bridge_init(void)
 {
@@ -728,14 +719,6 @@ void se_bridge_init(void)
     strncpy(s_slots[0].desc_str, "Modal Dialog Summary",
             sizeof(s_slots[0].desc_str) - 1);
     s_slots[0].capabilities = SE_CAP_MODAL_UI;
-
-    s_slots[1].active = 1;
-    s_slots[1].is_builtin = 1;
-    s_slots[1].desc = &s_builtin_rot13;
-    strncpy(s_slots[1].name, "ROT13", sizeof(s_slots[1].name) - 1);
-    strncpy(s_slots[1].desc_str, "Mutates Active Document",
-            sizeof(s_slots[1].desc_str) - 1);
-    s_slots[1].capabilities = SE_CAP_DOC_MUTATE;
 }
 
 int se_bridge_load_so(int slot, const char *path)
@@ -863,6 +846,14 @@ int se_bridge_autoload(void)
             }
         }
         fclose(fp);
+    }
+
+    if (!s_slots[1].active) {
+        if (access("plugins/rot13.so", R_OK) == 0) {
+            se_bridge_load_so(1, "plugins/rot13.so");
+        } else if (access("./rot13.so", R_OK) == 0) {
+            se_bridge_load_so(1, "./rot13.so");
+        }
     }
 
     if (!s_slots[2].active) {
