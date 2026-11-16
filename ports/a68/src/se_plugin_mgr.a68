@@ -147,6 +147,22 @@ PROC bridge set slot desc to str buf = (INT slot) VOID: CODE
   "se_bridge_set_slot_desc_to_str_buf(VALUE(a0));"
 EDOC;
 
+PROC bridge get search path to str buf = VOID: CODE
+  "void se_bridge_get_search_path_to_str_buf(void); ",
+  "se_bridge_get_search_path_to_str_buf();"
+EDOC;
+
+PROC bridge set search path from str buf = VOID: CODE
+  "void se_bridge_set_search_path_from_str_buf(void); ",
+  "se_bridge_set_search_path_from_str_buf();"
+EDOC;
+
+PROC bridge save cfg = INT: CODE
+  "int se_bridge_save_cfg(void); ",
+  "int rc = se_bridge_save_cfg(); ",
+  "PUSH_VALUE(p, rc, A68_INT);"
+EDOC;
+
 # String Transfer Helpers #
 PROC bridge send str = (STRING s) VOID: (
   bridge str clear;
@@ -172,6 +188,20 @@ PROC bridge get slot name = (INT s) STRING: (
 PROC bridge get slot desc = (INT s) STRING: (
   bridge set slot desc to str buf(s);
   bridge recv str
+);
+
+PROC get plugin search path = STRING: (
+  bridge get search path to str buf;
+  bridge recv str
+);
+
+PROC set plugin search path = (STRING p) VOID: (
+  bridge send str(p);
+  bridge set search path from str buf
+);
+
+PROC save plugin cfg = BOOL: (
+  bridge save cfg = 0
 );
 
 PROC plugin init registry = VOID: (
@@ -342,6 +372,10 @@ PROC plugin manager ui = VOID: (
   BOOL finished := FALSE;
   WHILE NOT finished DO
     modal draw frame(top, left, width, height, "Plugin Manager");
+    STRING spath := get plugin search path;
+    IF UPB spath > 46 THEN spath := spath[1:46] FI;
+    modal draw row left(top + 2, left, width,
+                        "  Search: " + pad right(spath, 46));
     modal draw row left(top + 3, left, width,
                         "   Slot  Name      Status      Type");
 
@@ -375,7 +409,7 @@ PROC plugin manager ui = VOID: (
     hal console putc("+");
     modal draw row centered(
       top + 13, left, width,
-      "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [A]=About  [Q]=Exit",
+      "[Up/Dn]=Sel  [L]=Load  [U]=Unload  [P]=Path  [S]=Save  [Q]",
       attr normal
     );
     hal console flush;
@@ -389,6 +423,24 @@ PROC plugin manager ui = VOID: (
       sel := (sel + 1) MOD 8
     ELIF k >= ABS "0" AND k <= ABS "7" THEN
       sel := k - ABS "0"
+    ELIF k = ABS "p" OR k = ABS "P" THEN
+      STRING cur sp := get plugin search path;
+      INT prc = modal prompt text("Plugin Search Path",
+                                  "Path (colon-separated):",
+                                  cur sp, 128);
+      IF prc = key enter AND UPB cur sp > 0 THEN
+        set plugin search path(cur sp)
+      FI
+    ELIF k = ABS "s" OR k = ABS "S" THEN
+      IF save plugin cfg THEN
+        modal alert("Save Plugin Configuration",
+                    "[Saved to PLUGIN.CFG]",
+                    "Press any key to continue")
+      ELSE
+        modal alert("Save Failed",
+                    "Could not write to PLUGIN.CFG",
+                    "Press any key to continue")
+      FI
     ELIF k = ABS "u" OR k = ABS "U" THEN
       IF bridge is slot active(sel) /= 0 AND
          bridge is slot builtin(sel) = 0 THEN

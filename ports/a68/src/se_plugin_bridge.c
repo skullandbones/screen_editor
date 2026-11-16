@@ -771,15 +771,145 @@ void se_bridge_cleanup(void)
     s_total_lines = 0;
 }
 
+static char s_plugin_search_path[256] = "plugins:./plugins:.";
+static int s_plugin_auto_probe = 1;
+
+static int resolve_so_path(const char *name, char *out_path, size_t out_size)
+{
+    char base[64];
+    char search_copy[256];
+    char *dir;
+    char *dot;
+    int j;
+
+    if (!name || name[0] == '\0' || !out_path || out_size == 0) return -1;
+
+    if (strchr(name, '/')) {
+        if (access(name, R_OK) == 0) {
+            strncpy(out_path, name, out_size - 1);
+            out_path[out_size - 1] = '\0';
+            return 0;
+        }
+        return -1;
+    }
+
+    strncpy(base, name, sizeof(base) - 1);
+    base[sizeof(base) - 1] = '\0';
+    dot = strrchr(base, '.');
+    if (dot) *dot = '\0';
+    for (j = 0; base[j]; j++) {
+        if (base[j] >= 'A' && base[j] <= 'Z') {
+            base[j] = (char)(base[j] + 32);
+        }
+    }
+
+    strncpy(search_copy, s_plugin_search_path, sizeof(search_copy) - 1);
+    search_copy[sizeof(search_copy) - 1] = '\0';
+
+    dir = strtok(search_copy, ":");
+    while (dir) {
+        char probe[256];
+        while (*dir == ' ' || *dir == '\t') dir++;
+        char *end = dir + strlen(dir);
+        while (end > dir && (*(end - 1) == ' ' || *(end - 1) == '\t')) {
+            end--;
+            *end = '\0';
+        }
+        if (*dir != '\0') {
+            if (strstr(name, ".so")) {
+                snprintf(probe, sizeof(probe), "%s/%s", dir, name);
+                if (access(probe, R_OK) == 0) {
+                    strncpy(out_path, probe, out_size - 1);
+                    out_path[out_size - 1] = '\0';
+                    return 0;
+                }
+            }
+            snprintf(probe, sizeof(probe), "%s/%s.so", dir, base);
+            if (access(probe, R_OK) == 0) {
+                strncpy(out_path, probe, out_size - 1);
+                out_path[out_size - 1] = '\0';
+                return 0;
+            }
+        }
+        dir = strtok(NULL, ":");
+    }
+
+    return -1;
+}
+
+int se_bridge_save_cfg(void)
+{
+    const char *cfg_path = "plugins/PLUGIN.CFG";
+    FILE *fp;
+    int i;
+
+    if (access("plugins", F_OK) != 0) {
+        cfg_path = "PLUGIN.CFG";
+    }
+
+    fp = fopen(cfg_path, "w");
+    if (!fp) {
+        fp = fopen("PLUGIN.CFG", "w");
+    }
+    if (!fp) return -1;
+
+    fprintf(fp, "# Linux Screen Editor (SE) Plugin Configuration\n");
+    fprintf(fp, "SEARCH_PATH=%s\n", s_plugin_search_path);
+    fprintf(fp, "AUTO_PROBE=%d\n\n", s_plugin_auto_probe ? 1 : 0);
+
+    for (i = 0; i < MAX_SLOTS; i++) {
+        if (s_slots[i].active && s_slots[i].so_path[0] != '\0') {
+            const char *p = strrchr(s_slots[i].so_path, '/');
+            const char *fname = p ? (p + 1) : s_slots[i].so_path;
+            fprintf(fp, "SLOT%d=%s\n", i, fname);
+        } else {
+            fprintf(fp, "SLOT%d=\n", i);
+        }
+    }
+
+    fclose(fp);
+    return 0;
+}
+
 int se_bridge_autoload(void)
 {
     FILE *fp = fopen("plugins/PLUGIN.CFG", "r");
     if (!fp) fp = fopen("PLUGIN.CFG", "r");
     if (fp) {
-        char line[128];
+        char line[256];
         while (fgets(line, sizeof(line), fp)) {
             char *p = line;
             while (*p == ' ' || *p == '\t') p++;
+            if (*p == '#' || *p == ';' || *p == '\r' || *p == '\n' || !*p) {
+                continue;
+            }
+            if (strncmp(p, "SEARCH_PATH=", 12) == 0) {
+                char *val = p + 12;
+                char *end = val + strlen(val);
+                while (end > val && (*(end - 1) == '\r' ||
+                                      *(end - 1) == '\n' ||
+                                      *(end - 1) == ' ' ||
+                                      *(end - 1) == '\t')) {
+                    end--;
+                    *end = '\0';
+                }
+                if (strcmp(val, "default") == 0 || *val == '\0') {
+                    strncpy(s_plugin_search_path, "plugins:./plugins:.",
+                            sizeof(s_plugin_search_path) - 1);
+                } else {
+                    strncpy(s_plugin_search_path, val,
+                            sizeof(s_plugin_search_path) - 1);
+                }
+                s_plugin_search_path[sizeof(s_plugin_search_path) - 1] = '\0';
+                continue;
+            }
+            if (strncmp(p, "AUTO_PROBE=", 11) == 0) {
+                char *val = p + 11;
+                while (*val == ' ' || *val == '\t') val++;
+                s_plugin_auto_probe = (*val == '1' || *val == 'y' ||
+                                       *val == 'Y');
+                continue;
+            }
             if (strncmp(p, "SLOT", 4) == 0 &&
                 p[4] >= '0' && p[4] <= '7' && p[5] == '=') {
                 int slot = p[4] - '0';
@@ -793,36 +923,10 @@ int se_bridge_autoload(void)
                     *end = '\0';
                 }
                 if (*name != '\0') {
-                    char probe[256];
-                    char base[64];
-                    strncpy(base, name, sizeof(base) - 1);
-                    base[sizeof(base) - 1] = '\0';
-                    char *dot = strrchr(base, '.');
-                    if (dot) *dot = '\0';
-                    for (int j = 0; base[j]; ++j) {
-                        if (base[j] >= 'A' && base[j] <= 'Z') {
-                            base[j] = (char)(base[j] + 32);
-                        }
-                    }
-                    snprintf(probe, sizeof(probe), "%s", name);
-                    if (access(probe, R_OK) == 0) {
-                        se_bridge_load_so(slot, probe);
-                        continue;
-                    }
-                    snprintf(probe, sizeof(probe), "plugins/%s", name);
-                    if (access(probe, R_OK) == 0) {
-                        se_bridge_load_so(slot, probe);
-                        continue;
-                    }
-                    snprintf(probe, sizeof(probe), "plugins/%s.so", base);
-                    if (access(probe, R_OK) == 0) {
-                        se_bridge_load_so(slot, probe);
-                        continue;
-                    }
-                    snprintf(probe, sizeof(probe), "./%s.so", base);
-                    if (access(probe, R_OK) == 0) {
-                        se_bridge_load_so(slot, probe);
-                        continue;
+                    char resolved[256];
+                    if (resolve_so_path(name, resolved,
+                                        sizeof(resolved)) == 0) {
+                        se_bridge_load_so(slot, resolved);
                     }
                 }
             }
@@ -830,35 +934,27 @@ int se_bridge_autoload(void)
         fclose(fp);
     }
 
-    if (!s_slots[0].active) {
-        if (access("plugins/wordcnt.so", R_OK) == 0) {
-            se_bridge_load_so(0, "plugins/wordcnt.so");
-        } else if (access("./wordcnt.so", R_OK) == 0) {
-            se_bridge_load_so(0, "./wordcnt.so");
+    if (s_plugin_auto_probe) {
+        char resolved[256];
+        if (!s_slots[0].active &&
+            resolve_so_path("wordcnt.so", resolved,
+                            sizeof(resolved)) == 0) {
+            se_bridge_load_so(0, resolved);
         }
-    }
-
-    if (!s_slots[1].active) {
-        if (access("plugins/rot13.so", R_OK) == 0) {
-            se_bridge_load_so(1, "plugins/rot13.so");
-        } else if (access("./rot13.so", R_OK) == 0) {
-            se_bridge_load_so(1, "./rot13.so");
+        if (!s_slots[1].active &&
+            resolve_so_path("rot13.so", resolved,
+                            sizeof(resolved)) == 0) {
+            se_bridge_load_so(1, resolved);
         }
-    }
-
-    if (!s_slots[2].active) {
-        if (access("plugins/beautify.so", R_OK) == 0) {
-            se_bridge_load_so(2, "plugins/beautify.so");
-        } else if (access("./beautify.so", R_OK) == 0) {
-            se_bridge_load_so(2, "./beautify.so");
+        if (!s_slots[2].active &&
+            resolve_so_path("beautify.so", resolved,
+                            sizeof(resolved)) == 0) {
+            se_bridge_load_so(2, resolved);
         }
-    }
-
-    if (!s_slots[3].active) {
-        if (access("plugins/markdown.so", R_OK) == 0) {
-            se_bridge_load_so(3, "plugins/markdown.so");
-        } else if (access("./markdown.so", R_OK) == 0) {
-            se_bridge_load_so(3, "./markdown.so");
+        if (!s_slots[3].active &&
+            resolve_so_path("markdown.so", resolved,
+                            sizeof(resolved)) == 0) {
+            se_bridge_load_so(3, resolved);
         }
     }
     return s_slots[3].active ? 3 : -1;
@@ -1028,7 +1124,28 @@ void se_bridge_append_str_buf_line(void)
 
 int se_bridge_load_so_str(int slot)
 {
+    char resolved[256];
+    if (resolve_so_path(s_str_buf, resolved, sizeof(resolved)) == 0) {
+        return se_bridge_load_so(slot, resolved);
+    }
     return se_bridge_load_so(slot, s_str_buf);
+}
+
+void se_bridge_get_search_path_to_str_buf(void)
+{
+    se_bridge_str_clear();
+    const char *p = s_plugin_search_path;
+    while (*p && s_str_len < (int)sizeof(s_str_buf) - 1) {
+        s_str_buf[s_str_len++] = *p++;
+    }
+    s_str_buf[s_str_len] = '\0';
+}
+
+void se_bridge_set_search_path_from_str_buf(void)
+{
+    strncpy(s_plugin_search_path, s_str_buf,
+            sizeof(s_plugin_search_path) - 1);
+    s_plugin_search_path[sizeof(s_plugin_search_path) - 1] = '\0';
 }
 
 void se_bridge_set_state_str(int cur_row, int cur_col, int modified)
