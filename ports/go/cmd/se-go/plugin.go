@@ -280,31 +280,6 @@ type pluginSlot struct {
 
 var gPluginSlots [8]pluginSlot
 
-func runWordCount() {
-	cr, _ := getCurPos()
-	packLine(cr)
-	tot := getTotalLines()
-	words := 0
-	chars := 0
-
-	for r := 0; r < tot; r++ {
-		line := getLineBytes(r)
-		chars += len(line)
-		inWord := false
-		for _, c := range line {
-			if c == ' ' || c == '\t' {
-				inWord = false
-			} else if !inWord {
-				inWord = true
-				words++
-			}
-		}
-	}
-
-	msg := fmt.Sprintf("Lines: %d  Words: %d  Chars: %d", tot, words, chars)
-	modalAlert("Document Statistics", msg, "")
-}
-
 //export goHostFetchLine
 func goHostFetchLine(
 	row C.uint16_t,
@@ -623,13 +598,6 @@ func pluginInitRegistry() {
 	for i := 0; i < 8; i++ {
 		gPluginSlots[i] = pluginSlot{}
 	}
-	gPluginSlots[0] = pluginSlot{
-		active:    true,
-		isBuiltin: true,
-		name:      "WORDCNT",
-		descText:  "Modal Dialog Summary",
-		caps:      C.SE_CAP_MODAL_UI,
-	}
 }
 
 func pluginLoadSoIntoSlot(slot int, soPath string) int {
@@ -765,6 +733,14 @@ func pluginAutoloadMgr() {
 		break
 	}
 
+	if !gPluginSlots[0].active {
+		if _, err := os.Stat("plugins/wordcnt.so"); err == nil {
+			pluginLoadSoIntoSlot(0, "plugins/wordcnt.so")
+		} else if _, err := os.Stat("./wordcnt.so"); err == nil {
+			pluginLoadSoIntoSlot(0, "./wordcnt.so")
+		}
+	}
+
 	if !gPluginSlots[1].active {
 		if _, err := os.Stat("plugins/rot13.so"); err == nil {
 			pluginLoadSoIntoSlot(1, "plugins/rot13.so")
@@ -816,21 +792,12 @@ func pluginExecSlot(slot int, action int) int {
 	slotEntry := gPluginSlots[slot]
 	if slotEntry.isBuiltin {
 		if action == 0 {
-			if slot == 0 {
-				runWordCount()
-				return 0
-			} else if slot == 2 {
+			if slot == 2 {
 				beautifyAssemblyBuffer()
 				return 2
 			}
 		} else if action == 1 {
-			if slot == 0 {
-				modalAlert(
-					"About WORDCNT",
-					"Document Statistics summary counter",
-					"Built-in Screen Editor Plugin",
-				)
-			} else if slot == 1 {
+			if slot == 1 {
 				modalAlert(
 					"About ROT13",
 					"ROT13 alphabetical shift cipher",
