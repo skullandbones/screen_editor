@@ -27,6 +27,7 @@ sudo apt-get install -y \
     flex \
     libxml2-dev \
     zlib1g-dev \
+    libmodern-perl-perl \
     cpmtools \
     python3 \
     python3-venv \

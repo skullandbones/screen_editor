@@ -202,14 +202,21 @@ development headers:
   ```bash
   sudo apt-get update && sudo apt-get install -y \
       build-essential bison flex libxml2-dev zlib1g-dev m4 \
-      libboost-all-dev texinfo libgmp-dev curl git
+      libboost-all-dev texinfo libgmp-dev curl git \
+      libmodern-perl-perl
   ```
 - **Fedora / RHEL**:
   ```bash
   sudo dnf install -y \
       gcc gcc-c++ make bison flex libxml2-devel zlib-devel m4 \
-      boost-devel texinfo gmp-devel curl git
+      boost-devel texinfo gmp-devel curl git \
+      perl-Modern-Perl
   ```
+
+> [!NOTE]
+> `libmodern-perl-perl` (`Modern::Perl`) is required during the z88dk target
+> library compilation phase (`./build.sh`). Without it, Perl code generators
+> fail with `Can't locate Modern/Perl.pm in @INC`.
 
 #### 4.1.2 Repository Cloning, Commit Pinning & Submodule Setup
 
