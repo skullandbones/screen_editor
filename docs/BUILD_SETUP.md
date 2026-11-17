@@ -540,6 +540,18 @@ make se-java           # Profile 17: Java implementation
 make plugins-linux     # Build all Linux shared library plugins (*.so)
 ```
 
+### 6.3 Multi-Variant Build Verification (`make build-all`)
+Automates building all 18 SE variants sequentially, continuing past failures,
+capturing error diagnostics, and printing an 80-column summary table:
+```bash
+make build-all
+# or directly:
+python3 build_all_variants.py
+```
+Options include `--list` to enumerate targets, `--only <list>` to run a subset,
+`--verbose` for live streaming output, and `--clean` to clean each target
+before building.
+
 ---
 
 ## 7. Quality Assurance & Static Checks

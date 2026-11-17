@@ -233,6 +233,20 @@ How:
        framing, inverse-video prompt label highlighting, bracketed input box
        discipline, and subdirectory traversal (`/`, `../`). Variants failing
        `test_directory_navigation.py` MUST NOT be merged to `master`.
+   * **Mandatory Multi-Variant Build Verification (`build_all_variants.py`)**:
+     - Whenever preparing a patchset for merge into `master`, agents MUST
+       execute `python3 build_all_variants.py` (or `make build-all`).
+     - The verification script builds all 18 SE variants sequentially
+       (Linux C, plugins-linux, Rust, Pascal, Ada, Algol 68, Go, Lisp,
+       Perl, Fortran, C++, Java, Python, SE.COM, SEC.COM, SE_NEXT.COM,
+       se-next-native, CP/M plugins).
+     - The script continues past individual build failures and produces an
+       80-column summary table detailing the PASS / FAIL status and duration
+       of each target, along with diagnostic logs for any failed builds.
+     - Agents MUST run this verification script and present the summary
+       table to the user before requesting authorization to merge to `master`.
+     - Commits introducing build regressions across any variant MUST NOT
+       be merged to `master`.
    * Agents must provide a clear summary of their test results to the user
      before requesting permission to merge to `master`.
    * **Mandatory TPA Headroom Evidence**: As part of the evidence when

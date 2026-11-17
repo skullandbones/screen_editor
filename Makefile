@@ -202,7 +202,7 @@ endif
 CC ?= gcc
 CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 
-.PHONY: all sec-cpm se-py test-py test-linux se-rust test-rust \
+.PHONY: all build-all sec-cpm se-py test-py test-linux se-rust test-rust \
 	test-pascal test-ada test-a68 se-go test-go se-lisp test-lisp \
 	se-pl test-perl test-pl test-for test-fortran \
 	se-cpp test-cpp test-se-cpp \
@@ -217,7 +217,8 @@ CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 	test-plugin-cfg test-fatfs test-fatfs-slot test-fatfs-vfs \
 	test-fatfs-hook test-full test-silver-tour record-silver-tour clean
 
-
+build-all:
+	python3 build_all_variants.py
 
 all: $(TARGET) $(TARGET_SEC) $(TARGET_NEXT_CPM) plugins image
 
