@@ -493,11 +493,44 @@ into `tools/` with standalone executable wrappers.
 
 ### 5.8 Rust Toolchain (`tools/rust/`)
 * **Role**: Builds Profile 6 (`se-rs`).
-* **Installation**: Extract standalone Rust toolchain (`rustc`, `cargo`) into
-  `tools/rust/`.
+* **Download Official Hermetic Release**:
+  Official standalone Rust binary archives are hosted on the static Rust
+  release distribution server (`https://static.rust-lang.org/dist/`):
+  ```bash
+  # Architecture: x86_64-unknown-linux-gnu or aarch64-unknown-linux-gnu
+  ARCH="x86_64-unknown-linux-gnu"
+  VERSION="1.99.0"  # Or desired release version, e.g. stable
+  TARBALL="rust-${VERSION}-${ARCH}.tar.gz"
+
+  mkdir -p tools/rust_dl
+  cd tools/rust_dl
+  curl -LO "https://static.rust-lang.org/dist/${TARBALL}"
+  tar -xzf "${TARBALL}"
+  ```
+* **Hermetic User-Space Installation**:
+  Execute the standalone distribution installer (`install.sh`) with an
+  unprivileged `--prefix` pointing directly into `tools/rust/`:
+  ```bash
+  cd "tools/rust_dl/rust-${VERSION}-${ARCH}"
+  ./install.sh --prefix="$(pwd)/../../rust"
+  ```
+  - Installed binaries and components:
+    * `tools/rust/bin/rustc`: Compiler (`rustc`)
+    * `tools/rust/bin/cargo`: Build manager & package runner (`cargo`)
+    * Standard libraries (`rust-std-x86_64-unknown-linux-gnu`)
+    * Tooling: `rustfmt`, `clippy-preview`, and `rust-analyzer-preview`
+  - Installation logs and component manifests are stored in:
+    `tools/rust/lib/rustlib/install.log`
+  - The installation requires no `sudo` privileges or system-level packages.
 * **Verification**:
-  `tools/rust/bin/rustc --version` and
-  `tools/rust/bin/cargo --version`
+  ```bash
+  tools/rust/bin/rustc --version
+  tools/rust/bin/cargo --version
+  ```
+* **Host Package Fallback**:
+  If `tools/rust/bin/cargo` is absent, the `Makefile` automatically falls back
+  to system `PATH` binaries (`cargo` / `rustc` via `apt install cargo rustc`
+  or `rustup`).
 
 ### 5.9 Linux Shared Object (.so) Plugin Discipline
 * **Mandate**: Built-in plugins must be strictly avoided in preference to using
