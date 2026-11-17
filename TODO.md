@@ -1607,7 +1607,7 @@ have been resolved and archived.
   Hardware Abstraction Layer (`src/hal/linux/`), `termios` raw mode ANSI
   terminal I/O, dynamic heap buffer management.
 - **Build Target**: `make se-linux` (verified via `make test-linux`).
-- **Status**: Resolved / Fully Verified (Bugs 2.4.1–2.4.67 Resolved;
+- **Status**: Resolved / Fully Verified (Bugs 2.4.1–2.4.68 Resolved;
   All Screen Tour & Linux Native test suites passing).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.4.1: Status Bar Layout Inversion & Missing Canonical Fields**:
@@ -3060,6 +3060,27 @@ have been resolved and archived.
       in `src/core/file_io.c`. Updated browser title substring assertions in
       `tests/test_linux_native.py`. Validated via
       `test_arrow_and_wordstar_navigation` in `tests/test_linux_native.py`. 
+
+  - [x] **Bug 2.4.68: Linux Build Failure on Undeclared s_prev_splash in
+    ui_render.c [FIXED]**:
+    - *Reference*: `src/core/ui_render.c:680-745`, `Makefile:246`.
+    - *Issue*: Compiling `se-linux` (`make se-linux`) failed with compiler
+      error: `error: ‘s_prev_splash’ undeclared (first use in this function)`
+      in `show_splash_screen()`. The static variable `s_prev_splash` was
+      declared inside an `#ifdef __CPM__` block at line 682, but referenced
+      directly on lines 730 (`s_prev_splash = g_doc_modified;`) and 740 without
+      a non-CP/M fallback declaration or mapping.
+    - *Required Fix*: Introduce `prev_splash` macro abstraction in
+      `show_splash_screen()` mapping `prev_splash` to `s_prev_splash` on
+      `__CPM__` and declaring `uint8_t prev_splash;` on non-CP/M, matching the
+      pattern used in `show_tier1_screen()` and `show_config_screen()`. Update
+      lines 730 and 740 to use `prev_splash` and add `#undef prev_splash` at
+      function exit.
+    - *Resolution*: Declared `uint8_t prev_splash;` for non-CP/M platforms and
+      `#define prev_splash s_prev_splash` under `__CPM__` in
+      `show_splash_screen()`. Replaced bare `s_prev_splash` references with
+      `prev_splash`. Both `se-linux` and `SEC.COM` compile cleanly. Verified
+      via `make se-linux` and `make sec-cpm`.
 
 ### 2.5 Profile 5: CP/M-86 Profile (`SE.CMD`)
 - **Target Platform**: 8086 / 8088 Personal Computer & CP/M-86 environments.

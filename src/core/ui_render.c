@@ -689,10 +689,12 @@ void show_splash_screen(void)
 #define k s_sss_k
 #define dlg_fname (g_scratch_line_buf + 32)
 #define need_render s_sss_need_render
+#define prev_splash s_prev_splash
 #else
     int k;
     char dlg_fname[256];
     uint8_t need_render = 1;
+    uint8_t prev_splash;
 #endif
 
     hal_console_hide_cursor();
@@ -727,7 +729,7 @@ void show_splash_screen(void)
             g_current_filename[0] = '\0';
             break;
         } else if (k == 'O' || k == KEY_CTRL_O) {
-            s_prev_splash = g_doc_modified;
+            prev_splash = g_doc_modified;
             if (!splash_confirm_exit_editor()) {
                 break;
             }
@@ -737,7 +739,7 @@ void show_splash_screen(void)
                 file_load(dlg_fname);
                 break;
             }
-            if (s_prev_splash) {
+            if (prev_splash) {
                 break;
             }
             need_render = 1;
@@ -812,6 +814,7 @@ void show_splash_screen(void)
 #undef k
 #undef dlg_fname
 #undef need_render
+#undef prev_splash
 #endif
     if (!g_editor_exit_flag) {
         clear_screen();
