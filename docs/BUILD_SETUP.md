@@ -189,23 +189,121 @@ chmod +x rc2014
 ### 4.1 Z88DK Z80 Cross-Compiler & Assembler (`tools/z88dk/`)
 
 `SE.COM`, `SEC.COM`, `SE_NEXT.COM`, `SE.NEX`, `.se`, and all CP/M plugins are
-built using `z88dk-z80asm` and `zcc`:
+built using `z88dk-z80asm` and `zcc`. To ensure byte-for-byte reproducible
+assemblies, exact binary sizes, and stable linker scripts across all
+environments, z88dk is pinned to a specific, validated git commit ID.
+
+#### 4.1.1 Host Prerequisites & Build Dependencies
+
+Before compiling z88dk from source, install host build tools, parsers, and
+development headers:
+
+- **Debian / Ubuntu**:
+  ```bash
+  sudo apt-get update && sudo apt-get install -y \
+      build-essential bison flex libxml2-dev zlib1g-dev m4 \
+      libboost-all-dev texinfo libgmp-dev curl git
+  ```
+- **Fedora / RHEL**:
+  ```bash
+  sudo dnf install -y \
+      gcc gcc-c++ make bison flex libxml2-devel zlib-devel m4 \
+      boost-devel texinfo gmp-devel curl git
+  ```
+
+#### 4.1.2 Repository Cloning, Commit Pinning & Submodule Setup
+
+The z88dk repository must be cloned, checked out at the verified commit ID,
+and have its internal third-party submodules initialized recursively:
+
+- **Pinned Commit ID**: `b9b1d45749e01a896fe329b1bdcdd8dc628ee2d4`
+  (Merge pull request #3095 from `z88dk/math32-gbz80`).
+
+Execute the following commands in the workspace `tools/` directory:
 
 ```bash
 cd tools
-git clone --recursive https://github.com/z88dk/z88dk.git z88dk
+
+# 1. Clone the official z88dk Git repository
+git clone https://github.com/z88dk/z88dk.git z88dk
 cd z88dk
-./build.sh
+
+# 2. Check out the verified pinned commit ID
+git checkout b9b1d45749e01a896fe329b1bdcdd8dc628ee2d4
+
+# 3. Initialize and fetch all submodules recursively
+git submodule update --init --recursive
 ```
 
-Create the environment loader script `tools/source_z88dk`:
+> [!IMPORTANT]
+> The `git submodule update --init --recursive` step is strictly mandatory.
+> z88dk depends on five internal vendor submodules located in `ext/`:
+> - `ext/UNIXem` (commit `c5467f7`): UNIX emulation library for cross-compiles
+> - `ext/optparse` (commit `cdc96b2`): Command-line argument parser
+> - `ext/Unity` (commit `18fb339`): Embedded C unit test framework
+> - `ext/regex` (commit `6669b2f`): Regular expression engine
+> - `ext/uthash` (commit `d2dfc78`): Hash table and data structure library
+>
+> If submodules are not populated, `./build.sh` will fail immediately with
+> `** Error: git submodule '<name>' missing`.
+
+#### 4.1.3 Building the Toolchain Binaries and Libraries
+
+Run the z88dk build script to compile the native host tools (`bin/`) and
+target libraries (`libsrc/`):
+
 ```bash
-cat << 'EOF' > tools/source_z88dk
+# Standard compilation of tools and target libraries (without SDCC)
+BUILD_SDCC=0 MAKE_CONCURRENCY=-j$(nproc) ./build.sh
+```
+
+- **`BUILD_SDCC=0`**: Disables the external SDCC compiler fork download and
+  build. Screen Editor relies on `sccz80` and `z88dk-z80asm`, making SDCC
+  unnecessary for building `SE.COM`, `SEC.COM`, or Next targets.
+- **`MAKE_CONCURRENCY=-j$(nproc)`**: Accelerates the target library
+  compilation phase by building libraries in parallel across available cores.
+
+#### 4.1.4 Build Verification
+
+Confirm that all required compiler and assembler executables were built
+successfully in `bin/`:
+
+```bash
+# Verify the Z80 macro assembler
+./bin/z88dk-z80asm -h
+
+# Verify the C cross-compiler frontend
+./bin/zcc -h
+
+# Verify the ZX Spectrum Next application packager
+./bin/z88dk-appmake -h
+```
+
+Key binaries utilized by the Screen Editor build system:
+- `bin/z88dk-z80asm`: Assembles `SE.COM`, `SE_NEXT.COM`, and CP/M plugins.
+- `bin/zcc`: Compiles `SEC.COM` (C CP/M binary) using `sccz80`.
+- `bin/z88dk-appmake`: Generates `.nex` executables and `.se` dot commands.
+- `bin/z88dk-sccz80`: Native C cross-compiler code generator.
+
+#### 4.1.5 Environment Loader Script (`tools/source_z88dk`)
+
+Create the helper script to export z88dk paths into your active shell:
+
+```bash
+cat << 'EOF' > ../source_z88dk
 EXP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export PATH="$EXP_ROOT/z88dk/bin:$PATH"
 export ZCCCFG="$EXP_ROOT/z88dk/lib/config"
 EOF
-chmod +x tools/source_z88dk
+chmod +x ../source_z88dk
+```
+
+Test the environment from the repository root:
+
+```bash
+source tools/source_z88dk
+make SE.COM
+make SEC.COM
 ```
 
 ### 4.2 ZEsarUX ZX Spectrum Next Emulator (`tools/zesarux/`)

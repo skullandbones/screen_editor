@@ -113,11 +113,15 @@ binary generation.
 
 ```bash
 # Clone the official z88dk repository
-git clone --recursive https://github.com/z88dk/z88dk.git z88dk
+git clone https://github.com/z88dk/z88dk.git z88dk
 cd z88dk
 
-# Compile z88dk toolchain binaries (builds z88dk-z80asm in bin/)
-./build.sh
+# Checkout tested commit and initialize required submodules
+git checkout b9b1d45749e01a896fe329b1bdcdd8dc628ee2d4
+git submodule update --init --recursive
+
+# Compile z88dk toolchain binaries (builds z88dk-z80asm and zcc in bin/)
+BUILD_SDCC=0 MAKE_CONCURRENCY=-j$(nproc) ./build.sh
 
 cd ~/experiment/tools
 ```
