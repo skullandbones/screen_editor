@@ -218,6 +218,32 @@ development headers:
 > library compilation phase (`./build.sh`). Without it, Perl code generators
 > fail with `Can't locate Modern/Perl.pm in @INC`.
 
+> [!WARNING]
+> **Debian 12 (Bookworm) / Raspberry Pi 5 Boost Requirement**:
+> Debian 12 (Bookworm) and Raspberry Pi OS (Bookworm) package Boost 1.74 by
+> default (`libboost-all-dev`). However, building the bundled SDCC compiler
+> requires Boost $\ge 1.79.0$ (due to upstream SDCC issue #3772).
+>
+> To avoid or resolve this error on Raspberry Pi 5 and Debian 12:
+>
+> 1. **Bypass SDCC (Recommended)**: Build using `BUILD_SDCC=0` as shown in
+>    Section 4.1.3:
+>    ```bash
+>    BUILD_SDCC=0 MAKE_CONCURRENCY=-j$(nproc) ./build.sh
+>    ```
+>    Screen Editor does not use SDCC (it relies entirely on `sccz80` and
+>    `z88dk-z80asm`). Disabling SDCC avoids the Boost $\ge 1.79.0$ check,
+>    allowing compilation to succeed with standard Boost 1.74.
+>
+> 2. **Upgrade Boost via Backports (if SDCC is needed)**:
+>    Install Boost 1.83 from Debian Bookworm backports:
+>    ```bash
+>    echo "deb http://deb.debian.org/debian bookworm-backports main" | \
+>        sudo tee /etc/apt/sources.list.d/backports.list
+>    sudo apt-get update
+>    sudo apt-get install -t bookworm-backports -y libboost1.83-all-dev
+>    ```
+
 #### 4.1.2 Repository Cloning, Commit Pinning & Submodule Setup
 
 The z88dk repository must be cloned, checked out at the verified commit ID,
@@ -266,7 +292,9 @@ BUILD_SDCC=0 MAKE_CONCURRENCY=-j$(nproc) ./build.sh
 
 - **`BUILD_SDCC=0`**: Disables the external SDCC compiler fork download and
   build. Screen Editor relies on `sccz80` and `z88dk-z80asm`, making SDCC
-  unnecessary for building `SE.COM`, `SEC.COM`, or Next targets.
+  unnecessary for building `SE.COM`, `SEC.COM`, or Next targets. Setting
+  `BUILD_SDCC=0` is critical on Debian 12 (Bookworm) and Raspberry Pi 5
+  because SDCC requires Boost >= 1.79.0 while Bookworm provides Boost 1.74.
 - **`MAKE_CONCURRENCY=-j$(nproc)`**: Accelerates the target library
   compilation phase by building libraries in parallel across available cores.
 
