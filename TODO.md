@@ -1378,9 +1378,9 @@ have been resolved and archived.
   tile/text layer (80x25 / 80x32), NextRegs MMU 8KB SRAM banking (1MB/2MB),
   NextZXOS filesystem API (`RST 08h`).
 - **Build Target**: `make se-next-native` (produces `SE.NEX` and `.se`).
-- **Status**: Active / 1 Open (Bug 2.3.15 Open; Bugs 2.3.1, 2.3.3, 2.3.4, 2.3.5,
-  2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13, 2.3.14 Resolved; Bugs 2.3.2, 2.3.6,
-  2.3.7, 2.3.8 Rejected).
+- **Status**: Resolved / Fully Verified (Bugs 2.3.1, 2.3.3, 2.3.4, 2.3.5,
+  2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13, 2.3.14, 2.3.15 Resolved; Bugs 2.3.2,
+  2.3.6, 2.3.7, 2.3.8 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.3.1: Dedicated Arrow Keys Mapped to WordStar Diamond Commands**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 1, 10.
@@ -1588,17 +1588,43 @@ have been resolved and archived.
       `src/include/ui.inc`, and verified on `SE.NEX` and `.se` via
       `tests/test_bug_2_3_14.py`.
 
-  - [ ] **Bug 2.3.15: Standalone Next Target Build Failure on Undefined
-    BDOS & Plugin Symbols**:
+  - [x] **Bug 2.3.15: Standalone Next Target Build Failure on Undefined
+    BDOS & Plugin Symbols and Section Overflow [FIXED]**:
     - *Reference*: `Makefile` target `se-next-native`; `src/se_next.asm`.
-    - *Issue*: Running `make se-next-native` fails to assemble `src/se_next.asm`
-      due to undefined symbols: `FAR_BDOS_FCB` and `FAR_BDOS_DMA` in
-      `src/core/ui_browser.asm`, and `PLUGIN_POPUP_MSG_BUF` in
-      `src/core/plugin_tramp.asm` when compiling standalone native Next binary.
-    - *Required Fix*: Provide stub definitions or conditional compilation guards
-      around CP/M BDOS references under `IFDEF TARGET_NEXT` in
-      `src/core/ui_browser.asm` and `src/core/plugin_tramp.asm` so standalone
-      native Next builds assemble cleanly without undefined symbols.
+    - *Issue*: Running `make se-next-native` failed with two distinct errors:
+      1. Undefined assembly symbols when building `src/se_next.asm`:
+         - `STR_SPLASH_120X40_LBL`, `STR_SPLASH_RAM_*`, `STR_MODE_120X40_LBL`,
+           and `STR_CONFIG_RAM_DRV_*` were referenced in splash/config screens
+           despite being conditionally compiled out under `IFNDEF TARGET_NEXT`
+           in `src/core/plugin_mgr.asm`.
+         - `FAR_BDOS_FCB`, `FAR_BDOS_DMA`, `FAT_EXPORT_PATH`, and
+           `PLUGIN_POPUP_MSG_BUF` were referenced in `src/core/ui_browser.asm`
+           and `src/core/plugin_tramp.asm` without being defined in
+           `src/se_next.asm`.
+      2. Appmake packaging failure:
+         `Error: Section exceeds 64k [0x4000,0x103ff]` because multiple
+         scratch buffers (`SEARCH_INPUT_BUF`, `REPLACE_DONE_POPUP_MSG2`,
+         `BLOCK_POPUP_LINE4_BUF`, `COPY_BLK_BUF`, `COPY_TAIL_BUF`,
+         `COPY_SLOTS_BUF`, `FAR_IO_BUF`, `LOAD_LINE_TEMP`) were defined as
+         distinct `DS` allocations rather than overlaid onto
+         `SPLIT_LINE_TEMP` and `ACTIVE_LINE_BUF`.
+    - *Required Fix*:
+      1. Align `src/se_next.asm` splash screen and config screen rendering
+         with `src/se_next_cpm.asm` (80x24 standard display, no RomWBW RAM
+         drive).
+      2. Overlay scratch buffers onto `SPLIT_LINE_TEMP` and `ACTIVE_LINE_BUF`
+         matching `se.asm` and `se_next_cpm.asm`.
+      3. Define `FAR_BDOS_DMA`, `FAR_BDOS_FCB`, and `FAR_IO_BUF` in
+         `LINE_STORAGE`.
+    - *Resolution*: Updated `src/se_next.asm`: aligned splash and config screen
+      rendering with `se_next_cpm.asm`; mapped `SEARCH_INPUT_BUF`,
+      `FAT_EXPORT_PATH`, `LOAD_LINE_TEMP`, `LINE_SHIFT_BUF`, `SWAP_IO_BUF`,
+      `PROGRESS_FILENAME_STR`, `PLUGIN_POPUP_MSG_BUF`,
+      `REPLACE_DONE_POPUP_MSG2`, and `BLOCK_POPUP_LINE4_BUF` as overlays onto
+      `SPLIT_LINE_TEMP`; mapped `COPY_BLK_BUF`, `COPY_TAIL_BUF`, and
+      `COPY_SLOTS_BUF` onto `ACTIVE_LINE_BUF`; and defined `FAR_BDOS_DMA`,
+      `FAR_BDOS_FCB`, and `FAR_IO_BUF` onto `LINE_STORAGE`. Both `SE.NEX` and
+      `.se` build cleanly. Verified via `make se-next-native`.
 
 ### 2.4 Profile 4: Linux Native C Profile (`se-linux`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
