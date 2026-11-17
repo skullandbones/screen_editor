@@ -210,6 +210,22 @@ How:
    * All changes must undergo rigorous local validation (sanity checks,
      regression test suites, line length checks, and TPA headroom audits)
      prior to requesting a merge.
+   * **Mandatory Multi-Variant Build Verification (`build_all_variants.py`)**:
+     - Running `python3 build_all_variants.py` (or `make build-all`) is
+       STRICTLY MANDATORY prior to requesting authorization to merge to the
+       `master` branch.
+     - The verification script builds all 18 SE variants sequentially
+       (Linux C, plugins-linux, Rust, Pascal, Ada, Algol 68, Go, Lisp,
+       Perl, Fortran, C++, Java, Python, SE.COM, SEC.COM, SE_NEXT.COM,
+       se-next-native, CP/M plugins).
+     - The script continues past individual build failures and produces an
+       80-column summary table detailing the PASS / FAIL status and duration
+       of each target, along with diagnostic logs for any failed builds.
+     - Agents MUST run this verification script, achieve 100% PASS across
+       all 18 targets, and present the summary table to the user as mandatory
+       evidence before requesting authorization to merge to `master`.
+     - Any build failure or regression across ANY variant strictly blocks
+       merging to `master`. Commits with failing targets MUST NOT be merged.
    * **Mandatory Shell Terminal Restoration Validation**:
      - Whenever a patchset (dev branch) touches or affects one or more SE
        variants (e.g. `se-linux`, `se-py`, `se-rs`, `se-pas`, `se-ada`,
@@ -233,20 +249,6 @@ How:
        framing, inverse-video prompt label highlighting, bracketed input box
        discipline, and subdirectory traversal (`/`, `../`). Variants failing
        `test_directory_navigation.py` MUST NOT be merged to `master`.
-   * **Mandatory Multi-Variant Build Verification (`build_all_variants.py`)**:
-     - Whenever preparing a patchset for merge into `master`, agents MUST
-       execute `python3 build_all_variants.py` (or `make build-all`).
-     - The verification script builds all 18 SE variants sequentially
-       (Linux C, plugins-linux, Rust, Pascal, Ada, Algol 68, Go, Lisp,
-       Perl, Fortran, C++, Java, Python, SE.COM, SEC.COM, SE_NEXT.COM,
-       se-next-native, CP/M plugins).
-     - The script continues past individual build failures and produces an
-       80-column summary table detailing the PASS / FAIL status and duration
-       of each target, along with diagnostic logs for any failed builds.
-     - Agents MUST run this verification script and present the summary
-       table to the user before requesting authorization to merge to `master`.
-     - Commits introducing build regressions across any variant MUST NOT
-       be merged to `master`.
    * Agents must provide a clear summary of their test results to the user
      before requesting permission to merge to `master`.
    * **Mandatory TPA Headroom Evidence**: As part of the evidence when
@@ -593,10 +595,20 @@ When initializing a new agent instance (e.g. `agy3`):
 3. **Promoting changes to master**:
    - **Mandatory Pre-Merge Validation**: Agents must not merge unvalidated
      commits. All changes must be fully built, tested, and verified.
+   - **Mandatory Multi-Variant Build Verification (`build_all_variants.py`)**:
+     Agents MUST execute `python3 build_all_variants.py` (or `make build-all`)
+     prior to requesting authorization to merge to `master`. All 18 SE variants
+     must achieve 100% PASS status. A build failure or regression across any
+     variant strictly blocks merging to `master`. The full summary table from
+     `build_all_variants.py` must be presented to the user as evidence.
    - **Mandatory Terminal Restoration Audit**: Run
      `python3 tests/test_shell_terminal_restore.py --<variant>` for all SE
      variants touched by the branch. Broken terminal handling strictly blocks
      merging to `master`.
+   - **Mandatory Directory Navigation Audit**: Run
+     `python3 tests/test_directory_navigation.py --<variant>` for all SE
+     variants touched by the branch. Directory navigation failures strictly
+     block merging to `master`.
    - **Mandatory Test Results Summary**: Agents must provide a comprehensive
      summary of test results to the user before requesting approval to merge
      into `master`.
