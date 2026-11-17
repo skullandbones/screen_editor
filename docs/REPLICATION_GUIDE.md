@@ -122,8 +122,9 @@ git checkout b9b1d45749e01a896fe329b1bdcdd8dc628ee2d4
 git submodule update --init --recursive
 
 # Compile z88dk toolchain binaries (builds z88dk-z80asm and zcc in bin/)
-# NOTE: BUILD_SDCC=0 avoids Boost >= 1.79.0 errors on Debian 12 / RPi 5
-BUILD_SDCC=0 MAKE_CONCURRENCY=-j$(nproc) ./build.sh
+# NOTE: BUILD_SDCC must be unset (BUILD_SDCC=0 still triggers SDCC in make)
+unset BUILD_SDCC
+MAKE_CONCURRENCY=-j$(nproc) ./build.sh
 
 cd ~/experiment/tools
 ```

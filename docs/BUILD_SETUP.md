@@ -219,23 +219,27 @@ development headers:
 > fail with `Can't locate Modern/Perl.pm in @INC`.
 
 > [!WARNING]
-> **Debian 12 (Bookworm) / Raspberry Pi 5 Boost Requirement**:
+> **Debian 12 (Bookworm) / Raspberry Pi 5 Boost Requirement & SDCC**:
 > Debian 12 (Bookworm) and Raspberry Pi OS (Bookworm) package Boost 1.74 by
-> default (`libboost-all-dev`). However, building the bundled SDCC compiler
+> default (`libboost-all-dev`). However, compiling the bundled SDCC compiler
 > requires Boost $\ge 1.79.0$ (due to upstream SDCC issue #3772).
 >
-> To avoid or resolve this error on Raspberry Pi 5 and Debian 12:
->
-> 1. **Bypass SDCC (Recommended)**: Build using `BUILD_SDCC=0` as shown in
->    Section 4.1.3:
+> 1. **Do NOT Set `BUILD_SDCC` (Recommended)**:
+>    In z88dk's `Makefile`, SDCC build rules are conditioned on
+>    `ifdef BUILD_SDCC`. In GNU Make, `ifdef` evaluates to true for ANY defined
+>    value (including `0`). Setting `BUILD_SDCC=0` inadvertently DEFINES the
+>    variable, forcing GNU Make to check out and compile SDCC!
+>    To build without SDCC, ensure `BUILD_SDCC` is completely unset:
 >    ```bash
->    BUILD_SDCC=0 MAKE_CONCURRENCY=-j$(nproc) ./build.sh
+>    unset BUILD_SDCC
+>    rm -rf src/sdcc-build   # Remove any partial SDCC build
+>    MAKE_CONCURRENCY=-j$(nproc) ./build.sh
 >    ```
->    Screen Editor does not use SDCC (it relies entirely on `sccz80` and
->    `z88dk-z80asm`). Disabling SDCC avoids the Boost $\ge 1.79.0$ check,
->    allowing compilation to succeed with standard Boost 1.74.
+>    Screen Editor does not use SDCC (it relies exclusively on `sccz80` and
+>    `z88dk-z80asm`). Leaving `BUILD_SDCC` unset avoids compiling SDCC and
+>    completely eliminates the Boost $\ge 1.79.0$ check.
 >
-> 2. **Upgrade Boost via Backports (if SDCC is needed)**:
+> 2. **Upgrade Boost via Backports (if SDCC is explicitly required)**:
 >    Install Boost 1.83 from Debian Bookworm backports:
 >    ```bash
 >    echo "deb http://deb.debian.org/debian bookworm-backports main" | \
@@ -287,14 +291,16 @@ target libraries (`libsrc/`):
 
 ```bash
 # Standard compilation of tools and target libraries (without SDCC)
-BUILD_SDCC=0 MAKE_CONCURRENCY=-j$(nproc) ./build.sh
+# Ensure BUILD_SDCC is unset so GNU Make does not trigger SDCC compilation
+unset BUILD_SDCC
+MAKE_CONCURRENCY=-j$(nproc) ./build.sh
 ```
 
-- **`BUILD_SDCC=0`**: Disables the external SDCC compiler fork download and
-  build. Screen Editor relies on `sccz80` and `z88dk-z80asm`, making SDCC
-  unnecessary for building `SE.COM`, `SEC.COM`, or Next targets. Setting
-  `BUILD_SDCC=0` is critical on Debian 12 (Bookworm) and Raspberry Pi 5
-  because SDCC requires Boost >= 1.79.0 while Bookworm provides Boost 1.74.
+- **`BUILD_SDCC` must remain unset**: In z88dk's `Makefile`, `ifdef BUILD_SDCC`
+  triggers building SDCC. Passing `BUILD_SDCC=0` still defines the variable in
+  GNU Make, which erroneously activates SDCC compilation and fails on Boost
+  < 1.79.0. Keeping `BUILD_SDCC` unset ensures only native z88dk tools
+  (`sccz80`, `z88dk-z80asm`, etc.) are built.
 - **`MAKE_CONCURRENCY=-j$(nproc)`**: Accelerates the target library
   compilation phase by building libraries in parallel across available cores.
 
