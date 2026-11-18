@@ -57,7 +57,7 @@ int  ui_browser_open_dialog(char *selected_filename, size_t max_len);
 int  ui_browser_save_dialog(char *selected_filename, size_t max_len);
 int  ui_browser_insert_dialog(char *selected_filename, size_t max_len);
 int  ui_browser_save_block_dialog(char *selected_filename, size_t max_len);
-int  ui_browser_load_plugin_dialog(void);
+int  ui_browser_load_plugin_dialog(char *selected_filename, size_t max_len);
 void ui_browser_refresh_directory(const char *mask);
 int  ui_browser_get_file_count(void);
 const browser_entry_t *ui_browser_get_entry(int index);

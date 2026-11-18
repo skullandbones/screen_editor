@@ -16,6 +16,7 @@ const BROWSER_MODE_OPEN: u8 = 0;
 const BROWSER_MODE_SAVE: u8 = 1;
 const BROWSER_MODE_INSERT: u8 = 2;
 const BROWSER_MODE_SAVE_BLOCK: u8 = 3;
+const BROWSER_MODE_LOAD_PLUGIN: u8 = 4;
 
 const MAX_BROWSER_FILES: usize = 256;
 
@@ -130,6 +131,7 @@ fn render_browser_prompt(
     focus_grid: bool,
 ) {
     let prompt_txt = match mode {
+        BROWSER_MODE_LOAD_PLUGIN => "Load Plugin (.so):",
         BROWSER_MODE_SAVE | BROWSER_MODE_SAVE_BLOCK => {
             "Enter filename to save:"
         }
@@ -566,7 +568,11 @@ fn ui_browser_workspace(
     let mut current_dir = std::env::current_dir()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| String::from("."));
-    let mut filter_spec = String::from("*.*");
+    let mut filter_spec = if mode == BROWSER_MODE_LOAD_PLUGIN {
+        String::from("*.so")
+    } else {
+        String::from("*.*")
+    };
     let mut files = scan_filtered_files(&current_dir, &filter_spec);
     set_browser_target_line(0);
 
@@ -602,6 +608,7 @@ fn ui_browser_workspace(
     let mut saved_box_width: usize = 20;
 
     let title_prefix = match mode {
+        BROWSER_MODE_LOAD_PLUGIN => "LOAD PLUGIN",
         BROWSER_MODE_SAVE => "SAVE FILE",
         BROWSER_MODE_SAVE_BLOCK => "SAVE BLOCK",
         BROWSER_MODE_INSERT => "INSERT FILE",
@@ -662,6 +669,7 @@ fn ui_browser_workspace(
         }
 
         let prompt_txt = match mode {
+            BROWSER_MODE_LOAD_PLUGIN => "Load Plugin (.so):",
             BROWSER_MODE_SAVE | BROWSER_MODE_SAVE_BLOCK => {
                 "Enter filename to save:"
             }
@@ -1138,7 +1146,9 @@ fn ui_browser_workspace(
                 need_full_render = true;
                 continue;
             }
-            if mode == BROWSER_MODE_OPEN || mode == BROWSER_MODE_INSERT {
+            if mode == BROWSER_MODE_OPEN || mode == BROWSER_MODE_INSERT
+                || mode == BROWSER_MODE_LOAD_PLUGIN
+            {
                 if hal_storage_file_exists(&entered) == 0 {
                     modal_file_not_found(&entered);
                     need_full_render = true;
@@ -1235,4 +1245,8 @@ pub fn ui_browser_insert_dialog() -> Option<String> {
 
 pub fn ui_browser_save_block_dialog() -> Option<String> {
     ui_browser_workspace(BROWSER_MODE_SAVE_BLOCK, None)
+}
+
+pub fn ui_browser_load_plugin_dialog() -> Option<String> {
+    ui_browser_workspace(BROWSER_MODE_LOAD_PLUGIN, None)
 }

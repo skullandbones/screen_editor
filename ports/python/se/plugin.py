@@ -994,14 +994,9 @@ class PluginManager:
             elif k in ("u", "U"):
                 self.unload_slot(selected)
             elif k in ("l", "L"):
-                path = self.editor.modal.prompt_text(
-                    title="Load Shared Object",
-                    prompt="Enter .so path:",
-                    initial_text="",
-                    max_len=64,
-                )
-                if path and path.strip():
-                    so_path = path.strip()
+                res = self.editor.action_directory_browser(mode="load_plugin")
+                if res and res[0] and res[0].strip():
+                    so_path = res[0].strip()
                     resolved = self.resolve_so_path(so_path) or so_path
                     if not self.load_so_into_slot(selected, resolved):
                         self.editor.modal.show_alert_50x7(
@@ -1038,14 +1033,11 @@ class PluginManager:
                         self.editor.action_quit()
                     break
                 else:
-                    path = self.editor.modal.prompt_text(
-                        title="Load Shared Object",
-                        prompt="Enter .so path:",
-                        initial_text="",
-                        max_len=64,
+                    res = self.editor.action_directory_browser(
+                        mode="load_plugin"
                     )
-                    if path and path.strip():
-                        so_path = path.strip()
+                    if res and res[0] and res[0].strip():
+                        so_path = res[0].strip()
                         resolved = self.resolve_so_path(so_path) or so_path
                         if not self.load_so_into_slot(selected, resolved):
                             self.editor.modal.show_alert_50x7(

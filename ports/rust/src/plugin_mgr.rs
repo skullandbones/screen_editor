@@ -1236,22 +1236,19 @@ pub fn plugin_manager_ui() {
         } else if k == b'u' || k == b'U' {
             plugin_unload_slot(selected);
         } else if k == b'l' || k == b'L' {
-            let mut path_buf = String::new();
-            let res = modal_prompt_text(
-                "Load Shared Object",
-                "Enter .so path:",
-                &mut path_buf,
-                128,
-            );
-            if res == KEY_ENTER && !path_buf.trim().is_empty() {
-                let to_load = resolve_so_path(path_buf.trim())
-                    .unwrap_or_else(|| path_buf.trim().to_string());
-                if plugin_load_so_into_slot(selected, &to_load) < 0 {
-                    modal_alert(
-                        "Load Failed",
-                        "Could not load shared object.",
-                        "Check file path and ABI version.",
-                    );
+            if let Some(path) =
+                crate::ui_browser::ui_browser_load_plugin_dialog()
+            {
+                if !path.trim().is_empty() {
+                    let to_load = resolve_so_path(path.trim())
+                        .unwrap_or_else(|| path.trim().to_string());
+                    if plugin_load_so_into_slot(selected, &to_load) < 0 {
+                        modal_alert(
+                            "Load Failed",
+                            "Could not load shared object.",
+                            "Check file path and ABI version.",
+                        );
+                    }
                 }
             }
         } else if k == b'p' || k == b'P' {
@@ -1292,22 +1289,19 @@ pub fn plugin_manager_ui() {
                 }
                 break;
             } else {
-                let mut path_buf = String::new();
-                let res = modal_prompt_text(
-                    "Load Shared Object",
-                    "Enter .so path:",
-                    &mut path_buf,
-                    128,
-                );
-                if res == KEY_ENTER && !path_buf.trim().is_empty() {
-                    let to_load = resolve_so_path(path_buf.trim())
-                        .unwrap_or_else(|| path_buf.trim().to_string());
-                    if plugin_load_so_into_slot(selected, &to_load) < 0 {
-                        modal_alert(
-                            "Load Failed",
-                            "Could not load shared object.",
-                            "Check file path and ABI version.",
-                        );
+                if let Some(path) =
+                    crate::ui_browser::ui_browser_load_plugin_dialog()
+                {
+                    if !path.trim().is_empty() {
+                        let to_load = resolve_so_path(path.trim())
+                            .unwrap_or_else(|| path.trim().to_string());
+                        if plugin_load_so_into_slot(selected, &to_load) < 0 {
+                            modal_alert(
+                                "Load Failed",
+                                "Could not load shared object.",
+                                "Check file path and ABI version.",
+                            );
+                        }
                     }
                 }
             }

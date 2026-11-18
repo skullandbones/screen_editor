@@ -994,7 +994,9 @@ class Editor:
         Supports Open, Save, Insert, and Block Save modes.
         """
         current_dir = os.path.abspath(os.getcwd())
-        filter_pattern: Optional[str] = None
+        filter_pattern: Optional[str] = (
+            "*.so" if mode == "load_plugin" else None
+        )
         input_text = initial_text
         cursor_pos = len(input_text)
         page_idx = 0
@@ -1270,7 +1272,10 @@ class Editor:
                     cursor_pos = len(input_text)
                     need_full_render = True
                     continue
-                if mode in ("open", "insert") and not os.path.isfile(target):
+                if (
+                    mode in ("open", "insert", "load_plugin")
+                    and not os.path.isfile(target)
+                ):
                     self.modal.show_file_not_found(cleaned)
                     need_full_render = True
                     continue

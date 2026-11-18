@@ -17,6 +17,7 @@ public final class UIBrowser {
     public static final int BROWSER_MODE_SAVE = 1;
     public static final int BROWSER_MODE_INSERT = 2;
     public static final int BROWSER_MODE_SAVE_BLOCK = 3;
+    public static final int BROWSER_MODE_LOAD_PLUGIN = 4;
 
     public static int targetLine = 0;
 
@@ -40,6 +41,10 @@ public final class UIBrowser {
 
     public static String saveBlockDialog() {
         return runWorkspace(BROWSER_MODE_SAVE_BLOCK, null);
+    }
+
+    public static String loadPluginDialog() {
+        return runWorkspace(BROWSER_MODE_LOAD_PLUGIN, null);
     }
 
     private static boolean matchWildcard(String pattern, String text) {
@@ -132,12 +137,14 @@ public final class UIBrowser {
                                             int boxWidth, int mode,
                                             String inputBuf, int inputPos,
                                             boolean focusGrid) {
-        String promptTxt = (mode == BROWSER_MODE_SAVE ||
-                            mode == BROWSER_MODE_SAVE_BLOCK)
-            ? "Enter filename to save:"
-            : (mode == BROWSER_MODE_INSERT)
-                ? "Enter filename to insert:"
-                : "Enter filename to open:";
+        String promptTxt = (mode == BROWSER_MODE_LOAD_PLUGIN)
+            ? "Load Plugin (.so):"
+            : (mode == BROWSER_MODE_SAVE ||
+               mode == BROWSER_MODE_SAVE_BLOCK)
+                ? "Enter filename to save:"
+                : (mode == BROWSER_MODE_INSERT)
+                    ? "Enter filename to insert:"
+                    : "Enter filename to open:";
 
         HAL.consoleLocate(promptRow, 1);
         HAL.consolePutc('~');
@@ -184,7 +191,7 @@ public final class UIBrowser {
             currentDir = new File(".").getCanonicalPath();
         } catch (Exception e) {}
 
-        String filterSpec = "*.*";
+        String filterSpec = (mode == BROWSER_MODE_LOAD_PLUGIN) ? "*.so" : "*.*";
         List<String> files = scanFiles(currentDir, filterSpec);
         targetLine = 0;
 
@@ -209,12 +216,14 @@ public final class UIBrowser {
         int savedLeftPad = 2;
         int savedBoxWidth = 20;
 
-        String titlePrefix = (mode == BROWSER_MODE_SAVE)
-            ? "SAVE FILE"
-            : (mode == BROWSER_MODE_SAVE_BLOCK)
-                ? "SAVE BLOCK"
-                : (mode == BROWSER_MODE_INSERT)
-                    ? "INSERT FILE" : "OPEN FILE";
+        String titlePrefix = (mode == BROWSER_MODE_LOAD_PLUGIN)
+            ? "LOAD PLUGIN"
+            : (mode == BROWSER_MODE_SAVE)
+                ? "SAVE FILE"
+                : (mode == BROWSER_MODE_SAVE_BLOCK)
+                    ? "SAVE BLOCK"
+                    : (mode == BROWSER_MODE_INSERT)
+                        ? "INSERT FILE" : "OPEN FILE";
 
         while (true) {
             int activeRows = UIRender.activeRows;
@@ -251,12 +260,14 @@ public final class UIBrowser {
             curPage = (pageItems > 0) ? (gridSel / pageItems) : 0;
             if (curPage >= totalPages) curPage = totalPages - 1;
 
-            String promptTxt = (mode == BROWSER_MODE_SAVE ||
-                                mode == BROWSER_MODE_SAVE_BLOCK)
-                ? "Enter filename to save:"
-                : (mode == BROWSER_MODE_INSERT)
-                    ? "Enter filename to insert:"
-                    : "Enter filename to open:";
+            String promptTxt = (mode == BROWSER_MODE_LOAD_PLUGIN)
+                ? "Load Plugin (.so):"
+                : (mode == BROWSER_MODE_SAVE ||
+                   mode == BROWSER_MODE_SAVE_BLOCK)
+                    ? "Enter filename to save:"
+                    : (mode == BROWSER_MODE_INSERT)
+                        ? "Enter filename to insert:"
+                        : "Enter filename to open:";
 
             int boxCol = leftPad + promptTxt.length() + 4;
             int availBox = activeCols - (boxCol + 32);
@@ -859,8 +870,10 @@ public final class UIBrowser {
                         }
                     }
 
-                    File directF = new File(val).isAbsolute() ?
-                        new File(val) : new File(currentDir, val);
+                    File directF = new File(val).exists() ?
+                        new File(val) :
+                        (new File(val).isAbsolute() ?
+                            new File(val) : new File(currentDir, val));
                     if (directF.isDirectory()) {
                         currentDir = directF.getAbsolutePath();
                         files = scanFiles(currentDir, filterSpec);

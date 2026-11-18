@@ -4,10 +4,11 @@
   Compliant with docs/UI_UX_DESIGN.md.
 #
 
-INT browser mode open       = 0;
-INT browser mode save       = 1;
-INT browser mode insert     = 2;
-INT browser mode save block = 3;
+INT browser mode open        = 0;
+INT browser mode save        = 1;
+INT browser mode insert      = 2;
+INT browser mode save block  = 3;
+INT browser mode load plugin = 4;
 
 
 INT g browser target line := 0;
@@ -72,11 +73,7 @@ PROC scan filtered files = (STRING dir, STRING pat) [] STRING: (
         STRING full = (target dir = "." | fn |
                       (target dir = "/" | "/" + fn | target dir + "/" + fn));
         IF file is directory(full) THEN
-          STRING entry = fn + "/";
-          IF pat = "" OR pat = "*" OR match wildcard(pat, entry) OR
-             match wildcard(pat, fn) THEN
-            dir count +:= 1
-          FI
+          dir count +:= 1
         ELSE
           IF pat = "" OR pat = "*" OR match wildcard(pat, fn) THEN
             file count +:= 1
@@ -105,11 +102,8 @@ PROC scan filtered files = (STRING dir, STRING pat) [] STRING: (
                       (target dir = "/" | "/" + fn | target dir + "/" + fn));
         IF file is directory(full) THEN
           STRING entry = fn + "/";
-          IF pat = "" OR pat = "*" OR match wildcard(pat, entry) OR
-             match wildcard(pat, fn) THEN
-            d idx +:= 1;
-            dir list[d idx] := entry
-          FI
+          d idx +:= 1;
+          dir list[d idx] := entry
         ELSE
           IF pat = "" OR pat = "*" OR match wildcard(pat, fn) THEN
             f idx +:= 1;
@@ -208,18 +202,20 @@ PROC ui browser workspace = (INT b mode) STRING: (
   g browser target line := 0;
 
   STRING current dir := get pwd;
-  STRING filter spec := "*";
+  STRING filter spec := (b mode = browser mode load plugin | "*.so" | "*");
   FLEX [1:0] STRING files;
   files := scan filtered files(current dir, filter spec);
 
   STRING mode noun =
-    IF b mode = browser mode save THEN "SAVE FILE"
+    IF b mode = browser mode load plugin THEN "LOAD PLUGIN"
+    ELIF b mode = browser mode save THEN "SAVE FILE"
     ELIF b mode = browser mode save block THEN "SAVE BLOCK"
     ELIF b mode = browser mode insert THEN "INSERT FILE"
     ELSE "OPEN FILE" FI;
 
   STRING prompt lbl =
-    IF b mode = browser mode save THEN "Enter filename to save:"
+    IF b mode = browser mode load plugin THEN "Load Plugin (.so):"
+    ELIF b mode = browser mode save THEN "Enter filename to save:"
     ELIF b mode = browser mode save block THEN "Save block as filename:"
     ELIF b mode = browser mode insert THEN "Insert file at cursor:"
     ELSE "Enter filename to open:" FI;
@@ -1070,3 +1066,6 @@ PROC ui browser insert dialog = STRING:
 
 PROC ui browser save block dialog = STRING:
   ui browser workspace(browser mode save block);
+
+PROC ui browser load plugin dialog = STRING:
+  ui browser workspace(browser mode load plugin);

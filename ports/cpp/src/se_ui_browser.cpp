@@ -20,6 +20,7 @@ constexpr int BROWSER_MODE_OPEN = 0;
 constexpr int BROWSER_MODE_SAVE = 1;
 constexpr int BROWSER_MODE_INSERT = 2;
 constexpr int BROWSER_MODE_SAVE_BLOCK = 3;
+constexpr int BROWSER_MODE_LOAD_PLUGIN = 4;
 
 constexpr size_t MAX_BROWSER_FILES = 256;
 
@@ -129,12 +130,13 @@ static std::vector<std::string> scan_filtered_files(
 static void render_browser_prompt(int prompt_row, int left_pad, int box_width,
                                   int mode, const std::string& input_buf,
                                   size_t input_pos, bool focus_grid) {
-    const char* prompt_txt = (mode == BROWSER_MODE_SAVE ||
-                              mode == BROWSER_MODE_SAVE_BLOCK)
-        ? "Enter filename to save:"
-        : (mode == BROWSER_MODE_INSERT)
-            ? "Enter filename to insert:"
-            : "Enter filename to open:";
+    const char* prompt_txt = (mode == BROWSER_MODE_LOAD_PLUGIN)
+        ? "Load Plugin (.so):"
+        : ((mode == BROWSER_MODE_SAVE || mode == BROWSER_MODE_SAVE_BLOCK)
+            ? "Enter filename to save:"
+            : (mode == BROWSER_MODE_INSERT)
+                ? "Enter filename to insert:"
+                : "Enter filename to open:");
 
     size_t scroll_off = 0;
     if (input_pos >= static_cast<size_t>(box_width)) {
@@ -419,7 +421,8 @@ static std::optional<std::string> ui_browser_workspace(
     fs::path cp = fs::current_path(ec);
     if (!ec) current_dir = cp.string();
 
-    std::string filter_spec = "*.*";
+    std::string filter_spec = (mode == BROWSER_MODE_LOAD_PLUGIN)
+        ? "*.so" : "*.*";
     auto files = scan_filtered_files(current_dir, filter_spec);
     set_browser_target_line(0);
 
@@ -454,13 +457,15 @@ static std::optional<std::string> ui_browser_workspace(
     int saved_left_pad = 2;
     int saved_box_width = 20;
 
-    const char* title_prefix = (mode == BROWSER_MODE_SAVE)
-        ? "SAVE FILE"
-        : (mode == BROWSER_MODE_SAVE_BLOCK)
-            ? "SAVE BLOCK"
-            : (mode == BROWSER_MODE_INSERT)
-                ? "INSERT FILE"
-                : "OPEN FILE";
+    const char* title_prefix = (mode == BROWSER_MODE_LOAD_PLUGIN)
+        ? "LOAD PLUGIN"
+        : ((mode == BROWSER_MODE_SAVE)
+            ? "SAVE FILE"
+            : (mode == BROWSER_MODE_SAVE_BLOCK)
+                ? "SAVE BLOCK"
+                : (mode == BROWSER_MODE_INSERT)
+                    ? "INSERT FILE"
+                    : "OPEN FILE");
 
     while (true) {
         int active_rows = 24, active_cols = 80;
@@ -494,12 +499,13 @@ static std::optional<std::string> ui_browser_workspace(
                              (files.size() + page_items - 1) / page_items;
         if (cur_page >= total_pages) cur_page = total_pages - 1;
 
-        const char* prompt_txt = (mode == BROWSER_MODE_SAVE ||
-                                  mode == BROWSER_MODE_SAVE_BLOCK)
-            ? "Enter filename to save:"
-            : (mode == BROWSER_MODE_INSERT)
-                ? "Enter filename to insert:"
-                : "Enter filename to open:";
+        const char* prompt_txt = (mode == BROWSER_MODE_LOAD_PLUGIN)
+            ? "Load Plugin (.so):"
+            : ((mode == BROWSER_MODE_SAVE || mode == BROWSER_MODE_SAVE_BLOCK)
+                ? "Enter filename to save:"
+                : (mode == BROWSER_MODE_INSERT)
+                    ? "Enter filename to insert:"
+                    : "Enter filename to open:");
 
         int box_col = left_pad + static_cast<int>(std::strlen(prompt_txt)) + 4;
         int avail_box = active_cols - (box_col + 32);
@@ -971,7 +977,8 @@ static std::optional<std::string> ui_browser_workspace(
                     }
                 }
 
-                if (mode == BROWSER_MODE_OPEN || mode == BROWSER_MODE_INSERT) {
+                if (mode == BROWSER_MODE_OPEN || mode == BROWSER_MODE_INSERT ||
+                    mode == BROWSER_MODE_LOAD_PLUGIN) {
                     if (!hal_storage_file_exists(full_target) &&
                         !hal_storage_file_exists(path_part)) {
                         modal_file_not_found(path_part);
@@ -1017,6 +1024,10 @@ std::optional<std::string> ui_browser_insert_dialog() {
 
 std::optional<std::string> ui_browser_save_block_dialog() {
     return ui_browser_workspace(BROWSER_MODE_SAVE_BLOCK);
+}
+
+std::optional<std::string> ui_browser_load_plugin_dialog() {
+    return ui_browser_workspace(BROWSER_MODE_LOAD_PLUGIN);
 }
 
 } // namespace se

@@ -17,6 +17,7 @@ module se_ui_browser
   integer, parameter :: browserModeSave = 1
   integer, parameter :: browserModeInsert = 2
   integer, parameter :: browserModeSaveBlock = 3
+  integer, parameter :: browserModeLoadPlugin = 4
 
   integer, parameter :: maxBrowserFiles = 256
   integer, save :: browserTargetLine = 0
@@ -307,7 +308,11 @@ contains
 
     chosenFile = ""
     currentDir = getCurrentDir()
-    filterSpec = "*.*"
+    if (bMode == browserModeLoadPlugin) then
+      filterSpec = "*.so"
+    else
+      filterSpec = "*.*"
+    end if
     call scanFilteredFiles(currentDir, filterSpec, files, fileCount)
     browserTargetLine = 0
 
@@ -360,6 +365,8 @@ contains
       if (curPage >= totalPages) curPage = totalPages - 1
 
       select case (bMode)
+      case (browserModeLoadPlugin)
+        promptTxt = "Load Plugin (.so):"
       case (browserModeOpen)
         promptTxt = "Enter filename to open:"
       case (browserModeInsert)
@@ -416,6 +423,8 @@ contains
         call halConsoleLocate(curRow, 1)
         call halConsolePutc('~')
         select case (bMode)
+        case (browserModeLoadPlugin)
+          titleStr = "LOAD PLUGIN"
         case (browserModeOpen)
           titleStr = "OPEN FILE"
         case (browserModeInsert)
@@ -871,4 +880,9 @@ contains
     character(len=maxFilenameLen) :: fname
     fname = runBrowserDialog(browserModeSaveBlock, "")
   end function uiBrowserSaveBlockDialog
+
+  function uiBrowserLoadPluginDialog() result(fname)
+    character(len=maxFilenameLen) :: fname
+    fname = runBrowserDialog(browserModeLoadPlugin, "")
+  end function uiBrowserLoadPluginDialog
 end module se_ui_browser

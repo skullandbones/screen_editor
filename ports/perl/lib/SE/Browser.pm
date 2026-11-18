@@ -13,10 +13,11 @@ use SE::Modal;
 use SE::Render;
 
 use constant {
-    MODE_OPEN       => 0,
-    MODE_SAVE       => 1,
-    MODE_INSERT     => 2,
-    MODE_SAVE_BLOCK => 3,
+    MODE_OPEN        => 0,
+    MODE_SAVE        => 1,
+    MODE_INSERT      => 2,
+    MODE_SAVE_BLOCK  => 3,
+    MODE_LOAD_PLUGIN => 4,
 };
 
 our $target_line = 0;
@@ -337,7 +338,9 @@ sub render_browser_prompt {
         $input_buf, $input_pos, $focus_grid) = @_;
 
     my $prompt_txt = "Enter filename to open:";
-    if ($mode == MODE_SAVE || $mode == MODE_SAVE_BLOCK) {
+    if ($mode == MODE_LOAD_PLUGIN) {
+        $prompt_txt = "Load Plugin (.so):";
+    } elsif ($mode == MODE_SAVE || $mode == MODE_SAVE_BLOCK) {
         $prompt_txt = "Enter filename to save:";
     } elsif ($mode == MODE_INSERT) {
         $prompt_txt = "Enter filename to insert:";
@@ -390,7 +393,7 @@ sub run_browser_dialog {
     $SE::Render::is_splash_screen = 1;
 
     my $current_dir = eval { getcwd() } // ".";
-    my $filter_spec = "*.*";
+    my $filter_spec = ($mode == MODE_LOAD_PLUGIN) ? "*.so" : "*.*";
     my @files = scan_filtered_files($current_dir, $filter_spec);
     $target_line = 0;
 
@@ -412,7 +415,9 @@ sub run_browser_dialog {
     my $saved_box_width  = 20;
 
     my $title_prefix = "OPEN FILE";
-    if ($mode == MODE_SAVE) {
+    if ($mode == MODE_LOAD_PLUGIN) {
+        $title_prefix = "LOAD PLUGIN";
+    } elsif ($mode == MODE_SAVE) {
         $title_prefix = "SAVE FILE";
     } elsif ($mode == MODE_SAVE_BLOCK) {
         $title_prefix = "SAVE BLOCK";
@@ -463,7 +468,9 @@ sub run_browser_dialog {
         $cur_page = $total_pages - 1 if $cur_page >= $total_pages;
 
         my $prompt_txt = "Enter filename to open:";
-        if ($mode == MODE_SAVE || $mode == MODE_SAVE_BLOCK) {
+        if ($mode == MODE_LOAD_PLUGIN) {
+            $prompt_txt = "Load Plugin (.so):";
+        } elsif ($mode == MODE_SAVE || $mode == MODE_SAVE_BLOCK) {
             $prompt_txt = "Enter filename to save:";
         } elsif ($mode == MODE_INSERT) {
             $prompt_txt = "Enter filename to insert:";
@@ -770,7 +777,8 @@ sub run_browser_dialog {
                         $need_full_render = 1;
                         next;
                     } else {
-                        if ($mode == MODE_OPEN || $mode == MODE_INSERT) {
+                        if ($mode == MODE_OPEN || $mode == MODE_INSERT ||
+                            $mode == MODE_LOAD_PLUGIN) {
                             if (! -e $selected) {
                                 SE::Modal::file_not_found($selected);
                                 $need_full_render = 1;
@@ -812,7 +820,8 @@ sub run_browser_dialog {
                     $need_full_render = 1;
                     next;
                 } else {
-                    if ($mode == MODE_OPEN || $mode == MODE_INSERT) {
+                    if ($mode == MODE_OPEN || $mode == MODE_INSERT ||
+                        $mode == MODE_LOAD_PLUGIN) {
                         my $check_name = $input_buf;
                         if ($check_name =~ /^(.*?):(\d+)$/) {
                             $check_name = $1;
@@ -911,6 +920,10 @@ sub insert_dialog {
 
 sub save_block_dialog {
     return run_browser_dialog(MODE_SAVE_BLOCK, "");
+}
+
+sub load_plugin_dialog {
+    return run_browser_dialog(MODE_LOAD_PLUGIN, "");
 }
 
 1;

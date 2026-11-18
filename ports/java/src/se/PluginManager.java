@@ -728,13 +728,12 @@ public final class PluginManager {
                 }
             } else if (k == 'u' || k == 'U') {
                 unloadSlot(sel);
-            } else if (k == 'l' || k == 'L') {
-                StringBuilder pathBuf = new StringBuilder();
-                int res = UIModal.promptText("Load Shared Object",
-                                             "Enter .so path:",
-                                             pathBuf, 128);
-                if (res == Constants.MODAL_RES_OK && pathBuf.length() > 0) {
-                    String raw = pathBuf.toString().trim();
+            } else if (k == 'l' || k == 'L' ||
+                       ((k == Constants.KEY_ENTER || k == 10 || k == 13) &&
+                        !slots[sel].active)) {
+                String path = UIBrowser.loadPluginDialog();
+                if (path != null && !path.trim().isEmpty()) {
+                    String raw = path.trim();
                     String resolved = resolveSoPath(raw);
                     String target = (resolved != null) ? resolved : raw;
                     if (loadSoIntoSlot(sel, target) < 0) {

@@ -20,6 +20,7 @@ const (
 	browserModeSave      = 1
 	browserModeInsert    = 2
 	browserModeSaveBlock = 3
+	browserModeLoadPlugin = 4
 )
 
 const maxBrowserFiles = 256
@@ -550,6 +551,8 @@ func renderBrowserPrompt(
 ) {
 	promptTxt := "Enter filename to open:"
 	switch mode {
+	case browserModeLoadPlugin:
+		promptTxt = "Load Plugin (.so):"
 	case browserModeSave, browserModeSaveBlock:
 		promptTxt = "Enter filename to save:"
 	case browserModeInsert:
@@ -610,6 +613,9 @@ func runBrowserDialog(mode uint8, defaultName string) string {
 		currentDir = "."
 	}
 	filterSpec := "*.*"
+	if mode == browserModeLoadPlugin {
+		filterSpec = "*.so"
+	}
 	files := scanFilteredFiles(currentDir, filterSpec)
 	setBrowserTargetLine(0)
 
@@ -642,6 +648,8 @@ func runBrowserDialog(mode uint8, defaultName string) string {
 
 	titlePrefix := "OPEN FILE"
 	switch mode {
+	case browserModeLoadPlugin:
+		titlePrefix = "LOAD PLUGIN"
 	case browserModeSave:
 		titlePrefix = "SAVE FILE"
 	case browserModeSaveBlock:
@@ -708,6 +716,8 @@ func runBrowserDialog(mode uint8, defaultName string) string {
 
 		promptTxt := "Enter filename to open:"
 		switch mode {
+		case browserModeLoadPlugin:
+			promptTxt = "Load Plugin (.so):"
 		case browserModeSave, browserModeSaveBlock:
 			promptTxt = "Enter filename to save:"
 		case browserModeInsert:
@@ -1178,7 +1188,8 @@ func runBrowserDialog(mode uint8, defaultName string) string {
 			}
 
 			if mode == browserModeOpen ||
-				mode == browserModeInsert {
+				mode == browserModeInsert ||
+				mode == browserModeLoadPlugin {
 				resolved := caseInsensitiveResolve(entered)
 				if _, err := os.Stat(resolved); err != nil {
 					modalFileNotFound(entered)
@@ -1291,4 +1302,8 @@ func uiBrowserSaveBlockDialog() string {
 
 func uiBrowserInsertDialog() string {
 	return runBrowserDialog(browserModeInsert, "")
+}
+
+func uiBrowserLoadPluginDialog() string {
+	return runBrowserDialog(browserModeLoadPlugin, "")
 }

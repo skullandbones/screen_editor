@@ -17,6 +17,7 @@ package body Se_Ui_Browser is
    BROWSER_MODE_SAVE       : constant := 1;
    BROWSER_MODE_INSERT     : constant := 2;
    BROWSER_MODE_SAVE_BLOCK : constant := 3;
+   BROWSER_MODE_LOAD_PLUGIN : constant := 4;
 
    function Match_Wildcard (Pattern, Text : String) return Boolean is
       P_Len  : constant Natural := Pattern'Length;
@@ -130,13 +131,15 @@ package body Se_Ui_Browser is
       Top_Pad          : Natural := 0;
 
       Mode_Noun : constant String :=
-        (if Mode = BROWSER_MODE_OPEN then "OPEN FILE"
+        (if Mode = BROWSER_MODE_LOAD_PLUGIN then "LOAD PLUGIN"
+         elsif Mode = BROWSER_MODE_OPEN then "OPEN FILE"
          elsif Mode = BROWSER_MODE_SAVE then "SAVE FILE"
          elsif Mode = BROWSER_MODE_INSERT then "INSERT FILE"
          else "SAVE BLOCK");
 
       Prompt_Lbl : constant String :=
-        (if Mode = BROWSER_MODE_OPEN then "Enter filename to open:"
+        (if Mode = BROWSER_MODE_LOAD_PLUGIN then "Load Plugin (.so):"
+         elsif Mode = BROWSER_MODE_OPEN then "Enter filename to open:"
          elsif Mode = BROWSER_MODE_SAVE then "Enter filename to save:"
          elsif Mode = BROWSER_MODE_INSERT then "Insert file at cursor:"
          else "Save block as filename:");
@@ -549,6 +552,11 @@ package body Se_Ui_Browser is
          Dir_Len := Natural'Min (CD'Length, Cur_Dir'Length);
          Cur_Dir (1 .. Dir_Len) := CD (CD'First .. CD'First + Dir_Len - 1);
       end;
+
+      if Mode = BROWSER_MODE_LOAD_PLUGIN then
+         Filter_Pat (1 .. 4) := "*.so";
+         Filter_Len := 4;
+      end if;
 
       if Mode = BROWSER_MODE_SAVE then
          if Prefill'Length > 0 then
@@ -1445,5 +1453,10 @@ package body Se_Ui_Browser is
    begin
       return Run_Browser (BROWSER_MODE_SAVE_BLOCK);
    end Ui_Browser_Save_Block_Dialog;
+
+   function Ui_Browser_Load_Plugin_Dialog return String is
+   begin
+      return Run_Browser (BROWSER_MODE_LOAD_PLUGIN);
+   end Ui_Browser_Load_Plugin_Dialog;
 
 end Se_Ui_Browser;

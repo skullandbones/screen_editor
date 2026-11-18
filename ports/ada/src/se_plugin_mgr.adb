@@ -1778,37 +1778,27 @@ package body Se_Plugin_Mgr is
             end if;
          elsif K = Character'Pos ('l') or else K = Character'Pos ('L') then
             declare
-               Path_Buf  : String (1 .. 128) := (others => ' ');
-               Path_Len  : Natural := 0;
+               Target : constant String :=
+                 Se_Ui_Browser.Ui_Browser_Load_Plugin_Dialog;
                Probe_Buf : String (1 .. 256) := (others => ' ');
                Probe_Len : Natural := 0;
-               K_Res     : Natural;
             begin
-               K_Res :=
-                 Se_Ui_Modal.Modal_Prompt_Text
-                   ("Load Shared Object", "Enter .so path:",
-                    Path_Buf, Path_Len);
-               if K_Res = Se_Config.KEY_ENTER and then Path_Len > 0 then
-                  declare
-                     Raw_Input : constant String := Path_Buf (1 .. Path_Len);
-                  begin
-                     if Resolve_So_Path (Raw_Input, Probe_Buf, Probe_Len) then
-                        if Plugin_Load_So_Into_Slot
-                             (Selected, Probe_Buf (1 .. Probe_Len)) < 0
-                        then
-                           Se_Ui_Modal.Modal_Alert
-                             ("Load Failed",
-                              "Could not load shared object.",
-                              "Invalid plugin or symbol missing.");
-                        end if;
-                     elsif Plugin_Load_So_Into_Slot (Selected, Raw_Input) < 0
+               if Target'Length > 0 then
+                  if Resolve_So_Path (Target, Probe_Buf, Probe_Len) then
+                     if Plugin_Load_So_Into_Slot
+                          (Selected, Probe_Buf (1 .. Probe_Len)) < 0
                      then
                         Se_Ui_Modal.Modal_Alert
                           ("Load Failed",
                            "Could not load shared object.",
-                           "Invalid plugin or file not found.");
+                           "Invalid plugin or symbol missing.");
                      end if;
-                  end;
+                  elsif Plugin_Load_So_Into_Slot (Selected, Target) < 0 then
+                     Se_Ui_Modal.Modal_Alert
+                       ("Load Failed",
+                        "Could not load shared object.",
+                        "Invalid plugin or file not found.");
+                  end if;
                end if;
             end;
          elsif K = Character'Pos ('a') or else K = Character'Pos ('A') then
@@ -1820,6 +1810,31 @@ package body Se_Plugin_Mgr is
                Se_Ui_Render.Set_Is_Splash_Screen (Prev_Splash);
                Dum := Plugin_Exec_Slot (Selected, 0);
                exit;
+            else
+               declare
+                  Target : constant String :=
+                    Se_Ui_Browser.Ui_Browser_Load_Plugin_Dialog;
+                  Probe_Buf : String (1 .. 256) := (others => ' ');
+                  Probe_Len : Natural := 0;
+               begin
+                  if Target'Length > 0 then
+                     if Resolve_So_Path (Target, Probe_Buf, Probe_Len) then
+                        if Plugin_Load_So_Into_Slot
+                             (Selected, Probe_Buf (1 .. Probe_Len)) < 0
+                        then
+                           Se_Ui_Modal.Modal_Alert
+                             ("Load Failed",
+                              "Could not load shared object.",
+                              "Invalid plugin or symbol missing.");
+                        end if;
+                     elsif Plugin_Load_So_Into_Slot (Selected, Target) < 0 then
+                        Se_Ui_Modal.Modal_Alert
+                          ("Load Failed",
+                           "Could not load shared object.",
+                           "Invalid plugin or file not found.");
+                     end if;
+                  end if;
+               end;
             end if;
          end if;
       end loop;

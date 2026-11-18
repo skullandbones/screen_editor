@@ -388,6 +388,7 @@ class UIRenderer:
             "save": "SAVE FILE",
             "insert": "INSERT FILE",
             "save_block": "SAVE BLOCK",
+            "load_plugin": "LOAD PLUGIN",
         }
         title_mode = mode_titles.get(mode, "OPEN FILE")
         title_str = f"{title_mode} (DIRECTORY - {current_dir})"
@@ -465,17 +466,21 @@ class UIRenderer:
                 "(e.g. src/, *.c, *.txt)"
             )
 
-        verb_map = {
-            "open": "open",
-            "insert": "insert",
-            "save": "save",
-            "save_block": "save",
-        }
-        verb = verb_map.get(mode, "open")
-        prompt_plain = pad_str + f"Enter filename to {verb}: ["
-        prompt_prefix = (
-            pad_str + f"\x1b[7mEnter filename to {verb}:\x1b[0m ["
-        )
+        if mode == "load_plugin":
+            prompt_plain = pad_str + "Load Plugin (.so): ["
+            prompt_prefix = pad_str + "\x1b[7mLoad Plugin (.so):\x1b[0m ["
+        else:
+            verb_map = {
+                "open": "open",
+                "insert": "insert",
+                "save": "save",
+                "save_block": "save",
+            }
+            verb = verb_map.get(mode, "open")
+            prompt_plain = pad_str + f"Enter filename to {verb}: ["
+            prompt_prefix = (
+                pad_str + f"\x1b[7mEnter filename to {verb}:\x1b[0m ["
+            )
         avail_box = cols - len(prompt_plain) - 32
         box_width = min(45, max(20, avail_box))
         offset = max(0, cursor_pos - box_width + 1)
@@ -539,17 +544,21 @@ class UIRenderer:
         left_pad = getattr(self, "_browser_left_pad", 2)
         pad_str = " " * left_pad
 
-        verb_map = {
-            "open": "open",
-            "insert": "insert",
-            "save": "save",
-            "save_block": "save",
-        }
-        verb = verb_map.get(mode, "open")
-        prompt_plain = pad_str + f"Enter filename to {verb}: ["
-        prompt_prefix = (
-            pad_str + f"\x1b[7mEnter filename to {verb}:\x1b[0m ["
-        )
+        if mode == "load_plugin":
+            prompt_plain = pad_str + "Load Plugin (.so): ["
+            prompt_prefix = pad_str + "\x1b[7mLoad Plugin (.so):\x1b[0m ["
+        else:
+            verb_map = {
+                "open": "open",
+                "insert": "insert",
+                "save": "save",
+                "save_block": "save",
+            }
+            verb = verb_map.get(mode, "open")
+            prompt_plain = pad_str + f"Enter filename to {verb}: ["
+            prompt_prefix = (
+                pad_str + f"\x1b[7mEnter filename to {verb}:\x1b[0m ["
+            )
         avail_box = cols - len(prompt_plain) - 32
         box_width = min(45, max(20, avail_box))
         offset = max(0, cursor_pos - box_width + 1)

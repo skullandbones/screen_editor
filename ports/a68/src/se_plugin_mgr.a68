@@ -488,14 +488,28 @@ PROC plugin manager ui = VOID: (
         VOID(bridge unload slot(sel))
       FI
     ELIF k = ABS "l" OR k = ABS "L" THEN
-      STRING so path := "";
-      INT prc = modal prompt text("Load Shared Object", "Enter .so path:",
-                                  so path, 128);
-      IF prc = key enter AND UPB so path > 0 THEN
+      STRING so path := ui browser load plugin dialog;
+      IF UPB so path > 0 THEN
         bridge send str(so path);
         INT lrc = bridge load so str(sel);
         IF lrc < 0 THEN
           modal alert("Load Error", "Failed to load plugin .so", "")
+        FI
+      FI
+    ELIF k = key enter THEN
+      IF bridge is slot active(sel) /= 0 THEN
+        IF bridge is slot builtin(sel) = 0 THEN
+          VOID(plugin exec slot(sel, 0));
+          finished := TRUE
+        FI
+      ELSE
+        STRING so path := ui browser load plugin dialog;
+        IF UPB so path > 0 THEN
+          bridge send str(so path);
+          INT lrc = bridge load so str(sel);
+          IF lrc < 0 THEN
+            modal alert("Load Error", "Failed to load plugin .so", "")
+          FI
         FI
       FI
     ELIF k = ABS "a" OR k = ABS "A" THEN

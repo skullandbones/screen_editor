@@ -12,8 +12,8 @@ PR include "se_search.a68" PR
 PR include "se_beautify.a68" PR
 PR include "se_ui_modal.a68" PR
 PR include "se_ui_render.a68" PR
-PR include "se_plugin_mgr.a68" PR
 PR include "se_ui_browser.a68" PR
+PR include "se_plugin_mgr.a68" PR
 PR include "se_editor.a68" PR
 
 BEGIN

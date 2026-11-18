@@ -802,10 +802,10 @@ void plugin_manager_ui(void)
         } else if (k == 'u' || k == 'U') {
             plugin_unload_slot(selected);
         } else if (k == 'l' || k == 'L') {
-            char path_buf[128] = "";
-            if (modal_prompt_text("Load Shared Object", "Enter .so path:",
-                                  path_buf, sizeof(path_buf)) == MODAL_RES_OK &&
-                path_buf[0] != '\0') {
+            char path_buf[256] = "";
+            if (ui_browser_load_plugin_dialog(path_buf,
+                                              sizeof(path_buf)) == MODAL_RES_OK
+                && path_buf[0] != '\0') {
                 char resolved[256];
                 const char *to_load = path_buf;
                 if (plugin_resolve_so_path(path_buf, resolved,
@@ -847,11 +847,10 @@ void plugin_manager_ui(void)
                 plugin_exec_slot(selected, 0);
                 break;
             } else {
-                char path_buf[128] = "";
-                if (modal_prompt_text("Load Shared Object", "Enter .so path:",
-                                      path_buf,
-                                      sizeof(path_buf)) == MODAL_RES_OK &&
-                    path_buf[0] != '\0') {
+                char path_buf[256] = "";
+                if (ui_browser_load_plugin_dialog(path_buf,
+                                                  sizeof(path_buf)) ==
+                    MODAL_RES_OK && path_buf[0] != '\0') {
                     char resolved[256];
                     const char *to_load = path_buf;
                     if (plugin_resolve_so_path(path_buf, resolved,

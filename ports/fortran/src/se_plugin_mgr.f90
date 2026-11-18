@@ -1216,10 +1216,15 @@ contains
             & " ", A15, " [Ready] ")') &
             marker, i, nameStr, typeStr, sizeStr, modeStr, capStr
         else
+          nameStr = "(empty slot)"
+          typeStr = "--"
+          sizeStr = "--"
+          modeStr = "--"
+          capStr = "--"
           write(lines(7 + i), &
             '("  ", A1, "[", I1, "] ", A16, " ", A6, " ", A7, " ", A10, &
             & " ", A15, " [Free]  ")') &
-            marker, i, "(empty slot)", "--", "--", "--", "--"
+            marker, i, nameStr, typeStr, sizeStr, modeStr, capStr
         end if
       end do
 
@@ -1263,10 +1268,8 @@ contains
       else if (k == iachar('u') .or. k == iachar('U')) then
         call pluginUnloadSlot(sel)
       else if (k == iachar('l') .or. k == iachar('L')) then
-        pathBuf = ""
-        if (modalPromptInput50x7("Load Shared Object", "Enter .so path:", &
-            " [> Path: [", "[Enter]=Load  [ESC]=Cancel", pathBuf, 128) == &
-            modalResYes .and. len_trim(pathBuf) > 0) then
+        pathBuf = uiBrowserLoadPluginDialog()
+        if (len_trim(pathBuf) > 0) then
           lineStr = resolveSoPath(trim(pathBuf))
           if (len_trim(lineStr) == 0) lineStr = trim(pathBuf)
           if (pluginLoadSoIntoSlot(sel, trim(lineStr)) < 0) then
@@ -1282,6 +1285,16 @@ contains
         if (gSlots(sel)%active) then
           dummy = pluginExecSlot(sel, 0)
           exit
+        else
+          pathBuf = uiBrowserLoadPluginDialog()
+          if (len_trim(pathBuf) > 0) then
+            lineStr = resolveSoPath(trim(pathBuf))
+            if (len_trim(lineStr) == 0) lineStr = trim(pathBuf)
+            if (pluginLoadSoIntoSlot(sel, trim(lineStr)) < 0) then
+              call modalAlert("Load Failed", "Could not load shared object.", &
+                "Invalid plugin or file not found.")
+            end if
+          end if
         end if
       end if
     end do

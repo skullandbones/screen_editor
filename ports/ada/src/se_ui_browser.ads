@@ -6,5 +6,6 @@ package Se_Ui_Browser is
    function Ui_Browser_Save_Dialog (Prefill : String := "") return String;
    function Ui_Browser_Insert_Dialog return String;
    function Ui_Browser_Save_Block_Dialog return String;
+   function Ui_Browser_Load_Plugin_Dialog return String;
 
 end Se_Ui_Browser;

@@ -932,8 +932,7 @@
             ((or (= k (char-code #\u)) (= k (char-code #\U)))
              (plugin-unload-slot selected))
             ((or (= k (char-code #\l)) (= k (char-code #\L)))
-             (let ((path (modal-prompt-text "Load Shared Object"
-                                            "Enter .so path:" "" 128)))
+             (let ((path (ui-browser-load-plugin-dialog)))
                (when (and path (> (length (string-trim " " path)) 0))
                  (let* ((trimmed (string-trim " " path))
                         (resolved (or (resolve-so-path trimmed) trimmed)))
@@ -947,9 +946,20 @@
                  (plugin-exec-slot selected 1))))
             ((or (= k +key-enter+) (= k 10) (= k 13))
              (let ((slot (aref *plugin-slots* selected)))
-               (when (plugin-slot-active slot)
-                 (plugin-exec-slot selected 0)
-                 (return))))))))
+               (if (plugin-slot-active slot)
+                   (progn
+                     (plugin-exec-slot selected 0)
+                     (return))
+                   (let ((path (ui-browser-load-plugin-dialog)))
+                     (when (and path (> (length (string-trim " " path)) 0))
+                       (let* ((trimmed (string-trim " " path))
+                              (resolved (or (resolve-so-path trimmed) trimmed)))
+                         (unless (plugin-load-so-into-slot selected resolved)
+                           (modal-alert
+                            "Load Failed"
+                            "Could not load shared object."
+                            (or (c-dlerror)
+                                "Unknown error")))))))))))))
     (set-is-splash-screen prev-splash)
     (clear-screen)
     (when (zerop prev-splash)

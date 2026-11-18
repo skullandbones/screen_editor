@@ -39,6 +39,7 @@
 static browser_entry_t s_browser_files[MAX_BROWSER_FILES];
 #endif
 static int             s_browser_count = 0;
+static int             s_ubw_mode = 0;
 
 void ui_browser_clear_entries(void)
 {
@@ -347,6 +348,28 @@ void ui_browser_refresh_directory(const char *mask)
     ui_browser_clear_entries();
 #ifdef __linux__
     hal_linux_scan_directory(s_linux_current_dir);
+    if (s_ubw_mode == BROWSER_MODE_LOAD_PLUGIN) {
+        int i, write_idx = 0;
+        for (i = 0; i < s_browser_count; i++) {
+            if (s_browser_files[i].is_dir) {
+                if (write_idx != i) {
+                    s_browser_files[write_idx] = s_browser_files[i];
+                }
+                write_idx++;
+            } else {
+                size_t flen = strlen(s_browser_files[i].filename);
+                if (flen >= 3 &&
+                    strcmp(s_browser_files[i].filename + flen - 3,
+                           ".so") == 0) {
+                    if (write_idx != i) {
+                        s_browser_files[write_idx] = s_browser_files[i];
+                    }
+                    write_idx++;
+                }
+            }
+        }
+        s_browser_count = write_idx;
+    }
     if (mask && mask[0] != '\0' && (strchr(mask, '*') || strchr(mask, '?'))) {
         int i, write_idx = 0;
         for (i = 0; i < s_browser_count; i++) {
@@ -400,7 +423,6 @@ static const char *get_entry_name(int idx)
 #endif
 
 #ifdef __CPM__
-static int    s_ubw_mode;
 static char  *s_ubw_selected_fn;
 static size_t s_ubw_maxlen;
 #endif
@@ -1137,7 +1159,8 @@ static int browser_handle_enter(void)
         exists = (uint8_t)hal_cpm_file_exists(s_browser_drive, s_browser_user,
                                               rest);
 
-        if (mode == BROWSER_MODE_OPEN || mode == BROWSER_MODE_INSERT) {
+        if (mode == BROWSER_MODE_OPEN || mode == BROWSER_MODE_INSERT ||
+            mode == BROWSER_MODE_LOAD_PLUGIN) {
             /* (uint8_t)bdos(15, (int)s_dir_fcb) == 0xFF */
             if (!exists) {
                 modal_alert_file_not_found(rest);
@@ -1227,7 +1250,8 @@ static int browser_handle_enter(int mode, char *selected_filename,
     {
         char check_path[256];
         resolve_linux_path(s_in_buf, check_path, sizeof(check_path), NULL);
-        if (mode == BROWSER_MODE_OPEN || mode == BROWSER_MODE_INSERT) {
+        if (mode == BROWSER_MODE_OPEN || mode == BROWSER_MODE_INSERT ||
+            mode == BROWSER_MODE_LOAD_PLUGIN) {
             FILE *fp_check = fopen(check_path, "rb");
             if (!fp_check) {
                 modal_alert_file_not_found(check_path);
@@ -1764,6 +1788,7 @@ static int ui_browser_workspace_worker(void)
 static int ui_browser_workspace(int mode, char *selected_filename,
                                 size_t max_len)
 {
+    s_ubw_mode = mode;
 #endif
 #define prev_splash      s_ubw_splash
 #define op_str           s_ubw_op_str
@@ -1799,7 +1824,11 @@ static int ui_browser_workspace(int mode, char *selected_filename,
             : ((mode == BROWSER_MODE_INSERT)
                ? "Enter filename to insert:"
                : ((mode == BROWSER_MODE_LOAD_PLUGIN)
+#ifdef __CPM__
                   ? "Load Plugin (.PRL/.OVL):"
+#else
+                  ? "Load Plugin (.so):"
+#endif
                   : "Enter filename to save:"));
     }
 
@@ -2080,7 +2109,11 @@ do_del_box_char:
             locate_input_cursor();
         } else if (k >= 32 && k <= 126) {
             in_len = (uint8_t)strlen(s_in_buf);
+#ifdef __CPM__
             if (in_len < 20) {
+#else
+            if (in_len < (IN_BUF_CAP - 2)) {
+#endif
                 if (s_cursor_pos == in_len) {
                     s_in_buf[s_cursor_pos++] = (char)k;
                     s_in_buf[s_cursor_pos] = '\0';
@@ -2144,9 +2177,8 @@ int ui_browser_save_block_dialog(char *selected_filename, size_t max_len)
                                 max_len);
 }
 
-int ui_browser_load_plugin_dialog(void)
+int ui_browser_load_plugin_dialog(char *selected_filename, size_t max_len)
 {
-    char fn[24];
-    fn[0] = '\0';
-    return ui_browser_workspace(BROWSER_MODE_LOAD_PLUGIN, fn, sizeof(fn));
+    return ui_browser_workspace(BROWSER_MODE_LOAD_PLUGIN, selected_filename,
+                                max_len);
 }

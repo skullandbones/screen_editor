@@ -17,6 +17,7 @@ std::optional<std::string> ui_browser_save_dialog(
     const std::string& prefill = "");
 std::optional<std::string> ui_browser_insert_dialog();
 std::optional<std::string> ui_browser_save_block_dialog();
+std::optional<std::string> ui_browser_load_plugin_dialog();
 
 } // namespace se
 

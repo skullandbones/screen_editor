@@ -16,6 +16,7 @@ function UiBrowserSaveDialog: string;
 function UiBrowserSaveDialogPrefill(const APrefill: string): string;
 function UiBrowserInsertDialog: string;
 function UiBrowserSaveBlockDialog: string;
+function UiBrowserLoadPluginDialog: string;
 
 implementation
 
@@ -27,6 +28,7 @@ const
   BROWSER_MODE_SAVE       = 1;
   BROWSER_MODE_INSERT     = 2;
   BROWSER_MODE_SAVE_BLOCK = 3;
+  BROWSER_MODE_LOAD_PLUGIN = 4;
 
   MAX_BROWSER_FILES = 256;
 
@@ -190,6 +192,7 @@ var
   promptCol: Byte;
 begin
   case mode of
+    BROWSER_MODE_LOAD_PLUGIN: promptLbl := 'Load Plugin (.so):';
     BROWSER_MODE_SAVE:       promptLbl := 'Enter filename to save:';
     BROWSER_MODE_SAVE_BLOCK: promptLbl := 'Save block as filename:';
     BROWSER_MODE_INSERT:     promptLbl := 'Insert file at cursor:';
@@ -262,7 +265,10 @@ begin
   SetIsSplashScreen(1);
 
   currentDir := GetCurrentDir;
-  filterSpec := '*.*';
+  if mode = BROWSER_MODE_LOAD_PLUGIN then
+    filterSpec := '*.so'
+  else
+    filterSpec := '*.*';
   files := ScanFilteredFiles(currentDir, filterSpec);
 
   SetLength(inputBuf, 0);
@@ -300,6 +306,7 @@ begin
 
   repeat
     case mode of
+      BROWSER_MODE_LOAD_PLUGIN: modeNoun := 'LOAD PLUGIN';
       BROWSER_MODE_SAVE:       modeNoun := 'SAVE FILE';
       BROWSER_MODE_SAVE_BLOCK: modeNoun := 'SAVE BLOCK';
       BROWSER_MODE_INSERT:     modeNoun := 'INSERT FILE';
@@ -814,7 +821,8 @@ begin
       SplitFilenameAndLine(entered, cleanPath, targetLine);
       GBrowserTargetLine := targetLine;
 
-      if (mode = BROWSER_MODE_OPEN) or (mode = BROWSER_MODE_INSERT) then
+      if (mode = BROWSER_MODE_OPEN) or (mode = BROWSER_MODE_INSERT) or
+         (mode = BROWSER_MODE_LOAD_PLUGIN) then
       begin
         if HalStorageFileExists(cleanPath) = 0 then
         begin
@@ -933,6 +941,11 @@ end;
 function UiBrowserSaveBlockDialog: string;
 begin
   Result := UiBrowserWorkspace(BROWSER_MODE_SAVE_BLOCK);
+end;
+
+function UiBrowserLoadPluginDialog: string;
+begin
+  Result := UiBrowserWorkspace(BROWSER_MODE_LOAD_PLUGIN);
 end;
 
 end.

@@ -10,6 +10,7 @@ use SE::HAL;
 use SE::Buffer;
 use SE::Modal;
 use SE::Block;
+use SE::Browser;
 
 use constant {
     SE_PLUGIN_MAGIC       => 0x4C504553,
@@ -835,9 +836,7 @@ sub manager_ui {
         } elsif ($k == ord('u') || $k == ord('U')) {
             unload_slot($selected);
         } elsif ($k == ord('l') || $k == ord('L')) {
-            my $path = SE::Modal::prompt_text(
-                "Load Shared Object", "Enter .so path:", "", 128
-            );
+            my $path = SE::Browser::load_plugin_dialog();
             if (defined $path && $path =~ /\S/) {
                 $path =~ s/^\s+//;
                 $path =~ s/\s+$//;
@@ -867,6 +866,21 @@ sub manager_ui {
                     $SE::Render::exit_flag = 1;
                 }
                 last;
+            } else {
+                my $path = SE::Browser::load_plugin_dialog();
+                if (defined $path && $path =~ /\S/) {
+                    $path =~ s/^\s+//;
+                    $path =~ s/\s+$//;
+                    my $resolved = resolve_so_path($path);
+                    my $target = ($resolved ne "") ? $resolved : $path;
+                    if (!load_so_into_slot($selected, $target)) {
+                        SE::Modal::alert(
+                            "Load Failed",
+                            "Could not load shared object.",
+                            $path
+                        );
+                    }
+                }
             }
         }
     }

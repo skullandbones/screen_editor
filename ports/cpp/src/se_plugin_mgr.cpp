@@ -869,13 +869,11 @@ void plugin_manager_ui() {
         } else if (k == 'u' || k == 'U') {
             plugin_unload_slot(selected);
         } else if (k == 'l' || k == 'L') {
-            char path_buf[128] = "";
-            if (modal_prompt_text("Load Shared Object", "Enter .so path:",
-                                  path_buf, sizeof(path_buf)) == MODAL_RES_OK &&
-                path_buf[0] != '\0') {
+            auto path_opt = ui_browser_load_plugin_dialog();
+            if (path_opt && !path_opt->empty()) {
                 std::string resolved;
-                const char* to_load = path_buf;
-                if (resolve_so_path(path_buf, resolved) == 0) {
+                const char* to_load = path_opt->c_str();
+                if (resolve_so_path(*path_opt, resolved) == 0) {
                     to_load = resolved.c_str();
                 }
                 if (plugin_load_so_into_slot(selected, to_load) < 0) {
@@ -915,14 +913,11 @@ void plugin_manager_ui() {
                 }
                 break;
             } else {
-                char path_buf[128] = "";
-                if (modal_prompt_text("Load Shared Object", "Enter .so path:",
-                                      path_buf,
-                                      sizeof(path_buf)) == MODAL_RES_OK &&
-                    path_buf[0] != '\0') {
+                auto path_opt = ui_browser_load_plugin_dialog();
+                if (path_opt && !path_opt->empty()) {
                     std::string resolved;
-                    const char* to_load = path_buf;
-                    if (resolve_so_path(path_buf, resolved) == 0) {
+                    const char* to_load = path_opt->c_str();
+                    if (resolve_so_path(*path_opt, resolved) == 0) {
                         to_load = resolved.c_str();
                     }
                     if (plugin_load_so_into_slot(selected, to_load) < 0) {

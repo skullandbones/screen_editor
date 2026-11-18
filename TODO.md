@@ -1633,7 +1633,7 @@ have been resolved and archived.
   Hardware Abstraction Layer (`src/hal/linux/`), `termios` raw mode ANSI
   terminal I/O, dynamic heap buffer management.
 - **Build Target**: `make se-linux` (verified via `make test-linux`).
-- **Status**: Active / 1 Open (Bugs 2.4.1–2.4.68 Resolved; Bug 2.4.69 Open).
+- **Status**: Active / 0 Open (Bugs 2.4.1–2.4.69 Resolved).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.4.1: Status Bar Layout Inversion & Missing Canonical Fields**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3.
@@ -3107,7 +3107,7 @@ have been resolved and archived.
       `prev_splash`. Both `se-linux` and `SEC.COM` compile cleanly. Verified
       via `make se-linux` and `make sec-cpm`.
 
-  - [ ] **Bug 2.4.69: Linux Plugin Manager Uses Broken Input Modal Instead of
+  - [x] **Bug 2.4.69: Linux Plugin Manager Uses Broken Input Modal Instead of
     Load Plugin Screen to Select .so Plugins**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.8, 15.5;
       `plugins/PLUGIN_ABI.md` Section 13.4;
@@ -3137,6 +3137,14 @@ have been resolved and archived.
       the active `SEARCH_PATH` or current directory, and `<Enter>` must load
       the selected `.so` into the highlighted slot before returning to the
       Plugin Manager.
+    - *Resolution*: Replaced `modal_prompt_text()` with the canonical Tier 1
+      file directory browser (`ui_browser_load_plugin_dialog()`) across C core
+      and all 11 Linux ports. Canonical title displays `LOAD PLUGIN` (never
+      `OPEN FILE`), bottom prompt displays `Load Plugin (.so):`, file scanning
+      retains subdirectories while filtering for `.so` libraries, and pressing
+      `<Enter>` on a plugin loads it without triggering overwrite modals.
+      Verified 100% across all 12 Linux variants in
+      `tests/test_plugin_load_browser.py`.
 
 ### 2.5 Profile 5: CP/M-86 Profile (`SE.CMD`)
 - **Target Platform**: 8086 / 8088 Personal Computer & CP/M-86 environments.

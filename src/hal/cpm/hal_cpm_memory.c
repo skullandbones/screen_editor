@@ -505,7 +505,9 @@ void host_c_redraw_base(void)
 
 int host_c_open_plugin_ui(void)
 {
-    return ui_browser_load_plugin_dialog();
+    char fn[24];
+    fn[0] = '\0';
+    return ui_browser_load_plugin_dialog(fn, sizeof(fn));
 }
 
 int host_c_save_plugin_cfg(void)

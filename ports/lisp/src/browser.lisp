@@ -151,6 +151,7 @@
 (defun render-browser-prompt (prompt-row left-pad box-width mode
                               input-buf input-pos focus-grid)
   (let ((prompt-txt (case mode
+                      (4 "Load Plugin (.so):")
                       ((1 3) "Enter filename to save:")
                       (2 "Enter filename to insert:")
                       (otherwise "Enter filename to open:")))
@@ -455,7 +456,7 @@
 (defun run-browser-dialog (mode default-name)
   (let ((prev-splash *is-splash-screen*)
         (current-dir (sb-posix:getcwd))
-        (filter-spec "*.*"))
+        (filter-spec (if (= mode 4) "*.so" "*.*")))
     (setf *is-splash-screen* 1)
     (set-browser-target-line 0)
     (let* ((files (scan-filtered-files current-dir filter-spec))
@@ -471,6 +472,7 @@
            (saved-left-pad 2)
            (saved-box-width 20)
            (title-prefix (case mode
+                           (4 "LOAD PLUGIN")
                            (1 "SAVE FILE")
                            (3 "SAVE BLOCK")
                            (2 "INSERT FILE")
@@ -507,6 +509,7 @@
               (when (>= cur-page total-pages)
                 (setf cur-page (1- total-pages)))
               (let* ((prompt-txt (case mode
+                                   (4 "Load Plugin (.so):")
                                    ((1 3) "Enter filename to save:")
                                    (2 "Enter filename to insert:")
                                    (otherwise "Enter filename to open:")))
@@ -866,7 +869,8 @@
                                                   (case-insensitive-resolve
                                                    file-part)))
                                             (cond
-                                              ((and (or (= mode 0) (= mode 2))
+                                              ((and (or (= mode 0) (= mode 2)
+                                                        (= mode 4))
                                                     (not (probe-file
                                                           real-file)))
                                                (modal-file-not-found file-part)
@@ -968,3 +972,6 @@
 
 (defun ui-browser-save-block-dialog ()
   (run-browser-dialog 3 nil))
+
+(defun ui-browser-load-plugin-dialog ()
+  (run-browser-dialog 4 nil))

@@ -1162,9 +1162,8 @@ begin
     end
     else if (k = Ord('l')) or (k = Ord('L')) then
     begin
-      pathBuf := '';
-      if (ModalPromptText('Load Shared Object', 'Enter .so path:',
-                          pathBuf, 128) = KEY_ENTER) and (pathBuf <> '') then
+      pathBuf := UiBrowserLoadPluginDialog;
+      if pathBuf <> '' then
       begin
         if not ResolveSoPath(Trim(pathBuf), probePath) then
           probePath := Trim(pathBuf);
@@ -1206,9 +1205,8 @@ begin
       end
       else
       begin
-        pathBuf := '';
-        if (ModalPromptText('Load Shared Object', 'Enter .so path:',
-                            pathBuf, 128) = KEY_ENTER) and (pathBuf <> '') then
+        pathBuf := UiBrowserLoadPluginDialog;
+        if pathBuf <> '' then
         begin
           if not ResolveSoPath(Trim(pathBuf), probePath) then
             probePath := Trim(pathBuf);

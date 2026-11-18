@@ -1377,11 +1377,7 @@ func pluginManagerUI() {
 		} else if k == 'u' || k == 'U' {
 			pluginUnloadSlot(selected)
 		} else if k == 'l' || k == 'L' {
-			soPath := modalPromptText(
-				"Load Shared Object",
-				"Enter .so path:",
-				128,
-			)
+			soPath := uiBrowserLoadPluginDialog()
 			if soPath != "" {
 				resolved := resolveSoPath(soPath)
 				target := soPath
@@ -1410,6 +1406,29 @@ func pluginManagerUI() {
 			if gPluginSlots[selected].active {
 				pluginExecSlot(selected, 0)
 				break
+			} else {
+				soPath := uiBrowserLoadPluginDialog()
+				if soPath != "" {
+					resolved := resolveSoPath(soPath)
+					target := soPath
+					if resolved != "" {
+						target = resolved
+					}
+					rc := pluginLoadSoIntoSlot(
+						selected, target)
+					if rc < 0 {
+						errStr := "Load error"
+						cErr := C.c_dlerror()
+						if cErr != nil {
+							errStr =
+								C.GoString(cErr)
+						}
+						modalAlert(
+							"Load Failed",
+							"Load error",
+							errStr)
+					}
+				}
 			}
 		}
 	}
