@@ -28,14 +28,6 @@ type winsize struct {
 	wsYpixel uint16
 }
 
-type pollFd struct {
-	fd      int32
-	events  int16
-	revents int16
-}
-
-const pollin = 1
-
 type consoleState struct {
 	origTermios   syscall.Termios
 	rawModeActive bool
@@ -260,36 +252,33 @@ func fillRawBuf(timeoutMs int) int {
 	}
 	gKeyBuf.mu.Unlock()
 
-	var pfd pollFd
-	pfd.fd = int32(syscall.Stdin)
-	pfd.events = pollin
+	var rfds syscall.FdSet
+	rfds.Bits[0] |= 1 << uint(syscall.Stdin)
 
-	var pfdSlice [1]pollFd
-	pfdSlice[0] = pfd
+	var tv *syscall.Timeval
+	if timeoutMs >= 0 {
+		t := syscall.NsecToTimeval(int64(timeoutMs) * 1e6)
+		tv = &t
+	}
 
-	_, _, err := syscall.Syscall6(
-		syscall.SYS_POLL,
-		uintptr(unsafe.Pointer(&pfdSlice[0])),
-		1,
-		uintptr(timeoutMs),
-		0, 0, 0,
-	)
-	if err != 0 || (pfdSlice[0].revents&pollin) == 0 {
+	n, err := syscall.Select(int(syscall.Stdin)+1, &rfds, nil, nil, tv)
+	if err != nil || n <= 0 ||
+		(rfds.Bits[0]&(1<<uint(syscall.Stdin))) == 0 {
 		return 0
 	}
 
 	var temp [256]byte
-	n, readErr := syscall.Read(syscall.Stdin, temp[:])
-	if readErr != nil || n <= 0 {
+	nRead, readErr := syscall.Read(syscall.Stdin, temp[:])
+	if readErr != nil || nRead <= 0 {
 		return 0
 	}
 
 	gKeyBuf.mu.Lock()
-	copy(gKeyBuf.buf[:n], temp[:n])
+	copy(gKeyBuf.buf[:nRead], temp[:nRead])
 	gKeyBuf.head = 0
-	gKeyBuf.tail = n
+	gKeyBuf.tail = nRead
 	gKeyBuf.mu.Unlock()
-	return n
+	return nRead
 }
 
 func getRawByte(timeoutMs int) int {
@@ -563,21 +552,12 @@ func halKeyboardCheckKey() int {
 	}
 	gKeyBuf.mu.Unlock()
 
-	var pfd pollFd
-	pfd.fd = int32(syscall.Stdin)
-	pfd.events = pollin
+	var rfds syscall.FdSet
+	rfds.Bits[0] |= 1 << uint(syscall.Stdin)
 
-	var pfdSlice [1]pollFd
-	pfdSlice[0] = pfd
-
-	_, _, err := syscall.Syscall6(
-		syscall.SYS_POLL,
-		uintptr(unsafe.Pointer(&pfdSlice[0])),
-		1,
-		0,
-		0, 0, 0,
-	)
-	if err == 0 && (pfdSlice[0].revents&pollin) != 0 {
+	t := syscall.NsecToTimeval(0)
+	n, err := syscall.Select(int(syscall.Stdin)+1, &rfds, nil, nil, &t)
+	if err == nil && n > 0 && (rfds.Bits[0]&(1<<uint(syscall.Stdin))) != 0 {
 		return 1
 	}
 	return 0
