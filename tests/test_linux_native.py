@@ -3057,6 +3057,8 @@ def test_bug_2_4_40_plugin_palette_modal():
                 os.path.join(temp_dir, "rot13.so"))
     shutil.copy(os.path.join(PROJECT_DIR, "plugins", "beautify.so"),
                 os.path.join(temp_dir, "beautify.so"))
+    with open(os.path.join(temp_dir, "PLUGIN.CFG"), "w") as f:
+        f.write("SLOT0=wordcnt.so\nSLOT1=rot13.so\nSLOT2=beautify.so\n")
 
     try:
         master, slave = pty.openpty()

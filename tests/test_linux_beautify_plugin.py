@@ -88,6 +88,8 @@ def main():
             shutil.copy(wc_so, os.path.join(temp_dir, "wordcnt.so"))
         if os.path.exists(ROT13_SO):
             shutil.copy(ROT13_SO, os.path.join(temp_dir, "rot13.so"))
+        with open(os.path.join(temp_dir, "PLUGIN.CFG"), "w") as f:
+            f.write("SLOT0=wordcnt.so\nSLOT1=rot13.so\nSLOT2=beautify.so\n")
         path = os.path.join(temp_dir, "t.asm")
         with open(path, "wb") as f:
             f.write(SRC)

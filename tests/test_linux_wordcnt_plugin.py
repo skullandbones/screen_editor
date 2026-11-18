@@ -54,6 +54,8 @@ def main():
         btf = os.path.join(PROJECT_DIR, "plugins", "beautify.so")
         if os.path.exists(btf):
             shutil.copy(btf, os.path.join(temp_dir, "beautify.so"))
+        with open(os.path.join(temp_dir, "PLUGIN.CFG"), "w") as f:
+            f.write("SLOT0=wordcnt.so\nSLOT1=rot13.so\nSLOT2=beautify.so\n")
 
         path = os.path.join(temp_dir, "test.txt")
         with open(path, "wb") as f:

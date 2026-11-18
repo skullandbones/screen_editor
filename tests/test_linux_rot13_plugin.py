@@ -84,6 +84,8 @@ def main():
         wc_path = os.path.join(PROJECT_DIR, "plugins", "wordcnt.so")
         if os.path.exists(wc_path):
             shutil.copy(wc_path, os.path.join(temp_dir, "wordcnt.so"))
+        with open(os.path.join(temp_dir, "PLUGIN.CFG"), "w") as f:
+            f.write("SLOT0=wordcnt.so\nSLOT1=rot13.so\n")
         path = os.path.join(temp_dir, "test.txt")
         with open(path, "wb") as f:
             f.write(SRC)

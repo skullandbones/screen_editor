@@ -468,7 +468,7 @@ def test_plugin_manager_interactive():
             unload_out = read_all_available(master, 0.3).decode(
                 "utf-8", errors="replace"
             )
-            assert "(empty)" in unload_out, (
+            assert "(empty slot)" in unload_out or "(empty)" in unload_out, (
                 f"Slot 3 was not unloaded:\n{unload_out}"
             )
 
@@ -523,7 +523,8 @@ def test_markdown_load_run_unload_lifecycle():
             unloaded_out = read_all_available(master, 0.2).decode(
                 "utf-8", errors="replace"
             )
-            assert "[3]   --------  (empty)" in unloaded_out, (
+            assert ("[3] (empty slot)" in unloaded_out or
+                    "[3]   --------  (empty)" in unloaded_out), (
                 f"Slot 3 not empty before load:\n{unloaded_out}"
             )
 
@@ -539,7 +540,8 @@ def test_markdown_load_run_unload_lifecycle():
             assert "MARKDOWN" in loaded_out, (
                 f"Failed to load MARKDOWN into slot 3:\n{loaded_out}"
             )
-            assert "Shared Lib" in loaded_out, (
+            assert ("Shared Lib" in loaded_out or
+                    "SHARED LIB" in loaded_out), (
                 f"Expected Shared Lib status:\n{loaded_out}"
             )
 
@@ -596,7 +598,8 @@ def test_markdown_load_run_unload_lifecycle():
             after_unload = read_all_available(master, 0.2).decode(
                 "utf-8", errors="replace"
             )
-            assert "[3]   --------  (empty)" in after_unload, (
+            assert ("[3] (empty slot)" in after_unload or
+                    "[3]   --------  (empty)" in after_unload), (
                 f"Slot 3 not emptied after unload:\n{after_unload}"
             )
 

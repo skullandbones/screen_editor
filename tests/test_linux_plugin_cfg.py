@@ -140,6 +140,68 @@ def run_variant_cfg_test(key, prof):
         return False
     print(f"[+] Step 1: Binary {binary} found for {name}.", flush=True)
 
+    # Resolve absolute path to binary
+    abs_bin = os.path.abspath(binary)
+
+    # Validate missing PLUGIN.CFG discipline (strict behavior: 0 loaded)
+    print(f"[*] Step 2: Validating missing PLUGIN.CFG discipline for {name}...",
+          flush=True)
+    with tempfile.TemporaryDirectory() as empty_dir:
+        m_empty, s_empty = pty.openpty()
+        set_terminal_size(s_empty, 24, 80)
+        pid_empty = os.fork()
+        if pid_empty == 0:
+            os.close(m_empty)
+            os.setsid()
+            fcntl.ioctl(s_empty, termios.TIOCSCTTY, 0)
+            os.dup2(s_empty, 0)
+            os.dup2(s_empty, 1)
+            os.dup2(s_empty, 2)
+            os.close(s_empty)
+            os.chdir(empty_dir)
+            env = dict(os.environ)
+            env["TERM"] = "xterm-256color"
+            env["LINES"] = "24"
+            env["COLUMNS"] = "80"
+            if prof.get("env"):
+                env.update(prof["env"])
+            os.execve(abs_bin, [abs_bin], env)
+            os._exit(127)
+
+        os.close(s_empty)
+        try:
+            init_out = read_until(m_empty, b"Screen Editor", timeout=6.0)
+            if not init_out:
+                init_out = read_until(m_empty, b"Ctrl+", timeout=4.0)
+            if b"(Untitled)" in init_out or b"^K: Editor" in init_out:
+                os.write(m_empty, b"\x1b")
+                time.sleep(0.3)
+            os.write(m_empty, b"p")
+            pm_out = read_until(m_empty, b"[Up/Dn]=Sel", timeout=5.0)
+            if b"Loaded: [0/8]" not in pm_out:
+                print(f"[-] Step 2: Missing PLUGIN.CFG failed to yield 0 "
+                      f"loaded plugins in {name}. "
+                      f"Buffer: {repr(pm_out[-300:])}", flush=True)
+                return False
+            print(f"[+] Step 2: Missing PLUGIN.CFG leaves 0 plugins loaded "
+                  f"in {name}.", flush=True)
+            os.write(m_empty, b"q")
+            time.sleep(0.2)
+            os.write(m_empty, b"\x11")
+            time.sleep(0.2)
+            os.write(m_empty, b"y")
+            time.sleep(0.3)
+        finally:
+            try:
+                os.close(m_empty)
+            except OSError:
+                pass
+            try:
+                os.kill(pid_empty, 9)
+                os.waitpid(pid_empty, 0)
+            except OSError:
+                pass
+
     with tempfile.TemporaryDirectory() as tmpdir:
         # Create plugins directory with a custom search layout
         plug_dir = os.path.join(tmpdir, "custom_plugins")
@@ -152,21 +214,18 @@ def run_variant_cfg_test(key, prof):
         if os.path.exists(src_so):
             shutil.copy2(src_so, os.path.join(plug_dir, "wordcnt.so"))
 
-        # Write test PLUGIN.CFG in tmpdir
+        # Write test PLUGIN.CFG in tmpdir (omit AUTO_PROBE to test default 0)
         cfg_path = os.path.join(tmpdir, "PLUGIN.CFG")
         with open(cfg_path, "w") as f:
             f.write("# Test PLUGIN.CFG\n")
             f.write("SEARCH_PATH=custom_plugins:plugins:.\n")
-            f.write("AUTO_PROBE=1\n")
             f.write("SLOT0=wordcnt.so\n")
 
-        print(f"[*] Step 2: Launching {name} in {tmpdir} with custom cfg...",
+        print(f"[*] Step 3: Launching {name} in {tmpdir} with custom cfg...",
               flush=True)
         master, slave = pty.openpty()
         set_terminal_size(slave, 24, 80)
 
-        # Resolve absolute path to binary
-        abs_bin = os.path.abspath(binary)
         pid = os.fork()
         if pid == 0:
             os.close(master)
@@ -194,7 +253,7 @@ def run_variant_cfg_test(key, prof):
                 init_out = read_until(master, b"Ctrl+", timeout=4.0)
 
             # Open Plugin Manager via 'p' from Splash Screen
-            print(f"[*] Step 3: Opening Plugin Manager ('p') in {name}...",
+            print(f"[*] Step 4: Opening Plugin Manager ('p') in {name}...",
                   flush=True)
             # Ensure on splash screen; if in editor mode, ESC returns to splash
             if b"(Untitled)" in init_out or b"^K: Editor" in init_out:
@@ -205,31 +264,35 @@ def run_variant_cfg_test(key, prof):
             pm_out = read_until(master, b"[Up/Dn]=Sel", timeout=5.0)
 
             if b"Plugin Manager" not in pm_out:
-                print(f"[-] Step 3: Failed to open Plugin Manager in {name}. "
+                print(f"[-] Step 4: Failed to open Plugin Manager in {name}. "
                       f"Buffer: {repr(pm_out[-300:])}", flush=True)
                 return False
-            print(f"[+] Step 3: Plugin Manager frame rendered for {name}.",
-                  flush=True)
+            if b"Loaded: [1/8]" not in pm_out:
+                print(f"[-] Step 4: Strict load failed (expected 1 loaded) in "
+                      f"{name}. Buffer: {repr(pm_out[-300:])}", flush=True)
+                return False
+            print(f"[+] Step 4: Plugin Manager verified with Loaded: [1/8] "
+                  f"for {name}.", flush=True)
 
             # Check that Search path row is rendered
-            print(f"[*] Step 4: Checking Search path banner in {name}...",
+            print(f"[*] Step 5: Checking Search path banner in {name}...",
                   flush=True)
             if b"Search:" not in pm_out:
-                print(f"[-] Step 4: Search banner missing in {name}. "
-                      f"Buffer: {repr(pm_out[-300:])}", flush=True)
+                print(f"[-] Step 5: Search banner missing in {name}. "
+                  f"Buffer: {repr(pm_out[-300:])}", flush=True)
                 return False
-            print(f"[+] Step 4: Search banner verified for {name}.", flush=True)
+            print(f"[+] Step 5: Search banner verified for {name}.", flush=True)
 
             # Press 's' to trigger configuration save
-            print(f"[*] Step 5: Testing [S] Save configuration in {name}...",
+            print(f"[*] Step 6: Testing [S] Save configuration in {name}...",
                   flush=True)
             os.write(master, b"s")
             save_out = read_until(master, b"[Saved to PLUGIN.CFG]", timeout=5.0)
             if b"[Saved to PLUGIN.CFG]" not in save_out:
-                print(f"[-] Step 5: Save confirmation missing in {name}. "
+                print(f"[-] Step 6: Save confirmation missing in {name}. "
                       f"Buffer: {repr(save_out[-300:])}", flush=True)
                 return False
-            print(f"[+] Step 5: Save confirmation verified for {name}.",
+            print(f"[+] Step 6: Save confirmation verified for {name}.",
                   flush=True)
 
             # Dismiss save dialog
@@ -247,10 +310,10 @@ def run_variant_cfg_test(key, prof):
             time.sleep(0.3)
 
             # Verify saved PLUGIN.CFG
-            print(f"[*] Step 6: Verifying saved PLUGIN.CFG content...",
+            print(f"[*] Step 7: Verifying saved PLUGIN.CFG content...",
                   flush=True)
             if not os.path.exists(cfg_path):
-                print(f"[-] Step 6: PLUGIN.CFG not found after save.",
+                print(f"[-] Step 7: PLUGIN.CFG not found after save.",
                       flush=True)
                 return False
 
@@ -258,11 +321,11 @@ def run_variant_cfg_test(key, prof):
                 saved_content = f.read()
 
             if "SEARCH_PATH=" not in saved_content or \
-               "AUTO_PROBE=" not in saved_content:
-                print(f"[-] Step 6: PLUGIN.CFG missing directives: "
+               "AUTO_PROBE=0" not in saved_content:
+                print(f"[-] Step 7: PLUGIN.CFG missing directives: "
                       f"{saved_content}", flush=True)
                 return False
-            print(f"[+] Step 6: PLUGIN.CFG content validated for {name}.",
+            print(f"[+] Step 7: PLUGIN.CFG content validated for {name}.",
                   flush=True)
 
         finally:
