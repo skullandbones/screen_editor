@@ -72,12 +72,35 @@ The variable `TOOLS_ROOT` is resolved in the following priority order:
 
 ### 1.3 General Host Prerequisites
 
-A Linux host system (Ubuntu, Debian, Fedora, or equivalent) requires the
-following standard utilities:
-* **GNU Make** (`4.3+`)
-* **Python** (`3.10+`) with standard library (`pty`, `select`, `subprocess`)
-* **GCC / Clang C & C++ Compilers** (`13.3.0+` recommended)
-* **Standard Build Tools**: `curl`, `unzip`, `tar`, `pkg-config`, `git`
+A Linux host system (Ubuntu, Debian, Fedora, or equivalent) can build all SE
+variants either using system-installed packages or using hermetic tools in
+`tools/`.
+
+#### Host System Package Installation (Turnkey Setup)
+To install all compiler and toolchain prerequisites system-wide using root
+(`sudo`):
+
+- **Debian / Ubuntu**:
+  ```bash
+  sudo apt-get update && sudo apt-get install -y \
+      build-essential gcc g++ gfortran gnat fpc golang-go sbcl algol68g \
+      default-jdk perl libmodern-perl-perl python3 python3-pip python3-venv \
+      cpmtools mtools curl unzip tar pkg-config git \
+      bison flex libxml2-dev zlib1g-dev libboost-all-dev texinfo libgmp-dev
+  ```
+
+- **Fedora / RHEL**:
+  ```bash
+  sudo dnf install -y \
+      gcc gcc-c++ make gcc-gfortran gcc-gnat fpc golang sbcl \
+      java-21-openjdk-devel perl perl-Modern-Perl python3 \
+      cpmtools mtools curl unzip tar pkg-config git \
+      bison flex libxml2-devel zlib-devel boost-devel texinfo gmp-devel
+  ```
+
+If using system packages, the `Makefile` automatically discovers and uses
+executables in your system `PATH`. For unprivileged, hermetic installations
+inside `tools/`, see Sections 3, 4, and 5 below.
 
 ---
 
@@ -145,7 +168,27 @@ chmod +x Tools/Linux/* 2>/dev/null || true
 `cpmtools` allows reading from and writing to RomWBW CP/M disk images on the
 Linux host.
 
-#### Disk Definitions Setup
+#### 3.2.1 Obtaining CP/M Disk Utilities
+Disk manipulation utilities (`cpmcp`, `cpmrm`, `cpmls`) can be provided in two
+ways:
+
+1. **Bundled RomWBW Linux Binaries (Hermetic / Recommended)**:
+   The official RomWBW release archive includes precompiled 64-bit Linux
+   binaries in `romwbw_src/Tools/Linux/` (`cpmcp`, `cpmrm`, `cpmls`, etc.).
+   Executing:
+   ```bash
+   chmod +x tools/romwbw_src/Tools/Linux/*
+   ```
+   allows the `Makefile` to automatically use `romwbw_src/Tools/Linux/cpmcp`
+   and `cpmrm` without requiring any host system package installation or root
+   privileges.
+
+2. **Host System Package Installation**:
+   Alternatively, install `cpmtools` system-wide:
+   - **Debian / Ubuntu**: `sudo apt-get install -y cpmtools`
+   - **Fedora / RHEL**: `sudo dnf install -y cpmtools`
+
+#### 3.2.2 Disk Definitions Setup
 Copy or symlink the RomWBW disk definitions:
 ```bash
 cd tools
@@ -154,7 +197,7 @@ cp romwbw_src/Tools/cpmtools/diskdefs cpmtools/diskdefs
 export DISKDEFS="$(pwd)/cpmtools/diskdefs"
 ```
 
-#### Vendor Golden Image Immutability Mandate
+#### 3.2.3 Vendor Golden Image Immutability Mandate
 * The master disk image at `tools/romwbw_src/Binary/hd1k_combo.img` is strictly
   immutable (`chmod 444`).
 * Under no circumstances may build scripts or tests inject files directly into
@@ -350,26 +393,96 @@ make SEC.COM
 ### 4.2 ZEsarUX ZX Spectrum Next Emulator (`tools/zesarux/`)
 
 Testing ZX Spectrum Next targets (`SE_NEXT.COM`, `SE.NEX`, `.se`) relies on the
-ZEsarUX emulator with NextZXOS SD card image (`tbblue.mmc`):
+ZEsarUX emulator with the NextZXOS SD card image (`tbblue.mmc`).
+
+#### 4.2.1 Downloading and Installing Standalone ZEsarUX Release
+Official precompiled 64-bit Linux distributions are hosted on GitHub:
 
 ```bash
 cd tools
-# Unpack ZEsarUX Linux distribution into tools/zesarux
-# Ensure tools/zesarux/zesarux executable is present
+VERSION="13.0"  # Pinned release version
+TARBALL="ZEsarUX_linux-x86_64-${VERSION}.tar.gz"
+BASE_URL="https://github.com/chernandezba/zesarux/releases/download"
+URL="${BASE_URL}/ZEsarUX-${VERSION}/${TARBALL}"
+
+curl -LO "${URL}"
+tar -xzf "${TARBALL}"
+
+# Ensure directory is named tools/zesarux and set execution permissions
+if [ -d "ZEsarUX-${VERSION}" ] && [ ! -d "zesarux" ]; then
+    mv "ZEsarUX-${VERSION}" zesarux
+fi
 chmod +x zesarux/zesarux
 ```
 
-#### Headless Decoupling via `tools/fake_libs/`
-To run ZEsarUX headlessly in CI and automated test environments without host
-sound cards or graphical X11/SDL dependencies, build stub shared libraries:
+#### 4.2.2 NextZXOS SD Card Image & CP/M 3 System Setup
+The Next CP/M build relies on `disks/tbblue.mmc`. ZEsarUX distributions bundle
+the base NextZXOS image (`tbblue.mmc`). To configure CP/M 3 on the image:
+
+1. Download the CP/M 3 system files archive (licensed from The Unofficial CP/M
+   Web Site):
+   ```bash
+   curl -fLo cpm3bin_unix.zip \
+       http://www.cpm.z80.de/download/cpm3bin_unix.zip
+   ```
+2. Initialize and configure the disk image using `tools/next_cpm_setup.py`:
+   ```bash
+   python3 tools/next_cpm_setup.py prepare --zip cpm3bin_unix.zip
+   ```
+   *(Note: This requires `mtools` (`mcopy`, `mdir`) installed on the host:
+   `sudo apt install -y mtools` or `sudo dnf install -y mtools`).*
+
+#### 4.2.3 Headless Decoupling via `tools/fake_libs/`
+To run ZEsarUX headlessly in automated test harnesses and CI environments
+without requiring host X11, SDL, or audio server daemons, stub libraries can
+be built in `tools/fake_libs/`:
+
 ```bash
+mkdir -p tools/fake_libs
 cd tools/fake_libs
+
+# Create minimal stubs if not present
+cat << 'EOF' > sdl.c
+int SDL_Init(unsigned int f) { return 0; }
+int SDL_InitSubSystem(unsigned int f) { return 0; }
+void SDL_Quit(void) {}
+const char *SDL_GetError(void) { return ""; }
+int SDL_OpenAudio(void *d, void *o) { return 0; }
+void SDL_CloseAudio(void) {}
+void SDL_PauseAudio(int p) {}
+int SDL_NumJoysticks(void) { return 0; }
+void *SDL_SetVideoMode(int w, int h, int b, unsigned int f) { return (void*)0; }
+int SDL_PollEvent(void *e) { return 0; }
+EOF
+
+cat << 'EOF' > ncurses.c
+int initscr(void) { return 0; }
+int endwin(void) { return 0; }
+int nodelay(void *w, int b) { return 0; }
+int noecho(void) { return 0; }
+int cbreak(void) { return 0; }
+EOF
+
+cat << 'EOF' > pulse.c
+int pa_simple_new(void) { return 0; }
+void pa_simple_free(void *s) {}
+int pa_simple_write(void *s, const void *d, unsigned long b, int *e) {
+    return 0;
+}
+EOF
+
+cat << 'EOF' > sndfile.c
+void *sf_open(const char *p, int m, void *s) { return (void*)0; }
+int sf_close(void *s) { return 0; }
+EOF
+
 gcc -shared -fPIC -o libSDL-1.2.so.0 sdl.c
 gcc -shared -fPIC -o libncurses.so.6 ncurses.c
 gcc -shared -fPIC -o libpulse-simple.so.0 pulse.c
 gcc -shared -fPIC -o libsndfile.so.1 sndfile.c
 ```
-The test harness launches ZEsarUX with:
+
+The test harness launches ZEsarUX headlessly using:
 ```bash
 export LD_LIBRARY_PATH="$TOOLS_DIR/fake_libs:$LD_LIBRARY_PATH"
 ```
@@ -382,10 +495,28 @@ To ensure full cross-variant reproducibility without requiring root privileges
 or polluting host system packages, native compilers can be extracted directly
 into `tools/` with standalone executable wrappers.
 
+Each native toolchain supports two installation methods:
+1. **Host System Package (Turnkey / Requires `sudo`)**: Install using the
+   host distribution package manager. The `Makefile` automatically discovers
+   and invokes system `PATH` executables.
+2. **Hermetic User-Space Extraction (Portable / Unprivileged)**: Download
+   official standalone archives or extract distribution packages directly into
+   `tools/` with standalone shell wrappers, requiring no `sudo` access.
+
 ### 5.1 GNU Fortran (`tools/gfortran/`)
 * **Role**: Builds Profile 13 (`se-for`).
-* **Installation**: Extract `gfortran-13` and library packages into
-  `tools/gfortran/usr/`.
+* **Method A: Host System Package**:
+  - **Debian / Ubuntu**: `sudo apt-get install -y gfortran-13` (or `gfortran`)
+  - **Fedora / RHEL**: `sudo dnf install -y gcc-gfortran`
+  - *Fallback*: The `Makefile` automatically invokes `gfortran` from `PATH`.
+* **Method B: Hermetic User-Space Extraction**:
+  Download distribution packages using unprivileged `apt-get download`:
+  ```bash
+  mkdir -p tools/gfortran_dl tools/gfortran/bin tools/gfortran/usr
+  cd tools/gfortran_dl
+  apt-get download gfortran-13 gcc-13 libgfortran-13-dev libgfortran5
+  for deb in *.deb; do dpkg -x "$deb" ../gfortran; done
+  ```
 * **Wrapper Script** (`tools/gfortran/bin/gfortran`):
   ```sh
   #!/bin/sh
@@ -406,22 +537,71 @@ into `tools/` with standalone executable wrappers.
       -Wl,-rpath,"$GFORTRAN_ROOT/usr/lib/gcc/x86_64-linux-gnu/13" \
       "$@"
   ```
-* **Verification**: `tools/gfortran/bin/gfortran --version`
+  Ensure execution permissions: `chmod +x tools/gfortran/bin/gfortran`.
+* **Verification**: `tools/gfortran/bin/gfortran --version` or
+  `gfortran --version`.
 
 ### 5.2 Go Toolchain (`tools/go/`)
 * **Role**: Builds Profile 12 (`se-go`).
-* **Installation**: Download official Go tarball (`go1.22+.linux-amd64.tar.gz`)
-  and unpack directly into `tools/go/`.
-* **Verification**: `tools/go/bin/go version`
+* **Method A: Host System Package**:
+  - **Debian / Ubuntu**: `sudo apt-get install -y golang-go`
+  - **Fedora / RHEL**: `sudo dnf install -y golang`
+  - *Fallback*: The `Makefile` automatically invokes `go` from `PATH`.
+* **Method B: Official Standalone Archive**:
+  Official binary tarballs are hosted on `https://go.dev/dl/`:
+  ```bash
+  VERSION="1.22.8"  # Or desired release version, e.g. 1.23.2
+  ARCH="amd64"      # Or arm64
+  TARBALL="go${VERSION}.linux-${ARCH}.tar.gz"
+
+  cd tools
+  curl -LO "https://go.dev/dl/${TARBALL}"
+  tar -xzf "${TARBALL}"
+  # Unpacks directly into tools/go/bin/go
+  ```
+* **Verification**: `tools/go/bin/go version` or `go version`.
 
 ### 5.3 Steel Bank Common Lisp (`tools/sbcl/`)
 * **Role**: Builds Profile 15 (`se-lisp`).
-* **Installation**: Download SBCL binary tarball and unpack into `tools/sbcl/`.
-* **Verification**: `tools/sbcl/bin/sbcl --version`
+* **Method A: Host System Package**:
+  - **Debian / Ubuntu**: `sudo apt-get install -y sbcl`
+  - **Fedora / RHEL**: `sudo dnf install -y sbcl`
+  - *Fallback*: The `Makefile` automatically invokes `sbcl` from `PATH`.
+* **Method B: Official Standalone Archive**:
+  Official standalone binary archives are hosted on SourceForge:
+  ```bash
+  VERSION="2.4.9"   # Or desired release version, e.g. 2.6.10
+  ARCH="x86-64"     # Or arm64
+  TARBALL="sbcl-${VERSION}-${ARCH}-linux-binary.tar.gz"
+  SF_URL="https://downloads.sourceforge.net/project/sbcl/sbcl/${VERSION}"
+  URL="${SF_URL}/${TARBALL}"
+
+  mkdir -p tools/sbcl_dl
+  cd tools/sbcl_dl
+  curl -LO "${URL}"
+  tar -xzf "${TARBALL}"
+  cd "sbcl-${VERSION}-${ARCH}-linux"
+  INSTALL_ROOT="$(pwd)/../../sbcl" sh install.sh
+  ```
+  This installs `tools/sbcl/bin/sbcl` and `tools/sbcl/lib/sbcl/sbcl.core`.
+* **Verification**: `tools/sbcl/bin/sbcl --version` or `sbcl --version`.
 
 ### 5.4 Free Pascal Compiler (`tools/fpc/`)
 * **Role**: Builds Profile 9 (`se-pas`).
-* **Installation**: Extract FPC packages into `tools/fpc/usr/`.
+* **Method A: Host System Package**:
+  - **Debian / Ubuntu**:
+    `sudo apt-get install -y fpc fp-compiler fp-units-base fp-units-rtl`
+  - **Fedora / RHEL**: `sudo dnf install -y fpc`
+  - *Fallback*: The `Makefile` automatically invokes `fpc` from `PATH`.
+* **Method B: Hermetic User-Space Extraction**:
+  Download distribution packages using unprivileged `apt-get download`:
+  ```bash
+  mkdir -p tools/fpc_dl tools/fpc/bin tools/fpc/etc tools/fpc/usr
+  cd tools/fpc_dl
+  apt-get download fpc fp-compiler-3.2.2 fp-units-base-3.2.2 \
+      fp-units-rtl-3.2.2 fp-utils-3.2.2
+  for deb in *.deb; do dpkg -x "$deb" ../fpc; done
+  ```
 * **Configuration** (`tools/fpc/etc/fpc.cfg`):
   ```text
   -Fu/path/to/tools/fpc/usr/lib/x86_64-linux-gnu/fpc/3.2.2/units/x86_64-linux/*
@@ -436,11 +616,23 @@ into `tools/` with standalone executable wrappers.
   exec "$FPC_ROOT/usr/lib/x86_64-linux-gnu/fpc/3.2.2/ppcx64" \
       @"$FPC_ROOT/etc/fpc.cfg" "$@"
   ```
-* **Verification**: `tools/fpc/bin/fpc -iV`
+  Ensure execution permissions: `chmod +x tools/fpc/bin/fpc`.
+* **Verification**: `tools/fpc/bin/fpc -iV` or `fpc -iV`.
 
 ### 5.5 GNAT Ada Compiler (`tools/gnat/`)
 * **Role**: Builds Profile 10 (`se-ada`).
-* **Installation**: Extract `gnat-13` packages into `tools/gnat/usr/`.
+* **Method A: Host System Package**:
+  - **Debian / Ubuntu**: `sudo apt-get install -y gnat gnat-13`
+  - **Fedora / RHEL**: `sudo dnf install -y gcc-gnat`
+  - *Fallback*: The `Makefile` automatically invokes `gnatmake` from `PATH`.
+* **Method B: Hermetic User-Space Extraction**:
+  Download distribution packages using unprivileged `apt-get download`:
+  ```bash
+  mkdir -p tools/gnat_dl tools/gnat/bin tools/gnat/usr
+  cd tools/gnat_dl
+  apt-get download gnat-13 libgnat-13 gcc-13
+  for deb in *.deb; do dpkg -x "$deb" ../gnat; done
+  ```
 * **Wrapper Script** (`tools/gnat/bin/gnatmake`):
   ```sh
   #!/bin/sh
@@ -462,12 +654,42 @@ into `tools/` with standalone executable wrappers.
   exec "$GNAT_ROOT/usr/bin/x86_64-linux-gnu-gnatmake-13" \
       "$RTS_ARG" "$@" -cargs "$CARG" -largs "$LARG1" "$LARG2" "$LARG3"
   ```
-* **Verification**: `tools/gnat/bin/gnatmake --version`
+  Ensure execution permissions: `chmod +x tools/gnat/bin/gnatmake`.
+* **Verification**: `tools/gnat/bin/gnatmake --version` or
+  `gnatmake --version`.
 
 ### 5.6 OpenJDK Java (`tools/jdk/`)
 * **Role**: Builds Profile 17 (`se-java`).
-* **Installation**: Extract OpenJDK 21 into `tools/jdk/`.
-* **Wrapper Script** (`tools/jdk/bin/javac`):
+* **Method A: Host System Package**:
+  - **Debian / Ubuntu**: `sudo apt-get install -y openjdk-21-jdk-headless`
+  - **Fedora / RHEL**: `sudo dnf install -y java-21-openjdk-devel`
+  - *Fallback*: The `Makefile` automatically invokes `javac` and `java`
+    from `PATH`.
+* **Method B: Official Standalone Archive (Adoptium Temurin)**:
+  Official distribution-agnostic OpenJDK tarballs are hosted by Adoptium:
+  ```bash
+  VERSION="21.0.5_11"
+  TAG="jdk-21.0.5%2B11"
+  ARCH="x64"        # Or aarch64
+  TARBALL="OpenJDK21U-jdk_${ARCH}_linux_hotspot_${VERSION}.tar.gz"
+  GH_REL="https://github.com/adoptium/temurin21-binaries/releases/download"
+  URL="${GH_REL}/${TAG}/${TARBALL}"
+
+  mkdir -p tools/jdk
+  cd tools
+  curl -LO "${URL}"
+  tar -xzf "${TARBALL}" --strip-components=1 -C jdk
+  ```
+  This extracts `tools/jdk/bin/javac`, `tools/jdk/bin/java`, and JNI headers
+  into `tools/jdk/include/` directly without wrapper scripts.
+* **Alternative: Unprivileged Package Extraction**:
+  ```bash
+  mkdir -p tools/jdk_dl tools/jdk/bin tools/jdk/usr
+  cd tools/jdk_dl
+  apt-get download openjdk-21-jdk-headless openjdk-21-jre-headless
+  for deb in *.deb; do dpkg -x "$deb" ../jdk; done
+  ```
+  Wrapper script (`tools/jdk/bin/javac`):
   ```sh
   #!/bin/sh
   SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -475,25 +697,52 @@ into `tools/` with standalone executable wrappers.
   export JAVA_HOME="$JDK_HOME"
   exec "$JDK_HOME/bin/javac" "$@"
   ```
-* **Verification**: `tools/jdk/bin/javac -version`
+  Ensure execution permissions: `chmod +x tools/jdk/bin/javac`.
+* **Verification**: `tools/jdk/bin/javac -version` and
+  `tools/jdk/bin/java -version`.
 
 ### 5.7 Algol 68 Genie (`tools/algol68g/`)
 * **Role**: Builds Profile 11 (`se-a68`).
-* **Installation**: Extract or compile `a68g` into `tools/algol68g/`.
-* **Wrapper Script** (`tools/algol68g/bin/a68g`):
-  ```sh
-  #!/bin/sh
-  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-  A68G_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-  export CPATH="$A68G_ROOT/usr/include:$CPATH"
-  export C_INCLUDE_PATH="$A68G_ROOT/usr/include:$C_INCLUDE_PATH"
-  exec "$A68G_ROOT/usr/bin/a68g" "$@"
-  ```
-* **Verification**: `tools/algol68g/bin/a68g --version`
+* **Method A: Host System Package**:
+  - **Debian / Ubuntu**: `sudo apt-get install -y algol68g`
+  - *Fallback*: The `Makefile` automatically invokes `a68g` from `PATH`.
+* **Method B: Source Tarball Compilation or Unprivileged Extraction**:
+  1. **Option 1: Compile from Official Source Release**:
+     ```bash
+     cd tools
+     VERSION="3.5.15"
+     curl -LO "https://jmvdveer.home.xs4all.nl/algol68g-${VERSION}.tar.gz"
+     tar -xzf "algol68g-${VERSION}.tar.gz"
+     cd "algol68g-${VERSION}"
+     ./configure --prefix="$(pwd)/../../algol68g"
+     make -j$(nproc) && make install
+     ```
+  2. **Option 2: Unprivileged Package Extraction**:
+     ```bash
+     mkdir -p tools/algol68g_dl tools/algol68g/bin tools/algol68g/usr
+     cd tools/algol68g_dl
+     apt-get download algol68g
+     for deb in *.deb; do dpkg -x "$deb" ../algol68g; done
+     ```
+     Wrapper script (`tools/algol68g/bin/a68g`):
+     ```sh
+     #!/bin/sh
+     SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+     A68G_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+     export CPATH="$A68G_ROOT/usr/include:$CPATH"
+     export C_INCLUDE_PATH="$A68G_ROOT/usr/include:$C_INCLUDE_PATH"
+     exec "$A68G_ROOT/usr/bin/a68g" "$@"
+     ```
+     Ensure execution permissions: `chmod +x tools/algol68g/bin/a68g`.
+* **Verification**: `tools/algol68g/bin/a68g --version` or `a68g --version`.
 
 ### 5.8 Rust Toolchain (`tools/rust/`)
 * **Role**: Builds Profile 6 (`se-rs`).
-* **Download Official Hermetic Release**:
+* **Method A: Host System Package**:
+  - **Debian / Ubuntu**: `sudo apt-get install -y cargo rustc`
+  - **Fedora / RHEL**: `sudo dnf install -y cargo rustc`
+  - *Fallback*: The `Makefile` automatically invokes `cargo` from `PATH`.
+* **Method B: Official Standalone Hermetic Release**:
   Official standalone Rust binary archives are hosted on the static Rust
   release distribution server (`https://static.rust-lang.org/dist/`):
   ```bash
@@ -507,7 +756,6 @@ into `tools/` with standalone executable wrappers.
   curl -LO "https://static.rust-lang.org/dist/${TARBALL}"
   tar -xzf "${TARBALL}"
   ```
-* **Hermetic User-Space Installation**:
   Execute the standalone distribution installer (`install.sh`) with an
   unprivileged `--prefix` pointing directly into `tools/rust/`:
   ```bash
@@ -527,12 +775,19 @@ into `tools/` with standalone executable wrappers.
   tools/rust/bin/rustc --version
   tools/rust/bin/cargo --version
   ```
-* **Host Package Fallback**:
-  If `tools/rust/bin/cargo` is absent, the `Makefile` automatically falls back
-  to system `PATH` binaries (`cargo` / `rustc` via `apt install cargo rustc`
-  or `rustup`).
 
-### 5.9 Linux Shared Object (.so) Plugin Discipline
+### 5.9 Interpreters & Native Host Compilers
+Standard scripting and C/C++ variants run directly using host system tools:
+* **Python (`se-py`, Profile 7)**: Requires Python 3.10+ with standard library
+  `ctypes`. Verify with `python3 --version`.
+* **Perl (`se-pl`, Profile 14)**:
+  Requires Perl 5.34+ with standard `DynaLoader`. Verify with `perl -v`.
+* **Native C (`se-linux`, Profile 4)**: Standard GCC / Clang C compiler.
+  Verify with `gcc --version`.
+* **C++20 (`se-cpp`, Profile 16)**: Standard GCC / Clang compiler supporting
+  `-std=c++20` (GCC 13+ recommended). Verify with `g++ --version`.
+
+### 5.10 Linux Shared Object (.so) Plugin Discipline
 * **Mandate**: Built-in plugins must be strictly avoided in preference to using
   loadable `.so` shared library plugins on Linux SE.
 * All plugins (`WORDCNT`, `ROT13`, `BEAUTIFY`, `MARKDOWN`) must be compiled to
