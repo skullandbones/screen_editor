@@ -8,12 +8,22 @@ ifeq ($(TOOLS_DIR),)
   TOOLS_DIR := $(TOOL_DIR)
 endif
 ifeq ($(TOOLS_DIR),)
-  ifneq ($(wildcard ../../../../../tools/z88dk),)
+  ifneq ($(wildcard ../../../../../se_tools/z88dk),)
+    TOOLS_DIR := ../../../../../se_tools
+  else ifneq ($(wildcard ../../../../../tools/z88dk),)
     TOOLS_DIR := ../../../../../tools
+  else ifneq ($(wildcard ../../../../se_tools/z88dk),)
+    TOOLS_DIR := ../../../../se_tools
   else ifneq ($(wildcard ../../../../tools/z88dk),)
     TOOLS_DIR := ../../../../tools
+  else ifneq ($(wildcard ../../se_tools/z88dk),)
+    TOOLS_DIR := ../../se_tools
   else ifneq ($(wildcard ../../tools/z88dk),)
     TOOLS_DIR := ../../tools
+  else ifneq ($(wildcard $(HOME)/projects/se_tools/z88dk),)
+    TOOLS_DIR := $(HOME)/projects/se_tools
+  else ifneq ($(wildcard $(HOME)/projects/tools/z88dk),)
+    TOOLS_DIR := $(HOME)/projects/tools
   else
     TOOLS_DIR := ../../../../tools
   endif
@@ -52,7 +62,8 @@ fat_100.bin: fat_entry.asm $(SOURCES) source/ffconf.h fat_plugin.h
 fat_200.bin: fat_entry_200.asm $(SOURCES) source/ffconf.h fat_plugin.h
 	@export PATH="$(TOOLS_BIN):$$PATH"; \
 	export ZCCCFG="$(TOOLS_CFG)"; \
-	$(ZCC) $(ZCC_FLAGS) -zorg=0x0200 -crt0=fat_entry_200.asm $(SOURCES) -o $@
+	$(ZCC) $(ZCC_FLAGS) -zorg=0x0200 \
+		-crt0=fat_entry_200.asm $(SOURCES) -o $@
 
 FATFS.PRL: fat_100.bin fat_200.bin mkfatprl.py
 	$(PYTHON) mkfatprl.py fat_100.bin fat_200.bin $@

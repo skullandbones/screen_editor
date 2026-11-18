@@ -12,9 +12,19 @@ TOOLS_CANDIDATES = \
 	$(TOOLS_DIR)/../.. \
 	$(TOOLS_DIR)/../../.. \
 	$(WORKSPACE_ROOT)/tools \
+	$(WORKSPACE_ROOT)/se_tools \
 	$(CURDIR)/../../tools \
+	$(CURDIR)/../../se_tools \
 	$(CURDIR)/../tools \
+	$(CURDIR)/../se_tools \
+	$(CURDIR)/tools \
+	$(CURDIR)/se_tools \
 	$(CURDIR)/../../../tools \
+	$(CURDIR)/../../../se_tools \
+	$(HOME)/projects/se_tools \
+	$(HOME)/projects/tools \
+	$(HOME)/se_tools \
+	$(HOME)/tools \
 	/home/ai_user/projects/experiment/tools \
 	/home/ai_user/projects/experiment/src/tools
 
@@ -33,8 +43,39 @@ export TOOLS_DIR := $(TOOLS_ROOT)
 export TOOL_DIR := $(TOOLS_ROOT)
 
 ROMWBW_TOOLS ?= $(TOOLS_ROOT)/romwbw_src/Tools/Linux
-Z80ASM ?= $(TOOLS_ROOT)/z88dk/bin/z88dk-z80asm
-APPMAKE ?= $(TOOLS_ROOT)/z88dk/bin/z88dk-appmake
+Z80ASM_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/z88dk/bin/z88dk-z80asm \
+	$(TOOLS_DIR)/z88dk/bin/z88dk-z80asm \
+	$(WORKSPACE_ROOT)/tools/z88dk/bin/z88dk-z80asm \
+	$(WORKSPACE_ROOT)/se_tools/z88dk/bin/z88dk-z80asm \
+	$(CURDIR)/../../tools/z88dk/bin/z88dk-z80asm \
+	$(CURDIR)/../../se_tools/z88dk/bin/z88dk-z80asm \
+	$(CURDIR)/../tools/z88dk/bin/z88dk-z80asm \
+	$(CURDIR)/../se_tools/z88dk/bin/z88dk-z80asm \
+	$(CURDIR)/tools/z88dk/bin/z88dk-z80asm \
+	$(CURDIR)/se_tools/z88dk/bin/z88dk-z80asm \
+	$(HOME)/projects/se_tools/z88dk/bin/z88dk-z80asm \
+	$(HOME)/projects/tools/z88dk/bin/z88dk-z80asm \
+	$(HOME)/se_tools/z88dk/bin/z88dk-z80asm \
+	$(HOME)/tools/z88dk/bin/z88dk-z80asm))
+Z80ASM ?= $(if $(Z80ASM_BIN),$(Z80ASM_BIN),z88dk-z80asm)
+
+APPMAKE_BIN := $(firstword $(wildcard \
+	$(TOOLS_ROOT)/z88dk/bin/z88dk-appmake \
+	$(TOOLS_DIR)/z88dk/bin/z88dk-appmake \
+	$(WORKSPACE_ROOT)/tools/z88dk/bin/z88dk-appmake \
+	$(WORKSPACE_ROOT)/se_tools/z88dk/bin/z88dk-appmake \
+	$(CURDIR)/../../tools/z88dk/bin/z88dk-appmake \
+	$(CURDIR)/../../se_tools/z88dk/bin/z88dk-appmake \
+	$(CURDIR)/../tools/z88dk/bin/z88dk-appmake \
+	$(CURDIR)/../se_tools/z88dk/bin/z88dk-appmake \
+	$(CURDIR)/tools/z88dk/bin/z88dk-appmake \
+	$(CURDIR)/se_tools/z88dk/bin/z88dk-appmake \
+	$(HOME)/projects/se_tools/z88dk/bin/z88dk-appmake \
+	$(HOME)/projects/tools/z88dk/bin/z88dk-appmake \
+	$(HOME)/se_tools/z88dk/bin/z88dk-appmake \
+	$(HOME)/tools/z88dk/bin/z88dk-appmake))
+APPMAKE ?= $(if $(APPMAKE_BIN),$(APPMAKE_BIN),z88dk-appmake)
 GOLDEN_IMAGE ?= $(TOOLS_ROOT)/romwbw_src/Binary/hd1k_combo.img
 IMAGE_DIR ?= disks
 IMAGE ?= $(IMAGE_DIR)/hd1k_combo.img

@@ -53,11 +53,20 @@ def find_z80asm(repo_root):
             )
 
     # Default fallback search locations relative to repo_root
+    home_dir = os.path.expanduser("~")
     tools_roots.extend([
-        os.path.abspath(os.path.join(repo_root, "..", "..", "tools")),
-        os.path.abspath(os.path.join(repo_root, "..", "..", "..", "tools")),
+        os.path.abspath(os.path.join(repo_root, "..", "se_tools")),
         os.path.abspath(os.path.join(repo_root, "..", "tools")),
+        os.path.abspath(os.path.join(repo_root, "..", "..", "se_tools")),
+        os.path.abspath(os.path.join(repo_root, "..", "..", "tools")),
+        os.path.abspath(os.path.join(repo_root, "..", "..", "..", "se_tools")),
+        os.path.abspath(os.path.join(repo_root, "..", "..", "..", "tools")),
+        os.path.abspath(os.path.join(repo_root, "se_tools")),
         os.path.abspath(os.path.join(repo_root, "tools")),
+        os.path.join(home_dir, "projects", "se_tools"),
+        os.path.join(home_dir, "projects", "tools"),
+        os.path.join(home_dir, "se_tools"),
+        os.path.join(home_dir, "tools"),
     ])
 
     for tr in tools_roots:
