@@ -40,7 +40,7 @@ public final class PluginManager {
 
     private static final Slot[] slots = new Slot[8];
     public static String searchPath = "plugins:./plugins:.";
-    public static boolean autoProbe = true;
+    public static boolean autoProbe = false;
     private static boolean jniLoaded = false;
 
     static {
@@ -272,10 +272,12 @@ public final class PluginManager {
         if (!cfg.exists()) {
             cfg = new File("PLUGIN.CFG");
         }
-        if (cfg.exists()) {
-            try (BufferedReader br = new BufferedReader(new FileReader(cfg))) {
-                String line;
-                while ((line = br.readLine()) != null) {
+        if (!cfg.exists()) {
+            return;
+        }
+        try (BufferedReader br = new BufferedReader(new FileReader(cfg))) {
+            String line;
+            while ((line = br.readLine()) != null) {
                     line = line.trim();
                     if (line.isEmpty() || line.startsWith("#") ||
                         line.startsWith(";")) {
@@ -311,7 +313,6 @@ public final class PluginManager {
                     }
                 }
             } catch (Exception e) {}
-        }
 
         if (autoProbe) {
             if (!slots[0].active) {

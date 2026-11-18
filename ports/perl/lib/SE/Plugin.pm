@@ -33,7 +33,7 @@ our @slots = ();
 our $bridge_loaded = 0;
 our $initialized = 0;
 our $search_path = "plugins:./plugins:.";
-our $auto_probe = 1;
+our $auto_probe = 0;
 
 my %z80_mnemonics = map { $_ => 1 } (
     "LD", "ADD", "ADC", "SUB", "SBC", "AND", "OR", "XOR", "CP", "INC",
@@ -494,8 +494,10 @@ sub autoload_plugins {
         "$FindBin::Bin/../plugins/PLUGIN.CFG",
     );
 
+    my $found_cfg = 0;
     for my $cfg (@cfg_paths) {
         if (-f $cfg && open(my $fh, "<", $cfg)) {
+            $found_cfg = 1;
             while (my $line = <$fh>) {
                 $line =~ s/^\s+//;
                 $line =~ s/\s+$//;
@@ -536,6 +538,8 @@ sub autoload_plugins {
             last;
         }
     }
+
+    return unless $found_cfg;
 
     if ($auto_probe) {
         if (!$slots[0]->{active}) {

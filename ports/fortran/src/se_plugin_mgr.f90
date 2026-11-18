@@ -124,7 +124,7 @@ module se_plugin_mgr
 
   type(PluginSlot), save :: gSlots(0:7)
   character(len=256), save :: gPluginSearchPath = "plugins:./plugins:."
-  logical, save :: gPluginAutoProbe = .true.
+  logical, save :: gPluginAutoProbe = .false.
   type(se_host_api_t), target, save :: gHostApi
 
   character(kind=c_char), target, save :: hostActiveLineBuf(maxLineChars + 16)
@@ -827,9 +827,10 @@ contains
       end if
     end if
 
-    if (ios == 0) then
-      do
-        read(u, '(A)', iostat=ios) line
+    if (ios /= 0) return
+
+    do
+      read(u, '(A)', iostat=ios) line
         if (ios /= 0) exit
         trimmedLine = adjustl(line)
         if (len_trim(trimmedLine) == 0 .or. &
@@ -875,7 +876,6 @@ contains
         end if
       end do
       close(u)
-    end if
 
     if (gPluginAutoProbe) then
       if (.not. gSlots(0)%active) then

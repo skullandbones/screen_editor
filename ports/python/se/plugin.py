@@ -280,7 +280,7 @@ class PluginManager:
         self.editor = editor
         self.api = HostAPI(editor)
         self.search_path: str = "plugins:./plugins:."
-        self.auto_probe: bool = True
+        self.auto_probe: bool = False
         self.slots: List[PluginSlot] = [
             PluginSlot(i) for i in range(PLUGIN_MAX_SLOTS)
         ]
@@ -640,10 +640,15 @@ class PluginManager:
             "plugins/PLUGIN.CFG",
             "PLUGIN.CFG",
         ]
+        found = False
         for cfg_path in cfg_paths:
             if os.path.isfile(cfg_path):
                 self._parse_plugin_cfg(cfg_path)
+                found = True
                 break
+
+        if not found:
+            return
 
         if self.auto_probe:
             for slot_id, mod_name in enumerate(

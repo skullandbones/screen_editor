@@ -245,7 +245,7 @@ package body Se_Plugin_Mgr is
    G_Plugin_Search_Path     : String (1 .. 256) :=
      "plugins:./plugins:." & (20 .. 256 => ' ');
    G_Plugin_Search_Path_Len : Natural := 19;
-   G_Plugin_Auto_Probe      : Boolean := True;
+   G_Plugin_Auto_Probe      : Boolean := False;
 
    function Resolve_So_Path
      (Name : String; Out_Path : out String; Out_Len : out Natural)
@@ -1227,8 +1227,11 @@ package body Se_Plugin_Mgr is
          Has_Cfg := True;
       end if;
 
-      if Has_Cfg then
-         while not Ada.Text_IO.End_Of_File (Cfg_File) loop
+      if not Has_Cfg then
+         return;
+      end if;
+
+      while not Ada.Text_IO.End_Of_File (Cfg_File) loop
             declare
                Raw_Line : constant String := Ada.Text_IO.Get_Line (Cfg_File);
                Line     : constant String := Trim (Raw_Line, Ada.Strings.Both);
@@ -1296,7 +1299,6 @@ package body Se_Plugin_Mgr is
             end;
          end loop;
          Ada.Text_IO.Close (Cfg_File);
-      end if;
 
       if G_Plugin_Auto_Probe then
          declare

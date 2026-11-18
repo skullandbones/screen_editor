@@ -283,7 +283,7 @@ type pluginSlot struct {
 var (
 	gPluginSlots      [8]pluginSlot
 	gPluginSearchPath = "plugins:./plugins:."
-	gPluginAutoProbe  = true
+	gPluginAutoProbe  = false
 )
 
 //export goHostFetchLine
@@ -779,11 +779,13 @@ func savePluginCfg() bool {
 
 func pluginAutoloadMgr() {
 	cfgPaths := []string{"plugins/PLUGIN.CFG", "PLUGIN.CFG"}
+	foundCfg := false
 	for _, cp := range cfgPaths {
 		f, err := os.Open(cp)
 		if err != nil {
 			continue
 		}
+		foundCfg = true
 		scanner := bufio.NewScanner(f)
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
@@ -823,6 +825,10 @@ func pluginAutoloadMgr() {
 		}
 		f.Close()
 		break
+	}
+
+	if !foundCfg {
+		return
 	}
 
 	if gPluginAutoProbe {

@@ -390,7 +390,7 @@
   (make-array +plugin-max-slots+ :element-type 'plugin-slot))
 
 (defparameter *plugin-search-path* "plugins:./plugins:.")
-(defparameter *plugin-auto-probe* t)
+(defparameter *plugin-auto-probe* nil)
 
 (declaim (ftype (function (t) t) plugin-unload-slot))
 (declaim (ftype (function (t t) t) plugin-load-so-into-slot))
@@ -547,12 +547,14 @@
     t))
 
 (defun plugin-autoload-mgr ()
-  (let ((cfg-paths (list "plugins/PLUGIN.CFG" "PLUGIN.CFG")))
+  (let ((cfg-paths (list "plugins/PLUGIN.CFG" "PLUGIN.CFG"))
+        (found-cfg nil))
     (dolist (cfg-path cfg-paths)
       (when (probe-file cfg-path)
         (with-open-file (in cfg-path :direction :input
                                      :if-does-not-exist nil)
           (when in
+            (setf found-cfg t)
             (loop for raw-line = (read-line in nil nil)
                   while raw-line do
               (let ((line (string-trim '(#\Space #\Tab #\Return #\Newline)
@@ -590,24 +592,26 @@
                            (when resolved
                              (plugin-load-so-into-slot slot-idx
                                                        resolved))))))))))))
-        (return))))
-  (when *plugin-auto-probe*
-    (let ((slot0 (aref *plugin-slots* 0)))
-      (unless (plugin-slot-active slot0)
-        (let ((p (resolve-so-path "wordcnt.so")))
-          (when p (plugin-load-so-into-slot 0 p)))))
-    (let ((slot1 (aref *plugin-slots* 1)))
-      (unless (plugin-slot-active slot1)
-        (let ((p (resolve-so-path "rot13.so")))
-          (when p (plugin-load-so-into-slot 1 p)))))
-    (let ((slot2 (aref *plugin-slots* 2)))
-      (unless (plugin-slot-active slot2)
-        (let ((p (resolve-so-path "beautify.so")))
-          (when p (plugin-load-so-into-slot 2 p)))))
-    (let ((slot3 (aref *plugin-slots* 3)))
-      (unless (plugin-slot-active slot3)
-        (let ((p (resolve-so-path "markdown.so")))
-          (when p (plugin-load-so-into-slot 3 p)))))))
+        (return)))
+    (unless found-cfg
+      (return-from plugin-autoload-mgr nil))
+    (when *plugin-auto-probe*
+      (let ((slot0 (aref *plugin-slots* 0)))
+        (unless (plugin-slot-active slot0)
+          (let ((p (resolve-so-path "wordcnt.so")))
+            (when p (plugin-load-so-into-slot 0 p)))))
+      (let ((slot1 (aref *plugin-slots* 1)))
+        (unless (plugin-slot-active slot1)
+          (let ((p (resolve-so-path "rot13.so")))
+            (when p (plugin-load-so-into-slot 1 p)))))
+      (let ((slot2 (aref *plugin-slots* 2)))
+        (unless (plugin-slot-active slot2)
+          (let ((p (resolve-so-path "beautify.so")))
+            (when p (plugin-load-so-into-slot 2 p)))))
+      (let ((slot3 (aref *plugin-slots* 3)))
+        (unless (plugin-slot-active slot3)
+          (let ((p (resolve-so-path "markdown.so")))
+            (when p (plugin-load-so-into-slot 3 p))))))))
 
 (defun plugin-exec-slot (slot-idx action)
   (when (or (< slot-idx 0) (>= slot-idx +plugin-max-slots+))

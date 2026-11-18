@@ -780,7 +780,7 @@ void se_bridge_cleanup(void)
 }
 
 static char s_plugin_search_path[256] = "plugins:./plugins:.";
-static int s_plugin_auto_probe = 1;
+static int s_plugin_auto_probe = 0;
 
 static int resolve_so_path(const char *name, char *out_path, size_t out_size)
 {
@@ -883,9 +883,11 @@ int se_bridge_autoload(void)
 {
     FILE *fp = fopen("plugins/PLUGIN.CFG", "r");
     if (!fp) fp = fopen("PLUGIN.CFG", "r");
-    if (fp) {
-        char line[256];
-        while (fgets(line, sizeof(line), fp)) {
+    if (!fp) {
+        return 0;
+    }
+    char line[256];
+    while (fgets(line, sizeof(line), fp)) {
             char *p = line;
             while (*p == ' ' || *p == '\t') p++;
             if (*p == '#' || *p == ';' || *p == '\r' || *p == '\n' || !*p) {
@@ -940,7 +942,6 @@ int se_bridge_autoload(void)
             }
         }
         fclose(fp);
-    }
 
     if (s_plugin_auto_probe) {
         char resolved[256];

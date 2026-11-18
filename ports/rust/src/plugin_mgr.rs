@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 static PLUGIN_SEARCH_PATH: Mutex<Option<String>> = Mutex::new(None);
-static PLUGIN_AUTO_PROBE: AtomicBool = AtomicBool::new(true);
+static PLUGIN_AUTO_PROBE: AtomicBool = AtomicBool::new(false);
 
 pub fn get_plugin_search_path() -> String {
     let guard = PLUGIN_SEARCH_PATH.lock().unwrap();
@@ -782,8 +782,10 @@ pub fn plugin_autoload_mgr() {
     plugin_init_registry();
 
     let cfg_paths = ["plugins/PLUGIN.CFG", "PLUGIN.CFG"];
+    let mut found_cfg = false;
     for path in &cfg_paths {
         if let Ok(content) = std::fs::read_to_string(path) {
+            found_cfg = true;
             for line in content.lines() {
                 let trimmed = line.trim();
                 if trimmed.starts_with('#') || trimmed.starts_with(';') ||
@@ -819,6 +821,10 @@ pub fn plugin_autoload_mgr() {
             }
             break;
         }
+    }
+
+    if !found_cfg {
+        return;
     }
 
     if PLUGIN_AUTO_PROBE.load(Ordering::SeqCst) {

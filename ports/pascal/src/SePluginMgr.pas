@@ -154,7 +154,7 @@ var
   GHostApi: TSeHostApi;
   GInitialized: Boolean = False;
   GPluginSearchPath: string = 'plugins:./plugins:.';
-  GPluginAutoProbe: Boolean = True;
+  GPluginAutoProbe: Boolean = False;
 
   { Storage buffers for host API pointers }
   HostActiveLineBuf: array[0..MAX_LINE_CHARS + 1] of AnsiChar;
@@ -774,9 +774,10 @@ begin
     cfgFound := True;
   end;
 
-  if cfgFound then
-  begin
-    while not Eof(f) do
+  if not cfgFound then
+    Exit;
+
+  while not Eof(f) do
     begin
       ReadLn(f, line);
       p := Trim(line);
@@ -810,7 +811,6 @@ begin
       end;
     end;
     CloseFile(f);
-  end;
 
   if GPluginAutoProbe then
   begin

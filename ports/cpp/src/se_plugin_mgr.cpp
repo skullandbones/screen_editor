@@ -36,7 +36,7 @@ struct PluginSlot {
 
 static PluginSlot s_slots[8];
 static std::string s_plugin_search_path = "plugins:./plugins:.";
-static uint8_t s_plugin_auto_probe = 1;
+static uint8_t s_plugin_auto_probe = 0;
 
 static char s_host_active_line_buf[MAX_LINE_CHARS + 16];
 static uint16_t s_host_active_line_len = 0;
@@ -537,8 +537,10 @@ void plugin_autoload_mgr() {
     if (!fp) {
         fp = std::fopen("PLUGIN.CFG", "r");
     }
-    if (fp) {
-        char line[128];
+    if (!fp) {
+        return;
+    }
+    char line[128];
         while (std::fgets(line, sizeof(line), fp)) {
             char* p = line;
             while (*p == ' ' || *p == '\t') p++;
@@ -592,7 +594,6 @@ void plugin_autoload_mgr() {
             }
         }
         std::fclose(fp);
-    }
 
     if (s_plugin_auto_probe) {
         std::string resolved;

@@ -49,7 +49,7 @@ typedef struct {
 static linux_plugin_slot_t s_linux_slots[PLUGIN_MAX_SLOTS];
 static uint8_t             s_plugin_count = 0;
 static char                s_plugin_search_path[256] = "plugins:./plugins:.";
-static uint8_t             s_plugin_auto_probe = 1;
+static uint8_t             s_plugin_auto_probe = 0;
 
 /* Host API Implementation */
 static uint16_t host_api_fetch_line(uint16_t row, char *dest, size_t max_len)
@@ -517,9 +517,11 @@ void plugin_autoload_mgr(void)
     if (!fp) {
         fp = fopen("PLUGIN.CFG", "r");
     }
-    if (fp) {
-        char line[128];
-        while (fgets(line, sizeof(line), fp)) {
+    if (!fp) {
+        return;
+    }
+    char line[128];
+    while (fgets(line, sizeof(line), fp)) {
             char *p = line;
             while (*p == ' ' || *p == '\t') p++;
             if (*p == '#' || *p == ';' || *p == '\r' ||
@@ -576,7 +578,6 @@ void plugin_autoload_mgr(void)
             }
         }
         fclose(fp);
-    }
 
     if (s_plugin_auto_probe) {
         char resolved[256];
