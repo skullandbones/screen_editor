@@ -120,14 +120,14 @@ a concrete toolchain in `tools/`:
 | **6** | `se-rs` (Rust) | `tools/rust` | `rustc` / `cargo` |
 | **7** | `se-py` (Python)| System Python 3.10+ | `python3` (`ctypes`) |
 | **9** | `se-pas` (Pascal)| `tools/fpc` | `fpc` (`ppcx64`) |
-| **10**| `se-ada` (Ada) | `tools/gnat` | `gnatmake` (GNAT 13+) |
+| **10**| `se-ada` (Ada) | `tools/gnat` | `gnatmake` (GNAT 12+) |
 | **11**| `se-a68` (Algol)| `tools/algol68g` | `a68g` |
 | **12**| `se-go` (Go) | `tools/go` | `go` (1.22+) |
-| **13**| `se-for` (Fort) | `tools/gfortran` | `gfortran` (GCC 13+) |
+| **13**| `se-for` (Fort) | `tools/gfortran` | `gfortran` (GCC 12+) |
 | **14**| `se-pl` (Perl) | System Perl 5.34+ | `perl` (`DynaLoader`) |
 | **15**| `se-lisp` (Lisp)| `tools/sbcl` | `sbcl` (SBCL 2.4+) |
 | **16**| `se-cpp` (C++) | Host / System G++ | `g++` (`-std=c++20`) |
-| **17**| `se-java` (Java)| `tools/jdk` | `javac` / `java` (JDK 21+) |
+| **17**| `se-java` (Java)| `tools/jdk` | `javac` / `java` (JDK 17+) |
 
 ---
 
@@ -506,7 +506,13 @@ Each native toolchain supports two installation methods:
 ### 5.1 GNU Fortran (`tools/gfortran/`)
 * **Role**: Builds Profile 13 (`se-for`).
 * **Method A: Host System Package**:
-  - **Debian / Ubuntu**: `sudo apt-get install -y gfortran-13` (or `gfortran`)
+  - **Debian / Ubuntu / Raspberry Pi OS**:
+    ```bash
+    sudo apt-get install -y gfortran
+    ```
+    *(Note: On Debian 12 / Raspberry Pi OS Bookworm, this installs
+    `gfortran-12`. On Ubuntu 24.04, this installs `gfortran-13`. The
+    `Makefile` invokes `gfortran` from system `PATH` on all releases).*
   - **Fedora / RHEL**: `sudo dnf install -y gcc-gfortran`
   - *Fallback*: The `Makefile` automatically invokes `gfortran` from `PATH`.
 * **Method B: Hermetic User-Space Extraction**:
@@ -514,7 +520,10 @@ Each native toolchain supports two installation methods:
   ```bash
   mkdir -p tools/gfortran_dl tools/gfortran/bin tools/gfortran/usr
   cd tools/gfortran_dl
-  apt-get download gfortran-13 gcc-13 libgfortran-13-dev libgfortran5
+  # Debian 12 / Raspberry Pi OS (Bookworm):
+  apt-get download gfortran-12 gcc-12 libgfortran-12-dev libgfortran5
+  # Ubuntu 24.04 (Noble):
+  # apt-get download gfortran-13 gcc-13 libgfortran-13-dev libgfortran5
   for deb in *.deb; do dpkg -x "$deb" ../gfortran; done
   ```
 * **Wrapper Script** (`tools/gfortran/bin/gfortran`):
@@ -622,7 +631,16 @@ Each native toolchain supports two installation methods:
 ### 5.5 GNAT Ada Compiler (`tools/gnat/`)
 * **Role**: Builds Profile 10 (`se-ada`).
 * **Method A: Host System Package**:
-  - **Debian / Ubuntu**: `sudo apt-get install -y gnat gnat-13`
+  - **Debian / Ubuntu / Raspberry Pi OS**:
+    ```bash
+    sudo apt-get install -y gnat
+    ```
+    *(Note: On Debian 12 and Raspberry Pi OS Bookworm, the official package is
+    `gnat` which pulls `gnat-12`. Do not run `sudo apt-get install gnat-13` on
+    Raspberry Pi OS / Debian Bookworm because version 13 is not packaged in the
+    standard repository, resulting in "unable to locate package gnat-13". On
+    Ubuntu 24.04, `gnat` pulls `gnat-13`. Both versions fully support
+    `-gnat2012`).*
   - **Fedora / RHEL**: `sudo dnf install -y gcc-gnat`
   - *Fallback*: The `Makefile` automatically invokes `gnatmake` from `PATH`.
 * **Method B: Hermetic User-Space Extraction**:
@@ -630,7 +648,10 @@ Each native toolchain supports two installation methods:
   ```bash
   mkdir -p tools/gnat_dl tools/gnat/bin tools/gnat/usr
   cd tools/gnat_dl
-  apt-get download gnat-13 libgnat-13 gcc-13
+  # Debian 12 / Raspberry Pi OS (Bookworm):
+  apt-get download gnat-12 libgnat-12 gcc-12
+  # Ubuntu 24.04 (Noble):
+  # apt-get download gnat-13 libgnat-13 gcc-13
   for deb in *.deb; do dpkg -x "$deb" ../gnat; done
   ```
 * **Wrapper Script** (`tools/gnat/bin/gnatmake`):
@@ -661,7 +682,14 @@ Each native toolchain supports two installation methods:
 ### 5.6 OpenJDK Java (`tools/jdk/`)
 * **Role**: Builds Profile 17 (`se-java`).
 * **Method A: Host System Package**:
-  - **Debian / Ubuntu**: `sudo apt-get install -y openjdk-21-jdk-headless`
+  - **Debian / Ubuntu / Raspberry Pi OS**:
+    ```bash
+    sudo apt-get install -y default-jdk
+    ```
+    *(Note: On Debian 12 and Raspberry Pi OS Bookworm, `default-jdk` installs
+    OpenJDK 17, which builds `se-java` cleanly. `openjdk-21-jdk` is not in
+    standard Bookworm repositories. On Ubuntu 24.04, `default-jdk` installs
+    OpenJDK 21).*
   - **Fedora / RHEL**: `sudo dnf install -y java-21-openjdk-devel`
   - *Fallback*: The `Makefile` automatically invokes `javac` and `java`
     from `PATH`.
