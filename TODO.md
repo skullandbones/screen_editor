@@ -1633,8 +1633,7 @@ have been resolved and archived.
   Hardware Abstraction Layer (`src/hal/linux/`), `termios` raw mode ANSI
   terminal I/O, dynamic heap buffer management.
 - **Build Target**: `make se-linux` (verified via `make test-linux`).
-- **Status**: Resolved / Fully Verified (Bugs 2.4.1–2.4.68 Resolved;
-  All Screen Tour & Linux Native test suites passing).
+- **Status**: Active / 1 Open (Bugs 2.4.1–2.4.68 Resolved; Bug 2.4.69 Open).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.4.1: Status Bar Layout Inversion & Missing Canonical Fields**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3.
@@ -3107,6 +3106,37 @@ have been resolved and archived.
       `show_splash_screen()`. Replaced bare `s_prev_splash` references with
       `prev_splash`. Both `se-linux` and `SEC.COM` compile cleanly. Verified
       via `make se-linux` and `make sec-cpm`.
+
+  - [ ] **Bug 2.4.69: Linux Plugin Manager Uses Broken Input Modal Instead of
+    Load Plugin Screen to Select .so Plugins**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.8, 15.5;
+      `plugins/PLUGIN_ABI.md` Section 13.4;
+      `src/core/plugin_mgr.c:804-819,850-867`;
+      `src/core/ui_browser.asm:3212-3226,5378`;
+      `plugins/plugin.asm:995-1003,2273-2281`.
+    - *Issue*: In `src/core/plugin_mgr.c` (and replicated across Linux native
+      ports), pressing `L` / `l` (Load) or `<Enter>` on an empty slot invokes
+      a broken text prompt modal (`modal_prompt_text("Load Shared Object",
+      "Enter .so path:", path_buf, sizeof(path_buf))`). This forces the user to
+      manually type arbitrary filesystem paths, violating canonical SE UX.
+      In canonical CP/M-80 `SE.COM` (`plugins/plugin.asm:PROMPT_LOAD_PLUGIN`),
+      loading a plugin invokes `HOST_OPEN_PLUGIN_UI` (+64 in
+      `PLUGIN_HOST_API`), transitioning to the canonical Tier 1 directory
+      browser. Crucially, canonical UX requires the screen title to explicitly
+      display "Load" (e.g. `LOAD PLUGIN (DIRECTORY - <path>)` or `Load Plugin:
+      <path>`) and NOT "Open" (`Open File` / `OPEN FILE`), which misleadingly
+      implies opening a text file for document editing. Furthermore, the bottom
+      prompt must read `Load Plugin (.so):` rather than `Enter filename to
+      open:`.
+    - *Required Fix*: Replace `modal_prompt_text()` in `show_plugin_manager()`
+      (`src/core/plugin_mgr.c`) and across Linux native ports with an
+      invocation of the Tier 1 browser configured for plugin loading. The screen
+      title MUST display "Load" (e.g. `Load Plugin: <dir>` / `LOAD PLUGIN`)
+      rather than "Open" (`Open File`), the prompt must display `Load Plugin
+      (.so):`, directory scanning must filter for `.so` shared libraries across
+      the active `SEARCH_PATH` or current directory, and `<Enter>` must load
+      the selected `.so` into the highlighted slot before returning to the
+      Plugin Manager.
 
 ### 2.5 Profile 5: CP/M-86 Profile (`SE.CMD`)
 - **Target Platform**: 8086 / 8088 Personal Computer & CP/M-86 environments.
