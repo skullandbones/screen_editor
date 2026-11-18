@@ -244,10 +244,10 @@ CC ?= gcc
 CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 
 .PHONY: all build-all sec-cpm se-py test-py test-linux se-rust test-rust \
-	test-pascal test-ada test-a68 se-go test-go se-lisp test-lisp \
-	se-pl test-perl test-pl test-for test-fortran \
-	se-cpp test-cpp test-se-cpp \
-	se-java test-java \
+	test-pascal test-ada test-a68 test-go test-lisp \
+	test-perl test-pl test-for test-fortran \
+	test-cpp test-se-cpp \
+	test-java \
 	se-next-cpm \
 	se-next-native test-next \
 	demo-next plugins image next-image init-image clean-image \
