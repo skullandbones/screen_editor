@@ -811,12 +811,16 @@ The descriptor provides:
 ### 13.3 Dynamic Autoloading & Slot Disciplines
 Host implementations initialize all 8 plugin slots to inactive (`active = 0`,
 `is_builtin = 0`). During startup, `plugin_autoload_mgr()` inspects
-`PLUGIN.CFG` (probing `plugins/PLUGIN.CFG` followed by `./PLUGIN.CFG`) and
-resolves configured plugin shared libraries across the active `SEARCH_PATH`:
-- **Slot 0**: `plugins/wordcnt.so` or `./wordcnt.so` (`WORDCNT`)
-- **Slot 1**: `plugins/rot13.so` or `./rot13.so` (`ROT13`)
-- **Slot 2**: `plugins/beautify.so` or `./beautify.so` (`BEAUTIFY`)
-- **Slot 3**: `plugins/markdown.so` or `./markdown.so` (`MARKDOWN`)
+`PLUGIN.CFG` (probing `plugins/PLUGIN.CFG` followed by `./PLUGIN.CFG`):
+- **Missing `PLUGIN.CFG`**: If `PLUGIN.CFG` is not found, no plugins are loaded
+  (all 8 slots remain inactive and empty, matching CP/M-80 behavior).
+- **Present `PLUGIN.CFG`**: ONLY plugins explicitly configured via `SLOT0=`..
+  `SLOT7=` are resolved across the active `SEARCH_PATH` and loaded into their
+  assigned slots. Unassigned slots remain strictly empty.
+- **Auto-Probe**: Defaulting to disabled (`0`), `AUTO_PROBE=1` may be
+  explicitly declared in `PLUGIN.CFG` to allow unoccupied slots among 0..3 to
+  fall back to probing canonical default plugins (`wordcnt.so`, `rot13.so`,
+  `beautify.so`, `markdown.so`).
 
 ### 13.4 Linux Native Plugin Configuration File (`PLUGIN.CFG`) Specification
 All 12 Linux SE variants share a unified, human-readable configuration file
@@ -834,7 +838,8 @@ All 12 Linux SE variants share a unified, human-readable configuration file
      If set to `default` or omitted, defaults to `plugins:./plugins:.`.
    - `AUTO_PROBE`: Integer (`1` or `0`). When enabled (`1`), unoccupied slots
      fall back to probing canonical plugins (`wordcnt.so`, `rot13.so`,
-     `beautify.so`, `markdown.so`).
+     `beautify.so`, `markdown.so`). Defaults to `0` (disabled) to enforce
+     strict configuration loading.
    - `SLOT0`..`SLOT7`: Assigned shared library filename or path for slots 0..7.
      Empty assignment indicates a free slot.
 

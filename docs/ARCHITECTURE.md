@@ -646,8 +646,11 @@ search path resolution and modular `.so` loading:
    - `SEARCH_PATH=<dir1>:<dir2>:...`: Colon-delimited directory search path
      searched in priority order for `.so` shared libraries. Defaults to
      `plugins:./plugins:.` if omitted or set to `default`.
-   - `AUTO_PROBE=1`: When set, unoccupied slots auto-probe canonical plugins
-     (`wordcnt.so`, `rot13.so`, `beautify.so`, `markdown.so`).
+   - `AUTO_PROBE=1`: When explicitly set in `PLUGIN.CFG`, unoccupied slots
+     auto-probe canonical plugins (`wordcnt.so`, `rot13.so`, `beautify.so`,
+     `markdown.so`). Defaults to disabled (`0`), so in the absence of
+     `AUTO_PROBE=1` or when `PLUGIN.CFG` is missing, unoccupied slots remain
+     empty.
    - `SLOT0=`..`SLOT7=`: Explicit shared object bindings for slots 0 through 7.
 2. **Dynamic Search & Discovery**:
    When loading a plugin filename (e.g. `wordcnt.so`), the loader checks
