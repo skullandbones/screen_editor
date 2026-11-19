@@ -243,7 +243,7 @@ endif
 CC ?= gcc
 CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 
-.PHONY: all build-all audit-sizes bench-native sec-cpm se-py \
+.PHONY: all build-all audit-sizes bench-native bench-cpm sec-cpm se-py \
 	test-py test-linux se-rust test-rust test-pascal test-ada test-a68 \
 	test-go test-lisp test-perl test-pl test-for test-fortran test-cpp \
 	test-se-cpp test-java se-next-cpm se-next-native test-next \
@@ -263,6 +263,9 @@ audit-sizes:
 
 bench-native:
 	python3 tests/bench_native_variants.py
+
+bench-cpm:
+	python3 tests/bench_cpm_variants.py
 
 all: $(TARGET) $(TARGET_SEC) $(TARGET_NEXT_CPM) plugins image
 
