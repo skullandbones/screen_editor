@@ -8,7 +8,7 @@
 OP +:= = (REF STRING a, STRING b) REF STRING: ( a := a + b; a );
 OP +:= = (REF STRING a, CHAR b) REF STRING: ( a := a + b; a );
 
-STRING se version str = "v1.2.1";
+STRING se version str = "v1.2.2";
 
 INT cols 80 = 80;
 INT rows 24 = 24;

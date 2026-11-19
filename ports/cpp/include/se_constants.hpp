@@ -9,9 +9,9 @@
 
 namespace se {
 
-constexpr std::string_view VERSION_STR = "v1.2.1";
+constexpr std::string_view VERSION_STR = "v1.2.2";
 constexpr std::string_view PROFILE_STR = "Linux C++ Profile";
-constexpr std::string_view BUILD_DATE_STR = "2026-11-04";
+constexpr std::string_view BUILD_DATE_STR = "2026-11-19";
 
 // Screen dimensions
 constexpr int COLS_80 = 80;

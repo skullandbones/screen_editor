@@ -579,7 +579,7 @@ class TestEditor(unittest.TestCase):
         self.editor.action_about()
         about_text = "\n".join(rendered_lines)
         self.assertIn("SE - Screen Editor", about_text)
-        self.assertIn("version 1.2.1 (2026-11-04) (Python)", about_text)
+        self.assertIn("version 1.2.2 (2026-11-19) (Python)", about_text)
         self.assertIn("by Dean Jenkins", about_text)
         self.assertIn("MIT License", about_text)
         self.assertIn("Press any key to continue", about_text)
@@ -2366,7 +2366,7 @@ class TestEditor(unittest.TestCase):
         self.editor.terminal.get_key = MagicMock(return_value=" ")
         self.editor.action_about()
         about_str = "\n".join(rendered)
-        self.assertIn("version 1.2.1 (2026-11-04) (Python)", about_str)
+        self.assertIn("version 1.2.2 (2026-11-19) (Python)", about_str)
         self.assertNotIn("(Linux)", about_str)
         print(
             "[+] Step 50: About screen predominant language verified.",
@@ -2954,7 +2954,7 @@ class TestEditor(unittest.TestCase):
         )
         import se
 
-        self.assertEqual(se.__version__, "1.2.1")
+        self.assertEqual(se.__version__, "1.2.2")
 
         cols, rows = 80, 24
         self.editor.terminal.cols = cols
@@ -2998,7 +2998,7 @@ class TestEditor(unittest.TestCase):
         # Content block is 9 rows on Screen Rows 8..16 (0-indexed 7..15)
         expected_lines = [
             "               SE - Screen Editor",
-            "      version 1.2.1 (2026-11-04) (Python)",
+            "      version 1.2.2 (2026-11-19) (Python)",
             "                 by Dean Jenkins",
             "",
             "  Google Antigravity 2.26.0 & Gemini 3.8 FLASH",

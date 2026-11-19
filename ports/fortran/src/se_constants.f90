@@ -4,7 +4,7 @@ module se_constants
   implicit none
   public
 
-  character(len=*), parameter :: seVersionStr = "v1.2.1"
+  character(len=*), parameter :: seVersionStr = "v1.2.2"
   character(len=*), parameter :: seProfileStr = "Linux Fortran Profile"
 
   integer, parameter :: cols80 = 80
