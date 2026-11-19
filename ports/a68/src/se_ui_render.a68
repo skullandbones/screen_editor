@@ -392,7 +392,7 @@ PROC show help screen = VOID: (
 
 [] STRING about lines = (
   "               SE - Screen Editor",
-  "     version 1.2.1 (2026-11-04) (Algol-68)",
+  "     version 1.2.2 (2026-11-19) (Algol-68)",
   "                 by Dean Jenkins",
   "",
   "  Google Antigravity 2.26.0 & Gemini 3.8 FLASH",

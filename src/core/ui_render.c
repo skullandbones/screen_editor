@@ -890,7 +890,7 @@ static const char *s_help_lines[21] = {
 
 static const char *s_about_lines[9] = {
     "               SE - Screen Editor",
-    "         version 1.2.1 (2026-11-04) (C)",
+    "         version 1.2.2 (2026-11-19) (C)",
     "                 by Dean Jenkins",
     "",
     "  Google Antigravity 2.26.0 & Gemini 3.8 FLASH",

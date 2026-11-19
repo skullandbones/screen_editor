@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const seVersionStr = "v1.2.1"
+const seVersionStr = "v1.2.2"
 
 const (
 	cols80     = 80

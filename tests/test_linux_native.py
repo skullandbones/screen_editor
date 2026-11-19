@@ -3457,8 +3457,8 @@ def test_bug_2_4_44_about_screen_canonical_layout():
             lang_tag = "(Python)"
         else:
             lang_tag = "(C)"
-        build_date = "2026-11-04"
-        expected_ver = f"version 1.2.1 ({build_date}) {lang_tag}"
+        build_date = "2026-11-19"
+        expected_ver = f"version 1.2.2 ({build_date}) {lang_tag}"
         expected_credits = (
             "Google Antigravity 2.26.0 & Gemini 3.8 FLASH"
         )
@@ -4241,7 +4241,7 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
         "[*] Testing About version, attribution & centering (Bug 2.4.52)..."
     )
 
-    # 1. Verify CLI --help version banner is updated to v1.2.1
+    # 1. Verify CLI --help version banner is updated to v1.2.2
     if not PY_MODE:
         res = subprocess.run(
             [SE_LINUX_BIN, "--help"],
@@ -4250,8 +4250,8 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
             cwd=PROJECT_DIR,
         )
         assert res.returncode == 0, f"--help failed: {res.returncode}"
-        assert "(v1.2.1)" in res.stdout, (
-            f"Expected '(v1.2.1)' in --help output:\n{res.stdout}"
+        assert "(v1.2.2)" in res.stdout, (
+            f"Expected '(v1.2.2)' in --help output:\n{res.stdout}"
         )
 
     # 2. Verify live About screen layout, blank rows, and per-line centering
@@ -4275,29 +4275,29 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
         about_out = about_raw.decode("utf-8", errors="replace")
 
         if USE_JAVA:
-            ver_row = "\x1b[9;17H       version 1.2.1 (2026-11-04) (Java)"
+            ver_row = "\x1b[9;17H       version 1.2.2 (2026-11-19) (Java)"
         elif USE_CPP:
-            ver_row = "\x1b[9;17H        version 1.2.1 (2026-11-04) (C++)"
+            ver_row = "\x1b[9;17H        version 1.2.2 (2026-11-19) (C++)"
         elif USE_LISP:
-            ver_row = "\x1b[9;17H       version 1.2.1 (2026-11-04) (Lisp)"
+            ver_row = "\x1b[9;17H       version 1.2.2 (2026-11-19) (Lisp)"
         elif USE_PERL:
-            ver_row = "\x1b[9;17H       version 1.2.1 (2026-11-04) (Perl)"
+            ver_row = "\x1b[9;17H       version 1.2.2 (2026-11-19) (Perl)"
         elif USE_GO:
-            ver_row = "\x1b[9;17H         version 1.2.1 (2026-11-04) (Go)"
+            ver_row = "\x1b[9;17H         version 1.2.2 (2026-11-19) (Go)"
         elif USE_A68:
-            ver_row = "\x1b[9;17H     version 1.2.1 (2026-11-04) (Algol-68)"
+            ver_row = "\x1b[9;17H     version 1.2.2 (2026-11-19) (Algol-68)"
         elif USE_ADA:
-            ver_row = "\x1b[9;17H        version 1.2.1 (2026-11-04) (Ada)"
+            ver_row = "\x1b[9;17H        version 1.2.2 (2026-11-19) (Ada)"
         elif USE_PASCAL:
-            ver_row = "\x1b[9;17H       version 1.2.1 (2026-11-04) (Pascal)"
+            ver_row = "\x1b[9;17H       version 1.2.2 (2026-11-19) (Pascal)"
         elif USE_FORTRAN:
-            ver_row = "\x1b[9;17H      version 1.2.1 (2026-11-04) (Fortran)"
+            ver_row = "\x1b[9;17H      version 1.2.2 (2026-11-19) (Fortran)"
         elif USE_RUST:
-            ver_row = "\x1b[9;17H        version 1.2.1 (2026-11-04) (Rust)"
+            ver_row = "\x1b[9;17H        version 1.2.2 (2026-11-19) (Rust)"
         elif PY_MODE:
-            ver_row = "\x1b[9;17H      version 1.2.1 (2026-11-04) (Python)"
+            ver_row = "\x1b[9;17H      version 1.2.2 (2026-11-19) (Python)"
         else:
-            ver_row = "\x1b[9;17H         version 1.2.1 (2026-11-04) (C)"
+            ver_row = "\x1b[9;17H         version 1.2.2 (2026-11-19) (C)"
         expected_rows = [
             "\x1b[8;17H               SE - Screen Editor",
             ver_row,
