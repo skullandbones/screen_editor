@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """
-test_fatfs_slot.py - End-to-End Validation of FATFS.PRL with 32KB Plugin Slot in SE.COM
+test_fatfs_slot.py - End-to-End Validation of FATFS.PRL with 32KB Slot in SE.COM
 
 Tests:
   1. Boot RomWBW CP/M on RC2014 emulator with hd1k_combo.img.
   2. Launch SE.COM and enter Plugin Manager ('p').
-  3. Load FATFS.PRL into a dynamic 32KB Far RAM plugin slot ('l' -> 'FATFS.PRL').
-  4. Verify FATFS is recognized with capability mode 'FAR (32KB)' in multi-bank Far RAM.
-  5. Test Action 1: Execute About dialog ('A'), verify v0.1.0 and Elm-Chan credits, dismiss.
-  6. Test Action 2: Execute Config dialog ('C'), verify HBIOS unit selector, dismiss.
-  7. Test Action 0: Execute main browser entry point, verify modal UI launch and clean exit.
-  8. Unload FATFS slot, verify automatic 32KB Far RAM bank deallocation.
-  9. Clean exit from SE.COM back to CP/M command prompt (C>).
+  3. Load FATFS.PRL into dynamic 32KB Far RAM slot ('l' -> 'FATFS.PRL').
+  4. Verify FATFS recognized with capability mode 'FAR (32KB)' in Far RAM.
+  5. Test Action 1: Execute About dialog ('A'), verify credits, dismiss.
+  6. Test Action 2: Execute Config dialog ('C'), verify HBIOS unit selector.
+  7. Return to splash screen.
+  8. Test Action 0: Trigger Ctrl+P on splash, select FATFS, verify redirection
+     to native Open File screen without obsolete standalone modal.
+  9. Test Editor Mode: Verify FATFS is filtered out of Editor Ctrl+P popup.
+  10. Unload FATFS slot, verify automatic 32KB Far RAM bank deallocation.
+  11. Clean exit from SE.COM back to CP/M command prompt (C>).
 """
 
 import os
@@ -302,9 +305,11 @@ def run_fatfs_slot_test(use_sec=False):
             master, b"Press any key to continue", timeout=6.0
         )
         if not ok or b"FAT Filesystem Plugin" not in out_about:
-            print(f"[-] About dialog check failed. Buffer: {repr(out_about)}", flush=True)
+            print(f"[-] About dialog check failed. "
+                  f"Buffer: {repr(out_about[-300:])}", flush=True)
             return False
-        print("[+] Action 1 (About Screen) verified: Displayed version and Elm-Chan engine credits.", flush=True)
+        print("[+] Action 1 (About Screen) verified: version and credits.",
+              flush=True)
 
         # Dismiss About dialog
         time.sleep(0.2)
@@ -345,117 +350,104 @@ def run_fatfs_slot_test(use_sec=False):
         read_until(master, b"[Down]=Select", timeout=5.0)
         drain_all(master)
 
-        # 8. Test Action 0 from Editor Context-Aware Popup (Ctrl+P -> slot)
-        print("[*] Testing FATFS execution via Ctrl+P popup in Editor mode...",
-              flush=True)
+        # 8. Test Action 0 from Splash Context-Aware Popup (Ctrl+P -> slot)
+        print("[*] Step 8: Testing FATFS Action 0 redirection via Splash "
+              "Ctrl+P popup...", flush=True)
         time.sleep(0.3)
         os.write(master, b"q")  # Exit Plugin Manager to Splash
-        read_until(master, b"Col 0", timeout=5.0)
+        ok, out_sp = read_until(master, b"Col 0", timeout=5.0)
+        if not ok:
+            print(f"[-] Step 8: Failed to return to splash screen. "
+                  f"Buffer: {repr(out_sp[-300:])}", flush=True)
+            return False
         drain_all(master)
 
         time.sleep(0.3)
-        os.write(master, b"\r")  # Enter Editor mode
-        read_until(master, b"Line    1/1", timeout=5.0)
-        drain_all(master)
-
-        time.sleep(0.3)
-        os.write(master, b"\x10")  # Ctrl+P
+        os.write(master, b"\x10")  # Ctrl+P on Splash
         ok, out_popup = read_until(master, b"[Down]=Select", timeout=6.0)
         if not ok or b"FATFS" not in out_popup:
-            print(f"[-] FATFS not found in Editor Ctrl+P popup. "
-                  f"Buffer: {repr(out_popup)}", flush=True)
+            print(f"[-] Step 8: FATFS not found in Splash Ctrl+P popup. "
+                  f"Buffer: {repr(out_popup[-300:])}", flush=True)
             return False
-        print("[+] FATFS successfully listed in Editor Ctrl+P context popup.",
+        print("[+] Step 8: FATFS listed in Splash Ctrl+P context popup.",
               flush=True)
 
         time.sleep(0.3)
-        # Launch Slot (FATFS) via digit + Enter
+        # Launch Slot (FATFS) via digit + Enter (Action 0)
         os.write(master, slot_bytes + b"\r")
-        ok, out_fat_popup = read_until(master, b"FAT Filesystem", timeout=8.0)
+        ok, out_open = read_until(
+            master, b"Enter filename to open:", timeout=8.0
+        )
         if not ok:
-            print(f"[-] Failed to launch FATFS from Ctrl+P popup. "
-                  f"Buffer: {repr(out_fat_popup)}", flush=True)
+            print(f"[-] Step 8: Failed to redirect to Open File screen. "
+                  f"Buffer: {repr(out_open[-300:])}", flush=True)
             return False
-        if b"~ +" in out_fat_popup or b"~ |" in out_fat_popup:
-            print(f"[-] Visual regression detected: spurious '~ ' prefix "
-                  f"found in buffer: {repr(out_fat_popup)}", flush=True)
+        if b"FAT Filesystem Manager" in out_open:
+            print(f"[-] Step 8: Obsolete standalone FAT modal displayed! "
+                  f"Buffer: {repr(out_open[-300:])}", flush=True)
             return False
-        print("[+] FATFS launched cleanly from Editor Ctrl+P popup without "
-              "visual corruption.", flush=True)
+        print("[+] Step 8: Action 0 redirected to native Open File screen; "
+              "obsolete modal not shown.", flush=True)
 
-        # Exit FATFS back to Editor (returns to Ctrl+P popup hierarchically)
+        # Dismiss Open File screen with ESC to return cleanly to Splash
         time.sleep(0.3)
-        os.write(master, b"q")
-        ok, _ = read_until(master, b"[Down]=Select", timeout=6.0)
+        drain_all(master)
+        os.write(master, b"\x1b")
+        ok, out_sp2 = read_until(master, b"[Enter] to edit", timeout=6.0)
         if not ok:
-            print("[-] Failed to return to Ctrl+P popup after exiting FATFS.",
-                  flush=True)
+            print(f"[-] Step 8: Failed to restore splash screen after ESC. "
+                  f"Buffer: {repr(out_sp2[-300:])}", flush=True)
             return False
-        # Dismiss Ctrl+P popup with ESC to return to Editor
+        print("[+] Step 8: Splash screen cleanly restored after ESC.",
+              flush=True)
+        drain_all(master)
+
+        # 9. Test Editor Mode Context-Aware Popup Filtering
+        print("[*] Step 9: Verifying FATFS is filtered out of Editor "
+              "Ctrl+P popup...", flush=True)
+        time.sleep(0.3)
+        os.write(master, b"\r")  # Enter Editor mode
+        ok, out_ed = read_until(master, b"Line    1/1", timeout=5.0)
+        if not ok:
+            print(f"[-] Step 9: Failed to enter editor mode. "
+                  f"Buffer: {repr(out_ed[-300:])}", flush=True)
+            return False
+        drain_all(master)
+
+        time.sleep(0.3)
+        os.write(master, b"\x10")  # Ctrl+P in Editor mode
+        ok, out_ed_popup = read_until(master, b"[Down]=Select", timeout=6.0)
+        if not ok:
+            print(f"[-] Step 9: Editor Ctrl+P popup did not appear. "
+                  f"Buffer: {repr(out_ed_popup[-300:])}", flush=True)
+            return False
+        if b"FATFS" in out_ed_popup:
+            print(f"[-] Step 9: FATFS unexpectedly present in Editor popup! "
+                  f"Buffer: {repr(out_ed_popup[-300:])}", flush=True)
+            return False
+        print("[+] Step 9: FATFS correctly filtered out of Editor popup "
+              "(VFS driver without modal/doc-mutate caps).", flush=True)
+
+        # Dismiss Ctrl+P popup with ESC
         time.sleep(0.2)
         os.write(master, b"\x1b")
-        ok, _ = read_until(master, b"Line    1/1", timeout=6.0)
+        ok, out_ed2 = read_until(master, b"Line    1/1", timeout=5.0)
         if not ok:
-            print("[-] Failed to restore Editor screen after exiting FATFS.",
-                  flush=True)
+            print(f"[-] Step 9: Failed to dismiss Editor Ctrl+P popup. "
+                  f"Buffer: {repr(out_ed2[-300:])}", flush=True)
             return False
-        print("[+] Editor screen cleanly restored after exiting FATFS.",
-              flush=True)
         drain_all(master)
 
-        # 9. Test Action 0: Import FAT text file into SE.COM editor
-        print("[*] Testing FAT text file import into SE.COM editor buffer...",
-              flush=True)
-        time.sleep(0.3)
-        os.write(master, b"\x10")  # Ctrl+P
-        read_until(master, b"[Down]=Select", timeout=6.0)
+        # Exit Editor to Splash via Ctrl+W (close document)
         time.sleep(0.2)
-        # Launch Slot (FATFS) via digit + Enter
-        os.write(master, slot_bytes + b"\r")
-        ok, out_footer = read_until(master, b"[ENTER/O] Open", timeout=12.0)
-        if not ok:
-            print(f"[-] FAT browser failed to open or mount: "
-                  f"{repr(out_footer)}", flush=True)
-            return False
-        drain_all(master)
-
-        # SLICES.TXT is selected at index 0
-        time.sleep(0.3)
-        os.write(master, b"o")  # Open
-        ok, out_load_prompt = read_until(master, b"Load '", timeout=6.0)
-        if not ok:
-            print(f"[-] Open confirmation prompt did not appear. Buffer: {repr(out_load_prompt)}", flush=True)
-            return False
-        print(f"[+] Open prompt displayed: {repr(out_load_prompt)}", flush=True)
-
-        time.sleep(0.3)
-        os.write(master, b"y")  # Confirm load
-        ok, out_editor = read_until(master, b"^K: Editor keys", timeout=12.0)
-        if not ok:
-            print(f"[-] Editor screen failed to redraw after loading FAT file. Buffer: {repr(out_editor)}", flush=True)
-            return False
-
-        if b"Line    1/1 " in out_editor or b"Line    1/0" in out_editor:
-            print(f"[-] Editor failed to populate document line count: {repr(out_editor)}", flush=True)
-            return False
-        if b"Slice 0: CP/M 2.2 System" not in out_editor:
-            print(f"[-] Document content missing from screen: {repr(out_editor)}", flush=True)
-            return False
-        print("[+] FAT text file successfully streamed into editor! Status bar and text displayed.", flush=True)
-        drain_all(master)
-
-        # Dismiss Ctrl+P popup with ESC to return cleanly to Editor
-        time.sleep(0.3)
-        os.write(master, b"\x1b")
-        time.sleep(0.3)
-        drain_all(master)
-
-        # Return to Splash screen via Ctrl+W (document was modified, so answer 'n' to discard prompt)
-        time.sleep(0.3)
         os.write(master, b"\x17")  # Ctrl+W
-        time.sleep(0.3)
-        os.write(master, b"n")     # 'N' to discard changes and close
-        read_until(master, b"Col 0", timeout=5.0)
+        ok, out_sp3 = read_until(master, b"[Enter] to edit", timeout=5.0)
+        if not ok:
+            print(f"[-] Step 9: Failed to exit editor to splash. "
+                  f"Buffer: {repr(out_sp3[-300:])}", flush=True)
+            return False
+        print("[+] Step 9: Editor exited cleanly back to splash screen.",
+              flush=True)
         drain_all(master)
 
         # Re-enter Plugin Manager ('p')
@@ -465,7 +457,8 @@ def run_fatfs_slot_test(use_sec=False):
         read_until(master, b"[Down]=Select", timeout=5.0)
         drain_all(master)
 
-        # 11. Unload Slot (digit then 'y')
+        # 10. Unload Slot (digit then 'y')
+        print(f"[*] Step 10: Unloading FATFS slot {slot_digit}...", flush=True)
         time.sleep(0.3)
         os.write(master, slot_bytes)
         read_until(master, f"Unload Slot {slot_digit}?".encode("ascii"),
@@ -474,13 +467,14 @@ def run_fatfs_slot_test(use_sec=False):
         os.write(master, b"y")
         ok, out_u = read_until(master, b"(empty slot)", timeout=6.0)
         if not ok:
-            print(f"[-] Failed to unload FATFS slot. Buffer: {repr(out_u)}",
-                  flush=True)
+            print(f"[-] Step 10: Failed to unload FATFS slot. "
+                  f"Buffer: {repr(out_u[-300:])}", flush=True)
             return False
-        print(f"[+] FATFS slot {slot_digit} successfully unloaded and 32KB "
-              f"Far RAM bank deallocated.", flush=True)
+        print(f"[+] Step 10: FATFS slot {slot_digit} successfully unloaded and "
+              f"32KB Far RAM bank deallocated.", flush=True)
 
         # 11. Clean Exit to Splash and CP/M
+        print("[*] Step 11: Exiting SE.COM back to CP/M prompt...", flush=True)
         time.sleep(0.3)
         drain_all(master)
         os.write(master, b"q")
@@ -488,17 +482,18 @@ def run_fatfs_slot_test(use_sec=False):
                                 b"type   [E]  or  [Enter] to edit",
                                 timeout=5.0)
         if not ok:
-            print(f"[-] Exit to splash failed. Buffer: {repr(out_sp)}",
-                  flush=True)
+            print(f"[-] Step 11: Exit to splash failed. "
+                  f"Buffer: {repr(out_sp[-300:])}", flush=True)
             return False
         time.sleep(0.2)
         os.write(master, b"\x11")  # Ctrl+Q
         ok, out_cpm = read_until(master, b"C>", timeout=10.0)
         if not ok and b"Exiting SE.COM" not in out_cpm:
-            print(f"[-] Failed to return to CP/M prompt. "
-                  f"Buffer: {repr(out_cpm)}", flush=True)
+            print(f"[-] Step 11: Failed to return to CP/M prompt. "
+                  f"Buffer: {repr(out_cpm[-300:])}", flush=True)
             return False
-        print("[+] Clean exit from SE.COM to CP/M prompt verified.", flush=True)
+        print("[+] Step 11: Clean exit from SE.COM to CP/M prompt verified.",
+              flush=True)
 
         return True
 
@@ -517,8 +512,10 @@ if __name__ == "__main__":
     success = run_fatfs_slot_test(use_sec=use_sec_arg)
     elapsed = time.time() - t_start
     if success:
-        print(f"\n[+] FATFS 32KB Plugin Slot Integration Test PASSED in {elapsed:.2f}s!")
+        print(f"\n[+] FATFS 32KB Plugin Slot Integration Test PASSED in "
+              f"{elapsed:.2f}s!")
         sys.exit(0)
     else:
-        print(f"\n[-] FATFS 32KB Plugin Slot Integration Test FAILED after {elapsed:.2f}s.")
+        print(f"\n[-] FATFS 32KB Plugin Slot Integration Test FAILED after "
+              f"{elapsed:.2f}s.")
         sys.exit(1)

@@ -57,8 +57,8 @@ def main():
     if prog_size > 32768:
         raise ValueError(f"Code size {prog_size} exceeds 32KB slot limit")
 
-    caps = (CAP_FAR_EXEC | CAP_DOC_MUTATE | CAP_MODAL_UI |
-            CAP_HAS_ABOUT | CAP_HAS_CONFIG | CAP_SIZE_32K | CAP_HAS_VFS)
+    caps = (CAP_FAR_EXEC | CAP_HAS_ABOUT | CAP_HAS_CONFIG |
+            CAP_SIZE_32K | CAP_HAS_VFS)
 
     # 256-byte CP/M 3 PRL Header
     header = bytearray(256)

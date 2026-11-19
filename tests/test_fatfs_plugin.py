@@ -73,9 +73,9 @@ class TestFatFsPlugin(unittest.TestCase):
         self.assertGreater(prog_size, 10000,
                            f"Program size {prog_size} suspiciously small")
 
-        # Capabilities must have CAP_SIZE_32K, CAP_FAR_EXEC, CAP_DOC_MUTATE,
-        # CAP_MODAL_UI, CAP_HAS_ABOUT, CAP_HAS_CONFIG, CAP_HAS_VFS
-        expected_caps = (CAP_FAR_EXEC | CAP_DOC_MUTATE | CAP_MODAL_UI |
+        # Capabilities must have CAP_SIZE_32K, CAP_FAR_EXEC,
+        # CAP_HAS_ABOUT, CAP_HAS_CONFIG, CAP_HAS_VFS (Bug 2.1.35)
+        expected_caps = (CAP_FAR_EXEC |
                          CAP_HAS_ABOUT | CAP_HAS_CONFIG | CAP_SIZE_32K |
                          CAP_HAS_VFS)
         self.assertEqual(

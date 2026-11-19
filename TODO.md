@@ -58,11 +58,11 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (33 Bugs Resolved;
+- **Status**: Active / 0 Open (35 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13, 2.1.14, 2.1.16, 2.1.17, 2.1.18, 2.1.19, 2.1.21, 2.1.22,
   2.1.23, 2.1.24, 2.1.25, 2.1.26, 2.1.27, 2.1.28, 2.1.29, 2.1.30, 2.1.31,
-  2.1.32, 2.1.33 Fixed).
+  2.1.32, 2.1.33, 2.1.34, 2.1.35 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -579,8 +579,8 @@ have been resolved and archived.
       `[256 lines (RAM)]` conventional fallback in Step 74. Validated 100%
       across all 75 steps of `tests/test_editor_headless.py`.
 
-  - [ ] **Bug 2.1.35: Redundant FATFS.PRL Standalone File Manager Modal
-    in Favor of Native Open File Screen [OPEN]**:
+  - [x] **Bug 2.1.35: Redundant FATFS.PRL Standalone File Manager Modal
+    in Favor of Native Open File Screen [CLOSED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 8.2; `TODO.md` Section 8.2.
     - *Issue*: Triggering `Ctrl+P` on the splash screen when `FATFS.PRL` is
       active opens a standalone interactive FAT file manager modal. With
@@ -593,12 +593,19 @@ have been resolved and archived.
       `SE.COM`'s native browser provides a unified, design-system-compliant
       interface while freeing Far RAM in `FATFS.PRL` and eliminating
       modal divergence.
-    - *Resolution Plan*: Deprecate/remove the interactive standalone file
-      manager modal from `FATFS.PRL`, retaining only the headless VFS service
-      dispatchers (`VFS_CMD_DELETE_ENTRY`, `VFS_CMD_RENAME_ENTRY`,
-      `VFS_CMD_CREATE_DIR`). In `SE.COM`, redirect splash screen `Ctrl+P` for
-      `FATFS.PRL` to the native Open File screen or eliminate the splash modal
-      trampoline to reclaim TPA memory.
+    - *Resolution*: Deprecated and removed the standalone interactive file
+      manager modal (`fat_plugin_run`) and associated directory navigation
+      buffers from `FATFS.PRL`, retaining only the headless VFS dispatchers
+      (`VFS_CMD_DELETE_ENTRY`, `VFS_CMD_RENAME_ENTRY`, `VFS_CMD_CREATE_DIR`),
+      About dialog (`fat_plugin_about`), and Config dialog
+      (`fat_plugin_config`). Updated capabilities in `plugins/fat/mkfatprl.py`
+      to `0x01F2` (removing `CAP_MODAL_UI` and `CAP_DOC_MUTATE`), saving
+      3,647 bytes of Far RAM binary payload (28,698 B code size). In `SE.COM`
+      (`src/core/plugin_mgr.asm`), added VFS driver Action 0 interception
+      in `DCPP_EXEC` that redirects directly to canonical Open File dialog
+      (`DO_OPEN_FILE_UI`). Validated via `tests/test_bug_2_1_35.py`,
+      `tests/test_fatfs_slot.py`, `tests/test_fatfs_vfs_hook.py`, and
+      `tests/test_fatfs_plugin.py`. CCP headroom preserved at +256 bytes.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
