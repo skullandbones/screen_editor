@@ -125,22 +125,33 @@ def test_exit_running_se():
     ser = FakeSerialPort(slave)
 
     captured = []
+    stop_event = threading.Event()
 
     def responder():
+        import select
         time.sleep(0.1)
         buf = b""
-        while b"Q" not in buf:
-            chunk = os.read(master, 64)
-            buf += chunk
+        while not stop_event.is_set() and b"Q" not in buf:
+            r, _, _ = select.select([master], [], [], 0.2)
+            if r:
+                try:
+                    chunk = os.read(master, 64)
+                    buf += chunk
+                except OSError:
+                    break
         captured.append(buf)
         # Respond with standard CP/M exit message and prompt
-        os.write(master, b"\r\nExiting SE. Returned to CP/M.\r\nJ>")
+        try:
+            os.write(master, b"\r\nExiting SE. Returned to CP/M.\r\nJ>")
+        except OSError:
+            pass
 
-    t = threading.Thread(target=responder)
+    t = threading.Thread(target=responder, daemon=True)
     t.start()
 
     ok = send_binaries.exit_running_se(ser, timeout=3.0)
-    t.join()
+    stop_event.set()
+    t.join(timeout=2.0)
     os.close(master)
     ser.close()
 
@@ -175,50 +186,73 @@ def test_boot_sc131_cpm():
     ser = FakeSerialPort(slave)
 
     steps_recorded = []
+    stop_event = threading.Event()
 
     def sim_sc131():
+        import select
         time.sleep(0.1)
         # 1. Output bootloader banner and prompt
-        os.write(master, b"\r\nRomWBW HBIOS v3.1.1\r\nBoot [H=Help]: ")
+        try:
+            os.write(master, b"\r\nRomWBW HBIOS v3.1.1\r\nBoot [H=Help]: ")
+        except OSError:
+            return
 
-        # Wait for '2' from script, re-emitting prompt on CR
-        buf = b""
-        while b"2" not in buf:
-            chunk = os.read(master, 64)
-            buf += chunk
-            if b"\r" in chunk and b"2" not in buf:
-                os.write(master, b"\r\nBoot [H=Help]: ")
+        def read_pipe(target):
+            b = b""
+            while not stop_event.is_set() and target not in b:
+                r, _, _ = select.select([master], [], [], 0.2)
+                if r:
+                    try:
+                        c = os.read(master, 64)
+                        b += c
+                        if b"\r" in c and target not in b:
+                            os.write(master, b"\r\nBoot [H=Help]: ")
+                    except OSError:
+                        break
+            return b
+
+        buf = read_pipe(b"2")
+        if b"2" not in buf:
+            return
         steps_recorded.append("BOOT_2_RECEIVED")
 
         # 2. Simulate CP/M 2.2 loading and prompt
         time.sleep(0.1)
-        os.write(master, b"\r\nLoading CP/M 2.2...\r\nCBIOS v3.1.1\r\nB>")
+        try:
+            os.write(master, b"\r\nLoading CP/M 2.2...\r\nCBIOS v3.1.1\r\nB>")
+        except OSError:
+            return
 
-        # Wait for Drive A: command
-        buf = b""
-        while b"A:" not in buf:
-            buf += os.read(master, 64)
+        buf = read_pipe(b"A:")
+        if b"A:" not in buf:
+            return
         steps_recorded.append("DRIVE_A_SWITCH")
 
         # Respond with A> prompt
         time.sleep(0.1)
-        os.write(master, b"\r\nA>")
+        try:
+            os.write(master, b"\r\nA>")
+        except OSError:
+            return
 
-        # Wait for SUBMIT SE.SUB command
-        buf = b""
-        while b"SUBMIT SE.SUB" not in buf:
-            buf += os.read(master, 64)
+        buf = read_pipe(b"SUBMIT SE.SUB")
+        if b"SUBMIT SE.SUB" not in buf:
+            return
         steps_recorded.append("SUBMIT_COMMAND")
 
         # Simulate execution of SE.SUB commands
         time.sleep(0.2)
-        os.write(master, b"\r\nA>ASSIGN J:=IDE:1\r\nA>J:\r\nJ>")
+        try:
+            os.write(master, b"\r\nA>ASSIGN J:=IDE:1\r\nA>J:\r\nJ>")
+        except OSError:
+            pass
 
-    t = threading.Thread(target=sim_sc131)
+    t = threading.Thread(target=sim_sc131, daemon=True)
     t.start()
 
     ok = send_binaries.boot_sc131_cpm(ser, target_drive="J:", timeout=8.0)
-    t.join()
+    stop_event.set()
+    t.join(timeout=2.0)
     os.close(master)
     ser.close()
 
