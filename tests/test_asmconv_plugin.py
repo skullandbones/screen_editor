@@ -5,9 +5,10 @@ Validates the ASMCONV plugin (both plugins/asmconv.so and ASMCONV.PRL):
   1. Build verification of se-linux, asmconv.so, and ASMCONV.PRL.
   2. Standalone C test runner verifying tokenizer, scoring, and anomalies.
   3. Interactive execution in se-linux: Plugin Palette (Ctrl+P) and modal UI.
-  4. Whole-file batch harmonization ([H]) converting mixed tokens to M80.
-  5. Interactive step-through resolver ([S]) with live [Tab] flip/toggle.
-  6. Batch dialect conversion to z88dk-z80asm ([1]..[3]).
+  4. Empty and neutral document detection (Generic Zilog, 0 anomalies).
+  5. Whole-file batch harmonization ([H]) converting mixed tokens to M80.
+  6. Interactive step-through resolver ([S]) with live [Tab] flip/toggle.
+  7. Batch dialect conversion to z88dk-z80asm ([1]..[3]).
 
 Part of SE.COM / Multi-Platform Modular Screen Editor Architecture.
 """
@@ -158,8 +159,50 @@ def main():
         print("[+] Step 3: Palette opened and ASMCONV modal rendered.",
               flush=True)
 
-        # Step 4: Whole-file batch harmonization ([H])
-        print("[*] Step 4: Testing whole-file harmonization ([H])...",
+        # Step 4: Testing empty and neutral file detection
+        print("[*] Step 4: Testing empty and neutral document detection...",
+              flush=True)
+        empty_file = os.path.join(tmp_dir, "empty.asm")
+        with open(empty_file, "w") as f:
+            f.write("\n")
+
+        cap = run_session(tmp_dir, empty_file, [
+            b"\x10",        # Ctrl+P
+            b"\r",          # Execute ASMCONV
+            b"\x1b",        # ESC
+            b"\x11",        # Ctrl+Q
+        ])
+        if b"87%" in cap:
+            print("[-] Step 4: Hardcoded 87% detected in empty file.",
+                  flush=True)
+            sys.exit(1)
+        if b"Generic Zilog" not in cap:
+            print(f"[-] Step 4: Neutral dialect missing. Buffer: "
+                  f"{repr(cap[-300:])}", flush=True)
+            sys.exit(1)
+        if b"0 ANOMALIES" not in cap:
+            print("[-] Step 4: Expected 0 anomalies on empty file.",
+                  flush=True)
+            sys.exit(1)
+
+        neutral_file = os.path.join(tmp_dir, "neutral.asm")
+        with open(neutral_file, "w") as f:
+            f.write("START:  NOP\n        RET\n")
+
+        cap = run_session(tmp_dir, neutral_file, [
+            b"\x10",        # Ctrl+P
+            b"\r",          # Execute ASMCONV
+            b"\x1b",        # ESC
+            b"\x11",        # Ctrl+Q
+        ])
+        if b"87%" in cap or b"Generic Zilog" not in cap:
+            print("[-] Step 4: Neutral file detection failed.", flush=True)
+            sys.exit(1)
+        print("[+] Step 4: Empty and neutral files classified correctly.",
+              flush=True)
+
+        # Step 5: Whole-file batch harmonization ([H])
+        print("[*] Step 5: Testing whole-file harmonization ([H])...",
               flush=True)
         with open(test_file, "w") as f:
             f.write(sample_asm)
@@ -178,22 +221,22 @@ def main():
             saved_content = f.read()
 
         if "DEFB" in saved_content:
-            print("[-] Step 4: Harmonization failed; DEFB still present.",
+            print("[-] Step 5: Harmonization failed; DEFB still present.",
                   flush=True)
             sys.exit(1)
         if "0x1200" in saved_content:
-            print("[-] Step 4: Harmonization failed; 0x1200 still present.",
+            print("[-] Step 5: Harmonization failed; 0x1200 still present.",
                   flush=True)
             sys.exit(1)
         if "DB" not in saved_content or "1200H" not in saved_content:
-            print(f"[-] Step 4: Unexpected content: {saved_content}",
+            print(f"[-] Step 5: Unexpected content: {saved_content}",
                   flush=True)
             sys.exit(1)
-        print("[+] Step 4: Batch harmonization successfully converted to M80.",
+        print("[+] Step 5: Batch harmonization successfully converted to M80.",
               flush=True)
 
-        # Step 5: Interactive step-through resolver ([S]) with [Tab] flip
-        print("[*] Step 5: Testing step-through resolver ([S]) and toggle...",
+        # Step 6: Interactive step-through resolver ([S]) with [Tab] flip
+        print("[*] Step 6: Testing step-through resolver ([S]) and toggle...",
               flush=True)
         with open(test_file, "w") as f:
             f.write(sample_asm)
@@ -213,19 +256,19 @@ def main():
             b"\x11",
         ])
         if b"RESOLVE DIALECT ANOMALY" not in cap:
-            print("[-] Step 5: Step-through dialog not displayed.", flush=True)
+            print("[-] Step 6: Step-through dialog not displayed.", flush=True)
             sys.exit(1)
         with open(test_file, "r") as f:
             saved_content = f.read()
         if "DEFB" in saved_content or "0x1200" in saved_content:
-            print("[-] Step 5: Step-through resolver did not apply fixes.",
+            print("[-] Step 6: Step-through resolver did not apply fixes.",
                   flush=True)
             sys.exit(1)
-        print("[+] Step 5: Step-through resolver with [Tab] toggle passed.",
+        print("[+] Step 6: Step-through resolver with [Tab] toggle passed.",
               flush=True)
 
-        # Step 6: Full dialect conversion to z88dk ([1])
-        print("[*] Step 6: Testing dialect conversion to z88dk-z80asm...",
+        # Step 7: Full dialect conversion to z88dk ([1])
+        print("[*] Step 7: Testing dialect conversion to z88dk-z80asm...",
               flush=True)
         pure_m80 = (
             "START:  LD      HL, 0100H\n"
@@ -248,10 +291,10 @@ def main():
         with open(test_file, "r") as f:
             saved_content = f.read()
         if "DEFB" not in saved_content or "0x0100" not in saved_content:
-            print(f"[-] Step 6: Conversion to z88dk failed: {saved_content}",
+            print(f"[-] Step 7: Conversion to z88dk failed: {saved_content}",
                   flush=True)
             sys.exit(1)
-        print("[+] Step 6: Full dialect conversion to z88dk passed.",
+        print("[+] Step 7: Full dialect conversion to z88dk passed.",
               flush=True)
 
     finally:

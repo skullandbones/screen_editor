@@ -385,6 +385,20 @@ SLT_NEXT:
 ; Determine Dominant Dialect
 ;------------------------------------------------------------------------------
 CALC_DOMINANT_DIALECT:
+	LD	HL,(SCORE_M80)
+	LD	A,H
+	OR	L
+	JR	NZ,CDD_CHECK_SCORES
+	LD	HL,(SCORE_Z88DK)
+	LD	A,H
+	OR	L
+	JR	NZ,CDD_CHECK_SCORES
+	; Both scores are zero: document has no distinctive tokens
+	LD	A,5			; DIALECT_NEUTRAL
+	LD	(DOMINANT_DIALECT),A
+	RET
+
+CDD_CHECK_SCORES:
 	LD	HL,(SCORE_Z88DK)
 	LD	DE,(SCORE_M80)
 	OR	A
@@ -406,6 +420,10 @@ DOM_M80:
 ; Pass 2: Check Anomalies against dominant dialect
 ;------------------------------------------------------------------------------
 CHECK_LINE_ANOMALIES:
+	LD	A,(DOMINANT_DIALECT)
+	CP	5			; DIALECT_NEUTRAL
+	RET	Z			; Neutral document has no anomalies
+
 	LD	HL,(HOST_ACTIVE_LINE_BUF)
 	LD	DE,(HOST_ACTIVE_LINE_LEN)
 	LD	A,(DE)
@@ -639,23 +657,32 @@ UPDATE_MODAL_STRINGS:
 	LD	A,(DOMINANT_DIALECT)
 	CP	2
 	JR	Z,UMS_Z88
+	CP	5
+	JR	Z,UMS_NEUTRAL
 	LD	HL,STR_DOM_M80
-	JR	UMS_SET_DOM
+	JR	UMS_COPY_DOM
 UMS_Z88:
 	LD	HL,STR_DOM_Z88
-UMS_SET_DOM:
-	LD	(ROW_DETECTED_PTR),HL
+	JR	UMS_COPY_DOM
+UMS_NEUTRAL:
+	LD	HL,STR_DOM_NEUTRAL
+UMS_COPY_DOM:
+	LD	DE,STR_BOX_DETECT+13
+	LD	BC,33
+	LDIR
 
 	LD	HL,(ANOMALY_COUNT)
 	LD	A,H
 	OR	L
 	JR	Z,UMS_NO_ANOM
 	LD	HL,STR_STAT_MIXED
-	LD	(ROW_STATUS_PTR),HL
-	RET
+	JR	UMS_COPY_STAT
 UMS_NO_ANOM:
 	LD	HL,STR_STAT_PURE
-	LD	(ROW_STATUS_PTR),HL
+UMS_COPY_STAT:
+	LD	DE,STR_BOX_STATUS+13
+	LD	BC,33
+	LDIR
 	RET
 
 ;------------------------------------------------------------------------------
@@ -792,8 +819,8 @@ ASMCONV_MODAL_TABLE:
 STR_BOX_TOP:	DB "+----------------------------------------------+",0
 STR_BOX_TITLE:	DB "|          CONVERT ASSEMBLER DIALECT           |",0
 STR_BOX_SEP:	DB "+----------------------------------------------+",0
-STR_BOX_DETECT:	DB "| Detected : Microsoft M80 / SLR (87% conf)    |",0
-STR_BOX_STATUS:	DB "| Status   : [! MIXED DIALECT DETECTED !]      |",0
+STR_BOX_DETECT:	DB "| Detected :                                  |",0
+STR_BOX_STATUS:	DB "| Status   :                                  |",0
 STR_BOX_SCOPE:	DB "| Scope    : [Entire Document / Lines Valid]   |",0
 STR_BOX_EMPTY:	DB "|                                              |",0
 STR_BOX_ACT_H:	DB "| [H] Harmonize Anomalies to Dominant Dialect  |",0
@@ -827,10 +854,11 @@ STR_ABT_EMPTY:	DB "|                                          |",0
 STR_ABT_FOOTER:	DB "|        Press any key to continue         |",0
 STR_ABT_BOT:	DB "+------------------------------------------+",0
 
-STR_DOM_M80:	DB "Microsoft M80 / SLR",0
-STR_DOM_Z88:	DB "z88dk-z80asm",0
-STR_STAT_PURE:	DB "[CONSISTENT / 0 ANOMALIES]",0
-STR_STAT_MIXED:	DB "[! MIXED DIALECT DETECTED !]",0
+STR_DOM_M80:	DB "Microsoft M80 / SLR              ",0
+STR_DOM_Z88:	DB "z88dk-z80asm                     ",0
+STR_DOM_NEUTRAL: DB "Generic Zilog (Neutral)          ",0
+STR_STAT_PURE:	DB "[CONSISTENT / 0 ANOMALIES]       ",0
+STR_STAT_MIXED:	DB "[! MIXED DIALECT DETECTED !]     ",0
 STR_STATUS_DONE: DB "AsmConv: Dialect conversion complete",0
 
 ;------------------------------------------------------------------------------

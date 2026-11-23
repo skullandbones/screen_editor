@@ -245,7 +245,7 @@ void asm_detect_calc_dominant(asm_detection_result_t *res)
 
     if (max_score <= 0 || sum_positive <= 0) {
         res->dominant_dialect = DIALECT_NEUTRAL;
-        res->confidence_pct = 100;
+        res->confidence_pct = 0;
     } else {
         res->dominant_dialect = dominant;
         res->confidence_pct = (uint8_t)((max_score * 100) / sum_positive);

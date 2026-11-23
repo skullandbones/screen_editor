@@ -258,8 +258,15 @@ static int plugin_execute(const se_host_api_t *host, void *arg)
 
     {
         char row_txt[48];
-        snprintf(row_txt, sizeof(row_txt), "Detected : %-.22s (%u%% conf)",
-                 asm_dialect_name(res.dominant_dialect), res.confidence_pct);
+        if (res.dominant_dialect == DIALECT_NEUTRAL) {
+            snprintf(row_txt, sizeof(row_txt),
+                     "Detected : Generic Zilog (Neutral)");
+        } else {
+            snprintf(row_txt, sizeof(row_txt),
+                     "Detected : %-.22s (%u%% conf)",
+                     asm_dialect_name(res.dominant_dialect),
+                     res.confidence_pct);
+        }
         draw_box_row(host, top + 3, left, BOX_WIDTH, row_txt, 0);
 
         if (res.anomaly_count > 0) {
