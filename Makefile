@@ -778,7 +778,7 @@ demo-next: se-next-cpm se-next-native
 	python3 tools/demo_next.py --target all
 
 test-linux: $(TARGET_LINUX) $(MARKDOWN_SO) $(BEAUTIFY_SO) \
-	$(ROT13_SO) $(WORDCNT_SO)
+	$(ROT13_SO) $(WORDCNT_SO) $(ASMCONV_SO)
 	@echo "==> Running Linux Native Profile automated test suite..."
 	python3 tests/test_linux_native.py
 	python3 tests/test_browser_file_management.py
@@ -787,7 +787,11 @@ test-linux: $(TARGET_LINUX) $(MARKDOWN_SO) $(BEAUTIFY_SO) \
 	python3 tests/test_linux_beautify_plugin.py
 	python3 tests/test_linux_rot13_plugin.py
 	python3 tests/test_linux_wordcnt_plugin.py
+	python3 tests/test_asmconv_plugin.py
 
+test-asmconv: $(TARGET_LINUX) $(ASMCONV_SO)
+	@echo "==> Running ASMCONV plugin automated test suite..."
+	python3 tests/test_asmconv_plugin.py
 
 test-rust: $(TARGET_RUST)
 	@echo "==> Running Linux Native Rust Profile automated test suite..."
