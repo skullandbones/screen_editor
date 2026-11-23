@@ -338,8 +338,14 @@ PROC do ctrl f find = VOID: (
         g cur row := mr;
         g cur col := mc + UPB g search query;
         unpack line(g cur row);
+        INT a rows, a cols;
+        hal console get size(a rows, a cols);
+        INT t rows := a rows - 1;
+        IF g cur row < g view top row OR
+           g cur row >= g view top row + t rows THEN
+          g view top row := (g cur row > 5 | g cur row - 5 | 0)
+        FI;
         g target vis col := calc visual col;
-        constrain cursor viewport;
         # Set solidified block highlighting match #
         set solidified block(mr, mc, mr, mc + UPB g search query);
         render all lines

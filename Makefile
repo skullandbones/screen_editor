@@ -243,16 +243,13 @@ endif
 CC ?= gcc
 CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 
-.PHONY: all build-all sec-cpm se-py test-py test-linux se-rust test-rust \
-	test-pascal test-ada test-a68 test-go test-lisp \
-	test-perl test-pl test-for test-fortran \
-	test-cpp test-se-cpp \
-	test-java \
-	se-next-cpm \
-	se-next-native test-next \
-	demo-next plugins image next-image init-image clean-image \
-	check-tpa check-ccp check-plugins check-lines test test-sec \
-	test-sanity test-conformity test_editor_headless.py \
+.PHONY: all build-all audit-sizes bench-native bench-cpm bench-all \
+	sec-cpm se-py test-py test-linux se-rust test-rust test-pascal \
+	test-ada test-a68 test-go test-lisp test-perl test-pl test-for \
+	test-fortran test-cpp test-se-cpp test-java se-next-cpm \
+	se-next-native test-next demo-next plugins image next-image \
+	init-image clean-image check-tpa check-ccp check-plugins check-lines \
+	test test-sec test-sanity test-conformity test_editor_headless.py \
 	tests/test_editor_headless.py test-paging test-config test-32k \
 	test-cpm3 test-plugins test-beautifier test-popup test-slots \
 	test-plugin-cfg test-fatfs test-fatfs-slot test-fatfs-vfs \
@@ -260,6 +257,18 @@ CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 
 build-all:
 	python3 build_all_variants.py
+
+audit-sizes:
+	python3 tools/audit_variant_sizes.py
+
+bench-native:
+	python3 tests/bench_native_variants.py
+
+bench-cpm:
+	python3 tests/bench_cpm_variants.py
+
+bench-all:
+	python3 bench_all_variants.py
 
 all: $(TARGET) $(TARGET_SEC) $(TARGET_NEXT_CPM) plugins image
 
