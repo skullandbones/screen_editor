@@ -332,7 +332,21 @@ $(WORDCNT_SO): $(WORDCNT_SRCS) $(PLUGINS_LINUX_DIR)/wordcnt/wordcnt.h \
 	@echo "==> Compiling $(WORDCNT_SO) with $(CC)..."
 	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include -o $@ $(WORDCNT_SRCS)
 
-plugins-linux: $(MARKDOWN_SO) $(BEAUTIFY_SO) $(ROT13_SO) $(WORDCNT_SO)
+ASMCONV_SO         = $(PLUGINS_LINUX_DIR)/asmconv.so
+ASMCONV_SRCS       = $(PLUGINS_LINUX_DIR)/asmconv/asmconv.c \
+                     $(PLUGINS_LINUX_DIR)/asmconv/asm_tokenizer.c \
+                     $(PLUGINS_LINUX_DIR)/asmconv/dialect_scanner.c \
+                     $(PLUGINS_LINUX_DIR)/asmconv/anomaly_checker.c \
+                     $(PLUGINS_LINUX_DIR)/asmconv/dialect_conv.c
+
+$(ASMCONV_SO): $(ASMCONV_SRCS) $(PLUGINS_LINUX_DIR)/asmconv/asmconv.h \
+               src/include/se_plugin_abi.h
+	@echo "==> Compiling $(ASMCONV_SO) with $(CC)..."
+	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include \
+		-I$(PLUGINS_LINUX_DIR)/asmconv -o $@ $(ASMCONV_SRCS)
+
+plugins-linux: $(MARKDOWN_SO) $(BEAUTIFY_SO) $(ROT13_SO) $(WORDCNT_SO) \
+               $(ASMCONV_SO)
 
 se-rust: $(TARGET_RUST)
 
@@ -773,6 +787,7 @@ test-linux: $(TARGET_LINUX) $(MARKDOWN_SO) $(BEAUTIFY_SO) \
 	python3 tests/test_linux_beautify_plugin.py
 	python3 tests/test_linux_rot13_plugin.py
 	python3 tests/test_linux_wordcnt_plugin.py
+
 
 test-rust: $(TARGET_RUST)
 	@echo "==> Running Linux Native Rust Profile automated test suite..."
