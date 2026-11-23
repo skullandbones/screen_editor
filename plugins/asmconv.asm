@@ -195,6 +195,10 @@ WAIT_KEY:
 	JR	WAIT_KEY
 
 DO_HARMONIZE:
+	LD	HL,(ANOMALY_COUNT)
+	LD	A,H
+	OR	L
+	JP	Z,FINISH_NO_CHANGE
 	LD	A,(DOMINANT_DIALECT)
 	LD	(TARGET_DIALECT),A
 	JR	EXECUTE_CONVERSION
@@ -668,7 +672,7 @@ UMS_NEUTRAL:
 	LD	HL,STR_DOM_NEUTRAL
 UMS_COPY_DOM:
 	LD	DE,STR_BOX_DETECT+13
-	LD	BC,33
+	LD	BC,34
 	LDIR
 
 	LD	HL,(ANOMALY_COUNT)
@@ -681,7 +685,7 @@ UMS_NO_ANOM:
 	LD	HL,STR_STAT_PURE
 UMS_COPY_STAT:
 	LD	DE,STR_BOX_STATUS+13
-	LD	BC,33
+	LD	BC,34
 	LDIR
 	RET
 
@@ -819,8 +823,8 @@ ASMCONV_MODAL_TABLE:
 STR_BOX_TOP:	DB "+----------------------------------------------+",0
 STR_BOX_TITLE:	DB "|          CONVERT ASSEMBLER DIALECT           |",0
 STR_BOX_SEP:	DB "+----------------------------------------------+",0
-STR_BOX_DETECT:	DB "| Detected :                                  |",0
-STR_BOX_STATUS:	DB "| Status   :                                  |",0
+STR_BOX_DETECT:	DB "| Detected :                                   |",0
+STR_BOX_STATUS:	DB "| Status   :                                   |",0
 STR_BOX_SCOPE:	DB "| Scope    : [Entire Document / Lines Valid]   |",0
 STR_BOX_EMPTY:	DB "|                                              |",0
 STR_BOX_ACT_H:	DB "| [H] Harmonize Anomalies to Dominant Dialect  |",0
@@ -854,11 +858,11 @@ STR_ABT_EMPTY:	DB "|                                          |",0
 STR_ABT_FOOTER:	DB "|        Press any key to continue         |",0
 STR_ABT_BOT:	DB "+------------------------------------------+",0
 
-STR_DOM_M80:	DB "Microsoft M80 / SLR              ",0
-STR_DOM_Z88:	DB "z88dk-z80asm                     ",0
-STR_DOM_NEUTRAL: DB "Generic Zilog (Neutral)          ",0
-STR_STAT_PURE:	DB "[CONSISTENT / 0 ANOMALIES]       ",0
-STR_STAT_MIXED:	DB "[! MIXED DIALECT DETECTED !]     ",0
+STR_DOM_M80:	DB "Microsoft M80 / SLR               ",0
+STR_DOM_Z88:	DB "z88dk-z80asm                      ",0
+STR_DOM_NEUTRAL: DB "Generic Zilog (Neutral)           ",0
+STR_STAT_PURE:	DB "[CONSISTENT / 0 ANOMALIES]        ",0
+STR_STAT_MIXED:	DB "[! MIXED DIALECT DETECTED !]      ",0
 STR_STATUS_DONE: DB "AsmConv: Dialect conversion complete",0
 
 ;------------------------------------------------------------------------------

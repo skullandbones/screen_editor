@@ -333,7 +333,12 @@ static int plugin_execute(const se_host_api_t *host, void *arg)
         }
 
         /* [H]: Harmonize all anomalies in batch across whole file */
-        if ((k == 'h' || k == 'H') && res.anomaly_count > 0) {
+        if (k == 'h' || k == 'H') {
+            if (res.anomaly_count == 0) {
+                host->show_cursor();
+                host->redraw_screen();
+                return SE_PLUGIN_OK;
+            }
             uint16_t i;
             for (i = 0; i < res.anomaly_count; i++) {
                 host->store_line(res.anomalies[i].row,

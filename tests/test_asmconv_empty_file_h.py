@@ -206,19 +206,11 @@ def test_asmconv_empty_file_h():
         print("[+] Step 5: Modal alignment and layout metrics verified.",
               flush=True)
 
-        # Step 6: Press 'H' and test for hang vs responsiveness
+        # Step 6: Press 'H' and test for non-blocking clean return to editor
         print("[*] Step 6: Transmitting 'H' to test empty-file response...",
               flush=True)
         os.write(master, b"H")
         post_h_buf = drain_stream(master, 0.5)
-
-        # Verify that 'H' produced 0 bytes of response (silent ignore)
-        h_output_len = len(post_h_buf)
-        print(f"[*] Step 6: Post-'H' response bytes: {h_output_len}.",
-              flush=True)
-        if h_output_len > 0:
-            print(f"[*] Step 6: Post-'H' buffer: {repr(post_h_buf[:80])}.",
-                  flush=True)
 
         # Check process vitality (ensure process did not crash or freeze)
         try:
@@ -233,17 +225,39 @@ def test_asmconv_empty_file_h():
                   flush=True)
             return False
 
-        # Verify whether 'H' was silently swallowed (apparent hang)
-        if h_output_len == 0:
-            print("[+] Step 6: Key 'H' was silently ignored (apparent hang "
-                  "in UI, no crash).", flush=True)
-        else:
-            print("[+] Step 6: Key 'H' produced terminal output.",
-                  flush=True)
+        # Verify that 'H' cleanly dismissed modal and returned to editor screen
+        if b"^K" not in post_h_buf and b"empty.asm" not in post_h_buf:
+            print(f"[-] Step 6: Editor screen not restored on 'H'. "
+                  f"Buffer: {repr(post_h_buf[-300:])}", flush=True)
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+            os.close(master)
+            return False
+        print("[+] Step 6: Key 'H' cleanly dismissed modal and "
+              "restored editor.", flush=True)
 
-        # Step 7: Dismiss modal via ESC and verify return to editor
-        print("[*] Step 7: Transmitting ESC to verify modal dismissal...",
+        # Step 7: Reopen modal via Ctrl+P and verify ESC dismissal
+        print("[*] Step 7: Re-invoking ASMCONV and testing ESC dismissal...",
               flush=True)
+        os.write(master, b"\x10")
+        found_pal2, _ = read_until_pattern(master, b"ASMCONV", timeout=3.0)
+        if not found_pal2:
+            print("[-] Step 7: Palette failed to display on re-invoke.",
+                  flush=True)
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+            os.close(master)
+            return False
+        os.write(master, b"\r")
+        found_modal2, _ = read_until_pattern(
+            master, b"Select Target Dialect", timeout=3.0
+        )
+        if not found_modal2:
+            print("[-] Step 7: ASMCONV modal failed to reopen.", flush=True)
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+            os.close(master)
+            return False
         os.write(master, b"\x1b")
         esc_out = drain_stream(master, 0.4)
         if b"^K" not in esc_out and b"empty.asm" not in esc_out:
