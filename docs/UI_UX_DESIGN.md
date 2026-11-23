@@ -3894,6 +3894,44 @@ RAMDRV_END_BANK         EQU     088H    ; RomWBW MD0:0 ends at bank 0x88 (8 bank
      `^K: Editor keys` (or mode cues) when `VIEW_LEFT_COL` returns to 0.
    - Field 5 preserves fixed 24-character width without coordinate jitter.
 
+15.12 CP/M-80 & Linux SE — Assembler Dialect Converter (`ASMCONV`)
+--------------------------------------------------------------------------------
+1. Source Reference:
+   - CP/M 3 PRL: `plugins/asmconv.asm` (`ASMCONV.PRL`)
+   - Linux Native .so: `plugins/asmconv/asmconv.c` (`plugins/asmconv.so`)
+
+2. Main Converter Modal Dialog (Archetype C 50x16):
+```text
++------------------------------------------------+
+|           CONVERT ASSEMBLER DIALECT            |
++------------------------------------------------+
+| Detected : Microsoft M80 / SLR (87% conf)      |
+| Status   : [! MIXED / 14 ANOMALIES !]          |
+| Scope    : [Entire Document / 342 lines]       |
+|                                                |
+| [H] Harmonize Anomalies to M80 (Whole File)    |
+| [S] Step-Through & Review Anomalies Live       |
+| [1] Convert Entire Source to z88dk-z80asm      |
+| [2] Convert Entire Source to sjasmplus / ZX    |
+| [3] Convert Entire Source to Microsoft M80     |
+|                                                |
+| [H/S/1..3]=Action                 [ESC]=Cancel |
++------------------------------------------------+
+```
+
+3. Interactive Step-Through Anomaly Resolver Dialog (Archetype C 50x8):
+```text
++------------------------------------------------+
+|           RESOLVE DIALECT ANOMALY              |
++------------------------------------------------+
+| Line 42: [PROPOSED FIX] (Tab: Flip)            |
+| >   LD    HL, 1200H       ; Hex literal updated|
+|                                                |
+| [Enter]=Accept  [Tab]=Flip  [S]=Skip  [ESC]=Exit|
++------------------------------------------------+
+```
+
+
 
 
 

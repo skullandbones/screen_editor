@@ -838,8 +838,8 @@ All 12 Linux SE variants share a unified, human-readable configuration file
      If set to `default` or omitted, defaults to `plugins:./plugins:.`.
    - `AUTO_PROBE`: Integer (`1` or `0`). When enabled (`1`), unoccupied slots
      fall back to probing canonical plugins (`wordcnt.so`, `rot13.so`,
-     `beautify.so`, `markdown.so`). Defaults to `0` (disabled) to enforce
-     strict configuration loading.
+     `beautify.so`, `markdown.so`, `asmconv.so`). Defaults to `0` (disabled)
+     to enforce strict configuration loading.
    - `SLOT0`..`SLOT7`: Assigned shared library filename or path for slots 0..7.
      Empty assignment indicates a free slot.
 
@@ -856,3 +856,12 @@ All 12 Linux SE variants share a unified, human-readable configuration file
      `PLUGIN.CFG` and presents the centered Tier 2 modal pop-up
      `Save Plugin Configuration` (`[Saved to PLUGIN.CFG]`).
    - Keystroke `P` / `p`: Opens modal prompt to edit the runtime `SEARCH_PATH`.
+
+### 13.5 Assembler Dialect Converter Plugin (`ASMCONV.PRL` / `asmconv.so`)
+- **Size Class**: 8KB Far RAM Slot (`CAP_SIZE_8K`, `01b`) with TPA overlay
+  compatibility (< 5,120 bytes runtime footprint).
+- **Capabilities**: `0x005E` (`SE_CAP_FAR_RAM | SE_CAP_MODAL_UI |`
+  `SE_CAP_DOC_MUTATE | SE_CAP_HAS_ABOUT`).
+- **Features**: Token heuristic dialect auto-detection (M80, z88dk, sjasmplus,
+  DRI MAC), mixed-dialect anomaly detection, whole-file batch harmonization
+  (`[H]`), and step-through resolution with live `[Tab]` flip/toggle.
