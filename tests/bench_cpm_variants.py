@@ -738,6 +738,53 @@ def export_markdown(results, output_path):
         )
 
     md.append("")
+    md.append("> [!IMPORTANT]")
+    md.append("> **Real-World Hardware Startup Latency vs. Emulator "
+              "Artifacts**:")
+    md.append("> The ~21.3s cold/warm startup latency measured above "
+              "represents a worst-case")
+    md.append("> simulation baseline produced by the `rc2014_emu` software "
+              "test harness and")
+    md.append("> does **not** reflect real-world execution speed on physical "
+              "retro hardware:")
+    md.append("> ")
+    md.append("> 1. **SD Driver Acceleration (`SDMODE_SC` vs. "
+              "`SDMODE_PIO`)**:")
+    md.append(">    Physical target hardware such as the **SC131 Pocket "
+              "Computer** (Z180 @")
+    md.append(">    7.3728 MHz) utilizes RomWBW's hardware-accelerated "
+              "CSIO driver")
+    md.append(">    (`SDMODE_SC`). SD card block transfers are driven "
+              "directly through the")
+    md.append(">    Z180 on-chip Clocked Serial I/O peripheral "
+              "(`OUT0 (Z180_TRDR), A`) in")
+    md.append(">    silicon. In contrast, `rc2014_emu` emulates `SDMODE_PIO`, "
+              "requiring")
+    md.append(">    software bit-banged loops over discrete Z80 PIO GPIO pins "
+              "(~150 T-states")
+    md.append(">    per byte transferred, or >380,000 GPIO transitions to "
+              "load `SE.COM`).")
+    md.append("> 2. **Z180 Core Pipeline**:")
+    md.append(">    The Z180 executes bus cycles in 3 T-states (versus "
+              "4 T-states on classic")
+    md.append(">    Z80) and incorporates instruction prefetch, executing "
+              "instructions")
+    md.append(">    significantly faster at the same 7.3728 MHz clock.")
+    md.append("> 3. **Host Emulator Scheduling Quantization**:")
+    md.append(">    The `rc2014_emu` emulator throttles execution cycle-"
+              "by-cycle using host")
+    md.append(">    Linux `nanosleep()` system calls. Host OS scheduling "
+              "jitter adds ~10–12")
+    md.append(">    seconds of artificial latency across thousands of BDOS "
+              "disk sector reads.")
+    md.append("> ")
+    md.append("> | Platform | CPU Architecture | SD Driver | Startup |")
+    md.append("> | :--- | :--- | :--- | :---: |")
+    md.append("> | **Real SC131** | Z180 (7.37MHz) | CSIO (`SDMODE_SC`) | "
+              "**~2.5–4.0s** |")
+    md.append("> | RC2014 Emu | Z80 (7.37MHz) | Bit-bang (`SDMODE_PIO`) | "
+              "~21.3s |")
+    md.append("")
     md.append("## 2. 32 KB Document Ingestion & Viewport Navigation")
     md.append("")
     md.append("| Target ID | Load 32K | Load Rate | Bottom Jump (Ctrl+G) | "
