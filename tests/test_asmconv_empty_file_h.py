@@ -236,39 +236,50 @@ def test_asmconv_empty_file_h():
         print("[+] Step 6: Key 'H' cleanly dismissed modal and "
               "restored editor.", flush=True)
 
-        # Step 7: Reopen modal via Ctrl+P and verify ESC dismissal
-        print("[*] Step 7: Re-invoking ASMCONV and testing ESC dismissal...",
-              flush=True)
-        os.write(master, b"\x10")
-        found_pal2, _ = read_until_pattern(master, b"ASMCONV", timeout=3.0)
-        if not found_pal2:
-            print("[-] Step 7: Palette failed to display on re-invoke.",
-                  flush=True)
-            os.kill(pid, signal.SIGKILL)
-            os.waitpid(pid, 0)
-            os.close(master)
-            return False
-        os.write(master, b"\r")
-        found_modal2, _ = read_until_pattern(
-            master, b"Select Target Dialect", timeout=3.0
-        )
-        if not found_modal2:
-            print("[-] Step 7: ASMCONV modal failed to reopen.", flush=True)
-            os.kill(pid, signal.SIGKILL)
-            os.waitpid(pid, 0)
-            os.close(master)
-            return False
-        os.write(master, b"\x1b")
-        esc_out = drain_stream(master, 0.4)
-        if b"^K" not in esc_out and b"empty.asm" not in esc_out:
-            print(f"[-] Step 7: ESC failed to restore editor screen. "
-                  f"Buffer: {repr(esc_out[-300:])}", flush=True)
-            os.kill(pid, signal.SIGKILL)
-            os.waitpid(pid, 0)
-            os.close(master)
-            return False
-        print("[+] Step 7: ESC successfully dismissed modal dialog.",
-              flush=True)
+        # Step 7: Test modal keys [1, 2, 3] and ESC on empty document
+        print("[*] Step 7: Testing modal keys [1, 2, 3] and ESC on "
+              "empty file...", flush=True)
+        for key_char in [b"1", b"2", b"3", b"\x1b"]:
+            os.write(master, b"\x10")
+            found_pal2, _ = read_until_pattern(master, b"ASMCONV", timeout=3.0)
+            if not found_pal2:
+                print(f"[-] Step 7: Palette missing before key {key_char!r}.",
+                      flush=True)
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+                os.close(master)
+                return False
+            os.write(master, b"\r")
+            found_mod2, _ = read_until_pattern(
+                master, b"Select Target Dialect", timeout=3.0
+            )
+            if not found_mod2:
+                print(f"[-] Step 7: Modal missing before key {key_char!r}.",
+                      flush=True)
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+                os.close(master)
+                return False
+            # Send key
+            os.write(master, key_char)
+            resp = drain_stream(master, 0.4)
+            if b"Line Too Long" in resp:
+                print(f"[-] Step 7: 'Line Too Long' popup triggered on "
+                      f"{key_char!r}.", flush=True)
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+                os.close(master)
+                return False
+            if b"^K" not in resp and b"empty.asm" not in resp:
+                print(f"[-] Step 7: Editor screen not restored after "
+                      f"{key_char!r}. Buffer: {repr(resp[-200:])}",
+                      flush=True)
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+                os.close(master)
+                return False
+        print("[+] Step 7: All modal actions [1, 2, 3, ESC] dismissed "
+              "cleanly without error.", flush=True)
 
         # Step 8: Clean shutdown via Ctrl+Q
         print("[*] Step 8: Transmitting Ctrl+Q to exit se-linux...", flush=True)

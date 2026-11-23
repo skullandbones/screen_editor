@@ -370,6 +370,19 @@ static int plugin_execute(const se_host_api_t *host, void *arg)
 
         /* [1..3]: Convert whole scope to target dialect */
         if (k == '1' || k == '2' || k == '3') {
+            if (total == 0) {
+                host->show_cursor();
+                host->redraw_screen();
+                return SE_PLUGIN_OK;
+            }
+            if (total == 1) {
+                host->fetch_line(0, line_buf, sizeof(line_buf));
+                if (line_buf[0] == '\0') {
+                    host->show_cursor();
+                    host->redraw_screen();
+                    return SE_PLUGIN_OK;
+                }
+            }
             uint8_t target = DIALECT_M80;
             if (res.anomaly_count > 0) {
                 if (k == '1') target = DIALECT_Z88DK;
