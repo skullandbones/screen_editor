@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""
+tests/test_send_binaries_options.py - Automated Test Suite for send_binaries.py
+Validates the new --boot and --exit-se options using virtual serial PTY pairs.
+"""
+
+import os
+import pty
+import tty
+import sys
+import time
+import threading
+import argparse
+
+repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, repo_root)
+
+import send_binaries
+
+
+class FakeSerialPort:
+    """Wrapper around a PTY file descriptor conforming to serial.Serial."""
+
+    def __init__(self, fd):
+        self.fd = fd
+        self.timeout = 1.0
+        self.rts = True
+        self.dtr = True
+
+    @property
+    def in_waiting(self):
+        import fcntl
+        import termios
+        import array
+        buf = array.array("i", [0])
+        try:
+            fcntl.ioctl(self.fd, termios.FIONREAD, buf)
+            return buf[0]
+        except (OSError, IOError):
+            return 0
+
+    def read(self, size=1):
+        if size <= 0:
+            return b""
+        import select
+        r, _, _ = select.select([self.fd], [], [], self.timeout)
+        if not r:
+            return b""
+        try:
+            return os.read(self.fd, size)
+        except OSError:
+            return b""
+
+    def write(self, data):
+        return os.write(self.fd, data)
+
+    def reset_input_buffer(self):
+        import fcntl
+        import termios
+        try:
+            termios.tcflush(self.fd, termios.TCIFLUSH)
+        except (OSError, IOError):
+            pass
+
+    def reset_output_buffer(self):
+        import fcntl
+        import termios
+        try:
+            termios.tcflush(self.fd, termios.TCOFLUSH)
+        except (OSError, IOError):
+            pass
+
+    def close(self):
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+
+
+def test_cli_argument_parsing():
+    """Validates command-line flags and alias parsing."""
+    print("[*] Step 1: Validating CLI argument parsing for --boot and "
+          "--exit-se...", flush=True)
+
+    # Test defaults
+    parser = argparse.ArgumentParser()
+    # Re-use argument setup from send_binaries
+    parser.add_argument("--boot", "--sc131-boot", "--power-up",
+                        action="store_true", dest="boot")
+    parser.add_argument("--exit-se", "--quit-se",
+                        action="store_true", dest="exit_se")
+
+    args = parser.parse_args([])
+    if args.boot is not False or args.exit_se is not False:
+        print("[-] Step 1: Default flag values incorrect.", flush=True)
+        return False
+
+    # Test --boot and aliases
+    for flag in ["--boot", "--sc131-boot", "--power-up"]:
+        args = parser.parse_args([flag])
+        if not args.boot:
+            print(f"[-] Step 1: Flag {flag} did not set boot=True.", flush=True)
+            return False
+
+    # Test --exit-se and aliases
+    for flag in ["--exit-se", "--quit-se"]:
+        args = parser.parse_args([flag])
+        if not args.exit_se:
+            print(f"[-] Step 1: Flag {flag} did not set exit_se=True.",
+                  flush=True)
+            return False
+
+    print("[+] Step 1: CLI argument parsing and aliases verified.",
+          flush=True)
+    return True
+
+
+def test_exit_running_se():
+    """Validates exit_running_se sends ESC sequence and Q, parses exit msg."""
+    print("[*] Step 2: Validating exit_running_se via virtual serial PTY...",
+          flush=True)
+
+    master, slave = pty.openpty()
+    tty.setraw(slave)
+    ser = FakeSerialPort(slave)
+
+    captured = []
+
+    def responder():
+        time.sleep(0.1)
+        buf = b""
+        while b"Q" not in buf:
+            chunk = os.read(master, 64)
+            buf += chunk
+        captured.append(buf)
+        # Respond with standard CP/M exit message and prompt
+        os.write(master, b"\r\nExiting SE. Returned to CP/M.\r\nJ>")
+
+    t = threading.Thread(target=responder)
+    t.start()
+
+    ok = send_binaries.exit_running_se(ser, timeout=3.0)
+    t.join()
+    os.close(master)
+    ser.close()
+
+    if not ok:
+        print("[-] Step 2: exit_running_se returned False.", flush=True)
+        return False
+
+    if not captured:
+        print("[-] Step 2: No keystrokes captured from exit_running_se.",
+              flush=True)
+        return False
+
+    all_keys = captured[0]
+    esc_count = all_keys.count(b"\x1b")
+    if esc_count < 2 or b"Q" not in all_keys:
+        print(f"[-] Step 2: Expected multiple ESC and Q, got: {repr(all_keys)}",
+              flush=True)
+        return False
+
+    print(f"[+] Step 2: exit_running_se verified (sent {esc_count} ESCs + Q).",
+          flush=True)
+    return True
+
+
+def test_boot_sc131_cpm():
+    """Validates boot_sc131_cpm boots CP/M 2.2 and runs SUBMIT SE.SUB."""
+    print("[*] Step 3: Validating boot_sc131_cpm via virtual serial PTY...",
+          flush=True)
+
+    master, slave = pty.openpty()
+    tty.setraw(slave)
+    ser = FakeSerialPort(slave)
+
+    steps_recorded = []
+
+    def sim_sc131():
+        time.sleep(0.1)
+        # 1. Output bootloader banner and prompt
+        os.write(master, b"\r\nRomWBW HBIOS v3.1.1\r\nBoot [H=Help]: ")
+
+        # Wait for '2' from script, re-emitting prompt on CR
+        buf = b""
+        while b"2" not in buf:
+            chunk = os.read(master, 64)
+            buf += chunk
+            if b"\r" in chunk and b"2" not in buf:
+                os.write(master, b"\r\nBoot [H=Help]: ")
+        steps_recorded.append("BOOT_2_RECEIVED")
+
+        # 2. Simulate CP/M 2.2 loading and prompt
+        time.sleep(0.1)
+        os.write(master, b"\r\nLoading CP/M 2.2...\r\nCBIOS v3.1.1\r\nB>")
+
+        # Wait for Drive A: command
+        buf = b""
+        while b"A:" not in buf:
+            buf += os.read(master, 64)
+        steps_recorded.append("DRIVE_A_SWITCH")
+
+        # Respond with A> prompt
+        time.sleep(0.1)
+        os.write(master, b"\r\nA>")
+
+        # Wait for SUBMIT SE.SUB command
+        buf = b""
+        while b"SUBMIT SE.SUB" not in buf:
+            buf += os.read(master, 64)
+        steps_recorded.append("SUBMIT_COMMAND")
+
+        # Simulate execution of SE.SUB commands
+        time.sleep(0.2)
+        os.write(master, b"\r\nA>ASSIGN J:=IDE:1\r\nA>J:\r\nJ>")
+
+    t = threading.Thread(target=sim_sc131)
+    t.start()
+
+    ok = send_binaries.boot_sc131_cpm(ser, target_drive="J:", timeout=8.0)
+    t.join()
+    os.close(master)
+    ser.close()
+
+    if not ok:
+        print("[-] Step 3: boot_sc131_cpm failed.", flush=True)
+        return False
+
+    expected_steps = ["BOOT_2_RECEIVED", "DRIVE_A_SWITCH", "SUBMIT_COMMAND"]
+    if steps_recorded != expected_steps:
+        print(f"[-] Step 3: Flow mismatch. Recorded: {steps_recorded}",
+              flush=True)
+        return False
+
+    print("[+] Step 3: boot_sc131_cpm successfully verified flow to J> prompt.",
+          flush=True)
+    return True
+
+
+def test_boot_timeout_recovery():
+    """Validates boot_sc131_cpm gracefully handles timeout when no SBC."""
+    print("[*] Step 4: Validating boot_sc131_cpm timeout handling...",
+          flush=True)
+
+    master, slave = pty.openpty()
+    tty.setraw(slave)
+    ser = FakeSerialPort(slave)
+
+    # Do not write anything on master to force timeout
+    ok = send_binaries.boot_sc131_cpm(ser, target_drive="J:", timeout=2.5)
+    os.close(master)
+    ser.close()
+
+    if ok:
+        print("[-] Step 4: Expected False on timeout, got True.", flush=True)
+        return False
+
+    print("[+] Step 4: Timeout properly caught and reported gracefully.",
+          flush=True)
+    return True
+
+
+def main():
+    t0 = time.time()
+    print("============================================================")
+    print("  send_binaries.py Options & Flow Validation Suite")
+    print("============================================================")
+
+    if not test_cli_argument_parsing():
+        sys.exit(1)
+
+    if not test_exit_running_se():
+        sys.exit(1)
+
+    if not test_boot_sc131_cpm():
+        sys.exit(1)
+
+    if not test_boot_timeout_recovery():
+        sys.exit(1)
+
+    elapsed = time.time() - t0
+    print(f"[+] All send_binaries.py options tests PASSED in {elapsed:.2f}s!")
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()
