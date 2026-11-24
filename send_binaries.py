@@ -4,6 +4,10 @@ send_binaries.py - Automated Serial Binary & Plugin Uploader for RomWBW CP/M 2.2
 Specifically designed for SC131 / RC2014 systems communicating over serial UART.
 
 Strategy:
+  0. Optional Pre-Transfer Console Operations:
+     - (--exit-se): Exit running SE.COM session via multiple ESCs then 'Q'
+     - (--boot): At SC131 power-up, start CP/M 2.2 (option 2) and execute
+       'SUBMIT SE.SUB' on A: drive to assign and cd to target drive (J:)
   1. Ping CP/M console with CR / drive switch command to confirm prompt is at J:
   2. For each binary (including SE.COM, SEC.COM, and plugins/*.{OVL,PRL}):
      - Send command: A:XM R <FILENAME>
@@ -19,26 +23,30 @@ import argparse
 import glob
 import re
 
-# Auto re-exec with virtual environment python if available and not already in venv
+# Auto re-exec with virtual environment python if available and not already
+# in venv
 script_dir = os.path.dirname(os.path.abspath(__file__))
 venv_python = os.path.join(script_dir, ".venv", "bin", "python3")
-if __name__ == "__main__" and os.path.isfile(venv_python) and sys.prefix == sys.base_prefix:
+if (__name__ == "__main__" and os.path.isfile(venv_python) and
+        sys.prefix == sys.base_prefix):
     os.execv(venv_python, [venv_python] + sys.argv)
 
 
 # CP/M 8:3 naming pattern:
 # - Base name: 1 to 8 uppercase characters (A-Z, 0-9, and allowed symbols)
 # - Optional extension: dot followed by 1 to 3 uppercase characters
-CPM_83_PATTERN = re.compile(r"^[A-Z0-9_$#@!%&'()~^-]{1,8}(\.[A-Z0-9_$#@!%&'()~^-]{1,3})?$")
+CPM_83_PATTERN = re.compile(
+    r"^[A-Z0-9_$#@!%&'()~^-]{1,8}(\.[A-Z0-9_$#@!%&'()~^-]{1,3})?$"
+)
 
 
 def is_cpm_83_compliant(filepath_or_name):
     """
-    Validates if a filename complies with standard CP/M 8:3 uppercase naming conventions:
+    Validates if a filename complies with CP/M 8:3 naming conventions:
       - Strictly uppercase (no lowercase characters allowed)
       - Base filename: 1 to 8 characters
       - Optional extension: 1 to 3 characters
-      - Valid characters: uppercase letters (A-Z), digits (0-9), and legal CP/M symbols
+      - Valid characters: uppercase letters, digits, legal CP/M symbols
       - No spaces, wildcards (*, ?), control characters, or invalid delimiters
     """
     basename = os.path.basename(filepath_or_name)
@@ -63,7 +71,10 @@ except ImportError:
 def progress_callback(total_packets, success_count, error_count):
     """Live XMODEM-1K progress display."""
     kb_sent = success_count  # 1K packets = 1 KB per packet
-    sys.stdout.write(f"\r    -> {kb_sent} KB sent (packets: {success_count}, errors: {error_count})")
+    sys.stdout.write(
+        f"\r    -> {kb_sent} KB sent (packets: {success_count}, "
+        f"errors: {error_count})"
+    )
     sys.stdout.flush()
 
 
@@ -95,18 +106,189 @@ def discover_binaries(base_dir, com_only=False):
             if ext not in target_exts:
                 continue
 
-            # Must be strictly compliant with CP/M 8:3 uppercase naming conventions
+            # Must be strictly compliant with CP/M 8:3 naming conventions
             if not is_cpm_83_compliant(fname):
                 continue
 
             full_path = os.path.abspath(os.path.join(root, fname))
             key = fname
-            # If duplicate found, prefer shallower path (e.g. plugins/ over plugins/fat/)
-            if key not in found_files or full_path.count(os.sep) < found_files[key].count(os.sep):
+            # If duplicate, prefer shallower path (e.g. plugins/ vs subdirs)
+            if (key not in found_files or
+                    full_path.count(os.sep) < found_files[key].count(os.sep)):
                 found_files[key] = full_path
 
     # Return sorted by filename for deterministic transfer order
     return [found_files[k] for k in sorted(found_files.keys())]
+
+
+def exit_running_se(ser, timeout=3.0):
+    """
+    Step 0 Strategy (Optional):
+    Exits a running SE.COM session before file transfer by sending
+    multiple standalone ESC key presses followed by 'Q'.
+    """
+    print("[*] [Exit-SE] Sending multiple ESC keys followed by 'Q' to exit "
+          "running SE.COM...")
+    ser.reset_input_buffer()
+    # Send multiple ESCs with debounce delay to dismiss modals and unwind
+    # to splash screen
+    for _ in range(3):
+        ser.write(b"\x1b")
+        time.sleep(0.25)
+    time.sleep(0.2)
+    ser.write(b"Q\r")
+
+    t0 = time.time()
+    buf = b""
+    while time.time() - t0 < timeout:
+        if ser.in_waiting:
+            chunk = ser.read(ser.in_waiting)
+            buf += chunk
+            if b"Exiting" in buf or b"Returned to CP/M" in buf or b">" in buf:
+                time.sleep(0.2)
+                if ser.in_waiting:
+                    buf += ser.read(ser.in_waiting)
+                break
+        time.sleep(0.05)
+
+    decoded = buf.decode("ascii", errors="replace").strip()
+    if "Exiting" in decoded or "Returned to CP/M" in decoded:
+        for line in decoded.splitlines():
+            if "Exiting" in line or "Returned to CP/M" in line:
+                print(f"[+] [Exit-SE] {line.strip()}")
+    else:
+        print("[+] [Exit-SE] Sent ESC and Q sequence to exit editor.")
+    ser.reset_input_buffer()
+    time.sleep(0.3)
+    return True
+
+
+def boot_sc131_cpm(ser, target_drive="J:", timeout=30.0):
+    """
+    Step 0 Strategy for SC131 at power-up / reset (Optional):
+    1. Wait for RomWBW bootloader prompt (e.g. 'Boot [H=Help]:').
+    2. Send '2' to boot CP/M 2.2.
+    3. Wait for CP/M boot messages and prompt.
+    4. Switch to Drive A: ('A:\r') and verify prompt ('A>').
+    5. Execute 'SUBMIT SE.SUB' on A: drive to assign and cd to target_drive.
+    6. Confirm active prompt is at target_drive (e.g. 'J>').
+    """
+    drv = target_drive.upper().rstrip(":")
+    expected_prompt = f"{drv}>".encode("ascii")
+
+    print("[*] [Boot] Waiting for SC131 RomWBW boot prompt at power-up...")
+    ser.reset_input_buffer()
+    ser.reset_output_buffer()
+
+    # Step 1: Detect RomWBW bootloader prompt
+    t0 = time.time()
+    boot_detected = False
+    buf = b""
+    last_poke = time.time()
+
+    while time.time() - t0 < timeout:
+        if ser.in_waiting:
+            chunk = ser.read(ser.in_waiting)
+            buf += chunk
+            if b"Boot [" in buf or b"Boot [H=Help]:" in buf:
+                boot_detected = True
+                break
+        else:
+            # If nothing seen after 2 seconds, send CR in case prompt is waiting
+            if time.time() - last_poke > 2.0:
+                ser.write(b"\r")
+                last_poke = time.time()
+            time.sleep(0.1)
+
+    if not boot_detected:
+        print("[-] [Boot] Error: RomWBW bootloader prompt not detected within "
+              f"{timeout:.1f}s.")
+        print("    Tip: Ensure SC131 is powered on or press the reset button.")
+        return False
+
+    print("[+] [Boot] RomWBW bootloader prompt detected.")
+    time.sleep(0.3)
+
+    # Step 2: Send '2' to boot CP/M 2.2
+    print("[*] [Boot] Starting CP/M 2.2 (sending '2')...")
+    ser.reset_input_buffer()
+    ser.write(b"2\r")
+
+    # Step 3: Wait for CP/M 2.2 boot prompt
+    t0 = time.time()
+    cpm_booted = False
+    buf = b""
+    while time.time() - t0 < 15.0:
+        if ser.in_waiting:
+            chunk = ser.read(ser.in_waiting)
+            buf += chunk
+            # Check for drive prompt like A>, B>, C>, J>
+            if re.search(rb"[A-P]>", buf):
+                cpm_booted = True
+                break
+        time.sleep(0.05)
+
+    if not cpm_booted:
+        print("[-] [Boot] Error: CP/M 2.2 prompt not detected after "
+              "boot selection.")
+        return False
+
+    print("[+] [Boot] CP/M 2.2 boot prompt reached.")
+    time.sleep(0.3)
+
+    # Step 4: Switch to Drive A:
+    print("[*] [Boot] Ensuring Drive A: is active...")
+    ser.reset_input_buffer()
+    ser.write(b"A:\r")
+    t0 = time.time()
+    on_a = False
+    buf = b""
+    while time.time() - t0 < 5.0:
+        if ser.in_waiting:
+            buf += ser.read(ser.in_waiting)
+            if b"A>" in buf:
+                on_a = True
+                break
+        time.sleep(0.05)
+
+    if not on_a:
+        print("[-] [Boot] Warning: Drive A> prompt unconfirmed, continuing...")
+    else:
+        print("[+] [Boot] Drive A: active.")
+
+    # Step 5: Execute SUBMIT SE.SUB on A:
+    print(f"[*] [Boot] Executing 'SUBMIT SE.SUB' on A: drive to assign and cd "
+          f"to {drv}:...")
+    ser.reset_input_buffer()
+    ser.write(b"SUBMIT SE.SUB\r")
+
+    # Step 6: Wait for target drive prompt (e.g. J>)
+    t0 = time.time()
+    buf = b""
+    submit_done = False
+    while time.time() - t0 < 25.0:
+        if ser.in_waiting:
+            chunk = ser.read(ser.in_waiting)
+            buf += chunk
+            if expected_prompt in buf:
+                time.sleep(0.1)
+                if ser.in_waiting:
+                    buf += ser.read(ser.in_waiting)
+                submit_done = True
+                break
+        time.sleep(0.05)
+
+    if not submit_done:
+        print(f"[-] [Boot] Error: Did not reach {drv}> prompt after "
+              "SUBMIT SE.SUB.")
+        if buf:
+            out_str = buf.decode("ascii", errors="replace").strip()
+            print(f"    Console output: {repr(out_str[-200:])}")
+        return False
+
+    print(f"[+] [Boot] SUBMIT SE.SUB completed! Drive {drv}: active.")
+    ser.reset_input_buffer()
+    return True
 
 
 def ping_cpm_drive(ser, target_drive="J:", max_retries=3, timeout=3.0):
@@ -118,7 +300,8 @@ def ping_cpm_drive(ser, target_drive="J:", max_retries=3, timeout=3.0):
     drv = target_drive.upper().rstrip(":")
     expected_prompt = f"{drv}>".encode("ascii")
 
-    print(f"[*] [Step 1] Pinging CP/M console to confirm prompt at {drv}: drive...")
+    print(f"[*] [Step 1] Pinging CP/M console to confirm prompt at {drv}: "
+          "drive...")
 
     ser.reset_input_buffer()
     ser.reset_output_buffer()
@@ -142,13 +325,17 @@ def ping_cpm_drive(ser, target_drive="J:", max_retries=3, timeout=3.0):
                     if ser.in_waiting:
                         buf += ser.read(ser.in_waiting)
                     # Extract last line for confirmation display
-                    last_line = buf.decode("ascii", errors="replace").strip().splitlines()[-1]
-                    print(f"[+] Ping successful! Confirmed CP/M prompt: '{last_line}' (Drive {drv}: active)")
+                    last_line = buf.decode(
+                        "ascii", errors="replace"
+                    ).strip().splitlines()[-1]
+                    print(f"[+] Ping successful! Confirmed CP/M prompt: "
+                          f"'{last_line}' (Drive {drv}: active)")
                     ser.reset_input_buffer()
                     return True
             time.sleep(0.05)
 
-        print(f"[-] Ping attempt {attempt}/{max_retries} timed out waiting for '{drv}>'. Retrying...")
+        print(f"[-] Ping attempt {attempt}/{max_retries} timed out waiting "
+              f"for '{drv}>'. Retrying...")
         ser.reset_input_buffer()
 
     print(f"[-] Error: Could not confirm CP/M prompt at {drv}: drive after"
@@ -177,8 +364,8 @@ def consume_xm_banner(ser, duration=3.0):
         time.sleep(0.05)
 
     handshake = None
-    # Check if XM has already emitted a handshake byte ('C' or NAK 0x15) at the very end
-    # Note: RomWBW XM may emit 'C' (0x43) followed by 'K' (0x4B) for 1K announcement
+    # Check if XM emitted handshake byte ('C' or NAK 0x15) at the very end
+    # Note: RomWBW XM may emit 'C' (0x43) followed by 'K' (0x4B) for 1K
     if len(raw) >= 2 and raw[-2] == 0x43 and raw[-1] == 0x4B:  # 'CK'
         handshake = b'C'
         raw = raw[:-2]
@@ -233,10 +420,12 @@ def erase_cpm_file(ser, filename, target_drive="J:", timeout=3.0):
 
 
 def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
-               xm_drive="A:", files=None, erase=True):
+               xm_drive="A:", files=None, erase=True,
+               boot=False, exit_se=False):
     if serial is None or XMODEM is None:
         print("[-] Error: 'pyserial' and/or 'xmodem' are not installed.")
-        print("    Please run: source .venv/bin/activate && pip install pyserial xmodem")
+        print("    Please run: source .venv/bin/activate && "
+              "pip install pyserial xmodem")
         return False
 
     if not files:
@@ -249,7 +438,8 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
             return False
         bname = os.path.basename(f)
         if not is_cpm_83_compliant(bname):
-            print(f"[-] Refusing to XMODEM non-compliant CP/M 8:3 file: {bname}")
+            print(f"[-] Refusing to XMODEM non-compliant CP/M 8:3 file: "
+                  f"{bname}")
             return False
 
     print("============================================================")
@@ -261,6 +451,10 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
     print(f"[*] Target Drive         : {target_drive}")
     print(f"[*] XM Utility Drive     : {xm_drive}")
     print(f"[*] Erase Existing Files : {'YES' if erase else 'NO'}")
+    print(f"[*] SC131 Power-Up Boot  : "
+          f"{'YES (Option 2 + SUBMIT SE.SUB)' if boot else 'NO'}")
+    print(f"[*] Exit Running SE.COM  : "
+          f"{'YES (ESC*3 + Q)' if exit_se else 'NO'}")
     print(f"[*] Total Files to Send  : {len(files)}")
     print("------------------------------------------------------------")
     for idx, f in enumerate(files, 1):
@@ -284,10 +478,20 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
         ser.dtr = True
     except serial.SerialException as e:
         print(f"[-] Failed to open serial port {port}: {e}")
-        print("    Tip: Ensure Minicom or any other serial terminal application is closed.")
+        print("    Tip: Ensure Minicom or other serial terminal app is closed.")
         return False
 
     time.sleep(0.5)
+
+    # Optional Step 0a: Exit running SE.COM session if requested
+    if exit_se:
+        exit_running_se(ser)
+
+    # Optional Step 0b: Boot SC131 CP/M 2.2 and run SUBMIT SE.SUB if requested
+    if boot:
+        if not boot_sc131_cpm(ser, target_drive=target_drive):
+            ser.close()
+            return False
 
     # Step 1: Ping console and verify target drive prompt
     if not ping_cpm_drive(ser, target_drive=target_drive):
@@ -301,13 +505,15 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
     for idx, filepath in enumerate(files, 1):
         filename = os.path.basename(filepath)
         if not is_cpm_83_compliant(filename):
-            print(f"[-] Refusing to XMODEM non-compliant CP/M 8:3 file: {filename}")
+            print(f"[-] Refusing to XMODEM non-compliant CP/M 8:3 file: "
+                  f"{filename}")
             continue
         filesize = os.path.getsize(filepath)
 
-        print(f"\n[{idx}/{len(files)}] Transferring {filename} ({filesize} bytes)...")
+        print(f"\n[{idx}/{len(files)}] Transferring {filename} "
+              f"({filesize} bytes)...")
 
-        # 1. Erase destination file on CP/M target drive (XM refuses to overwrite existing files)
+        # 1. Erase destination file on CP/M target drive (XM will not overwrite)
         if erase:
             erase_cpm_file(ser, filename, target_drive=target_drive)
 
@@ -324,7 +530,8 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
 
         # Check if XM reported an error (e.g. file exists, disk full, etc.)
         if "++ File exists" in banner_text or "++ Error" in banner_text:
-            print(f"[-] XM reported error: Destination file could not be created!")
+            print("[-] XM reported error: Destination file could not be "
+                  "created!")
             ser.close()
             return False
 
@@ -350,11 +557,13 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
             ser.timeout = timeout
             return ser.write(data)
 
-        print("    -> Starting Python XMODEM transfer (RTS/CTS enabled, 1K blocks)...")
+        print("    -> Starting Python XMODEM transfer (RTS/CTS, 1K blocks)...")
         modem = XMODEM(getc, putc, mode='xmodem1k')
 
         with open(filepath, "rb") as fp:
-            success = modem.send(fp, retry=30, timeout=10, callback=progress_callback)
+            success = modem.send(
+                fp, retry=30, timeout=10, callback=progress_callback
+            )
 
         print("")
         if not success:
@@ -365,10 +574,12 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
         print(f"[+] {filename} successfully transferred and verified.")
         total_bytes_sent += filesize
 
-        # 4. Wait for CP/M to return to target drive prompt before sending next command
+        # 4. Wait for CP/M to return to target drive prompt before next command
         print(f"    -> Waiting for CP/M {target_drive} prompt...")
-        if not wait_for_cpm_prompt(ser, target_drive=target_drive, timeout=5.0):
-            print(f"[-] Warning: Did not detect {target_drive} prompt after {filename}, flushing console...")
+        if not wait_for_cpm_prompt(ser, target_drive=target_drive,
+                                   timeout=5.0):
+            print(f"[-] Warning: Did not detect {target_drive} prompt after "
+                  f"{filename}, flushing console...")
             ser.reset_input_buffer()
             ser.write(b"\r\n")
             time.sleep(0.5)
@@ -381,7 +592,8 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
     print(f"[+] Batch upload completed successfully!")
     print(f"[*] Files Transferred : {len(files)} to drive {target_drive}")
     print(f"[*] Total Data Sent   : {total_bytes_sent} bytes")
-    print(f"[*] Elapsed Time      : {elapsed:.1f} seconds (~{rate_kbs:.1f} KB/s)")
+    print(f"[*] Elapsed Time      : {elapsed:.1f} seconds "
+          f"(~{rate_kbs:.1f} KB/s)")
     print("============================================================")
     return True
 
@@ -394,7 +606,8 @@ def main():
     parser.add_argument(
         "files",
         nargs="*",
-        help="Optional specific files to transfer (default: auto-discover all *.COM and plugins in git repo)"
+        help="Optional specific files to transfer (default: auto-discover all "
+             "*.COM and plugins in git repo)"
     )
     parser.add_argument(
         "--com-only",
@@ -425,14 +638,31 @@ def main():
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="List discovered files to transfer and exit without opening serial port"
+        help="List discovered files to transfer and exit without opening "
+             "serial port"
     )
     parser.add_argument(
         "--no-erase",
         action="store_false",
         dest="erase",
         default=True,
-        help="Do not erase destination files on CP/M before transfer (default: erase existing files)"
+        help="Do not erase destination files on CP/M before transfer "
+             "(default: erase existing files)"
+    )
+    parser.add_argument(
+        "--boot", "--sc131-boot", "--power-up",
+        action="store_true",
+        dest="boot",
+        help="Wait for SC131 bootloader at power-up, start CP/M 2.2 "
+             "(option 2), and run 'SUBMIT SE.SUB' on A: drive to assign "
+             "and cd to target drive"
+    )
+    parser.add_argument(
+        "--exit-se", "--quit-se",
+        action="store_true",
+        dest="exit_se",
+        help="Exit a running SE.COM session using multiple ESC key presses "
+             "followed by 'Q' prior to transferring files"
     )
 
     args = parser.parse_args()
@@ -458,13 +688,16 @@ def main():
 
     if not target_files:
         print("[-] No valid CP/M 8:3 binary files found to transfer!")
-        print(f"    Searched for uppercase *.COM and plugins under: {script_dir}")
+        print(f"    Searched for uppercase *.COM and plugins under: "
+              f"{script_dir}")
         sys.exit(1)
 
     if args.dry_run:
         print("[*] Dry run mode. The following files would be transferred:")
         for idx, f in enumerate(target_files, 1):
-            print(f"  {idx:2d}. {os.path.basename(f):<16} ({os.path.getsize(f)} bytes) [{f}]")
+            bname = os.path.basename(f)
+            sz = os.path.getsize(f)
+            print(f"  {idx:2d}. {bname:<16} ({sz:>6d} bytes) [{f}]")
         sys.exit(0)
 
     # Normalize target drive letter (ensure trailing colon)
@@ -482,7 +715,9 @@ def main():
         target_drive=drive,
         xm_drive=xm_drv,
         files=target_files,
-        erase=args.erase
+        erase=args.erase,
+        boot=args.boot,
+        exit_se=args.exit_se
     )
 
     sys.exit(0 if success else 1)

@@ -377,6 +377,30 @@ def main():
                     os.path.join(plugin_dir, "markdown_100.bin"),
                     os.path.join(plugin_dir, "markdown_200.bin")], check=True)
 
+    # 13. Build ASMCONV.PRL (8KB Far RAM Assembler Dialect Converter)
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'asmconv_100.bin')}",
+                    os.path.join(plugin_dir, "asmconv.asm")], check=True)
+
+    asmconv_200_asm = os.path.join(plugin_dir, "asmconv_200.asm")
+    with open(os.path.join(plugin_dir, "asmconv.asm"), "r") as f:
+        src = f.read().replace("ORG\t0100H", "ORG\t0200H")
+    with open(asmconv_200_asm, "w") as f:
+        f.write(src)
+
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'asmconv_200.bin')}",
+                    asmconv_200_asm], check=True)
+    if os.path.exists(asmconv_200_asm):
+        os.remove(asmconv_200_asm)
+
+    subprocess.run([sys.executable, mkprl_bin, "-n", "ASMCONV",
+                    "-o", os.path.join(plugin_dir, "ASMCONV.PRL"),
+                    "--size", "8k", "--far", "--mutate", "--modal",
+                    "--has-about",
+                    os.path.join(plugin_dir, "asmconv_100.bin"),
+                    os.path.join(plugin_dir, "asmconv_200.bin")], check=True)
+
     # Clean up temporary binaries
     for tmp in ["rot13_100.bin", "rot13_200.bin", "wordcnt.bin",
                 "beautify_100.bin", "beautify_200.bin",
@@ -388,7 +412,8 @@ def main():
                 "help_100.bin", "help_200.bin",
                 "helpnext_100.bin", "helpnext_200.bin",
                 "nextfs_100.bin", "nextfs_200.bin",
-                "markdown_100.bin", "markdown_200.bin"]:
+                "markdown_100.bin", "markdown_200.bin",
+                "asmconv_100.bin", "asmconv_200.bin"]:
         p = os.path.join(plugin_dir, tmp)
         if os.path.exists(p):
             os.remove(p)
