@@ -1,6 +1,6 @@
 [package]
 name = "se-rs"
-version = "1.2.2"
+version = "1.2.3"
 edition = "2021"
 description = "SE (Screen Editor) - Linux Native Rust Profile"
 

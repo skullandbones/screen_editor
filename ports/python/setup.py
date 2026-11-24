@@ -7,7 +7,7 @@ from setuptools import setup, find_packages
 
 setup(
     name="se-editor",
-    version="1.2.2",
+    version="1.2.3",
     description="Native Python 3 Screen Editor for Linux",
     packages=find_packages(),
     python_requires=">=3.10",

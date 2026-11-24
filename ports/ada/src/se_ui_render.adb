@@ -841,7 +841,7 @@ package body Se_Ui_Render is
          when 1 =>
             return "               SE - Screen Editor";
          when 2 =>
-            return "        version 1.2.2 (2026-11-19) (Ada)";
+            return "        version 1.2.3 (2026-11-24) (Ada)";
          when 3 =>
             return "                 by Dean Jenkins";
          when 4 =>

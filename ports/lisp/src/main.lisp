@@ -1,7 +1,7 @@
 ;;; main.lisp - Entry point for SE Screen Editor (Common Lisp profile)
 (in-package :se-lisp)
 
-(defparameter *version* "1.2.2")
+(defparameter *version* "1.2.3")
 
 (defun print-usage (prog)
   (format t "SE.COM (v~A) - Screen Editor (Linux Native Profile)~%" *version*)
