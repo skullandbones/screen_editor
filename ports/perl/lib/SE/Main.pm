@@ -26,7 +26,7 @@ sub print_help {
 }
 
 sub print_version {
-    print STDOUT "SE - Screen Editor v1.2.3 (2026-11-19) (Perl)\n";
+    print STDOUT "SE - Screen Editor v1.2.3 (2026-11-24) (Perl)\n";
 }
 
 sub run {
