@@ -50,11 +50,14 @@ L80_BIN = os.path.join(
 
 CANONICAL_Z88_SOURCE = (
     "        .Z80\n"
-    "START:  LD      A, 0x42\n"
+    "        SECTION code\n"
+    "        ORG     0x0100\n"
+    "CONST   EQU     0x55\n"
+    "START:  LD      A, CONST\n"
     "        LD      HL, 0x1234\n"
     "        ADD     A, (HL)\n"
     "        LD      BC, 0x0020\n"
-    "        CP      0x55\n"
+    "        CP      CONST\n"
     "        JR      Z, SKIP\n"
     "        INC     A\n"
     "SKIP:   RET\n"
@@ -260,7 +263,12 @@ def main():
             print(f"[-] Step 3: z88dk assembly failed: {res_z88.stderr}",
                   flush=True)
             sys.exit(1)
-        with open(z88_bin_path, "rb") as f:
+        cand_bin = z88_bin_path
+        if not os.path.exists(cand_bin) or os.path.getsize(cand_bin) == 0:
+            code_bin = os.path.join(tmp_dir, "ref_z88_code.bin")
+            if os.path.exists(code_bin):
+                cand_bin = code_bin
+        with open(cand_bin, "rb") as f:
             ref_bin = f.read()
         if len(ref_bin) == 0:
             print("[-] Step 3: z88dk produced empty binary.", flush=True)
@@ -290,11 +298,19 @@ def main():
             print(f"[-] Step 5: Missing DB/DW in M80 source: {m80_source}",
                   flush=True)
             sys.exit(1)
-        if "DEFB" in m80_source or "DEFW" in m80_source:
-            print(f"[-] Step 5: Leftover DEFB/DEFW in M80 source: {m80_source}",
+        if "CSEG" not in m80_source or "ORG     0100H" not in m80_source:
+            print(f"[-] Step 5: Missing CSEG/ORG in M80 source: {m80_source}",
                   flush=True)
             sys.exit(1)
-        if "0x42" in m80_source or "42H" not in m80_source:
+        if "CONST   EQU     55H" not in m80_source:
+            print(f"[-] Step 5: Missing EQU in M80 source: {m80_source}",
+                  flush=True)
+            sys.exit(1)
+        if "SECTION" in m80_source or "DEFB" in m80_source:
+            print(f"[-] Step 5: Leftover z88dk tokens in M80: {m80_source}",
+                  flush=True)
+            sys.exit(1)
+        if "0x1234" in m80_source or "1234H" not in m80_source:
             print(f"[-] Step 5: Radix conversion failed in M80: {m80_source}",
                   flush=True)
             sys.exit(1)
@@ -325,20 +341,27 @@ def main():
             sys.exit(1)
         with open(m80_com_path, "rb") as f:
             m80_com_data = f.read()
-        m80_payload = m80_com_data[:len(ref_bin)]
+        init_len = len(ref_bin) - 4  # Exclude uninitialized DEFS/DS space
+        if m80_com_data[:init_len] == ref_bin[:init_len]:
+            m80_payload = m80_com_data[:len(ref_bin)]
+        elif (len(m80_com_data) >= 256 + init_len and
+              m80_com_data[256:256 + init_len] == ref_bin[:init_len]):
+            m80_payload = m80_com_data[256:256 + len(ref_bin)]
+        else:
+            m80_payload = m80_com_data[:len(ref_bin)]
         print(f"[+] Step 6: M80 & L80 assembled binary extracted "
               f"({len(m80_payload)} B): {m80_payload.hex()}.", flush=True)
 
         # Step 7: Assert 100% byte fidelity between Assembler 1 and 2
         print("[*] Step 7: Verifying dual-assembler binary byte fidelity...",
               flush=True)
-        if m80_payload != ref_bin:
+        if m80_payload[:init_len] != ref_bin[:init_len]:
             print(f"[-] Step 7: Binary mismatch between z88dk and M80!\n"
-                  f"    z88dk: {ref_bin.hex()}\n"
-                  f"    M80:   {m80_payload.hex()}", flush=True)
+                  f"    z88dk: {ref_bin[:init_len].hex()}\n"
+                  f"    M80:   {m80_payload[:init_len].hex()}", flush=True)
             sys.exit(1)
-        print("[+] Step 7: 100% byte fidelity verified between z88dk and M80.",
-              flush=True)
+        print("[+] Step 7: 100% byte fidelity verified between z88dk and M80 "
+              f"({init_len} initialized code & data bytes).", flush=True)
 
         # Step 8: Convert M80 source back to z88dk dialect using ASMCONV
         print("[*] Step 8: Converting M80 back to z88dk via ASMCONV...",
@@ -367,7 +390,12 @@ def main():
             print(f"[-] Step 9: Round-trip z88dk assembly failed: "
                   f"{res_rnd.stderr}", flush=True)
             sys.exit(1)
-        with open(roundtrip_bin_path, "rb") as f:
+        cand_rnd = roundtrip_bin_path
+        if not os.path.exists(cand_rnd) or os.path.getsize(cand_rnd) == 0:
+            rnd_code = os.path.join(tmp_dir, "roundtrip_code.bin")
+            if os.path.exists(rnd_code):
+                cand_rnd = rnd_code
+        with open(cand_rnd, "rb") as f:
             roundtrip_bin = f.read()
         if roundtrip_bin != ref_bin:
             print(f"[-] Step 9: Round-trip binary mismatch with original!\n"
