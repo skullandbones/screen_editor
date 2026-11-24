@@ -12,7 +12,7 @@ use SE::Editor;
 use SE::Render;
 
 sub print_help {
-    print STDOUT "SE - Screen Editor (v1.2.2)\n";
+    print STDOUT "SE - Screen Editor (v1.2.3)\n";
     print STDOUT "Linux Native Profile (Perl 5)\n\n";
     print STDOUT "Usage: se-pl [options] [filename]\n\n";
     print STDOUT "Options:\n";
@@ -26,7 +26,7 @@ sub print_help {
 }
 
 sub print_version {
-    print STDOUT "SE - Screen Editor v1.2.2 (2026-11-19) (Perl)\n";
+    print STDOUT "SE - Screen Editor v1.2.3 (2026-11-24) (Perl)\n";
 }
 
 sub run {
