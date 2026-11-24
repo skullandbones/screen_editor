@@ -58,7 +58,7 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (35 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.36 Open; 35 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13, 2.1.14, 2.1.16, 2.1.17, 2.1.18, 2.1.19, 2.1.21, 2.1.22,
   2.1.23, 2.1.24, 2.1.25, 2.1.26, 2.1.27, 2.1.28, 2.1.29, 2.1.30, 2.1.31,
@@ -606,6 +606,47 @@ have been resolved and archived.
       (`DO_OPEN_FILE_UI`). Validated via `tests/test_bug_2_1_35.py`,
       `tests/test_fatfs_slot.py`, `tests/test_fatfs_vfs_hook.py`, and
       `tests/test_fatfs_plugin.py`. CCP headroom preserved at +256 bytes.
+  - [ ] **Bug 2.1.36: Highlight Bar Horizontal Cursor Regression [OPEN]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.1, 14.2;
+      `tests/test_dir_highlight_nav.py`.
+    - *Issue*: In the Tier 1 Open File screen (`SE.COM`), when `<Tab>` is
+      pressed from the filename text box to enter directory highlight bar
+      navigation mode, pressing Left or Right cursor keys fails to move the
+      inverse highlight bar across directory columns. Instead of moving the
+      highlight bar across grid cells to neighboring filenames, the highlighted
+      text in-place mutates or updates to display the target filename while the
+      highlight bar remains stationary, failing to traverse the multi-column
+      display grid properly.
+    - *Test Harness Diagnostic Analysis (Why Navigation Testcase Failed)*:
+      - The regression was not caught by the automated test suite
+        (`tests/test_dir_highlight_nav.py`).
+      - In `tests/test_dir_highlight_nav.py` (Step 5), the test asserts
+        cursor movement by scanning the raw terminal output stream for the
+        presence of the ANSI inverse sequence containing the target filename
+        (e.g. `b"\x1b[7mNAV02.TXT   \x1b[0m"` and `b"C5:NAV02.TXT"` in
+        `out_right`).
+      - Because `DRAW_HL_ON` (`src/core/ui_browser.asm:7850-7887`) redraws
+        the entry text using `PRINT_PADDED_ENTRY_A` wrapped in
+        `TERM_INVERSE_ON` / `TERM_INVERSE_OFF` and auto-fills the filename
+        text box buffer (`INPUT_FILENAME_BUF`), the stream contains both the
+        ANSI inverted string and the text box update.
+      - However, the test did not verify the physical cursor positioning escape
+        sequences (`\x1b[<row>;<col>H`) or evaluate full screen grid cell
+        coordinates to ensure that the previously highlighted cell was restored
+        to normal video at its original coordinates while the new cell at the
+        target column was inverted. Consequently, string-matching in the
+        unparsed terminal buffer passed while the visual highlight bar on
+        screen failed to move.
+    - *Required Fix*:
+      1. Correct the column index calculation and cursor positioning in
+         `DNL_MOVE_LEFT`, `DNL_MOVE_RIGHT`, `PREP_HL_CELL`, and `DRAW_HL_OFF`
+         in `src/core/ui_browser.asm` so horizontal cursor keys accurately
+         relocate the inverse-video bar across grid columns.
+      2. Harden `tests/test_dir_highlight_nav.py` to parse 2D terminal screen
+         coordinates (similar to `parse_screen_grid` in
+         `tests/test_directory_navigation.py`), asserting exact inverse-video
+         cell coordinates rather than coarse substring matches in the terminal
+         stream.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
