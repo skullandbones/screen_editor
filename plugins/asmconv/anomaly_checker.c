@@ -162,8 +162,11 @@ static void build_fixed_line(const asm_line_parts_t *parts,
     }
 
     if (parts->has_mnemonic || mnem[0] != '\0') {
-        while (idx < 8 && idx + 1 < max_len) out[idx++] = ' ';
-        if (idx >= 8 && idx + 1 < max_len) out[idx++] = ' ';
+        if (idx < 8) {
+            while (idx < 8 && idx + 1 < max_len) out[idx++] = ' ';
+        } else if (idx + 1 < max_len) {
+            out[idx++] = ' ';
+        }
         size_t l = strlen(mnem);
         if (idx + l < max_len) {
             memcpy(out + idx, mnem, l);
@@ -172,8 +175,11 @@ static void build_fixed_line(const asm_line_parts_t *parts,
     }
 
     if (parts->has_operands || (ops && ops[0] != '\0')) {
-        while (idx < 16 && idx + 1 < max_len) out[idx++] = ' ';
-        if (idx >= 16 && idx + 1 < max_len) out[idx++] = ' ';
+        if (idx < 16) {
+            while (idx < 16 && idx + 1 < max_len) out[idx++] = ' ';
+        } else if (idx + 1 < max_len) {
+            out[idx++] = ' ';
+        }
         size_t l = strlen(ops);
         if (idx + l < max_len) {
             memcpy(out + idx, ops, l);
@@ -182,8 +188,11 @@ static void build_fixed_line(const asm_line_parts_t *parts,
     }
 
     if (parts->has_comment) {
-        while (idx < 32 && idx + 1 < max_len) out[idx++] = ' ';
-        if (idx >= 32 && idx + 1 < max_len) out[idx++] = ' ';
+        if (idx < 32) {
+            while (idx < 32 && idx + 1 < max_len) out[idx++] = ' ';
+        } else if (idx + 1 < max_len) {
+            out[idx++] = ' ';
+        }
         size_t l = strlen(parts->comment);
         if (idx + l < max_len) {
             memcpy(out + idx, parts->comment, l);

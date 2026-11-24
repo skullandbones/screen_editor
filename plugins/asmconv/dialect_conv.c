@@ -362,8 +362,11 @@ void asm_convert_line(const char *src, char *dst, size_t dst_max,
     }
 
     if (new_mnem && new_mnem[0] != '\0') {
-        while (idx < 8 && idx + 1 < dst_max) dst[idx++] = ' ';
-        if (idx >= 8 && idx + 1 < dst_max) dst[idx++] = ' ';
+        if (idx < 8) {
+            while (idx < 8 && idx + 1 < dst_max) dst[idx++] = ' ';
+        } else if (idx + 1 < dst_max) {
+            dst[idx++] = ' ';
+        }
         size_t l = strlen(new_mnem);
         if (idx + l < dst_max) {
             memcpy(dst + idx, new_mnem, l);
@@ -372,8 +375,11 @@ void asm_convert_line(const char *src, char *dst, size_t dst_max,
     }
 
     if (new_ops[0] != '\0') {
-        while (idx < 16 && idx + 1 < dst_max) dst[idx++] = ' ';
-        if (idx >= 16 && idx + 1 < dst_max) dst[idx++] = ' ';
+        if (idx < 16) {
+            while (idx < 16 && idx + 1 < dst_max) dst[idx++] = ' ';
+        } else if (idx + 1 < dst_max) {
+            dst[idx++] = ' ';
+        }
         size_t l = strlen(new_ops);
         if (idx + l < dst_max) {
             memcpy(dst + idx, new_ops, l);
@@ -382,8 +388,11 @@ void asm_convert_line(const char *src, char *dst, size_t dst_max,
     }
 
     if (parts.has_comment) {
-        while (idx < 32 && idx + 1 < dst_max) dst[idx++] = ' ';
-        if (idx >= 32 && idx + 1 < dst_max) dst[idx++] = ' ';
+        if (idx < 32) {
+            while (idx < 32 && idx + 1 < dst_max) dst[idx++] = ' ';
+        } else if (idx + 1 < dst_max) {
+            dst[idx++] = ' ';
+        }
         size_t l = strlen(parts.comment);
         if (idx + l < dst_max) {
             memcpy(dst + idx, parts.comment, l);
