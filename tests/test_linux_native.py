@@ -3457,8 +3457,8 @@ def test_bug_2_4_44_about_screen_canonical_layout():
             lang_tag = "(Python)"
         else:
             lang_tag = "(C)"
-        build_date = "2026-11-19"
-        expected_ver = f"version 1.2.2 ({build_date}) {lang_tag}"
+        build_date = "2026-11-24"
+        expected_ver = f"version 1.2.3 ({build_date}) {lang_tag}"
         expected_credits = (
             "Google Antigravity 2.26.0 & Gemini 3.8 FLASH"
         )
