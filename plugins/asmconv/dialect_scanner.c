@@ -177,6 +177,13 @@ void asm_scan_line_scores(const asm_line_parts_t *parts, int32_t *scores)
             scores[DIALECT_Z88DK] += 10;
         } else if (strcmp(m, "=") == 0) {
             scores[DIALECT_SJASMPLUS] += 10;
+        } else if (strcmp(m, "CSEG") == 0 || strcmp(m, "DSEG") == 0 ||
+                   strcmp(m, "ASEG") == 0) {
+            scores[DIALECT_M80] += 10;
+            scores[DIALECT_DRI8080] += 10;
+        } else if (strcmp(m, "SECTION") == 0) {
+            scores[DIALECT_Z88DK] += 10;
+            scores[DIALECT_SJASMPLUS] += 5;
         }
 
         /* Distinctive Intel 8080 Mnemonics */

@@ -57,6 +57,9 @@
 #define TOK_MNEM_ZILOG      21  /* Zilog Z80 opcode (LD, CP, JR, etc.) */
 #define TOK_LABEL_DOT       22  /* .local label */
 #define TOK_LABEL_DOLLAR    23  /* ?local / $$local label */
+#define TOK_DIR_CSEG        24  /* CSEG */
+#define TOK_DIR_DSEG        25  /* DSEG */
+#define TOK_DIR_SECTION     26  /* SECTION */
 
 /* Key Code Constants */
 #ifndef KEY_ENTER

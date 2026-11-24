@@ -174,7 +174,8 @@ static void build_fixed_line(const asm_line_parts_t *parts,
         }
     }
 
-    if (parts->has_operands || (ops && ops[0] != '\0')) {
+    int use_ops = new_ops ? (new_ops[0] != '\0') : parts->has_operands;
+    if (use_ops && ops && ops[0] != '\0') {
         if (idx < 16) {
             while (idx < 16 && idx + 1 < max_len) out[idx++] = ' ';
         } else if (idx + 1 < max_len) {
@@ -219,6 +220,7 @@ void asm_check_line_anomalies(uint16_t row, const asm_line_parts_t *parts,
 
         if (dominant == DIALECT_M80 || dominant == DIALECT_DRI8080) {
             const char *fixed_m = NULL;
+            const char *fixed_ops = NULL;
             uint8_t tok = TOK_NONE;
 
             if (strcmp(m, "DEFB") == 0) {
@@ -231,6 +233,16 @@ void asm_check_line_anomalies(uint16_t row, const asm_line_parts_t *parts,
                 fixed_m = "DB"; tok = TOK_DIR_BYTE;
             } else if (strcmp(m, "WORD") == 0) {
                 fixed_m = "DW"; tok = TOK_DIR_WORD;
+            } else if (strcasecmp(m, "SECTION") == 0) {
+                if (parts->has_operands &&
+                    (strncasecmp(parts->operands, "data", 4) == 0 ||
+                     strncasecmp(parts->operands, "bss", 3) == 0)) {
+                    fixed_m = "DSEG";
+                } else {
+                    fixed_m = "CSEG";
+                }
+                fixed_ops = "";
+                tok = TOK_DIR_SECTION;
             }
 
             if (fixed_m != NULL && res->anomaly_count < MAX_ANOMALIES) {
@@ -241,11 +253,12 @@ void asm_check_line_anomalies(uint16_t row, const asm_line_parts_t *parts,
                 anom->found_token = tok;
                 anom->expected_fam = dominant;
                 safe_copy_token(anom->token_str, m, sizeof(anom->token_str));
-                build_fixed_line(parts, fixed_m, NULL, anom->proposed_fix,
+                build_fixed_line(parts, fixed_m, fixed_ops, anom->proposed_fix,
                                  sizeof(anom->proposed_fix));
             }
         } else if (dominant == DIALECT_Z88DK) {
             const char *fixed_m = NULL;
+            const char *fixed_ops = NULL;
             uint8_t tok = TOK_NONE;
 
             if (strcmp(m, "DB") == 0) {
@@ -258,6 +271,10 @@ void asm_check_line_anomalies(uint16_t row, const asm_line_parts_t *parts,
                 fixed_m = "DEFB"; tok = TOK_DIR_BYTE;
             } else if (strcmp(m, "WORD") == 0) {
                 fixed_m = "DEFW"; tok = TOK_DIR_WORD;
+            } else if (strcasecmp(m, "CSEG") == 0) {
+                fixed_m = "SECTION"; fixed_ops = "code"; tok = TOK_DIR_CSEG;
+            } else if (strcasecmp(m, "DSEG") == 0) {
+                fixed_m = "SECTION"; fixed_ops = "data"; tok = TOK_DIR_DSEG;
             }
 
             if (fixed_m != NULL && res->anomaly_count < MAX_ANOMALIES) {
@@ -268,7 +285,7 @@ void asm_check_line_anomalies(uint16_t row, const asm_line_parts_t *parts,
                 anom->found_token = tok;
                 anom->expected_fam = dominant;
                 safe_copy_token(anom->token_str, m, sizeof(anom->token_str));
-                build_fixed_line(parts, fixed_m, NULL, anom->proposed_fix,
+                build_fixed_line(parts, fixed_m, fixed_ops, anom->proposed_fix,
                                  sizeof(anom->proposed_fix));
             }
         }

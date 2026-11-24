@@ -278,6 +278,7 @@ void asm_convert_line(const char *src, char *dst, size_t dst_max,
 
     if (!src || !dst || dst_max < 2) return;
     dst[0] = '\0';
+    new_ops[0] = '\0';
 
     asm_parse_line(src, &parts);
 
@@ -306,7 +307,16 @@ void asm_convert_line(const char *src, char *dst, size_t dst_max,
         new_mnem = parts.mnemonic;
 
         if (dst_dialect == DIALECT_M80 || dst_dialect == DIALECT_DRI8080) {
-            if (strcmp(parts.mnemonic, "DEFB") == 0 ||
+            if (strcasecmp(parts.mnemonic, "SECTION") == 0) {
+                if (parts.has_operands &&
+                    (strncasecmp(parts.operands, "data", 4) == 0 ||
+                     strncasecmp(parts.operands, "bss", 3) == 0)) {
+                    new_mnem = "DSEG";
+                } else {
+                    new_mnem = "CSEG";
+                }
+                parts.has_operands = 0;
+            } else if (strcmp(parts.mnemonic, "DEFB") == 0 ||
                 strcmp(parts.mnemonic, "BYTE") == 0) {
                 new_mnem = "DB";
             } else if (strcmp(parts.mnemonic, "DEFW") == 0 ||
@@ -318,8 +328,20 @@ void asm_convert_line(const char *src, char *dst, size_t dst_max,
                        strcmp(parts.mnemonic, "=") == 0) {
                 new_mnem = "EQU";
             }
+            if (strcmp(new_mnem, "EQU") == 0) {
+                size_t l = strlen(new_label);
+                if (l > 0 && new_label[l - 1] == ':') {
+                    new_label[l - 1] = '\0';
+                }
+            }
         } else if (dst_dialect == DIALECT_Z88DK) {
-            if (strcmp(parts.mnemonic, "DB") == 0 ||
+            if (strcasecmp(parts.mnemonic, "CSEG") == 0) {
+                new_mnem = "SECTION";
+                snprintf(new_ops, sizeof(new_ops), "code");
+            } else if (strcasecmp(parts.mnemonic, "DSEG") == 0) {
+                new_mnem = "SECTION";
+                snprintf(new_ops, sizeof(new_ops), "data");
+            } else if (strcmp(parts.mnemonic, "DB") == 0 ||
                 strcmp(parts.mnemonic, "BYTE") == 0) {
                 new_mnem = "DEFB";
             } else if (strcmp(parts.mnemonic, "DW") == 0 ||
@@ -331,7 +353,13 @@ void asm_convert_line(const char *src, char *dst, size_t dst_max,
                 new_mnem = "EQU";
             }
         } else if (dst_dialect == DIALECT_SJASMPLUS) {
-            if (strcmp(parts.mnemonic, "DEFB") == 0 ||
+            if (strcasecmp(parts.mnemonic, "CSEG") == 0) {
+                new_mnem = "SECTION";
+                snprintf(new_ops, sizeof(new_ops), "code");
+            } else if (strcasecmp(parts.mnemonic, "DSEG") == 0) {
+                new_mnem = "SECTION";
+                snprintf(new_ops, sizeof(new_ops), "data");
+            } else if (strcmp(parts.mnemonic, "DEFB") == 0 ||
                 strcmp(parts.mnemonic, "BYTE") == 0) {
                 new_mnem = "DB";
             } else if (strcmp(parts.mnemonic, "DEFW") == 0 ||
@@ -346,8 +374,7 @@ void asm_convert_line(const char *src, char *dst, size_t dst_max,
     }
 
     /* 3. Operands Translation */
-    new_ops[0] = '\0';
-    if (parts.has_operands) {
+    if (new_ops[0] == '\0' && parts.has_operands) {
         conv_translate_operands(parts.operands, new_ops, sizeof(new_ops),
                                 dst_dialect);
     }
