@@ -347,6 +347,151 @@ ABT_API_OK:
 	RET
 
 ;------------------------------------------------------------------------------
+; Helper: Check if 'H' at HL is preceded by a valid hex number (ending in hex
+; digit and containing at least one decimal digit 0..9).
+; In: HL = pointer to 'H' in HOST_ACTIVE_LINE_BUF
+; Returns: CY=0 if valid hex literal, CY=1 if identifier (e.g. register HL)
+; Preserves: HL, BC, DE
+;------------------------------------------------------------------------------
+CHECK_PREV_IS_HEX:
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	; Check if HL is at buffer start
+	LD	DE,(HOST_ACTIVE_LINE_BUF)
+	OR	A
+	SBC	HL,DE
+	JR	Z,CPIH_NO		; At start of line, cannot be trailing H
+	ADD	HL,DE			; Restore HL
+
+	; Check character immediately before 'H'
+	DEC	HL
+	LD	A,(HL)
+	CALL	IS_HEX_CHAR
+	JR	C,CPIH_NO		; Character before H is not hex digit
+
+	; Scan backwards across hex digits to verify at least one '0'..'9'
+	XOR	A
+	LD	(TMP_DIGIT_FOUND),A	; 0 = no decimal digit found yet
+CPIH_BACK_LOOP:
+	LD	A,(HL)
+	CP	'0'
+	JR	C,CPIH_CHECK_ALPHA
+	CP	'9'+1
+	JR	NC,CPIH_CHECK_ALPHA
+	LD	A,1
+	LD	(TMP_DIGIT_FOUND),A	; Found decimal digit!
+	JR	CPIH_STEP_BACK
+CPIH_CHECK_ALPHA:
+	CALL	IS_HEX_CHAR
+	JR	C,CPIH_CHECK_FOUND	; Reached delimiter/non-hex character
+CPIH_STEP_BACK:
+	; Check if we can step back further (compare HL with DE=buffer start)
+	OR	A
+	SBC	HL,DE
+	JR	Z,CPIH_CHECK_FOUND_RESTORE
+	ADD	HL,DE
+	DEC	HL
+	JR	CPIH_BACK_LOOP
+
+CPIH_CHECK_FOUND_RESTORE:
+	ADD	HL,DE
+CPIH_CHECK_FOUND:
+	POP	DE
+	POP	BC
+	POP	HL
+	LD	A,(TMP_DIGIT_FOUND)
+	OR	A
+	; If no decimal digit found (e.g. register HL), reject
+	JR	Z,CPIH_RET_NO
+
+	; Also check character AFTER 'H'
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	Z,CPIH_RET_YES		; EOL after 'H' -> valid
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	INC	BC
+	CALL	IS_DELIM_CHAR
+	JR	NZ,CPIH_RET_NO		; Character after 'H' is not delimiter
+
+CPIH_RET_YES:
+	OR	A			; CY=0 (valid hex)
+	RET
+
+CPIH_NO:
+	POP	DE
+	POP	BC
+	POP	HL
+CPIH_RET_NO:
+	SCF				; CY=1 (not hex)
+	RET
+
+;------------------------------------------------------------------------------
+; Helper: Check if character in A is hex digit ('0'..'9', 'A'..'F', 'a'..'f')
+; Returns: CY=0 if hex digit, CY=1 if not
+;------------------------------------------------------------------------------
+IS_HEX_CHAR:
+	CP	'0'
+	JR	C,IHC_NO
+	CP	'9'+1
+	JR	C,IHC_YES
+	CP	'A'
+	JR	C,IHC_NO
+	CP	'F'+1
+	JR	C,IHC_YES
+	CP	'a'
+	JR	C,IHC_NO
+	CP	'f'+1
+	JR	NC,IHC_NO
+IHC_YES:
+	OR	A
+	RET
+IHC_NO:
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; Helper: Check if character in A is delimiter
+; Returns: Z=1 if delimiter, Z=0 if not
+;------------------------------------------------------------------------------
+IS_DELIM_CHAR:
+	CP	' '
+	RET	Z
+	CP	9			; Tab
+	RET	Z
+	CP	','
+	RET	Z
+	CP	';'
+	RET	Z
+	CP	':'
+	RET	Z
+	CP	'+'
+	RET	Z
+	CP	'-'
+	RET	Z
+	CP	'*'
+	RET	Z
+	CP	'/'
+	RET	Z
+	CP	'('
+	RET	Z
+	CP	')'
+	RET	Z
+	CP	'['
+	RET	Z
+	CP	']'
+	RET	Z
+	CP	13			; CR
+	RET	Z
+	CP	10			; LF
+	RET	Z
+	OR	A			; Null (0)
+	RET
+
+;------------------------------------------------------------------------------
 ; Pass 1: Line Token Scoring
 ;------------------------------------------------------------------------------
 SCORE_LINE_TOKENS:
@@ -424,10 +569,12 @@ GOT_0X:
 NOT_0X:
 	; Check for trailing 'H' e.g. 100H or 0ABCDH -> M80 +8
 	CP	'H'
-	JR	Z,GOT_H
+	JR	Z,CHECK_H_HEX
 	CP	'h'
 	JR	NZ,SLT_NEXT
-GOT_H:
+CHECK_H_HEX:
+	CALL	CHECK_PREV_IS_HEX
+	JR	C,SLT_NEXT
 	PUSH	HL
 	LD	HL,(SCORE_M80)
 	LD	DE,8
@@ -558,10 +705,12 @@ CLA_CHECK_Z88DK:
 
 CLA_Z88_H:
 	CP	'H'
-	JR	Z,GOT_ANOM_H
+	JR	Z,CHECK_ANOM_H_HEX
 	CP	'h'
 	JR	NZ,CLA_NEXT
-GOT_ANOM_H:
+CHECK_ANOM_H_HEX:
+	CALL	CHECK_PREV_IS_HEX
+	JR	C,CLA_NEXT
 	LD	HL,(ANOMALY_COUNT)
 	INC	HL
 	LD	(ANOMALY_COUNT),HL
@@ -572,6 +721,278 @@ CLA_NEXT:
 	LD	A,B
 	OR	C
 	JR	NZ,CLA_LOOP
+	RET
+
+;------------------------------------------------------------------------------
+; Convert Current Line from Source to Target Dialect
+;------------------------------------------------------------------------------
+;------------------------------------------------------------------------------
+; Helper: Convert trailing H literal at (HL) to '0x' prefix at (DE)
+; In: HL = points to start of number in HOST_ACTIVE_LINE_BUF
+;     DE = points to current output position in CONV_LINE_BUF
+;     BC = remaining input characters in line
+; Out: If matched:
+;        HL advanced past trailing 'H'
+;        DE advanced past emitted '0x<HEX>'
+;        BC decremented by number of input characters consumed
+;        CY = 0 (success)
+;      If not matched:
+;        HL, DE, BC preserved
+;        CY = 1 (not a trailing H literal)
+;------------------------------------------------------------------------------
+CONV_TRAILING_H_TO_0X:
+	LD	A,(HL)
+	CP	'0'
+	JP	C,CTH_NO
+	CP	'9'+1
+	JP	NC,CTH_NO		; Must begin with digit '0'..'9'
+
+	; Lookahead scan to verify ends in 'H' / 'h' and followed by delim/EOL
+	PUSH	HL
+	PUSH	BC
+	XOR	A
+	LD	(TMP_HEX_LEN),A		; Hex digit counter
+CTH_SCAN:
+	LD	A,(HL)
+	CALL	IS_HEX_CHAR
+	JR	C,CTH_END_HEX
+	LD	A,(TMP_HEX_LEN)
+	INC	A
+	LD	(TMP_HEX_LEN),A
+	INC	HL
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,CTH_SCAN
+	; EOL reached without 'H'
+	JR	CTH_FAIL
+
+CTH_END_HEX:
+	CP	'H'
+	JR	Z,CTH_CHECK_FOLLOW
+	CP	'h'
+	JR	NZ,CTH_FAIL
+
+CTH_CHECK_FOLLOW:
+	; A is 'H' or 'h'. Check following char.
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	Z,CTH_MATCH		; EOL after H
+	INC	HL
+	LD	A,(HL)
+	CALL	IS_DELIM_CHAR
+	JR	NZ,CTH_FAIL
+
+CTH_MATCH:
+	POP	BC
+	POP	HL
+	; HL = start of number, BC = remaining input count
+	; TMP_HEX_LEN = count of hex digits before 'H'
+
+	; Strip leading '0' before A-F (e.g. 0ABCDH -> 0xABCD)
+	LD	A,(TMP_HEX_LEN)
+	CP	2
+	JR	C,CTH_EMIT_PREFIX
+	LD	A,(HL)
+	CP	'0'
+	JR	NZ,CTH_EMIT_PREFIX
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	'A'
+	JR	C,CTH_CHECK_LOW
+	CP	'F'+1
+	JR	C,CTH_STRIP_ZERO
+CTH_CHECK_LOW:
+	CP	'a'
+	JR	C,CTH_EMIT_PREFIX
+	CP	'f'+1
+	JR	NC,CTH_EMIT_PREFIX
+CTH_STRIP_ZERO:
+	INC	HL
+	DEC	BC
+	LD	A,(TMP_HEX_LEN)
+	DEC	A
+	LD	(TMP_HEX_LEN),A
+
+CTH_EMIT_PREFIX:
+	LD	A,'0'
+	LD	(DE),A
+	INC	DE
+	LD	A,'x'
+	LD	(DE),A
+	INC	DE
+
+	; Copy TMP_HEX_LEN digits from HL to DE, converting to uppercase
+	LD	A,(TMP_HEX_LEN)
+	LD	(TMP_CNT),A
+CTH_COPY_LOOP:
+	LD	A,(TMP_CNT)
+	OR	A
+	JR	Z,CTH_SKIP_H
+	LD	A,(HL)
+	CP	'a'
+	JR	C,CTH_PUT_DIGIT
+	CP	'f'+1
+	JR	NC,CTH_PUT_DIGIT
+	SUB	20H			; To uppercase
+CTH_PUT_DIGIT:
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	DEC	BC
+	LD	A,(TMP_CNT)
+	DEC	A
+	LD	(TMP_CNT),A
+	JR	CTH_COPY_LOOP
+
+CTH_SKIP_H:
+	; Now HL points to 'H'. Consume it!
+	INC	HL
+	DEC	BC
+	OR	A			; CY = 0
+	RET
+
+CTH_FAIL:
+	POP	BC
+	POP	HL
+CTH_NO:
+	SCF				; CY = 1
+	RET
+
+;------------------------------------------------------------------------------
+; Helper: Convert '0x' prefix at (HL) to trailing H at (DE)
+; In: HL = points to '0' in HOST_ACTIVE_LINE_BUF
+;     DE = points to current output position in CONV_LINE_BUF
+;     BC = remaining input characters in line
+; Out: If matched:
+;        HL advanced past hex digits
+;        DE advanced past emitted '<HEX>H'
+;        BC decremented by characters consumed
+;        CY = 0 (success)
+;      If not matched:
+;        HL, DE, BC preserved
+;        CY = 1
+;------------------------------------------------------------------------------
+CONV_PREFIX_0X_TO_H:
+	LD	A,(HL)
+	CP	'0'
+	JP	NZ,C0X_NO
+	; Check if at least 2 chars remain for '0x'
+	LD	A,B
+	OR	A
+	JR	NZ,C0X_CHECK_X
+	LD	A,C
+	CP	2
+	JP	C,C0X_NO
+C0X_CHECK_X:
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	'x'
+	JR	Z,C0X_SCAN_INIT
+	CP	'X'
+	JP	NZ,C0X_NO
+
+C0X_SCAN_INIT:
+	; Lookahead: verify >= 1 hex digit after '0x' before delimiter/EOL
+	PUSH	HL
+	PUSH	BC
+	INC	HL
+	INC	HL
+	DEC	BC
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	Z,C0X_FAIL		; '0x' at EOL without digits
+
+	XOR	A
+	LD	(TMP_HEX_LEN),A
+C0X_SCAN:
+	LD	A,(HL)
+	CALL	IS_HEX_CHAR
+	JR	C,C0X_END_HEX
+	LD	A,(TMP_HEX_LEN)
+	INC	A
+	LD	(TMP_HEX_LEN),A
+	INC	HL
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,C0X_SCAN
+	; EOL reached after hex digits -> valid!
+	JR	C0X_MATCH
+
+C0X_END_HEX:
+	; Encountered non-hex char: must be delimiter
+	CALL	IS_DELIM_CHAR
+	JR	NZ,C0X_FAIL
+	LD	A,(TMP_HEX_LEN)
+	OR	A
+	JR	Z,C0X_FAIL		; No hex digits found
+
+C0X_MATCH:
+	POP	BC
+	POP	HL
+	; HL = '0x...', BC = remaining count
+	; Skip '0x' from input
+	INC	HL
+	INC	HL
+	DEC	BC
+	DEC	BC
+
+	; If first hex digit is 'A'..'F' / 'a'..'f', prepend '0' for M80
+	LD	A,(HL)
+	CP	'A'
+	JR	C,C0X_CHECK_LOWER
+	CP	'F'+1
+	JR	C,C0X_PREPEND_ZERO
+C0X_CHECK_LOWER:
+	CP	'a'
+	JR	C,C0X_COPY_INIT
+	CP	'f'+1
+	JR	NC,C0X_COPY_INIT
+C0X_PREPEND_ZERO:
+	LD	A,'0'
+	LD	(DE),A
+	INC	DE
+
+C0X_COPY_INIT:
+	LD	A,(TMP_HEX_LEN)
+	LD	(TMP_CNT),A
+C0X_COPY_LOOP:
+	LD	A,(TMP_CNT)
+	OR	A
+	JR	Z,C0X_EMIT_H
+	LD	A,(HL)
+	CP	'a'
+	JR	C,C0X_PUT_DIGIT
+	CP	'f'+1
+	JR	NC,C0X_PUT_DIGIT
+	SUB	20H			; To uppercase
+C0X_PUT_DIGIT:
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	DEC	BC
+	LD	A,(TMP_CNT)
+	DEC	A
+	LD	(TMP_CNT),A
+	JR	C0X_COPY_LOOP
+
+C0X_EMIT_H:
+	LD	A,'H'
+	LD	(DE),A
+	INC	DE
+	OR	A			; CY = 0
+	RET
+
+C0X_FAIL:
+	POP	BC
+	POP	HL
+C0X_NO:
+	SCF				; CY = 1
 	RET
 
 ;------------------------------------------------------------------------------
@@ -594,60 +1015,73 @@ CONVERT_CURRENT_LINE:
 CCL_COPY_LOOP:
 	LD	A,(HL)
 	CP	';'
-	JR	Z,CCL_REST_COMMENT
+	JP	Z,CCL_REST_COMMENT
 
-	; Directive translation
 	LD	A,(TARGET_DIALECT)
 	CP	1			; Target is M80
-	JR	NZ,CCL_CHECK_TO_Z88
+	JR	Z,CCL_TARGET_M80
 
-	; Convert DEFB -> DB
+	; Target is z88dk (or sjasm)
+	; 1. Check if trailing H hex literal -> convert to 0xNN
+	CALL	CONV_TRAILING_H_TO_0X
+	JP	NC,CCL_CHECK_LOOP_END
+
+	; 2. Check directives DB, DW, DS -> DEFB, DEFW, DEFS
 	LD	A,(HL)
 	CP	'D'
-	JR	NZ,CCL_PUT
-	INC	HL
-	LD	A,(HL)
-	CP	'E'
-	JR	NZ,CCL_PUT_D
-	INC	HL
-	LD	A,(HL)
-	CP	'F'
-	JR	NZ,CCL_PUT_DE
-	INC	HL
-	LD	A,(HL)
-	CP	'B'
-	JR	NZ,CCL_PUT_DEF
+	JP	NZ,CCL_EMIT_BYTE
+	LD	A,B
+	OR	A
+	JR	NZ,CCL_Z88_DIR_CHECK
+	LD	A,C
+	CP	2
+	JP	C,CCL_EMIT_BYTE
 
-	; Emit "DB"
-	LD	A,'D'
-	LD	(DE),A
-	INC	DE
+CCL_Z88_DIR_CHECK:
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	'B'
+	JR	Z,CCL_EMIT_DEFB
+	CP	'W'
+	JR	Z,CCL_EMIT_DEFW
+	CP	'S'
+	JR	Z,CCL_EMIT_DEFS
+	JP	CCL_EMIT_BYTE
+
+CCL_EMIT_DEFB:
 	LD	A,'B'
-	LD	(DE),A
-	INC	DE
+	JR	CCL_EMIT_DEF_COMMON
+CCL_EMIT_DEFW:
+	LD	A,'W'
+	JR	CCL_EMIT_DEF_COMMON
+CCL_EMIT_DEFS:
+	LD	A,'S'
+CCL_EMIT_DEF_COMMON:
+	; Check character after 2nd char (must be delim or EOL)
+	PUSH	AF
 	INC	HL
-	JR	CCL_CHECK_MORE
-
-CCL_PUT_DEF:
-	DEC	HL
-CCL_PUT_DE:
-	DEC	HL
-CCL_PUT_D:
-	DEC	HL
-	LD	A,(HL)
-	JR	CCL_PUT
-
-CCL_CHECK_TO_Z88:
-	; Target is z88dk: Convert DB -> DEFB
-	LD	A,(HL)
-	CP	'D'
-	JR	NZ,CCL_PUT
 	INC	HL
+	DEC	BC
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	Z,CCL_EMIT_DEF_DO
 	LD	A,(HL)
-	CP	'B'
-	JR	NZ,CCL_PUT_D_ONLY
+	CALL	IS_DELIM_CHAR
+	JR	Z,CCL_EMIT_DEF_DO
+	; Not a delimiter: restore HL, BC
+	INC	BC
+	INC	BC
+	DEC	HL
+	DEC	HL
+	POP	AF
+	JP	CCL_EMIT_BYTE
 
-	; Emit "DEFB"
+CCL_EMIT_DEF_DO:
+	; Emit 'D','E','F',<suffix>
+	POP	AF
+	PUSH	AF
 	LD	A,'D'
 	LD	(DE),A
 	INC	DE
@@ -657,30 +1091,102 @@ CCL_CHECK_TO_Z88:
 	LD	A,'F'
 	LD	(DE),A
 	INC	DE
-	LD	A,'B'
+	POP	AF
 	LD	(DE),A
 	INC	DE
-	INC	HL
-	JR	CCL_CHECK_MORE
+	JR	CCL_CHECK_LOOP_END
 
-CCL_PUT_D_ONLY:
-	DEC	HL
+CCL_TARGET_M80:
+	; Target is M80
+	; 1. Check if prefix '0x' -> convert to trailing H
+	CALL	CONV_PREFIX_0X_TO_H
+	JP	NC,CCL_CHECK_LOOP_END
+
+	; 2. Check directives DEFB, DEFW, DEFS -> DB, DW, DS
 	LD	A,(HL)
+	CP	'D'
+	JP	NZ,CCL_EMIT_BYTE
+	LD	A,B
+	OR	A
+	JR	NZ,CCL_M80_DIR_CHECK
+	LD	A,C
+	CP	4
+	JP	C,CCL_EMIT_BYTE
 
-CCL_PUT:
-	LD	(DE),A
+CCL_M80_DIR_CHECK:
+	; Verify 'D', 'E', 'F'
+	PUSH	HL
 	INC	HL
-	INC	DE
+	LD	A,(HL)
+	CP	'E'
+	JR	NZ,CCL_M80_DIR_FAIL
+	INC	HL
+	LD	A,(HL)
+	CP	'F'
+	JR	NZ,CCL_M80_DIR_FAIL
+	INC	HL
+	LD	A,(HL)
+	CP	'B'
+	JR	Z,CCL_M80_GOT_SUFFIX
+	CP	'W'
+	JR	Z,CCL_M80_GOT_SUFFIX
+	CP	'S'
+	JR	Z,CCL_M80_GOT_SUFFIX
+CCL_M80_DIR_FAIL:
+	POP	HL
+	JP	CCL_EMIT_BYTE
 
-CCL_CHECK_MORE:
+CCL_M80_GOT_SUFFIX:
+	; A has 'B', 'W', or 'S'
+	PUSH	AF
+	INC	HL
+	; Check delimiter or EOL after 4th char
+	DEC	BC
+	DEC	BC
+	DEC	BC
 	DEC	BC
 	LD	A,B
 	OR	C
-	JR	NZ,CCL_COPY_LOOP
+	JR	Z,CCL_M80_DIR_DO
+	LD	A,(HL)
+	CALL	IS_DELIM_CHAR
+	JR	Z,CCL_M80_DIR_DO
+	; Not delimiter, restore
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	POP	AF
+	POP	HL
+	JP	CCL_EMIT_BYTE
+
+CCL_M80_DIR_DO:
+	POP	AF			; Suffix ('B', 'W', or 'S')
+	POP	HL			; Old HL discarded
+	; Emit 'D', <suffix>
+	PUSH	AF
+	LD	A,'D'
+	LD	(DE),A
+	INC	DE
+	POP	AF
+	LD	(DE),A
+	INC	DE
+	JR	CCL_CHECK_LOOP_END
+
+CCL_EMIT_BYTE:
+	LD	A,(HL)
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DEC	BC
+
+CCL_CHECK_LOOP_END:
+	LD	A,B
+	OR	C
+	JP	NZ,CCL_COPY_LOOP
 	JR	CCL_FINISH
 
 CCL_REST_COMMENT:
-	; Copy rest of comment verbatim
 	LD	A,(HL)
 	LD	(DE),A
 	INC	HL
@@ -693,14 +1199,12 @@ CCL_REST_COMMENT:
 CCL_FINISH:
 	XOR	A
 	LD	(DE),A
-	; Calculate new length into (HOST_CONV_LINE_LEN)
 	LD	HL,CONV_LINE_BUF
 	EX	DE,HL
 	OR	A
 	SBC	HL,DE			; HL = converted length
 	LD	(HOST_CONV_LINE_LEN),HL
 
-	; Copy converted buffer back to ACTIVE_LINE_BUF
 	LD	BC,HL
 	LD	HL,CONV_LINE_BUF
 	LD	DE,(HOST_ACTIVE_LINE_BUF)
@@ -713,8 +1217,10 @@ CCL_EMPTY:
 	LD	HL,0
 	LD	(HOST_CONV_LINE_LEN),HL
 	LD	HL,(HOST_ACTIVE_LINE_BUF)
-	LD	(HL),0
+	XOR	A
+	LD	(HL),A
 	RET
+
 
 ;------------------------------------------------------------------------------
 ; Update Modal Box Text
@@ -1005,3 +1511,6 @@ ROW_DETECTED_PTR:	DW	0
 ROW_STATUS_PTR:		DW	0
 HOST_CONV_LINE_LEN:	DW	0
 CONV_LINE_BUF:		DS	256
+TMP_DIGIT_FOUND:	DB	0
+TMP_HEX_LEN:		DB	0
+TMP_CNT:		DB	0
