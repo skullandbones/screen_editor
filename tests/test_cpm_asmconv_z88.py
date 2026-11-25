@@ -210,11 +210,11 @@ def main():
         print("[*] Step 7: Exiting dialect modal back to editor...", flush=True)
         drain_all(master, quiet_time=0.2)
         os.write(master, b"q")
-        ok, buf = read_until(master, b"conversion complete", timeout=8.0)
-        if ok:
+        ok, buf = read_until(master, b"C:TESTM80.ASM*", timeout=8.0)
+        if not ok and b"conversion complete" in buf:
             time.sleep(0.3)
             os.write(master, b"\r")
-        ok, buf = read_until(master, b"C:TESTM80.ASM*", timeout=8.0)
+            ok, buf = read_until(master, b"C:TESTM80.ASM*", timeout=8.0)
         if not ok:
             print(f"[-] Step 7: Modified indicator (*) missing: "
                   f"{repr(buf[-200:])}",
