@@ -1672,7 +1672,7 @@ void show_plugin_palette_ctx(uint8_t ctx)
             redraw_base_screen(ctx);
         }
         plugin_exec_slot(s_ppc_slot, s_ppc_act);
-        if (!s_ppc_modal) {
+        if (!s_ppc_modal || s_plugin_ret_code == 2) {
             break;
         }
         redraw_base_screen(ctx);
@@ -1757,7 +1757,7 @@ void show_plugin_palette_ctx(uint8_t ctx)
             redraw_base_screen(ctx);
         }
         plugin_exec_slot(slot, act);
-        if (!is_modal) {
+        if (!is_modal || s_plugin_ret_code == 2) {
             break;
         }
         redraw_base_screen(ctx);
