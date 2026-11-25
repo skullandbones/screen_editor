@@ -1823,6 +1823,7 @@ DCPP_LOOP:
 	; mark action as modal and pre-clear base screen.
 	LD B,A				; Save slot number in B
 	LD A,C
+	LD (POPUP_ACTION_INDEX),A	; Save action (0=Exec, 1=About)
 	OR A
 	JR NZ,DCPP_MARK_MODAL
 	PUSH BC
@@ -1873,10 +1874,10 @@ DCPP_RUN_SLOT:
 	JR Z,DCPP_EXIT_CTRL_Q
 	CP 2
 	JR Z,DCPP_DISMISS
-	LD A,(POPUP_ACTION_MODAL)
+	LD A,(POPUP_ACTION_INDEX)
 	OR A
-	JR Z,DCPP_DISMISS	; Non-modal Action 0: dismiss back to caller
-	; Modal Action: Redraw base screen & return to Ctrl+P menu
+	JR Z,DCPP_DISMISS	; Action 0 (plugin run): dismiss back to caller
+	; Action != 0 (About/Config): Redraw base screen & return to Ctrl+P menu
 	CALL REDRAW_BASE_SCREEN
 	JR DCPP_LOOP
 
