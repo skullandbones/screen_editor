@@ -1,16 +1,27 @@
 #!/usr/bin/env python3
 """
-test_cpm_diff_plugin.py - Automated End-to-End Test for DIFF.PRL Plugin:
-  1. Boot RomWBW CP/M-80 hardware emulator.
-  2. Verify DIFF.PRL in Plugin Manager with embedded About screen modal.
-  3. Launch SE.COM with DOCA.TXT (5 lines).
-  4. Trigger Context Plugin Menu (Ctrl+P) and select DIFF.PRL.
-  5. Verify Centered Tier 2 Modal Dialog for comparison filename input.
-  6. Accept DOCB.TXT comparison target.
-  7. Verify Split-Screen Diff Viewport with status indicators and footer.
-  8. Execute interactive merge command ('c') to copy hunk to Document A.
-  9. Exit diff viewport ('q'), save document (Ctrl+S), exit SE (Ctrl+Q).
- 10. Extract DOCA.TXT from disk image and assert byte-exact merged fidelity.
+test_cpm_diff_plugin.py - Automated Multi-Geometry Regression Suite for DIFF.PRL
+
+Validates DIFF.PRL across both standard 80x24 and modern 120x40 geometries:
+  Pass 1 (80x24 Classic Geometry):
+    1. Prepare test documents DOCA.TXT, DOCB.TXT, OTHER.TXT, and PLUGIN.CFG.
+    2. Boot RomWBW CP/M-80 emulator.
+    3. Verify DIFF.PRL in Plugin Manager with embedded About screen modal.
+    4. Launch SE.COM with DOCA.TXT (80x24 mode).
+    5. Trigger Context Plugin Menu (Ctrl+P) and select DIFF.PRL.
+    6. Verify canonical Tier 1 Compare File screen and submit OTHER.TXT.
+    7. Verify 80x24 split-screen diff viewport (79-col rule, row 24 footer).
+    8. Execute interactive merge command ('c') to copy hunk to Document A.
+    9. Exit diff viewport ('q'), save document (Ctrl+S), exit SE (Ctrl+Q).
+   10. Extract DOCA.TXT and assert byte-exact merge fidelity in 80x24.
+
+  Pass 2 (120x40 Modern Geometry):
+   11. Re-inject pristine documents and configure SE.CFG (SCREEN=120x40).
+   12. Boot RomWBW CP/M-80 emulator.
+   13. Launch SE.COM DOCA.TXT; assert 120x40 status bar layout on Row 40.
+   14. Trigger Ctrl+P; verify Compare File screen in 120-column layout.
+   15. Verify 120x40 diff viewport (119-col rule, row 40 footer).
+   16. Execute merge ('c'), save (Ctrl+S), exit, and audit byte fidelity.
 """
 
 import os
@@ -92,15 +103,7 @@ def drain_all(master_fd, quiet_time=0.1):
     return buf
 
 
-def main():
-    t_start = time.time()
-    (emu_bin, rom_file, img_file, se_bin,
-     cpmcp, cpmrm) = find_paths()
-    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-    # Step 1: Prepare test documents DOCA.TXT and DOCB.TXT
-    print("[*] Step 1: Preparing test documents and injecting disk...",
-          flush=True)
+def inject_test_files(img_file, repo_root, cpmcp, cpmrm, cfg_geom=None):
     doca_path = os.path.join(os.path.dirname(img_file), "DOCA.TXT")
     docb_path = os.path.join(os.path.dirname(img_file), "DOCB.TXT")
 
@@ -124,7 +127,6 @@ def main():
     with open(docb_path, "wb") as f:
         f.write(docb_content)
 
-    # Configure PLUGIN.CFG with DIFF.PRL in Slot 0
     cfg_path = os.path.join(os.path.dirname(img_file), "PLUGIN.CFG")
     cfg_lines = [
         b"SLOT0=DIFF.PRL\r\n",
@@ -144,10 +146,19 @@ def main():
     diff_prl = os.path.join(repo_root, "plugins", "DIFF.PRL")
     plug_prl = os.path.join(repo_root, "plugins", "PLUGIN.PRL")
 
-    # Inject into disks 0 and 3
+    se_cfg_path = os.path.join(os.path.dirname(img_file), "SE.CFG")
+    if cfg_geom:
+        se_cfg_text = f"# SE.CFG\r\nSCREEN={cfg_geom}\r\n".encode("ascii")
+        se_cfg_text += b"\x1a" * (128 - (len(se_cfg_text) % 128))
+        with open(se_cfg_path, "wb") as f:
+            f.write(se_cfg_text)
+
     for fmt in ["wbw_hd1k_0", "wbw_hd1k_3"]:
-        for f_del in ["0:DOCA.TXT", "0:DOCB.TXT", "0:OTHER.TXT",
-                      "0:DIFF.PRL", "0:PLUGIN.PRL", "0:PLUGIN.CFG"]:
+        del_list = ["0:DOCA.TXT", "0:DOCB.TXT", "0:OTHER.TXT",
+                    "0:DIFF.PRL", "0:PLUGIN.PRL", "0:PLUGIN.CFG"]
+        if cfg_geom:
+            del_list.append("0:SE.CFG")
+        for f_del in del_list:
             subprocess.run([cpmrm, "-f", fmt, img_file, f_del],
                            stderr=subprocess.DEVNULL)
         subprocess.run([cpmcp, "-f", fmt, img_file, doca_path,
@@ -162,11 +173,12 @@ def main():
                         "0:PLUGIN.PRL"], check=True)
         subprocess.run([cpmcp, "-f", fmt, img_file, cfg_path,
                         "0:PLUGIN.CFG"], check=True)
+        if cfg_geom:
+            subprocess.run([cpmcp, "-f", fmt, img_file, se_cfg_path,
+                            "0:SE.CFG"], check=True)
 
-    print("[+] Step 1: Disk injection completed with DOCA, DOCB, and DIFF.",
-          flush=True)
 
-    # Open PTY and boot RomWBW emulator
+def boot_emulator(emu_bin, rom_file, img_file):
     master, slave = os.openpty()
     tty.setraw(slave)
     os.set_blocking(master, False)
@@ -176,18 +188,51 @@ def main():
         stdin=slave, stdout=slave, stderr=slave, close_fds=True
     )
     os.close(slave)
+    return proc, master
 
+
+def shutdown_emulator(proc, master):
+    try:
+        proc.terminate()
+        proc.wait(timeout=2.0)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    os.close(master)
+
+
+def main():
+    t_start = time.time()
+    (emu_bin, rom_file, img_file, se_bin,
+     cpmcp, cpmrm) = find_paths()
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    # =========================================================================
+    # PASS 1: 80x24 Classic Screen Geometry Validation
+    # =========================================================================
+
+    # Step 1: Prepare test documents DOCA.TXT and DOCB.TXT
+    print("[*] Step 1: Preparing test documents and injecting disk (80x24)...",
+          flush=True)
+    inject_test_files(img_file, repo_root, cpmcp, cpmrm, cfg_geom="80x24")
+    print("[+] Step 1: Disk injection completed with DOCA, DOCB, and DIFF.",
+          flush=True)
+
+    proc, master = boot_emulator(emu_bin, rom_file, img_file)
     try:
         # Step 2: Boot RomWBW CP/M-80
-        print("[*] Step 2: Booting RomWBW CP/M emulator...", flush=True)
-        ok, out = read_until(master, b"Boot [H=Help]:", timeout=12.0)
+        print("[*] Step 2: Booting RomWBW CP/M emulator (80x24 pass)...",
+              flush=True)
+        ok, out = read_until(master, b"Boot [H=Help]:", timeout=20.0)
         if not ok:
             print(f"[-] Step 2: RomWBW boot prompt missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         time.sleep(0.5)
         os.write(master, b"c\r")
-        ok, out = read_until(master, b"B>", timeout=12.0)
+        ok, out = read_until(master, b"B>", timeout=20.0)
         if not ok:
             print(f"[-] Step 2: Drive B> prompt missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -215,7 +260,6 @@ def main():
             return 1
         drain_all(master)
 
-        # Press 'p' to open Plugin Manager
         time.sleep(0.5)
         os.write(master, b"p")
         ok, out = read_until(master, b"DIFF", timeout=12.0)
@@ -226,7 +270,6 @@ def main():
         time.sleep(0.5)
         drain_all(master)
 
-        # Press 'A' to open embedded About screen
         time.sleep(0.3)
         os.write(master, b"A")
         ok, out = read_until(master, b"ABOUT DIFF", timeout=12.0)
@@ -235,12 +278,10 @@ def main():
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
 
-        # Dismiss About modal
         time.sleep(0.3)
         os.write(master, b" ")
         drain_all(master)
 
-        # Exit Plugin Manager ('q') back to splash, then exit SE ('q')
         time.sleep(0.3)
         os.write(master, b"q")
         drain_all(master)
@@ -255,7 +296,8 @@ def main():
               flush=True)
 
         # Step 4: Launch SE.COM with DOCA.TXT
-        print("[*] Step 4: Launching SE.COM with DOCA.TXT...", flush=True)
+        print("[*] Step 4: Launching SE.COM with DOCA.TXT (80x24)...",
+              flush=True)
         time.sleep(0.5)
         os.write(master, b"se DOCA.TXT\r")
         ok, out = read_until(master, b"^K: Editor keys", timeout=30.0)
@@ -277,7 +319,6 @@ def main():
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
 
-        # Press Enter / '0'+Enter to execute Slot 0 (DIFF.PRL)
         time.sleep(0.3)
         os.write(master, b"0\r")
         ok, out = read_until(master, b"Enter filename to compare:",
@@ -296,7 +337,7 @@ def main():
         os.write(master, b"\r")
 
         # Step 7: Verify Split-Screen Diff Viewport
-        print("[*] Step 7: Verifying Split-Screen Diff Viewport display...",
+        print("[*] Step 7: Verifying 80x24 Diff Viewport display...",
               flush=True)
         ok, out = read_until(master, b"Copy to A", timeout=15.0)
         if not ok:
@@ -307,19 +348,22 @@ def main():
             print(f"[-] Step 7: Diff header missing in viewport. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        print("[+] Step 7: Split-screen diff viewport successfully displayed.",
+        expected_sep_80 = b"-" * 39 + b"+" + b"-" * 39
+        if expected_sep_80 not in out:
+            print(f"[-] Step 7: 80-col separator rule missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        print("[+] Step 7: 80x24 split-screen diff viewport verified.",
               flush=True)
 
-        # Step 8: Execute interactive merge ('c') to copy hunk to Doc A
+        # Step 8: Execute interactive merge command ('c')
         print("[*] Step 8: Executing interactive merge command ('c')...",
               flush=True)
         time.sleep(0.5)
-        # Navigate down to modified line (row 2)
         os.write(master, b"j")
         time.sleep(0.2)
         os.write(master, b"j")
         time.sleep(0.2)
-        # Press 'c' to copy line from Doc B into Doc A
         os.write(master, b"c")
         time.sleep(0.5)
         drain_all(master)
@@ -336,7 +380,6 @@ def main():
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
 
-        # Dismiss Ctrl+P popup back to editor
         time.sleep(0.3)
         os.write(master, b"\x1b")
         ok, out = read_until(master, b"^K: Editor keys", timeout=12.0)
@@ -345,7 +388,6 @@ def main():
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
 
-        # Save document: Ctrl+S
         time.sleep(0.3)
         os.write(master, b"\x13")
         ok, out = read_until(master, b"Enter filename to save:", timeout=10.0)
@@ -367,20 +409,20 @@ def main():
         time.sleep(0.3)
         drain_all(master)
 
-        # Exit editor: Ctrl+Q
         os.write(master, b"\x11")
         ok, out = read_until(master, b"C>", timeout=12.0)
         if not ok:
             print(f"[-] Step 9: Failed to exit to CP/M prompt. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        print("[+] Step 9: Document saved and editor exited cleanly.",
+        print("[+] Step 9: Document saved and editor exited cleanly (80x24).",
               flush=True)
 
         # Step 10: Extract DOCA.TXT and assert byte-exact merged content
         print("[*] Step 10: Extracting DOCA.TXT and auditing merge fidelity...",
               flush=True)
-        extracted_path = os.path.join(os.path.dirname(img_file), "DOCA_OUT.TXT")
+        extracted_path = os.path.join(os.path.dirname(img_file),
+                                      "DOCA_OUT.TXT")
         if os.path.exists(extracted_path):
             os.remove(extracted_path)
         subprocess.run([cpmcp, "-f", "wbw_hd1k_0", img_file, "0:DOCA.TXT",
@@ -389,26 +431,204 @@ def main():
         with open(extracted_path, "rb") as f:
             saved_bytes = f.read()
 
-        # Check for merged line from Doc B
         expected_line = b"Line 3: Beta modified in B"
         if expected_line not in saved_bytes:
             print(f"[-] Step 10: Merged line missing in saved file. "
                   f"Content: {repr(saved_bytes)}", flush=True)
             return 1
 
-        print("[+] Step 10: Byte fidelity verified. Document A contains "
-              "merged line from Document B.", flush=True)
+        print("[+] Step 10: Byte fidelity verified for 80x24 geometry.",
+              flush=True)
 
     finally:
-        try:
-            proc.terminate()
-            proc.wait(timeout=2.0)
-        except Exception:
-            try:
-                proc.kill()
-            except Exception:
-                pass
-        os.close(master)
+        shutdown_emulator(proc, master)
+
+    # =========================================================================
+    # PASS 2: 120x40 Modern Screen Geometry Validation
+    # =========================================================================
+
+    # Step 11: Re-inject pristine test documents and configure 120x40 in SE.CFG
+    print("[*] Step 11: Preparing test documents and SE.CFG (120x40)...",
+          flush=True)
+    inject_test_files(img_file, repo_root, cpmcp, cpmrm, cfg_geom="120x40")
+    print("[+] Step 11: Disk injection completed with 120x40 SE.CFG.",
+          flush=True)
+
+    proc, master = boot_emulator(emu_bin, rom_file, img_file)
+    try:
+        # Step 12: Boot RomWBW CP/M-80 for 120x40 pass
+        print("[*] Step 12: Booting RomWBW CP/M emulator (120x40 pass)...",
+              flush=True)
+        ok, out = read_until(master, b"Boot [H=Help]:", timeout=20.0)
+        if not ok:
+            print(f"[-] Step 12: RomWBW boot prompt missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.5)
+        os.write(master, b"c\r")
+        ok, out = read_until(master, b"B>", timeout=20.0)
+        if not ok:
+            print(f"[-] Step 12: Drive B> prompt missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.5)
+        os.write(master, b"c:\r")
+        ok, out = read_until(master, b"C>", timeout=12.0)
+        if not ok:
+            print(f"[-] Step 12: Drive C> prompt missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.5)
+        drain_all(master)
+        print("[+] Step 12: CP/M prompt ready on drive C: for 120x40 pass.",
+              flush=True)
+
+        # Step 13: Launch SE.COM with DOCA.TXT in 120x40 mode
+        print("[*] Step 13: Launching SE.COM DOCA.TXT in 120x40 mode...",
+              flush=True)
+        time.sleep(0.5)
+        os.write(master, b"se DOCA.TXT\r")
+        ok, out = read_until(master, b"^K: Editor keys", timeout=30.0)
+        if not ok:
+            print(f"[-] Step 13: Editor keys bar missing in 120x40. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"120x40" not in out:
+            print(f"[-] Step 13: 120x40 geometry indicator missing in bar. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[40;1H" not in out:
+            print(f"[-] Step 13: Status bar row 40 positioning missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        drain_all(master)
+        print("[+] Step 13: SE.COM verified running in 120x40 on Row 40.",
+              flush=True)
+
+        # Step 14: Trigger Ctrl+P and verify Compare File screen in 120x40
+        print("[*] Step 14: Launching DIFF.PRL and verifying 120x40 Compare...",
+              flush=True)
+        time.sleep(0.5)
+        os.write(master, b"\x10")
+        ok, out = read_until(master, b"DIFF", timeout=10.0)
+        if not ok:
+            print(f"[-] Step 14: DIFF missing in Ctrl+P menu. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+
+        time.sleep(0.3)
+        os.write(master, b"0\r")
+        ok, out = read_until(master, b"Enter filename to compare:",
+                             timeout=15.0)
+        if not ok or b"COMPARE FILE" not in out:
+            print(f"[-] Step 14: Compare File screen missing in 120x40. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        print("[+] Step 14: Compare File screen displayed in 120x40 layout.",
+              flush=True)
+
+        # Step 15: Accept OTHER.TXT and verify 120x40 Diff Viewport
+        print("[*] Step 15: Verifying 120x40 Diff Viewport display...",
+              flush=True)
+        time.sleep(0.5)
+        os.write(master, b"\r")
+        ok, out = read_until(master, b"Copy to A", timeout=15.0)
+        if not ok:
+            print(f"[-] Step 15: Diff viewport footer missing in 120x40. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"[DIFF] Doc A:" not in out:
+            print(f"[-] Step 15: Diff header missing in 120x40 viewport. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[40;1H" not in out:
+            print(f"[-] Step 15: Footer on Row 40 missing in 120x40. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        expected_sep_120 = b"-" * 59 + b"+" + b"-" * 59
+        if expected_sep_120 not in out:
+            print(f"[-] Step 15: 120-col separator rule missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        print("[+] Step 15: 120x40 diff viewport verified (119-col rule, "
+              "Row 40 footer).", flush=True)
+
+        # Step 16: Interactive merge, save, and byte fidelity in 120x40
+        print("[*] Step 16: Merging hunk and verifying 120x40 byte fidelity...",
+              flush=True)
+        time.sleep(0.5)
+        os.write(master, b"j")
+        time.sleep(0.2)
+        os.write(master, b"j")
+        time.sleep(0.2)
+        os.write(master, b"c")
+        time.sleep(0.5)
+        drain_all(master)
+
+        time.sleep(0.3)
+        os.write(master, b"q")
+        ok, out = read_until(master, b"Select", timeout=10.0)
+        if not ok:
+            print(f"[-] Step 16: Failed to exit diff viewport in 120x40. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+
+        time.sleep(0.3)
+        os.write(master, b"\x1b")
+        ok, out = read_until(master, b"^K: Editor keys", timeout=12.0)
+        if not ok:
+            print(f"[-] Step 16: Failed to return to editor in 120x40. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+
+        time.sleep(0.3)
+        os.write(master, b"\x13")
+        ok, out = read_until(master, b"Enter filename to save:", timeout=10.0)
+        if not ok:
+            print(f"[-] Step 16: Save prompt missing in 120x40. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.2)
+        os.write(master, b"\r")
+        ok, resp = read_until(master, b"Overwrite?", timeout=3.0)
+        if ok:
+            time.sleep(0.1)
+            os.write(master, b"y")
+        ok, out = read_until(master, b"^K: Editor keys", timeout=10.0)
+        if not ok:
+            print(f"[-] Step 16: Failed to return to editor after save. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.3)
+        drain_all(master)
+
+        os.write(master, b"\x11")
+        ok, out = read_until(master, b"C>", timeout=12.0)
+        if not ok:
+            print(f"[-] Step 16: Failed to exit to CP/M prompt in 120x40. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+
+        extracted_path_120 = os.path.join(os.path.dirname(img_file),
+                                          "DOCA_OUT_120.TXT")
+        if os.path.exists(extracted_path_120):
+            os.remove(extracted_path_120)
+        subprocess.run([cpmcp, "-f", "wbw_hd1k_0", img_file, "0:DOCA.TXT",
+                        extracted_path_120], check=True)
+
+        with open(extracted_path_120, "rb") as f:
+            saved_bytes_120 = f.read()
+
+        if expected_line not in saved_bytes_120:
+            print(f"[-] Step 16: Merged line missing in 120x40 saved file. "
+                  f"Content: {repr(saved_bytes_120)}", flush=True)
+            return 1
+
+        print("[+] Step 16: Document saved and byte fidelity verified in "
+              "120x40 geometry.", flush=True)
+
+    finally:
+        shutdown_emulator(proc, master)
 
     elapsed = time.time() - t_start
     print(f"[+] All DIFF plugin tests PASSED in {elapsed:.2f}s!", flush=True)
