@@ -401,6 +401,30 @@ def main():
                     os.path.join(plugin_dir, "asmconv_100.bin"),
                     os.path.join(plugin_dir, "asmconv_200.bin")], check=True)
 
+    # 14. Build DIFF.PRL (16KB Far RAM Visual Diff & Interactive Merge)
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'diff_100.bin')}",
+                    os.path.join(plugin_dir, "diff.asm")], check=True)
+
+    diff_200_asm = os.path.join(plugin_dir, "diff_200.asm")
+    with open(os.path.join(plugin_dir, "diff.asm"), "r") as f:
+        src = f.read().replace("ORG\t0100H", "ORG\t0200H")
+    with open(diff_200_asm, "w") as f:
+        f.write(src)
+
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'diff_200.bin')}",
+                    diff_200_asm], check=True)
+    if os.path.exists(diff_200_asm):
+        os.remove(diff_200_asm)
+
+    subprocess.run([sys.executable, mkprl_bin, "-n", "DIFF",
+                    "-o", os.path.join(plugin_dir, "DIFF.PRL"),
+                    "--size", "16k", "--far", "--mutate", "--modal",
+                    "--has-about",
+                    os.path.join(plugin_dir, "diff_100.bin"),
+                    os.path.join(plugin_dir, "diff_200.bin")], check=True)
+
     # Clean up temporary binaries
     for tmp in ["rot13_100.bin", "rot13_200.bin", "wordcnt.bin",
                 "beautify_100.bin", "beautify_200.bin",
@@ -413,7 +437,8 @@ def main():
                 "helpnext_100.bin", "helpnext_200.bin",
                 "nextfs_100.bin", "nextfs_200.bin",
                 "markdown_100.bin", "markdown_200.bin",
-                "asmconv_100.bin", "asmconv_200.bin"]:
+                "asmconv_100.bin", "asmconv_200.bin",
+                "diff_100.bin", "diff_200.bin"]:
         p = os.path.join(plugin_dir, tmp)
         if os.path.exists(p):
             os.remove(p)
@@ -448,6 +473,8 @@ def main():
     print(f"    - {os.path.join(plugin_dir, 'HELPNEXT.OVL')}")
     print(f"    - {os.path.join(plugin_dir, 'NEXTFS.PRL')}")
     print(f"    - {os.path.join(plugin_dir, 'MARKDOWN.PRL')}")
+    print(f"    - {os.path.join(plugin_dir, 'ASMCONV.PRL')}")
+    print(f"    - {os.path.join(plugin_dir, 'DIFF.PRL')}")
 
 if __name__ == "__main__":
     main()
