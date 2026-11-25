@@ -531,7 +531,7 @@ SLT_LOOP:
 	CP	';'
 	RET	Z			; Comment reached, finish line
 
-	; Check for "DEFB"
+	; Check for "DEFB", "DEFW", "DEFS"
 	CP	'D'
 	JR	NZ,NOT_DEFB
 	INC	HL
@@ -545,8 +545,13 @@ SLT_LOOP:
 	INC	HL
 	LD	A,(HL)
 	CP	'B'
+	JR	Z,GOT_DEF_SCORE
+	CP	'W'
+	JR	Z,GOT_DEF_SCORE
+	CP	'S'
 	JR	NZ,SLT_NEXT
-	; Found DEFB -> z88dk +10
+GOT_DEF_SCORE:
+	; Found DEFB/DEFW/DEFS -> z88dk +10
 	PUSH	HL
 	LD	HL,(SCORE_Z88DK)
 	LD	DE,10
@@ -557,8 +562,13 @@ SLT_LOOP:
 
 CHECK_DB:
 	CP	'B'
+	JR	Z,GOT_D_SCORE
+	CP	'W'
+	JR	Z,GOT_D_SCORE
+	CP	'S'
 	JR	NZ,SLT_NEXT
-	; Found DB -> M80 +10
+GOT_D_SCORE:
+	; Found DB/DW/DS -> M80 +10
 	PUSH	HL
 	LD	HL,(SCORE_M80)
 	LD	DE,10
@@ -607,7 +617,7 @@ SLT_NEXT:
 	DEC	BC
 	LD	A,B
 	OR	C
-	JR	NZ,SLT_LOOP
+	JP	NZ,SLT_LOOP
 	RET
 
 ;------------------------------------------------------------------------------
@@ -672,7 +682,7 @@ CLA_LOOP:
 	CP	1			; M80 dominant
 	JR	NZ,CLA_CHECK_Z88DK
 
-	; If M80: DEFB or 0x is an anomaly
+	; If M80: DEFB, DEFW, DEFS, or 0x is an anomaly
 	LD	A,(HL)
 	CP	'D'
 	JR	NZ,CLA_M80_0X
@@ -687,8 +697,13 @@ CLA_LOOP:
 	INC	HL
 	LD	A,(HL)
 	CP	'B'
+	JR	Z,GOT_M80_DEF_ANOM
+	CP	'W'
+	JR	Z,GOT_M80_DEF_ANOM
+	CP	'S'
 	JR	NZ,CLA_NEXT
-	; Encountered DEFB in M80!
+GOT_M80_DEF_ANOM:
+	; Encountered DEFB/DEFW/DEFS in M80!
 	LD	HL,(ANOMALY_COUNT)
 	INC	HL
 	LD	(ANOMALY_COUNT),HL
@@ -710,14 +725,19 @@ GOT_ANOM_0X:
 	JR	CLA_NEXT
 
 CLA_CHECK_Z88DK:
-	; If z88dk: DB or trailing H is an anomaly
+	; If z88dk: DB, DW, DS, or trailing H is an anomaly
 	LD	A,(HL)
 	CP	'D'
 	JR	NZ,CLA_Z88_H
 	INC	HL
 	LD	A,(HL)
 	CP	'B'
+	JR	Z,GOT_Z88_D_ANOM
+	CP	'W'
+	JR	Z,GOT_Z88_D_ANOM
+	CP	'S'
 	JR	NZ,CLA_NEXT
+GOT_Z88_D_ANOM:
 	LD	HL,(ANOMALY_COUNT)
 	INC	HL
 	LD	(ANOMALY_COUNT),HL

@@ -416,6 +416,56 @@ def main():
         print(f"[+] Step 8: Large inconsistent source converted and "
               f"assembled ({large_sz} B).", flush=True)
 
+        # Step 9: Verify [H] Harmonize resolves all anomalies to consistent
+        print("[*] Step 9: Testing [H] Harmonize on inconsistent document...",
+              flush=True)
+        harm_file = os.path.join(tmp_dir, "harm_test.asm")
+        with open(harm_file, "w") as f:
+            f.write(INCONSISTENT_SRC)
+
+        cap_h = run_se_session(tmp_dir, harm_file, [
+            b"\x10",  # Ctrl+P
+            b"\r",    # Execute ASMCONV
+            b"H",     # Option [H]: Harmonize Anomalies
+            b"\r",    # Clear completion modal
+            b"\x1b",  # Exit dialect main modal
+            b"\x13",  # Ctrl+S
+            b"\r",
+            b"y",
+            b"\x11",
+        ])
+
+        if b"Harmonizing Dialect Anomalies" not in cap_h:
+            print(f"[-] Step 9: Harmonize wait modal missing: "
+                  f"{repr(cap_h[-300:])}", flush=True)
+            sys.exit(1)
+        if b"Harmonization Complete" not in cap_h:
+            print(f"[-] Step 9: Harmonization complete modal missing: "
+                  f"{repr(cap_h[-300:])}", flush=True)
+            sys.exit(1)
+        if b"0 ANOMALIES" not in cap_h:
+            print(f"[-] Step 9: Re-scan did not report 0 ANOMALIES after [H]: "
+                  f"{repr(cap_h[-300:])}", flush=True)
+            sys.exit(1)
+        if b"CONSISTENT" not in cap_h:
+            print(f"[-] Step 9: Re-scan did not report CONSISTENT after [H]: "
+                  f"{repr(cap_h[-300:])}", flush=True)
+            sys.exit(1)
+
+        with open(harm_file, "r") as f:
+            harm_converted = f.read()
+
+        if "DB " in harm_converted or "DW " in harm_converted:
+            print(f"[-] Step 9: Leftover DB/DW in harmonized file: "
+                  f"{harm_converted}", flush=True)
+            sys.exit(1)
+        if "1200H" in harm_converted or "0ABCDH" in harm_converted:
+            print(f"[-] Step 9: Leftover ...H in harmonized file: "
+                  f"{harm_converted}", flush=True)
+            sys.exit(1)
+        print("[+] Step 9: Harmonize successfully produced 100% consistent "
+              "document.", flush=True)
+
     finally:
         shutil.rmtree(tmp_dir)
 

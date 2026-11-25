@@ -209,6 +209,7 @@ void asm_check_line_anomalies(uint16_t row, const asm_line_parts_t *parts,
                              uint8_t dominant, asm_detection_result_t *res)
 {
     asm_anomaly_t *anom;
+    const char *line_fixed_m = NULL;
     char converted_ops[ASM_LINE_MAX];
 
     if (!parts || !res) return;
@@ -252,6 +253,7 @@ void asm_check_line_anomalies(uint16_t row, const asm_line_parts_t *parts,
                 anom->anomaly_type = ANOMALY_DIRECTIVE;
                 anom->found_token = tok;
                 anom->expected_fam = dominant;
+                line_fixed_m = fixed_m;
                 safe_copy_token(anom->token_str, m, sizeof(anom->token_str));
                 build_fixed_line(parts, fixed_m, fixed_ops, anom->proposed_fix,
                                  sizeof(anom->proposed_fix));
@@ -284,6 +286,7 @@ void asm_check_line_anomalies(uint16_t row, const asm_line_parts_t *parts,
                 anom->anomaly_type = ANOMALY_DIRECTIVE;
                 anom->found_token = tok;
                 anom->expected_fam = dominant;
+                line_fixed_m = fixed_m;
                 safe_copy_token(anom->token_str, m, sizeof(anom->token_str));
                 build_fixed_line(parts, fixed_m, fixed_ops, anom->proposed_fix,
                                  sizeof(anom->proposed_fix));
@@ -456,8 +459,17 @@ void asm_check_line_anomalies(uint16_t row, const asm_line_parts_t *parts,
 
         if (found_radix && res->anomaly_count > 0) {
             anom = &res->anomalies[res->anomaly_count - 1];
-            build_fixed_line(parts, NULL, converted_ops, anom->proposed_fix,
-                             sizeof(anom->proposed_fix));
+            build_fixed_line(parts, line_fixed_m, converted_ops,
+                             anom->proposed_fix, sizeof(anom->proposed_fix));
+            /* Also update any prior directive anomaly on the same line */
+            if (line_fixed_m != NULL && res->anomaly_count >= 2) {
+                asm_anomaly_t *prev = &res->anomalies[res->anomaly_count - 2];
+                if (prev->row == row &&
+                    prev->anomaly_type == ANOMALY_DIRECTIVE) {
+                    safe_copy_token(prev->proposed_fix, anom->proposed_fix,
+                                    sizeof(prev->proposed_fix));
+                }
+            }
         }
     }
 }
