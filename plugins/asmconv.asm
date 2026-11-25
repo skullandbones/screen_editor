@@ -50,6 +50,8 @@ API_OK:
 
 	; Save Host API vector pointer
 	LD	(HOST_API_PTR),IX
+	XOR	A
+	LD	(DOC_MODIFIED_FLAG),A
 
 	; Save ACTIVE_LINE_BUF pointer from IX+4
 	LD	L,(IX+4)
@@ -279,16 +281,33 @@ CONV_ROW_LOOP:
 	JR	CONV_ROW_LOOP
 
 CONV_DONE:
-	CALL	CALL_HOST_SHOW_CUR
-	LD	DE,STR_STATUS_DONE
-	CALL	CALL_HOST_STATUS
+	LD	A,1
+	LD	(DOC_MODIFIED_FLAG),A
 
-	LD	A,2			; A = 2: Document modified / redraw
-	OR	A			; Clear Carry (CY=0)
-	RET
+	; Display centered 'Conversion Complete' modal on top
+	CALL	CALL_HOST_HIDE_CUR
+	LD	HL,ASMCONV_COMPL_WAIT_TABLE
+	LD	B,7
+	LD	C,48
+	CALL	RENDER_CENTERED_BOX
+
+	; Wait for any key press to dismiss top completion modal
+	CALL	CALL_HOST_GETKEY
+
+	; Loop back to re-scan and re-display main dialect modal
+	JP	RANGE_READY
 
 FINISH_NO_CHANGE:
 	CALL	CALL_HOST_SHOW_CUR
+	LD	A,(DOC_MODIFIED_FLAG)
+	OR	A
+	JR	Z,FNC_ZERO
+	LD	DE,STR_STATUS_DONE
+	CALL	CALL_HOST_STATUS
+	LD	A,2			; A = 2: Document modified / redraw
+	OR	A			; Clear Carry (CY=0)
+	RET
+FNC_ZERO:
 	XOR	A			; A = 0: No document changes
 	OR	A			; Clear Carry (CY=0)
 	RET
@@ -922,6 +941,18 @@ STR_WAIT_SCAN:	DB "|          Scanning Dialect Structure...       |",0
 STR_WAIT_CONV:	DB "|        Converting Dialect Directives...      |",0
 STR_WAIT_MSG:	DB "|                 Please wait...               |",0
 
+ASMCONV_COMPL_WAIT_TABLE:
+	DW	STR_BOX_TOP
+	DW	STR_BOX_TITLE
+	DW	STR_BOX_SEP
+	DW	STR_COMPL_MSG
+	DW	STR_BOX_EMPTY
+	DW	STR_COMPL_KEY
+	DW	STR_BOX_BOT
+
+STR_COMPL_MSG:	DB "|              Conversion Complete             |",0
+STR_COMPL_KEY:	DB "|           Press any key to continue          |",0
+
 ASMCONV_ABT_TABLE:
 	DW	STR_ABT_TOP
 	DW	STR_ABT_TITLE
@@ -969,6 +1000,7 @@ SCORE_SJASM:		DW	0
 ANOMALY_COUNT:		DW	0
 DOMINANT_DIALECT:	DB	1
 TARGET_DIALECT:		DB	1
+DOC_MODIFIED_FLAG:	DB	0
 ROW_DETECTED_PTR:	DW	0
 ROW_STATUS_PTR:		DW	0
 HOST_CONV_LINE_LEN:	DW	0

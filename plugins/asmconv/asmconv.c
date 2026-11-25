@@ -109,6 +109,37 @@ static void show_wait_modal(const se_host_api_t *host, const char *msg)
     draw_horiz_border(host, top + 6, left, BOX_WIDTH);
 }
 
+/* Render the 50x7 completion modal */
+static void show_completion_modal(const se_host_api_t *host, const char *msg)
+{
+    uint8_t rows, cols, top, left;
+
+    if (!host) return;
+    host->get_geometry(&rows, &cols);
+    top = (rows > 7) ? (uint8_t)((rows - 7) / 2) : 0;
+    left = (cols > BOX_WIDTH) ? (uint8_t)((cols - BOX_WIDTH) / 2) : 0;
+
+    host->hide_cursor();
+    draw_horiz_border(host, top, left, BOX_WIDTH);
+    draw_box_row(host, top + 1, left, BOX_WIDTH,
+                 "CONVERT ASSEMBLER DIALECT", 1);
+    draw_horiz_border(host, top + 2, left, BOX_WIDTH);
+    draw_box_row(host, top + 3, left, BOX_WIDTH,
+                 msg ? msg : "Conversion Complete", 1);
+    draw_box_row(host, top + 4, left, BOX_WIDTH, "", 0);
+    draw_box_row(host, top + 5, left, BOX_WIDTH,
+                 "Press any key to continue", 1);
+    draw_horiz_border(host, top + 6, left, BOX_WIDTH);
+}
+
+static void wait_for_any_key(const se_host_api_t *host)
+{
+    int k;
+    while ((k = host->get_key()) <= 0) {
+        usleep(5000);
+    }
+}
+
 /* Render the 50x7 interactive step-through resolver modal */
 static void render_resolver_dialog(const se_host_api_t *host,
                                    uint8_t top, uint8_t left,
@@ -228,6 +259,7 @@ static int plugin_execute(const se_host_api_t *host, void *arg)
     uint16_t r1 = 0, c1 = 0, r2 = 0, c2 = 0;
     uint16_t total, r;
     int is_block = 0;
+    int doc_modified = 0;
     int k;
 
     (void)arg;
@@ -248,195 +280,185 @@ static int plugin_execute(const se_host_api_t *host, void *arg)
         is_block = 0;
     }
 
-    /* Show 'Please wait...' modal during initial scanning */
-    show_wait_modal(host, "Scanning Dialect Structure...");
+    while (1) {
+        /* Show 'Please wait...' modal during initial scanning */
+        show_wait_modal(host, "Scanning Dialect Structure...");
 
-    /* 1. Pass 1: Fingerprint Token Heuristic Pre-scan */
-    asm_detect_init(&res);
-    for (r = r1; r <= r2 && r < total; r++) {
-        uint16_t len = host->fetch_line(r, line_buf, sizeof(line_buf));
-        if (len == 0 && line_buf[0] == '\0') continue;
-        asm_parse_line(line_buf, &parts);
-        asm_scan_line_scores(&parts, res.scores);
-        res.total_scanned_lines++;
-    }
-    asm_detect_calc_dominant(&res);
-
-    /* 2. Pass 2: Anomaly & Inconsistency Validation */
-    for (r = r1; r <= r2 && r < total; r++) {
-        host->fetch_line(r, line_buf, sizeof(line_buf));
-        asm_parse_line(line_buf, &parts);
-        asm_check_line_anomalies(r, &parts, res.dominant_dialect, &res);
-    }
-
-    host->get_geometry(&rows, &cols);
-    top = (rows > 16) ? (uint8_t)((rows - 16) / 2) : 0;
-    left = (cols > BOX_WIDTH) ? (uint8_t)((cols - BOX_WIDTH) / 2) : 0;
-
-    host->hide_cursor();
-
-    /* 3. Render Main Converter Modal */
-    draw_horiz_border(host, top, left, BOX_WIDTH);
-    draw_box_row(host, top + 1, left, BOX_WIDTH,
-                 "CONVERT ASSEMBLER DIALECT", 1);
-    draw_horiz_border(host, top + 2, left, BOX_WIDTH);
-
-    {
-        char row_txt[48];
-        if (res.dominant_dialect == DIALECT_NEUTRAL) {
-            snprintf(row_txt, sizeof(row_txt),
-                     "Detected : Generic Zilog (Neutral)");
-        } else {
-            snprintf(row_txt, sizeof(row_txt),
-                     "Detected : %-.22s (%u%% conf)",
-                     asm_dialect_name(res.dominant_dialect),
-                     res.confidence_pct);
+        /* 1. Pass 1: Fingerprint Token Heuristic Pre-scan */
+        asm_detect_init(&res);
+        for (r = r1; r <= r2 && r < total; r++) {
+            uint16_t len = host->fetch_line(r, line_buf, sizeof(line_buf));
+            if (len == 0 && line_buf[0] == '\0') continue;
+            asm_parse_line(line_buf, &parts);
+            asm_scan_line_scores(&parts, res.scores);
+            res.total_scanned_lines++;
         }
-        draw_box_row(host, top + 3, left, BOX_WIDTH, row_txt, 0);
+        asm_detect_calc_dominant(&res);
+
+        /* 2. Pass 2: Anomaly & Inconsistency Validation */
+        for (r = r1; r <= r2 && r < total; r++) {
+            host->fetch_line(r, line_buf, sizeof(line_buf));
+            asm_parse_line(line_buf, &parts);
+            asm_check_line_anomalies(r, &parts, res.dominant_dialect, &res);
+        }
+
+        host->get_geometry(&rows, &cols);
+        top = (rows > 16) ? (uint8_t)((rows - 16) / 2) : 0;
+        left = (cols > BOX_WIDTH) ? (uint8_t)((cols - BOX_WIDTH) / 2) : 0;
+
+        host->hide_cursor();
+
+        /* 3. Render Main Converter Modal */
+        draw_horiz_border(host, top, left, BOX_WIDTH);
+        draw_box_row(host, top + 1, left, BOX_WIDTH,
+                     "CONVERT ASSEMBLER DIALECT", 1);
+        draw_horiz_border(host, top + 2, left, BOX_WIDTH);
+
+        {
+            char row_txt[48];
+            if (res.dominant_dialect == DIALECT_NEUTRAL) {
+                snprintf(row_txt, sizeof(row_txt),
+                         "Detected : Generic Zilog (Neutral)");
+            } else {
+                snprintf(row_txt, sizeof(row_txt),
+                         "Detected : %-.22s (%u%% conf)",
+                         asm_dialect_name(res.dominant_dialect),
+                         res.confidence_pct);
+            }
+            draw_box_row(host, top + 3, left, BOX_WIDTH, row_txt, 0);
+
+            if (res.anomaly_count > 0) {
+                snprintf(row_txt, sizeof(row_txt),
+                         "Status   : [! MIXED / %u ANOMALIES !]",
+                         res.anomaly_count);
+            } else {
+                snprintf(row_txt, sizeof(row_txt),
+                         "Status   : [CONSISTENT / 0 ANOMALIES]");
+            }
+            draw_box_row(host, top + 4, left, BOX_WIDTH, row_txt, 0);
+
+            snprintf(row_txt, sizeof(row_txt), "Scope    : [%s / %u lines]",
+                     is_block ? "Selected Block" : "Entire Document",
+                     (uint16_t)(r2 - r1 + 1));
+            draw_box_row(host, top + 5, left, BOX_WIDTH, row_txt, 0);
+        }
+
+        draw_box_row(host, top + 6, left, BOX_WIDTH, "", 0);
 
         if (res.anomaly_count > 0) {
-            snprintf(row_txt, sizeof(row_txt),
-                     "Status   : [! MIXED / %u ANOMALIES !]",
-                     res.anomaly_count);
+            char harm_txt[48];
+            snprintf(harm_txt, sizeof(harm_txt),
+                     "[H] Harmonize Anomalies to %-.4s (Whole File)",
+                     (res.dominant_dialect == DIALECT_Z88DK) ? "z88" : "M80");
+            draw_box_row(host, top + 7, left, BOX_WIDTH, harm_txt, 0);
+            draw_box_row(host, top + 8, left, BOX_WIDTH,
+                         "[S] Step-Through & Review Anomalies Live", 0);
+            draw_box_row(host, top + 9, left, BOX_WIDTH,
+                         "[1] Convert Entire Source to z88dk-z80asm", 0);
+            draw_box_row(host, top + 10, left, BOX_WIDTH,
+                         "[2] Convert Entire Source to sjasmplus / ZX", 0);
+            draw_box_row(host, top + 11, left, BOX_WIDTH,
+                         "[3] Convert Entire Source to Microsoft M80", 0);
+            draw_box_row(host, top + 12, left, BOX_WIDTH,
+                         "", 0);
+            draw_box_row(host, top + 13, left, BOX_WIDTH,
+                         "[H/S/1..3]=Action            [ESC]=Cancel", 1);
+            draw_horiz_border(host, top + 14, left, BOX_WIDTH);
         } else {
-            snprintf(row_txt, sizeof(row_txt),
-                     "Status   : [CONSISTENT / 0 ANOMALIES]");
-        }
-        draw_box_row(host, top + 4, left, BOX_WIDTH, row_txt, 0);
-
-        snprintf(row_txt, sizeof(row_txt), "Scope    : [%s / %u lines]",
-                 is_block ? "Selected Block" : "Entire Document",
-                 (uint16_t)(r2 - r1 + 1));
-        draw_box_row(host, top + 5, left, BOX_WIDTH, row_txt, 0);
-    }
-
-    draw_box_row(host, top + 6, left, BOX_WIDTH, "", 0);
-
-    if (res.anomaly_count > 0) {
-        char harm_txt[48];
-        snprintf(harm_txt, sizeof(harm_txt),
-                 "[H] Harmonize Anomalies to %-.4s (Whole File)",
-                 (res.dominant_dialect == DIALECT_Z88DK) ? "z88" : "M80");
-        draw_box_row(host, top + 7, left, BOX_WIDTH, harm_txt, 0);
-        draw_box_row(host, top + 8, left, BOX_WIDTH,
-                     "[S] Step-Through & Review Anomalies Interactively", 0);
-        draw_box_row(host, top + 9, left, BOX_WIDTH,
-                     "[1] Convert Entire Source to z88dk-z80asm", 0);
-        draw_box_row(host, top + 10, left, BOX_WIDTH,
-                     "[2] Convert Entire Source to sjasmplus / ZX", 0);
-        draw_box_row(host, top + 11, left, BOX_WIDTH,
-                     "[3] Convert Entire Source to Microsoft M80", 0);
-        draw_box_row(host, top + 12, left, BOX_WIDTH,
-                     "", 0);
-        draw_box_row(host, top + 13, left, BOX_WIDTH,
-                     "[H/S/1..3]=Action            [ESC]=Cancel", 1);
-        draw_horiz_border(host, top + 14, left, BOX_WIDTH);
-    } else {
-        draw_box_row(host, top + 7, left, BOX_WIDTH,
-                     "[1] Convert to Microsoft M80 / SLR", 0);
-        draw_box_row(host, top + 8, left, BOX_WIDTH,
-                     "[2] Convert to z88dk-z80asm", 0);
-        draw_box_row(host, top + 9, left, BOX_WIDTH,
-                     "[3] Convert to sjasmplus / ZX Next", 0);
-        draw_box_row(host, top + 10, left, BOX_WIDTH,
-                     "", 0);
-        draw_box_row(host, top + 11, left, BOX_WIDTH,
-                     "[1..3]=Select Target Dialect     [ESC]=Cancel", 1);
-        draw_horiz_border(host, top + 12, left, BOX_WIDTH);
-    }
-
-    /* 4. Event Processing Loop */
-    while (1) {
-        while ((k = host->get_key()) <= 0) {
-            usleep(5000);
+            draw_box_row(host, top + 7, left, BOX_WIDTH,
+                         "[1] Convert to Microsoft M80 / SLR", 0);
+            draw_box_row(host, top + 8, left, BOX_WIDTH,
+                         "[2] Convert to z88dk-z80asm", 0);
+            draw_box_row(host, top + 9, left, BOX_WIDTH,
+                         "[3] Convert to sjasmplus / ZX Next", 0);
+            draw_box_row(host, top + 10, left, BOX_WIDTH,
+                         "", 0);
+            draw_box_row(host, top + 11, left, BOX_WIDTH,
+                         "[1..3]=Select Target Dialect     [ESC]=Cancel", 1);
+            draw_horiz_border(host, top + 12, left, BOX_WIDTH);
         }
 
-        if (k == KEY_ESC || k == 'q' || k == 'Q') {
-            host->show_cursor();
-            host->redraw_screen();
-            return SE_PLUGIN_OK;
-        }
+        /* 4. Event Processing Loop */
+        while (1) {
+            while ((k = host->get_key()) <= 0) {
+                usleep(5000);
+            }
 
-        /* [H]: Harmonize all anomalies in batch across whole file */
-        if (k == 'h' || k == 'H') {
-            if (res.anomaly_count == 0) {
+            if (k == KEY_ESC || k == 'q' || k == 'Q') {
                 host->show_cursor();
                 host->redraw_screen();
-                return SE_PLUGIN_OK;
+                return doc_modified ? SE_PLUGIN_DOC_MOD : SE_PLUGIN_OK;
             }
-            show_wait_modal(host, "Harmonizing Dialect Anomalies...");
-            uint16_t i;
-            for (i = 0; i < res.anomaly_count; i++) {
-                host->store_line(res.anomalies[i].row,
-                                 res.anomalies[i].proposed_fix);
-            }
-            char stat[64];
-            snprintf(stat, sizeof(stat),
-                     "AsmConv: Harmonized %u mixed tokens to %s",
-                     res.anomaly_count,
-                     asm_dialect_name(res.dominant_dialect));
-            host->show_cursor();
-            host->set_status_msg(stat);
-            host->redraw_screen();
-            return SE_PLUGIN_DOC_MOD;
-        }
 
-        /* [S]: Interactive step-through anomaly resolver */
-        if ((k == 's' || k == 'S') && res.anomaly_count > 0) {
-            int mod = run_step_resolver(host, &res);
-            host->show_cursor();
-            if (mod) {
-                host->set_status_msg("AsmConv: Anomalies resolved");
-                host->redraw_screen();
-                return SE_PLUGIN_DOC_MOD;
-            }
-            host->redraw_screen();
-            return SE_PLUGIN_OK;
-        }
-
-        /* [1..3]: Convert whole scope to target dialect */
-        if (k == '1' || k == '2' || k == '3') {
-            if (total == 0) {
-                host->show_cursor();
-                host->redraw_screen();
-                return SE_PLUGIN_OK;
-            }
-            if (total == 1) {
-                host->fetch_line(0, line_buf, sizeof(line_buf));
-                if (line_buf[0] == '\0') {
+            /* [H]: Harmonize all anomalies in batch across whole file */
+            if (k == 'h' || k == 'H') {
+                if (res.anomaly_count == 0) {
                     host->show_cursor();
                     host->redraw_screen();
-                    return SE_PLUGIN_OK;
+                    return doc_modified ? SE_PLUGIN_DOC_MOD : SE_PLUGIN_OK;
                 }
-            }
-            uint8_t target = DIALECT_M80;
-            if (res.anomaly_count > 0) {
-                if (k == '1') target = DIALECT_Z88DK;
-                else if (k == '2') target = DIALECT_SJASMPLUS;
-                else if (k == '3') target = DIALECT_M80;
-            } else {
-                if (k == '1') target = DIALECT_M80;
-                else if (k == '2') target = DIALECT_Z88DK;
-                else if (k == '3') target = DIALECT_SJASMPLUS;
-            }
-
-            show_wait_modal(host, "Converting Dialect Directives...");
-
-            for (r = r1; r <= r2 && r < total; r++) {
-                char dst[ASM_LINE_MAX];
-                host->fetch_line(r, line_buf, sizeof(line_buf));
-                asm_convert_line(line_buf, dst, sizeof(dst),
-                                 res.dominant_dialect, target);
-                host->store_line(r, dst);
+                show_wait_modal(host, "Harmonizing Dialect Anomalies...");
+                uint16_t i;
+                for (i = 0; i < res.anomaly_count; i++) {
+                    host->store_line(res.anomalies[i].row,
+                                     res.anomalies[i].proposed_fix);
+                }
+                doc_modified = 1;
+                show_completion_modal(host, "Harmonization Complete");
+                wait_for_any_key(host);
+                break;
             }
 
-            char stat[64];
-            snprintf(stat, sizeof(stat), "AsmConv: Converted to %s",
-                     asm_dialect_name(target));
-            host->show_cursor();
-            host->set_status_msg(stat);
-            host->redraw_screen();
-            return SE_PLUGIN_DOC_MOD;
+            /* [S]: Interactive step-through anomaly resolver */
+            if ((k == 's' || k == 'S') && res.anomaly_count > 0) {
+                int mod = run_step_resolver(host, &res);
+                if (mod) {
+                    doc_modified = 1;
+                }
+                break;
+            }
+
+            /* [1..3]: Convert whole scope to target dialect */
+            if (k == '1' || k == '2' || k == '3') {
+                if (total == 0) {
+                    host->show_cursor();
+                    host->redraw_screen();
+                    return doc_modified ? SE_PLUGIN_DOC_MOD : SE_PLUGIN_OK;
+                }
+                if (total == 1) {
+                    host->fetch_line(0, line_buf, sizeof(line_buf));
+                    if (line_buf[0] == '\0') {
+                        host->show_cursor();
+                        host->redraw_screen();
+                        return doc_modified ? SE_PLUGIN_DOC_MOD : SE_PLUGIN_OK;
+                    }
+                }
+                uint8_t target = DIALECT_M80;
+                if (res.anomaly_count > 0) {
+                    if (k == '1') target = DIALECT_Z88DK;
+                    else if (k == '2') target = DIALECT_SJASMPLUS;
+                    else if (k == '3') target = DIALECT_M80;
+                } else {
+                    if (k == '1') target = DIALECT_M80;
+                    else if (k == '2') target = DIALECT_Z88DK;
+                    else if (k == '3') target = DIALECT_SJASMPLUS;
+                }
+
+                show_wait_modal(host, "Converting Dialect Directives...");
+
+                for (r = r1; r <= r2 && r < total; r++) {
+                    char dst[ASM_LINE_MAX];
+                    host->fetch_line(r, line_buf, sizeof(line_buf));
+                    asm_convert_line(line_buf, dst, sizeof(dst),
+                                     res.dominant_dialect, target);
+                    host->store_line(r, dst);
+                }
+
+                doc_modified = 1;
+                show_completion_modal(host, "Conversion Complete");
+                wait_for_any_key(host);
+                break;
+            }
         }
     }
 }
