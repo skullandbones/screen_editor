@@ -306,6 +306,7 @@ static int plugin_execute(const se_host_api_t *host, void *arg)
         top = (rows > 16) ? (uint8_t)((rows - 16) / 2) : 0;
         left = (cols > BOX_WIDTH) ? (uint8_t)((cols - BOX_WIDTH) / 2) : 0;
 
+render_modal:
         host->hide_cursor();
 
         /* 3. Render Main Converter Modal */
@@ -415,8 +416,10 @@ static int plugin_execute(const se_host_api_t *host, void *arg)
                 int mod = run_step_resolver(host, &res);
                 if (mod) {
                     doc_modified = 1;
+                    break;
                 }
-                break;
+                host->redraw_screen();
+                goto render_modal;
             }
 
             /* [1..3]: Convert whole scope to target dialect */

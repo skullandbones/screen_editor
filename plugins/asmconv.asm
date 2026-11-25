@@ -322,8 +322,6 @@ FINISH_NO_CHANGE:
 	LD	A,(DOC_MODIFIED_FLAG)
 	OR	A
 	JR	Z,FNC_ZERO
-	LD	DE,STR_STATUS_DONE
-	CALL	CALL_HOST_STATUS
 	LD	A,2			; A = 2: Document modified / redraw
 	OR	A			; Clear Carry (CY=0)
 	RET
