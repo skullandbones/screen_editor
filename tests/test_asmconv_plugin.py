@@ -281,11 +281,11 @@ def main():
         with open(test_file, "w") as f:
             f.write(pure_m80)
 
-        # Open Ctrl+P, Execute ASMCONV, press '2' (convert to z88dk)
+        # Open Ctrl+P, Execute ASMCONV, press '1' (convert to z88dk)
         run_session(tmp_dir, test_file, [
             b"\x10",        # Ctrl+P
             b"\r",          # Execute ASMCONV
-            b"2",           # Option [2]: Convert to z88dk-z80asm
+            b"1",           # Option [1]: Convert to z88dk-z80asm
             b"\r",          # Clear completion modal
             b"\x1b",        # Exit dialect main modal
             b"\x13",        # Ctrl+S

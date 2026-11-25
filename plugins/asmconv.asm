@@ -424,14 +424,18 @@ CPIH_CHECK_FOUND:
 	JR	Z,CPIH_RET_NO
 
 	; Also check character AFTER 'H'
-	DEC	BC
-	LD	A,B
-	OR	C
-	JR	Z,CPIH_RET_YES		; EOL after 'H' -> valid
+	PUSH	HL
+	PUSH	DE
+	INC	HL
+	LD	DE,(LINE_END_PTR)
+	OR	A
+	SBC	HL,DE
+	POP	DE
+	POP	HL
+	JR	NC,CPIH_RET_YES		; EOL after 'H' -> valid
 	INC	HL
 	LD	A,(HL)
 	DEC	HL
-	INC	BC
 	CALL	IS_DELIM_CHAR
 	JR	NZ,CPIH_RET_NO		; Character after 'H' is not delimiter
 
@@ -469,6 +473,24 @@ IHC_YES:
 	RET
 IHC_NO:
 	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; Helper: Check if character in A is delimiter
+; Returns: Z=1 if delimiter, Z=0 if not
+;------------------------------------------------------------------------------
+IS_PREV_DELIM_OR_START:
+	PUSH	DE
+	LD	DE,(HOST_ACTIVE_LINE_BUF)
+	OR	A
+	SBC	HL,DE
+	ADD	HL,DE
+	POP	DE
+	RET	Z			; If HL == start of line, Z=1
+	DEC	HL
+	LD	A,(HL)
+	INC	HL
+	CALL	IS_DELIM_CHAR
 	RET
 
 ;------------------------------------------------------------------------------
@@ -523,100 +545,228 @@ SCORE_LINE_TOKENS:
 	OR	C
 	RET	Z			; Empty line
 
-	; Scan characters in line
+	PUSH	HL
+	ADD	HL,BC
+	LD	(LINE_END_PTR),HL
+	POP	HL
+
 SLT_LOOP:
+	LD	DE,(LINE_END_PTR)
+	OR	A
+	SBC	HL,DE
+	ADD	HL,DE
+	RET	NC			; Reached end of line
+
 	LD	A,(HL)
 	CP	';'
 	RET	Z			; Comment reached, finish line
 
-	; Check for "DEFB", "DEFW", "DEFS"
+	; Calculate remaining bytes BC = LINE_END_PTR - HL
+	EX	DE,HL
+	LD	HL,(LINE_END_PTR)
+	OR	A
+	SBC	HL,DE
+	LD	B,H
+	LD	C,L
+	EX	DE,HL
+
+	; Check 1: Directive starting with 'D' (DEFB/W/S or DB/W/S)
+	CALL	IS_PREV_DELIM_OR_START
+	JP	NZ,SLT_NOT_D_DIR
+
+	LD	A,(HL)
 	CP	'D'
-	JR	NZ,NOT_DEFB
-	INC	HL
-	LD	A,(HL)
-	CP	'E'
-	JR	NZ,CHECK_DB
-	INC	HL
-	LD	A,(HL)
-	CP	'F'
-	JR	NZ,SLT_NEXT
-	INC	HL
-	LD	A,(HL)
-	CP	'B'
-	JR	Z,GOT_DEF_SCORE
-	CP	'W'
-	JR	Z,GOT_DEF_SCORE
-	CP	'S'
-	JR	NZ,SLT_NEXT
-GOT_DEF_SCORE:
-	; Found DEFB/DEFW/DEFS -> z88dk +10
-	PUSH	HL
-	LD	HL,(SCORE_Z88DK)
-	LD	DE,10
-	ADD	HL,DE
-	LD	(SCORE_Z88DK),HL
-	POP	HL
-	JR	SLT_NEXT
+	JP	NZ,SLT_NOT_D_DIR
 
-CHECK_DB:
-	CP	'B'
-	JR	Z,GOT_D_SCORE
-	CP	'W'
-	JR	Z,GOT_D_SCORE
-	CP	'S'
-	JR	NZ,SLT_NEXT
-GOT_D_SCORE:
-	; Found DB/DW/DS -> M80 +10
-	PUSH	HL
-	LD	HL,(SCORE_M80)
-	LD	DE,10
-	ADD	HL,DE
-	LD	(SCORE_M80),HL
-	POP	HL
-	JR	SLT_NEXT
-
-NOT_DEFB:
-	; Check for prefix '0x' -> z88dk +8
-	CP	'0'
-	JR	NZ,NOT_0X
-	INC	HL
-	LD	A,(HL)
-	CP	'x'
-	JR	Z,GOT_0X
-	CP	'X'
-	JR	NZ,SLT_NEXT
-GOT_0X:
-	PUSH	HL
-	LD	HL,(SCORE_Z88DK)
-	LD	DE,8
-	ADD	HL,DE
-	LD	(SCORE_Z88DK),HL
-	POP	HL
-	JR	SLT_NEXT
-
-NOT_0X:
-	; Check for trailing 'H' e.g. 100H or 0ABCDH -> M80 +8
-	CP	'H'
-	JR	Z,CHECK_H_HEX
-	CP	'h'
-	JR	NZ,SLT_NEXT
-CHECK_H_HEX:
-	CALL	CHECK_PREV_IS_HEX
-	JR	C,SLT_NEXT
-	PUSH	HL
-	LD	HL,(SCORE_M80)
-	LD	DE,8
-	ADD	HL,DE
-	LD	(SCORE_M80),HL
-	POP	HL
-
-SLT_NEXT:
-	INC	HL
-	DEC	BC
+	; Check DEFB/DEFW/DEFS (requires BC >= 4)
 	LD	A,B
-	OR	C
-	JP	NZ,SLT_LOOP
-	RET
+	OR	A
+	JR	NZ,SLT_TRY_DEFB
+	LD	A,C
+	CP	4
+	JR	C,SLT_TRY_DB
+
+SLT_TRY_DEFB:
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	'E'
+	JR	NZ,SLT_TRY_DB
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	DEC	HL
+	CP	'F'
+	JR	NZ,SLT_TRY_DB
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	CP	'B'
+	JR	Z,SLT_GOT_DEFB_SUFFIX
+	CP	'W'
+	JR	Z,SLT_GOT_DEFB_SUFFIX
+	CP	'S'
+	JR	NZ,SLT_TRY_DB
+
+SLT_GOT_DEFB_SUFFIX:
+	; Followed by delim or EOL?
+	LD	A,B
+	OR	A
+	JR	NZ,SLT_CHECK_DEFB_DELIM
+	LD	A,C
+	CP	4
+	JR	Z,SLT_MATCH_DEFB
+SLT_CHECK_DEFB_DELIM:
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	CALL	IS_DELIM_CHAR
+	JR	NZ,SLT_TRY_DB
+
+SLT_MATCH_DEFB:
+	PUSH	HL
+	LD	HL,(SCORE_Z88DK)
+	LD	DE,10
+	ADD	HL,DE
+	LD	(SCORE_Z88DK),HL
+	LD	HL,(SCORE_SJASM)
+	LD	DE,5
+	ADD	HL,DE
+	LD	(SCORE_SJASM),HL
+	POP	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	JP	SLT_LOOP
+
+SLT_TRY_DB:
+	; Check DB/DW/DS (requires BC >= 2)
+	LD	A,B
+	OR	A
+	JR	NZ,SLT_DO_TRY_DB
+	LD	A,C
+	CP	2
+	JP	C,SLT_NOT_D_DIR
+SLT_DO_TRY_DB:
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	'B'
+	JR	Z,SLT_GOT_DB_SUFFIX
+	CP	'W'
+	JR	Z,SLT_GOT_DB_SUFFIX
+	CP	'S'
+	JP	NZ,SLT_NOT_D_DIR
+
+SLT_GOT_DB_SUFFIX:
+	LD	A,B
+	OR	A
+	JR	NZ,SLT_CHECK_DB_DELIM
+	LD	A,C
+	CP	2
+	JR	Z,SLT_MATCH_DB
+SLT_CHECK_DB_DELIM:
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	DEC	HL
+	CALL	IS_DELIM_CHAR
+	JP	NZ,SLT_NOT_D_DIR
+
+SLT_MATCH_DB:
+	PUSH	HL
+	LD	HL,(SCORE_M80)
+	LD	DE,10
+	ADD	HL,DE
+	LD	(SCORE_M80),HL
+	LD	HL,(SCORE_SJASM)
+	LD	DE,8
+	ADD	HL,DE
+	LD	(SCORE_SJASM),HL
+	POP	HL
+	INC	HL
+	INC	HL
+	JP	SLT_LOOP
+
+SLT_NOT_D_DIR:
+	; Check 2: Prefix '0x' or '0X' (requires BC >= 3)
+	LD	A,B
+	OR	A
+	JR	NZ,SLT_TRY_0X
+	LD	A,C
+	CP	3
+	JR	C,SLT_NOT_0X
+SLT_TRY_0X:
+	LD	A,(HL)
+	CP	'0'
+	JR	NZ,SLT_NOT_0X
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	'x'
+	JR	Z,SLT_CHECK_0X_DIGIT
+	CP	'X'
+	JR	NZ,SLT_NOT_0X
+SLT_CHECK_0X_DIGIT:
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	DEC	HL
+	CALL	IS_HEX_CHAR
+	JR	C,SLT_NOT_0X
+	CALL	IS_PREV_DELIM_OR_START
+	JR	NZ,SLT_NOT_0X
+	; Matched 0x<HEX>
+	PUSH	HL
+	LD	HL,(SCORE_Z88DK)
+	LD	DE,8
+	ADD	HL,DE
+	LD	(SCORE_Z88DK),HL
+	LD	HL,(SCORE_SJASM)
+	LD	DE,8
+	ADD	HL,DE
+	LD	(SCORE_SJASM),HL
+	POP	HL
+	INC	HL
+	INC	HL
+	JP	SLT_LOOP
+
+SLT_NOT_0X:
+	; Check 3: Trailing 'H' or 'h'
+	LD	A,(HL)
+	CP	'H'
+	JR	Z,SLT_TRY_H
+	CP	'h'
+	JR	NZ,SLT_DEFAULT
+SLT_TRY_H:
+	CALL	CHECK_PREV_IS_HEX
+	JR	C,SLT_DEFAULT
+	PUSH	HL
+	LD	HL,(SCORE_M80)
+	LD	DE,8
+	ADD	HL,DE
+	LD	(SCORE_M80),HL
+	POP	HL
+	INC	HL
+	JP	SLT_LOOP
+
+SLT_DEFAULT:
+	INC	HL
+	JP	SLT_LOOP
 
 ;------------------------------------------------------------------------------
 ; Determine Dominant Dialect
@@ -630,21 +780,43 @@ CALC_DOMINANT_DIALECT:
 	LD	A,H
 	OR	L
 	JR	NZ,CDD_CHECK_SCORES
-	; Both scores are zero: document has no distinctive tokens
+	LD	HL,(SCORE_SJASM)
+	LD	A,H
+	OR	L
+	JR	NZ,CDD_CHECK_SCORES
+	; All scores are zero: document has no distinctive tokens
 	LD	A,5			; DIALECT_NEUTRAL
 	LD	(DOMINANT_DIALECT),A
 	RET
 
 CDD_CHECK_SCORES:
+	; Compare SCORE_Z88DK with SCORE_M80
 	LD	HL,(SCORE_Z88DK)
+	LD	DE,(SCORE_M80)
+	OR	A
+	SBC	HL,DE
+	JR	C,CDD_NOT_Z88
+	; SCORE_Z88DK >= SCORE_M80. Compare SCORE_Z88DK with SCORE_SJASM
+	LD	HL,(SCORE_Z88DK)
+	LD	DE,(SCORE_SJASM)
+	OR	A
+	SBC	HL,DE
+	JR	C,CDD_CHECK_SJASM_VS_M80
+	; z88dk is winner
+	LD	A,2			; DIALECT_Z88DK
+	LD	(DOMINANT_DIALECT),A
+	RET
+
+CDD_NOT_Z88:
+CDD_CHECK_SJASM_VS_M80:
+	LD	HL,(SCORE_SJASM)
 	LD	DE,(SCORE_M80)
 	OR	A
 	SBC	HL,DE
 	JR	C,DOM_M80
 	JR	Z,DOM_M80
-
-	; z88dk > M80
-	LD	A,2			; DIALECT_Z88DK
+	; sjasmplus is winner
+	LD	A,3			; DIALECT_SJASMPLUS
 	LD	(DOMINANT_DIALECT),A
 	RET
 
@@ -671,95 +843,296 @@ CHECK_LINE_ANOMALIES:
 	OR	C
 	RET	Z
 
+	PUSH	HL
+	ADD	HL,BC
+	LD	(LINE_END_PTR),HL
+	POP	HL
+
 CLA_LOOP:
+	LD	DE,(LINE_END_PTR)
+	OR	A
+	SBC	HL,DE
+	ADD	HL,DE
+	RET	NC			; Reached end of line
+
 	LD	A,(HL)
 	CP	';'
-	RET	Z
+	RET	Z			; Comment reached
+
+	; Calculate remaining bytes BC = LINE_END_PTR - HL
+	EX	DE,HL
+	LD	HL,(LINE_END_PTR)
+	OR	A
+	SBC	HL,DE
+	LD	B,H
+	LD	C,L
+	EX	DE,HL
 
 	LD	A,(DOMINANT_DIALECT)
 	CP	1			; M80 dominant
-	JR	NZ,CLA_CHECK_Z88DK
+	JR	Z,CLA_M80_CASE
+	CP	3			; SJASM dominant
+	JP	Z,CLA_SJASM_CASE
 
-	; If M80: DEFB, DEFW, DEFS, or 0x is an anomaly
+	; Z88DK dominant: DB/DW/DS or trailing H is anomaly
+CLA_Z88_CASE:
+	CALL	IS_PREV_DELIM_OR_START
+	JR	NZ,CLA_Z88_CHECK_H
+
 	LD	A,(HL)
 	CP	'D'
-	JR	NZ,CLA_M80_0X
-	INC	HL
-	LD	A,(HL)
-	CP	'E'
-	JR	NZ,CLA_NEXT
-	INC	HL
-	LD	A,(HL)
-	CP	'F'
-	JR	NZ,CLA_NEXT
-	INC	HL
-	LD	A,(HL)
-	CP	'B'
-	JR	Z,GOT_M80_DEF_ANOM
-	CP	'W'
-	JR	Z,GOT_M80_DEF_ANOM
-	CP	'S'
-	JR	NZ,CLA_NEXT
-GOT_M80_DEF_ANOM:
-	; Encountered DEFB/DEFW/DEFS in M80!
-	LD	HL,(ANOMALY_COUNT)
-	INC	HL
-	LD	(ANOMALY_COUNT),HL
-	JR	CLA_NEXT
+	JR	NZ,CLA_Z88_CHECK_H
 
-CLA_M80_0X:
-	CP	'0'
-	JR	NZ,CLA_NEXT
-	INC	HL
-	LD	A,(HL)
-	CP	'x'
-	JR	Z,GOT_ANOM_0X
-	CP	'X'
-	JR	NZ,CLA_NEXT
-GOT_ANOM_0X:
-	LD	HL,(ANOMALY_COUNT)
-	INC	HL
-	LD	(ANOMALY_COUNT),HL
-	JR	CLA_NEXT
-
-CLA_CHECK_Z88DK:
-	; If z88dk: DB, DW, DS, or trailing H is an anomaly
-	LD	A,(HL)
-	CP	'D'
-	JR	NZ,CLA_Z88_H
-	INC	HL
-	LD	A,(HL)
-	CP	'B'
-	JR	Z,GOT_Z88_D_ANOM
-	CP	'W'
-	JR	Z,GOT_Z88_D_ANOM
-	CP	'S'
-	JR	NZ,CLA_NEXT
-GOT_Z88_D_ANOM:
-	LD	HL,(ANOMALY_COUNT)
-	INC	HL
-	LD	(ANOMALY_COUNT),HL
-	JR	CLA_NEXT
-
-CLA_Z88_H:
-	CP	'H'
-	JR	Z,CHECK_ANOM_H_HEX
-	CP	'h'
-	JR	NZ,CLA_NEXT
-CHECK_ANOM_H_HEX:
-	CALL	CHECK_PREV_IS_HEX
-	JR	C,CLA_NEXT
-	LD	HL,(ANOMALY_COUNT)
-	INC	HL
-	LD	(ANOMALY_COUNT),HL
-
-CLA_NEXT:
-	INC	HL
-	DEC	BC
+	; Check DB/DW/DS
 	LD	A,B
-	OR	C
-	JR	NZ,CLA_LOOP
-	RET
+	OR	A
+	JR	NZ,CLA_Z88_TRY_DB
+	LD	A,C
+	CP	2
+	JR	C,CLA_Z88_CHECK_H
+CLA_Z88_TRY_DB:
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	'B'
+	JR	Z,CLA_Z88_GOT_DB
+	CP	'W'
+	JR	Z,CLA_Z88_GOT_DB
+	CP	'S'
+	JR	NZ,CLA_Z88_CHECK_H
+CLA_Z88_GOT_DB:
+	LD	A,B
+	OR	A
+	JR	NZ,CLA_Z88_DB_DELIM
+	LD	A,C
+	CP	2
+	JR	Z,CLA_Z88_MATCH_DB
+CLA_Z88_DB_DELIM:
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	DEC	HL
+	CALL	IS_DELIM_CHAR
+	JR	NZ,CLA_Z88_CHECK_H
+CLA_Z88_MATCH_DB:
+	LD	HL,(ANOMALY_COUNT)
+	INC	HL
+	LD	(ANOMALY_COUNT),HL
+	INC	HL
+	INC	HL
+	JP	CLA_LOOP
+
+CLA_Z88_CHECK_H:
+	LD	A,(HL)
+	CP	'H'
+	JR	Z,CLA_Z88_TRY_H
+	CP	'h'
+	JP	NZ,CLA_DEFAULT
+CLA_Z88_TRY_H:
+	CALL	CHECK_PREV_IS_HEX
+	JP	C,CLA_DEFAULT
+	LD	HL,(ANOMALY_COUNT)
+	INC	HL
+	LD	(ANOMALY_COUNT),HL
+	INC	HL
+	JP	CLA_LOOP
+
+CLA_M80_CASE:
+	; M80 dominant: DEFB/DEFW/DEFS or 0x is anomaly
+	CALL	IS_PREV_DELIM_OR_START
+	JP	NZ,CLA_M80_CHECK_0X
+
+	LD	A,(HL)
+	CP	'D'
+	JP	NZ,CLA_M80_CHECK_0X
+
+	; Check DEFB/DEFW/DEFS
+	LD	A,B
+	OR	A
+	JR	NZ,CLA_M80_TRY_DEFB
+	LD	A,C
+	CP	4
+	JP	C,CLA_M80_CHECK_0X
+CLA_M80_TRY_DEFB:
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	'E'
+	JP	NZ,CLA_M80_CHECK_0X
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	DEC	HL
+	CP	'F'
+	JP	NZ,CLA_M80_CHECK_0X
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	CP	'B'
+	JR	Z,CLA_M80_GOT_DEF
+	CP	'W'
+	JR	Z,CLA_M80_GOT_DEF
+	CP	'S'
+	JP	NZ,CLA_M80_CHECK_0X
+CLA_M80_GOT_DEF:
+	LD	A,B
+	OR	A
+	JR	NZ,CLA_M80_DEF_DELIM
+	LD	A,C
+	CP	4
+	JR	Z,CLA_M80_MATCH_DEF
+CLA_M80_DEF_DELIM:
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	CALL	IS_DELIM_CHAR
+	JP	NZ,CLA_M80_CHECK_0X
+CLA_M80_MATCH_DEF:
+	LD	HL,(ANOMALY_COUNT)
+	INC	HL
+	LD	(ANOMALY_COUNT),HL
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	JP	CLA_LOOP
+
+CLA_M80_CHECK_0X:
+	LD	A,B
+	OR	A
+	JR	NZ,CLA_M80_TRY_0X
+	LD	A,C
+	CP	3
+	JP	C,CLA_DEFAULT
+CLA_M80_TRY_0X:
+	LD	A,(HL)
+	CP	'0'
+	JP	NZ,CLA_DEFAULT
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	'x'
+	JR	Z,CLA_M80_0X_DIGIT
+	CP	'X'
+	JP	NZ,CLA_DEFAULT
+CLA_M80_0X_DIGIT:
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	DEC	HL
+	CALL	IS_HEX_CHAR
+	JP	C,CLA_DEFAULT
+	CALL	IS_PREV_DELIM_OR_START
+	JP	NZ,CLA_DEFAULT
+	LD	HL,(ANOMALY_COUNT)
+	INC	HL
+	LD	(ANOMALY_COUNT),HL
+	INC	HL
+	INC	HL
+	JP	CLA_LOOP
+
+CLA_SJASM_CASE:
+	; SJASM dominant: DEFB/DEFW/DEFS or trailing H is anomaly
+	CALL	IS_PREV_DELIM_OR_START
+	JP	NZ,CLA_SJASM_CHECK_H
+
+	LD	A,(HL)
+	CP	'D'
+	JP	NZ,CLA_SJASM_CHECK_H
+
+	; Check DEFB/DEFW/DEFS
+	LD	A,B
+	OR	A
+	JR	NZ,CLA_SJASM_TRY_DEFB
+	LD	A,C
+	CP	4
+	JP	C,CLA_SJASM_CHECK_H
+CLA_SJASM_TRY_DEFB:
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	'E'
+	JP	NZ,CLA_SJASM_CHECK_H
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	DEC	HL
+	CP	'F'
+	JP	NZ,CLA_SJASM_CHECK_H
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	CP	'B'
+	JR	Z,CLA_SJASM_GOT_DEF
+	CP	'W'
+	JR	Z,CLA_SJASM_GOT_DEF
+	CP	'S'
+	JP	NZ,CLA_SJASM_CHECK_H
+CLA_SJASM_GOT_DEF:
+	LD	A,B
+	OR	A
+	JR	NZ,CLA_SJASM_DEF_DELIM
+	LD	A,C
+	CP	4
+	JR	Z,CLA_SJASM_MATCH_DEF
+CLA_SJASM_DEF_DELIM:
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	CALL	IS_DELIM_CHAR
+	JP	NZ,CLA_SJASM_CHECK_H
+CLA_SJASM_MATCH_DEF:
+	LD	HL,(ANOMALY_COUNT)
+	INC	HL
+	LD	(ANOMALY_COUNT),HL
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	JP	CLA_LOOP
+
+CLA_SJASM_CHECK_H:
+	LD	A,(HL)
+	CP	'H'
+	JR	Z,CLA_SJASM_TRY_H
+	CP	'h'
+	JP	NZ,CLA_DEFAULT
+CLA_SJASM_TRY_H:
+	CALL	CHECK_PREV_IS_HEX
+	JP	C,CLA_DEFAULT
+	LD	HL,(ANOMALY_COUNT)
+	INC	HL
+	LD	(ANOMALY_COUNT),HL
+	INC	HL
+	JP	CLA_LOOP
+
+CLA_DEFAULT:
+	INC	HL
+	JP	CLA_LOOP
 
 ;------------------------------------------------------------------------------
 ; Convert Current Line from Source to Target Dialect
@@ -1058,158 +1431,37 @@ CCL_COPY_LOOP:
 	LD	A,(TARGET_DIALECT)
 	CP	1			; Target is M80
 	JR	Z,CCL_TARGET_M80
+	CP	3			; Target is sjasmplus
+	JR	Z,CCL_TARGET_SJASM
 
-	; Target is z88dk (or sjasm)
-	; 1. Check if trailing H hex literal -> convert to 0xNN
+	; Target is z88dk:
+	; 1. Convert trailing H -> 0xNN
 	CALL	CONV_TRAILING_H_TO_0X
 	JP	NC,CCL_CHECK_LOOP_END
-
-	; 2. Check directives DB, DW, DS -> DEFB, DEFW, DEFS
-	LD	A,(HL)
-	CP	'D'
-	JP	NZ,CCL_EMIT_BYTE
-	LD	A,B
-	OR	A
-	JR	NZ,CCL_Z88_DIR_CHECK
-	LD	A,C
-	CP	2
-	JP	C,CCL_EMIT_BYTE
-
-CCL_Z88_DIR_CHECK:
-	INC	HL
-	LD	A,(HL)
-	DEC	HL
-	CP	'B'
-	JR	Z,CCL_EMIT_DEFB
-	CP	'W'
-	JR	Z,CCL_EMIT_DEFW
-	CP	'S'
-	JR	Z,CCL_EMIT_DEFS
+	; 2. Convert directives DB, DW, DS -> DEFB, DEFW, DEFS
+	CALL	CONV_DB_TO_DEFB
+	JP	NC,CCL_CHECK_LOOP_END
 	JP	CCL_EMIT_BYTE
 
-CCL_EMIT_DEFB:
-	LD	A,'B'
-	JR	CCL_EMIT_DEF_COMMON
-CCL_EMIT_DEFW:
-	LD	A,'W'
-	JR	CCL_EMIT_DEF_COMMON
-CCL_EMIT_DEFS:
-	LD	A,'S'
-CCL_EMIT_DEF_COMMON:
-	; Check character after 2nd char (must be delim or EOL)
-	PUSH	AF
-	INC	HL
-	INC	HL
-	DEC	BC
-	DEC	BC
-	LD	A,B
-	OR	C
-	JR	Z,CCL_EMIT_DEF_DO
-	LD	A,(HL)
-	CALL	IS_DELIM_CHAR
-	JR	Z,CCL_EMIT_DEF_DO
-	; Not a delimiter: restore HL, BC
-	INC	BC
-	INC	BC
-	DEC	HL
-	DEC	HL
-	POP	AF
+CCL_TARGET_SJASM:
+	; Target is sjasmplus:
+	; 1. Convert trailing H -> 0xNN
+	CALL	CONV_TRAILING_H_TO_0X
+	JP	NC,CCL_CHECK_LOOP_END
+	; 2. Convert directives DEFB, DEFW, DEFS -> DB, DW, DS
+	CALL	CONV_DEFB_TO_DB
+	JP	NC,CCL_CHECK_LOOP_END
 	JP	CCL_EMIT_BYTE
-
-CCL_EMIT_DEF_DO:
-	; Emit 'D','E','F',<suffix>
-	POP	AF
-	PUSH	AF
-	LD	A,'D'
-	LD	(DE),A
-	INC	DE
-	LD	A,'E'
-	LD	(DE),A
-	INC	DE
-	LD	A,'F'
-	LD	(DE),A
-	INC	DE
-	POP	AF
-	LD	(DE),A
-	INC	DE
-	JR	CCL_CHECK_LOOP_END
 
 CCL_TARGET_M80:
-	; Target is M80
-	; 1. Check if prefix '0x' -> convert to trailing H
+	; Target is M80:
+	; 1. Convert prefix 0x -> trailing H
 	CALL	CONV_PREFIX_0X_TO_H
 	JP	NC,CCL_CHECK_LOOP_END
-
-	; 2. Check directives DEFB, DEFW, DEFS -> DB, DW, DS
-	LD	A,(HL)
-	CP	'D'
-	JP	NZ,CCL_EMIT_BYTE
-	LD	A,B
-	OR	A
-	JR	NZ,CCL_M80_DIR_CHECK
-	LD	A,C
-	CP	4
-	JP	C,CCL_EMIT_BYTE
-
-CCL_M80_DIR_CHECK:
-	; Verify 'D', 'E', 'F'
-	PUSH	HL
-	INC	HL
-	LD	A,(HL)
-	CP	'E'
-	JR	NZ,CCL_M80_DIR_FAIL
-	INC	HL
-	LD	A,(HL)
-	CP	'F'
-	JR	NZ,CCL_M80_DIR_FAIL
-	INC	HL
-	LD	A,(HL)
-	CP	'B'
-	JR	Z,CCL_M80_GOT_SUFFIX
-	CP	'W'
-	JR	Z,CCL_M80_GOT_SUFFIX
-	CP	'S'
-	JR	Z,CCL_M80_GOT_SUFFIX
-CCL_M80_DIR_FAIL:
-	POP	HL
+	; 2. Convert directives DEFB, DEFW, DEFS -> DB, DW, DS
+	CALL	CONV_DEFB_TO_DB
+	JP	NC,CCL_CHECK_LOOP_END
 	JP	CCL_EMIT_BYTE
-
-CCL_M80_GOT_SUFFIX:
-	; A has 'B', 'W', or 'S'
-	PUSH	AF
-	INC	HL
-	; Check delimiter or EOL after 4th char
-	DEC	BC
-	DEC	BC
-	DEC	BC
-	DEC	BC
-	LD	A,B
-	OR	C
-	JR	Z,CCL_M80_DIR_DO
-	LD	A,(HL)
-	CALL	IS_DELIM_CHAR
-	JR	Z,CCL_M80_DIR_DO
-	; Not delimiter, restore
-	INC	BC
-	INC	BC
-	INC	BC
-	INC	BC
-	POP	AF
-	POP	HL
-	JP	CCL_EMIT_BYTE
-
-CCL_M80_DIR_DO:
-	POP	AF			; Suffix ('B', 'W', or 'S')
-	POP	HL			; Old HL discarded
-	; Emit 'D', <suffix>
-	PUSH	AF
-	LD	A,'D'
-	LD	(DE),A
-	INC	DE
-	POP	AF
-	LD	(DE),A
-	INC	DE
-	JR	CCL_CHECK_LOOP_END
 
 CCL_EMIT_BYTE:
 	LD	A,(HL)
@@ -1259,20 +1511,164 @@ CCL_EMPTY:
 	LD	(HL),A
 	RET
 
+;------------------------------------------------------------------------------
+; Helper: Convert DB/DW/DS at (HL) to DEFB/DEFW/DEFS at (DE)
+; In: HL = input ptr, DE = output ptr, BC = remaining input count
+; Out: CY=0 on match (DE, HL, BC updated), CY=1 on no-match
+;------------------------------------------------------------------------------
+CONV_DB_TO_DEFB:
+	CALL	IS_PREV_DELIM_OR_START
+	JR	NZ,CDB_NO
+	LD	A,(HL)
+	CP	'D'
+	JR	NZ,CDB_NO
+	LD	A,B
+	OR	A
+	JR	NZ,CDB_DIR_CHECK
+	LD	A,C
+	CP	2
+	JR	C,CDB_NO
+CDB_DIR_CHECK:
+	PUSH	HL
+	INC	HL
+	LD	A,(HL)
+	CP	'B'
+	JR	Z,CDB_GOT_SUFFIX
+	CP	'W'
+	JR	Z,CDB_GOT_SUFFIX
+	CP	'S'
+	JR	Z,CDB_GOT_SUFFIX
+	POP	HL
+	JR	CDB_NO
+CDB_GOT_SUFFIX:
+	PUSH	AF
+	INC	HL
+	DEC	BC
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	Z,CDB_DIR_DO
+	LD	A,(HL)
+	CALL	IS_DELIM_CHAR
+	JR	Z,CDB_DIR_DO
+	INC	BC
+	INC	BC
+	POP	AF
+	POP	HL
+	JR	CDB_NO
+CDB_DIR_DO:
+	POP	AF
+	POP	HL
+	PUSH	AF
+	LD	A,'D'
+	LD	(DE),A
+	INC	DE
+	LD	A,'E'
+	LD	(DE),A
+	INC	DE
+	LD	A,'F'
+	LD	(DE),A
+	INC	DE
+	POP	AF
+	LD	(DE),A
+	INC	DE
+	OR	A
+	RET
+CDB_NO:
+	SCF
+	RET
 
 ;------------------------------------------------------------------------------
+; Helper: Convert DEFB/DEFW/DEFS at (HL) to DB/DW/DS at (DE)
+; In: HL = input ptr, DE = output ptr, BC = remaining input count
+; Out: CY=0 on match (DE, HL, BC updated), CY=1 on no-match
+;------------------------------------------------------------------------------
+CONV_DEFB_TO_DB:
+	CALL	IS_PREV_DELIM_OR_START
+	JR	NZ,CDD_NO
+	LD	A,(HL)
+	CP	'D'
+	JR	NZ,CDD_NO
+	LD	A,B
+	OR	A
+	JR	NZ,CDD_DIR_CHECK
+	LD	A,C
+	CP	4
+	JR	C,CDD_NO
+CDD_DIR_CHECK:
+	PUSH	HL
+	INC	HL
+	LD	A,(HL)
+	CP	'E'
+	JR	NZ,CDD_DIR_FAIL
+	INC	HL
+	LD	A,(HL)
+	CP	'F'
+	JR	NZ,CDD_DIR_FAIL
+	INC	HL
+	LD	A,(HL)
+	CP	'B'
+	JR	Z,CDD_GOT_SUFFIX
+	CP	'W'
+	JR	Z,CDD_GOT_SUFFIX
+	CP	'S'
+	JR	Z,CDD_GOT_SUFFIX
+CDD_DIR_FAIL:
+	POP	HL
+	JR	CDD_NO
+CDD_GOT_SUFFIX:
+	PUSH	AF
+	INC	HL
+	DEC	BC
+	DEC	BC
+	DEC	BC
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	Z,CDD_DIR_DO
+	LD	A,(HL)
+	CALL	IS_DELIM_CHAR
+	JR	Z,CDD_DIR_DO
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	POP	AF
+	POP	HL
+	JR	CDD_NO
+CDD_DIR_DO:
+	POP	AF
+	POP	HL
+	PUSH	AF
+	LD	A,'D'
+	LD	(DE),A
+	INC	DE
+	POP	AF
+	LD	(DE),A
+	INC	DE
+	OR	A
+	RET
+CDD_NO:
+	SCF
+	RET
+
 ; Update Modal Box Text
 ;------------------------------------------------------------------------------
 UPDATE_MODAL_STRINGS:
 	LD	A,(DOMINANT_DIALECT)
 	CP	2
 	JR	Z,UMS_Z88
+	CP	3
+	JR	Z,UMS_SJASM
 	CP	5
 	JR	Z,UMS_NEUTRAL
 	LD	HL,STR_DOM_M80
 	JR	UMS_COPY_DOM
 UMS_Z88:
 	LD	HL,STR_DOM_Z88
+	JR	UMS_COPY_DOM
+UMS_SJASM:
+	LD	HL,STR_DOM_SJASM
 	JR	UMS_COPY_DOM
 UMS_NEUTRAL:
 	LD	HL,STR_DOM_NEUTRAL
@@ -1538,6 +1934,7 @@ STR_ABT_BOT:	DB "+------------------------------------------+",0
 
 STR_DOM_M80:	DB "Microsoft M80 / SLR               ",0
 STR_DOM_Z88:	DB "z88dk-z80asm                      ",0
+STR_DOM_SJASM:	DB "sjasmplus / ZX Next               ",0
 STR_DOM_NEUTRAL: DB "Generic Zilog (Neutral)           ",0
 STR_STAT_PURE:	DB "[CONSISTENT / 0 ANOMALIES]        ",0
 STR_STAT_MIXED:	DB "[! MIXED DIALECT DETECTED !]      ",0
@@ -1546,6 +1943,7 @@ STR_STATUS_DONE: DB "AsmConv: Dialect conversion complete",0
 ;------------------------------------------------------------------------------
 ; BSS / Variables
 ;------------------------------------------------------------------------------
+LINE_END_PTR:		DW	0
 HOST_API_PTR:		DW	0
 HOST_ACTIVE_LINE_BUF:	DW	0
 HOST_ACTIVE_LINE_LEN:	DW	0

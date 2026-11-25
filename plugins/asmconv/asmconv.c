@@ -367,11 +367,11 @@ render_modal:
             draw_horiz_border(host, top + 14, left, BOX_WIDTH);
         } else {
             draw_box_row(host, top + 7, left, BOX_WIDTH,
-                         "[1] Convert to Microsoft M80 / SLR", 0);
+                         "[1] Convert to z88dk-z80asm", 0);
             draw_box_row(host, top + 8, left, BOX_WIDTH,
-                         "[2] Convert to z88dk-z80asm", 0);
+                         "[2] Convert to sjasmplus / ZX Next", 0);
             draw_box_row(host, top + 9, left, BOX_WIDTH,
-                         "[3] Convert to sjasmplus / ZX Next", 0);
+                         "[3] Convert to Microsoft M80 / SLR", 0);
             draw_box_row(host, top + 10, left, BOX_WIDTH,
                          "", 0);
             draw_box_row(host, top + 11, left, BOX_WIDTH,
@@ -438,15 +438,9 @@ render_modal:
                     }
                 }
                 uint8_t target = DIALECT_M80;
-                if (res.anomaly_count > 0) {
-                    if (k == '1') target = DIALECT_Z88DK;
-                    else if (k == '2') target = DIALECT_SJASMPLUS;
-                    else if (k == '3') target = DIALECT_M80;
-                } else {
-                    if (k == '1') target = DIALECT_M80;
-                    else if (k == '2') target = DIALECT_Z88DK;
-                    else if (k == '3') target = DIALECT_SJASMPLUS;
-                }
+                if (k == '1') target = DIALECT_Z88DK;
+                else if (k == '2') target = DIALECT_SJASMPLUS;
+                else if (k == '3') target = DIALECT_M80;
 
                 char wait_buf[48];
                 snprintf(wait_buf, sizeof(wait_buf), "Converting to %s...",

@@ -291,6 +291,39 @@ void asm_check_line_anomalies(uint16_t row, const asm_line_parts_t *parts,
                 build_fixed_line(parts, fixed_m, fixed_ops, anom->proposed_fix,
                                  sizeof(anom->proposed_fix));
             }
+        } else if (dominant == DIALECT_SJASMPLUS) {
+            const char *fixed_m = NULL;
+            const char *fixed_ops = NULL;
+            uint8_t tok = TOK_NONE;
+
+            if (strcmp(m, "DEFB") == 0) {
+                fixed_m = "DB"; tok = TOK_DIR_DEFB;
+            } else if (strcmp(m, "DEFW") == 0) {
+                fixed_m = "DW"; tok = TOK_DIR_DEFW;
+            } else if (strcmp(m, "DEFS") == 0) {
+                fixed_m = "DS"; tok = TOK_DIR_DEFS;
+            } else if (strcmp(m, "BYTE") == 0) {
+                fixed_m = "DB"; tok = TOK_DIR_BYTE;
+            } else if (strcmp(m, "WORD") == 0) {
+                fixed_m = "DW"; tok = TOK_DIR_WORD;
+            } else if (strcasecmp(m, "CSEG") == 0) {
+                fixed_m = "SECTION"; fixed_ops = "code"; tok = TOK_DIR_CSEG;
+            } else if (strcasecmp(m, "DSEG") == 0) {
+                fixed_m = "SECTION"; fixed_ops = "data"; tok = TOK_DIR_DSEG;
+            }
+
+            if (fixed_m != NULL && res->anomaly_count < MAX_ANOMALIES) {
+                anom = &res->anomalies[res->anomaly_count++];
+                anom->row = row;
+                anom->col = parts->mnem_col;
+                anom->anomaly_type = ANOMALY_DIRECTIVE;
+                anom->found_token = tok;
+                anom->expected_fam = dominant;
+                line_fixed_m = fixed_m;
+                safe_copy_token(anom->token_str, m, sizeof(anom->token_str));
+                build_fixed_line(parts, fixed_m, fixed_ops, anom->proposed_fix,
+                                 sizeof(anom->proposed_fix));
+            }
         }
     }
 
@@ -378,8 +411,9 @@ void asm_check_line_anomalies(uint16_t row, const asm_line_parts_t *parts,
                     }
                     continue;
                 }
-            } else if (dominant == DIALECT_Z88DK) {
-                /* In z88dk: trailing H and trailing B are anomalies */
+            } else if (dominant == DIALECT_Z88DK ||
+                       dominant == DIALECT_SJASMPLUS) {
+                /* In z88dk and sjasmplus: trailing H/B are anomalies */
                 if (isdigit((unsigned char)*p)) {
                     const char *start = p;
                     int all_bin = 1;
