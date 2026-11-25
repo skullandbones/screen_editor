@@ -397,6 +397,7 @@ static int plugin_execute(const se_host_api_t *host, void *arg)
                     host->redraw_screen();
                     return doc_modified ? SE_PLUGIN_DOC_MOD : SE_PLUGIN_OK;
                 }
+                host->redraw_screen();
                 show_wait_modal(host, "Harmonizing Dialect Anomalies...");
                 uint16_t i;
                 for (i = 0; i < res.anomaly_count; i++) {
@@ -444,7 +445,11 @@ static int plugin_execute(const se_host_api_t *host, void *arg)
                     else if (k == '3') target = DIALECT_SJASMPLUS;
                 }
 
-                show_wait_modal(host, "Converting Dialect Directives...");
+                char wait_buf[48];
+                snprintf(wait_buf, sizeof(wait_buf), "Converting to %s...",
+                         asm_dialect_name(target));
+                host->redraw_screen();
+                show_wait_modal(host, wait_buf);
 
                 for (r = r1; r <= r2 && r < total; r++) {
                     char dst[ASM_LINE_MAX];

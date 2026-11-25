@@ -207,6 +207,10 @@ def main():
             b"\x11",  # Ctrl+Q (Quit SE)
         ])
 
+        if b"Converting to z88dk-z80asm" not in cap:
+            print(f"[-] Step 4: Converting wait modal text missing: "
+                  f"{repr(cap[-300:])}", flush=True)
+            sys.exit(1)
         if b"Conversion Complete" not in cap:
             print(f"[-] Step 4: Top completion modal missing: "
                   f"{repr(cap[-300:])}", flush=True)
@@ -273,7 +277,7 @@ def main():
         with open(test_file, "w") as f:
             f.write(INCONSISTENT_SRC)
 
-        run_se_session(tmp_dir, test_file, [
+        cap_m80 = run_se_session(tmp_dir, test_file, [
             b"\x10",  # Ctrl+P
             b"\r",    # Execute ASMCONV
             b"3",     # Option [3]: Convert Entire Source to Microsoft M80
@@ -284,6 +288,11 @@ def main():
             b"y",
             b"\x11",
         ])
+
+        if b"Converting to Microsoft M80" not in cap_m80:
+            print(f"[-] Step 6: Converting to M80 wait modal text missing: "
+                  f"{repr(cap_m80[-300:])}", flush=True)
+            sys.exit(1)
 
         with open(test_file, "r") as f:
             m80_converted = f.read()
@@ -317,7 +326,7 @@ def main():
         with open(test_file, "w") as f:
             f.write(INCONSISTENT_SRC)
 
-        run_se_session(tmp_dir, test_file, [
+        cap_sjasm = run_se_session(tmp_dir, test_file, [
             b"\x10",  # Ctrl+P
             b"\r",    # Execute ASMCONV
             b"2",     # Option [2]: Convert Entire Source to sjasmplus
@@ -328,6 +337,11 @@ def main():
             b"y",
             b"\x11",
         ])
+
+        if b"Converting to sjasmplus" not in cap_sjasm:
+            print(f"[-] Step 7: Converting to sjasmplus wait modal text "
+                  f"missing: {repr(cap_sjasm[-300:])}", flush=True)
+            sys.exit(1)
 
         with open(test_file, "r") as f:
             sjasm_converted = f.read()

@@ -247,6 +247,26 @@ EXECUTE_CONVERSION:
 	JP	Z,FINISH_NO_CHANGE
 
 DO_CONV_START:
+	; Redraw host screen context to hide main modal before showing wait
+	; modal
+	CALL	CALL_HOST_REDRAW
+
+	; Select wait message based on TARGET_DIALECT
+	LD	A,(TARGET_DIALECT)
+	CP	2			; DIALECT_Z88DK
+	JR	Z,DCS_Z88
+	CP	3			; DIALECT_SJASMPLUS
+	JR	Z,DCS_SJASM
+	LD	DE,STR_WAIT_M80
+	JR	DCS_SHOW
+DCS_Z88:
+	LD	DE,STR_WAIT_Z88
+	JR	DCS_SHOW
+DCS_SJASM:
+	LD	DE,STR_WAIT_SJASM
+DCS_SHOW:
+	LD	(ASMCONV_CONV_WAIT_TABLE + 6),DE
+
 	; Display centered 'Please wait...' modal during conversion
 	CALL	CALL_HOST_HIDE_CUR
 	LD	HL,ASMCONV_CONV_WAIT_TABLE
@@ -1389,6 +1409,18 @@ CALL_HOST_SHOW_CUR:
 	POP	IX
 	RET
 
+CALL_HOST_REDRAW:
+	PUSH	IX
+	LD	IX,(HOST_API_PTR)
+	PUSH	IX
+	POP	IY
+	LD	A,(IX+15)		; A = ACTIVE_CONTEXT
+	LD	BC,61			; +61: CALL_REDRAW_BASE
+	ADD	IY,BC
+	CALL	CALL_IY_VEC
+	POP	IX
+	RET
+
 CALL_IY_VEC:
 	JP	(IY)
 
@@ -1445,6 +1477,9 @@ ASMCONV_CONV_WAIT_TABLE:
 
 STR_WAIT_SCAN:	DB "|          Scanning Dialect Structure...       |",0
 STR_WAIT_CONV:	DB "|        Converting Dialect Directives...      |",0
+STR_WAIT_Z88:	DB "|         Converting to z88dk-z80asm...        |",0
+STR_WAIT_SJASM:	DB "|        Converting to sjasmplus / ZX...       |",0
+STR_WAIT_M80:	DB "|         Converting to Microsoft M80...       |",0
 STR_WAIT_MSG:	DB "|                 Please wait...               |",0
 
 ASMCONV_COMPL_WAIT_TABLE:
