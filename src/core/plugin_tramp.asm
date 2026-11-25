@@ -164,6 +164,13 @@ HOST_API_MGR_SLOT:
 	DW FAT_EXPORT_IS_FAT		; +104: Pointer to target IS_FAT (1B)
 	DW FAT_EXPORT_UNIT		; +106: Pointer to target FAT_UNIT (1B)
 	DW FAT_EXPORT_PATH		; +108: Pointer to FAT_PATH (128B)
+	IFDEF TARGET_NEXT_NATIVE
+	RET
+	NOP
+	NOP
+	ELSE
+	JP TRAMP_COMPARE_PLUGIN_UI	; +110: Call DO_OPEN_FILE_UI (compare)
+	ENDIF
 
 ;------------------------------------------------------------------------------
 ; TRAMP_CHECKOUT_LINE: Host API trampoline for line checkout across memory banks
@@ -653,6 +660,62 @@ HSPU_CPY_DONE:
 	LD A,1
 	LD (IS_PLUGIN_SAVE_UI),A
 	JP DO_SAVE_FILE_UI
+
+;------------------------------------------------------------------------------
+; TRAMP_COMPARE_PLUGIN_UI: Host API trampoline for interactive compare selector
+;
+; Purpose:
+;   Presents canonical Tier 1 Open File screen with "COMPARE FILE" title,
+;   prefilling INPUT_FILENAME_BUF with string from FAR_BDOS_DMA if provided.
+;   On confirmation, writes 36-byte target FCB to FAR_BDOS_FCB in Common RAM
+;   and restores original document WORK_FCB.
+;
+; Call Usage / Protocol:
+;   Called via PLUGIN_HOST_API jump vector (+110).
+;
+; Inputs:
+;   FAR_BDOS_DMA = Optional null-terminated prefill string (or 0 for default).
+;
+; Outputs:
+;   Carry = 0 on confirm (FAR_BDOS_FCB contains 36-byte CP/M FCB).
+;   Carry = 1 on cancellation (ESC).
+;
+; Preserves / Modifies:
+;   Preserves caller bank context.
+;------------------------------------------------------------------------------
+	IFNDEF TARGET_NEXT_NATIVE
+TRAMP_COMPARE_PLUGIN_UI:
+	LD HL,HOST_COMPARE_PLUGIN_UI_FAR
+	JP TRAMP_DISPATCH_HL
+
+HOST_COMPARE_PLUGIN_UI_FAR:
+	LD HL,FAR_BDOS_DMA
+	LD A,(HL)
+	OR A
+	JR Z,HCPU_NO_PREFILL
+	LD DE,INPUT_FILENAME_BUF
+	LD C,0
+HCPU_CPY_LOOP:
+	LD A,(HL)
+	LD (DE),A
+	OR A
+	JR Z,HCPU_CPY_DONE
+	INC HL
+	INC DE
+	INC C
+	JR HCPU_CPY_LOOP
+HCPU_CPY_DONE:
+	LD A,C
+	LD (INPUT_BUF_LEN),A
+	JR HCPU_START_UI
+HCPU_NO_PREFILL:
+	XOR A
+	LD (INPUT_BUF_LEN),A
+HCPU_START_UI:
+	LD A,1
+	LD (IS_COMPARE_FILE_UI),A
+	JP DO_OPEN_FILE_UI
+	ENDIF
 
 ;------------------------------------------------------------------------------
 ; TRAMP_VFS_EXEC: Host API trampoline to execute VFS filesystem request packet

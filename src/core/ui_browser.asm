@@ -1394,7 +1394,31 @@ IDU_SET:
 
 	; Preload edit box with known current drive and user area prefix (e.g.
 	; "J0:", "A4:")
+	IFNDEF TARGET_NEXT_NATIVE
+	LD A,(IS_COMPARE_FILE_UI)
+	OR A
+	JR NZ,DOFU_CHECK_PREFILL
+	ENDIF
 	CALL PRELOAD_DRIVE_USER_PREFIX
+	JR DOFU_PRELOAD_DONE
+	IFNDEF TARGET_NEXT_NATIVE
+DOFU_CHECK_PREFILL:
+	LD A,(INPUT_BUF_LEN)
+	OR A
+	JR Z,DOFU_DO_PRELOAD
+	; Prefilled string present: parse drive/user prefix if specified
+	LD HL,INPUT_FILENAME_BUF
+	CALL PARSE_DRIVE_USER_PREFIX
+	JR NC,DOFU_PRELOAD_DONE
+	LD A,(PREFIX_USER)
+	CP 0FFH
+	JR Z,DOFU_PRELOAD_DONE
+	LD (CURRENT_DIR_USER),A
+	JR DOFU_PRELOAD_DONE
+DOFU_DO_PRELOAD:
+	CALL PRELOAD_DRIVE_USER_PREFIX
+	ENDIF
+DOFU_PRELOAD_DONE:
 	LD HL,0
 	LD (OPEN_GOTO_LINE),HL
 
@@ -1465,6 +1489,13 @@ DO_PARSE_AND_LOAD:
 	LD A,(IS_PLUGIN_LOAD_UI)
 	OR A
 	JP NZ,DO_PARSE_AND_LOAD_PLUGIN
+
+	; Check if this is Compare File UI!
+	IFNDEF TARGET_NEXT_NATIVE
+	LD A,(IS_COMPARE_FILE_UI)
+	OR A
+	JP NZ,DO_PARSE_AND_COMPARE
+	ENDIF
 
 	; Parse optional line number from INPUT_FILENAME_BUF
 	CALL PARSE_OPEN_LINE_NUM
@@ -1608,6 +1639,9 @@ CHECK_PAGING_OR_CANCEL:
 	JR Z,DO_PREV_PAGE
 	XOR A
 	LD (IS_PLUGIN_LOAD_UI),A
+	IFNDEF TARGET_NEXT_NATIVE
+	LD (IS_COMPARE_FILE_UI),A
+	ENDIF
 	LD (IS_SPLASH_SCREEN),A
 	CALL RESTORE_DOC_USER
 	LD A,(PREV_DOC_IS_FAT)
@@ -1668,6 +1702,9 @@ DO_PARSE_AND_LOAD_PLUGIN:
 	PUSH AF			; Preserve return A (slot number) & Carry
 	XOR A
 	LD (IS_PLUGIN_LOAD_UI),A
+	IFNDEF TARGET_NEXT_NATIVE
+	LD (IS_COMPARE_FILE_UI),A
+	ENDIF
 	LD (IS_SPLASH_SCREEN),A
 	CALL RESTORE_DOC_USER
 	LD HL,0FFFFH
@@ -1679,6 +1716,71 @@ OPEN_PLUGIN_FAIL:
 	CALL RESTORE_DOC_USER
 	CALL SHOW_POPUP_FILE_NOT_FOUND
 	JP RENDER_OPEN_PAGE
+
+	IFNDEF TARGET_NEXT_NATIVE
+;------------------------------------------------------------------------------
+; DO_PARSE_AND_COMPARE: Parse filename and return target FCB for comparison
+;
+; Purpose:
+;   Parses comparison target filename from INPUT_FILENAME_BUF into WORK_FCB,
+;   verifies target file existence via BDOS Open, copies 36-byte FCB to
+;   FAR_BDOS_FCB in Upper Common RAM, restores original document WORK_FCB
+;   and user area, and returns Carry = 0.
+;
+; Call Usage / Protocol:
+;   Jumped to from DO_OPEN_FILE_UI when IS_COMPARE_FILE_UI flag is active.
+;
+; Inputs:
+;   INPUT_FILENAME_BUF = Contains entered comparison filename.
+;
+; Outputs:
+;   FAR_BDOS_FCB populated, Carry = 0 on success; Carry = 1 on failure.
+;
+; Preserves / Modifies:
+;   Clobbers all working registers.
+;------------------------------------------------------------------------------
+DO_PARSE_AND_COMPARE:
+	LD DE,INPUT_FILENAME_BUF
+	CALL PARSE_FILENAME_TO_FCB
+
+	; Check if target drive is unavailable RAM drive
+	LD A,(WORK_FCB)
+	CALL CHECK_TARGET_DRIVE_UNAVAILABLE
+	JP C,OPEN_RAMDRV_UNAVAILABLE
+
+	; Verify file exists via BDOS Open (Call 15)
+	LD DE,WORK_FCB
+	LD C,15
+	CALL BDOS_ENTRY
+	CP 0FFH
+	JR Z,COMPARE_FILE_NOT_FOUND
+
+	; Success: copy confirmed WORK_FCB (36 bytes) to FAR_BDOS_FCB
+	LD HL,WORK_FCB
+	LD DE,FAR_BDOS_FCB
+	LD BC,36
+	LDIR
+
+	; Restore original document WORK_FCB, user area, and FAT flag
+	CALL RESTORE_WORK_FCB_FROM_TEMP
+	CALL RESTORE_DOC_USER
+	LD A,(PREV_DOC_IS_FAT)
+	LD (DOC_IS_FAT),A
+
+	; Clear flags and return Carry = 0
+	XOR A
+	LD (IS_COMPARE_FILE_UI),A
+	LD (IS_SPLASH_SCREEN),A
+	LD HL,0FFFFH
+	LD (CACHE_START_ROW),HL
+	OR A				; Carry = 0 (Success)
+	RET
+
+COMPARE_FILE_NOT_FOUND:
+	CALL RESTORE_WORK_FCB_FROM_TEMP
+	CALL SHOW_POPUP_FILE_NOT_FOUND
+	JP RENDER_OPEN_PAGE
+	ENDIF
 
 ;------------------------------------------------------------------------------
 ; Block Insert File UI & Execution Subsystem
@@ -3212,6 +3314,11 @@ RENDER_DIR_TITLE:
 	LD A,(IS_PLUGIN_LOAD_UI)
 	OR A
 	JR NZ,RDT_IS_PLUGIN
+	IFNDEF TARGET_NEXT_NATIVE
+	LD A,(IS_COMPARE_FILE_UI)
+	OR A
+	JR NZ,RDT_IS_COMPARE
+	ENDIF
 	LD DE,STR_TITLE_OPEN_PRE
 	LD A,(STR_DIR_DRIVE_CHAR)
 	JR RENDER_TITLE_COMMON
@@ -3223,6 +3330,12 @@ RDT_IS_PLUGIN:
 	LD DE,STR_TITLE_PLUG_LOAD_PRE
 	LD A,(STR_DIR_DRIVE_CHAR)
 	JR RENDER_TITLE_COMMON
+	IFNDEF TARGET_NEXT_NATIVE
+RDT_IS_COMPARE:
+	LD DE,STR_TITLE_COMPARE_PRE
+	LD A,(STR_DIR_DRIVE_CHAR)
+	JR RENDER_TITLE_COMMON
+	ENDIF
 
 ;------------------------------------------------------------------------------
 ; RENDER_SAVE_TITLE: Render title bar for Save File modal dialog
@@ -3278,8 +3391,14 @@ RTC_TOP_PAD_DONE:
 	CALL PRINT_HR_EQUAL
 
 	; 3. Row 2: Centered Title
-	; Title length: 34 if IS_BLOCK_INSERT_UI or IS_PLUGIN_LOAD_UI,
-	; 33 if IS_BLOCK_SAVE_UI, 32 otherwise
+	; Title length: 35 if IS_COMPARE_FILE_UI, 34 if IS_BLOCK_INSERT_UI
+	; or IS_PLUGIN_LOAD_UI, 33 if IS_BLOCK_SAVE_UI, 32 otherwise
+	IFNDEF TARGET_NEXT_NATIVE
+	LD A,(IS_COMPARE_FILE_UI)
+	OR A
+	LD A,35
+	JR NZ,RTC_BASE_LEN_OK
+	ENDIF
 	LD A,(IS_BLOCK_INSERT_UI)
 	OR A
 	LD A,34
@@ -3392,6 +3511,8 @@ RTC_PAD_LOOP:
 RTC_NO_PAD:
 
 	POP DE
+	CALL PRINT_STR
+	LD DE,STR_TITLE_DIR_DRIVE
 	CALL PRINT_STR
 	POP AF
 	CALL PUTC
@@ -5377,6 +5498,12 @@ DISPLAY_OPEN_PROMPT:
 	OR A
 	LD DE,STR_PLUG_LOAD_PROMPT_TXT	; "Load Plugin (.PRL/.OVL):"
 	JR NZ,DOP_SHOW_TXT
+	IFNDEF TARGET_NEXT_NATIVE
+	LD A,(IS_COMPARE_FILE_UI)
+	OR A
+	LD DE,STR_COMPARE_PROMPT_TXT	; "Enter filename to compare:"
+	JR NZ,DOP_SHOW_TXT
+	ENDIF
 	LD DE,STR_OPEN_PROMPT_TXT	; "Enter filename to open:"
 DOP_SHOW_TXT:
 	JP FINISH_FILENAME_PROMPT
@@ -5481,6 +5608,12 @@ FUPS_STATUS:
 LOCATE_INPUT_BOX_OFFSET_A:
 	; A = character offset inside filename text box (0..20)
 	LD C,A
+	IFNDEF TARGET_NEXT_NATIVE
+	LD A,(IS_COMPARE_FILE_UI)
+	OR A
+	LD A,30
+	JR NZ,LIBO_ADD
+	ENDIF
 	LD A,(IS_BLOCK_INSERT_UI)
 	OR A
 	LD A,29

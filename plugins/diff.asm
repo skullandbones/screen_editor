@@ -58,6 +58,7 @@ OFF_WORK_FCB		EQU	89
 OFF_BDOS		EQU	91
 OFF_FAR_BDOS_DMA	EQU	94
 OFF_FAR_BDOS_FCB	EQU	96
+OFF_COMPARE_UI		EQU	110
 
 ;------------------------------------------------------------------------------
 ; Action 0: Main Execution - File Comparison & Merge Viewport
@@ -193,291 +194,53 @@ STR_EMPTY_ALERT_3:
 	DB	"+------------------------------------------------+", '$'
 
 ;------------------------------------------------------------------------------
-; Prompt Document B Filename (Tier 2 Centered Modal Dialog)
+; Prompt Document B Filename via Open File Screen (Compare Mode)
 ; Output: CY = 0 on accept, CY = 1 on cancel (ESC)
 ;------------------------------------------------------------------------------
 PROMPT_DOC_B_FILENAME:
-	CALL	HOST_HIDE_CURSOR
+	; Fetch Common RAM DMA and FCB pointers from Host API
+	LD	IX,(HOST_API_PTR)
+	LD	L,(IX+OFF_FAR_BDOS_DMA)
+	LD	H,(IX+OFF_FAR_BDOS_DMA+1)
+	LD	(COMMON_DMA_PTR),HL
 
-	; Calculate Centered Row: (HOST_ROWS - 8) / 2 + 1
-	LD	A,(HOST_ROWS)
-	SUB	8
-	SRL	A
-	INC	A
-	LD	(PROMPT_START_ROW),A
+	LD	L,(IX+OFF_FAR_BDOS_FCB)
+	LD	H,(IX+OFF_FAR_BDOS_FCB+1)
+	LD	(COMMON_FCB_PTR),HL
 
-	; Initialize filename buffer with default 'OTHER.TXT'
-	LD	HL,STR_DEFAULT_FN
-	LD	DE,DOC_B_FILENAME
-	LD	BC,10
-	LDIR
-	XOR	A
-	LD	(DE),A
-	LD	A,9
-	LD	(DOC_B_FN_LEN),A
-
-REDRAW_PROMPT_BOX:
-	LD	A,(PROMPT_START_ROW)
-	LD	H,A
-	LD	L,16			; Centered 50-col box on 80-col screen
-	CALL	HOST_LOCATE
-	LD	DE,STR_PBOX_R1
-	CALL	HOST_PRINT
-
-	INC	H
-	CALL	HOST_LOCATE
-	LD	DE,STR_PBOX_R2
-	CALL	HOST_PRINT
-
-	INC	H
-	CALL	HOST_LOCATE
-	LD	DE,STR_PBOX_R3
-	CALL	HOST_PRINT
-
-	INC	H
-	CALL	HOST_LOCATE
-	LD	DE,STR_PBOX_R4
-	CALL	HOST_PRINT
-
-	INC	H
-	CALL	HOST_LOCATE
-	LD	DE,STR_PBOX_R5_PRE
-	CALL	HOST_PRINT
-
-	; Print current filename buffer padded with spaces
-	LD	B,20
-	LD	HL,DOC_B_FILENAME
-PRINT_FN_LOOP:
+	; Preload FAR_BDOS_DMA with default target 'OTHER.TXT'
+	LD	DE,(COMMON_DMA_PTR)	; DE = FAR_BDOS_DMA
+	LD	HL,STR_DEFAULT_TARGET
+PRELOAD_DEFAULT_LOOP:
 	LD	A,(HL)
-	OR	A
-	JR	Z,PRINT_PAD_SPACES
-	CALL	HOST_PUTC
+	LD	(DE),A
 	INC	HL
-	DJNZ	PRINT_FN_LOOP
-	JR	PRINT_FN_DONE
-
-PRINT_PAD_SPACES:
-	LD	A,' '
-	CALL	HOST_PUTC
-	DJNZ	PRINT_PAD_SPACES
-
-PRINT_FN_DONE:
-	LD	DE,STR_PBOX_R5_POST
-	CALL	HOST_PRINT
-
-	LD	A,(PROMPT_START_ROW)
-	ADD	A,5
-	LD	H,A
-	LD	L,16
-	CALL	HOST_LOCATE
-	LD	DE,STR_PBOX_R6
-	CALL	HOST_PRINT
-
-	INC	H
-	CALL	HOST_LOCATE
-	LD	DE,STR_PBOX_R7
-	CALL	HOST_PRINT
-
-	INC	H
-	CALL	HOST_LOCATE
-	LD	DE,STR_PBOX_R8
-	CALL	HOST_PRINT
-
-; Filename input loop
-PROMPT_INPUT_LOOP:
-	; Position cursor at current input position inside [ ... ]
-	LD	A,(PROMPT_START_ROW)
-	ADD	A,4
-	LD	H,A
-	LD	A,(DOC_B_FN_LEN)
-	ADD	A,19			; 16 + 3 = col 19
-	LD	L,A
-	CALL	HOST_LOCATE
-	CALL	HOST_SHOW_CURSOR
-
-	CALL	HOST_GETKEY
-	PUSH	AF
-	CALL	HOST_HIDE_CURSOR
-	POP	AF
-
-	; ESC (27): Cancel
-	CP	27
-	JR	Z,PROMPT_CANCEL
-
-	; Enter (13): Accept
-	CP	13
-	JR	Z,PROMPT_ACCEPT
-
-	; Backspace (8 or 127): Delete character
-	CP	8
-	JR	Z,PROMPT_BACKSPACE
-	CP	127
-	JR	Z,PROMPT_BACKSPACE
-
-	; Printable ASCII (0x20..0x7E)
-	CP	' '
-	JR	C,PROMPT_INPUT_LOOP
-	CP	7FH
-	JR	NC,PROMPT_INPUT_LOOP
-
-	; Check maximum length (14 characters for CP/M filename)
-	LD	B,A
-	LD	A,(DOC_B_FN_LEN)
-	CP	14
-	JR	NC,PROMPT_INPUT_LOOP	; Buffer full
-
-	; Convert lowercase to uppercase
-	LD	A,B
-	CP	'a'
-	JR	C,STORE_FN_CHAR
-	CP	'z'+1
-	JR	NC,STORE_FN_CHAR
-	AND	5FH			; Force uppercase
-
-STORE_FN_CHAR:
-	LD	E,A
-	LD	A,(DOC_B_FN_LEN)
-	LD	C,A
-	LD	B,0
-	LD	HL,DOC_B_FILENAME
-	ADD	HL,BC
-	LD	(HL),E
-	INC	HL
-	LD	(HL),0
-	LD	A,(DOC_B_FN_LEN)
-	INC	A
-	LD	(DOC_B_FN_LEN),A
-	JP	REDRAW_PROMPT_BOX
-
-PROMPT_BACKSPACE:
-	LD	A,(DOC_B_FN_LEN)
+	INC	DE
 	OR	A
-	JP	Z,PROMPT_INPUT_LOOP	; Already empty
-	DEC	A
-	LD	(DOC_B_FN_LEN),A
-	LD	C,A
-	LD	B,0
-	LD	HL,DOC_B_FILENAME
-	ADD	HL,BC
-	LD	(HL),0
-	JP	REDRAW_PROMPT_BOX
+	JR	NZ,PRELOAD_DEFAULT_LOOP
 
-PROMPT_CANCEL:
-	SCF				; CY = 1 (Cancel)
+	; Invoke Host API +110 (TRAMP_COMPARE_PLUGIN_UI)
+	PUSH	IX
+	LD	IX,(HOST_API_PTR)
+	LD	DE,OFF_COMPARE_UI
+	ADD	IX,DE
+	CALL	CALL_IX_VECTOR
+	POP	IX
 	RET
 
-PROMPT_ACCEPT:
-	; Assert non-empty filename
-	LD	A,(DOC_B_FN_LEN)
-	OR	A
-	JP	Z,PROMPT_INPUT_LOOP
-	AND	A			; CY = 0 (Accepted)
-	RET
-
-STR_DEFAULT_FN:		DB	"OTHER.TXT", 0
-STR_PBOX_R1:
-	DB	"+------------------------------------------------+", '$'
-STR_PBOX_R2:
-	DB	"|          COMPARE & MERGE FILES (DIFF)          |", '$'
-STR_PBOX_R3:
-	DB	"+------------------------------------------------+", '$'
-STR_PBOX_R4:
-	DB	"| Enter comparison filename (Doc B):             |", '$'
-STR_PBOX_R5_PRE:	DB	"| [ ", '$'
-STR_PBOX_R5_POST:	DB	"          ] |", '$'
-STR_PBOX_R6:
-	DB	"|                                                |", '$'
-STR_PBOX_R7:
-	DB	"| [Enter]=Compare File              [ESC]=Cancel |", '$'
-STR_PBOX_R8:
-	DB	"+------------------------------------------------+", '$'
+STR_DEFAULT_TARGET:	DB	"OTHER.TXT", 0
 
 ;------------------------------------------------------------------------------
 ; Ingest Document B from CP/M Disk into Far RAM Storage
 ; Output: CY = 0 on success, CY = 1 on error
 ;------------------------------------------------------------------------------
 INGEST_DOC_B_FILE:
-	; Fetch Upper Common RAM FCB and DMA buffer pointers from Host API
-	LD	IX,(HOST_API_PTR)
-	LD	L,(IX+OFF_FAR_BDOS_FCB)
-	LD	H,(IX+OFF_FAR_BDOS_FCB+1)
-	LD	(COMMON_FCB_PTR),HL
-
-	LD	L,(IX+OFF_FAR_BDOS_DMA)
-	LD	H,(IX+OFF_FAR_BDOS_DMA+1)
-	LD	(COMMON_DMA_PTR),HL
-
-	; Initialize Common RAM FCB for Document B
+	; Zero out record counter (cr = byte 32) of FCB
 	LD	HL,(COMMON_FCB_PTR)
-	LD	(HL),0			; Default drive code (0)
-	INC	HL
-	LD	B,11			; Fill 8 name + 3 ext with spaces
-INIT_FCB_SPACES:
-	LD	(HL),' '
-	INC	HL
-	DJNZ	INIT_FCB_SPACES
-	LD	B,24			; Clear remaining 24 bytes to 0
-INIT_FCB_ZEROS:
-	LD	(HL),0
-	INC	HL
-	DJNZ	INIT_FCB_ZEROS
-
-	; Parse DOC_B_FILENAME into Common RAM FCB
-	LD	HL,DOC_B_FILENAME
-	INC	HL
-	LD	A,(HL)
-	DEC	HL
-	CP	':'
-	JR	NZ,NO_DRV_PRE
-	LD	A,(HL)
-	AND	1FH			; 'A'->1, 'B'->2, 'C'->3...
-	LD	DE,(COMMON_FCB_PTR)
-	LD	(DE),A
-	INC	HL
-	INC	HL			; Skip 'X:'
-NO_DRV_PRE:
-	LD	DE,(COMMON_FCB_PTR)
-	INC	DE
-	LD	B,8			; Up to 8 chars name
-PARSE_NAME_LOOP:
-	LD	A,(HL)
-	OR	A
-	JR	Z,PARSE_FCB_DONE
-	CP	'.'
-	JR	Z,PARSE_EXT_START
-	LD	(DE),A
-	INC	HL
-	INC	DE
-	DJNZ	PARSE_NAME_LOOP
-
-FIND_DOT_LOOP:
-	LD	A,(HL)
-	OR	A
-	JR	Z,PARSE_FCB_DONE
-	CP	'.'
-	JR	Z,PARSE_EXT_START
-	INC	HL
-	JR	FIND_DOT_LOOP
-
-PARSE_EXT_START:
-	INC	HL			; Skip '.'
-	LD	DE,(COMMON_FCB_PTR)
-	PUSH	HL
-	LD	HL,9
+	LD	DE,32
 	ADD	HL,DE
-	EX	DE,HL			; DE = FCB + 9
-	POP	HL
-	LD	B,3
-PARSE_EXT_LOOP:
-	LD	A,(HL)
-	OR	A
-	JR	Z,PARSE_FCB_DONE
-	LD	(DE),A
-	INC	HL
-	INC	DE
-	DJNZ	PARSE_EXT_LOOP
+	LD	(HL),0
 
-PARSE_FCB_DONE:
 	; Set CP/M DMA buffer to Common RAM DMA
 	LD	DE,(COMMON_DMA_PTR)
 	LD	C,26			; BDOS Set DMA
@@ -2030,11 +1793,8 @@ HOST_API_PTR:		DW	0
 HOST_COLS:		DB	80
 HOST_ROWS:		DB	24
 PANE_WIDTH:		DB	39
-PROMPT_START_ROW:	DB	9
 DOC_A_TOTAL_LINES:	DW	0
 DOC_B_TOTAL_LINES:	DW	0
-DOC_B_FN_LEN:		DB	0
-DOC_B_FILENAME:		DS	16, 0
 DOC_B_STORAGE_USED:	DW	0
 DOC_B_CUR_LINE_LEN:	DW	0
 HASH_DOC_A_IDX:		DW	0

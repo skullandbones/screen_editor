@@ -280,12 +280,14 @@ def main():
         # Press Enter / '0'+Enter to execute Slot 0 (DIFF.PRL)
         time.sleep(0.3)
         os.write(master, b"0\r")
-        ok, out = read_until(master, b"[Enter]=Compare File", timeout=15.0)
-        if not ok:
-            print(f"[-] Step 5: Diff modal dialog header missing. "
+        ok, out = read_until(master, b"Enter filename to compare:",
+                             timeout=15.0)
+        if not ok or b"COMPARE FILE" not in out:
+            print(f"[-] Step 5: Compare File Open screen missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        print("[+] Step 5: Centered Tier 2 Modal Dialog displayed.", flush=True)
+        print("[+] Step 5: Compare File Open screen successfully displayed.",
+              flush=True)
 
         # Step 6: Input comparison filename (accept default OTHER.TXT)
         print("[*] Step 6: Accepting comparison filename OTHER.TXT...",

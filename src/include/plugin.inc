@@ -88,6 +88,7 @@ HOST_API_OFF_VFS_EXEC	EQU	101	; JP TRAMP_VFS_EXEC (DE=req packet)
 HOST_API_OFF_DOC_IS_FAT	EQU	104	; Pointer to DOC_IS_FAT (1 byte)
 HOST_API_OFF_FAT_UNIT	EQU	106	; Pointer to FAT_DOC_UNIT (1 byte)
 HOST_API_OFF_FAT_PATH	EQU	108	; Pointer to FAT_DOC_PATH (128 bytes)
+HOST_API_OFF_COMPARE_UI	EQU	110	; JP TRAMP_COMPARE_PLUGIN_UI (compare)
 
 ;------------------------------------------------------------------------------
 ; Plugin Subsystem Function Entry Points & Register Contracts
