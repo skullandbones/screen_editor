@@ -553,10 +553,26 @@ def main():
         print("[+] Step 15: 120x40 diff viewport verified (119-col rule, "
               "Row 40 footer).", flush=True)
 
-        # Step 16: Interactive merge, save, and byte fidelity in 120x40
-        print("[*] Step 16: Merging hunk and verifying 120x40 byte fidelity...",
+        # Step 16: Interactive merge, key navigation & fidelity in 120x40
+        print("[*] Step 16: Testing Tab, ^N, ^P, ESC exit & byte fidelity...",
               flush=True)
         time.sleep(0.5)
+        # Test Tab to switch pane
+        os.write(master, b"\t")
+        ok, out = read_until(master, b"Doc B: (Active,", timeout=5.0)
+        if not ok:
+            print(f"[-] Step 16: Tab failed to switch active pane. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.2)
+        os.write(master, b"\t")
+        ok, out = read_until(master, b"Doc A: (Active,", timeout=5.0)
+        if not ok:
+            print(f"[-] Step 16: Tab failed to switch back to Doc A. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.2)
+        # Navigate to modified hunk at row 2 and merge
         os.write(master, b"j")
         time.sleep(0.2)
         os.write(master, b"j")

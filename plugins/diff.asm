@@ -50,6 +50,7 @@ OFF_PUTC		EQU	24
 OFF_PRINT_STR		EQU	27
 OFF_GET_KEY		EQU	30
 OFF_SET_STATUS		EQU	33
+OFF_CHECK_KEY		EQU	46
 OFF_LOCATE_RC		EQU	52
 OFF_REDRAW_BASE		EQU	61
 OFF_HIDE_CURSOR		EQU	76
@@ -849,6 +850,8 @@ RUN_DIFF_VIEWPORT_LOOP:
 	LD	HL,0
 	LD	(VIEW_TOP_ROW),HL
 	LD	(CUR_ALIGN_ROW),HL
+	XOR	A
+	LD	(ACTIVE_PANE),A
 
 VIEWPORT_REDRAW:
 	CALL	HOST_HIDE_CURSOR
@@ -863,64 +866,107 @@ VIEWPORT_KEY_LOOP:
 	; ESC (27): check for escape sequence or standalone exit
 	CP	27
 	JR	NZ,CHECK_Q_EXIT
-	CALL	PARSE_VT100_ESC_SEQ
-	JP	VIEWPORT_REDRAW
+	CALL	WAIT_AND_GET_KEY	; Check if sequence follows
+	JR	C,DO_ESC_EXIT		; Standalone ESC -> exit diff
+	CALL	PARSE_VT100_ESC_BYTE	; Second byte already in A
+	JP	VIEWPORT_KEY_LOOP
+
+DO_ESC_EXIT:
+	RET
 
 CHECK_Q_EXIT:
 	CP	'q'
 	RET	Z			; Exit diff mode
 	CP	'Q'
 	RET	Z
+	CP	3			; Ctrl+C (3)
+	RET	Z
 
-	; Up navigation: 'k' or Ctrl+E (5)
+	; Up navigation: 'k', 'K', Ctrl+E (5)
 	CP	'k'
+	JP	Z,DO_NAV_UP
+	CP	'K'
 	JP	Z,DO_NAV_UP
 	CP	5
 	JP	Z,DO_NAV_UP
 
-	; Down navigation: 'j' or Ctrl+X (24)
+	; Down navigation: 'j', 'J', Ctrl+X (24), LF (10), CR (13)
 	CP	'j'
 	JP	Z,DO_NAV_DOWN
+	CP	'J'
+	JP	Z,DO_NAV_DOWN
 	CP	24
+	JP	Z,DO_NAV_DOWN
+	CP	10
+	JP	Z,DO_NAV_DOWN
+	CP	13
 	JP	Z,DO_NAV_DOWN
 
 	; Page Up: Ctrl+B (2)
 	CP	2
 	JP	Z,DO_PAGE_UP
 
-	; Page Down: Ctrl+F (6) or Ctrl+V (22)
+	; Page Down: Ctrl+F (6), Ctrl+V (22), Space (32)
 	CP	6
 	JP	Z,DO_PAGE_DOWN
 	CP	22
 	JP	Z,DO_PAGE_DOWN
+	CP	' '
+	JP	Z,DO_PAGE_DOWN
 
-	; Home / Top: Ctrl+T (20)
+	; Home / Top: Ctrl+T (20), '<', 'g'
 	CP	20
 	JP	Z,DO_NAV_TOP
+	CP	'<'
+	JP	Z,DO_NAV_TOP
+	CP	'g'
+	JP	Z,DO_NAV_TOP
 
-	; End / Bottom: Ctrl+G (7)
+	; End / Bottom: Ctrl+G (7), '>', 'G'
 	CP	7
 	JP	Z,DO_NAV_BOTTOM
+	CP	'>'
+	JP	Z,DO_NAV_BOTTOM
+	CP	'G'
+	JP	Z,DO_NAV_BOTTOM
 
-	; Next Hunk: 'n' or 'N'
+	; Next Hunk: 'n', 'N', Ctrl+N (14)
 	CP	'n'
 	JP	Z,DO_NEXT_HUNK
 	CP	'N'
 	JP	Z,DO_NEXT_HUNK
+	CP	14
+	JP	Z,DO_NEXT_HUNK
 
-	; Previous Hunk: 'p' or 'P'
+	; Previous Hunk: 'p', 'P', Ctrl+P (16)
 	CP	'p'
 	JP	Z,DO_PREV_HUNK
 	CP	'P'
 	JP	Z,DO_PREV_HUNK
+	CP	16
+	JP	Z,DO_PREV_HUNK
 
-	; Merge Hunk to Doc A: 'c' or 'C' (Interactive Merge Choice 1B)
+	; Merge Hunk to Doc A: 'c', 'C', 'm', 'M'
 	CP	'c'
 	JP	Z,DO_MERGE_HUNK
 	CP	'C'
 	JP	Z,DO_MERGE_HUNK
+	CP	'm'
+	JP	Z,DO_MERGE_HUNK
+	CP	'M'
+	JP	Z,DO_MERGE_HUNK
+
+	; Toggle Active Pane: Tab (9)
+	CP	9
+	JP	Z,DO_TOGGLE_PANE
 
 	JP	VIEWPORT_KEY_LOOP
+
+DO_TOGGLE_PANE:
+	LD	A,(ACTIVE_PANE)
+	XOR	1
+	LD	(ACTIVE_PANE),A
+	JP	VIEWPORT_REDRAW
 
 DO_NAV_UP:
 	LD	HL,(CUR_ALIGN_ROW)
@@ -1144,21 +1190,32 @@ MERGE_COPY_DONE:
 
 ;------------------------------------------------------------------------------
 ; Parse VT100 Escape Sequences for Arrow and Function Keys
+; Inputs: A = second byte of escape sequence ('[' or 'O')
 ;------------------------------------------------------------------------------
-PARSE_VT100_ESC_SEQ:
-	CALL	HOST_GETKEY		; Read second byte
+PARSE_VT100_ESC_BYTE:
 	CP	'['
 	JR	Z,PARSE_CSI
 	CP	'O'
 	JR	Z,PARSE_SS3
+	; Non-escape sequence following ESC -> exit diff mode
+	POP	AF			; Discard return address to KEY_LOOP
 	RET
 
 PARSE_CSI:
-	CALL	HOST_GETKEY
+	CALL	WAIT_AND_GET_KEY
+	RET	C			; Timeout waiting for 3rd byte
 	CP	'A'			; Up Arrow
 	JP	Z,DO_NAV_UP
 	CP	'B'			; Down Arrow
 	JP	Z,DO_NAV_DOWN
+	CP	'C'			; Right Arrow -> Next Hunk
+	JP	Z,DO_NEXT_HUNK
+	CP	'D'			; Left Arrow -> Prev Hunk
+	JP	Z,DO_PREV_HUNK
+	CP	'H'			; Home
+	JP	Z,DO_NAV_TOP
+	CP	'F'			; End
+	JP	Z,DO_NAV_BOTTOM
 	CP	'5'			; Page Up prefix (5~)
 	JR	Z,CONSUME_TILDE_PGUP
 	CP	'6'			; Page Down prefix (6~)
@@ -1170,27 +1227,58 @@ PARSE_CSI:
 	RET
 
 CONSUME_TILDE_PGUP:
-	CALL	HOST_GETKEY		; Consume '~'
+	CALL	WAIT_AND_GET_KEY	; Consume '~'
 	JP	DO_PAGE_UP
 
 CONSUME_TILDE_PGDN:
-	CALL	HOST_GETKEY
+	CALL	WAIT_AND_GET_KEY
 	JP	DO_PAGE_DOWN
 
 CONSUME_TILDE_HOME:
-	CALL	HOST_GETKEY
+	CALL	WAIT_AND_GET_KEY
 	JP	DO_NAV_TOP
 
 CONSUME_TILDE_END:
-	CALL	HOST_GETKEY
+	CALL	WAIT_AND_GET_KEY
 	JP	DO_NAV_BOTTOM
 
 PARSE_SS3:
-	CALL	HOST_GETKEY
+	CALL	WAIT_AND_GET_KEY
+	RET	C
 	CP	'A'
 	JP	Z,DO_NAV_UP
 	CP	'B'
 	JP	Z,DO_NAV_DOWN
+	CP	'C'
+	JP	Z,DO_NEXT_HUNK
+	CP	'D'
+	JP	Z,DO_PREV_HUNK
+	CP	'H'
+	JP	Z,DO_NAV_TOP
+	CP	'F'
+	JP	Z,DO_NAV_BOTTOM
+	RET
+
+; Helper: Wait with timeout for next character via HOST_CHECK_KEY
+; Outputs: Carry = 0 and char in A on success; Carry = 1 on timeout
+WAIT_AND_GET_KEY:
+	PUSH	BC
+	; Debounce loop (~10-15ms with Far RAM banking)
+	LD	BC,100
+WGK_LOOP:
+	CALL	HOST_CHECK_KEY
+	JR	NZ,WGK_READY
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,WGK_LOOP
+	POP	BC
+	SCF
+	RET
+WGK_READY:
+	CALL	HOST_GETKEY
+	POP	BC
+	OR	A			; Carry = 0
 	RET
 
 ;------------------------------------------------------------------------------
@@ -1202,6 +1290,9 @@ RENDER_DIFF_HEADER:
 	CALL	HOST_LOCATE
 	LD	DE,STR_INV_ON
 	CALL	HOST_PRINT
+	LD	A,(ACTIVE_PANE)
+	OR	A
+	JR	NZ,HDR_PANE_B
 	LD	DE,STR_HEADER_A
 	CALL	HOST_PRINT
 	LD	HL,(DOC_A_TOTAL_LINES)
@@ -1210,6 +1301,17 @@ RENDER_DIFF_HEADER:
 	CALL	HOST_PRINT
 	LD	HL,(DOC_B_TOTAL_LINES)
 	CALL	PRINT_NUM_HL
+	JR	HDR_PANE_DONE
+HDR_PANE_B:
+	LD	DE,STR_HEADER_A_TGT
+	CALL	HOST_PRINT
+	LD	HL,(DOC_A_TOTAL_LINES)
+	CALL	PRINT_NUM_HL
+	LD	DE,STR_HEADER_MID_ACT
+	CALL	HOST_PRINT
+	LD	HL,(DOC_B_TOTAL_LINES)
+	CALL	PRINT_NUM_HL
+HDR_PANE_DONE:
 	LD	DE,STR_HEADER_END
 	CALL	HOST_PRINT
 	LD	DE,STR_CLR_EOL
@@ -1492,6 +1594,19 @@ RENDER_DIFF_FOOTER:
 	CALL	HOST_PRINT
 	LD	DE,STR_FOOTER_MSG
 	CALL	HOST_PRINT
+	; Pad remaining columns up to HOST_COLS with inverse spaces
+	LD	A,(HOST_COLS)
+	SUB	57			; 56 msg + 1 margin to prevent auto-wrap
+	JR	C,FOOTER_PAD_DONE
+	JR	Z,FOOTER_PAD_DONE
+	LD	B,A
+FOOTER_PAD_LOOP:
+	LD	A,' '
+	CALL	HOST_PUTC
+	DJNZ	FOOTER_PAD_LOOP
+FOOTER_PAD_DONE:
+	LD	DE,STR_CLR_EOL
+	CALL	HOST_PRINT
 	LD	DE,STR_INV_OFF
 	CALL	HOST_PRINT
 	RET
@@ -1577,9 +1692,11 @@ GET_ALIGN_ENTRY_PTR:
 
 GET_ALIGN_STATUS:
 	; Input: HL = aligned row index
-	; Output: A = status byte
+	; Output: A = status byte (preserves HL)
+	PUSH	HL
 	CALL	GET_ALIGN_ENTRY_PTR
 	LD	A,(HL)
+	POP	HL
 	RET
 
 GET_DOC_B_LINE_PTR:
@@ -1652,6 +1769,19 @@ HOST_PRINT:
 	PUSH	DE
 	LD	HL,(HOST_API_PTR)
 	LD	BC,OFF_PRINT_STR
+	ADD	HL,BC
+	CALL	CALL_HL_VECTOR
+	POP	DE
+	POP	BC
+	POP	HL
+	RET
+
+HOST_CHECK_KEY:
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	LD	HL,(HOST_API_PTR)
+	LD	BC,OFF_CHECK_KEY
 	ADD	HL,BC
 	CALL	CALL_HL_VECTOR
 	POP	DE
@@ -1783,6 +1913,8 @@ STR_INV_OFF:		DB	1BH, "[0m", '$'
 STR_CLR_EOL:		DB	1BH, "[K", '$'
 STR_HEADER_A:		DB	" [DIFF] Doc A: (Active, ", '$'
 STR_HEADER_MID:		DB	"L) | Doc B: (Comparison, ", '$'
+STR_HEADER_A_TGT:	DB	" [DIFF] Doc A: (Target, ", '$'
+STR_HEADER_MID_ACT:	DB	"L) | Doc B: (Active, ", '$'
 STR_HEADER_END:		DB	"L) ", '$'
 STR_INS_FILLER:		DB	"+ ---", '$'
 STR_DEL_FILLER:		DB	"- ---", '$'
@@ -1811,6 +1943,7 @@ VIEW_TOP_ROW:		DW	0
 CUR_ALIGN_ROW:		DW	0
 CURRENT_RENDER_ROW:	DW	0
 CURRENT_ROW_STATUS:	DB	0
+ACTIVE_PANE:		DB	0
 DOC_MUTATED_FLAG:	DB	0
 
 ; Upper Common RAM BDOS Pointers
