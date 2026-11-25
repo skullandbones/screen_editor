@@ -195,15 +195,30 @@ def main():
         with open(test_file, "w") as f:
             f.write(INCONSISTENT_SRC)
 
-        run_se_session(tmp_dir, test_file, [
-            b"\x10",  # Ctrl+P
+        cap = run_se_session(tmp_dir, test_file, [
+            b"\x10",  # Ctrl+P (Plugin Palette)
             b"\r",    # Execute ASMCONV
             b"1",     # Option [1]: Convert Entire Source to z88dk-z80asm
+            b"\r",    # Enter: Clear top completion modal
+            b"\x1b",  # ESC: Exit dialect main modal
             b"\x13",  # Ctrl+S (Save)
             b"\r",    # Enter (Confirm path)
             b"y",     # 'y' (Confirm overwrite)
             b"\x11",  # Ctrl+Q (Quit SE)
         ])
+
+        if b"Conversion Complete" not in cap:
+            print(f"[-] Step 4: Top completion modal missing: "
+                  f"{repr(cap[-300:])}", flush=True)
+            sys.exit(1)
+        if b"z88dk-z80asm" not in cap:
+            print(f"[-] Step 4: Dialect main modal did not show z88dk: "
+                  f"{repr(cap[-300:])}", flush=True)
+            sys.exit(1)
+        if b"0 ANOMALIES" not in cap:
+            print(f"[-] Step 4: Dialect main modal did not show 0 anomalies: "
+                  f"{repr(cap[-300:])}", flush=True)
+            sys.exit(1)
 
         with open(test_file, "r") as f:
             z88_converted = f.read()
@@ -262,6 +277,8 @@ def main():
             b"\x10",  # Ctrl+P
             b"\r",    # Execute ASMCONV
             b"3",     # Option [3]: Convert Entire Source to Microsoft M80
+            b"\r",    # Clear completion modal
+            b"\x1b",  # Exit dialect main modal
             b"\x13",  # Ctrl+S
             b"\r",
             b"y",
@@ -304,6 +321,8 @@ def main():
             b"\x10",  # Ctrl+P
             b"\r",    # Execute ASMCONV
             b"2",     # Option [2]: Convert Entire Source to sjasmplus
+            b"\r",    # Clear completion modal
+            b"\x1b",  # Exit dialect main modal
             b"\x13",  # Ctrl+S
             b"\r",
             b"y",
@@ -340,6 +359,8 @@ def main():
             b"\x10",  # Ctrl+P
             b"\r",    # Execute ASMCONV
             b"1",     # Option [1]: Convert Entire Source to z88dk-z80asm
+            b"\r",    # Clear completion modal
+            b"\x1b",  # Exit dialect main modal
             b"\x13",  # Ctrl+S
             b"\r",
             b"y",

@@ -212,6 +212,8 @@ def main():
             b"\x10",        # Ctrl+P
             b"\r",          # Execute ASMCONV
             b"H",           # Harmonize all anomalies
+            b"\r",          # Clear completion modal
+            b"\x1b",        # Exit dialect main modal
             b"\x13",        # Ctrl+S (Save)
             b"\r",          # Confirm filename
             b"y",           # Confirm overwrite
@@ -250,6 +252,7 @@ def main():
             b"\t",          # [Tab] Flip to [PROPOSED FIX]
             b"\r",          # Enter (Accept first anomaly)
             b"a",           # 'A' (Accept all remaining)
+            b"\x1b",        # ESC (Exit dialect main modal)
             b"\x13",        # Ctrl+S
             b"\r",
             b"y",
@@ -283,6 +286,8 @@ def main():
             b"\x10",        # Ctrl+P
             b"\r",          # Execute ASMCONV
             b"2",           # Option [2]: Convert to z88dk-z80asm
+            b"\r",          # Clear completion modal
+            b"\x1b",        # Exit dialect main modal
             b"\x13",        # Ctrl+S
             b"\r",
             b"y",

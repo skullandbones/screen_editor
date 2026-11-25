@@ -219,6 +219,8 @@ def main():
             b"\x10",  # Ctrl+P (Plugin Palette)
             b"\r",    # Enter (Execute ASMCONV)
             b"1",     # Option [1]: Convert to Microsoft M80
+            b"\r",    # Enter: Clear top completion modal
+            b"\x1b",  # ESC: Exit dialect main modal
             b"\x13",  # Ctrl+S (Save)
             b"\r",    # Enter (Confirm path)
             b"y",     # 'y' (Confirm overwrite)
@@ -269,6 +271,8 @@ def main():
             b"\x10",  # Ctrl+P (Plugin Palette)
             b"\r",    # Enter (Execute ASMCONV)
             b"2",     # Option [2]: Convert to z88dk-z80asm
+            b"\r",    # Enter: Clear top completion modal
+            b"\x1b",  # ESC: Exit dialect main modal
             b"\x13",  # Ctrl+S (Save)
             b"\r",    # Enter (Confirm path)
             b"y",     # 'y' (Confirm overwrite)
