@@ -87,6 +87,28 @@ static void draw_box_row(const se_host_api_t *host, uint8_t row, uint8_t left,
     host->putc('|');
 }
 
+/* Render the 50x7 'Please wait...' processing modal */
+static void show_wait_modal(const se_host_api_t *host, const char *msg)
+{
+    uint8_t rows, cols, top, left;
+
+    if (!host) return;
+    host->get_geometry(&rows, &cols);
+    top = (rows > 7) ? (uint8_t)((rows - 7) / 2) : 0;
+    left = (cols > BOX_WIDTH) ? (uint8_t)((cols - BOX_WIDTH) / 2) : 0;
+
+    host->hide_cursor();
+    draw_horiz_border(host, top, left, BOX_WIDTH);
+    draw_box_row(host, top + 1, left, BOX_WIDTH,
+                 "CONVERT ASSEMBLER DIALECT", 1);
+    draw_horiz_border(host, top + 2, left, BOX_WIDTH);
+    draw_box_row(host, top + 3, left, BOX_WIDTH,
+                 msg ? msg : "Processing Document...", 1);
+    draw_box_row(host, top + 4, left, BOX_WIDTH, "", 0);
+    draw_box_row(host, top + 5, left, BOX_WIDTH, "Please wait...", 1);
+    draw_horiz_border(host, top + 6, left, BOX_WIDTH);
+}
+
 /* Render the 50x7 interactive step-through resolver modal */
 static void render_resolver_dialog(const se_host_api_t *host,
                                    uint8_t top, uint8_t left,
@@ -226,6 +248,9 @@ static int plugin_execute(const se_host_api_t *host, void *arg)
         is_block = 0;
     }
 
+    /* Show 'Please wait...' modal during initial scanning */
+    show_wait_modal(host, "Scanning Dialect Structure...");
+
     /* 1. Pass 1: Fingerprint Token Heuristic Pre-scan */
     asm_detect_init(&res);
     for (r = r1; r <= r2 && r < total; r++) {
@@ -339,6 +364,7 @@ static int plugin_execute(const se_host_api_t *host, void *arg)
                 host->redraw_screen();
                 return SE_PLUGIN_OK;
             }
+            show_wait_modal(host, "Harmonizing Dialect Anomalies...");
             uint16_t i;
             for (i = 0; i < res.anomaly_count; i++) {
                 host->store_line(res.anomalies[i].row,
@@ -393,6 +419,8 @@ static int plugin_execute(const se_host_api_t *host, void *arg)
                 else if (k == '2') target = DIALECT_Z88DK;
                 else if (k == '3') target = DIALECT_SJASMPLUS;
             }
+
+            show_wait_modal(host, "Converting Dialect Directives...");
 
             for (r = r1; r <= r2 && r < total; r++) {
                 char dst[ASM_LINE_MAX];

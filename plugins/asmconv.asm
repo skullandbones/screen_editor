@@ -111,6 +111,13 @@ RANGE_READY:
 	LD	(SCORE_SJASM),HL
 	LD	(ANOMALY_COUNT),HL
 
+	; Display centered 'Please wait...' modal during scanning
+	CALL	CALL_HOST_HIDE_CUR
+	LD	HL,ASMCONV_WAIT_TABLE
+	LD	B,7
+	LD	C,48
+	CALL	RENDER_CENTERED_BOX
+
 	; Pass 1: Scan candidate lines and score dialect tokens
 	LD	HL,(START_ROW_VAL)
 SCAN_LOOP:
@@ -238,6 +245,13 @@ EXECUTE_CONVERSION:
 	JP	Z,FINISH_NO_CHANGE
 
 DO_CONV_START:
+	; Display centered 'Please wait...' modal during conversion
+	CALL	CALL_HOST_HIDE_CUR
+	LD	HL,ASMCONV_CONV_WAIT_TABLE
+	LD	B,7
+	LD	C,48
+	CALL	RENDER_CENTERED_BOX
+
 	; Loop over all rows in range and convert lines
 	LD	HL,(START_ROW_VAL)
 CONV_ROW_LOOP:
@@ -885,6 +899,28 @@ STR_BOX_ACT_2:	DB "| [2] Convert Entire Source to sjasmplus / ZX  |",0
 STR_BOX_ACT_3:	DB "| [3] Convert Entire Source to Microsoft M80   |",0
 STR_BOX_FOOTER:	DB "| [H/1..3]=Action                 [ESC]=Cancel |",0
 STR_BOX_BOT:	DB "+----------------------------------------------+",0
+
+ASMCONV_WAIT_TABLE:
+	DW	STR_BOX_TOP
+	DW	STR_BOX_TITLE
+	DW	STR_BOX_SEP
+	DW	STR_WAIT_SCAN
+	DW	STR_BOX_EMPTY
+	DW	STR_WAIT_MSG
+	DW	STR_BOX_BOT
+
+ASMCONV_CONV_WAIT_TABLE:
+	DW	STR_BOX_TOP
+	DW	STR_BOX_TITLE
+	DW	STR_BOX_SEP
+	DW	STR_WAIT_CONV
+	DW	STR_BOX_EMPTY
+	DW	STR_WAIT_MSG
+	DW	STR_BOX_BOT
+
+STR_WAIT_SCAN:	DB "|          Scanning Dialect Structure...       |",0
+STR_WAIT_CONV:	DB "|        Converting Dialect Directives...      |",0
+STR_WAIT_MSG:	DB "|                 Please wait...               |",0
 
 ASMCONV_ABT_TABLE:
 	DW	STR_ABT_TOP
