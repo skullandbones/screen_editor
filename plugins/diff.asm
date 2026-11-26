@@ -865,7 +865,6 @@ VIEWPORT_REDRAW:
 	CALL	RENDER_DIFF_SEPARATOR
 	CALL	RENDER_DIFF_DATA_ROWS
 	CALL	RENDER_DIFF_FOOTER
-	CALL	POSITION_DIFF_CURSOR
 
 VIEWPORT_KEY_LOOP:
 	CALL	HOST_GETKEY		; Returns key in A
@@ -1370,6 +1369,7 @@ SEP_R_LOOP:
 	RET
 
 RENDER_DIFF_DATA_ROWS:
+	CALL	SET_INV_OFF
 	LD	A,(HOST_ROWS)
 	SUB	3			; Visible data rows
 	LD	B,A
@@ -1877,37 +1877,6 @@ FOOTER_PAD_DONE:
 	CALL	HOST_PRINT
 	LD	DE,STR_INV_OFF
 	CALL	HOST_PRINT
-	RET
-
-; Position and show hardware cursor on active row and pane
-POSITION_DIFF_CURSOR:
-	LD	HL,(CUR_ALIGN_ROW)
-	LD	DE,(VIEW_TOP_ROW)
-	OR	A
-	SBC	HL,DE			; Screen row offset
-	LD	A,L
-	ADD	A,3			; Data starts at row 3
-	; Sanity clamp to HOST_ROWS - 1
-	LD	C,A
-	LD	A,(HOST_ROWS)
-	DEC	A
-	CP	C
-	JR	NC,PDC_ROW_OK
-	LD	C,A
-PDC_ROW_OK:
-	LD	H,C
-	LD	A,(ACTIVE_PANE)
-	OR	A
-	JR	NZ,PDC_PANE_B
-	LD	L,1			; Doc A (Left Pane) Col 1
-	JR	PDC_LOCATE
-PDC_PANE_B:
-	LD	A,(PANE_WIDTH)
-	ADD	A,2			; Doc B (Right Pane) Col
-	LD	L,A
-PDC_LOCATE:
-	CALL	HOST_LOCATE
-	CALL	HOST_SHOW_CURSOR
 	RET
 
 ;------------------------------------------------------------------------------
