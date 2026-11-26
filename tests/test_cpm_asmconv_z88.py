@@ -85,12 +85,17 @@ def main():
     print("=" * 66, flush=True)
 
     # Step 1: Prepare test assembly file and inject into CP/M disk
-    print("[*] Step 1: Injecting TESTM80.ASM and ASMCONV.PRL into CP/M disk...",
+    print("[*] Step 1: Injecting SE.COM, TESTM80.ASM and ASMCONV.PRL...",
           flush=True)
     test_file = os.path.join(PROJECT_DIR, "scratch", "TESTM80.ASM")
     with open(test_file, "w") as f:
         f.write(TEST_SRC)
 
+    se_file = os.path.join(PROJECT_DIR, "SE.COM")
+    subprocess.run([CPMRM_BIN, "-f", "wbw_hd1k_0", IMG_FILE, "0:SE.COM"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run([CPMCP_BIN, "-f", "wbw_hd1k_0", IMG_FILE, se_file,
+                    "0:SE.COM"], check=True)
     prl_file = os.path.join(PROJECT_DIR, "plugins", "ASMCONV.PRL")
     subprocess.run([CPMRM_BIN, "-f", "wbw_hd1k_0", IMG_FILE, "0:ASMCONV.PRL"],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -184,7 +189,12 @@ def main():
             print(f"[-] Step 5: Conversion Complete modal missing: "
                   f"{repr(buf[-200:])}", flush=True)
             sys.exit(1)
-        print("[+] Step 5: Conversion Complete modal displayed.", flush=True)
+        if b"C:TESTM80.ASM*" not in buf:
+            print(f"[-] Step 5: Modified indicator (*) missing: "
+                  f"{repr(buf[-300:])}", flush=True)
+            sys.exit(1)
+        print("[+] Step 5: Conversion Complete modal displayed over updated "
+              "viewport and status bar (*).", flush=True)
 
         # Step 6: Dismiss completion modal and verify re-scan results
         print("[*] Step 6: Dismissing completion modal & auditing re-scan...",

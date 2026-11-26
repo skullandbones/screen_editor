@@ -424,10 +424,15 @@ render_modal:
                 for (i = 0; i < res.anomaly_count; i++) {
                     host->store_line(res.anomalies[i].row,
                                      res.anomalies[i].proposed_fix);
+                    doc_modified = 1;
                 }
-                doc_modified = 1;
+                if (doc_modified && host->doc_modified) {
+                    *(host->doc_modified) = 1;
+                }
+                host->redraw_screen();
                 show_completion_modal(host, "Harmonization Complete");
                 wait_for_any_key(host);
+                host->redraw_screen();
                 break;
             }
 
@@ -473,12 +478,19 @@ render_modal:
                     host->fetch_line(r, line_buf, sizeof(line_buf));
                     asm_convert_line(line_buf, dst, sizeof(dst),
                                      res.dominant_dialect, target);
-                    host->store_line(r, dst);
+                    if (strcmp(line_buf, dst) != 0) {
+                        host->store_line(r, dst);
+                        doc_modified = 1;
+                    }
                 }
 
-                doc_modified = 1;
+                if (doc_modified && host->doc_modified) {
+                    *(host->doc_modified) = 1;
+                }
+                host->redraw_screen();
                 show_completion_modal(host, "Conversion Complete");
                 wait_for_any_key(host);
+                host->redraw_screen();
                 break;
             }
         }

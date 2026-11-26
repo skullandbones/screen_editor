@@ -294,7 +294,7 @@ def main():
             f.write(pure_m80)
 
         # Open Ctrl+P, Execute ASMCONV, press '1' (convert to z88dk)
-        run_session(tmp_dir, test_file, [
+        cap = run_session(tmp_dir, test_file, [
             b"\x10",        # Ctrl+P
             b"\r",          # Execute ASMCONV
             b"1",           # Option [1]: Convert to z88dk-z80asm
@@ -305,6 +305,13 @@ def main():
             b"y",
             b"\x11",
         ])
+        if b"Conversion Complete" not in cap:
+            print("[-] Step 7: Conversion Complete modal missing.", flush=True)
+            sys.exit(1)
+        if b"* |  80x24" not in cap and b"* |" not in cap:
+            print("[-] Step 7: Modified indicator (*) missing from status bar.",
+                  flush=True)
+            sys.exit(1)
         with open(test_file, "r") as f:
             saved_content = f.read()
         if "DEFB" not in saved_content or "0x0100" not in saved_content:

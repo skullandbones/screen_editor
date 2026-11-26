@@ -326,12 +326,17 @@ CONV_ROW_LOOP:
 
 	CALL	CONVERT_CURRENT_LINE
 
-	; Commit converted line to document
+	; Commit converted line to document only if line changed
+	LD	A,(LINE_CHANGED_FLAG)
+	OR	A
+	JR	Z,CONV_ROW_NEXT
+
 	LD	HL,(CUR_ROW_VAL)
 	LD	DE,(HOST_ACTIVE_LINE_BUF)
 	LD	BC,(HOST_CONV_LINE_LEN)
 	CALL	CALL_HOST_COMMIT
 
+CONV_ROW_NEXT:
 	LD	HL,(CUR_ROW_VAL)
 	LD	DE,(END_ROW_VAL)
 	EX	DE,HL
@@ -343,8 +348,8 @@ CONV_ROW_LOOP:
 	JR	CONV_ROW_LOOP
 
 CONV_DONE:
-	LD	A,1
-	LD	(DOC_MODIFIED_FLAG),A
+	; Refresh viewport and status bar so modifications are visible
+	CALL	CALL_HOST_REDRAW
 
 	; Display centered 'Conversion Complete' modal on top
 	CALL	CALL_HOST_HIDE_CUR
@@ -357,6 +362,9 @@ CONV_DONE:
 	CALL	CALL_HOST_GETKEY
 	CP	1BH
 	CALL	Z,DRAIN_ESC_STREAM
+
+	; Clear completion modal by redrawing base screen
+	CALL	CALL_HOST_REDRAW
 
 	; Loop back to re-scan and re-display main dialect modal
 	JP	RANGE_READY
@@ -1456,6 +1464,8 @@ C0X_NO:
 ; Convert Current Line from Source to Target Dialect
 ;------------------------------------------------------------------------------
 CONVERT_CURRENT_LINE:
+	XOR	A
+	LD	(LINE_CHANGED_FLAG),A
 	LD	HL,(HOST_ACTIVE_LINE_LEN)
 	LD	E,(HL)
 	INC	HL
@@ -1541,6 +1551,42 @@ CCL_FINISH:
 	SBC	HL,DE			; HL = converted length
 	LD	(HOST_CONV_LINE_LEN),HL
 
+	; Check if converted line != original line length
+	LD	DE,(HOST_ACTIVE_LINE_LEN)
+	LD	A,(DE)
+	CP	L
+	JR	NZ,CCL_MARK_CHANGED
+	INC	DE
+	LD	A,(DE)
+	CP	H
+	JR	NZ,CCL_MARK_CHANGED
+
+	; Length identical: compare byte contents
+	LD	BC,HL
+	LD	A,B
+	OR	C
+	JR	Z,CCL_COPY_BACK
+	LD	HL,(HOST_ACTIVE_LINE_BUF)
+	LD	DE,CONV_LINE_BUF
+CCL_CMP_LOOP:
+	LD	A,(DE)
+	CP	(HL)
+	JR	NZ,CCL_MARK_CHANGED
+	INC	HL
+	INC	DE
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,CCL_CMP_LOOP
+	JR	CCL_COPY_BACK
+
+CCL_MARK_CHANGED:
+	LD	A,1
+	LD	(LINE_CHANGED_FLAG),A
+	LD	(DOC_MODIFIED_FLAG),A
+
+CCL_COPY_BACK:
+	LD	HL,(HOST_CONV_LINE_LEN)
 	LD	BC,HL
 	LD	HL,CONV_LINE_BUF
 	LD	DE,(HOST_ACTIVE_LINE_BUF)
@@ -1552,6 +1598,16 @@ CCL_FINISH:
 CCL_EMPTY:
 	LD	HL,0
 	LD	(HOST_CONV_LINE_LEN),HL
+	; Check if original line was empty
+	LD	HL,(HOST_ACTIVE_LINE_LEN)
+	LD	A,(HL)
+	INC	HL
+	OR	(HL)
+	JR	Z,CCLE_SAME
+	LD	A,1
+	LD	(LINE_CHANGED_FLAG),A
+	LD	(DOC_MODIFIED_FLAG),A
+CCLE_SAME:
 	LD	HL,(HOST_ACTIVE_LINE_BUF)
 	XOR	A
 	LD	(HL),A
@@ -2033,6 +2089,7 @@ ANOMALY_COUNT:		DW	0
 DOMINANT_DIALECT:	DB	1
 TARGET_DIALECT:		DB	1
 DOC_MODIFIED_FLAG:	DB	0
+LINE_CHANGED_FLAG:	DB	0
 ROW_DETECTED_PTR:	DW	0
 ROW_STATUS_PTR:		DW	0
 HOST_CONV_LINE_LEN:	DW	0
