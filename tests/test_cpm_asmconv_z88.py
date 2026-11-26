@@ -85,16 +85,22 @@ def main():
     print("=" * 66, flush=True)
 
     # Step 1: Prepare test assembly file and inject into CP/M disk
-    print("[*] Step 1: Injecting TESTM80.ASM into CP/M disk...", flush=True)
+    print("[*] Step 1: Injecting TESTM80.ASM and ASMCONV.PRL into CP/M disk...",
+          flush=True)
     test_file = os.path.join(PROJECT_DIR, "scratch", "TESTM80.ASM")
     with open(test_file, "w") as f:
         f.write(TEST_SRC)
 
+    prl_file = os.path.join(PROJECT_DIR, "plugins", "ASMCONV.PRL")
+    subprocess.run([CPMRM_BIN, "-f", "wbw_hd1k_0", IMG_FILE, "0:ASMCONV.PRL"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run([CPMCP_BIN, "-f", "wbw_hd1k_0", IMG_FILE, prl_file,
+                    "0:ASMCONV.PRL"], check=True)
     subprocess.run([CPMRM_BIN, "-f", "wbw_hd1k_0", IMG_FILE, "0:TESTM80.ASM"],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run([CPMCP_BIN, "-f", "wbw_hd1k_0", IMG_FILE, test_file,
                     "0:TESTM80.ASM"], check=True)
-    print("[+] Step 1: TESTM80.ASM injected successfully.", flush=True)
+    print("[+] Step 1: Files injected successfully.", flush=True)
 
     # Step 2: Boot RomWBW CP/M emulator
     print("[*] Step 2: Booting RomWBW RC2014 CP/M emulator...", flush=True)
@@ -206,9 +212,20 @@ def main():
         print("[+] Step 6: Detected z88dk-z80asm [CONSISTENT / 0 ANOMALIES].",
               flush=True)
 
-        # Step 7: Exit dialect modal back to editor
-        print("[*] Step 7: Exiting dialect modal back to editor...", flush=True)
+        # Step 7: Verify Down Arrow on modal and return to editor
+        print("[*] Step 7: Testing Down Arrow on modal and exiting to "
+              "editor...", flush=True)
         drain_all(master, quiet_time=0.2)
+        # Send ANSI Down Arrow (\x1b[B) - modal must NOT exit or leak '[B'
+        os.write(master, b"\x1b[B")
+        time.sleep(0.3)
+        down_buf = drain_all(master, quiet_time=0.3)
+        if b"Editor keys" in down_buf:
+            print(f"[-] Step 7: Down Arrow exited dialect modal prematurely. "
+                  f"Buffer: {repr(down_buf[-200:])}", flush=True)
+            sys.exit(1)
+
+        # Now cleanly exit dialect modal via 'q'
         os.write(master, b"q")
         ok, buf = read_until(master, b"C:TESTM80.ASM*", timeout=8.0)
         if not ok and b"conversion complete" in buf:
@@ -282,8 +299,12 @@ def main():
             print(f"[-] Step 9: Residual M80 directives/radices: {content}",
                   flush=True)
             sys.exit(1)
-        print("[+] Step 9: Converted file matches expected z88dk contents.",
-              flush=True)
+        if "[B" in content or "\x1b" in content:
+            print(f"[-] Step 9: Down Arrow escape sequence leaked into file: "
+                  f"{repr(content)}", flush=True)
+            sys.exit(1)
+        print("[+] Step 9: Converted file matches expected z88dk contents "
+              "without escape leakage.", flush=True)
 
         elapsed = time.time() - start_time
         print(f"[+] All ASMCONV CP/M z88dk Conversion tests PASSED in "

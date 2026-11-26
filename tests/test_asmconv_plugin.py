@@ -141,11 +141,15 @@ def main():
         with open(test_file, "w") as f:
             f.write(sample_asm)
 
-        # Open Ctrl+P palette, select ASMCONV (Enter), then ESC to exit
+        # Open Ctrl+P, select ASMCONV (Enter), press Down Arrow, then ESC
         cap = run_session(tmp_dir, test_file, [
             b"\x10",        # Ctrl+P (Plugin Palette)
             b"\r",          # Enter (Execute ASMCONV)
+            b"\x1b[B",      # Down Arrow key on modal (must NOT exit or corrupt)
             b"\x1b",        # ESC (Cancel modal)
+            b"\x13",        # Ctrl+S (Save file)
+            b"\r",          # Enter (Confirm filename)
+            b"y",           # Confirm overwrite
             b"\x11",        # Ctrl+Q (Quit SE)
         ])
         if b"CONVERT ASSEMBLER DIALECT" not in cap:
@@ -156,8 +160,16 @@ def main():
             print(f"[-] Step 3: Detection missing. Buffer: {repr(cap[-300:])}",
                   flush=True)
             sys.exit(1)
-        print("[+] Step 3: Palette opened and ASMCONV modal rendered.",
-              flush=True)
+
+        # Verify file was not corrupted with escape sequence leakage ("[B")
+        with open(test_file, "r") as f:
+            post_arrow_src = f.read()
+        if post_arrow_src != sample_asm:
+            print(f"[-] Step 3: File corrupted after Down Arrow on modal: "
+                  f"{repr(post_arrow_src)}", flush=True)
+            sys.exit(1)
+        print("[+] Step 3: Palette opened, Down Arrow handled without "
+              "leakage, and ASMCONV modal rendered.", flush=True)
 
         # Step 4: Testing empty and neutral file detection
         print("[*] Step 4: Testing empty and neutral document detection...",

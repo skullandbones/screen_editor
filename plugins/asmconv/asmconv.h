@@ -68,6 +68,12 @@
 #ifndef KEY_ESC
 #define KEY_ESC             27
 #endif
+#ifndef KEY_UP
+#define KEY_UP              256
+#define KEY_DOWN            257
+#define KEY_LEFT            258
+#define KEY_RIGHT           259
+#endif
 
 /* Maximum Limits */
 #define ASM_LINE_MAX        256

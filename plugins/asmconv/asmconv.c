@@ -240,6 +240,13 @@ static int run_step_resolver(const se_host_api_t *host,
             }
 
             if (k == KEY_ESC || k == 'q' || k == 'Q') {
+                if (k == KEY_ESC && host->check_key && host->check_key()) {
+                    /* Trailing escape sequence bytes: consume and ignore */
+                    while (host->check_key()) {
+                        host->get_key();
+                    }
+                    continue;
+                }
                 host->show_cursor();
                 return modified;
             }
@@ -385,7 +392,20 @@ render_modal:
                 usleep(5000);
             }
 
+            /* Ignore cursor / arrow navigation keys without exiting */
+            if (k == KEY_UP || k == KEY_DOWN || k == KEY_LEFT ||
+                k == KEY_RIGHT) {
+                continue;
+            }
+
             if (k == KEY_ESC || k == 'q' || k == 'Q') {
+                if (k == KEY_ESC && host->check_key && host->check_key()) {
+                    /* Trailing escape sequence bytes: consume and ignore */
+                    while (host->check_key()) {
+                        host->get_key();
+                    }
+                    continue;
+                }
                 host->show_cursor();
                 host->redraw_screen();
                 return doc_modified ? SE_PLUGIN_DOC_MOD : SE_PLUGIN_OK;

@@ -639,6 +639,8 @@ image: $(IMAGE) $(TARGET) $(TARGET_SEC) $(TARGET_NEXT_CPM) plugins
 	$(CPMCP) -f wbw_hd1k_0 $(IMAGE) plugins/NEXTFS.PRL 0:NEXTFS.PRL
 	$(CPMRM) -f wbw_hd1k_0 $(IMAGE) 0:MARKDOWN.PRL 2>/dev/null || true
 	$(CPMCP) -f wbw_hd1k_0 $(IMAGE) plugins/MARKDOWN.PRL 0:MARKDOWN.PRL
+	$(CPMRM) -f wbw_hd1k_0 $(IMAGE) 0:ASMCONV.PRL 2>/dev/null || true
+	$(CPMCP) -f wbw_hd1k_0 $(IMAGE) plugins/ASMCONV.PRL 0:ASMCONV.PRL
 	$(CPMRM) -f wbw_hd1k_0 $(IMAGE) 0:FATTEST.COM 2>/dev/null || true
 	$(CPMCP) -f wbw_hd1k_0 $(IMAGE) plugins/fat/FATTEST.COM 0:FATTEST.COM
 	$(CPMRM) -f wbw_hd1k_0 $(IMAGE) 0:VFSTEST.COM 2>/dev/null || true
@@ -682,6 +684,8 @@ image: $(IMAGE) $(TARGET) $(TARGET_SEC) $(TARGET_NEXT_CPM) plugins
 	$(CPMCP) -f wbw_hd1k_3 $(IMAGE) plugins/NEXTFS.PRL 0:NEXTFS.PRL
 	$(CPMRM) -f wbw_hd1k_3 $(IMAGE) 0:MARKDOWN.PRL 2>/dev/null || true
 	$(CPMCP) -f wbw_hd1k_3 $(IMAGE) plugins/MARKDOWN.PRL 0:MARKDOWN.PRL
+	$(CPMRM) -f wbw_hd1k_3 $(IMAGE) 0:ASMCONV.PRL 2>/dev/null || true
+	$(CPMCP) -f wbw_hd1k_3 $(IMAGE) plugins/ASMCONV.PRL 0:ASMCONV.PRL
 	$(CPMRM) -f wbw_hd1k_3 $(IMAGE) 0:FATTEST.COM 2>/dev/null || true
 	$(CPMCP) -f wbw_hd1k_3 $(IMAGE) plugins/fat/FATTEST.COM 0:FATTEST.COM
 	$(CPMRM) -f wbw_hd1k_3 $(IMAGE) 0:VFSTEST.COM 2>/dev/null || true
