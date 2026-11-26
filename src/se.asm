@@ -4307,14 +4307,15 @@ SPLIT_LINE_TEMP:
 SEARCH_INPUT_BUF:	DS	65	; 65B input buffer (+0..64)
 FAT_EXPORT_PATH:	DS	128	; 128B FAT export path (+65..192)
 LOAD_LINE_TEMP:		DS	256	; 256B local line (+193..448)
-LINE_SHIFT_BUF:		DS	256	; 256B shift buffer (+512..767)
-SWAP_IO_BUF:		DS	128	; 128B swap buffer (+768..895)
-PROGRESS_FILENAME_STR:	DS	32	; 32B progress filename (+896..927)
+PROGRESS_FILENAME_STR:	DS	32	; 32B progress filename (+449..480)
 STR_POPUP_PROGRESS_FILE:
 FNF_POPUP_MSG1:
 REPLACE_DONE_POPUP_MSG2:
 BLOCK_POPUP_LINE4_BUF:
-PLUGIN_POPUP_MSG_BUF:	DS	96	; 96B modal scratch buffer (+928..1023)
+PLUGIN_POPUP_MSG_BUF:	DS	63	; 63B modal scratch buffer (+449..511)
+LINE_SHIFT_BUF:		DS	256	; 256B shift buffer (+512..767)
+SWAP_IO_BUF:		DS	128	; 128B swap buffer (+768..895)
+FAR_IO_BUF:		DS	128	; 128B Far RAM buffer (+896..1023)
 ; 16-bit byte length of line in ACTIVE_LINE_BUF
 ACTIVE_LINE_LEN:	DW	0
 ; 1024-byte dynamic workspace for active line
@@ -4421,11 +4422,8 @@ INPUT_FILENAME_BUF	EQU	LINE_STORAGE + 4660	; 32 bytes
 DIR_TEMP_FCB		EQU	LINE_STORAGE + 4692	; 36 bytes
 
 ; Common RAM BDOS DMA buffer (128B) and FCB (36B) for Far RAM plugins
-FAR_BDOS_DMA		EQU	LINE_STORAGE + 4800
-FAR_BDOS_FCB		EQU	LINE_STORAGE + 4928
-
-; 128-byte scratch buffer for physical Far RAM transfers
-FAR_IO_BUF		EQU	LINE_STORAGE + 4964
+FAR_BDOS_DMA		EQU	LINE_STORAGE + 4728
+FAR_BDOS_FCB		EQU	LINE_STORAGE + 4856
 
 ; Buffer size constants for line shifts and virtual memory swap
 LINE_SHIFT_BUF_SIZE EQU	256
