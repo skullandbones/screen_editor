@@ -303,62 +303,70 @@ def test_dir_highlight_nav():
             )
             return False
 
-        # Right -> NAV02.TXT (index 1)
+        # Right -> NAV02.TXT (index 1: row 11, col 19 = \x1b[11;19H)
+        # Verify previous cell (index 0: row 11, col 4 = \x1b[11;4H) is restored
         os.write(master, b"\x1b[C")
         out_right = drain_all(master, quiet_time=0.4)
         if (
-            b"\x1b[7mNAV02.TXT   \x1b[0m" not in out_right
+            b"\x1b[11;19H\x1b[7mNAV02.TXT   \x1b[0m" not in out_right
+            or b"\x1b[11;4HNAV01.TXT   " not in out_right
             or b"C5:NAV02.TXT" not in out_right
         ):
             buf_str = repr(out_right[-400:])
             print(
-                f"[-] Step 5: Right arrow failed to select NAV02.TXT. "
-                f"Buffer: {buf_str}",
+                f"[-] Step 5: Right arrow failed to select NAV02.TXT at "
+                f"col 19. Buffer: {buf_str}",
                 flush=True,
             )
             return False
 
-        # Down -> index 1 + 5 = 6 (NAV07.TXT)
+        # Down -> index 1 + 5 = 6 (NAV07.TXT: row 12, col 19 = \x1b[12;19H)
+        # Verify previous cell (row 11, col 19 = \x1b[11;19H) is restored
         os.write(master, b"\x1b[B")
         out_down = drain_all(master, quiet_time=0.4)
         if (
-            b"\x1b[7mNAV07.TXT   \x1b[0m" not in out_down
+            b"\x1b[12;19H\x1b[7mNAV07.TXT   \x1b[0m" not in out_down
+            or b"\x1b[11;19HNAV02.TXT   " not in out_down
             or b"C5:NAV07.TXT" not in out_down
         ):
             buf_str = repr(out_down[-400:])
             print(
-                f"[-] Step 5: Down arrow failed to select NAV07.TXT. "
+                f"[-] Step 5: Down arrow failed to select NAV07.TXT at row 12. "
                 f"Buffer: {buf_str}",
                 flush=True,
             )
             return False
 
-        # Up -> back to index 1 (NAV02.TXT)
+        # Up -> back to index 1 (NAV02.TXT: row 11, col 19 = \x1b[11;19H)
+        # Verify previous cell (row 12, col 19 = \x1b[12;19H) is restored
         os.write(master, b"\x1b[A")
         out_up = drain_all(master, quiet_time=0.4)
         if (
-            b"\x1b[7mNAV02.TXT   \x1b[0m" not in out_up
+            b"\x1b[11;19H\x1b[7mNAV02.TXT   \x1b[0m" not in out_up
+            or b"\x1b[12;19HNAV07.TXT   " not in out_up
             or b"C5:NAV02.TXT" not in out_up
         ):
             buf_str = repr(out_up[-400:])
             print(
-                f"[-] Step 5: Up arrow failed to return to NAV02.TXT. "
-                f"Buffer: {buf_str}",
+                f"[-] Step 5: Up arrow failed to return to NAV02.TXT at "
+                f"row 11. Buffer: {buf_str}",
                 flush=True,
             )
             return False
 
-        # Left -> back to index 0 (NAV01.TXT)
+        # Left -> back to index 0 (NAV01.TXT: row 11, col 4 = \x1b[11;4H)
+        # Verify previous cell (row 11, col 19 = \x1b[11;19H) is restored
         os.write(master, b"\x1b[D")
         out_left = drain_all(master, quiet_time=0.4)
         if (
-            b"\x1b[7mNAV01.TXT   \x1b[0m" not in out_left
+            b"\x1b[11;4H\x1b[7mNAV01.TXT   \x1b[0m" not in out_left
+            or b"\x1b[11;19HNAV02.TXT   " not in out_left
             or b"C5:NAV01.TXT" not in out_left
         ):
             buf_str = repr(out_left[-400:])
             print(
-                f"[-] Step 5: Left arrow failed to return to NAV01.TXT. "
-                f"Buffer: {buf_str}",
+                f"[-] Step 5: Left arrow failed to return to NAV01.TXT at "
+                f"col 4. Buffer: {buf_str}",
                 flush=True,
             )
             return False

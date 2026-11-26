@@ -141,11 +141,15 @@ def main():
         with open(test_file, "w") as f:
             f.write(sample_asm)
 
-        # Open Ctrl+P palette, select ASMCONV (Enter), then ESC to exit
+        # Open Ctrl+P, select ASMCONV (Enter), press Down Arrow, then ESC
         cap = run_session(tmp_dir, test_file, [
             b"\x10",        # Ctrl+P (Plugin Palette)
             b"\r",          # Enter (Execute ASMCONV)
+            b"\x1b[B",      # Down Arrow key on modal (must NOT exit or corrupt)
             b"\x1b",        # ESC (Cancel modal)
+            b"\x13",        # Ctrl+S (Save file)
+            b"\r",          # Enter (Confirm filename)
+            b"y",           # Confirm overwrite
             b"\x11",        # Ctrl+Q (Quit SE)
         ])
         if b"CONVERT ASSEMBLER DIALECT" not in cap:
@@ -156,8 +160,16 @@ def main():
             print(f"[-] Step 3: Detection missing. Buffer: {repr(cap[-300:])}",
                   flush=True)
             sys.exit(1)
-        print("[+] Step 3: Palette opened and ASMCONV modal rendered.",
-              flush=True)
+
+        # Verify file was not corrupted with escape sequence leakage ("[B")
+        with open(test_file, "r") as f:
+            post_arrow_src = f.read()
+        if post_arrow_src != sample_asm:
+            print(f"[-] Step 3: File corrupted after Down Arrow on modal: "
+                  f"{repr(post_arrow_src)}", flush=True)
+            sys.exit(1)
+        print("[+] Step 3: Palette opened, Down Arrow handled without "
+              "leakage, and ASMCONV modal rendered.", flush=True)
 
         # Step 4: Testing empty and neutral file detection
         print("[*] Step 4: Testing empty and neutral document detection...",
@@ -212,6 +224,8 @@ def main():
             b"\x10",        # Ctrl+P
             b"\r",          # Execute ASMCONV
             b"H",           # Harmonize all anomalies
+            b"\r",          # Clear completion modal
+            b"\x1b",        # Exit dialect main modal
             b"\x13",        # Ctrl+S (Save)
             b"\r",          # Confirm filename
             b"y",           # Confirm overwrite
@@ -250,6 +264,7 @@ def main():
             b"\t",          # [Tab] Flip to [PROPOSED FIX]
             b"\r",          # Enter (Accept first anomaly)
             b"a",           # 'A' (Accept all remaining)
+            b"\x1b",        # ESC (Exit dialect main modal)
             b"\x13",        # Ctrl+S
             b"\r",
             b"y",
@@ -278,16 +293,25 @@ def main():
         with open(test_file, "w") as f:
             f.write(pure_m80)
 
-        # Open Ctrl+P, Execute ASMCONV, press '2' (convert to z88dk)
-        run_session(tmp_dir, test_file, [
+        # Open Ctrl+P, Execute ASMCONV, press '1' (convert to z88dk)
+        cap = run_session(tmp_dir, test_file, [
             b"\x10",        # Ctrl+P
             b"\r",          # Execute ASMCONV
-            b"2",           # Option [2]: Convert to z88dk-z80asm
+            b"1",           # Option [1]: Convert to z88dk-z80asm
+            b"\r",          # Clear completion modal
+            b"\x1b",        # Exit dialect main modal
             b"\x13",        # Ctrl+S
             b"\r",
             b"y",
             b"\x11",
         ])
+        if b"Conversion Complete" not in cap:
+            print("[-] Step 7: Conversion Complete modal missing.", flush=True)
+            sys.exit(1)
+        if b"* |  80x24" not in cap and b"* |" not in cap:
+            print("[-] Step 7: Modified indicator (*) missing from status bar.",
+                  flush=True)
+            sys.exit(1)
         with open(test_file, "r") as f:
             saved_content = f.read()
         if "DEFB" not in saved_content or "0x0100" not in saved_content:

@@ -3931,6 +3931,24 @@ RAMDRV_END_BANK         EQU     088H    ; RomWBW MD0:0 ends at bank 0x88 (8 bank
 +------------------------------------------------+
 ```
 
+4. Processing Wait Modal Dialog (Archetype A 50x7):
+```text
++------------------------------------------------+
+|           CONVERT ASSEMBLER DIALECT            |
++------------------------------------------------+
+|          Scanning Dialect Structure...         |
+|                                                |
+|                 Please wait...                 |
++------------------------------------------------+
+```
+Notes:
+- Displayed at the start of dialect file processing (Pass 1/Pass 2 analysis)
+  and during batch conversion / harmonization routines.
+- Automatically disappears when a subsequent modal is presented (e.g. main
+  converter options dialog) or upon completion when the editor viewport
+  refreshes.
+
+
 
 
 

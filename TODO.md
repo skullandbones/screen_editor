@@ -606,6 +606,50 @@ have been resolved and archived.
       (`DO_OPEN_FILE_UI`). Validated via `tests/test_bug_2_1_35.py`,
       `tests/test_fatfs_slot.py`, `tests/test_fatfs_vfs_hook.py`, and
       `tests/test_fatfs_plugin.py`. CCP headroom preserved at +256 bytes.
+  - [x] **Bug 2.1.36: Highlight Bar Horizontal Cursor Regression [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.1, 14.2;
+      `tests/test_dir_highlight_nav.py`.
+    - *Issue*: In the Tier 1 Open File screen (`SE.COM`), when `<Tab>` is
+      pressed from the filename text box to enter directory highlight bar
+      navigation mode, pressing Left or Right cursor keys fails to move the
+      inverse highlight bar across directory columns. Instead of moving the
+      highlight bar across grid cells to neighboring filenames, the highlighted
+      text in-place mutates or updates to display the target filename while the
+      highlight bar remains stationary, failing to traverse the multi-column
+      display grid properly.
+    - *Test Harness Diagnostic Analysis (Why Navigation Testcase Failed)*:
+      - The regression was not caught by the automated test suite
+        (`tests/test_dir_highlight_nav.py`).
+      - In `tests/test_dir_highlight_nav.py` (Step 5), the test asserts
+        cursor movement by scanning the raw terminal output stream for the
+        presence of the ANSI inverse sequence containing the target filename
+        (e.g. `b"\x1b[7mNAV02.TXT   \x1b[0m"` and `b"C5:NAV02.TXT"` in
+        `out_right`).
+      - Because `DRAW_HL_ON` (`src/core/ui_browser.asm:7850-7887`) redraws
+        the entry text using `PRINT_PADDED_ENTRY_A` wrapped in
+        `TERM_INVERSE_ON` / `TERM_INVERSE_OFF` and auto-fills the filename
+        text box buffer (`INPUT_FILENAME_BUF`), the stream contains both the
+        ANSI inverted string and the text box update.
+      - However, the test did not verify the physical cursor positioning escape
+        sequences (`\x1b[<row>;<col>H`) or evaluate full screen grid cell
+        coordinates to ensure that the previously highlighted cell was restored
+        to normal video at its original coordinates while the new cell at the
+        target column was inverted. Consequently, string-matching in the
+        unparsed terminal buffer passed while the visual highlight bar on
+        screen failed to move.
+    - *Resolution*:
+      1. Corrected `PREP_HL_CELL` in `src/core/ui_browser.asm:7912-7925`.
+         Replaced unconditional zeroing `XOR A` before `JR Z,PHC_MUL_DONE`
+         (which always forced column horizontal offset to 0) with a proper
+         `OR A` check branching to `PHC_MUL_ZERO`, preserving multiplication of
+         `col_offset * DIR_COL_WIDTH`.
+      2. Hardened `tests/test_dir_highlight_nav.py` Step 5 to verify both
+         inverse highlighting of target cells at exact 2D escape coordinates
+         (`\x1b[11;19H`, `\x1b[12;19H`, `\x1b[11;4H`) and restoration of
+         un-inverted normal video at previous cell coordinates upon cursor key
+         movement.
+      3. Validated 100% pass via `tests/test_dir_highlight_nav.py` and
+         re-verified CCP margin (+232 B) in `SE.COM`.
 
   - [x] **Bug 2.1.36: Continuous Down-Scroll Line Corruption in 120x40 Mode
     [FIXED]**:
