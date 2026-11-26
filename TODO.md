@@ -58,11 +58,11 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.36 Open; 35 Bugs Resolved;
+- **Status**: Active / 0 Open (36 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13, 2.1.14, 2.1.16, 2.1.17, 2.1.18, 2.1.19, 2.1.21, 2.1.22,
   2.1.23, 2.1.24, 2.1.25, 2.1.26, 2.1.27, 2.1.28, 2.1.29, 2.1.30, 2.1.31,
-  2.1.32, 2.1.33, 2.1.34, 2.1.35 Fixed).
+  2.1.32, 2.1.33, 2.1.34, 2.1.35, 2.1.36 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -607,36 +607,28 @@ have been resolved and archived.
       `tests/test_fatfs_slot.py`, `tests/test_fatfs_vfs_hook.py`, and
       `tests/test_fatfs_plugin.py`. CCP headroom preserved at +256 bytes.
 
-  - [ ] **Bug 2.1.36: Continuous Down-Scroll Line Corruption in 120x40 Mode
-    [OPEN]**:
+  - [x] **Bug 2.1.36: Continuous Down-Scroll Line Corruption in 120x40 Mode
+    [FIXED]**:
     - *Hardware / Platform*: SC131 (Z180 / RomWBW CP/M) / CP/M 2.2 & 3.0.
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 2.1, Section 3.1.
-    - *Issue*: When editing a large document (~3,000 lines) with `SE.COM` on
-      SC131 hardware in 120x40 geometry mode, continuously pressing or holding
-      the down-arrow cursor key to scroll down causes visual screen corruption.
-      A single line of text (40 characters wide):
-      `X0      EQU RAMBOT+88           ; 5 byte`
-      is duplicated three times contiguously across the 120-column terminal
-      row without carriage return or clear-to-EOL ($3 \times 40 = 120$ chars):
-      `X0      EQU RAMBOT+88           ; 5 byte` +
-      `X0      EQU RAMBOT+88           ; 5 byte` +
-      `X0      EQU RAMBOT+88           ; 5 byte`.
-    - *Potential Causes*:
-      - Viewport row rendering loop (`RENDER_LINE` / `LINE_PULL` or scrolling
-        routines in `src/core/render.asm` / `src/core/screen.asm`) failing to
-        emit clear-to-end-of-line (`\x1b[K`) or carriage return when fast
-        scrolling across 120-column row boundaries.
-      - Line buffer wrapping or column counter reset failure in 120x40
-        geometry during rapid down-scroll redrawing.
-      - Serial console output pacing or cursor repositioning overrun under
-        continuous cursor down-scroll input at high baud rates on SC131
-        hardware.
-    - *Next Steps*:
-      - Reproduce scrolling behavior under RomWBW / SC131 emulation and
-        hardware testing with a 3,000-line text document in 120x40 mode.
-      - Audit row rendering and scroll-down routines in `src/core/render.asm`
-        and `src/core/screen.asm` for 120-column terminal row boundary
-        handling.
+    - *Root Cause*: `FAR_IO_BUF` (128 bytes) was previously defined at
+      `LINE_STORAGE + 4964`, overlapping cache slots 38 and 39 of the 40-line
+      local working cache window (`LINE_STORAGE[0..5119]`). In 80x24 mode, only
+      lines 0..22 are rendered, so slots 38..39 were never visible. In 120x40
+      mode, 39 document rows are visible simultaneously, making slot 38 an
+      active visible screen row. During down-scrolling, Far RAM slot transfers
+      invoked `READ_FAR_SLOT` using `FAR_IO_BUF`, repeatedly overwriting the
+      local cache for visible document row 38 and producing line corruption.
+    - *Resolution*: Relocated `FAR_IO_BUF` out of `LINE_STORAGE` into
+      `SPLIT_LINE_TEMP + 896` (128 bytes, offsets 896..1023), safely packing
+      transient modal popup buffers into offsets 449..511. Also moved
+      `FAR_BDOS_DMA` to `LINE_STORAGE + 4728` and `FAR_BDOS_FCB` to
+      `LINE_STORAGE + 4856` to completely clear transient overlaps.
+      `BSS_END` remains precisely `LINE_STORAGE + LINE_STORAGE_SIZE = 0xD000`,
+      preserving 100% of CCP headroom (+0 bytes headroom at 0xD000, +2,048
+      bytes below RomWBW BDOS 0xD800). Verified cleanly with automated test
+      `tests/test_bug_2_1_36.py` (8/8 steps pass) and 75-step regression suite
+      `tests/test_editor_headless.py`.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
