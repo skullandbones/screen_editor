@@ -651,6 +651,29 @@ have been resolved and archived.
       3. Validated 100% pass via `tests/test_dir_highlight_nav.py` and
          re-verified CCP margin (+232 B) in `SE.COM`.
 
+  - [x] **Bug 2.1.36: Continuous Down-Scroll Line Corruption in 120x40 Mode
+    [FIXED]**:
+    - *Hardware / Platform*: SC131 (Z180 / RomWBW CP/M) / CP/M 2.2 & 3.0.
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 2.1, Section 3.1.
+    - *Root Cause*: `FAR_IO_BUF` (128 bytes) was previously defined at
+      `LINE_STORAGE + 4964`, overlapping cache slots 38 and 39 of the 40-line
+      local working cache window (`LINE_STORAGE[0..5119]`). In 80x24 mode, only
+      lines 0..22 are rendered, so slots 38..39 were never visible. In 120x40
+      mode, 39 document rows are visible simultaneously, making slot 38 an
+      active visible screen row. During down-scrolling, Far RAM slot transfers
+      invoked `READ_FAR_SLOT` using `FAR_IO_BUF`, repeatedly overwriting the
+      local cache for visible document row 38 and producing line corruption.
+    - *Resolution*: Relocated `FAR_IO_BUF` out of `LINE_STORAGE` into
+      `SPLIT_LINE_TEMP + 896` (128 bytes, offsets 896..1023), safely packing
+      transient modal popup buffers into offsets 449..511. Also moved
+      `FAR_BDOS_DMA` to `LINE_STORAGE + 4728` and `FAR_BDOS_FCB` to
+      `LINE_STORAGE + 4856` to completely clear transient overlaps.
+      `BSS_END` remains precisely `LINE_STORAGE + LINE_STORAGE_SIZE = 0xD000`,
+      preserving 100% of CCP headroom (+0 bytes headroom at 0xD000, +2,048
+      bytes below RomWBW BDOS 0xD800). Verified cleanly with automated test
+      `tests/test_bug_2_1_36.py` (8/8 steps pass) and 75-step regression suite
+      `tests/test_editor_headless.py`.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
