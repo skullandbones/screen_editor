@@ -865,6 +865,7 @@ VIEWPORT_REDRAW:
 	CALL	RENDER_DIFF_SEPARATOR
 	CALL	RENDER_DIFF_DATA_ROWS
 	CALL	RENDER_DIFF_FOOTER
+	CALL	POSITION_DIFF_CURSOR
 
 VIEWPORT_KEY_LOOP:
 	CALL	HOST_GETKEY		; Returns key in A
@@ -873,12 +874,8 @@ VIEWPORT_KEY_LOOP:
 	CP	27
 	JR	NZ,CHECK_Q_EXIT
 	CALL	WAIT_AND_GET_KEY	; Check if sequence follows
-	JR	C,DO_ESC_EXIT		; Standalone ESC -> exit diff
-	CALL	PARSE_VT100_ESC_BYTE	; Second byte already in A
-	JP	VIEWPORT_KEY_LOOP
-
-DO_ESC_EXIT:
-	RET
+	RET	C			; Standalone ESC -> exit diff
+	JP	PARSE_VT100_ESC_BYTE	; Second byte already in A
 
 CHECK_Q_EXIT:
 	CP	'q'
@@ -966,11 +963,37 @@ CHECK_Q_EXIT:
 	CP	9
 	JP	Z,DO_TOGGLE_PANE
 
+	; Left Pane: 'h', 'H', Ctrl+S (19)
+	CP	'h'
+	JP	Z,DO_PANE_LEFT
+	CP	'H'
+	JP	Z,DO_PANE_LEFT
+	CP	19
+	JP	Z,DO_PANE_LEFT
+
+	; Right Pane: 'l', 'L', Ctrl+D (4)
+	CP	'l'
+	JP	Z,DO_PANE_RIGHT
+	CP	'L'
+	JP	Z,DO_PANE_RIGHT
+	CP	4
+	JP	Z,DO_PANE_RIGHT
+
 	JP	VIEWPORT_KEY_LOOP
 
 DO_TOGGLE_PANE:
 	LD	A,(ACTIVE_PANE)
 	XOR	1
+	LD	(ACTIVE_PANE),A
+	JP	VIEWPORT_REDRAW
+
+DO_PANE_RIGHT:
+	LD	A,1
+	LD	(ACTIVE_PANE),A
+	JP	VIEWPORT_REDRAW
+
+DO_PANE_LEFT:
+	XOR	A
 	LD	(ACTIVE_PANE),A
 	JP	VIEWPORT_REDRAW
 
@@ -1204,20 +1227,19 @@ PARSE_VT100_ESC_BYTE:
 	CP	'O'
 	JR	Z,PARSE_SS3
 	; Non-escape sequence following ESC -> exit diff mode
-	POP	AF			; Discard return address to KEY_LOOP
 	RET
 
 PARSE_CSI:
 	CALL	WAIT_AND_GET_KEY
-	RET	C			; Timeout waiting for 3rd byte
+	JP	C,VIEWPORT_KEY_LOOP	; Timeout waiting for 3rd byte
 	CP	'A'			; Up Arrow
 	JP	Z,DO_NAV_UP
 	CP	'B'			; Down Arrow
 	JP	Z,DO_NAV_DOWN
-	CP	'C'			; Right Arrow -> Next Hunk
-	JP	Z,DO_NEXT_HUNK
-	CP	'D'			; Left Arrow -> Prev Hunk
-	JP	Z,DO_PREV_HUNK
+	CP	'C'			; Right Arrow -> Right Pane
+	JP	Z,DO_PANE_RIGHT
+	CP	'D'			; Left Arrow -> Left Pane
+	JP	Z,DO_PANE_LEFT
 	CP	'H'			; Home
 	JP	Z,DO_NAV_TOP
 	CP	'F'			; End
@@ -1230,7 +1252,7 @@ PARSE_CSI:
 	JR	Z,CONSUME_TILDE_HOME
 	CP	'4'			; End prefix (4~)
 	JR	Z,CONSUME_TILDE_END
-	RET
+	JP	VIEWPORT_KEY_LOOP
 
 CONSUME_TILDE_PGUP:
 	CALL	WAIT_AND_GET_KEY	; Consume '~'
@@ -1250,27 +1272,27 @@ CONSUME_TILDE_END:
 
 PARSE_SS3:
 	CALL	WAIT_AND_GET_KEY
-	RET	C
+	JP	C,VIEWPORT_KEY_LOOP
 	CP	'A'
 	JP	Z,DO_NAV_UP
 	CP	'B'
 	JP	Z,DO_NAV_DOWN
 	CP	'C'
-	JP	Z,DO_NEXT_HUNK
+	JP	Z,DO_PANE_RIGHT
 	CP	'D'
-	JP	Z,DO_PREV_HUNK
+	JP	Z,DO_PANE_LEFT
 	CP	'H'
 	JP	Z,DO_NAV_TOP
 	CP	'F'
 	JP	Z,DO_NAV_BOTTOM
-	RET
+	JP	VIEWPORT_KEY_LOOP
 
 ; Helper: Wait with timeout for next character via HOST_CHECK_KEY
 ; Outputs: Carry = 0 and char in A on success; Carry = 1 on timeout
 WAIT_AND_GET_KEY:
 	PUSH	BC
-	; Debounce loop (~10-15ms with Far RAM banking)
-	LD	BC,100
+	; Debounce loop (~15-20ms with Far RAM banking)
+	LD	BC,5000
 WGK_LOOP:
 	CALL	HOST_CHECK_KEY
 	JR	NZ,WGK_READY
@@ -1627,6 +1649,37 @@ FOOTER_PAD_DONE:
 	CALL	HOST_PRINT
 	LD	DE,STR_INV_OFF
 	CALL	HOST_PRINT
+	RET
+
+; Position and show hardware cursor on active row and pane
+POSITION_DIFF_CURSOR:
+	LD	HL,(CUR_ALIGN_ROW)
+	LD	DE,(VIEW_TOP_ROW)
+	OR	A
+	SBC	HL,DE			; Screen row offset
+	LD	A,L
+	ADD	A,3			; Data starts at row 3
+	; Sanity clamp to HOST_ROWS - 1
+	LD	C,A
+	LD	A,(HOST_ROWS)
+	DEC	A
+	CP	C
+	JR	NC,PDC_ROW_OK
+	LD	C,A
+PDC_ROW_OK:
+	LD	H,C
+	LD	A,(ACTIVE_PANE)
+	OR	A
+	JR	NZ,PDC_PANE_B
+	LD	L,1			; Doc A (Left Pane) Col 1
+	JR	PDC_LOCATE
+PDC_PANE_B:
+	LD	A,(PANE_WIDTH)
+	ADD	A,2			; Doc B (Right Pane) Col
+	LD	L,A
+PDC_LOCATE:
+	CALL	HOST_LOCATE
+	CALL	HOST_SHOW_CURSOR
 	RET
 
 ;------------------------------------------------------------------------------

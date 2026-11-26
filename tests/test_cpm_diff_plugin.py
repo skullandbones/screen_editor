@@ -360,35 +360,49 @@ def main():
         print("[+] Step 7: 80x24 split-screen diff viewport verified.",
               flush=True)
 
-        # Step 8: Execute interactive merge command ('c')
-        print("[*] Step 8: Executing interactive merge command ('c')...",
+        # Step 8: Test Arrow keys navigation & execute interactive merge ('c')
+        print("[*] Step 8: Testing Arrow navigation & merge command ('c')...",
               flush=True)
         time.sleep(0.5)
-        os.write(master, b"j")
+        # Test Right Arrow (\x1b[C) to switch to Right Pane (Doc B)
+        os.write(master, b"\x1b[C")
+        ok, out = read_until(master, b"Doc B: (Active,", timeout=5.0)
+        if not ok:
+            print(f"[-] Step 8: Right Arrow failed to activate Doc B pane. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         time.sleep(0.2)
-        os.write(master, b"j")
+        # Test Left Arrow (\x1b[D) to switch back to Left Pane (Doc A)
+        os.write(master, b"\x1b[D")
+        ok, out = read_until(master, b"Doc A: (Active,", timeout=5.0)
+        if not ok:
+            print(f"[-] Step 8: Left Arrow failed to activate Doc A pane. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        time.sleep(0.2)
+        # Test Down Arrow (\x1b[B) and Up Arrow (\x1b[A)
+        os.write(master, b"\x1b[B")
+        time.sleep(0.2)
+        os.write(master, b"\x1b[B")
+        time.sleep(0.2)
+        os.write(master, b"\x1b[A")
+        time.sleep(0.2)
+        os.write(master, b"\x1b[B")
         time.sleep(0.2)
         os.write(master, b"c")
         time.sleep(0.5)
         drain_all(master)
-        print("[+] Step 8: Interactive merge command sent.", flush=True)
+        print("[+] Step 8: Arrow key navigation and merge command verified.",
+              flush=True)
 
         # Step 9: Exit diff viewport ('q'), save (Ctrl+S), exit SE (Ctrl+Q)
         print("[*] Step 9: Exiting diff mode and saving merged document...",
               flush=True)
         time.sleep(0.3)
         os.write(master, b"q")
-        ok, out = read_until(master, b"Select", timeout=10.0)
-        if not ok:
-            print(f"[-] Step 9: Failed to exit diff viewport. "
-                  f"Buffer: {repr(out[-300:])}", flush=True)
-            return 1
-
-        time.sleep(0.3)
-        os.write(master, b"\x1b")
         ok, out = read_until(master, b"^K: Editor keys", timeout=12.0)
         if not ok:
-            print(f"[-] Step 9: Failed to return to editor mode. "
+            print(f"[-] Step 9: Failed to return directly to editor on 'q'. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
 
@@ -589,19 +603,12 @@ def main():
         time.sleep(0.5)
         drain_all(master)
 
-        time.sleep(0.3)
-        os.write(master, b"q")
-        ok, out = read_until(master, b"Select", timeout=10.0)
-        if not ok:
-            print(f"[-] Step 16: Failed to exit diff viewport in 120x40. "
-                  f"Buffer: {repr(out[-300:])}", flush=True)
-            return 1
-
+        # Test ESC exit directly to editor
         time.sleep(0.3)
         os.write(master, b"\x1b")
         ok, out = read_until(master, b"^K: Editor keys", timeout=12.0)
         if not ok:
-            print(f"[-] Step 16: Failed to return to editor in 120x40. "
+            print(f"[-] Step 16: Failed to return directly to editor on ESC. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
 

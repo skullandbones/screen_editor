@@ -420,7 +420,7 @@ def main():
 
     subprocess.run([sys.executable, mkprl_bin, "-n", "DIFF",
                     "-o", os.path.join(plugin_dir, "DIFF.PRL"),
-                    "--size", "16k", "--far", "--mutate", "--modal",
+                    "--size", "16k", "--far", "--mutate",
                     "--has-about",
                     os.path.join(plugin_dir, "diff_100.bin"),
                     os.path.join(plugin_dir, "diff_200.bin")], check=True)
