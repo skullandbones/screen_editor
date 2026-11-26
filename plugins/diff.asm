@@ -282,15 +282,17 @@ PROCESS_BYTE_LOOP:
 	LD	A,(HL)
 	INC	HL
 
-	; Check Ctrl+Z (EOF)
+	; Check EOF: Ctrl+Z (1AH) or NUL (00H)
+	OR	A
+	JR	Z,READ_DOC_B_EOF
 	CP	1AH
 	JR	Z,READ_DOC_B_EOF
 
 	; Check newline: CR (13) or LF (10)
 	CP	13
-	JR	Z,PROCESS_EOL
+	JR	Z,PROCESS_CR
 	CP	10
-	JR	Z,PROCESS_EOL
+	JR	Z,PROCESS_LF
 
 	; Regular character -> append to DOC_B_STORAGE
 	PUSH	HL
@@ -318,16 +320,18 @@ STORAGE_FULL:
 	DJNZ	PROCESS_BYTE_LOOP
 	JR	READ_SECTOR_LOOP
 
-PROCESS_EOL:
-	; Finalize line if length > 0 or previous char was not newline
+PROCESS_CR:
+	; CR finalizes the line
 	PUSH	HL
 	PUSH	BC
-	LD	HL,(DOC_B_CUR_LINE_LEN)
-	LD	A,H
-	OR	L
-	CALL	NZ,FINALIZE_DOC_B_LINE
+	CALL	FINALIZE_DOC_B_LINE
 	POP	BC
 	POP	HL
+	DJNZ	PROCESS_BYTE_LOOP
+	JR	READ_SECTOR_LOOP
+
+PROCESS_LF:
+	; Ignore LF immediately following CR or if line empty
 	DJNZ	PROCESS_BYTE_LOOP
 	JR	READ_SECTOR_LOOP
 
@@ -379,14 +383,16 @@ FINALIZE_DOC_B_LINE:
 	LD	(HL),D
 
 	; Record line length in DOC_B_LINE_LENS
+	PUSH	DE			; Preserve start offset
 	LD	HL,(DOC_B_TOTAL_LINES)
 	LD	BC,DOC_B_LINE_LENS
 	ADD	HL,BC
 	LD	A,(DOC_B_CUR_LINE_LEN)
 	LD	(HL),A
+	POP	DE			; Restore start offset
 
 	; Compute 16-bit djb2 hash for Doc B line
-	; DE still contains start offset!
+	; DE contains start offset!
 	LD	HL,DOC_B_STORAGE
 	ADD	HL,DE			; HL = string pointer
 	LD	BC,(DOC_B_CUR_LINE_LEN)
@@ -727,10 +733,10 @@ GET_HASH_A:
 	RL	B
 	LD	HL,DOC_A_HASHES
 	ADD	HL,BC
-	LD	E,(HL)
+	LD	A,(HL)
 	INC	HL
-	LD	D,(HL)
-	EX	DE,HL
+	LD	H,(HL)
+	LD	L,A
 	RET
 
 ; Helper: Get Hash B for DIFF_PTR_B
@@ -740,10 +746,10 @@ GET_HASH_B:
 	RL	B
 	LD	HL,DOC_B_HASHES
 	ADD	HL,BC
-	LD	E,(HL)
+	LD	A,(HL)
 	INC	HL
-	LD	D,(HL)
-	EX	DE,HL
+	LD	H,(HL)
+	LD	L,A
 	RET
 
 ; Lookahead up to 8 lines in B for Hash A
@@ -987,11 +993,11 @@ DO_NAV_DOWN:
 	LD	HL,(CUR_ALIGN_ROW)
 	INC	HL
 	LD	DE,(DIFF_TOTAL_ROWS)
+	PUSH	HL
 	OR	A
 	SBC	HL,DE
+	POP	HL
 	JP	NC,VIEWPORT_KEY_LOOP	; Reached end of diff
-	LD	HL,(CUR_ALIGN_ROW)
-	INC	HL
 	LD	(CUR_ALIGN_ROW),HL
 	; Check if scrolled past bottom visible row
 	LD	A,(HOST_ROWS)
@@ -1384,32 +1390,19 @@ RENDER_ALIGNED_ROW:
 	LD	A,(HL)			; Status: 0=UNC, 1=MOD, 2=DEL, 3=INS
 	LD	(CURRENT_ROW_STATUS),A
 
-	; If modified or cursor is on this row, turn on highlight
-	LD	HL,(CURRENT_RENDER_ROW)
-	LD	DE,(CUR_ALIGN_ROW)
-	OR	A
-	SBC	HL,DE
-	JR	Z,ENGAGE_ROW_HIGHLIGHT
-	LD	A,(CURRENT_ROW_STATUS)
-	OR	A
-	JR	Z,NO_ROW_HIGHLIGHT
-
-ENGAGE_ROW_HIGHLIGHT:
-	LD	DE,STR_INV_ON
-	CALL	HOST_PRINT
-
-NO_ROW_HIGHLIGHT:
 	; Render Left Pane (Document A)
 	CALL	RENDER_LEFT_PANE
 
-	; Column divider '|'
+	; Column divider '|' in normal video
+	LD	DE,STR_INV_OFF
+	CALL	HOST_PRINT
 	LD	A,'|'
 	CALL	HOST_PUTC
 
 	; Render Right Pane (Document B)
 	CALL	RENDER_RIGHT_PANE
 
-	; Reset video attributes
+	; Ensure video attributes reset at end of line
 	LD	DE,STR_INV_OFF
 	CALL	HOST_PRINT
 
@@ -1451,13 +1444,25 @@ DRAW_DOC_A_TEXT:
 	EX	DE,HL			; HL = Line A
 	CALL	HOST_CHECKOUT_LINE	; Populates ACTIVE_LINE_BUF, BC = len
 
-	; Print margin indicator
+	; Check if textual difference on this pane (MOD or DEL)
+	LD	A,(CURRENT_ROW_STATUS)
+	CP	1			; MOD
+	JR	Z,DIFF_PANE_A_ON
+	CP	2			; DEL
+	JR	Z,DIFF_PANE_A_ON
+	JR	DIFF_PANE_A_OFF
+DIFF_PANE_A_ON:
+	LD	DE,STR_INV_ON
+	CALL	HOST_PRINT
+DIFF_PANE_A_OFF:
+
+	; Print margin indicator: '=' if match, '*' if MOD, '-' if DEL
 	LD	A,(CURRENT_ROW_STATUS)
 	CP	1
 	JR	Z,INDICATOR_MOD
 	CP	2
 	JR	Z,INDICATOR_DEL
-	LD	A,' '
+	LD	A,'='
 	JR	EMIT_INDICATOR
 INDICATOR_MOD:
 	LD	A,'*'
@@ -1534,13 +1539,26 @@ PAD_FILLER_B:
 	RET
 
 DRAW_DOC_B_TEXT:
-	; Print margin indicator
+	PUSH	DE			; Preserve Line B index (DE)
+	; Check if textual difference on this pane (MOD or INS)
+	LD	A,(CURRENT_ROW_STATUS)
+	CP	1			; MOD
+	JR	Z,DIFF_PANE_B_ON
+	CP	3			; INS
+	JR	Z,DIFF_PANE_B_ON
+	JR	DIFF_PANE_B_OFF
+DIFF_PANE_B_ON:
+	LD	DE,STR_INV_ON
+	CALL	HOST_PRINT
+DIFF_PANE_B_OFF:
+
+	; Print margin indicator: '=' if match, '*' if MOD, '+' if INS
 	LD	A,(CURRENT_ROW_STATUS)
 	CP	1
 	JR	Z,INDICATOR_B_MOD
 	CP	3
 	JR	Z,INDICATOR_B_INS
-	LD	A,' '
+	LD	A,'='
 	JR	EMIT_B_INDICATOR
 INDICATOR_B_MOD:
 	LD	A,'*'
@@ -1553,7 +1571,7 @@ EMIT_B_INDICATOR:
 	CALL	HOST_PUTC
 
 	; Fetch Doc B line text pointer and length
-	EX	DE,HL			; HL = Line B index
+	POP	HL			; HL = Line B index
 	CALL	GET_DOC_B_LINE_PTR	; Returns DE = pointer, BC = length
 	EX	DE,HL			; HL = pointer
 	LD	A,(PANE_WIDTH)
@@ -1730,7 +1748,7 @@ PRINT_NUM_HL:
 	CALL	PRINT_DIGIT
 	LD	BC,-100
 	CALL	PRINT_DIGIT
-	LD	C,-10
+	LD	BC,-10
 	CALL	PRINT_DIGIT
 	LD	A,L
 	ADD	A,'0'

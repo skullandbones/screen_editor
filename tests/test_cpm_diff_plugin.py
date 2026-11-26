@@ -353,6 +353,10 @@ def main():
             print(f"[-] Step 7: 80-col separator rule missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
+        if b"= Line 1: Alpha header" not in out:
+            print(f"[-] Step 7: Matching line indicator '=' missing in 80x24. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         print("[+] Step 7: 80x24 split-screen diff viewport verified.",
               flush=True)
 
@@ -548,6 +552,10 @@ def main():
         expected_sep_120 = b"-" * 59 + b"+" + b"-" * 59
         if expected_sep_120 not in out:
             print(f"[-] Step 15: 120-col separator rule missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"= Line 1: Alpha header" not in out:
+            print(f"[-] Step 15: Matching line '=' missing in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         print("[+] Step 15: 120x40 diff viewport verified (119-col rule, "
