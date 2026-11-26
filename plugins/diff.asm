@@ -1411,13 +1411,44 @@ RENDER_ALIGNED_ROW:
 	CALL	GET_ALIGN_ENTRY_PTR
 	LD	A,(HL)			; Status: 0=UNC, 1=MOD, 2=DEL, 3=INS
 	LD	(CURRENT_ROW_STATUS),A
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = Line A index
+	LD	(DIFF_ROW_LINE_A),DE
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = Line B index
+	LD	(DIFF_ROW_LINE_B),DE
+
+	; If status is MODIFIED (1), pre-setup both Doc A and Doc B pointers
+	LD	A,(CURRENT_ROW_STATUS)
+	CP	1
+	JR	NZ,RAR_SETUP_DONE
+	LD	HL,(DIFF_ROW_LINE_A)
+	CALL	HOST_CHECKOUT_LINE	; BC = len A
+	LD	(DOC_A_LINE_LEN),BC
+	PUSH	IX
+	LD	IX,(HOST_API_PTR)
+	LD	L,(IX+OFF_ACTIVE_LINE_BUF)
+	LD	H,(IX+OFF_ACTIVE_LINE_BUF+1)
+	POP	IX
+	LD	(DOC_A_LINE_PTR),HL
+
+	LD	HL,(DIFF_ROW_LINE_B)
+	CALL	GET_DOC_B_LINE_PTR	; DE = ptr B, BC = len B
+	LD	(DOC_B_LINE_PTR),DE
+	LD	(DOC_B_LINE_LEN),BC
+RAR_SETUP_DONE:
+	XOR	A
+	LD	(CUR_INV_STATE),A
 
 	; Render Left Pane (Document A)
 	CALL	RENDER_LEFT_PANE
 
 	; Column divider '|' in normal video
-	LD	DE,STR_INV_OFF
-	CALL	HOST_PRINT
+	CALL	SET_INV_OFF
 	LD	A,'|'
 	CALL	HOST_PUTC
 
@@ -1425,185 +1456,352 @@ RENDER_ALIGNED_ROW:
 	CALL	RENDER_RIGHT_PANE
 
 	; Ensure video attributes reset at end of line
-	LD	DE,STR_INV_OFF
-	CALL	HOST_PRINT
+	CALL	SET_INV_OFF
 
 FINISH_DATA_ROW:
 	POP	BC
 	INC	C			; Advance screen row
-	DJNZ	DATA_ROW_LOOP
+	DEC	B
+	JP	NZ,DATA_ROW_LOOP
 	RET
 
 ; Render Left Pane (Document A line)
 RENDER_LEFT_PANE:
-	LD	HL,(CURRENT_RENDER_ROW)
-	CALL	GET_ALIGN_ENTRY_PTR
-	INC	HL			; Point to Line A word
-	LD	E,(HL)
-	INC	HL
-	LD	D,(HL)			; DE = Line A
-
-	; Check if Line A is 0xFFFF (inserted in B)
-	LD	A,D
-	AND	E
-	CP	0FFH
-	JR	NZ,DRAW_DOC_A_TEXT
-
-	; Inserted in B -> filler in A
-	LD	DE,STR_INS_FILLER
-	CALL	HOST_PRINT
-	LD	A,(PANE_WIDTH)
-	SUB	4
-	LD	B,A
-PAD_FILLER_A:
-	LD	A,' '
-	CALL	HOST_PUTC
-	DJNZ	PAD_FILLER_A
-	RET
-
-DRAW_DOC_A_TEXT:
-	; Checkout line from Doc A
-	EX	DE,HL			; HL = Line A
-	CALL	HOST_CHECKOUT_LINE	; Populates ACTIVE_LINE_BUF, BC = len
-
-	; Check if textual difference on this pane (MOD or DEL)
-	LD	A,(CURRENT_ROW_STATUS)
-	CP	1			; MOD
-	JR	Z,DIFF_PANE_A_ON
-	CP	2			; DEL
-	JR	Z,DIFF_PANE_A_ON
-	JR	DIFF_PANE_A_OFF
-DIFF_PANE_A_ON:
-	LD	DE,STR_INV_ON
-	CALL	HOST_PRINT
-DIFF_PANE_A_OFF:
-
-	; Print margin indicator: '=' if match, '*' if MOD, '-' if DEL
 	LD	A,(CURRENT_ROW_STATUS)
 	CP	1
-	JR	Z,INDICATOR_MOD
+	JP	Z,RENDER_LEFT_MOD
 	CP	2
-	JR	Z,INDICATOR_DEL
+	JP	Z,RENDER_LEFT_ADD
+	CP	3
+	JP	Z,RENDER_LEFT_MISSING
+
+	; Status 0: UNCHANGED (matching lines)
+	; Non-highlight '=' in col 0, space in col 1, line text in normal video
+RENDER_LEFT_MATCH:
+	CALL	SET_INV_OFF
 	LD	A,'='
-	JR	EMIT_INDICATOR
-INDICATOR_MOD:
-	LD	A,'*'
-	JR	EMIT_INDICATOR
-INDICATOR_DEL:
-	LD	A,'-'
-EMIT_INDICATOR:
 	CALL	HOST_PUTC
 	LD	A,' '
 	CALL	HOST_PUTC
-
-	; Print line characters up to (PANE_WIDTH - 2)
+	LD	HL,(DIFF_ROW_LINE_A)
+	CALL	HOST_CHECKOUT_LINE	; BC = len
 	PUSH	IX
 	LD	IX,(HOST_API_PTR)
 	LD	L,(IX+OFF_ACTIVE_LINE_BUF)
 	LD	H,(IX+OFF_ACTIVE_LINE_BUF+1)
-	POP	IX
+	POP	IX			; HL = line text
 	LD	A,(PANE_WIDTH)
 	SUB	2
-	LD	D,A			; D = remaining cols in pane
+	LD	D,A			; D = remaining cols
+	CALL	EMIT_PLAIN_TEXT
+	RET
 
-EMIT_TEXT_A_LOOP:
+RENDER_LEFT_MISSING:
+	; Status 3: missing in Doc A
+	; Col 0: highlighted '-', Col 1: space, remaining: normal spaces
+	CALL	SET_INV_ON
+	LD	A,'-'
+	CALL	HOST_PUTC
+	CALL	SET_INV_OFF
+	LD	A,' '
+	CALL	HOST_PUTC
+	LD	A,(PANE_WIDTH)
+	SUB	2
+	LD	B,A
+RLM_PAD_LOOP:
+	LD	A,' '
+	CALL	HOST_PUTC
+	DJNZ	RLM_PAD_LOOP
+	RET
+
+RENDER_LEFT_ADD:
+	; Status 2: whole line additional in Doc A, missing in Doc B
+	; Highlight whole line: col 0 '+', col 1 space, text in inverse video
+	CALL	SET_INV_ON
+	LD	A,'+'
+	CALL	HOST_PUTC
+	LD	A,' '
+	CALL	HOST_PUTC
+	LD	HL,(DIFF_ROW_LINE_A)
+	CALL	HOST_CHECKOUT_LINE	; BC = len
+	PUSH	IX
+	LD	IX,(HOST_API_PTR)
+	LD	L,(IX+OFF_ACTIVE_LINE_BUF)
+	LD	H,(IX+OFF_ACTIVE_LINE_BUF+1)
+	POP	IX			; HL = line text
+	LD	A,(PANE_WIDTH)
+	SUB	2
+	LD	D,A
+RLA_TEXT_LOOP:
 	LD	A,B
 	OR	C
-	JR	Z,PAD_TEXT_A_SPACES	; Line exhausted
+	JR	Z,RLA_PAD_SPACES
 	LD	A,D
 	OR	A
-	RET	Z			; Pane full
+	JR	Z,RLA_DONE
 	LD	A,(HL)
 	CALL	HOST_PUTC
 	INC	HL
 	DEC	BC
 	DEC	D
-	JR	EMIT_TEXT_A_LOOP
-
-PAD_TEXT_A_SPACES:
+	JR	RLA_TEXT_LOOP
+RLA_PAD_SPACES:
+	CALL	SET_INV_OFF
 	LD	A,D
 	OR	A
 	RET	Z
 	LD	B,D
-PAD_A_LOOP:
+RLA_PAD_LOOP:
 	LD	A,' '
 	CALL	HOST_PUTC
-	DJNZ	PAD_A_LOOP
+	DJNZ	RLA_PAD_LOOP
+	RET
+RLA_DONE:
+	CALL	SET_INV_OFF
+	RET
+
+RENDER_LEFT_MOD:
+	; Status 1: modified line
+	; Col 0: highlighted '*', Col 1: normal space
+	CALL	SET_INV_ON
+	LD	A,'*'
+	CALL	HOST_PUTC
+	CALL	SET_INV_OFF
+	LD	A,' '
+	CALL	HOST_PUTC
+	; Character-by-character comparison with Doc B
+	LD	HL,0
+	LD	(DIFF_CHAR_IDX),HL
+	LD	A,(PANE_WIDTH)
+	SUB	2
+	LD	(PANE_COLS_LEFT),A
+RLM_CHAR_LOOP:
+	LD	A,(PANE_COLS_LEFT)
+	OR	A
+	JR	Z,RLM_DONE
+
+	LD	HL,(DIFF_CHAR_IDX)
+	LD	DE,(DOC_A_LINE_LEN)
+	OR	A
+	SBC	HL,DE
+	JR	NC,RLM_PAD_REST		; i >= len_A -> text done
+
+	LD	HL,(DIFF_CHAR_IDX)
+	LD	DE,(DOC_B_LINE_LEN)
+	OR	A
+	SBC	HL,DE
+	JR	NC,RLM_CHAR_DIFF	; i >= len_B -> changed!
+
+	LD	HL,(DOC_A_LINE_PTR)
+	LD	DE,(DIFF_CHAR_IDX)
+	ADD	HL,DE
+	LD	A,(HL)			; A = char A
+	LD	HL,(DOC_B_LINE_PTR)
+	ADD	HL,DE
+	CP	(HL)			; Compare char A with char B
+	JR	NZ,RLM_CHAR_DIFF
+
+	CALL	SET_INV_OFF
+	JR	RLM_PRINT_CHAR
+RLM_CHAR_DIFF:
+	CALL	SET_INV_ON
+RLM_PRINT_CHAR:
+	LD	HL,(DOC_A_LINE_PTR)
+	LD	DE,(DIFF_CHAR_IDX)
+	ADD	HL,DE
+	LD	A,(HL)
+	CALL	HOST_PUTC
+
+	LD	HL,(DIFF_CHAR_IDX)
+	INC	HL
+	LD	(DIFF_CHAR_IDX),HL
+
+	LD	HL,PANE_COLS_LEFT
+	DEC	(HL)
+	JR	RLM_CHAR_LOOP
+RLM_PAD_REST:
+	CALL	SET_INV_OFF
+	LD	A,(PANE_COLS_LEFT)
+	OR	A
+	RET	Z
+	LD	B,A
+RLM_REST_LOOP:
+	LD	A,' '
+	CALL	HOST_PUTC
+	DJNZ	RLM_REST_LOOP
+	RET
+RLM_DONE:
+	CALL	SET_INV_OFF
 	RET
 
 ; Render Right Pane (Document B line)
 RENDER_RIGHT_PANE:
-	LD	HL,(CURRENT_RENDER_ROW)
-	CALL	GET_ALIGN_ENTRY_PTR
-	INC	HL
-	INC	HL
-	INC	HL			; Point to Line B word
-	LD	E,(HL)
-	INC	HL
-	LD	D,(HL)			; DE = Line B
-
-	; Check if Line B is 0xFFFF (deleted from A)
-	LD	A,D
-	AND	E
-	CP	0FFH
-	JR	NZ,DRAW_DOC_B_TEXT
-
-	; Deleted from A -> filler in B
-	LD	DE,STR_DEL_FILLER
-	CALL	HOST_PRINT
-	LD	A,(PANE_WIDTH)
-	SUB	4
-	LD	B,A
-PAD_FILLER_B:
-	LD	A,' '
-	CALL	HOST_PUTC
-	DJNZ	PAD_FILLER_B
-	RET
-
-DRAW_DOC_B_TEXT:
-	PUSH	DE			; Preserve Line B index (DE)
-	; Check if textual difference on this pane (MOD or INS)
-	LD	A,(CURRENT_ROW_STATUS)
-	CP	1			; MOD
-	JR	Z,DIFF_PANE_B_ON
-	CP	3			; INS
-	JR	Z,DIFF_PANE_B_ON
-	JR	DIFF_PANE_B_OFF
-DIFF_PANE_B_ON:
-	LD	DE,STR_INV_ON
-	CALL	HOST_PRINT
-DIFF_PANE_B_OFF:
-
-	; Print margin indicator: '=' if match, '*' if MOD, '+' if INS
 	LD	A,(CURRENT_ROW_STATUS)
 	CP	1
-	JR	Z,INDICATOR_B_MOD
+	JP	Z,RENDER_RIGHT_MOD
 	CP	3
-	JR	Z,INDICATOR_B_INS
+	JP	Z,RENDER_RIGHT_ADD
+	CP	2
+	JP	Z,RENDER_RIGHT_MISSING
+
+	; Status 0: UNCHANGED
+	; Non-highlight '=' in col 0, space in col 1, line text in normal video
+RENDER_RIGHT_MATCH:
+	CALL	SET_INV_OFF
 	LD	A,'='
-	JR	EMIT_B_INDICATOR
-INDICATOR_B_MOD:
-	LD	A,'*'
-	JR	EMIT_B_INDICATOR
-INDICATOR_B_INS:
-	LD	A,'+'
-EMIT_B_INDICATOR:
 	CALL	HOST_PUTC
 	LD	A,' '
 	CALL	HOST_PUTC
-
-	; Fetch Doc B line text pointer and length
-	POP	HL			; HL = Line B index
-	CALL	GET_DOC_B_LINE_PTR	; Returns DE = pointer, BC = length
-	EX	DE,HL			; HL = pointer
+	LD	HL,(DIFF_ROW_LINE_B)
+	CALL	GET_DOC_B_LINE_PTR	; DE = ptr, BC = len
+	EX	DE,HL			; HL = line text
 	LD	A,(PANE_WIDTH)
 	SUB	2
 	LD	D,A
+	CALL	EMIT_PLAIN_TEXT
+	RET
 
-EMIT_TEXT_B_LOOP:
+RENDER_RIGHT_MISSING:
+	; Status 2: missing in Doc B
+	; Col 0: highlighted '-', Col 1: space, remaining: normal spaces
+	CALL	SET_INV_ON
+	LD	A,'-'
+	CALL	HOST_PUTC
+	CALL	SET_INV_OFF
+	LD	A,' '
+	CALL	HOST_PUTC
+	LD	A,(PANE_WIDTH)
+	SUB	2
+	LD	B,A
+RRM_PAD_LOOP:
+	LD	A,' '
+	CALL	HOST_PUTC
+	DJNZ	RRM_PAD_LOOP
+	RET
+
+RENDER_RIGHT_ADD:
+	; Status 3: whole line additional in Doc B, missing in Doc A
+	; Highlight whole line: col 0 '+', col 1 space, text in inverse video
+	CALL	SET_INV_ON
+	LD	A,'+'
+	CALL	HOST_PUTC
+	LD	A,' '
+	CALL	HOST_PUTC
+	LD	HL,(DIFF_ROW_LINE_B)
+	CALL	GET_DOC_B_LINE_PTR	; DE = ptr, BC = len
+	EX	DE,HL			; HL = line text
+	LD	A,(PANE_WIDTH)
+	SUB	2
+	LD	D,A
+RRA_TEXT_LOOP:
 	LD	A,B
 	OR	C
-	JR	Z,PAD_TEXT_B_SPACES
+	JR	Z,RRA_PAD_SPACES
+	LD	A,D
+	OR	A
+	JR	Z,RRA_DONE
+	LD	A,(HL)
+	CALL	HOST_PUTC
+	INC	HL
+	DEC	BC
+	DEC	D
+	JR	RRA_TEXT_LOOP
+RRA_PAD_SPACES:
+	CALL	SET_INV_OFF
+	LD	A,D
+	OR	A
+	RET	Z
+	LD	B,D
+RRA_PAD_LOOP:
+	LD	A,' '
+	CALL	HOST_PUTC
+	DJNZ	RRA_PAD_LOOP
+	RET
+RRA_DONE:
+	CALL	SET_INV_OFF
+	RET
+
+RENDER_RIGHT_MOD:
+	; Status 1: modified line
+	; Col 0: highlighted '*', Col 1: normal space
+	CALL	SET_INV_ON
+	LD	A,'*'
+	CALL	HOST_PUTC
+	CALL	SET_INV_OFF
+	LD	A,' '
+	CALL	HOST_PUTC
+	; Character-by-character comparison with Doc A
+	LD	HL,0
+	LD	(DIFF_CHAR_IDX),HL
+	LD	A,(PANE_WIDTH)
+	SUB	2
+	LD	(PANE_COLS_LEFT),A
+RRM_CHAR_LOOP:
+	LD	A,(PANE_COLS_LEFT)
+	OR	A
+	JR	Z,RRM_DONE
+
+	LD	HL,(DIFF_CHAR_IDX)
+	LD	DE,(DOC_B_LINE_LEN)
+	OR	A
+	SBC	HL,DE
+	JR	NC,RRM_PAD_REST		; i >= len_B -> text done
+
+	LD	HL,(DIFF_CHAR_IDX)
+	LD	DE,(DOC_A_LINE_LEN)
+	OR	A
+	SBC	HL,DE
+	JR	NC,RRM_CHAR_DIFF	; i >= len_A -> changed!
+
+	LD	HL,(DOC_B_LINE_PTR)
+	LD	DE,(DIFF_CHAR_IDX)
+	ADD	HL,DE
+	LD	A,(HL)			; A = char B
+	LD	HL,(DOC_A_LINE_PTR)
+	ADD	HL,DE
+	CP	(HL)			; Compare char B with char A
+	JR	NZ,RRM_CHAR_DIFF
+
+	CALL	SET_INV_OFF
+	JR	RRM_PRINT_CHAR
+RRM_CHAR_DIFF:
+	CALL	SET_INV_ON
+RRM_PRINT_CHAR:
+	LD	HL,(DOC_B_LINE_PTR)
+	LD	DE,(DIFF_CHAR_IDX)
+	ADD	HL,DE
+	LD	A,(HL)
+	CALL	HOST_PUTC
+
+	LD	HL,(DIFF_CHAR_IDX)
+	INC	HL
+	LD	(DIFF_CHAR_IDX),HL
+
+	LD	HL,PANE_COLS_LEFT
+	DEC	(HL)
+	JR	RRM_CHAR_LOOP
+RRM_PAD_REST:
+	CALL	SET_INV_OFF
+	LD	A,(PANE_COLS_LEFT)
+	OR	A
+	RET	Z
+	LD	B,A
+RRM_REST_LOOP:
+	LD	A,' '
+	CALL	HOST_PUTC
+	DJNZ	RRM_REST_LOOP
+	RET
+RRM_DONE:
+	CALL	SET_INV_OFF
+	RET
+
+; Helper: Emit text from HL (BC chars) up to D cols, then pad with normal spaces
+EMIT_PLAIN_TEXT:
+	CALL	SET_INV_OFF
+EPT_LOOP:
+	LD	A,B
+	OR	C
+	JR	Z,EPT_PAD_SPACES
 	LD	A,D
 	OR	A
 	RET	Z
@@ -1612,17 +1810,47 @@ EMIT_TEXT_B_LOOP:
 	INC	HL
 	DEC	BC
 	DEC	D
-	JR	EMIT_TEXT_B_LOOP
-
-PAD_TEXT_B_SPACES:
+	JR	EPT_LOOP
+EPT_PAD_SPACES:
 	LD	A,D
 	OR	A
 	RET	Z
 	LD	B,D
-PAD_B_LOOP:
+EPT_PAD_LOOP:
 	LD	A,' '
 	CALL	HOST_PUTC
-	DJNZ	PAD_B_LOOP
+	DJNZ	EPT_PAD_LOOP
+	RET
+
+; Inverse video state managers
+SET_INV_ON:
+	PUSH	AF
+	LD	A,(CUR_INV_STATE)
+	OR	A
+	JR	NZ,SIO_DONE
+	LD	A,1
+	LD	(CUR_INV_STATE),A
+	PUSH	DE
+	LD	DE,STR_INV_ON
+	CALL	HOST_PRINT
+	POP	DE
+SIO_DONE:
+	POP	AF
+	RET
+
+SET_INV_OFF:
+	PUSH	AF
+	LD	A,(CUR_INV_STATE)
+	OR	A
+	JR	Z,SIF_DONE
+	XOR	A
+	LD	(CUR_INV_STATE),A
+	PUSH	DE
+	LD	DE,STR_INV_OFF
+	CALL	HOST_PRINT
+	POP	DE
+SIF_DONE:
+	POP	AF
 	RET
 
 RENDER_DIFF_FOOTER:
@@ -2004,6 +2232,15 @@ DOC_B_TOTAL_LINES:	DW	0
 DOC_B_STORAGE_USED:	DW	0
 DOC_B_CUR_LINE_LEN:	DW	0
 HASH_DOC_A_IDX:		DW	0
+DIFF_ROW_LINE_A:	DW	0
+DIFF_ROW_LINE_B:	DW	0
+DOC_A_LINE_PTR:		DW	0
+DOC_A_LINE_LEN:		DW	0
+DOC_B_LINE_PTR:		DW	0
+DOC_B_LINE_LEN:		DW	0
+DIFF_CHAR_IDX:		DW	0
+PANE_COLS_LEFT:		DB	0
+CUR_INV_STATE:		DB	0
 DIFF_TOTAL_ROWS:	DW	0
 DIFF_HUNK_COUNT:	DW	0
 DIFF_PTR_A:		DW	0

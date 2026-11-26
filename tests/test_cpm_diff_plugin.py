@@ -109,17 +109,19 @@ def inject_test_files(img_file, repo_root, cpmcp, cpmrm, cfg_geom=None):
 
     doca_content = (
         b"Line 1: Alpha header\r\n"
-        b"Line 2: Common line\r\n"
-        b"Line 3: Beta original\r\n"
-        b"Line 4: Delta shared\r\n"
-        b"Line 5: Epilogue text\r\n"
+        b"Line 2: Only in Doc A\r\n"
+        b"Line 3: Common line\r\n"
+        b"Line 4: Beta original\r\n"
+        b"Line 5: Delta shared\r\n"
+        b"Line 6: Epilogue text\r\n"
     )
     docb_content = (
         b"Line 1: Alpha header\r\n"
-        b"Line 2: Common line\r\n"
-        b"Line 3: Beta modified in B\r\n"
-        b"Line 4: Delta shared\r\n"
-        b"Line 5: Epilogue text\r\n"
+        b"Line 3: Common line\r\n"
+        b"Line 4: Beta modified in B\r\n"
+        b"Line 5: Delta shared\r\n"
+        b"Line 5b: Only in Doc B\r\n"
+        b"Line 6: Epilogue text\r\n"
     )
 
     with open(doca_path, "wb") as f:
@@ -357,6 +359,34 @@ def main():
             print(f"[-] Step 7: Matching line indicator '=' missing in 80x24. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
+        if b"\x1b[7m+ Line 2: Only in Doc A" not in out:
+            print(f"[-] Step 7: Highlighted '+' indicator missing on ADD line. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m-\x1b[0m" not in out:
+            print(f"[-] Step 7: Highlighted '-' indicator missing in 80x24. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m-\x1b[0m ---" in out:
+            print(f"[-] Step 7: Deprecated '---' pattern found in 80x24. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m-\x1b[0m   " not in out:
+            print(f"[-] Step 7: Blank padding missing after '-' in 80x24. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m*\x1b[0m Line 4: Beta " not in out:
+            print(f"[-] Step 7: Highlighted '*' indicator missing on MOD line. "
+                  f"Full out: {repr(out)}", flush=True)
+            return 1
+        if b"\x1b[7moriginal" not in out:
+            print(f"[-] Step 7: Highlighted difference 'original' missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m+ Line 5b: Only in Doc B" not in out:
+            print(f"[-] Step 7: Doc B '+' indicator missing on ADD line. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         print("[+] Step 7: 80x24 split-screen diff viewport verified.",
               flush=True)
 
@@ -386,6 +416,8 @@ def main():
         os.write(master, b"\x1b[B")
         time.sleep(0.2)
         os.write(master, b"\x1b[A")
+        time.sleep(0.2)
+        os.write(master, b"\x1b[B")
         time.sleep(0.2)
         os.write(master, b"\x1b[B")
         time.sleep(0.2)
@@ -449,7 +481,7 @@ def main():
         with open(extracted_path, "rb") as f:
             saved_bytes = f.read()
 
-        expected_line = b"Line 3: Beta modified in B"
+        expected_line = b"Line 4: Beta modified in B"
         if expected_line not in saved_bytes:
             print(f"[-] Step 10: Merged line missing in saved file. "
                   f"Content: {repr(saved_bytes)}", flush=True)
@@ -572,6 +604,34 @@ def main():
             print(f"[-] Step 15: Matching line '=' missing in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
+        if b"\x1b[7m+ Line 2: Only in Doc A" not in out:
+            print(f"[-] Step 15: Highlighted '+' indicator missing in 120x40. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m-\x1b[0m" not in out:
+            print(f"[-] Step 15: Highlighted '-' indicator missing in 120x40. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m-\x1b[0m ---" in out:
+            print(f"[-] Step 15: Deprecated '---' pattern found in 120x40. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m-\x1b[0m   " not in out:
+            print(f"[-] Step 15: Blank padding missing after '-' in 120x40. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m*\x1b[0m Line 4: Beta " not in out:
+            print(f"[-] Step 15: Highlighted '*' indicator missing in 120x40. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7moriginal" not in out:
+            print(f"[-] Step 15: Highlighted difference 'original' missing. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m+ Line 5b: Only in Doc B" not in out:
+            print(f"[-] Step 15: Doc B '+' indicator missing in 120x40. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         print("[+] Step 15: 120x40 diff viewport verified (119-col rule, "
               "Row 40 footer).", flush=True)
 
@@ -594,7 +654,9 @@ def main():
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         time.sleep(0.2)
-        # Navigate to modified hunk at row 2 and merge
+        # Navigate to modified hunk at row 3 and merge
+        os.write(master, b"j")
+        time.sleep(0.2)
         os.write(master, b"j")
         time.sleep(0.2)
         os.write(master, b"j")
