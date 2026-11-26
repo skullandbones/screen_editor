@@ -126,6 +126,16 @@ DOC_A_NOT_EMPTY:
 	XOR	A
 	LD	(DOC_MUTATED_FLAG),A
 
+	; Calculate DOC_A_DIFF_LINES = MIN(DOC_A_TOTAL_LINES, MAX_DIFF_LINES)
+	LD	DE,(DOC_A_TOTAL_LINES)
+	LD	HL,MAX_DIFF_LINES
+	OR	A
+	SBC	HL,DE
+	JR	NC,DOC_A_BELOW_MAX
+	LD	DE,MAX_DIFF_LINES
+DOC_A_BELOW_MAX:
+	LD	(DOC_A_DIFF_LINES),DE
+
 	; Prompt for comparison filename (Document B) via Tier 2 modal
 	CALL	PROMPT_DOC_B_FILENAME
 	JP	C,FINISH_NO_CHANGES	; User pressed ESC -> abort cleanly
@@ -268,6 +278,13 @@ DOC_B_OPEN_OK:
 	LD	(DOC_B_CUR_LINE_LEN),HL
 
 READ_SECTOR_LOOP:
+	; Stop reading sectors if Document B lines reached MAX_DIFF_LINES
+	LD	HL,(DOC_B_TOTAL_LINES)
+	LD	BC,MAX_DIFF_LINES
+	OR	A
+	SBC	HL,BC
+	JR	NC,READ_DOC_B_EOF
+
 	; Read next 128-byte sector via BDOS Call 20
 	LD	DE,(COMMON_FCB_PTR)
 	LD	C,20			; BDOS Read Sequential
@@ -495,10 +512,10 @@ HASH_DOC_A_LINES:
 	LD	HL,0			; Line index = 0
 HASH_DOC_A_LOOP:
 	LD	(HASH_DOC_A_IDX),HL
-	LD	DE,(DOC_A_TOTAL_LINES)
+	LD	DE,(DOC_A_DIFF_LINES)
 	OR	A
 	SBC	HL,DE
-	RET	NC			; All lines hashed
+	RET	NC			; All diffable lines hashed
 
 	; Checkout line into ACTIVE_LINE_BUF
 	LD	HL,(HASH_DOC_A_IDX)
@@ -541,9 +558,16 @@ COMPUTE_DIFF_ALIGNMENT:
 	LD	(DIFF_PTR_B),HL		; Index B = 0
 
 DIFF_ALIGN_LOOP:
+	; Check if alignment table is full
+	LD	HL,(DIFF_TOTAL_ROWS)
+	LD	DE,MAX_DIFF_ROWS
+	OR	A
+	SBC	HL,DE
+	RET	NC			; Alignment table full
+
 	; Check if both A and B are exhausted
 	LD	HL,(DIFF_PTR_A)
-	LD	DE,(DOC_A_TOTAL_LINES)
+	LD	DE,(DOC_A_DIFF_LINES)
 	OR	A
 	SBC	HL,DE
 	JR	C,DOC_A_HAS_MORE
@@ -810,7 +834,7 @@ LKA_LOOP:
 	PUSH	BC
 	LD	HL,(DIFF_PTR_A)
 	ADD	HL,BC
-	LD	DE,(DOC_A_TOTAL_LINES)
+	LD	DE,(DOC_A_DIFF_LINES)
 	OR	A
 	SBC	HL,DE
 	JR	NC,LKA_NOT_FOUND
@@ -2197,6 +2221,7 @@ HOST_COLS:		DB	80
 HOST_ROWS:		DB	24
 PANE_WIDTH:		DB	39
 DOC_A_TOTAL_LINES:	DW	0
+DOC_A_DIFF_LINES:	DW	0
 DOC_B_TOTAL_LINES:	DW	0
 DOC_B_STORAGE_USED:	DW	0
 DOC_B_CUR_LINE_LEN:	DW	0
