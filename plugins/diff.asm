@@ -1581,10 +1581,8 @@ RENDER_DIVIDER:
 
 	; Inside document: check status of this line
 	LD	A,(CURRENT_ROW_STATUS)
-	CP	2			; Status 2: '-' in A, '~' in B
-	JR	Z,DIVIDER_CURSOR_ARROW
-	CP	3			; Status 3: '~' in A, '+' in B
-	JR	Z,DIVIDER_CURSOR_ARROW
+	OR	A
+	JR	NZ,DIVIDER_CURSOR_ARROW	; Differs (Status 1, 2, 3) -> '<'
 
 DIVIDER_CURSOR_BAR:
 	LD	A,'|'
@@ -1700,10 +1698,10 @@ RLA_DONE:
 	RET
 
 RENDER_LEFT_MOD:
-	; Status 1: modified line
-	; Col 0: highlighted '*', Col 1: normal space
+	; Status 1: modified line (original file has '-')
+	; Col 0: highlighted '-', Col 1: normal space
 	CALL	SET_INV_ON
-	LD	A,'*'
+	LD	A,'-'
 	CALL	HOST_PUTC
 	CALL	SET_INV_OFF
 	LD	A,' '
@@ -1861,10 +1859,10 @@ RRA_DONE:
 	RET
 
 RENDER_RIGHT_MOD:
-	; Status 1: modified line
-	; Col 0: highlighted '*', Col 1: normal space
+	; Status 1: modified line (comparison file has '+')
+	; Col 0: highlighted '+', Col 1: normal space
 	CALL	SET_INV_ON
-	LD	A,'*'
+	LD	A,'+'
 	CALL	HOST_PUTC
 	CALL	SET_INV_OFF
 	LD	A,' '
