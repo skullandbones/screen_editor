@@ -375,9 +375,13 @@ def main():
             print(f"[-] Step 7: Blank padding missing after '~' in 80x24. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m*\x1b[0m Line 4: Beta " not in out:
-            print(f"[-] Step 7: Highlighted '*' indicator missing on MOD line. "
+        if b"\x1b[7m-\x1b[0m Line 4: Beta " not in out:
+            print(f"[-] Step 7: Highlighted '-' indicator missing on MOD line. "
                   f"Full out: {repr(out)}", flush=True)
+            return 1
+        if b"\x1b[7m*\x1b[0m" in out:
+            print(f"[-] Step 7: Deprecated '*' indicator found in 80x24. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         if b"\x1b[7moriginal" not in out:
             print(f"[-] Step 7: Highlighted difference 'original' missing. "
@@ -424,7 +428,7 @@ def main():
         time.sleep(0.2)
         # Test Next Hunk ('n') to jump directly to modified hunk at row 3
         os.write(master, b"n")
-        ok, out = read_until(master, b"\x1b[7m|\x1b[0m", timeout=5.0)
+        ok, out = read_until(master, b"\x1b[7m<\x1b[0m", timeout=5.0)
         if not ok:
             print(f"[-] Step 8: Next hunk ('n') failed to jump to row 3. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -440,7 +444,7 @@ def main():
         time.sleep(0.2)
         # Test Prev Hunk ('p') to jump back to row 3
         os.write(master, b"p")
-        ok, out = read_until(master, b"\x1b[7m|\x1b[0m", timeout=5.0)
+        ok, out = read_until(master, b"\x1b[7m<\x1b[0m", timeout=5.0)
         if not ok:
             print(f"[-] Step 8: Prev hunk ('p') failed to jump to row 3. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -646,8 +650,12 @@ def main():
             print(f"[-] Step 15: Blank padding missing after '~' in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m*\x1b[0m Line 4: Beta " not in out:
-            print(f"[-] Step 15: Highlighted '*' indicator missing in 120x40. "
+        if b"\x1b[7m-\x1b[0m Line 4: Beta " not in out:
+            print(f"[-] Step 15: Highlighted '-' indicator missing in 120x40. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m*\x1b[0m" in out:
+            print(f"[-] Step 15: Deprecated '*' indicator found in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         if b"\x1b[7moriginal" not in out:

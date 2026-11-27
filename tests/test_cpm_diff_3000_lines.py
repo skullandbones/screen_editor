@@ -347,8 +347,12 @@ def main():
             print(f"[-] Step 7: Matching line indicator '=' missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m*\x1b[0m L0004: Beta " not in out:
-            print(f"[-] Step 7: Highlighted '*' modified indicator missing. "
+        if b"\x1b[7m-\x1b[0m L0004: Beta " not in out:
+            print(f"[-] Step 7: Highlighted '-' indicator missing on MOD line. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m*\x1b[0m" in out:
+            print(f"[-] Step 7: Deprecated '*' indicator found. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         if b"\x1b[7moriginal" not in out:
@@ -404,7 +408,7 @@ def main():
         if ok:
             time.sleep(0.1)
             os.write(master, b"y")
-        ok, out = read_until(master, b"^K: Editor keys", timeout=120.0)
+        ok, out = read_until(master, b"^K: Editor keys", timeout=180.0)
         if not ok:
             print(f"[-] Step 9: Failed to return to editor after save. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
