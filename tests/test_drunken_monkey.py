@@ -641,9 +641,13 @@ class DrunkenMonkeyInputGenerator:
                 "30.TXT\r",
                 "2.TXT\r",
                 "DIFFA_S.TXT\r",
+                "DIFFB_S.TXT\r",
                 "DIFFA_M.TXT\r",
+                "DIFFB_M.TXT\r",
                 "DIFFA_L.TXT\r",
+                "DIFFB_L.TXT\r",
                 "DIFFA_XL.TXT\r",
+                "DIFFB_XL.TXT\r",
                 "NONEXIST.TXT\r",
                 "C:*.TXT\r",
                 "\x1b",
@@ -654,14 +658,22 @@ class DrunkenMonkeyInputGenerator:
             return self._pop_pending(delay)
 
         elif screen_state == "compare_file_prompt":
+            # Enable cross-size comparisons (e.g. 6L vs 250L, 250L vs 1000L)
+            # as well as same-size pairs and default target.
             candidate = self.rng.choice([
                 "DIFFB_S.TXT\r",
-                "DIFFB_M.TXT\r",
-                "DIFFB_L.TXT\r",
-                "DIFFB_XL.TXT\r",
                 "DIFFA_S.TXT\r",
+                "DIFFB_M.TXT\r",
+                "DIFFA_M.TXT\r",
+                "DIFFB_L.TXT\r",
+                "DIFFA_L.TXT\r",
+                "DIFFB_XL.TXT\r",
+                "DIFFA_XL.TXT\r",
+                "2.TXT\r",
+                "30.TXT\r",
+                "README.TXT\r",
                 "NONEXIST.TXT\r",
-                "\r",
+                "\r",  # Accepts preloaded default OTHER.TXT
                 "\x1b",
             ])
             if candidate == "\x1b":
