@@ -60,6 +60,7 @@ OFF_BDOS		EQU	91
 OFF_FAR_BDOS_DMA	EQU	94
 OFF_FAR_BDOS_FCB	EQU	96
 OFF_COMPARE_UI		EQU	110
+OFF_SAVE_FILE		EQU	113
 
 ;------------------------------------------------------------------------------
 ; Action 0: Main Execution - File Comparison & Merge Viewport
@@ -144,6 +145,18 @@ DOC_A_BELOW_MAX:
 	CALL	INGEST_DOC_B_FILE
 	JP	C,FINISH_NO_CHANGES	; File not found / read error -> abort
 
+	; Format Document A filename into DOC_A_NAME_BUF
+	LD	IX,(HOST_API_PTR)
+	LD	L,(IX+OFF_WORK_FCB)
+	LD	H,(IX+OFF_WORK_FCB+1)
+	LD	DE,DOC_A_NAME_BUF
+	CALL	FORMAT_FCB_FILENAME
+
+	; Format Document B filename into DOC_B_NAME_BUF
+	LD	HL,(COMMON_FCB_PTR)
+	LD	DE,DOC_B_NAME_BUF
+	CALL	FORMAT_FCB_FILENAME
+
 	; Compute hashes for Document A lines
 	CALL	HASH_DOC_A_LINES
 
@@ -180,30 +193,13 @@ DIFF_INIT_ERR:
 ;------------------------------------------------------------------------------
 SHOW_EMPTY_DOC_ALERT:
 	CALL	HOST_HIDE_CURSOR
-	LD	H,10
-	LD	L,16
-	CALL	HOST_LOCATE
-	LD	DE,STR_EMPTY_ALERT_1
-	CALL	HOST_PRINT
-	LD	H,11
-	LD	L,16
-	CALL	HOST_LOCATE
 	LD	DE,STR_EMPTY_ALERT_2
-	CALL	HOST_PRINT
-	LD	H,12
-	LD	L,16
-	CALL	HOST_LOCATE
-	LD	DE,STR_EMPTY_ALERT_3
-	CALL	HOST_PRINT
+	CALL	SHOW_3LINE_BOX
 	CALL	HOST_GETKEY
 	RET
 
-STR_EMPTY_ALERT_1:
-	DB	"+------------------------------------------------+", '$'
 STR_EMPTY_ALERT_2:
 	DB	"| Active document is empty! Compare requires text. |", '$'
-STR_EMPTY_ALERT_3:
-	DB	"+------------------------------------------------+", '$'
 
 ;------------------------------------------------------------------------------
 ; Prompt Document B Filename via Open File Screen (Compare Mode)
@@ -427,30 +423,35 @@ FINALIZE_DOC_B_LINE:
 ; Modal Alert: File Not Found
 SHOW_FILE_NOT_FOUND:
 	CALL	HOST_HIDE_CURSOR
+	LD	DE,STR_FNF_2
+	CALL	SHOW_3LINE_BOX
+	CALL	HOST_GETKEY
+	RET
+
+SHOW_3LINE_BOX:
+	; DE = message line text
+	PUSH	DE
 	LD	H,10
 	LD	L,16
 	CALL	HOST_LOCATE
-	LD	DE,STR_FNF_1
+	LD	DE,STR_BOX_BORDER
 	CALL	HOST_PRINT
 	LD	H,11
 	LD	L,16
 	CALL	HOST_LOCATE
-	LD	DE,STR_FNF_2
+	POP	DE
 	CALL	HOST_PRINT
 	LD	H,12
 	LD	L,16
 	CALL	HOST_LOCATE
-	LD	DE,STR_FNF_3
+	LD	DE,STR_BOX_BORDER
 	CALL	HOST_PRINT
-	CALL	HOST_GETKEY
 	RET
 
-STR_FNF_1:
+STR_BOX_BORDER:
 	DB	"+------------------------------------------------+", '$'
 STR_FNF_2:
 	DB	"| Error: Comparison file not found on disk!      |", '$'
-STR_FNF_3:
-	DB	"+------------------------------------------------+", '$'
 
 ;------------------------------------------------------------------------------
 ; Compute 16-Bit djb2 Hash for Buffer
@@ -980,6 +981,12 @@ CHECK_Q_EXIT:
 	CP	9
 	JP	Z,DO_TOGGLE_PANE
 
+	; Save Document A: 's', 'S'
+	CP	's'
+	JP	Z,DO_SAVE_DOC_A
+	CP	'S'
+	JP	Z,DO_SAVE_DOC_A
+
 	; Left Pane: 'h', 'H', Ctrl+S (19)
 	CP	'h'
 	JP	Z,DO_PANE_LEFT
@@ -1012,6 +1019,22 @@ DO_PANE_RIGHT:
 DO_PANE_LEFT:
 	XOR	A
 	LD	(ACTIVE_PANE),A
+	JP	VIEWPORT_REDRAW
+
+DO_SAVE_DOC_A:
+	; Only allow Document A to be edited and saved for now
+	LD	A,(DOC_MUTATED_FLAG)
+	OR	A
+	JP	Z,VIEWPORT_KEY_LOOP
+
+	CALL	HOST_SAVE_FILE
+	JR	C,SAVE_DOC_A_FAIL
+
+	; Save succeeded: clear mutated flag
+	XOR	A
+	LD	(DOC_MUTATED_FLAG),A
+
+SAVE_DOC_A_FAIL:
 	JP	VIEWPORT_REDRAW
 
 DO_NAV_UP:
@@ -1563,28 +1586,57 @@ RENDER_DIFF_HEADER:
 	CALL	HOST_LOCATE
 	LD	DE,STR_INV_ON
 	CALL	HOST_PRINT
+
+	; Prefix: " [DIFF] "
+	LD	DE,STR_DIFF_TITLE_PREFIX
+	CALL	HOST_PRINT
+
+	; Document A filename
+	LD	DE,DOC_A_NAME_BUF
+	CALL	PRINT_NULL_STR
+
+	; Asterisk if Document A modified
+	LD	A,(DOC_MUTATED_FLAG)
+	OR	A
+	JR	Z,RDH_NO_AST
+	LD	A,'*'
+	CALL	HOST_PUTC
+RDH_NO_AST:
+	; Active / Target label for Doc A
 	LD	A,(ACTIVE_PANE)
 	OR	A
-	JR	NZ,HDR_PANE_B
-	LD	DE,STR_HEADER_A
+	JR	NZ,RDH_A_TGT
+	LD	DE,STR_LBL_ACTIVE
 	CALL	HOST_PRINT
+	JR	RDH_A_LINES
+RDH_A_TGT:
+	LD	DE,STR_LBL_TARGET
+	CALL	HOST_PRINT
+
+RDH_A_LINES:
 	LD	HL,(DOC_A_TOTAL_LINES)
 	CALL	PRINT_NUM_HL
-	LD	DE,STR_HEADER_MID
+	LD	DE,STR_MID_SEP
 	CALL	HOST_PRINT
+
+	; Document B filename
+	LD	DE,DOC_B_NAME_BUF
+	CALL	PRINT_NULL_STR
+
+	; Comparison / Active label for Doc B
+	LD	A,(ACTIVE_PANE)
+	OR	A
+	JR	NZ,RDH_B_ACT
+	LD	DE,STR_LBL_COMPARE
+	CALL	HOST_PRINT
+	JR	RDH_B_LINES
+RDH_B_ACT:
+	LD	DE,STR_LBL_ACTIVE
+	CALL	HOST_PRINT
+
+RDH_B_LINES:
 	LD	HL,(DOC_B_TOTAL_LINES)
 	CALL	PRINT_NUM_HL
-	JR	HDR_PANE_DONE
-HDR_PANE_B:
-	LD	DE,STR_HEADER_A_TGT
-	CALL	HOST_PRINT
-	LD	HL,(DOC_A_TOTAL_LINES)
-	CALL	PRINT_NUM_HL
-	LD	DE,STR_HEADER_MID_ACT
-	CALL	HOST_PRINT
-	LD	HL,(DOC_B_TOTAL_LINES)
-	CALL	PRINT_NUM_HL
-HDR_PANE_DONE:
 	LD	DE,STR_HEADER_END
 	CALL	HOST_PRINT
 	LD	DE,STR_CLR_EOL
@@ -2205,54 +2257,41 @@ ABT_SIG_OK:
 	POP	HL
 	LD	(HOST_API_PTR),HL
 	CALL	HOST_HIDE_CURSOR
+	LD	B,6
 	LD	H,8
+	LD	IX,STR_ABOUT_TBL
+ABT_PRINT_LOOP:
+	PUSH	BC
 	LD	L,16
 	CALL	HOST_LOCATE
-	LD	DE,STR_ABOUT_1
+	LD	E,(IX+0)
+	LD	D,(IX+1)
 	CALL	HOST_PRINT
-	LD	H,9
-	LD	L,16
-	CALL	HOST_LOCATE
-	LD	DE,STR_ABOUT_2
-	CALL	HOST_PRINT
-	LD	H,10
-	LD	L,16
-	CALL	HOST_LOCATE
-	LD	DE,STR_ABOUT_3
-	CALL	HOST_PRINT
-	LD	H,11
-	LD	L,16
-	CALL	HOST_LOCATE
-	LD	DE,STR_ABOUT_4
-	CALL	HOST_PRINT
-	LD	H,12
-	LD	L,16
-	CALL	HOST_LOCATE
-	LD	DE,STR_ABOUT_5
-	CALL	HOST_PRINT
-	LD	H,13
-	LD	L,16
-	CALL	HOST_LOCATE
-	LD	DE,STR_ABOUT_6
-	CALL	HOST_PRINT
+	INC	IX
+	INC	IX
+	INC	H
+	POP	BC
+	DJNZ	ABT_PRINT_LOOP
 	CALL	HOST_GETKEY		; Wait for key to dismiss
 	CALL	HOST_REDRAW_BASE
 	XOR	A			; A = 0 (Clean)
 	AND	A			; CY = 0
 	RET
 
-STR_ABOUT_1:
-	DB	"+------------------------------------------------+", '$'
+STR_ABOUT_TBL:
+	DW	STR_BOX_BORDER
+	DW	STR_ABOUT_2
+	DW	STR_BOX_BORDER
+	DW	STR_ABOUT_4
+	DW	STR_ABOUT_5
+	DW	STR_BOX_BORDER
+
 STR_ABOUT_2:
 	DB	"|             ABOUT DIFF & MERGE PLUGIN          |", '$'
-STR_ABOUT_3:
-	DB	"+------------------------------------------------+", '$'
 STR_ABOUT_4:
 	DB	"| SE.COM Visual Diff & Interactive Merge v1.2.3  |", '$'
 STR_ABOUT_5:
 	DB	"| Press [C] in diff mode to copy hunk to Doc A.  |", '$'
-STR_ABOUT_6:
-	DB	"+------------------------------------------------+", '$'
 
 ;------------------------------------------------------------------------------
 ; Helper Functions: Buffer Lookups and Formatting
@@ -2471,6 +2510,109 @@ HOST_BDOS:
 	POP	IX
 	RET
 
+HOST_SAVE_FILE:
+	PUSH	IX
+	LD	IX,(HOST_API_PTR)
+	PUSH	DE
+	LD	DE,OFF_SAVE_FILE
+	ADD	IX,DE
+	POP	DE
+	CALL	CALL_IX_VECTOR
+	POP	IX
+	RET
+
+FORMAT_FCB_FILENAME:
+	; Inputs: HL = Pointer to 36-byte CP/M FCB
+	;         DE = Destination buffer for null-terminated string
+	PUSH	HL
+	INC	HL
+	LD	A,(HL)
+	POP	HL
+	CP	' '
+	JR	Z,FFF_UNTITLED
+	OR	A
+	JR	Z,FFF_UNTITLED
+
+	; Check if byte 0 (drive) is specified (> 0)
+	LD	A,(HL)
+	OR	A
+	JR	Z,FFF_NAME
+	ADD	A,'A'-1
+	LD	(DE),A
+	INC	DE
+	LD	A,':'
+	LD	(DE),A
+	INC	DE
+
+FFF_NAME:
+	PUSH	HL
+	INC	HL
+	LD	B,8
+FFF_NAME_LOOP:
+	LD	A,(HL)
+	CP	' '
+	JR	Z,FFF_EXT
+	OR	A
+	JR	Z,FFF_EXT
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	DJNZ	FFF_NAME_LOOP
+
+FFF_EXT:
+	POP	HL
+	PUSH	HL
+	LD	BC,9
+	ADD	HL,BC
+	LD	A,(HL)
+	CP	' '
+	JR	Z,FFF_DONE
+	OR	A
+	JR	Z,FFF_DONE
+
+	LD	A,'.'
+	LD	(DE),A
+	INC	DE
+	LD	B,3
+FFF_EXT_LOOP:
+	LD	A,(HL)
+	CP	' '
+	JR	Z,FFF_DONE
+	OR	A
+	JR	Z,FFF_DONE
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	DJNZ	FFF_EXT_LOOP
+
+FFF_DONE:
+	POP	HL
+	XOR	A
+	LD	(DE),A
+	RET
+
+FFF_UNTITLED:
+	LD	HL,STR_UNTITLED
+	CALL	STRCPY_DE_HL
+	RET
+
+STRCPY_DE_HL:
+	LD	A,(HL)
+	LD	(DE),A
+	OR	A
+	RET	Z
+	INC	HL
+	INC	DE
+	JR	STRCPY_DE_HL
+
+PRINT_NULL_STR:
+	LD	A,(DE)
+	OR	A
+	RET	Z
+	CALL	HOST_PUTC
+	INC	DE
+	JR	PRINT_NULL_STR
+
 CALL_HL_VECTOR:
 	JP	(HL)
 
@@ -2490,15 +2632,18 @@ CALL_IX_VECTOR:
 STR_INV_ON:		DB	1BH, "[7m", '$'
 STR_INV_OFF:		DB	1BH, "[0m", '$'
 STR_CLR_EOL:		DB	1BH, "[K", '$'
-STR_HEADER_A:		DB	" [DIFF] Doc A: (Active, ", '$'
-STR_HEADER_MID:		DB	"L) | Doc B: (Comparison, ", '$'
-STR_HEADER_A_TGT:	DB	" [DIFF] Doc A: (Target, ", '$'
-STR_HEADER_MID_ACT:	DB	"L) | Doc B: (Active, ", '$'
+STR_DIFF_TITLE_PREFIX:	DB	" [DIFF] ", '$'
+STR_LBL_ACTIVE:		DB	": (Active, ", '$'
+STR_LBL_TARGET:		DB	": (Target, ", '$'
+STR_MID_SEP:		DB	"L) | ", '$'
+STR_LBL_COMPARE:	DB	": (Comparison, ", '$'
 STR_HEADER_END:		DB	"L) ", '$'
+STR_UNTITLED:		DB	"(Untitled)", 0
 STR_INS_FILLER:		DB	"+ ---", '$'
 STR_DEL_FILLER:		DB	"- ---", '$'
 STR_FOOTER_MSG:
-	DB " [^N] Next  [^P] Prev  [C] Copy to A  [Tab] Pane  [Q] Exit ", '$'
+	DB " [^N] Next  [^P] Prev  [Enter] Copy  [S] Save  [Tab] Pane"
+	DB "  [Q] Exit ", '$'
 
 ;------------------------------------------------------------------------------
 ; Static Buffer & Variable Allocations
@@ -2541,6 +2686,8 @@ COMMON_DMA_PTR:		DW	0
 SHIFT_P:		DW	0
 SHIFT_K:		DW	0
 SHIFT_B:		DW	0
+DOC_A_NAME_BUF:		DS	16, 0
+DOC_B_NAME_BUF:		DS	16, 0
 
 ; Limits
 MAX_DIFF_LINES		EQU	256	; Up to 256 lines per document
