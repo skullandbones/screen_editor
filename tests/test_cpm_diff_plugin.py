@@ -359,20 +359,20 @@ def main():
             print(f"[-] Step 7: Matching line indicator '=' missing in 80x24. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m+ Line 2: Only in Doc A" not in out:
-            print(f"[-] Step 7: Highlighted '+' indicator missing on ADD line. "
+        if b"\x1b[7m- Line 2: Only in Doc A" not in out:
+            print(f"[-] Step 7: Highlighted '-' indicator missing on DEL line. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m-\x1b[0m" not in out:
-            print(f"[-] Step 7: Highlighted '-' indicator missing in 80x24. "
+        if b"\x1b[7m~\x1b[0m" not in out:
+            print(f"[-] Step 7: Highlighted '~' indicator missing in 80x24. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m-\x1b[0m ---" in out:
+        if b"\x1b[7m~\x1b[0m ---" in out:
             print(f"[-] Step 7: Deprecated '---' pattern found in 80x24. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m-\x1b[0m   " not in out:
-            print(f"[-] Step 7: Blank padding missing after '-' in 80x24. "
+        if b"\x1b[7m~\x1b[0m   " not in out:
+            print(f"[-] Step 7: Blank padding missing after '~' in 80x24. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         if b"\x1b[7m*\x1b[0m Line 4: Beta " not in out:
@@ -604,20 +604,20 @@ def main():
             print(f"[-] Step 15: Matching line '=' missing in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m+ Line 2: Only in Doc A" not in out:
-            print(f"[-] Step 15: Highlighted '+' indicator missing in 120x40. "
-                  f"Buffer: {repr(out[-300:])}", flush=True)
-            return 1
-        if b"\x1b[7m-\x1b[0m" not in out:
+        if b"\x1b[7m- Line 2: Only in Doc A" not in out:
             print(f"[-] Step 15: Highlighted '-' indicator missing in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m-\x1b[0m ---" in out:
+        if b"\x1b[7m~\x1b[0m" not in out:
+            print(f"[-] Step 15: Highlighted '~' indicator missing in 120x40. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m~\x1b[0m ---" in out:
             print(f"[-] Step 15: Deprecated '---' pattern found in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m-\x1b[0m   " not in out:
-            print(f"[-] Step 15: Blank padding missing after '-' in 120x40. "
+        if b"\x1b[7m~\x1b[0m   " not in out:
+            print(f"[-] Step 15: Blank padding missing after '~' in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         if b"\x1b[7m*\x1b[0m Line 4: Beta " not in out:

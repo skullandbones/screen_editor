@@ -359,6 +359,10 @@ def main():
             print(f"[-] Step 7: Doc B '+' indicator missing on ADD line. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
+        if b"\x1b[7m~\x1b[0m" not in out:
+            print(f"[-] Step 7: Doc A '~' indicator missing on missing line. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         print("[+] Step 7: Split-screen diff viewport verified on 3000 lines.",
               flush=True)
 
