@@ -643,6 +643,7 @@ class DrunkenMonkeyInputGenerator:
                 "DIFFA_S.TXT\r",
                 "DIFFA_M.TXT\r",
                 "DIFFA_L.TXT\r",
+                "DIFFA_XL.TXT\r",
                 "NONEXIST.TXT\r",
                 "C:*.TXT\r",
                 "\x1b",
@@ -657,6 +658,7 @@ class DrunkenMonkeyInputGenerator:
                 "DIFFB_S.TXT\r",
                 "DIFFB_M.TXT\r",
                 "DIFFB_L.TXT\r",
+                "DIFFB_XL.TXT\r",
                 "DIFFA_S.TXT\r",
                 "NONEXIST.TXT\r",
                 "\r",
@@ -1248,7 +1250,8 @@ def run_drunken_monkey_test(
     # 1. Small files (6 lines / ~130 B): DIFFA_S.TXT and DIFFB_S.TXT
     # 2. Medium files (50 lines / ~1.5 KB): DIFFA_M.TXT and DIFFB_M.TXT
     # 3. Large files (250 lines / ~8 KB): DIFFA_L.TXT and DIFFB_L.TXT
-    # 4. Standard test files: OTHER.TXT (DIFF default target) and 2.TXT
+    # 4. Extra Large files (1000 lines / ~28 KB): DIFFA_XL.TXT and DIFFB_XL.TXT
+    # 5. Standard test files: OTHER.TXT (DIFF default target) and 2.TXT
     diff_docs = {}
     diff_docs["DIFFA_S.TXT"] = (
         b"Line 1: Header alpha small\r\n"
@@ -1301,6 +1304,22 @@ def run_drunken_monkey_test(
             large_b.append(f"Line {i:03d}: Large shared block\r\n".encode())
     diff_docs["DIFFA_L.TXT"] = b"".join(large_a)
     diff_docs["DIFFB_L.TXT"] = b"".join(large_b)
+
+    # Extra Large documents (1000 lines / ~28 KB)
+    xlarge_a, xlarge_b = [], []
+    for i in range(1, 1001):
+        if i % 100 == 0:
+            xlarge_a.append(f"Hunk {i:04d}: Doc A variant\r\n".encode())
+            xlarge_b.append(f"Hunk {i:04d}: Doc B variant\r\n".encode())
+        elif i % 250 == 0:
+            xlarge_a.append(f"Hunk {i:04d}: Unique to A\r\n".encode())
+        elif i % 350 == 0:
+            xlarge_b.append(f"Hunk {i:04d}: Unique to B\r\n".encode())
+        else:
+            xlarge_a.append(f"Line {i:04d}: Shared block\r\n".encode())
+            xlarge_b.append(f"Line {i:04d}: Shared block\r\n".encode())
+    diff_docs["DIFFA_XL.TXT"] = b"".join(xlarge_a)
+    diff_docs["DIFFB_XL.TXT"] = b"".join(xlarge_b)
 
     if os.path.isfile(cpmcp_bin):
         for doc_name, doc_bytes in diff_docs.items():
