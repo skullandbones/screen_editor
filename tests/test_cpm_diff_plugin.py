@@ -353,12 +353,12 @@ def main():
         # Step 7: Verify Split-Screen Diff Viewport
         print("[*] Step 7: Verifying 80x24 Diff Viewport display...",
               flush=True)
-        ok, out = read_until(master, b"Copy to A", timeout=15.0)
+        ok, out = read_until(master, b"[Enter] Copy", timeout=15.0)
         if not ok:
             print(f"[-] Step 7: Diff viewport footer missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"[DIFF] Doc A:" not in out:
+        if b"[DIFF] C:DOCA.TXT:" not in out:
             print(f"[-] Step 7: Diff header missing in viewport. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
@@ -416,7 +416,7 @@ def main():
         time.sleep(0.5)
         # Test Right Arrow (\x1b[C) to switch to Right Pane (Doc B)
         os.write(master, b"\x1b[C")
-        ok, out = read_until(master, b"Doc B: (Active,", timeout=5.0)
+        ok, out = read_until(master, b"C:OTHER.TXT: (Active,", timeout=5.0)
         if not ok:
             print(f"[-] Step 8: Right Arrow failed to activate Doc B pane. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -424,7 +424,7 @@ def main():
         time.sleep(0.2)
         # Test Left Arrow (\x1b[D) to switch back to Left Pane (Doc A)
         os.write(master, b"\x1b[D")
-        ok, out = read_until(master, b"Doc A: (Active,", timeout=5.0)
+        ok, out = read_until(master, b"C:DOCA.TXT: (Active,", timeout=5.0)
         if not ok:
             print(f"[-] Step 8: Left Arrow failed to activate Doc A pane. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -636,12 +636,12 @@ def main():
               flush=True)
         time.sleep(0.5)
         os.write(master, b"OTHER.TXT\r")
-        ok, out = read_until(master, b"Copy to A", timeout=15.0)
+        ok, out = read_until(master, b"[Enter] Copy", timeout=15.0)
         if not ok:
             print(f"[-] Step 15: Diff viewport footer missing in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"[DIFF] Doc A:" not in out:
+        if b"[DIFF] C:DOCA.TXT:" not in out:
             print(f"[-] Step 15: Diff header missing in 120x40 viewport. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
@@ -699,14 +699,14 @@ def main():
         time.sleep(0.5)
         # Test Tab to switch pane
         os.write(master, b"\t")
-        ok, out = read_until(master, b"Doc B: (Active,", timeout=5.0)
+        ok, out = read_until(master, b"C:OTHER.TXT: (Active,", timeout=5.0)
         if not ok:
             print(f"[-] Step 16: Tab failed to switch active pane. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         time.sleep(0.2)
         os.write(master, b"\t")
-        ok, out = read_until(master, b"Doc A: (Active,", timeout=5.0)
+        ok, out = read_until(master, b"C:DOCA.TXT: (Active,", timeout=5.0)
         if not ok:
             print(f"[-] Step 16: Tab failed to switch back to Doc A. "
                   f"Buffer: {repr(out[-300:])}", flush=True)

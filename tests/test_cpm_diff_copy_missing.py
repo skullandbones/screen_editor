@@ -229,13 +229,21 @@ def main():
             return 1
         time.sleep(0.3)
         os.write(master, b"TESTB.TXT\r")
-        ok, out = read_until(master, b"Doc A: (Active, 00012L)", timeout=15.0)
+        ok, out = read_until(master, b"C:TESTB.TXT: (Comparison, 00008L)",
+                             timeout=15.0)
         if not ok:
-            print(f"[-] Step 4: Diff viewport missing. "
+            print(f"[-] Step 4: Diff viewport missing TESTB.TXT header. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"[DIFF] C:TESTA.TXT: (Active, 00012L)" not in out:
+            print(f"[-] Step 4: Diff viewport missing TESTA.TXT header. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         drain_all(master)
-        print("[+] Step 4: Diff viewport displayed with 00012L.", flush=True)
+        print("[+] Step 4: Diff viewport displayed with filenames and 00012L.",
+              flush=True)
+        print("[+] Step 4: Diff viewport displayed with filenames and 00012L.",
+              flush=True)
 
         print("[*] Step 5: Navigating to row 4 ('3. Line 3')...", flush=True)
         # Row 0: This is a test file
@@ -253,9 +261,10 @@ def main():
               flush=True)
         os.write(master, b"\r")
         time.sleep(1.0)
-        ok, out = read_until(master, b"00013L", timeout=10.0)
+        ok, out = read_until(master, b"TESTA.TXT*: (Active, 00013L)",
+                             timeout=10.0)
         if not ok:
-            print(f"[-] Step 6: Header 00013L missing. "
+            print(f"[-] Step 6: Title TESTA.TXT* with 00013L missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
 
@@ -265,11 +274,27 @@ def main():
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
 
-        print("[+] Step 6: Row 4 now shows '= 3. Line 3' and Doc A is 00013L!",
+        print("[+] Step 6: Title shows TESTA.TXT* with 00013L & '= 3. Line 3'!",
               flush=True)
 
-        print("[*] Step 7: Exiting diff mode and saving document...",
+        print("[*] Step 7: Saving directly from diff viewport via 's' key...",
               flush=True)
+        time.sleep(0.5)
+        os.write(master, b"s")  # Direct save via 's' key
+        time.sleep(1.0)
+        ok, out = read_until(master, b"TESTA.TXT: (Active, 00013L)",
+                             timeout=10.0)
+        if not ok:
+            print(f"[-] Step 7: Dirty indicator '*' not cleared after 's'. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"TESTA.TXT*:" in out:
+            print(f"[-] Step 7: Dirty indicator '*' still present after save. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        print("[+] Step 7: Saved directly via 's' key; '*' cleared in title.",
+              flush=True)
+
         time.sleep(0.5)
         os.write(master, b"q")
         ok, out = read_until(master, b"This is a test file for diff",
@@ -279,32 +304,14 @@ def main():
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         time.sleep(0.5)
-        os.write(master, b"\x13")  # Save Ctrl+S
-        ok, out = read_until(master, b"Enter filename to save:", timeout=10.0)
-        if not ok:
-            print(f"[-] Step 7: Save prompt missing. "
-                  f"Buffer: {repr(out[-300:])}", flush=True)
-            return 1
-        time.sleep(0.2)
-        os.write(master, b"\r")
-        ok, resp = read_until(master, b"Overwrite?", timeout=3.0)
-        if ok:
-            time.sleep(0.1)
-            os.write(master, b"y")
-        ok, out = read_until(master, b"^K: Editor keys", timeout=10.0)
-        if not ok:
-            print(f"[-] Step 7: Return after save failed. "
-                  f"Buffer: {repr(out[-300:])}", flush=True)
-            return 1
-        time.sleep(0.3)
-        drain_all(master)
-        os.write(master, b"\x11")  # Exit Ctrl+Q
+        os.write(master, b"\x11")  # Exit Ctrl+Q directly (already saved!)
         ok, out = read_until(master, b"C>", timeout=12.0)
         if not ok:
             print(f"[-] Step 7: Exit to CP/M failed. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        print("[+] Step 7: Saved and exited cleanly to CP/M.", flush=True)
+        print("[+] Step 7: Exited cleanly to CP/M without unsaved prompt.",
+              flush=True)
 
     finally:
         shutdown_emulator(proc, master)
