@@ -1163,121 +1163,303 @@ DO_MERGE_HUNK:
 	INC	HL
 	LD	B,(HL)			; BC = Line B
 
-	; Check if Status == 2 (Doc A has line, Doc B is missing '~')
-	; In Status 2: delete / clear Line A
+	; Dispatch by Status:
+	; Status 1: MODIFIED (overwrite Line A with Line B)
+	; Status 2: DELETED (Doc A has line, Doc B is '~' -> delete Line A)
+	; Status 3: INSERTED (Doc A has '~', Doc B has line -> insert into A)
 	LD	A,(CURRENT_ROW_STATUS)
 	CP	2
 	JR	Z,MERGE_DELETE_LINE
+	CP	3
+	JR	Z,MERGE_INSERT_LINE
 
-	; Otherwise Status 1 or 3: Doc B has a line to copy
-	; Check if Doc B has a valid line
-	LD	A,B
-	AND	C
-	CP	0FFH
-	JP	Z,VIEWPORT_KEY_LOOP	; No line in B to copy
-
-	; Check if Doc A has a valid line
+	; Otherwise Status 1 (MODIFIED): Overwrite Line A
 	LD	A,D
 	AND	E
 	CP	0FFH
-	JR	Z,MERGE_APPEND_MODE	; Line A is None -> Append mode
+	JP	Z,VIEWPORT_KEY_LOOP
+	LD	A,B
+	AND	C
+	CP	0FFH
+	JP	Z,VIEWPORT_KEY_LOOP
 
-	; Overwrite mode: Checkout Line A first
-	PUSH	BC			; Save Line B
-	EX	DE,HL			; HL = Line A
-	PUSH	HL			; Save Line A
-	CALL	HOST_CHECKOUT_LINE
-	POP	HL			; HL = Line A
-	POP	BC			; BC = Line B
-	JR	MERGE_COPY_TEXT
-
-MERGE_APPEND_MODE:
-	; Append mode: Line A target is DOC_TOTAL_LINES
-	LD	IX,(HOST_API_PTR)
-	LD	L,(IX+OFF_TOTAL_LINES)
-	LD	H,(IX+OFF_TOTAL_LINES+1)
-	LD	A,(HL)
-	INC	HL
-	LD	H,(HL)
-	LD	L,A			; HL = DOC_TOTAL_LINES
-
-MERGE_COPY_TEXT:
-	; Fetch Doc B line text pointer and length
-	PUSH	HL			; Save target Line A
+	PUSH	DE			; Save Line A
 	LD	H,B
 	LD	L,C			; HL = Line B
-	CALL	GET_DOC_B_LINE_PTR	; DE = line text, BC = len
-	POP	HL			; HL = target Line A
-
-	; Copy Doc B line text to ACTIVE_LINE_BUF in Common RAM
-	PUSH	HL			; Save target Line A
-	PUSH	BC			; Save length
-	PUSH	DE			; Save Doc B text ptr
+	CALL	COPY_DOC_B_LINE_TO_BUF	; BC = len
+	POP	HL			; HL = Line A
 	LD	IX,(HOST_API_PTR)
-	LD	L,(IX+OFF_ACTIVE_LINE_BUF)
-	LD	H,(IX+OFF_ACTIVE_LINE_BUF+1)
-	POP	DE			; DE = Doc B text ptr
-	EX	DE,HL			; HL = source (B), DE = dest (A)
-	POP	BC			; BC = length
-	PUSH	BC			; Save length
-	LD	A,B
-	OR	C
-	JR	Z,MERGE_COPY_DONE
-	LDIR
-MERGE_COPY_DONE:
-	XOR	A
-	LD	(DE),A			; Ensure null termination
-	POP	BC			; BC = length
-	PUSH	BC			; Save length
-
-	; Update length in ACTIVE_LINE_LEN
-	LD	L,(IX+OFF_ACTIVE_LINE_LEN)
-	LD	H,(IX+OFF_ACTIVE_LINE_LEN+1)
-	LD	(HL),C
-	INC	HL
-	LD	(HL),B
-	POP	BC			; BC = length
-	POP	HL			; HL = target Line A
 	LD	E,(IX+OFF_ACTIVE_LINE_BUF)
-	LD	D,(IX+OFF_ACTIVE_LINE_BUF+1)	; DE = ACTIVE_LINE_BUF
-
-	; Commit line to Document A via Host API (+21)
+	LD	D,(IX+OFF_ACTIVE_LINE_BUF+1)
 	CALL	HOST_COMMIT_LINE
-	JR	MERGE_FINISH
+	JP	MERGE_FINISH
 
 MERGE_DELETE_LINE:
-	; Line A is in DE. Verify Line A != 0FFFFH
 	LD	A,D
 	AND	E
 	CP	0FFH
 	JP	Z,VIEWPORT_KEY_LOOP
 	EX	DE,HL			; HL = Line A
-	CALL	HOST_CHECKOUT_LINE	; Checkout Line A
+	CALL	DO_DELETE_LINE_DOC_A
+	JP	MERGE_FINISH
+
+MERGE_INSERT_LINE:
+	LD	A,B
+	AND	C
+	CP	0FFH
+	JP	Z,VIEWPORT_KEY_LOOP
+
+	CALL	FIND_INSERT_LINE_A	; Returns HL = target Line A
+	CALL	DO_INSERT_LINE_DOC_A
+	JP	MERGE_FINISH
+
+DO_INSERT_LINE_DOC_A:
+	LD	(SHIFT_B),BC		; Save Line B
+	LD	(SHIFT_P),HL		; Save Target Line A (P)
+	LD	DE,(DOC_A_TOTAL_LINES)
+	OR	A
+	SBC	HL,DE
+	JR	NC,DIL_APPEND_ONLY	; P >= N -> just append!
+
+	; P < N: Need to shift lines from N-1 down to P
+	; k goes from N-1 down to P
+	LD	HL,(DOC_A_TOTAL_LINES)
+	DEC	HL
+	LD	(SHIFT_K),HL		; k = N - 1
+
+DIL_SHIFT_LOOP:
+	; Checkout line k
+	LD	HL,(SHIFT_K)
+	CALL	HOST_CHECKOUT_LINE
+
+	; Commit as line k + 1
+	LD	HL,(SHIFT_K)
+	INC	HL			; HL = k + 1
 	LD	IX,(HOST_API_PTR)
-	; Set ACTIVE_LINE_LEN = 0
-	LD	L,(IX+OFF_ACTIVE_LINE_LEN)
-	LD	H,(IX+OFF_ACTIVE_LINE_LEN+1)
-	LD	(HL),0
+	LD	E,(IX+OFF_ACTIVE_LINE_BUF)
+	LD	D,(IX+OFF_ACTIVE_LINE_BUF+1)
+	LD	C,(IX+OFF_ACTIVE_LINE_LEN)
+	LD	B,(IX+OFF_ACTIVE_LINE_LEN+1)
+	CALL	HOST_COMMIT_LINE
+
+	; Check if k == P
+	LD	HL,(SHIFT_K)
+	LD	DE,(SHIFT_P)
+	OR	A
+	SBC	HL,DE
+	JR	Z,DIL_SHIFT_DONE
+
+	; k = k - 1
+	LD	HL,(SHIFT_K)
+	DEC	HL
+	LD	(SHIFT_K),HL
+	JR	DIL_SHIFT_LOOP
+
+DIL_SHIFT_DONE:
+DIL_APPEND_ONLY:
+	; Copy Line B into ACTIVE_LINE_BUF
+	LD	HL,(SHIFT_B)
+	CALL	COPY_DOC_B_LINE_TO_BUF
+
+	; Commit into line P
+	LD	HL,(SHIFT_P)
+	LD	IX,(HOST_API_PTR)
+	LD	E,(IX+OFF_ACTIVE_LINE_BUF)
+	LD	D,(IX+OFF_ACTIVE_LINE_BUF+1)
+	LD	C,(IX+OFF_ACTIVE_LINE_LEN)
+	LD	B,(IX+OFF_ACTIVE_LINE_LEN+1)
+	CALL	HOST_COMMIT_LINE
+	RET
+
+DO_DELETE_LINE_DOC_A:
+	LD	(SHIFT_P),HL		; Target Line A to delete
+	LD	DE,(DOC_A_TOTAL_LINES)
+	LD	A,D
+	OR	A
+	JR	NZ,DDL_COUNT_OK
+	LD	A,E
+	CP	2
+	JR	C,DDL_SINGLE_LINE
+
+DDL_COUNT_OK:
+	; k goes from P up to N - 2
+	LD	HL,(SHIFT_P)
+	LD	(SHIFT_K),HL
+
+DDL_SHIFT_LOOP:
+	; Check if k == N - 1
+	LD	HL,(SHIFT_K)
+	LD	DE,(DOC_A_TOTAL_LINES)
+	DEC	DE			; DE = N - 1
+	OR	A
+	SBC	HL,DE
+	JR	Z,DDL_SHIFT_DONE
+	JR	NC,DDL_SHIFT_DONE
+
+	; Checkout line k + 1
+	LD	HL,(SHIFT_K)
 	INC	HL
-	LD	(HL),0
-	; Set ACTIVE_LINE_BUF[0] = 0
+	CALL	HOST_CHECKOUT_LINE
+
+	; Commit as line k
+	LD	HL,(SHIFT_K)
+	LD	IX,(HOST_API_PTR)
+	LD	E,(IX+OFF_ACTIVE_LINE_BUF)
+	LD	D,(IX+OFF_ACTIVE_LINE_BUF+1)
+	LD	C,(IX+OFF_ACTIVE_LINE_LEN)
+	LD	B,(IX+OFF_ACTIVE_LINE_LEN+1)
+	CALL	HOST_COMMIT_LINE
+
+	; k = k + 1
+	LD	HL,(SHIFT_K)
+	INC	HL
+	LD	(SHIFT_K),HL
+	JR	DDL_SHIFT_LOOP
+
+DDL_SHIFT_DONE:
+	; Decrement DOC_TOTAL_LINES
+	LD	IX,(HOST_API_PTR)
+	LD	L,(IX+OFF_TOTAL_LINES)
+	LD	H,(IX+OFF_TOTAL_LINES+1)
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	DEC	DE
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
+	RET
+
+DDL_SINGLE_LINE:
+	LD	HL,0
+	CALL	HOST_CHECKOUT_LINE
+	LD	IX,(HOST_API_PTR)
 	LD	E,(IX+OFF_ACTIVE_LINE_BUF)
 	LD	D,(IX+OFF_ACTIVE_LINE_BUF+1)
 	XOR	A
 	LD	(DE),A
-	; Commit empty line
 	LD	BC,0
 	CALL	HOST_COMMIT_LINE
+	RET
+
+FIND_INSERT_LINE_A:
+	; Scans backwards from CUR_ALIGN_ROW - 1 down to 0
+	; Returns: HL = target Line A
+	LD	HL,(CUR_ALIGN_ROW)
+	LD	A,H
+	OR	L
+	RET	Z			; At row 0 -> 0
+
+FILA_LOOP:
+	DEC	HL
+	PUSH	HL
+	CALL	GET_ALIGN_ENTRY_PTR
+	INC	HL			; Skip status
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = Line A
+	POP	HL
+	LD	A,D
+	AND	E
+	CP	0FFH
+	JR	NZ,FILA_FOUND
+
+	LD	A,H
+	OR	L
+	JR	NZ,FILA_LOOP
+
+	LD	HL,0
+	RET
+
+FILA_FOUND:
+	EX	DE,HL
+	INC	HL
+	RET
+
+COPY_DOC_B_LINE_TO_BUF:
+	CALL	GET_DOC_B_LINE_PTR	; DE = line text, BC = len
+	PUSH	BC
+	PUSH	DE
+	LD	IX,(HOST_API_PTR)
+	LD	L,(IX+OFF_ACTIVE_LINE_BUF)
+	LD	H,(IX+OFF_ACTIVE_LINE_BUF+1)
+	POP	DE
+	EX	DE,HL			; HL = source (B), DE = dest (A)
+	POP	BC
+	PUSH	BC
+	LD	A,B
+	OR	C
+	JR	Z,CDBL_DONE
+	LDIR
+CDBL_DONE:
+	XOR	A
+	LD	(DE),A			; Null terminate
+	POP	BC
+	PUSH	BC
+	LD	L,(IX+OFF_ACTIVE_LINE_LEN)
+	LD	H,(IX+OFF_ACTIVE_LINE_LEN+1)
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	POP	BC
+	RET
 
 MERGE_FINISH:
-	; Update alignment status to 0 (UNCHANGED)
-	LD	HL,(CUR_ALIGN_ROW)
-	CALL	GET_ALIGN_ENTRY_PTR
-	LD	(HL),0			; Mark UNCHANGED
-
 	; Mark document mutated
 	LD	A,1
 	LD	(DOC_MUTATED_FLAG),A
+
+	; Read updated DOC_A_TOTAL_LINES from Host API
+	LD	IX,(HOST_API_PTR)
+	LD	L,(IX+OFF_TOTAL_LINES)
+	LD	H,(IX+OFF_TOTAL_LINES+1)
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = DOC_A_TOTAL_LINES
+	LD	(DOC_A_TOTAL_LINES),DE
+
+	; Recalculate DOC_A_DIFF_LINES = MIN(DOC_A_TOTAL_LINES, MAX_DIFF_LINES)
+	LD	HL,MAX_DIFF_LINES
+	OR	A
+	SBC	HL,DE
+	JR	NC,MF_DOC_A_OK
+	LD	DE,MAX_DIFF_LINES
+MF_DOC_A_OK:
+	LD	(DOC_A_DIFF_LINES),DE
+
+	; Recompute hashes for Document A lines
+	CALL	HASH_DOC_A_LINES
+
+	; Recompute diff alignment matrix
+	CALL	COMPUTE_DIFF_ALIGNMENT
+
+	; Ensure CUR_ALIGN_ROW < DIFF_TOTAL_ROWS
+	LD	HL,(CUR_ALIGN_ROW)
+	LD	DE,(DIFF_TOTAL_ROWS)
+	OR	A
+	SBC	HL,DE
+	JR	C,MF_VIEW_CHECK
+	LD	A,D
+	OR	E
+	JR	Z,MF_ZERO
+	DEC	DE
+	LD	(CUR_ALIGN_ROW),DE
+	JR	MF_VIEW_CHECK
+MF_ZERO:
+	LD	HL,0
+	LD	(CUR_ALIGN_ROW),HL
+
+MF_VIEW_CHECK:
+	; Ensure VIEW_TOP_ROW <= CUR_ALIGN_ROW
+	LD	HL,(VIEW_TOP_ROW)
+	LD	DE,(CUR_ALIGN_ROW)
+	OR	A
+	SBC	HL,DE
+	JR	C,MF_REDRAW
+	JR	Z,MF_REDRAW
+	LD	(VIEW_TOP_ROW),DE
+
+MF_REDRAW:
 	JP	VIEWPORT_REDRAW
 
 ;------------------------------------------------------------------------------
@@ -2356,6 +2538,9 @@ DOC_MUTATED_FLAG:	DB	0
 ; Upper Common RAM BDOS Pointers
 COMMON_FCB_PTR:		DW	0
 COMMON_DMA_PTR:		DW	0
+SHIFT_P:		DW	0
+SHIFT_K:		DW	0
+SHIFT_B:		DW	0
 
 ; Limits
 MAX_DIFF_LINES		EQU	256	; Up to 256 lines per document
