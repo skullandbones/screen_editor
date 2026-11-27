@@ -916,17 +916,19 @@ CHECK_Q_EXIT:
 	CP	5
 	JP	Z,DO_NAV_UP
 
-	; Down navigation: 'j', 'J', Ctrl+X (24), LF (10), CR (13)
+	; Down navigation: 'j', 'J', Ctrl+X (24)
 	CP	'j'
 	JP	Z,DO_NAV_DOWN
 	CP	'J'
 	JP	Z,DO_NAV_DOWN
 	CP	24
 	JP	Z,DO_NAV_DOWN
-	CP	10
-	JP	Z,DO_NAV_DOWN
+
+	; Enter / Return (13, 10): Trigger copy / delete action
 	CP	13
-	JP	Z,DO_NAV_DOWN
+	JP	Z,DO_MERGE_HUNK
+	CP	10
+	JP	Z,DO_MERGE_HUNK
 
 	; Page Up: Ctrl+B (2)
 	CP	2
@@ -1149,12 +1151,13 @@ HUNK_TARGET_FOUND:
 	LD	(VIEW_TOP_ROW),HL
 	JP	VIEWPORT_REDRAW
 
-; Interactive Merge (Choice 1B): Copy hunk/line from Doc B to Doc A
+; Interactive Merge: Copy/Delete hunk/line between Doc B and Doc A
 DO_MERGE_HUNK:
 	; Get aligned entry at CUR_ALIGN_ROW
 	LD	HL,(CUR_ALIGN_ROW)
 	CALL	GET_ALIGN_ENTRY_PTR	; Returns HL = pointer to entry
 	LD	A,(HL)			; Status
+	LD	(CURRENT_ROW_STATUS),A
 	OR	A
 	JP	Z,VIEWPORT_KEY_LOOP	; Already identical
 
@@ -1168,6 +1171,13 @@ DO_MERGE_HUNK:
 	INC	HL
 	LD	B,(HL)			; BC = Line B
 
+	; Check if Status == 2 (Doc A has line, Doc B is missing '~')
+	; In Status 2: delete / clear Line A
+	LD	A,(CURRENT_ROW_STATUS)
+	CP	2
+	JR	Z,MERGE_DELETE_LINE
+
+	; Otherwise Status 1 or 3: Doc B has a line to copy
 	; Check if Doc B has a valid line
 	LD	A,B
 	AND	C
@@ -1178,25 +1188,37 @@ DO_MERGE_HUNK:
 	LD	A,D
 	AND	E
 	CP	0FFH
-	JP	Z,VIEWPORT_KEY_LOOP	; No line in A to overwrite
+	JR	Z,MERGE_APPEND_MODE	; Line A is None -> Append mode
 
-	; Checkout Line A to set ACTIVE_LINE_ROW and load ACTIVE_LINE_BUF
+	; Overwrite mode: Checkout Line A first
 	PUSH	BC			; Save Line B
 	EX	DE,HL			; HL = Line A
 	PUSH	HL			; Save Line A
 	CALL	HOST_CHECKOUT_LINE
 	POP	HL			; HL = Line A
 	POP	BC			; BC = Line B
+	JR	MERGE_COPY_TEXT
 
+MERGE_APPEND_MODE:
+	; Append mode: Line A target is DOC_TOTAL_LINES
+	LD	IX,(HOST_API_PTR)
+	LD	L,(IX+OFF_TOTAL_LINES)
+	LD	H,(IX+OFF_TOTAL_LINES+1)
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A			; HL = DOC_TOTAL_LINES
+
+MERGE_COPY_TEXT:
 	; Fetch Doc B line text pointer and length
-	PUSH	HL			; Save Line A
+	PUSH	HL			; Save target Line A
 	LD	H,B
 	LD	L,C			; HL = Line B
 	CALL	GET_DOC_B_LINE_PTR	; DE = line text, BC = len
-	POP	HL			; HL = Line A
+	POP	HL			; HL = target Line A
 
 	; Copy Doc B line text to ACTIVE_LINE_BUF in Common RAM
-	PUSH	HL			; Save Line A
+	PUSH	HL			; Save target Line A
 	PUSH	BC			; Save length
 	PUSH	DE			; Save Doc B text ptr
 	LD	IX,(HOST_API_PTR)
@@ -1223,13 +1245,39 @@ MERGE_COPY_DONE:
 	INC	HL
 	LD	(HL),B
 	POP	BC			; BC = length
-	POP	HL			; HL = Line A
+	POP	HL			; HL = target Line A
 	LD	E,(IX+OFF_ACTIVE_LINE_BUF)
 	LD	D,(IX+OFF_ACTIVE_LINE_BUF+1)	; DE = ACTIVE_LINE_BUF
 
 	; Commit line to Document A via Host API (+21)
 	CALL	HOST_COMMIT_LINE
+	JR	MERGE_FINISH
 
+MERGE_DELETE_LINE:
+	; Line A is in DE. Verify Line A != 0FFFFH
+	LD	A,D
+	AND	E
+	CP	0FFH
+	JP	Z,VIEWPORT_KEY_LOOP
+	EX	DE,HL			; HL = Line A
+	CALL	HOST_CHECKOUT_LINE	; Checkout Line A
+	LD	IX,(HOST_API_PTR)
+	; Set ACTIVE_LINE_LEN = 0
+	LD	L,(IX+OFF_ACTIVE_LINE_LEN)
+	LD	H,(IX+OFF_ACTIVE_LINE_LEN+1)
+	LD	(HL),0
+	INC	HL
+	LD	(HL),0
+	; Set ACTIVE_LINE_BUF[0] = 0
+	LD	E,(IX+OFF_ACTIVE_LINE_BUF)
+	LD	D,(IX+OFF_ACTIVE_LINE_BUF+1)
+	XOR	A
+	LD	(DE),A
+	; Commit empty line
+	LD	BC,0
+	CALL	HOST_COMMIT_LINE
+
+MERGE_FINISH:
 	; Update alignment status to 0 (UNCHANGED)
 	LD	HL,(CUR_ALIGN_ROW)
 	CALL	GET_ALIGN_ENTRY_PTR
@@ -1433,8 +1481,7 @@ PAD_BEYOND_L:
 	LD	A,' '
 	CALL	HOST_PUTC
 	DJNZ	PAD_BEYOND_L
-	LD	A,'|'
-	CALL	HOST_PUTC
+	CALL	RENDER_DIVIDER
 	LD	A,'~'
 	CALL	HOST_PUTC
 	LD	A,(PANE_WIDTH)
@@ -1488,10 +1535,8 @@ RAR_SETUP_DONE:
 	; Render Left Pane (Document A)
 	CALL	RENDER_LEFT_PANE
 
-	; Column divider '|' in normal video
-	CALL	SET_INV_OFF
-	LD	A,'|'
-	CALL	HOST_PUTC
+	; Column divider (highlighted cursor or normal separator)
+	CALL	RENDER_DIVIDER
 
 	; Render Right Pane (Document B)
 	CALL	RENDER_RIGHT_PANE
@@ -1504,6 +1549,59 @@ FINISH_DATA_ROW:
 	INC	C			; Advance screen row
 	DEC	B
 	JP	NZ,DATA_ROW_LOOP
+	RET
+
+;------------------------------------------------------------------------------
+; RENDER_DIVIDER: Render Pane Separator Column with Active Row Highlighter
+;
+; Rules:
+; - If CURRENT_RENDER_ROW != CUR_ALIGN_ROW: emit normal '|' (non-inverted).
+; - If CURRENT_RENDER_ROW == CUR_ALIGN_ROW (cursor row):
+;   * If line has '+' in B (status 3) or '~' in B (status 2):
+;     emit highlighted '<' in inverse video (\x1b[7m<\x1b[0m).
+;   * Otherwise (matching line, modified line, or beyond doc):
+;     emit highlighted '|' in inverse video (\x1b[7m|\x1b[0m).
+;------------------------------------------------------------------------------
+RENDER_DIVIDER:
+	LD	HL,(CURRENT_RENDER_ROW)
+	LD	DE,(CUR_ALIGN_ROW)
+	OR	A
+	SBC	HL,DE
+	JR	NZ,DIVIDER_NORMAL
+
+	; Cursor is on this row: ALWAYS highlighted in inverse video
+	CALL	SET_INV_ON
+
+	; Check if beyond document
+	LD	HL,(CURRENT_RENDER_ROW)
+	LD	DE,(DIFF_TOTAL_ROWS)
+	OR	A
+	SBC	HL,DE
+	JR	NC,DIVIDER_CURSOR_BAR	; Beyond document -> highlighted '|'
+
+	; Inside document: check status of this line
+	LD	A,(CURRENT_ROW_STATUS)
+	CP	2			; Status 2: '-' in A, '~' in B
+	JR	Z,DIVIDER_CURSOR_ARROW
+	CP	3			; Status 3: '~' in A, '+' in B
+	JR	Z,DIVIDER_CURSOR_ARROW
+
+DIVIDER_CURSOR_BAR:
+	LD	A,'|'
+	CALL	HOST_PUTC
+	CALL	SET_INV_OFF
+	RET
+
+DIVIDER_CURSOR_ARROW:
+	LD	A,'<'
+	CALL	HOST_PUTC
+	CALL	SET_INV_OFF
+	RET
+
+DIVIDER_NORMAL:
+	CALL	SET_INV_OFF
+	LD	A,'|'
+	CALL	HOST_PUTC
 	RET
 
 ; Render Left Pane (Document A line)
