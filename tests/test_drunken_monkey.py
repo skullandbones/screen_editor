@@ -380,6 +380,9 @@ class VT100QualityMonitor:
         if ("Enter filename to open:" in full_text or
                 "OPEN FILE (DIRECTORY" in full_text):
             return "open_file_prompt"
+        if ("Enter filename to compare:" in full_text or
+                "COMPARE FILE (DIRECTORY" in full_text):
+            return "compare_file_prompt"
         if ("Enter filename to save:" in full_text or
                 "SAVE FILE (DIRECTORY" in full_text):
             return "save_file_prompt"
@@ -432,6 +435,9 @@ class VT100QualityMonitor:
                 "Mount Error" in full_text or
                 "Configure HBIOS Disk Unit" in full_text):
             return "plugin_mount_error"
+        if ("[DIFF] Doc A:" in full_text or
+                "[^N] Next  [^P] Prev" in full_text):
+            return "diff_view"
         if "Press any key" in full_text:
             return "press_any_key"
         if ("Exiting SE.COM" in full_text or
@@ -599,6 +605,8 @@ class DrunkenMonkeyInputGenerator:
                 return "q", 0.15, "Watchdog Breakout: 'q' (Plugin Config)"
             elif screen_state == "plugin_mount_error":
                 return "q", 0.15, "Watchdog Breakout: 'q' (Mount Error)"
+            elif screen_state == "diff_view":
+                return "q", 0.15, "Watchdog Breakout: 'q' (Diff View)"
             elif screen_state == "configuration_screen":
                 return "q", 0.15, "Watchdog Breakout: 'q' (Config)"
             else:
@@ -632,6 +640,9 @@ class DrunkenMonkeyInputGenerator:
                 "README.TXT\r",
                 "30.TXT\r",
                 "2.TXT\r",
+                "DIFFA_S.TXT\r",
+                "DIFFA_M.TXT\r",
+                "DIFFA_L.TXT\r",
                 "NONEXIST.TXT\r",
                 "C:*.TXT\r",
                 "\x1b",
@@ -639,6 +650,21 @@ class DrunkenMonkeyInputGenerator:
             if candidate == "\x1b":
                 return "\x1b", 0.15, "Open file: ESC (Cancel)"
             self.queue_input_string(candidate, "Open file:")
+            return self._pop_pending(delay)
+
+        elif screen_state == "compare_file_prompt":
+            candidate = self.rng.choice([
+                "DIFFB_S.TXT\r",
+                "DIFFB_M.TXT\r",
+                "DIFFB_L.TXT\r",
+                "DIFFA_S.TXT\r",
+                "NONEXIST.TXT\r",
+                "\r",
+                "\x1b",
+            ])
+            if candidate == "\x1b":
+                return "\x1b", 0.15, "Compare file: ESC (Cancel)"
+            self.queue_input_string(candidate, "Compare file:")
             return self._pop_pending(delay)
 
         elif screen_state == "save_file_prompt":
@@ -654,7 +680,12 @@ class DrunkenMonkeyInputGenerator:
             return self._pop_pending(delay)
 
         elif screen_state == "insert_file_prompt":
-            candidate = self.rng.choice(["2.TXT\r", "30.TXT\r", "\x1b"])
+            candidate = self.rng.choice([
+                "2.TXT\r",
+                "30.TXT\r",
+                "DIFFA_S.TXT\r",
+                "\x1b",
+            ])
             if candidate == "\x1b":
                 return "\x1b", 0.15, "Insert file: ESC (Cancel)"
             self.queue_input_string(candidate, "Insert file:")
@@ -662,6 +693,7 @@ class DrunkenMonkeyInputGenerator:
 
         elif screen_state == "load_plugin_prompt":
             candidate = self.rng.choice([
+                "DIFF.PRL\r",
                 "ROT13.PRL\r",
                 "FATFS.PRL\r",
                 "NO.PRL\r",
@@ -707,12 +739,34 @@ class DrunkenMonkeyInputGenerator:
             return choice, d, f"Replace confirm: {choice}"
 
         elif screen_state == "plugin_popup":
-            slot = self.rng.choice(["0", "1", "2", "\x1b", "q", "\x11", "\r"])
+            slot = self.rng.choice([
+                "0", "1", "2", "3", "4", "5", "6", "7",
+                "\x1b", "q", "\x11", "\r",
+            ])
             d = max(delay, 0.15) if slot in ("\x1b", "q", "\x11") else delay
             return slot, d, f"Plugin popup: {repr(slot)}"
 
         elif screen_state == "press_any_key":
             return " ", max(delay, 0.15), "Dismiss Help/Info: Space"
+
+        elif screen_state == "diff_view":
+            action = self.rng.choice([
+                ("q", "Diff: (Q)uit"),
+                ("\x1b", "Diff: ESC (Exit)"),
+                ("\t", "Diff: Tab (Toggle Pane)"),
+                ("j", "Diff: 'j' (Down)"),
+                ("k", "Diff: 'k' (Up)"),
+                ("n", "Diff: 'n' (Next Hunk)"),
+                ("p", "Diff: 'p' (Prev Hunk)"),
+                ("c", "Diff: 'c' (Copy Hunk to Doc A)"),
+                ("m", "Diff: 'm' (Merge Hunk)"),
+                ("g", "Diff: 'g' (Top)"),
+                ("G", "Diff: 'G' (Bottom)"),
+                (" ", "Diff: Space (Page Down)"),
+                ("\x02", "Diff: Ctrl+B (Page Up)"),
+            ])
+            d = max(delay, 0.15) if action[0] in ("q", "\x1b") else delay
+            return action[0], d, action[1]
 
         elif screen_state == "plugin_manager":
             action = self.rng.choice([
@@ -1148,6 +1202,124 @@ def run_drunken_monkey_test(
                     stderr=subprocess.DEVNULL,
                 )
 
+        # Inject PLUGIN.CFG configuring DIFF.PRL in slot 0 if not present
+        plug_cfg = os.path.join(plugins_dir, "PLUGIN.CFG")
+        if os.path.isfile(plug_cfg):
+            with open(plug_cfg, "r", encoding="latin1") as f:
+                pcfg_text = f.read()
+            # If DIFF.PRL is not configured in any slot, assign to slot 0
+            if "DIFF.PRL" not in pcfg_text.upper():
+                pcfg_lines = [
+                    "SLOT0=DIFF.PRL\r\n",
+                    "SLOT1=ROT13.PRL\r\n",
+                    "SLOT2=BEAUTIFY.PRL\r\n",
+                    "SLOT3=MARKDOWN.PRL\r\n",
+                    "SLOT4=\r\n",
+                    "SLOT5=\r\n",
+                    "SLOT6=\r\n",
+                    "SLOT7=\r\n",
+                ]
+                pcfg_text = "".join(pcfg_lines)
+            tmp_pcfg = os.path.join(
+                "/tmp", f"pcfg_{os.getpid()}_{int(time.time() * 1000)}.cfg"
+            )
+            try:
+                with open(tmp_pcfg, "wb") as f:
+                    f.write(pcfg_text.encode("latin1"))
+                if os.path.isfile(cpmrm_bin):
+                    subprocess.run(
+                        [cpmrm_bin, "-f", "wbw_hd1k_0", ephemeral_img,
+                         "0:PLUGIN.CFG"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                subprocess.run(
+                    [cpmcp_bin, "-f", "wbw_hd1k_0", ephemeral_img, tmp_pcfg,
+                     "0:PLUGIN.CFG"],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            finally:
+                if os.path.isfile(tmp_pcfg):
+                    os.remove(tmp_pcfg)
+
+    # Inject test documents of various sizes for diff and editor fuzzing:
+    # 1. Small files (6 lines / ~130 B): DIFFA_S.TXT and DIFFB_S.TXT
+    # 2. Medium files (50 lines / ~1.5 KB): DIFFA_M.TXT and DIFFB_M.TXT
+    # 3. Large files (250 lines / ~8 KB): DIFFA_L.TXT and DIFFB_L.TXT
+    # 4. Standard test files: OTHER.TXT (DIFF default target) and 2.TXT
+    diff_docs = {}
+    diff_docs["DIFFA_S.TXT"] = (
+        b"Line 1: Header alpha small\r\n"
+        b"Line 2: Only in Doc A small\r\n"
+        b"Line 3: Common shared line\r\n"
+        b"Line 4: Beta original text\r\n"
+        b"Line 5: Delta shared line\r\n"
+        b"Line 6: Epilogue alpha\r\n"
+    )
+    diff_docs["DIFFB_S.TXT"] = (
+        b"Line 1: Header alpha small\r\n"
+        b"Line 3: Common shared line\r\n"
+        b"Line 4: Beta modified text in B\r\n"
+        b"Line 5: Delta shared line\r\n"
+        b"Line 5b: Extra line only in B\r\n"
+        b"Line 6: Epilogue alpha\r\n"
+    )
+    diff_docs["OTHER.TXT"] = diff_docs["DIFFB_S.TXT"]
+
+    # Medium documents (50 lines)
+    med_a, med_b = [], []
+    for i in range(1, 51):
+        if i == 15:
+            med_a.append(b"Line 15: Med A original content\r\n")
+            med_b.append(b"Line 15: Med B updated content\r\n")
+        elif i == 30:
+            med_a.append(b"Line 30: Only present in A\r\n")
+        elif i == 45:
+            med_b.append(b"Line 45: Inserted in B only\r\n")
+            med_a.append(b"Line 45: Shared medium line\r\n")
+            med_b.append(b"Line 45: Shared medium line\r\n")
+        else:
+            med_a.append(f"Line {i:02d}: Shared medium content\r\n".encode())
+            med_b.append(f"Line {i:02d}: Shared medium content\r\n".encode())
+    diff_docs["DIFFA_M.TXT"] = b"".join(med_a)
+    diff_docs["DIFFB_M.TXT"] = b"".join(med_b)
+
+    # Large documents (250 lines)
+    large_a, large_b = [], []
+    for i in range(1, 251):
+        if i % 40 == 0:
+            large_a.append(f"Hunk {i}: Doc A variant\r\n".encode())
+            large_b.append(f"Hunk {i}: Doc B variant\r\n".encode())
+        elif i % 70 == 0:
+            large_a.append(f"Hunk {i}: Unique line to A\r\n".encode())
+        elif i % 90 == 0:
+            large_b.append(f"Hunk {i}: Unique line to B\r\n".encode())
+        else:
+            large_a.append(f"Line {i:03d}: Large shared block\r\n".encode())
+            large_b.append(f"Line {i:03d}: Large shared block\r\n".encode())
+    diff_docs["DIFFA_L.TXT"] = b"".join(large_a)
+    diff_docs["DIFFB_L.TXT"] = b"".join(large_b)
+
+    if os.path.isfile(cpmcp_bin):
+        for doc_name, doc_bytes in diff_docs.items():
+            tmp_f = os.path.join(
+                "/tmp", f"{doc_name}_{os.getpid()}_{int(time.time() * 1000)}"
+            )
+            try:
+                with open(tmp_f, "wb") as f:
+                    f.write(doc_bytes)
+                subprocess.run(
+                    [cpmcp_bin, "-f", "wbw_hd1k_0", ephemeral_img, tmp_f,
+                     f"0:{doc_name}"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            finally:
+                if os.path.isfile(tmp_f):
+                    os.remove(tmp_f)
+
     # Clear previous SE.CFG and inject custom configuration if specified
     if os.path.isfile(cpmrm_bin):
         subprocess.run(
@@ -1312,6 +1484,7 @@ def run_drunken_monkey_test(
             is_file_io = (char == "\r" and state in (
                 "save_file_prompt",
                 "open_file_prompt",
+                "compare_file_prompt",
                 "load_plugin_prompt",
                 "insert_file_prompt",
             ))
@@ -1465,7 +1638,7 @@ def run_drunken_monkey_test(
                 continue
 
             # If in plugin config or mount error, send 'q' to exit
-            if state in ("plugin_config", "plugin_mount_error"):
+            if state in ("plugin_config", "plugin_mount_error", "diff_view"):
                 editor_q_attempts = 0
                 if verbose:
                     print(f"[*] Teardown: Sending 'q' to {state}", flush=True)
