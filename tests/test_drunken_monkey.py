@@ -380,6 +380,9 @@ class VT100QualityMonitor:
         if ("Enter filename to open:" in full_text or
                 "OPEN FILE (DIRECTORY" in full_text):
             return "open_file_prompt"
+        if ("Please wait for completion" in full_text or
+                "Opening File" in full_text):
+            return "opening_file"
         if ("Enter filename to compare:" in full_text or
                 "COMPARE FILE (DIRECTORY" in full_text):
             return "compare_file_prompt"
@@ -484,14 +487,17 @@ class DrunkenMonkeyInputGenerator:
     awareness of input prompts so that proper filename strings can be tested.
     """
     def __init__(self, mode="80x24", seed=None, min_delay=0.02,
-                 max_delay=0.08):
+                 max_delay=0.08, target_plugin=None):
         self.mode = mode
         self.rng = random.Random(seed)
         self.min_delay = min_delay
         self.max_delay = max_delay
+        self.target_plugin = target_plugin.upper() if target_plugin else None
         self.pending_chars = []  # Queue of (char, desc) tuples
         self.prompt_repeat_count = 0
         self.last_prompt_state = None
+        self.target_doc_opened = False
+        self.target_plugin_tested = False
 
         # Printable character pool
         self.printable_chars = (
@@ -577,20 +583,25 @@ class DrunkenMonkeyInputGenerator:
         """
         delay = self.rng.uniform(self.min_delay, self.max_delay)
 
-        # Track prompt persistence when no characters are pending
-        if screen_state != "editor" and not self.pending_chars:
+        # Clear stale queued prompt characters when entering diff_view or editor
+        if screen_state in ("diff_view", "editor") and self.pending_chars:
+            self.pending_chars.clear()
+
+        # Track prompt persistence when no characters are pending.
+        # Both editor and diff_view are interactive modes, not stuck prompts.
+        if screen_state in ("editor", "diff_view"):
+            self.prompt_repeat_count = 0
+            self.last_prompt_state = None
+        elif not self.pending_chars:
             if screen_state == self.last_prompt_state:
                 self.prompt_repeat_count += 1
             else:
                 self.prompt_repeat_count = 1
                 self.last_prompt_state = screen_state
-        elif screen_state == "editor":
-            self.prompt_repeat_count = 0
-            self.last_prompt_state = None
 
         # Watchdog: if a prompt dialog persists for > 3 steps without progress,
         # force an emergency breakout to resume editor testing
-        if self.prompt_repeat_count > 3:
+        if screen_state != "opening_file" and self.prompt_repeat_count > 3:
             self.pending_chars.clear()
             self.prompt_repeat_count = 0
             if screen_state == "save_changes_prompt":
@@ -636,6 +647,16 @@ class DrunkenMonkeyInputGenerator:
             return action[0], delay, action[1]
 
         elif screen_state == "open_file_prompt":
+            if self.target_plugin and self.target_plugin.startswith("DIFF"):
+                self.target_doc_opened = True
+                candidate = self.rng.choice([
+                    "DIFFA_S.TXT\r",
+                    "DIFFA_M.TXT\r",
+                    "DIFFA_L.TXT\r",
+                    "DIFFA_XL.TXT\r",
+                ])
+                self.queue_input_string(candidate, "Open doc A:")
+                return self._pop_pending(delay)
             candidate = self.rng.choice([
                 "README.TXT\r",
                 "30.TXT\r",
@@ -706,13 +727,16 @@ class DrunkenMonkeyInputGenerator:
             return self._pop_pending(delay)
 
         elif screen_state == "load_plugin_prompt":
-            candidate = self.rng.choice([
-                "DIFF.PRL\r",
-                "ROT13.PRL\r",
-                "FATFS.PRL\r",
-                "NO.PRL\r",
-                "\x1b",
-            ])
+            if self.target_plugin:
+                candidate = f"{self.target_plugin}\r"
+            else:
+                candidate = self.rng.choice([
+                    "DIFF.PRL\r",
+                    "ROT13.PRL\r",
+                    "FATFS.PRL\r",
+                    "NO.PRL\r",
+                    "\x1b",
+                ])
             self.queue_input_string(candidate, "Load plugin:")
             return self._pop_pending(delay)
 
@@ -753,17 +777,30 @@ class DrunkenMonkeyInputGenerator:
             return choice, d, f"Replace confirm: {choice}"
 
         elif screen_state == "plugin_popup":
-            slot = self.rng.choice([
-                "0", "1", "2", "3", "4", "5", "6", "7",
-                "\x1b", "q", "\x11", "\r",
-            ])
-            d = max(delay, 0.15) if slot in ("\x1b", "q", "\x11") else delay
-            return slot, d, f"Plugin popup: {repr(slot)}"
+            if self.target_plugin and self.rng.random() < 0.85:
+                slot = "\r"
+            else:
+                slot = self.rng.choice([
+                    "\r", "0", "1", "2", "3", "4", "5", "6", "7",
+                    "\x1b", "q", "\x11",
+                ])
+            d = (
+                max(delay, 0.15)
+                if slot in ("\x1b", "q", "\x11", "\r")
+                else delay
+            )
+            desc = (
+                f"Plugin popup: Exec ({self.target_plugin})"
+                if slot == "\r" and self.target_plugin
+                else f"Plugin popup: {repr(slot)}"
+            )
+            return slot, d, desc
 
         elif screen_state == "press_any_key":
             return " ", max(delay, 0.15), "Dismiss Help/Info: Space"
 
         elif screen_state == "diff_view":
+            self.target_plugin_tested = True
             action = self.rng.choice([
                 ("q", "Diff: (Q)uit"),
                 ("\x1b", "Diff: ESC (Exit)"),
@@ -825,7 +862,26 @@ class DrunkenMonkeyInputGenerator:
             d = max(delay, 0.15) if action[0] in ("q", "\x1b") else delay
             return action[0], d, action[1]
 
+        elif screen_state == "opening_file":
+            return "", 0.25, "Waiting for file load completion"
+
         # 3. Default: Editor chaos input distribution
+        if self.target_plugin:
+            if not self.target_plugin_tested:
+                if (self.target_plugin.startswith("DIFF") and
+                        not self.target_doc_opened):
+                    return "\x0f", 0.15, "Target Plugin: Ctrl+O (Open Doc A)"
+                return "\x10", 0.15, (
+                    f"Target Plugin: Ctrl+P ({self.target_plugin})"
+                )
+            roll = self.rng.random()
+            if roll < 0.65:
+                if self.target_plugin.startswith("DIFF") and roll < 0.15:
+                    return "\x0f", 0.15, "Target Plugin: Ctrl+O (Switch Doc)"
+                return "\x10", 0.15, (
+                    f"Target Plugin: Ctrl+P ({self.target_plugin})"
+                )
+
         # 50% printable character
         # 35% control key / navigation
         # 15% VT100 arrow sequence
@@ -1093,6 +1149,7 @@ def run_drunken_monkey_test(
     cfg_overrides=None,
     use_sec=False,
     tools_dir=None,
+    target_plugin=None,
 ):
     """
     Main runner for the Drunken Monkey Test.
@@ -1129,6 +1186,8 @@ def run_drunken_monkey_test(
     else:
         print(f"[*] Starting Drunken Monkey CHAOS TEST: {steps} steps "
               f"(seed: {seed}, mode: {mode})", flush=True)
+    if target_plugin:
+        print(f"[*] Target Plugin focus: {target_plugin}", flush=True)
     print("=" * 76, flush=True)
 
     (
@@ -1216,15 +1275,17 @@ def run_drunken_monkey_test(
                     stderr=subprocess.DEVNULL,
                 )
 
-        # Inject PLUGIN.CFG configuring DIFF.PRL in slot 0 if not present
+        # Inject PLUGIN.CFG configuring target plugin (or DIFF.PRL) in slot 0
         plug_cfg = os.path.join(plugins_dir, "PLUGIN.CFG")
         if os.path.isfile(plug_cfg):
             with open(plug_cfg, "r", encoding="latin1") as f:
                 pcfg_text = f.read()
-            # If DIFF.PRL is not configured in any slot, assign to slot 0
-            if "DIFF.PRL" not in pcfg_text.upper():
+            # If target_plugin is specified or DIFF.PRL not present,
+            # configure slot 0
+            slot0_target = (target_plugin or "DIFF.PRL").upper()
+            if target_plugin or "DIFF.PRL" not in pcfg_text.upper():
                 pcfg_lines = [
-                    "SLOT0=DIFF.PRL\r\n",
+                    f"SLOT0={slot0_target}\r\n",
                     "SLOT1=ROT13.PRL\r\n",
                     "SLOT2=BEAUTIFY.PRL\r\n",
                     "SLOT3=MARKDOWN.PRL\r\n",
@@ -1395,7 +1456,9 @@ def run_drunken_monkey_test(
                                        base_image=base_name,
                                        se_cfg=se_cfg_content,
                                        target_binary=target_name)
-        generator = DrunkenMonkeyInputGenerator(mode=mode, seed=seed)
+        generator = DrunkenMonkeyInputGenerator(
+            mode=mode, seed=seed, target_plugin=target_plugin
+        )
 
     # Spawn emulator process over PTY
     master, slave = os.openpty()
@@ -1519,11 +1582,18 @@ def run_drunken_monkey_test(
                 "load_plugin_prompt",
                 "insert_file_prompt",
             ))
+            is_plugin_exec = (
+                state == "plugin_popup" and (char == "\r" or char in "01234567")
+            )
 
             if is_disk_save:
                 read_timeout = 5.00
-            elif is_file_io:
+            elif is_file_io or state == "opening_file":
                 read_timeout = 3.50
+            elif is_plugin_exec:
+                read_timeout = 3.00
+            elif char in ("\x0f", "\x1a"):
+                read_timeout = 2.00
             elif char == "\x19":
                 read_timeout = 2.50
             else:
@@ -1546,6 +1616,8 @@ def run_drunken_monkey_test(
             # Log step
             if len(char) == 1:
                 hex_code = f"0x{ord(char):02x}"
+            elif not char:
+                hex_code = "none"
             else:
                 hex_code = " ".join(f"0x{ord(c):02x}" for c in char)
             if verbose or step % 25 == 0 or step == steps:
@@ -1856,14 +1928,18 @@ def main():
              "512K/overwrite)"
     )
     parser.add_argument(
-        "--plugin", "--plugin-mgr",
-        choices=["autoload", "ondemand", "disabled"],
+        "--plugin", type=str, default=None,
+        help="Target plugin to force test (e.g. DIFF.PRL) or plugin manager "
+             "mode (autoload, ondemand, disabled)"
+    )
+    parser.add_argument(
+        "--plugin-mgr", choices=["autoload", "ondemand", "disabled"],
         type=str.lower, default=None,
         help="Plugin manager mode in SE.CFG (autoload, ondemand, disabled)"
     )
     parser.add_argument(
         "--no-plugin", action="store_true", default=False,
-        help="Disable plugin manager (equivalent to --plugin disabled)"
+        help="Disable plugin manager (equivalent to --plugin-mgr disabled)"
     )
     parser.add_argument(
         "--lines", "--max-lines", choices=["16k", "32k"],
@@ -1930,10 +2006,24 @@ def main():
         }
         cfg_overrides["RAMDRIVE"] = ram_map.get(args.ram, args.ram.upper())
 
-    if args.no_plugin or (args.plugin and args.plugin.lower() == "disabled"):
+    target_plugin = None
+    plugin_mgr_mode = None
+
+    if args.plugin:
+        if args.plugin.lower() in ("autoload", "ondemand", "disabled"):
+            plugin_mgr_mode = args.plugin.lower()
+        else:
+            target_plugin = args.plugin.upper()
+            if "." not in target_plugin:
+                target_plugin = f"{target_plugin}.PRL"
+
+    if args.plugin_mgr:
+        plugin_mgr_mode = args.plugin_mgr.lower()
+
+    if args.no_plugin or (plugin_mgr_mode and plugin_mgr_mode == "disabled"):
         cfg_overrides["PLUGIN"] = "DISABLED"
-    elif args.plugin:
-        cfg_overrides["PLUGIN"] = args.plugin.upper()
+    elif plugin_mgr_mode:
+        cfg_overrides["PLUGIN"] = plugin_mgr_mode.upper()
 
     if args.lines:
         cfg_overrides["MAXLINES"] = args.lines.upper()
@@ -1967,6 +2057,7 @@ def main():
         cfg_overrides=cfg_overrides,
         use_sec=args.sec,
         tools_dir=args.tools_dir,
+        target_plugin=target_plugin,
     )
 
     sys.exit(0 if success else 1)
