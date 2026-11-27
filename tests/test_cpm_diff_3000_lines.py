@@ -311,16 +311,28 @@ def main():
             print(f"[-] Step 5: Compare File Open screen missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
+        if b"C0:" not in out:
+            ok, out2 = read_until(master, b"C0:", timeout=5.0)
+            if not ok:
+                print(f"[-] Step 5: Standard prefix C0: missing in compare "
+                      f"box. Buffer: {repr(out2[-300:])}", flush=True)
+                return 1
+            out = out + out2
+        box_text = out[out.find(b"Enter filename to compare:"):]
+        if b"OTHER.TXT" in box_text:
+            print(f"[-] Step 5: Deprecated OTHER.TXT found in compare box. "
+                  f"Buffer: {repr(box_text)}", flush=True)
+            return 1
         time.sleep(0.5)
         drain_all(master)
         print("[+] Step 5: Compare File modal screen successfully displayed.",
               flush=True)
 
-        # Step 6: Submit comparison target (accept default OTHER.TXT)
-        print("[*] Step 6: Accepting default comparison target OTHER.TXT...",
+        # Step 6: Submit comparison target OTHER.TXT
+        print("[*] Step 6: Submitting comparison target OTHER.TXT...",
               flush=True)
         time.sleep(0.5)
-        os.write(master, b"\r")
+        os.write(master, b"OTHER.TXT\r")
 
         # Step 7: Verify Split-Screen Diff Viewport for 3,000-line files
         print("[*] Step 7: Verifying split-screen diff viewport display...",

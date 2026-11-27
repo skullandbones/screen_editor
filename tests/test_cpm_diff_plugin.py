@@ -329,14 +329,26 @@ def main():
             print(f"[-] Step 5: Compare File Open screen missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
+        if b"C0:" not in out:
+            ok, out2 = read_until(master, b"C0:", timeout=5.0)
+            if not ok:
+                print(f"[-] Step 5: Standard drive/user prefix C0: missing. "
+                      f"Buffer: {repr(out2[-300:])}", flush=True)
+                return 1
+            out = out + out2
+        box_text = out[out.find(b"Enter filename to compare:"):]
+        if b"OTHER.TXT" in box_text:
+            print(f"[-] Step 5: Deprecated OTHER.TXT prefill found in box. "
+                  f"Buffer: {repr(box_text)}", flush=True)
+            return 1
         print("[+] Step 5: Compare File Open screen successfully displayed.",
               flush=True)
 
-        # Step 6: Input comparison filename (accept default OTHER.TXT)
-        print("[*] Step 6: Accepting comparison filename OTHER.TXT...",
+        # Step 6: Input comparison filename OTHER.TXT
+        print("[*] Step 6: Submitting comparison filename OTHER.TXT...",
               flush=True)
         time.sleep(0.5)
-        os.write(master, b"\r")
+        os.write(master, b"OTHER.TXT\r")
 
         # Step 7: Verify Split-Screen Diff Viewport
         print("[*] Step 7: Verifying 80x24 Diff Viewport display...",
@@ -604,14 +616,26 @@ def main():
             print(f"[-] Step 14: Compare File screen missing in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
+        if b"C0:" not in out:
+            ok, out2 = read_until(master, b"C0:", timeout=5.0)
+            if not ok:
+                print(f"[-] Step 14: Standard prefix C0: missing in 120x40. "
+                      f"Buffer: {repr(out2[-300:])}", flush=True)
+                return 1
+            out = out + out2
+        box_text = out[out.find(b"Enter filename to compare:"):]
+        if b"OTHER.TXT" in box_text:
+            print(f"[-] Step 14: Deprecated OTHER.TXT found in 120x40 box. "
+                  f"Buffer: {repr(box_text)}", flush=True)
+            return 1
         print("[+] Step 14: Compare File screen displayed in 120x40 layout.",
               flush=True)
 
-        # Step 15: Accept OTHER.TXT and verify 120x40 Diff Viewport
-        print("[*] Step 15: Verifying 120x40 Diff Viewport display...",
+        # Step 15: Input comparison filename and verify 120x40 Diff Viewport
+        print("[*] Step 15: Submitting comparison target OTHER.TXT...",
               flush=True)
         time.sleep(0.5)
-        os.write(master, b"\r")
+        os.write(master, b"OTHER.TXT\r")
         ok, out = read_until(master, b"Copy to A", timeout=15.0)
         if not ok:
             print(f"[-] Step 15: Diff viewport footer missing in 120x40. "
