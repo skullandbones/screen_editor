@@ -220,16 +220,10 @@ PROMPT_DOC_B_FILENAME:
 	LD	H,(IX+OFF_FAR_BDOS_FCB+1)
 	LD	(COMMON_FCB_PTR),HL
 
-	; Preload FAR_BDOS_DMA with default target 'OTHER.TXT'
-	LD	DE,(COMMON_DMA_PTR)	; DE = FAR_BDOS_DMA
-	LD	HL,STR_DEFAULT_TARGET
-PRELOAD_DEFAULT_LOOP:
-	LD	A,(HL)
-	LD	(DE),A
-	INC	HL
-	INC	DE
-	OR	A
-	JR	NZ,PRELOAD_DEFAULT_LOOP
+	; Clear FAR_BDOS_DMA so compare UI uses standard open file default
+	; prefix (e.g. J0:)
+	LD	HL,(COMMON_DMA_PTR)
+	LD	(HL),0
 
 	; Invoke Host API +110 (TRAMP_COMPARE_PLUGIN_UI)
 	PUSH	IX
@@ -239,8 +233,6 @@ PRELOAD_DEFAULT_LOOP:
 	CALL	CALL_IX_VECTOR
 	POP	IX
 	RET
-
-STR_DEFAULT_TARGET:	DB	"OTHER.TXT", 0
 
 ;------------------------------------------------------------------------------
 ; Ingest Document B from CP/M Disk into Far RAM Storage
