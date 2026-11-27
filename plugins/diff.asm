@@ -1422,11 +1422,28 @@ DATA_ROW_LOOP:
 	SBC	HL,DE
 	JR	C,RENDER_ALIGNED_ROW
 
-	; Beyond document -> emit '~' and clear line
+	; Beyond document -> emit '~' on both panes with separator '|'
+	CALL	SET_INV_OFF
 	LD	A,'~'
 	CALL	HOST_PUTC
-	LD	DE,STR_CLR_EOL
-	CALL	HOST_PRINT
+	LD	A,(PANE_WIDTH)
+	DEC	A
+	LD	B,A
+PAD_BEYOND_L:
+	LD	A,' '
+	CALL	HOST_PUTC
+	DJNZ	PAD_BEYOND_L
+	LD	A,'|'
+	CALL	HOST_PUTC
+	LD	A,'~'
+	CALL	HOST_PUTC
+	LD	A,(PANE_WIDTH)
+	DEC	A
+	LD	B,A
+PAD_BEYOND_R:
+	LD	A,' '
+	CALL	HOST_PUTC
+	DJNZ	PAD_BEYOND_R
 	JR	FINISH_DATA_ROW
 
 RENDER_ALIGNED_ROW:
@@ -1521,10 +1538,10 @@ RENDER_LEFT_MATCH:
 	RET
 
 RENDER_LEFT_MISSING:
-	; Status 3: missing in Doc A
-	; Col 0: highlighted '-', Col 1: space, remaining: normal spaces
+	; Status 3: missing in Doc A (other pane B has '+')
+	; Col 0: highlighted '~', Col 1: space, remaining: normal spaces
 	CALL	SET_INV_ON
-	LD	A,'-'
+	LD	A,'~'
 	CALL	HOST_PUTC
 	CALL	SET_INV_OFF
 	LD	A,' '
@@ -1539,10 +1556,10 @@ RLM_PAD_LOOP:
 	RET
 
 RENDER_LEFT_ADD:
-	; Status 2: whole line additional in Doc A, missing in Doc B
-	; Highlight whole line: col 0 '+', col 1 space, text in inverse video
+	; Status 2: line in Doc A, missing in Doc B
+	; Highlight whole line: col 0 '-', col 1 space, text in inverse video
 	CALL	SET_INV_ON
-	LD	A,'+'
+	LD	A,'-'
 	CALL	HOST_PUTC
 	LD	A,' '
 	CALL	HOST_PUTC
@@ -1686,10 +1703,10 @@ RENDER_RIGHT_MATCH:
 	RET
 
 RENDER_RIGHT_MISSING:
-	; Status 2: missing in Doc B
-	; Col 0: highlighted '-', Col 1: space, remaining: normal spaces
+	; Status 2: missing in Doc B (other pane A has '-')
+	; Col 0: highlighted '~', Col 1: space, remaining: normal spaces
 	CALL	SET_INV_ON
-	LD	A,'-'
+	LD	A,'~'
 	CALL	HOST_PUTC
 	CALL	SET_INV_OFF
 	LD	A,' '
