@@ -387,11 +387,15 @@ def main():
             print(f"[-] Step 7: Doc B '+' indicator missing on ADD line. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
+        if b"\x1b[7m|\x1b[0m" not in out:
+            print(f"[-] Step 7: Highlighted '|' divider cursor missing on "
+                  f"matching row. Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         print("[+] Step 7: 80x24 split-screen diff viewport verified.",
               flush=True)
 
-        # Step 8: Test Arrow keys navigation & execute interactive merge ('c')
-        print("[*] Step 8: Testing Arrow navigation & merge command ('c')...",
+        # Step 8: Test Arrow navigation, cursor highlighter, and Enter merge
+        print("[*] Step 8: Testing Arrow/Hunk nav, divider '<'/'|', & Enter...",
               flush=True)
         time.sleep(0.5)
         # Test Right Arrow (\x1b[C) to switch to Right Pane (Doc B)
@@ -410,22 +414,44 @@ def main():
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         time.sleep(0.2)
-        # Test Down Arrow (\x1b[B) and Up Arrow (\x1b[A)
+        # Test Down Arrow (\x1b[B) to move to row 1 (Status 2: DEL, '~' in B)
         os.write(master, b"\x1b[B")
+        ok, out = read_until(master, b"\x1b[7m<\x1b[0m", timeout=5.0)
+        if not ok:
+            print(f"[-] Step 8: Highlighted '<' divider missing on row 1. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         time.sleep(0.2)
-        os.write(master, b"\x1b[B")
+        # Test Next Hunk ('n') to jump directly to modified hunk at row 3
+        os.write(master, b"n")
+        ok, out = read_until(master, b"\x1b[7m|\x1b[0m", timeout=5.0)
+        if not ok:
+            print(f"[-] Step 8: Next hunk ('n') failed to jump to row 3. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         time.sleep(0.2)
-        os.write(master, b"\x1b[A")
+        # Test Next Hunk ('n') to jump to added hunk at row 5 ('+' in B)
+        os.write(master, b"n")
+        ok, out = read_until(master, b"\x1b[7m<\x1b[0m", timeout=5.0)
+        if not ok:
+            print(f"[-] Step 8: Next hunk ('n') failed to jump to row 5. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         time.sleep(0.2)
-        os.write(master, b"\x1b[B")
+        # Test Prev Hunk ('p') to jump back to row 3
+        os.write(master, b"p")
+        ok, out = read_until(master, b"\x1b[7m|\x1b[0m", timeout=5.0)
+        if not ok:
+            print(f"[-] Step 8: Prev hunk ('p') failed to jump to row 3. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         time.sleep(0.2)
-        os.write(master, b"\x1b[B")
-        time.sleep(0.2)
-        os.write(master, b"c")
+        # Test Enter key (\r) to trigger merge of modified line at row 3
+        os.write(master, b"\r")
         time.sleep(0.5)
         drain_all(master)
-        print("[+] Step 8: Arrow key navigation and merge command verified.",
-              flush=True)
+        print("[+] Step 8: Arrow/Hunk navigation, divider '<'/'|', & Enter "
+              "merge verified.", flush=True)
 
         # Step 9: Exit diff viewport ('q'), save (Ctrl+S), exit SE (Ctrl+Q)
         print("[*] Step 9: Exiting diff mode and saving merged document...",
