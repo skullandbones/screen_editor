@@ -337,7 +337,7 @@ def main():
         # Step 7: Verify Split-Screen Diff Viewport for 3,000-line files
         print("[*] Step 7: Verifying split-screen diff viewport display...",
               flush=True)
-        ok, out = read_until(master, b"[Enter] Copy", timeout=60.0)
+        ok, out = read_until(master, b"^K: Diff keys", timeout=60.0)
         if not ok:
             print(f"[-] Step 7: Diff viewport footer missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)

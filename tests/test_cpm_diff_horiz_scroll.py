@@ -217,7 +217,7 @@ def main():
             return 1
         time.sleep(0.2)
         os.write(master, b"LONGB.TXT\r")
-        ok, out = read_until(master, b"[Enter] Copy", timeout=15.0)
+        ok, out = read_until(master, b"^K: Diff keys", timeout=15.0)
         if not ok or b"START_LONG_" not in out:
             print(f"[-] Step 3: Initial long line start missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -232,14 +232,14 @@ def main():
         print("[*] Step 4: Testing Right Arrow and Left Arrow scroll...",
               flush=True)
         os.write(master, b"\x1b[C")  # Right Arrow -> col 1
-        ok, out = read_until(master, b"[Enter] Copy", timeout=10.0)
+        ok, out = read_until(master, b"[Pan +1]", timeout=10.0)
         if not ok or b"TART_LONG_" not in out or b"START_LONG_" in out:
             print(f"[-] Step 4: Right Arrow failed to shift viewport right. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         drain_all(master)
         os.write(master, b"\x1b[D")  # Left Arrow -> back to col 0
-        ok, out = read_until(master, b"[Enter] Copy", timeout=10.0)
+        ok, out = read_until(master, b"^K: Diff keys", timeout=10.0)
         if not ok or b"START_LONG_" not in out:
             print(f"[-] Step 4: Left Arrow failed to shift viewport left. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -251,14 +251,14 @@ def main():
         print("[*] Step 5: Testing End and Home key column jumps...",
               flush=True)
         os.write(master, b"\x1b[F")  # End -> last column
-        ok, out = read_until(master, b"[Enter] Copy", timeout=10.0)
+        ok, out = read_until(master, b"[Pan +", timeout=10.0)
         if not ok or b"END_MARKER_" not in out or b"START_LONG_" in out:
             print(f"[-] Step 5: End key failed to reveal END_MARKER. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         drain_all(master)
         os.write(master, b"\x1b[H")  # Home -> first column
-        ok, out = read_until(master, b"[Enter] Copy", timeout=10.0)
+        ok, out = read_until(master, b"^K: Diff keys", timeout=10.0)
         if not ok or b"START_LONG_" not in out or b"END_MARKER_" in out:
             print(f"[-] Step 5: Home key failed to return to column 0. "
                   f"Buffer: {repr(out[-300:])}", flush=True)

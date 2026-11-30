@@ -227,7 +227,7 @@ def main():
             return 1
         time.sleep(0.2)
         os.write(master, b"TESTB.TXT\r")
-        ok, out = read_until(master, b"[Enter] Copy", timeout=15.0)
+        ok, out = read_until(master, b"^K: Diff keys", timeout=15.0)
         if not ok or b"C:TESTB.TXT: (Comparison, 1/5L)" not in out:
             print(f"[-] Step 3: Initial diff viewport header missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -239,7 +239,7 @@ def main():
         print("[*] Step 4: Switching active pane to Doc B via Tab...",
               flush=True)
         os.write(master, b"\t")
-        ok, out = read_until(master, b"[Enter] Copy", timeout=10.0)
+        ok, out = read_until(master, b"^K: Diff keys", timeout=10.0)
         if not ok or b"C:TESTB.TXT: (Active, 1/5L)" not in out:
             print(f"[-] Step 4: Tab failed to activate Doc B. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -250,7 +250,7 @@ def main():
         print("[*] Step 5: Inserting 'Only in Doc A' into Doc B...",
               flush=True)
         os.write(master, b"\x1b[B")  # Move to row 1 (Only in Doc A / ~)
-        ok, out = read_until(master, b"[Enter] Copy", timeout=10.0)
+        ok, out = read_until(master, b"^K: Diff keys", timeout=10.0)
         if not ok or b"\x1b[7m>\x1b[0m" not in out:
             print(f"[-] Step 5: Highlighted '>' divider missing on row 1. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -261,7 +261,7 @@ def main():
             return 1
         drain_all(master)
         os.write(master, b"\r")  # Insert into Doc B
-        ok, out = read_until(master, b"[Enter] Copy", timeout=10.0)
+        ok, out = read_until(master, b"^K: Diff keys", timeout=10.0)
         if not ok or b"C:TESTB.TXT*: (Active, 2/6L)" not in out:
             print(f"[-] Step 5: Doc B insert failed or '*' missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -273,14 +273,14 @@ def main():
         print("[*] Step 6: Overwriting modified line 4 in Doc B...",
               flush=True)
         os.write(master, b"n")  # Jump to modified row (Line 4)
-        ok, out = read_until(master, b"[Enter] Copy", timeout=10.0)
+        ok, out = read_until(master, b"^K: Diff keys", timeout=10.0)
         if not ok or b"\x1b[7m>\x1b[0m" not in out:
             print(f"[-] Step 6: Next hunk failed on modified row. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         drain_all(master)
         os.write(master, b"\r")  # Overwrite Line B with Line A
-        ok, out = read_until(master, b"[Enter] Copy", timeout=10.0)
+        ok, out = read_until(master, b"^K: Diff keys", timeout=10.0)
         if not ok or b"= Line 4 from Doc A" not in out:
             print(f"[-] Step 6: Overwrite Line B failed. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -291,14 +291,14 @@ def main():
         print("[*] Step 7: Deleting 'Only in Doc B' from Doc B...",
               flush=True)
         os.write(master, b"n")  # Jump to extra Doc B row
-        ok, out = read_until(master, b"[Enter] Copy", timeout=10.0)
+        ok, out = read_until(master, b"^K: Diff keys", timeout=10.0)
         if not ok or b"\x1b[7m>\x1b[0m" not in out:
             print(f"[-] Step 7: Next hunk failed on extra Doc B row. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         drain_all(master)
         os.write(master, b"\r")  # Delete from Doc B
-        ok, out = read_until(master, b"[Enter] Copy", timeout=10.0)
+        ok, out = read_until(master, b"^K: Diff keys", timeout=10.0)
         if not ok or b"C:TESTB.TXT*: (Active, 5/5L)" not in out:
             print(f"[-] Step 7: Delete from Doc B failed. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -310,7 +310,7 @@ def main():
         print("[*] Step 8: Saving Doc B directly via 's' and exiting...",
               flush=True)
         os.write(master, b"s")
-        ok, out = read_until(master, b"[Enter] Copy", timeout=10.0)
+        ok, out = read_until(master, b"^K: Diff keys", timeout=10.0)
         if not ok or b"C:TESTB.TXT: (Active, 5/5L)" not in out:
             print(f"[-] Step 8: Doc B save failed or '*' not cleared. "
                   f"Buffer: {repr(out[-300:])}", flush=True)

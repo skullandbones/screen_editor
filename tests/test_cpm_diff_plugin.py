@@ -353,7 +353,7 @@ def main():
         # Step 7: Verify Split-Screen Diff Viewport
         print("[*] Step 7: Verifying 80x24 Diff Viewport display...",
               flush=True)
-        ok, out = read_until(master, b"[Enter] Copy", timeout=15.0)
+        ok, out = read_until(master, b"^K: Diff keys", timeout=15.0)
         if not ok:
             print(f"[-] Step 7: Diff viewport footer missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -437,11 +437,11 @@ def main():
             print(f"[-] Step 8: Highlighted '<' divider missing on row 1. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        read_until(master, b"[Enter] Copy", timeout=5.0)
+        read_until(master, b"^K: Diff keys", timeout=5.0)
         drain_all(master)
         # Test Tab on differing row 1: swap + <-> - and < -> >
         os.write(master, b"\t")
-        ok, out = read_until(master, b"[Enter] Copy", timeout=5.0)
+        ok, out = read_until(master, b"^K: Diff keys", timeout=5.0)
         if not ok:
             print(f"[-] Step 8: Tab redraw timed out on row 1. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -461,7 +461,7 @@ def main():
         drain_all(master)
         # Test Tab again to swap back: > -> < and + <-> - restored
         os.write(master, b"\t")
-        ok, out = read_until(master, b"[Enter] Copy", timeout=5.0)
+        ok, out = read_until(master, b"^K: Diff keys", timeout=5.0)
         if not ok or b"\x1b[7m<\x1b[0m" not in out:
             print(f"[-] Step 8: Divider '<' not restored after second Tab. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -673,7 +673,7 @@ def main():
               flush=True)
         time.sleep(0.5)
         os.write(master, b"OTHER.TXT\r")
-        ok, out = read_until(master, b"[Enter] Copy", timeout=15.0)
+        ok, out = read_until(master, b"^K: Diff keys", timeout=15.0)
         if not ok:
             print(f"[-] Step 15: Diff viewport footer missing in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
