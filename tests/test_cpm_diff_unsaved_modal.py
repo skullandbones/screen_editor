@@ -231,7 +231,7 @@ def main():
         time.sleep(0.2)
         os.write(master, b"TESTB.TXT\r")
         ok, out = read_until(master, b"[Enter] Copy", timeout=15.0)
-        if not ok or b"C:TESTA.TXT: (Active, 00003L)" not in out:
+        if not ok or b"C:TESTA.TXT: (Active, 1/3L)" not in out:
             print(f"[-] Step 3: Initial diff viewport missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
@@ -245,7 +245,7 @@ def main():
         drain_all(master)
         os.write(master, b"\r")  # Overwrite Doc A -> dirty
         ok, out = read_until(master, b"[Enter] Copy", timeout=10.0)
-        if not ok or b"C:TESTA.TXT*: (Active, 00003L)" not in out:
+        if not ok or b"C:TESTA.TXT*: (Active, 2/3L)" not in out:
             print(f"[-] Step 4: Doc A dirty '*' missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
@@ -261,7 +261,7 @@ def main():
 
         os.write(master, b"\x1b")  # ESC cancels Tab swap
         ok, out = read_until(master, b"[Enter] Copy", timeout=10.0)
-        if not ok or b"C:TESTA.TXT*: (Active, 00003L)" not in out:
+        if not ok or b"C:TESTA.TXT*: (Active, 2/3L)" not in out:
             print(f"[-] Step 4: ESC did not cancel swap or lost dirty state. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
@@ -280,7 +280,7 @@ def main():
         drain_all(master)
         os.write(master, b"n")  # Discard -> reload Doc A & swap to Doc B
         ok, out = read_until(master, b"[Enter] Copy", timeout=15.0)
-        if not ok or b"C:TESTB.TXT: (Active, 00003L)" not in out:
+        if not ok or b"C:TESTB.TXT: (Active, 2/3L)" not in out:
             print(f"[-] Step 5: Pane did not swap to Doc B after [N]o. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
@@ -300,7 +300,7 @@ def main():
               flush=True)
         os.write(master, b"\r")  # Overwrite Doc B -> dirty
         ok, out = read_until(master, b"[Enter] Copy", timeout=10.0)
-        if not ok or b"C:TESTB.TXT*: (Active, 00003L)" not in out:
+        if not ok or b"C:TESTB.TXT*: (Active, 2/3L)" not in out:
             print(f"[-] Step 6: Doc B dirty '*' missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
@@ -314,7 +314,7 @@ def main():
         drain_all(master)
         os.write(master, b"n")  # Discard -> reload Doc B & swap to Doc A
         ok, out = read_until(master, b"[Enter] Copy", timeout=15.0)
-        if not ok or b"C:TESTA.TXT: (Active, 00003L)" not in out:
+        if not ok or b"C:TESTA.TXT: (Active, 2/3L)" not in out:
             print(f"[-] Step 6: Pane did not swap to Doc A after [N]o. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
@@ -330,7 +330,7 @@ def main():
               flush=True)
         os.write(master, b"\r")  # Overwrite Doc A -> dirty
         ok, out = read_until(master, b"[Enter] Copy", timeout=10.0)
-        if not ok or b"C:TESTA.TXT*: (Active, 00003L)" not in out:
+        if not ok or b"C:TESTA.TXT*: (Active, 2/3L)" not in out:
             print(f"[-] Step 7: Doc A dirty '*' missing before ESC. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1

@@ -229,18 +229,18 @@ def main():
             return 1
         time.sleep(0.3)
         os.write(master, b"TESTB.TXT\r")
-        ok, out = read_until(master, b"C:TESTB.TXT: (Comparison, 00008L)",
+        ok, out = read_until(master, b"C:TESTB.TXT: (Comparison, 1/8L)",
                              timeout=15.0)
         if not ok:
             print(f"[-] Step 4: Diff viewport missing TESTB.TXT header. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"[DIFF] C:TESTA.TXT: (Active, 00012L)" not in out:
+        if b"[DIFF] C:TESTA.TXT: (Active, 1/12L)" not in out:
             print(f"[-] Step 4: Diff viewport missing TESTA.TXT header. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         drain_all(master)
-        print("[+] Step 4: Diff viewport displayed with filenames and 00012L.",
+        print("[+] Step 4: Diff viewport displayed with filenames and 1/12L.",
               flush=True)
         print("[+] Step 4: Diff viewport displayed with filenames and 00012L.",
               flush=True)
@@ -261,10 +261,10 @@ def main():
               flush=True)
         os.write(master, b"\r")
         time.sleep(1.0)
-        ok, out = read_until(master, b"TESTA.TXT*: (Active, 00013L)",
+        ok, out = read_until(master, b"TESTA.TXT*: (Active, 5/13L)",
                              timeout=10.0)
         if not ok:
-            print(f"[-] Step 6: Title TESTA.TXT* with 00013L missing. "
+            print(f"[-] Step 6: Title TESTA.TXT* with 5/13L missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
 
@@ -274,7 +274,7 @@ def main():
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
 
-        print("[+] Step 6: Title shows TESTA.TXT* with 00013L & '= 3. Line 3'!",
+        print("[+] Step 6: Title shows TESTA.TXT* with 5/13L & '= 3. Line 3'!",
               flush=True)
 
         print("[*] Step 7: Saving directly from diff viewport via 's' key...",
@@ -282,7 +282,7 @@ def main():
         time.sleep(0.5)
         os.write(master, b"s")  # Direct save via 's' key
         time.sleep(1.0)
-        ok, out = read_until(master, b"TESTA.TXT: (Active, 00013L)",
+        ok, out = read_until(master, b"TESTA.TXT: (Active, 5/13L)",
                              timeout=10.0)
         if not ok:
             print(f"[-] Step 7: Dirty indicator '*' not cleared after 's'. "
