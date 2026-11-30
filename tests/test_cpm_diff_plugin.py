@@ -760,31 +760,19 @@ def main():
         time.sleep(0.5)
         drain_all(master)
 
-        # Test ESC exit directly to editor
+        # Test ESC exit on dirty doc: shows Unsaved Modifications modal
         time.sleep(0.3)
         os.write(master, b"\x1b")
-        ok, out = read_until(master, b"^K: Editor keys", timeout=12.0)
-        if not ok:
-            print(f"[-] Step 16: Failed to return directly to editor on ESC. "
-                  f"Buffer: {repr(out[-300:])}", flush=True)
-            return 1
-
-        time.sleep(0.3)
-        os.write(master, b"\x13")
-        ok, out = read_until(master, b"Enter filename to save:", timeout=10.0)
-        if not ok:
-            print(f"[-] Step 16: Save prompt missing in 120x40. "
+        ok, out = read_until(master, b"[ESC]=Cancel", timeout=10.0)
+        if not ok or b"Unsaved Modifications" not in out:
+            print(f"[-] Step 16: Unsaved modal missing on ESC in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         time.sleep(0.2)
-        os.write(master, b"\r")
-        ok, resp = read_until(master, b"Overwrite?", timeout=3.0)
-        if ok:
-            time.sleep(0.1)
-            os.write(master, b"y")
-        ok, out = read_until(master, b"^K: Editor keys", timeout=10.0)
+        os.write(master, b"y")
+        ok, out = read_until(master, b"^K: Editor keys", timeout=12.0)
         if not ok:
-            print(f"[-] Step 16: Failed to return to editor after save. "
+            print(f"[-] Step 16: Failed to return to editor after [Y]es. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         time.sleep(0.3)
