@@ -1003,6 +1003,10 @@ CHECK_Q_EXIT:
 	CP	9
 	JP	Z,DO_TOGGLE_PANE
 
+	; Diff Keys Help Screen: Ctrl+K (11)
+	CP	11
+	JP	Z,DO_DIFF_HELP
+
 	; Save Document A: 's', 'S'
 	CP	's'
 	JP	Z,DO_SAVE_DOC_A
@@ -3203,29 +3207,398 @@ SIF_DONE:
 	RET
 
 RENDER_DIFF_FOOTER:
+	; Restored 5-field SE.COM status bar (78 enclosed chars, centered)
 	LD	A,(HOST_ROWS)
 	LD	H,A
 	LD	L,1
 	CALL	HOST_LOCATE
 	LD	DE,STR_INV_ON
 	CALL	HOST_PRINT
-	LD	DE,STR_FOOTER_MSG
-	CALL	HOST_PRINT
-	; Pad remaining columns up to HOST_COLS with inverse spaces
+
+	; Symmetrical LeftPad = (HOST_COLS - 78) / 2
 	LD	A,(HOST_COLS)
-	SUB	57			; 56 msg + 1 margin to prevent auto-wrap
-	JR	C,FOOTER_PAD_DONE
-	JR	Z,FOOTER_PAD_DONE
-	LD	B,A
-FOOTER_PAD_LOOP:
-	LD	A,' '
+	SUB	78
+	JR	C,RDF_NO_LPAD
+	JR	Z,RDF_NO_LPAD
+	SRL	A
+	CALL	EMIT_N_SPACES
+RDF_NO_LPAD:
+	; Extreme left enclosure: "| "
+	LD	DE,STR_SB_LEFT
+	CALL	HOST_PRINT
+
+	; Field 1: Active filename + optional '*' padded/truncated to 14 chars
+	LD	A,(ACTIVE_PANE)
+	OR	A
+	JR	NZ,RDF_F1_B
+	LD	HL,DOC_A_NAME_BUF
+	LD	A,(DOC_MUTATED_FLAG)
+	JR	RDF_F1_PRINT
+RDF_F1_B:
+	LD	HL,DOC_B_NAME_BUF
+	LD	A,(DOC_B_MUTATED_FLAG)
+RDF_F1_PRINT:
+	LD	C,A			; C = dirty flag
+	LD	B,14			; 14-char budget
+RDF_F1_LOOP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,RDF_F1_AST
 	CALL	HOST_PUTC
-	DJNZ	FOOTER_PAD_LOOP
-FOOTER_PAD_DONE:
+	INC	HL
+	DJNZ	RDF_F1_LOOP
+	JR	RDF_F1_DONE
+RDF_F1_AST:
+	LD	A,C
+	OR	A
+	JR	Z,RDF_F1_PAD
+	LD	A,'*'
+	CALL	HOST_PUTC
+	DEC	B
+	JR	Z,RDF_F1_DONE
+RDF_F1_PAD:
+	LD	A,B
+	CALL	EMIT_N_SPACES
+RDF_F1_DONE:
+	LD	DE,STR_SB_SEP
+	CALL	HOST_PRINT
+
+	; Field 2: Geometry (" 80x24 | " or "120x40 | ")
+	LD	A,(HOST_COLS)
+	CP	120
+	JR	Z,RDF_F2_120
+	LD	DE,STR_SB_80
+	JR	RDF_F2_PRINT
+RDF_F2_120:
+	LD	DE,STR_SB_120
+RDF_F2_PRINT:
+	CALL	HOST_PRINT
+
+	; Field 3: Environment ("CP/M  | ")
+	LD	DE,STR_SB_CPM
+	CALL	HOST_PRINT
+
+	; Field 4: 15-char contextual slot ("^K: Diff keys  " or "[Pan +N]")
+	LD	HL,(VIEW_LEFT_COL)
+	LD	A,H
+	OR	L
+	JR	NZ,RDF_F4_PAN
+	LD	DE,STR_SB_HINT
+	CALL	HOST_PRINT
+	JR	RDF_F5
+RDF_F4_PAN:
+	LD	DE,STR_SB_PAN
+	CALL	HOST_PRINT		; "[Pan +" (6 chars)
+	LD	HL,(VIEW_LEFT_COL)
+	CALL	PRINT_DEC_HL_CNT	; Returns A = digits emitted
+	PUSH	AF
+	LD	A,']'
+	CALL	HOST_PUTC		; +1 char (total 7 + digits)
+	POP	AF
+	LD	B,A
+	LD	A,8			; 15 - 7 = 8
+	SUB	B
+	JR	C,RDF_F4_SEP
+	CALL	EMIT_N_SPACES
+RDF_F4_SEP:
+	LD	DE,STR_SB_SEP
+	CALL	HOST_PRINT
+
+	; Field 5: "Line <cur:4>/<tot:4> Col <col:3> |" (22 chars + " |")
+RDF_F5:
+	LD	DE,STR_SB_LINE
+	CALL	HOST_PRINT
+
+	; Lookup active pane's cursor row & total lines
+	LD	HL,0FFFFH
+	LD	(DIFF_ROW_LINE_A),HL
+	LD	(DIFF_ROW_LINE_B),HL
+	LD	HL,(CUR_ALIGN_ROW)
+	LD	DE,(DIFF_TOTAL_ROWS)
+	OR	A
+	SBC	HL,DE
+	JR	NC,RDF_F5_GOT
+	LD	HL,(CUR_ALIGN_ROW)
+	CALL	GET_ALIGN_ENTRY_PTR
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	(DIFF_ROW_LINE_A),DE
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	(DIFF_ROW_LINE_B),DE
+RDF_F5_GOT:
+	LD	A,(ACTIVE_PANE)
+	OR	A
+	JR	NZ,RDF_F5_B
+	LD	HL,(DIFF_ROW_LINE_A)
+	LD	DE,(DOC_A_TOTAL_LINES)
+	JR	RDF_F5_EMIT
+RDF_F5_B:
+	LD	HL,(DIFF_ROW_LINE_B)
+	LD	DE,(DOC_B_TOTAL_LINES)
+RDF_F5_EMIT:
+	PUSH	DE			; Save total lines
+	LD	A,H
+	AND	L
+	CP	0FFH
+	JR	NZ,RDF_F5_ROW
+	LD	DE,STR_SB_DASH4
+	CALL	HOST_PRINT		; "   -" (4 chars)
+	JR	RDF_F5_SLASH
+RDF_F5_ROW:
+	INC	HL			; 1-based row
+	CALL	PRINT_DEC_HL_R4		; Right-justified in 4 chars
+RDF_F5_SLASH:
+	LD	A,'/'
+	CALL	HOST_PUTC
+	POP	HL			; HL = total lines
+	CALL	PRINT_DEC_HL_CNT	; Left-justified in 4 chars
+	LD	B,A
+	LD	A,4
+	SUB	B
+	JR	C,RDF_F5_COL
+	CALL	EMIT_N_SPACES
+RDF_F5_COL:
+	LD	DE,STR_SB_COL
+	CALL	HOST_PRINT		; " Col " (5 chars)
+	LD	HL,(VIEW_LEFT_COL)
+	CALL	PRINT_DEC_HL_CNT	; Left-justified in 3 chars
+	LD	B,A
+	LD	A,3
+	SUB	B
+	JR	C,RDF_F5_END
+	CALL	EMIT_N_SPACES
+RDF_F5_END:
+	LD	DE,STR_SB_RIGHT
+	CALL	HOST_PRINT		; " |"
 	LD	DE,STR_CLR_EOL
 	CALL	HOST_PRINT
 	LD	DE,STR_INV_OFF
 	CALL	HOST_PRINT
+	RET
+
+EMIT_N_SPACES:
+	OR	A
+	RET	Z
+	PUSH	BC
+	LD	B,A
+ENS_LOOP:
+	LD	A,' '
+	CALL	HOST_PUTC
+	DJNZ	ENS_LOOP
+	POP	BC
+	RET
+
+PRINT_DEC_HL_R4:
+	; Print HL right-justified in 4 characters
+	PUSH	HL
+	CALL	COUNT_DEC_DIGITS	; Returns A = 1..5
+	LD	B,A
+	LD	A,4
+	SUB	B
+	JR	C,PDHR4_NUM
+	CALL	EMIT_N_SPACES
+PDHR4_NUM:
+	POP	HL
+	JP	PRINT_DEC_HL
+
+COUNT_DEC_DIGITS:
+	; Input: HL = unsigned 16-bit value, Output: A = digit count (1..5)
+	LD	DE,10000
+	OR	A
+	SBC	HL,DE
+	JR	NC,CDD_5
+	ADD	HL,DE
+	LD	DE,1000
+	OR	A
+	SBC	HL,DE
+	JR	NC,CDD_4
+	ADD	HL,DE
+	LD	DE,100
+	OR	A
+	SBC	HL,DE
+	JR	NC,CDD_3
+	ADD	HL,DE
+	LD	DE,10
+	OR	A
+	SBC	HL,DE
+	JR	NC,CDD_2
+	LD	A,1
+	RET
+CDD_5:	LD	A,5
+	RET
+CDD_4:	LD	A,4
+	RET
+CDD_3:	LD	A,3
+	RET
+CDD_2:	LD	A,2
+	RET
+
+PRINT_DEC_HL_CNT:
+	; Print HL unpadded decimal and return digit count in A
+	PUSH	HL
+	CALL	COUNT_DEC_DIGITS
+	POP	HL
+	PUSH	AF
+	CALL	PRINT_DEC_HL
+	POP	AF
+	RET
+
+;------------------------------------------------------------------------------
+; Phase 2G: Full-Screen Diff Keys Help Screen (Ctrl+K, mirrors HELP.OVL)
+;------------------------------------------------------------------------------
+DIFF_HELP_LINES		EQU	21
+
+DO_DIFF_HELP:
+	CALL	HOST_HIDE_CURSOR
+	CALL	SET_INV_OFF
+	LD	DE,STR_CLS_HOME
+	CALL	HOST_PRINT
+
+	; Vertical top padding: ((HOST_ROWS - 1) - DIFF_HELP_LINES) / 2
+	LD	A,(HOST_ROWS)
+	DEC	A
+	SUB	DIFF_HELP_LINES
+	JR	C,DDH_NO_TPAD
+	JR	Z,DDH_NO_TPAD
+	SRL	A
+	JR	DDH_SET_TPAD
+DDH_NO_TPAD:
+	XOR	A
+DDH_SET_TPAD:
+	LD	(HELP_TOP_PAD),A
+
+	; Horizontal left padding: (HOST_COLS - 80) / 2
+	LD	A,(HOST_COLS)
+	SUB	80
+	JR	C,DDH_NO_LPAD
+	JR	Z,DDH_NO_LPAD
+	SRL	A
+	JR	DDH_SET_LPAD
+DDH_NO_LPAD:
+	XOR	A
+DDH_SET_LPAD:
+	LD	(HELP_LEFT_PAD),A
+
+	; 1. Top margin tilde lines
+	LD	A,(HELP_TOP_PAD)
+	OR	A
+	JR	Z,DDH_TOP_DONE
+	LD	B,A
+DDH_TOP_LOOP:
+	CALL	HELP_TILDE_CRLF
+	DJNZ	DDH_TOP_LOOP
+DDH_TOP_DONE:
+	; 2. Top '=' rule, centered title, '=' rule
+	LD	A,'='
+	CALL	HELP_HR_CHAR
+	LD	DE,STR_HELP_TITLE
+	LD	C,47
+	CALL	HELP_CENTER_LINE
+	LD	A,'='
+	CALL	HELP_HR_CHAR
+
+	; 3. 16-line keybinding reference body
+	LD	HL,STR_HELP_BODY
+DDH_BODY_LINE:
+	LD	A,(HL)
+	CP	'$'
+	JR	Z,DDH_BODY_DONE
+	LD	A,'~'
+	CALL	HOST_PUTC
+	LD	A,(HELP_LEFT_PAD)
+	CALL	EMIT_N_SPACES
+DDH_BODY_CHAR:
+	LD	A,(HL)
+	INC	HL
+	CALL	HOST_PUTC
+	CP	10
+	JR	NZ,DDH_BODY_CHAR
+	JR	DDH_BODY_LINE
+
+DDH_BODY_DONE:
+	; 4. Bottom '-' rule & centered return prompt
+	LD	A,'-'
+	CALL	HELP_HR_CHAR
+	LD	DE,STR_HELP_RET
+	LD	C,34
+	CALL	HELP_CENTER_LINE
+
+	; 5. Bottom margin tilde lines
+	LD	A,(HOST_ROWS)
+	DEC	A
+	LD	HL,HELP_TOP_PAD
+	SUB	(HL)
+	SUB	DIFF_HELP_LINES
+	JR	C,DDH_BOT_DONE
+	JR	Z,DDH_BOT_DONE
+	LD	B,A
+DDH_BOT_LOOP:
+	CALL	HELP_TILDE_CRLF
+	DJNZ	DDH_BOT_LOOP
+DDH_BOT_DONE:
+	; 6. Render restored Diff Status Bar on bottom row
+	CALL	RENDER_DIFF_FOOTER
+
+	; Wait for any key (drain multi-byte ESC sequences)
+	CALL	HOST_GETKEY
+	CP	27
+	JR	NZ,DDH_EXIT
+DDH_DRAIN_ESC:
+	CALL	WAIT_AND_GET_KEY
+	JR	NC,DDH_DRAIN_ESC
+DDH_EXIT:
+	JP	VIEWPORT_REDRAW
+
+HELP_TILDE_CRLF:
+	LD	A,'~'
+	CALL	HOST_PUTC
+	LD	A,13
+	CALL	HOST_PUTC
+	LD	A,10
+	CALL	HOST_PUTC
+	RET
+
+HELP_HR_CHAR:
+	; Input: A = rule char ('=' or '-')
+	PUSH	AF
+	LD	A,'~'
+	CALL	HOST_PUTC
+	POP	AF
+	LD	C,A
+	LD	A,(HOST_COLS)
+	DEC	A
+	LD	B,A
+HHC_LOOP:
+	LD	A,C
+	CALL	HOST_PUTC
+	DJNZ	HHC_LOOP
+	LD	A,13
+	CALL	HOST_PUTC
+	LD	A,10
+	CALL	HOST_PUTC
+	RET
+
+HELP_CENTER_LINE:
+	; Inputs: DE = '$'-terminated string, C = visible length
+	LD	A,'~'
+	CALL	HOST_PUTC
+	LD	A,(HOST_COLS)
+	DEC	A			; Exclude col 0 '~'
+	SUB	C
+	JR	C,HCL_PRINT
+	SRL	A
+	CALL	EMIT_N_SPACES
+HCL_PRINT:
+	CALL	HOST_PRINT
+	LD	A,13
+	CALL	HOST_PUTC
+	LD	A,10
+	CALL	HOST_PUTC
 	RET
 
 ;------------------------------------------------------------------------------
@@ -3657,9 +4030,50 @@ STR_HEADER_END:		DB	"L) ", '$'
 STR_UNTITLED:		DB	"(Untitled)", 0
 STR_INS_FILLER:		DB	"+ ---", '$'
 STR_DEL_FILLER:		DB	"- ---", '$'
-STR_FOOTER_MSG:
-	DB " [^N] Next  [^P] Prev  [Enter] Copy  [S] Save  [Tab] Pane"
-	DB "  [Q] Exit ", '$'
+STR_CLS_HOME:		DB	1BH, "[2J", 1BH, "[H", '$'
+STR_SB_LEFT:		DB	"| ", '$'
+STR_SB_SEP:		DB	" | ", '$'
+STR_SB_80:		DB	" 80x24 | ", '$'
+STR_SB_120:		DB	"120x40 | ", '$'
+STR_SB_CPM:		DB	"CP/M  | ", '$'
+STR_SB_HINT:		DB	"^K: Diff keys   | ", '$'
+STR_SB_PAN:		DB	"[Pan +", '$'
+STR_SB_LINE:		DB	"Line ", '$'
+STR_SB_DASH4:		DB	"   -", '$'
+STR_SB_COL:		DB	" Col ", '$'
+STR_SB_RIGHT:		DB	" |", '$'
+STR_HELP_TITLE:
+	DB "SE.COM VISUAL DIFF & MERGE - KEYBOARD REFERENCE", '$'
+STR_HELP_RET:
+	DB "Press any key to return to diff...", '$'
+STR_HELP_BODY:
+	DB "  NAVIGATION                            "
+	DB "HORIZONTAL SCROLL", 13, 10
+	DB "  Up / Down, k / j : Move cursor row    "
+	DB "Left / Right  : Pan viewport", 13, 10
+	DB "  PgUp / PgDn      : Page up / down     "
+	DB "Home          : First column", 13, 10
+	DB "  ^B / ^F / Space  : Page up / down     "
+	DB "End           : Last column", 13, 10
+	DB "  ^T / g, ^G / G   : Top / Bottom       ", 13, 10
+	DB "  n / ^N, p / ^P   : Next / Prev hunk   ", 13, 10
+	DB 13, 10
+	DB "  PANE & MERGE ACTIONS                  "
+	DB "FILE & EXIT", 13, 10
+	DB "  Tab, h / l       : Swap active pane   "
+	DB "s / S         : Save active file", 13, 10
+	DB "  Enter, c / m     : Copy/Del hunk      "
+	DB "^K            : This help screen", 13, 10
+	DB "                     into active pane   "
+	DB "ESC           : Exit (save prompt)", 13, 10
+	DB "                                        "
+	DB "q / Q / ^C    : Quick exit", 13, 10
+	DB 13, 10
+	DB "  VISUAL INDICATORS", 13, 10
+	DB "  =  Identical line   -  Active diff    "
+	DB "+  Comparison diff", 13, 10
+	DB "  ~  Missing line     <  Copy into A    "
+	DB ">  Copy into B", 13, 10, '$'
 
 ;------------------------------------------------------------------------------
 ; Static Buffer & Variable Allocations
@@ -3710,6 +4124,8 @@ NEW_LINE_LEN:		DB	0
 NEW_LINE_HASH:		DW	0
 SAVE_REC_NUM:		DW	0
 SAVE_DMA_POS:		DB	0
+HELP_TOP_PAD:		DB	0
+HELP_LEFT_PAD:		DB	0
 DOC_B_FCB_COPY:		DS	12, 0
 DOC_A_NAME_BUF:		DS	16, 0
 DOC_B_NAME_BUF:		DS	16, 0
@@ -3717,7 +4133,7 @@ DOC_B_NAME_BUF:		DS	16, 0
 ; Limits
 MAX_DIFF_LINES		EQU	256	; Up to 256 lines per document
 MAX_DIFF_ROWS		EQU	512	; Up to 512 aligned display rows
-MAX_DOC_B_STORAGE	EQU	5120	; 5 KB storage for Document B lines
+MAX_DOC_B_STORAGE	EQU	12288	; 12 KB storage for Document B lines
 
 ; Tables
 DOC_A_HASHES:		DS	MAX_DIFF_LINES * 2, 0
