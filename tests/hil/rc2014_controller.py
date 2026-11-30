@@ -30,35 +30,39 @@ class RC2014Controller:
     def expected_prompt(self) -> bytes:
         return f"{self.target_drive}>".encode("ascii")
 
-    def exit_running_se(self, timeout: float = 3.0) -> bool:
+    def exit_running_se(self, timeout: float = 5.0) -> bool:
         """Exits running SE.COM session via Ctrl+Q and discard confirmation."""
-        print("[*] [Exit-SE] Sending Ctrl+Q followed by discard 'N'...",
+        print("[*] [Exit-SE] Sending Ctrl+Q and handling save confirmation...",
               flush=True)
-        self.serial.reset_buffers()
-        # First dismiss any active modal dialog with ESC
-        self.serial.write(b"\x1b")
-        time.sleep(0.2)
-        # Send Ctrl+Q (0x11)
+        self.serial.drain(0.2)
+        # Send Ctrl+Q (0x11) directly without ESC (ESC jumps to splash)
         self.serial.write(b"\x11")
-        time.sleep(0.3)
-        # Send 'N' in case Save changes modal appears
-        self.serial.write(b"N")
-        time.sleep(0.3)
-        # Send Carriage Return
-        self.serial.write(b"\r\n")
 
         t0 = time.time()
         buf = bytearray()
+        sent_discard = False
         while time.time() - t0 < timeout:
             chunk = self.serial.read_all()
             if chunk:
                 buf.extend(chunk)
                 if (b"Exiting" in buf or b"Returned to CP/M" in buf
-                        or b">" in buf):
+                        or self.expected_prompt in buf):
                     time.sleep(0.2)
                     buf.extend(self.serial.read_all())
                     break
+                if (not sent_discard and
+                        (b"Save changes?" in buf or b"Unsaved" in buf)):
+                    time.sleep(0.25)
+                    self.serial.write(b"N")
+                    sent_discard = True
             time.sleep(0.05)
+
+        if not sent_discard and self.expected_prompt not in buf:
+            # Fallback if currently on Splash or modal dialog
+            self.serial.write(b"N")
+            time.sleep(0.3)
+            self.serial.write(b"\r\n")
+            time.sleep(0.3)
 
         self.serial.reset_buffers()
         print("[+] [Exit-SE] Editor exit sequence dispatched.", flush=True)
