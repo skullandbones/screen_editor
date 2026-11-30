@@ -118,17 +118,17 @@ def exercise_diff_plugin_cycle(ser: SerialDriver, rng: random.Random) -> bool:
         return False
 
     ser.drain(0.25)
-    ser.write(b"\r")  # Accept default OTHER.TXT
-    out_diff = ser.read_until(b"Copy to A", timeout=20.0)
-    if b"Copy to A" not in out_diff:
+    ser.write(b"OTHER.TXT\r")  # Submit OTHER.TXT after J0: prefix
+    out_diff = ser.read_until(b"^K: Diff keys", timeout=20.0)
+    if b"^K: Diff keys" not in out_diff:
         print(f"[-] [DIFF-Cycle] Diff viewport missing. "
               f"Buffer: {repr(out_diff[-200:])}", flush=True)
         ser.write(b"\x1b")
         ser.drain(0.3)
         return False
 
-    # Perform 6 randomized actions inside DIFF.PRL viewport
-    diff_keys = [b"\x1b[A", b"\x1b[B", b"\x1b[C", b"\x1b[D", b"c"]
+    # Perform 6 randomized actions inside DIFF.PRL viewport (Doc A active)
+    diff_keys = [b"\x1b[A", b"\x1b[B", b"\x1b[C", b"\x1b[D", b"n", b"p", b"c"]
     for _ in range(6):
         key = rng.choice(diff_keys)
         ser.write(key)
@@ -141,6 +141,9 @@ def exercise_diff_plugin_cycle(ser: SerialDriver, rng: random.Random) -> bool:
     ser.drain(0.3)
     ser.write(b"q")
     out_ret = ser.read_until(b"^K: Editor keys", timeout=15.0)
+    if b"^K: Editor keys" not in out_ret and b"Save" in out_ret:
+        ser.write(b"n")
+        out_ret = ser.read_until(b"^K: Editor keys", timeout=10.0)
     return b"^K: Editor keys" in out_ret
 
 

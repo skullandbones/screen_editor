@@ -207,13 +207,14 @@ def run_tier5_plugin_test(endpoint: str = "tcp://172.19.0.1:7001") -> bool:
     print("[+] Step 5: Compare File screen displayed from Far RAM plugin.",
           flush=True)
 
-    # Step 6: Accept prefilled OTHER.TXT and verify 80x24 diff viewport
-    print("[*] Step 6: Accepting OTHER.TXT and verifying diff viewport...",
+    # Step 6: Submit OTHER.TXT and verify 80x24 split-screen diff viewport
+    print("[*] Step 6: Submitting OTHER.TXT and verifying diff viewport...",
           flush=True)
     ser.drain(0.4)
-    ser.write(b"\r")
-    out_diff = ser.read_until(b"Copy to A", timeout=25.0)
-    if b"Copy to A" not in out_diff or b"[DIFF] Doc A:" not in out_diff:
+    ser.write(b"OTHER.TXT\r")
+    out_diff = ser.read_until(b"^K: Diff keys", timeout=25.0)
+    if (b"^K: Diff keys" not in out_diff or
+            b"[DIFF] J:DOCA.TXT:" not in out_diff):
         print(f"[-] Step 6: Diff viewport missing header/footer. "
               f"Buffer: {repr(out_diff[-300:])}", flush=True)
         ser.close()
@@ -231,34 +232,62 @@ def run_tier5_plugin_test(endpoint: str = "tcp://172.19.0.1:7001") -> bool:
     print("[+] Step 6: 80x24 split-screen diff viewport verified on hardware.",
           flush=True)
 
-    # Step 7: Exercise Arrow key navigation and merge hunk ('c')
-    print("[*] Step 7: Testing Arrow navigation and merge command ('c')...",
+    # Step 7: Exercise pane switch ('l'/'h'), Tab swap, hunk nav, & merge
+    print("[*] Step 7: Testing pane/hunk navigation and Enter merge...",
           flush=True)
     ser.drain(0.4)
-    ser.write(b"\x1b[C")  # Right arrow -> Doc B active
-    out_r = ser.read_until(b"Doc B: (Active,", timeout=8.0)
-    if b"Doc B: (Active," not in out_r:
-        print(f"[-] Step 7: Right Arrow failed to activate Doc B. "
+    ser.write(b"l")  # Activate Doc B pane
+    out_r = ser.read_until(b"J:OTHER.TXT: (Active,", timeout=8.0)
+    if b"J:OTHER.TXT: (Active," not in out_r:
+        print(f"[-] Step 7: 'l' key failed to activate Doc B pane. "
               f"Buffer: {repr(out_r[-250:])}", flush=True)
         ser.close()
         return False
 
     ser.drain(0.3)
-    ser.write(b"\x1b[D")  # Left arrow -> Doc A active
-    out_l = ser.read_until(b"Doc A: (Active,", timeout=8.0)
-    if b"Doc A: (Active," not in out_l:
-        print(f"[-] Step 7: Left Arrow failed to activate Doc A. "
+    ser.write(b"h")  # Activate Doc A pane
+    out_l = ser.read_until(b"J:DOCA.TXT: (Active,", timeout=8.0)
+    if b"J:DOCA.TXT: (Active," not in out_l:
+        print(f"[-] Step 7: 'h' key failed to activate Doc A pane. "
               f"Buffer: {repr(out_l[-250:])}", flush=True)
         ser.close()
         return False
 
-    for seq in (b"\x1b[B", b"\x1b[B", b"\x1b[A", b"\x1b[B", b"\x1b[B"):
-        time.sleep(0.25)
-        ser.write(seq)
-    ser.drain(0.4)
-    ser.write(b"c")  # Copy hunk from Doc B to Doc A
+    ser.drain(0.3)
+    ser.write(b"\x1b[B")  # Move to differing row 1
+    out_d = ser.read_until(b"^K: Diff keys", timeout=8.0)
+    if b"\x1b[7m<\x1b[0m" not in out_d:
+        print(f"[-] Step 7: Highlighted '<' divider missing on row 1. "
+              f"Buffer: {repr(out_d[-250:])}", flush=True)
+        ser.close()
+        return False
+
+    ser.drain(0.3)
+    ser.write(b"\t")  # Tab swap -> '>'
+    out_t1 = ser.read_until(b"^K: Diff keys", timeout=8.0)
+    if b"\x1b[7m>\x1b[0m" not in out_t1:
+        print(f"[-] Step 7: Divider '>' missing after Tab swap. "
+              f"Buffer: {repr(out_t1[-250:])}", flush=True)
+        ser.close()
+        return False
+
+    ser.drain(0.3)
+    ser.write(b"\t")  # Tab swap back -> '<'
+    out_t2 = ser.read_until(b"^K: Diff keys", timeout=8.0)
+    if b"\x1b[7m<\x1b[0m" not in out_t2:
+        print(f"[-] Step 7: Divider '<' not restored after second Tab. "
+              f"Buffer: {repr(out_t2[-250:])}", flush=True)
+        ser.close()
+        return False
+
+    ser.drain(0.3)
+    ser.write(b"n")  # Next hunk -> modified row 3 (Line 4: Beta)
+    ser.read_until(b"^K: Diff keys", timeout=8.0)
+    ser.drain(0.3)
+    ser.write(b"\r")  # Enter merge hunk from Doc B into Doc A
     ser.drain(0.6)
-    print("[+] Step 7: Arrow navigation and merge ('c') executed.", flush=True)
+    print("[+] Step 7: Pane/Tab/hunk navigation and Enter merge executed.",
+          flush=True)
 
     # Step 8: Exit diff ('q'), save (Ctrl+S), exit SE (Ctrl+Q)
     print("[*] Step 8: Exiting diff, saving DOCA.TXT, and exiting SE...",
