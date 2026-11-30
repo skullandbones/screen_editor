@@ -90,24 +90,30 @@ class XModemDeployer:
 
     def consume_xm_banner(
         self,
-        duration: float = 3.0,
+        timeout: float = 15.0,
     ) -> tuple[str, Optional[bytes]]:
         """Consumes XM startup banner and captures protocol handshake."""
-        t_end = time.time() + duration
+        t0 = time.time()
         raw = bytearray()
-        while time.time() < t_end:
+        handshake = None
+        ready = False
+
+        while time.time() - t0 < timeout:
             chunk = self.serial.read_all()
             if chunk:
                 raw.extend(chunk)
+                if b"To cancel:" in raw:
+                    idx = raw.find(b"To cancel:") + len(b"To cancel:")
+                    tail = raw[idx:]
+                    if len(tail) >= 2 and tail[-2] == 0x43 and tail[-1] == 0x4B:
+                        handshake = b'C'
+                        raw = raw[:-2]
+                        break
+                    if len(tail) >= 1 and tail[-1] in (0x43, 0x15):
+                        handshake = bytes([tail[-1]])
+                        raw = raw[:-1]
+                        break
             time.sleep(0.05)
-
-        handshake = None
-        if len(raw) >= 2 and raw[-2] == 0x43 and raw[-1] == 0x4B:  # 'CK'
-            handshake = b'C'
-            raw = raw[:-2]
-        elif len(raw) >= 1 and raw[-1] in (0x43, 0x15):            # 'C' or NAK
-            handshake = bytes([raw[-1]])
-            raw = raw[:-1]
 
         banner_text = raw.decode("ascii", errors="replace").strip()
         return banner_text, handshake
@@ -141,7 +147,9 @@ class XModemDeployer:
         self.serial.reset_buffers()
         self.serial.write(xm_cmd)
 
-        banner, pre_handshake = self.consume_xm_banner(duration=3.0)
+        banner, pre_handshake = self.consume_xm_banner(timeout=15.0)
+        print(f"[*] [XMODEM] Consumed XM banner ({len(banner)} B). "
+              f"Handshake: {repr(pre_handshake)}", flush=True)
         if "++ File exists" in banner or "++ Error" in banner:
             print(f"[-] [XMODEM] XM reported error: {banner}", flush=True)
             return False
