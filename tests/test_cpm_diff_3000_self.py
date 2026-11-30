@@ -19,9 +19,9 @@ import tty
 
 
 def build_3000_line_file():
-    """Generate a 3,000-line CRLF file (~78 KB) with 0..64 char lines."""
-    # Pattern of 10 lengths averaging ~24 chars (+2 CRLF = ~26 B/line -> ~78 KB)
-    pattern = [0, 1, 12, 24, 37, 45, 8, 19, 30, 64]
+    """Generate a 3,000-line CRLF file (~120 KB) with 0..100 char lines."""
+    # 12-length pattern spanning 0..100 chars (avg ~38 chars -> ~120 KB total)
+    pattern = [0, 1, 5, 10, 18, 25, 37, 45, 57, 79, 80, 100]
     lines = []
     for i in range(3000):
         target = pattern[i % len(pattern)]
@@ -33,7 +33,11 @@ def build_3000_line_file():
                 lines.append(prefix[:target])
             else:
                 rem = target - len(prefix)
-                lines.append(prefix + (b"x" * rem))
+                tail = b"_END"
+                if rem > len(tail):
+                    lines.append(prefix + (b"x" * (rem - len(tail))) + tail)
+                else:
+                    lines.append(prefix + (b"x" * rem))
     return b"\r\n".join(lines) + b"\r\n"
 
 
@@ -334,7 +338,7 @@ def main():
               flush=True)
         t_load = time.time()
         os.write(master, b"se SELF3000.TXT\r")
-        ok, out = read_until(master, b"1/3000", timeout=240.0)
+        ok, out = read_until(master, b"1/3000", timeout=300.0)
         if not ok:
             print(f"[-] Step 3: SE.COM failed to load SELF3000.TXT. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -374,8 +378,19 @@ def main():
         print("[+] Step 4: Initial 3,000-line self-diff verified (all '=').",
               flush=True)
 
-        print("[*] Step 5: Paging down, jumping bottom (G), and panning...",
+        print("[*] Step 5: Testing End on 100-char row, paging, & panning...",
               flush=True)
+        # Move down to row 11 (100-char line) and jump to End ([Pan +63])
+        for _ in range(11):
+            if not send_and_audit(master, screen, b"\x1b[B", b"^K: Diff keys",
+                                  "Step 5 Down to 100-char row"):
+                return 1
+        if not send_and_audit(master, screen, b"\x1b[F", b"[Pan +63]",
+                              "Step 5 End on 100-char line"):
+            return 1
+        if not send_and_audit(master, screen, b"\x1b[H", b"^K: Diff keys",
+                              "Step 5 Home from 100-char line"):
+            return 1
         for pg in range(1, 5):
             if not send_and_audit(master, screen, b"\x1b[6~", b"^K: Diff keys",
                                   f"Step 5 Page Down #{pg}"):
@@ -391,7 +406,7 @@ def main():
         if not send_and_audit(master, screen, b"\x1b[H", b"^K: Diff keys",
                               "Step 5 Home key"):
             return 1
-        print("[+] Step 5: Paging, Bottom, and Panning grid verified!",
+        print("[+] Step 5: 100-char End/Home, Paging, Bottom, & Panning OK!",
               flush=True)
 
         print("[*] Step 6: Checking wrap count across entire session...",
