@@ -414,19 +414,19 @@ def main():
         print("[*] Step 8: Testing Arrow/Hunk nav, divider '<'/'|', & Enter...",
               flush=True)
         time.sleep(0.5)
-        # Test Right Arrow (\x1b[C) to switch to Right Pane (Doc B)
-        os.write(master, b"\x1b[C")
+        # Test 'l' to switch to Right Pane (Doc B)
+        os.write(master, b"l")
         ok, out = read_until(master, b"C:OTHER.TXT: (Active,", timeout=5.0)
         if not ok:
-            print(f"[-] Step 8: Right Arrow failed to activate Doc B pane. "
+            print(f"[-] Step 8: 'l' key failed to activate Doc B pane. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         time.sleep(0.2)
-        # Test Left Arrow (\x1b[D) to switch back to Left Pane (Doc A)
-        os.write(master, b"\x1b[D")
+        # Test 'h' to switch back to Left Pane (Doc A)
+        os.write(master, b"h")
         ok, out = read_until(master, b"C:DOCA.TXT: (Active,", timeout=5.0)
         if not ok:
-            print(f"[-] Step 8: Left Arrow failed to activate Doc A pane. "
+            print(f"[-] Step 8: 'h' key failed to activate Doc A pane. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         time.sleep(0.2)
