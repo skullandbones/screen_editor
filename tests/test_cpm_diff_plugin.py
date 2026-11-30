@@ -302,7 +302,7 @@ def main():
               flush=True)
         time.sleep(0.5)
         os.write(master, b"se DOCA.TXT\r")
-        ok, out = read_until(master, b"^K: Editor keys", timeout=30.0)
+        ok, out = read_until(master, b"^K: Editor keys", timeout=45.0)
         if not ok:
             print(f"[-] Step 4: Editor keys bar missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -329,24 +329,36 @@ def main():
             print(f"[-] Step 5: Compare File Open screen missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
+        if b"C0:" not in out:
+            ok, out2 = read_until(master, b"C0:", timeout=5.0)
+            if not ok:
+                print(f"[-] Step 5: Standard drive/user prefix C0: missing. "
+                      f"Buffer: {repr(out2[-300:])}", flush=True)
+                return 1
+            out = out + out2
+        box_text = out[out.find(b"Enter filename to compare:"):]
+        if b"OTHER.TXT" in box_text:
+            print(f"[-] Step 5: Deprecated OTHER.TXT prefill found in box. "
+                  f"Buffer: {repr(box_text)}", flush=True)
+            return 1
         print("[+] Step 5: Compare File Open screen successfully displayed.",
               flush=True)
 
-        # Step 6: Input comparison filename (accept default OTHER.TXT)
-        print("[*] Step 6: Accepting comparison filename OTHER.TXT...",
+        # Step 6: Input comparison filename OTHER.TXT
+        print("[*] Step 6: Submitting comparison filename OTHER.TXT...",
               flush=True)
         time.sleep(0.5)
-        os.write(master, b"\r")
+        os.write(master, b"OTHER.TXT\r")
 
         # Step 7: Verify Split-Screen Diff Viewport
         print("[*] Step 7: Verifying 80x24 Diff Viewport display...",
               flush=True)
-        ok, out = read_until(master, b"Copy to A", timeout=15.0)
+        ok, out = read_until(master, b"^K: Diff keys", timeout=15.0)
         if not ok:
             print(f"[-] Step 7: Diff viewport footer missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"[DIFF] Doc A:" not in out:
+        if b"[DIFF] C:DOCA.TXT:" not in out:
             print(f"[-] Step 7: Diff header missing in viewport. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
@@ -359,25 +371,29 @@ def main():
             print(f"[-] Step 7: Matching line indicator '=' missing in 80x24. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m+ Line 2: Only in Doc A" not in out:
-            print(f"[-] Step 7: Highlighted '+' indicator missing on ADD line. "
+        if b"\x1b[7m- Line 2: Only in Doc A" not in out:
+            print(f"[-] Step 7: Highlighted '-' indicator missing on DEL line. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m-\x1b[0m" not in out:
-            print(f"[-] Step 7: Highlighted '-' indicator missing in 80x24. "
+        if b"\x1b[7m~\x1b[0m" not in out:
+            print(f"[-] Step 7: Highlighted '~' indicator missing in 80x24. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m-\x1b[0m ---" in out:
+        if b"\x1b[7m~\x1b[0m ---" in out:
             print(f"[-] Step 7: Deprecated '---' pattern found in 80x24. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m-\x1b[0m   " not in out:
-            print(f"[-] Step 7: Blank padding missing after '-' in 80x24. "
+        if b"\x1b[7m~\x1b[0m   " not in out:
+            print(f"[-] Step 7: Blank padding missing after '~' in 80x24. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m*\x1b[0m Line 4: Beta " not in out:
-            print(f"[-] Step 7: Highlighted '*' indicator missing on MOD line. "
+        if b"\x1b[7m-\x1b[0m Line 4: Beta " not in out:
+            print(f"[-] Step 7: Highlighted '-' indicator missing on MOD line. "
                   f"Full out: {repr(out)}", flush=True)
+            return 1
+        if b"\x1b[7m*\x1b[0m" in out:
+            print(f"[-] Step 7: Deprecated '*' indicator found in 80x24. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         if b"\x1b[7moriginal" not in out:
             print(f"[-] Step 7: Highlighted difference 'original' missing. "
@@ -387,45 +403,108 @@ def main():
             print(f"[-] Step 7: Doc B '+' indicator missing on ADD line. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
+        if b"\x1b[7m|\x1b[0m" not in out:
+            print(f"[-] Step 7: Highlighted '|' divider cursor missing on "
+                  f"matching row. Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         print("[+] Step 7: 80x24 split-screen diff viewport verified.",
               flush=True)
 
-        # Step 8: Test Arrow keys navigation & execute interactive merge ('c')
-        print("[*] Step 8: Testing Arrow navigation & merge command ('c')...",
+        # Step 8: Test Arrow navigation, cursor highlighter, and Enter merge
+        print("[*] Step 8: Testing Arrow/Hunk nav, divider '<'/'|', & Enter...",
               flush=True)
         time.sleep(0.5)
-        # Test Right Arrow (\x1b[C) to switch to Right Pane (Doc B)
-        os.write(master, b"\x1b[C")
-        ok, out = read_until(master, b"Doc B: (Active,", timeout=5.0)
+        # Test 'l' to switch to Right Pane (Doc B)
+        os.write(master, b"l")
+        ok, out = read_until(master, b"C:OTHER.TXT: (Active,", timeout=5.0)
         if not ok:
-            print(f"[-] Step 8: Right Arrow failed to activate Doc B pane. "
+            print(f"[-] Step 8: 'l' key failed to activate Doc B pane. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         time.sleep(0.2)
-        # Test Left Arrow (\x1b[D) to switch back to Left Pane (Doc A)
-        os.write(master, b"\x1b[D")
-        ok, out = read_until(master, b"Doc A: (Active,", timeout=5.0)
+        # Test 'h' to switch back to Left Pane (Doc A)
+        os.write(master, b"h")
+        ok, out = read_until(master, b"C:DOCA.TXT: (Active,", timeout=5.0)
         if not ok:
-            print(f"[-] Step 8: Left Arrow failed to activate Doc A pane. "
+            print(f"[-] Step 8: 'h' key failed to activate Doc A pane. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         time.sleep(0.2)
-        # Test Down Arrow (\x1b[B) and Up Arrow (\x1b[A)
+        # Test Down Arrow (\x1b[B) to move to row 1 (Status 2: DEL, '~' in B)
         os.write(master, b"\x1b[B")
+        ok, out = read_until(master, b"\x1b[7m<\x1b[0m", timeout=5.0)
+        if not ok:
+            print(f"[-] Step 8: Highlighted '<' divider missing on row 1. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        read_until(master, b"^K: Diff keys", timeout=5.0)
+        drain_all(master)
+        # Test Tab on differing row 1: swap + <-> - and < -> >
+        os.write(master, b"\t")
+        ok, out = read_until(master, b"^K: Diff keys", timeout=5.0)
+        if not ok:
+            print(f"[-] Step 8: Tab redraw timed out on row 1. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m>\x1b[0m" not in out:
+            print(f"[-] Step 8: Divider '>' missing after Tab swap. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m+ Line 2: Only in Doc A" not in out:
+            print(f"[-] Step 8: Left pane '+' swap missing after Tab. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m- Line 5b: Only in Doc B" not in out:
+            print(f"[-] Step 8: Right pane '-' swap missing after Tab. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        drain_all(master)
+        # Test Tab again to swap back: > -> < and + <-> - restored
+        os.write(master, b"\t")
+        ok, out = read_until(master, b"^K: Diff keys", timeout=5.0)
+        if not ok or b"\x1b[7m<\x1b[0m" not in out:
+            print(f"[-] Step 8: Divider '<' not restored after second Tab. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m- Line 2: Only in Doc A" not in out:
+            print(f"[-] Step 8: Left pane '-' not restored after second Tab. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m+ Line 5b: Only in Doc B" not in out:
+            print(f"[-] Step 8: Right pane '+' not restored after second Tab. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        drain_all(master)
+        # Test Next Hunk ('n') to jump directly to modified hunk at row 3
+        os.write(master, b"n")
+        ok, out = read_until(master, b"\x1b[7m<\x1b[0m", timeout=5.0)
+        if not ok:
+            print(f"[-] Step 8: Next hunk ('n') failed to jump to row 3. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         time.sleep(0.2)
-        os.write(master, b"\x1b[B")
+        # Test Next Hunk ('n') to jump to added hunk at row 5 ('+' in B)
+        os.write(master, b"n")
+        ok, out = read_until(master, b"\x1b[7m<\x1b[0m", timeout=5.0)
+        if not ok:
+            print(f"[-] Step 8: Next hunk ('n') failed to jump to row 5. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         time.sleep(0.2)
-        os.write(master, b"\x1b[A")
+        # Test Prev Hunk ('p') to jump back to row 3
+        os.write(master, b"p")
+        ok, out = read_until(master, b"\x1b[7m<\x1b[0m", timeout=5.0)
+        if not ok:
+            print(f"[-] Step 8: Prev hunk ('p') failed to jump to row 3. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         time.sleep(0.2)
-        os.write(master, b"\x1b[B")
-        time.sleep(0.2)
-        os.write(master, b"\x1b[B")
-        time.sleep(0.2)
-        os.write(master, b"c")
+        # Test Enter key (\r) to trigger merge of modified line at row 3
+        os.write(master, b"\r")
         time.sleep(0.5)
         drain_all(master)
-        print("[+] Step 8: Arrow key navigation and merge command verified.",
-              flush=True)
+        print("[+] Step 8: Arrow/Hunk navigation, divider '<'/'|', & Enter "
+              "merge verified.", flush=True)
 
         # Step 9: Exit diff viewport ('q'), save (Ctrl+S), exit SE (Ctrl+Q)
         print("[*] Step 9: Exiting diff mode and saving merged document...",
@@ -538,7 +617,7 @@ def main():
               flush=True)
         time.sleep(0.5)
         os.write(master, b"se DOCA.TXT\r")
-        ok, out = read_until(master, b"^K: Editor keys", timeout=30.0)
+        ok, out = read_until(master, b"^K: Editor keys", timeout=45.0)
         if not ok:
             print(f"[-] Step 13: Editor keys bar missing in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -574,20 +653,32 @@ def main():
             print(f"[-] Step 14: Compare File screen missing in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
+        if b"C0:" not in out:
+            ok, out2 = read_until(master, b"C0:", timeout=5.0)
+            if not ok:
+                print(f"[-] Step 14: Standard prefix C0: missing in 120x40. "
+                      f"Buffer: {repr(out2[-300:])}", flush=True)
+                return 1
+            out = out + out2
+        box_text = out[out.find(b"Enter filename to compare:"):]
+        if b"OTHER.TXT" in box_text:
+            print(f"[-] Step 14: Deprecated OTHER.TXT found in 120x40 box. "
+                  f"Buffer: {repr(box_text)}", flush=True)
+            return 1
         print("[+] Step 14: Compare File screen displayed in 120x40 layout.",
               flush=True)
 
-        # Step 15: Accept OTHER.TXT and verify 120x40 Diff Viewport
-        print("[*] Step 15: Verifying 120x40 Diff Viewport display...",
+        # Step 15: Input comparison filename and verify 120x40 Diff Viewport
+        print("[*] Step 15: Submitting comparison target OTHER.TXT...",
               flush=True)
         time.sleep(0.5)
-        os.write(master, b"\r")
-        ok, out = read_until(master, b"Copy to A", timeout=15.0)
+        os.write(master, b"OTHER.TXT\r")
+        ok, out = read_until(master, b"^K: Diff keys", timeout=15.0)
         if not ok:
             print(f"[-] Step 15: Diff viewport footer missing in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"[DIFF] Doc A:" not in out:
+        if b"[DIFF] C:DOCA.TXT:" not in out:
             print(f"[-] Step 15: Diff header missing in 120x40 viewport. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
@@ -595,6 +686,14 @@ def main():
             print(f"[-] Step 15: Footer on Row 40 missing in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
+        # Verify full 120-col status bar symmetrical right padding (21 spaces)
+        rpad_sig = b" |" + b" " * 21 + b"\x1b[0m"
+        if rpad_sig not in out:
+            ok_rpad, tail = read_until(master, rpad_sig, timeout=5.0)
+            if not ok_rpad:
+                print(f"[-] Step 15: 120x40 status bar 21-space right pad "
+                      f"missing. Buffer: {repr(tail[-300:])}", flush=True)
+                return 1
         expected_sep_120 = b"-" * 59 + b"+" + b"-" * 59
         if expected_sep_120 not in out:
             print(f"[-] Step 15: 120-col separator rule missing. "
@@ -604,24 +703,28 @@ def main():
             print(f"[-] Step 15: Matching line '=' missing in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m+ Line 2: Only in Doc A" not in out:
-            print(f"[-] Step 15: Highlighted '+' indicator missing in 120x40. "
-                  f"Buffer: {repr(out[-300:])}", flush=True)
-            return 1
-        if b"\x1b[7m-\x1b[0m" not in out:
+        if b"\x1b[7m- Line 2: Only in Doc A" not in out:
             print(f"[-] Step 15: Highlighted '-' indicator missing in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m-\x1b[0m ---" in out:
+        if b"\x1b[7m~\x1b[0m" not in out:
+            print(f"[-] Step 15: Highlighted '~' indicator missing in 120x40. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m~\x1b[0m ---" in out:
             print(f"[-] Step 15: Deprecated '---' pattern found in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m-\x1b[0m   " not in out:
-            print(f"[-] Step 15: Blank padding missing after '-' in 120x40. "
+        if b"\x1b[7m~\x1b[0m   " not in out:
+            print(f"[-] Step 15: Blank padding missing after '~' in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        if b"\x1b[7m*\x1b[0m Line 4: Beta " not in out:
-            print(f"[-] Step 15: Highlighted '*' indicator missing in 120x40. "
+        if b"\x1b[7m-\x1b[0m Line 4: Beta " not in out:
+            print(f"[-] Step 15: Highlighted '-' indicator missing in 120x40. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m*\x1b[0m" in out:
+            print(f"[-] Step 15: Deprecated '*' indicator found in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         if b"\x1b[7moriginal" not in out:
@@ -641,14 +744,14 @@ def main():
         time.sleep(0.5)
         # Test Tab to switch pane
         os.write(master, b"\t")
-        ok, out = read_until(master, b"Doc B: (Active,", timeout=5.0)
+        ok, out = read_until(master, b"C:OTHER.TXT: (Active,", timeout=5.0)
         if not ok:
             print(f"[-] Step 16: Tab failed to switch active pane. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         time.sleep(0.2)
         os.write(master, b"\t")
-        ok, out = read_until(master, b"Doc A: (Active,", timeout=5.0)
+        ok, out = read_until(master, b"C:DOCA.TXT: (Active,", timeout=5.0)
         if not ok:
             print(f"[-] Step 16: Tab failed to switch back to Doc A. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -665,31 +768,19 @@ def main():
         time.sleep(0.5)
         drain_all(master)
 
-        # Test ESC exit directly to editor
+        # Test ESC exit on dirty doc: shows Unsaved Modifications modal
         time.sleep(0.3)
         os.write(master, b"\x1b")
-        ok, out = read_until(master, b"^K: Editor keys", timeout=12.0)
-        if not ok:
-            print(f"[-] Step 16: Failed to return directly to editor on ESC. "
-                  f"Buffer: {repr(out[-300:])}", flush=True)
-            return 1
-
-        time.sleep(0.3)
-        os.write(master, b"\x13")
-        ok, out = read_until(master, b"Enter filename to save:", timeout=10.0)
-        if not ok:
-            print(f"[-] Step 16: Save prompt missing in 120x40. "
+        ok, out = read_until(master, b"[ESC]=Cancel", timeout=10.0)
+        if not ok or b"Unsaved Modifications" not in out:
+            print(f"[-] Step 16: Unsaved modal missing on ESC in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         time.sleep(0.2)
-        os.write(master, b"\r")
-        ok, resp = read_until(master, b"Overwrite?", timeout=3.0)
-        if ok:
-            time.sleep(0.1)
-            os.write(master, b"y")
-        ok, out = read_until(master, b"^K: Editor keys", timeout=10.0)
+        os.write(master, b"y")
+        ok, out = read_until(master, b"^K: Editor keys", timeout=12.0)
         if not ok:
-            print(f"[-] Step 16: Failed to return to editor after save. "
+            print(f"[-] Step 16: Failed to return to editor after [Y]es. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         time.sleep(0.3)

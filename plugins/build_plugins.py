@@ -401,7 +401,7 @@ def main():
                     os.path.join(plugin_dir, "asmconv_100.bin"),
                     os.path.join(plugin_dir, "asmconv_200.bin")], check=True)
 
-    # 14. Build DIFF.PRL (16KB Far RAM Visual Diff & Interactive Merge)
+    # 14. Build DIFF.PRL (32KB Far RAM Visual Diff & Interactive Merge)
     subprocess.run([z80asm_bin, "-b",
                     f"-o={os.path.join(plugin_dir, 'diff_100.bin')}",
                     os.path.join(plugin_dir, "diff.asm")], check=True)
@@ -420,7 +420,7 @@ def main():
 
     subprocess.run([sys.executable, mkprl_bin, "-n", "DIFF",
                     "-o", os.path.join(plugin_dir, "DIFF.PRL"),
-                    "--size", "16k", "--far", "--mutate",
+                    "--size", "32k", "--far", "--mutate",
                     "--has-about",
                     os.path.join(plugin_dir, "diff_100.bin"),
                     os.path.join(plugin_dir, "diff_200.bin")], check=True)
