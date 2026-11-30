@@ -128,7 +128,13 @@ class SerialDriver:
         if not self._ser:
             raise RuntimeError("Serial port not open.")
         waiting = getattr(self._ser, "in_waiting", 0)
-        return self._ser.read(waiting) if waiting > 0 else b""
+        if waiting > 0:
+            # Note: For socket:// endpoints, in_waiting returns 1 when select
+            # indicates data is ready, not the actual byte count. We therefore
+            # read up to 4096 bytes if in_waiting is non-zero.
+            to_read = max(waiting, 4096)
+            return self._ser.read(to_read)
+        return b""
 
     def drain(self, duration: float = 0.5) -> bytes:
         """Reads and discards pending input for specified duration."""

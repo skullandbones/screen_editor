@@ -31,15 +31,21 @@ class RC2014Controller:
         return f"{self.target_drive}>".encode("ascii")
 
     def exit_running_se(self, timeout: float = 3.0) -> bool:
-        """Exits running SE.COM session via ESCs followed by 'Q'."""
-        print("[*] [Exit-SE] Sending ESC sequence followed by 'Q'...",
+        """Exits running SE.COM session via Ctrl+Q and discard confirmation."""
+        print("[*] [Exit-SE] Sending Ctrl+Q followed by discard 'N'...",
               flush=True)
         self.serial.reset_buffers()
-        for _ in range(3):
-            self.serial.write(b"\x1b")
-            time.sleep(0.25)
+        # First dismiss any active modal dialog with ESC
+        self.serial.write(b"\x1b")
         time.sleep(0.2)
-        self.serial.write(b"Q\r")
+        # Send Ctrl+Q (0x11)
+        self.serial.write(b"\x11")
+        time.sleep(0.3)
+        # Send 'N' in case Save changes modal appears
+        self.serial.write(b"N")
+        time.sleep(0.3)
+        # Send Carriage Return
+        self.serial.write(b"\r\n")
 
         t0 = time.time()
         buf = bytearray()
@@ -112,7 +118,7 @@ class RC2014Controller:
         cpm_booted = False
         buf = bytearray()
         prompt_re = re.compile(rb"[A-P]>")
-        while time.time() - t0 < 15.0:
+        while time.time() - t0 < 30.0:
             chunk = self.serial.read_all()
             if chunk:
                 buf.extend(chunk)
