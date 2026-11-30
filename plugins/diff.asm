@@ -1168,6 +1168,11 @@ HUNK_TARGET_FOUND:
 
 ; Interactive Merge: Copy/Delete hunk/line between Doc B and Doc A
 DO_MERGE_HUNK:
+	; Only allow Document A to be edited for now
+	LD	A,(ACTIVE_PANE)
+	OR	A
+	JP	NZ,VIEWPORT_KEY_LOOP
+
 	; Get aligned entry at CUR_ALIGN_ROW
 	LD	HL,(CUR_ALIGN_ROW)
 	CALL	GET_ALIGN_ENTRY_PTR	; Returns HL = pointer to entry
@@ -1817,9 +1822,30 @@ DIVIDER_CURSOR_BAR:
 	RET
 
 DIVIDER_CURSOR_ARROW:
+	LD	A,(ACTIVE_PANE)
+	OR	A
 	LD	A,'<'
+	JR	Z,DIVIDER_EMIT_ARROW
+	LD	A,'>'
+DIVIDER_EMIT_ARROW:
 	CALL	HOST_PUTC
 	CALL	SET_INV_OFF
+	RET
+
+GET_LEFT_DIFF_CHAR:
+	LD	A,(ACTIVE_PANE)
+	OR	A
+	LD	A,'-'
+	RET	Z
+	LD	A,'+'
+	RET
+
+GET_RIGHT_DIFF_CHAR:
+	LD	A,(ACTIVE_PANE)
+	OR	A
+	LD	A,'+'
+	RET	Z
+	LD	A,'-'
 	RET
 
 DIVIDER_NORMAL:
@@ -1879,9 +1905,9 @@ RLM_PAD_LOOP:
 
 RENDER_LEFT_ADD:
 	; Status 2: line in Doc A, missing in Doc B
-	; Highlight whole line: col 0 '-', col 1 space, text in inverse video
+	; Highlight whole line: col 0 '-'/'+', col 1 space, text in inverse
 	CALL	SET_INV_ON
-	LD	A,'-'
+	CALL	GET_LEFT_DIFF_CHAR
 	CALL	HOST_PUTC
 	LD	A,' '
 	CALL	HOST_PUTC
@@ -1924,10 +1950,10 @@ RLA_DONE:
 	RET
 
 RENDER_LEFT_MOD:
-	; Status 1: modified line (original file has '-')
-	; Col 0: highlighted '-', Col 1: normal space
+	; Status 1: modified line ('-' when A active, '+' when B active)
+	; Col 0: highlighted '-'/'+', Col 1: normal space
 	CALL	SET_INV_ON
-	LD	A,'-'
+	CALL	GET_LEFT_DIFF_CHAR
 	CALL	HOST_PUTC
 	CALL	SET_INV_OFF
 	LD	A,' '
@@ -2044,9 +2070,9 @@ RRM_PAD_LOOP:
 
 RENDER_RIGHT_ADD:
 	; Status 3: whole line additional in Doc B, missing in Doc A
-	; Highlight whole line: col 0 '+', col 1 space, text in inverse video
+	; Highlight whole line: col 0 '+'/'-', col 1 space, text in inverse
 	CALL	SET_INV_ON
-	LD	A,'+'
+	CALL	GET_RIGHT_DIFF_CHAR
 	CALL	HOST_PUTC
 	LD	A,' '
 	CALL	HOST_PUTC
@@ -2085,10 +2111,10 @@ RRA_DONE:
 	RET
 
 RENDER_RIGHT_MOD:
-	; Status 1: modified line (comparison file has '+')
-	; Col 0: highlighted '+', Col 1: normal space
+	; Status 1: modified line ('+' when A active, '-' when B active)
+	; Col 0: highlighted '+'/'-', Col 1: normal space
 	CALL	SET_INV_ON
-	LD	A,'+'
+	CALL	GET_RIGHT_DIFF_CHAR
 	CALL	HOST_PUTC
 	CALL	SET_INV_OFF
 	LD	A,' '
