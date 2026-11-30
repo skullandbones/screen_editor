@@ -120,6 +120,8 @@ class SerialBridgeChannel(threading.Thread):
             )
             ser.reset_input_buffer()
             ser.reset_output_buffer()
+            ser.rts = True
+            ser.dtr = True
             client_sock.setblocking(False)
             print(f"[+] [{self.channel_name}] Opened {self.serial_dev} "
                   f"with RTR/CTS.", flush=True)
