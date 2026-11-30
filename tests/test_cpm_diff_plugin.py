@@ -437,7 +437,44 @@ def main():
             print(f"[-] Step 8: Highlighted '<' divider missing on row 1. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
-        time.sleep(0.2)
+        read_until(master, b"[Enter] Copy", timeout=5.0)
+        drain_all(master)
+        # Test Tab on differing row 1: swap + <-> - and < -> >
+        os.write(master, b"\t")
+        ok, out = read_until(master, b"[Enter] Copy", timeout=5.0)
+        if not ok:
+            print(f"[-] Step 8: Tab redraw timed out on row 1. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m>\x1b[0m" not in out:
+            print(f"[-] Step 8: Divider '>' missing after Tab swap. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m+ Line 2: Only in Doc A" not in out:
+            print(f"[-] Step 8: Left pane '+' swap missing after Tab. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m- Line 5b: Only in Doc B" not in out:
+            print(f"[-] Step 8: Right pane '-' swap missing after Tab. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        drain_all(master)
+        # Test Tab again to swap back: > -> < and + <-> - restored
+        os.write(master, b"\t")
+        ok, out = read_until(master, b"[Enter] Copy", timeout=5.0)
+        if not ok or b"\x1b[7m<\x1b[0m" not in out:
+            print(f"[-] Step 8: Divider '<' not restored after second Tab. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m- Line 2: Only in Doc A" not in out:
+            print(f"[-] Step 8: Left pane '-' not restored after second Tab. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        if b"\x1b[7m+ Line 5b: Only in Doc B" not in out:
+            print(f"[-] Step 8: Right pane '+' not restored after second Tab. "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            return 1
+        drain_all(master)
         # Test Next Hunk ('n') to jump directly to modified hunk at row 3
         os.write(master, b"n")
         ok, out = read_until(master, b"\x1b[7m<\x1b[0m", timeout=5.0)
