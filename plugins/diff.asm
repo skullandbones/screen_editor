@@ -157,6 +157,14 @@ DOC_A_BELOW_MAX:
 	LD	DE,DOC_B_NAME_BUF
 	CALL	FORMAT_FCB_FILENAME
 
+	; Save 12-byte drive+filename FCB header for Document B direct save
+	LD	HL,(COMMON_FCB_PTR)
+	LD	DE,DOC_B_FCB_COPY
+	LD	BC,12
+	LDIR
+	XOR	A
+	LD	(DOC_B_MUTATED_FLAG),A
+
 	; Compute hashes for Document A lines
 	CALL	HASH_DOC_A_LINES
 
@@ -260,6 +268,8 @@ INGEST_DOC_B_FILE:
 
 DOC_B_OPEN_OK:
 	; Reset storage counters
+	XOR	A
+	LD	(DOC_B_TRUNCATED),A
 	LD	HL,0
 	LD	(DOC_B_TOTAL_LINES),HL
 	LD	(DOC_B_STORAGE_USED),HL
@@ -271,7 +281,12 @@ READ_SECTOR_LOOP:
 	LD	BC,MAX_DIFF_LINES
 	OR	A
 	SBC	HL,BC
-	JR	NC,READ_DOC_B_EOF
+	JR	C,READ_NEXT_SECTOR
+	LD	A,1
+	LD	(DOC_B_TRUNCATED),A
+	JR	READ_DOC_B_EOF
+
+READ_NEXT_SECTOR:
 
 	; Read next 128-byte sector via BDOS Call 20
 	LD	DE,(COMMON_FCB_PTR)
@@ -306,7 +321,12 @@ PROCESS_BYTE_LOOP:
 	LD	BC,MAX_DOC_B_STORAGE
 	OR	A
 	SBC	HL,BC
-	JR	NC,STORAGE_FULL	; Storage ceiling reached
+	JR	C,STORAGE_OK		; Space available
+	LD	A,1
+	LD	(DOC_B_TRUNCATED),A
+	JR	STORAGE_FULL		; Storage ceiling reached
+
+STORAGE_OK:
 
 	LD	HL,DOC_B_STORAGE
 	LD	BC,(DOC_B_STORAGE_USED)
@@ -1022,7 +1042,11 @@ DO_PANE_LEFT:
 	JP	VIEWPORT_REDRAW
 
 DO_SAVE_DOC_A:
-	; Only allow Document A to be edited and saved for now
+	LD	A,(ACTIVE_PANE)
+	OR	A
+	JR	NZ,DO_SAVE_DOC_B
+
+	; Save Document A if mutated
 	LD	A,(DOC_MUTATED_FLAG)
 	OR	A
 	JP	Z,VIEWPORT_KEY_LOOP
@@ -1033,6 +1057,22 @@ DO_SAVE_DOC_A:
 	; Save succeeded: clear mutated flag
 	XOR	A
 	LD	(DOC_MUTATED_FLAG),A
+	JP	VIEWPORT_REDRAW
+
+DO_SAVE_DOC_B:
+	; Save Document B if mutated and not truncated
+	LD	A,(DOC_B_MUTATED_FLAG)
+	OR	A
+	JP	Z,VIEWPORT_KEY_LOOP
+	LD	A,(DOC_B_TRUNCATED)
+	OR	A
+	JP	NZ,VIEWPORT_KEY_LOOP
+
+	CALL	SAVE_DOC_B_FILE
+	JR	C,SAVE_DOC_A_FAIL
+
+	XOR	A
+	LD	(DOC_B_MUTATED_FLAG),A
 
 SAVE_DOC_A_FAIL:
 	JP	VIEWPORT_REDRAW
@@ -1168,11 +1208,6 @@ HUNK_TARGET_FOUND:
 
 ; Interactive Merge: Copy/Delete hunk/line between Doc B and Doc A
 DO_MERGE_HUNK:
-	; Only allow Document A to be edited for now
-	LD	A,(ACTIVE_PANE)
-	OR	A
-	JP	NZ,VIEWPORT_KEY_LOOP
-
 	; Get aligned entry at CUR_ALIGN_ROW
 	LD	HL,(CUR_ALIGN_ROW)
 	CALL	GET_ALIGN_ENTRY_PTR	; Returns HL = pointer to entry
@@ -1190,6 +1225,11 @@ DO_MERGE_HUNK:
 	LD	C,(HL)
 	INC	HL
 	LD	B,(HL)			; BC = Line B
+
+	; Check active pane: 0 = edit Doc A, 1 = edit Doc B
+	LD	A,(ACTIVE_PANE)
+	OR	A
+	JP	NZ,DO_MERGE_TO_DOC_B
 
 	; Dispatch by Status:
 	; Status 1: MODIFIED (overwrite Line A with Line B)
@@ -1461,6 +1501,7 @@ MF_DOC_A_OK:
 	; Recompute diff alignment matrix
 	CALL	COMPUTE_DIFF_ALIGNMENT
 
+MF_CLAMP_CUR:
 	; Ensure CUR_ALIGN_ROW < DIFF_TOTAL_ROWS
 	LD	HL,(CUR_ALIGN_ROW)
 	LD	DE,(DIFF_TOTAL_ROWS)
@@ -1489,6 +1530,477 @@ MF_VIEW_CHECK:
 
 MF_REDRAW:
 	JP	VIEWPORT_REDRAW
+
+;------------------------------------------------------------------------------
+; Phase 2C: Interactive Merge into Document B & Direct Save to CP/M Disk
+;------------------------------------------------------------------------------
+DO_MERGE_TO_DOC_B:
+	; Refuse mutation if Document B was truncated on ingest
+	LD	A,(DOC_B_TRUNCATED)
+	OR	A
+	JP	NZ,VIEWPORT_KEY_LOOP
+
+	; Dispatch by Status (DE = Line A, BC = Line B):
+	; Status 1: MODIFIED (overwrite Line B with Line A)
+	; Status 2: ONLY IN A, '~' in B (insert Line A into Doc B)
+	; Status 3: ONLY IN B, '~' in A (delete Line B from Doc B)
+	LD	A,(CURRENT_ROW_STATUS)
+	CP	2
+	JR	Z,MERGE_B_INSERT
+	CP	3
+	JR	Z,MERGE_B_DELETE
+
+	; Status 1 (MODIFIED): Overwrite Line B with Line A
+	LD	A,D
+	AND	E
+	CP	0FFH
+	JP	Z,VIEWPORT_KEY_LOOP
+	LD	A,B
+	AND	C
+	CP	0FFH
+	JP	Z,VIEWPORT_KEY_LOOP
+
+	LD	(SHIFT_B),BC		; Save target Line B
+	EX	DE,HL			; HL = Line A
+	CALL	STORE_DOC_A_LINE_TO_B_POOL
+	JP	C,VIEWPORT_KEY_LOOP
+	LD	HL,(SHIFT_B)
+	CALL	SET_DOC_B_ENTRY
+	JR	MERGE_B_FINISH
+
+MERGE_B_INSERT:
+	LD	A,D
+	AND	E
+	CP	0FFH
+	JP	Z,VIEWPORT_KEY_LOOP
+	LD	HL,(DOC_B_TOTAL_LINES)
+	LD	BC,MAX_DIFF_LINES
+	OR	A
+	SBC	HL,BC
+	JP	NC,VIEWPORT_KEY_LOOP	; Max lines reached
+
+	EX	DE,HL			; HL = Line A
+	CALL	STORE_DOC_A_LINE_TO_B_POOL
+	JP	C,VIEWPORT_KEY_LOOP
+	CALL	FIND_INSERT_LINE_B	; Returns HL = target Line B (P)
+	CALL	DO_INSERT_LINE_DOC_B
+	JR	MERGE_B_FINISH
+
+MERGE_B_DELETE:
+	LD	A,B
+	AND	C
+	CP	0FFH
+	JP	Z,VIEWPORT_KEY_LOOP
+	LD	H,B
+	LD	L,C			; HL = target Line B to delete
+	CALL	DO_DELETE_LINE_DOC_B
+
+MERGE_B_FINISH:
+	LD	A,1
+	LD	(DOC_B_MUTATED_FLAG),A
+	CALL	COMPUTE_DIFF_ALIGNMENT
+	JP	MF_CLAMP_CUR
+
+STORE_DOC_A_LINE_TO_B_POOL:
+	; Input: HL = Line A index
+	; Output: CY = 0 on success (NEW_LINE_OFF/LEN/HASH set), CY = 1 full
+	CALL	HOST_CHECKOUT_LINE	; BC = length
+	LD	A,B
+	OR	A
+	JR	Z,SDAL_LEN_OK
+	LD	BC,255
+SDAL_LEN_OK:
+	LD	HL,(DOC_B_STORAGE_USED)
+	LD	(NEW_LINE_OFF),HL
+	ADD	HL,BC
+	INC	HL			; Include NUL terminator
+	EX	DE,HL			; DE = new used bytes
+	LD	HL,MAX_DOC_B_STORAGE
+	OR	A
+	SBC	HL,DE
+	RET	C			; Storage full -> CY = 1
+
+	LD	A,C
+	LD	(NEW_LINE_LEN),A
+	PUSH	BC
+	LD	HL,DOC_B_STORAGE
+	LD	DE,(NEW_LINE_OFF)
+	ADD	HL,DE
+	EX	DE,HL			; DE = dest in DOC_B_STORAGE
+	PUSH	IX
+	LD	IX,(HOST_API_PTR)
+	LD	L,(IX+OFF_ACTIVE_LINE_BUF)
+	LD	H,(IX+OFF_ACTIVE_LINE_BUF+1)
+	POP	IX			; HL = src
+	LD	A,B
+	OR	C
+	JR	Z,SDAL_ZERO
+	LDIR
+SDAL_ZERO:
+	XOR	A
+	LD	(DE),A
+	POP	BC
+	LD	HL,(NEW_LINE_OFF)
+	ADD	HL,BC
+	INC	HL
+	LD	(DOC_B_STORAGE_USED),HL
+
+	LD	HL,DOC_B_STORAGE
+	LD	DE,(NEW_LINE_OFF)
+	ADD	HL,DE
+	CALL	CALC_DJB2_HASH		; Returns DE = hash
+	LD	(NEW_LINE_HASH),DE
+	AND	A
+	RET
+
+SET_DOC_B_ENTRY:
+	; Input: HL = line index (0..255)
+	PUSH	HL
+	LD	BC,DOC_B_LINE_LENS
+	ADD	HL,BC
+	LD	A,(NEW_LINE_LEN)
+	LD	(HL),A
+	POP	HL
+
+	ADD	HL,HL
+	PUSH	HL
+	LD	BC,DOC_B_LINE_OFFS
+	ADD	HL,BC
+	LD	DE,(NEW_LINE_OFF)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	POP	HL
+
+	LD	BC,DOC_B_HASHES
+	ADD	HL,BC
+	LD	DE,(NEW_LINE_HASH)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	RET
+
+FIND_INSERT_LINE_B:
+	; Scans backwards from CUR_ALIGN_ROW - 1 down to 0
+	; Returns: HL = target Line B
+	LD	HL,(CUR_ALIGN_ROW)
+	LD	A,H
+	OR	L
+	RET	Z
+FILB_LOOP:
+	DEC	HL
+	PUSH	HL
+	CALL	GET_ALIGN_ENTRY_PTR
+	INC	HL			; Skip status
+	INC	HL			; Skip Line A low
+	INC	HL			; Skip Line A high
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = Line B
+	POP	HL
+	LD	A,D
+	AND	E
+	CP	0FFH
+	JR	NZ,FILB_FOUND
+	LD	A,H
+	OR	L
+	JR	NZ,FILB_LOOP
+	LD	HL,0
+	RET
+FILB_FOUND:
+	EX	DE,HL
+	INC	HL
+	RET
+
+DO_INSERT_LINE_DOC_B:
+	; Input: HL = insertion index P (NEW_LINE_OFF/LEN/HASH ready)
+	LD	(SHIFT_P),HL
+	LD	DE,(DOC_B_TOTAL_LINES)
+	EX	DE,HL			; HL = N, DE = P
+	OR	A
+	SBC	HL,DE			; HL = N - P
+	JR	Z,DILB_WRITE_NEW
+	JR	C,DILB_WRITE_NEW
+	LD	(SHIFT_K),HL		; SHIFT_K = count = N - P
+
+	; Shift DOC_B_LINE_LENS[P..N-1] -> [P+1..N]
+	LD	BC,(SHIFT_K)
+	LD	HL,DOC_B_LINE_LENS
+	LD	DE,(DOC_B_TOTAL_LINES)
+	ADD	HL,DE			; HL = base + N
+	LD	E,L
+	LD	D,H			; DE = base + N
+	DEC	HL			; HL = base + N - 1
+	LDDR
+
+	; Shift DOC_B_LINE_OFFS[P..N-1] -> [P+1..N] (2 bytes each)
+	LD	HL,DOC_B_LINE_OFFS
+	CALL	SHIFT_B_WORD_TABLE_UP
+
+	; Shift DOC_B_HASHES[P..N-1] -> [P+1..N] (2 bytes each)
+	LD	HL,DOC_B_HASHES
+	CALL	SHIFT_B_WORD_TABLE_UP
+
+DILB_WRITE_NEW:
+	LD	HL,(SHIFT_P)
+	CALL	SET_DOC_B_ENTRY
+	LD	HL,(DOC_B_TOTAL_LINES)
+	INC	HL
+	LD	(DOC_B_TOTAL_LINES),HL
+	RET
+
+SHIFT_B_WORD_TABLE_UP:
+	; Input: HL = base of 2-byte table, SHIFT_K = count, DOC_B_TOTAL_LINES
+	LD	DE,(DOC_B_TOTAL_LINES)
+	EX	DE,HL
+	ADD	HL,HL			; N * 2
+	ADD	HL,DE			; HL = base + N*2
+	LD	E,L
+	LD	D,H
+	INC	DE			; DE = base + N*2 + 1
+	DEC	HL			; HL = base + N*2 - 1
+	PUSH	HL
+	LD	HL,(SHIFT_K)
+	ADD	HL,HL			; count * 2
+	LD	B,H
+	LD	C,L
+	POP	HL
+	LDDR
+	RET
+
+DO_DELETE_LINE_DOC_B:
+	; Input: HL = target Line B index P to delete
+	LD	(SHIFT_P),HL
+	LD	DE,(DOC_B_TOTAL_LINES)
+	LD	A,D
+	OR	A
+	JR	NZ,DDLB_MULTI
+	LD	A,E
+	CP	2
+	JR	C,DDLB_SINGLE
+
+DDLB_MULTI:
+	; count = (N - 1) - P
+	LD	HL,(DOC_B_TOTAL_LINES)
+	DEC	HL
+	LD	DE,(SHIFT_P)
+	OR	A
+	SBC	HL,DE
+	JR	Z,DDLB_DEC_TOTAL
+	JR	C,DDLB_DEC_TOTAL
+	LD	(SHIFT_K),HL		; SHIFT_K = count
+
+	; Shift DOC_B_LINE_LENS[P+1..N-1] -> [P..N-2]
+	LD	BC,(SHIFT_K)
+	LD	HL,DOC_B_LINE_LENS
+	LD	DE,(SHIFT_P)
+	ADD	HL,DE			; HL = base + P
+	LD	E,L
+	LD	D,H			; DE = base + P
+	INC	HL			; HL = base + P + 1
+	LDIR
+
+	; Shift DOC_B_LINE_OFFS and DOC_B_HASHES down
+	LD	HL,DOC_B_LINE_OFFS
+	CALL	SHIFT_B_WORD_TABLE_DN
+	LD	HL,DOC_B_HASHES
+	CALL	SHIFT_B_WORD_TABLE_DN
+
+DDLB_DEC_TOTAL:
+	LD	HL,(DOC_B_TOTAL_LINES)
+	DEC	HL
+	LD	(DOC_B_TOTAL_LINES),HL
+	RET
+
+DDLB_SINGLE:
+	; Last remaining line: clear to empty string
+	XOR	A
+	LD	(DOC_B_LINE_LENS),A
+	LD	HL,5381			; djb2 hash of empty string
+	LD	(DOC_B_HASHES),HL
+	RET
+
+SHIFT_B_WORD_TABLE_DN:
+	; Input: HL = base of 2-byte table, SHIFT_P = P, SHIFT_K = count
+	LD	DE,(SHIFT_P)
+	EX	DE,HL
+	ADD	HL,HL			; P * 2
+	ADD	HL,DE			; HL = base + P*2
+	LD	E,L
+	LD	D,H			; DE = base + P*2
+	INC	HL
+	INC	HL			; HL = base + (P+1)*2
+	PUSH	HL
+	LD	HL,(SHIFT_K)
+	ADD	HL,HL			; count * 2
+	LD	B,H
+	LD	C,L
+	POP	HL
+	LDIR
+	RET
+
+;------------------------------------------------------------------------------
+; SAVE_DOC_B_FILE: Write Document B directly to CP/M Disk via BDOS Call 34
+; Output: CY = 0 on success, CY = 1 on error
+;------------------------------------------------------------------------------
+SAVE_DOC_B_FILE:
+	; Set CP/M DMA to Common RAM DMA buffer
+	LD	DE,(COMMON_DMA_PTR)
+	LD	C,26			; BDOS Set DMA
+	CALL	HOST_BDOS
+
+	; Copy saved 12-byte drive+filename FCB header into COMMON_FCB_PTR
+	LD	HL,DOC_B_FCB_COPY
+	LD	DE,(COMMON_FCB_PTR)
+	LD	BC,12
+	LDIR
+	CALL	ZERO_COMMON_FCB_TAIL
+
+	; Delete existing file via BDOS Call 19
+	LD	DE,(COMMON_FCB_PTR)
+	LD	C,19			; BDOS Delete File
+	CALL	HOST_BDOS
+	CALL	ZERO_COMMON_FCB_TAIL
+
+	; Create new file via BDOS Call 22
+	LD	DE,(COMMON_FCB_PTR)
+	LD	C,22			; BDOS Make File
+	CALL	HOST_BDOS
+	CP	0FFH
+	JR	NZ,SDBF_MAKE_OK
+	SCF
+	RET
+
+SDBF_MAKE_OK:
+	LD	HL,0
+	LD	(SAVE_REC_NUM),HL
+	LD	(SHIFT_K),HL		; Line index = 0
+	XOR	A
+	LD	(SAVE_DMA_POS),A
+
+SDBF_LINE_LOOP:
+	LD	HL,(SHIFT_K)
+	LD	DE,(DOC_B_TOTAL_LINES)
+	OR	A
+	SBC	HL,DE
+	JR	NC,SDBF_EOF_PAD
+
+	LD	HL,(SHIFT_K)
+	CALL	GET_DOC_B_LINE_PTR	; DE = ptr, BC = len
+SDBF_CHAR_LOOP:
+	LD	A,B
+	OR	C
+	JR	Z,SDBF_LINE_CRLF
+	LD	A,(DE)
+	CALL	WRITE_DOC_B_BYTE
+	RET	C
+	INC	DE
+	DEC	BC
+	JR	SDBF_CHAR_LOOP
+
+SDBF_LINE_CRLF:
+	LD	A,13			; CR
+	CALL	WRITE_DOC_B_BYTE
+	RET	C
+	LD	A,10			; LF
+	CALL	WRITE_DOC_B_BYTE
+	RET	C
+
+	LD	HL,(SHIFT_K)
+	INC	HL
+	LD	(SHIFT_K),HL
+	JR	SDBF_LINE_LOOP
+
+SDBF_EOF_PAD:
+	LD	A,(SAVE_DMA_POS)
+	OR	A
+	JR	Z,SDBF_CLOSE
+	; Pad remaining bytes of partial sector with Ctrl+Z (1AH)
+	LD	B,A
+	LD	A,128
+	SUB	B
+	LD	B,A
+SDBF_PAD_LOOP:
+	LD	A,1AH
+	CALL	WRITE_DOC_B_BYTE
+	RET	C
+	DJNZ	SDBF_PAD_LOOP
+
+SDBF_CLOSE:
+	LD	DE,(COMMON_FCB_PTR)
+	LD	C,16			; BDOS Close File
+	CALL	HOST_BDOS
+	AND	A			; CY = 0
+	RET
+
+ZERO_COMMON_FCB_TAIL:
+	LD	HL,(COMMON_FCB_PTR)
+	LD	DE,12
+	ADD	HL,DE
+	LD	B,24
+ZCF_LOOP:
+	LD	(HL),0
+	INC	HL
+	DJNZ	ZCF_LOOP
+	RET
+
+WRITE_DOC_B_BYTE:
+	; Input: A = byte to write (preserves DE, BC, HL)
+	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	LD	E,A
+	LD	A,(SAVE_DMA_POS)
+	LD	L,A
+	LD	H,0
+	LD	BC,(COMMON_DMA_PTR)
+	ADD	HL,BC
+	LD	(HL),E
+	INC	A
+	LD	(SAVE_DMA_POS),A
+	CP	128
+	JR	NZ,WDBB_OK
+	CALL	FLUSH_DOC_B_SECTOR
+	JR	C,WDBB_ERR
+WDBB_OK:
+	POP	BC
+	POP	DE
+	POP	HL
+	AND	A
+	RET
+WDBB_ERR:
+	POP	BC
+	POP	DE
+	POP	HL
+	SCF
+	RET
+
+FLUSH_DOC_B_SECTOR:
+	; Write SAVE_REC_NUM to COMMON_FCB_PTR + 33..35 (r0, r1, r2)
+	LD	HL,(COMMON_FCB_PTR)
+	LD	DE,33
+	ADD	HL,DE
+	LD	DE,(SAVE_REC_NUM)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	(HL),0
+	LD	DE,(COMMON_FCB_PTR)
+	LD	C,34			; BDOS Write Random
+	CALL	HOST_BDOS
+	OR	A
+	JR	NZ,FDBS_ERR
+	LD	HL,(SAVE_REC_NUM)
+	INC	HL
+	LD	(SAVE_REC_NUM),HL
+	XOR	A
+	LD	(SAVE_DMA_POS),A
+	AND	A
+	RET
+FDBS_ERR:
+	SCF
+	RET
 
 ;------------------------------------------------------------------------------
 ; Parse VT100 Escape Sequences for Arrow and Function Keys
@@ -1627,6 +2139,14 @@ RDH_A_LINES:
 	; Document B filename
 	LD	DE,DOC_B_NAME_BUF
 	CALL	PRINT_NULL_STR
+
+	; Asterisk if Document B modified
+	LD	A,(DOC_B_MUTATED_FLAG)
+	OR	A
+	JR	Z,RDH_B_NO_AST
+	LD	A,'*'
+	CALL	HOST_PUTC
+RDH_B_NO_AST:
 
 	; Comparison / Active label for Doc B
 	LD	A,(ACTIVE_PANE)
@@ -2705,6 +3225,8 @@ CURRENT_RENDER_ROW:	DW	0
 CURRENT_ROW_STATUS:	DB	0
 ACTIVE_PANE:		DB	0
 DOC_MUTATED_FLAG:	DB	0
+DOC_B_MUTATED_FLAG:	DB	0
+DOC_B_TRUNCATED:	DB	0
 
 ; Upper Common RAM BDOS Pointers
 COMMON_FCB_PTR:		DW	0
@@ -2712,13 +3234,19 @@ COMMON_DMA_PTR:		DW	0
 SHIFT_P:		DW	0
 SHIFT_K:		DW	0
 SHIFT_B:		DW	0
+NEW_LINE_OFF:		DW	0
+NEW_LINE_LEN:		DB	0
+NEW_LINE_HASH:		DW	0
+SAVE_REC_NUM:		DW	0
+SAVE_DMA_POS:		DB	0
+DOC_B_FCB_COPY:		DS	12, 0
 DOC_A_NAME_BUF:		DS	16, 0
 DOC_B_NAME_BUF:		DS	16, 0
 
 ; Limits
 MAX_DIFF_LINES		EQU	256	; Up to 256 lines per document
 MAX_DIFF_ROWS		EQU	512	; Up to 512 aligned display rows
-MAX_DOC_B_STORAGE	EQU	7168	; 7 KB storage for Document B lines
+MAX_DOC_B_STORAGE	EQU	6144	; 6 KB storage for Document B lines
 
 ; Tables
 DOC_A_HASHES:		DS	MAX_DIFF_LINES * 2, 0
