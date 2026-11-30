@@ -22,6 +22,7 @@ import time
 import argparse
 import glob
 import re
+import tempfile
 
 # Auto re-exec with virtual environment python if available and not already
 # in venv
@@ -82,10 +83,37 @@ def progress_callback(total_packets, success_count, error_count):
 EXCLUDED_BINARIES = {"SE_NEXT.COM"}
 
 
+def stage_diff_test_files(base_dir):
+    """
+    Generates the 2 x 50-line variable-length (0..100 chars) diff test files
+    (VAR50A.TXT and VAR50B.TXT) with CP/M CRLF endings in a temp directory so
+    they can be uploaded to CP/M without committing CRLF files to git.
+    """
+    tests_dir = os.path.join(base_dir, "tests")
+    if tests_dir not in sys.path:
+        sys.path.insert(0, tests_dir)
+    try:
+        from test_cpm_diff_50_lines_pan import build_50_line_files
+    except ImportError:
+        return []
+
+    doc_a, doc_b = build_50_line_files()
+    out_dir = os.path.join(tempfile.gettempdir(), "se_send_diff_tests")
+    os.makedirs(out_dir, exist_ok=True)
+    path_a = os.path.join(out_dir, "VAR50A.TXT")
+    path_b = os.path.join(out_dir, "VAR50B.TXT")
+    with open(path_a, "wb") as f:
+        f.write(doc_a)
+    with open(path_b, "wb") as f:
+        f.write(doc_b)
+    return [path_a, path_b]
+
+
 def discover_binaries(base_dir, com_only=False):
     """
     Discovers all *.COM files and binary plugins (.OVL and .PRL)
-    across the git repository (excluding .git, .venv, and EXCLUDED_BINARIES).
+    across the git repository (excluding .git, .venv, and EXCLUDED_BINARIES),
+    plus staged 50-line diff test files (VAR50A.TXT, VAR50B.TXT).
     Only considers uppercase binaries that comply with CP/M 8:3 naming
     conventions. Deduplicates by filename so each binary is transferred once.
     """
@@ -116,6 +144,10 @@ def discover_binaries(base_dir, com_only=False):
             if (key not in found_files or
                     full_path.count(os.sep) < found_files[key].count(os.sep)):
                 found_files[key] = full_path
+
+    if not com_only:
+        for test_path in stage_diff_test_files(base_dir):
+            found_files[os.path.basename(test_path)] = test_path
 
     # Return sorted by filename for deterministic transfer order
     return [found_files[k] for k in sorted(found_files.keys())]
