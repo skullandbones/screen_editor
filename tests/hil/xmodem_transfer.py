@@ -105,14 +105,15 @@ class XModemDeployer:
                 if b"To cancel:" in raw:
                     idx = raw.find(b"To cancel:") + len(b"To cancel:")
                     tail = raw[idx:]
-                    if len(tail) >= 2 and tail[-2] == 0x43 and tail[-1] == 0x4B:
-                        handshake = b'C'
-                        raw = raw[:-2]
-                        break
-                    if len(tail) >= 1 and tail[-1] in (0x43, 0x15):
-                        handshake = bytes([tail[-1]])
-                        raw = raw[:-1]
-                        break
+                    if b"\n" in tail:
+                        if tail.endswith(b"CK"):
+                            handshake = b'C'
+                            raw = raw[:-2]
+                            break
+                        if tail.endswith(b"C") or tail.endswith(b"\x15"):
+                            handshake = bytes([tail[-1]])
+                            raw = raw[:-1]
+                            break
             time.sleep(0.05)
 
         banner_text = raw.decode("ascii", errors="replace").strip()
