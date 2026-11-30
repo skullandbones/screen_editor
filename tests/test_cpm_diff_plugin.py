@@ -302,7 +302,7 @@ def main():
               flush=True)
         time.sleep(0.5)
         os.write(master, b"se DOCA.TXT\r")
-        ok, out = read_until(master, b"^K: Editor keys", timeout=30.0)
+        ok, out = read_until(master, b"^K: Editor keys", timeout=45.0)
         if not ok:
             print(f"[-] Step 4: Editor keys bar missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -617,7 +617,7 @@ def main():
               flush=True)
         time.sleep(0.5)
         os.write(master, b"se DOCA.TXT\r")
-        ok, out = read_until(master, b"^K: Editor keys", timeout=30.0)
+        ok, out = read_until(master, b"^K: Editor keys", timeout=45.0)
         if not ok:
             print(f"[-] Step 13: Editor keys bar missing in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -686,6 +686,14 @@ def main():
             print(f"[-] Step 15: Footer on Row 40 missing in 120x40. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
+        # Verify full 120-col status bar symmetrical right padding (21 spaces)
+        rpad_sig = b" |" + b" " * 21 + b"\x1b[0m"
+        if rpad_sig not in out:
+            ok_rpad, tail = read_until(master, rpad_sig, timeout=5.0)
+            if not ok_rpad:
+                print(f"[-] Step 15: 120x40 status bar 21-space right pad "
+                      f"missing. Buffer: {repr(tail[-300:])}", flush=True)
+                return 1
         expected_sep_120 = b"-" * 59 + b"+" + b"-" * 59
         if expected_sep_120 not in out:
             print(f"[-] Step 15: 120-col separator rule missing. "

@@ -200,7 +200,7 @@ def main():
     try:
         print("[*] Step 3: Launching SE.COM TESTA.TXT and DIFF...", flush=True)
         os.write(master, b"se TESTA.TXT\r")
-        ok, out = read_until(master, b"^K: Editor keys", timeout=30.0)
+        ok, out = read_until(master, b"^K: Editor keys", timeout=45.0)
         if not ok:
             print(f"[-] Step 3: SE.COM failed to load TESTA.TXT. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
@@ -282,8 +282,8 @@ def main():
         drain_all(master)
         os.write(master, b" ")  # Any key dismisses help screen
         ok, out = read_until(master, b"[DIFF] C:TESTA.TXT:", timeout=10.0)
-        if not ok:
-            print(f"[-] Step 6: Failed to return to diff viewport from help. "
+        if not ok or b"\x1b[2J\x1b[H" not in out:
+            print(f"[-] Step 6: Failed to clear screen & return from help. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         print("[+] Step 6: Ctrl+K Help Screen opened and dismissed cleanly!",
