@@ -8,6 +8,7 @@ Enforces mandatory RTR/CTS hardware flow control across all operations.
 import glob
 import os
 import re
+import socket
 import sys
 import time
 from typing import Optional
@@ -80,6 +81,14 @@ class SerialDriver:
                 do_not_open=True,
             )
             self._ser.open()
+            sock = getattr(self._ser, "_socket", None)
+            if sock is not None:
+                try:
+                    sock.setsockopt(
+                        socket.IPPROTO_TCP, socket.TCP_NODELAY, 1
+                    )
+                except OSError:
+                    pass
             self._ser.reset_input_buffer()
             self._ser.reset_output_buffer()
             print(f"[+] [Serial] Connected to {self.endpoint} successfully.",

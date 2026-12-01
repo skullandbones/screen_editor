@@ -97,22 +97,26 @@ class CpnetDeployer:
         return True
 
     def unmount_virtual_drive(self, timeout: float = 10.0) -> bool:
-        """Detaches virtual drive K: and runs NETDOWN."""
+        """Detaches virtual drive K: and logs off host server.
+
+        Note: NETDOWN is intentionally omitted because RomWBW NETDOWN halts
+        awaiting RESET/power-off. Call RC2014Controller.cold_boot() after
+        unmounting when full 0xD800 TPA is needed for SE.COM or SEC.COM.
+        """
         tgt_prompt = f"{self.target_drive}>".encode("ascii")
         local_cmd = f"{self.cpnet_drive}:LOCAL {self.virtual_drive}:"
-        self._send_cmd(local_cmd, tgt_prompt, timeout)
-        self._send_cmd(f"{self.cpnet_drive}:LOGOFF", tgt_prompt, timeout)
-        ok, _ = self._send_cmd(
-            f"{self.cpnet_drive}:NETDOWN", tgt_prompt, timeout
+        ok1, _ = self._send_cmd(local_cmd, tgt_prompt, timeout)
+        ok2, _ = self._send_cmd(
+            f"{self.cpnet_drive}:LOGOFF", tgt_prompt, timeout
         )
-        return ok
+        return ok1 and ok2
 
     def _pip_copy(
         self,
         dst_spec: str,
         src_spec: str,
         verify: bool = True,
-        timeout: float = 60.0,
+        timeout: float = 120.0,
     ) -> bool:
         """Executes PIP copy on CP/M console with optional [V] verification."""
         tgt_prompt = f"{self.target_drive}>".encode("ascii")

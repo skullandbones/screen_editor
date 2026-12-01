@@ -56,9 +56,11 @@ FNC_WRITE_RAND = 34
 FNC_FILE_SIZE = 35
 FNC_SET_RAND = 36
 FNC_RESET_DRIVE = 37
+FNC_FREE_DRIVE = 39
 FNC_WRITE_RAND_ZF = 40
 FNC_LOGIN = 64
 FNC_LOGOFF = 65
+FNC_SET_COMPAT = 70
 
 RECORD_SIZE = 128
 FCB_SIZE = 36
@@ -407,7 +409,7 @@ class CpnetHostBdos:
         if fnc == FNC_RO_VEC:
             return bytes([0x00, 0x00])
 
-        if fnc == FNC_RESET_DRIVE:
+        if fnc in (FNC_RESET_DRIVE, FNC_FREE_DRIVE, FNC_SET_COMPAT):
             return bytes([0x00])
 
         if fnc == FNC_GET_DPB:
