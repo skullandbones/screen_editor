@@ -4476,7 +4476,7 @@ def test_se_execution(
         if b"SE - Screen Editor" not in out_s65_about:
             print(f"[-] Step 65 failed: 'SE - Screen Editor' title not found on About screen: {repr(out_s65_about)}", flush=True)
             return False
-        version_anchor = b"version 1.2.3"
+        version_anchor = b"version 1.3.0"
         if version_anchor not in out_s65_about:
             print(f"[-] Step 65 failed: Version details not found on About "
                   f"screen: {repr(out_s65_about)}", flush=True)
