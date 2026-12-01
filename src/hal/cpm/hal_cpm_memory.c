@@ -510,40 +510,53 @@ int host_c_open_plugin_ui(void)
     return ui_browser_load_plugin_dialog(fn, sizeof(fn));
 }
 
-int host_c_save_plugin_cfg(void)
+static uint8_t s_cfg_res;
+
+static void setup_plugin_cfg_fcb(void)
 {
-    uint8_t res;
     file_populate_fcb("PLUGIN.CFG", &g_cpm_fcb);
     g_cpm_fcb.drive = 0;
     bdos(26, (int)g_scratch_line_buf);
+}
+
+static int finish_plugin_cfg(void)
+{
+    bdos(16, (int)&g_cpm_fcb);
+    bdos(26, DEFAULT_DMA);
+    return (s_cfg_res == 0) ? 0 : -1;
+}
+
+int host_c_save_plugin_cfg(void)
+{
+    setup_plugin_cfg_fcb();
     bdos(19, (int)&g_cpm_fcb);
-    file_populate_fcb("PLUGIN.CFG", &g_cpm_fcb);
-    g_cpm_fcb.drive = 0;
+    setup_plugin_cfg_fcb();
     if ((uint8_t)bdos(22, (int)&g_cpm_fcb) == 0xFF) {
         bdos(26, DEFAULT_DMA);
         return -1;
     }
-    res = (uint8_t)bdos(21, (int)&g_cpm_fcb);
-    bdos(16, (int)&g_cpm_fcb);
-    bdos(26, DEFAULT_DMA);
-    return (res == 0) ? 0 : -1;
+    s_cfg_res = (uint8_t)bdos(21, (int)&g_cpm_fcb);
+    if (s_cfg_res == 0) {
+        bdos(26, (int)(g_scratch_line_buf + 128));
+        s_cfg_res = (uint8_t)bdos(21, (int)&g_cpm_fcb);
+    }
+    return finish_plugin_cfg();
 }
 
 int host_c_load_plugin_cfg(void)
 {
-    uint8_t res;
-    file_populate_fcb("PLUGIN.CFG", &g_cpm_fcb);
-    g_cpm_fcb.drive = 0;
-    bdos(26, (int)g_scratch_line_buf);
+    setup_plugin_cfg_fcb();
     if ((uint8_t)bdos(15, (int)&g_cpm_fcb) == 0xFF) {
         bdos(26, DEFAULT_DMA);
         return -1;
     }
-    memset(g_scratch_line_buf, 0x1A, 128);
-    res = (uint8_t)bdos(20, (int)&g_cpm_fcb);
-    bdos(16, (int)&g_cpm_fcb);
-    bdos(26, DEFAULT_DMA);
-    return (res == 0) ? 0 : -1;
+    memset(g_scratch_line_buf, 0x1A, 256);
+    s_cfg_res = (uint8_t)bdos(20, (int)&g_cpm_fcb);
+    if (s_cfg_res == 0) {
+        bdos(26, (int)(g_scratch_line_buf + 128));
+        bdos(20, (int)&g_cpm_fcb);
+    }
+    return finish_plugin_cfg();
 }
 
 void host_c_far_bdos(void)
@@ -872,7 +885,7 @@ _tramp_save_plugin_cfg:
     push hl
     ld hl, _g_scratch_line_buf
     ex de, hl
-    ld bc, 128
+    ld bc, 256
     ldir
     pop hl
     pop de
@@ -894,7 +907,7 @@ _tramp_load_plugin_cfg:
     push de
     push hl
     ld hl, _g_scratch_line_buf
-    ld bc, 128
+    ld bc, 256
     ldir
     or a
     pop hl

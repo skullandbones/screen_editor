@@ -29,6 +29,14 @@ extern "C" {
 #define PLUGIN_MAX_SLOTS        8   /* Maximum concurrent plugin slots */
 #define PLUGIN_UI_LINES         17  /* Plugin Manager interactive menu height */
 
+/* Plugin Slot State & Load Policy Constants */
+#define SLOT_STATE_EMPTY        0   /* Slot is unoccupied */
+#define SLOT_STATE_LOADED       1   /* Plugin binary loaded in RAM */
+#define SLOT_STATE_DEFERRED     2   /* Dynamic plugin registered, unloaded */
+#define LOAD_POLICY_RESIDENT    0   /* Loaded at startup, stays resident */
+#define LOAD_POLICY_DYNAMIC     1   /* Loaded on demand, unloaded on exit */
+#define PLUGIN_CFG_BUF_SIZE     256 /* 2 CP/M sectors for PLUGIN.CFG I/O */
+
 /* Plugin Capability Bitflags */
 #define CAP_TPA_EXEC            0x0001
 #define CAP_FAR_EXEC            0x0002
