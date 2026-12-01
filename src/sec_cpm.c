@@ -6,7 +6,7 @@
  *   Initializes configuration, CP/M HAL, virtual buffers, and the event loop.
  *   Provides complete black-box parity with SE.COM on CP/M systems.
  *
- * Part of SE.COM / CP/M C Semantic Equivalent Profile (v1.2.3)
+ * Part of SE.COM / CP/M C Semantic Equivalent Profile (v1.3.0)
  *============================================================================*/
 
 #include <stdio.h>
