@@ -2763,13 +2763,13 @@ STR_PLUG_SEP:		DB	"----+----------------+------+-------+----------+-------------
 
 STR_PLUG_CMDS_PRE:	DB	"[Up]   [Down]=Select  ", 0
 STR_PLUG_CMDS_BOTH:
-	DB	"[Enter]=Unload [A]=About [C]=Config [S]=Save [ESC]=Exit", 0
+	DB	"[Enter]=Unload [M]=Mode [A/C] [S]=Save [ESC]=Exit", 0
 STR_PLUG_CMDS_ABOUT:
-	DB	"[Enter]=Unload  [A]=About  [S]=Save  [ESC]=Exit", 0
+	DB	"[Enter]=Unload [M]=Mode [A]=About [S]=Save [ESC]=Exit", 0
 STR_PLUG_CMDS_CONFIG:
-	DB	"[Enter]=Unload  [C]=Config  [S]=Save  [ESC]=Exit", 0
+	DB	"[Enter]=Unload [M]=Mode [C]=Config [S]=Save [ESC]=Exit", 0
 STR_PLUG_CMDS_PLAIN:
-	DB	"[Enter]=Unload  [S]=Save  [ESC]=Exit", 0
+	DB	"[Enter]=Unload [M]=Mode [S]=Save [ESC]=Exit", 0
 STR_PLUG_CMDS_EMPTY:
 	DB	"[Enter]=Load  [S]=Save  [ESC]=Exit", 0
 
