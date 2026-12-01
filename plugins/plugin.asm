@@ -1305,7 +1305,7 @@ FPSR_CAPS_DONE:
 	LD	(DE),A
 	INC	DE
 
-	; Status: [DYN]   for deferred/dynamic slots, [Ready] for resident slots
+	; Status: [DYN] for deferred/dynamic, [RESIDENT] for resident slots
 	POP	HL
 	PUSH	HL
 	LD	BC,22
@@ -1314,7 +1314,7 @@ FPSR_CAPS_DONE:
 	CP	2
 	LD	HL,STR_PLUG_STAT_DYN
 	JR	Z,FPSR_PRINT_STAT
-	LD	HL,STR_PLUG_STAT_READY
+	LD	HL,STR_PLUG_STAT_RESIDENT
 FPSR_PRINT_STAT:
 	CALL	COPY_STR_Z
 
@@ -2758,8 +2758,12 @@ STR_PLUG_SYS_DYN:	DB	"Dynamic On-Demand]    ", 0
 STR_PLUG_SYS_BNK:	DB	"Bank ", 0
 STR_PLUG_SYS_MID:	DB	"h (32KB)]    Loaded: [", 0
 STR_PLUG_SYS_POST:	DB	"/8]    TPA Slot: [4KB Overlaid]", 0
-STR_PLUG_HDR:		DB	"Slot Plugin Name      Type   Size    Exec Mode  Capabilities     Status ", 0
-STR_PLUG_SEP:		DB	"----+----------------+------+-------+----------+---------------+--------", 0
+STR_PLUG_HDR:
+	DB	"Slot Plugin Name      Type   Size    Exec Mode  "
+	DB	"Capabilities    Status    ", 0
+STR_PLUG_SEP:
+	DB	"----+----------------+------+-------+----------+"
+	DB	"---------------+----------", 0
 
 STR_PLUG_CMDS_PRE:	DB	"[Up]   [Down]=Select  ", 0
 STR_PLUG_CMDS_BOTH:
@@ -2796,7 +2800,9 @@ STR_UNLOAD_PROMPT_PRE:	DB	"|                 Unload Slot ", 0
 STR_UNLOAD_PROMPT_POST:	DB	"?                 |", 0
 STR_UNLOAD_KEYS:	DB	"|        [Y]es      [N]o      [ESC]=Cancel       |", 0
 
-STR_PLUG_EMPTY_ROW:	DB	"(empty slot)     --     --      --         --               [Free] ", 0
+STR_PLUG_EMPTY_ROW:
+	DB	"(empty slot)     --     --      --         "
+	DB	"--              [Free]    ", 0
 STR_PLUG_TYPE_PRL:	DB	"PRL   ", 0
 STR_PLUG_TYPE_OVL:	DB	"OVL   ", 0
 
@@ -2809,8 +2815,8 @@ STR_PLUG_MODE_FAR32:	DB	"FAR (32KB)", 0
 STR_CAP_MODAL_FAR:	DB	"Modal, Far     ", 0
 STR_CAP_MUTATE_TPA:	DB	"Mutate, TPA    ", 0
 STR_CAP_DEFAULT:	DB	"Standard       ", 0
-STR_PLUG_STAT_READY:	DB	"[Ready] ", 0
-STR_PLUG_STAT_DYN:	DB	"[DYN]   ", 0
+STR_PLUG_STAT_RESIDENT:	DB	"[RESIDENT]", 0
+STR_PLUG_STAT_DYN:	DB	"[DYN]     ", 0
 STR_DESC_DYNAMIC:	DB	"[DYN] Load on Demand         ", 0
 STR_CFG_POL_RES:	DB	",RESIDENT", 0
 STR_CFG_POL_DYN:	DB	",DYNAMIC", 0

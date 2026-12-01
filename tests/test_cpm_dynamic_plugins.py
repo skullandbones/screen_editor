@@ -269,8 +269,23 @@ def run_test():
             os.write(master, b"p")
             out_pm = read_until(master, b"[DYN]", timeout=15.0)
             out_pm += drain_pty(master, idle_s=0.3, max_s=1.0)
-            if b"[Ready]" not in out_pm or b"[DYN]" not in out_pm:
-                print(f"[-] Step 6: Plugin Manager missing [Ready]/[DYN]. "
+            if (b"[RESIDENT]" not in out_pm or b"[DYN]" not in out_pm
+                    or b"[Free]" not in out_pm or b"[Ready]" in out_pm):
+                print(f"[-] Step 6: Plugin Manager badge mismatch. "
+                      f"Buffer: {repr(out_pm[-400:])}", flush=True)
+                return False
+            # Verify uniform left-aligned Status column across all row types
+            status_cols = set()
+            for raw_ln in out_pm.split(b"\n"):
+                ln = raw_ln.strip(b"\r")
+                if not ln.startswith(b"~"):
+                    continue
+                for tok in (b"[RESIDENT]", b"[DYN]", b"[Free]"):
+                    pos = ln.find(tok)
+                    if pos != -1:
+                        status_cols.add(pos)
+            if len(status_cols) != 1:
+                print(f"[-] Step 6: Status column misaligned: {status_cols}. "
                       f"Buffer: {repr(out_pm[-400:])}", flush=True)
                 return False
             # Toggle slot 0 (ROT13) from RESIDENT -> DYNAMIC via 'm'
