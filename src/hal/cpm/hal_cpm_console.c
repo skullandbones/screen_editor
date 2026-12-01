@@ -62,16 +62,30 @@ void hal_console_puts(const char *s)
     }
 }
 
+static uint8_t s_pu_d;
+
 static void print_uint(uint8_t val)
 {
     if (val >= 100) {
-        bios_conout((char)('0' + (val / 100)));
-        val %= 100;
-        bios_conout((char)('0' + (val / 10)));
-        val %= 10;
+        s_pu_d = '0';
+        while (val >= 100) {
+            val -= 100;
+            s_pu_d++;
+        }
+        bios_conout((char)s_pu_d);
+        s_pu_d = '0';
+        while (val >= 10) {
+            val -= 10;
+            s_pu_d++;
+        }
+        bios_conout((char)s_pu_d);
     } else if (val >= 10) {
-        bios_conout((char)('0' + (val / 10)));
-        val %= 10;
+        s_pu_d = '0';
+        while (val >= 10) {
+            val -= 10;
+            s_pu_d++;
+        }
+        bios_conout((char)s_pu_d);
     }
     bios_conout((char)('0' + val));
 }
