@@ -827,6 +827,7 @@ class DrunkenMonkeyInputGenerator:
                 ("c", "Plugin Mgr: (C)onfig"),
                 ("l", "Plugin Mgr: (L)oad"),
                 ("u", "Plugin Mgr: (U)nload"),
+                ("m", "Plugin Mgr: (M)ode Toggle (RES/DYN)"),
                 ("s", "Plugin Mgr: (S)ave Config"),
                 ("j", "Plugin Mgr: Down"),
                 ("k", "Plugin Mgr: Up"),
@@ -1150,6 +1151,7 @@ def run_drunken_monkey_test(
     use_sec=False,
     tools_dir=None,
     target_plugin=None,
+    plugin_policy="resident",
 ):
     """
     Main runner for the Drunken Monkey Test.
@@ -1277,18 +1279,32 @@ def run_drunken_monkey_test(
 
         # Inject PLUGIN.CFG configuring target plugin (or DIFF.PRL) in slot 0
         plug_cfg = os.path.join(plugins_dir, "PLUGIN.CFG")
-        if os.path.isfile(plug_cfg):
-            with open(plug_cfg, "r", encoding="latin1") as f:
-                pcfg_text = f.read()
-            # If target_plugin is specified or DIFF.PRL not present,
-            # configure slot 0
+        if os.path.isfile(plug_cfg) or plugin_policy != "resident":
+            pcfg_text = ""
+            if os.path.isfile(plug_cfg):
+                with open(plug_cfg, "r", encoding="latin1") as f:
+                    pcfg_text = f.read()
             slot0_target = (target_plugin or "DIFF.PRL").upper()
-            if target_plugin or "DIFF.PRL" not in pcfg_text.upper():
+            need_gen = (
+                target_plugin
+                or plugin_policy != "resident"
+                or "DIFF.PRL" not in pcfg_text.upper()
+            )
+            if need_gen:
+                pol = (plugin_policy or "resident").lower()
+                if pol == "dynamic":
+                    p0 = p1 = p2 = p3 = "DYNAMIC"
+                elif pol == "mixed":
+                    p0, p1, p2, p3 = (
+                        "DYNAMIC", "RESIDENT", "DYNAMIC", "DYNAMIC"
+                    )
+                else:
+                    p0 = p1 = p2 = p3 = "RESIDENT"
                 pcfg_lines = [
-                    f"SLOT0={slot0_target}\r\n",
-                    "SLOT1=ROT13.PRL\r\n",
-                    "SLOT2=BEAUTIFY.PRL\r\n",
-                    "SLOT3=MARKDOWN.PRL\r\n",
+                    f"SLOT0={slot0_target},{p0}\r\n",
+                    f"SLOT1=ROT13.PRL,{p1}\r\n",
+                    f"SLOT2=BEAUTIFY.PRL,{p2}\r\n",
+                    f"SLOT3=MARKDOWN.PRL,{p3}\r\n",
                     "SLOT4=\r\n",
                     "SLOT5=\r\n",
                     "SLOT6=\r\n",
@@ -1938,6 +1954,11 @@ def main():
         help="Plugin manager mode in SE.CFG (autoload, ondemand, disabled)"
     )
     parser.add_argument(
+        "--plugin-policy", choices=["resident", "dynamic", "mixed"],
+        type=str.lower, default="resident",
+        help="PLUGIN.CFG load policy (resident, dynamic, or mixed)"
+    )
+    parser.add_argument(
         "--no-plugin", action="store_true", default=False,
         help="Disable plugin manager (equivalent to --plugin-mgr disabled)"
     )
@@ -2058,6 +2079,7 @@ def main():
         use_sec=args.sec,
         tools_dir=args.tools_dir,
         target_plugin=target_plugin,
+        plugin_policy=args.plugin_policy,
     )
 
     sys.exit(0 if success else 1)
