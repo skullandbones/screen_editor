@@ -1540,6 +1540,11 @@ content blocks rather than top-aligned text.
         or prompt) or unload a `[Ready]` slot.
       - `L` / `l`: Load shared library / plugin into selected slot.
       - `U` / `u`: Unload selected slot.
+      - `M` / `m`: Toggle load policy between `RESIDENT` (`[RES]`) and
+        `DYNAMIC` (`[DYN]`) on CP/M variants (`SE.COM`, `SE_NEXT.COM`,
+        `SEC.COM`). `DYNAMIC` slots remain registered (`SLOT_STATE = 2`)
+        without occupying Far RAM until invoked via `Ctrl+P`, then unload
+        automatically on exit.
       - `A` / `a`: Invoke Action 1 (`ABOUT`) modal dialog for the selected
         plugin (if `CAP_HAS_ABOUT` is set).
       - `C` / `c`: Invoke Action 2 (`CONFIG`) configuration UI for the selected
@@ -1547,7 +1552,8 @@ content blocks rather than top-aligned text.
       - `P` / `p`: Edit dynamic plugin search path (`SEARCH_PATH`) via Tier 2
         modal prompt (`Edit Search Path:`).
       - `S` / `s`: Save active configuration (`SEARCH_PATH`, `AUTO_PROBE`, and
-        slot assignments `SLOT0=..SLOT7=`) to `PLUGIN.CFG`, presenting the
+        slot assignments `SLOT0=..SLOT7=` with optional `,RESIDENT`/`,DYNAMIC`
+        policy across 256 B / 2 CP/M sectors) to `PLUGIN.CFG`, presenting the
         centered Tier 2 modal pop-up `Save Plugin Configuration`
         (`[Saved to PLUGIN.CFG]`).
       - `ESC` / `Q` / `q`: Return to the Splash Screen.
