@@ -16,6 +16,16 @@ PLUGIN_MAX_SLOTS	EQU	8	; Up to 8 concurrent plugin slots
 PLUGIN_UI_LINES		EQU	17	; Plugin Manager interactive menu height
 
 ;------------------------------------------------------------------------------
+; Plugin Slot State & Load Policy Constants (Offsets +22 and +31 in Descriptor)
+;------------------------------------------------------------------------------
+SLOT_STATE_EMPTY	EQU	0	; Slot is unoccupied
+SLOT_STATE_LOADED	EQU	1	; Plugin binary loaded in RAM
+SLOT_STATE_DEFERRED	EQU	2	; Dynamic plugin registered, unloaded
+LOAD_POLICY_RESIDENT	EQU	0	; Loaded at startup, stays resident
+LOAD_POLICY_DYNAMIC	EQU	1	; Loaded on demand, unloaded on exit
+PLUGIN_CFG_BUF_SIZE	EQU	256	; 2 CP/M sectors for PLUGIN.CFG I/O
+
+;------------------------------------------------------------------------------
 ; Plugin Capability Bitflags (Word at Offset +20 in Descriptor)
 ;------------------------------------------------------------------------------
 CAP_TPA_EXEC		EQU	0001H	; Runs in Base TPA (Overlays SE.COM)

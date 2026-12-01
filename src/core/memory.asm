@@ -17,6 +17,55 @@ BIT_MASK_TABLE:
 	DB 001H, 002H, 004H, 008H, 010H, 020H, 040H, 080H
 
 ;------------------------------------------------------------------------------
+; DO_SYSSETCPY / DO_SYSBNKCPY: Compact HBIOS/NextCPM Far RAM Copy Helpers
+;------------------------------------------------------------------------------
+DO_SYSSETCPY:
+	PUSH IX
+	LD B,0F4H
+	IFDEF TARGET_NEXT
+	CALL NEXT_SYSSETCPY
+	ELSE
+	RST 08H
+	ENDIF
+	POP IX
+	RET
+
+DO_SYSBNKCPY:
+	PUSH IX
+	LD B,0F5H
+	IFDEF TARGET_NEXT
+	CALL NEXT_SYSBNKCPY
+	ELSE
+	RST 08H
+	ENDIF
+	POP IX
+	RET
+
+POP_HDBA_RET:
+	POP HL
+	POP DE
+	POP BC
+	POP AF
+	RET
+
+POP_HDB_RET:
+	POP HL
+	POP DE
+	POP BC
+	RET
+
+SET_NEED_RENDER_RET:
+	LD A,1
+	LD (NEED_SCREEN_RENDER),A
+	RET
+
+ADD_HL_A:
+	LD E,A
+	LD D,0
+	ADD HL,DE
+	RET
+
+;------------------------------------------------------------------------------
 ; TEST_PAGE_ON_DISK: Test if virtual page A has been written to swap file
 ;
 ; Purpose:
@@ -57,10 +106,7 @@ TEST_PAGE_ON_DISK:
 	ADD HL,DE
 	LD A,(HL)
 	AND B				; Test bit: Z if 0, NZ if 1
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; SET_PAGE_ON_DISK: Mark page A as written to swap file in bitmap
@@ -104,10 +150,7 @@ SET_PAGE_ON_DISK:
 	LD A,(HL)
 	OR B				; Set bit
 	LD (HL),A
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; CALC_PAGE_SLOT_COUNT: Determine number of active 128-byte slots in page A
@@ -290,10 +333,7 @@ CLEANUP_SWAP_FILE:
 	XOR A
 	LD (SWAP_ACTIVE),A
 
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; FLUSH_BANK_TO_SWAP: Flush Far RAM bank B to $$$SE$$$.SWP on disk
@@ -357,32 +397,18 @@ FBTS_SLOT_LOOP:
 	LD (SWAP_FCB+35),A		; r2
 
 	; SYSSETCPY: D = CPM_USER_BANK, E = SWAP_BNK_ID, HL = 128
-	PUSH IX
-	LD B,0F4H			; SYSSETCPY
 	LD A,(CPM_USER_BANK)
 	LD D,A
 	LD A,(SWAP_BNK_ID)
 	LD E,A
 	LD HL,FAR_SLOT_SIZE		; 128 bytes
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 
 	; Copy slot from Far RAM offset HL to local SWAP_IO_BUF
 	POP HL				; HL = Far RAM source offset
 	PUSH HL
 	LD DE,SWAP_IO_BUF
-	PUSH IX
-	LD B,0F5H			; SYSBNKCPY
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
 	; BDOS 34 (Write Random)
 	LD DE,SWAP_FCB
@@ -500,32 +526,18 @@ FPFS_SLOT_LOOP:
 
 FPFS_READ_OK:
 	; SYSSETCPY: D = SWAP_BNK_ID, E = CPM_USER_BANK, HL = 128
-	PUSH IX
-	LD B,0F4H			; SYSSETCPY
 	LD A,(SWAP_BNK_ID)
 	LD D,A
 	LD A,(CPM_USER_BANK)
 	LD E,A
 	LD HL,FAR_SLOT_SIZE		; 128 bytes
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 
 	; Copy slot from SWAP_IO_BUF into Far RAM offset
 	POP DE				; DE = Far RAM dest offset
 	PUSH DE
 	LD HL,SWAP_IO_BUF		; Local source buffer
-	PUSH IX
-	LD B,0F5H			; SYSBNKCPY
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
 	; Advance Far RAM offset by 128 for next slot
 	POP HL
@@ -890,11 +902,7 @@ IPS_NEXT_BANK:
 	CP MAX_FAR_BANKS
 	JR C,IPS_INIT_BANKS
 
-	POP HL
-	POP DE
-	POP BC
-	POP AF
-	RET
+	JP POP_HDBA_RET
 
 ;------------------------------------------------------------------------------
 ; WRITE_FAR_SLOT: Write 128-byte line from local memory to Far RAM slot
@@ -942,31 +950,17 @@ WRITE_FAR_SLOT:
 	LD (FAR_DEST_ADDR),HL
 
 	; SYSSETCPY: D = Dest Bank, E = Src Bank, HL = 128
-	PUSH IX
-	LD B,0F4H			; SYSSETCPY
 	LD A,(FAR_DEST_BANK)
 	LD D,A
 	LD A,(CPM_USER_BANK)
 	LD E,A
 	LD HL,FAR_SLOT_SIZE		; 128 bytes
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 
 	; SYSBNKCPY: HL = Src Addr, DE = Dest Addr
 	LD HL,(FAR_LOCAL_ADDR)
 	LD DE,(FAR_DEST_ADDR)
-	PUSH IX
-	LD B,0F5H			; SYSBNKCPY
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
 	POP HL
 	POP DE
@@ -1027,31 +1021,17 @@ READ_FAR_SLOT:
 	LD (FAR_SRC_ADDR),HL
 
 	; SYSSETCPY: D = Dest Bank (CPM_USER_BANK), E = Src Bank, HL = 128
-	PUSH IX
-	LD B,0F4H			; SYSSETCPY
 	LD A,(CPM_USER_BANK)
 	LD D,A
 	LD A,(FAR_SRC_BANK)
 	LD E,A
 	LD HL,FAR_SLOT_SIZE		; 128 bytes
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 
 	; SYSBNKCPY: HL = Far Src Addr, DE = Local Dest Addr
 	LD HL,(FAR_SRC_ADDR)
 	LD DE,(FAR_LOCAL_ADDR)
-	PUSH IX
-	LD B,0F5H			; SYSBNKCPY
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
 	POP HL
 	POP DE
@@ -1121,10 +1101,7 @@ WFSL_WRITE:
 	PUSH HL
 	LD HL,FAR_IO_BUF
 	CALL WRITE_FAR_SLOT
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; WRITE_FAR_LINE: Write null-terminated line to document line BC slot chain
@@ -1260,10 +1237,7 @@ WFL_STRIDE_EOL:
 	CALL FREE_LINE_CHAIN
 
 WFL_ALL_DONE:
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; READ_FAR_LINE_MAX: Read line from document line BC up to HL max bytes
@@ -1348,10 +1322,7 @@ RFLM_DONE:
 	LD DE,(FAR_DEST_LINE_PTR)
 	XOR A
 	LD (DE),A			; Guarantee null terminator
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; READ_FAR_LINE: Read line for local LINE_STORAGE cache slot

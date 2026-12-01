@@ -133,7 +133,7 @@ CHECK_FCB_IS_HIBERNATED:
 	LD A,(CURRENT_DEFAULT_DRIVE)
 	INC A
 CFIH_HAVE_DRV:
-	JP CHECK_TARGET_DRIVE_UNAVAILABLE
+	JR CHECK_TARGET_DRIVE_UNAVAILABLE
 
 
 ;------------------------------------------------------------------------------
@@ -777,7 +777,7 @@ LF_OOM_HANDLE:
 	POP HL
 	LD A,1
 	LD (FILE_IS_TRUNCATED),A
-	JP FILE_LOAD_DONE
+	JR FILE_LOAD_DONE
 
 NEXT_BYTE_IN_SECTOR:
 	INC HL
@@ -829,7 +829,7 @@ LOAD_FINISH:
 	LD HL,(DOC_TOTAL_LINES)
 	LD A,H
 	OR L
-	JP NZ,LOAD_INIT_CACHE
+	JR NZ,LOAD_INIT_CACHE
 	INC HL
 	LD (DOC_TOTAL_LINES),HL
 	; Write empty line to line 0 in Far RAM
@@ -911,7 +911,7 @@ DLS_TILDE_LOOP:
 	JR Z,DLS_SHOW_MODAL
 	LD DE,STR_POPUP_INSERT_TITLE
 DLS_SHOW_MODAL:
-	JP DRAW_PROGRESS_MODAL
+	JR DRAW_PROGRESS_MODAL
 
 ;------------------------------------------------------------------------------
 ; DRAW_PROGRESS_MODAL: Draw generic progress dialog modal frame
@@ -1192,9 +1192,7 @@ FPFL_CALC_PAD:
 
 	; Target offset = STR_POPUP_PROGRESS_FILE + 1 + left spaces
 	LD HL,STR_POPUP_PROGRESS_FILE+1
-	LD E,A
-	LD D,0
-	ADD HL,DE				; HL = destination in buffer
+	CALL ADD_HL_A
 
 	; Step 4: Copy C characters from PROGRESS_FILENAME_STR into HL
 	LD DE,PROGRESS_FILENAME_STR
@@ -1268,11 +1266,7 @@ ULP_NUM:
 	; Ensure cursor remains hidden at end of line counter
 	CALL TERM_HIDE_CURSOR
 
-	POP HL
-	POP DE
-	POP BC
-	POP AF
-	RET
+	JP POP_HDBA_RET
 
 ;------------------------------------------------------------------------------
 ; INIT_EMPTY_DOCUMENT: Initialize blank editor document state
@@ -1756,7 +1750,7 @@ DO_PARSE_AND_COMPARE:
 
 	; Restore original document WORK_FCB, user area, and FAT flag
 	CALL RESTORE_WORK_FCB_FROM_TEMP
-	JP RESET_OPEN_UI_STATE
+	JR RESET_OPEN_UI_STATE
 
 COMPARE_FILE_NOT_FOUND:
 	CALL RESTORE_WORK_FCB_FROM_TEMP
@@ -2159,7 +2153,7 @@ DPBI_POP2_AND_EOF:
 DPBI_POP_AND_EOF:
 	POP HL
 	POP BC
-	JP DPBI_HIT_EOF
+	JR DPBI_HIT_EOF
 
 DPBI_HANDLE_CR:
 	LD A,(SEEN_CR)
@@ -2528,7 +2522,7 @@ DO_SAVE_FILE_UI:
 	LD A,(FILE_IS_TRUNCATED)
 	OR A
 	JR Z,DO_SAVE_FILE_OK
-	JP SHOW_FILE_TRUNCATED_POPUP
+	JR SHOW_FILE_TRUNCATED_POPUP
 
 DO_SAVE_FILE_OK:
 	; Invalidate active line and flush dirty cache before directory
@@ -4010,7 +4004,7 @@ PDUP_CHECK_COLON:
 	INC HL
 	LD A,(HL)
 	CP ':'
-	JP Z,PDUP_LEN2			; ':' at HL+2 -> 2 chars before colon
+	JR Z,PDUP_LEN2			; ':' at HL+2 -> 2 chars before colon
 
 	INC HL
 	LD A,(HL)
@@ -4031,7 +4025,7 @@ PDUP_LEN1:
 	LD A,(HL)
 	CALL IS_DIGIT_CHAR
 	JR C,PDUP_L1_USER
-	JP PDUP_FAIL
+	JR PDUP_FAIL
 
 PDUP_L1_DRIVE:
 	LD (PREFIX_DRIVE),A
@@ -4059,14 +4053,14 @@ PDUP_LEN2:
 	LD A,(HL)
 	CALL IS_DIGIT_CHAR
 	JR C,PDUP_L2_DIGIT_FIRST
-	JP PDUP_FAIL
+	JR PDUP_FAIL
 
 PDUP_L2_LETTER_FIRST:
 	LD (PREFIX_DRIVE),A
 	INC HL				; Char 1
 	LD A,(HL)
 	CALL IS_DIGIT_CHAR
-	JP NC,PDUP_FAIL
+	JR NC,PDUP_FAIL
 	LD (PREFIX_USER),A
 	INC HL				; past Char 1
 	INC HL				; past ':'
@@ -4080,14 +4074,14 @@ PDUP_L2_DIGIT_FIRST:
 
 	LD A,(HL)
 	CALL IS_DIGIT_CHAR
-	JP NC,PDUP_FAIL
+	JR NC,PDUP_FAIL
 
 	DEC HL				; Char 0
 	LD D,(HL)
 	INC HL				; Char 1
 	LD E,(HL)
 	CALL PARSE_2DIGIT_USER
-	JP NC,PDUP_FAIL
+	JR NC,PDUP_FAIL
 	LD (PREFIX_USER),A
 	XOR A
 	LD (PREFIX_DRIVE),A
@@ -4104,7 +4098,7 @@ PDUP_L2_DIGIT_LETTER:
 	INC HL				; Char 1
 	INC HL				; past Char 1
 	INC HL				; past ':'
-	JP PDUP_SUCCESS
+	JR PDUP_SUCCESS
 
 ; Length 3 before colon: (HL-3), (HL-2), (HL-1)
 PDUP_LEN3:
@@ -4130,7 +4124,7 @@ PDUP_L3_LETTER_FIRST:
 	LD (PREFIX_USER),A
 	INC HL				; past Char 2
 	INC HL				; past ':'
-	JP PDUP_SUCCESS
+	JR PDUP_SUCCESS
 
 PDUP_L3_DIGIT_FIRST:
 	LD D,(HL)			; Char 0
@@ -4146,7 +4140,7 @@ PDUP_L3_DIGIT_FIRST:
 	LD (PREFIX_USER),A
 	INC HL				; past Char 2
 	INC HL				; past ':'
-	JP PDUP_SUCCESS
+	JR PDUP_SUCCESS
 
 PDUP_SUCCESS:
 	POP AF				; Discard saved initial HL
@@ -4671,7 +4665,7 @@ DISPLAY_SAVE_PROMPT:
 	CALL PRINT_SAVE_FMT_INFO
 	CALL RENDER_PROMPT_ESC_CANCEL
 	LD DE,STR_SAVE_PROMPT_TXT	; "Enter filename to save:"
-	JP FINISH_FILENAME_PROMPT
+	JR FINISH_FILENAME_PROMPT
 
 ;------------------------------------------------------------------------------
 ; PRINT_SAVE_FMT_INFO: Print active line ending format indicator string
@@ -5034,10 +5028,7 @@ CDSF_CHECK_GENERIC:
 CDSF_NOT_SWAP:
 	OR A				; Carry = 0: normal file
 CDSF_DONE:
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 STR_SWAP_FILE_MATCH:
 	DB "$$$SE$$$.SWP",0
@@ -5323,7 +5314,7 @@ NO_ROW_WRAP:
 	ADD HL,DE			; Next entry
 	POP BC
 	DEC B
-	JP NZ,DISPLAY_PAGE_LOOP
+	JR NZ,DISPLAY_PAGE_LOOP
 
 	; If row didn't end on a newline, print CRLF
 	LD A,(DIR_COL_COUNT)
@@ -5609,7 +5600,7 @@ LIBO_ADD:
 	LD L,A
 	LD A,(UI_CUR_ROW)
 	LD H,A
-	JP LOCATE_RC
+	JR LOCATE_RC
 
 ;------------------------------------------------------------------------------
 ; LOCATE_RC: Position terminal cursor with boundary clamping
@@ -5672,10 +5663,7 @@ LRC_COL_OK:
 	CALL PRINT_DEC_BYTE
 	LD A,'H'
 	CALL PUTC
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; READ_FILENAME_INPUT_PREFILLED: Interactive entry with prefilled filename
@@ -5746,7 +5734,7 @@ INPUT_GOT_ESC_BYTE:
 	JR Z,INPUT_HANDLE_CSI
 	CP 'O'
 	JR Z,INPUT_HANDLE_SS3
-	JP INPUT_CHAR_LOOP
+	JR INPUT_CHAR_LOOP
 
 INPUT_HANDLE_CSI:
 	CALL GET_KEY
@@ -5880,9 +5868,7 @@ CHECK_ENTER_KEY:
 
 	; Appending at end:
 	LD HL,INPUT_FILENAME_BUF
-	LD E,A
-	LD D,0
-	ADD HL,DE
+	CALL ADD_HL_A
 	LD A,(INPUT_CHAR_TEMP)
 	LD (HL),A
 	INC HL
@@ -5964,9 +5950,7 @@ INPUT_CURSOR_RIGHT:
 
 	; Advance cursor on screen by printing current character
 	LD HL,INPUT_FILENAME_BUF
-	LD E,A
-	LD D,0
-	ADD HL,DE
+	CALL ADD_HL_A
 	LD A,(HL)
 	CALL PUTC
 
@@ -6168,10 +6152,7 @@ RBFC_BS_LOOP:
 	DJNZ RBFC_BS_LOOP
 
 RBFC_DONE:
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; INPUT_MOVE_CURSOR_TO_END: Advance hardware cursor to end of input string
@@ -6204,9 +6185,7 @@ INPUT_MOVE_CURSOR_TO_END:
 	LD B,A
 	LD A,(INPUT_CURSOR_POS)
 	LD HL,INPUT_FILENAME_BUF
-	LD E,A
-	LD D,0
-	ADD HL,DE
+	CALL ADD_HL_A
 IMCTE_LOOP:
 	LD A,(HL)
 	CALL PUTC
@@ -6274,7 +6253,7 @@ INPUT_ENTER:
 	RET
 
 INPUT_ENTER_EMPTY:
-	JP INPUT_CANCEL
+	JR INPUT_CANCEL
 
 ;------------------------------------------------------------------------------
 ; Directory Highlight Bar Navigation Mode (Tab from Filename Text Box)
@@ -6862,7 +6841,7 @@ SHOW_BROWSER_ALERT:
 SHOW_BROWSER_ERR_MODAL:
 	LD C,2
 	CALL FORMAT_MODAL_MSG
-	JP SHOW_BROWSER_ALERT
+	JR SHOW_BROWSER_ALERT
 
 SHOW_DEL_FILE_FAILED:
 	LD HL,STR_DEL_FAIL_PFX
@@ -7315,25 +7294,25 @@ BPI_HANDLE_CSI:
 	JR Z,BPI_CSI_END
 	CP '8'
 	JR Z,BPI_CSI_END
-	JP BPI_DRAIN_ESC
+	JR BPI_DRAIN_ESC
 
 BPI_CSI_DEL:
 	CALL GET_KEY
 	CP '~'
 	JP Z,BPI_DELETE
-	JP BPI_DRAIN_ESC
+	JR BPI_DRAIN_ESC
 
 BPI_CSI_HOME:
 	CALL GET_KEY
 	CP '~'
 	JP Z,BPI_HOME
-	JP BPI_DRAIN_ESC
+	JR BPI_DRAIN_ESC
 
 BPI_CSI_END:
 	CALL GET_KEY
 	CP '~'
 	JP Z,BPI_END
-	JP BPI_DRAIN_ESC
+	JR BPI_DRAIN_ESC
 
 BPI_CONFIRM:
 	LD A,(REN_INPUT_LEN)
@@ -7922,11 +7901,7 @@ DHF_MULTI:
 DHF_PRINT:
 	CALL PRINT_STR
 	CALL TERM_CLEAR_EOL
-	POP HL
-	POP DE
-	POP BC
-	POP AF
-	RET
+	JP POP_HDBA_RET
 
 RESTORE_TEXTBOX_FOOTER:
 	PUSH AF
@@ -7941,11 +7916,7 @@ RESTORE_TEXTBOX_FOOTER:
 	CALL PRINT_DIR_PREFIX
 	LD DE,STR_ESC_CANCEL_TXT
 	CALL PRINT_STR
-	POP HL
-	POP DE
-	POP BC
-	POP AF
-	RET
+	JP POP_HDBA_RET
 
 DRAW_TAB_MODE_HINT:
 	PUSH DE
@@ -7998,7 +7969,7 @@ DHO_COPY_DONE:
 	CALL REFRESH_BOX_FROM_CURSOR
 	LD A,(INPUT_BUF_LEN)
 	LD (INPUT_CURSOR_POS),A
-	JP PREP_HL_CELL
+	JR PREP_HL_CELL
 
 PREP_HL_CELL:
 	; Locate cursor at (DIR_HL_INDEX) grid cell and format entry into
@@ -8388,7 +8359,7 @@ SAVE_BLK_DRIVE_OK:
 
 	LD A,(WORK_FCB+1)
 	CP ' '
-	JP NZ,DO_SAVE_BLK_EXISTING
+	JR NZ,DO_SAVE_BLK_EXISTING
 
 	; Zero entire WORK_FCB (36 bytes)
 	LD HL,WORK_FCB
@@ -8462,10 +8433,10 @@ SBF_NON_EMPTY:
 	LD DE,(BLOCK_END_ROW)
 	LD A,H
 	CP D
-	JP NZ,SBF_MULTILINE
+	JR NZ,SBF_MULTILINE
 	LD A,L
 	CP E
-	JP NZ,SBF_MULTILINE
+	JR NZ,SBF_MULTILINE
 
 	;---------------------------------------------------------------------
 	; Single-Line Block
@@ -8673,11 +8644,7 @@ INIT_SAVE_PROGRESS:
 	LD (LOAD_PROGRESS_COUNT),A
 	LD DE,STR_POPUP_SAVING_TITLE
 	CALL DRAW_PROGRESS_MODAL
-	POP HL
-	POP DE
-	POP BC
-	POP AF
-	RET
+	JP POP_HDBA_RET
 
 ;------------------------------------------------------------------------------
 ; TICK_SAVE_PROGRESS: Advance save progress counter and update progress bar
@@ -8807,7 +8774,7 @@ SAVE_DRIVE_OK:
 
 	LD A,(WORK_FCB+1)
 	CP ' '
-	JP NZ,DO_SAVE_EXISTING
+	JR NZ,DO_SAVE_EXISTING
 
 	; Zero entire WORK_FCB (36 bytes)
 	LD HL,WORK_FCB
@@ -8859,12 +8826,12 @@ SAVE_LINE_LOOP:
 	LD HL,(DOC_TOTAL_LINES)
 	LD A,H
 	CP B
-	JP C,SAVE_FLUSH_REMAINDER
-	JP NZ,DO_SAVE_LINE
+	JR C,SAVE_FLUSH_REMAINDER
+	JR NZ,DO_SAVE_LINE
 	LD A,L
 	CP C
-	JP Z,SAVE_FLUSH_REMAINDER
-	JP C,SAVE_FLUSH_REMAINDER
+	JR Z,SAVE_FLUSH_REMAINDER
+	JR C,SAVE_FLUSH_REMAINDER
 
 DO_SAVE_LINE:
 	PUSH BC				; BC = document line index
@@ -8911,14 +8878,14 @@ SAVE_LINE_END:
 	CALL TICK_SAVE_PROGRESS
 	POP BC
 	INC BC
-	JP SAVE_LINE_LOOP
+	JR SAVE_LINE_LOOP
 
 SAVE_FLUSH_REMAINDER:
 	; Pad remaining bytes in sector with ^Z (0x1A)
 PAD_SECTOR_LOOP:
 	LD A,(DMA_BYTES_LEFT)
 	CP 128
-	JP Z,CLOSE_OUTPUT_FILE
+	JR Z,CLOSE_OUTPUT_FILE
 	LD A,26
 	CALL WRITE_BYTE_TO_DMA
 	JP PAD_SECTOR_LOOP
@@ -9044,11 +9011,7 @@ DEC_WORD_LOOP:
 	OR L
 	JR NZ,DEC_WORD_LOOP
 	CALL PRINT_STR
-	POP HL
-	POP DE
-	POP BC
-	POP AF
-	RET
+	JP POP_HDBA_RET
 
 ;------------------------------------------------------------------------------
 ; DIV_HL_10: Compute 16-bit divide and modulo by 10 (HL = HL / 10, A = HL % 10)
