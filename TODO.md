@@ -674,6 +674,33 @@ have been resolved and archived.
       `tests/test_bug_2_1_36.py` (8/8 steps pass) and 75-step regression suite
       `tests/test_editor_headless.py`.
 
+  - [x] **Bug 2.1.37: `WORDCNT.OVL` Missing Relocation Bitmap Crashes `SE.COM`
+    to CP/M Prompt [FIXED]**:
+    - *Hardware / Platform*: RC2014 (Z80 / RomWBW CP/M 2.2) / CP/M 2.2 & 3.0.
+    - *Reference*: `plugins/build_plugins.py`, `plugins/wordcnt.asm`,
+      `plugins/PLUGIN_ABI.md`.
+    - *Symptom*: Invoking `WORDCNT.OVL` from the Editor Context Plugin Menu
+      (`Ctrl+P` -> `WORDCNT`) on physical RC2014 hardware immediately
+      terminates `SE.COM` without printing the exit banner, warm-booting
+      directly to CP/M (`\r\nJ>`) and silently discarding unsaved edits.
+    - *Root Cause*: `plugins/wordcnt.asm` is assembled at `ORG 0100H` using
+      absolute jump/call/data addresses (`JP DO_WORDCNT_EXECUTE`,
+      `CALL FORMAT_DEC_5`, `LD HL,WORDCNT_STAT_TABLE`), yet
+      `plugins/build_plugins.py` builds `WORDCNT.OVL` from only a single
+      `0100H` binary (`wordcnt.bin`) without a `0200H` twin. Consequently,
+      `mkprl.py` emits an unrelocated `.OVL` (`Reloc: N/A`) while tagging it
+      `--ovl --tpa --far`. When `SE.COM` loads `WORDCNT.OVL` into a Far RAM
+      bank or TPA overlay slot and calls `ENTRY`, `JP 0x0109` jumps straight
+      into `SE.COM` TPA code and triggers a CP/M warm boot.
+    - *Resolution*: Updated `plugins/build_plugins.py` to assemble both
+      `wordcnt_100.bin` (`ORG 0100H`) and `wordcnt_200.bin` (`ORG 0200H`) and
+      package `WORDCNT.OVL` via `mkprl.py` with full page relocation
+      (**101 relocations**, 1,748 B, +2,770 B slot headroom). Verified with
+      `check_plugin.py --all` (15/15 PASS), `build_all_variants.py` (18/18
+      PASS), and live on physical RC2014 hardware (`SE DOCA.TXT` -> `Ctrl+P`
+      -> `WORDCNT.OVL` modal summary -> hierarchical return to `Ctrl+P` ->
+      `ESC` back to editor -> `ROT13.PRL`).
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
