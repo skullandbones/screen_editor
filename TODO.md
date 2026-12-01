@@ -58,11 +58,11 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (38 Bugs Resolved;
+- **Status**: Active / 0 Open (39 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13, 2.1.14, 2.1.16, 2.1.17, 2.1.18, 2.1.19, 2.1.21, 2.1.22,
   2.1.23, 2.1.24, 2.1.25, 2.1.26, 2.1.27, 2.1.28, 2.1.29, 2.1.30, 2.1.31,
-  2.1.32, 2.1.33, 2.1.34, 2.1.35, 2.1.36, 2.1.37, 2.1.38 Fixed).
+  2.1.32, 2.1.33, 2.1.34, 2.1.35, 2.1.36, 2.1.37, 2.1.38, 2.1.39 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -700,7 +700,31 @@ have been resolved and archived.
       PASS), and live on physical RC2014 hardware (`SE DOCA.TXT` -> `Ctrl+P`
       -> `WORDCNT.OVL` modal summary -> hierarchical return to `Ctrl+P` ->
       `ESC` back to editor -> `ROT13.PRL`).
-  - [x] **Bug 2.1.38: Plugin Manager Status Label (`[Ready]` vs `[RESIDENT]`) &
+  - [x] **Bug 2.1.38: `SEC.COM` Missing Host API Vectors `+110`/`+113` Causes
+    Hard `+++ BAD INT` Hardware Crash on `DIFF.PRL` [FIXED]**:
+    - *Hardware / Platform*: RC2014 (Z80 / RomWBW CP/M 2.2) — `SEC.COM`.
+    - *Reference*: `src/hal/cpm/hal_cpm_memory.c`, `src/core/plugin_mgr.c`,
+      `src/core/plugin_tramp.asm`, `plugins/diff.asm`.
+    - *Symptom*: Invoking `DIFF.PRL` (resident or dynamic) from `SEC.COM` on
+      physical RC2014 hardware immediately triggers an infinite RomWBW HBIOS
+      fatal interrupt panic (`+++ BAD INT @054B[...:A99C:...]`) that corrupts
+      CP/M/HBIOS state until a hardware power cycle.
+    - *Root Cause*: `_g_plugin_host_api` in `src/hal/cpm/hal_cpm_memory.c`
+      ends at offset `+108` (`_g_doc_fat_path`) and lacks the `+110`
+      (`TRAMP_COMPARE_PLUGIN_UI`) and `+113` (`TRAMP_SAVE_ACTIVE_FILE`) jump
+      vectors required by `DIFF.PRL`. Offset `+110` (`$A99C`) lands directly
+      on `_tramp_enter_user_bank`, switching the lower 32 KB bank back to
+      user bank (`0x80`), executing `EI`, and returning into `SEC.COM` code
+      at `DIFF.PRL`'s return address (`0x054B`).
+    - *Resolution*: Bumped `_g_plugin_host_api` version to `0130h`, added
+      `+110` (`_tramp_compare_plugin_ui`) and `+113`
+      (`_tramp_save_active_file`) trampolines in `src/hal/cpm/hal_cpm_memory.c`,
+      and implemented `host_c_compare_plugin_ui()` and
+      `host_c_save_active_file()` in `src/core/plugin_mgr.c`. Rebuilt `SEC.COM`
+      (51,777 B, +170 B CCP headroom below `0xD000`) and verified live on
+      physical RC2014 hardware (`SEC DOCA.TXT` -> `Ctrl+P` -> dynamic
+      `WORDCNT.OVL` -> dynamic `DIFF.PRL` vs `OTHER.TXT` -> clean exit to `J>`).
+  - [x] **Bug 2.1.39: Plugin Manager Status Label (`[Ready]` vs `[RESIDENT]`) &
     Right-Hand Column Misalignment [FIXED]**:
     - *Reference*: `plugins/plugin.asm` (`FORMAT_PLUGIN_SLOT_ROW`,
       `STR_PLUG_EMPTY_ROW`, `STR_PLUG_STAT_RESIDENT`, `STR_PLUG_STAT_DYN`) and
