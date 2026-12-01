@@ -752,6 +752,31 @@ have been resolved and archived.
       `test_cpm_dynamic_plugins.py` (PASS), and `build_all_variants.py`
       (18/18 PASS).
 
+  - [x] **Bug 2.1.39: `DIFF.PRL` Unsanitized TAB & Control Characters Corrupt
+    Center Divider Alignment in `120x40` & `80x24` [FIXED]**:
+    - *Hardware / Platform*: RC2014 (Z80 / RomWBW CP/M 2.2) — `DIFF.PRL`.
+    - *Reference*: `plugins/diff.asm` (`RLA_TEXT_LOOP`, `RLM_PRINT_CHAR`,
+      `RRA_TEXT_LOOP`, `RRM_PRINT_CHAR`, `EPT_LOOP`, `PUTC_DIFF_CHAR`),
+      `docs/UI_UX_DESIGN.md`.
+    - *Symptom*: Discovered during a 1-hour (`62.9 min`, 756 frames) physical
+      RC2014 HIL visual framebuffer audit in `120x40` and `80x24` modes.
+      Comparing files containing TAB (`0x09`) bytes shifts the center `|`
+      divider right by `+7` to `+54` columns (bleeding Doc B past column 120),
+      and comparing files containing control characters (`0x01..0x1F`, e.g.,
+      `0x08` BS, `0x07` BEL) shifts the divider left by `-1` to `-5` columns.
+    - *Root Cause*: All five document-text rendering loops in `plugins/diff.asm`
+      emit raw document bytes directly via `HOST_PUTC` while decrementing the
+      fixed `PANE_WIDTH` column counter by 1 per byte. Terminal hardware TAB
+      stops expand `0x09` up to 8 columns, zero-width control bytes advance
+      0 columns, and `0x08` (BS) moves the cursor left by 1 column.
+    - *Resolution*: Added `PUTC_DIFF_CHAR` in `plugins/diff.asm` mapping `0x09`
+      (TAB) to `' '` and non-printable bytes (`< 0x20` or `>= 0x7F`) to `'.'`,
+      and routed all five pane text emission loops through it. Rebuilt
+      `DIFF.PRL` (24,747 B program, +8,021 B slot headroom, 1,075 relocations,
+      `check_plugin.py --all` 15/15 PASS) and verified live on physical RC2014
+      hardware across `TABS_A/B` and `CTRL_A/B` in both `120x40` and `80x24`
+      with 0 divider misalignments (100% locked at col 59 / col 39).
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted

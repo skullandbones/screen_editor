@@ -2975,7 +2975,7 @@ RLA_TEXT_LOOP:
 	OR	A
 	JR	Z,RLA_DONE
 	LD	A,(HL)
-	CALL	HOST_PUTC
+	CALL	PUTC_DIFF_CHAR
 	INC	HL
 	DEC	BC
 	DEC	D
@@ -3045,7 +3045,7 @@ RLM_PRINT_CHAR:
 	LD	DE,(DIFF_CHAR_IDX)
 	ADD	HL,DE
 	LD	A,(HL)
-	CALL	HOST_PUTC
+	CALL	PUTC_DIFF_CHAR
 
 	LD	HL,(DIFF_CHAR_IDX)
 	INC	HL
@@ -3137,7 +3137,7 @@ RRA_TEXT_LOOP:
 	OR	A
 	JR	Z,RRA_DONE
 	LD	A,(HL)
-	CALL	HOST_PUTC
+	CALL	PUTC_DIFF_CHAR
 	INC	HL
 	DEC	BC
 	DEC	D
@@ -3207,7 +3207,7 @@ RRM_PRINT_CHAR:
 	LD	DE,(DIFF_CHAR_IDX)
 	ADD	HL,DE
 	LD	A,(HL)
-	CALL	HOST_PUTC
+	CALL	PUTC_DIFF_CHAR
 
 	LD	HL,(DIFF_CHAR_IDX)
 	INC	HL
@@ -3265,7 +3265,7 @@ EPT_LOOP:
 	OR	A
 	RET	Z
 	LD	A,(HL)
-	CALL	HOST_PUTC
+	CALL	PUTC_DIFF_CHAR
 	INC	HL
 	DEC	BC
 	DEC	D
@@ -3280,6 +3280,27 @@ EPT_PAD_LOOP:
 	CALL	HOST_PUTC
 	DJNZ	EPT_PAD_LOOP
 	RET
+
+;------------------------------------------------------------------------------
+; PUTC_DIFF_CHAR: Emit a single sanitized document character (strictly 1 col)
+;   - 0x09 (TAB)           -> ' ' (preserves 1-col byte-aligned diff grid)
+;   - 0x00..0x1F, 0x7F..FF -> '.' (prevents BS/control cursor shifts)
+;   - 0x20..0x7E           -> emitted as-is
+;------------------------------------------------------------------------------
+PUTC_DIFF_CHAR:
+	CP	09H
+	JR	NZ,PDC_NOT_TAB
+	LD	A,' '
+	JP	HOST_PUTC
+PDC_NOT_TAB:
+	CP	20H
+	JR	C,PDC_NONPRINT
+	CP	7FH
+	JR	C,PDC_EMIT
+PDC_NONPRINT:
+	LD	A,'.'
+PDC_EMIT:
+	JP	HOST_PUTC
 
 ; Inverse video state managers
 SET_INV_ON:
