@@ -16,6 +16,7 @@ on physical 512 KB RC2014 CP/M hardware (Drive J:=IDE0:37):
      real-time Far RAM bank release back to Free: 64 KB and Free: 96 KB.
 """
 
+import argparse
 import os
 import sys
 import time
@@ -26,6 +27,7 @@ repo_root = os.path.dirname(os.path.dirname(os.path.dirname(
 if repo_root not in sys.path:
     sys.path.insert(0, repo_root)
 
+from tests.hil.cpnet_deployer import add_transport_args, deploy_hil_files
 from tests.hil.serial_driver import SerialDriver
 from tests.hil.rc2014_controller import RC2014Controller
 from tests.hil.xmodem_transfer import XModemDeployer
@@ -95,6 +97,8 @@ def unload_slot_in_mgr(ser: SerialDriver, slot_digit: str,
 
 def run_tier7_plugin_lifecycle(
     endpoint: str = "tcp://172.19.0.1:7001",
+    transport: str = "xmodem",
+    aux_endpoint: str = "tcp://172.19.0.1:7002",
 ) -> bool:
     print("=" * 62, flush=True)
     print("   RC2014 HIL Tier 7: Resident vs. Dynamic Plugin Lifecycle",
@@ -134,7 +138,15 @@ def run_tier7_plugin_lifecycle(
     with open(cfg_path, "wb") as fp:
         fp.write(cfg_empty)
 
-    if not deployer.send_file(cfg_path, erase=True):
+    if not deploy_hil_files(
+        ser,
+        ctrl,
+        [cfg_path],
+        transport=transport,
+        aux_endpoint=aux_endpoint,
+        target_drive="J:",
+        restore_tpa=True,
+    ):
         print("[-] Step 2: Failed deploying empty PLUGIN.CFG.", flush=True)
         ser.close()
         return False
@@ -375,4 +387,14 @@ def run_tier7_plugin_lifecycle(
 
 
 if __name__ == "__main__":
-    sys.exit(0 if run_tier7_plugin_lifecycle() else 1)
+    parser = argparse.ArgumentParser(
+        description="RC2014 HIL Tier 7: Resident/Dynamic Plugin Lifecycle."
+    )
+    add_transport_args(parser)
+    args = parser.parse_args()
+    ok = run_tier7_plugin_lifecycle(
+        endpoint=args.endpoint,
+        transport=args.transport,
+        aux_endpoint=args.aux_endpoint,
+    )
+    sys.exit(0 if ok else 1)

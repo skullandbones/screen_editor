@@ -6,6 +6,7 @@ launches the binary over the live serial link with hardware flow control,
 verifies VT100 editor rendering, and confirms clean exit returning to J>.
 """
 
+import argparse
 import os
 import sys
 import time
@@ -15,14 +16,20 @@ repo_root = os.path.dirname(os.path.dirname(os.path.dirname(
 )))
 sys.path.insert(0, repo_root)
 
+from tests.hil.cpnet_deployer import add_transport_args, deploy_hil_files
 from tests.hil.serial_driver import SerialDriver
 from tests.hil.rc2014_controller import RC2014Controller
-from tests.hil.xmodem_transfer import XModemDeployer
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="RC2014 HIL Tier 3: Binary Deployment & Smoke Test."
+    )
+    add_transport_args(parser)
+    args = parser.parse_args()
+
     t0 = time.time()
-    endpoint = "tcp://172.19.0.1:7001"
+    endpoint = args.endpoint
     repo_root = os.path.dirname(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__)
     )))
@@ -60,10 +67,17 @@ def main() -> int:
     print("[+] Step 2: Synchronized at Drive J: prompt (J>).", flush=True)
 
     # Step 3: Deploy SE.COM to Drive J:
-    print("[*] Step 3: Deploying SE.COM to Drive J: via XMODEM-1K...",
-          flush=True)
-    deployer = XModemDeployer(drv, target_drive="J:", xm_drive="A:")
-    ok = deployer.send_file(se_binary, erase=True)
+    print(f"[*] Step 3: Deploying SE.COM to Drive J: via "
+          f"{args.transport.upper()}...", flush=True)
+    ok = deploy_hil_files(
+        drv,
+        controller,
+        [se_binary],
+        transport=args.transport,
+        aux_endpoint=args.aux_endpoint,
+        target_drive="J:",
+        restore_tpa=True,
+    )
     if not ok:
         print("[-] Step 3: Deployment of SE.COM failed.", flush=True)
         drv.close()

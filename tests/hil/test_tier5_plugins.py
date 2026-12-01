@@ -13,6 +13,7 @@ Validates dynamic loading and execution of DIFF.PRL in physical Far RAM
      DOCA.TXT over XMODEM, and asserts exact merged line fidelity.
 """
 
+import argparse
 import os
 import sys
 import time
@@ -23,6 +24,11 @@ repo_root = os.path.dirname(os.path.dirname(os.path.dirname(
 if repo_root not in sys.path:
     sys.path.insert(0, repo_root)
 
+from tests.hil.cpnet_deployer import (
+    add_transport_args,
+    deploy_hil_files,
+    pull_hil_file,
+)
 from tests.hil.serial_driver import SerialDriver
 from tests.hil.rc2014_controller import RC2014Controller
 from tests.hil.xmodem_transfer import XModemDeployer
@@ -74,7 +80,11 @@ def prepare_test_files(scratch_dir: str):
     return doca_path, other_path, cfg_path
 
 
-def run_tier5_plugin_test(endpoint: str = "tcp://172.19.0.1:7001") -> bool:
+def run_tier5_plugin_test(
+    endpoint: str = "tcp://172.19.0.1:7001",
+    transport: str = "xmodem",
+    aux_endpoint: str = "tcp://172.19.0.1:7002",
+) -> bool:
     print("=" * 60, flush=True)
     print("   RC2014 HIL Tier 5: Far RAM Plugin Execution (DIFF.PRL)",
           flush=True)
@@ -123,11 +133,18 @@ def run_tier5_plugin_test(endpoint: str = "tcp://172.19.0.1:7001") -> bool:
     doca_path, other_path, cfg_path = prepare_test_files(scratch_dir)
 
     deploy_list = [plug_prl, diff_prl, cfg_path, doca_path, other_path]
-    for fpath in deploy_list:
-        if not deployer.send_file(fpath, erase=True):
-            print(f"[-] Step 3: Failed deploying {fpath} to J:.", flush=True)
-            ser.close()
-            return False
+    if not deploy_hil_files(
+        ser,
+        ctrl,
+        deploy_list,
+        transport=transport,
+        aux_endpoint=aux_endpoint,
+        target_drive="J:",
+        restore_tpa=True,
+    ):
+        print("[-] Step 3: Failed deploying Tier 5 files to J:.", flush=True)
+        ser.close()
+        return False
     print("[+] Step 3: All plugin binaries and test files deployed to J:.",
           flush=True)
 
@@ -333,12 +350,21 @@ def run_tier5_plugin_test(endpoint: str = "tcp://172.19.0.1:7001") -> bool:
     print("[+] Step 8: Merged document saved and SE exited cleanly.",
           flush=True)
 
-    # Step 9: Retrieve DOCA.TXT over XMODEM and audit merged content
-    print("[*] Step 9: Retrieving DOCA.TXT from J: and verifying merge...",
-          flush=True)
+    # Step 9: Retrieve DOCA.TXT and audit merged content
+    print(f"[*] Step 9: Retrieving DOCA.TXT from J: via "
+          f"{transport.upper()}...", flush=True)
     saved_doca = os.path.join(scratch_dir, "DOCA_MERGED.TXT")
-    if not receive_file_xmodem(deployer, "DOCA.TXT", saved_doca):
-        print("[-] Step 9: Failed to receive DOCA.TXT via XMODEM.", flush=True)
+    if not pull_hil_file(
+        ser,
+        deployer,
+        "DOCA.TXT",
+        saved_doca,
+        receive_file_xmodem,
+        transport=transport,
+        aux_endpoint=aux_endpoint,
+        target_drive="J:",
+    ):
+        print("[-] Step 9: Failed to receive DOCA.TXT.", flush=True)
         ser.close()
         return False
 
@@ -363,5 +389,14 @@ def run_tier5_plugin_test(endpoint: str = "tcp://172.19.0.1:7001") -> bool:
 
 
 if __name__ == "__main__":
-    ok = run_tier5_plugin_test()
+    parser = argparse.ArgumentParser(
+        description="RC2014 HIL Tier 5: Far RAM Plugin Execution (DIFF.PRL)."
+    )
+    add_transport_args(parser)
+    args = parser.parse_args()
+    ok = run_tier5_plugin_test(
+        endpoint=args.endpoint,
+        transport=args.transport,
+        aux_endpoint=args.aux_endpoint,
+    )
     sys.exit(0 if ok else 1)

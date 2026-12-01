@@ -7,6 +7,7 @@ navigate, and save large text files (16KB to 32KB) directly to CompactFlash
 Drive J: (slice 37, IDE0:37) with 100% byte fidelity and zero ghost extents.
 """
 
+import argparse
 import os
 import sys
 import time
@@ -17,6 +18,11 @@ repo_root = os.path.dirname(os.path.dirname(os.path.dirname(
 if repo_root not in sys.path:
     sys.path.insert(0, repo_root)
 
+from tests.hil.cpnet_deployer import (
+    add_transport_args,
+    deploy_hil_files,
+    pull_hil_file,
+)
 from tests.hil.serial_driver import SerialDriver
 from tests.hil.rc2014_controller import RC2014Controller
 from tests.hil.xmodem_transfer import XModemDeployer
@@ -131,7 +137,11 @@ def receive_file_xmodem(deployer: XModemDeployer, cpm_filename: str,
     return True
 
 
-def run_tier4_storage_test(endpoint: str = "tcp://172.19.0.1:7001") -> bool:
+def run_tier4_storage_test(
+    endpoint: str = "tcp://172.19.0.1:7001",
+    transport: str = "xmodem",
+    aux_endpoint: str = "tcp://172.19.0.1:7002",
+) -> bool:
     print("=" * 60, flush=True)
     print("   RC2014 HIL Tier 4: Physical Storage Fidelity Test", flush=True)
     print("=" * 60, flush=True)
@@ -176,8 +186,16 @@ def run_tier4_storage_test(endpoint: str = "tcp://172.19.0.1:7001") -> bool:
         print(f"[*] Generated {orig_file}: {target_bytes} B, {total_lines} "
               f"lines.", flush=True)
 
-        # Deploy file to Drive J: over XMODEM
-        if not deployer.send_file(orig_file, erase=True):
+        # Deploy file to Drive J:
+        if not deploy_hil_files(
+            ser,
+            ctrl,
+            [orig_file],
+            transport=transport,
+            aux_endpoint=aux_endpoint,
+            target_drive="J:",
+            restore_tpa=True,
+        ):
             print(f"[-] Step {idx}: Failed deploying {filename} to J:.",
                   flush=True)
             ser.close()
@@ -268,10 +286,19 @@ def run_tier4_storage_test(endpoint: str = "tcp://172.19.0.1:7001") -> bool:
         print(f"[+] Step {idx}e: Exited editor cleanly to J> prompt.",
               flush=True)
 
-        # Retrieve saved file via XMODEM
-        print(f"[*] Step {idx}f: Receiving {filename} from J: via XMODEM...",
-              flush=True)
-        if not receive_file_xmodem(deployer, filename, saved_file):
+        # Retrieve saved file via configured transport
+        print(f"[*] Step {idx}f: Receiving {filename} from J: via "
+              f"{transport.upper()}...", flush=True)
+        if not pull_hil_file(
+            ser,
+            deployer,
+            filename,
+            saved_file,
+            receive_file_xmodem,
+            transport=transport,
+            aux_endpoint=aux_endpoint,
+            target_drive="J:",
+        ):
             print(f"[-] Step {idx}f: Failed to receive {filename}.",
                   flush=True)
             ser.close()
@@ -302,5 +329,14 @@ def run_tier4_storage_test(endpoint: str = "tcp://172.19.0.1:7001") -> bool:
 
 
 if __name__ == "__main__":
-    success = run_tier4_storage_test()
+    parser = argparse.ArgumentParser(
+        description="RC2014 HIL Tier 4: Physical Storage Fidelity Test."
+    )
+    add_transport_args(parser)
+    args = parser.parse_args()
+    success = run_tier4_storage_test(
+        endpoint=args.endpoint,
+        transport=args.transport,
+        aux_endpoint=args.aux_endpoint,
+    )
     sys.exit(0 if success else 1)

@@ -15,6 +15,7 @@ RC2014 CP/M hardware (Drive J:=IDE0:37):
      DIALECT.ASM, saves to CF, downloads via XMODEM, and asserts conversion.
 """
 
+import argparse
 import os
 import sys
 import time
@@ -25,6 +26,11 @@ repo_root = os.path.dirname(os.path.dirname(os.path.dirname(
 if repo_root not in sys.path:
     sys.path.insert(0, repo_root)
 
+from tests.hil.cpnet_deployer import (
+    add_transport_args,
+    deploy_hil_files,
+    pull_hil_file,
+)
 from tests.hil.serial_driver import SerialDriver
 from tests.hil.rc2014_controller import RC2014Controller
 from tests.hil.xmodem_transfer import XModemDeployer
@@ -86,6 +92,8 @@ def prepare_tier8_files(scratch_dir: str):
 
 def run_tier8_plugins_deep(
     endpoint: str = "tcp://172.19.0.1:7001",
+    transport: str = "xmodem",
+    aux_endpoint: str = "tcp://172.19.0.1:7002",
 ) -> bool:
     print("=" * 64, flush=True)
     print("   RC2014 HIL Tier 8: 8K Plugins Deep Functional & Persistence",
@@ -119,11 +127,18 @@ def run_tier8_plugins_deep(
     cfg_path, messy_path, demo_path, dialect_path = prepare_tier8_files(
         scratch_dir
     )
-    for fpath in (cfg_path, messy_path, demo_path, dialect_path):
-        if not deployer.send_file(fpath, erase=True):
-            print(f"[-] Step 2: Failed deploying {fpath}.", flush=True)
-            ser.close()
-            return False
+    if not deploy_hil_files(
+        ser,
+        ctrl,
+        [cfg_path, messy_path, demo_path, dialect_path],
+        transport=transport,
+        aux_endpoint=aux_endpoint,
+        target_drive="J:",
+        restore_tpa=True,
+    ):
+        print("[-] Step 2: Failed deploying Tier 8 files.", flush=True)
+        ser.close()
+        return False
     print("[+] Step 2: All Tier 8 configs and test files deployed.", flush=True)
 
     # Step 3: Verify 2x8K bank allocation (Free: 32 KB) & Save PLUGIN.CFG ('s')
@@ -364,9 +379,17 @@ def run_tier8_plugins_deep(
         return False
 
     saved_dialect = os.path.join(scratch_dir, "DIALECT_OUT.ASM")
-    if not receive_file_xmodem(deployer, "DIALECT.ASM", saved_dialect):
-        print("[-] Step 6: Failed receiving DIALECT.ASM via XMODEM.",
-              flush=True)
+    if not pull_hil_file(
+        ser,
+        deployer,
+        "DIALECT.ASM",
+        saved_dialect,
+        receive_file_xmodem,
+        transport=transport,
+        aux_endpoint=aux_endpoint,
+        target_drive="J:",
+    ):
+        print("[-] Step 6: Failed receiving DIALECT.ASM.", flush=True)
         ser.close()
         return False
     with open(saved_dialect, "rb") as fp:
@@ -387,4 +410,14 @@ def run_tier8_plugins_deep(
 
 
 if __name__ == "__main__":
-    sys.exit(0 if run_tier8_plugins_deep() else 1)
+    parser = argparse.ArgumentParser(
+        description="RC2014 HIL Tier 8: 8K Plugins Deep Functional Suite."
+    )
+    add_transport_args(parser)
+    args = parser.parse_args()
+    ok = run_tier8_plugins_deep(
+        endpoint=args.endpoint,
+        transport=args.transport,
+        aux_endpoint=args.aux_endpoint,
+    )
+    sys.exit(0 if ok else 1)

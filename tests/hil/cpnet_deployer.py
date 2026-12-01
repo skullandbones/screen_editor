@@ -8,15 +8,17 @@ which CP/NET is unloaded so SE.COM and SEC.COM run with full 0xD800 TPA.
 
 from __future__ import annotations
 
+import argparse
 import os
 import shutil
 import tempfile
 import time
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 from .cpnet_server import ByteTransport, CpnetSerialServer
+from .rc2014_controller import RC2014Controller
 from .serial_driver import DEFAULT_BAUDRATE, DEFAULT_PORT_B, SerialDriver
-from .xmodem_transfer import is_cpm_83_compliant
+from .xmodem_transfer import XModemDeployer, is_cpm_83_compliant
 
 
 class CpnetDeployer:
@@ -227,3 +229,76 @@ class CpnetDeployer:
         print(f"[+] [CP/NET] Pulled {self.target_drive}:{name_up} -> "
               f"{local_dest_path}.", flush=True)
         return True
+
+
+def add_transport_args(parser: argparse.ArgumentParser) -> None:
+    """Adds standard HIL transport CLI flags to an ArgumentParser."""
+    parser.add_argument(
+        "--transport",
+        choices=("xmodem", "cpnet"),
+        default="xmodem",
+        help="File transfer transport: xmodem (Port A) or cpnet (Port B K:).",
+    )
+    parser.add_argument(
+        "--endpoint",
+        default="tcp://172.19.0.1:7001",
+        help="Port A CP/M console endpoint (default: tcp://172.19.0.1:7001).",
+    )
+    parser.add_argument(
+        "--aux-endpoint",
+        default="tcp://172.19.0.1:7002",
+        help="Port B CP/NET virtual disk endpoint (default: :7002).",
+    )
+
+
+def deploy_hil_files(
+    ser: SerialDriver,
+    ctrl: RC2014Controller,
+    file_paths: List[str],
+    transport: str = "xmodem",
+    aux_endpoint: str = "tcp://172.19.0.1:7002",
+    target_drive: str = "J:",
+    restore_tpa: bool = True,
+) -> bool:
+    """Deploys files to Drive J: via XMODEM-1K or CP/NET Port B K:."""
+    if transport == "cpnet":
+        specs = [(fp, os.path.basename(fp).upper()) for fp in file_paths]
+        cpn = CpnetDeployer(
+            console_driver=ser,
+            aux_endpoint=aux_endpoint,
+            target_drive=target_drive,
+        )
+        if not cpn.deploy_files(specs, verify=True, unmount_after=True):
+            return False
+        if restore_tpa:
+            return ctrl.cold_boot(timeout=35.0)
+        return True
+
+    xm = XModemDeployer(ser, target_drive=target_drive, xm_drive="A:")
+    for fp in file_paths:
+        if not xm.send_file(fp, erase=True):
+            return False
+    return True
+
+
+def pull_hil_file(
+    ser: SerialDriver,
+    xmodem_deployer: XModemDeployer,
+    remote_name: str,
+    local_dest: str,
+    receive_xmodem_fn: Callable[[XModemDeployer, str, str], bool],
+    transport: str = "xmodem",
+    aux_endpoint: str = "tcp://172.19.0.1:7002",
+    target_drive: str = "J:",
+) -> bool:
+    """Retrieves a file from Drive J: via XMODEM or CP/NET Port B K:."""
+    if transport == "cpnet":
+        cpn = CpnetDeployer(
+            console_driver=ser,
+            aux_endpoint=aux_endpoint,
+            target_drive=target_drive,
+        )
+        return cpn.pull_file(
+            remote_name, local_dest, verify=False, unmount_after=True
+        )
+    return receive_xmodem_fn(xmodem_deployer, remote_name, local_dest)
