@@ -1,7 +1,7 @@
 ;;; config.lisp - Configuration state and SE.CFG persistence
 (in-package :se-lisp)
 
-(defparameter *se-version-str* "v1.2.3")
+(defparameter *se-version-str* "v1.3.0")
 (defparameter *config-filename* "SE.CFG")
 
 ;;; Configuration parameters with canonical defaults

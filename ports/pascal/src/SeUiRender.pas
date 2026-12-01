@@ -67,7 +67,7 @@ const
 
   ABOUT_LINES: array[0..8] of string = (
     '               SE - Screen Editor',
-    '       version 1.2.3 (2026-11-24) (Pascal)',
+    '       version 1.3.0 (2026-12-01) (Pascal)',
     '                 by Dean Jenkins',
     '',
     '  Google Antigravity 2.26.0 & Gemini 3.8 FLASH',

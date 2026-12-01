@@ -6,7 +6,7 @@ package se;
 public final class Constants {
     private Constants() {}
 
-    public static final String VERSION_STR = "v1.2.3";
+    public static final String VERSION_STR = "v1.3.0";
     public static final String PROFILE_STR = "Linux Java Profile";
     public static final String BUILD_DATE_STR = "2026-11-10";
 

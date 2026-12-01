@@ -383,7 +383,7 @@ contains
     call halConsoleSetCursorVis(0)
 
     aboutLines(1) = "               SE - Screen Editor"
-    aboutLines(2) = "      version 1.2.3 (2026-11-24) (Fortran)"
+    aboutLines(2) = "      version 1.3.0 (2026-12-01) (Fortran)"
     aboutLines(3) = "                 by Dean Jenkins"
     aboutLines(4) = ""
     aboutLines(5) = "  Google Antigravity 2.26.0 & Gemini 3.8 FLASH"

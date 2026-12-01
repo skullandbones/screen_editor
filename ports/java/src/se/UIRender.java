@@ -319,7 +319,7 @@ public final class UIRender {
 
         List<String> aboutLines = List.of(
             "               SE - Screen Editor",
-            "       version 1.2.3 (2026-11-24) (Java)",
+            "       version 1.3.0 (2026-12-01) (Java)",
             "                 by Dean Jenkins",
             "",
             "  Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
