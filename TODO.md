@@ -58,11 +58,11 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (36 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.38 Open; 37 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13, 2.1.14, 2.1.16, 2.1.17, 2.1.18, 2.1.19, 2.1.21, 2.1.22,
   2.1.23, 2.1.24, 2.1.25, 2.1.26, 2.1.27, 2.1.28, 2.1.29, 2.1.30, 2.1.31,
-  2.1.32, 2.1.33, 2.1.34, 2.1.35, 2.1.36 Fixed).
+  2.1.32, 2.1.33, 2.1.34, 2.1.35, 2.1.36, 2.1.37 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -700,6 +700,37 @@ have been resolved and archived.
       PASS), and live on physical RC2014 hardware (`SE DOCA.TXT` -> `Ctrl+P`
       -> `WORDCNT.OVL` modal summary -> hierarchical return to `Ctrl+P` ->
       `ESC` back to editor -> `ROT13.PRL`).
+  - [ ] **Bug 2.1.38: Plugin Manager Status Label (`[Ready]` vs `[RESIDENT]`) &
+    Right-Hand Column Misalignment**:
+    - *Reference*: `plugins/plugin.asm` (`FORMAT_PLUGIN_SLOT_ROW`,
+      `STR_PLUG_EMPTY_ROW`, `STR_PLUG_STAT_READY`, `STR_PLUG_STAT_DYN`) and
+      `docs/UI_UX_DESIGN.md` Section 7.
+    - *Symptom*: In the `SE.COM` Plugin Manager (`PLUGIN.PRL`) slot table,
+      resident plugins display `[Ready]` rather than a clear resident-policy
+      label (e.g. `[RESIDENT]` / `[RES]`), whereas dynamic slots display
+      `[DYN]`. Additionally, the right-hand `Status` column (`[Ready]`,
+      `[DYN]`, `[Free]`) does not align consistently across rows, producing
+      jagged mixed left/right positioning relative to the table header and
+      empty-slot rows.
+    - *Root Cause*:
+      1. `STR_PLUG_STAT_READY` (`"[Ready] "`) was retained from the legacy
+         pre-dynamic-plugin UI to avoid breaking existing test assertions,
+         leaving a semantic mismatch against the `[DYN]` dynamic-policy badge.
+      2. In `FORMAT_PLUGIN_SLOT_ROW`, `FORMAT_DEC_WORD_BUF` emits
+         variable-width decimal byte counts (`0B` = 2 chars for deferred
+         slots, `660B` = 4 chars, `24725B` = 6 chars) without fixed-width
+         column padding, shifting subsequent columns (`Exec Mode`,
+         `Capabilities`, `Status`) horizontally per row relative to the
+         fixed-width `STR_PLUG_EMPTY_ROW`.
+      3. Status badge strings have inconsistent widths and trailing padding
+         (`"[Ready] "` = 8 chars, `"[DYN]   "` = 8 chars, `"[Free] "` = 7
+         chars), compounding right-edge drift.
+    - *Required Fix*: Standardize the resident/dynamic/free status badges
+      (updating any affected test assertions and `docs/UI_UX_DESIGN.md` if
+      needed) and pad every table column in `FORMAT_PLUGIN_SLOT_ROW` (Size,
+      Exec Mode, Capabilities, Status) to fixed column widths matching the
+      header and `STR_PLUG_EMPTY_ROW` so all `[xxxxx]` badges align cleanly
+      in a single vertical column.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
