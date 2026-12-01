@@ -12,8 +12,11 @@ and bidirectional test artifact extraction.
 
 from __future__ import annotations
 
+import argparse
 import os
 import re
+import signal
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -744,3 +747,57 @@ class CpnetSerialServer:
             resp = self.bdos.handle_packet(req)
             if send_packet(self._transport, resp):
                 self.packets_served += 1
+
+
+def main() -> int:
+    """Standalone CLI for serving a host directory as CP/NET virtual disk."""
+    parser = argparse.ArgumentParser(
+        description=(
+            "Serve a local directory to an RC2014 running RomWBW CP/NET 1.2 "
+            "over the 2nd UART (/dev/ttyACM1 or TCP :7002)."
+        )
+    )
+    parser.add_argument(
+        "--root",
+        required=True,
+        help="Host directory to expose as CP/NET server drive A: (client K:).",
+    )
+    parser.add_argument(
+        "--endpoint",
+        default=DEFAULT_PORT_B,
+        help=f"Serial device or tcp://host:port (default: {DEFAULT_PORT_B}).",
+    )
+    parser.add_argument(
+        "--baud",
+        type=int,
+        default=DEFAULT_BAUDRATE,
+        help=f"UART baud rate (default: {DEFAULT_BAUDRATE}).",
+    )
+    args = parser.parse_args()
+
+    srv = CpnetSerialServer(
+        root_dir=args.root,
+        endpoint=args.endpoint,
+        baudrate=args.baud,
+    )
+    stop_now = threading.Event()
+
+    def _on_signal(_signum: int, _frame) -> None:
+        stop_now.set()
+
+    signal.signal(signal.SIGINT, _on_signal)
+    signal.signal(signal.SIGTERM, _on_signal)
+
+    srv.start()
+    print("[*] Press Ctrl+C to stop the CP/NET virtual disk server.",
+          flush=True)
+    try:
+        while not stop_now.is_set():
+            time.sleep(0.2)
+    finally:
+        srv.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
