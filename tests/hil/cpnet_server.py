@@ -1,0 +1,744 @@
+"""CP/NET 1.2 Serial Virtual Disk Server for RC2014 HIL Testing.
+
+Implements the Digital Research CP/NET 1.2 serial framing protocol
+(ENQ/ACK/SOH/STX/ETX/EOT/NAK with 2's-complement checksums) and BDOS
+file-service handlers mapped to a local Linux directory.
+
+Connects to the 2nd RC2014 UART (/dev/ttyACM1 or TCP :7002 via
+hil_serial_bridge.py) so CP/M 2.2 clients running RomWBW CPN12SER.LBR
+can mount a host directory as virtual drive K: for fast file staging
+and bidirectional test artifact extraction.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import threading
+import time
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Protocol, Tuple
+
+from .serial_driver import DEFAULT_BAUDRATE, DEFAULT_PORT_B, SerialDriver
+
+# DRI CP/NET serial control characters
+SOH = 0x01
+STX = 0x02
+ETX = 0x03
+EOT = 0x04
+ENQ = 0x05
+ACK = 0x06
+NAK = 0x15
+
+# CP/NET header format codes
+FMT_REQUEST = 0x00
+FMT_RESPONSE = 0x01
+
+# CP/NET / BDOS function codes
+FNC_SELECT_DISK = 14
+FNC_OPEN_FILE = 15
+FNC_CLOSE_FILE = 16
+FNC_SEARCH_FIRST = 17
+FNC_SEARCH_NEXT = 18
+FNC_DELETE_FILE = 19
+FNC_READ_SEQ = 20
+FNC_WRITE_SEQ = 21
+FNC_MAKE_FILE = 22
+FNC_RENAME_FILE = 23
+FNC_LOGIN_VEC = 24
+FNC_CURRENT_DISK = 25
+FNC_ALLOC_VEC = 27
+FNC_RO_VEC = 29
+FNC_SET_ATTR = 30
+FNC_GET_DPB = 31
+FNC_READ_RAND = 33
+FNC_WRITE_RAND = 34
+FNC_FILE_SIZE = 35
+FNC_SET_RAND = 36
+FNC_RESET_DRIVE = 37
+FNC_WRITE_RAND_ZF = 40
+FNC_LOGIN = 64
+FNC_LOGOFF = 65
+
+RECORD_SIZE = 128
+FCB_SIZE = 36
+DIRENT_SIZE = 32
+CPM_EOF_PAD = 0x1A
+
+# Standard 8 MB CP/M 2.2 Disk Parameter Block (15 bytes)
+DEFAULT_DPB = bytes([
+    0x40, 0x00,  # SPT = 64 sectors/track
+    0x05,        # BSH = 5 (4 KB block size)
+    0x1F,        # BLM = 31
+    0x01,        # EXM = 1
+    0xFF, 0x07,  # DSM = 2047 (8 MB)
+    0xFF, 0x01,  # DRM = 511 (512 dir entries)
+    0xF0, 0x00,  # AL0, AL1
+    0x00, 0x00,  # CKS = 0 (non-removable)
+    0x00, 0x00,  # OFF = 0
+])
+
+CPM_83_RE = re.compile(
+    r"^[A-Z0-9_$#@!%&'()~^-]{1,8}(\.[A-Z0-9_$#@!%&'()~^-]{1,3})?$"
+)
+
+
+class ByteTransport(Protocol):
+    """Minimal byte-stream transport interface for CP/NET serial framing."""
+
+    def read_exact(self, size: int, timeout: float) -> Optional[bytes]:
+        ...
+
+    def write_all(self, data: bytes) -> None:
+        ...
+
+
+class SerialDriverTransport:
+    """Adapts SerialDriver to ByteTransport for CP/NET packet framing."""
+
+    def __init__(self, driver: SerialDriver) -> None:
+        self._driver = driver
+
+    def read_exact(self, size: int, timeout: float) -> Optional[bytes]:
+        buf = bytearray()
+        deadline = time.monotonic() + timeout
+        while len(buf) < size:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                return None
+            chunk = self._driver.read(size - len(buf))
+            if chunk:
+                buf.extend(chunk)
+            else:
+                time.sleep(0.002)
+        return bytes(buf)
+
+    def write_all(self, data: bytes) -> None:
+        self._driver.write(data)
+
+
+@dataclass
+class CpnetPacket:
+    """Decoded CP/NET 1.2 logical message packet."""
+
+    fmt: int
+    did: int
+    sid: int
+    fnc: int
+    payload: bytes
+
+
+def compute_checksum(data: bytes) -> int:
+    """Computes 2's-complement 8-bit checksum so sum(data + [cks]) == 0."""
+    return (-sum(data)) & 0xFF
+
+
+def verify_checksum(data: bytes, cks: int) -> bool:
+    """Verifies that (sum(data) + cks) & 0xFF == 0."""
+    return ((sum(data) + cks) & 0xFF) == 0
+
+
+def encode_header(pkt: CpnetPacket) -> bytes:
+    """Encodes SOH + 5-byte CP/NET header + HCS."""
+    if not (1 <= len(pkt.payload) <= 256):
+        raise ValueError(f"Invalid CP/NET payload length: {len(pkt.payload)}")
+    siz = (len(pkt.payload) - 1) & 0xFF
+    raw = bytes([SOH, pkt.fmt & 0xFF, pkt.did & 0xFF,
+                 pkt.sid & 0xFF, pkt.fnc & 0xFF, siz])
+    return raw + bytes([compute_checksum(raw)])
+
+
+def encode_body(payload: bytes) -> bytes:
+    """Encodes STX + payload + ETX + CKS + EOT."""
+    body = bytes([STX]) + payload + bytes([ETX])
+    return body + bytes([compute_checksum(body), EOT])
+
+
+def send_packet(
+    transport: ByteTransport,
+    pkt: CpnetPacket,
+    timeout: float = 2.0,
+    retries: int = 5,
+) -> bool:
+    """Transmits a CP/NET packet with ENQ/ACK handshake and NAK retries."""
+    hdr = encode_header(pkt)
+    body = encode_body(pkt.payload)
+    for _ in range(retries):
+        transport.write_all(bytes([ENQ]))
+        ack = transport.read_exact(1, timeout)
+        if not ack or ack[0] != ACK:
+            continue
+
+        transport.write_all(hdr)
+        ack = transport.read_exact(1, timeout)
+        if not ack or ack[0] != ACK:
+            continue
+
+        transport.write_all(body)
+        ack = transport.read_exact(1, timeout)
+        if ack and ack[0] == ACK:
+            return True
+    return False
+
+
+def recv_packet(
+    transport: ByteTransport,
+    poll_timeout: float = 0.25,
+    byte_timeout: float = 2.0,
+) -> Optional[CpnetPacket]:
+    """Receives a single CP/NET packet, handling ENQ/ACK and checksum checks."""
+    first = transport.read_exact(1, poll_timeout)
+    if not first:
+        return None
+    if first[0] != ENQ:
+        return None
+
+    transport.write_all(bytes([ACK]))
+
+    hdr = transport.read_exact(7, byte_timeout)
+    if not hdr or hdr[0] != SOH or not verify_checksum(hdr[:6], hdr[6]):
+        transport.write_all(bytes([NAK]))
+        return None
+
+    transport.write_all(bytes([ACK]))
+    fmt, did, sid, fnc, siz = hdr[1], hdr[2], hdr[3], hdr[4], hdr[5]
+    payload_len = siz + 1
+
+    # Body: STX (1) + payload (payload_len) + ETX (1) + CKS (1) + EOT (1)
+    body = transport.read_exact(payload_len + 4, byte_timeout)
+    if not body or body[0] != STX or body[-3] != ETX or body[-1] != EOT:
+        transport.write_all(bytes([NAK]))
+        return None
+
+    if not verify_checksum(body[:-2], body[-2]):
+        transport.write_all(bytes([NAK]))
+        return None
+
+    transport.write_all(bytes([ACK]))
+    payload = body[1:1 + payload_len]
+    return CpnetPacket(fmt=fmt, did=did, sid=sid, fnc=fnc, payload=payload)
+
+
+def fcb_to_name_ext(fcb: bytes) -> Tuple[str, str]:
+    """Extracts 8-char name and 3-char ext (7-bit masked) from a CP/M FCB."""
+    name = bytes(b & 0x7F for b in fcb[1:9]).decode("ascii", errors="replace")
+    ext = bytes(b & 0x7F for b in fcb[9:12]).decode("ascii", errors="replace")
+    return name, ext
+
+
+def fcb_to_filename(fcb: bytes) -> Optional[str]:
+    """Converts a non-wildcard CP/M FCB into a safe uppercase 8.3 filename."""
+    name_raw, ext_raw = fcb_to_name_ext(fcb)
+    if "?" in name_raw or "?" in ext_raw or "*" in name_raw or "*" in ext_raw:
+        return None
+    name = name_raw.rstrip(" ").upper()
+    ext = ext_raw.rstrip(" ").upper()
+    if not name:
+        return None
+    full = f"{name}.{ext}" if ext else name
+    if not CPM_83_RE.match(full):
+        return None
+    return full
+
+
+def filename_to_fcb_11(filename: str) -> Optional[bytes]:
+    """Converts an 8.3 host filename into 11-byte padded CP/M FCB name+ext."""
+    up = filename.upper()
+    if not CPM_83_RE.match(up):
+        return None
+    if "." in up:
+        name, ext = up.split(".", 1)
+    else:
+        name, ext = up, ""
+    if len(name) > 8 or len(ext) > 3:
+        return None
+    return (name.ljust(8) + ext.ljust(3)).encode("ascii")
+
+
+def fcb_pattern_matches(pattern_11: bytes, candidate_11: bytes) -> bool:
+    """Matches an 11-byte FCB pattern (with '?' wildcards) against a name."""
+    for p_byte, c_byte in zip(pattern_11, candidate_11):
+        p = chr(p_byte & 0x7F).upper()
+        c = chr(c_byte & 0x7F).upper()
+        if p != "?" and p != c:
+            return False
+    return True
+
+
+def _get_seq_record(fcb: bytes) -> int:
+    """Computes linear 128-byte record index from FCB EX/S2/CR fields."""
+    ex = fcb[12] & 0x1F
+    s2 = fcb[14] & 0x3F
+    cr = fcb[32] & 0x7F
+    extent = (s2 << 5) | ex
+    return extent * 128 + cr
+
+
+def _set_seq_record(fcb: bytearray, rec_idx: int) -> None:
+    """Updates FCB EX/S2/CR fields from linear 128-byte record index."""
+    extent = rec_idx // 128
+    cr = rec_idx % 128
+    fcb[12] = extent & 0x1F
+    fcb[14] = (extent >> 5) & 0x3F
+    fcb[32] = cr & 0x7F
+
+
+def _get_rand_record(fcb: bytes) -> int:
+    """Reads 24-bit random record number (r0, r1, r2) from FCB[33..35]."""
+    return fcb[33] | (fcb[34] << 8) | (fcb[35] << 16)
+
+
+def _set_rand_record(fcb: bytearray, rec_idx: int) -> None:
+    """Writes 24-bit random record number (r0, r1, r2) to FCB[33..35]."""
+    fcb[33] = rec_idx & 0xFF
+    fcb[34] = (rec_idx >> 8) & 0xFF
+    fcb[35] = (rec_idx >> 16) & 0xFF
+
+
+def _build_dirent(
+    user: int,
+    name11: bytes,
+    file_size: int,
+) -> bytes:
+    """Builds a 32-byte CP/M directory entry for Search First/Next."""
+    rec_count = (file_size + RECORD_SIZE - 1) // RECORD_SIZE
+    rc = min(rec_count, 128) & 0xFF
+    ent = bytearray(DIRENT_SIZE)
+    ent[0] = user & 0x0F
+    ent[1:12] = name11
+    ent[12] = 0x00  # EX
+    ent[13] = 0x00  # S1
+    ent[14] = 0x00  # S2
+    ent[15] = rc    # RC
+    return bytes(ent)
+
+
+class CpnetHostBdos:
+    """CP/NET 1.2 BDOS filesystem handler backed by a local host directory."""
+
+    def __init__(self, root_dir: str, server_id: int = 0x00) -> None:
+        self.root_dir = os.path.abspath(root_dir)
+        os.makedirs(self.root_dir, exist_ok=True)
+        self.server_id = server_id & 0xFF
+        self._current_disk = 0
+        self._logged_in: Dict[int, bool] = {}
+        self._search_results: Dict[int, List[bytes]] = {}
+        self._search_pos: Dict[int, int] = {}
+
+    def _safe_path(self, filename: str) -> Optional[str]:
+        """Resolves an 8.3 filename inside root_dir with traversal guard."""
+        if not CPM_83_RE.match(filename.upper()):
+            return None
+        # Case-insensitive match against existing files in root_dir
+        target_upper = filename.upper()
+        try:
+            for entry in os.listdir(self.root_dir):
+                full = os.path.join(self.root_dir, entry)
+                if os.path.isfile(full) and entry.upper() == target_upper:
+                    return full
+        except OSError:
+            return None
+        candidate = os.path.abspath(os.path.join(self.root_dir, target_upper))
+        if os.path.dirname(candidate) != self.root_dir:
+            return None
+        return candidate
+
+    def _list_83_files(self) -> List[Tuple[bytes, str, int]]:
+        """Returns sorted list of (name11, full_path, size) in root_dir."""
+        items: List[Tuple[bytes, str, int]] = []
+        try:
+            entries = sorted(os.listdir(self.root_dir))
+        except OSError:
+            return items
+        for entry in entries:
+            full = os.path.join(self.root_dir, entry)
+            if not os.path.isfile(full):
+                continue
+            name11 = filename_to_fcb_11(entry)
+            if name11 is None:
+                continue
+            try:
+                sz = os.path.getsize(full)
+            except OSError:
+                continue
+            items.append((name11, full, sz))
+        return items
+
+    def _extract_user_fcb(self, payload: bytes) -> Tuple[int, bytearray]:
+        """Extracts (user, 36-byte mutable FCB) from a BDOS request payload."""
+        user = payload[0] if len(payload) >= 1 else 0
+        raw_fcb = payload[1:1 + FCB_SIZE]
+        fcb = bytearray(FCB_SIZE)
+        fcb[:len(raw_fcb)] = raw_fcb
+        return user, fcb
+
+    def handle_packet(self, req: CpnetPacket) -> CpnetPacket:
+        """Dispatches a CP/NET request packet and returns the response."""
+        resp_payload = self._dispatch(req.sid, req.fnc, req.payload)
+        return CpnetPacket(
+            fmt=FMT_RESPONSE,
+            did=req.sid,
+            sid=self.server_id,
+            fnc=req.fnc,
+            payload=resp_payload,
+        )
+
+    def _dispatch(self, sid: int, fnc: int, payload: bytes) -> bytes:
+        if fnc == FNC_LOGIN:
+            self._logged_in[sid] = True
+            return bytes([0x00])
+
+        if fnc == FNC_LOGOFF:
+            self._logged_in.pop(sid, None)
+            self._search_results.pop(sid, None)
+            self._search_pos.pop(sid, None)
+            return bytes([0x00])
+
+        if fnc == FNC_SELECT_DISK:
+            self._current_disk = payload[0] if payload else 0
+            return bytes([0x00])
+
+        if fnc == FNC_CURRENT_DISK:
+            return bytes([self._current_disk & 0x0F])
+
+        if fnc == FNC_LOGIN_VEC:
+            return bytes([0x01, 0x00])
+
+        if fnc == FNC_RO_VEC:
+            return bytes([0x00, 0x00])
+
+        if fnc == FNC_RESET_DRIVE:
+            return bytes([0x00])
+
+        if fnc == FNC_GET_DPB:
+            return DEFAULT_DPB
+
+        if fnc == FNC_ALLOC_VEC:
+            return bytes(32)
+
+        if fnc == FNC_SET_ATTR:
+            return bytes([0x00])
+
+        if fnc == FNC_OPEN_FILE:
+            return self._handle_open(payload)
+
+        if fnc == FNC_CLOSE_FILE:
+            return self._handle_close(payload)
+
+        if fnc == FNC_SEARCH_FIRST:
+            return self._handle_search_first(sid, payload)
+
+        if fnc == FNC_SEARCH_NEXT:
+            return self._handle_search_next(sid)
+
+        if fnc == FNC_DELETE_FILE:
+            return self._handle_delete(payload)
+
+        if fnc == FNC_READ_SEQ:
+            return self._handle_read_seq(payload)
+
+        if fnc == FNC_WRITE_SEQ:
+            return self._handle_write_seq(payload)
+
+        if fnc == FNC_MAKE_FILE:
+            return self._handle_make(payload)
+
+        if fnc == FNC_RENAME_FILE:
+            return self._handle_rename(payload)
+
+        if fnc == FNC_READ_RAND:
+            return self._handle_read_rand(payload)
+
+        if fnc in (FNC_WRITE_RAND, FNC_WRITE_RAND_ZF):
+            return self._handle_write_rand(payload)
+
+        if fnc == FNC_FILE_SIZE:
+            return self._handle_file_size(payload)
+
+        if fnc == FNC_SET_RAND:
+            return self._handle_set_rand(payload)
+
+        return bytes([0xFF])
+
+    def _handle_open(self, payload: bytes) -> bytes:
+        _, fcb = self._extract_user_fcb(payload)
+        fname = fcb_to_filename(fcb)
+        if not fname:
+            return bytes([0xFF]) + bytes(fcb)
+        path = self._safe_path(fname)
+        if not path or not os.path.isfile(path):
+            return bytes([0xFF]) + bytes(fcb)
+        sz = os.path.getsize(path)
+        recs = (sz + RECORD_SIZE - 1) // RECORD_SIZE
+        fcb[12] = 0x00
+        fcb[13] = 0x00
+        fcb[14] = 0x00
+        fcb[15] = min(recs, 128) & 0xFF
+        fcb[32] = 0x00
+        return bytes([0x00]) + bytes(fcb)
+
+    def _handle_close(self, payload: bytes) -> bytes:
+        _, fcb = self._extract_user_fcb(payload)
+        fname = fcb_to_filename(fcb)
+        if not fname:
+            return bytes([0xFF]) + bytes(fcb)
+        path = self._safe_path(fname)
+        if not path or not os.path.isfile(path):
+            return bytes([0xFF]) + bytes(fcb)
+        return bytes([0x00]) + bytes(fcb)
+
+    def _handle_make(self, payload: bytes) -> bytes:
+        _, fcb = self._extract_user_fcb(payload)
+        fname = fcb_to_filename(fcb)
+        if not fname:
+            return bytes([0xFF]) + bytes(fcb)
+        path = self._safe_path(fname)
+        if not path:
+            return bytes([0xFF]) + bytes(fcb)
+        try:
+            with open(path, "wb"):
+                pass
+        except OSError:
+            return bytes([0xFF]) + bytes(fcb)
+        fcb[12] = 0x00
+        fcb[13] = 0x00
+        fcb[14] = 0x00
+        fcb[15] = 0x00
+        fcb[32] = 0x00
+        return bytes([0x00]) + bytes(fcb)
+
+    def _handle_delete(self, payload: bytes) -> bytes:
+        _, fcb = self._extract_user_fcb(payload)
+        pattern_11 = bytes(fcb[1:12])
+        deleted = False
+        for name11, full_path, _ in self._list_83_files():
+            if fcb_pattern_matches(pattern_11, name11):
+                try:
+                    os.remove(full_path)
+                    deleted = True
+                except OSError:
+                    pass
+        return bytes([0x00 if deleted else 0xFF])
+
+    def _handle_rename(self, payload: bytes) -> bytes:
+        _, fcb = self._extract_user_fcb(payload)
+        old_name = fcb_to_filename(fcb)
+        new_fcb = bytearray(FCB_SIZE)
+        new_fcb[1:12] = fcb[17:28]
+        new_name = fcb_to_filename(new_fcb)
+        if not old_name or not new_name:
+            return bytes([0xFF])
+        old_path = self._safe_path(old_name)
+        new_path = self._safe_path(new_name)
+        if not old_path or not new_path or not os.path.isfile(old_path):
+            return bytes([0xFF])
+        try:
+            os.replace(old_path, new_path)
+        except OSError:
+            return bytes([0xFF])
+        return bytes([0x00])
+
+    def _handle_search_first(self, sid: int, payload: bytes) -> bytes:
+        # DRI CP/NET FNC 17: [disk(1), user(1), fcb(36)] (38 bytes)
+        # Also tolerate 37-byte [user(1), fcb(36)] variant.
+        if len(payload) >= 38:
+            user = payload[1]
+            raw_fcb = payload[2:2 + FCB_SIZE]
+        else:
+            user = payload[0] if payload else 0
+            raw_fcb = payload[1:1 + FCB_SIZE]
+        fcb = bytearray(FCB_SIZE)
+        fcb[:len(raw_fcb)] = raw_fcb
+        pattern_11 = bytes(fcb[1:12])
+
+        matches: List[bytes] = []
+        for name11, _, sz in self._list_83_files():
+            if fcb_pattern_matches(pattern_11, name11):
+                matches.append(_build_dirent(user, name11, sz))
+
+        self._search_results[sid] = matches
+        self._search_pos[sid] = 0
+        return self._handle_search_next(sid)
+
+    def _handle_search_next(self, sid: int) -> bytes:
+        matches = self._search_results.get(sid, [])
+        pos = self._search_pos.get(sid, 0)
+        if pos >= len(matches):
+            return bytes([0xFF]) + bytes(DIRENT_SIZE)
+        dirent = matches[pos]
+        self._search_pos[sid] = pos + 1
+        return bytes([0x00]) + dirent
+
+    def _read_record_at(
+        self,
+        fcb: bytearray,
+        rec_idx: int,
+    ) -> Tuple[int, bytes]:
+        fname = fcb_to_filename(fcb)
+        if not fname:
+            return 0xFF, bytes([CPM_EOF_PAD] * RECORD_SIZE)
+        path = self._safe_path(fname)
+        if not path or not os.path.isfile(path):
+            return 0xFF, bytes([CPM_EOF_PAD] * RECORD_SIZE)
+        offset = rec_idx * RECORD_SIZE
+        sz = os.path.getsize(path)
+        if offset >= sz:
+            return 0x01, bytes([CPM_EOF_PAD] * RECORD_SIZE)
+        with open(path, "rb") as fp:
+            fp.seek(offset)
+            chunk = fp.read(RECORD_SIZE)
+        if not chunk:
+            return 0x01, bytes([CPM_EOF_PAD] * RECORD_SIZE)
+        if len(chunk) < RECORD_SIZE:
+            chunk = chunk + bytes([CPM_EOF_PAD] * (RECORD_SIZE - len(chunk)))
+        return 0x00, chunk
+
+    def _write_record_at(
+        self,
+        fcb: bytearray,
+        rec_idx: int,
+        data: bytes,
+    ) -> int:
+        fname = fcb_to_filename(fcb)
+        if not fname:
+            return 0xFF
+        path = self._safe_path(fname)
+        if not path:
+            return 0xFF
+        offset = rec_idx * RECORD_SIZE
+        mode = "r+b" if os.path.isfile(path) else "wb"
+        try:
+            with open(path, mode) as fp:
+                fp.seek(offset)
+                fp.write(data[:RECORD_SIZE])
+        except OSError:
+            return 0xFF
+        return 0x00
+
+    def _handle_read_seq(self, payload: bytes) -> bytes:
+        _, fcb = self._extract_user_fcb(payload)
+        rec_idx = _get_seq_record(fcb)
+        err, data = self._read_record_at(fcb, rec_idx)
+        if err == 0x00:
+            _set_seq_record(fcb, rec_idx + 1)
+        return bytes([err]) + bytes(fcb) + data
+
+    def _handle_write_seq(self, payload: bytes) -> bytes:
+        _, fcb = self._extract_user_fcb(payload)
+        data = payload[1 + FCB_SIZE:1 + FCB_SIZE + RECORD_SIZE]
+        if len(data) < RECORD_SIZE:
+            data = data + bytes([CPM_EOF_PAD] * (RECORD_SIZE - len(data)))
+        rec_idx = _get_seq_record(fcb)
+        err = self._write_record_at(fcb, rec_idx, data)
+        if err == 0x00:
+            _set_seq_record(fcb, rec_idx + 1)
+        return bytes([err]) + bytes(fcb)
+
+    def _handle_read_rand(self, payload: bytes) -> bytes:
+        _, fcb = self._extract_user_fcb(payload)
+        rec_idx = _get_rand_record(fcb)
+        _set_seq_record(fcb, rec_idx)
+        err, data = self._read_record_at(fcb, rec_idx)
+        return bytes([err]) + bytes(fcb) + data
+
+    def _handle_write_rand(self, payload: bytes) -> bytes:
+        _, fcb = self._extract_user_fcb(payload)
+        data = payload[1 + FCB_SIZE:1 + FCB_SIZE + RECORD_SIZE]
+        if len(data) < RECORD_SIZE:
+            data = data + bytes([CPM_EOF_PAD] * (RECORD_SIZE - len(data)))
+        rec_idx = _get_rand_record(fcb)
+        _set_seq_record(fcb, rec_idx)
+        err = self._write_record_at(fcb, rec_idx, data)
+        return bytes([err]) + bytes(fcb)
+
+    def _handle_file_size(self, payload: bytes) -> bytes:
+        _, fcb = self._extract_user_fcb(payload)
+        fname = fcb_to_filename(fcb)
+        if not fname:
+            return bytes([0xFF]) + bytes(fcb)
+        path = self._safe_path(fname)
+        if not path or not os.path.isfile(path):
+            return bytes([0xFF]) + bytes(fcb)
+        sz = os.path.getsize(path)
+        recs = (sz + RECORD_SIZE - 1) // RECORD_SIZE
+        _set_rand_record(fcb, recs)
+        return bytes([0x00]) + bytes(fcb)
+
+    def _handle_set_rand(self, payload: bytes) -> bytes:
+        _, fcb = self._extract_user_fcb(payload)
+        rec_idx = _get_seq_record(fcb)
+        _set_rand_record(fcb, rec_idx)
+        return bytes([0x00]) + bytes(fcb)
+
+
+class CpnetSerialServer:
+    """Background thread serving a local directory over CP/NET 1.2 serial."""
+
+    def __init__(
+        self,
+        root_dir: str,
+        transport: Optional[ByteTransport] = None,
+        endpoint: str = DEFAULT_PORT_B,
+        baudrate: int = DEFAULT_BAUDRATE,
+        server_id: int = 0x00,
+    ) -> None:
+        self.bdos = CpnetHostBdos(root_dir=root_dir, server_id=server_id)
+        self._external_transport = transport
+        self._endpoint = endpoint
+        self._baudrate = baudrate
+        self._driver: Optional[SerialDriver] = None
+        self._transport: Optional[ByteTransport] = transport
+        self._stop_evt = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self.packets_served = 0
+
+    def start(self) -> None:
+        """Opens Port B transport (if needed) and starts the server thread."""
+        if self._external_transport is None:
+            self._driver = SerialDriver(
+                endpoint=self._endpoint,
+                baudrate=self._baudrate,
+                timeout=0.1,
+                rtscts=True,
+            )
+            self._driver.open()
+            self._transport = SerialDriverTransport(self._driver)
+
+        self._stop_evt.clear()
+        self._thread = threading.Thread(
+            target=self._serve_loop,
+            name="HIL-CPNET-Server",
+            daemon=True,
+        )
+        self._thread.start()
+        print(f"[+] [CP/NET] Virtual disk server started on "
+              f"{self._endpoint} -> {self.bdos.root_dir}", flush=True)
+
+    def stop(self) -> None:
+        """Stops the server thread and closes the owned serial transport."""
+        self._stop_evt.set()
+        if self._thread is not None:
+            self._thread.join(timeout=3.0)
+            self._thread = None
+        if self._driver is not None:
+            self._driver.close()
+            self._driver = None
+        print(f"[+] [CP/NET] Virtual disk server stopped "
+              f"(packets served: {self.packets_served}).", flush=True)
+
+    def __enter__(self) -> "CpnetSerialServer":
+        self.start()
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.stop()
+
+    def _serve_loop(self) -> None:
+        assert self._transport is not None
+        while not self._stop_evt.is_set():
+            req = recv_packet(self._transport, poll_timeout=0.15)
+            if req is None:
+                continue
+            resp = self.bdos.handle_packet(req)
+            if send_packet(self._transport, resp):
+                self.packets_served += 1

@@ -1,0 +1,225 @@
+"""CP/NET 1.2 virtual-disk deployer for RC2014 HIL (CP/M 2.2 stage-and-drop).
+
+Uses the 2nd RC2014 UART (Port B: /dev/ttyACM1 or TCP :7002) via
+CpnetSerialServer to expose a host staging directory as CP/M drive K:.
+Files are bulk-copied to/from local CompactFlash drive J: via PIP, after
+which CP/NET is unloaded so SE.COM and SEC.COM run with full 0xD800 TPA.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import tempfile
+import time
+from typing import List, Optional, Tuple
+
+from .cpnet_server import ByteTransport, CpnetSerialServer
+from .serial_driver import DEFAULT_BAUDRATE, DEFAULT_PORT_B, SerialDriver
+from .xmodem_transfer import is_cpm_83_compliant
+
+
+class CpnetDeployer:
+    """Deploys and extracts CP/M files over Port B CP/NET virtual drive K:."""
+
+    def __init__(
+        self,
+        console_driver: SerialDriver,
+        aux_endpoint: str = DEFAULT_PORT_B,
+        aux_baudrate: int = DEFAULT_BAUDRATE,
+        target_drive: str = "J:",
+        virtual_drive: str = "K:",
+        cpnet_drive: str = "A:",
+        aux_transport: Optional[ByteTransport] = None,
+    ) -> None:
+        self.console = console_driver
+        self.aux_endpoint = aux_endpoint
+        self.aux_baudrate = aux_baudrate
+        self.target_drive = target_drive.upper().rstrip(":")
+        self.virtual_drive = virtual_drive.upper().rstrip(":")
+        self.cpnet_drive = cpnet_drive.upper().rstrip(":")
+        self._aux_transport = aux_transport
+
+    def _send_cmd(
+        self,
+        cmd: str,
+        expect: bytes,
+        timeout: float = 15.0,
+    ) -> Tuple[bool, bytes]:
+        """Dispatches a CP/M console command and waits for expected marker."""
+        self.console.reset_buffers()
+        self.console.write(f"{cmd}\r".encode("ascii"))
+        out = self.console.read_until(expect, timeout=timeout)
+        return (expect in out), out
+
+    def mount_virtual_drive(self, timeout: float = 15.0) -> bool:
+        """Loads CPNETLDR, logs into server 0, and maps virtual drive K:=A:."""
+        cpn_prompt = f"{self.cpnet_drive}>".encode("ascii")
+        print(f"[*] [CP/NET] Switching to {self.cpnet_drive}: to load "
+              f"CP/NET 1.2...", flush=True)
+        ok, out = self._send_cmd(f"{self.cpnet_drive}:", cpn_prompt, 5.0)
+        if not ok:
+            print(f"[-] [CP/NET] Failed to select {self.cpnet_drive}:. "
+                  f"Buffer: {repr(out[-200:])}", flush=True)
+            return False
+
+        print("[*] [CP/NET] Loading CPNETLDR...", flush=True)
+        ok, out = self._send_cmd("CPNETLDR", cpn_prompt, timeout)
+        if not ok:
+            print(f"[-] [CP/NET] CPNETLDR did not return to prompt. "
+                  f"Buffer: {repr(out[-200:])}", flush=True)
+            return False
+
+        print("[*] [CP/NET] Logging into host CP/NET server...", flush=True)
+        ok, out = self._send_cmd("LOGIN", cpn_prompt, timeout)
+        if not ok:
+            print(f"[-] [CP/NET] LOGIN failed. "
+                  f"Buffer: {repr(out[-200:])}", flush=True)
+            return False
+
+        map_cmd = f"NETWORK {self.virtual_drive}:=A:"
+        print(f"[*] [CP/NET] Mapping virtual drive ({map_cmd})...", flush=True)
+        ok, out = self._send_cmd(map_cmd, cpn_prompt, timeout)
+        if not ok:
+            print(f"[-] [CP/NET] {map_cmd} failed. "
+                  f"Buffer: {repr(out[-200:])}", flush=True)
+            return False
+
+        tgt_prompt = f"{self.target_drive}>".encode("ascii")
+        ok, out = self._send_cmd(f"{self.target_drive}:", tgt_prompt, 5.0)
+        if not ok:
+            print(f"[-] [CP/NET] Failed to select {self.target_drive}:. "
+                  f"Buffer: {repr(out[-200:])}", flush=True)
+            return False
+
+        print(f"[+] [CP/NET] Virtual drive {self.virtual_drive}: mounted.",
+              flush=True)
+        return True
+
+    def unmount_virtual_drive(self, timeout: float = 10.0) -> bool:
+        """Detaches virtual drive K: and runs NETDOWN."""
+        tgt_prompt = f"{self.target_drive}>".encode("ascii")
+        local_cmd = f"{self.cpnet_drive}:LOCAL {self.virtual_drive}:"
+        self._send_cmd(local_cmd, tgt_prompt, timeout)
+        self._send_cmd(f"{self.cpnet_drive}:LOGOFF", tgt_prompt, timeout)
+        ok, _ = self._send_cmd(
+            f"{self.cpnet_drive}:NETDOWN", tgt_prompt, timeout
+        )
+        return ok
+
+    def _pip_copy(
+        self,
+        dst_spec: str,
+        src_spec: str,
+        verify: bool = True,
+        timeout: float = 60.0,
+    ) -> bool:
+        """Executes PIP copy on CP/M console with optional [V] verification."""
+        tgt_prompt = f"{self.target_drive}>".encode("ascii")
+        flags = "[V]" if verify else ""
+        cmd = f"{self.cpnet_drive}:PIP {dst_spec}={src_spec}{flags}"
+        print(f"[*] [CP/NET] Executing '{cmd}'...", flush=True)
+        ok, out = self._send_cmd(cmd, tgt_prompt, timeout=timeout)
+        if not ok or b"ERROR" in out.upper() or b"NO FILE" in out.upper():
+            print(f"[-] [CP/NET] PIP failed for {src_spec} -> {dst_spec}. "
+                  f"Buffer: {repr(out[-250:])}", flush=True)
+            return False
+        print(f"[+] [CP/NET] Copied {src_spec} -> {dst_spec}.", flush=True)
+        return True
+
+    def deploy_files(
+        self,
+        file_specs: List[Tuple[str, str]],
+        verify: bool = True,
+        unmount_after: bool = True,
+    ) -> bool:
+        """Stages host files and copies them from K: to target drive J:.
+
+        Args:
+            file_specs: List of (local_host_path, cpm_83_filename) pairs.
+            verify: Pass [V] to PIP for read-after-write verification.
+            unmount_after: Detach K: and execute NETDOWN after copying.
+        """
+        for local_path, remote_name in file_specs:
+            if not os.path.isfile(local_path):
+                print(f"[-] [CP/NET] Missing local file: {local_path}",
+                      flush=True)
+                return False
+            if not is_cpm_83_compliant(remote_name.upper()):
+                print(f"[-] [CP/NET] Invalid CP/M 8.3 name: {remote_name}",
+                      flush=True)
+                return False
+
+        t0 = time.monotonic()
+        with tempfile.TemporaryDirectory(prefix="hil_cpnet_stage_") as stage:
+            for local_path, remote_name in file_specs:
+                shutil.copy2(
+                    local_path, os.path.join(stage, remote_name.upper())
+                )
+
+            with CpnetSerialServer(
+                root_dir=stage,
+                transport=self._aux_transport,
+                endpoint=self.aux_endpoint,
+                baudrate=self.aux_baudrate,
+            ):
+                if not self.mount_virtual_drive():
+                    return False
+
+                for _, remote_name in file_specs:
+                    name_up = remote_name.upper()
+                    dst = f"{self.target_drive}:{name_up}"
+                    src = f"{self.virtual_drive}:{name_up}"
+                    if not self._pip_copy(dst, src, verify=verify):
+                        return False
+
+                if unmount_after:
+                    self.unmount_virtual_drive()
+
+        elapsed = time.monotonic() - t0
+        print(f"[+] [CP/NET] Deployed {len(file_specs)} file(s) in "
+              f"{elapsed:.2f}s.", flush=True)
+        return True
+
+    def pull_file(
+        self,
+        remote_name: str,
+        local_dest_path: str,
+        verify: bool = True,
+        unmount_after: bool = True,
+    ) -> bool:
+        """Copies a file from CP/M drive J: to K: and saves it on the host."""
+        name_up = remote_name.upper()
+        if not is_cpm_83_compliant(name_up):
+            print(f"[-] [CP/NET] Invalid CP/M 8.3 name: {remote_name}",
+                  flush=True)
+            return False
+
+        with tempfile.TemporaryDirectory(prefix="hil_cpnet_pull_") as stage:
+            with CpnetSerialServer(
+                root_dir=stage,
+                transport=self._aux_transport,
+                endpoint=self.aux_endpoint,
+                baudrate=self.aux_baudrate,
+            ):
+                if not self.mount_virtual_drive():
+                    return False
+
+                dst = f"{self.virtual_drive}:{name_up}"
+                src = f"{self.target_drive}:{name_up}"
+                if not self._pip_copy(dst, src, verify=verify):
+                    return False
+
+                if unmount_after:
+                    self.unmount_virtual_drive()
+
+            pulled = os.path.join(stage, name_up)
+            if not os.path.isfile(pulled):
+                print(f"[-] [CP/NET] Pulled file not found in stage: {name_up}",
+                      flush=True)
+                return False
+            shutil.copy2(pulled, local_dest_path)
+
+        print(f"[+] [CP/NET] Pulled {self.target_drive}:{name_up} -> "
+              f"{local_dest_path}.", flush=True)
+        return True
