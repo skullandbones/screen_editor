@@ -598,7 +598,7 @@ _g_far_save_fcb:
 
 _g_plugin_host_api:
     defb 'S', 'E'
-    defw 0121h
+    defw 0130h
     defw _g_active_line_buf
     defw _g_active_line_len
     defw _g_cur_doc_row
@@ -645,6 +645,8 @@ _g_host_api_mgr_slot:
     defw _g_doc_is_fat
     defw _g_doc_fat_unit
     defw _g_doc_fat_path
+    jp _tramp_compare_plugin_ui
+    jp _tramp_save_active_file
 
 _tramp_enter_user_bank:
     ld a, (_g_plugin_is_far_exec)
@@ -932,6 +934,14 @@ _tramp_show_cursor:
 
 _tramp_save_plugin_ui:
     ld hl, _host_c_save_plugin_ui
+    jp _tramp_common_int
+
+_tramp_compare_plugin_ui:
+    ld hl, _host_c_compare_plugin_ui
+    jp _tramp_common_int
+
+_tramp_save_active_file:
+    ld hl, _host_c_save_active_file
     jp _tramp_common_int
 
 _tramp_vfs_exec:

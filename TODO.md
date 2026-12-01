@@ -701,6 +701,31 @@ have been resolved and archived.
       -> `WORDCNT.OVL` modal summary -> hierarchical return to `Ctrl+P` ->
       `ESC` back to editor -> `ROT13.PRL`).
 
+  - [x] **Bug 2.1.38: `SEC.COM` Missing Host API Vectors `+110`/`+113` Causes
+    Hard `+++ BAD INT` Hardware Crash on `DIFF.PRL` [FIXED]**:
+    - *Hardware / Platform*: RC2014 (Z80 / RomWBW CP/M 2.2) — `SEC.COM`.
+    - *Reference*: `src/hal/cpm/hal_cpm_memory.c`, `src/core/plugin_mgr.c`,
+      `src/core/plugin_tramp.asm`, `plugins/diff.asm`.
+    - *Symptom*: Invoking `DIFF.PRL` (resident or dynamic) from `SEC.COM` on
+      physical RC2014 hardware immediately triggers an infinite RomWBW HBIOS
+      fatal interrupt panic (`+++ BAD INT @054B[...:A99C:...]`) that corrupts
+      CP/M/HBIOS state until a hardware power cycle.
+    - *Root Cause*: `_g_plugin_host_api` in `src/hal/cpm/hal_cpm_memory.c`
+      ends at offset `+108` (`_g_doc_fat_path`) and lacks the `+110`
+      (`TRAMP_COMPARE_PLUGIN_UI`) and `+113` (`TRAMP_SAVE_ACTIVE_FILE`) jump
+      vectors required by `DIFF.PRL`. Offset `+110` (`$A99C`) lands directly
+      on `_tramp_enter_user_bank`, switching the lower 32 KB bank back to
+      user bank (`0x80`), executing `EI`, and returning into `SEC.COM` code
+      at `DIFF.PRL`'s return address (`0x054B`).
+    - *Resolution*: Bumped `_g_plugin_host_api` version to `0130h`, added
+      `+110` (`_tramp_compare_plugin_ui`) and `+113`
+      (`_tramp_save_active_file`) trampolines in `src/hal/cpm/hal_cpm_memory.c`,
+      and implemented `host_c_compare_plugin_ui()` and
+      `host_c_save_active_file()` in `src/core/plugin_mgr.c`. Rebuilt `SEC.COM`
+      (51,777 B, +170 B CCP headroom below `0xD000`) and verified live on
+      physical RC2014 hardware (`SEC DOCA.TXT` -> `Ctrl+P` -> dynamic
+      `WORDCNT.OVL` -> dynamic `DIFF.PRL` vs `OTHER.TXT` -> clean exit to `J>`).
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
