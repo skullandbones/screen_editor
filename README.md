@@ -630,6 +630,104 @@ make run
    ```
 3. Re-open Minicom and run `J>SE`.
 
+### 3. Virtual Disk Drive via 2nd RC2014 UART (RomWBW CP/NET 1.2)
+
+RomWBW ships a pre-built **CP/NET 1.2 serial client** (`CPN12SER.LBR` in User
+Area 4) whose `SNIOS.SPR` talks to HBIOS Char Unit 1 (the 2nd RC2014 UART:
+`SIO1:` / `ASCI1:`). A zero-dependency Python CP/NET 1.2 server in this
+repository exposes any Linux host directory as CP/M virtual drive `K:` for
+fast batch file transfers and bidirectional artifact extraction without tying
+up the primary console.
+
+#### Hardware & Port Wiring
+* **Port A (Console)**: `/dev/ttyACM0` (or `tcp://<host>:7001`), `115200 8N1`,
+  RTR/CTS hardware flow control (HBIOS Char 0).
+* **Port B (Virtual Disk)**: `/dev/ttyACM1` (or `tcp://<host>:7002`),
+  `115200 8N1`, RTR/CTS hardware flow control (HBIOS Char 1).
+* For remote or containerized access, run the dual-UART TCP bridge on the host
+  attached to the RC2014:
+  ```bash
+  python3 tools/hil_serial_bridge.py \
+      --port-a /dev/ttyACM0 --tcp-a 7001 \
+      --port-b /dev/ttyACM1 --tcp-b 7002
+  ```
+
+#### Step 1: One-Time RomWBW CP/NET Client Extraction (RC2014)
+On the RC2014 console (Port A), extract `CPN12SER.LBR` from User Area 4 onto
+`A0:` using RomWBW's `NULU` utility:
+```text
+A>NULU 4:CPN12SER
+-READY A0:>-E *.*
+-Extract members A0:>-X
+A>DIR CPNET*.*
+```
+This installs `CPNETLDR.COM`, `NDOS.SPR`, `SNIOS.SPR`, `LOGIN.COM`,
+`NETWORK.COM`, `LOCAL.COM`, `LOGOFF.COM`, and `CPNETSTS.COM` on `A0:`.
+
+#### Step 2: Start the Host CP/NET Virtual Disk Server (Linux)
+Serve a local host directory (containing uppercase CP/M 8.3 filenames such as
+`SE.COM`, `SEC.COM`, `*.PRL`, `*.OVL`, or test documents):
+```bash
+# Direct USB-UART connection on Port B:
+.venv/bin/python -m tests.hil.cpnet_server \
+    --root /path/to/share --endpoint /dev/ttyACM1
+
+# Or via hil_serial_bridge.py TCP Port B:
+.venv/bin/python -m tests.hil.cpnet_server \
+    --root /path/to/share --endpoint tcp://172.19.0.1:7002
+```
+Press `Ctrl+C` when finished to stop the server cleanly.
+
+#### Step 3: Mount Drive `K:` and Copy Files (RC2014)
+On the RC2014 console (Port A):
+```text
+A>CPNETLDR
+A>LOGIN
+A>NETWORK K:=A:
+A>DIR K:
+A>J:
+J>A:PIP J:SE.COM=K:SE.COM[V]
+J>A:PIP J:PLUGIN.PRL=K:PLUGIN.PRL[V]
+```
+To copy files back from the RC2014 CompactFlash (`J:`) to the Linux host
+directory (`K:`):
+```text
+J>A:PIP K:OUT.TXT=J:OUT.TXT
+```
+
+#### Step 4: Detach & Restore Full `0xD800` TPA Before Running `SE.COM`
+`CPNETLDR` loads `NDOS.SPR` + `SNIOS.SPR` resident below BDOS, reducing CP/M
+2.2 TPA from `0xD800` to `0xC900`. Because `SE.COM` (`0xCB00`) and `SEC.COM`
+(`0xCEFC`) require full `0xD800` TPA, detach `K:` and reset CP/M 2.2 after
+copying files onto `J:`:
+```text
+J>A:LOCAL K:
+J>A:LOGOFF
+```
+Then reset/reboot the RC2014 into CP/M 2.2 (`SUBMIT SE.SUB`) and launch `SE`
+or `SEC` on `J:` with full TPA headroom. (Avoid running `A:NETDOWN` unless
+powering off, as RomWBW `NETDOWN` halts waiting for a hardware reset.)
+
+#### Step 5: Automated HIL Runners with `--transport cpnet`
+HIL test runners support `--transport cpnet` (in addition to the default
+`--transport xmodem`), automatically staging binaries over Port B `K:`,
+restoring full `0xD800` TPA via PDU reboot, and pulling outputs back for
+SHA-256 verification:
+```bash
+# Dedicated CP/NET deploy + 46 KB SHA-256 pull + SE.COM launch smoke test:
+python3 tests/hil/test_cpnet_deploy_smoke.py
+
+# Any Tier 3/4/5/7/8 HIL runner via CP/NET virtual disk:
+python3 tests/hil/test_tier3_smoke.py --transport cpnet
+python3 tests/hil/test_tier4_storage.py --transport cpnet
+python3 tests/hil/test_tier5_plugins.py --transport cpnet
+python3 tests/hil/test_tier7_plugin_lifecycle.py --transport cpnet
+python3 tests/hil/test_tier8_plugins_deep.py --transport cpnet
+
+# Offline loopback protocol unit tests (no RC2014 hardware required):
+python3 tests/test_hil_cpnet_protocol.py
+```
+
 ---
 
 ## Deploying & Running on ZX Spectrum Next
