@@ -1540,7 +1540,7 @@ content blocks rather than top-aligned text.
         or prompt) or unload a `[Ready]` slot.
       - `L` / `l`: Load shared library / plugin into selected slot.
       - `U` / `u`: Unload selected slot.
-      - `M` / `m`: Toggle load policy between `RESIDENT` (`[RES]`) and
+      - `M` / `m`: Toggle load policy between `RESIDENT` (`[RESIDENT]`) and
         `DYNAMIC` (`[DYN]`) on CP/M variants (`SE.COM`, `SE_NEXT.COM`,
         `SEC.COM`). `DYNAMIC` slots remain registered (`SLOT_STATE = 2`)
         without occupying Far RAM until invoked via `Ctrl+P`, then unload
@@ -3459,16 +3459,16 @@ and its target profiles.
 ~
 ~    Far RAM: [Bank 8Ah (32KB)]    Loaded: [1/8]    TPA Slot: [4KB Overlaid]
 ~
-~   Slot Plugin Name      Type   Size    Exec Mode  Capabilities     Status 
-~   ----+----------------+------+-------+----------+---------------+--------
-~   >[0] FATFS            PRL    31580B  FAR (32KB) Modal, Far      [Ready] 
-~    [1] (empty slot)     --     --      --         --               [Free] 
-~    [2] (empty slot)     --     --      --         --               [Free] 
-~    [3] (empty slot)     --     --      --         --               [Free] 
-~    [4] (empty slot)     --     --      --         --               [Free] 
-~    [5] (empty slot)     --     --      --         --               [Free] 
-~    [6] (empty slot)     --     --      --         --               [Free] 
-~    [7] (empty slot)     --     --      --         --               [Free] 
+~  Slot Plugin Name      Type   Size    Exec Mode  Capabilities    Status    
+~  ----+----------------+------+-------+----------+---------------+----------
+~  >[0] FATFS            PRL    31580B  FAR (32KB) Modal, Far      [RESIDENT]
+~   [1] (empty slot)     --     --      --         --              [Free]    
+~   [2] (empty slot)     --     --      --         --              [Free]    
+~   [3] (empty slot)     --     --      --         --              [Free]    
+~   [4] (empty slot)     --     --      --         --              [Free]    
+~   [5] (empty slot)     --     --      --         --              [Free]    
+~   [6] (empty slot)     --     --      --         --              [Free]    
+~   [7] (empty slot)     --     --      --         --              [Free]    
 ~
 ~ [Up]   [Down]=Select  [Enter]=Unload [A]=About [C]=Config [S]=Save [ESC]=Exit
 ~
