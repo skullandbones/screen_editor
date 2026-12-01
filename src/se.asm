@@ -244,7 +244,7 @@ DO_AUTO_LOAD_FAT:
 	CALL INVALIDATE_ACTIVE_LINE
 	CALL CHECKOUT_ACTIVE_LINE
 	CALL RELOAD_CACHE_WINDOW_FORCE
-	JP AUTO_LOAD_LINE_DEFAULT
+	JR AUTO_LOAD_LINE_DEFAULT
 
 AUTO_LOAD_FAT_NOT_FOUND:
 	; Target file not found on FAT volume:
@@ -256,7 +256,7 @@ AUTO_LOAD_FAT_NOT_FOUND:
 	LD (DOC_IS_FAT),A
 	LD (IN_EDITOR_MODE),A
 	LD (HAS_FILE_ARG),A
-	JP AUTO_LOAD_LINE_DEFAULT
+	JR AUTO_LOAD_LINE_DEFAULT
 
 ALNF_FAT_PLUGIN_ERR:
 	CALL PRINT_CRLF
@@ -495,8 +495,8 @@ SPLASH_NOT_ESC:
 	CALL DO_CONTEXT_PLUGIN_POPUP
 	LD A,(PLUGIN_RET_CODE)
 	CP 2
-	JP Z,ENTER_EDITOR_WITH_ACTIVE_LINE
-	JP SPLASH_LOOP
+	JR Z,ENTER_EDITOR_WITH_ACTIVE_LINE
+	JR SPLASH_LOOP
 SPLASH_NOT_CTRL_P:
 	CP KEY_ENTER
 	JP Z,ENTER_EDITOR
@@ -532,7 +532,7 @@ SPLASH_IS_PRINTABLE:
 
 	; Option: 'A' -> Show About Screen
 	CP 'A'
-	JP Z,DO_ABOUT_SCREEN
+	JR Z,DO_ABOUT_SCREEN
 
 	; Option: 'M' -> Show Memory Info Screen
 	CP 'M'
@@ -548,17 +548,17 @@ SPLASH_IS_PRINTABLE:
 
 	; Option: '1' -> Classic Screen Mode (80x24)
 	CP '1'
-	JP Z,DO_SET_80X24
+	JR Z,DO_SET_80X24
 
 	; Option: '2' -> Modern Screen Mode (120x40)
 	CP '2'
-	JP Z,DO_SET_120X40
+	JR Z,DO_SET_120X40
 
 	; Option: 'E' -> Enter/Resume Editor
 	CP 'E'
 	JP Z,ENTER_EDITOR
 
-	JP SPLASH_LOOP
+	JR SPLASH_LOOP
 
 DO_SET_120X40:
 	CALL SET_MODE_120X40
@@ -919,7 +919,7 @@ DO_SPLASH_GOTO_LINE:
 	CALL SETUP_EDITOR_STATE
 	CALL RENDER_STATUS_BAR
 	CALL DO_GOTO_LINE_UI
-	JP MAIN_LOOP
+	JR MAIN_LOOP
 
 ;------------------------------------------------------------------------------
 ; MAIN_LOOP: Central interactive editor event loop
@@ -977,7 +977,7 @@ ML_NO_OOM_CLEAR:
 	JR NZ,CHECK_CTRL_R
 	CALL FLUSH_DEFERRED_RENDER
 	CALL DO_FIND_UI
-	JP MAIN_LOOP
+	JR MAIN_LOOP
 
 CHECK_CTRL_R:
 	; Command: Ctrl+R -> Search & Replace
@@ -985,7 +985,7 @@ CHECK_CTRL_R:
 	JR NZ,CHECK_CTRL_N
 	CALL FLUSH_DEFERRED_RENDER
 	CALL DO_REPLACE_UI
-	JP MAIN_LOOP
+	JR MAIN_LOOP
 
 CHECK_CTRL_N:
 	; Command: Ctrl+N -> Find Next
@@ -993,7 +993,7 @@ CHECK_CTRL_N:
 	JR NZ,CHECK_CTRL_P
 	CALL FLUSH_DEFERRED_RENDER
 	CALL DO_FIND_NEXT
-	JP MAIN_LOOP
+	JR MAIN_LOOP
 
 CHECK_CTRL_P:
 	; Command: Ctrl+P -> Context-Aware Plugin Pop-up (Editor)
@@ -1002,7 +1002,7 @@ CHECK_CTRL_P:
 	CALL FLUSH_DEFERRED_RENDER
 	LD A,PLUG_CTX_EDITOR
 	CALL DO_CONTEXT_PLUGIN_POPUP
-	JP MAIN_LOOP
+	JR MAIN_LOOP
 
 CHECK_CTRL_S:
 	; Command: Ctrl+S -> Save File Screen or Block Save File
@@ -1013,7 +1013,7 @@ CHECK_CTRL_S:
 	OR A
 	JP NZ,DO_BLOCK_SAVE_FILE
 	CALL DO_SAVE_FILE_UI
-	JP FULL_REDRAW_AND_MAIN_LOOP
+	JR FULL_REDRAW_AND_MAIN_LOOP
 
 FULL_REDRAW_AND_MAIN_LOOP:
 	CALL TERM_INIT
@@ -1061,7 +1061,7 @@ CHECK_CTRL_K:
 	LD A,(BLOCK_ACTIVE)
 	OR A
 	JP NZ,DO_BLOCK_MENU_POPUP	; Block active: show block modal!
-	JP DO_HELP_SCREEN		; Inactive: show help screen!
+	JR DO_HELP_SCREEN		; Inactive: show help screen!
 
 ;------------------------------------------------------------------------------
 ; DO_HELP_SCREEN: Display editor help and keybindings screen
@@ -1903,13 +1903,13 @@ EXIT_SAVE_AND_QUIT:
 
 	; Known file: save directly to disk
 	CALL DO_ACTUAL_SAVE
-	JP EXEC_CONFIRM_ACTION
+	JR EXEC_CONFIRM_ACTION
 
 EXIT_SAVE_PROMPT_NAME:
 	CALL DO_SAVE_FILE_UI
 	LD A,(DOC_MODIFIED)
 	OR A
-	JP Z,EXEC_CONFIRM_ACTION	; Save succeeded -> execute action
+	JR Z,EXEC_CONFIRM_ACTION	; Save succeeded -> execute action
 
 	; Save was cancelled by user: resume editor
 	CALL TERM_INIT
@@ -2552,7 +2552,7 @@ SPLASH_CMDS_LINE:
 SPLASH_CMDS_CHAR:
 	LD A,(HL)
 	INC HL
-	CALL PUTC
+	CALL PUTC_RLE
 	CP 10				; LF reached?
 	JR NZ,SPLASH_CMDS_CHAR
 	JR SPLASH_CMDS_LINE
@@ -2749,11 +2749,7 @@ PAL_NO_PAD:
 	CALL PRINT_STR
 	CALL PRINT_CRLF
 
-	POP HL
-	POP DE
-	POP BC
-	POP AF
-	RET
+	JP POP_HDBA_RET
 
 ;------------------------------------------------------------------------------
 ; SHOW_ABOUT_SCREEN: Render About information screen
@@ -3824,7 +3820,7 @@ PMBR_FREE_ACTUAL:
 	CALL PRINT_STR
 	LD DE,STR_USAGE_FREE
 	CALL PRINT_STR
-	JP PRINT_CRLF
+	JR PRINT_CRLF
 
 PMBR_NOT_INSTALLED:
 	; Bank not installed: Size = " -- ", Role = Not Installed, Usage = Not
@@ -3839,7 +3835,7 @@ PMBR_NOT_INSTALLED:
 	CALL PRINT_STR
 	LD DE,STR_USAGE_NOT_PRES
 	CALL PRINT_STR
-	JP PRINT_CRLF
+	JR PRINT_CRLF
 
 ;------------------------------------------------------------------------------
 ; PRINT_2DIGIT_DEC: Print 2-digit decimal number (00..99) in register A

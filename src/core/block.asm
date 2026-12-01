@@ -46,9 +46,7 @@ START_NEW_BLOCK_AT_CURSOR:
 	LD (BLOCK_ANCHOR_ROW),HL
 	LD HL,(CUR_COL)
 	LD (BLOCK_ANCHOR_COL),HL
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 ;------------------------------------------------------------------------------
 ; CANCEL_BLOCK: Cancel active block selection and refresh screen
@@ -75,9 +73,7 @@ CANCEL_BLOCK:
 	RET Z
 	XOR A
 	LD (BLOCK_ACTIVE),A
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 ;------------------------------------------------------------------------------
 ; SOLIDIFY_BLOCK: Lock and freeze dynamic block selection coordinates
@@ -106,9 +102,7 @@ SOLIDIFY_BLOCK:
 	CALL NORMALIZE_BLOCK_BOUNDS
 	LD A,2
 	LD (BLOCK_ACTIVE),A		; State 2 = Solidified / Locked
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 ;------------------------------------------------------------------------------
 ; DO_BLOCK_MENU_POPUP: Centered modal dialog for block operations (Ctrl+K)
@@ -549,10 +543,7 @@ NBB_CUR_FIRST:
 	LD (BLOCK_END_COL),BC
 
 NBB_DONE:
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; GET_BLOCK_BOUNDS: Retrieve normalized boundaries and line count of block
@@ -829,9 +820,7 @@ DO_DEL_BLK_SINGLE:
 	LD HL,LOAD_LINE_TEMP
 	LD A,C
 	INC A
-	LD E,A
-	LD D,0
-	ADD HL,DE		; HL = LOAD_LINE_TEMP + EndCol + 1 (source)
+	CALL ADD_HL_A
 
 	; Destination pointer: DE = LOAD_LINE_TEMP + StartCol
 	LD DE,LOAD_LINE_TEMP
@@ -879,9 +868,7 @@ DO_DEL_BLK_MULTILINE:
 	; Truncate at StartCol by writing null terminator
 	LD HL,LOAD_LINE_TEMP
 	LD A,(BLOCK_START_COL)
-	LD E,A
-	LD D,0
-	ADD HL,DE
+	CALL ADD_HL_A
 	LD (HL),0			; Truncate head
 
 	; Step 2: Process tail of last line (BLOCK_END_ROW)
@@ -920,9 +907,7 @@ DEL_BLK_CONCAT_TAIL:
 	PUSH HL				; Save tail pointer
 	LD HL,LOAD_LINE_TEMP
 	LD A,(BLOCK_START_COL)
-	LD E,A
-	LD D,0
-	ADD HL,DE			; HL = destination in LOAD_LINE_TEMP
+	CALL ADD_HL_A
 	POP DE				; DE = source tail pointer
 
 	LD A,(BLOCK_START_COL)
@@ -1541,9 +1526,7 @@ COPY_ML_ALLOC_DONE:
 
 	LD HL,LOAD_LINE_TEMP
 	LD A,(CUR_COL)
-	LD E,A
-	LD D,0
-	ADD HL,DE			; HL = split point in LOAD_LINE_TEMP
+	CALL ADD_HL_A
 
 	LD DE,SPLIT_LINE_TEMP
 COPY_ML_SAVE_SUFFIX:
@@ -1566,18 +1549,14 @@ COPY_ML_SUFFIX_SAVED:
 	; CUR_COL
 	LD HL,COPY_BLK_BUF
 	LD A,(BLOCK_START_COL)
-	LD E,A
-	LD D,0
-	ADD HL,DE			; HL = source in COPY_BLK_BUF
+	CALL ADD_HL_A
 
 	LD DE,LOAD_LINE_TEMP
 	LD A,(CUR_COL)
 	LD C,A				; C = current length
 	PUSH HL
 	LD HL,LOAD_LINE_TEMP
-	LD E,A
-	LD D,0
-	ADD HL,DE
+	CALL ADD_HL_A
 	EX DE,HL			; DE = destination in LOAD_LINE_TEMP
 	POP HL
 
@@ -2022,7 +2001,5 @@ MOVE_FINISH:
 	LD (TARGET_COL),HL
 	CALL INVALIDATE_ACTIVE_LINE
 	CALL RELOAD_CACHE_WINDOW_FORCE
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 

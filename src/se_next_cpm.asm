@@ -2439,8 +2439,7 @@ FIS_LOOP:
 FIS_DONE:
 	CALL RENDER_STATUS_BAR
 	CALL TERM_HOME
-	CALL TERM_HIDE_CURSOR
-	RET
+	JP TERM_HIDE_CURSOR
 
 ;------------------------------------------------------------------------------
 ; PRINT_SPLASH_PREFIX: Print '~' followed by geometry-dependent left padding
@@ -2522,7 +2521,7 @@ SPLASH_CMDS_LINE:
 SPLASH_CMDS_CHAR:
 	LD A,(HL)
 	INC HL
-	CALL PUTC
+	CALL PUTC_RLE
 	CP 10				; LF reached?
 	JR NZ,SPLASH_CMDS_CHAR
 	JR SPLASH_CMDS_LINE
@@ -2677,11 +2676,7 @@ PAL_NO_PAD:
 	CALL PRINT_STR
 	CALL PRINT_CRLF
 
-	POP HL
-	POP DE
-	POP BC
-	POP AF
-	RET
+	JP POP_HDBA_RET
 
 ;------------------------------------------------------------------------------
 ; SHOW_ABOUT_SCREEN: Render About information screen

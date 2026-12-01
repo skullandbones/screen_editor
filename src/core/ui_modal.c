@@ -46,6 +46,10 @@ void modal_puts_centered(uint8_t row, uint8_t left,
 }
 #endif
 
+#ifdef __CPM__
+static uint8_t s_mdr_len, s_mdr_iw, s_mdr_i, s_mdr_pad, s_mdr_r;
+#endif
+
 static void put_spaces(uint8_t count)
 {
     while (count--) {
@@ -56,6 +60,21 @@ static void put_spaces(uint8_t count)
 static void modal_draw_row_pad(uint8_t row, uint8_t left,
                                uint8_t width, const char *str, uint8_t pad)
 {
+#ifdef __CPM__
+    s_mdr_len = str ? (uint8_t)strlen(str) : 0;
+    s_mdr_iw = (width > 2) ? (uint8_t)(width - 2) : 0;
+    if (s_mdr_len > s_mdr_iw) {
+        s_mdr_len = s_mdr_iw;
+    }
+    hal_console_locate(row, left);
+    hal_console_putc('|');
+    put_spaces(pad);
+    for (s_mdr_i = 0; s_mdr_i < s_mdr_len; s_mdr_i++) {
+        hal_console_putc(str[s_mdr_i]);
+    }
+    put_spaces((uint8_t)(s_mdr_iw - pad - s_mdr_len));
+    hal_console_putc('|');
+#else
     size_t len = str ? strlen(str) : 0;
     uint8_t interior_w = (width > 2) ? (width - 2) : 0;
     size_t i;
@@ -71,15 +90,24 @@ static void modal_draw_row_pad(uint8_t row, uint8_t left,
     }
     put_spaces((uint8_t)(interior_w - pad - (uint8_t)len));
     hal_console_putc('|');
+#endif
 }
 
 void modal_draw_row_centered(uint8_t row, uint8_t left,
                              uint8_t width, const char *str)
 {
+#ifdef __CPM__
+    s_mdr_len = str ? (uint8_t)strlen(str) : 0;
+    s_mdr_iw = (width > 2) ? (uint8_t)(width - 2) : 0;
+    s_mdr_pad = (s_mdr_len < s_mdr_iw)
+                ? (uint8_t)((s_mdr_iw - s_mdr_len) >> 1) : 0;
+    modal_draw_row_pad(row, left, width, str, s_mdr_pad);
+#else
     size_t len = str ? strlen(str) : 0;
     uint8_t interior_w = (width > 2) ? (width - 2) : 0;
     uint8_t pad = (len < interior_w) ? (uint8_t)((interior_w - len) / 2) : 0;
     modal_draw_row_pad(row, left, width, str, pad);
+#endif
 }
 
 void modal_draw_row_left(uint8_t row, uint8_t left,
@@ -103,6 +131,15 @@ void modal_draw_frame(uint8_t top, uint8_t left,
                       uint8_t width, uint8_t height,
                       const char *title)
 {
+#ifdef __CPM__
+    modal_draw_horiz_border(top, left, width);
+    modal_draw_row_centered(top + 1, left, width, title ? title : "");
+    modal_draw_horiz_border(top + 2, left, width);
+    for (s_mdr_r = 3; s_mdr_r < (uint8_t)(height - 1); s_mdr_r++) {
+        modal_draw_row_centered((uint8_t)(top + s_mdr_r), left, width, "");
+    }
+    modal_draw_horiz_border((uint8_t)(top + height - 1), left, width);
+#else
     uint8_t r;
 
     modal_draw_horiz_border(top, left, width);
@@ -112,6 +149,7 @@ void modal_draw_frame(uint8_t top, uint8_t left,
         modal_draw_row_centered(top + r, left, width, "");
     }
     modal_draw_horiz_border(top + height - 1, left, width);
+#endif
 }
 
 uint8_t g_modal_top, g_modal_left;
@@ -124,20 +162,23 @@ void modal_init_7row(const char *title)
     modal_draw_frame(g_modal_top, g_modal_left, MODAL_BOX_WIDTH, 7, title);
 }
 
+static void modal_row_c(uint8_t row_off, const char *str)
+{
+    modal_draw_row_centered((uint8_t)(g_modal_top + row_off), g_modal_left,
+                            MODAL_BOX_WIDTH, str);
+}
+
 int modal_alert(const char *title, const char *msg1, const char *msg2)
 {
     modal_init_7row(title);
 
     if (msg1 && *msg1) {
-        modal_draw_row_centered(g_modal_top + 3, g_modal_left,
-                                MODAL_BOX_WIDTH, msg1);
+        modal_row_c(3, msg1);
     }
     if (msg2 && *msg2) {
-        modal_draw_row_centered(g_modal_top + 4, g_modal_left,
-                                MODAL_BOX_WIDTH, msg2);
+        modal_row_c(4, msg2);
     }
-    modal_draw_row_centered(g_modal_top + 5, g_modal_left, MODAL_BOX_WIDTH,
-                            "Press any key to continue");
+    modal_row_c(5, "Press any key to continue");
 
     while (hal_console_getkey() <= 0) {
 #ifndef __CPM__
@@ -161,14 +202,11 @@ static int modal_confirm_core(const char *title, const char *msg1,
             modal_draw_row_left(g_modal_top + 3, g_modal_left,
                                 MODAL_BOX_WIDTH, msg1);
         } else {
-            modal_draw_row_centered(g_modal_top + 3, g_modal_left,
-                                    MODAL_BOX_WIDTH, msg1);
+            modal_row_c(3, msg1);
         }
     }
-    modal_draw_row_centered(g_modal_top + 4, g_modal_left, MODAL_BOX_WIDTH,
-                            msg2 ? msg2 : "Save changes?");
-    modal_draw_row_centered(g_modal_top + 5, g_modal_left, MODAL_BOX_WIDTH,
-                            "[Y]es      [N]o      [ESC]=Cancel");
+    modal_row_c(4, msg2 ? msg2 : "Save changes?");
+    modal_row_c(5, "[Y]es      [N]o      [ESC]=Cancel");
 
     if (show_curs) {
         hal_console_locate(g_modal_top + 4, (uint8_t)(g_modal_left + 40));

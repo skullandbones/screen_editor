@@ -68,15 +68,80 @@ INIT_PLUGIN_REGISTRY:
 BORROW_NEW_FAR_BANK:
 	LD A,(EXT_BANK_COUNT)
 	OR A
-	JR Z,BNFB_FAIL			; No banks left in EXT_BANK_TABLE
-	CP 2
-	JR NC,BNFB_OK		; >= 2 banks left: always safe to borrow!
-	; Exactly 1 bank left. Only allow borrowing if not actively editing a
-	; document
+	JP Z,BNFB_FAIL			; No banks left in EXT_BANK_TABLE
+	LD B,A				; B = EXT_BANK_COUNT
 	LD A,(IN_EDITOR_MODE)
 	OR A
-	JR NZ,BNFB_FAIL		; Active document in editor: protect bank 0!
-BNFB_OK:
+	JR Z,BNFB_DO_BORROW		; Not editing: safe to borrow down to 0
+
+	; Active document: require >= 2 banks (Page 0 pinned), or >= 3 if
+	; document spans multiple 32KB pages (NEXT_FRESH_SLOT >= 256).
+	LD A,(NEXT_FRESH_SLOT+1)
+	OR A
+	LD A,2
+	JR Z,BNFB_CHK_FLOOR
+	INC A				; Multi-page doc requires >= 3 banks
+BNFB_CHK_FLOOR:
+	LD C,A
+	LD A,B
+	CP C
+	JR C,BNFB_FAIL			; Would drop below safe paging floor
+
+	; Check if top bank (idx = EXT_BANK_COUNT - 1) holds live doc slots
+	DEC B				; B = idx (1..11)
+	LD E,B
+	LD D,0
+	LD HL,BANK_PAGE_TABLE
+	ADD HL,DE
+	LD A,(HL)			; A = resident page number
+	CP 0FFH
+	JR Z,BNFB_CLEAR_META		; Unmapped bank: no flush needed
+
+	LD (SWAP_PAGE_OLD),A
+	PUSH BC
+	CALL CALC_PAGE_SLOT_COUNT
+	POP BC
+	JR Z,BNFB_CLEAR_META		; Page has 0 allocated slots
+
+	; Flush if dirty or not yet committed to $$$SE$$$.SWP
+	LD HL,BANK_DIRTY_TABLE
+	LD E,B
+	LD D,0
+	ADD HL,DE
+	LD A,(HL)
+	OR A
+	JR NZ,BNFB_NEED_FLUSH
+	LD A,(SWAP_PAGE_OLD)
+	PUSH BC
+	CALL TEST_PAGE_ON_DISK
+	POP BC
+	JR NZ,BNFB_CLEAR_META		; Already clean and on disk
+
+BNFB_NEED_FLUSH:
+	LD A,(SWAP_ACTIVE)
+	OR A
+	JR NZ,BNFB_HAVE_SWAP
+	PUSH BC
+	CALL CREATE_SWAP_FILE
+	POP BC
+	JR C,BNFB_FAIL			; Disk error: abort borrow safely
+BNFB_HAVE_SWAP:
+	PUSH BC
+	CALL FLUSH_BANK_TO_SWAP		; B = bank index, SWAP_PAGE_OLD set
+	POP BC
+	JR C,BNFB_FAIL			; Write error: abort borrow safely
+
+BNFB_CLEAR_META:
+	LD E,B
+	LD D,0
+	LD HL,BANK_PAGE_TABLE
+	ADD HL,DE
+	LD (HL),0FFH			; Mark bank unmapped
+	LD HL,BANK_DIRTY_TABLE
+	ADD HL,DE
+	LD (HL),0			; Mark bank clean
+
+BNFB_DO_BORROW:
 	LD A,(EXT_BANK_COUNT)
 	DEC A
 	LD (EXT_BANK_COUNT),A		; Decrement available document banks
@@ -161,22 +226,24 @@ RFB_DEC_CNT:
 	DEC (HL)
 
 RFB_RETURN_TO_EXT:
-	; 2. Add bank back to EXT_BANK_TABLE
+	; 2. Add bank back to EXT_BANK_TABLE and mark unmapped/clean
 	LD A,(EXT_BANK_COUNT)
 	LD E,A
 	LD D,0
 	LD HL,EXT_BANK_TABLE
 	ADD HL,DE
 	LD (HL),C			; Put bank C back
+	LD HL,BANK_PAGE_TABLE
+	ADD HL,DE
+	LD (HL),0FFH			; Mark reclaimed bank unmapped
+	LD HL,BANK_DIRTY_TABLE
+	ADD HL,DE
+	LD (HL),0			; Mark reclaimed bank clean
 	LD HL,EXT_BANK_COUNT
 	INC (HL)
 
 RFB_DONE:
-	POP HL
-	POP DE
-	POP BC
-	POP AF
-	RET
+	JP POP_HDBA_RET
 
 ;------------------------------------------------------------------------------
 ; IS_RANGE_FREE_IN_BANK: Test if candidate page range is unoccupied in bank
@@ -223,13 +290,13 @@ IRFIB_LOOP:
 	CALL GET_REGISTRY_ENTRY_PTR
 	POP BC
 
-	; Check SLOT_STATE at HL+22
+	; Check SLOT_STATE at HL+22 (only active loaded slots occupy RAM)
 	PUSH HL
 	LD DE,22
 	ADD HL,DE
 	LD A,(HL)
-	OR A
-	JR Z,IRFIB_POP_NEXT
+	CP SLOT_STATE_LOADED
+	JR NZ,IRFIB_POP_NEXT
 
 	; Check FAR_BANK at HL+24
 	INC HL
@@ -277,10 +344,7 @@ IRFIB_NEXT_SLOT:
 	; No active slot overlapped: range is free!
 	OR A				; Carry = 0
 IRFIB_DONE:
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 IRFIB_OVERLAP_DED:
 	POP HL
@@ -466,6 +530,12 @@ GET_REGISTRY_ENTRY_PTR:
 ; Preserves / Modifies:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
+LOAD_PLUGIN_INTO_SLOT:
+	; Input: A = target slot index (0..7), DE = null-terminated filename
+	LD (PLUGIN_CUR_SLOT),A
+	EX DE,HL
+	JR LPBN_HAVE_SLOT
+
 LOAD_PLUGIN_BY_NAME:
 	PUSH DE				; Preserve filename string pointer
 
@@ -496,6 +566,7 @@ LPBN_FOUND_FREE:
 	LD (PLUGIN_CUR_SLOT),A
 
 	POP HL				; HL = filename string pointer
+LPBN_HAVE_SLOT:
 	CALL PARSE_STRING_TO_PLUGIN_FCB
 
 	; Query current BDOS user area (BDOS 32, E=0xFF) into PLUGIN_ORIG_USER
@@ -651,7 +722,7 @@ LPBN_8K_NO_BM:
 	LD DE,LINE_STORAGE_SIZE + 1
 	CALL CMP_HL_DE
 	JP NC,LPBN_TOO_LARGE
-	JP LPBN_CALC_PAYLOAD
+	JR LPBN_CALC_PAYLOAD
 
 LPBN_CHK_16K:
 	CP CAP_SIZE_16K
@@ -779,30 +850,16 @@ LPBN_DO_ALLOC:
 	LD (FAR_SLOT_BASE_ADDR),HL
 
 	; Copy 256-byte header to LOAD_FAR_BANK at FAR_SLOT_BASE_ADDR
-	PUSH IX
-	LD B,0F4H
 	LD A,(LOAD_FAR_BANK)
 	LD D,A
 	LD A,(CPM_USER_BANK)
 	LD E,A
 	LD HL,256
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 
-	PUSH IX
-	LD B,0F5H
 	LD HL,LINE_STORAGE + 4096
 	LD DE,(FAR_SLOT_BASE_ADDR)
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
 	CALL REGISTER_SLOT_METADATA
 
@@ -828,30 +885,16 @@ LPBN_SECTOR_LOOP:
 	OR A
 	JR NZ,LPBN_SECTOR_EOF
 
-	PUSH IX
-	LD B,0F4H
 	LD A,(LOAD_FAR_BANK)
 	LD D,A
 	LD A,(CPM_USER_BANK)
 	LD E,A
 	LD HL,128
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 
-	PUSH IX
-	LD B,0F5H
 	LD HL,LINE_STORAGE + 4096
 	LD DE,(FAR_SECT_DEST)
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
 	LD HL,(FAR_SECT_DEST)
 	LD DE,128
@@ -1103,6 +1146,17 @@ UNLOAD_PLUGIN_SLOT:
 	POP HL
 	OR A
 	RET Z				; Already free
+	CP SLOT_STATE_DEFERRED
+	JR NZ,UPS_UNLOAD_LOADED
+	; Deferred slot: clear 32-byte entry without releasing Far RAM
+	LD (HL),0
+	LD D,H
+	LD E,L
+	INC DE
+	LD BC,PLUGIN_ENTRY_SIZE - 1
+	LDIR
+	RET
+UPS_UNLOAD_LOADED:
 
 	; If unloading PLUGIN_MGR_SLOT, reset PLUGIN_MGR_SLOT to 0xFF
 	LD A,(PLUGIN_MGR_SLOT)
@@ -1144,8 +1198,8 @@ UPS_CHECK_BANK_LOOP:
 	ADD HL,DE
 	LD A,(HL)			; SLOT_STATE
 	POP BC
-	OR A
-	JR Z,UPS_CHECK_NEXT
+	CP SLOT_STATE_LOADED
+	JR NZ,UPS_CHECK_NEXT
 	INC HL
 	INC HL				; Points to offset +24 (FAR_BANK)
 	LD A,(HL)
@@ -1230,24 +1284,159 @@ EXEC_PLUGIN_SLOT_ACTION:
 	LD DE,FAT_EXPORT_PATH
 	LD BC,128
 	LDIR
-	LD A,(PLUGIN_CUR_SLOT)
-	LD B,A
-	CALL GET_REGISTRY_ENTRY_PTR
+	CALL GET_CUR_SLOT_PTR		; HL = slot descriptor
+	PUSH HL
 	LD DE,22
 	ADD HL,DE
-	LD A,(HL)
+	LD A,(HL)			; SLOT_STATE
+	POP HL
 	OR A
 	RET Z				; Empty slot
 
-	INC HL				; Offset +23: EXEC_MODE
+	CP SLOT_STATE_DEFERRED
+	JR NZ,EPS_READY_TO_RUN
+
+	; Dynamic deferred slot: build 8.3 filename in LOAD_LINE_TEMP and load
+	CALL BUILD_SLOT_FILENAME	; HL = entry -> DE = LOAD_LINE_TEMP
+	LD A,(PLUGIN_CUR_SLOT)
+	CALL LOAD_PLUGIN_INTO_SLOT
+	JR NC,EPS_DYN_LOADED
+
+	; Load failed (missing file / OOM / swap error): restore deferred state
+	CALL STAMP_CUR_DEFERRED
+	SCF
+	RET
+
+EPS_DYN_LOADED:
+	CALL GET_CUR_SLOT_PTR
+
+EPS_READY_TO_RUN:
+	LD DE,23
+	ADD HL,DE			; Offset +23: EXEC_MODE
+	LD C,(HL)			; C = EXEC_MODE
+	LD A,(PLUGIN_CUR_SLOT)
+	PUSH AF				; Preserve slot across execution
+	INC C
+	DEC C
+	JR NZ,EPS_CALL_FAR
+	CALL EXEC_PLUGIN_TPA
+	JR EPS_AFTER_EXEC
+EPS_CALL_FAR:
+	CALL EXEC_PLUGIN_FAR
+
+EPS_AFTER_EXEC:
+	LD (PLUGIN_RET_CODE),A		; Preserve plugin return code
+	POP AF				; Restore slot index
+	LD (PLUGIN_CUR_SLOT),A
+	CALL GET_CUR_SLOT_PTR		; HL = slot descriptor
+	PUSH HL
+	LD DE,31
+	ADD HL,DE
+	LD A,(HL)			; LOAD_POLICY
+	POP HL
+	CP LOAD_POLICY_DYNAMIC
+	JR NZ,EPS_DONE_RET
+
+	; Dynamic plugin: save 8-byte stem + FILE_TYPE, unload, restore slot
+	PUSH HL
+	LD DE,LOAD_LINE_TEMP
+	LD BC,8
+	LDIR
+	POP HL
+	LD DE,28
+	ADD HL,DE
+	LD A,(HL)			; FILE_TYPE ('P' or 'O')
+	LD (LOAD_LINE_TEMP+8),A
+
+	LD A,(PLUGIN_CUR_SLOT)
+	CALL UNLOAD_PLUGIN_SLOT		; Free Far RAM & release bank
+
+	CALL GET_CUR_SLOT_PTR		; HL = cleared slot descriptor
+	EX DE,HL
+	LD HL,LOAD_LINE_TEMP
+	LD BC,8
+	LDIR
+	CALL STAMP_CUR_DEFERRED
+	LD DE,28
+	ADD HL,DE
+	LD A,(LOAD_LINE_TEMP+8)
+	LD (HL),A
+
+EPS_DONE_RET:
+	LD A,(PLUGIN_RET_CODE)
+	OR A
+	RET
+
+GET_CUR_SLOT_PTR:
+	LD A,(PLUGIN_CUR_SLOT)
+	LD B,A
+	JP GET_REGISTRY_ENTRY_PTR
+
+; Stamp SLOT_STATE=DEFERRED, FAR_BANK=0xFF, LOAD_POLICY=DYNAMIC on cur slot.
+; Returns HL = slot descriptor base.
+STAMP_CUR_DEFERRED:
+	CALL GET_CUR_SLOT_PTR
+	PUSH HL
+	LD DE,22
+	ADD HL,DE
+	LD (HL),SLOT_STATE_DEFERRED
+	INC HL
+	INC HL
+	LD (HL),0FFH
+	LD DE,7
+	ADD HL,DE
+	LD (HL),LOAD_POLICY_DYNAMIC
+	POP HL
+	RET
+
+;------------------------------------------------------------------------------
+; BUILD_SLOT_FILENAME: Build 8.3 filename in LOAD_LINE_TEMP from slot entry HL
+; Outputs: DE = LOAD_LINE_TEMP
+;------------------------------------------------------------------------------
+BUILD_SLOT_FILENAME:
+	PUSH HL				; Save entry start
+	LD DE,LOAD_LINE_TEMP
+	LD B,8
+BSF_LOOP:
 	LD A,(HL)
 	OR A
-	JR NZ,EPS_DO_FAR
-	LD A,(PLUGIN_CUR_SLOT)
-	JP EXEC_PLUGIN_TPA
-EPS_DO_FAR:
-	LD A,(PLUGIN_CUR_SLOT)
-	JP EXEC_PLUGIN_FAR
+	JR Z,BSF_DOT
+	CP ' '
+	JR Z,BSF_DOT
+	LD (DE),A
+	INC HL
+	INC DE
+	DJNZ BSF_LOOP
+BSF_DOT:
+	LD A,'.'
+	LD (DE),A
+	INC DE
+	POP HL				; Entry start
+	LD BC,28
+	ADD HL,BC
+	LD A,(HL)			; 'O' = OVL, else PRL
+	CP 'O'
+	JR Z,BSF_OVL
+	LD A,'P'
+	LD (DE),A
+	INC DE
+	LD A,'R'
+	JR BSF_TAIL
+BSF_OVL:
+	LD A,'O'
+	LD (DE),A
+	INC DE
+	LD A,'V'
+BSF_TAIL:
+	LD (DE),A
+	INC DE
+	LD A,'L'
+	LD (DE),A
+	INC DE
+	XOR A
+	LD (DE),A
+	LD DE,LOAD_LINE_TEMP
+	RET
 
 ;------------------------------------------------------------------------------
 ; EXEC_PLUGIN_TPA: Execute plugin via TPA overlay at LINE_STORAGE (0x0100)
@@ -1302,30 +1491,16 @@ EXEC_PLUGIN_TPA:
 	LD (ACTIVE_LINE_LEN),DE
 
 	; Copy exact PAGE_COUNT pages from Far RAM to LINE_STORAGE
-	PUSH IX
-	LD B,0F4H
 	LD A,(CPM_USER_BANK)
 	LD D,A
 	LD A,(EP_TPA_FAR_BANK)
 	LD E,A
 	LD HL,(EP_TPA_COPY_LEN)
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 
-	PUSH IX
-	LD B,0F5H
 	LD HL,(FAR_SLOT_BASE_ADDR)
 	LD DE,LINE_STORAGE
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
 	; Check if relocation needed (LOAD_ADDR == 0)
 	LD HL,(LINE_STORAGE + 7)
@@ -1494,7 +1669,7 @@ EPF_NO_OFFSET:
 	CP 1
 	JP Z,EPT_LINE_DIRTY
 	CP 2
-	JP Z,EPT_DOC_DIRTY
+	JR Z,EPT_DOC_DIRTY
 	OR A
 	RET
 
@@ -1604,10 +1779,7 @@ PSTPF_SWAP:
 	LD (PLUGIN_FCB),A
 PSTPF_DRV_OK:
 	ENDIF
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; DO_PLUGIN_SCREEN: Display Plugin Manager interface or run plugin screen
@@ -1888,7 +2060,7 @@ DCPP_DISMISS:
 	LD A,(PLUGIN_RET_CODE)
 	CP 2
 	JP Z,ENTER_EDITOR_WITH_ACTIVE_LINE
-	JP REDRAW_BASE_SCREEN
+	JR REDRAW_BASE_SCREEN
 
 DCPP_MISSING:
 	JP SHOW_POPUP_NEED_PLUGIN_MGR
@@ -1947,10 +2119,7 @@ POPUP_LOCATE_NEXT:
 	CALL LOCATE_RC
 	LD HL,POPUP_ROW
 	INC (HL)
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; POPUP_PRINT_BORDER: Print formatted horizontal border line for popup
@@ -2199,10 +2368,7 @@ VFS_EXEC_REQUEST:
 	; A now contains VFS return code, CY set on error
 	POP IY
 	POP IX
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 VER_NOT_LOADED:
 	POP IY
@@ -2388,10 +2554,7 @@ EBF_COPY_DONE:
 	XOR A
 	LD (DE),A			; Null terminate
 
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; ENSURE_VFS_PLUGIN_LOADED: Verify or autoload FAT VFS filesystem driver
@@ -2722,7 +2885,7 @@ HOFR_NOT_NAV:
 	LD DE,FAT_INSERT_PATH
 	LD BC,64
 	LDIR
-	JP HBIF_DO_STREAM_OPEN
+	JR HBIF_DO_STREAM_OPEN
 
 ;------------------------------------------------------------------------------
 ; HANDLE_BLOCK_INSERT_FAT_FILE: Insert text from FAT file at editor cursor
@@ -2942,7 +3105,7 @@ HSFD_CHECK_DESCENT:
 	CALL CHECK_HL_ENDS_WITH_SLASH
 	JR C,HANDLE_SAVE_FAT_SUBDIR_SWITCH
 
-	JP HANDLE_SAVE_FAT_FILE
+	JR HANDLE_SAVE_FAT_FILE
 
 ;------------------------------------------------------------------------------
 ; HANDLE_SAVE_FAT_SUBDIR_SWITCH: Switch Save directory view to FAT subdirectory
@@ -3475,10 +3638,7 @@ BRFP_ABS_LOOP:
 BRFP_FINISH:
 	XOR A
 	LD (BC),A			; Null terminate
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; SET_DIR_FROM_PATH_HL: Copy normalized directory path at HL to FAT_ACTIVE_DIR
@@ -3550,10 +3710,7 @@ SDFP_FINISH:
 	LD (DE),A			; Strip trailing slash
 
 SDFP_DONE:
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; POPULATE_FAT_DOC_PATH: Parse INPUT_FILENAME_BUF and set FAT_DOC_UNIT/PATH
@@ -3659,10 +3816,7 @@ SDFDP_END:
 
 SDFDP_SET_ROOT:
 	CALL FAT_PATH_SET_ROOT
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 SDFDP_HAS_SUBDIR:
 	; Copy from FAT_DOC_PATH up to BC into CURRENT_DIR_FAT_PATH
@@ -3684,10 +3838,7 @@ SDFDP_COPY_CHAR:
 SDFDP_DONE:
 	XOR A
 	LD (DE),A
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; FAT_PATH_SET_ROOT: Set active FAT directory buffer to root ("/")
@@ -3715,10 +3866,7 @@ FAT_PATH_SET_ROOT:
 	LD DE,CURRENT_DIR_FAT_PATH
 	LD BC,2
 	LDIR
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; FAT_PATH_POP_DIR: Navigate up one directory level in FAT path buffer
@@ -3906,10 +4054,7 @@ FP_PUSH_FINISH:
 	LD (DE),A
 
 FP_PUSH_EXIT:
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; COLLECT_FAT_DIR_ENTRIES: Query directory listing from FAT volume via VFS
@@ -3961,7 +4106,7 @@ COLLECT_FAT_DIR_ENTRIES:
 	RET Z				; No filter -> done
 
 	; In-place filter DIR_NAMES_BUF against DIR_FILTER_FCB
-	JP FILTER_FAT_DIR_ENTRIES
+	JR FILTER_FAT_DIR_ENTRIES
 
 CFDE_EMPTY:
 	XOR A
@@ -4253,10 +4398,7 @@ PFFB_DONE:
 	LD A,C
 	LD (INPUT_BUF_LEN),A
 	LD (INPUT_CURSOR_POS),A
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ; Context Plugin Pop-up String Constants
 STR_POPUP_BORDER:
@@ -4264,44 +4406,44 @@ STR_POPUP_BORDER:
 
 ; Save Changes Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_SAVE_TITLE:
-	DB "|             Unsaved Modifications              |", 0
+	DB "|",08DH,"Unsaved Modifications",08EH,"|", 0
 STR_POPUP_SAVE_MSG1:
 	DB "|  Any unsaved edits will be lost if discarded.  |", 0
 STR_POPUP_SAVE_MSG2:
-	DB "|                 Save changes?                  |", 0
+	DB "|",091H,"Save changes?",092H,"|", 0
 STR_POPUP_SAVE_KEYS:
-	DB "|        [Y]es      [N]o      [ESC]=Cancel       |", 0
+	DB "|",088H,"[Y]es",086H,"[N]o",086H,"[ESC]=Cancel",087H,"|", 0
 
 ; File Truncated Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_TRUNC_TITLE:
-	DB "|                 File Truncated                 |", 0
+	DB "|",091H,"File Truncated",091H,"|", 0
 STR_POPUP_TRUNC_MSG1:
 	DB "| File exceeded capacity and has been truncated. |", 0
 STR_POPUP_TRUNC_MSG2:
-	DB "|   Save is disabled to protect data on disk.    |", 0
+	DB "|   Save is disabled to protect data on disk.",084H,"|", 0
 STR_POPUP_TRUNC_KEY:
-	DB "|           Press any key to continue            |", 0
+	DB "|",08BH,"Press any key to continue",08CH,"|", 0
 
 ; Out of Memory Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_OOM_TITLE:
-	DB "|                 Out of Memory                  |", 0
+	DB "|",091H,"Out of Memory",092H,"|", 0
 STR_POPUP_OOM_MSG1:
-	DB "|      Not enough memory for this operation      |", 0
+	DB "|",086H,"Not enough memory for this operation",086H,"|", 0
 STR_POPUP_OOM_MSG2:
-	DB "|      Free memory or reduce document size       |", 0
+	DB "|",086H,"Free memory or reduce document size",087H,"|", 0
 
 ; File Opening Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_OPEN_TITLE:
-	DB "|                  Opening File                  |", 0
+	DB "|",092H,"Opening File",092H,"|", 0
 STR_POPUP_LOAD_TITLE	EQU	STR_POPUP_OPEN_TITLE
 
 ; File Inserting Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_INSERT_TITLE:
-	DB "|                 Inserting File                 |", 0
+	DB "|",091H,"Inserting File",091H,"|", 0
 
 ; File Saving Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_SAVING_TITLE:
-	DB "|                  Saving File                   |", 0
+	DB "|",092H,"Saving File",093H,"|", 0
 STR_POPUP_PROGRESS_PFX:
 	DB "File: ", 0
 
@@ -4309,15 +4451,15 @@ STR_POPUP_PROGRESS_PFX:
 STR_PROGRESS_LINE_LBL:
 	DB "Line ", 0
 STR_POPUP_PROGRESS_LINE:
-	DB "|                   Line     0                   |", 0
+	DB "|",093H,"Line",085H,"0",093H,"|", 0
 STR_POPUP_PROGRESS_SUB:
-	DB "|           Please wait for completion           |", 0
+	DB "|",08BH,"Please wait for completion",08BH,"|", 0
 
 ; Plugin Notification Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_PLUGIN_TITLE:
-	DB "|              Plugin Notification               |", 0
+	DB "|",08EH,"Plugin Notification",08FH,"|", 0
 STR_POPUP_BLANK_ROW:
-	DB "|                                                |", 0
+	DB "|",0B0H,"|", 0
 
 ; Find Modal Pop-up Strings (50 cols x 7 rows)
 STR_FIND_POPUP_TITLE:
@@ -4357,33 +4499,33 @@ STR_REP_CONFIRM_KEYS:
 
 ; Pattern Not Found Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_NOT_FOUND_TITLE:
-	DB "|               Pattern Not Found                |", 0
+	DB "|",08FH,"Pattern Not Found",090H,"|", 0
 STR_POPUP_NOT_FOUND_MSG1:
-	DB "|               Pattern not found.               |", 0
+	DB "|",08FH,"Pattern not found.",08FH,"|", 0
 STR_POPUP_NOT_FOUND_MSG2:
-	DB "|       Search pattern not found in file.        |", 0
+	DB "|",087H,"Search pattern not found in file.",088H,"|", 0
 
 ; Search Completed Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_SEARCH_COMP_TITLE:
-	DB "|                Search Completed                |", 0
+	DB "|",090H,"Search Completed",090H,"|", 0
 STR_POPUP_SEARCH_COMP_MSG1:
-	DB "|               Search completed.                |", 0
+	DB "|",08FH,"Search completed.",090H,"|", 0
 STR_POPUP_SEARCH_COMP_MSG2:
-	DB "|          No further occurrences found.         |", 0
+	DB "|",08AH,"No further occurrences found.",089H,"|", 0
 
 ; Line Too Long Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_TOO_LONG_TITLE:
-	DB "|                 Line Too Long                  |", 0
+	DB "|",091H,"Line Too Long",092H,"|", 0
 STR_POPUP_TOO_LONG_MSG1:
-	DB "|         Line > 1000 chars - skipped.           |", 0
+	DB "|",089H,"Line > 1000 chars - skipped.",08BH,"|", 0
 STR_POPUP_TOO_LONG_MSG2:
-	DB "|     Line length limit exceeded on replace.     |", 0
+	DB "|",085H,"Line length limit exceeded on replace.",085H,"|", 0
 
 ; Replace Done Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_REP_DONE_TITLE:
-	DB "|                  Replace Done                  |", 0
+	DB "|",092H,"Replace Done",092H,"|", 0
 STR_POPUP_REP_DONE_MSG1:
-	DB "|         Search and replace completed.          |", 0
+	DB "|",089H,"Search and replace completed.",08AH,"|", 0
 STR_REP_DONE_TXT_PFX:
 	DB "Replace done: "
 STR_REP_DONE_TXT_SFX:
@@ -4406,39 +4548,39 @@ STR_NAME_BEAUTIFY:	DB	"BEAUTIFY", 0
 
 ; Plugin Manager Missing Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_NEED_PLUG_TITLE:
-	DB "|             Plugin Manager Missing             |", 0
+	DB "|",08DH,"Plugin Manager Missing",08DH,"|", 0
 STR_POPUP_NEED_PLUG_MSG1:
-	DB "|          Feature requires PLUGIN.PRL.          |", 0
+	DB "|",08AH,"Feature requires PLUGIN.PRL.",08AH,"|", 0
 STR_POPUP_NEED_PLUG_MSG2:
-	DB "|        Unable to load plugin subsystem.        |", 0
+	DB "|",088H,"Unable to load plugin subsystem.",088H,"|", 0
 
 ; Plugin Missing Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_PLUG_MISS_TITLE:
-	DB "|                 Plugin Missing                 |", 0
+	DB "|",091H,"Plugin Missing",091H,"|", 0
 STR_POPUP_PLUG_MISS_MSG1:
-	DB "|         Required plugin was not found.         |", 0
+	DB "|",089H,"Required plugin was not found.",089H,"|", 0
 STR_POPUP_PLUG_MISS_MSG2:
-	DB "|      Unable to execute requested command.      |", 0
+	DB "|",086H,"Unable to execute requested command.",086H,"|", 0
 
 ; Help Missing Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_HELP_MISS_TITLE:
-	DB "|                  Help Missing                  |", 0
+	DB "|",092H,"Help Missing",092H,"|", 0
 STR_POPUP_HELP_MISS_MSG1:
 	IFDEF TARGET_NEXT_CPM
-	DB "|           HELPNEXT.OVL was not found.          |", 0
+	DB "|",08BH,"HELPNEXT.OVL was not found.",08AH,"|", 0
 	ELSE
-	DB "|             HELP.OVL was not found.            |", 0
+	DB "|",08DH,"HELP.OVL was not found.",08CH,"|", 0
 	ENDIF
 STR_POPUP_HELP_MISS_MSG2:
-	DB "|       Unable to load online help screen.       |", 0
+	DB "|",087H,"Unable to load online help screen.",087H,"|", 0
 
 ; File Not Found Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_FNF_TITLE:
-	DB "|                 File Not Found                 |", 0
+	DB "|",091H,"File Not Found",091H,"|", 0
 STR_POPUP_FNF_MSG1:
-	DB "|               File was not found.              |", 0
+	DB "|",08FH,"File was not found.",08EH,"|", 0
 STR_POPUP_FNF_MSG2:
-	DB "|        Specified file not found on disk.       |", 0
+	DB "|",088H,"Specified file not found on disk.",087H,"|", 0
 STR_FNF_MSG1_SFX:
 	DB "' was not found.", 0
 
@@ -4471,7 +4613,7 @@ STR_REN_DIR_TITLE:
 STR_REN_BOX_PROMPT:
 	DB "| New name: [", 0
 STR_REN_KEYS:
-	DB "| [Enter]=Rename                [ESC]=Cancel     |", 0
+	DB "| [Enter]=Rename",090H,"[ESC]=Cancel",085H,"|", 0
 
 ; Rename Failed Alert Strings (50 cols x 7 rows)
 STR_REN_FAIL_TITLE:
@@ -4490,7 +4632,7 @@ STR_COPY_FILE_MSG1:
 STR_COPY_BOX_PROMPT:
 	DB "| Copy to:  [", 0
 STR_COPY_KEYS:
-	DB "| [Enter]=Copy                  [ESC]=Cancel     |", 0
+	DB "| [Enter]=Copy",092H,"[ESC]=Cancel",085H,"|", 0
 
 ; Copy Failed Alert Strings (50 cols x 7 rows)
 STR_COPY_FAIL_TITLE:
@@ -4506,7 +4648,7 @@ STR_MKDIR_MSG1:
 STR_MKDIR_BOX_PROMPT:
 	DB "| Directory: [", 0
 STR_MKDIR_KEYS:
-	DB "| [Enter]=Create                [ESC]=Cancel     |", 0
+	DB "| [Enter]=Create",090H,"[ESC]=Cancel",085H,"|", 0
 
 ; Create Directory Failed Alert Strings (50 cols x 7 rows)
 STR_MKDIR_FAIL_TITLE:
@@ -4518,31 +4660,31 @@ STR_MKDIR_FAIL_MSG2:
 
 ; RAM Drive Unavailable Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_RAMDRV_TITLE:
-	DB "|              RAM Drive Unavailable             |", 0
+	DB "|",08EH,"RAM Drive Unavailable",08DH,"|", 0
 STR_POPUP_RAMDRV_MSG1:
-	DB "|      RAM drive is not currently available.     |", 0
+	DB "|",086H,"RAM drive is not currently available.",085H,"|", 0
 STR_POPUP_RAMDRV_MSG2:
 	DB "|   Select a valid disk drive (e.g. A: or B:).   |", 0
 
 ; FAT Subsystem Missing Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_FAT_MISS_TITLE:
-	DB "|              FAT Subsystem Missing             |", 0
+	DB "|",08EH,"FAT Subsystem Missing",08DH,"|", 0
 STR_POPUP_FAT_MISS_MSG1:
-	DB "|           Feature requires FATFS.PRL.          |", 0
+	DB "|",08BH,"Feature requires FATFS.PRL.",08AH,"|", 0
 STR_POPUP_FAT_MISS_MSG2:
-	DB "|      FAT filesystem plugin is not loaded.      |", 0
+	DB "|",086H,"FAT filesystem plugin is not loaded.",086H,"|", 0
 
 ; Block Operations Modal Pop-up Strings (50 cols x 7 rows)
 STR_BLOCK_POPUP_TITLE:
-	DB "|                Block Operations                |", 0
+	DB "|",090H,"Block Operations",090H,"|", 0
 STR_BLOCK_POPUP_SEL_PRE:
 	DB "Selection: "
 STR_BLOCK_POPUP_BLK_PRE:
 	DB "Marked Block: "
 STR_BLOCK_POPUP_KEYS_SEL:
-	DB "|  [Enter]=Lock/Set    [^C]=Copy    [^X]=Move    |", 0
+	DB "|  [Enter]=Lock/Set",084H,"[^C]=Copy",084H,"[^X]=Move",084H,"|", 0
 STR_BLOCK_POPUP_KEYS_BLK:
-	DB "|      [^C]=Copy Block      [^X]=Move Block      |", 0
+	DB "|",086H,"[^C]=Copy Block",086H,"[^X]=Move Block",086H,"|", 0
 STR_BLOCK_POPUP_CMDS:
 	DB "|  [^D]=Del  [^S]=Save  [^B]=Clear  [ESC]=Close  |", 0
 
@@ -4566,26 +4708,26 @@ STR_HIDE_CURSOR:	DB	27,"[?25l","$"
 STR_SHOW_CURSOR:	DB	27,"[?25h","$"
 	ENDIF
 
-STR_SPLASH_TITLE_PAD:	DB	"           ", "$"
+STR_SPLASH_TITLE_PAD:	DB	08BH, "$"
 STR_SPLASH_TITLE	EQU	STR_ABOUT_TITLE
 
 STR_SPLASH_CMDS:
 	DB "  type   [E]  or  [Enter] to edit",13,10
-	DB "  type   [N]              to new file",13,10
-	DB "  type   [O]  or  [^O]    to open file",13,10
-	DB "  type   [S]  or  [^S]    to save file",13,10
-	DB "  type   [W]  or  [^W]    to close file",13,10
-	DB "  type   [L]  or  [^L]    to goto line",13,10
-	DB "  type   [A]              for about",13,10
-	DB "  type   [M]              for memory info",13,10
-	DB "  type   [P]              for plugins",13,10
-	DB "  type   [^P]             for context plugin menu",13,10
-	DB "  type   [C]              to configure",13,10
-	DB "  type   [1]              set 80x24",13,10
+	DB "  type   [N]",08EH,"to new file",13,10
+	DB "  type   [O]  or  [^O]",084H,"to open file",13,10
+	DB "  type   [S]  or  [^S]",084H,"to save file",13,10
+	DB "  type   [W]  or  [^W]",084H,"to close file",13,10
+	DB "  type   [L]  or  [^L]",084H,"to goto line",13,10
+	DB "  type   [A]",08EH,"for about",13,10
+	DB "  type   [M]",08EH,"for memory info",13,10
+	DB "  type   [P]",08EH,"for plugins",13,10
+	DB "  type   [^P]",08DH,"for context plugin menu",13,10
+	DB "  type   [C]",08EH,"to configure",13,10
+	DB "  type   [1]",08EH,"set 80x24",13,10
 	IFNDEF TARGET_NEXT
-	DB "  type   [2]              set 120x40",13,10
+	DB "  type   [2]",08EH,"set 120x40",13,10
 	ENDIF
-	DB "  type   [Q]  or  [^Q]    to exit",13,10
+	DB "  type   [Q]  or  [^Q]",084H,"to exit",13,10
 	DB 0
 
 STR_SPLASH_CUR_MODE:	DB	"Active Screen : [$"
@@ -4616,10 +4758,10 @@ STR_SPLASH_LINES_16K:		DB	"16,384 lines]", 13, 10, "$"
 STR_SPLASH_LINES_32K:		DB	"32,768 lines]", 13, 10, "$"
 
 	IFNDEF TARGET_NEXT
-STR_MODE_120X40_LBL:	DB	"120x40 (Modern Default)]           ",13,10,"$"
+STR_MODE_120X40_LBL:	DB	"120x40 (Modern Default)]",08BH,13,10,"$"
 	ENDIF
 
-STR_MODE_80X24_LBL:	DB	"80x24 (Classic Terminal)]          ",13,10,"$"
+STR_MODE_80X24_LBL:	DB	"80x24 (Classic Terminal)]",08AH,13,10,"$"
 
 STR_CONFIG_TITLE:	DB	"SE - Screen Editor Configuration", "$"
 
@@ -4632,7 +4774,7 @@ STR_CONFIG_RAM_DRV_POST:DB	":)  : [", "$"
 	ENDIF
 STR_CONFIG_RAM_NONE:	DB	"2. RAM Drive       : [", "$"
 	IFDEF TARGET_NEXT_CPM
-STR_RAM_PROTECTED_LBL:	DB	"None Detected (Next MMU 384KB)]    ",13,10,"$"
+STR_RAM_PROTECTED_LBL:	DB	"None Detected (Next MMU 384KB)]",084H,13,10,"$"
 	ELSE
 STR_RAM_PROTECTED_LBL:	DB	"Preserve (RAM Drive Active, 128KB)]",13,10,"$"
 STR_RAM_HIBERNATE_LBL:	DB	"Hibernate (Backup/Restore, 384KB)] ",13,10,"$"
@@ -4640,25 +4782,25 @@ STR_RAM_ENABLED_LBL:	DB	"Overwrite (Sacrifice Drive, 384KB)]",13,10,"$"
 	ENDIF
 
 STR_CONFIG_LINES_LBL:	DB	"3. Max Doc Lines   : [", "$"
-STR_LINES_16K_LBL:	DB	"16K (16,384 Lines)]                ",13,10,"$"
-STR_LINES_32K_LBL:	DB	"32K (32,768 Lines)]                ",13,10,"$"
+STR_LINES_16K_LBL:	DB	"16K (16,384 Lines)]",090H,13,10,"$"
+STR_LINES_32K_LBL:	DB	"32K (32,768 Lines)]",090H,13,10,"$"
 
 STR_CONFIG_TAB_LBL:	DB	"4. Tab Width       : [", "$"
-STR_TAB_8_LBL:		DB	"8 Spaces (Default)]                ",13,10,"$"
-STR_TAB_4_LBL:		DB	"4 Spaces]                          ",13,10,"$"
+STR_TAB_8_LBL:		DB	"8 Spaces (Default)]",090H,13,10,"$"
+STR_TAB_4_LBL:		DB	"4 Spaces]",09AH,13,10,"$"
 STR_CONFIG_PLUG_LBL:	DB	"5. Plugin Manager  : [", "$"
-STR_PLUG_AUTO_LBL:	DB	"Autoload (Startup Load)]           ",13,10,"$"
-STR_PLUG_ONDEMAND_LBL:	DB	"On Demand (Load When Used)]        ",13,10,"$"
-STR_PLUG_DIS_LBL:	DB	"Disabled (Do Not Load)]            ",13,10,"$"
-STR_PLUG_NO_FAR_LBL:	DB	"Disabled (No Far RAM)]             ",13,10,"$"
+STR_PLUG_AUTO_LBL:	DB	"Autoload (Startup Load)]",08BH,13,10,"$"
+STR_PLUG_ONDEMAND_LBL:	DB	"On Demand (Load When Used)]",088H,13,10,"$"
+STR_PLUG_DIS_LBL:	DB	"Disabled (Do Not Load)]",08CH,13,10,"$"
+STR_PLUG_NO_FAR_LBL:	DB	"Disabled (No Far RAM)]",08DH,13,10,"$"
 
 
-STR_CFG_STAT_NONE:	DB	"Default (No SE.CFG found)]         ",13,10,"$"
+STR_CFG_STAT_NONE:	DB	"Default (No SE.CFG found)]",089H,13,10,"$"
 STR_CFG_STAT_LOCAL:	DB	"Loaded from local drive ($"
 STR_CFG_STAT_PROG:	DB	"Loaded from program drive ($"
 STR_CFG_STAT_SAVED:	DB	"Saved to local drive ($"
-STR_CFG_STAT_END:	DB	":SE.CFG)]          ",13,10,"$"
-STR_CFG_STAT_ERR:	DB	"ERROR writing SE.CFG]              ",13,10,"$"
+STR_CFG_STAT_END:	DB	":SE.CFG)]",08AH,13,10,"$"
+STR_CFG_STAT_ERR:	DB	"ERROR writing SE.CFG]",08EH,13,10,"$"
 
 STR_CONFIG_FOOTER:
 	IFDEF TARGET_NEXT
@@ -4712,26 +4854,26 @@ STR_ABOUT_RETURN:	DB	"Press any key to continue", "$"
 ;------------------------------------------------------------------------------
 	IFDEF TARGET_NEXT_CPM
 STR_MEM_TITLE_PAD_NEXT:
-	DB "                   ","$"	; 19 spaces to center SE_NEXT.COM title
+	DB 093H,"$"	; 19 spaces to center SE_NEXT.COM title
 STR_MEM_INFO_TITLE_NEXT:
 	DB "SE_NEXT.COM - Extended Memory Map",13,10,"$"
 STR_MEM_TABLE_HDR_NEXT:
-	DB "Bank  Phys   Size   System / OS Role        SE_NEXT.COM Usage",13,10
+	DB "Bank  Phys   Size   System / OS Role",088H,"SE_NEXT.COM Usage",13,10
 	DB "$"
 	ELSE
 STR_MEM_TITLE_PAD:
-	DB "                      ","$"	; 22 spaces to center within 72 columns
+	DB 096H,"$"	; 22 spaces to center within 72 columns
 STR_MEM_INFO_TITLE:
 	DB "SE.COM - Extended Memory Map",13,10,"$"
 STR_MEM_TABLE_HDR:
-	DB "Bank  Phys   Size   System / OS Role        SE.COM Usage",13,10,"$"
+	DB "Bank  Phys   Size   System / OS Role",088H,"SE.COM Usage",13,10,"$"
 	ENDIF
 STR_MEM_TABLE_DIV:
 	DB "----  ----   ----   ---------------------   "
 	DB "----------------------------",13,10,"$"
 ; 23 spaces to center within 72 columns
 STR_MEM_PROMPT_PAD:
-	DB "                       ","$"
+	DB 097H,"$"
 STR_MEM_RETURN_PROMPT EQU STR_ABOUT_RETURN
 
 	IFNDEF TARGET_NEXT
@@ -4759,7 +4901,7 @@ STR_OS_CPM22:		DB	"CP/M 2.2","$"
 
 	IFNDEF TARGET_NEXT
 STR_ROLE_HBIOS:		DB	"HBIOS System Firmware","$"
-STR_ROLE_RAMDISK:	DB	"RAM Disk (MD0:)      ","$"
+STR_ROLE_RAMDISK:	DB	"RAM Disk (MD0:)",086H,"$"
 	ENDIF
 STR_ROLE_APP:		DB	"Application Memory   ","$"
 	IFNDEF TARGET_NEXT
@@ -4767,7 +4909,7 @@ STR_ROLE_TPA_CPM2:	DB	"CP/M 2.2 TPA & Base  ","$"
 STR_ROLE_TPA_CPM3:	DB	"CP/M 3.1 TPA & Base  ","$"
 STR_ROLE_TPA_ZSYS:	DB	"Z-System TPA & Base  ","$"
 STR_ROLE_OS:		DB	"Operating System Bank","$"
-STR_ROLE_NOT_INST:	DB	"Not Installed        ","$"
+STR_ROLE_NOT_INST:	DB	"Not Installed",088H,"$"
 
 STR_USAGE_HBIOS:	DB	"Reserved: Protected HBIOS   ","$"
 STR_USAGE_RAMDISK_PRESERVED:
@@ -4780,15 +4922,15 @@ STR_USAGE_LINE_TABLE_1:	DB	"Active: Line Slots (16K..32K)","$"
 	IFNDEF TARGET_NEXT
 STR_USAGE_PLUGIN_MGR:	DB	"Active: PLUGIN.PRL Subsystem","$"
 	ENDIF
-STR_USAGE_FAR_PLUGINS:	DB	"Active: Far RAM Plugins     ","$"
+STR_USAGE_FAR_PLUGINS:	DB	"Active: Far RAM Plugins",085H,"$"
 STR_USAGE_DOC_PFX:	DB	"Active: Doc Buffer Bank ","$"
 	IFNDEF TARGET_NEXT
 STR_USAGE_OS:		DB	"Reserved: Operating System  ","$"
-STR_USAGE_CPM3_BUFS:	DB	"Reserved: CP/M 3 Buffers    ","$"
+STR_USAGE_CPM3_BUFS:	DB	"Reserved: CP/M 3 Buffers",084H,"$"
 	ENDIF
-STR_USAGE_FREE:		DB	"Free / Unallocated          ","$"
+STR_USAGE_FREE:		DB	"Free / Unallocated",08AH,"$"
 	IFNDEF TARGET_NEXT
-STR_USAGE_NOT_PRES:	DB	"Not Present                 ","$"
+STR_USAGE_NOT_PRES:	DB	"Not Present",091H,"$"
 	ENDIF
 
 STR_MEM_SIZE_32K:	DB	"32K ","$"
@@ -4817,7 +4959,7 @@ STR_FMT_LINUX:	DB	"Linux | ","$"
 STR_FMT_LINUX	EQU	STR_FMT_CPM
 	ENDIF
 
-STR_FMT_BLANK:	DB	"      | ","$"
+STR_FMT_BLANK:	DB	086H,"| ","$"
 
 STR_STATUS_KEYS:	DB	"^K: Editor keys | ","$"
 STR_STATUS_OVR:		DB	"Overwrite mode  | ","$"
@@ -4894,7 +5036,7 @@ STR_SAVE_FMT_LINUX:	DB	"Linux","$"
 STR_SAVE_FMT_SUFFIX:	DB	"]   [^F]=Toggle Format",13,10,"$"
 
 STR_SAVE_PROMPT_TXT:	DB	"Enter filename to save:","$"
-STR_TAB_SELECT_HINT:	DB	"]  [TAB]=Select File          ","$"
+STR_TAB_SELECT_HINT:	DB	"]  [TAB]=Select File",08AH,"$"
 STR_TAB_EDIT_HINT:	DB	"]  [TAB]=Edit Name  [Enter]=OK","$"
 
 	IFDEF TARGET_NEXT_NATIVE
@@ -4902,19 +5044,19 @@ STR_ESC_CANCEL_TXT:
 	DB "[ESC]=Cancel  Enter [path][pattern] to list "
 	DB "(e.g. /dot/, *.TXT)",13,10,"$"
 STR_HL_FOOTER_SFX_SINGLE:
-	DB "Enter [path]            ","$"
+	DB "Enter [path]",08CH,"$"
 	ELSE
 STR_ESC_CANCEL_TXT:
 	DB "[ESC]=Cancel  Enter [D:][U:][pattern] to list "
 	DB "(e.g. B:, C1:, 1C:, *.TXT)",13,10,"$"
 STR_HL_FOOTER_SFX_SINGLE:
-	DB "Enter [D:][U:]          ","$"
+	DB "Enter [D:][U:]",08AH,"$"
 	ENDIF
 
 STR_HL_FOOTER_PFX:
 	DB "[ESC]=Cancel [D]=Del [R]=Ren [C]=Copy [N]=NewDir ","$"
 STR_HL_FOOTER_SFX_MULTI:
-	DB "<PgUp>/<PgDn>           ","$"
+	DB "<PgUp>/<PgDn>",08BH,"$"
 
 STR_TILDE_CRLF:		DB	"~",13,10,"$"
 

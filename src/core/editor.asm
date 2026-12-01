@@ -125,11 +125,7 @@ DIB_LOOP:
 	CALL GET_KEY
 	JR DIB_LOOP
 DIB_DONE:
-	POP HL
-	POP DE
-	POP BC
-	POP AF
-	RET
+	JP POP_HDBA_RET
 
 ;------------------------------------------------------------------------------
 ; HANDLE_VT100_ESC: Decode ANSI/VT100 escape sequences into editor navigation
@@ -460,22 +456,22 @@ CHECK_CSI_SHIFT:
 
 HANDLE_CSI_A:
 	CALL CHECK_CSI_SHIFT
-	JP Z,SHIFT_CURSOR_UP
+	JR Z,SHIFT_CURSOR_UP
 	JP CURSOR_UP
 
 HANDLE_CSI_B:
 	CALL CHECK_CSI_SHIFT
-	JP Z,SHIFT_CURSOR_DOWN
+	JR Z,SHIFT_CURSOR_DOWN
 	JP CURSOR_DOWN
 
 HANDLE_CSI_C:
 	CALL CHECK_CSI_SHIFT
-	JP Z,SHIFT_CURSOR_RIGHT
+	JR Z,SHIFT_CURSOR_RIGHT
 	JP CURSOR_RIGHT
 
 HANDLE_CSI_D:
 	CALL CHECK_CSI_SHIFT
-	JP Z,SHIFT_CURSOR_LEFT
+	JR Z,SHIFT_CURSOR_LEFT
 	JP CURSOR_LEFT
 
 SHIFT_CURSOR_UP:
@@ -501,10 +497,10 @@ HANDLE_CSI_TILDE:
 	CP '4'
 	JP Z,JUMP_FILE_BOTTOM		; ESC [ 4 ; 5 ~ -> Ctrl+End!
 	CP '2'
-	JP Z,TOGGLE_INSERT_MODE		; ESC [ 2 ; <n> ~ -> Insert!
+	JR Z,TOGGLE_INSERT_MODE		; ESC [ 2 ; <n> ~ -> Insert!
 	LD A,(CSI_MODIFIER)
 	CP '2'
-	JP Z,TOGGLE_INSERT_MODE
+	JR Z,TOGGLE_INSERT_MODE
 	RET
 
 TOGGLE_INSERT_MODE:
@@ -522,9 +518,7 @@ CURSOR_HOME:
 	LD A,(BLOCK_ACTIVE)
 	CP 1
 	RET NZ
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 CURSOR_END:
 	; HL = line start, DE = byte length, BC = visual length
@@ -543,9 +537,7 @@ CE_NOT_FULL:
 	LD A,(BLOCK_ACTIVE)
 	CP 1
 	RET NZ
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 ;------------------------------------------------------------------------------
 ; GET_CUR_ROW_LEN: Measure character length of active document line
@@ -709,18 +701,14 @@ CURSOR_UP:
 C_UP_SCROLL:
 	LD (TOP_DOC_ROW),HL
 	CALL ADJUST_COL_TO_TARGET
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 CUR_UP_NO_SCROLL:
 	CALL ADJUST_COL_TO_TARGET
 	LD A,(BLOCK_ACTIVE)
 	OR A
 	RET Z
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 CURSOR_DOWN:
 	LD HL,(DOC_TOTAL_LINES)
@@ -759,18 +747,14 @@ C_DOWN_MOVE:
 	INC HL
 	LD (TOP_DOC_ROW),HL
 	CALL ADJUST_COL_TO_TARGET
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 CUR_DOWN_NO_SCROLL:
 	CALL ADJUST_COL_TO_TARGET
 	LD A,(BLOCK_ACTIVE)
 	OR A
 	RET Z
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 CUR_DOWN_NO_MOVE:
 	RET
@@ -788,9 +772,7 @@ CURSOR_LEFT:
 	LD A,(BLOCK_ACTIVE)
 	CP 1
 	RET NZ
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 CURSOR_LEFT_PREV_LINE:
 	; Wrap to end of previous line if CUR_DOC_ROW > 0
@@ -820,9 +802,7 @@ CL_NO_SCROLL:
 	LD (CUR_COL),DE
 	CALL CALC_VISUAL_COL
 	LD (TARGET_COL),HL
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 CURSOR_RIGHT:
 	; DE = current line byte length, BC = visual length
@@ -855,9 +835,7 @@ CR_IN_LINE:
 	LD A,(BLOCK_ACTIVE)
 	CP 1
 	RET NZ
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 CURSOR_RIGHT_NEXT_LINE:
 	; Wrap to start of next line if CUR_DOC_ROW + 1 < DOC_TOTAL_LINES
@@ -890,17 +868,13 @@ CURSOR_RIGHT_NEXT_LINE:
 	LD HL,(TOP_DOC_ROW)
 	INC HL
 	LD (TOP_DOC_ROW),HL
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 CR_NO_SCROLL_BLOCK_CHECK:
 	LD A,(BLOCK_ACTIVE)
 	OR A
 	RET Z
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 ;------------------------------------------------------------------------------
 ; PAGE_UP: Scroll viewport and cursor up by one screen page
@@ -963,9 +937,7 @@ PGUP_TOP_SAVED:
 	LD (TOP_DOC_ROW),HL
 
 	CALL ADJUST_COL_TO_TARGET
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 ;------------------------------------------------------------------------------
 ; PAGE_DOWN: Scroll viewport and cursor down by one screen page
@@ -1064,9 +1036,7 @@ PGDN_KEEP_TOP_ZERO:
 
 PGDN_FINISH:
 	CALL ADJUST_COL_TO_TARGET
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 PGDN_NO_MOVE:
 	RET
@@ -1122,9 +1092,7 @@ JUMP_FILE_TOP:
 	LD (TOP_DOC_ROW),HL
 	LD (CUR_COL),HL
 	LD (TARGET_COL),HL
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 ;------------------------------------------------------------------------------
 ; JUMP_FILE_BOTTOM: Move cursor to end of document (last line, last column)
@@ -1192,9 +1160,7 @@ JUMP_BOT_TOP_ZERO:
 	LD (TOP_DOC_ROW),HL
 
 JUMP_BOT_FINISH:
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 ;------------------------------------------------------------------------------
 ; GOTO_LINE_HL: Navigate directly to 1-indexed document line number in HL
@@ -1343,9 +1309,7 @@ PARSE_DEC_LOOP:
 	ADD HL,HL		; * 4
 	ADD HL,DE		; * 5
 	ADD HL,HL		; * 10
-	LD E,A
-	LD D,0
-	ADD HL,DE		; * 10 + digit
+	CALL ADD_HL_A
 	EX DE,HL
 	POP HL
 	INC HL
@@ -1632,9 +1596,7 @@ CHECK_VISUAL_LIMIT:
 	LD A,L
 	CALL GET_TAB_SPACES
 	DEC A				; minus 1 for replaced char
-	LD E,A
-	LD D,0
-	ADD HL,DE			; projected visual length
+	CALL ADD_HL_A
 	LD DE,MAX_INPUT_LINE_CHARS
 	LD A,L
 	SUB E
@@ -1911,9 +1873,7 @@ DO_DEL_JOIN_OK:
 	CALL CHECKOUT_ACTIVE_LINE
 	CALL CALC_VISUAL_COL
 	LD (TARGET_COL),HL
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 DO_DEL_JOIN_FAIL:
 	RET
@@ -2028,9 +1988,7 @@ DO_BS_JOIN_SCROLL_UP:
 	LD (TOP_DOC_ROW),HL
 
 DO_BS_JOIN_RENDER:
-	LD A,1
-	LD (NEED_SCREEN_RENDER),A
-	RET
+	JP SET_NEED_RENDER_RET
 
 ;------------------------------------------------------------------------------
 ; JOIN_TWO_LINES: Concatenate document line BC with preceding line BC-1
@@ -2421,9 +2379,6 @@ DES_NOT_CSI:
 	JR NZ,DES_DONE
 	CALL GET_KEY
 DES_DONE:
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 	ENDIF
 

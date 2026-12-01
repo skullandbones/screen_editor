@@ -148,6 +148,8 @@ DAP_SCAN_NAME_END:
 	JR	Z,DAP_NAME_DELIM
 	CP	10
 	JR	Z,DAP_NAME_DELIM
+	CP	','
+	JR	Z,DAP_NAME_DELIM
 	CP	' '
 	JR	Z,DAP_NAME_DELIM
 	CP	9
@@ -156,28 +158,169 @@ DAP_SCAN_NAME_END:
 	JR	DAP_SCAN_NAME_END
 
 DAP_NAME_DELIM:
-	LD	B,(HL)
+	LD	B,(HL)			; B = delimiter char
 	XOR	A
 	LD	(HL),A			; Null-terminate filename
+	LD	(DAP_CUR_POLICY),A	; Default policy: 0 = RESIDENT
 	LD	A,B
 	OR	A
 	JR	Z,DAP_LOAD_ENTRY
 	CP	1AH
 	JR	Z,DAP_LOAD_ENTRY
+	INC	HL			; Advance past delimiter
+	CP	','
+	JR	NZ,DAP_LOAD_ENTRY
+
+	; Parse optional policy token after comma: DYNAMIC / D vs RESIDENT / R
+DAP_POL_SKIP_WS:
+	LD	A,(HL)
+	CP	' '
+	JR	Z,DAP_POL_WS_NEXT
+	CP	9
+	JR	NZ,DAP_POL_CHK
+DAP_POL_WS_NEXT:
 	INC	HL
+	JR	DAP_POL_SKIP_WS
+DAP_POL_CHK:
+	CP	'D'
+	JR	Z,DAP_POL_DYN
+	CP	'd'
+	JR	NZ,DAP_POL_SKIP_REST
+DAP_POL_DYN:
+	LD	A,1
+	LD	(DAP_CUR_POLICY),A
+DAP_POL_SKIP_REST:
+	LD	A,(HL)
+	OR	A
+	JR	Z,DAP_LOAD_ENTRY
+	CP	1AH
+	JR	Z,DAP_LOAD_ENTRY
+	CP	13
+	JR	Z,DAP_LOAD_ENTRY
+	CP	10
+	JR	Z,DAP_LOAD_ENTRY
+	INC	HL
+	JR	DAP_POL_SKIP_REST
 
 DAP_LOAD_ENTRY:
 	PUSH	HL			; Preserve buffer pointer
-	CALL	HOST_LOAD_PLUGIN	; DE = filename
+	LD	A,(DAP_CUR_POLICY)
+	OR	A
+	JR	NZ,DAP_REG_DYNAMIC
+	CALL	HOST_LOAD_PLUGIN	; DE = filename (RESIDENT)
 	POP	HL
 	JP	DAP_LINE_LOOP
 
+DAP_REG_DYNAMIC:
+	CALL	REGISTER_DEFERRED_SLOT	; DE = filename (DYNAMIC)
+	POP	HL
+	JP	DAP_LINE_LOOP
+
+;------------------------------------------------------------------------------
+; REGISTER_DEFERRED_SLOT: Register DYNAMIC plugin in first free registry slot
+; Input: DE = null-terminated 8.3 filename (e.g. "DIFF.PRL")
+;------------------------------------------------------------------------------
+REGISTER_DEFERRED_SLOT:
+	PUSH	DE
+	LD	B,0
+RDS_FIND_FREE:
+	LD	A,B
+	CALL	GET_SLOT_ENTRY_PTR	; HL = slot entry
+	PUSH	HL
+	LD	DE,22
+	ADD	HL,DE
+	LD	A,(HL)			; SLOT_STATE
+	POP	HL
+	OR	A
+	JR	Z,RDS_GOT_SLOT
+	INC	B
+	LD	A,B
+	CP	8
+	JR	C,RDS_FIND_FREE
+	POP	DE			; Registry full
+	RET
+
+RDS_GOT_SLOT:
+	; Zero all 32 bytes of slot entry at HL
+	PUSH	HL
+	LD	D,H
+	LD	E,L
+	INC	DE
+	LD	(HL),0
+	LD	BC,31
+	LDIR
+	POP	HL			; HL = slot entry start
+	POP	DE			; DE = filename pointer
+
+	; Copy up to 8 uppercase stem characters into entry+0..+7
+	PUSH	HL
+	LD	B,8
+RDS_COPY_STEM:
+	LD	A,(DE)
+	OR	A
+	JR	Z,RDS_STEM_DONE
+	CP	'.'
+	JR	Z,RDS_STEM_DONE
+	CP	'a'
+	JR	C,RDS_NO_UP
+	CP	'z'+1
+	JR	NC,RDS_NO_UP
+	SUB	32
+RDS_NO_UP:
+	LD	(HL),A
+	INC	HL
+	INC	DE
+	DJNZ	RDS_COPY_STEM
+RDS_SKIP_TO_DOT:
+	LD	A,(DE)
+	OR	A
+	JR	Z,RDS_STEM_DONE
+	CP	'.'
+	JR	Z,RDS_STEM_DONE
+	INC	DE
+	JR	RDS_SKIP_TO_DOT
+
+RDS_STEM_DONE:
+	; Determine file type ('P' = PRL, 'O' = OVL)
+	LD	C,'P'
+	LD	A,(DE)
+	CP	'.'
+	JR	NZ,RDS_SET_META
+	INC	DE
+	LD	A,(DE)
+	CP	'O'
+	JR	Z,RDS_IS_OVL
+	CP	'o'
+	JR	NZ,RDS_SET_META
+RDS_IS_OVL:
+	LD	C,'O'
+
+RDS_SET_META:
+	POP	HL			; HL = slot entry start
+	PUSH	HL
+	LD	DE,22
+	ADD	HL,DE
+	LD	(HL),2			; +22: SLOT_STATE = 2 (DEFERRED)
+	INC	HL
+	INC	HL
+	LD	(HL),0FFH		; +24: FAR_BANK = 0xFF (unallocated)
+	POP	HL
+	PUSH	HL
+	LD	DE,28
+	ADD	HL,DE
+	LD	(HL),C			; +28: FILE_TYPE ('P' or 'O')
+	POP	HL
+	LD	DE,31
+	ADD	HL,DE
+	LD	(HL),1			; +31: LOAD_POLICY = 1 (DYNAMIC)
+	RET
+
 DO_SAVE_PLUGIN_CFG:
-	; Clear local PLUGIN_CFG_BUF (128 bytes) with 1AH (EOF)
+	; Clear local PLUGIN_CFG_BUF (256 bytes) with 1AH (EOF)
 	LD	HL,PLUGIN_CFG_BUF
 	LD	(HL),1AH
 	LD	DE,PLUGIN_CFG_BUF+1
-	LD	BC,127
+	LD	BC,255
 	LDIR
 	LD	DE,PLUGIN_CFG_BUF	; DE = destination write pointer
 
@@ -297,6 +440,25 @@ DSP_EXT_COMMON:
 	LD	(DE),A
 	INC	DE
 
+	; Emit ",DYNAMIC" or ",RESIDENT" from offset +31 (LOAD_POLICY)
+	PUSH	HL
+	LD	BC,31
+	ADD	HL,BC
+	LD	A,(HL)
+	POP	HL
+	OR	A
+	LD	HL,STR_CFG_POL_RES
+	JR	Z,DSP_COPY_POL
+	LD	HL,STR_CFG_POL_DYN
+DSP_COPY_POL:
+	LD	A,(HL)
+	OR	A
+	JR	Z,DSP_EMIT_EOL
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	JR	DSP_COPY_POL
+
 DSP_EMIT_EOL:
 	LD	A,13
 	LD	(DE),A
@@ -399,6 +561,8 @@ PKL_NOT_LOWER:
 	JP	Z,PKL_DO_L
 	CP	'U'
 	JP	Z,PKL_DO_U
+	CP	'M'
+	JP	Z,PKL_DO_M
 	CP	'S'
 	JP	Z,PKL_DO_S
 
@@ -433,6 +597,156 @@ PKL_DO_U:
 	OR	A
 	JP	Z,PLUG_KEY_LOOP		; Slot empty -> ignore
 	CALL	CONFIRM_UNLOAD_SLOT
+	JP	DO_PLUG_REDRAW
+
+PKL_DO_M:
+	LD	A,(SELECTED_SLOT)
+	CALL	GET_SLOT_ENTRY_PTR
+	PUSH	HL
+	LD	DE,22
+	ADD	HL,DE
+	LD	A,(HL)			; SLOT_STATE
+	POP	HL
+	OR	A
+	JP	Z,PLUG_KEY_LOOP		; Empty slot -> ignore
+	CP	2
+	JR	Z,PKL_M_TO_RES
+
+	; RESIDENT -> DYNAMIC: save stem+type, unload, restamp deferred slot
+	PUSH	HL
+	LD	DE,SCRATCH_BUF
+	LD	BC,8
+	LDIR
+	POP	HL
+	LD	DE,28
+	ADD	HL,DE
+	LD	A,(HL)			; FILE_TYPE ('P' or 'O')
+	LD	(SCRATCH_BUF+8),A
+	LD	A,(SELECTED_SLOT)
+	CALL	HOST_UNLOAD_SLOT
+	LD	A,(SELECTED_SLOT)
+	CALL	GET_SLOT_ENTRY_PTR
+	PUSH	HL
+	EX	DE,HL
+	LD	HL,SCRATCH_BUF
+	LD	BC,8
+	LDIR
+	POP	HL
+	PUSH	HL
+	LD	DE,22
+	ADD	HL,DE
+	LD	(HL),2			; SLOT_STATE = DEFERRED
+	INC	HL
+	INC	HL
+	LD	(HL),0FFH		; FAR_BANK = 0xFF
+	POP	HL
+	PUSH	HL
+	LD	DE,28
+	ADD	HL,DE
+	LD	A,(SCRATCH_BUF+8)
+	LD	(HL),A			; FILE_TYPE
+	POP	HL
+	LD	DE,31
+	ADD	HL,DE
+	LD	(HL),1			; LOAD_POLICY = DYNAMIC
+	JP	DO_PLUG_REDRAW
+
+PKL_M_TO_RES:
+	; DYNAMIC (deferred) -> RESIDENT (loaded): build filename and load
+	PUSH	HL
+	LD	DE,SCRATCH_BUF+16
+	LD	BC,8
+	LDIR
+	POP	HL
+	PUSH	HL
+	LD	DE,28
+	ADD	HL,DE
+	LD	A,(HL)
+	LD	(SCRATCH_BUF+24),A
+	POP	HL
+
+	; Build 8.3 filename in SCRATCH_BUF
+	PUSH	HL
+	LD	DE,SCRATCH_BUF
+	LD	B,8
+PMTR_COPY:
+	LD	A,(HL)
+	OR	A
+	JR	Z,PMTR_DOT
+	CP	' '
+	JR	Z,PMTR_DOT
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	PMTR_COPY
+PMTR_DOT:
+	LD	A,'.'
+	LD	(DE),A
+	INC	DE
+	LD	A,(SCRATCH_BUF+24)
+	CP	'O'
+	JR	Z,PMTR_OVL
+	LD	A,'P'
+	LD	(DE),A
+	INC	DE
+	LD	A,'R'
+	JR	PMTR_EXT_END
+PMTR_OVL:
+	LD	A,'O'
+	LD	(DE),A
+	INC	DE
+	LD	A,'V'
+PMTR_EXT_END:
+	LD	(DE),A
+	INC	DE
+	LD	A,'L'
+	LD	(DE),A
+	INC	DE
+	XOR	A
+	LD	(DE),A
+
+	; Temporarily clear SLOT_STATE so HOST_LOAD_PLUGIN reuses slot
+	POP	HL
+	LD	DE,22
+	ADD	HL,DE
+	LD	(HL),0
+	LD	DE,SCRATCH_BUF
+	CALL	HOST_LOAD_PLUGIN
+	JR	NC,PMTR_OK
+
+	; Load failed: restore deferred slot
+	LD	A,(SELECTED_SLOT)
+	CALL	GET_SLOT_ENTRY_PTR
+	PUSH	HL
+	EX	DE,HL
+	LD	HL,SCRATCH_BUF+16
+	LD	BC,8
+	LDIR
+	POP	HL
+	PUSH	HL
+	LD	DE,22
+	ADD	HL,DE
+	LD	(HL),2
+	INC	HL
+	INC	HL
+	LD	(HL),0FFH
+	POP	HL
+	PUSH	HL
+	LD	DE,28
+	ADD	HL,DE
+	LD	A,(SCRATCH_BUF+24)
+	LD	(HL),A
+	POP	HL
+	LD	DE,31
+	ADD	HL,DE
+	LD	(HL),1
+	JP	DO_PLUG_REDRAW
+
+PMTR_OK:
+	CALL	GET_SLOT_ENTRY_PTR
+	LD	DE,31
+	ADD	HL,DE
+	LD	(HL),0			; LOAD_POLICY = RESIDENT
 	JP	DO_PLUG_REDRAW
 
 PLUG_DO_ENTER:
@@ -878,7 +1192,14 @@ FPSR_NAME_DONE:
 	LD	(DE),A
 	INC	DE
 
-	; Type
+	; Type: check +28 FILE_TYPE first (deferred), then +18 LOAD_ADDR
+	POP	HL
+	PUSH	HL
+	LD	BC,28
+	ADD	HL,BC
+	LD	A,(HL)
+	CP	'O'
+	JR	Z,FPSR_TYPE_OVL
 	POP	HL
 	PUSH	HL
 	LD	BC,18
@@ -984,7 +1305,17 @@ FPSR_CAPS_DONE:
 	LD	(DE),A
 	INC	DE
 
+	; Status: [DYN]   for deferred/dynamic slots, [Ready] for resident slots
+	POP	HL
+	PUSH	HL
+	LD	BC,22
+	ADD	HL,BC
+	LD	A,(HL)
+	CP	2
+	LD	HL,STR_PLUG_STAT_DYN
+	JR	Z,FPSR_PRINT_STAT
 	LD	HL,STR_PLUG_STAT_READY
+FPSR_PRINT_STAT:
 	CALL	COPY_STR_Z
 
 	POP	HL
@@ -1128,9 +1459,22 @@ DCPP_SCAN_LOOP:
 	CALL	GET_SLOT_ENTRY_PTR
 	LD	DE,22
 	ADD	HL,DE
-	LD	A,(HL)			; SLOT_STATE (0=free, 1=loaded)
+	LD	A,(HL)			; SLOT_STATE (0=free, 1=loaded, 2=dyn)
 	OR	A
 	JR	Z,DCPP_NEXT_SLOT
+	CP	2
+	JR	NZ,DCPP_CHK_CAPS
+	; Deferred dynamic slot: always visible in Editor (0), Splash (1),
+	; and Plugin Manager (4) contexts
+	LD	A,(HOST_CONTEXT_ID)
+	OR	A
+	JR	Z,DCPP_RECORD_SLOT
+	CP	1
+	JR	Z,DCPP_RECORD_SLOT
+	CP	PLUG_CTX_PLUGIN_MGR
+	JR	Z,DCPP_RECORD_SLOT
+	JR	DCPP_NEXT_SLOT
+DCPP_CHK_CAPS:
 
 	DEC	HL
 	DEC	HL
@@ -1734,6 +2078,12 @@ RPIL_DESC_LOOP:
 	JP	PRINT_POPUP_BOXED_LINE
 
 GET_ITEM_DESC_PTR:
+	LD	A,(IY+22)		; SLOT_STATE
+	CP	2
+	JR	NZ,GIDP_NOT_DEFERRED
+	LD	HL,STR_DESC_DYNAMIC
+	RET
+GIDP_NOT_DEFERRED:
 	LD	A,(HOST_CONTEXT_ID)
 	CP	PLUG_CTX_CONFIG
 	JR	NZ,GIDP_NOT_CONFIG
@@ -2413,13 +2763,13 @@ STR_PLUG_SEP:		DB	"----+----------------+------+-------+----------+-------------
 
 STR_PLUG_CMDS_PRE:	DB	"[Up]   [Down]=Select  ", 0
 STR_PLUG_CMDS_BOTH:
-	DB	"[Enter]=Unload [A]=About [C]=Config [S]=Save [ESC]=Exit", 0
+	DB	"[Enter]=Unload [M]=Mode [A/C] [S]=Save [ESC]=Exit", 0
 STR_PLUG_CMDS_ABOUT:
-	DB	"[Enter]=Unload  [A]=About  [S]=Save  [ESC]=Exit", 0
+	DB	"[Enter]=Unload [M]=Mode [A]=About [S]=Save [ESC]=Exit", 0
 STR_PLUG_CMDS_CONFIG:
-	DB	"[Enter]=Unload  [C]=Config  [S]=Save  [ESC]=Exit", 0
+	DB	"[Enter]=Unload [M]=Mode [C]=Config [S]=Save [ESC]=Exit", 0
 STR_PLUG_CMDS_PLAIN:
-	DB	"[Enter]=Unload  [S]=Save  [ESC]=Exit", 0
+	DB	"[Enter]=Unload [M]=Mode [S]=Save [ESC]=Exit", 0
 STR_PLUG_CMDS_EMPTY:
 	DB	"[Enter]=Load  [S]=Save  [ESC]=Exit", 0
 
@@ -2460,6 +2810,10 @@ STR_CAP_MODAL_FAR:	DB	"Modal, Far     ", 0
 STR_CAP_MUTATE_TPA:	DB	"Mutate, TPA    ", 0
 STR_CAP_DEFAULT:	DB	"Standard       ", 0
 STR_PLUG_STAT_READY:	DB	"[Ready] ", 0
+STR_PLUG_STAT_DYN:	DB	"[DYN]   ", 0
+STR_DESC_DYNAMIC:	DB	"[DYN] Load on Demand         ", 0
+STR_CFG_POL_RES:	DB	",RESIDENT", 0
+STR_CFG_POL_DYN:	DB	",DYNAMIC", 0
 AUTOLOAD_DONE:		DB	0
 REOPEN_CTRL_P_IN_MGR:	DB	0
 PLUG_TOP_PAD_COUNT:	DB	0
@@ -2488,7 +2842,8 @@ POPUP_TOP_ROW		EQU	BSS_START + 26	; 1 byte: Top row for redraw
 POPUP_SELECTED_INDEX	EQU	BSS_START + 27	; 1 byte: Selected item index
 SCRATCH_BUF		EQU	BSS_START + 28	; 128 bytes scratch buffer
 PLUG_REG_PTR		EQU	SCRATCH_BUF + 128 ; 2 bytes: pointer to registry
-PLUGIN_CFG_BUF		EQU	PLUG_REG_PTR + 2 ; 128 bytes: cfg I/O buffer
-CFG_BUF_SENTINEL	EQU	PLUGIN_CFG_BUF + 128 ; 1 byte: null sentinel
+DAP_CUR_POLICY		EQU	PLUG_REG_PTR + 2 ; 1 byte: parsed policy flag
+PLUGIN_CFG_BUF		EQU	DAP_CUR_POLICY + 1 ; 256 bytes: cfg I/O buffer
+CFG_BUF_SENTINEL	EQU	PLUGIN_CFG_BUF + 256 ; 1 byte: null sentinel
 BSS_END			EQU	CFG_BUF_SENTINEL + 1
 BSS_SIZE		EQU	BSS_END - BSS_START

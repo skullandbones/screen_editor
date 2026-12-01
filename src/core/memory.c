@@ -22,6 +22,10 @@ static uint16_t   s_next_fresh_slot = 0;
 static uint16_t   s_first_free_slot = SLOT_TERM;
 static uint16_t   s_total_allocations = 0;
 static far_slot_t s_slot_io;
+static uint16_t   s_ma_slot, s_ma_max;
+static uint16_t   s_mw_rem, s_mw_off, s_mw_prev, s_mw_first;
+static uint16_t   s_mw_cur, s_mw_chunk;
+static uint16_t   s_mr_cur, s_mr_copied, s_mr_guard, s_mr_alen;
 
 void mem_init_paging(void)
 {
@@ -33,25 +37,24 @@ void mem_init_paging(void)
 
 uint16_t mem_alloc_slot(void)
 {
-    uint16_t slot_id;
-    uint16_t max_slots = (uint16_t)g_ext_bank_count * 256;
-    if (max_slots == 0 || max_slots > MAX_ACTIVE_SLOTS) {
-        max_slots = MAX_ACTIVE_SLOTS;
+    s_ma_max = (uint16_t)g_ext_bank_count << 8;
+    if (s_ma_max == 0 || s_ma_max > MAX_ACTIVE_SLOTS) {
+        s_ma_max = MAX_ACTIVE_SLOTS;
     }
     if (s_first_free_slot != SLOT_TERM) {
-        slot_id = s_first_free_slot;
-        if (hal_mem_read_slot(slot_id, (uint8_t *)&s_slot_io) == 0) {
+        s_ma_slot = s_first_free_slot;
+        if (hal_mem_read_slot(s_ma_slot, (uint8_t *)&s_slot_io) == 0) {
             s_first_free_slot = s_slot_io.next_slot;
         } else {
             s_first_free_slot = SLOT_TERM;
         }
         s_total_allocations++;
-        return slot_id;
+        return s_ma_slot;
     }
-    if (s_next_fresh_slot < max_slots) {
-        slot_id = s_next_fresh_slot++;
+    if (s_next_fresh_slot < s_ma_max) {
+        s_ma_slot = s_next_fresh_slot++;
         s_total_allocations++;
-        return slot_id;
+        return s_ma_slot;
     }
     return SLOT_TERM;
 }
@@ -179,10 +182,23 @@ int mem_read_slot(uint16_t slot_id, uint8_t *dest)
 
 int mem_write_line(uint16_t *start_slot, const char *text, uint16_t len)
 {
+#ifdef __CPM__
+#define bytes_remaining s_mw_rem
+#define offset          s_mw_off
+#define prev_slot       s_mw_prev
+#define first_slot      s_mw_first
+#define cur_slot        s_mw_cur
+#define chunk_len       s_mw_chunk
+    bytes_remaining = len;
+    offset = 0;
+    prev_slot = SLOT_TERM;
+    first_slot = SLOT_TERM;
+#else
     uint16_t bytes_remaining = len;
     uint16_t offset = 0;
     uint16_t prev_slot = SLOT_TERM;
     uint16_t first_slot = SLOT_TERM;
+#endif
 
     if (!start_slot || !text) {
         return -1;
@@ -199,8 +215,12 @@ int mem_write_line(uint16_t *start_slot, const char *text, uint16_t len)
     }
 
     while (bytes_remaining > 0) {
+#ifdef __CPM__
+        cur_slot = mem_alloc_slot();
+#else
         uint16_t cur_slot = mem_alloc_slot();
         uint16_t chunk_len;
+#endif
 
         if (cur_slot == SLOT_TERM) {
             if (first_slot != SLOT_TERM) {
@@ -241,13 +261,31 @@ int mem_write_line(uint16_t *start_slot, const char *text, uint16_t len)
 
     *start_slot = first_slot;
     return 0;
+#ifdef __CPM__
+#undef bytes_remaining
+#undef offset
+#undef prev_slot
+#undef first_slot
+#undef cur_slot
+#undef chunk_len
+#endif
 }
 
 uint16_t mem_read_line(uint16_t start_slot, char *dest, uint16_t max_len)
 {
+#ifdef __CPM__
+#define cur_slot     s_mr_cur
+#define bytes_copied s_mr_copied
+#define guard        s_mr_guard
+#define actual_len   s_mr_alen
+    cur_slot = start_slot;
+    bytes_copied = 0;
+    guard = 0;
+#else
     uint16_t cur_slot = start_slot;
     uint16_t bytes_copied = 0;
     uint16_t guard = 0;
+#endif
 
     if (!dest || max_len == 0) {
         return 0;
@@ -257,14 +295,15 @@ uint16_t mem_read_line(uint16_t start_slot, char *dest, uint16_t max_len)
 
     while (cur_slot != SLOT_TERM && cur_slot < MAX_ACTIVE_SLOTS &&
            guard < 65535) {
-        uint16_t chunk_len = FAR_SLOT_PAYLOAD;
+#ifndef __CPM__
         uint16_t actual_len;
+#endif
 
         if (hal_mem_read_slot(cur_slot, (uint8_t *)&s_slot_io) != 0) {
             break;
         }
 
-        for (actual_len = 0; actual_len < chunk_len; actual_len++) {
+        for (actual_len = 0; actual_len < FAR_SLOT_PAYLOAD; actual_len++) {
             if (s_slot_io.payload[actual_len] == '\0') {
                 break;
             }
@@ -290,6 +329,12 @@ uint16_t mem_read_line(uint16_t start_slot, char *dest, uint16_t max_len)
 
     dest[bytes_copied] = '\0';
     return bytes_copied;
+#ifdef __CPM__
+#undef cur_slot
+#undef bytes_copied
+#undef guard
+#undef actual_len
+#endif
 }
 
 #ifndef __CPM__
