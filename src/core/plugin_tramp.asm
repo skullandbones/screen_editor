@@ -810,10 +810,10 @@ TVE_RESTORE_STATUS:
 ;   Preserves caller bank context.
 ;------------------------------------------------------------------------------
 TRAMP_SAVE_PLUGIN_CFG:
-	; Input: DE = pointer to 128-byte buffer
+	; Input: DE = pointer to 256-byte buffer
 	LD HL,CFG_IO_BUF
 	EX DE,HL			; HL = user buffer, DE = CFG_IO_BUF
-	LD BC,128
+	LD BC,PLUGIN_CFG_BUF_SIZE
 	LDIR
 	LD HL,HOST_SAVE_PLUGIN_CFG_DISK
 	JR TRAMP_FAR_CALL
@@ -822,14 +822,14 @@ TRAMP_SAVE_PLUGIN_CFG:
 ; TRAMP_LOAD_PLUGIN_CFG: Host API trampoline to load plugin config from disk
 ;
 ; Purpose:
-;   Calls HOST_LOAD_PLUGIN_CFG_DISK across memory banks and copies 128 bytes
+;   Calls HOST_LOAD_PLUGIN_CFG_DISK across memory banks and copies 256 bytes
 ;   from CFG_IO_BUF into caller's buffer at DE.
 ;
 ; Call Usage / Protocol:
 ;   Called via PLUGIN_HOST_API jump vector (+70).
 ;
 ; Inputs:
-;   DE = Pointer to destination 128-byte buffer.
+;   DE = Pointer to destination 256-byte buffer.
 ;
 ; Outputs:
 ;   Carry = 0 on success, Carry = 1 on read error or file not found.
@@ -838,14 +838,14 @@ TRAMP_SAVE_PLUGIN_CFG:
 ;   Preserves caller bank context.
 ;------------------------------------------------------------------------------
 TRAMP_LOAD_PLUGIN_CFG:
-	; Input: DE = pointer to 128-byte buffer
+	; Input: DE = pointer to 256-byte buffer
 	PUSH DE				; Preserve destination
 	LD HL,HOST_LOAD_PLUGIN_CFG_DISK
 	CALL TRAMP_FAR_CALL
 	POP DE
 	RET C				; On read error, return Carry = 1
 	LD HL,CFG_IO_BUF
-	LD BC,128
+	LD BC,PLUGIN_CFG_BUF_SIZE
 	LDIR
 	OR A
 	RET
@@ -1355,30 +1355,16 @@ ENSURE_PLUGIN_MGR_LOADED:
 	JP NZ,EPML_READ_ERR
 
 	; Copy 256-byte header to PLUGIN_MGR_BANK at 0x0000
-	PUSH IX
-	LD B,0F4H
 	LD A,(PLUGIN_MGR_BANK)
 	LD D,A
 	LD A,(CPM_USER_BANK)
 	LD E,A
 	LD HL,256
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 
-	PUSH IX
-	LD B,0F5H
 	LD HL,LINE_STORAGE + 4096
 	LD DE,0000H
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
 	; Calculate sector count from PROG_SIZE at (LINE_STORAGE + 4096 + 1)
 	LD HL,(LINE_STORAGE + 4096 + 1)		; PROG_SIZE
@@ -1421,30 +1407,16 @@ EPML_SECTOR_LOOP:
 	OR A
 	JP NZ,EPML_READ_ERR
 
-	PUSH IX
-	LD B,0F4H
 	LD A,(PLUGIN_MGR_BANK)
 	LD D,A
 	LD A,(CPM_USER_BANK)
 	LD E,A
 	LD HL,128
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 
-	PUSH IX
-	LD B,0F5H
 	LD HL,LINE_STORAGE + 4096
 	LD DE,(FAR_SECT_DEST)
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
 	LD HL,(FAR_SECT_DEST)
 	LD DE,128
@@ -1669,7 +1641,14 @@ HOST_SAVE_PLUGIN_CFG_DISK:
 	CALL BDOS_CFG_FCB
 	INC A
 	JR Z,HSPC_ERR
-	LD C,21				; Write record
+	LD C,21				; Write sector 0 (bytes 0..127)
+	CALL BDOS_CFG_FCB
+	OR A
+	JR NZ,HSPC_ERR_CLOSE
+	LD DE,CFG_IO_BUF+128
+	LD C,26				; Set DMA to sector 1
+	CALL BDOS_ENTRY
+	LD C,21				; Write sector 1 (bytes 128..255)
 	CALL BDOS_CFG_FCB
 	OR A
 	JR NZ,HSPC_ERR_CLOSE
@@ -1690,11 +1669,11 @@ HSPC_ERR:
 	RET
 
 ;------------------------------------------------------------------------------
-; HOST_LOAD_PLUGIN_CFG_DISK: Read 128-byte configuration from PLUGIN.CFG file
+; HOST_LOAD_PLUGIN_CFG_DISK: Read 256-byte configuration from PLUGIN.CFG file
 ;
 ; Purpose:
-;   Sets DMA to CFG_IO_BUF, opens PLUGIN.CFG, reads 128-byte record into
-;   CFG_IO_BUF, closes file, and restores DMA to 0080H.
+;   Sets DMA to CFG_IO_BUF, opens PLUGIN.CFG, reads up to 256 bytes (2 CP/M
+;   sectors) into CFG_IO_BUF, closes file, and restores DMA to 0080H.
 ;
 ; Call Usage / Protocol:
 ;   Called via CALL or JP from TRAMP_LOAD_PLUGIN_CFG.
@@ -1716,17 +1695,22 @@ HOST_LOAD_PLUGIN_CFG_DISK:
 	INC A
 	JR Z,HLPC_NOT_FOUND
 
-	; Pre-fill CFG_IO_BUF with 1AH (CP/M EOF)
+	; Pre-fill CFG_IO_BUF (256 bytes) with 1AH (CP/M EOF)
 	LD HL,CFG_IO_BUF
 	LD (HL),1AH
 	LD DE,CFG_IO_BUF+1
-	LD BC,127
+	LD BC,PLUGIN_CFG_BUF_SIZE - 1
 	LDIR
 
-	LD C,20				; Read
+	LD C,20				; Read sector 0
 	CALL BDOS_CFG_FCB
 	OR A
 	JR NZ,HLPC_READ_ERR
+	LD DE,CFG_IO_BUF+128
+	LD C,26				; Set DMA to sector 1
+	CALL BDOS_ENTRY
+	LD C,20				; Read sector 1 (EOF ok for 128B cfg)
+	CALL BDOS_CFG_FCB
 	LD C,16				; Close
 	CALL BDOS_CFG_FCB
 	CALL BDOS_RESTORE_DMA

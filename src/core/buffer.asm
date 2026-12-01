@@ -309,31 +309,17 @@ GLS_GOT_BANK:
 	; SYSSETCPY: D = User Bank, E = Line Table Bank, HL = 2 bytes
 	PUSH HL				; Save far offset
 	PUSH DE				; Save E (Line Table Bank)
-	PUSH IX
-	LD B,0F4H			; SYSSETCPY
 	LD A,(CPM_USER_BANK)
 	LD D,A
 	; E is already Line Table Bank!
 	LD HL,2
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 	POP DE
 	POP HL				; Restore far offset into HL
 
 	; SYSBNKCPY: HL = Far Src Addr, DE = Local Dest Addr
 	LD DE,LINE_SLOT_TEMP
-	PUSH IX
-	LD B,0F5H			; SYSBNKCPY
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
 	LD HL,(LINE_SLOT_TEMP)		; HL = 16-bit slot ID
 
@@ -386,37 +372,20 @@ SLS_GOT_BANK:
 	; SYSSETCPY: D = Line Table Bank, E = User Bank, HL = 2 bytes
 	PUSH HL				; Save far destination address
 	PUSH DE				; Save D (Line Table Bank)
-	PUSH IX
-	LD B,0F4H			; SYSSETCPY
 	; D is already Line Table Bank!
 	LD A,(CPM_USER_BANK)
 	LD E,A
 	LD HL,2
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 	POP DE
 	POP HL			; Restore far destination address into HL
 
 	; SYSBNKCPY: HL = Local Src Addr, DE = Far Dest Addr
 	EX DE,HL			; DE = Far Dest Addr
 	LD HL,LINE_SLOT_TEMP		; HL = Local Src Addr
-	PUSH IX
-	LD B,0F5H			; SYSBNKCPY
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
-	POP HL				; Restore HL (slot ID)
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; SHIFT_LINE_SLOTS_UP: Shift W line slots upward from higher to lower lines
@@ -535,56 +504,28 @@ SLOTS_UP_GOT_DBANK:
 	LD (SLOT_SHIFT_BYTES),HL
 
 	; 1. Copy chunk from Far RAM Source Bank to local LINE_SHIFT_BUF
-	PUSH IX
-	LD B,0F4H			; SYSSETCPY
 	LD A,(CPM_USER_BANK)
 	LD D,A				; Dest = User Bank
 	LD A,(FAR_SRC_BANK)
 	LD E,A				; Src = Line Table Source Bank
 	LD HL,(SLOT_SHIFT_BYTES)
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 
-	PUSH IX
-	LD B,0F5H			; SYSBNKCPY
 	LD DE,LINE_SHIFT_BUF		; Local Dest
 	LD HL,(FAR_SRC_ADDR)		; Far Src
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
 	; 2. Copy chunk from local LINE_SHIFT_BUF to Far RAM Dest Bank
-	PUSH IX
-	LD B,0F4H			; SYSSETCPY
 	LD A,(FAR_DEST_BANK)
 	LD D,A				; Dest = Line Table Dest Bank
 	LD A,(CPM_USER_BANK)
 	LD E,A				; Src = User Bank
 	LD HL,(SLOT_SHIFT_BYTES)
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 
-	PUSH IX
-	LD B,0F5H			; SYSBNKCPY
 	LD DE,(FAR_DEST_ADDR)		; Far Dest
 	LD HL,LINE_SHIFT_BUF		; Local Src
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
 	; Advance Source and Dest by CHUNK; Decrement Rem by CHUNK
 	LD DE,(SLOT_SHIFT_CHUNK)
@@ -604,10 +545,7 @@ SLOTS_UP_GOT_DBANK:
 	JP SLOTS_UP_LOOP
 
 SLOTS_UP_DONE:
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; SHIFT_LINE_SLOTS_DOWN: Shift W line slots downward from lower to higher lines
@@ -747,56 +685,28 @@ SLOTS_DN_GOT_DBANK:
 	LD (SLOT_SHIFT_BYTES),HL
 
 	; 1. Copy chunk from Far RAM Source Bank to local LINE_SHIFT_BUF
-	PUSH IX
-	LD B,0F4H			; SYSSETCPY
 	LD A,(CPM_USER_BANK)
 	LD D,A				; Dest = User Bank
 	LD A,(FAR_SRC_BANK)
 	LD E,A				; Src = Line Table Source Bank
 	LD HL,(SLOT_SHIFT_BYTES)
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 
-	PUSH IX
-	LD B,0F5H			; SYSBNKCPY
 	LD DE,LINE_SHIFT_BUF		; Local Dest
 	LD HL,(FAR_SRC_ADDR)		; Far Src
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
 	; 2. Copy chunk from local LINE_SHIFT_BUF to Far RAM Dest Bank
-	PUSH IX
-	LD B,0F4H			; SYSSETCPY
 	LD A,(FAR_DEST_BANK)
 	LD D,A				; Dest = Line Table Dest Bank
 	LD A,(CPM_USER_BANK)
 	LD E,A				; Src = User Bank
 	LD HL,(SLOT_SHIFT_BYTES)
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 
-	PUSH IX
-	LD B,0F5H			; SYSBNKCPY
 	LD DE,(FAR_DEST_ADDR)		; Far Dest
 	LD HL,LINE_SHIFT_BUF		; Local Src
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
 	; Decrement REM by CHUNK
 	LD DE,(SLOT_SHIFT_CHUNK)
@@ -808,10 +718,7 @@ SLOTS_DN_GOT_DBANK:
 	JP SLOTS_DOWN_LOOP
 
 SLOTS_DOWN_DONE:
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; WRITE_SLOTS_TO_ONE_BANK: Copy K slot values from local RAM to single bank
@@ -848,31 +755,16 @@ WRITE_SLOTS_TO_ONE_BANK:
 
 	; SYSSETCPY: D = Dest Bank, E = User Bank, HL = Byte Count
 	PUSH DE				; Save Far Dest Addr
-	PUSH IX
-	LD B,0F4H			; SYSSETCPY
 	LD A,(FAR_DEST_BANK)
 	LD D,A
 	LD A,(CPM_USER_BANK)
 	LD E,A
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 
 	; SYSBNKCPY: HL = Local Src Addr, DE = Far Dest Addr
 	POP DE				; DE = Far Dest Addr
 	POP HL				; HL = Local Src Addr
-	PUSH IX
-	LD B,0F5H			; SYSBNKCPY
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
-	RET
+	JP DO_SYSBNKCPY
 
 ;------------------------------------------------------------------------------
 ; WRITE_LINE_SLOTS_FROM_RAM: Copy K line slots from local RAM into Line Table
@@ -948,7 +840,7 @@ WRITE_LINE_SLOTS_FROM_RAM:
 	; Write Part 2: K2 lines to Bank 1 starting at index 0
 	LD BC,0				; In-bank line index = 0
 	LD A,(LINE_TABLE_BANK_1)
-	JP WRITE_SLOTS_TO_ONE_BANK
+	JR WRITE_SLOTS_TO_ONE_BANK
 
 WLSR_BANK_0_ALL:
 	LD A,(LINE_TABLE_BANK)
@@ -1130,10 +1022,7 @@ COMMIT_SYNC_ZERO:
 	LD (HL),0
 
 COMMIT_DONE:
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; INVALIDATE_ACTIVE_LINE: Commit if dirty, then reset ACTIVE_LINE_ROW to 0xFFFF
@@ -1240,29 +1129,15 @@ WRITE_SLOT_NEXT_TERM:
 
 	; SYSSETCPY: D = Dest Bank, E = Src Bank, HL = 2 bytes
 	PUSH DE
-	PUSH IX
-	LD B,0F4H			; SYSSETCPY
 	LD D,H
 	LD E,L
 	LD HL,2
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 
 	; SYSBNKCPY: HL = Local Src (LINE_SLOT_TEMP), DE = Far Dest
 	POP DE
 	LD HL,LINE_SLOT_TEMP
-	PUSH IX
-	LD B,0F5H			; SYSBNKCPY
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
 	POP HL
 	POP DE
@@ -1421,11 +1296,7 @@ FS_PROCEED:
 	LD (FIRST_FREE_SLOT),HL
 
 FS_DONE:
-	POP HL
-	POP DE
-	POP BC
-	POP AF
-	RET
+	JP POP_HDBA_RET
 
 ;------------------------------------------------------------------------------
 ; FREE_LINE_CHAIN: Return a Far RAM slot chain to the Extended RAM free list
@@ -1504,11 +1375,7 @@ FLC_NOT_SELF:
 	JR FLC_LOOP
 
 FLC_DONE:
-	POP HL
-	POP DE
-	POP BC
-	POP AF
-	RET
+	JP POP_HDBA_RET
 
 ;------------------------------------------------------------------------------
 ; APPEND_LINE_SLOT: Allocate slot and assign to line table in Far RAM
@@ -1730,10 +1597,7 @@ FLUSH_SKIP_LINE:
 FLUSH_CACHE_DONE:
 	CALL CLEAR_CACHE_DIRTY_FLAGS
 
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; ENSURE_CACHE_WINDOW: Ensure document line BC is resident in local LINE_STORAGE

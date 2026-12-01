@@ -1067,14 +1067,10 @@ static void copy_to_far_bank(uint8_t bank, uint16_t src, uint16_t dst,
 
 static void init_far_bank_page0(uint8_t bank)
 {
-    uint8_t *p0 = (uint8_t *)g_scratch_line_buf;
-    uint16_t tramp = (uint16_t)&tramp_far_bdos;
-
     copy_to_far_bank(bank, 0x0000, 0x0000, 256);
-    p0[0] = 0xC3;
-    p0[1] = (uint8_t)(tramp & 0xFF);
-    p0[2] = (uint8_t)(tramp >> 8);
-    copy_to_far_bank(bank, (uint16_t)p0, 0x0005, 3);
+    g_scratch_line_buf[0] = (char)0xC3;
+    *(uint16_t *)(g_scratch_line_buf + 1) = (uint16_t)&tramp_far_bdos;
+    copy_to_far_bank(bank, (uint16_t)g_scratch_line_buf, 0x0005, 3);
 }
 
 static uint8_t borrow_far_bank(void)
@@ -1086,16 +1082,20 @@ static uint8_t borrow_far_bank(void)
     return g_ext_bank_table[g_ext_bank_count];
 }
 
+static uint8_t  s_irf_slot, s_irf_end, s_irf_sj, s_irf_ej;
+static uint8_t *s_irf_ent;
+static uint8_t  s_afp_i, s_afp_b, s_afp_c;
+
 static void release_far_bank(uint8_t bank)
 {
-    uint8_t i, j;
     if (bank == g_plugin_mgr_bank) {
         return;
     }
-    for (i = 0; i < s_borrowed_cnt; i++) {
-        if (s_borrowed_banks[i] == bank) {
-            for (j = i; j + 1 < s_borrowed_cnt; j++) {
-                s_borrowed_banks[j] = s_borrowed_banks[j + 1];
+    for (s_afp_i = 0; s_afp_i < s_borrowed_cnt; s_afp_i++) {
+        if (s_borrowed_banks[s_afp_i] == bank) {
+            for (s_afp_c = s_afp_i; (uint8_t)(s_afp_c + 1) < s_borrowed_cnt;
+                 s_afp_c++) {
+                s_borrowed_banks[s_afp_c] = s_borrowed_banks[s_afp_c + 1];
             }
             s_borrowed_cnt--;
             break;
@@ -1127,21 +1127,19 @@ void plugin_init_registry(void)
 static int is_range_free_in_bank(uint8_t bank, uint8_t cand_page,
                                  uint8_t page_cnt)
 {
-    uint8_t slot;
-    uint16_t cand_end = (uint16_t)cand_page + (uint16_t)page_cnt;
-
-    if (cand_end > 128) {
+    s_irf_end = (uint8_t)(cand_page + page_cnt);
+    if (s_irf_end > 128 || s_irf_end < cand_page) {
         return 0;
     }
     if (bank == g_plugin_mgr_bank && cand_page < 32) {
         return 0;
     }
-    for (slot = 0; slot < PLUGIN_MAX_SLOTS; slot++) {
-        uint8_t *ent = &g_plugin_registry[slot * 32];
-        if (ent[22] != 0 && ent[24] == bank) {
-            uint16_t sj = ent[25];
-            uint16_t ej = sj + ent[27];
-            if (cand_page < ej && sj < cand_end) {
+    for (s_irf_slot = 0; s_irf_slot < PLUGIN_MAX_SLOTS; s_irf_slot++) {
+        s_irf_ent = &g_plugin_registry[s_irf_slot * 32];
+        if (s_irf_ent[22] == SLOT_STATE_LOADED && s_irf_ent[24] == bank) {
+            s_irf_sj = s_irf_ent[25];
+            s_irf_ej = (uint8_t)(s_irf_sj + s_irf_ent[27]);
+            if (cand_page < s_irf_ej && s_irf_sj < s_irf_end) {
                 return 0;
             }
         }
@@ -1152,39 +1150,32 @@ static int is_range_free_in_bank(uint8_t bank, uint8_t cand_page,
 static int alloc_far_plugin_slot(uint8_t can_suballoc, uint8_t page_cnt,
                                  uint8_t *out_bank, uint8_t *out_page)
 {
-    uint8_t i, b;
-
-    if (can_suballoc) {
-        for (i = 0; i < s_borrowed_cnt; i++) {
-            uint16_t c;
-            b = s_borrowed_banks[i];
-            for (c = 0; c + page_cnt <= 128; c++) {
-                if (is_range_free_in_bank(b, (uint8_t)c, page_cnt)) {
-                    *out_bank = b;
-                    *out_page = (uint8_t)c;
+    for (s_afp_i = 0; s_afp_i < s_borrowed_cnt; s_afp_i++) {
+        s_afp_b = s_borrowed_banks[s_afp_i];
+        if (can_suballoc) {
+            for (s_afp_c = 0; (uint8_t)(s_afp_c + page_cnt) <= 128;
+                 s_afp_c++) {
+                if (is_range_free_in_bank(s_afp_b, s_afp_c, page_cnt)) {
+                    *out_bank = s_afp_b;
+                    *out_page = s_afp_c;
                     return 0;
                 }
             }
-        }
-    } else {
-        for (i = 0; i < s_borrowed_cnt; i++) {
-            b = s_borrowed_banks[i];
-            if (is_range_free_in_bank(b, 0, 128)) {
-                *out_bank = b;
-                *out_page = 0;
-                return 0;
-            }
+        } else if (is_range_free_in_bank(s_afp_b, 0, 128)) {
+            *out_bank = s_afp_b;
+            *out_page = 0;
+            return 0;
         }
     }
 
-    b = borrow_far_bank();
-    if (b == 0) {
+    s_afp_b = borrow_far_bank();
+    if (s_afp_b == 0) {
         return -1;
     }
     if (s_borrowed_cnt < 4) {
-        s_borrowed_banks[s_borrowed_cnt++] = b;
+        s_borrowed_banks[s_borrowed_cnt++] = s_afp_b;
     }
-    *out_bank = b;
+    *out_bank = s_afp_b;
     *out_page = 0;
     return 0;
 }
@@ -1222,12 +1213,11 @@ static int read_prl_header(uint8_t *hdr)
 static int read_sectors_to_bank(uint8_t bank, uint16_t dest_addr,
                                 uint16_t sectors)
 {
-    uint8_t *hdr = (uint8_t *)g_scratch_line_buf;
     while (sectors > 0) {
         sectors--;
-        bdos(26, (int)hdr);
+        bdos(26, (int)g_scratch_line_buf);
         if (bdos(20, (int)&s_plug_fcb) != 0) return -1;
-        copy_to_far_bank(bank, (uint16_t)hdr, dest_addr, 128);
+        copy_to_far_bank(bank, (uint16_t)g_scratch_line_buf, dest_addr, 128);
         dest_addr += 128;
         if (dest_addr >= 0x8000U) break;
     }
@@ -1310,6 +1300,12 @@ void plugin_autoload_mgr(void)
     }
 }
 
+static uint8_t  s_pln_target_slot = 0xFF;
+static uint8_t  s_pe_saved_name[8];
+static uint8_t  s_pe_saved_ftype;
+static uint8_t  s_pe_is_dyn;
+static uint8_t *s_pe_ent;
+
 int plugin_load_by_name(const char *filename)
 {
 #ifdef __CPM__
@@ -1317,13 +1313,18 @@ int plugin_load_by_name(const char *filename)
         return -1;
     }
 
-    for (s_pln_slot = 0; s_pln_slot < PLUGIN_MAX_SLOTS; s_pln_slot++) {
-        if (g_plugin_registry[s_pln_slot * 32 + 22] == 0) {
-            break;
+    if (s_pln_target_slot < PLUGIN_MAX_SLOTS) {
+        s_pln_slot = s_pln_target_slot;
+        s_pln_target_slot = 0xFF;
+    } else {
+        for (s_pln_slot = 0; s_pln_slot < PLUGIN_MAX_SLOTS; s_pln_slot++) {
+            if (g_plugin_registry[s_pln_slot * 32 + 22] == SLOT_STATE_EMPTY) {
+                break;
+            }
         }
-    }
-    if (s_pln_slot >= PLUGIN_MAX_SLOTS) {
-        return -1;
+        if (s_pln_slot >= PLUGIN_MAX_SLOTS) {
+            return -1;
+        }
     }
 
     file_populate_fcb(filename, &s_plug_fcb);
@@ -1530,46 +1531,67 @@ load_err:
     return -1;
 #endif
 }
-}
 
 void plugin_unload_slot(uint8_t slot)
 {
-    uint8_t *ent;
-    uint8_t bank, i;
-
     if (slot >= PLUGIN_MAX_SLOTS) {
         return;
     }
-    ent = &g_plugin_registry[slot * 32];
-    if (ent[22] == 0) {
+    s_irf_ent = &g_plugin_registry[slot * 32];
+    s_irf_sj = s_irf_ent[22];
+    if (s_irf_sj == SLOT_STATE_EMPTY) {
         return;
     }
-    bank = ent[24];
-    memset(ent, 0, 32);
-
-    if (bank == 0) {
+    s_irf_ej = s_irf_ent[24];
+    memset(s_irf_ent, 0, 32);
+    if (s_irf_sj == SLOT_STATE_DEFERRED || s_irf_ej == 0 || s_irf_ej == 0xFF) {
         return;
     }
-    for (i = 0; i < PLUGIN_MAX_SLOTS; i++) {
-        if (g_plugin_registry[i * 32 + 22] != 0 &&
-            g_plugin_registry[i * 32 + 24] == bank) {
+    for (s_irf_slot = 0; s_irf_slot < PLUGIN_MAX_SLOTS; s_irf_slot++) {
+        if (g_plugin_registry[s_irf_slot * 32 + 22] == SLOT_STATE_LOADED &&
+            g_plugin_registry[s_irf_slot * 32 + 24] == s_irf_ej) {
             return;
         }
     }
-    release_far_bank(bank);
+    release_far_bank(s_irf_ej);
+}
+
+static void restore_deferred_slot(void)
+{
+    memcpy(s_pe_ent, s_pe_saved_name, 8);
+    s_pe_ent[22] = SLOT_STATE_DEFERRED;
+    s_pe_ent[24] = 0xFF;
+    s_pe_ent[28] = s_pe_saved_ftype;
+    s_pe_ent[31] = LOAD_POLICY_DYNAMIC;
 }
 
 int plugin_exec_slot(uint8_t slot, uint8_t action)
 {
-    uint8_t *ent;
-    uint8_t ret;
-
     if (slot >= PLUGIN_MAX_SLOTS) {
         return -1;
     }
-    ent = &g_plugin_registry[slot * 32];
-    if (ent[22] == 0) {
+    s_pe_ent = &g_plugin_registry[slot * 32];
+    if (s_pe_ent[22] == SLOT_STATE_EMPTY) {
         return -1;
+    }
+    s_pe_is_dyn = (s_pe_ent[31] == LOAD_POLICY_DYNAMIC) ? 1 : 0;
+    memcpy(s_pe_saved_name, s_pe_ent, 8);
+    s_pe_saved_ftype = s_pe_ent[28];
+
+    if (s_pe_ent[22] == SLOT_STATE_DEFERRED) {
+        for (s_irf_slot = 0; s_irf_slot < 8 && s_pe_saved_name[s_irf_slot] &&
+             s_pe_saved_name[s_irf_slot] != ' '; s_irf_slot++) {
+            g_scratch_line_buf[s_irf_slot] = (char)s_pe_saved_name[s_irf_slot];
+        }
+        strcpy(&g_scratch_line_buf[s_irf_slot],
+               (s_pe_saved_ftype == 'O') ? ".OVL" : ".PRL");
+        s_pln_target_slot = slot;
+        if (plugin_load_by_name(g_scratch_line_buf) < 0) {
+            restore_deferred_slot();
+            return -1;
+        }
+        s_pe_ent[31] = LOAD_POLICY_DYNAMIC;
+        s_pe_is_dyn = 1;
     }
 
     checkout_active_line(g_cur_doc_row);
@@ -1578,21 +1600,20 @@ int plugin_exec_slot(uint8_t slot, uint8_t action)
     }
     sync_host_api_state();
 
-    g_plugin_far_bank = ent[24];
-    g_far_entry_addr = (uint16_t)(((uint16_t)(ent[25] + 1) << 8) +
+    g_plugin_far_bank = s_pe_ent[24];
+    g_far_entry_addr = (uint16_t)(((uint16_t)(s_pe_ent[25] + 1) << 8) +
                                   (uint16_t)action * 3U);
     hal_far_exec_call();
-    ret = g_far_ret_a;
-    s_plugin_ret_code = ret;
+    s_plugin_ret_code = g_far_ret_a;
 
-    if (ret == 1) {
+    if (s_plugin_ret_code == 1) {
         g_doc_modified = 1;
         g_active_line_len = (uint16_t)strlen(g_active_line_buf);
         commit_active_line();
         if (!g_is_splash_screen) {
             render_screen();
         }
-    } else if (ret == 2) {
+    } else if (s_plugin_ret_code == 2) {
         g_doc_modified = 1;
         g_is_splash_screen = 0;
         invalidate_active_line();
@@ -1605,7 +1626,12 @@ int plugin_exec_slot(uint8_t slot, uint8_t action)
         }
         render_screen();
     }
-    return (int)ret;
+
+    if (s_pe_is_dyn) {
+        plugin_unload_slot(slot);
+        restore_deferred_slot();
+    }
+    return (int)s_plugin_ret_code;
 }
 
 static void show_need_plugin_mgr_popup(void)

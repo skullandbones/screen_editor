@@ -361,9 +361,7 @@ CSFB_EXTRACT:
 
 	; Advance HL to BLOCK_START_COL
 	LD A,(BLOCK_START_COL)
-	LD E,A
-	LD D,0
-	ADD HL,DE			; HL = start of block text in line
+	CALL ADD_HL_A
 
 	; Calculate block length on this row
 	; Check if BLOCK_START_ROW == BLOCK_END_ROW
@@ -951,7 +949,7 @@ BW_WRAP_EOF:
 	; Wrapped around to end of file
 	LD A,(SEARCH_WRAPPED)
 	OR A
-	JP NZ,SEARCH_NOT_FOUND		; Already wrapped once!
+	JR NZ,SEARCH_NOT_FOUND		; Already wrapped once!
 	LD A,1
 	LD (SEARCH_WRAPPED),A
 	LD HL,(DOC_TOTAL_LINES)
@@ -1129,7 +1127,7 @@ SHOW_POPUP_NOT_FOUND:
 	LD DE,STR_POPUP_NOT_FOUND_TITLE
 	LD HL,STR_POPUP_NOT_FOUND_MSG1
 	LD BC,STR_POPUP_NOT_FOUND_MSG2
-	JP SHOW_STATUS_EVENT_POPUP
+	JR SHOW_STATUS_EVENT_POPUP
 
 ;------------------------------------------------------------------------------
 ; SHOW_POPUP_SEARCH_COMPLETED: Display 'Search Completed' modal pop-up
@@ -1466,9 +1464,7 @@ FFNF_FILL_SP:
 
 	; Target pointer in buffer = FNF_POPUP_MSG1 + 1 + left spaces
 	LD HL,FNF_POPUP_MSG1 + 1
-	LD E,A
-	LD D,0
-	ADD HL,DE			; HL = destination in FNF_POPUP_MSG1
+	CALL ADD_HL_A
 
 	; Step 4: Write opening quote "'" (ASCII 39)
 	LD (HL),39
@@ -1565,9 +1561,7 @@ FRDM_FILL_SPACES:
 
 	; HL = pointer to start of text in REPLACE_DONE_POPUP_MSG2
 	LD HL,REPLACE_DONE_POPUP_MSG2
-	LD E,A
-	LD D,0
-	ADD HL,DE			; HL = target position
+	CALL ADD_HL_A
 
 	; 3. Copy "Replace done: " (14 chars)
 	LD DE,STR_REP_DONE_TXT_PFX
@@ -1602,10 +1596,7 @@ FRDM_CPY_SFX:
 	INC HL
 	DJNZ FRDM_CPY_SFX
 
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; FORMAT_DEC_WORD_RAM: Format 16-bit word in HL as decimal ASCII digits in RAM
@@ -2080,7 +2071,7 @@ REPLACE_CONFIRM_KEY:
 	CP KEY_ESC
 	JR NZ,RCK_NOT_ESC
 	CALL DRAIN_ESC_SEQUENCE
-	JP Z,REPLACE_QUIT
+	JR Z,REPLACE_QUIT
 	CALL LOCATE_REPLACE_CONFIRM_CURSOR
 	JR REPLACE_CONFIRM_KEY
 
@@ -2105,11 +2096,11 @@ RCK_NOT_ESC:
 	JR Z,REPLACE_ACTIVATE_ALL
 
 	CP 'y'
-	JP Z,REPLACE_DO_SUBST
+	JR Z,REPLACE_DO_SUBST
 	CP 'Y'
-	JP Z,REPLACE_DO_SUBST
+	JR Z,REPLACE_DO_SUBST
 	CP KEY_ENTER
-	JP Z,REPLACE_DO_SUBST
+	JR Z,REPLACE_DO_SUBST
 
 	CALL LOCATE_REPLACE_CONFIRM_CURSOR
 	JR REPLACE_CONFIRM_KEY
@@ -2257,9 +2248,7 @@ ALR_CALC_LEN_DONE:
 	OR A
 	SBC HL,DE			; HL = L - S
 	LD A,(REPLACE_LEN)
-	LD E,A
-	LD D,0
-	ADD HL,DE			; HL = L' = L - S + R
+	CALL ADD_HL_A
 
 	; 16-bit comparison against MAX_INPUT_LINE_CHARS (1000)
 	LD DE,MAX_INPUT_LINE_CHARS	; 1000
@@ -2325,9 +2314,7 @@ ALR_LENGTH_OK:
 	PUSH BC				; Save tail count
 	LD HL,(REPLACE_PTR_TEMP)
 	LD A,D				; A = S
-	LD E,A
-	LD D,0
-	ADD HL,DE			; HL = PTR + S
+	CALL ADD_HL_A
 	ADD HL,BC
 	DEC HL				; HL = Source last byte
 
@@ -2362,9 +2349,7 @@ ALR_SHRINK_LEN:
 	; Destination = PTR + R
 	LD HL,(REPLACE_PTR_TEMP)
 	LD A,(SEARCH_LEN)
-	LD E,A
-	LD D,0
-	ADD HL,DE			; HL = Source (PTR + S)
+	CALL ADD_HL_A
 
 	LD DE,(REPLACE_PTR_TEMP)
 	LD A,(REPLACE_LEN)
@@ -2409,9 +2394,7 @@ ALR_SUBST_DONE:
 	; Update CUR_COL = CUR_COL + R
 	LD HL,(CUR_COL)
 	LD A,(REPLACE_LEN)
-	LD E,A
-	LD D,0
-	ADD HL,DE
+	CALL ADD_HL_A
 	LD (CUR_COL),HL
 	RET
 

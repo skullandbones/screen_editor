@@ -68,15 +68,80 @@ INIT_PLUGIN_REGISTRY:
 BORROW_NEW_FAR_BANK:
 	LD A,(EXT_BANK_COUNT)
 	OR A
-	JR Z,BNFB_FAIL			; No banks left in EXT_BANK_TABLE
-	CP 2
-	JR NC,BNFB_OK		; >= 2 banks left: always safe to borrow!
-	; Exactly 1 bank left. Only allow borrowing if not actively editing a
-	; document
+	JP Z,BNFB_FAIL			; No banks left in EXT_BANK_TABLE
+	LD B,A				; B = EXT_BANK_COUNT
 	LD A,(IN_EDITOR_MODE)
 	OR A
-	JR NZ,BNFB_FAIL		; Active document in editor: protect bank 0!
-BNFB_OK:
+	JR Z,BNFB_DO_BORROW		; Not editing: safe to borrow down to 0
+
+	; Active document: require >= 2 banks (Page 0 pinned), or >= 3 if
+	; document spans multiple 32KB pages (NEXT_FRESH_SLOT >= 256).
+	LD A,(NEXT_FRESH_SLOT+1)
+	OR A
+	LD A,2
+	JR Z,BNFB_CHK_FLOOR
+	INC A				; Multi-page doc requires >= 3 banks
+BNFB_CHK_FLOOR:
+	LD C,A
+	LD A,B
+	CP C
+	JR C,BNFB_FAIL			; Would drop below safe paging floor
+
+	; Check if top bank (idx = EXT_BANK_COUNT - 1) holds live doc slots
+	DEC B				; B = idx (1..11)
+	LD E,B
+	LD D,0
+	LD HL,BANK_PAGE_TABLE
+	ADD HL,DE
+	LD A,(HL)			; A = resident page number
+	CP 0FFH
+	JR Z,BNFB_CLEAR_META		; Unmapped bank: no flush needed
+
+	LD (SWAP_PAGE_OLD),A
+	PUSH BC
+	CALL CALC_PAGE_SLOT_COUNT
+	POP BC
+	JR Z,BNFB_CLEAR_META		; Page has 0 allocated slots
+
+	; Flush if dirty or not yet committed to $$$SE$$$.SWP
+	LD HL,BANK_DIRTY_TABLE
+	LD E,B
+	LD D,0
+	ADD HL,DE
+	LD A,(HL)
+	OR A
+	JR NZ,BNFB_NEED_FLUSH
+	LD A,(SWAP_PAGE_OLD)
+	PUSH BC
+	CALL TEST_PAGE_ON_DISK
+	POP BC
+	JR NZ,BNFB_CLEAR_META		; Already clean and on disk
+
+BNFB_NEED_FLUSH:
+	LD A,(SWAP_ACTIVE)
+	OR A
+	JR NZ,BNFB_HAVE_SWAP
+	PUSH BC
+	CALL CREATE_SWAP_FILE
+	POP BC
+	JR C,BNFB_FAIL			; Disk error: abort borrow safely
+BNFB_HAVE_SWAP:
+	PUSH BC
+	CALL FLUSH_BANK_TO_SWAP		; B = bank index, SWAP_PAGE_OLD set
+	POP BC
+	JR C,BNFB_FAIL			; Write error: abort borrow safely
+
+BNFB_CLEAR_META:
+	LD E,B
+	LD D,0
+	LD HL,BANK_PAGE_TABLE
+	ADD HL,DE
+	LD (HL),0FFH			; Mark bank unmapped
+	LD HL,BANK_DIRTY_TABLE
+	ADD HL,DE
+	LD (HL),0			; Mark bank clean
+
+BNFB_DO_BORROW:
 	LD A,(EXT_BANK_COUNT)
 	DEC A
 	LD (EXT_BANK_COUNT),A		; Decrement available document banks
@@ -161,22 +226,24 @@ RFB_DEC_CNT:
 	DEC (HL)
 
 RFB_RETURN_TO_EXT:
-	; 2. Add bank back to EXT_BANK_TABLE
+	; 2. Add bank back to EXT_BANK_TABLE and mark unmapped/clean
 	LD A,(EXT_BANK_COUNT)
 	LD E,A
 	LD D,0
 	LD HL,EXT_BANK_TABLE
 	ADD HL,DE
 	LD (HL),C			; Put bank C back
+	LD HL,BANK_PAGE_TABLE
+	ADD HL,DE
+	LD (HL),0FFH			; Mark reclaimed bank unmapped
+	LD HL,BANK_DIRTY_TABLE
+	ADD HL,DE
+	LD (HL),0			; Mark reclaimed bank clean
 	LD HL,EXT_BANK_COUNT
 	INC (HL)
 
 RFB_DONE:
-	POP HL
-	POP DE
-	POP BC
-	POP AF
-	RET
+	JP POP_HDBA_RET
 
 ;------------------------------------------------------------------------------
 ; IS_RANGE_FREE_IN_BANK: Test if candidate page range is unoccupied in bank
@@ -223,13 +290,13 @@ IRFIB_LOOP:
 	CALL GET_REGISTRY_ENTRY_PTR
 	POP BC
 
-	; Check SLOT_STATE at HL+22
+	; Check SLOT_STATE at HL+22 (only active loaded slots occupy RAM)
 	PUSH HL
 	LD DE,22
 	ADD HL,DE
 	LD A,(HL)
-	OR A
-	JR Z,IRFIB_POP_NEXT
+	CP SLOT_STATE_LOADED
+	JR NZ,IRFIB_POP_NEXT
 
 	; Check FAR_BANK at HL+24
 	INC HL
@@ -277,10 +344,7 @@ IRFIB_NEXT_SLOT:
 	; No active slot overlapped: range is free!
 	OR A				; Carry = 0
 IRFIB_DONE:
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 IRFIB_OVERLAP_DED:
 	POP HL
@@ -466,6 +530,12 @@ GET_REGISTRY_ENTRY_PTR:
 ; Preserves / Modifies:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
+LOAD_PLUGIN_INTO_SLOT:
+	; Input: A = target slot index (0..7), DE = null-terminated filename
+	LD (PLUGIN_CUR_SLOT),A
+	EX DE,HL
+	JR LPBN_HAVE_SLOT
+
 LOAD_PLUGIN_BY_NAME:
 	PUSH DE				; Preserve filename string pointer
 
@@ -496,6 +566,7 @@ LPBN_FOUND_FREE:
 	LD (PLUGIN_CUR_SLOT),A
 
 	POP HL				; HL = filename string pointer
+LPBN_HAVE_SLOT:
 	CALL PARSE_STRING_TO_PLUGIN_FCB
 
 	; Query current BDOS user area (BDOS 32, E=0xFF) into PLUGIN_ORIG_USER
@@ -651,7 +722,7 @@ LPBN_8K_NO_BM:
 	LD DE,LINE_STORAGE_SIZE + 1
 	CALL CMP_HL_DE
 	JP NC,LPBN_TOO_LARGE
-	JP LPBN_CALC_PAYLOAD
+	JR LPBN_CALC_PAYLOAD
 
 LPBN_CHK_16K:
 	CP CAP_SIZE_16K
@@ -779,30 +850,16 @@ LPBN_DO_ALLOC:
 	LD (FAR_SLOT_BASE_ADDR),HL
 
 	; Copy 256-byte header to LOAD_FAR_BANK at FAR_SLOT_BASE_ADDR
-	PUSH IX
-	LD B,0F4H
 	LD A,(LOAD_FAR_BANK)
 	LD D,A
 	LD A,(CPM_USER_BANK)
 	LD E,A
 	LD HL,256
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 
-	PUSH IX
-	LD B,0F5H
 	LD HL,LINE_STORAGE + 4096
 	LD DE,(FAR_SLOT_BASE_ADDR)
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
 	CALL REGISTER_SLOT_METADATA
 
@@ -828,30 +885,16 @@ LPBN_SECTOR_LOOP:
 	OR A
 	JR NZ,LPBN_SECTOR_EOF
 
-	PUSH IX
-	LD B,0F4H
 	LD A,(LOAD_FAR_BANK)
 	LD D,A
 	LD A,(CPM_USER_BANK)
 	LD E,A
 	LD HL,128
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 
-	PUSH IX
-	LD B,0F5H
 	LD HL,LINE_STORAGE + 4096
 	LD DE,(FAR_SECT_DEST)
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
 	LD HL,(FAR_SECT_DEST)
 	LD DE,128
@@ -1103,6 +1146,17 @@ UNLOAD_PLUGIN_SLOT:
 	POP HL
 	OR A
 	RET Z				; Already free
+	CP SLOT_STATE_DEFERRED
+	JR NZ,UPS_UNLOAD_LOADED
+	; Deferred slot: clear 32-byte entry without releasing Far RAM
+	LD (HL),0
+	LD D,H
+	LD E,L
+	INC DE
+	LD BC,PLUGIN_ENTRY_SIZE - 1
+	LDIR
+	RET
+UPS_UNLOAD_LOADED:
 
 	; If unloading PLUGIN_MGR_SLOT, reset PLUGIN_MGR_SLOT to 0xFF
 	LD A,(PLUGIN_MGR_SLOT)
@@ -1144,8 +1198,8 @@ UPS_CHECK_BANK_LOOP:
 	ADD HL,DE
 	LD A,(HL)			; SLOT_STATE
 	POP BC
-	OR A
-	JR Z,UPS_CHECK_NEXT
+	CP SLOT_STATE_LOADED
+	JR NZ,UPS_CHECK_NEXT
 	INC HL
 	INC HL				; Points to offset +24 (FAR_BANK)
 	LD A,(HL)
@@ -1230,24 +1284,159 @@ EXEC_PLUGIN_SLOT_ACTION:
 	LD DE,FAT_EXPORT_PATH
 	LD BC,128
 	LDIR
-	LD A,(PLUGIN_CUR_SLOT)
-	LD B,A
-	CALL GET_REGISTRY_ENTRY_PTR
+	CALL GET_CUR_SLOT_PTR		; HL = slot descriptor
+	PUSH HL
 	LD DE,22
 	ADD HL,DE
-	LD A,(HL)
+	LD A,(HL)			; SLOT_STATE
+	POP HL
 	OR A
 	RET Z				; Empty slot
 
-	INC HL				; Offset +23: EXEC_MODE
+	CP SLOT_STATE_DEFERRED
+	JR NZ,EPS_READY_TO_RUN
+
+	; Dynamic deferred slot: build 8.3 filename in LOAD_LINE_TEMP and load
+	CALL BUILD_SLOT_FILENAME	; HL = entry -> DE = LOAD_LINE_TEMP
+	LD A,(PLUGIN_CUR_SLOT)
+	CALL LOAD_PLUGIN_INTO_SLOT
+	JR NC,EPS_DYN_LOADED
+
+	; Load failed (missing file / OOM / swap error): restore deferred state
+	CALL STAMP_CUR_DEFERRED
+	SCF
+	RET
+
+EPS_DYN_LOADED:
+	CALL GET_CUR_SLOT_PTR
+
+EPS_READY_TO_RUN:
+	LD DE,23
+	ADD HL,DE			; Offset +23: EXEC_MODE
+	LD C,(HL)			; C = EXEC_MODE
+	LD A,(PLUGIN_CUR_SLOT)
+	PUSH AF				; Preserve slot across execution
+	INC C
+	DEC C
+	JR NZ,EPS_CALL_FAR
+	CALL EXEC_PLUGIN_TPA
+	JR EPS_AFTER_EXEC
+EPS_CALL_FAR:
+	CALL EXEC_PLUGIN_FAR
+
+EPS_AFTER_EXEC:
+	LD (PLUGIN_RET_CODE),A		; Preserve plugin return code
+	POP AF				; Restore slot index
+	LD (PLUGIN_CUR_SLOT),A
+	CALL GET_CUR_SLOT_PTR		; HL = slot descriptor
+	PUSH HL
+	LD DE,31
+	ADD HL,DE
+	LD A,(HL)			; LOAD_POLICY
+	POP HL
+	CP LOAD_POLICY_DYNAMIC
+	JR NZ,EPS_DONE_RET
+
+	; Dynamic plugin: save 8-byte stem + FILE_TYPE, unload, restore slot
+	PUSH HL
+	LD DE,LOAD_LINE_TEMP
+	LD BC,8
+	LDIR
+	POP HL
+	LD DE,28
+	ADD HL,DE
+	LD A,(HL)			; FILE_TYPE ('P' or 'O')
+	LD (LOAD_LINE_TEMP+8),A
+
+	LD A,(PLUGIN_CUR_SLOT)
+	CALL UNLOAD_PLUGIN_SLOT		; Free Far RAM & release bank
+
+	CALL GET_CUR_SLOT_PTR		; HL = cleared slot descriptor
+	EX DE,HL
+	LD HL,LOAD_LINE_TEMP
+	LD BC,8
+	LDIR
+	CALL STAMP_CUR_DEFERRED
+	LD DE,28
+	ADD HL,DE
+	LD A,(LOAD_LINE_TEMP+8)
+	LD (HL),A
+
+EPS_DONE_RET:
+	LD A,(PLUGIN_RET_CODE)
+	OR A
+	RET
+
+GET_CUR_SLOT_PTR:
+	LD A,(PLUGIN_CUR_SLOT)
+	LD B,A
+	JP GET_REGISTRY_ENTRY_PTR
+
+; Stamp SLOT_STATE=DEFERRED, FAR_BANK=0xFF, LOAD_POLICY=DYNAMIC on cur slot.
+; Returns HL = slot descriptor base.
+STAMP_CUR_DEFERRED:
+	CALL GET_CUR_SLOT_PTR
+	PUSH HL
+	LD DE,22
+	ADD HL,DE
+	LD (HL),SLOT_STATE_DEFERRED
+	INC HL
+	INC HL
+	LD (HL),0FFH
+	LD DE,7
+	ADD HL,DE
+	LD (HL),LOAD_POLICY_DYNAMIC
+	POP HL
+	RET
+
+;------------------------------------------------------------------------------
+; BUILD_SLOT_FILENAME: Build 8.3 filename in LOAD_LINE_TEMP from slot entry HL
+; Outputs: DE = LOAD_LINE_TEMP
+;------------------------------------------------------------------------------
+BUILD_SLOT_FILENAME:
+	PUSH HL				; Save entry start
+	LD DE,LOAD_LINE_TEMP
+	LD B,8
+BSF_LOOP:
 	LD A,(HL)
 	OR A
-	JR NZ,EPS_DO_FAR
-	LD A,(PLUGIN_CUR_SLOT)
-	JP EXEC_PLUGIN_TPA
-EPS_DO_FAR:
-	LD A,(PLUGIN_CUR_SLOT)
-	JP EXEC_PLUGIN_FAR
+	JR Z,BSF_DOT
+	CP ' '
+	JR Z,BSF_DOT
+	LD (DE),A
+	INC HL
+	INC DE
+	DJNZ BSF_LOOP
+BSF_DOT:
+	LD A,'.'
+	LD (DE),A
+	INC DE
+	POP HL				; Entry start
+	LD BC,28
+	ADD HL,BC
+	LD A,(HL)			; 'O' = OVL, else PRL
+	CP 'O'
+	JR Z,BSF_OVL
+	LD A,'P'
+	LD (DE),A
+	INC DE
+	LD A,'R'
+	JR BSF_TAIL
+BSF_OVL:
+	LD A,'O'
+	LD (DE),A
+	INC DE
+	LD A,'V'
+BSF_TAIL:
+	LD (DE),A
+	INC DE
+	LD A,'L'
+	LD (DE),A
+	INC DE
+	XOR A
+	LD (DE),A
+	LD DE,LOAD_LINE_TEMP
+	RET
 
 ;------------------------------------------------------------------------------
 ; EXEC_PLUGIN_TPA: Execute plugin via TPA overlay at LINE_STORAGE (0x0100)
@@ -1302,30 +1491,16 @@ EXEC_PLUGIN_TPA:
 	LD (ACTIVE_LINE_LEN),DE
 
 	; Copy exact PAGE_COUNT pages from Far RAM to LINE_STORAGE
-	PUSH IX
-	LD B,0F4H
 	LD A,(CPM_USER_BANK)
 	LD D,A
 	LD A,(EP_TPA_FAR_BANK)
 	LD E,A
 	LD HL,(EP_TPA_COPY_LEN)
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSSETCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSSETCPY
 
-	PUSH IX
-	LD B,0F5H
 	LD HL,(FAR_SLOT_BASE_ADDR)
 	LD DE,LINE_STORAGE
-	IFDEF TARGET_NEXT
-	CALL NEXT_SYSBNKCPY
-	ELSE
-	RST 08H
-	ENDIF
-	POP IX
+	CALL DO_SYSBNKCPY
 
 	; Check if relocation needed (LOAD_ADDR == 0)
 	LD HL,(LINE_STORAGE + 7)
@@ -1494,7 +1669,7 @@ EPF_NO_OFFSET:
 	CP 1
 	JP Z,EPT_LINE_DIRTY
 	CP 2
-	JP Z,EPT_DOC_DIRTY
+	JR Z,EPT_DOC_DIRTY
 	OR A
 	RET
 
@@ -1604,10 +1779,7 @@ PSTPF_SWAP:
 	LD (PLUGIN_FCB),A
 PSTPF_DRV_OK:
 	ENDIF
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; DO_PLUGIN_SCREEN: Display Plugin Manager interface or run plugin screen
@@ -1888,7 +2060,7 @@ DCPP_DISMISS:
 	LD A,(PLUGIN_RET_CODE)
 	CP 2
 	JP Z,ENTER_EDITOR_WITH_ACTIVE_LINE
-	JP REDRAW_BASE_SCREEN
+	JR REDRAW_BASE_SCREEN
 
 DCPP_MISSING:
 	JP SHOW_POPUP_NEED_PLUGIN_MGR
@@ -1947,10 +2119,7 @@ POPUP_LOCATE_NEXT:
 	CALL LOCATE_RC
 	LD HL,POPUP_ROW
 	INC (HL)
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; POPUP_PRINT_BORDER: Print formatted horizontal border line for popup
@@ -2199,10 +2368,7 @@ VFS_EXEC_REQUEST:
 	; A now contains VFS return code, CY set on error
 	POP IY
 	POP IX
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 VER_NOT_LOADED:
 	POP IY
@@ -2388,10 +2554,7 @@ EBF_COPY_DONE:
 	XOR A
 	LD (DE),A			; Null terminate
 
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; ENSURE_VFS_PLUGIN_LOADED: Verify or autoload FAT VFS filesystem driver
@@ -2722,7 +2885,7 @@ HOFR_NOT_NAV:
 	LD DE,FAT_INSERT_PATH
 	LD BC,64
 	LDIR
-	JP HBIF_DO_STREAM_OPEN
+	JR HBIF_DO_STREAM_OPEN
 
 ;------------------------------------------------------------------------------
 ; HANDLE_BLOCK_INSERT_FAT_FILE: Insert text from FAT file at editor cursor
@@ -2942,7 +3105,7 @@ HSFD_CHECK_DESCENT:
 	CALL CHECK_HL_ENDS_WITH_SLASH
 	JR C,HANDLE_SAVE_FAT_SUBDIR_SWITCH
 
-	JP HANDLE_SAVE_FAT_FILE
+	JR HANDLE_SAVE_FAT_FILE
 
 ;------------------------------------------------------------------------------
 ; HANDLE_SAVE_FAT_SUBDIR_SWITCH: Switch Save directory view to FAT subdirectory
@@ -3475,10 +3638,7 @@ BRFP_ABS_LOOP:
 BRFP_FINISH:
 	XOR A
 	LD (BC),A			; Null terminate
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; SET_DIR_FROM_PATH_HL: Copy normalized directory path at HL to FAT_ACTIVE_DIR
@@ -3550,10 +3710,7 @@ SDFP_FINISH:
 	LD (DE),A			; Strip trailing slash
 
 SDFP_DONE:
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; POPULATE_FAT_DOC_PATH: Parse INPUT_FILENAME_BUF and set FAT_DOC_UNIT/PATH
@@ -3659,10 +3816,7 @@ SDFDP_END:
 
 SDFDP_SET_ROOT:
 	CALL FAT_PATH_SET_ROOT
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 SDFDP_HAS_SUBDIR:
 	; Copy from FAT_DOC_PATH up to BC into CURRENT_DIR_FAT_PATH
@@ -3684,10 +3838,7 @@ SDFDP_COPY_CHAR:
 SDFDP_DONE:
 	XOR A
 	LD (DE),A
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; FAT_PATH_SET_ROOT: Set active FAT directory buffer to root ("/")
@@ -3715,10 +3866,7 @@ FAT_PATH_SET_ROOT:
 	LD DE,CURRENT_DIR_FAT_PATH
 	LD BC,2
 	LDIR
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; FAT_PATH_POP_DIR: Navigate up one directory level in FAT path buffer
@@ -3906,10 +4054,7 @@ FP_PUSH_FINISH:
 	LD (DE),A
 
 FP_PUSH_EXIT:
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
 ; COLLECT_FAT_DIR_ENTRIES: Query directory listing from FAT volume via VFS
@@ -3961,7 +4106,7 @@ COLLECT_FAT_DIR_ENTRIES:
 	RET Z				; No filter -> done
 
 	; In-place filter DIR_NAMES_BUF against DIR_FILTER_FCB
-	JP FILTER_FAT_DIR_ENTRIES
+	JR FILTER_FAT_DIR_ENTRIES
 
 CFDE_EMPTY:
 	XOR A
@@ -4253,10 +4398,7 @@ PFFB_DONE:
 	LD A,C
 	LD (INPUT_BUF_LEN),A
 	LD (INPUT_CURSOR_POS),A
-	POP HL
-	POP DE
-	POP BC
-	RET
+	JP POP_HDB_RET
 
 ; Context Plugin Pop-up String Constants
 STR_POPUP_BORDER:

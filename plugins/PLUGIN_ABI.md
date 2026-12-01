@@ -136,16 +136,17 @@ simultaneously (`PLUGIN_MAX_SLOTS = 8`), each described by a 32-byte descriptor.
 | :--- | :---: | :---: | :--- |
 | `NAME` | `+0` | 16B | ASCII uppercase plugin name, null-padded |
 | `PROG_SIZE` | `+16` | Word | Code + Data size in bytes (little-endian) |
-| `CAPABILITIES` | `+18` | Word | 16-bit capability flags |
-| `FILE_TYPE` | `+20` | Byte | `0` = PRL, `1` = OVL |
-| `SLOT_INDEX` | `+21` | Byte | Registry slot index (`0`..`7`) |
-| `SLOT_STATE` | `+22` | Byte | `0` = Free, `1` = Active/Loaded |
+| `LOAD_ADDR` | `+18` | Word | Load origin address (little-endian) |
+| `CAPABILITIES` | `+20` | Word | 16-bit capability flags |
+| `SLOT_STATE` | `+22` | Byte | `0` = Free, `1` = Loaded, `2` = Deferred |
 | `EXEC_MODE` | `+23` | Byte | `0` = TPA Overlay, `1` = Far RAM |
-| `FAR_BANK` | `+24` | Byte | Assigned RomWBW Far RAM Bank ID |
+| `FAR_BANK` | `+24` | Byte | Assigned Far RAM Bank ID (`0xFF` if deferred) |
 | `BASE_PAGE` | `+25` | Byte | Base page in bank (`00h`, `10h`, etc.) |
 | `SIZE_CLASS` | `+26` | Byte | `0` = 4KB, `1` = 8KB, `2` = 16KB, `3` = 32KB |
 | `PAGE_COUNT` | `+27` | Byte | Allocated 256B pages (16, 32, 64, or 128) |
-| `RESERVED` | `+28` | 4B | Reserved padding (zero-filled) |
+| `FILE_TYPE` | `+28` | Byte | `'P'` = PRL, `'O'` = OVL |
+| `ABI_VERSION` | `+29` | Word | Plugin ABI version word |
+| `LOAD_POLICY` | `+31` | Byte | `0` = `RESIDENT`, `1` = `DYNAMIC` |
 
 ### Dynamic Multi-Bank Allocation Algorithm
 
