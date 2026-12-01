@@ -1012,6 +1012,8 @@ int plugin_vfs_exec_cmd(uint8_t cmd, uint8_t unit, const char *path,
 uint8_t plugin_vfs_last_unit(void) { return 0xFF; }
 void plugin_alert_fat_missing(void) {}
 int host_c_save_plugin_ui(void) { return -1; }
+int host_c_compare_plugin_ui(void) { return -1; }
+int host_c_save_active_file(void) { return -1; }
 #else
 /*==============================================================================
  * CP/M Far RAM Plugin Manager & PRL/OVL Loader Implementation (SEC.COM)
@@ -1884,5 +1886,22 @@ int host_c_save_plugin_ui(void)
         return 0;
     }
     return -1;
+}
+
+int host_c_compare_plugin_ui(void)
+{
+    if (ui_browser_open_dialog(g_scratch_line_buf, 32) == 1) {
+        file_populate_fcb(g_scratch_line_buf, &g_cpm_work_fcb);
+        return 0;
+    }
+    return -1;
+}
+
+int host_c_save_active_file(void)
+{
+    if (!g_current_filename[0]) {
+        return -1;
+    }
+    return file_save(NULL, g_file_format);
 }
 #endif
