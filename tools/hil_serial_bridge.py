@@ -93,6 +93,12 @@ class SerialBridgeChannel(threading.Thread):
 
                 print(f"[*] [{self.channel_name}] Client connected from "
                       f"{client_addr[0]}:{client_addr[1]}", flush=True)
+                try:
+                    client_sock.setsockopt(
+                        socket.IPPROTO_TCP, socket.TCP_NODELAY, 1
+                    )
+                except OSError:
+                    pass
                 self._handle_client(client_sock)
             except Exception as exc:
                 if self.running:
@@ -126,17 +132,18 @@ class SerialBridgeChannel(threading.Thread):
             print(f"[+] [{self.channel_name}] Opened {self.serial_dev} "
                   f"with RTR/CTS.", flush=True)
 
+            ser_fd = ser.fileno()
             while self.running:
-                # Poll both socket and serial port
+                # Event-driven wait on both TCP socket and serial fd
                 readable, _, exceptional = select.select(
-                    [client_sock], [], [client_sock], 0.05
+                    [client_sock, ser_fd], [], [client_sock], 0.05
                 )
 
                 if exceptional:
                     break
 
                 # TCP -> Serial
-                if readable:
+                if client_sock in readable:
                     try:
                         data = client_sock.recv(4096)
                         if not data:
