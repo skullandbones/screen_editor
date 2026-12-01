@@ -299,16 +299,17 @@ static void cpm_commit_loaded_line(uint16_t row, uint16_t col)
 
 static void draw_progress_tick(uint16_t lines)
 {
-    char *p = g_scratch_line_buf + 64;
-    strcpy(p, "Line: ");
-    se_append_u16(p + 6, lines);
+    char *p = g_scratch_line_buf + 70;
+    strcpy(p, "     ");
+    p = se_append_u16(p + 5, lines) - 10;
+    memcpy(p, "Line ", 5);
     modal_draw_row_centered(g_modal_top + 4, g_modal_left, 50, p);
 }
 
 static void draw_progress_modal(const char *title, const char *fname,
                                 uint8_t is_loading)
 {
-    char *fbuf = g_scratch_line_buf;
+    char *fbuf = g_scratch_line_buf + 64;
     uint8_t r;
 
     if (is_loading) {
@@ -346,15 +347,18 @@ static uint8_t s_fro_count, s_fro_c;
 static int s_fro_cnt;
 static uint16_t s_fro_erow, s_fro_ecol;
 static uint8_t s_fro_sdrv, s_fro_susr;
-static uint16_t s_fwo_cstart, s_fwo_cend;
 static const char *s_fs_target;
 static uint16_t s_fs_last_row;
 static int s_fs_res;
 static const char *s_fro_filename;
 static uint8_t     s_fro_is_insert;
-static const char *s_fwo_filename;
-static uint16_t    s_fwo_start_row, s_fwo_end_row;
-static uint8_t     s_fwo_format, s_fwo_is_block;
+#define s_fwo_cstart    s_fro_erow
+#define s_fwo_cend      s_fro_ecol
+#define s_fwo_filename  s_fro_filename
+#define s_fwo_start_row s_fio_orow
+#define s_fwo_end_row   s_fio_ocol
+#define s_fwo_format    s_fro_sdrv
+#define s_fwo_is_block  s_fro_is_insert
 #endif
 
 #ifdef __CPM__
@@ -528,6 +532,7 @@ static int file_read_op(const char *filename, uint8_t is_insert)
                 } else {
                     g_active_line_len = s_fio_col;
                     g_active_line_buf[s_fio_col] = '\0';
+                    g_active_line_dirty = 1;
                     commit_active_line();
                     insert_blank_line(s_fio_row + 1);
                     s_fio_row++;
@@ -568,6 +573,7 @@ static int file_read_op(const char *filename, uint8_t is_insert)
         }
         g_active_line_len = s_fio_col;
         g_active_line_buf[s_fio_col] = '\0';
+        g_active_line_dirty = 1;
         commit_active_line();
         g_cur_doc_row = end_row;
         g_cur_col = end_col;
@@ -699,7 +705,7 @@ static int file_write_op(const char *filename, uint16_t start_row,
         cpm_format_doc_filename(&s_cpm_io_fcb, g_target_user);
     }
     g_doc_modified = 0;
-    draw_progress_modal(is_block ? "Saving Block" : "Saving File",
+    draw_progress_modal("Saving File",
                         is_block ? filename : g_current_filename, 0);
 
     s_fio_orig_usr = bdos(32, 0xFF);

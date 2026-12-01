@@ -499,7 +499,6 @@ void render_tier1_workspace_screen(const char **lines,
 
     /* Column 0 Tilde Margin Discipline for all rows 1..avail_rows */
     for (s_t1_r = 1; s_t1_r < g_active_rows; s_t1_r++) {
-        hal_console_locate(s_t1_r, 1);
         hal_console_putc('~');
         if (s_t1_r >= s_t1_top && s_t1_r < (uint8_t)(s_t1_top + count)) {
             const char *lp = lines[s_t1_r - s_t1_top];
@@ -510,10 +509,17 @@ void render_tier1_workspace_screen(const char **lines,
                 }
             } else if (s_t1_ch != '\0') {
                 hal_console_locate(s_t1_r, s_t1_left);
+                if (s_t1_ch == 1) {
+                    hal_console_puts("  type   [");
+                    lp++;
+                }
                 hal_console_puts(lp);
             }
         }
         hal_console_clear_eol();
+        if (s_t1_r < (uint8_t)(g_active_rows - 1)) {
+            hal_console_puts("\r\n");
+        }
     }
 
     /* Universal Status Bar presence on Row HOST_ROWS */
@@ -573,6 +579,31 @@ extern char g_ramdrive_char;
 
 static uint8_t s_cfg_saved_flag = 0;
 
+#ifdef __CPM__
+static const char *s_splash_lines[] = {
+    "           SE - Screen Editor",
+    "",
+    "\x01" "E]  or  [Enter] to edit",
+    "\x01" "N]              to new file",
+    "\x01" "O]  or  [^O]    to open file",
+    "\x01" "S]  or  [^S]    to save file",
+    "\x01" "W]  or  [^W]    to close file",
+    "\x01" "L]  or  [^L]    to goto line",
+    "\x01" "A]              for about",
+    "\x01" "M]              for memory info",
+    "\x01" "P]              for plugins",
+    "\x01" "^P]             for context plugin menu",
+    "\x01" "C]              to configure",
+    "\x01" "1]              set 80x24",
+    "\x01" "2]              set 120x40",
+    "\x01" "Q]  or  [^Q]    to exit",
+    "",
+    NULL,
+    NULL,
+    NULL,
+    NULL
+};
+#else
 static const char *s_splash_lines[] = {
     "           SE - Screen Editor",
     "",
@@ -589,9 +620,7 @@ static const char *s_splash_lines[] = {
     "  type   [C]              to configure",
     "  type   [1]              set 80x24",
     "  type   [2]              set 120x40",
-#ifndef __CPM__
     "  type   [3]              set native",
-#endif
     "  type   [Q]  or  [^Q]    to exit",
     "",
     NULL,
@@ -599,6 +628,7 @@ static const char *s_splash_lines[] = {
     NULL,
     NULL
 };
+#endif
 
 static void render_splash_content(void)
 {
@@ -955,44 +985,44 @@ void show_about_screen(void)
 static const char *s_cfg_lines[11] = {
     "SE - Configuration Manager",
     "",
-    NULL,
+    "Config Status: ",
     "",
-    NULL,
-    NULL,
-    NULL,
-    NULL,
-    NULL,
+    "1. Screen Geometry  : ",
+    "2. RAM Drive Mode   : ",
+    "3. Max Doc Lines    : ",
+    "4. Tab Width        : ",
+    "5. Plugin Manager   : ",
     "",
-    "[1-5]=Toggle Option  [S]=Save Config  [ESC]=Exit"
+    ""
 };
+
+static void cfg_put_val(uint8_t row_off, uint8_t col_off, const char *val)
+{
+    hal_console_locate((uint8_t)(s_t1_top + row_off),
+                       (uint8_t)(s_t1_left + col_off));
+    hal_console_puts(val);
+}
 
 static void render_config_content(void)
 {
-    s_cfg_lines[2] = s_cfg_saved_flag ?
-        "Config Status: Saved to local drive" :
-        (g_config_loaded ?
-         "Config Status: Loaded from SE.CFG" :
-         "Config Status: Defaults");
-    s_cfg_lines[4] = (g_config.screen_mode == MODE_120X40) ?
-        "1. Screen Geometry  : 120x40" :
-        "1. Screen Geometry  : 80x24";
-    s_cfg_lines[5] = (g_config.ramdrive_mode == RAMDRV_MODE_ENABLED) ?
-        "2. RAM Drive Mode   : Overwrite" :
-        ((g_config.ramdrive_mode == RAMDRV_MODE_HIBERNATE) ?
-         "2. RAM Drive Mode   : Hibernate" :
-         "2. RAM Drive Mode   : Protected");
-    s_cfg_lines[6] = (g_config.lines_mode == 1) ?
-        "3. Max Doc Lines    : [32K (32,768 Lines)]" :
-        "3. Max Doc Lines    : [16K (16,384 Lines)]";
-    s_cfg_lines[7] = (g_config.tab_width == 8) ?
-        "4. Tab Width        : 8" :
-        "4. Tab Width        : 4";
-    s_cfg_lines[8] = (g_config.plugin_mode == PLUGIN_MODE_ONDEMAND) ?
-        "5. Plugin Manager   : Demand" :
-        ((g_config.plugin_mode == PLUGIN_MODE_DISABLED) ?
-         "5. Plugin Manager   : Disabled" :
-         "5. Plugin Manager   : Autoload");
     render_tier1_workspace_screen(s_cfg_lines, 11, 48);
+    cfg_put_val(2, 15, s_cfg_saved_flag ? "Saved to local drive" :
+        (g_config_loaded ? "Loaded from SE.CFG" : "Defaults"));
+    cfg_put_val(4, 22, (g_config.screen_mode == MODE_120X40)
+        ? "120x40" : "80x24");
+    cfg_put_val(5, 22, (g_config.ramdrive_mode == RAMDRV_MODE_ENABLED) ?
+        "[Overwrite (Sacrifice Drive, 384KB)]" :
+        ((g_config.ramdrive_mode == RAMDRV_MODE_HIBERNATE) ?
+         "[Hibernate (Backup/Restore, 384KB)]" :
+         "[Preserve (RAM Drive Active, 128KB)]"));
+    cfg_put_val(6, 22, (g_config.lines_mode == 1)
+        ? "[32K (32,768 Lines)]" : "[16K (16,384 Lines)]");
+    cfg_put_val(7, 22, (g_config.tab_width == 8) ? "8" : "4");
+    cfg_put_val(8, 22, (g_config.plugin_mode == PLUGIN_MODE_ONDEMAND) ?
+        "Demand" :
+        ((g_config.plugin_mode == PLUGIN_MODE_DISABLED) ?
+         "Disabled" : "Autoload"));
+    cfg_put_val(10, 0, "[1-5]=Toggle Option  [S]=Save Config  [ESC]=Exit");
 }
 #else
 static char s_cfg_line_bufs[11][80];
@@ -1144,6 +1174,11 @@ void show_config_screen(void)
 }
 
 #ifdef __CPM__
+static const char s_mem_l13_16k[] =
+    "13    8Dh    32K    Application Memory      Active: 16K Line Slot Table";
+static const char s_mem_l14[] =
+    "14    8Eh    32K    CP/M 2.2 TPA & Base     Active: SE Program & Cache";
+
 static const char *s_mem_lines[10] = {
     "SE.COM - Extended Memory Map",
     "HBIOS: RomWBW v3.4 | OS: CP/M 2.2 | RAM: 512 KB (16x32K) | SE: 192 KB",
@@ -1151,8 +1186,8 @@ static const char *s_mem_lines[10] = {
     "Bank  Phys   Size   System / OS Role        SE.COM Usage",
     "00    80h    32K    HBIOS System Firmware   Reserved: Protected HBIOS",
     "01    81h    32K    RAM Disk (MD0:)         Preserved: RAM Disk Active",
-    "13    8Dh    32K    Application Memory      Active: 16K Line Slot Table",
-    "14    8Eh    32K    CP/M 2.2 TPA & Base     Active: SE Program & Cache",
+    s_mem_l13_16k,
+    s_mem_l14,
     s_press_any_key + 6,
     NULL
 };
@@ -1166,19 +1201,13 @@ void show_mem_info_screen(void)
         s_mem_lines[7] =
             "13    8Dh    32K    Application Memory      "
             "Active: Line Slots (0..16K)";
-        s_mem_lines[8] =
-            "14    8Eh    32K    CP/M 2.2 TPA & Base     "
-            "Active: SE Program & Cache";
+        s_mem_lines[8] = s_mem_l14;
         s_mem_lines[9] = s_press_any_key + 6;
         show_tier1_screen(s_mem_lines, 10, 66, PLUG_CTX_MEM_INFO);
         return;
     }
-    s_mem_lines[6] =
-        "13    8Dh    32K    Application Memory      "
-        "Active: 16K Line Slot Table";
-    s_mem_lines[7] =
-        "14    8Eh    32K    CP/M 2.2 TPA & Base     "
-        "Active: SE Program & Cache";
+    s_mem_lines[6] = s_mem_l13_16k;
+    s_mem_lines[7] = s_mem_l14;
     s_mem_lines[8] = s_press_any_key + 6;
     show_tier1_screen(s_mem_lines, 9, 66, PLUG_CTX_MEM_INFO);
 }
