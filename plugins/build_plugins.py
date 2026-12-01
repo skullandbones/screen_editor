@@ -128,16 +128,29 @@ def main():
                     os.path.join(plugin_dir, "rot13_100.bin"),
                     os.path.join(plugin_dir, "rot13_200.bin")], check=True)
 
-    # 2. Build WORDCNT.OVL
+    # 2. Build WORDCNT.OVL (4KB Page-Relocatable Overlay for Far RAM & TPA)
     subprocess.run([z80asm_bin, "-b",
-                    f"-o={os.path.join(plugin_dir, 'wordcnt.bin')}",
+                    f"-o={os.path.join(plugin_dir, 'wordcnt_100.bin')}",
                     os.path.join(plugin_dir, "wordcnt.asm")], check=True)
+
+    wordcnt_200_asm = os.path.join(plugin_dir, "wordcnt_200.asm")
+    with open(os.path.join(plugin_dir, "wordcnt.asm"), "r") as f:
+        src = f.read().replace("ORG\t0100H", "ORG\t0200H")
+    with open(wordcnt_200_asm, "w") as f:
+        f.write(src)
+
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'wordcnt_200.bin')}",
+                    wordcnt_200_asm], check=True)
+    if os.path.exists(wordcnt_200_asm):
+        os.remove(wordcnt_200_asm)
 
     subprocess.run([sys.executable, mkprl_bin, "-n", "WORDCNT",
                     "-o", os.path.join(plugin_dir, "WORDCNT.OVL"),
-                    "--ovl", "--tpa", "--far", "--modal", "--has-about",
+                    "--tpa", "--far", "--modal", "--has-about",
                     "--has-config",
-                    os.path.join(plugin_dir, "wordcnt.bin")], check=True)
+                    os.path.join(plugin_dir, "wordcnt_100.bin"),
+                    os.path.join(plugin_dir, "wordcnt_200.bin")], check=True)
 
     # 3. Build BEAUTIFY.PRL (CP/M 3 Page-Relocatable, Far-RAM & TPA executable)
     # Assemble at 0100h
@@ -426,7 +439,8 @@ def main():
                     os.path.join(plugin_dir, "diff_200.bin")], check=True)
 
     # Clean up temporary binaries
-    for tmp in ["rot13_100.bin", "rot13_200.bin", "wordcnt.bin",
+    for tmp in ["rot13_100.bin", "rot13_200.bin",
+                "wordcnt_100.bin", "wordcnt_200.bin",
                 "beautify_100.bin", "beautify_200.bin",
                 "midplug_100.bin", "midplug_200.bin",
                 "halfplug_100.bin", "halfplug_200.bin",
