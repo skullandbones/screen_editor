@@ -470,6 +470,75 @@ def run_test():
         print("[+] Step 5: 120x40 modal and ORG < 0100H rejection verified.",
               flush=True)
 
+        print("[*] Step 6: Testing Phase 3 INCLUDE, conditionals, and "
+              ".LST/.SYM export...", flush=True)
+        with open(os.path.join(tmpdir, "DEFS.INC"), "w") as fp:
+            fp.write("INC_VAL EQU 37H\n"
+                     "ENABLE_B EQU 1\n")
+        p3_path = os.path.join(tmpdir, "PHASE3.ASM")
+        with open(p3_path, "w") as fp:
+            fp.write(
+                '        ORG 0100H\n'
+                '        INCLUDE "DEFS.INC"\n'
+                'START:\n'
+                '        IF ENABLE_B\n'
+                '        LD A, INC_VAL\n'
+                '        ELSE\n'
+                '        LD A, 00H\n'
+                '        ENDIF\n'
+                '        IFDEF INC_VAL\n'
+                '        LD B, 11H\n'
+                '        ENDIF\n'
+                '        IFNDEF NO_SUCH_FLAG\n'
+                '        RET\n'
+                '        ENDIF\n'
+            )
+        master, proc = spawn_se(se_bin, ["PHASE3.ASM"], tmpdir, 24, 80)
+        try:
+            read_until(master, b"PHASE3.ASM", timeout=6.0)
+            drain_pty(master)
+            os.write(master, b"\x10")
+            read_until(master, b"Z80ASM", timeout=6.0)
+            drain_pty(master)
+            os.write(master, b"\r")
+            out_p3 = read_until(master, b"PHASE3.COM (OK)", timeout=6.0)
+            if b"PHASE3.COM (OK)" not in out_p3:
+                print(f"[-] Step 6: PHASE3.ASM build failed. "
+                      f"Buffer: {repr(out_p3[-300:])}", flush=True)
+                return False
+            drain_pty(master)
+            os.write(master, b"l")
+            read_until(master, b"Wrote PHASE3.LST", timeout=4.0)
+            drain_pty(master)
+            os.write(master, b"s")
+            read_until(master, b"Wrote PHASE3.SYM", timeout=4.0)
+            drain_pty(master)
+            os.write(master, b"\r")
+            drain_pty(master)
+        finally:
+            exit_se(master, proc)
+
+        # Expected machine code: 3E 37 (LD A,37H), 06 11 (LD B,11H), C9 (RET)
+        with open(os.path.join(tmpdir, "PHASE3.COM"), "rb") as fp:
+            p3_bin = fp.read()
+        if p3_bin != bytes([0x3E, 0x37, 0x06, 0x11, 0xC9]):
+            print(f"[-] Step 6: PHASE3.COM bytes mismatch: {p3_bin.hex()}",
+                  flush=True)
+            return False
+        with open(os.path.join(tmpdir, "PHASE3.LST"), "r") as fp:
+            lst_txt = fp.read()
+        with open(os.path.join(tmpdir, "PHASE3.SYM"), "r") as fp:
+            sym_txt = fp.read()
+        if ("0100: 3E 37" not in lst_txt or "0102: 06 11" not in lst_txt or
+                "INC_VAL" not in sym_txt or "0037H" not in sym_txt or
+                "START" not in sym_txt or "0100H" not in sym_txt):
+            print(f"[-] Step 6: LST/SYM content invalid. "
+                  f"LST={repr(lst_txt[:180])} SYM={repr(sym_txt[:180])}",
+                  flush=True)
+            return False
+        print("[+] Step 6: INCLUDE, IF/IFDEF/IFNDEF/ELSE/ENDIF, and "
+              ".LST/.SYM export verified.", flush=True)
+
         elapsed = time.time() - t0
         print(f"[+] All Linux Z80ASM Plugin tests PASSED in {elapsed:.2f}s!",
               flush=True)

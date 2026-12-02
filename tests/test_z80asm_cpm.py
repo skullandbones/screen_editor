@@ -27,7 +27,47 @@ sys.path.insert(0, os.path.join(REPO_ROOT, "plugins"))
 from build_plugins import find_z80asm  # noqa: E402
 
 
+DEFS_INC = (
+    "BDOS    EQU     0005H\r\n"
+    "PRNSTR  EQU     9\r\n"
+    "USE_OK  EQU     1\r\n"
+)
+
 HELLO_ASM = (
+    "        ORG     0100H\r\n"
+    "        INCLUDE \"DEFS.INC\"\r\n"
+    "START:\r\n"
+    "        LD      B, 3\r\n"
+    "LOOP1:\r\n"
+    "        NOP\r\n"
+    "        DJNZ    LOOP1\r\n"
+    "        LD      HL, MSG\r\n"
+    "        PUSH    HL\r\n"
+    "        POP     DE\r\n"
+    "        IF      USE_OK\r\n"
+    "        LD      A, 1\r\n"
+    "        ELSE\r\n"
+    "        LD      A, 0\r\n"
+    "        ENDIF\r\n"
+    "        IFDEF   PRNSTR\r\n"
+    "        SET     2, A\r\n"
+    "        ENDIF\r\n"
+    "        IFNDEF  UNDEF_SYM\r\n"
+    "        BIT     2, A\r\n"
+    "        ENDIF\r\n"
+    "        JR      Z, DONE\r\n"
+    "        LD      C, PRNSTR\r\n"
+    "        CALL    BDOS\r\n"
+    "DONE:\r\n"
+    "        RET\r\n"
+    "MSG:\r\n"
+    "        DB      \"HELLO FROM Z80ASM.PRL!\", 0DH, 0AH, \"$\"\r\n"
+    "TABLE:\r\n"
+    "        DW      START, MSG\r\n"
+    "        DS      4, 55H\r\n"
+)
+
+HELLO_GOLD_ASM = (
     "        ORG     0100H\r\n"
     "BDOS    EQU     0005H\r\n"
     "PRNSTR  EQU     9\r\n"
@@ -160,9 +200,17 @@ def run_test():
         with open(cfg_path, "wb") as fp:
             fp.write(cfg_data)
 
+        defs_path = os.path.join(tmpdir, "DEFS.INC")
+        with open(defs_path, "wb") as fp:
+            fp.write(DEFS_INC.encode("ascii"))
+
         hello_path = os.path.join(tmpdir, "HELLO.ASM")
         with open(hello_path, "wb") as fp:
             fp.write(HELLO_ASM.encode("ascii"))
+
+        gold_asm_path = os.path.join(tmpdir, "HELLO_G.ASM")
+        with open(gold_asm_path, "wb") as fp:
+            fp.write(HELLO_GOLD_ASM.encode("ascii"))
 
         bad_path = os.path.join(tmpdir, "BAD.ASM")
         with open(bad_path, "wb") as fp:
@@ -170,7 +218,7 @@ def run_test():
 
         gold_bin = os.path.join(tmpdir, "HELLO_GOLD.bin")
         res = subprocess.run(
-            [z80asm_ref, "-b", f"-o={gold_bin}", hello_path],
+            [z80asm_ref, "-b", f"-o={gold_bin}", gold_asm_path],
             cwd=tmpdir,
             capture_output=True,
             text=True,
@@ -181,8 +229,8 @@ def run_test():
         with open(gold_bin, "rb") as fp:
             gold_bytes = fp.read()
 
-        # Remove stale HELLO.COM / BAD.COM before injecting
-        for stale in ("HELLO.COM", "BAD.COM"):
+        # Remove stale HELLO.COM / HELLO.SYM / BAD.COM before injecting
+        for stale in ("HELLO.COM", "HELLO.SYM", "BAD.COM"):
             subprocess.run(
                 [cpmrm_bin, "-f", "wbw_hd1k_0", img_file, f"0:{stale}"],
                 stdout=subprocess.DEVNULL,
@@ -194,6 +242,7 @@ def run_test():
             (os.path.join(REPO_ROOT, "plugins", "PLUGIN.PRL"), "PLUGIN.PRL"),
             (os.path.join(REPO_ROOT, "plugins", "Z80ASM.PRL"), "Z80ASM.PRL"),
             (cfg_path, "PLUGIN.CFG"),
+            (defs_path, "DEFS.INC"),
             (hello_path, "HELLO.ASM"),
             (bad_path, "BAD.ASM"),
         ]
@@ -262,6 +311,13 @@ def run_test():
                 print(f"[-] Step 3: Build Report modal mismatch. "
                       f"Buffer: {repr(out_rep[-350:])}", flush=True)
                 return False
+            os.write(master, b"s")
+            out_sym = read_until(master, b"Wrote .SYM file", timeout=10.0)
+            if b"Wrote .SYM file" not in out_sym:
+                print(f"[-] Step 3: .SYM export failed. "
+                      f"Buffer: {repr(out_sym[-250:])}", flush=True)
+                return False
+            drain_pty(master, idle_s=0.2, max_s=0.8)
             os.write(master, b"\r")
             read_until(master, b"C:HELLO.ASM", timeout=12.0)
             drain_pty(master, idle_s=0.4, max_s=2.0)
@@ -354,9 +410,24 @@ def run_test():
                   f"got=0x{got_bytes[diff_off]:02X} "
                   f"gold=0x{gold_bytes[diff_off]:02X}", flush=True)
             return False
+        ext_sym = os.path.join(tmpdir, "HELLO_EXT.SYM")
+        res_s = subprocess.run(
+            [cpmcp_bin, "-f", "wbw_hd1k_0", img_file, "0:HELLO.SYM", ext_sym],
+            capture_output=True,
+        )
+        if res_s.returncode != 0 or not os.path.isfile(ext_sym):
+            print("[-] Step 6: Failed extracting HELLO.SYM via cpmcp.",
+                  flush=True)
+            return False
+        with open(ext_sym, "rb") as fp:
+            sym_data = fp.read().split(b"\x1a")[0].decode("ascii", "ignore")
+        if ("BDOS" not in sym_data or "0005H" not in sym_data or
+                "START" not in sym_data or "0100H" not in sym_data):
+            print(f"[-] Step 6: HELLO.SYM content invalid: "
+                  f"{repr(sym_data[:200])}", flush=True)
+            return False
         print(f"[+] Step 6: HELLO.COM matches z88dk-z80asm 100% "
-              f"({len(gold_bytes)} code bytes, {len(got_bytes)}B on disk).",
-              flush=True)
+              f"({len(gold_bytes)}B) and HELLO.SYM verified.", flush=True)
 
         elapsed = time.time() - t0
         print(f"[+] All CP/M Z80ASM.PRL tests PASSED in {elapsed:.2f}s!",
