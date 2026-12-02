@@ -172,6 +172,7 @@ HOST_API_MGR_SLOT:
 	JP TRAMP_COMPARE_PLUGIN_UI	; +110: Call DO_OPEN_FILE_UI (compare)
 	ENDIF
 	JP TRAMP_SAVE_ACTIVE_FILE	; +113: Call SAVE_FILE directly
+	JP TRAMP_HBIOS			; +116: Call HBIOS 0FFF0H via Bank 0
 
 ;------------------------------------------------------------------------------
 ; TRAMP_CHECKOUT_LINE: Host API trampoline for line checkout across memory banks
@@ -684,6 +685,10 @@ HOST_COMPARE_PLUGIN_UI_FAR:
 
 TRAMP_SAVE_ACTIVE_FILE:
 	LD HL,SAVE_FILE
+	JP TRAMP_DISPATCH_HL
+
+TRAMP_HBIOS:
+	LD HL,0FFF0H
 	JP TRAMP_DISPATCH_HL
 
 COPY_PREFILL_TO_INPUT_BUF:
