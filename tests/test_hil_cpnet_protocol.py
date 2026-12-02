@@ -22,6 +22,7 @@ if REPO_ROOT not in sys.path:
 from tests.hil.cpnet_deployer import CpnetDeployer
 from tests.hil.cpnet_server import (
     ACK,
+    CpnetHostBdos,
     ENQ,
     EOT,
     ETX,
@@ -30,6 +31,10 @@ from tests.hil.cpnet_server import (
     FMT_RESPONSE,
     FNC_CLOSE_FILE,
     FNC_DELETE_FILE,
+    FNC_EXT_CHDIR,
+    FNC_EXT_GETCWD,
+    FNC_EXT_LIST_DIRS,
+    FNC_EXT_PROBE,
     FNC_FILE_SIZE,
     FNC_GET_DPB,
     FNC_LOGIN,
@@ -463,6 +468,78 @@ def step4_deployer_stage_and_pull() -> bool:
     return True
 
 
+def step5_subdir_extension() -> bool:
+    print("[*] Step 5: Testing FNC 0x80..0x83 subdirectory extension...",
+          flush=True)
+    with tempfile.TemporaryDirectory(prefix="cpnet_subdir_") as tmp:
+        sub1 = os.path.join(tmp, "SUB1")
+        sub2 = os.path.join(sub1, "SUB2")
+        os.makedirs(sub2, exist_ok=True)
+        with open(os.path.join(sub2, "DEEP.TXT"), "wb") as fp:
+            fp.write(b"NESTED_OK\r\n")
+
+        bdos = CpnetHostBdos(tmp)
+
+        def call(fnc: int, payload: bytes) -> bytes:
+            pkt = CpnetPacket(FMT_REQUEST, 0x00, 0xFF, fnc, payload)
+            return bdos.handle_packet(pkt).payload
+
+        if call(FNC_EXT_PROBE, b"\x00")[:2] != b"\x00\x01":
+            print("[-] Step 5: EXT_PROBE failed.", flush=True)
+            return False
+        if call(FNC_EXT_GETCWD, b"\x00") != b"\x00/\x00":
+            print("[-] Step 5: Initial EXT_GETCWD not '/'.", flush=True)
+            return False
+
+        ld = call(FNC_EXT_LIST_DIRS, b"\x00")
+        if ld[0] != 0 or ld[1] != 1 or ld[2:13] != b"SUB1       ":
+            print(f"[-] Step 5: EXT_LIST_DIRS mismatch. Buffer: {ld!r}",
+                  flush=True)
+            return False
+
+        # Reject path traversal outside root_dir
+        if call(FNC_EXT_CHDIR, b"../ETC\x00")[0] != 0xFF:
+            print("[-] Step 5: Traversal '../ETC' was not rejected.",
+                  flush=True)
+            return False
+        if call(FNC_EXT_CHDIR, b"SUB1\x00")[0] != 0x00:
+            print("[-] Step 5: CHDIR SUB1 failed.", flush=True)
+            return False
+        if call(FNC_EXT_CHDIR, b"SUB2\x00")[0] != 0x00:
+            print("[-] Step 5: CHDIR SUB2 failed.", flush=True)
+            return False
+        cwd = call(FNC_EXT_GETCWD, b"\x00")
+        if cwd != b"\x00/SUB1/SUB2\x00":
+            print(f"[-] Step 5: CWD mismatch. Buffer: {cwd!r}", flush=True)
+            return False
+
+        # Open DEEP.TXT inside /SUB1/SUB2 via standard FNC 15
+        fcb = make_fcb("DEEP.TXT")
+        r_open = call(FNC_OPEN_FILE, b"\x00" + bytes(fcb))
+        if r_open[0] != 0x00:
+            print(f"[-] Step 5: Open DEEP.TXT failed. Buffer: {r_open!r}",
+                  flush=True)
+            return False
+
+        # Parent '..' and root '/'
+        if call(FNC_EXT_CHDIR, b"..\x00")[0] != 0x00:
+            print("[-] Step 5: CHDIR '..' failed.", flush=True)
+            return False
+        if call(FNC_EXT_GETCWD, b"\x00") != b"\x00/SUB1\x00":
+            print("[-] Step 5: CWD after '..' not '/SUB1'.", flush=True)
+            return False
+        if call(FNC_EXT_CHDIR, b"/\x00")[0] != 0x00:
+            print("[-] Step 5: CHDIR '/' failed.", flush=True)
+            return False
+        if call(FNC_EXT_GETCWD, b"\x00") != b"\x00/\x00":
+            print("[-] Step 5: CWD after '/' not '/'.", flush=True)
+            return False
+
+    print("[+] Step 5: FNC 0x80..0x83 subdirectory extension verified.",
+          flush=True)
+    return True
+
+
 def main() -> int:
     t0 = time.monotonic()
     steps = [
@@ -470,6 +547,7 @@ def main() -> int:
         step2_fcb_sanitization,
         step3_server_bdos_roundtrip,
         step4_deployer_stage_and_pull,
+        step5_subdir_extension,
     ]
     for fn in steps:
         if not fn():
