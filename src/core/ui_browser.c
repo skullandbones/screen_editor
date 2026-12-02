@@ -143,7 +143,7 @@ static void format_drv_usr_str(char *dst, char drv, uint8_t usr,
     if (usr >= 10) {
         *dst++ = '1';
         *dst++ = (char)('0' + (usr - 10));
-    } else if (usr > 0) {
+    } else {
         *dst++ = (char)('0' + usr);
     }
     *dst++ = ':';
@@ -429,10 +429,10 @@ static size_t s_ubw_maxlen;
 
 /* Shared browser layout and interaction state */
 #ifdef __CPM__
+static uint8_t s_files_per_page;
 #define s_num_cols       5
 #define s_col_width      15
 #define s_left_pad       2
-#define s_files_per_page 60
 #define s_rule_width     78
 #define s_box_width      20
 #else
@@ -1287,10 +1287,8 @@ static void reposition_hl_on(const char *target_name)
 #endif
     for (i = 0; i < s_browser_count; i++) {
         if (strcmp(get_entry_name(i), target_name) == 0) {
-            s_cur_page = (s_files_per_page > 0)
-                ? (i / s_files_per_page) : 0;
-            s_hl_index = (uint8_t)((s_files_per_page > 0)
-                                   ? (i % s_files_per_page) : 0);
+            s_cur_page = i / s_files_per_page;
+            s_hl_index = (uint8_t)(i % s_files_per_page);
             s_hl_active = 1;
             return;
         }
@@ -1890,6 +1888,7 @@ static int ui_browser_workspace(int mode, char *selected_filename,
     ui_browser_refresh_directory(NULL);
 
 #ifdef __CPM__
+    s_files_per_page = (g_active_rows >= 40) ? 140 : 60;
     s_box_col = (uint8_t)(6 + strlen(prompt_txt));
 #else
     s_rule_width = (uint8_t)(g_active_cols - 2);

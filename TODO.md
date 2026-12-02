@@ -5578,7 +5578,7 @@ have been resolved and archived.
   Abstraction Layer (`src/hal/cpm/`), z88dk cross-compiler toolchain (`+cpm`).
 - **Build Target**: `make sec-cpm` (or `make SEC.COM`).
 - **Status**: Active / All Identified Defects Resolved (Bugs 2.8.1–2.8.6,
-  2.8.8–2.8.87 Resolved; Bug 2.8.7 Rejected).
+  2.8.8–2.8.93 Resolved; Bug 2.8.7 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md & SE.COM Parity)**:
   - [x] **Bug 2.8.1: Full-Screen Redraw on Keystrokes in Directory Browser**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 7.7, 7.10, 8.3;
@@ -7205,6 +7205,106 @@ have been resolved and archived.
     - *Resolution*: Corrected right padding expression in `render_status_bar()`
       to `g_active_cols - 78 - left_pad`, ensuring symmetrical status bar
       centering and exact column width parity across all supported screen modes.
+
+  - [x] **Bug 2.8.88: Directory Browser Input Prefix Omits User 0 Digit in
+    `SEC.COM` (Step 66 Cursor Column Mismatch) [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, `src/core/ui_browser.c`,
+      `src/core/ui_browser.asm`, `tests/test_editor_headless.py` (Steps 66,
+      73).
+    - *Issue*: Running `tests/test_editor_headless.py --sec` fails at Step 66
+      Subtest 1 (Block Insert File): expected cursor at column 34 or 35 inside
+      the `[ ]` input box after `C0:`, but observed column 33.
+    - *Root Cause*: `format_drv_usr_str()` in `src/core/ui_browser.c` omitted
+      the user digit when `usr == 0` (`else if (usr > 0)`), prefilling `C:`
+      (2 characters) instead of `C0:` (3 characters) to match `SE.COM`'s
+      `PRELOAD_DRIVE_USER_PREFIX`. Consequently, the cursor landed at
+      `s_box_col + 2 = 33` rather than `34`.
+    - *Resolution*: Always emit the single user digit for `usr < 10` in
+      `format_drv_usr_str()` (`C0:` through `C9:`, `C10:` through `C15:`) so
+      the browser input box matches `SE.COM` while `file_io.c` continues to
+      format User 0 status bar filenames as `C:NAME.EXT`. Verified via
+      `tests/test_editor_headless.py --sec` (75/75 PASS).
+
+  - [x] **Bug 2.8.89: Multi-Line Block Insert Drops Lines and Corrupts Progress
+    Filename in `SEC.COM` (Step 66 Subtest 4) [FIXED]**:
+    - *Reference*: `src/core/file_io.c`, `src/core/block.c`,
+      `tests/test_editor_headless.py` (Step 66 Subtest 4).
+    - *Issue*: Inserting a multi-line file (`INS2.TXT`) in `SEC.COM` left the
+      inserted lines empty/uncommitted (`FIRST LINE` / `SECOND LINE` lost) and
+      rendered `File: File: File: File: File: File` in the progress modal.
+    - *Root Cause*:
+      1. `file_read_op_worker()` in `src/core/file_io.c` called
+         `commit_active_line()` during `is_insert` without setting
+         `g_active_line_dirty = 1`, causing `commit_active_line()` to discard
+         buffered edits without writing them to Far RAM.
+      2. `draw_progress_modal()` wrote `"File: "` to `g_scratch_line_buf`
+         before copying `fname`, which aliases `g_scratch_line_buf` when called
+         from `do_block_insert_dialog()` / `do_block_save_dialog()`.
+    - *Resolution*: Set `g_active_line_dirty = 1` prior to
+      `commit_active_line()` in both `\n` and EOF paths of
+      `file_read_op_worker()`, and point `draw_progress_modal()`'s `fbuf` to
+      `g_scratch_line_buf + 64`. Verified via
+      `tests/test_editor_headless.py --sec` (75/75 PASS).
+
+  - [x] **Bug 2.8.90: Progress Modal Line Ticker Format Mismatch in `SEC.COM`
+    (Step 68) [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.11, `src/core/file_io.c`,
+      `src/core/ui_browser.asm`, `tests/test_editor_headless.py` (Step 68).
+    - *Issue*: `tests/test_editor_headless.py --sec` fails at Step 68
+      (`Missing progress ticks during file save: []`).
+    - *Root Cause*: `draw_progress_tick()` in `src/core/file_io.c` formatted
+      progress ticks as `"Line: <N>"` instead of the canonical `"Line %5u"`
+      format (`"Line   100"`, `"Line   200"`, `"Line   300"`) emitted by
+      `SE.COM`. Additionally, tight Z80 stack headroom below `0xD000` caused
+      stack-to-BSS collision during save progress rendering.
+    - *Resolution*: Formatted `draw_progress_tick()` with `"Line "` followed by
+      a 5-character right-justified decimal count, unified the progress modal
+      title to `"Saving File"` for both file and block saves, aliased mutually
+      exclusive read/write static state in `src/core/file_io.c`, and compacted
+      repeated splash/config/memory RODATA strings in `src/core/ui_render.c`
+      (raising `SEC.COM` CCP/stack headroom to `+249 B`). Verified via
+      `tests/test_editor_headless.py --sec` (75/75 PASS).
+
+  - [x] **Bug 2.8.91: Config Manager RAM Drive Mode Labels Truncated in
+    `SEC.COM` (Step 74) [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.2, `src/core/ui_render.c`,
+      `tests/test_editor_headless.py` (Step 74).
+    - *Issue*: `tests/test_editor_headless.py --sec` fails at Step 74 because
+      the Configuration Manager displays `"2. RAM Drive Mode   : Protected"`
+      instead of `"[Preserve (RAM Drive Active, 128KB)]"`,
+      `"[Hibernate (Backup/Restore, 384KB)]"`, and
+      `"[Overwrite (Sacrifice Drive, 384KB)]"`.
+    - *Resolution*: Updated `render_config_content()` in `src/core/ui_render.c`
+      to emit the canonical bracketed RAM Drive Mode labels matching `SE.COM`
+      and emit the `[ESC]=Exit` footer after option values. Verified via
+      `tests/test_editor_headless.py --sec` (75/75 PASS).
+
+  - [x] **Bug 2.8.92: Directory Browser Hardcoded to 80x24 Capacity (60 Files)
+    in 120x40 Mode in `SEC.COM` (Step 70) [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, `src/core/ui_browser.c`,
+      `tests/test_editor_headless.py` (Step 70).
+    - *Issue*: `tests/test_editor_headless.py --sec` fails at Step 70
+      (`SEC.COM not found in unfiltered directory listing`) because
+      `s_files_per_page` was hardcoded to `60` (5 cols x 12 rows) even in
+      120x40 mode, pushing `SEC.COM` onto Page 2.
+    - *Resolution*: Dynamically set `s_files_per_page` (`140` in 40-row mode,
+      `60` in 24-row mode) in `ui_browser_workspace_worker()` so all Drive C:
+      entries fit on Page 1 in 120x40 geometry while preserving CCP stack
+      headroom. Verified via `tests/test_editor_headless.py --sec` (75/75
+      PASS).
+
+  - [x] **Bug 2.8.93: Tier 1 Workspace Screen Omits CRLF Line Framing in
+    `SEC.COM` (Step 72) [FIXED]**:
+    - *Reference*: `docs/UI_UX_DESIGN.md` Section 3.1, `src/core/ui_render.c`,
+      `tests/test_editor_headless.py` (Step 72).
+    - *Issue*: `tests/test_editor_headless.py --sec` fails at Step 72
+      (`Insufficient tildes in column 0 (got 0)`) because
+      `render_tier1_workspace_screen()` emitted explicit ANSI locates
+      (`\x1b[r;1H~`) without `\r\n` row delimiters, unlike `SE.COM`.
+    - *Resolution*: Emitted sequential `~` rows delimited by `\r\n` (omitting
+      `\r\n` on the final text row) in `render_tier1_workspace_screen()` under
+      `__CPM__`, matching `SE.COM`'s 38 column-0 tilde rows in 120x40 mode.
+      Verified via `tests/test_editor_headless.py --sec` (75/75 PASS).
 
 ### 2.9 Profile 9: Linux Native Pascal Profile (`ports/pascal/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
