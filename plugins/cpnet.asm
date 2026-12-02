@@ -1216,7 +1216,7 @@ SCP_TRY:
 	; Step 1: Send ENQ, wait ACK
 	LD	A,CPN_ENQ
 	CALL	SER_WRITE_BYTE
-	CALL	SER_READ_BYTE
+	CALL	SER_WAIT_ACK
 	JR	C,SCP_RETRY
 	CP	CPN_ACK
 	JR	NZ,SCP_RETRY
@@ -1240,7 +1240,7 @@ SCP_TRY:
 	NEG				; HCS = -sum & 0xFF
 	CALL	SER_WRITE_BYTE
 
-	CALL	SER_READ_BYTE
+	CALL	SER_WAIT_ACK
 	JR	C,SCP_RETRY
 	CP	CPN_ACK
 	JR	NZ,SCP_RETRY
@@ -1265,18 +1265,30 @@ SCP_BODY_LOOP:
 	LD	A,CPN_EOT
 	CALL	SER_WRITE_BYTE
 
-	CALL	SER_READ_BYTE
+	CALL	SER_WAIT_ACK
 	JR	C,SCP_RETRY
 	CP	CPN_ACK
 	JR	NZ,SCP_RETRY
 	OR	A			; CY = 0 (Success)
 	RET
 
+;------------------------------------------------------------------------------
+; SER_WAIT_ACK: Wait for ACK/NAK control byte, ignoring idle 0xFF line glitches
+; Output: CY=0, A=byte (!= 0xFF); CY=1 on timeout or ESC abort
+;------------------------------------------------------------------------------
+SER_WAIT_ACK:
+	CALL	SER_READ_BYTE
+	RET	C
+	CP	0FFH
+	JR	Z,SER_WAIT_ACK
+	OR	A
+	RET
+
 SCP_RETRY:
 	LD	A,(RETRY_CNT)
 	DEC	A
 	LD	(RETRY_CNT),A
-	JR	NZ,SCP_TRY
+	JP	NZ,SCP_TRY
 	SCF
 	RET
 
