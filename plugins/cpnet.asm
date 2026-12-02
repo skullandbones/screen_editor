@@ -1029,12 +1029,18 @@ RCP_FAIL:
 ; Low-Level HBIOS Serial Helpers (Non-Blocking Timeout + ESC Abort)
 ;------------------------------------------------------------------------------
 ;------------------------------------------------------------------------------
-; CALL_HBIOS: Invoke RomWBW HBIOS proxy (0FFF0H) and immediately restore DI
-; Prevents SIO/timer IM1 interrupts from vectoring to 0038H inside Far RAM.
+; CALL_HBIOS: Invoke RomWBW HBIOS proxy (0FFF0H) via Host API +116 TRAMP_HBIOS
+; Executes 0FFF0H from Bank 0 with EI and restores DI BEFORE returning to Far
+; RAM, eliminating the Far RAM IM1 0038H interrupt window completely.
 ;------------------------------------------------------------------------------
 CALL_HBIOS:
-	CALL	HBIOS_PROXY
-	DI
+	PUSH	HL
+	LD	HL,(HOST_API_PTR)
+	PUSH	BC
+	LD	BC,116			; Offset +116: TRAMP_HBIOS
+	ADD	HL,BC
+	POP	BC
+	EX	(SP),HL
 	RET
 
 SER_TX_SUM:
@@ -1045,11 +1051,13 @@ SER_TX_SUM:
 SER_WRITE_BYTE:
 	PUSH	BC
 	PUSH	DE
+	PUSH	HL
 	LD	E,A
 	LD	A,(CFG_UNIT)
 	LD	C,A
 	LD	B,BF_CIOOUT
 	CALL	CALL_HBIOS
+	POP	HL
 	POP	DE
 	POP	BC
 	RET
@@ -1078,18 +1086,11 @@ SER_READ_BYTE:
 	LD	(TMO_TICKS),A
 
 SRB_OUTER:
-	LD	DE,4000			; ~1s per outer pass with Bank 0 poll
+	LD	DE,8000			; ~1s per outer pass via Bank 0 HBIOS
 SRB_POLL:
-	; Enter Bank 0 with EI so RomWBW SIO_INT drains UART1 hardware FIFO
-	; into the 32B HBIOS ring buffer, while checking for ESC abort.
+	; TRAMP_HBIOS enters Bank 0 with EI so RomWBW SIO_INT drains UART1
+	; safely without calling BDOS CONIST on every byte.
 	PUSH	DE
-	CALL	HOST_CHECK_KEY
-	JR	Z,SRB_CHK_SIO
-	CALL	HOST_GET_KEY
-	CP	1BH
-	JR	Z,SRB_ABORT_POP
-
-SRB_CHK_SIO:
 	LD	A,(CFG_UNIT)
 	LD	C,A
 	LD	B,BF_CIOIST
@@ -1098,6 +1099,20 @@ SRB_CHK_SIO:
 	OR	A
 	JR	NZ,SRB_READY
 
+	; Poll ESC abort only once every 64 idle iterations
+	LD	A,E
+	AND	3FH
+	JR	NZ,SRB_DEC
+	PUSH	DE
+	CALL	HOST_CHECK_KEY
+	JR	Z,SRB_NOKEY
+	CALL	HOST_GET_KEY
+	CP	1BH
+	JR	Z,SRB_ABORT_POP
+SRB_NOKEY:
+	POP	DE
+
+SRB_DEC:
 	DEC	DE
 	LD	A,D
 	OR	E
