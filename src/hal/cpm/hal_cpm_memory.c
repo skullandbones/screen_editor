@@ -647,6 +647,7 @@ _g_host_api_mgr_slot:
     defw _g_doc_fat_path
     jp _tramp_compare_plugin_ui
     jp _tramp_save_active_file
+    jp _tramp_open_file_target
 
 _tramp_enter_user_bank:
     ld a, (_g_plugin_is_far_exec)
@@ -942,6 +943,10 @@ _tramp_compare_plugin_ui:
 
 _tramp_save_active_file:
     ld hl, _host_c_save_active_file
+    jp _tramp_common_int
+
+_tramp_open_file_target:
+    ld hl, _host_c_open_file_target
     jp _tramp_common_int
 
 _tramp_vfs_exec:
