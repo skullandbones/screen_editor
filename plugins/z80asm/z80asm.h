@@ -23,6 +23,8 @@
 #define Z80_COM_ORIGIN      0x0100u
 #define Z80_MAX_IMAGE       65536u
 #define Z80_PATH_MAX        1024
+#define Z80_MAX_COND_DEPTH  16
+#define Z80_MAX_INC_DEPTH   16
 
 typedef struct {
     char     name[Z80_SYM_NAME_MAX];
@@ -41,6 +43,8 @@ typedef struct {
 typedef struct {
     int case_sensitive;
     int prompt_output;
+    int emit_lst;
+    int emit_sym;
 } z80_cfg_t;
 
 typedef struct {
@@ -57,6 +61,20 @@ typedef struct {
     int      has_emitted;   /* Non-zero once any byte is emitted */
     int      org_set;       /* Non-zero once ORG seen */
     int      end_seen;      /* Non-zero once END seen */
+
+    /* Conditional assembly & INCLUDE state */
+    int      cond_sp;
+    uint8_t  cond_active[Z80_MAX_COND_DEPTH];
+    uint8_t  cond_parent[Z80_MAX_COND_DEPTH];
+    uint8_t  cond_else[Z80_MAX_COND_DEPTH];
+    int      inc_depth;
+    char     base_dir[Z80_PATH_MAX];
+
+    /* Optional Pass 2 listing stream */
+    void    *lst_fp;
+    uint32_t line_start_pc;
+    uint8_t  line_bytes[8];
+    int      line_byte_cnt;
 
     /* Output binary image (indexed by address - Z80_COM_ORIGIN) */
     uint8_t  image[Z80_MAX_IMAGE];
@@ -105,5 +123,8 @@ void z80_emit_byte(z80asm_ctx_t *ctx, uint8_t b);
 void z80_emit_word(z80asm_ctx_t *ctx, uint16_t w);
 void z80_assemble_line(z80asm_ctx_t *ctx, const char *line);
 int  z80_assemble_host(z80asm_ctx_t *ctx, const se_host_api_t *host);
+int  z80_write_sym_file(const z80asm_ctx_t *ctx, const char *path);
+int  z80_write_lst_file(z80asm_ctx_t *ctx, const se_host_api_t *host,
+                        const char *path);
 
 #endif /* Z80ASM_H */

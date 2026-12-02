@@ -506,7 +506,7 @@ def main():
     subprocess.run([sys.executable, mkprl_bin, "-n", "Z80ASM",
                     "-o", os.path.join(plugin_dir, "Z80ASM.PRL"),
                     "--size", "32k", "--far", "--has-about",
-                    "--bss", "10500",
+                    "--bss", "11200",
                     os.path.join(plugin_dir, "z80asm_100.bin"),
                     os.path.join(plugin_dir, "z80asm_200.bin")], check=True)
 

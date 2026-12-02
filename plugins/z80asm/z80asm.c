@@ -20,7 +20,7 @@
 #define NAV_KEY_PGUP    262
 #define NAV_KEY_PGDN    263
 
-static z80_cfg_t s_cfg = { 0, 0 };
+static z80_cfg_t s_cfg = { 0, 0, 0, 0 };
 
 /*----------------------------------------------------------------------------
  * Terminal & Modal Box Drawing Helpers (7-Bit ASCII, UI_UX_DESIGN.md)
@@ -125,7 +125,8 @@ static const char *base_name_of(const char *path)
     return slash ? (slash + 1) : path;
 }
 
-static void derive_com_path(const char *src_path, char *out_path,
+static void derive_ext_path(const char *src_path, const char *up_ext,
+                            const char *lo_ext, char *out_path,
                             size_t max_len)
 {
     const char *base;
@@ -135,7 +136,7 @@ static void derive_com_path(const char *src_path, char *out_path,
     size_t i;
 
     if (!src_path || !src_path[0] || strcmp(src_path, "(Untitled)") == 0) {
-        snprintf(out_path, max_len, "OUT.COM");
+        snprintf(out_path, max_len, "OUT%s", up_ext);
         return;
     }
     base = base_name_of(src_path);
@@ -156,7 +157,13 @@ static void derive_com_path(const char *src_path, char *out_path,
     }
     memcpy(out_path, src_path, stem_len);
     out_path[stem_len] = '\0';
-    strcat(out_path, all_upper ? ".COM" : ".com");
+    strcat(out_path, all_upper ? up_ext : lo_ext);
+}
+
+static void derive_com_path(const char *src_path, char *out_path,
+                            size_t max_len)
+{
+    derive_ext_path(src_path, ".COM", ".com", out_path, max_len);
 }
 
 static int write_com_file(const char *path, const uint8_t *data, size_t len)
@@ -179,7 +186,7 @@ static int write_com_file(const char *path, const uint8_t *data, size_t len)
  * Tier 2 Modals: Success Report, Error List (with Jump), About, Config
  *--------------------------------------------------------------------------*/
 static void show_success_modal(const se_host_api_t *host,
-                               const z80asm_ctx_t *ctx,
+                               z80asm_ctx_t *ctx,
                                const char *src_name,
                                const char *out_path,
                                int write_ok)
@@ -189,6 +196,8 @@ static void show_success_modal(const se_host_api_t *host,
     int h = 11;
     int top, left;
     char line[80];
+    char aux_path[Z80_PATH_MAX];
+    char note[64];
     uint32_t end_addr;
     uint32_t recs;
 
@@ -203,42 +212,68 @@ static void show_success_modal(const se_host_api_t *host,
                ? (Z80_COM_ORIGIN + ctx->image_len - 1)
                : Z80_COM_ORIGIN;
     recs = (ctx->image_len + 127u) / 128u;
+    snprintf(note, sizeof(note), "[L] .LST  [S] .SYM  [Enter/ESC] Close");
 
     host->hide_cursor();
-    emit_border(host, top + 0, left, w, '=');
-    emit_row_text(host, top + 1, left, w, "Z80 ASSEMBLER REPORT", 1, 1);
-    emit_border(host, top + 2, left, w, '-');
-
-    snprintf(line, sizeof(line), "  Source  : %.34s (%d lines)",
-             base_name_of(src_name), ctx->total_lines);
-    emit_row_text(host, top + 3, left, w, line, 0, 0);
-
-    snprintf(line, sizeof(line), "  Output  : %.36s (%s)",
-             base_name_of(out_path), write_ok ? "OK" : "WRITE ERR");
-    emit_row_text(host, top + 4, left, w, line, 0, 0);
-
-    snprintf(line, sizeof(line), "  Origin  : %04XH .. %04XH",
-             (unsigned)Z80_COM_ORIGIN, (unsigned)(end_addr & 0xFFFFu));
-    emit_row_text(host, top + 5, left, w, line, 0, 0);
-
-    snprintf(line, sizeof(line), "  Size    : %u bytes (%u CP/M records)",
-             (unsigned)ctx->image_len, (unsigned)recs);
-    emit_row_text(host, top + 6, left, w, line, 0, 0);
-
-    snprintf(line, sizeof(line), "  Symbols : %d defined   Errors : 0",
-             ctx->sym_count);
-    emit_row_text(host, top + 7, left, w, line, 0, 0);
-
-    emit_border(host, top + 8, left, w, '-');
-    emit_row_text(host, top + 9, left, w,
-                  "[Enter] / [ESC] Return to Editor", 0, 1);
-    emit_border(host, top + 10, left, w, '=');
-
     for (;;) {
-        int k = read_nav_key(host);
-        if (k == 27 || k == '\r' || k == '\n' || k == ' ' ||
-            k == 'q' || k == 'Q') {
-            break;
+        emit_border(host, top + 0, left, w, '=');
+        emit_row_text(host, top + 1, left, w, "Z80 ASSEMBLER REPORT", 1, 1);
+        emit_border(host, top + 2, left, w, '-');
+
+        snprintf(line, sizeof(line), "  Source  : %.34s (%d lines)",
+                 base_name_of(src_name), ctx->total_lines);
+        emit_row_text(host, top + 3, left, w, line, 0, 0);
+
+        snprintf(line, sizeof(line), "  Output  : %.36s (%s)",
+                 base_name_of(out_path), write_ok ? "OK" : "WRITE ERR");
+        emit_row_text(host, top + 4, left, w, line, 0, 0);
+
+        snprintf(line, sizeof(line), "  Origin  : %04XH .. %04XH",
+                 (unsigned)Z80_COM_ORIGIN, (unsigned)(end_addr & 0xFFFFu));
+        emit_row_text(host, top + 5, left, w, line, 0, 0);
+
+        snprintf(line, sizeof(line), "  Size    : %u bytes (%u CP/M records)",
+                 (unsigned)ctx->image_len, (unsigned)recs);
+        emit_row_text(host, top + 6, left, w, line, 0, 0);
+
+        snprintf(line, sizeof(line), "  Symbols : %d defined   Errors : 0",
+                 ctx->sym_count);
+        emit_row_text(host, top + 7, left, w, line, 0, 0);
+
+        emit_border(host, top + 8, left, w, '-');
+        emit_row_text(host, top + 9, left, w, note, 0, 1);
+        emit_border(host, top + 10, left, w, '=');
+
+        {
+            int k = read_nav_key(host);
+            if (k == 'l' || k == 'L') {
+                derive_ext_path(out_path, ".LST", ".lst",
+                                aux_path, sizeof(aux_path));
+                if (z80_write_lst_file(ctx, host, aux_path)) {
+                    snprintf(note, sizeof(note), "Wrote %.36s  [Enter] Close",
+                             base_name_of(aux_path));
+                } else {
+                    snprintf(note, sizeof(note),
+                             "Failed writing .LST  [Enter] Close");
+                }
+                continue;
+            }
+            if (k == 's' || k == 'S') {
+                derive_ext_path(out_path, ".SYM", ".sym",
+                                aux_path, sizeof(aux_path));
+                if (z80_write_sym_file(ctx, aux_path)) {
+                    snprintf(note, sizeof(note), "Wrote %.36s  [Enter] Close",
+                             base_name_of(aux_path));
+                } else {
+                    snprintf(note, sizeof(note),
+                             "Failed writing .SYM  [Enter] Close");
+                }
+                continue;
+            }
+            if (k == 27 || k == '\r' || k == '\n' || k == ' ' ||
+                k == 'q' || k == 'Q') {
+                break;
+            }
         }
     }
 }
@@ -349,6 +384,17 @@ static int z80asm_execute(const se_host_api_t *host, void *arg)
     z80_ctx_init(ctx, &s_cfg);
     src_name = (host->get_doc_filename && host->get_doc_filename())
                ? host->get_doc_filename() : "(Untitled)";
+    {
+        const char *slash = strrchr(src_name, '/');
+        if (slash && slash > src_name) {
+            size_t dlen = (size_t)(slash - src_name);
+            if (dlen >= sizeof(ctx->base_dir)) {
+                dlen = sizeof(ctx->base_dir) - 1;
+            }
+            memcpy(ctx->base_dir, src_name, dlen);
+            ctx->base_dir[dlen] = '\0';
+        }
+    }
 
     ok = z80_assemble_host(ctx, host);
     if (!ok) {
@@ -392,6 +438,17 @@ static int z80asm_execute(const se_host_api_t *host, void *arg)
 
     {
         int w_ok = write_com_file(out_path, ctx->image, ctx->image_len);
+        char aux_path[Z80_PATH_MAX];
+        if (w_ok && s_cfg.emit_lst) {
+            derive_ext_path(out_path, ".LST", ".lst",
+                            aux_path, sizeof(aux_path));
+            (void)z80_write_lst_file(ctx, host, aux_path);
+        }
+        if (w_ok && s_cfg.emit_sym) {
+            derive_ext_path(out_path, ".SYM", ".sym",
+                            aux_path, sizeof(aux_path));
+            (void)z80_write_sym_file(ctx, aux_path);
+        }
         show_success_modal(host, ctx, src_name, out_path, w_ok);
         if (host->set_status_msg) {
             if (w_ok) {
@@ -466,9 +523,9 @@ static int z80asm_config(const se_host_api_t *host, void *arg)
 {
     uint8_t rows, cols;
     int w = 56;
-    int h = 9;
+    int h = 10;
     int top, left;
-    char l1[64], l2[64];
+    char l1[64], l2[64], l3[64], l4[64];
 
     (void)arg;
     get_geom(host, &rows, &cols);
@@ -484,17 +541,22 @@ static int z80asm_config(const se_host_api_t *host, void *arg)
                  s_cfg.case_sensitive ? "ON " : "OFF");
         snprintf(l2, sizeof(l2), "  [2] Prompt Output Filename : %s",
                  s_cfg.prompt_output ? "ON " : "OFF");
+        snprintf(l3, sizeof(l3), "  [3] Auto-Emit .LST Listing : %s",
+                 s_cfg.emit_lst ? "ON " : "OFF");
+        snprintf(l4, sizeof(l4), "  [4] Auto-Emit .SYM Symbols : %s",
+                 s_cfg.emit_sym ? "ON " : "OFF");
 
         emit_border(host, top + 0, left, w, '=');
         emit_row_text(host, top + 1, left, w, "Z80ASM CONFIGURATION", 1, 1);
         emit_border(host, top + 2, left, w, '-');
         emit_row_text(host, top + 3, left, w, l1, 0, 0);
         emit_row_text(host, top + 4, left, w, l2, 0, 0);
-        emit_row_text(host, top + 5, left, w, "", 0, 0);
-        emit_border(host, top + 6, left, w, '-');
-        emit_row_text(host, top + 7, left, w,
-                      "[1/2] Toggle   [Enter/ESC] Save & Close", 0, 1);
-        emit_border(host, top + 8, left, w, '=');
+        emit_row_text(host, top + 5, left, w, l3, 0, 0);
+        emit_row_text(host, top + 6, left, w, l4, 0, 0);
+        emit_border(host, top + 7, left, w, '-');
+        emit_row_text(host, top + 8, left, w,
+                      "[1-4] Toggle   [Enter/ESC] Save & Close", 0, 1);
+        emit_border(host, top + 9, left, w, '=');
 
         {
             int k = read_nav_key(host);
@@ -502,6 +564,10 @@ static int z80asm_config(const se_host_api_t *host, void *arg)
                 s_cfg.case_sensitive = !s_cfg.case_sensitive;
             } else if (k == '2') {
                 s_cfg.prompt_output = !s_cfg.prompt_output;
+            } else if (k == '3') {
+                s_cfg.emit_lst = !s_cfg.emit_lst;
+            } else if (k == '4') {
+                s_cfg.emit_sym = !s_cfg.emit_sym;
             } else if (k == 27 || k == '\r' || k == '\n' ||
                        k == 'q' || k == 'Q') {
                 break;

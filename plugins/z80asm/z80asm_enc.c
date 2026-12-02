@@ -19,6 +19,9 @@
 void z80_emit_byte(z80asm_ctx_t *ctx, uint8_t b)
 {
     if (ctx->pass == 2) {
+        if (ctx->lst_fp && ctx->line_byte_cnt < 8) {
+            ctx->line_bytes[ctx->line_byte_cnt++] = b;
+        }
         if (ctx->pc < Z80_COM_ORIGIN) {
             z80_add_error(ctx, ctx->cur_line,
                           "Emit address %04XH below COM origin 0100H",
@@ -1008,6 +1011,7 @@ static int is_keyword_or_mnem(const char *tok)
     int i;
     static const char *const k_words[] = {
         "ORG", "EQU", "DB", "DEFB", "DEFM", "DW", "DEFW", "DS", "DEFS", "END",
+        "INCLUDE", "IF", "IFDEF", "IFNDEF", "ELSE", "ENDIF",
         "LD", "PUSH", "POP", "EX", "ADD", "ADC", "SUB", "SBC", "AND", "XOR",
         "OR", "CP", "INC", "DEC", "RLC", "RRC", "RL", "RR", "SLA", "SRA",
         "SRL", "BIT", "RES", "SET", "JP", "JR", "DJNZ", "CALL", "RET", "RST",
@@ -1039,6 +1043,166 @@ static const char *read_token(const char *p, char *buf, size_t max_len)
     return p;
 }
 
+static int cond_is_active(const z80asm_ctx_t *ctx)
+{
+    if (ctx->cond_sp == 0) {
+        return 1;
+    }
+    return ctx->cond_active[ctx->cond_sp - 1] != 0;
+}
+
+static void write_lst_line(z80asm_ctx_t *ctx, const char *raw_line);
+
+static void dir_include(z80asm_ctx_t *ctx, const char *args)
+{
+    const char *p = z80_skip_ws(args);
+    char fname[256];
+    char fullpath[Z80_PATH_MAX];
+    char line_buf[Z80_LINE_MAX];
+    char quote = 0;
+    size_t n = 0;
+    FILE *fp;
+    uint16_t saved_line;
+
+    if (ctx->inc_depth >= Z80_MAX_INC_DEPTH) {
+        z80_add_error(ctx, ctx->cur_line, "INCLUDE nesting too deep");
+        return;
+    }
+    if (*p == '"' || *p == '\'') {
+        quote = *p++;
+    }
+    while (*p && n + 1 < sizeof(fname)) {
+        if (quote && *p == quote) {
+            p++;
+            break;
+        }
+        if (!quote && isspace((unsigned char)*p)) {
+            break;
+        }
+        fname[n++] = *p++;
+    }
+    fname[n] = '\0';
+    if (fname[0] == '\0') {
+        z80_add_error(ctx, ctx->cur_line, "Missing INCLUDE filename");
+        return;
+    }
+    if (fname[0] == '/' || ctx->base_dir[0] == '\0') {
+        snprintf(fullpath, sizeof(fullpath), "%s", fname);
+    } else {
+        snprintf(fullpath, sizeof(fullpath), "%.750s/%s",
+                 ctx->base_dir, fname);
+    }
+    fp = fopen(fullpath, "r");
+    if (!fp) {
+        z80_add_error(ctx, ctx->cur_line,
+                      "Cannot open INCLUDE '%s'", fname);
+        return;
+    }
+    ctx->inc_depth++;
+    saved_line = ctx->cur_line;
+    while (fgets(line_buf, sizeof(line_buf), fp)) {
+        size_t ln = strlen(line_buf);
+        while (ln > 0 && (line_buf[ln - 1] == '\n' ||
+                          line_buf[ln - 1] == '\r')) {
+            line_buf[--ln] = '\0';
+        }
+        z80_assemble_line(ctx, line_buf);
+        if (ctx->lst_fp) {
+            write_lst_line(ctx, line_buf);
+        }
+        if (ctx->end_seen) {
+            break;
+        }
+    }
+    ctx->cur_line = saved_line;
+    ctx->inc_depth--;
+    fclose(fp);
+}
+
+static void write_lst_line(z80asm_ctx_t *ctx, const char *raw_line)
+{
+    FILE *fp = (FILE *)ctx->lst_fp;
+    int i;
+    if (!fp) {
+        return;
+    }
+    if (ctx->line_byte_cnt > 0) {
+        fprintf(fp, "%04X: ", (unsigned)(ctx->line_start_pc & 0xFFFFu));
+        for (i = 0; i < 4; i++) {
+            if (i < ctx->line_byte_cnt) {
+                fprintf(fp, "%02X ", ctx->line_bytes[i]);
+            } else {
+                fprintf(fp, "   ");
+            }
+        }
+    } else {
+        fprintf(fp, "                  ");
+    }
+    fprintf(fp, "%s\n", raw_line);
+}
+
+static int handle_cond_directive(z80asm_ctx_t *ctx, const char *mnem,
+                                 const char *args)
+{
+    int parent_act = cond_is_active(ctx);
+
+    if (strcmp(mnem, "IF") == 0 || strcmp(mnem, "IFDEF") == 0 ||
+        strcmp(mnem, "IFNDEF") == 0) {
+        int val_true = 0;
+        if (ctx->cond_sp >= Z80_MAX_COND_DEPTH) {
+            z80_add_error(ctx, ctx->cur_line, "IF nesting too deep");
+            return 1;
+        }
+        if (parent_act) {
+            if (strcmp(mnem, "IF") == 0) {
+                int32_t v = 0;
+                int unres = 0;
+                if (!z80_eval_str(ctx, args, &v, &unres)) {
+                    z80_add_error(ctx, ctx->cur_line,
+                                  "Invalid IF expression");
+                }
+                val_true = (v != 0);
+            } else {
+                char sym[Z80_SYM_NAME_MAX];
+                int found;
+                read_token(args, sym, sizeof(sym));
+                found = (sym[0] != '\0' && z80_sym_find(ctx, sym) >= 0);
+                val_true = (strcmp(mnem, "IFDEF") == 0) ? found : !found;
+            }
+        }
+        ctx->cond_parent[ctx->cond_sp] = (uint8_t)parent_act;
+        ctx->cond_active[ctx->cond_sp] = (uint8_t)(parent_act && val_true);
+        ctx->cond_else[ctx->cond_sp] = 0;
+        ctx->cond_sp++;
+        return 1;
+    }
+    if (strcmp(mnem, "ELSE") == 0) {
+        int top;
+        if (ctx->cond_sp == 0) {
+            z80_add_error(ctx, ctx->cur_line, "ELSE without matching IF");
+            return 1;
+        }
+        top = ctx->cond_sp - 1;
+        if (ctx->cond_else[top]) {
+            z80_add_error(ctx, ctx->cur_line, "Duplicate ELSE in IF block");
+            return 1;
+        }
+        ctx->cond_else[top] = 1;
+        ctx->cond_active[top] = (uint8_t)(ctx->cond_parent[top] &&
+                                          !ctx->cond_active[top]);
+        return 1;
+    }
+    if (strcmp(mnem, "ENDIF") == 0) {
+        if (ctx->cond_sp == 0) {
+            z80_add_error(ctx, ctx->cur_line, "ENDIF without matching IF");
+            return 1;
+        }
+        ctx->cond_sp--;
+        return 1;
+    }
+    return 0;
+}
+
 void z80_assemble_line(z80asm_ctx_t *ctx, const char *raw_line)
 {
     char clean[Z80_LINE_MAX];
@@ -1056,14 +1220,26 @@ void z80_assemble_line(z80asm_ctx_t *ctx, const char *raw_line)
     if (ctx->end_seen) {
         return;
     }
+    ctx->line_start_pc = ctx->pc;
+    ctx->line_byte_cnt = 0;
+
     strip_comment(clean, sizeof(clean), raw_line);
     p = z80_skip_ws(clean);
     if (*p == '\0') {
         return;
     }
 
-    label[0] = '\0';
+    /* Check conditional directives before skipping inactive blocks */
     after1 = read_token(p, tok1, sizeof(tok1));
+    z80_str_upper(mnem, tok1, sizeof(mnem));
+    if (handle_cond_directive(ctx, mnem, after1)) {
+        return;
+    }
+    if (!cond_is_active(ctx)) {
+        return;
+    }
+
+    label[0] = '\0';
     if (*after1 == ':') {
         /* Explicit label: */
         snprintf(label, sizeof(label), "%s", tok1);
@@ -1142,6 +1318,10 @@ void z80_assemble_line(z80asm_ctx_t *ctx, const char *raw_line)
     p = z80_skip_ws(p);
 
     /* Directives */
+    if (strcmp(mnem, "INCLUDE") == 0) {
+        dir_include(ctx, p);
+        return;
+    }
     if (strcmp(mnem, "ORG") == 0) {
         int32_t v = 0;
         int unres = 0;
@@ -1285,6 +1465,8 @@ int z80_assemble_host(z80asm_ctx_t *ctx, const se_host_api_t *host)
         ctx->origin = Z80_COM_ORIGIN;
         ctx->org_set = 0;
         ctx->end_seen = 0;
+        ctx->cond_sp = 0;
+        ctx->inc_depth = 0;
         if (pass == 2) {
             ctx->image_len = 0;
             ctx->has_emitted = 0;
@@ -1300,9 +1482,80 @@ int z80_assemble_host(z80asm_ctx_t *ctx, const se_host_api_t *host)
                 break;
             }
         }
+        if (ctx->cond_sp > 0) {
+            z80_add_error(ctx, (uint16_t)(total > 0 ? total : 1),
+                          "Unclosed IF block (%d open)", ctx->cond_sp);
+        }
         if (pass == 1 && ctx->err_count > 0) {
             break;
         }
     }
     return ctx->err_count == 0 ? 1 : 0;
+}
+
+static int cmp_sym_ptr(const void *a, const void *b)
+{
+    const z80_sym_t *sa = *(const z80_sym_t *const *)a;
+    const z80_sym_t *sb = *(const z80_sym_t *const *)b;
+    return z80_strcasecmp_local(sa->name, sb->name);
+}
+
+int z80_write_sym_file(const z80asm_ctx_t *ctx, const char *path)
+{
+    FILE *fp;
+    const z80_sym_t *ptrs[Z80_MAX_SYMBOLS];
+    int n = 0;
+    int i;
+
+    fp = fopen(path, "w");
+    if (!fp) {
+        return 0;
+    }
+    for (i = 0; i < ctx->sym_count; i++) {
+        if (ctx->syms[i].defined) {
+            ptrs[n++] = &ctx->syms[i];
+        }
+    }
+    if (n > 1) {
+        qsort(ptrs, (size_t)n, sizeof(ptrs[0]), cmp_sym_ptr);
+    }
+    for (i = 0; i < n; i++) {
+        fprintf(fp, "%-20s = %04XH\n", ptrs[i]->name,
+                (unsigned)ptrs[i]->value);
+    }
+    return fclose(fp) == 0 ? 1 : 0;
+}
+
+int z80_write_lst_file(z80asm_ctx_t *ctx, const se_host_api_t *host,
+                       const char *path)
+{
+    FILE *fp;
+    uint16_t total = host->get_total_lines ? host->get_total_lines() : 0;
+    uint16_t row;
+    char line_buf[Z80_LINE_MAX];
+
+    fp = fopen(path, "w");
+    if (!fp) {
+        return 0;
+    }
+    ctx->lst_fp = fp;
+    ctx->pass = 2;
+    ctx->pc = Z80_COM_ORIGIN;
+    ctx->origin = Z80_COM_ORIGIN;
+    ctx->org_set = 0;
+    ctx->end_seen = 0;
+    ctx->cond_sp = 0;
+    ctx->inc_depth = 0;
+    for (row = 0; row < total; row++) {
+        line_buf[0] = '\0';
+        host->fetch_line(row, line_buf, sizeof(line_buf));
+        ctx->cur_line = (uint16_t)(row + 1);
+        z80_assemble_line(ctx, line_buf);
+        write_lst_line(ctx, line_buf);
+        if (ctx->end_seen) {
+            break;
+        }
+    }
+    ctx->lst_fp = NULL;
+    return fclose(fp) == 0 ? 1 : 0;
 }

@@ -59,6 +59,9 @@ SYM_ENT_SIZE		EQU	16	; 13B name + 1B flags + 2B value
 MAX_ERRORS		EQU	32	; Up to 32 diagnostics
 ERR_ENT_SIZE		EQU	32	; 2B line_no + 30B message
 COM_ORIGIN		EQU	0100H
+COND_MAX		EQU	8	; Up to 8 nested IF blocks
+INC_MAX			EQU	3	; Up to 3 nested INCLUDE files
+INC_FRAME_SIZE		EQU	168	; 36B FCB + 128B sec + 4B meta
 
 ; Operand kinds
 OPK_NONE		EQU	0
@@ -175,18 +178,20 @@ RUN_PASS:
 	LD	(NEXT_EMIT_PC),HL
 	XOR	A
 	LD	(END_SEEN),A
+	LD	(COND_SP),A
+	LD	(INC_DEPTH),A
 	LD	HL,0
 	LD	(CUR_ROW_IDX),HL
 
 RP_LOOP:
 	LD	A,(END_SEEN)
 	OR	A
-	RET	NZ
+	JR	NZ,RP_FIN
 	LD	HL,(CUR_ROW_IDX)
 	LD	DE,(TOTAL_LINES)
 	OR	A
 	SBC	HL,DE
-	RET	NC			; Done when CUR_ROW_IDX >= TOTAL_LINES
+	JR	NC,RP_FIN		; Done when CUR_ROW_IDX >= TOTAL_LINES
 
 	; Checkout line into Common RAM ACTIVE_LINE_BUF, copy to LINE_BUF
 	LD	HL,(CUR_ROW_IDX)
@@ -219,6 +224,14 @@ RP_NEXT:
 	INC	HL
 	LD	(CUR_ROW_IDX),HL
 	JR	RP_LOOP
+
+RP_FIN:
+	LD	A,(COND_SP)
+	OR	A
+	RET	Z
+	LD	HL,(CUR_LINE_NO)
+	LD	DE,ERR_UNCL_IF
+	JP	ADD_ERROR
 
 ;------------------------------------------------------------------------------
 ; RESET_ASM_STATE: Zero symbol table, error table, and counters
@@ -3565,6 +3578,458 @@ IMK_NO:
 	OR	A			; NZ
 	RET
 
+;==============================================================================
+; Phase 3: Conditional Assembly (IF/IFDEF/IFNDEF/ELSE/ENDIF) & INCLUDE
+;==============================================================================
+COND_IS_ACTIVE:
+	; Output: Z=1 if active, NZ=1 if inactive
+	LD	A,(COND_SP)
+	OR	A
+	RET	Z			; Depth 0 -> active (Z=1)
+	DEC	A
+	LD	E,A
+	LD	D,0
+	LD	HL,COND_ACT
+	ADD	HL,DE
+	LD	A,(HL)
+	XOR	1			; 1->0 (Z=1 active), 0->1 (NZ inactive)
+	RET
+
+HANDLE_COND_DIR:
+	; Input: TOK1_BUF = directive, AL_AFTER1 = args ptr
+	; Output: CY=0 if handled as conditional, CY=1 if not a conditional
+	LD	HL,TOK1_BUF
+	LD	DE,KW_IF
+	CALL	STR_CMP_CI
+	JR	Z,HCD_IF
+	LD	DE,KW_IFDEF
+	CALL	STR_CMP_CI
+	JR	Z,HCD_IFDEF
+	LD	DE,KW_IFNDEF
+	CALL	STR_CMP_CI
+	JR	Z,HCD_IFNDEF
+	LD	DE,KW_ELSE
+	CALL	STR_CMP_CI
+	JP	Z,HCD_ELSE
+	LD	DE,KW_ENDIF
+	CALL	STR_CMP_CI
+	JP	Z,HCD_ENDIF
+	SCF
+	RET
+
+HCD_IF:
+	LD	C,0			; 0=IF, 1=IFDEF, 2=IFNDEF
+	JR	HCD_PUSH_IF
+HCD_IFDEF:
+	LD	C,1
+	JR	HCD_PUSH_IF
+HCD_IFNDEF:
+	LD	C,2
+HCD_PUSH_IF:
+	LD	A,(COND_SP)
+	CP	COND_MAX
+	JR	C,HCD_P1
+	LD	HL,(CUR_LINE_NO)
+	LD	DE,ERR_IF_NEST
+	CALL	ADD_ERROR
+	OR	A
+	RET
+HCD_P1:
+	PUSH	BC
+	CALL	COND_IS_ACTIVE
+	POP	BC
+	LD	B,1			; B = parent_active
+	JR	Z,HCD_PAR_OK
+	LD	B,0
+	LD	A,0			; val_true = 0 when parent inactive
+	JR	HCD_STORE_IF
+HCD_PAR_OK:
+	LD	A,C
+	OR	A
+	JR	NZ,HCD_DEF_CHK
+	; IF expr
+	PUSH	BC
+	LD	HL,(AL_AFTER1)
+	CALL	EVAL_STR
+	POP	BC
+	LD	A,H
+	OR	L
+	JR	Z,HCD_STORE_IF
+	LD	A,1
+	JR	HCD_STORE_IF
+HCD_DEF_CHK:
+	PUSH	BC
+	LD	HL,(AL_AFTER1)
+	LD	DE,TOK2_BUF
+	CALL	READ_TOKEN
+	LD	HL,TOK2_BUF
+	CALL	SYM_FIND		; CY=0 found, CY=1 not found
+	POP	BC
+	LD	A,1
+	JR	NC,HCD_DC2
+	XOR	A
+HCD_DC2:
+	; A = found (0 or 1); if C == 2 (IFNDEF), invert A
+	LD	D,A
+	LD	A,C
+	CP	2
+	LD	A,D
+	JR	NZ,HCD_STORE_IF
+	XOR	1
+HCD_STORE_IF:
+	; A = val_true (0/1), B = parent_active (0/1)
+	AND	B			; active = parent_active && val_true
+	LD	C,A
+	LD	A,(COND_SP)
+	LD	E,A
+	LD	D,0
+	LD	HL,COND_PAR
+	ADD	HL,DE
+	LD	(HL),B
+	LD	HL,COND_ACT
+	ADD	HL,DE
+	LD	(HL),C
+	LD	HL,COND_ELSE
+	ADD	HL,DE
+	LD	(HL),0
+	LD	A,(COND_SP)
+	INC	A
+	LD	(COND_SP),A
+	OR	A
+	RET
+
+HCD_ELSE:
+	LD	A,(COND_SP)
+	OR	A
+	JR	Z,HCD_BAD_IF
+	DEC	A
+	LD	E,A
+	LD	D,0
+	LD	HL,COND_ELSE
+	ADD	HL,DE
+	LD	A,(HL)
+	OR	A
+	JR	NZ,HCD_BAD_IF
+	LD	(HL),1
+	LD	HL,COND_PAR
+	ADD	HL,DE
+	LD	B,(HL)			; B = parent_active
+	LD	HL,COND_ACT
+	ADD	HL,DE
+	LD	A,(HL)
+	XOR	1
+	AND	B
+	LD	(HL),A
+	OR	A
+	RET
+
+HCD_ENDIF:
+	LD	A,(COND_SP)
+	OR	A
+	JR	Z,HCD_BAD_IF
+	DEC	A
+	LD	(COND_SP),A
+	OR	A
+	RET
+
+HCD_BAD_IF:
+	LD	HL,(CUR_LINE_NO)
+	LD	DE,ERR_BAD_IF
+	CALL	ADD_ERROR
+	OR	A
+	RET
+
+;------------------------------------------------------------------------------
+; DIR_INCLUDE: Nested CP/M INCLUDE "FILE.INC" (up to INC_MAX=3 levels)
+; Preserves Pass 2 OUT_FCB across BDOS 15/20 reads.
+;------------------------------------------------------------------------------
+GET_INC_FRAME:
+	; Input: A = depth (0..2) -> Output: HL = INC_STACK + A * 168
+	LD	HL,INC_STACK
+	OR	A
+	RET	Z
+	LD	DE,INC_FRAME_SIZE
+	LD	B,A
+GIF_LP:
+	ADD	HL,DE
+	DJNZ	GIF_LP
+	RET
+
+DIR_INCLUDE:
+	; Input: HL = raw args ("FILE.INC")
+	LD	A,(INC_DEPTH)
+	CP	INC_MAX
+	JR	C,DI_PARSE
+	LD	HL,(CUR_LINE_NO)
+	LD	DE,ERR_INC_NEST
+	JP	ADD_ERROR
+
+DI_PARSE:
+	CALL	SKIP_WS
+	LD	A,(HL)
+	CP	'"'
+	JR	Z,DI_Q
+	CP	'\''
+	JR	NZ,DI_NOQ
+DI_Q:
+	INC	HL
+DI_NOQ:
+	PUSH	HL			; Save filename ptr
+	LD	A,(INC_DEPTH)
+	CALL	GET_INC_FRAME		; HL = frame base (36B FCB at +0)
+	LD	(INC_CUR_FRM),HL
+	; Zero 36B FCB, fill bytes 1..11 with spaces
+	PUSH	HL
+	LD	(HL),0
+	INC	HL
+	LD	B,11
+DI_SP:
+	LD	(HL),' '
+	INC	HL
+	DJNZ	DI_SP
+	LD	B,24
+	XOR	A
+DI_ZR:
+	LD	(HL),A
+	INC	HL
+	DJNZ	DI_ZR
+	POP	DE			; DE = frame FCB
+	POP	HL			; HL = filename ptr
+
+	; Parse 8.3 name into frame FCB+1..11
+	INC	DE			; DE = FCB+1
+	LD	B,8
+DI_NM:
+	LD	A,(HL)
+	OR	A
+	JR	Z,DI_OPEN
+	CP	'"'
+	JR	Z,DI_OPEN
+	CP	'\''
+	JR	Z,DI_OPEN
+	CP	' '
+	JR	Z,DI_OPEN
+	CP	'.'
+	JR	Z,DI_DOT
+	CALL	TO_UPPER
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	DJNZ	DI_NM
+DI_SKDOT:
+	LD	A,(HL)
+	OR	A
+	JR	Z,DI_OPEN
+	CP	'.'
+	JR	Z,DI_DOT
+	INC	HL
+	JR	DI_SKDOT
+DI_DOT:
+	INC	HL
+	LD	DE,(INC_CUR_FRM)
+	LD	BC,9
+	EX	DE,HL
+	ADD	HL,BC
+	EX	DE,HL			; DE = FCB+9
+	LD	B,3
+DI_EX:
+	LD	A,(HL)
+	OR	A
+	JR	Z,DI_OPEN
+	CP	'"'
+	JR	Z,DI_OPEN
+	CP	'\''
+	JR	Z,DI_OPEN
+	CP	' '
+	JR	Z,DI_OPEN
+	CALL	TO_UPPER
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	DJNZ	DI_EX
+
+DI_OPEN:
+	; Save active FAR_FCB_PTR (Pass 2 .COM FCB) into OUT_FCB_SAV
+	LD	HL,(FAR_FCB_PTR)
+	LD	DE,OUT_FCB_SAV
+	LD	BC,36
+	LDIR
+	; Copy frame FCB -> FAR_FCB_PTR and call BDOS 15 (Open File)
+	LD	HL,(INC_CUR_FRM)
+	LD	DE,(FAR_FCB_PTR)
+	LD	BC,36
+	LDIR
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,15
+	CALL	HOST_BDOS
+	PUSH	AF
+	; Copy updated FCB back to frame and restore Pass 2 FAR_FCB_PTR
+	LD	HL,(FAR_FCB_PTR)
+	LD	DE,(INC_CUR_FRM)
+	LD	BC,36
+	LDIR
+	LD	HL,OUT_FCB_SAV
+	LD	DE,(FAR_FCB_PTR)
+	LD	BC,36
+	LDIR
+	POP	AF
+	CP	0FFH
+	JR	NZ,DI_OPEN_OK
+	LD	HL,(CUR_LINE_NO)
+	LD	DE,ERR_INC_OPEN
+	JP	ADD_ERROR
+
+DI_OPEN_OK:
+	; Initialize frame metadata: sec_pos=128 (force read), eof=0, line_no
+	LD	HL,(INC_CUR_FRM)
+	LD	DE,164
+	ADD	HL,DE
+	LD	(HL),128		; +164: sec_pos = 128
+	INC	HL
+	LD	(HL),0			; +165: eof = 0
+	INC	HL
+	LD	DE,(CUR_LINE_NO)
+	LD	(HL),E			; +166..167: saved_line_no
+	INC	HL
+	LD	(HL),D
+
+	LD	A,(INC_DEPTH)
+	INC	A
+	LD	(INC_DEPTH),A
+
+DI_LINE_LP:
+	LD	A,(END_SEEN)
+	OR	A
+	JR	NZ,DI_DONE
+	; Read one line from top INCLUDE frame into LINE_BUF
+	LD	A,(INC_DEPTH)
+	DEC	A
+	CALL	GET_INC_FRAME
+	LD	(INC_CUR_FRM),HL
+	LD	DE,LINE_BUF
+	LD	B,250
+DI_CH_LP:
+	PUSH	BC
+	PUSH	DE
+	CALL	INC_GET_BYTE		; CY=1 on EOF, else A=byte
+	POP	DE
+	POP	BC
+	JR	C,DI_CH_EOF
+	CP	1AH
+	JR	Z,DI_CH_EOF
+	CP	10
+	JR	Z,DI_GOT_LINE
+	CP	13
+	JR	Z,DI_CH_LP
+	LD	(DE),A
+	INC	DE
+	DJNZ	DI_CH_LP
+	JR	DI_GOT_LINE
+DI_CH_EOF:
+	; If any chars accumulated, assemble final line before exiting
+	LD	A,B
+	CP	250
+	JR	Z,DI_DONE
+	XOR	A
+	LD	(DE),A
+	CALL	ASSEMBLE_LINE
+	JR	DI_DONE
+DI_GOT_LINE:
+	XOR	A
+	LD	(DE),A
+	CALL	ASSEMBLE_LINE
+	JR	DI_LINE_LP
+
+DI_DONE:
+	LD	A,(INC_DEPTH)
+	DEC	A
+	LD	(INC_DEPTH),A
+	CALL	GET_INC_FRAME
+	LD	DE,166
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	(CUR_LINE_NO),DE
+	RET
+
+INC_GET_BYTE:
+	; Reads next byte from (INC_CUR_FRM); CY=1 on EOF, CY=0 + A=byte
+	LD	HL,(INC_CUR_FRM)
+	LD	DE,165
+	ADD	HL,DE
+	LD	A,(HL)			; eof flag
+	OR	A
+	JP	NZ,IGB_EOF
+	DEC	HL			; +164: sec_pos
+	LD	A,(HL)
+	CP	128
+	JR	C,IGB_FETCH
+	; Read next 128B sector via BDOS 20 (saving/restoring FAR_FCB_PTR)
+	LD	HL,(FAR_FCB_PTR)
+	LD	DE,OUT_FCB_SAV
+	LD	BC,36
+	LDIR
+	LD	HL,(INC_CUR_FRM)
+	LD	DE,(FAR_FCB_PTR)
+	LD	BC,36
+	LDIR
+	LD	DE,(FAR_DMA_PTR)
+	LD	C,26
+	CALL	HOST_BDOS
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,20			; BDOS Read Sequential
+	CALL	HOST_BDOS
+	PUSH	AF
+	LD	HL,(FAR_FCB_PTR)
+	LD	DE,(INC_CUR_FRM)
+	LD	BC,36
+	LDIR
+	LD	HL,OUT_FCB_SAV
+	LD	DE,(FAR_FCB_PTR)
+	LD	BC,36
+	LDIR
+	POP	AF
+	OR	A
+	JR	Z,IGB_CPY_SEC
+	; EOF
+	LD	HL,(INC_CUR_FRM)
+	LD	DE,165
+	ADD	HL,DE
+	LD	(HL),1
+	JR	IGB_EOF
+IGB_CPY_SEC:
+	LD	HL,(FAR_DMA_PTR)
+	LD	DE,(INC_CUR_FRM)
+	LD	BC,36
+	EX	DE,HL
+	ADD	HL,BC
+	EX	DE,HL			; DE = frame + 36 (128B sec buf)
+	LD	BC,128
+	LDIR
+	LD	HL,(INC_CUR_FRM)
+	LD	DE,164
+	ADD	HL,DE
+	LD	(HL),0			; sec_pos = 0
+IGB_FETCH:
+	LD	HL,(INC_CUR_FRM)
+	LD	DE,164
+	ADD	HL,DE
+	LD	A,(HL)
+	INC	(HL)
+	LD	E,A
+	LD	D,0
+	LD	HL,(INC_CUR_FRM)
+	LD	BC,36
+	ADD	HL,BC
+	ADD	HL,DE
+	LD	A,(HL)
+	OR	A
+	RET
+IGB_EOF:
+	SCF
+	RET
+
 ASSEMBLE_LINE:
 	CALL	STRIP_COMMENT
 	LD	HL,CLEAN_BUF
@@ -3577,6 +4042,14 @@ ASSEMBLE_LINE:
 	LD	DE,TOK1_BUF
 	CALL	READ_TOKEN
 	LD	(AL_AFTER1),HL
+
+	; Check conditional directives before skipping inactive blocks
+	CALL	HANDLE_COND_DIR
+	RET	NC
+	CALL	COND_IS_ACTIVE
+	RET	NZ
+
+	LD	HL,(AL_AFTER1)
 
 	; Case 1: Explicit label ending with ':'
 	LD	A,(HL)
@@ -3661,7 +4134,15 @@ AL_DISPATCH:
 	CALL	SKIP_WS
 	LD	(AL_ARGS_P),HL
 
-	; Check special raw-arg directives: ORG, END, DB/DEFB/DEFM
+	; Check special raw-arg directives: INCLUDE, ORG, END, DB/DEFB/DEFM
+	LD	HL,TOK1_BUF
+	LD	DE,KW_INCLUDE
+	CALL	STR_CMP_CI
+	JR	NZ,AD_ORG
+	LD	HL,(AL_ARGS_P)
+	JP	DIR_INCLUDE
+
+AD_ORG:
 	LD	HL,TOK1_BUF
 	LD	DE,KW_ORG
 	CALL	STR_CMP_CI
@@ -4133,6 +4614,7 @@ SSM_END0:
 	LD	C,'-'
 	CALL	UI_BORDER
 	INC	H
+	LD	(MOD_FTR_ROW),HL
 	LD	DE,STR_REP_FTR
 	LD	A,2			; center
 	CALL	UI_ROW_TEXT
@@ -4142,6 +4624,10 @@ SSM_END0:
 
 SSM_WAIT:
 	CALL	HOST_GET_KEY
+	CP	's'
+	JR	Z,SSM_SYM
+	CP	'S'
+	JR	Z,SSM_SYM
 	CP	27
 	RET	Z
 	CP	13
@@ -4155,6 +4641,151 @@ SSM_WAIT:
 	CP	'Q'
 	RET	Z
 	JR	SSM_WAIT
+
+SSM_SYM:
+	CALL	EXPORT_SYM_FILE
+	LD	HL,(MOD_FTR_ROW)
+	LD	B,60
+	LD	DE,STR_SYM_OK
+	JR	NC,SSM_S_SHOW
+	LD	DE,STR_SYM_ERR
+SSM_S_SHOW:
+	LD	A,2
+	CALL	UI_ROW_TEXT
+	JR	SSM_WAIT
+
+;------------------------------------------------------------------------------
+; EXPORT_SYM_FILE: Write <STEM>.SYM (NAME = XXXXH) via BDOS 22/34/16
+;------------------------------------------------------------------------------
+EXPORT_SYM_FILE:
+	; Build <STEM>.SYM in OUT_FCB_SAV (copying drive + 8B stem from OUT_FCB)
+	LD	HL,OUT_FCB
+	LD	DE,OUT_FCB_SAV
+	LD	BC,9
+	LDIR
+	LD	HL,OUT_FCB_SAV + 9
+	LD	(HL),'S'
+	INC	HL
+	LD	(HL),'Y'
+	INC	HL
+	LD	(HL),'M'
+	INC	HL
+	LD	B,24
+	XOR	A
+ESF_Z:
+	LD	(HL),A
+	INC	HL
+	DJNZ	ESF_Z
+	; Delete existing .SYM, create new .SYM
+	LD	HL,OUT_FCB_SAV
+	LD	DE,(FAR_FCB_PTR)
+	LD	BC,36
+	LDIR
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,19
+	CALL	HOST_BDOS
+	LD	HL,OUT_FCB_SAV
+	LD	DE,(FAR_FCB_PTR)
+	LD	BC,36
+	LDIR
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,22
+	CALL	HOST_BDOS
+	CP	0FFH
+	JR	Z,ESF_FAIL
+
+	CALL	ZERO_SEC_BUF
+	XOR	A
+	LD	(OUT_SEC_POS),A
+	LD	HL,0
+	LD	(OUT_REC_NUM),HL
+
+	; Iterate all SYM_SLOTS (512) entries in SYM_TABLE
+	LD	HL,SYM_TABLE
+	LD	BC,SYM_SLOTS
+ESF_LP:
+	PUSH	BC
+	PUSH	HL
+	LD	A,(HL)
+	OR	A
+	JR	Z,ESF_NXT
+	; Format "NAME         = XXXXH\r\n" into UI_LINE_BUF
+	LD	DE,UI_LINE_BUF
+	LD	B,13
+ESF_NM:
+	LD	A,(HL)
+	OR	A
+	JR	Z,ESF_PAD
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	ESF_NM
+	JR	ESF_EQ
+ESF_PAD:
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	DJNZ	ESF_PAD
+ESF_EQ:
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	LD	A,'='
+	LD	(DE),A
+	INC	DE
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	POP	HL
+	PUSH	HL
+	LD	BC,14
+	ADD	HL,BC
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	H,B
+	LD	L,C
+	CALL	FMT_HEX16
+	LD	A,'H'
+	LD	(DE),A
+	INC	DE
+	LD	A,13
+	LD	(DE),A
+	INC	DE
+	LD	A,10
+	LD	(DE),A
+	INC	DE
+	XOR	A
+	LD	(DE),A
+	; Stream UI_LINE_BUF bytes via EMIT_RAW_PASS2
+	LD	HL,UI_LINE_BUF
+ESF_WR:
+	LD	A,(HL)
+	OR	A
+	JR	Z,ESF_NXT
+	PUSH	HL
+	CALL	EMIT_RAW_PASS2
+	POP	HL
+	INC	HL
+	JR	ESF_WR
+ESF_NXT:
+	POP	HL
+	LD	DE,SYM_ENT_SIZE
+	ADD	HL,DE
+	POP	BC
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,ESF_LP
+
+	LD	A,1AH			; CP/M text EOF marker
+	CALL	EMIT_RAW_PASS2
+	CALL	COM_CLOSE
+	OR	A
+	RET
+ESF_FAIL:
+	SCF
+	RET
 
 ;------------------------------------------------------------------------------
 ; SHOW_ERROR_MODAL: Scrollable Error List; returns HL = jump line (or 0)
@@ -4635,6 +5266,12 @@ K_DISPATCH:
 KW_ORG:		DB	"ORG",0
 KW_EQU:		DB	"EQU",0
 KW_END:		DB	"END",0
+KW_INCLUDE:	DB	"INCLUDE",0
+KW_IF:		DB	"IF",0
+KW_IFDEF:	DB	"IFDEF",0
+KW_IFNDEF:	DB	"IFNDEF",0
+KW_ELSE:	DB	"ELSE",0
+KW_ENDIF:	DB	"ENDIF",0
 KW_DB:		DB	"DB",0
 KW_DEFB:	DB	"DEFB",0
 KW_DEFM:	DB	"DEFM",0
@@ -4667,7 +5304,9 @@ STR_BYTES_L:	DB	" bytes (",0
 STR_RECS_END:	DB	" CP/M records)",0
 STR_LBL_SYMS:	DB	"  Symbols : ",0
 STR_ERR0_END:	DB	" defined   Errors : 0",0
-STR_REP_FTR:	DB	"[Enter] / [ESC] Return to Editor",0
+STR_REP_FTR:	DB	"[S] Write .SYM   [Enter] / [ESC] Close",0
+STR_SYM_OK:	DB	"Wrote .SYM file  [Enter] / [ESC] Close",0
+STR_SYM_ERR:	DB	"Failed .SYM write  [Enter] / [ESC] Close",0
 
 STR_ERR_HDR1:	DB	"Z80 ASSEMBLER - ",0
 STR_ERR_HDR2:	DB	" ERROR(S)",0
@@ -4693,6 +5332,11 @@ ERR_IDX_RNG:	DB	"Index disp out of range",0
 ERR_JR_RNG:	DB	"Relative jump out of range",0
 ERR_BAD_OP:	DB	"Invalid operand(s)",0
 ERR_UNK_MNEM:	DB	"Unknown instruction",0
+ERR_UNCL_IF:	DB	"Unclosed IF block",0
+ERR_IF_NEST:	DB	"IF nesting too deep",0
+ERR_BAD_IF:	DB	"Misplaced ELSE/ENDIF",0
+ERR_INC_NEST:	DB	"INCLUDE nesting too deep",0
+ERR_INC_OPEN:	DB	"Cannot open INCLUDE file",0
 
 ;==============================================================================
 ; Variables & Far RAM BSS Workspace
@@ -4753,6 +5397,13 @@ AL_ARGS_P:	DW	0
 
 MOD_TOP:	DB	0
 MOD_LEFT:	DB	0
+MOD_FTR_ROW:	DW	0
+COND_SP:	DB	0
+COND_ACT:	DS	COND_MAX
+COND_PAR:	DS	COND_MAX
+COND_ELSE:	DS	COND_MAX
+INC_DEPTH:	DB	0
+INC_CUR_FRM:	DW	0
 URT_FLG:	DB	0
 URT_TXT:	DW	0
 URT_INNER:	DB	0
@@ -4764,11 +5415,12 @@ ERR_CUR:	DB	0
 ERR_TOP:	DB	0
 
 OUT_FCB:	DS	36
+OUT_FCB_SAV:	DS	36
 OUT_NAME_STR:	DS	16
 SRC_NAME_STR:	DS	16
 SYM_KEY_BUF:	DS	14
 
-; Uninitialized Far RAM BSS (accounted via mkprl.py --bss 10800)
+; Uninitialized Far RAM BSS (accounted via mkprl.py --bss 11200)
 ZA_BSS_BASE:
 SYM_TABLE	EQU	ZA_BSS_BASE			; 8,192 B (512 * 16)
 ERR_TABLE	EQU	SYM_TABLE + 8192		; 1,024 B (32 * 32)
@@ -4781,4 +5433,5 @@ TOK_BUF		EQU	INNER_BUF + 64			;    32 B
 TOK1_BUF	EQU	TOK_BUF + 32			;    32 B
 TOK2_BUF	EQU	TOK1_BUF + 32			;    32 B
 UI_LINE_BUF	EQU	TOK2_BUF + 32			;    80 B
-ZA_BSS_END	EQU	UI_LINE_BUF + 80
+INC_STACK	EQU	UI_LINE_BUF + 80		;   504 B (3 * 168)
+ZA_BSS_END	EQU	INC_STACK + (INC_MAX * INC_FRAME_SIZE)
