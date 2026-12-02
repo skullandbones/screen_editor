@@ -44,15 +44,17 @@ OFF_SHOW_CURSOR		EQU	79
 OFF_BDOS		EQU	91
 OFF_FAR_DMA		EQU	94
 OFF_FAR_FCB		EQU	96
+OFF_VFS_EXEC		EQU	101
 OFF_OPEN_TARGET		EQU	119
 
 ;------------------------------------------------------------------------------
 ; Constants & Entry Record Layout
 ;------------------------------------------------------------------------------
 MAX_TREE		EQU	32	; Up to 32 tree nodes (2B each)
-MAX_FILES		EQU	250	; Up to 250 files (18B each = 4,500B)
+MAX_FILES		EQU	200	; Up to 200 files (18B each = 3,600B)
 FENT_SIZE		EQU	18
-FENT_FLAGS		EQU	11	; bit0=TAG, bit1=RO, bit2=SYS
+FENT_FLAGS		EQU	11	; bit0=TAG, bit1=RO, bit2=SYS, bit3=DIR
+FENT_IS_DIR		EQU	8
 FENT_REC_LO		EQU	12	; 16-bit record count
 FENT_KB_LO		EQU	14	; 16-bit KB size
 
@@ -78,8 +80,11 @@ DO_FILEMGR_EXEC:
 	LD	(ORIG_USER),A
 	LD	(CUR_USER),A
 
-	; Reset UI state
+	; Reset UI & VFS state
 	XOR	A
+	LD	(IN_VFS_MODE),A
+	LD	(VFS_AVAIL),A
+	LD	(VFS_UNIT),A
 	LD	(ACTIVE_PANE),A		; Start in File Pane (1)
 	INC	A
 	LD	(ACTIVE_PANE),A
@@ -90,6 +95,10 @@ DO_FILEMGR_EXEC:
 	LD	(FILE_CUR),A
 	LD	(FILE_TOP),A
 	LD	(RETURN_CODE),A
+	LD	HL,VFS_PATH
+	LD	(HL),'/'
+	INC	HL
+	LD	(HL),0
 
 	; Default filter mask = "*.*" -> 11 '?' bytes
 	LD	HL,FILTER_STR
@@ -102,6 +111,7 @@ DO_FILEMGR_EXEC:
 	LD	(HL),0
 	CALL	BUILD_FILTER_FCB
 
+	CALL	PROBE_VFS_PROVIDER
 	CALL	BUILD_TREE_NODES
 	CALL	SCAN_CUR_DIR
 	CALL	HOST_HIDE_CURSOR
@@ -115,8 +125,7 @@ FM_MAIN_LOOP:
 	JR	NZ,FM_NOT_ESC
 	CALL	WAIT_KEY_BRIEF
 	JP	C,FM_EXIT_CLEAN		; Standalone ESC -> exit
-	CALL	HANDLE_VT100_SEQ
-	JR	FM_MAIN_LOOP
+	JP	HANDLE_VT100_SEQ
 
 FM_NOT_ESC:
 	CP	'q'
@@ -357,7 +366,21 @@ BTN_NEXT_USR:
 	LD	A,C
 	CP	16
 	JR	C,BTN_USR_LOOP
-	RET
+
+	; Append VFS root node (0xFF, VFS_UNIT) if a VFS provider is loaded
+	LD	A,(VFS_AVAIL)
+	OR	A
+	RET	Z
+	LD	A,(IN_VFS_MODE)
+	OR	A
+	JR	Z,BTN_ADD_VFS
+	LD	A,(TREE_COUNT)
+	LD	(TREE_CUR),A
+BTN_ADD_VFS:
+	LD	B,0FFH
+	LD	A,(VFS_UNIT)
+	LD	E,A
+	JP	ADD_TREE_NODE_CLEAN
 
 ; SET_USER_BIT: Set bit A (0..15) in USER_BITMASK
 SET_USER_BIT:
@@ -434,6 +457,9 @@ PWF_Z:
 ; SCAN_CUR_DIR: Enumerate files on (CUR_DRIVE, CUR_USER) matching FILTER_FCB
 ;------------------------------------------------------------------------------
 SCAN_CUR_DIR:
+	LD	A,(IN_VFS_MODE)
+	OR	A
+	JP	NZ,SCAN_VFS_DIR
 	XOR	A
 	LD	(FILE_COUNT),A
 	LD	(FILE_CUR),A
@@ -844,7 +870,16 @@ RENDER_ALL:
 	LD	(COL_REM),A
 	LD	DE,STR_HDR_PFX
 	CALL	EMIT_BUDGET_STR
-	; Print current drive + user (e.g. J0:)
+	; Print current drive+user (e.g. J0:) or VFS path (e.g. VFS:/)
+	LD	A,(IN_VFS_MODE)
+	OR	A
+	JR	Z,RA_HDR_CPM
+	LD	DE,STR_VFS_PFX
+	CALL	EMIT_BUDGET_STR
+	LD	DE,VFS_PATH
+	CALL	EMIT_BUDGET_STR
+	JR	RA_HDR_MSK
+RA_HDR_CPM:
 	LD	A,(CUR_DRIVE)
 	ADD	A,'A'
 	CALL	EMIT_BUDGET_CHAR
@@ -852,6 +887,7 @@ RENDER_ALL:
 	CALL	EMIT_BUDGET_DEC2
 	LD	A,':'
 	CALL	EMIT_BUDGET_CHAR
+RA_HDR_MSK:
 	LD	DE,STR_HDR_MASK
 	CALL	EMIT_BUDGET_STR
 	LD	DE,FILTER_STR
@@ -971,7 +1007,12 @@ RA_ST80:
 	LD	DE,STR_GEOM_120
 RA_ST_G:
 	CALL	EMIT_BUDGET_STR
+	LD	A,(IN_VFS_MODE)
+	OR	A
 	LD	DE,STR_STAT_MID
+	JR	Z,RA_ST_M
+	LD	DE,STR_STAT_VFS
+RA_ST_M:
 	CALL	EMIT_BUDGET_STR
 	LD	A,(FILE_COUNT)
 	LD	L,A
@@ -999,8 +1040,8 @@ RENDER_TREE_CELL:
 	LD	E,A			; E = tree index
 	LD	A,(TREE_COUNT)
 	CP	E
-	JR	Z,RTC_EMPTY
-	JR	C,RTC_EMPTY
+	JP	Z,RTC_EMPTY
+	JP	C,RTC_EMPTY
 
 	; Highlight if E == TREE_CUR
 	LD	A,(TREE_CUR)
@@ -1017,11 +1058,40 @@ RTC_NORM:
 	ADD	HL,HL
 	LD	BC,TREE_TABLE
 	ADD	HL,BC
-	LD	D,(HL)			; D = drive 0..15
+	LD	D,(HL)			; D = drive 0..15 or 0xFF (VFS)
 	INC	HL
-	LD	E,(HL)			; E = user 0..15
+	LD	E,(HL)			; E = user 0..15 or VFS unit
 
-	; Marker: '>' if matches (CUR_DRIVE, CUR_USER), else ' '
+	; Check if VFS root node (D == 0xFF)
+	LD	A,D
+	CP	0FFH
+	JR	NZ,RTC_CPM_NODE
+	LD	A,(IN_VFS_MODE)
+	OR	A
+	LD	A,' '
+	JR	Z,RTC_VMK
+	LD	A,'>'
+RTC_VMK:
+	CALL	EMIT_BUDGET_CHAR
+	PUSH	DE
+	LD	DE,STR_TREE_VFS
+	CALL	EMIT_BUDGET_STR
+	POP	DE
+	LD	A,E
+	ADD	A,'0'
+	CALL	EMIT_BUDGET_CHAR
+	LD	A,'/'
+	CALL	EMIT_BUDGET_CHAR
+	CALL	PAD_BUDGET_SPACES
+	CALL	SET_INV_OFF
+	POP	BC
+	RET
+
+RTC_CPM_NODE:
+	; Marker: '>' if CP/M mode & matches (CUR_DRIVE, CUR_USER)
+	LD	A,(IN_VFS_MODE)
+	OR	A
+	JR	NZ,RTC_SP
 	LD	A,(CUR_DRIVE)
 	CP	D
 	JR	NZ,RTC_SP
@@ -1079,8 +1149,8 @@ RENDER_FILE_CELL:
 	LD	E,A			; E = file index
 	LD	A,(FILE_COUNT)
 	CP	E
-	JR	Z,RFC_EMPTY
-	JR	C,RFC_EMPTY
+	JP	Z,RFC_EMPTY
+	JP	C,RFC_EMPTY
 
 	; Highlight if E == FILE_CUR and ACTIVE_PANE == 1
 	LD	A,(FILE_CUR)
@@ -1118,6 +1188,17 @@ RFC_FN:
 	CALL	EMIT_BUDGET_CHAR
 	INC	HL
 	DJNZ	RFC_FN
+	; Check if VFS directory entry (FENT_IS_DIR)
+	LD	A,(IX+FENT_FLAGS)
+	AND	FENT_IS_DIR
+	JR	Z,RFC_REG_FILE
+	LD	DE,STR_DIR_TAG
+	CALL	EMIT_BUDGET_STR
+	CALL	PAD_BUDGET_SPACES
+	CALL	SET_INV_OFF
+	POP	BC
+	RET
+RFC_REG_FILE:
 	LD	A,'.'
 	CALL	EMIT_BUDGET_CHAR
 	LD	B,3
@@ -1188,9 +1269,9 @@ RENDER_STAT_CELL:
 	CP	5
 	JR	Z,RSC_SEP
 	CP	6
-	JR	Z,RSC_R6
+	JP	Z,RSC_R6
 	CP	7
-	JR	Z,RSC_R7
+	JP	Z,RSC_R7
 	CP	8
 	JR	Z,RSC_SEP
 	CP	9
@@ -1204,6 +1285,15 @@ RENDER_STAT_CELL:
 RSC_R0:
 	LD	DE,STR_ST_DRV
 	CALL	EMIT_BUDGET_STR
+	LD	A,(IN_VFS_MODE)
+	OR	A
+	JR	Z,RSC_R0_CPM
+	LD	DE,STR_VFS_PFX
+	CALL	EMIT_BUDGET_STR
+	LD	DE,VFS_PATH
+	CALL	EMIT_BUDGET_STR
+	JR	RSC_END
+RSC_R0_CPM:
 	LD	A,(CUR_DRIVE)
 	ADD	A,'A'
 	CALL	EMIT_BUDGET_CHAR
@@ -1270,9 +1360,9 @@ RSC_END:
 ;==============================================================================
 HANDLE_VT100_SEQ:
 	CP	'['
-	RET	NZ
+	JP	NZ,FM_MAIN_LOOP
 	CALL	WAIT_KEY_BRIEF
-	RET	C
+	JP	C,FM_MAIN_LOOP
 	CP	'A'
 	JP	Z,ACT_NAV_UP
 	CP	'B'
@@ -1285,15 +1375,15 @@ HANDLE_VT100_SEQ:
 	JR	Z,HVS_PGUP
 	CP	'6'
 	JR	Z,HVS_PGDN
-	RET
+	JP	FM_MAIN_LOOP
 HVS_RIGHT:
 	LD	A,1
 	LD	(ACTIVE_PANE),A
-	RET
+	JP	FM_MAIN_LOOP
 HVS_LEFT:
 	XOR	A
 	LD	(ACTIVE_PANE),A
-	RET
+	JP	FM_MAIN_LOOP
 HVS_PGUP:
 	CALL	WAIT_KEY_BRIEF		; Consume '~'
 	JP	ACT_PGUP
@@ -1475,7 +1565,7 @@ ATS_CHK_BOT:
 ACT_ENTER:
 	LD	A,(ACTIVE_PANE)
 	OR	A
-	JP	NZ,ACT_VIEW_FILE
+	JR	NZ,AE_FILE_PANE
 	LD	A,(TREE_COUNT)
 	OR	A
 	JP	Z,FM_MAIN_LOOP
@@ -1486,14 +1576,64 @@ ACT_ENTER:
 	LD	DE,TREE_TABLE
 	ADD	HL,DE
 	LD	A,(HL)
-	LD	(CUR_DRIVE),A
 	INC	HL
-	LD	A,(HL)
+	LD	E,(HL)
+	CP	0FFH
+	JR	NZ,AE_TREE_CPM
+	; Select VFS volume root
+	LD	A,1
+	LD	(IN_VFS_MODE),A
+	LD	A,E
+	LD	(VFS_UNIT),A
+	LD	HL,VFS_PATH
+	LD	(HL),'/'
+	INC	HL
+	LD	(HL),0
+	CALL	SCAN_CUR_DIR
+	LD	A,1
+	LD	(ACTIVE_PANE),A
+	JP	FM_MAIN_LOOP
+AE_TREE_CPM:
+	LD	(CUR_DRIVE),A
+	LD	A,E
 	LD	(CUR_USER),A
+	XOR	A
+	LD	(IN_VFS_MODE),A
 	CALL	BUILD_TREE_NODES
 	CALL	SCAN_CUR_DIR
 	LD	A,1
 	LD	(ACTIVE_PANE),A
+	JP	FM_MAIN_LOOP
+
+AE_FILE_PANE:
+	LD	A,(IN_VFS_MODE)
+	OR	A
+	JP	Z,ACT_VIEW_FILE
+	LD	A,(FILE_COUNT)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+	LD	A,(FILE_CUR)
+	CALL	GET_FILE_PTR
+	PUSH	HL
+	POP	IX
+	LD	A,(IX+FENT_FLAGS)
+	AND	FENT_IS_DIR
+	JP	Z,ACT_VIEW_FILE
+	; Directory entry in VFS: ".." ascends, otherwise descend
+	LD	A,(IX+0)
+	CP	'.'
+	JR	NZ,AE_VFS_PUSH
+	LD	A,(IX+1)
+	CP	'.'
+	JR	NZ,AE_VFS_PUSH
+	CALL	VFS_PATH_POP
+	CALL	SCAN_CUR_DIR
+	JP	FM_MAIN_LOOP
+AE_VFS_PUSH:
+	PUSH	IX
+	POP	HL
+	CALL	VFS_PATH_PUSH
+	CALL	SCAN_CUR_DIR
 	JP	FM_MAIN_LOOP
 
 ;------------------------------------------------------------------------------
@@ -1724,12 +1864,45 @@ ACT_LOG_DRIVE:
 	OR	A
 	JP	Z,FM_MAIN_LOOP
 	CALL	TO_UPPER_A
+	; Check VFS volume switch ("VFS" or "U<0..7>")
+	CP	'V'
+	JR	Z,ALD_VFS
+	CP	'U'
+	JR	NZ,ALD_CPM
+ALD_VFS:
+	LD	B,A
+	LD	A,(VFS_AVAIL)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+	LD	A,B
+	CP	'U'
+	JR	NZ,ALD_VFS_GO
+	LD	A,(INPUT_BUF+1)
+	CP	'0'
+	JR	C,ALD_VFS_GO
+	CP	'8'
+	JR	NC,ALD_VFS_GO
+	SUB	'0'
+	LD	(VFS_UNIT),A
+ALD_VFS_GO:
+	LD	A,1
+	LD	(IN_VFS_MODE),A
+	LD	HL,VFS_PATH
+	LD	(HL),'/'
+	INC	HL
+	LD	(HL),0
+	CALL	BUILD_TREE_NODES
+	CALL	SCAN_CUR_DIR
+	JP	FM_MAIN_LOOP
+ALD_CPM:
 	CP	'A'
 	JP	C,FM_MAIN_LOOP
 	CP	'P'+1
 	JP	NC,FM_MAIN_LOOP
 	SUB	'A'
 	LD	(CUR_DRIVE),A
+	XOR	A
+	LD	(IN_VFS_MODE),A
 	; Optional user digits after drive letter (e.g. J1)
 	LD	HL,INPUT_BUF+1
 	LD	A,(HL)
@@ -1774,6 +1947,28 @@ ACT_EDIT_FILE:
 	LD	A,(FILE_COUNT)
 	OR	A
 	JP	Z,FM_MAIN_LOOP
+	LD	A,(IN_VFS_MODE)
+	OR	A
+	JR	Z,AEF_CPM
+	; VFS file edit via Host API +119 (A=1, B=VFS_UNIT, path in FAR_DMA)
+	LD	A,(FILE_CUR)
+	CALL	GET_FILE_PTR
+	PUSH	HL
+	POP	IX
+	LD	A,(IX+FENT_FLAGS)
+	AND	FENT_IS_DIR
+	JP	NZ,FM_MAIN_LOOP
+	CALL	BUILD_VFS_FULL_PATH
+	LD	A,(VFS_UNIT)
+	LD	B,A
+	LD	A,1			; A = 1 (VFS file)
+	CALL	HOST_OPEN_TARGET
+	JR	NC,AEF_OK
+	LD	DE,(FAR_DMA_PTR)
+	LD	C,26
+	CALL	HOST_BDOS
+	JP	FM_MAIN_LOOP
+AEF_CPM:
 	; Format "D<user>:NAME.EXT\0" into FAR_BDOS_DMA (Common RAM)
 	CALL	GET_FAR_PTRS
 	LD	DE,(FAR_DMA_PTR)
@@ -1814,6 +2009,9 @@ ACT_VIEW_FILE:
 	LD	A,(FILE_COUNT)
 	OR	A
 	JP	Z,FM_MAIN_LOOP
+	LD	A,(IN_VFS_MODE)
+	OR	A
+	JP	NZ,VFS_VIEW_FILE
 	LD	A,(CUR_USER)
 	LD	E,A
 	LD	C,32
@@ -2092,6 +2290,9 @@ RV_FOOTER:
 ; ACT_RENAME_FILE: Rename highlighted file via BDOS 23
 ;------------------------------------------------------------------------------
 ACT_RENAME_FILE:
+	LD	A,(IN_VFS_MODE)
+	OR	A
+	JP	NZ,FM_MAIN_LOOP
 	LD	A,(FILE_COUNT)
 	OR	A
 	JP	Z,FM_MAIN_LOOP
@@ -2130,6 +2331,9 @@ ACT_RENAME_FILE:
 ; ACT_DELETE_FILES: Delete tagged files (or highlighted file) with confirm
 ;------------------------------------------------------------------------------
 ACT_DELETE_FILES:
+	LD	A,(IN_VFS_MODE)
+	OR	A
+	JP	NZ,FM_MAIN_LOOP
 	LD	A,(FILE_COUNT)
 	OR	A
 	JP	Z,FM_MAIN_LOOP
@@ -2197,6 +2401,9 @@ ACM_START:
 	LD	A,(FILE_COUNT)
 	OR	A
 	JP	Z,FM_MAIN_LOOP
+	LD	A,(IN_VFS_MODE)
+	OR	A
+	JP	NZ,VFS_COPY_TO_CPM
 	LD	HL,INPUT_BUF
 	LD	B,12
 	CALL	PROMPT_LINE_MODAL
@@ -2977,12 +3184,480 @@ HOST_OPEN_TARGET:
 	PUSH	IX
 	PUSH	IY
 	LD	HL,(HOST_API_PTR)
+	PUSH	BC
 	LD	BC,OFF_OPEN_TARGET
 	ADD	HL,BC
+	POP	BC
 	CALL	CALL_HL
 	POP	IY
 	POP	IX
 	RET
+
+HOST_VFS_EXEC:
+	PUSH	IX
+	PUSH	IY
+	LD	HL,(HOST_API_PTR)
+	PUSH	BC
+	LD	BC,OFF_VFS_EXEC
+	ADD	HL,BC
+	POP	BC
+	CALL	CALL_HL
+	POP	IY
+	POP	IX
+	RET
+
+;==============================================================================
+; Phase 2: VFS-Provider-Agnostic Subsystem (via Host API +101 TRAMP_VFS_EXEC)
+;==============================================================================
+PROBE_VFS_PROVIDER:
+	; Query default HBIOS unit via VFS_CMD_GET_DEF_UNIT (8)
+	CALL	ZERO_VFS_PKT
+	LD	A,8			; VFS_CMD_GET_DEF_UNIT
+	LD	(VFS_PKT+0),A
+	LD	A,0FFH
+	LD	(VFS_PKT+1),A
+	LD	DE,VFS_PKT
+	CALL	HOST_VFS_EXEC
+	RET	C
+	LD	A,(VFS_PKT+2)		; status
+	OR	A
+	RET	NZ
+	LD	A,1
+	LD	(VFS_AVAIL),A
+	LD	A,(VFS_PKT+1)
+	CP	8
+	JR	C,PVP_SETU
+	XOR	A
+PVP_SETU:
+	LD	(VFS_UNIT),A
+	RET
+
+ZERO_VFS_PKT:
+	LD	HL,VFS_PKT
+	LD	B,16
+	XOR	A
+ZVP_LP:
+	LD	(HL),A
+	INC	HL
+	DJNZ	ZVP_LP
+	RET
+
+;------------------------------------------------------------------------------
+; SCAN_VFS_DIR: Enumerate VFS directory at VFS_PATH into FILE_TABLE
+;------------------------------------------------------------------------------
+SCAN_VFS_DIR:
+	XOR	A
+	LD	(FILE_COUNT),A
+	LD	(FILE_CUR),A
+	LD	(FILE_TOP),A
+	LD	HL,0
+	LD	(TOTAL_KB),HL
+	LD	(TAG_COUNT),HL
+	LD	(TAG_KB),HL
+
+	; Copy VFS_PATH into Common RAM FAR_BDOS_DMA
+	CALL	GET_FAR_PTRS
+	LD	HL,VFS_PATH
+	LD	DE,(FAR_DMA_PTR)
+	CALL	COPY_ZSTR_HL_DE
+
+	; Issue VFS_CMD_LIST_DIR (1) -> bounced via DIR_NAMES_BUF into VIEW_BUF
+	CALL	ZERO_VFS_PKT
+	LD	A,1			; VFS_CMD_LIST_DIR
+	LD	(VFS_PKT+0),A
+	LD	A,(VFS_UNIT)
+	LD	(VFS_PKT+1),A
+	LD	HL,(FAR_DMA_PTR)
+	LD	(VFS_PKT+4),HL		; path
+	LD	HL,VIEW_BUF
+	LD	(VFS_PKT+6),HL		; buffer (Far RAM -> bounced)
+	LD	HL,MAX_FILES
+	LD	(VFS_PKT+8),HL		; buffer_size (max entries)
+	LD	DE,VFS_PKT
+	CALL	HOST_VFS_EXEC
+	RET	C
+	LD	A,(VFS_PKT+2)
+	OR	A
+	RET	NZ
+	LD	HL,(VFS_PKT+10)		; count
+	LD	A,H
+	OR	L
+	RET	Z
+	LD	A,L
+	CP	MAX_FILES
+	JR	C,SVD_CNT_OK
+	LD	A,MAX_FILES
+SVD_CNT_OK:
+	LD	B,A			; B = remaining 13B records
+	LD	HL,VIEW_BUF		; HL -> current 13B VFS record
+SVD_LOOP:
+	PUSH	BC
+	PUSH	HL
+	; Copy 8-char name + 3-char ext into TMP_NAME (skip sep at +8)
+	LD	DE,TMP_NAME
+	LD	BC,8
+	LDIR
+	LD	A,(HL)			; +8: '/' = dir, '.' = file
+	INC	HL
+	PUSH	AF
+	LD	BC,3
+	LDIR
+	POP	AF
+	CP	'/'
+	JR	Z,SVD_IS_DIR
+	; Regular file: check FILTER_FCB wildcard match
+	CALL	VFS_MATCH_FILTER
+	JR	C,SVD_SKIP
+	XOR	A
+	JR	SVD_ADD
+SVD_IS_DIR:
+	LD	A,FENT_IS_DIR
+SVD_ADD:
+	LD	(TMP_FLAGS),A
+	LD	A,(FILE_COUNT)
+	CP	MAX_FILES
+	JR	NC,SVD_SKIP
+	CALL	GET_FILE_PTR		; HL -> new FILE_ENTRY
+	EX	DE,HL
+	LD	HL,TMP_NAME
+	LD	BC,11
+	LDIR
+	LD	A,(TMP_FLAGS)
+	LD	(DE),A			; +11: flags
+	INC	DE
+	LD	B,6
+	XOR	A
+SVD_Z6:
+	LD	(DE),A
+	INC	DE
+	DJNZ	SVD_Z6
+	LD	A,(FILE_COUNT)
+	INC	A
+	LD	(FILE_COUNT),A
+SVD_SKIP:
+	POP	HL
+	LD	DE,13
+	ADD	HL,DE
+	POP	BC
+	DJNZ	SVD_LOOP
+	JP	SORT_FILES
+
+; Match TMP_NAME (11B) against FILTER_FCB (11B, '?' wildcard). CY=1 mismatch.
+VFS_MATCH_FILTER:
+	LD	HL,TMP_NAME
+	LD	DE,FILTER_FCB
+	LD	B,11
+VMF_LP:
+	LD	A,(DE)
+	CP	'?'
+	JR	Z,VMF_OK
+	CP	(HL)
+	JR	NZ,VMF_NO
+VMF_OK:
+	INC	HL
+	INC	DE
+	DJNZ	VMF_LP
+	OR	A
+	RET
+VMF_NO:
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; VFS_PATH_PUSH: Append trimmed 8-char dir name at HL to VFS_PATH
+;------------------------------------------------------------------------------
+VFS_PATH_PUSH:
+	PUSH	HL
+	LD	DE,VFS_PATH
+VPP_END:
+	LD	A,(DE)
+	OR	A
+	JR	Z,VPP_AT_END
+	INC	DE
+	JR	VPP_END
+VPP_AT_END:
+	; Add '/' unless VFS_PATH is already "/"
+	DEC	DE
+	LD	A,(DE)
+	INC	DE
+	CP	'/'
+	JR	Z,VPP_CPY
+	LD	A,'/'
+	LD	(DE),A
+	INC	DE
+VPP_CPY:
+	POP	HL
+	LD	B,8
+VPP_LP:
+	LD	A,(HL)
+	CP	' '
+	JR	Z,VPP_DONE
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	VPP_LP
+VPP_DONE:
+	XOR	A
+	LD	(DE),A
+	RET
+
+;------------------------------------------------------------------------------
+; VFS_PATH_POP: Ascend one directory level in VFS_PATH (stops at "/")
+;------------------------------------------------------------------------------
+VFS_PATH_POP:
+	LD	HL,VFS_PATH
+	LD	DE,VFS_PATH		; Last '/' pointer
+VPO_SCAN:
+	LD	A,(HL)
+	OR	A
+	JR	Z,VPO_CUT
+	CP	'/'
+	JR	NZ,VPO_NX
+	LD	D,H
+	LD	E,L
+VPO_NX:
+	INC	HL
+	JR	VPO_SCAN
+VPO_CUT:
+	; If last '/' is at VFS_PATH[0], keep "/"
+	LD	HL,VFS_PATH
+	OR	A
+	SBC	HL,DE
+	JR	NZ,VPO_TRUNC
+	INC	DE
+VPO_TRUNC:
+	XOR	A
+	LD	(DE),A
+	RET
+
+;------------------------------------------------------------------------------
+; BUILD_VFS_FULL_PATH: Format VFS_PATH + "/" + FILE_ENTRY(HL) into FAR_DMA_PTR
+;------------------------------------------------------------------------------
+BUILD_VFS_FULL_PATH:
+	PUSH	HL			; Save FILE_ENTRY ptr
+	CALL	GET_FAR_PTRS
+	LD	HL,VFS_PATH
+	LD	DE,(FAR_DMA_PTR)
+	CALL	COPY_ZSTR_HL_DE		; DE -> NUL terminator
+	DEC	DE
+	LD	A,(DE)
+	INC	DE
+	CP	'/'
+	JR	Z,BVFP_FN
+	LD	A,'/'
+	LD	(DE),A
+	INC	DE
+BVFP_FN:
+	POP	HL			; HL -> FILE_ENTRY
+	CALL	WRITE_FNAME_TO_DE
+	XOR	A
+	LD	(DE),A
+	RET
+
+COPY_ZSTR_HL_DE:
+	LD	A,(HL)
+	LD	(DE),A
+	OR	A
+	RET	Z
+	INC	HL
+	INC	DE
+	JR	COPY_ZSTR_HL_DE
+
+;------------------------------------------------------------------------------
+; VFS_VIEW_FILE: Read up to 3,072 bytes from VFS file into VIEW_BUF & display
+;------------------------------------------------------------------------------
+VFS_VIEW_FILE:
+	LD	A,(FILE_CUR)
+	CALL	GET_FILE_PTR
+	PUSH	HL
+	POP	IX
+	LD	A,(IX+FENT_FLAGS)
+	AND	FENT_IS_DIR
+	JP	NZ,FM_MAIN_LOOP
+	CALL	BUILD_VFS_FULL_PATH
+	CALL	ZERO_VFS_PKT
+	LD	A,5			; VFS_CMD_OPEN_FILE
+	LD	(VFS_PKT+0),A
+	LD	A,(VFS_UNIT)
+	LD	(VFS_PKT+1),A
+	LD	HL,(FAR_DMA_PTR)
+	LD	(VFS_PKT+4),HL
+	LD	DE,VFS_PKT
+	CALL	HOST_VFS_EXEC
+	JP	C,FM_MAIN_LOOP
+	LD	A,(VFS_PKT+2)
+	OR	A
+	JP	NZ,FM_MAIN_LOOP
+
+	LD	HL,VIEW_BUF
+	LD	B,24
+VVF_RD:
+	PUSH	BC
+	PUSH	HL
+	CALL	ZERO_VFS_PKT
+	LD	A,6			; VFS_CMD_READ_CHUNK
+	LD	(VFS_PKT+0),A
+	LD	A,(VFS_UNIT)
+	LD	(VFS_PKT+1),A
+	LD	HL,(FAR_DMA_PTR)
+	LD	(VFS_PKT+6),HL
+	LD	HL,128
+	LD	(VFS_PKT+8),HL
+	LD	DE,VFS_PKT
+	CALL	HOST_VFS_EXEC
+	POP	DE			; DE -> VIEW_BUF dest
+	POP	BC
+	JR	C,VVF_EOF
+	LD	HL,(VFS_PKT+10)		; bytes read
+	LD	A,H
+	OR	L
+	JR	Z,VVF_EOF
+	PUSH	BC
+	LD	B,H
+	LD	C,L
+	LD	HL,(FAR_DMA_PTR)
+	LDIR
+	EX	DE,HL			; HL -> updated VIEW_BUF ptr
+	POP	BC
+	DJNZ	VVF_RD
+VVF_EOF:
+	PUSH	HL
+	CALL	ZERO_VFS_PKT
+	LD	A,7			; VFS_CMD_CLOSE_FILE
+	LD	(VFS_PKT+0),A
+	LD	A,(VFS_UNIT)
+	LD	(VFS_PKT+1),A
+	LD	DE,VFS_PKT
+	CALL	HOST_VFS_EXEC
+	POP	HL
+	LD	DE,VIEW_BUF
+	OR	A
+	SBC	HL,DE
+	LD	(VIEW_LEN),HL
+	XOR	A
+	LD	(VIEW_HEX),A
+	LD	HL,0
+	LD	(VIEW_OFF),HL
+	JP	AVF_LOOP
+
+;------------------------------------------------------------------------------
+; VFS_COPY_TO_CPM: Stream highlighted VFS file -> CP/M (CUR_DRIVE, CUR_USER)
+;------------------------------------------------------------------------------
+VFS_COPY_TO_CPM:
+	LD	A,(IS_MOVE_OP)
+	OR	A
+	JP	NZ,FM_MAIN_LOOP		; Move not supported from VFS
+	LD	A,(FILE_CUR)
+	CALL	GET_FILE_PTR
+	PUSH	HL
+	POP	IX
+	LD	A,(IX+FENT_FLAGS)
+	AND	FENT_IS_DIR
+	JP	NZ,FM_MAIN_LOOP
+	LD	DE,STR_PRM_COPY
+	LD	HL,INPUT_BUF
+	LD	B,12
+	CALL	PROMPT_LINE_MODAL
+	JP	C,FM_MAIN_LOOP
+	LD	A,(INPUT_BUF)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+
+	; Open VFS source
+	LD	A,(FILE_CUR)
+	CALL	GET_FILE_PTR
+	CALL	BUILD_VFS_FULL_PATH
+	CALL	ZERO_VFS_PKT
+	LD	A,5			; VFS_CMD_OPEN_FILE
+	LD	(VFS_PKT+0),A
+	LD	A,(VFS_UNIT)
+	LD	(VFS_PKT+1),A
+	LD	HL,(FAR_DMA_PTR)
+	LD	(VFS_PKT+4),HL
+	LD	DE,VFS_PKT
+	CALL	HOST_VFS_EXEC
+	JP	C,FM_MAIN_LOOP
+	LD	A,(VFS_PKT+2)
+	OR	A
+	JP	NZ,FM_MAIN_LOOP
+
+	; Create CP/M destination on (CUR_DRIVE, CUR_USER)
+	LD	A,(CUR_USER)
+	LD	E,A
+	LD	C,32
+	CALL	HOST_BDOS
+	LD	A,(CUR_DRIVE)
+	INC	A
+	LD	(DST_FCB),A
+	LD	DE,DST_FCB+1
+	LD	HL,INPUT_BUF
+	CALL	PARSE_83_TO_DE
+	LD	HL,DST_FCB+12
+	LD	B,24
+	XOR	A
+VCTC_ZD:
+	LD	(HL),A
+	INC	HL
+	DJNZ	VCTC_ZD
+	LD	HL,DST_FCB
+	LD	C,19			; BDOS Delete
+	CALL	BDOS_LOCAL_FCB
+	LD	HL,DST_FCB
+	LD	C,22			; BDOS Make
+	CALL	BDOS_LOCAL_FCB
+	CP	0FFH
+	JR	Z,VCTC_CLS_VFS
+
+VCTC_LP:
+	CALL	ZERO_VFS_PKT
+	LD	A,6			; VFS_CMD_READ_CHUNK
+	LD	(VFS_PKT+0),A
+	LD	A,(VFS_UNIT)
+	LD	(VFS_PKT+1),A
+	LD	HL,(FAR_DMA_PTR)
+	LD	(VFS_PKT+6),HL
+	LD	HL,128
+	LD	(VFS_PKT+8),HL
+	LD	DE,VFS_PKT
+	CALL	HOST_VFS_EXEC
+	JR	C,VCTC_DONE
+	LD	HL,(VFS_PKT+10)		; bytes read
+	LD	A,H
+	OR	L
+	JR	Z,VCTC_DONE
+	; Pad partial record (< 128B) with 0x1A (CP/M EOF)
+	LD	A,L
+	CP	128
+	JR	NC,VCTC_WR
+	LD	B,A
+	LD	A,128
+	SUB	B
+	LD	B,A
+	LD	DE,(FAR_DMA_PTR)
+	ADD	HL,DE
+VCTC_PAD:
+	LD	(HL),1AH
+	INC	HL
+	DJNZ	VCTC_PAD
+VCTC_WR:
+	LD	HL,DST_FCB
+	LD	C,21			; BDOS Write Sequential
+	CALL	BDOS_LOCAL_FCB
+	OR	A
+	JR	Z,VCTC_LP
+VCTC_DONE:
+	LD	HL,DST_FCB
+	LD	C,16			; BDOS Close
+	CALL	BDOS_LOCAL_FCB
+VCTC_CLS_VFS:
+	CALL	ZERO_VFS_PKT
+	LD	A,7			; VFS_CMD_CLOSE_FILE
+	LD	(VFS_PKT+0),A
+	LD	A,(VFS_UNIT)
+	LD	(VFS_PKT+1),A
+	LD	DE,VFS_PKT
+	CALL	HOST_VFS_EXEC
+	JP	FM_MAIN_LOOP
 
 CALL_HL:
 	JP	(HL)
@@ -3010,6 +3685,10 @@ STR_STAT_PFX:	DB	" | FILEMGR.PRL    | ",0
 STR_GEOM_80:	DB	" 80x24",0
 STR_GEOM_120:	DB	"120x40",0
 STR_STAT_MID:	DB	" | CP/M  | ^K: Keys        | Files:",0
+STR_STAT_VFS:	DB	" | VFS   | ^K: Keys        | Files:",0
+STR_VFS_PFX:	DB	"VFS:",0
+STR_TREE_VFS:	DB	" VFS:U",0
+STR_DIR_TAG:	DB	"      <DIR>    ",0
 STR_STAT_FLS:	DB	" Tag:",0
 STR_STAT_TAG:	DB	" | ",0
 STR_KB_SFX:	DB	" KB  ",0
@@ -3095,6 +3774,11 @@ PLM_BUF:	DW	0
 PLM_MAX:	DB	0
 PLM_LEN:	DB	0
 PLM_ROW:	DW	0
+IN_VFS_MODE:	DB	0
+VFS_AVAIL:	DB	0
+VFS_UNIT:	DB	0
+VFS_PKT:	DS	16
+VFS_PATH:	DS	64
 
 FILTER_STR:	DS	16
 FILTER_FCB:	DS	11
