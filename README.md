@@ -630,92 +630,144 @@ make run
    ```
 3. Re-open Minicom and run `J>SE`.
 
-### 3. Virtual Disk Drive via 2nd RC2014 UART (RomWBW CP/NET 1.2)
+### 3. Virtual Disk Drive via Serial B (RC2014 / SC131 CP/NET 1.2 & `CPNET.PRL`)
 
-RomWBW ships a pre-built **CP/NET 1.2 serial client** (`CPN12SER.LBR` in User
-Area 4) whose `SNIOS.SPR` talks to HBIOS Char Unit 1 (the 2nd RC2014 UART:
-`SIO1:` / `ASCI1:`). A zero-dependency Python CP/NET 1.2 server in this
-repository exposes any Linux host directory as CP/M virtual drive `K:` for
-fast batch file transfers and bidirectional artifact extraction without tying
-up the primary console.
+A zero-dependency Python CP/NET 1.2 server in this repository
+(`tests/hil/cpnet_server.py`) exposes any Linux host directory over the 2nd
+UART (HBIOS Char Unit 1: `ASCI1:` on SC131, `SIO1:` on RC2014). Two client
+modes are supported on Serial B — **use one at a time** (do not load both
+simultaneously):
 
-#### Hardware & Port Wiring
-* **Port A (Console)**: `/dev/ttyACM0` (or `tcp://<host>:7001`), `115200 8N1`,
-  RTR/CTS hardware flow control (HBIOS Char 0).
-* **Port B (Virtual Disk)**: `/dev/ttyACM1` (or `tcp://<host>:7002`),
-  `115200 8N1`, RTR/CTS hardware flow control (HBIOS Char 1).
-* For remote or containerized access, run the dual-UART TCP bridge on the host
-  attached to the RC2014:
+| Mode | Client | TPA Impact | Use Case |
+| :--- | :--- | :--- | :--- |
+| **Mode A** | `CPN12SER.LBR` | `0xC900` (reboot for SE) | Shell `PIP` / `K:` |
+| **Mode B** | `CPNET.PRL` | **0 B** (`8 KB` Far RAM) | In-editor Open/Save |
+
+#### Hardware & Port Wiring (SC131 & RC2014)
+* **Serial A (Console, HBIOS Char 0 — `ASCI0:` / `SIO0:`)**:
+  `/dev/ttyUSB0` on SC131 (or `/dev/ttyACM0`, `tcp://<host>:7001`),
+  `115200 8N1`, RTR/CTS hardware flow control.
+  ```bash
+  minicom -b 115200 -D /dev/ttyUSB0
+  ```
+* **Serial B (CP/NET Link, HBIOS Char 1 — `ASCI1:` / `SIO1:`)**:
+  `/dev/ttyUSB1` on SC131 (or `/dev/ttyACM1`, `tcp://<host>:7002`),
+  `115200 8N1`, RTR/CTS hardware flow control.
+* Verify RomWBW detects both serial ports at boot (`ASCI0:` = Unit 0,
+  `ASCI1:` = Unit 1 on SC131; `SIO0:` / `SIO1:` on RC2014).
+* For remote or containerized access, run the dual-UART TCP bridge on the host:
   ```bash
   python3 tools/hil_serial_bridge.py \
-      --port-a /dev/ttyACM0 --tcp-a 7001 \
-      --port-b /dev/ttyACM1 --tcp-b 7002
+      --port-a /dev/ttyUSB0 --tcp-a 7001 \
+      --port-b /dev/ttyUSB1 --tcp-b 7002
   ```
 
-#### Step 1: One-Time RomWBW CP/NET Client Extraction (RC2014)
-On the RC2014 console (Port A), extract `CPN12SER.LBR` from User Area 4 onto
-`A0:` using RomWBW's `NULU` utility:
-```text
-A>NULU 4:CPN12SER
--READY A0:>-E *.*
--Extract members A0:>-X
-A>DIR CPNET*.*
-```
-This installs `CPNETLDR.COM`, `NDOS.SPR`, `SNIOS.SPR`, `LOGIN.COM`,
-`NETWORK.COM`, `LOCAL.COM`, `LOGOFF.COM`, and `CPNETSTS.COM` on `A0:`.
-
-#### Step 2: Start the Host CP/NET Virtual Disk Server (Linux)
-Serve a local host directory (containing uppercase CP/M 8.3 filenames such as
-`SE.COM`, `SEC.COM`, `*.PRL`, `*.OVL`, or test documents):
+#### Step 1: Start the Host CP/NET Virtual Disk Server (Linux, Serial B)
+Both **Mode A** (original CP/NET driver) and **Mode B** (`CPNET.PRL`) talk to
+the same Python CP/NET 1.2 server on Serial B. Serve any local directory
+containing uppercase CP/M 8.3 filenames:
 ```bash
-# Direct USB-UART connection on Port B:
-.venv/bin/python -m tests.hil.cpnet_server \
-    --root /path/to/share --endpoint /dev/ttyACM1
+# SC131 / RC2014 direct USB-UART on Serial B (/dev/ttyUSB1):
+python3 -m tests.hil.cpnet_server \
+    --root /path/to/share --endpoint /dev/ttyUSB1 --baud 115200
 
 # Or via hil_serial_bridge.py TCP Port B:
-.venv/bin/python -m tests.hil.cpnet_server \
+python3 -m tests.hil.cpnet_server \
     --root /path/to/share --endpoint tcp://172.19.0.1:7002
 ```
+(If using a project virtualenv, substitute `.venv/bin/python` for `python3`.
+Ensure no other terminal program such as `minicom` holds `/dev/ttyUSB1`.)
 Press `Ctrl+C` when finished to stop the server cleanly.
 
-#### Step 3: Mount Drive `K:` and Copy Files (RC2014)
-On the RC2014 console (Port A):
-```text
-A>CPNETLDR
-A>LOGIN
-A>NETWORK K:=A:
-A>DIR K:
-A>J:
-J>A:PIP J:SE.COM=K:SE.COM[V]
-J>A:PIP J:PLUGIN.PRL=K:PLUGIN.PRL[V]
-```
-To copy files back from the RC2014 CompactFlash (`J:`) to the Linux host
-directory (`K:`):
-```text
-J>A:PIP K:OUT.TXT=J:OUT.TXT
-```
+#### Mode A: Original RomWBW CP/NET 1.2 Driver (`CPN12SER.LBR`)
+1. **One-Time Client Extraction (SC131 / RC2014 Console on Serial A)**:
+   Extract `CPN12SER.LBR` from RomWBW User Area 4 onto `A0:` using `NULU`:
+   ```text
+   A>NULU 4:CPN12SER
+   -READY A0:>-E *.*
+   -Extract members A0:>-X
+   A>DIR CPNET*.*
+   ```
+   This installs `CPNETLDR.COM`, `NDOS.SPR`, `SNIOS.SPR`, `LOGIN.COM`,
+   `NETWORK.COM`, `LOCAL.COM`, `LOGOFF.COM`, and `CPNETSTS.COM` on `A0:`.
+2. **Mount Drive `K:` and Copy Files**:
+   With `cpnet_server` running on `/dev/ttyUSB1`:
+   ```text
+   A>CPNETLDR
+   A>LOGIN
+   A>NETWORK K:=A:
+   A>DIR K:
+   A>J:
+   J>A:PIP J:SE.COM=K:SE.COM[V]
+   J>A:PIP J:PLUGIN.PRL=K:PLUGIN.PRL[V]
+   J>A:PIP J:CPNET.PRL=K:CPNET.PRL[V]
+   ```
+   To copy files back from local storage (`J:`) to the Linux host (`K:`):
+   ```text
+   J>A:PIP K:OUT.TXT=J:OUT.TXT
+   ```
+3. **Detach & Reboot Before Running `SE.COM` / `SEC.COM`**:
+   `CPNETLDR` loads `NDOS.SPR` + `SNIOS.SPR` resident below BDOS, lowering
+   CP/M 2.2 TPA from `0xD800` to `0xC900`. Because `SE.COM` (`0xCB00`) and
+   `SEC.COM` (`0xCF7E`) require full `0xD800` TPA, detach and reset CP/M 2.2
+   before launching the editor:
+   ```text
+   J>A:LOCAL K:
+   J>A:LOGOFF
+   ```
+   Then reset the board into clean CP/M 2.2 before running `SE` or `SEC`.
+   (Avoid `A:NETDOWN` unless powering off; RomWBW `NETDOWN` halts waiting for
+   a hardware reset.)
 
-#### Step 4: Detach & Restore Full `0xD800` TPA Before Running `SE.COM`
-`CPNETLDR` loads `NDOS.SPR` + `SNIOS.SPR` resident below BDOS, reducing CP/M
-2.2 TPA from `0xD800` to `0xC900`. Because `SE.COM` (`0xCB00`) and `SEC.COM`
-(`0xCEFC`) require full `0xD800` TPA, detach `K:` and reset CP/M 2.2 after
-copying files onto `J:`:
-```text
-J>A:LOCAL K:
-J>A:LOGOFF
-```
-Then reset/reboot the RC2014 into CP/M 2.2 (`SUBMIT SE.SUB`) and launch `SE`
-or `SEC` on `J:` with full TPA headroom. (Avoid running `A:NETDOWN` unless
-powering off, as RomWBW `NETDOWN` halts waiting for a hardware reset.)
+#### Mode B: `CPNET.PRL` In-Editor Virtual Disk Plugin (Zero TPA Overhead)
+`CPNET.PRL` is a clean-room `8 KB` Far RAM CP/NET 1.2 client that talks
+directly to HBIOS Char Unit 1 (`ASCI1:` / `SIO1:`) via Host API `+116`
+(`TRAMP_HBIOS`). It requires **no `CPNETLDR`**, **no `NDOS.SPR`/`SNIOS.SPR`**,
+and **no reboot**.
 
-#### Step 5: Automated HIL Runners with `--transport cpnet`
-HIL test runners support `--transport cpnet` (in addition to the default
-`--transport xmodem`), automatically staging binaries over Port B `K:`,
-restoring full `0xD800` TPA via PDU reboot, and pulling outputs back for
-SHA-256 verification:
+1. **Stage Plugin & Configure `PLUGIN.CFG`**:
+   Copy `SE.COM`, `PLUGIN.PRL`, and `CPNET.PRL` onto the working drive (e.g.,
+   via Mode A `PIP` or XMODEM). Add `CPNET.PRL` to `PLUGIN.CFG` as `DYNAMIC`
+   (or load it on demand from the `Ctrl+P` Plugin Manager):
+   ```text
+   SLOT0=CPNET.PRL,DYNAMIC
+   ```
+2. **Start `cpnet_server` on Serial B (`/dev/ttyUSB1`)** (see Step 1 above).
+3. **Launch `SE.COM` (or `SEC.COM`) on Serial A (`/dev/ttyUSB0`)**:
+   Ensure `CPNETLDR` is **not** loaded (if resident CP/NET is detected via
+   `BDOS FNC 12`, `CPNET.PRL` aborts safely with a modal notice to prevent
+   UART 1 contention).
+   ```text
+   J>SE
+   ```
+4. **Open the `CPNET:` Browser**:
+   Press `Ctrl+P` and select `CPNET`. The plugin drains stale RX bytes,
+   performs CP/NET `LOGIN` (`FNC 64`), and lists the host directory under the
+   `CPNET:` virtual namespace:
+   * `Up`/`Down`/`Left`/`Right`: Select file in the host directory grid.
+   * `Enter`: Open selected host file directly into `SE.COM` / `SEC.COM`.
+   * `S`: Save the active editor document to the host (`CPNET:<FILENAME>`).
+   * `D`: Delete the selected host file (with confirmation prompt).
+   * `R`: Rename the selected host file.
+   * `F5` / `L`: Refresh the host directory listing.
+   * `ESC`: Send `LOGOFF` (`FNC 65`), unload Far RAM (`DYNAMIC`), and return.
+5. **Optional Config (`[C]` in `Ctrl+P` Plugin Manager)**:
+   Defaults to HBIOS Char Unit `1` (`ASCI1:` / `SIO1:`), Server ID `00h`,
+   Client ID `FFh`, and `2s` handshake timeout. Unit `0` (active console) is
+   automatically blocked to prevent binary frames on Serial A.
+
+#### Automated HIL Runners with `--transport cpnet`
+HIL test runners support `--transport cpnet` (in addition to XMODEM),
+automatically staging binaries over Port B `K:`, restoring full `0xD800` TPA
+via PDU reboot, and pulling outputs back for SHA-256 verification:
 ```bash
 # Dedicated CP/NET deploy + 46 KB SHA-256 pull + SE.COM launch smoke test:
 python3 tests/hil/test_cpnet_deploy_smoke.py
+
+# CPNET.PRL live RC2014 plugin verification suites:
+python3 tests/hil/test_cpnet_plugin_hil.py
+python3 tests/hil/test_cpnet_large_file_hil.py
+python3 tests/hil/test_cpnet_full_verification_hil.py
 
 # Any Tier 3/4/5/7/8 HIL runner via CP/NET virtual disk:
 python3 tests/hil/test_tier3_smoke.py --transport cpnet
@@ -724,7 +776,7 @@ python3 tests/hil/test_tier5_plugins.py --transport cpnet
 python3 tests/hil/test_tier7_plugin_lifecycle.py --transport cpnet
 python3 tests/hil/test_tier8_plugins_deep.py --transport cpnet
 
-# Offline loopback protocol unit tests (no RC2014 hardware required):
+# Offline loopback protocol unit tests (no hardware required):
 python3 tests/test_hil_cpnet_protocol.py
 ```
 
