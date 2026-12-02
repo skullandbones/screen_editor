@@ -77,9 +77,10 @@ class SerialBridgeChannel(threading.Thread):
         try:
             self._server_sock.bind((self.bind_host, self.tcp_port))
             self._server_sock.listen(1)
+            fc_label = "RTR/CTS" if self.rtscts else "no-flow-ctrl"
             print(f"[+] [{self.channel_name}] Listening on "
                   f"{self.bind_host}:{self.tcp_port} -> {self.serial_dev} "
-                  f"({self.baudrate} bps, RTR/CTS)", flush=True)
+                  f"({self.baudrate} bps, {fc_label})", flush=True)
         except Exception as exc:
             print(f"[-] [{self.channel_name}] Failed to bind socket on port "
                   f"{self.tcp_port}: {exc}", flush=True)
