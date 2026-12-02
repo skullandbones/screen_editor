@@ -911,16 +911,8 @@ LPBN_SECTOR_LOOP:
 LPBN_SECTOR_EOF:
 LPBN_SECTORS_DONE:
 	IFDEF TARGET_NEXT_CPM
-	; Check if plugin is PRL (LOAD_ADDR == 0) and purely in Far RAM
-	LD HL,(LINE_STORAGE + 4096 + 7)
-	LD A,H
-	OR L
-	JR NZ,LPBN_NO_FAR_RELOC
-	LD A,(LINE_STORAGE + 4096 + 28)
-	BIT 0,A
-	JR NZ,LPBN_NO_FAR_RELOC		; TPA plugin relocated at exec time
-
-	; Compute physical page for (LOAD_FAR_BANK, LOAD_BASE_PAGE)
+	; Compute physical page for (LOAD_FAR_BANK, LOAD_BASE_PAGE) and
+	; relocate Far-only PRL payload to Slot 3 (0x6100) using Far header.
 	LD A,(LOAD_FAR_BANK)
 	ADD A,A
 	ADD A,A
@@ -932,9 +924,7 @@ LPBN_SECTORS_DONE:
 	AND 07H
 	ADD A,C
 	ADD A,NEXT_FAR_RAM_BASE_PAGE
-	LD BC,(LINE_STORAGE + 4096 + 1)		; BC = PROG_SIZE
 	CALL NEXT_RELOCATE_FAR_PRL
-LPBN_NO_FAR_RELOC:
 	ENDIF
 	; Files opened read-only must not be closed via BDOS 16; doing so
 	; triggers BDOS invalid drive errors on CP/M 3 (NextCPM).

@@ -1569,11 +1569,27 @@ have been resolved and archived.
       2. Running `SE_NEXT C:SAMPLE.TXT` (`tests/test_next_cpm_open_c_drive.py`
          Step 5) stalls indefinitely on a blank screen with the green cursor
          at `(0, 0)` without displaying file text.
-    - *Required Fix*: Bisect commits between `d5e46fa` and `e5d4294`
-      (`d2883e1`, `24e3971`, `1f4fef9`, `917067e`) to pinpoint the exact
-      regression, restore clean `SE_NEXT.COM` startup and `C:` file open,
-      and verify both `tests/test_next_cpm_open_c_drive.py` and
-      `tests/test_nextcpm_regression.py` pass end-to-end.
+    - *Progress (Partial Fix Applied)*:
+      - Fixed `NEXT_MAP_SLOT3_PAGE_A` / `NEXT_RESTORE_SLOT3_PAGE11` in
+        `src/hal/next_cpm/hal_nextcpm_memory.asm` to preserve `BC` and restore
+        TPA Bank 1 pages `0x03` / `0x01` (instead of CP/M System Bank 0 pages
+        `0x0B` / `0x09`).
+      - Updated `NEXT_RELOCATE_FAR_PRL` to read `LOAD_ADDR`, `CAPS`, and
+        `PROG_SIZE` from the intact Far RAM PRL header at `0x6000` (fixing
+        corrupted `LINE_STORAGE + 4096` header reads in `LOAD_PLUGIN_BY_NAME`),
+        and added bitmap loading + Slot 3 relocation for `PLUGIN.PRL` in
+        `ENSURE_PLUGIN_MGR_LOADED`.
+      - Updated `NEXT_BNKCALL`, `NEXT_BNKSEL`, and `TRAMP_NEXTCPM_USERF` in
+        `src/core/plugin_tramp.asm` to keep `DI` while Far RAM is mapped in
+        Slot 3 so NextCPM's 50 Hz IM1 ISR cannot unmap the active plugin.
+      - Verified: `SE_NEXT` with `PLUGIN.PRL` now renders the full Splash
+        Screen (`Plugin System : [Operational]`) without crashing, and
+        `SE_NEXT C:SAMPLE.TXT` opens the full 80x24 editor and status bar
+        (`U2:SAMPLE.TXT`) without stalling or crashing.
+    - *Remaining Work*: Debug why `NEXTFS.PRL` `DOS_OPEN` in `VFS_LOAD_FILE`
+      returns empty (`Line 1/1 Col 0`) for `C:SAMPLE.TXT`, then re-run
+      `tests/test_next_cpm_open_c_drive.py` and all 16 steps of
+      `tests/test_nextcpm_regression.py`.
 
 ### 2.3 Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)
 - **Target Platform**: NextZXOS / ESXDOS standalone browser executable and
