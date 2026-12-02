@@ -672,6 +672,7 @@ int plugin_exec_slot(uint8_t slot, uint8_t action)
     }
 
     if (res == SE_PLUGIN_DOC_MOD) {
+        g_is_splash_screen = 0;
         g_need_screen_render = 1;
         g_need_status_render = 1;
     } else if (res == SE_PLUGIN_LINE_MOD) {
