@@ -54,7 +54,7 @@ NEXTCPM_INIT_DRV_TABLES:
 ;   drive (e.g. FAT32 SD card C:, RAM drive M:).
 ;
 ; Inputs:
-;   A = Drive byte (0=default, 1=A, 2=B... or 0..15 or 'A'..'P' or 'a'..'p')
+;   A = Drive byte (0=default/A, 1=A..16=P, 'A'..'P', or 'a'..'p')
 ;
 ; Outputs:
 ;   Carry = 1: Drive is a NextZXOS native drive (access via VFS / NEXTFS.PRL).

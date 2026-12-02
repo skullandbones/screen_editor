@@ -783,11 +783,11 @@ have been resolved and archived.
   console (80-column text mode), Next keyboard matrix mapping, NextCPM banked
   memory extensions.
 - **Build Target**: `make se-next-cpm` (produces `SE_NEXT.COM`).
-- **Status**: Active / 3 Open (Bugs 2.2.18, 2.2.19, 2.2.31 Open;
-  23 Bugs 2.2.2, 2.2.7, 2.2.8, 2.2.9, 2.2.10, 2.2.11, 2.2.12, 2.2.13, 2.2.14,
+- **Status**: Active / 2 Open (Bugs 2.2.18, 2.2.19 Open;
+  27 Bugs 2.2.2, 2.2.7, 2.2.8, 2.2.9, 2.2.10, 2.2.11, 2.2.12, 2.2.13, 2.2.14,
   2.2.15, 2.2.16, 2.2.17, 2.2.20, 2.2.21, 2.2.22, 2.2.23, 2.2.24, 2.2.25,
-  2.2.26, 2.2.27, 2.2.28, 2.2.29, 2.2.30 Resolved;
-  Bugs 2.2.1, 2.2.3, 2.2.4, 2.2.5, 2.2.6 Rejected).
+  2.2.26, 2.2.27, 2.2.28, 2.2.29, 2.2.30, 2.2.31, 2.2.32, 2.2.33, 2.2.34
+  Resolved; Bugs 2.2.1, 2.2.3, 2.2.4, 2.2.5, 2.2.6 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.2.1: Status Bar Field Squatting & Layout [REJECTED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 4.4, 13.2.
@@ -1473,8 +1473,8 @@ have been resolved and archived.
          are returned.
       Validated via `tests/test_bug_2_2_30.py` and
       `tests/test_nextcpm_vfs_open.py`.
-  - [ ] **Bug 2.2.31: Opening NextOS M: Drive (RAM Disk) Crashes With BDOS
-    "Invalid drive" Error in `SE_NEXT.COM`**:
+  - [x] **Bug 2.2.31: Opening NextOS M: Drive (RAM Disk) Crashes With BDOS
+    "Invalid drive" Error in `SE_NEXT.COM` [FIXED]**:
     - *Reference*: `src/core/ui_browser.asm:73`;
       `src/hal/next_cpm/hal_nextcpm_storage.asm:94`; Bug 2.2.29.
     - *Issue*: In `SE_NEXT.COM`, opening or selecting drive `M:` (the NextZXOS
@@ -1498,6 +1498,13 @@ have been resolved and archived.
       2. Ensure `NEXTCPM_CLASSIFY_DRIVE` correctly classifies `M:` as a native
          NextOS drive, routing requests through `NEXTFS.PRL` instead of issuing
          CP/M BDOS calls.
+    - *Resolution*: Moved `DEC A` in `CTDU_HAVE_DRV` (`src/core/ui_browser.asm`)
+      after the `IFDEF TARGET_NEXT_CPM` block so `NEXTCPM_CLASSIFY_DRIVE`
+      receives the 1-based CP/M drive byte (`1=A..16=P`) consistently with all
+      other callers, eliminating the double decrement. Clarified the input
+      contract comment in `src/hal/next_cpm/hal_nextcpm_storage.asm`. Preserved
+      byte-for-byte `SE.COM` binary invariance and +2,048 B CCP headroom for
+      `SE_NEXT.COM`. Validated via `tests/test_bug_2_2_31.py`.
   - [x] **Bug 2.2.32: Plugin FCB Inherits Native Drive Causing BDOS
     Invalid Drive Crash**:
     - *Reference*: `src/core/plugin_mgr.asm:852-870, 1530-1545`;
