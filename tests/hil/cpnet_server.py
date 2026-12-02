@@ -224,7 +224,7 @@ def recv_packet(
     transport.write_all(bytes([ACK]))
 
     hdr = transport.read_exact(7, byte_timeout)
-    if not hdr or hdr[0] != SOH or not verify_checksum(hdr[:6], hdr[6]):
+    if len(hdr) != 7 or hdr[0] != SOH or not verify_checksum(hdr[:6], hdr[6]):
         transport.write_all(bytes([NAK]))
         return None
 
@@ -234,7 +234,8 @@ def recv_packet(
 
     # Body: STX (1) + payload (payload_len) + ETX (1) + CKS (1) + EOT (1)
     body = transport.read_exact(payload_len + 4, byte_timeout)
-    if not body or body[0] != STX or body[-3] != ETX or body[-1] != EOT:
+    if (len(body) != payload_len + 4 or body[0] != STX
+            or body[-3] != ETX or body[-1] != EOT):
         transport.write_all(bytes([NAK]))
         return None
 
