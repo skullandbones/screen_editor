@@ -431,6 +431,19 @@ Renders the standard host status bar on row `ACTIVE_ROWS` (geometry, format,
 free memory, and position), matching the host screen layout.
 - **Preserves**: `IX`, `IY`.
 
+### 10. `CALL_HBIOS` (`IX + 116`)
+Invokes the RomWBW HBIOS proxy (`0xFFF0`) safely from Bank 0 on behalf of a
+Far RAM plugin (`SE.COM` and `SEC.COM`).
+- **Rationale**: Calling `0xFFF0` directly from a Far RAM bank leaves a brief
+  interrupt window if HBIOS returns with `EI` before Far RAM executes `DI`,
+  allowing an IM1 (`0x0038`) interrupt to vector into unmapped Far RAM.
+  `CALL_HBIOS` switches to `CPM_USER_BANK`, executes `CALL 0xFFF0`, runs `DI`
+  before restoring `PLUGIN_FAR_BANK`, and returns cleanly with `0.0 us` Far
+  RAM interrupt exposure.
+- **Input**: Standard RomWBW HBIOS function registers (`B`, `C`, `DE`, `HL`).
+- **Output**: HBIOS return registers (`AF`, `BC`, `DE`, `HL`).
+- **Preserves**: `IX`, `IY`.
+
 ---
 
 ## 8. Plugin Authoring Guide & Template
