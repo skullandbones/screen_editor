@@ -783,7 +783,7 @@ have been resolved and archived.
   console (80-column text mode), Next keyboard matrix mapping, NextCPM banked
   memory extensions.
 - **Build Target**: `make se-next-cpm` (produces `SE_NEXT.COM`).
-- **Status**: Active / 2 Open (Bugs 2.2.18, 2.2.19 Open;
+- **Status**: Active / 3 Open (Bugs 2.2.18, 2.2.19, 2.2.35 Open;
   27 Bugs 2.2.2, 2.2.7, 2.2.8, 2.2.9, 2.2.10, 2.2.11, 2.2.12, 2.2.13, 2.2.14,
   2.2.15, 2.2.16, 2.2.17, 2.2.20, 2.2.21, 2.2.22, 2.2.23, 2.2.24, 2.2.25,
   2.2.26, 2.2.27, 2.2.28, 2.2.29, 2.2.30, 2.2.31, 2.2.32, 2.2.33, 2.2.34
@@ -1554,6 +1554,26 @@ have been resolved and archived.
       `STR_FATFS_PRL`.
     - *Resolution*: In `src/se_next_cpm.asm`, conditioned string pointer
       selection to load `STR_NEXTFS_PRL` under `IFDEF TARGET_NEXT_CPM`.
+  - [ ] **Bug 2.2.35: `SE_NEXT.COM` Startup Splash Crash & `C:` File Autoload
+    Stall Under NextCPM**:
+    - *Reference*: `src/se_next_cpm.asm`; `src/core/plugin_tramp.asm`;
+      `tests/test_next_cpm_open_c_drive.py`;
+      `tests/test_nextcpm_regression.py`.
+    - *Issue*: Under headless ZEsarUX NextCPM (CP/M Plus BIOS v0.91),
+      `SE_NEXT.COM` built from `master` (`e5d4294`) exhibits two fatal
+      startup/file-load regressions introduced between `d5e46fa` and `e5d4294`:
+      1. Running `SE_NEXT` with no arguments (with `PLUGIN.PRL` / `PLUGIN.CFG`
+         present on `A:`) renders `Operational]`, `~ Max Lines : [16,384
+         lines]`, and three `~` lines, then immediately drops back to `A>`
+         without rendering the status bar or entering `SPLASH_LOOP`.
+      2. Running `SE_NEXT C:SAMPLE.TXT` (`tests/test_next_cpm_open_c_drive.py`
+         Step 5) stalls indefinitely on a blank screen with the green cursor
+         at `(0, 0)` without displaying file text.
+    - *Required Fix*: Bisect commits between `d5e46fa` and `e5d4294`
+      (`d2883e1`, `24e3971`, `1f4fef9`, `917067e`) to pinpoint the exact
+      regression, restore clean `SE_NEXT.COM` startup and `C:` file open,
+      and verify both `tests/test_next_cpm_open_c_drive.py` and
+      `tests/test_nextcpm_regression.py` pass end-to-end.
 
 ### 2.3 Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)
 - **Target Platform**: NextZXOS / ESXDOS standalone browser executable and
