@@ -647,6 +647,7 @@ _g_host_api_mgr_slot:
     defw _g_doc_fat_path
     jp _tramp_compare_plugin_ui
     jp _tramp_save_active_file
+    jp _tramp_hbios
 
 _tramp_enter_user_bank:
     ld a, (_g_plugin_is_far_exec)
@@ -943,6 +944,16 @@ _tramp_compare_plugin_ui:
 _tramp_save_active_file:
     ld hl, _host_c_save_active_file
     jp _tramp_common_int
+
+_tramp_hbios:
+    push af
+    call _tramp_enter_user_bank
+    pop af
+    call 0FFF0h
+    push af
+    call _tramp_exit_user_bank
+    pop af
+    ret
 
 _tramp_vfs_exec:
     scf
