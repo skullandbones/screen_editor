@@ -16,12 +16,13 @@
 	ORG	0100H
 
 ;------------------------------------------------------------------------------
-; Standard 3-Entry Plugin ABI Jump Table
+; Plugin ABI Jump Table (+0..+9)
 ;------------------------------------------------------------------------------
 ENTRY:
 	JP	DO_CPNET_EXEC		; +0: Action 0 (Virtual Disk Browser)
 	JP	DO_CPNET_ABOUT		; +3: Action 1 (About Modal)
 	JP	DO_CPNET_CONFIG		; +6: Action 2 (Config Modal)
+	JP	DO_CPNET_DIRECT_SAVE	; +9: Action 3 (Direct Ctrl+S Save)
 
 ;------------------------------------------------------------------------------
 ; Constants
@@ -75,35 +76,47 @@ DO_CPNET_EXEC:
 	CALL	INIT_HOST_API
 	JP	C,EXEC_ABI_ERR
 
+	CALL	CPNET_SAFETY_GUARDS
+	JR	NC,EXEC_UART_OK
+	XOR	A
+	OR	A
+	RET
+
+;------------------------------------------------------------------------------
+; CPNET_SAFETY_GUARDS: Enforce Guard 1 (BDOS 12) & Guard 2 (HBIOS Char Unit)
+; Output: CY=0 safe to use UART, CY=1 blocked (modal already displayed)
+;------------------------------------------------------------------------------
+CPNET_SAFETY_GUARDS:
 	; Guard 1: Check BDOS Function 12 (H bit 1 = CP/NET resident)
 	LD	C,12
 	LD	DE,0
 	CALL	HOST_BDOS
 	BIT	1,H
-	JR	Z,EXEC_NO_RES_CPNET
+	JR	Z,CSG_NO_RES_CPNET
 	LD	DE,STR_ERR_RESIDENT
 	CALL	SHOW_MSG_MODAL
-	XOR	A
-	OR	A
+	SCF
 	RET
 
-EXEC_NO_RES_CPNET:
+CSG_NO_RES_CPNET:
 	; Guard 2: Verify HBIOS Char Unit presence and non-console unit
 	LD	A,(CFG_UNIT)
 	OR	A
-	JR	Z,EXEC_NO_UART
+	JR	Z,CSG_NO_UART
 	LD	B,BF_SYSGET
 	LD	C,SYSGET_CIOCNT
 	CALL	CALL_HBIOS
 	OR	A
-	JR	NZ,EXEC_NO_UART
+	JR	NZ,CSG_NO_UART
 	LD	A,(CFG_UNIT)
 	CP	E
-	JR	C,EXEC_UART_OK
-EXEC_NO_UART:
+	JR	C,CSG_OK
+CSG_NO_UART:
 	LD	DE,STR_ERR_NO_UART
 	CALL	SHOW_MSG_MODAL
-	XOR	A
+	SCF
+	RET
+CSG_OK:
 	OR	A
 	RET
 
@@ -385,7 +398,7 @@ DOS_OPEN_OK:
 	LD	HL,0
 	LD	(CUR_LINE_NUM),HL
 	LD	(CUR_LINE_LEN),HL
-	LD	A,2			; ABI code 0x02 = Full document modified
+	LD	A,3			; ABI code 0x03 = Document loaded
 	LD	(DOC_CHANGED),A
 
 DOS_REC_LOOP:
@@ -457,7 +470,51 @@ DOS_FINISH:
 	JR	NZ,DOS_EXIT_TO_ED
 	CALL	COMMIT_ACCUM_LINE
 DOS_EXIT_TO_ED:
+	CALL	STAMP_CPNET_DMA_FROM_FCB
 	JP	BL_EXIT
+
+;------------------------------------------------------------------------------
+; STAMP_CPNET_DMA_FROM_FCB: Write "CPNET:<NAME>[.<EXT>]\0" into FAR_BDOS_DMA
+;------------------------------------------------------------------------------
+STAMP_CPNET_DMA_FROM_FCB:
+	LD	IX,(HOST_API_PTR)
+	LD	E,(IX+94)
+	LD	D,(IX+95)		; DE = FAR_BDOS_DMA in Common RAM
+	LD	HL,STR_CPNET_TAG
+	LD	BC,6
+	LDIR				; Copy "CPNET:"
+	; Copy up to 8 name chars (trimming trailing spaces)
+	LD	HL,WORK_FCB + 1
+	LD	B,8
+SCD_NAME:
+	LD	A,(HL)
+	CP	' '
+	JR	Z,SCD_CHK_EXT
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	DJNZ	SCD_NAME
+SCD_CHK_EXT:
+	LD	HL,WORK_FCB + 9
+	LD	A,(HL)
+	CP	' '
+	JR	Z,SCD_TERM
+	LD	A,'.'
+	LD	(DE),A
+	INC	DE
+	LD	B,3
+SCD_EXT:
+	LD	A,(HL)
+	CP	' '
+	JR	Z,SCD_TERM
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	DJNZ	SCD_EXT
+SCD_TERM:
+	XOR	A
+	LD	(DE),A
+	RET
 
 ;------------------------------------------------------------------------------
 ; COMMIT_ACCUM_LINE: Commit CUR_LINE_LEN bytes at HOST_LINE_PTR to CUR_LINE_NUM
@@ -495,15 +552,84 @@ DO_SAVE_ACTIVE:
 	JP	BROWSER_LOOP
 
 DSA_NAME_OK:
-	; Delete existing file (ignore FFH), then Make new file
-	CALL	CPNET_DELETE_FCB
-	CALL	CPNET_MAKE_FCB
-	JR	NC,DSA_MADE
+	CALL	CPNET_SAVE_WORK_FCB
+	JR	C,DSA_WR_ERR
+	LD	DE,STR_OK_SAVED
+	CALL	SHOW_MSG_MODAL
+	CALL	CPNET_REFRESH_DIR
+	JP	BROWSER_LOOP
+
+DSA_WR_ERR:
 	LD	DE,STR_ERR_SAVE
 	CALL	SHOW_MSG_MODAL
 	JP	BROWSER_LOOP
 
-DSA_MADE:
+;------------------------------------------------------------------------------
+; DO_CPNET_DIRECT_SAVE: Action 3 (+9) - Direct Ctrl+S Save-Back to CPNET:
+; Input: FAR_BDOS_DMA (IX+94) = null-terminated 8.3 filename.
+; Output: A=0, CY=0 on success; A=0FFH, CY=1 on error.
+;------------------------------------------------------------------------------
+DO_CPNET_DIRECT_SAVE:
+	CALL	INIT_HOST_API
+	JR	C,DCDS_ERR
+	CALL	CPNET_SAFETY_GUARDS
+	JR	C,DCDS_ERR
+
+	; Copy filename from FAR_BDOS_DMA into INPUT_BUF
+	LD	IX,(HOST_API_PTR)
+	LD	L,(IX+94)
+	LD	H,(IX+95)
+	LD	DE,INPUT_BUF
+	LD	B,12
+DCDS_CPY_NAME:
+	LD	A,(HL)
+	LD	(DE),A
+	OR	A
+	JR	Z,DCDS_NAME_END
+	INC	HL
+	INC	DE
+	DJNZ	DCDS_CPY_NAME
+	XOR	A
+	LD	(DE),A
+DCDS_NAME_END:
+	LD	HL,INPUT_BUF
+	LD	DE,WORK_FCB
+	CALL	PARSE_83_TO_FCB
+	JR	C,DCDS_ERR
+
+	CALL	SERIAL_DRAIN_RX
+	CALL	CPNET_DO_LOGIN
+	JR	C,DCDS_CONN_ERR
+
+	CALL	CPNET_SAVE_WORK_FCB
+	JR	C,DCDS_SAVE_ERR
+	CALL	CPNET_DO_LOGOFF
+	XOR	A			; A = 0, CY = 0 (Clean save)
+	RET
+
+DCDS_CONN_ERR:
+	LD	DE,STR_ERR_CONNECT
+	CALL	SHOW_MSG_MODAL
+	JR	DCDS_ERR
+DCDS_SAVE_ERR:
+	CALL	CPNET_DO_LOGOFF
+	LD	DE,STR_ERR_SAVE
+	CALL	SHOW_MSG_MODAL
+DCDS_ERR:
+	LD	A,0FFH
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; CPNET_SAVE_WORK_FCB: Stream active SE.COM document into WORK_FCB on CPNET:
+; Output: CY=0 on success, CY=1 on error.
+;------------------------------------------------------------------------------
+CPNET_SAVE_WORK_FCB:
+	; Delete existing file (ignore FFH), then Make new file
+	CALL	CPNET_DELETE_FCB
+	CALL	CPNET_MAKE_FCB
+	RET	C
+
 	XOR	A
 	LD	(REC_POS),A
 	LD	HL,0
@@ -516,25 +642,25 @@ DSA_MADE:
 	LD	D,(HL)
 	LD	(SAVE_TOTAL),DE
 
-DSA_LINE_LOOP:
+CSW_LINE_LOOP:
 	LD	HL,(CUR_LINE_NUM)
 	LD	DE,(SAVE_TOTAL)
 	OR	A
 	SBC	HL,DE
-	JR	NC,DSA_LINES_DONE
+	JR	NC,CSW_LINES_DONE
 
 	; Checkout line CUR_LINE_NUM to HOST_LINE_PTR (Common RAM)
 	LD	HL,(CUR_LINE_NUM)
 	LD	DE,(HOST_LINE_PTR)
 	CALL	HOST_CHECKOUT_LINE
-	JR	C,DSA_LINES_DONE
+	JR	C,CSW_LINES_DONE
 
 	; Stream BC bytes from HOST_LINE_PTR into 128B REC_BUF
 	LD	HL,(HOST_LINE_PTR)
-DSA_CH_LOOP:
+CSW_CH_LOOP:
 	LD	A,B
 	OR	C
-	JR	Z,DSA_EMIT_CRLF
+	JR	Z,CSW_EMIT_CRLF
 	LD	A,(HL)
 	INC	HL
 	PUSH	HL
@@ -542,47 +668,40 @@ DSA_CH_LOOP:
 	CALL	SAVE_PUT_BYTE
 	POP	BC
 	POP	HL
-	JR	C,DSA_WR_ERR
+	RET	C
 	DEC	BC
-	JR	DSA_CH_LOOP
+	JR	CSW_CH_LOOP
 
-DSA_EMIT_CRLF:
+CSW_EMIT_CRLF:
 	LD	A,0DH
 	CALL	SAVE_PUT_BYTE
-	JR	C,DSA_WR_ERR
+	RET	C
 	LD	A,0AH
 	CALL	SAVE_PUT_BYTE
-	JR	C,DSA_WR_ERR
+	RET	C
 
 	LD	HL,(CUR_LINE_NUM)
 	INC	HL
 	LD	(CUR_LINE_NUM),HL
-	JR	DSA_LINE_LOOP
+	JR	CSW_LINE_LOOP
 
-DSA_LINES_DONE:
+CSW_LINES_DONE:
 	; Pad remaining bytes of partial record with 1AH and flush
 	LD	A,(REC_POS)
 	OR	A
-	JR	Z,DSA_CLOSE
-DSA_PAD_LOOP:
+	JR	Z,CSW_CLOSE
+CSW_PAD_LOOP:
 	LD	A,1AH
 	CALL	SAVE_PUT_BYTE
-	JR	C,DSA_WR_ERR
+	RET	C
 	LD	A,(REC_POS)
 	OR	A
-	JR	NZ,DSA_PAD_LOOP
+	JR	NZ,CSW_PAD_LOOP
 
-DSA_CLOSE:
+CSW_CLOSE:
 	CALL	CPNET_CLOSE_FCB
-	LD	DE,STR_OK_SAVED
-	CALL	SHOW_MSG_MODAL
-	CALL	CPNET_REFRESH_DIR
-	JP	BROWSER_LOOP
-
-DSA_WR_ERR:
-	LD	DE,STR_ERR_SAVE
-	CALL	SHOW_MSG_MODAL
-	JP	BROWSER_LOOP
+	OR	A
+	RET
 
 ;------------------------------------------------------------------------------
 ; SAVE_PUT_BYTE: Append byte A to REC_BUF; flush via FNC 21 when 128B full
@@ -1971,6 +2090,7 @@ HOST_BDOS:
 ; Read-Only Strings
 ;==============================================================================
 STR_CLS:	DB	1BH,"[2J",1BH,"[H",0
+STR_CPNET_TAG:	DB	"CPNET:"
 STR_PASSWORD:	DB	"PASSWORD"
 STR_TITLE:	DB	"SE - CP/NET 1.2 Virtual Disk Browser (UART 1)",0
 STR_BAN_1:	DB	"Link: [HBIOS Unit ",0
