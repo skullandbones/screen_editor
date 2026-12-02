@@ -7,7 +7,7 @@ Validates Phase 1 of FILEMGR.PRL (16K Far RAM, DYNAMIC) under SE.COM:
 2. Directory scan, tagging ('T'), sort cycling ('S'), Quick Viewer ('V'/'H'),
    and file Copy ('C' -> COPY1.TXT).
 3. 120x40 three-pane layout with live Stats Panel ('DRIVE :', 'FILES :').
-4. Direct [E]dit into SE.COM via Host API +116 (TRAMP_OPEN_FILE_TARGET).
+4. Direct [E]dit into SE.COM via Host API +119 (TRAMP_OPEN_FILE_TARGET).
 """
 
 import os
@@ -296,7 +296,7 @@ def run_test():
                   "verified.", flush=True)
 
             print("[*] Step 6: Filtering to ALPHA.TXT and pressing 'E' to "
-                  "open in SE.COM via Host API +116...", flush=True)
+                  "open in SE.COM via Host API +119...", flush=True)
             os.write(master, b"f")
             out_fl = read_until(master, b"Filter Mask", timeout=10.0)
             if b"Filter Mask" not in out_fl:
@@ -315,7 +315,7 @@ def run_test():
             out_ed += drain_pty(master, idle_s=0.35, max_s=1.2)
             if (b"ALPHA_CANARY_LINE_ONE" not in out_ed
                     or b"ALPHA.TXT" not in out_ed):
-                print(f"[-] Step 6: Host API +116 direct edit failed. "
+                print(f"[-] Step 6: Host API +119 direct edit failed. "
                       f"Buffer: {repr(out_ed[-350:])}", flush=True)
                 return False
             os.write(master, b"\x11")

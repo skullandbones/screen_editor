@@ -260,7 +260,7 @@ and the corresponding capability bit (`CAP_HAS_ABOUT`, `CAP_HAS_CONFIG`, or
 | :---: | :--- |
 | `A` | **Status / Buffer Modification Code**: |
 | | Actions 0..2: `0x00`=Clean, `0x01`=Line, `0x02`=Doc, `0x03`=Loaded, |
-| | `0xFF`=Err (`0x03` enters Editor Mode unmodified via API `+116`). |
+| | `0xFF`=Err (`0x03` enters Editor Mode unmodified via API `+119`). |
 | | Action 3: `VFS_STAT_OK` (`0x00`), or error code (`0x01`..`0xFF`). |
 | `CY` | **Carry Flag (Success/Failure)**: |
 | | `CY = 0`: Successful execution. |
@@ -363,7 +363,8 @@ PLUGIN_HOST_API (+0):
 | `+108`| Word | `PTR_FAT_DOC_PATH` | Pointer to target FAT_PATH (128B). |
 | `+110`| Vector | `CALL_OPEN_COMPARE_UI`| Secondary compare file selector. |
 | `+113`| Vector | `CALL_SAVE_ACTIVE_FILE`| Save currently active document. |
-| `+116`| Vector | `CALL_OPEN_FILE_TARGET`| Open file in `FAR_BDOS_DMA` (A=0). |
+| `+116`| Vector | `CALL_HBIOS` | Invoke RomWBW HBIOS (`0xFFF0`) Bank 0. |
+| `+119`| Vector | `CALL_OPEN_FILE_TARGET`| Open file in `FAR_BDOS_DMA` (A=0). |
 
 ---
 

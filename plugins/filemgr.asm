@@ -6,7 +6,7 @@
 ;   - 80x24 two-pane (Tree | Files) and 120x40 three-pane (Tree | Files | Stats)
 ;   - Drive & User-Area tree pane (BDOS 24 Login Vector + active User Areas)
 ;   - Sortable (Name / Ext / Size), filterable (*.*), multi-tag file list
-;   - Direct [E]dit into SE.COM via Host API +116 (TRAMP_OPEN_FILE_TARGET)
+;   - Direct [E]dit into SE.COM via Host API +119 (TRAMP_OPEN_FILE_TARGET)
 ;   - Built-in [V]iew ASCII & 16-byte Hex+ASCII quick-viewer
 ;   - [C]opy, [M]ove, [R]ename, [D]elete (single or tagged batch)
 ;   - Strict 1-column sanitizer (PUTC_FM_CHAR) locking all vertical dividers
@@ -14,7 +14,7 @@
 ; Entry:
 ;   IX / IY = Pointer to PLUGIN_HOST_API vector (Upper Common RAM)
 ; Returns:
-;   A = 3 (New file loaded via +116) or 0 (Clean exit), CY = 0
+;   A = 3 (New file loaded via +119) or 0 (Clean exit), CY = 0
 ;==============================================================================
 
 	ORG	0100H
@@ -44,7 +44,7 @@ OFF_SHOW_CURSOR		EQU	79
 OFF_BDOS		EQU	91
 OFF_FAR_DMA		EQU	94
 OFF_FAR_FCB		EQU	96
-OFF_OPEN_TARGET		EQU	116
+OFF_OPEN_TARGET		EQU	119
 
 ;------------------------------------------------------------------------------
 ; Constants & Entry Record Layout
@@ -1768,7 +1768,7 @@ ALD_SETU:
 	JP	FM_MAIN_LOOP
 
 ;------------------------------------------------------------------------------
-; ACT_EDIT_FILE: Open highlighted file directly in SE.COM via Host API +116
+; ACT_EDIT_FILE: Open highlighted file directly in SE.COM via Host API +119
 ;------------------------------------------------------------------------------
 ACT_EDIT_FILE:
 	LD	A,(FILE_COUNT)
@@ -1792,7 +1792,7 @@ ACT_EDIT_FILE:
 	XOR	A
 	LD	(DE),A			; Null terminator
 
-	; Invoke Host API +116 (TRAMP_OPEN_FILE_TARGET)
+	; Invoke Host API +119 (TRAMP_OPEN_FILE_TARGET)
 	XOR	A			; A = 0 (CP/M file)
 	CALL	HOST_OPEN_TARGET
 	JR	NC,AEF_OK
@@ -3032,7 +3032,7 @@ STR_VIEW_FTR:	DB	" | FILEMGR VIEWER | [H]=Toggle Hex/ASCII "
 		DB	"[Up/Down/Space]=Scroll [Q/ESC]=Return | ",0
 STR_ABOUT_TITLE: DB	"FILEMGR.PRL v1.3.0 - Split-Pane File Manager",0
 STR_ABOUT_L1:	DB	"Tree/File Manager, Tagging & Hex Viewer.",0
-STR_ABOUT_L2:	DB	"Supports 80x24 & 120x40, Edit via API +116.",0
+STR_ABOUT_L2:	DB	"Supports 80x24 & 120x40, Edit via API +119.",0
 STR_HELP_TITLE:	DB	"FILEMGR.PRL Keybindings",0
 STR_HELP_L1:	DB	"[E]dit [V]iew [T]ag [^T/^U] [C]opy [M]ove",0
 STR_HELP_L2:	DB	"[R]en [D]el [F]ilt [S]ort [L]og [TAB] [Q]",0
