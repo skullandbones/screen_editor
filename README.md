@@ -753,8 +753,12 @@ and **no reboot**.
    * `ESC`: Send `LOGOFF` (`FNC 65`), unload Far RAM (`DYNAMIC`), and return.
 5. **Optional Config (`[C]` in `Ctrl+P` Plugin Manager)**:
    Defaults to HBIOS Char Unit `1` (`ASCI1:` / `SIO1:`), Server ID `00h`,
-   Client ID `FFh`, and `2s` handshake timeout. Unit `0` (active console) is
-   automatically blocked to prevent binary frames on Serial A.
+   Client ID `FFh`, and `2s` handshake timeout (with non-blocking `[ESC]`
+   abort). Unit `0` (active console) is automatically blocked to prevent
+   binary frames on Serial A.
+6. **Architecture & Protocol Reference**:
+   See [plugins/CPNET_PLUGIN_SPEC.md](plugins/CPNET_PLUGIN_SPEC.md) for the
+   complete wire protocol, safety interlocks, and verification details.
 
 #### Automated HIL Runners with `--transport cpnet`
 HIL test runners support `--transport cpnet` (in addition to XMODEM),
@@ -764,9 +768,13 @@ via PDU reboot, and pulling outputs back for SHA-256 verification:
 # Dedicated CP/NET deploy + 46 KB SHA-256 pull + SE.COM launch smoke test:
 python3 tests/hil/test_cpnet_deploy_smoke.py
 
-# CPNET.PRL live RC2014 plugin verification suites:
+# Core CPNET.PRL browse / open / save verification on SE.COM:
 python3 tests/hil/test_cpnet_plugin_hil.py
+
+# 24 KB multi-extent (Extent 0 -> 1) Open/Edit/Save + SHA-256 on SE.COM:
 python3 tests/hil/test_cpnet_large_file_hil.py
+
+# Boundary sizes, Rename/Delete, DYNAMIC RAM, timeout recovery & SEC.COM:
 python3 tests/hil/test_cpnet_full_verification_hil.py
 
 # Any Tier 3/4/5/7/8 HIL runner via CP/NET virtual disk:
