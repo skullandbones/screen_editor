@@ -169,7 +169,22 @@ Control bytes: `SOH=01H`, `STX=02H`, `ETX=03H`, `EOT=04H`, `ENQ=05H`,
      record via `FNC 21` (`WRITE_SEQ`).
 4. Pad final partial record with `0x1A` (`CPM_EOF_PAD`), flush via `FNC 21`,
    and finalize via `FNC 16` (`CLOSE_FILE`).
-5. Display confirmation modal (`Saved <FILENAME> to CP/NET Host`).
+5. Display confirmation modal (`Saved CPNET:<FILENAME>`).
+
+### 5.3 Virtual Namespace Convention (`CPNET:` vs. CP/M Drive Letters)
+- `CPNET.PRL` MUST represent remote files using the explicit virtual prefix
+  **`CPNET:`** (e.g., `CPNET:DOCA.TXT`, matching `FATFS.PRL`'s `FAT:`
+  convention) rather than assigning a CP/M drive letter such as `K:` or `L:`.
+- **Rationale**:
+  1. `CPNET.PRL` does not hook CP/M BDOS (`0x0005`); displaying a CP/M drive
+     letter (`K:`/`L:`) would falsely imply the drive is accessible from the
+     CP/M shell prompt (`J>DIR L:`) and risks colliding with RomWBW `ASSIGN`
+     drive mappings (`A:`..`P:`).
+  2. A distinct drive letter does not isolate UART 1 hardware; preventing
+     contention with resident `CPN12SER.LBR` is strictly enforced by the
+     `BDOS Function 12` (`H & 0x02`) interlock in Section 3.1.
+- CP/M drive letters (`A:`..`P:`, including `K:` for `CPN12SER.LBR`) remain
+  exclusively reserved for real CP/M BDOS drives.
 
 ---
 
@@ -185,7 +200,7 @@ gutter, persistent Row 24 status bar) and Tier 2 (centered bordered modals).
 ~
 ~                SE - CP/NET 1.2 Virtual Disk Browser (UART 1)
 ~
-~     Link: [HBIOS Unit 1]    Server: [00h]    Drive: [A:]    Files: [12]
+~    Link: [HBIOS Unit 1]    Volume: [CPNET: 00h/A:]    Files: [12]
 ~
 ~   ========================================================================
 ~   > DOCA.TXT          4 KB   |  OTHER.TXT         2 KB   |  NOTES.MD   1 KB
