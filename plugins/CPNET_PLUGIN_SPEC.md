@@ -1,6 +1,6 @@
 # CPNET.PRL — Design Specification (CP/NET 1.2 Serial Virtual Disk Plugin)
 
-**Status**: Proposed Design Specification  
+**Status**: Implemented & Hardware-Verified (v1.0)  
 **Target Hosts**: `SE.COM` (RomWBW Z80/Z180), `SEC.COM` (CP/M C),
 `SE_NEXT.COM` (optional if Char Unit 1 present)  
 **Target Slot Class**: `8 KB` Far RAM PRL (`SIZE_CLASS = 1`, `DYNAMIC`
@@ -101,7 +101,12 @@ all four safety guards:
 
 ## 4. HBIOS Serial Layer & CP/NET 1.2 Wire Protocol
 
-### 4.1 RomWBW HBIOS `CIO` Calls (`RST 08H`)
+### 4.1 RomWBW HBIOS `CIO` Calls (via Bank 0 `TRAMP_HBIOS` `+116`)
+To eliminate the Far RAM IM1 (`0038H`) interrupt exposure window when HBIOS
+returns with `EI`, `CPNET.PRL` routes all HBIOS calls through Host API `+116`
+(`TRAMP_HBIOS` in `SE.COM` and `SEC.COM`), which executes `CALL 0FFF0H` in
+Bank 0 and restores `DI` before switching back to `PLUGIN_FAR_BANK`.
+
 | Operation | Registers In | Registers Out |
 | :--- | :--- | :--- |
 | `CIOIN` (Read byte) | `B = 0x00`, `C = unit` | `A = status`, `E = byte` |
@@ -265,12 +270,14 @@ gutter, persistent Row 24 status bar) and Tier 2 (centered bordered modals).
    - `check_plugin.py --all` PASS, `check_tpa.py SE.COM` (`+3,328 B`
      unchanged), `build_all_variants.py` 18/18 PASS.
    - Verify `DYNAMIC` load/unload reclaims Far RAM back to `Free: 96 KB`.
-4. **Layer 4 — Physical RC2014 HIL Verification**:
-   - Open 16 KB–32 KB file from Linux via `Ctrl+P -> CPNET.PRL`, edit and
-     save back to Linux, assert 100% SHA-256 match on both `SE.COM` and
-     `SEC.COM`.
-   - Stop `cpnet_server.py` mid-session and confirm graceful modal timeout
-     recovery without hanging or leaking Far RAM.
+4. **Layer 4 — Physical RC2014 HIL Verification (PASSED)**:
+   - `tests/hil/test_cpnet_plugin_hil.py`: 38/38 zero-NAK packets on `SE.COM`.
+   - `tests/hil/test_cpnet_large_file_hil.py`: 24,576 B (512 lines, Extent 0
+     -> Extent 1) Open/Edit/Save on `SE.COM` (403 packets, 100% SHA-256).
+   - `tests/hil/test_cpnet_full_verification_hil.py`: Boundary files (0 B,
+     1 B, 128 B, 129 B), Rename/Delete, `DYNAMIC` Far RAM reclamation,
+     server-disconnect timeout recovery, and `SEC.COM` round-trip (100%
+     SHA-256).
 
 ---
 
