@@ -462,6 +462,30 @@ def main():
                     os.path.join(plugin_dir, "cpnet_100.bin"),
                     os.path.join(plugin_dir, "cpnet_200.bin")], check=True)
 
+    # 16. Build FILEMGR.PRL (16KB Slot Class, Far RAM, Split-Pane File Manager)
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'filemgr_100.bin')}",
+                    os.path.join(plugin_dir, "filemgr.asm")], check=True)
+
+    filemgr_200_asm = os.path.join(plugin_dir, "filemgr_200.asm")
+    with open(os.path.join(plugin_dir, "filemgr.asm"), "r") as f:
+        src = f.read().replace("ORG\t0100H", "ORG\t0200H")
+    with open(filemgr_200_asm, "w") as f:
+        f.write(src)
+
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'filemgr_200.bin')}",
+                    filemgr_200_asm], check=True)
+    if os.path.exists(filemgr_200_asm):
+        os.remove(filemgr_200_asm)
+
+    subprocess.run([sys.executable, mkprl_bin, "-n", "FILEMGR",
+                    "-o", os.path.join(plugin_dir, "FILEMGR.PRL"),
+                    "--size", "16k", "--far", "--has-about",
+                    "--bss", "7700",
+                    os.path.join(plugin_dir, "filemgr_100.bin"),
+                    os.path.join(plugin_dir, "filemgr_200.bin")], check=True)
+
     # Clean up temporary binaries
     for tmp in ["rot13_100.bin", "rot13_200.bin",
                 "wordcnt_100.bin", "wordcnt_200.bin",
@@ -477,7 +501,8 @@ def main():
                 "markdown_100.bin", "markdown_200.bin",
                 "asmconv_100.bin", "asmconv_200.bin",
                 "diff_100.bin", "diff_200.bin",
-                "cpnet_100.bin", "cpnet_200.bin"]:
+                "cpnet_100.bin", "cpnet_200.bin",
+                "filemgr_100.bin", "filemgr_200.bin"]:
         p = os.path.join(plugin_dir, tmp)
         if os.path.exists(p):
             os.remove(p)
@@ -515,6 +540,7 @@ def main():
     print(f"    - {os.path.join(plugin_dir, 'ASMCONV.PRL')}")
     print(f"    - {os.path.join(plugin_dir, 'DIFF.PRL')}")
     print(f"    - {os.path.join(plugin_dir, 'CPNET.PRL')}")
+    print(f"    - {os.path.join(plugin_dir, 'FILEMGR.PRL')}")
 
 if __name__ == "__main__":
     main()

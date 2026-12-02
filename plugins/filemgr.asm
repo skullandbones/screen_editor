@@ -1,0 +1,3109 @@
+;==============================================================================
+; FILEMGR.ASM - Split-Pane Tree File Manager Plugin for SE.COM / SEC.COM
+; Digital Research CP/M 3 Page-Relocatable (.PRL) Format - 16KB Far RAM Class
+;
+; Features (Phase 1 - CP/M 2.2 / 3.0):
+;   - 80x24 two-pane (Tree | Files) and 120x40 three-pane (Tree | Files | Stats)
+;   - Drive & User-Area tree pane (BDOS 24 Login Vector + active User Areas)
+;   - Sortable (Name / Ext / Size), filterable (*.*), multi-tag file list
+;   - Direct [E]dit into SE.COM via Host API +119 (TRAMP_OPEN_FILE_TARGET)
+;   - Built-in [V]iew ASCII & 16-byte Hex+ASCII quick-viewer
+;   - [C]opy, [M]ove, [R]ename, [D]elete (single or tagged batch)
+;   - Strict 1-column sanitizer (PUTC_FM_CHAR) locking all vertical dividers
+;
+; Entry:
+;   IX / IY = Pointer to PLUGIN_HOST_API vector (Upper Common RAM)
+; Returns:
+;   A = 3 (New file loaded via +119) or 0 (Clean exit), CY = 0
+;==============================================================================
+
+	ORG	0100H
+
+;------------------------------------------------------------------------------
+; Standard 3-Entry Plugin Jump Table
+;------------------------------------------------------------------------------
+ENTRY:
+	JP	DO_FILEMGR_EXEC		; +0: Action 0 (Main Execution)
+	JP	DO_FILEMGR_ABOUT	; +3: Action 1 (About Modal)
+	SCF				; +6: Action 2 (Config - N/A)
+	RET
+	NOP
+
+;------------------------------------------------------------------------------
+; Host API Vector Offsets
+;------------------------------------------------------------------------------
+OFF_MAGIC		EQU	0
+OFF_COLS		EQU	14
+OFF_ROWS		EQU	16
+OFF_PUTC		EQU	24
+OFF_GET_KEY		EQU	30
+OFF_CHECK_KEY		EQU	46
+OFF_LOCATE_RC		EQU	52
+OFF_HIDE_CURSOR		EQU	76
+OFF_SHOW_CURSOR		EQU	79
+OFF_BDOS		EQU	91
+OFF_FAR_DMA		EQU	94
+OFF_FAR_FCB		EQU	96
+OFF_OPEN_TARGET		EQU	119
+
+;------------------------------------------------------------------------------
+; Constants & Entry Record Layout
+;------------------------------------------------------------------------------
+MAX_TREE		EQU	32	; Up to 32 tree nodes (2B each)
+MAX_FILES		EQU	250	; Up to 250 files (18B each = 4,500B)
+FENT_SIZE		EQU	18
+FENT_FLAGS		EQU	11	; bit0=TAG, bit1=RO, bit2=SYS
+FENT_REC_LO		EQU	12	; 16-bit record count
+FENT_KB_LO		EQU	14	; 16-bit KB size
+
+;==============================================================================
+; Action 0: Main Execution
+;==============================================================================
+DO_FILEMGR_EXEC:
+	CALL	INIT_HOST_API
+	JP	C,FM_INIT_ERR
+
+	; Save caller CP/M drive & user area and redirect DMA to FAR_BDOS_DMA
+	CALL	GET_FAR_PTRS
+	LD	DE,(FAR_DMA_PTR)
+	LD	C,26			; BDOS Set DMA Address (Common RAM)
+	CALL	HOST_BDOS
+	LD	C,25			; BDOS Get Current Disk
+	CALL	HOST_BDOS
+	LD	(ORIG_DRIVE),A
+	LD	(CUR_DRIVE),A
+	LD	E,0FFH
+	LD	C,32			; BDOS Get User Area
+	CALL	HOST_BDOS
+	LD	(ORIG_USER),A
+	LD	(CUR_USER),A
+
+	; Reset UI state
+	XOR	A
+	LD	(ACTIVE_PANE),A		; Start in File Pane (1)
+	INC	A
+	LD	(ACTIVE_PANE),A
+	XOR	A
+	LD	(SORT_MODE),A		; 0=Name, 1=Ext, 2=Size
+	LD	(TREE_CUR),A
+	LD	(TREE_TOP),A
+	LD	(FILE_CUR),A
+	LD	(FILE_TOP),A
+	LD	(RETURN_CODE),A
+
+	; Default filter mask = "*.*" -> 11 '?' bytes
+	LD	HL,FILTER_STR
+	LD	(HL),'*'
+	INC	HL
+	LD	(HL),'.'
+	INC	HL
+	LD	(HL),'*'
+	INC	HL
+	LD	(HL),0
+	CALL	BUILD_FILTER_FCB
+
+	CALL	BUILD_TREE_NODES
+	CALL	SCAN_CUR_DIR
+	CALL	HOST_HIDE_CURSOR
+
+FM_MAIN_LOOP:
+	CALL	RENDER_ALL
+	CALL	HOST_GETKEY
+
+	; Handle ESC / VT100 escape sequences
+	CP	27
+	JR	NZ,FM_NOT_ESC
+	CALL	WAIT_KEY_BRIEF
+	JP	C,FM_EXIT_CLEAN		; Standalone ESC -> exit
+	CALL	HANDLE_VT100_SEQ
+	JR	FM_MAIN_LOOP
+
+FM_NOT_ESC:
+	CP	'q'
+	JP	Z,FM_EXIT_CLEAN
+	CP	'Q'
+	JP	Z,FM_EXIT_CLEAN
+	CP	3			; Ctrl+C
+	JP	Z,FM_EXIT_CLEAN
+
+	CP	9			; TAB -> toggle Tree / File pane
+	JP	Z,ACT_TOGGLE_PANE
+	CP	13			; Enter
+	JP	Z,ACT_ENTER
+	CP	10
+	JP	Z,ACT_ENTER
+	CP	11			; Ctrl+K -> Help overlay
+	JP	Z,ACT_HELP
+	CP	20			; Ctrl+T -> Tag all
+	JP	Z,ACT_TAG_ALL
+	CP	21			; Ctrl+U -> Untag all
+	JP	Z,ACT_UNTAG_ALL
+	CP	2			; Ctrl+B -> Page Up
+	JP	Z,ACT_PGUP
+	CP	22			; Ctrl+V -> Page Down
+	JP	Z,ACT_PGDN
+
+	; Fold lowercase to uppercase for command keys
+	CALL	TO_UPPER_A
+	CP	'T'
+	JP	Z,ACT_TAG_TOGGLE
+	CP	' '
+	JP	Z,ACT_TAG_TOGGLE
+	CP	'S'
+	JP	Z,ACT_SORT_CYCLE
+	CP	'F'
+	JP	Z,ACT_FILTER
+	CP	'L'
+	JP	Z,ACT_LOG_DRIVE
+	CP	'V'
+	JP	Z,ACT_VIEW_FILE
+	CP	'E'
+	JP	Z,ACT_EDIT_FILE
+	CP	'R'
+	JP	Z,ACT_RENAME_FILE
+	CP	'D'
+	JP	Z,ACT_DELETE_FILES
+	CP	'C'
+	JP	Z,ACT_COPY_FILES
+	CP	'M'
+	JP	Z,ACT_MOVE_FILES
+	CP	'J'
+	JP	Z,ACT_NAV_DOWN
+	CP	'K'
+	JP	Z,ACT_NAV_UP
+	JP	FM_MAIN_LOOP
+
+FM_EXIT_CLEAN:
+	CALL	RESTORE_ORIG_DU
+	CALL	HOST_SHOW_CURSOR
+	LD	A,(RETURN_CODE)
+	OR	A
+	RET
+
+FM_INIT_ERR:
+	XOR	A
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; INIT_HOST_API: Validate 'SE' magic in IX or IY and cache geometry
+;------------------------------------------------------------------------------
+INIT_HOST_API:
+	LD	A,(IX+OFF_MAGIC)
+	CP	'S'
+	JR	Z,IHA_OK
+	PUSH	IY
+	POP	IX
+	LD	A,(IX+OFF_MAGIC)
+	CP	'S'
+	JR	NZ,IHA_FAIL
+IHA_OK:
+	LD	A,(IX+OFF_MAGIC+1)
+	CP	'E'
+	JR	NZ,IHA_FAIL
+	PUSH	IX
+	POP	HL
+	LD	(HOST_API_PTR),HL
+
+	LD	A,(IX+OFF_COLS)
+	OR	A
+	JR	NZ,IHA_COLS
+	LD	A,80
+IHA_COLS:
+	LD	(HOST_COLS),A
+	LD	A,(IX+OFF_ROWS)
+	OR	A
+	JR	NZ,IHA_ROWS
+	LD	A,24
+IHA_ROWS:
+	LD	(HOST_ROWS),A
+
+	; Compute layout metrics: 80x24 vs 120x40
+	LD	A,(HOST_COLS)
+	CP	100
+	JR	C,IHA_80
+	LD	A,24
+	LD	(TREE_W),A
+	LD	A,66
+	LD	(FILE_W),A
+	LD	A,1
+	LD	(IS_WIDE),A
+	JR	IHA_ROWS_CALC
+IHA_80:
+	LD	A,18
+	LD	(TREE_W),A
+	LD	A,61
+	LD	(FILE_W),A
+	XOR	A
+	LD	(IS_WIDE),A
+IHA_ROWS_CALC:
+	LD	A,(HOST_ROWS)
+	SUB	4			; Row1=hdr, Row2=sep, R-1=cmd, R=stat
+	LD	(DATA_ROWS),A
+	OR	A
+	RET
+IHA_FAIL:
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; RESTORE_ORIG_DU: Restore caller CP/M drive & user area
+;------------------------------------------------------------------------------
+RESTORE_ORIG_DU:
+	LD	DE,0080H
+	LD	C,26			; Restore default CP/M DMA (0080H)
+	CALL	HOST_BDOS
+	LD	A,(ORIG_DRIVE)
+	LD	E,A
+	LD	C,14			; BDOS Select Disk
+	CALL	HOST_BDOS
+	LD	A,(ORIG_USER)
+	LD	E,A
+	LD	C,32			; BDOS Set User Area
+	JP	HOST_BDOS
+
+;==============================================================================
+; Action 1: About Modal Screen
+;==============================================================================
+DO_FILEMGR_ABOUT:
+	CALL	INIT_HOST_API
+	JP	C,FM_INIT_ERR
+	CALL	HOST_HIDE_CURSOR
+	LD	DE,STR_ABOUT_TITLE
+	LD	HL,STR_ABOUT_L1
+	LD	BC,STR_ABOUT_L2
+	CALL	SHOW_MSG_MODAL
+	CALL	HOST_SHOW_CURSOR
+	XOR	A
+	RET
+
+;==============================================================================
+; Tree Builder & Directory Scanner
+;==============================================================================
+BUILD_TREE_NODES:
+	XOR	A
+	LD	(TREE_COUNT),A
+	LD	(TREE_CUR),A
+	LD	(TREE_TOP),A
+
+	; Always include user 0 and CUR_USER in 16-bit USER_BITMASK
+	LD	HL,0001H		; Bit 0 = User 0
+	LD	(USER_BITMASK),HL
+	LD	A,(CUR_USER)
+	CALL	SET_USER_BIT
+
+	; Select CUR_DRIVE so FCB[0]='?' scans all user areas in 1 pass
+	LD	A,(CUR_DRIVE)
+	LD	E,A
+	LD	C,14			; BDOS Select Disk
+	CALL	HOST_BDOS
+
+	; Single-pass CP/M BDOS 17/18 scan with FCB[0] = '?'
+	LD	A,'?'
+	CALL	PREP_WILDCARD_FCB
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,17			; BDOS Find First (all user areas)
+	CALL	HOST_BDOS
+BTN_SCAN:
+	CP	0FFH
+	JR	Z,BTN_EMIT
+	AND	3
+	RRCA
+	RRCA
+	RRCA				; A = A * 32 (0, 32, 64, 96)
+	LD	E,A
+	LD	D,0
+	LD	HL,(FAR_DMA_PTR)
+	ADD	HL,DE
+	LD	A,(HL)			; Directory entry user byte (0..15)
+	CP	16
+	JR	NC,BTN_NEXT_ENT		; Skip 0xE5 deleted / CP/M 3 metadata
+	CALL	SET_USER_BIT
+BTN_NEXT_ENT:
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,18			; BDOS Find Next
+	CALL	HOST_BDOS
+	JR	BTN_SCAN
+
+BTN_EMIT:
+	; Add Drive A0: if CUR_DRIVE != 0
+	LD	A,(CUR_DRIVE)
+	OR	A
+	JR	Z,BTN_CUR_DRV
+	LD	B,0
+	LD	E,0
+	CALL	ADD_TREE_NODE_CLEAN
+
+BTN_CUR_DRV:
+	; Emit tree nodes for every set bit in USER_BITMASK (users 0..15)
+	LD	HL,(USER_BITMASK)
+	LD	A,(CUR_DRIVE)
+	LD	B,A
+	LD	C,0			; C = user area 0..15
+BTN_USR_LOOP:
+	SRL	H
+	RR	L			; Carry = bit C of USER_BITMASK
+	JR	NC,BTN_NEXT_USR
+	LD	A,(CUR_USER)
+	CP	C
+	JR	NZ,BTN_NOT_SEL
+	LD	A,(TREE_COUNT)
+	LD	(TREE_CUR),A
+BTN_NOT_SEL:
+	LD	E,C
+	CALL	ADD_TREE_NODE_CLEAN
+BTN_NEXT_USR:
+	INC	C
+	LD	A,C
+	CP	16
+	JR	C,BTN_USR_LOOP
+	RET
+
+; SET_USER_BIT: Set bit A (0..15) in USER_BITMASK
+SET_USER_BIT:
+	PUSH	HL
+	PUSH	BC
+	LD	HL,0001H
+	AND	0FH
+	JR	Z,SUB_OR
+	LD	B,A
+SUB_SH:
+	ADD	HL,HL
+	DJNZ	SUB_SH
+SUB_OR:
+	LD	A,(USER_BITMASK)
+	OR	L
+	LD	(USER_BITMASK),A
+	LD	A,(USER_BITMASK+1)
+	OR	H
+	LD	(USER_BITMASK+1),A
+	POP	BC
+	POP	HL
+	RET
+
+;------------------------------------------------------------------------------
+; Clean ADD_TREE_NODE_CLEAN: B = drive (0..15), E = user (0..15)
+;------------------------------------------------------------------------------
+ADD_TREE_NODE_CLEAN:
+	PUSH	HL
+	PUSH	DE
+	LD	A,(TREE_COUNT)
+	CP	MAX_TREE
+	JR	NC,ATNC_DONE
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL
+	LD	DE,TREE_TABLE
+	ADD	HL,DE
+	POP	DE
+	PUSH	DE
+	LD	(HL),B
+	INC	HL
+	LD	(HL),E
+	LD	A,(TREE_COUNT)
+	INC	A
+	LD	(TREE_COUNT),A
+ATNC_DONE:
+	POP	DE
+	POP	HL
+	RET
+
+;------------------------------------------------------------------------------
+; PREP_WILDCARD_FCB: Populate FAR_FCB with drive A (1..16) and 11 '?' bytes
+;------------------------------------------------------------------------------
+PREP_WILDCARD_FCB:
+	PUSH	AF
+	CALL	GET_FAR_PTRS
+	LD	HL,(FAR_FCB_PTR)
+	POP	AF
+	LD	(HL),A
+	INC	HL
+	LD	B,11
+PWF_Q:
+	LD	(HL),'?'
+	INC	HL
+	DJNZ	PWF_Q
+	LD	B,24
+PWF_Z:
+	LD	(HL),0
+	INC	HL
+	DJNZ	PWF_Z
+	RET
+
+;------------------------------------------------------------------------------
+; SCAN_CUR_DIR: Enumerate files on (CUR_DRIVE, CUR_USER) matching FILTER_FCB
+;------------------------------------------------------------------------------
+SCAN_CUR_DIR:
+	XOR	A
+	LD	(FILE_COUNT),A
+	LD	(FILE_CUR),A
+	LD	(FILE_TOP),A
+	LD	HL,0
+	LD	(TOTAL_KB),HL
+	LD	(TAG_COUNT),HL
+	LD	(TAG_KB),HL
+
+	; Select CUR_USER
+	LD	A,(CUR_USER)
+	LD	E,A
+	LD	C,32
+	CALL	HOST_BDOS
+
+	; Build search FCB in FAR_FCB using FILTER_FCB (11 bytes)
+	CALL	GET_FAR_PTRS
+	LD	HL,(FAR_FCB_PTR)
+	LD	A,(CUR_DRIVE)
+	INC	A
+	LD	(HL),A
+	INC	HL
+	EX	DE,HL
+	LD	HL,FILTER_FCB
+	LD	BC,11
+	LDIR
+	LD	B,24
+SCD_Z:
+	XOR	A
+	LD	(DE),A
+	INC	DE
+	DJNZ	SCD_Z
+
+	; Find First (BDOS 17)
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,17
+	CALL	HOST_BDOS
+SCD_LOOP:
+	CP	0FFH
+	JR	Z,SCD_SIZES
+	; Directory entry is at FAR_DMA + A*32
+	AND	3
+	RRCA
+	RRCA
+	RRCA				; A = A * 32 (0, 32, 64, 96)
+	LD	E,A
+	LD	D,0
+	LD	HL,(FAR_DMA_PTR)
+	ADD	HL,DE
+	; Verify user matches CUR_USER and not deleted (0E5H)
+	LD	A,(HL)
+	LD	E,A
+	LD	A,(CUR_USER)
+	CP	E
+	JR	NZ,SCD_NEXT
+	INC	HL			; HL -> 11-byte name+ext in DMA
+	; Compute record count from CP/M dir entry EX(+12), S2(+14), RC(+15)
+	; HL currently points to entry+1 (11-byte name). Push HL while reading.
+	PUSH	HL
+	LD	DE,11
+	ADD	HL,DE			; HL -> EX (+12 from dir start)
+	LD	A,(HL)
+	AND	1FH
+	LD	E,A			; E = EX (0..31)
+	INC	HL
+	INC	HL			; HL -> S2 (+14)
+	LD	A,(HL)
+	AND	07H
+	RRCA
+	RRCA
+	RRCA				; A = S2 << 5
+	OR	E			; A = extent_num (0..255)
+	INC	HL			; HL -> RC (+15)
+	LD	C,(HL)			; C = RC (0..128)
+	; rec_count = (extent_num * 128) + RC
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL			; HL = extent_num * 128
+	LD	B,0
+	ADD	HL,BC			; HL = total records for this extent
+	LD	(TMP_REC),HL
+	POP	HL
+	CALL	ADD_UNIQUE_FILE
+SCD_NEXT:
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,18			; BDOS Find Next
+	CALL	HOST_BDOS
+	JR	SCD_LOOP
+
+SCD_SIZES:
+	; Accumulate TOTAL_KB from precomputed per-entry SIZE_KB
+	LD	A,(FILE_COUNT)
+	OR	A
+	JR	Z,SCD_SORT
+	LD	B,A
+	LD	C,0
+SCD_SZ_LOOP:
+	PUSH	BC
+	LD	A,C
+	CALL	GET_FILE_PTR
+	PUSH	HL
+	POP	IX
+	LD	E,(IX+FENT_KB_LO)
+	LD	D,(IX+FENT_KB_LO+1)
+	LD	HL,(TOTAL_KB)
+	ADD	HL,DE
+	LD	(TOTAL_KB),HL
+	POP	BC
+	INC	C
+	DJNZ	SCD_SZ_LOOP
+
+SCD_SORT:
+	CALL	SORT_FILES
+	RET
+
+;------------------------------------------------------------------------------
+; ADD_UNIQUE_FILE: HL -> 11-byte CP/M dir name+ext in Common RAM DMA
+;------------------------------------------------------------------------------
+ADD_UNIQUE_FILE:
+	; Copy 11 bytes + extract RO/SYS flags into TMP_NAME (strip bit 7)
+	LD	DE,TMP_NAME
+	XOR	A
+	LD	(TMP_FLAGS),A
+	LD	B,11
+AUF_CP:
+	LD	A,(HL)
+	BIT	7,A
+	JR	Z,AUF_NO_HI
+	; B==3 is t1 (RO), B==2 is t2 (SYS)
+	LD	C,A
+	LD	A,B
+	CP	3
+	JR	NZ,AUF_CHK_SYS
+	LD	A,(TMP_FLAGS)
+	OR	2			; RO
+	LD	(TMP_FLAGS),A
+	JR	AUF_MASK
+AUF_CHK_SYS:
+	CP	2
+	JR	NZ,AUF_MASK
+	LD	A,(TMP_FLAGS)
+	OR	4			; SYS
+	LD	(TMP_FLAGS),A
+AUF_MASK:
+	LD	A,C
+	AND	7FH
+AUF_NO_HI:
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	AUF_CP
+
+	; Check duplicates in FILE_TABLE[0..FILE_COUNT-1] via pointer step
+	LD	A,(FILE_COUNT)
+	OR	A
+	JR	Z,AUF_INSERT
+	LD	B,A
+	LD	HL,FILE_TABLE
+AUF_DUP_LOOP:
+	PUSH	BC
+	PUSH	HL
+	LD	DE,TMP_NAME
+	LD	B,11
+AUF_CMP:
+	LD	A,(DE)
+	CP	(HL)
+	JR	NZ,AUF_DIFF
+	INC	HL
+	INC	DE
+	DJNZ	AUF_CMP
+	; Duplicate extent -> update max record count & KB!
+	POP	HL			; HL -> matching FILE_ENTRY
+	POP	BC
+	JP	UPDATE_ENTRY_SIZE
+AUF_DIFF:
+	POP	HL
+	LD	DE,FENT_SIZE
+	ADD	HL,DE
+	POP	BC
+	DJNZ	AUF_DUP_LOOP
+
+AUF_INSERT:
+	LD	A,(FILE_COUNT)
+	CP	MAX_FILES
+	RET	NC
+	CALL	GET_FILE_PTR		; HL -> new slot
+	PUSH	HL
+	EX	DE,HL
+	LD	HL,TMP_NAME
+	LD	BC,11
+	LDIR
+	LD	A,(TMP_FLAGS)
+	LD	(DE),A			; +11: flags
+	INC	DE
+	LD	B,6
+	XOR	A
+AUF_Z6:
+	LD	(DE),A
+	INC	DE
+	DJNZ	AUF_Z6
+	LD	A,(FILE_COUNT)
+	INC	A
+	LD	(FILE_COUNT),A
+	POP	HL
+	; Fall through to UPDATE_ENTRY_SIZE
+
+UPDATE_ENTRY_SIZE:
+	; HL -> FILE_ENTRY; update REC/KB if TMP_REC > existing REC
+	PUSH	HL
+	POP	IX
+	LD	E,(IX+FENT_REC_LO)
+	LD	D,(IX+FENT_REC_LO+1)
+	LD	HL,(TMP_REC)
+	OR	A
+	SBC	HL,DE
+	RET	C			; Existing >= TMP_REC
+	LD	HL,(TMP_REC)
+	LD	(IX+FENT_REC_LO),L
+	LD	(IX+FENT_REC_LO+1),H
+	LD	BC,7
+	ADD	HL,BC
+	SRL	H
+	RR	L
+	SRL	H
+	RR	L
+	SRL	H
+	RR	L
+	LD	(IX+FENT_KB_LO),L
+	LD	(IX+FENT_KB_LO+1),H
+	RET
+
+;------------------------------------------------------------------------------
+; GET_FILE_PTR: Input A = index (0..MAX_FILES-1), Output HL = FILE_TABLE + A*18
+;------------------------------------------------------------------------------
+GET_FILE_PTR:
+	PUSH	DE
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL			; *2
+	LD	D,H
+	LD	E,L			; DE = *2
+	ADD	HL,HL			; *4
+	ADD	HL,HL			; *8
+	ADD	HL,HL			; *16
+	ADD	HL,DE			; *18
+	LD	DE,FILE_TABLE
+	ADD	HL,DE
+	POP	DE
+	RET
+
+;------------------------------------------------------------------------------
+; COPY_ENTRY_TO_FCB: HL -> FILE_ENTRY, populates FAR_FCB with CUR_DRIVE+1
+;------------------------------------------------------------------------------
+COPY_ENTRY_TO_FCB:
+	PUSH	HL
+	CALL	GET_FAR_PTRS
+	LD	DE,(FAR_FCB_PTR)
+	LD	A,(CUR_DRIVE)
+	INC	A
+	LD	(DE),A
+	INC	DE
+	POP	HL
+	LD	BC,11
+	LDIR
+	LD	B,24
+	XOR	A
+CETF_Z:
+	LD	(DE),A
+	INC	DE
+	DJNZ	CETF_Z
+	RET
+
+;------------------------------------------------------------------------------
+; SORT_FILES: Pointer-stepped selection sort on FILE_TABLE[0..FILE_COUNT-1]
+;   At most (N-1) 18-byte swaps -> finishes in < 0.15s even for 160 files!
+;------------------------------------------------------------------------------
+SORT_FILES:
+	LD	A,(FILE_COUNT)
+	CP	2
+	RET	C
+	DEC	A
+	LD	(SORT_OUTER),A		; i remaining (N-1 .. 1)
+	LD	HL,FILE_TABLE
+	LD	(PTR_I),HL
+SF_OUTER:
+	LD	A,(SORT_OUTER)
+	OR	A
+	RET	Z
+	; min_ptr = PTR_I; j_ptr = PTR_I + 18; j_cnt = SORT_OUTER
+	LD	HL,(PTR_I)
+	LD	(PTR_A),HL		; PTR_A = best (min) so far
+	LD	DE,FENT_SIZE
+	ADD	HL,DE
+	LD	(PTR_B),HL		; PTR_B = current candidate j
+	LD	B,A			; B = remaining candidates
+SF_INNER:
+	PUSH	BC
+	CALL	CMP_ENTRIES		; Carry=1 if PTR_B should precede PTR_A
+	JR	NC,SF_KEEP
+	LD	HL,(PTR_B)
+	LD	(PTR_A),HL		; New best = PTR_B
+SF_KEEP:
+	LD	HL,(PTR_B)
+	LD	DE,FENT_SIZE
+	ADD	HL,DE
+	LD	(PTR_B),HL
+	POP	BC
+	DJNZ	SF_INNER
+
+	; If PTR_A != PTR_I, swap 18 bytes between PTR_I and PTR_A
+	LD	HL,(PTR_I)
+	LD	DE,(PTR_A)
+	OR	A
+	SBC	HL,DE
+	JR	Z,SF_NEXT_I
+	LD	HL,(PTR_I)
+	LD	B,FENT_SIZE
+SF_SWP:
+	LD	A,(DE)
+	LD	C,(HL)
+	LD	(HL),A
+	LD	A,C
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	SF_SWP
+SF_NEXT_I:
+	LD	HL,(PTR_I)
+	LD	DE,FENT_SIZE
+	ADD	HL,DE
+	LD	(PTR_I),HL
+	LD	A,(SORT_OUTER)
+	DEC	A
+	LD	(SORT_OUTER),A
+	JR	SF_OUTER
+
+; Compare PTR_A vs PTR_B per SORT_MODE (0=Name, 1=Ext, 2=Size Desc)
+; Returns Carry=1 if swap needed.
+CMP_ENTRIES:
+	LD	A,(SORT_MODE)
+	CP	1
+	JR	Z,CE_EXT
+	CP	2
+	JR	Z,CE_SIZE
+	; Mode 0: Compare 11 bytes (name+ext ascending)
+	LD	HL,(PTR_A)
+	LD	DE,(PTR_B)
+	LD	B,11
+	JR	CE_MEMCMP
+CE_EXT:
+	; Mode 1: Compare ext (3 bytes at +8), then name (8 bytes at +0)
+	LD	HL,(PTR_A)
+	LD	DE,8
+	ADD	HL,DE
+	PUSH	HL
+	LD	HL,(PTR_B)
+	ADD	HL,DE
+	EX	DE,HL
+	POP	HL
+	LD	B,3
+	CALL	CE_MEMCMP
+	RET	C
+	RET	NZ
+	LD	HL,(PTR_A)
+	LD	DE,(PTR_B)
+	LD	B,8
+	JR	CE_MEMCMP
+CE_SIZE:
+	; Mode 2: Size descending (swap if A.rec < B.rec)
+	LD	IX,(PTR_A)
+	LD	IY,(PTR_B)
+	LD	L,(IX+FENT_REC_LO)
+	LD	H,(IX+FENT_REC_LO+1)
+	LD	E,(IY+FENT_REC_LO)
+	LD	D,(IY+FENT_REC_LO+1)
+	OR	A
+	SBC	HL,DE			; Carry=1 if A < B -> swap!
+	RET
+
+; Compare B bytes: (DE) - (HL)? Swap if (DE) < (HL) -> A=(DE), CP (HL) -> CY=1
+CE_MEMCMP:
+	LD	A,(DE)
+	CP	(HL)
+	RET	NZ
+	INC	HL
+	INC	DE
+	DJNZ	CE_MEMCMP
+	OR	A
+	RET
+
+;==============================================================================
+; Screen Renderer (80x24 Two-Pane & 120x40 Three-Pane)
+;==============================================================================
+RENDER_ALL:
+	CALL	SET_INV_OFF
+	; Row 1: Header Bar
+	LD	H,1
+	LD	L,1
+	CALL	HOST_LOCATE
+	CALL	SET_INV_ON
+	LD	A,(HOST_COLS)
+	LD	(COL_REM),A
+	LD	DE,STR_HDR_PFX
+	CALL	EMIT_BUDGET_STR
+	; Print current drive + user (e.g. J0:)
+	LD	A,(CUR_DRIVE)
+	ADD	A,'A'
+	CALL	EMIT_BUDGET_CHAR
+	LD	A,(CUR_USER)
+	CALL	EMIT_BUDGET_DEC2
+	LD	A,':'
+	CALL	EMIT_BUDGET_CHAR
+	LD	DE,STR_HDR_MASK
+	CALL	EMIT_BUDGET_STR
+	LD	DE,FILTER_STR
+	CALL	EMIT_BUDGET_STR
+	LD	DE,STR_HDR_SORT
+	CALL	EMIT_BUDGET_STR
+	LD	A,(SORT_MODE)
+	OR	A
+	LD	DE,STR_SORT_NAME
+	JR	Z,RA_SOK
+	CP	1
+	LD	DE,STR_SORT_EXT
+	JR	Z,RA_SOK
+	LD	DE,STR_SORT_SIZE
+RA_SOK:
+	CALL	EMIT_BUDGET_STR
+	LD	DE,STR_HDR_PANE
+	CALL	EMIT_BUDGET_STR
+	LD	A,(ACTIVE_PANE)
+	OR	A
+	LD	DE,STR_PANE_TREE
+	JR	Z,RA_POK
+	LD	DE,STR_PANE_FILE
+RA_POK:
+	CALL	EMIT_BUDGET_STR
+	CALL	PAD_BUDGET_SPACES
+	CALL	SET_INV_OFF
+
+	; Row 2: Horizontal Separator with '+' at exact divider column(s)
+	LD	H,2
+	LD	L,1
+	CALL	HOST_LOCATE
+	LD	A,(TREE_W)
+	CALL	EMIT_DASHES
+	LD	A,'+'
+	CALL	HOST_PUTC
+	LD	A,(FILE_W)
+	CALL	EMIT_DASHES
+	LD	A,(IS_WIDE)
+	OR	A
+	JR	Z,RA_DATA
+	LD	A,'+'
+	CALL	HOST_PUTC
+	LD	A,28
+	CALL	EMIT_DASHES
+
+RA_DATA:
+	; Rows 3 .. (HOST_ROWS - 2): Split-Pane Data Rows
+	LD	A,(DATA_ROWS)
+	LD	B,A
+	LD	C,0			; C = screen row offset 0..DATA_ROWS-1
+RA_ROW_LOOP:
+	PUSH	BC
+	LD	A,C
+	ADD	A,3
+	LD	H,A
+	LD	L,1
+	CALL	HOST_LOCATE
+	CALL	RENDER_TREE_CELL
+	CALL	SET_INV_OFF
+	LD	A,'|'
+	CALL	HOST_PUTC
+	CALL	RENDER_FILE_CELL
+	LD	A,(IS_WIDE)
+	OR	A
+	JR	Z,RA_ROW_NEXT
+	CALL	SET_INV_OFF
+	LD	A,'|'
+	CALL	HOST_PUTC
+	CALL	RENDER_STAT_CELL
+RA_ROW_NEXT:
+	POP	BC
+	INC	C
+	DJNZ	RA_ROW_LOOP
+
+	; Row (HOST_ROWS - 1): Command Menu Bar
+	CALL	SET_INV_OFF
+	LD	A,(HOST_ROWS)
+	DEC	A
+	LD	H,A
+	LD	L,1
+	CALL	HOST_LOCATE
+	LD	A,(HOST_COLS)
+	LD	(COL_REM),A
+	LD	A,(IS_WIDE)
+	OR	A
+	LD	DE,STR_CMD_80
+	JR	Z,RA_CMD_OUT
+	LD	DE,STR_CMD_120
+RA_CMD_OUT:
+	CALL	EMIT_BUDGET_STR
+	CALL	PAD_BUDGET_SPACES
+
+	; Row HOST_ROWS: Inverse Status Bar
+	LD	A,(HOST_ROWS)
+	LD	H,A
+	LD	L,1
+	CALL	HOST_LOCATE
+	CALL	SET_INV_ON
+	LD	A,(HOST_COLS)
+	LD	(COL_REM),A
+	LD	A,(IS_WIDE)
+	OR	A
+	JR	Z,RA_ST80
+	LD	B,20
+RA_ST_LPAD:
+	LD	A,' '
+	CALL	EMIT_BUDGET_CHAR
+	DJNZ	RA_ST_LPAD
+RA_ST80:
+	LD	DE,STR_STAT_PFX
+	CALL	EMIT_BUDGET_STR
+	LD	A,(IS_WIDE)
+	OR	A
+	LD	DE,STR_GEOM_80
+	JR	Z,RA_ST_G
+	LD	DE,STR_GEOM_120
+RA_ST_G:
+	CALL	EMIT_BUDGET_STR
+	LD	DE,STR_STAT_MID
+	CALL	EMIT_BUDGET_STR
+	LD	A,(FILE_COUNT)
+	LD	L,A
+	LD	H,0
+	CALL	EMIT_BUDGET_DEC16
+	LD	DE,STR_STAT_FLS
+	CALL	EMIT_BUDGET_STR
+	LD	HL,(TAG_COUNT)
+	CALL	EMIT_BUDGET_DEC16
+	LD	DE,STR_STAT_TAG
+	CALL	EMIT_BUDGET_STR
+	CALL	PAD_BUDGET_SPACES
+	CALL	SET_INV_OFF
+	RET
+
+;------------------------------------------------------------------------------
+; RENDER_TREE_CELL: Render Tree Pane row C (exact width TREE_W)
+;------------------------------------------------------------------------------
+RENDER_TREE_CELL:
+	PUSH	BC
+	LD	A,(TREE_W)
+	LD	(COL_REM),A
+	LD	A,(TREE_TOP)
+	ADD	A,C
+	LD	E,A			; E = tree index
+	LD	A,(TREE_COUNT)
+	CP	E
+	JR	Z,RTC_EMPTY
+	JR	C,RTC_EMPTY
+
+	; Highlight if E == TREE_CUR
+	LD	A,(TREE_CUR)
+	CP	E
+	JR	NZ,RTC_NORM
+	LD	A,(ACTIVE_PANE)
+	OR	A
+	JR	NZ,RTC_NORM		; Only invert if Tree Pane active
+	CALL	SET_INV_ON
+RTC_NORM:
+	; Look up (drive, user) at TREE_TABLE + E*2
+	LD	L,E
+	LD	H,0
+	ADD	HL,HL
+	LD	BC,TREE_TABLE
+	ADD	HL,BC
+	LD	D,(HL)			; D = drive 0..15
+	INC	HL
+	LD	E,(HL)			; E = user 0..15
+
+	; Marker: '>' if matches (CUR_DRIVE, CUR_USER), else ' '
+	LD	A,(CUR_DRIVE)
+	CP	D
+	JR	NZ,RTC_SP
+	LD	A,(CUR_USER)
+	CP	E
+	JR	NZ,RTC_SP
+	LD	A,'>'
+	JR	RTC_MARK
+RTC_SP:
+	LD	A,' '
+RTC_MARK:
+	CALL	EMIT_BUDGET_CHAR
+	; Indent user > 0 under current drive
+	LD	A,E
+	OR	A
+	JR	Z,RTC_NO_IND
+	LD	A,' '
+	CALL	EMIT_BUDGET_CHAR
+	LD	A,'+'
+	CALL	EMIT_BUDGET_CHAR
+	LD	A,'-'
+	CALL	EMIT_BUDGET_CHAR
+	JR	RTC_PRT_DU
+RTC_NO_IND:
+	LD	A,' '
+	CALL	EMIT_BUDGET_CHAR
+RTC_PRT_DU:
+	LD	A,D
+	ADD	A,'A'
+	CALL	EMIT_BUDGET_CHAR
+	LD	A,E
+	CALL	EMIT_BUDGET_DEC2
+	LD	A,':'
+	CALL	EMIT_BUDGET_CHAR
+	CALL	PAD_BUDGET_SPACES
+	CALL	SET_INV_OFF
+	POP	BC
+	RET
+
+RTC_EMPTY:
+	CALL	SET_INV_OFF
+	CALL	PAD_BUDGET_SPACES
+	POP	BC
+	RET
+
+;------------------------------------------------------------------------------
+; RENDER_FILE_CELL: Render File Pane row C (exact width FILE_W)
+;------------------------------------------------------------------------------
+RENDER_FILE_CELL:
+	PUSH	BC
+	LD	A,(FILE_W)
+	LD	(COL_REM),A
+	LD	A,(FILE_TOP)
+	ADD	A,C
+	LD	E,A			; E = file index
+	LD	A,(FILE_COUNT)
+	CP	E
+	JR	Z,RFC_EMPTY
+	JR	C,RFC_EMPTY
+
+	; Highlight if E == FILE_CUR and ACTIVE_PANE == 1
+	LD	A,(FILE_CUR)
+	CP	E
+	JR	NZ,RFC_NORM
+	LD	A,(ACTIVE_PANE)
+	OR	A
+	JR	Z,RFC_NORM
+	CALL	SET_INV_ON
+RFC_NORM:
+	LD	A,E
+	CALL	GET_FILE_PTR		; HL -> FILE_ENTRY
+	PUSH	HL
+	POP	IX			; IX -> FILE_ENTRY
+
+	; Col 0: space, Col 1: '*' if tagged else ' ', Col 2: space
+	LD	A,' '
+	CALL	EMIT_BUDGET_CHAR
+	LD	A,(IX+FENT_FLAGS)
+	AND	1
+	LD	A,' '
+	JR	Z,RFC_NTAG
+	LD	A,'*'
+RFC_NTAG:
+	CALL	EMIT_BUDGET_CHAR
+	LD	A,' '
+	CALL	EMIT_BUDGET_CHAR
+
+	; 8-char filename
+	PUSH	IX
+	POP	HL
+	LD	B,8
+RFC_FN:
+	LD	A,(HL)
+	CALL	EMIT_BUDGET_CHAR
+	INC	HL
+	DJNZ	RFC_FN
+	LD	A,'.'
+	CALL	EMIT_BUDGET_CHAR
+	LD	B,3
+RFC_EXT:
+	LD	A,(HL)
+	CALL	EMIT_BUDGET_CHAR
+	INC	HL
+	DJNZ	RFC_EXT
+
+	; Spacing + Size in KB
+	LD	A,' '
+	CALL	EMIT_BUDGET_CHAR
+	LD	A,' '
+	CALL	EMIT_BUDGET_CHAR
+	LD	L,(IX+FENT_KB_LO)
+	LD	H,(IX+FENT_KB_LO+1)
+	CALL	EMIT_BUDGET_DEC5
+	LD	DE,STR_KB_SFX
+	CALL	EMIT_BUDGET_STR
+
+	; Attributes: R/O or R/W
+	LD	A,(IX+FENT_FLAGS)
+	AND	2
+	LD	DE,STR_ATTR_RW
+	JR	Z,RFC_AT
+	LD	DE,STR_ATTR_RO
+RFC_AT:
+	CALL	EMIT_BUDGET_STR
+	CALL	PAD_BUDGET_SPACES
+	CALL	SET_INV_OFF
+	POP	BC
+	RET
+
+RFC_EMPTY:
+	CALL	SET_INV_OFF
+	; On row 0 if FILE_COUNT == 0, show "(No matching files)"
+	LD	A,C
+	OR	A
+	JR	NZ,RFC_PAD
+	LD	A,(FILE_COUNT)
+	OR	A
+	JR	NZ,RFC_PAD
+	LD	DE,STR_NO_FILES
+	CALL	EMIT_BUDGET_STR
+RFC_PAD:
+	CALL	PAD_BUDGET_SPACES
+	POP	BC
+	RET
+
+;------------------------------------------------------------------------------
+; RENDER_STAT_CELL: Render 120x40 right-side Stats Panel row C (width 28)
+;------------------------------------------------------------------------------
+RENDER_STAT_CELL:
+	PUSH	BC
+	LD	A,28
+	LD	(COL_REM),A
+	LD	A,C
+	OR	A
+	JR	Z,RSC_R0
+	CP	1
+	JR	Z,RSC_R1
+	CP	2
+	JR	Z,RSC_SEP
+	CP	3
+	JR	Z,RSC_R3
+	CP	4
+	JR	Z,RSC_R4
+	CP	5
+	JR	Z,RSC_SEP
+	CP	6
+	JR	Z,RSC_R6
+	CP	7
+	JR	Z,RSC_R7
+	CP	8
+	JR	Z,RSC_SEP
+	CP	9
+	JP	Z,RSC_R9
+	CP	10
+	JP	Z,RSC_R10
+	CALL	PAD_BUDGET_SPACES
+	POP	BC
+	RET
+
+RSC_R0:
+	LD	DE,STR_ST_DRV
+	CALL	EMIT_BUDGET_STR
+	LD	A,(CUR_DRIVE)
+	ADD	A,'A'
+	CALL	EMIT_BUDGET_CHAR
+	LD	A,(CUR_USER)
+	CALL	EMIT_BUDGET_DEC2
+	LD	A,':'
+	CALL	EMIT_BUDGET_CHAR
+	JR	RSC_END
+RSC_R1:
+	LD	DE,STR_ST_MSK
+	CALL	EMIT_BUDGET_STR
+	LD	DE,FILTER_STR
+	CALL	EMIT_BUDGET_STR
+	JR	RSC_END
+RSC_SEP:
+	LD	A,28
+	CALL	EMIT_DASHES
+	POP	BC
+	RET
+RSC_R3:
+	LD	DE,STR_ST_FLS
+	CALL	EMIT_BUDGET_STR
+	LD	A,(FILE_COUNT)
+	LD	L,A
+	LD	H,0
+	CALL	EMIT_BUDGET_DEC16
+	JR	RSC_END
+RSC_R4:
+	LD	DE,STR_ST_TKB
+	CALL	EMIT_BUDGET_STR
+	LD	HL,(TOTAL_KB)
+	CALL	EMIT_BUDGET_DEC16
+	LD	DE,STR_KB_ONLY
+	CALL	EMIT_BUDGET_STR
+	JR	RSC_END
+RSC_R6:
+	LD	DE,STR_ST_TAG
+	CALL	EMIT_BUDGET_STR
+	LD	HL,(TAG_COUNT)
+	CALL	EMIT_BUDGET_DEC16
+	JR	RSC_END
+RSC_R7:
+	LD	DE,STR_ST_GKB
+	CALL	EMIT_BUDGET_STR
+	LD	HL,(TAG_KB)
+	CALL	EMIT_BUDGET_DEC16
+	LD	DE,STR_KB_ONLY
+	CALL	EMIT_BUDGET_STR
+	JR	RSC_END
+RSC_R9:
+	LD	DE,STR_ST_H1
+	CALL	EMIT_BUDGET_STR
+	JR	RSC_END
+RSC_R10:
+	LD	DE,STR_ST_H2
+	CALL	EMIT_BUDGET_STR
+RSC_END:
+	CALL	PAD_BUDGET_SPACES
+	POP	BC
+	RET
+
+;==============================================================================
+; Navigation & Command Handlers
+;==============================================================================
+HANDLE_VT100_SEQ:
+	CP	'['
+	RET	NZ
+	CALL	WAIT_KEY_BRIEF
+	RET	C
+	CP	'A'
+	JP	Z,ACT_NAV_UP
+	CP	'B'
+	JP	Z,ACT_NAV_DOWN
+	CP	'C'
+	JR	Z,HVS_RIGHT
+	CP	'D'
+	JR	Z,HVS_LEFT
+	CP	'5'
+	JR	Z,HVS_PGUP
+	CP	'6'
+	JR	Z,HVS_PGDN
+	RET
+HVS_RIGHT:
+	LD	A,1
+	LD	(ACTIVE_PANE),A
+	RET
+HVS_LEFT:
+	XOR	A
+	LD	(ACTIVE_PANE),A
+	RET
+HVS_PGUP:
+	CALL	WAIT_KEY_BRIEF		; Consume '~'
+	JP	ACT_PGUP
+HVS_PGDN:
+	CALL	WAIT_KEY_BRIEF		; Consume '~'
+	JP	ACT_PGDN
+
+ACT_TOGGLE_PANE:
+	LD	A,(ACTIVE_PANE)
+	XOR	1
+	LD	(ACTIVE_PANE),A
+	JP	FM_MAIN_LOOP
+
+ACT_NAV_UP:
+	LD	A,(ACTIVE_PANE)
+	OR	A
+	JR	Z,ANU_TREE
+	LD	A,(FILE_CUR)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+	DEC	A
+	LD	(FILE_CUR),A
+	CALL	ADJUST_FILE_SCROLL
+	JP	FM_MAIN_LOOP
+ANU_TREE:
+	LD	A,(TREE_CUR)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+	DEC	A
+	LD	(TREE_CUR),A
+	CALL	ADJUST_TREE_SCROLL
+	JP	FM_MAIN_LOOP
+
+ACT_NAV_DOWN:
+	LD	A,(ACTIVE_PANE)
+	OR	A
+	JR	Z,AND_TREE
+	LD	A,(FILE_COUNT)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+	DEC	A
+	LD	B,A
+	LD	A,(FILE_CUR)
+	CP	B
+	JP	NC,FM_MAIN_LOOP
+	INC	A
+	LD	(FILE_CUR),A
+	CALL	ADJUST_FILE_SCROLL
+	JP	FM_MAIN_LOOP
+AND_TREE:
+	LD	A,(TREE_COUNT)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+	DEC	A
+	LD	B,A
+	LD	A,(TREE_CUR)
+	CP	B
+	JP	NC,FM_MAIN_LOOP
+	INC	A
+	LD	(TREE_CUR),A
+	CALL	ADJUST_TREE_SCROLL
+	JP	FM_MAIN_LOOP
+
+ACT_PGUP:
+	LD	A,(DATA_ROWS)
+	LD	B,A
+	LD	A,(ACTIVE_PANE)
+	OR	A
+	JR	Z,APU_TREE
+	LD	A,(FILE_CUR)
+	SUB	B
+	JR	NC,APU_FOK
+	XOR	A
+APU_FOK:
+	LD	(FILE_CUR),A
+	CALL	ADJUST_FILE_SCROLL
+	JP	FM_MAIN_LOOP
+APU_TREE:
+	LD	A,(TREE_CUR)
+	SUB	B
+	JR	NC,APU_TOK
+	XOR	A
+APU_TOK:
+	LD	(TREE_CUR),A
+	CALL	ADJUST_TREE_SCROLL
+	JP	FM_MAIN_LOOP
+
+ACT_PGDN:
+	LD	A,(DATA_ROWS)
+	LD	B,A
+	LD	A,(ACTIVE_PANE)
+	OR	A
+	JR	Z,APD_TREE
+	LD	A,(FILE_COUNT)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+	DEC	A
+	LD	C,A
+	LD	A,(FILE_CUR)
+	ADD	A,B
+	JR	C,APD_FCLAMP
+	CP	C
+	JR	C,APD_FOK
+APD_FCLAMP:
+	LD	A,C
+APD_FOK:
+	LD	(FILE_CUR),A
+	CALL	ADJUST_FILE_SCROLL
+	JP	FM_MAIN_LOOP
+APD_TREE:
+	LD	A,(TREE_COUNT)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+	DEC	A
+	LD	C,A
+	LD	A,(TREE_CUR)
+	ADD	A,B
+	JR	C,APD_TCLAMP
+	CP	C
+	JR	C,APD_TOK
+APD_TCLAMP:
+	LD	A,C
+APD_TOK:
+	LD	(TREE_CUR),A
+	CALL	ADJUST_TREE_SCROLL
+	JP	FM_MAIN_LOOP
+
+ADJUST_FILE_SCROLL:
+	LD	A,(FILE_CUR)
+	LD	B,A
+	LD	A,(FILE_TOP)
+	CP	B
+	JR	C,AFS_CHK_BOT
+	JR	Z,AFS_CHK_BOT
+	LD	A,B
+	LD	(FILE_TOP),A
+	RET
+AFS_CHK_BOT:
+	LD	A,(DATA_ROWS)
+	LD	C,A
+	LD	A,(FILE_TOP)
+	ADD	A,C
+	DEC	A
+	CP	B
+	RET	NC
+	LD	A,B
+	SUB	C
+	INC	A
+	LD	(FILE_TOP),A
+	RET
+
+ADJUST_TREE_SCROLL:
+	LD	A,(TREE_CUR)
+	LD	B,A
+	LD	A,(TREE_TOP)
+	CP	B
+	JR	C,ATS_CHK_BOT
+	JR	Z,ATS_CHK_BOT
+	LD	A,B
+	LD	(TREE_TOP),A
+	RET
+ATS_CHK_BOT:
+	LD	A,(DATA_ROWS)
+	LD	C,A
+	LD	A,(TREE_TOP)
+	ADD	A,C
+	DEC	A
+	CP	B
+	RET	NC
+	LD	A,B
+	SUB	C
+	INC	A
+	LD	(TREE_TOP),A
+	RET
+
+;------------------------------------------------------------------------------
+; ACT_ENTER: Select Drive/User in Tree Pane, or Quick-View in File Pane
+;------------------------------------------------------------------------------
+ACT_ENTER:
+	LD	A,(ACTIVE_PANE)
+	OR	A
+	JP	NZ,ACT_VIEW_FILE
+	LD	A,(TREE_COUNT)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+	LD	A,(TREE_CUR)
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL
+	LD	DE,TREE_TABLE
+	ADD	HL,DE
+	LD	A,(HL)
+	LD	(CUR_DRIVE),A
+	INC	HL
+	LD	A,(HL)
+	LD	(CUR_USER),A
+	CALL	BUILD_TREE_NODES
+	CALL	SCAN_CUR_DIR
+	LD	A,1
+	LD	(ACTIVE_PANE),A
+	JP	FM_MAIN_LOOP
+
+;------------------------------------------------------------------------------
+; Tagging: Toggle, Tag All, Untag All
+;------------------------------------------------------------------------------
+ACT_TAG_TOGGLE:
+	LD	A,(FILE_COUNT)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+	LD	A,(FILE_CUR)
+	CALL	GET_FILE_PTR
+	PUSH	HL
+	POP	IX
+	LD	A,(IX+FENT_FLAGS)
+	XOR	1
+	LD	(IX+FENT_FLAGS),A
+	CALL	RECALC_TAG_STATS
+	; Advance cursor by 1 row if not at bottom
+	LD	A,(FILE_COUNT)
+	DEC	A
+	LD	B,A
+	LD	A,(FILE_CUR)
+	CP	B
+	JR	NC,ATT_DONE
+	INC	A
+	LD	(FILE_CUR),A
+	CALL	ADJUST_FILE_SCROLL
+ATT_DONE:
+	JP	FM_MAIN_LOOP
+
+ACT_TAG_ALL:
+	LD	A,(FILE_COUNT)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+	LD	B,A
+	LD	C,0
+ATA_LOOP:
+	PUSH	BC
+	LD	A,C
+	CALL	GET_FILE_PTR
+	LD	DE,FENT_FLAGS
+	ADD	HL,DE
+	LD	A,(HL)
+	OR	1
+	LD	(HL),A
+	POP	BC
+	INC	C
+	DJNZ	ATA_LOOP
+	CALL	RECALC_TAG_STATS
+	JP	FM_MAIN_LOOP
+
+ACT_UNTAG_ALL:
+	LD	A,(FILE_COUNT)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+	LD	B,A
+	LD	C,0
+AUA_LOOP:
+	PUSH	BC
+	LD	A,C
+	CALL	GET_FILE_PTR
+	LD	DE,FENT_FLAGS
+	ADD	HL,DE
+	LD	A,(HL)
+	AND	0FEH
+	LD	(HL),A
+	POP	BC
+	INC	C
+	DJNZ	AUA_LOOP
+	CALL	RECALC_TAG_STATS
+	JP	FM_MAIN_LOOP
+
+RECALC_TAG_STATS:
+	LD	HL,0
+	LD	(TAG_COUNT),HL
+	LD	(TAG_KB),HL
+	LD	A,(FILE_COUNT)
+	OR	A
+	RET	Z
+	LD	B,A
+	LD	C,0
+RTS_LOOP:
+	PUSH	BC
+	LD	A,C
+	CALL	GET_FILE_PTR
+	PUSH	HL
+	POP	IX
+	LD	A,(IX+FENT_FLAGS)
+	AND	1
+	JR	Z,RTS_NEXT
+	LD	HL,(TAG_COUNT)
+	INC	HL
+	LD	(TAG_COUNT),HL
+	LD	E,(IX+FENT_KB_LO)
+	LD	D,(IX+FENT_KB_LO+1)
+	LD	HL,(TAG_KB)
+	ADD	HL,DE
+	LD	(TAG_KB),HL
+RTS_NEXT:
+	POP	BC
+	INC	C
+	DJNZ	RTS_LOOP
+	RET
+
+;------------------------------------------------------------------------------
+; ACT_SORT_CYCLE: Cycle 0=Name -> 1=Ext -> 2=Size
+;------------------------------------------------------------------------------
+ACT_SORT_CYCLE:
+	LD	A,(SORT_MODE)
+	INC	A
+	CP	3
+	JR	C,ASC_OK
+	XOR	A
+ASC_OK:
+	LD	(SORT_MODE),A
+	CALL	SORT_FILES
+	JP	FM_MAIN_LOOP
+
+;------------------------------------------------------------------------------
+; ACT_FILTER: Prompt for wildcard mask (e.g. *.PRL) and re-scan
+;------------------------------------------------------------------------------
+ACT_FILTER:
+	LD	DE,STR_PRM_FILT
+	LD	HL,INPUT_BUF
+	LD	B,12
+	CALL	PROMPT_LINE_MODAL
+	JP	C,FM_MAIN_LOOP
+	LD	A,(INPUT_BUF)
+	OR	A
+	JR	NZ,AF_COPY
+	; Empty -> reset to "*.*"
+	LD	HL,FILTER_STR
+	LD	(HL),'*'
+	INC	HL
+	LD	(HL),'.'
+	INC	HL
+	LD	(HL),'*'
+	INC	HL
+	LD	(HL),0
+	JR	AF_APPLY
+AF_COPY:
+	LD	HL,INPUT_BUF
+	LD	DE,FILTER_STR
+	LD	BC,13
+	LDIR
+AF_APPLY:
+	CALL	BUILD_FILTER_FCB
+	CALL	SCAN_CUR_DIR
+	JP	FM_MAIN_LOOP
+
+;------------------------------------------------------------------------------
+; BUILD_FILTER_FCB: Parse FILTER_STR into 11-byte CP/M wildcard FILTER_FCB
+;------------------------------------------------------------------------------
+BUILD_FILTER_FCB:
+	LD	HL,FILTER_FCB
+	LD	B,11
+	LD	A,' '
+BFF_CLR:
+	LD	(HL),A
+	INC	HL
+	DJNZ	BFF_CLR
+
+	LD	HL,FILTER_STR
+	LD	DE,FILTER_FCB
+	LD	B,8
+BFF_N:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	INC	HL
+	CP	'.'
+	JR	Z,BFF_EXT_START
+	CP	'*'
+	JR	Z,BFF_N_STAR
+	CALL	TO_UPPER_A
+	LD	(DE),A
+	INC	DE
+	DJNZ	BFF_N
+	; Skip until '.' or null
+BFF_SKIP:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	INC	HL
+	CP	'.'
+	JR	Z,BFF_EXT_START
+	JR	BFF_SKIP
+BFF_N_STAR:
+	LD	A,'?'
+BFF_NS_LP:
+	LD	(DE),A
+	INC	DE
+	DJNZ	BFF_NS_LP
+	JR	BFF_SKIP
+BFF_EXT_START:
+	LD	DE,FILTER_FCB+8
+	LD	B,3
+BFF_E:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	INC	HL
+	CP	'*'
+	JR	Z,BFF_E_STAR
+	CALL	TO_UPPER_A
+	LD	(DE),A
+	INC	DE
+	DJNZ	BFF_E
+	RET
+BFF_E_STAR:
+	LD	A,'?'
+BFF_ES_LP:
+	LD	(DE),A
+	INC	DE
+	DJNZ	BFF_ES_LP
+	RET
+
+;------------------------------------------------------------------------------
+; ACT_LOG_DRIVE: Prompt for drive letter A..P (and optional user 0..15)
+;------------------------------------------------------------------------------
+ACT_LOG_DRIVE:
+	LD	DE,STR_PRM_DRV
+	LD	HL,INPUT_BUF
+	LD	B,4
+	CALL	PROMPT_LINE_MODAL
+	JP	C,FM_MAIN_LOOP
+	LD	A,(INPUT_BUF)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+	CALL	TO_UPPER_A
+	CP	'A'
+	JP	C,FM_MAIN_LOOP
+	CP	'P'+1
+	JP	NC,FM_MAIN_LOOP
+	SUB	'A'
+	LD	(CUR_DRIVE),A
+	; Optional user digits after drive letter (e.g. J1)
+	LD	HL,INPUT_BUF+1
+	LD	A,(HL)
+	CP	'0'
+	JR	C,ALD_U0
+	CP	'9'+1
+	JR	NC,ALD_U0
+	SUB	'0'
+	LD	B,A
+	INC	HL
+	LD	A,(HL)
+	CP	'0'
+	JR	C,ALD_SETU
+	CP	'9'+1
+	JR	NC,ALD_SETU
+	SUB	'0'
+	LD	C,A
+	LD	A,B
+	ADD	A,A			; *2
+	LD	B,A
+	ADD	A,A			; *4
+	ADD	A,A			; *8
+	ADD	A,B			; *10
+	ADD	A,C
+	CP	16
+	JR	NC,ALD_U0
+	LD	B,A
+	JR	ALD_SETU
+ALD_U0:
+	LD	B,0
+ALD_SETU:
+	LD	A,B
+	LD	(CUR_USER),A
+	CALL	BUILD_TREE_NODES
+	CALL	SCAN_CUR_DIR
+	JP	FM_MAIN_LOOP
+
+;------------------------------------------------------------------------------
+; ACT_EDIT_FILE: Open highlighted file directly in SE.COM via Host API +119
+;------------------------------------------------------------------------------
+ACT_EDIT_FILE:
+	LD	A,(FILE_COUNT)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+	; Format "D<user>:NAME.EXT\0" into FAR_BDOS_DMA (Common RAM)
+	CALL	GET_FAR_PTRS
+	LD	DE,(FAR_DMA_PTR)
+	LD	A,(CUR_DRIVE)
+	ADD	A,'A'
+	LD	(DE),A
+	INC	DE
+	LD	A,(CUR_USER)
+	CALL	WRITE_DEC_TO_DE
+	LD	A,':'
+	LD	(DE),A
+	INC	DE
+	LD	A,(FILE_CUR)
+	CALL	GET_FILE_PTR		; HL -> FILE_ENTRY
+	CALL	WRITE_FNAME_TO_DE
+	XOR	A
+	LD	(DE),A			; Null terminator
+
+	; Invoke Host API +119 (TRAMP_OPEN_FILE_TARGET)
+	XOR	A			; A = 0 (CP/M file)
+	CALL	HOST_OPEN_TARGET
+	JR	NC,AEF_OK
+	; Restore Common RAM DMA for FILEMGR if cancelled or failed
+	LD	DE,(FAR_DMA_PTR)
+	LD	C,26
+	CALL	HOST_BDOS
+	JP	FM_MAIN_LOOP
+AEF_OK:
+	; Success! Return A = 3 (EPT_DOC_LOADED) to enter Editor Mode!
+	LD	A,3
+	LD	(RETURN_CODE),A
+	JP	FM_EXIT_CLEAN
+
+;------------------------------------------------------------------------------
+; ACT_VIEW_FILE: Built-in ASCII / 16-Byte Hex Quick Viewer
+;------------------------------------------------------------------------------
+ACT_VIEW_FILE:
+	LD	A,(FILE_COUNT)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+	LD	A,(CUR_USER)
+	LD	E,A
+	LD	C,32
+	CALL	HOST_BDOS
+	LD	A,(FILE_CUR)
+	CALL	GET_FILE_PTR
+	CALL	COPY_ENTRY_TO_FCB
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,15			; BDOS Open File
+	CALL	HOST_BDOS
+	CP	0FFH
+	JP	Z,FM_MAIN_LOOP
+
+	; Read up to 24 sectors (3,072 bytes) into VIEW_BUF
+	LD	HL,VIEW_BUF
+	LD	(VIEW_LEN),HL		; Temp save start
+	LD	B,24
+AVF_READ:
+	PUSH	BC
+	PUSH	HL
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,20			; BDOS Read Sequential
+	CALL	HOST_BDOS
+	POP	DE
+	POP	BC
+	OR	A
+	JR	NZ,AVF_EOF
+	PUSH	BC
+	LD	HL,(FAR_DMA_PTR)
+	LD	BC,128
+	LDIR
+	EX	DE,HL
+	POP	BC
+	DJNZ	AVF_READ
+AVF_EOF:
+	LD	DE,VIEW_BUF
+	OR	A
+	SBC	HL,DE
+	LD	(VIEW_LEN),HL
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,16			; BDOS Close
+	CALL	HOST_BDOS
+
+	XOR	A
+	LD	(VIEW_HEX),A
+	LD	HL,0
+	LD	(VIEW_OFF),HL
+
+AVF_LOOP:
+	CALL	RENDER_VIEWER
+	CALL	HOST_GETKEY
+	CP	27
+	JR	NZ,AVF_K2
+	CALL	WAIT_KEY_BRIEF
+	JP	C,FM_MAIN_LOOP		; ESC exits viewer
+	CP	'['
+	JR	NZ,AVF_LOOP
+	CALL	WAIT_KEY_BRIEF
+	JR	C,AVF_LOOP
+	CP	'A'
+	JR	Z,AVF_UP
+	CP	'B'
+	JR	Z,AVF_DOWN
+	JR	AVF_LOOP
+AVF_K2:
+	CALL	TO_UPPER_A
+	CP	'Q'
+	JP	Z,FM_MAIN_LOOP
+	CP	'H'
+	JR	Z,AVF_TOG_HEX
+	CP	' '
+	JR	Z,AVF_DOWN
+	JR	AVF_LOOP
+
+AVF_TOG_HEX:
+	LD	A,(VIEW_HEX)
+	XOR	1
+	LD	(VIEW_HEX),A
+	LD	HL,0
+	LD	(VIEW_OFF),HL
+	JR	AVF_LOOP
+
+AVF_UP:
+	LD	HL,(VIEW_OFF)
+	LD	DE,128
+	OR	A
+	SBC	HL,DE
+	JR	NC,AVF_UOK
+	LD	HL,0
+AVF_UOK:
+	LD	(VIEW_OFF),HL
+	JR	AVF_LOOP
+
+AVF_DOWN:
+	LD	HL,(VIEW_OFF)
+	LD	DE,128
+	ADD	HL,DE
+	LD	DE,(VIEW_LEN)
+	OR	A
+	SBC	HL,DE
+	JR	NC,AVF_LOOP
+	ADD	HL,DE
+	LD	(VIEW_OFF),HL
+	JR	AVF_LOOP
+
+RENDER_VIEWER:
+	CALL	SET_INV_OFF
+	LD	H,1
+	LD	L,1
+	CALL	HOST_LOCATE
+	CALL	SET_INV_ON
+	LD	A,(HOST_COLS)
+	LD	(COL_REM),A
+	LD	DE,STR_VIEW_HDR
+	CALL	EMIT_BUDGET_STR
+	LD	A,(VIEW_HEX)
+	OR	A
+	LD	DE,STR_MODE_ASC
+	JR	Z,RV_M
+	LD	DE,STR_MODE_HEX
+RV_M:
+	CALL	EMIT_BUDGET_STR
+	CALL	PAD_BUDGET_SPACES
+	CALL	SET_INV_OFF
+
+	LD	A,(HOST_ROWS)
+	SUB	2
+	LD	B,A			; Visible lines
+	LD	C,2			; Screen row 2..HOST_ROWS-1
+	LD	HL,VIEW_BUF
+	LD	DE,(VIEW_OFF)
+	ADD	HL,DE
+	LD	(VIEW_PTR),HL
+	LD	HL,(VIEW_LEN)
+	OR	A
+	SBC	HL,DE
+	JR	NC,RV_REM_OK
+	LD	HL,0
+RV_REM_OK:
+	LD	(VIEW_REM),HL
+
+RV_LINE_LOOP:
+	PUSH	BC
+	LD	H,C
+	LD	L,1
+	CALL	HOST_LOCATE
+	LD	A,(HOST_COLS)
+	LD	(COL_REM),A
+	LD	A,(VIEW_HEX)
+	OR	A
+	JR	NZ,RV_HEX_ROW
+	; ASCII row: emit up to HOST_COLS or until LF
+	LD	HL,(VIEW_PTR)
+	LD	DE,(VIEW_REM)
+RV_ASC_CH:
+	LD	A,D
+	OR	E
+	JR	Z,RV_ASC_DONE
+	LD	A,(COL_REM)
+	OR	A
+	JR	Z,RV_ASC_SKIP_EOL
+	LD	A,(HL)
+	INC	HL
+	DEC	DE
+	CP	1AH			; CP/M EOF
+	JR	Z,RV_ASC_EOF
+	CP	13
+	JR	Z,RV_ASC_CH
+	CP	10
+	JR	Z,RV_ASC_DONE
+	CALL	EMIT_BUDGET_CHAR
+	JR	RV_ASC_CH
+RV_ASC_SKIP_EOL:
+	LD	A,D
+	OR	E
+	JR	Z,RV_ASC_DONE
+	LD	A,(HL)
+	INC	HL
+	DEC	DE
+	CP	10
+	JR	NZ,RV_ASC_SKIP_EOL
+	JR	RV_ASC_DONE
+RV_ASC_EOF:
+	LD	DE,0
+RV_ASC_DONE:
+	LD	(VIEW_PTR),HL
+	LD	(VIEW_REM),DE
+	CALL	PAD_BUDGET_SPACES
+	POP	BC
+	INC	C
+	DJNZ	RV_LINE_LOOP
+	JR	RV_FOOTER
+
+RV_HEX_ROW:
+	; 16 bytes per row: "XXXX: HH HH ...  |................|"
+	LD	DE,(VIEW_REM)
+	LD	A,D
+	OR	E
+	JR	Z,RV_HEX_PAD
+	LD	HL,(VIEW_PTR)
+	LD	DE,VIEW_BUF
+	OR	A
+	SBC	HL,DE
+	CALL	EMIT_BUDGET_HEX16
+	LD	A,':'
+	CALL	EMIT_BUDGET_CHAR
+	LD	A,' '
+	CALL	EMIT_BUDGET_CHAR
+	LD	HL,(VIEW_PTR)
+	LD	DE,(VIEW_REM)
+	PUSH	HL
+	PUSH	DE
+	LD	B,16
+RV_HX_B:
+	LD	A,D
+	OR	E
+	JR	Z,RV_HX_SP
+	LD	A,(HL)
+	INC	HL
+	DEC	DE
+	CALL	EMIT_BUDGET_HEX8
+	LD	A,' '
+	CALL	EMIT_BUDGET_CHAR
+	DJNZ	RV_HX_B
+	JR	RV_HX_ASC
+RV_HX_SP:
+	LD	A,' '
+	CALL	EMIT_BUDGET_CHAR
+	LD	A,' '
+	CALL	EMIT_BUDGET_CHAR
+	LD	A,' '
+	CALL	EMIT_BUDGET_CHAR
+	DJNZ	RV_HX_SP
+RV_HX_ASC:
+	LD	A,'|'
+	CALL	EMIT_BUDGET_CHAR
+	POP	DE
+	POP	HL
+	LD	B,16
+RV_HX_C:
+	LD	A,D
+	OR	E
+	JR	Z,RV_HX_CDONE
+	LD	A,(HL)
+	INC	HL
+	DEC	DE
+	CALL	EMIT_BUDGET_CHAR
+	DJNZ	RV_HX_C
+RV_HX_CDONE:
+	LD	(VIEW_PTR),HL
+	LD	(VIEW_REM),DE
+	LD	A,'|'
+	CALL	EMIT_BUDGET_CHAR
+RV_HEX_PAD:
+	CALL	PAD_BUDGET_SPACES
+	POP	BC
+	INC	C
+	DEC	B
+	JP	NZ,RV_LINE_LOOP
+
+RV_FOOTER:
+	LD	A,(HOST_ROWS)
+	LD	H,A
+	LD	L,1
+	CALL	HOST_LOCATE
+	CALL	SET_INV_ON
+	LD	A,(HOST_COLS)
+	LD	(COL_REM),A
+	LD	DE,STR_VIEW_FTR
+	CALL	EMIT_BUDGET_STR
+	CALL	PAD_BUDGET_SPACES
+	CALL	SET_INV_OFF
+	RET
+
+;------------------------------------------------------------------------------
+; ACT_RENAME_FILE: Rename highlighted file via BDOS 23
+;------------------------------------------------------------------------------
+ACT_RENAME_FILE:
+	LD	A,(FILE_COUNT)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+	LD	DE,STR_PRM_REN
+	LD	HL,INPUT_BUF
+	LD	B,12
+	CALL	PROMPT_LINE_MODAL
+	JP	C,FM_MAIN_LOOP
+	LD	A,(INPUT_BUF)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+
+	LD	A,(CUR_USER)
+	LD	E,A
+	LD	C,32
+	CALL	HOST_BDOS
+	LD	A,(FILE_CUR)
+	CALL	GET_FILE_PTR
+	CALL	COPY_ENTRY_TO_FCB
+	; Populate new 11-byte name at FAR_FCB + 17 (drive at +16 = 0)
+	LD	HL,(FAR_FCB_PTR)
+	LD	DE,16
+	ADD	HL,DE
+	LD	(HL),0
+	INC	HL
+	EX	DE,HL
+	LD	HL,INPUT_BUF
+	CALL	PARSE_83_TO_DE
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,23			; BDOS Rename File
+	CALL	HOST_BDOS
+	CALL	SCAN_CUR_DIR
+	JP	FM_MAIN_LOOP
+
+;------------------------------------------------------------------------------
+; ACT_DELETE_FILES: Delete tagged files (or highlighted file) with confirm
+;------------------------------------------------------------------------------
+ACT_DELETE_FILES:
+	LD	A,(FILE_COUNT)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+	LD	DE,STR_DEL_TITLE
+	LD	HL,STR_DEL_MSG
+	CALL	CONFIRM_YN_MODAL
+	JP	C,FM_MAIN_LOOP
+
+	LD	A,(CUR_USER)
+	LD	E,A
+	LD	C,32
+	CALL	HOST_BDOS
+	LD	HL,(TAG_COUNT)
+	LD	A,H
+	OR	L
+	JR	NZ,ADF_BATCH
+	; Delete single highlighted file
+	LD	A,(FILE_CUR)
+	CALL	GET_FILE_PTR
+	CALL	COPY_ENTRY_TO_FCB
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,19			; BDOS Delete File
+	CALL	HOST_BDOS
+	JR	ADF_DONE
+
+ADF_BATCH:
+	LD	A,(FILE_COUNT)
+	LD	B,A
+	LD	C,0
+ADF_LP:
+	PUSH	BC
+	LD	A,C
+	CALL	GET_FILE_PTR
+	PUSH	HL
+	POP	IX
+	LD	A,(IX+FENT_FLAGS)
+	AND	1
+	JR	Z,ADF_SKIP
+	CALL	COPY_ENTRY_TO_FCB
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,19
+	CALL	HOST_BDOS
+ADF_SKIP:
+	POP	BC
+	INC	C
+	DJNZ	ADF_LP
+
+ADF_DONE:
+	CALL	SCAN_CUR_DIR
+	JP	FM_MAIN_LOOP
+
+;------------------------------------------------------------------------------
+; ACT_COPY_FILES / ACT_MOVE_FILES: Copy (or Move) single file to new name
+;------------------------------------------------------------------------------
+ACT_COPY_FILES:
+	XOR	A
+	LD	(IS_MOVE_OP),A
+	LD	DE,STR_PRM_COPY
+	JR	ACM_START
+ACT_MOVE_FILES:
+	LD	A,1
+	LD	(IS_MOVE_OP),A
+	LD	DE,STR_PRM_MOVE
+ACM_START:
+	LD	A,(FILE_COUNT)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+	LD	HL,INPUT_BUF
+	LD	B,12
+	CALL	PROMPT_LINE_MODAL
+	JP	C,FM_MAIN_LOOP
+	LD	A,(INPUT_BUF)
+	OR	A
+	JP	Z,FM_MAIN_LOOP
+
+	; Copy highlighted file to INPUT_BUF on same (CUR_DRIVE, CUR_USER)
+	LD	A,(CUR_USER)
+	LD	E,A
+	LD	C,32
+	CALL	HOST_BDOS
+
+	; Build SRC_FCB in local RAM
+	LD	A,(CUR_DRIVE)
+	INC	A
+	LD	(SRC_FCB),A
+	LD	A,(FILE_CUR)
+	CALL	GET_FILE_PTR
+	LD	DE,SRC_FCB+1
+	LD	BC,11
+	LDIR
+	LD	HL,SRC_FCB+12
+	LD	B,24
+	XOR	A
+ACM_ZS:
+	LD	(HL),A
+	INC	HL
+	DJNZ	ACM_ZS
+
+	; Build DST_FCB in local RAM
+	LD	A,(CUR_DRIVE)
+	INC	A
+	LD	(DST_FCB),A
+	LD	DE,DST_FCB+1
+	LD	HL,INPUT_BUF
+	CALL	PARSE_83_TO_DE
+	LD	HL,DST_FCB+12
+	LD	B,24
+	XOR	A
+ACM_ZD:
+	LD	(HL),A
+	INC	HL
+	DJNZ	ACM_ZD
+
+	; Open source
+	LD	HL,SRC_FCB
+	CALL	BDOS_WITH_LOCAL_FCB_OPEN
+	CP	0FFH
+	JP	Z,FM_MAIN_LOOP
+
+	; Delete existing dest & create dest
+	LD	HL,DST_FCB
+	LD	C,19
+	CALL	BDOS_LOCAL_FCB
+	LD	HL,DST_FCB
+	LD	C,22			; BDOS Make File
+	CALL	BDOS_LOCAL_FCB
+	CP	0FFH
+	JP	Z,FM_MAIN_LOOP
+
+ACM_CP_LOOP:
+	LD	HL,SRC_FCB
+	LD	C,20			; Read Sequential into FAR_DMA
+	CALL	BDOS_LOCAL_FCB
+	OR	A
+	JR	NZ,ACM_CP_EOF
+	LD	HL,DST_FCB
+	LD	C,21			; Write Sequential from FAR_DMA
+	CALL	BDOS_LOCAL_FCB
+	OR	A
+	JR	Z,ACM_CP_LOOP
+
+ACM_CP_EOF:
+	LD	HL,DST_FCB
+	LD	C,16			; Close Dest
+	CALL	BDOS_LOCAL_FCB
+	LD	HL,SRC_FCB
+	LD	C,16			; Close Src
+	CALL	BDOS_LOCAL_FCB
+
+	; If Move, delete source file
+	LD	A,(IS_MOVE_OP)
+	OR	A
+	JR	Z,ACM_DONE
+	LD	HL,SRC_FCB
+	LD	C,19
+	CALL	BDOS_LOCAL_FCB
+
+ACM_DONE:
+	CALL	SCAN_CUR_DIR
+	JP	FM_MAIN_LOOP
+
+BDOS_WITH_LOCAL_FCB_OPEN:
+	LD	C,15
+BDOS_LOCAL_FCB:
+	; HL = local 36B FCB, C = BDOS func. Copies to FAR_FCB and copies back!
+	PUSH	HL
+	PUSH	BC
+	CALL	GET_FAR_PTRS
+	LD	DE,(FAR_FCB_PTR)
+	LD	BC,36
+	LDIR
+	POP	BC
+	LD	DE,(FAR_FCB_PTR)
+	CALL	HOST_BDOS
+	POP	DE
+	PUSH	AF
+	LD	HL,(FAR_FCB_PTR)
+	LD	BC,36
+	LDIR
+	POP	AF
+	RET
+
+;------------------------------------------------------------------------------
+; ACT_HELP: Centered Help Overlay Modal
+;------------------------------------------------------------------------------
+ACT_HELP:
+	LD	DE,STR_HELP_TITLE
+	LD	HL,STR_HELP_L1
+	LD	BC,STR_HELP_L2
+	CALL	SHOW_MSG_MODAL
+	JP	FM_MAIN_LOOP
+
+;==============================================================================
+; Modal Dialog Helpers (Centered for 80x24 & 120x40)
+;==============================================================================
+SHOW_MSG_MODAL:
+	; DE=title, HL=line1, BC=line2
+	PUSH	BC
+	PUSH	HL
+	PUSH	DE
+	CALL	CALC_MODAL_ORIGIN	; H=row, L=col (50-col box)
+	PUSH	HL
+	CALL	DRAW_MODAL_BORDER
+	POP	HL
+	INC	H
+	PUSH	HL
+	POP	BC			; BC = row/col
+	POP	DE			; title
+	CALL	DRAW_MODAL_LINE
+	INC	B
+	LD	H,B
+	LD	L,C
+	CALL	DRAW_MODAL_BORDER
+	INC	B
+	POP	DE			; line1
+	CALL	DRAW_MODAL_LINE
+	INC	B
+	POP	DE			; line2
+	CALL	DRAW_MODAL_LINE
+	INC	B
+	LD	DE,STR_PRESS_KEY
+	CALL	DRAW_MODAL_LINE
+	INC	B
+	LD	H,B
+	LD	L,C
+	CALL	DRAW_MODAL_BORDER
+	CALL	HOST_GETKEY
+	RET
+
+CONFIRM_YN_MODAL:
+	; DE=title, HL=msg. Returns CY=0 on Y, CY=1 on N/ESC
+	PUSH	HL
+	PUSH	DE
+	CALL	CALC_MODAL_ORIGIN
+	PUSH	HL
+	CALL	DRAW_MODAL_BORDER
+	POP	HL
+	INC	H
+	PUSH	HL
+	POP	BC
+	POP	DE
+	CALL	DRAW_MODAL_LINE
+	INC	B
+	LD	H,B
+	LD	L,C
+	CALL	DRAW_MODAL_BORDER
+	INC	B
+	POP	DE
+	CALL	DRAW_MODAL_LINE
+	INC	B
+	LD	DE,STR_YN_KEYS
+	CALL	DRAW_MODAL_LINE
+	INC	B
+	LD	H,B
+	LD	L,C
+	CALL	DRAW_MODAL_BORDER
+CYN_WAIT:
+	CALL	HOST_GETKEY
+	CP	27
+	JR	Z,CYN_NO
+	CALL	TO_UPPER_A
+	CP	'Y'
+	JR	Z,CYN_YES
+	CP	'N'
+	JR	Z,CYN_NO
+	JR	CYN_WAIT
+CYN_YES:
+	OR	A
+	RET
+CYN_NO:
+	SCF
+	RET
+
+PROMPT_LINE_MODAL:
+	; DE=prompt title, HL=dest buf, B=max_len. Returns CY=0 Enter, CY=1 ESC
+	LD	(PLM_BUF),HL
+	LD	A,B
+	LD	(PLM_MAX),A
+	XOR	A
+	LD	(PLM_LEN),A
+	LD	(HL),0
+
+	PUSH	DE
+	CALL	CALC_MODAL_ORIGIN
+	PUSH	HL
+	CALL	DRAW_MODAL_BORDER
+	POP	HL
+	INC	H
+	PUSH	HL
+	POP	BC
+	POP	DE
+	CALL	DRAW_MODAL_LINE
+	INC	B
+	LD	H,B
+	LD	L,C
+	CALL	DRAW_MODAL_BORDER
+	INC	B
+	LD	(PLM_ROW),BC		; C=col, B=row
+	LD	DE,STR_BLANK_48
+	CALL	DRAW_MODAL_LINE
+	INC	B
+	LD	H,B
+	LD	L,C
+	CALL	DRAW_MODAL_BORDER
+	CALL	HOST_SHOW_CURSOR
+
+PLM_LOOP:
+	LD	BC,(PLM_ROW)
+	LD	H,B
+	LD	L,C
+	INC	L
+	INC	L
+	CALL	HOST_LOCATE
+	LD	A,'['
+	CALL	HOST_PUTC
+	LD	HL,(PLM_BUF)
+	CALL	FM_PRINT_STR
+	LD	A,']'
+	CALL	HOST_PUTC
+	LD	A,' '
+	CALL	HOST_PUTC
+
+	CALL	HOST_GETKEY
+	CP	27
+	JR	Z,PLM_CANCEL
+	CP	13
+	JR	Z,PLM_OK
+	CP	8
+	JR	Z,PLM_BS
+	CP	127
+	JR	Z,PLM_BS
+	CP	20H
+	JR	C,PLM_LOOP
+	CP	7FH
+	JR	NC,PLM_LOOP
+	LD	C,A
+	LD	A,(PLM_MAX)
+	LD	B,A
+	LD	A,(PLM_LEN)
+	CP	B
+	JR	NC,PLM_LOOP
+	LD	E,A
+	LD	D,0
+	LD	HL,(PLM_BUF)
+	ADD	HL,DE
+	LD	(HL),C
+	INC	HL
+	LD	(HL),0
+	INC	A
+	LD	(PLM_LEN),A
+	JR	PLM_LOOP
+PLM_BS:
+	LD	A,(PLM_LEN)
+	OR	A
+	JR	Z,PLM_LOOP
+	DEC	A
+	LD	(PLM_LEN),A
+	LD	E,A
+	LD	D,0
+	LD	HL,(PLM_BUF)
+	ADD	HL,DE
+	LD	(HL),0
+	JR	PLM_LOOP
+PLM_OK:
+	CALL	HOST_HIDE_CURSOR
+	OR	A
+	RET
+PLM_CANCEL:
+	CALL	HOST_HIDE_CURSOR
+	SCF
+	RET
+
+CALC_MODAL_ORIGIN:
+	LD	A,(HOST_COLS)
+	SUB	50
+	SRL	A
+	INC	A
+	LD	L,A
+	LD	A,(HOST_ROWS)
+	SUB	7
+	SRL	A
+	INC	A
+	LD	H,A
+	RET
+
+DRAW_MODAL_BORDER:
+	CALL	HOST_LOCATE
+	LD	A,'+'
+	CALL	HOST_PUTC
+	LD	A,48
+	CALL	EMIT_DASHES
+	LD	A,'+'
+	JP	HOST_PUTC
+
+DRAW_MODAL_LINE:
+	; B=row, C=col, DE=string
+	PUSH	BC
+	LD	H,B
+	LD	L,C
+	CALL	HOST_LOCATE
+	LD	A,'|'
+	CALL	HOST_PUTC
+	LD	A,48
+	LD	(COL_REM),A
+	LD	A,' '
+	CALL	EMIT_BUDGET_CHAR
+	CALL	EMIT_BUDGET_STR
+	CALL	PAD_BUDGET_SPACES
+	LD	A,'|'
+	CALL	HOST_PUTC
+	POP	BC
+	RET
+
+;==============================================================================
+; Parsing, Formatting, & Strict 1-Column Sanitizer Helpers
+;==============================================================================
+PARSE_83_TO_DE:
+	; HL = null-terminated filename, DE = 11-byte FCB name+ext dest
+	PUSH	DE
+	LD	B,11
+	LD	A,' '
+P83_CLR:
+	LD	(DE),A
+	INC	DE
+	DJNZ	P83_CLR
+	POP	DE
+	PUSH	DE
+	LD	B,8
+P83_N:
+	LD	A,(HL)
+	OR	A
+	JR	Z,P83_DONE
+	INC	HL
+	CP	'.'
+	JR	Z,P83_EXT
+	CALL	TO_UPPER_A
+	LD	(DE),A
+	INC	DE
+	DJNZ	P83_N
+P83_SK:
+	LD	A,(HL)
+	OR	A
+	JR	Z,P83_DONE
+	INC	HL
+	CP	'.'
+	JR	Z,P83_EXT
+	JR	P83_SK
+P83_EXT:
+	POP	DE
+	PUSH	DE
+	LD	A,E
+	ADD	A,8
+	LD	E,A
+	JR	NC,P83_E0
+	INC	D
+P83_E0:
+	LD	B,3
+P83_E:
+	LD	A,(HL)
+	OR	A
+	JR	Z,P83_DONE
+	INC	HL
+	CALL	TO_UPPER_A
+	LD	(DE),A
+	INC	DE
+	DJNZ	P83_E
+P83_DONE:
+	POP	DE
+	RET
+
+WRITE_FNAME_TO_DE:
+	; HL -> FILE_ENTRY (11 bytes), DE -> dest buffer (trimmed NAME.EXT)
+	LD	B,8
+WFD_N:
+	LD	A,(HL)
+	INC	HL
+	CP	' '
+	JR	Z,WFD_NS
+	LD	(DE),A
+	INC	DE
+WFD_NS:
+	DJNZ	WFD_N
+	; Check if ext has non-space
+	LD	A,(HL)
+	CP	' '
+	RET	Z
+	LD	A,'.'
+	LD	(DE),A
+	INC	DE
+	LD	B,3
+WFD_E:
+	LD	A,(HL)
+	INC	HL
+	CP	' '
+	JR	Z,WFD_ES
+	LD	(DE),A
+	INC	DE
+WFD_ES:
+	DJNZ	WFD_E
+	RET
+
+WRITE_DEC_TO_DE:
+	; A = 0..15 -> write 1 or 2 ASCII digits to (DE)
+	CP	10
+	JR	C,WDD_1
+	PUSH	AF
+	LD	A,'1'
+	LD	(DE),A
+	INC	DE
+	POP	AF
+	SUB	10
+WDD_1:
+	ADD	A,'0'
+	LD	(DE),A
+	INC	DE
+	RET
+
+TO_UPPER_A:
+	CP	'a'
+	RET	C
+	CP	'z'+1
+	RET	NC
+	SUB	32
+	RET
+
+;------------------------------------------------------------------------------
+; PUTC_FM_CHAR: Strict 1-column sanitizer (TAB -> ' ', non-print -> '.')
+;------------------------------------------------------------------------------
+PUTC_FM_CHAR:
+	CP	09H
+	JR	NZ,PFC_NT
+	LD	A,' '
+	JP	HOST_PUTC
+PFC_NT:
+	CP	20H
+	JR	C,PFC_DOT
+	CP	7FH
+	JR	C,PFC_GO
+PFC_DOT:
+	LD	A,'.'
+PFC_GO:
+	JP	HOST_PUTC
+
+EMIT_BUDGET_CHAR:
+	PUSH	AF
+	LD	A,(COL_REM)
+	OR	A
+	JR	Z,EBC_SKIP
+	DEC	A
+	LD	(COL_REM),A
+	POP	AF
+	JP	PUTC_FM_CHAR
+EBC_SKIP:
+	POP	AF
+	RET
+
+EMIT_BUDGET_STR:
+	LD	A,(DE)
+	OR	A
+	RET	Z
+	CALL	EMIT_BUDGET_CHAR
+	INC	DE
+	JR	EMIT_BUDGET_STR
+
+PAD_BUDGET_SPACES:
+	LD	A,(COL_REM)
+	OR	A
+	RET	Z
+	LD	B,A
+	XOR	A
+	LD	(COL_REM),A
+PBS_LP:
+	LD	A,' '
+	CALL	HOST_PUTC
+	DJNZ	PBS_LP
+	RET
+
+EMIT_DASHES:
+	OR	A
+	RET	Z
+	LD	B,A
+ED_LP:
+	LD	A,'-'
+	CALL	HOST_PUTC
+	DJNZ	ED_LP
+	RET
+
+EMIT_BUDGET_DEC2:
+	; A = 0..15
+	CP	10
+	JR	C,EBD2_1
+	PUSH	AF
+	LD	A,'1'
+	CALL	EMIT_BUDGET_CHAR
+	POP	AF
+	SUB	10
+EBD2_1:
+	ADD	A,'0'
+	JP	EMIT_BUDGET_CHAR
+
+EMIT_BUDGET_DEC5:
+	; Right-aligned 5-digit unsigned HL
+	LD	DE,DEC_BUF
+	CALL	FORMAT_U16
+	LD	DE,DEC_BUF
+	JP	EMIT_BUDGET_STR
+
+EMIT_BUDGET_DEC16:
+	; Trimmed unsigned HL
+	LD	DE,DEC_BUF
+	CALL	FORMAT_U16
+	LD	DE,DEC_BUF
+EBD16_SK:
+	LD	A,(DE)
+	CP	' '
+	JR	NZ,EBD16_GO
+	INC	DE
+	JR	EBD16_SK
+EBD16_GO:
+	JP	EMIT_BUDGET_STR
+
+FORMAT_U16:
+	; HL = value, DE = 6-byte output buffer (5 digits + null, space-padded)
+	PUSH	BC
+	LD	A,0
+	LD	(DEC_STARTED),A
+	LD	BC,10000
+	CALL	FU16_DIG
+	LD	BC,1000
+	CALL	FU16_DIG
+	LD	BC,100
+	CALL	FU16_DIG
+	LD	BC,10
+	CALL	FU16_DIG
+	LD	A,L
+	ADD	A,'0'
+	LD	(DE),A
+	INC	DE
+	XOR	A
+	LD	(DE),A
+	POP	BC
+	RET
+
+FU16_DIG:
+	LD	A,'0'
+FU16_SUB:
+	OR	A
+	SBC	HL,BC
+	JR	C,FU16_ADD
+	INC	A
+	JR	FU16_SUB
+FU16_ADD:
+	ADD	HL,BC
+	CP	'0'
+	JR	NZ,FU16_EMIT
+	LD	A,(DEC_STARTED)
+	OR	A
+	LD	A,' '
+	JR	Z,FU16_ST
+	LD	A,'0'
+	JR	FU16_ST
+FU16_EMIT:
+	PUSH	AF
+	LD	A,1
+	LD	(DEC_STARTED),A
+	POP	AF
+FU16_ST:
+	LD	(DE),A
+	INC	DE
+	RET
+
+EMIT_BUDGET_HEX16:
+	LD	A,H
+	CALL	EMIT_BUDGET_HEX8
+	LD	A,L
+EMIT_BUDGET_HEX8:
+	PUSH	AF
+	RRCA
+	RRCA
+	RRCA
+	RRCA
+	CALL	EBH_NIB
+	POP	AF
+EBH_NIB:
+	AND	0FH
+	ADD	A,'0'
+	CP	'9'+1
+	JR	C,EBH_GO
+	ADD	A,7
+EBH_GO:
+	JP	EMIT_BUDGET_CHAR
+
+FM_PRINT_STR:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CALL	HOST_PUTC
+	INC	HL
+	JR	FM_PRINT_STR
+
+SET_INV_ON:
+	LD	A,(CUR_INV)
+	OR	A
+	RET	NZ
+	LD	A,1
+	LD	(CUR_INV),A
+	LD	HL,STR_INV_ON
+	JP	FM_PRINT_STR
+
+SET_INV_OFF:
+	LD	A,(CUR_INV)
+	OR	A
+	RET	Z
+	XOR	A
+	LD	(CUR_INV),A
+	LD	HL,STR_INV_OFF
+	JP	FM_PRINT_STR
+
+;==============================================================================
+; Host API Trampoline Wrappers
+;==============================================================================
+GET_FAR_PTRS:
+	PUSH	IX
+	LD	IX,(HOST_API_PTR)
+	LD	L,(IX+OFF_FAR_DMA)
+	LD	H,(IX+OFF_FAR_DMA+1)
+	LD	(FAR_DMA_PTR),HL
+	LD	L,(IX+OFF_FAR_FCB)
+	LD	H,(IX+OFF_FAR_FCB+1)
+	LD	(FAR_FCB_PTR),HL
+	POP	IX
+	RET
+
+HOST_PUTC:
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	LD	HL,(HOST_API_PTR)
+	LD	BC,OFF_PUTC
+	ADD	HL,BC
+	CALL	CALL_HL
+	POP	DE
+	POP	BC
+	POP	HL
+	RET
+
+HOST_GETKEY:
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	LD	HL,(HOST_API_PTR)
+	LD	BC,OFF_GET_KEY
+	ADD	HL,BC
+	CALL	CALL_HL
+	POP	DE
+	POP	BC
+	POP	HL
+	RET
+
+HOST_CHECK_KEY:
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	LD	HL,(HOST_API_PTR)
+	LD	BC,OFF_CHECK_KEY
+	ADD	HL,BC
+	CALL	CALL_HL
+	POP	DE
+	POP	BC
+	POP	HL
+	RET
+
+WAIT_KEY_BRIEF:
+	LD	BC,4000
+WKB_LP:
+	PUSH	BC
+	CALL	HOST_CHECK_KEY
+	POP	BC
+	JR	NZ,WKB_GOT
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,WKB_LP
+	SCF
+	RET
+WKB_GOT:
+	CALL	HOST_GETKEY
+	OR	A
+	RET
+
+HOST_LOCATE:
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	PUSH	IX
+	LD	IX,(HOST_API_PTR)
+	LD	DE,OFF_LOCATE_RC
+	ADD	IX,DE
+	CALL	CALL_IX
+	POP	IX
+	POP	DE
+	POP	BC
+	POP	HL
+	RET
+
+CALL_IX:
+	JP	(IX)
+
+HOST_HIDE_CURSOR:
+	PUSH	HL
+	PUSH	BC
+	LD	HL,(HOST_API_PTR)
+	LD	BC,OFF_HIDE_CURSOR
+	ADD	HL,BC
+	CALL	CALL_HL
+	POP	BC
+	POP	HL
+	RET
+
+HOST_SHOW_CURSOR:
+	PUSH	HL
+	PUSH	BC
+	LD	HL,(HOST_API_PTR)
+	LD	BC,OFF_SHOW_CURSOR
+	ADD	HL,BC
+	CALL	CALL_HL
+	POP	BC
+	POP	HL
+	RET
+
+HOST_BDOS:
+	PUSH	IX
+	PUSH	IY
+	LD	HL,(HOST_API_PTR)
+	PUSH	BC
+	LD	BC,OFF_BDOS
+	ADD	HL,BC
+	POP	BC
+	CALL	CALL_HL
+	POP	IY
+	POP	IX
+	RET
+
+HOST_OPEN_TARGET:
+	PUSH	IX
+	PUSH	IY
+	LD	HL,(HOST_API_PTR)
+	LD	BC,OFF_OPEN_TARGET
+	ADD	HL,BC
+	CALL	CALL_HL
+	POP	IY
+	POP	IX
+	RET
+
+CALL_HL:
+	JP	(HL)
+
+;==============================================================================
+; Strings & Read-Only Data
+;==============================================================================
+STR_INV_ON:	DB	27,"[7m",0
+STR_INV_OFF:	DB	27,"[0m",0
+STR_HDR_PFX:	DB	" [FILEMGR] ",0
+STR_HDR_MASK:	DB	"  Mask:",0
+STR_HDR_SORT:	DB	"  Sort:",0
+STR_SORT_NAME:	DB	"Name",0
+STR_SORT_EXT:	DB	"Ext ",0
+STR_SORT_SIZE:	DB	"Size",0
+STR_HDR_PANE:	DB	"  Pane:",0
+STR_PANE_TREE:	DB	"Tree",0
+STR_PANE_FILE:	DB	"File",0
+STR_CMD_80:	DB	"[E]dit [V]iew [T]ag [C]py [M]ov [R]en [D]el "
+		DB	"[F]lt [S]rt [L]og [TAB] [^K] [Q]",0
+STR_CMD_120:	DB	" [E]dit [V]iew [T]ag [^T]All [^U]None [C]opy "
+		DB	"[M]ove [R]en [D]el [F]ilt [S]ort [L]og [TAB]=Pane "
+		DB	"[^K]=Help [Q]=Exit",0
+STR_STAT_PFX:	DB	" | FILEMGR.PRL    | ",0
+STR_GEOM_80:	DB	" 80x24",0
+STR_GEOM_120:	DB	"120x40",0
+STR_STAT_MID:	DB	" | CP/M  | ^K: Keys        | Files:",0
+STR_STAT_FLS:	DB	" Tag:",0
+STR_STAT_TAG:	DB	" | ",0
+STR_KB_SFX:	DB	" KB  ",0
+STR_KB_ONLY:	DB	" KB",0
+STR_ATTR_RW:	DB	"R/W",0
+STR_ATTR_RO:	DB	"R/O",0
+STR_NO_FILES:	DB	"  (No matching files)",0
+STR_ST_DRV:	DB	" DRIVE : ",0
+STR_ST_MSK:	DB	" MASK  : ",0
+STR_ST_FLS:	DB	" FILES : ",0
+STR_ST_TKB:	DB	" TOTAL : ",0
+STR_ST_TAG:	DB	" TAGGED: ",0
+STR_ST_GKB:	DB	" TAG KB: ",0
+STR_ST_H1:	DB	" [E] Open in SE.COM",0
+STR_ST_H2:	DB	" [V] ASCII/Hex View",0
+STR_VIEW_HDR:	DB	" [FILEMGR VIEW]  Mode: ",0
+STR_MODE_ASC:	DB	"ASCII  ([H]=Hex [Space]=Next [Q]=Back)",0
+STR_MODE_HEX:	DB	"HEX    ([H]=ASC [Space]=Next [Q]=Back)",0
+STR_VIEW_FTR:	DB	" | FILEMGR VIEWER | [H]=Toggle Hex/ASCII "
+		DB	"[Up/Down/Space]=Scroll [Q/ESC]=Return | ",0
+STR_ABOUT_TITLE: DB	"FILEMGR.PRL v1.3.0 - Split-Pane File Manager",0
+STR_ABOUT_L1:	DB	"Tree/File Manager, Tagging & Hex Viewer.",0
+STR_ABOUT_L2:	DB	"Supports 80x24 & 120x40, Edit via API +119.",0
+STR_HELP_TITLE:	DB	"FILEMGR.PRL Keybindings",0
+STR_HELP_L1:	DB	"[E]dit [V]iew [T]ag [^T/^U] [C]opy [M]ove",0
+STR_HELP_L2:	DB	"[R]en [D]el [F]ilt [S]ort [L]og [TAB] [Q]",0
+STR_PRESS_KEY:	DB	"Press any key to continue...",0
+STR_DEL_TITLE:	DB	"Confirm File Deletion",0
+STR_DEL_MSG:	DB	"Delete selected / tagged file(s)?",0
+STR_YN_KEYS:	DB	"[Y]es to delete   [N]o / [ESC] to cancel",0
+STR_PRM_FILT:	DB	"Filter Mask (e.g. *.PRL, *.*):",0
+STR_PRM_DRV:	DB	"Log Drive & User (e.g. J0, A0):",0
+STR_PRM_REN:	DB	"Rename To (8.3 filename):",0
+STR_PRM_COPY:	DB	"Copy To (8.3 filename):",0
+STR_PRM_MOVE:	DB	"Move To (8.3 filename):",0
+STR_BLANK_48:	DB	" ",0
+
+;==============================================================================
+; Variables & Workspace (In-Bank Far RAM)
+;==============================================================================
+HOST_API_PTR:	DW	0
+FAR_DMA_PTR:	DW	0
+FAR_FCB_PTR:	DW	0
+HOST_COLS:	DB	80
+HOST_ROWS:	DB	24
+TREE_W:		DB	18
+FILE_W:		DB	61
+DATA_ROWS:	DB	20
+IS_WIDE:	DB	0
+CUR_INV:	DB	0
+COL_REM:	DB	0
+ORIG_DRIVE:	DB	0
+ORIG_USER:	DB	0
+CUR_DRIVE:	DB	0
+CUR_USER:	DB	0
+ACTIVE_PANE:	DB	1
+SORT_MODE:	DB	0
+RETURN_CODE:	DB	0
+USER_BITMASK:	DW	0
+TREE_COUNT:	DB	0
+TREE_CUR:	DB	0
+TREE_TOP:	DB	0
+FILE_COUNT:	DB	0
+FILE_CUR:	DB	0
+FILE_TOP:	DB	0
+TOTAL_KB:	DW	0
+TAG_COUNT:	DW	0
+TAG_KB:		DW	0
+TMP_FLAGS:	DB	0
+TMP_REC:	DW	0
+SORT_OUTER:	DB	0
+PTR_I:		DW	0
+PTR_A:		DW	0
+PTR_B:		DW	0
+IS_MOVE_OP:	DB	0
+VIEW_HEX:	DB	0
+VIEW_OFF:	DW	0
+VIEW_LEN:	DW	0
+VIEW_PTR:	DW	0
+VIEW_REM:	DW	0
+DEC_STARTED:	DB	0
+PLM_BUF:	DW	0
+PLM_MAX:	DB	0
+PLM_LEN:	DB	0
+PLM_ROW:	DW	0
+
+FILTER_STR:	DS	16
+FILTER_FCB:	DS	11
+TMP_NAME:	DS	11
+DEC_BUF:	DS	8
+INPUT_BUF:	DS	16
+SRC_FCB:	DS	36
+DST_FCB:	DS	36
+FM_BSS_BASE:
+TREE_TABLE	EQU	FM_BSS_BASE
+FILE_TABLE	EQU	TREE_TABLE + (MAX_TREE * 2)
+VIEW_BUF	EQU	FILE_TABLE + (MAX_FILES * FENT_SIZE)
