@@ -645,39 +645,62 @@ simultaneously):
 
 #### Hardware & Port Wiring (SC131 & RC2014)
 * **Serial A (Console, HBIOS Char 0 — `ASCI0:` / `SIO0:`)**:
-  `/dev/ttyUSB0` on SC131 (or `/dev/ttyACM0`, `tcp://<host>:7001`),
-  `115200 8N1`, RTR/CTS hardware flow control.
+  `/dev/ttyUSB0` on SC131 (or `/dev/ttyACM0`, `tcp://<host>:7001` / `7003`),
+  `115200 8N1`, **RTS/CTS hardware flow control enabled**.
   ```bash
   minicom -b 115200 -D /dev/ttyUSB0
   ```
 * **Serial B (CP/NET Link, HBIOS Char 1 — `ASCI1:` / `SIO1:`)**:
-  `/dev/ttyUSB1` on SC131 (or `/dev/ttyACM1`, `tcp://<host>:7002`),
-  `115200 8N1`, RTR/CTS hardware flow control.
-* Verify RomWBW detects both serial ports at boot (`ASCI0:` = Unit 0,
-  `ASCI1:` = Unit 1 on SC131; `SIO0:` / `SIO1:` on RC2014).
-* For remote or containerized access, run the dual-UART TCP bridge on the host:
+  * **RC2014 (`SIO1:`)**: `/dev/ttyACM1` (`tcp://<host>:7002`), `115200 8N1`,
+    RTS/CTS enabled.
+  * **SC131 (`ASCI1:`)**: `/dev/ttyUSB1` (`tcp://<host>:7004`), `115200 8N1`,
+    **RTS/CTS disabled (`--no-rtscts` / `--no-rtscts-b`)** — Z180 `ASCI1`
+    silicon has no `/RTS1` output pin, so enabling RTS/CTS on `/dev/ttyUSB1`
+    stalls Linux→SC131 TX.
+* Verify RomWBW detects both ports (`ASCI0:`/`ASCI1:` on SC131;
+  `SIO0:`/`SIO1:` on RC2014) and ensure CP/M 2.2 `Ctrl+P` printer echo is
+  **OFF** at the shell prompt (otherwise CP/M mirrors shell output to `ASCI1`).
+* **Dual-Mode Host TCP Bridge (Human + HIL Coexistence)**:
+  Run one bridge per board on separate TCP port pairs so RC2014 and SC131
+  can run side-by-side and switch seamlessly between human and HIL use:
   ```bash
+  # RC2014 bridge (Port A=7001, Port B=7002, RTS/CTS on both):
   python3 tools/hil_serial_bridge.py \
-      --port-a /dev/ttyUSB0 --tcp-a 7001 \
-      --port-b /dev/ttyUSB1 --tcp-b 7002
+      --port-a /dev/ttyACM0 --tcp-a 7001 \
+      --port-b /dev/ttyACM1 --tcp-b 7002
+
+  # SC131 bridge (Port A=7003 RTS/CTS, Port B=7004 --no-rtscts-b):
+  python3 tools/hil_serial_bridge.py \
+      --port-a /dev/ttyUSB0 --tcp-a 7003 \
+      --port-b /dev/ttyUSB1 --tcp-b 7004 --no-rtscts-b
+  ```
+  For interactive human console access over the SC131 bridge (press `Ctrl+]`
+  to detach cleanly before running HIL):
+  ```bash
+  socat -,raw,echo=0,escape=0x1d tcp:127.0.0.1:7003
   ```
 
 #### Step 1: Start the Host CP/NET Virtual Disk Server (Linux, Serial B)
-Both **Mode A** (original CP/NET driver) and **Mode B** (`CPNET.PRL`) talk to
-the same Python CP/NET 1.2 server on Serial B. Serve any local directory
-containing uppercase CP/M 8.3 filenames:
+Both **Mode A** (`CPN12SER.LBR`) and **Mode B** (`CPNET.PRL`) talk to the same
+Python CP/NET 1.2 server on Serial B. Create a writable host directory and
+serve it:
 ```bash
-# SC131 / RC2014 direct USB-UART on Serial B (/dev/ttyUSB1):
-python3 -m tests.hil.cpnet_server \
-    --root /path/to/share --endpoint /dev/ttyUSB1 --baud 115200
+mkdir -p ~/sc131_share
 
-# Or via hil_serial_bridge.py TCP Port B:
+# SC131 via hil_serial_bridge.py TCP Port B (recommended for Human + HIL):
 python3 -m tests.hil.cpnet_server \
-    --root /path/to/share --endpoint tcp://172.19.0.1:7002
+    --root ~/sc131_share --endpoint tcp://127.0.0.1:7004 --baud 115200
+
+# SC131 direct USB-UART (when bridge is stopped; --no-rtscts required):
+python3 -m tests.hil.cpnet_server \
+    --root ~/sc131_share --endpoint /dev/ttyUSB1 --baud 115200 --no-rtscts
+
+# RC2014 via hil_serial_bridge.py TCP Port B:
+python3 -m tests.hil.cpnet_server \
+    --root ~/rc2014_share --endpoint tcp://127.0.0.1:7002 --baud 115200
 ```
-(If using a project virtualenv, substitute `.venv/bin/python` for `python3`.
-Ensure no other terminal program such as `minicom` holds `/dev/ttyUSB1`.)
-Press `Ctrl+C` when finished to stop the server cleanly.
+(Substitute `.venv/bin/python` if using a virtualenv; ensure no other client
+holds the serial device or TCP port.) Press `Ctrl+C` to stop cleanly.
 
 #### Mode A: Original RomWBW CP/NET 1.2 Driver (`CPN12SER.LBR`)
 1. **One-Time Client Extraction (SC131 / RC2014 Console on Serial A)**:
@@ -742,14 +765,18 @@ and **no reboot**.
    ```
 4. **Open the `CPNET:` Browser**:
    Press `Ctrl+P` and select `CPNET`. The plugin drains stale RX bytes,
-   performs CP/NET `LOGIN` (`FNC 64`), and lists the host directory under the
-   `CPNET:` virtual namespace:
-   * `Up`/`Down`/`Left`/`Right`: Select file in the host directory grid.
-   * `Enter`: Open selected host file directly into `SE.COM` / `SEC.COM`.
-   * `S`: Save the active editor document to the host (`CPNET:<FILENAME>`).
+   performs CP/NET `LOGIN` (`FNC 64`), probes optional subdirectory support
+   (`FNC 0x80`), and lists the host directory under `CPNET:/`:
+   * `Up`/`Down`/`j`/`k`: Select file or `<DIR>` subdirectory.
+   * `Enter`: Open selected file into `SE.COM`/`SEC.COM` (status bar shows
+     `CPNET:<FILENAME>`), or enter selected `<DIR>` subdirectory.
+   * `Backspace` / `..`: Ascend to parent Linux directory (sandboxed to root).
+   * `Ctrl+S` (in editor) / `Ctrl+Q` → `Y`: Save active `CPNET:` document
+     directly back to the Linux host via `CPNET.PRL` Action 3 (`+9`).
+   * `S` (in browser): Save active document under a new 8.3 filename.
    * `D`: Delete the selected host file (with confirmation prompt).
    * `R`: Rename the selected host file.
-   * `F5` / `L`: Refresh the host directory listing.
+   * `L`: Refresh the host directory listing.
    * `ESC`: Send `LOGOFF` (`FNC 65`), unload Far RAM (`DYNAMIC`), and return.
 5. **Optional Config (`[C]` in `Ctrl+P` Plugin Manager)**:
    Defaults to HBIOS Char Unit `1` (`ASCI1:` / `SIO1:`), Server ID `00h`,
@@ -776,6 +803,15 @@ python3 tests/hil/test_cpnet_large_file_hil.py
 
 # Boundary sizes, Rename/Delete, DYNAMIC RAM, timeout recovery & SEC.COM:
 python3 tests/hil/test_cpnet_full_verification_hil.py
+
+# Direct Ctrl+S and Ctrl+Q->Y save-back via CPNET: on SE.COM:
+python3 tests/hil/test_cpnet_direct_save_hil.py
+
+# Linux host subdirectory traversal (FNC 0x80..0x83) + nested Ctrl+S:
+python3 tests/hil/test_cpnet_subdir_hil.py
+
+# Headless fault-injection & safety-interlock suite (no hardware required):
+python3 tests/test_cpnet_fault_injection.py
 
 # Any Tier 3/4/5/7/8 HIL runner via CP/NET virtual disk:
 python3 tests/hil/test_tier3_smoke.py --transport cpnet

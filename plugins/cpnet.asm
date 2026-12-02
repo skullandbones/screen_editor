@@ -1414,23 +1414,37 @@ SER_RX_SUM:
 	RET
 
 ;------------------------------------------------------------------------------
-; SER_READ_BYTE: Poll CIOIST with bounded loop timeout & ESC abort
-; Note: Calls HOST_CHECK_KEY each iteration so Bank 0 EI lets SIO1 RX
-; interrupts populate RomWBW's ring buffer while executing from Far RAM.
+; SER_READ_BYTE: Poll CIOIST with 50Hz HBIOS TIMER timeout & ESC abort
+; CPU-speed independent across 7.37 MHz RC2014 Z80 and 18.43 MHz SC131 Z180.
 ; Output: CY=0, A=byte; CY=1 on timeout or ESC abort
 ;------------------------------------------------------------------------------
 SER_READ_BYTE:
 	PUSH	BC
 	PUSH	DE
 	PUSH	HL
+	; Compute target 50Hz ticks = min(CFG_TIMEOUT_S, 4) * 50 (<= 200)
 	LD	A,(CFG_TIMEOUT_S)
+	CP	5
+	JR	C,SRB_TMO_OK
+	LD	A,4
+SRB_TMO_OK:
+	LD	B,A
+	XOR	A
+SRB_MUL50:
+	ADD	A,50
+	DJNZ	SRB_MUL50
 	LD	(TMO_TICKS),A
 
-SRB_OUTER:
-	LD	DE,8000			; ~1s per outer pass via Bank 0 HBIOS
+	; Snapshot starting 50Hz tick low byte (L) via TRAMP_HBIOS
+	LD	B,BF_SYSGET
+	LD	C,SYSGET_TIMER
+	CALL	CALL_HBIOS
+	LD	A,L
+	LD	(TMO_START),A
+
+	LD	DE,0FFFFH		; Fallback cap if timer unavailable
 SRB_POLL:
-	; TRAMP_HBIOS enters Bank 0 with EI so RomWBW SIO_INT drains UART1
-	; safely without calling BDOS CONIST on every byte.
+	; TRAMP_HBIOS enters Bank 0 with EI so RomWBW ISR drains UART1
 	PUSH	DE
 	LD	A,(CFG_UNIT)
 	LD	C,A
@@ -1440,16 +1454,30 @@ SRB_POLL:
 	OR	A
 	JR	NZ,SRB_READY
 
-	; Poll ESC abort only once every 64 idle iterations
+	; Poll ESC abort and 50Hz timer once every 64 idle iterations
 	LD	A,E
 	AND	3FH
 	JR	NZ,SRB_DEC
 	PUSH	DE
 	CALL	HOST_CHECK_KEY
-	JR	Z,SRB_NOKEY
+	JR	Z,SRB_CHK_TMR
 	CALL	HOST_GET_KEY
 	CP	1BH
 	JR	Z,SRB_ABORT_POP
+SRB_CHK_TMR:
+	LD	B,BF_SYSGET
+	LD	C,SYSGET_TIMER
+	CALL	CALL_HBIOS
+	OR	A
+	JR	NZ,SRB_NOKEY
+	LD	A,(TMO_START)
+	LD	B,A
+	LD	A,L
+	SUB	B			; Elapsed 50Hz ticks (mod 256)
+	LD	B,A
+	LD	A,(TMO_TICKS)
+	CP	B
+	JR	C,SRB_ABORT_POP		; Elapsed > TMO_TICKS -> timeout
 SRB_NOKEY:
 	POP	DE
 
@@ -1458,10 +1486,6 @@ SRB_DEC:
 	LD	A,D
 	OR	E
 	JR	NZ,SRB_POLL
-	LD	A,(TMO_TICKS)
-	DEC	A
-	LD	(TMO_TICKS),A
-	JR	NZ,SRB_OUTER
 	JR	SRB_ABORT
 
 SRB_ABORT_POP:
