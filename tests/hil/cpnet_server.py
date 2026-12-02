@@ -119,7 +119,16 @@ class SerialDriverTransport:
         return bytes(buf)
 
     def write_all(self, data: bytes) -> None:
-        self._driver.write(data)
+        # Pace multi-byte bursts in 3-byte chunks matching the Zilog SIO/2
+        # 3-byte hardware RX FIFO so Far RAM plugins (DI between Bank 0 EI
+        # polls) can never suffer hardware FIFO overrun.
+        if len(data) <= 3:
+            self._driver.write(data)
+            return
+        for off in range(0, len(data), 3):
+            self._driver.write(data[off:off + 3])
+            if off + 3 < len(data):
+                time.sleep(0.004)
 
 
 @dataclass
@@ -164,25 +173,33 @@ def send_packet(
     pkt: CpnetPacket,
     timeout: float = 2.0,
     retries: int = 5,
+    verbose: bool = False,
 ) -> bool:
     """Transmits a CP/NET packet with ENQ/ACK handshake and NAK retries."""
     hdr = encode_header(pkt)
     body = encode_body(pkt.payload)
-    for _ in range(retries):
+    for attempt in range(retries):
         transport.write_all(bytes([ENQ]))
         ack = transport.read_exact(1, timeout)
         if not ack or ack[0] != ACK:
+            if verbose:
+                print(f"    [TX try {attempt}] ENQ->{ack!r}", flush=True)
             continue
 
         transport.write_all(hdr)
         ack = transport.read_exact(1, timeout)
         if not ack or ack[0] != ACK:
+            if verbose:
+                print(f"    [TX try {attempt}] HDR->{ack!r}", flush=True)
             continue
 
         transport.write_all(body)
         ack = transport.read_exact(1, timeout)
         if ack and ack[0] == ACK:
             return True
+        if verbose:
+            print(f"    [TX try {attempt}] BODY({len(body)}B)->{ack!r}",
+                  flush=True)
     return False
 
 
@@ -686,11 +703,13 @@ class CpnetSerialServer:
         endpoint: str = DEFAULT_PORT_B,
         baudrate: int = DEFAULT_BAUDRATE,
         server_id: int = 0x00,
+        verbose: bool = False,
     ) -> None:
         self.bdos = CpnetHostBdos(root_dir=root_dir, server_id=server_id)
         self._external_transport = transport
         self._endpoint = endpoint
         self._baudrate = baudrate
+        self._verbose = verbose
         self._driver: Optional[SerialDriver] = None
         self._transport: Optional[ByteTransport] = transport
         self._stop_evt = threading.Event()
@@ -745,7 +764,15 @@ class CpnetSerialServer:
             if req is None:
                 continue
             resp = self.bdos.handle_packet(req)
-            if send_packet(self._transport, resp):
+            ok = send_packet(self._transport, resp, verbose=self._verbose)
+            if self._verbose:
+                print(
+                    f"  [CP/NET] fnc={req.fnc:02d} req={len(req.payload)}B "
+                    f"resp={len(resp.payload)}B rc={resp.payload[0]:02X} "
+                    f"ok={ok}",
+                    flush=True,
+                )
+            if ok:
                 self.packets_served += 1
 
 
