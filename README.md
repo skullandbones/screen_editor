@@ -728,6 +728,42 @@ python3 tests/hil/test_tier8_plugins_deep.py --transport cpnet
 python3 tests/test_hil_cpnet_protocol.py
 ```
 
+#### Step 6: In-Editor Virtual Disk Access via `CPNET.PRL` (Zero TPA Cost)
+For interactive editing directly against a Linux directory without rebooting
+between transfers, `SE.COM` and `SEC.COM` include `plugins/CPNET.PRL` — a
+clean-room 8 KB Far RAM CP/NET 1.2 serial client plugin (`DYNAMIC`
+load-on-demand, zero Bank 0 TPA footprint).
+
+1. **Start the Linux host server** on Port B (`tests/hil/cpnet_server.py`, as
+   shown in Step 2 above).
+2. **Enable `CPNET.PRL` in `PLUGIN.CFG`** on the RC2014 (recommended
+   `DYNAMIC` policy so Far RAM is reclaimed immediately on exit):
+   ```text
+   SLOT0=CPNET.PRL,DYNAMIC
+   ```
+3. **Open, edit, and save inside `SE.COM` or `SEC.COM`**:
+   * Press `Ctrl+P` → select `CPNET` to launch the `CPNET:` virtual disk
+     browser over HBIOS Char Unit `1` (`SIO1:` / `ASCI1:`).
+   * Keys: `[Up/Down]` select, `[Enter]` open into editor, `[S]` save active
+     document to Linux host, `[D]` delete, `[R]` rename, `[L]` refresh,
+     `[ESC]` logoff and unload.
+   * Built-in safety interlocks refuse to touch UART 1 if resident `CPNETLDR`
+     is detected (`BDOS FNC 12`, `H & 0x02`), verify Char Unit availability,
+     and provide non-blocking timeouts with `[ESC]` abort.
+   * See [plugins/CPNET_PLUGIN_SPEC.md](plugins/CPNET_PLUGIN_SPEC.md) for the
+     complete architecture and protocol specification.
+4. **Hardware-verified `CPNET.PRL` HIL suites**:
+   ```bash
+   # Core CPNET.PRL browse / open / save verification on SE.COM:
+   python3 tests/hil/test_cpnet_plugin_hil.py
+
+   # 24 KB multi-extent (Extent 0 -> 1) Open/Edit/Save + SHA-256 on SE.COM:
+   python3 tests/hil/test_cpnet_large_file_hil.py
+
+   # Boundary sizes, Rename/Delete, DYNAMIC RAM, timeout recovery & SEC.COM:
+   python3 tests/hil/test_cpnet_full_verification_hil.py
+   ```
+
 ---
 
 ## Deploying & Running on ZX Spectrum Next
