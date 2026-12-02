@@ -16,12 +16,13 @@
 	ORG	0100H
 
 ;------------------------------------------------------------------------------
-; Standard 3-Entry Plugin ABI Jump Table
+; Plugin ABI Jump Table (+0..+9)
 ;------------------------------------------------------------------------------
 ENTRY:
 	JP	DO_CPNET_EXEC		; +0: Action 0 (Virtual Disk Browser)
 	JP	DO_CPNET_ABOUT		; +3: Action 1 (About Modal)
 	JP	DO_CPNET_CONFIG		; +6: Action 2 (Config Modal)
+	JP	DO_CPNET_DIRECT_SAVE	; +9: Action 3 (Direct Ctrl+S Save)
 
 ;------------------------------------------------------------------------------
 ; Constants
@@ -54,6 +55,11 @@ FNC_MAKE	EQU	22
 FNC_RENAME	EQU	23
 FNC_LOGIN	EQU	64
 FNC_LOGOFF	EQU	65
+FNC_EXT_PROBE	EQU	80H		; Optional subdir capability probe
+FNC_EXT_CHDIR	EQU	81H		; Optional chdir (null-terminated)
+FNC_EXT_GETCWD	EQU	82H		; Optional getcwd
+FNC_EXT_LISTDIR	EQU	83H		; Optional list subdirectories
+DIR_TAG_MARKER	EQU	0FFH		; Entry[11]=0xFF marks <DIR> entry
 
 MAX_DIR_FILES	EQU	32		; Max cached directory entries
 DIR_ENTRY_SZ	EQU	12		; 11B FCB name + 1B RC records
@@ -75,35 +81,47 @@ DO_CPNET_EXEC:
 	CALL	INIT_HOST_API
 	JP	C,EXEC_ABI_ERR
 
+	CALL	CPNET_SAFETY_GUARDS
+	JR	NC,EXEC_UART_OK
+	XOR	A
+	OR	A
+	RET
+
+;------------------------------------------------------------------------------
+; CPNET_SAFETY_GUARDS: Enforce Guard 1 (BDOS 12) & Guard 2 (HBIOS Char Unit)
+; Output: CY=0 safe to use UART, CY=1 blocked (modal already displayed)
+;------------------------------------------------------------------------------
+CPNET_SAFETY_GUARDS:
 	; Guard 1: Check BDOS Function 12 (H bit 1 = CP/NET resident)
 	LD	C,12
 	LD	DE,0
 	CALL	HOST_BDOS
 	BIT	1,H
-	JR	Z,EXEC_NO_RES_CPNET
+	JR	Z,CSG_NO_RES_CPNET
 	LD	DE,STR_ERR_RESIDENT
 	CALL	SHOW_MSG_MODAL
-	XOR	A
-	OR	A
+	SCF
 	RET
 
-EXEC_NO_RES_CPNET:
+CSG_NO_RES_CPNET:
 	; Guard 2: Verify HBIOS Char Unit presence and non-console unit
 	LD	A,(CFG_UNIT)
 	OR	A
-	JR	Z,EXEC_NO_UART
+	JR	Z,CSG_NO_UART
 	LD	B,BF_SYSGET
 	LD	C,SYSGET_CIOCNT
 	CALL	CALL_HBIOS
 	OR	A
-	JR	NZ,EXEC_NO_UART
+	JR	NZ,CSG_NO_UART
 	LD	A,(CFG_UNIT)
 	CP	E
-	JR	C,EXEC_UART_OK
-EXEC_NO_UART:
+	JR	C,CSG_OK
+CSG_NO_UART:
 	LD	DE,STR_ERR_NO_UART
 	CALL	SHOW_MSG_MODAL
-	XOR	A
+	SCF
+	RET
+CSG_OK:
 	OR	A
 	RET
 
@@ -125,6 +143,7 @@ EXEC_LOGGED_IN:
 	LD	(SEL_IDX),A
 	LD	(SCROLL_TOP),A
 	LD	(DOC_CHANGED),A
+	CALL	CPNET_PROBE_EXT
 	CALL	CPNET_REFRESH_DIR
 
 BROWSER_LOOP:
@@ -134,8 +153,12 @@ BROWSER_LOOP:
 	; Handle ESC or ANSI arrow sequence
 	CP	1BH
 	JR	Z,BL_HANDLE_ESC
-	CP	0DH			; Enter: Open selected file
+	CP	0DH			; Enter: Open file or enter subdir
 	JP	Z,DO_OPEN_SELECTED
+	CP	08H			; Backspace: parent directory '..'
+	JR	Z,BL_PARENT_DIR
+	CP	7FH			; DEL/BS: parent directory '..'
+	JR	Z,BL_PARENT_DIR
 	CP	's'
 	JP	Z,DO_SAVE_ACTIVE
 	CP	'S'
@@ -162,6 +185,15 @@ BL_REFRESH:
 	CALL	CPNET_REFRESH_DIR
 	JR	BROWSER_LOOP
 
+BL_PARENT_DIR:
+	LD	A,(HAS_SUBDIR_EXT)
+	OR	A
+	JR	Z,BROWSER_LOOP
+	LD	HL,STR_DOTDOT
+	CALL	CPNET_DO_CHDIR
+	CALL	CPNET_REFRESH_DIR
+	JR	BROWSER_LOOP
+
 BL_HANDLE_ESC:
 	; Check if ESC is start of VT100 arrow sequence (ESC [ A/B)
 	CALL	WAIT_ESC_SEQ
@@ -179,11 +211,11 @@ BL_HANDLE_ESC:
 BL_MOVE_UP:
 	LD	A,(SEL_IDX)
 	OR	A
-	JR	Z,BROWSER_LOOP
+	JP	Z,BROWSER_LOOP
 	DEC	A
 	LD	(SEL_IDX),A
 	CALL	ADJUST_SCROLL
-	JR	BROWSER_LOOP
+	JP	BROWSER_LOOP
 
 BL_MOVE_DOWN:
 	LD	A,(DIR_COUNT)
@@ -371,6 +403,34 @@ DO_OPEN_SELECTED:
 	OR	A
 	JP	Z,BROWSER_LOOP
 
+	; Check if selected entry is a <DIR> (byte 11 == DIR_TAG_MARKER)
+	LD	A,(SEL_IDX)
+	CALL	GET_DIR_ENTRY_PTR
+	PUSH	HL
+	LD	BC,11
+	ADD	HL,BC
+	LD	A,(HL)
+	POP	HL
+	CP	DIR_TAG_MARKER
+	JR	NZ,DOS_IS_FILE
+
+	; Format directory name from entry (HL) into INPUT_BUF and CHDIR
+	LD	DE,INPUT_BUF
+	LD	A,(HL)
+	CP	'.'
+	JR	NZ,DOS_DIR_FMT
+	LD	HL,STR_DOTDOT
+	CALL	CPNET_DO_CHDIR
+	CALL	CPNET_REFRESH_DIR
+	JP	BROWSER_LOOP
+DOS_DIR_FMT:
+	CALL	FMT_ENTRY11_TO_Z
+	LD	HL,INPUT_BUF
+	CALL	CPNET_DO_CHDIR
+	CALL	CPNET_REFRESH_DIR
+	JP	BROWSER_LOOP
+
+DOS_IS_FILE:
 	; Build 36-byte FCB for selected entry
 	CALL	BUILD_SEL_FCB
 	CALL	CPNET_OPEN_FCB
@@ -385,7 +445,7 @@ DOS_OPEN_OK:
 	LD	HL,0
 	LD	(CUR_LINE_NUM),HL
 	LD	(CUR_LINE_LEN),HL
-	LD	A,2			; ABI code 0x02 = Full document modified
+	LD	A,3			; ABI code 0x03 = Document loaded
 	LD	(DOC_CHANGED),A
 
 DOS_REC_LOOP:
@@ -457,7 +517,51 @@ DOS_FINISH:
 	JR	NZ,DOS_EXIT_TO_ED
 	CALL	COMMIT_ACCUM_LINE
 DOS_EXIT_TO_ED:
+	CALL	STAMP_CPNET_DMA_FROM_FCB
 	JP	BL_EXIT
+
+;------------------------------------------------------------------------------
+; STAMP_CPNET_DMA_FROM_FCB: Write "CPNET:<NAME>[.<EXT>]\0" into FAR_BDOS_DMA
+;------------------------------------------------------------------------------
+STAMP_CPNET_DMA_FROM_FCB:
+	LD	IX,(HOST_API_PTR)
+	LD	E,(IX+94)
+	LD	D,(IX+95)		; DE = FAR_BDOS_DMA in Common RAM
+	LD	HL,STR_CPNET_TAG
+	LD	BC,6
+	LDIR				; Copy "CPNET:"
+	; Copy up to 8 name chars (trimming trailing spaces)
+	LD	HL,WORK_FCB + 1
+	LD	B,8
+SCD_NAME:
+	LD	A,(HL)
+	CP	' '
+	JR	Z,SCD_CHK_EXT
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	DJNZ	SCD_NAME
+SCD_CHK_EXT:
+	LD	HL,WORK_FCB + 9
+	LD	A,(HL)
+	CP	' '
+	JR	Z,SCD_TERM
+	LD	A,'.'
+	LD	(DE),A
+	INC	DE
+	LD	B,3
+SCD_EXT:
+	LD	A,(HL)
+	CP	' '
+	JR	Z,SCD_TERM
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	DJNZ	SCD_EXT
+SCD_TERM:
+	XOR	A
+	LD	(DE),A
+	RET
 
 ;------------------------------------------------------------------------------
 ; COMMIT_ACCUM_LINE: Commit CUR_LINE_LEN bytes at HOST_LINE_PTR to CUR_LINE_NUM
@@ -495,15 +599,84 @@ DO_SAVE_ACTIVE:
 	JP	BROWSER_LOOP
 
 DSA_NAME_OK:
-	; Delete existing file (ignore FFH), then Make new file
-	CALL	CPNET_DELETE_FCB
-	CALL	CPNET_MAKE_FCB
-	JR	NC,DSA_MADE
+	CALL	CPNET_SAVE_WORK_FCB
+	JR	C,DSA_WR_ERR
+	LD	DE,STR_OK_SAVED
+	CALL	SHOW_MSG_MODAL
+	CALL	CPNET_REFRESH_DIR
+	JP	BROWSER_LOOP
+
+DSA_WR_ERR:
 	LD	DE,STR_ERR_SAVE
 	CALL	SHOW_MSG_MODAL
 	JP	BROWSER_LOOP
 
-DSA_MADE:
+;------------------------------------------------------------------------------
+; DO_CPNET_DIRECT_SAVE: Action 3 (+9) - Direct Ctrl+S Save-Back to CPNET:
+; Input: FAR_BDOS_DMA (IX+94) = null-terminated 8.3 filename.
+; Output: A=0, CY=0 on success; A=0FFH, CY=1 on error.
+;------------------------------------------------------------------------------
+DO_CPNET_DIRECT_SAVE:
+	CALL	INIT_HOST_API
+	JR	C,DCDS_ERR
+	CALL	CPNET_SAFETY_GUARDS
+	JR	C,DCDS_ERR
+
+	; Copy filename from FAR_BDOS_DMA into INPUT_BUF
+	LD	IX,(HOST_API_PTR)
+	LD	L,(IX+94)
+	LD	H,(IX+95)
+	LD	DE,INPUT_BUF
+	LD	B,12
+DCDS_CPY_NAME:
+	LD	A,(HL)
+	LD	(DE),A
+	OR	A
+	JR	Z,DCDS_NAME_END
+	INC	HL
+	INC	DE
+	DJNZ	DCDS_CPY_NAME
+	XOR	A
+	LD	(DE),A
+DCDS_NAME_END:
+	LD	HL,INPUT_BUF
+	LD	DE,WORK_FCB
+	CALL	PARSE_83_TO_FCB
+	JR	C,DCDS_ERR
+
+	CALL	SERIAL_DRAIN_RX
+	CALL	CPNET_DO_LOGIN
+	JR	C,DCDS_CONN_ERR
+
+	CALL	CPNET_SAVE_WORK_FCB
+	JR	C,DCDS_SAVE_ERR
+	CALL	CPNET_DO_LOGOFF
+	XOR	A			; A = 0, CY = 0 (Clean save)
+	RET
+
+DCDS_CONN_ERR:
+	LD	DE,STR_ERR_CONNECT
+	CALL	SHOW_MSG_MODAL
+	JR	DCDS_ERR
+DCDS_SAVE_ERR:
+	CALL	CPNET_DO_LOGOFF
+	LD	DE,STR_ERR_SAVE
+	CALL	SHOW_MSG_MODAL
+DCDS_ERR:
+	LD	A,0FFH
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; CPNET_SAVE_WORK_FCB: Stream active SE.COM document into WORK_FCB on CPNET:
+; Output: CY=0 on success, CY=1 on error.
+;------------------------------------------------------------------------------
+CPNET_SAVE_WORK_FCB:
+	; Delete existing file (ignore FFH), then Make new file
+	CALL	CPNET_DELETE_FCB
+	CALL	CPNET_MAKE_FCB
+	RET	C
+
 	XOR	A
 	LD	(REC_POS),A
 	LD	HL,0
@@ -516,25 +689,25 @@ DSA_MADE:
 	LD	D,(HL)
 	LD	(SAVE_TOTAL),DE
 
-DSA_LINE_LOOP:
+CSW_LINE_LOOP:
 	LD	HL,(CUR_LINE_NUM)
 	LD	DE,(SAVE_TOTAL)
 	OR	A
 	SBC	HL,DE
-	JR	NC,DSA_LINES_DONE
+	JR	NC,CSW_LINES_DONE
 
 	; Checkout line CUR_LINE_NUM to HOST_LINE_PTR (Common RAM)
 	LD	HL,(CUR_LINE_NUM)
 	LD	DE,(HOST_LINE_PTR)
 	CALL	HOST_CHECKOUT_LINE
-	JR	C,DSA_LINES_DONE
+	JR	C,CSW_LINES_DONE
 
 	; Stream BC bytes from HOST_LINE_PTR into 128B REC_BUF
 	LD	HL,(HOST_LINE_PTR)
-DSA_CH_LOOP:
+CSW_CH_LOOP:
 	LD	A,B
 	OR	C
-	JR	Z,DSA_EMIT_CRLF
+	JR	Z,CSW_EMIT_CRLF
 	LD	A,(HL)
 	INC	HL
 	PUSH	HL
@@ -542,47 +715,40 @@ DSA_CH_LOOP:
 	CALL	SAVE_PUT_BYTE
 	POP	BC
 	POP	HL
-	JR	C,DSA_WR_ERR
+	RET	C
 	DEC	BC
-	JR	DSA_CH_LOOP
+	JR	CSW_CH_LOOP
 
-DSA_EMIT_CRLF:
+CSW_EMIT_CRLF:
 	LD	A,0DH
 	CALL	SAVE_PUT_BYTE
-	JR	C,DSA_WR_ERR
+	RET	C
 	LD	A,0AH
 	CALL	SAVE_PUT_BYTE
-	JR	C,DSA_WR_ERR
+	RET	C
 
 	LD	HL,(CUR_LINE_NUM)
 	INC	HL
 	LD	(CUR_LINE_NUM),HL
-	JR	DSA_LINE_LOOP
+	JR	CSW_LINE_LOOP
 
-DSA_LINES_DONE:
+CSW_LINES_DONE:
 	; Pad remaining bytes of partial record with 1AH and flush
 	LD	A,(REC_POS)
 	OR	A
-	JR	Z,DSA_CLOSE
-DSA_PAD_LOOP:
+	JR	Z,CSW_CLOSE
+CSW_PAD_LOOP:
 	LD	A,1AH
 	CALL	SAVE_PUT_BYTE
-	JR	C,DSA_WR_ERR
+	RET	C
 	LD	A,(REC_POS)
 	OR	A
-	JR	NZ,DSA_PAD_LOOP
+	JR	NZ,CSW_PAD_LOOP
 
-DSA_CLOSE:
+CSW_CLOSE:
 	CALL	CPNET_CLOSE_FCB
-	LD	DE,STR_OK_SAVED
-	CALL	SHOW_MSG_MODAL
-	CALL	CPNET_REFRESH_DIR
-	JP	BROWSER_LOOP
-
-DSA_WR_ERR:
-	LD	DE,STR_ERR_SAVE
-	CALL	SHOW_MSG_MODAL
-	JP	BROWSER_LOOP
+	OR	A
+	RET
 
 ;------------------------------------------------------------------------------
 ; SAVE_PUT_BYTE: Append byte A to REC_BUF; flush via FNC 21 when 128B full
@@ -614,6 +780,8 @@ DO_DELETE_SELECTED:
 	LD	A,(DIR_COUNT)
 	OR	A
 	JP	Z,BROWSER_LOOP
+	CALL	IS_SEL_DIR
+	JP	Z,BROWSER_LOOP
 	LD	DE,STR_CONF_DEL
 	CALL	SHOW_CONFIRM_MODAL
 	JP	C,BROWSER_LOOP
@@ -628,6 +796,8 @@ DO_DELETE_SELECTED:
 DO_RENAME_SELECTED:
 	LD	A,(DIR_COUNT)
 	OR	A
+	JP	Z,BROWSER_LOOP
+	CALL	IS_SEL_DIR
 	JP	Z,BROWSER_LOOP
 	LD	DE,STR_PROMPT_REN
 	CALL	PROMPT_FILENAME
@@ -688,7 +858,113 @@ CPNET_DO_LOGOFF:
 	RET
 
 ;------------------------------------------------------------------------------
-; CPNET_REFRESH_DIR: Populate DIR_ENTRIES via FNC 17 + FNC 18
+; IS_SEL_DIR: Returns Z=1 if DIR_ENTRIES[SEL_IDX] is a <DIR> entry
+;------------------------------------------------------------------------------
+IS_SEL_DIR:
+	LD	A,(SEL_IDX)
+	CALL	GET_DIR_ENTRY_PTR
+	LD	BC,11
+	ADD	HL,BC
+	LD	A,(HL)
+	CP	DIR_TAG_MARKER
+	RET
+
+;------------------------------------------------------------------------------
+; FMT_ENTRY11_TO_Z: Format 11-byte FCB entry (HL) into null-terminated (DE)
+;------------------------------------------------------------------------------
+FMT_ENTRY11_TO_Z:
+	LD	B,8
+FEZ_NAME:
+	LD	A,(HL)
+	INC	HL
+	CP	' '
+	JR	Z,FEZ_NAME_NEXT
+	LD	(DE),A
+	INC	DE
+FEZ_NAME_NEXT:
+	DJNZ	FEZ_NAME
+	LD	A,(HL)
+	CP	' '
+	JR	Z,FEZ_TERM
+	LD	A,'.'
+	LD	(DE),A
+	INC	DE
+	LD	B,3
+FEZ_EXT:
+	LD	A,(HL)
+	INC	HL
+	CP	' '
+	JR	Z,FEZ_EXT_NEXT
+	LD	(DE),A
+	INC	DE
+FEZ_EXT_NEXT:
+	DJNZ	FEZ_EXT
+FEZ_TERM:
+	XOR	A
+	LD	(DE),A
+	RET
+
+;------------------------------------------------------------------------------
+; Optional Subdirectory Extension (FNC 0x80..0x83)
+;------------------------------------------------------------------------------
+CPNET_PROBE_EXT:
+	XOR	A
+	LD	(HAS_SUBDIR_EXT),A
+	LD	(PKT_BUF),A
+	LD	A,FNC_EXT_PROBE
+	LD	B,1
+	CALL	CPNET_RPC
+	RET	C
+	LD	A,(PKT_BUF)
+	OR	A
+	RET	NZ			; Unsupported (third-party server)
+	LD	A,1
+	LD	(HAS_SUBDIR_EXT),A
+	RET
+
+CPNET_GETCWD:
+	XOR	A
+	LD	(PKT_BUF),A
+	LD	A,FNC_EXT_GETCWD
+	LD	B,1
+	CALL	CPNET_RPC
+	RET	C
+	LD	A,(PKT_BUF)
+	OR	A
+	RET	NZ
+	LD	HL,PKT_BUF + 1
+	LD	DE,CUR_DIR_PATH
+	LD	B,31
+CGC_CPY:
+	LD	A,(HL)
+	LD	(DE),A
+	OR	A
+	RET	Z
+	INC	HL
+	INC	DE
+	DJNZ	CGC_CPY
+	XOR	A
+	LD	(DE),A
+	RET
+
+CPNET_DO_CHDIR:
+	; Input: HL = null-terminated dir name
+	LD	DE,PKT_BUF
+	LD	B,0
+CDC_CPY:
+	LD	A,(HL)
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	INC	B
+	OR	A
+	JR	NZ,CDC_CPY
+	LD	A,FNC_EXT_CHDIR
+	CALL	CPNET_RPC
+	RET
+
+;------------------------------------------------------------------------------
+; CPNET_REFRESH_DIR: Populate DIR_ENTRIES (optional subdirs + FNC 17/18 files)
 ;------------------------------------------------------------------------------
 CPNET_REFRESH_DIR:
 	XOR	A
@@ -696,6 +972,71 @@ CPNET_REFRESH_DIR:
 	LD	(SEL_IDX),A
 	LD	(SCROLL_TOP),A
 
+	; Optional FNC 0x82/0x83: query CWD and prepend '..' + subdirectories
+	LD	A,(HAS_SUBDIR_EXT)
+	OR	A
+	JR	Z,CRD_FILES_ONLY
+	CALL	CPNET_GETCWD
+	JR	C,CRD_FILES_ONLY
+
+	; If CUR_DIR_PATH[1] != 0 (not "/"), prepend synthetic ".." entry
+	LD	A,(CUR_DIR_PATH + 1)
+	OR	A
+	JR	Z,CRD_LIST_SUBS
+	XOR	A
+	CALL	GET_DIR_ENTRY_PTR
+	EX	DE,HL
+	LD	HL,STR_DOTDOT_11
+	LD	BC,11
+	LDIR
+	LD	A,DIR_TAG_MARKER
+	LD	(DE),A
+	LD	A,1
+	LD	(DIR_COUNT),A
+
+CRD_LIST_SUBS:
+	XOR	A
+	LD	(PKT_BUF),A		; start index = 0
+	LD	A,FNC_EXT_LISTDIR
+	LD	B,1
+	CALL	CPNET_RPC
+	JR	C,CRD_FILES_ONLY
+	LD	A,(PKT_BUF)
+	OR	A
+	JR	NZ,CRD_FILES_ONLY
+	LD	A,(PKT_BUF + 1)		; subdir count
+	OR	A
+	JR	Z,CRD_FILES_ONLY
+	LD	B,A
+	LD	HL,PKT_BUF + 2
+CRD_SUB_LOOP:
+	PUSH	BC
+	PUSH	HL
+	LD	A,(DIR_COUNT)
+	CP	MAX_DIR_FILES
+	JR	NC,CRD_SUB_DONE
+	CALL	GET_DIR_ENTRY_PTR
+	EX	DE,HL			; DE = dest entry
+	POP	HL
+	PUSH	HL
+	LD	BC,11
+	LDIR
+	LD	A,DIR_TAG_MARKER
+	LD	(DE),A
+	LD	A,(DIR_COUNT)
+	INC	A
+	LD	(DIR_COUNT),A
+	POP	HL
+	LD	BC,11
+	ADD	HL,BC
+	POP	BC
+	DJNZ	CRD_SUB_LOOP
+	JR	CRD_FILES_ONLY
+CRD_SUB_DONE:
+	POP	HL
+	POP	BC
+
+CRD_FILES_ONLY:
 	; Build FNC 17 payload: [disk=0, user=0, fcb(36) with '???????????']
 	LD	HL,PKT_BUF
 	LD	(HL),0			; disk 0
@@ -1251,9 +1592,18 @@ FORMAT_BANNER:
 	INC	DE
 	LD	HL,STR_BAN_2
 	CALL	COPY_STR_Z
+	LD	A,(HAS_SUBDIR_EXT)
+	OR	A
+	JR	Z,FB_FLAT_VOL
+	LD	HL,CUR_DIR_PATH
+	CALL	COPY_STR_Z
+	LD	HL,STR_BAN_3_SUB
+	JR	FB_COUNT
+FB_FLAT_VOL:
 	LD	A,(CFG_SERVER_ID)
 	CALL	FMT_HEX_BYTE
 	LD	HL,STR_BAN_3
+FB_COUNT:
 	CALL	COPY_STR_Z
 	LD	A,(DIR_COUNT)
 	CALL	FMT_DEC_2
@@ -1348,16 +1698,22 @@ FFR_EXT_NEXT:
 	DJNZ	FFR_EXT
 
 FFR_SIZE:
-	; Emit record-based KB estimate at fixed column LINE_BUF + 24
+	; Emit <DIR> for directories or KB estimate at LINE_BUF + 24
 	POP	HL
 	LD	BC,11
 	ADD	HL,BC
-	LD	A,(HL)			; RC (128-byte records, 0..128)
+	LD	A,(HL)			; RC (0..128) or DIR_TAG_MARKER (0FFH)
+	LD	DE,LINE_BUF + 24
+	CP	DIR_TAG_MARKER
+	JR	NZ,FFR_FILE_KB
+	LD	HL,STR_DIR_TAG
+	CALL	COPY_STR_Z
+	RET
+FFR_FILE_KB:
 	ADD	A,7
 	SRL	A
 	SRL	A
 	SRL	A			; ceil(RC / 8) = KB
-	LD	DE,LINE_BUF + 24
 	CALL	FMT_DEC_2
 	LD	A,' '
 	LD	(DE),A
@@ -1971,11 +2327,16 @@ HOST_BDOS:
 ; Read-Only Strings
 ;==============================================================================
 STR_CLS:	DB	1BH,"[2J",1BH,"[H",0
+STR_CPNET_TAG:	DB	"CPNET:"
 STR_PASSWORD:	DB	"PASSWORD"
 STR_TITLE:	DB	"SE - CP/NET 1.2 Virtual Disk Browser (UART 1)",0
 STR_BAN_1:	DB	"Link: [HBIOS Unit ",0
-STR_BAN_2:	DB	"]   Volume: [CPNET: ",0
+STR_BAN_2:	DB	"]   Volume: [CPNET:",0
 STR_BAN_3:	DB	"h/A:]   Files: [",0
+STR_BAN_3_SUB:	DB	"]   Entries: [",0
+STR_DOTDOT:	DB	"..",0
+STR_DOTDOT_11:	DB	"..         "
+STR_DIR_TAG:	DB	"<DIR>",0
 STR_RULE:
 	DB	"========================================"
 	DB	"================================",0
@@ -2077,5 +2438,7 @@ LINE_BUF	EQU	BSS_START + 82	; 80B
 REC_BUF		EQU	BSS_START + 162	; 128B
 PKT_BUF		EQU	BSS_START + 290	; 256B
 DIR_ENTRIES	EQU	BSS_START + 546	; 32 * 12 = 384B
-BSS_END		EQU	DIR_ENTRIES + (MAX_DIR_FILES * DIR_ENTRY_SZ)
+HAS_SUBDIR_EXT	EQU	DIR_ENTRIES + (MAX_DIR_FILES * DIR_ENTRY_SZ)
+CUR_DIR_PATH	EQU	HAS_SUBDIR_EXT + 1	; 32B current path string
+BSS_END		EQU	CUR_DIR_PATH + 32
 BSS_SIZE	EQU	BSS_END - BSS_START
