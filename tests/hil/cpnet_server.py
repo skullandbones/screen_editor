@@ -125,15 +125,15 @@ class SerialDriverTransport:
         return bytes(buf)
 
     def write_all(self, data: bytes) -> None:
-        # Pace multi-byte bursts in 3-byte chunks matching the Zilog SIO/2
-        # 3-byte hardware RX FIFO so Far RAM plugins (DI between Bank 0 EI
-        # polls) can never suffer hardware FIFO overrun.
-        if len(data) <= 3:
+        # Pace multi-byte bursts in 2-byte chunks matching the Z180 ASCI1
+        # 2-byte hardware RX buffer (1B RDR + 1B shift) and SIO/2 3-byte FIFO
+        # so Far RAM plugins (DI between Bank 0 EI polls) never overrun RX.
+        if len(data) <= 2:
             self._driver.write(data)
             return
-        for off in range(0, len(data), 3):
-            self._driver.write(data[off:off + 3])
-            if off + 3 < len(data):
+        for off in range(0, len(data), 2):
+            self._driver.write(data[off:off + 2])
+            if off + 2 < len(data):
                 time.sleep(0.004)
 
 
@@ -224,7 +224,8 @@ def recv_packet(
     transport.write_all(bytes([ACK]))
 
     hdr = transport.read_exact(7, byte_timeout)
-    if len(hdr) != 7 or hdr[0] != SOH or not verify_checksum(hdr[:6], hdr[6]):
+    if (not hdr or len(hdr) != 7 or hdr[0] != SOH
+            or not verify_checksum(hdr[:6], hdr[6])):
         transport.write_all(bytes([NAK]))
         return None
 
@@ -234,7 +235,7 @@ def recv_packet(
 
     # Body: STX (1) + payload (payload_len) + ETX (1) + CKS (1) + EOT (1)
     body = transport.read_exact(payload_len + 4, byte_timeout)
-    if (len(body) != payload_len + 4 or body[0] != STX
+    if (not body or len(body) != payload_len + 4 or body[0] != STX
             or body[-3] != ETX or body[-1] != EOT):
         transport.write_all(bytes([NAK]))
         return None
@@ -801,12 +802,14 @@ class CpnetSerialServer:
         baudrate: int = DEFAULT_BAUDRATE,
         server_id: int = 0x00,
         verbose: bool = False,
+        rtscts: bool = True,
     ) -> None:
         self.bdos = CpnetHostBdos(root_dir=root_dir, server_id=server_id)
         self._external_transport = transport
         self._endpoint = endpoint
         self._baudrate = baudrate
         self._verbose = verbose
+        self._rtscts = rtscts
         self._driver: Optional[SerialDriver] = None
         self._transport: Optional[ByteTransport] = transport
         self._stop_evt = threading.Event()
@@ -820,7 +823,7 @@ class CpnetSerialServer:
                 endpoint=self._endpoint,
                 baudrate=self._baudrate,
                 timeout=0.1,
-                rtscts=True,
+                rtscts=self._rtscts,
             )
             self._driver.open()
             self._transport = SerialDriverTransport(self._driver)
@@ -861,6 +864,9 @@ class CpnetSerialServer:
             if req is None:
                 continue
             resp = self.bdos.handle_packet(req)
+            # Brief turnaround gap after recv_packet's final ACK so 1-byte-RDR
+            # UARTs (Z180 ASCI1) consume ACK before response ENQ arrives.
+            time.sleep(0.004)
             ok = send_packet(self._transport, resp, verbose=self._verbose)
             if self._verbose:
                 print(
@@ -897,12 +903,18 @@ def main() -> int:
         default=DEFAULT_BAUDRATE,
         help=f"UART baud rate (default: {DEFAULT_BAUDRATE}).",
     )
+    parser.add_argument(
+        "--no-rtscts",
+        action="store_true",
+        help="Disable RTS/CTS (required for direct SC131 Z180 ASCI1).",
+    )
     args = parser.parse_args()
 
     srv = CpnetSerialServer(
         root_dir=args.root,
         endpoint=args.endpoint,
         baudrate=args.baud,
+        rtscts=not args.no_rtscts,
     )
     stop_now = threading.Event()
 

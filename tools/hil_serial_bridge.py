@@ -43,6 +43,7 @@ class SerialBridgeChannel(threading.Thread):
         tcp_port: int,
         bind_host: str = DEFAULT_HOST,
         baudrate: int = DEFAULT_BAUD,
+        rtscts: bool = True,
     ) -> None:
         super().__init__(name=f"Bridge-{name}", daemon=True)
         self.channel_name = name
@@ -50,6 +51,7 @@ class SerialBridgeChannel(threading.Thread):
         self.tcp_port = tcp_port
         self.bind_host = bind_host
         self.baudrate = baudrate
+        self.rtscts = rtscts
         self.running = True
         self._server_sock: socket.socket | None = None
 
@@ -120,7 +122,7 @@ class SerialBridgeChannel(threading.Thread):
                 parity=serial.PARITY_NONE,
                 stopbits=serial.STOPBITS_ONE,
                 timeout=0.05,
-                rtscts=True,        # Mandatory hardware flow control
+                rtscts=self.rtscts,
                 xonxoff=False,
                 dsrdtr=False,
             )
@@ -129,8 +131,9 @@ class SerialBridgeChannel(threading.Thread):
             ser.rts = True
             ser.dtr = True
             client_sock.setblocking(False)
+            fc_label = "RTR/CTS" if self.rtscts else "no-flow-ctrl"
             print(f"[+] [{self.channel_name}] Opened {self.serial_dev} "
-                  f"with RTR/CTS.", flush=True)
+                  f"({fc_label}).", flush=True)
 
             ser_fd = ser.fileno()
             while self.running:
@@ -219,20 +222,31 @@ def parse_args() -> argparse.Namespace:
         default=DEFAULT_TCP_B,
         help=f"TCP port for Port B Aux/IO (default: {DEFAULT_TCP_B})",
     )
+    parser.add_argument(
+        "--no-rtscts-a",
+        action="store_true",
+        help="Disable RTS/CTS on Port A",
+    )
+    parser.add_argument(
+        "--no-rtscts-b",
+        action="store_true",
+        help="Disable RTS/CTS on Port B (required for SC131 Z180 ASCI1)",
+    )
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
+    fc_a = "RTR/CTS" if not args.no_rtscts_a else "no-flow-ctrl"
+    fc_b = "RTR/CTS" if not args.no_rtscts_b else "no-flow-ctrl"
 
     print("============================================================")
-    print("   RC2014 Dual-Channel Host Serial TCP Bridge")
+    print("   RC2014 / SC131 Dual-Channel Host Serial TCP Bridge")
     print("============================================================")
     print(f"[*] Bind Host       : {args.host}")
     print(f"[*] Baud Rate       : {args.baud} bps 8N1")
-    print(f"[*] Flow Control    : Mandatory Hardware RTR/CTS")
-    print(f"[*] Channel A       : {args.port_a} <-> TCP {args.tcp_a}")
-    print(f"[*] Channel B       : {args.port_b} <-> TCP {args.tcp_b}")
+    print(f"[*] Channel A       : {args.port_a} <-> TCP {args.tcp_a} ({fc_a})")
+    print(f"[*] Channel B       : {args.port_b} <-> TCP {args.tcp_b} ({fc_b})")
     print("============================================================\n")
 
     channels = []
@@ -243,6 +257,7 @@ def main() -> int:
         tcp_port=args.tcp_a,
         bind_host=args.host,
         baudrate=args.baud,
+        rtscts=not args.no_rtscts_a,
     )
     chan_a.start()
     channels.append(chan_a)
@@ -254,6 +269,7 @@ def main() -> int:
         tcp_port=args.tcp_b,
         bind_host=args.host,
         baudrate=args.baud,
+        rtscts=not args.no_rtscts_b,
     )
     chan_b.start()
     channels.append(chan_b)
