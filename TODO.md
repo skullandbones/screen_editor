@@ -1639,9 +1639,9 @@ have been resolved and archived.
   tile/text layer (80x25 / 80x32), NextRegs MMU 8KB SRAM banking (1MB/2MB),
   NextZXOS filesystem API (`RST 08h`).
 - **Build Target**: `make se-next-native` (produces `SE.NEX` and `.se`).
-- **Status**: Active / 6 Open (Bugs 2.3.17, 2.3.18, 2.3.19, 2.3.20, 2.3.21,
-  2.3.22 Open; Bugs 2.3.1, 2.3.3, 2.3.4, 2.3.5, 2.3.9, 2.3.10, 2.3.11, 2.3.12,
-  2.3.13, 2.3.14, 2.3.15, 2.3.16 Resolved; Bugs 2.3.2, 2.3.6, 2.3.7, 2.3.8
+- **Status**: Active / 5 Open (Bugs 2.3.18, 2.3.19, 2.3.20, 2.3.21, 2.3.22
+  Open; Bugs 2.3.1, 2.3.3, 2.3.4, 2.3.5, 2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13,
+  2.3.14, 2.3.15, 2.3.16, 2.3.17 Resolved; Bugs 2.3.2, 2.3.6, 2.3.7, 2.3.8
   Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.3.1: Dedicated Arrow Keys Mapped to WordStar Diamond Commands**:
@@ -1905,19 +1905,22 @@ have been resolved and archived.
       native Next HAL drivers to upper memory (`>= $C800`). Verified live in
       ZEsarUX (`MMU=8000 0010..0015 0001`, `BSS_END=0xEF00`, `+4,096 B`
       headroom).
-  - [ ] **Bug 2.3.17: `hal_next_console.asm` Renders via 32-Column Sinclair
-    ROM (`RST 10h`) Instead of Native 80x24 Hardware Tilemap**:
+  - [x] **Bug 2.3.17: `hal_next_console.asm` Renders via 32-Column Sinclair
+    ROM (`RST 10h`) Instead of Native 80x24 Hardware Tilemap [FIXED]**:
     - *Reference*: `src/hal/next_native/hal_next_console.asm`;
       `docs/UI_UX_DESIGN.md` Section 2.1, 4.3, 7.2.
-    - *Issue*: `NATIVE_CONOUT` routes output through 32-column Sinclair ROM
-      `RST 10H`, clamps `ACO_CMD_LOCATE` to column `0..31`, relies on
-      uninitialized Sinclair sysvars (`05C88H`/`05C8CH`), and ignores cursor
+    - *Issue*: `NATIVE_CONOUT` routed output through 32-column Sinclair ROM
+      `RST 10H`, clamped `ACO_CMD_LOCATE` to column `0..31`, relied on
+      uninitialized Sinclair sysvars (`05C88H`/`05C8CH`), and ignored cursor
       visibility sequences (`ESC [ ? 25 l/h`), making 80x24 output unreadable.
-    - *Required Fix*: Implement a native ZX Spectrum Next 80x24 Hardware
-      Tilemap Text Mode driver (`NextReg 0x68 = 0x80`, `NextReg 0x6B = 0xC9`,
-      Bank 5 page 10 tilemap + 8x8 ASCII font via Slot 0 aperture) with full
-      80x24 ANSI decoding, inverse-video attributes, software block cursor
-      rendering, and row-23 col-79 scroll protection.
+    - *Resolution*: Replaced the Sinclair ROM console driver in
+      `src/hal/next_native/hal_next_console.asm` with a native ZX Spectrum Next
+      80x24 Hardware Tilemap Text Mode driver (`NextReg 0x68 = 0x80`,
+      `NextReg 0x6B = 0xC9`, `NextReg 0x31 = 0xE0` centered, Bank 5 page 10
+      tilemap + 8x8 ASCII font copied from ROM `$3D00` with `^`, `` ` ``, `~`
+      patched, accessed via Slot 0 under `DI`) with full 80x24 ANSI decoding,
+      inverse-video attributes, software block cursor rendering, and col-79
+      bottom-row scroll protection. Verified live in ZEsarUX screenshot.
   - [ ] **Bug 2.3.18: `hal_next_keyboard.asm` Missing `EXTEND` (`Ctrl+A..Z`)
     Chords and `CAPS LOCK` Support**:
     - *Reference*: `src/hal/next_native/hal_next_keyboard.asm`;
