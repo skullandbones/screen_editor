@@ -534,6 +534,30 @@ def main():
                     os.path.join(plugin_dir, "term_100.bin"),
                     os.path.join(plugin_dir, "term_200.bin")], check=True)
 
+    # 19. Build GIT.PRL (16KB Far RAM Authenticated CP/NET-GIT Client)
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'git_100.bin')}",
+                    os.path.join(plugin_dir, "git.asm")], check=True)
+
+    git_200_asm = os.path.join(plugin_dir, "git_200.asm")
+    with open(os.path.join(plugin_dir, "git.asm"), "r") as f:
+        src = f.read().replace("ORG\t0100H", "ORG\t0200H")
+    with open(git_200_asm, "w") as f:
+        f.write(src)
+
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'git_200.bin')}",
+                    git_200_asm], check=True)
+    if os.path.exists(git_200_asm):
+        os.remove(git_200_asm)
+
+    subprocess.run([sys.executable, mkprl_bin, "-n", "GIT",
+                    "-o", os.path.join(plugin_dir, "GIT.PRL"),
+                    "--size", "16k", "--far", "--modal",
+                    "--has-about", "--has-config", "--bss", "7000",
+                    os.path.join(plugin_dir, "git_100.bin"),
+                    os.path.join(plugin_dir, "git_200.bin")], check=True)
+
     # Clean up temporary binaries
     for tmp in ["rot13_100.bin", "rot13_200.bin",
                 "wordcnt_100.bin", "wordcnt_200.bin",
@@ -552,7 +576,8 @@ def main():
                 "cpnet_100.bin", "cpnet_200.bin",
                 "filemgr_100.bin", "filemgr_200.bin",
                 "z80asm_100.bin", "z80asm_200.bin",
-                "term_100.bin", "term_200.bin"]:
+                "term_100.bin", "term_200.bin",
+                "git_100.bin", "git_200.bin"]:
         p = os.path.join(plugin_dir, tmp)
         if os.path.exists(p):
             os.remove(p)
@@ -593,6 +618,7 @@ def main():
     print(f"    - {os.path.join(plugin_dir, 'FILEMGR.PRL')}")
     print(f"    - {os.path.join(plugin_dir, 'Z80ASM.PRL')}")
     print(f"    - {os.path.join(plugin_dir, 'TERM.PRL')}")
+    print(f"    - {os.path.join(plugin_dir, 'GIT.PRL')}")
 
 if __name__ == "__main__":
     main()
