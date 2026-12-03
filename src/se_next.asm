@@ -6,19 +6,8 @@
 ; View file using 8 'spaces' per tab.
 ;==============================================================================
 
-	IFNDEF NEXT_DOT_COMMAND
-		ORG $4000
-		PUBLIC __register_sp
-		PUBLIC __crt_org_code
-		PUBLIC __CRT_CORE_VERSION
-		defc __register_sp = $FF00
-		defc __crt_org_code = $4000
-		defc __CRT_CORE_VERSION = 300000
-		JP START
-	ELSE
-		ORG $2000
-		JP START
-	ENDIF
+	ORG $2000
+	JP START
 
 ;------------------------------------------------------------------------------
 ; Subsystem Interface Headers & Constants
@@ -43,10 +32,9 @@ CMD_TAIL		EQU	DEFAULT_DMA_BUF+1
 	INCLUDE "include/plugin.inc"
 	INCLUDE "include/beautify.inc"
 
-; Hardware Abstraction Layer (Profile 3: Native ZX Spectrum Next)
-	INCLUDE "hal/next_native/hal_next_memory.asm"
-	INCLUDE "hal/next_native/hal_next_storage.asm"
-	INCLUDE "hal/next_native/hal_next_keyboard.asm"
+; Native Next HAL modules are included in upper memory (>= $8000) before
+; plugin_tramp.asm so DivMMC ($0000..$3FFF) and Slot 0 banking never overlap
+; HAL code or buffers.
 
 ;------------------------------------------------------------------------------
 ; Main Entry Point
@@ -2246,10 +2234,8 @@ SET_MODE_80X24:
 	LD (VIEW_RIGHT_COL),HL
 	RET
 
-;------------------------------------------------------------------------------
-; Hardware Abstraction Layer - Console Driver (Profile 3: Native Next)
-;------------------------------------------------------------------------------
-	INCLUDE "hal/next_native/hal_next_console.asm"
+; Native Next console HAL is included in upper memory (>= $8000) before
+; plugin_tramp.asm.
 
 ;------------------------------------------------------------------------------
 ; Command Line & FCB Initialization
@@ -4122,7 +4108,6 @@ SAVE_RECORD_NUM: DW	0
 
 
 WORK_FCB:	DS	36
-DIR_TEMP_FCB:	DS	36
 
 ; Active directory drive (1=A:, 2=B:, 3=C:, etc.)
 CURRENT_DIR_DRIVE:	DB	0
@@ -4136,14 +4121,6 @@ WORK_FCB_USER:		DB	0
 BLOCK_IO_USER:		DB	0
 PREFIX_DRIVE:		DB	0	; Parsed prefix drive (1..16 or 0)
 PREFIX_USER:		DB	0FFH	; Parsed prefix user (0..15 or 0xFF)
-; Consolidated transient CP/M File Control Block (36 bytes)
-; Shared across sequential operations: dir search, raw disk, config, ramdrv
-SHARED_TEMP_FCB:	DS	36
-DIR_SEARCH_FCB		EQU	SHARED_TEMP_FCB
-RAW_TEST_FCB		EQU	SHARED_TEMP_FCB
-CFG_FCB			EQU	SHARED_TEMP_FCB
-COM_PROBE_FCB		EQU	SHARED_TEMP_FCB
-HIB_FCB			EQU	SHARED_TEMP_FCB
 DIR_FILE_COUNT:	DB	0
 DIR_PAGE_INDEX:	DB	0
 DIR_PAGE_COUNT:	DB	0
@@ -4154,12 +4131,10 @@ DIR_COL_WIDTH:		DB	15
 DIR_PAGE_CAPACITY:	DB	60
 DIR_LEFT_PAD:		DB	2
 DIR_TOP_PAD_COUNT:	DB	0
-DIR_TEMP_ENTRY:		DS	16
 INPUT_BUF_LEN:		DB	0
 INPUT_CURSOR_POS:	DB	0
 INPUT_CHAR_TEMP:	DB	0
 INLINE_MSG_LEN:		DB	16
-INPUT_FILENAME_BUF:	DS	32
 ; 11-byte FCB wildcard pattern (8 name + 3 ext)
 DIR_FILTER_FCB:		DB	"???????????"
 ; Display string for active filter (null-terminated)
@@ -4174,14 +4149,11 @@ CURRENT_DEFAULT_DRIVE:	DB	0
 CONFIG_SOURCE_DRIVE:	DB	0FFH
 ; 0=none/default, 1=loaded local, 2=loaded program, 3=saved local, 4=save error
 CONFIG_STATUS_FLAG:	DB	0
-; Number of top padding rows on splash screen
-SPLASH_TOP_PAD_COUNT:	DB	0
-; Number of top padding rows on memory screen
-MEM_TOP_PAD_COUNT:	DB	0
-; Number of top padding rows on about screen
-ABOUT_TOP_PAD_COUNT:	DB	0
-; Number of top padding rows on config screen
-CONFIG_TOP_PAD_COUNT:	DB	0
+UI_TOP_PAD_COUNT:	DB	0
+SPLASH_TOP_PAD_COUNT	EQU	UI_TOP_PAD_COUNT
+MEM_TOP_PAD_COUNT	EQU	UI_TOP_PAD_COUNT
+ABOUT_TOP_PAD_COUNT	EQU	UI_TOP_PAD_COUNT
+CONFIG_TOP_PAD_COUNT	EQU	UI_TOP_PAD_COUNT
 CFG_RAMDRIVE_FLAG:	DB	0	; 0=protected, 1=enabled, 2=hibernate
 CFG_TAB_WIDTH:		DB	8		; Tab width: 4 or 8 (default 8)
 CFG_TAB_MASK:		DB	7		; Tab mask: 3 or 7 (default 7)
@@ -4192,10 +4164,18 @@ RAMDRIVE_DRIVE_NUM:	DB	0FFH
 ; Character representation ('A', 'B', etc. or '?')
 RAMDRIVE_DRIVE_CHAR:	DB	'?'
 
+; Hardware Abstraction Layer (Profile 3: Native ZX Spectrum Next)
+; Placed in upper memory (>= $8000) so DivMMC ($0000..$3FFF) and Slot 0
+; tilemap/Far-RAM apertures never collide with HAL code or buffers.
+	INCLUDE "hal/next_native/hal_next_memory.asm"
+	INCLUDE "hal/next_native/hal_next_storage.asm"
+	INCLUDE "hal/next_native/hal_next_keyboard.asm"
+	INCLUDE "hal/next_native/hal_next_console.asm"
+
 INCLUDE "core/plugin_tramp.asm"
 
 ;==============================================================================
-; Runtime Uninitialized BSS (Not emitted into SE.COM on disk)
+; Runtime Uninitialized BSS (Not emitted into SE.NEX on disk)
 ; Allocated in RAM immediately following LOCAL_STACK (Page-Aligned)
 ;==============================================================================
 ALIGN 256
@@ -4215,6 +4195,19 @@ PLUGIN_TPA_SLOT	EQU	LINE_STORAGE
 ; Overlay transient config and sector buffers onto LINE_STORAGE beyond plugin
 CFG_IO_BUF		EQU	LINE_STORAGE + 4096
 RAW_SECTOR_BUF		EQU	LINE_STORAGE + 4096 + 256
+
+; Consolidated transient CP/M File Control Block (36 bytes)
+SHARED_TEMP_FCB		EQU	LINE_STORAGE + 4608
+DIR_SEARCH_FCB		EQU	SHARED_TEMP_FCB
+RAW_TEST_FCB		EQU	SHARED_TEMP_FCB
+CFG_FCB			EQU	SHARED_TEMP_FCB
+COM_PROBE_FCB		EQU	SHARED_TEMP_FCB
+HIB_FCB			EQU	SHARED_TEMP_FCB
+
+; Scratch directory and input filename buffers overlaid onto LINE_STORAGE
+DIR_TEMP_ENTRY		EQU	LINE_STORAGE + 4644	; 16 bytes
+INPUT_FILENAME_BUF	EQU	LINE_STORAGE + 4660	; 32 bytes
+DIR_TEMP_FCB		EQU	LINE_STORAGE + 4692	; 36 bytes
 
 ; Scratch buffers overlaid onto SPLIT_LINE_TEMP (1024 bytes)
 SEARCH_INPUT_BUF	EQU	SPLIT_LINE_TEMP

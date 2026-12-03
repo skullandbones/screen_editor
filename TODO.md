@@ -1639,9 +1639,9 @@ have been resolved and archived.
   tile/text layer (80x25 / 80x32), NextRegs MMU 8KB SRAM banking (1MB/2MB),
   NextZXOS filesystem API (`RST 08h`).
 - **Build Target**: `make se-next-native` (produces `SE.NEX` and `.se`).
-- **Status**: Active / 7 Open (Bugs 2.3.16, 2.3.17, 2.3.18, 2.3.19, 2.3.20,
-  2.3.21, 2.3.22 Open; Bugs 2.3.1, 2.3.3, 2.3.4, 2.3.5, 2.3.9, 2.3.10, 2.3.11,
-  2.3.12, 2.3.13, 2.3.14, 2.3.15 Resolved; Bugs 2.3.2, 2.3.6, 2.3.7, 2.3.8
+- **Status**: Active / 6 Open (Bugs 2.3.17, 2.3.18, 2.3.19, 2.3.20, 2.3.21,
+  2.3.22 Open; Bugs 2.3.1, 2.3.3, 2.3.4, 2.3.5, 2.3.9, 2.3.10, 2.3.11, 2.3.12,
+  2.3.13, 2.3.14, 2.3.15, 2.3.16 Resolved; Bugs 2.3.2, 2.3.6, 2.3.7, 2.3.8
   Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.3.1: Dedicated Arrow Keys Mapped to WordStar Diamond Commands**:
@@ -1887,22 +1887,24 @@ have been resolved and archived.
       `COPY_SLOTS_BUF` onto `ACTIVE_LINE_BUF`; and defined `FAR_BDOS_DMA`,
       `FAR_BDOS_FCB`, and `FAR_IO_BUF` onto `LINE_STORAGE`. Both `SE.NEX` and
       `.se` build cleanly. Verified via `make se-next-native`.
-  - [ ] **Bug 2.3.16: `SE.NEX` Memory Map Overlaps ULA Screen RAM (`$4000`)
-    and Overflows 64KB (`BSS_END = $11000`)**:
+  - [x] **Bug 2.3.16: `SE.NEX` Memory Map Overlaps ULA Screen RAM (`$4000`)
+    and Overflows 64KB (`BSS_END = $11000`) [FIXED]**:
     - *Reference*: `src/se_next.asm`; `Makefile`; `tools/build_nex.py`.
-    - *Issue*: `SE.NEX` assembles at `ORG $4000` (Bank 5, live ZX Spectrum ULA
+    - *Issue*: `SE.NEX` assembled at `ORG $4000` (Bank 5, live ZX Spectrum ULA
       screen RAM `$4000..$5AFF`), causing Z80 machine code to render as raw
-      pixel garbage on startup. Furthermore, `SE_NEX.BIN` is `48,128` bytes
-      (`$4000..$FC00`), pushing `LINE_STORAGE` (`$FC00..$11000`) past `$FFFF`
-      into read-only ROM (`$0000..$0FFF`), and `hal_next_storage.asm` /
-      `hal_next_memory.asm` reside inside `$2000..$3FFF` on `.se` where DivMMC
-      overlays RAM during `RST 08h`.
-    - *Required Fix*: Sync `src/se_next.asm` code/BSS deduplication with
-      `src/se_next_cpm.asm`, assemble `SE.NEX` at `ORG $2000` packed into
-      clean `.NEX` SRAM banks (`8, 9, 10` + Bank 0 entry stub at `$FF80`
-      mapping `NextReg 0x51..0x56 = 16..21` and jumping to `$2000`) so Bank 5
-      is 100% free for hardware tilemap VRAM and `BSS_END < $F000`, and place
-      `hal_next_storage.asm` and `hal_next_memory.asm` at `>= $8000`.
+      pixel garbage on startup. Furthermore, `SE_NEX.BIN` reached `48,128`
+      bytes (`$4000..$FC00`), pushing `LINE_STORAGE` (`$FC00..$11000`) past
+      `$FFFF` into read-only ROM (`$0000..$0FFF`), and `hal_next_storage.asm` /
+      `hal_next_memory.asm` resided inside `$2000..$3FFF` on `.se` where
+      DivMMC overlays RAM during `RST 08h`.
+    - *Resolution*: Added `tools/build_nex.py` and updated `Makefile` and
+      `src/se_next.asm` to assemble `SE.NEX` at `ORG $2000`, pack code into
+      SRAM Banks `8, 9, 10` (`$2000..$DFFF`, pages `16..21`) with a 34-byte
+      Bank 0 high (`$FF80`) MMU stub leaving Bank 5 untouched, overlay
+      transient FCB/dir buffers onto `LINE_STORAGE`, and relocate all four
+      native Next HAL drivers to upper memory (`>= $C800`). Verified live in
+      ZEsarUX (`MMU=8000 0010..0015 0001`, `BSS_END=0xEF00`, `+4,096 B`
+      headroom).
   - [ ] **Bug 2.3.17: `hal_next_console.asm` Renders via 32-Column Sinclair
     ROM (`RST 10h`) Instead of Native 80x24 Hardware Tilemap**:
     - *Reference*: `src/hal/next_native/hal_next_console.asm`;
