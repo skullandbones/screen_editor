@@ -441,6 +441,12 @@ class VT100QualityMonitor:
         if ("[DIFF] Doc A:" in full_text or
                 "[^N] Next  [^P] Prev" in full_text):
             return "diff_view"
+        if "Z80 ASSEMBLER REPORT" in full_text:
+            return "z80asm_report"
+        if "Z80 ASSEMBLER -" in full_text and "ERROR(S)" in full_text:
+            return "z80asm_errors"
+        if "ABOUT Z80ASM.PRL" in full_text:
+            return "z80asm_about"
         if "Press any key" in full_text:
             return "press_any_key"
         if ("Exiting SE.COM" in full_text or
@@ -616,6 +622,10 @@ class DrunkenMonkeyInputGenerator:
                 return "q", 0.15, "Watchdog Breakout: 'q' (Plugin Config)"
             elif screen_state == "plugin_mount_error":
                 return "q", 0.15, "Watchdog Breakout: 'q' (Mount Error)"
+            elif screen_state in (
+                "z80asm_report", "z80asm_errors", "z80asm_about"
+            ):
+                return "\x1b", 0.15, "Watchdog Breakout: ESC (Z80ASM)"
             elif screen_state == "diff_view":
                 return "q", 0.15, "Watchdog Breakout: 'q' (Diff View)"
             elif screen_state == "configuration_screen":
@@ -657,10 +667,20 @@ class DrunkenMonkeyInputGenerator:
                 ])
                 self.queue_input_string(candidate, "Open doc A:")
                 return self._pop_pending(delay)
+            if self.target_plugin and self.target_plugin.startswith("Z80ASM"):
+                self.target_doc_opened = True
+                candidate = self.rng.choice([
+                    "MKYASM.ASM\r",
+                    "MKYBAD.ASM\r",
+                ])
+                self.queue_input_string(candidate, "Open ASM doc:")
+                return self._pop_pending(delay)
             candidate = self.rng.choice([
                 "README.TXT\r",
                 "30.TXT\r",
                 "2.TXT\r",
+                "MKYASM.ASM\r",
+                "MKYBAD.ASM\r",
                 "DIFFA_S.TXT\r",
                 "DIFFB_S.TXT\r",
                 "DIFFA_M.TXT\r",
@@ -732,6 +752,7 @@ class DrunkenMonkeyInputGenerator:
             else:
                 candidate = self.rng.choice([
                     "DIFF.PRL\r",
+                    "Z80ASM.PRL\r",
                     "ROT13.PRL\r",
                     "FATFS.PRL\r",
                     "NO.PRL\r",
@@ -818,6 +839,30 @@ class DrunkenMonkeyInputGenerator:
             ])
             d = max(delay, 0.15) if action[0] in ("q", "\x1b") else delay
             return action[0], d, action[1]
+
+        elif screen_state == "z80asm_report":
+            action = self.rng.choice([
+                ("s", "Z80ASM Report: 's' (Export .SYM)"),
+                ("\r", "Z80ASM Report: Enter (Close)"),
+                ("\x1b", "Z80ASM Report: ESC (Close)"),
+                ("q", "Z80ASM Report: 'q' (Close)"),
+            ])
+            d = max(delay, 0.25)
+            return action[0], d, action[1]
+
+        elif screen_state == "z80asm_errors":
+            action = self.rng.choice([
+                ("\x1b[A", "Z80ASM Errors: Up Arrow"),
+                ("\x1b[B", "Z80ASM Errors: Down Arrow"),
+                ("\r", "Z80ASM Errors: Enter (Jump to Line)"),
+                ("\x1b", "Z80ASM Errors: ESC (Close)"),
+                ("q", "Z80ASM Errors: 'q' (Close)"),
+            ])
+            d = max(delay, 0.20)
+            return action[0], d, action[1]
+
+        elif screen_state == "z80asm_about":
+            return "\x1b", max(delay, 0.15), "Z80ASM About: ESC (Close)"
 
         elif screen_state == "plugin_manager":
             action = self.rng.choice([
@@ -1305,7 +1350,7 @@ def run_drunken_monkey_test(
                     f"SLOT1=ROT13.PRL,{p1}\r\n",
                     f"SLOT2=BEAUTIFY.PRL,{p2}\r\n",
                     f"SLOT3=MARKDOWN.PRL,{p3}\r\n",
-                    "SLOT4=\r\n",
+                    "SLOT4=Z80ASM.PRL,DYNAMIC\r\n",
                     "SLOT5=\r\n",
                     "SLOT6=\r\n",
                     "SLOT7=\r\n",
@@ -1335,13 +1380,33 @@ def run_drunken_monkey_test(
                 if os.path.isfile(tmp_pcfg):
                     os.remove(tmp_pcfg)
 
-    # Inject test documents of various sizes for diff and editor fuzzing:
-    # 1. Small files (6 lines / ~130 B): DIFFA_S.TXT and DIFFB_S.TXT
-    # 2. Medium files (50 lines / ~1.5 KB): DIFFA_M.TXT and DIFFB_M.TXT
-    # 3. Large files (250 lines / ~8 KB): DIFFA_L.TXT and DIFFB_L.TXT
-    # 4. Extra Large files (1000 lines / ~28 KB): DIFFA_XL.TXT and DIFFB_XL.TXT
-    # 5. Standard test files: OTHER.TXT (DIFF default target) and 2.TXT
+    # Inject test documents of various sizes for diff, Z80ASM, and editor fuzz
     diff_docs = {}
+    diff_docs["DEFS.INC"] = (
+        b"BDOS    EQU     0005H\r\n"
+        b"PRNSTR  EQU     9\r\n"
+        b"USE_OK  EQU     1\r\n"
+    )
+    diff_docs["MKYASM.ASM"] = (
+        b"        ORG     0100H\r\n"
+        b"        INCLUDE \"DEFS.INC\"\r\n"
+        b"START:\r\n"
+        b"        IF      USE_OK\r\n"
+        b"        LD      C, PRNSTR\r\n"
+        b"        LD      DE, MSG\r\n"
+        b"        CALL    BDOS\r\n"
+        b"        ENDIF\r\n"
+        b"        RET\r\n"
+        b"MSG:    DB      \"MONKEY Z80ASM$\"\r\n"
+    )
+    diff_docs["MKYBAD.ASM"] = (
+        b"        ORG     0100H\r\n"
+        b"        LD      HL, UNDEF_MKY\r\n"
+        b"        JR      TOO_FAR\r\n"
+        b"        DS      140, 0\r\n"
+        b"TOO_FAR:\r\n"
+        b"        RET\r\n"
+    )
     diff_docs["DIFFA_S.TXT"] = (
         b"Line 1: Header alpha small\r\n"
         b"Line 2: Only in Doc A small\r\n"
@@ -1587,7 +1652,8 @@ def run_drunken_monkey_test(
             # RC2014 emulator due to BDOS directory and sector I/O latency.
             is_disk_save = (
                 (char in ("s", "S") and
-                 state in ("plugin_manager", "configuration_screen")) or
+                 state in ("plugin_manager", "configuration_screen",
+                           "z80asm_report")) or
                 (char in ("y", "Y") and
                  state in ("save_changes_prompt", "overwrite_prompt"))
             )
