@@ -4779,7 +4779,7 @@ STR_POPUP_PLUG_MISS_MSG2:
 STR_POPUP_HELP_MISS_TITLE:
 	DB "|",092H,"Help Missing",092H,"|", 0
 STR_POPUP_HELP_MISS_MSG1:
-	IFDEF TARGET_NEXT_CPM
+	IFDEF TARGET_NEXT
 	DB "|",08BH,"HELPNEXT.OVL was not found.",08AH,"|", 0
 	ELSE
 	DB "|",08DH,"HELP.OVL was not found.",08CH,"|", 0
@@ -4986,7 +4986,7 @@ STR_CONFIG_RAM_DRV_PRE:	DB	"2. RAM Drive (", "$"
 STR_CONFIG_RAM_DRV_POST:DB	":)  : [", "$"
 	ENDIF
 STR_CONFIG_RAM_NONE:	DB	"2. RAM Drive       : [", "$"
-	IFDEF TARGET_NEXT_CPM
+	IFDEF TARGET_NEXT
 STR_RAM_PROTECTED_LBL:	DB	"None Detected (Next MMU 384KB)]",084H,13,10,"$"
 	ELSE
 STR_RAM_PROTECTED_LBL:	DB	"Preserve (RAM Drive Active, 128KB)]",13,10,"$"
@@ -5074,12 +5074,21 @@ STR_MEM_TABLE_HDR_NEXT:
 	DB "Bank  Phys   Size   System / OS Role",088H,"SE_NEXT.COM Usage",13,10
 	DB "$"
 	ELSE
+	IFDEF TARGET_NEXT_NATIVE
+STR_MEM_TITLE_PAD_NATIVE:
+	DB 096H,"$"	; 22 spaces to center SE.NEX title
+STR_MEM_INFO_TITLE_NATIVE:
+	DB "SE.NEX - Extended Memory Map",13,10,"$"
+STR_MEM_TABLE_HDR_NATIVE:
+	DB "Bank  Phys   Size   System / OS Role",088H,"SE.NEX Usage",13,10,"$"
+	ELSE
 STR_MEM_TITLE_PAD:
 	DB 096H,"$"	; 22 spaces to center within 72 columns
 STR_MEM_INFO_TITLE:
 	DB "SE.COM - Extended Memory Map",13,10,"$"
 STR_MEM_TABLE_HDR:
 	DB "Bank  Phys   Size   System / OS Role",088H,"SE.COM Usage",13,10,"$"
+	ENDIF
 	ENDIF
 STR_MEM_TABLE_DIV:
 	DB "----  ----   ----   ---------------------   "
@@ -5206,7 +5215,13 @@ STR_STATUS_COL:	DB	" Col ","$"
 MSG_EXIT_NEXT:	DB	13,10,"Exiting SE_NEXT.COM. Returned to CP/M.",13,10,"$"
 MSG_EXIT	EQU	MSG_EXIT_NEXT
 	ELSE
+	IFDEF TARGET_NEXT_NATIVE
+MSG_EXIT_NATIVE:
+	DB 13,10,"Exiting SE.NEX. Returned to NextZXOS.",13,10,"$"
+MSG_EXIT	EQU	MSG_EXIT_NATIVE
+	ELSE
 MSG_EXIT:	DB	13,10,"Exiting SE.COM. Returned to CP/M.",13,10,"$"
+	ENDIF
 	ENDIF
 
 STR_TITLE_OPEN_PRE:	DB	"OPEN FILE","$"
@@ -5223,10 +5238,8 @@ STR_TITLE_INSERT_PRE:	DB	"INSERT FILE","$"
 STR_INSERT_PROMPT_TXT:	DB	"Enter filename to insert:","$"
 STR_TITLE_PLUG_LOAD_PRE: DB	"LOAD PLUGIN","$"
 STR_PLUG_LOAD_PROMPT_TXT: DB	"Load Plugin (.PRL/.OVL):","$"
-	IFNDEF TARGET_NEXT_NATIVE
 STR_TITLE_COMPARE_PRE:	DB	"COMPARE FILE","$"
 STR_COMPARE_PROMPT_TXT:	DB	"Enter filename to compare:","$"
-	ENDIF
 STR_TITLE_DIR_DRIVE:	DB	" (DIRECTORY - DRIVE ","$"
 
 STR_PAGE_PREFIX_TXT:	DB	"[Page ","$"

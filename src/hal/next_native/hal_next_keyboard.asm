@@ -25,11 +25,13 @@ KEY_CODE_LEFT		EQU	081H	; Internal token for Arrow Left
 KEY_CODE_RIGHT		EQU	082H	; Internal token for Arrow Right
 KEY_CODE_UP		EQU	083H	; Internal token for Arrow Up
 KEY_CODE_DOWN		EQU	084H	; Internal token for Arrow Down
+KEY_CODE_CAPSLOCK	EQU	085H	; Internal token for Caps Lock toggle
 
 ; Escape sequence generator buffer for dedicated arrow keys
 KEY_SEQ_BUF:		DB	0, 0
 KEY_SEQ_LEN:		DB	0
 KEY_SEQ_PTR:		DW	KEY_SEQ_BUF
+NEXT_CAPS_LOCK_FLAG:	DB	0	; 1 when Caps Lock is active
 
 ;------------------------------------------------------------------------------
 ; HAL_KEYBOARD_INIT: Initialize native keyboard subsystem
@@ -256,12 +258,31 @@ HKG_BIT_FOUND:
 	ADD A,B				; + B -> 0..39
 
 	; Select table:
-	; If E != 0: Symbol shifted table
+	; If D != 0 AND E != 0: EXTEND mode -> Ctrl+A..Z (0x01..0x1A)
+	; Else if E != 0: Symbol shifted table
 	; Else if D != 0: Caps shifted table
-	; Else: Unshifted table
-	LD HL,KEY_TABLE_UNSHIFTED
+	; Else: Unshifted table (with Caps Lock applied to a..z)
 	LD C,A
 	LD B,0
+	LD A,D
+	AND E
+	JR Z,HKG_NOT_EXTEND
+	; EXTEND mode (Caps Shift + Symbol Shift): decode a..z -> Ctrl+A..Z
+	LD HL,KEY_TABLE_UNSHIFTED
+	ADD HL,BC
+	LD A,(HL)
+	CP 'a'
+	JR C,HKG_EXTEND_FALLBACK
+	CP 'z'+1
+	JR NC,HKG_EXTEND_FALLBACK
+	SUB 060H			; 'a'..'z' -> 0x01..0x1A
+	JP HKG_RETURN_KEY
+HKG_EXTEND_FALLBACK:
+	LD HL,KEY_TABLE_SYMBOL
+	JR HKG_LOOKUP
+
+HKG_NOT_EXTEND:
+	LD HL,KEY_TABLE_UNSHIFTED
 	LD A,E
 	OR A
 	JR Z,HKG_CHECK_CAPS_TABLE
@@ -270,11 +291,52 @@ HKG_BIT_FOUND:
 HKG_CHECK_CAPS_TABLE:
 	LD A,D
 	OR A
-	JR Z,HKG_LOOKUP
+	JR Z,HKG_UNSHIFTED_CAPS
 	LD HL,KEY_TABLE_CAPS
+	ADD HL,BC
+	LD A,(HL)
+	CP KEY_CODE_CAPSLOCK
+	JR Z,HKG_TOGGLE_CAPSLOCK
+	LD E,A
+	LD A,(NEXT_CAPS_LOCK_FLAG)
+	OR A
+	LD A,E
+	JR Z,HKG_AFTER_LOOKUP
+	CP 'A'
+	JR C,HKG_AFTER_LOOKUP
+	CP 'Z'+1
+	JR NC,HKG_AFTER_LOOKUP
+	ADD A,020H			; Invert A..Z -> a..z when Caps Lock
+	JR HKG_AFTER_LOOKUP
+
+HKG_TOGGLE_CAPSLOCK:
+	LD A,(NEXT_CAPS_LOCK_FLAG)
+	XOR 1
+	LD (NEXT_CAPS_LOCK_FLAG),A
+HKG_CAPS_REL_WAIT:
+	CALL HKP_POLL_HARDWARE
+	JR NZ,HKG_CAPS_REL_WAIT
+	JP HKG_WAIT_LOOP
+
+HKG_UNSHIFTED_CAPS:
+	ADD HL,BC
+	LD A,(HL)
+	LD E,A
+	LD A,(NEXT_CAPS_LOCK_FLAG)
+	OR A
+	LD A,E
+	JR Z,HKG_AFTER_LOOKUP
+	CP 'a'
+	JR C,HKG_AFTER_LOOKUP
+	CP 'z'+1
+	JR NC,HKG_AFTER_LOOKUP
+	SUB 020H			; Convert a..z -> A..Z when Caps Lock
+	JR HKG_AFTER_LOOKUP
+
 HKG_LOOKUP:
 	ADD HL,BC
 	LD A,(HL)			; A = decoded keycode
+HKG_AFTER_LOOKUP:
 
 	; Check if decoded key is an arrow key to map to ANSI VT100 sequence
 	CP KEY_CODE_LEFT
@@ -374,7 +436,8 @@ KEY_TABLE_CAPS:
 	; Row 2: Q, W, E, R, T
 	DB	'Q', 'W', 'E', 'R', 'T'
 	; Row 3: Edit(ESC), CapsLock, TrueVid(Tab), InvVid(PgUp), Left(Arrow)
-	DB	KEY_ESCAPE, '2', KEY_TAB, KEY_CTRL_U, KEY_CODE_LEFT
+	DB	KEY_ESCAPE, KEY_CODE_CAPSLOCK, KEY_TAB, KEY_CTRL_U
+	DB	KEY_CODE_LEFT
 	; Row 4: Delete(Del), Graph(PgDn), Right, Up, Down
 	DB	KEY_DELETE, KEY_CTRL_V, KEY_CODE_RIGHT
 	DB	KEY_CODE_UP, KEY_CODE_DOWN

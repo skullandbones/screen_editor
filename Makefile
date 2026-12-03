@@ -579,7 +579,8 @@ $(TARGET_NEXT_CPM): $(ASM_SRC_NEXT_CPM)
 $(TARGET_NEXT_NEX): $(ASM_SRC_NEXT)
 	@echo "==> Assembling $(TARGET_NEXT_NEX) with z88dk-z80asm..."
 	$(Z80ASM) -b -m -s -o=SE_NEX.BIN $(ASM_SRC_NEXT)
-	$(APPMAKE) +zxn -b SE_NEX.BIN -c SE_NEX -o SE.nex --nex
+	python3 tools/build_nex.py --bin SE_NEX.BIN --map SE_NEX.map \
+		--out SE.nex
 	cp -f SE.nex $(TARGET_NEXT_NEX)
 
 $(TARGET_NEXT_DOT): $(ASM_SRC_NEXT)

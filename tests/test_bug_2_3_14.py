@@ -43,7 +43,13 @@ def parse_symbols(map_path):
 def read_c_str(code, addr, org):
     off = addr - org
     end = code.index(b"\x00", off)
-    return code[off:end]
+    out = bytearray()
+    for b in code[off:end]:
+        if b & 0x80:
+            out.extend(b" " * (b & 0x7F))
+        else:
+            out.append(b)
+    return bytes(out)
 
 
 def verify_target(bin_name, map_name, org):
@@ -104,7 +110,7 @@ def test_bug_2_3_14():
     )
     assert res.returncode == 0, f"make se-next-native failed:\n{res.stderr}"
 
-    verify_target("SE_NEX.BIN", "SE_NEX.map", 0x4000)
+    verify_target("SE_NEX.BIN", "SE_NEX.map", 0x2000)
     dot_len = verify_target("dot_se.bin", "dot_se.map", 0x2000)
     assert dot_len <= 49152, f".se size {dot_len} exceeds 48KB slot"
 

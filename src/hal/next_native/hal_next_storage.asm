@@ -24,6 +24,7 @@ ESX_SYS_F_WRITE		EQU	158	; F_WRITE: Write byte block
 ESX_SYS_F_SEEK		EQU	159	; F_SEEK: Set 32-bit file position
 ESX_SYS_F_OPENDIR	EQU	163	; F_OPENDIR: Open directory stream
 ESX_SYS_F_READDIR	EQU	164	; F_READDIR: Read directory entry
+ESX_SYS_F_UNLINK	EQU	173	; F_UNLINK (0xAD): Delete file
 
 ; File Access Modes
 ESX_MODE_READ		EQU	001H	; Open for read access
@@ -45,6 +46,10 @@ NEXT_DOT_PATH:		DB	".",0	; Current directory string
 NEXT_SEEK_B0:		DB	0
 NEXT_SEEK_B1:		DB	0
 NEXT_SEEK_B2:		DB	0
+NEXT_SEEK_B3:		DB	0
+NEXT_CUR_HANDLE:	DB	0
+NEXT_CS_FCB:		DW	0
+NEXT_SEARCH_FCB:	DW	0
 
 ; Scratch buffers overlaid on SPLIT_LINE_TEMP (1024 bytes) to save image size
 NEXT_DIR_ENTRY_BUF	EQU	SPLIT_LINE_TEMP		; 260 bytes
@@ -371,11 +376,6 @@ NBDOS_OPEN_FILE:
 	PUSH HL
 	POP IX
 	LD A,ESX_DRIVE_CURRENT
-	LD B,ESX_MODE_READ | ESX_MODE_WRITE | ESX_MODE_OPEN_EXIST
-	RST ESX_RST_SYS
-	DEFB ESX_SYS_F_OPEN
-	JR NC,NOF_OK
-	LD A,ESX_DRIVE_CURRENT
 	LD B,ESX_MODE_READ | ESX_MODE_OPEN_EXIST
 	RST ESX_RST_SYS
 	DEFB ESX_SYS_F_OPEN
@@ -457,7 +457,7 @@ NBDOS_DELETE_FILE:
 	POP IX
 	LD A,ESX_DRIVE_CURRENT
 	RST ESX_RST_SYS
-	DEFB 160			; ESX_SYS_F_UNLINK
+	DEFB ESX_SYS_F_UNLINK
 	POP DE
 	JR C,NDEL_ERR
 	XOR A
@@ -466,25 +466,16 @@ NDEL_ERR:
 	LD A,0FFH
 	RET
 
-NBDOS_READ_SEQ:
-	CALL NATIVE_FIND_HANDLE
-	JR C,NRD_ERR
-	PUSH DE
-	LD IX,(NATIVE_DMA_ADDR)
-	LD BC,128
-	RST ESX_RST_SYS
-	DEFB ESX_SYS_F_READ
-	POP DE
-	JR C,NRD_ERR
-	LD A,B
-	OR C
-	JR Z,NRD_EOF
+;------------------------------------------------------------------------------
+; NATIVE_PAD_DMA_EOF: Pad short read (BC < 128) in NATIVE_DMA_ADDR with 0x1A
+;------------------------------------------------------------------------------
+NATIVE_PAD_DMA_EOF:
 	LD A,B
 	OR A
-	JR NZ,NRD_PAD_DONE
+	RET NZ
 	LD A,C
 	CP 128
-	JR NC,NRD_PAD_DONE
+	RET NC
 	PUSH HL
 	PUSH DE
 	PUSH BC
@@ -494,14 +485,53 @@ NBDOS_READ_SEQ:
 	LD A,128
 	SUB C
 	LD B,A
-NRD_PAD_LOOP:
+NPDE_LOOP:
 	LD (HL),01AH			; Pad with CP/M ^Z EOF
 	INC HL
-	DJNZ NRD_PAD_LOOP
+	DJNZ NPDE_LOOP
 	POP BC
 	POP DE
 	POP HL
-NRD_PAD_DONE:
+	RET
+
+;------------------------------------------------------------------------------
+; NATIVE_CALC_WRITE_LEN: Trim trailing 0x1A EOF padding from 128B DMA record
+; Output: BC = actual bytes to write (0..128)
+;------------------------------------------------------------------------------
+NATIVE_CALC_WRITE_LEN:
+	PUSH HL
+	LD HL,(NATIVE_DMA_ADDR)
+	LD BC,127
+	ADD HL,BC
+	LD B,128
+NCWL_LOOP:
+	LD A,(HL)
+	CP 01AH
+	JR NZ,NCWL_DONE
+	DEC HL
+	DJNZ NCWL_LOOP
+NCWL_DONE:
+	LD C,B
+	LD B,0
+	POP HL
+	RET
+
+NBDOS_READ_SEQ:
+	CALL NATIVE_FIND_HANDLE
+	JR C,NRD_ERR
+	PUSH DE
+	LD HL,(NATIVE_DMA_ADDR)
+	PUSH HL
+	POP IX
+	LD BC,128
+	RST ESX_RST_SYS
+	DEFB ESX_SYS_F_READ
+	POP DE
+	JR C,NRD_ERR
+	LD A,B
+	OR C
+	JR Z,NRD_EOF
+	CALL NATIVE_PAD_DMA_EOF
 	LD HL,32
 	ADD HL,DE
 	INC (HL)			; Increment CR
@@ -518,13 +548,21 @@ NRD_ERR:
 NBDOS_WRITE_SEQ:
 	CALL NATIVE_FIND_HANDLE
 	JR C,NWR_ERR
+	LD (NEXT_CUR_HANDLE),A
+	CALL NATIVE_CALC_WRITE_LEN
+	LD A,B
+	OR C
+	JR Z,NWR_DONE
 	PUSH DE
-	LD IX,(NATIVE_DMA_ADDR)
-	LD BC,128
+	LD HL,(NATIVE_DMA_ADDR)
+	PUSH HL
+	POP IX
+	LD A,(NEXT_CUR_HANDLE)
 	RST ESX_RST_SYS
 	DEFB ESX_SYS_F_WRITE
 	POP DE
 	JR C,NWR_ERR
+NWR_DONE:
 	LD HL,32
 	ADD HL,DE
 	INC (HL)
@@ -535,37 +573,50 @@ NWR_ERR:
 	RET
 
 ;------------------------------------------------------------------------------
-; NATIVE_SEEK_RANDOM: Seek file handle A to 128-byte record (r0, r1, r2)
+; NATIVE_SEEK_RANDOM: Seek handle A to 128-byte record (r0, r1, r2) in FCB DE
+; Preserves handle in NEXT_CUR_HANDLE and returns handle in A on success.
 ;------------------------------------------------------------------------------
 NATIVE_SEEK_RANDOM:
+	LD (NEXT_CUR_HANDLE),A
 	PUSH HL
 	LD HL,33
 	ADD HL,DE
 	LD E,(HL)			; E = r0
 	INC HL
 	LD D,(HL)			; D = r1
-	; Byte 0: (r0 << 7) & 0x80
+	INC HL
+	LD C,(HL)			; C = r2
+
+	; Byte 0: (r0 & 1) << 7
 	LD A,E
 	RRCA
 	AND 080H
 	LD (NEXT_SEEK_B0),A
 
-	; Byte 1: ((r0 >> 1) & 0x7F) | ((r1 & 1) << 7)
+	; Byte 1: (r0 >> 1) | ((r1 & 1) << 7)
 	LD A,E
-	RLCA
-	AND 07FH
-	LD E,A
+	SRL A
+	LD B,A
 	LD A,D
 	RRCA
 	AND 080H
-	OR E
+	OR B
 	LD (NEXT_SEEK_B1),A
 
-	; Byte 2: (r1 >> 1) & 0x7F
+	; Byte 2: (r1 >> 1) | ((r2 & 1) << 7)
 	LD A,D
-	RLCA
-	AND 07FH
+	SRL A
+	LD B,A
+	LD A,C
+	RRCA
+	AND 080H
+	OR B
 	LD (NEXT_SEEK_B2),A
+
+	; Byte 3: r2 >> 1
+	LD A,C
+	SRL A
+	LD (NEXT_SEEK_B3),A
 
 	LD A,(NEXT_SEEK_B0)
 	LD E,A
@@ -573,12 +624,17 @@ NATIVE_SEEK_RANDOM:
 	LD D,A
 	LD A,(NEXT_SEEK_B2)
 	LD C,A
-	LD B,0				; BCDE = 32-bit byte offset
+	LD A,(NEXT_SEEK_B3)
+	LD B,A				; BCDE = 32-bit byte offset
 	POP HL
 
-	LD L,0				; ESX_SEEK_SET
+	LD A,(NEXT_CUR_HANDLE)
+	LD L,0				; ESX_SEEK_SET (dot command: L)
+	LD IX,0				; ESX_SEEK_SET (PC > 16383: IXL)
 	RST ESX_RST_SYS
 	DEFB ESX_SYS_F_SEEK
+	RET C
+	LD A,(NEXT_CUR_HANDLE)
 	RET
 
 NBDOS_READ_RAND:
@@ -587,7 +643,9 @@ NBDOS_READ_RAND:
 	PUSH DE
 	CALL NATIVE_SEEK_RANDOM
 	JR C,NRAND_SEEK_ERR
-	LD IX,(NATIVE_DMA_ADDR)
+	LD HL,(NATIVE_DMA_ADDR)
+	PUSH HL
+	POP IX
 	LD BC,128
 	RST ESX_RST_SYS
 	DEFB ESX_SYS_F_READ
@@ -596,6 +654,7 @@ NBDOS_READ_RAND:
 	LD A,B
 	OR C
 	JR Z,NRAND_ERR
+	CALL NATIVE_PAD_DMA_EOF
 	XOR A
 	RET
 NRAND_SEEK_ERR:
@@ -610,12 +669,19 @@ NBDOS_WRITE_RAND:
 	PUSH DE
 	CALL NATIVE_SEEK_RANDOM
 	JR C,NWRAND_SEEK_ERR
-	LD IX,(NATIVE_DMA_ADDR)
-	LD BC,128
+	CALL NATIVE_CALC_WRITE_LEN
+	LD A,B
+	OR C
+	JR Z,NWRAND_OK
+	LD HL,(NATIVE_DMA_ADDR)
+	PUSH HL
+	POP IX
+	LD A,(NEXT_CUR_HANDLE)
 	RST ESX_RST_SYS
 	DEFB ESX_SYS_F_WRITE
+	JR C,NWRAND_SEEK_ERR
+NWRAND_OK:
 	POP DE
-	JR C,NWRAND_ERR
 	XOR A
 	RET
 NWRAND_SEEK_ERR:
@@ -625,9 +691,9 @@ NWRAND_ERR:
 	RET
 
 NBDOS_COMPUTE_SIZE:
+	LD (NEXT_CS_FCB),DE
 	CALL NATIVE_FIND_HANDLE
 	JR NC,NCS_OPENED
-	PUSH DE
 	LD HL,NATIVE_PATH_BUF
 	CALL FCB_TO_PATH
 	PUSH HL
@@ -636,48 +702,44 @@ NBDOS_COMPUTE_SIZE:
 	LD B,ESX_MODE_READ | ESX_MODE_OPEN_EXIST
 	RST ESX_RST_SYS
 	DEFB ESX_SYS_F_OPEN
-	POP DE
-	JR C,NCS_ERR
-	PUSH AF				; Save handle
-	PUSH DE				; Save FCB
+	JP C,NCS_ERR
+	LD (NEXT_CUR_HANDLE),A
 	LD BC,0
 	LD DE,0
-	LD L,2				; ESX_SEEK_END
+	LD L,2				; ESX_SEEK_END (dot command: L)
+	LD IX,2				; ESX_SEEK_END (PC > 16383: IXL)
 	RST ESX_RST_SYS
 	DEFB ESX_SYS_F_SEEK
-	POP DE
-	POP AF
-	PUSH DE
-	PUSH BC
-	PUSH DE
-	PUSH AF
+	PUSH BC				; Save file size high
+	PUSH DE				; Save file size low
+	LD A,(NEXT_CUR_HANDLE)
 	RST ESX_RST_SYS
 	DEFB ESX_SYS_F_CLOSE
-	POP AF
-	POP DE
-	POP BC
-	POP HL				; HL = FCB
+	POP DE				; Restore file size low
+	POP BC				; Restore file size high
+	LD HL,(NEXT_CS_FCB)
 	JR NCS_CALC
 
 NCS_OPENED:
-	PUSH DE				; Save FCB
-	PUSH AF				; Save handle
+	LD (NEXT_CUR_HANDLE),A
 	LD BC,0
 	LD DE,0
-	LD L,2				; ESX_SEEK_END
+	LD L,2				; ESX_SEEK_END (dot command: L)
+	LD IX,2				; ESX_SEEK_END (PC > 16383: IXL)
 	RST ESX_RST_SYS
 	DEFB ESX_SYS_F_SEEK
-	POP AF
-	PUSH BC
-	PUSH DE
+	PUSH BC				; Save file size high
+	PUSH DE				; Save file size low
+	LD A,(NEXT_CUR_HANDLE)
 	LD BC,0
 	LD DE,0
-	LD L,0				; Seek to start
+	LD L,0				; Seek back to start (L / IXL)
+	LD IX,0
 	RST ESX_RST_SYS
 	DEFB ESX_SYS_F_SEEK
-	POP DE
-	POP BC
-	POP HL				; HL = FCB
+	POP DE				; Restore file size low
+	POP BC				; Restore file size high
+	LD HL,(NEXT_CS_FCB)
 
 NCS_CALC:
 	PUSH HL
@@ -735,6 +797,7 @@ NCS_ERR:
 	RET
 
 NBDOS_SEARCH_FIRST:
+	LD (NEXT_SEARCH_FCB),DE
 	LD A,(NEXT_DIR_HANDLE)
 	OR A
 	JR Z,NSF_OPEN
@@ -760,18 +823,25 @@ NBDOS_SEARCH_NEXT:
 	JP Z,NSF_ERR
 
 NSF_READ_ENTRY:
-	LD IX,NEXT_DIR_ENTRY_BUF
+	LD A,(NEXT_DIR_HANDLE)
+	LD HL,NEXT_DIR_ENTRY_BUF
+	PUSH HL
+	POP IX
 	RST ESX_RST_SYS
 	DEFB ESX_SYS_F_READDIR
-	JR C,NSF_CLOSE_ERR
-	LD A,B
-	OR C
-	JR Z,NSF_CLOSE_ERR
+	JP C,NSF_CLOSE_ERR
+	OR A				; A = 0 means end of directory
+	JP Z,NSF_CLOSE_ERR
 
-	; Check attribute (byte 0): skip if directory (bit 4 set)
+	; Check attr byte 0: skip directories (0x10) and volume labels (0x08)
 	LD A,(NEXT_DIR_ENTRY_BUF)
-	AND 010H
+	AND 018H
 	JR NZ,NSF_READ_ENTRY
+
+	; Skip hidden dot entries ('.' / '..')
+	LD A,(NEXT_DIR_ENTRY_BUF+1)
+	CP '.'
+	JR Z,NSF_READ_ENTRY
 
 	PUSH HL
 	PUSH DE
@@ -790,7 +860,8 @@ NSF_SP_LOOP:
 	LD HL,(NATIVE_DMA_ADDR)
 	INC HL
 
-	LD DE,NEXT_DIR_ENTRY_BUF+9
+	; ESXDOS F_READDIR entry layout: +0=attr, +1=null-terminated filename
+	LD DE,NEXT_DIR_ENTRY_BUF+1
 	LD B,8
 NSF_CP_NAME:
 	LD A,(DE)
@@ -849,11 +920,39 @@ NSF_CLR_TAIL:
 	INC HL
 	DJNZ NSF_CLR_TAIL
 
+	; Match formatted 8.3 entry against wildcard pattern in NEXT_SEARCH_FCB
+	LD HL,(NEXT_SEARCH_FCB)
+	LD A,H
+	OR L
+	JR Z,NSF_MATCH_OK
+	INC HL				; Pattern bytes +1..+11
+	LD DE,(NATIVE_DMA_ADDR)
+	INC DE				; Candidate bytes +1..+11
+	LD B,11
+NSF_MATCH_LOOP:
+	LD A,(HL)
+	CP '?'
+	JR Z,NSF_MATCH_NEXT
+	EX DE,HL
+	CP (HL)
+	EX DE,HL
+	JR NZ,NSF_NO_MATCH
+NSF_MATCH_NEXT:
+	INC HL
+	INC DE
+	DJNZ NSF_MATCH_LOOP
+NSF_MATCH_OK:
 	POP BC
 	POP DE
 	POP HL
 	XOR A
 	RET
+
+NSF_NO_MATCH:
+	POP BC
+	POP DE
+	POP HL
+	JP NSF_READ_ENTRY
 
 NSF_CLOSE_ERR:
 	LD A,(NEXT_DIR_HANDLE)

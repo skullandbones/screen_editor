@@ -46,6 +46,17 @@ def cp_jp_z_bytes(imm8, target_addr):
                   target_addr & 0xFF, (target_addr >> 8) & 0xFF])
 
 
+def expand_rle(raw):
+    """Expand PUTC_RLE space-run bytes (0x81..0xFF) to ASCII spaces."""
+    out = bytearray()
+    for b in raw:
+        if b & 0x80:
+            out.extend(b" " * (b & 0x7F))
+        else:
+            out.append(b)
+    return bytes(out)
+
+
 def verify_target(bin_name, map_name, org):
     bin_path = os.path.join(PROJECT_DIR, bin_name)
     map_path = os.path.join(PROJECT_DIR, map_name)
@@ -56,10 +67,14 @@ def verify_target(bin_name, map_name, org):
     with open(bin_path, "rb") as f:
         code = f.read()
 
-    assert b"type   [O]  or  [^O]    to open file" in code, (
+    cmd_off = symbols["STR_SPLASH_CMDS"] - org
+    cmd_end = code.index(b"\x00", cmd_off)
+    splash_cmds = expand_rle(code[cmd_off:cmd_end])
+
+    assert b"type   [O]  or  [^O]    to open file" in splash_cmds, (
         f"{bin_name}: STR_SPLASH_CMDS missing [O] or [^O]"
     )
-    assert b"type   [S]  or  [^S]    to save file" in code, (
+    assert b"type   [S]  or  [^S]    to save file" in splash_cmds, (
         f"{bin_name}: STR_SPLASH_CMDS missing [S] or [^S]"
     )
 
@@ -104,8 +119,8 @@ def test_bug_2_3_13():
     )
     assert res.returncode == 0, f"make se-next-native failed:\n{res.stderr}"
 
-    # Verify SE_NEX.BIN (ORG $4000) and dot_se.bin / .se (ORG $2000)
-    verify_target("SE_NEX.BIN", "SE_NEX.map", 0x4000)
+    # Verify SE_NEX.BIN (ORG $2000) and dot_se.bin / .se (ORG $2000)
+    verify_target("SE_NEX.BIN", "SE_NEX.map", 0x2000)
     dot_len = verify_target("dot_se.bin", "dot_se.map", 0x2000)
     assert dot_len <= 49152, f".se size {dot_len} exceeds 48KB slot"
 

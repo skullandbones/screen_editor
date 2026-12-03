@@ -71,9 +71,10 @@ def test_bug_2_3_4():
     assert os.path.exists(SRC_PLUGIN), f"Missing {SRC_PLUGIN}"
     with open(SRC_PLUGIN, "r", encoding="utf-8") as f:
         plug_src = f.read()
-    assert "[1]              set 80x24" in plug_src, (
-        "STR_SPLASH_CMDS must display '[1]              set 80x24'"
-    )
+    assert (
+        "[1]              set 80x24" in plug_src
+        or '[1]",08EH,"set 80x24' in plug_src
+    ), "STR_SPLASH_CMDS must display '[1]              set 80x24'"
     print("    [+] STR_SPLASH_CMDS displays [1] set 80x24")
 
     # 5. Verify build and .se size <= 49,152
