@@ -23,6 +23,7 @@ ENTRY:
 	JP	DO_CPNET_ABOUT		; +3: Action 1 (About Modal)
 	JP	DO_CPNET_CONFIG		; +6: Action 2 (Config Modal)
 	JP	DO_CPNET_DIRECT_SAVE	; +9: Action 3 (Direct Ctrl+S Save)
+	JP	DO_CPNET_VFS_EXEC	; +12: Action 4 (Headless VFS API)
 
 ;------------------------------------------------------------------------------
 ; Constants
@@ -73,6 +74,7 @@ CFG_UNIT:	DB	1		; HBIOS Char Unit (1..7, default 1)
 CFG_SERVER_ID:	DB	00H		; CP/NET Server DID (00h..FEh)
 CFG_CLIENT_ID:	DB	0FFH		; CP/NET Client SID (01h..FFh)
 CFG_TIMEOUT_S:	DB	2		; Serial byte timeout in seconds (1..5)
+VFS_SESS_OK:	DB	0		; Headless VFS session active flag
 
 ;------------------------------------------------------------------------------
 ; Action 0: Main Virtual Disk Browser
@@ -148,11 +150,14 @@ EXEC_LOGGED_IN:
 
 BROWSER_LOOP:
 	CALL	RENDER_BROWSER
+BROWSER_KEY_LOOP:
 	CALL	HOST_GET_KEY
 
 	; Handle ESC or ANSI arrow sequence
 	CP	1BH
 	JR	Z,BL_HANDLE_ESC
+	CP	0BH			; Ctrl+K: Help keybindings modal
+	JP	Z,DO_CPNET_HELP
 	CP	0DH			; Enter: Open file or enter subdir
 	JP	Z,DO_OPEN_SELECTED
 	CP	08H			; Backspace: parent directory '..'
@@ -179,7 +184,7 @@ BROWSER_LOOP:
 	JR	Z,BL_MOVE_UP
 	CP	'j'
 	JR	Z,BL_MOVE_DOWN
-	JR	BROWSER_LOOP
+	JR	BROWSER_KEY_LOOP
 
 BL_REFRESH:
 	CALL	CPNET_REFRESH_DIR
@@ -188,7 +193,7 @@ BL_REFRESH:
 BL_PARENT_DIR:
 	LD	A,(HAS_SUBDIR_EXT)
 	OR	A
-	JR	Z,BROWSER_LOOP
+	JR	Z,BROWSER_KEY_LOOP
 	LD	HL,STR_DOTDOT
 	CALL	CPNET_DO_CHDIR
 	CALL	CPNET_REFRESH_DIR
@@ -206,33 +211,49 @@ BL_HANDLE_ESC:
 	JR	Z,BL_MOVE_UP
 	CP	'B'
 	JR	Z,BL_MOVE_DOWN
-	JR	BROWSER_LOOP
+	JR	BROWSER_KEY_LOOP
 
 BL_MOVE_UP:
 	LD	A,(SEL_IDX)
 	OR	A
-	JP	Z,BROWSER_LOOP
+	JP	Z,BROWSER_KEY_LOOP
+	LD	E,A			; E = old SEL_IDX
+	LD	A,(SCROLL_TOP)
+	LD	D,A			; D = old SCROLL_TOP
+	LD	A,E
 	DEC	A
 	LD	(SEL_IDX),A
+	PUSH	DE
 	CALL	ADJUST_SCROLL
-	JP	BROWSER_LOOP
+	POP	DE
+	CALL	REFRESH_SELECTION
+	JP	BROWSER_KEY_LOOP
 
 BL_MOVE_DOWN:
 	LD	A,(DIR_COUNT)
 	OR	A
-	JP	Z,BROWSER_LOOP
+	JP	Z,BROWSER_KEY_LOOP
 	DEC	A
 	LD	B,A
 	LD	A,(SEL_IDX)
 	CP	B
-	JP	NC,BROWSER_LOOP
+	JP	NC,BROWSER_KEY_LOOP
+	LD	E,A			; E = old SEL_IDX
+	LD	A,(SCROLL_TOP)
+	LD	D,A			; D = old SCROLL_TOP
+	LD	A,E
 	INC	A
 	LD	(SEL_IDX),A
+	PUSH	DE
 	CALL	ADJUST_SCROLL
-	JP	BROWSER_LOOP
+	POP	DE
+	CALL	REFRESH_SELECTION
+	JP	BROWSER_KEY_LOOP
 
 BL_EXIT:
 	CALL	CPNET_DO_LOGOFF
+	XOR	A
+	LD	(VFS_SESS_OK),A
 	CALL	HOST_SHOW_CURSOR
 	LD	A,(DOC_CHANGED)
 	OR	A			; CY = 0
@@ -666,6 +687,340 @@ DCDS_ERR:
 	LD	A,0FFH
 	SCF
 	RET
+
+;------------------------------------------------------------------------------
+; DO_CPNET_VFS_EXEC: Action 4 (+12) - Headless VFS Provider API for FILEMGR
+; Input: DE = VFS_REQ_PKT (16B in Common RAM), IY = PLUGIN_HOST_API.
+; Output: A = status, VFS_REQ_PKT+2 = status, CY = 0 OK / 1 error.
+;------------------------------------------------------------------------------
+DO_CPNET_VFS_EXEC:
+	LD	(VFS_PKT_PTR),DE
+	CALL	INIT_HOST_API
+	JR	C,DCVE_ERR_FF
+
+	LD	IX,(VFS_PKT_PTR)
+	LD	A,(IX+0)		; VFS_REQ_CMD
+	CP	8			; VFS_CMD_GET_DEF_UNIT
+	JR	Z,DCVE_GET_UNIT
+	CP	1			; VFS_CMD_LIST_DIR
+	JP	Z,DCVE_LIST_DIR
+	CP	5			; VFS_CMD_OPEN_FILE
+	JP	Z,DCVE_OPEN_FILE
+	CP	6			; VFS_CMD_READ_CHUNK
+	JP	Z,DCVE_READ_CHUNK
+	CP	7			; VFS_CMD_CLOSE_FILE
+	JP	Z,DCVE_CLOSE_FILE
+	CP	9			; VFS_CMD_CREATE_FILE
+	JP	Z,DCVE_CREATE_FILE
+	CP	10			; VFS_CMD_WRITE_CHUNK
+	JP	Z,DCVE_WRITE_CHUNK
+	CP	11			; VFS_CMD_DELETE_FILE
+	JP	Z,DCVE_DELETE_FILE
+	CP	12			; VFS_CMD_RENAME_FILE
+	JP	Z,DCVE_RENAME_FILE
+
+DCVE_ERR_FF:
+	LD	IX,(VFS_PKT_PTR)
+	LD	(IX+2),0FFH
+	LD	A,0FFH
+	SCF
+	RET
+
+DCVE_OK:
+	LD	IX,(VFS_PKT_PTR)
+	LD	(IX+2),0
+	XOR	A			; A = 0, CY = 0
+	RET
+
+; --- Headless Safety Guards (no UI modal) ---
+CPNET_GUARDS_HEADLESS:
+	LD	C,12
+	LD	DE,0
+	CALL	HOST_BDOS
+	BIT	1,H
+	JR	NZ,CGH_FAIL
+	LD	A,(CFG_UNIT)
+	OR	A
+	JR	Z,CGH_FAIL
+	LD	B,BF_SYSGET
+	LD	C,SYSGET_CIOCNT
+	CALL	CALL_HBIOS
+	OR	A
+	JR	NZ,CGH_FAIL
+	LD	A,(CFG_UNIT)
+	CP	E
+	JR	NC,CGH_FAIL
+	OR	A			; CY = 0
+	RET
+CGH_FAIL:
+	SCF
+	RET
+
+; --- Ensure CP/NET session logged in ---
+VFS_ENSURE_SESSION:
+	LD	A,(VFS_SESS_OK)
+	OR	A
+	RET	NZ			; Already logged in (CY = 0)
+	CALL	CPNET_GUARDS_HEADLESS
+	RET	C
+	CALL	SERIAL_DRAIN_RX
+	CALL	CPNET_DO_LOGIN
+	RET	C
+	CALL	CPNET_PROBE_EXT
+	LD	A,1
+	LD	(VFS_SESS_OK),A
+	OR	A
+	RET
+
+; --- VFS_CMD_GET_DEF_UNIT (8) ---
+DCVE_GET_UNIT:
+	CALL	CPNET_GUARDS_HEADLESS
+	JR	C,DCVE_ERR_FF
+	LD	IX,(VFS_PKT_PTR)
+	LD	A,(CFG_UNIT)
+	LD	(IX+1),A
+	JR	DCVE_OK
+
+; --- VFS_CMD_LIST_DIR (1) ---
+DCVE_LIST_DIR:
+	CALL	VFS_ENSURE_SESSION
+	JR	C,DCVE_ERR_FF
+	LD	A,(HAS_SUBDIR_EXT)
+	OR	A
+	JR	Z,DCVE_LD_SCAN
+	; Sync remote CWD to VFS_REQ_PATH ("/" or "/SUB[/SUB2]")
+	LD	HL,STR_SLASH
+	CALL	CPNET_DO_CHDIR
+	LD	IX,(VFS_PKT_PTR)
+	LD	L,(IX+4)
+	LD	H,(IX+5)		; HL = VFS_REQ_PATH
+	CALL	VFS_CHDIR_PATH
+DCVE_LD_SCAN:
+	CALL	CPNET_REFRESH_DIR
+	LD	IX,(VFS_PKT_PTR)
+	LD	E,(IX+6)
+	LD	D,(IX+7)		; DE = output buffer (13B records)
+	LD	A,(DIR_COUNT)
+	LD	C,A			; C = total entries
+	LD	A,(IX+8)		; Low byte of max entries
+	CP	C
+	JR	NC,DCVE_LD_CNT
+	LD	C,A
+DCVE_LD_CNT:
+	LD	(IX+10),C
+	LD	(IX+11),0
+	LD	A,C
+	OR	A
+	JP	Z,DCVE_OK
+	LD	B,C			; B = remaining entries
+	LD	C,0			; C = current index
+DCVE_LD_LP:
+	PUSH	BC
+	PUSH	DE
+	LD	A,C
+	CALL	GET_DIR_ENTRY_PTR	; HL -> 12B entry (11B name + 1B tag)
+	POP	DE
+	; Copy 8-byte name
+	LD	BC,8
+	LDIR
+	; Peek attr byte at HL+3 (original entry + 11)
+	PUSH	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	POP	HL
+	CP	DIR_TAG_MARKER
+	LD	A,'.'
+	JR	NZ,DCVE_LD_SEP
+	LD	A,'/'
+DCVE_LD_SEP:
+	LD	(DE),A
+	INC	DE
+	; Copy 3-byte ext + null terminator
+	LD	BC,3
+	LDIR
+	XOR	A
+	LD	(DE),A
+	INC	DE
+	POP	BC
+	INC	C
+	DJNZ	DCVE_LD_LP
+	JP	DCVE_OK
+
+; Walk '/'-delimited segments in HL and invoke CPNET_DO_CHDIR for each
+VFS_CHDIR_PATH:
+VCP_SKIP:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CP	'/'
+	JR	NZ,VCP_SEG
+	INC	HL
+	JR	VCP_SKIP
+VCP_SEG:
+	LD	DE,INPUT_BUF
+	LD	B,12
+VCP_CPY:
+	LD	A,(HL)
+	OR	A
+	JR	Z,VCP_END
+	CP	'/'
+	JR	Z,VCP_END
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	VCP_CPY
+VCP_END:
+	XOR	A
+	LD	(DE),A
+	PUSH	HL
+	LD	HL,INPUT_BUF
+	CALL	CPNET_DO_CHDIR
+	POP	HL
+	JR	VCP_SKIP
+
+; Copy basename after last '/' from VFS_REQ_PATH into WORK_FCB
+VFS_PARSE_PATH_FCB:
+	LD	IX,(VFS_PKT_PTR)
+	LD	L,(IX+4)
+	LD	H,(IX+5)
+VFS_PARSE_HL_FCB:
+	; Find last '/' in HL
+	LD	D,H
+	LD	E,L			; DE = start of basename
+VPF_SCAN:
+	LD	A,(HL)
+	OR	A
+	JR	Z,VPF_FOUND
+	INC	HL
+	CP	'/'
+	JR	NZ,VPF_SCAN
+	LD	D,H
+	LD	E,L
+	JR	VPF_SCAN
+VPF_FOUND:
+	EX	DE,HL			; HL = basename
+	LD	DE,WORK_FCB
+	JP	PARSE_83_TO_FCB
+
+; --- VFS_CMD_OPEN_FILE (5) ---
+DCVE_OPEN_FILE:
+	CALL	VFS_ENSURE_SESSION
+	JP	C,DCVE_ERR_FF
+	CALL	VFS_PARSE_PATH_FCB
+	JP	C,DCVE_ERR_FF
+	CALL	CPNET_OPEN_FCB
+	JP	C,DCVE_ERR_FF
+	XOR	A
+	LD	(WORK_FCB + 32),A
+	JP	DCVE_OK
+
+; --- VFS_CMD_READ_CHUNK (6) ---
+DCVE_READ_CHUNK:
+	CALL	CPNET_READ_SEQ_FCB
+	JR	NC,DCVE_RC_DATA
+	LD	IX,(VFS_PKT_PTR)
+	LD	(IX+10),0
+	LD	(IX+11),0
+	JP	DCVE_OK
+DCVE_RC_DATA:
+	LD	IX,(VFS_PKT_PTR)
+	LD	E,(IX+6)
+	LD	D,(IX+7)
+	LD	HL,PKT_BUF + 37
+	LD	BC,128
+	LDIR
+	LD	(IX+10),128
+	LD	(IX+11),0
+	JP	DCVE_OK
+
+; --- VFS_CMD_CLOSE_FILE (7) ---
+DCVE_CLOSE_FILE:
+	CALL	CPNET_CLOSE_FCB
+	JP	DCVE_OK
+
+; --- VFS_CMD_CREATE_FILE (9) ---
+DCVE_CREATE_FILE:
+	CALL	VFS_ENSURE_SESSION
+	JP	C,DCVE_ERR_FF
+	CALL	VFS_PARSE_PATH_FCB
+	JP	C,DCVE_ERR_FF
+	CALL	CPNET_DELETE_FCB
+	CALL	CPNET_MAKE_FCB
+	JP	C,DCVE_ERR_FF
+	XOR	A
+	LD	(WORK_FCB + 32),A
+	JP	DCVE_OK
+
+; --- VFS_CMD_WRITE_CHUNK (10) ---
+DCVE_WRITE_CHUNK:
+	; Fill REC_BUF with 0x1A, then copy up to 128B from VFS_REQ_BUFFER
+	LD	HL,REC_BUF
+	LD	B,128
+	LD	A,1AH
+DCVE_WC_PAD:
+	LD	(HL),A
+	INC	HL
+	DJNZ	DCVE_WC_PAD
+	LD	IX,(VFS_PKT_PTR)
+	LD	C,(IX+8)
+	LD	B,(IX+9)		; BC = BUFSIZE
+	LD	A,B
+	OR	C
+	JR	Z,DCVE_WC_SEND
+	LD	A,B
+	OR	A
+	JR	NZ,DCVE_WC_CAP
+	LD	A,C
+	CP	128
+	JR	C,DCVE_WC_CPY
+DCVE_WC_CAP:
+	LD	BC,128
+DCVE_WC_CPY:
+	LD	L,(IX+6)
+	LD	H,(IX+7)
+	LD	DE,REC_BUF
+	LDIR
+DCVE_WC_SEND:
+	CALL	CPNET_WRITE_SEQ_FCB
+	JP	C,DCVE_ERR_FF
+	LD	IX,(VFS_PKT_PTR)
+	LD	(IX+10),128
+	LD	(IX+11),0
+	JP	DCVE_OK
+
+; --- VFS_CMD_DELETE_FILE (11) ---
+DCVE_DELETE_FILE:
+	CALL	VFS_ENSURE_SESSION
+	JP	C,DCVE_ERR_FF
+	CALL	VFS_PARSE_PATH_FCB
+	JP	C,DCVE_ERR_FF
+	CALL	CPNET_DELETE_FCB
+	JP	C,DCVE_ERR_FF
+	LD	A,(PKT_BUF)
+	CP	0FFH
+	JP	Z,DCVE_ERR_FF
+	JP	DCVE_OK
+
+; --- VFS_CMD_RENAME_FILE (12) ---
+DCVE_RENAME_FILE:
+	CALL	VFS_ENSURE_SESSION
+	JP	C,DCVE_ERR_FF
+	CALL	VFS_PARSE_PATH_FCB
+	JP	C,DCVE_ERR_FF
+	LD	IX,(VFS_PKT_PTR)
+	LD	L,(IX+6)
+	LD	H,(IX+7)		; HL = new name
+	LD	DE,WORK_FCB + 16
+	CALL	PARSE_83_TO_FCB
+	JP	C,DCVE_ERR_FF
+	CALL	CPNET_RENAME_FCB
+	JP	C,DCVE_ERR_FF
+	LD	A,(PKT_BUF)
+	CP	0FFH
+	JP	Z,DCVE_ERR_FF
+	JP	DCVE_OK
 
 ;------------------------------------------------------------------------------
 ; CPNET_SAVE_WORK_FCB: Stream active SE.COM document into WORK_FCB on CPNET:
@@ -1616,6 +1971,118 @@ RB_STAT:
 	RET
 
 ;------------------------------------------------------------------------------
+; REFRESH_SELECTION: Partial update on Up/Down without full-screen clear
+; Input: D = previous SCROLL_TOP, E = previous SEL_IDX
+;------------------------------------------------------------------------------
+REFRESH_SELECTION:
+	LD	A,(SCROLL_TOP)
+	CP	D
+	JR	NZ,RENDER_FILE_ROWS
+	; Same viewport: erase old '>' marker and draw new '>' marker
+	LD	A,E
+	SUB	D
+	LD	B,A
+	LD	C,' '
+	CALL	UPDATE_CURSOR_MARKER
+	LD	A,(SCROLL_TOP)
+	LD	D,A
+	LD	A,(SEL_IDX)
+	SUB	D
+	LD	B,A
+	LD	C,'>'
+	CALL	UPDATE_CURSOR_MARKER
+	RET
+
+;------------------------------------------------------------------------------
+; UPDATE_CURSOR_MARKER: Patch single '>' or ' ' cell for visible row B (0..7)
+; Input: B = visible row (0..7), C = marker char ('>' or ' ')
+;------------------------------------------------------------------------------
+UPDATE_CURSOR_MARKER:
+	PUSH	BC
+	LD	A,(TOP_PAD)
+	ADD	A,6
+	ADD	A,B
+	LD	H,A			; 1-based screen row
+	LD	A,(HOST_COLS)
+	DEC	A
+	SUB	72
+	JR	NC,UCM_PAD_OK
+	XOR	A
+UCM_PAD_OK:
+	SRL	A
+	ADD	A,4			; Col 1 '~' + pad + 2 spaces + 1
+	LD	L,A			; 1-based screen col
+	CALL	HOST_LOCATE_RC
+	POP	BC
+	LD	A,C
+	CALL	HOST_PUTC
+	RET
+
+;------------------------------------------------------------------------------
+; RENDER_FILE_ROWS: Redraw only the 8 visible file rows in-place (no ESC[2J])
+;------------------------------------------------------------------------------
+RENDER_FILE_ROWS:
+	LD	B,0
+RFR_LOOP:
+	PUSH	BC
+	LD	A,(TOP_PAD)
+	ADD	A,6
+	ADD	A,B
+	LD	H,A
+	LD	L,1
+	CALL	HOST_LOCATE_RC
+	POP	BC
+	PUSH	BC
+	CALL	FORMAT_FILE_ROW
+	LD	DE,LINE_BUF
+	CALL	PRINT_CENTERED_NO_NL
+	POP	BC
+	INC	B
+	LD	A,B
+	CP	VIS_ROWS
+	JR	NZ,RFR_LOOP
+	RET
+
+;------------------------------------------------------------------------------
+; DO_CPNET_HELP: Centered Tier 2 Help Keybindings Modal (Ctrl+K)
+;------------------------------------------------------------------------------
+DO_CPNET_HELP:
+	CALL	HOST_HIDE_CURSOR
+	CALL	CALC_MODAL_POS
+	LD	A,(MODAL_ROW)
+	SUB	2
+	JR	NC,DCH_ROW_OK
+	LD	A,1
+DCH_ROW_OK:
+	LD	(MODAL_ROW),A
+	LD	DE,STR_BOX_TOP
+	CALL	MODAL_LINE
+	LD	DE,STR_HELP_TITLE
+	CALL	MODAL_LINE
+	LD	DE,STR_BOX_TOP
+	CALL	MODAL_LINE
+	LD	DE,STR_HELP_L1
+	CALL	MODAL_LINE
+	LD	DE,STR_HELP_L2
+	CALL	MODAL_LINE
+	LD	DE,STR_HELP_L3
+	CALL	MODAL_LINE
+	LD	DE,STR_HELP_L4
+	CALL	MODAL_LINE
+	LD	DE,STR_HELP_L5
+	CALL	MODAL_LINE
+	LD	DE,STR_HELP_L6
+	CALL	MODAL_LINE
+	LD	DE,STR_HELP_L7
+	CALL	MODAL_LINE
+	LD	DE,STR_BOX_KEY
+	CALL	MODAL_LINE
+	LD	DE,STR_BOX_TOP
+	CALL	MODAL_LINE
+	CALL	HOST_GET_KEY
+	JP	BROWSER_LOOP
+
+;------------------------------------------------------------------------------
 ; FORMAT_BANNER: "Link: [HBIOS Unit N]   Volume: [CPNET: XXh/A:]  Files: [NN]"
 ;------------------------------------------------------------------------------
 FORMAT_BANNER:
@@ -2162,6 +2629,15 @@ PRINT_TILDE_CRLF:
 
 PRINT_CENTERED:
 	; Input: DE = null-terminated string
+	CALL	PRINT_CENTERED_NO_NL
+	LD	A,0DH
+	CALL	HOST_PUTC
+	LD	A,0AH
+	CALL	HOST_PUTC
+	RET
+
+PRINT_CENTERED_NO_NL:
+	; Input: DE = null-terminated string (emits '~' + pad + string)
 	PUSH	DE
 	LD	A,'~'
 	CALL	HOST_PUTC
@@ -2192,10 +2668,6 @@ PC_SP_LOOP:
 PC_TEXT:
 	POP	DE
 	CALL	PRINT_STR_Z
-	LD	A,0DH
-	CALL	HOST_PUTC
-	LD	A,0AH
-	CALL	HOST_PUTC
 	RET
 
 PRINT_STR_Z:
@@ -2371,14 +2843,31 @@ STR_BAN_2:	DB	"]   Volume: [CPNET:",0
 STR_BAN_3:	DB	"h/A:]   Files: [",0
 STR_BAN_3_SUB:	DB	"]   Entries: [",0
 STR_DOTDOT:	DB	"..",0
+STR_SLASH:	DB	"/",0
 STR_DOTDOT_11:	DB	"..         "
 STR_DIR_TAG:	DB	"<DIR>",0
 STR_RULE:
 	DB	"========================================"
 	DB	"================================",0
 STR_FOOTER:
-	DB	"[Up/Dn]=Sel [Enter]=Open [S]=Save [D]=Del "
-	DB	"[R]=Ren [L]=Ref [ESC]=Exit",0
+	DB	"[^K]=Help   [Enter]=Open   [ESC]=Exit",0
+
+STR_HELP_TITLE:
+	DB	"|              CPNET.PRL Help Keys               |",0
+STR_HELP_L1:
+	DB	"|  Up/Down, k/j  : Move file selection cursor    |",0
+STR_HELP_L2:
+	DB	"|  Enter         : Open file or enter <DIR>      |",0
+STR_HELP_L3:
+	DB	"|  Backspace     : Go to parent directory (..)   |",0
+STR_HELP_L4:
+	DB	"|  [S]           : Save active buffer to CPNET:  |",0
+STR_HELP_L5:
+	DB	"|  [D] / [R]     : Delete / Rename selected file |",0
+STR_HELP_L6:
+	DB	"|  [L]           : Refresh remote directory      |",0
+STR_HELP_L7:
+	DB	"|  [^K] / [ESC]  : This help / Exit CP/NET       |",0
 
 STR_BOX_TOP:
 	DB	"+------------------------------------------------+",0
@@ -2476,5 +2965,6 @@ PKT_BUF		EQU	BSS_START + 290	; 256B
 DIR_ENTRIES	EQU	BSS_START + 546	; 32 * 12 = 384B
 HAS_SUBDIR_EXT	EQU	DIR_ENTRIES + (MAX_DIR_FILES * DIR_ENTRY_SZ)
 CUR_DIR_PATH	EQU	HAS_SUBDIR_EXT + 1	; 32B current path string
-BSS_END		EQU	CUR_DIR_PATH + 32
+VFS_PKT_PTR	EQU	CUR_DIR_PATH + 32	; 2B VFS_REQ_PKT pointer
+BSS_END		EQU	VFS_PKT_PTR + 2
 BSS_SIZE	EQU	BSS_END - BSS_START
