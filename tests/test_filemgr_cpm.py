@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+"""
+tests/test_filemgr_cpm.py - Automated RomWBW E2E Test for FILEMGR.PRL
+
+Validates Phase 1 of FILEMGR.PRL (16K Far RAM, DYNAMIC) under SE.COM:
+1. Dynamic launch from Splash Ctrl+P in 80x24 two-pane mode.
+2. Directory scan, tagging ('T'), sort cycling ('S'), Quick Viewer ('V'/'H'),
+   and file Copy ('C' -> COPY1.TXT).
+3. 120x40 three-pane layout with live Stats Panel ('DRIVE :', 'FILES :').
+4. Direct [E]dit into SE.COM via Host API +119 (TRAMP_OPEN_FILE_TARGET).
+"""
+
+import os
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import tty
+
+
+def read_until(fd, markers, timeout=15.0):
+    if isinstance(markers, (bytes, bytearray)):
+        markers = [markers]
+    buf = b""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        rem = deadline - time.time()
+        r, _, _ = select.select([fd], [], [], min(0.2, max(0.01, rem)))
+        if r:
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            buf += chunk
+            for m in markers:
+                if m in buf:
+                    return buf
+    return buf
+
+
+def drain_pty(fd, idle_s=0.3, max_s=1.5):
+    buf = b""
+    deadline = time.time() + max_s
+    last_rx = time.time()
+    while time.time() < deadline:
+        r, _, _ = select.select([fd], [], [], 0.05)
+        if r:
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            buf += chunk
+            last_rx = time.time()
+        elif time.time() - last_rx >= idle_s:
+            break
+    return buf
+
+
+def cpmcp_put(cpmrm_bin, cpmcp_bin, img_file, local_path, cpm_name):
+    subprocess.run(
+        [cpmrm_bin, "-f", "wbw_hd1k_0", img_file, f"0:{cpm_name}"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    res = subprocess.run(
+        [cpmcp_bin, "-f", "wbw_hd1k_0", img_file, local_path, f"0:{cpm_name}"],
+        capture_output=True,
+    )
+    return res.returncode == 0
+
+
+def run_test():
+    t0 = time.time()
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    workspace_root = os.path.abspath(os.path.join(repo_root, "..", ".."))
+    if not os.path.isdir(os.path.join(workspace_root, "tools")):
+        workspace_root = os.path.abspath(
+            os.path.join(repo_root, "..", "screen_editor")
+        )
+    img_dir = os.path.join(repo_root, "disks")
+    img_file = os.path.join(img_dir, "hd1k_combo.img")
+    golden_img = os.path.join(
+        workspace_root, "tools", "romwbw_src", "Binary", "hd1k_combo.img"
+    )
+    emu_bin = os.path.join(workspace_root, "tools", "rc2014_emu", "rc2014")
+    rom_bin = os.path.join(
+        workspace_root, "tools", "romwbw_src", "Binary", "RC2014_std.rom"
+    )
+    cpmcp_bin = os.path.join(
+        workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmcp"
+    )
+    cpmrm_bin = os.path.join(
+        workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmrm"
+    )
+
+    print("[*] Step 1: Preparing workspace disk image and test files...",
+          flush=True)
+    os.makedirs(img_dir, exist_ok=True)
+    if not os.path.exists(img_file):
+        subprocess.run(
+            ["cp", "--sparse=always", golden_img, img_file], check=True
+        )
+        os.chmod(img_file, 0o644)
+
+    tmpdir = tempfile.mkdtemp(prefix="se_fm_")
+    try:
+        cfg_path = os.path.join(tmpdir, "PLUGIN.CFG")
+        cfg_data = b"SLOT0=FILEMGR.PRL,DYNAMIC\r\n"
+        cfg_data += b"\x1a" * (256 - len(cfg_data))
+        with open(cfg_path, "wb") as fp:
+            fp.write(cfg_data)
+
+        alpha_path = os.path.join(tmpdir, "ALPHA.TXT")
+        with open(alpha_path, "wb") as fp:
+            fp.write(b"ALPHA_CANARY_LINE_ONE\r\nSECOND_LINE_ALPHA\r\n")
+
+        beta_path = os.path.join(tmpdir, "BETA.ASM")
+        with open(beta_path, "wb") as fp:
+            fp.write(b"; BETA ASM FILE\r\n\tLD A,55H\r\n\tRET\r\n")
+
+        files = [
+            (os.path.join(repo_root, "SE.COM"), "SE.COM"),
+            (os.path.join(repo_root, "plugins", "PLUGIN.PRL"), "PLUGIN.PRL"),
+            (os.path.join(repo_root, "plugins", "FILEMGR.PRL"), "FILEMGR.PRL"),
+            (cfg_path, "PLUGIN.CFG"),
+            (alpha_path, "ALPHA.TXT"),
+            (beta_path, "BETA.ASM"),
+        ]
+        for src, dst in files:
+            if not cpmcp_put(cpmrm_bin, cpmcp_bin, img_file, src, dst):
+                print(f"[-] Step 1: Failed injecting {dst}.", flush=True)
+                return False
+        # Ensure COPY1.TXT does not exist from a previous run
+        subprocess.run(
+            [cpmrm_bin, "-f", "wbw_hd1k_0", img_file, "0:COPY1.TXT"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        print("[+] Step 1: Injected SE.COM, FILEMGR.PRL, and fixtures.",
+              flush=True)
+
+        print("[*] Step 2: Booting RomWBW and launching SE.COM...", flush=True)
+        master, slave = os.openpty()
+        tty.setraw(slave)
+        os.set_blocking(master, False)
+        proc = subprocess.Popen(
+            [emu_bin, "-b", "-r", rom_bin, "-1", "-S", img_file],
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            close_fds=True,
+        )
+        os.close(slave)
+
+        try:
+            out_b = read_until(master, b"Boot [H=Help]:", timeout=20.0)
+            if b"Boot [H=Help]:" not in out_b:
+                print(f"[-] Step 2: Boot timeout. Buffer: {repr(out_b[-250:])}",
+                      flush=True)
+                return False
+            time.sleep(0.25)
+            os.write(master, b"c\r")
+            if b"B>" not in read_until(master, b"B>", timeout=20.0):
+                print("[-] Step 2: CP/M prompt timeout.", flush=True)
+                return False
+            time.sleep(0.25)
+            os.write(master, b"c:\r")
+            read_until(master, b"C>", timeout=12.0)
+            drain_pty(master, idle_s=0.15, max_s=0.5)
+            os.write(master, b"SE\r")
+            out_sp = read_until(master, b"for about", timeout=25.0)
+            if b"for about" not in out_sp:
+                print(f"[-] Step 2: Splash missing. "
+                      f"Buffer: {repr(out_sp[-250:])}", flush=True)
+                return False
+            drain_pty(master)
+            print("[+] Step 2: SE.COM splash rendered cleanly.", flush=True)
+
+            print("[*] Step 3: Launching DYNAMIC FILEMGR.PRL (80x24)...",
+                  flush=True)
+            os.write(master, b"\x10")
+            out_cp = read_until(master, b"FILEMGR", timeout=15.0)
+            if b"FILEMGR" not in out_cp:
+                print(f"[-] Step 3: FILEMGR missing in Ctrl+P. "
+                      f"Buffer: {repr(out_cp[-300:])}", flush=True)
+                return False
+            drain_pty(master, idle_s=0.15, max_s=0.5)
+            os.write(master, b"\r")
+            out_fm = read_until(master, b"FILEMGR.PRL", timeout=25.0)
+            out_fm += drain_pty(master, idle_s=0.35, max_s=1.5)
+            if (b"[FILEMGR]" not in out_fm or b"ALPHA" not in out_fm
+                    or b"80x24" not in out_fm):
+                print(f"[-] Step 3: FILEMGR 80x24 UI incomplete. "
+                      f"Buffer: {repr(out_fm[-400:])}", flush=True)
+                return False
+            print("[+] Step 3: FILEMGR.PRL 80x24 split-pane rendered.",
+                  flush=True)
+
+            print("[*] Step 4: Testing Tag ('T'), Sort ('S'), View ('V'/'H'), "
+                  "and Copy ('C')...", flush=True)
+            os.write(master, b"t")
+            out_t = read_until(master, b"Tag:1", timeout=10.0)
+            if b"Tag:1" not in out_t:
+                print(f"[-] Step 4: Tagging failed. "
+                      f"Buffer: {repr(out_t[-250:])}", flush=True)
+                return False
+            drain_pty(master, idle_s=0.2, max_s=0.6)
+
+            os.write(master, b"s")
+            out_s = read_until(master, b"Sort:Ext", timeout=10.0)
+            if b"Sort:Ext" not in out_s:
+                print(f"[-] Step 4: Sort cycle failed. "
+                      f"Buffer: {repr(out_s[-250:])}", flush=True)
+                return False
+            drain_pty(master, idle_s=0.2, max_s=0.6)
+            # Cycle back to Name sort (Ext -> Size -> Name)
+            os.write(master, b"s")
+            read_until(master, b"Sort:Size", timeout=8.0)
+            os.write(master, b"s")
+            read_until(master, b"Sort:Name", timeout=8.0)
+            drain_pty(master, idle_s=0.2, max_s=0.6)
+
+            # Quick Viewer on highlighted file (ALPHA.TXT)
+            os.write(master, b"v")
+            out_v = read_until(master, b"[FILEMGR VIEW]", timeout=12.0)
+            if b"[FILEMGR VIEW]" not in out_v:
+                print(f"[-] Step 4: Viewer failed. "
+                      f"Buffer: {repr(out_v[-250:])}", flush=True)
+                return False
+            drain_pty(master, idle_s=0.2, max_s=0.6)
+            os.write(master, b"h")
+            out_hx = read_until(master, b"Mode: HEX", timeout=10.0)
+            if b"Mode: HEX" not in out_hx:
+                print(f"[-] Step 4: Hex toggle failed. "
+                      f"Buffer: {repr(out_hx[-250:])}", flush=True)
+                return False
+            drain_pty(master, idle_s=0.2, max_s=0.6)
+            os.write(master, b"q")
+            read_until(master, b"[FILEMGR]", timeout=10.0)
+            drain_pty(master, idle_s=0.2, max_s=0.6)
+
+            # Copy highlighted file -> COPY1.TXT
+            os.write(master, b"c")
+            out_c = read_until(master, b"Copy To", timeout=10.0)
+            if b"Copy To" not in out_c:
+                print(f"[-] Step 4: Copy prompt missing. "
+                      f"Buffer: {repr(out_c[-250:])}", flush=True)
+                return False
+            os.write(master, b"COPY1.TXT\r")
+            out_cp2 = read_until(master, b"COPY1", timeout=15.0)
+            if b"COPY1" not in out_cp2:
+                print(f"[-] Step 4: COPY1.TXT not listed after copy. "
+                      f"Buffer: {repr(out_cp2[-300:])}", flush=True)
+                return False
+            drain_pty(master)
+            print("[+] Step 4: Tag, Sort, ASCII/Hex View, and Copy verified.",
+                  flush=True)
+
+            print("[*] Step 5: Switching to 120x40 and verifying 3-pane "
+                  "FILEMGR.PRL...", flush=True)
+            os.write(master, b"q")
+            read_until(master, b"for about", timeout=12.0)
+            drain_pty(master, idle_s=0.2, max_s=0.6)
+            os.write(master, b"c")
+            read_until(master, b"Toggle Option", timeout=10.0)
+            drain_pty(master, idle_s=0.15, max_s=0.5)
+            os.write(master, b"1")
+            read_until(master, b"120x40", timeout=8.0)
+            drain_pty(master, idle_s=0.15, max_s=0.5)
+            os.write(master, b"\x1b")
+            read_until(master, b"for about", timeout=12.0)
+            drain_pty(master, idle_s=0.25, max_s=0.8)
+
+            os.write(master, b"\x10")
+            out_cp2 = read_until(master, b"FILEMGR", timeout=12.0)
+            if b"FILEMGR" not in out_cp2:
+                print(f"[-] Step 5: Ctrl+P missing FILEMGR in 120x40. "
+                      f"Buffer: {repr(out_cp2[-300:])}", flush=True)
+                return False
+            drain_pty(master, idle_s=0.2, max_s=0.6)
+            os.write(master, b"\r")
+            out_w = read_until(master, b"120x40", timeout=20.0)
+            out_w += drain_pty(master, idle_s=0.35, max_s=1.2)
+            if (b"120x40" not in out_w or b"DRIVE :" not in out_w
+                    or b"TAGGED:" not in out_w):
+                print(f"[-] Step 5: 120x40 3-pane Stats Panel missing. "
+                      f"Buffer: {repr(out_w[-350:])}", flush=True)
+                return False
+            print("[+] Step 5: 120x40 three-pane layout with Stats Panel "
+                  "verified.", flush=True)
+
+            print("[*] Step 6: Filtering to ALPHA.TXT and pressing 'E' to "
+                  "open in SE.COM via Host API +119...", flush=True)
+            os.write(master, b"f")
+            out_fl = read_until(master, b"Filter Mask", timeout=10.0)
+            if b"Filter Mask" not in out_fl:
+                print(f"[-] Step 6: Filter prompt missing. "
+                      f"Buffer: {repr(out_fl[-250:])}", flush=True)
+                return False
+            os.write(master, b"ALPHA.TXT\r")
+            out_f2 = read_until(master, b"Files:1", timeout=15.0)
+            out_f2 += drain_pty(master, idle_s=0.3, max_s=1.0)
+            if b"Files:1" not in out_f2 or b"ALPHA" not in out_f2:
+                print(f"[-] Step 6: Filter ALPHA.TXT failed. "
+                      f"Buffer: {repr(out_f2[-300:])}", flush=True)
+                return False
+            os.write(master, b"e")
+            out_ed = read_until(master, b"ALPHA_CANARY_LINE_ONE", timeout=20.0)
+            out_ed += drain_pty(master, idle_s=0.35, max_s=1.2)
+            if (b"ALPHA_CANARY_LINE_ONE" not in out_ed
+                    or b"ALPHA.TXT" not in out_ed):
+                print(f"[-] Step 6: Host API +119 direct edit failed. "
+                      f"Buffer: {repr(out_ed[-350:])}", flush=True)
+                return False
+            os.write(master, b"\x11")
+            if b"C>" not in read_until(master, b"C>", timeout=10.0):
+                print("[-] Step 6: Clean exit to C> failed.", flush=True)
+                return False
+            print("[+] Step 6: Filter + ALPHA.TXT direct edit in SE.COM "
+                  "(unmodified) and clean exit verified.", flush=True)
+
+        finally:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3.0)
+            except Exception:
+                proc.kill()
+            os.close(master)
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+    elapsed = time.time() - t0
+    print(f"[+] All FILEMGR.PRL CP/M E2E tests PASSED in {elapsed:.2f}s!",
+          flush=True)
+    return True
+
+
+if __name__ == "__main__":
+    sys.exit(0 if run_test() else 1)

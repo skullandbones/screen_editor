@@ -122,6 +122,7 @@ int  plugin_load_by_name(const char *filename);
 int  host_c_save_plugin_ui(void);
 int  host_c_compare_plugin_ui(void);
 int  host_c_save_active_file(void);
+int  host_c_open_file_target(void);
 void plugin_unload_slot(uint8_t slot);
 int  plugin_exec_slot(uint8_t slot, uint8_t action);
 void plugin_manager_ui(void);

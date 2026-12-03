@@ -672,6 +672,7 @@ int plugin_exec_slot(uint8_t slot, uint8_t action)
     }
 
     if (res == SE_PLUGIN_DOC_MOD) {
+        g_is_splash_screen = 0;
         g_need_screen_render = 1;
         g_need_status_render = 1;
     } else if (res == SE_PLUGIN_LINE_MOD) {
@@ -1014,6 +1015,7 @@ void plugin_alert_fat_missing(void) {}
 int host_c_save_plugin_ui(void) { return -1; }
 int host_c_compare_plugin_ui(void) { return -1; }
 int host_c_save_active_file(void) { return -1; }
+int host_c_open_file_target(void) { return -1; }
 #else
 /*==============================================================================
  * CP/M Far RAM Plugin Manager & PRL/OVL Loader Implementation (SEC.COM)
@@ -1615,8 +1617,8 @@ int plugin_exec_slot(uint8_t slot, uint8_t action)
         if (!g_is_splash_screen) {
             render_screen();
         }
-    } else if (s_plugin_ret_code == 2) {
-        g_doc_modified = 1;
+    } else if (s_plugin_ret_code == 2 || s_plugin_ret_code == 3) {
+        g_doc_modified = (s_plugin_ret_code == 2) ? 1 : 0;
         g_is_splash_screen = 0;
         invalidate_active_line();
         if (g_cur_doc_row >= g_doc_total_lines) {
@@ -1903,5 +1905,24 @@ int host_c_save_active_file(void)
         return -1;
     }
     return file_save(NULL, g_file_format);
+}
+
+int host_c_open_file_target(void)
+{
+    if (!g_scratch_line_buf[0]) {
+        return -1;
+    }
+    if (file_load(g_scratch_line_buf) != 0) {
+        return -1;
+    }
+    g_is_splash_screen = 0;
+    g_doc_modified = 0;
+    g_cur_doc_row = 0;
+    g_top_doc_row = 0;
+    g_cur_col = 0;
+    g_target_col = 0;
+    g_horiz_pan_offset = 0;
+    g_block_mode = BLOCK_MODE_OFF;
+    return 0;
 }
 #endif

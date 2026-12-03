@@ -259,7 +259,8 @@ and the corresponding capability bit (`CAP_HAS_ABOUT`, `CAP_HAS_CONFIG`, or
 | Register | Expected Return State |
 | :---: | :--- |
 | `A` | **Status / Buffer Modification Code**: |
-| | Actions 0..2: `0x00`=Clean, `0x01`=Line, `0x02`=Doc, `0xFF`=Err. |
+| | Actions 0..2: `0x00`=Clean, `0x01`=Line, `0x02`=Doc, `0x03`=Loaded, |
+| | `0xFF`=Err (`0x03` enters Editor Mode unmodified via API `+119`). |
 | | Action 3: `VFS_STAT_OK` (`0x00`), or error code (`0x01`..`0xFF`). |
 | `CY` | **Carry Flag (Success/Failure)**: |
 | | `CY = 0`: Successful execution. |
@@ -360,6 +361,10 @@ PLUGIN_HOST_API (+0):
 | `+104`| Word | `PTR_DOC_IS_FAT` | Pointer to export/target IS_FAT flag.|
 | `+106`| Word | `PTR_FAT_DOC_UNIT` | Pointer to target FAT_UNIT (1B). |
 | `+108`| Word | `PTR_FAT_DOC_PATH` | Pointer to target FAT_PATH (128B). |
+| `+110`| Vector | `CALL_OPEN_COMPARE_UI`| Secondary compare file selector. |
+| `+113`| Vector | `CALL_SAVE_ACTIVE_FILE`| Save currently active document. |
+| `+116`| Vector | `CALL_HBIOS` | Invoke RomWBW HBIOS (`0xFFF0`) Bank 0. |
+| `+119`| Vector | `CALL_OPEN_FILE_TARGET`| Open file in `FAR_BDOS_DMA` (A=0). |
 
 ---
 
@@ -424,6 +429,19 @@ fresh document into Far RAM (e.g. via `COMMIT_LINE`).
 ### 9. `RENDER_STATUS_BAR` (`IX + 73`)
 Renders the standard host status bar on row `ACTIVE_ROWS` (geometry, format,
 free memory, and position), matching the host screen layout.
+- **Preserves**: `IX`, `IY`.
+
+### 10. `CALL_HBIOS` (`IX + 116`)
+Invokes the RomWBW HBIOS proxy (`0xFFF0`) safely from Bank 0 on behalf of a
+Far RAM plugin (`SE.COM` and `SEC.COM`).
+- **Rationale**: Calling `0xFFF0` directly from a Far RAM bank leaves a brief
+  interrupt window if HBIOS returns with `EI` before Far RAM executes `DI`,
+  allowing an IM1 (`0x0038`) interrupt to vector into unmapped Far RAM.
+  `CALL_HBIOS` switches to `CPM_USER_BANK`, executes `CALL 0xFFF0`, runs `DI`
+  before restoring `PLUGIN_FAR_BANK`, and returns cleanly with `0.0 us` Far
+  RAM interrupt exposure.
+- **Input**: Standard RomWBW HBIOS function registers (`B`, `C`, `DE`, `HL`).
+- **Output**: HBIOS return registers (`AF`, `BC`, `DE`, `HL`).
 - **Preserves**: `IX`, `IY`.
 
 ---

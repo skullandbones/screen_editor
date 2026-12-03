@@ -438,6 +438,78 @@ def main():
                     os.path.join(plugin_dir, "diff_100.bin"),
                     os.path.join(plugin_dir, "diff_200.bin")], check=True)
 
+    # 15. Build CPNET.PRL (8KB Far RAM Clean-Room CP/NET 1.2 Virtual Disk)
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'cpnet_100.bin')}",
+                    os.path.join(plugin_dir, "cpnet.asm")], check=True)
+
+    cpnet_200_asm = os.path.join(plugin_dir, "cpnet_200.asm")
+    with open(os.path.join(plugin_dir, "cpnet.asm"), "r") as f:
+        src = f.read().replace("ORG\t0100H", "ORG\t0200H")
+    with open(cpnet_200_asm, "w") as f:
+        f.write(src)
+
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'cpnet_200.bin')}",
+                    cpnet_200_asm], check=True)
+    if os.path.exists(cpnet_200_asm):
+        os.remove(cpnet_200_asm)
+
+    subprocess.run([sys.executable, mkprl_bin, "-n", "CPNET",
+                    "-o", os.path.join(plugin_dir, "CPNET.PRL"),
+                    "--size", "8k", "--far", "--modal", "--mutate",
+                    "--has-about", "--has-config", "--bss", "930",
+                    os.path.join(plugin_dir, "cpnet_100.bin"),
+                    os.path.join(plugin_dir, "cpnet_200.bin")], check=True)
+
+    # 16. Build FILEMGR.PRL (16KB Slot Class, Far RAM, Split-Pane File Manager)
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'filemgr_100.bin')}",
+                    os.path.join(plugin_dir, "filemgr.asm")], check=True)
+
+    filemgr_200_asm = os.path.join(plugin_dir, "filemgr_200.asm")
+    with open(os.path.join(plugin_dir, "filemgr.asm"), "r") as f:
+        src = f.read().replace("ORG\t0100H", "ORG\t0200H")
+    with open(filemgr_200_asm, "w") as f:
+        f.write(src)
+
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'filemgr_200.bin')}",
+                    filemgr_200_asm], check=True)
+    if os.path.exists(filemgr_200_asm):
+        os.remove(filemgr_200_asm)
+
+    subprocess.run([sys.executable, mkprl_bin, "-n", "FILEMGR",
+                    "-o", os.path.join(plugin_dir, "FILEMGR.PRL"),
+                    "--size", "32k", "--far", "--has-about",
+                    "--bss", "9600",
+                    os.path.join(plugin_dir, "filemgr_100.bin"),
+                    os.path.join(plugin_dir, "filemgr_200.bin")], check=True)
+
+    # 17. Build Z80ASM.PRL (32KB Far RAM 2-Pass Zilog Z80 Assembler)
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'z80asm_100.bin')}",
+                    os.path.join(plugin_dir, "z80asm.asm")], check=True)
+
+    z80asm_200_asm = os.path.join(plugin_dir, "z80asm_200.asm")
+    with open(os.path.join(plugin_dir, "z80asm.asm"), "r") as f:
+        src = f.read().replace("ORG\t0100H", "ORG\t0200H")
+    with open(z80asm_200_asm, "w") as f:
+        f.write(src)
+
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'z80asm_200.bin')}",
+                    z80asm_200_asm], check=True)
+    if os.path.exists(z80asm_200_asm):
+        os.remove(z80asm_200_asm)
+
+    subprocess.run([sys.executable, mkprl_bin, "-n", "Z80ASM",
+                    "-o", os.path.join(plugin_dir, "Z80ASM.PRL"),
+                    "--size", "32k", "--far", "--has-about",
+                    "--bss", "11200",
+                    os.path.join(plugin_dir, "z80asm_100.bin"),
+                    os.path.join(plugin_dir, "z80asm_200.bin")], check=True)
+
     # Clean up temporary binaries
     for tmp in ["rot13_100.bin", "rot13_200.bin",
                 "wordcnt_100.bin", "wordcnt_200.bin",
@@ -452,7 +524,10 @@ def main():
                 "nextfs_100.bin", "nextfs_200.bin",
                 "markdown_100.bin", "markdown_200.bin",
                 "asmconv_100.bin", "asmconv_200.bin",
-                "diff_100.bin", "diff_200.bin"]:
+                "diff_100.bin", "diff_200.bin",
+                "cpnet_100.bin", "cpnet_200.bin",
+                "filemgr_100.bin", "filemgr_200.bin",
+                "z80asm_100.bin", "z80asm_200.bin"]:
         p = os.path.join(plugin_dir, tmp)
         if os.path.exists(p):
             os.remove(p)
@@ -489,6 +564,9 @@ def main():
     print(f"    - {os.path.join(plugin_dir, 'MARKDOWN.PRL')}")
     print(f"    - {os.path.join(plugin_dir, 'ASMCONV.PRL')}")
     print(f"    - {os.path.join(plugin_dir, 'DIFF.PRL')}")
+    print(f"    - {os.path.join(plugin_dir, 'CPNET.PRL')}")
+    print(f"    - {os.path.join(plugin_dir, 'FILEMGR.PRL')}")
+    print(f"    - {os.path.join(plugin_dir, 'Z80ASM.PRL')}")
 
 if __name__ == "__main__":
     main()

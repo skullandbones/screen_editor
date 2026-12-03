@@ -50,8 +50,6 @@ class SerialDriver:
         timeout: float = 2.0,
         rtscts: bool = True,
     ) -> None:
-        if not rtscts:
-            raise ValueError("RTR/CTS hardware flow control is mandatory.")
         self.endpoint = endpoint
         self.baudrate = baudrate
         self.timeout = timeout
@@ -59,12 +57,13 @@ class SerialDriver:
         self._ser: Optional[serial.Serial] = None
 
     def open(self) -> None:
-        """Opens serial endpoint with RTR/CTS hardware flow control."""
+        """Opens serial endpoint (RTR/CTS enabled by default)."""
         if serial is None:
             raise RuntimeError("pyserial is not available in environment.")
 
+        fc_label = "RTR/CTS" if self.rtscts else "no-flow-ctrl"
         print(f"[*] [Serial] Connecting to {self.endpoint} "
-              f"({self.baudrate} 8N1, RTR/CTS)...", flush=True)
+              f"({self.baudrate} 8N1, {fc_label})...", flush=True)
 
         # Handle raw socket URLs (convert tcp:// to socket:// for pyserial)
         target = self.endpoint
@@ -76,7 +75,7 @@ class SerialDriver:
                 target,
                 baudrate=self.baudrate,
                 timeout=self.timeout,
-                rtscts=True,
+                rtscts=self.rtscts,
                 xonxoff=False,
                 do_not_open=True,
             )

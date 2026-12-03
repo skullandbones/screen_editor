@@ -65,6 +65,12 @@ FNC_LOGIN = 64
 FNC_LOGOFF = 65
 FNC_SET_COMPAT = 70
 
+# Optional CPNET.PRL v1.1 Subdirectory Extension (FNC >= 0x80)
+FNC_EXT_PROBE = 0x80
+FNC_EXT_CHDIR = 0x81
+FNC_EXT_GETCWD = 0x82
+FNC_EXT_LIST_DIRS = 0x83
+
 RECORD_SIZE = 128
 FCB_SIZE = 36
 DIRENT_SIZE = 32
@@ -119,7 +125,16 @@ class SerialDriverTransport:
         return bytes(buf)
 
     def write_all(self, data: bytes) -> None:
-        self._driver.write(data)
+        # Pace multi-byte bursts in 2-byte chunks matching the Z180 ASCI1
+        # 2-byte hardware RX buffer (1B RDR + 1B shift) and SIO/2 3-byte FIFO
+        # so Far RAM plugins (DI between Bank 0 EI polls) never overrun RX.
+        if len(data) <= 2:
+            self._driver.write(data)
+            return
+        for off in range(0, len(data), 2):
+            self._driver.write(data[off:off + 2])
+            if off + 2 < len(data):
+                time.sleep(0.004)
 
 
 @dataclass
@@ -164,25 +179,33 @@ def send_packet(
     pkt: CpnetPacket,
     timeout: float = 2.0,
     retries: int = 5,
+    verbose: bool = False,
 ) -> bool:
     """Transmits a CP/NET packet with ENQ/ACK handshake and NAK retries."""
     hdr = encode_header(pkt)
     body = encode_body(pkt.payload)
-    for _ in range(retries):
+    for attempt in range(retries):
         transport.write_all(bytes([ENQ]))
         ack = transport.read_exact(1, timeout)
         if not ack or ack[0] != ACK:
+            if verbose:
+                print(f"    [TX try {attempt}] ENQ->{ack!r}", flush=True)
             continue
 
         transport.write_all(hdr)
         ack = transport.read_exact(1, timeout)
         if not ack or ack[0] != ACK:
+            if verbose:
+                print(f"    [TX try {attempt}] HDR->{ack!r}", flush=True)
             continue
 
         transport.write_all(body)
         ack = transport.read_exact(1, timeout)
         if ack and ack[0] == ACK:
             return True
+        if verbose:
+            print(f"    [TX try {attempt}] BODY({len(body)}B)->{ack!r}",
+                  flush=True)
     return False
 
 
@@ -201,7 +224,8 @@ def recv_packet(
     transport.write_all(bytes([ACK]))
 
     hdr = transport.read_exact(7, byte_timeout)
-    if not hdr or hdr[0] != SOH or not verify_checksum(hdr[:6], hdr[6]):
+    if (not hdr or len(hdr) != 7 or hdr[0] != SOH
+            or not verify_checksum(hdr[:6], hdr[6])):
         transport.write_all(bytes([NAK]))
         return None
 
@@ -211,7 +235,8 @@ def recv_packet(
 
     # Body: STX (1) + payload (payload_len) + ETX (1) + CKS (1) + EOT (1)
     body = transport.read_exact(payload_len + 4, byte_timeout)
-    if not body or body[0] != STX or body[-3] != ETX or body[-1] != EOT:
+    if (not body or len(body) != payload_len + 4 or body[0] != STX
+            or body[-3] != ETX or body[-1] != EOT):
         transport.write_all(bytes([NAK]))
         return None
 
@@ -322,42 +347,51 @@ class CpnetHostBdos:
     """CP/NET 1.2 BDOS filesystem handler backed by a local host directory."""
 
     def __init__(self, root_dir: str, server_id: int = 0x00) -> None:
-        self.root_dir = os.path.abspath(root_dir)
+        self.root_dir = os.path.realpath(os.path.abspath(root_dir))
         os.makedirs(self.root_dir, exist_ok=True)
+        self.cwd_dir = self.root_dir
         self.server_id = server_id & 0xFF
         self._current_disk = 0
         self._logged_in: Dict[int, bool] = {}
         self._search_results: Dict[int, List[bytes]] = {}
         self._search_pos: Dict[int, int] = {}
 
+    def _is_within_root(self, candidate: str) -> bool:
+        """Returns True iff resolved candidate path stays inside root_dir."""
+        try:
+            real = os.path.realpath(candidate)
+            return os.path.commonpath([self.root_dir, real]) == self.root_dir
+        except ValueError:
+            return False
+
     def _safe_path(self, filename: str) -> Optional[str]:
-        """Resolves an 8.3 filename inside root_dir with traversal guard."""
+        """Resolves an 8.3 filename inside cwd_dir with traversal guard."""
         if not CPM_83_RE.match(filename.upper()):
             return None
-        # Case-insensitive match against existing files in root_dir
         target_upper = filename.upper()
         try:
-            for entry in os.listdir(self.root_dir):
-                full = os.path.join(self.root_dir, entry)
+            for entry in os.listdir(self.cwd_dir):
+                full = os.path.join(self.cwd_dir, entry)
                 if os.path.isfile(full) and entry.upper() == target_upper:
-                    return full
+                    return full if self._is_within_root(full) else None
         except OSError:
             return None
-        candidate = os.path.abspath(os.path.join(self.root_dir, target_upper))
-        if os.path.dirname(candidate) != self.root_dir:
+        candidate = os.path.abspath(os.path.join(self.cwd_dir, target_upper))
+        if (os.path.dirname(candidate) != self.cwd_dir
+                or not self._is_within_root(candidate)):
             return None
         return candidate
 
     def _list_83_files(self) -> List[Tuple[bytes, str, int]]:
-        """Returns sorted list of (name11, full_path, size) in root_dir."""
+        """Returns sorted list of (name11, full_path, size) in cwd_dir."""
         items: List[Tuple[bytes, str, int]] = []
         try:
-            entries = sorted(os.listdir(self.root_dir))
+            entries = sorted(os.listdir(self.cwd_dir))
         except OSError:
             return items
         for entry in entries:
-            full = os.path.join(self.root_dir, entry)
-            if not os.path.isfile(full):
+            full = os.path.join(self.cwd_dir, entry)
+            if not os.path.isfile(full) or not self._is_within_root(full):
                 continue
             name11 = filename_to_fcb_11(entry)
             if name11 is None:
@@ -368,6 +402,22 @@ class CpnetHostBdos:
                 continue
             items.append((name11, full, sz))
         return items
+
+    def _list_83_dirs(self) -> List[bytes]:
+        """Returns sorted list of 11-byte FCB names for subdirs in cwd_dir."""
+        dirs: List[bytes] = []
+        try:
+            entries = sorted(os.listdir(self.cwd_dir))
+        except OSError:
+            return dirs
+        for entry in entries:
+            full = os.path.join(self.cwd_dir, entry)
+            if not os.path.isdir(full) or not self._is_within_root(full):
+                continue
+            name11 = filename_to_fcb_11(entry)
+            if name11 is not None:
+                dirs.append(name11)
+        return dirs
 
     def _extract_user_fcb(self, payload: bytes) -> Tuple[int, bytearray]:
         """Extracts (user, 36-byte mutable FCB) from a BDOS request payload."""
@@ -463,7 +513,72 @@ class CpnetHostBdos:
         if fnc == FNC_SET_RAND:
             return self._handle_set_rand(payload)
 
+        if fnc == FNC_EXT_PROBE:
+            return bytes([0x00, 0x01, 0x00])
+
+        if fnc == FNC_EXT_CHDIR:
+            return self._handle_ext_chdir(sid, payload)
+
+        if fnc == FNC_EXT_GETCWD:
+            return self._handle_ext_getcwd()
+
+        if fnc == FNC_EXT_LIST_DIRS:
+            return self._handle_ext_list_dirs(payload)
+
         return bytes([0xFF])
+
+    def _handle_ext_chdir(self, sid: int, payload: bytes) -> bytes:
+        """Changes cwd_dir within root_dir sandbox ('/', '..', or 8.3 name)."""
+        raw = payload.split(b"\x00", 1)[0].decode("ascii", errors="ignore")
+        name = raw.strip()
+        if not name:
+            return bytes([0xFF])
+        if name == "/":
+            target = self.root_dir
+        elif name == "..":
+            if self.cwd_dir == self.root_dir:
+                return bytes([0x00])
+            target = os.path.dirname(self.cwd_dir)
+        else:
+            if "/" in name or "\\" in name or not CPM_83_RE.match(name.upper()):
+                return bytes([0xFF])
+            target = None
+            want = name.upper()
+            try:
+                for entry in os.listdir(self.cwd_dir):
+                    full = os.path.join(self.cwd_dir, entry)
+                    if os.path.isdir(full) and entry.upper() == want:
+                        target = full
+                        break
+            except OSError:
+                return bytes([0xFF])
+            if target is None:
+                return bytes([0xFF])
+
+        if not os.path.isdir(target) or not self._is_within_root(target):
+            return bytes([0xFF])
+        self.cwd_dir = os.path.realpath(target)
+        self._search_results.pop(sid, None)
+        self._search_pos.pop(sid, None)
+        return bytes([0x00])
+
+    def _handle_ext_getcwd(self) -> bytes:
+        """Returns [0x00] + null-terminated relative path ('/' or '/SUB')."""
+        if self.cwd_dir == self.root_dir:
+            rel = "/"
+        else:
+            rel = "/" + os.path.relpath(
+                self.cwd_dir, self.root_dir
+            ).replace(os.sep, "/").upper()
+        rel_bytes = rel[:62].encode("ascii", errors="replace")
+        return b"\x00" + rel_bytes + b"\x00"
+
+    def _handle_ext_list_dirs(self, payload: bytes) -> bytes:
+        """Returns [0x00, count] + up to 16 11-byte FCB subdirectory names."""
+        start = payload[0] if payload else 0
+        dirs = self._list_83_dirs()
+        chunk = dirs[start:start + 16]
+        return bytes([0x00, len(chunk)]) + b"".join(chunk)
 
     def _handle_open(self, payload: bytes) -> bytes:
         _, fcb = self._extract_user_fcb(payload)
@@ -686,11 +801,15 @@ class CpnetSerialServer:
         endpoint: str = DEFAULT_PORT_B,
         baudrate: int = DEFAULT_BAUDRATE,
         server_id: int = 0x00,
+        verbose: bool = False,
+        rtscts: bool = True,
     ) -> None:
         self.bdos = CpnetHostBdos(root_dir=root_dir, server_id=server_id)
         self._external_transport = transport
         self._endpoint = endpoint
         self._baudrate = baudrate
+        self._verbose = verbose
+        self._rtscts = rtscts
         self._driver: Optional[SerialDriver] = None
         self._transport: Optional[ByteTransport] = transport
         self._stop_evt = threading.Event()
@@ -704,7 +823,7 @@ class CpnetSerialServer:
                 endpoint=self._endpoint,
                 baudrate=self._baudrate,
                 timeout=0.1,
-                rtscts=True,
+                rtscts=self._rtscts,
             )
             self._driver.open()
             self._transport = SerialDriverTransport(self._driver)
@@ -745,7 +864,18 @@ class CpnetSerialServer:
             if req is None:
                 continue
             resp = self.bdos.handle_packet(req)
-            if send_packet(self._transport, resp):
+            # Brief turnaround gap after recv_packet's final ACK so 1-byte-RDR
+            # UARTs (Z180 ASCI1) consume ACK before response ENQ arrives.
+            time.sleep(0.004)
+            ok = send_packet(self._transport, resp, verbose=self._verbose)
+            if self._verbose:
+                print(
+                    f"  [CP/NET] fnc={req.fnc:02d} req={len(req.payload)}B "
+                    f"resp={len(resp.payload)}B rc={resp.payload[0]:02X} "
+                    f"ok={ok}",
+                    flush=True,
+                )
+            if ok:
                 self.packets_served += 1
 
 
@@ -773,12 +903,18 @@ def main() -> int:
         default=DEFAULT_BAUDRATE,
         help=f"UART baud rate (default: {DEFAULT_BAUDRATE}).",
     )
+    parser.add_argument(
+        "--no-rtscts",
+        action="store_true",
+        help="Disable RTS/CTS (required for direct SC131 Z180 ASCI1).",
+    )
     args = parser.parse_args()
 
     srv = CpnetSerialServer(
         root_dir=args.root,
         endpoint=args.endpoint,
         baudrate=args.baud,
+        rtscts=not args.no_rtscts,
     )
     stop_now = threading.Event()
 

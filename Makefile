@@ -345,8 +345,26 @@ $(ASMCONV_SO): $(ASMCONV_SRCS) $(PLUGINS_LINUX_DIR)/asmconv/asmconv.h \
 	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include \
 		-I$(PLUGINS_LINUX_DIR)/asmconv -o $@ $(ASMCONV_SRCS)
 
+FILEMGR_SO         = $(PLUGINS_LINUX_DIR)/filemgr.so
+FILEMGR_SRCS       = $(PLUGINS_LINUX_DIR)/filemgr/filemgr.c
+
+$(FILEMGR_SO): $(FILEMGR_SRCS) src/include/se_plugin_abi.h
+	@echo "==> Compiling $(FILEMGR_SO) with $(CC)..."
+	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include -o $@ $(FILEMGR_SRCS)
+
+Z80ASM_SO          = $(PLUGINS_LINUX_DIR)/z80asm.so
+Z80ASM_SRCS        = $(PLUGINS_LINUX_DIR)/z80asm/z80asm.c \
+                     $(PLUGINS_LINUX_DIR)/z80asm/z80asm_expr.c \
+                     $(PLUGINS_LINUX_DIR)/z80asm/z80asm_enc.c
+
+$(Z80ASM_SO): $(Z80ASM_SRCS) $(PLUGINS_LINUX_DIR)/z80asm/z80asm.h \
+              src/include/se_plugin_abi.h
+	@echo "==> Compiling $(Z80ASM_SO) with $(CC)..."
+	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include \
+		-I$(PLUGINS_LINUX_DIR)/z80asm -o $@ $(Z80ASM_SRCS)
+
 plugins-linux: $(MARKDOWN_SO) $(BEAUTIFY_SO) $(ROT13_SO) $(WORDCNT_SO) \
-               $(ASMCONV_SO)
+               $(ASMCONV_SO) $(FILEMGR_SO) $(Z80ASM_SO)
 
 se-rust: $(TARGET_RUST)
 
@@ -790,7 +808,7 @@ demo-next: se-next-cpm se-next-native
 	python3 tools/demo_next.py --target all
 
 test-linux: $(TARGET_LINUX) $(MARKDOWN_SO) $(BEAUTIFY_SO) \
-	$(ROT13_SO) $(WORDCNT_SO) $(ASMCONV_SO)
+	$(ROT13_SO) $(WORDCNT_SO) $(ASMCONV_SO) $(FILEMGR_SO) $(Z80ASM_SO)
 	@echo "==> Running Linux Native Profile automated test suite..."
 	python3 tests/test_linux_native.py
 	python3 tests/test_browser_file_management.py
@@ -799,6 +817,8 @@ test-linux: $(TARGET_LINUX) $(MARKDOWN_SO) $(BEAUTIFY_SO) \
 	python3 tests/test_linux_beautify_plugin.py
 	python3 tests/test_linux_rot13_plugin.py
 	python3 tests/test_linux_wordcnt_plugin.py
+	python3 tests/test_linux_filemgr_plugin.py
+	python3 tests/test_linux_z80asm_plugin.py
 	python3 tests/test_asmconv_plugin.py
 	python3 tests/test_asmconv_inconsistent_conv.py
 

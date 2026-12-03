@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import random
+import re
 import sys
 import time
 
@@ -147,17 +148,100 @@ def exercise_diff_plugin_cycle(ser: SerialDriver, rng: random.Random) -> bool:
     return b"^K: Editor keys" in out_ret
 
 
+def _find_plugin_slot(menu_bytes: bytes, name: bytes) -> bytes:
+    """Locate 0..7 slot digit for a named plugin in Ctrl+P menu output."""
+    text = menu_bytes.decode("latin1", errors="ignore")
+    pat = r"[\[\(]?([0-7])[\]\)\.]?\s+" + name.decode("ascii")
+    m = re.search(pat, text, re.IGNORECASE)
+    if m:
+        return m.group(1).encode("ascii")
+    return b"0"
+
+
+def exercise_z80asm_plugin_cycle(
+    ser: SerialDriver, rng: random.Random
+) -> bool:
+    """Invokes Z80ASM.PRL via Ctrl+P, fuzzes Report/Error modals, returns."""
+    ser.drain(0.35)
+    ser.write(b"\x10")  # Ctrl+P
+    out_ctx = ser.read_until(b"Z80ASM", timeout=12.0)
+    if b"Z80ASM" not in out_ctx:
+        print(f"[-] [Z80ASM-Cycle] Ctrl+P menu missing Z80ASM. "
+              f"Buffer: {repr(out_ctx[-200:])}", flush=True)
+        ser.write(b"\x1b")
+        ser.drain(0.3)
+        return False
+
+    slot_key = _find_plugin_slot(out_ctx, b"Z80ASM")
+    ser.drain(0.25)
+    ser.write(slot_key + b"\r")
+
+    # Wait for either Z80 ASSEMBLER REPORT or Z80 ASSEMBLER - N ERROR(S)
+    deadline = time.time() + 25.0
+    out_asm = b""
+    while time.time() < deadline:
+        chunk = ser.read_all()
+        if chunk:
+            out_asm += chunk
+            sig = check_crash_signatures(chunk)
+            if sig:
+                raise RuntimeError(
+                    f"Crash signature {sig!r} inside Z80ASM.PRL"
+                )
+            if (b"Z80 ASSEMBLER REPORT" in out_asm or
+                    b"ERROR(S)" in out_asm):
+                break
+        time.sleep(0.1)
+
+    if b"Z80 ASSEMBLER REPORT" in out_asm:
+        # Optionally exercise .SYM export on physical Drive J:
+        if rng.random() < 0.5:
+            ser.drain(0.2)
+            ser.write(b"s")
+            out_sym = ser.read_until(b"Wrote .SYM file", timeout=10.0)
+            sig = check_crash_signatures(out_sym)
+            if sig:
+                raise RuntimeError(f"Crash signature {sig!r} on .SYM export")
+        ser.drain(0.25)
+        ser.write(rng.choice([b"\r", b"\x1b"]))
+    elif b"ERROR(S)" in out_asm:
+        # Fuzz Up/Down scrolling in Error Modal, then Enter (jump) or ESC
+        err_keys = [b"\x1b[A", b"\x1b[B"]
+        for _ in range(4):
+            ser.write(rng.choice(err_keys))
+            time.sleep(0.20)
+            chunk = ser.read_all()
+            sig = check_crash_signatures(chunk)
+            if sig:
+                raise RuntimeError(
+                    f"Crash signature {sig!r} in Z80ASM error modal"
+                )
+        ser.drain(0.25)
+        ser.write(rng.choice([b"\r", b"\x1b"]))
+    else:
+        print(f"[-] [Z80ASM-Cycle] Assembler modal missing. "
+              f"Buffer: {repr(out_asm[-250:])}", flush=True)
+        ser.write(b"\x1b")
+        ser.drain(0.3)
+        return False
+
+    out_ret = ser.read_until(b"^K: Editor keys", timeout=15.0)
+    return b"^K: Editor keys" in out_ret
+
+
 def run_tier6_monkey_test(
     endpoint: str = "tcp://172.19.0.1:7001",
     steps: int = 120,
     seed: int = 2014,
     plugin_interval: int = 40,
+    plugin_mode: str = "all",
+    target_file: str = "DOCA.TXT",
 ) -> bool:
     print("=" * 60, flush=True)
     print("   RC2014 HIL Tier 6: Physical Drunken Monkey Chaos Fuzz",
           flush=True)
-    print(f"   Steps: {steps} | Seed: {seed} | Plugin Cycle: every "
-          f"{plugin_interval} steps", flush=True)
+    print(f"   Steps: {steps} | Seed: {seed} | Plugin: {plugin_mode} "
+          f"(every {plugin_interval} steps)", flush=True)
     print("=" * 60, flush=True)
 
     t_start = time.time()
@@ -193,22 +277,22 @@ def run_tier6_monkey_test(
                 return False
     print("[+] Step 2: Synchronized at Drive J: prompt (J>).", flush=True)
 
-    # Step 3: Launch SE.COM with DOCA.TXT
-    print("[*] Step 3: Launching SE DOCA.TXT on physical RC2014...",
+    # Step 3: Launch SE.COM with target file
+    print(f"[*] Step 3: Launching SE {target_file} on physical RC2014...",
           flush=True)
     ser.drain(0.3)
-    ser.write(b"SE DOCA.TXT\r")
+    ser.write(f"SE {target_file}\r".encode("ascii"))
     out_ed = ser.read_until(b"^K: Editor keys", timeout=30.0)
     if b"^K: Editor keys" not in out_ed:
-        print(f"[-] Step 3: Failed to launch SE DOCA.TXT. "
+        print(f"[-] Step 3: Failed to launch SE {target_file}. "
               f"Buffer: {repr(out_ed[-250:])}", flush=True)
         ser.close()
         return False
     ser.drain(0.4)
-    print("[+] Step 3: SE DOCA.TXT active and ready for chaos fuzzing.",
+    print(f"[+] Step 3: SE {target_file} active and ready for chaos fuzzing.",
           flush=True)
 
-    # Step 4: Execute chaos fuzz loop with periodic DIFF.PRL cycles
+    # Step 4: Execute chaos fuzz loop with periodic plugin cycles
     print(f"[*] Step 4: Executing {steps} randomized hardware chaos steps...",
           flush=True)
     plugin_cycles = 0
@@ -216,22 +300,33 @@ def run_tier6_monkey_test(
     try:
         for step_num in range(1, steps + 1):
             if plugin_interval > 0 and step_num % plugin_interval == 0:
-                print(f"[*] Step 4 [{step_num}/{steps}]: Invoking DIFF.PRL "
+                if plugin_mode == "z80asm":
+                    use_z80asm = True
+                elif plugin_mode == "diff":
+                    use_z80asm = False
+                else:
+                    use_z80asm = (plugin_cycles % 2 == 1)
+
+                pname = "Z80ASM.PRL" if use_z80asm else "DIFF.PRL"
+                print(f"[*] Step 4 [{step_num}/{steps}]: Invoking {pname} "
                       f"Far RAM chaos cycle...", flush=True)
-                ok_plug = exercise_diff_plugin_cycle(ser, rng)
+                if use_z80asm:
+                    ok_plug = exercise_z80asm_plugin_cycle(ser, rng)
+                else:
+                    ok_plug = exercise_diff_plugin_cycle(ser, rng)
                 session_log.append({
                     "step": step_num,
-                    "action": "PLUGIN_DIFF_CYCLE",
+                    "action": f"PLUGIN_{pname}_CYCLE",
                     "ok": ok_plug,
                 })
                 if not ok_plug:
-                    print(f"[-] Step 4: DIFF.PRL chaos cycle failed at step "
+                    print(f"[-] Step 4: {pname} chaos cycle failed at step "
                           f"{step_num}.", flush=True)
                     ctrl.exit_running_se(timeout=4.0)
                     ser.close()
                     return False
                 plugin_cycles += 1
-                print(f"[+] Step 4 [{step_num}/{steps}]: DIFF.PRL cycle "
+                print(f"[+] Step 4 [{step_num}/{steps}]: {pname} cycle "
                       f"#{plugin_cycles} completed cleanly.", flush=True)
                 continue
 
@@ -264,7 +359,7 @@ def run_tier6_monkey_test(
         return False
 
     print(f"[+] Step 4: Completed {steps} chaos steps ({plugin_cycles} "
-          f"DIFF.PRL cycles, {total_rx_bytes} B RX) with zero crashes.",
+          f"plugin cycles, {total_rx_bytes} B RX) with zero crashes.",
           flush=True)
 
     # Step 5: Verify editor liveness via Ctrl+T (Jump to Top)
@@ -323,13 +418,28 @@ def main() -> int:
     parser.add_argument("--steps", type=int, default=120)
     parser.add_argument("--seed", type=int, default=2014)
     parser.add_argument("--plugin-interval", type=int, default=40)
+    parser.add_argument(
+        "--plugin", choices=["all", "diff", "z80asm"], default="all",
+        help="Plugin(s) to fuzz during chaos cycles (default: all)"
+    )
+    parser.add_argument(
+        "--file", dest="target_file", default=None,
+        help="Document to open in SE.COM (default: HILASM.ASM for z80asm, "
+             "else DOCA.TXT)"
+    )
     args = parser.parse_args()
+
+    t_file = args.target_file
+    if t_file is None:
+        t_file = "HILASM.ASM" if args.plugin == "z80asm" else "DOCA.TXT"
 
     ok = run_tier6_monkey_test(
         endpoint=args.endpoint,
         steps=args.steps,
         seed=args.seed,
         plugin_interval=args.plugin_interval,
+        plugin_mode=args.plugin,
+        target_file=t_file,
     )
     return 0 if ok else 1
 
