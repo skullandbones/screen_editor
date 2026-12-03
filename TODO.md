@@ -777,6 +777,46 @@ have been resolved and archived.
       hardware across `TABS_A/B` and `CTRL_A/B` in both `120x40` and `80x24`
       with 0 divider misalignments (100% locked at col 59 / col 39).
 
+  - [x] **Bug 2.1.40: `FILEMGR.PRL` `DRAW_MODAL_BORDER` Clobbers `BC`,
+    Splitting Centered Modals (e.g. Log Drive) Into Two Sections [FIXED]**:
+    - *Hardware / Platform*: RC2014 (Z80 / RomWBW CP/M 2.2) — `FILEMGR.PRL`.
+    - *Reference*: `plugins/filemgr.asm` (`PROMPT_LINE_MODAL`,
+      `SHOW_MSG_MODAL`, `CONFIRM_YN_MODAL`, `DRAW_MODAL_BORDER`,
+      `EMIT_DASHES`).
+    - *Symptom*: Invoking `[L]` (Log Drive) or any other modal dialog in
+      `FILEMGR.PRL` rendered the modal split into two disconnected sections:
+      the top border, title, and middle divider appeared centered at Rows 9–11,
+      while the input field (`[...]`) and bottom border teleported to Rows 1–2
+      at the top of the screen, corrupting the header and separator rows.
+    - *Root Cause*: `PROMPT_LINE_MODAL`, `SHOW_MSG_MODAL`, and
+      `CONFIRM_YN_MODAL` hold the running modal `(row, col)` cursor in `BC`
+      across calls to `DRAW_MODAL_BORDER`. `DRAW_MODAL_BORDER` invoked
+      `EMIT_DASHES` without saving `BC`, and `EMIT_DASHES` used `DJNZ` to
+      count down `B` to `0`. The subsequent `INC B` set the row to `1`.
+    - *Resolution*: Added `PUSH BC` / `PUSH HL` and `POP HL` / `POP BC` inside
+      `DRAW_MODAL_BORDER` in `plugins/filemgr.asm`. Verified contiguous
+      centered rendering (zero writes to Rows 1–2) for `[L]` Log Drive and
+      `Ctrl+K` Help modals on physical RC2014 hardware and RomWBW emulator.
+
+  - [x] **Bug 2.1.41: `FILEMGR.PRL` Previously Logged Drives (e.g. `J:`)
+    Disappear From Drive Tree When Logging Another Drive [FIXED]**:
+    - *Hardware / Platform*: RC2014 (Z80 / RomWBW CP/M 2.2) — `FILEMGR.PRL`.
+    - *Reference*: `plugins/filemgr.asm` (`BUILD_TREE_NODES`, `ACT_LOG_DRIVE`,
+      `KNOWN_DRIVES_MASK`, `SET_KNOWN_DRIVE_BIT`).
+    - *Symptom*: Starting `FILEMGR.PRL` on `J:` displayed `A0:` and `J0:` in
+      the Drive Tree pane. After logging another drive (e.g. `A:` or `C:`),
+      `J0:` disappeared from the Drive Tree list, forcing manual re-entry via
+      `[L] J0` to return to `J:`.
+    - *Root Cause*: `BUILD_TREE_NODES` hardcoded only `A0:` (when
+      `CUR_DRIVE != 0`) plus `CUR_DRIVE` itself, never querying CP/M's active
+      drive login vector (`BDOS 24`) or retaining previously logged drives.
+    - *Resolution*: Added 16-bit `KNOWN_DRIVES_MASK` initialized from
+      `BDOS 24` (Return Login Vector) OR'd with `A:`, `ORIG_DRIVE`,
+      `CUR_DRIVE`, `DST_DRIVE`, and every drive logged via `[L]`. Updated
+      `BUILD_TREE_NODES` to emit every drive in `KNOWN_DRIVES_MASK` (expanding
+      user areas `0..15` for `CUR_DRIVE`). Verified on physical RC2014 that
+      `J0:` remains visible in the Drive Tree after logging `A0:`.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted

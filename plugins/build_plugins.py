@@ -481,8 +481,8 @@ def main():
 
     subprocess.run([sys.executable, mkprl_bin, "-n", "FILEMGR",
                     "-o", os.path.join(plugin_dir, "FILEMGR.PRL"),
-                    "--size", "16k", "--far", "--has-about",
-                    "--bss", "6800",
+                    "--size", "32k", "--far", "--has-about",
+                    "--bss", "9600",
                     os.path.join(plugin_dir, "filemgr_100.bin"),
                     os.path.join(plugin_dir, "filemgr_200.bin")], check=True)
 
