@@ -1094,6 +1094,71 @@ NBS3_DONE:
 	POP HL
 	RET
 
+;------------------------------------------------------------------------------
+; NEXT_MAP_SLOT3_PAGE_A: Map Far RAM 8KB page A into Slot 3 ($6000..$7FFF)
+;
+; Runs in Slot 5 (>= $A000, fixed Bank 2 page 0x05) so clearing Port 0x1FFD
+; bit 0 (exiting +3 All-RAM mode to unlock NextReg 0x50..0x57) is safe.
+; Preserves BC, DE, HL.
+;------------------------------------------------------------------------------
+NEXT_MAP_SLOT3_PAGE_A:
+	PUSH BC
+	PUSH AF
+	LD BC,01FFDH
+	XOR A
+	OUT (C),A			; Exit +3 All-RAM mode
+	LD BC,NEXT_PORT_REG_SELECT
+	LD A,050H
+	OUT (C),A
+	INC B
+	XOR A				; Slot 0 = TPA page 0x00
+	OUT (C),A
+	DEC B
+	LD A,051H
+	OUT (C),A
+	INC B
+	LD A,001H			; Slot 1 = TPA page 0x01
+	OUT (C),A
+	DEC B
+	LD A,052H
+	OUT (C),A
+	INC B
+	LD A,002H			; Slot 2 = TPA page 0x02
+	OUT (C),A
+	DEC B
+	LD A,056H
+	OUT (C),A
+	INC B
+	LD A,006H			; Slot 6 = Common page 0x06
+	OUT (C),A
+	DEC B
+	LD A,057H
+	OUT (C),A
+	INC B
+	LD A,007H			; Slot 7 = Common page 0x07
+	OUT (C),A
+	DEC B
+	LD A,053H
+	OUT (C),A
+	POP AF
+	INC B
+	OUT (C),A			; Slot 3 = target Far RAM page A
+	POP BC
+	RET
+
+;------------------------------------------------------------------------------
+; NEXT_RESTORE_SLOT3_PAGE11: Restore NextCPM +3 All-RAM TPA Bank 1 (00..07)
+;------------------------------------------------------------------------------
+NEXT_RESTORE_SLOT3_PAGE11:
+	PUSH BC
+	PUSH AF
+	LD BC,01FFDH
+	LD A,001H			; +3 All-RAM config 0,1,2,3 (TPA Bank 1)
+	OUT (C),A
+	POP AF
+	POP BC
+	RET
+
 	ELSE
 	IFDEF TARGET_NEXT
 ;------------------------------------------------------------------------------

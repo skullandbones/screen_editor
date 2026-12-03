@@ -250,30 +250,10 @@ NEXT_RESTORE_SLOT1_PAGE9:
 	RET
 
 ;------------------------------------------------------------------------------
-; Next MMU Slot 3 ($6000..$7FFF) Mapping Helpers (used by NEXT_BNKCALL)
+; Next MMU Slot 3 ($6000..$7FFF) Mapping Helpers live in core/plugin_tramp.asm
+; (Slot 5, >= 0xA000) so exiting +3 All-RAM mode via Port 0x1FFD never unmaps
+; the executing helper.
 ;------------------------------------------------------------------------------
-NEXT_MAP_SLOT3_PAGE_A:
-	PUSH BC
-	LD BC,NEXT_PORT_REG_SELECT
-	PUSH AF
-	LD A,053H
-	OUT (C),A
-	POP AF
-	INC B				; BC = NEXT_PORT_REG_DATA (0x253B)
-	OUT (C),A
-	POP BC
-	RET
-
-NEXT_RESTORE_SLOT3_PAGE11:
-	PUSH BC
-	LD BC,NEXT_PORT_REG_SELECT
-	LD A,053H
-	OUT (C),A
-	INC B				; BC = NEXT_PORT_REG_DATA (0x253B)
-	LD A,003H			; Restore TPA Slot 3 Page 3 (0x03)
-	OUT (C),A
-	POP BC
-	RET
 
 ;------------------------------------------------------------------------------
 ; NEXT_RELOCATE_FAR_PRL: Relocate Far RAM PRL in Slot 3 (executes from Slot 0)
