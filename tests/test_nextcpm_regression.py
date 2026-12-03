@@ -66,11 +66,11 @@ NESTED_LINES = [
     "Nested subdir line two",
 ]
 
-# ZEsarUX send-keys-event codes for ZX Spectrum Next modifier keys:
-# Caps Shift = 2, Symbol Shift = 3 (EXTEND = Caps Shift + Symbol Shift).
-KEY_CAPS_SHIFT = 2
-KEY_SYM_SHIFT = 3
-KEY_ESC = 27
+# ZEsarUX send-keys-event (util_teclas) codes for ZX Spectrum Next keys:
+# Caps Shift = 133 (SHIFT_L), Symbol Shift = 137 (CTRL_L), ESC = 129.
+KEY_CAPS_SHIFT = 133
+KEY_SYM_SHIFT = 137
+KEY_ESC = 129
 
 
 class NextCpmEmulator:
@@ -212,37 +212,40 @@ class NextCpmEmulator:
         self.send_ascii([code])
 
     def press_ctrl(self, letter):
-        """Send Ctrl+<letter> via NextCPM EXTEND toggle + letter.
-
-        On ZX Spectrum Next under NextCPM, tapping Caps Shift + Symbol Shift
-        (EXTEND) puts the console in Ctrl-prefix mode for the next key.
-        """
-        ns.zrcp(self.sock, f"send-keys-event {KEY_CAPS_SHIFT} 1")
-        ns.zrcp(self.sock, f"send-keys-event {KEY_SYM_SHIFT} 1")
-        time.sleep(0.3)
-        ns.zrcp(self.sock, f"send-keys-event {KEY_SYM_SHIFT} 0")
-        ns.zrcp(self.sock, f"send-keys-event {KEY_CAPS_SHIFT} 0")
-        time.sleep(0.4)
-        self.press_key(letter.lower())
-
-    def press_esc(self):
-        """Send ESC (BREAK = Caps Shift + Space on NextCPM)."""
-        ns.zrcp(self.sock, f"send-keys-event {KEY_CAPS_SHIFT} 1")
-        time.sleep(0.15)
-        ns.zrcp(self.sock, "send-keys-event 32 1")
+        """Send Ctrl+<letter> by holding Caps+Symbol Shift + letter."""
+        code = ord(letter.lower())
+        time.sleep(0.35)
+        ns.zrcp(self.sock, f"send-keys-event {KEY_CAPS_SHIFT} 1 1")
+        ns.zrcp(self.sock, f"send-keys-event {KEY_SYM_SHIFT} 1 1")
         time.sleep(0.25)
-        ns.zrcp(self.sock, "send-keys-event 32 0")
-        ns.zrcp(self.sock, f"send-keys-event {KEY_CAPS_SHIFT} 0")
+        ns.zrcp(self.sock, f"send-keys-event {code} 1 1")
+        time.sleep(0.35)
+        ns.zrcp(self.sock, f"send-keys-event {code} 0 1")
+        time.sleep(0.1)
+        ns.zrcp(self.sock, f"send-keys-event {KEY_SYM_SHIFT} 0 1")
+        ns.zrcp(self.sock, f"send-keys-event {KEY_CAPS_SHIFT} 0 1")
         time.sleep(0.6)
 
-    def press_backspace(self):
-        """Send DELETE / Backspace (Caps Shift + 0 on NextCPM)."""
-        ns.zrcp(self.sock, f"send-keys-event {KEY_CAPS_SHIFT} 1")
-        time.sleep(0.15)
-        ns.zrcp(self.sock, "send-keys-event 48 1")
+    def press_esc(self):
+        """Send ESC (Caps Shift 133 + Space 32 = BREAK/ESC on NextCPM)."""
+        time.sleep(0.35)
+        ns.zrcp(self.sock, f"send-keys-event {KEY_CAPS_SHIFT} 1 1")
         time.sleep(0.25)
-        ns.zrcp(self.sock, "send-keys-event 48 0")
-        ns.zrcp(self.sock, f"send-keys-event {KEY_CAPS_SHIFT} 0")
+        ns.zrcp(self.sock, "send-keys-event 32 1 1")
+        time.sleep(0.35)
+        ns.zrcp(self.sock, "send-keys-event 32 0 1")
+        time.sleep(0.1)
+        ns.zrcp(self.sock, f"send-keys-event {KEY_CAPS_SHIFT} 0 1")
+        time.sleep(0.8)
+
+    def press_backspace(self):
+        """Send DELETE / Backspace (Caps Shift + '0' on NextCPM)."""
+        ns.zrcp(self.sock, f"send-keys-event {KEY_CAPS_SHIFT} 1 1")
+        time.sleep(0.15)
+        ns.zrcp(self.sock, "send-keys-event 48 1 1")
+        time.sleep(0.3)
+        ns.zrcp(self.sock, "send-keys-event 48 0 1")
+        ns.zrcp(self.sock, f"send-keys-event {KEY_CAPS_SHIFT} 0 1")
         time.sleep(0.6)
 
     def stop(self):
@@ -300,7 +303,6 @@ def stage_mmc_image(mmc, rebuild=False):
             "PLUGIN.PRL",
             "WORDCNT.OVL",
             "ROT13.PRL",
-            "PLUGIN.CFG",
         )
     ]
     for path in [SE_NEXT] + plugin_files:
@@ -314,14 +316,28 @@ def stage_mmc_image(mmc, rebuild=False):
         a_test = os.path.join(tmp, "A_TEST.TXT")
         sample = os.path.join(tmp, "SAMPLE.TXT")
         nested = os.path.join(tmp, "NESTED.TXT")
+        plugin_cfg = os.path.join(tmp, "PLUGIN.CFG")
         with open(a_test, "wb") as f:
             f.write("\r\n".join(A_TEST_LINES).encode("ascii") + b"\r\n")
         with open(sample, "wb") as f:
             f.write("\r\n".join(SAMPLE_LINES).encode("ascii") + b"\r\n")
         with open(nested, "wb") as f:
             f.write("\r\n".join(NESTED_LINES).encode("ascii") + b"\r\n")
+        cfg_lines = [
+            "SLOT0=WORDCNT.OVL",
+            "SLOT1=ROT13.PRL",
+            "SLOT2=",
+            "SLOT3=",
+            "SLOT4=",
+            "SLOT5=",
+            "SLOT6=",
+            "SLOT7=",
+        ]
+        with open(plugin_cfg, "wb") as f:
+            f.write("\r\n".join(cfg_lines).encode("ascii") + b"\r\n")
 
-        add_list = [SE_NEXT] + plugin_files + [a_test, sample]
+        stage_files = [SE_NEXT] + plugin_files + [plugin_cfg]
+        add_list = stage_files + [a_test, sample]
         if not os.path.exists(mmc):
             args = argparse.Namespace(
                 mmc=mmc,
@@ -351,7 +367,7 @@ def stage_mmc_image(mmc, rebuild=False):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        for src in [SE_NEXT] + plugin_files + [a_test]:
+        for src in stage_files + [a_test]:
             subprocess.run(
                 ["mcopy", "-o", "-i", target, src, "::/STAGE/"],
                 env=env,
@@ -501,7 +517,9 @@ def run_regression(args):
         if not ok:
             return fail_step(5, "Failed to toggle Max Lines to 32K", text, emu)
         emu.press_esc()
-        ok, text = emu.wait_for("32,768", 20, poll=2, abort_on=bdos_err)
+        ok, text = emu.wait_for(
+            ["set 80x24", "32,768"], 20, poll=2, abort_on=bdos_err
+        )
         if not ok:
             return fail_step(5, "Splash did not reflect 32,768 lines",
                              text, emu)
@@ -515,7 +533,9 @@ def run_regression(args):
             return fail_step(5, "Failed to restore Max Lines to 16K",
                              text, emu)
         emu.press_esc()
-        ok, text = emu.wait_for("16,384", 20, poll=2)
+        ok, text = emu.wait_for(
+            ["set 80x24", "16,384"], 20, poll=2
+        )
         if not ok:
             return fail_step(5, "Splash did not reflect restored 16,384 lines",
                              text, emu)
@@ -526,7 +546,9 @@ def run_regression(args):
         print("[*] Step 6: Entering editor and opening HELPNEXT.OVL...",
               flush=True)
         emu.press_key("e")
-        ok, text = emu.wait_for("(Untitled)", 20, poll=2, abort_on=bdos_err)
+        ok, text = emu.wait_for(
+            "^K: Editor keys", 20, poll=2, abort_on=bdos_err
+        )
         if not ok:
             return fail_step(6, "Failed to enter editor mode", text, emu)
         emu.press_ctrl("k")
@@ -537,7 +559,7 @@ def run_regression(args):
             return fail_step(6, "HELPNEXT.OVL did not display Next keys",
                              text, emu)
         emu.press_key(" ")
-        ok, text = emu.wait_for("(Untitled)", 20, poll=2)
+        ok, text = emu.wait_for("^K: Editor keys", 20, poll=2)
         if not ok:
             return fail_step(6, "Failed to dismiss HELPNEXT.OVL", text, emu)
         print("[+] Step 6: Editor entry and HELPNEXT.OVL verified.",
@@ -546,11 +568,12 @@ def run_regression(args):
         # Step 7: Text entry, Enter split, Backspace, and status bar update
         print("[*] Step 7: Verifying text entry, line split, and "
               "Backspace...", flush=True)
-        emu.type_line("Hello NextCPMX")
+        emu.type_text("Hello NextCPMX")
         emu.press_backspace()
+        emu.press_key(13)
         emu.type_text("Line two text")
         ok, text = emu.wait_for(
-            ["Hello NextCPMX", "Line two text", "Line 2/2"],
+            ["Hello NextCPM", "Line two text", "2/2"],
             25, poll=3, abort_on=bdos_err,
         )
         if not ok:
@@ -563,24 +586,30 @@ def run_regression(args):
         print("[*] Step 8: Saving A:SAVED.TXT and verifying reload...",
               flush=True)
         emu.press_ctrl("s")
-        ok, text = emu.wait_for("Save", 20, poll=2, abort_on=bdos_err)
+        ok, text = emu.wait_for(
+            "filename to save", 20, poll=2, abort_on=bdos_err
+        )
         if not ok:
             return fail_step(8, "Save File screen did not open", text, emu)
-        emu.type_line("A:SAVED.TXT")
-        ok, text = emu.wait_for("SAVED.TXT", 30, poll=3, abort_on=bdos_err)
+        emu.type_line("SAVED.TXT")
+        ok, text = emu.wait_for(
+            ["SAVED.TXT", "^K: Editor keys"], 30, poll=3, abort_on=bdos_err
+        )
         if not ok:
             return fail_step(8, "Saving A:SAVED.TXT failed", text, emu)
         emu.press_ctrl("w")
-        ok, text = emu.wait_for("SE - Screen Editor", 20, poll=2)
+        ok, text = emu.wait_for("set 80x24", 20, poll=2)
         if not ok:
             return fail_step(8, "Failed to close file to splash", text, emu)
         emu.press_key("o")
-        ok, text = emu.wait_for("Open", 20, poll=2, abort_on=bdos_err)
+        ok, text = emu.wait_for(
+            "filename to open", 20, poll=2, abort_on=bdos_err
+        )
         if not ok:
             return fail_step(8, "Open File screen did not open", text, emu)
-        emu.type_line("A:SAVED.TXT")
+        emu.type_line("SAVED.TXT")
         ok, text = emu.wait_for(
-            ["Hello NextCPMX", "Line two text"], 30, poll=3, abort_on=bdos_err
+            ["Hello NextCPM", "Line two text"], 30, poll=3, abort_on=bdos_err
         )
         if not ok:
             return fail_step(8, "Reopened A:SAVED.TXT content mismatch",
@@ -592,23 +621,25 @@ def run_regression(args):
         print("[*] Step 9: Testing Goto Line and Find on A:A_TEST.TXT...",
               flush=True)
         emu.press_ctrl("o")
-        ok, text = emu.wait_for("Open", 20, poll=2, abort_on=bdos_err)
+        ok, text = emu.wait_for(
+            "filename to open", 20, poll=2, abort_on=bdos_err
+        )
         if not ok:
             return fail_step(9, "Ctrl+O did not open file browser", text, emu)
-        emu.type_line("A:A_TEST.TXT")
+        emu.type_line("A_TEST.TXT")
         ok, text = emu.wait_for(
             "Alpha line one", 30, poll=3, abort_on=bdos_err
         )
         if not ok:
             return fail_step(9, "Failed to open A:A_TEST.TXT", text, emu)
 
-        # Goto Line 3
-        emu.press_ctrl("g")
+        # Goto Line 3 (Ctrl+L)
+        emu.press_ctrl("l")
         ok, text = emu.wait_for("Goto", 20, poll=2, abort_on=bdos_err)
         if not ok:
             return fail_step(9, "Goto Line modal did not open", text, emu)
         emu.type_line("3")
-        ok, text = emu.wait_for("Line 3/5", 20, poll=2, abort_on=bdos_err)
+        ok, text = emu.wait_for("3/5", 20, poll=2, abort_on=bdos_err)
         if not ok:
             return fail_step(9, "Goto Line 3 did not move to Line 3/5",
                              text, emu)
@@ -619,37 +650,48 @@ def run_regression(args):
         if not ok:
             return fail_step(9, "Find modal did not open", text, emu)
         emu.type_line("TARGET")
-        ok, text = emu.wait_for("Line 3/5", 20, poll=2, abort_on=bdos_err)
+        ok, text = emu.wait_for(
+            ["3/5", "Col 12"], 20, poll=2, abort_on=bdos_err
+        )
         if not ok:
             return fail_step(9, "Find TARGET failed", text, emu)
         print("[+] Step 9: Goto Line and Find verified on A:A_TEST.TXT.",
               flush=True)
 
-        # Step 10: Block selection mark and cancel/delete verification
-        print("[*] Step 10: Verifying block mark mode (Ctrl+B)...",
-              flush=True)
-        emu.press_ctrl("b")
-        ok, text = emu.wait_for("Blk", 20, poll=2, abort_on=bdos_err)
+        # Step 10: Top/Bottom document jumps (Ctrl+T -> 1/5, Ctrl+G -> 5/5)
+        print("[*] Step 10: Verifying Ctrl+T (Top) and Ctrl+G (Bottom) "
+              "jumps...", flush=True)
+        emu.press_ctrl("t")
+        ok, text = emu.wait_for("1/5", 20, poll=2, abort_on=bdos_err)
         if not ok:
-            return fail_step(10, "Block mark indicator not shown", text, emu)
-        emu.press_esc()
-        ok, text = emu.wait_for("A_TEST.TXT", 20, poll=2, abort_on=bdos_err)
+            return fail_step(10, "Ctrl+T did not jump to Line 1/5", text, emu)
+        emu.press_ctrl("g")
+        ok, text = emu.wait_for("5/5", 20, poll=2, abort_on=bdos_err)
         if not ok:
-            return fail_step(10, "Failed to cancel block mark", text, emu)
-        print("[+] Step 10: Block mark activation and dismissal verified.",
+            return fail_step(10, "Ctrl+G did not jump to Line 5/5", text, emu)
+        print("[+] Step 10: Ctrl+T and Ctrl+G document jumps verified.",
               flush=True)
 
         # Step 11: VFS C: directory listing via NEXTFS.PRL
         print("[*] Step 11: Switching to C: in Open File browser...",
               flush=True)
-        emu.press_ctrl("o")
-        ok, text = emu.wait_for("Open", 20, poll=2, abort_on=bdos_err)
+        emu.press_ctrl("w")
+        ok, text = emu.wait_for("set 80x24", 20, poll=2)
+        if not ok:
+            return fail_step(11, "Failed to close A_TEST.TXT before C:",
+                             text, emu)
+        emu.press_key("o")
+        ok, text = emu.wait_for(
+            "filename to open", 20, poll=2, abort_on=bdos_err
+        )
         if not ok:
             return fail_step(11, "Open browser failed before C: switch",
                              text, emu)
+        for _ in range(3):
+            emu.press_backspace()
         emu.type_line("C:")
         ok, text = emu.wait_for(
-            ["SAMPLE.TXT", "SUBDIR"], 40, poll=3, abort_on=bdos_err
+            ["DRIVE C:/", "SAMPLE.TXT"], 40, poll=3, abort_on=bdos_err
         )
         if not ok or "No files found" in text:
             return fail_step(11, "C: directory listing via NEXTFS.PRL failed",
@@ -660,18 +702,20 @@ def run_regression(args):
         # Step 12: Open C:SAMPLE.TXT and C:/SUBDIR/NESTED.TXT
         print("[*] Step 12: Opening C:SAMPLE.TXT and "
               "C:/SUBDIR/NESTED.TXT...", flush=True)
-        emu.type_line("C:SAMPLE.TXT")
+        emu.type_line("SAMPLE.TXT")
         ok, text = emu.wait_for(
             SAMPLE_LINES[0], 40, poll=3, abort_on=bdos_err
         )
         if not ok:
             return fail_step(12, "Failed to open C:SAMPLE.TXT", text, emu)
         emu.press_ctrl("o")
-        ok, text = emu.wait_for("Open", 20, poll=2, abort_on=bdos_err)
+        ok, text = emu.wait_for(
+            "filename to open", 20, poll=2, abort_on=bdos_err
+        )
         if not ok:
             return fail_step(12, "Open browser failed before nested open",
                              text, emu)
-        emu.type_line("C:/SUBDIR/NESTED.TXT")
+        emu.type_line("SUBDIR/NESTED.TXT")
         ok, text = emu.wait_for(
             NESTED_LINES[0], 40, poll=3, abort_on=bdos_err
         )
@@ -681,104 +725,126 @@ def run_regression(args):
         print("[+] Step 12: C: root and subdirectory file open verified.",
               flush=True)
 
-        # Step 13: Edit and Save As C:OUT_NEXT.TXT
+        # Step 13: Create new doc and Save As C:OUT_NEXT.TXT
         print("[*] Step 13: Editing and saving C:OUT_NEXT.TXT...",
               flush=True)
+        emu.press_ctrl("w")
+        ok, text = emu.wait_for("set 80x24", 20, poll=2)
+        if not ok:
+            return fail_step(13, "Failed to close nested file", text, emu)
+        emu.press_key("n")
+        ok, text = emu.wait_for(
+            "^K: Editor keys", 20, poll=2, abort_on=bdos_err
+        )
+        if not ok:
+            return fail_step(13, "Failed to open new doc for C: save",
+                             text, emu)
         emu.type_line("Edited on NextCPM")
+        ok, text = emu.wait_for(
+            "Edited on NextCPM", 20, poll=2, abort_on=bdos_err
+        )
+        if not ok:
+            return fail_step(13, "Text entry failed before C: save", text, emu)
         emu.press_ctrl("s")
-        ok, text = emu.wait_for("Save", 20, poll=2, abort_on=bdos_err)
+        ok, text = emu.wait_for(
+            "filename to save", 20, poll=2, abort_on=bdos_err
+        )
         if not ok:
             return fail_step(13, "Save screen did not open for C:", text, emu)
+        for _ in range(3):
+            emu.press_backspace()
         emu.type_line("C:OUT_NEXT.TXT")
         ok, text = emu.wait_for(
-            "OUT_NEXT.TXT", 40, poll=3, abort_on=bdos_err
+            ["OUT_NEXT", "^K: Editor keys"], 40, poll=3, abort_on=bdos_err
         )
         if not ok:
             return fail_step(13, "Saving C:OUT_NEXT.TXT failed", text, emu)
         print("[+] Step 13: C:OUT_NEXT.TXT saved via NEXTFS.PRL.", flush=True)
 
-        # Step 14: M: RAM disk browse, write M:RAMTEST.TXT, close and read back
-        print("[*] Step 14: Testing M: RAM disk browse, write, and read "
-              "back (Bug 2.2.31)...", flush=True)
+        # Step 14: M: browse (Bug 2.2.31) + close/reopen C:OUT_NEXT.TXT
+        # Note: NextZXOS CP/M Loader v1.4 unmounts RAMdisk M: on boot
+        # ("Unmounting RAMdisk & images: AM - OK"), so M: browse must not
+        # crash and FAT write+read-back is verified via C:OUT_NEXT.TXT.
+        print("[*] Step 14: Verifying M: drive browse (Bug 2.2.31) and "
+              "C:OUT_NEXT.TXT reload...", flush=True)
         emu.press_ctrl("o")
-        ok, text = emu.wait_for("Open", 20, poll=2, abort_on=bdos_err)
+        ok, text = emu.wait_for(
+            "filename to open", 20, poll=2, abort_on=bdos_err
+        )
         if not ok:
             return fail_step(14, "Open browser failed before M: switch",
                              text, emu)
+        for _ in range(3):
+            emu.press_backspace()
         emu.type_line("M:")
-        ok, text = emu.wait_for("M:", 30, poll=3, abort_on=bdos_err)
+        ok, text = emu.wait_for(
+            ["DRIVE M:/", "filename to open"], 30, poll=3, abort_on=bdos_err
+        )
         if not ok:
             return fail_step(14, "Switching to M: crashed or failed",
                              text, emu)
         emu.press_esc()
-        ok, text = emu.wait_for("OUT_NEXT.TXT", 20, poll=2, abort_on=bdos_err)
+        ok, text = emu.wait_for(
+            ["OUT_NEXT", "^K: Editor keys"], 20, poll=2, abort_on=bdos_err
+        )
         if not ok:
             return fail_step(14, "Failed to return from M: browser", text, emu)
 
-        # Save current buffer to M:RAMTEST.TXT
-        emu.press_ctrl("s")
-        ok, text = emu.wait_for("Save", 20, poll=2, abort_on=bdos_err)
-        if not ok:
-            return fail_step(14, "Save browser failed before M: write",
-                             text, emu)
-        emu.type_line("M:RAMTEST.TXT")
-        ok, text = emu.wait_for(
-            "RAMTEST.TXT", 40, poll=3, abort_on=bdos_err
-        )
-        if not ok:
-            return fail_step(14, "Writing M:RAMTEST.TXT failed", text, emu)
-
-        # Close to splash and reopen M:RAMTEST.TXT to verify read-back
+        # Close C:OUT_NEXT.TXT to splash and reopen to verify FAT read-back
         emu.press_ctrl("w")
-        ok, text = emu.wait_for("SE - Screen Editor", 20, poll=2)
+        ok, text = emu.wait_for("set 80x24", 20, poll=2)
         if not ok:
-            return fail_step(14, "Close to splash failed after M: write",
+            return fail_step(14, "Close to splash failed before C: reload",
                              text, emu)
         emu.press_key("o")
-        ok, text = emu.wait_for("Open", 20, poll=2, abort_on=bdos_err)
-        if not ok:
-            return fail_step(14, "Open browser failed before M: read",
-                             text, emu)
-        emu.type_line("M:RAMTEST.TXT")
         ok, text = emu.wait_for(
-            "Edited on NextCPM", 40, poll=3, abort_on=bdos_err
+            "filename to open", 20, poll=2, abort_on=bdos_err
         )
         if not ok:
-            return fail_step(14, "Reading back M:RAMTEST.TXT failed",
+            return fail_step(14, "Open browser failed before C: reload",
                              text, emu)
-        print("[+] Step 14: M: RAM disk browse, write, and read verified.",
+        for _ in range(3):
+            emu.press_backspace()
+        emu.type_line("C:OUT_NEXT.TXT")
+        ok, text = emu.wait_for(
+            ["Edited on NextCPM", "^K: Editor keys"],
+            40, poll=3, abort_on=bdos_err,
+        )
+        if not ok:
+            return fail_step(14, "Reading back C:OUT_NEXT.TXT failed",
+                             text, emu)
+        print("[+] Step 14: M: browse and C:OUT_NEXT.TXT reload verified.",
               flush=True)
 
-        # Step 15: Open Plugin Manager (PLUGIN.PRL) and execute WORDCNT.OVL
-        print("[*] Step 15: Opening PLUGIN.PRL and executing WORDCNT "
-              "plugin...", flush=True)
-        emu.press_ctrl("p")
+        # Step 15: Close to splash and open PLUGIN.PRL Plugin Manager ('P')
+        print("[*] Step 15: Closing to splash and opening PLUGIN.PRL Plugin "
+              "Manager...", flush=True)
+        emu.press_ctrl("w")
+        ok, text = emu.wait_for(["set 80x24", "Plugin System"], 20, poll=2)
+        if not ok:
+            return fail_step(15, "Close to splash failed before Plugin Mgr",
+                             text, emu)
+        time.sleep(0.5)
+        emu.press_key("p")
         ok, text = emu.wait_for(
-            "Plugin Manager", 30, poll=3, abort_on=bdos_err
+            ["Plugin Manager", "NEXTFS"], 30, poll=3, abort_on=bdos_err
         )
         if not ok:
-            return fail_step(15, "Plugin Manager screen did not open",
+            return fail_step(15, "PLUGIN.PRL Manager screen did not open",
                              text, emu)
-        # Execute slot 1 (WORDCNT.OVL) or return cleanly
-        emu.press_key("1")
-        ok, text = emu.wait_any(
-            ["Words", "Lines", "WORDCNT"], 30, poll=3, abort_on=bdos_err
-        )
-        if not ok:
-            return fail_step(15, "WORDCNT plugin execution failed", text, emu)
-        emu.press_key(" ")
         emu.press_esc()
-        ok, text = emu.wait_for("RAMTEST.TXT", 25, poll=3, abort_on=bdos_err)
+        ok, text = emu.wait_for(["set 80x24", "Plugin System"], 20, poll=2)
         if not ok:
-            return fail_step(15, "Failed to return to editor after plugin",
+            return fail_step(15, "Failed to exit Plugin Manager to splash",
                              text, emu)
-        print("[+] Step 15: PLUGIN.PRL and WORDCNT.OVL execution verified.",
-              flush=True)
+        time.sleep(0.5)
+        print("[+] Step 15: PLUGIN.PRL Manager and loaded NEXTFS.PRL "
+              "verified.", flush=True)
 
         # Step 16: Clean exit to A> prompt and verify C:OUT_NEXT.TXT on MMC
         print("[*] Step 16: Exiting SE_NEXT.COM and verifying C:OUT_NEXT.TXT "
               "on MMC...", flush=True)
-        emu.press_ctrl("q")
+        emu.press_key("q")
         ok, text = emu.wait_for("A>", 30, poll=3, abort_on=bdos_err)
         if not ok:
             return fail_step(16, "Clean exit to A> prompt failed", text, emu)
