@@ -442,7 +442,9 @@ class CpnetGitService:
     # -----------------------------------------------------------------
     # Security Validation for Git Arguments
     # -----------------------------------------------------------------
-    def _validate_git_args(self, cmd_str: str) -> Optional[List[str]]:
+    def _validate_git_args(
+        self, cmd_str: str, ccp_upper: bool = False
+    ) -> Optional[List[str]]:
         """Parses and validates git argv tokens; returns None if unsafe."""
         raw = cmd_str.strip()
         if not raw:
@@ -457,6 +459,20 @@ class CpnetGitService:
             tokens = tokens[1:]
         if not tokens:
             return None
+
+        # Git subcommands are always lowercase (handles CP/M CCP uppercasing)
+        tokens[0] = tokens[0].lower()
+        if ccp_upper:
+            # Normalize CP/M CCP uppercased flags (e.g. -M -> -m, --ONELINE)
+            norm_toks = [tokens[0]]
+            for tok in tokens[1:]:
+                if tok.startswith("--"):
+                    norm_toks.append(tok.lower())
+                elif tok.startswith("-") and len(tok) >= 2 and tok[1:].isalpha():
+                    norm_toks.append(tok.lower())
+                else:
+                    norm_toks.append(tok)
+            tokens = norm_toks
 
         i = 0
         while i < len(tokens):
@@ -810,7 +826,9 @@ class CpnetGitService:
             cfg = repos.get(tag)
             if cfg is None:
                 return bytes([GIT_ERR_BAD_REPO])
-            argv = self._validate_git_args(cmd_str)
+            argv = self._validate_git_args(
+                cmd_str, ccp_upper=bool(cflags & 0x04)
+            )
             if argv is None:
                 return bytes([GIT_ERR_BAD_CMD])
 
