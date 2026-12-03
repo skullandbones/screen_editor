@@ -857,6 +857,29 @@ have been resolved and archived.
       `[^K]=Help   [Enter]=Open   [ESC]=Exit`. Verified on the RomWBW Z80
       emulator (clean open, all 7 help lines present, clean dismiss/repaint).
 
+  - [x] **Bug 2.1.44: `Z80ASM.PRL` Build Report Modal Severely Misaligned
+    From Row 5 (`Origin`) Onward [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `Z80ASM.PRL`.
+    - *Reference*: `plugins/z80asm.asm` (`SHOW_SUCCESS_MODAL`, `UI_ROW_TEXT`,
+      `UI_BORDER`).
+    - *Symptom*: After assembling a `.ASM` file with 0 errors, the top half of
+      the `Z80 ASSEMBLER REPORT` modal rendered centered at 60 columns, but
+      from Row 5 (`Origin : 0100H .. XXXXH`) downward the right border,
+      `Size`, `Symbols`, footer, and bottom `===` border wrapped across
+      multiple lines, severely misaligning the modal box.
+    - *Root Cause*: `SHOW_SUCCESS_MODAL` initialized the modal width `LD B,60`
+      once at entry and relied on `B` remaining `60` across all rows. On Row 5
+      (`Origin`), `LD BC,COM_ORIGIN` (`0100H`) clobbered `B` from `60` to `1`
+      without saving/restoring `BC`. Subsequent `UI_ROW_TEXT` and `UI_BORDER`
+      calls computed `B - 2 = 0xFF` (`255` characters), overflowing the 60-col
+      modal across multiple terminal lines.
+    - *Resolution*: Wrapped Row 5 formatting in `SHOW_SUCCESS_MODAL` with
+      `PUSH BC` / `POP BC` so `B = 60` is preserved across `LD BC,COM_ORIGIN`.
+      Rebuilt `Z80ASM.PRL` (`check_plugin.py --all` 18/18 PASS) and verified
+      exact 60-column alignment across all 11 modal rows on the RomWBW Z80
+      emulator via `tests/test_z80asm_cpm.py`.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
