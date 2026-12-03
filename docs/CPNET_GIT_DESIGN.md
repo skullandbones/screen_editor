@@ -1,0 +1,363 @@
+# CP/NET-GIT Design Specification (`GIT.PRL` & `GIT.COM`)
+
+**Status**: Proposed Architecture (Design Specification)
+**Target Platforms**: RC2014 / SC131 (RomWBW CP/M 2.2, HBIOS UART 1 / CP/NET)
+**Related Specifications**: `docs/UI_UX_DESIGN.md`, `plugins/PLUGIN_ABI.md`,
+`plugins/term.asm`, `tests/hil/cpnet_term.py`, `tests/hil/cpnet_server.py`
+
+---
+
+## 1. Executive Overview
+
+CP/NET-GIT brings real Git version control to CP/M 2.2 workspaces (such as
+Drive `J:` on RC2014 and SC131 hardware) by offloading Git execution to the
+connected Linux host over the existing CP/NET Port B serial link while keeping
+the CP/M working tree synchronized automatically.
+
+Native Z80 Git is impractical due to TLS, zlib packfile compression, SHA-1/256
+object graphs, and TPA memory limits. Conversely, the Linux host already runs
+`tests/hil/cpnet_server.py`, has full Git and SSH/HTTPS credentials, and
+supports DRI user-defined CP/NET extension framing (`FMT=0x80` / `FMT=0x81`,
+proven by `TERM.PRL`).
+
+CP/NET-GIT exposes one shared host service (`cpnet_git.py`) to two CP/M
+frontends:
+
+1. **`GIT.PRL`** (16KB Far RAM `DYNAMIC` plugin for `SE.COM`):
+   - Interactive pseudo-command-line input box (`git > [ ... ]`) with command
+     history and scrollable output viewport.
+   - Support for editing multi-line command bodies and commit messages directly
+     in an editable text buffer (`Ctrl+E`).
+   - Multi-repo switching (`Ctrl+R`) and automatic buffer reload if `checkout`,
+     `pull`, or `restore` modifies the currently open file in `SE.COM`.
+2. **`GIT.COM`** (~3–4 KB standalone CP/M transient utility):
+   - Direct CCP invocation (`J> GIT STATUS`, `J> GIT COMMIT -M "msg"`,
+     `J> GIT CHECKOUT DEV`, `J> GIT SYNC`, `J> GIT @SE_PROJ LOG`) and
+     `SUBMIT` build-script integration.
+
+---
+
+## 2. Core Design Principles & Filename Eligibility
+
+### 2.1 CP/M-First Workflow
+Projects originate natively on CP/M Drive `J:` (or any user area/drive) and
+are backed by standard Git repositories on the Linux host. Because the Linux
+repositories are completely standard Git repos, remotes (`colossus`, GitHub),
+branches, tags, merges, and diffs work unmodified on Linux.
+
+### 2.2 Strict Uppercase `8.3` Eligibility Rule (MANDATORY)
+Only files matching strict uppercase CP/M `8.3` at the repository root (or
+configured `SUBDIR=`) participate in CP/M synchronization and `FILES.GIT`:
+
+```text
+^[A-Z0-9_$-]{1,8}(\.[A-Z0-9_$-]{1,3})?$
+```
+
+- **Any filename containing lowercase characters is ignored** by the CP/M sync
+  layer (`Makefile`, `README.md`, `.gitignore`, `build.py`, `notes.txt`).
+- **Any nested subdirectory path is ignored** unless explicitly targeted via
+  `SUBDIR=` in `CONFIG.GIT`.
+- **Rationale**:
+  1. Eliminates Linux case-sensitivity vs. CP/M uppercase case-folding bugs.
+  2. Allows Linux host tooling (`Makefile`, `README.md`, `tests/`, `.github/`)
+     to coexist cleanly in the same Git repo alongside CP/M sources
+     (`MAIN.ASM`, `DEFS.INC`, `BUILD.SUB`, `CONFIG.GIT`).
+  3. Guarantees exact 1:1 lossless filename mapping (`J:MAIN.ASM` <->
+     `MAIN.ASM`) with zero filename mangling or lookup tables.
+
+### 2.3 Text vs. Binary Normalization
+- **Text Files** (default when no NUL byte `0x00` is present in the first
+  4,096 bytes and not marked binary in `.gitattributes`):
+  - `CP/M -> Linux`: Strip trailing CP/M EOF padding (`0x1A`) and convert
+    `CRLF` (`\r\n`) to Unix `LF` (`\n`).
+  - `Linux -> CP/M`: Convert Unix `LF` (`\n`) to `CRLF` (`\r\n`) when
+    `EOL=CRLF` is set in `CONFIG.GIT` (default).
+- **Binary Files** (NUL byte detected or `.gitattributes` binary):
+  - Transferred verbatim with exact byte length (padded to 128-byte CP/M
+    records only on CP/M disk write).
+
+---
+
+## 3. Configuration & Manifest Architecture (`CONFIG.GIT` & `FILES.GIT`)
+
+A single CP/M drive (such as `J0:`) often holds `SE.COM`, `*.PRL` plugins,
+`SE.COM` example files, and one or more user projects simultaneously. To avoid
+hybrid-file cross-repo pollution and eliminate manual ignore lists, CP/NET-GIT
+separates version-controlled per-repo config from host-synthesized CP/M state.
+
+### 3.1 Per-Repo `CONFIG.GIT` (Linux Source of Truth, Version-Controlled)
+Each Linux Git repository contains its own single-section `CONFIG.GIT` file
+(valid `8.3`, version-controlled only inside that repo):
+
+Example in `my_z80_app/CONFIG.GIT`:
+```ini
+[MYPROJ]
+EOL=CRLF
+AUTOSYNC=1
+```
+
+Example in `screen_editor/CONFIG.GIT`:
+```ini
+[SE_PROJ]
+SUBDIR=examples
+EOL=CRLF
+AUTOSYNC=1
+```
+
+Supported keys per `[TAG]` section:
+- `SUBDIR=<relpath>`: Optional subdirectory inside the Linux repo mapped to
+  the CP/M drive (default: repo root `.`).
+- `EOL=CRLF|LF`: Line-ending conversion mode for text files (default: `CRLF`).
+- `AUTOSYNC=1|0`: Enable automatic pre/post-command sync (default: `1`).
+
+### 3.2 Hybrid `CONFIG.GIT` on CP/M Drive (Host-Synthesized)
+The Linux `cpnet_git.py` service scans its configured repositories, reads each
+repository's `CONFIG.GIT`, and synthesizes a merged hybrid `CONFIG.GIT` on the
+CP/M drive while preserving the local `ACTIVE=<TAG>` selector:
+
+```ini
+; Auto-synthesized by CP/NET-GIT host service (do not commit hybrid copy)
+ACTIVE=MYPROJ
+
+[SE_PROJ]
+SUBDIR=examples
+EOL=CRLF
+AUTOSYNC=1
+
+[MYPROJ]
+EOL=CRLF
+AUTOSYNC=1
+```
+
+- The hybrid `CONFIG.GIT` on `J:` is **never** committed wholesale into any
+  repository.
+- Updating a repo refreshes only its own `[TAG]` block in the CP/M hybrid
+  `CONFIG.GIT`.
+
+### 3.3 Auto-Generated `FILES.GIT` on CP/M Drive (Host-Synthesized Allowlist)
+`FILES.GIT` is generated automatically by the Linux host from `git ls-files`
+for every registered repo (filtered by the strict uppercase `8.3` rule) and
+grouped under matching `[TAG]` sections:
+
+```ini
+; Auto-generated by CP/NET-GIT from git ls-files (never committed)
+[SE_PROJ]
+HELLO.ASM
+DEFS.INC
+
+[MYPROJ]
+MAIN.ASM
+SPRITES.INC
+BUILD.SUB
+```
+
+- **Replaces `IGNORE.GIT`**: Because sync operates strictly on the allowlist
+  under the active `[TAG]`, `SE.COM`, `*.PRL`, `*.OVL`, `PLUGIN.CFG`, scratch
+  files, and other repos' files are completely ignored by default.
+- **Collision Detection**: While synthesizing `FILES.GIT`, the host checks for
+  duplicate `8.3` filenames across active `[TAG]` sections on the same drive.
+  If a collision is detected (e.g., `DEFS.INC` present in both `[SE_PROJ]` and
+  `[MYPROJ]`), the host flags a collision warning and blocks destructive
+  overwrites until resolved.
+
+---
+
+## 4. Bidirectional Incremental Synchronization
+
+Full-drive copies over 115,200 baud UART are unnecessary. CP/NET-GIT performs
+delta-only synchronization using `(filename, size, crc32)` comparison.
+
+### 4.1 Pre-Command Sync (`CP/M -> Linux`)
+Triggered automatically (when `AUTOSYNC=1`) before working-tree inspection or
+staging commands (`status`, `diff`, `add`, `commit`, `stash`):
+
+1. CP/M client reads the active `[TAG]` file list from `FILES.GIT` (plus any
+   explicit uppercase `8.3` filename argument in `git add <FILE>`).
+2. Client computes local `(size, crc32)` for each listed file on the current
+   drive/user and exchanges the compact digest list via `GIT_HASH_LIST`.
+3. Host returns only the subset of filenames whose digest differs from the
+   Linux working tree (or are newly added).
+4. Client streams only those modified/new files via `GIT_PUT_FILE`.
+5. Host normalizes text files (`CRLF -> LF`, strip `0x1A`) and writes them into
+   the target Linux working tree before invoking `git`.
+
+### 4.2 Post-Command Sync (`Linux -> CP/M`)
+Triggered automatically after tree-mutating commands (`checkout`, `switch`,
+`pull`, `reset`, `restore`, `revert`, `merge`, `stash pop`, `init`):
+
+1. Host snapshots eligible uppercase `8.3` file digests before and after
+   running `git`.
+2. Host reports `FLAG_MUTATED` along with three delta lists:
+   - `ADDED_OR_MODIFIED`: Files to stream down via `GIT_GET_FILE`.
+   - `DELETED`: Tracked files removed by Git to erase on CP/M.
+   - `SKIPPED_COUNT`: Count of lowercase/nested host-only files ignored.
+3. Client writes updated files to the current CP/M drive/user, erases only
+   files listed in `DELETED` that belong to the active `[TAG]`, and refreshes
+   `FILES.GIT` and hybrid `CONFIG.GIT` via `GIT_SYNC_META`.
+4. In `GIT.PRL`, if the currently open `SE.COM` file was modified by sync,
+   `GIT.PRL` sets a reload notice or prompts to reload the editor buffer.
+
+### 4.3 Hard Safety Invariants
+1. **No Foreign Deletes**: Post-command sync MUST NEVER erase `CONFIG.GIT`,
+   `FILES.GIT`, `SE.COM`, `*.PRL`, `*.OVL`, `PLUGIN.CFG`, or any file not
+   previously tracked under the active `[TAG]`.
+2. **Collision Guard**: A repo sync MUST refuse to overwrite a file currently
+   owned by another `[TAG]` in `FILES.GIT`.
+3. **Atomic Write Safety**: On CP/M, download to a temporary file (`GIT.$$$`)
+   and rename upon complete CRC verification before replacing the target file.
+
+---
+
+## 5. CP/NET-GIT Wire Protocol (`FMT=0x80` / `FMT=0x81`)
+
+CP/NET-GIT reuses the DRI user-defined CP/NET framing proven in `TERM.PRL`
+(`FMT_EXT_REQ = 0x80`, `FMT_EXT_RESP = 0x81`), allocating function codes
+`0x20..0x27` so there is zero collision with CP/M BDOS (`FMT=0x00`) or
+`TERM.PRL` (`0x10..0x16`).
+
+### 5.1 Function Code Table
+
+| FNC | Name | Purpose |
+| :---: | :--- | :--- |
+| `0x20` | `GIT_PROBE` | Query protocol version, auth flags, repo count |
+| `0x21` | `GIT_SYNC_META` | Stream synthesized `CONFIG.GIT` + `FILES.GIT` |
+| `0x22` | `GIT_HASH_LIST` | Exchange `(name, size, crc32)` delta tables |
+| `0x23` | `GIT_PUT_FILE` | Upload modified CP/M file in <=112B chunks |
+| `0x24` | `GIT_GET_FILE` | Download updated Linux file in <=112B chunks |
+| `0x25` | `GIT_EXEC` | Start `git <args>` (with optional body text) |
+| `0x26` | `GIT_READ_OUT` | Poll/stream stdout/stderr + exit status |
+| `0x27` | `GIT_INIT_REPO` | Create fresh Linux repo + `CONFIG.GIT` |
+
+- **Chunk Size**: Maximum payload per packet is `112` bytes, fitting safely
+  inside both 256-byte HBIOS buffers and 128-byte BDOS 67 DMA buffers.
+- **Transport Dual-Support**: Identical to `TERM.PRL` — supports direct RomWBW
+  HBIOS UART 1 (`TRAMP_HBIOS 0FFF0H`, zero TPA) and resident CP/NET BDOS 66/67.
+
+### 5.2 Host Security Model (`cpnet_git.py`)
+- **No Shell Execution**: Commands MUST be executed via `subprocess.run(
+  ["git", ...], shell=False)` with parsed argv tokens — never `bash -c` or
+  `shell=True`.
+- **Root Containment**: All repository paths resolve strictly inside
+  `--git-root <dir>`; symlinks escaping root and `..` traversals are rejected.
+- **Dangerous Flag Blocking**: Reject `-c` / `--config-env` overrides that
+  execute arbitrary host binaries (e.g. `core.sshCommand`, `core.fsmonitor`,
+  `core.pager`, `alias.*`, `credential.helper`).
+- **Authentication**: Optionally enforce the existing `TERM.PRL` PAM/challenge
+  handshake (`FNC=0x11`/`0x12`) when `--auth` is enabled on `cpnet_server.py`.
+
+---
+
+## 6. `GIT.PRL` UI/UX Specification (`SE.COM` Plugin)
+
+Conforms to `docs/UI_UX_DESIGN.md` (80x24 classic and 120x40 wide layouts).
+
+### 6.1 Primary 80x24 Viewport Layout
+```text
+ [GIT] Repo:MYPROJ   Branch:main   Drive:J0:   Sync:Auto   Files:3
+--------------------------------------------------------------------------------
+ On branch main
+ Changes not staged for commit:
+   modified:   MAIN.ASM
+
+ diff --git a/MAIN.ASM b/MAIN.ASM
+ --- a/MAIN.ASM
+ +++ b/MAIN.ASM
+ @@ -12,4 +12,5 @@
+  START:  LD HL, MSG
+ +        CALL PRINT_Z
+          RET
+
+
+
+--------------------------------------------------------------------------------
+ git > [ commit -m "Add PRINT_Z call"                                         ]
+ [Enter] Run  [Up/Dn] Hist  [^E] Edit Body  [^R] Repo  [^K] Help  [Esc] Exit
+ Sync: J0: -> Linux (1 file, 1,240 B) | Exit: 0 | 2 host-only files skipped
+ | GIT.PRL        |  80x24 | CP/M  | ^K: Help        | Repo:MYPROJ            |
+```
+
+### 6.2 Keybindings & Editable Command / Commit Bodies
+- **Pseudo-Command-Line Input (`Row 21`)**:
+  - Standard line editing (`Left`/`Right`, `Home`/`End`, `Backspace`, `Del`),
+    `Up`/`Down` through an 8-entry command history ring, `Enter` to execute.
+  - Supports shorthand commands (`status`, `diff`, `add MAIN.ASM`, `commit`,
+    `log -n 10 --oneline`, `checkout dev`, `branch`, `push`, `pull`, `sync`,
+    `init NEWPROJ`).
+- **Multi-Line Text Body Editing (`Ctrl+E`)**:
+  - Pressing `Ctrl+E` opens an editable multi-line text buffer (for multi-line
+    commit messages, tag annotations, or long command text bodies).
+  - Supports either an in-plugin mini-buffer or delegating to `SE.COM` via
+    temporary file `GITMSG.TMP` (auto-deleted after `GIT_EXEC` completes).
+- **Scrollable Output Viewport (`PgUp` / `PgDn`)**:
+  - Stores up to 4 KB of command output in Far RAM BSS for scrolling through
+    `git log` and `git diff` results.
+- **Repo Switcher (`Ctrl+R`)**:
+  - Tier-2 centered modal listing `[TAG]` entries from `CONFIG.GIT` with active
+    marker (`>`). Selecting a tag updates `ACTIVE=` and refreshes status.
+- **Help Modal (`Ctrl+K`)**:
+  - Tier-2 centered modal documenting all keybindings and sync behavior.
+
+### 6.3 Memory Footprint Target
+- **Size Class**: `16K` Far RAM `DYNAMIC` plugin (`~5–7 KB` Z80 code +
+  `~8 KB` BSS for 4 KB output scrollback, 1 KB `CONFIG.GIT`/`FILES.GIT` cache,
+  512 B command history, and 1 KB multi-line body/DMA buffers).
+- **Bank 0 TPA Impact**: `0` bytes (runs entirely in Far RAM via `SE.COM`
+  trampoline).
+
+---
+
+## 7. `GIT.COM` Standalone CP/M Command
+
+For quick terminal workflows and `SUBMIT` automation outside `SE.COM`:
+
+```text
+J> GIT STATUS
+J> GIT DIFF MAIN.ASM
+J> GIT ADD MAIN.ASM
+J> GIT COMMIT -M "Fix UART polling loop"
+J> GIT CHECKOUT V1_0
+J> GIT @SE_PROJ PULL
+J> GIT INIT MYPROJ
+J> GIT SYNC
+```
+
+- **Target Size**: ~3–4 KB transient `.COM` (`ORG 0100H`).
+- **Behavior**: Reads `CONFIG.GIT` and `FILES.GIT` from the active CP/M
+  drive/user, runs the same pre-sync -> `GIT_EXEC` -> stream output ->
+  post-sync cycle over `FMT=0x80`, and returns cleanly to the CP/M CCP.
+
+---
+
+## 8. Future Extension: Optional CF/SD Card FAT32 (`U4:`) Mode
+
+Phase 1 targets flat uppercase `8.3` CP/M drives (`J0:`, `J1:`, `K0:`) where
+sync is fast, deterministic, and directly usable by CP/M assemblers and tools.
+
+In a future Phase 2, `CONFIG.GIT` can optionally support `TARGET=VFS:U4` to
+sync a repository's working tree (including subdirectories) onto the RC2014
+CF/SD card FAT32 volume via `RESIDENT` `FATFS.PRL`, while still keeping `.git/`
+and Git execution on the Linux host.
+
+---
+
+## 9. Phased Implementation & Verification Plan
+
+1. **Phase 1 — Host Service & Protocol Tests**:
+   - Implement `tests/hil/cpnet_git.py` and `FMT=0x80` dispatch (`0x20..0x27`)
+     in `tests/hil/cpnet_server.py`.
+   - Verify with `tests/test_cpnet_git_proto.py` (strict `8.3` filter,
+     `CONFIG.GIT` synthesis, `FILES.GIT` generation, collision guard, delta
+     sync, and command security allowlist).
+2. **Phase 2 — Standalone `GIT.COM` Utility**:
+   - Implement ~3–4 KB CP/M transient `GIT.COM` (`ORG 0100H`).
+   - Verify on RomWBW Z80 emulator (`init`, `add`, `commit`, `checkout`,
+     `sync`, byte-for-byte fidelity).
+3. **Phase 3 — `GIT.PRL` Far RAM Plugin (`SE.COM`)**:
+   - Implement `plugins/git.asm` (`16K` Far RAM `DYNAMIC`) and register in
+     `plugins/build_plugins.py`.
+   - Verify with `check_plugin.py --all` and RomWBW emulator UI/modal/sync
+     tests.
+4. **Phase 4 — Physical RC2014 HIL Verification**:
+   - Add `tests/hil/test_git_plugin_hil.py` exercising end-to-end `init`,
+     editing in `SE.COM`, `commit`, branch `checkout`, auto-sync to Drive `J:`,
+     and SHA-256 verification on physical RC2014 hardware.
