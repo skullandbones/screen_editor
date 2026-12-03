@@ -2405,17 +2405,97 @@ VFP_FOUND:
 	RET
 
 ;------------------------------------------------------------------------------
+; VFS_FIND_CPNET: Locate CPNET.PRL in PLUGIN_REGISTRY and verify RESIDENT state
+;
+; Outputs:
+;   CY=0, A=slot index if CPNET.PRL is RESIDENT in a distinct Far RAM bank.
+;   CY=1, A=0xFD if CPNET.PRL is configured as DYNAMIC (needs RESIDENT).
+;   CY=1, A=0xFE if CPNET.PRL is not configured in PLUGIN_REGISTRY.
+;------------------------------------------------------------------------------
+VFS_FIND_CPNET:
+	PUSH BC
+	PUSH DE
+	LD B,0
+VFC_LOOP:
+	PUSH BC
+	CALL GET_REGISTRY_ENTRY_PTR	; HL = slot entry
+	POP BC
+	PUSH HL
+	LD DE,22
+	ADD HL,DE
+	LD A,(HL)			; SLOT_STATE
+	POP HL
+	OR A
+	JR Z,VFC_NEXT
+	PUSH HL
+	PUSH BC
+	LD DE,STR_CPNET_PFX
+	LD B,5
+VFC_CMP:
+	LD A,(DE)
+	CP (HL)
+	JR NZ,VFC_NOMATCH
+	INC HL
+	INC DE
+	DJNZ VFC_CMP
+	POP BC
+	POP HL
+	; Matched "CPNET" at slot B (HL = entry): require SLOT_STATE_LOADED
+	PUSH HL
+	LD DE,22
+	ADD HL,DE
+	LD A,(HL)
+	CP SLOT_STATE_LOADED
+	JR NZ,VFC_NEED_RES
+	; Also verify target bank differs from active caller Far RAM bank
+	INC HL
+	INC HL				; HL+24 = FAR_BANK
+	LD A,(PLUGIN_IS_FAR_EXEC)
+	OR A
+	JR Z,VFC_OK
+	LD A,(PLUGIN_FAR_BANK)
+	CP (HL)
+	JR Z,VFC_NEED_RES
+VFC_OK:
+	POP HL
+	LD A,B
+	POP DE
+	POP BC
+	OR A				; CY = 0
+	RET
+VFC_NEED_RES:
+	POP HL
+	POP DE
+	POP BC
+	LD A,0FDH			; VFS_STAT_NEED_RESIDENT
+	SCF
+	RET
+VFC_NOMATCH:
+	POP BC
+	POP HL
+VFC_NEXT:
+	INC B
+	LD A,B
+	CP PLUGIN_MAX_SLOTS
+	JR NZ,VFC_LOOP
+	POP DE
+	POP BC
+	LD A,0FEH			; VFS_STAT_NOT_INSTALLED
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
 ; VFS_EXEC_REQUEST: Dispatch filesystem request packet to VFS driver plugin
 ;
 ; Purpose:
-;   Locates VFS driver plugin via VFS_FIND_PLUGIN, passes VFS_REQ_PKT pointer
-;   to driver, executes driver action, and inspects returned status code.
+;   Routes VFS_REQ_PKT to FATFS/NEXTFS (VFS_REQ_FLAGS bit 0 = 0, Action 3) or
+;   resident CPNET.PRL (VFS_REQ_FLAGS bit 0 = 1, Action 4) via HB_BNKCALL.
 ;
 ; Call Usage / Protocol:
-;   Called via CALL for all high-level FAT operations (directory, load, save).
+;   Called via CALL for all high-level VFS operations (FAT and CPNET).
 ;
 ; Inputs:
-;   VFS_REQ_PKT populated with command, unit, path, and buffer pointers.
+;   VFS_REQ_PKT populated with command, unit, flags, path, and buffer pointers.
 ;
 ; Outputs:
 ;   Carry = 0 on success; Carry = 1 on error (with VFS_REQ_STATUS error code).
@@ -2430,11 +2510,26 @@ VFS_EXEC_REQUEST:
 	PUSH IX
 	PUSH IY
 
-	; Check if VFS plugin is loaded
+	; Route by VFS_REQ_FLAGS bit 0 (0 = FAT/NextFS +9, 1 = CPNET +12)
+	LD A,(VFS_REQ_FLAGS)
+	BIT 0,A
+	JR NZ,VER_ROUTE_CPNET
 	CALL VFS_FIND_PLUGIN
-	JR C,VER_NOT_LOADED
+	JR NC,VER_HAVE_FAT
+	LD A,0FFH			; VFS_STAT_UNSUPPORTED
+	JR VER_ERR_STAT
+VER_HAVE_FAT:
+	LD E,9				; Action 3 entry offset (+9)
+	JR VER_DISPATCH
+VER_ROUTE_CPNET:
+	CALL VFS_FIND_CPNET
+	JR C,VER_ERR_STAT
+	LD E,12				; Action 4 entry offset (+12)
+VER_DISPATCH:
 	LD B,A
+	PUSH DE				; Save entry offset in E
 	CALL GET_REGISTRY_ENTRY_PTR
+	POP DE
 
 	; Preserve caller plugin execution context
 	LD A,(PLUGIN_FAR_BANK)
@@ -2452,9 +2547,9 @@ VFS_EXEC_REQUEST:
 	LD A,(HL)			; A = BASE_PAGE
 	INC A				; +1 page for header
 	LD H,A
-	LD L,9				; Entry point = (BASE_PAGE+1)*256 + 9
+	LD L,E				; Entry point = (BASE_PAGE+1)*256 + E
 	PUSH HL
-	POP IX				; IX = Action 3 entry vector
+	POP IX				; IX = Target action entry vector
 
 	LD IY,PLUGIN_HOST_API		; IY = Host API table pointer
 	LD DE,VFS_REQ_PKT		; DE = Request packet pointer
@@ -2488,13 +2583,13 @@ VFS_EXEC_REQUEST:
 	POP IX
 	JP POP_HDB_RET
 
-VER_NOT_LOADED:
+VER_ERR_STAT:
+	LD (VFS_REQ_STATUS),A
 	POP IY
 	POP IX
 	POP HL
 	POP DE
 	POP BC
-	LD A,0FFH			; VFS_STAT_UNSUPPORTED
 	SCF
 	RET
 
