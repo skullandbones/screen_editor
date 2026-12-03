@@ -1641,8 +1641,8 @@ have been resolved and archived.
 - **Build Target**: `make se-next-native` (produces `SE.NEX` and `.se`).
 - **Status**: Active / 1 Open (Bug 2.3.22 Open; Bugs 2.3.1, 2.3.3, 2.3.4,
   2.3.5, 2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13, 2.3.14, 2.3.15, 2.3.16, 2.3.17,
-  2.3.18, 2.3.19, 2.3.20, 2.3.21, 2.3.23, 2.3.24 Resolved; Bugs 2.3.2, 2.3.6,
-  2.3.7, 2.3.8 Rejected).
+  2.3.18, 2.3.19, 2.3.20, 2.3.21, 2.3.23, 2.3.24, 2.3.25 Resolved; Bugs 2.3.2,
+  2.3.6, 2.3.7, 2.3.8 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.3.1: Dedicated Arrow Keys Mapped to WordStar Diamond Commands**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 1, 10.
@@ -2022,6 +2022,18 @@ have been resolved and archived.
       `HELPNEXT.OVL` title row off-screen.
     - *Resolution*: Clamped `CONS_COL` at 79 across all rows (VT100 deferred
       wrap) so `CR/LF` following an 80-column line advances by exactly one row.
+  - [x] **Bug 2.3.25: `ESX_SYS_F_SEEK` Missing `IXL` Seek Mode When Called From
+    `PC > 16383` Causes 0-Byte File Saves [FIXED]**:
+    - *Reference*: `src/hal/next_native/hal_next_storage.asm`;
+      `tests/test_se_nex_regression.py`.
+    - *Issue*: Under ESXDOS / NextZXOS, when `RST 08h` `F_SEEK` is invoked from
+      `PC > 16383` (standard RAM in `SE.NEX`), the seek mode is read from `IXL`
+      rather than `L`. Leaving stale `IX` caused `F_SEEK` to fail with
+      `Unsupported mode`, aborting `NBDOS_WRITE_RAND` and producing 0-byte
+      saved files.
+    - *Resolution*: Set `LD IX,0` (`ESX_SEEK_SET`) and `LD IX,2`
+      (`ESX_SEEK_END`) alongside `L` in `NATIVE_SEEK_RANDOM` and
+      `NBDOS_COMPUTE_SIZE` in `src/hal/next_native/hal_next_storage.asm`.
 
 ### 2.4 Profile 4: Linux Native C Profile (`se-linux`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
