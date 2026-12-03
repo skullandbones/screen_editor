@@ -14,6 +14,9 @@ if [[ -x "${SCRIPT_DIR}/.venv/bin/python3" ]]; then
 fi
 
 ENABLE_CPNET=1
+ENABLE_SHELL=0
+SHELL_USER=""
+SHELL_AUTH_FILE=""
 CPNET_DIR="${PWD}"
 NO_PORT_B=0
 TCP_B="7004"
@@ -32,6 +35,10 @@ Options:
   --no-cpnet          Disable CP/NET virtual disk server on Port B
   --cpnet-dir DIR     Directory served by CP/NET (default: current directory)
   --root DIR          Alias for --cpnet-dir
+  --enable-shell      Enable authenticated CP/NET-TERM remote BASH shell
+                      (automatically binds bridge to 127.0.0.1)
+  --shell-user USER   Allowed Linux username (default: current user)
+  --shell-auth-file F Salted SHA-256 auth file (default: Linux PAM)
   -h, --help          Show this help message and exit
 
 All other options (e.g. --host, --baud, --port-a, --tcp-a, --port-b,
@@ -47,6 +54,34 @@ while [[ $# -gt 0 ]]; do
             ;;
         --no-cpnet)
             ENABLE_CPNET=0
+            shift
+            ;;
+        --enable-shell)
+            ENABLE_SHELL=1
+            shift
+            ;;
+        --shell-user)
+            if [[ $# -lt 2 ]]; then
+                echo "[-] Error: --shell-user requires a username." >&2
+                exit 1
+            fi
+            SHELL_USER="$2"
+            shift 2
+            ;;
+        --shell-user=*)
+            SHELL_USER="${1#*=}"
+            shift
+            ;;
+        --shell-auth-file)
+            if [[ $# -lt 2 ]]; then
+                echo "[-] Error: --shell-auth-file requires a file path." >&2
+                exit 1
+            fi
+            SHELL_AUTH_FILE="$2"
+            shift 2
+            ;;
+        --shell-auth-file=*)
+            SHELL_AUTH_FILE="${1#*=}"
             shift
             ;;
         --cpnet-dir|--root)
@@ -106,6 +141,10 @@ if [[ "${NO_PORT_B}" -eq 1 && "${ENABLE_CPNET}" -eq 1 ]]; then
     ENABLE_CPNET=0
 fi
 
+if [[ "${ENABLE_SHELL}" -eq 1 ]]; then
+    BRIDGE_ARGS+=(--host 127.0.0.1)
+fi
+
 BRIDGE_CMD=(
     "${PYTHON_BIN}" "${SCRIPT_DIR}/tools/hil_serial_bridge.py"
     --port-a /dev/ttyUSB0 --tcp-a 7003
@@ -160,13 +199,26 @@ if ! kill -0 "${BRIDGE_PID}" 2>/dev/null; then
     exit 1
 fi
 
+CPNET_EXTRA_ARGS=()
+if [[ "${ENABLE_SHELL}" -eq 1 ]]; then
+    CPNET_EXTRA_ARGS+=(--enable-shell)
+    echo "[*] Remote BASH     : ENABLED (bridge bound to 127.0.0.1)"
+    if [[ -n "${SHELL_USER}" ]]; then
+        CPNET_EXTRA_ARGS+=(--shell-user "${SHELL_USER}")
+    fi
+    if [[ -n "${SHELL_AUTH_FILE}" ]]; then
+        CPNET_EXTRA_ARGS+=(--shell-auth-file "${SHELL_AUTH_FILE}")
+    fi
+fi
+
 echo "[*] Starting CP/NET 1.2 service on tcp://127.0.0.1:${TCP_B}"
 echo "[*] CP/NET Root Dir : ${CPNET_DIR}"
 PYTHONPATH="${SCRIPT_DIR}" "${PYTHON_BIN}" -m tests.hil.cpnet_server \
     --root "${CPNET_DIR}" \
     --endpoint "tcp://127.0.0.1:${TCP_B}" \
     --baud "${BAUD}" \
-    --no-rtscts &
+    --no-rtscts \
+    "${CPNET_EXTRA_ARGS[@]}" &
 CPNET_PID=$!
 
 wait -n "${BRIDGE_PID}" "${CPNET_PID}"
