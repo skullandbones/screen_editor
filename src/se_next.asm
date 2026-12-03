@@ -833,7 +833,10 @@ CONFIG_TOGGLE_LINES:
 	LD A,(CFG_LINES_MODE)
 	XOR 1				; Toggle 0 <-> 1
 	LD (CFG_LINES_MODE),A
+	CALL CTP_UNLOAD_IF_LOADED	; Release Plugin Manager bank
+	CALL INIT_PLUGIN_REGISTRY	; Clear stale plugin slot mappings
 	CALL BUFFER_INIT		; Reallocate Far RAM banks
+	CALL AUTO_LOAD_PLUGIN_MGR	; Reload Plugin Manager if enabled
 	CALL SHOW_CONFIG_SCREEN
 	JP CONFIG_LOOP
 
