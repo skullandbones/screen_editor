@@ -26,11 +26,11 @@ frontends:
 1. **`GIT.PRL`** (16KB Far RAM `DYNAMIC` plugin for `SE.COM`):
    - Interactive pseudo-command-line input box (`git > [ ... ]`) with command
      history and scrollable output viewport.
-   - Support for editing multi-line command bodies and commit messages directly
-     in an editable text buffer (`Ctrl+E`).
+   - Support for editing multi-line commit messages and command text bodies
+     directly in `SE.COM` via `GITMSG.TMP` and Host API `+119` (`Ctrl+E`).
    - Multi-repo switching (`Ctrl+R`) and automatic buffer reload if `checkout`,
      `pull`, or `restore` modifies the currently open file in `SE.COM`.
-2. **`GIT.COM`** (~3–4 KB standalone CP/M transient utility):
+2. **`GIT.COM`** (~3–4 KB standalone CP/M transient utility in `tools/git_cpm`):
    - Direct CCP invocation (`J> GIT STATUS`, `J> GIT COMMIT -M "msg"`,
      `J> GIT CHECKOUT DEV`, `J> GIT SYNC`, `J> GIT @SE_PROJ LOG`) and
      `SUBMIT` build-script integration.
@@ -199,8 +199,8 @@ Triggered automatically after tree-mutating commands (`checkout`, `switch`,
 
 ### 4.3 Hard Safety Invariants
 1. **No Foreign Deletes**: Post-command sync MUST NEVER erase `CONFIG.GIT`,
-   `FILES.GIT`, `SE.COM`, `*.PRL`, `*.OVL`, `PLUGIN.CFG`, or any file not
-   previously tracked under the active `[TAG]`.
+   `FILES.GIT`, `GITMSG.TMP`, `GIT.$$$`, `SE.COM`, `*.PRL`, `*.OVL`,
+   `PLUGIN.CFG`, or any file not previously tracked under the active `[TAG]`.
 2. **Collision Guard**: A repo sync MUST refuse to overwrite a file currently
    owned by another `[TAG]` in `FILES.GIT`.
 3. **Atomic Write Safety**: On CP/M, download to a temporary file (`GIT.$$$`)
@@ -234,6 +234,13 @@ CP/NET-GIT reuses the DRI user-defined CP/NET framing proven in `TERM.PRL`
   HBIOS UART 1 (`TRAMP_HBIOS 0FFF0H`, zero TPA) and resident CP/NET BDOS 66/67.
 
 ### 5.2 Host Security Model (`cpnet_git.py`)
+- **Mandatory Authentication (REQUIRED)**: Authentication is strictly
+  mandatory whenever `--enable-git` is active. Clients MUST authenticate via
+  the shared `FMT=0x80` PAM / auth-file challenge-response handshake
+  (`FNC=0x11` `CHALLENGE` -> `FNC=0x12` `AUTH`, identical to `TERM.PRL`)
+  to obtain a valid session token before invoking `FNC=0x21..0x27`. Any
+  unauthenticated call (except `0x20` `GIT_PROBE`) is rejected with
+  `GIT_ERR_AUTH` (`0x01`), and repeated failures trigger brute-force lockout.
 - **No Shell Execution**: Commands MUST be executed via `subprocess.run(
   ["git", ...], shell=False)` with parsed argv tokens — never `bash -c` or
   `shell=True`.
@@ -242,8 +249,6 @@ CP/NET-GIT reuses the DRI user-defined CP/NET framing proven in `TERM.PRL`
 - **Dangerous Flag Blocking**: Reject `-c` / `--config-env` overrides that
   execute arbitrary host binaries (e.g. `core.sshCommand`, `core.fsmonitor`,
   `core.pager`, `alias.*`, `credential.helper`).
-- **Authentication**: Optionally enforce the existing `TERM.PRL` PAM/challenge
-  handshake (`FNC=0x11`/`0x12`) when `--auth` is enabled on `cpnet_server.py`.
 
 ---
 
@@ -283,11 +288,17 @@ Conforms to `docs/UI_UX_DESIGN.md` (80x24 classic and 120x40 wide layouts).
   - Supports shorthand commands (`status`, `diff`, `add MAIN.ASM`, `commit`,
     `log -n 10 --oneline`, `checkout dev`, `branch`, `push`, `pull`, `sync`,
     `init NEWPROJ`).
-- **Multi-Line Text Body Editing (`Ctrl+E`)**:
-  - Pressing `Ctrl+E` opens an editable multi-line text buffer (for multi-line
-    commit messages, tag annotations, or long command text bodies).
-  - Supports either an in-plugin mini-buffer or delegating to `SE.COM` via
-    temporary file `GITMSG.TMP` (auto-deleted after `GIT_EXEC` completes).
+- **Multi-Line Commit / Command Body Editing (`Ctrl+E` via `SE.COM`)**:
+  - Pressing `Ctrl+E` prepares `GITMSG.TMP` on the active CP/M drive/user
+    (pre-seeded with `# Enter Git commit message` comment lines if absent)
+    and invokes `SE.COM` Host API `+119` (`TRAMP_OPEN_FILE_TARGET`),
+    returning `A = 3` (`EPT_DOC_LOADED`) to open `GITMSG.TMP` directly in
+    `SE.COM`'s native editor.
+  - After editing and saving (`Ctrl+S`), returning to `GIT.PRL` via `Ctrl+P`
+    automatically detects `GITMSG.TMP` (displaying `[Body: GITMSG.TMP]` in
+    the status bar), attaches its contents (stripping `#` comment lines) to
+    `GIT_EXEC` (`-F`), and deletes `GITMSG.TMP` upon successful completion.
+  - `GITMSG.TMP` is unconditionally excluded from repo sync and `FILES.GIT`.
 - **Scrollable Output Viewport (`PgUp` / `PgDn`)**:
   - Stores up to 4 KB of command output in Far RAM BSS for scrolling through
     `git log` and `git diff` results.
@@ -299,14 +310,14 @@ Conforms to `docs/UI_UX_DESIGN.md` (80x24 classic and 120x40 wide layouts).
 
 ### 6.3 Memory Footprint Target
 - **Size Class**: `16K` Far RAM `DYNAMIC` plugin (`~5–7 KB` Z80 code +
-  `~8 KB` BSS for 4 KB output scrollback, 1 KB `CONFIG.GIT`/`FILES.GIT` cache,
-  512 B command history, and 1 KB multi-line body/DMA buffers).
+  `~7 KB` BSS for 4 KB output scrollback, 1 KB `CONFIG.GIT`/`FILES.GIT` cache,
+  512 B command history, auth/session state, and DMA transfer buffers).
 - **Bank 0 TPA Impact**: `0` bytes (runs entirely in Far RAM via `SE.COM`
   trampoline).
 
 ---
 
-## 7. `GIT.COM` Standalone CP/M Command
+## 7. `GIT.COM` Standalone CP/M Command (`tools/git_cpm/`)
 
 For quick terminal workflows and `SUBMIT` automation outside `SE.COM`:
 
@@ -321,7 +332,11 @@ J> GIT INIT MYPROJ
 J> GIT SYNC
 ```
 
+- **Source Location & Build**: `tools/git_cpm/git.asm`, assembled via
+  `make git-com` (`z88dk-z80asm`) to produce `GIT.COM`.
 - **Target Size**: ~3–4 KB transient `.COM` (`ORG 0100H`).
+- **Authentication**: Prompts for Linux username/password (masked input)
+  or reuses an active host auth session token before issuing `GIT_*` RPCs.
 - **Behavior**: Reads `CONFIG.GIT` and `FILES.GIT` from the active CP/M
   drive/user, runs the same pre-sync -> `GIT_EXEC` -> stream output ->
   post-sync cycle over `FMT=0x80`, and returns cleanly to the CP/M CCP.
@@ -348,10 +363,11 @@ and Git execution on the Linux host.
    - Verify with `tests/test_cpnet_git_proto.py` (strict `8.3` filter,
      `CONFIG.GIT` synthesis, `FILES.GIT` generation, collision guard, delta
      sync, and command security allowlist).
-2. **Phase 2 — Standalone `GIT.COM` Utility**:
-   - Implement ~3–4 KB CP/M transient `GIT.COM` (`ORG 0100H`).
-   - Verify on RomWBW Z80 emulator (`init`, `add`, `commit`, `checkout`,
-     `sync`, byte-for-byte fidelity).
+2. **Phase 2 — Standalone `GIT.COM` Utility (`tools/git_cpm/`)**:
+   - Implement ~3–4 KB CP/M transient `tools/git_cpm/git.asm` (`ORG 0100H`)
+     and add `make git-com` build target.
+   - Verify on RomWBW Z80 emulator (mandatory auth, `init`, `add`, `commit`,
+     `checkout`, `sync`, byte-for-byte fidelity).
 3. **Phase 3 — `GIT.PRL` Far RAM Plugin (`SE.COM`)**:
    - Implement `plugins/git.asm` (`16K` Far RAM `DYNAMIC`) and register in
      `plugins/build_plugins.py`.
