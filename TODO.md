@@ -1641,8 +1641,8 @@ have been resolved and archived.
 - **Build Target**: `make se-next-native` (produces `SE.NEX` and `.se`).
 - **Status**: Active / 1 Open (Bug 2.3.22 Open; Bugs 2.3.1, 2.3.3, 2.3.4,
   2.3.5, 2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13, 2.3.14, 2.3.15, 2.3.16, 2.3.17,
-  2.3.18, 2.3.19, 2.3.20, 2.3.21 Resolved; Bugs 2.3.2, 2.3.6, 2.3.7, 2.3.8
-  Rejected).
+  2.3.18, 2.3.19, 2.3.20, 2.3.21, 2.3.23 Resolved; Bugs 2.3.2, 2.3.6, 2.3.7,
+  2.3.8 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.3.1: Dedicated Arrow Keys Mapped to WordStar Diamond Commands**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 1, 10.
@@ -2001,6 +2001,17 @@ have been resolved and archived.
     - *Required Fix*: Update the five stale static tests and add a live
       headless ZEsarUX end-to-end regression suite
       `tests/test_se_nex_regression.py`.
+  - [x] **Bug 2.3.23: `SE.NEX` Loads `HELP.OVL` Instead of `HELPNEXT.OVL`
+    on `Ctrl+K` [FIXED]**:
+    - *Reference*: `src/core/ui_browser.asm`; `src/core/plugin_mgr.asm`;
+      `tests/test_se_nex_regression.py`.
+    - *Issue*: `STR_HELP_OVL_NAME` (`src/core/ui_browser.asm:181`) and
+      `STR_POPUP_HELP_MISS_MSG1` (`src/core/plugin_mgr.asm:4687`) were guarded
+      by `IFDEF TARGET_NEXT_CPM` instead of `IFDEF TARGET_NEXT`, causing
+      `SE.NEX` and `.se` to request CP/M `HELP.OVL` instead of ZX Spectrum Next
+      `HELPNEXT.OVL` when pressing `EXTEND+K` (`Ctrl+K`).
+    - *Resolution*: Changed both guards to `IFDEF TARGET_NEXT` while preserving
+      `SE.COM` and `SE_NEXT.COM` byte-for-byte invariance.
 
 ### 2.4 Profile 4: Linux Native C Profile (`se-linux`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
