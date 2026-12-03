@@ -22,6 +22,11 @@ import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Protocol, Tuple
 
+from .cpnet_term import (
+    CpnetTermService,
+    FMT_EXT_REQ,
+    FMT_EXT_RESP,
+)
 from .serial_driver import DEFAULT_BAUDRATE, DEFAULT_PORT_B, SerialDriver
 
 # DRI CP/NET serial control characters
@@ -803,8 +808,19 @@ class CpnetSerialServer:
         server_id: int = 0x00,
         verbose: bool = False,
         rtscts: bool = True,
+        enable_shell: bool = False,
+        shell_user: Optional[str] = None,
+        shell_auth_file: Optional[str] = None,
+        term_service: Optional[CpnetTermService] = None,
     ) -> None:
         self.bdos = CpnetHostBdos(root_dir=root_dir, server_id=server_id)
+        self.term_service = term_service or CpnetTermService(
+            enabled=enable_shell,
+            server_id=server_id,
+            allowed_user=shell_user,
+            auth_file=shell_auth_file,
+            cwd=root_dir,
+        )
         self._external_transport = transport
         self._endpoint = endpoint
         self._baudrate = baudrate
@@ -844,6 +860,7 @@ class CpnetSerialServer:
         if self._thread is not None:
             self._thread.join(timeout=3.0)
             self._thread = None
+        self.term_service.close_all()
         if self._driver is not None:
             self._driver.close()
             self._driver = None
@@ -863,7 +880,19 @@ class CpnetSerialServer:
             req = recv_packet(self._transport, poll_timeout=0.15)
             if req is None:
                 continue
-            resp = self.bdos.handle_packet(req)
+            if req.fmt == FMT_EXT_REQ:
+                term_pl = self.term_service.handle_payload(
+                    req.sid, req.fnc, req.payload
+                )
+                resp = CpnetPacket(
+                    fmt=FMT_EXT_RESP,
+                    did=req.sid,
+                    sid=self.bdos.server_id,
+                    fnc=req.fnc,
+                    payload=term_pl,
+                )
+            else:
+                resp = self.bdos.handle_packet(req)
             # Brief turnaround gap after recv_packet's final ACK so 1-byte-RDR
             # UARTs (Z180 ASCI1) consume ACK before response ENQ arrives.
             time.sleep(0.004)
@@ -908,6 +937,21 @@ def main() -> int:
         action="store_true",
         help="Disable RTS/CTS (required for direct SC131 Z180 ASCI1).",
     )
+    parser.add_argument(
+        "--enable-shell",
+        action="store_true",
+        help="Enable authenticated FMT=0x80/0x81 CP/NET-TERM remote shell.",
+    )
+    parser.add_argument(
+        "--shell-user",
+        default=None,
+        help="Allowed Linux username for remote shell (default: current user).",
+    )
+    parser.add_argument(
+        "--shell-auth-file",
+        default=None,
+        help="Salted SHA-256 auth file (default: Linux PAM authentication).",
+    )
     args = parser.parse_args()
 
     srv = CpnetSerialServer(
@@ -915,6 +959,9 @@ def main() -> int:
         endpoint=args.endpoint,
         baudrate=args.baud,
         rtscts=not args.no_rtscts,
+        enable_shell=args.enable_shell,
+        shell_user=args.shell_user,
+        shell_auth_file=args.shell_auth_file,
     )
     stop_now = threading.Event()
 

@@ -510,6 +510,30 @@ def main():
                     os.path.join(plugin_dir, "z80asm_100.bin"),
                     os.path.join(plugin_dir, "z80asm_200.bin")], check=True)
 
+    # 18. Build TERM.PRL (8KB Far RAM Authenticated Remote BASH Terminal)
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'term_100.bin')}",
+                    os.path.join(plugin_dir, "term.asm")], check=True)
+
+    term_200_asm = os.path.join(plugin_dir, "term_200.asm")
+    with open(os.path.join(plugin_dir, "term.asm"), "r") as f:
+        src = f.read().replace("ORG\t0100H", "ORG\t0200H")
+    with open(term_200_asm, "w") as f:
+        f.write(src)
+
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'term_200.bin')}",
+                    term_200_asm], check=True)
+    if os.path.exists(term_200_asm):
+        os.remove(term_200_asm)
+
+    subprocess.run([sys.executable, mkprl_bin, "-n", "TERM",
+                    "-o", os.path.join(plugin_dir, "TERM.PRL"),
+                    "--size", "8k", "--far", "--modal",
+                    "--has-about", "--has-config", "--bss", "440",
+                    os.path.join(plugin_dir, "term_100.bin"),
+                    os.path.join(plugin_dir, "term_200.bin")], check=True)
+
     # Clean up temporary binaries
     for tmp in ["rot13_100.bin", "rot13_200.bin",
                 "wordcnt_100.bin", "wordcnt_200.bin",
@@ -527,7 +551,8 @@ def main():
                 "diff_100.bin", "diff_200.bin",
                 "cpnet_100.bin", "cpnet_200.bin",
                 "filemgr_100.bin", "filemgr_200.bin",
-                "z80asm_100.bin", "z80asm_200.bin"]:
+                "z80asm_100.bin", "z80asm_200.bin",
+                "term_100.bin", "term_200.bin"]:
         p = os.path.join(plugin_dir, tmp)
         if os.path.exists(p):
             os.remove(p)
@@ -567,6 +592,7 @@ def main():
     print(f"    - {os.path.join(plugin_dir, 'CPNET.PRL')}")
     print(f"    - {os.path.join(plugin_dir, 'FILEMGR.PRL')}")
     print(f"    - {os.path.join(plugin_dir, 'Z80ASM.PRL')}")
+    print(f"    - {os.path.join(plugin_dir, 'TERM.PRL')}")
 
 if __name__ == "__main__":
     main()

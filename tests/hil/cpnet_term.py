@@ -1,0 +1,591 @@
+"""CP/NET-TERM v1.0 Host Service (DRI Extension Format FMT 0x80 / 0x81).
+
+Provides authenticated remote BASH terminal sessions over the CP/NET 1.2
+serial link without colliding with CP/M or MP/M II BDOS functions (FMT 0x00).
+"""
+
+from __future__ import annotations
+
+import ctypes
+import ctypes.util
+import fcntl
+import getpass
+import hashlib
+import hmac
+import os
+import pty
+import pwd
+import re
+import select
+import signal
+import struct
+import subprocess
+import termios
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Callable, Dict, Optional
+
+FMT_EXT_REQ = 0x80
+FMT_EXT_RESP = 0x81
+
+FNC_TERM_PROBE = 0x10
+FNC_TERM_CHALLENGE = 0x11
+FNC_TERM_AUTH = 0x12
+FNC_TERM_OPEN = 0x13
+FNC_TERM_IO = 0x14
+FNC_TERM_RESIZE = 0x15
+FNC_TERM_CLOSE = 0x16
+
+TERM_OK = 0x00
+TERM_ERR_AUTH = 0x01
+TERM_ERR_LOCKED = 0x02
+TERM_ERR_DISABLED = 0x03
+TERM_ERR_SESSION = 0x04
+TERM_ERR_GENERAL = 0xFF
+
+CAP_ENABLED = 0x01
+CAP_PAM = 0x02
+CAP_AUTH_FILE = 0x04
+
+FLAG_MORE_DATA = 0x01
+FLAG_SHELL_EOF = 0x02
+
+AUTH_MODE_WHITENED_PASS = 0x01
+AUTH_MODE_SHA256_CHAL = 0x02
+
+MAX_RX_CHUNK = 112       # Fits safely in both 256B HBIOS & 128B BDOS 67 DMA
+MAX_RING_BYTES = 32768
+TERM_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,16}$")
+
+
+# -----------------------------------------------------------------------------
+# Linux PAM Verification via ctypes (zero external pip dependencies)
+# -----------------------------------------------------------------------------
+class _PamMessage(ctypes.Structure):
+    _fields_ = [("msg_style", ctypes.c_int), ("msg", ctypes.c_char_p)]
+
+
+class _PamResponse(ctypes.Structure):
+    _fields_ = [("resp", ctypes.c_char_p), ("resp_retcode", ctypes.c_int)]
+
+
+_CONV_FUNC = ctypes.CFUNCTYPE(
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.POINTER(ctypes.POINTER(_PamMessage)),
+    ctypes.POINTER(ctypes.POINTER(_PamResponse)),
+    ctypes.c_void_p,
+)
+
+
+class _PamConv(ctypes.Structure):
+    _fields_ = [("conv", _CONV_FUNC), ("appdata_ptr", ctypes.c_void_p)]
+
+
+def pam_available() -> bool:
+    """Returns True if libpam.so.0 can be loaded on this host."""
+    return ctypes.util.find_library("pam") is not None
+
+
+def verify_pam_password(
+    username: str,
+    password: str,
+    service: str = "login",
+) -> bool:
+    """Authenticates (username, password) via Linux PAM (libpam.so.0)."""
+    pam_path = ctypes.util.find_library("pam")
+    libc_path = ctypes.util.find_library("c")
+    if not pam_path or not libc_path:
+        return False
+    try:
+        libpam = ctypes.CDLL(pam_path)
+        libc = ctypes.CDLL(libc_path)
+    except OSError:
+        return False
+
+    libc.calloc.restype = ctypes.c_void_p
+    libc.calloc.argtypes = [ctypes.c_size_t, ctypes.c_size_t]
+    libc.strdup.restype = ctypes.c_void_p
+    libc.strdup.argtypes = [ctypes.c_char_p]
+
+    libpam.pam_start.argtypes = [
+        ctypes.c_char_p, ctypes.c_char_p,
+        ctypes.POINTER(_PamConv), ctypes.POINTER(ctypes.c_void_p),
+    ]
+    libpam.pam_start.restype = ctypes.c_int
+    libpam.pam_authenticate.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    libpam.pam_authenticate.restype = ctypes.c_int
+    libpam.pam_end.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    libpam.pam_end.restype = ctypes.c_int
+
+    pw_bytes = password.encode("utf-8", errors="ignore")
+
+    def _conv(n_msg, msgs, resp_out, _appdata):
+        arr = libc.calloc(n_msg, ctypes.sizeof(_PamResponse))
+        if not arr:
+            return 19  # PAM_CONV_ERR
+        resp_ptr = ctypes.cast(arr, ctypes.POINTER(_PamResponse))
+        for i in range(n_msg):
+            style = msgs[i].contents.msg_style
+            if style in (1, 2):  # PAM_PROMPT_ECHO_OFF / ECHO_ON
+                dup = libc.strdup(pw_bytes)
+                resp_ptr[i].resp = ctypes.cast(dup, ctypes.c_char_p)
+                resp_ptr[i].resp_retcode = 0
+        resp_out[0] = resp_ptr
+        return 0
+
+    conv_cb = _CONV_FUNC(_conv)
+    conv = _PamConv(conv_cb, None)
+    handle = ctypes.c_void_p()
+    rc = libpam.pam_start(
+        service.encode("ascii"),
+        username.encode("utf-8"),
+        ctypes.byref(conv),
+        ctypes.byref(handle),
+    )
+    if rc != 0:
+        return False
+    try:
+        auth_rc = libpam.pam_authenticate(handle, 0)
+        return auth_rc == 0
+    finally:
+        libpam.pam_end(handle, 0)
+
+
+def create_auth_file_entry(username: str, password: str) -> str:
+    """Formats a salted SHA-256 line 'user:salt_hex:sha256_hex'."""
+    salt = os.urandom(16)
+    digest = hashlib.sha256(salt + password.encode("utf-8")).hexdigest()
+    return f"{username}:{salt.hex()}:{digest}\n"
+
+
+def verify_auth_file(
+    auth_file: str,
+    username: str,
+    password: str,
+) -> bool:
+    """Verifies (username, password) against salted SHA-256 auth file."""
+    if not auth_file or not os.path.isfile(auth_file):
+        return False
+    try:
+        with open(auth_file, "r", encoding="utf-8") as fp:
+            for raw in fp:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                parts = line.split(":")
+                if len(parts) != 3:
+                    continue
+                user, salt_hex, expected_hex = parts
+                if user != username:
+                    continue
+                salt = bytes.fromhex(salt_hex)
+                got = hashlib.sha256(
+                    salt + password.encode("utf-8")
+                ).hexdigest()
+                if hmac.compare_digest(got, expected_hex.lower()):
+                    return True
+    except (OSError, ValueError):
+        return False
+    return False
+
+
+def dewhiten_password(cred: bytes, nonce: bytes) -> str:
+    """Reverses 16-byte nonce XOR whitening on credential bytes."""
+    if not nonce:
+        return ""
+    raw = bytes(b ^ nonce[i % len(nonce)] for i, b in enumerate(cred))
+    return raw.decode("utf-8", errors="ignore")
+
+
+def _set_pty_winsize(fd: int, rows: int, cols: int) -> None:
+    rows = max(12, min(rows, 100))
+    cols = max(40, min(cols, 200))
+    winsz = struct.pack("HHHH", rows, cols, 0, 0)
+    try:
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, winsz)
+    except OSError:
+        pass
+
+
+@dataclass
+class _TermSession:
+    """State for a single CP/NET-TERM authenticated client session."""
+
+    sid: int
+    session_id: int
+    nonce: bytes
+    authenticated: bool = False
+    username: str = ""
+    master_fd: Optional[int] = None
+    proc: Optional[subprocess.Popen] = None
+    rx_buf: bytearray = field(default_factory=bytearray)
+    rx_lock: threading.Lock = field(default_factory=threading.Lock)
+    reader_stop: threading.Event = field(default_factory=threading.Event)
+    reader_thread: Optional[threading.Thread] = None
+    eof: bool = False
+    last_active: float = field(default_factory=time.monotonic)
+
+    def start_pty(
+        self,
+        cols: int,
+        rows: int,
+        term_name: str,
+        shell_cmd: Optional[list[str]] = None,
+        cwd: Optional[str] = None,
+    ) -> bool:
+        """Allocates PTY and spawns interactive shell process."""
+        self.close_pty()
+        master_fd, slave_fd = pty.openpty()
+        _set_pty_winsize(slave_fd, rows, cols)
+        os.set_blocking(master_fd, False)
+
+        env = os.environ.copy()
+        env["TERM"] = term_name if TERM_NAME_RE.match(term_name) else "vt100"
+        env["COLUMNS"] = str(cols)
+        env["LINES"] = str(rows)
+
+        cmd = shell_cmd if shell_cmd else [
+            os.environ.get("SHELL", "/bin/bash"), "-l"
+        ]
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=slave_fd,
+                stdout=slave_fd,
+                stderr=slave_fd,
+                cwd=cwd or os.path.expanduser("~"),
+                env=env,
+                preexec_fn=os.setsid,
+                close_fds=True,
+            )
+        except OSError:
+            os.close(master_fd)
+            os.close(slave_fd)
+            return False
+        os.close(slave_fd)
+
+        self.master_fd = master_fd
+        self.proc = proc
+        self.eof = False
+        self.rx_buf.clear()
+        self.reader_stop.clear()
+        self.reader_thread = threading.Thread(
+            target=self._reader_loop,
+            name=f"CPNET-TERM-PTY-{self.session_id}",
+            daemon=True,
+        )
+        self.reader_thread.start()
+        return True
+
+    def _reader_loop(self) -> None:
+        while not self.reader_stop.is_set() and self.master_fd is not None:
+            fd = self.master_fd
+            try:
+                r, _, _ = select.select([fd], [], [], 0.1)
+            except (OSError, ValueError):
+                self.eof = True
+                break
+            if not r:
+                if self.proc is not None and self.proc.poll() is not None:
+                    self.eof = True
+                    break
+                continue
+            try:
+                chunk = os.read(fd, 1024)
+            except BlockingIOError:
+                continue
+            except OSError:
+                self.eof = True
+                break
+            if not chunk:
+                self.eof = True
+                break
+            with self.rx_lock:
+                space = MAX_RING_BYTES - len(self.rx_buf)
+                if space > 0:
+                    self.rx_buf.extend(chunk[:space])
+
+    def write_input(self, data: bytes) -> None:
+        if not data or self.master_fd is None:
+            return
+        try:
+            os.write(self.master_fd, data)
+        except OSError:
+            self.eof = True
+
+    def read_chunk(self, max_len: int = MAX_RX_CHUNK) -> tuple[bytes, bool]:
+        with self.rx_lock:
+            chunk = bytes(self.rx_buf[:max_len])
+            del self.rx_buf[:len(chunk)]
+            more = len(self.rx_buf) > 0
+        return chunk, more
+
+    def resize(self, cols: int, rows: int) -> None:
+        if self.master_fd is not None:
+            _set_pty_winsize(self.master_fd, rows, cols)
+        if self.proc is not None and self.proc.poll() is None:
+            try:
+                os.killpg(os.getpgid(self.proc.pid), signal.SIGWINCH)
+            except OSError:
+                pass
+
+    def close_pty(self) -> None:
+        self.reader_stop.set()
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                try:
+                    os.killpg(os.getpgid(self.proc.pid), signal.SIGHUP)
+                except OSError:
+                    pass
+                try:
+                    self.proc.wait(timeout=1.0)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(os.getpgid(self.proc.pid), signal.SIGKILL)
+                    except OSError:
+                        pass
+            self.proc = None
+        if self.master_fd is not None:
+            try:
+                os.close(self.master_fd)
+            except OSError:
+                pass
+            self.master_fd = None
+        if self.reader_thread is not None:
+            self.reader_thread.join(timeout=1.0)
+            self.reader_thread = None
+        self.eof = True
+
+
+class CpnetTermService:
+    """Handles DRI FMT=0x80/0x81 CP/NET-TERM v1.0 remote shell RPCs."""
+
+    def __init__(
+        self,
+        enabled: bool = False,
+        server_id: int = 0x00,
+        allowed_user: Optional[str] = None,
+        auth_file: Optional[str] = None,
+        auth_verifier: Optional[Callable[[str, str], bool]] = None,
+        shell_cmd: Optional[list[str]] = None,
+        cwd: Optional[str] = None,
+        fail_delay_s: float = 1.5,
+        lockout_s: float = 30.0,
+        max_failures: int = 3,
+    ) -> None:
+        self.enabled = enabled
+        self.server_id = server_id & 0xFF
+        self.allowed_user = allowed_user or getpass.getuser()
+        self.auth_file = auth_file
+        self._auth_verifier = auth_verifier
+        self._shell_cmd = shell_cmd
+        self._cwd = cwd
+        self._fail_delay_s = fail_delay_s
+        self._lockout_s = lockout_s
+        self._max_failures = max_failures
+
+        self._sessions: Dict[int, _TermSession] = {}
+        self._fail_counts: Dict[int, int] = {}
+        self._lock_until: Dict[int, float] = {}
+        self._next_sess_id = 1
+
+    def close_all(self) -> None:
+        """Terminates all active PTY sessions cleanly."""
+        for sess in list(self._sessions.values()):
+            sess.close_pty()
+        self._sessions.clear()
+
+    def _caps_byte(self) -> int:
+        if not self.enabled:
+            return 0
+        caps = CAP_ENABLED
+        if self.auth_file:
+            caps |= CAP_AUTH_FILE
+        elif pam_available() or self._auth_verifier is not None:
+            caps |= CAP_PAM
+        return caps
+
+    def handle_payload(self, sid: int, fnc: int, payload: bytes) -> bytes:
+        """Processes a FMT=0x80 terminal request and returns response bytes."""
+        if fnc == FNC_TERM_PROBE:
+            return bytes([
+                TERM_OK, ord("T"), ord("M"), 0x01, 0x00, self._caps_byte()
+            ])
+
+        if not self.enabled:
+            return bytes([TERM_ERR_DISABLED])
+
+        if fnc == FNC_TERM_CHALLENGE:
+            return self._handle_challenge(sid)
+        if fnc == FNC_TERM_AUTH:
+            return self._handle_auth(sid, payload)
+        if fnc == FNC_TERM_OPEN:
+            return self._handle_open(sid, payload)
+        if fnc == FNC_TERM_IO:
+            return self._handle_io(sid, payload)
+        if fnc == FNC_TERM_RESIZE:
+            return self._handle_resize(sid, payload)
+        if fnc == FNC_TERM_CLOSE:
+            return self._handle_close(sid, payload)
+        return bytes([TERM_ERR_GENERAL])
+
+    def _check_lockout(self, sid: int) -> int:
+        until = self._lock_until.get(sid, 0.0)
+        rem = until - time.monotonic()
+        if rem > 0:
+            return max(1, min(255, int(rem + 0.99)))
+        return 0
+
+    def _verify_credentials(self, username: str, password: str) -> bool:
+        if not username or username == "root":
+            return False
+        if username != self.allowed_user:
+            return False
+        try:
+            if pwd.getpwnam(username).pw_uid == 0:
+                return False
+        except KeyError:
+            if self._auth_verifier is None and not self.auth_file:
+                return False
+
+        if self._auth_verifier is not None:
+            return bool(self._auth_verifier(username, password))
+        if self.auth_file:
+            return verify_auth_file(self.auth_file, username, password)
+        return verify_pam_password(username, password)
+
+    def _handle_challenge(self, sid: int) -> bytes:
+        rem = self._check_lockout(sid)
+        if rem > 0:
+            return bytes([TERM_ERR_LOCKED, rem])
+
+        # Clean up any prior session for this client SID
+        old = self._sessions.pop(sid, None)
+        if old is not None:
+            old.close_pty()
+
+        sess_id = self._next_sess_id
+        self._next_sess_id = (self._next_sess_id % 250) + 1
+        nonce = os.urandom(16)
+        self._sessions[sid] = _TermSession(
+            sid=sid, session_id=sess_id, nonce=nonce
+        )
+        return bytes([TERM_OK, sess_id]) + nonce
+
+    def _handle_auth(self, sid: int, payload: bytes) -> bytes:
+        rem = self._check_lockout(sid)
+        if rem > 0:
+            return bytes([TERM_ERR_LOCKED, rem])
+
+        if len(payload) < 4:
+            return bytes([TERM_ERR_AUTH, 0])
+        sess_id = payload[0]
+        mode = payload[1]
+        ulen = payload[2]
+        if len(payload) < 4 + ulen:
+            return bytes([TERM_ERR_AUTH, 0])
+        user = payload[3:3 + ulen].decode("utf-8", errors="ignore")
+        clen = payload[3 + ulen]
+        cred = payload[4 + ulen:4 + ulen + clen]
+
+        sess = self._sessions.get(sid)
+        if sess is None or sess.session_id != sess_id:
+            return bytes([TERM_ERR_SESSION, 0])
+
+        ok = False
+        if mode == AUTH_MODE_WHITENED_PASS:
+            password = dewhiten_password(cred, sess.nonce)
+            ok = self._verify_credentials(user, password)
+
+        if ok:
+            sess.authenticated = True
+            sess.username = user
+            sess.last_active = time.monotonic()
+            self._fail_counts[sid] = 0
+            self._lock_until.pop(sid, None)
+            print(f"[+] [CP/NET-TERM] Authenticated user '{user}' "
+                  f"(sid=0x{sid:02X}, sess={sess_id}).", flush=True)
+            return bytes([TERM_OK, 0])
+
+        fails = self._fail_counts.get(sid, 0) + 1
+        self._fail_counts[sid] = fails
+        if self._fail_delay_s > 0:
+            time.sleep(self._fail_delay_s)
+        if fails >= self._max_failures:
+            self._lock_until[sid] = time.monotonic() + self._lockout_s
+            self._fail_counts[sid] = 0
+            lock_sec = max(1, min(255, int(self._lockout_s)))
+            print(f"[-] [CP/NET-TERM] Auth locked for sid=0x{sid:02X} "
+                  f"({lock_sec}s).", flush=True)
+            return bytes([TERM_ERR_LOCKED, lock_sec])
+        return bytes([TERM_ERR_AUTH, 0])
+
+    def _get_authed_session(
+        self, sid: int, payload: bytes
+    ) -> Optional[_TermSession]:
+        if not payload:
+            return None
+        sess = self._sessions.get(sid)
+        if sess is None or not sess.authenticated:
+            return None
+        if sess.session_id != payload[0]:
+            return None
+        sess.last_active = time.monotonic()
+        return sess
+
+    def _handle_open(self, sid: int, payload: bytes) -> bytes:
+        sess = self._get_authed_session(sid, payload)
+        if sess is None or len(payload) < 4:
+            return bytes([TERM_ERR_SESSION])
+        cols = payload[1]
+        rows = payload[2]
+        tlen = payload[3]
+        term_name = payload[4:4 + tlen].decode("ascii", errors="ignore")
+        if not term_name:
+            term_name = "vt100"
+        ok = sess.start_pty(
+            cols=cols,
+            rows=rows,
+            term_name=term_name,
+            shell_cmd=self._shell_cmd,
+            cwd=self._cwd,
+        )
+        if not ok:
+            return bytes([TERM_ERR_GENERAL])
+        print(f"[+] [CP/NET-TERM] Opened PTY ({cols}x{rows}, {term_name}) "
+              f"for '{sess.username}'.", flush=True)
+        return bytes([TERM_OK])
+
+    def _handle_io(self, sid: int, payload: bytes) -> bytes:
+        sess = self._get_authed_session(sid, payload)
+        if sess is None or len(payload) < 2:
+            return bytes([TERM_ERR_SESSION, 0, 0])
+        tx_len = payload[1]
+        tx_bytes = payload[2:2 + tx_len]
+        if tx_bytes:
+            sess.write_input(tx_bytes)
+
+        rx_chunk, more = sess.read_chunk(MAX_RX_CHUNK)
+        flags = 0
+        if more:
+            flags |= FLAG_MORE_DATA
+        if sess.eof and not rx_chunk and not more:
+            flags |= FLAG_SHELL_EOF
+        return bytes([TERM_OK, flags, len(rx_chunk)]) + rx_chunk
+
+    def _handle_resize(self, sid: int, payload: bytes) -> bytes:
+        sess = self._get_authed_session(sid, payload)
+        if sess is None or len(payload) < 3:
+            return bytes([TERM_ERR_SESSION])
+        sess.resize(cols=payload[1], rows=payload[2])
+        return bytes([TERM_OK])
+
+    def _handle_close(self, sid: int, payload: bytes) -> bytes:
+        sess = self._sessions.pop(sid, None)
+        if sess is not None:
+            sess.close_pty()
+            print(f"[+] [CP/NET-TERM] Closed session {sess.session_id}.",
+                  flush=True)
+        return bytes([TERM_OK])
