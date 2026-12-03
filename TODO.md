@@ -1639,9 +1639,9 @@ have been resolved and archived.
   tile/text layer (80x25 / 80x32), NextRegs MMU 8KB SRAM banking (1MB/2MB),
   NextZXOS filesystem API (`RST 08h`).
 - **Build Target**: `make se-next-native` (produces `SE.NEX` and `.se`).
-- **Status**: Active / 4 Open (Bugs 2.3.19, 2.3.20, 2.3.21, 2.3.22 Open; Bugs
-  2.3.1, 2.3.3, 2.3.4, 2.3.5, 2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13, 2.3.14,
-  2.3.15, 2.3.16, 2.3.17, 2.3.18 Resolved; Bugs 2.3.2, 2.3.6, 2.3.7, 2.3.8
+- **Status**: Active / 3 Open (Bugs 2.3.20, 2.3.21, 2.3.22 Open; Bugs 2.3.1,
+  2.3.3, 2.3.4, 2.3.5, 2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13, 2.3.14, 2.3.15,
+  2.3.16, 2.3.17, 2.3.18, 2.3.19 Resolved; Bugs 2.3.2, 2.3.6, 2.3.7, 2.3.8
   Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.3.1: Dedicated Arrow Keys Mapped to WordStar Diamond Commands**:
@@ -1934,21 +1934,25 @@ have been resolved and archived.
       (`D != 0 && E != 0`) + `'a'..'z'` to `0x01..0x1A` (`Ctrl+A..Z`), and
       implemented `KEY_CODE_CAPSLOCK` (`Caps+2`) toggling `NEXT_CAPS_LOCK_FLAG`
       for letter keys. Verified via `tests/test_bug_2_3_1.py` and build.
-  - [ ] **Bug 2.3.19: `hal_next_storage.asm` Broken Random Seek, Clobbered
-    Handle, Wrong `F_UNLINK` Opcode, and Broken Directory Listing**:
+  - [x] **Bug 2.3.19: `hal_next_storage.asm` Broken Random Seek, Clobbered
+    Handle, Wrong `F_UNLINK` Opcode, and Broken Directory Listing [FIXED]**:
     - *Reference*: `src/hal/next_native/hal_next_storage.asm`;
       `docs/UI_UX_DESIGN.md` Section 7.5–7.9.
-    - *Issue*: `ESX_SYS_F_UNLINK` uses `160` (`F_GETPOS`) instead of `173`
-      (`0xAD`). `NATIVE_SEEK_RANDOM` shifts with `RLCA` instead of `RRCA` and
-      clobbers file handle `A` before `F_SEEK`, `F_READ`, and `F_WRITE`,
-      breaking all BDOS 33/34 file saves. `NBDOS_COMPUTE_SIZE` clobbers `DE`
-      with the FCB pointer. `NBDOS_SEARCH_FIRST` / `NBDOS_SEARCH_NEXT` check
-      `B|C` instead of `A` for `F_READDIR` EOF, read filenames at `+9` instead
-      of `+1`, and fail to reload `NEXT_DIR_HANDLE` when skipping directories.
-    - *Required Fix*: Correct `F_UNLINK` (`0xAD`), fix `NATIVE_SEEK_RANDOM`
-      `RRCA` shifts and handle preservation, pad short random reads with
-      `0x1A`, fix `NBDOS_COMPUTE_SIZE` stack ordering, and fix `F_READDIR`
-      EOF, `+1` filename parsing, handle reload, and wildcard matching.
+    - *Issue*: `ESX_SYS_F_UNLINK` used `160` (`F_GETPOS`) instead of `173`
+      (`0xAD`). `NBDOS_OPEN_FILE` opened files with `FA_WRITE`, truncating
+      existing files under ZEsarUX ESXDOS. `NATIVE_SEEK_RANDOM` shifted with
+      `RLCA` instead of `RRCA` and clobbered handle `A` before `F_SEEK`,
+      `F_READ`, and `F_WRITE`. `NBDOS_COMPUTE_SIZE` clobbered `DE` with the
+      FCB pointer. `NBDOS_SEARCH_FIRST`/`NBDOS_SEARCH_NEXT` checked `B|C`
+      instead of `A` for EOF, read filenames at `+9` instead of `+1`, and
+      failed to reload `NEXT_DIR_HANDLE` when skipping entries.
+    - *Resolution*: Fixed `ESX_SYS_F_UNLINK` (`0xAD`), switched
+      `NBDOS_OPEN_FILE` to read-only `ESX_MODE_READ | ESX_MODE_OPEN_EXIST`,
+      fixed `NATIVE_SEEK_RANDOM` `SRL A` shifts and handle preservation across
+      `F_SEEK`/`F_READ`/`F_WRITE`, added trailing `0x1A` read padding and write
+      trimming, fixed `NBDOS_COMPUTE_SIZE` stack ordering, and fixed
+      `F_READDIR` EOF, `+1` filename parsing, handle reload, and FCB wildcard
+      matching. Verified live directory listing and `2.TXT` load in ZEsarUX.
   - [ ] **Bug 2.3.20: `hal_next_memory.asm` Inverted `NEXT_MEM_DETECT`, Slot 1
     Conflict, 8KB Boundary Crossing, and Hardcoded 32K Limit**:
     - *Reference*: `src/hal/next_native/hal_next_memory.asm`;
