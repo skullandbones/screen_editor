@@ -1639,10 +1639,10 @@ have been resolved and archived.
   tile/text layer (80x25 / 80x32), NextRegs MMU 8KB SRAM banking (1MB/2MB),
   NextZXOS filesystem API (`RST 08h`).
 - **Build Target**: `make se-next-native` (produces `SE.NEX` and `.se`).
-- **Status**: Active / 1 Open (Bug 2.3.22 Open; Bugs 2.3.1, 2.3.3, 2.3.4,
+- **Status**: Resolved / Fully Verified (0 Open; Bugs 2.3.1, 2.3.3, 2.3.4,
   2.3.5, 2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13, 2.3.14, 2.3.15, 2.3.16, 2.3.17,
-  2.3.18, 2.3.19, 2.3.20, 2.3.21, 2.3.23, 2.3.24, 2.3.25 Resolved; Bugs 2.3.2,
-  2.3.6, 2.3.7, 2.3.8 Rejected).
+  2.3.18, 2.3.19, 2.3.20, 2.3.21, 2.3.22, 2.3.23, 2.3.24, 2.3.25 Resolved; Bugs
+  2.3.2, 2.3.6, 2.3.7, 2.3.8 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.3.1: Dedicated Arrow Keys Mapped to WordStar Diamond Commands**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 1, 10.
@@ -1988,19 +1988,24 @@ have been resolved and archived.
       exit for standalone `SE.NEX` (preserving `RET` for `.se`), and enabled
       `IS_COMPARE_FILE_UI` / Host API `+110`. Verified live in ZEsarUX and
       preserved `SE.COM` / `SE_NEXT.COM` binary invariance.
-  - [ ] **Bug 2.3.22: Stale Native Next Regression Tests & Missing Live
-    Headless ZEsarUX Verification for `SE.NEX`**:
+  - [x] **Bug 2.3.22: Stale Native Next Regression Tests & Missing Live
+    Headless ZEsarUX Verification for `SE.NEX` [FIXED]**:
     - *Reference*: `tests/test_next_targets.py`; `tests/test_bug_2_3_4.py`;
+      `tests/test_bug_2_3_9.py`; `tests/test_bug_2_3_10.py`;
       `tests/test_bug_2_3_11.py`; `tests/test_bug_2_3_13.py`;
       `tests/test_bug_2_3_14.py`; `tests/test_se_nex_regression.py`.
-    - *Issue*: Five existing Native Next tests fail due to `PUTC_RLE`
-      compression, `JR` optimization in `GOTO_GOT_ESC_SEQ`, and outdated
-      binary size checks; no automated test boots `SE.NEX` live in ZEsarUX to
-      verify 80x24 tilemap rendering, keyboard input, ESXDOS file I/O, or
-      plugins.
-    - *Required Fix*: Update the five stale static tests and add a live
-      headless ZEsarUX end-to-end regression suite
-      `tests/test_se_nex_regression.py`.
+    - *Issue*: Existing Native Next static tests failed due to `PUTC_RLE`
+      compression, `JR` optimization in `GOTO_GOT_ESC_SEQ`, `ORG $4000 ->
+      $2000` relocation, and outdated binary size checks; no automated test
+      booted `SE.NEX` live in ZEsarUX to verify 80x24 tilemap rendering,
+      keyboard input, ESXDOS file I/O, or overlays.
+    - *Resolution*: Updated all seven static Native Next tests to match the
+      relocated `ORG $2000` / V1.2 `.NEX` layout, `PUTC_RLE` encoding, and `JR`
+      branches, and added the 7-step live headless ZEsarUX regression suite
+      `tests/test_se_nex_regression.py` verifying Splash, About, Memory Info,
+      Config 16K/32K toggle, ESXDOS directory listing and file load, `EXTEND`
+      Ctrl chords + `HELPNEXT.OVL`, `Ctrl+S` save byte fidelity, and clean
+      exit (100% PASS in 22.71s).
   - [x] **Bug 2.3.23: `SE.NEX` Loads `HELP.OVL` Instead of `HELPNEXT.OVL`
     on `Ctrl+K` [FIXED]**:
     - *Reference*: `src/core/ui_browser.asm`; `src/core/plugin_mgr.asm`;

@@ -73,8 +73,8 @@ def test_bug_2_3_10():
     with open(BIN_NEX, "rb") as f:
         data_nex = f.read()
 
-    # ORG $4000
-    offset_nex = join_ok_nex - 0x4000
+    # ORG $2000
+    offset_nex = join_ok_nex - 0x2000
     slice_nex = data_nex[offset_nex : offset_nex + 32]
 
     chk_call_nex = bytes([0xCD, chk_nex & 0xFF, (chk_nex >> 8) & 0xFF])

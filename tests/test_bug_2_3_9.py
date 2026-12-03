@@ -69,8 +69,8 @@ def test_bug_2_3_9():
     with open(BIN_NEX, "rb") as f:
         data_nex = f.read()
 
-    # SE_NEX.BIN starts at ORG $4000
-    offset_nex = csi_done_nex - 0x4000
+    # SE_NEX.BIN starts at ORG $2000
+    offset_nex = csi_done_nex - 0x2000
     expected_jp_nex = bytes(
         [0xC3, drain_nex & 0xFF, (drain_nex >> 8) & 0xFF]
     )
@@ -79,7 +79,7 @@ def test_bug_2_3_9():
         f"DRAIN_REMAINING_CSI (0x{drain_nex:04X})"
     )
 
-    drain_off_nex = drain_nex - 0x4000
+    drain_off_nex = drain_nex - 0x2000
     drain_bytes_nex = data_nex[drain_off_nex : drain_off_nex + 32]
     assert 0x40 in drain_bytes_nex and 0x7F in drain_bytes_nex, (
         "SE_NEX DRAIN_REMAINING_CSI missing 0x40/0x7F boundary checks"

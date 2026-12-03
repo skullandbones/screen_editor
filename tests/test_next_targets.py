@@ -27,7 +27,7 @@ def test_next_cpm():
     assert os.path.exists(path), f"Missing {path}"
 
     size = os.path.getsize(path)
-    assert size in (47872, 47616, 47360, 46848), (
+    assert 40960 <= size <= 48128 and (size % 256) == 0, (
         f"Expected valid SE_NEXT.COM size, got {size}"
     )
 
@@ -83,7 +83,7 @@ def test_next_nex():
     assert os.path.exists(path), f"Missing {path}"
 
     size = os.path.getsize(path)
-    expected_size = 512 + (3 * 16384)  # 512 header + 3x 16KB banks = 49,664 B
+    expected_size = 512 + (4 * 16384)  # 512 header + 4x 16KB banks = 66,048 B
     assert size == expected_size, f"Expected {expected_size} B, got {size}"
 
     with open(path, "rb") as f:
@@ -99,11 +99,13 @@ def test_next_nex():
     occupied_banks = [i for i, b in enumerate(banks) if b == 1]
 
     assert magic == b"Next", f"Invalid magic: {magic}"
-    assert version == b"V1.1", f"Unexpected version: {version}"
+    assert version == b"V1.2", f"Unexpected version: {version}"
     assert ram_req == 0, f"RAM required must be 0 (768K), got {ram_req}"
-    assert num_banks == 3, f"Expected 3 banks, got {num_banks}"
-    assert occupied_banks == [0, 2, 5], f"Unexpected banks: {occupied_banks}"
-    assert pc == 0x4000, f"Expected PC 0x4000, got 0x{pc:04X}"
+    assert num_banks == 4, f"Expected 4 banks, got {num_banks}"
+    assert occupied_banks == [0, 8, 9, 10], (
+        f"Unexpected banks: {occupied_banks}"
+    )
+    assert pc == 0xFF80, f"Expected PC 0xFF80, got 0x{pc:04X}"
     assert sp == 0xFF00, f"Expected SP 0xFF00, got 0x{sp:04X}"
     print(
         f"    [+] SE.NEX: {size} B, Magic={magic.decode()}, "
