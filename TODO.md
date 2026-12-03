@@ -1639,9 +1639,10 @@ have been resolved and archived.
   tile/text layer (80x25 / 80x32), NextRegs MMU 8KB SRAM banking (1MB/2MB),
   NextZXOS filesystem API (`RST 08h`).
 - **Build Target**: `make se-next-native` (produces `SE.NEX` and `.se`).
-- **Status**: Resolved / Fully Verified (Bugs 2.3.1, 2.3.3, 2.3.4, 2.3.5,
-  2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13, 2.3.14, 2.3.15 Resolved; Bugs 2.3.2,
-  2.3.6, 2.3.7, 2.3.8 Rejected).
+- **Status**: Active / 7 Open (Bugs 2.3.16, 2.3.17, 2.3.18, 2.3.19, 2.3.20,
+  2.3.21, 2.3.22 Open; Bugs 2.3.1, 2.3.3, 2.3.4, 2.3.5, 2.3.9, 2.3.10, 2.3.11,
+  2.3.12, 2.3.13, 2.3.14, 2.3.15 Resolved; Bugs 2.3.2, 2.3.6, 2.3.7, 2.3.8
+  Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.3.1: Dedicated Arrow Keys Mapped to WordStar Diamond Commands**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 1, 10.
@@ -1886,6 +1887,106 @@ have been resolved and archived.
       `COPY_SLOTS_BUF` onto `ACTIVE_LINE_BUF`; and defined `FAR_BDOS_DMA`,
       `FAR_BDOS_FCB`, and `FAR_IO_BUF` onto `LINE_STORAGE`. Both `SE.NEX` and
       `.se` build cleanly. Verified via `make se-next-native`.
+  - [ ] **Bug 2.3.16: `SE.NEX` Memory Map Overlaps ULA Screen RAM (`$4000`)
+    and Overflows 64KB (`BSS_END = $11000`)**:
+    - *Reference*: `src/se_next.asm`; `Makefile`; `tools/build_nex.py`.
+    - *Issue*: `SE.NEX` assembles at `ORG $4000` (Bank 5, live ZX Spectrum ULA
+      screen RAM `$4000..$5AFF`), causing Z80 machine code to render as raw
+      pixel garbage on startup. Furthermore, `SE_NEX.BIN` is `48,128` bytes
+      (`$4000..$FC00`), pushing `LINE_STORAGE` (`$FC00..$11000`) past `$FFFF`
+      into read-only ROM (`$0000..$0FFF`), and `hal_next_storage.asm` /
+      `hal_next_memory.asm` reside inside `$2000..$3FFF` on `.se` where DivMMC
+      overlays RAM during `RST 08h`.
+    - *Required Fix*: Sync `src/se_next.asm` code/BSS deduplication with
+      `src/se_next_cpm.asm`, assemble `SE.NEX` at `ORG $2000` packed into
+      clean `.NEX` SRAM banks (`8, 9, 10` + Bank 0 entry stub at `$FF80`
+      mapping `NextReg 0x51..0x56 = 16..21` and jumping to `$2000`) so Bank 5
+      is 100% free for hardware tilemap VRAM and `BSS_END < $F000`, and place
+      `hal_next_storage.asm` and `hal_next_memory.asm` at `>= $8000`.
+  - [ ] **Bug 2.3.17: `hal_next_console.asm` Renders via 32-Column Sinclair
+    ROM (`RST 10h`) Instead of Native 80x24 Hardware Tilemap**:
+    - *Reference*: `src/hal/next_native/hal_next_console.asm`;
+      `docs/UI_UX_DESIGN.md` Section 2.1, 4.3, 7.2.
+    - *Issue*: `NATIVE_CONOUT` routes output through 32-column Sinclair ROM
+      `RST 10H`, clamps `ACO_CMD_LOCATE` to column `0..31`, relies on
+      uninitialized Sinclair sysvars (`05C88H`/`05C8CH`), and ignores cursor
+      visibility sequences (`ESC [ ? 25 l/h`), making 80x24 output unreadable.
+    - *Required Fix*: Implement a native ZX Spectrum Next 80x24 Hardware
+      Tilemap Text Mode driver (`NextReg 0x68 = 0x80`, `NextReg 0x6B = 0xC9`,
+      Bank 5 page 10 tilemap + 8x8 ASCII font via Slot 0 aperture) with full
+      80x24 ANSI decoding, inverse-video attributes, software block cursor
+      rendering, and row-23 col-79 scroll protection.
+  - [ ] **Bug 2.3.18: `hal_next_keyboard.asm` Missing `EXTEND` (`Ctrl+A..Z`)
+    Chords and `CAPS LOCK` Support**:
+    - *Reference*: `src/hal/next_native/hal_next_keyboard.asm`;
+      `docs/UI_UX_DESIGN.md` Section 10.4.
+    - *Issue*: `HAL_KEYBOARD_GETKEY` checks Symbol Shift before Caps Shift and
+      ignores simultaneous `Caps Shift + Symbol Shift` (`EXTEND`), making all
+      `Ctrl+A..Z` chords (`Ctrl+S`, `Ctrl+O`, `Ctrl+K`, `Ctrl+F`, `Ctrl+G`,
+      `Ctrl+T`, `Ctrl+L`, `Ctrl+B`, `Ctrl+D`, `Ctrl+P`, etc.) unreachable.
+      Additionally, `Caps+2` (`CAPS LOCK`) emits `'2'` instead of toggling
+      uppercase lock.
+    - *Required Fix*: Decode simultaneous `Caps + Symbol` (`EXTEND`) + `A..Z`
+      to `0x01..0x1A`, preserve existing `KEY_TABLE_CAPS` and
+      `KEY_TABLE_SYMBOL` bindings, and implement `Caps+2` Caps Lock toggle.
+  - [ ] **Bug 2.3.19: `hal_next_storage.asm` Broken Random Seek, Clobbered
+    Handle, Wrong `F_UNLINK` Opcode, and Broken Directory Listing**:
+    - *Reference*: `src/hal/next_native/hal_next_storage.asm`;
+      `docs/UI_UX_DESIGN.md` Section 7.5–7.9.
+    - *Issue*: `ESX_SYS_F_UNLINK` uses `160` (`F_GETPOS`) instead of `173`
+      (`0xAD`). `NATIVE_SEEK_RANDOM` shifts with `RLCA` instead of `RRCA` and
+      clobbers file handle `A` before `F_SEEK`, `F_READ`, and `F_WRITE`,
+      breaking all BDOS 33/34 file saves. `NBDOS_COMPUTE_SIZE` clobbers `DE`
+      with the FCB pointer. `NBDOS_SEARCH_FIRST` / `NBDOS_SEARCH_NEXT` check
+      `B|C` instead of `A` for `F_READDIR` EOF, read filenames at `+9` instead
+      of `+1`, and fail to reload `NEXT_DIR_HANDLE` when skipping directories.
+    - *Required Fix*: Correct `F_UNLINK` (`0xAD`), fix `NATIVE_SEEK_RANDOM`
+      `RRCA` shifts and handle preservation, pad short random reads with
+      `0x1A`, fix `NBDOS_COMPUTE_SIZE` stack ordering, and fix `F_READDIR`
+      EOF, `+1` filename parsing, handle reload, and wildcard matching.
+  - [ ] **Bug 2.3.20: `hal_next_memory.asm` Inverted `NEXT_MEM_DETECT`, Slot 1
+    Conflict, 8KB Boundary Crossing, and Hardcoded 32K Limit**:
+    - *Reference*: `src/hal/next_native/hal_next_memory.asm`;
+      `src/se_next.asm`.
+    - *Issue*: `NEXT_MEM_DETECT` returns `Z=1` on `0x00`/`0xFF`.
+      `NEXT_SYSBNKCPY` maps Far RAM into Slot 1 (`$2000..$3FFF`), colliding
+      with `ORG $2000` code, and does not split copies crossing an 8KB page
+      boundary. `NEXT_MEM_INIT` hardcodes `32K` regardless of `CFG_LINES_MODE`,
+      and `CONFIG_TOGGLE_LINES` does not unload/reload `PLUGIN.PRL` around
+      `BUFFER_INIT`.
+    - *Required Fix*: Fix `NEXT_MEM_DETECT` zero flag, map Far RAM via Slot 0
+      (`NextReg 0x50`) with 8KB boundary splitting, honor `CFG_LINES_MODE`
+      (`16K`/`32K`) in `NEXT_MEM_INIT`, and manage `PLUGIN.PRL` lifecycle in
+      `CONFIG_TOGGLE_LINES`.
+  - [ ] **Bug 2.3.21: `SE.NEX` Config, Memory Screen, Exit, and Host API
+    v1.3.0 Parity Drift**:
+    - *Reference*: `src/se_next.asm`; `src/core/plugin_mgr.asm`;
+      `src/core/plugin_tramp.asm`; `docs/UI_UX_DESIGN.md`.
+    - *Issue*: `SE.NEX` displays RomWBW RAM Drive wording on Config, dispatches
+      dead key `'2'` (`CONFIG_TOGGLE_RAMDRIVE`), displays `SE.COM` titles on
+      Memory Info and Exit, ignores `CFG_LINES_MODE` in `PRINT_MEM_BANK_ROW`,
+      crashes on standalone `EXIT_PROGRAM` `RET` (empty `$FF00` stack),
+      omits `Ctrl+A..Z` normalization in `SPLASH_LOOP`, duplicates
+      `RENDER_STATUS_BAR` in `AUTO_LOAD_RENDER`, and stubs Host API `+110`
+      (`TRAMP_COMPARE_PLUGIN_UI`).
+    - *Required Fix*: Align Config/Memory/Exit strings and behavior with
+      `TARGET_NEXT_NATIVE`, perform clean soft-reset exit on standalone
+      `SE.NEX` (preserving `RET` for `.se`), enable `IS_COMPARE_FILE_UI` /
+      Host API `+110`, remove duplicate status bar render, and normalize
+      `SPLASH_LOOP` control keys.
+  - [ ] **Bug 2.3.22: Stale Native Next Regression Tests & Missing Live
+    Headless ZEsarUX Verification for `SE.NEX`**:
+    - *Reference*: `tests/test_next_targets.py`; `tests/test_bug_2_3_4.py`;
+      `tests/test_bug_2_3_11.py`; `tests/test_bug_2_3_13.py`;
+      `tests/test_bug_2_3_14.py`; `tests/test_se_nex_regression.py`.
+    - *Issue*: Five existing Native Next tests fail due to `PUTC_RLE`
+      compression, `JR` optimization in `GOTO_GOT_ESC_SEQ`, and outdated
+      binary size checks; no automated test boots `SE.NEX` live in ZEsarUX to
+      verify 80x24 tilemap rendering, keyboard input, ESXDOS file I/O, or
+      plugins.
+    - *Required Fix*: Update the five stale static tests and add a live
+      headless ZEsarUX end-to-end regression suite
+      `tests/test_se_nex_regression.py`.
 
 ### 2.4 Profile 4: Linux Native C Profile (`se-linux`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
