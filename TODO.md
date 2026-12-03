@@ -880,6 +880,52 @@ have been resolved and archived.
       exact 60-column alignment across all 11 modal rows on the RomWBW Z80
       emulator via `tests/test_z80asm_cpm.py`.
 
+  - [x] **Bug 2.1.45: `FILEMGR.PRL` `GET_FAR_PTRS` Clobbers `HL`, Corrupting
+    Destination CP/M Drive (`J:`) on `CPNET:` / VFS / CP/M File Copy
+    [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `FILEMGR.PRL`.
+    - *Reference*: `plugins/filemgr.asm` (`GET_FAR_PTRS`, `BDOS_LOCAL_FCB`,
+      `VFS_COPY_TO_CPM`, `CPM_COPY_TO_CPNET`, `CPNET_RENAME_FILE`).
+    - *Symptom*: Copying `HELLO.ASM` from `CPNET:` to `J0:` inside
+      `FILEMGR.PRL` failed to create `J:HELLO.ASM` and corrupted the active
+      CP/M drive's directory (`J:`) with wildcard entries, requiring
+      `CLRDIR J:` to recreate a clean filesystem.
+    - *Root Cause*: `BDOS_LOCAL_FCB` (as well as `CPM_COPY_TO_CPNET` and
+      `CPNET_RENAME_FILE`) held a live pointer in `HL` (`DST_FCB` / `SRC_FCB`
+      / filename) and called `GET_FAR_PTRS`. `GET_FAR_PTRS` overwrote `HL`
+      with `(FAR_FCB_PTR)` without saving/restoring `HL`. The subsequent
+      `LD DE,(FAR_FCB_PTR) / LDIR` in `BDOS_LOCAL_FCB` performed a no-op
+      self-copy of `FAR_FCB_PTR` onto itself, executing `BDOS 19` (Delete),
+      `BDOS 22` (Make), `BDOS 21` (Write), and `BDOS 16` (Close) on the stale
+      `?:????????.???` wildcard FCB left in `FAR_FCB_PTR` by
+      `BUILD_TREE_NODES`.
+    - *Resolution*: Saved and restored `HL` (`PUSH HL` / `POP HL`) inside
+      `GET_FAR_PTRS`. Reproduced the failure live before fixing and verified
+      clean 11-record copy of `CPNET:/HELLO.ASM` to `J0:HELLO.ASM` with
+      existing `J:KEEPME.TXT` preserved on the RomWBW Z80 emulator via
+      `tests/test_bug_2_1_45.py`.
+
+  - [x] **Bug 2.1.46: `FILEMGR.PRL` File Copy Loops Missing Explicit
+    `BDOS 26` DMA Setup & Post-Delete FCB Re-Zeroing [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `FILEMGR.PRL`.
+    - *Reference*: `plugins/filemgr.asm` (`VFS_COPY_TO_CPM`,
+      `CPM_COPY_TO_CPNET`, `ACT_COPY_FILES`, `ZERO_DST_FCB_TAIL`,
+      `SET_FAR_DMA`).
+    - *Symptom*: During VFS/CPNET and CP/M file copies, `DST_FCB+12..35` was
+      not re-zeroed after `BDOS 19` (Delete) prior to `BDOS 22` (Make), and
+      `BDOS 26` (Set DMA to `FAR_DMA_PTR`) and `DST_USER` were not explicitly
+      reasserted before `BDOS 21` (Write Sequential) / `BDOS 20` (Read).
+    - *Root Cause*: Copy routines assumed startup DMA (`FAR_DMA_PTR`) and
+      post-delete FCB metadata remained untouched across interleaved VFS and
+      BDOS calls.
+    - *Resolution*: Added `ZERO_DST_FCB_TAIL` (called after `BDOS 19` before
+      `BDOS 22`) and `SET_FAR_DMA` (`BDOS 26` to `FAR_DMA_PTR`, called before
+      sequential read/write loops) across `VFS_COPY_TO_CPM`,
+      `CPM_COPY_TO_CPNET`, and `ACT_COPY_FILES`. Verified via
+      `tests/test_bug_2_1_45.py` on the RomWBW Z80 emulator.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
