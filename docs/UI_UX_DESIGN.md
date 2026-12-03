@@ -3954,6 +3954,57 @@ Notes:
   converter options dialog) or upon completion when the editor viewport
   refreshes.
 
+15.13 CP/M-80 SE — Authenticated Remote BASH Terminal (`TERM.PRL`)
+--------------------------------------------------------------------------------
+1. Source Reference:
+   - CP/M 3 PRL: `plugins/term.asm` (`TERM.PRL`, 8KB `DYNAMIC` Far RAM slot)
+   - Host Service: `tests/hil/cpnet_term.py`, `tests/hil/cpnet_server.py`
+
+2. Tier 2 Login Modal Dialog (50x7, Archetype C dual-field):
+```text
++------------------------------------------------+
+|          SE - Remote BASH Shell Login          |
++------------------------------------------------+
+|   User : [                ]                    |
+|   Pass : [                        ]            |
+|    [Tab]=Field   [Enter]=Login   [ESC]=Exit    |
++------------------------------------------------+
+```
+- Password field echoes `*` only; plaintext is never echoed to console and is
+  scrubbed from plugin BSS immediately after nonce-whitened `TERM_AUTH`.
+- `[Tab]` toggles between `User` (16 chars max) and `Pass` (24 chars max).
+- `[Enter]` advances from `User` to `Pass` or submits on `Pass`; `[ESC]` exits.
+
+3. Local Escape Command Menu (`Ctrl+]` / `0x1D`, 50x8):
+```text
++------------------------------------------------+
+|         Remote Terminal Menu (Ctrl+])          |
++------------------------------------------------+
+|   [Q]   Disconnect and return to SE.COM        |
+|   [D]   Logout and return to Login prompt      |
+|   []]   Send literal Ctrl+]   [R] Resize PTY   |
+|   [ESC] / [Enter] Resume terminal session      |
++------------------------------------------------+
+```
+- Triggered during raw VT100 pass-through by `Ctrl+]` (`0x1D`), matching
+  classic `telnet` conventions and leaving `Ctrl+C`, `Ctrl+D`, `Ctrl+Z`, and
+  `ESC` unintercepted for remote shell applications.
+- On `[Q]`, `[D]`, or remote EOF, `TERM.PRL` emits VT100 reset
+  (`ESC[r ESC[0m ESC[2J ESC[H`) before returning to `SE.COM` or Login.
+
+4. Configuration Modal (`[C]` Action 2, 50x9):
+```text
++------------------------------------------------+
+|             TERM.PRL Configuration             |
++------------------------------------------------+
+|   [U] HBIOS Char Unit (1..7): [ 1 ]            |
+|   [S] CP/NET Server ID (DID): [ 00h ]          |
+|   [T] Serial Timeout (1..5s): [ 2 ]            |
+|   [M] Transport Mode        : [ AUTO  ]        |
+|    Press [U/S/T/M] to change, [ESC] to exit    |
++------------------------------------------------+
+```
+
 
 
 

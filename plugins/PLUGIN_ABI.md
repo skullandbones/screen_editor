@@ -909,3 +909,47 @@ and bidirectionally copy files with `CPNET.PRL`, `SE.COM`'s `TRAMP_VFS_EXEC`
     `8` (`VFS_CMD_GET_DEF_UNIT`), `9` (`VFS_CMD_CREATE_FILE`),
     `10` (`VFS_CMD_WRITE_CHUNK`), `11` (`VFS_CMD_DELETE_FILE`),
     `12` (`VFS_CMD_RENAME_FILE`).
+
+---
+
+## 15. Authenticated Remote BASH Terminal (`CP/NET-TERM v1.0` / `TERM.PRL`)
+
+`TERM.PRL` (8KB `DYNAMIC` Far RAM plugin, `Caps = 0x007A`, zero Bank 0 TPA)
+provides an authenticated interactive VT100 remote BASH terminal over the
+existing CP/NET 1.2 serial link (`HBIOS UART 1` or resident `BDOS 66/67`).
+
+### 15.1 DRI-Compliant Extension Framing (`FMT = 0x80` / `0x81`)
+- To avoid any collision with CP/M 2.2 or MP/M II BDOS functions under
+  `FMT = 0x00`, `CP/NET-TERM v1.0` uses the DRI-reserved user-defined format
+  bytes:
+  - Request: `FMT = 0x80` (`FMT_EXT_REQ`)
+  - Response: `FMT = 0x81` (`FMT_EXT_RESP`)
+- Wire framing reuses standard DRI CP/NET 1.2 framing
+  (`ENQ/ACK/SOH..HCS/STX..ETX/CKS/EOT`) and coexists cleanly with concurrent
+  `FMT = 0x00` virtual disk traffic.
+
+### 15.2 Function Codes (`FNC = 0x10..0x16`)
+| `FNC` | Name | Request Payload | Response Payload |
+| :---: | :--- | :--- | :--- |
+| `0x10` | `TERM_PROBE` | `'T','M',1,0` | `[rc,'T','M',1,0,caps,auth]` |
+| `0x11` | `TERM_CHAL` | `[0x00]` | `[rc,sess,nonce(16B)]` |
+| `0x12` | `TERM_AUTH` | `[sess,mode,ul,u,pl,wp]` | `[rc]` |
+| `0x13` | `TERM_OPEN` | `[sess,cols,rows,tl,t]` | `[rc]` |
+| `0x14` | `TERM_IO` | `[sess,tx_len,tx...]` | `[rc,flags,rx_len,rx...]` |
+| `0x15` | `TERM_RESIZE` | `[sess,cols,rows]` | `[rc]` |
+| `0x16` | `TERM_CLOSE` | `[sess]` | `[rc]` |
+
+- `caps` bit 0 (`0x01`): remote shell enabled (`--enable-shell` opt-in).
+- `mode = 0x01`: nonce-whitened password (`pass[i] ^ nonce[i % 16]`). Plaintext
+  password buffers in `TERM.PRL` BSS are zeroed immediately after transmission.
+- `flags` bit 0 (`0x01`): `FLAG_MORE_DATA`; bit 1 (`0x02`): `FLAG_SHELL_EOF`.
+- `MAX_RX_CHUNK = 112` bytes, fitting safely within both 256B HBIOS buffers and
+  the 128B Common RAM `FAR_BDOS_DMA` buffer used by `BDOS 66/67`.
+
+### 15.3 Host Security Controls (`bridgeSC131.sh` / `cpnet_server.py`)
+- Disabled by default (`TERM_PROBE` returns `caps = 0x00`, `TERM_ERR_DISABLED`).
+- Enabling `--enable-shell` on `bridgeSC131.sh` automatically binds the TCP
+  bridge to `127.0.0.1` instead of `0.0.0.0`.
+- Authenticates against Linux PAM (`libpam.so.0`, default) or a salted SHA-256
+  auth file (`--shell-auth-file`), unconditionally refuses `root` (UID 0), and
+  enforces per-SID 3-strike exponential lockout.
