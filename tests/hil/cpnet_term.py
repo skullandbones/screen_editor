@@ -374,8 +374,10 @@ class CpnetTermService:
         fail_delay_s: float = 1.5,
         lockout_s: float = 30.0,
         max_failures: int = 3,
+        allow_ext_auth: bool = False,
     ) -> None:
         self.enabled = enabled
+        self.allow_ext_auth = allow_ext_auth
         self.server_id = server_id & 0xFF
         self.allowed_user = allowed_user or getpass.getuser()
         self.auth_file = auth_file
@@ -407,6 +409,16 @@ class CpnetTermService:
             caps |= CAP_PAM
         return caps
 
+    def is_authenticated(self, sid: int, sess_id: int) -> bool:
+        """Returns True iff (sid, sess_id) holds a valid authenticated token."""
+        sess = self._sessions.get(sid)
+        if sess is None:
+            return False
+        if not sess.authenticated or sess.session_id != sess_id:
+            return False
+        sess.last_active = time.monotonic()
+        return True
+
     def handle_payload(self, sid: int, fnc: int, payload: bytes) -> bytes:
         """Processes a FMT=0x80 terminal request and returns response bytes."""
         if fnc == FNC_TERM_PROBE:
@@ -414,13 +426,16 @@ class CpnetTermService:
                 TERM_OK, ord("T"), ord("M"), 0x01, 0x00, self._caps_byte()
             ])
 
+        if fnc in (FNC_TERM_CHALLENGE, FNC_TERM_AUTH):
+            if not (self.enabled or self.allow_ext_auth):
+                return bytes([TERM_ERR_DISABLED])
+            if fnc == FNC_TERM_CHALLENGE:
+                return self._handle_challenge(sid)
+            return self._handle_auth(sid, payload)
+
         if not self.enabled:
             return bytes([TERM_ERR_DISABLED])
 
-        if fnc == FNC_TERM_CHALLENGE:
-            return self._handle_challenge(sid)
-        if fnc == FNC_TERM_AUTH:
-            return self._handle_auth(sid, payload)
         if fnc == FNC_TERM_OPEN:
             return self._handle_open(sid, payload)
         if fnc == FNC_TERM_IO:

@@ -1,0 +1,547 @@
+#!/usr/bin/env python3
+"""
+tests/test_cpnet_git_proto.py - Unit Tests for CP/NET-GIT v1.0 Host Service
+
+Validates FMT=0x80/0x81 CP/NET-GIT (FNC=0x20..0x27) protocol and security:
+  1. Mandatory authentication via shared FNC=0x11/0x12 handshake while
+     keeping remote shell disabled when enable_shell=False.
+  2. GIT_INIT_REPO creation, single-repo CONFIG.GIT seeding, and traversal
+     rejection.
+  3. Strict uppercase 8.3 filename filtering (lowercase/subdirs ignored).
+  4. Hybrid CONFIG.GIT synthesis and git ls-files FILES.GIT generation
+     across multiple repositories including SUBDIR= mapping.
+  5. Full PUT/EXEC/READ_OUT/HASH_LIST/GET round-trip with SE.COM GITMSG.TMP
+     comment stripping, CRLF<->LF + 0x1A handling, and binary preservation.
+  6. Cross-repo filename collision detection and overwrite blocking.
+  7. Command security allowlist blocking dangerous git config overrides.
+"""
+
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
+from tests.hil.cpnet_git import (
+    CAP_AUTH_MANDATORY,
+    CpnetGitService,
+    FLAG_EXEC_MUTATED,
+    FLAG_HAS_COLLISIONS,
+    FLAG_MORE_DATA,
+    FNC_GIT_EXEC,
+    FNC_GIT_GET_FILE,
+    FNC_GIT_HASH_LIST,
+    FNC_GIT_INIT_REPO,
+    FNC_GIT_PROBE,
+    FNC_GIT_PUT_FILE,
+    FNC_GIT_READ_OUT,
+    FNC_GIT_SYNC_META,
+    GIT_ERR_AUTH,
+    GIT_ERR_BAD_CMD,
+    GIT_ERR_BAD_REPO,
+    GIT_ERR_COLLISION,
+    GIT_ERR_CRC,
+    GIT_OK,
+    crc32_u32,
+    is_eligible_cpm_83,
+    name_to_fcb11,
+)
+from tests.hil.cpnet_term import (
+    AUTH_MODE_WHITENED_PASS,
+    CAP_ENABLED,
+    CpnetTermService,
+    FNC_TERM_AUTH,
+    FNC_TERM_CHALLENGE,
+    FNC_TERM_OPEN,
+    TERM_ERR_DISABLED,
+    TERM_OK,
+    create_auth_file_entry,
+)
+
+
+def whiten(pw: str, nonce: bytes) -> bytes:
+    raw = pw.encode("utf-8")
+    return bytes(b ^ nonce[i % len(nonce)] for i, b in enumerate(raw))
+
+
+def authenticate(
+    term: CpnetTermService, sid: int, user: str, pw: str
+) -> int:
+    r_ch = term.handle_payload(sid, FNC_TERM_CHALLENGE, b"")
+    assert r_ch[0] == TERM_OK, f"Challenge failed: {r_ch!r}"
+    sess_id = r_ch[1]
+    nonce = r_ch[2:18]
+    ub = user.encode("ascii")
+    cred = whiten(pw, nonce)
+    pl = bytes([sess_id, AUTH_MODE_WHITENED_PASS, len(ub)]) + ub + bytes(
+        [len(cred)]
+    ) + cred
+    r_au = term.handle_payload(sid, FNC_TERM_AUTH, pl)
+    assert r_au[0] == TERM_OK, f"Auth failed: {r_au!r}"
+    return sess_id
+
+
+def read_meta(
+    git_srv: CpnetGitService, sid: int, sess_id: int, which: int, tag: str = ""
+) -> tuple:
+    buf = bytearray()
+    offset = 0
+    has_col = False
+    while True:
+        req = (
+            bytes([sess_id, which])
+            + struct.pack("<H", offset)
+            + tag.encode("ascii")
+            + b"\x00"
+        )
+        resp = git_srv.handle_payload(sid, FNC_GIT_SYNC_META, req)
+        assert resp[0] == GIT_OK, f"SYNC_META failed: {resp!r}"
+        flags = resp[1]
+        if flags & FLAG_HAS_COLLISIONS:
+            has_col = True
+        chunk = resp[4:]
+        buf.extend(chunk)
+        offset += len(chunk)
+        if not (flags & FLAG_MORE_DATA):
+            break
+    return bytes(buf), has_col
+
+
+def put_file(
+    git_srv: CpnetGitService,
+    sid: int,
+    sess_id: int,
+    tag: str,
+    fname: str,
+    data: bytes,
+    bad_crc: bool = False,
+) -> int:
+    tb = tag.encode("ascii")
+    r0 = git_srv.handle_payload(
+        sid,
+        FNC_GIT_PUT_FILE,
+        bytes([sess_id, 0, len(tb)]) + tb + name_to_fcb11(fname),
+    )
+    if r0[0] != GIT_OK:
+        return r0[0]
+    for off in range(0, len(data), 100):
+        r1 = git_srv.handle_payload(
+            sid, FNC_GIT_PUT_FILE, bytes([sess_id, 1]) + data[off:off + 100]
+        )
+        if r1[0] != GIT_OK:
+            return r1[0]
+    crc = crc32_u32(data) ^ (0x12345678 if bad_crc else 0)
+    r2 = git_srv.handle_payload(
+        sid, FNC_GIT_PUT_FILE, bytes([sess_id, 2]) + struct.pack("<I", crc)
+    )
+    return r2[0]
+
+
+def get_file(
+    git_srv: CpnetGitService, sid: int, sess_id: int, tag: str, fname: str
+) -> bytes:
+    tb = tag.encode("ascii")
+    r0 = git_srv.handle_payload(
+        sid,
+        FNC_GIT_GET_FILE,
+        bytes([sess_id, 0, len(tb)]) + tb + name_to_fcb11(fname),
+    )
+    assert r0[0] == GIT_OK, f"GET open failed: {r0!r}"
+    size, exp_crc = struct.unpack_from("<II", r0, 1)
+    buf = bytearray()
+    off = 0
+    while True:
+        r1 = git_srv.handle_payload(
+            sid,
+            FNC_GIT_GET_FILE,
+            bytes([sess_id, 1]) + struct.pack("<I", off),
+        )
+        assert r1[0] == GIT_OK, f"GET chunk failed: {r1!r}"
+        flags = r1[1]
+        chunk = r1[2:]
+        buf.extend(chunk)
+        off += len(chunk)
+        if not (flags & FLAG_MORE_DATA):
+            break
+    out = bytes(buf)
+    assert len(out) == size, f"Size mismatch: {len(out)} != {size}"
+    assert crc32_u32(out) == exp_crc, "CRC32 mismatch on download"
+    return out
+
+
+def exec_git(
+    git_srv: CpnetGitService,
+    sid: int,
+    sess_id: int,
+    tag: str,
+    cmd: str,
+    body: bytes = b"",
+) -> tuple:
+    cflags = 0
+    if body:
+        cflags = 0x01
+        for i in range(0, len(body), 100):
+            rst = 1 if i == 0 else 0
+            rb = git_srv.handle_payload(
+                sid, FNC_GIT_EXEC, bytes([sess_id, 0, rst]) + body[i:i + 100]
+            )
+            assert rb[0] == GIT_OK
+    tb = tag.encode("ascii")
+    r = git_srv.handle_payload(
+        sid,
+        FNC_GIT_EXEC,
+        bytes([sess_id, 1, cflags, len(tb)]) + tb + cmd.encode("utf-8"),
+    )
+    if r[0] != GIT_OK:
+        return r[0], 0, 0, "", b""
+    exit_rc = r[1]
+    out_flags = r[2]
+    blen = r[3]
+    branch = r[4:4 + blen].decode("ascii", errors="ignore")
+    out = bytearray()
+    off = 0
+    while out_flags & FLAG_MORE_DATA:
+        ro = git_srv.handle_payload(
+            sid, FNC_GIT_READ_OUT, bytes([sess_id]) + struct.pack("<H", off)
+        )
+        assert ro[0] == GIT_OK
+        chunk = ro[4:]
+        out.extend(chunk)
+        off += len(chunk)
+        if not (ro[1] & FLAG_MORE_DATA):
+            break
+    return GIT_OK, exit_rc, out_flags, branch, bytes(out)
+
+
+def run_tests() -> bool:
+    t0 = time.monotonic()
+    sid = 0xFF
+
+    with tempfile.TemporaryDirectory(prefix="cpnet_git_test_") as tmp:
+        auth_file = os.path.join(tmp, "users.auth")
+        with open(auth_file, "w", encoding="utf-8") as fp:
+            fp.write(create_auth_file_entry("cpmuser", "secret42"))
+        git_root = os.path.join(tmp, "repos")
+        os.makedirs(git_root, exist_ok=True)
+
+        term = CpnetTermService(
+            enabled=False,
+            allowed_user="cpmuser",
+            auth_file=auth_file,
+            fail_delay_s=0.0,
+            allow_ext_auth=True,
+        )
+        git_srv = CpnetGitService(
+            enabled=True, git_root=git_root, term_service=term
+        )
+
+        # ---- Step 1: Mandatory Auth & Shell Isolation ----
+        print("[*] Step 1: Testing mandatory auth and shell isolation...",
+              flush=True)
+        rp = git_srv.handle_payload(sid, FNC_GIT_PROBE, b"")
+        if rp[:5] != bytes([GIT_OK, ord("G"), ord("T"), 1, 0]):
+            print(f"[-] Step 1: Bad PROBE response. Buffer: {repr(rp)}",
+                  flush=True)
+            return False
+        if not (rp[5] & CAP_ENABLED) or not (rp[5] & CAP_AUTH_MANDATORY):
+            print(f"[-] Step 1: Missing ENABLED/MANDATORY caps: {rp[5]:02X}",
+                  flush=True)
+            return False
+
+        # Unauthenticated SYNC_META must fail with GIT_ERR_AUTH
+        r_unauth = git_srv.handle_payload(
+            sid, FNC_GIT_SYNC_META, bytes([1, 0, 0, 0, 0])
+        )
+        if r_unauth[0] != GIT_ERR_AUTH:
+            print(f"[-] Step 1: Unauth request not blocked: {repr(r_unauth)}",
+                  flush=True)
+            return False
+
+        sess_id = authenticate(term, sid, "cpmuser", "secret42")
+
+        # Remote shell must remain disabled even after auth
+        r_sh = term.handle_payload(sid, FNC_TERM_OPEN, bytes([sess_id, 80, 24]))
+        if r_sh[0] != TERM_ERR_DISABLED:
+            print(f"[-] Step 1: Shell opened unexpectedly: {repr(r_sh)}",
+                  flush=True)
+            return False
+        print("[+] Step 1: Mandatory auth verified and shell stays disabled.",
+              flush=True)
+
+        # ---- Step 2: GIT_INIT_REPO & Traversal Protection ----
+        print("[*] Step 2: Testing GIT_INIT_REPO and traversal guard...",
+              flush=True)
+        bad_init = git_srv.handle_payload(
+            sid,
+            FNC_GIT_INIT_REPO,
+            bytes([sess_id, 3]) + b"BAD" + bytes([7]) + b"../evil",
+        )
+        if bad_init[0] != GIT_ERR_BAD_REPO:
+            print(f"[-] Step 2: Traversal not blocked: {repr(bad_init)}",
+                  flush=True)
+            return False
+
+        ok_init = git_srv.handle_payload(
+            sid,
+            FNC_GIT_INIT_REPO,
+            bytes([sess_id, 6]) + b"MYPROJ" + bytes([9]) + b"my_z80app",
+        )
+        if ok_init[0] != GIT_OK:
+            print(f"[-] Step 2: GIT_INIT_REPO failed: {repr(ok_init)}",
+                  flush=True)
+            return False
+        repo1 = os.path.join(git_root, "my_z80app")
+        subprocess.run(
+            ["git", "config", "user.email", "test@rc2014.local"],
+            cwd=repo1, check=True,
+        )
+        subprocess.run(
+            ["git", "config", "user.name", "RC2014 Tester"],
+            cwd=repo1, check=True,
+        )
+        print("[+] Step 2: GIT_INIT_REPO created repo + CONFIG.GIT cleanly.",
+              flush=True)
+
+        # ---- Step 3: Strict Uppercase 8.3 Filter ----
+        print("[*] Step 3: Verifying strict uppercase 8.3 eligibility...",
+              flush=True)
+        checks = [
+            ("MAIN.ASM", True),
+            ("DEFS.INC", True),
+            ("BUILD", True),
+            ("README.md", False),
+            ("Makefile", False),
+            ("main.asm", False),
+            (".gitignore", False),
+            ("LONGNAME1.ASM", False),
+            ("SUB/MAIN.ASM", False),
+            ("CONFIG.GIT", False),
+            ("FILES.GIT", False),
+            ("GITMSG.TMP", False),
+            ("SE.COM", False),
+            ("FILEMGR.PRL", False),
+        ]
+        for fname, exp in checks:
+            got = is_eligible_cpm_83(fname)
+            if got != exp:
+                print(f"[-] Step 3: Eligibility mismatch for {fname!r}: "
+                      f"got={got} exp={exp}", flush=True)
+                return False
+        print("[+] Step 3: All 14 strict uppercase 8.3 checks passed.",
+              flush=True)
+
+        # ---- Step 4: Upload, Commit with GITMSG.TMP Body, Branch/Checkout ----
+        print("[*] Step 4: Testing PUT, GITMSG.TMP commit, branch & GET...",
+              flush=True)
+        # Verify CRC rejection first
+        rc_bad = put_file(
+            git_srv, sid, sess_id, "MYPROJ", "MAIN.ASM", b"NOP\r\n",
+            bad_crc=True,
+        )
+        if rc_bad != GIT_ERR_CRC:
+            print(f"[-] Step 4: Bad CRC not rejected: {rc_bad}", flush=True)
+            return False
+
+        v1_cpm = b"        ORG 0100H\r\n        NOP\r\n        RET\r\n\x1a\x1a"
+        v1_clean = b"        ORG 0100H\r\n        NOP\r\n        RET\r\n"
+        rc_put = put_file(
+            git_srv, sid, sess_id, "MYPROJ", "MAIN.ASM", v1_cpm
+        )
+        if rc_put != GIT_OK:
+            print(f"[-] Step 4: PUT MAIN.ASM failed: {rc_put}", flush=True)
+            return False
+
+        # Also add a lowercase host-only file to confirm it is skipped
+        with open(os.path.join(repo1, "README.md"), "w", encoding="utf-8") as f:
+            f.write("# Host-only docs\n")
+        subprocess.run(
+            ["git", "add", "README.md"], cwd=repo1, check=True
+        )
+
+        # Binary file test (contains NUL bytes -> verbatim preservation)
+        bin_blob = b"\x00\x01\x02\x0A\x0D\x1A\xFF\x00Z80BIN"
+        rc_bin = put_file(
+            git_srv, sid, sess_id, "MYPROJ", "SPRITE.BIN", bin_blob
+        )
+        if rc_bin != GIT_OK:
+            print(f"[-] Step 4: PUT SPRITE.BIN failed: {rc_bin}", flush=True)
+            return False
+
+        rc, ex, _, _, _ = exec_git(
+            git_srv, sid, sess_id, "MYPROJ", "add MAIN.ASM SPRITE.BIN"
+        )
+        if rc != GIT_OK or ex != 0:
+            print(f"[-] Step 4: git add failed: rc={rc} ex={ex}", flush=True)
+            return False
+
+        msg_body = (
+            b"# Enter commit message in SE.COM\r\n"
+            b"Initial CP/M Z80 commit\r\n\r\n"
+            b"Multi-line body preserved.\r\n\x1a"
+        )
+        rc, ex, _, br, out_c = exec_git(
+            git_srv, sid, sess_id, "MYPROJ", "commit", body=msg_body
+        )
+        if rc != GIT_OK or ex != 0:
+            print(f"[-] Step 4: git commit failed: rc={rc} ex={ex} "
+                  f"Buffer: {repr(out_c)}", flush=True)
+            return False
+
+        # Verify commit message stripped '#' comment line
+        rc, ex, _, _, out_log = exec_git(
+            git_srv, sid, sess_id, "MYPROJ", "log -n 1"
+        )
+        if b"Initial CP/M Z80 commit" not in out_log or b"# Enter" in out_log:
+            print(f"[-] Step 4: Commit body incorrect. Buffer: {repr(out_log)}",
+                  flush=True)
+            return False
+
+        # Create branch 'dev', modify MAIN.ASM, commit, switch back
+        rc, ex, _, _, _ = exec_git(
+            git_srv, sid, sess_id, "MYPROJ", "checkout -b dev"
+        )
+        assert rc == GIT_OK and ex == 0
+        v2_cpm = b"        ORG 0100H\r\n        LD A,42\r\n        RET\r\n"
+        assert put_file(
+            git_srv, sid, sess_id, "MYPROJ", "MAIN.ASM", v2_cpm
+        ) == GIT_OK
+        rc, ex, _, _, _ = exec_git(
+            git_srv, sid, sess_id, "MYPROJ", 'commit -am "Dev edit"'
+        )
+        assert rc == GIT_OK and ex == 0
+
+        rc, ex, oflags, br_back, _ = exec_git(
+            git_srv, sid, sess_id, "MYPROJ", f"checkout {br}"
+        )
+        if rc != GIT_OK or ex != 0 or not (oflags & FLAG_EXEC_MUTATED):
+            print(f"[-] Step 4: Checkout did not report MUTATED: "
+                  f"rc={rc} ex={ex} flags={oflags:02X}", flush=True)
+            return False
+
+        # Delta hash list: local still has v2_cpm + stale OLD.ASM
+        tb = b"MYPROJ"
+        hl_req = (
+            bytes([sess_id, 0, 0x03, len(tb)])
+            + tb
+            + bytes([2])
+            + name_to_fcb11("MAIN.ASM")
+            + struct.pack("<II", len(v2_cpm), crc32_u32(v2_cpm))
+            + name_to_fcb11("OLD.ASM")
+            + struct.pack("<II", 10, 0x12345678)
+        )
+        r_hl = git_srv.handle_payload(sid, FNC_GIT_HASH_LIST, hl_req)
+        if r_hl[0] != GIT_OK:
+            print(f"[-] Step 4: HASH_LIST failed: {repr(r_hl)}", flush=True)
+            return False
+        n_up, n_dn, n_del, n_skip, n_col = r_hl[1:6]
+        if (n_dn, n_del, n_skip, n_col) != (2, 1, 1, 0):
+            print(f"[-] Step 4: Unexpected delta counts: up={n_up} dn={n_dn} "
+                  f"del={n_del} skip={n_skip} col={n_col}", flush=True)
+            return False
+
+        got_v1 = get_file(git_srv, sid, sess_id, "MYPROJ", "MAIN.ASM")
+        got_bin = get_file(git_srv, sid, sess_id, "MYPROJ", "SPRITE.BIN")
+        if got_v1 != v1_clean or got_bin != bin_blob:
+            print(f"[-] Step 4: Download fidelity mismatch. "
+                  f"v1={repr(got_v1)} bin={repr(got_bin)}", flush=True)
+            return False
+        print("[+] Step 4: PUT/EXEC/GITMSG/checkout/delta/GET verified.",
+              flush=True)
+
+        # ---- Step 5: Multi-Repo CONFIG.GIT, FILES.GIT & Collisions ----
+        print("[*] Step 5: Testing multi-repo SUBDIR and collision guard...",
+              flush=True)
+        repo2 = os.path.join(git_root, "se_repo")
+        os.makedirs(os.path.join(repo2, "examples"), exist_ok=True)
+        subprocess.run(["git", "init"], cwd=repo2, check=True,
+                       stdout=subprocess.DEVNULL)
+        subprocess.run(
+            ["git", "config", "user.email", "t@rc2014.local"],
+            cwd=repo2, check=True,
+        )
+        subprocess.run(
+            ["git", "config", "user.name", "Tester"], cwd=repo2, check=True
+        )
+        with open(os.path.join(repo2, "CONFIG.GIT"), "w",
+                  encoding="ascii") as fp:
+            fp.write("[SE_PROJ]\nSUBDIR=examples\nEOL=CRLF\n")
+        with open(os.path.join(repo2, "examples", "HELLO.ASM"), "w",
+                  encoding="ascii") as fp:
+            fp.write("NOP\n")
+        subprocess.run(["git", "add", "."], cwd=repo2, check=True)
+        subprocess.run(
+            ["git", "commit", "-m", "init"], cwd=repo2, check=True,
+            stdout=subprocess.DEVNULL,
+        )
+
+        cfg_b, col1 = read_meta(git_srv, sid, sess_id, 0, "SE_PROJ")
+        files_b, col2 = read_meta(git_srv, sid, sess_id, 1)
+        if col1 or col2:
+            print("[-] Step 5: False collision detected.", flush=True)
+            return False
+        if b"ACTIVE=SE_PROJ" not in cfg_b or b"SUBDIR=examples" not in cfg_b:
+            print(f"[-] Step 5: Bad CONFIG.GIT. Buffer: {repr(cfg_b)}",
+                  flush=True)
+            return False
+        if (
+            b"[SE_PROJ]\r\nHELLO.ASM" not in files_b
+            or b"README.md" in files_b
+            or b"MAIN.ASM" not in files_b
+        ):
+            print(f"[-] Step 5: Bad FILES.GIT. Buffer: {repr(files_b)}",
+                  flush=True)
+            return False
+
+        # Introduce cross-repo collision on MAIN.ASM
+        with open(os.path.join(repo2, "examples", "MAIN.ASM"), "w",
+                  encoding="ascii") as fp:
+            fp.write("HALT\n")
+        subprocess.run(["git", "add", "."], cwd=repo2, check=True)
+        _, col3 = read_meta(git_srv, sid, sess_id, 1)
+        col_rep, col4 = read_meta(git_srv, sid, sess_id, 2)
+        rc_col = put_file(
+            git_srv, sid, sess_id, "MYPROJ", "MAIN.ASM", b"NOP\r\n"
+        )
+        if not col3 or not col4 or b"MAIN.ASM" not in col_rep:
+            print(f"[-] Step 5: Collision not detected: {repr(col_rep)}",
+                  flush=True)
+            return False
+        if rc_col != GIT_ERR_COLLISION:
+            print(f"[-] Step 5: Collision overwrite not blocked: {rc_col}",
+                  flush=True)
+            return False
+        print("[+] Step 5: Multi-repo synthesis and collision guard verified.",
+              flush=True)
+
+        # ---- Step 6: Security Validation ----
+        print("[*] Step 6: Testing dangerous git flag rejection...", flush=True)
+        bad_cmds = [
+            '-c core.sshCommand="id" status',
+            "-c core.fsmonitor=/bin/sh status",
+            "--git-dir=/tmp/.git status",
+            "-C /etc status",
+            "",
+        ]
+        for bc in bad_cmds:
+            rc_sec, _, _, _, _ = exec_git(
+                git_srv, sid, sess_id, "MYPROJ", bc
+            )
+            if rc_sec != GIT_ERR_BAD_CMD:
+                print(f"[-] Step 6: Unsafe command allowed: {bc!r} -> {rc_sec}",
+                      flush=True)
+                return False
+        print("[+] Step 6: All 5 unsafe git invocations rejected.", flush=True)
+
+    elapsed = time.monotonic() - t0
+    print(f"[+] All CP/NET-GIT Protocol tests PASSED in {elapsed:.2f}s!",
+          flush=True)
+    return True
+
+
+if __name__ == "__main__":
+    sys.exit(0 if run_tests() else 1)
