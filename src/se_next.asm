@@ -145,6 +145,12 @@ DOT_CMD_DONE:
 	; Load config from SE.CFG if present
 	CALL LOAD_CONFIG
 
+	; Native Next uses on-board SRAM MMU banks; RomWBW RAM drive unsupported
+	XOR A
+	LD (CFG_RAMDRIVE_FLAG),A
+	DEC A
+	LD (RAMDRIVE_DRIVE_NUM),A
+
 	; Initialize Terminal (Clear Screen & Home)
 	CALL TERM_INIT
 
@@ -253,7 +259,6 @@ AUTO_LOAD_LINE_DEFAULT:
 AUTO_LOAD_RENDER:
 	CALL TERM_INIT
 	CALL RENDER_SCREEN
-	CALL RENDER_STATUS_BAR
 	CALL CHECK_FILE_TRUNCATED_POPUP
 	CALL LOCATE_CURSOR
 	JP MAIN_LOOP
@@ -629,6 +634,23 @@ SPLASH_NOT_CTRL_P:
 	CP KEY_ENTER
 	JP Z,ENTER_EDITOR
 
+	; Normalize remaining Ctrl+A..Z keys to uppercase hotkeys
+	CP ' '
+	JP NC,SPLASH_LOOP
+	ADD A,'@'
+	CP 'N'
+	JP Z,HANDLE_SPLASH_NEW
+	CP 'A'
+	JP Z,DO_ABOUT_SCREEN
+	CP 'M'
+	JP Z,DO_MEM_INFO_SCREEN
+	CP 'P'
+	JP Z,DO_SPLASH_PLUGIN_SCREEN
+	CP 'C'
+	JP Z,DO_CONFIG_SCREEN
+	CP 'E'
+	JP Z,ENTER_EDITOR
+
 	JP SPLASH_LOOP
 
 DO_SET_120X40:
@@ -729,13 +751,9 @@ CONFIG_NOT_CTRL_P:
 	JP SHOW_SPLASH_SCREEN
 
 CONFIG_NOT_ESC:
-	; Option: '1' -> Toggle Screen Mode (80x24 <-> 120x40)
+	; Option: '1' -> Screen Mode (fixed 80x24 on Next hardware)
 	CP '1'
 	JR Z,CONFIG_TOGGLE_MODE
-
-	; Option: '2' -> Toggle RAM Drive Memory Blocks
-	CP '2'
-	JR Z,CONFIG_TOGGLE_RAMDRIVE
 
 	; Option: '3' -> Toggle Max Lines (16K <-> 32K)
 	CP '3'
@@ -766,50 +784,12 @@ CONFIG_NOT_ESC:
 	JR CONFIG_LOOP
 
 CONFIG_TOGGLE_MODE:
-	; 120x40 is unsupported on Next fixed 80-column hardware; enforce 80x24
+CONFIG_TOGGLE_RAMDRIVE:
+	; 120x40 and RomWBW RAM drive modes are unsupported on Next hardware
 	CALL SET_MODE_80X24
 CONFIG_REDRAW:
 	CALL SHOW_CONFIG_SCREEN
 	JR CONFIG_LOOP
-
-CONFIG_TOGGLE_RAMDRIVE:
-	LD A,(CFG_RAMDRIVE_FLAG)
-	CP RAMDRV_MODE_PROTECTED
-	JR Z,CTR_SET_HIB
-	CP RAMDRV_MODE_HIBERNATE
-	JR Z,CTR_SET_ENA
-	; Currently ENABLED (1) -> switch to PROTECTED (0)
-	XOR A
-	LD (CFG_RAMDRIVE_FLAG),A
-	JR CTR_APPLY
-CTR_SET_HIB:
-	LD A,RAMDRV_MODE_HIBERNATE
-	LD (CFG_RAMDRIVE_FLAG),A
-	JR CTR_APPLY
-CTR_SET_ENA:
-	; Before enabling raw overwrite, ensure active drive is not the RAM
-	; drive
-	LD A,(RAMDRIVE_DRIVE_NUM)
-	CP 0FFH
-	JR Z,CTR_DO_ENA
-	LD B,A
-	LD A,(CURRENT_DEFAULT_DRIVE)
-	CP B
-	; Active drive is RAM drive: skip Enabled, wrap to Protected!
-	JR Z,CTR_SET_PROT
-CTR_DO_ENA:
-	LD A,RAMDRV_MODE_ENABLED
-	LD (CFG_RAMDRIVE_FLAG),A
-	JR CTR_APPLY
-
-CTR_SET_PROT:
-	XOR A
-	LD (CFG_RAMDRIVE_FLAG),A
-	JR CTR_APPLY
-CTR_APPLY:
-	CALL BUFFER_INIT
-	CALL SHOW_CONFIG_SCREEN
-	JP CONFIG_LOOP
 
 CONFIG_TOGGLE_TAB:
 	LD A,(CFG_TAB_WIDTH)
@@ -2171,8 +2151,27 @@ EXIT_PROGRAM:
 
 	CALL RESTORE_RAMDRIVE
 
+	IFDEF NEXT_DOT_COMMAND
+	; .se dot command: restore tilemap off, ULA on, and return to NextZXOS
+	LD DE,06B00H			; Disable tilemap
+	CALL NEXT_WRITE_REG
+	LD DE,06800H			; Re-enable ULA
+	CALL NEXT_WRITE_REG
 	LD SP,(SAVED_SP)
+	XOR A				; Carry = 0 (success)
 	RET
+	ELSE
+	; Standalone SE.NEX: cleanly soft-reset back to NextZXOS
+	LD DE,06B00H			; Disable tilemap
+	CALL NEXT_WRITE_REG
+	LD DE,06800H			; Re-enable ULA
+	CALL NEXT_WRITE_REG
+	LD DE,00201H			; NextReg 0x02 = 1 (Soft Reset)
+	CALL NEXT_WRITE_REG
+EXIT_NEXT_HALT:
+	HALT
+	JR EXIT_NEXT_HALT
+	ENDIF
 
 ;------------------------------------------------------------------------------
 ; Screen Geometry Setup
@@ -2551,11 +2550,51 @@ NOT_ALPHA:
 PRINT_TILDE_CRLF:
 	LD A,'~'
 	CALL PUTC
-	LD A,13
-	CALL PUTC
-	LD A,10
-	CALL PUTC
+	JP PRINT_CRLF
+
+;------------------------------------------------------------------------------
+; EMIT_SCREEN_TOP_PAD: Output vertical top margin to center screen menu
+; Input: C = Menu content lines count
+;------------------------------------------------------------------------------
+EMIT_SCREEN_TOP_PAD:
+	LD A,(ACTIVE_ROWS)
+	DEC A
+	SUB C
+	JR Z,ESTP_ZERO
+	JR C,ESTP_ZERO
+	SRL A
+	JR Z,ESTP_ZERO
+	LD (UI_TOP_PAD_COUNT),A
+	LD B,A
+ESTP_LOOP:
+	CALL PRINT_TILDE_CRLF
+	DJNZ ESTP_LOOP
 	RET
+ESTP_ZERO:
+	XOR A
+	LD (UI_TOP_PAD_COUNT),A
+	RET
+
+;------------------------------------------------------------------------------
+; FINISH_INFO_SCREEN: Output bottom padding, render status bar, home and hide
+; Input: C = Menu content lines count
+;------------------------------------------------------------------------------
+FINISH_INFO_SCREEN:
+	LD A,(ACTIVE_ROWS)
+	DEC A
+	LD HL,UI_TOP_PAD_COUNT
+	SUB (HL)
+	SUB C
+	JR Z,FIS_DONE
+	JR C,FIS_DONE
+	LD B,A
+FIS_LOOP:
+	CALL PRINT_TILDE_CRLF
+	DJNZ FIS_LOOP
+FIS_DONE:
+	CALL RENDER_STATUS_BAR
+	CALL TERM_HOME
+	JP TERM_HIDE_CURSOR
 
 ;------------------------------------------------------------------------------
 ; PRINT_SPLASH_PREFIX: Print '~' followed by geometry-dependent left padding
@@ -2645,6 +2684,7 @@ SPLASH_CONTENT_START:
 	CALL PRINT_STR
 	LD DE,STR_SPLASH_TITLE
 	CALL PRINT_STR
+	CALL PRINT_CRLF
 
 	; Row 2: Blank line
 	CALL PRINT_TILDE_CRLF
@@ -2746,25 +2786,8 @@ SPLASH_LINES_RAM:
 	CALL PRINT_STR
 
 RENDER_SPLASH_BOTTOM_PAD:
-	; Bottom padding: (ACTIVE_ROWS - 1) - SPLASH_TOP_PAD_COUNT -
-	; SPLASH_MENU_LINES
-	LD A,(ACTIVE_ROWS)
-	DEC A				; Text rows available
-	LD HL,SPLASH_TOP_PAD_COUNT
-	SUB (HL)
-	SUB SPLASH_MENU_LINES
-	JR Z,SPLASH_BOTTOM_DONE
-	JR C,SPLASH_BOTTOM_DONE
-	LD B,A
-SPLASH_BOTTOM_LOOP:
-	CALL PRINT_TILDE_CRLF
-	DJNZ SPLASH_BOTTOM_LOOP
-
-SPLASH_BOTTOM_DONE:
-	CALL RENDER_STATUS_BAR
-	CALL TERM_HOME
-	CALL TERM_HIDE_CURSOR
-	RET
+	LD C,SPLASH_MENU_LINES
+	JP FINISH_INFO_SCREEN
 
 ;------------------------------------------------------------------------------
 ; About Screen Renderer
@@ -2866,25 +2889,8 @@ SHOW_ABOUT_SCREEN:
 	CALL TERM_HIDE_CURSOR
 	CALL TERM_CLEAR_SCREEN
 
-	; Calculate vertical top padding: ((ACTIVE_ROWS - 1) - ABOUT_MENU_LINES)
-	; / 2
-	LD A,(ACTIVE_ROWS)
-	DEC A		; Text rows available (23 in 80x24, 39 in 120x40)
-	SUB ABOUT_MENU_LINES	; 23 - 9 = 14 (80x24), 39 - 9 = 30 (120x40)
-	JR Z,ABOUT_NO_TOP_PAD
-	JR C,ABOUT_NO_TOP_PAD
-	SRL A				; 7 in 80x24, 15 in 120x40
-	JR Z,ABOUT_NO_TOP_PAD
-	LD (ABOUT_TOP_PAD_COUNT),A
-	LD B,A
-ABOUT_TOP_PAD_LOOP:
-	CALL PRINT_TILDE_CRLF
-	DJNZ ABOUT_TOP_PAD_LOOP
-	JR ABOUT_CONTENT_START
-
-ABOUT_NO_TOP_PAD:
-	XOR A
-	LD (ABOUT_TOP_PAD_COUNT),A
+	LD C,ABOUT_MENU_LINES
+	CALL EMIT_SCREEN_TOP_PAD
 
 ABOUT_CONTENT_START:
 	; Row 1: Title
@@ -2920,25 +2926,8 @@ ABOUT_CONTENT_START:
 	LD DE,STR_ABOUT_RETURN
 	CALL PRINT_ABOUT_LINE
 
-	; Bottom padding: (ACTIVE_ROWS - 1) - ABOUT_TOP_PAD_COUNT -
-	; ABOUT_MENU_LINES
-	LD A,(ACTIVE_ROWS)
-	DEC A				; Text rows available
-	LD HL,ABOUT_TOP_PAD_COUNT
-	SUB (HL)
-	SUB ABOUT_MENU_LINES
-	JR Z,ABOUT_BOTTOM_DONE
-	JR C,ABOUT_BOTTOM_DONE
-	LD B,A
-ABOUT_BOTTOM_LOOP:
-	CALL PRINT_TILDE_CRLF
-	DJNZ ABOUT_BOTTOM_LOOP
-
-ABOUT_BOTTOM_DONE:
-	CALL RENDER_STATUS_BAR
-	CALL TERM_HOME
-	CALL TERM_HIDE_CURSOR
-	RET
+	LD C,ABOUT_MENU_LINES
+	JP FINISH_INFO_SCREEN
 
 ;------------------------------------------------------------------------------
 ; Configuration Screen Renderer
@@ -3012,14 +3001,7 @@ PCP_DONE:
 ; Preserves / Modifies:
 ;   Preserves BC, DE, HL; clobbers AF.
 ;------------------------------------------------------------------------------
-PRINT_CONFIG_BLANK_LINE:
-	LD A,'~'
-	CALL PUTC
-	LD A,13
-	CALL PUTC
-	LD A,10
-	CALL PUTC
-	RET
+PRINT_CONFIG_BLANK_LINE	EQU	PRINT_TILDE_CRLF
 
 ; CONFIG_MENU_LINES is defined in include/ui.inc
 
@@ -3049,25 +3031,8 @@ SHOW_CONFIG_SCREEN:
 	CALL TERM_HIDE_CURSOR
 	CALL TERM_CLEAR_SCREEN
 
-	; Calculate vertical top padding: ((ACTIVE_ROWS - 1) -
-	; CONFIG_MENU_LINES) / 2
-	LD A,(ACTIVE_ROWS)
-	DEC A		; Text rows available (23 in 80x24, 39 in 120x40)
-	SUB CONFIG_MENU_LINES	; 23 - 11 = 12 (80x24), 39 - 11 = 28 (120x40)
-	JR Z,CONFIG_NO_TOP_PAD
-	JR C,CONFIG_NO_TOP_PAD
-	SRL A				; 6 in 80x24, 14 in 120x40
-	JR Z,CONFIG_NO_TOP_PAD
-	LD (CONFIG_TOP_PAD_COUNT),A
-	LD B,A
-CONFIG_TOP_PAD_LOOP:
-	CALL PRINT_CONFIG_BLANK_LINE
-	DJNZ CONFIG_TOP_PAD_LOOP
-	JR CONFIG_CONTENT_START
-
-CONFIG_NO_TOP_PAD:
-	XOR A
-	LD (CONFIG_TOP_PAD_COUNT),A
+	LD C,CONFIG_MENU_LINES
+	CALL EMIT_SCREEN_TOP_PAD
 
 CONFIG_CONTENT_START:
 	; Row 1: Header (centered title)
@@ -3229,26 +3194,8 @@ SCS_AFTER_SETTINGS:
 	LD DE,STR_CONFIG_FOOTER
 	CALL PRINT_ABOUT_LINE
 
-	; Bottom padding: (ACTIVE_ROWS - 1) - CONFIG_TOP_PAD_COUNT -
-	; CONFIG_MENU_LINES
-	LD A,(ACTIVE_ROWS)
-	DEC A				; Text rows available
-	LD HL,CONFIG_TOP_PAD_COUNT
-	SUB (HL)
-	SUB CONFIG_MENU_LINES
-	JR Z,SCS_FOOTER_DONE
-	JR C,SCS_FOOTER_DONE
-	LD B,A
-SCS_MARGIN_LOOP:
-	CALL PRINT_CONFIG_BLANK_LINE
-	DJNZ SCS_MARGIN_LOOP
-
-SCS_FOOTER_DONE:
-	; Row ACTIVE_ROWS: Status bar
-	CALL RENDER_STATUS_BAR
-	CALL TERM_HOME
-	CALL TERM_HIDE_CURSOR
-	RET
+	LD C,CONFIG_MENU_LINES
+	JP FINISH_INFO_SCREEN
 
 
 ;------------------------------------------------------------------------------
@@ -3379,32 +3326,15 @@ SHOW_MEM_INFO_SCREEN:
 	CALL TERM_HIDE_CURSOR
 	CALL TERM_CLEAR_SCREEN
 
-	; Calculate vertical top padding: ((ACTIVE_ROWS - 1) - MEM_INFO_LINES) /
-	; 2
-	LD A,(ACTIVE_ROWS)
-	DEC A		; Text rows available (23 in 80x24, 39 in 120x40)
-	SUB MEM_INFO_LINES	; 23 - 23 = 0 (80x24), 39 - 23 = 16 (120x40)
-	JR Z,MEM_INFO_NO_TOP_PAD
-	JR C,MEM_INFO_NO_TOP_PAD
-	SRL A				; 0 (80x24), 8 (120x40)
-	JR Z,MEM_INFO_NO_TOP_PAD
-	LD (MEM_TOP_PAD_COUNT),A
-	LD B,A
-MEM_INFO_TOP_PAD_LOOP:
-	CALL PRINT_TILDE_CRLF
-	DJNZ MEM_INFO_TOP_PAD_LOOP
-	JR MEM_INFO_CONTENT_START
-
-MEM_INFO_NO_TOP_PAD:
-	XOR A
-	LD (MEM_TOP_PAD_COUNT),A
+	LD C,MEM_INFO_LINES
+	CALL EMIT_SCREEN_TOP_PAD
 
 MEM_INFO_CONTENT_START:
 	; Line 1: Title (centered within 72-col block)
 	CALL PRINT_MEM_PREFIX
-	LD DE,STR_MEM_TITLE_PAD
+	LD DE,STR_MEM_TITLE_PAD_NATIVE
 	CALL PRINT_STR
-	LD DE,STR_MEM_INFO_TITLE
+	LD DE,STR_MEM_INFO_TITLE_NATIVE
 	CALL PRINT_STR
 
 	; Line 2: System Summary Line
@@ -3415,7 +3345,7 @@ MEM_INFO_CONTENT_START:
 
 	; Line 4: Table column headers
 	CALL PRINT_MEM_PREFIX
-	LD DE,STR_MEM_TABLE_HDR
+	LD DE,STR_MEM_TABLE_HDR_NATIVE
 	CALL PRINT_STR
 
 	; Line 5: Table column dividers
@@ -3443,26 +3373,10 @@ MEM_BANK_ROW_LOOP:
 	CALL PRINT_STR
 	LD DE,STR_MEM_RETURN_PROMPT
 	CALL PRINT_STR
+	CALL PRINT_CRLF
 
-	; Calculate bottom padding: (ACTIVE_ROWS - 1) - MEM_TOP_PAD_COUNT -
-	; MEM_INFO_LINES
-	LD A,(ACTIVE_ROWS)
-	DEC A		; Text rows available (23 in 80x24, 39 in 120x40)
-	LD HL,MEM_TOP_PAD_COUNT
-	SUB (HL)
-	SUB MEM_INFO_LINES		; Remaining bottom padding
-	JR Z,MEM_INFO_BOTTOM_DONE
-	JR C,MEM_INFO_BOTTOM_DONE
-	LD B,A
-MEM_INFO_BOTTOM_LOOP:
-	CALL PRINT_TILDE_CRLF
-	DJNZ MEM_INFO_BOTTOM_LOOP
-
-MEM_INFO_BOTTOM_DONE:
-	CALL RENDER_STATUS_BAR
-	CALL TERM_HOME
-	CALL TERM_HIDE_CURSOR
-	RET
+	LD C,MEM_INFO_LINES
+	JP FINISH_INFO_SCREEN
 
 ;------------------------------------------------------------------------------
 ; PRINT_MEM_INFO_SUMMARY: Print memory screen system summary row
@@ -3597,14 +3511,22 @@ PRINT_MEM_BANK_ROW:
 	CP 11
 	JR Z,PMBR_PLUG_BANK		; Bank 12
 	; 13..15: Free / Unallocated
+PMBR_FREE_BANK:
 	LD DE,STR_USAGE_FREE
 	JR PMBR_PRINT_USAGE
 
 PMBR_LINE_0:
+	LD A,(CFG_LINES_MODE)
+	OR A
+	LD DE,STR_USAGE_LINE_TABLE
+	JR Z,PMBR_PRINT_USAGE
 	LD DE,STR_USAGE_LINE_TABLE_0
 	JR PMBR_PRINT_USAGE
 
 PMBR_LINE_1:
+	LD A,(CFG_LINES_MODE)
+	OR A
+	JR Z,PMBR_FREE_BANK
 	LD DE,STR_USAGE_LINE_TABLE_1
 	JR PMBR_PRINT_USAGE
 
@@ -3953,6 +3875,7 @@ IS_BLOCK_SAVE_UI:	DB	0
 PREV_DOC_IS_FAT:	DB	0	; Saved DOC_IS_FAT during Open UI
 IS_PLUGIN_LOAD_UI:	DB	0	; 1 if in Plugin Load Screen
 IS_PLUGIN_SAVE_UI:	DB	0	; 1 if in Plugin Save Screen
+IS_COMPARE_FILE_UI:	DB	0	; 1 if in Compare File Screen
 IS_LOADING_FILE:	DB	0		; 1 if currently loading file
 IS_SAVING_FILE:		DB	0		; 1 if currently saving file
 ; Progress interval down-counter (100 lines)

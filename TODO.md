@@ -1639,9 +1639,9 @@ have been resolved and archived.
   tile/text layer (80x25 / 80x32), NextRegs MMU 8KB SRAM banking (1MB/2MB),
   NextZXOS filesystem API (`RST 08h`).
 - **Build Target**: `make se-next-native` (produces `SE.NEX` and `.se`).
-- **Status**: Active / 2 Open (Bugs 2.3.21, 2.3.22 Open; Bugs 2.3.1, 2.3.3,
-  2.3.4, 2.3.5, 2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13, 2.3.14, 2.3.15, 2.3.16,
-  2.3.17, 2.3.18, 2.3.19, 2.3.20 Resolved; Bugs 2.3.2, 2.3.6, 2.3.7, 2.3.8
+- **Status**: Active / 1 Open (Bug 2.3.22 Open; Bugs 2.3.1, 2.3.3, 2.3.4,
+  2.3.5, 2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13, 2.3.14, 2.3.15, 2.3.16, 2.3.17,
+  2.3.18, 2.3.19, 2.3.20, 2.3.21 Resolved; Bugs 2.3.2, 2.3.6, 2.3.7, 2.3.8
   Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.3.1: Dedicated Arrow Keys Mapped to WordStar Diamond Commands**:
@@ -1968,22 +1968,26 @@ have been resolved and archived.
       8KB boundary chunk splitting, updated `NEXT_MEM_INIT` to honor
       `CFG_LINES_MODE` (`16K`/`32K`), and added `PLUGIN.PRL` unload/reload in
       `CONFIG_TOGGLE_LINES` (`src/se_next.asm`). Verified live in ZEsarUX.
-  - [ ] **Bug 2.3.21: `SE.NEX` Config, Memory Screen, Exit, and Host API
-    v1.3.0 Parity Drift**:
+  - [x] **Bug 2.3.21: `SE.NEX` Config, Memory Screen, Exit, and Host API
+    v1.3.0 Parity Drift [FIXED]**:
     - *Reference*: `src/se_next.asm`; `src/core/plugin_mgr.asm`;
-      `src/core/plugin_tramp.asm`; `docs/UI_UX_DESIGN.md`.
-    - *Issue*: `SE.NEX` displays RomWBW RAM Drive wording on Config, dispatches
-      dead key `'2'` (`CONFIG_TOGGLE_RAMDRIVE`), displays `SE.COM` titles on
-      Memory Info and Exit, ignores `CFG_LINES_MODE` in `PRINT_MEM_BANK_ROW`,
-      crashes on standalone `EXIT_PROGRAM` `RET` (empty `$FF00` stack),
-      omits `Ctrl+A..Z` normalization in `SPLASH_LOOP`, duplicates
-      `RENDER_STATUS_BAR` in `AUTO_LOAD_RENDER`, and stubs Host API `+110`
-      (`TRAMP_COMPARE_PLUGIN_UI`).
-    - *Required Fix*: Align Config/Memory/Exit strings and behavior with
-      `TARGET_NEXT_NATIVE`, perform clean soft-reset exit on standalone
-      `SE.NEX` (preserving `RET` for `.se`), enable `IS_COMPARE_FILE_UI` /
-      Host API `+110`, remove duplicate status bar render, and normalize
-      `SPLASH_LOOP` control keys.
+      `src/core/plugin_tramp.asm`; `src/core/ui_browser.asm`;
+      `docs/UI_UX_DESIGN.md`.
+    - *Issue*: `SE.NEX` displayed RomWBW RAM Drive wording on Config,
+      dispatched dead key `'2'`, displayed `SE.COM` titles on Memory Info and
+      Exit, omitted CRLF after `STR_SPLASH_TITLE` and `STR_MEM_RETURN_PROMPT`,
+      ignored `CFG_LINES_MODE` in `PRINT_MEM_BANK_ROW`, crashed on standalone
+      `EXIT_PROGRAM` `RET`, omitted `Ctrl+A..Z` normalization in `SPLASH_LOOP`,
+      duplicated `RENDER_STATUS_BAR` in `AUTO_LOAD_RENDER`, and stubbed Host
+      API `+110` (`TRAMP_COMPARE_PLUGIN_UI`).
+    - *Resolution*: Enabled Next MMU RAM Drive label under `TARGET_NEXT`,
+      added `SE.NEX` Memory Info and Exit strings under `TARGET_NEXT_NATIVE`,
+      removed dead key `'2'` toggle and duplicate `RENDER_STATUS_BAR`, fixed
+      Splash/Memory CRLFs and `PRINT_MEM_BANK_ROW` 16K/32K display, added
+      `SPLASH_LOOP` `Ctrl` normalization, implemented clean Next soft-reset
+      exit for standalone `SE.NEX` (preserving `RET` for `.se`), and enabled
+      `IS_COMPARE_FILE_UI` / Host API `+110`. Verified live in ZEsarUX and
+      preserved `SE.COM` / `SE_NEXT.COM` binary invariance.
   - [ ] **Bug 2.3.22: Stale Native Next Regression Tests & Missing Live
     Headless ZEsarUX Verification for `SE.NEX`**:
     - *Reference*: `tests/test_next_targets.py`; `tests/test_bug_2_3_4.py`;
