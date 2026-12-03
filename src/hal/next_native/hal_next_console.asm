@@ -475,19 +475,12 @@ ACO_NORMAL_CHAR:
 	LD (HL),A
 	CALL NEXT_TILE_RESTORE_SLOT0
 
-	; Advance column; clamp at col 79 on row 23 (no status bar scroll)
+	; Advance column; clamp at col 79 (VT100 deferred wrap prevents double
+	; newline when 80-char rules are followed by CR/LF)
 	LD A,(CONS_COL)
 	INC A
 	CP NEXT_TILEMAP_COLS
 	JR C,ACO_STORE_COL
-	LD A,(CONS_ROW)
-	CP NEXT_TILEMAP_ROWS - 1
-	JR NC,ACO_CLAMP_COL79
-	INC A
-	LD (CONS_ROW),A
-	XOR A
-	JR ACO_STORE_COL
-ACO_CLAMP_COL79:
 	LD A,NEXT_TILEMAP_COLS - 1
 ACO_STORE_COL:
 	LD (CONS_COL),A

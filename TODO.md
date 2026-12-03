@@ -1641,8 +1641,8 @@ have been resolved and archived.
 - **Build Target**: `make se-next-native` (produces `SE.NEX` and `.se`).
 - **Status**: Active / 1 Open (Bug 2.3.22 Open; Bugs 2.3.1, 2.3.3, 2.3.4,
   2.3.5, 2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13, 2.3.14, 2.3.15, 2.3.16, 2.3.17,
-  2.3.18, 2.3.19, 2.3.20, 2.3.21, 2.3.23 Resolved; Bugs 2.3.2, 2.3.6, 2.3.7,
-  2.3.8 Rejected).
+  2.3.18, 2.3.19, 2.3.20, 2.3.21, 2.3.23, 2.3.24 Resolved; Bugs 2.3.2, 2.3.6,
+  2.3.7, 2.3.8 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.3.1: Dedicated Arrow Keys Mapped to WordStar Diamond Commands**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 1, 10.
@@ -2012,6 +2012,16 @@ have been resolved and archived.
       `HELPNEXT.OVL` when pressing `EXTEND+K` (`Ctrl+K`).
     - *Resolution*: Changed both guards to `IFDEF TARGET_NEXT` while preserving
       `SE.COM` and `SE_NEXT.COM` byte-for-byte invariance.
+  - [x] **Bug 2.3.24: `hal_next_console.asm` Premature Col-79 Wrap Causes
+    Double Newline on 80-Column Horizontal Rules [FIXED]**:
+    - *Reference*: `src/hal/next_native/hal_next_console.asm`;
+      `plugins/helpnext.asm`; `tests/test_se_nex_regression.py`.
+    - *Issue*: Writing column 79 on rows 0..22 immediately incremented
+      `CONS_ROW` and wrapped `CONS_COL` to 0, causing 80-character rules
+      (`~====...====`) followed by `CR/LF` to skip a blank row and scroll the
+      `HELPNEXT.OVL` title row off-screen.
+    - *Resolution*: Clamped `CONS_COL` at 79 across all rows (VT100 deferred
+      wrap) so `CR/LF` following an 80-column line advances by exactly one row.
 
 ### 2.4 Profile 4: Linux Native C Profile (`se-linux`)
 - **Target Platform**: Linux PC / Workstation (`x86_64`) and Raspberry Pi 4/5
