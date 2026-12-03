@@ -823,11 +823,11 @@ have been resolved and archived.
   console (80-column text mode), Next keyboard matrix mapping, NextCPM banked
   memory extensions.
 - **Build Target**: `make se-next-cpm` (produces `SE_NEXT.COM`).
-- **Status**: Active / 3 Open (Bugs 2.2.18, 2.2.19, 2.2.31 Open;
-  23 Bugs 2.2.2, 2.2.7, 2.2.8, 2.2.9, 2.2.10, 2.2.11, 2.2.12, 2.2.13, 2.2.14,
+- **Status**: Active / 2 Open (Bugs 2.2.18, 2.2.19 Open;
+  28 Bugs 2.2.2, 2.2.7, 2.2.8, 2.2.9, 2.2.10, 2.2.11, 2.2.12, 2.2.13, 2.2.14,
   2.2.15, 2.2.16, 2.2.17, 2.2.20, 2.2.21, 2.2.22, 2.2.23, 2.2.24, 2.2.25,
-  2.2.26, 2.2.27, 2.2.28, 2.2.29, 2.2.30 Resolved;
-  Bugs 2.2.1, 2.2.3, 2.2.4, 2.2.5, 2.2.6 Rejected).
+  2.2.26, 2.2.27, 2.2.28, 2.2.29, 2.2.30, 2.2.31, 2.2.32, 2.2.33, 2.2.34,
+  2.2.35 Resolved; Bugs 2.2.1, 2.2.3, 2.2.4, 2.2.5, 2.2.6 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.2.1: Status Bar Field Squatting & Layout [REJECTED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 4.4, 13.2.
@@ -1513,8 +1513,8 @@ have been resolved and archived.
          are returned.
       Validated via `tests/test_bug_2_2_30.py` and
       `tests/test_nextcpm_vfs_open.py`.
-  - [ ] **Bug 2.2.31: Opening NextOS M: Drive (RAM Disk) Crashes With BDOS
-    "Invalid drive" Error in `SE_NEXT.COM`**:
+  - [x] **Bug 2.2.31: Opening NextOS M: Drive (RAM Disk) Crashes With BDOS
+    "Invalid drive" Error in `SE_NEXT.COM` [FIXED]**:
     - *Reference*: `src/core/ui_browser.asm:73`;
       `src/hal/next_cpm/hal_nextcpm_storage.asm:94`; Bug 2.2.29.
     - *Issue*: In `SE_NEXT.COM`, opening or selecting drive `M:` (the NextZXOS
@@ -1538,6 +1538,13 @@ have been resolved and archived.
       2. Ensure `NEXTCPM_CLASSIFY_DRIVE` correctly classifies `M:` as a native
          NextOS drive, routing requests through `NEXTFS.PRL` instead of issuing
          CP/M BDOS calls.
+    - *Resolution*: Moved `DEC A` in `CTDU_HAVE_DRV` (`src/core/ui_browser.asm`)
+      after the `IFDEF TARGET_NEXT_CPM` block so `NEXTCPM_CLASSIFY_DRIVE`
+      receives the 1-based CP/M drive byte (`1=A..16=P`) consistently with all
+      other callers, eliminating the double decrement. Clarified the input
+      contract comment in `src/hal/next_cpm/hal_nextcpm_storage.asm`. Preserved
+      byte-for-byte `SE.COM` binary invariance and +2,048 B CCP headroom for
+      `SE_NEXT.COM`. Validated via `tests/test_bug_2_2_31.py`.
   - [x] **Bug 2.2.32: Plugin FCB Inherits Native Drive Causing BDOS
     Invalid Drive Crash**:
     - *Reference*: `src/core/plugin_mgr.asm:852-870, 1530-1545`;
@@ -1587,6 +1594,43 @@ have been resolved and archived.
       `STR_FATFS_PRL`.
     - *Resolution*: In `src/se_next_cpm.asm`, conditioned string pointer
       selection to load `STR_NEXTFS_PRL` under `IFDEF TARGET_NEXT_CPM`.
+  - [x] **Bug 2.2.35: `SE_NEXT.COM` Startup Splash Crash & `C:` File Autoload
+    Stall Under NextCPM [FIXED]**:
+    - *Reference*: `src/se_next_cpm.asm`; `src/core/plugin_tramp.asm`;
+      `src/hal/next_cpm/hal_nextcpm_memory.asm`; `src/core/ui_browser.asm`;
+      `src/core/ui_render.asm`; `plugins/nextfs.asm`;
+      `tests/test_next_cpm_open_c_drive.py`;
+      `tests/test_nextcpm_regression.py`.
+    - *Issue*: Under headless ZEsarUX NextCPM (CP/M Plus BIOS v0.91),
+      `SE_NEXT.COM` built from `master` (`e5d4294`) exhibited startup splash
+      crashes, Far RAM aliasing onto TPA `$6000..$7FFF`, `C:` file autoload
+      returning 0 lines, status bar bottom-row scrolling, and plugin bank
+      clobbering after `16K <-> 32K` config toggles.
+    - *Resolution*:
+      - Relocated `NEXT_MAP_SLOT3_PAGE_A` and `NEXT_RESTORE_SLOT3_PAGE11` from
+        Slot 0 (`src/hal/next_cpm/hal_nextcpm_memory.asm`) into Slot 5
+        (`src/core/plugin_tramp.asm`, `>= $A000`, fixed Bank 2 page `0x05`).
+        `NEXT_MAP_SLOT3_PAGE_A` clears `Port 0x1FFD` bit 0 (`OUT (0x1FFD), 0`)
+        to exit Spectrum +3 All-RAM mode (which otherwise overrides `NextReg
+        0x50..0x57`), explicitly programs `NextReg 0x50..0x52, 0x56..0x57`,
+        and maps target Far RAM page `A` into `NextReg 0x53`.
+        `NEXT_RESTORE_SLOT3_PAGE11` restores +3 All-RAM TPA Bank 1
+        (`OUT (0x1FFD), 0x01`) while preserving `AF` and `BC`.
+      - Fixed `DOS_READ EQU 010CH` (+3DOS `DOS_ABANDON`) to `DOS_READ EQU
+        0112H` (+3DOS `DOS_READ`) in `plugins/nextfs.asm` and rebuilt
+        `plugins/NEXTFS.PRL`.
+      - Updated `LOCATE_RC` (`src/core/ui_browser.asm`) under
+        `TARGET_NEXT_CPM` to emit Zenith Z-19 / VT52 / +3 cursor positioning
+        (`ESC Y <H+31> <L+31>`), added a col-79 right-pad guard in
+        `RENDER_STATUS_BAR` (`src/core/ui_render.asm`) to prevent row-23
+        auto-scroll, and removed the duplicate `RENDER_STATUS_BAR` call in
+        `AUTO_LOAD_RENDER` (`src/se_next_cpm.asm`).
+      - Updated `CONFIG_TOGGLE_LINES` (`src/se_next_cpm.asm`) to call
+        `CTP_UNLOAD_IF_LOADED` and `INIT_PLUGIN_REGISTRY` before `BUFFER_INIT`
+        and `AUTO_LOAD_PLUGIN_MGR` after `BUFFER_INIT` so `16K <-> 32K`
+        toggles do not leave `PLUGIN.PRL` orphaned in Bank 11.
+      - Verified: `tests/test_next_cpm_open_c_drive.py` PASS (201.38s) and
+        all 16 steps of `tests/test_nextcpm_regression.py` PASS (477.50s).
 
 ### 2.3 Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)
 - **Target Platform**: NextZXOS / ESXDOS standalone browser executable and

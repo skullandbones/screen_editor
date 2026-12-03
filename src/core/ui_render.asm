@@ -1323,6 +1323,12 @@ SSRC_POS_DONE:
 	LD A,(ACTIVE_COLS)
 	SUB STATUS_ENCLOSED_WIDTH
 	SRL A				; A = 1 (80x24) or 21 (120x40)
+	IFDEF TARGET_NEXT_CPM
+	; NextCPM console auto-scrolls when writing to bottom-right col 79
+	OR A
+	JR Z,SSRC_RIGHT_PAD_DONE
+	DEC A
+	ENDIF
 	LD B,A
 	OR A
 	JR Z,SSRC_RIGHT_PAD_DONE

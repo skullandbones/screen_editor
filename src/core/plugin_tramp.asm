@@ -1098,6 +1098,9 @@ TRAMP_BDOS:
 ;   Passes AF, BC, DE, HL cleanly through to NextZXOS.
 ;------------------------------------------------------------------------------
 TRAMP_NEXTCPM_USERF:
+	PUSH AF
+	CALL NEXT_RESTORE_SLOT3_PAGE11
+	POP AF
 	EI
 	EXX
 	EX AF,AF'
@@ -1129,7 +1132,6 @@ TNU_NO_MAP:
 	POP DE
 	POP BC
 	POP AF
-	EI
 	RET
 
 ;------------------------------------------------------------------------------
@@ -1160,7 +1162,9 @@ NEXT_BNKCALL:
 	OR 060H
 	LD H,A				; HL = entry address in Slot 3
 
-	; Map Far Page into MMU Slot 3 ($6000..$7FFF) via NextReg 0x53
+	; Map Far Page into MMU Slot 3 ($6000..$7FFF) via NextReg 0x53.
+	; Keep DI while Far RAM is mapped in Slot 3 so NextCPM's 50Hz IM1
+	; ISR cannot restore Bank 1 Page 03 over the active plugin.
 	LD A,C
 	LD (NEXT_CURRENT_SLOT3_FAR_PAGE),A
 	CALL NEXT_MAP_SLOT3_PAGE_A
@@ -1169,7 +1173,6 @@ NEXT_BNKCALL:
 	; Pass IX = PLUGIN_HOST_API, IY = PLUGIN_HOST_API
 	PUSH IY
 	POP IX
-	EI
 	CALL CALL_HL_IN_SLOT3
 
 	; Preserve return AF from plugin routine
@@ -1186,9 +1189,96 @@ CALL_HL_IN_SLOT3:
 	JP (HL)
 
 ;------------------------------------------------------------------------------
-; NEXT_BNKSEL: In Slot 3 mode, no bank switching needed for Host callbacks
+; NEXT_BNKSEL: Switch MMU Slot 3 ($6000..$7FFF) between Host and Far Plugin
+;
+; Purpose:
+;   If A == CPM_USER_BANK, restores host TPA Slot 3 page and enables EI so
+;   host routines/BDOS/BIOS execute safely. Otherwise disables DI and remaps
+;   NEXT_CURRENT_SLOT3_FAR_PAGE into Slot 3 so IM1 cannot unmap the plugin.
+;   Preserves BC, DE, HL.
 ;------------------------------------------------------------------------------
 NEXT_BNKSEL:
+	PUSH HL
+	LD HL,CPM_USER_BANK
+	CP (HL)
+	JR Z,NBS3_HOST
+	LD A,(NEXT_CURRENT_SLOT3_FAR_PAGE)
+	OR A
+	JR Z,NBS3_DONE
+	DI
+	CALL NEXT_MAP_SLOT3_PAGE_A
+	JR NBS3_DONE
+NBS3_HOST:
+	DI
+	CALL NEXT_RESTORE_SLOT3_PAGE11
+	EI
+NBS3_DONE:
+	POP HL
+	RET
+
+;------------------------------------------------------------------------------
+; NEXT_MAP_SLOT3_PAGE_A: Map Far RAM 8KB page A into Slot 3 ($6000..$7FFF)
+;
+; Runs in Slot 5 (>= $A000, fixed Bank 2 page 0x05) so clearing Port 0x1FFD
+; bit 0 (exiting +3 All-RAM mode to unlock NextReg 0x50..0x57) is safe.
+; Preserves BC, DE, HL.
+;------------------------------------------------------------------------------
+NEXT_MAP_SLOT3_PAGE_A:
+	PUSH BC
+	PUSH AF
+	LD BC,01FFDH
+	XOR A
+	OUT (C),A			; Exit +3 All-RAM mode
+	LD BC,NEXT_PORT_REG_SELECT
+	LD A,050H
+	OUT (C),A
+	INC B
+	XOR A				; Slot 0 = TPA page 0x00
+	OUT (C),A
+	DEC B
+	LD A,051H
+	OUT (C),A
+	INC B
+	LD A,001H			; Slot 1 = TPA page 0x01
+	OUT (C),A
+	DEC B
+	LD A,052H
+	OUT (C),A
+	INC B
+	LD A,002H			; Slot 2 = TPA page 0x02
+	OUT (C),A
+	DEC B
+	LD A,056H
+	OUT (C),A
+	INC B
+	LD A,006H			; Slot 6 = Common page 0x06
+	OUT (C),A
+	DEC B
+	LD A,057H
+	OUT (C),A
+	INC B
+	LD A,007H			; Slot 7 = Common page 0x07
+	OUT (C),A
+	DEC B
+	LD A,053H
+	OUT (C),A
+	POP AF
+	INC B
+	OUT (C),A			; Slot 3 = target Far RAM page A
+	POP BC
+	RET
+
+;------------------------------------------------------------------------------
+; NEXT_RESTORE_SLOT3_PAGE11: Restore NextCPM +3 All-RAM TPA Bank 1 (00..07)
+;------------------------------------------------------------------------------
+NEXT_RESTORE_SLOT3_PAGE11:
+	PUSH BC
+	PUSH AF
+	LD BC,01FFDH
+	LD A,001H			; +3 All-RAM config 0,1,2,3 (TPA Bank 1)
+	OUT (C),A
+	POP AF
+	POP BC
 	RET
 
 	ELSE
@@ -1490,6 +1580,20 @@ ENSURE_PLUGIN_MGR_LOADED:
 
 	; Calculate sector count from PROG_SIZE at (LINE_STORAGE + 4096 + 1)
 	LD HL,(LINE_STORAGE + 4096 + 1)		; PROG_SIZE
+	IFDEF TARGET_NEXT_CPM
+	; Include PRL relocation bitmap ((PROG_SIZE + 7) / 8) for Slot 3 reloc
+	PUSH HL
+	LD DE,7
+	ADD HL,DE
+	SRL H
+	RR L
+	SRL H
+	RR L
+	SRL H
+	RR L
+	POP DE
+	ADD HL,DE
+	ENDIF
 	LD DE,127
 	ADD HL,DE
 	SRL H
@@ -1547,10 +1651,19 @@ EPML_SECTOR_LOOP:
 	JR EPML_SECTOR_LOOP
 
 EPML_SECTORS_DONE:
+	IFDEF TARGET_NEXT_CPM
+	; Relocate PLUGIN.PRL payload to Slot 3 (0x6100) using its Far header
+	LD A,(PLUGIN_MGR_BANK)
+	ADD A,A
+	ADD A,A
+	ADD A,NEXT_FAR_RAM_BASE_PAGE
+	CALL NEXT_RELOCATE_FAR_PRL
+	ELSE
 	; Close FCB
 	LD DE,PLUGIN_FCB
 	LD C,16
 	CALL BDOS_ENTRY
+	ENDIF
 
 	; Restore original user area
 	LD A,(PLUGIN_ORIG_USER)

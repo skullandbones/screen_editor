@@ -70,7 +70,7 @@ VFS_STAT_UNSUPPORTED	EQU	0FFH
 ;------------------------------------------------------------------------------
 DOS_OPEN		EQU	0106H
 DOS_CLOSE		EQU	0109H
-DOS_READ		EQU	010CH
+DOS_READ		EQU	0112H
 DOS_WRITE		EQU	0115H
 DOS_CATALOG		EQU	011EH
 

@@ -799,6 +799,10 @@ test-next: se-next-cpm se-next-native plugins
 	@echo "==> Running ZX Spectrum Next multi-target test suite..."
 	python3 tests/test_next_targets.py
 
+test-nextcpm-reg: se-next-cpm plugins
+	@echo "==> Running NextCPM end-to-end regression test suite..."
+	python3 tests/test_nextcpm_regression.py
+
 demo-next: se-next-cpm se-next-native
 	@echo "==> Running live ZX Spectrum Next emulator demo..."
 	python3 tools/demo_next.py --target all
@@ -922,7 +926,8 @@ test-ui-ux-compliance:
 
 test-full: test-config test-32k test-cpm3 test-conformity test-plugins \
 	test-beautifier test-popup test-slots test-plugin-cfg test-fatfs \
-	test-fatfs-slot test-fatfs-vfs test-fatfs-hook test-next test-linux \
+	test-fatfs-slot test-fatfs-vfs test-fatfs-hook test-next \
+	test-nextcpm-reg test-linux \
 	test-rust test-pascal test-ada test-a68 test-sec test-paging \
 	test-monkey test-py test-ui-ux-compliance
 

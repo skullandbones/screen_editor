@@ -215,17 +215,7 @@ NCSB_DO_TRANSFER:
 	LD BC,(NEXT_CPY_LEN)
 	LDIR
 
-	; Restore original Slot 3 page:
-	; If a Far RAM plugin is active in Slot 3, re-map its page.
-	; Otherwise restore default CP/M Page 11.
-	LD A,(NEXT_CURRENT_SLOT3_FAR_PAGE)
-	OR A
-	JR Z,NCSB_REST_P11
-	CALL NEXT_MAP_SLOT3_PAGE_A
-	EI
-	RET
-
-NCSB_REST_P11:
+	; Restore Slot 3 to TPA Bank 1 Page 0x03
 	CALL NEXT_RESTORE_SLOT3_PAGE11
 	EI
 	RET
@@ -249,46 +239,40 @@ NEXT_MAP_SLOT1_PAGE_A:
 	RET
 
 NEXT_RESTORE_SLOT1_PAGE9:
+	PUSH BC
 	LD BC,NEXT_PORT_REG_SELECT
 	LD A,051H
 	OUT (C),A
 	INC B				; BC = NEXT_PORT_REG_DATA (0x253B)
-	LD A,009H			; Restore Page 9 (0x09) in NextCPM
+	LD A,001H			; Restore TPA Slot 1 Page 1 (0x01)
 	OUT (C),A
+	POP BC
 	RET
 
 ;------------------------------------------------------------------------------
-; Next MMU Slot 3 ($6000..$7FFF) Mapping Helpers (used by NEXT_BNKCALL)
+; Next MMU Slot 3 ($6000..$7FFF) Mapping Helpers live in core/plugin_tramp.asm
+; (Slot 5, >= 0xA000) so exiting +3 All-RAM mode via Port 0x1FFD never unmaps
+; the executing helper.
 ;------------------------------------------------------------------------------
-NEXT_MAP_SLOT3_PAGE_A:
-	LD BC,NEXT_PORT_REG_SELECT
-	PUSH AF
-	LD A,053H
-	OUT (C),A
-	POP AF
-	INC B				; BC = NEXT_PORT_REG_DATA (0x253B)
-	OUT (C),A
-	RET
-
-NEXT_RESTORE_SLOT3_PAGE11:
-	LD BC,NEXT_PORT_REG_SELECT
-	LD A,053H
-	OUT (C),A
-	INC B				; BC = NEXT_PORT_REG_DATA (0x253B)
-	LD A,00BH			; Restore Page 11 (0x0B) in NextCPM
-	OUT (C),A
-	RET
 
 ;------------------------------------------------------------------------------
 ; NEXT_RELOCATE_FAR_PRL: Relocate Far RAM PRL in Slot 3 (executes from Slot 0)
 ;
 ; Inputs:
-;   A = Far RAM 8KB page
-;   BC = PROG_SIZE
+;   A = Far RAM 8KB page (PRL header at 0x6000, payload at 0x6100)
 ;------------------------------------------------------------------------------
 NEXT_RELOCATE_FAR_PRL:
 	DI
 	CALL NEXT_MAP_SLOT3_PAGE_A
+	; Verify PRL (LOAD_ADDR == 0) and Far-only (CAP_TPA_EXEC bit 0 == 0)
+	LD HL,(06007H)
+	LD A,H
+	OR L
+	JR NZ,NRF_EXIT
+	LD A,(0601CH)
+	BIT 0,A
+	JR NZ,NRF_EXIT
+	LD BC,(06001H)			; BC = PROG_SIZE from Far RAM header
 	LD A,060H
 	LD (NEXT_RELOC_BIAS),A
 	LD HL,06100H			; HL = payload start in Slot 3
@@ -297,6 +281,7 @@ NEXT_RELOCATE_FAR_PRL:
 	EX DE,HL			; DE = bitmap stream
 	POP HL				; HL = payload (06100H)
 	CALL NRF_LOOP
+NRF_EXIT:
 	CALL NEXT_RESTORE_SLOT3_PAGE11
 	EI
 	RET

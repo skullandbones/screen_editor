@@ -70,7 +70,6 @@ CHECK_TARGET_DRIVE_UNAVAILABLE:
 	INC A
 
 CTDU_HAVE_DRV:
-	DEC A				; A = 0-based drive (0=A..15=P)
 	IFDEF TARGET_NEXT_CPM
 	PUSH AF
 	CALL NEXTCPM_CLASSIFY_DRIVE
@@ -80,6 +79,7 @@ CTDU_HAVE_DRV:
 CTDU_NOT_NEXT:
 	POP AF
 	ENDIF
+	DEC A				; A = 0-based drive (0=A..15=P)
 	LD B,A
 	LD A,(RAMDRIVE_DRIVE_NUM)
 	CP 0FFH
@@ -5651,6 +5651,19 @@ LRC_COL_MIN_OK:
 	LD L,A				; Clamp L = ACTIVE_COLS
 LRC_COL_OK:
 
+	IFDEF TARGET_NEXT_CPM
+	; NextCPM console uses Zenith Z-19 / VT52 / +3: ESC Y <row+31> <col+31>
+	LD A,27
+	CALL PUTC
+	LD A,'Y'
+	CALL PUTC
+	LD A,H
+	ADD A,31
+	CALL PUTC
+	LD A,L
+	ADD A,31
+	CALL PUTC
+	ELSE
 	LD A,27
 	CALL PUTC
 	LD A,'['
@@ -5663,6 +5676,7 @@ LRC_COL_OK:
 	CALL PRINT_DEC_BYTE
 	LD A,'H'
 	CALL PUTC
+	ENDIF
 	JP POP_HDB_RET
 
 ;------------------------------------------------------------------------------
