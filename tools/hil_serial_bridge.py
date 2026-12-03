@@ -233,47 +233,74 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Disable RTS/CTS on Port B (required for SC131 Z180 ASCI1)",
     )
+    parser.add_argument(
+        "--no-port-a",
+        action="store_true",
+        help="Do not bridge Port A (leave console serial free for minicom)",
+    )
+    parser.add_argument(
+        "--no-port-b",
+        action="store_true",
+        help="Do not bridge Port B",
+    )
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
+    if args.no_port_a and args.no_port_b:
+        print("[-] Error: both --no-port-a and --no-port-b were specified; "
+              "nothing to bridge.", file=sys.stderr, flush=True)
+        return 1
+
     fc_a = "RTR/CTS" if not args.no_rtscts_a else "no-flow-ctrl"
     fc_b = "RTR/CTS" if not args.no_rtscts_b else "no-flow-ctrl"
+    ch_a_desc = (
+        "disabled (--no-port-a; free for minicom)"
+        if args.no_port_a
+        else f"{args.port_a} <-> TCP {args.tcp_a} ({fc_a})"
+    )
+    ch_b_desc = (
+        "disabled (--no-port-b)"
+        if args.no_port_b
+        else f"{args.port_b} <-> TCP {args.tcp_b} ({fc_b})"
+    )
 
     print("============================================================")
     print("   RC2014 / SC131 Dual-Channel Host Serial TCP Bridge")
     print("============================================================")
     print(f"[*] Bind Host       : {args.host}")
     print(f"[*] Baud Rate       : {args.baud} bps 8N1")
-    print(f"[*] Channel A       : {args.port_a} <-> TCP {args.tcp_a} ({fc_a})")
-    print(f"[*] Channel B       : {args.port_b} <-> TCP {args.tcp_b} ({fc_b})")
+    print(f"[*] Channel A       : {ch_a_desc}")
+    print(f"[*] Channel B       : {ch_b_desc}")
     print("============================================================\n")
 
     channels = []
-    # Start Channel A
-    chan_a = SerialBridgeChannel(
-        name="Port-A",
-        serial_dev=args.port_a,
-        tcp_port=args.tcp_a,
-        bind_host=args.host,
-        baudrate=args.baud,
-        rtscts=not args.no_rtscts_a,
-    )
-    chan_a.start()
-    channels.append(chan_a)
+    # Start Channel A unless disabled
+    if not args.no_port_a:
+        chan_a = SerialBridgeChannel(
+            name="Port-A",
+            serial_dev=args.port_a,
+            tcp_port=args.tcp_a,
+            bind_host=args.host,
+            baudrate=args.baud,
+            rtscts=not args.no_rtscts_a,
+        )
+        chan_a.start()
+        channels.append(chan_a)
 
-    # Start Channel B if port exists or requested
-    chan_b = SerialBridgeChannel(
-        name="Port-B",
-        serial_dev=args.port_b,
-        tcp_port=args.tcp_b,
-        bind_host=args.host,
-        baudrate=args.baud,
-        rtscts=not args.no_rtscts_b,
-    )
-    chan_b.start()
-    channels.append(chan_b)
+    # Start Channel B unless disabled
+    if not args.no_port_b:
+        chan_b = SerialBridgeChannel(
+            name="Port-B",
+            serial_dev=args.port_b,
+            tcp_port=args.tcp_b,
+            bind_host=args.host,
+            baudrate=args.baud,
+            rtscts=not args.no_rtscts_b,
+        )
+        chan_b.start()
+        channels.append(chan_b)
 
     def sig_handler(sig, frame):
         print("\n[*] Shutdown signal received. Stopping bridge channels...",
