@@ -1639,9 +1639,9 @@ have been resolved and archived.
   tile/text layer (80x25 / 80x32), NextRegs MMU 8KB SRAM banking (1MB/2MB),
   NextZXOS filesystem API (`RST 08h`).
 - **Build Target**: `make se-next-native` (produces `SE.NEX` and `.se`).
-- **Status**: Active / 5 Open (Bugs 2.3.18, 2.3.19, 2.3.20, 2.3.21, 2.3.22
-  Open; Bugs 2.3.1, 2.3.3, 2.3.4, 2.3.5, 2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13,
-  2.3.14, 2.3.15, 2.3.16, 2.3.17 Resolved; Bugs 2.3.2, 2.3.6, 2.3.7, 2.3.8
+- **Status**: Active / 4 Open (Bugs 2.3.19, 2.3.20, 2.3.21, 2.3.22 Open; Bugs
+  2.3.1, 2.3.3, 2.3.4, 2.3.5, 2.3.9, 2.3.10, 2.3.11, 2.3.12, 2.3.13, 2.3.14,
+  2.3.15, 2.3.16, 2.3.17, 2.3.18 Resolved; Bugs 2.3.2, 2.3.6, 2.3.7, 2.3.8
   Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.3.1: Dedicated Arrow Keys Mapped to WordStar Diamond Commands**:
@@ -1921,19 +1921,19 @@ have been resolved and archived.
       patched, accessed via Slot 0 under `DI`) with full 80x24 ANSI decoding,
       inverse-video attributes, software block cursor rendering, and col-79
       bottom-row scroll protection. Verified live in ZEsarUX screenshot.
-  - [ ] **Bug 2.3.18: `hal_next_keyboard.asm` Missing `EXTEND` (`Ctrl+A..Z`)
-    Chords and `CAPS LOCK` Support**:
+  - [x] **Bug 2.3.18: `hal_next_keyboard.asm` Missing `EXTEND` (`Ctrl+A..Z`)
+    Chords and `CAPS LOCK` Support [FIXED]**:
     - *Reference*: `src/hal/next_native/hal_next_keyboard.asm`;
       `docs/UI_UX_DESIGN.md` Section 10.4.
-    - *Issue*: `HAL_KEYBOARD_GETKEY` checks Symbol Shift before Caps Shift and
-      ignores simultaneous `Caps Shift + Symbol Shift` (`EXTEND`), making all
-      `Ctrl+A..Z` chords (`Ctrl+S`, `Ctrl+O`, `Ctrl+K`, `Ctrl+F`, `Ctrl+G`,
-      `Ctrl+T`, `Ctrl+L`, `Ctrl+B`, `Ctrl+D`, `Ctrl+P`, etc.) unreachable.
-      Additionally, `Caps+2` (`CAPS LOCK`) emits `'2'` instead of toggling
-      uppercase lock.
-    - *Required Fix*: Decode simultaneous `Caps + Symbol` (`EXTEND`) + `A..Z`
-      to `0x01..0x1A`, preserve existing `KEY_TABLE_CAPS` and
-      `KEY_TABLE_SYMBOL` bindings, and implement `Caps+2` Caps Lock toggle.
+    - *Issue*: `HAL_KEYBOARD_GETKEY` checked Symbol Shift before Caps Shift and
+      ignored simultaneous `Caps Shift + Symbol Shift` (`EXTEND`), making all
+      `Ctrl+A..Z` chords unreachable, and `Caps+2` emitted `'2'` instead of
+      toggling Caps Lock.
+    - *Resolution*: Updated `HAL_KEYBOARD_GETKEY` in
+      `src/hal/next_native/hal_next_keyboard.asm` to decode `EXTEND`
+      (`D != 0 && E != 0`) + `'a'..'z'` to `0x01..0x1A` (`Ctrl+A..Z`), and
+      implemented `KEY_CODE_CAPSLOCK` (`Caps+2`) toggling `NEXT_CAPS_LOCK_FLAG`
+      for letter keys. Verified via `tests/test_bug_2_3_1.py` and build.
   - [ ] **Bug 2.3.19: `hal_next_storage.asm` Broken Random Seek, Clobbered
     Handle, Wrong `F_UNLINK` Opcode, and Broken Directory Listing**:
     - *Reference*: `src/hal/next_native/hal_next_storage.asm`;
