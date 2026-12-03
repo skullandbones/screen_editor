@@ -148,11 +148,14 @@ EXEC_LOGGED_IN:
 
 BROWSER_LOOP:
 	CALL	RENDER_BROWSER
+BROWSER_KEY_LOOP:
 	CALL	HOST_GET_KEY
 
 	; Handle ESC or ANSI arrow sequence
 	CP	1BH
 	JR	Z,BL_HANDLE_ESC
+	CP	0BH			; Ctrl+K: Help keybindings modal
+	JP	Z,DO_CPNET_HELP
 	CP	0DH			; Enter: Open file or enter subdir
 	JP	Z,DO_OPEN_SELECTED
 	CP	08H			; Backspace: parent directory '..'
@@ -179,7 +182,7 @@ BROWSER_LOOP:
 	JR	Z,BL_MOVE_UP
 	CP	'j'
 	JR	Z,BL_MOVE_DOWN
-	JR	BROWSER_LOOP
+	JR	BROWSER_KEY_LOOP
 
 BL_REFRESH:
 	CALL	CPNET_REFRESH_DIR
@@ -188,7 +191,7 @@ BL_REFRESH:
 BL_PARENT_DIR:
 	LD	A,(HAS_SUBDIR_EXT)
 	OR	A
-	JR	Z,BROWSER_LOOP
+	JR	Z,BROWSER_KEY_LOOP
 	LD	HL,STR_DOTDOT
 	CALL	CPNET_DO_CHDIR
 	CALL	CPNET_REFRESH_DIR
@@ -206,30 +209,44 @@ BL_HANDLE_ESC:
 	JR	Z,BL_MOVE_UP
 	CP	'B'
 	JR	Z,BL_MOVE_DOWN
-	JR	BROWSER_LOOP
+	JR	BROWSER_KEY_LOOP
 
 BL_MOVE_UP:
 	LD	A,(SEL_IDX)
 	OR	A
-	JP	Z,BROWSER_LOOP
+	JP	Z,BROWSER_KEY_LOOP
+	LD	E,A			; E = old SEL_IDX
+	LD	A,(SCROLL_TOP)
+	LD	D,A			; D = old SCROLL_TOP
+	LD	A,E
 	DEC	A
 	LD	(SEL_IDX),A
+	PUSH	DE
 	CALL	ADJUST_SCROLL
-	JP	BROWSER_LOOP
+	POP	DE
+	CALL	REFRESH_SELECTION
+	JP	BROWSER_KEY_LOOP
 
 BL_MOVE_DOWN:
 	LD	A,(DIR_COUNT)
 	OR	A
-	JP	Z,BROWSER_LOOP
+	JP	Z,BROWSER_KEY_LOOP
 	DEC	A
 	LD	B,A
 	LD	A,(SEL_IDX)
 	CP	B
-	JP	NC,BROWSER_LOOP
+	JP	NC,BROWSER_KEY_LOOP
+	LD	E,A			; E = old SEL_IDX
+	LD	A,(SCROLL_TOP)
+	LD	D,A			; D = old SCROLL_TOP
+	LD	A,E
 	INC	A
 	LD	(SEL_IDX),A
+	PUSH	DE
 	CALL	ADJUST_SCROLL
-	JP	BROWSER_LOOP
+	POP	DE
+	CALL	REFRESH_SELECTION
+	JP	BROWSER_KEY_LOOP
 
 BL_EXIT:
 	CALL	CPNET_DO_LOGOFF
@@ -1616,6 +1633,118 @@ RB_STAT:
 	RET
 
 ;------------------------------------------------------------------------------
+; REFRESH_SELECTION: Partial update on Up/Down without full-screen clear
+; Input: D = previous SCROLL_TOP, E = previous SEL_IDX
+;------------------------------------------------------------------------------
+REFRESH_SELECTION:
+	LD	A,(SCROLL_TOP)
+	CP	D
+	JR	NZ,RENDER_FILE_ROWS
+	; Same viewport: erase old '>' marker and draw new '>' marker
+	LD	A,E
+	SUB	D
+	LD	B,A
+	LD	C,' '
+	CALL	UPDATE_CURSOR_MARKER
+	LD	A,(SCROLL_TOP)
+	LD	D,A
+	LD	A,(SEL_IDX)
+	SUB	D
+	LD	B,A
+	LD	C,'>'
+	CALL	UPDATE_CURSOR_MARKER
+	RET
+
+;------------------------------------------------------------------------------
+; UPDATE_CURSOR_MARKER: Patch single '>' or ' ' cell for visible row B (0..7)
+; Input: B = visible row (0..7), C = marker char ('>' or ' ')
+;------------------------------------------------------------------------------
+UPDATE_CURSOR_MARKER:
+	PUSH	BC
+	LD	A,(TOP_PAD)
+	ADD	A,6
+	ADD	A,B
+	LD	H,A			; 1-based screen row
+	LD	A,(HOST_COLS)
+	DEC	A
+	SUB	72
+	JR	NC,UCM_PAD_OK
+	XOR	A
+UCM_PAD_OK:
+	SRL	A
+	ADD	A,4			; Col 1 '~' + pad + 2 spaces + 1
+	LD	L,A			; 1-based screen col
+	CALL	HOST_LOCATE_RC
+	POP	BC
+	LD	A,C
+	CALL	HOST_PUTC
+	RET
+
+;------------------------------------------------------------------------------
+; RENDER_FILE_ROWS: Redraw only the 8 visible file rows in-place (no ESC[2J])
+;------------------------------------------------------------------------------
+RENDER_FILE_ROWS:
+	LD	B,0
+RFR_LOOP:
+	PUSH	BC
+	LD	A,(TOP_PAD)
+	ADD	A,6
+	ADD	A,B
+	LD	H,A
+	LD	L,1
+	CALL	HOST_LOCATE_RC
+	POP	BC
+	PUSH	BC
+	CALL	FORMAT_FILE_ROW
+	LD	DE,LINE_BUF
+	CALL	PRINT_CENTERED_NO_NL
+	POP	BC
+	INC	B
+	LD	A,B
+	CP	VIS_ROWS
+	JR	NZ,RFR_LOOP
+	RET
+
+;------------------------------------------------------------------------------
+; DO_CPNET_HELP: Centered Tier 2 Help Keybindings Modal (Ctrl+K)
+;------------------------------------------------------------------------------
+DO_CPNET_HELP:
+	CALL	HOST_HIDE_CURSOR
+	CALL	CALC_MODAL_POS
+	LD	A,(MODAL_ROW)
+	SUB	2
+	JR	NC,DCH_ROW_OK
+	LD	A,1
+DCH_ROW_OK:
+	LD	(MODAL_ROW),A
+	LD	DE,STR_BOX_TOP
+	CALL	MODAL_LINE
+	LD	DE,STR_HELP_TITLE
+	CALL	MODAL_LINE
+	LD	DE,STR_BOX_TOP
+	CALL	MODAL_LINE
+	LD	DE,STR_HELP_L1
+	CALL	MODAL_LINE
+	LD	DE,STR_HELP_L2
+	CALL	MODAL_LINE
+	LD	DE,STR_HELP_L3
+	CALL	MODAL_LINE
+	LD	DE,STR_HELP_L4
+	CALL	MODAL_LINE
+	LD	DE,STR_HELP_L5
+	CALL	MODAL_LINE
+	LD	DE,STR_HELP_L6
+	CALL	MODAL_LINE
+	LD	DE,STR_HELP_L7
+	CALL	MODAL_LINE
+	LD	DE,STR_BOX_KEY
+	CALL	MODAL_LINE
+	LD	DE,STR_BOX_TOP
+	CALL	MODAL_LINE
+	CALL	HOST_GET_KEY
+	JP	BROWSER_LOOP
+
+;------------------------------------------------------------------------------
 ; FORMAT_BANNER: "Link: [HBIOS Unit N]   Volume: [CPNET: XXh/A:]  Files: [NN]"
 ;------------------------------------------------------------------------------
 FORMAT_BANNER:
@@ -2162,6 +2291,15 @@ PRINT_TILDE_CRLF:
 
 PRINT_CENTERED:
 	; Input: DE = null-terminated string
+	CALL	PRINT_CENTERED_NO_NL
+	LD	A,0DH
+	CALL	HOST_PUTC
+	LD	A,0AH
+	CALL	HOST_PUTC
+	RET
+
+PRINT_CENTERED_NO_NL:
+	; Input: DE = null-terminated string (emits '~' + pad + string)
 	PUSH	DE
 	LD	A,'~'
 	CALL	HOST_PUTC
@@ -2192,10 +2330,6 @@ PC_SP_LOOP:
 PC_TEXT:
 	POP	DE
 	CALL	PRINT_STR_Z
-	LD	A,0DH
-	CALL	HOST_PUTC
-	LD	A,0AH
-	CALL	HOST_PUTC
 	RET
 
 PRINT_STR_Z:
@@ -2377,8 +2511,24 @@ STR_RULE:
 	DB	"========================================"
 	DB	"================================",0
 STR_FOOTER:
-	DB	"[Up/Dn]=Sel [Enter]=Open [S]=Save [D]=Del "
-	DB	"[R]=Ren [L]=Ref [ESC]=Exit",0
+	DB	"[^K]=Help   [Enter]=Open   [ESC]=Exit",0
+
+STR_HELP_TITLE:
+	DB	"|              CPNET.PRL Help Keys               |",0
+STR_HELP_L1:
+	DB	"|  Up/Down, k/j  : Move file selection cursor    |",0
+STR_HELP_L2:
+	DB	"|  Enter         : Open file or enter <DIR>      |",0
+STR_HELP_L3:
+	DB	"|  Backspace     : Go to parent directory (..)   |",0
+STR_HELP_L4:
+	DB	"|  [S]           : Save active buffer to CPNET:  |",0
+STR_HELP_L5:
+	DB	"|  [D] / [R]     : Delete / Rename selected file |",0
+STR_HELP_L6:
+	DB	"|  [L]           : Refresh remote directory      |",0
+STR_HELP_L7:
+	DB	"|  [^K] / [ESC]  : This help / Exit CP/NET       |",0
 
 STR_BOX_TOP:
 	DB	"+------------------------------------------------+",0
