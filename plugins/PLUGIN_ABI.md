@@ -884,3 +884,28 @@ All 12 Linux SE variants share a unified, human-readable configuration file
 - **Features**: Token heuristic dialect auto-detection (M80, z88dk, sjasmplus,
   DRI MAC), mixed-dialect anomaly detection, whole-file batch harmonization
   (`[H]`), and step-through resolution with live `[Tab]` flip/toggle.
+
+---
+
+## 14. Provider-Routed CP/NET Headless VFS Interface (`CPNET.PRL` Action 4)
+
+To allow `FILEMGR.PRL` (whether `DYNAMIC` or `RESIDENT`) to optionally browse
+and bidirectionally copy files with `CPNET.PRL`, `SE.COM`'s `TRAMP_VFS_EXEC`
+(`Host API +101`) supports provider routing via `VFS_REQ_FLAGS` (`+3`):
+
+- **`VFS_REQ_FLAGS` bit 0 (`0x01`, `VFS_FLAG_CPNET`)**:
+  - `0`: Routes `VFS_EXEC_REQUEST` to the FAT / NextFS VFS driver (`ENTRY + 9`).
+  - `1`: Routes `VFS_EXEC_REQUEST` to `CPNET.PRL` (`ENTRY + 12`, Action 4).
+- **RESIDENT Slot Enforcement**:
+  - If `CPNET.PRL` is absent from `PLUGIN_REGISTRY`: returns
+    `VFS_REQ_STATUS = 0xFE` (`VFS_STAT_NOT_INSTALLED`), `CY = 1`.
+  - If `CPNET.PRL` is configured as `DYNAMIC` (not loaded in its own Far RAM
+    bank, or shares the caller's bank): returns `VFS_REQ_STATUS = 0xFD`
+    (`VFS_STAT_NEED_RESIDENT`), `CY = 1`. `FILEMGR.PRL` displays a centered
+    Tier 2 modal instructing the user to set `CPNET.PRL` to `RESIDENT`.
+- **Supported `CPNET.PRL` Action 4 VFS Opcodes**:
+  - `1` (`VFS_CMD_LIST_DIR`), `5` (`VFS_CMD_OPEN_FILE`),
+    `6` (`VFS_CMD_READ_CHUNK`), `7` (`VFS_CMD_CLOSE_FILE`),
+    `8` (`VFS_CMD_GET_DEF_UNIT`), `9` (`VFS_CMD_CREATE_FILE`),
+    `10` (`VFS_CMD_WRITE_CHUNK`), `11` (`VFS_CMD_DELETE_FILE`),
+    `12` (`VFS_CMD_RENAME_FILE`).
