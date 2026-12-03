@@ -817,6 +817,46 @@ have been resolved and archived.
       user areas `0..15` for `CUR_DRIVE`). Verified on physical RC2014 that
       `J0:` remains visible in the Drive Tree after logging `A0:`.
 
+  - [x] **Bug 2.1.42: `CPNET.PRL` Full-Screen Redraw on Cursor Up/Down
+    Causes Serial Latency [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `CPNET.PRL`.
+    - *Reference*: `plugins/cpnet.asm` (`BROWSER_LOOP`, `BROWSER_KEY_LOOP`,
+      `BL_MOVE_UP`, `BL_MOVE_DOWN`, `REFRESH_SELECTION`,
+      `UPDATE_CURSOR_MARKER`, `RENDER_FILE_ROWS`).
+    - *Symptom*: Moving the file selection cursor up or down (`Up`/`Down`
+      arrows or `k`/`j`) in `CPNET.PRL` triggered a full `RENDER_BROWSER`
+      redraw (`ESC[2J` plus header, banner, rules, all 8 rows, tilde padding,
+      footer, and status bar), introducing noticeable latency and flicker over
+      serial consoles.
+    - *Root Cause*: `BROWSER_LOOP` unconditionally invoked `RENDER_BROWSER` on
+      every iteration, including non-scrolling cursor moves and no-op keys.
+    - *Resolution*: Split `BROWSER_KEY_LOOP` from `BROWSER_LOOP` and added
+      `REFRESH_SELECTION` / `UPDATE_CURSOR_MARKER` / `RENDER_FILE_ROWS`.
+      Non-scrolling Up/Down moves now patch only the two `>` / `' '` marker
+      cells via `HOST_LOCATE_RC` (15 bytes total, zero `ESC[2J`), while
+      viewport scrolling updates only the 8 visible file rows in-place.
+      Verified on the RomWBW Z80 emulator (`CPNET.PRL` 5,683 B, +2,509 B
+      slot headroom, `check_plugin.py --all` 18/18 PASS).
+
+  - [x] **Bug 2.1.43: `CPNET.PRL` Help Keybindings Crowded Into Browser
+    Footer Instead of `Ctrl+K` Screen [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `CPNET.PRL`.
+    - *Reference*: `plugins/cpnet.asm` (`BROWSER_KEY_LOOP`, `DO_CPNET_HELP`,
+      `STR_FOOTER`, `STR_HELP_TITLE`, `STR_HELP_L1`..`STR_HELP_L7`).
+    - *Symptom*: All `CPNET.PRL` command shortcuts (`[Up/Dn]=Sel`, `[S]=Save`,
+      `[D]=Del`, `[R]=Ren`, `[L]=Ref`) were printed inline in `STR_FOOTER`
+      instead of residing in a dedicated `Ctrl+K` Help modal matching
+      `SE.COM` and `FILEMGR.PRL`.
+    - *Root Cause*: `CPNET.PRL` lacked a `Ctrl+K` (`0x0B`) handler and Tier 2
+      help modal.
+    - *Resolution*: Added `DO_CPNET_HELP` triggered by `Ctrl+K` (`0x0B`),
+      rendering a centered 50-column Tier 2 Help modal listing all navigation
+      and file-operation keys, and simplified `STR_FOOTER` to
+      `[^K]=Help   [Enter]=Open   [ESC]=Exit`. Verified on the RomWBW Z80
+      emulator (clean open, all 7 help lines present, clean dismiss/repaint).
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
