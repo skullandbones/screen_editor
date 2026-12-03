@@ -953,3 +953,37 @@ existing CP/NET 1.2 serial link (`HBIOS UART 1` or resident `BDOS 66/67`).
 - Authenticates against Linux PAM (`libpam.so.0`, default) or a salted SHA-256
   auth file (`--shell-auth-file`), unconditionally refuses `root` (UID 0), and
   enforces per-SID 3-strike exponential lockout.
+
+---
+
+## 16. Authenticated CP/NET-GIT Client (`CP/NET-GIT v1.0` / `GIT.PRL`)
+
+`GIT.PRL` (16KB `DYNAMIC` Far RAM plugin, `Caps = 0x00BA`, zero Bank 0 TPA)
+and standalone `GIT.COM` (`tools/git_cpm/git.asm`) offload real Git repository
+operations to the Linux CP/NET host while keeping CP/M workspace files
+synchronized with IEEE CRC32 delta verification.
+
+### 16.1 Function Codes (`FMT = 0x80` / `0x81`, `FNC = 0x20..0x27`)
+| `FNC` | Name | Request Payload | Response Payload |
+| :---: | :--- | :--- | :--- |
+| `0x20` | `GIT_PROBE` | `[0x00]` | `[rc,'G','T',1,0,caps,nrepos]` |
+| `0x21` | `GIT_META` | `[sess,which,off16,tag]` | `[rc,flags,tot16,chunk...]` |
+| `0x22` | `GIT_HASH` | `[sess,sub,...]` | `[rc,up,dn,del,f0,f1]` / item |
+| `0x23` | `GIT_PUT` | `[sess,sub,...]` | `[rc]` (0=start,1=data,2=end) |
+| `0x24` | `GIT_GET` | `[sess,sub,...]` | `[rc,sz32,crc32]` / chunk |
+| `0x25` | `GIT_EXEC` | `[sess,sub,...]` | `[rc,exit,flags,blen,br...]` |
+| `0x26` | `GIT_OUT` | `[sess,off16]` | `[rc,flags,tot16,chunk...]` |
+| `0x27` | `GIT_INIT` | `[sess,tl,tag,rl,repo]` | `[rc]` |
+
+- **Mandatory Authentication**: `FNC = 0x21..0x27` require an authenticated
+  session established via shared `FNC = 0x11` (`TERM_CHAL`) and `FNC = 0x12`
+  (`TERM_AUTH`, nonce-whitened). Unauthenticated requests return `0x01`.
+- **Upper-Only `8.3` Eligibility**: Only flat uppercase CP/M `8.3` files
+  (`^[A-Z0-9_$-]{1,8}(\.[A-Z0-9_$-]{1,3})?$`) are synchronized; lowercase
+  filenames and subdirectories remain Linux-only.
+- **Native `SE.COM` Commit Editor**: `GIT.PRL` creates/opens `GITMSG.TMP` via
+  Host API `+119` (`TRAMP_OPEN_FILE_TARGET`, returning `A = 3`). On re-entry,
+  `GITMSG.TMP` is streamed via `FNC = 0x25 (sub = 0)`, stripped of `#` comment
+  lines, attached with `-F`, and auto-deleted on exit code `0`.
+- **Atomic Sync & Protection**: Downloads write to `GIT.$$$`, verify IEEE
+  CRC32 before renaming, and never erase `.PRL`, `.OVL`, `.GIT`, or `.TMP`.
