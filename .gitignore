@@ -26,6 +26,7 @@ se-lisp
 se-for
 se-cpp
 /se-java
+czcc1
 ports/java/build/
 *.class
 *.mod

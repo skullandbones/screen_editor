@@ -622,6 +622,38 @@ GIT.COM: tools/git_cpm/git.asm
 	@echo "==> Assembling GIT.COM (CP/NET-GIT standalone utility)..."
 	$(Z80ASM) -b -o=GIT.COM tools/git_cpm/git.asm
 
+CZCC1_HDRS = tools/cz80/src/cz80_defs.h
+CZCC1_SRCS = tools/cz80/src/cz80_io.c tools/cz80/src/cz80_lex.c \
+	tools/cz80/src/cz80_emit.c tools/cz80/src/cz80_expr.c \
+	tools/cz80/src/cz80_stmt.c tools/cz80/src/czcc1_main.c
+
+cz80: czcc1 CZCC1.COM
+
+czcc1: $(CZCC1_SRCS) $(CZCC1_HDRS)
+	@echo "==> Compiling czcc1 (host Linux C89)..."
+	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/cz80/src \
+		-o czcc1 $(CZCC1_SRCS)
+
+CZCC1.COM: $(CZCC1_SRCS) $(CZCC1_HDRS)
+	@echo "==> Compiling CZCC1.COM with zcc -compiler=sccz80 +cpm..."
+	$(ZCC) +cpm -compiler=sccz80 -O3 -create-app -m \
+		-pragma-define:CRT_TRIM_BSS=1 \
+		-pragma-define:REGISTER_SP=0xD000 \
+		-pragma-define:CRT_ENABLE_COMMANDLINE=0 \
+		-pragma-define:CRT_COMMANDLINE_REDIRECTION=0 \
+		-pragma-define:CLIB_OPEN_MAX=0 \
+		-pragma-define:CLIB_FOPEN_MAX=0 \
+		-pragma-define:CRT_ENABLE_STDIO=0 \
+		-pragma-define:CRT_ON_EXIT=0 \
+		-pragma-output:noprotectmsdos=1 \
+		-Itools/cz80/src -o CZCC1.COM $(CZCC1_SRCS)
+	@echo "==> Auditing CZCC1.COM CCP preservation..."
+	python3 check_ccp.py CZCC1.COM
+
+test-cz80: cz80
+	@echo "==> Running CZ80 Phase 1 differential & CP/M test suite..."
+	python3 tests/test_cz80_phase1.py
+
 $(IMAGE):
 	@mkdir -p $(IMAGE_DIR)
 	@echo "==> Initializing workspace-isolated disk image..."
@@ -950,6 +982,7 @@ clean:
 		$(TARGET_ADA) ports/ada/build/*.ali ports/ada/build/*.o \
 		$(TARGET_A68) ports/a68/src/*.so ports/a68/build/* \
 		$(TARGET_NEXT_CPM) $(TARGET_NEXT_NEX) SE.nex GIT.COM \
+		czcc1 CZCC1.COM CZCC1.map CZCC1_BSS.bin \
 		tools/git_cpm/*.o \
 		$(TARGET_NEXT_DOT) SE SE_NEX.BIN dot_se.bin SEC.map *.lst \
 		src/*.lst *.obj src/*.obj *.lis *.def *.map *.sym src/*.o \
