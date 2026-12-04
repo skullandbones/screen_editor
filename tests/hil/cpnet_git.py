@@ -460,15 +460,22 @@ class CpnetGitService:
         if not tokens:
             return None
 
+        # Reject -C directory override before any case normalization
+        for tok in tokens:
+            if tok == "-C" or tok.startswith("-C"):
+                return None
+
         # Git subcommands are always lowercase (handles CP/M CCP uppercasing)
-        tokens[0] = tokens[0].lower()
+        if not tokens[0].startswith("-"):
+            tokens[0] = tokens[0].lower()
         if ccp_upper:
             # Normalize CP/M CCP uppercased flags (e.g. -M -> -m, --ONELINE)
             norm_toks = [tokens[0]]
             for tok in tokens[1:]:
                 if tok.startswith("--"):
                     norm_toks.append(tok.lower())
-                elif tok.startswith("-") and len(tok) >= 2 and tok[1:].isalpha():
+                elif (tok.startswith("-") and len(tok) >= 2
+                        and tok[1:].isalpha()):
                     norm_toks.append(tok.lower())
                 else:
                     norm_toks.append(tok)
