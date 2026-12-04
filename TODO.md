@@ -926,6 +926,29 @@ have been resolved and archived.
       `CPM_COPY_TO_CPNET`, and `ACT_COPY_FILES`. Verified via
       `tests/test_bug_2_1_45.py` on the RomWBW Z80 emulator.
 
+  - [x] **Bug 2.1.47: SECZ80 Toolchain Missing Variadic (`...`) Call Support
+    and `printf` in `STDIO.H` / `LIBC.LIB` [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SECZ80` native C89 toolchain (`SEZCC1`, `STDIO.H`, `LIBC.LIB`).
+    - *Reference*: `tools/secz80/include/stdio.h`, `tools/secz80/src/`
+      (`cz80_defs.h`, `cz80_lex.c`, `cz80_stmt.c`, `cz80_expr.c`),
+      `tools/secz80/lib/io_printf.asm`.
+    - *Symptom*: Compiling standard C programs that invoke `printf(...)`
+      with `SECZ80` failed in `SEZCC1` with `Error: undef fn: printf`.
+    - *Root Cause*: `STDIO.H` and `LIBC.LIB` only provided non-variadic output
+      helpers (`puts`, `putchar`, `print_int`, `print_uint`, `print_hex`,
+      `print_long`, `print_ulong`), and `SEZCC1` lacked lexer/parser/calling
+      convention support for variadic `...` function prototypes.
+    - *Resolution*: Added `TOK_ELLIPSIS` (`...`) and `FN_VARARG` argument byte
+      count handoff (`HL = pbytes`) in `SEZCC1`, declared
+      `int printf(const char *fmt, ...)` in `tools/secz80/include/stdio.h`, and
+      implemented `tools/secz80/lib/io_printf.asm` (`817 B` code, `24 B` BSS;
+      supports `%c`, `%s`, `%d`, `%i`, `%u`, `%x`, `%X`, `%p`, `%ld`, `%li`,
+      `%lu`, `%lx`, `%lX`, `%%`, `-`, `0`, and minimum field widths) archived
+      into `LIBC.LIB`. Verified 100% character-for-character parity with host
+      `gcc` and native CP/M compilation on RomWBW via
+      `tests/test_secz80_printf.py`.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
