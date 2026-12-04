@@ -297,6 +297,7 @@ GIT.COM runs directly from the CP/M CCP prompt without loading SE.COM.
   Built-in commands:
     GIT INIT <TAG> [REPONAME]   Initialize a new Linux Git repo & sync meta
     GIT SYNC                    Synchronize local drive with Linux host
+    GIT LOGOUT                  Clear cached volatile session & log out host
 
   Standard Git commands:
     GIT STATUS
@@ -311,14 +312,22 @@ GIT.COM runs directly from the CP/M CCP prompt without loading SE.COM.
     GIT @SE_DEMO STATUS         Temporarily target [SE_DEMO] without changing
                                 ACTIVE= in CONFIG.GIT
 
-6.2 Console Authentication
-Every GIT.COM invocation probes the host and prompts for credentials:
+6.2 Console Authentication & Volatile Session Cache
+The first GIT.COM invocation probes the host and prompts for credentials:
 
   J>GIT STATUS
   Git user: alice
-  Git pass: ***********
+  Password: ***********
 
-  - Password characters echo as '*' only (plaintext is never printed).
+  - Password characters echo as '*' only and are scrubbed from Z80 RAM
+    immediately after transmission.
+  - On success, GIT.COM stores ONLY a 16-byte volatile session token (never
+    the password) in RAM at CCP_BASE-16 (0xCFF0 on RomWBW), so subsequent
+    GIT.COM commands run without re-prompting.
+  - Sessions are cleared automatically on CP/M reboot (power cycle, reset
+    button, or REBOOT.COM via HBIOS boot-timer check), host bridge restart,
+    idle timeout (--git-session-ttl, default 1800s; 0 disables caching), or
+    explicitly via GIT LOGOUT.
   - Press ESC at either prompt to cancel cleanly back to CP/M.
 
 6.3 CP/M CCP Uppercase Normalization Note
