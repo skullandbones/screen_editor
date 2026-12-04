@@ -16,6 +16,7 @@ fi
 ENABLE_CPNET=1
 ENABLE_SHELL=0
 ENABLE_GIT=0
+VERBOSE=0
 GIT_ROOT=""
 SHELL_USER=""
 SHELL_AUTH_FILE=""
@@ -44,6 +45,7 @@ Options:
   --git-root DIR      Root directory for CP/NET-GIT repos (default: --root)
   --shell-user USER   Allowed Linux username for TERM/GIT (default: current)
   --shell-auth-file F Salted SHA-256 auth file for TERM/GIT (default: PAM)
+  -v, --verbose       Log every CP/NET packet, RX error, and TX retry
   -h, --help          Show this help message and exit
 
 All other options (e.g. --host, --baud, --port-a, --tcp-a, --port-b,
@@ -67,6 +69,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --enable-git)
             ENABLE_GIT=1
+            shift
+            ;;
+        -v|--verbose)
+            VERBOSE=1
             shift
             ;;
         --git-root)
@@ -232,6 +238,10 @@ if ! kill -0 "${BRIDGE_PID}" 2>/dev/null; then
 fi
 
 CPNET_EXTRA_ARGS=()
+if [[ "${VERBOSE}" -eq 1 ]]; then
+    CPNET_EXTRA_ARGS+=(--verbose)
+    echo "[*] CP/NET Verbose  : ENABLED"
+fi
 if [[ "${ENABLE_SHELL}" -eq 1 ]]; then
     CPNET_EXTRA_ARGS+=(--enable-shell)
     echo "[*] Remote BASH     : ENABLED (bridge bound to 127.0.0.1)"
