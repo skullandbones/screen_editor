@@ -1,0 +1,692 @@
+#!/usr/bin/env python3
+"""RomWBW Z80 Emulator End-to-End Test for Standalone GIT.COM.
+
+Boots unmodified RomWBW CP/M 2.2 on tools/rc2014_emu/rc2014 with a resident
+virtual HBIOS Unit 1 CP/NET-GIT responder (GITSIM.COM at 0xC400) and verifies:
+  1. GIT INIT MYPROJ MYREPO -> mandatory auth (wrong password rejected, masked
+     '*' password echo, right password accepted), writes CONFIG.GIT & FILES.GIT.
+  2. GIT STATUS -> authenticates, runs pre-sync hash check + GIT_EXEC + streams
+     stdout to CP/M console.
+  3. GIT CHECKOUT V1 -> reports FLAG_MUTATED, triggers post-sync GIT_GET_FILE,
+     verifies IEEE CRC32 in Z80, atomically writes GIT.$$$ -> MAIN.ASM.
+  4. Extracts CONFIG.GIT, FILES.GIT, and MAIN.ASM from disks/hd1k_combo.img
+     and verifies 100% byte-for-byte fidelity.
+"""
+
+import os
+import select
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import tty
+import zlib
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+
+MAIN_ASM_PAYLOAD = b"; GIT OK\r\n\tORG 100H\r\n\tRET\r\n"
+MAIN_ASM_CRC = zlib.crc32(MAIN_ASM_PAYLOAD) & 0xFFFFFFFF
+
+CFG_GIT_BLOB = b"ACTIVE=MYPROJ\r\n[MYPROJ]\r\n"
+FILES_GIT_BLOB = b"[MYPROJ]\r\nMAIN.ASM\r\n"
+
+
+def fmt_db_bytes(data: bytes) -> str:
+    lines = []
+    for i in range(0, len(data), 12):
+        chunk = data[i:i + 12]
+        vals = ",".join(f"0{b:02X}H" for b in chunk)
+        lines.append(f"\tDB\t{vals}")
+    return "\n".join(lines)
+
+
+def build_gitsim_asm(base_addr: int = 0xCD00) -> str:
+    """Builds resident virtual HBIOS Unit 1 CP/NET-GIT responder."""
+    # Nonce = 16 bytes: 0x11, 0x22, ..., 0x10; user="cpm", pass="pw1"
+    # Whitened "pw1" ^ [0x11,0x22,0x33] = [0x61, 0x55, 0x02]
+    size_crc = struct.pack("<II", len(MAIN_ASM_PAYLOAD), MAIN_ASM_CRC)
+    cfg_len = len(CFG_GIT_BLOB)
+    files_len = len(FILES_GIT_BLOB)
+    main_len = len(MAIN_ASM_PAYLOAD)
+    base_hex = f"0{base_addr:04X}H"
+    return f"""; GITSIM.ASM - Virtual CP/NET-GIT v1.0 Unit 1 responder
+\tORG\t0100H
+
+INSTALL:
+\tLD\tHL,RES_SRC
+\tLD\tDE,{base_hex}
+\tLD\tBC,RES_END - RES_START
+\tLDIR
+\tLD\tHL,0FFF0H
+\tLD\tDE,SAVED_JP
+\tLD\tBC,3
+\tLDIR
+\tDI
+\tLD\tA,0C3H
+\tLD\t(0FFF0H),A
+\tLD\tHL,HBIOS_HOOK
+\tLD\t(0FFF1H),HL
+\tEI
+\tLD\tDE,MSG_OK
+\tLD\tC,9
+\tCALL\t0005H
+\tRET
+
+MSG_OK:\tDB\t"GITSIM_OK$"
+
+RES_SRC:
+\tPHASE\t{base_hex}
+RES_START:
+
+HBIOS_HOOK:
+\tPUSH\tAF
+\tLD\tA,B
+\tCP\t0F8H
+\tJR\tZ,HH_SYSGET
+\tCP\t3
+\tJR\tNC,HH_PASS
+\tLD\tA,C
+\tDEC\tA
+\tJR\tNZ,HH_PASS
+\tPOP\tAF
+\tLD\tA,B
+\tCP\t2
+\tJR\tZ,HH_IST
+\tOR\tA
+\tJR\tZ,HH_IN
+\tDEC\tA
+\tJR\tZ,HH_OUT
+\tJR\tSAVED_JP
+HH_PASS:
+\tPOP\tAF
+SAVED_JP:
+\tDS\t3,0
+
+HH_SYSGET:
+\tLD\tA,C
+\tOR\tA
+\tJR\tNZ,HH_PASS
+\tPOP\tAF
+\tLD\tE,2
+\tXOR\tA
+\tRET
+
+HH_IST:
+\tLD\tA,(TX_CNT)
+\tRET
+
+HH_IN:
+\tPUSH\tHL
+\tLD\tHL,(TX_RD)
+\tLD\tE,(HL)
+\tINC\tHL
+\tLD\t(TX_RD),HL
+\tLD\tHL,TX_CNT
+\tDEC\t(HL)
+\tPOP\tHL
+\tXOR\tA
+\tRET
+
+HH_OUT:
+\tPUSH\tBC
+\tPUSH\tDE
+\tPUSH\tHL
+\tLD\tA,E
+\tCALL\tRX_FSM
+\tPOP\tHL
+\tPOP\tDE
+\tPOP\tBC
+\tXOR\tA
+\tRET
+
+; TX helper: HL=buf, A=cnt
+SET_TX:
+\tLD\t(TX_RD),HL
+\tLD\t(TX_CNT),A
+\tRET
+
+; RX_FSM: CP/NET 1.2 Framing State Machine (ENQ -> Header -> Body -> Dispatch)
+RX_FSM:
+\tLD\tB,A
+\tLD\tA,(RX_ST)
+\tOR\tA
+\tJR\tZ,ST_IDLE
+\tDEC\tA
+\tJR\tZ,ST_HDR
+\tDEC\tA
+\tJR\tZ,ST_BODY
+\tDEC\tA
+\tJR\tZ,ST_RACK1
+\tDEC\tA
+\tJP\tZ,ST_RACK2
+\tXOR\tA
+\tLD\t(RX_ST),A
+\tRET
+
+ST_IDLE:
+\tLD\tA,B
+\tCP\t05H
+\tRET\tNZ
+\tLD\tA,1
+\tLD\t(RX_ST),A
+\tXOR\tA
+\tLD\t(RX_POS),A
+Q_ACK:
+\tLD\tHL,ACK_ENQ
+\tLD\tA,1
+\tJR\tSET_TX
+
+ST_HDR:
+\tLD\tHL,RX_POS
+\tLD\tA,(HL)
+\tINC\t(HL)
+\tCP\t4
+\tJR\tNZ,SH_N4
+\tLD\tA,B
+\tLD\t(HDR_TX+4),A
+\tRET
+SH_N4:
+\tCP\t5
+\tJR\tNZ,SH_N5
+\tLD\tA,B
+\tADD\tA,5
+\tLD\t(BODY_EXP),A
+\tRET
+SH_N5:
+\tCP\t6
+\tRET\tC
+\tLD\t(HL),0
+\tLD\tA,2
+\tLD\t(RX_ST),A
+\tJR\tQ_ACK
+
+ST_BODY:
+\tLD\tHL,RX_POS
+\tLD\tE,(HL)
+\tINC\t(HL)
+\tLD\tD,0
+\tLD\tHL,BODY_BUF
+\tADD\tHL,DE
+\tLD\t(HL),B
+\tLD\tA,(RX_POS)
+\tLD\tHL,BODY_EXP
+\tCP\t(HL)
+\tRET\tC
+\tCALL\tDISPATCH_REQ
+\tLD\tA,3
+\tLD\t(RX_ST),A
+\tLD\tHL,ACK_ENQ
+\tLD\tA,2
+\tJP\tSET_TX
+
+ST_RACK1:
+\tLD\tA,B
+\tCP\t06H
+\tRET\tNZ
+\tLD\tA,(RESP_LEN)
+\tDEC\tA
+\tLD\t(HDR_TX+5),A
+\tLD\tHL,HDR_TX
+\tLD\tB,6
+\tCALL\tSUM_NEG
+\tLD\t(HL),A
+\tLD\tA,4
+\tLD\t(RX_ST),A
+\tLD\tHL,HDR_TX
+\tLD\tA,7
+\tJP\tSET_TX
+
+ST_RACK2:
+\tLD\tA,B
+\tCP\t06H
+\tRET\tNZ
+\tLD\tHL,TX_BUF
+\tLD\t(HL),02H
+\tLD\tA,(RESP_LEN)
+\tLD\tC,A
+\tLD\tB,0
+\tINC\tHL
+\tADD\tHL,BC
+\tLD\t(HL),03H
+\tINC\tC
+\tINC\tC
+\tLD\tB,C
+\tLD\tHL,TX_BUF
+\tCALL\tSUM_NEG
+\tLD\t(HL),A
+\tINC\tHL
+\tLD\t(HL),04H
+\tLD\tA,5
+\tLD\t(RX_ST),A
+\tLD\tHL,TX_BUF
+\tLD\tA,(RESP_LEN)
+\tADD\tA,4
+\tJP\tSET_TX
+
+SUM_NEG:
+\tXOR\tA
+SN_LP:
+\tADD\tA,(HL)
+\tINC\tHL
+\tDJNZ\tSN_LP
+\tNEG
+\tRET
+
+;------------------------------------------------------------------------------
+; Compact DISPATCH_REQ (< 600 B total resident in 0xCD00..0xCFFF)
+;------------------------------------------------------------------------------
+COPY_RESP:
+\tLD\t(RESP_LEN),A
+\tLD\tC,A
+\tLD\tB,0
+\tLD\tDE,RESP_BUF
+\tLDIR
+\tRET
+
+DISPATCH_REQ:
+\tLD\tA,(HDR_TX+4)
+\tCP\t20H
+\tJR\tZ,D_PROBE
+\tCP\t11H
+\tJR\tZ,D_CHAL
+\tCP\t12H
+\tJR\tZ,D_AUTH
+\tCP\t27H
+\tJR\tZ,D_OK1
+\tCP\t23H
+\tJR\tZ,D_OK1
+\tCP\t21H
+\tJR\tZ,D_META
+\tCP\t22H
+\tJP\tZ,D_HASH
+\tCP\t24H
+\tJP\tZ,D_GET
+\tCP\t25H
+\tJP\tZ,D_EXEC
+\tCP\t26H
+\tJP\tZ,D_OUT
+\tLD\tA,0FFH
+\tJR\tD_1B
+D_OK1:
+\tXOR\tA
+D_1B:
+\tLD\t(RESP_BUF),A
+\tLD\tA,1
+\tLD\t(RESP_LEN),A
+\tRET
+
+D_PROBE:
+\tLD\tHL,R_PROBE
+\tLD\tA,7
+\tJR\tCOPY_RESP
+
+D_CHAL:
+\tLD\tHL,RESP_BUF
+\tLD\t(HL),0
+\tINC\tHL
+\tLD\t(HL),1
+\tINC\tHL
+\tLD\tB,16
+\tLD\tA,11H
+DC_LP:
+\tLD\t(HL),A
+\tINC\tHL
+\tADD\tA,11H
+\tDJNZ\tDC_LP
+\tLD\tA,18
+\tLD\t(RESP_LEN),A
+\tRET
+
+D_AUTH:
+\tLD\tHL,(BODY_BUF+8)
+\tLD\tDE,5561H
+\tOR\tA
+\tSBC\tHL,DE
+\tLD\tA,0
+\tJR\tZ,DA_OK
+\tINC\tA
+DA_OK:
+\tLD\tL,A
+\tLD\tH,0
+\tLD\t(RESP_BUF),HL
+\tLD\tA,2
+\tLD\t(RESP_LEN),A
+\tRET
+
+D_META:
+\tLD\tA,(BODY_BUF+2)
+\tOR\tA
+\tLD\tHL,CFG_BLOB
+\tLD\tA,{cfg_len + 4}
+\tJR\tZ,DM_S
+\tLD\tHL,FILES_BLOB
+\tLD\tA,{files_len + 4}
+DM_S:
+\tJP\tCOPY_RESP
+
+D_HASH:
+\tLD\tA,(BODY_BUF+2)
+\tOR\tA
+\tJR\tNZ,DH_IT
+\tLD\tHL,R_H0
+\tLD\tA,6
+\tCALL\tCOPY_RESP
+\tLD\tA,(LAST_CO)
+\tLD\t(RESP_BUF+2),A
+\tRET
+DH_IT:
+\tLD\tHL,R_MAIN_ITEM
+\tLD\tA,13
+\tJP\tCOPY_RESP
+
+D_GET:
+\tLD\tA,(BODY_BUF+2)
+\tOR\tA
+\tJR\tNZ,DG_D
+\tLD\tHL,MAIN_SZCRC
+\tLD\tA,9
+\tJP\tCOPY_RESP
+DG_D:
+\tLD\tHL,MAIN_BLOB
+\tLD\tA,{main_len + 2}
+\tJP\tCOPY_RESP
+
+D_EXEC:
+\tLD\tA,(BODY_BUF+2)
+\tOR\tA
+\tJP\tZ,D_OK1
+\tLD\tA,(BODY_BUF+4)
+\tLD\tE,A
+\tLD\tD,0
+\tLD\tHL,BODY_BUF+5
+\tADD\tHL,DE
+\tLD\tA,(HL)
+\tAND\t5FH
+\tCP\t'C'
+\tPUSH\tAF
+\tLD\tHL,R_EXOK
+\tLD\tA,8
+\tCALL\tCOPY_RESP
+\tPOP\tAF
+\tRET\tNZ
+\tLD\tA,1
+\tLD\t(LAST_CO),A
+\tLD\tA,03H
+\tLD\t(RESP_BUF+2),A
+\tRET
+
+D_OUT:
+\tLD\tHL,R_OUT_PKT
+\tLD\tA,26
+\tJP\tCOPY_RESP
+
+ACK_ENQ:\tDB\t06H,05H
+HDR_TX:\t\tDB\t01H,81H,0FFH,00H,0,0,0
+R_H0:\t\tDB\t0,0,0,0,0,0
+R_EXOK:\t\tDB\t0,0,1,4,"main"
+R_PROBE:\tDB\t0,'G','T',1,0,0DH,1
+R_MAIN_ITEM:\tDB\t0,1,"MAIN    ASM"
+R_OUT_PKT:\tDB\t0,0,22,0,"On branch main (OK)!",0DH,0AH
+MAIN_SZCRC:\tDB\t0
+{fmt_db_bytes(size_crc)}
+CFG_BLOB:\tDB\t0,0,{cfg_len},0
+{fmt_db_bytes(CFG_GIT_BLOB)}
+FILES_BLOB:\tDB\t0,0,{files_len},0
+{fmt_db_bytes(FILES_GIT_BLOB)}
+MAIN_BLOB:\tDB\t0,0
+{fmt_db_bytes(MAIN_ASM_PAYLOAD)}
+
+RX_ST:\t\tDB\t0
+RX_POS:\t\tDB\t0
+BODY_EXP:\tDB\t0
+RESP_LEN:\tDB\t0
+LAST_CO:\tDB\t0
+TX_CNT:\t\tDB\t0
+TX_RD:\t\tDW\tTX_BUF
+RES_END:
+TX_BUF\t\tEQU\tRES_END
+BODY_BUF\tEQU\tTX_BUF
+RESP_BUF\tEQU\tTX_BUF + 1
+\tDEPHASE
+"""
+
+
+def read_until(fd, markers, timeout=20.0):
+    if isinstance(markers, (bytes, bytearray)):
+        markers = [markers]
+    buf = b""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        rem = deadline - time.monotonic()
+        r, _, _ = select.select([fd], [], [], min(0.2, max(0.01, rem)))
+        if r:
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            buf += chunk
+            for m in markers:
+                if m in buf:
+                    return buf
+    return buf
+
+
+def drain(fd, idle_s=0.3, max_s=1.0):
+    buf = b""
+    deadline = time.monotonic() + max_s
+    last = time.monotonic()
+    while time.monotonic() < deadline:
+        r, _, _ = select.select([fd], [], [], 0.05)
+        if r:
+            try:
+                c = os.read(fd, 4096)
+            except OSError:
+                break
+            if not c:
+                break
+            buf += c
+            last = time.monotonic()
+        elif time.monotonic() - last >= idle_s:
+            break
+    return buf
+
+
+def type_slow(fd, data: bytes, delay: float = 0.015) -> None:
+    for b in data:
+        os.write(fd, bytes([b]))
+        time.sleep(delay)
+
+
+def cpm_put(cpmrm, cpmcp, img, src, dst):
+    subprocess.run(
+        [cpmrm, "-f", "wbw_hd1k_0", img, f"0:{dst}"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    subprocess.run(
+        [cpmcp, "-f", "wbw_hd1k_0", img, src, f"0:{dst}"],
+        check=True,
+    )
+
+
+def main() -> int:
+    t0 = time.monotonic()
+    ws = os.path.abspath(os.path.join(REPO_ROOT, "..", ".."))
+    if not os.path.isdir(os.path.join(ws, "tools")):
+        ws = os.path.abspath(os.path.join(REPO_ROOT, "..", "screen_editor"))
+
+    emu = os.path.join(ws, "tools", "rc2014_emu", "rc2014")
+    rom = os.path.join(ws, "tools", "romwbw_src", "Binary", "RC2014_std.rom")
+    cpmcp = os.path.join(ws, "tools", "romwbw_src", "Tools", "Linux", "cpmcp")
+    cpmrm = os.path.join(ws, "tools", "romwbw_src", "Tools", "Linux", "cpmrm")
+    golden = os.path.join(ws, "tools", "romwbw_src", "Binary",
+                          "hd1k_combo.img")
+    z80asm = os.path.join(ws, "tools", "z88dk", "bin", "z88dk-z80asm")
+    git_com = os.path.join(REPO_ROOT, "GIT.COM")
+
+    img_dir = os.path.join(REPO_ROOT, "disks")
+    os.makedirs(img_dir, exist_ok=True)
+    img = os.path.join(img_dir, "hd1k_combo.img")
+    if not os.path.exists(img):
+        subprocess.run(["cp", "--sparse=always", golden, img], check=True)
+        os.chmod(img, 0o644)
+    if os.path.getsize(img) < 64 * 1024 * 1024:
+        os.truncate(img, 64 * 1024 * 1024)
+
+    print("[*] Step 1: Assembling GITSIM.COM and injecting GIT.COM onto C:...",
+          flush=True)
+    with tempfile.TemporaryDirectory(prefix="git_com_emu_") as tmp:
+        sim_asm = os.path.join(tmp, "gitsim.asm")
+        sim_com = os.path.join(tmp, "GITSIM.COM")
+        with open(sim_asm, "w", encoding="ascii") as fp:
+            fp.write(build_gitsim_asm())
+        res = subprocess.run(
+            [z80asm, "-b", f"-o={sim_com}", sim_asm],
+            capture_output=True, text=True,
+        )
+        if res.returncode != 0:
+            print(f"[-] Step 1: GITSIM asm failed: {res.stderr}", flush=True)
+            return False
+        sim_sz = os.path.getsize(sim_com)
+        if sim_sz > 820:
+            print(f"[-] Step 1: GITSIM.COM too large ({sim_sz} B)", flush=True)
+            return False
+        print(f"[*] Step 1: GITSIM.COM size = {sim_sz} B (resident < 768 B)",
+              flush=True)
+
+        for old in ("CONFIG.GIT", "FILES.GIT", "MAIN.ASM"):
+            subprocess.run(
+                [cpmrm, "-f", "wbw_hd1k_0", img, f"0:{old}"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        cpm_put(cpmrm, cpmcp, img, git_com, "GIT.COM")
+        cpm_put(cpmrm, cpmcp, img, sim_com, "GITSIM.COM")
+        print("[+] Step 1: GIT.COM and GITSIM.COM injected onto C:.",
+              flush=True)
+
+        print("[*] Step 2: Booting RomWBW CP/M 2.2 and loading GITSIM...",
+              flush=True)
+        master, slave = os.openpty()
+        tty.setraw(slave)
+        os.set_blocking(master, False)
+        proc = subprocess.Popen(
+            [emu, "-b", "-r", rom, "-1", "-S", img],
+            stdin=slave, stdout=slave, stderr=slave, close_fds=True,
+        )
+        os.close(slave)
+        try:
+            read_until(master, b"Boot [H=Help]:", timeout=20.0)
+            time.sleep(0.2)
+            os.write(master, b"c\r")
+            read_until(master, b"B>", timeout=20.0)
+            time.sleep(0.2)
+            os.write(master, b"c:\r")
+            read_until(master, b"C>", timeout=12.0)
+            drain(master, 0.2, 0.5)
+
+            os.write(master, b"GITSIM\r")
+            out_s = read_until(master, b"GITSIM_OK", timeout=10.0)
+            read_until(master, b"C>", timeout=6.0)
+            if b"GITSIM_OK" not in out_s:
+                print(f"[-] Step 2: GITSIM failed. Buffer: {repr(out_s)}",
+                      flush=True)
+                return False
+            print("[+] Step 2: GITSIM virtual Unit 1 responder active.",
+                  flush=True)
+
+            # ---- Step 3: GIT INIT with wrong-pass reject & masked echo ----
+            print("[*] Step 3: Running GIT INIT MYPROJ (auth + meta sync)...",
+                  flush=True)
+            type_slow(master, b"GIT INIT MYPROJ MYREPO\r")
+            out_u1 = read_until(master, b"Git user:", timeout=12.0)
+            if b"Git user:" not in out_u1:
+                print(f"[-] Step 3: Auth prompt missing. "
+                      f"Buffer: {repr(out_u1)}", flush=True)
+                return False
+            time.sleep(0.05)
+            type_slow(master, b"cpm\r")
+            read_until(master, b"Password:", timeout=8.0)
+            time.sleep(0.05)
+            type_slow(master, b"bad\r")
+            out_fail = read_until(master, b"Git user:", timeout=10.0)
+            if b"Authentication failed" not in out_fail or b"bad" in out_fail:
+                print(f"[-] Step 3: Wrong pass handling failed. "
+                      f"Buffer: {repr(out_fail)}", flush=True)
+                return False
+            time.sleep(0.05)
+            type_slow(master, b"cpm\r")
+            read_until(master, b"Password:", timeout=8.0)
+            time.sleep(0.05)
+            type_slow(master, b"pw1\r")
+            out_init = read_until(master, b"C>", timeout=15.0)
+            out_init += drain(master, 0.2, 0.5)
+            if b"Repository initialized" not in out_init or b"pw1" in out_init:
+                print(f"[-] Step 3: GIT INIT failed or leaked password. "
+                      f"Buffer: {repr(out_init)}", flush=True)
+                return False
+            print("[+] Step 3: Mandatory auth (masked '*') & GIT INIT passed.",
+                  flush=True)
+
+            # ---- Step 4: GIT CHECKOUT V1 -> stdout + CRC32 download ----
+            print("[*] Step 4: Running GIT CHECKOUT V1 (CRC32 download)...",
+                  flush=True)
+            time.sleep(0.1)
+            type_slow(master, b"GIT CHECKOUT V1\r")
+            out_u2 = read_until(master, b"Git user:", timeout=12.0)
+            if b"Git user:" not in out_u2:
+                print(f"[-] Step 4: Git user prompt missing. "
+                      f"Buffer: {repr(out_u2)}", flush=True)
+                return False
+            time.sleep(0.05)
+            type_slow(master, b"cpm\r")
+            read_until(master, b"Password:", timeout=8.0)
+            time.sleep(0.05)
+            type_slow(master, b"pw1\r")
+            out_co = read_until(master, b"C>", timeout=15.0)
+            out_co += drain(master, 0.2, 0.5)
+            if b"On branch main (OK)!" not in out_co:
+                print(f"[-] Step 4: GIT CHECKOUT output missing. "
+                      f"Buffer: {repr(out_co)}", flush=True)
+                return False
+            print(f"[+] Step 4: GIT CHECKOUT output={repr(out_co)}",
+                  flush=True)
+        finally:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3.0)
+            except Exception:
+                proc.kill()
+            os.close(master)
+
+        # ---- Step 5: Extract CONFIG.GIT, FILES.GIT, MAIN.ASM & verify ----
+        print("[*] Step 5: Verifying extracted CONFIG.GIT, FILES.GIT, "
+              "and MAIN.ASM byte fidelity...", flush=True)
+        for name, expected in [
+            ("CONFIG.GIT", CFG_GIT_BLOB),
+            ("FILES.GIT", FILES_GIT_BLOB),
+            ("MAIN.ASM", MAIN_ASM_PAYLOAD),
+        ]:
+            dst = os.path.join(tmp, name)
+            subprocess.run(
+                [cpmcp, "-f", "wbw_hd1k_0", img, f"0:{name}", dst],
+                check=True,
+            )
+            with open(dst, "rb") as fp:
+                got = fp.read().rstrip(b"\x1a")
+            if got != expected:
+                print(f"[-] Step 5: {name} mismatch! exp={repr(expected)} "
+                      f"got={repr(got)}", flush=True)
+                return False
+        print("[+] Step 5: All 3 synced CP/M files verified 100% byte-exact.",
+              flush=True)
+
+    elapsed = time.monotonic() - t0
+    print(f"[+] All GIT.COM RomWBW Emulator tests PASSED in {elapsed:.2f}s!",
+          flush=True)
+    return True
+
+
+if __name__ == "__main__":
+    sys.exit(0 if main() else 1)

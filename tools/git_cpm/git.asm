@@ -1,0 +1,2354 @@
+;==============================================================================
+; GIT.ASM - Standalone CP/NET-GIT v1.0 CP/M 2.2 Transient Command (GIT.COM)
+;
+; Host-offloaded Git client over DRI CP/NET Extension Format FMT=0x80 / 0x81
+; (FNC 0x11/0x12 mandatory auth + FNC 0x20..0x27 CP/NET-GIT RPCs).
+;
+; Usage:
+;   GIT [@TAG] <git command...>
+;   GIT INIT <TAG> [REPONAME]
+;   GIT SYNC
+;==============================================================================
+
+	ORG	0100H
+
+BDOS		EQU	0005H
+CMD_TAIL	EQU	0080H
+DEF_DMA		EQU	0080H
+HBIOS_ENTRY	EQU	0FFF0H
+
+; HBIOS functions
+BF_CIOIN	EQU	00H
+BF_CIOOUT	EQU	01H
+BF_CIOIST	EQU	02H
+BF_SYSGET	EQU	0F8H
+SYSGET_TIMER	EQU	0D0H
+
+; CP/NET framing bytes
+CPN_SOH		EQU	01H
+CPN_STX		EQU	02H
+CPN_ETX		EQU	03H
+CPN_EOT		EQU	04H
+CPN_ENQ		EQU	05H
+CPN_ACK		EQU	06H
+CPN_NAK		EQU	15H
+
+FMT_EXT_REQ	EQU	80H
+FMT_EXT_RESP	EQU	81H
+
+; Shared auth + CP/NET-GIT function codes
+FNC_CHALLENGE	EQU	11H
+FNC_AUTH	EQU	12H
+FNC_GIT_PROBE	EQU	20H
+FNC_GIT_META	EQU	21H
+FNC_GIT_HASH	EQU	22H
+FNC_GIT_PUT	EQU	23H
+FNC_GIT_GET	EQU	24H
+FNC_GIT_EXEC	EQU	25H
+FNC_GIT_OUT	EQU	26H
+FNC_GIT_INIT	EQU	27H
+
+GIT_OK		EQU	00H
+GIT_ERR_AUTH	EQU	01H
+GIT_ERR_LOCKED	EQU	02H
+GIT_ERR_DIS	EQU	03H
+GIT_ERR_COLL	EQU	06H
+
+AUTH_WHITENED	EQU	01H
+FLAG_MORE	EQU	01H
+FLAG_MUTATED	EQU	02H
+FLAG_CCP_UPPER	EQU	04H
+
+MAX_TAG_LEN	EQU	12
+MAX_USER_LEN	EQU	16
+MAX_PASS_LEN	EQU	24
+MAX_FILES	EQU	48
+
+;==============================================================================
+; Entry Point
+;==============================================================================
+START:
+	LD	(SAVED_SP),SP
+	LD	SP,LOCAL_STACK
+
+	; Copy CP/M command tail from 0080H before any BDOS DMA overwrites it
+	CALL	COPY_CMD_TAIL
+	LD	A,(CMD_LEN)
+	OR	A
+	JP	Z,SHOW_USAGE
+
+	; Parse optional @TAG prefix into OVERRIDE_TAG
+	CALL	PARSE_AT_TAG
+
+	; Load ACTIVE= tag from local CONFIG.GIT if no @TAG override
+	LD	A,(ACTIVE_TAG)
+	OR	A
+	CALL	Z,LOAD_CONFIG_TAG
+
+	; Probe CP/NET-GIT host service on HBIOS Unit 1
+	CALL	SERIAL_DRAIN_RX
+	CALL	DO_GIT_PROBE
+	JP	C,ERR_NO_HOST
+
+	; Mandatory PAM / auth-file challenge-response authentication
+	CALL	DO_MANDATORY_AUTH
+	JP	C,EXIT_CLEAN
+
+	; Dispatch built-in subcommands: INIT or SYNC, else generic GIT_EXEC
+	CALL	CHECK_CMD_INIT
+	JP	Z,HANDLE_INIT
+	CALL	CHECK_CMD_SYNC
+	JP	Z,HANDLE_SYNC
+
+	; Require an active tag for normal git commands
+	LD	A,(ACTIVE_TAG)
+	OR	A
+	JP	NZ,RUN_GIT_CMD
+	LD	DE,MSG_NO_TAG
+	CALL	PRINT_Z
+	JP	EXIT_CLEAN
+
+;------------------------------------------------------------------------------
+; Normal Git Command Flow: Pre-Sync -> GIT_EXEC -> Print Output -> Post-Sync
+;------------------------------------------------------------------------------
+RUN_GIT_CMD:
+	; Pre-sync local tracked files (plus explicit ADD target if any)
+	CALL	DO_PRE_SYNC
+
+	; Execute git command via FNC_GIT_EXEC (sub=1, FLAG_CCP_UPPER)
+	CALL	DO_GIT_EXEC
+	JP	C,EXIT_CLEAN
+
+	; Stream stdout/stderr to CP/M console
+	CALL	STREAM_GIT_OUTPUT
+
+	; Post-sync if host reported FLAG_MUTATED or command was ADD/RM/CO
+	LD	A,(EXEC_FLAGS)
+	AND	FLAG_MUTATED
+	JR	NZ,RGC_POST
+	CALL	CHECK_CMD_ADD
+	JR	Z,RGC_META_ONLY
+	JR	RGC_DONE
+RGC_POST:
+	CALL	DO_POST_SYNC
+	JR	RGC_DONE
+RGC_META_ONLY:
+	CALL	SYNC_META_FILES
+RGC_DONE:
+	JP	EXIT_CLEAN
+
+;------------------------------------------------------------------------------
+; Built-in: GIT INIT <TAG> [REPONAME]
+;------------------------------------------------------------------------------
+HANDLE_INIT:
+	; Skip "INIT" and whitespace
+	LD	HL,(CMD_PTR)
+	CALL	SKIP_WORD
+	CALL	SKIP_SPACES
+	LD	A,(HL)
+	OR	A
+	JP	Z,SHOW_USAGE
+
+	; Copy TAG
+	LD	DE,ACTIVE_TAG
+	LD	B,MAX_TAG_LEN
+HI_TAG_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,HI_TAG_END
+	CP	' '
+	JR	Z,HI_TAG_END
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	HI_TAG_LP
+HI_TAG_END:
+	XOR	A
+	LD	(DE),A
+
+	; Optional REPONAME (defaults to TAG if omitted)
+	CALL	SKIP_SPACES
+	LD	A,(HL)
+	OR	A
+	JR	NZ,HI_HAS_REPO
+	LD	HL,ACTIVE_TAG
+HI_HAS_REPO:
+	LD	DE,REPO_NAME
+	LD	B,32
+HI_RN_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,HI_RN_END
+	CP	' '
+	JR	Z,HI_RN_END
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	HI_RN_LP
+HI_RN_END:
+	XOR	A
+	LD	(DE),A
+
+	; Build FNC_GIT_INIT packet: [sess, tlen, tag..., nlen, repo...]
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	PUSH	HL			; save tlen slot
+	INC	HL
+	EX	DE,HL
+	LD	HL,ACTIVE_TAG
+	CALL	COPY_STR_COUNT		; B = tlen
+	POP	HL
+	LD	(HL),B
+	EX	DE,HL
+	PUSH	HL			; save nlen slot
+	INC	HL
+	EX	DE,HL
+	LD	HL,REPO_NAME
+	CALL	COPY_STR_COUNT		; B = nlen
+	POP	HL
+	LD	(HL),B
+	EX	DE,HL
+	LD	DE,PKT_BUF
+	OR	A
+	SBC	HL,DE
+	LD	A,L
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_INIT
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	JP	C,ERR_COMM
+	LD	A,(PKT_BUF)
+	OR	A
+	JR	Z,HI_OK
+	LD	DE,MSG_INIT_ERR
+	CALL	PRINT_Z
+	JP	EXIT_CLEAN
+HI_OK:
+	LD	DE,MSG_INIT_OK
+	CALL	PRINT_Z
+	CALL	SYNC_META_FILES
+	JP	EXIT_CLEAN
+
+;------------------------------------------------------------------------------
+; Built-in: GIT SYNC
+;------------------------------------------------------------------------------
+HANDLE_SYNC:
+	CALL	SYNC_META_FILES
+	CALL	LOAD_CONFIG_TAG
+	LD	A,(ACTIVE_TAG)
+	OR	A
+	JR	Z,HS_DONE
+	CALL	DO_PRE_SYNC
+	CALL	DO_POST_SYNC
+	LD	DE,MSG_SYNC_OK
+	CALL	PRINT_Z
+HS_DONE:
+	JP	EXIT_CLEAN
+
+SHOW_USAGE:
+	LD	DE,MSG_USAGE
+	CALL	PRINT_Z
+	JP	EXIT_CLEAN
+
+ERR_NO_HOST:
+	LD	DE,MSG_NO_HOST
+	CALL	PRINT_Z
+	JP	EXIT_CLEAN
+
+ERR_COMM:
+	LD	DE,MSG_COMM_ERR
+	CALL	PRINT_Z
+EXIT_CLEAN:
+	LD	DE,DEF_DMA
+	LD	C,26			; Restore default CP/M DMA (0080H)
+	CALL	BDOS
+	LD	SP,(SAVED_SP)
+	RET
+
+;==============================================================================
+; Command Tail & String Helpers
+;==============================================================================
+COPY_CMD_TAIL:
+	LD	HL,CMD_TAIL
+	LD	A,(HL)
+	CP	126
+	JR	C,CCT_OK
+	LD	A,126
+CCT_OK:
+	LD	(CMD_LEN),A
+	OR	A
+	JR	Z,CCT_EMPTY
+	LD	B,A
+	INC	HL
+	LD	DE,CMD_BUF
+CCT_LP:
+	LD	A,(HL)
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	CCT_LP
+	XOR	A
+	LD	(DE),A
+	; Trim leading spaces
+	LD	HL,CMD_BUF
+	CALL	SKIP_SPACES
+	LD	(CMD_PTR),HL
+	LD	A,(HL)
+	OR	A
+	RET	NZ
+CCT_EMPTY:
+	XOR	A
+	LD	(CMD_LEN),A
+	LD	(CMD_BUF),A
+	LD	HL,CMD_BUF
+	LD	(CMD_PTR),HL
+	RET
+
+PARSE_AT_TAG:
+	XOR	A
+	LD	(ACTIVE_TAG),A
+	LD	HL,(CMD_PTR)
+	LD	A,(HL)
+	CP	'@'
+	RET	NZ
+	INC	HL
+	LD	DE,ACTIVE_TAG
+	LD	B,MAX_TAG_LEN
+PAT_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,PAT_END
+	CP	' '
+	JR	Z,PAT_END
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	PAT_LP
+PAT_END:
+	XOR	A
+	LD	(DE),A
+	CALL	SKIP_SPACES
+	LD	(CMD_PTR),HL
+	RET
+
+SKIP_SPACES:
+	LD	A,(HL)
+	CP	' '
+	RET	NZ
+	INC	HL
+	JR	SKIP_SPACES
+
+SKIP_WORD:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CP	' '
+	RET	Z
+	INC	HL
+	JR	SKIP_WORD
+
+CHECK_CMD_INIT:
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_INIT
+	JR	MATCH_WORD
+CHECK_CMD_SYNC:
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_SYNC
+	JR	MATCH_WORD
+CHECK_CMD_ADD:
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_ADD
+MATCH_WORD:
+	LD	A,(DE)
+	OR	A
+	JR	Z,MW_BOUND
+	CP	(HL)
+	RET	NZ
+	INC	HL
+	INC	DE
+	JR	MATCH_WORD
+MW_BOUND:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CP	' '
+	RET
+
+COPY_STR_COUNT:
+	LD	B,0
+CSC_LP:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	INC	B
+	JR	CSC_LP
+
+;==============================================================================
+; Probe & Mandatory Authentication (FNC 0x20, 0x11, 0x12)
+;==============================================================================
+DO_GIT_PROBE:
+	XOR	A
+	LD	(PKT_BUF),A
+	LD	A,1
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_PROBE
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	RET	C
+	LD	A,(PKT_BUF)
+	OR	A
+	JR	NZ,DGP_FAIL
+	LD	A,(PKT_BUF+1)
+	CP	'G'
+	JR	NZ,DGP_FAIL
+	LD	A,(PKT_BUF+2)
+	CP	'T'
+	JR	NZ,DGP_FAIL
+	LD	A,(PKT_BUF+5)
+	AND	01H			; CAP_ENABLED
+	JR	Z,DGP_FAIL
+	OR	A
+	RET
+DGP_FAIL:
+	SCF
+	RET
+
+DO_MANDATORY_AUTH:
+	LD	A,3
+	LD	(AUTH_TRIES),A
+DMA_LOOP:
+	; Request challenge nonce
+	XOR	A
+	LD	(PKT_BUF),A
+	LD	A,1
+	LD	(RPC_LEN),A
+	LD	A,FNC_CHALLENGE
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	JP	C,DMA_COMM_ERR
+	LD	A,(PKT_BUF)
+	CP	GIT_ERR_LOCKED
+	JP	Z,DMA_LOCKED
+	OR	A
+	JP	NZ,DMA_COMM_ERR
+	LD	A,(PKT_BUF+1)
+	LD	(SESS_ID),A
+	LD	HL,PKT_BUF+2
+	LD	DE,AUTH_NONCE
+	LD	BC,16
+	LDIR
+
+	; Prompt for username (plaintext) and password (masked '*')
+	LD	DE,MSG_USER_PRM
+	CALL	PRINT_Z
+	LD	HL,USER_BUF
+	LD	B,MAX_USER_LEN
+	LD	C,0			; visible echo
+	CALL	READ_LINE_CON
+	JP	C,DMA_ABORT
+	LD	(USER_LEN),A
+	OR	A
+	JP	Z,DMA_ABORT
+
+	LD	DE,MSG_PASS_PRM
+	CALL	PRINT_Z
+	LD	HL,PASS_BUF
+	LD	B,MAX_PASS_LEN
+	LD	C,1			; masked '*' echo
+	CALL	READ_LINE_CON
+	JP	C,DMA_ABORT
+	LD	(PASS_LEN),A
+
+	; Build FNC_AUTH packet: [sess, mode=1, ulen, user, plen, xor(pass)]
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),AUTH_WHITENED
+	INC	HL
+	LD	A,(USER_LEN)
+	LD	(HL),A
+	INC	HL
+	EX	DE,HL
+	LD	HL,USER_BUF
+	LD	C,A
+	LD	B,0
+	LDIR
+	EX	DE,HL
+	LD	A,(PASS_LEN)
+	LD	(HL),A
+	INC	HL
+	; XOR whiten password with 16-byte AUTH_NONCE
+	LD	B,A
+	OR	A
+	JR	Z,DMA_NO_PW
+	LD	DE,PASS_BUF
+	LD	IX,AUTH_NONCE
+	LD	C,0			; nonce index 0..15
+DMA_XOR:
+	LD	A,(DE)
+	PUSH	BC
+	PUSH	HL
+	LD	A,C
+	AND	0FH
+	LD	L,A
+	LD	H,0
+	LD	BC,AUTH_NONCE
+	ADD	HL,BC
+	LD	B,(HL)
+	LD	A,(DE)
+	XOR	B
+	POP	HL
+	POP	BC
+	LD	(HL),A
+	INC	DE
+	INC	HL
+	INC	C
+	DJNZ	DMA_XOR
+DMA_NO_PW:
+	LD	DE,PKT_BUF
+	OR	A
+	SBC	HL,DE
+	LD	A,L
+	LD	(RPC_LEN),A
+	LD	A,FNC_AUTH
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	JR	C,DMA_COMM_ERR
+	LD	A,(PKT_BUF)
+	OR	A
+	RET	Z			; Authenticated!
+	CP	GIT_ERR_LOCKED
+	JR	Z,DMA_LOCKED
+	LD	DE,MSG_AUTH_FAIL
+	CALL	PRINT_Z
+	LD	HL,AUTH_TRIES
+	DEC	(HL)
+	JP	NZ,DMA_LOOP
+	SCF
+	RET
+DMA_LOCKED:
+	LD	DE,MSG_LOCKED
+	CALL	PRINT_Z
+	SCF
+	RET
+DMA_COMM_ERR:
+	LD	DE,MSG_COMM_ERR
+	CALL	PRINT_Z
+DMA_ABORT:
+	SCF
+	RET
+
+; READ_LINE_CON: HL=buf, B=maxlen, C=mask(0=plain,1='*') -> A=len, CY=ESC
+READ_LINE_CON:
+	PUSH	HL
+	LD	D,0			; current len
+RLC_LP:
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	E,0FFH
+	LD	C,6			; BDOS 6 Direct Console I/O
+	CALL	BDOS
+	POP	HL
+	POP	DE
+	POP	BC
+	OR	A
+	JR	Z,RLC_LP
+	CP	1BH			; ESC cancels
+	JR	Z,RLC_ESC
+	CP	03H			; Ctrl+C cancels
+	JR	Z,RLC_ESC
+	CP	0DH			; Enter finishes
+	JR	Z,RLC_DONE
+	CP	08H
+	JR	Z,RLC_BS
+	CP	7FH
+	JR	Z,RLC_BS
+	CP	20H
+	JR	C,RLC_LP
+	LD	E,A			; save char in E
+	LD	A,D
+	CP	B
+	JR	NC,RLC_LP
+	LD	(HL),E
+	INC	HL
+	INC	D
+	LD	A,C
+	OR	A
+	LD	A,E
+	JR	Z,RLC_ECHO
+	LD	A,'*'
+RLC_ECHO:
+	CALL	CON_PUTC
+	JR	RLC_LP
+RLC_ESC:
+	POP	HL
+	CALL	PRINT_CRLF
+	SCF
+	RET
+RLC_BS:
+	LD	A,D
+	OR	A
+	JR	Z,RLC_LP
+	DEC	HL
+	DEC	D
+	LD	A,08H
+	CALL	CON_PUTC
+	LD	A,' '
+	CALL	CON_PUTC
+	LD	A,08H
+	CALL	CON_PUTC
+	JR	RLC_LP
+RLC_DONE:
+	LD	(HL),0
+	CALL	PRINT_CRLF
+	LD	A,D
+	POP	HL
+	OR	A
+	RET
+
+;==============================================================================
+; Local CONFIG.GIT & FILES.GIT Parsing
+;==============================================================================
+LOAD_CONFIG_TAG:
+	LD	HL,FCB_CFG_GIT
+	CALL	OPEN_FCB_READ
+	RET	C
+	LD	HL,TEXT_BUF
+	LD	BC,1024
+	CALL	READ_FILE_TO_BUF	; HL = end ptr
+	LD	(HL),0
+	LD	HL,TEXT_BUF
+LCT_LINE:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	LD	DE,KW_ACTIVE
+	PUSH	HL
+	CALL	MATCH_PREFIX
+	POP	HL
+	JR	Z,LCT_FOUND
+	CALL	ADVANCE_NEXT_LINE
+	JR	LCT_LINE
+LCT_FOUND:
+	LD	BC,7			; len("ACTIVE=")
+	ADD	HL,BC
+	LD	DE,ACTIVE_TAG
+	LD	B,MAX_TAG_LEN
+LCT_CP:
+	LD	A,(HL)
+	CP	21H
+	JR	C,LCT_END
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	LCT_CP
+LCT_END:
+	XOR	A
+	LD	(DE),A
+	RET
+
+MATCH_PREFIX:
+	LD	A,(DE)
+	OR	A
+	RET	Z
+	CP	(HL)
+	RET	NZ
+	INC	HL
+	INC	DE
+	JR	MATCH_PREFIX
+
+ADVANCE_NEXT_LINE:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	INC	HL
+	CP	0AH
+	JR	NZ,ADVANCE_NEXT_LINE
+	RET
+
+; Load FILES.GIT entries for ACTIVE_TAG into FILE_LIST (11B FCB each)
+LOAD_FILES_MANIFEST:
+	XOR	A
+	LD	(FILE_COUNT),A
+	LD	HL,FCB_FILES_GIT
+	CALL	OPEN_FCB_READ
+	RET	C
+	LD	HL,TEXT_BUF
+	LD	BC,2048
+	CALL	READ_FILE_TO_BUF
+	LD	(HL),0
+	LD	HL,TEXT_BUF
+	XOR	A
+	LD	(IN_MY_TAG),A
+LFM_LINE:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CP	';'
+	JR	Z,LFM_SKIP
+	CP	0DH
+	JR	Z,LFM_SKIP
+	CP	0AH
+	JR	Z,LFM_SKIP
+	CP	'['
+	JR	Z,LFM_SECT
+	LD	A,(IN_MY_TAG)
+	OR	A
+	JR	Z,LFM_SKIP
+	; Parse 8.3 filename into FILE_LIST[FILE_COUNT]
+	CALL	ADD_LINE_TO_LIST
+LFM_SKIP:
+	CALL	ADVANCE_NEXT_LINE
+	JR	LFM_LINE
+LFM_SECT:
+	INC	HL
+	LD	DE,ACTIVE_TAG
+	PUSH	HL
+LFM_CMP:
+	LD	A,(DE)
+	OR	A
+	JR	Z,LFM_CHK_RB
+	CP	(HL)
+	JR	NZ,LFM_NO_MATCH
+	INC	HL
+	INC	DE
+	JR	LFM_CMP
+LFM_CHK_RB:
+	LD	A,(HL)
+	CP	']'
+	JR	NZ,LFM_NO_MATCH
+	LD	A,1
+	LD	(IN_MY_TAG),A
+	POP	HL
+	JR	LFM_SKIP
+LFM_NO_MATCH:
+	XOR	A
+	LD	(IN_MY_TAG),A
+	POP	HL
+	JR	LFM_SKIP
+
+ADD_LINE_TO_LIST:
+	LD	A,(FILE_COUNT)
+	CP	MAX_FILES
+	RET	NC
+	PUSH	HL
+	CALL	GET_LIST_PTR		; DE = &FILE_LIST[A*11]
+	POP	HL
+	PUSH	HL
+	CALL	PARSE_83_TO_DE
+	POP	HL
+	RET	C
+	LD	A,(FILE_COUNT)
+	INC	A
+	LD	(FILE_COUNT),A
+	RET
+
+GET_LIST_PTR:
+	; Input: A = index -> DE = FILE_LIST + A*11
+	LD	L,A
+	LD	H,0
+	LD	D,H
+	LD	E,L
+	ADD	HL,HL			; *2
+	ADD	HL,HL			; *4
+	ADD	HL,DE			; *5
+	ADD	HL,HL			; *10
+	ADD	HL,DE			; *11
+	LD	DE,FILE_LIST
+	ADD	HL,DE
+	EX	DE,HL
+	RET
+
+; PARSE_83_TO_DE: HL=ASCII name (terminated by CR/LF/space/0), DE=11B dst
+PARSE_83_TO_DE:
+	PUSH	DE
+	LD	B,11
+	LD	A,' '
+P83_CLR:
+	LD	(DE),A
+	INC	DE
+	DJNZ	P83_CLR
+	POP	DE
+	LD	B,8
+	LD	C,0			; got at least 1 char
+P83_STEM:
+	LD	A,(HL)
+	CP	21H
+	JR	C,P83_DONE
+	CP	'.'
+	JR	Z,P83_DOT
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	INC	C
+	DJNZ	P83_STEM
+	; Skip excess stem chars until dot/end
+P83_SKP:
+	LD	A,(HL)
+	CP	21H
+	JR	C,P83_DONE
+	CP	'.'
+	JR	Z,P83_DOT
+	INC	HL
+	JR	P83_SKP
+P83_DOT:
+	INC	HL
+	; Advance DE to +8
+	LD	A,B
+	OR	A
+	JR	Z,P83_EXT_GO
+P83_ADV:
+	INC	DE
+	DJNZ	P83_ADV
+P83_EXT_GO:
+	LD	B,3
+P83_EXT:
+	LD	A,(HL)
+	CP	21H
+	JR	C,P83_DONE
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	DJNZ	P83_EXT
+P83_DONE:
+	LD	A,C
+	OR	A
+	JR	Z,P83_ERR
+	OR	A
+	RET
+P83_ERR:
+	SCF
+	RET
+
+;==============================================================================
+; Sync Metadata (CONFIG.GIT & FILES.GIT) via FNC_GIT_META (0x21)
+;==============================================================================
+SYNC_META_FILES:
+	LD	A,0			; 0 = CONFIG.GIT
+	LD	HL,FCB_CFG_GIT
+	CALL	FETCH_META_TO_FILE
+	LD	A,1			; 1 = FILES.GIT
+	LD	HL,FCB_FILES_GIT
+	CALL	FETCH_META_TO_FILE
+	RET
+
+FETCH_META_TO_FILE:
+	; Input: A = which (0/1), HL = target FCB
+	LD	(META_WHICH),A
+	LD	(TARGET_FCB_PTR),HL
+	CALL	OPEN_TMP_WRITE
+	RET	C
+	LD	HL,0
+	LD	(META_OFF),HL
+FMTF_LP:
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	A,(META_WHICH)
+	LD	(HL),A
+	INC	HL
+	LD	DE,(META_OFF)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	EX	DE,HL
+	LD	HL,ACTIVE_TAG
+	CALL	COPY_STR_COUNT
+	XOR	A
+	LD	(DE),A
+	INC	DE
+	EX	DE,HL
+	LD	DE,PKT_BUF
+	OR	A
+	SBC	HL,DE
+	LD	A,L
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_META
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	JR	C,FMTF_ABORT
+	LD	A,(PKT_BUF)
+	OR	A
+	JR	NZ,FMTF_ABORT
+	; Write RX_LEN - 4 bytes from PKT_BUF+4
+	LD	A,(RX_LEN)
+	SUB	4
+	JR	Z,FMTF_CHK
+	JR	C,FMTF_CHK
+	LD	B,A
+	LD	HL,(META_OFF)
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	LD	(META_OFF),HL
+	LD	HL,PKT_BUF+4
+	CALL	WRITE_TMP_BYTES
+FMTF_CHK:
+	LD	A,(PKT_BUF+1)
+	AND	FLAG_MORE
+	JR	NZ,FMTF_LP
+	CALL	CLOSE_AND_COMMIT_TMP
+	RET
+FMTF_ABORT:
+	CALL	ABORT_TMP_WRITE
+	SCF
+	RET
+
+;==============================================================================
+; Pre-Sync (CP/M -> Linux) & Post-Sync (Linux -> CP/M)
+;==============================================================================
+DO_PRE_SYNC:
+	CALL	LOAD_FILES_MANIFEST
+	; If command is ADD <FILE>, append its 8.3 argument(s) to FILE_LIST
+	CALL	CHECK_CMD_ADD
+	CALL	Z,APPEND_ADD_ARGS
+	CALL	SEND_LOCAL_HASHES
+	RET	C
+	; Upload all items in plan_upload (kind=0)
+	LD	A,(PLAN_N_UP)
+	OR	A
+	RET	Z
+	LD	B,A
+	LD	C,0
+DPS_UP_LP:
+	PUSH	BC
+	LD	A,0			; kind = UPLOAD
+	LD	B,C
+	CALL	FETCH_PLAN_ITEM
+	JR	C,DPS_NEXT
+	OR	A
+	JR	Z,DPS_NEXT
+	CALL	PUT_PLAN_FILE
+DPS_NEXT:
+	POP	BC
+	INC	C
+	DJNZ	DPS_UP_LP
+	RET
+
+DO_POST_SYNC:
+	CALL	LOAD_FILES_MANIFEST
+	CALL	SEND_LOCAL_HASHES
+	RET	C
+	; 1. Download all items in plan_download (kind=1)
+	LD	A,(PLAN_N_DN)
+	OR	A
+	JR	Z,DPOS_DEL
+	LD	B,A
+	LD	C,0
+DPOS_DN_LP:
+	PUSH	BC
+	LD	A,1			; kind = DOWNLOAD
+	LD	B,C
+	CALL	FETCH_PLAN_ITEM
+	JR	C,DPOS_DN_NX
+	OR	A
+	JR	Z,DPOS_DN_NX
+	CALL	GET_PLAN_FILE
+DPOS_DN_NX:
+	POP	BC
+	INC	C
+	DJNZ	DPOS_DN_LP
+DPOS_DEL:
+	; 2. Safely erase deleted tracked files (kind=2)
+	LD	A,(PLAN_N_DEL)
+	OR	A
+	JR	Z,DPOS_META
+	LD	B,A
+	LD	C,0
+DPOS_DL_LP:
+	PUSH	BC
+	LD	A,2			; kind = DELETE
+	LD	B,C
+	CALL	FETCH_PLAN_ITEM
+	JR	C,DPOS_DL_NX
+	OR	A
+	JR	Z,DPOS_DL_NX
+	CALL	SAFE_ERASE_PLAN_FILE
+DPOS_DL_NX:
+	POP	BC
+	INC	C
+	DJNZ	DPOS_DL_LP
+DPOS_META:
+	CALL	SYNC_META_FILES
+	RET
+
+APPEND_ADD_ARGS:
+	LD	HL,(CMD_PTR)
+	CALL	SKIP_WORD
+AAA_LP:
+	CALL	SKIP_SPACES
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CP	'-'
+	JR	Z,AAA_SKP
+	CP	'.'
+	JR	Z,AAA_SKP
+	CALL	ADD_LINE_TO_LIST
+AAA_SKP:
+	CALL	SKIP_WORD
+	JR	AAA_LP
+
+; Send local (name11, size, crc32) entries via FNC_GIT_HASH (sub=0)
+SEND_LOCAL_HASHES:
+	XOR	A
+	LD	(PLAN_N_UP),A
+	LD	(PLAN_N_DN),A
+	LD	(PLAN_N_DEL),A
+	LD	(HASH_IDX),A
+	LD	A,01H			; RESET_LIST on first packet
+	LD	(HASH_SEQ),A
+
+	; Handle 0 local files cleanly (send empty finalize packet)
+	LD	A,(FILE_COUNT)
+	OR	A
+	JR	NZ,SLH_LOOP
+	LD	A,03H			; RESET | FINALIZE
+	LD	(HASH_SEQ),A
+	CALL	SEND_ONE_HASH_PKT_EMPTY
+	RET
+
+SLH_LOOP:
+	; Send 1 file per packet (tiny, zero overflow risk, <= 40B packet)
+	LD	A,(HASH_IDX)
+	CALL	GET_LIST_PTR		; DE = &FILE_LIST[idx*11]
+	LD	HL,WORK_FCB+1
+	EX	DE,HL
+	LD	BC,11
+	LDIR
+	; Compute local file size & CRC32 (if present on disk)
+	CALL	CALC_WORK_FILE_CRC
+	LD	A,(HASH_IDX)
+	INC	A
+	LD	(HASH_IDX),A
+	LD	HL,FILE_COUNT
+	CP	(HL)
+	LD	A,(HASH_SEQ)
+	JR	C,SLH_NOT_LAST
+	OR	02H			; FINALIZE on last entry
+SLH_NOT_LAST:
+	PUSH	AF
+	LD	A,(FILE_EXISTS)
+	OR	A
+	JR	NZ,SLH_HAS_FILE
+	POP	AF
+	; File not on local drive: only send packet if RESET or FINALIZE
+	OR	A
+	JR	Z,SLH_CHK_END
+	LD	(HASH_SEQ),A
+	CALL	SEND_ONE_HASH_PKT_EMPTY
+	RET	C
+	JR	SLH_AFTER_SEND
+SLH_HAS_FILE:
+	POP	AF
+	LD	(HASH_SEQ),A
+	CALL	SEND_ONE_HASH_PKT_1
+	RET	C
+SLH_AFTER_SEND:
+	XOR	A
+	LD	(HASH_SEQ),A
+SLH_CHK_END:
+	LD	A,(HASH_IDX)
+	LD	HL,FILE_COUNT
+	CP	(HL)
+	JR	C,SLH_LOOP
+	OR	A
+	RET
+
+SEND_ONE_HASH_PKT_EMPTY:
+	CALL	BUILD_HASH_HDR
+	LD	(HL),0			; count = 0
+	INC	HL
+	JR	SLH_FINISH_TX
+
+SEND_ONE_HASH_PKT_1:
+	CALL	BUILD_HASH_HDR
+	LD	(HL),1			; count = 1
+	INC	HL
+	EX	DE,HL
+	LD	HL,WORK_FCB+1
+	LD	BC,11
+	LDIR
+	LD	HL,CUR_FSIZE
+	LD	BC,4
+	LDIR
+	LD	HL,CRC_REG
+	LD	BC,4
+	LDIR
+	EX	DE,HL
+SLH_FINISH_TX:
+	LD	DE,PKT_BUF
+	OR	A
+	SBC	HL,DE
+	LD	A,L
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_HASH
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	RET	C
+	LD	A,(PKT_BUF)
+	OR	A
+	JR	NZ,SLH_ERR
+	LD	A,(HASH_SEQ)
+	AND	02H
+	RET	Z
+	; Save finalized plan counts
+	LD	A,(PKT_BUF+1)
+	LD	(PLAN_N_UP),A
+	LD	A,(PKT_BUF+2)
+	LD	(PLAN_N_DN),A
+	LD	A,(PKT_BUF+3)
+	LD	(PLAN_N_DEL),A
+	OR	A
+	RET
+SLH_ERR:
+	SCF
+	RET
+
+BUILD_HASH_HDR:
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),0			; sub = 0
+	INC	HL
+	LD	A,(HASH_SEQ)
+	LD	(HL),A
+	INC	HL
+	PUSH	HL
+	INC	HL
+	EX	DE,HL
+	LD	HL,ACTIVE_TAG
+	CALL	COPY_STR_COUNT
+	POP	HL
+	LD	(HL),B
+	EX	DE,HL
+	RET
+
+; FETCH_PLAN_ITEM: A=kind (0/1/2), B=idx -> A=has_item, WORK_FCB+1 filled
+FETCH_PLAN_ITEM:
+	LD	HL,PKT_BUF
+	LD	C,A
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),1			; sub = 1
+	INC	HL
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	LD	A,4
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_HASH
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	RET	C
+	LD	A,(PKT_BUF)
+	OR	A
+	JR	NZ,FPI_ERR
+	LD	A,(PKT_BUF+1)
+	OR	A
+	RET	Z
+	LD	HL,PKT_BUF+2
+	LD	DE,WORK_FCB+1
+	LD	BC,11
+	LDIR
+	LD	A,1
+	OR	A
+	RET
+FPI_ERR:
+	SCF
+	RET
+
+;==============================================================================
+; Upload (GIT_PUT_FILE) & Download (GIT_GET_FILE) + Safe Erase
+;==============================================================================
+PUT_PLAN_FILE:
+	; Open WORK_FCB for reading
+	CALL	ZERO_WORK_FCB_META
+	LD	DE,WORK_FCB
+	LD	C,15			; BDOS Open
+	CALL	BDOS
+	INC	A
+	RET	Z
+
+	; Send OPEN_PUT (sub=0): [sess, 0, tlen, tag..., name11]
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),0
+	INC	HL
+	PUSH	HL
+	INC	HL
+	EX	DE,HL
+	LD	HL,ACTIVE_TAG
+	CALL	COPY_STR_COUNT
+	POP	HL
+	LD	(HL),B
+	LD	HL,WORK_FCB+1
+	LD	BC,11
+	LDIR
+	EX	DE,HL
+	LD	DE,PKT_BUF
+	OR	A
+	SBC	HL,DE
+	LD	A,L
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_PUT
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	RET	C
+	LD	A,(PKT_BUF)
+	OR	A
+	RET	NZ
+
+	; Stream 128B sectors (trimmed at 0x1A if text) in <=96B chunks
+	CALL	CRC32_INIT
+PPF_RD_LP:
+	LD	DE,IO_DMA
+	LD	C,26
+	CALL	BDOS
+	LD	DE,WORK_FCB
+	LD	C,20			; BDOS Read Sequential
+	CALL	BDOS
+	OR	A
+	JR	NZ,PPF_EOF
+	; Find effective byte length in IO_DMA (stop at 0x1A if no NULs)
+	CALL	SECTOR_EFF_LEN		; B = len (0..128), Z/NZ eof flag
+	LD	A,B
+	OR	A
+	JR	Z,PPF_EOF
+	; Send up to 96B then remainder
+	LD	HL,IO_DMA
+	CALL	SEND_PUT_CHUNK
+	RET	C
+	LD	A,(SEC_HIT_EOF)
+	OR	A
+	JR	Z,PPF_RD_LP
+PPF_EOF:
+	LD	DE,WORK_FCB
+	LD	C,16			; BDOS Close
+	CALL	BDOS
+	CALL	CRC32_FINAL
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),2			; sub = 2 FINISH_PUT
+	INC	HL
+	EX	DE,HL
+	LD	HL,CRC_REG
+	LD	BC,4
+	LDIR
+	LD	A,6
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_PUT
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	RET
+
+SEND_PUT_CHUNK:
+	; Input: HL=src, B=total bytes (1..128)
+	LD	A,B
+	LD	(PUT_REM),A
+	LD	(PUT_PTR),HL
+SPC_LP:
+	LD	A,(PUT_REM)
+	OR	A
+	RET	Z
+	CP	96
+	JR	C,SPC_USE
+	LD	A,96
+SPC_USE:
+	LD	(PUT_THIS),A
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),1			; sub = 1 DATA_PUT
+	INC	HL
+	EX	DE,HL
+	LD	HL,(PUT_PTR)
+	LD	A,(PUT_THIS)
+	LD	B,A
+SPC_CP:
+	LD	A,(HL)
+	LD	(DE),A
+	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	CALL	CRC32_UPDATE
+	POP	BC
+	POP	DE
+	POP	HL
+	INC	HL
+	INC	DE
+	DJNZ	SPC_CP
+	LD	(PUT_PTR),HL
+	LD	A,(PUT_THIS)
+	ADD	A,2
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_PUT
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	RET	C
+	LD	A,(PKT_BUF)
+	OR	A
+	JR	NZ,SPC_ERR
+	LD	A,(PUT_REM)
+	LD	HL,PUT_THIS
+	SUB	(HL)
+	LD	(PUT_REM),A
+	JR	SPC_LP
+SPC_ERR:
+	SCF
+	RET
+
+GET_PLAN_FILE:
+	; Send OPEN_GET (sub=0): [sess, 0, tlen, tag..., name11]
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),0
+	INC	HL
+	PUSH	HL
+	INC	HL
+	EX	DE,HL
+	LD	HL,ACTIVE_TAG
+	CALL	COPY_STR_COUNT
+	POP	HL
+	LD	(HL),B
+	LD	HL,WORK_FCB+1
+	LD	BC,11
+	LDIR
+	EX	DE,HL
+	LD	DE,PKT_BUF
+	OR	A
+	SBC	HL,DE
+	LD	A,L
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_GET
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	RET	C
+	LD	A,(PKT_BUF)
+	OR	A
+	RET	NZ
+
+	; Save expected CRC32 from PKT_BUF+5..8
+	LD	HL,PKT_BUF+5
+	LD	DE,EXP_CRC
+	LD	BC,4
+	LDIR
+
+	LD	HL,WORK_FCB
+	LD	(TARGET_FCB_PTR),HL
+	CALL	OPEN_TMP_WRITE
+	RET	C
+	CALL	CRC32_INIT
+	LD	HL,0
+	LD	(GET_OFF_LO),HL
+	LD	(GET_OFF_HI),HL
+
+GPF_LP:
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),1			; sub = 1 DATA_GET
+	INC	HL
+	EX	DE,HL
+	LD	HL,GET_OFF_LO
+	LD	BC,4
+	LDIR
+	LD	A,6
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_GET
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	JR	C,GPF_ABORT
+	LD	A,(PKT_BUF)
+	OR	A
+	JR	NZ,GPF_ABORT
+	LD	A,(RX_LEN)
+	SUB	2
+	JR	Z,GPF_CHK
+	JR	C,GPF_CHK
+	LD	B,A
+	; Advance 32-bit offset
+	LD	HL,(GET_OFF_LO)
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	LD	(GET_OFF_LO),HL
+	JR	NC,GPF_NO_CARRY
+	LD	HL,(GET_OFF_HI)
+	INC	HL
+	LD	(GET_OFF_HI),HL
+GPF_NO_CARRY:
+	; Update CRC32 and write bytes to GIT.$$$
+	LD	HL,PKT_BUF+2
+	PUSH	BC
+	PUSH	HL
+GPF_CRC_LP:
+	LD	A,(HL)
+	PUSH	HL
+	PUSH	BC
+	CALL	CRC32_UPDATE
+	POP	BC
+	POP	HL
+	INC	HL
+	DJNZ	GPF_CRC_LP
+	POP	HL
+	POP	BC
+	CALL	WRITE_TMP_BYTES
+GPF_CHK:
+	LD	A,(PKT_BUF+1)
+	AND	FLAG_MORE
+	JR	NZ,GPF_LP
+
+	; Verify CRC32 before committing GIT.$$$ -> target
+	CALL	CRC32_FINAL
+	LD	HL,CRC_REG
+	LD	DE,EXP_CRC
+	LD	B,4
+GPF_VC:
+	LD	A,(DE)
+	CP	(HL)
+	JR	NZ,GPF_CRC_BAD
+	INC	HL
+	INC	DE
+	DJNZ	GPF_VC
+	CALL	CLOSE_AND_COMMIT_TMP
+	LD	DE,MSG_DL_OK
+	CALL	PRINT_Z
+	RET
+GPF_CRC_BAD:
+	LD	DE,MSG_CRC_ERR
+	CALL	PRINT_Z
+GPF_ABORT:
+	CALL	ABORT_TMP_WRITE
+	SCF
+	RET
+
+SAFE_ERASE_PLAN_FILE:
+	; Never erase protected workspace files or .PRL / .OVL
+	LD	HL,WORK_FCB+9
+	LD	A,(HL)
+	CP	'P'
+	JR	NZ,SEPF_CHK_O
+	INC	HL
+	LD	A,(HL)
+	CP	'R'
+	JR	NZ,SEPF_CHK_G
+	INC	HL
+	LD	A,(HL)
+	CP	'L'
+	RET	Z
+	JR	SEPF_CHK_G
+SEPF_CHK_O:
+	CP	'O'
+	JR	NZ,SEPF_CHK_G
+	INC	HL
+	LD	A,(HL)
+	CP	'V'
+	JR	NZ,SEPF_CHK_G
+	INC	HL
+	LD	A,(HL)
+	CP	'L'
+	RET	Z
+SEPF_CHK_G:
+	; Refuse .GIT extension (CONFIG.GIT, FILES.GIT)
+	LD	HL,WORK_FCB+9
+	LD	A,(HL)
+	CP	'G'
+	JR	NZ,SEPF_DO
+	INC	HL
+	LD	A,(HL)
+	CP	'I'
+	JR	NZ,SEPF_DO
+	INC	HL
+	LD	A,(HL)
+	CP	'T'
+	RET	Z
+SEPF_DO:
+	CALL	ZERO_WORK_FCB_META
+	LD	DE,WORK_FCB
+	LD	C,19			; BDOS Delete File
+	CALL	BDOS
+	RET
+
+;==============================================================================
+; GIT_EXEC & Stream Output (FNC 0x25, 0x26)
+;==============================================================================
+DO_GIT_EXEC:
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),1			; sub = 1 RUN_CMD
+	INC	HL
+	LD	(HL),FLAG_CCP_UPPER
+	INC	HL
+	PUSH	HL
+	INC	HL
+	EX	DE,HL
+	LD	HL,ACTIVE_TAG
+	CALL	COPY_STR_COUNT
+	POP	HL
+	LD	(HL),B
+	; Append command string (capped to fit <= 112B total)
+	LD	HL,(CMD_PTR)
+	LD	B,90
+DGE_CP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,DGE_END
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	DGE_CP
+DGE_END:
+	EX	DE,HL
+	LD	DE,PKT_BUF
+	OR	A
+	SBC	HL,DE
+	LD	A,L
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_EXEC
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	JR	C,DGE_COMM
+	LD	A,(PKT_BUF)
+	OR	A
+	JR	NZ,DGE_ERR
+	LD	A,(PKT_BUF+1)
+	LD	(EXEC_RC),A
+	LD	A,(PKT_BUF+2)
+	LD	(EXEC_FLAGS),A
+	OR	A
+	RET
+DGE_COMM:
+	LD	DE,MSG_COMM_ERR
+	CALL	PRINT_Z
+	SCF
+	RET
+DGE_ERR:
+	LD	DE,MSG_EXEC_ERR
+	CALL	PRINT_Z
+	SCF
+	RET
+
+STREAM_GIT_OUTPUT:
+	LD	A,(EXEC_FLAGS)
+	AND	FLAG_MORE
+	RET	Z
+	LD	HL,0
+	LD	(OUT_OFF),HL
+SGO_LP:
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	DE,(OUT_OFF)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	LD	A,3
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_OUT
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	RET	C
+	LD	A,(PKT_BUF)
+	OR	A
+	RET	NZ
+	LD	A,(RX_LEN)
+	SUB	4
+	JR	Z,SGO_CHK
+	JR	C,SGO_CHK
+	LD	B,A
+	LD	HL,(OUT_OFF)
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	LD	(OUT_OFF),HL
+	LD	HL,PKT_BUF+4
+SGO_PR:
+	LD	A,(HL)
+	PUSH	HL
+	PUSH	BC
+	CALL	CON_PUTC
+	POP	BC
+	POP	HL
+	INC	HL
+	DJNZ	SGO_PR
+SGO_CHK:
+	LD	A,(PKT_BUF+1)
+	AND	FLAG_MORE
+	JR	NZ,SGO_LP
+	RET
+
+;==============================================================================
+; Local File CRC32, Atomic GIT.$$$ Writer & BDOS Helpers
+;==============================================================================
+CALC_WORK_FILE_CRC:
+	XOR	A
+	LD	(FILE_EXISTS),A
+	LD	HL,0
+	LD	(CUR_FSIZE),HL
+	LD	(CUR_FSIZE+2),HL
+	CALL	ZERO_WORK_FCB_META
+	LD	DE,WORK_FCB
+	LD	C,15
+	CALL	BDOS
+	INC	A
+	RET	Z
+	LD	A,1
+	LD	(FILE_EXISTS),A
+	CALL	CRC32_INIT
+CWFC_LP:
+	LD	DE,IO_DMA
+	LD	C,26
+	CALL	BDOS
+	LD	DE,WORK_FCB
+	LD	C,20
+	CALL	BDOS
+	OR	A
+	JR	NZ,CWFC_DONE
+	CALL	SECTOR_EFF_LEN		; B = len 0..128
+	LD	A,B
+	OR	A
+	JR	Z,CWFC_DONE
+	; Add B to 32-bit CUR_FSIZE
+	LD	HL,(CUR_FSIZE)
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	LD	(CUR_FSIZE),HL
+	JR	NC,CWFC_NC
+	LD	HL,(CUR_FSIZE+2)
+	INC	HL
+	LD	(CUR_FSIZE+2),HL
+CWFC_NC:
+	LD	HL,IO_DMA
+CWFC_BY:
+	LD	A,(HL)
+	PUSH	HL
+	PUSH	BC
+	CALL	CRC32_UPDATE
+	POP	BC
+	POP	HL
+	INC	HL
+	DJNZ	CWFC_BY
+	LD	A,(SEC_HIT_EOF)
+	OR	A
+	JR	Z,CWFC_LP
+CWFC_DONE:
+	LD	DE,WORK_FCB
+	LD	C,16
+	CALL	BDOS
+	CALL	CRC32_FINAL
+	RET
+
+; SECTOR_EFF_LEN: Scans IO_DMA (128B); if no NUL, stops at first 0x1A.
+; Output: B = effective length (0..128), (SEC_HIT_EOF) = 1 if 0x1A hit.
+SECTOR_EFF_LEN:
+	XOR	A
+	LD	(SEC_HIT_EOF),A
+	; First check for NUL byte -> binary sector (keep all 128 bytes)
+	LD	HL,IO_DMA
+	LD	B,128
+SEL_NUL:
+	LD	A,(HL)
+	OR	A
+	JR	Z,SEL_BIN
+	INC	HL
+	DJNZ	SEL_NUL
+	; Text sector: scan for 0x1A EOF marker
+	LD	HL,IO_DMA
+	LD	B,0
+SEL_TXT:
+	LD	A,(HL)
+	CP	1AH
+	JR	Z,SEL_EOF
+	INC	HL
+	INC	B
+	LD	A,B
+	CP	128
+	JR	C,SEL_TXT
+	RET
+SEL_EOF:
+	LD	A,1
+	LD	(SEC_HIT_EOF),A
+	RET
+SEL_BIN:
+	LD	B,128
+	RET
+
+; Bitwise IEEE 802.3 CRC32 (0xEDB88320 reflected polynomial)
+CRC32_INIT:
+	LD	A,0FFH
+	LD	(CRC_REG+0),A
+	LD	(CRC_REG+1),A
+	LD	(CRC_REG+2),A
+	LD	(CRC_REG+3),A
+	RET
+
+CRC32_UPDATE:
+	LD	HL,CRC_REG+0
+	XOR	(HL)
+	LD	(HL),A
+	LD	B,8
+C32_BIT:
+	LD	HL,CRC_REG+3
+	SRL	(HL)
+	DEC	HL
+	RR	(HL)
+	DEC	HL
+	RR	(HL)
+	DEC	HL
+	RR	(HL)
+	JR	NC,C32_NX
+	LD	A,(CRC_REG+0)
+	XOR	20H
+	LD	(CRC_REG+0),A
+	LD	A,(CRC_REG+1)
+	XOR	83H
+	LD	(CRC_REG+1),A
+	LD	A,(CRC_REG+2)
+	XOR	0B8H
+	LD	(CRC_REG+2),A
+	LD	A,(CRC_REG+3)
+	XOR	0EDH
+	LD	(CRC_REG+3),A
+C32_NX:
+	DJNZ	C32_BIT
+	RET
+
+CRC32_FINAL:
+	LD	HL,CRC_REG
+	LD	B,4
+C32F_LP:
+	LD	A,(HL)
+	CPL
+	LD	(HL),A
+	INC	HL
+	DJNZ	C32F_LP
+	RET
+
+; Atomic writer using GIT.$$$
+OPEN_TMP_WRITE:
+	XOR	A
+	LD	(TMP_POS),A
+	LD	HL,FCB_TMP_GIT
+	CALL	ZERO_FCB_TAIL
+	LD	DE,FCB_TMP_GIT
+	LD	C,19			; Erase old GIT.$$$
+	CALL	BDOS
+	LD	DE,FCB_TMP_GIT
+	LD	C,22			; Make GIT.$$$
+	CALL	BDOS
+	INC	A
+	JR	Z,OTW_ERR
+	OR	A
+	RET
+OTW_ERR:
+	SCF
+	RET
+
+WRITE_TMP_BYTES:
+	; Input: HL=src, B=count
+	LD	A,B
+	OR	A
+	RET	Z
+WTB_LP:
+	LD	A,(HL)
+	INC	HL
+	PUSH	HL
+	PUSH	BC
+	LD	C,A
+	LD	A,(TMP_POS)
+	LD	E,A
+	LD	D,0
+	LD	HL,TMP_DMA
+	ADD	HL,DE
+	LD	(HL),C
+	INC	A
+	LD	(TMP_POS),A
+	CP	128
+	CALL	Z,FLUSH_TMP_DMA
+	POP	BC
+	POP	HL
+	DJNZ	WTB_LP
+	RET
+
+FLUSH_TMP_DMA:
+	LD	DE,TMP_DMA
+	LD	C,26
+	CALL	BDOS
+	LD	DE,FCB_TMP_GIT
+	LD	C,21			; BDOS Write Sequential
+	CALL	BDOS
+	XOR	A
+	LD	(TMP_POS),A
+	RET
+
+CLOSE_AND_COMMIT_TMP:
+	LD	A,(TMP_POS)
+	OR	A
+	JR	Z,CACT_CLOSE
+	; Pad remaining sector with 0x1A
+	LD	E,A
+	LD	D,0
+	LD	HL,TMP_DMA
+	ADD	HL,DE
+	LD	B,A
+	LD	A,128
+	SUB	B
+	LD	B,A
+CACT_PAD:
+	LD	(HL),1AH
+	INC	HL
+	DJNZ	CACT_PAD
+	CALL	FLUSH_TMP_DMA
+CACT_CLOSE:
+	LD	DE,FCB_TMP_GIT
+	LD	C,16			; Close GIT.$$$
+	CALL	BDOS
+	; Erase existing target file
+	LD	HL,(TARGET_FCB_PTR)
+	CALL	ZERO_FCB_TAIL
+	EX	DE,HL
+	LD	C,19
+	CALL	BDOS
+	; Rename GIT.$$$ -> target (FCB+0..15 = old, FCB+16..31 = new)
+	LD	HL,FCB_TMP_GIT
+	CALL	ZERO_FCB_TAIL
+	LD	DE,REN_FCB
+	LD	BC,16
+	LDIR
+	LD	HL,(TARGET_FCB_PTR)
+	LD	DE,REN_FCB+16
+	LD	BC,16
+	LDIR
+	LD	DE,REN_FCB
+	LD	C,23			; BDOS Rename
+	CALL	BDOS
+	LD	DE,DEF_DMA
+	LD	C,26			; Restore default DMA (0080H)
+	CALL	BDOS
+	RET
+
+ABORT_TMP_WRITE:
+	LD	DE,FCB_TMP_GIT
+	LD	C,16
+	CALL	BDOS
+	LD	DE,FCB_TMP_GIT
+	LD	C,19
+	CALL	BDOS
+	RET
+
+OPEN_FCB_READ:
+	CALL	ZERO_FCB_TAIL
+	EX	DE,HL
+	LD	(RD_FCB_PTR),DE
+	LD	C,15
+	CALL	BDOS
+	INC	A
+	JR	Z,OFR_ERR
+	OR	A
+	RET
+OFR_ERR:
+	SCF
+	RET
+
+READ_FILE_TO_BUF:
+	; Input: HL=dst, BC=max bytes -> Output: HL=end ptr
+	LD	(RB_DST),HL
+	LD	(RB_REM),BC
+RFTB_LP:
+	LD	HL,(RB_REM)
+	LD	A,H
+	OR	L
+	JR	Z,RFTB_DONE
+	LD	DE,IO_DMA
+	LD	C,26
+	CALL	BDOS
+	LD	DE,(RD_FCB_PTR)
+	LD	C,20
+	CALL	BDOS
+	OR	A
+	JR	NZ,RFTB_DONE
+	LD	HL,IO_DMA
+	LD	B,128
+RFTB_CP:
+	LD	A,(HL)
+	CP	1AH
+	JR	Z,RFTB_DONE
+	PUSH	HL
+	LD	HL,(RB_DST)
+	LD	(HL),A
+	INC	HL
+	LD	(RB_DST),HL
+	LD	HL,(RB_REM)
+	DEC	HL
+	LD	(RB_REM),HL
+	LD	A,H
+	OR	L
+	POP	HL
+	JR	Z,RFTB_DONE
+	INC	HL
+	DJNZ	RFTB_CP
+	JR	RFTB_LP
+RFTB_DONE:
+	LD	DE,(RD_FCB_PTR)
+	LD	C,16
+	CALL	BDOS
+	LD	HL,(RB_DST)
+	RET
+
+ZERO_WORK_FCB_META:
+	LD	HL,WORK_FCB
+ZERO_FCB_TAIL:
+	PUSH	HL
+	LD	(HL),0
+	LD	DE,12
+	ADD	HL,DE
+	LD	B,24
+	XOR	A
+ZFT_LP:
+	LD	(HL),A
+	INC	HL
+	DJNZ	ZFT_LP
+	POP	HL
+	RET
+
+;==============================================================================
+; Fixed Console Input & Output
+;==============================================================================
+CON_PUTC:
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	E,A
+	LD	C,6			; BDOS 6 Direct Con Out (no KBCHAR!)
+	CALL	BDOS
+	POP	HL
+	POP	DE
+	POP	BC
+	RET
+
+PRINT_Z:
+	LD	A,(DE)
+	OR	A
+	RET	Z
+	CALL	CON_PUTC
+	INC	DE
+	JR	PRINT_Z
+
+PRINT_CRLF:
+	LD	A,0DH
+	CALL	CON_PUTC
+	LD	A,0AH
+	JR	CON_PUTC
+
+;==============================================================================
+; CP/NET FMT=0x80 / 0x81 Serial RPC Engine (HBIOS Unit 1, Bounded Timeout)
+;==============================================================================
+DO_RPC:
+	CALL	SEND_EXT_PKT
+	RET	C
+	CALL	RECV_EXT_PKT
+	RET
+
+SEND_EXT_PKT:
+	LD	A,CPN_ENQ
+	CALL	SER_WRITE_BYTE
+	CALL	SER_WAIT_ACK
+	RET	C
+
+	LD	C,0
+	LD	A,CPN_SOH
+	CALL	SER_WRITE_CKS
+	LD	A,FMT_EXT_REQ
+	CALL	SER_WRITE_CKS
+	LD	A,(CFG_SERVER_ID)
+	CALL	SER_WRITE_CKS
+	LD	A,(CFG_CLIENT_ID)
+	CALL	SER_WRITE_CKS
+	LD	A,(RPC_FNC)
+	CALL	SER_WRITE_CKS
+	LD	A,(RPC_LEN)
+	DEC	A
+	CALL	SER_WRITE_CKS
+	LD	A,C
+	NEG
+	CALL	SER_WRITE_BYTE
+	CALL	SER_WAIT_ACK
+	RET	C
+
+	LD	C,0
+	LD	A,CPN_STX
+	CALL	SER_WRITE_CKS
+	LD	HL,PKT_BUF
+	LD	A,(RPC_LEN)
+	LD	B,A
+SEP_DAT:
+	LD	A,(HL)
+	INC	HL
+	PUSH	HL
+	PUSH	BC
+	CALL	SER_WRITE_CKS
+	LD	D,C
+	POP	BC
+	LD	C,D
+	POP	HL
+	DJNZ	SEP_DAT
+	LD	A,CPN_ETX
+	CALL	SER_WRITE_CKS
+	LD	A,C
+	NEG
+	CALL	SER_WRITE_BYTE
+	LD	A,CPN_EOT
+	CALL	SER_WRITE_BYTE
+	CALL	SER_WAIT_ACK
+	RET
+
+RECV_EXT_PKT:
+REP_WAIT_ENQ:
+	CALL	SER_READ_BYTE
+	RET	C
+	CP	0FFH
+	JR	Z,REP_WAIT_ENQ
+	CP	CPN_ENQ
+	JR	NZ,REP_ERR
+	LD	A,CPN_ACK
+	CALL	SER_WRITE_BYTE
+
+	LD	C,0
+	CALL	SER_READ_CKS
+	RET	C
+	CP	CPN_SOH
+	JR	NZ,REP_NAK
+	CALL	SER_READ_CKS
+	RET	C
+	CP	FMT_EXT_RESP
+	JR	NZ,REP_NAK
+	CALL	SER_READ_CKS
+	RET	C
+	CALL	SER_READ_CKS
+	RET	C
+	CALL	SER_READ_CKS
+	RET	C
+	CALL	SER_READ_CKS
+	RET	C
+	INC	A
+	LD	(RX_LEN),A
+	CALL	SER_READ_BYTE
+	RET	C
+	ADD	A,C
+	JR	NZ,REP_NAK
+	LD	A,CPN_ACK
+	CALL	SER_WRITE_BYTE
+
+	LD	C,0
+	CALL	SER_READ_CKS
+	RET	C
+	CP	CPN_STX
+	JR	NZ,REP_NAK
+	LD	HL,PKT_BUF
+	LD	A,(RX_LEN)
+	LD	B,A
+REP_DAT:
+	PUSH	HL
+	PUSH	BC
+	CALL	SER_READ_CKS
+	LD	D,A
+	LD	E,C
+	POP	BC
+	POP	HL
+	RET	C
+	LD	(HL),D
+	INC	HL
+	LD	C,E
+	DJNZ	REP_DAT
+	CALL	SER_READ_CKS
+	RET	C
+	CP	CPN_ETX
+	JR	NZ,REP_NAK
+	CALL	SER_READ_BYTE
+	RET	C
+	ADD	A,C
+	JR	NZ,REP_NAK
+	CALL	SER_READ_BYTE
+	RET	C
+	CP	CPN_EOT
+	JR	NZ,REP_NAK
+	LD	A,CPN_ACK
+	CALL	SER_WRITE_BYTE
+	OR	A
+	RET
+REP_NAK:
+	LD	A,CPN_NAK
+	CALL	SER_WRITE_BYTE
+REP_ERR:
+	SCF
+	RET
+
+SER_WRITE_CKS:
+	PUSH	AF
+	ADD	A,C
+	LD	C,A
+	POP	AF
+SER_WRITE_BYTE:
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	E,A
+	LD	A,(CFG_UNIT)
+	LD	C,A
+	LD	B,BF_CIOOUT
+	CALL	HBIOS_ENTRY
+	POP	HL
+	POP	DE
+	POP	BC
+	RET
+
+SER_READ_CKS:
+	CALL	SER_READ_BYTE
+	RET	C
+	PUSH	AF
+	ADD	A,C
+	LD	C,A
+	POP	AF
+	OR	A
+	RET
+
+SER_WAIT_ACK:
+	LD	B,4
+SWA_LP:
+	PUSH	BC
+	CALL	SER_READ_BYTE
+	POP	BC
+	RET	C
+	CP	CPN_ACK
+	JR	Z,SWA_OK
+	CP	0FFH
+	JR	NZ,SWA_FAIL
+	DJNZ	SWA_LP
+SWA_FAIL:
+	SCF
+	RET
+SWA_OK:
+	OR	A
+	RET
+
+SER_READ_BYTE:
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	A,(CFG_TIMEOUT_S)
+	LD	B,A
+	XOR	A
+	LD	HL,0
+	LD	DE,12500
+SRB_MUL:
+	ADD	A,50
+	ADD	HL,DE
+	DJNZ	SRB_MUL
+	LD	(TMO_TICKS),A
+	PUSH	HL
+	LD	B,BF_SYSGET
+	LD	C,SYSGET_TIMER
+	CALL	HBIOS_ENTRY
+	LD	A,L
+	LD	(TMO_START),A
+	POP	DE
+SRB_POLL:
+	PUSH	DE
+	LD	A,(CFG_UNIT)
+	LD	C,A
+	LD	B,BF_CIOIST
+	CALL	HBIOS_ENTRY
+	POP	DE
+	OR	A
+	JR	NZ,SRB_READY
+	LD	A,E
+	AND	3FH
+	JR	NZ,SRB_DEC
+	PUSH	DE
+	LD	B,BF_SYSGET
+	LD	C,SYSGET_TIMER
+	CALL	HBIOS_ENTRY
+	OR	A
+	JR	NZ,SRB_NT
+	LD	A,(TMO_START)
+	LD	B,A
+	LD	A,L
+	SUB	B
+	LD	HL,TMO_TICKS
+	CP	(HL)
+	JR	NC,SRB_TPOP
+SRB_NT:
+	POP	DE
+SRB_DEC:
+	DEC	DE
+	LD	A,D
+	OR	E
+	JR	NZ,SRB_POLL
+	JR	SRB_TMO
+SRB_TPOP:
+	POP	DE
+	JR	SRB_TMO
+SRB_READY:
+	LD	A,(CFG_UNIT)
+	LD	C,A
+	LD	B,BF_CIOIN
+	CALL	HBIOS_ENTRY
+	LD	A,E
+	POP	HL
+	POP	DE
+	POP	BC
+	OR	A
+	RET
+SRB_TMO:
+	POP	HL
+	POP	DE
+	POP	BC
+	SCF
+	RET
+
+SERIAL_DRAIN_RX:
+	LD	D,0
+SDR_LP:
+	LD	A,(CFG_UNIT)
+	LD	C,A
+	LD	B,BF_CIOIST
+	CALL	HBIOS_ENTRY
+	OR	A
+	RET	Z
+	LD	A,(CFG_UNIT)
+	LD	C,A
+	LD	B,BF_CIOIN
+	CALL	HBIOS_ENTRY
+	DEC	D
+	JR	NZ,SDR_LP
+	RET
+
+;==============================================================================
+; Constants, Strings & Data
+;==============================================================================
+CFG_UNIT:	DB	1
+CFG_SERVER_ID:	DB	00H
+CFG_CLIENT_ID:	DB	0FFH
+CFG_TIMEOUT_S:	DB	4
+
+KW_INIT:	DB	"INIT",0
+KW_SYNC:	DB	"SYNC",0
+KW_ADD:		DB	"ADD",0
+KW_ACTIVE:	DB	"ACTIVE=",0
+
+MSG_USAGE:	DB	"CP/NET-GIT v1.0 - Usage:",0DH,0AH
+		DB	"  GIT [@TAG] <cmd> [args]",0DH,0AH
+		DB	"  GIT INIT <TAG> [REPO]",0DH,0AH
+		DB	"  GIT SYNC",0DH,0AH,0
+MSG_NO_HOST:	DB	"Error: CP/NET-GIT host unreachable or disabled."
+		DB	0DH,0AH,0
+MSG_NO_TAG:	DB	"Error: No active repo. Run GIT INIT <TAG> [REPO]."
+		DB	0DH,0AH,0
+MSG_USER_PRM:	DB	"Git user: ",0
+MSG_PASS_PRM:	DB	"Password: ",0
+MSG_AUTH_FAIL:	DB	"Authentication failed.",0DH,0AH,0
+MSG_LOCKED:	DB	"Authentication locked (too many failures).",0DH,0AH,0
+MSG_COMM_ERR:	DB	"Error: Serial communication timeout.",0DH,0AH,0
+MSG_EXEC_ERR:	DB	"Error: Git command rejected by host.",0DH,0AH,0
+MSG_INIT_OK:	DB	"Repository initialized; syncing CONFIG.GIT...",0DH,0AH,0
+MSG_INIT_ERR:	DB	"Error: GIT INIT failed on host.",0DH,0AH,0
+MSG_SYNC_OK:	DB	"CP/NET-GIT sync complete.",0DH,0AH,0
+MSG_DL_OK:	DB	"[SYNC] File updated.",0DH,0AH,0
+MSG_CRC_ERR:	DB	"[SYNC] CRC32 mismatch; aborted.",0DH,0AH,0
+
+FCB_CFG_GIT:	DB	0,"CONFIG  GIT",0,0,0,0
+		DS	20,0
+FCB_FILES_GIT:	DB	0,"FILES   GIT",0,0,0,0
+		DS	20,0
+FCB_TMP_GIT:	DB	0,"GIT     $$$",0,0,0,0
+		DS	20,0
+
+;==============================================================================
+; Runtime Buffers
+;==============================================================================
+SAVED_SP:	DW	0
+CMD_LEN:	DB	0
+CMD_PTR:	DW	0
+CMD_BUF:	DS	130,0
+ACTIVE_TAG:	DS	16,0
+REPO_NAME:	DS	36,0
+IN_MY_TAG:	DB	0
+
+SESS_ID:	DB	0
+AUTH_TRIES:	DB	0
+AUTH_NONCE:	DS	16,0
+USER_LEN:	DB	0
+USER_BUF:	DS	20,0
+PASS_LEN:	DB	0
+PASS_BUF:	DS	28,0
+
+RPC_FNC:	DB	0
+RPC_LEN:	DB	0
+RX_LEN:		DB	0
+TMO_TICKS:	DB	0
+TMO_START:	DB	0
+PKT_BUF:	DS	132,0
+
+EXEC_RC:	DB	0
+EXEC_FLAGS:	DB	0
+OUT_OFF:	DW	0
+META_WHICH:	DB	0
+META_OFF:	DW	0
+
+FILE_COUNT:	DB	0
+FILE_EXISTS:	DB	0
+SEC_HIT_EOF:	DB	0
+HASH_IDX:	DB	0
+HASH_SEQ:	DB	0
+PLAN_N_UP:	DB	0
+PLAN_N_DN:	DB	0
+PLAN_N_DEL:	DB	0
+
+CUR_FSIZE:	DS	4,0
+CRC_REG:	DS	4,0
+EXP_CRC:	DS	4,0
+GET_OFF_LO:	DW	0
+GET_OFF_HI:	DW	0
+PUT_REM:	DB	0
+PUT_THIS:	DB	0
+PUT_PTR:	DW	0
+
+TMP_POS:	DB	0
+TARGET_FCB_PTR:	DW	0
+RD_FCB_PTR:	DW	0
+RB_DST:		DW	0
+RB_REM:		DW	0
+
+WORK_FCB:	DS	36,0
+REN_FCB:	DS	36,0
+IO_DMA:		DS	128,0
+TMP_DMA:	DS	128,0
+FILE_LIST:	DS	MAX_FILES * 11,0
+TEXT_BUF:	DS	2052,0
+
+		DS	128,0
+LOCAL_STACK:

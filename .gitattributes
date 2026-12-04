@@ -1,5 +1,15 @@
-# Ensure all text files use Unix/Linux LF line endings
+# Ensure all standard text files use Unix/Linux LF line endings
 * text eol=lf
+
+# Native CP/M text files (uppercase 8.3 only; enforced by .githooks/pre-commit)
+# Stored verbatim without LF conversion so CP/M CRLF EOL markers remain intact
+# for direct transfer to CP/M and reading with TYPE.COM.
+*.TXT -text
+*.DOC -text
+*.SUB -text
+*.HLP -text
+*.CFG -text
+*.GIT -text
 
 # Binary files must not undergo newline conversion
 *.COM binary

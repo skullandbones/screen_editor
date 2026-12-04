@@ -147,8 +147,19 @@ How:
      - `python3 check_line_length.py --diff`: Audits unstaged diff added lines.
      - `python3 check_line_length.py --staged`: Audits staged diff added lines.
      - `python3 check_line_length.py <file1> <file2>`: Audits specific files.
-2. **Line Endings**:
-   * Strictly Unix `LF` (`\n`). Never commit `CRLF`.
+2. **Line Endings & Native CP/M Text Files (MANDATORY & ENFORCED)**:
+   * Standard repository files (Assembly `.asm`, C `.c`/`.h`, Python `.py`,
+     Markdown `.md`, shell scripts, etc.) MUST use strictly Unix `LF` (`\n`).
+   * Native CP/M text files (e.g. `*.TXT`, `*.DOC`, `*.SUB`, `*.HLP`, `*.CFG`,
+     `*.GIT`) MAY be stored natively with CP/M `CRLF` (`\r\n`) EOL markers
+     without conversion to Linux `LF` so they can be read directly on CP/M
+     using `TYPE.COM`. `.gitattributes` preserves these files verbatim via
+     `-text`.
+   * **Strict Uppercase `8.3` CP/M Filename Rule**: All CP/M filenames stored
+     natively (any file with `CRLF` endings or an uppercase CP/M text
+     extension) MUST strictly conform to uppercase `8.3` format
+     (`^[A-Z0-9_$-]{1,8}(\.[A-Z0-9_$-]{1,3})?$`). Non-compliant CP/M
+     filenames are rejected by `.githooks/pre-commit`.
 3. **CP/M TPA Headroom**:
    * SE.COM code, data, and BSS must fit below BDOS (`0xD800` / 55,296).
    * Always verify with `python3 check_tpa.py SE.COM` or `make check-tpa`.

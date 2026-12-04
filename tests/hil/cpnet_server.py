@@ -22,6 +22,7 @@ import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Protocol, Tuple
 
+from .cpnet_git import CpnetGitService, FNC_GIT_INIT_REPO, FNC_GIT_PROBE
 from .cpnet_term import (
     CpnetTermService,
     FMT_EXT_REQ,
@@ -812,6 +813,9 @@ class CpnetSerialServer:
         shell_user: Optional[str] = None,
         shell_auth_file: Optional[str] = None,
         term_service: Optional[CpnetTermService] = None,
+        enable_git: bool = False,
+        git_root: Optional[str] = None,
+        git_service: Optional[CpnetGitService] = None,
     ) -> None:
         self.bdos = CpnetHostBdos(root_dir=root_dir, server_id=server_id)
         self.term_service = term_service or CpnetTermService(
@@ -820,6 +824,14 @@ class CpnetSerialServer:
             allowed_user=shell_user,
             auth_file=shell_auth_file,
             cwd=root_dir,
+            allow_ext_auth=enable_git,
+        )
+        if enable_git:
+            self.term_service.allow_ext_auth = True
+        self.git_service = git_service or CpnetGitService(
+            enabled=enable_git,
+            git_root=git_root or root_dir,
+            term_service=self.term_service,
         )
         self._external_transport = transport
         self._endpoint = endpoint
@@ -881,15 +893,20 @@ class CpnetSerialServer:
             if req is None:
                 continue
             if req.fmt == FMT_EXT_REQ:
-                term_pl = self.term_service.handle_payload(
-                    req.sid, req.fnc, req.payload
-                )
+                if FNC_GIT_PROBE <= req.fnc <= FNC_GIT_INIT_REPO:
+                    ext_pl = self.git_service.handle_payload(
+                        req.sid, req.fnc, req.payload
+                    )
+                else:
+                    ext_pl = self.term_service.handle_payload(
+                        req.sid, req.fnc, req.payload
+                    )
                 resp = CpnetPacket(
                     fmt=FMT_EXT_RESP,
                     did=req.sid,
                     sid=self.bdos.server_id,
                     fnc=req.fnc,
-                    payload=term_pl,
+                    payload=ext_pl,
                 )
             else:
                 resp = self.bdos.handle_packet(req)
@@ -952,6 +969,16 @@ def main() -> int:
         default=None,
         help="Salted SHA-256 auth file (default: Linux PAM authentication).",
     )
+    parser.add_argument(
+        "--enable-git",
+        action="store_true",
+        help="Enable authenticated FMT=0x80/0x81 CP/NET-GIT host service.",
+    )
+    parser.add_argument(
+        "--git-root",
+        default=None,
+        help="Root directory containing CP/NET-GIT repositories.",
+    )
     args = parser.parse_args()
 
     srv = CpnetSerialServer(
@@ -962,6 +989,8 @@ def main() -> int:
         enable_shell=args.enable_shell,
         shell_user=args.shell_user,
         shell_auth_file=args.shell_auth_file,
+        enable_git=args.enable_git,
+        git_root=args.git_root,
     )
     stop_now = threading.Event()
 

@@ -616,6 +616,12 @@ plugins:
 		TOOL_DIR="$(TOOLS_ROOT)" all
 	cp -f plugins/fat/FATFS.PRL plugins/FATFS.PRL
 
+git-com: GIT.COM
+
+GIT.COM: tools/git_cpm/git.asm
+	@echo "==> Assembling GIT.COM (CP/NET-GIT standalone utility)..."
+	$(Z80ASM_BIN) -b -o=GIT.COM tools/git_cpm/git.asm
+
 $(IMAGE):
 	@mkdir -p $(IMAGE_DIR)
 	@echo "==> Initializing workspace-isolated disk image..."

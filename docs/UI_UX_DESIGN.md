@@ -4005,6 +4005,49 @@ Notes:
 +------------------------------------------------+
 ```
 
+15.14 CP/M-80 SE — Authenticated CP/NET-GIT Client (`GIT.PRL`)
+--------------------------------------------------------------------------------
+1. Source Reference:
+   - CP/M 3 PRL: `plugins/git.asm` (`GIT.PRL`, 16KB `DYNAMIC` Far RAM slot)
+   - Standalone CLI: `tools/git_cpm/git.asm` (`GIT.COM`)
+   - Host Service: `tests/hil/cpnet_git.py`, `tests/hil/cpnet_server.py`
+
+2. Mandatory Tier 2 Login Modal (50x7, Archetype C dual-field):
+```text
++------------------------------------------------+
+|            SE - CP/NET-GIT Login               |
++------------------------------------------------+
+|   User : [                ]                    |
+|   Pass : [                        ]            |
+|    [Tab]=Field   [Enter]=Login   [ESC]=Exit    |
++------------------------------------------------+
+```
+- Password field echoes `*` only and scrubs plaintext BSS immediately after
+  nonce-whitened `FNC = 0x12` (`TERM_AUTH`).
+
+3. Main Interactive Workspace (`80x24` and `120x40` adaptive):
+   - Row `1`: Header ` [GIT] Repo:<TAG>   Branch:<BRANCH>   Drive:<D><U>:`
+   - Row `2`: Full-width `-` rule.
+   - Rows `3 .. H-5`: Scrollable Git stdout/stderr viewport (`PgUp`/`PgDn`,
+     `Ctrl+U`/`Ctrl+V`), clipped cleanly to `W - 2` columns.
+   - Row `H-4`: Full-width `-` rule.
+   - Row `H-3`: Command input box ` git > [ <64-char cmd> ]` with 4-slot
+     `Up`/`Down` command history.
+   - Row `H-2`: Key hints `[Enter] Run [Up/Dn] Hist [^E] Edit Body [^R] Repo
+     [^K] Help [Esc] Exit`.
+   - Row `H-1`: Sync/body bar ` Sync: Auto | Exit: <rc> | Body: <status>`.
+   - Row `H`: Inverse-video status bar (`GIT.PRL`, `80x24`/`120x40`, `CP/M`,
+     `^K: Help`, `Repo:<TAG>`).
+
+4. Modal Overlays & SE.COM Handoff:
+   - `Ctrl+E`: Seeds/opens `GITMSG.TMP` natively inside `SE.COM` Editor Mode
+     via Host API `+119` (`TRAMP_OPEN_FILE_TARGET`, returning `A = 3`).
+   - `Ctrl+R`: Contiguous 50-column Repo Switcher listing all `[TAG]` sections
+     from `CONFIG.GIT`, refreshing metadata and `status` on selection.
+   - `Ctrl+K`: Contiguous centered Help Modal (zero Row 1-2 split).
+   - `[C]` Action 2: 50-column Configuration Modal (`[U]` HBIOS Unit 1..7,
+     `[S]` Server DID, `[T]` Serial Timeout 1..5s).
+
 
 
 
