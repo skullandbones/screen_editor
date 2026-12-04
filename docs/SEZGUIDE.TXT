@@ -1,0 +1,174 @@
+================================================================================
+                SECZ80 C TOOLCHAIN USER GUIDE: SECZ80 & SEZ*
+             Native CP/M-80 C89 Compiler & SE.COM Far-RAM Plugin
+================================================================================
+
+1. OVERVIEW
+--------------------------------------------------------------------------------
+SECZ80 is a dual-mode native C89 compiler system for CP/M 2.2, CP/M 3.0, and
+RomWBW (RC2014 / SC131) Z80 and Z180 computers:
+
+  - SECZ80.COM : Standalone multi-pass C89 compiler driver for the CP/M CCP
+                 prompt. Orchestrates SEZCPP, SEZCC1, SEZOPT, SEZAS, and
+                 SEZLD via A:$$$.SUB with zero warm-boot overhead.
+  - SECZ80.PRL : 32KB DYNAMIC Far-RAM plugin inside SE.COM / SEC.COM (zero
+                 Bank 0 TPA). Compiles the open C buffer straight to .ASM
+                 and hands off directly to Z80ASM.PRL via [O] Open .ASM.
+
+Both targets produce clean Zilog Z80/Z180 code with CCP-safe stacks (0D000H)
+so programs return instantly to the CP/M prompt without rebooting.
+
+
+2. BUILDING & DEPLOYING TO CP/M
+--------------------------------------------------------------------------------
+From the repository root on the Linux host:
+
+  Build everything (SE.COM, plugins, GIT.COM, SECZ80/SEZ* toolchain, libs):
+    make all
+
+  Build only the standalone SECZ80 toolchain and libraries:
+    make secz80
+
+  Clean all SE.COM and SECZ80 toolchain build artifacts:
+    make clean
+
+Transfer binaries and guides to the CP/M drive via send_binaries.py (which
+automatically discovers all .COM/.PRL files plus SEZGUIDE.TXT & GITGUIDE.TXT).
+For standalone C builds on CP/M, also deploy from tools/secz80/:
+
+  Libraries (tools/secz80/lib/):
+    CRT0.OBJ, LIBC.LIB, LIBFLOAT.LIB (required only with -LFLOAT)
+
+  Headers (tools/secz80/include/, uppercase 8.3 CRLF):
+    STDIO.H, STRING.H, STDLIB.H, CPM.H, IO.H, HBIOS.H, FLOAT32.H
+
+
+3. QUICKSTART: HELLO.C TO HELLO.COM
+--------------------------------------------------------------------------------
+Create HELLO.C:
+
+  #include <stdio.h>
+  int main(void) {
+      puts("Hello from SECZ80!");
+      return 0;
+  }
+
+3.1 Standalone CP/M Build (Recommended on RomWBW with A: RAM Disk)
+  J>SECZ80 -O1 -T A: -O HELLO.COM HELLO.C
+  J>HELLO
+  Hello from SECZ80!
+
+SECZ80.COM queues all required passes into A:$$$.SUB and returns to CCP,
+which runs SEZCC1 -> SEZOPT -> SEZAS -> SEZLD automatically.
+
+3.2 In-Editor Build Inside SE.COM (SECZ80.PRL + Z80ASM.PRL)
+Register both plugins in PLUGIN.CFG on the working drive:
+
+  SLOT0=SECZ80.PRL,DYNAMIC
+  SLOT1=Z80ASM.PRL,DYNAMIC
+
+Edit-compile-assemble-run workflow:
+  1. Open HELLO.C in SE.COM:    J>SE HELLO.C
+  2. Press Ctrl+P -> highlight SECZ80 -> press Enter.
+  3. On SECZ80 C COMPILER REPORT (HELLO.ASM (OK), Errors : 0), press O
+     to open HELLO.ASM directly in SE.COM (Host API +119).
+  4. Press Ctrl+P -> Down arrow -> highlight Z80ASM -> press Enter.
+  5. Z80ASM.PRL assembles HELLO.ASM -> HELLO.COM (Errors : 0).
+  6. Press Enter, then Ctrl+Q to exit SE.COM, and run: J>HELLO
+
+
+4. STANDALONE TOOLCHAIN CLI REFERENCE
+--------------------------------------------------------------------------------
+4.1 SECZ80.COM Driver
+  SECZ80 [flags] FILE1.C [FILE2.C ...] [MOD.OBJ ...]
+
+  -O0 / -O1        Disable / enable SEZOPT peephole & branch optimizer
+  -CPP             Run full C89 preprocessor (SEZCPP.COM) before SEZCC1
+  -D SYM[=VAL]     Define preprocessor macro (automatically enables -CPP)
+  -I DRV:          Header search drive on CP/M (e.g. -I J:)
+  -T DRV:          Temporary file drive on CP/M (recommended: -T A:)
+  -Z180            Emit Z180 hardware MLT multiply instructions
+  -LFLOAT          Link IEEE-754 single-precision LIBFLOAT.LIB
+  -PRL             Emit CP/M 3 / SE.COM page-relocatable .PRL output
+  -M               Write .MAP symbol address map file
+  -E / -S / -C     Stop after preprocess (.I), asm (.ASM), or object (.OBJ)
+  -N               Dry run (print queued passes without writing A:$$$.SUB)
+  -O OUT.COM       Set output filename (default: first stem + .COM)
+
+4.2 Multi-File Build & Archiver (SEZAR.COM)
+  J>SECZ80 -O1 -T A: -M -O APP.COM MAIN.C UTILS.C
+  J>SECZ80 -O1 -C -T A: MATH.C
+  J>SEZAR R MYLIB.LIB MATH.OBJ
+  J>SEZAR T MYLIB.LIB
+  J>SEZLD -O APP.COM CRT0.OBJ MAIN.OBJ MYLIB.LIB LIBC.LIB
+
+4.3 Full 5-Pass Build (Macros + HBIOS + IEEE-754 Float)
+  J>SECZ80 -O1 -T A: -CPP -D REV=4 -LFLOAT -O CALC.COM CALC.C
+
+4.4 Individual Sub-Pass Tools
+  SEZCPP [-I DRV:] [-D S[=V]] [-Z180] IN.C OUT.I
+  SEZCC1 [-Z180] [-C] [-T] [-I DRV:] IN.C [OUT.ASM]
+  SEZOPT IN.ASM OUT.ASM
+  SEZAS  [-B] [-O OUT.OBJ] IN.ASM [OUT.OBJ]
+  SEZLD  [-PRL] [-M] [-O OUT.COM] CRT0.OBJ MOD1.OBJ ... [LIBFLOAT.LIB] LIBC.LIB
+  SEZAR  R|T|X LIB.LIB [MOD1.OBJ ...]
+
+Linux host cross-tools use the same pipeline:
+  sezcc -O1 -I tools/secz80/include -L tools/secz80/lib -o APP.COM APP.C
+
+
+5. HEADERS, LIBRARIES & Z80 EXTENSIONS
+--------------------------------------------------------------------------------
+Predefined macros: __SECZ80__=1, __Z180__=1 (when -Z180), __LINE__, __FILE__.
+
+  STDIO.H   : putchar, puts, getchar, print_int, print_uint, print_hex,
+              print_long, print_ulong, print_hex32
+  STRING.H  : strlen, strcpy, strcmp, memcpy, memset, memcmp
+  STDLIB.H  : abs, atoi
+  CPM.H     : bdos(fn, de), bdos_a(fn, de), cpm_version(), cpm_exit()
+  IO.H      : inp(port), outp(port, val)
+  HBIOS.H   : hb_present, hb_ver, hb_meminfo, hb_curbank, hb_appbanks,
+              hb_peek, hb_poke, hb_bnkcpy, hb_timer
+  FLOAT32.H : f32_t, F32_ZERO/ONE/TWO/PI, f32_from_int, f32_to_int,
+              f32_add, f32_sub, f32_mul, f32_div, f32_sqrt, f32_cmp, f32_print
+
+Z80 extensions in SEZCC1:
+  __fastcall : Pass single 16-bit argument directly in HL
+  __naked    : Omit IX prologue/epilogue for raw assembly wrappers
+  #asm / #endasm : Emit inline Zilog Z80/Z180 assembly verbatim
+
+
+6. SECZ80.PRL IN-EDITOR PLUGIN REFERENCE
+--------------------------------------------------------------------------------
+6.1 Build Report Modal (Action 0)
+  [Enter] / [ESC] / [Q] : Return to the .C buffer in SE.COM
+  [O]                   : Open generated <NAME>.ASM directly in SE.COM
+
+6.2 Scrollable Error Modal & Jump-to-Line
+  Up to 32 diagnostics (Line NNNN: <message>) are displayed on error, and
+  incomplete .ASM output is automatically erased:
+    [Up] / [Down] (or k / j) : Select error entry
+    [Enter]                  : Jump SE.COM cursor to offending line
+    [ESC] / [Q]              : Dismiss modal
+
+6.3 About & Config Modals (Plugin Manager)
+  From the SE.COM splash screen, press [p] to open Plugin Manager. Highlight
+  SECZ80 (if DYNAMIC, press [m] once to load resident into 32KB Far RAM):
+    [a] : Open ABOUT SECZ80.PRL modal
+    [c] : Open SECZ80 COMPILER CONFIGURATION modal:
+          [1] Target CPU : Z80 (Generic) <-> Z180 (MLT)
+          [2] Stack Mode : CCP Safe (0D000H) <-> BDOS Top (0006H)
+          [3] C Comments : OFF <-> ON (Source Lines)
+
+6.4 SECZ80.PRL Supported Language Subset
+  - Types      : int, char, unsigned, short, void, pointers, 1D arrays
+  - Control    : if/else, while, for, break, continue, return, recursion
+  - Operators  : + - * / % & | ^ ~ ! << >> && || == != < <= > >= ++ -- += -=
+  - Directives : #define NAME VAL, #ifdef, #ifndef, #else, #endif, #asm..#endasm
+  - Built-ins  : putchar, puts, getchar, print_int, print_uint, print_hex,
+                 bdos, inp, outp (emitted on demand)
+  - Capacities : 64 globals/funcs, 24 locals/fn, 32 macros, 32 strings (1 KB)
+
+For full C89 (struct/union, 32-bit long, switch, #include, multi-file linking,
+or LIBFLOAT.LIB), compile from CP/M with standalone SECZ80.COM.
+================================================================================

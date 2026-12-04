@@ -1,0 +1,5764 @@
+;==============================================================================
+; SECZ80.ASM - In-Editor C89-Subset Compiler Plugin for SE.COM / SEC.COM
+; Digital Research CP/M 3 Page-Relocatable (.PRL) Format - 32KB Far RAM Class
+;
+; Features:
+;   - Single-pass recursive-descent C compiler streaming directly from SE.COM
+;   - Emits Z80ASM.PRL- and SEZAS.COM-compatible Zilog Z80/Z180 .ASM output
+;   - Supports: int/char/unsigned/void, pointers, arrays, globals, locals,
+;     params, recursion, if/else, while, for, break/continue, return,
+;     #define/#include/#ifdef/#ifndef/#else/#endif/#asm..#endasm,
+;     built-in putchar/puts/getchar/print_int/print_uint/print_hex/bdos/inp/outp
+;   - Tier 2 Build Report with [O] Open .ASM (Host API +119), Scrollable Error
+;     Modal with Jump-to-Line, Config Modal (Z80/Z180, CCP stack, C comments),
+;     and About Modal
+;
+; Entry:
+;   IX / IY = Pointer to PLUGIN_HOST_API vector (Upper Common RAM)
+; Returns:
+;   A = 3 (Document loaded or cursor jump), 0 (Clean exit), CY = 0
+;==============================================================================
+
+	ORG	0100H
+
+;------------------------------------------------------------------------------
+; Standard 3-Entry Plugin Jump Table
+;------------------------------------------------------------------------------
+ENTRY:
+	JP	DO_SECZ80_EXEC		; +0: Action 0 (Compile C -> .ASM)
+	JP	DO_SECZ80_ABOUT		; +3: Action 1 (About Modal)
+	JP	DO_SECZ80_CONFIG		; +6: Action 2 (Config Modal)
+
+;------------------------------------------------------------------------------
+; Host API Vector Offsets
+;------------------------------------------------------------------------------
+OFF_MAGIC		EQU	0
+OFF_ACTIVE_LINE		EQU	4
+OFF_CUR_ROW		EQU	8
+OFF_TOTAL_LINES		EQU	10
+OFF_COLS		EQU	14
+OFF_ROWS		EQU	16
+OFF_CHECKOUT_LINE	EQU	18
+OFF_PUTC		EQU	24
+OFF_GET_KEY		EQU	30
+OFF_CHECK_KEY		EQU	46
+OFF_LOCATE_RC		EQU	52
+OFF_HIDE_CURSOR		EQU	76
+OFF_SHOW_CURSOR		EQU	79
+OFF_WORK_FCB		EQU	89
+OFF_BDOS		EQU	91
+OFF_FAR_DMA		EQU	94
+OFF_FAR_FCB		EQU	96
+OFF_OPEN_TARGET		EQU	119
+
+;------------------------------------------------------------------------------
+; Compiler Table & Token Constants (fits comfortably inside 32KB Far RAM)
+;------------------------------------------------------------------------------
+MAX_GSYMS		EQU	64	; 64 * 16B = 1024B
+MAX_LSYMS		EQU	24	; 24 * 16B = 384B
+SYM_ESIZE		EQU	16	; 12B name + 1B kind + 1B flags + 2B aux
+MAX_MACROS		EQU	32	; 32 * 32B = 1024B
+MAC_ESIZE		EQU	32	; 16B name + 16B value
+MAX_STRS		EQU	32	; 32 * 4B  = 128B
+STR_POOL_SZ		EQU	1024	; 1024B string literal pool
+MAX_ERRORS		EQU	32	; 32 * 32B = 1024B
+ERR_ESIZE		EQU	32	; 2B line + 30B msg
+LOOP_MAX		EQU	8	; 8 * 4B   = 32B
+
+; Symbol kinds
+SK_FREE			EQU	0
+SK_GLOBAL		EQU	1
+SK_FUNC			EQU	2
+SK_BUILTIN		EQU	3
+SK_LOCAL		EQU	4
+SK_PARAM		EQU	5
+
+; Type flags
+TF_CHAR			EQU	01H
+TF_UNSIG		EQU	02H
+TF_PTR			EQU	04H
+TF_ARR			EQU	08H
+TF_DEF			EQU	10H
+TF_INIT			EQU	20H
+
+; Runtime usage bitmask (RT_USED_LO / RT_USED_HI)
+RT_MUL16		EQU	01H
+RT_UDIV16		EQU	02H
+RT_SDIV16		EQU	04H
+RT_SHL16		EQU	08H
+RT_LSR16		EQU	10H
+RT_ASR16		EQU	20H
+RT_UCMP			EQU	40H
+RT_SCMP			EQU	80H
+
+RT2_PUTC		EQU	01H
+RT2_PUTS		EQU	02H
+RT2_GETC		EQU	04H
+RT2_PINT		EQU	08H
+RT2_PUINT		EQU	10H
+RT2_PHEX		EQU	20H
+RT2_BDOS		EQU	40H
+RT2_IO			EQU	80H
+
+; Token IDs
+TOK_EOF			EQU	0
+TOK_IDENT		EQU	1
+TOK_NUM			EQU	2
+TOK_STR			EQU	3
+TOK_INT			EQU	10
+TOK_CHAR		EQU	11
+TOK_VOID		EQU	12
+TOK_UNSIG		EQU	13
+TOK_SHORT		EQU	14
+TOK_STATIC		EQU	15
+TOK_EXTERN		EQU	16
+TOK_CONST		EQU	17
+TOK_IF			EQU	18
+TOK_ELSE		EQU	19
+TOK_WHILE		EQU	20
+TOK_FOR			EQU	21
+TOK_RETURN		EQU	22
+TOK_BREAK		EQU	23
+TOK_CONT		EQU	24
+TOK_LPAREN		EQU	30
+TOK_RPAREN		EQU	31
+TOK_LBRACE		EQU	32
+TOK_RBRACE		EQU	33
+TOK_LBRACK		EQU	34
+TOK_RBRACK		EQU	35
+TOK_SEMI		EQU	36
+TOK_COMMA		EQU	37
+TOK_PLUS		EQU	38
+TOK_MINUS		EQU	39
+TOK_STAR		EQU	40
+TOK_SLASH		EQU	41
+TOK_PERCENT		EQU	42
+TOK_AMP			EQU	43
+TOK_PIPE		EQU	44
+TOK_CARET		EQU	45
+TOK_TILDE		EQU	46
+TOK_BANG		EQU	47
+TOK_ASSIGN		EQU	48
+TOK_LT			EQU	49
+TOK_GT			EQU	50
+TOK_EQ			EQU	51
+TOK_NE			EQU	52
+TOK_LE			EQU	53
+TOK_GE			EQU	54
+TOK_SHL			EQU	55
+TOK_SHR			EQU	56
+TOK_LAND		EQU	57
+TOK_LOR			EQU	58
+TOK_INC			EQU	59
+TOK_DEC			EQU	60
+TOK_PLUSEQ		EQU	61
+TOK_MINUSEQ		EQU	62
+
+;==============================================================================
+; Action 0: Main Execution (Compile Active Editor Buffer -> <NAME>.ASM)
+;==============================================================================
+DO_SECZ80_EXEC:
+	CALL	INIT_HOST_API
+	JP	C,CZ_INIT_ERR
+
+	CALL	HOST_HIDE_CURSOR
+	CALL	RESET_STATE
+	CALL	BUILD_OUT_FCB
+
+	; Save original cursor row
+	LD	HL,(PTR_CUR_ROW)
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	(ORIG_CUR_ROW),DE
+
+	; Fetch total document lines
+	LD	HL,(PTR_TOTAL_LINES)
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	(TOTAL_LINES),DE
+
+	; Open output <NAME>.ASM via BDOS 22/34
+	CALL	ASM_OPEN
+	JR	NC,CZ_OPEN_OK
+	LD	HL,1
+	LD	DE,ERR_DISK_OPEN
+	CALL	ADD_ERROR
+	JP	CZ_SHOW_ERRORS
+
+CZ_OPEN_OK:
+	CALL	REG_BUILTINS
+	CALL	EMIT_PROLOGUE
+	CALL	LEX_INIT
+	CALL	PARSE_TU
+	CALL	EMIT_EPILOGUE
+
+	LD	A,(ERR_COUNT)
+	OR	A
+	JR	NZ,CZ_ABORT_OUT
+
+	CALL	ASM_CLOSE
+	CALL	SHOW_SUCCESS_MODAL	; Returns A=1 if [O] Open .ASM
+	OR	A
+	JR	NZ,CZ_OPEN_ASM_FILE
+
+	; Restore original cursor row and return
+	LD	DE,(ORIG_CUR_ROW)
+	LD	HL,(PTR_CUR_ROW)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	JR	CZ_CLEAN_EXIT
+
+CZ_OPEN_ASM_FILE:
+	CALL	OPEN_OUT_IN_SE
+	JR	C,CZ_OPEN_FAIL
+	CALL	HOST_SHOW_CURSOR
+	LD	A,3			; EPT_DOC_LOADED
+	OR	A
+	RET
+CZ_OPEN_FAIL:
+	LD	DE,(ORIG_CUR_ROW)
+	LD	HL,(PTR_CUR_ROW)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	JR	CZ_CLEAN_EXIT
+
+CZ_ABORT_OUT:
+	CALL	ASM_ABORT
+
+CZ_SHOW_ERRORS:
+	CALL	SHOW_ERROR_MODAL	; Returns HL = 1-based jump line or 0
+	LD	A,H
+	OR	L
+	JR	Z,CZ_ERR_REST
+	DEC	HL
+	EX	DE,HL
+	JR	CZ_SET_ROW
+CZ_ERR_REST:
+	LD	DE,(ORIG_CUR_ROW)
+CZ_SET_ROW:
+	LD	HL,(PTR_CUR_ROW)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+
+CZ_CLEAN_EXIT:
+	CALL	HOST_SHOW_CURSOR
+	LD	A,3
+	OR	A
+	RET
+
+CZ_INIT_ERR:
+	LD	A,0FFH
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; RESET_STATE: Zero compiler tables and counters
+;------------------------------------------------------------------------------
+RESET_STATE:
+	XOR	A
+	LD	(ERR_COUNT),A
+	LD	(OUT_SEC_POS),A
+	LD	(RT_USED1),A
+	LD	(RT_USED2),A
+	LD	(GSYM_CNT),A
+	LD	(LSYM_CNT),A
+	LD	(MAC_CNT),A
+	LD	(STR_CNT),A
+	LD	(LOOP_SP),A
+	LD	(COND_SKIP),A
+	LD	(IN_BLK_CMT),A
+	LD	(EOF_FLAG),A
+	LD	(LINE_POS),A
+	LD	(LINE_LEN),A
+	LD	(UNGOT_CH),A
+	LD	HL,0
+	LD	(CUR_ROW_IDX),HL
+	LD	(CUR_LINE_NO),HL
+	LD	(NEXT_LBL),HL
+	LD	(STR_POOL_POS),HL
+	LD	(OUT_REC_NUM),HL
+	LD	(OUT_TOTAL_BYTES),HL
+	LD	(LOCAL_BYTES),HL
+	LD	(FUNC_CNT),HL
+	; Zero symbol, macro, and error tables
+	LD	HL,GSYM_TBL
+	LD	DE,GSYM_TBL+1
+	LD	BC,(MAX_GSYMS*SYM_ESIZE)-1
+	LD	(HL),0
+	LDIR
+	LD	HL,MAC_TBL
+	LD	DE,MAC_TBL+1
+	LD	BC,(MAX_MACROS*MAC_ESIZE)-1
+	LD	(HL),0
+	LDIR
+	RET
+
+;==============================================================================
+; Host API Initialization & Trampoline Wrappers
+;==============================================================================
+INIT_HOST_API:
+	LD	A,(IX+OFF_MAGIC)
+	CP	'S'
+	JR	Z,IHA_E
+	PUSH	IY
+	POP	IX
+	LD	A,(IX+OFF_MAGIC)
+	CP	'S'
+	JR	NZ,IHA_BAD
+IHA_E:
+	LD	A,(IX+OFF_MAGIC+1)
+	CP	'E'
+	JR	NZ,IHA_BAD
+	PUSH	IX
+	POP	HL
+	LD	(HOST_API_PTR),HL
+
+	LD	L,(IX+OFF_ACTIVE_LINE)
+	LD	H,(IX+OFF_ACTIVE_LINE+1)
+	LD	(ACTIVE_LINE_PTR),HL
+	LD	L,(IX+OFF_CUR_ROW)
+	LD	H,(IX+OFF_CUR_ROW+1)
+	LD	(PTR_CUR_ROW),HL
+	LD	L,(IX+OFF_TOTAL_LINES)
+	LD	H,(IX+OFF_TOTAL_LINES+1)
+	LD	(PTR_TOTAL_LINES),HL
+	LD	L,(IX+OFF_WORK_FCB)
+	LD	H,(IX+OFF_WORK_FCB+1)
+	LD	(WORK_FCB_PTR),HL
+	LD	L,(IX+OFF_FAR_DMA)
+	LD	H,(IX+OFF_FAR_DMA+1)
+	LD	(FAR_DMA_PTR),HL
+	LD	L,(IX+OFF_FAR_FCB)
+	LD	H,(IX+OFF_FAR_FCB+1)
+	LD	(FAR_FCB_PTR),HL
+
+	LD	A,(IX+OFF_COLS)
+	OR	A
+	JR	NZ,IHA_C
+	LD	A,80
+IHA_C:
+	LD	(HOST_COLS),A
+	LD	A,(IX+OFF_ROWS)
+	OR	A
+	JR	NZ,IHA_R
+	LD	A,24
+IHA_R:
+	LD	(HOST_ROWS),A
+	OR	A
+	RET
+IHA_BAD:
+	SCF
+	RET
+
+HOST_CALL_VEC:
+	PUSH	HL
+	LD	HL,(HOST_API_PTR)
+	ADD	A,L
+	LD	L,A
+	JR	NC,HCV_NC
+	INC	H
+HCV_NC:
+	LD	(HCV_TMP),HL
+	POP	HL
+	PUSH	HL
+	LD	HL,(HCV_TMP)
+	EX	(SP),HL
+	RET
+
+HOST_CHECKOUT_LINE:
+	LD	A,OFF_CHECKOUT_LINE
+	JR	HOST_CALL_VEC
+
+JP_HL:
+	JP	(HL)
+
+CALL_HCV_TMP:
+	PUSH	HL
+	LD	HL,(HCV_TMP)
+	EX	(SP),HL
+	RET
+
+HOST_PUTC:
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	(PUTC_SAV),A
+	LD	HL,(HOST_API_PTR)
+	LD	DE,OFF_PUTC
+	ADD	HL,DE
+	LD	A,(PUTC_SAV)
+	CALL	JP_HL
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	RET
+
+HOST_GET_KEY:
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	HL,(HOST_API_PTR)
+	LD	DE,OFF_GET_KEY
+	ADD	HL,DE
+	CALL	JP_HL
+	POP	HL
+	POP	DE
+	POP	BC
+	RET
+
+HOST_CHECK_KEY:
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	HL,(HOST_API_PTR)
+	LD	DE,OFF_CHECK_KEY
+	ADD	HL,DE
+	CALL	JP_HL
+	POP	HL
+	POP	DE
+	POP	BC
+	RET
+
+HOST_LOCATE_RC:
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	(LOC_ARG),HL
+	LD	HL,(HOST_API_PTR)
+	LD	DE,OFF_LOCATE_RC
+	ADD	HL,DE
+	LD	(HCV_TMP),HL
+	LD	HL,(LOC_ARG)
+	CALL	CALL_HCV_TMP
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	RET
+
+HOST_HIDE_CURSOR:
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	HL,(HOST_API_PTR)
+	LD	DE,OFF_HIDE_CURSOR
+	ADD	HL,DE
+	CALL	JP_HL
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	RET
+
+HOST_SHOW_CURSOR:
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	HL,(HOST_API_PTR)
+	LD	DE,OFF_SHOW_CURSOR
+	ADD	HL,DE
+	CALL	JP_HL
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	RET
+
+HOST_BDOS:
+	LD	(BDOS_DE_SAV),DE
+	LD	A,C
+	LD	(BDOS_C_SAV),A
+	LD	HL,(HOST_API_PTR)
+	LD	DE,OFF_BDOS
+	ADD	HL,DE
+	LD	(HCV_TMP),HL
+	LD	DE,(BDOS_DE_SAV)
+	LD	A,(BDOS_C_SAV)
+	LD	C,A
+	JP	CALL_HCV_TMP
+
+HOST_OPEN_TARGET:
+	; Input: A = 0 (CP/M), path string in FAR_DMA_PTR
+	LD	(PUTC_SAV),A
+	LD	HL,(HOST_API_PTR)
+	LD	DE,OFF_OPEN_TARGET
+	ADD	HL,DE
+	LD	A,(PUTC_SAV)
+	JP	(HL)
+
+;==============================================================================
+; Streaming CP/M .ASM File Writer (BDOS 34 Write Random) + [O] Open Target
+;==============================================================================
+BUILD_OUT_FCB:
+	LD	HL,(WORK_FCB_PTR)
+	LD	DE,OUT_FCB
+	LD	BC,9
+	LDIR
+
+	LD	A,(OUT_FCB+1)
+	CP	' '
+	JR	Z,BOF_DEF
+	OR	A
+	JR	NZ,BOF_EXT
+BOF_DEF:
+	XOR	A
+	LD	(OUT_FCB),A
+	LD	HL,STR_DEF_NAME
+	LD	DE,OUT_FCB+1
+	LD	BC,8
+	LDIR
+
+BOF_EXT:
+	; Format OUT_NAME_STR = "<STEM>.ASM\0"
+	LD	HL,OUT_FCB+1
+	LD	DE,OUT_NAME_STR
+	LD	B,8
+BOF_N1:
+	LD	A,(HL)
+	AND	7FH
+	CP	' '
+	JR	Z,BOF_N2
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	DJNZ	BOF_N1
+BOF_N2:
+	LD	A,'.'
+	LD	(DE),A
+	INC	DE
+	LD	A,'A'
+	LD	(DE),A
+	INC	DE
+	LD	A,'S'
+	LD	(DE),A
+	INC	DE
+	LD	A,'M'
+	LD	(DE),A
+	INC	DE
+	XOR	A
+	LD	(DE),A
+
+	; Set FCB extension = "ASM" and zero bytes 12..35
+	LD	HL,OUT_FCB+9
+	LD	(HL),'A'
+	INC	HL
+	LD	(HL),'S'
+	INC	HL
+	LD	(HL),'M'
+	INC	HL
+	LD	B,24
+	XOR	A
+BOF_Z:
+	LD	(HL),A
+	INC	HL
+	DJNZ	BOF_Z
+
+	; Format SRC_NAME_STR from WORK_FCB
+	LD	HL,(WORK_FCB_PTR)
+	INC	HL
+	LD	A,(HL)
+	CP	' '
+	JR	Z,BOF_UNT
+	OR	A
+	JR	Z,BOF_UNT
+	LD	DE,SRC_NAME_STR
+	LD	B,8
+BOF_S1:
+	LD	A,(HL)
+	AND	7FH
+	CP	' '
+	JR	Z,BOF_S2
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	DJNZ	BOF_S1
+BOF_S2:
+	LD	HL,(WORK_FCB_PTR)
+	LD	BC,9
+	ADD	HL,BC
+	LD	A,(HL)
+	AND	7FH
+	CP	' '
+	JR	Z,BOF_S4
+	LD	A,'.'
+	LD	(DE),A
+	INC	DE
+	LD	B,3
+BOF_S3:
+	LD	A,(HL)
+	AND	7FH
+	CP	' '
+	JR	Z,BOF_S4
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	DJNZ	BOF_S3
+BOF_S4:
+	XOR	A
+	LD	(DE),A
+	RET
+BOF_UNT:
+	LD	HL,STR_UNTITLED
+	LD	DE,SRC_NAME_STR
+	JP	FMT_STR
+
+ASM_OPEN:
+	; Copy OUT_FCB to FAR_FCB_PTR, delete old file, create fresh
+	LD	HL,OUT_FCB
+	LD	DE,(FAR_FCB_PTR)
+	LD	BC,36
+	LDIR
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,19			; BDOS Delete
+	CALL	HOST_BDOS
+	LD	HL,OUT_FCB
+	LD	DE,(FAR_FCB_PTR)
+	LD	BC,36
+	LDIR
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,22			; BDOS Make
+	CALL	HOST_BDOS
+	CP	0FFH
+	JR	Z,AO_ERR
+	XOR	A
+	LD	(OUT_SEC_POS),A
+	LD	HL,0
+	LD	(OUT_REC_NUM),HL
+	LD	(OUT_TOTAL_BYTES),HL
+	OR	A
+	RET
+AO_ERR:
+	SCF
+	RET
+
+ASM_FLUSH_SEC:
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	; Copy OUT_SEC_BUF to FAR_DMA_PTR
+	LD	HL,OUT_SEC_BUF
+	LD	DE,(FAR_DMA_PTR)
+	LD	BC,128
+	LDIR
+	LD	DE,(FAR_DMA_PTR)
+	LD	C,26			; Set DMA
+	CALL	HOST_BDOS
+	; Populate random record bytes r0, r1, r2
+	LD	HL,(FAR_FCB_PTR)
+	LD	BC,33
+	ADD	HL,BC
+	LD	DE,(OUT_REC_NUM)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	(HL),0
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,34			; BDOS Write Random
+	CALL	HOST_BDOS
+	LD	HL,(OUT_REC_NUM)
+	INC	HL
+	LD	(OUT_REC_NUM),HL
+	XOR	A
+	LD	(OUT_SEC_POS),A
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	RET
+
+EMIT_CH:
+	; Emit char A to .ASM (expands LF to CRLF)
+	PUSH	AF
+	CP	10
+	JR	NZ,EC_RAW
+	LD	A,13
+	CALL	EC_BYTE
+	LD	A,10
+EC_RAW:
+	CALL	EC_BYTE
+	POP	AF
+	RET
+
+EC_BYTE:
+	PUSH	HL
+	PUSH	DE
+	PUSH	AF
+	LD	A,(OUT_SEC_POS)
+	LD	E,A
+	LD	D,0
+	LD	HL,OUT_SEC_BUF
+	ADD	HL,DE
+	POP	AF
+	LD	(HL),A
+	LD	A,(OUT_SEC_POS)
+	INC	A
+	LD	(OUT_SEC_POS),A
+	LD	HL,(OUT_TOTAL_BYTES)
+	INC	HL
+	LD	(OUT_TOTAL_BYTES),HL
+	CP	128
+	CALL	Z,ASM_FLUSH_SEC
+	POP	DE
+	POP	HL
+	RET
+
+EMIT_STR:
+	; Emit null-terminated string HL
+	PUSH	AF
+	PUSH	HL
+ES_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,ES_DN
+	CALL	EMIT_CH
+	INC	HL
+	JR	ES_LP
+ES_DN:
+	POP	HL
+	POP	AF
+	RET
+
+EMIT_NL:
+	LD	A,10
+	JP	EMIT_CH
+
+EMIT_HEX4:
+	; Emit HL as "0XXXXH"
+	PUSH	AF
+	PUSH	DE
+	PUSH	HL
+	LD	A,'0'
+	CALL	EMIT_CH
+	LD	DE,NUM_BUF
+	CALL	FMT_HEX16
+	LD	HL,NUM_BUF
+	CALL	EMIT_STR
+	LD	A,'H'
+	CALL	EMIT_CH
+	POP	HL
+	POP	DE
+	POP	AF
+	RET
+
+EMIT_UDEC:
+	PUSH	AF
+	PUSH	DE
+	PUSH	HL
+	LD	DE,NUM_BUF
+	CALL	FMT_DEC16
+	LD	HL,NUM_BUF
+	CALL	EMIT_STR
+	POP	HL
+	POP	DE
+	POP	AF
+	RET
+
+EMIT_SDEC:
+	; Emit signed 16-bit HL
+	PUSH	AF
+	PUSH	HL
+	BIT	7,H
+	JR	Z,ESD_POS
+	LD	A,'-'
+	CALL	EMIT_CH
+	XOR	A
+	SUB	L
+	LD	L,A
+	SBC	A,A
+	SUB	H
+	LD	H,A
+ESD_POS:
+	CALL	EMIT_UDEC
+	POP	HL
+	POP	AF
+	RET
+
+ASM_CLOSE:
+	LD	A,(OUT_SEC_POS)
+	OR	A
+	JR	Z,AC_CL
+AC_PAD:
+	LD	A,(OUT_SEC_POS)
+	LD	E,A
+	LD	D,0
+	LD	HL,OUT_SEC_BUF
+	ADD	HL,DE
+	LD	(HL),1AH
+	INC	A
+	LD	(OUT_SEC_POS),A
+	CP	128
+	JR	NZ,AC_PAD
+	CALL	ASM_FLUSH_SEC
+AC_CL:
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,16			; BDOS Close
+	CALL	HOST_BDOS
+	RET
+
+ASM_ABORT:
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,16
+	CALL	HOST_BDOS
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,19			; Erase incomplete .ASM
+	CALL	HOST_BDOS
+	RET
+
+OPEN_OUT_IN_SE:
+	; Format "D<user>:OUT_NAME_STR\0" into FAR_DMA_PTR and call +119
+	LD	C,25			; Get Current Disk
+	CALL	HOST_BDOS
+	LD	(TMP_DRV),A
+	LD	E,0FFH
+	LD	C,32			; Get User Area
+	CALL	HOST_BDOS
+	LD	(TMP_USR),A
+
+	LD	DE,(FAR_DMA_PTR)
+	LD	A,(OUT_FCB)
+	OR	A
+	JR	Z,OOI_CURD
+	DEC	A
+	JR	OOI_PUTD
+OOI_CURD:
+	LD	A,(TMP_DRV)
+OOI_PUTD:
+	ADD	A,'A'
+	LD	(DE),A
+	INC	DE
+	LD	A,(TMP_USR)
+	LD	L,A
+	LD	H,0
+	CALL	FMT_DEC16
+	LD	A,':'
+	LD	(DE),A
+	INC	DE
+	LD	HL,OUT_NAME_STR
+	CALL	FMT_STR
+	XOR	A			; A = 0 (CP/M file)
+	JP	HOST_OPEN_TARGET
+
+;------------------------------------------------------------------------------
+; ADD_ERROR: Record diagnostic (HL = 1-based line, DE = msg ptr)
+;------------------------------------------------------------------------------
+ADD_ERROR:
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	A,(ERR_COUNT)
+	CP	MAX_ERRORS
+	JR	NC,AE_FULL
+	PUSH	HL			; save line_no
+	PUSH	DE			; save msg ptr
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL			; * 32
+	LD	BC,ERR_TABLE
+	ADD	HL,BC
+	EX	DE,HL			; DE -> entry
+	POP	BC			; BC = msg ptr
+	POP	HL			; HL = line_no
+	LD	A,L
+	LD	(DE),A
+	INC	DE
+	LD	A,H
+	LD	(DE),A
+	INC	DE
+	LD	H,B
+	LD	L,C
+	LD	B,29
+AE_CPY:
+	LD	A,(HL)
+	LD	(DE),A
+	OR	A
+	JR	Z,AE_INC
+	INC	HL
+	INC	DE
+	DJNZ	AE_CPY
+	XOR	A
+	LD	(DE),A
+AE_INC:
+	LD	A,(ERR_COUNT)
+	INC	A
+	LD	(ERR_COUNT),A
+AE_FULL:
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	RET
+
+;==============================================================================
+; Source Line Streaming, Mini-Preprocessor & Lexer
+;==============================================================================
+FETCH_DOC_LINE:
+	; Loads next line from SE.COM into LINE_BUF; CY=1 on EOF
+	LD	HL,(CUR_ROW_IDX)
+	LD	DE,(TOTAL_LINES)
+	OR	A
+	SBC	HL,DE
+	JR	C,FDL_GO
+	LD	A,1
+	LD	(EOF_FLAG),A
+	SCF
+	RET
+FDL_GO:
+	LD	HL,(CUR_ROW_IDX)
+	LD	DE,(ACTIVE_LINE_PTR)
+	CALL	HOST_CHECKOUT_LINE
+	JR	NC,FDL_CPY
+	XOR	A
+	LD	(LINE_BUF),A
+	JR	FDL_ADV
+FDL_CPY:
+	LD	HL,(ACTIVE_LINE_PTR)
+	LD	DE,LINE_BUF
+	LD	B,250
+FDL_LP:
+	LD	A,(HL)
+	LD	(DE),A
+	OR	A
+	JR	Z,FDL_ADV
+	INC	HL
+	INC	DE
+	DJNZ	FDL_LP
+	XOR	A
+	LD	(DE),A
+FDL_ADV:
+	LD	HL,(CUR_ROW_IDX)
+	INC	HL
+	LD	(CUR_ROW_IDX),HL
+	LD	(CUR_LINE_NO),HL
+	; Measure LINE_LEN
+	LD	HL,LINE_BUF
+	LD	B,0
+FDL_ML:
+	LD	A,(HL)
+	OR	A
+	JR	Z,FDL_MD
+	INC	HL
+	INC	B
+	JR	FDL_ML
+FDL_MD:
+	LD	A,B
+	LD	(LINE_LEN),A
+	XOR	A
+	LD	(LINE_POS),A
+	; Optional C source comment in .ASM (CFG_CMTS != 0)
+	LD	A,(CFG_CMTS)
+	OR	A
+	JR	Z,FDL_OK
+	LD	A,(COND_SKIP)
+	OR	A
+	JR	NZ,FDL_OK
+	LD	A,(LINE_LEN)
+	OR	A
+	JR	Z,FDL_OK
+	LD	HL,STR_CMT_PFX
+	CALL	EMIT_STR
+	LD	HL,(CUR_LINE_NO)
+	CALL	EMIT_UDEC
+	LD	HL,STR_COLON_SP
+	CALL	EMIT_STR
+	LD	HL,LINE_BUF
+	CALL	EMIT_STR
+	CALL	EMIT_NL
+FDL_OK:
+	OR	A
+	RET
+
+RAW_GETC:
+	; Returns next char in A (0 on EOF); preserves BC, DE, HL
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	CALL	RAW_GETC_IN
+	POP	HL
+	POP	DE
+	POP	BC
+	RET
+RAW_GETC_IN:
+	LD	A,(UNGOT_CH)
+	OR	A
+	JR	Z,RGC_CHK
+	LD	B,A
+	XOR	A
+	LD	(UNGOT_CH),A
+	LD	A,B
+	RET
+RGC_CHK:
+	LD	A,(EOF_FLAG)
+	OR	A
+	JR	Z,RGC_BUF
+	XOR	A
+	RET
+RGC_BUF:
+	LD	A,(LINE_POS)
+	LD	B,A
+	LD	A,(LINE_LEN)
+	CP	B
+	JR	Z,RGC_EOL
+	JR	C,RGC_EOL
+	LD	E,B
+	LD	D,0
+	LD	HL,LINE_BUF
+	ADD	HL,DE
+	LD	A,(HL)
+	INC	B
+	LD	A,B
+	LD	(LINE_POS),A
+	LD	A,(HL)
+	RET
+RGC_EOL:
+	CALL	FETCH_DOC_LINE
+	JR	C,RGC_EOF
+	; Check if line starts with '#' (after whitespace)
+	LD	HL,LINE_BUF
+RGC_WSP:
+	LD	A,(HL)
+	CP	' '
+	JR	Z,RGC_W1
+	CP	9
+	JR	NZ,RGC_W2
+RGC_W1:
+	INC	HL
+	JR	RGC_WSP
+RGC_W2:
+	CP	'#'
+	JR	NZ,RGC_NDIR
+	INC	HL
+	CALL	HANDLE_PP
+	JR	RGC_EOL
+RGC_NDIR:
+	LD	A,(COND_SKIP)
+	OR	A
+	JR	NZ,RGC_EOL
+	LD	A,10			; newline separator
+	RET
+RGC_EOF:
+	XOR	A
+	RET
+
+;------------------------------------------------------------------------------
+; Mini-Preprocessor (#define, #include, #ifdef, #ifndef, #else, #endif, #asm)
+;------------------------------------------------------------------------------
+HANDLE_PP:
+	; HL points right after '#'
+	CALL	SKIP_HL_WS
+	LD	DE,PP_WORD
+	CALL	READ_WORD_DE
+	CALL	SKIP_HL_WS
+
+	LD	DE,STR_PP_ENDIF
+	CALL	STR_EQ_PP
+	JR	NZ,HP_N_END
+	XOR	A
+	LD	(COND_SKIP),A
+	RET
+HP_N_END:
+	LD	DE,STR_PP_ELSE
+	CALL	STR_EQ_PP
+	JR	NZ,HP_N_ELS
+	LD	A,(COND_SKIP)
+	XOR	1
+	LD	(COND_SKIP),A
+	RET
+HP_N_ELS:
+	LD	DE,STR_PP_IFDEF
+	CALL	STR_EQ_PP
+	JR	NZ,HP_N_IFD
+	LD	DE,PP_WORD
+	CALL	READ_WORD_DE
+	LD	HL,PP_WORD
+	CALL	MAC_FIND
+	LD	A,0
+	JR	NC,HP_SET_SK
+	LD	A,1
+HP_SET_SK:
+	LD	(COND_SKIP),A
+	RET
+HP_N_IFD:
+	LD	DE,STR_PP_IFNDEF
+	CALL	STR_EQ_PP
+	JR	NZ,HP_N_IFN
+	LD	DE,PP_WORD
+	CALL	READ_WORD_DE
+	LD	HL,PP_WORD
+	CALL	MAC_FIND
+	LD	A,1
+	JR	NC,HP_SET_SK
+	XOR	A
+	JR	HP_SET_SK
+HP_N_IFN:
+	LD	A,(COND_SKIP)
+	OR	A
+	RET	NZ
+
+	LD	DE,STR_PP_DEF
+	CALL	STR_EQ_PP
+	JR	NZ,HP_N_DEF
+	; #define NAME VALUE
+	LD	DE,TOK_BUF
+	CALL	READ_WORD_DE
+	CALL	SKIP_HL_WS
+	CALL	MAC_ADD
+	RET
+HP_N_DEF:
+	LD	DE,STR_PP_ASM
+	CALL	STR_EQ_PP
+	JR	NZ,HP_RET
+	; #asm ... #endasm -> emit lines verbatim to .ASM
+HP_ASM_LP:
+	CALL	FETCH_DOC_LINE
+	RET	C
+	LD	HL,LINE_BUF
+	CALL	SKIP_HL_WS
+	LD	A,(HL)
+	CP	'#'
+	JR	NZ,HP_ASM_EM
+	INC	HL
+	CALL	SKIP_HL_WS
+	LD	DE,PP_WORD
+	CALL	READ_WORD_DE
+	LD	DE,STR_PP_ENDASM
+	CALL	STR_EQ_PP
+	RET	Z
+HP_ASM_EM:
+	LD	HL,LINE_BUF
+	CALL	EMIT_STR
+	CALL	EMIT_NL
+	JR	HP_ASM_LP
+HP_RET:
+	RET
+
+SKIP_HL_WS:
+	LD	A,(HL)
+	CP	' '
+	JR	Z,SHW_N
+	CP	9
+	RET	NZ
+SHW_N:
+	INC	HL
+	JR	SKIP_HL_WS
+
+READ_WORD_DE:
+	; Read ident from HL into DE (max 15 chars)
+	LD	B,15
+RWD_LP:
+	LD	A,(HL)
+	CALL	IS_ID_CH
+	JR	NC,RWD_DN
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	RWD_LP
+RWD_DN:
+	XOR	A
+	LD	(DE),A
+	RET
+
+STR_EQ_PP:
+	; Compare PP_WORD vs DE; Z=1 if equal (preserves HL)
+	PUSH	HL
+	LD	HL,PP_WORD
+	CALL	STR_CMP_HL_DE
+	POP	HL
+	RET
+
+STR_CMP_HL_DE:
+	; Compare NUL-term strings HL vs DE; Z=1 if equal
+SC_LP:
+	LD	A,(DE)
+	CP	(HL)
+	RET	NZ
+	OR	A
+	RET	Z
+	INC	HL
+	INC	DE
+	JR	SC_LP
+
+MAC_FIND:
+	; Input: HL = name -> CY=0 found (DE -> val), CY=1 not found
+	LD	A,(MAC_CNT)
+	OR	A
+	JR	Z,MF_NO
+	LD	B,A
+	LD	DE,MAC_TBL
+MF_LP:
+	PUSH	BC
+	PUSH	HL
+	PUSH	DE
+	CALL	STR_CMP_HL_DE
+	POP	DE
+	POP	HL
+	POP	BC
+	JR	Z,MF_OK
+	PUSH	HL
+	LD	HL,MAC_ESIZE
+	ADD	HL,DE
+	EX	DE,HL
+	POP	HL
+	DJNZ	MF_LP
+MF_NO:
+	SCF
+	RET
+MF_OK:
+	LD	HL,16
+	ADD	HL,DE
+	EX	DE,HL
+	OR	A
+	RET
+
+MAC_ADD:
+	; Input: TOK_BUF = name, HL = value string
+	PUSH	HL
+	LD	A,(MAC_CNT)
+	CP	MAX_MACROS
+	JR	NC,MA_FULL
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL			; * 32
+	LD	DE,MAC_TBL
+	ADD	HL,DE
+	EX	DE,HL			; DE -> name slot
+	PUSH	DE
+	LD	HL,TOK_BUF
+	LD	B,15
+MA_CN:
+	LD	A,(HL)
+	LD	(DE),A
+	OR	A
+	JR	Z,MA_CV
+	INC	HL
+	INC	DE
+	DJNZ	MA_CN
+	XOR	A
+	LD	(DE),A
+MA_CV:
+	POP	HL			; HL -> name slot
+	LD	DE,16
+	ADD	HL,DE
+	EX	DE,HL			; DE -> value slot
+	POP	HL			; HL = value src
+	LD	B,15
+MA_VL:
+	LD	A,(HL)
+	OR	A
+	JR	Z,MA_VD
+	CP	' '
+	JR	Z,MA_VD
+	CP	9
+	JR	Z,MA_VD
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	MA_VL
+MA_VD:
+	XOR	A
+	LD	(DE),A
+	LD	A,(MAC_CNT)
+	INC	A
+	LD	(MAC_CNT),A
+	RET
+MA_FULL:
+	POP	HL
+	RET
+
+;------------------------------------------------------------------------------
+; Character Classification & Lexer
+;------------------------------------------------------------------------------
+IS_ALPHA:
+	CP	'_'
+	JR	Z,IA_Y
+	CP	'A'
+	JR	C,IA_N
+	CP	'Z'+1
+	JR	C,IA_Y
+	CP	'a'
+	JR	C,IA_N
+	CP	'z'+1
+	JR	C,IA_Y
+IA_N:
+	OR	A
+	RET
+IA_Y:
+	SCF
+	RET
+
+IS_DIGIT:
+	CP	'0'
+	JR	C,IA_N
+	CP	'9'+1
+	JR	C,IA_Y
+	OR	A
+	RET
+
+IS_ID_CH:
+	CALL	IS_ALPHA
+	RET	C
+	JR	IS_DIGIT
+
+LEX_INIT:
+	; Prime first line and fetch first token
+	CALL	FETCH_DOC_LINE
+	JR	C,LI_EOF
+	; Handle leading preprocessor line on line 1
+	LD	HL,LINE_BUF
+	CALL	SKIP_HL_WS
+	LD	A,(HL)
+	CP	'#'
+	JR	NZ,LI_GO
+	INC	HL
+	CALL	HANDLE_PP
+	LD	A,(LINE_LEN)
+	LD	(LINE_POS),A
+LI_GO:
+	JP	LEX_NEXT
+LI_EOF:
+	XOR	A
+	LD	(CUR_TOK),A
+	RET
+
+LEX_NEXT:
+	; Skip whitespace and comments
+LN_WS:
+	CALL	RAW_GETC
+	OR	A
+	JP	Z,LN_EOF
+	LD	B,A
+	LD	A,(IN_BLK_CMT)
+	OR	A
+	JR	Z,LN_NCMT
+	LD	A,B
+	CP	'*'
+	JR	NZ,LN_WS
+	CALL	RAW_GETC
+	CP	'/'
+	JR	NZ,LN_WS
+	XOR	A
+	LD	(IN_BLK_CMT),A
+	JR	LN_WS
+LN_NCMT:
+	LD	A,B
+	CP	' '
+	JR	Z,LN_WS
+	CP	9
+	JR	Z,LN_WS
+	CP	10
+	JR	Z,LN_WS
+	CP	13
+	JR	Z,LN_WS
+	; Check // and /*
+	CP	'/'
+	JR	NZ,LN_NSL
+	CALL	RAW_GETC
+	CP	'/'
+	JR	Z,LN_LCOM
+	CP	'*'
+	JR	Z,LN_BCOM
+	LD	(UNGOT_CH),A
+	LD	A,TOK_SLASH
+	LD	(CUR_TOK),A
+	RET
+LN_LCOM:
+	LD	A,(LINE_LEN)
+	LD	(LINE_POS),A
+	JR	LN_WS
+LN_BCOM:
+	LD	A,1
+	LD	(IN_BLK_CMT),A
+	JR	LN_WS
+
+LN_NSL:
+	; Identifier or keyword
+	CALL	IS_ALPHA
+	JR	C,LN_IDENT
+	; Number literal
+	CALL	IS_DIGIT
+	JP	C,LN_NUM
+	; String literal
+	CP	'"'
+	JP	Z,LN_STR
+	; Char literal
+	CP	39			; '\''
+	JP	Z,LN_CHAR
+	; Operators & punctuation
+	JP	LN_PUNCT
+
+LN_EOF:
+	XOR	A
+	LD	(CUR_TOK),A
+	RET
+
+LN_IDENT:
+	LD	DE,TOK_BUF
+	LD	B,11
+	LD	(DE),A
+	INC	DE
+LN_ILP:
+	CALL	RAW_GETC
+	CALL	IS_ID_CH
+	JR	NC,LN_IDN
+	LD	C,A
+	LD	A,B
+	OR	A
+	JR	Z,LN_ILP
+	LD	A,C
+	LD	(DE),A
+	INC	DE
+	DEC	B
+	JR	LN_ILP
+LN_IDN:
+	LD	(UNGOT_CH),A
+	XOR	A
+	LD	(DE),A
+	; Check keyword table
+	LD	HL,KW_TABLE
+LN_KWLP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,LN_CHK_MAC
+	PUSH	HL
+	LD	DE,TOK_BUF
+	CALL	STR_CMP_HL_DE
+	POP	HL
+	JR	Z,LN_KW_HIT
+LN_KW_SK:
+	LD	A,(HL)
+	INC	HL
+	OR	A
+	JR	NZ,LN_KW_SK
+	INC	HL			; skip token byte
+	JR	LN_KWLP
+LN_KW_HIT:
+	LD	A,(HL)
+	INC	HL
+	OR	A
+	JR	NZ,LN_KW_HIT
+	LD	A,(HL)
+	LD	(CUR_TOK),A
+	RET
+
+LN_CHK_MAC:
+	LD	HL,TOK_BUF
+	CALL	MAC_FIND
+	JR	C,LN_IS_ID
+	; Macro hit: DE points to value string; parse numeric macro
+	EX	DE,HL
+	LD	A,(HL)
+	CALL	IS_DIGIT
+	JR	NC,LN_MAC_ID
+	CALL	PARSE_NUM_STR
+	LD	(TOK_VAL),HL
+	LD	A,TOK_NUM
+	LD	(CUR_TOK),A
+	RET
+LN_MAC_ID:
+	LD	DE,TOK_BUF
+	LD	B,11
+LN_MCP:
+	LD	A,(HL)
+	LD	(DE),A
+	OR	A
+	JR	Z,LN_IS_ID
+	INC	HL
+	INC	DE
+	DJNZ	LN_MCP
+	XOR	A
+	LD	(DE),A
+LN_IS_ID:
+	LD	A,TOK_IDENT
+	LD	(CUR_TOK),A
+	RET
+
+LN_NUM:
+	LD	DE,NUM_BUF
+	LD	B,14
+	LD	(DE),A
+	INC	DE
+LN_NLP:
+	CALL	RAW_GETC
+	CALL	IS_ID_CH
+	JR	NC,LN_NDN
+	LD	C,A
+	LD	A,B
+	OR	A
+	JR	Z,LN_NLP
+	LD	A,C
+	LD	(DE),A
+	INC	DE
+	DEC	B
+	JR	LN_NLP
+LN_NDN:
+	LD	(UNGOT_CH),A
+	XOR	A
+	LD	(DE),A
+	LD	HL,NUM_BUF
+	CALL	PARSE_NUM_STR
+	LD	(TOK_VAL),HL
+	LD	A,TOK_NUM
+	LD	(CUR_TOK),A
+	RET
+
+PARSE_NUM_STR:
+	; Input: HL = decimal or 0x hex string -> HL = 16-bit value
+	LD	A,(HL)
+	CP	'0'
+	JR	NZ,PNS_DEC
+	INC	HL
+	LD	A,(HL)
+	CP	'x'
+	JR	Z,PNS_HEX
+	CP	'X'
+	JR	Z,PNS_HEX
+	DEC	HL
+PNS_DEC:
+	EX	DE,HL
+	LD	HL,0
+PNS_DLP:
+	LD	A,(DE)
+	CALL	IS_DIGIT
+	RET	NC
+	SUB	'0'
+	PUSH	AF
+	; HL = HL * 10
+	LD	B,H
+	LD	C,L
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,BC
+	ADD	HL,HL
+	POP	AF
+	LD	C,A
+	LD	B,0
+	ADD	HL,BC
+	INC	DE
+	JR	PNS_DLP
+PNS_HEX:
+	INC	HL
+	EX	DE,HL
+	LD	HL,0
+PNS_HLP:
+	LD	A,(DE)
+	CP	'0'
+	RET	C
+	CP	'9'+1
+	JR	C,PNS_HD
+	AND	5FH
+	CP	'A'
+	RET	C
+	CP	'F'+1
+	RET	NC
+	SUB	'A'-10
+	JR	PNS_HA
+PNS_HD:
+	SUB	'0'
+PNS_HA:
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	OR	L
+	LD	L,A
+	INC	DE
+	JR	PNS_HLP
+
+LN_CHAR:
+	CALL	RAW_GETC
+	CP	5CH
+	JR	NZ,LNC_RAW
+	CALL	READ_ESC
+LNC_RAW:
+	LD	L,A
+	LD	H,0
+	LD	(TOK_VAL),HL
+	CALL	RAW_GETC		; consume closing quote
+	LD	A,TOK_NUM
+	LD	(CUR_TOK),A
+	RET
+
+READ_ESC:
+	CALL	RAW_GETC
+	CP	'n'
+	LD	B,10
+	JR	Z,RE_OK
+	CP	'r'
+	LD	B,13
+	JR	Z,RE_OK
+	CP	't'
+	LD	B,9
+	JR	Z,RE_OK
+	CP	'0'
+	LD	B,0
+	JR	Z,RE_OK
+	RET
+RE_OK:
+	LD	A,B
+	RET
+
+LN_STR:
+	; Pool string literal into STR_POOL; TOK_VAL = string ID
+	LD	A,(STR_CNT)
+	CP	MAX_STRS
+	JR	NC,LNS_SKP
+	LD	L,A
+	LD	H,0
+	LD	(TOK_VAL),HL
+	ADD	HL,HL
+	ADD	HL,HL			; * 4
+	LD	DE,STR_ENTS
+	ADD	HL,DE
+	LD	DE,(STR_POOL_POS)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	PUSH	HL			; save len slot ptr
+	LD	BC,0			; BC = len
+LNS_LP:
+	CALL	RAW_GETC
+	OR	A
+	JR	Z,LNS_DN
+	CP	'"'
+	JR	Z,LNS_DN
+	CP	5CH
+	JR	NZ,LNS_ST
+	CALL	READ_ESC
+LNS_ST:
+	PUSH	AF
+	LD	HL,(STR_POOL_POS)
+	LD	DE,STR_POOL_SZ-1
+	OR	A
+	SBC	HL,DE
+	JR	NC,LNS_OV
+	LD	HL,(STR_POOL_POS)
+	LD	DE,STR_POOL
+	ADD	HL,DE
+	POP	AF
+	LD	(HL),A
+	LD	HL,(STR_POOL_POS)
+	INC	HL
+	LD	(STR_POOL_POS),HL
+	INC	BC
+	JR	LNS_LP
+LNS_OV:
+	POP	AF
+	JR	LNS_LP
+LNS_DN:
+	LD	HL,(STR_POOL_POS)
+	LD	DE,STR_POOL
+	ADD	HL,DE
+	LD	(HL),0
+	LD	HL,(STR_POOL_POS)
+	INC	HL
+	LD	(STR_POOL_POS),HL
+	POP	HL
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	LD	A,(STR_CNT)
+	INC	A
+	LD	(STR_CNT),A
+	LD	A,TOK_STR
+	LD	(CUR_TOK),A
+	RET
+LNS_SKP:
+	CALL	RAW_GETC
+	OR	A
+	JR	Z,LNS_SD
+	CP	'"'
+	JR	NZ,LNS_SKP
+LNS_SD:
+	LD	HL,0
+	LD	(TOK_VAL),HL
+	LD	A,TOK_STR
+	LD	(CUR_TOK),A
+	RET
+
+LN_PUNCT:
+	; A holds first punctuation char
+	CP	'('
+	LD	B,TOK_LPAREN
+	JR	Z,LNP_1
+	CP	')'
+	LD	B,TOK_RPAREN
+	JR	Z,LNP_1
+	CP	'{'
+	LD	B,TOK_LBRACE
+	JR	Z,LNP_1
+	CP	'}'
+	LD	B,TOK_RBRACE
+	JR	Z,LNP_1
+	CP	'['
+	LD	B,TOK_LBRACK
+	JR	Z,LNP_1
+	CP	']'
+	LD	B,TOK_RBRACK
+	JR	Z,LNP_1
+	CP	';'
+	LD	B,TOK_SEMI
+	JR	Z,LNP_1
+	CP	','
+	LD	B,TOK_COMMA
+	JR	Z,LNP_1
+	CP	'*'
+	LD	B,TOK_STAR
+	JR	Z,LNP_1
+	CP	'%'
+	LD	B,TOK_PERCENT
+	JR	Z,LNP_1
+	CP	'^'
+	LD	B,TOK_CARET
+	JR	Z,LNP_1
+	CP	'~'
+	LD	B,TOK_TILDE
+	JR	Z,LNP_1
+	JR	LNP_2
+LNP_1:
+	LD	A,B
+	LD	(CUR_TOK),A
+	RET
+
+LNP_2:
+	; 1- or 2-char operators
+	LD	C,A			; C = first char
+	CALL	RAW_GETC
+	LD	B,A			; B = second char
+	LD	A,C
+	CP	'+'
+	JR	NZ,LP2_M
+	LD	A,B
+	CP	'+'
+	LD	D,TOK_INC
+	JP	Z,LNP_D2
+	CP	'='
+	LD	D,TOK_PLUSEQ
+	JP	Z,LNP_D2
+	LD	D,TOK_PLUS
+	JP	LNP_D1
+LP2_M:
+	CP	'-'
+	JR	NZ,LP2_E
+	LD	A,B
+	CP	'-'
+	LD	D,TOK_DEC
+	JP	Z,LNP_D2
+	CP	'='
+	LD	D,TOK_MINUSEQ
+	JP	Z,LNP_D2
+	LD	D,TOK_MINUS
+	JP	LNP_D1
+LP2_E:
+	CP	'='
+	JR	NZ,LP2_B
+	LD	A,B
+	CP	'='
+	LD	D,TOK_EQ
+	JR	Z,LNP_D2
+	LD	D,TOK_ASSIGN
+	JR	LNP_D1
+LP2_B:
+	CP	'!'
+	JR	NZ,LP2_L
+	LD	A,B
+	CP	'='
+	LD	D,TOK_NE
+	JR	Z,LNP_D2
+	LD	D,TOK_BANG
+	JR	LNP_D1
+LP2_L:
+	CP	'<'
+	JR	NZ,LP2_G
+	LD	A,B
+	CP	'='
+	LD	D,TOK_LE
+	JR	Z,LNP_D2
+	CP	'<'
+	LD	D,TOK_SHL
+	JR	Z,LNP_D2
+	LD	D,TOK_LT
+	JR	LNP_D1
+LP2_G:
+	CP	'>'
+	JR	NZ,LP2_A
+	LD	A,B
+	CP	'='
+	LD	D,TOK_GE
+	JR	Z,LNP_D2
+	CP	'>'
+	LD	D,TOK_SHR
+	JR	Z,LNP_D2
+	LD	D,TOK_GT
+	JR	LNP_D1
+LP2_A:
+	CP	'&'
+	JR	NZ,LP2_O
+	LD	A,B
+	CP	'&'
+	LD	D,TOK_LAND
+	JR	Z,LNP_D2
+	LD	D,TOK_AMP
+	JR	LNP_D1
+LP2_O:
+	CP	'|'
+	JR	NZ,LP2_UNK
+	LD	A,B
+	CP	'|'
+	LD	D,TOK_LOR
+	JR	Z,LNP_D2
+	LD	D,TOK_PIPE
+	JR	LNP_D1
+LP2_UNK:
+	LD	A,B
+	LD	(UNGOT_CH),A
+	LD	HL,(CUR_LINE_NO)
+	LD	DE,ERR_BAD_CHAR
+	CALL	ADD_ERROR
+	JP	LEX_NEXT
+LNP_D1:
+	LD	A,B
+	LD	(UNGOT_CH),A
+LNP_D2:
+	LD	A,D
+	LD	(CUR_TOK),A
+	RET
+
+LEX_MATCH:
+	; If CUR_TOK == A, advance and return CY=1, else CY=0; preserves BC, DE
+	PUSH	BC
+	PUSH	DE
+	LD	B,A
+	LD	A,(CUR_TOK)
+	CP	B
+	JR	NZ,LM_NO
+	CALL	LEX_NEXT
+	POP	DE
+	POP	BC
+	SCF
+	RET
+LM_NO:
+	POP	DE
+	POP	BC
+	OR	A
+	RET
+
+LEX_EXPECT:
+	; Require CUR_TOK == A else log syntax error
+	CALL	LEX_MATCH
+	RET	C
+	LD	HL,(CUR_LINE_NO)
+	LD	DE,ERR_SYNTAX
+	JP	ADD_ERROR
+
+;==============================================================================
+; Symbol Tables (Global/Func/Builtin & Local/Param)
+; Entry layout (16 bytes): [0..11]=NUL name, [12]=kind, [13]=flags, [14..15]=aux
+;==============================================================================
+GSYM_FIND:
+	; Input: HL = name -> CY=0 found (DE -> entry), CY=1 not found
+	LD	A,(GSYM_CNT)
+	OR	A
+	JR	Z,GF_NO
+	LD	B,A
+	LD	DE,GSYM_TBL
+GF_LP:
+	PUSH	BC
+	PUSH	HL
+	PUSH	DE
+	CALL	STR_CMP_HL_DE
+	POP	DE
+	POP	HL
+	POP	BC
+	JR	Z,GF_OK
+	PUSH	HL
+	LD	HL,SYM_ESIZE
+	ADD	HL,DE
+	EX	DE,HL
+	POP	HL
+	DJNZ	GF_LP
+GF_NO:
+	SCF
+	RET
+GF_OK:
+	OR	A
+	RET
+
+GSYM_ADD:
+	; Input: HL = name, B = kind, C = flags, DE = aux -> DE -> entry
+	PUSH	BC
+	PUSH	DE
+	CALL	GSYM_FIND
+	JR	C,GA_NEW
+	POP	HL			; discard aux
+	POP	BC			; discard kind/flags
+	RET
+GA_NEW:
+	LD	A,(GSYM_CNT)
+	CP	MAX_GSYMS
+	JR	C,GA_FIT
+	POP	DE
+	POP	BC
+	LD	HL,(CUR_LINE_NO)
+	LD	DE,ERR_SYM_FULL
+	CALL	ADD_ERROR
+	LD	DE,GSYM_TBL
+	RET
+GA_FIT:
+	PUSH	HL			; save name ptr
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL			; * 16
+	LD	DE,GSYM_TBL
+	ADD	HL,DE
+	EX	DE,HL			; DE -> new slot
+	POP	HL			; HL = name ptr
+	PUSH	DE
+	LD	B,11
+GA_CN:
+	LD	A,(HL)
+	LD	(DE),A
+	OR	A
+	JR	Z,GA_CND
+	INC	HL
+	INC	DE
+	DJNZ	GA_CN
+	XOR	A
+	LD	(DE),A
+GA_CND:
+	POP	HL			; HL -> slot
+	LD	DE,12
+	ADD	HL,DE
+	POP	DE			; DE = aux
+	POP	BC			; B = kind, C = flags
+	LD	(HL),B
+	INC	HL
+	LD	(HL),C
+	INC	HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	LD	DE,-15
+	ADD	HL,DE
+	EX	DE,HL			; DE -> slot start
+	LD	A,(GSYM_CNT)
+	INC	A
+	LD	(GSYM_CNT),A
+	RET
+
+LSYM_FIND:
+	; Input: HL = name -> CY=0 found (DE -> entry), CY=1 not found
+	LD	A,(LSYM_CNT)
+	OR	A
+	JR	Z,LF_NO
+	LD	B,A
+	LD	DE,LSYM_TBL
+LF_LP:
+	PUSH	BC
+	PUSH	HL
+	PUSH	DE
+	CALL	STR_CMP_HL_DE
+	POP	DE
+	POP	HL
+	POP	BC
+	JR	Z,LF_OK
+	PUSH	HL
+	LD	HL,SYM_ESIZE
+	ADD	HL,DE
+	EX	DE,HL
+	POP	HL
+	DJNZ	LF_LP
+LF_NO:
+	SCF
+	RET
+LF_OK:
+	OR	A
+	RET
+
+LSYM_ADD:
+	; Input: HL = name, B = kind, C = flags, DE = IX offset -> DE -> slot
+	PUSH	BC
+	PUSH	DE
+	LD	A,(LSYM_CNT)
+	CP	MAX_LSYMS
+	JR	C,LA_FIT
+	POP	DE
+	POP	BC
+	LD	HL,(CUR_LINE_NO)
+	LD	DE,ERR_SYM_FULL
+	CALL	ADD_ERROR
+	LD	DE,LSYM_TBL
+	RET
+LA_FIT:
+	PUSH	HL
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	LD	DE,LSYM_TBL
+	ADD	HL,DE
+	EX	DE,HL
+	POP	HL
+	PUSH	DE
+	LD	B,11
+LA_CN:
+	LD	A,(HL)
+	LD	(DE),A
+	OR	A
+	JR	Z,LA_CND
+	INC	HL
+	INC	DE
+	DJNZ	LA_CN
+	XOR	A
+	LD	(DE),A
+LA_CND:
+	POP	HL
+	LD	DE,12
+	ADD	HL,DE
+	POP	DE
+	POP	BC
+	LD	(HL),B
+	INC	HL
+	LD	(HL),C
+	INC	HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	LD	DE,-15
+	ADD	HL,DE
+	EX	DE,HL
+	LD	A,(LSYM_CNT)
+	INC	A
+	LD	(LSYM_CNT),A
+	RET
+
+REG_BUILTINS:
+	; Register putchar, puts, getchar, print_int, print_uint, print_hex,
+	; bdos, inp, outp with RT2 bitmask in aux
+	LD	HL,BUILTIN_TBL
+RB_LP:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	PUSH	HL
+	; Advance past NUL to get RT2 mask byte
+RB_SK:
+	LD	A,(HL)
+	INC	HL
+	OR	A
+	JR	NZ,RB_SK
+	LD	E,(HL)			; E = RT2 bitmask
+	LD	D,0
+	INC	HL
+	EX	(SP),HL			; stack=next entry, HL=name
+	LD	B,SK_BUILTIN
+	LD	C,0
+	CALL	GSYM_ADD
+	POP	HL
+	JR	RB_LP
+
+;==============================================================================
+; Z80 Codegen & Compact Runtime Blob Expander
+;==============================================================================
+NEW_LBL:
+	LD	HL,(NEXT_LBL)
+	INC	HL
+	LD	(NEXT_LBL),HL
+	RET
+
+EMIT_LBL:
+	; Input: HL = label ID -> "_L<id>:\n"
+	PUSH	HL
+	LD	HL,STR_L_PFX
+	CALL	EMIT_STR
+	POP	HL
+	CALL	EMIT_UDEC
+	LD	A,':'
+	CALL	EMIT_CH
+	JP	EMIT_NL
+
+EMIT_JP:
+	; Input: HL = label ID -> "\tJP\t_L<id>\n"
+	PUSH	HL
+	LD	HL,STR_OP_JP
+	CALL	EMIT_STR
+	POP	HL
+	CALL	EMIT_UDEC
+	JP	EMIT_NL
+
+EMIT_JP_CC:
+	; Input: DE = cc str ("Z"/"NZ"/"C"/"NC"), HL = label ID
+	PUSH	HL
+	PUSH	DE
+	LD	HL,STR_OP_JPC
+	CALL	EMIT_STR
+	POP	HL
+	CALL	EMIT_STR
+	LD	HL,STR_COM_L
+	CALL	EMIT_STR
+	POP	HL
+	CALL	EMIT_UDEC
+	JP	EMIT_NL
+
+EMIT_LD_HL_N:
+	; Input: HL = 16-bit constant
+	PUSH	HL
+	LD	HL,STR_LD_HL
+	CALL	EMIT_STR
+	POP	HL
+	CALL	EMIT_HEX4
+	JP	EMIT_NL
+
+EMIT_IX_DISP:
+	; Input: HL = signed offset -> "(IX+n)" or "(IX-n)"
+	PUSH	HL
+	LD	HL,STR_IX_OPEN
+	CALL	EMIT_STR
+	POP	HL
+	BIT	7,H
+	JR	NZ,EID_NEG
+	LD	A,'+'
+	CALL	EMIT_CH
+EID_NEG:
+	CALL	EMIT_SDEC
+	LD	A,')'
+	JP	EMIT_CH
+
+EMIT_LOAD_LV:
+	; Load current LVal (LV_KIND, LV_FLAGS, LV_OFF, LV_NAME) into HL
+	LD	A,(LV_KIND)
+	OR	A
+	RET	Z
+	CP	1			; LV_GLOBAL
+	JR	Z,ELL_G
+	CP	2			; LV_LOCAL
+	JR	Z,ELL_L
+	; LV_INDIRECT: HL holds address
+	LD	A,(LV_FLAGS)
+	AND	TF_CHAR
+	JR	Z,ELL_I16
+	LD	HL,STR_IND_L8
+	CALL	EMIT_STR
+	LD	A,(LV_FLAGS)
+	AND	TF_UNSIG
+	JR	NZ,ELL_Z8
+	LD	HL,STR_SEXT_L
+	JP	EMIT_STR
+ELL_Z8:
+	LD	HL,STR_ZEXT_L
+	JP	EMIT_STR
+ELL_I16:
+	LD	HL,STR_IND_L16
+	JP	EMIT_STR
+
+ELL_G:
+	LD	A,(LV_FLAGS)
+	AND	TF_ARR
+	JR	NZ,ELL_GA
+	LD	A,(LV_FLAGS)
+	AND	TF_CHAR
+	JR	NZ,ELL_G8
+	LD	HL,STR_LD_HL_G
+	CALL	EMIT_STR
+	LD	HL,LV_NAME
+	CALL	EMIT_STR
+	LD	HL,STR_RPAR_NL
+	JP	EMIT_STR
+ELL_GA:
+	LD	HL,STR_LD_HL_GA
+	CALL	EMIT_STR
+	LD	HL,LV_NAME
+	CALL	EMIT_STR
+	JP	EMIT_NL
+ELL_G8:
+	LD	HL,STR_LD_A_G
+	CALL	EMIT_STR
+	LD	HL,LV_NAME
+	CALL	EMIT_STR
+	LD	HL,STR_RPAR_NL
+	CALL	EMIT_STR
+	LD	HL,STR_LD_L_A
+	CALL	EMIT_STR
+	LD	A,(LV_FLAGS)
+	AND	TF_UNSIG
+	JR	NZ,ELL_Z8
+	LD	HL,STR_SEXT_L
+	JP	EMIT_STR
+
+ELL_L:
+	LD	A,(LV_FLAGS)
+	AND	TF_ARR
+	JR	NZ,ELL_LA
+	LD	HL,STR_LD_L_IX
+	CALL	EMIT_STR
+	LD	HL,(LV_OFF)
+	CALL	EMIT_IX_DISP
+	CALL	EMIT_NL
+	LD	A,(LV_FLAGS)
+	AND	TF_CHAR
+	JR	Z,ELL_L16
+	LD	A,(LV_FLAGS)
+	AND	TF_UNSIG
+	JP	NZ,ELL_Z8
+	LD	HL,STR_SEXT_L
+	JP	EMIT_STR
+ELL_L16:
+	LD	HL,STR_LD_H_IX
+	CALL	EMIT_STR
+	LD	HL,(LV_OFF)
+	INC	HL
+	CALL	EMIT_IX_DISP
+	JP	EMIT_NL
+ELL_LA:
+	LD	HL,STR_LOC_ADDR
+	CALL	EMIT_STR
+	LD	HL,(LV_OFF)
+	CALL	EMIT_HEX4
+	LD	HL,STR_ADD_HLDE
+	JP	EMIT_STR
+
+EMIT_STORE_LV:
+	; Store HL into saved LVal (LV_KIND, LV_FLAGS, LV_OFF, LV_NAME)
+	LD	A,(LV_KIND)
+	CP	1
+	JR	Z,ESL_G
+	CP	2
+	JR	Z,ESL_L
+	; LV_INDIRECT: address is on stack
+	LD	HL,STR_POP_DE
+	CALL	EMIT_STR
+	LD	A,(LV_FLAGS)
+	AND	TF_CHAR
+	JR	Z,ESL_I16
+	LD	HL,STR_IND_S8
+	JP	EMIT_STR
+ESL_I16:
+	LD	HL,STR_IND_S16
+	JP	EMIT_STR
+ESL_G:
+	LD	A,(LV_FLAGS)
+	AND	TF_CHAR
+	JR	NZ,ESL_G8
+	LD	HL,STR_ST_G_HL
+	CALL	EMIT_STR
+	LD	HL,LV_NAME
+	CALL	EMIT_STR
+	LD	HL,STR_ST_G_END
+	JP	EMIT_STR
+ESL_G8:
+	LD	HL,STR_ST_G8_A
+	CALL	EMIT_STR
+	LD	HL,LV_NAME
+	CALL	EMIT_STR
+	LD	HL,STR_ST_G8_END
+	JP	EMIT_STR
+ESL_L:
+	LD	HL,STR_ST_IX
+	CALL	EMIT_STR
+	LD	HL,(LV_OFF)
+	CALL	EMIT_IX_DISP
+	LD	HL,STR_COM_L_NL
+	CALL	EMIT_STR
+	LD	A,(LV_FLAGS)
+	AND	TF_CHAR
+	RET	NZ
+	LD	HL,STR_ST_IX
+	CALL	EMIT_STR
+	LD	HL,(LV_OFF)
+	INC	HL
+	CALL	EMIT_IX_DISP
+	LD	HL,STR_COM_H_NL
+	JP	EMIT_STR
+
+; Clean '~' token expander using E for token char
+EMIT_CBLOB:
+ECB_LP:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	INC	HL
+	CP	'~'
+	JR	NZ,ECB_CH
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	INC	HL
+	LD	E,A
+	PUSH	HL
+	LD	HL,BLOB_TOK_TBL
+ECB_F:
+	LD	A,(HL)
+	OR	A
+	JR	Z,ECB_NF
+	INC	HL
+	CP	E
+	JR	Z,ECB_DO
+ECB_SK:
+	LD	A,(HL)
+	INC	HL
+	OR	A
+	JR	NZ,ECB_SK
+	JR	ECB_F
+ECB_DO:
+	CALL	EMIT_STR
+ECB_NF:
+	POP	HL
+	JR	ECB_LP
+ECB_CH:
+	CALL	EMIT_CH
+	JR	ECB_LP
+
+EMIT_PROLOGUE:
+	LD	HL,BLOB_HDR1
+	CALL	EMIT_CBLOB
+	LD	A,(CFG_STACK)
+	OR	A
+	JR	NZ,EP_BDOS
+	LD	HL,BLOB_HDR_CCP
+	JP	EMIT_CBLOB
+EP_BDOS:
+	LD	HL,BLOB_HDR_TPA
+	JP	EMIT_CBLOB
+
+EMIT_EPILOGUE:
+	; Propagate runtime dependencies
+	LD	A,(RT_USED1)
+	BIT	2,A			; RT_SDIV16 -> RT_UDIV16
+	JR	Z,EE_D1
+	OR	RT_UDIV16
+	LD	(RT_USED1),A
+EE_D1:
+	LD	A,(RT_USED2)
+	AND	RT2_PUTS | RT2_PINT | RT2_PUINT | RT2_PHEX
+	JR	Z,EE_D2
+	LD	A,(RT_USED2)
+	OR	RT2_PUTC
+	LD	(RT_USED2),A
+EE_D2:
+	LD	A,(RT_USED2)
+	AND	RT2_PINT | RT2_PUINT
+	JR	Z,EE_RT
+	LD	A,(RT_USED1)
+	OR	RT_UDIV16
+	LD	(RT_USED1),A
+
+EE_RT:
+	; Emit used 16-bit math helpers
+	LD	A,(RT_USED1)
+	AND	RT_MUL16
+	JR	Z,EE_N_MUL
+	LD	A,(CFG_CPU)
+	OR	A
+	LD	HL,BLOB_MUL_Z80
+	JR	Z,EE_DO_MUL
+	LD	HL,BLOB_MUL_Z180
+EE_DO_MUL:
+	CALL	EMIT_CBLOB
+EE_N_MUL:
+	LD	A,(RT_USED1)
+	AND	RT_UDIV16
+	LD	HL,BLOB_UDIV16
+	CALL	NZ,EMIT_CBLOB
+	LD	A,(RT_USED1)
+	AND	RT_SDIV16
+	LD	HL,BLOB_SDIV16
+	CALL	NZ,EMIT_CBLOB
+	LD	A,(RT_USED1)
+	AND	RT_SHL16
+	LD	HL,BLOB_SHL16
+	CALL	NZ,EMIT_CBLOB
+	LD	A,(RT_USED1)
+	AND	RT_LSR16
+	LD	HL,BLOB_LSR16
+	CALL	NZ,EMIT_CBLOB
+	LD	A,(RT_USED1)
+	AND	RT_ASR16
+	LD	HL,BLOB_ASR16
+	CALL	NZ,EMIT_CBLOB
+	LD	A,(RT_USED1)
+	AND	RT_UCMP
+	LD	HL,BLOB_UCMP
+	CALL	NZ,EMIT_CBLOB
+	LD	A,(RT_USED1)
+	AND	RT_SCMP
+	LD	HL,BLOB_SCMP
+	CALL	NZ,EMIT_CBLOB
+
+	; Emit used I/O & CP/M built-ins
+	LD	A,(RT_USED2)
+	AND	RT2_PUTC
+	LD	HL,BLOB_PUTC
+	CALL	NZ,EMIT_CBLOB
+	LD	A,(RT_USED2)
+	AND	RT2_PUTS
+	LD	HL,BLOB_PUTS
+	CALL	NZ,EMIT_CBLOB
+	LD	A,(RT_USED2)
+	AND	RT2_GETC
+	LD	HL,BLOB_GETC
+	CALL	NZ,EMIT_CBLOB
+	LD	A,(RT_USED2)
+	AND	RT2_PINT
+	LD	HL,BLOB_PINT
+	CALL	NZ,EMIT_CBLOB
+	LD	A,(RT_USED2)
+	AND	RT2_PINT | RT2_PUINT
+	LD	HL,BLOB_PUINT
+	CALL	NZ,EMIT_CBLOB
+	LD	A,(RT_USED2)
+	AND	RT2_PHEX
+	LD	HL,BLOB_PHEX
+	CALL	NZ,EMIT_CBLOB
+	LD	A,(RT_USED2)
+	AND	RT2_BDOS
+	LD	HL,BLOB_BDOS
+	CALL	NZ,EMIT_CBLOB
+	LD	A,(RT_USED2)
+	AND	RT2_IO
+	LD	HL,BLOB_IO
+	CALL	NZ,EMIT_CBLOB
+
+	; Emit string literal pool
+	CALL	EMIT_STR_POOL
+
+	; Emit globals & _CZ_SAVED_SP
+	LD	HL,STR_GLOB_HDR
+	CALL	EMIT_STR
+	LD	A,(GSYM_CNT)
+	OR	A
+	RET	Z
+	LD	B,A
+	LD	HL,GSYM_TBL
+EE_GLP:
+	PUSH	BC
+	PUSH	HL
+	LD	DE,12
+	ADD	HL,DE
+	LD	A,(HL)
+	CP	SK_GLOBAL
+	JR	NZ,EE_GNXT
+	INC	HL
+	LD	C,(HL)			; C = flags
+	BIT	4,C			; TF_DEF
+	JR	Z,EE_GNXT
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = aux (len or init val)
+	POP	HL
+	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	LD	DE,STR_G_PFX
+	EX	DE,HL
+	CALL	EMIT_STR
+	EX	DE,HL
+	CALL	EMIT_STR
+	LD	A,':'
+	CALL	EMIT_CH
+	CALL	EMIT_NL
+	POP	BC
+	POP	DE
+	LD	A,C
+	AND	TF_ARR
+	JR	NZ,EE_GARR
+	LD	A,C
+	AND	TF_CHAR
+	JR	NZ,EE_G8
+	LD	HL,STR_DW
+	CALL	EMIT_STR
+	EX	DE,HL
+	CALL	EMIT_HEX4
+	CALL	EMIT_NL
+	JR	EE_GNXT
+EE_G8:
+	LD	HL,STR_DB
+	CALL	EMIT_STR
+	LD	L,E
+	LD	H,0
+	CALL	EMIT_UDEC
+	CALL	EMIT_NL
+	JR	EE_GNXT
+EE_GARR:
+	LD	HL,STR_DS
+	CALL	EMIT_STR
+	EX	DE,HL
+	LD	A,C
+	AND	TF_CHAR
+	JR	NZ,EE_GA1
+	ADD	HL,HL			; int array = len * 2
+EE_GA1:
+	CALL	EMIT_UDEC
+	LD	HL,STR_DS_Z
+	CALL	EMIT_STR
+EE_GNXT:
+	POP	HL
+	LD	DE,SYM_ESIZE
+	ADD	HL,DE
+	POP	BC
+	DJNZ	EE_GLP
+	RET
+
+EMIT_STR_POOL:
+	LD	A,(STR_CNT)
+	OR	A
+	RET	Z
+	LD	B,A
+	LD	C,0			; string index
+	LD	HL,STR_ENTS
+ESP_LP:
+	PUSH	BC
+	PUSH	HL
+	; Emit "_S<idx>:\n"
+	LD	HL,STR_S_PFX
+	CALL	EMIT_STR
+	LD	L,C
+	LD	H,0
+	CALL	EMIT_UDEC
+	LD	A,':'
+	CALL	EMIT_CH
+	CALL	EMIT_NL
+	POP	HL
+	PUSH	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = pool_off
+	INC	HL
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)			; BC = len
+	LD	HL,STR_POOL
+	ADD	HL,DE			; HL -> bytes
+	LD	A,B
+	OR	C
+	JR	Z,ESP_ZERO
+	LD	E,0			; column counter (0..7)
+ESP_BLP:
+	LD	A,E
+	AND	7
+	JR	NZ,ESP_COM
+	LD	A,E
+	OR	A
+	CALL	NZ,EMIT_NL
+	PUSH	HL
+	LD	HL,STR_DB
+	CALL	EMIT_STR
+	POP	HL
+	JR	ESP_VAL
+ESP_COM:
+	PUSH	HL
+	LD	HL,STR_COM_SP
+	CALL	EMIT_STR
+	POP	HL
+ESP_VAL:
+	LD	A,(HL)
+	INC	HL
+	PUSH	HL
+	LD	L,A
+	LD	H,0
+	CALL	EMIT_UDEC
+	POP	HL
+	INC	E
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,ESP_BLP
+	CALL	EMIT_NL
+ESP_ZERO:
+	LD	HL,STR_DB_ZERO
+	CALL	EMIT_STR
+	POP	HL
+	LD	DE,4
+	ADD	HL,DE
+	POP	BC
+	INC	C
+	DJNZ	ESP_LP
+	RET
+
+;==============================================================================
+; Recursive-Descent C89-Subset Expression Parser & Z80 Codegen
+; Value always produced in HL; EXPR_FLAGS tracks unsigned/char/ptr bits
+;==============================================================================
+IS_TYPE_TOK:
+	; Returns CY=1 if CUR_TOK starts a type specifier
+	LD	A,(CUR_TOK)
+	CP	TOK_INT
+	JR	C,ITT_NO
+	CP	TOK_CONST+1
+	JR	C,ITT_YES
+ITT_NO:
+	OR	A
+	RET
+ITT_YES:
+	SCF
+	RET
+
+PARSE_TYPE_SPEC:
+	; Consumes type qualifiers/specifiers -> returns A = type flags
+	LD	C,0
+PTS_LP:
+	LD	A,(CUR_TOK)
+	CP	TOK_CHAR
+	JR	NZ,PTS_U
+	LD	A,C
+	OR	TF_CHAR
+	LD	C,A
+	JR	PTS_N
+PTS_U:
+	CP	TOK_UNSIG
+	JR	NZ,PTS_O
+	LD	A,C
+	OR	TF_UNSIG
+	LD	C,A
+	JR	PTS_N
+PTS_O:
+	CP	TOK_INT
+	JR	Z,PTS_N
+	CP	TOK_VOID
+	JR	Z,PTS_N
+	CP	TOK_SHORT
+	JR	Z,PTS_N
+	CP	TOK_STATIC
+	JR	Z,PTS_N
+	CP	TOK_EXTERN
+	JR	Z,PTS_N
+	CP	TOK_CONST
+	JR	NZ,PTS_P
+PTS_N:
+	PUSH	BC
+	CALL	LEX_NEXT
+	POP	BC
+	JR	PTS_LP
+PTS_P:
+	; Consume pointer stars '*'
+	LD	A,(CUR_TOK)
+	CP	TOK_STAR
+	JR	NZ,PTS_DN
+	LD	A,C
+	OR	TF_PTR | TF_UNSIG
+	LD	C,A
+	PUSH	BC
+	CALL	LEX_NEXT
+	POP	BC
+	JR	PTS_P
+PTS_DN:
+	LD	A,C
+	RET
+
+; Save/Restore active LVal (16 bytes: kind, flags, off(2), name(12)) on stack
+; Used only in PARSE_ASSIGN when LHS is saved across RHS evaluation
+PUSH_LV_SAV:
+	; Copies LV_KIND..LV_NAME+11 into LV_SAV_BUF (or stack)
+	; Wait: assignments can nest; push 8 words onto Z80 stack via caller!
+	RET
+
+PARSE_PRIMARY:
+	; Output: sets LV_KIND (0=rval in HL, 1=glob, 2=loc, 3=ind) & EXPR_FLG
+	XOR	A
+	LD	(LV_KIND),A
+	LD	(LV_FLAGS),A
+	LD	(EXPR_FLG),A
+	LD	A,(CUR_TOK)
+	CP	TOK_NUM
+	JR	Z,PP_NUM
+	CP	TOK_STR
+	JR	Z,PP_STR
+	CP	TOK_LPAREN
+	JR	Z,PP_PAR
+	CP	TOK_IDENT
+	JR	Z,PP_ID
+	LD	HL,(CUR_LINE_NO)
+	LD	DE,ERR_EXPR
+	CALL	ADD_ERROR
+	LD	HL,0
+	CALL	EMIT_LD_HL_N
+	JP	LEX_NEXT
+
+PP_NUM:
+	LD	HL,(TOK_VAL)
+	CALL	EMIT_LD_HL_N
+	JP	LEX_NEXT
+
+PP_STR:
+	LD	HL,STR_LD_HL_S
+	CALL	EMIT_STR
+	LD	HL,(TOK_VAL)
+	CALL	EMIT_UDEC
+	CALL	EMIT_NL
+	LD	A,TF_PTR | TF_CHAR | TF_UNSIG
+	LD	(EXPR_FLG),A
+	JP	LEX_NEXT
+
+PP_PAR:
+	CALL	LEX_NEXT
+	CALL	PARSE_EXPR
+	LD	A,TOK_RPAREN
+	CALL	LEX_EXPECT
+	XOR	A
+	LD	(LV_KIND),A
+	RET
+
+PP_ID:
+	; Copy TOK_BUF -> ID_TMP, advance lexer
+	LD	HL,TOK_BUF
+	LD	DE,ID_TMP
+	LD	BC,12
+	LDIR
+	CALL	LEX_NEXT
+	; Check function call '('
+	LD	A,(CUR_TOK)
+	CP	TOK_LPAREN
+	JP	Z,PP_CALL
+
+	; Look up local/param first
+	LD	HL,ID_TMP
+	CALL	LSYM_FIND
+	JR	C,PP_CHK_G
+	; Local/param found: DE -> entry
+	LD	HL,13
+	ADD	HL,DE
+	LD	A,(HL)			; flags
+	LD	(LV_FLAGS),A
+	LD	(EXPR_FLG),A
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	(LV_OFF),DE
+	LD	A,2			; LV_LOCAL
+	LD	(LV_KIND),A
+	RET
+
+PP_CHK_G:
+	LD	HL,ID_TMP
+	CALL	GSYM_FIND
+	JR	C,PP_UNDEF
+	LD	HL,13
+	ADD	HL,DE
+	LD	A,(HL)
+	LD	(LV_FLAGS),A
+	LD	(EXPR_FLG),A
+	LD	HL,ID_TMP
+	LD	DE,LV_NAME
+	LD	BC,12
+	LDIR
+	LD	A,1			; LV_GLOBAL
+	LD	(LV_KIND),A
+	RET
+
+PP_UNDEF:
+	LD	HL,(CUR_LINE_NO)
+	LD	DE,ERR_UNDEF
+	CALL	ADD_ERROR
+	LD	HL,0
+	JP	EMIT_LD_HL_N
+
+PP_CALL:
+	; Save function name (12 bytes) on stack for nested calls f(g(1),h(2))!
+	LD	HL,(ID_TMP+0)
+	PUSH	HL
+	LD	HL,(ID_TMP+2)
+	PUSH	HL
+	LD	HL,(ID_TMP+4)
+	PUSH	HL
+	LD	HL,(ID_TMP+6)
+	PUSH	HL
+	LD	HL,(ID_TMP+8)
+	PUSH	HL
+	LD	HL,(ID_TMP+10)
+	PUSH	HL
+	CALL	LEX_NEXT		; consume '('
+	LD	B,0			; B = arg count
+	LD	A,(CUR_TOK)
+	CP	TOK_RPAREN
+	JR	Z,PPC_END_ARGS
+PPC_ALP:
+	PUSH	BC
+	CALL	PARSE_ASSIGN
+	LD	HL,STR_PUSH_HL
+	CALL	EMIT_STR
+	POP	BC
+	INC	B
+	LD	A,TOK_COMMA
+	CALL	LEX_MATCH
+	JR	C,PPC_ALP
+PPC_END_ARGS:
+	PUSH	BC
+	LD	A,TOK_RPAREN
+	CALL	LEX_EXPECT
+	POP	BC
+	; Restore function name into ID_TMP
+	POP	HL
+	LD	(ID_TMP+10),HL
+	POP	HL
+	LD	(ID_TMP+8),HL
+	POP	HL
+	LD	(ID_TMP+6),HL
+	POP	HL
+	LD	(ID_TMP+4),HL
+	POP	HL
+	LD	(ID_TMP+2),HL
+	POP	HL
+	LD	(ID_TMP+0),HL
+
+	; Check if builtin to set RT_USED2 bit
+	PUSH	BC
+	LD	HL,ID_TMP
+	CALL	GSYM_FIND
+	JR	C,PPC_EMIT
+	LD	HL,12
+	ADD	HL,DE
+	LD	A,(HL)
+	CP	SK_BUILTIN
+	JR	NZ,PPC_EMIT
+	INC	HL
+	INC	HL
+	LD	A,(HL)			; RT2 bitmask
+	LD	HL,RT_USED2
+	OR	(HL)
+	LD	(HL),A
+PPC_EMIT:
+	LD	HL,STR_CALL_FN
+	CALL	EMIT_STR
+	LD	HL,ID_TMP
+	CALL	EMIT_STR
+	CALL	EMIT_NL
+	POP	BC
+	; Clean caller stack: B args * 2 bytes
+	LD	A,B
+	OR	A
+	JR	Z,PPC_DN
+	CP	3
+	JR	NC,PPC_ADJ
+PPC_PLP:
+	PUSH	BC
+	LD	HL,STR_POP_BC
+	CALL	EMIT_STR
+	POP	BC
+	DJNZ	PPC_PLP
+	JR	PPC_DN
+PPC_ADJ:
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL
+	PUSH	HL
+	LD	HL,STR_EX_DEHL
+	CALL	EMIT_STR
+	POP	HL
+	CALL	EMIT_LD_HL_N
+	LD	HL,STR_ADD_SP
+	CALL	EMIT_STR
+PPC_DN:
+	XOR	A
+	LD	(LV_KIND),A
+	LD	(EXPR_FLG),A
+	RET
+
+PARSE_POSTFIX:
+	CALL	PARSE_PRIMARY
+PPF_LP:
+	LD	A,(CUR_TOK)
+	CP	TOK_LBRACK
+	JR	Z,PPF_IDX
+	CP	TOK_INC
+	JR	Z,PPF_INCDEC
+	CP	TOK_DEC
+	JR	Z,PPF_INCDEC
+	RET
+
+PPF_IDX:
+	; Array / pointer indexing: base[idx]
+	CALL	EMIT_LOAD_LV
+	LD	A,(LV_FLAGS)
+	PUSH	AF			; save base flags
+	LD	HL,STR_PUSH_HL
+	CALL	EMIT_STR
+	CALL	LEX_NEXT		; consume '['
+	CALL	PARSE_EXPR
+	LD	A,TOK_RBRACK
+	CALL	LEX_EXPECT
+	POP	AF			; A = base flags
+	LD	B,A
+	AND	TF_CHAR
+	JR	NZ,PPF_I1
+	; 16-bit element -> scale index by 2
+	LD	HL,STR_ADD_HLHL
+	CALL	EMIT_STR
+PPF_I1:
+	LD	HL,STR_POP_ADD
+	CALL	EMIT_STR
+	LD	A,B
+	AND	TF_CHAR | TF_UNSIG
+	LD	(LV_FLAGS),A
+	LD	(EXPR_FLG),A
+	LD	A,3			; LV_INDIRECT
+	LD	(LV_KIND),A
+	JR	PPF_LP
+
+PPF_INCDEC:
+	; Post-increment / post-decrement (returns old value in HL)
+	LD	B,A			; TOK_INC or TOK_DEC
+	PUSH	BC
+	CALL	LEX_NEXT
+	POP	BC
+	LD	A,(LV_KIND)
+	CP	3
+	JR	NZ,PPF_ID_NI
+	; Indirect: save addr, load old val, stack=[addr, old_val]
+	PUSH	BC
+	LD	HL,STR_PUSH_HL
+	CALL	EMIT_STR
+	CALL	EMIT_LOAD_LV
+	LD	HL,STR_POP_DE
+	CALL	EMIT_STR
+	LD	HL,STR_PUSH_HL
+	CALL	EMIT_STR
+	LD	HL,STR_PUSH_DE
+	CALL	EMIT_STR
+	POP	BC
+	JR	PPF_ID_GO
+PPF_ID_NI:
+	PUSH	BC
+	CALL	EMIT_LOAD_LV
+	LD	HL,STR_PUSH_HL		; save old value
+	CALL	EMIT_STR
+	POP	BC
+PPF_ID_GO:
+	LD	A,B
+	CP	TOK_INC
+	LD	HL,STR_INC_HL
+	JR	Z,PPF_ID_OP
+	LD	HL,STR_DEC_HL
+PPF_ID_OP:
+	CALL	EMIT_STR
+	CALL	EMIT_STORE_LV
+	LD	HL,STR_POP_HL		; restore old value
+	CALL	EMIT_STR
+	XOR	A
+	LD	(LV_KIND),A
+	RET
+
+PARSE_UNARY:
+	LD	A,(CUR_TOK)
+	CP	TOK_MINUS
+	JR	Z,PU_NEG
+	CP	TOK_TILDE
+	JR	Z,PU_NOT
+	CP	TOK_BANG
+	JR	Z,PU_LNOT
+	CP	TOK_STAR
+	JR	Z,PU_DEREF
+	CP	TOK_AMP
+	JR	Z,PU_ADDR
+	CP	TOK_INC
+	JP	Z,PU_PRE
+	CP	TOK_DEC
+	JP	Z,PU_PRE
+	JP	PARSE_POSTFIX
+
+PU_NEG:
+	CALL	LEX_NEXT
+	CALL	PARSE_UNARY
+	CALL	EMIT_LOAD_LV
+	LD	HL,STR_NEG_HL
+	CALL	EMIT_STR
+	XOR	A
+	LD	(LV_KIND),A
+	RET
+
+PU_NOT:
+	CALL	LEX_NEXT
+	CALL	PARSE_UNARY
+	CALL	EMIT_LOAD_LV
+	LD	HL,STR_CPL_HL
+	CALL	EMIT_STR
+	XOR	A
+	LD	(LV_KIND),A
+	RET
+
+PU_LNOT:
+	CALL	LEX_NEXT
+	CALL	PARSE_UNARY
+	CALL	EMIT_LOAD_LV
+	CALL	NEW_LBL
+	PUSH	HL
+	LD	HL,STR_TST_HL
+	CALL	EMIT_STR
+	LD	HL,STR_LD_HL0
+	CALL	EMIT_STR
+	POP	HL
+	PUSH	HL
+	LD	DE,STR_CC_NZ
+	CALL	EMIT_JP_CC
+	LD	HL,STR_INC_HL
+	CALL	EMIT_STR
+	POP	HL
+	CALL	EMIT_LBL
+	XOR	A
+	LD	(LV_KIND),A
+	RET
+
+PU_DEREF:
+	CALL	LEX_NEXT
+	CALL	PARSE_UNARY
+	CALL	EMIT_LOAD_LV
+	LD	A,(EXPR_FLG)
+	AND	TF_CHAR | TF_UNSIG
+	LD	(LV_FLAGS),A
+	LD	(EXPR_FLG),A
+	LD	A,3			; LV_INDIRECT
+	LD	(LV_KIND),A
+	RET
+
+PU_ADDR:
+	CALL	LEX_NEXT
+	CALL	PARSE_UNARY
+	LD	A,(LV_KIND)
+	CP	1
+	JR	Z,PUA_G
+	CP	2
+	JR	Z,PUA_L
+	JR	PUA_DN
+PUA_G:
+	LD	HL,STR_LD_HL_GA
+	CALL	EMIT_STR
+	LD	HL,LV_NAME
+	CALL	EMIT_STR
+	CALL	EMIT_NL
+	JR	PUA_DN
+PUA_L:
+	LD	HL,STR_LOC_ADDR
+	CALL	EMIT_STR
+	LD	HL,(LV_OFF)
+	CALL	EMIT_HEX4
+	LD	HL,STR_ADD_HLDE
+	CALL	EMIT_STR
+PUA_DN:
+	XOR	A
+	LD	(LV_KIND),A
+	LD	A,TF_PTR | TF_UNSIG
+	LD	(EXPR_FLG),A
+	RET
+
+PU_PRE:
+	LD	B,A
+	PUSH	BC
+	CALL	LEX_NEXT
+	CALL	PARSE_UNARY
+	POP	BC
+	LD	A,(LV_KIND)
+	CP	3
+	JR	NZ,PUP_NI
+	LD	HL,STR_PUSH_HL
+	CALL	EMIT_STR
+PUP_NI:
+	PUSH	BC
+	CALL	EMIT_LOAD_LV
+	POP	BC
+	LD	A,B
+	CP	TOK_INC
+	LD	HL,STR_INC_HL
+	JR	Z,PUP_OP
+	LD	HL,STR_DEC_HL
+PUP_OP:
+	CALL	EMIT_STR
+	CALL	EMIT_STORE_LV
+	XOR	A
+	LD	(LV_KIND),A
+	RET
+
+; Binary precedence cascade (all load LVal into HL before op)
+PARSE_MUL:
+	CALL	PARSE_UNARY
+	CALL	EMIT_LOAD_LV
+PM_LP:
+	LD	A,(CUR_TOK)
+	CP	TOK_STAR
+	JR	Z,PM_OP
+	CP	TOK_SLASH
+	JR	Z,PM_OP
+	CP	TOK_PERCENT
+	RET	NZ
+PM_OP:
+	PUSH	AF			; save op
+	LD	A,(EXPR_FLG)
+	PUSH	AF			; save LHS unsigned bit
+	LD	HL,STR_PUSH_HL
+	CALL	EMIT_STR
+	CALL	LEX_NEXT
+	CALL	PARSE_UNARY
+	CALL	EMIT_LOAD_LV
+	LD	HL,STR_POP_DE
+	CALL	EMIT_STR
+	POP	BC			; B = LHS flags
+	LD	A,(EXPR_FLG)
+	OR	B
+	LD	(EXPR_FLG),A
+	LD	C,A			; C = combined flags
+	POP	AF			; A = op
+	CP	TOK_STAR
+	JR	NZ,PM_DIV
+	LD	HL,RT_USED1
+	LD	A,(HL)
+	OR	RT_MUL16
+	LD	(HL),A
+	LD	HL,STR_C_MUL16
+	CALL	EMIT_STR
+	JR	PM_LP
+PM_DIV:
+	PUSH	AF			; save SLASH vs PERCENT
+	BIT	1,C			; TF_UNSIG
+	JR	Z,PM_SDIV
+	LD	HL,RT_USED1
+	LD	A,(HL)
+	OR	RT_UDIV16
+	LD	(HL),A
+	LD	HL,STR_C_UDIV16
+	CALL	EMIT_STR
+	JR	PM_MOD
+PM_SDIV:
+	LD	HL,RT_USED1
+	LD	A,(HL)
+	OR	RT_SDIV16
+	LD	(HL),A
+	LD	HL,STR_C_SDIV16
+	CALL	EMIT_STR
+PM_MOD:
+	POP	AF
+	CP	TOK_PERCENT
+	JR	NZ,PM_LP
+	LD	HL,STR_EX_DEHL
+	CALL	EMIT_STR
+	JR	PM_LP
+
+PARSE_ADD:
+	CALL	PARSE_MUL
+PA_LP:
+	LD	A,(CUR_TOK)
+	CP	TOK_PLUS
+	JR	Z,PA_OP
+	CP	TOK_MINUS
+	RET	NZ
+PA_OP:
+	PUSH	AF
+	LD	HL,STR_PUSH_HL
+	CALL	EMIT_STR
+	CALL	LEX_NEXT
+	CALL	PARSE_MUL
+	POP	AF
+	CP	TOK_PLUS
+	JR	NZ,PA_SUB
+	LD	HL,STR_POP_ADD
+	CALL	EMIT_STR
+	JR	PA_LP
+PA_SUB:
+	LD	HL,STR_POP_SUB
+	CALL	EMIT_STR
+	JR	PA_LP
+
+PARSE_SHIFT:
+	CALL	PARSE_ADD
+PS_LP:
+	LD	A,(CUR_TOK)
+	CP	TOK_SHL
+	JR	Z,PS_OP
+	CP	TOK_SHR
+	RET	NZ
+PS_OP:
+	PUSH	AF
+	LD	A,(EXPR_FLG)
+	PUSH	AF
+	LD	HL,STR_PUSH_HL
+	CALL	EMIT_STR
+	CALL	LEX_NEXT
+	CALL	PARSE_ADD
+	LD	HL,STR_POP_DE
+	CALL	EMIT_STR
+	POP	BC
+	POP	AF
+	CP	TOK_SHL
+	JR	NZ,PS_R
+	LD	HL,RT_USED1
+	LD	A,(HL)
+	OR	RT_SHL16
+	LD	(HL),A
+	LD	HL,STR_C_SHL16
+	CALL	EMIT_STR
+	JR	PS_LP
+PS_R:
+	BIT	1,B
+	JR	Z,PS_ASR
+	LD	HL,RT_USED1
+	LD	A,(HL)
+	OR	RT_LSR16
+	LD	(HL),A
+	LD	HL,STR_C_LSR16
+	CALL	EMIT_STR
+	JR	PS_LP
+PS_ASR:
+	LD	HL,RT_USED1
+	LD	A,(HL)
+	OR	RT_ASR16
+	LD	(HL),A
+	LD	HL,STR_C_ASR16
+	CALL	EMIT_STR
+	JR	PS_LP
+
+PARSE_REL:
+	CALL	PARSE_SHIFT
+PR_LP:
+	LD	A,(CUR_TOK)
+	CP	TOK_LT
+	JR	Z,PR_OP
+	CP	TOK_LE
+	JR	Z,PR_OP
+	CP	TOK_GT
+	JR	Z,PR_OP
+	CP	TOK_GE
+	RET	NZ
+PR_OP:
+	PUSH	AF
+	LD	A,(EXPR_FLG)
+	PUSH	AF
+	LD	HL,STR_PUSH_HL
+	CALL	EMIT_STR
+	CALL	LEX_NEXT
+	CALL	PARSE_SHIFT
+	LD	HL,STR_POP_DE
+	CALL	EMIT_STR
+	POP	BC
+	LD	A,(EXPR_FLG)
+	OR	B
+	BIT	1,A
+	JR	Z,PR_SC
+	LD	HL,RT_USED1
+	LD	A,(HL)
+	OR	RT_UCMP
+	LD	(HL),A
+	LD	HL,STR_C_UCMP
+	CALL	EMIT_STR
+	JR	PR_BR
+PR_SC:
+	LD	HL,RT_USED1
+	LD	A,(HL)
+	OR	RT_SCMP
+	LD	(HL),A
+	LD	HL,STR_C_SCMP
+	CALL	EMIT_STR
+PR_BR:
+	POP	AF			; op
+	CALL	NEW_LBL
+	PUSH	HL			; l_true
+	CALL	NEW_LBL
+	PUSH	HL			; l_done
+	; Stack: [l_done] [l_true]; A = op
+	CP	TOK_LT
+	JR	Z,PR_LT
+	CP	TOK_GE
+	JR	Z,PR_GE
+	CP	TOK_LE
+	JR	Z,PR_LE
+	; TOK_GT: false if C or Z
+	POP	HL			; l_done
+	PUSH	HL
+	LD	DE,STR_CC_C
+	CALL	EMIT_JP_CC
+	POP	HL
+	PUSH	HL
+	LD	DE,STR_CC_Z
+	CALL	EMIT_JP_CC
+	LD	HL,STR_LD_HL1
+	CALL	EMIT_STR
+	CALL	NEW_LBL
+	PUSH	HL			; l_end
+	CALL	EMIT_JP
+	POP	BC			; BC = l_end
+	POP	HL			; l_done
+	CALL	EMIT_LBL
+	LD	HL,STR_LD_HL0
+	CALL	EMIT_STR
+	LD	H,B
+	LD	L,C
+	CALL	EMIT_LBL
+	POP	HL			; discard l_true
+	XOR	A
+	LD	(EXPR_FLG),A
+	JP	PR_LP
+PR_LT:
+	POP	BC			; l_done
+	POP	HL			; l_true
+	PUSH	HL
+	PUSH	BC
+	LD	DE,STR_CC_C
+	CALL	EMIT_JP_CC
+	JR	PR_TF
+PR_GE:
+	POP	BC
+	POP	HL
+	PUSH	HL
+	PUSH	BC
+	LD	DE,STR_CC_NC
+	CALL	EMIT_JP_CC
+	JR	PR_TF
+PR_LE:
+	POP	BC
+	POP	HL
+	PUSH	HL
+	PUSH	BC
+	LD	DE,STR_CC_C
+	CALL	EMIT_JP_CC
+	POP	BC
+	POP	HL
+	PUSH	HL
+	PUSH	BC
+	LD	DE,STR_CC_Z
+	CALL	EMIT_JP_CC
+PR_TF:
+	LD	HL,STR_LD_HL0
+	CALL	EMIT_STR
+	POP	HL			; l_done
+	PUSH	HL
+	CALL	EMIT_JP
+	POP	BC			; l_done
+	POP	HL			; l_true
+	PUSH	BC
+	CALL	EMIT_LBL
+	LD	HL,STR_LD_HL1
+	CALL	EMIT_STR
+	POP	HL			; l_done
+	CALL	EMIT_LBL
+	XOR	A
+	LD	(EXPR_FLG),A
+	JP	PR_LP
+
+PARSE_EQ:
+	CALL	PARSE_REL
+PE_LP:
+	LD	A,(CUR_TOK)
+	CP	TOK_EQ
+	JR	Z,PE_OP
+	CP	TOK_NE
+	RET	NZ
+PE_OP:
+	PUSH	AF
+	LD	HL,STR_PUSH_HL
+	CALL	EMIT_STR
+	CALL	LEX_NEXT
+	CALL	PARSE_REL
+	LD	HL,STR_POP_SUB
+	CALL	EMIT_STR
+	LD	HL,STR_TST_HL
+	CALL	EMIT_STR
+	CALL	NEW_LBL
+	PUSH	HL			; l_done
+	LD	HL,STR_LD_HL0
+	CALL	EMIT_STR
+	POP	HL
+	POP	AF
+	PUSH	HL
+	CP	TOK_EQ
+	LD	DE,STR_CC_NZ
+	JR	Z,PE_J
+	LD	DE,STR_CC_Z
+PE_J:
+	CALL	EMIT_JP_CC
+	LD	HL,STR_INC_HL
+	CALL	EMIT_STR
+	POP	HL
+	CALL	EMIT_LBL
+	XOR	A
+	LD	(EXPR_FLG),A
+	JR	PE_LP
+
+PARSE_BITAND:
+	CALL	PARSE_EQ
+PBA_LP:
+	LD	A,TOK_AMP
+	CALL	LEX_MATCH
+	RET	NC
+	LD	HL,STR_PUSH_HL
+	CALL	EMIT_STR
+	CALL	PARSE_EQ
+	LD	HL,STR_BIT_AND
+	CALL	EMIT_STR
+	JR	PBA_LP
+
+PARSE_BITXOR:
+	CALL	PARSE_BITAND
+PBX_LP:
+	LD	A,TOK_CARET
+	CALL	LEX_MATCH
+	RET	NC
+	LD	HL,STR_PUSH_HL
+	CALL	EMIT_STR
+	CALL	PARSE_BITAND
+	LD	HL,STR_BIT_XOR
+	CALL	EMIT_STR
+	JR	PBX_LP
+
+PARSE_BITOR:
+	CALL	PARSE_BITXOR
+PBO_LP:
+	LD	A,TOK_PIPE
+	CALL	LEX_MATCH
+	RET	NC
+	LD	HL,STR_PUSH_HL
+	CALL	EMIT_STR
+	CALL	PARSE_BITXOR
+	LD	HL,STR_BIT_OR
+	CALL	EMIT_STR
+	JR	PBO_LP
+
+PARSE_LAND:
+	CALL	PARSE_BITOR
+PLA_LP:
+	LD	A,TOK_LAND
+	CALL	LEX_MATCH
+	RET	NC
+	CALL	NEW_LBL
+	PUSH	HL			; l_false
+	CALL	NEW_LBL
+	PUSH	HL			; l_done
+	LD	HL,STR_TST_HL
+	CALL	EMIT_STR
+	POP	BC
+	POP	HL
+	PUSH	HL
+	PUSH	BC
+	LD	DE,STR_CC_Z
+	CALL	EMIT_JP_CC
+	CALL	PARSE_BITOR
+	LD	HL,STR_TST_HL
+	CALL	EMIT_STR
+	POP	BC
+	POP	HL
+	PUSH	HL
+	PUSH	BC
+	LD	DE,STR_CC_Z
+	CALL	EMIT_JP_CC
+	LD	HL,STR_LD_HL1
+	CALL	EMIT_STR
+	POP	HL
+	PUSH	HL
+	CALL	EMIT_JP
+	POP	BC
+	POP	HL
+	PUSH	BC
+	CALL	EMIT_LBL
+	LD	HL,STR_LD_HL0
+	CALL	EMIT_STR
+	POP	HL
+	CALL	EMIT_LBL
+	JR	PLA_LP
+
+PARSE_LOR:
+	CALL	PARSE_LAND
+PLO_LP:
+	LD	A,TOK_LOR
+	CALL	LEX_MATCH
+	RET	NC
+	CALL	NEW_LBL
+	PUSH	HL			; l_true
+	CALL	NEW_LBL
+	PUSH	HL			; l_done
+	LD	HL,STR_TST_HL
+	CALL	EMIT_STR
+	POP	BC
+	POP	HL
+	PUSH	HL
+	PUSH	BC
+	LD	DE,STR_CC_NZ
+	CALL	EMIT_JP_CC
+	CALL	PARSE_LAND
+	LD	HL,STR_TST_HL
+	CALL	EMIT_STR
+	POP	BC
+	POP	HL
+	PUSH	HL
+	PUSH	BC
+	LD	DE,STR_CC_NZ
+	CALL	EMIT_JP_CC
+	LD	HL,STR_LD_HL0
+	CALL	EMIT_STR
+	POP	HL
+	PUSH	HL
+	CALL	EMIT_JP
+	POP	BC
+	POP	HL
+	PUSH	BC
+	CALL	EMIT_LBL
+	LD	HL,STR_LD_HL1
+	CALL	EMIT_STR
+	POP	HL
+	CALL	EMIT_LBL
+	JR	PLO_LP
+
+PARSE_ASSIGN:
+	CALL	PARSE_UNARY
+	LD	A,(CUR_TOK)
+	CP	TOK_ASSIGN
+	JR	Z,PAS_DO
+	CP	TOK_PLUSEQ
+	JR	Z,PAS_DO
+	CP	TOK_MINUSEQ
+	JR	Z,PAS_DO
+	; Not an assignment: load LVal and run binary tail!
+	CALL	EMIT_LOAD_LV
+	CALL	PM_LP
+	CALL	PA_LP
+	CALL	PS_LP
+	CALL	PR_LP
+	CALL	PE_LP
+	CALL	PBA_LP
+	CALL	PBX_LP
+	CALL	PBO_LP
+	CALL	PLA_LP
+	JP	PLO_LP
+
+PAS_DO:
+	; Save operator + active LVal (kind, flags, off, name) on stack
+	LD	B,A			; op
+	LD	A,(LV_KIND)
+	OR	A
+	JR	NZ,PAS_OK
+	LD	HL,(CUR_LINE_NO)
+	LD	DE,ERR_LVAL
+	CALL	ADD_ERROR
+	CALL	LEX_NEXT
+	JP	PARSE_ASSIGN
+PAS_OK:
+	PUSH	BC			; save op
+	LD	A,(LV_KIND)
+	LD	H,A
+	LD	A,(LV_FLAGS)
+	LD	L,A
+	PUSH	HL
+	LD	HL,(LV_OFF)
+	PUSH	HL
+	LD	HL,(LV_NAME+0)
+	PUSH	HL
+	LD	HL,(LV_NAME+2)
+	PUSH	HL
+	LD	HL,(LV_NAME+4)
+	PUSH	HL
+	LD	HL,(LV_NAME+6)
+	PUSH	HL
+	LD	HL,(LV_NAME+8)
+	PUSH	HL
+	LD	HL,(LV_NAME+10)
+	PUSH	HL
+	; If LV_INDIRECT, push target address on target Z80 stack
+	LD	A,(LV_KIND)
+	CP	3
+	JR	NZ,PAS_NI
+	LD	HL,STR_PUSH_HL
+	CALL	EMIT_STR
+PAS_NI:
+	LD	A,B
+	CP	TOK_ASSIGN
+	JR	Z,PAS_EQ
+	; Compound += or -=: load current value and push on target stack
+	CALL	EMIT_LOAD_LV
+	LD	HL,STR_PUSH_HL
+	CALL	EMIT_STR
+PAS_EQ:
+	CALL	LEX_NEXT		; consume = / += / -=
+	CALL	PARSE_ASSIGN
+	; Restore saved LVal & op
+	POP	HL
+	LD	(LV_NAME+10),HL
+	POP	HL
+	LD	(LV_NAME+8),HL
+	POP	HL
+	LD	(LV_NAME+6),HL
+	POP	HL
+	LD	(LV_NAME+4),HL
+	POP	HL
+	LD	(LV_NAME+2),HL
+	POP	HL
+	LD	(LV_NAME+0),HL
+	POP	HL
+	LD	(LV_OFF),HL
+	POP	HL
+	LD	A,H
+	LD	(LV_KIND),A
+	LD	A,L
+	LD	(LV_FLAGS),A
+	POP	BC			; B = op
+	LD	A,B
+	CP	TOK_PLUSEQ
+	JR	NZ,PAS_CM
+	LD	HL,STR_POP_ADD
+	CALL	EMIT_STR
+	JR	PAS_ST
+PAS_CM:
+	CP	TOK_MINUSEQ
+	JR	NZ,PAS_ST
+	LD	HL,STR_POP_SUB
+	CALL	EMIT_STR
+PAS_ST:
+	CALL	EMIT_STORE_LV
+	XOR	A
+	LD	(LV_KIND),A
+	RET
+
+PARSE_EXPR:
+	CALL	PARSE_ASSIGN
+PEX_LP:
+	LD	A,TOK_COMMA
+	CALL	LEX_MATCH
+	RET	NC
+	CALL	PARSE_ASSIGN
+	JR	PEX_LP
+
+;==============================================================================
+; Statements, Local Declarations, Functions & Translation Unit
+;==============================================================================
+PARSE_LOCAL_DECL:
+	CALL	PARSE_TYPE_SPEC
+	LD	(DECL_FLG),A
+PLD_LP:
+	LD	A,(CUR_TOK)
+	CP	TOK_STAR
+	JR	NZ,PLD_ID
+	LD	A,(DECL_FLG)
+	OR	TF_PTR | TF_UNSIG
+	LD	(DECL_FLG),A
+	CALL	LEX_NEXT
+	JR	PLD_LP
+PLD_ID:
+	LD	A,(CUR_TOK)
+	CP	TOK_IDENT
+	JR	Z,PLD_NM
+	LD	HL,(CUR_LINE_NO)
+	LD	DE,ERR_SYNTAX
+	CALL	ADD_ERROR
+	RET
+PLD_NM:
+	LD	HL,TOK_BUF
+	LD	DE,ID_TMP
+	LD	BC,12
+	LDIR
+	CALL	LEX_NEXT
+	; Check local array [N]
+	LD	A,TOK_LBRACK
+	CALL	LEX_MATCH
+	JR	NC,PLD_SCAL
+	LD	HL,(TOK_VAL)
+	PUSH	HL
+	CALL	LEX_NEXT
+	LD	A,TOK_RBRACK
+	CALL	LEX_EXPECT
+	POP	HL			; HL = array len
+	LD	A,(DECL_FLG)
+	AND	TF_CHAR
+	JR	NZ,PLD_AB
+	ADD	HL,HL			; int array = len * 2
+PLD_AB:
+	LD	A,H
+	OR	L
+	JR	NZ,PLD_ANZ
+	INC	HL
+PLD_ANZ:
+	EX	DE,HL			; DE = byte size
+	LD	HL,(LOCAL_BYTES)
+	ADD	HL,DE
+	LD	(LOCAL_BYTES),HL
+	; Negate LOCAL_BYTES -> IX offset
+	EX	DE,HL			; DE = new LOCAL_BYTES; need -DE & -size
+	PUSH	DE
+	; Emit stack alloc: LD HL, -bytes / ADD HL, SP / LD SP, HL
+	; Compute delta = -(new - old) -> just push orig bytes before!
+	; Simpler: allocate via LD HL, -new_off? Wait: save old_bytes!
+	; Recompute size from DE - old -> wait, allocate via -LOCAL_BYTES?
+	; Even simpler: save byte size before adding!
+	POP	HL			; HL = new LOCAL_BYTES
+	; Negate HL -> DE = -LOCAL_BYTES
+	XOR	A
+	SUB	L
+	LD	E,A
+	SBC	A,A
+	SUB	H
+	LD	D,A
+	LD	A,(DECL_FLG)
+	OR	TF_ARR | TF_PTR | TF_UNSIG
+	LD	C,A
+	LD	B,SK_LOCAL
+	LD	HL,ID_TMP
+	CALL	LSYM_ADD
+	; Set SP = IX - LOCAL_BYTES cleanly!
+	LD	HL,STR_LOC_ADDR
+	CALL	EMIT_STR
+	LD	HL,(LOCAL_BYTES)
+	XOR	A
+	SUB	L
+	LD	L,A
+	SBC	A,A
+	SUB	H
+	LD	H,A
+	CALL	EMIT_HEX4
+	LD	HL,STR_ADD_SP_L
+	CALL	EMIT_STR
+	JR	PLD_MORE
+
+PLD_SCAL:
+	LD	HL,(LOCAL_BYTES)
+	INC	HL
+	INC	HL
+	LD	(LOCAL_BYTES),HL
+	XOR	A
+	SUB	L
+	LD	E,A
+	SBC	A,A
+	SUB	H
+	LD	D,A
+	LD	A,(DECL_FLG)
+	LD	C,A
+	LD	B,SK_LOCAL
+	LD	HL,ID_TMP
+	CALL	LSYM_ADD
+	LD	A,TOK_ASSIGN
+	CALL	LEX_MATCH
+	JR	NC,PLD_NOI
+	CALL	PARSE_ASSIGN
+	LD	HL,STR_PUSH_HL
+	CALL	EMIT_STR
+	JR	PLD_MORE
+PLD_NOI:
+	LD	HL,STR_PUSH_HL
+	CALL	EMIT_STR
+
+PLD_MORE:
+	LD	A,TOK_COMMA
+	CALL	LEX_MATCH
+	JP	C,PLD_LP
+	LD	A,TOK_SEMI
+	JP	LEX_EXPECT
+
+PARSE_BLOCK:
+	LD	A,TOK_LBRACE
+	CALL	LEX_EXPECT
+PB_LP:
+	LD	A,(CUR_TOK)
+	OR	A
+	RET	Z
+	CP	TOK_RBRACE
+	JR	Z,PB_END
+	CALL	IS_TYPE_TOK
+	JR	C,PB_DECL
+	CALL	PARSE_STMT
+	JR	PB_LP
+PB_DECL:
+	CALL	PARSE_LOCAL_DECL
+	JR	PB_LP
+PB_END:
+	JP	LEX_NEXT
+
+PARSE_STMT:
+	LD	A,(CUR_TOK)
+	CP	TOK_LBRACE
+	JP	Z,PARSE_BLOCK
+	CP	TOK_IF
+	JP	Z,PS_IF
+	CP	TOK_WHILE
+	JP	Z,PS_WHILE
+	CP	TOK_FOR
+	JP	Z,PS_FOR
+	CP	TOK_RETURN
+	JP	Z,PS_RET
+	CP	TOK_BREAK
+	JP	Z,PS_BRK
+	CP	TOK_CONT
+	JP	Z,PS_CONT
+	CP	TOK_SEMI
+	JP	Z,LEX_NEXT
+	CALL	PARSE_EXPR
+	LD	A,TOK_SEMI
+	JP	LEX_EXPECT
+
+PS_IF:
+	CALL	LEX_NEXT
+	LD	A,TOK_LPAREN
+	CALL	LEX_EXPECT
+	CALL	PARSE_EXPR
+	LD	A,TOK_RPAREN
+	CALL	LEX_EXPECT
+	CALL	NEW_LBL
+	PUSH	HL			; l_else
+	LD	HL,STR_TST_HL
+	CALL	EMIT_STR
+	POP	HL
+	PUSH	HL
+	LD	DE,STR_CC_Z
+	CALL	EMIT_JP_CC
+	CALL	PARSE_STMT
+	LD	A,TOK_ELSE
+	CALL	LEX_MATCH
+	JR	NC,PSI_NOE
+	CALL	NEW_LBL
+	PUSH	HL			; l_end
+	CALL	EMIT_JP
+	POP	BC			; BC = l_end
+	POP	HL			; HL = l_else
+	PUSH	BC
+	CALL	EMIT_LBL
+	CALL	PARSE_STMT
+	POP	HL			; l_end
+	JP	EMIT_LBL
+PSI_NOE:
+	POP	HL
+	JP	EMIT_LBL
+
+PS_WHILE:
+	CALL	LEX_NEXT
+	CALL	NEW_LBL
+	PUSH	HL			; l_top
+	CALL	NEW_LBL
+	PUSH	HL			; l_end
+	; Push (l_top, l_end) on LOOP_STK
+	POP	DE			; DE = l_end
+	POP	HL			; HL = l_top
+	PUSH	HL
+	PUSH	DE
+	CALL	LOOP_PUSH
+	POP	DE
+	POP	HL
+	PUSH	HL
+	PUSH	DE
+	CALL	EMIT_LBL		; l_top:
+	LD	A,TOK_LPAREN
+	CALL	LEX_EXPECT
+	CALL	PARSE_EXPR
+	LD	A,TOK_RPAREN
+	CALL	LEX_EXPECT
+	LD	HL,STR_TST_HL
+	CALL	EMIT_STR
+	POP	HL			; l_end
+	PUSH	HL
+	LD	DE,STR_CC_Z
+	CALL	EMIT_JP_CC
+	CALL	PARSE_STMT
+	POP	DE			; l_end
+	POP	HL			; l_top
+	PUSH	DE
+	CALL	EMIT_JP
+	POP	HL
+	CALL	EMIT_LBL
+	JP	LOOP_POP
+
+PS_FOR:
+	CALL	LEX_NEXT
+	LD	A,TOK_LPAREN
+	CALL	LEX_EXPECT
+	LD	A,(CUR_TOK)
+	CP	TOK_SEMI
+	CALL	NZ,PARSE_EXPR
+	LD	A,TOK_SEMI
+	CALL	LEX_EXPECT
+	CALL	NEW_LBL
+	PUSH	HL			; l_cond
+	CALL	NEW_LBL
+	PUSH	HL			; l_step
+	CALL	NEW_LBL
+	PUSH	HL			; l_body
+	CALL	NEW_LBL
+	PUSH	HL			; l_end
+	; Stack top->bot: l_end, l_body, l_step, l_cond
+	; Emit l_cond:
+	POP	BC			; l_end
+	POP	DE			; l_body
+	POP	HL			; l_step
+	EX	(SP),HL			; HL=l_cond, stack=[l_step]
+	PUSH	HL			; stack=[l_cond, l_step]
+	PUSH	DE			; stack=[l_body, l_cond, l_step]
+	PUSH	BC			; stack=[l_end, l_body, l_cond, l_step]
+	CALL	EMIT_LBL
+	LD	A,(CUR_TOK)
+	CP	TOK_SEMI
+	JR	Z,PF_NOC
+	CALL	PARSE_EXPR
+	LD	HL,STR_TST_HL
+	CALL	EMIT_STR
+	POP	HL			; l_end
+	PUSH	HL
+	LD	DE,STR_CC_Z
+	CALL	EMIT_JP_CC
+PF_NOC:
+	LD	A,TOK_SEMI
+	CALL	LEX_EXPECT
+	; Jump to l_body
+	POP	BC			; l_end
+	POP	HL			; l_body
+	PUSH	HL
+	PUSH	BC
+	CALL	EMIT_JP
+	; Emit l_step:
+	POP	BC			; l_end
+	POP	DE			; l_body
+	POP	HL			; l_cond
+	EX	(SP),HL			; HL = l_step, stack=[l_cond]
+	PUSH	HL			; stack=[l_step, l_cond]
+	PUSH	DE			; stack=[l_body, l_step, l_cond]
+	PUSH	BC			; stack=[l_end, l_body, l_step, l_cond]
+	CALL	EMIT_LBL
+	LD	A,(CUR_TOK)
+	CP	TOK_RPAREN
+	CALL	NZ,PARSE_EXPR
+	LD	A,TOK_RPAREN
+	CALL	LEX_EXPECT
+	; Jump back to l_cond
+	POP	BC			; l_end
+	POP	DE			; l_body
+	POP	HL			; l_step
+	EX	(SP),HL			; HL = l_cond, stack=[l_step]
+	PUSH	HL			; stack=[l_cond, l_step]
+	PUSH	DE			; stack=[l_body, l_cond, l_step]
+	PUSH	BC			; stack=[l_end, l_body, l_cond, l_step]
+	CALL	EMIT_JP
+	; Push (l_step, l_end) onto LOOP_STK and emit l_body:
+	POP	DE			; l_end
+	POP	HL			; l_body
+	PUSH	HL
+	PUSH	DE
+	; Retrieve l_step from stack+6
+	POP	DE			; l_end
+	POP	BC			; l_body
+	POP	HL			; l_cond
+	EX	(SP),HL			; HL = l_step, stack=[l_cond]
+	PUSH	HL			; save l_step
+	PUSH	DE			; save l_end
+	PUSH	BC			; save l_body
+	CALL	LOOP_PUSH		; HL=l_step, DE=l_end
+	POP	HL			; l_body
+	CALL	EMIT_LBL
+	CALL	PARSE_STMT
+	; Jump to l_step, then emit l_end:
+	POP	DE			; l_end
+	POP	HL			; l_step
+	POP	BC			; discard l_cond
+	PUSH	DE
+	CALL	EMIT_JP
+	POP	HL			; l_end
+	CALL	EMIT_LBL
+	JP	LOOP_POP
+
+LOOP_PUSH:
+	; Input: HL = cont_lbl, DE = brk_lbl
+	LD	A,(LOOP_SP)
+	CP	LOOP_MAX
+	RET	NC
+	PUSH	HL
+	PUSH	DE
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL
+	ADD	HL,HL
+	LD	BC,LOOP_STK
+	ADD	HL,BC
+	EX	DE,HL
+	POP	BC			; BC = brk_lbl
+	POP	HL			; HL = cont_lbl
+	LD	A,L
+	LD	(DE),A
+	INC	DE
+	LD	A,H
+	LD	(DE),A
+	INC	DE
+	LD	A,C
+	LD	(DE),A
+	INC	DE
+	LD	A,B
+	LD	(DE),A
+	LD	A,(LOOP_SP)
+	INC	A
+	LD	(LOOP_SP),A
+	RET
+
+LOOP_POP:
+	LD	A,(LOOP_SP)
+	OR	A
+	RET	Z
+	DEC	A
+	LD	(LOOP_SP),A
+	RET
+
+PS_BRK:
+	CALL	LEX_NEXT
+	LD	A,TOK_SEMI
+	CALL	LEX_EXPECT
+	LD	A,(LOOP_SP)
+	OR	A
+	RET	Z
+	DEC	A
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL
+	ADD	HL,HL
+	LD	DE,LOOP_STK+2
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	JP	EMIT_JP
+
+PS_CONT:
+	CALL	LEX_NEXT
+	LD	A,TOK_SEMI
+	CALL	LEX_EXPECT
+	LD	A,(LOOP_SP)
+	OR	A
+	RET	Z
+	DEC	A
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL
+	ADD	HL,HL
+	LD	DE,LOOP_STK
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	JP	EMIT_JP
+
+PS_RET:
+	CALL	LEX_NEXT
+	LD	A,(CUR_TOK)
+	CP	TOK_SEMI
+	JR	Z,PSR_V
+	CALL	PARSE_EXPR
+PSR_V:
+	LD	A,TOK_SEMI
+	CALL	LEX_EXPECT
+	LD	HL,(CUR_RET_LBL)
+	JP	EMIT_JP
+
+;------------------------------------------------------------------------------
+; Top-Level Translation Unit Parser
+;------------------------------------------------------------------------------
+PARSE_TU:
+PTU_LP:
+	LD	A,(CUR_TOK)
+	OR	A
+	RET	Z
+	CP	TOK_SEMI
+	JR	NZ,PTU_DECL
+	CALL	LEX_NEXT
+	JR	PTU_LP
+PTU_DECL:
+	CALL	PARSE_TYPE_SPEC
+	LD	(DECL_FLG),A
+	LD	A,(CUR_TOK)
+	CP	TOK_IDENT
+	JR	Z,PTU_NM
+	LD	HL,(CUR_LINE_NO)
+	LD	DE,ERR_DECL
+	CALL	ADD_ERROR
+	CALL	LEX_NEXT
+	JR	PTU_LP
+PTU_NM:
+	LD	HL,TOK_BUF
+	LD	DE,FN_NAME
+	LD	BC,12
+	LDIR
+	CALL	LEX_NEXT
+	LD	A,(CUR_TOK)
+	CP	TOK_LPAREN
+	JR	Z,PTU_FUNC
+	; Global variable declaration
+	LD	A,(DECL_FLG)
+	OR	TF_DEF
+	LD	(DECL_FLG),A
+	LD	DE,0
+	LD	A,TOK_LBRACK
+	CALL	LEX_MATCH
+	JR	NC,PTU_G_INIT
+	LD	DE,(TOK_VAL)
+	PUSH	DE
+	CALL	LEX_NEXT
+	LD	A,TOK_RBRACK
+	CALL	LEX_EXPECT
+	POP	DE
+	LD	A,(DECL_FLG)
+	OR	TF_ARR | TF_PTR | TF_UNSIG
+	LD	(DECL_FLG),A
+	JR	PTU_G_ADD
+PTU_G_INIT:
+	LD	A,TOK_ASSIGN
+	CALL	LEX_MATCH
+	JR	NC,PTU_G_ADD
+	; Optional negative constant
+	LD	A,TOK_MINUS
+	CALL	LEX_MATCH
+	JR	NC,PTU_GP
+	LD	HL,(TOK_VAL)
+	XOR	A
+	SUB	L
+	LD	E,A
+	SBC	A,A
+	SUB	H
+	LD	D,A
+	JR	PTU_GN
+PTU_GP:
+	LD	DE,(TOK_VAL)
+PTU_GN:
+	PUSH	DE
+	CALL	LEX_NEXT
+	POP	DE
+PTU_G_ADD:
+	LD	A,(DECL_FLG)
+	LD	C,A
+	LD	B,SK_GLOBAL
+	LD	HL,FN_NAME
+	CALL	GSYM_ADD
+	LD	A,TOK_SEMI
+	CALL	LEX_EXPECT
+	JP	PTU_LP
+
+PTU_FUNC:
+	; Register function symbol
+	LD	HL,FN_NAME
+	LD	B,SK_FUNC
+	LD	A,(DECL_FLG)
+	LD	C,A
+	LD	DE,0
+	CALL	GSYM_ADD
+	CALL	LEX_NEXT		; consume '('
+	XOR	A
+	LD	(LSYM_CNT),A
+	LD	(PARAM_CNT),A
+	LD	HL,0
+	LD	(LOCAL_BYTES),HL
+
+	; Parse parameter list (up to 6 params)
+	LD	A,(CUR_TOK)
+	CP	TOK_RPAREN
+	JR	Z,PFN_PDONE
+	CP	TOK_VOID
+	JR	NZ,PFN_PLP
+	CALL	LEX_NEXT
+	LD	A,(CUR_TOK)
+	CP	TOK_RPAREN
+	JR	Z,PFN_PDONE
+PFN_PLP:
+	CALL	PARSE_TYPE_SPEC
+	LD	(P_FLG_TMP),A
+	LD	A,(CUR_TOK)
+	CP	TOK_IDENT
+	JR	NZ,PFN_PNXT
+	; Temporarily store param in LSYM_TBL (fix IX offsets after counting)
+	LD	HL,TOK_BUF
+	LD	B,SK_PARAM
+	LD	A,(P_FLG_TMP)
+	LD	C,A
+	LD	DE,0
+	CALL	LSYM_ADD
+	LD	A,(PARAM_CNT)
+	INC	A
+	LD	(PARAM_CNT),A
+	CALL	LEX_NEXT
+PFN_PNXT:
+	LD	A,TOK_COMMA
+	CALL	LEX_MATCH
+	JR	C,PFN_PLP
+
+PFN_PDONE:
+	LD	A,TOK_RPAREN
+	CALL	LEX_EXPECT
+	; Prototype only?
+	LD	A,TOK_SEMI
+	CALL	LEX_MATCH
+	JP	C,PTU_LP
+
+	; Fix parameter IX offsets: param i -> 4 + (PARAM_CNT - 1 - i) * 2
+	LD	A,(PARAM_CNT)
+	OR	A
+	JR	Z,PFN_EMIT
+	LD	B,A			; loop count
+	LD	C,A			; remaining = PARAM_CNT
+	LD	HL,LSYM_TBL+14
+PFN_OFS:
+	DEC	C
+	LD	A,C
+	ADD	A,A
+	ADD	A,4
+	LD	(HL),A
+	INC	HL
+	LD	(HL),0
+	LD	DE,SYM_ESIZE-1
+	ADD	HL,DE
+	DJNZ	PFN_OFS
+
+PFN_EMIT:
+	LD	HL,(FUNC_CNT)
+	INC	HL
+	LD	(FUNC_CNT),HL
+	CALL	NEW_LBL
+	LD	(CUR_RET_LBL),HL
+	; Emit "_<FN_NAME>:\n\tPUSH\tIX\n\tLD\tIX, 0\n\tADD\tIX, SP\n"
+	LD	A,'_'
+	CALL	EMIT_CH
+	LD	HL,FN_NAME
+	CALL	EMIT_STR
+	LD	A,':'
+	CALL	EMIT_CH
+	CALL	EMIT_NL
+	LD	HL,STR_FN_PRO
+	CALL	EMIT_STR
+	CALL	PARSE_BLOCK
+	LD	HL,(CUR_RET_LBL)
+	CALL	EMIT_LBL
+	LD	HL,STR_FN_EPI
+	CALL	EMIT_STR
+	XOR	A
+	LD	(LSYM_CNT),A
+	JP	PTU_LP
+
+;==============================================================================
+; Tier 2 Centered 7-Bit ASCII Modals (80x24 & 120x40)
+;==============================================================================
+UI_INV_ON:
+	LD	HL,ANSI_INV_ON
+	JR	UI_PUTS_RAW
+UI_INV_OFF:
+	LD	HL,ANSI_INV_OFF
+UI_PUTS_RAW:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CALL	HOST_PUTC
+	INC	HL
+	JR	UI_PUTS_RAW
+
+UI_BORDER:
+	; Input: H = row, L = col, B = width, C = fill char ('=' or '-')
+	PUSH	BC
+	PUSH	HL
+	CALL	HOST_LOCATE_RC
+	LD	A,'+'
+	CALL	HOST_PUTC
+	DEC	B
+	DEC	B
+UB_LP:
+	LD	A,C
+	CALL	HOST_PUTC
+	DJNZ	UB_LP
+	LD	A,'+'
+	CALL	HOST_PUTC
+	POP	HL
+	POP	BC
+	RET
+
+UI_ROW_TEXT:
+	; Input: H = row, L = col, B = width, DE = null-term text,
+	;        A = flags (bit0=inv, bit1=center)
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	(URT_FLG),A
+	LD	(URT_TXT),DE
+	LD	A,B
+	SUB	2
+	LD	(URT_INNER),A
+	CALL	HOST_LOCATE_RC
+	LD	A,'|'
+	CALL	HOST_PUTC
+	LD	A,(URT_FLG)
+	AND	1
+	JR	Z,URT_NOI1
+	CALL	UI_INV_ON
+URT_NOI1:
+	LD	HL,(URT_TXT)
+	LD	B,0
+	LD	A,(URT_INNER)
+	LD	C,A
+URT_LEN:
+	LD	A,(HL)
+	OR	A
+	JR	Z,URT_GOTL
+	LD	A,B
+	CP	C
+	JR	Z,URT_GOTL
+	INC	B
+	INC	HL
+	JR	URT_LEN
+URT_GOTL:
+	LD	A,B
+	LD	(URT_TLEN),A
+	XOR	A
+	LD	(URT_PADL),A
+	LD	A,(URT_FLG)
+	AND	2
+	JR	Z,URT_EMITL
+	LD	A,(URT_INNER)
+	SUB	B
+	SRL	A
+	LD	(URT_PADL),A
+	OR	A
+	JR	Z,URT_EMITL
+	LD	B,A
+URT_PL_LP:
+	LD	A,' '
+	CALL	HOST_PUTC
+	DJNZ	URT_PL_LP
+URT_EMITL:
+	LD	A,(URT_TLEN)
+	OR	A
+	JR	Z,URT_PADR
+	LD	B,A
+	LD	HL,(URT_TXT)
+URT_CH_LP:
+	LD	A,(HL)
+	CP	20H
+	JR	C,URT_SP
+	CP	7FH
+	JR	NC,URT_SP
+	JR	URT_OUT
+URT_SP:
+	LD	A,' '
+URT_OUT:
+	CALL	HOST_PUTC
+	INC	HL
+	DJNZ	URT_CH_LP
+URT_PADR:
+	LD	A,(URT_PADL)
+	LD	B,A
+	LD	A,(URT_TLEN)
+	ADD	A,B
+	LD	B,A
+	LD	A,(URT_INNER)
+	SUB	B
+	JR	Z,URT_NOI2
+	LD	B,A
+URT_PR_LP:
+	LD	A,' '
+	CALL	HOST_PUTC
+	DJNZ	URT_PR_LP
+URT_NOI2:
+	LD	A,(URT_FLG)
+	AND	1
+	JR	Z,URT_END
+	CALL	UI_INV_OFF
+URT_END:
+	LD	A,'|'
+	CALL	HOST_PUTC
+	POP	HL
+	POP	DE
+	POP	BC
+	RET
+
+FMT_STR:
+	LD	A,(HL)
+	OR	A
+	JR	Z,FS_END
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	JR	FMT_STR
+FS_END:
+	XOR	A
+	LD	(DE),A
+	RET
+
+FMT_HEX16:
+	LD	A,H
+	CALL	FMT_HEX8
+	LD	A,L
+FMT_HEX8:
+	PUSH	AF
+	RRCA
+	RRCA
+	RRCA
+	RRCA
+	CALL	FMT_HEX4
+	POP	AF
+FMT_HEX4:
+	AND	0FH
+	ADD	A,'0'
+	CP	'9'+1
+	JR	C,FH4_ST
+	ADD	A,7
+FH4_ST:
+	LD	(DE),A
+	INC	DE
+	XOR	A
+	LD	(DE),A
+	RET
+
+FMT_DEC16:
+	PUSH	BC
+	PUSH	HL
+	LD	(FD_OUT),DE
+	XOR	A
+	LD	(FD_LEAD),A
+	LD	BC,10000
+	CALL	FD_DIG
+	LD	BC,1000
+	CALL	FD_DIG
+	LD	BC,100
+	CALL	FD_DIG
+	LD	BC,10
+	CALL	FD_DIG
+	LD	A,L
+	ADD	A,'0'
+	LD	DE,(FD_OUT)
+	LD	(DE),A
+	INC	DE
+	XOR	A
+	LD	(DE),A
+	POP	HL
+	POP	BC
+	RET
+
+FD_DIG:
+	LD	A,'0'-1
+FDD_LP:
+	INC	A
+	OR	A
+	SBC	HL,BC
+	JR	NC,FDD_LP
+	ADD	HL,BC
+	CP	'0'
+	JR	NZ,FDD_EM
+	LD	D,A
+	LD	A,(FD_LEAD)
+	OR	A
+	RET	Z
+	LD	A,D
+FDD_EM:
+	PUSH	AF
+	LD	A,1
+	LD	(FD_LEAD),A
+	POP	AF
+	LD	DE,(FD_OUT)
+	LD	(DE),A
+	INC	DE
+	LD	(FD_OUT),DE
+	RET
+
+;------------------------------------------------------------------------------
+; SHOW_SUCCESS_MODAL: Centered 60x11 Build Report; returns A=1 if [O] pressed
+;------------------------------------------------------------------------------
+SHOW_SUCCESS_MODAL:
+	LD	A,(HOST_ROWS)
+	SUB	11
+	SRL	A
+	LD	(MOD_TOP),A
+	LD	A,(HOST_COLS)
+	SUB	60
+	SRL	A
+	INC	A
+	LD	(MOD_LEFT),A
+
+	LD	A,(MOD_TOP)
+	LD	H,A
+	LD	A,(MOD_LEFT)
+	LD	L,A
+	LD	B,60
+	LD	C,'='
+	CALL	UI_BORDER
+	INC	H
+	LD	DE,STR_REP_HDR
+	LD	A,3
+	CALL	UI_ROW_TEXT
+	INC	H
+	LD	C,'-'
+	CALL	UI_BORDER
+
+	; Row 3: Source  : <SRC_NAME_STR> (<TOTAL_LINES> lines)
+	INC	H
+	PUSH	HL
+	LD	DE,UI_LINE_BUF
+	LD	HL,STR_LBL_SRC
+	CALL	FMT_STR
+	LD	HL,SRC_NAME_STR
+	CALL	FMT_STR
+	LD	HL,STR_LPAREN
+	CALL	FMT_STR
+	LD	HL,(TOTAL_LINES)
+	CALL	FMT_DEC16
+	LD	HL,STR_LINES_END
+	CALL	FMT_STR
+	POP	HL
+	LD	DE,UI_LINE_BUF
+	XOR	A
+	CALL	UI_ROW_TEXT
+
+	; Row 4: Output  : <OUT_NAME_STR> (OK)
+	INC	H
+	PUSH	HL
+	LD	DE,UI_LINE_BUF
+	LD	HL,STR_LBL_OUT
+	CALL	FMT_STR
+	LD	HL,OUT_NAME_STR
+	CALL	FMT_STR
+	LD	HL,STR_OK_TAG
+	CALL	FMT_STR
+	POP	HL
+	LD	DE,UI_LINE_BUF
+	XOR	A
+	CALL	UI_ROW_TEXT
+
+	; Row 5: Target  : Z80/Z180  Stack: CCP/BDOS
+	INC	H
+	PUSH	HL
+	LD	DE,UI_LINE_BUF
+	LD	HL,STR_LBL_TGT
+	CALL	FMT_STR
+	LD	A,(CFG_CPU)
+	OR	A
+	LD	HL,STR_CPU_Z80
+	JR	Z,SSM_C0
+	LD	HL,STR_CPU_Z180
+SSM_C0:
+	CALL	FMT_STR
+	LD	HL,STR_STK_SEP
+	CALL	FMT_STR
+	LD	A,(CFG_STACK)
+	OR	A
+	LD	HL,STR_STK_CCP
+	JR	Z,SSM_S0
+	LD	HL,STR_STK_BDOS
+SSM_S0:
+	CALL	FMT_STR
+	POP	HL
+	LD	DE,UI_LINE_BUF
+	XOR	A
+	CALL	UI_ROW_TEXT
+
+	; Row 6: Size    : <BYTES> bytes (<RECS> CP/M records)
+	INC	H
+	PUSH	HL
+	LD	DE,UI_LINE_BUF
+	LD	HL,STR_LBL_SIZE
+	CALL	FMT_STR
+	LD	HL,(OUT_TOTAL_BYTES)
+	CALL	FMT_DEC16
+	LD	HL,STR_BYTES_L
+	CALL	FMT_STR
+	LD	HL,(OUT_REC_NUM)
+	CALL	FMT_DEC16
+	LD	HL,STR_RECS_END
+	CALL	FMT_STR
+	POP	HL
+	LD	DE,UI_LINE_BUF
+	XOR	A
+	CALL	UI_ROW_TEXT
+
+	; Row 7: Funcs   : <N>   Symbols : <M>   Errors : 0
+	INC	H
+	PUSH	HL
+	LD	DE,UI_LINE_BUF
+	LD	HL,STR_LBL_FNS
+	CALL	FMT_STR
+	LD	HL,(FUNC_CNT)
+	CALL	FMT_DEC16
+	LD	HL,STR_SYMS_MID
+	CALL	FMT_STR
+	LD	A,(GSYM_CNT)
+	LD	L,A
+	LD	H,0
+	CALL	FMT_DEC16
+	LD	HL,STR_ERR0_END
+	CALL	FMT_STR
+	POP	HL
+	LD	DE,UI_LINE_BUF
+	XOR	A
+	CALL	UI_ROW_TEXT
+
+	INC	H
+	LD	C,'-'
+	CALL	UI_BORDER
+	INC	H
+	LD	DE,STR_REP_FTR
+	LD	A,2
+	CALL	UI_ROW_TEXT
+	INC	H
+	LD	C,'='
+	CALL	UI_BORDER
+
+SSM_WAIT:
+	CALL	HOST_GET_KEY
+	CP	'o'
+	JR	Z,SSM_OPEN
+	CP	'O'
+	JR	Z,SSM_OPEN
+	CP	27
+	JR	Z,SSM_RET0
+	CP	13
+	JR	Z,SSM_RET0
+	CP	10
+	JR	Z,SSM_RET0
+	CP	' '
+	JR	Z,SSM_RET0
+	CP	'q'
+	JR	Z,SSM_RET0
+	CP	'Q'
+	JR	Z,SSM_RET0
+	JR	SSM_WAIT
+SSM_OPEN:
+	LD	A,1
+	RET
+SSM_RET0:
+	XOR	A
+	RET
+
+;------------------------------------------------------------------------------
+; SHOW_ERROR_MODAL: Centered 60x14 Scrollable Error Modal; HL = jump line or 0
+;------------------------------------------------------------------------------
+SHOW_ERROR_MODAL:
+	XOR	A
+	LD	(ERR_CUR),A
+	LD	(ERR_TOP),A
+
+	LD	A,(HOST_ROWS)
+	SUB	14
+	SRL	A
+	LD	(MOD_TOP),A
+	LD	A,(HOST_COLS)
+	SUB	60
+	SRL	A
+	INC	A
+	LD	(MOD_LEFT),A
+
+SEM_REDRAW:
+	LD	A,(ERR_CUR)
+	LD	B,A
+	LD	A,(ERR_TOP)
+	CP	B
+	JR	C,SEM_CHK_BOT
+	JR	Z,SEM_DRAW
+	LD	A,B
+	LD	(ERR_TOP),A
+	JR	SEM_DRAW
+SEM_CHK_BOT:
+	ADD	A,8
+	DEC	A
+	CP	B
+	JR	NC,SEM_DRAW
+	LD	A,B
+	SUB	7
+	LD	(ERR_TOP),A
+
+SEM_DRAW:
+	LD	A,(MOD_TOP)
+	LD	H,A
+	LD	A,(MOD_LEFT)
+	LD	L,A
+	LD	B,60
+	LD	C,'='
+	CALL	UI_BORDER
+
+	INC	H
+	PUSH	HL
+	LD	DE,UI_LINE_BUF
+	LD	HL,STR_ERR_HDR1
+	CALL	FMT_STR
+	LD	A,(ERR_COUNT)
+	LD	L,A
+	LD	H,0
+	CALL	FMT_DEC16
+	LD	HL,STR_ERR_HDR2
+	CALL	FMT_STR
+	POP	HL
+	LD	DE,UI_LINE_BUF
+	LD	A,3
+	CALL	UI_ROW_TEXT
+
+	INC	H
+	LD	C,'-'
+	CALL	UI_BORDER
+
+	LD	C,0
+SEM_RLP:
+	INC	H
+	PUSH	BC
+	PUSH	HL
+	LD	A,(ERR_TOP)
+	ADD	A,C
+	LD	B,A
+	LD	A,(ERR_COUNT)
+	CP	B
+	JR	Z,SEM_EMPTY_ROW
+	JR	C,SEM_EMPTY_ROW
+
+	PUSH	BC
+	LD	DE,UI_LINE_BUF
+	LD	A,(ERR_CUR)
+	CP	B
+	LD	A,' '
+	JR	NZ,SEM_NSEL
+	LD	A,'>'
+SEM_NSEL:
+	LD	(DE),A
+	INC	DE
+	LD	HL,STR_LINE_PFX
+	CALL	FMT_STR
+	LD	L,B
+	LD	H,0
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	LD	BC,ERR_TABLE
+	ADD	HL,BC
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	INC	HL
+	PUSH	HL
+	LD	H,B
+	LD	L,C
+	CALL	FMT_DEC16
+	LD	A,':'
+	LD	(DE),A
+	INC	DE
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	POP	HL
+	CALL	FMT_STR
+	POP	BC
+	POP	HL
+	LD	A,(ERR_CUR)
+	CP	B
+	LD	A,0
+	JR	NZ,SEM_EMROW
+	LD	A,1
+SEM_EMROW:
+	LD	B,60
+	LD	DE,UI_LINE_BUF
+	CALL	UI_ROW_TEXT
+	JR	SEM_NEXT_R
+
+SEM_EMPTY_ROW:
+	POP	HL
+	LD	B,60
+	LD	DE,STR_EMPTY
+	XOR	A
+	CALL	UI_ROW_TEXT
+
+SEM_NEXT_R:
+	POP	BC
+	INC	C
+	LD	A,C
+	CP	8
+	JR	NZ,SEM_RLP
+
+	INC	H
+	LD	B,60
+	LD	C,'-'
+	CALL	UI_BORDER
+	INC	H
+	LD	DE,STR_ERR_FTR
+	LD	A,2
+	CALL	UI_ROW_TEXT
+	INC	H
+	LD	C,'='
+	CALL	UI_BORDER
+
+SEM_KEY:
+	CALL	HOST_GET_KEY
+	CP	13
+	JR	Z,SEM_ENTER
+	CP	10
+	JR	Z,SEM_ENTER
+	CP	'q'
+	JR	Z,SEM_CANCEL
+	CP	'Q'
+	JR	Z,SEM_CANCEL
+	CP	'k'
+	JR	Z,SEM_UP
+	CP	'j'
+	JR	Z,SEM_DOWN
+	CP	27
+	JR	NZ,SEM_KEY
+	CALL	HOST_CHECK_KEY
+	JR	Z,SEM_CANCEL
+	CALL	HOST_GET_KEY
+	CP	'['
+	JR	NZ,SEM_KEY
+	CALL	HOST_GET_KEY
+	CP	'A'
+	JR	Z,SEM_UP
+	CP	'B'
+	JR	Z,SEM_DOWN
+	JR	SEM_KEY
+
+SEM_UP:
+	LD	A,(ERR_CUR)
+	OR	A
+	JR	Z,SEM_KEY
+	DEC	A
+	LD	(ERR_CUR),A
+	JP	SEM_REDRAW
+
+SEM_DOWN:
+	LD	A,(ERR_CUR)
+	INC	A
+	LD	B,A
+	LD	A,(ERR_COUNT)
+	CP	B
+	JR	Z,SEM_KEY
+	JR	C,SEM_KEY
+	LD	A,B
+	LD	(ERR_CUR),A
+	JP	SEM_REDRAW
+
+SEM_ENTER:
+	LD	A,(ERR_CUR)
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	LD	DE,ERR_TABLE
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	RET
+
+SEM_CANCEL:
+	LD	HL,0
+	RET
+
+;==============================================================================
+; Action 1: About Modal (Centered 56x9)
+;==============================================================================
+DO_SECZ80_ABOUT:
+	CALL	INIT_HOST_API
+	JP	C,CZ_INIT_ERR
+	CALL	HOST_HIDE_CURSOR
+
+	LD	A,(HOST_ROWS)
+	SUB	9
+	SRL	A
+	LD	H,A
+	LD	A,(HOST_COLS)
+	SUB	56
+	SRL	A
+	INC	A
+	LD	L,A
+	LD	B,56
+	LD	C,'='
+	CALL	UI_BORDER
+	INC	H
+	LD	DE,STR_ABT_HDR
+	LD	A,3
+	CALL	UI_ROW_TEXT
+	INC	H
+	LD	C,'-'
+	CALL	UI_BORDER
+	INC	H
+	LD	DE,STR_ABT_L1
+	XOR	A
+	CALL	UI_ROW_TEXT
+	INC	H
+	LD	DE,STR_ABT_L2
+	XOR	A
+	CALL	UI_ROW_TEXT
+	INC	H
+	LD	DE,STR_ABT_L3
+	XOR	A
+	CALL	UI_ROW_TEXT
+	INC	H
+	LD	C,'-'
+	CALL	UI_BORDER
+	INC	H
+	LD	DE,STR_ABT_FTR
+	LD	A,2
+	CALL	UI_ROW_TEXT
+	INC	H
+	LD	C,'='
+	CALL	UI_BORDER
+
+ABT_WAIT:
+	CALL	HOST_GET_KEY
+	CP	27
+	JR	Z,ABT_DONE
+	CP	13
+	JR	Z,ABT_DONE
+	CP	10
+	JR	Z,ABT_DONE
+	CP	' '
+	JR	Z,ABT_DONE
+	CP	'q'
+	JR	Z,ABT_DONE
+	CP	'Q'
+	JR	Z,ABT_DONE
+	JR	ABT_WAIT
+ABT_DONE:
+	CALL	HOST_SHOW_CURSOR
+	XOR	A
+	RET
+
+;==============================================================================
+; Action 2: Config Modal (Centered 56x11)
+;==============================================================================
+DO_SECZ80_CONFIG:
+	CALL	INIT_HOST_API
+	JP	C,CZ_INIT_ERR
+	CALL	HOST_HIDE_CURSOR
+
+	LD	A,(HOST_ROWS)
+	SUB	11
+	SRL	A
+	LD	(MOD_TOP),A
+	LD	A,(HOST_COLS)
+	SUB	56
+	SRL	A
+	INC	A
+	LD	(MOD_LEFT),A
+
+CFG_DRAW:
+	LD	A,(MOD_TOP)
+	LD	H,A
+	LD	A,(MOD_LEFT)
+	LD	L,A
+	LD	B,56
+	LD	C,'='
+	CALL	UI_BORDER
+	INC	H
+	LD	DE,STR_CFG_HDR
+	LD	A,3
+	CALL	UI_ROW_TEXT
+	INC	H
+	LD	C,'-'
+	CALL	UI_BORDER
+
+	; Row 3: [1] Target CPU
+	INC	H
+	PUSH	HL
+	LD	DE,UI_LINE_BUF
+	LD	HL,STR_CFG_1
+	CALL	FMT_STR
+	LD	A,(CFG_CPU)
+	OR	A
+	LD	HL,STR_CFG_Z80
+	JR	Z,CFG_C0
+	LD	HL,STR_CFG_Z180
+CFG_C0:
+	CALL	FMT_STR
+	POP	HL
+	LD	DE,UI_LINE_BUF
+	XOR	A
+	CALL	UI_ROW_TEXT
+
+	; Row 4: [2] Stack Mode
+	INC	H
+	PUSH	HL
+	LD	DE,UI_LINE_BUF
+	LD	HL,STR_CFG_2
+	CALL	FMT_STR
+	LD	A,(CFG_STACK)
+	OR	A
+	LD	HL,STR_CFG_CCP
+	JR	Z,CFG_S0
+	LD	HL,STR_CFG_BDOS
+CFG_S0:
+	CALL	FMT_STR
+	POP	HL
+	LD	DE,UI_LINE_BUF
+	XOR	A
+	CALL	UI_ROW_TEXT
+
+	; Row 5: [3] C Comments
+	INC	H
+	PUSH	HL
+	LD	DE,UI_LINE_BUF
+	LD	HL,STR_CFG_3
+	CALL	FMT_STR
+	LD	A,(CFG_CMTS)
+	OR	A
+	LD	HL,STR_CFG_OFF
+	JR	Z,CFG_M0
+	LD	HL,STR_CFG_ON
+CFG_M0:
+	CALL	FMT_STR
+	POP	HL
+	LD	DE,UI_LINE_BUF
+	XOR	A
+	CALL	UI_ROW_TEXT
+
+	; Row 6: Output Format
+	INC	H
+	LD	DE,STR_CFG_FMT
+	XOR	A
+	CALL	UI_ROW_TEXT
+
+	; Row 7: Hint
+	INC	H
+	LD	DE,STR_CFG_HINT
+	XOR	A
+	CALL	UI_ROW_TEXT
+
+	INC	H
+	LD	C,'-'
+	CALL	UI_BORDER
+	INC	H
+	LD	DE,STR_CFG_FTR
+	LD	A,2
+	CALL	UI_ROW_TEXT
+	INC	H
+	LD	C,'='
+	CALL	UI_BORDER
+
+CFG_KEY:
+	CALL	HOST_GET_KEY
+	CP	'1'
+	JR	Z,CFG_T1
+	CP	'2'
+	JR	Z,CFG_T2
+	CP	'3'
+	JR	Z,CFG_T3
+	CP	27
+	JR	Z,CFG_DONE
+	CP	13
+	JR	Z,CFG_DONE
+	CP	10
+	JR	Z,CFG_DONE
+	CP	' '
+	JR	Z,CFG_DONE
+	CP	'q'
+	JR	Z,CFG_DONE
+	CP	'Q'
+	JR	Z,CFG_DONE
+	JR	CFG_KEY
+CFG_T1:
+	LD	A,(CFG_CPU)
+	XOR	1
+	LD	(CFG_CPU),A
+	JP	CFG_DRAW
+CFG_T2:
+	LD	A,(CFG_STACK)
+	XOR	1
+	LD	(CFG_STACK),A
+	JP	CFG_DRAW
+CFG_T3:
+	LD	A,(CFG_CMTS)
+	XOR	1
+	LD	(CFG_CMTS),A
+	JP	CFG_DRAW
+CFG_DONE:
+	CALL	HOST_SHOW_CURSOR
+	XOR	A
+	RET
+
+;==============================================================================
+; Keyword, Builtin & Token Expansion Tables
+;==============================================================================
+KW_TABLE:
+	DB	"int",0,      TOK_INT
+	DB	"char",0,     TOK_CHAR
+	DB	"void",0,     TOK_VOID
+	DB	"unsigned",0, TOK_UNSIG
+	DB	"short",0,    TOK_SHORT
+	DB	"static",0,   TOK_STATIC
+	DB	"extern",0,   TOK_EXTERN
+	DB	"const",0,    TOK_CONST
+	DB	"if",0,       TOK_IF
+	DB	"else",0,     TOK_ELSE
+	DB	"while",0,    TOK_WHILE
+	DB	"for",0,      TOK_FOR
+	DB	"return",0,   TOK_RETURN
+	DB	"break",0,    TOK_BREAK
+	DB	"continue",0, TOK_CONT
+	DB	0
+
+BUILTIN_TBL:
+	DB	"putchar",0,    RT2_PUTC
+	DB	"puts",0,       RT2_PUTS
+	DB	"getchar",0,    RT2_GETC
+	DB	"print_int",0,  RT2_PINT
+	DB	"print_uint",0, RT2_PUINT
+	DB	"print_hex",0,  RT2_PHEX
+	DB	"bdos",0,       RT2_BDOS
+	DB	"inp",0,        RT2_IO
+	DB	"outp",0,       RT2_IO
+	DB	0
+
+BLOB_TOK_TBL:
+	DB	'L', 9,"LD",9,0
+	DB	'P', 9,"PUSH",9,0
+	DB	'O', 9,"POP",9,0
+	DB	'C', 9,"CALL",9,0
+	DB	'J', 9,"JP",9,0
+	DB	'R', 9,"JR",9,0
+	DB	'A', 9,"ADD",9,0
+	DB	'S', 9,"SBC",9,0
+	DB	'E', 9,"EX",9,"DE, HL",10,0
+	DB	'T', 9,"RET",10,0
+	DB	'D', 9,"DEC",9,0
+	DB	'I', 9,"INC",9,0
+	DB	'X', 9,"XOR",9,0
+	DB	'Z', 9,"OR",9,0
+	DB	0
+
+;==============================================================================
+; Compressed Z80 Runtime & Prologue Blobs (Z80ASM.PRL & SEZAS.COM Compatible)
+;==============================================================================
+BLOB_HDR1:
+	DB	"; Generated by SECZ80.PRL",10
+	DB	9,"ORG",9,"0100H",10
+	DB	"~L(_CZ_SAVED_SP), SP",10,0
+
+BLOB_HDR_CCP:
+	DB	"~LSP, 0D000H",10
+	DB	"~C_main",10
+	DB	"~LSP, (_CZ_SAVED_SP)",10
+	DB	"~T",0
+
+BLOB_HDR_TPA:
+	DB	"~LHL, (0006H)",10
+	DB	"~LSP, HL",10
+	DB	"~C_main",10
+	DB	"~LSP, (_CZ_SAVED_SP)",10
+	DB	"~T",0
+
+; __cz_mul16: DE * HL -> HL (Z80 shift-add)
+BLOB_MUL_Z80:
+	DB	"__cz_mul16:",10
+	DB	"~LB, H",10
+	DB	"~LC, L",10
+	DB	"~LHL, 0",10
+	DB	"~LA, 16",10
+	DB	"__cm_lp:",10
+	DB	"~AHL, HL",10
+	DB	9,"SLA",9,"C",10
+	DB	9,"RL",9,"B",10
+	DB	"~RNC, __cm_sk",10
+	DB	"~AHL, DE",10
+	DB	"__cm_sk:",10
+	DB	"~DA",10
+	DB	"~RNZ, __cm_lp",10
+	DB	"~T",0
+
+; __cz_mul16: DE * HL -> HL (Z180 MLT via raw ED opcodes for Z80ASM compat)
+BLOB_MUL_Z180:
+	DB	"__cz_mul16:",10
+	DB	"~LB, E",10
+	DB	"~LC, L",10
+	DB	9,"DB",9,"0EDH, 04CH",10		; MLT BC = E * L
+	DB	"~LA, D",10
+	DB	"~LD, L",10
+	DB	"~LL, H",10
+	DB	"~LH, E",10
+	DB	9,"DB",9,"0EDH, 06CH",10		; MLT HL = E * H
+	DB	"~LE, A",10
+	DB	9,"DB",9,"0EDH, 05CH",10		; MLT DE = D * L
+	DB	"~LA, L",10
+	DB	"~AA, E",10
+	DB	"~AA, B",10
+	DB	"~LH, A",10
+	DB	"~LL, C",10
+	DB	"~T",0
+
+; __cz_udiv16: DE / HL -> quot HL, rem DE
+BLOB_UDIV16:
+	DB	"__cz_udiv16:",10
+	DB	"~LA, H",10
+	DB	"~ZL",10
+	DB	"~RNZ, __cu_ok",10
+	DB	"~LHL, 0",10
+	DB	"~LDE, 0",10
+	DB	"~T"
+	DB	"__cu_ok:",10
+	DB	"~LB, H",10
+	DB	"~LC, L",10
+	DB	"~LHL, 0",10
+	DB	"~LA, 16",10
+	DB	"__cu_lp:",10
+	DB	9,"SLA",9,"E",10
+	DB	9,"RL",9,"D",10
+	DB	9,"ADC",9,"HL, HL",10
+	DB	"~ZA",10
+	DB	"~SHL, BC",10
+	DB	"~RNC, __cu_1",10
+	DB	"~AHL, BC",10
+	DB	"~R__cu_0",10
+	DB	"__cu_1:",10
+	DB	"~IE",10
+	DB	"__cu_0:",10
+	DB	"~DA",10
+	DB	"~RNZ, __cu_lp",10
+	DB	"~E"
+	DB	"~T",0
+
+; __cz_sdiv16: signed DE / HL -> quot HL, rem DE
+BLOB_SDIV16:
+	DB	"__cz_sdiv16:",10
+	DB	"~LA, D",10
+	DB	"~XH",10
+	DB	"~PAF",10
+	DB	"~LA, D",10
+	DB	"~PAF",10
+	DB	9,"BIT",9,"7, D",10
+	DB	"~RZ, __cs_p1",10
+	DB	"~XA",10
+	DB	9,"SUB",9,"E",10
+	DB	"~LE, A",10
+	DB	"~SA, A",10
+	DB	9,"SUB",9,"D",10
+	DB	"~LD, A",10
+	DB	"__cs_p1:",10
+	DB	9,"BIT",9,"7, H",10
+	DB	"~RZ, __cs_p2",10
+	DB	"~XA",10
+	DB	9,"SUB",9,"L",10
+	DB	"~LL, A",10
+	DB	"~SA, A",10
+	DB	9,"SUB",9,"H",10
+	DB	"~LH, A",10
+	DB	"__cs_p2:",10
+	DB	"~C__cz_udiv16",10
+	DB	"~OAF",10
+	DB	9,"RLCA",10
+	DB	"~RNC, __cs_r1",10
+	DB	"~XA",10
+	DB	9,"SUB",9,"E",10
+	DB	"~LE, A",10
+	DB	"~SA, A",10
+	DB	9,"SUB",9,"D",10
+	DB	"~LD, A",10
+	DB	"__cs_r1:",10
+	DB	"~OAF",10
+	DB	9,"RLCA",10
+	DB	9,"RET",9,"NC",10
+	DB	"~XA",10
+	DB	9,"SUB",9,"L",10
+	DB	"~LL, A",10
+	DB	"~SA, A",10
+	DB	9,"SUB",9,"H",10
+	DB	"~LH, A",10
+	DB	"~T",0
+
+; Shift helpers: DE = value, HL = count -> HL
+BLOB_SHL16:
+	DB	"__cz_shl16:",10
+	DB	"~LA, L",10
+	DB	"~E"
+	DB	9,"AND",9,"0FH",10
+	DB	9,"RET",9,"Z",10
+	DB	"~LB, A",10
+	DB	"__csh_l:",10
+	DB	"~AHL, HL",10
+	DB	9,"DJNZ",9,"__csh_l",10
+	DB	"~T",0
+
+BLOB_LSR16:
+	DB	"__cz_lsr16:",10
+	DB	"~LA, L",10
+	DB	"~E"
+	DB	9,"AND",9,"0FH",10
+	DB	9,"RET",9,"Z",10
+	DB	"~LB, A",10
+	DB	"__cls_l:",10
+	DB	9,"SRL",9,"H",10
+	DB	9,"RR",9,"L",10
+	DB	9,"DJNZ",9,"__cls_l",10
+	DB	"~T",0
+
+BLOB_ASR16:
+	DB	"__cz_asr16:",10
+	DB	"~LA, L",10
+	DB	"~E"
+	DB	9,"AND",9,"0FH",10
+	DB	9,"RET",9,"Z",10
+	DB	"~LB, A",10
+	DB	"__cas_l:",10
+	DB	9,"SRA",9,"H",10
+	DB	9,"RR",9,"L",10
+	DB	9,"DJNZ",9,"__cas_l",10
+	DB	"~T",0
+
+; Compare helpers: compare DE vs HL -> C=1 if DE < HL, Z=1 if DE == HL
+BLOB_UCMP:
+	DB	"__cz_ucmp:",10
+	DB	"~LA, D",10
+	DB	9,"CP",9,"H",10
+	DB	9,"RET",9,"NZ",10
+	DB	"~LA, E",10
+	DB	9,"CP",9,"L",10
+	DB	"~T",0
+
+BLOB_SCMP:
+	DB	"__cz_scmp:",10
+	DB	"~LA, D",10
+	DB	"~X80H",10
+	DB	"~LB, A",10
+	DB	"~LA, H",10
+	DB	"~X80H",10
+	DB	"~LC, A",10
+	DB	"~LA, B",10
+	DB	9,"CP",9,"C",10
+	DB	9,"RET",9,"NZ",10
+	DB	"~LA, E",10
+	DB	9,"CP",9,"L",10
+	DB	"~T",0
+
+; Built-in CP/M Console & I/O helpers (1-arg at SP+2, 2-arg at SP+4, SP+2)
+BLOB_PUTC:
+	DB	"_putchar:",10
+	DB	"~LHL, 2",10
+	DB	"~AHL, SP",10
+	DB	"~LA, (HL)",10
+	DB	"__cz_emitc:",10
+	DB	"~PIX",10
+	DB	9,"CP",9,"10",10
+	DB	"~RNZ, __cp_1",10
+	DB	"~PAF",10
+	DB	"~LE, 13",10
+	DB	"~LC, 2",10
+	DB	"~C0005H",10
+	DB	"~OAF",10
+	DB	"__cp_1:",10
+	DB	"~LE, A",10
+	DB	"~LC, 2",10
+	DB	"~C0005H",10
+	DB	"~OIX",10
+	DB	"~LHL, 0",10
+	DB	"~T",0
+
+BLOB_PUTS:
+	DB	"_puts:",10
+	DB	"~LHL, 2",10
+	DB	"~AHL, SP",10
+	DB	"~LE, (HL)",10
+	DB	"~IHL",10
+	DB	"~LD, (HL)",10
+	DB	"~E"
+	DB	"__cps_l:",10
+	DB	"~LA, (HL)",10
+	DB	"~ZA",10
+	DB	"~RZ, __cps_e",10
+	DB	"~PHL",10
+	DB	"~C__cz_emitc",10
+	DB	"~OHL",10
+	DB	"~IHL",10
+	DB	"~R__cps_l",10
+	DB	"__cps_e:",10
+	DB	"~LA, 10",10
+	DB	"~C__cz_emitc",10
+	DB	"~LHL, 0",10
+	DB	"~T",0
+
+BLOB_GETC:
+	DB	"_getchar:",10
+	DB	"~PIX",10
+	DB	"~LC, 1",10
+	DB	"~C0005H",10
+	DB	"~OIX",10
+	DB	"~LL, A",10
+	DB	"~LH, 0",10
+	DB	"~T",0
+
+BLOB_PINT:
+	DB	"_print_int:",10
+	DB	"~LHL, 2",10
+	DB	"~AHL, SP",10
+	DB	"~LE, (HL)",10
+	DB	"~IHL",10
+	DB	"~LD, (HL)",10
+	DB	"~E"
+	DB	9,"BIT",9,"7, H",10
+	DB	"~RZ, __cpu_go",10
+	DB	"~PHL",10
+	DB	"~LA, 45",10
+	DB	"~C__cz_emitc",10
+	DB	"~OHL",10
+	DB	"~XA",10
+	DB	9,"SUB",9,"L",10
+	DB	"~LL, A",10
+	DB	"~SA, A",10
+	DB	9,"SUB",9,"H",10
+	DB	"~LH, A",10
+	DB	"~R__cpu_go",10,0
+
+BLOB_PUINT:
+	DB	"_print_uint:",10
+	DB	"~LHL, 2",10
+	DB	"~AHL, SP",10
+	DB	"~LE, (HL)",10
+	DB	"~IHL",10
+	DB	"~LD, (HL)",10
+	DB	"~E"
+	DB	"__cpu_go:",10
+	DB	"~LB, 0",10
+	DB	"__cpu_lp:",10
+	DB	"~E"
+	DB	"~LHL, 10",10
+	DB	"~PBC",10
+	DB	"~C__cz_udiv16",10
+	DB	"~OBC",10
+	DB	"~LA, E",10
+	DB	"~AA, 48",10
+	DB	"~PAF",10
+	DB	"~IB",10
+	DB	"~LA, H",10
+	DB	"~ZL",10
+	DB	"~RNZ, __cpu_lp",10
+	DB	"__cpu_pr:",10
+	DB	"~OAF",10
+	DB	"~PBC",10
+	DB	"~C__cz_emitc",10
+	DB	"~OBC",10
+	DB	9,"DJNZ",9,"__cpu_pr",10
+	DB	"~LHL, 0",10
+	DB	"~T",0
+
+BLOB_PHEX:
+	DB	"_print_hex:",10
+	DB	"~LHL, 2",10
+	DB	"~AHL, SP",10
+	DB	"~LE, (HL)",10
+	DB	"~IHL",10
+	DB	"~LD, (HL)",10
+	DB	"~LA, D",10
+	DB	"~PDE",10
+	DB	"~C__cph_b",10
+	DB	"~ODE",10
+	DB	"~LA, E",10
+	DB	"~C__cph_b",10
+	DB	"~LHL, 0",10
+	DB	"~T"
+	DB	"__cph_b:",10
+	DB	"~PAF",10
+	DB	9,"RRCA",10
+	DB	9,"RRCA",10
+	DB	9,"RRCA",10
+	DB	9,"RRCA",10
+	DB	"~C__cph_n",10
+	DB	"~OAF",10
+	DB	"__cph_n:",10
+	DB	9,"AND",9,"0FH",10
+	DB	"~AA, 48",10
+	DB	9,"CP",9,"58",10
+	DB	"~RC, __cph_o",10
+	DB	"~AA, 7",10
+	DB	"__cph_o:",10
+	DB	"~J__cz_emitc",10,0
+
+BLOB_BDOS:
+	DB	"_bdos:",10
+	DB	"~PIX",10
+	DB	"~LHL, 4",10
+	DB	"~AHL, SP",10
+	DB	"~LE, (HL)",10
+	DB	"~IHL",10
+	DB	"~LD, (HL)",10
+	DB	"~IHL",10
+	DB	"~LC, (HL)",10
+	DB	"~C0005H",10
+	DB	"~OIX",10
+	DB	"~T",0
+
+BLOB_IO:
+	DB	"_inp:",10
+	DB	"~LHL, 2",10
+	DB	"~AHL, SP",10
+	DB	"~LC, (HL)",10
+	DB	9,"IN",9,"A, (C)",10
+	DB	"~LL, A",10
+	DB	"~LH, 0",10
+	DB	"~T"
+	DB	"_outp:",10
+	DB	"~LHL, 2",10
+	DB	"~AHL, SP",10
+	DB	"~LA, (HL)",10
+	DB	"~IHL",10
+	DB	"~IHL",10
+	DB	"~LC, (HL)",10
+	DB	9,"OUT",9,"(C), A",10
+	DB	"~LHL, 0",10
+	DB	"~T",0
+
+;==============================================================================
+; Codegen Strings, UI Labels & Error Messages
+;==============================================================================
+STR_DEF_NAME:	DB	"OUT     "
+STR_UNTITLED:	DB	"(Untitled)",0
+STR_EMPTY:	DB	0
+ANSI_INV_ON:	DB	27,"[7m",0
+ANSI_INV_OFF:	DB	27,"[0m",0
+
+STR_CMT_PFX:	DB	"; L",0
+STR_COLON_SP:	DB	": ",0
+STR_PP_ENDIF:	DB	"endif",0
+STR_PP_ELSE:	DB	"else",0
+STR_PP_IFDEF:	DB	"ifdef",0
+STR_PP_IFNDEF:	DB	"ifndef",0
+STR_PP_DEF:	DB	"define",0
+STR_PP_ASM:	DB	"asm",0
+STR_PP_ENDASM:	DB	"endasm",0
+
+STR_L_PFX:	DB	"_L",0
+STR_S_PFX:	DB	"_S",0
+STR_G_PFX:	DB	"_",0
+STR_OP_JP:	DB	9,"JP",9,"_L",0
+STR_OP_JPC:	DB	9,"JP",9,0
+STR_COM_L:	DB	", _L",0
+STR_LD_HL:	DB	9,"LD",9,"HL, ",0
+STR_LD_HL0:	DB	9,"LD",9,"HL, 0",10,0
+STR_LD_HL1:	DB	9,"LD",9,"HL, 1",10,0
+STR_LD_HL_S:	DB	9,"LD",9,"HL, _S",0
+STR_LD_HL_G:	DB	9,"LD",9,"HL, (_",0
+STR_LD_HL_GA:	DB	9,"LD",9,"HL, _",0
+STR_LD_A_G:	DB	9,"LD",9,"A, (_",0
+STR_LD_L_A:	DB	9,"LD",9,"L, A",10,0
+STR_RPAR_NL:	DB	")",10,0
+STR_IX_OPEN:	DB	"(IX",0
+STR_LD_L_IX:	DB	9,"LD",9,"L, ",0
+STR_LD_H_IX:	DB	9,"LD",9,"H, ",0
+STR_ST_IX:	DB	9,"LD",9,0
+STR_COM_L_NL:	DB	", L",10,0
+STR_COM_H_NL:	DB	", H",10,0
+STR_ST_G_HL:	DB	9,"LD",9,"(_",0
+STR_ST_G_END:	DB	"), HL",10,0
+STR_ST_G8_A:	DB	9,"LD",9,"A, L",10,9,"LD",9,"(_",0
+STR_ST_G8_END:	DB	"), A",10,0
+STR_IND_L8:	DB	9,"LD",9,"L, (HL)",10,0
+STR_ZEXT_L:	DB	9,"LD",9,"H, 0",10,0
+STR_SEXT_L:	DB	9,"LD",9,"A, L",10,9,"RLCA",10,9,"SBC",9,"A, A",10
+		DB	9,"LD",9,"H, A",10,0
+STR_IND_L16:	DB	9,"LD",9,"A, (HL)",10,9,"INC",9,"HL",10
+		DB	9,"LD",9,"H, (HL)",10,9,"LD",9,"L, A",10,0
+STR_IND_S8:	DB	9,"LD",9,"A, L",10,9,"LD",9,"(DE), A",10,0
+STR_IND_S16:	DB	9,"LD",9,"A, L",10,9,"LD",9,"(DE), A",10
+		DB	9,"INC",9,"DE",10,9,"LD",9,"A, H",10
+		DB	9,"LD",9,"(DE), A",10,0
+STR_LOC_ADDR:	DB	9,"PUSH",9,"IX",10,9,"POP",9,"DE",10,9,"LD",9,"HL, ",0
+STR_ADD_HLDE:	DB	10,9,"ADD",9,"HL, DE",10,0
+STR_ADD_SP_L:	DB	10,9,"ADD",9,"HL, DE",10,9,"LD",9,"SP, HL",10,0
+STR_ADD_SP:	DB	9,"ADD",9,"HL, SP",10,9,"LD",9,"SP, HL",10
+		DB	9,"EX",9,"DE, HL",10,0
+STR_PUSH_HL:	DB	9,"PUSH",9,"HL",10,0
+STR_PUSH_DE:	DB	9,"PUSH",9,"DE",10,0
+STR_POP_HL:	DB	9,"POP",9,"HL",10,0
+STR_POP_DE:	DB	9,"POP",9,"DE",10,0
+STR_POP_BC:	DB	9,"POP",9,"BC",10,0
+STR_EX_DEHL:	DB	9,"EX",9,"DE, HL",10,0
+STR_ADD_HLHL:	DB	9,"ADD",9,"HL, HL",10,0
+STR_POP_ADD:	DB	9,"POP",9,"DE",10,9,"ADD",9,"HL, DE",10,0
+STR_POP_SUB:	DB	9,"POP",9,"DE",10,9,"EX",9,"DE, HL",10,9,"OR",9,"A",10
+		DB	9,"SBC",9,"HL, DE",10,0
+STR_INC_HL:	DB	9,"INC",9,"HL",10,0
+STR_DEC_HL:	DB	9,"DEC",9,"HL",10,0
+STR_NEG_HL:	DB	9,"XOR",9,"A",10,9,"SUB",9,"L",10,9,"LD",9,"L, A",10
+		DB	9,"SBC",9,"A, A",10,9,"SUB",9,"H",10
+		DB	9,"LD",9,"H, A",10,0
+STR_CPL_HL:	DB	9,"LD",9,"A, L",10,9,"CPL",10,9,"LD",9,"L, A",10
+		DB	9,"LD",9,"A, H",10,9,"CPL",10,9,"LD",9,"H, A",10,0
+STR_TST_HL:	DB	9,"LD",9,"A, H",10,9,"OR",9,"L",10,0
+STR_BIT_AND:	DB	9,"POP",9,"DE",10,9,"LD",9,"A, L",10,9,"AND",9,"E",10
+		DB	9,"LD",9,"L, A",10,9,"LD",9,"A, H",10,9,"AND",9,"D",10
+		DB	9,"LD",9,"H, A",10,0
+STR_BIT_XOR:	DB	9,"POP",9,"DE",10,9,"LD",9,"A, L",10,9,"XOR",9,"E",10
+		DB	9,"LD",9,"L, A",10,9,"LD",9,"A, H",10,9,"XOR",9,"D",10
+		DB	9,"LD",9,"H, A",10,0
+STR_BIT_OR:	DB	9,"POP",9,"DE",10,9,"LD",9,"A, L",10,9,"OR",9,"E",10
+		DB	9,"LD",9,"L, A",10,9,"LD",9,"A, H",10,9,"OR",9,"D",10
+		DB	9,"LD",9,"H, A",10,0
+STR_CALL_FN:	DB	9,"CALL",9,"_",0
+STR_C_MUL16:	DB	9,"CALL",9,"__cz_mul16",10,0
+STR_C_UDIV16:	DB	9,"CALL",9,"__cz_udiv16",10,0
+STR_C_SDIV16:	DB	9,"CALL",9,"__cz_sdiv16",10,0
+STR_C_SHL16:	DB	9,"CALL",9,"__cz_shl16",10,0
+STR_C_LSR16:	DB	9,"CALL",9,"__cz_lsr16",10,0
+STR_C_ASR16:	DB	9,"CALL",9,"__cz_asr16",10,0
+STR_C_UCMP:	DB	9,"CALL",9,"__cz_ucmp",10,0
+STR_C_SCMP:	DB	9,"CALL",9,"__cz_scmp",10,0
+STR_CC_Z:	DB	"Z",0
+STR_CC_NZ:	DB	"NZ",0
+STR_CC_C:	DB	"C",0
+STR_CC_NC:	DB	"NC",0
+STR_FN_PRO:	DB	9,"PUSH",9,"IX",10,9,"LD",9,"IX, 0",10
+		DB	9,"ADD",9,"IX, SP",10,0
+STR_FN_EPI:	DB	9,"LD",9,"SP, IX",10,9,"POP",9,"IX",10,9,"RET",10,0
+STR_GLOB_HDR:	DB	"_CZ_SAVED_SP:",10,9,"DW",9,"0",10,0
+STR_DW:		DB	9,"DW",9,0
+STR_DB:		DB	9,"DB",9,0
+STR_DS:		DB	9,"DS",9,0
+STR_DS_Z:	DB	", 0",10,0
+STR_COM_SP:	DB	", ",0
+STR_DB_ZERO:	DB	9,"DB",9,"0",10,0
+
+STR_REP_HDR:	DB	"SECZ80 C COMPILER REPORT",0
+STR_LBL_SRC:	DB	"  Source  : ",0
+STR_LPAREN:	DB	" (",0
+STR_LINES_END:	DB	" lines)",0
+STR_LBL_OUT:	DB	"  Output  : ",0
+STR_OK_TAG:	DB	" (OK)",0
+STR_LBL_TGT:	DB	"  Target  : ",0
+STR_CPU_Z80:	DB	"Z80",0
+STR_CPU_Z180:	DB	"Z180 MLT",0
+STR_STK_SEP:	DB	"   Stack : ",0
+STR_STK_CCP:	DB	"CCP (0D000H)",0
+STR_STK_BDOS:	DB	"BDOS Top",0
+STR_LBL_SIZE:	DB	"  Size    : ",0
+STR_BYTES_L:	DB	" bytes (",0
+STR_RECS_END:	DB	" CP/M records)",0
+STR_LBL_FNS:	DB	"  Funcs   : ",0
+STR_SYMS_MID:	DB	"   Symbols : ",0
+STR_ERR0_END:	DB	"   Errors : 0",0
+STR_REP_FTR:	DB	"[Enter]=Return  [O]=Open .ASM",0
+
+STR_ERR_HDR1:	DB	"SECZ80 C COMPILER - ",0
+STR_ERR_HDR2:	DB	" ERROR(S)",0
+STR_LINE_PFX:	DB	"Line ",0
+STR_ERR_FTR:	DB	"[Up/Dn] Select  [Enter] Jump  [ESC] Close",0
+
+STR_ABT_HDR:	DB	"ABOUT SECZ80.PRL",0
+STR_ABT_L1:	DB	"  SECZ80.PRL v1.0 - Native In-Editor C89 Compiler",0
+STR_ABT_L2:	DB	"  Output : Z80ASM.PRL / SEZAS.COM Zilog .ASM",0
+STR_ABT_L3:	DB	"  Memory : 32KB Far RAM Class (DYNAMIC)",0
+STR_ABT_FTR:	DB	"[Enter] / [ESC] Close",0
+
+STR_CFG_HDR:	DB	"SECZ80 COMPILER CONFIGURATION",0
+STR_CFG_1:	DB	"  [1] Target CPU : ",0
+STR_CFG_Z80:	DB	"Z80 (Generic)",0
+STR_CFG_Z180:	DB	"Z180 (MLT)",0
+STR_CFG_2:	DB	"  [2] Stack Mode : ",0
+STR_CFG_CCP:	DB	"CCP Safe (0D000H)",0
+STR_CFG_BDOS:	DB	"BDOS Top (0006H)",0
+STR_CFG_3:	DB	"  [3] C Comments : ",0
+STR_CFG_OFF:	DB	"OFF",0
+STR_CFG_ON:	DB	"ON (Source Lines)",0
+STR_CFG_FMT:	DB	"  Output Format  : Zilog .ASM (ORG 0100H)",0
+STR_CFG_HINT:	DB	"  Press [1]-[3] to toggle options.",0
+STR_CFG_FTR:	DB	"[1-3] Toggle   [Enter] / [ESC] Close",0
+
+ERR_DISK_OPEN:	DB	"Cannot create .ASM file",0
+ERR_BAD_CHAR:	DB	"Invalid character",0
+ERR_SYNTAX:	DB	"Syntax error",0
+ERR_SYM_FULL:	DB	"Symbol table full",0
+ERR_EXPR:	DB	"Expected expression",0
+ERR_UNDEF:	DB	"Undefined identifier",0
+ERR_LVAL:	DB	"Invalid assignment target",0
+ERR_DECL:	DB	"Expected declaration",0
+
+;==============================================================================
+; Initialized Data & Far RAM BSS Workspace
+;==============================================================================
+CFG_CPU:	DB	0		; 0=Z80, 1=Z180 MLT
+CFG_STACK:	DB	0		; 0=CCP 0D000H, 1=BDOS Top
+CFG_CMTS:	DB	0		; 0=OFF, 1=ON
+
+HOST_API_PTR:	DW	0
+ACTIVE_LINE_PTR: DW	0
+PTR_CUR_ROW:	DW	0
+PTR_TOTAL_LINES: DW	0
+WORK_FCB_PTR:	DW	0
+FAR_DMA_PTR:	DW	0
+FAR_FCB_PTR:	DW	0
+HOST_COLS:	DB	80
+HOST_ROWS:	DB	24
+HCV_TMP:	DW	0
+PUTC_SAV:	DB	0
+LOC_ARG:	DW	0
+BDOS_DE_SAV:	DW	0
+BDOS_C_SAV:	DB	0
+
+ERR_COUNT:	DB	0
+OUT_SEC_POS:	DB	0
+RT_USED1:	DB	0
+RT_USED2:	DB	0
+GSYM_CNT:	DB	0
+LSYM_CNT:	DB	0
+MAC_CNT:	DB	0
+STR_CNT:	DB	0
+LOOP_SP:	DB	0
+COND_SKIP:	DB	0
+IN_BLK_CMT:	DB	0
+EOF_FLAG:	DB	0
+LINE_POS:	DB	0
+LINE_LEN:	DB	0
+UNGOT_CH:	DB	0
+
+TOTAL_LINES:	DW	0
+ORIG_CUR_ROW:	DW	0
+CUR_ROW_IDX:	DW	0
+CUR_LINE_NO:	DW	0
+NEXT_LBL:	DW	0
+STR_POOL_POS:	DW	0
+OUT_REC_NUM:	DW	0
+OUT_TOTAL_BYTES: DW	0
+LOCAL_BYTES:	DW	0
+FUNC_CNT:	DW	0
+CUR_RET_LBL:	DW	0
+TOK_VAL:	DW	0
+CUR_TOK:	DB	0
+LV_KIND:	DB	0
+LV_FLAGS:	DB	0
+LV_OFF:		DW	0
+EXPR_FLG:	DB	0
+DECL_FLG:	DB	0
+P_FLG_TMP:	DB	0
+PARAM_CNT:	DB	0
+TMP_DRV:	DB	0
+TMP_USR:	DB	0
+
+MOD_TOP:	DB	0
+MOD_LEFT:	DB	0
+URT_FLG:	DB	0
+URT_TXT:	DW	0
+URT_INNER:	DB	0
+URT_TLEN:	DB	0
+URT_PADL:	DB	0
+FD_OUT:		DW	0
+FD_LEAD:	DB	0
+ERR_CUR:	DB	0
+ERR_TOP:	DB	0
+
+; Uninitialized Far RAM BSS (accounted via mkprl.py --bss 5376)
+CZ_BSS_BASE:
+GSYM_TBL	EQU	CZ_BSS_BASE			; 1,024 B (64 * 16)
+LSYM_TBL	EQU	GSYM_TBL + 1024			;   384 B (24 * 16)
+MAC_TBL		EQU	LSYM_TBL + 384			; 1,024 B (32 * 32)
+ERR_TABLE	EQU	MAC_TBL + 1024			; 1,024 B (32 * 32)
+STR_ENTS	EQU	ERR_TABLE + 1024		;   128 B (32 * 4)
+STR_POOL	EQU	STR_ENTS + 128			; 1,024 B
+LOOP_STK	EQU	STR_POOL + 1024			;    32 B (8 * 4)
+OUT_SEC_BUF	EQU	LOOP_STK + 32			;   128 B
+LINE_BUF	EQU	OUT_SEC_BUF + 128		;   256 B
+UI_LINE_BUF	EQU	LINE_BUF + 256			;    80 B
+OUT_FCB		EQU	UI_LINE_BUF + 80		;    36 B
+OUT_NAME_STR	EQU	OUT_FCB + 36			;    16 B
+SRC_NAME_STR	EQU	OUT_NAME_STR + 16		;    16 B
+TOK_BUF		EQU	SRC_NAME_STR + 16		;    16 B
+ID_TMP		EQU	TOK_BUF + 16			;    16 B
+FN_NAME		EQU	ID_TMP + 16			;    16 B
+LV_NAME		EQU	FN_NAME + 16			;    16 B
+PP_WORD		EQU	LV_NAME + 16			;    16 B
+NUM_BUF		EQU	PP_WORD + 16			;    16 B
+CZ_BSS_END	EQU	NUM_BUF + 16

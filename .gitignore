@@ -1,6 +1,8 @@
 # Build artifacts
 *.o
 *.obj
+*.OBJ
+*.LIB
 *.rel
 *.sym
 *.map
@@ -26,6 +28,13 @@ se-lisp
 se-for
 se-cpp
 /se-java
+sezcpp
+sezcc1
+sezopt
+sezas
+sezld
+sezar
+sezcc
 ports/java/build/
 *.class
 *.mod
