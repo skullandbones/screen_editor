@@ -294,6 +294,30 @@ def test_boot_timeout_recovery():
     return True
 
 
+def test_discover_gitguide():
+    """Validates discover_binaries includes docs/GITGUIDE.TXT cleanly."""
+    print("[*] Step 5: Validating discover_binaries includes GITGUIDE.TXT...",
+          flush=True)
+
+    full = send_binaries.discover_binaries(repo_root, com_only=False)
+    full_names = {os.path.basename(p) for p in full}
+    if "GITGUIDE.TXT" not in full_names:
+        print(f"[-] Step 5: GITGUIDE.TXT missing. Found: {sorted(full_names)}",
+              flush=True)
+        return False
+
+    com_only = send_binaries.discover_binaries(repo_root, com_only=True)
+    com_names = {os.path.basename(p) for p in com_only}
+    if "GITGUIDE.TXT" in com_names:
+        print(f"[-] Step 5: GITGUIDE.TXT unexpectedly in --com-only: "
+              f"{sorted(com_names)}", flush=True)
+        return False
+
+    print("[+] Step 5: GITGUIDE.TXT discovered in default mode and skipped "
+          "in --com-only mode.", flush=True)
+    return True
+
+
 def main():
     t0 = time.time()
     print("============================================================")
@@ -312,8 +336,12 @@ def main():
     if not test_boot_timeout_recovery():
         sys.exit(1)
 
+    if not test_discover_gitguide():
+        sys.exit(1)
+
     elapsed = time.time() - t0
-    print(f"[+] All send_binaries.py options tests PASSED in {elapsed:.2f}s!")
+    print(f"[+] All send_binaries.py options tests PASSED in {elapsed:.2f}s!",
+          flush=True)
     sys.exit(0)
 
 
