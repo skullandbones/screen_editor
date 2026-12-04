@@ -9,9 +9,9 @@
 #ifdef __CPM__
 #define LD_MAX_CODE    8192
 #define LD_MAX_DATA    4096
-#define LD_MAX_GSYMS   200
-#define LD_MAX_MSYMS   160
-#define LD_MAX_RELS    512
+#define LD_MAX_GSYMS   256
+#define LD_MAX_MSYMS   384
+#define LD_MAX_RELS    768
 #define LD_MAX_INPUTS  12
 #define LD_MAX_ARCH    48
 #else
