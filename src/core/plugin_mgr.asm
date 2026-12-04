@@ -65,6 +65,21 @@ INIT_PLUGIN_REGISTRY:
 ; Preserves / Modifies:
 ;   Clobbers AF, BC, DE, HL.
 ;------------------------------------------------------------------------------
+;------------------------------------------------------------------------------
+; BORROW_MODAL_FAR_BANK: Temporary scratch bank borrow for modal plugins
+;   Keeps Page 0 pinned (floor=2); Page 1+ flushed to swap & restored on exit.
+;------------------------------------------------------------------------------
+BORROW_MODAL_FAR_BANK:
+	LD A,(EXT_BANK_COUNT)
+	OR A
+	JP Z,BNFB_FAIL
+	LD B,A
+	LD A,(IN_EDITOR_MODE)
+	OR A
+	JR Z,BNFB_DO_BORROW
+	LD A,2
+	JR BNFB_CHK_FLOOR
+
 BORROW_NEW_FAR_BANK:
 	LD A,(EXT_BANK_COUNT)
 	OR A

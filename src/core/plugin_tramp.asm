@@ -693,7 +693,7 @@ TRAMP_HBIOS:
 ; Host API v1.4.0 (+122..+131): Cross-bank 32KB workspace for Z80DBG.PRL
 ;------------------------------------------------------------------------------
 TRAMP_BORROW_FAR_BANK:
-	LD HL,BORROW_NEW_FAR_BANK
+	LD HL,BORROW_MODAL_FAR_BANK
 	JP TRAMP_DISPATCH_HL
 
 TRAMP_RETURN_FAR_BANK:
