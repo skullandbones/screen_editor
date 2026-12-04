@@ -10,6 +10,7 @@ unsigned char g_preserve_ccp = 1;
 unsigned char g_reloc_mode = 0;
 unsigned int  g_rt_used = 0;
 unsigned int  g_rt_used2 = 0;
+unsigned char g_need_argv = 0;
 unsigned int  g_next_label = 0;
 unsigned int  g_err_count = 0;
 unsigned int  g_cur_line = 1;
@@ -47,6 +48,7 @@ static int run_compiler(const char *in_path, const char *out_path)
 {
     g_rt_used = 0;
     g_rt_used2 = 0;
+    g_need_argv = 0;
     g_next_label = 0;
     g_err_count = 0;
     g_sym_count = 0;

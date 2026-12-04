@@ -91,11 +91,13 @@ SECZ80_COM_FILES = (
 SECZ80_PLUGIN_FILES = ("SECZ80.PRL",)
 SECZ80_LIB_FILES = ("CRT0.OBJ", "LIBC.LIB", "LIBFLOAT.LIB")
 SECZ80_DOC_FILES = ("SEZGUIDE.TXT",)
+SECZ80_EXAMPLE_FILES = ("C89TEST.C",)
 SECZ80_EXCLUDED_DEFAULT = (
     set(SECZ80_COM_FILES)
     | set(SECZ80_PLUGIN_FILES)
     | set(SECZ80_LIB_FILES)
     | set(SECZ80_DOC_FILES)
+    | set(SECZ80_EXAMPLE_FILES)
 )
 
 
@@ -130,6 +132,34 @@ def stage_secz80_headers(base_dir):
     return staged
 
 
+def stage_secz80_examples(base_dir):
+    """
+    Stages SECZ80 validation examples (e.g. examples/C89TEST.C) into a temp
+    directory with native CP/M CRLF line endings while keeping LF in git.
+    """
+    ex_dir = os.path.join(base_dir, "examples")
+    if not os.path.isdir(ex_dir):
+        return []
+    out_dir = os.path.join(tempfile.gettempdir(), "se_send_secz80_examples")
+    os.makedirs(out_dir, exist_ok=True)
+    staged = []
+    for fname in SECZ80_EXAMPLE_FILES:
+        if not is_cpm_83_compliant(fname):
+            continue
+        src_path = os.path.join(ex_dir, fname)
+        if not os.path.isfile(src_path):
+            continue
+        with open(src_path, "rb") as fp:
+            raw = fp.read()
+        norm = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        crlf = norm.replace(b"\n", b"\r\n")
+        dst_path = os.path.join(out_dir, fname)
+        with open(dst_path, "wb") as fp:
+            fp.write(crlf)
+        staged.append(dst_path)
+    return staged
+
+
 def discover_secz80_files(base_dir):
     """
     Discovers all SECZ80 C toolchain files for --secz80-only transfer:
@@ -138,6 +168,7 @@ def discover_secz80_files(base_dir):
       - Runtime startup & archives (CRT0.OBJ, LIBC.LIB, LIBFLOAT.LIB)
       - Uppercase CRLF headers (STDIO.H, STRING.H, ...)
       - CP/M user guide (docs/SEZGUIDE.TXT)
+      - C89 & argc/argv validation sample (examples/C89TEST.C, CRLF-staged)
     """
     found_files = {}
 
@@ -160,6 +191,9 @@ def discover_secz80_files(base_dir):
 
     for hdr_path in stage_secz80_headers(base_dir):
         found_files[os.path.basename(hdr_path)] = hdr_path
+
+    for ex_path in stage_secz80_examples(base_dir):
+        found_files[os.path.basename(ex_path)] = ex_path
 
     for doc_name in SECZ80_DOC_FILES:
         cand = os.path.abspath(os.path.join(base_dir, "docs", doc_name))

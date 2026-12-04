@@ -9,8 +9,8 @@
 #ifdef __CPM__
 #define AS_MAX_CODE  6144
 #define AS_MAX_DATA  3072
-#define AS_MAX_SYMS  200
-#define AS_MAX_RELS  448
+#define AS_MAX_SYMS  448
+#define AS_MAX_RELS  768
 #define AS_LINE_LEN  96
 #else
 #define AS_MAX_CODE  32768

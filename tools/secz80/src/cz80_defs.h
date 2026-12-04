@@ -304,6 +304,7 @@ extern unsigned char g_preserve_ccp;
 extern unsigned char g_reloc_mode;
 extern unsigned int  g_rt_used;
 extern unsigned int  g_rt_used2;
+extern unsigned char g_need_argv;
 extern unsigned int  g_next_label;
 extern unsigned int  g_err_count;
 extern unsigned int  g_cur_line;

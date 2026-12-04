@@ -734,6 +734,16 @@ static void parse_func_def(Sym *fn, unsigned char fn_flags)
             local_add(pnames[i], ptypes[i], SC_PARAM,
                       4 + (int)(total_pbytes - cum), 0);
         }
+        if (g_reloc_mode && cz_strcmp(fn->name, "main") == 0 && np >= 1) {
+            g_need_argv = 1;
+            io_puts("\tCALL\t__cz_argv\n");
+            if (np == 1) {
+                io_puts("\tLD\t(IX+4), L\n\tLD\t(IX+5), H\n");
+            } else {
+                io_puts("\tLD\t(IX+6), L\n\tLD\t(IX+7), H\n"
+                        "\tLD\t(IX+4), E\n\tLD\t(IX+5), D\n");
+            }
+        }
     }
 
     parse_block(1);
