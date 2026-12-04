@@ -1043,7 +1043,9 @@ static char *s_av[16];
 int main(void)
 {
     int ac = cz_cpm_cmdline(s_cmd, s_av, 16);
-    return run_sezcpp(ac, s_av);
+    int rc = run_sezcpp(ac, s_av);
+    if (rc != 0) czf_erase("A:$$$.SUB");
+    return rc;
 }
 #else
 int main(int argc, char **argv)

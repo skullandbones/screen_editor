@@ -82,6 +82,92 @@ def progress_callback(total_packets, success_count, error_count):
 # Binaries targeting non-RomWBW platforms (e.g. ZX Spectrum Next CP/M)
 EXCLUDED_BINARIES = {"SE_NEXT.COM"}
 
+# SECZ80 native C toolchain artifacts: excluded from default SE transfers and
+# transferred exclusively when --secz80-only is specified.
+SECZ80_COM_FILES = (
+    "SECZ80.COM", "SEZCPP.COM", "SEZCC1.COM", "SEZOPT.COM",
+    "SEZAS.COM", "SEZLD.COM", "SEZAR.COM",
+)
+SECZ80_PLUGIN_FILES = ("SECZ80.PRL",)
+SECZ80_LIB_FILES = ("CRT0.OBJ", "LIBC.LIB", "LIBFLOAT.LIB")
+SECZ80_DOC_FILES = ("SEZGUIDE.TXT",)
+SECZ80_EXCLUDED_DEFAULT = (
+    set(SECZ80_COM_FILES)
+    | set(SECZ80_PLUGIN_FILES)
+    | set(SECZ80_LIB_FILES)
+    | set(SECZ80_DOC_FILES)
+)
+
+
+def stage_secz80_headers(base_dir):
+    """
+    Stages SECZ80 C headers from tools/secz80/include/*.h into a temp directory
+    using uppercase CP/M 8:3 filenames (e.g. STDIO.H) with native CRLF endings.
+    """
+    inc_dir = os.path.join(base_dir, "tools", "secz80", "include")
+    if not os.path.isdir(inc_dir):
+        return []
+    out_dir = os.path.join(tempfile.gettempdir(), "se_send_secz80_hdrs")
+    os.makedirs(out_dir, exist_ok=True)
+    staged = []
+    for fname in sorted(os.listdir(inc_dir)):
+        if not fname.lower().endswith(".h"):
+            continue
+        upper_name = fname.upper()
+        if not is_cpm_83_compliant(upper_name):
+            continue
+        src_path = os.path.join(inc_dir, fname)
+        if not os.path.isfile(src_path):
+            continue
+        with open(src_path, "rb") as fp:
+            raw = fp.read()
+        norm = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        crlf = norm.replace(b"\n", b"\r\n")
+        dst_path = os.path.join(out_dir, upper_name)
+        with open(dst_path, "wb") as fp:
+            fp.write(crlf)
+        staged.append(dst_path)
+    return staged
+
+
+def discover_secz80_files(base_dir):
+    """
+    Discovers all SECZ80 C toolchain files for --secz80-only transfer:
+      - Standalone .COM passes (SECZ80.COM, SEZ*.COM)
+      - In-editor Far RAM plugin (plugins/SECZ80.PRL)
+      - Runtime startup & archives (CRT0.OBJ, LIBC.LIB, LIBFLOAT.LIB)
+      - Uppercase CRLF headers (STDIO.H, STRING.H, ...)
+      - CP/M user guide (docs/SEZGUIDE.TXT)
+    """
+    found_files = {}
+
+    for com_name in SECZ80_COM_FILES:
+        cand = os.path.abspath(os.path.join(base_dir, com_name))
+        if os.path.isfile(cand) and is_cpm_83_compliant(cand):
+            found_files[com_name] = cand
+
+    for prl_name in SECZ80_PLUGIN_FILES:
+        cand = os.path.abspath(os.path.join(base_dir, "plugins", prl_name))
+        if os.path.isfile(cand) and is_cpm_83_compliant(cand):
+            found_files[prl_name] = cand
+
+    for lib_name in SECZ80_LIB_FILES:
+        cand = os.path.abspath(
+            os.path.join(base_dir, "tools", "secz80", "lib", lib_name)
+        )
+        if os.path.isfile(cand) and is_cpm_83_compliant(cand):
+            found_files[lib_name] = cand
+
+    for hdr_path in stage_secz80_headers(base_dir):
+        found_files[os.path.basename(hdr_path)] = hdr_path
+
+    for doc_name in SECZ80_DOC_FILES:
+        cand = os.path.abspath(os.path.join(base_dir, "docs", doc_name))
+        if os.path.isfile(cand) and is_cpm_83_compliant(cand):
+            found_files[doc_name] = cand
+
+    return [found_files[k] for k in sorted(found_files.keys())]
+
 
 def stage_diff_test_files(base_dir):
     """
@@ -109,14 +195,18 @@ def stage_diff_test_files(base_dir):
     return [path_a, path_b]
 
 
-def discover_binaries(base_dir, com_only=False):
+def discover_binaries(base_dir, com_only=False, secz80_only=False):
     """
-    Discovers all *.COM files and binary plugins (.OVL and .PRL)
-    across the git repository (excluding .git, .venv, and EXCLUDED_BINARIES),
-    plus staged 50-line diff test files (VAR50A.TXT, VAR50B.TXT).
-    Only considers uppercase binaries that comply with CP/M 8:3 naming
-    conventions. Deduplicates by filename so each binary is transferred once.
+    Discovers CP/M 8:3 files across the repository.
+      - secz80_only=True : ONLY SECZ80 toolchain files (.COM, SECZ80.PRL,
+        CRT0.OBJ, LIBC.LIB, LIBFLOAT.LIB, staged headers, SEZGUIDE.TXT).
+      - Default (False)  : SE.COM, SEC.COM, GIT.COM, non-SECZ80 plugins
+        (.OVL/.PRL), VAR50A/B.TXT, and GITGUIDE.TXT (excludes SECZ80 files).
+      - com_only=True    : Non-SECZ80 *.COM binaries only.
     """
+    if secz80_only:
+        return discover_secz80_files(base_dir)
+
     excluded_dirs = {".git", ".venv", "__pycache__"}
     target_exts = {".COM"} if com_only else {".COM", ".OVL", ".PRL"}
 
@@ -127,7 +217,9 @@ def discover_binaries(base_dir, com_only=False):
         dirs[:] = [d for d in dirs if d not in excluded_dirs]
 
         for fname in files:
-            if fname.upper() in EXCLUDED_BINARIES:
+            upper_name = fname.upper()
+            if (upper_name in EXCLUDED_BINARIES or
+                    upper_name in SECZ80_EXCLUDED_DEFAULT):
                 continue
             _, ext = os.path.splitext(fname)
             # Only consider uppercase target extensions (case-sensitive)
@@ -148,12 +240,11 @@ def discover_binaries(base_dir, com_only=False):
     if not com_only:
         for test_path in stage_diff_test_files(base_dir):
             found_files[os.path.basename(test_path)] = test_path
-        for doc_name in ("GITGUIDE.TXT", "SEZGUIDE.TXT"):
-            doc_path = os.path.abspath(
-                os.path.join(base_dir, "docs", doc_name)
-            )
-            if os.path.isfile(doc_path) and is_cpm_83_compliant(doc_path):
-                found_files[doc_name] = doc_path
+        doc_path = os.path.abspath(
+            os.path.join(base_dir, "docs", "GITGUIDE.TXT")
+        )
+        if os.path.isfile(doc_path) and is_cpm_83_compliant(doc_path):
+            found_files["GITGUIDE.TXT"] = doc_path
 
     # Return sorted by filename for deterministic transfer order
     return [found_files[k] for k in sorted(found_files.keys())]
@@ -650,7 +741,15 @@ def main():
     parser.add_argument(
         "--com-only",
         action="store_true",
-        help="Only transfer *.COM files (skip .OVL and .PRL plugins)"
+        help="Only transfer non-SECZ80 *.COM files (skip .OVL/.PRL plugins)"
+    )
+    parser.add_argument(
+        "--secz80-only", "--secz80",
+        action="store_true",
+        dest="secz80_only",
+        help="Only transfer SECZ80 toolchain files (.COM, SECZ80.PRL, "
+             "CRT0.OBJ, LIBC.LIB, LIBFLOAT.LIB, headers, SEZGUIDE.TXT); "
+             "by default SECZ80 files are skipped"
     )
     parser.add_argument(
         "-p", "--port",
@@ -705,6 +804,10 @@ def main():
 
     args = parser.parse_args()
 
+    if args.com_only and args.secz80_only:
+        print("[-] Cannot combine --com-only and --secz80-only.")
+        sys.exit(2)
+
     # Determine files to send
     if args.files:
         raw_files = [os.path.abspath(f) for f in args.files]
@@ -722,7 +825,11 @@ def main():
             else:
                 target_files.append(f)
     else:
-        target_files = discover_binaries(script_dir, com_only=args.com_only)
+        target_files = discover_binaries(
+            script_dir,
+            com_only=args.com_only,
+            secz80_only=args.secz80_only,
+        )
 
     if not target_files:
         print("[-] No valid CP/M 8:3 binary files found to transfer!")

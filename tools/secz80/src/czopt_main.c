@@ -557,13 +557,19 @@ static int parse_cpm_cmdline(void)
 int main(void)
 {
     int argc;
+    int rc;
     g_inc_dir[0] = 0;
     argc = parse_cpm_cmdline();
     if (argc < 2) {
         io_info("Usage: SEZOPT IN.ASM OUT.ASM\n");
+        io_abort_submit();
         return 1;
     }
-    return run_opt(s_argv[0], s_argv[1]);
+    rc = run_opt(s_argv[0], s_argv[1]);
+    if (rc != 0) {
+        io_abort_submit();
+    }
+    return rc;
 }
 
 #else

@@ -32,15 +32,15 @@ From the repository root on the Linux host:
   Clean all SE.COM and SECZ80 toolchain build artifacts:
     make clean
 
-Transfer binaries and guides to the CP/M drive via send_binaries.py (which
-automatically discovers all .COM/.PRL files plus SEZGUIDE.TXT & GITGUIDE.TXT).
-For standalone C builds on CP/M, also deploy from tools/secz80/:
+Normal send_binaries.py runs skip SECZ80 toolchain files. To deploy ONLY
+the complete SECZ80 toolchain in one batch (binaries, plugin, libs, headers,
+and SEZGUIDE.TXT), run:
 
-  Libraries (tools/secz80/lib/):
-    CRT0.OBJ, LIBC.LIB, LIBFLOAT.LIB (required only with -LFLOAT)
+  python3 send_binaries.py --secz80-only -p /dev/ttyUSB0 -d J:
 
-  Headers (tools/secz80/include/, uppercase 8.3 CRLF):
-    STDIO.H, STRING.H, STDLIB.H, CPM.H, IO.H, HBIOS.H, FLOAT32.H
+  Included: SECZ80.COM, SEZCPP.COM, SEZCC1.COM, SEZOPT.COM, SEZAS.COM,
+            SEZLD.COM, SEZAR.COM, SECZ80.PRL, CRT0.OBJ, LIBC.LIB,
+            LIBFLOAT.LIB, STDIO.H..FLOAT32.H (CRLF), SEZGUIDE.TXT
 
 
 3. QUICKSTART: HELLO.C TO HELLO.COM
@@ -53,8 +53,8 @@ Create HELLO.C:
       return 0;
   }
 
-3.1 Standalone CP/M Build (Recommended on RomWBW with A: RAM Disk)
-  J>SECZ80 -O1 -T A: -O HELLO.COM HELLO.C
+3.1 Standalone CP/M Build (Recommended on RomWBW with B: RAM Drive)
+  J>SECZ80 -O1 -T B: -O HELLO.COM HELLO.C
   J>HELLO
   Hello from SECZ80!
 
@@ -86,7 +86,7 @@ Edit-compile-assemble-run workflow:
   -CPP             Run full C89 preprocessor (SEZCPP.COM) before SEZCC1
   -D SYM[=VAL]     Define preprocessor macro (automatically enables -CPP)
   -I DRV:          Header search drive on CP/M (e.g. -I J:)
-  -T DRV:          Temporary file drive on CP/M (recommended: -T A:)
+  -T DRV:          Temporary file drive on CP/M (recommended: -T B:)
   -Z180            Emit Z180 hardware MLT multiply instructions
   -LFLOAT          Link IEEE-754 single-precision LIBFLOAT.LIB
   -PRL             Emit CP/M 3 / SE.COM page-relocatable .PRL output
@@ -96,14 +96,14 @@ Edit-compile-assemble-run workflow:
   -O OUT.COM       Set output filename (default: first stem + .COM)
 
 4.2 Multi-File Build & Archiver (SEZAR.COM)
-  J>SECZ80 -O1 -T A: -M -O APP.COM MAIN.C UTILS.C
-  J>SECZ80 -O1 -C -T A: MATH.C
+  J>SECZ80 -O1 -T B: -M -O APP.COM MAIN.C UTILS.C
+  J>SECZ80 -O1 -C -T B: MATH.C
   J>SEZAR R MYLIB.LIB MATH.OBJ
   J>SEZAR T MYLIB.LIB
   J>SEZLD -O APP.COM CRT0.OBJ MAIN.OBJ MYLIB.LIB LIBC.LIB
 
 4.3 Full 5-Pass Build (Macros + HBIOS + IEEE-754 Float)
-  J>SECZ80 -O1 -T A: -CPP -D REV=4 -LFLOAT -O CALC.COM CALC.C
+  J>SECZ80 -O1 -T B: -CPP -D REV=4 -LFLOAT -O CALC.COM CALC.C
 
 4.4 Individual Sub-Pass Tools
   SEZCPP [-I DRV:] [-D S[=V]] [-Z180] IN.C OUT.I

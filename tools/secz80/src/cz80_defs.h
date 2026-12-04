@@ -347,6 +347,7 @@ void io_put_hex4(unsigned int v);
 void io_err_msg(const char *msg);
 void io_err_sym(const char *msg, const char *sym);
 void io_info(const char *msg);
+void io_abort_submit(void);
 
 /* String helpers (cz80_io.c) */
 int  cz_strcmp(const char *a, const char *b);

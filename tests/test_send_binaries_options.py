@@ -79,8 +79,8 @@ class FakeSerialPort:
 
 def test_cli_argument_parsing():
     """Validates command-line flags and alias parsing."""
-    print("[*] Step 1: Validating CLI argument parsing for --boot and "
-          "--exit-se...", flush=True)
+    print("[*] Step 1: Validating CLI argument parsing for --boot, --exit-se, "
+          "and --secz80-only...", flush=True)
 
     # Test defaults
     parser = argparse.ArgumentParser()
@@ -89,9 +89,12 @@ def test_cli_argument_parsing():
                         action="store_true", dest="boot")
     parser.add_argument("--exit-se", "--quit-se",
                         action="store_true", dest="exit_se")
+    parser.add_argument("--secz80-only", "--secz80",
+                        action="store_true", dest="secz80_only")
 
     args = parser.parse_args([])
-    if args.boot is not False or args.exit_se is not False:
+    if (args.boot is not False or args.exit_se is not False or
+            args.secz80_only is not False):
         print("[-] Step 1: Default flag values incorrect.", flush=True)
         return False
 
@@ -107,6 +110,14 @@ def test_cli_argument_parsing():
         args = parser.parse_args([flag])
         if not args.exit_se:
             print(f"[-] Step 1: Flag {flag} did not set exit_se=True.",
+                  flush=True)
+            return False
+
+    # Test --secz80-only and alias
+    for flag in ["--secz80-only", "--secz80"]:
+        args = parser.parse_args([flag])
+        if not args.secz80_only:
+            print(f"[-] Step 1: Flag {flag} did not set secz80_only=True.",
                   flush=True)
             return False
 
@@ -294,29 +305,78 @@ def test_boot_timeout_recovery():
     return True
 
 
-def test_discover_gitguide():
-    """Validates discover_binaries includes CP/M docs guides cleanly."""
-    print("[*] Step 5: Validating discover_binaries includes GITGUIDE.TXT "
-          "and SEZGUIDE.TXT...", flush=True)
+def test_discover_default_excludes_secz80():
+    """Validates default discovery includes GITGUIDE and skips SECZ80 files."""
+    print("[*] Step 5: Validating default discover_binaries includes "
+          "GITGUIDE.TXT and skips SECZ80...", flush=True)
 
     full = send_binaries.discover_binaries(repo_root, com_only=False)
     full_names = {os.path.basename(p) for p in full}
-    for guide in ("GITGUIDE.TXT", "SEZGUIDE.TXT"):
-        if guide not in full_names:
-            print(f"[-] Step 5: {guide} missing. Found: {sorted(full_names)}",
-                  flush=True)
-            return False
+    if "GITGUIDE.TXT" not in full_names:
+        print(f"[-] Step 5: GITGUIDE.TXT missing. Found: {sorted(full_names)}",
+              flush=True)
+        return False
+    leaked = sorted(full_names & send_binaries.SECZ80_EXCLUDED_DEFAULT)
+    if leaked:
+        print(f"[-] Step 5: SECZ80 files leaked into default mode: {leaked}",
+              flush=True)
+        return False
 
     com_only = send_binaries.discover_binaries(repo_root, com_only=True)
     com_names = {os.path.basename(p) for p in com_only}
-    for guide in ("GITGUIDE.TXT", "SEZGUIDE.TXT"):
-        if guide in com_names:
-            print(f"[-] Step 5: {guide} unexpectedly in --com-only: "
-                  f"{sorted(com_names)}", flush=True)
-            return False
+    if "GITGUIDE.TXT" in com_names:
+        print(f"[-] Step 5: GITGUIDE.TXT unexpectedly in --com-only: "
+              f"{sorted(com_names)}", flush=True)
+        return False
+    leaked_com = sorted(com_names & send_binaries.SECZ80_EXCLUDED_DEFAULT)
+    if leaked_com:
+        print(f"[-] Step 5: SECZ80 files leaked into --com-only: "
+              f"{leaked_com}", flush=True)
+        return False
 
-    print("[+] Step 5: GITGUIDE.TXT and SEZGUIDE.TXT discovered in default "
-          "mode and skipped in --com-only mode.", flush=True)
+    print("[+] Step 5: Default mode includes GITGUIDE.TXT and skips all "
+          "SECZ80 toolchain files.", flush=True)
+    return True
+
+
+def test_discover_secz80_only():
+    """Validates --secz80-only sends exclusively SECZ80 toolchain files."""
+    print("[*] Step 6: Validating discover_binaries(secz80_only=True)...",
+          flush=True)
+
+    secz = send_binaries.discover_binaries(repo_root, secz80_only=True)
+    secz_map = {os.path.basename(p): p for p in secz}
+    secz_names = set(secz_map.keys())
+
+    # Must include guide and all uppercase headers from tools/secz80/include
+    expected_hdrs = {
+        "STDIO.H", "STRING.H", "STDLIB.H", "CPM.H",
+        "IO.H", "HBIOS.H", "FLOAT32.H",
+    }
+    missing = sorted((expected_hdrs | {"SEZGUIDE.TXT"}) - secz_names)
+    if missing:
+        print(f"[-] Step 6: Missing SECZ80 files: {missing}. "
+              f"Found: {sorted(secz_names)}", flush=True)
+        return False
+
+    # Must NOT include core SE.COM or non-SECZ80 files
+    forbidden = {"SE.COM", "SEC.COM", "GIT.COM", "GITGUIDE.TXT", "TERM.PRL"}
+    extra = sorted(secz_names & forbidden)
+    if extra:
+        print(f"[-] Step 6: Non-SECZ80 files in --secz80-only: {extra}",
+              flush=True)
+        return False
+
+    # Verify staged headers use native CP/M CRLF line endings
+    with open(secz_map["STDIO.H"], "rb") as fp:
+        raw = fp.read()
+    if b"\r\n" not in raw or b"\n" in raw.replace(b"\r\n", b""):
+        print(f"[-] Step 6: Staged STDIO.H is not pure CRLF. "
+              f"Sample: {repr(raw[:80])}", flush=True)
+        return False
+
+    print(f"[+] Step 6: --secz80-only verified ({len(secz_names)} files, "
+          f"uppercase CRLF headers OK).", flush=True)
     return True
 
 
@@ -338,7 +398,10 @@ def main():
     if not test_boot_timeout_recovery():
         sys.exit(1)
 
-    if not test_discover_gitguide():
+    if not test_discover_default_excludes_secz80():
+        sys.exit(1)
+
+    if not test_discover_secz80_only():
         sys.exit(1)
 
     elapsed = time.time() - t0

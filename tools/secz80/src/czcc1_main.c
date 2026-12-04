@@ -120,6 +120,7 @@ int main(void)
 {
     int argc;
     int i;
+    int rc;
     const char *in_path = 0;
     const char *out_path = 0;
     char auto_out[64];
@@ -128,6 +129,7 @@ int main(void)
     argc = parse_cpm_cmdline();
     if (argc == 0) {
         io_info("Usage: SEZCC1 [-Z180] [-T] [-I DRV:] FILE.C [OUT.ASM]\n");
+        io_abort_submit();
         return 1;
     }
     for (i = 0; i < argc; i++) {
@@ -153,13 +155,18 @@ int main(void)
     }
     if (!in_path) {
         io_info("SEZCC1: missing input file\n");
+        io_abort_submit();
         return 1;
     }
     if (!out_path) {
         make_default_out(in_path, auto_out, sizeof(auto_out));
         out_path = auto_out;
     }
-    return run_compiler(in_path, out_path);
+    rc = run_compiler(in_path, out_path);
+    if (rc != 0) {
+        io_abort_submit();
+    }
+    return rc;
 }
 
 #else /* Host Linux / POSIX */

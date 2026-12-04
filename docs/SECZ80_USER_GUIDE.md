@@ -66,18 +66,22 @@ make clean
 
 ### Automated Deployment via `send_binaries.py`
 
-`send_binaries.py` automatically discovers all CP/M `8.3` `.COM` and `.PRL`
-binaries (`SECZ80.COM`, `SEZCPP.COM`, `SEZCC1.COM`, `SEZOPT.COM`,
-`SEZAS.COM`, `SEZLD.COM`, `SEZAR.COM`, `SECZ80.PRL`, `Z80ASM.PRL`) plus
-`docs/SEZGUIDE.TXT` and `docs/GITGUIDE.TXT`.
+Normal `send_binaries.py` transfers skip the SECZ80 toolchain so standard SE
+deployments stay fast. Pass `--secz80-only` (or `--secz80`) to deploy ONLY the
+complete SECZ80 C toolchain in one batch:
 
-For standalone CP/M builds, also copy the runtime libraries and headers from
-`tools/secz80/lib/` and `tools/secz80/include/` to the CP/M working drive
-(e.g., Drive `J:`):
+```bash
+python3 send_binaries.py --secz80-only -p /dev/ttyUSB0 -d J:
+```
 
-- Libraries: `CRT0.OBJ`, `LIBC.LIB`, `LIBFLOAT.LIB` (if using `-LFLOAT`)
-- Headers (uppercase `8.3`, CP/M `CRLF`): `STDIO.H`, `STRING.H`,
+This transfers:
+- Standalone passes: `SECZ80.COM`, `SEZCPP.COM`, `SEZCC1.COM`, `SEZOPT.COM`,
+  `SEZAS.COM`, `SEZLD.COM`, `SEZAR.COM`
+- In-editor plugin: `SECZ80.PRL`
+- Runtime startup & archives: `CRT0.OBJ`, `LIBC.LIB`, `LIBFLOAT.LIB`
+- Staged uppercase `8.3` CP/M `CRLF` headers: `STDIO.H`, `STRING.H`,
   `STDLIB.H`, `CPM.H`, `IO.H`, `HBIOS.H`, `FLOAT32.H`
+- CP/M guide: `SEZGUIDE.TXT`
 
 ---
 
@@ -97,10 +101,10 @@ int main(void)
 
 ### Method A: Standalone CP/M Command Line (`SECZ80.COM`)
 
-On RomWBW (using RAM disk `A:` for fast temporary files):
+On RomWBW (using RAM drive `B:` for fast temporary files):
 
 ```text
-J>SECZ80 -O1 -T A: -O HELLO.COM HELLO.C
+J>SECZ80 -O1 -T B: -O HELLO.COM HELLO.C
 J>HELLO
 Hello from SECZ80!
 ```
@@ -149,7 +153,7 @@ SECZ80 [options] FILE1.C [FILE2.C ...] [MOD.OBJ ...]
 | `-CPP` | Run full C89 preprocessor (`SEZCPP`) before `SEZCC1` |
 | `-D SYM` / `-D SYM=VAL` | Define preprocessor macro (implies `-CPP`) |
 | `-I DRV:` / `-I dir` | Include search drive (CP/M) or directory (Linux) |
-| `-T DRV:` | Temporary work drive on CP/M (recommended: `-T A:`) |
+| `-T DRV:` | Temporary work drive on CP/M (recommended: `-T B:`) |
 | `-Z180` / `-mz180` | Emit Z180 hardware `MLT` multiply instructions |
 | `-LFLOAT` / `-lfloat` | Link IEEE-754 single-precision `LIBFLOAT.LIB` |
 | `-PRL` / `-prl` | Emit CP/M 3 / `SE.COM` page-relocatable `.PRL` output |
@@ -163,14 +167,14 @@ SECZ80 [options] FILE1.C [FILE2.C ...] [MOD.OBJ ...]
 Compile two C modules and link with `LIBC.LIB` on CP/M:
 
 ```text
-J>SECZ80 -O1 -T A: -M -O APP.COM MAIN.C UTILS.C
+J>SECZ80 -O1 -T B: -M -O APP.COM MAIN.C UTILS.C
 ```
 
 Build and inspect a custom `.LIB` archive using `SEZAR.COM`:
 
 ```text
-J>SECZ80 -O1 -C -T A: MATH.C
-J>SECZ80 -O1 -C -T A: STR.C
+J>SECZ80 -O1 -C -T B: MATH.C
+J>SECZ80 -O1 -C -T B: STR.C
 J>SEZAR R MYLIB.LIB MATH.OBJ STR.OBJ
 J>SEZAR T MYLIB.LIB
 J>SEZLD -O APP.COM CRT0.OBJ MAIN.OBJ MYLIB.LIB LIBC.LIB
@@ -179,7 +183,7 @@ J>SEZLD -O APP.COM CRT0.OBJ MAIN.OBJ MYLIB.LIB LIBC.LIB
 ### 4.3 Full 5-Pass Build with Macros & Floating Point
 
 ```text
-J>SECZ80 -O1 -T A: -CPP -D REV=4 -LFLOAT -O CALC.COM CALC.C
+J>SECZ80 -O1 -T B: -CPP -D REV=4 -LFLOAT -O CALC.COM CALC.C
 ```
 
 ### 4.4 Direct Individual Pass Invocation
