@@ -270,7 +270,7 @@ bench-cpm:
 bench-all:
 	python3 bench_all_variants.py
 
-all: $(TARGET) $(TARGET_SEC) $(TARGET_NEXT_CPM) plugins git-com image
+all: $(TARGET) $(TARGET_SEC) $(TARGET_NEXT_CPM) plugins git-com secz80 image
 
 sec-cpm: $(TARGET_SEC)
 
@@ -1082,8 +1082,17 @@ clean:
 		$(TARGET_ADA) ports/ada/build/*.ali ports/ada/build/*.o \
 		$(TARGET_A68) ports/a68/src/*.so ports/a68/build/* \
 		$(TARGET_NEXT_CPM) $(TARGET_NEXT_NEX) SE.nex GIT.COM \
+		sezcc SECZ80.COM SECZ80.map SECZ80_BSS.bin \
+		sezcpp SEZCPP.COM SEZCPP.map SEZCPP_BSS.bin \
 		sezcc1 SEZCC1.COM SEZCC1.map SEZCC1_BSS.bin \
 		sezopt SEZOPT.COM SEZOPT.map SEZOPT_BSS.bin \
+		sezas SEZAS.COM SEZAS.map SEZAS_BSS.bin \
+		sezld SEZLD.COM SEZLD.map SEZLD_BSS.bin \
+		sezar SEZAR.COM SEZAR.map SEZAR_BSS.bin \
+		tools/secz80/lib/CRT0.OBJ tools/secz80/lib/LIBC.LIB \
+		tools/secz80/lib/LIBFLOAT.LIB $(CZ_LIB_OBJS) $(CZ_FLT_OBJS) \
+		$(CZ_FLT_OBJS:.OBJ=.i) $(CZ_FLT_OBJS:.OBJ=.s0) \
+		$(CZ_FLT_OBJS:.OBJ=.asm) \
 		tools/git_cpm/*.o \
 		$(TARGET_NEXT_DOT) SE SE_NEX.BIN dot_se.bin SEC.map *.lst \
 		src/*.lst *.obj src/*.obj *.lis *.def *.map *.sym src/*.o \
