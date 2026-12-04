@@ -976,6 +976,37 @@ have been resolved and archived.
       parity plus native CP/M build on RomWBW via
       `tests/test_secz80_c89_argv.py`.
 
+  - [x] **Bug 2.1.49: SECZ80 Toolchain Silently Ignores CP/M BDOS Write/Close
+    Errors (`bdos(34)` / `bdos(16)`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SECZ80` native C89 toolchain (`tools/secz80/src/cz80_io.c`,
+      `cz80_bio.c`, `czcc1_main.c`, `czopt_main.c`, `czcpp_main.c`,
+      `czas_main.c`, `czld_main.c`, `czar_main.c`, `cz80_drv.c`).
+    - *Reference*: `tools/secz80/src/cz80_io.c:209-266`,
+      `tools/secz80/src/cz80_bio.c:149-187`.
+    - *Symptom*: When writing output files to a full or corrupted drive (e.g.
+      corrupted `B:` RAM drive), `bdos(22)` (Make File) succeeds in creating a
+      0-byte directory entry while subsequent `bdos(34)` (Write Random) or
+      `bdos(16)` (Close) calls fail. `SEZCC1` and `SEZOPT` still print
+      `OK -> <output>` and allow `A:$$$.SUB` to proceed into `SEZAS`, which
+      assembles the 0-byte file as `(C:0 D:0 B:0)` followed by
+      `SEZLD: undefined symbol: _main`.
+    - *Root Cause*: `cpm_flush_out_sec()` and `io_close_out()` in `cz80_io.c`
+      discard return values from `bdos(34)` and `bdos(16)`. Similarly,
+      `czf_close()` in `cz80_bio.c` returns `void` and ignores flush/close
+      failures, and callers in `SEZCPP`, `SEZAS`, `SEZLD`, `SEZAR`, and
+      `SECZ80` do not check cumulative output write status.
+    - *Resolution*: Added sticky output error tracking (`s_out_err` in
+      `cz80_io.c`, `CzFile.err` in `cz80_obj.h`/`cz80_bio.c`), checked
+      `bdos(34)` (Write Random) and `bdos(16)` (Close) plus host `fputc`/
+      `fwrite`/`fflush`/`fclose`, changed `io_close_out()` and `czf_close()`
+      to return `int` status, and updated all 7 SECZ80 tools (`SEZCC1`,
+      `SEZOPT`, `SEZCPP`, `SEZAS`, `SEZLD`, `SEZAR`, `SECZ80`) to print
+      explicit `write error (disk full?)` diagnostics, return non-zero, and
+      erase `A:$$$.SUB`. Verified on host (`/dev/full`) and RomWBW CP/M
+      (0 KB free + mid-file `BDOS 34` abort) via
+      `tests/test_secz80_write_error.py`.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
