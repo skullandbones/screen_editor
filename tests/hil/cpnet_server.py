@@ -252,7 +252,7 @@ def recv_packet(
             or body[-3] != ETX or body[-1] != EOT):
         if verbose:
             print(f"  [CP/NET] [RX] bad body ({len(body)}/{payload_len + 4}B) "
-                  f"fnc=0x{fnc:02X}", flush=True)
+                  f"fnc=0x{fnc:02X}: {body.hex()}", flush=True)
         transport.write_all(bytes([NAK]))
         return None
 
