@@ -101,7 +101,11 @@ static int write_submit_file(void)
         }
         czf_write(&f, rec, 128);
     }
-    czf_close(&f, 0);
+    if (!czf_close(&f, 0)) {
+        cz_con_puts("SECZ80: write error on A:$$$.SUB\n");
+        czf_erase("A:$$$.SUB");
+        return 0;
+    }
     return 1;
 }
 

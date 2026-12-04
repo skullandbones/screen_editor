@@ -462,7 +462,9 @@ static void write_map_file(const char *out_path)
         czf_putc(&f, '\r');
         czf_putc(&f, '\n');
     }
-    czf_close(&f, 0x1A);
+    if (!czf_close(&f, 0x1A)) {
+        cz_con_puts("SEZLD: map write error (disk full?)\n");
+    }
 }
 
 static int write_image(const char *out_path)
@@ -496,7 +498,10 @@ static int write_image(const char *out_path)
         czf_write(&f, s_code, s_code_sz);
         czf_write(&f, s_data, s_data_sz);
     }
-    czf_close(&f, 0);
+    if (!czf_close(&f, 0)) {
+        cz_con_puts("SEZLD: write error (disk full?)\n");
+        return 0;
+    }
     if (s_emit_map) write_map_file(out_path);
     return 1;
 }

@@ -91,6 +91,7 @@ static void build_fcb(unsigned char *fcb, const char *path)
 
 int czf_open_r(CzFile *f, const char *path)
 {
+    f->err = 0;
     build_fcb(f->fcb, path);
     if ((bdos(15, (unsigned int)f->fcb) & 0xFF) == 0xFF) {
         f->open = 0;
@@ -106,6 +107,7 @@ int czf_open_r(CzFile *f, const char *path)
 
 int czf_open_w(CzFile *f, const char *path)
 {
+    f->err = 0;
     build_fcb(f->fcb, path);
     bdos(19, (unsigned int)f->fcb);
     if ((bdos(22, (unsigned int)f->fcb) & 0xFF) == 0xFF) {
@@ -148,11 +150,19 @@ int czf_read(CzFile *f, unsigned char *buf, unsigned int n)
 
 static int cpm_flush(CzFile *f)
 {
+    if (f->err) {
+        f->pos = 0;
+        return 0;
+    }
     f->fcb[33] = (unsigned char)(f->rec & 0xFF);
     f->fcb[34] = (unsigned char)((f->rec >> 8) & 0xFF);
     f->fcb[35] = 0;
     bdos(26, (unsigned int)f->sec);
-    if ((bdos(34, (unsigned int)f->fcb) & 0xFF) != 0) return 0;
+    if ((bdos(34, (unsigned int)f->fcb) & 0xFF) != 0) {
+        f->err = 1;
+        f->pos = 0;
+        return 0;
+    }
     f->rec++;
     f->pos = 0;
     return 1;
@@ -160,7 +170,7 @@ static int cpm_flush(CzFile *f)
 
 int czf_putc(CzFile *f, unsigned char b)
 {
-    if (!f->open || !f->is_out) return 0;
+    if (!f->open || !f->is_out || f->err) return 0;
     f->sec[f->pos++] = b;
     if (f->pos >= 128) return cpm_flush(f);
     return 1;
@@ -175,15 +185,18 @@ int czf_write(CzFile *f, const unsigned char *buf, unsigned int n)
     return 1;
 }
 
-void czf_close(CzFile *f, unsigned char pad_byte)
+int czf_close(CzFile *f, unsigned char pad_byte)
 {
-    if (!f->open) return;
-    if (f->is_out && f->pos > 0) {
+    if (!f->open) return !f->err;
+    if (f->is_out && !f->err && f->pos > 0) {
         while (f->pos < 128) f->sec[f->pos++] = pad_byte;
         cpm_flush(f);
     }
-    bdos(16, (unsigned int)f->fcb);
+    if ((bdos(16, (unsigned int)f->fcb) & 0xFF) == 0xFF) {
+        if (f->is_out) f->err = 1;
+    }
     f->open = 0;
+    return !f->err;
 }
 
 int czf_erase(const char *path)
@@ -231,6 +244,7 @@ int czf_open_r(CzFile *f, const char *path)
     f->fp = fopen(path, "rb");
     f->open = (f->fp != NULL) ? 1 : 0;
     f->is_out = 0;
+    f->err = 0;
     return f->open;
 }
 
@@ -239,6 +253,7 @@ int czf_open_w(CzFile *f, const char *path)
     f->fp = fopen(path, "wb");
     f->open = (f->fp != NULL) ? 1 : 0;
     f->is_out = 1;
+    f->err = 0;
     return f->open;
 }
 
@@ -257,25 +272,35 @@ int czf_read(CzFile *f, unsigned char *buf, unsigned int n)
 
 int czf_putc(CzFile *f, unsigned char b)
 {
-    if (!f->open || !f->fp) return 0;
-    return fputc(b, f->fp) != EOF ? 1 : 0;
+    if (!f->open || !f->fp || f->err) return 0;
+    if (fputc(b, f->fp) == EOF) {
+        f->err = 1;
+        return 0;
+    }
+    return 1;
 }
 
 int czf_write(CzFile *f, const unsigned char *buf, unsigned int n)
 {
-    if (!f->open || !f->fp) return 0;
+    if (!f->open || !f->fp || f->err) return 0;
     if (n == 0) return 1;
-    return fwrite(buf, 1, n, f->fp) == n ? 1 : 0;
+    if (fwrite(buf, 1, n, f->fp) != n) {
+        f->err = 1;
+        return 0;
+    }
+    return 1;
 }
 
-void czf_close(CzFile *f, unsigned char pad_byte)
+int czf_close(CzFile *f, unsigned char pad_byte)
 {
     (void)pad_byte;
     if (f->open && f->fp) {
-        fclose(f->fp);
+        if (f->is_out && fflush(f->fp) != 0) f->err = 1;
+        if (fclose(f->fp) != 0 && f->is_out) f->err = 1;
         f->fp = NULL;
     }
     f->open = 0;
+    return !f->err;
 }
 
 int czf_erase(const char *path)

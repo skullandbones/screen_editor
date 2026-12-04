@@ -341,7 +341,7 @@ void io_close_in(void);
 int  io_getc(void);
 int  io_push_include(const char *name);
 int  io_open_out(const char *path);
-void io_close_out(void);
+int  io_close_out(void);
 void io_putc(char c);
 void io_puts(const char *s);
 void io_put_dec(int v);

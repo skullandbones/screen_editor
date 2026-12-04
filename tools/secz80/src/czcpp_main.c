@@ -1025,7 +1025,10 @@ static int run_sezcpp(int argc, char **argv)
     }
 
     while (s_in_sp >= 0) czf_close(&s_in[s_in_sp--].f, 0);
-    czf_close(&s_out, 0x1A);
+    if (!czf_close(&s_out, 0x1A)) {
+        cz_con_puts("SEZCPP: write error (disk full?)\n");
+        return 1;
+    }
 
     if (s_err_cnt > 0) {
         cz_con_puts("SEZCPP: preprocessing failed.\n");
