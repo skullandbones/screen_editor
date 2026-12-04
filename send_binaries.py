@@ -274,11 +274,12 @@ def discover_binaries(base_dir, com_only=False, secz80_only=False):
     if not com_only:
         for test_path in stage_diff_test_files(base_dir):
             found_files[os.path.basename(test_path)] = test_path
-        doc_path = os.path.abspath(
-            os.path.join(base_dir, "docs", "GITGUIDE.TXT")
-        )
-        if os.path.isfile(doc_path) and is_cpm_83_compliant(doc_path):
-            found_files["GITGUIDE.TXT"] = doc_path
+        for doc_name in ("GITGUIDE.TXT", "SEZGUIDE.TXT", "DBGGUIDE.TXT"):
+            doc_path = os.path.abspath(
+                os.path.join(base_dir, "docs", doc_name)
+            )
+            if os.path.isfile(doc_path) and is_cpm_83_compliant(doc_path):
+                found_files[doc_name] = doc_path
 
     # Return sorted by filename for deterministic transfer order
     return [found_files[k] for k in sorted(found_files.keys())]
