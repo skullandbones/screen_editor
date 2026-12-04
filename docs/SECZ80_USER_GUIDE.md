@@ -18,7 +18,8 @@ on CP/M 2.2, CP/M 3.0, and RomWBW (RC2014 / SC131) hardware:
    - Full C89 preprocessor (`SEZCPP.COM`), peephole & branch-shortening
      optimizer (`SEZOPT.COM`), 2-pass relocating Z80/Z180 assembler
      (`SEZAS.COM`), dead-code-stripping relocating linker (`SEZLD.COM`),
-     library archiver (`SEZAR.COM`), modular `LIBC.LIB` (35 modules),
+     library archiver (`SEZAR.COM`), modular `LIBC.LIB` (36 modules, including
+     variadic `printf` and demand-loaded CP/M `argc`/`argv`),
      RomWBW `<hbios.h>` Far-RAM API, and IEEE-754 `LIBFLOAT.LIB`.
    - Dual-target: identical source builds both native CP/M `.COM` tools
      and fast Linux host cross-tools (`sezcc`, `sezcpp`, `sezcc1`,
@@ -81,7 +82,23 @@ This transfers:
 - Runtime startup & archives: `CRT0.OBJ`, `LIBC.LIB`, `LIBFLOAT.LIB`
 - Staged uppercase `8.3` CP/M `CRLF` headers: `STDIO.H`, `STRING.H`,
   `STDLIB.H`, `CPM.H`, `IO.H`, `HBIOS.H`, `FLOAT32.H`
-- CP/M guide: `SEZGUIDE.TXT`
+- CP/M guide & C89 validation suite: `SEZGUIDE.TXT`, `C89TEST.C` (CRLF-staged)
+
+### Validating C89 & `argc`/`argv` on CP/M
+
+Compile and run the bundled `C89TEST.C` suite directly on RomWBW CP/M:
+
+```text
+J>SECZ80 -O1 -T B: -O C89TEST.COM C89TEST.C
+J>C89TEST FOO BAR 123
+J>C89TEST "HELLO WORLD" 42
+```
+
+Programs declaring `int main(int argc, char **argv)` or
+`int main(int argc, char *argv[])` automatically link `rt_argv.OBJ` from
+`LIBC.LIB`, which tokenizes the CP/M `0x0080` command tail (`argv[0] = ""`,
+spaces/tabs, `"quoted args"`, up to 16 arguments, `argv[argc] = NULL`).
+Programs declaring `int main(void)` omit `rt_argv.OBJ` completely.
 
 ---
 

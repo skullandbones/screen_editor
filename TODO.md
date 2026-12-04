@@ -949,6 +949,33 @@ have been resolved and archived.
       `gcc` and native CP/M compilation on RomWBW via
       `tests/test_secz80_printf.py`.
 
+  - [x] **Bug 2.1.48: SECZ80 `CRT0.OBJ` Missing CP/M Command-Line `argc`/`argv`
+    Parsing and Handoff to `main()` [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SECZ80` native C89 runtime startup (`tools/secz80/lib/crt0.asm`).
+    - *Reference*: `tools/secz80/lib/crt0.asm`, `tools/secz80/lib/rt_argv.asm`,
+      `tools/secz80/src/cz80_stmt.c`, `tools/secz80/src/cz80_emit.c`.
+    - *Symptom*: C programs declaring `int main(int argc, char **argv)` or
+      `int main(int argc, char *argv[])` compiled cleanly in `SEZCC1`, but read
+      uninitialized stack values at runtime instead of CP/M command-line
+      arguments.
+    - *Root Cause*: `_CZ_START` in `crt0.asm` cleared BSS and invoked
+      `CALL _main` directly without copying/tokenizing the CP/M command tail
+      at `0x0080` or reserving/populating `argc` and `argv` on the stack.
+    - *Resolution*: Added 4-byte stack slot reservation in `crt0.asm` (+2B),
+      demand-loaded CP/M `0x0080` tokenizer `tools/secz80/lib/rt_argv.asm`
+      (`__cz_argv`, `119 B` code, `164 B` BSS, archived as module #36 in
+      `LIBC.LIB`; supports `argv[0] = ""`, spaces/tabs, `"quoted args"`, up to
+      16 args, `argv[argc] = NULL`), and automatic `__cz_argv` prologue call in
+      `SEZCC1` when `main` declares parameters (`int main(void)` stays 45 B
+      with zero bloat). Also optimized `SEZOPT` peephole scanning (sliding
+      window + line pointer indirection) and raised CP/M symbol/relocation
+      table capacities in `SEZAS`/`SEZLD` so larger C89 programs compile
+      natively on CP/M. Added standalone `examples/C89TEST.C` (bundled via
+      `send_binaries.py --secz80-only`) and verified 100% host `cc -std=c89`
+      parity plus native CP/M build on RomWBW via
+      `tests/test_secz80_c89_argv.py`.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted

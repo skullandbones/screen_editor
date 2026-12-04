@@ -40,7 +40,12 @@ and SEZGUIDE.TXT), run:
 
   Included: SECZ80.COM, SEZCPP.COM, SEZCC1.COM, SEZOPT.COM, SEZAS.COM,
             SEZLD.COM, SEZAR.COM, SECZ80.PRL, CRT0.OBJ, LIBC.LIB,
-            LIBFLOAT.LIB, STDIO.H..FLOAT32.H (CRLF), SEZGUIDE.TXT
+            LIBFLOAT.LIB, STDIO.H..FLOAT32.H (CRLF), C89TEST.C,
+            SEZGUIDE.TXT
+
+  Validate C89 & argc/argv on CP/M (RomWBW B: RAM Drive):
+    J>SECZ80 -O1 -T B: -O C89TEST.COM C89TEST.C
+    J>C89TEST FOO BAR 123
 
 
 3. QUICKSTART: HELLO.C TO HELLO.COM
@@ -137,6 +142,7 @@ Z80 extensions in SEZCC1:
   __fastcall : Pass single 16-bit argument directly in HL
   __naked    : Omit IX prologue/epilogue for raw assembly wrappers
   #asm / #endasm : Emit inline Zilog Z80/Z180 assembly verbatim
+  main(argc,argv): CP/M 0080H tokenizer (quoted args, up to 16 args)
 
 
 6. SECZ80.PRL IN-EDITOR PLUGIN REFERENCE
