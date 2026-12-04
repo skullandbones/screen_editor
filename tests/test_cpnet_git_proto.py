@@ -537,6 +537,26 @@ def run_tests() -> bool:
                 return False
         print("[+] Step 6: All 5 unsafe git invocations rejected.", flush=True)
 
+        # ---- Step 7: Non-Interactive Guard (No Editor Hang) ----
+        print("[*] Step 7: Testing non-interactive commit without -m...",
+              flush=True)
+        with open(os.path.join(repo1, "TEST7.TXT"), "w",
+                  encoding="ascii") as fp:
+            fp.write("hello\n")
+        subprocess.run(["git", "add", "TEST7.TXT"], cwd=repo1, check=True)
+        t_ni = time.monotonic()
+        rc_ni, ex_ni, _, _, out_ni = exec_git(
+            git_srv, sid, sess_id, "MYPROJ", "COMMIT"
+        )
+        dt_ni = time.monotonic() - t_ni
+        if rc_ni != GIT_OK or ex_ni == 0 or dt_ni >= 3.0:
+            print(f"[-] Step 7: Non-interactive commit hang/rc error: "
+                  f"rc={rc_ni} exit={ex_ni} dt={dt_ni:.2f}s "
+                  f"Buffer: {repr(out_ni)}", flush=True)
+            return False
+        print(f"[+] Step 7: Non-interactive commit failed cleanly in "
+              f"{dt_ni:.2f}s (exit={ex_ni}).", flush=True)
+
     elapsed = time.monotonic() - t0
     print(f"[+] All CP/NET-GIT Protocol tests PASSED in {elapsed:.2f}s!",
           flush=True)
