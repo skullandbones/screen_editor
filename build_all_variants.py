@@ -124,6 +124,12 @@ VARIANTS = [
         "cmd": ["make", "plugins"],
         "category": "CP/M Plugins",
     },
+    {
+        "id": "GIT.COM",
+        "name": "CP/M Standalone Git Utility (GIT.COM)",
+        "cmd": ["make", "git-com"],
+        "category": "CP/M Z80",
+    },
 ]
 
 
