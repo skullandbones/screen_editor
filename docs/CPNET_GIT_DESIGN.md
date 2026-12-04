@@ -1,6 +1,6 @@
 # CP/NET-GIT Design Specification (`GIT.PRL` & `GIT.COM`)
 
-**Status**: Proposed Architecture (Design Specification)
+**Status**: Implemented & Verified (RC2014 & SC131 Hardware)
 **Target Platforms**: RC2014 / SC131 (RomWBW CP/M 2.2, HBIOS UART 1 / CP/NET)
 **Related Specifications**: `docs/UI_UX_DESIGN.md`, `plugins/PLUGIN_ABI.md`,
 `plugins/term.asm`, `tests/hil/cpnet_term.py`, `tests/hil/cpnet_server.py`
@@ -241,14 +241,78 @@ CP/NET-GIT reuses the DRI user-defined CP/NET framing proven in `TERM.PRL`
   to obtain a valid session token before invoking `FNC=0x21..0x27`. Any
   unauthenticated call (except `0x20` `GIT_PROBE`) is rejected with
   `GIT_ERR_AUTH` (`0x01`), and repeated failures trigger brute-force lockout.
-- **No Shell Execution**: Commands MUST be executed via `subprocess.run(
-  ["git", ...], shell=False)` with parsed argv tokens — never `bash -c` or
-  `shell=True`.
+- **No Shell Execution & Non-Interactive Guard**: Commands MUST execute via
+  `subprocess.run(["git", ...], shell=False, stdin=subprocess.DEVNULL)` with
+  parsed argv tokens and `GIT_EDITOR=false`, `EDITOR=false`, `VISUAL=false`,
+  `GIT_TERMINAL_PROMPT=0`, and `GIT_PAGER=cat` so bare `git commit` or remote
+  prompts fail immediately instead of hanging the CP/NET server.
 - **Root Containment**: All repository paths resolve strictly inside
   `--git-root <dir>`; symlinks escaping root and `..` traversals are rejected.
 - **Dangerous Flag Blocking**: Reject `-c` / `--config-env` overrides that
   execute arbitrary host binaries (e.g. `core.sshCommand`, `core.fsmonitor`,
   `core.pager`, `alias.*`, `credential.helper`).
+
+### 5.3 Volatile CP/M Session Token Cache (`GIT.COM` One-Time Login)
+Because `GIT.COM` is a CP/M transient `.COM` utility (`ORG 0100H`) whose TPA
+memory is discarded upon exit to CCP, re-entering credentials on every command
+is avoided via a volatile, zero-disk opaque token cache:
+
+1. **Token Issuance (`FNC=0x12` `AUTH`)**:
+   - Upon successful PAM or auth-file login, `CpnetTermService` generates an
+     8-byte cryptographically random `token = os.urandom(8)` and returns
+     `[TERM_OK, 0, token[0..7]]` (10 bytes; backward-compatible with clients
+     that only inspect bytes `0..1`).
+   - `GIT.COM` scrubs its plaintext `PASS_BUF` immediately after XOR whitening
+     and never stores the password anywhere in CP/M RAM or on disk.
+
+2. **Volatile CP/M Memory Slot (`CCP_BASE - 16`)**:
+   - `GIT.COM` computes `SES_ADDR = ((0x0007) - 9) * 256 + 0xF0` (`0xCFF0` on
+     RomWBW where `BDOS = 0xD800` and `CCP = 0xD000`) and stores a 16-byte
+     checksummed record:
+
+   ```text
+   Offset  Size  Field
+   ------  ----  -----------------------------------------------------------
+   +0..3    4B   ASCII magic "GITS" (47h, 49h, 54h, 53h)
+   +4       1B   Host SESS_ID (1..250)
+   +5..12   8B   Host-issued random opaque session token (never password)
+   +13..14  2B   Reserved (00h, 00h)
+   +15      1B   2's-complement 8-bit checksum (sum of bytes 0..15 == 0)
+   ```
+
+   - **Zero `SE.COM` TPA Impact**: `SE.COM` ends at `BSS_END = 0xCD00`, leaving
+     752 bytes of free Bank 0 RAM below `0xCFF0`. Neither `SE.COM` nor
+     `check_tpa.py` is affected (`SE.COM` retains its full `+2,816 B` headroom).
+   - **Survives Warm Boots**: RomWBW `WBOOT` (`JP 0000H`, `SE.COM` exit,
+     `Ctrl-C`) reloads CCP (`0xD000..0xD7FF`) and Page Zero (`0x0000..0x004F`)
+     without disturbing `0xCFF0..0xCFFF`, so the session persists across
+     `SE.COM`, `PIP`, `Z80ASM`, and normal CP/M commands.
+
+3. **Session Resume, Reboot Detection & Logout (`FNC=0x20` `GIT_PROBE`)**:
+   - `sub = 0x00` (`[0]`): Plain capability probe (no cached session).
+   - `sub = 0x01` (`[1, sess_id, token(8), ticks_u32(4)]`): Resume probe.
+     `GIT.COM` attaches its cached token and current 32-bit RomWBW HBIOS 50 Hz
+     uptime counter (`BF_SYSGET / SYSGET_TIMER`, or `0` if unavailable). The
+     host verifies `hmac.compare_digest(sess.token, token)`, checks idle TTL
+     (`--git-session-ttl`, default `1800s`; `0` disables caching), and checks
+     that `ticks_u32` has not rolled backward (`ticks_u32 < last_cpm_ticks`).
+     If valid, the host sets `CAP_RESUMED` (`0x10`) in `caps` and `GIT.COM`
+     skips the login prompt; otherwise `GIT.COM` wipes `0xCFF0..0xCFFF` and
+     prompts for credentials.
+   - `sub = 0x02` (`[2, sess_id, token(8), ticks_u32(4)]`): Sent right after a
+     fresh login to bind the initial CP/M boot tick count on the host.
+   - `sub = 0x03` (`[3, sess_id, token(8)]`): Sent by `GIT LOGOUT` to revoke
+     the host session immediately after wiping `0xCFF0..0xCFFF`.
+
+4. **Automatic Invalidation Guarantees**:
+   - **Power cycle / cold boot**: Volatile RAM loses `"GITS"` magic.
+   - **Hardware reset button / `REBOOT.COM`**: RomWBW `HB_START` resets
+     `SYSGET_TIMER` to `0`, so the host detects tick rollback and revokes the
+     session even when static SRAM retains `0xCFF0..0xCFFF`.
+   - **Idle timeout / bridge restart**: Sessions live only in `cpnet_server.py`
+     RAM and expire after `--git-session-ttl` idle seconds or bridge restart.
+   - **Explicit logout**: `J> GIT LOGOUT` immediately clears CP/M RAM and
+     revokes the host session.
 
 ---
 
@@ -326,17 +390,30 @@ J> GIT STATUS
 J> GIT DIFF MAIN.ASM
 J> GIT ADD MAIN.ASM
 J> GIT COMMIT -M "Fix UART polling loop"
+J> GIT COMMIT -F MSG.TXT
+J> GIT -F MSG.TXT COMMIT
 J> GIT CHECKOUT V1_0
 J> GIT @SE_PROJ PULL
 J> GIT INIT MYPROJ
 J> GIT SYNC
+J> GIT LOGOUT
 ```
 
 - **Source Location & Build**: `tools/git_cpm/git.asm`, assembled via
   `make git-com` (`z88dk-z80asm`) to produce `GIT.COM`.
-- **Target Size**: ~3–4 KB transient `.COM` (`ORG 0100H`).
-- **Authentication**: Prompts for Linux username/password (masked input)
-  or reuses an active host auth session token before issuing `GIT_*` RPCs.
+- **Target Size**: ~8 KB transient `.COM` (`ORG 0100H`).
+- **Authentication & Volatile Token Cache**: Prompts once per CP/M boot for
+  Linux username/password (masked `*` echo, immediately scrubbed), caches the
+  16-byte volatile opaque session record at `CCP_BASE - 16` (`0xCFF0` on
+  RomWBW; Section 5.3), and automatically re-prompts after reboot, idle TTL
+  expiry (`--git-session-ttl`), bridge restart, or `GIT LOGOUT`.
+- **Commit/Tag Message File (`-F <FILE>`)**: For `COMMIT`, `TAG`, or leading
+  `-F` invocations, `GIT.COM` verifies `<FILE>` (with optional drive prefix
+  such as `J:MSG.TXT`) on CP/M before login, streams it via `GIT_EXEC`
+  (`sub=0`, stopping cleanly at `0x1A` or NUL), sets `FLAG_USE_BODY` (`0x01`)
+  to preserve exact mixed-case text authored in `SE.COM`, and leaves the local
+  file intact. Other commands (`PUSH -F`, `RM -F`, `CHECKOUT -F`) pass `-f`
+  through unmodified as `--force`.
 - **Behavior**: Reads `CONFIG.GIT` and `FILES.GIT` from the active CP/M
   drive/user, runs the same pre-sync -> `GIT_EXEC` -> stream output ->
   post-sync cycle over `FMT=0x80`, and returns cleanly to the CP/M CCP.
