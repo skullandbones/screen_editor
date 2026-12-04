@@ -55,6 +55,8 @@ GIT_ERR_DIS	EQU	03H
 GIT_ERR_COLL	EQU	06H
 
 AUTH_WHITENED	EQU	01H
+CAP_ENABLED	EQU	01H
+CAP_RESUMED	EQU	10H
 FLAG_USE_BODY	EQU	01H
 FLAG_MORE	EQU	01H
 FLAG_MUTATED	EQU	02H
@@ -89,6 +91,10 @@ START:
 	OR	A
 	JP	Z,SHOW_USAGE
 
+	; Check built-in LOGOUT before loading CONFIG.GIT or prompting
+	CALL	CHECK_CMD_LOGOUT
+	JP	Z,HANDLE_LOGOUT
+
 	; Load ACTIVE= tag from local CONFIG.GIT if no @TAG override
 	LD	A,(ACTIVE_TAG)
 	OR	A
@@ -99,9 +105,13 @@ START:
 	CALL	DO_GIT_PROBE
 	JP	C,ERR_NO_HOST
 
-	; Mandatory PAM / auth-file challenge-response authentication
+	; Skip password prompt if volatile session token resumed cleanly
+	LD	A,(SES_RESUMED)
+	OR	A
+	JR	NZ,ST_AUTH_OK
 	CALL	DO_MANDATORY_AUTH
 	JP	C,EXIT_CLEAN
+ST_AUTH_OK:
 
 	; Dispatch built-in subcommands: INIT or SYNC, else generic GIT_EXEC
 	CALL	CHECK_CMD_INIT
@@ -261,6 +271,38 @@ HANDLE_SYNC:
 	LD	DE,MSG_SYNC_OK
 	CALL	PRINT_Z
 HS_DONE:
+	JP	EXIT_CLEAN
+
+;------------------------------------------------------------------------------
+; Built-in: GIT LOGOUT (wipe CP/M volatile token & revoke session on host)
+;------------------------------------------------------------------------------
+HANDLE_LOGOUT:
+	CALL	LOAD_CACHED_SESSION
+	JR	C,HL_NONE
+	CALL	WIPE_CACHED_SESSION
+	CALL	SERIAL_DRAIN_RX
+	LD	HL,PKT_BUF
+	LD	(HL),3			; sub = 3 LOGOUT
+	INC	HL
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	EX	DE,HL
+	LD	HL,AUTH_TOKEN
+	LD	BC,8
+	LDIR
+	LD	A,10
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_PROBE
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	LD	DE,MSG_LOGOUT_OK
+	CALL	PRINT_Z
+	JP	EXIT_CLEAN
+HL_NONE:
+	CALL	WIPE_CACHED_SESSION
+	LD	DE,MSG_NO_SESS
+	CALL	PRINT_Z
 	JP	EXIT_CLEAN
 
 SHOW_USAGE:
@@ -501,6 +543,10 @@ CHECK_CMD_SYNC:
 	LD	HL,(CMD_PTR)
 	LD	DE,KW_SYNC
 	JR	MATCH_WORD
+CHECK_CMD_LOGOUT:
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_LOGOUT
+	JR	MATCH_WORD
 CHECK_CMD_ADD:
 	LD	HL,(CMD_PTR)
 	LD	DE,KW_ADD
@@ -533,13 +579,179 @@ CSC_LP:
 	JR	CSC_LP
 
 ;==============================================================================
+; Volatile CP/M Session Token Cache (16B at CCP_BASE - 16, Never Password!)
+;==============================================================================
+GET_SES_ADDR:
+	; Computes HL = ((0x0007) - 9) * 256 + 0xF0 = CCP_BASE - 16
+	; On RomWBW (BDOS=0xD800, CCP=0xD000) -> 0xCFF0..0xCFFF (752B above SE)
+	LD	A,(0007H)
+	CP	30H
+	RET	C
+	SUB	9
+	LD	H,A
+	LD	L,0F0H
+	OR	A
+	RET
+
+READ_CPM_TICKS:
+	LD	HL,0
+	LD	(CUR_TICKS),HL
+	LD	(CUR_TICKS+2),HL
+	LD	B,BF_SYSGET
+	LD	C,SYSGET_TIMER
+	CALL	HBIOS_ENTRY
+	OR	A
+	RET	NZ
+	LD	(CUR_TICKS),HL
+	LD	(CUR_TICKS+2),DE
+	RET
+
+LOAD_CACHED_SESSION:
+	; Output: CY=0 valid (SESS_ID + AUTH_TOKEN loaded), CY=1 absent/invalid
+	CALL	GET_SES_ADDR
+	RET	C
+	; Verify 16-byte checksum (sum of all 16 bytes == 0)
+	PUSH	HL
+	LD	B,16
+	XOR	A
+LCS_CK:
+	ADD	A,(HL)
+	INC	HL
+	DJNZ	LCS_CK
+	POP	HL
+	OR	A
+	JR	NZ,LCS_BAD
+	; Verify magic "GITS"
+	LD	A,(HL)
+	CP	'G'
+	JR	NZ,LCS_BAD
+	INC	HL
+	LD	A,(HL)
+	CP	'I'
+	JR	NZ,LCS_BAD
+	INC	HL
+	LD	A,(HL)
+	CP	'T'
+	JR	NZ,LCS_BAD
+	INC	HL
+	LD	A,(HL)
+	CP	'S'
+	JR	NZ,LCS_BAD
+	INC	HL
+	LD	A,(HL)
+	OR	A
+	JR	Z,LCS_BAD
+	LD	(SESS_ID),A
+	INC	HL
+	LD	DE,AUTH_TOKEN
+	LD	BC,8
+	LDIR
+	OR	A
+	RET
+LCS_BAD:
+	SCF
+	RET
+
+SAVE_CACHED_SESSION:
+	CALL	GET_SES_ADDR
+	RET	C
+	PUSH	HL
+	LD	(HL),'G'
+	INC	HL
+	LD	(HL),'I'
+	INC	HL
+	LD	(HL),'T'
+	INC	HL
+	LD	(HL),'S'
+	INC	HL
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	EX	DE,HL
+	LD	HL,AUTH_TOKEN
+	LD	BC,8
+	LDIR
+	EX	DE,HL
+	XOR	A
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	POP	HL
+	LD	B,15
+	XOR	A
+SCS_CK:
+	ADD	A,(HL)
+	INC	HL
+	DJNZ	SCS_CK
+	NEG
+	LD	(HL),A
+	RET
+
+WIPE_CACHED_SESSION:
+	CALL	GET_SES_ADDR
+	RET	C
+	LD	B,16
+	XOR	A
+WCS_LP:
+	LD	(HL),A
+	INC	HL
+	DJNZ	WCS_LP
+	RET
+
+BIND_CPM_TICKS:
+	CALL	READ_CPM_TICKS
+	LD	HL,PKT_BUF
+	LD	(HL),2			; sub = 2 BIND_TICKS
+	INC	HL
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	EX	DE,HL
+	LD	HL,AUTH_TOKEN
+	LD	BC,8
+	LDIR
+	LD	HL,CUR_TICKS
+	LD	BC,4
+	LDIR
+	LD	A,14
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_PROBE
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	RET
+
+;==============================================================================
 ; Probe & Mandatory Authentication (FNC 0x20, 0x11, 0x12)
 ;==============================================================================
 DO_GIT_PROBE:
 	XOR	A
+	LD	(SES_RESUMED),A
+	CALL	READ_CPM_TICKS
+	CALL	LOAD_CACHED_SESSION
+	JR	C,DGP_PLAIN
+	; Send resume probe: [1, sess, token(8), ticks(4)]
+	LD	HL,PKT_BUF
+	LD	(HL),1
+	INC	HL
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	EX	DE,HL
+	LD	HL,AUTH_TOKEN
+	LD	BC,8
+	LDIR
+	LD	HL,CUR_TICKS
+	LD	BC,4
+	LDIR
+	LD	A,14
+	LD	(RPC_LEN),A
+	JR	DGP_SEND
+DGP_PLAIN:
+	XOR	A
 	LD	(PKT_BUF),A
 	LD	A,1
 	LD	(RPC_LEN),A
+DGP_SEND:
 	LD	A,FNC_GIT_PROBE
 	LD	(RPC_FNC),A
 	CALL	DO_RPC
@@ -554,8 +766,18 @@ DO_GIT_PROBE:
 	CP	'T'
 	JR	NZ,DGP_FAIL
 	LD	A,(PKT_BUF+5)
-	AND	01H			; CAP_ENABLED
+	LD	B,A
+	AND	CAP_ENABLED
 	JR	Z,DGP_FAIL
+	LD	A,B
+	AND	CAP_RESUMED
+	JR	Z,DGP_NO_RES
+	LD	A,1
+	LD	(SES_RESUMED),A
+	OR	A
+	RET
+DGP_NO_RES:
+	CALL	WIPE_CACHED_SESSION
 	OR	A
 	RET
 DGP_FAIL:
@@ -664,9 +886,17 @@ DMA_NO_PW:
 	LD	(RPC_FNC),A
 	CALL	DO_RPC
 	JR	C,DMA_COMM_ERR
+	; Scrub plaintext password buffer from TPA immediately
+	LD	HL,PASS_BUF
+	LD	B,28
+	XOR	A
+DMA_WIPE:
+	LD	(HL),A
+	INC	HL
+	DJNZ	DMA_WIPE
 	LD	A,(PKT_BUF)
 	OR	A
-	RET	Z			; Authenticated!
+	JR	Z,DMA_AUTH_OK
 	CP	GIT_ERR_LOCKED
 	JR	Z,DMA_LOCKED
 	LD	DE,MSG_AUTH_FAIL
@@ -675,6 +905,20 @@ DMA_NO_PW:
 	DEC	(HL)
 	JP	NZ,DMA_LOOP
 	SCF
+	RET
+DMA_AUTH_OK:
+	; Save opaque 8-byte volatile token if host returned it (RX_LEN >= 10)
+	LD	A,(RX_LEN)
+	CP	10
+	JR	C,DMA_OK_RET
+	LD	HL,PKT_BUF+2
+	LD	DE,AUTH_TOKEN
+	LD	BC,8
+	LDIR
+	CALL	SAVE_CACHED_SESSION
+	CALL	BIND_CPM_TICKS
+DMA_OK_RET:
+	OR	A
 	RET
 DMA_LOCKED:
 	LD	DE,MSG_LOCKED
@@ -2549,6 +2793,7 @@ CFG_TIMEOUT_S:	DB	4
 
 KW_INIT:	DB	"INIT",0
 KW_SYNC:	DB	"SYNC",0
+KW_LOGOUT:	DB	"LOGOUT",0
 KW_ADD:		DB	"ADD",0
 KW_COMMIT:	DB	"COMMIT",0
 KW_TAG:		DB	"TAG",0
@@ -2559,7 +2804,9 @@ MSG_USAGE:	DB	"CP/NET-GIT v1.0 - Usage:",0DH,0AH
 		DB	"  GIT [@TAG] <cmd> [args]",0DH,0AH
 		DB	"  GIT COMMIT -F <FILE>",0DH,0AH
 		DB	"  GIT INIT <TAG> [REPO]",0DH,0AH
-		DB	"  GIT SYNC",0DH,0AH,0
+		DB	"  GIT SYNC | GIT LOGOUT",0DH,0AH,0
+MSG_LOGOUT_OK:	DB	"CP/NET-GIT session logged out.",0DH,0AH,0
+MSG_NO_SESS:	DB	"No active CP/NET-GIT session.",0DH,0AH,0
 MSG_NO_MFILE:	DB	"Error: Missing or invalid filename after -F."
 		DB	0DH,0AH,0
 MSG_MFILE_404:	DB	"Error: Message file not found.",0DH,0AH,0
@@ -2598,8 +2845,11 @@ REPO_NAME:	DS	36,0
 IN_MY_TAG:	DB	0
 
 SESS_ID:	DB	0
+SES_RESUMED:	DB	0
 AUTH_TRIES:	DB	0
 AUTH_NONCE:	DS	16,0
+AUTH_TOKEN:	DS	8,0
+CUR_TICKS:	DS	4,0
 USER_LEN:	DB	0
 USER_BUF:	DS	20,0
 PASS_LEN:	DB	0
