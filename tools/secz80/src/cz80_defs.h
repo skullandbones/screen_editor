@@ -85,6 +85,7 @@
 #define FN_NAKED        0x02
 #define FN_STATIC       0x04
 #define FN_EXTERN       0x08
+#define FN_VARARG       0x10
 
 /* Runtime helper bitmask 1 (16-bit + core I/O) */
 #define RT_MUL16        0x0001
@@ -205,6 +206,7 @@
 #define TOK_SHLEQ       88
 #define TOK_SHREQ       89
 #define TOK_ARROW       90
+#define TOK_ELLIPSIS    91
 
 /* Lvalue descriptor */
 typedef struct {

@@ -190,6 +190,7 @@ static unsigned int parse_call(const char *name, Sym *s)
     unsigned int pbytes = 0;
     unsigned int arg_idx = 0;
     unsigned int is_fc = (s && (s->fn_flags & FN_FASTCALL));
+    unsigned int is_va = (s && (s->fn_flags & FN_VARARG));
     unsigned int ret_t = s ? s->type : TY_INT;
 
     lex_next();
@@ -200,7 +201,8 @@ static unsigned int parse_call(const char *name, Sym *s)
                 /* 1-arg __fastcall in HL */
             } else if ((s && arg_idx < 8 &&
                         (s->p_long_mask & (1U << arg_idx))) ||
-                       (!s && ty_is_long(at))) {
+                       ((!s || (is_va && arg_idx >= s->nparams)) &&
+                        ty_is_long(at))) {
                 emit_widen_to_long(at);
                 io_puts("\tPUSH\tDE\n\tPUSH\tHL\n");
                 pbytes += 4;
@@ -215,6 +217,7 @@ static unsigned int parse_call(const char *name, Sym *s)
     lex_expect(TOK_RPAREN);
 
     if (s && s->sclass == SC_BUILTIN) mark_builtin_rt(name);
+    if (is_va) emit_ld_hl_num((int)pbytes);
     io_puts("\tCALL\t_");
     io_puts(name);
     io_putc('\n');
