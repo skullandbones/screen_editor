@@ -27,6 +27,7 @@ se-for
 se-cpp
 /se-java
 czcc1
+czopt
 ports/java/build/
 *.class
 *.mod

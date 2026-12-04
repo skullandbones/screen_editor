@@ -627,7 +627,30 @@ CZCC1_SRCS = tools/cz80/src/cz80_io.c tools/cz80/src/cz80_lex.c \
 	tools/cz80/src/cz80_emit.c tools/cz80/src/cz80_expr.c \
 	tools/cz80/src/cz80_stmt.c tools/cz80/src/czcc1_main.c
 
-cz80: czcc1 CZCC1.COM
+CZOPT_SRCS = tools/cz80/src/cz80_io.c tools/cz80/src/czopt_main.c
+
+cz80: czcc1 CZCC1.COM czopt CZOPT.COM
+
+czopt: $(CZOPT_SRCS) $(CZCC1_HDRS)
+	@echo "==> Compiling czopt (host Linux C89)..."
+	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/cz80/src \
+		-o czopt $(CZOPT_SRCS)
+
+CZOPT.COM: $(CZOPT_SRCS) $(CZCC1_HDRS)
+	@echo "==> Compiling CZOPT.COM with zcc -compiler=sccz80 +cpm..."
+	$(ZCC) +cpm -compiler=sccz80 -O3 -create-app -m \
+		-pragma-define:CRT_TRIM_BSS=1 \
+		-pragma-define:REGISTER_SP=0xD000 \
+		-pragma-define:CRT_ENABLE_COMMANDLINE=0 \
+		-pragma-define:CRT_COMMANDLINE_REDIRECTION=0 \
+		-pragma-define:CLIB_OPEN_MAX=0 \
+		-pragma-define:CLIB_FOPEN_MAX=0 \
+		-pragma-define:CRT_ENABLE_STDIO=0 \
+		-pragma-define:CRT_ON_EXIT=0 \
+		-pragma-output:noprotectmsdos=1 \
+		-Itools/cz80/src -o CZOPT.COM $(CZOPT_SRCS)
+	@echo "==> Auditing CZOPT.COM CCP preservation..."
+	python3 check_ccp.py CZOPT.COM
 
 czcc1: $(CZCC1_SRCS) $(CZCC1_HDRS)
 	@echo "==> Compiling czcc1 (host Linux C89)..."
@@ -651,8 +674,9 @@ CZCC1.COM: $(CZCC1_SRCS) $(CZCC1_HDRS)
 	python3 check_ccp.py CZCC1.COM
 
 test-cz80: cz80
-	@echo "==> Running CZ80 Phase 1 differential & CP/M test suite..."
+	@echo "==> Running CZ80 Phase 1 & Phase 2 differential CP/M suites..."
 	python3 tests/test_cz80_phase1.py
+	python3 tests/test_cz80_phase2.py
 
 $(IMAGE):
 	@mkdir -p $(IMAGE_DIR)
@@ -983,6 +1007,7 @@ clean:
 		$(TARGET_A68) ports/a68/src/*.so ports/a68/build/* \
 		$(TARGET_NEXT_CPM) $(TARGET_NEXT_NEX) SE.nex GIT.COM \
 		czcc1 CZCC1.COM CZCC1.map CZCC1_BSS.bin \
+		czopt CZOPT.COM CZOPT.map CZOPT_BSS.bin \
 		tools/git_cpm/*.o \
 		$(TARGET_NEXT_DOT) SE SE_NEX.BIN dot_se.bin SEC.map *.lst \
 		src/*.lst *.obj src/*.obj *.lis *.def *.map *.sym src/*.o \

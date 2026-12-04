@@ -1,155 +1,254 @@
 /*
- * cz80_expr.c - Expression Parser & Z80/Z180 Codegen for CZCC1
- * Full C89 operator precedence, pointer scaling, signed/unsigned ops.
+ * cz80_expr.c - Compact Phase 2 Expression Parser & Codegen for CZCC1
+ * Supports 8/16/32-bit ops, struct/union . and ->, enum, typedef, fnptrs.
  */
 
 #include "cz80_defs.h"
 
 static unsigned int parse_unary(LVal *lv);
-static unsigned int parse_cond(void);
 static unsigned int parse_postfix_tail(unsigned int t, LVal *lv);
 static unsigned int parse_binary_tail(unsigned int lt);
 
-int is_type_token(unsigned char tok)
+static void emit_call(const char *fn)
 {
-    return tok == TOK_CHAR || tok == TOK_INT || tok == TOK_SHORT ||
-           tok == TOK_UNSIGNED || tok == TOK_SIGNED || tok == TOK_VOID ||
-           tok == TOK_CONST || tok == TOK_STATIC || tok == TOK_EXTERN;
+    io_puts("\tCALL\t");
+    io_puts(fn);
+    io_putc('\n');
 }
 
-unsigned int parse_base_type(unsigned char *out_sc)
+static void emit_bit16(const char *op)
+{
+    io_puts("\tPOP\tDE\n\tLD\tA, L\n\t");
+    io_puts(op);
+    io_puts("\tE\n\tLD\tL, A\n\tLD\tA, H\n\t");
+    io_puts(op);
+    io_puts("\tD\n\tLD\tH, A\n");
+}
+
+int is_type_token(unsigned char tok)
+{
+    unsigned int td;
+    if ((tok >= TOK_CHAR && tok <= TOK_TYPEDEF) ||
+        tok == TOK_FASTCALL || tok == TOK_NAKED) {
+        return 1;
+    }
+    if (tok == TOK_IDENT && typedef_find(g_tok_str, &td)) {
+        return 1;
+    }
+    return 0;
+}
+
+unsigned int parse_base_type(unsigned char *out_sc, unsigned char *out_fn)
 {
     unsigned int base = TY_INT;
     unsigned int flags = 0;
     unsigned char seen_base = 0;
     unsigned char sc = SC_NONE;
+    unsigned char fnf = 0;
+    unsigned int td;
 
-    while (is_type_token(g_tok)) {
-        if (g_tok == TOK_STATIC) {
-            sc = SC_GLOBAL;
-        } else if (g_tok == TOK_EXTERN) {
-            sc = SC_GLOBAL;
-        } else if (g_tok == TOK_CONST) {
-            flags |= TY_CONST;
-        } else if (g_tok == TOK_UNSIGNED) {
-            flags |= TY_UNSIGNED;
-        } else if (g_tok == TOK_SIGNED) {
-            flags &= ~TY_UNSIGNED;
-        } else if (g_tok == TOK_CHAR) {
-            base = TY_CHAR;
+    for (;;) {
+        if (g_tok == TOK_STATIC || g_tok == TOK_EXTERN) sc = SC_GLOBAL;
+        else if (g_tok == TOK_CONST) flags |= TY_CONST;
+        else if (g_tok == TOK_VOLATILE) flags |= TY_VOLATILE;
+        else if (g_tok == TOK_FASTCALL) fnf |= FN_FASTCALL;
+        else if (g_tok == TOK_NAKED) fnf |= FN_NAKED;
+        else if (g_tok == TOK_UNSIGNED) flags |= TY_UNSIGNED;
+        else if (g_tok == TOK_SIGNED) flags &= ~TY_UNSIGNED;
+        else if (g_tok == TOK_CHAR) { base = TY_CHAR; seen_base = 1; }
+        else if (g_tok == TOK_INT || g_tok == TOK_SHORT) {
+            if (!seen_base) base = TY_INT;
             seen_base = 1;
-        } else if (g_tok == TOK_INT || g_tok == TOK_SHORT) {
+        } else if (g_tok == TOK_LONG) { base = TY_LONG; seen_base = 1; }
+        else if (g_tok == TOK_VOID) { base = TY_VOID; seen_base = 1; }
+        else if (g_tok == TOK_STRUCT || g_tok == TOK_UNION) {
+            int is_u = (g_tok == TOK_UNION);
+            lex_next();
+            base = parse_struct_or_union(is_u);
+            seen_base = 1;
+            continue;
+        } else if (g_tok == TOK_ENUM) {
+            lex_next();
+            parse_enum_spec();
             base = TY_INT;
             seen_base = 1;
-        } else if (g_tok == TOK_VOID) {
-            base = TY_VOID;
+            continue;
+        } else if (!seen_base && g_tok == TOK_IDENT &&
+                   typedef_find(g_tok_str, &td)) {
+            base = td;
             seen_base = 1;
+        } else {
+            break;
         }
         lex_next();
     }
-    if (!seen_base) {
-        base = TY_INT;
-    }
-    if (out_sc) {
-        *out_sc = sc;
-    }
+    if (!seen_base) base = TY_INT;
+    if (out_sc) *out_sc = sc;
+    if (out_fn) *out_fn = fnf;
     return base | flags;
 }
 
 unsigned int parse_type_spec(unsigned char *out_sc)
 {
-    unsigned int t = parse_base_type(out_sc);
+    unsigned int t = parse_base_type(out_sc, 0);
     while (lex_match(TOK_STAR)) {
         t = ty_ptr_to(t);
-        while (lex_match(TOK_CONST)) {
-            /* skip pointer const qualifier */
-        }
+        while (g_tok == TOK_CONST || g_tok == TOK_VOLATILE) lex_next();
     }
     return t;
 }
 
 static unsigned int common_type(unsigned int a, unsigned int b)
 {
-    if (ty_ptr_depth(a) > 0) {
-        return a;
+    if (ty_ptr_depth(a) > 0) return a;
+    if (ty_ptr_depth(b) > 0) return b;
+    if (ty_is_long(a) || ty_is_long(b)) {
+        return (ty_is_unsigned(a) || ty_is_unsigned(b)) ? TY_ULONG : TY_LONG;
     }
-    if (ty_ptr_depth(b) > 0) {
-        return b;
-    }
-    if (ty_is_unsigned(a) || ty_is_unsigned(b)) {
-        return TY_UINT;
-    }
-    return TY_INT;
+    return (ty_is_unsigned(a) || ty_is_unsigned(b)) ? TY_UINT : TY_INT;
 }
 
 static void emit_scale_hl(unsigned int sz)
 {
-    if (sz == 2) {
-        emit_line("        ADD     HL, HL");
-    }
+    if (sz <= 1) return;
+    if (sz == 2) { io_puts("\tADD\tHL, HL\n"); return; }
+    if (sz == 4) { io_puts("\tADD\tHL, HL\n\tADD\tHL, HL\n"); return; }
+    io_puts("\tPUSH\tDE\n\tLD\tDE, ");
+    io_put_hex4(sz);
+    io_putc('\n');
+    g_rt_used |= RT_MUL16;
+    emit_call("__cz_mul16");
+    io_puts("\tPOP\tDE\n");
 }
 
 static void emit_scale_de(unsigned int sz)
 {
-    if (sz == 2) {
-        emit_line("        EX      DE, HL");
-        emit_line("        ADD     HL, HL");
-        emit_line("        EX      DE, HL");
+    if (sz <= 1) return;
+    io_puts("\tEX\tDE, HL\n");
+    emit_scale_hl(sz);
+    io_puts("\tEX\tDE, HL\n");
+}
+
+static void emit_test_hl_or_dehl(unsigned int t)
+{
+    io_puts("\tLD\tA, H\n\tOR\tL\n");
+    if (ty_is_long(t)) io_puts("\tOR\tD\n\tOR\tE\n");
+}
+
+static void push_val(unsigned int t)
+{
+    if (ty_is_long(t)) io_puts("\tPUSH\tDE\n");
+    io_puts("\tPUSH\tHL\n");
+}
+
+static void promote_binary_long(unsigned int lt, unsigned int rt)
+{
+    if (!ty_is_long(lt)) {
+        g_rt_used2 |= RT2_LPROM;
+        emit_call(ty_is_unsigned(lt) ? "__cz_prom_u" : "__cz_prom_s");
     }
+    if (!ty_is_long(rt)) emit_widen_to_long(rt);
 }
 
 static void mark_builtin_rt(const char *name)
 {
-    if (cz_strcmp(name, "putchar") == 0)         g_rt_used |= RT_PUTCHAR;
-    else if (cz_strcmp(name, "puts") == 0)       g_rt_used |= RT_PUTS;
-    else if (cz_strcmp(name, "getchar") == 0)    g_rt_used |= RT_GETCHAR;
-    else if (cz_strcmp(name, "bdos") == 0)       g_rt_used |= RT_BDOS;
-    else if (cz_strcmp(name, "print_int") == 0)  g_rt_used |= RT_PRINT_INT;
-    else if (cz_strcmp(name, "print_uint") == 0) g_rt_used |= RT_PRINT_UINT;
-    else if (cz_strcmp(name, "print_hex") == 0)  g_rt_used |= RT_PRINT_HEX;
+    if (cz_strcmp(name, "putchar") == 0)          g_rt_used |= RT_PUTCHAR;
+    else if (cz_strcmp(name, "puts") == 0)        g_rt_used |= RT_PUTS;
+    else if (cz_strcmp(name, "getchar") == 0)     g_rt_used |= RT_GETCHAR;
+    else if (cz_strcmp(name, "bdos") == 0)        g_rt_used |= RT_BDOS;
+    else if (cz_strcmp(name, "print_int") == 0)   g_rt_used |= RT_PRINT_INT;
+    else if (cz_strcmp(name, "print_uint") == 0)  g_rt_used |= RT_PRINT_UINT;
+    else if (cz_strcmp(name, "print_hex") == 0)   g_rt_used |= RT_PRINT_HEX;
+    else if (cz_strcmp(name, "print_long") == 0)  g_rt_used2 |= RT2_PRINT_LONG;
+    else if (cz_strcmp(name, "print_ulong") == 0) g_rt_used2 |= RT2_PRINT_ULONG;
+    else if (cz_strcmp(name, "inp") == 0)         g_rt_used2 |= RT2_INP;
+    else if (cz_strcmp(name, "outp") == 0)        g_rt_used2 |= RT2_OUTP;
+}
+
+static void emit_clean_stack(unsigned int bytes, unsigned int ret_t)
+{
+    unsigned int i;
+    if (bytes == 0) return;
+    if (bytes <= 6) {
+        for (i = 0; i < bytes; i += 2) io_puts("\tPOP\tBC\n");
+        return;
+    }
+    if (ty_is_long(ret_t)) {
+        io_puts("\tLD\tB, H\n\tLD\tC, L\n\tLD\tHL, ");
+        io_put_udec(bytes);
+        io_puts("\n\tADD\tHL, SP\n\tLD\tSP, HL\n\tLD\tH, B\n\tLD\tL, C\n");
+    } else {
+        io_puts("\tEX\tDE, HL\n\tLD\tHL, ");
+        io_put_udec(bytes);
+        io_puts("\n\tADD\tHL, SP\n\tLD\tSP, HL\n\tEX\tDE, HL\n");
+    }
 }
 
 static unsigned int parse_call(const char *name, Sym *s)
 {
-    unsigned int nargs = 0;
-    unsigned int i;
+    unsigned int pbytes = 0;
+    unsigned int arg_idx = 0;
+    unsigned int is_fc = (s && (s->fn_flags & FN_FASTCALL));
+    unsigned int ret_t = s ? s->type : TY_INT;
 
-    lex_next(); /* consume '(' */
+    lex_next();
     if (g_tok != TOK_RPAREN) {
         for (;;) {
-            parse_assign();
-            emit_line("        PUSH    HL");
-            nargs++;
-            if (!lex_match(TOK_COMMA)) {
-                break;
+            unsigned int at = parse_assign();
+            if (is_fc && arg_idx == 0) {
+                /* 1-arg __fastcall in HL */
+            } else if ((s && arg_idx < 8 &&
+                        (s->p_long_mask & (1U << arg_idx))) ||
+                       (!s && ty_is_long(at))) {
+                emit_widen_to_long(at);
+                io_puts("\tPUSH\tDE\n\tPUSH\tHL\n");
+                pbytes += 4;
+            } else {
+                io_puts("\tPUSH\tHL\n");
+                pbytes += 2;
             }
+            arg_idx++;
+            if (!lex_match(TOK_COMMA)) break;
         }
     }
-    lex_expect(TOK_RPAREN, "expected ')' after call arguments");
+    lex_expect(TOK_RPAREN);
 
-    if (s && s->sclass == SC_BUILTIN) {
-        mark_builtin_rt(name);
-    }
-    io_puts("        CALL    _");
+    if (s && s->sclass == SC_BUILTIN) mark_builtin_rt(name);
+    io_puts("\tCALL\t_");
     io_puts(name);
     io_putc('\n');
+    emit_clean_stack(pbytes, ret_t);
+    return ret_t;
+}
 
-    if (nargs > 0) {
-        if (nargs <= 3) {
-            for (i = 0; i < nargs; i++) {
-                emit_line("        POP     BC");
+static unsigned int parse_indirect_call(void)
+{
+    unsigned int pbytes = 0;
+
+    lex_next();
+    if (g_tok != TOK_RPAREN) {
+        for (;;) {
+            unsigned int at = parse_assign();
+            if (ty_is_long(at)) {
+                io_puts("\tPUSH\tDE\n\tPUSH\tHL\n");
+                pbytes += 4;
+            } else {
+                io_puts("\tPUSH\tHL\n");
+                pbytes += 2;
             }
-        } else {
-            emit_line("        EX      DE, HL");
-            io_puts("        LD      HL, ");
-            io_put_udec(nargs * 2);
-            io_putc('\n');
-            emit_line("        ADD     HL, SP");
-            emit_line("        LD      SP, HL");
-            emit_line("        EX      DE, HL");
+            if (!lex_match(TOK_COMMA)) break;
         }
     }
-    return s ? s->type : TY_INT;
+    lex_expect(TOK_RPAREN);
+
+    io_puts("\tLD\tHL, ");
+    io_put_udec(pbytes);
+    io_puts("\n\tADD\tHL, SP\n\tLD\tE, (HL)\n\tINC\tHL\n"
+            "\tLD\tD, (HL)\n\tEX\tDE, HL\n");
+    g_rt_used |= RT_CALL_HL;
+    emit_call("__cz_call_hl");
+    emit_clean_stack(pbytes + 2, TY_INT);
+    return TY_INT;
 }
 
 static unsigned int parse_primary(LVal *lv)
@@ -158,26 +257,23 @@ static unsigned int parse_primary(LVal *lv)
     lv->type = TY_INT;
 
     if (g_tok == TOK_NUM) {
-        emit_ld_hl_num(g_tok_val);
+        unsigned int nt;
+        if (g_tok_is_long) {
+            nt = g_tok_is_unsigned ? TY_ULONG : TY_LONG;
+            emit_ld_dehl_long(g_tok_val);
+        } else {
+            nt = g_tok_is_unsigned ? TY_UINT : TY_INT;
+            emit_ld_hl_num((int)g_tok_val);
+        }
         lex_next();
-        return TY_INT;
+        return nt;
     }
 
     if (g_tok == TOK_STR) {
         int sid = add_string_lit(g_tok_str, g_tok_slen);
-        /* Retrieve label via helper? Let's emit directly using pool label */
-        (void)sid;
-        /* Re-fetch exact label id by emitting reference */
-        {
-            unsigned int lbl;
-            /* add_string_lit allocates label_id sequentially or reuses;
-             * let's store via a dedicated helper or emit from emitter. */
-            /* Wait: add_string_lit returns pool index, emit _S<idx>! */
-            lbl = (unsigned int)sid;
-            io_puts("        LD      HL, _S");
-            io_put_udec(lbl);
-            io_putc('\n');
-        }
+        io_puts("\tLD\tHL, _S");
+        io_put_udec((unsigned int)sid);
+        io_putc('\n');
         lex_next();
         return ty_ptr_to(TY_CHAR);
     }
@@ -186,61 +282,80 @@ static unsigned int parse_primary(LVal *lv)
         char name[MAX_IDENT];
         LocalSym *ls;
         Sym *gs;
+        int ev;
 
         cz_strcpy(name, g_tok_str, MAX_IDENT);
         lex_next();
 
         if (g_tok == TOK_LPAREN) {
-            gs = sym_find(name);
-            if (!gs) {
-                io_err_sym("undeclared function", name);
+            ls = local_find(name);
+            if (ls && (ls->type & TY_BASE_MASK) == TY_FUNCPTR) {
+                lv->kind = LV_LOCAL; lv->offset = ls->offset;
+                lv->type = ls->type;
+                emit_load_lval(lv); lv->kind = LV_NONE;
+                io_puts("\tPUSH\tHL\n");
+                return parse_indirect_call();
             }
+            gs = sym_find(name);
+            if (gs && gs->sclass == SC_GLOBAL &&
+                (gs->type & TY_BASE_MASK) == TY_FUNCPTR) {
+                lv->kind = LV_GLOBAL;
+                cz_strcpy(lv->name, gs->name, MAX_IDENT);
+                lv->type = gs->type;
+                emit_load_lval(lv); lv->kind = LV_NONE;
+                io_puts("\tPUSH\tHL\n");
+                return parse_indirect_call();
+            }
+            if (!gs) io_err_sym("undef fn", name);
             return parse_call(name, gs);
+        }
+
+        if (enum_find(name, &ev)) {
+            emit_ld_hl_num(ev);
+            return TY_INT;
         }
 
         ls = local_find(name);
         if (ls) {
+            lv->kind = LV_LOCAL; lv->offset = ls->offset;
             if (ls->type & TY_ARRAY) {
-                lv->kind = LV_LOCAL;
-                lv->offset = ls->offset;
                 lv->type = ls->type & ~TY_ARRAY;
-                emit_addr_lval(lv);
-                lv->kind = LV_NONE;
-                return ls->type & ~TY_ARRAY;
+                emit_addr_lval(lv); lv->kind = LV_NONE;
+                return lv->type;
             }
-            lv->kind = LV_LOCAL;
-            lv->offset = ls->offset;
             lv->type = ls->type;
             return ls->type;
         }
 
         gs = sym_find(name);
         if (!gs) {
-            io_err_sym("undeclared identifier", name);
+            io_err_sym("undef", name);
             emit_ld_hl_num(0);
             return TY_INT;
         }
-        if (gs->type & TY_ARRAY) {
-            lv->kind = LV_GLOBAL;
-            cz_strcpy(lv->name, gs->name, MAX_IDENT);
-            lv->type = gs->type & ~TY_ARRAY;
-            emit_addr_lval(lv);
-            lv->kind = LV_NONE;
-            return gs->type & ~TY_ARRAY;
+        if (gs->sclass == SC_FUNC || gs->sclass == SC_BUILTIN) {
+            if (gs->sclass == SC_BUILTIN) mark_builtin_rt(gs->name);
+            io_puts("\tLD\tHL, _"); io_puts(gs->name); io_putc('\n');
+            return TY_FUNCPTR;
         }
         lv->kind = LV_GLOBAL;
         cz_strcpy(lv->name, gs->name, MAX_IDENT);
+        if (gs->type & TY_ARRAY) {
+            lv->type = gs->type & ~TY_ARRAY;
+            emit_addr_lval(lv); lv->kind = LV_NONE;
+            return lv->type;
+        }
         lv->type = gs->type;
         return gs->type;
     }
 
     if (lex_match(TOK_LPAREN)) {
         unsigned int t = parse_expr();
-        lex_expect(TOK_RPAREN, "expected ')'");
+        lex_expect(TOK_RPAREN);
         return t;
     }
 
-    io_err_msg("unexpected token in expression");
+    io_err_msg("expr");
     lex_next();
     return TY_INT;
 }
@@ -250,82 +365,118 @@ static void emit_incdec(LVal *lv, int is_inc, int is_post)
     unsigned int step = (ty_ptr_depth(lv->type) > 0)
                         ? ty_elem_size(lv->type) : 1;
 
-    if (lv->kind == LV_INDIRECT) {
-        /* Address is currently in HL; save twice for load + store */
-        emit_line("        PUSH    HL");
+    if (ty_is_long(lv->type)) {
+        if (lv->kind == LV_INDIRECT) io_puts("\tPUSH\tHL\n");
         emit_load_lval(lv);
-        if (is_post) {
-            emit_line("        EX      DE, HL");
-            emit_line("        POP     BC");
-            emit_line("        PUSH    DE");
-            emit_line("        PUSH    BC");
-            emit_line("        EX      DE, HL");
-        }
-        if (is_inc) {
-            emit_line("        INC     HL");
-            if (step == 2) emit_line("        INC     HL");
-        } else {
-            emit_line("        DEC     HL");
-            if (step == 2) emit_line("        DEC     HL");
+        if (is_post) io_puts("\tPUSH\tDE\n\tPUSH\tHL\n");
+        io_puts("\tPUSH\tDE\n\tPUSH\tHL\n");
+        emit_ld_dehl_long(1L);
+        if (is_inc) { g_rt_used2 |= RT2_LADD; emit_call("__cz_ladd"); }
+        else { g_rt_used2 |= RT2_LSUB; emit_call("__cz_lsub"); }
+        if (lv->kind == LV_INDIRECT && is_post) {
+            io_puts("\tPUSH\tDE\n\tPUSH\tHL\n\tLD\tHL, 8\n\tADD\tHL, SP\n"
+                    "\tLD\tC, (HL)\n\tINC\tHL\n\tLD\tB, (HL)\n"
+                    "\tPOP\tHL\n\tPOP\tDE\n\tPUSH\tBC\n");
+            emit_store_lval(lv);
+            io_puts("\tPOP\tHL\n\tPOP\tDE\n\tPOP\tBC\n");
+            return;
         }
         emit_store_lval(lv);
-        if (is_post) {
-            emit_line("        POP     HL");
-        }
+        if (is_post) io_puts("\tPOP\tHL\n\tPOP\tDE\n");
         return;
     }
 
-    emit_load_lval(lv);
-    if (is_post) {
-        emit_line("        PUSH    HL");
+    if (lv->kind == LV_INDIRECT) {
+        io_puts("\tPUSH\tHL\n");
+        emit_load_lval(lv);
+        if (is_post) {
+            io_puts("\tEX\tDE, HL\n\tPOP\tBC\n\tPUSH\tDE\n"
+                    "\tPUSH\tBC\n\tEX\tDE, HL\n");
+        }
+    } else {
+        emit_load_lval(lv);
+        if (is_post) io_puts("\tPUSH\tHL\n");
     }
     if (is_inc) {
-        emit_line("        INC     HL");
-        if (step == 2) emit_line("        INC     HL");
+        emit_add_hl_const(step);
     } else {
-        emit_line("        DEC     HL");
-        if (step == 2) emit_line("        DEC     HL");
+        io_puts("\tLD\tDE, "); io_put_hex4(step);
+        io_puts("\n\tOR\tA\n\tSBC\tHL, DE\n");
     }
     if (ty_is_char(lv->type)) {
         if (ty_is_unsigned(lv->type)) emit_zero_ext_l();
         else emit_sign_ext_l();
     }
     emit_store_lval(lv);
-    if (is_post) {
-        emit_line("        POP     HL");
+    if (is_post) io_puts("\tPOP\tHL\n");
+}
+
+static unsigned int parse_member_access(unsigned int t, LVal *lv,
+                                        int is_arrow)
+{
+    unsigned int tag;
+    FieldDef *f;
+    char fname[MAX_IDENT];
+
+    if (g_tok != TOK_IDENT) { io_err_msg("member"); return TY_INT; }
+    cz_strcpy(fname, g_tok_str, MAX_IDENT);
+    lex_next();
+
+    if (is_arrow) {
+        if (lv->kind != LV_NONE) emit_load_lval(lv);
+        t = ty_deref(t);
+        lv->kind = LV_INDIRECT;
+    } else if (lv->kind == LV_GLOBAL) {
+        emit_addr_lval(lv);
+        lv->kind = LV_INDIRECT;
     }
+
+    if (!ty_is_struct(t)) { io_err_msg("struct"); return TY_INT; }
+    tag = ty_struct_tag(t);
+    f = field_find(tag, fname);
+    if (!f) { io_err_sym("member", fname); return TY_INT; }
+
+    if (lv->kind == LV_LOCAL) {
+        lv->offset += (int)f->offset;
+    } else {
+        emit_add_hl_const(f->offset);
+        lv->kind = LV_INDIRECT;
+    }
+    lv->type = f->type;
+    if (f->arr_len > 0) {
+        if (lv->kind != LV_INDIRECT) emit_addr_lval(lv);
+        lv->kind = LV_NONE;
+        return f->type & ~TY_ARRAY;
+    }
+    return f->type;
 }
 
 static unsigned int parse_postfix_tail(unsigned int t, LVal *lv)
 {
     for (;;) {
         if (lex_match(TOK_LBRACK)) {
-            unsigned int idx_t;
-            unsigned int esz;
-            if (lv->kind != LV_NONE) {
-                emit_load_lval(lv);
-                lv->kind = LV_NONE;
-            }
-            emit_line("        PUSH    HL");
-            idx_t = parse_expr();
-            (void)idx_t;
-            lex_expect(TOK_RBRACK, "expected ']'");
-            esz = ty_elem_size(t);
-            emit_scale_hl(esz);
-            emit_line("        POP     DE");
-            emit_line("        ADD     HL, DE");
+            if (lv->kind != LV_NONE) { emit_load_lval(lv); lv->kind = LV_NONE; }
+            io_puts("\tPUSH\tHL\n");
+            parse_expr();
+            lex_expect(TOK_RBRACK);
+            emit_scale_hl(ty_elem_size(t));
+            io_puts("\tPOP\tDE\n\tADD\tHL, DE\n");
             t = ty_deref(t);
             lv->kind = LV_INDIRECT;
             lv->type = t;
+        } else if (lex_match(TOK_DOT)) {
+            t = parse_member_access(t, lv, 0);
+        } else if (lex_match(TOK_ARROW)) {
+            t = parse_member_access(t, lv, 1);
+        } else if (g_tok == TOK_LPAREN && (t & TY_BASE_MASK) == TY_FUNCPTR) {
+            if (lv->kind != LV_NONE) { emit_load_lval(lv); lv->kind = LV_NONE; }
+            io_puts("\tPUSH\tHL\n");
+            t = parse_indirect_call();
         } else if (g_tok == TOK_INC || g_tok == TOK_DEC) {
             int is_inc = (g_tok == TOK_INC);
             lex_next();
-            if (lv->kind == LV_NONE) {
-                io_err_msg("lvalue required for postfix ++/--");
-            } else {
-                emit_incdec(lv, is_inc, 1);
-                lv->kind = LV_NONE;
-            }
+            if (lv->kind == LV_NONE) io_err_msg("lval");
+            else { emit_incdec(lv, is_inc, 1); lv->kind = LV_NONE; }
         } else {
             break;
         }
@@ -333,207 +484,173 @@ static unsigned int parse_postfix_tail(unsigned int t, LVal *lv)
     return t;
 }
 
-static unsigned int parse_postfix(LVal *lv)
-{
-    unsigned int t = parse_primary(lv);
-    return parse_postfix_tail(t, lv);
-}
-
 static unsigned int parse_unary(LVal *lv)
 {
     unsigned int t;
-
     lv->kind = LV_NONE;
 
     if (g_tok == TOK_LPAREN) {
         lex_next();
         if (is_type_token(g_tok)) {
             unsigned int dst_t = parse_type_spec(0);
-            lex_expect(TOK_RPAREN, "expected ')' in cast");
+            lex_expect(TOK_RPAREN);
             t = parse_unary(lv);
-            if (lv->kind != LV_NONE) {
-                emit_load_lval(lv);
-                lv->kind = LV_NONE;
-            }
-            if (ty_is_char(dst_t)) {
+            if (lv->kind != LV_NONE) { emit_load_lval(lv); lv->kind = LV_NONE; }
+            if (ty_is_long(dst_t) && !ty_is_long(t)) emit_widen_to_long(t);
+            else if (ty_is_char(dst_t)) {
                 if (ty_is_unsigned(dst_t)) emit_zero_ext_l();
                 else emit_sign_ext_l();
             }
-            (void)t;
             return dst_t;
         }
-        /* Parse unary first so parenthesized lvalues like (*p)++ work! */
         t = parse_unary(lv);
         if (g_tok == TOK_RPAREN) {
             lex_next();
             return parse_postfix_tail(t, lv);
         }
-        if (lv->kind != LV_NONE) {
-            emit_load_lval(lv);
-            lv->kind = LV_NONE;
-        }
+        if (lv->kind != LV_NONE) { emit_load_lval(lv); lv->kind = LV_NONE; }
         t = parse_binary_tail(t);
-        while (lex_match(TOK_COMMA)) {
-            t = parse_assign();
-        }
-        lex_expect(TOK_RPAREN, "expected ')'");
+        while (lex_match(TOK_COMMA)) t = parse_assign();
+        lex_expect(TOK_RPAREN);
         return parse_postfix_tail(t, lv);
     }
 
     if (lex_match(TOK_PLUS)) {
         t = parse_unary(lv);
-        if (lv->kind != LV_NONE) {
-            emit_load_lval(lv);
-            lv->kind = LV_NONE;
-        }
+        if (lv->kind != LV_NONE) { emit_load_lval(lv); lv->kind = LV_NONE; }
         return t;
     }
-
     if (lex_match(TOK_MINUS)) {
         t = parse_unary(lv);
-        if (lv->kind != LV_NONE) {
-            emit_load_lval(lv);
-            lv->kind = LV_NONE;
+        if (lv->kind != LV_NONE) { emit_load_lval(lv); lv->kind = LV_NONE; }
+        if (ty_is_long(t)) {
+            g_rt_used2 |= RT2_LNEG;
+            emit_call("__cz_lneg");
+            return t;
         }
-        emit_line("        XOR     A");
-        emit_line("        SUB     L");
-        emit_line("        LD      L, A");
-        emit_line("        SBC     A, A");
-        emit_line("        SUB     H");
-        emit_line("        LD      H, A");
+        io_puts("\tXOR\tA\n\tSUB\tL\n\tLD\tL, A\n"
+                "\tSBC\tA, A\n\tSUB\tH\n\tLD\tH, A\n");
         return TY_INT;
     }
-
     if (lex_match(TOK_TILDE)) {
         t = parse_unary(lv);
-        if (lv->kind != LV_NONE) {
-            emit_load_lval(lv);
-            lv->kind = LV_NONE;
+        if (lv->kind != LV_NONE) { emit_load_lval(lv); lv->kind = LV_NONE; }
+        io_puts("\tLD\tA, L\n\tCPL\n\tLD\tL, A\n\tLD\tA, H\n\tCPL\n\tLD\tH, A\n");
+        if (ty_is_long(t)) {
+            io_puts("\tLD\tA, E\n\tCPL\n\tLD\tE, A\n\tLD\tA, D\n\tCPL\n\tLD\tD, A\n");
         }
-        emit_line("        LD      A, L");
-        emit_line("        CPL");
-        emit_line("        LD      L, A");
-        emit_line("        LD      A, H");
-        emit_line("        CPL");
-        emit_line("        LD      H, A");
         return t;
     }
-
     if (lex_match(TOK_BANG)) {
         unsigned int lbl_z = new_label();
         t = parse_unary(lv);
-        if (lv->kind != LV_NONE) {
-            emit_load_lval(lv);
-            lv->kind = LV_NONE;
-        }
-        emit_line("        LD      A, H");
-        emit_line("        OR      L");
-        emit_line("        LD      HL, 1");
+        if (lv->kind != LV_NONE) { emit_load_lval(lv); lv->kind = LV_NONE; }
+        emit_test_hl_or_dehl(t);
+        io_puts("\tLD\tHL, 1\n");
         emit_jp("Z", lbl_z);
-        emit_line("        DEC     HL");
+        io_puts("\tDEC\tHL\n");
         emit_label(lbl_z);
         return TY_INT;
     }
-
     if (lex_match(TOK_STAR)) {
         t = parse_unary(lv);
-        if (lv->kind != LV_NONE) {
-            emit_load_lval(lv);
+        if (lv->kind != LV_NONE) emit_load_lval(lv);
+        if ((t & TY_BASE_MASK) == TY_FUNCPTR) {
+            lv->kind = LV_NONE;
+            return TY_FUNCPTR;
         }
         t = ty_deref(t);
         lv->kind = LV_INDIRECT;
         lv->type = t;
         return t;
     }
-
     if (lex_match(TOK_AMP)) {
         t = parse_unary(lv);
-        if (lv->kind == LV_NONE) {
-            io_err_msg("lvalue required for unary '&'");
-            return ty_ptr_to(t);
+        if ((t & TY_BASE_MASK) == TY_FUNCPTR && lv->kind == LV_NONE) {
+            return TY_FUNCPTR;
         }
+        if (lv->kind == LV_NONE) { io_err_msg("lval"); return ty_ptr_to(t); }
         emit_addr_lval(lv);
         lv->kind = LV_NONE;
         return ty_ptr_to(t);
     }
-
     if (g_tok == TOK_INC || g_tok == TOK_DEC) {
         int is_inc = (g_tok == TOK_INC);
         lex_next();
         t = parse_unary(lv);
-        if (lv->kind == LV_NONE) {
-            io_err_msg("lvalue required for prefix ++/--");
-        } else {
-            emit_incdec(lv, is_inc, 0);
-            lv->kind = LV_NONE;
-        }
+        if (lv->kind == LV_NONE) io_err_msg("lval");
+        else { emit_incdec(lv, is_inc, 0); lv->kind = LV_NONE; }
         return t;
     }
-
     if (lex_match(TOK_SIZEOF)) {
         unsigned int sz = 2;
         if (lex_match(TOK_LPAREN)) {
             if (is_type_token(g_tok)) {
-                unsigned int dt = parse_type_spec(0);
-                sz = ty_size(dt);
+                sz = ty_size(parse_type_spec(0));
             } else if (g_tok == TOK_IDENT) {
                 LocalSym *ls = local_find(g_tok_str);
                 Sym *gs = ls ? 0 : sym_find(g_tok_str);
                 if (ls) {
-                    sz = (ls->arr_len > 0)
-                         ? ls->arr_len * ty_elem_size(ls->type)
-                         : ty_size(ls->type);
+                    sz = ls->arr_len ? ls->arr_len * ty_elem_size(ls->type)
+                                     : ty_size(ls->type);
                 } else if (gs) {
-                    sz = (gs->arr_len > 0)
-                         ? gs->arr_len * ty_elem_size(gs->type)
-                         : ty_size(gs->type);
+                    sz = gs->arr_len ? gs->arr_len * ty_elem_size(gs->type)
+                                     : ty_size(gs->type);
                 }
                 lex_next();
             }
-            lex_expect(TOK_RPAREN, "expected ')' after sizeof");
+            lex_expect(TOK_RPAREN);
         }
         emit_ld_hl_num((int)sz);
         return TY_UINT;
     }
 
-    return parse_postfix(lv);
+    t = parse_primary(lv);
+    return parse_postfix_tail(t, lv);
 }
 
 static unsigned int eval_unary(void)
 {
     LVal lv;
     unsigned int t = parse_unary(&lv);
-    if (lv.kind != LV_NONE) {
-        emit_load_lval(&lv);
-    }
+    if (lv.kind != LV_NONE) emit_load_lval(&lv);
     return t;
 }
 
-static unsigned int parse_mul(void)
+static unsigned int parse_mul_tail(unsigned int lt)
 {
-    unsigned int lt = eval_unary();
     while (g_tok == TOK_STAR || g_tok == TOK_SLASH || g_tok == TOK_PERCENT) {
         unsigned char op = g_tok;
-        unsigned int rt;
-        unsigned int res_t;
+        unsigned int rt, res_t;
         lex_next();
-        emit_line("        PUSH    HL");
+        push_val(lt);
         rt = eval_unary();
         res_t = common_type(lt, rt);
-        emit_line("        POP     DE");
-        if (op == TOK_STAR) {
-            g_rt_used |= RT_MUL16;
-            emit_line("        CALL    __cz_mul16");
-        } else {
-            if (ty_is_unsigned(res_t)) {
-                g_rt_used |= RT_UDIV16;
-                emit_line("        CALL    __cz_udiv16");
+        if (ty_is_long(res_t)) {
+            promote_binary_long(lt, rt);
+            if (op == TOK_STAR) {
+                g_rt_used2 |= RT2_LMUL; emit_call("__cz_lmul");
             } else {
-                g_rt_used |= RT_SDIV16;
-                emit_line("        CALL    __cz_sdiv16");
+                if (ty_is_unsigned(res_t)) {
+                    g_rt_used2 |= RT2_LUDIV; emit_call("__cz_ludiv");
+                } else {
+                    g_rt_used2 |= RT2_LSDIV; emit_call("__cz_lsdiv");
+                }
+                if (op == TOK_PERCENT) {
+                    io_puts("\tLD\tHL, (_CZ_LREM)\n\tLD\tDE, (_CZ_LREM+2)\n");
+                }
             }
-            if (op == TOK_PERCENT) {
-                emit_line("        EX      DE, HL");
+        } else {
+            io_puts("\tPOP\tDE\n");
+            if (op == TOK_STAR) {
+                g_rt_used |= RT_MUL16; emit_call("__cz_mul16");
+            } else {
+                if (ty_is_unsigned(res_t)) {
+                    g_rt_used |= RT_UDIV16; emit_call("__cz_udiv16");
+                } else {
+                    g_rt_used |= RT_SDIV16; emit_call("__cz_sdiv16");
+                }
+                if (op == TOK_PERCENT) io_puts("\tEX\tDE, HL\n");
             }
         }
         lt = res_t;
@@ -541,50 +658,94 @@ static unsigned int parse_mul(void)
     return lt;
 }
 
-static unsigned int parse_add(void)
+static unsigned int parse_mul(void)
 {
-    unsigned int lt = parse_mul();
+    return parse_mul_tail(eval_unary());
+}
+
+static unsigned int parse_add_tail(unsigned int lt)
+{
     while (g_tok == TOK_PLUS || g_tok == TOK_MINUS) {
         unsigned char op = g_tok;
-        unsigned int rt;
+        unsigned int rt, res_t;
         lex_next();
-        emit_line("        PUSH    HL");
+        push_val(lt);
         rt = parse_mul();
-        emit_line("        POP     DE");
+        res_t = common_type(lt, rt);
+        if (ty_is_long(res_t) && ty_ptr_depth(lt) == 0 &&
+            ty_ptr_depth(rt) == 0) {
+            promote_binary_long(lt, rt);
+            if (op == TOK_PLUS) {
+                g_rt_used2 |= RT2_LADD; emit_call("__cz_ladd");
+            } else {
+                g_rt_used2 |= RT2_LSUB; emit_call("__cz_lsub");
+            }
+            lt = res_t;
+            continue;
+        }
+        io_puts("\tPOP\tDE\n");
         if (op == TOK_PLUS) {
-            if (ty_ptr_depth(lt) > 0) {
-                emit_scale_hl(ty_elem_size(lt));
-                emit_line("        ADD     HL, DE");
-            } else if (ty_ptr_depth(rt) > 0) {
+            if (ty_ptr_depth(lt) > 0) emit_scale_hl(ty_elem_size(lt));
+            else if (ty_ptr_depth(rt) > 0) {
                 emit_scale_de(ty_elem_size(rt));
-                emit_line("        ADD     HL, DE");
                 lt = rt;
             } else {
-                emit_line("        ADD     HL, DE");
-                lt = common_type(lt, rt);
+                lt = res_t;
             }
+            io_puts("\tADD\tHL, DE\n");
         } else {
-            /* DE - HL */
             if (ty_ptr_depth(lt) > 0 && ty_ptr_depth(rt) == 0) {
                 emit_scale_hl(ty_elem_size(lt));
-                emit_line("        EX      DE, HL");
-                emit_line("        OR      A");
-                emit_line("        SBC     HL, DE");
-            } else if (ty_ptr_depth(lt) > 0 && ty_ptr_depth(rt) > 0) {
+            }
+            io_puts("\tEX\tDE, HL\n\tOR\tA\n\tSBC\tHL, DE\n");
+            if (ty_ptr_depth(lt) > 0 && ty_ptr_depth(rt) > 0) {
                 unsigned int esz = ty_elem_size(lt);
-                emit_line("        EX      DE, HL");
-                emit_line("        OR      A");
-                emit_line("        SBC     HL, DE");
-                if (esz == 2) {
-                    emit_line("        SRA     H");
-                    emit_line("        RR      L");
+                if (esz == 2) io_puts("\tSRA\tH\n\tRR\tL\n");
+                else if (esz == 4) {
+                    io_puts("\tSRA\tH\n\tRR\tL\n\tSRA\tH\n\tRR\tL\n");
+                } else if (esz > 1) {
+                    io_puts("\tEX\tDE, HL\n");
+                    emit_ld_hl_num((int)esz);
+                    g_rt_used |= RT_SDIV16;
+                    emit_call("__cz_sdiv16");
                 }
                 lt = TY_INT;
+            } else if (ty_ptr_depth(lt) == 0) {
+                lt = res_t;
+            }
+        }
+    }
+    return lt;
+}
+
+static unsigned int parse_add(void)
+{
+    return parse_add_tail(parse_mul());
+}
+
+static unsigned int parse_shift_tail(unsigned int lt)
+{
+    while (g_tok == TOK_SHL || g_tok == TOK_SHR) {
+        unsigned char op = g_tok;
+        lex_next();
+        push_val(lt);
+        parse_add();
+        if (ty_is_long(lt)) {
+            if (op == TOK_SHL) {
+                g_rt_used2 |= RT2_LSHL; emit_call("__cz_lshl");
+            } else if (ty_is_unsigned(lt)) {
+                g_rt_used2 |= RT2_LLSR; emit_call("__cz_llsr");
             } else {
-                emit_line("        EX      DE, HL");
-                emit_line("        OR      A");
-                emit_line("        SBC     HL, DE");
-                lt = common_type(lt, rt);
+                g_rt_used2 |= RT2_LASR; emit_call("__cz_lasr");
+            }
+        } else {
+            io_puts("\tPOP\tDE\n");
+            if (op == TOK_SHL) {
+                g_rt_used |= RT_SHL16; emit_call("__cz_shl16");
+            } else if (ty_is_unsigned(lt)) {
+                g_rt_used |= RT_LSR16; emit_call("__cz_lsr16");
+            } else {
+                g_rt_used |= RT_ASR16; emit_call("__cz_asr16");
             }
         }
     }
@@ -593,79 +754,90 @@ static unsigned int parse_add(void)
 
 static unsigned int parse_shift(void)
 {
-    unsigned int lt = parse_add();
-    while (g_tok == TOK_SHL || g_tok == TOK_SHR) {
+    return parse_shift_tail(parse_add());
+}
+
+static void emit_rel_flags(unsigned char op)
+{
+    unsigned int l_true = new_label();
+    unsigned int l_done = new_label();
+
+    if (op == TOK_LT) emit_jp("C", l_true);
+    else if (op == TOK_GE) emit_jp("NC", l_true);
+    else if (op == TOK_LE) { emit_jp("C", l_true); emit_jp("Z", l_true); }
+    else { emit_jp("C", l_done); emit_jp("Z", l_done); emit_jp(0, l_true); }
+
+    if (op != TOK_GT) {
+        io_puts("\tLD\tHL, 0\n");
+        emit_jp(0, l_done);
+        emit_label(l_true);
+        io_puts("\tLD\tHL, 1\n");
+        emit_label(l_done);
+    } else {
+        unsigned int l_end = new_label();
+        emit_label(l_done);
+        io_puts("\tLD\tHL, 0\n");
+        emit_jp(0, l_end);
+        emit_label(l_true);
+        io_puts("\tLD\tHL, 1\n");
+        emit_label(l_end);
+    }
+}
+
+static unsigned int parse_rel_tail(unsigned int lt)
+{
+    while (g_tok == TOK_LT || g_tok == TOK_LE ||
+           g_tok == TOK_GT || g_tok == TOK_GE) {
         unsigned char op = g_tok;
+        unsigned int rt, cmp_t;
         lex_next();
-        emit_line("        PUSH    HL");
-        parse_add();
-        emit_line("        POP     DE");
-        if (op == TOK_SHL) {
-            g_rt_used |= RT_SHL16;
-            emit_line("        CALL    __cz_shl16");
-        } else if (ty_is_unsigned(lt)) {
-            g_rt_used |= RT_LSR16;
-            emit_line("        CALL    __cz_lsr16");
+        push_val(lt);
+        rt = parse_shift();
+        cmp_t = common_type(lt, rt);
+        if (ty_is_long(cmp_t)) {
+            promote_binary_long(lt, rt);
+            g_rt_used2 |= RT2_LCMP;
+            emit_call(ty_is_unsigned(cmp_t) ? "__cz_lucmp" : "__cz_lscmp");
         } else {
-            g_rt_used |= RT_ASR16;
-            emit_line("        CALL    __cz_asr16");
+            io_puts("\tPOP\tDE\n");
+            if (ty_is_unsigned(cmp_t)) {
+                g_rt_used |= RT_UCMP; emit_call("__cz_ucmp");
+            } else {
+                g_rt_used |= RT_SCMP; emit_call("__cz_scmp");
+            }
         }
+        emit_rel_flags(op);
+        lt = TY_INT;
     }
     return lt;
 }
 
 static unsigned int parse_rel(void)
 {
-    unsigned int lt = parse_shift();
-    while (g_tok == TOK_LT || g_tok == TOK_LE ||
-           g_tok == TOK_GT || g_tok == TOK_GE) {
+    return parse_rel_tail(parse_shift());
+}
+
+static unsigned int parse_eq_tail(unsigned int lt)
+{
+    while (g_tok == TOK_EQ || g_tok == TOK_NE) {
         unsigned char op = g_tok;
-        unsigned int rt;
-        unsigned int cmp_t;
-        unsigned int l_true = new_label();
+        unsigned int rt, cmp_t;
         unsigned int l_done = new_label();
         lex_next();
-        emit_line("        PUSH    HL");
-        rt = parse_shift();
+        push_val(lt);
+        rt = parse_rel();
         cmp_t = common_type(lt, rt);
-        emit_line("        POP     DE");
-        if (ty_is_unsigned(cmp_t)) {
-            g_rt_used |= RT_UCMP;
-            emit_line("        CALL    __cz_ucmp");
+        if (ty_is_long(cmp_t)) {
+            promote_binary_long(lt, rt);
+            g_rt_used2 |= RT2_LCMP;
+            emit_call("__cz_lucmp");
         } else {
-            g_rt_used |= RT_SCMP;
-            emit_line("        CALL    __cz_scmp");
+            io_puts("\tPOP\tDE\n\tOR\tA\n\tSBC\tHL, DE\n");
         }
-        /* Flags: C=1 iff DE < HL, Z=1 iff DE == HL */
-        if (op == TOK_LT) {
-            emit_jp("C", l_true);
-        } else if (op == TOK_GE) {
-            emit_jp("NC", l_true);
-        } else if (op == TOK_LE) {
-            emit_jp("C", l_true);
-            emit_jp("Z", l_true);
-        } else { /* TOK_GT */
-            emit_jp("C", l_done);
-            emit_jp("Z", l_done);
-            emit_jp(0, l_true);
-        }
-        if (op != TOK_GT) {
-            emit_line("        LD      HL, 0");
-            emit_jp(0, l_done);
-            emit_label(l_true);
-            emit_line("        LD      HL, 1");
-            emit_label(l_done);
-        } else {
-            emit_label(l_done);
-            emit_line("        LD      HL, 0");
-            {
-                unsigned int l_end = new_label();
-                emit_jp(0, l_end);
-                emit_label(l_true);
-                emit_line("        LD      HL, 1");
-                emit_label(l_end);
-            }
-        }
+        io_puts("\tLD\tHL, 1\n");
+        emit_jp(op == TOK_EQ ? "Z" : "NZ", l_done);
+        io_puts("\tDEC\tHL\n");
+        emit_label(l_done);
         lt = TY_INT;
     }
     return lt;
@@ -673,278 +845,244 @@ static unsigned int parse_rel(void)
 
 static unsigned int parse_eq(void)
 {
-    unsigned int lt = parse_rel();
-    while (g_tok == TOK_EQ || g_tok == TOK_NE) {
-        unsigned char op = g_tok;
-        unsigned int l_done = new_label();
-        lex_next();
-        emit_line("        PUSH    HL");
-        parse_rel();
-        emit_line("        POP     DE");
-        emit_line("        OR      A");
-        emit_line("        SBC     HL, DE");
-        emit_line("        LD      HL, 1");
-        if (op == TOK_EQ) {
-            emit_jp("Z", l_done);
+    return parse_eq_tail(parse_rel());
+}
+
+static unsigned int parse_bitand_tail(unsigned int lt)
+{
+    while (lex_match(TOK_AMP)) {
+        unsigned int rt, res_t;
+        push_val(lt);
+        rt = parse_eq();
+        res_t = common_type(lt, rt);
+        if (ty_is_long(res_t)) {
+            promote_binary_long(lt, rt);
+            g_rt_used2 |= RT2_LBIT; emit_call("__cz_land");
         } else {
-            emit_jp("NZ", l_done);
+            emit_bit16("AND");
         }
-        emit_line("        DEC     HL");
-        emit_label(l_done);
-        lt = TY_INT;
+        lt = res_t;
     }
     return lt;
 }
 
 static unsigned int parse_bitand(void)
 {
-    unsigned int lt = parse_eq();
-    while (lex_match(TOK_AMP)) {
-        unsigned int rt;
-        emit_line("        PUSH    HL");
-        rt = parse_eq();
-        emit_line("        POP     DE");
-        emit_line("        LD      A, L");
-        emit_line("        AND     E");
-        emit_line("        LD      L, A");
-        emit_line("        LD      A, H");
-        emit_line("        AND     D");
-        emit_line("        LD      H, A");
-        lt = common_type(lt, rt);
+    return parse_bitand_tail(parse_eq());
+}
+
+static unsigned int parse_bitxor_tail(unsigned int lt)
+{
+    while (lex_match(TOK_CARET)) {
+        unsigned int rt, res_t;
+        push_val(lt);
+        rt = parse_bitand();
+        res_t = common_type(lt, rt);
+        if (ty_is_long(res_t)) {
+            promote_binary_long(lt, rt);
+            g_rt_used2 |= RT2_LBIT; emit_call("__cz_lxor");
+        } else {
+            emit_bit16("XOR");
+        }
+        lt = res_t;
     }
     return lt;
 }
 
 static unsigned int parse_bitxor(void)
 {
-    unsigned int lt = parse_bitand();
-    while (lex_match(TOK_CARET)) {
-        unsigned int rt;
-        emit_line("        PUSH    HL");
-        rt = parse_bitand();
-        emit_line("        POP     DE");
-        emit_line("        LD      A, L");
-        emit_line("        XOR     E");
-        emit_line("        LD      L, A");
-        emit_line("        LD      A, H");
-        emit_line("        XOR     D");
-        emit_line("        LD      H, A");
-        lt = common_type(lt, rt);
+    return parse_bitxor_tail(parse_bitand());
+}
+
+static unsigned int parse_bitor_tail(unsigned int lt)
+{
+    while (lex_match(TOK_PIPE)) {
+        unsigned int rt, res_t;
+        push_val(lt);
+        rt = parse_bitxor();
+        res_t = common_type(lt, rt);
+        if (ty_is_long(res_t)) {
+            promote_binary_long(lt, rt);
+            g_rt_used2 |= RT2_LBIT; emit_call("__cz_lor");
+        } else {
+            emit_bit16("OR");
+        }
+        lt = res_t;
     }
     return lt;
 }
 
 static unsigned int parse_bitor(void)
 {
-    unsigned int lt = parse_bitxor();
-    while (lex_match(TOK_PIPE)) {
-        unsigned int rt;
-        emit_line("        PUSH    HL");
-        rt = parse_bitxor();
-        emit_line("        POP     DE");
-        emit_line("        LD      A, L");
-        emit_line("        OR      E");
-        emit_line("        LD      L, A");
-        emit_line("        LD      A, H");
-        emit_line("        OR      D");
-        emit_line("        LD      H, A");
-        lt = common_type(lt, rt);
+    return parse_bitor_tail(parse_bitxor());
+}
+
+static unsigned int parse_land_tail(unsigned int lt)
+{
+    if (g_tok == TOK_LAND) {
+        unsigned int l_false = new_label();
+        unsigned int l_done = new_label();
+        while (lex_match(TOK_LAND)) {
+            emit_test_hl_or_dehl(lt);
+            emit_jp("Z", l_false);
+            lt = parse_bitor();
+        }
+        emit_test_hl_or_dehl(lt);
+        emit_jp("Z", l_false);
+        io_puts("\tLD\tHL, 1\n");
+        emit_jp(0, l_done);
+        emit_label(l_false);
+        io_puts("\tLD\tHL, 0\n");
+        emit_label(l_done);
+        lt = TY_INT;
     }
     return lt;
 }
 
 static unsigned int parse_land(void)
 {
-    unsigned int lt = parse_bitor();
-    if (g_tok == TOK_LAND) {
-        unsigned int l_false = new_label();
-        unsigned int l_done = new_label();
-        while (lex_match(TOK_LAND)) {
-            emit_line("        LD      A, H");
-            emit_line("        OR      L");
-            emit_jp("Z", l_false);
-            parse_bitor();
-        }
-        emit_line("        LD      A, H");
-        emit_line("        OR      L");
-        emit_jp("Z", l_false);
-        emit_line("        LD      HL, 1");
-        emit_jp(0, l_done);
-        emit_label(l_false);
-        emit_line("        LD      HL, 0");
-        emit_label(l_done);
-        lt = TY_INT;
-    }
-    return lt;
+    return parse_land_tail(parse_bitor());
 }
 
-static unsigned int parse_lor(void)
+static unsigned int parse_lor_tail(unsigned int lt)
 {
-    unsigned int lt = parse_land();
     if (g_tok == TOK_LOR) {
         unsigned int l_true = new_label();
         unsigned int l_done = new_label();
         while (lex_match(TOK_LOR)) {
-            emit_line("        LD      A, H");
-            emit_line("        OR      L");
+            emit_test_hl_or_dehl(lt);
             emit_jp("NZ", l_true);
-            parse_land();
+            lt = parse_land();
         }
-        emit_line("        LD      A, H");
-        emit_line("        OR      L");
+        emit_test_hl_or_dehl(lt);
         emit_jp("NZ", l_true);
-        emit_line("        LD      HL, 0");
+        io_puts("\tLD\tHL, 0\n");
         emit_jp(0, l_done);
         emit_label(l_true);
-        emit_line("        LD      HL, 1");
+        io_puts("\tLD\tHL, 1\n");
         emit_label(l_done);
         lt = TY_INT;
     }
     return lt;
 }
 
-static unsigned int parse_cond(void)
+static unsigned int parse_cond_tail(unsigned int lt)
 {
-    unsigned int lt = parse_lor();
     if (lex_match(TOK_QUEST)) {
         unsigned int l_else = new_label();
         unsigned int l_done = new_label();
-        unsigned int t1;
-        unsigned int t2;
-        emit_line("        LD      A, H");
-        emit_line("        OR      L");
+        unsigned int t1, t2;
+        emit_test_hl_or_dehl(lt);
         emit_jp("Z", l_else);
         t1 = parse_expr();
-        lex_expect(TOK_COLON, "expected ':' in ternary expression");
+        lex_expect(TOK_COLON);
         emit_jp(0, l_done);
         emit_label(l_else);
-        t2 = parse_cond();
+        t2 = parse_binary_tail(eval_unary());
         emit_label(l_done);
         return common_type(t1, t2);
     }
     return lt;
 }
 
-static int is_assign_op(unsigned char tok)
+static unsigned int parse_binary_tail(unsigned int lt)
 {
-    return tok == TOK_ASSIGN ||
-           (tok >= TOK_PLUSEQ && tok <= TOK_SHREQ);
+    lt = parse_mul_tail(lt);
+    lt = parse_add_tail(lt);
+    lt = parse_shift_tail(lt);
+    lt = parse_rel_tail(lt);
+    lt = parse_eq_tail(lt);
+    lt = parse_bitand_tail(lt);
+    lt = parse_bitxor_tail(lt);
+    lt = parse_bitor_tail(lt);
+    lt = parse_land_tail(lt);
+    lt = parse_lor_tail(lt);
+    return parse_cond_tail(lt);
 }
 
-static void emit_compound_op(unsigned char op, unsigned int lt)
+static int is_assign_op(unsigned char tok)
 {
-    /* DE = old value, HL = rhs -> result in HL */
+    return tok == TOK_ASSIGN || (tok >= TOK_PLUSEQ && tok <= TOK_SHREQ);
+}
+
+static void emit_compound_op(unsigned char op, unsigned int lt,
+                             unsigned int rt)
+{
+    if (ty_is_long(lt)) {
+        if (op != TOK_SHLEQ && op != TOK_SHREQ && !ty_is_long(rt)) {
+            emit_widen_to_long(rt);
+        }
+        if (op == TOK_PLUSEQ) { g_rt_used2 |= RT2_LADD; emit_call("__cz_ladd"); }
+        else if (op == TOK_MINUSEQ) { g_rt_used2 |= RT2_LSUB; emit_call("__cz_lsub"); }
+        else if (op == TOK_STAREQ) { g_rt_used2 |= RT2_LMUL; emit_call("__cz_lmul"); }
+        else if (op == TOK_SLASHEQ || op == TOK_MODEQ) {
+            if (ty_is_unsigned(lt)) { g_rt_used2 |= RT2_LUDIV; emit_call("__cz_ludiv"); }
+            else { g_rt_used2 |= RT2_LSDIV; emit_call("__cz_lsdiv"); }
+            if (op == TOK_MODEQ) {
+                io_puts("\tLD\tHL, (_CZ_LREM)\n\tLD\tDE, (_CZ_LREM+2)\n");
+            }
+        } else if (op == TOK_ANDEQ) { g_rt_used2 |= RT2_LBIT; emit_call("__cz_land"); }
+        else if (op == TOK_OREQ) { g_rt_used2 |= RT2_LBIT; emit_call("__cz_lor"); }
+        else if (op == TOK_XOREQ) { g_rt_used2 |= RT2_LBIT; emit_call("__cz_lxor"); }
+        else if (op == TOK_SHLEQ) { g_rt_used2 |= RT2_LSHL; emit_call("__cz_lshl"); }
+        else if (op == TOK_SHREQ) {
+            if (ty_is_unsigned(lt)) { g_rt_used2 |= RT2_LLSR; emit_call("__cz_llsr"); }
+            else { g_rt_used2 |= RT2_LASR; emit_call("__cz_lasr"); }
+        }
+        return;
+    }
+
+    if (op == TOK_ANDEQ) { emit_bit16("AND"); return; }
+    if (op == TOK_OREQ) { emit_bit16("OR"); return; }
+    if (op == TOK_XOREQ) { emit_bit16("XOR"); return; }
+
+    io_puts("\tPOP\tDE\n");
     if (op == TOK_PLUSEQ) {
-        if (ty_ptr_depth(lt) > 0) {
-            emit_scale_hl(ty_elem_size(lt));
-        }
-        emit_line("        ADD     HL, DE");
+        if (ty_ptr_depth(lt) > 0) emit_scale_hl(ty_elem_size(lt));
+        io_puts("\tADD\tHL, DE\n");
     } else if (op == TOK_MINUSEQ) {
-        if (ty_ptr_depth(lt) > 0) {
-            emit_scale_hl(ty_elem_size(lt));
-        }
-        emit_line("        EX      DE, HL");
-        emit_line("        OR      A");
-        emit_line("        SBC     HL, DE");
+        if (ty_ptr_depth(lt) > 0) emit_scale_hl(ty_elem_size(lt));
+        io_puts("\tEX\tDE, HL\n\tOR\tA\n\tSBC\tHL, DE\n");
     } else if (op == TOK_STAREQ) {
-        g_rt_used |= RT_MUL16;
-        emit_line("        CALL    __cz_mul16");
+        g_rt_used |= RT_MUL16; emit_call("__cz_mul16");
     } else if (op == TOK_SLASHEQ || op == TOK_MODEQ) {
-        if (ty_is_unsigned(lt)) {
-            g_rt_used |= RT_UDIV16;
-            emit_line("        CALL    __cz_udiv16");
-        } else {
-            g_rt_used |= RT_SDIV16;
-            emit_line("        CALL    __cz_sdiv16");
-        }
-        if (op == TOK_MODEQ) {
-            emit_line("        EX      DE, HL");
-        }
-    } else if (op == TOK_ANDEQ) {
-        emit_line("        LD      A, L");
-        emit_line("        AND     E");
-        emit_line("        LD      L, A");
-        emit_line("        LD      A, H");
-        emit_line("        AND     D");
-        emit_line("        LD      H, A");
-    } else if (op == TOK_OREQ) {
-        emit_line("        LD      A, L");
-        emit_line("        OR      E");
-        emit_line("        LD      L, A");
-        emit_line("        LD      A, H");
-        emit_line("        OR      D");
-        emit_line("        LD      H, A");
-    } else if (op == TOK_XOREQ) {
-        emit_line("        LD      A, L");
-        emit_line("        XOR     E");
-        emit_line("        LD      L, A");
-        emit_line("        LD      A, H");
-        emit_line("        XOR     D");
-        emit_line("        LD      H, A");
+        if (ty_is_unsigned(lt)) { g_rt_used |= RT_UDIV16; emit_call("__cz_udiv16"); }
+        else { g_rt_used |= RT_SDIV16; emit_call("__cz_sdiv16"); }
+        if (op == TOK_MODEQ) io_puts("\tEX\tDE, HL\n");
     } else if (op == TOK_SHLEQ) {
-        g_rt_used |= RT_SHL16;
-        emit_line("        CALL    __cz_shl16");
+        g_rt_used |= RT_SHL16; emit_call("__cz_shl16");
     } else if (op == TOK_SHREQ) {
-        if (ty_is_unsigned(lt)) {
-            g_rt_used |= RT_LSR16;
-            emit_line("        CALL    __cz_lsr16");
-        } else {
-            g_rt_used |= RT_ASR16;
-            emit_line("        CALL    __cz_asr16");
-        }
+        if (ty_is_unsigned(lt)) { g_rt_used |= RT_LSR16; emit_call("__cz_lsr16"); }
+        else { g_rt_used |= RT_ASR16; emit_call("__cz_asr16"); }
     }
 }
 
 unsigned int parse_assign(void)
 {
-    /* To handle both 'lhs = rhs' and arbitrary 'a + b', parse unary first
-     * ONLY if it could be an assignment; otherwise continue binary tiers!
-     * Wait: in recursive descent without backtracking, we parse unary,
-     * check for assign op; if not assign op, load lval and continue from
-     * mul/add/shift/rel/eq/bit/logic/cond! */
     LVal lv;
     unsigned int lt = parse_unary(&lv);
 
     if (is_assign_op(g_tok)) {
         unsigned char op = g_tok;
+        unsigned int rt;
         lex_next();
         if (lv.kind == LV_NONE) {
-            io_err_msg("lvalue required for assignment");
+            io_err_msg("lval");
             parse_assign();
             return lt;
         }
+        if (lv.kind == LV_INDIRECT) io_puts("\tPUSH\tHL\n");
         if (op == TOK_ASSIGN) {
-            if (lv.kind == LV_INDIRECT) {
-                emit_line("        PUSH    HL");
+            rt = parse_assign();
+            if (ty_is_long(lv.type) && !ty_is_long(rt)) {
+                emit_widen_to_long(rt);
             }
-            parse_assign();
-            if (ty_is_char(lv.type)) {
-                if (ty_is_unsigned(lv.type)) emit_zero_ext_l();
-                else emit_sign_ext_l();
-            }
-            emit_store_lval(&lv);
-            return lv.type;
-        }
-        /* Compound assignment */
-        if (lv.kind == LV_INDIRECT) {
-            emit_line("        PUSH    HL");
+        } else {
             emit_load_lval(&lv);
-            emit_line("        PUSH    HL");
-            parse_assign();
-            emit_line("        POP     DE");
-            emit_compound_op(op, lv.type);
-            if (ty_is_char(lv.type)) {
-                if (ty_is_unsigned(lv.type)) emit_zero_ext_l();
-                else emit_sign_ext_l();
-            }
-            emit_store_lval(&lv);
-            return lv.type;
+            push_val(lv.type);
+            rt = parse_assign();
+            emit_compound_op(op, lv.type, rt);
         }
-        emit_load_lval(&lv);
-        emit_line("        PUSH    HL");
-        parse_assign();
-        emit_line("        POP     DE");
-        emit_compound_op(op, lv.type);
         if (ty_is_char(lv.type)) {
             if (ty_is_unsigned(lv.type)) emit_zero_ext_l();
             else emit_sign_ext_l();
@@ -953,319 +1091,48 @@ unsigned int parse_assign(void)
         return lv.type;
     }
 
-    /* Not an assignment: materialize lvalue and run binary continuations */
-    if (lv.kind != LV_NONE) {
-        emit_load_lval(&lv);
-    }
+    if (lv.kind != LV_NONE) emit_load_lval(&lv);
     return parse_binary_tail(lt);
-}
-
-static unsigned int parse_binary_tail(unsigned int lt)
-{
-    /* Continue through binary precedence tiers */
-    /* Multiplicative */
-    while (g_tok == TOK_STAR || g_tok == TOK_SLASH || g_tok == TOK_PERCENT) {
-        unsigned char op = g_tok;
-        unsigned int rt;
-        unsigned int res_t;
-        lex_next();
-        emit_line("        PUSH    HL");
-        rt = eval_unary();
-        res_t = common_type(lt, rt);
-        emit_line("        POP     DE");
-        if (op == TOK_STAR) {
-            g_rt_used |= RT_MUL16;
-            emit_line("        CALL    __cz_mul16");
-        } else {
-            if (ty_is_unsigned(res_t)) {
-                g_rt_used |= RT_UDIV16;
-                emit_line("        CALL    __cz_udiv16");
-            } else {
-                g_rt_used |= RT_SDIV16;
-                emit_line("        CALL    __cz_sdiv16");
-            }
-            if (op == TOK_PERCENT) {
-                emit_line("        EX      DE, HL");
-            }
-        }
-        lt = res_t;
-    }
-    /* Additive */
-    while (g_tok == TOK_PLUS || g_tok == TOK_MINUS) {
-        unsigned char op = g_tok;
-        unsigned int rt;
-        lex_next();
-        emit_line("        PUSH    HL");
-        rt = parse_mul();
-        emit_line("        POP     DE");
-        if (op == TOK_PLUS) {
-            if (ty_ptr_depth(lt) > 0) {
-                emit_scale_hl(ty_elem_size(lt));
-                emit_line("        ADD     HL, DE");
-            } else if (ty_ptr_depth(rt) > 0) {
-                emit_scale_de(ty_elem_size(rt));
-                emit_line("        ADD     HL, DE");
-                lt = rt;
-            } else {
-                emit_line("        ADD     HL, DE");
-                lt = common_type(lt, rt);
-            }
-        } else {
-            if (ty_ptr_depth(lt) > 0 && ty_ptr_depth(rt) == 0) {
-                emit_scale_hl(ty_elem_size(lt));
-                emit_line("        EX      DE, HL");
-                emit_line("        OR      A");
-                emit_line("        SBC     HL, DE");
-            } else if (ty_ptr_depth(lt) > 0 && ty_ptr_depth(rt) > 0) {
-                unsigned int esz = ty_elem_size(lt);
-                emit_line("        EX      DE, HL");
-                emit_line("        OR      A");
-                emit_line("        SBC     HL, DE");
-                if (esz == 2) {
-                    emit_line("        SRA     H");
-                    emit_line("        RR      L");
-                }
-                lt = TY_INT;
-            } else {
-                emit_line("        EX      DE, HL");
-                emit_line("        OR      A");
-                emit_line("        SBC     HL, DE");
-                lt = common_type(lt, rt);
-            }
-        }
-    }
-    /* Shift */
-    while (g_tok == TOK_SHL || g_tok == TOK_SHR) {
-        unsigned char op = g_tok;
-        lex_next();
-        emit_line("        PUSH    HL");
-        parse_add();
-        emit_line("        POP     DE");
-        if (op == TOK_SHL) {
-            g_rt_used |= RT_SHL16;
-            emit_line("        CALL    __cz_shl16");
-        } else if (ty_is_unsigned(lt)) {
-            g_rt_used |= RT_LSR16;
-            emit_line("        CALL    __cz_lsr16");
-        } else {
-            g_rt_used |= RT_ASR16;
-            emit_line("        CALL    __cz_asr16");
-        }
-    }
-    /* Relational */
-    while (g_tok == TOK_LT || g_tok == TOK_LE ||
-           g_tok == TOK_GT || g_tok == TOK_GE) {
-        unsigned char op = g_tok;
-        unsigned int rt;
-        unsigned int cmp_t;
-        unsigned int l_true = new_label();
-        unsigned int l_done = new_label();
-        lex_next();
-        emit_line("        PUSH    HL");
-        rt = parse_shift();
-        cmp_t = common_type(lt, rt);
-        emit_line("        POP     DE");
-        if (ty_is_unsigned(cmp_t)) {
-            g_rt_used |= RT_UCMP;
-            emit_line("        CALL    __cz_ucmp");
-        } else {
-            g_rt_used |= RT_SCMP;
-            emit_line("        CALL    __cz_scmp");
-        }
-        if (op == TOK_LT) {
-            emit_jp("C", l_true);
-        } else if (op == TOK_GE) {
-            emit_jp("NC", l_true);
-        } else if (op == TOK_LE) {
-            emit_jp("C", l_true);
-            emit_jp("Z", l_true);
-        } else {
-            emit_jp("C", l_done);
-            emit_jp("Z", l_done);
-            emit_jp(0, l_true);
-        }
-        if (op != TOK_GT) {
-            emit_line("        LD      HL, 0");
-            emit_jp(0, l_done);
-            emit_label(l_true);
-            emit_line("        LD      HL, 1");
-            emit_label(l_done);
-        } else {
-            emit_label(l_done);
-            emit_line("        LD      HL, 0");
-            {
-                unsigned int l_end = new_label();
-                emit_jp(0, l_end);
-                emit_label(l_true);
-                emit_line("        LD      HL, 1");
-                emit_label(l_end);
-            }
-        }
-        lt = TY_INT;
-    }
-    /* Equality */
-    while (g_tok == TOK_EQ || g_tok == TOK_NE) {
-        unsigned char op = g_tok;
-        unsigned int l_done = new_label();
-        lex_next();
-        emit_line("        PUSH    HL");
-        parse_rel();
-        emit_line("        POP     DE");
-        emit_line("        OR      A");
-        emit_line("        SBC     HL, DE");
-        emit_line("        LD      HL, 1");
-        if (op == TOK_EQ) {
-            emit_jp("Z", l_done);
-        } else {
-            emit_jp("NZ", l_done);
-        }
-        emit_line("        DEC     HL");
-        emit_label(l_done);
-        lt = TY_INT;
-    }
-    /* Bitwise AND */
-    while (lex_match(TOK_AMP)) {
-        unsigned int rt;
-        emit_line("        PUSH    HL");
-        rt = parse_eq();
-        emit_line("        POP     DE");
-        emit_line("        LD      A, L");
-        emit_line("        AND     E");
-        emit_line("        LD      L, A");
-        emit_line("        LD      A, H");
-        emit_line("        AND     D");
-        emit_line("        LD      H, A");
-        lt = common_type(lt, rt);
-    }
-    /* Bitwise XOR */
-    while (lex_match(TOK_CARET)) {
-        unsigned int rt;
-        emit_line("        PUSH    HL");
-        rt = parse_bitand();
-        emit_line("        POP     DE");
-        emit_line("        LD      A, L");
-        emit_line("        XOR     E");
-        emit_line("        LD      L, A");
-        emit_line("        LD      A, H");
-        emit_line("        XOR     D");
-        emit_line("        LD      H, A");
-        lt = common_type(lt, rt);
-    }
-    /* Bitwise OR */
-    while (lex_match(TOK_PIPE)) {
-        unsigned int rt;
-        emit_line("        PUSH    HL");
-        rt = parse_bitxor();
-        emit_line("        POP     DE");
-        emit_line("        LD      A, L");
-        emit_line("        OR      E");
-        emit_line("        LD      L, A");
-        emit_line("        LD      A, H");
-        emit_line("        OR      D");
-        emit_line("        LD      H, A");
-        lt = common_type(lt, rt);
-    }
-    /* Logical AND */
-    if (g_tok == TOK_LAND) {
-        unsigned int l_false = new_label();
-        unsigned int l_done = new_label();
-        while (lex_match(TOK_LAND)) {
-            emit_line("        LD      A, H");
-            emit_line("        OR      L");
-            emit_jp("Z", l_false);
-            parse_bitor();
-        }
-        emit_line("        LD      A, H");
-        emit_line("        OR      L");
-        emit_jp("Z", l_false);
-        emit_line("        LD      HL, 1");
-        emit_jp(0, l_done);
-        emit_label(l_false);
-        emit_line("        LD      HL, 0");
-        emit_label(l_done);
-        lt = TY_INT;
-    }
-    /* Logical OR */
-    if (g_tok == TOK_LOR) {
-        unsigned int l_true = new_label();
-        unsigned int l_done = new_label();
-        while (lex_match(TOK_LOR)) {
-            emit_line("        LD      A, H");
-            emit_line("        OR      L");
-            emit_jp("NZ", l_true);
-            parse_land();
-        }
-        emit_line("        LD      A, H");
-        emit_line("        OR      L");
-        emit_jp("NZ", l_true);
-        emit_line("        LD      HL, 0");
-        emit_jp(0, l_done);
-        emit_label(l_true);
-        emit_line("        LD      HL, 1");
-        emit_label(l_done);
-        lt = TY_INT;
-    }
-    /* Ternary */
-    if (lex_match(TOK_QUEST)) {
-        unsigned int l_else = new_label();
-        unsigned int l_done = new_label();
-        unsigned int t1;
-        unsigned int t2;
-        emit_line("        LD      A, H");
-        emit_line("        OR      L");
-        emit_jp("Z", l_else);
-        t1 = parse_expr();
-        lex_expect(TOK_COLON, "expected ':' in ternary");
-        emit_jp(0, l_done);
-        emit_label(l_else);
-        t2 = parse_cond();
-        emit_label(l_done);
-        return common_type(t1, t2);
-    }
-
-    return lt;
 }
 
 unsigned int parse_expr(void)
 {
     unsigned int t = parse_assign();
-    while (lex_match(TOK_COMMA)) {
-        t = parse_assign();
-    }
+    while (lex_match(TOK_COMMA)) t = parse_assign();
     return t;
 }
 
-/* Constant integer expression parser (for array sizes & global inits) */
-static int const_add(void);
+static long const_add(void);
 
-static int const_unary(void)
+static long const_unary(void)
 {
-    int v;
+    long v;
+    int ev;
     if (lex_match(TOK_MINUS)) return -const_unary();
     if (lex_match(TOK_PLUS))  return const_unary();
     if (lex_match(TOK_TILDE)) return ~const_unary();
     if (lex_match(TOK_BANG))  return !const_unary();
     if (lex_match(TOK_LPAREN)) {
         v = const_add();
-        lex_expect(TOK_RPAREN, "expected ')' in const expr");
+        lex_expect(TOK_RPAREN);
         return v;
     }
-    if (g_tok == TOK_NUM) {
-        v = g_tok_val;
+    if (g_tok == TOK_NUM) { v = g_tok_val; lex_next(); return v; }
+    if (g_tok == TOK_IDENT && enum_find(g_tok_str, &ev)) {
         lex_next();
-        return v;
+        return (long)ev;
     }
-    io_err_msg("expected constant integer expression");
+    io_err_msg("const");
     lex_next();
     return 0;
 }
 
-static int const_mul(void)
+static long const_mul(void)
 {
-    int v = const_unary();
+    long v = const_unary();
     while (g_tok == TOK_STAR || g_tok == TOK_SLASH || g_tok == TOK_PERCENT) {
         unsigned char op = g_tok;
-        int r;
+        long r;
         lex_next();
         r = const_unary();
         if (op == TOK_STAR) v *= r;
@@ -1275,24 +1142,28 @@ static int const_mul(void)
     return v;
 }
 
-static int const_add(void)
+static long const_add(void)
 {
-    int v = const_mul();
+    long v = const_mul();
     while (g_tok == TOK_PLUS || g_tok == TOK_MINUS ||
-           g_tok == TOK_SHL || g_tok == TOK_SHR) {
+           g_tok == TOK_SHL || g_tok == TOK_SHR ||
+           g_tok == TOK_AMP || g_tok == TOK_PIPE || g_tok == TOK_CARET) {
         unsigned char op = g_tok;
-        int r;
+        long r;
         lex_next();
         r = const_mul();
         if (op == TOK_PLUS) v += r;
         else if (op == TOK_MINUS) v -= r;
-        else if (op == TOK_SHL) v <<= r;
-        else if (op == TOK_SHR) v >>= r;
+        else if (op == TOK_SHL) v <<= (int)r;
+        else if (op == TOK_SHR) v >>= (int)r;
+        else if (op == TOK_AMP) v &= r;
+        else if (op == TOK_PIPE) v |= r;
+        else if (op == TOK_CARET) v ^= r;
     }
     return v;
 }
 
-int parse_const_expr(void)
+long parse_const_expr(void)
 {
     return const_add();
 }

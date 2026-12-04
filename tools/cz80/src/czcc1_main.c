@@ -1,5 +1,5 @@
 /*
- * czcc1_main.c - Entry point & CLI driver for CZCC1 (Linux Host + CP/M-80)
+ * czcc1_main.c - Entry point & CLI driver for CZCC1 (Phase 2)
  * Usage: CZCC1 [-mz80|-mz180] [-t] [-I dir] input.c [output.asm]
  */
 
@@ -7,8 +7,8 @@
 
 unsigned char g_cpu_z180 = 0;
 unsigned char g_preserve_ccp = 1;
-unsigned char g_emit_comments = 0;
 unsigned int  g_rt_used = 0;
+unsigned int  g_rt_used2 = 0;
 unsigned int  g_next_label = 0;
 unsigned int  g_err_count = 0;
 unsigned int  g_cur_line = 1;
@@ -45,12 +45,16 @@ static void make_default_out(const char *in_path, char *out_path,
 static int run_compiler(const char *in_path, const char *out_path)
 {
     g_rt_used = 0;
+    g_rt_used2 = 0;
     g_next_label = 0;
     g_err_count = 0;
     g_sym_count = 0;
     g_local_count = 0;
     g_local_bytes = 0;
-    g_loop_sp = 0;
+    g_struct_count = 0;
+    g_field_count = 0;
+    g_enum_count = 0;
+    g_typedef_count = 0;
 
     if (!io_open_in(in_path)) {
         io_info("CZCC1: cannot open input file\n");
@@ -94,9 +98,7 @@ static int parse_cpm_cmdline(void)
     int argc = 0;
     char *p;
 
-    if (len > 127) {
-        len = 127;
-    }
+    if (len > 127) len = 127;
     for (i = 0; i < len; i++) {
         s_cmd_buf[i] = (char)tail[1 + i];
     }
@@ -104,19 +106,11 @@ static int parse_cpm_cmdline(void)
 
     p = s_cmd_buf;
     while (*p && argc < 12) {
-        while (*p == ' ' || *p == '\t') {
-            p++;
-        }
-        if (!*p) {
-            break;
-        }
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p) break;
         s_argv[argc++] = p;
-        while (*p && *p != ' ' && *p != '\t') {
-            p++;
-        }
-        if (*p) {
-            *p++ = 0;
-        }
+        while (*p && *p != ' ' && *p != '\t') p++;
+        if (*p) *p++ = 0;
     }
     return argc;
 }

@@ -1,21 +1,30 @@
 /*
- * cz80_lex.c - Lexer & Mini-Preprocessor for CZCC1
- * Supports #define, #undef, #ifdef/#ifndef/#else/#endif, #include, #asm.
+ * cz80_lex.c - Lexer & Mini-Preprocessor for CZCC1 (Phase 2)
+ * Supports #define, #undef, #ifdef/#ifndef/#else/#endif, #include, #asm,
+ * 32-bit integer literals, Phase 2 C89 keywords, and 1-token unget.
  */
 
 #include "cz80_defs.h"
 
 unsigned char g_tok = TOK_EOF;
-int           g_tok_val = 0;
+long          g_tok_val = 0;
+unsigned char g_tok_is_long = 0;
+unsigned char g_tok_is_unsigned = 0;
 char          g_tok_str[MAX_STR_LIT];
 unsigned int  g_tok_slen = 0;
+
+/* 1-slot token unget buffer */
+static unsigned char s_has_unget = 0;
+static unsigned char s_ug_tok = 0;
+static long          s_ug_val = 0;
+static char          s_ug_str[MAX_IDENT];
 
 static Macro         s_macros[MAX_MACROS];
 static unsigned int  s_macro_count = 0;
 static char          s_macro_pool[MAX_MACRO_POOL];
 static unsigned int  s_macro_used = 0;
 
-/* Macro expansion input stack (1-level expansion buffer) */
+/* Macro expansion input stack */
 static const char   *s_exp_ptr = 0;
 static int           s_saved_ch = -2;
 static int           s_cur_ch = 0;
@@ -48,12 +57,8 @@ static int is_hex(int c)
 
 static int hex_val(int c)
 {
-    if (c >= '0' && c <= '9') {
-        return c - '0';
-    }
-    if (c >= 'a' && c <= 'f') {
-        return c - 'a' + 10;
-    }
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     return c - 'A' + 10;
 }
 
@@ -175,7 +180,6 @@ static void handle_inline_asm(void)
         if (s_cur_ch == '\n') {
             next_ch();
         }
-        /* Check for #endasm */
         {
             unsigned int p = 0;
             while (line[p] == ' ' || line[p] == '\t') {
@@ -194,13 +198,13 @@ static void handle_inline_asm(void)
 
 static void handle_directive(void)
 {
-    char dir[24];
+    char dir[20];
     char name[MAX_IDENT];
     char val[96];
     unsigned int n;
     int delim;
 
-    next_ch(); /* consume '#' */
+    next_ch();
     read_pp_ident(dir, sizeof(dir));
 
     if (cz_strcmp(dir, "ifdef") == 0 || cz_strcmp(dir, "ifndef") == 0) {
@@ -339,7 +343,6 @@ static void handle_directive(void)
         return;
     }
 
-    /* Ignore unknown directives like #pragma */
     skip_to_eol();
 }
 
@@ -348,9 +351,7 @@ static int read_escape(void)
     int c;
     next_ch();
     c = s_cur_ch;
-    if (c == -1) {
-        return 0;
-    }
+    if (c == -1) return 0;
     next_ch();
     if (c == 'n') return '\n';
     if (c == 'r') return '\r';
@@ -372,29 +373,46 @@ static int read_escape(void)
 
 static unsigned char lookup_keyword(const char *s)
 {
-    if (cz_strcmp(s, "char") == 0)     return TOK_CHAR;
-    if (cz_strcmp(s, "int") == 0)      return TOK_INT;
-    if (cz_strcmp(s, "short") == 0)    return TOK_SHORT;
-    if (cz_strcmp(s, "unsigned") == 0) return TOK_UNSIGNED;
-    if (cz_strcmp(s, "signed") == 0)   return TOK_SIGNED;
-    if (cz_strcmp(s, "void") == 0)     return TOK_VOID;
-    if (cz_strcmp(s, "const") == 0)    return TOK_CONST;
-    if (cz_strcmp(s, "static") == 0)   return TOK_STATIC;
-    if (cz_strcmp(s, "extern") == 0)   return TOK_EXTERN;
-    if (cz_strcmp(s, "if") == 0)       return TOK_IF;
-    if (cz_strcmp(s, "else") == 0)     return TOK_ELSE;
-    if (cz_strcmp(s, "while") == 0)    return TOK_WHILE;
-    if (cz_strcmp(s, "for") == 0)      return TOK_FOR;
-    if (cz_strcmp(s, "do") == 0)       return TOK_DO;
-    if (cz_strcmp(s, "return") == 0)   return TOK_RETURN;
-    if (cz_strcmp(s, "break") == 0)    return TOK_BREAK;
-    if (cz_strcmp(s, "continue") == 0) return TOK_CONTINUE;
-    if (cz_strcmp(s, "sizeof") == 0)   return TOK_SIZEOF;
+    static const char * const kwn[] = {
+        "char", "int", "short", "long", "unsigned", "signed", "void",
+        "const", "volatile", "static", "extern", "struct", "union", "enum",
+        "typedef", "if", "else", "while", "for", "do", "switch", "case",
+        "default", "goto", "return", "break", "continue", "sizeof",
+        "__fastcall", "__naked", 0
+    };
+    static const unsigned char kwt[] = {
+        TOK_CHAR, TOK_INT, TOK_SHORT, TOK_LONG, TOK_UNSIGNED, TOK_SIGNED,
+        TOK_VOID, TOK_CONST, TOK_VOLATILE, TOK_STATIC, TOK_EXTERN,
+        TOK_STRUCT, TOK_UNION, TOK_ENUM, TOK_TYPEDEF, TOK_IF, TOK_ELSE,
+        TOK_WHILE, TOK_FOR, TOK_DO, TOK_SWITCH, TOK_CASE, TOK_DEFAULT,
+        TOK_GOTO, TOK_RETURN, TOK_BREAK, TOK_CONTINUE, TOK_SIZEOF,
+        TOK_FASTCALL, TOK_NAKED
+    };
+    unsigned int i;
+    for (i = 0; kwn[i]; i++) {
+        if (cz_strcmp(s, kwn[i]) == 0) {
+            return kwt[i];
+        }
+    }
     return TOK_IDENT;
+}
+
+void lex_unget(unsigned char tok, const char *str, long val)
+{
+    s_has_unget = 1;
+    s_ug_tok = g_tok;
+    s_ug_val = g_tok_val;
+    cz_strcpy(s_ug_str, g_tok_str, MAX_IDENT);
+    g_tok = tok;
+    g_tok_val = val;
+    if (str) {
+        cz_strcpy(g_tok_str, str, MAX_IDENT);
+    }
 }
 
 void lex_init(void)
 {
+    s_has_unget = 0;
     s_macro_count = 0;
     s_macro_used = 0;
     s_exp_ptr = 0;
@@ -417,8 +435,19 @@ void lex_next(void)
     unsigned int n;
     int c;
 
+    if (s_has_unget) {
+        s_has_unget = 0;
+        g_tok = s_ug_tok;
+        g_tok_val = s_ug_val;
+        cz_strcpy(g_tok_str, s_ug_str, MAX_IDENT);
+        g_tok_slen = cz_strlen(g_tok_str);
+        return;
+    }
+
+    g_tok_is_long = 0;
+    g_tok_is_unsigned = 0;
+
     for (;;) {
-        /* Skip whitespace */
         while (s_cur_ch == ' ' || s_cur_ch == '\t' || s_cur_ch == '\n') {
             next_ch();
         }
@@ -426,12 +455,10 @@ void lex_next(void)
             g_tok = TOK_EOF;
             return;
         }
-        /* Preprocessor directives at start of line */
         if (s_cur_ch == '#' && s_at_bol && !s_exp_ptr) {
             handle_directive();
             continue;
         }
-        /* Skip comments */
         if (s_cur_ch == '/') {
             next_ch();
             if (s_cur_ch == '/') {
@@ -453,7 +480,6 @@ void lex_next(void)
                 }
                 continue;
             }
-            /* Not a comment: '/' or '/=' */
             if (s_skipping) {
                 continue;
             }
@@ -470,7 +496,6 @@ void lex_next(void)
             continue;
         }
 
-        /* Identifier or keyword or macro */
         if (is_alpha(s_cur_ch)) {
             Macro *m;
             n = 0;
@@ -497,46 +522,51 @@ void lex_next(void)
             return;
         }
 
-        /* Integer literal */
         if (is_digit(s_cur_ch)) {
-            unsigned int v = 0;
+            unsigned long v = 0;
             if (s_cur_ch == '0') {
                 next_ch();
                 if (s_cur_ch == 'x' || s_cur_ch == 'X') {
                     next_ch();
                     while (is_hex(s_cur_ch)) {
-                        v = (v << 4) | (unsigned int)hex_val(s_cur_ch);
+                        v = (v << 4) | (unsigned long)hex_val(s_cur_ch);
                         next_ch();
                     }
                 } else {
                     while (s_cur_ch >= '0' && s_cur_ch <= '7') {
-                        v = (v << 3) | (unsigned int)(s_cur_ch - '0');
+                        v = (v << 3) | (unsigned long)(s_cur_ch - '0');
                         next_ch();
                     }
                 }
             } else {
                 while (is_digit(s_cur_ch)) {
-                    v = v * 10 + (unsigned int)(s_cur_ch - '0');
+                    v = v * 10UL + (unsigned long)(s_cur_ch - '0');
                     next_ch();
                 }
             }
-            /* Skip optional U/u/L/l suffix */
             while (s_cur_ch == 'u' || s_cur_ch == 'U' ||
                    s_cur_ch == 'l' || s_cur_ch == 'L') {
+                if (s_cur_ch == 'l' || s_cur_ch == 'L') {
+                    g_tok_is_long = 1;
+                } else {
+                    g_tok_is_unsigned = 1;
+                }
                 next_ch();
             }
+            if (v > 65535UL) {
+                g_tok_is_long = 1;
+            }
             g_tok = TOK_NUM;
-            g_tok_val = (int)v;
+            g_tok_val = (long)v;
             return;
         }
 
-        /* Character literal */
         if (s_cur_ch == '\'') {
             next_ch();
             if (s_cur_ch == '\\') {
-                g_tok_val = read_escape();
+                g_tok_val = (long)read_escape();
             } else {
-                g_tok_val = s_cur_ch;
+                g_tok_val = (long)s_cur_ch;
                 next_ch();
             }
             if (s_cur_ch == '\'') {
@@ -548,7 +578,6 @@ void lex_next(void)
             return;
         }
 
-        /* String literal */
         if (s_cur_ch == '"') {
             next_ch();
             n = 0;
@@ -574,7 +603,6 @@ void lex_next(void)
             return;
         }
 
-        /* Operators and punctuation */
         c = s_cur_ch;
         next_ch();
         switch (c) {
@@ -589,13 +617,15 @@ void lex_next(void)
         case '~': g_tok = TOK_TILDE;  return;
         case '?': g_tok = TOK_QUEST;  return;
         case ':': g_tok = TOK_COLON;  return;
+        case '.': g_tok = TOK_DOT;    return;
         case '+':
             if (s_cur_ch == '+') { next_ch(); g_tok = TOK_INC; }
             else if (s_cur_ch == '=') { next_ch(); g_tok = TOK_PLUSEQ; }
             else { g_tok = TOK_PLUS; }
             return;
         case '-':
-            if (s_cur_ch == '-') { next_ch(); g_tok = TOK_DEC; }
+            if (s_cur_ch == '>') { next_ch(); g_tok = TOK_ARROW; }
+            else if (s_cur_ch == '-') { next_ch(); g_tok = TOK_DEC; }
             else if (s_cur_ch == '=') { next_ch(); g_tok = TOK_MINUSEQ; }
             else { g_tok = TOK_MINUS; }
             return;
@@ -661,12 +691,12 @@ int lex_match(unsigned char tok)
     return 0;
 }
 
-int lex_expect(unsigned char tok, const char *msg)
+int lex_expect(unsigned char tok)
 {
     if (g_tok == tok) {
         lex_next();
         return 1;
     }
-    io_err_msg(msg);
+    io_err_msg("syntax");
     return 0;
 }
