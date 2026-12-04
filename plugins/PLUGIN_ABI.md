@@ -946,10 +946,10 @@ existing CP/NET 1.2 serial link (`HBIOS UART 1` or resident `BDOS 66/67`).
 - `MAX_RX_CHUNK = 112` bytes, fitting safely within both 256B HBIOS buffers and
   the 128B Common RAM `FAR_BDOS_DMA` buffer used by `BDOS 66/67`.
 
-### 15.3 Host Security Controls (`bridgeSC131.sh` / `cpnet_server.py`)
+### 15.3 Host Security Controls (`bridgeSC131.sh` / `bridgeRC2014.sh`)
 - Disabled by default (`TERM_PROBE` returns `caps = 0x00`, `TERM_ERR_DISABLED`).
-- Enabling `--enable-shell` on `bridgeSC131.sh` automatically binds the TCP
-  bridge to `127.0.0.1` instead of `0.0.0.0`.
+- Enabling `--enable-shell` on `bridgeSC131.sh` or `bridgeRC2014.sh`
+  automatically binds the TCP bridge to `127.0.0.1` instead of `0.0.0.0`.
 - Authenticates against Linux PAM (`libpam.so.0`, default) or a salted SHA-256
   auth file (`--shell-auth-file`), unconditionally refuses `root` (UID 0), and
   enforces per-SID 3-strike exponential lockout.
@@ -987,3 +987,11 @@ synchronized with IEEE CRC32 delta verification.
   lines, attached with `-F`, and auto-deleted on exit code `0`.
 - **Atomic Sync & Protection**: Downloads write to `GIT.$$$`, verify IEEE
   CRC32 before renaming, and never erase `.PRL`, `.OVL`, `.GIT`, or `.TMP`.
+- **Host Bridge Integration (`bridgeSC131.sh` & `bridgeRC2014.sh`)**:
+  - `bridgeSC131.sh` defaults to `/dev/ttyUSB0` (`:7003`, RTS/CTS) and
+    `/dev/ttyUSB1` (`:7004`, `--no-rtscts` for Z180 `ASCI1`).
+  - `bridgeRC2014.sh` defaults to `/dev/ttyACM0` (`:7001`, RTS/CTS) and
+    `/dev/ttyACM1` (`:7002`, RTS/CTS for Z80 `SIO1`; `--no-cpnet` for raw HIL).
+  - Both scripts accept `--enable-git`, `--git-root <dir>`, `--enable-shell`,
+    `--shell-user`, and `--shell-auth-file`, automatically binding the TCP
+    bridge to `127.0.0.1` whenever Git or Shell is enabled.

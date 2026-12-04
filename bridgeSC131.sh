@@ -15,6 +15,8 @@ fi
 
 ENABLE_CPNET=1
 ENABLE_SHELL=0
+ENABLE_GIT=0
+GIT_ROOT=""
 SHELL_USER=""
 SHELL_AUTH_FILE=""
 CPNET_DIR="${PWD}"
@@ -37,8 +39,11 @@ Options:
   --root DIR          Alias for --cpnet-dir
   --enable-shell      Enable authenticated CP/NET-TERM remote BASH shell
                       (automatically binds bridge to 127.0.0.1)
-  --shell-user USER   Allowed Linux username (default: current user)
-  --shell-auth-file F Salted SHA-256 auth file (default: Linux PAM)
+  --enable-git        Enable authenticated CP/NET-GIT service (GIT.PRL/GIT.COM)
+                      (automatically binds bridge to 127.0.0.1)
+  --git-root DIR      Root directory for CP/NET-GIT repos (default: --root)
+  --shell-user USER   Allowed Linux username for TERM/GIT (default: current)
+  --shell-auth-file F Salted SHA-256 auth file for TERM/GIT (default: PAM)
   -h, --help          Show this help message and exit
 
 All other options (e.g. --host, --baud, --port-a, --tcp-a, --port-b,
@@ -58,6 +63,22 @@ while [[ $# -gt 0 ]]; do
             ;;
         --enable-shell)
             ENABLE_SHELL=1
+            shift
+            ;;
+        --enable-git)
+            ENABLE_GIT=1
+            shift
+            ;;
+        --git-root)
+            if [[ $# -lt 2 ]]; then
+                echo "[-] Error: --git-root requires a directory." >&2
+                exit 1
+            fi
+            GIT_ROOT="$2"
+            shift 2
+            ;;
+        --git-root=*)
+            GIT_ROOT="${1#*=}"
             shift
             ;;
         --shell-user)
@@ -141,7 +162,7 @@ if [[ "${NO_PORT_B}" -eq 1 && "${ENABLE_CPNET}" -eq 1 ]]; then
     ENABLE_CPNET=0
 fi
 
-if [[ "${ENABLE_SHELL}" -eq 1 ]]; then
+if [[ "${ENABLE_SHELL}" -eq 1 || "${ENABLE_GIT}" -eq 1 ]]; then
     BRIDGE_ARGS+=(--host 127.0.0.1)
 fi
 
@@ -161,6 +182,17 @@ if [[ ! -d "${CPNET_DIR}" ]]; then
     exit 1
 fi
 CPNET_DIR="$(cd "${CPNET_DIR}" && pwd)"
+
+if [[ "${ENABLE_GIT}" -eq 1 ]]; then
+    if [[ -z "${GIT_ROOT}" ]]; then
+        GIT_ROOT="${CPNET_DIR}"
+    fi
+    if [[ ! -d "${GIT_ROOT}" ]]; then
+        echo "[-] Error: CP/NET-GIT root not found: ${GIT_ROOT}" >&2
+        exit 1
+    fi
+    GIT_ROOT="$(cd "${GIT_ROOT}" && pwd)"
+fi
 
 BRIDGE_PID=""
 CPNET_PID=""
@@ -203,6 +235,13 @@ CPNET_EXTRA_ARGS=()
 if [[ "${ENABLE_SHELL}" -eq 1 ]]; then
     CPNET_EXTRA_ARGS+=(--enable-shell)
     echo "[*] Remote BASH     : ENABLED (bridge bound to 127.0.0.1)"
+fi
+if [[ "${ENABLE_GIT}" -eq 1 ]]; then
+    CPNET_EXTRA_ARGS+=(--enable-git --git-root "${GIT_ROOT}")
+    echo "[*] CP/NET-GIT      : ENABLED (bridge bound to 127.0.0.1)"
+    echo "[*] CP/NET-GIT Root : ${GIT_ROOT}"
+fi
+if [[ "${ENABLE_SHELL}" -eq 1 || "${ENABLE_GIT}" -eq 1 ]]; then
     if [[ -n "${SHELL_USER}" ]]; then
         CPNET_EXTRA_ARGS+=(--shell-user "${SHELL_USER}")
     fi
