@@ -10,18 +10,18 @@
 #ifdef __CPM__
 #define MAX_IDENT       18
 #define MAX_STR_LIT     96
-#define MAX_SYMS        88
-#define MAX_LOCALS      32
-#define MAX_MACROS      32
-#define MAX_MACRO_POOL  512
-#define MAX_STR_POOL    768
-#define MAX_STR_ENTS    48
-#define MAX_STRUCTS     12
-#define MAX_FIELDS      48
-#define MAX_ENUMS       32
-#define MAX_TYPEDEFS    16
-#define MAX_GOTOS       12
-#define MAX_CASES       24
+#define MAX_SYMS        72
+#define MAX_LOCALS      28
+#define MAX_MACROS      28
+#define MAX_MACRO_POOL  384
+#define MAX_STR_POOL    640
+#define MAX_STR_ENTS    40
+#define MAX_STRUCTS     10
+#define MAX_FIELDS      40
+#define MAX_ENUMS       28
+#define MAX_TYPEDEFS    14
+#define MAX_GOTOS       10
+#define MAX_CASES       20
 #else
 #define MAX_IDENT       24
 #define MAX_STR_LIT     128
@@ -80,9 +80,11 @@
 #define SC_PARAM        4
 #define SC_BUILTIN      5
 
-/* Function attribute flags */
+/* Function / symbol attribute flags */
 #define FN_FASTCALL     0x01
 #define FN_NAKED        0x02
+#define FN_STATIC       0x04
+#define FN_EXTERN       0x08
 
 /* Runtime helper bitmask 1 (16-bit + core I/O) */
 #define RT_MUL16        0x0001
@@ -297,6 +299,7 @@ typedef struct {
 
 extern unsigned char g_cpu_z180;
 extern unsigned char g_preserve_ccp;
+extern unsigned char g_reloc_mode;
 extern unsigned int  g_rt_used;
 extern unsigned int  g_rt_used2;
 extern unsigned int  g_next_label;

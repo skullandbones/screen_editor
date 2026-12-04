@@ -321,11 +321,23 @@ typedef struct {
 static HostInFile    s_in[MAX_INC_DEPTH + 1];
 static unsigned char s_in_sp = 0;
 static FILE         *s_out = NULL;
+static char          s_src_dir[256];
 
 int io_open_in(const char *path)
 {
+    const char *p = path, *slash = 0;
     s_in_sp = 0;
     g_cur_line = 1;
+    s_src_dir[0] = 0;
+    while (*p) {
+        if (*p == '/') slash = p;
+        p++;
+    }
+    if (slash) {
+        unsigned int n = (unsigned int)(slash - path + 1);
+        if (n >= sizeof(s_src_dir)) n = sizeof(s_src_dir) - 1;
+        cz_strcpy(s_src_dir, path, n + 1);
+    }
     s_in[0].fp = fopen(path, "rb");
     s_in[0].line_no = 1;
     return s_in[0].fp != NULL;
@@ -342,6 +354,12 @@ int io_push_include(const char *name)
         return 0;
     }
     fp = fopen(name, "rb");
+    if (!fp && s_src_dir[0]) {
+        n = cz_strlen(s_src_dir);
+        cz_strcpy(tmp, s_src_dir, 250);
+        cz_strcpy(tmp + n, name, 319 - n);
+        fp = fopen(tmp, "rb");
+    }
     if (!fp && g_inc_dir[0]) {
         n = cz_strlen(g_inc_dir);
         cz_strcpy(tmp, g_inc_dir, 250);

@@ -48,7 +48,8 @@ unsigned int parse_base_type(unsigned char *out_sc, unsigned char *out_fn)
     unsigned int td;
 
     for (;;) {
-        if (g_tok == TOK_STATIC || g_tok == TOK_EXTERN) sc = SC_GLOBAL;
+        if (g_tok == TOK_STATIC) { sc = SC_GLOBAL; fnf |= FN_STATIC; }
+        else if (g_tok == TOK_EXTERN) { sc = SC_GLOBAL; fnf |= FN_EXTERN; }
         else if (g_tok == TOK_CONST) flags |= TY_CONST;
         else if (g_tok == TOK_VOLATILE) flags |= TY_VOLATILE;
         else if (g_tok == TOK_FASTCALL) fnf |= FN_FASTCALL;

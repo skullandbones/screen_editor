@@ -1,6 +1,8 @@
 # Build artifacts
 *.o
 *.obj
+*.OBJ
+*.LIB
 *.rel
 *.sym
 *.map
@@ -28,6 +30,10 @@ se-cpp
 /se-java
 czcc1
 czopt
+czas
+czld
+czar
+czcc
 ports/java/build/
 *.class
 *.mod

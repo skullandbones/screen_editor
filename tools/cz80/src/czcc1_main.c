@@ -7,6 +7,7 @@
 
 unsigned char g_cpu_z180 = 0;
 unsigned char g_preserve_ccp = 1;
+unsigned char g_reloc_mode = 0;
 unsigned int  g_rt_used = 0;
 unsigned int  g_rt_used2 = 0;
 unsigned int  g_next_label = 0;
@@ -139,6 +140,8 @@ int main(void)
                 g_cpu_z180 = 0;
             } else if (cz_strcmp(a, "-T") == 0) {
                 g_preserve_ccp = 0;
+            } else if (cz_strcmp(a, "-C") == 0 || cz_strcmp(a, "-c") == 0) {
+                g_reloc_mode = 1;
             } else if (cz_strcmp(a, "-I") == 0 && i + 1 < argc) {
                 cz_strcpy(g_inc_dir, s_argv[++i], sizeof(g_inc_dir));
             }
@@ -179,6 +182,8 @@ int main(int argc, char **argv)
                 g_cpu_z180 = 0;
             } else if (cz_strcmp(a, "-t") == 0) {
                 g_preserve_ccp = 0;
+            } else if (cz_strcmp(a, "-c") == 0 || cz_strcmp(a, "-C") == 0) {
+                g_reloc_mode = 1;
             } else if (cz_strcmp(a, "-o") == 0 && i + 1 < argc) {
                 out_path = argv[++i];
             } else if (cz_strcmp(a, "-I") == 0 && i + 1 < argc) {

@@ -628,8 +628,31 @@ CZCC1_SRCS = tools/cz80/src/cz80_io.c tools/cz80/src/cz80_lex.c \
 	tools/cz80/src/cz80_stmt.c tools/cz80/src/czcc1_main.c
 
 CZOPT_SRCS = tools/cz80/src/cz80_io.c tools/cz80/src/czopt_main.c
+CZOBJ_HDR  = tools/cz80/src/cz80_obj.h
+CZBIO_SRC  = tools/cz80/src/cz80_bio.c
+CZAS_SRCS  = $(CZBIO_SRC) tools/cz80/src/czas_main.c
+CZLD_SRCS  = $(CZBIO_SRC) tools/cz80/src/czld_main.c
+CZAR_SRCS  = $(CZBIO_SRC) tools/cz80/src/czar_main.c
+CZDRV_SRCS = $(CZBIO_SRC) tools/cz80/src/cz80_drv.c
+CZ_ZCC_FLG = +cpm -compiler=sccz80 -O3 -create-app -m \
+	-pragma-define:CRT_TRIM_BSS=1 \
+	-pragma-define:REGISTER_SP=0xD000 \
+	-pragma-define:CRT_ENABLE_COMMANDLINE=0 \
+	-pragma-define:CRT_COMMANDLINE_REDIRECTION=0 \
+	-pragma-define:CLIB_OPEN_MAX=0 \
+	-pragma-define:CLIB_FOPEN_MAX=0 \
+	-pragma-define:CRT_ENABLE_STDIO=0 \
+	-pragma-define:CRT_ON_EXIT=0 \
+	-pragma-output:noprotectmsdos=1 \
+	-Itools/cz80/src
+CZ_LIB_ASMS = $(filter-out tools/cz80/lib/crt0.asm,\
+	$(sort $(wildcard tools/cz80/lib/*.asm)))
+CZ_LIB_OBJS = $(patsubst %.asm,%.OBJ,$(CZ_LIB_ASMS))
 
-cz80: czcc1 CZCC1.COM czopt CZOPT.COM
+.PHONY: cz80 test-cz80
+cz80: czcc1 CZCC1.COM czopt CZOPT.COM czas CZAS.COM \
+	czld CZLD.COM czar CZAR.COM czcc CZ80.COM \
+	tools/cz80/lib/CRT0.OBJ tools/cz80/lib/LIBC.LIB
 
 czopt: $(CZOPT_SRCS) $(CZCC1_HDRS)
 	@echo "==> Compiling czopt (host Linux C89)..."
@@ -638,19 +661,58 @@ czopt: $(CZOPT_SRCS) $(CZCC1_HDRS)
 
 CZOPT.COM: $(CZOPT_SRCS) $(CZCC1_HDRS)
 	@echo "==> Compiling CZOPT.COM with zcc -compiler=sccz80 +cpm..."
-	$(ZCC) +cpm -compiler=sccz80 -O3 -create-app -m \
-		-pragma-define:CRT_TRIM_BSS=1 \
-		-pragma-define:REGISTER_SP=0xD000 \
-		-pragma-define:CRT_ENABLE_COMMANDLINE=0 \
-		-pragma-define:CRT_COMMANDLINE_REDIRECTION=0 \
-		-pragma-define:CLIB_OPEN_MAX=0 \
-		-pragma-define:CLIB_FOPEN_MAX=0 \
-		-pragma-define:CRT_ENABLE_STDIO=0 \
-		-pragma-define:CRT_ON_EXIT=0 \
-		-pragma-output:noprotectmsdos=1 \
-		-Itools/cz80/src -o CZOPT.COM $(CZOPT_SRCS)
-	@echo "==> Auditing CZOPT.COM CCP preservation..."
+	$(ZCC) $(CZ_ZCC_FLG) -o CZOPT.COM $(CZOPT_SRCS)
 	python3 check_ccp.py CZOPT.COM
+
+czas: $(CZAS_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling czas (host Linux C89)..."
+	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/cz80/src \
+		-o czas $(CZAS_SRCS)
+
+CZAS.COM: $(CZAS_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling CZAS.COM with zcc -compiler=sccz80 +cpm..."
+	$(ZCC) $(CZ_ZCC_FLG) -o CZAS.COM $(CZAS_SRCS)
+	python3 check_ccp.py CZAS.COM
+
+czld: $(CZLD_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling czld (host Linux C89)..."
+	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/cz80/src \
+		-o czld $(CZLD_SRCS)
+
+CZLD.COM: $(CZLD_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling CZLD.COM with zcc -compiler=sccz80 +cpm..."
+	$(ZCC) $(CZ_ZCC_FLG) -o CZLD.COM $(CZLD_SRCS)
+	python3 check_ccp.py CZLD.COM
+
+czar: $(CZAR_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling czar (host Linux C89)..."
+	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/cz80/src \
+		-o czar $(CZAR_SRCS)
+
+CZAR.COM: $(CZAR_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling CZAR.COM with zcc -compiler=sccz80 +cpm..."
+	$(ZCC) $(CZ_ZCC_FLG) -o CZAR.COM $(CZAR_SRCS)
+	python3 check_ccp.py CZAR.COM
+
+czcc: $(CZDRV_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling czcc driver (host Linux C89)..."
+	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/cz80/src \
+		-o czcc $(CZDRV_SRCS)
+
+CZ80.COM: $(CZDRV_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling CZ80.COM driver with zcc -compiler=sccz80 +cpm..."
+	$(ZCC) $(CZ_ZCC_FLG) -o CZ80.COM $(CZDRV_SRCS)
+	python3 check_ccp.py CZ80.COM
+
+tools/cz80/lib/CRT0.OBJ: tools/cz80/lib/crt0.asm czas
+	./czas -o $@ $<
+
+tools/cz80/lib/%.OBJ: tools/cz80/lib/%.asm czas
+	./czas -o $@ $<
+
+tools/cz80/lib/LIBC.LIB: $(CZ_LIB_OBJS) czar
+	@echo "==> Archiving modular LIBC.LIB ($(words $(CZ_LIB_OBJS)) mods)..."
+	./czar r $@ $(CZ_LIB_OBJS)
 
 czcc1: $(CZCC1_SRCS) $(CZCC1_HDRS)
 	@echo "==> Compiling czcc1 (host Linux C89)..."
@@ -659,24 +721,14 @@ czcc1: $(CZCC1_SRCS) $(CZCC1_HDRS)
 
 CZCC1.COM: $(CZCC1_SRCS) $(CZCC1_HDRS)
 	@echo "==> Compiling CZCC1.COM with zcc -compiler=sccz80 +cpm..."
-	$(ZCC) +cpm -compiler=sccz80 -O3 -create-app -m \
-		-pragma-define:CRT_TRIM_BSS=1 \
-		-pragma-define:REGISTER_SP=0xD000 \
-		-pragma-define:CRT_ENABLE_COMMANDLINE=0 \
-		-pragma-define:CRT_COMMANDLINE_REDIRECTION=0 \
-		-pragma-define:CLIB_OPEN_MAX=0 \
-		-pragma-define:CLIB_FOPEN_MAX=0 \
-		-pragma-define:CRT_ENABLE_STDIO=0 \
-		-pragma-define:CRT_ON_EXIT=0 \
-		-pragma-output:noprotectmsdos=1 \
-		-Itools/cz80/src -o CZCC1.COM $(CZCC1_SRCS)
-	@echo "==> Auditing CZCC1.COM CCP preservation..."
+	$(ZCC) $(CZ_ZCC_FLG) -o CZCC1.COM $(CZCC1_SRCS)
 	python3 check_ccp.py CZCC1.COM
 
 test-cz80: cz80
-	@echo "==> Running CZ80 Phase 1 & Phase 2 differential CP/M suites..."
+	@echo "==> Running CZ80 Phase 1, 2 & 3 differential CP/M suites..."
 	python3 tests/test_cz80_phase1.py
 	python3 tests/test_cz80_phase2.py
+	python3 tests/test_cz80_phase3.py
 
 $(IMAGE):
 	@mkdir -p $(IMAGE_DIR)

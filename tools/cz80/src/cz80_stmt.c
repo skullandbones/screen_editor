@@ -777,13 +777,18 @@ void parse_translation_unit(void)
 
         for (;;) {
             s = sym_add(name, t, SC_GLOBAL);
-            s->defined = 1;
+            s->fn_flags |= fnf;
+            if (!(fnf & FN_EXTERN)) s->defined = 1;
             if (lex_match(TOK_LBRACK)) {
-                unsigned int alen = (unsigned int)parse_const_expr();
+                unsigned int alen = 0;
+                if (g_tok != TOK_RBRACK) {
+                    alen = (unsigned int)parse_const_expr();
+                }
                 lex_expect(TOK_RBRACK);
                 s->type = ty_ptr_to(t) | TY_ARRAY;
                 s->arr_len = alen;
             } else if (lex_match(TOK_ASSIGN)) {
+                s->defined = 1;
                 s->has_init = 1;
                 if (g_tok == TOK_STR) {
                     s->init_str = add_string_lit(g_tok_str, g_tok_slen);

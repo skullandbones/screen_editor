@@ -1,0 +1,587 @@
+/*
+ * czld_main.c - Multi-Module Relocating Linker for CZ01/CZAR (CZLD/CZLD.COM)
+ * Links .OBJ modules and .LIB archives with dead-code stripping.
+ * Outputs CP/M .COM, CP/M 3 / SE.COM .PRL (-prl), and optional .MAP (-m).
+ */
+
+#include "cz80_obj.h"
+
+#ifdef __CPM__
+#define LD_MAX_CODE    8192
+#define LD_MAX_DATA    4096
+#define LD_MAX_GSYMS   200
+#define LD_MAX_MSYMS   160
+#define LD_MAX_RELS    512
+#define LD_MAX_INPUTS  12
+#define LD_MAX_ARCH    48
+#else
+#define LD_MAX_CODE    32768
+#define LD_MAX_DATA    16384
+#define LD_MAX_GSYMS   1024
+#define LD_MAX_MSYMS   512
+#define LD_MAX_RELS    4096
+#define LD_MAX_INPUTS  64
+#define LD_MAX_ARCH    256
+#endif
+
+typedef struct {
+    char          name[CZ_SYM_NAME_MAX];
+    unsigned char sec;
+    unsigned char defined;
+    unsigned char referenced;
+    unsigned int  val;       /* section offset during load; final addr later */
+} GSym;
+
+typedef struct {
+    unsigned char sec;       /* target section (CODE/DATA) */
+    unsigned char type;      /* REL_ABS16/LO8/HI8 */
+    unsigned char is_global; /* 1=gsym idx, 0=local sec+val */
+    unsigned char loc_sec;
+    unsigned int  off;       /* offset in combined CODE or DATA */
+    unsigned int  target;    /* gsym idx OR local section offset */
+} LdRel;
+
+static unsigned char s_code[LD_MAX_CODE];
+static unsigned char s_data[LD_MAX_DATA];
+static unsigned char s_prl_bmp[(LD_MAX_CODE + LD_MAX_DATA + 7) / 8];
+static GSym          s_gsyms[LD_MAX_GSYMS];
+static CzObjSym      s_msyms[LD_MAX_MSYMS];
+static LdRel         s_rels[LD_MAX_RELS];
+static unsigned char s_arch_pulled[LD_MAX_ARCH];
+
+static unsigned int  s_code_sz = 0;
+static unsigned int  s_data_sz = 0;
+static unsigned int  s_bss_sz = 0;
+static unsigned int  s_gsym_cnt = 0;
+static unsigned int  s_rel_cnt = 0;
+static unsigned int  s_mod_cnt = 0;
+static unsigned int  s_org = 0x0100;
+static unsigned char s_emit_prl = 0;
+static unsigned char s_emit_map = 0;
+static unsigned int  s_prl_caps = 0x0001;
+static unsigned int  s_err_cnt = 0;
+
+static unsigned int rd_u16(const unsigned char *p)
+{
+    return (unsigned int)p[0] | ((unsigned int)p[1] << 8);
+}
+
+static void wr_u16(unsigned char *p, unsigned int v)
+{
+    p[0] = (unsigned char)(v & 0xFF);
+    p[1] = (unsigned char)((v >> 8) & 0xFF);
+}
+
+static int gsym_find(const char *name)
+{
+    unsigned int i;
+    for (i = 0; i < s_gsym_cnt; i++) {
+        if (cz_b_strcmp(s_gsyms[i].name, name) == 0) return (int)i;
+    }
+    return -1;
+}
+
+static int gsym_get(const char *name)
+{
+    int idx = gsym_find(name);
+    if (idx >= 0) return idx;
+    if (s_gsym_cnt >= LD_MAX_GSYMS) {
+        cz_con_puts("CZLD: global symbol table full\n");
+        s_err_cnt++;
+        return 0;
+    }
+    idx = (int)s_gsym_cnt++;
+    cz_b_strcpy(s_gsyms[idx].name, name, CZ_SYM_NAME_MAX);
+    s_gsyms[idx].sec = CZ_SEC_UNDEF;
+    s_gsyms[idx].defined = 0;
+    s_gsyms[idx].referenced = 0;
+    s_gsyms[idx].val = 0;
+    return idx;
+}
+
+static int skip_n(CzFile *f, unsigned int n)
+{
+    unsigned char tmp[64];
+    while (n > 0) {
+        unsigned int c = (n > 64) ? 64 : n;
+        if (!czf_read(f, tmp, c)) return 0;
+        n -= c;
+    }
+    return 1;
+}
+
+static int read_obj_hdr(CzFile *f, CzObjHdr *oh)
+{
+    unsigned char h[CZ_OBJ_HDR_SZ];
+    if (!czf_read(f, h, CZ_OBJ_HDR_SZ)) return 0;
+    if (h[0] != CZ_OBJ_MAGIC0 || h[1] != CZ_OBJ_MAGIC1 ||
+        h[2] != CZ_OBJ_MAGIC2 || h[3] != CZ_OBJ_MAGIC3) {
+        return 0;
+    }
+    oh->flags   = rd_u16(h + 4);
+    oh->code_sz = rd_u16(h + 6);
+    oh->data_sz = rd_u16(h + 8);
+    oh->bss_sz  = rd_u16(h + 10);
+    oh->sym_cnt = rd_u16(h + 12);
+    oh->rel_cnt = rd_u16(h + 14);
+    return 1;
+}
+
+static int read_obj_syms(CzFile *f, unsigned int cnt)
+{
+    unsigned int i, j;
+    unsigned char sb[CZ_OBJ_SYM_SZ];
+    if (cnt > LD_MAX_MSYMS) {
+        cz_con_puts("CZLD: module symbol table too large\n");
+        s_err_cnt++;
+        return 0;
+    }
+    for (i = 0; i < cnt; i++) {
+        if (!czf_read(f, sb, CZ_OBJ_SYM_SZ)) return 0;
+        for (j = 0; j < CZ_SYM_NAME_MAX; j++) s_msyms[i].name[j] = (char)sb[j];
+        s_msyms[i].name[CZ_SYM_NAME_MAX - 1] = 0;
+        s_msyms[i].sec   = sb[CZ_SYM_NAME_MAX];
+        s_msyms[i].flags = sb[CZ_SYM_NAME_MAX + 1];
+        s_msyms[i].val   = rd_u16(sb + CZ_SYM_NAME_MAX + 2);
+    }
+    return 1;
+}
+
+static int load_obj_stream(CzFile *f, const CzObjHdr *oh)
+{
+    unsigned int cbase = s_code_sz;
+    unsigned int dbase = s_data_sz;
+    unsigned int bbase = s_bss_sz;
+    unsigned int i;
+
+    if (cbase + oh->code_sz > LD_MAX_CODE ||
+        dbase + oh->data_sz > LD_MAX_DATA) {
+        cz_con_puts("CZLD: image buffer overflow\n");
+        s_err_cnt++;
+        return 0;
+    }
+    if (!czf_read(f, s_code + cbase, oh->code_sz)) return 0;
+    if (!czf_read(f, s_data + dbase, oh->data_sz)) return 0;
+    if (!read_obj_syms(f, oh->sym_cnt)) return 0;
+
+    /* Register globals & externs */
+    for (i = 0; i < oh->sym_cnt; i++) {
+        CzObjSym *ms = &s_msyms[i];
+        if (ms->flags == CZ_SYM_GLOBAL) {
+            int gi = gsym_get(ms->name);
+            if (s_gsyms[gi].defined) {
+                cz_con_puts("CZLD: duplicate symbol: ");
+                cz_con_puts(ms->name);
+                cz_con_putc('\n');
+                s_err_cnt++;
+            } else {
+                s_gsyms[gi].defined = 1;
+                s_gsyms[gi].sec = ms->sec;
+                if (ms->sec == CZ_SEC_CODE) s_gsyms[gi].val = cbase + ms->val;
+                else if (ms->sec == CZ_SEC_DATA) s_gsyms[gi].val = dbase + ms->val;
+                else if (ms->sec == CZ_SEC_BSS) s_gsyms[gi].val = bbase + ms->val;
+                else s_gsyms[gi].val = ms->val;
+            }
+        } else if (ms->flags == CZ_SYM_EXTERN) {
+            int gi = gsym_get(ms->name);
+            s_gsyms[gi].referenced = 1;
+        }
+    }
+
+    /* Load relocations and bind immediately to global or local section */
+    for (i = 0; i < oh->rel_cnt; i++) {
+        unsigned char rb[CZ_OBJ_REL_SZ];
+        unsigned char rsec, rtype;
+        unsigned int roff, rsym;
+        CzObjSym *ms;
+        LdRel *lr;
+
+        if (!czf_read(f, rb, CZ_OBJ_REL_SZ)) return 0;
+        if (s_rel_cnt >= LD_MAX_RELS) {
+            cz_con_puts("CZLD: reloc table full\n");
+            s_err_cnt++;
+            return 0;
+        }
+        rsec = rb[0]; rtype = rb[1];
+        roff = rd_u16(rb + 2);
+        rsym = rd_u16(rb + 4);
+        if (rsym >= oh->sym_cnt) continue;
+        ms = &s_msyms[rsym];
+
+        lr = &s_rels[s_rel_cnt++];
+        lr->sec = rsec;
+        lr->type = rtype;
+        lr->off = (rsec == CZ_SEC_CODE ? cbase : dbase) + roff;
+        if (ms->flags == CZ_SYM_GLOBAL || ms->flags == CZ_SYM_EXTERN) {
+            int gi = gsym_get(ms->name);
+            s_gsyms[gi].referenced = 1;
+            lr->is_global = 1;
+            lr->loc_sec = 0;
+            lr->target = (unsigned int)gi;
+        } else {
+            lr->is_global = 0;
+            lr->loc_sec = ms->sec;
+            if (ms->sec == CZ_SEC_CODE) lr->target = cbase + ms->val;
+            else if (ms->sec == CZ_SEC_DATA) lr->target = dbase + ms->val;
+            else if (ms->sec == CZ_SEC_BSS) lr->target = bbase + ms->val;
+            else lr->target = ms->val;
+        }
+    }
+
+    s_code_sz += oh->code_sz;
+    s_data_sz += oh->data_sz;
+    s_bss_sz  += oh->bss_sz;
+    s_mod_cnt++;
+    return 1;
+}
+
+static int load_obj_file(const char *path)
+{
+    CzFile f;
+    CzObjHdr oh;
+    int ok;
+
+    if (!czf_open_r(&f, path)) {
+        cz_con_puts("CZLD: cannot open: ");
+        cz_con_puts(path);
+        cz_con_putc('\n');
+        s_err_cnt++;
+        return 0;
+    }
+    if (!read_obj_hdr(&f, &oh)) {
+        czf_close(&f, 0);
+        return 0;
+    }
+    ok = load_obj_stream(&f, &oh);
+    czf_close(&f, 0);
+    return ok;
+}
+
+static int archive_pass(const char *path, int *pulled_any)
+{
+    CzFile f;
+    unsigned char hdr[CZ_AR_HDR_SZ];
+    unsigned int mod_cnt, i;
+
+    if (!czf_open_r(&f, path)) return 0;
+    if (!czf_read(&f, hdr, CZ_AR_HDR_SZ) ||
+        hdr[0] != CZ_AR_MAGIC0 || hdr[1] != CZ_AR_MAGIC1 ||
+        hdr[2] != CZ_AR_MAGIC2 || hdr[3] != CZ_AR_MAGIC3) {
+        czf_close(&f, 0);
+        return 0;
+    }
+    mod_cnt = rd_u16(hdr + 4);
+    if (mod_cnt > LD_MAX_ARCH) mod_cnt = LD_MAX_ARCH;
+
+    for (i = 0; i < mod_cnt; i++) {
+        unsigned char mhdr[CZ_AR_MEM_SZ];
+        unsigned int msz;
+        CzObjHdr oh;
+        int needed = 0;
+        unsigned int j;
+
+        if (!czf_read(&f, mhdr, CZ_AR_MEM_SZ)) break;
+        msz = rd_u16(mhdr + 16);
+        if (s_arch_pulled[i]) {
+            skip_n(&f, msz);
+            continue;
+        }
+        /* Peek symbols by reading header + skipping payloads */
+        if (!read_obj_hdr(&f, &oh)) break;
+        if (!skip_n(&f, oh.code_sz + oh.data_sz)) break;
+        if (!read_obj_syms(&f, oh.sym_cnt)) break;
+        if (!skip_n(&f, oh.rel_cnt * CZ_OBJ_REL_SZ)) break;
+
+        for (j = 0; j < oh.sym_cnt; j++) {
+            if (s_msyms[j].flags == CZ_SYM_GLOBAL) {
+                int gi = gsym_find(s_msyms[j].name);
+                if (gi >= 0 && !s_gsyms[gi].defined &&
+                    s_gsyms[gi].referenced) {
+                    needed = 1;
+                    break;
+                }
+            }
+        }
+        if (needed) {
+            /* Re-open archive & seek to member i to load cleanly */
+            CzFile f2;
+            unsigned int k;
+            unsigned char h2[CZ_AR_HDR_SZ];
+            if (czf_open_r(&f2, path)) {
+                czf_read(&f2, h2, CZ_AR_HDR_SZ);
+                for (k = 0; k < i; k++) {
+                    unsigned char mh2[CZ_AR_MEM_SZ];
+                    czf_read(&f2, mh2, CZ_AR_MEM_SZ);
+                    skip_n(&f2, rd_u16(mh2 + 16));
+                }
+                czf_read(&f2, mhdr, CZ_AR_MEM_SZ);
+                if (read_obj_hdr(&f2, &oh)) {
+                    load_obj_stream(&f2, &oh);
+                    s_arch_pulled[i] = 1;
+                    *pulled_any = 1;
+                }
+                czf_close(&f2, 0);
+            }
+        }
+    }
+    czf_close(&f, 0);
+    return 1;
+}
+
+static int is_archive_file(const char *path)
+{
+    CzFile f;
+    unsigned char m[4];
+    int r = 0;
+    if (czf_open_r(&f, path)) {
+        if (czf_read(&f, m, 4) && m[0] == CZ_AR_MAGIC0 &&
+            m[1] == CZ_AR_MAGIC1 && m[2] == CZ_AR_MAGIC2 &&
+            m[3] == CZ_AR_MAGIC3) {
+            r = 1;
+        }
+        czf_close(&f, 0);
+    }
+    return r;
+}
+
+static void define_linker_sym(const char *name, unsigned char sec,
+                              unsigned int val)
+{
+    int gi = gsym_find(name);
+    if (gi >= 0 && !s_gsyms[gi].defined) {
+        s_gsyms[gi].defined = 1;
+        s_gsyms[gi].sec = sec;
+        s_gsyms[gi].val = val;
+    }
+}
+
+static void mark_prl_bit(unsigned int img_byte_off)
+{
+    unsigned int bi = img_byte_off >> 3;
+    unsigned int bit = 7 - (img_byte_off & 7);
+    if (bi < sizeof(s_prl_bmp)) {
+        s_prl_bmp[bi] |= (unsigned char)(1 << bit);
+    }
+}
+
+static int resolve_and_patch(void)
+{
+    unsigned int code_org = s_org;
+    unsigned int data_org = code_org + s_code_sz;
+    unsigned int bss_org  = data_org + s_data_sz;
+    unsigned int i;
+
+    define_linker_sym("__code_end", CZ_SEC_DATA, 0);
+    define_linker_sym("__data_end", CZ_SEC_BSS, 0);
+    define_linker_sym("__bss_start", CZ_SEC_BSS, 0);
+    define_linker_sym("__bss_end", CZ_SEC_BSS, s_bss_sz);
+    define_linker_sym("__bss_size", CZ_SEC_ABS, s_bss_sz);
+
+    /* Finalize all global symbol addresses */
+    for (i = 0; i < s_gsym_cnt; i++) {
+        if (!s_gsyms[i].defined) {
+            if (s_gsyms[i].referenced) {
+                cz_con_puts("CZLD: undefined symbol: ");
+                cz_con_puts(s_gsyms[i].name);
+                cz_con_putc('\n');
+                s_err_cnt++;
+            }
+            continue;
+        }
+        if (s_gsyms[i].sec == CZ_SEC_CODE) s_gsyms[i].val += code_org;
+        else if (s_gsyms[i].sec == CZ_SEC_DATA) s_gsyms[i].val += data_org;
+        else if (s_gsyms[i].sec == CZ_SEC_BSS) s_gsyms[i].val += bss_org;
+    }
+    if (s_err_cnt > 0) return 0;
+
+    for (i = 0; i < sizeof(s_prl_bmp); i++) s_prl_bmp[i] = 0;
+
+    for (i = 0; i < s_rel_cnt; i++) {
+        LdRel *lr = &s_rels[i];
+        unsigned int addr = 0;
+        unsigned char tsec;
+        unsigned char *buf = (lr->sec == CZ_SEC_CODE) ? s_code : s_data;
+        unsigned int img_off = (lr->sec == CZ_SEC_CODE) ?
+                               lr->off : (s_code_sz + lr->off);
+
+        if (lr->is_global) {
+            addr = s_gsyms[lr->target].val;
+            tsec = s_gsyms[lr->target].sec;
+        } else {
+            tsec = lr->loc_sec;
+            if (tsec == CZ_SEC_CODE) addr = code_org + lr->target;
+            else if (tsec == CZ_SEC_DATA) addr = data_org + lr->target;
+            else if (tsec == CZ_SEC_BSS) addr = bss_org + lr->target;
+            else addr = lr->target;
+        }
+
+        if (lr->type == CZ_REL_ABS16) {
+            unsigned int addend = rd_u16(buf + lr->off);
+            wr_u16(buf + lr->off, addr + addend);
+            if (s_emit_prl && tsec != CZ_SEC_ABS) {
+                mark_prl_bit(img_off + 1);
+            }
+        } else if (lr->type == CZ_REL_LO8) {
+            buf[lr->off] = (unsigned char)((addr + buf[lr->off]) & 0xFF);
+        } else if (lr->type == CZ_REL_HI8) {
+            buf[lr->off] = (unsigned char)(((addr + buf[lr->off]) >> 8) & 0xFF);
+            if (s_emit_prl && tsec != CZ_SEC_ABS) mark_prl_bit(img_off);
+        }
+    }
+    return 1;
+}
+
+static void write_map_file(const char *out_path)
+{
+    char mpath[96];
+    CzFile f;
+    unsigned int i, dot = 0;
+    unsigned char has_dot = 0;
+
+    for (i = 0; out_path[i] && i + 5 < sizeof(mpath); i++) {
+        mpath[i] = out_path[i];
+        if (out_path[i] == '.') { dot = i; has_dot = 1; }
+        else if (out_path[i] == '/' || out_path[i] == '\\' ||
+                 out_path[i] == ':') has_dot = 0;
+    }
+    if (has_dot) i = dot;
+    cz_b_strcpy(mpath + i, ".MAP", sizeof(mpath) - i);
+    if (!czf_open_w(&f, mpath)) return;
+
+    for (i = 0; i < s_gsym_cnt; i++) {
+        static const char hx[] = "0123456789ABCDEF";
+        unsigned int v = s_gsyms[i].val;
+        const char *p = s_gsyms[i].name;
+        if (!s_gsyms[i].defined) continue;
+        czf_putc(&f, (unsigned char)hx[(v >> 12) & 0x0F]);
+        czf_putc(&f, (unsigned char)hx[(v >> 8) & 0x0F]);
+        czf_putc(&f, (unsigned char)hx[(v >> 4) & 0x0F]);
+        czf_putc(&f, (unsigned char)hx[v & 0x0F]);
+        czf_putc(&f, ' ');
+        while (*p) czf_putc(&f, (unsigned char)*p++);
+        czf_putc(&f, '\r');
+        czf_putc(&f, '\n');
+    }
+    czf_close(&f, 0x1A);
+}
+
+static int write_image(const char *out_path)
+{
+    CzFile f;
+    unsigned int prog_sz = s_code_sz + s_data_sz;
+
+    if (!czf_open_w(&f, out_path)) {
+        cz_con_puts("CZLD: cannot create output\n");
+        return 0;
+    }
+    if (s_emit_prl) {
+        unsigned char hdr[256];
+        char bname[16];
+        unsigned int i, bmp_sz = (prog_sz + 7) / 8;
+
+        for (i = 0; i < 256; i++) hdr[i] = 0;
+        wr_u16(hdr + 0x01, prog_sz);
+        wr_u16(hdr + 0x04, s_bss_sz);
+        cz_b_basename(out_path, bname, sizeof(bname));
+        for (i = 0; i < 15 && bname[i] && bname[i] != '.'; i++) {
+            hdr[0x0C + i] = (unsigned char)cz_b_toupper(bname[i]);
+        }
+        wr_u16(hdr + 0x1C, s_prl_caps);
+        wr_u16(hdr + 0x1E, 0x0117);
+        czf_write(&f, hdr, 256);
+        czf_write(&f, s_code, s_code_sz);
+        czf_write(&f, s_data, s_data_sz);
+        czf_write(&f, s_prl_bmp, bmp_sz);
+    } else {
+        czf_write(&f, s_code, s_code_sz);
+        czf_write(&f, s_data, s_data_sz);
+    }
+    czf_close(&f, 0);
+    if (s_emit_map) write_map_file(out_path);
+    return 1;
+}
+
+static int run_czld(int argc, char **argv)
+{
+    const char *inputs[LD_MAX_INPUTS];
+    unsigned char is_lib[LD_MAX_INPUTS];
+    int n_in = 0, i;
+    const char *out_p = 0;
+
+    s_code_sz = 0; s_data_sz = 0; s_bss_sz = 0;
+    s_gsym_cnt = 0; s_rel_cnt = 0; s_mod_cnt = 0;
+    s_org = 0x0100; s_emit_prl = 0; s_emit_map = 0;
+    s_prl_caps = 0x0001; s_err_cnt = 0;
+
+    for (i = 0; i < argc; i++) {
+        const char *a = argv[i];
+        if (a[0] == '-') {
+            if (cz_b_stricmp(a, "-o") == 0 && i + 1 < argc) {
+                out_p = argv[++i];
+            } else if (cz_b_stricmp(a, "-prl") == 0) {
+                s_emit_prl = 1;
+            } else if (cz_b_stricmp(a, "-m") == 0) {
+                s_emit_map = 1;
+            }
+        } else if (n_in < LD_MAX_INPUTS) {
+            inputs[n_in++] = a;
+        }
+    }
+    if (n_in == 0) {
+        cz_con_puts("Usage: CZLD [-prl] [-m] [-o OUT.COM] "
+                    "M1.OBJ ... [LIBC.LIB]\n");
+        return 1;
+    }
+    if (!out_p) out_p = s_emit_prl ? "OUT.PRL" : "OUT.COM";
+
+    /* First load all explicit .OBJ files */
+    for (i = 0; i < n_in; i++) {
+        is_lib[i] = (unsigned char)is_archive_file(inputs[i]);
+        if (!is_lib[i]) {
+            if (!load_obj_file(inputs[i])) return 1;
+        }
+    }
+
+    /* Iteratively pull required modules from each .LIB archive */
+    for (i = 0; i < n_in; i++) {
+        unsigned int k;
+        int pulled;
+        if (!is_lib[i]) continue;
+        for (k = 0; k < LD_MAX_ARCH; k++) s_arch_pulled[k] = 0;
+        do {
+            pulled = 0;
+            if (!archive_pass(inputs[i], &pulled)) return 1;
+        } while (pulled);
+    }
+
+    if (!resolve_and_patch()) return 1;
+    if (!write_image(out_p)) return 1;
+
+    cz_con_puts("CZLD: OK -> ");
+    cz_con_puts(out_p);
+    cz_con_puts(" (");
+    cz_con_udec(s_mod_cnt);
+    cz_con_puts(" mods, C:");
+    cz_con_udec(s_code_sz);
+    cz_con_puts(" D:");
+    cz_con_udec(s_data_sz);
+    cz_con_puts(" B:");
+    cz_con_udec(s_bss_sz);
+    cz_con_puts(")\n");
+    return 0;
+}
+
+#ifdef __CPM__
+static char s_cmd[130];
+static char *s_av[16];
+int main(void)
+{
+    int ac = cz_cpm_cmdline(s_cmd, s_av, 16);
+    return run_czld(ac, s_av);
+}
+#else
+int main(int argc, char **argv)
+{
+    return run_czld(argc - 1, argv + 1);
+}
+#endif

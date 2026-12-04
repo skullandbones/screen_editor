@@ -20,7 +20,7 @@ unsigned int  g_cur_line = 1;
 char          g_inc_dir[INC_DIR_MAX];
 
 #ifdef __CPM__
-#define OPT_MAX_LINES   200
+#define OPT_MAX_LINES   512
 #define OPT_LINE_LEN    44
 #else
 #define OPT_MAX_LINES   1024
@@ -449,6 +449,10 @@ static int is_func_start(const char *s)
 static int is_runtime_boundary(const char *s)
 {
     if (starts_with(s, "__cz_") || starts_with(s, "; --- ") ||
+        starts_with(s, "\t.SECTION\tDATA") ||
+        starts_with(s, "\t.SECTION\tBSS") ||
+        starts_with(s, "\t.PUBLIC") ||
+        starts_with(s, "\t.EXTERN") ||
         starts_with(s, "_putchar:") || starts_with(s, "_puts:") ||
         starts_with(s, "_getchar:") || starts_with(s, "_bdos:") ||
         starts_with(s, "_inp:") || starts_with(s, "_outp:") ||

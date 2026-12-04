@@ -423,6 +423,10 @@ void emit_header(void)
 {
     s_str_used = 0;
     s_str_count = 0;
+    if (g_reloc_mode) {
+        io_puts("; CZ80 Phase 3\n\t.SECTION\tCODE\n");
+        return;
+    }
     emit_blob("; CZ80 Phase 2~TORG\t0100H\n_CZ_START:~L(_CZ_SAVED_SP), SP");
     if (g_preserve_ccp) {
         emit_blob("~LSP, 0D000H~C_main~LSP, (_CZ_SAVED_SP)~R");
@@ -670,6 +674,44 @@ static void emit_string_pool(void)
     }
 }
 
+static void emit_global_datum(Sym *s)
+{
+    emit_global_label(s->name);
+    if (s->arr_len > 0) {
+        io_puts("\tDS\t");
+        io_put_udec(s->arr_len * ty_elem_size(s->type));
+        io_puts(g_reloc_mode ? "\n" : ", 0\n");
+    } else if (ty_is_struct(s->type)) {
+        unsigned int bytes = ty_size(s->type);
+        io_puts("\tDS\t");
+        io_put_udec(bytes ? bytes : 1);
+        io_puts(g_reloc_mode ? "\n" : ", 0\n");
+    } else if (s->init_str >= 0) {
+        io_puts("\tDW\t_S");
+        io_put_udec((unsigned int)s->init_str);
+        io_putc('\n');
+    } else if (g_reloc_mode && !s->has_init) {
+        io_puts("\tDS\t");
+        io_put_udec(ty_size(s->type));
+        io_putc('\n');
+    } else if (ty_is_long(s->type)) {
+        unsigned long uv = (unsigned long)s->init_val;
+        io_puts("\tDW\t");
+        io_put_hex4((unsigned int)(uv & 0xFFFFUL));
+        io_puts(", ");
+        io_put_hex4((unsigned int)((uv >> 16) & 0xFFFFUL));
+        io_putc('\n');
+    } else if (ty_is_char(s->type)) {
+        io_puts("\tDB\t");
+        io_put_udec((unsigned int)(s->init_val & 0xFFL));
+        io_putc('\n');
+    } else {
+        io_puts("\tDW\t");
+        io_put_hex4((unsigned int)(s->init_val & 0xFFFFL));
+        io_putc('\n');
+    }
+}
+
 static void emit_globals(void)
 {
     unsigned int i;
@@ -683,41 +725,78 @@ static void emit_globals(void)
     for (i = 0; i < g_sym_count; i++) {
         Sym *s = &g_syms[i];
         if (s->sclass != SC_GLOBAL || !s->defined) continue;
-        emit_global_label(s->name);
-        if (s->arr_len > 0) {
-            io_puts("\tDS\t");
-            io_put_udec(s->arr_len * ty_elem_size(s->type));
-            io_puts(", 0\n");
-        } else if (ty_is_struct(s->type)) {
-            unsigned int bytes = ty_size(s->type);
-            io_puts("\tDS\t");
-            io_put_udec(bytes ? bytes : 1);
-            io_puts(", 0\n");
-        } else if (s->init_str >= 0) {
-            io_puts("\tDW\t_S");
-            io_put_udec((unsigned int)s->init_str);
-            io_putc('\n');
-        } else if (ty_is_long(s->type)) {
-            unsigned long uv = (unsigned long)s->init_val;
-            io_puts("\tDW\t");
-            io_put_hex4((unsigned int)(uv & 0xFFFFUL));
-            io_puts(", ");
-            io_put_hex4((unsigned int)((uv >> 16) & 0xFFFFUL));
-            io_putc('\n');
-        } else if (ty_is_char(s->type)) {
-            io_puts("\tDB\t");
-            io_put_udec((unsigned int)(s->init_val & 0xFFL));
+        emit_global_datum(s);
+    }
+}
+
+static void emit_rt_ext_list(unsigned int bits, const char *p)
+{
+    unsigned int mask = 1;
+    while (*p && mask) {
+        if (bits & mask) {
+            io_puts("\t.EXTERN\t");
+            while (*p && *p != ' ') {
+                if (*p == ',') io_puts("\n\t.EXTERN\t");
+                else if (*p == '~') io_puts("__cz_");
+                else if (*p == '!') io_puts("_print_");
+                else io_putc(*p);
+                p++;
+            }
             io_putc('\n');
         } else {
-            io_puts("\tDW\t");
-            io_put_hex4((unsigned int)(s->init_val & 0xFFFFL));
-            io_putc('\n');
+            while (*p && *p != ' ') p++;
+        }
+        if (*p == ' ') p++;
+        mask <<= 1;
+    }
+}
+
+static void emit_reloc_footer(void)
+{
+    unsigned int i;
+
+    for (i = 0; i < g_sym_count; i++) {
+        Sym *s = &g_syms[i];
+        if (s->sclass != SC_FUNC && s->sclass != SC_GLOBAL) continue;
+        if (s->defined && (s->fn_flags & FN_STATIC)) continue;
+        io_puts(s->defined ? "\t.PUBLIC\t" : "\t.EXTERN\t");
+        io_puts(s->sclass == SC_FUNC ? "_" : "_G_");
+        io_puts(s->name);
+        io_putc('\n');
+    }
+    emit_rt_ext_list(g_rt_used,
+        "~mul16 ~sdiv16 ~udiv16 ~shl16 ~asr16 ~lsr16 ~scmp ~ucmp "
+        "_putchar _puts _getchar _bdos !int !uint !hex ~call_hl");
+    emit_rt_ext_list(g_rt_used2,
+        "~ladd ~lsub ~lmul ~ludiv,_CZ_LREM ~lsdiv,_CZ_LREM "
+        "~lshl ~llsr ~lasr ~land,~lor,~lxor ~lucmp,~lscmp "
+        "~prom_u,~prom_s ~lneg !long !ulong _inp _outp");
+
+    io_puts("\t.SECTION\tDATA\n");
+    emit_string_pool();
+    for (i = 0; i < g_sym_count; i++) {
+        Sym *s = &g_syms[i];
+        if (s->sclass == SC_GLOBAL && s->defined &&
+            (s->has_init || s->init_str >= 0)) {
+            emit_global_datum(s);
+        }
+    }
+    io_puts("\t.SECTION\tBSS\n");
+    for (i = 0; i < g_sym_count; i++) {
+        Sym *s = &g_syms[i];
+        if (s->sclass == SC_GLOBAL && s->defined &&
+            !s->has_init && s->init_str < 0) {
+            emit_global_datum(s);
         }
     }
 }
 
 void emit_footer(void)
 {
+    if (g_reloc_mode) {
+        emit_reloc_footer();
+        return;
+    }
     emit_rt_32();
     emit_rt_builtins();
     emit_rt_16();
