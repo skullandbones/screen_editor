@@ -18,7 +18,7 @@ on CP/M 2.2, CP/M 3.0, and RomWBW (RC2014 / SC131) hardware:
    - Full C89 preprocessor (`SEZCPP.COM`), peephole & branch-shortening
      optimizer (`SEZOPT.COM`), 2-pass relocating Z80/Z180 assembler
      (`SEZAS.COM`), dead-code-stripping relocating linker (`SEZLD.COM`),
-     library archiver (`SEZAR.COM`), modular `LIBC.LIB` (34 modules),
+     library archiver (`SEZAR.COM`), modular `LIBC.LIB` (35 modules),
      RomWBW `<hbios.h>` Far-RAM API, and IEEE-754 `LIBFLOAT.LIB`.
    - Dual-target: identical source builds both native CP/M `.COM` tools
      and fast Linux host cross-tools (`sezcc`, `sezcpp`, `sezcc1`,
@@ -210,7 +210,9 @@ J>SECZ80 -O1 -T B: -CPP -D REV=4 -LFLOAT -O CALC.COM CALC.C
 
 ### 5.2 Standard & System Headers (`tools/secz80/include/`)
 
-- **`<stdio.h>`**: `putchar(int c)`, `puts(const char *s)`, `getchar(void)`,
+- **`<stdio.h>`**: `printf(const char *fmt, ...)` (`%c`, `%s`, `%d`, `%i`,
+  `%u`, `%x`, `%X`, `%p`, `%ld`, `%li`, `%lu`, `%lx`, `%lX`, `%%`, `-`, `0`,
+  width), `putchar(int c)`, `puts(const char *s)`, `getchar(void)`,
   `print_int(int n)`, `print_uint(unsigned int n)`,
   `print_hex(unsigned int n)`, `print_long(long n)`,
   `print_ulong(unsigned long n)`, `print_hex32(unsigned long n)`.

@@ -121,8 +121,9 @@ Linux host cross-tools use the same pipeline:
 --------------------------------------------------------------------------------
 Predefined macros: __SECZ80__=1, __Z180__=1 (when -Z180), __LINE__, __FILE__.
 
-  STDIO.H   : putchar, puts, getchar, print_int, print_uint, print_hex,
-              print_long, print_ulong, print_hex32
+  STDIO.H   : printf (%c %s %d %i %u %x %X %p %ld %lu %lx %lX %% - 0 w),
+              putchar, puts, getchar, print_int, print_uint, print_hex,
+              print_long, print_ulong
   STRING.H  : strlen, strcpy, strcmp, memcpy, memset, memcmp
   STDLIB.H  : abs, atoi
   CPM.H     : bdos(fn, de), bdos_a(fn, de), cpm_version(), cpm_exit()

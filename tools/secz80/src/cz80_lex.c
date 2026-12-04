@@ -617,7 +617,20 @@ void lex_next(void)
         case '~': g_tok = TOK_TILDE;  return;
         case '?': g_tok = TOK_QUEST;  return;
         case ':': g_tok = TOK_COLON;  return;
-        case '.': g_tok = TOK_DOT;    return;
+        case '.':
+            if (s_cur_ch == '.') {
+                next_ch();
+                if (s_cur_ch == '.') {
+                    next_ch();
+                    g_tok = TOK_ELLIPSIS;
+                } else {
+                    io_err_msg("expected '...'");
+                    g_tok = TOK_DOT;
+                }
+            } else {
+                g_tok = TOK_DOT;
+            }
+            return;
         case '+':
             if (s_cur_ch == '+') { next_ch(); g_tok = TOK_INC; }
             else if (s_cur_ch == '=') { next_ch(); g_tok = TOK_PLUSEQ; }

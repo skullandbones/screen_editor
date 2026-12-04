@@ -669,11 +669,19 @@ static void parse_func_def(Sym *fn, unsigned char fn_flags)
                 while (lex_match(TOK_STAR)) pt = ty_ptr_to(pt);
                 parse_one_param(ptypes, pnames, &np, pt);
                 while (lex_match(TOK_COMMA)) {
+                    if (lex_match(TOK_ELLIPSIS)) {
+                        fn_flags |= FN_VARARG;
+                        break;
+                    }
                     parse_one_param(ptypes, pnames, &np, parse_type_spec(0));
                 }
             }
         } else {
             for (;;) {
+                if (lex_match(TOK_ELLIPSIS)) {
+                    fn_flags |= FN_VARARG;
+                    break;
+                }
                 parse_one_param(ptypes, pnames, &np, parse_type_spec(0));
                 if (!lex_match(TOK_COMMA)) break;
             }
