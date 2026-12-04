@@ -168,6 +168,10 @@ HOST_API_MGR_SLOT:
 	JP TRAMP_SAVE_ACTIVE_FILE	; +113: Call SAVE_FILE directly
 	JP TRAMP_HBIOS			; +116: Call HBIOS 0FFF0H via Bank 0
 	JP TRAMP_OPEN_FILE_TARGET	; +119: Load FAR_BDOS_DMA file to ed
+	JP TRAMP_BORROW_FAR_BANK	; +122: Borrow 32K Far RAM bank -> A
+	JP TRAMP_RETURN_FAR_BANK	; +125: Return 32K Far RAM bank A
+	JP TRAMP_FAR_PEEK		; +128: Read byte (A=bank, HL) -> A
+	JP TRAMP_FAR_POKE		; +131: Write byte (A=bank, HL, E)
 
 ;------------------------------------------------------------------------------
 ; TRAMP_CHECKOUT_LINE: Host API trampoline for line checkout across memory banks
@@ -683,6 +687,54 @@ TRAMP_SAVE_ACTIVE_FILE:
 TRAMP_HBIOS:
 	LD HL,0FFF0H
 	JP TRAMP_DISPATCH_HL
+
+;------------------------------------------------------------------------------
+; TRAMP_BORROW_FAR_BANK / TRAMP_RETURN_FAR_BANK / TRAMP_FAR_PEEK / POKE
+; Host API v1.4.0 (+122..+131): Cross-bank 32KB workspace for Z80DBG.PRL
+;------------------------------------------------------------------------------
+TRAMP_BORROW_FAR_BANK:
+	LD HL,BORROW_NEW_FAR_BANK
+	JP TRAMP_DISPATCH_HL
+
+TRAMP_RETURN_FAR_BANK:
+	LD C,A
+	LD A,(PLUGIN_IS_FAR_EXEC)
+	OR A
+	LD A,C
+	JP Z,RELEASE_FAR_BANK
+	LD HL,RELEASE_FAR_BANK
+	JP TRAMP_FAR_CALL
+
+TRAMP_FAR_PEEK:
+	IFDEF TARGET_NEXT
+	CALL NEXT_BNKSEL
+	ELSE
+	CALL 0FFF3H
+	ENDIF
+	LD A,(HL)
+	PUSH AF
+	LD A,(PLUGIN_FAR_BANK)
+	IFDEF TARGET_NEXT
+	CALL NEXT_BNKSEL
+	ELSE
+	CALL 0FFF3H
+	ENDIF
+	POP AF
+	RET
+
+TRAMP_FAR_POKE:
+	IFDEF TARGET_NEXT
+	CALL NEXT_BNKSEL
+	ELSE
+	CALL 0FFF3H
+	ENDIF
+	LD (HL),E
+	LD A,(PLUGIN_FAR_BANK)
+	IFDEF TARGET_NEXT
+	JP NEXT_BNKSEL
+	ELSE
+	JP 0FFF3H
+	ENDIF
 
 TRAMP_OPEN_FILE_TARGET:
 	LD C,A
