@@ -30,6 +30,11 @@ from .cpnet_term import (
 )
 from .serial_driver import DEFAULT_BAUDRATE, DEFAULT_PORT_B, SerialDriver
 
+try:
+    from serial import SerialException
+except ImportError:
+    SerialException = OSError  # type: ignore[assignment,misc]
+
 # DRI CP/NET serial control characters
 SOH = 0x01
 STX = 0x02
@@ -883,6 +888,18 @@ class CpnetSerialServer:
         print(f"[+] [CP/NET] Virtual disk server started on "
               f"{self._endpoint} -> {self.bdos.root_dir}", flush=True)
 
+    def request_stop(self) -> None:
+        """Signals the background server loop to stop cleanly."""
+        self._stop_evt.set()
+
+    def is_running(self) -> bool:
+        """Returns True while the background server thread is alive."""
+        return (
+            not self._stop_evt.is_set()
+            and self._thread is not None
+            and self._thread.is_alive()
+        )
+
     def stop(self) -> None:
         """Stops the server thread and closes the owned serial transport."""
         self._stop_evt.set()
@@ -906,33 +923,45 @@ class CpnetSerialServer:
     def _serve_loop(self) -> None:
         assert self._transport is not None
         while not self._stop_evt.is_set():
-            req = recv_packet(
-                self._transport, poll_timeout=0.15, verbose=self._verbose
-            )
-            if req is None:
-                continue
-            if req.fmt == FMT_EXT_REQ:
-                if FNC_GIT_PROBE <= req.fnc <= FNC_GIT_INIT_REPO:
-                    ext_pl = self.git_service.handle_payload(
-                        req.sid, req.fnc, req.payload
+            try:
+                req = recv_packet(
+                    self._transport, poll_timeout=0.15, verbose=self._verbose
+                )
+                if req is None:
+                    continue
+                if req.fmt == FMT_EXT_REQ:
+                    if FNC_GIT_PROBE <= req.fnc <= FNC_GIT_INIT_REPO:
+                        ext_pl = self.git_service.handle_payload(
+                            req.sid, req.fnc, req.payload
+                        )
+                    else:
+                        ext_pl = self.term_service.handle_payload(
+                            req.sid, req.fnc, req.payload
+                        )
+                    resp = CpnetPacket(
+                        fmt=FMT_EXT_RESP,
+                        did=req.sid,
+                        sid=self.bdos.server_id,
+                        fnc=req.fnc,
+                        payload=ext_pl,
                     )
                 else:
-                    ext_pl = self.term_service.handle_payload(
-                        req.sid, req.fnc, req.payload
+                    resp = self.bdos.handle_packet(req)
+                # Brief turnaround gap after recv_packet's final ACK so
+                # 1-byte-RDR UARTs (Z180 ASCI1) consume ACK before ENQ.
+                time.sleep(0.004)
+                ok = send_packet(self._transport, resp, verbose=self._verbose)
+            except (SerialException, OSError) as exc:
+                if not self._stop_evt.is_set():
+                    time.sleep(0.05)
+                if not self._stop_evt.is_set():
+                    print(
+                        f"[*] [CP/NET] Serial link closed ({exc}); "
+                        f"stopping server.",
+                        flush=True,
                     )
-                resp = CpnetPacket(
-                    fmt=FMT_EXT_RESP,
-                    did=req.sid,
-                    sid=self.bdos.server_id,
-                    fnc=req.fnc,
-                    payload=ext_pl,
-                )
-            else:
-                resp = self.bdos.handle_packet(req)
-            # Brief turnaround gap after recv_packet's final ACK so 1-byte-RDR
-            # UARTs (Z180 ASCI1) consume ACK before response ENQ arrives.
-            time.sleep(0.004)
-            ok = send_packet(self._transport, resp, verbose=self._verbose)
+                    self._stop_evt.set()
+                break
             if self._verbose:
                 print(
                     f"  [CP/NET] fnc={req.fnc:02d} req={len(req.payload)}B "
@@ -1021,6 +1050,7 @@ def main() -> int:
 
     def _on_signal(_signum: int, _frame) -> None:
         stop_now.set()
+        srv.request_stop()
 
     signal.signal(signal.SIGINT, _on_signal)
     signal.signal(signal.SIGTERM, _on_signal)
@@ -1029,8 +1059,8 @@ def main() -> int:
     print("[*] Press Ctrl+C to stop the CP/NET virtual disk server.",
           flush=True)
     try:
-        while not stop_now.is_set():
-            time.sleep(0.2)
+        while not stop_now.is_set() and srv.is_running():
+            time.sleep(0.1)
     finally:
         srv.stop()
     return 0
