@@ -309,6 +309,13 @@ void io_info(const char *msg)
     cpm_conputs(msg);
 }
 
+void io_abort_submit(void)
+{
+    unsigned char fcb[36];
+    build_cpm_fcb(fcb, "A:$$$.SUB");
+    bdos(19, (unsigned int)fcb);
+}
+
 #else /* Host Linux / POSIX build */
 
 #include <stdio.h>
@@ -455,6 +462,10 @@ void io_err_sym(const char *msg, const char *sym)
 void io_info(const char *msg)
 {
     fputs(msg, stdout);
+}
+
+void io_abort_submit(void)
+{
 }
 
 #endif /* __CPM__ */

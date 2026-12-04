@@ -1172,7 +1172,9 @@ static char *s_av[12];
 int main(void)
 {
     int ac = cz_cpm_cmdline(s_cmd, s_av, 12);
-    return run_sezas(ac, s_av);
+    int rc = run_sezas(ac, s_av);
+    if (rc != 0) czf_erase("A:$$$.SUB");
+    return rc;
 }
 #else
 int main(int argc, char **argv)
