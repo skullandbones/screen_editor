@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-tests/hil/test_cz80_phase4_hil.py - Live Physical RC2014 HIL Test (Phase 4)
+tests/hil/test_secz80_phase4_hil.py - Live Physical RC2014 HIL Test (Phase 4)
 
-Full 5-pass native C build on physical RC2014 silicon driven by CZ80.COM:
-  CZCPP.COM -> CZCC1.COM -> CZOPT.COM -> CZAS.COM -> CZLD.COM
+Full 5-pass native C build on physical RC2014 silicon driven by SECZ80.COM:
+  SEZCPP.COM -> SEZCC1.COM -> SEZOPT.COM -> SEZAS.COM -> SEZLD.COM
   + LIBFLOAT.LIB + LIBC.LIB + CRT0.OBJ (using physical A: RAM disk!)
 Exercises:
-- CZCPP function-like macros, # stringize, ## token pasting, #if defined(),
+- SEZCPP function-like macros, # stringize, ## token pasting, #if defined(),
   and CLI -D REV=4.
 - RomWBW <hbios.h> on physical RC2014 512KB RAM silicon: hb_present, hb_ver,
   hb_meminfo, hb_poke/hb_peek, and hb_bnkcpy Far-RAM block round-trip.
@@ -65,7 +65,7 @@ HIL4_C = (
     "    hb_bnkcpy(cur, (unsigned int)dst, bnk, 0x1100, 11);\r\n"
     "    s2 = f32_sqrt(F32_TWO);\r\n"
     "\r\n"
-    "    puts(STR(CZ80_PHASE4_RC2014_OK));\r\n"
+    "    puts(STR(SECZ80_PHASE4_RC2014_OK));\r\n"
     "    print_int(calc_4(4)); putchar(' ');\r\n"
     "    print_int(hb_present()); putchar(' ');\r\n"
     "    print_int((int)HB_VER_MAJ(ver)); putchar(' ');\r\n"
@@ -83,12 +83,12 @@ def main() -> int:
     t0 = time.monotonic()
     skip_deploy = "--skip-deploy" in sys.argv[1:]
     port_a = "tcp://172.19.0.1:7001"
-    inc_dir = os.path.join(REPO_ROOT, "tools", "cz80", "include")
-    lib_dir = os.path.join(REPO_ROOT, "tools", "cz80", "lib")
+    inc_dir = os.path.join(REPO_ROOT, "tools", "secz80", "include")
+    lib_dir = os.path.join(REPO_ROOT, "tools", "secz80", "lib")
 
     bins = [os.path.join(REPO_ROOT, b) for b in (
-        "CZ80.COM", "CZCPP.COM", "CZCC1.COM", "CZOPT.COM",
-        "CZAS.COM", "CZLD.COM"
+        "SECZ80.COM", "SEZCPP.COM", "SEZCC1.COM", "SEZOPT.COM",
+        "SEZAS.COM", "SEZLD.COM"
     )]
     libs = [os.path.join(lib_dir, "CRT0.OBJ"),
             os.path.join(lib_dir, "LIBC.LIB"),
@@ -115,7 +115,7 @@ def main() -> int:
         print("[+] Step 1: Physical RC2014 booted cleanly to Drive J:.",
               flush=True)
 
-        with tempfile.TemporaryDirectory(prefix="hil_cz80_p4_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="hil_secz80_p4_") as tmp:
             if skip_deploy:
                 print("[+] Step 2: Skipping XMODEM deploy (--skip-deploy).",
                       flush=True)
@@ -149,22 +149,22 @@ def main() -> int:
                 drv.drain(0.1)
 
             print("[*] Step 3: Running 5-pass native build on physical RC2014 "
-                  "(CZ80 -O1 -T A: -CPP -D REV=4 -LFLOAT -O HIL4.COM "
+                  "(SECZ80 -O1 -T A: -CPP -D REV=4 -LFLOAT -O HIL4.COM "
                   "HIL4.C)...", flush=True)
             t_b0 = time.monotonic()
             drv.reset_buffers()
             drv.write(
-                b"CZ80 -O1 -T A: -CPP -D REV=4 -LFLOAT -O HIL4.COM HIL4.C\r"
+                b"SECZ80 -O1 -T A: -CPP -D REV=4 -LFLOAT -O HIL4.COM HIL4.C\r"
             )
-            out_b = drv.read_until(b"CZLD: OK -> HIL4.COM", timeout=180.0)
+            out_b = drv.read_until(b"SEZLD: OK -> HIL4.COM", timeout=180.0)
             out_b += drv.read_until(b"J>", timeout=15.0)
             t_b = time.monotonic() - t_b0
-            if b"CZLD: OK -> HIL4.COM" not in out_b:
-                print(f"[-] Step 3: Native 5-pass CZ80.COM build failed. "
+            if b"SEZLD: OK -> HIL4.COM" not in out_b:
+                print(f"[-] Step 3: Native 5-pass SECZ80.COM build failed. "
                       f"Buffer: {repr(out_b[-450:])}", flush=True)
                 return 1
-            print(f"[+] Step 3: All 5 native passes (CZCPP->CZCC1->CZOPT->"
-                  f"CZAS->CZLD + LIBFLOAT) completed on RC2014 in {t_b:.2f}s.",
+            print(f"[+] Step 3: All 5 native passes (SEZCPP->SEZCC1->SEZOPT->"
+                  f"SEZAS->SEZLD + LIBFLOAT) done on RC2014 in {t_b:.2f}s.",
                   flush=True)
 
             print("[*] Step 4: Executing HIL4.COM on physical RC2014 "
@@ -173,17 +173,17 @@ def main() -> int:
             drv.write(b"HIL4\r")
             out_run = drv.read_until(b"J>", timeout=20.0)
             exp_vals = b"44 1 3 1 005A 1 1.4142 3.1416"
-            if (b"CZ80_PHASE4_RC2014_OK" not in out_run or
+            if (b"SECZ80_PHASE4_RC2014_OK" not in out_run or
                     exp_vals not in out_run):
                 print(f"[-] Step 4: HIL4.COM output mismatch. "
                       f"Buffer: {repr(out_run[-350:])}", flush=True)
                 return 1
             print("[+] Step 4: HIL4.COM executed on physical RC2014 and "
-                  "printed 'CZ80_PHASE4_RC2014_OK' and "
+                  "printed 'SECZ80_PHASE4_RC2014_OK' and "
                   "'44 1 3 1 005A 1 1.4142 3.1416'!", flush=True)
 
         elapsed = time.monotonic() - t0
-        print(f"[+] All CZ80 Phase 4 RC2014 HIL tests PASSED in "
+        print(f"[+] All SECZ80 Phase 4 RC2014 HIL tests PASSED in "
               f"{elapsed:.2f}s!", flush=True)
         return 0
     finally:

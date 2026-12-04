@@ -1,5 +1,5 @@
 /*
- * czld_main.c - Multi-Module Relocating Linker for CZ01/CZAR (CZLD/CZLD.COM)
+ * czld_main.c - Multi-Module Relocating Linker for CZ01/SEZAR (SEZLD/SEZLD.COM)
  * Links .OBJ modules and .LIB archives with dead-code stripping.
  * Outputs CP/M .COM, CP/M 3 / SE.COM .PRL (-prl), and optional .MAP (-m).
  */
@@ -86,7 +86,7 @@ static int gsym_get(const char *name)
     int idx = gsym_find(name);
     if (idx >= 0) return idx;
     if (s_gsym_cnt >= LD_MAX_GSYMS) {
-        cz_con_puts("CZLD: global symbol table full\n");
+        cz_con_puts("SEZLD: global symbol table full\n");
         s_err_cnt++;
         return 0;
     }
@@ -132,7 +132,7 @@ static int read_obj_syms(CzFile *f, unsigned int cnt)
     unsigned int i, j;
     unsigned char sb[CZ_OBJ_SYM_SZ];
     if (cnt > LD_MAX_MSYMS) {
-        cz_con_puts("CZLD: module symbol table too large\n");
+        cz_con_puts("SEZLD: module symbol table too large\n");
         s_err_cnt++;
         return 0;
     }
@@ -156,7 +156,7 @@ static int load_obj_stream(CzFile *f, const CzObjHdr *oh)
 
     if (cbase + oh->code_sz > LD_MAX_CODE ||
         dbase + oh->data_sz > LD_MAX_DATA) {
-        cz_con_puts("CZLD: image buffer overflow\n");
+        cz_con_puts("SEZLD: image buffer overflow\n");
         s_err_cnt++;
         return 0;
     }
@@ -170,7 +170,7 @@ static int load_obj_stream(CzFile *f, const CzObjHdr *oh)
         if (ms->flags == CZ_SYM_GLOBAL) {
             int gi = gsym_get(ms->name);
             if (s_gsyms[gi].defined) {
-                cz_con_puts("CZLD: duplicate symbol: ");
+                cz_con_puts("SEZLD: duplicate symbol: ");
                 cz_con_puts(ms->name);
                 cz_con_putc('\n');
                 s_err_cnt++;
@@ -198,7 +198,7 @@ static int load_obj_stream(CzFile *f, const CzObjHdr *oh)
 
         if (!czf_read(f, rb, CZ_OBJ_REL_SZ)) return 0;
         if (s_rel_cnt >= LD_MAX_RELS) {
-            cz_con_puts("CZLD: reloc table full\n");
+            cz_con_puts("SEZLD: reloc table full\n");
             s_err_cnt++;
             return 0;
         }
@@ -242,7 +242,7 @@ static int load_obj_file(const char *path)
     int ok;
 
     if (!czf_open_r(&f, path)) {
-        cz_con_puts("CZLD: cannot open: ");
+        cz_con_puts("SEZLD: cannot open: ");
         cz_con_puts(path);
         cz_con_putc('\n');
         s_err_cnt++;
@@ -381,7 +381,7 @@ static int resolve_and_patch(void)
     for (i = 0; i < s_gsym_cnt; i++) {
         if (!s_gsyms[i].defined) {
             if (s_gsyms[i].referenced) {
-                cz_con_puts("CZLD: undefined symbol: ");
+                cz_con_puts("SEZLD: undefined symbol: ");
                 cz_con_puts(s_gsyms[i].name);
                 cz_con_putc('\n');
                 s_err_cnt++;
@@ -471,7 +471,7 @@ static int write_image(const char *out_path)
     unsigned int prog_sz = s_code_sz + s_data_sz;
 
     if (!czf_open_w(&f, out_path)) {
-        cz_con_puts("CZLD: cannot create output\n");
+        cz_con_puts("SEZLD: cannot create output\n");
         return 0;
     }
     if (s_emit_prl) {
@@ -528,7 +528,7 @@ static int run_czld(int argc, char **argv)
         }
     }
     if (n_in == 0) {
-        cz_con_puts("Usage: CZLD [-prl] [-m] [-o OUT.COM] "
+        cz_con_puts("Usage: SEZLD [-prl] [-m] [-o OUT.COM] "
                     "M1.OBJ ... [LIBC.LIB]\n");
         return 1;
     }
@@ -557,7 +557,7 @@ static int run_czld(int argc, char **argv)
     if (!resolve_and_patch()) return 1;
     if (!write_image(out_p)) return 1;
 
-    cz_con_puts("CZLD: OK -> ");
+    cz_con_puts("SEZLD: OK -> ");
     cz_con_puts(out_p);
     cz_con_puts(" (");
     cz_con_udec(s_mod_cnt);

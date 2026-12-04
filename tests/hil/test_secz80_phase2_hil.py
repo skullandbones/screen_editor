@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-tests/hil/test_cz80_phase2_hil.py - Live Physical RC2014 HIL Test (Phase 2)
+tests/hil/test_secz80_phase2_hil.py - Live Physical RC2014 HIL Test (Phase 2)
 
 End-to-end 100% native optimizing C pipeline on physical RC2014 hardware:
 1. Cold-boot physical RC2014 via PDU to Drive J:.
-2. Deploy CZCC1.COM, CZOPT.COM, STDIO.H, CPM.H, IO.H, HILP2.C, SE.COM,
+2. Deploy SEZCC1.COM, SEZOPT.COM, STDIO.H, CPM.H, IO.H, HILP2.C, SE.COM,
    PLUGIN.PRL, Z80ASM.PRL, and DYNAMIC PLUGIN.CFG.
-3. Run native CZCC1.COM on physical silicon: CZCC1 HILP2.C HILP20.ASM.
-4. Run native CZOPT.COM on physical silicon: CZOPT HILP20.ASM HILP2.ASM.
+3. Run native SEZCC1.COM on physical silicon: SEZCC1 HILP2.C HILP20.ASM.
+4. Run native SEZOPT.COM on physical silicon: SEZOPT HILP20.ASM HILP2.ASM.
 5. Assemble HILP2.ASM -> HILP2.COM via SE.COM + Z80ASM.PRL (Ctrl+P).
 6. Execute HILP2.COM directly on physical RC2014 silicon and verify exact
    enum/typedef/struct/switch/goto/fnptr/fastcall/32-bit long output.
@@ -75,7 +75,7 @@ HILP2_C = (
     "    v = bdos(BDOS_GETVER, 0);\r\n"
     "    pt.x = 6;\r\n"
     "    pt.y = 7;\r\n"
-    "    puts(\"CZ80 PHASE2 RC2014 OK!\");\r\n"
+    "    puts(\"SECZ80 PHASE2 RC2014 OK!\");\r\n"
     "    print_int(dispatch(OP_ADD, &pt)); putchar(' ');\r\n"
     "    print_int(dispatch(OP_MUL, &pt)); putchar(' ');\r\n"
     "    print_int(leaf_sum(35)); putchar(' ');\r\n"
@@ -92,16 +92,16 @@ def main() -> int:
     skip_deploy = "--skip-deploy" in sys.argv[1:]
     port_a = "tcp://172.19.0.1:7001"
     se_bin = os.path.join(REPO_ROOT, "SE.COM")
-    czcc1_bin = os.path.join(REPO_ROOT, "CZCC1.COM")
-    czopt_bin = os.path.join(REPO_ROOT, "CZOPT.COM")
+    sezcc1_bin = os.path.join(REPO_ROOT, "SEZCC1.COM")
+    sezopt_bin = os.path.join(REPO_ROOT, "SEZOPT.COM")
     plugin_prl = os.path.join(REPO_ROOT, "plugins", "PLUGIN.PRL")
     z80asm_prl = os.path.join(REPO_ROOT, "plugins", "Z80ASM.PRL")
-    inc_dir = os.path.join(REPO_ROOT, "tools", "cz80", "include")
+    inc_dir = os.path.join(REPO_ROOT, "tools", "secz80", "include")
     stdio_h = os.path.join(inc_dir, "stdio.h")
     cpm_h = os.path.join(inc_dir, "cpm.h")
     io_h = os.path.join(inc_dir, "io.h")
 
-    for p in (se_bin, czcc1_bin, czopt_bin, plugin_prl, z80asm_prl,
+    for p in (se_bin, sezcc1_bin, sezopt_bin, plugin_prl, z80asm_prl,
               stdio_h, cpm_h, io_h):
         if not os.path.isfile(p):
             print(f"[-] Step 1: Missing binary/header: {p}", flush=True)
@@ -120,7 +120,7 @@ def main() -> int:
         print("[+] Step 1: Physical RC2014 booted cleanly to Drive J:.",
               flush=True)
 
-        with tempfile.TemporaryDirectory(prefix="hil_cz80_p2_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="hil_secz80_p2_") as tmp:
             if skip_deploy:
                 print("[+] Step 2: Skipping XMODEM deploy (--skip-deploy).",
                       flush=True)
@@ -149,10 +149,10 @@ def main() -> int:
                                  .encode("ascii"))
                     hdr_paths.append(dst_h)
 
-                print("[*] Step 2: Deploying CZCC1.COM, CZOPT.COM, headers, "
+                print("[*] Step 2: Deploying SEZCC1.COM, SEZOPT.COM, headers, "
                       "HILP2.C, SE.COM, and Z80ASM.PRL to J:...", flush=True)
                 xm = XModemDeployer(drv, target_drive="J:", xm_drive="A:")
-                deploy_list = [czcc1_bin, czopt_bin, se_bin, plugin_prl,
+                deploy_list = [sezcc1_bin, sezopt_bin, se_bin, plugin_prl,
                                z80asm_prl, cfg_path, hilp2_path] + hdr_paths
                 for fpath in deploy_list:
                     if not xm.send_file(fpath, erase=True):
@@ -167,32 +167,32 @@ def main() -> int:
                 drv.read_until(b"J>", timeout=5.0)
                 drv.drain(0.1)
 
-            print("[*] Step 3: Running native CZCC1.COM on physical RC2014 "
+            print("[*] Step 3: Running native SEZCC1.COM on physical RC2014 "
                   "(HILP2.C -> HILP20.ASM)...", flush=True)
             t_cc0 = time.monotonic()
             drv.reset_buffers()
-            drv.write(b"CZCC1 HILP2.C HILP20.ASM\r")
+            drv.write(b"SEZCC1 HILP2.C HILP20.ASM\r")
             out_cc = drv.read_until(b"J>", timeout=45.0)
             t_cc = time.monotonic() - t_cc0
-            if b"CZCC1: OK" not in out_cc:
-                print(f"[-] Step 3: Native CZCC1.COM failed on RC2014. "
+            if b"SEZCC1: OK" not in out_cc:
+                print(f"[-] Step 3: Native SEZCC1.COM failed on RC2014. "
                       f"Buffer: {repr(out_cc[-300:])}", flush=True)
                 return 1
-            print(f"[+] Step 3: Native CZCC1.COM compiled HILP2.C -> "
+            print(f"[+] Step 3: Native SEZCC1.COM compiled HILP2.C -> "
                   f"HILP20.ASM on RC2014 in {t_cc:.2f}s.", flush=True)
 
-            print("[*] Step 4: Running native CZOPT.COM on physical RC2014 "
+            print("[*] Step 4: Running native SEZOPT.COM on physical RC2014 "
                   "(HILP20.ASM -> HILP2.ASM)...", flush=True)
             t_opt0 = time.monotonic()
             drv.reset_buffers()
-            drv.write(b"CZOPT HILP20.ASM HILP2.ASM\r")
+            drv.write(b"SEZOPT HILP20.ASM HILP2.ASM\r")
             out_opt = drv.read_until(b"J>", timeout=45.0)
             t_opt = time.monotonic() - t_opt0
-            if b"CZOPT: OK" not in out_opt:
-                print(f"[-] Step 4: Native CZOPT.COM failed on RC2014. "
+            if b"SEZOPT: OK" not in out_opt:
+                print(f"[-] Step 4: Native SEZOPT.COM failed on RC2014. "
                       f"Buffer: {repr(out_opt[-300:])}", flush=True)
                 return 1
-            print(f"[+] Step 4: Native CZOPT.COM optimized HILP20.ASM -> "
+            print(f"[+] Step 4: Native SEZOPT.COM optimized HILP20.ASM -> "
                   f"HILP2.ASM on RC2014 in {t_opt:.2f}s.", flush=True)
 
             print("[*] Step 5: Assembling HILP2.ASM -> HILP2.COM on RC2014 "
@@ -244,17 +244,17 @@ def main() -> int:
             drv.write(b"HILP2\r")
             out_run = drv.read_until(b"J>", timeout=15.0)
             exp_vals = b"13 42 42 65535 30000000 0022"
-            if (b"CZ80 PHASE2 RC2014 OK!" not in out_run or
+            if (b"SECZ80 PHASE2 RC2014 OK!" not in out_run or
                     exp_vals not in out_run):
                 print(f"[-] Step 6: HILP2.COM output mismatch. "
                       f"Buffer: {repr(out_run[-350:])}", flush=True)
                 return 1
             print("[+] Step 6: HILP2.COM executed on physical RC2014 and "
-                  "printed 'CZ80 PHASE2 RC2014 OK!' and "
+                  "printed 'SECZ80 PHASE2 RC2014 OK!' and "
                   "'13 42 42 65535 30000000 0022'!", flush=True)
 
         elapsed = time.monotonic() - t0
-        print(f"[+] All CZ80 Phase 2 RC2014 HIL tests PASSED in "
+        print(f"[+] All SECZ80 Phase 2 RC2014 HIL tests PASSED in "
               f"{elapsed:.2f}s!", flush=True)
         return 0
     finally:

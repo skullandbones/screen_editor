@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """
-tests/test_cz80_phase2.py - CZ80 Phase 2 Differential, CZOPT & Native Suite
+tests/test_secz80_phase2.py - SECZ80 Phase 2 Differential, SEZOPT & Native Suite
 
 Validates all Phase 2 features (50+ new cases; 82+ combined with Phase 1):
 1. T_AGG.C  : enum, typedef, struct, union, nested structs, struct arrays,
               '.' and '->', pointer scaling by sizeof(struct), sizeof.
 2. T_FLOW.C : switch/case/default/fall-through/nested-in-loop, goto/labels,
               function pointers (local, global, param, struct field, nested),
-              __fastcall, __naked, leaf-function IX omission via CZOPT.
+              __fastcall, __naked, leaf-function IX omission via SEZOPT.
 3. T_LONG.C : 32-bit long / unsigned long arithmetic, signed & unsigned
               div/mod, mixed 16/32-bit promotions, shifts across word boundary,
               bitwise, comparisons, ++/--, compound ops, truthiness of high16.
-4. -O0 vs -O1: Compiles every suite with -O0 and -O1 (czopt), asserts 100%
+4. -O0 vs -O1: Compiles every suite with -O0 and -O1 (sezopt), asserts 100%
               identical stdout vs host gcc, and reports byte-size reduction.
-5. Native CP/M pipeline: Runs CZCC1.COM -> CZOPT.COM inside RomWBW CP/M and
-              verifies 100% byte-for-byte identity against host czcc1 + czopt.
+5. Native CP/M pipeline: Runs SEZCC1.COM -> SEZOPT.COM inside RomWBW CP/M and
+              verifies 100% byte-for-byte identity against host sezcc1 + sezopt.
 """
 
 import os
@@ -204,7 +204,7 @@ int sw_test(int k)
 
 int __naked naked_magic(void)
 {
-#ifdef __CZ80__
+#ifdef __SECZ80__
 #asm
         LD      HL, 1357H
         RET
@@ -455,7 +455,7 @@ def run_host_gcc(c_code, tmpdir, name):
     return res.stdout.replace("\r\n", "\n")
 
 
-def compile_cz80(czcc1, czopt, z80asm, inc_dir, c_code, tmpdir, name,
+def compile_cz80(sezcc1, sezopt, z80asm, inc_dir, c_code, tmpdir, name,
                  opt=False, z180=False):
     c_path = os.path.join(tmpdir, f"{name}.c")
     asm0_path = os.path.join(tmpdir, f"{name}0.asm")
@@ -463,19 +463,19 @@ def compile_cz80(czcc1, czopt, z80asm, inc_dir, c_code, tmpdir, name,
     com_path = os.path.join(tmpdir, f"{name}.COM")
     with open(c_path, "w") as fp:
         fp.write(c_code)
-    cmd = [czcc1, "-I", inc_dir, "-o", asm0_path]
+    cmd = [sezcc1, "-I", inc_dir, "-o", asm0_path]
     if z180:
         cmd.append("-mz180")
     cmd.append(c_path)
     r1 = subprocess.run(cmd, capture_output=True, text=True)
     if r1.returncode != 0:
-        raise RuntimeError(f"czcc1 failed on {name}: {r1.stdout} {r1.stderr}")
+        raise RuntimeError(f"sezcc1 failed on {name}: {r1.stdout} {r1.stderr}")
     if opt:
-        r_opt = subprocess.run([czopt, asm0_path, asm_path],
+        r_opt = subprocess.run([sezopt, asm0_path, asm_path],
                                capture_output=True, text=True)
         if r_opt.returncode != 0:
             raise RuntimeError(
-                f"czopt failed on {name}: {r_opt.stdout} {r_opt.stderr}"
+                f"sezopt failed on {name}: {r_opt.stdout} {r_opt.stderr}"
             )
     else:
         asm_path = asm0_path
@@ -509,19 +509,19 @@ def extract_cpm_cmd_output(raw, cmd_name):
 
 def main():
     t0 = time.time()
-    czcc1 = os.path.join(REPO_ROOT, "czcc1")
-    czopt = os.path.join(REPO_ROOT, "czopt")
-    czcc1_com = os.path.join(REPO_ROOT, "CZCC1.COM")
-    czopt_com = os.path.join(REPO_ROOT, "CZOPT.COM")
-    inc_dir = os.path.join(REPO_ROOT, "tools", "cz80", "include")
+    sezcc1 = os.path.join(REPO_ROOT, "sezcc1")
+    sezopt = os.path.join(REPO_ROOT, "sezopt")
+    sezcc1_com = os.path.join(REPO_ROOT, "SEZCC1.COM")
+    sezopt_com = os.path.join(REPO_ROOT, "SEZOPT.COM")
+    inc_dir = os.path.join(REPO_ROOT, "tools", "secz80", "include")
     z80asm = find_z80asm(REPO_ROOT)
     emu, rom, golden_img, cpmcp, cpmrm = find_tools()
 
     print("[*] Step 1: Verifying Phase 2 binaries and RomWBW tools...",
           flush=True)
     for label, path in (
-        ("czcc1", czcc1), ("czopt", czopt), ("CZCC1.COM", czcc1_com),
-        ("CZOPT.COM", czopt_com), ("z80asm", z80asm), ("emu", emu),
+        ("sezcc1", sezcc1), ("sezopt", sezopt), ("SEZCC1.COM", sezcc1_com),
+        ("SEZOPT.COM", sezopt_com), ("z80asm", z80asm), ("emu", emu),
         ("rom", rom), ("golden_img", golden_img),
     ):
         if not path or not os.path.isfile(path):
@@ -553,9 +553,9 @@ def main():
         try:
             for name, code in suites:
                 expected[name] = run_host_gcc(code, tmp, name)
-                _, cp0 = compile_cz80(czcc1, czopt, z80asm, inc_dir, code,
+                _, cp0 = compile_cz80(sezcc1, sezopt, z80asm, inc_dir, code,
                                       tmp, f"{name}0", opt=False)
-                ap1, cp1 = compile_cz80(czcc1, czopt, z80asm, inc_dir, code,
+                ap1, cp1 = compile_cz80(sezcc1, sezopt, z80asm, inc_dir, code,
                                         tmp, f"{name}1", opt=True)
                 com_paths[f"{name}0"] = cp0
                 com_paths[f"{name}1"] = cp1
@@ -568,33 +568,33 @@ def main():
             print(f"[-] Step 2: Compilation failed: {exc}", flush=True)
             return 1
 
-        # Verify CZOPT optimizations (leaf IX omission & JR shortening)
+        # Verify SEZOPT optimizations (leaf IX omission & JR shortening)
         with open(asm_opt_paths["TBENCH"], "r") as fp:
             bench_asm = fp.read()
         if "\tJR\t" not in bench_asm:
-            print("[-] Step 2: CZOPT did not shorten local JP -> JR.",
+            print("[-] Step 2: SEZOPT did not shorten local JP -> JR.",
                   flush=True)
             return 1
         leaf_idx = bench_asm.find("_leaf_const:")
         comp_idx = bench_asm.find("_compute:")
         if leaf_idx < 0 or "PUSH\tIX" in bench_asm[leaf_idx:comp_idx]:
-            print("[-] Step 2: CZOPT failed leaf-function IX omission.",
+            print("[-] Step 2: SEZOPT failed leaf-function IX omission.",
                   flush=True)
             return 1
-        print("[+] Step 2: All -O0/-O1 suites compiled; CZOPT code-size "
+        print("[+] Step 2: All -O0/-O1 suites compiled; SEZOPT code-size "
               "reductions:", flush=True)
         for name, sz0, sz1, pct in size_report:
             print(f"    {name:6s}: -O0={sz0:4d} B -> -O1={sz1:4d} B "
                   f"(-{sz0 - sz1:3d} B / -{pct:.1f}%)", flush=True)
 
-        print("[*] Step 3: Injecting CZCC1.COM, CZOPT.COM, and test .COMs "
+        print("[*] Step 3: Injecting SEZCC1.COM, SEZOPT.COM, and test .COMs "
               "onto workspace disk...", flush=True)
         bench_c_path = os.path.join(tmp, "TBENCH.C")
         with open(bench_c_path, "wb") as fp:
             fp.write(T_BENCH_C.replace("\n", "\r\n").encode("ascii"))
         inject_list = [
-            (czcc1_com, "CZCC1.COM"),
-            (czopt_com, "CZOPT.COM"),
+            (sezcc1_com, "SEZCC1.COM"),
+            (sezopt_com, "SEZOPT.COM"),
             (bench_c_path, "TBENCH.C"),
             (os.path.join(inc_dir, "stdio.h"), "STDIO.H"),
             (os.path.join(inc_dir, "cpm.h"), "CPM.H"),
@@ -656,21 +656,21 @@ def main():
             print("[+] Step 4: All 8 Phase 2 binaries (-O0 & -O1, 50+ cases) "
                   "matched host gcc 100%!", flush=True)
 
-            print("[*] Step 5: Running native CZCC1.COM -> CZOPT.COM inside "
+            print("[*] Step 5: Running native SEZCC1.COM -> SEZOPT.COM inside "
                   "RomWBW CP/M...", flush=True)
-            os.write(master, b"CZCC1 TBENCH.C TB0.ASM\r")
+            os.write(master, b"SEZCC1 TBENCH.C TB0.ASM\r")
             r_cc = read_until(master, b"C>", timeout=30.0)
-            if b"CZCC1: OK" not in r_cc:
-                print(f"[-] Step 5: Native CZCC1.COM failed. "
+            if b"SEZCC1: OK" not in r_cc:
+                print(f"[-] Step 5: Native SEZCC1.COM failed. "
                       f"Buffer: {repr(r_cc[-300:])}", flush=True)
                 return 1
-            os.write(master, b"CZOPT TB0.ASM TB1.ASM\r")
+            os.write(master, b"SEZOPT TB0.ASM TB1.ASM\r")
             r_op = read_until(master, b"C>", timeout=30.0)
-            if b"CZOPT: OK" not in r_op:
-                print(f"[-] Step 5: Native CZOPT.COM failed. "
+            if b"SEZOPT: OK" not in r_op:
+                print(f"[-] Step 5: Native SEZOPT.COM failed. "
                       f"Buffer: {repr(r_op[-300:])}", flush=True)
                 return 1
-            print("[+] Step 5: Native CZCC1.COM + CZOPT.COM ran cleanly on "
+            print("[+] Step 5: Native SEZCC1.COM + SEZOPT.COM ran cleanly on "
                   "Z80 CP/M (CCP preserved).", flush=True)
         finally:
             proc.terminate()
@@ -680,7 +680,7 @@ def main():
                 proc.kill()
             os.close(master)
 
-        print("[*] Step 6: Verifying native CZCC1.COM + CZOPT.COM output "
+        print("[*] Step 6: Verifying native SEZCC1.COM + SEZOPT.COM output "
               "byte-for-byte vs host...", flush=True)
         nat_asm = os.path.join(tmp, "TB1_NAT.ASM")
         subprocess.run(
@@ -698,12 +698,12 @@ def main():
                   f"nat={len(nat_txt)} host={len(host_txt)} "
                   f"Buffer: {repr(nat_txt[:200])}", flush=True)
             return 1
-        print(f"[+] Step 6: Native CZCC1.COM + CZOPT.COM output "
+        print(f"[+] Step 6: Native SEZCC1.COM + SEZOPT.COM output "
               f"({len(nat_txt)} B) matched host 100% byte-for-byte!",
               flush=True)
 
     elapsed = time.time() - t0
-    print(f"[+] All CZ80 Phase 2 tests PASSED in {elapsed:.2f}s!", flush=True)
+    print(f"[+] All SECZ80 Phase 2 tests PASSED in {elapsed:.2f}s!", flush=True)
     return 0
 
 

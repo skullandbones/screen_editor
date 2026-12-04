@@ -1,6 +1,6 @@
 /*
- * czcc1_main.c - Entry point & CLI driver for CZCC1 (Phase 2)
- * Usage: CZCC1 [-mz80|-mz180] [-t] [-I dir] input.c [output.asm]
+ * czcc1_main.c - Entry point & CLI driver for SEZCC1 (Phase 2)
+ * Usage: SEZCC1 [-mz80|-mz180] [-t] [-I dir] input.c [output.asm]
  */
 
 #include "cz80_defs.h"
@@ -58,12 +58,12 @@ static int run_compiler(const char *in_path, const char *out_path)
     g_typedef_count = 0;
 
     if (!io_open_in(in_path)) {
-        io_info("CZCC1: cannot open input file\n");
+        io_info("SEZCC1: cannot open input file\n");
         return 1;
     }
     if (!io_open_out(out_path)) {
         io_close_in();
-        io_info("CZCC1: cannot create output file\n");
+        io_info("SEZCC1: cannot create output file\n");
         return 1;
     }
 
@@ -77,10 +77,10 @@ static int run_compiler(const char *in_path, const char *out_path)
     io_close_out();
 
     if (g_err_count > 0) {
-        io_info("CZCC1: compilation failed.\n");
+        io_info("SEZCC1: compilation failed.\n");
         return 1;
     }
-    io_info("CZCC1: OK -> ");
+    io_info("SEZCC1: OK -> ");
     io_info(out_path);
     io_info("\n");
     return 0;
@@ -127,7 +127,7 @@ int main(void)
     g_inc_dir[0] = 0;
     argc = parse_cpm_cmdline();
     if (argc == 0) {
-        io_info("Usage: CZCC1 [-Z180] [-T] [-I DRV:] FILE.C [OUT.ASM]\n");
+        io_info("Usage: SEZCC1 [-Z180] [-T] [-I DRV:] FILE.C [OUT.ASM]\n");
         return 1;
     }
     for (i = 0; i < argc; i++) {
@@ -152,7 +152,7 @@ int main(void)
         }
     }
     if (!in_path) {
-        io_info("CZCC1: missing input file\n");
+        io_info("SEZCC1: missing input file\n");
         return 1;
     }
     if (!out_path) {
@@ -196,7 +196,7 @@ int main(int argc, char **argv)
         }
     }
     if (!in_path) {
-        io_info("Usage: czcc1 [-mz80|-mz180] [-t] [-I dir] "
+        io_info("Usage: sezcc1 [-mz80|-mz180] [-t] [-I dir] "
                 "[-o out.asm] in.c\n");
         return 1;
     }

@@ -1,8 +1,8 @@
 /*
- * czcpp_main.c - Full C89 Preprocessor (czcpp host / CZCPP.COM CP/M)
+ * czcpp_main.c - Full C89 Preprocessor (sezcpp host / SEZCPP.COM CP/M)
  * Supports #include (4 deep), object & function-like #define, # stringize,
  * ## token pasting, #undef, #if/#elif/#else/#endif with defined() & full
- * C89 integer expressions, -D/-I/-mz180, __LINE__/__FILE__/__CZ80__.
+ * C89 integer expressions, -D/-I/-mz180, __LINE__/__FILE__/__SECZ80__.
  */
 
 #include "cz80_obj.h"
@@ -74,7 +74,7 @@ static int is_active(void)
 static void cpp_err(const char *msg)
 {
     s_err_cnt++;
-    cz_con_puts("CZCPP L");
+    cz_con_puts("SEZCPP L");
     if (s_in_sp >= 0) cz_con_udec(s_in[s_in_sp].line_no);
     else cz_con_udec(0);
     cz_con_puts(": ");
@@ -960,7 +960,7 @@ static void add_cli_define(const char *spec)
     if (name[0]) mac_define(name, -1, 0, 0, val);
 }
 
-static int run_czcpp(int argc, char **argv)
+static int run_sezcpp(int argc, char **argv)
 {
     const char *in_p = 0, *out_p = 0;
     int z180 = 0, i;
@@ -970,7 +970,7 @@ static int run_czcpp(int argc, char **argv)
     s_if_sp = 0; s_in_block_cmt = 0; s_err_cnt = 0;
     s_inc_dir[0] = 0;
 
-    mac_define("__CZ80__", -1, 0, 0, "1");
+    mac_define("__SECZ80__", -1, 0, 0, "1");
     mac_define("__CPM__", -1, 0, 0, "1");
 
     for (i = 0; i < argc; i++) {
@@ -997,16 +997,16 @@ static int run_czcpp(int argc, char **argv)
     mac_define(z180 ? "__Z180__" : "__Z80__", -1, 0, 0, "1");
 
     if (!in_p || !out_p) {
-        cz_con_puts("Usage: CZCPP [-I dir] [-D S[=V]] [-Z180] IN.C OUT.I\n");
+        cz_con_puts("Usage: SEZCPP [-I dir] [-D S[=V]] [-Z180] IN.C OUT.I\n");
         return 1;
     }
     if (!push_file(in_p)) {
-        cz_con_puts("CZCPP: cannot open input\n");
+        cz_con_puts("SEZCPP: cannot open input\n");
         return 1;
     }
     if (!czf_open_w(&s_out, out_p)) {
         czf_close(&s_in[0].f, 0);
-        cz_con_puts("CZCPP: cannot create output\n");
+        cz_con_puts("SEZCPP: cannot create output\n");
         return 1;
     }
 
@@ -1028,10 +1028,10 @@ static int run_czcpp(int argc, char **argv)
     czf_close(&s_out, 0x1A);
 
     if (s_err_cnt > 0) {
-        cz_con_puts("CZCPP: preprocessing failed.\n");
+        cz_con_puts("SEZCPP: preprocessing failed.\n");
         return 1;
     }
-    cz_con_puts("CZCPP: OK -> ");
+    cz_con_puts("SEZCPP: OK -> ");
     cz_con_puts(out_p);
     cz_con_putc('\n');
     return 0;
@@ -1043,11 +1043,11 @@ static char *s_av[16];
 int main(void)
 {
     int ac = cz_cpm_cmdline(s_cmd, s_av, 16);
-    return run_czcpp(ac, s_av);
+    return run_sezcpp(ac, s_av);
 }
 #else
 int main(int argc, char **argv)
 {
-    return run_czcpp(argc - 1, argv + 1);
+    return run_sezcpp(argc - 1, argv + 1);
 }
 #endif

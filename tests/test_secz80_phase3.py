@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-tests/test_cz80_phase3.py - CZ80 Phase 3 Multi-File, Linker, LIBC & Driver
+tests/test_secz80_phase3.py - SECZ80 Phase 3 Multi-File, Linker, LIBC & Driver
 
 Validates all Phase 3 deliverables end-to-end:
 1. Multi-file C project (3 TUs + shared header + static isolation + extern
    globals + BSS zero-init + <string.h>/<stdlib.h>/<cpm.h> from LIBC.LIB)
-   built via host czcc driver at both -O0 and -O1 vs host gcc ground truth.
+   built via host secz80 driver at both -O0 and -O1 vs host gcc ground truth.
 2. Dead-code stripping: minimal puts() binary links ONLY needed LIBC modules.
 3. CP/M 3 / SE.COM .PRL output (-prl) + .MAP symbol map (-m) verification,
    including 256-byte Digital Research header and relocation bitmap checks.
-4. Native CP/M CZAR.COM archive inspection (CZAR T LIBC.LIB) on RomWBW.
-5. 100% Native CP/M multi-file build orchestrated by CZ80.COM via A:$$$.SUB
-   (CZCC1.COM -> CZOPT.COM -> CZAS.COM -> CZLD.COM + CRT0.OBJ + LIBC.LIB)
+4. Native CP/M SEZAR.COM archive inspection (SEZAR T LIBC.LIB) on RomWBW.
+5. 100% Native CP/M multi-file build orchestrated by SECZ80.COM via A:$$$.SUB
+   (SEZCC1.COM -> SEZOPT.COM -> SEZAS.COM -> SEZLD.COM + CRT0.OBJ + LIBC.LIB)
    running inside RomWBW CP/M, verifying output AND 100% byte-for-byte
    identity against host-built MULTI1.COM!
 """
@@ -107,7 +107,7 @@ int str_suite(void)
     char cpy[24];
     int s = 0;
 
-    strcpy(buf, "CZ80-Z80");
+    strcpy(buf, "SECZ80-Z80");
     s += (int)strlen(buf);
     memcpy(cpy, buf, 9);
     if (strcmp(buf, cpy) == 0) s += 100;
@@ -141,7 +141,7 @@ int main(void)
     v1.x = 3; v1.y = 4;
     v2.x = 2; v2.y = -1;
 
-    puts("CZ80 PHASE3 MULTI");
+    puts("SECZ80 PHASE3 MULTI");
     print_int(bss_ok); putchar(' ');
     print_int(g_scale); putchar(' ');
     print_int(vec_dot(&v1, &v2)); putchar(' ');
@@ -203,16 +203,16 @@ def main() -> int:
     t0 = time.monotonic()
     print("[*] Step 1: Verifying Phase 3 binaries, LIBC.LIB, and RomWBW...",
           flush=True)
-    czcc = os.path.join(REPO_ROOT, "czcc")
-    czld = os.path.join(REPO_ROOT, "czld")
-    czar = os.path.join(REPO_ROOT, "czar")
-    inc_dir = os.path.join(REPO_ROOT, "tools", "cz80", "include")
-    lib_dir = os.path.join(REPO_ROOT, "tools", "cz80", "lib")
+    secz80 = os.path.join(REPO_ROOT, "sezcc")
+    sezld = os.path.join(REPO_ROOT, "sezld")
+    sezar = os.path.join(REPO_ROOT, "sezar")
+    inc_dir = os.path.join(REPO_ROOT, "tools", "secz80", "include")
+    lib_dir = os.path.join(REPO_ROOT, "tools", "secz80", "lib")
     crt0_obj = os.path.join(lib_dir, "CRT0.OBJ")
     libc_lib = os.path.join(lib_dir, "LIBC.LIB")
     cpm_bins = [os.path.join(REPO_ROOT, b) for b in (
-        "CZ80.COM", "CZCC1.COM", "CZOPT.COM", "CZAS.COM",
-        "CZLD.COM", "CZAR.COM"
+        "SECZ80.COM", "SEZCC1.COM", "SEZOPT.COM", "SEZAS.COM",
+        "SEZLD.COM", "SEZAR.COM"
     )]
 
     emu = os.path.abspath(os.path.join(
@@ -240,7 +240,8 @@ def main() -> int:
         subprocess.run(["cp", "--sparse=always", golden, img], check=True)
         os.chmod(img, 0o644)
 
-    for p in [czcc, czld, czar, crt0_obj, libc_lib, emu, rom, cpmcp] + cpm_bins:
+    req = [secz80, sezld, sezar, crt0_obj, libc_lib, emu, rom, cpmcp]
+    for p in req + cpm_bins:
         if not os.path.isfile(p):
             print(f"[-] Step 1: Missing required file: {p}", flush=True)
             return 1
@@ -290,11 +291,13 @@ def main() -> int:
         tiny_com = os.path.join(tmp, "TINY.COM")
 
         for cmd_args in (
-            [czcc, "-O0", "-I", inc_dir, "-L", lib_dir, "-o", multi0] + m_srcs,
-            [czcc, "-O1", "-I", inc_dir, "-L", lib_dir, "-o", multi1] + m_srcs,
-            [czcc, "-O1", "-prl", "-m", "-I", inc_dir, "-L", lib_dir,
+            [secz80, "-O0", "-I", inc_dir, "-L", lib_dir,
+             "-o", multi0] + m_srcs,
+            [secz80, "-O1", "-I", inc_dir, "-L", lib_dir,
+             "-o", multi1] + m_srcs,
+            [secz80, "-O1", "-prl", "-m", "-I", inc_dir, "-L", lib_dir,
              "-o", multip] + m_srcs,
-            [czcc, "-O1", "-I", inc_dir, "-L", lib_dir, "-o", tiny_com,
+            [secz80, "-O1", "-I", inc_dir, "-L", lib_dir, "-o", tiny_com,
              os.path.join(tmp, "TINY.C")],
         ):
             r = subprocess.run(cmd_args, capture_output=True, text=True)
@@ -385,8 +388,8 @@ def main() -> int:
         print("[+] Step 4: Workspace CP/M disk prepared on Drive C:.",
               flush=True)
 
-        print("[*] Step 5: Running MULTI0/MULTI1/TINY, CZAR.COM, and native "
-              "CZ80.COM multi-file build on RomWBW...", flush=True)
+        print("[*] Step 5: Running MULTI0/MULTI1/TINY, SEZAR.COM, and native "
+              "SECZ80.COM multi-file build on RomWBW...", flush=True)
         master, slave = pty.openpty()
         tty.setraw(slave)
         proc = subprocess.Popen(
@@ -419,25 +422,25 @@ def main() -> int:
                           f"  Buffer  : {repr(raw[-300:])}", flush=True)
                     return 1
 
-            # Verify native CZAR.COM archive listing
-            os.write(master, b"CZAR T LIBC.LIB\r")
+            # Verify native SEZAR.COM archive listing
+            os.write(master, b"SEZAR T LIBC.LIB\r")
             out_ar = read_until(master, b"C>", timeout=20.0)
             if b"STR_LEN.OBJ" not in out_ar or b"MEM_CPY.OBJ" not in out_ar:
-                print(f"[-] Step 5: Native CZAR T LIBC.LIB failed. "
+                print(f"[-] Step 5: Native SEZAR T LIBC.LIB failed. "
                       f"Buffer: {repr(out_ar[-300:])}", flush=True)
                 return 1
 
-            # Run 100% native 3-file build via CZ80.COM (uses A: RAM disk!)
+            # Run 100% native 3-file build via SECZ80.COM (uses A: RAM disk!)
             drv_cmd = (
-                b"CZ80 -O1 -T A: -M -O NAT3.COM "
+                b"SECZ80 -O1 -T A: -M -O NAT3.COM "
                 b"MAINMOD.C MATHMOD.C STRMOD.C\r"
             )
             os.write(master, drv_cmd)
-            out_drv = read_until(master, b"CZLD: OK -> NAT3.COM",
+            out_drv = read_until(master, b"SEZLD: OK -> NAT3.COM",
                                  timeout=420.0)
             out_drv += read_until(master, b"C>", timeout=20.0)
-            if b"CZLD: OK -> NAT3.COM" not in out_drv:
-                print(f"[-] Step 5: Native CZ80.COM pipeline failed. "
+            if b"SEZLD: OK -> NAT3.COM" not in out_drv:
+                print(f"[-] Step 5: Native SECZ80.COM pipeline failed. "
                       f"Buffer: {repr(out_drv[-500:])}", flush=True)
                 return 1
 
@@ -451,8 +454,8 @@ def main() -> int:
                       f"  Got     : {repr(got_nat)}\n"
                       f"  Buffer  : {repr(raw_nat[-300:])}", flush=True)
                 return 1
-            print("[+] Step 5: MULTI0, MULTI1, TINY, CZAR.COM, and 100% "
-                  "native CZ80.COM 3-file build (NAT3.COM) all PASSED!",
+            print("[+] Step 5: MULTI0, MULTI1, TINY, SEZAR.COM, and 100% "
+                  "native SECZ80.COM 3-file build (NAT3.COM) all PASSED!",
                   flush=True)
         finally:
             proc.terminate()
@@ -479,7 +482,7 @@ def main() -> int:
               f"MULTI1.COM 100% byte-for-byte!", flush=True)
 
     elapsed = time.monotonic() - t0
-    print(f"[+] All CZ80 Phase 3 tests PASSED in {elapsed:.2f}s!", flush=True)
+    print(f"[+] All SECZ80 Phase 3 tests PASSED in {elapsed:.2f}s!", flush=True)
     return 0
 
 

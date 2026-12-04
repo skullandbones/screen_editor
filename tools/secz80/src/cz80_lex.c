@@ -1,5 +1,5 @@
 /*
- * cz80_lex.c - Lexer & Mini-Preprocessor for CZCC1 (Phase 2)
+ * cz80_lex.c - Lexer & Mini-Preprocessor for SEZCC1 (Phase 2)
  * Supports #define, #undef, #ifdef/#ifndef/#else/#endif, #include, #asm,
  * 32-bit integer literals, Phase 2 C89 keywords, and 1-token unget.
  */
@@ -421,7 +421,7 @@ void lex_init(void)
     s_skipping = 0;
     s_at_bol = 1;
     s_cur_ch = io_getc();
-    macro_define("__CZ80__", "1");
+    macro_define("__SECZ80__", "1");
     if (g_cpu_z180) {
         macro_define("__Z180__", "1");
     } else {

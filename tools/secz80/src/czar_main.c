@@ -1,9 +1,9 @@
 /*
- * czar_main.c - CZAR Library Archiver for CZ01 Object Modules
- * Usage: CZAR r LIB.LIB m1.obj m2.obj ...
- *        CZAR t LIB.LIB
- *        CZAR x LIB.LIB
- * Dual-target: Linux host (czar) and native CP/M-80 (CZAR.COM).
+ * czar_main.c - SEZAR Library Archiver for CZ01 Object Modules
+ * Usage: SEZAR r LIB.LIB m1.obj m2.obj ...
+ *        SEZAR t LIB.LIB
+ *        SEZAR x LIB.LIB
+ * Dual-target: Linux host (sezar) and native CP/M-80 (SEZAR.COM).
  */
 
 #include "cz80_obj.h"
@@ -77,11 +77,11 @@ static int cmd_create(const char *lib_path, int nmods, char **mods)
     int i;
 
     if (nmods <= 0) {
-        cz_con_puts("CZAR: no input modules\n");
+        cz_con_puts("SEZAR: no input modules\n");
         return 1;
     }
     if (!czf_open_w(&out, lib_path)) {
-        cz_con_puts("CZAR: cannot create archive\n");
+        cz_con_puts("SEZAR: cannot create archive\n");
         return 1;
     }
     czf_putc(&out, CZ_AR_MAGIC0);
@@ -99,7 +99,7 @@ static int cmd_create(const char *lib_path, int nmods, char **mods)
         unsigned int j;
 
         if (sz == 0) {
-            cz_con_puts("CZAR: invalid CZ01 object: ");
+            cz_con_puts("SEZAR: invalid CZ01 object: ");
             cz_con_puts(mods[i]);
             cz_con_putc('\n');
             czf_close(&out, 0);
@@ -125,7 +125,7 @@ static int cmd_create(const char *lib_path, int nmods, char **mods)
     }
 
     czf_close(&out, 0);
-    cz_con_puts("CZAR: OK -> ");
+    cz_con_puts("SEZAR: OK -> ");
     cz_con_puts(lib_path);
     cz_con_puts(" (");
     cz_con_udec((unsigned int)nmods);
@@ -140,13 +140,13 @@ static int cmd_list_or_extract(const char *lib_path, int do_extract)
     unsigned int mod_cnt, i;
 
     if (!czf_open_r(&in, lib_path)) {
-        cz_con_puts("CZAR: cannot open archive\n");
+        cz_con_puts("SEZAR: cannot open archive\n");
         return 1;
     }
     if (!czf_read(&in, hdr, CZ_AR_HDR_SZ) ||
         hdr[0] != CZ_AR_MAGIC0 || hdr[1] != CZ_AR_MAGIC1 ||
         hdr[2] != CZ_AR_MAGIC2 || hdr[3] != CZ_AR_MAGIC3) {
-        cz_con_puts("CZAR: bad CZAR magic\n");
+        cz_con_puts("SEZAR: bad archive magic\n");
         czf_close(&in, 0);
         return 1;
     }
@@ -163,7 +163,7 @@ static int cmd_list_or_extract(const char *lib_path, int do_extract)
 
         if (do_extract) {
             if (!czf_open_w(&out, name)) {
-                cz_con_puts("CZAR: extract open failed\n");
+                cz_con_puts("SEZAR: extract open failed\n");
                 czf_close(&in, 0);
                 return 1;
             }
@@ -188,7 +188,7 @@ static int run_czar(int argc, char **argv)
 {
     char op;
     if (argc < 2) {
-        cz_con_puts("Usage: CZAR r|t|x LIB.LIB [MOD1.OBJ ...]\n");
+        cz_con_puts("Usage: SEZAR r|t|x LIB.LIB [MOD1.OBJ ...]\n");
         return 1;
     }
     op = cz_b_toupper(argv[0][0]);
@@ -197,7 +197,7 @@ static int run_czar(int argc, char **argv)
     }
     if (op == 'T') return cmd_list_or_extract(argv[1], 0);
     if (op == 'X') return cmd_list_or_extract(argv[1], 1);
-    cz_con_puts("CZAR: unknown command\n");
+    cz_con_puts("SEZAR: unknown command\n");
     return 1;
 }
 

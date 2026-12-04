@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-tests/hil/test_cz80_phase5_hil.py - Live Physical RC2014 HIL Test (Phase 5)
+tests/hil/test_secz80_phase5_hil.py - Live Physical RC2014 HIL Test (Phase 5)
 
-Validates CZ80.PRL (32KB Far RAM in-editor C compiler plugin) on physical
+Validates SECZ80.PRL (32KB Far RAM in-editor C compiler plugin) on physical
 RC2014 silicon (Drive J:) inside SE.COM:
 1. Cold-boots physical RC2014 to Drive J:.
-2. Deploys SE.COM, PLUGIN.PRL, CZ80.PRL, Z80ASM.PRL, PLUGIN.CFG, and HIL5.C.
-3. Opens HIL5.C in SE.COM, invokes CZ80.PRL via Ctrl+P -> compiles HIL5.C
+2. Deploys SE.COM, PLUGIN.PRL, SECZ80.PRL, Z80ASM.PRL, PLUGIN.CFG, and HIL5.C.
+3. Opens HIL5.C in SE.COM, invokes SECZ80.PRL via Ctrl+P -> compiles HIL5.C
    to HIL5.ASM directly in 32KB Far RAM and verifies Tier 2 Build Report.
 4. Presses [O] to open HIL5.ASM in SE.COM via Host API +119, invokes
    Z80ASM.PRL via Ctrl+P -> Down -> Enter -> assembles HIL5.COM (0 errors).
@@ -45,7 +45,7 @@ HIL5_C = (
     "    for (i = 1; i <= NMAX; i++) s += i;\r\n"
     "    g_tbl[0] = 21;\r\n"
     "    g_tbl[1] = s;\r\n"
-    "    puts(\"CZ80_PRL_RC2014_OK\");\r\n"
+    "    puts(\"SECZ80_PRL_RC2014_OK\");\r\n"
     "    print_int(g_tbl[0] + g_tbl[1]);\r\n"
     "    putchar(' ');\r\n"
     "    print_int(fact(5));\r\n"
@@ -65,7 +65,7 @@ def main() -> int:
     bins = [
         os.path.join(REPO_ROOT, "SE.COM"),
         os.path.join(REPO_ROOT, "plugins", "PLUGIN.PRL"),
-        os.path.join(REPO_ROOT, "plugins", "CZ80.PRL"),
+        os.path.join(REPO_ROOT, "plugins", "SECZ80.PRL"),
         os.path.join(REPO_ROOT, "plugins", "Z80ASM.PRL"),
     ]
     for p in bins:
@@ -86,14 +86,14 @@ def main() -> int:
         print("[+] Step 1: Physical RC2014 booted cleanly to Drive J:.",
               flush=True)
 
-        with tempfile.TemporaryDirectory(prefix="hil_cz80_p5_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="hil_secz80_p5_") as tmp:
             if skip_deploy:
                 print("[+] Step 2: Skipping XMODEM deploy (--skip-deploy).",
                       flush=True)
             else:
                 cfg_p = os.path.join(tmp, "PLUGIN.CFG")
                 cfg_b = (
-                    b"SLOT0=CZ80.PRL,DYNAMIC\r\n"
+                    b"SLOT0=SECZ80.PRL,DYNAMIC\r\n"
                     b"SLOT1=Z80ASM.PRL,DYNAMIC\r\n"
                 )
                 cfg_b += b"\x1a" * (256 - len(cfg_b))
@@ -104,7 +104,7 @@ def main() -> int:
                 with open(hil5_p, "wb") as fo:
                     fo.write(HIL5_C.encode("ascii"))
 
-                print("[*] Step 2: Deploying SE.COM, PLUGIN.PRL, CZ80.PRL, "
+                print("[*] Step 2: Deploying SE.COM, PLUGIN.PRL, SECZ80.PRL, "
                       "Z80ASM.PRL, PLUGIN.CFG & HIL5.C to J:...", flush=True)
                 xm = XModemDeployer(drv, target_drive="J:", xm_drive="A:")
                 for fpath in bins + [cfg_p, hil5_p]:
@@ -121,7 +121,7 @@ def main() -> int:
                 drv.drain(0.1)
 
             print("[*] Step 3: Opening HIL5.C in SE.COM and compiling via "
-                  "CZ80.PRL (32KB Far RAM)...", flush=True)
+                  "SECZ80.PRL (32KB Far RAM)...", flush=True)
             t_c0 = time.monotonic()
             drv.reset_buffers()
             drv.write(b"SE HIL5.C\r")
@@ -133,9 +133,9 @@ def main() -> int:
             drv.drain(0.6)
 
             drv.write(b"\x10")
-            out_pm = drv.read_until(b"CZ80", timeout=15.0)
-            if b"CZ80" not in out_pm:
-                print(f"[-] Step 3: CZ80 missing in Ctrl+P menu. "
+            out_pm = drv.read_until(b"SECZ80", timeout=15.0)
+            if b"SECZ80" not in out_pm:
+                print(f"[-] Step 3: SECZ80 missing in Ctrl+P menu. "
                       f"Buffer: {repr(out_pm[-300:])}", flush=True)
                 return 1
             drv.drain(0.4)
@@ -143,13 +143,13 @@ def main() -> int:
             out_rep = drv.read_until(b"Errors : 0", timeout=35.0)
             out_rep += drv.drain(0.5)
             t_c = time.monotonic() - t_c0
-            if (b"CZ80 C COMPILER REPORT" not in out_rep or
+            if (b"SECZ80 C COMPILER REPORT" not in out_rep or
                     b"HIL5.ASM (OK)" not in out_rep or
                     b"Errors : 0" not in out_rep):
-                print(f"[-] Step 3: CZ80.PRL build report mismatch. "
+                print(f"[-] Step 3: SECZ80.PRL build report mismatch. "
                       f"Buffer: {repr(out_rep[-350:])}", flush=True)
                 return 1
-            print(f"[+] Step 3: CZ80.PRL compiled HIL5.C -> HIL5.ASM on "
+            print(f"[+] Step 3: SECZ80.PRL compiled HIL5.C -> HIL5.ASM on "
                   f"physical RC2014 in {t_c:.2f}s (0 errors).", flush=True)
 
             print("[*] Step 4: Pressing [O] to open HIL5.ASM and assembling "
@@ -199,16 +199,16 @@ def main() -> int:
             drv.drain(0.2)
             drv.write(b"HIL5\r")
             out_run = drv.read_until(b"J>", timeout=15.0)
-            if (b"CZ80_PRL_RC2014_OK" not in out_run or
+            if (b"SECZ80_PRL_RC2014_OK" not in out_run or
                     b"42 120 0022" not in out_run):
                 print(f"[-] Step 5: HIL5.COM output mismatch. "
                       f"Buffer: {repr(out_run[-350:])}", flush=True)
                 return 1
             print("[+] Step 5: HIL5.COM executed on physical RC2014 and "
-                  "printed 'CZ80_PRL_RC2014_OK' / '42 120 0022'!", flush=True)
+                  "printed 'SECZ80_PRL_RC2014_OK' / '42 120 0022'!", flush=True)
 
         elapsed = time.monotonic() - t0
-        print(f"[+] All CZ80 Phase 5 RC2014 HIL tests PASSED in "
+        print(f"[+] All SECZ80 Phase 5 RC2014 HIL tests PASSED in "
               f"{elapsed:.2f}s!", flush=True)
         return 0
     finally:

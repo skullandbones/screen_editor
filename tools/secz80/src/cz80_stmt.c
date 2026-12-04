@@ -1,5 +1,5 @@
 /*
- * cz80_stmt.c - Compact Phase 2 Symbols, Aggregates & Statements for CZCC1
+ * cz80_stmt.c - Compact Phase 2 Symbols, Aggregates & Statements for SEZCC1
  */
 
 #include "cz80_defs.h"

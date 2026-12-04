@@ -622,19 +622,19 @@ GIT.COM: tools/git_cpm/git.asm
 	@echo "==> Assembling GIT.COM (CP/NET-GIT standalone utility)..."
 	$(Z80ASM) -b -o=GIT.COM tools/git_cpm/git.asm
 
-CZCC1_HDRS = tools/cz80/src/cz80_defs.h
-CZCC1_SRCS = tools/cz80/src/cz80_io.c tools/cz80/src/cz80_lex.c \
-	tools/cz80/src/cz80_emit.c tools/cz80/src/cz80_expr.c \
-	tools/cz80/src/cz80_stmt.c tools/cz80/src/czcc1_main.c
+SEZCC1_HDRS = tools/secz80/src/cz80_defs.h
+SEZCC1_SRCS = tools/secz80/src/cz80_io.c tools/secz80/src/cz80_lex.c \
+	tools/secz80/src/cz80_emit.c tools/secz80/src/cz80_expr.c \
+	tools/secz80/src/cz80_stmt.c tools/secz80/src/czcc1_main.c
 
-CZOPT_SRCS = tools/cz80/src/cz80_io.c tools/cz80/src/czopt_main.c
-CZOBJ_HDR  = tools/cz80/src/cz80_obj.h
-CZBIO_SRC  = tools/cz80/src/cz80_bio.c
-CZCPP_SRCS = $(CZBIO_SRC) tools/cz80/src/czcpp_main.c
-CZAS_SRCS  = $(CZBIO_SRC) tools/cz80/src/czas_main.c
-CZLD_SRCS  = $(CZBIO_SRC) tools/cz80/src/czld_main.c
-CZAR_SRCS  = $(CZBIO_SRC) tools/cz80/src/czar_main.c
-CZDRV_SRCS = $(CZBIO_SRC) tools/cz80/src/cz80_drv.c
+SEZOPT_SRCS = tools/secz80/src/cz80_io.c tools/secz80/src/czopt_main.c
+CZOBJ_HDR  = tools/secz80/src/cz80_obj.h
+CZBIO_SRC  = tools/secz80/src/cz80_bio.c
+SEZCPP_SRCS = $(CZBIO_SRC) tools/secz80/src/czcpp_main.c
+SEZAS_SRCS  = $(CZBIO_SRC) tools/secz80/src/czas_main.c
+SEZLD_SRCS  = $(CZBIO_SRC) tools/secz80/src/czld_main.c
+SEZAR_SRCS  = $(CZBIO_SRC) tools/secz80/src/czar_main.c
+CZDRV_SRCS = $(CZBIO_SRC) tools/secz80/src/cz80_drv.c
 CZ_ZCC_FLG = +cpm -compiler=sccz80 -O3 -create-app -m \
 	-pragma-define:CRT_TRIM_BSS=1 \
 	-pragma-define:REGISTER_SP=0xD000 \
@@ -645,113 +645,114 @@ CZ_ZCC_FLG = +cpm -compiler=sccz80 -O3 -create-app -m \
 	-pragma-define:CRT_ENABLE_STDIO=0 \
 	-pragma-define:CRT_ON_EXIT=0 \
 	-pragma-output:noprotectmsdos=1 \
-	-Itools/cz80/src
-CZ_LIB_ASMS = $(filter-out tools/cz80/lib/crt0.asm,\
-	$(sort $(wildcard tools/cz80/lib/*.asm)))
+	-Itools/secz80/src
+CZ_LIB_ASMS = $(filter-out tools/secz80/lib/crt0.asm,\
+	$(sort $(wildcard tools/secz80/lib/*.asm)))
 CZ_LIB_OBJS = $(patsubst %.asm,%.OBJ,$(CZ_LIB_ASMS))
-CZ_FLT_SRCS = $(sort $(wildcard tools/cz80/libfloat/*.c))
+CZ_FLT_SRCS = $(sort $(wildcard tools/secz80/libfloat/*.c))
 CZ_FLT_OBJS = $(patsubst %.c,%.OBJ,$(CZ_FLT_SRCS))
 
-.PHONY: cz80 test-cz80
-cz80: czcpp CZCPP.COM czcc1 CZCC1.COM czopt CZOPT.COM czas CZAS.COM \
-	czld CZLD.COM czar CZAR.COM czcc CZ80.COM \
-	tools/cz80/lib/CRT0.OBJ tools/cz80/lib/LIBC.LIB \
-	tools/cz80/lib/LIBFLOAT.LIB
+.PHONY: secz80 test-secz80
+secz80: sezcpp SEZCPP.COM sezcc1 SEZCC1.COM sezopt SEZOPT.COM sezas SEZAS.COM \
+	sezld SEZLD.COM sezar SEZAR.COM sezcc SECZ80.COM \
+	tools/secz80/lib/CRT0.OBJ tools/secz80/lib/LIBC.LIB \
+	tools/secz80/lib/LIBFLOAT.LIB
 
-czcpp: $(CZCPP_SRCS) $(CZOBJ_HDR)
-	@echo "==> Compiling czcpp (host Linux C89)..."
-	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/cz80/src \
-		-o czcpp $(CZCPP_SRCS)
+sezcpp: $(SEZCPP_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling sezcpp (host Linux C89)..."
+	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/secz80/src \
+		-o sezcpp $(SEZCPP_SRCS)
 
-CZCPP.COM: $(CZCPP_SRCS) $(CZOBJ_HDR)
-	@echo "==> Compiling CZCPP.COM with zcc -compiler=sccz80 +cpm..."
-	$(ZCC) $(CZ_ZCC_FLG) -o CZCPP.COM $(CZCPP_SRCS)
-	python3 check_ccp.py CZCPP.COM
+SEZCPP.COM: $(SEZCPP_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling SEZCPP.COM with zcc -compiler=sccz80 +cpm..."
+	$(ZCC) $(CZ_ZCC_FLG) -o SEZCPP.COM $(SEZCPP_SRCS)
+	python3 check_ccp.py SEZCPP.COM
 
-czopt: $(CZOPT_SRCS) $(CZCC1_HDRS)
-	@echo "==> Compiling czopt (host Linux C89)..."
-	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/cz80/src \
-		-o czopt $(CZOPT_SRCS)
+sezopt: $(SEZOPT_SRCS) $(SEZCC1_HDRS)
+	@echo "==> Compiling sezopt (host Linux C89)..."
+	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/secz80/src \
+		-o sezopt $(SEZOPT_SRCS)
 
-CZOPT.COM: $(CZOPT_SRCS) $(CZCC1_HDRS)
-	@echo "==> Compiling CZOPT.COM with zcc -compiler=sccz80 +cpm..."
-	$(ZCC) $(CZ_ZCC_FLG) -o CZOPT.COM $(CZOPT_SRCS)
-	python3 check_ccp.py CZOPT.COM
+SEZOPT.COM: $(SEZOPT_SRCS) $(SEZCC1_HDRS)
+	@echo "==> Compiling SEZOPT.COM with zcc -compiler=sccz80 +cpm..."
+	$(ZCC) $(CZ_ZCC_FLG) -o SEZOPT.COM $(SEZOPT_SRCS)
+	python3 check_ccp.py SEZOPT.COM
 
-czas: $(CZAS_SRCS) $(CZOBJ_HDR)
-	@echo "==> Compiling czas (host Linux C89)..."
-	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/cz80/src \
-		-o czas $(CZAS_SRCS)
+sezas: $(SEZAS_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling sezas (host Linux C89)..."
+	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/secz80/src \
+		-o sezas $(SEZAS_SRCS)
 
-CZAS.COM: $(CZAS_SRCS) $(CZOBJ_HDR)
-	@echo "==> Compiling CZAS.COM with zcc -compiler=sccz80 +cpm..."
-	$(ZCC) $(CZ_ZCC_FLG) -o CZAS.COM $(CZAS_SRCS)
-	python3 check_ccp.py CZAS.COM
+SEZAS.COM: $(SEZAS_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling SEZAS.COM with zcc -compiler=sccz80 +cpm..."
+	$(ZCC) $(CZ_ZCC_FLG) -o SEZAS.COM $(SEZAS_SRCS)
+	python3 check_ccp.py SEZAS.COM
 
-czld: $(CZLD_SRCS) $(CZOBJ_HDR)
-	@echo "==> Compiling czld (host Linux C89)..."
-	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/cz80/src \
-		-o czld $(CZLD_SRCS)
+sezld: $(SEZLD_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling sezld (host Linux C89)..."
+	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/secz80/src \
+		-o sezld $(SEZLD_SRCS)
 
-CZLD.COM: $(CZLD_SRCS) $(CZOBJ_HDR)
-	@echo "==> Compiling CZLD.COM with zcc -compiler=sccz80 +cpm..."
-	$(ZCC) $(CZ_ZCC_FLG) -o CZLD.COM $(CZLD_SRCS)
-	python3 check_ccp.py CZLD.COM
+SEZLD.COM: $(SEZLD_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling SEZLD.COM with zcc -compiler=sccz80 +cpm..."
+	$(ZCC) $(CZ_ZCC_FLG) -o SEZLD.COM $(SEZLD_SRCS)
+	python3 check_ccp.py SEZLD.COM
 
-czar: $(CZAR_SRCS) $(CZOBJ_HDR)
-	@echo "==> Compiling czar (host Linux C89)..."
-	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/cz80/src \
-		-o czar $(CZAR_SRCS)
+sezar: $(SEZAR_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling sezar (host Linux C89)..."
+	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/secz80/src \
+		-o sezar $(SEZAR_SRCS)
 
-CZAR.COM: $(CZAR_SRCS) $(CZOBJ_HDR)
-	@echo "==> Compiling CZAR.COM with zcc -compiler=sccz80 +cpm..."
-	$(ZCC) $(CZ_ZCC_FLG) -o CZAR.COM $(CZAR_SRCS)
-	python3 check_ccp.py CZAR.COM
+SEZAR.COM: $(SEZAR_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling SEZAR.COM with zcc -compiler=sccz80 +cpm..."
+	$(ZCC) $(CZ_ZCC_FLG) -o SEZAR.COM $(SEZAR_SRCS)
+	python3 check_ccp.py SEZAR.COM
 
-czcc: $(CZDRV_SRCS) $(CZOBJ_HDR)
-	@echo "==> Compiling czcc driver (host Linux C89)..."
-	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/cz80/src \
-		-o czcc $(CZDRV_SRCS)
+sezcc: $(CZDRV_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling sezcc driver (host Linux C89)..."
+	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/secz80/src \
+		-o sezcc $(CZDRV_SRCS)
 
-CZ80.COM: $(CZDRV_SRCS) $(CZOBJ_HDR)
-	@echo "==> Compiling CZ80.COM driver with zcc -compiler=sccz80 +cpm..."
-	$(ZCC) $(CZ_ZCC_FLG) -o CZ80.COM $(CZDRV_SRCS)
-	python3 check_ccp.py CZ80.COM
+SECZ80.COM: $(CZDRV_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling SECZ80.COM with zcc -compiler=sccz80 +cpm..."
+	$(ZCC) $(CZ_ZCC_FLG) -o SECZ80.COM $(CZDRV_SRCS)
+	python3 check_ccp.py SECZ80.COM
 
-tools/cz80/lib/CRT0.OBJ: tools/cz80/lib/crt0.asm czas
-	./czas -o $@ $<
+tools/secz80/lib/CRT0.OBJ: tools/secz80/lib/crt0.asm sezas
+	./sezas -o $@ $<
 
-tools/cz80/lib/%.OBJ: tools/cz80/lib/%.asm czas
-	./czas -o $@ $<
+tools/secz80/lib/%.OBJ: tools/secz80/lib/%.asm sezas
+	./sezas -o $@ $<
 
-tools/cz80/lib/LIBC.LIB: $(CZ_LIB_OBJS) czar
+tools/secz80/lib/LIBC.LIB: $(CZ_LIB_OBJS) sezar
 	@echo "==> Archiving modular LIBC.LIB ($(words $(CZ_LIB_OBJS)) mods)..."
-	./czar r $@ $(CZ_LIB_OBJS)
+	./sezar r $@ $(CZ_LIB_OBJS)
 
-tools/cz80/libfloat/%.OBJ: tools/cz80/libfloat/%.c czcc czcpp czcc1 czopt czas
-	./czcc -O1 -c -I tools/cz80/include -o $@ $<
+tools/secz80/libfloat/%.OBJ: tools/secz80/libfloat/%.c \
+		sezcc sezcpp sezcc1 sezopt sezas
+	./sezcc -O1 -c -I tools/secz80/include -o $@ $<
 
-tools/cz80/lib/LIBFLOAT.LIB: $(CZ_FLT_OBJS) czar
+tools/secz80/lib/LIBFLOAT.LIB: $(CZ_FLT_OBJS) sezar
 	@echo "==> Archiving LIBFLOAT.LIB ($(words $(CZ_FLT_OBJS)) mods)..."
-	./czar r $@ $(CZ_FLT_OBJS)
+	./sezar r $@ $(CZ_FLT_OBJS)
 
-czcc1: $(CZCC1_SRCS) $(CZCC1_HDRS)
-	@echo "==> Compiling czcc1 (host Linux C89)..."
-	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/cz80/src \
-		-o czcc1 $(CZCC1_SRCS)
+sezcc1: $(SEZCC1_SRCS) $(SEZCC1_HDRS)
+	@echo "==> Compiling sezcc1 (host Linux C89)..."
+	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/secz80/src \
+		-o sezcc1 $(SEZCC1_SRCS)
 
-CZCC1.COM: $(CZCC1_SRCS) $(CZCC1_HDRS)
-	@echo "==> Compiling CZCC1.COM with zcc -compiler=sccz80 +cpm..."
-	$(ZCC) $(CZ_ZCC_FLG) -o CZCC1.COM $(CZCC1_SRCS)
-	python3 check_ccp.py CZCC1.COM
+SEZCC1.COM: $(SEZCC1_SRCS) $(SEZCC1_HDRS)
+	@echo "==> Compiling SEZCC1.COM with zcc -compiler=sccz80 +cpm..."
+	$(ZCC) $(CZ_ZCC_FLG) -o SEZCC1.COM $(SEZCC1_SRCS)
+	python3 check_ccp.py SEZCC1.COM
 
-test-cz80: cz80 plugins
-	@echo "==> Running CZ80 Phases 1-5 differential & plugin suites..."
-	python3 tests/test_cz80_phase1.py
-	python3 tests/test_cz80_phase2.py
-	python3 tests/test_cz80_phase3.py
-	python3 tests/test_cz80_phase4.py
-	python3 tests/test_cz80_phase5.py
+test-secz80: secz80 plugins
+	@echo "==> Running SECZ80 Phases 1-5 differential & plugin suites..."
+	python3 tests/test_secz80_phase1.py
+	python3 tests/test_secz80_phase2.py
+	python3 tests/test_secz80_phase3.py
+	python3 tests/test_secz80_phase4.py
+	python3 tests/test_secz80_phase5.py
 
 $(IMAGE):
 	@mkdir -p $(IMAGE_DIR)
@@ -1081,8 +1082,8 @@ clean:
 		$(TARGET_ADA) ports/ada/build/*.ali ports/ada/build/*.o \
 		$(TARGET_A68) ports/a68/src/*.so ports/a68/build/* \
 		$(TARGET_NEXT_CPM) $(TARGET_NEXT_NEX) SE.nex GIT.COM \
-		czcc1 CZCC1.COM CZCC1.map CZCC1_BSS.bin \
-		czopt CZOPT.COM CZOPT.map CZOPT_BSS.bin \
+		sezcc1 SEZCC1.COM SEZCC1.map SEZCC1_BSS.bin \
+		sezopt SEZOPT.COM SEZOPT.map SEZOPT_BSS.bin \
 		tools/git_cpm/*.o \
 		$(TARGET_NEXT_DOT) SE SE_NEX.BIN dot_se.bin SEC.map *.lst \
 		src/*.lst *.obj src/*.obj *.lis *.def *.map *.sym src/*.o \

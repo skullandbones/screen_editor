@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-tests/test_cz80_phase4.py - CZ80 Phase 4 Preprocessor, HBIOS & Float Suite
+tests/test_secz80_phase4.py - SECZ80 Phase 4 Preprocessor, HBIOS & Float Suite
 
 Validates all Phase 4 deliverables:
-1. CZCPP full C89 preprocessor: function-like macros, # stringize, ## paste,
+1. SEZCPP full C89 preprocessor: function-like macros, # stringize, ## paste,
    #if/#elif/#else with defined() & integer expressions, -D/-I, #undef,
-   plus native CZCPP.COM byte-for-byte parity vs host czcpp.
+   plus native SEZCPP.COM byte-for-byte parity vs host sezcpp.
 2. Self-compiled IEEE-754 single-precision LIBFLOAT.LIB (-lfloat):
    f32_from_int, f32_to_int, add, sub, mul, div, cmp, sqrt, print vs gcc.
 3. RomWBW <hbios.h> native hardware API: hb_present, hb_ver, hb_meminfo,
    hb_appbanks, hb_timer, Far-RAM hb_poke/hb_peek & hb_bnkcpy round-trip.
-4. Large-TU stress test (> 2,000 lines) compiled via czcc and run on CP/M.
-5. 100% Native 5-pass CP/M build via CZ80.COM (-CPP -D -LFLOAT -T A:).
+4. Large-TU stress test (> 2,000 lines) compiled via secz80 and run on CP/M.
+5. 100% Native 5-pass CP/M build via SECZ80.COM (-CPP -D -LFLOAT -T A:).
 """
 
 import os
@@ -64,7 +64,7 @@ int MKFN(42)(int x)
 
 int main(void)
 {
-    puts(STR(CZ80_CPP_OK));
+    puts(STR(SECZ80_CPP_OK));
     print_int(fn_42(5)); putchar(' ');
     print_int(ADD(SQR(3), SQR(4))); putchar(' ');
     print_int(TEMP_VAL); putchar(' ');
@@ -224,16 +224,16 @@ def main() -> int:
     t0 = time.monotonic()
     print("[*] Step 1: Verifying Phase 4 binaries, LIBC.LIB & LIBFLOAT.LIB...",
           flush=True)
-    czcc = os.path.join(REPO_ROOT, "czcc")
-    czcpp = os.path.join(REPO_ROOT, "czcpp")
-    inc_dir = os.path.join(REPO_ROOT, "tools", "cz80", "include")
-    lib_dir = os.path.join(REPO_ROOT, "tools", "cz80", "lib")
+    secz80 = os.path.join(REPO_ROOT, "sezcc")
+    sezcpp = os.path.join(REPO_ROOT, "sezcpp")
+    inc_dir = os.path.join(REPO_ROOT, "tools", "secz80", "include")
+    lib_dir = os.path.join(REPO_ROOT, "tools", "secz80", "lib")
     crt0 = os.path.join(lib_dir, "CRT0.OBJ")
     libc = os.path.join(lib_dir, "LIBC.LIB")
     libflt = os.path.join(lib_dir, "LIBFLOAT.LIB")
     cpm_bins = [os.path.join(REPO_ROOT, b) for b in (
-        "CZ80.COM", "CZCPP.COM", "CZCC1.COM", "CZOPT.COM",
-        "CZAS.COM", "CZLD.COM"
+        "SECZ80.COM", "SEZCPP.COM", "SEZCC1.COM", "SEZOPT.COM",
+        "SEZAS.COM", "SEZLD.COM"
     )]
 
     emu = os.path.abspath(os.path.join(
@@ -261,7 +261,7 @@ def main() -> int:
         subprocess.run(["cp", "--sparse=always", golden, img], check=True)
         os.chmod(img, 0o644)
 
-    for p in [czcc, czcpp, crt0, libc, libflt, emu, rom, cpmcp] + cpm_bins:
+    for p in [secz80, sezcpp, crt0, libc, libflt, emu, rom, cpmcp] + cpm_bins:
         if not os.path.isfile(p):
             print(f"[-] Step 1: Missing required file: {p}", flush=True)
             return 1
@@ -269,7 +269,7 @@ def main() -> int:
           flush=True)
 
     with tempfile.TemporaryDirectory(prefix="cz80_p4_") as tmp:
-        print("[*] Step 2: Building gcc oracle & CZ80 Phase 4 .COM suites...",
+        print("[*] Step 2: Building gcc oracle & SECZ80 Phase 4 .COM suites...",
               flush=True)
         large_src = make_large_tu()
         large_lines = large_src.count("\n")
@@ -299,23 +299,23 @@ def main() -> int:
         exp_hbios = "HBIOS_TEST\n1 3 1 00A5 1 1"
         exp_nat4 = "NAT4_OK\n46 4.00"
 
-        # Pre-generate host czcpp output for byte-for-byte parity check
+        # Pre-generate host sezcpp output for byte-for-byte parity check
         tcpp_host_i = os.path.join(tmp, "TCPPHOST.I")
-        subprocess.run([czcpp, "-I", inc_dir, "-D", "FEAT_A", "-D", "VER=4",
+        subprocess.run([sezcpp, "-I", inc_dir, "-D", "FEAT_A", "-D", "VER=4",
                         "-o", tcpp_host_i, os.path.join(tmp, "TCPP.C")],
                        check=True)
 
         builds = [
-            ([czcc, "-O1", "-D", "FEAT_A", "-D", "VER=4", "-I", inc_dir,
+            ([secz80, "-O1", "-D", "FEAT_A", "-D", "VER=4", "-I", inc_dir,
               "-L", lib_dir, "-o", os.path.join(tmp, "TCPP.COM"),
               os.path.join(tmp, "TCPP.C")]),
-            ([czcc, "-O1", "-lfloat", "-I", inc_dir, "-L", lib_dir,
+            ([secz80, "-O1", "-lfloat", "-I", inc_dir, "-L", lib_dir,
               "-o", os.path.join(tmp, "TFLT.COM"),
               os.path.join(tmp, "TFLT.C")]),
-            ([czcc, "-O1", "-I", inc_dir, "-L", lib_dir,
+            ([secz80, "-O1", "-I", inc_dir, "-L", lib_dir,
               "-o", os.path.join(tmp, "THBIOS.COM"),
               os.path.join(tmp, "THBIOS.C")]),
-            ([czcc, "-O1", "-I", inc_dir, "-L", lib_dir,
+            ([secz80, "-O1", "-I", inc_dir, "-L", lib_dir,
               "-o", os.path.join(tmp, "TLARGE.COM"),
               os.path.join(tmp, "TLARGE.C")]),
         ]
@@ -367,8 +367,8 @@ def main() -> int:
         print("[+] Step 3: Workspace CP/M disk prepared on Drive C:.",
               flush=True)
 
-        print("[*] Step 4: Running TCPP, TFLT, THBIOS, TLARGE, native CZCPP "
-              "& native 5-pass CZ80.COM on RomWBW...", flush=True)
+        print("[*] Step 4: Running TCPP, TFLT, THBIOS, TLARGE, native SEZCPP "
+              "& native 5-pass SECZ80.COM on RomWBW...", flush=True)
         master, slave = pty.openpty()
         tty.setraw(slave)
         proc = subprocess.Popen(
@@ -401,24 +401,24 @@ def main() -> int:
                           f"  Buffer  : {repr(raw[-300:])}", flush=True)
                     return 1
 
-            # Native CZCPP.COM parity test
-            os.write(master, b"CZCPP -D FEAT_A -D VER=4 TCPP.C TCPPNAT.I\r")
+            # Native SEZCPP.COM parity test
+            os.write(master, b"SEZCPP -D FEAT_A -D VER=4 TCPP.C TCPPNAT.I\r")
             out_cpp = read_until(master, b"C>", timeout=40.0)
-            if b"CZCPP: OK -> TCPPNAT.I" not in out_cpp:
-                print(f"[-] Step 4: Native CZCPP.COM failed. "
+            if b"SEZCPP: OK -> TCPPNAT.I" not in out_cpp:
+                print(f"[-] Step 4: Native SEZCPP.COM failed. "
                       f"Buffer: {repr(out_cpp[-300:])}", flush=True)
                 return 1
 
-            # Native 5-pass CZ80.COM build (-CPP -D REV=4 -LFLOAT -T A:)
+            # Native 5-pass SECZ80.COM build (-CPP -D REV=4 -LFLOAT -T A:)
             os.write(
                 master,
-                b"CZ80 -O1 -T A: -CPP -D REV=4 -LFLOAT -O NAT4.COM TNAT4.C\r",
+                b"SECZ80 -O1 -T A: -CPP -D REV=4 -LFLOAT -O NAT4.COM TNAT4.C\r",
             )
-            out_drv = read_until(master, b"CZLD: OK -> NAT4.COM",
+            out_drv = read_until(master, b"SEZLD: OK -> NAT4.COM",
                                  timeout=240.0)
             out_drv += read_until(master, b"C>", timeout=15.0)
-            if b"CZLD: OK -> NAT4.COM" not in out_drv:
-                print(f"[-] Step 4: Native 5-pass CZ80.COM failed. "
+            if b"SEZLD: OK -> NAT4.COM" not in out_drv:
+                print(f"[-] Step 4: Native 5-pass SECZ80.COM failed. "
                       f"Buffer: {repr(out_drv[-400:])}", flush=True)
                 return 1
 
@@ -431,7 +431,7 @@ def main() -> int:
                       f"  Got     : {repr(got_n4)}\n"
                       f"  Buffer  : {repr(raw_n4[-300:])}", flush=True)
                 return 1
-            print("[+] Step 4: TCPP, TFLT, THBIOS, TLARGE, native CZCPP.COM "
+            print("[+] Step 4: TCPP, TFLT, THBIOS, TLARGE, native SEZCPP.COM "
                   "& 5-pass native NAT4.COM all PASSED!", flush=True)
         finally:
             proc.terminate()
@@ -441,8 +441,8 @@ def main() -> int:
                 proc.kill()
             os.close(master)
 
-        print("[*] Step 5: Verifying native CZCPP.COM output byte-for-byte "
-              "vs host czcpp...", flush=True)
+        print("[*] Step 5: Verifying native SEZCPP.COM output byte-for-byte "
+              "vs host sezcpp...", flush=True)
         nat_i = os.path.join(tmp, "TCPPNAT_EXT.I")
         subprocess.run([cpmcp, "-f", "wbw_hd1k_0", img, "0:TCPPNAT.I", nat_i],
                        check=True)
@@ -450,14 +450,14 @@ def main() -> int:
             bh = fh.read().replace(b"\r\n", b"\n")
             bn = fn.read().split(b"\x1a", 1)[0].replace(b"\r\n", b"\n")
         if bh != bn:
-            print(f"[-] Step 5: CZCPP parity mismatch! host={len(bh)}B "
+            print(f"[-] Step 5: SEZCPP parity mismatch! host={len(bh)}B "
                   f"nat={len(bn)}B", flush=True)
             return 1
-        print(f"[+] Step 5: Native CZCPP.COM output ({len(bh)} B) matched "
-              f"host czcpp 100% byte-for-byte!", flush=True)
+        print(f"[+] Step 5: Native SEZCPP.COM output ({len(bh)} B) matched "
+              f"host sezcpp 100% byte-for-byte!", flush=True)
 
     elapsed = time.monotonic() - t0
-    print(f"[+] All CZ80 Phase 4 tests PASSED in {elapsed:.2f}s!", flush=True)
+    print(f"[+] All SECZ80 Phase 4 tests PASSED in {elapsed:.2f}s!", flush=True)
     return 0
 
 

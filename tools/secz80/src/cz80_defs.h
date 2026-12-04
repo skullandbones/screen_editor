@@ -1,5 +1,5 @@
 /*
- * cz80_defs.h - Core definitions for CZ80 Phase 2 C Compiler (CZCC1)
+ * cz80_defs.h - Core definitions for SECZ80 Phase 2 C Compiler (SEZCC1)
  * Targets Z80 (-mz80) and Z180 (-mz180) CP/M-80 RomWBW.
  */
 

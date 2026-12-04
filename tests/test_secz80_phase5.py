@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-tests/test_cz80_phase5.py - Automated RomWBW E2E Test for CZ80.PRL (Phase 5)
+tests/test_secz80_phase5.py - Automated RomWBW E2E Test for SECZ80.PRL (Phase 5)
 
-Validates CZ80.PRL (32KB Far RAM, DYNAMIC) inside SE.COM on RomWBW:
+Validates SECZ80.PRL (32KB Far RAM, DYNAMIC) inside SE.COM on RomWBW:
 1. Opens ECZ.C in SE.COM and tests Action 1 (About modal via Ctrl+P -> A).
 2. Invokes Action 0 (Compile C -> ECZ.ASM), verifying Tier 2 Build Report
-   modal (CZ80 C COMPILER REPORT, ECZ.ASM (OK), Errors : 0).
+   modal (SECZ80 C COMPILER REPORT, ECZ.ASM (OK), Errors : 0).
 3. Presses [O] Open .ASM -> verifies SE.COM loads ECZ.ASM directly via
    Host API +119 (OFF_OPEN_TARGET).
 4. Invokes Z80ASM.PRL on ECZ.ASM via Ctrl+P -> Down -> Enter, verifying
@@ -13,8 +13,8 @@ Validates CZ80.PRL (32KB Far RAM, DYNAMIC) inside SE.COM on RomWBW:
 5. Exits SE.COM and executes ECZ.COM directly on CP/M, verifying exact
    output across #define, #ifdef, globals, arrays, pointers, loops,
    recursion, arithmetic, shifts, bitwise ops, and bdos(12, 0).
-6. Opens EBAD.C in SE.COM, invokes CZ80.PRL, verifies scrollable Error
-   Modal (CZ80 C COMPILER - 1 ERROR(S), Line 4: Undefined identifier) and
+6. Opens EBAD.C in SE.COM, invokes SECZ80.PRL, verifies scrollable Error
+   Modal (SECZ80 C COMPILER - 1 ERROR(S), Line 4: Undefined identifier) and
    Enter jump-to-line cursor placement (4/7).
 7. Launches SE.COM Plugin Manager ('p') and validates Action 2 (Config
    modal toggling Target CPU, Stack Mode, and C Comments).
@@ -55,7 +55,7 @@ ECZ_C = (
     "    p = &g_arr[0];\r\n"
     "    acc = acc + p[0] + p[1] + g_sum;\r\n"
     "#ifdef ENABLE_TAG\r\n"
-    "    puts(\"CZ80.PRL OK\");\r\n"
+    "    puts(\"SECZ80.PRL OK\");\r\n"
     "#endif\r\n"
     "    print_int(acc);\r\n"
     "    putchar(' ');\r\n"
@@ -166,11 +166,11 @@ def run_test():
         )
         os.chmod(img_file, 0o644)
 
-    tmpdir = tempfile.mkdtemp(prefix="se_cz80_phase5_")
+    tmpdir = tempfile.mkdtemp(prefix="se_secz80_phase5_")
     try:
         cfg_path = os.path.join(tmpdir, "PLUGIN.CFG")
         cfg_data = (
-            b"SLOT0=CZ80.PRL,DYNAMIC\r\n"
+            b"SLOT0=SECZ80.PRL,DYNAMIC\r\n"
             b"SLOT1=Z80ASM.PRL,DYNAMIC\r\n"
         )
         cfg_data += b"\x1a" * (256 - len(cfg_data))
@@ -195,7 +195,7 @@ def run_test():
         files = [
             (os.path.join(REPO_ROOT, "SE.COM"), "SE.COM"),
             (os.path.join(REPO_ROOT, "plugins", "PLUGIN.PRL"), "PLUGIN.PRL"),
-            (os.path.join(REPO_ROOT, "plugins", "CZ80.PRL"), "CZ80.PRL"),
+            (os.path.join(REPO_ROOT, "plugins", "SECZ80.PRL"), "SECZ80.PRL"),
             (os.path.join(REPO_ROOT, "plugins", "Z80ASM.PRL"), "Z80ASM.PRL"),
             (cfg_path, "PLUGIN.CFG"),
             (ecz_path, "ECZ.C"),
@@ -205,7 +205,7 @@ def run_test():
             if not cpmcp_put(cpmrm_bin, cpmcp_bin, img_file, src, dst):
                 print(f"[-] Step 1: Failed injecting {dst}.", flush=True)
                 return False
-        print("[+] Step 1: Disk image ready with SE.COM, CZ80.PRL, "
+        print("[+] Step 1: Disk image ready with SE.COM, SECZ80.PRL, "
               "Z80ASM.PRL, and C fixtures.", flush=True)
 
         print("[*] Step 2: Booting RomWBW emulator and opening ECZ.C "
@@ -248,12 +248,12 @@ def run_test():
             drain_pty(master, idle_s=0.6, max_s=2.5)
             print("[+] Step 2: SE.COM loaded ECZ.C on C:.", flush=True)
 
-            print("[*] Step 3: Invoking DYNAMIC CZ80.PRL to compile "
+            print("[*] Step 3: Invoking DYNAMIC SECZ80.PRL to compile "
                   "ECZ.C -> ECZ.ASM...", flush=True)
             os.write(master, b"\x10")
-            out_pm = read_until(master, b"CZ80", timeout=12.0)
-            if b"CZ80" not in out_pm:
-                print(f"[-] Step 3: CZ80 missing in Ctrl+P popup. "
+            out_pm = read_until(master, b"SECZ80", timeout=12.0)
+            if b"SECZ80" not in out_pm:
+                print(f"[-] Step 3: SECZ80 missing in Ctrl+P popup. "
                       f"Buffer: {repr(out_pm[-300:])}", flush=True)
                 return False
             drain_pty(master)
@@ -261,10 +261,10 @@ def run_test():
             # Action 0: Compile ECZ.C -> ECZ.ASM
             os.write(master, b"\r")
             out_rep = read_until(
-                master, b"CZ80 C COMPILER REPORT", timeout=35.0
+                master, b"SECZ80 C COMPILER REPORT", timeout=35.0
             )
             out_rep += drain_pty(master, idle_s=0.4, max_s=2.0)
-            if (b"CZ80 C COMPILER REPORT" not in out_rep or
+            if (b"SECZ80 C COMPILER REPORT" not in out_rep or
                     b"ECZ.ASM (OK)" not in out_rep or
                     b"Errors : 0" not in out_rep):
                 print(f"[-] Step 3: Build Report modal mismatch. "
@@ -320,13 +320,13 @@ def run_test():
             os.write(master, b"ECZ\r")
             out_run = read_until(master, b"C>", timeout=12.0)
             # acc = (1+2+4+5) + 7 + 35 + 10 = 64; fact(5)=120; -42/6=-7; 0022
-            if (b"CZ80.PRL OK" not in out_run or
+            if (b"SECZ80.PRL OK" not in out_run or
                     b"64 120 -7 0022" not in out_run):
                 print(f"[-] Step 5: ECZ.COM runtime output mismatch. "
                       f"Buffer: {repr(out_run[-350:])}", flush=True)
                 return False
             print("[+] Step 5: ECZ.COM executed cleanly on CP/M "
-                  "('CZ80.PRL OK' / '64 120 -7 0022').", flush=True)
+                  "('SECZ80.PRL OK' / '64 120 -7 0022').", flush=True)
 
             print("[*] Step 6: Testing Error Modal and Jump-to-Line with "
                   "EBAD.C...", flush=True)
@@ -339,12 +339,12 @@ def run_test():
                 return False
             drain_pty(master)
             os.write(master, b"\x10")
-            read_until(master, b"CZ80", timeout=12.0)
+            read_until(master, b"SECZ80", timeout=12.0)
             drain_pty(master)
             os.write(master, b"\r")
             out_er = read_until(master, b"ERROR(S)", timeout=20.0)
             out_er += drain_pty(master, idle_s=0.4, max_s=2.0)
-            if (b"CZ80 C COMPILER -" not in out_er or
+            if (b"SECZ80 C COMPILER -" not in out_er or
                     b"Line 4:" not in out_er or
                     b"Undefined identifier" not in out_er):
                 print(f"[-] Step 6: Error modal mismatch. "
@@ -372,25 +372,25 @@ def run_test():
                 return False
             drain_pty(master, idle_s=0.5, max_s=2.0)
             os.write(master, b"p")
-            out_pm3 = read_until(master, b"CZ80", timeout=15.0)
-            if b"CZ80" not in out_pm3:
-                print(f"[-] Step 7: Plugin Manager missing CZ80. "
+            out_pm3 = read_until(master, b"SECZ80", timeout=15.0)
+            if b"SECZ80" not in out_pm3:
+                print(f"[-] Step 7: Plugin Manager missing SECZ80. "
                       f"Buffer: {repr(out_pm3[-300:])}", flush=True)
                 return False
             drain_pty(master)
-            # Load CZ80.PRL resident in Far RAM via 'm' mode toggle
+            # Load SECZ80.PRL resident in Far RAM via 'm' mode toggle
             os.write(master, b"m")
             out_ld = read_until(master, b"FAR (32KB)", timeout=25.0)
             if b"FAR (32KB)" not in out_ld:
-                print(f"[-] Step 7: Failed toggling CZ80 to resident Far RAM. "
+                print(f"[-] Step 7: Failed toggling SECZ80 to resident RAM. "
                       f"Buffer: {repr(out_ld[-300:])}", flush=True)
                 return False
             drain_pty(master)
             # Action 1: About Modal via 'a'
             os.write(master, b"a")
-            out_ab = read_until(master, b"ABOUT CZ80.PRL", timeout=15.0)
+            out_ab = read_until(master, b"ABOUT SECZ80.PRL", timeout=15.0)
             out_ab += drain_pty(master, idle_s=0.3, max_s=1.2)
-            if (b"ABOUT CZ80.PRL" not in out_ab or
+            if (b"ABOUT SECZ80.PRL" not in out_ab or
                     b"32KB Far RAM Class" not in out_ab):
                 print(f"[-] Step 7: About modal mismatch. "
                       f"Buffer: {repr(out_ab[-350:])}", flush=True)
@@ -400,7 +400,7 @@ def run_test():
             # Action 2: Config Modal via 'c'
             os.write(master, b"c")
             out_cf = read_until(
-                master, b"CZ80 COMPILER CONFIGURATION", timeout=15.0
+                master, b"SECZ80 COMPILER CONFIGURATION", timeout=15.0
             )
             out_cf += drain_pty(master, idle_s=0.3, max_s=1.2)
             if (b"Z80 (Generic)" not in out_cf or
@@ -446,7 +446,7 @@ def run_test():
                 pass
 
         elapsed = time.time() - t0
-        print(f"[+] All CZ80 Phase 5 (CZ80.PRL) tests PASSED in "
+        print(f"[+] All SECZ80 Phase 5 (SECZ80.PRL) tests PASSED in "
               f"{elapsed:.2f}s!", flush=True)
         return True
     finally:

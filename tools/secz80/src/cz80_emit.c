@@ -424,10 +424,10 @@ void emit_header(void)
     s_str_used = 0;
     s_str_count = 0;
     if (g_reloc_mode) {
-        io_puts("; CZ80 Phase 3\n\t.SECTION\tCODE\n");
+        io_puts("; SECZ80 Phase 3\n\t.SECTION\tCODE\n");
         return;
     }
-    emit_blob("; CZ80 Phase 2~TORG\t0100H\n_CZ_START:~L(_CZ_SAVED_SP), SP");
+    emit_blob("; SECZ80 Phase 2~TORG\t0100H\n_CZ_START:~L(_CZ_SAVED_SP), SP");
     if (g_preserve_ccp) {
         emit_blob("~LSP, 0D000H~C_main~LSP, (_CZ_SAVED_SP)~R");
     } else {

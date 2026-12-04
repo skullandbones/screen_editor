@@ -1,5 +1,5 @@
 /*
- * cz80_expr.c - Compact Phase 2 Expression Parser & Codegen for CZCC1
+ * cz80_expr.c - Compact Phase 2 Expression Parser & Codegen for SEZCC1
  * Supports 8/16/32-bit ops, struct/union . and ->, enum, typedef, fnptrs.
  */
 

@@ -1,7 +1,7 @@
 /*
- * czas_main.c - 2-Pass Relocating Z80/Z180 Assembler (CZAS / CZAS.COM)
+ * czas_main.c - 2-Pass Relocating Z80/Z180 Assembler (SEZAS / SEZAS.COM)
  * Emits CZ01 relocatable .OBJ files (or flat .COM with -b).
- * Dual-target: Linux host (czas) and native CP/M-80 (CZAS.COM).
+ * Dual-target: Linux host (sezas) and native CP/M-80 (SEZAS.COM).
  */
 
 #include "cz80_obj.h"
@@ -40,7 +40,7 @@ static unsigned int  s_err_cnt = 0;
 static void as_err(const char *msg)
 {
     s_err_cnt++;
-    cz_con_puts("CZAS L");
+    cz_con_puts("SEZAS L");
     cz_con_udec(s_line_no);
     cz_con_puts(": ");
     cz_con_puts(msg);
@@ -1015,7 +1015,7 @@ static int run_pass(const char *in_path, unsigned char pass)
     if (pass == 2) s_rel_cnt = 0;
 
     if (!czf_open_r(&f, in_path)) {
-        cz_con_puts("CZAS: cannot open input\n");
+        cz_con_puts("SEZAS: cannot open input\n");
         return 0;
     }
     for (;;) {
@@ -1047,7 +1047,7 @@ static int write_output(const char *out_path)
     static unsigned int s_remap[AS_MAX_SYMS];
 
     if (!czf_open_w(&f, out_path)) {
-        cz_con_puts("CZAS: cannot create output\n");
+        cz_con_puts("SEZAS: cannot create output\n");
         return 0;
     }
     if (s_flat_bin) {
@@ -1122,7 +1122,7 @@ static void make_obj_out(const char *in_p, char *out_p, unsigned int maxn,
     cz_b_strcpy(out_p + i, ext, maxn - i);
 }
 
-static int run_czas(int argc, char **argv)
+static int run_sezas(int argc, char **argv)
 {
     const char *in_p = 0, *out_p = 0;
     char auto_out[96];
@@ -1142,7 +1142,7 @@ static int run_czas(int argc, char **argv)
         else if (!out_p) out_p = a;
     }
     if (!in_p) {
-        cz_con_puts("Usage: CZAS [-b] [-o OUT.OBJ] IN.ASM [OUT.OBJ]\n");
+        cz_con_puts("Usage: SEZAS [-b] [-o OUT.OBJ] IN.ASM [OUT.OBJ]\n");
         return 1;
     }
     if (!out_p) {
@@ -1154,7 +1154,7 @@ static int run_czas(int argc, char **argv)
     if (!run_pass(in_p, 2)) return 1;
     if (!write_output(out_p)) return 1;
 
-    cz_con_puts("CZAS: OK -> ");
+    cz_con_puts("SEZAS: OK -> ");
     cz_con_puts(out_p);
     cz_con_puts(" (C:");
     cz_con_udec(s_pc[CZ_SEC_CODE]);
@@ -1172,11 +1172,11 @@ static char *s_av[12];
 int main(void)
 {
     int ac = cz_cpm_cmdline(s_cmd, s_av, 12);
-    return run_czas(ac, s_av);
+    return run_sezas(ac, s_av);
 }
 #else
 int main(int argc, char **argv)
 {
-    return run_czas(argc - 1, argv + 1);
+    return run_sezas(argc - 1, argv + 1);
 }
 #endif

@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """
-tests/test_cz80_phase1.py - CZ80 Phase 1 Differential & Native CP/M Suite
+tests/test_secz80_phase1.py - SECZ80 Phase 1 Differential & Native CP/M Suite
 
-Validates CZCC1 (both host Linux czcc1 and native CP/M-80 CZCC1.COM):
+Validates SEZCC1 (both host Linux sezcc1 and native CP/M-80 SEZCC1.COM):
 1. Compiles 3 comprehensive C89-subset test programs (32 test cases covering
    arithmetic, signed/unsigned div/mod, shifts, comparisons, short-circuit
    logic, ternary, compound ops, ++/--, casts, control flow, recursion,
    block locals, arrays, pointers, pointer scaling, large stack arrays >126B,
-   preprocessor, inline #asm) with BOTH host gcc (oracle) and czcc1 ->
+   preprocessor, inline #asm) with BOTH host gcc (oracle) and sezcc1 ->
    z88dk-z80asm -> .COM.
 2. Executes every compiled .COM on the RomWBW CP/M emulator and asserts 100%
    identical stdout against host gcc ground truth.
-3. Runs native CZCC1.COM inside RomWBW CP/M to compile T_NATIVE.C -> T_NAT.ASM
-   directly on Z80 CP/M, verifies byte-for-byte parity against host czcc1,
+3. Runs native SEZCC1.COM inside RomWBW CP/M to compile T_NATIVE.C -> T_NAT.ASM
+   directly on Z80 CP/M, verifies byte-for-byte parity against host sezcc1,
    assembles T_NAT.ASM -> T_NAT.COM, and verifies execution against gcc.
 4. Verifies -mz180 codegen (hardware MLT opcode 0EDH, 04CH) and <cpm.h>
    bdos(12, 0) live CP/M version call.
@@ -286,7 +286,7 @@ void sort_ints(int *arr, int n)
 
 int asm_test(void)
 {
-#ifdef __CZ80__
+#ifdef __SECZ80__
     int r = 0;
 #asm
         LD      HL, 04D2H
@@ -356,7 +356,7 @@ int main(void)
     putchar('\\n');
 
     /* 5. Strings & inline #asm */
-    print_int(my_strlen("Hello, CZ80!")); putchar(' ');
+    print_int(my_strlen("Hello, SECZ80!")); putchar(' ');
     print_int(my_strcmp("abc", "abc") == 0); putchar(' ');
     print_int(my_strcmp("abc", "abd") < 0); putchar(' ');
     print_int(asm_test()); putchar('\\n');
@@ -464,21 +464,21 @@ def run_host_gcc(c_code, tmpdir, name):
     return res.stdout.replace("\r\n", "\n")
 
 
-def compile_cz80_to_com(czcc1, z80asm, inc_dir, c_code, tmpdir, name,
+def compile_cz80_to_com(sezcc1, z80asm, inc_dir, c_code, tmpdir, name,
                         z180=False):
     c_path = os.path.join(tmpdir, f"{name}.c")
     asm_path = os.path.join(tmpdir, f"{name}.asm")
     com_path = os.path.join(tmpdir, f"{name}.COM")
     with open(c_path, "w") as fp:
         fp.write(c_code)
-    cmd = [czcc1, "-I", inc_dir, "-o", asm_path]
+    cmd = [sezcc1, "-I", inc_dir, "-o", asm_path]
     if z180:
         cmd.append("-mz180")
     cmd.append(c_path)
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode != 0:
         raise RuntimeError(
-            f"czcc1 failed on {name}: {res.stdout} {res.stderr}"
+            f"sezcc1 failed on {name}: {res.stdout} {res.stderr}"
         )
     res2 = subprocess.run(
         [z80asm, "-b", f"-o={com_path}", asm_path],
@@ -514,16 +514,16 @@ def extract_cpm_cmd_output(raw, cmd_name):
 
 def main():
     t0 = time.time()
-    czcc1 = os.path.join(REPO_ROOT, "czcc1")
-    czcc1_com = os.path.join(REPO_ROOT, "CZCC1.COM")
-    inc_dir = os.path.join(REPO_ROOT, "tools", "cz80", "include")
+    sezcc1 = os.path.join(REPO_ROOT, "sezcc1")
+    sezcc1_com = os.path.join(REPO_ROOT, "SEZCC1.COM")
+    inc_dir = os.path.join(REPO_ROOT, "tools", "secz80", "include")
     z80asm = find_z80asm(REPO_ROOT)
     emu, rom, golden_img, cpmcp, cpmrm = find_tools()
 
     print("[*] Step 1: Verifying toolchain binaries and RomWBW emulator...",
           flush=True)
     for label, path in (
-        ("czcc1", czcc1), ("CZCC1.COM", czcc1_com), ("z80asm", z80asm),
+        ("sezcc1", sezcc1), ("SEZCC1.COM", sezcc1_com), ("z80asm", z80asm),
         ("romwbw_emu", emu), ("rom", rom), ("golden_img", golden_img),
         ("cpmcp", cpmcp), ("cpmrm", cpmrm),
     ):
@@ -559,17 +559,17 @@ def main():
             for name, code in suites:
                 expected[name] = run_host_gcc(code, tmp, name)
                 ap, cp = compile_cz80_to_com(
-                    czcc1, z80asm, inc_dir, code, tmp, name, z180=False
+                    sezcc1, z80asm, inc_dir, code, tmp, name, z180=False
                 )
                 asm_paths[name] = ap
                 com_paths[name] = cp
             # Compile CP/M BDOS test
             _, com_paths["TCPM"] = compile_cz80_to_com(
-                czcc1, z80asm, inc_dir, T_CPM_C, tmp, "TCPM", z180=False
+                sezcc1, z80asm, inc_dir, T_CPM_C, tmp, "TCPM", z180=False
             )
             # Verify -mz180 codegen emits hardware MLT (0EDH, 04CH)
             asm_180, _ = compile_cz80_to_com(
-                czcc1, z80asm, inc_dir, T_ARITH_C, tmp, "TAR180", z180=True
+                sezcc1, z80asm, inc_dir, T_ARITH_C, tmp, "TAR180", z180=True
             )
             with open(asm_180, "r") as fp:
                 txt180 = fp.read()
@@ -583,7 +583,7 @@ def main():
         print("[+] Step 2: Host gcc oracle, Z80 .COM suites, and -mz180 "
               "MLT verified.", flush=True)
 
-        print("[*] Step 3: Injecting CZCC1.COM, headers, and test .COMs "
+        print("[*] Step 3: Injecting SEZCC1.COM, headers, and test .COMs "
               "onto workspace CP/M disk...", flush=True)
         nat_c_path = os.path.join(tmp, "TNAT.C")
         with open(nat_c_path, "wb") as fp:
@@ -592,7 +592,7 @@ def main():
         cpm_h = os.path.join(inc_dir, "cpm.h")
 
         inject_list = [
-            (czcc1_com, "CZCC1.COM"),
+            (sezcc1_com, "SEZCC1.COM"),
             (nat_c_path, "TNAT.C"),
             (stdio_h, "STDIO.H"),
             (cpm_h, "CPM.H"),
@@ -674,15 +674,15 @@ def main():
             print("[+] Step 5: <cpm.h> bdos(12, 0) returned 0022 (CP/M 2.2).",
                   flush=True)
 
-            print("[*] Step 6: Running native CZCC1.COM inside RomWBW CP/M "
+            print("[*] Step 6: Running native SEZCC1.COM inside RomWBW CP/M "
                   "(TNAT.C -> TNATOUT.ASM)...", flush=True)
-            os.write(master, b"CZCC1 TNAT.C TNATOUT.ASM\r")
+            os.write(master, b"SEZCC1 TNAT.C TNATOUT.ASM\r")
             raw_nat = read_until(master, b"C>", timeout=30.0)
-            if b"CZCC1: OK" not in raw_nat:
-                print(f"[-] Step 6: Native CZCC1.COM failed. "
+            if b"SEZCC1: OK" not in raw_nat:
+                print(f"[-] Step 6: Native SEZCC1.COM failed. "
                       f"Buffer: {repr(raw_nat[-300:])}", flush=True)
                 return 1
-            print("[+] Step 6: Native CZCC1.COM compiled TNAT.C cleanly on "
+            print("[+] Step 6: Native SEZCC1.COM compiled TNAT.C cleanly on "
                   "Z80 CP/M (CCP preserved).", flush=True)
         finally:
             proc.terminate()
@@ -692,8 +692,8 @@ def main():
                 proc.kill()
             os.close(master)
 
-        print("[*] Step 7: Comparing native CZCC1.COM output byte-for-byte "
-              "against host czcc1...", flush=True)
+        print("[*] Step 7: Comparing native SEZCC1.COM output byte-for-byte "
+              "against host sezcc1...", flush=True)
         nat_asm = os.path.join(tmp, "TNATOUT.ASM")
         subprocess.run(
             [cpmcp, "-f", "wbw_hd1k_0", img_file, "0:TNATOUT.ASM", nat_asm],
@@ -711,11 +711,11 @@ def main():
                   f"native_len={len(nat_txt)} host_len={len(host_txt)} "
                   f"Buffer: {repr(nat_txt[:200])}", flush=True)
             return 1
-        print(f"[+] Step 7: Native CZCC1.COM output ({len(nat_txt)} B) "
-              f"matches host czcc1 100% byte-for-byte!", flush=True)
+        print(f"[+] Step 7: Native SEZCC1.COM output ({len(nat_txt)} B) "
+              f"matches host sezcc1 100% byte-for-byte!", flush=True)
 
     elapsed = time.time() - t0
-    print(f"[+] All CZ80 Phase 1 tests PASSED in {elapsed:.2f}s!", flush=True)
+    print(f"[+] All SECZ80 Phase 1 tests PASSED in {elapsed:.2f}s!", flush=True)
     return 0
 
 

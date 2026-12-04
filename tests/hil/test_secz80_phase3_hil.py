@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-tests/hil/test_cz80_phase3_hil.py - Live Physical RC2014 HIL Test (Phase 3)
+tests/hil/test_secz80_phase3_hil.py - Live Physical RC2014 HIL Test (Phase 3)
 
 100% self-contained multi-file native C build on physical RC2014 silicon
-driven by a single CZ80.COM command (zero host assembler, zero SE.COM):
+driven by a single SECZ80.COM command (zero host assembler, zero SE.COM):
 1. Cold-boot physical RC2014 via PDU to Drive J:.
-2. Deploy CZ80.COM, CZCC1.COM, CZOPT.COM, CZAS.COM, CZLD.COM, CRT0.OBJ,
+2. Deploy SECZ80.COM, SEZCC1.COM, SEZOPT.COM, SEZAS.COM, SEZLD.COM, CRT0.OBJ,
    LIBC.LIB, headers, and a 2-file C project (HIL3A.C + HIL3B.C + HIL3.H).
 3. Run single command on physical RC2014:
-     CZ80 -O1 -T A: -M -O HIL3.COM HIL3A.C HIL3B.C
+     SECZ80 -O1 -T A: -M -O HIL3.COM HIL3A.C HIL3B.C
    Verifies A:$$$.SUB batch chaining across all 7 native passes using the
    physical RC2014 A: RAM disk for intermediates.
 4. Execute HIL3.COM on physical RC2014 silicon and verify exact multi-file,
@@ -84,7 +84,7 @@ HIL3A_C = (
     "    bss0 = (g_buf[0] == 0 && g_buf[1] == 0);\r\n"
     "    q = 0xFFFFFFFFUL / 65537UL;\r\n"
     "    v = bdos(BDOS_GETVER, 0);\r\n"
-    "    puts(\"CZ80 PHASE3 RC2014 OK!\");\r\n"
+    "    puts(\"SECZ80 PHASE3 RC2014 OK!\");\r\n"
     "    print_int(bss0); putchar(' ');\r\n"
     "    print_int(helper_calc(3, 4)); putchar(' ');\r\n"
     "    print_int(helper_str()); putchar(' ');\r\n"
@@ -100,11 +100,11 @@ def main() -> int:
     t0 = time.monotonic()
     skip_deploy = "--skip-deploy" in sys.argv[1:]
     port_a = "tcp://172.19.0.1:7001"
-    inc_dir = os.path.join(REPO_ROOT, "tools", "cz80", "include")
-    lib_dir = os.path.join(REPO_ROOT, "tools", "cz80", "lib")
+    inc_dir = os.path.join(REPO_ROOT, "tools", "secz80", "include")
+    lib_dir = os.path.join(REPO_ROOT, "tools", "secz80", "lib")
 
     bins = [os.path.join(REPO_ROOT, b) for b in (
-        "CZ80.COM", "CZCC1.COM", "CZOPT.COM", "CZAS.COM", "CZLD.COM"
+        "SECZ80.COM", "SEZCC1.COM", "SEZOPT.COM", "SEZAS.COM", "SEZLD.COM"
     )]
     libs = [os.path.join(lib_dir, "CRT0.OBJ"),
             os.path.join(lib_dir, "LIBC.LIB")]
@@ -130,7 +130,7 @@ def main() -> int:
         print("[+] Step 1: Physical RC2014 booted cleanly to Drive J:.",
               flush=True)
 
-        with tempfile.TemporaryDirectory(prefix="hil_cz80_p3_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="hil_secz80_p3_") as tmp:
             if skip_deploy:
                 print("[+] Step 2: Skipping XMODEM deploy (--skip-deploy).",
                       flush=True)
@@ -150,7 +150,7 @@ def main() -> int:
                         fo.write(body.encode("ascii"))
                     deploy_files.append(dst)
 
-                print("[*] Step 2: Deploying CZ80 toolchain, CRT0.OBJ, "
+                print("[*] Step 2: Deploying SECZ80 toolchain, CRT0.OBJ, "
                       "LIBC.LIB, headers & 2-file C project to J:...",
                       flush=True)
                 xm = XModemDeployer(drv, target_drive="J:", xm_drive="A:")
@@ -168,20 +168,20 @@ def main() -> int:
                 drv.drain(0.1)
 
             print("[*] Step 3: Running single-command native multi-file "
-                  "build (CZ80 -O1 -T A: -M -O HIL3.COM HIL3A.C HIL3B.C)...",
+                  "build (SECZ80 -O1 -T A: -M -O HIL3.COM HIL3A.C HIL3B.C)...",
                   flush=True)
             t_b0 = time.monotonic()
             drv.reset_buffers()
-            drv.write(b"CZ80 -O1 -T A: -M -O HIL3.COM HIL3A.C HIL3B.C\r")
-            out_b = drv.read_until(b"CZLD: OK -> HIL3.COM", timeout=180.0)
+            drv.write(b"SECZ80 -O1 -T A: -M -O HIL3.COM HIL3A.C HIL3B.C\r")
+            out_b = drv.read_until(b"SEZLD: OK -> HIL3.COM", timeout=180.0)
             out_b += drv.read_until(b"J>", timeout=15.0)
             t_b = time.monotonic() - t_b0
-            if b"CZLD: OK -> HIL3.COM" not in out_b:
-                print(f"[-] Step 3: Native CZ80.COM multi-file build failed. "
+            if b"SEZLD: OK -> HIL3.COM" not in out_b:
+                print(f"[-] Step 3: Native SECZ80.COM multi-file build failed. "
                       f"Buffer: {repr(out_b[-450:])}", flush=True)
                 return 1
-            print(f"[+] Step 3: All 7 native passes (CZCC1->CZOPT->CZAS->"
-                  f"CZLD via A: RAM disk) completed on RC2014 in {t_b:.2f}s.",
+            print(f"[+] Step 3: All 7 native passes (SEZCC1->SEZOPT->SEZAS->"
+                  f"SEZLD via A: RAM disk) completed on RC2014 in {t_b:.2f}s.",
                   flush=True)
 
             print("[*] Step 4: Executing natively compiled & linked "
@@ -190,17 +190,17 @@ def main() -> int:
             drv.write(b"HIL3\r")
             out_run = drv.read_until(b"J>", timeout=15.0)
             exp_vals = b"1 54 42 105 65535 0022"
-            if (b"CZ80 PHASE3 RC2014 OK!" not in out_run or
+            if (b"SECZ80 PHASE3 RC2014 OK!" not in out_run or
                     exp_vals not in out_run):
                 print(f"[-] Step 4: HIL3.COM output mismatch. "
                       f"Buffer: {repr(out_run[-350:])}", flush=True)
                 return 1
             print("[+] Step 4: HIL3.COM executed on physical RC2014 and "
-                  "printed 'CZ80 PHASE3 RC2014 OK!' and "
+                  "printed 'SECZ80 PHASE3 RC2014 OK!' and "
                   "'1 54 42 105 65535 0022'!", flush=True)
 
         elapsed = time.monotonic() - t0
-        print(f"[+] All CZ80 Phase 3 RC2014 HIL tests PASSED in "
+        print(f"[+] All SECZ80 Phase 3 RC2014 HIL tests PASSED in "
               f"{elapsed:.2f}s!", flush=True)
         return 0
     finally:

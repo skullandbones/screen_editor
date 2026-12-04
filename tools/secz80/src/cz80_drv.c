@@ -1,6 +1,6 @@
 /*
- * cz80_drv.c - Multi-Pass Compiler Driver (czcc host / CZ80.COM CP/M)
- * Pipeline: [CZCPP] -> CZCC1 -c -> [CZOPT] -> CZAS -> CZLD ([LIBFLOAT] LIBC)
+ * cz80_drv.c - Multi-Pass Compiler Driver (sezcc host / SECZ80.COM CP/M)
+ * Pipeline: [SEZCPP] -> SEZCC1 -c -> [SEZOPT] -> SEZAS -> SEZLD ([LIBFLOAT] LIBC)
  * On CP/M-80, writes A:$$$.SUB in CCP reverse-record format and chains via
  * warm boot (with optional -T DRV: RomWBW RAM-disk temp routing).
  */
@@ -85,7 +85,7 @@ static int write_submit_file(void)
     unsigned int i;
 
     if (!czf_open_w(&f, "A:$$$.SUB")) {
-        cz_con_puts("CZ80: cannot create A:$$$.SUB\n");
+        cz_con_puts("SECZ80: cannot create A:$$$.SUB\n");
         return 0;
     }
     for (i = s_ncmds; i > 0; i--) {
@@ -150,7 +150,7 @@ int main(void)
         }
     }
     if (n_in == 0) {
-        cz_con_puts("Usage: CZ80 [-O0|-O1] [-CPP] [-D S=V] [-LFLOAT] "
+        cz_con_puts("Usage: SECZ80 [-O0|-O1] [-CPP] [-D S=V] [-LFLOAT] "
                     "[-T DRV:] [-O OUT] F1.C ...\n");
         return 1;
     }
@@ -170,7 +170,7 @@ int main(void)
                 if (only_e) swap_ext(inputs[i], ".I", si, sizeof(si));
                 else make_tmp_path(tmp_drv, inputs[i], ".I", si, sizeof(si));
                 cmd[0] = 0;
-                cat_str(cmd, "CZCPP ", sizeof(cmd));
+                cat_str(cmd, "SEZCPP ", sizeof(cmd));
                 if (z180) cat_str(cmd, "-Z180 ", sizeof(cmd));
                 if (inc_drv) {
                     cat_str(cmd, "-I ", sizeof(cmd));
@@ -196,7 +196,7 @@ int main(void)
             swap_ext(inputs[i], ".OBJ", obj, sizeof(obj));
 
             cmd[0] = 0;
-            cat_str(cmd, "CZCC1 -C ", sizeof(cmd));
+            cat_str(cmd, "SEZCC1 -C ", sizeof(cmd));
             if (z180) cat_str(cmd, "-Z180 ", sizeof(cmd));
             if (inc_drv && !use_cpp) {
                 cat_str(cmd, "-I ", sizeof(cmd));
@@ -210,7 +210,7 @@ int main(void)
 
             if (opt_lvl) {
                 cmd[0] = 0;
-                cat_str(cmd, "CZOPT ", sizeof(cmd));
+                cat_str(cmd, "SEZOPT ", sizeof(cmd));
                 cat_str(cmd, s0, sizeof(cmd));
                 cat_str(cmd, " ", sizeof(cmd));
                 cat_str(cmd, s1, sizeof(cmd));
@@ -218,7 +218,7 @@ int main(void)
             }
             if (!only_s) {
                 cmd[0] = 0;
-                cat_str(cmd, "CZAS ", sizeof(cmd));
+                cat_str(cmd, "SEZAS ", sizeof(cmd));
                 cat_str(cmd, s1, sizeof(cmd));
                 cat_str(cmd, " ", sizeof(cmd));
                 cat_str(cmd, obj, sizeof(cmd));
@@ -233,7 +233,7 @@ int main(void)
     if (!only_e && !only_s && !only_c) {
         char cmd[DRV_CMD_LEN];
         cmd[0] = 0;
-        cat_str(cmd, "CZLD ", sizeof(cmd));
+        cat_str(cmd, "SEZLD ", sizeof(cmd));
         if (emit_prl) cat_str(cmd, "-PRL ", sizeof(cmd));
         if (emit_map) cat_str(cmd, "-M ", sizeof(cmd));
         cat_str(cmd, "-O ", sizeof(cmd));
@@ -248,7 +248,7 @@ int main(void)
         push_cmd(cmd);
     }
 
-    cz_con_puts("CZ80: queued ");
+    cz_con_puts("SECZ80: queued ");
     cz_con_udec(s_ncmds);
     cz_con_puts(" pass(es):\n");
     for (i = 0; i < (int)s_ncmds; i++) {
@@ -329,7 +329,7 @@ int main(int argc, char **argv)
         }
     }
     if (n_in == 0) {
-        cz_con_puts("Usage: czcc [-O0|-O1] [-mz180] [-E|-S|-c] [-D S=V] "
+        cz_con_puts("Usage: sezcc [-O0|-O1] [-mz180] [-E|-S|-c] [-D S=V] "
                     "[-lfloat] [-prl] [-m] [-I dir] [-L dir] [-o out] f.c\n");
         return 1;
     }
@@ -355,7 +355,7 @@ int main(int argc, char **argv)
             if (use_cpp) {
                 cmd[0] = 0;
                 cat_str(cmd, bin_dir, sizeof(cmd));
-                cat_str(cmd, "czcpp ", sizeof(cmd));
+                cat_str(cmd, "sezcpp ", sizeof(cmd));
                 if (z180) cat_str(cmd, "-mz180 ", sizeof(cmd));
                 if (inc_dir) {
                     cat_str(cmd, "-I ", sizeof(cmd));
@@ -378,7 +378,7 @@ int main(int argc, char **argv)
 
             cmd[0] = 0;
             cat_str(cmd, bin_dir, sizeof(cmd));
-            cat_str(cmd, "czcc1 -c ", sizeof(cmd));
+            cat_str(cmd, "sezcc1 -c ", sizeof(cmd));
             if (z180) cat_str(cmd, "-mz180 ", sizeof(cmd));
             if (inc_dir && !use_cpp) {
                 cat_str(cmd, "-I ", sizeof(cmd));
@@ -395,7 +395,7 @@ int main(int argc, char **argv)
             if (opt_lvl) {
                 cmd[0] = 0;
                 cat_str(cmd, bin_dir, sizeof(cmd));
-                cat_str(cmd, "czopt ", sizeof(cmd));
+                cat_str(cmd, "sezopt ", sizeof(cmd));
                 cat_str(cmd, s0, sizeof(cmd));
                 cat_str(cmd, " ", sizeof(cmd));
                 cat_str(cmd, s1, sizeof(cmd));
@@ -405,7 +405,7 @@ int main(int argc, char **argv)
             if (!only_s) {
                 cmd[0] = 0;
                 cat_str(cmd, bin_dir, sizeof(cmd));
-                cat_str(cmd, "czas -o ", sizeof(cmd));
+                cat_str(cmd, "sezas -o ", sizeof(cmd));
                 cat_str(cmd, obj, sizeof(cmd));
                 cat_str(cmd, " ", sizeof(cmd));
                 cat_str(cmd, s1, sizeof(cmd));
@@ -426,11 +426,11 @@ int main(int argc, char **argv)
             if (ldir[cz_b_strlen(ldir) - 1] != '/') cat_str(ldir, "/", 160);
         } else {
             cz_b_strcpy(ldir, bin_dir, sizeof(ldir));
-            cat_str(ldir, "tools/cz80/lib/", sizeof(ldir));
+            cat_str(ldir, "tools/secz80/lib/", sizeof(ldir));
         }
         cmd[0] = 0;
         cat_str(cmd, bin_dir, sizeof(cmd));
-        cat_str(cmd, "czld ", sizeof(cmd));
+        cat_str(cmd, "sezld ", sizeof(cmd));
         if (emit_prl) cat_str(cmd, "-prl ", sizeof(cmd));
         if (emit_map) cat_str(cmd, "-m ", sizeof(cmd));
         cat_str(cmd, "-o ", sizeof(cmd));

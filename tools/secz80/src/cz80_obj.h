@@ -1,6 +1,6 @@
 /*
- * cz80_obj.h - CZ01 Relocatable Object, CZAR Archive & Portable Binary I/O
- * Shared by CZAS, CZLD, CZAR, and CZ80 driver (Linux Host + CP/M-80).
+ * cz80_obj.h - CZ01 Relocatable Object, Archive & Portable Binary I/O
+ * Shared by SEZAS, SEZLD, SEZAR, and SECZ80 driver (Linux Host + CP/M-80).
  */
 
 #ifndef CZ80_OBJ_H

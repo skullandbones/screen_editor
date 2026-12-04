@@ -1,6 +1,6 @@
 /*
- * czopt_main.c - Z80/Z180 Peephole & Branch-Shortening Optimizer (CZOPT)
- * Dual-target: Linux host (czopt) and native CP/M-80 (CZOPT.COM).
+ * czopt_main.c - Z80/Z180 Peephole & Branch-Shortening Optimizer (SEZOPT)
+ * Dual-target: Linux host (sezopt) and native CP/M-80 (SEZOPT.COM).
  *
  * Optimizations applied per function:
  *  - Leaf-function IX frame-pointer omission
@@ -472,12 +472,12 @@ static int run_opt(const char *in_path, const char *out_path)
     s_in_runtime = 0;
 
     if (!io_open_in(in_path)) {
-        io_info("CZOPT: cannot open input\n");
+        io_info("SEZOPT: cannot open input\n");
         return 1;
     }
     if (!io_open_out(out_path)) {
         io_close_in();
-        io_info("CZOPT: cannot create output\n");
+        io_info("SEZOPT: cannot create output\n");
         return 1;
     }
 
@@ -522,7 +522,7 @@ static int run_opt(const char *in_path, const char *out_path)
 
     io_close_in();
     io_close_out();
-    io_info("CZOPT: OK -> ");
+    io_info("SEZOPT: OK -> ");
     io_info(out_path);
     io_info("\n");
     return 0;
@@ -560,7 +560,7 @@ int main(void)
     g_inc_dir[0] = 0;
     argc = parse_cpm_cmdline();
     if (argc < 2) {
-        io_info("Usage: CZOPT IN.ASM OUT.ASM\n");
+        io_info("Usage: SEZOPT IN.ASM OUT.ASM\n");
         return 1;
     }
     return run_opt(s_argv[0], s_argv[1]);
@@ -572,7 +572,7 @@ int main(int argc, char **argv)
 {
     g_inc_dir[0] = 0;
     if (argc < 3) {
-        io_info("Usage: czopt in.asm out.asm\n");
+        io_info("Usage: sezopt in.asm out.asm\n");
         return 1;
     }
     return run_opt(argv[1], argv[2]);

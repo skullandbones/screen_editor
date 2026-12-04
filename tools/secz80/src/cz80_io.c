@@ -1,5 +1,5 @@
 /*
- * cz80_io.c - Portable File & Console I/O for CZCC1 (Linux Host + CP/M-80)
+ * cz80_io.c - Portable File & Console I/O for SEZCC1 (Linux Host + CP/M-80)
  * Under __CPM__, uses raw BDOS FCB I/O (zero z88dk stdio bloat).
  */
 
