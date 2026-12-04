@@ -38,6 +38,7 @@ OFF_WORK_FCB		EQU	89
 OFF_BDOS		EQU	91
 OFF_FAR_DMA		EQU	94
 OFF_FAR_FCB		EQU	96
+OFF_OPEN_TARGET		EQU	119
 OFF_BORROW_BNK		EQU	122
 OFF_RETURN_BNK		EQU	125
 OFF_FAR_PEEK		EQU	128
@@ -78,9 +79,12 @@ DO_Z80DBG_EXEC:
 
 ZD_BNK_OK:
 	CALL	BP_CLEAR_ALL
+	CALL	WP_CLEAR_ALL
 	XOR	A
 	LD	(CMD_ARGS_BUF),A
 	LD	(LOWER_PANE),A
+	LD	(WIDE_BOT_TRACE),A
+	LD	(WP_ARMED),A
 	LD	HL,0100H
 	LD	(MEM_VIEW_ADDR),HL
 	; Detect 120x40 wide IDE mode (HOST_COLS >= 120 && HOST_ROWS >= 36)
@@ -117,9 +121,9 @@ ZD_KEY_LP:
 	CP	17			; Ctrl+Q
 	JP	Z,ZD_EXIT_CLEAN
 	CP	's'
-	JR	Z,ZD_DO_STEP
+	JP	Z,ZD_DO_STEP
 	CP	'S'
-	JR	Z,ZD_DO_STEP
+	JP	Z,ZD_DO_STEP
 	CP	'n'
 	JP	Z,ZD_DO_NEXT
 	CP	'N'
@@ -136,6 +140,22 @@ ZD_KEY_LP:
 	JP	Z,ZD_DO_BP
 	CP	'B'
 	JP	Z,ZD_DO_BP
+	CP	'w'
+	JP	Z,ZD_DO_WP
+	CP	'W'
+	JP	Z,ZD_DO_WP
+	CP	'e'
+	JP	Z,ZD_DO_EDIT
+	CP	'E'
+	JP	Z,ZD_DO_EDIT
+	CP	't'
+	JP	Z,ZD_DO_TRACE
+	CP	'T'
+	JP	Z,ZD_DO_TRACE
+	CP	'o'
+	JP	Z,ZD_DO_OPEN_SRC
+	CP	'O'
+	JP	Z,ZD_DO_OPEN_SRC
 	CP	'm'
 	JP	Z,ZD_DO_MEM
 	CP	'M'
@@ -144,7 +164,7 @@ ZD_KEY_LP:
 	JP	Z,ZD_DO_ARGS
 	CP	'A'
 	JP	Z,ZD_DO_ARGS
-	CP	9			; Tab: toggle Console / Memory
+	CP	9			; Tab: Console / Memory / Trace
 	JP	Z,ZD_DO_TAB
 	CP	'['
 	JP	Z,ZD_MEM_UP
@@ -173,7 +193,10 @@ ZD_DO_STEP:
 	CP	VM_PAUSED
 	JP	NZ,ZD_KEY_LP
 	CALL	SNAP_PREV_REGS
-	CALL	VCPU_STEP
+	CALL	VCPU_EXEC_ONE
+	LD	A,(WP_HIT_FLAG)
+	OR	A
+	JP	NZ,ZD_GO_WPHIT
 	LD	HL,(V_PC)
 	LD	(DIS_VIEW_PC),HL
 	JP	ZD_REDRAW
@@ -217,7 +240,10 @@ ZD_DO_NEXT:
 	CP	0B9H			; CPDR
 	JR	Z,ZDN_OVER
 ZDN_SINGLE:
-	CALL	VCPU_STEP
+	CALL	VCPU_EXEC_ONE
+	LD	A,(WP_HIT_FLAG)
+	OR	A
+	JP	NZ,ZD_GO_WPHIT
 	LD	HL,(V_PC)
 	LD	(DIS_VIEW_PC),HL
 	JP	ZD_REDRAW
@@ -229,8 +255,11 @@ ZDN_OVER:
 	LD	B,64
 ZDN_LP:
 	PUSH	BC
-	CALL	VCPU_STEP
+	CALL	VCPU_EXEC_ONE
 	POP	BC
+	LD	A,(WP_HIT_FLAG)
+	OR	A
+	JP	NZ,ZD_GO_WPHIT
 	LD	A,(VM_STATE)
 	CP	VM_RUNNING
 	JP	NZ,ZD_GO_DONE
@@ -275,8 +304,11 @@ ZD_DO_OUT:
 	LD	B,64
 ZDO_LP:
 	PUSH	BC
-	CALL	VCPU_STEP
+	CALL	VCPU_EXEC_ONE
 	POP	BC
+	LD	A,(WP_HIT_FLAG)
+	OR	A
+	JR	NZ,ZD_GO_WPHIT
 	LD	A,(VM_STATE)
 	CP	VM_RUNNING
 	JP	NZ,ZD_GO_DONE
@@ -298,15 +330,15 @@ ZDO_LP:
 	JP	ZD_GO_DONE
 ZDO_CHKBP:
 	CALL	BP_CHECK_PC
-	JR	C,ZD_GO_BPHIT
+	JP	C,ZD_GO_BPHIT
 	DJNZ	ZDO_LP
 	CALL	POLL_BREAK_KEY
-	JR	C,ZD_GO_BRK
+	JP	C,ZD_GO_BRK
 	LD	B,64
 	JR	ZDO_LP
 
 ;------------------------------------------------------------------------------
-; ZD_DO_GO: [G] Run continuously until breakpoint, exit, halt, or ESC/Ctrl+C
+; ZD_DO_GO: [G] Run continuously until BP, WP, exit, halt, or ESC/Ctrl+C
 ;------------------------------------------------------------------------------
 ZD_DO_GO:
 	LD	A,(VM_STATE)
@@ -319,8 +351,11 @@ ZD_DO_GO:
 	LD	B,64			; Poll keyboard every 64 instructions
 ZD_GO_LP:
 	PUSH	BC
-	CALL	VCPU_STEP
+	CALL	VCPU_EXEC_ONE
 	POP	BC
+	LD	A,(WP_HIT_FLAG)
+	OR	A
+	JR	NZ,ZD_GO_WPHIT
 	LD	A,(VM_STATE)
 	CP	VM_RUNNING
 	JR	NZ,ZD_GO_DONE
@@ -331,6 +366,32 @@ ZD_GO_LP:
 	JR	C,ZD_GO_BRK
 	LD	B,64
 	JR	ZD_GO_LP
+
+ZD_GO_WPHIT:
+	LD	A,VM_PAUSED
+	LD	(VM_STATE),A
+	; Format "WP XXXX:OO->NN @PPPP" into STAT_DYN_BUF
+	LD	DE,STAT_DYN_BUF
+	LD	HL,STR_ST_WPHIT
+	CALL	FMT_STR
+	LD	HL,(WP_HIT_ADDR)
+	CALL	FMT_HEX16
+	LD	A,':'
+	LD	(DE),A
+	INC	DE
+	LD	A,(WP_HIT_OLD)
+	CALL	FMT_HEX8
+	LD	HL,STR_ST_WPARR
+	CALL	FMT_STR
+	LD	A,(WP_HIT_NEW)
+	CALL	FMT_HEX8
+	LD	HL,STR_ST_WPAT
+	CALL	FMT_STR
+	LD	HL,(WP_HIT_PC)
+	CALL	FMT_HEX16
+	LD	HL,STAT_DYN_BUF
+	LD	(STAT_MSG_PTR),HL
+	JR	ZD_GO_DONE
 
 ZD_GO_BPHIT:
 	LD	A,VM_PAUSED
@@ -359,6 +420,22 @@ ZD_GO_DONE:
 	LD	(DIS_VIEW_PC),HL
 	JP	ZD_REDRAW
 
+;------------------------------------------------------------------------------
+; VCPU_EXEC_ONE: Record PC trace entry, arm watchpoints, execute 1 instruction
+;------------------------------------------------------------------------------
+VCPU_EXEC_ONE:
+	CALL	TRACE_RECORD
+	LD	HL,(V_PC)
+	LD	(CUR_INS_PC),HL
+	XOR	A
+	LD	(WP_HIT_FLAG),A
+	INC	A
+	LD	(WP_ARMED),A
+	CALL	VCPU_STEP
+	XOR	A
+	LD	(WP_ARMED),A
+	RET
+
 POLL_BREAK_KEY:
 	; Returns CF=1 if ESC or Ctrl+C pressed, else CF=0
 	CALL	HOST_CHECK_KEY
@@ -378,6 +455,29 @@ ZD_DO_BP:
 	CALL	DO_BP_MODAL
 	JP	ZD_REDRAW
 
+ZD_DO_WP:
+	CALL	DO_WP_MODAL
+	JP	ZD_REDRAW
+
+ZD_DO_EDIT:
+	CALL	DO_EDIT_MODAL
+	JP	ZD_REDRAW
+
+ZD_DO_TRACE:
+	XOR	A
+	LD	(TRACE_SCROLL),A
+	LD	A,(IS_WIDE_UI)
+	OR	A
+	JR	NZ,ZDT_W
+	LD	A,2
+	LD	(LOWER_PANE),A
+	JP	ZD_REDRAW
+ZDT_W:
+	LD	A,(WIDE_BOT_TRACE)
+	XOR	1
+	LD	(WIDE_BOT_TRACE),A
+	JP	ZD_REDRAW
+
 ZD_DO_MEM:
 	CALL	DO_MEM_MODAL
 	JP	ZD_REDRAW
@@ -388,11 +488,29 @@ ZD_DO_ARGS:
 
 ZD_DO_TAB:
 	LD	A,(LOWER_PANE)
-	XOR	1
+	INC	A
+	CP	3
+	JR	C,ZDTB_ST
+	XOR	A
+ZDTB_ST:
 	LD	(LOWER_PANE),A
 	JP	ZD_REDRAW
 
 ZD_MEM_UP:
+	; If Trace Ring active, scroll trace backwards (newer); else page Mem
+	CALL	IS_TRACE_ACTIVE
+	JR	Z,ZMU_MEM
+	LD	A,(TRACE_SCROLL)
+	CP	8
+	JR	NC,ZMU_TS
+	XOR	A
+	JR	ZMU_TD
+ZMU_TS:
+	SUB	8
+ZMU_TD:
+	LD	(TRACE_SCROLL),A
+	JP	ZD_REDRAW
+ZMU_MEM:
 	LD	HL,(MEM_VIEW_ADDR)
 	LD	DE,128
 	OR	A
@@ -401,11 +519,41 @@ ZD_MEM_UP:
 	JP	ZD_REDRAW
 
 ZD_MEM_DN:
+	CALL	IS_TRACE_ACTIVE
+	JR	Z,ZMD_MEM
+	LD	A,(TRACE_SCROLL)
+	ADD	A,8
+	CP	57
+	JR	C,ZMD_TD
+	LD	A,56
+ZMD_TD:
+	LD	(TRACE_SCROLL),A
+	JP	ZD_REDRAW
+ZMD_MEM:
 	LD	HL,(MEM_VIEW_ADDR)
 	LD	DE,128
 	ADD	HL,DE
 	LD	(MEM_VIEW_ADDR),HL
 	JP	ZD_REDRAW
+
+IS_TRACE_ACTIVE:
+	; Returns Z if not active, NZ if Trace Ring is displayed
+	LD	A,(IS_WIDE_UI)
+	OR	A
+	JR	NZ,ITA_W
+	LD	A,(LOWER_PANE)
+	CP	2
+	JR	Z,ITA_YES
+	XOR	A
+	RET
+ITA_W:
+	LD	A,(WIDE_BOT_TRACE)
+	OR	A
+	RET
+ITA_YES:
+	LD	A,1
+	OR	A
+	RET
 
 ZD_DO_RESET:
 	CALL	LOAD_AND_RESET_VM
@@ -717,6 +865,15 @@ HOST_FAR_POKE:
 	POP	AF
 	RET
 
+HOST_OPEN_TARGET:
+	; Input: A = 0 (CP/M), path string in FAR_DMA_PTR
+	LD	(PUTC_SAV),A
+	LD	HL,(HOST_API_PTR)
+	LD	DE,OFF_OPEN_TARGET
+	ADD	HL,DE
+	LD	A,(PUTC_SAV)
+	JP	(HL)
+
 ;==============================================================================
 ; Far RAM Bank Allocation & 64KB Virtual Memory Bus
 ;==============================================================================
@@ -754,6 +911,23 @@ FVB_LO:
 
 VM_READ8:
 	; Input: HL = 16-bit virtual addr -> A = byte; preserves BC, DE, HL
+	CALL	VM_READ8_RAW
+	; Fast-path: check Read+Write watchpoint only if armed & WP_RW_COUNT > 0
+	PUSH	AF
+	LD	A,(WP_ARMED)
+	OR	A
+	JR	Z,VMR_ND
+	LD	A,(WP_RW_COUNT)
+	OR	A
+	JR	Z,VMR_ND
+	POP	AF
+	JP	WP_CHECK_READ
+VMR_ND:
+	POP	AF
+	RET
+
+VM_READ8_RAW:
+	; Raw read without watchpoint check; preserves BC, DE, HL
 	BIT	7,H
 	JR	NZ,VMR_HI
 	LD	A,(TGT_BANK_LO)
@@ -772,15 +946,21 @@ VMR_HI2:
 
 VM_WRITE8:
 	; Input: HL = 16-bit virtual addr, E = byte; preserves AF, BC, DE, HL
+	PUSH	AF
+	LD	A,(WP_ARMED)
+	OR	A
+	JR	Z,VMW_GO
+	LD	A,(WP_COUNT)
+	OR	A
+	CALL	NZ,WP_CHECK_WRITE
+VMW_GO:
 	BIT	7,H
 	JR	NZ,VMW_HI
-	PUSH	AF
 	LD	A,(TGT_BANK_LO)
 	CALL	HOST_FAR_POKE
 	POP	AF
 	RET
 VMW_HI:
-	PUSH	AF
 	LD	A,(TGT_BANK_HI)
 	CP	0FFH
 	JR	NZ,VMW_HI2
@@ -1049,6 +1229,10 @@ LRV_SET_SP:
 	CALL	VM_PUSH16
 
 	CALL	CON_CLEAR
+	XOR	A
+	LD	(TRACE_HEAD),A
+	LD	(TRACE_COUNT),A
+	LD	(TRACE_SCROLL),A
 	LD	A,VM_PAUSED
 	LD	(VM_STATE),A
 	LD	HL,STR_ST_READY
@@ -1166,29 +1350,57 @@ CON_ROW_PTR:
 	RET
 
 VM_DO_BDOS:
-	; Emulates CP/M 2.2 BDOS call when V_PC == TRAP_BDOS
+	; Emulates CP/M 2.2 BDOS calls when V_PC == TRAP_BDOS
 	LD	A,(V_BC)		; C = BDOS function
 	OR	A
-	JR	Z,VBD_EXIT
+	JP	Z,VBD_EXIT
 	CP	1
-	JR	Z,VBD_CONIN
+	JP	Z,VBD_CONIN
 	CP	2
-	JR	Z,VBD_CONOUT
+	JP	Z,VBD_CONOUT
 	CP	6
-	JR	Z,VBD_DIRIO
+	JP	Z,VBD_DIRIO
 	CP	9
-	JR	Z,VBD_PRTSTR
+	JP	Z,VBD_PRTSTR
+	CP	10
+	JP	Z,VBD_CONBUF
 	CP	11
-	JR	Z,VBD_CONSTAT
+	JP	Z,VBD_CONSTAT
 	CP	12
-	JR	Z,VBD_VER
+	JP	Z,VBD_VER
+	CP	15			; Open File (RO safe)
+	JP	Z,VBD_F_FCB
+	CP	16			; Close File (RO safe)
+	JP	Z,VBD_F_FCB
+	CP	17			; Search First (RO safe)
+	JP	Z,VBD_F_SRCH
+	CP	18			; Search Next (RO safe)
+	JP	Z,VBD_F_SRCH
+	CP	19			; Delete File (Write-guarded)
+	JP	Z,VBD_F_WR_FCB
+	CP	20			; Read Sequential (RO safe)
+	JP	Z,VBD_F_READ
+	CP	21			; Write Sequential (Write-guarded)
+	JP	Z,VBD_F_WR_DMA
+	CP	22			; Make File (Write-guarded)
+	JP	Z,VBD_F_WR_FCB
+	CP	23			; Rename File (Write-guarded)
+	JP	Z,VBD_F_WR_FCB
 	CP	25
-	JR	Z,VBD_GETDSK
+	JP	Z,VBD_GETDSK
 	CP	26
 	JP	Z,VBD_SETDMA
 	CP	32
 	JP	Z,VBD_GETUSR
-	; Unhandled/blocked BDOS call -> return 0
+	CP	33			; Read Random (RO safe)
+	JP	Z,VBD_F_READ
+	CP	34			; Write Random (Write-guarded)
+	JP	Z,VBD_F_WR_DMA
+	CP	35			; Compute File Size (RO safe)
+	JP	Z,VBD_F_FCB
+	CP	36			; Set Random Record (RO safe)
+	JP	Z,VBD_F_FCB
+	; Unhandled BDOS call -> return 0
 	LD	HL,0
 	JP	VBD_RET_HL
 
@@ -1204,13 +1416,13 @@ VBD_CONIN:
 	CALL	CON_PUTC
 	LD	L,A
 	LD	H,0
-	JR	VBD_RET_HL
+	JP	VBD_RET_HL
 
 VBD_CONOUT:
 	LD	A,(V_DE)		; E = char
 	CALL	CON_PUTC
 	LD	HL,0
-	JR	VBD_RET_HL
+	JP	VBD_RET_HL
 
 VBD_DIRIO:
 	LD	A,(V_DE)
@@ -1218,14 +1430,14 @@ VBD_DIRIO:
 	JR	Z,VBD_DIO_IN
 	CALL	CON_PUTC
 	LD	HL,0
-	JR	VBD_RET_HL
+	JP	VBD_RET_HL
 VBD_DIO_IN:
 	CALL	HOST_CHECK_KEY
 	LD	HL,0
-	JR	Z,VBD_RET_HL
+	JP	Z,VBD_RET_HL
 	CALL	HOST_GET_KEY
 	LD	L,A
-	JR	VBD_RET_HL
+	JP	VBD_RET_HL
 
 VBD_PRTSTR:
 	LD	HL,(V_DE)
@@ -1238,31 +1450,85 @@ VBD_PS_LP:
 	JR	VBD_PS_LP
 VBD_PS_DN:
 	LD	HL,0
-	JR	VBD_RET_HL
+	JP	VBD_RET_HL
+
+VBD_CONBUF:
+	; BDOS 10: Read line into virtual (DE): +0=max, +1=len, +2..=chars
+	LD	HL,(V_DE)
+	CALL	VM_READ8
+	LD	B,A			; B = max chars
+	LD	C,0			; C = count
+	INC	HL
+	INC	HL			; HL = virtual buf+2
+VBD_CB_LP:
+	PUSH	BC
+	PUSH	HL
+	CALL	HOST_GET_KEY
+	POP	HL
+	POP	BC
+	CP	13
+	JR	Z,VBD_CB_DN
+	CP	10
+	JR	Z,VBD_CB_DN
+	CP	8
+	JR	Z,VBD_CB_BS
+	CP	127
+	JR	Z,VBD_CB_BS
+	CP	20H
+	JR	C,VBD_CB_LP
+	LD	D,A
+	LD	A,C
+	CP	B
+	JR	NC,VBD_CB_LP
+	LD	A,D
+	CALL	CON_PUTC
+	LD	E,A
+	CALL	VM_WRITE8
+	INC	HL
+	INC	C
+	JR	VBD_CB_LP
+VBD_CB_BS:
+	LD	A,C
+	OR	A
+	JR	Z,VBD_CB_LP
+	DEC	C
+	DEC	HL
+	JR	VBD_CB_LP
+VBD_CB_DN:
+	LD	A,13
+	CALL	CON_PUTC
+	LD	A,10
+	CALL	CON_PUTC
+	LD	HL,(V_DE)
+	INC	HL
+	LD	E,C
+	CALL	VM_WRITE8
+	LD	HL,0
+	JP	VBD_RET_HL
 
 VBD_CONSTAT:
 	CALL	HOST_CHECK_KEY
 	LD	HL,0
-	JR	Z,VBD_RET_HL
+	JP	Z,VBD_RET_HL
 	LD	L,0FFH
-	JR	VBD_RET_HL
+	JP	VBD_RET_HL
 
 VBD_VER:
 	LD	HL,0022H
-	JR	VBD_RET_HL
+	JP	VBD_RET_HL
 
 VBD_GETDSK:
 	LD	C,25
 	CALL	HOST_BDOS
 	LD	L,A
 	LD	H,0
-	JR	VBD_RET_HL
+	JP	VBD_RET_HL
 
 VBD_SETDMA:
 	LD	HL,(V_DE)
 	LD	(V_DMA),HL
 	LD	HL,0
-	JR	VBD_RET_HL
+	JP	VBD_RET_HL
 
 VBD_GETUSR:
 	LD	E,0FFH
@@ -1270,6 +1536,173 @@ VBD_GETUSR:
 	CALL	HOST_BDOS
 	LD	L,A
 	LD	H,0
+	JP	VBD_RET_HL
+
+; --- Safe CP/M File I/O Proxy (BDOS 15..23, 33..36) ---
+VBD_COPY_FCB_IN:
+	; Copies 36 bytes from virtual (V_DE) -> FAR_FCB_PTR
+	LD	HL,(V_DE)
+	LD	DE,(FAR_FCB_PTR)
+	LD	B,36
+VCFI_LP:
+	CALL	VM_READ8_RAW
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	VCFI_LP
+	RET
+
+VBD_COPY_FCB_OUT:
+	; Copies 36 bytes from FAR_FCB_PTR -> virtual (V_DE)
+	LD	DE,(FAR_FCB_PTR)
+	LD	HL,(V_DE)
+	LD	B,36
+VCFO_LP:
+	LD	A,(DE)
+	PUSH	DE
+	LD	E,A
+	CALL	VM_WRITE8
+	POP	DE
+	INC	DE
+	INC	HL
+	DJNZ	VCFO_LP
+	RET
+
+VBD_COPY_DMA_OUT:
+	; Copies 128 bytes from FAR_DMA_PTR -> virtual (V_DMA)
+	LD	DE,(FAR_DMA_PTR)
+	LD	HL,(V_DMA)
+	LD	B,128
+VCDO_LP:
+	LD	A,(DE)
+	PUSH	DE
+	LD	E,A
+	CALL	VM_WRITE8
+	POP	DE
+	INC	DE
+	INC	HL
+	DJNZ	VCDO_LP
+	RET
+
+VBD_COPY_DMA_IN:
+	; Copies 128 bytes from virtual (V_DMA) -> FAR_DMA_PTR
+	LD	HL,(V_DMA)
+	LD	DE,(FAR_DMA_PTR)
+	LD	B,128
+VCDI_LP:
+	CALL	VM_READ8_RAW
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	VCDI_LP
+	RET
+
+VBD_F_FCB:
+	; Read-only FCB ops: 15 (Open), 16 (Close), 35 (Size), 36 (Set Rand)
+	CALL	VBD_COPY_FCB_IN
+	LD	DE,(FAR_FCB_PTR)
+	LD	A,(V_BC)
+	LD	C,A
+	CALL	HOST_BDOS
+	PUSH	AF
+	CALL	VBD_COPY_FCB_OUT
+	POP	AF
+	LD	L,A
+	LD	H,0
+	JP	VBD_RET_HL
+
+VBD_F_SRCH:
+	; BDOS 17 (Search First) / 18 (Search Next) -> returns dir sector in DMA
+	LD	DE,(FAR_DMA_PTR)
+	LD	C,26
+	CALL	HOST_BDOS
+	LD	A,(V_BC)
+	CP	17
+	CALL	Z,VBD_COPY_FCB_IN
+	LD	DE,(FAR_FCB_PTR)
+	LD	A,(V_BC)
+	LD	C,A
+	CALL	HOST_BDOS
+	PUSH	AF
+	CP	0FFH
+	CALL	NZ,VBD_COPY_DMA_OUT
+	POP	AF
+	LD	L,A
+	LD	H,0
+	JP	VBD_RET_HL
+
+VBD_F_READ:
+	; BDOS 20 (Read Seq) / 33 (Read Random) -> 128B to virtual (V_DMA)
+	LD	DE,(FAR_DMA_PTR)
+	LD	C,26
+	CALL	HOST_BDOS
+	CALL	VBD_COPY_FCB_IN
+	LD	DE,(FAR_FCB_PTR)
+	LD	A,(V_BC)
+	LD	C,A
+	CALL	HOST_BDOS
+	PUSH	AF
+	CALL	VBD_COPY_FCB_OUT
+	POP	AF
+	PUSH	AF
+	OR	A
+	CALL	Z,VBD_COPY_DMA_OUT
+	POP	AF
+	LD	L,A
+	LD	H,0
+	JP	VBD_RET_HL
+
+VBD_F_WR_FCB:
+	; Write-guarded FCB ops: 19 (Delete), 22 (Make), 23 (Rename)
+	LD	A,(CFG_DISK)
+	OR	A
+	JR	Z,VBD_SAFE_BLK
+	JR	VBD_F_FCB
+
+VBD_F_WR_DMA:
+	; Write-guarded DMA ops: 21 (Write Seq), 34 (Write Random)
+	LD	A,(CFG_DISK)
+	OR	A
+	JR	Z,VBD_SAFE_BLK
+	CALL	VBD_COPY_DMA_IN
+	LD	DE,(FAR_DMA_PTR)
+	LD	C,26
+	CALL	HOST_BDOS
+	CALL	VBD_COPY_FCB_IN
+	LD	DE,(FAR_FCB_PTR)
+	LD	A,(V_BC)
+	LD	C,A
+	CALL	HOST_BDOS
+	PUSH	AF
+	CALL	VBD_COPY_FCB_OUT
+	POP	AF
+	LD	L,A
+	LD	H,0
+	JP	VBD_RET_HL
+
+VBD_SAFE_BLK:
+	; Disk write blocked in SAFE mode: log to console pane & return 0FFH
+	LD	HL,STR_SAFE_LOG1
+	CALL	CON_PUTS
+	LD	A,(V_BC)
+	LD	DE,UI_LINE_BUF
+	LD	L,A
+	LD	H,0
+	CALL	FMT_DEC16
+	LD	HL,UI_LINE_BUF
+	CALL	CON_PUTS
+	LD	HL,STR_SAFE_LOG2
+	CALL	CON_PUTS
+	LD	HL,00FFH
+	JP	VBD_RET_HL
+
+CON_PUTS:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CALL	CON_PUTC
+	INC	HL
+	JR	CON_PUTS
 
 VBD_RET_HL:
 	LD	(V_HL),HL
@@ -5875,6 +6308,785 @@ HCR_ONE:
 	CALL	UI_PUTS_RAW
 	JP	UI_INV_OFF
 
+;==============================================================================
+; Phase 4: Watchpoints (8 Slots), Live Edit, 64-Entry Trace Ring, Jump-to-Src
+;==============================================================================
+; WP_TBL entry (8 B x 8 = 64 B):
+;   +0..+1 start_addr, +2..+3 end_addr, +4 mode (0=free, 1=W, 2=RW)
+
+WP_CLEAR_ALL:
+	LD	HL,WP_TBL
+	LD	B,64
+	XOR	A
+WPCA_LP:
+	LD	(HL),A
+	INC	HL
+	DJNZ	WPCA_LP
+	LD	(WP_COUNT),A
+	LD	(WP_RW_COUNT),A
+	LD	(WP_HIT_FLAG),A
+	RET
+
+WP_CHECK_WRITE:
+	; Input: HL = virtual addr, E = new byte; preserves BC, DE, HL
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	(WP_TMP_ADDR),HL
+	LD	A,E
+	LD	(WP_TMP_NEW),A
+	LD	HL,WP_TBL
+	LD	B,8
+WPCW_LP:
+	PUSH	HL
+	LD	DE,4
+	ADD	HL,DE
+	LD	A,(HL)			; mode (0=free, 1=W, 2=RW)
+	POP	HL
+	OR	A
+	JR	Z,WPCW_NXT
+	; Check start <= WP_TMP_ADDR <= end
+	CALL	WP_IN_RANGE
+	JR	NC,WPCW_NXT
+	; Watchpoint WRITE HIT!
+	LD	HL,(WP_TMP_ADDR)
+	LD	(WP_HIT_ADDR),HL
+	CALL	VM_READ8_RAW
+	LD	(WP_HIT_OLD),A
+	LD	A,(WP_TMP_NEW)
+	LD	(WP_HIT_NEW),A
+	LD	HL,(CUR_INS_PC)
+	LD	(WP_HIT_PC),HL
+	LD	A,1
+	LD	(WP_HIT_FLAG),A
+	POP	HL
+	POP	DE
+	POP	BC
+	RET
+WPCW_NXT:
+	LD	DE,8
+	ADD	HL,DE
+	DJNZ	WPCW_LP
+	POP	HL
+	POP	DE
+	POP	BC
+	RET
+
+WP_CHECK_READ:
+	; Input: HL = virtual addr, A = read byte; preserves A, BC, DE, HL
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	(WP_TMP_ADDR),HL
+	LD	(WP_TMP_NEW),A
+	LD	HL,WP_TBL
+	LD	B,8
+WPCR_LP:
+	PUSH	HL
+	LD	DE,4
+	ADD	HL,DE
+	LD	A,(HL)
+	POP	HL
+	CP	2			; mode == 2 (Read+Write)
+	JR	NZ,WPCR_NXT
+	CALL	WP_IN_RANGE
+	JR	NC,WPCR_NXT
+	LD	HL,(WP_TMP_ADDR)
+	LD	(WP_HIT_ADDR),HL
+	LD	A,(WP_TMP_NEW)
+	LD	(WP_HIT_OLD),A
+	LD	(WP_HIT_NEW),A
+	LD	HL,(CUR_INS_PC)
+	LD	(WP_HIT_PC),HL
+	LD	A,2
+	LD	(WP_HIT_FLAG),A
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	RET
+WPCR_NXT:
+	LD	DE,8
+	ADD	HL,DE
+	DJNZ	WPCR_LP
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	RET
+
+WP_IN_RANGE:
+	; Input: HL -> WP_TBL slot, (WP_TMP_ADDR) = addr -> CF=1 if in range
+	PUSH	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = start
+	INC	HL
+	PUSH	HL			; save ptr to end
+	LD	HL,(WP_TMP_ADDR)
+	OR	A
+	SBC	HL,DE			; addr - start
+	POP	HL
+	JR	C,WIR_NO		; addr < start
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = end
+	LD	HL,(WP_TMP_ADDR)
+	EX	DE,HL			; HL = end, DE = addr
+	OR	A
+	SBC	HL,DE			; end - addr
+	JR	C,WIR_NO		; addr > end
+	POP	HL
+	SCF
+	RET
+WIR_NO:
+	POP	HL
+	OR	A
+	RET
+
+;------------------------------------------------------------------------------
+; DO_WP_MODAL: [W] Add/Clear Memory Watchpoint (addr, sym, a..b, R:..., -)
+;------------------------------------------------------------------------------
+DO_WP_MODAL:
+	XOR	A
+	LD	(PROMPT_BUF),A
+	LD	HL,STR_WP_HDR
+	LD	(MOD_HDR_PTR),HL
+	LD	HL,STR_WP_L1
+	LD	(MOD_L1_PTR),HL
+	LD	HL,STR_WP_L2
+	LD	(MOD_L2_PTR),HL
+	LD	A,28
+	LD	(MOD_MAX_LEN),A
+	CALL	RUN_INPUT_MODAL
+	RET	NC
+
+	LD	HL,PROMPT_BUF
+	CALL	SKIP_WS
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CP	'-'
+	JR	Z,DWM_CLR
+	CALL	TO_UPPER
+	CP	'C'
+	JR	NZ,DWM_MODE
+	INC	HL
+	LD	A,(HL)
+	CALL	TO_UPPER
+	CP	'L'
+	DEC	HL
+	JR	NZ,DWM_MODE
+DWM_CLR:
+	CALL	WP_CLEAR_ALL
+	LD	HL,STR_ST_WPCLR
+	LD	(STAT_MSG_PTR),HL
+	RET
+
+DWM_MODE:
+	; Check optional "R:" prefix for Read+Write mode (2), else Write (1)
+	LD	A,1
+	LD	(WP_REQ_MODE),A
+	LD	A,(HL)
+	CALL	TO_UPPER
+	CP	'R'
+	JR	NZ,DWM_RNG
+	INC	HL
+	LD	A,(HL)
+	CP	':'
+	JR	Z,DWM_SRW
+	DEC	HL
+	JR	DWM_RNG
+DWM_SRW:
+	INC	HL
+	LD	A,2
+	LD	(WP_REQ_MODE),A
+
+DWM_RNG:
+	; Check if ".." range separator exists in remaining string
+	PUSH	HL
+DWM_FDT:
+	LD	A,(HL)
+	OR	A
+	JR	Z,DWM_SGL
+	CP	'.'
+	JR	NZ,DWM_FN
+	INC	HL
+	LD	A,(HL)
+	CP	'.'
+	JR	Z,DWM_HASR
+	JR	DWM_FDT
+DWM_FN:
+	INC	HL
+	JR	DWM_FDT
+
+DWM_HASR:
+	; Split at "..": write NUL at first '.', HL+1 -> end token
+	DEC	HL
+	LD	(HL),0
+	INC	HL
+	INC	HL
+	LD	(WP_END_PTR),HL
+	POP	HL			; HL -> start token
+	CALL	PARSE_ADDR_OR_SYM
+	JR	NC,DWM_BAD
+	LD	(WP_REQ_ST),DE
+	LD	HL,(WP_END_PTR)
+	CALL	PARSE_ADDR_OR_SYM
+	JR	NC,DWM_BAD
+	LD	(WP_REQ_END),DE
+	JR	DWM_ADD
+
+DWM_SGL:
+	POP	HL
+	CALL	PARSE_ADDR_OR_SYM
+	JR	NC,DWM_BAD
+	LD	(WP_REQ_ST),DE
+	LD	(WP_REQ_END),DE
+
+DWM_ADD:
+	; Find free slot in WP_TBL (8 slots x 8 B)
+	LD	HL,WP_TBL
+	LD	B,8
+DWM_SL:
+	PUSH	HL
+	LD	DE,4
+	ADD	HL,DE
+	LD	A,(HL)
+	POP	HL
+	OR	A
+	JR	Z,DWM_INS
+	LD	DE,8
+	ADD	HL,DE
+	DJNZ	DWM_SL
+	LD	HL,STR_ST_WPFULL
+	LD	(STAT_MSG_PTR),HL
+	RET
+
+DWM_INS:
+	LD	DE,(WP_REQ_ST)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	DE,(WP_REQ_END)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	A,(WP_REQ_MODE)
+	LD	(HL),A
+	LD	HL,WP_COUNT
+	INC	(HL)
+	CP	2
+	JR	NZ,DWM_MSG
+	LD	HL,WP_RW_COUNT
+	INC	(HL)
+DWM_MSG:
+	LD	DE,STAT_DYN_BUF
+	LD	HL,STR_ST_WPSET
+	CALL	FMT_STR
+	LD	HL,(WP_REQ_ST)
+	CALL	FMT_HEX16
+	LD	A,'H'
+	LD	(DE),A
+	INC	DE
+	XOR	A
+	LD	(DE),A
+	LD	HL,STAT_DYN_BUF
+	LD	(STAT_MSG_PTR),HL
+	RET
+
+DWM_BAD:
+	LD	HL,STR_ST_NOSYM
+	LD	(STAT_MSG_PTR),HL
+	RET
+
+;------------------------------------------------------------------------------
+; DO_EDIT_MODAL: [E] Live Register (HL=1234, A=42) or Memory (0200=FF, sym=val)
+;------------------------------------------------------------------------------
+DO_EDIT_MODAL:
+	XOR	A
+	LD	(PROMPT_BUF),A
+	LD	HL,STR_ED_HDR
+	LD	(MOD_HDR_PTR),HL
+	LD	HL,STR_ED_L1
+	LD	(MOD_L1_PTR),HL
+	LD	HL,STR_ED_L2
+	LD	(MOD_L2_PTR),HL
+	LD	A,28
+	LD	(MOD_MAX_LEN),A
+	CALL	RUN_INPUT_MODAL
+	RET	NC
+
+	; Split PROMPT_BUF on '='
+	LD	HL,PROMPT_BUF
+	CALL	SKIP_WS
+	PUSH	HL
+DEM_FEQ:
+	LD	A,(HL)
+	OR	A
+	JR	Z,DEM_BADP
+	CP	'='
+	JR	Z,DEM_EQ
+	INC	HL
+	JR	DEM_FEQ
+DEM_BADP:
+	POP	HL
+DEM_BAD:
+	LD	HL,STR_ST_EDBAD
+	LD	(STAT_MSG_PTR),HL
+	RET
+
+DEM_EQ:
+	LD	(HL),0
+	INC	HL
+	CALL	SKIP_WS
+	; Count hex digits of RHS (<=2 digits -> 8-bit mem poke, 3..4 -> 16-bit)
+	PUSH	HL
+	CALL	PARSE_HEX16_TOK
+	POP	BC			; BC = RHS start
+	JR	NC,DEM_BADP
+	LD	(ED_VAL),DE
+	; Measure raw RHS digit length into ED_IS16 (1 if >2 hex chars)
+	PUSH	HL
+	OR	A
+	SBC	HL,BC
+	LD	A,L
+	CP	3
+	LD	A,0
+	JR	C,DEM_S16
+	INC	A
+DEM_S16:
+	LD	(ED_IS16),A
+	POP	HL
+
+	; Now examine LHS (on stack)
+	POP	HL
+	CALL	SKIP_WS
+	; Check 1-char and 2-char register names first
+	PUSH	HL
+	LD	A,(HL)
+	CALL	TO_UPPER
+	LD	B,A
+	INC	HL
+	LD	A,(HL)
+	CALL	TO_UPPER
+	LD	C,A
+	OR	A
+	JR	Z,DEM_R8
+	CP	' '
+	JR	Z,DEM_R8
+	INC	HL
+	LD	A,(HL)
+	OR	A
+	JR	Z,DEM_R16
+	CP	' '
+	JR	Z,DEM_R16
+	JP	DEM_MEM
+
+DEM_R8:
+	; 1-char register in B: A, F, B, C, D, E, H, L
+	LD	A,(ED_VAL)
+	LD	C,A
+	LD	A,B
+	CP	'A'
+	LD	HL,V_AF+1
+	JR	Z,DEM_W8R
+	CP	'F'
+	LD	HL,V_AF
+	JR	Z,DEM_W8R
+	CP	'B'
+	LD	HL,V_BC+1
+	JR	Z,DEM_W8R
+	CP	'C'
+	LD	HL,V_BC
+	JR	Z,DEM_W8R
+	CP	'D'
+	LD	HL,V_DE+1
+	JR	Z,DEM_W8R
+	CP	'E'
+	LD	HL,V_DE
+	JR	Z,DEM_W8R
+	CP	'H'
+	LD	HL,V_HL+1
+	JR	Z,DEM_W8R
+	CP	'L'
+	LD	HL,V_HL
+	JR	Z,DEM_W8R
+	JP	DEM_MEM
+DEM_W8R:
+	POP	AF
+	LD	(HL),C
+	JP	DEM_OK
+
+DEM_R16:
+	; 2-char register pair in B,C: AF, BC, DE, HL, IX, IY, SP, PC
+	LD	DE,(ED_VAL)
+	LD	A,B
+	CP	'A'
+	JR	NZ,DR16_B
+	LD	A,C
+	CP	'F'
+	JR	NZ,DEM_MEM
+	LD	(V_AF),DE
+	JR	DR16_DN
+DR16_B:
+	CP	'B'
+	JR	NZ,DR16_D
+	LD	A,C
+	CP	'C'
+	JR	NZ,DEM_MEM
+	LD	(V_BC),DE
+	JR	DR16_DN
+DR16_D:
+	CP	'D'
+	JR	NZ,DR16_H
+	LD	A,C
+	CP	'E'
+	JR	NZ,DEM_MEM
+	LD	(V_DE),DE
+	JR	DR16_DN
+DR16_H:
+	CP	'H'
+	JR	NZ,DR16_I
+	LD	A,C
+	CP	'L'
+	JR	NZ,DEM_MEM
+	LD	(V_HL),DE
+	JR	DR16_DN
+DR16_I:
+	CP	'I'
+	JR	NZ,DR16_S
+	LD	A,C
+	CP	'X'
+	JR	NZ,DR16_IY
+	LD	(V_IX),DE
+	JR	DR16_DN
+DR16_IY:
+	CP	'Y'
+	JR	NZ,DEM_MEM
+	LD	(V_IY),DE
+	JR	DR16_DN
+DR16_S:
+	CP	'S'
+	JR	NZ,DR16_P
+	LD	A,C
+	CP	'P'
+	JR	NZ,DEM_MEM
+	LD	(V_SP),DE
+	JR	DR16_DN
+DR16_P:
+	CP	'P'
+	JR	NZ,DEM_MEM
+	LD	A,C
+	CP	'C'
+	JR	NZ,DEM_MEM
+	LD	(V_PC),DE
+	LD	(DIS_VIEW_PC),DE
+DR16_DN:
+	POP	AF
+	JR	DEM_OK
+
+DEM_MEM:
+	; Virtual memory poke: resolve LHS via PARSE_ADDR_OR_SYM
+	POP	HL
+	CALL	PARSE_ADDR_OR_SYM
+	JP	NC,DEM_BAD
+	EX	DE,HL			; HL = virtual target addr
+	LD	A,(ED_IS16)
+	OR	A
+	JR	NZ,DEM_M16
+	LD	A,(ED_VAL)
+	LD	E,A
+	CALL	VM_WRITE8
+	JR	DEM_OK
+DEM_M16:
+	LD	DE,(ED_VAL)
+	CALL	VM_WRITE16
+
+DEM_OK:
+	LD	HL,STR_ST_EDOK
+	LD	(STAT_MSG_PTR),HL
+	RET
+
+;------------------------------------------------------------------------------
+; 64-Entry PC Execution Trace Ring Buffer (TRACE_RING: 64 * 8 B = 512 B)
+;   Slot layout: +0..+1 PC, +2 op0, +3 A, +4..+5 HL, +6..+7 SP
+;------------------------------------------------------------------------------
+TRACE_RECORD:
+	LD	A,(TRACE_HEAD)
+	AND	63
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL			; *2
+	ADD	HL,HL			; *4
+	ADD	HL,HL			; *8
+	LD	DE,TRACE_RING
+	ADD	HL,DE
+	EX	DE,HL			; DE -> slot
+	LD	HL,(V_PC)
+	LD	A,L
+	LD	(DE),A
+	INC	DE
+	LD	A,H
+	LD	(DE),A
+	INC	DE
+	CALL	VM_READ8_RAW		; opcode byte at V_PC
+	LD	(DE),A
+	INC	DE
+	LD	A,(V_AF+1)		; A register
+	LD	(DE),A
+	INC	DE
+	LD	HL,(V_HL)
+	LD	A,L
+	LD	(DE),A
+	INC	DE
+	LD	A,H
+	LD	(DE),A
+	INC	DE
+	LD	HL,(V_SP)
+	LD	A,L
+	LD	(DE),A
+	INC	DE
+	LD	A,H
+	LD	(DE),A
+	; Advance TRACE_HEAD (mod 64) and saturate TRACE_COUNT at 64
+	LD	A,(TRACE_HEAD)
+	INC	A
+	AND	63
+	LD	(TRACE_HEAD),A
+	LD	A,(TRACE_COUNT)
+	CP	64
+	RET	NC
+	INC	A
+	LD	(TRACE_COUNT),A
+	RET
+
+FMT_TRACE_ROW:
+	; Input: A = visible row 0..11, DE = output cursor in UI_LINE_BUF
+	; Displays newest-first: age = TRACE_SCROLL + A
+	LD	HL,TRACE_SCROLL
+	ADD	A,(HL)
+	LD	B,A			; B = age (0 = most recent)
+	LD	A,(TRACE_COUNT)
+	CP	B
+	JP	Z,FTR_EMP
+	JP	C,FTR_EMP
+
+	; Compute ring index = (TRACE_HEAD - 1 - age) & 63
+	LD	A,(TRACE_HEAD)
+	DEC	A
+	SUB	B
+	AND	63
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	LD	DE,TRACE_RING
+	ADD	HL,DE
+	LD	(TR_SLOT_PTR),HL
+
+	; Format " #NN XXXX  <DISASM 24ch> A:XX HL:XXXX SP:XXXX"
+	LD	DE,UI_LINE_BUF
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	LD	A,'#'
+	LD	(DE),A
+	INC	DE
+	; 2-digit decimal age B (00..63)
+	LD	A,B
+	LD	C,'0'
+FTR_D10:
+	CP	10
+	JR	C,FTR_D1
+	SUB	10
+	INC	C
+	JR	FTR_D10
+FTR_D1:
+	ADD	A,'0'
+	LD	B,A
+	LD	A,C
+	LD	(DE),A
+	INC	DE
+	LD	A,B
+	LD	(DE),A
+	INC	DE
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+
+	; Read PC from slot and disassemble
+	LD	HL,(TR_SLOT_PTR)
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	H,B
+	LD	L,C
+	CALL	FMT_HEX16
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	LD	(DE),A
+	INC	DE
+	PUSH	DE
+	CALL	DISASM_AT		; fills DIS_BUF
+	POP	DE
+	; Copy DIS_BUF padded/truncated to 24 chars
+	LD	HL,DIS_BUF
+	LD	B,24
+FTR_MN:
+	LD	A,(HL)
+	OR	A
+	JR	Z,FTR_MP
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	FTR_MN
+	JR	FTR_RG
+FTR_MP:
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	DJNZ	FTR_MP
+
+FTR_RG:
+	; Append " A:XX HL:XXXX SP:XXXX"
+	LD	HL,STR_TR_A
+	CALL	FMT_STR
+	LD	HL,(TR_SLOT_PTR)
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	CALL	FMT_HEX8
+	INC	HL
+	PUSH	HL
+	LD	HL,STR_TR_HL
+	CALL	FMT_STR
+	POP	HL
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	INC	HL
+	PUSH	HL
+	LD	H,B
+	LD	L,C
+	CALL	FMT_HEX16
+	LD	HL,STR_TR_SP
+	CALL	FMT_STR
+	POP	HL
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	H,B
+	LD	L,C
+	JP	FMT_HEX16
+
+FTR_EMP:
+	LD	DE,UI_LINE_BUF
+	XOR	A
+	LD	(DE),A
+	RET
+
+;------------------------------------------------------------------------------
+; ZD_DO_OPEN_SRC: [O] Jump-to-Source (<STEM>.ASM or <STEM>.C via Host +119)
+;   Releases borrowed VM Far RAM banks BEFORE invoking HOST_OPEN_TARGET!
+;------------------------------------------------------------------------------
+ZD_DO_OPEN_SRC:
+	; Check if <STEM>.ASM exists; else try <STEM>.C
+	LD	A,'A'
+	LD	B,'S'
+	LD	C,'M'
+	CALL	BUILD_SYM_FCB
+	CALL	TEST_SRC_EXISTS
+	JR	NC,ZDOS_ASM
+	LD	A,'C'
+	LD	B,' '
+	LD	C,' '
+	CALL	BUILD_SYM_FCB
+	CALL	TEST_SRC_EXISTS
+	JR	NC,ZDOS_C
+	LD	HL,STR_ST_NOSRC
+	LD	(STAT_MSG_PTR),HL
+	JP	ZD_REDRAW
+
+ZDOS_ASM:
+	LD	HL,STR_DOT_ASM
+	JR	ZDOS_GO
+ZDOS_C:
+	LD	HL,STR_DOT_C
+ZDOS_GO:
+	PUSH	HL			; save extension ptr
+	; Query current drive (BDOS 25) and user (BDOS 32)
+	LD	A,(TGT_FCB)
+	OR	A
+	JR	NZ,ZDOS_HD
+	LD	C,25
+	CALL	HOST_BDOS
+	INC	A			; 1-based drive
+ZDOS_HD:
+	DEC	A			; 0-based drive
+	ADD	A,'A'
+	LD	(SRC_DRV_CH),A
+	LD	E,0FFH
+	LD	C,32
+	CALL	HOST_BDOS
+	LD	(SRC_USR_NO),A
+
+	; Format "<DRV><USR>:<STEM>.<EXT>" into FAR_DMA_PTR
+	LD	DE,(FAR_DMA_PTR)
+	LD	A,(SRC_DRV_CH)
+	LD	(DE),A
+	INC	DE
+	LD	A,(SRC_USR_NO)
+	LD	L,A
+	LD	H,0
+	CALL	FMT_DEC16
+	LD	A,':'
+	LD	(DE),A
+	INC	DE
+	LD	HL,TGT_FCB+1
+	LD	B,8
+ZDOS_NM:
+	LD	A,(HL)
+	CP	' '
+	JR	Z,ZDOS_EX
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	ZDOS_NM
+ZDOS_EX:
+	POP	HL			; extension string (".ASM" / ".C")
+	CALL	FMT_STR
+
+	; Unconditionally release borrowed Far RAM banks before leaving!
+	CALL	FREE_VM_BANKS
+	CALL	HOST_SHOW_CURSOR
+	XOR	A			; A = 0 (CP/M file)
+	JP	HOST_OPEN_TARGET
+
+TEST_SRC_EXISTS:
+	; Tests if SYM_FCB exists via BDOS 15 + 16; CF=0 if found, CF=1 if miss
+	LD	HL,SYM_FCB
+	LD	DE,(FAR_FCB_PTR)
+	LD	BC,36
+	LDIR
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,15
+	CALL	HOST_BDOS
+	CP	0FFH
+	SCF
+	RET	Z
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,16
+	CALL	HOST_BDOS
+	OR	A
+	RET
+
 ;------------------------------------------------------------------------------
 ; DRAW_HEADER_BAR & DRAW_DEBUG_SCREEN (Responsive 80x24 & 120x40 IDE Layouts)
 ;------------------------------------------------------------------------------
@@ -5911,6 +7123,12 @@ DHB_ST:
 	LD	HL,STR_HDR_BPS
 	CALL	FMT_STR
 	LD	A,(BP_COUNT)
+	LD	L,A
+	LD	H,0
+	CALL	FMT_DEC16
+	LD	HL,STR_HDR_WPS
+	CALL	FMT_STR
+	LD	A,(WP_COUNT)
 	LD	L,A
 	LD	H,0
 	CALL	FMT_DEC16
@@ -5996,19 +7214,33 @@ DDS_RLP:
 	LD	A,52
 	CALL	HIGHLIGHT_CHANGED_REGS
 
-	; Row 13: Lower pane header (Console Output or Hex+ASCII Memory)
+	; Row 13: Lower pane header (Console / Memory / Trace Ring)
 	LD	A,(LOWER_PANE)
 	OR	A
-	JR	NZ,DDS_MEM_HDR
+	JR	NZ,DDS_LH_NZ
 	LD	DE,STR_CON_HDR
 	JR	DDS_LH_DR
-DDS_MEM_HDR:
+DDS_LH_NZ:
+	CP	1
+	JR	NZ,DDS_TR_HDR
 	LD	DE,UI_LINE_BUF
 	LD	HL,STR_MEM_PHDR
 	CALL	FMT_STR
 	LD	HL,(MEM_VIEW_ADDR)
 	CALL	FMT_HEX16
 	LD	HL,STR_MEM_PHDR2
+	CALL	FMT_STR
+	LD	DE,UI_LINE_BUF
+	JR	DDS_LH_DR
+DDS_TR_HDR:
+	LD	DE,UI_LINE_BUF
+	LD	HL,STR_TR_PHDR
+	CALL	FMT_STR
+	LD	A,(TRACE_COUNT)
+	LD	L,A
+	LD	H,0
+	CALL	FMT_DEC16
+	LD	HL,STR_TR_PHDR2
 	CALL	FMT_STR
 	LD	DE,UI_LINE_BUF
 DDS_LH_DR:
@@ -6018,10 +7250,10 @@ DDS_LH_DR:
 	XOR	A
 	CALL	UI_ROW_TEXT
 
-	; Rows 14..21: 8 rows of Console Output OR Hex+ASCII Memory Dump
+	; Rows 14..21: 8 rows of Console / Hex+ASCII Memory / Trace Ring
 	LD	A,(LOWER_PANE)
 	OR	A
-	JR	NZ,DDS_MEM_BODY
+	JR	NZ,DDS_LB_NZ
 	LD	C,0
 DDS_CLP:
 	PUSH	BC
@@ -6052,7 +7284,9 @@ DDS_CLP:
 	JR	NZ,DDS_CLP
 	JR	DDS_FTR
 
-DDS_MEM_BODY:
+DDS_LB_NZ:
+	CP	1
+	JR	NZ,DDS_TR_BODY
 	LD	HL,(MEM_VIEW_ADDR)
 	LD	(MEM_CUR),HL
 	LD	C,0
@@ -6077,6 +7311,29 @@ DDS_MLP:
 	LD	A,C
 	CP	8
 	JR	NZ,DDS_MLP
+	JR	DDS_FTR
+
+DDS_TR_BODY:
+	LD	C,0
+DDS_TLP:
+	PUSH	BC
+	LD	A,C
+	CALL	FMT_TRACE_ROW
+	POP	BC
+	PUSH	BC
+	LD	A,C
+	ADD	A,14
+	LD	H,A
+	LD	L,1
+	LD	B,80
+	LD	DE,UI_LINE_BUF
+	XOR	A
+	CALL	UI_ROW_TEXT
+	POP	BC
+	INC	C
+	LD	A,C
+	CP	8
+	JR	NZ,DDS_TLP
 
 DDS_FTR:
 	; Row 22: Footer divider
@@ -6179,8 +7436,11 @@ DWS_TLP:
 	LD	C,'-'
 	CALL	UI_BORDER
 
-	; Row 24: Bottom pane titles (Memory Dump | Console Output)
+	; Row 24: Bottom pane titles (Memory Dump or Trace Ring | Console)
 	LD	DE,UI_LINE_BUF
+	LD	A,(WIDE_BOT_TRACE)
+	OR	A
+	JR	NZ,DWS_THDR
 	LD	HL,STR_WMEM_HDR
 	CALL	FMT_STR
 	LD	HL,(MEM_VIEW_ADDR)
@@ -6193,6 +7453,17 @@ DWS_TLP:
 	INC	DE
 	XOR	A
 	LD	(DE),A
+	JR	DWS_BH_P
+DWS_THDR:
+	LD	HL,STR_TR_PHDR
+	CALL	FMT_STR
+	LD	A,(TRACE_COUNT)
+	LD	L,A
+	LD	H,0
+	CALL	FMT_DEC16
+	LD	HL,STR_TR_PHDR2
+	CALL	FMT_STR
+DWS_BH_P:
 	CALL	PAD_LINE_TO_76
 	LD	HL,STR_WCON_HDR
 	CALL	FMT_STR
@@ -6203,16 +7474,24 @@ DWS_TLP:
 	XOR	A
 	CALL	UI_ROW_TEXT
 
-	; Rows 25..36 (12 rows): Hex+ASCII Memory (76) | Console Output (40)
+	; Rows 25..36 (12 rows): Memory or Trace Ring (76) | Console (40)
 	LD	HL,(MEM_VIEW_ADDR)
 	LD	(MEM_CUR),HL
 	LD	C,0
 DWS_BLP:
 	PUSH	BC
+	LD	A,(WIDE_BOT_TRACE)
+	OR	A
+	JR	NZ,DWS_BTR
 	LD	HL,(MEM_CUR)
 	LD	DE,UI_LINE_BUF
 	CALL	FMT_MEM_ROW
 	LD	(MEM_CUR),HL
+	JR	DWS_BPD
+DWS_BTR:
+	LD	A,C
+	CALL	FMT_TRACE_ROW
+DWS_BPD:
 	CALL	PAD_LINE_TO_76
 	LD	HL,STR_COL_SEP
 	CALL	FMT_STR
@@ -7038,6 +8317,7 @@ STR_TAG_HALT:	DB	"[HALTED]",0
 STR_HDR_PC:	DB	"  PC:",0
 STR_HDR_INS:	DB	"  Ins:",0
 STR_HDR_BPS:	DB	"  BPs:",0
+STR_HDR_WPS:	DB	"  WPs:",0
 STR_TAG_120:	DB	"  [120x40]",0
 STR_DIS_HDR:	DB	" DISASSEMBLY (",0
 STR_EXT_SYM:	DB	".SYM: ",0
@@ -7046,9 +8326,18 @@ STR_SYMS_CL:	DB	" syms)",0
 STR_NO_SYMS:	DB	"No .SYM/.MAP)",0
 STR_REG_HDR:	DB	"| REGISTERS, FLAGS & STACK",0
 STR_CON_HDR:	DB	" CONSOLE OUTPUT  ([Tab] Switch: Console / "
-		DB	"Hex Memory)",0
+		DB	"Memory / Trace)",0
 STR_MEM_PHDR:	DB	" MEMORY DUMP @ ",0
-STR_MEM_PHDR2:	DB	"H  ([M] Addr  [/] Page  [Tab] Console)",0
+STR_MEM_PHDR2:	DB	"H  ([M] Addr  [/] Page  [Tab] Next)",0
+STR_TR_PHDR:	DB	" PC TRACE RING (",0
+STR_TR_PHDR2:	DB	"/64 entries  [/] Scroll  [Tab] Next)",0
+STR_TR_A:	DB	" A:",0
+STR_TR_HL:	DB	" HL:",0
+STR_TR_SP:	DB	" SP:",0
+STR_SAFE_LOG1:	DB	"[SAFE: BDOS ",0
+STR_SAFE_LOG2:	DB	" BLOCKED]",13,10,0
+STR_DOT_ASM:	DB	".ASM",0
+STR_DOT_C:	DB	".C",0
 STR_WMEM_HDR:	DB	" MEMORY DUMP (@",0
 STR_WCON_HDR:	DB	"| CONSOLE OUTPUT",0
 STR_WR_DIV:	DB	"--------------------------------------",0
@@ -7086,6 +8375,15 @@ STR_ST_BPCLR:	DB	"All breakpoints cleared",0
 STR_ST_BPFULL:	DB	"Breakpoints full (16)",0
 STR_ST_MEM:	DB	"Memory @ ",0
 STR_ST_ARGS:	DB	"Args applied & reloaded",0
+STR_ST_WPHIT:	DB	"WP ",0
+STR_ST_WPARR:	DB	"->",0
+STR_ST_WPAT:	DB	" @",0
+STR_ST_WPSET:	DB	"WP set at ",0
+STR_ST_WPCLR:	DB	"All watchpoints cleared",0
+STR_ST_WPFULL:	DB	"Watchpoints full (8)",0
+STR_ST_EDOK:	DB	"Reg/Mem updated",0
+STR_ST_EDBAD:	DB	"Invalid edit syntax",0
+STR_ST_NOSRC:	DB	"No .ASM/.C source found",0
 
 ; Modal Strings
 STR_GTO_HDR:	DB	"GOTO ADDRESS OR SYMBOL",0
@@ -7100,6 +8398,14 @@ STR_MOD_FTR:	DB	"[Enter] Confirm   [ESC] Cancel",0
 STR_BP_HDR:	DB	"TOGGLE BREAKPOINT (MAX 16)",0
 STR_BP_L1:	DB	"  Symbol/hex addr (blank=view PC, '-'=clear):",0
 STR_BP_L2:	DB	"  Examples: _fact, HELPER, 0124, -",0
+
+STR_WP_HDR:	DB	"MEMORY WATCHPOINT (MAX 8)",0
+STR_WP_L1:	DB	"  Addr/sym, start..end, R:addr (RW), '-'=clr:",0
+STR_WP_L2:	DB	"  Examples: _g_sum, 0200..020F, R:0200, -",0
+
+STR_ED_HDR:	DB	"EDIT REGISTER OR MEMORY",0
+STR_ED_L1:	DB	"  Syntax: REG=HEX or ADDR/SYM=HEX (8/16-bit):",0
+STR_ED_L2:	DB	"  Examples: HL=1234, A=42, _g_sum=0064",0
 
 STR_MEM_HDR:	DB	"MEMORY DUMP ADDRESS",0
 STR_MEM_L1:	DB	"  Enter hex addr, symbol, or SP/HL/IX/IY/PC:",0
@@ -7296,6 +8602,32 @@ MOD_HDR_PTR:	DW	0
 MOD_L1_PTR:	DW	0
 MOD_L2_PTR:	DW	0
 MOD_MAX_LEN:	DB	16
+
+; Phase 4 Watchpoint, Edit, Trace Ring & Jump-to-Source State
+WP_COUNT:	DB	0
+WP_RW_COUNT:	DB	0
+WP_ARMED:	DB	0
+WP_HIT_FLAG:	DB	0
+WP_HIT_ADDR:	DW	0
+WP_HIT_OLD:	DB	0
+WP_HIT_NEW:	DB	0
+WP_HIT_PC:	DW	0
+WP_TMP_ADDR:	DW	0
+WP_TMP_NEW:	DB	0
+WP_REQ_MODE:	DB	1
+WP_REQ_ST:	DW	0
+WP_REQ_END:	DW	0
+WP_END_PTR:	DW	0
+CUR_INS_PC:	DW	0
+ED_VAL:		DW	0
+ED_IS16:	DB	0
+TRACE_HEAD:	DB	0
+TRACE_COUNT:	DB	0
+TRACE_SCROLL:	DB	0
+TR_SLOT_PTR:	DW	0
+WIDE_BOT_TRACE:	DB	0
+SRC_DRV_CH:	DB	'A'
+SRC_USR_NO:	DB	0
 
 MOD_TOP:	DB	0
 MOD_LEFT:	DB	0
