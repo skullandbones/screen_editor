@@ -237,7 +237,9 @@ def recv_packet(
     if (not hdr or len(hdr) != 7 or hdr[0] != SOH
             or not verify_checksum(hdr[:6], hdr[6])):
         if verbose:
-            print(f"  [CP/NET] [RX] bad header ({len(hdr)}B): {hdr.hex()}",
+            raw_hdr = hdr or b""
+            tag = "<timeout>" if hdr is None else raw_hdr.hex()
+            print(f"  [CP/NET] [RX] bad header ({len(raw_hdr)}B): {tag}",
                   flush=True)
         transport.write_all(bytes([NAK]))
         return None
@@ -251,8 +253,10 @@ def recv_packet(
     if (not body or len(body) != payload_len + 4 or body[0] != STX
             or body[-3] != ETX or body[-1] != EOT):
         if verbose:
-            print(f"  [CP/NET] [RX] bad body ({len(body)}/{payload_len + 4}B) "
-                  f"fnc=0x{fnc:02X}: {body.hex()}", flush=True)
+            raw_body = body or b""
+            tag = "<timeout>" if body is None else raw_body.hex()
+            print(f"  [CP/NET] [RX] bad body ({len(raw_body)}/"
+                  f"{payload_len + 4}B) fnc=0x{fnc:02X}: {tag}", flush=True)
         transport.write_all(bytes([NAK]))
         return None
 
