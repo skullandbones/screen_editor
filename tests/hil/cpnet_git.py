@@ -512,6 +512,7 @@ class CpnetGitService:
             res = subprocess.run(
                 ["git", "rev-parse", "--abbrev-ref", "HEAD"],
                 cwd=cfg.repo_dir,
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 timeout=5.0,
@@ -858,11 +859,20 @@ class CpnetGitService:
                     if argv[0] in ("commit", "tag") and "-F" not in argv:
                         argv = [argv[0], "-F", msg_tmp_path] + argv[1:]
 
+                git_env = os.environ.copy()
+                git_env["GIT_TERMINAL_PROMPT"] = "0"
+                git_env["GIT_EDITOR"] = "false"
+                git_env["EDITOR"] = "false"
+                git_env["VISUAL"] = "false"
+                git_env["GIT_PAGER"] = "cat"
+
                 res = subprocess.run(
                     ["git"] + argv,
                     cwd=cfg.repo_dir,
+                    stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=False,
+                    env=git_env,
                     timeout=30.0,
                     check=False,
                 )
@@ -937,6 +947,7 @@ class CpnetGitService:
             res = subprocess.run(
                 ["git", "init"],
                 cwd=target,
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 timeout=15.0,
