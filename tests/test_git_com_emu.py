@@ -291,13 +291,13 @@ DISPATCH_REQ:
 \tCP\t11H
 \tJR\tZ,D_CHAL
 \tCP\t12H
-\tJR\tZ,D_AUTH
+\tJP\tZ,D_AUTH
 \tCP\t27H
 \tJR\tZ,D_OK1
 \tCP\t23H
 \tJR\tZ,D_OK1
 \tCP\t21H
-\tJR\tZ,D_META
+\tJP\tZ,D_META
 \tCP\t22H
 \tJP\tZ,D_HASH
 \tCP\t24H
@@ -317,9 +317,36 @@ D_1B:
 \tRET
 
 D_PROBE:
+\tLD\tA,(BODY_BUF+1)
+\tCP\t2
+\tJR\tZ,D_OK1
+\tCP\t3
+\tJR\tNZ,DP_NORM
+\tXOR\tA
+\tLD\t(SES_ACT),A
+\tJR\tD_OK1
+DP_NORM:
+\tLD\tC,A
+\tLD\tA,(BODY_BUF+3)
+\tLD\tB,A
+\tPUSH\tBC
 \tLD\tHL,R_PROBE
 \tLD\tA,7
-\tJR\tCOPY_RESP
+\tCALL\tCOPY_RESP
+\tPOP\tBC
+\tLD\tA,C
+\tCP\t1
+\tRET\tNZ
+\tLD\tA,(SES_ACT)
+\tOR\tA
+\tRET\tZ
+\tLD\tA,B
+\tCP\t0A1H
+\tRET\tNZ
+\tLD\tA,(RESP_BUF+5)
+\tOR\t10H
+\tLD\t(RESP_BUF+5),A
+\tRET
 
 D_CHAL:
 \tLD\tHL,RESP_BUF
@@ -343,12 +370,14 @@ D_AUTH:
 \tLD\tDE,5561H
 \tOR\tA
 \tSBC\tHL,DE
-\tLD\tA,0
-\tJR\tZ,DA_OK
-\tINC\tA
-DA_OK:
-\tLD\tL,A
-\tLD\tH,0
+\tJR\tNZ,DA_FAIL
+\tLD\tA,1
+\tLD\t(SES_ACT),A
+\tLD\tHL,R_AUTH_OK
+\tLD\tA,10
+\tJP\tCOPY_RESP
+DA_FAIL:
+\tLD\tHL,0001H
 \tLD\t(RESP_BUF),HL
 \tLD\tA,2
 \tLD\t(RESP_LEN),A
@@ -449,6 +478,7 @@ HDR_TX:\t\tDB\t01H,81H,0FFH,00H,0,0,0
 R_H0:\t\tDB\t0,0,0,0,0,0
 R_EXOK:\t\tDB\t0,0,1,4,"main"
 R_PROBE:\tDB\t0,'G','T',1,0,0DH,1
+R_AUTH_OK:\tDB\t0,0,0A1H,0A2H,0A3H,0A4H,0A5H,0A6H,0A7H,0A8H
 R_MAIN_ITEM:\tDB\t0,1,"MAIN    ASM"
 R_OUT_PKT:\tDB\t0,0,22,0,"On branch main (OK)!",0DH,0AH
 R_BOK_PKT:\tDB\t0,0,20,0,"Commit -F body OK!",0DH,0AH
@@ -466,6 +496,7 @@ RX_POS:\t\tDB\t0
 BODY_EXP:\tDB\t0
 RESP_LEN:\tDB\t0
 LAST_CO:\tDB\t0
+SES_ACT:\tDB\t0
 GOT_BODY:\tDB\t0
 USE_BFLG:\tDB\t0
 TX_CNT:\t\tDB\t0
@@ -576,7 +607,7 @@ def main() -> int:
             print(f"[-] Step 1: GITSIM asm failed: {res.stderr}", flush=True)
             return False
         sim_sz = os.path.getsize(sim_com)
-        if sim_sz > 900:
+        if sim_sz > 2048:
             print(f"[-] Step 1: GITSIM.COM too large ({sim_sz} B)", flush=True)
             return False
         print(f"[*] Step 1: GITSIM.COM size = {sim_sz} B", flush=True)
@@ -659,32 +690,23 @@ def main() -> int:
             print("[+] Step 3: Mandatory auth (masked '*') & GIT INIT passed.",
                   flush=True)
 
-            # ---- Step 4: GIT CHECKOUT V1 -> stdout + CRC32 download ----
-            print("[*] Step 4: Running GIT CHECKOUT V1 (CRC32 download)...",
-                  flush=True)
+            # ---- Step 4: GIT CHECKOUT V1 (auto-resumed, no re-login!) ----
+            print("[*] Step 4: Running GIT CHECKOUT V1 (cached session + "
+                  "CRC32 download)...", flush=True)
             time.sleep(0.1)
             type_slow(master, b"GIT CHECKOUT V1\r")
-            out_u2 = read_until(master, b"Git user:", timeout=12.0)
-            if b"Git user:" not in out_u2:
-                print(f"[-] Step 4: Git user prompt missing. "
-                      f"Buffer: {repr(out_u2)}", flush=True)
-                return False
-            time.sleep(0.05)
-            type_slow(master, b"cpm\r")
-            read_until(master, b"Password:", timeout=8.0)
-            time.sleep(0.05)
-            type_slow(master, b"pw1\r")
             out_co = read_until(master, b"C>", timeout=25.0)
             out_co += drain(master, 0.2, 0.5)
-            if b"On branch main (OK)!" not in out_co:
-                print(f"[-] Step 4: GIT CHECKOUT output missing. "
+            if (b"On branch main (OK)!" not in out_co
+                    or b"Git user:" in out_co):
+                print(f"[-] Step 4: Cached session checkout failed. "
                       f"Buffer: {repr(out_co)}", flush=True)
                 return False
-            print(f"[+] Step 4: GIT CHECKOUT output={repr(out_co)}",
-                  flush=True)
+            print(f"[+] Step 4: GIT CHECKOUT resumed without login; "
+                  f"output={repr(out_co)}", flush=True)
 
-            # ---- Step 5: GIT COMMIT -F <FILE> (missing + valid upload) ----
-            print("[*] Step 5: Testing GIT COMMIT -F <FILE> support...",
+            # ---- Step 5: GIT COMMIT -F <FILE> + GIT LOGOUT ----
+            print("[*] Step 5: Testing GIT COMMIT -F <FILE> and GIT LOGOUT...",
                   flush=True)
             time.sleep(0.1)
             type_slow(master, b"GIT COMMIT -F NOFILE.TXT\r")
@@ -696,24 +718,32 @@ def main() -> int:
                 return False
             time.sleep(0.1)
             type_slow(master, b"GIT COMMIT -F MSG.TXT\r")
-            out_u3 = read_until(master, b"Git user:", timeout=12.0)
-            if b"Git user:" not in out_u3:
-                print(f"[-] Step 5: Git user prompt missing. "
-                      f"Buffer: {repr(out_u3)}", flush=True)
-                return False
-            time.sleep(0.05)
-            type_slow(master, b"cpm\r")
-            read_until(master, b"Password:", timeout=8.0)
-            time.sleep(0.05)
-            type_slow(master, b"pw1\r")
             out_cm = read_until(master, b"C>", timeout=20.0)
             out_cm += drain(master, 0.2, 0.5)
-            if b"Commit -F body OK!" not in out_cm:
+            if (b"Commit -F body OK!" not in out_cm
+                    or b"Git user:" in out_cm):
                 print(f"[-] Step 5: GIT COMMIT -F body upload failed. "
                       f"Buffer: {repr(out_cm)}", flush=True)
                 return False
-            print("[+] Step 5: GIT COMMIT -F MSG.TXT body upload verified.",
-                  flush=True)
+            # Explicit GIT LOGOUT wipes cached token; next cmd must re-prompt
+            time.sleep(0.1)
+            type_slow(master, b"GIT LOGOUT\r")
+            out_lo = read_until(master, b"C>", timeout=10.0)
+            if b"logged out" not in out_lo:
+                print(f"[-] Step 5: GIT LOGOUT failed. "
+                      f"Buffer: {repr(out_lo)}", flush=True)
+                return False
+            time.sleep(0.1)
+            type_slow(master, b"GIT STATUS\r")
+            out_re = read_until(master, b"Git user:", timeout=12.0)
+            if b"Git user:" not in out_re:
+                print(f"[-] Step 5: Expected login prompt after LOGOUT. "
+                      f"Buffer: {repr(out_re)}", flush=True)
+                return False
+            os.write(master, b"\x1b")
+            read_until(master, b"C>", timeout=8.0)
+            print("[+] Step 5: GIT COMMIT -F MSG.TXT, cached reuse, and "
+                  "GIT LOGOUT verified.", flush=True)
         finally:
             try:
                 proc.terminate()

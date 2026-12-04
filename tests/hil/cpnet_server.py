@@ -22,7 +22,12 @@ import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Protocol, Tuple
 
-from .cpnet_git import CpnetGitService, FNC_GIT_INIT_REPO, FNC_GIT_PROBE
+from .cpnet_git import (
+    CpnetGitService,
+    DEFAULT_GIT_SESSION_TTL,
+    FNC_GIT_INIT_REPO,
+    FNC_GIT_PROBE,
+)
 from .cpnet_term import (
     CpnetTermService,
     FMT_EXT_REQ,
@@ -838,6 +843,7 @@ class CpnetSerialServer:
         enable_git: bool = False,
         git_root: Optional[str] = None,
         git_service: Optional[CpnetGitService] = None,
+        git_session_ttl: float = DEFAULT_GIT_SESSION_TTL,
     ) -> None:
         self.bdos = CpnetHostBdos(root_dir=root_dir, server_id=server_id)
         self.term_service = term_service or CpnetTermService(
@@ -854,6 +860,7 @@ class CpnetSerialServer:
             enabled=enable_git,
             git_root=git_root or root_dir,
             term_service=self.term_service,
+            session_ttl=git_session_ttl,
         )
         self._external_transport = transport
         self._endpoint = endpoint
@@ -1028,6 +1035,15 @@ def main() -> int:
         help="Root directory containing CP/NET-GIT repositories.",
     )
     parser.add_argument(
+        "--git-session-ttl",
+        type=float,
+        default=DEFAULT_GIT_SESSION_TTL,
+        help=(
+            "Idle seconds for CP/M volatile GIT.COM session reuse "
+            "(default: 1800; 0 disables caching)."
+        ),
+    )
+    parser.add_argument(
         "-v", "--verbose",
         action="store_true",
         help="Log every CP/NET packet, RX error, and TX retry.",
@@ -1045,6 +1061,7 @@ def main() -> int:
         shell_auth_file=args.shell_auth_file,
         enable_git=args.enable_git,
         git_root=args.git_root,
+        git_session_ttl=args.git_session_ttl,
     )
     stop_now = threading.Event()
 

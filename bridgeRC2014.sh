@@ -18,6 +18,7 @@ ENABLE_SHELL=0
 ENABLE_GIT=0
 VERBOSE=0
 GIT_ROOT=""
+GIT_SESSION_TTL=""
 SHELL_USER=""
 SHELL_AUTH_FILE=""
 CPNET_DIR="${PWD}"
@@ -47,6 +48,7 @@ Options:
   --enable-git        Enable authenticated CP/NET-GIT service (GIT.PRL/GIT.COM)
                       (automatically binds bridge to 127.0.0.1)
   --git-root DIR      Root directory for CP/NET-GIT repos (default: --root)
+  --git-session-ttl S Idle seconds for GIT.COM session cache (default: 1800)
   --shell-user USER   Allowed Linux username for TERM/GIT (default: current)
   --shell-auth-file F Salted SHA-256 auth file for TERM/GIT (default: PAM)
   --no-rtscts-b       Disable RTS/CTS on Port B (both bridge and CP/NET)
@@ -90,6 +92,18 @@ while [[ $# -gt 0 ]]; do
             ;;
         --git-root=*)
             GIT_ROOT="${1#*=}"
+            shift
+            ;;
+        --git-session-ttl)
+            if [[ $# -lt 2 ]]; then
+                echo "[-] Error: --git-session-ttl requires seconds." >&2
+                exit 1
+            fi
+            GIT_SESSION_TTL="$2"
+            shift 2
+            ;;
+        --git-session-ttl=*)
+            GIT_SESSION_TTL="${1#*=}"
             shift
             ;;
         --shell-user)
@@ -261,6 +275,9 @@ if [[ "${ENABLE_SHELL}" -eq 1 ]]; then
 fi
 if [[ "${ENABLE_GIT}" -eq 1 ]]; then
     CPNET_EXTRA_ARGS+=(--enable-git --git-root "${GIT_ROOT}")
+    if [[ -n "${GIT_SESSION_TTL}" ]]; then
+        CPNET_EXTRA_ARGS+=(--git-session-ttl "${GIT_SESSION_TTL}")
+    fi
     echo "[*] CP/NET-GIT      : ENABLED (bridge bound to 127.0.0.1)"
     echo "[*] CP/NET-GIT Root : ${GIT_ROOT}"
 fi

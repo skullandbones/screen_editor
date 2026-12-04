@@ -50,6 +50,9 @@ GIT_ERR_NOT_FOUND = 0x08
 GIT_ERR_GENERAL = 0xFF
 
 CAP_AUTH_MANDATORY = 0x08
+CAP_RESUMED = 0x10
+
+DEFAULT_GIT_SESSION_TTL = 1800.0
 
 FLAG_MORE_DATA = 0x01
 FLAG_HAS_COLLISIONS = 0x02
@@ -209,11 +212,13 @@ class CpnetGitService:
         git_root: Optional[str] = None,
         auth_checker: Optional[Callable[[int, int], bool]] = None,
         term_service: Optional[CpnetTermService] = None,
+        session_ttl: float = DEFAULT_GIT_SESSION_TTL,
     ) -> None:
         self.enabled = enabled
         self.git_root = os.path.abspath(git_root) if git_root else ""
         self._term_service = term_service
         self._auth_checker = auth_checker
+        self.session_ttl = max(0.0, float(session_ttl))
         self._clients: Dict[int, _ClientGitState] = {}
 
     def _get_client(self, sid: int) -> _ClientGitState:
@@ -532,14 +537,45 @@ class CpnetGitService:
     def handle_payload(self, sid: int, fnc: int, payload: bytes) -> bytes:
         """Handles a CP/NET-GIT FMT=0x80 request and returns response bytes."""
         if fnc == FNC_GIT_PROBE:
+            sub = payload[0] if payload else 0
+            if sub == 2:
+                # Bind CP/M 50Hz boot ticks: [2, sess, token(8), ticks(4)]
+                if (self.enabled and self._term_service is not None
+                        and len(payload) >= 14):
+                    s_id = payload[1]
+                    tok = payload[2:10]
+                    ticks = struct.unpack_from("<I", payload, 10)[0]
+                    self._term_service.bind_cpm_ticks(sid, s_id, tok, ticks)
+                return bytes([GIT_OK])
+            if sub == 3:
+                # Explicit logout: [3, sess, token(8)]
+                if (self.enabled and self._term_service is not None
+                        and len(payload) >= 10):
+                    s_id = payload[1]
+                    tok = payload[2:10]
+                    if self._term_service.revoke_session(sid, s_id, tok):
+                        print(f"[*] [CP/NET-GIT] Logged out sess={s_id} "
+                              f"(sid=0x{sid:02X}).", flush=True)
+                return bytes([GIT_OK])
+
             repos = self.discover_repos() if self.enabled else {}
+            caps = self._caps_byte()
+            if (sub == 1 and self.enabled and self._term_service is not None
+                    and len(payload) >= 14):
+                s_id = payload[1]
+                tok = payload[2:10]
+                ticks = struct.unpack_from("<I", payload, 10)[0]
+                if self._term_service.verify_session_token(
+                    sid, s_id, tok, self.session_ttl, ticks
+                ):
+                    caps |= CAP_RESUMED
             return bytes([
                 GIT_OK,
                 ord("G"),
                 ord("T"),
                 0x01,
                 0x00,
-                self._caps_byte(),
+                caps,
                 min(255, len(repos)),
             ])
 
