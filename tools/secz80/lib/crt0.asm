@@ -22,6 +22,8 @@ _CZ_START:
 	INC	DE
 	LDIR
 _cz_bss_ok:
+	PUSH	HL
+	PUSH	HL
 	CALL	_main
 	LD	SP, (_CZ_SAVED_SP)
 	RET

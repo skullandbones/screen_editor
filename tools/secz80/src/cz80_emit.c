@@ -771,6 +771,9 @@ static void emit_reloc_footer(void)
         "~ladd ~lsub ~lmul ~ludiv,_CZ_LREM ~lsdiv,_CZ_LREM "
         "~lshl ~llsr ~lasr ~land,~lor,~lxor ~lucmp,~lscmp "
         "~prom_u,~prom_s ~lneg !long !ulong _inp _outp");
+    if (g_need_argv) {
+        io_puts("\t.EXTERN\t__cz_argv\n");
+    }
 
     io_puts("\t.SECTION\tDATA\n");
     emit_string_pool();
