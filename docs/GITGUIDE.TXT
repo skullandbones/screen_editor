@@ -51,11 +51,27 @@ Note: GIT.PRL requires a 16KB Far RAM slot (RomWBW banked memory). Loading it
 as DYNAMIC keeps Bank 0 TPA completely free while editing.
 
 
-3. LINUX HOST SETUP (cpnet_server.py)
+3. LINUX HOST SETUP (bridgeSC131.sh / cpnet_server.py)
 --------------------------------------------------------------------------------
-CP/NET-GIT is disabled by default on the Linux host. Start the CP/NET server
-with --enable-git and --git-root pointing to the parent directory that holds
-one or more Linux Git repositories:
+CP/NET-GIT is disabled by default on the Linux host.
+
+3.1 SC131 Quick Start (bridgeSC131.sh)
+On SC131 (Z180 ASCI0=/dev/ttyUSB0, ASCI1=/dev/ttyUSB1 without RTS/CTS), use
+bridgeSC131.sh to start both the serial bridge and CP/NET-GIT server:
+
+  ./bridgeSC131.sh --enable-git --git-root /path/to/git_repos
+
+If minicom or another terminal is connected directly to /dev/ttyUSB0, add
+--no-port-a so bridgeSC131.sh manages Port B (/dev/ttyUSB1) only:
+
+  ./bridgeSC131.sh --no-port-a --enable-git --git-root /path/to/git_repos
+
+Passing --enable-git automatically binds the bridge to 127.0.0.1 and passes
+--no-rtscts to cpnet_server.py. Optional --shell-user and --shell-auth-file
+flags are also forwarded when --enable-git is active.
+
+3.2 Direct cpnet_server.py Launch (RC2014 or Custom Serial Port)
+Start tests/hil/cpnet_server.py directly with --enable-git and --git-root:
 
   python3 tests/hil/cpnet_server.py \
       --root /path/to/cpnet_share \
@@ -66,7 +82,8 @@ one or more Linux Git repositories:
 
 Common endpoint options:
   --endpoint /dev/ttyACM1          Direct USB/serial adapter (RC2014/SC131)
-  --endpoint tcp://127.0.0.1:7002  TCP serial bridge (e.g. bridgeSC131.sh)
+  --endpoint tcp://127.0.0.1:7002  RC2014 Port B bridge (bridgeRC2014.sh)
+  --endpoint tcp://127.0.0.1:7004  SC131 Port B bridge (bridgeSC131.sh)
   --no-rtscts                      Required for SC131 Z180 ASCI1 without CTS
 
 Authentication options (mandatory whenever --enable-git is active):

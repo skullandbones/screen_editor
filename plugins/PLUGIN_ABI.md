@@ -987,3 +987,7 @@ synchronized with IEEE CRC32 delta verification.
   lines, attached with `-F`, and auto-deleted on exit code `0`.
 - **Atomic Sync & Protection**: Downloads write to `GIT.$$$`, verify IEEE
   CRC32 before renaming, and never erase `.PRL`, `.OVL`, `.GIT`, or `.TMP`.
+- **SC131 Bridge Integration (`bridgeSC131.sh`)**: Passing `--enable-git` and
+  `--git-root <dir>` to `bridgeSC131.sh` automatically binds the TCP bridge to
+  `127.0.0.1`, enables `--no-rtscts` for Z180 `ASCI1`, and forwards
+  `--shell-user` / `--shell-auth-file` to `tests.hil.cpnet_server`.
