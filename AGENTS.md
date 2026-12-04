@@ -225,15 +225,15 @@ How:
      - Running `python3 build_all_variants.py` (or `make build-all`) is
        STRICTLY MANDATORY prior to requesting authorization to merge to the
        `master` branch.
-     - The verification script builds all 18 SE variants sequentially
+     - The verification script builds all 19 SE targets sequentially
        (Linux C, plugins-linux, Rust, Pascal, Ada, Algol 68, Go, Lisp,
        Perl, Fortran, C++, Java, Python, SE.COM, SEC.COM, SE_NEXT.COM,
-       se-next-native, CP/M plugins).
+       se-next-native, CP/M plugins, GIT.COM).
      - The script continues past individual build failures and produces an
        80-column summary table detailing the PASS / FAIL status and duration
        of each target, along with diagnostic logs for any failed builds.
      - Agents MUST run this verification script, achieve 100% PASS across
-       all 18 targets, and present the summary table to the user as mandatory
+       all 19 targets, and present the summary table to the user as mandatory
        evidence before requesting authorization to merge to `master`.
      - Any build failure or regression across ANY variant strictly blocks
        merging to `master`. Commits with failing targets MUST NOT be merged.
@@ -608,7 +608,7 @@ When initializing a new agent instance (e.g. `agy3`):
      commits. All changes must be fully built, tested, and verified.
    - **Mandatory Multi-Variant Build Verification (`build_all_variants.py`)**:
      Agents MUST execute `python3 build_all_variants.py` (or `make build-all`)
-     prior to requesting authorization to merge to `master`. All 18 SE variants
+     prior to requesting authorization to merge to `master`. All 19 SE targets
      must achieve 100% PASS status. A build failure or regression across any
      variant strictly blocks merging to `master`. The full summary table from
      `build_all_variants.py` must be presented to the user as evidence.

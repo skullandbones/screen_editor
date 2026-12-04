@@ -247,7 +247,7 @@ CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 	sec-cpm se-py test-py test-linux se-rust test-rust test-pascal \
 	test-ada test-a68 test-go test-lisp test-perl test-pl test-for \
 	test-fortran test-cpp test-se-cpp test-java se-next-cpm \
-	se-next-native test-next demo-next plugins image next-image \
+	se-next-native test-next demo-next plugins git-com image next-image \
 	init-image clean-image check-tpa check-ccp check-plugins check-lines \
 	test test-sec test-sanity test-conformity test_editor_headless.py \
 	tests/test_editor_headless.py test-paging test-config test-32k \
@@ -270,7 +270,7 @@ bench-cpm:
 bench-all:
 	python3 bench_all_variants.py
 
-all: $(TARGET) $(TARGET_SEC) $(TARGET_NEXT_CPM) plugins image
+all: $(TARGET) $(TARGET_SEC) $(TARGET_NEXT_CPM) plugins git-com image
 
 sec-cpm: $(TARGET_SEC)
 
@@ -620,7 +620,7 @@ git-com: GIT.COM
 
 GIT.COM: tools/git_cpm/git.asm
 	@echo "==> Assembling GIT.COM (CP/NET-GIT standalone utility)..."
-	$(Z80ASM_BIN) -b -o=GIT.COM tools/git_cpm/git.asm
+	$(Z80ASM) -b -o=GIT.COM tools/git_cpm/git.asm
 
 $(IMAGE):
 	@mkdir -p $(IMAGE_DIR)
@@ -949,7 +949,8 @@ clean:
 		ports/pascal/build/*.o \
 		$(TARGET_ADA) ports/ada/build/*.ali ports/ada/build/*.o \
 		$(TARGET_A68) ports/a68/src/*.so ports/a68/build/* \
-		$(TARGET_NEXT_CPM) $(TARGET_NEXT_NEX) SE.nex \
+		$(TARGET_NEXT_CPM) $(TARGET_NEXT_NEX) SE.nex GIT.COM \
+		tools/git_cpm/*.o \
 		$(TARGET_NEXT_DOT) SE SE_NEX.BIN dot_se.bin SEC.map *.lst \
 		src/*.lst *.obj src/*.obj *.lis *.def *.map *.sym src/*.o \
 		src/*.map src/*.sym plugins/*.PRL plugins/*.OVL plugins/*.bin \
