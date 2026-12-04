@@ -295,26 +295,28 @@ def test_boot_timeout_recovery():
 
 
 def test_discover_gitguide():
-    """Validates discover_binaries includes docs/GITGUIDE.TXT cleanly."""
-    print("[*] Step 5: Validating discover_binaries includes GITGUIDE.TXT...",
-          flush=True)
+    """Validates discover_binaries includes CP/M docs guides cleanly."""
+    print("[*] Step 5: Validating discover_binaries includes GITGUIDE.TXT "
+          "and SEZGUIDE.TXT...", flush=True)
 
     full = send_binaries.discover_binaries(repo_root, com_only=False)
     full_names = {os.path.basename(p) for p in full}
-    if "GITGUIDE.TXT" not in full_names:
-        print(f"[-] Step 5: GITGUIDE.TXT missing. Found: {sorted(full_names)}",
-              flush=True)
-        return False
+    for guide in ("GITGUIDE.TXT", "SEZGUIDE.TXT"):
+        if guide not in full_names:
+            print(f"[-] Step 5: {guide} missing. Found: {sorted(full_names)}",
+                  flush=True)
+            return False
 
     com_only = send_binaries.discover_binaries(repo_root, com_only=True)
     com_names = {os.path.basename(p) for p in com_only}
-    if "GITGUIDE.TXT" in com_names:
-        print(f"[-] Step 5: GITGUIDE.TXT unexpectedly in --com-only: "
-              f"{sorted(com_names)}", flush=True)
-        return False
+    for guide in ("GITGUIDE.TXT", "SEZGUIDE.TXT"):
+        if guide in com_names:
+            print(f"[-] Step 5: {guide} unexpectedly in --com-only: "
+                  f"{sorted(com_names)}", flush=True)
+            return False
 
-    print("[+] Step 5: GITGUIDE.TXT discovered in default mode and skipped "
-          "in --com-only mode.", flush=True)
+    print("[+] Step 5: GITGUIDE.TXT and SEZGUIDE.TXT discovered in default "
+          "mode and skipped in --com-only mode.", flush=True)
     return True
 
 
