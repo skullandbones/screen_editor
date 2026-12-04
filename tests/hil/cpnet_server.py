@@ -219,12 +219,16 @@ def recv_packet(
     transport: ByteTransport,
     poll_timeout: float = 0.25,
     byte_timeout: float = 2.0,
+    verbose: bool = False,
 ) -> Optional[CpnetPacket]:
     """Receives a single CP/NET packet, handling ENQ/ACK and checksum checks."""
     first = transport.read_exact(1, poll_timeout)
     if not first:
         return None
     if first[0] != ENQ:
+        if verbose:
+            print(f"  [CP/NET] [RX] ignored non-ENQ byte: 0x{first[0]:02X}",
+                  flush=True)
         return None
 
     transport.write_all(bytes([ACK]))
@@ -232,6 +236,9 @@ def recv_packet(
     hdr = transport.read_exact(7, byte_timeout)
     if (not hdr or len(hdr) != 7 or hdr[0] != SOH
             or not verify_checksum(hdr[:6], hdr[6])):
+        if verbose:
+            print(f"  [CP/NET] [RX] bad header ({len(hdr)}B): {hdr.hex()}",
+                  flush=True)
         transport.write_all(bytes([NAK]))
         return None
 
@@ -243,10 +250,16 @@ def recv_packet(
     body = transport.read_exact(payload_len + 4, byte_timeout)
     if (not body or len(body) != payload_len + 4 or body[0] != STX
             or body[-3] != ETX or body[-1] != EOT):
+        if verbose:
+            print(f"  [CP/NET] [RX] bad body ({len(body)}/{payload_len + 4}B) "
+                  f"fnc=0x{fnc:02X}", flush=True)
         transport.write_all(bytes([NAK]))
         return None
 
     if not verify_checksum(body[:-2], body[-2]):
+        if verbose:
+            print(f"  [CP/NET] [RX] body checksum mismatch fnc=0x{fnc:02X}",
+                  flush=True)
         transport.write_all(bytes([NAK]))
         return None
 
@@ -889,7 +902,9 @@ class CpnetSerialServer:
     def _serve_loop(self) -> None:
         assert self._transport is not None
         while not self._stop_evt.is_set():
-            req = recv_packet(self._transport, poll_timeout=0.15)
+            req = recv_packet(
+                self._transport, poll_timeout=0.15, verbose=self._verbose
+            )
             if req is None:
                 continue
             if req.fmt == FMT_EXT_REQ:
@@ -979,6 +994,11 @@ def main() -> int:
         default=None,
         help="Root directory containing CP/NET-GIT repositories.",
     )
+    parser.add_argument(
+        "-v", "--verbose",
+        action="store_true",
+        help="Log every CP/NET packet, RX error, and TX retry.",
+    )
     args = parser.parse_args()
 
     srv = CpnetSerialServer(
@@ -986,6 +1006,7 @@ def main() -> int:
         endpoint=args.endpoint,
         baudrate=args.baud,
         rtscts=not args.no_rtscts,
+        verbose=args.verbose,
         enable_shell=args.enable_shell,
         shell_user=args.shell_user,
         shell_auth_file=args.shell_auth_file,
