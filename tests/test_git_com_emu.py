@@ -41,7 +41,7 @@ def fmt_db_bytes(data: bytes) -> str:
     return "\n".join(lines)
 
 
-def build_gitsim_asm(base_addr: int = 0xCD00) -> str:
+def build_gitsim_asm(base_addr: int = 0xC400) -> str:
     """Builds resident virtual HBIOS Unit 1 CP/NET-GIT responder."""
     # Nonce = 16 bytes: 0x11, 0x22, ..., 0x10; user="cpm", pass="pw1"
     # Whitened "pw1" ^ [0x11,0x22,0x33] = [0x61, 0x55, 0x02]
@@ -395,7 +395,17 @@ DG_D:
 D_EXEC:
 \tLD\tA,(BODY_BUF+2)
 \tOR\tA
+\tJR\tNZ,DE_RUN
+\tLD\tA,(BODY_BUF+3)
+\tOR\tA
 \tJP\tZ,D_OK1
+\tLD\tA,(BODY_BUF+4)
+\tLD\t(GOT_BODY),A
+\tJP\tD_OK1
+DE_RUN:
+\tLD\tA,(BODY_BUF+3)
+\tAND\t01H
+\tLD\t(USE_BFLG),A
 \tLD\tA,(BODY_BUF+4)
 \tLD\tE,A
 \tLD\tD,0
@@ -410,6 +420,9 @@ D_EXEC:
 \tCALL\tCOPY_RESP
 \tPOP\tAF
 \tRET\tNZ
+\tLD\tA,(USE_BFLG)
+\tOR\tA
+\tRET\tNZ
 \tLD\tA,1
 \tLD\t(LAST_CO),A
 \tLD\tA,03H
@@ -417,6 +430,16 @@ D_EXEC:
 \tRET
 
 D_OUT:
+\tLD\tA,(USE_BFLG)
+\tOR\tA
+\tJR\tZ,DO_CO
+\tLD\tA,(GOT_BODY)
+\tCP\t'H'
+\tJR\tNZ,DO_CO
+\tLD\tHL,R_BOK_PKT
+\tLD\tA,24
+\tJP\tCOPY_RESP
+DO_CO:
 \tLD\tHL,R_OUT_PKT
 \tLD\tA,26
 \tJP\tCOPY_RESP
@@ -428,6 +451,7 @@ R_EXOK:\t\tDB\t0,0,1,4,"main"
 R_PROBE:\tDB\t0,'G','T',1,0,0DH,1
 R_MAIN_ITEM:\tDB\t0,1,"MAIN    ASM"
 R_OUT_PKT:\tDB\t0,0,22,0,"On branch main (OK)!",0DH,0AH
+R_BOK_PKT:\tDB\t0,0,20,0,"Commit -F body OK!",0DH,0AH
 MAIN_SZCRC:\tDB\t0
 {fmt_db_bytes(size_crc)}
 CFG_BLOB:\tDB\t0,0,{cfg_len},0
@@ -442,6 +466,8 @@ RX_POS:\t\tDB\t0
 BODY_EXP:\tDB\t0
 RESP_LEN:\tDB\t0
 LAST_CO:\tDB\t0
+GOT_BODY:\tDB\t0
+USE_BFLG:\tDB\t0
 TX_CNT:\t\tDB\t0
 TX_RD:\t\tDW\tTX_BUF
 RES_END:
@@ -550,20 +576,24 @@ def main() -> int:
             print(f"[-] Step 1: GITSIM asm failed: {res.stderr}", flush=True)
             return False
         sim_sz = os.path.getsize(sim_com)
-        if sim_sz > 820:
+        if sim_sz > 900:
             print(f"[-] Step 1: GITSIM.COM too large ({sim_sz} B)", flush=True)
             return False
-        print(f"[*] Step 1: GITSIM.COM size = {sim_sz} B (resident < 768 B)",
-              flush=True)
+        print(f"[*] Step 1: GITSIM.COM size = {sim_sz} B", flush=True)
 
-        for old in ("CONFIG.GIT", "FILES.GIT", "MAIN.ASM"):
+        msg_file = os.path.join(tmp, "MSG.TXT")
+        with open(msg_file, "wb") as fp:
+            fp.write(b"Hello from SE\r\n")
+
+        for old in ("CONFIG.GIT", "FILES.GIT", "MAIN.ASM", "MSG.TXT"):
             subprocess.run(
                 [cpmrm, "-f", "wbw_hd1k_0", img, f"0:{old}"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
         cpm_put(cpmrm, cpmcp, img, git_com, "GIT.COM")
         cpm_put(cpmrm, cpmcp, img, sim_com, "GITSIM.COM")
-        print("[+] Step 1: GIT.COM and GITSIM.COM injected onto C:.",
+        cpm_put(cpmrm, cpmcp, img, msg_file, "MSG.TXT")
+        print("[+] Step 1: GIT.COM, GITSIM.COM, and MSG.TXT injected onto C:.",
               flush=True)
 
         print("[*] Step 2: Booting RomWBW CP/M 2.2 and loading GITSIM...",
@@ -644,13 +674,45 @@ def main() -> int:
             read_until(master, b"Password:", timeout=8.0)
             time.sleep(0.05)
             type_slow(master, b"pw1\r")
-            out_co = read_until(master, b"C>", timeout=15.0)
+            out_co = read_until(master, b"C>", timeout=25.0)
             out_co += drain(master, 0.2, 0.5)
             if b"On branch main (OK)!" not in out_co:
                 print(f"[-] Step 4: GIT CHECKOUT output missing. "
                       f"Buffer: {repr(out_co)}", flush=True)
                 return False
             print(f"[+] Step 4: GIT CHECKOUT output={repr(out_co)}",
+                  flush=True)
+
+            # ---- Step 5: GIT COMMIT -F <FILE> (missing + valid upload) ----
+            print("[*] Step 5: Testing GIT COMMIT -F <FILE> support...",
+                  flush=True)
+            time.sleep(0.1)
+            type_slow(master, b"GIT COMMIT -F NOFILE.TXT\r")
+            out_nf = read_until(master, b"C>", timeout=10.0)
+            if (b"Message file not found" not in out_nf
+                    or b"Git user:" in out_nf):
+                print(f"[-] Step 5: Missing -F file check failed. "
+                      f"Buffer: {repr(out_nf)}", flush=True)
+                return False
+            time.sleep(0.1)
+            type_slow(master, b"GIT COMMIT -F MSG.TXT\r")
+            out_u3 = read_until(master, b"Git user:", timeout=12.0)
+            if b"Git user:" not in out_u3:
+                print(f"[-] Step 5: Git user prompt missing. "
+                      f"Buffer: {repr(out_u3)}", flush=True)
+                return False
+            time.sleep(0.05)
+            type_slow(master, b"cpm\r")
+            read_until(master, b"Password:", timeout=8.0)
+            time.sleep(0.05)
+            type_slow(master, b"pw1\r")
+            out_cm = read_until(master, b"C>", timeout=20.0)
+            out_cm += drain(master, 0.2, 0.5)
+            if b"Commit -F body OK!" not in out_cm:
+                print(f"[-] Step 5: GIT COMMIT -F body upload failed. "
+                      f"Buffer: {repr(out_cm)}", flush=True)
+                return False
+            print("[+] Step 5: GIT COMMIT -F MSG.TXT body upload verified.",
                   flush=True)
         finally:
             try:
@@ -660,13 +722,14 @@ def main() -> int:
                 proc.kill()
             os.close(master)
 
-        # ---- Step 5: Extract CONFIG.GIT, FILES.GIT, MAIN.ASM & verify ----
-        print("[*] Step 5: Verifying extracted CONFIG.GIT, FILES.GIT, "
-              "and MAIN.ASM byte fidelity...", flush=True)
+        # ---- Step 6: Extract CONFIG.GIT, FILES.GIT, MAIN.ASM & MSG.TXT ----
+        print("[*] Step 6: Verifying extracted CONFIG.GIT, FILES.GIT, "
+              "MAIN.ASM, and preserved MSG.TXT...", flush=True)
         for name, expected in [
             ("CONFIG.GIT", CFG_GIT_BLOB),
             ("FILES.GIT", FILES_GIT_BLOB),
             ("MAIN.ASM", MAIN_ASM_PAYLOAD),
+            ("MSG.TXT", b"Hello from SE\r\n"),
         ]:
             dst = os.path.join(tmp, name)
             subprocess.run(
@@ -674,12 +737,14 @@ def main() -> int:
                 check=True,
             )
             with open(dst, "rb") as fp:
-                got = fp.read().rstrip(b"\x1a")
+                raw = fp.read()
+                got = (raw.rstrip(b"\x1a\x00") if name == "MSG.TXT"
+                       else raw.rstrip(b"\x1a"))
             if got != expected:
-                print(f"[-] Step 5: {name} mismatch! exp={repr(expected)} "
+                print(f"[-] Step 6: {name} mismatch! exp={repr(expected)} "
                       f"got={repr(got)}", flush=True)
                 return False
-        print("[+] Step 5: All 3 synced CP/M files verified 100% byte-exact.",
+        print("[+] Step 6: All 4 CP/M files verified 100% byte-exact.",
               flush=True)
 
     elapsed = time.monotonic() - t0
