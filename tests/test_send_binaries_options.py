@@ -348,12 +348,13 @@ def test_discover_secz80_only():
     secz_map = {os.path.basename(p): p for p in secz}
     secz_names = set(secz_map.keys())
 
-    # Must include guide and all uppercase headers from tools/secz80/include
+    # Must include guide, C89TEST.C, and all uppercase headers
     expected_hdrs = {
         "STDIO.H", "STRING.H", "STDLIB.H", "CPM.H",
         "IO.H", "HBIOS.H", "FLOAT32.H",
     }
-    missing = sorted((expected_hdrs | {"SEZGUIDE.TXT"}) - secz_names)
+    expected_all = expected_hdrs | {"SEZGUIDE.TXT", "C89TEST.C"}
+    missing = sorted(expected_all - secz_names)
     if missing:
         print(f"[-] Step 6: Missing SECZ80 files: {missing}. "
               f"Found: {sorted(secz_names)}", flush=True)
@@ -367,16 +368,17 @@ def test_discover_secz80_only():
               flush=True)
         return False
 
-    # Verify staged headers use native CP/M CRLF line endings
-    with open(secz_map["STDIO.H"], "rb") as fp:
-        raw = fp.read()
-    if b"\r\n" not in raw or b"\n" in raw.replace(b"\r\n", b""):
-        print(f"[-] Step 6: Staged STDIO.H is not pure CRLF. "
-              f"Sample: {repr(raw[:80])}", flush=True)
-        return False
+    # Verify staged headers and C89TEST.C use native CP/M CRLF line endings
+    for staged_name in ("STDIO.H", "C89TEST.C"):
+        with open(secz_map[staged_name], "rb") as fp:
+            raw = fp.read()
+        if b"\r\n" not in raw or b"\n" in raw.replace(b"\r\n", b""):
+            print(f"[-] Step 6: Staged {staged_name} is not pure CRLF. "
+                  f"Sample: {repr(raw[:80])}", flush=True)
+            return False
 
     print(f"[+] Step 6: --secz80-only verified ({len(secz_names)} files, "
-          f"uppercase CRLF headers OK).", flush=True)
+          f"uppercase CRLF headers & C89TEST.C OK).", flush=True)
     return True
 
 
