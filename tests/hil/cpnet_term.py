@@ -226,6 +226,8 @@ class _TermSession:
     reader_thread: Optional[threading.Thread] = None
     eof: bool = False
     last_active: float = field(default_factory=time.monotonic)
+    token: bytes = field(default_factory=lambda: os.urandom(8))
+    last_cpm_ticks: Optional[int] = None
 
     def start_pty(
         self,
@@ -419,6 +421,78 @@ class CpnetTermService:
         sess.last_active = time.monotonic()
         return True
 
+    def verify_session_token(
+        self,
+        sid: int,
+        sess_id: int,
+        token: bytes,
+        ttl: float,
+        cpm_ticks: int = 0,
+    ) -> bool:
+        """Validates cached CP/M volatile token, idle TTL, and boot timer."""
+        if ttl <= 0 or len(token) != 8:
+            return False
+        sess = self._sessions.get(sid)
+        if sess is None or not sess.authenticated or sess.session_id != sess_id:
+            return False
+        if not hmac.compare_digest(sess.token, token):
+            return False
+        now = time.monotonic()
+        if (now - sess.last_active) > ttl:
+            self.revoke_session(sid, sess_id)
+            return False
+        if cpm_ticks > 0:
+            if (sess.last_cpm_ticks is not None
+                    and cpm_ticks < sess.last_cpm_ticks):
+                print(
+                    f"[*] [CP/NET-GIT] CP/M reboot detected (ticks "
+                    f"{cpm_ticks} < {sess.last_cpm_ticks}); revoking "
+                    f"sess={sess_id}.",
+                    flush=True,
+                )
+                self.revoke_session(sid, sess_id)
+                return False
+            sess.last_cpm_ticks = cpm_ticks
+        sess.last_active = now
+        return True
+
+    def bind_cpm_ticks(
+        self,
+        sid: int,
+        sess_id: int,
+        token: bytes,
+        cpm_ticks: int,
+    ) -> bool:
+        """Records initial CP/M 50Hz boot tick counter on an active session."""
+        if len(token) != 8:
+            return False
+        sess = self._sessions.get(sid)
+        if sess is None or not sess.authenticated or sess.session_id != sess_id:
+            return False
+        if not hmac.compare_digest(sess.token, token):
+            return False
+        if cpm_ticks > 0:
+            sess.last_cpm_ticks = cpm_ticks
+        sess.last_active = time.monotonic()
+        return True
+
+    def revoke_session(
+        self,
+        sid: int,
+        sess_id: int,
+        token: Optional[bytes] = None,
+    ) -> bool:
+        """Revokes and closes the active session for (sid, sess_id)."""
+        sess = self._sessions.get(sid)
+        if sess is None or sess.session_id != sess_id:
+            return False
+        if token is not None:
+            if len(token) != 8 or not hmac.compare_digest(sess.token, token):
+                return False
+        sess.close_pty()
+        self._sessions.pop(sid, None)
+        return True
+
     def handle_payload(self, sid: int, fnc: int, payload: bytes) -> bytes:
         """Processes a FMT=0x80 terminal request and returns response bytes."""
         if fnc == FNC_TERM_PROBE:
@@ -517,12 +591,14 @@ class CpnetTermService:
         if ok:
             sess.authenticated = True
             sess.username = user
+            sess.token = os.urandom(8)
+            sess.last_cpm_ticks = None
             sess.last_active = time.monotonic()
             self._fail_counts[sid] = 0
             self._lock_until.pop(sid, None)
             print(f"[+] [CP/NET-TERM] Authenticated user '{user}' "
                   f"(sid=0x{sid:02X}, sess={sess_id}).", flush=True)
-            return bytes([TERM_OK, 0])
+            return bytes([TERM_OK, 0]) + sess.token
 
         fails = self._fail_counts.get(sid, 0) + 1
         self._fail_counts[sid] = fails

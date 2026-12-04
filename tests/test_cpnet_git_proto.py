@@ -29,6 +29,7 @@ if REPO_ROOT not in sys.path:
 
 from tests.hil.cpnet_git import (
     CAP_AUTH_MANDATORY,
+    CAP_RESUMED,
     CpnetGitService,
     FLAG_EXEC_MUTATED,
     FLAG_HAS_COLLISIONS,
@@ -556,6 +557,75 @@ def run_tests() -> bool:
             return False
         print(f"[+] Step 7: Non-interactive commit failed cleanly in "
               f"{dt_ni:.2f}s (exit={ex_ni}).", flush=True)
+
+        # ---- Step 8: Volatile Session Token Resume, Reboot Guard & Logout ---
+        print("[*] Step 8: Testing session token resume, reboot guard, "
+              "and logout...", flush=True)
+        r_ch8 = term.handle_payload(sid, FNC_TERM_CHALLENGE, b"\x00")
+        s8, n8 = r_ch8[1], r_ch8[2:18]
+        cr8 = whiten("secret42", n8)
+        pl8 = (bytes([s8, AUTH_MODE_WHITENED_PASS, 7]) + b"cpmuser"
+               + bytes([len(cr8)]) + cr8)
+        r_au8 = term.handle_payload(sid, FNC_TERM_AUTH, pl8)
+        if r_au8[0] != TERM_OK or len(r_au8) < 10:
+            print(f"[-] Step 8: Auth token missing: {repr(r_au8)}", flush=True)
+            return False
+        tok8 = r_au8[2:10]
+
+        # Bind initial CP/M 50Hz boot ticks = 1000
+        rb8 = git_srv.handle_payload(
+            sid, FNC_GIT_PROBE, bytes([2, s8]) + tok8 + struct.pack("<I", 1000)
+        )
+        if rb8 != bytes([GIT_OK]):
+            print(f"[-] Step 8: Tick bind failed: {repr(rb8)}", flush=True)
+            return False
+
+        # Valid resume with advancing ticks (1200 >= 1000) sets CAP_RESUMED
+        rp_ok = git_srv.handle_payload(
+            sid, FNC_GIT_PROBE, bytes([1, s8]) + tok8 + struct.pack("<I", 1200)
+        )
+        if not (rp_ok[5] & CAP_RESUMED):
+            print(f"[-] Step 8: Valid resume rejected: {repr(rp_ok)}",
+                  flush=True)
+            return False
+
+        # Wrong token must NOT resume
+        rp_bad = git_srv.handle_payload(
+            sid, FNC_GIT_PROBE,
+            bytes([1, s8]) + (b"\x00" * 8) + struct.pack("<I", 1300),
+        )
+        if rp_bad[5] & CAP_RESUMED:
+            print(f"[-] Step 8: Bad token resumed unexpectedly: {repr(rp_bad)}",
+                  flush=True)
+            return False
+
+        # Rolled-back ticks (200 < 1200) simulate CP/M reboot -> revoke!
+        rp_reb = git_srv.handle_payload(
+            sid, FNC_GIT_PROBE, bytes([1, s8]) + tok8 + struct.pack("<I", 200)
+        )
+        if rp_reb[5] & CAP_RESUMED:
+            print(f"[-] Step 8: Reboot not detected: {repr(rp_reb)}",
+                  flush=True)
+            return False
+
+        # Re-auth and verify explicit LOGOUT (sub=3) revokes session
+        r_ch9 = term.handle_payload(sid, FNC_TERM_CHALLENGE, b"\x00")
+        s9, n9 = r_ch9[1], r_ch9[2:18]
+        cr9 = whiten("secret42", n9)
+        pl9 = (bytes([s9, AUTH_MODE_WHITENED_PASS, 7]) + b"cpmuser"
+               + bytes([len(cr9)]) + cr9)
+        r_au9 = term.handle_payload(sid, FNC_TERM_AUTH, pl9)
+        tok9 = r_au9[2:10]
+        git_srv.handle_payload(sid, FNC_GIT_PROBE, bytes([3, s9]) + tok9)
+        rp_out = git_srv.handle_payload(
+            sid, FNC_GIT_PROBE, bytes([1, s9]) + tok9 + struct.pack("<I", 500)
+        )
+        if rp_out[5] & CAP_RESUMED:
+            print(f"[-] Step 8: Session resumed after logout: {repr(rp_out)}",
+                  flush=True)
+            return False
+        print("[+] Step 8: Session resume, reboot detection, and logout OK.",
+              flush=True)
 
     elapsed = time.monotonic() - t0
     print(f"[+] All CP/NET-GIT Protocol tests PASSED in {elapsed:.2f}s!",
