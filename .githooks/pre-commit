@@ -1,6 +1,8 @@
 #!/bin/bash
-# .githooks/pre-commit - Prevent direct commits to local master branch.
-# Merges into master (fast-forward or merge commits) are permitted.
+# .githooks/pre-commit - Enforce branch protection and CP/M 8.3 text policy.
+# 1. Prevent direct commits to local master (merges remain permitted).
+# 2. Enforce strict uppercase 8.3 filenames for native CP/M text files
+#    (any staged text file containing CRLF or an uppercase CP/M extension).
 
 branch=$(git symbolic-ref --short HEAD 2>/dev/null)
 
@@ -8,13 +10,58 @@ if [ "$branch" = "master" ]; then
     git_dir=$(git rev-parse --git-dir 2>/dev/null)
     if [ -f "$git_dir/MERGE_HEAD" ] || \
        git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
-        exit 0
+        :
+    else
+        echo "[-] Hook Error: Direct commits to 'master' are prohibited." >&2
+        echo "    Agents must develop on feature/dev branches and merge into " \
+             "master." >&2
+        exit 1
+    fi
+fi
+
+# Validate staged CP/M native text files against strict uppercase 8.3 naming
+cpm_re='^[A-Z0-9_$-]{1,8}(\.[A-Z0-9_$-]{1,3})?$'
+cpm_ext_re='\.(TXT|DOC|SUB|HLP|CFG|GIT)$'
+bin_ext_re='\.(com|bin|prl|ovl|png|jpg|jpeg|gif|ico|img|rom)$'
+
+while IFS= read -r -d '' filepath; do
+    base=$(basename "$filepath")
+    low_base=$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')
+
+    # Skip known binary artifacts
+    if [[ "$low_base" =~ $bin_ext_re ]]; then
+        continue
     fi
 
-    echo "[-] Hook Error: Direct commits to 'master' are prohibited." >&2
-    echo "    Agents must develop on feature/dev branches and merge into " \
-         "master." >&2
-    exit 1
-fi
+    is_cpm_ext=0
+    if LC_ALL=C grep -Eq "$cpm_ext_re" <<< "$base"; then
+        is_cpm_ext=1
+    fi
+
+    has_crlf=0
+    # Inspect staged blob; skip blobs containing NUL bytes (binary)
+    if git show ":$filepath" 2>/dev/null | LC_ALL=C grep -q $'\r'; then
+        nul_cnt=$(git show ":$filepath" 2>/dev/null | tr -cd '\0' | wc -c)
+        if [ "$nul_cnt" -eq 0 ]; then
+            has_crlf=1
+        fi
+    fi
+
+    if [ "$is_cpm_ext" -eq 1 ] || [ "$has_crlf" -eq 1 ]; then
+        if ! LC_ALL=C grep -Eq "$cpm_re" <<< "$base"; then
+            echo "[-] Hook Error: Invalid CP/M filename '$filepath'." >&2
+            echo "    All CP/M text files must use strict uppercase 8.3" \
+                 "format (^[A-Z0-9_\$-]{1,8}(\.[A-Z0-9_\$-]{1,3})?\$)." >&2
+            exit 1
+        fi
+        if [ "$has_crlf" -eq 1 ] && [ "$is_cpm_ext" -eq 0 ]; then
+            echo "[-] Hook Error: CRLF line endings rejected in" \
+                 "'$filepath'." >&2
+            echo "    Native CP/M CRLF text files must use an uppercase CP/M" \
+                 "extension (.TXT/.DOC/.SUB/.HLP/.CFG/.GIT)." >&2
+            exit 1
+        fi
+    fi
+done < <(git diff --cached --name-only --diff-filter=ACM -z)
 
 exit 0
