@@ -1,0 +1,61 @@
+==============================================================================
+ Z80DBG.PRL - SANDBOXED 64KB Z80/Z180 DEBUGGER GUIDE (SE.COM / CP/M-80)
+==============================================================================
+
+1. OVERVIEW
+-----------
+Z80DBG.PRL is a 32KB Far RAM DYNAMIC debugger plugin for SE.COM and SEC.COM
+on RomWBW CP/M-80 systems (RC2014, SC131). Target .COM binaries run inside
+borrowed Far RAM banks (64KB 2-bank sandbox, or 32KB 1-bank fallback) with
+zero risk to SE.COM, open documents, or CP/M Bank 0. Target ALU instructions
+use the host Z80/Z180 ALU for 100% exact S/Z/H/P/N/C flags.
+
+2. SETUP (PLUGIN.CFG)
+---------------------
+Add Z80DBG.PRL as a DYNAMIC slot in PLUGIN.CFG:
+  SLOT0=SECZ80.PRL,DYNAMIC
+  SLOT1=Z80ASM.PRL,DYNAMIC
+  SLOT2=Z80DBG.PRL,DYNAMIC
+
+3. QUICK IN-EDITOR WORKFLOW
+---------------------------
+  1) Open PROG.C in SE.COM -> Ctrl+P -> SECZ80 -> press [O] to open PROG.ASM.
+  2) Ctrl+P -> Z80ASM -> press [S] in Build Report to write PROG.SYM.
+  3) Ctrl+P -> Z80DBG -> auto-loads PROG.COM + PROG.SYM (or PROG.MAP).
+  4) Debug with [B]/[W]/[S]/[N]/[U]/[G]/[M]/[E]/[T]; press [O] to jump back
+     to PROG.ASM/.C or [Q] to release banks and return to SE.COM.
+
+4. DEBUGGER COMMANDS
+--------------------
+  [S]      Step Into (1 instruction; changed regs highlighted in inverse)
+  [N]      Step Over (CALL, RST, DJNZ, LDIR/CPIR/LDDR/CPDR)
+  [U]      Step Out (run until RET/RETI/RETN pops caller frame)
+  [G]      Go / Run (ESC or Ctrl+C interrupts infinite loops)
+  [B]      Toggle Breakpoint (max 16; symbol/hex, blank=view PC, '-'=clear)
+  [W]      Watchpoint (max 8; sym, a..b range, R:addr for RW, '-'=clear)
+  [M]      Memory Dump base (hex, symbol, or PC/SP/HL/IX/IY)
+  [E]      Edit Live Reg/Mem (HL=1234, B=15, 0200=FF, _g_sum=0064)
+  [T]      64-Entry PC Trace Ring (disassembly + A/HL/SP history)
+  [J]      Goto Disassembly address or symbol ([P] snaps back to PC)
+  [A]      CP/M Command-Line Args (0080H/005CH) or switch TARGET.COM
+  [O]      Jump-to-Source: release banks and open <STEM>.ASM/.C in SE.COM
+  [R]      Reload/Reset target .COM (preserves breakpoints & watchpoints)
+  [Tab]    Cycle lower pane on 80x24: Console -> Memory -> Trace Ring
+  Up/Down  Scroll Disassembly   |   [ / ] Page Memory (-128/+128) or Trace
+  [Q]/^Q   Quit cleanly and return all borrowed Far RAM banks to SE.COM
+
+5. SYMBOL TABLES (.SYM / .MAP)
+------------------------------
+Loads up to 256 symbols automatically from <STEM>.SYM or <STEM>.MAP:
+  Z80ASM.PRL (.SYM):  SYMBOL        = 0124H
+  SEZLD.COM  (.MAP):  0124 _fact
+  z88dk      (.SYM):  SYMBOL = $0124 ; addr, ...
+
+6. CONFIGURATION & BDOS SAFETY (Plugin Manager -> [M] -> [C])
+-------------------------------------------------------------
+  [1] Target CPU  : Z180 (MLT) [default] / Z80 (Standard)
+  [2] Disk Writes : SAFE (Read-Only) [default] / ALLOW (Read/Write)
+                    SAFE blocks BDOS 19,21,22,23,34 to protect disk files.
+  [3] I/O Ports   : STUB (Safe) [default] / PASSTHRU (Live IN/OUT)
+  [4] Init Stack  : CCP Safe (0D000H) [default] / Top (0FE00H)
+==============================================================================
