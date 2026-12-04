@@ -1,6 +1,6 @@
 /*
- * cz80_drv.c - Multi-Pass Compiler Driver (cz80 host / CZ80.COM CP/M)
- * Orchestrates: CZCC1 -c -> CZOPT (-O1) -> CZAS -> CZLD (+ CRT0 + LIBC.LIB)
+ * cz80_drv.c - Multi-Pass Compiler Driver (czcc host / CZ80.COM CP/M)
+ * Pipeline: [CZCPP] -> CZCC1 -c -> [CZOPT] -> CZAS -> CZLD ([LIBFLOAT] LIBC)
  * On CP/M-80, writes A:$$$.SUB in CCP reverse-record format and chains via
  * warm boot (with optional -T DRV: RomWBW RAM-disk temp routing).
  */
@@ -10,12 +10,14 @@
 #ifdef __CPM__
 #include <cpm.h>
 #define DRV_MAX_IN   8
-#define DRV_MAX_CMDS 28
+#define DRV_MAX_DEFS 6
+#define DRV_MAX_CMDS 32
 #define DRV_CMD_LEN  120
 #else
 #include <stdlib.h>
 #define DRV_MAX_IN   32
-#define DRV_CMD_LEN  512
+#define DRV_MAX_DEFS 16
+#define DRV_CMD_LEN  640
 #endif
 
 static int has_ext(const char *p, const char *ext)
@@ -54,7 +56,7 @@ static void cat_str(char *dst, const char *src, unsigned int maxn)
 static char s_cmds[DRV_MAX_CMDS][DRV_CMD_LEN];
 static unsigned int s_ncmds = 0;
 static char s_cmd_buf[130];
-static char *s_av[16];
+static char *s_av[20];
 
 static void push_cmd(const char *cmd)
 {
@@ -66,18 +68,15 @@ static void push_cmd(const char *cmd)
 static void make_tmp_path(const char *tmp_drv, const char *src,
                           const char *ext, char *out, unsigned int maxn)
 {
-    char base[24];
+    char base[24], sw[24];
     cz_b_basename(src, base, sizeof(base));
     out[0] = 0;
     if (tmp_drv && tmp_drv[0]) {
         cat_str(out, tmp_drv, maxn);
         if (out[cz_b_strlen(out) - 1] != ':') cat_str(out, ":", maxn);
     }
-    {
-        char sw[24];
-        swap_ext(base, ext, sw, sizeof(sw));
-        cat_str(out, sw, maxn);
-    }
+    swap_ext(base, ext, sw, sizeof(sw));
+    cat_str(out, sw, maxn);
 }
 
 static int write_submit_file(void)
@@ -89,7 +88,6 @@ static int write_submit_file(void)
         cz_con_puts("CZ80: cannot create A:$$$.SUB\n");
         return 0;
     }
-    /* CP/M CCP reads $$$.SUB from last record backwards */
     for (i = s_ncmds; i > 0; i--) {
         unsigned char rec[128];
         const char *c = s_cmds[i - 1];
@@ -109,15 +107,14 @@ static int write_submit_file(void)
 
 int main(void)
 {
-    int ac = cz_cpm_cmdline(s_cmd_buf, s_av, 16);
+    int ac = cz_cpm_cmdline(s_cmd_buf, s_av, 20);
     const char *inputs[DRV_MAX_IN];
+    const char *defs[DRV_MAX_DEFS];
     char objs[DRV_MAX_IN][28];
-    const char *out_p = 0;
-    const char *tmp_drv = 0;
-    const char *inc_drv = 0;
-    int n_in = 0, n_obj = 0, i;
-    int opt_lvl = 1, z180 = 0, only_c = 0, only_s = 0;
-    int emit_prl = 0, emit_map = 0, dry_run = 0;
+    const char *out_p = 0, *tmp_drv = 0, *inc_drv = 0;
+    int n_in = 0, n_def = 0, n_obj = 0, i, d;
+    int opt_lvl = 1, z180 = 0, only_c = 0, only_s = 0, only_e = 0;
+    int use_cpp = 0, use_flt = 0, emit_prl = 0, emit_map = 0, dry_run = 0;
     char auto_out[32];
 
     for (i = 0; i < ac; i++) {
@@ -129,6 +126,9 @@ int main(void)
                      cz_b_stricmp(a, "-Z180") == 0) z180 = 1;
             else if (cz_b_stricmp(a, "-C") == 0) only_c = 1;
             else if (cz_b_stricmp(a, "-S") == 0) only_s = 1;
+            else if (cz_b_stricmp(a, "-E") == 0) { only_e = 1; use_cpp = 1; }
+            else if (cz_b_stricmp(a, "-CPP") == 0) use_cpp = 1;
+            else if (cz_b_stricmp(a, "-LFLOAT") == 0) use_flt = 1;
             else if (cz_b_stricmp(a, "-PRL") == 0) emit_prl = 1;
             else if (cz_b_stricmp(a, "-M") == 0) emit_map = 1;
             else if (cz_b_stricmp(a, "-N") == 0) dry_run = 1;
@@ -138,14 +138,20 @@ int main(void)
                 tmp_drv = s_av[++i];
             } else if (cz_b_stricmp(a, "-I") == 0 && i + 1 < ac) {
                 inc_drv = s_av[++i];
+            } else if (cz_b_stricmp(a, "-D") == 0 && i + 1 < ac) {
+                use_cpp = 1;
+                if (n_def < DRV_MAX_DEFS) defs[n_def++] = s_av[++i];
+            } else if ((a[1] == 'D' || a[1] == 'd') && a[2]) {
+                use_cpp = 1;
+                if (n_def < DRV_MAX_DEFS) defs[n_def++] = a + 2;
             }
         } else if (n_in < DRV_MAX_IN) {
             inputs[n_in++] = a;
         }
     }
     if (n_in == 0) {
-        cz_con_puts("Usage: CZ80 [-O0|-O1] [-Z180] [-C|-S] [-PRL] [-M] "
-                    "[-T DRV:] [-I DRV:] [-O OUT] F1.C ...\n");
+        cz_con_puts("Usage: CZ80 [-O0|-O1] [-CPP] [-D S=V] [-LFLOAT] "
+                    "[-T DRV:] [-O OUT] F1.C ...\n");
         return 1;
     }
     if (!out_p) {
@@ -157,7 +163,33 @@ int main(void)
     s_ncmds = 0;
     for (i = 0; i < n_in; i++) {
         if (has_ext(inputs[i], ".C")) {
-            char s0[32], s1[32], obj[28], cmd[DRV_CMD_LEN];
+            char si[32], s0[32], s1[32], obj[28], cmd[DRV_CMD_LEN];
+            const char *cc_in = inputs[i];
+
+            if (use_cpp) {
+                if (only_e) swap_ext(inputs[i], ".I", si, sizeof(si));
+                else make_tmp_path(tmp_drv, inputs[i], ".I", si, sizeof(si));
+                cmd[0] = 0;
+                cat_str(cmd, "CZCPP ", sizeof(cmd));
+                if (z180) cat_str(cmd, "-Z180 ", sizeof(cmd));
+                if (inc_drv) {
+                    cat_str(cmd, "-I ", sizeof(cmd));
+                    cat_str(cmd, inc_drv, sizeof(cmd));
+                    cat_str(cmd, " ", sizeof(cmd));
+                }
+                for (d = 0; d < n_def; d++) {
+                    cat_str(cmd, "-D ", sizeof(cmd));
+                    cat_str(cmd, defs[d], sizeof(cmd));
+                    cat_str(cmd, " ", sizeof(cmd));
+                }
+                cat_str(cmd, inputs[i], sizeof(cmd));
+                cat_str(cmd, " ", sizeof(cmd));
+                cat_str(cmd, si, sizeof(cmd));
+                push_cmd(cmd);
+                cc_in = si;
+                if (only_e) continue;
+            }
+
             make_tmp_path(tmp_drv, inputs[i], ".S0", s0, sizeof(s0));
             if (only_s) swap_ext(inputs[i], ".ASM", s1, sizeof(s1));
             else make_tmp_path(tmp_drv, inputs[i], ".ASM", s1, sizeof(s1));
@@ -166,12 +198,12 @@ int main(void)
             cmd[0] = 0;
             cat_str(cmd, "CZCC1 -C ", sizeof(cmd));
             if (z180) cat_str(cmd, "-Z180 ", sizeof(cmd));
-            if (inc_drv) {
+            if (inc_drv && !use_cpp) {
                 cat_str(cmd, "-I ", sizeof(cmd));
                 cat_str(cmd, inc_drv, sizeof(cmd));
                 cat_str(cmd, " ", sizeof(cmd));
             }
-            cat_str(cmd, inputs[i], sizeof(cmd));
+            cat_str(cmd, cc_in, sizeof(cmd));
             cat_str(cmd, " ", sizeof(cmd));
             cat_str(cmd, opt_lvl ? s0 : s1, sizeof(cmd));
             push_cmd(cmd);
@@ -198,7 +230,7 @@ int main(void)
         }
     }
 
-    if (!only_s && !only_c) {
+    if (!only_e && !only_s && !only_c) {
         char cmd[DRV_CMD_LEN];
         cmd[0] = 0;
         cat_str(cmd, "CZLD ", sizeof(cmd));
@@ -211,6 +243,7 @@ int main(void)
             cat_str(cmd, " ", sizeof(cmd));
             cat_str(cmd, objs[i], sizeof(cmd));
         }
+        if (use_flt) cat_str(cmd, " LIBFLOAT.LIB", sizeof(cmd));
         cat_str(cmd, " LIBC.LIB", sizeof(cmd));
         push_cmd(cmd);
     }
@@ -225,7 +258,6 @@ int main(void)
     }
     if (dry_run) return 0;
     if (!write_submit_file()) return 1;
-    /* Warm boot so CP/M CCP immediately executes A:$$$.SUB */
     bdos(0, 0);
     return 0;
 }
@@ -249,19 +281,19 @@ static void get_bin_dir(const char *argv0, char *dir, unsigned int maxn)
 
 static int run_sys(const char *cmd)
 {
-    int rc = system(cmd);
-    return rc == 0;
+    return system(cmd) == 0;
 }
 
 int main(int argc, char **argv)
 {
     const char *inputs[DRV_MAX_IN];
+    const char *defs[DRV_MAX_DEFS];
     char objs[DRV_MAX_IN][160];
     char tmp_objs[DRV_MAX_IN][160];
-    int n_in = 0, n_obj = 0, n_tmp = 0, i;
+    int n_in = 0, n_def = 0, n_obj = 0, n_tmp = 0, i, d;
     const char *out_p = 0, *inc_dir = 0, *lib_dir = 0;
-    int opt_lvl = 1, z180 = 0, only_c = 0, only_s = 0;
-    int emit_prl = 0, emit_map = 0, keep_tmp = 0;
+    int opt_lvl = 1, z180 = 0, only_c = 0, only_s = 0, only_e = 0;
+    int use_cpp = 1, use_flt = 0, emit_prl = 0, emit_map = 0, keep_tmp = 0;
     char bin_dir[160], auto_out[160], cmd[DRV_CMD_LEN];
 
     get_bin_dir(argv[0], bin_dir, sizeof(bin_dir));
@@ -275,6 +307,9 @@ int main(int argc, char **argv)
             else if (cz_b_stricmp(a, "-mz80") == 0) z180 = 0;
             else if (cz_b_strcmp(a, "-c") == 0) only_c = 1;
             else if (cz_b_strcmp(a, "-S") == 0) only_s = 1;
+            else if (cz_b_strcmp(a, "-E") == 0) only_e = 1;
+            else if (cz_b_stricmp(a, "-nocpp") == 0) use_cpp = 0;
+            else if (cz_b_stricmp(a, "-lfloat") == 0) use_flt = 1;
             else if (cz_b_stricmp(a, "-prl") == 0) emit_prl = 1;
             else if (cz_b_strcmp(a, "-m") == 0) emit_map = 1;
             else if (cz_b_strcmp(a, "-k") == 0) keep_tmp = 1;
@@ -284,14 +319,18 @@ int main(int argc, char **argv)
                 inc_dir = argv[++i];
             } else if (cz_b_strcmp(a, "-L") == 0 && i + 1 < argc) {
                 lib_dir = argv[++i];
+            } else if (cz_b_strcmp(a, "-D") == 0 && i + 1 < argc) {
+                if (n_def < DRV_MAX_DEFS) defs[n_def++] = argv[++i];
+            } else if (a[1] == 'D' && a[2]) {
+                if (n_def < DRV_MAX_DEFS) defs[n_def++] = a + 2;
             }
         } else if (n_in < DRV_MAX_IN) {
             inputs[n_in++] = a;
         }
     }
     if (n_in == 0) {
-        cz_con_puts("Usage: cz80 [-O0|-O1] [-mz180] [-c|-S] [-prl] [-m] "
-                    "[-I dir] [-L dir] [-o out] f1.c ...\n");
+        cz_con_puts("Usage: czcc [-O0|-O1] [-mz180] [-E|-S|-c] [-D S=V] "
+                    "[-lfloat] [-prl] [-m] [-I dir] [-L dir] [-o out] f.c\n");
         return 1;
     }
     if (!out_p) {
@@ -302,18 +341,46 @@ int main(int argc, char **argv)
 
     for (i = 0; i < n_in; i++) {
         if (has_ext(inputs[i], ".c")) {
-            char s0[160], s1[160], obj[160];
+            char si[160], s0[160], s1[160], obj[160];
+            const char *cc_in = inputs[i];
+
+            swap_ext(inputs[i], ".i", si, sizeof(si));
             swap_ext(inputs[i], ".s0", s0, sizeof(s0));
             swap_ext(inputs[i], ".asm", s1, sizeof(s1));
             swap_ext(inputs[i], ".obj", obj, sizeof(obj));
+            if (only_e && out_p && n_in == 1) cz_b_strcpy(si, out_p, 160);
             if (only_s && out_p && n_in == 1) cz_b_strcpy(s1, out_p, 160);
             if (only_c && out_p && n_in == 1) cz_b_strcpy(obj, out_p, 160);
+
+            if (use_cpp) {
+                cmd[0] = 0;
+                cat_str(cmd, bin_dir, sizeof(cmd));
+                cat_str(cmd, "czcpp ", sizeof(cmd));
+                if (z180) cat_str(cmd, "-mz180 ", sizeof(cmd));
+                if (inc_dir) {
+                    cat_str(cmd, "-I ", sizeof(cmd));
+                    cat_str(cmd, inc_dir, sizeof(cmd));
+                    cat_str(cmd, " ", sizeof(cmd));
+                }
+                for (d = 0; d < n_def; d++) {
+                    cat_str(cmd, "-D ", sizeof(cmd));
+                    cat_str(cmd, defs[d], sizeof(cmd));
+                    cat_str(cmd, " ", sizeof(cmd));
+                }
+                cat_str(cmd, "-o ", sizeof(cmd));
+                cat_str(cmd, si, sizeof(cmd));
+                cat_str(cmd, " ", sizeof(cmd));
+                cat_str(cmd, inputs[i], sizeof(cmd));
+                if (!run_sys(cmd)) return 1;
+                cc_in = si;
+                if (only_e) continue;
+            }
 
             cmd[0] = 0;
             cat_str(cmd, bin_dir, sizeof(cmd));
             cat_str(cmd, "czcc1 -c ", sizeof(cmd));
             if (z180) cat_str(cmd, "-mz180 ", sizeof(cmd));
-            if (inc_dir) {
+            if (inc_dir && !use_cpp) {
                 cat_str(cmd, "-I ", sizeof(cmd));
                 cat_str(cmd, inc_dir, sizeof(cmd));
                 cat_str(cmd, " ", sizeof(cmd));
@@ -321,8 +388,9 @@ int main(int argc, char **argv)
             cat_str(cmd, "-o ", sizeof(cmd));
             cat_str(cmd, opt_lvl ? s0 : s1, sizeof(cmd));
             cat_str(cmd, " ", sizeof(cmd));
-            cat_str(cmd, inputs[i], sizeof(cmd));
+            cat_str(cmd, cc_in, sizeof(cmd));
             if (!run_sys(cmd)) return 1;
+            if (use_cpp && !keep_tmp) czf_erase(si);
 
             if (opt_lvl) {
                 cmd[0] = 0;
@@ -351,7 +419,7 @@ int main(int argc, char **argv)
         }
     }
 
-    if (!only_s && !only_c) {
+    if (!only_e && !only_s && !only_c) {
         char ldir[160];
         if (lib_dir) {
             cz_b_strcpy(ldir, lib_dir, sizeof(ldir));
@@ -373,6 +441,11 @@ int main(int argc, char **argv)
         for (i = 0; i < n_obj; i++) {
             cat_str(cmd, " ", sizeof(cmd));
             cat_str(cmd, objs[i], sizeof(cmd));
+        }
+        if (use_flt) {
+            cat_str(cmd, " ", sizeof(cmd));
+            cat_str(cmd, ldir, sizeof(cmd));
+            cat_str(cmd, "LIBFLOAT.LIB", sizeof(cmd));
         }
         cat_str(cmd, " ", sizeof(cmd));
         cat_str(cmd, ldir, sizeof(cmd));

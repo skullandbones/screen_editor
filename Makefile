@@ -630,6 +630,7 @@ CZCC1_SRCS = tools/cz80/src/cz80_io.c tools/cz80/src/cz80_lex.c \
 CZOPT_SRCS = tools/cz80/src/cz80_io.c tools/cz80/src/czopt_main.c
 CZOBJ_HDR  = tools/cz80/src/cz80_obj.h
 CZBIO_SRC  = tools/cz80/src/cz80_bio.c
+CZCPP_SRCS = $(CZBIO_SRC) tools/cz80/src/czcpp_main.c
 CZAS_SRCS  = $(CZBIO_SRC) tools/cz80/src/czas_main.c
 CZLD_SRCS  = $(CZBIO_SRC) tools/cz80/src/czld_main.c
 CZAR_SRCS  = $(CZBIO_SRC) tools/cz80/src/czar_main.c
@@ -648,11 +649,24 @@ CZ_ZCC_FLG = +cpm -compiler=sccz80 -O3 -create-app -m \
 CZ_LIB_ASMS = $(filter-out tools/cz80/lib/crt0.asm,\
 	$(sort $(wildcard tools/cz80/lib/*.asm)))
 CZ_LIB_OBJS = $(patsubst %.asm,%.OBJ,$(CZ_LIB_ASMS))
+CZ_FLT_SRCS = $(sort $(wildcard tools/cz80/libfloat/*.c))
+CZ_FLT_OBJS = $(patsubst %.c,%.OBJ,$(CZ_FLT_SRCS))
 
 .PHONY: cz80 test-cz80
-cz80: czcc1 CZCC1.COM czopt CZOPT.COM czas CZAS.COM \
+cz80: czcpp CZCPP.COM czcc1 CZCC1.COM czopt CZOPT.COM czas CZAS.COM \
 	czld CZLD.COM czar CZAR.COM czcc CZ80.COM \
-	tools/cz80/lib/CRT0.OBJ tools/cz80/lib/LIBC.LIB
+	tools/cz80/lib/CRT0.OBJ tools/cz80/lib/LIBC.LIB \
+	tools/cz80/lib/LIBFLOAT.LIB
+
+czcpp: $(CZCPP_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling czcpp (host Linux C89)..."
+	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/cz80/src \
+		-o czcpp $(CZCPP_SRCS)
+
+CZCPP.COM: $(CZCPP_SRCS) $(CZOBJ_HDR)
+	@echo "==> Compiling CZCPP.COM with zcc -compiler=sccz80 +cpm..."
+	$(ZCC) $(CZ_ZCC_FLG) -o CZCPP.COM $(CZCPP_SRCS)
+	python3 check_ccp.py CZCPP.COM
 
 czopt: $(CZOPT_SRCS) $(CZCC1_HDRS)
 	@echo "==> Compiling czopt (host Linux C89)..."
@@ -713,6 +727,13 @@ tools/cz80/lib/%.OBJ: tools/cz80/lib/%.asm czas
 tools/cz80/lib/LIBC.LIB: $(CZ_LIB_OBJS) czar
 	@echo "==> Archiving modular LIBC.LIB ($(words $(CZ_LIB_OBJS)) mods)..."
 	./czar r $@ $(CZ_LIB_OBJS)
+
+tools/cz80/libfloat/%.OBJ: tools/cz80/libfloat/%.c czcc czcpp czcc1 czopt czas
+	./czcc -O1 -c -I tools/cz80/include -o $@ $<
+
+tools/cz80/lib/LIBFLOAT.LIB: $(CZ_FLT_OBJS) czar
+	@echo "==> Archiving LIBFLOAT.LIB ($(words $(CZ_FLT_OBJS)) mods)..."
+	./czar r $@ $(CZ_FLT_OBJS)
 
 czcc1: $(CZCC1_SRCS) $(CZCC1_HDRS)
 	@echo "==> Compiling czcc1 (host Linux C89)..."
