@@ -745,11 +745,13 @@ CZCC1.COM: $(CZCC1_SRCS) $(CZCC1_HDRS)
 	$(ZCC) $(CZ_ZCC_FLG) -o CZCC1.COM $(CZCC1_SRCS)
 	python3 check_ccp.py CZCC1.COM
 
-test-cz80: cz80
-	@echo "==> Running CZ80 Phase 1, 2 & 3 differential CP/M suites..."
+test-cz80: cz80 plugins
+	@echo "==> Running CZ80 Phases 1-5 differential & plugin suites..."
 	python3 tests/test_cz80_phase1.py
 	python3 tests/test_cz80_phase2.py
 	python3 tests/test_cz80_phase3.py
+	python3 tests/test_cz80_phase4.py
+	python3 tests/test_cz80_phase5.py
 
 $(IMAGE):
 	@mkdir -p $(IMAGE_DIR)

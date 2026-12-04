@@ -558,6 +558,30 @@ def main():
                     os.path.join(plugin_dir, "git_100.bin"),
                     os.path.join(plugin_dir, "git_200.bin")], check=True)
 
+    # 20. Build CZ80.PRL (32KB Far RAM In-Editor C89-Subset Compiler)
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'cz80_100.bin')}",
+                    os.path.join(plugin_dir, "cz80.asm")], check=True)
+
+    cz80_200_asm = os.path.join(plugin_dir, "cz80_200.asm")
+    with open(os.path.join(plugin_dir, "cz80.asm"), "r") as f:
+        src = f.read().replace("ORG\t0100H", "ORG\t0200H")
+    with open(cz80_200_asm, "w") as f:
+        f.write(src)
+
+    subprocess.run([z80asm_bin, "-b",
+                    f"-o={os.path.join(plugin_dir, 'cz80_200.bin')}",
+                    cz80_200_asm], check=True)
+    if os.path.exists(cz80_200_asm):
+        os.remove(cz80_200_asm)
+
+    subprocess.run([sys.executable, mkprl_bin, "-n", "CZ80",
+                    "-o", os.path.join(plugin_dir, "CZ80.PRL"),
+                    "--size", "32k", "--far", "--modal",
+                    "--has-about", "--has-config", "--bss", "5376",
+                    os.path.join(plugin_dir, "cz80_100.bin"),
+                    os.path.join(plugin_dir, "cz80_200.bin")], check=True)
+
     # Clean up temporary binaries
     for tmp in ["rot13_100.bin", "rot13_200.bin",
                 "wordcnt_100.bin", "wordcnt_200.bin",
@@ -577,7 +601,8 @@ def main():
                 "filemgr_100.bin", "filemgr_200.bin",
                 "z80asm_100.bin", "z80asm_200.bin",
                 "term_100.bin", "term_200.bin",
-                "git_100.bin", "git_200.bin"]:
+                "git_100.bin", "git_200.bin",
+                "cz80_100.bin", "cz80_200.bin"]:
         p = os.path.join(plugin_dir, tmp)
         if os.path.exists(p):
             os.remove(p)
@@ -619,6 +644,7 @@ def main():
     print(f"    - {os.path.join(plugin_dir, 'Z80ASM.PRL')}")
     print(f"    - {os.path.join(plugin_dir, 'TERM.PRL')}")
     print(f"    - {os.path.join(plugin_dir, 'GIT.PRL')}")
+    print(f"    - {os.path.join(plugin_dir, 'CZ80.PRL')}")
 
 if __name__ == "__main__":
     main()
