@@ -536,7 +536,10 @@ static int run_opt(const char *in_path, const char *out_path)
     }
 
     io_close_in();
-    io_close_out();
+    if (!io_close_out()) {
+        io_info("SEZOPT: write error (disk full?)\n");
+        return 1;
+    }
     io_info("SEZOPT: OK -> ");
     io_info(out_path);
     io_info("\n");

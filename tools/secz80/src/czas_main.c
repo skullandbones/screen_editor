@@ -1053,7 +1053,10 @@ static int write_output(const char *out_path)
     if (s_flat_bin) {
         czf_write(&f, s_code, s_pc[CZ_SEC_CODE]);
         czf_write(&f, s_data, s_pc[CZ_SEC_DATA]);
-        czf_close(&f, 0);
+        if (!czf_close(&f, 0)) {
+            cz_con_puts("SEZAS: write error (disk full?)\n");
+            return 0;
+        }
         return 1;
     }
 
@@ -1101,7 +1104,10 @@ static int write_output(const char *out_path)
         czf_write_u16(&f, s_remap[s_rels[i].sym]);
     }
 
-    czf_close(&f, 0);
+    if (!czf_close(&f, 0)) {
+        cz_con_puts("SEZAS: write error (disk full?)\n");
+        return 0;
+    }
     return 1;
 }
 

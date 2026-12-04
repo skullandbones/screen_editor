@@ -78,6 +78,7 @@ typedef struct {
     unsigned char eof;
     unsigned char open;
     unsigned char is_out;
+    unsigned char err;
     unsigned int  rec;
 } CzFile;
 #else
@@ -86,6 +87,7 @@ typedef struct {
     FILE         *fp;
     unsigned char open;
     unsigned char is_out;
+    unsigned char err;
 } CzFile;
 #endif
 
@@ -98,7 +100,7 @@ int  czf_putc(CzFile *f, unsigned char b);
 int  czf_write(CzFile *f, const unsigned char *buf, unsigned int n);
 int  czf_write_u16(CzFile *f, unsigned int v);
 int  czf_read_u16(CzFile *f, unsigned int *out);
-void czf_close(CzFile *f, unsigned char pad_byte);
+int  czf_close(CzFile *f, unsigned char pad_byte);
 int  czf_erase(const char *path);
 
 void cz_con_putc(char c);

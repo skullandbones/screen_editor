@@ -124,7 +124,10 @@ static int cmd_create(const char *lib_path, int nmods, char **mods)
         czf_close(&in, 0);
     }
 
-    czf_close(&out, 0);
+    if (!czf_close(&out, 0)) {
+        cz_con_puts("SEZAR: write error (disk full?)\n");
+        return 1;
+    }
     cz_con_puts("SEZAR: OK -> ");
     cz_con_puts(lib_path);
     cz_con_puts(" (");
@@ -168,7 +171,11 @@ static int cmd_list_or_extract(const char *lib_path, int do_extract)
                 return 1;
             }
             copy_bytes(&in, &out, msz);
-            czf_close(&out, 0);
+            if (!czf_close(&out, 0)) {
+                cz_con_puts("SEZAR: write error (disk full?)\n");
+                czf_close(&in, 0);
+                return 1;
+            }
             cz_con_puts("x ");
             cz_con_puts(name);
             cz_con_putc('\n');

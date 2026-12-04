@@ -76,7 +76,10 @@ static int run_compiler(const char *in_path, const char *out_path)
     emit_footer();
 
     io_close_in();
-    io_close_out();
+    if (!io_close_out()) {
+        io_info("SEZCC1: write error (disk full?)\n");
+        return 1;
+    }
 
     if (g_err_count > 0) {
         io_info("SEZCC1: compilation failed.\n");

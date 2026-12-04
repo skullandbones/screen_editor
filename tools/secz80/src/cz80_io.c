@@ -27,6 +27,7 @@ static unsigned char s_out_sec[128];
 static unsigned char s_out_pos = 0;
 static unsigned int  s_out_rec = 0;
 static unsigned char s_out_open = 0;
+static unsigned char s_out_err = 0;
 
 static void cpm_conout(char c)
 {
@@ -208,20 +209,26 @@ int io_getc(void)
 
 static void cpm_flush_out_sec(void)
 {
-    if (!s_out_open) {
+    if (!s_out_open || s_out_err) {
+        s_out_pos = 0;
         return;
     }
     s_out_fcb[33] = (unsigned char)(s_out_rec & 0xFF);
     s_out_fcb[34] = (unsigned char)((s_out_rec >> 8) & 0xFF);
     s_out_fcb[35] = 0;
     bdos(26, (unsigned int)s_out_sec);
-    bdos(34, (unsigned int)s_out_fcb);
+    if ((bdos(34, (unsigned int)s_out_fcb) & 0xFF) != 0) {
+        s_out_err = 1;
+        s_out_pos = 0;
+        return;
+    }
     s_out_rec++;
     s_out_pos = 0;
 }
 
 int io_open_out(const char *path)
 {
+    s_out_err = 0;
     build_cpm_fcb(s_out_fcb, path);
     bdos(19, (unsigned int)s_out_fcb);
     if ((bdos(22, (unsigned int)s_out_fcb) & 0xFF) == 0xFF) {
@@ -235,13 +242,14 @@ int io_open_out(const char *path)
 
 void io_putc(char c)
 {
-    if (!s_out_open) {
+    if (!s_out_open || s_out_err) {
         return;
     }
     if (c == '\n') {
         s_out_sec[s_out_pos++] = '\r';
         if (s_out_pos >= 128) {
             cpm_flush_out_sec();
+            if (s_out_err) return;
         }
     }
     s_out_sec[s_out_pos++] = (unsigned char)c;
@@ -250,19 +258,22 @@ void io_putc(char c)
     }
 }
 
-void io_close_out(void)
+int io_close_out(void)
 {
     if (!s_out_open) {
-        return;
+        return !s_out_err;
     }
-    if (s_out_pos > 0) {
+    if (!s_out_err && s_out_pos > 0) {
         while (s_out_pos < 128) {
             s_out_sec[s_out_pos++] = 0x1A;
         }
         cpm_flush_out_sec();
     }
-    bdos(16, (unsigned int)s_out_fcb);
+    if ((bdos(16, (unsigned int)s_out_fcb) & 0xFF) == 0xFF) {
+        s_out_err = 1;
+    }
     s_out_open = 0;
+    return !s_out_err;
 }
 
 static void con_put_udec(unsigned int v)
@@ -328,6 +339,7 @@ typedef struct {
 static HostInFile    s_in[MAX_INC_DEPTH + 1];
 static unsigned char s_in_sp = 0;
 static FILE         *s_out = NULL;
+static unsigned char s_out_err = 0;
 static char          s_src_dir[256];
 
 int io_open_in(const char *path)
@@ -428,23 +440,28 @@ int io_getc(void)
 
 int io_open_out(const char *path)
 {
+    s_out_err = 0;
     s_out = fopen(path, "wb");
     return s_out != NULL;
 }
 
 void io_putc(char c)
 {
-    if (s_out) {
-        fputc((unsigned char)c, s_out);
+    if (s_out && !s_out_err) {
+        if (fputc((unsigned char)c, s_out) == EOF) {
+            s_out_err = 1;
+        }
     }
 }
 
-void io_close_out(void)
+int io_close_out(void)
 {
     if (s_out) {
-        fclose(s_out);
+        if (fflush(s_out) != 0) s_out_err = 1;
+        if (fclose(s_out) != 0) s_out_err = 1;
         s_out = NULL;
     }
+    return !s_out_err;
 }
 
 void io_err_msg(const char *msg)
