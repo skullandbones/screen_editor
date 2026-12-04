@@ -55,6 +55,7 @@ GIT_ERR_DIS	EQU	03H
 GIT_ERR_COLL	EQU	06H
 
 AUTH_WHITENED	EQU	01H
+FLAG_USE_BODY	EQU	01H
 FLAG_MORE	EQU	01H
 FLAG_MUTATED	EQU	02H
 FLAG_CCP_UPPER	EQU	04H
@@ -79,6 +80,14 @@ START:
 
 	; Parse optional @TAG prefix into OVERRIDE_TAG
 	CALL	PARSE_AT_TAG
+
+	; Parse optional -F <FILE> message file (COMMIT / TAG / leading -F)
+	CALL	PARSE_MSG_FILE_OPT
+	JP	C,EXIT_CLEAN
+	LD	HL,(CMD_PTR)
+	LD	A,(HL)
+	OR	A
+	JP	Z,SHOW_USAGE
 
 	; Load ACTIVE= tag from local CONFIG.GIT if no @TAG override
 	LD	A,(ACTIVE_TAG)
@@ -115,6 +124,13 @@ RUN_GIT_CMD:
 	; Pre-sync local tracked files (plus explicit ADD target if any)
 	CALL	DO_PRE_SYNC
 
+	; Upload optional -F <FILE> commit/tag message body via sub=0
+	LD	A,(HAS_MSG_FILE)
+	OR	A
+	JR	Z,RGC_NO_BODY
+	CALL	UPLOAD_MSG_FILE
+	JP	C,EXIT_CLEAN
+RGC_NO_BODY:
 	; Execute git command via FNC_GIT_EXEC (sub=1, FLAG_CCP_UPPER)
 	CALL	DO_GIT_EXEC
 	JP	C,EXIT_CLEAN
@@ -331,6 +347,134 @@ PAT_END:
 	LD	(DE),A
 	CALL	SKIP_SPACES
 	LD	(CMD_PTR),HL
+	RET
+
+;------------------------------------------------------------------------------
+; PARSE_MSG_FILE_OPT: Extract optional -F <FILE> for COMMIT / TAG / leading -F
+; Parses local CP/M 8.3 file (optional drive e.g. J:MSG.TXT) into MSG_FCB,
+; verifies it exists on CP/M, and removes "-F <FILE>" from CMD_BUF.
+;------------------------------------------------------------------------------
+PARSE_MSG_FILE_OPT:
+	XOR	A
+	LD	(HAS_MSG_FILE),A
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_DASH_F
+	CALL	MATCH_WORD
+	JR	Z,PMF_SCAN_GO
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_COMMIT
+	CALL	MATCH_WORD
+	JR	Z,PMF_SCAN_GO
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_TAG
+	CALL	MATCH_WORD
+	JR	Z,PMF_SCAN_GO
+	OR	A
+	RET
+
+PMF_SCAN_GO:
+	LD	HL,(CMD_PTR)
+PMF_TOK_LP:
+	CALL	SKIP_SPACES
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CP	'"'
+	JR	Z,PMF_SKIP_QUOT
+	PUSH	HL
+	LD	DE,KW_DASH_F
+	CALL	MATCH_WORD
+	POP	HL
+	JR	Z,PMF_FOUND
+	CALL	SKIP_WORD
+	JR	PMF_TOK_LP
+
+PMF_SKIP_QUOT:
+	INC	HL
+PMF_SQ_LP:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	INC	HL
+	CP	'"'
+	JR	NZ,PMF_SQ_LP
+	JR	PMF_TOK_LP
+
+PMF_FOUND:
+	LD	(OPT_START),HL
+	CALL	SKIP_WORD		; Skip "-F"
+	CALL	SKIP_SPACES
+	LD	A,(HL)
+	OR	A
+	JR	Z,PMF_ERR_MISS
+
+	; Parse optional drive prefix (e.g. J:MSG.TXT) + 8.3 name into MSG_FCB
+	PUSH	HL			; Save start of <FILE> token for strip
+	XOR	A
+	LD	(MSG_FCB),A
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	':'
+	JR	NZ,PMF_NO_DRV
+	LD	A,(HL)
+	SUB	'A'
+	CP	16
+	JR	NC,PMF_BAD_FILE
+	INC	A
+	LD	(MSG_FCB),A
+	INC	HL
+	INC	HL
+PMF_NO_DRV:
+	LD	DE,MSG_FCB+1
+	CALL	PARSE_83_TO_DE
+	JR	C,PMF_BAD_FILE
+
+	; Verify message file exists on CP/M before prompting for login
+	CALL	ZERO_MSG_FCB_TAIL
+	LD	DE,MSG_FCB
+	LD	C,15			; BDOS Open File
+	CALL	BDOS
+	INC	A
+	JR	Z,PMF_NOT_FOUND
+	LD	DE,MSG_FCB
+	LD	C,16			; BDOS Close File
+	CALL	BDOS
+
+	; Remove "-F <FILE>" from CMD_BUF by shifting remainder left
+	POP	HL			; HL = start of <FILE> token
+	CALL	SKIP_WORD		; Skip <FILE>
+	CALL	SKIP_SPACES		; HL = remainder (or NUL)
+	LD	DE,(OPT_START)
+PMF_SHIFT:
+	LD	A,(HL)
+	LD	(DE),A
+	OR	A
+	JR	Z,PMF_SHIFT_DN
+	INC	HL
+	INC	DE
+	JR	PMF_SHIFT
+PMF_SHIFT_DN:
+	LD	HL,(CMD_PTR)
+	CALL	SKIP_SPACES
+	LD	(CMD_PTR),HL
+	LD	A,1
+	LD	(HAS_MSG_FILE),A
+	OR	A
+	RET
+
+PMF_BAD_FILE:
+	POP	HL
+PMF_ERR_MISS:
+	LD	DE,MSG_NO_MFILE
+	CALL	PRINT_Z
+	SCF
+	RET
+PMF_NOT_FOUND:
+	POP	HL
+	LD	DE,MSG_MFILE_404
+	CALL	PRINT_Z
+	SCF
 	RET
 
 SKIP_SPACES:
@@ -1492,6 +1636,131 @@ SEPF_DO:
 ;==============================================================================
 ; GIT_EXEC & Stream Output (FNC 0x25, 0x26)
 ;==============================================================================
+UPLOAD_MSG_FILE:
+	CALL	ZERO_MSG_FCB_TAIL
+	LD	DE,MSG_FCB
+	LD	C,15			; BDOS Open File
+	CALL	BDOS
+	INC	A
+	JP	Z,UMF_404
+	LD	A,1
+	LD	(BODY_RST),A		; reset_flag = 1 on first chunk
+UMF_RD:
+	LD	DE,IO_DMA
+	LD	C,26			; BDOS Set DMA
+	CALL	BDOS
+	LD	DE,MSG_FCB
+	LD	C,20			; BDOS Read Sequential
+	CALL	BDOS
+	OR	A
+	JR	NZ,UMF_EOF
+	CALL	MSG_SECTOR_LEN		; B = text len (stops at 0x1A or NUL)
+	LD	A,B
+	OR	A
+	JR	Z,UMF_EOF
+	LD	HL,IO_DMA
+	LD	A,B
+	LD	(PUT_REM),A
+	LD	(PUT_PTR),HL
+UMF_CK:
+	LD	A,(PUT_REM)
+	OR	A
+	JR	Z,UMF_NX
+	CP	96
+	JR	C,UMF_USE
+	LD	A,96
+UMF_USE:
+	LD	(PUT_THIS),A
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),0			; sub = 0 BODY_APPEND
+	INC	HL
+	LD	A,(BODY_RST)
+	LD	(HL),A
+	INC	HL
+	XOR	A
+	LD	(BODY_RST),A
+	EX	DE,HL
+	LD	HL,(PUT_PTR)
+	LD	A,(PUT_THIS)
+	LD	C,A
+	LD	B,0
+	LDIR
+	LD	(PUT_PTR),HL
+	LD	A,(PUT_THIS)
+	ADD	A,3
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_EXEC
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	JR	C,UMF_COMM
+	LD	A,(PKT_BUF)
+	OR	A
+	JR	NZ,UMF_COMM
+	LD	A,(PUT_REM)
+	LD	HL,PUT_THIS
+	SUB	(HL)
+	LD	(PUT_REM),A
+	JR	UMF_CK
+UMF_NX:
+	LD	A,(SEC_HIT_EOF)
+	OR	A
+	JR	Z,UMF_RD
+UMF_EOF:
+	LD	DE,MSG_FCB
+	LD	C,16			; BDOS Close File
+	CALL	BDOS
+	OR	A
+	RET
+UMF_404:
+	LD	DE,MSG_MFILE_404
+	CALL	PRINT_Z
+	SCF
+	RET
+UMF_COMM:
+	LD	DE,MSG_COMM_ERR
+	CALL	PRINT_Z
+	LD	DE,MSG_FCB
+	LD	C,16
+	CALL	BDOS
+	SCF
+	RET
+
+ZERO_MSG_FCB_TAIL:
+	LD	HL,MSG_FCB+12
+	LD	B,24
+	XOR	A
+ZMFT_LP:
+	LD	(HL),A
+	INC	HL
+	DJNZ	ZMFT_LP
+	RET
+
+; MSG_SECTOR_LEN: Scans IO_DMA (128B) for text message, stopping at 0x1A or 0
+MSG_SECTOR_LEN:
+	XOR	A
+	LD	(SEC_HIT_EOF),A
+	LD	HL,IO_DMA
+	LD	B,0
+MSL_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,MSL_EOF
+	CP	1AH
+	JR	Z,MSL_EOF
+	INC	HL
+	INC	B
+	LD	A,B
+	CP	128
+	JR	C,MSL_LP
+	RET
+MSL_EOF:
+	LD	A,1
+	LD	(SEC_HIT_EOF),A
+	RET
+
 DO_GIT_EXEC:
 	LD	HL,PKT_BUF
 	LD	A,(SESS_ID)
@@ -1499,7 +1768,15 @@ DO_GIT_EXEC:
 	INC	HL
 	LD	(HL),1			; sub = 1 RUN_CMD
 	INC	HL
-	LD	(HL),FLAG_CCP_UPPER
+	LD	C,FLAG_CCP_UPPER
+	LD	A,(HAS_MSG_FILE)
+	OR	A
+	JR	Z,DGE_FLG
+	LD	A,C
+	OR	FLAG_USE_BODY
+	LD	C,A
+DGE_FLG:
+	LD	(HL),C
 	INC	HL
 	PUSH	HL
 	INC	HL
@@ -1974,10 +2251,13 @@ DO_RPC:
 	RET
 
 SEND_EXT_PKT:
+	LD	A,2
+	LD	(RETRY_CNT),A
+SEP_TRY:
 	LD	A,CPN_ENQ
 	CALL	SER_WRITE_BYTE
 	CALL	SER_WAIT_ACK
-	RET	C
+	JR	C,SEP_RETRY
 
 	LD	C,0
 	LD	A,CPN_SOH
@@ -1997,7 +2277,7 @@ SEND_EXT_PKT:
 	NEG
 	CALL	SER_WRITE_BYTE
 	CALL	SER_WAIT_ACK
-	RET	C
+	JR	C,SEP_RETRY
 
 	LD	C,0
 	LD	A,CPN_STX
@@ -2024,16 +2304,24 @@ SEP_DAT:
 	LD	A,CPN_EOT
 	CALL	SER_WRITE_BYTE
 	CALL	SER_WAIT_ACK
+	RET	NC
+SEP_RETRY:
+	CALL	SERIAL_DRAIN_RX
+	LD	A,(RETRY_CNT)
+	DEC	A
+	LD	(RETRY_CNT),A
+	JP	NZ,SEP_TRY
+	SCF
 	RET
 
 RECV_EXT_PKT:
+	LD	A,3
+	LD	(RETRY_CNT),A
 REP_WAIT_ENQ:
 	CALL	SER_READ_BYTE
 	RET	C
-	CP	0FFH
-	JR	Z,REP_WAIT_ENQ
 	CP	CPN_ENQ
-	JR	NZ,REP_ERR
+	JR	NZ,REP_WAIT_ENQ
 	LD	A,CPN_ACK
 	CALL	SER_WRITE_BYTE
 
@@ -2101,8 +2389,13 @@ REP_DAT:
 	OR	A
 	RET
 REP_NAK:
+	CALL	SERIAL_DRAIN_RX
 	LD	A,CPN_NAK
 	CALL	SER_WRITE_BYTE
+	LD	A,(RETRY_CNT)
+	DEC	A
+	LD	(RETRY_CNT),A
+	JP	NZ,REP_WAIT_ENQ
 REP_ERR:
 	SCF
 	RET
@@ -2137,18 +2430,13 @@ SER_READ_CKS:
 	RET
 
 SER_WAIT_ACK:
-	LD	B,4
-SWA_LP:
-	PUSH	BC
+	; Skip unlimited idle-high 0xFF glitches coupled onto SC131 ASCI1 RX
 	CALL	SER_READ_BYTE
-	POP	BC
 	RET	C
+	CP	0FFH
+	JR	Z,SER_WAIT_ACK
 	CP	CPN_ACK
 	JR	Z,SWA_OK
-	CP	0FFH
-	JR	NZ,SWA_FAIL
-	DJNZ	SWA_LP
-SWA_FAIL:
 	SCF
 	RET
 SWA_OK:
@@ -2198,9 +2486,13 @@ SRB_POLL:
 	LD	B,A
 	LD	A,L
 	SUB	B
+	JR	Z,SRB_NT
 	LD	HL,TMO_TICKS
 	CP	(HL)
 	JR	NC,SRB_TPOP
+	POP	DE
+	LD	DE,0FFFFH		; Timer advancing: rely on 50Hz ticks
+	JR	SRB_DEC
 SRB_NT:
 	POP	DE
 SRB_DEC:
@@ -2258,12 +2550,19 @@ CFG_TIMEOUT_S:	DB	4
 KW_INIT:	DB	"INIT",0
 KW_SYNC:	DB	"SYNC",0
 KW_ADD:		DB	"ADD",0
+KW_COMMIT:	DB	"COMMIT",0
+KW_TAG:		DB	"TAG",0
+KW_DASH_F:	DB	"-F",0
 KW_ACTIVE:	DB	"ACTIVE=",0
 
 MSG_USAGE:	DB	"CP/NET-GIT v1.0 - Usage:",0DH,0AH
 		DB	"  GIT [@TAG] <cmd> [args]",0DH,0AH
+		DB	"  GIT COMMIT -F <FILE>",0DH,0AH
 		DB	"  GIT INIT <TAG> [REPO]",0DH,0AH
 		DB	"  GIT SYNC",0DH,0AH,0
+MSG_NO_MFILE:	DB	"Error: Missing or invalid filename after -F."
+		DB	0DH,0AH,0
+MSG_MFILE_404:	DB	"Error: Message file not found.",0DH,0AH,0
 MSG_NO_HOST:	DB	"Error: CP/NET-GIT host unreachable or disabled."
 		DB	0DH,0AH,0
 MSG_NO_TAG:	DB	"Error: No active repo. Run GIT INIT <TAG> [REPO]."
@@ -2309,12 +2608,16 @@ PASS_BUF:	DS	28,0
 RPC_FNC:	DB	0
 RPC_LEN:	DB	0
 RX_LEN:		DB	0
+RETRY_CNT:	DB	0
 TMO_TICKS:	DB	0
 TMO_START:	DB	0
 PKT_BUF:	DS	132,0
 
 EXEC_RC:	DB	0
 EXEC_FLAGS:	DB	0
+HAS_MSG_FILE:	DB	0
+BODY_RST:	DB	0
+OPT_START:	DW	0
 OUT_OFF:	DW	0
 META_WHICH:	DB	0
 META_OFF:	DW	0
@@ -2345,6 +2648,7 @@ RB_REM:		DW	0
 
 WORK_FCB:	DS	36,0
 REN_FCB:	DS	36,0
+MSG_FCB:	DS	36,0
 IO_DMA:		DS	128,0
 TMP_DMA:	DS	128,0
 FILE_LIST:	DS	MAX_FILES * 11,0

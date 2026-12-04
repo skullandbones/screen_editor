@@ -302,6 +302,9 @@ GIT.COM runs directly from the CP/M CCP prompt without loading SE.COM.
     GIT STATUS
     GIT ADD MAIN.ASM
     GIT COMMIT -M "INITIAL COMMIT"
+    GIT COMMIT -F MSG.TXT       Upload CP/M text file (e.g. from SE.COM) as
+                                multi-line mixed-case commit message
+    GIT -F MSG.TXT COMMIT       Alternate flag placement (also works with TAG)
     GIT LOG -N 5
     GIT DIFF
     GIT CHECKOUT MASTER
