@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (69 Bugs Resolved;
+- **Status**: Active / 0 Open (70 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.67 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.68 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -1414,6 +1414,28 @@ have been resolved and archived.
       authenticated `shell_user`) only when `git config --get` reports them
       unset, invoked during `_handle_init_repo()` and prior to identity-gated
       commands (`commit`, `merge`, `tag`, `stash`, `revert`, `cherry-pick`).
+
+  - [x] **Bug 2.1.68: `CP/NET-GIT` Uppercased Nested Subcommands (`GIT STASH
+    LIST/POP`, `GIT REMOTE ADD/REMOVE`, `GIT REFLOG SHOW`) Fail Under CP/M CCP
+    [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `GIT.COM` + CP/NET-GIT host bridge (`tests/hil/cpnet_git.py`).
+    - *Reference*: `tests/hil/cpnet_git.py` (`_validate_git_args`,
+      `_resolve_ccp_refs`), `tests/test_cpnet_git_proto.py` Step 12.
+    - *Symptom*: Captured during the 4-hour physical RC2014 `GIT.COM` HIL soak:
+      running `GIT STASH LIST` failed with `fatal: subcommand wasn't specified;
+      'push' can't be assumed due to unexpected token 'LIST'`, and all nested
+      Git subcommands (`stash pop/show/drop/apply`, `remote add/remove/rename`,
+      `reflog show`, `bisect start/good/bad/reset`, `worktree`, `notes`,
+      `submodule`) failed identically under CP/M 2.2 CCP uppercasing.
+    - *Root Cause*: `_validate_git_args(ccp_upper=True)` lowercased only
+      `tokens[0]` and `-flags`, leaving nested Git subcommand tokens (`LIST`,
+      `POP`, `ADD`, `REMOVE`, `SHOW`) and `STASH@{N}` specifiers uppercase.
+    - *Resolution*: Added nested subcommand normalization in
+      `_validate_git_args(ccp_upper=True)` for `stash`, `remote`, `bisect`,
+      `reflog`, `notes`, `worktree`, and `submodule`, plus `STASH@{...}` prefix
+      and `remote add/rename` name normalization in `_resolve_ccp_refs()`.
+      Guarded by Step 12 in `tests/test_cpnet_git_proto.py`.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
