@@ -1384,7 +1384,8 @@ CNL_SET:
 	RET
 
 CON_ROW_PTR:
-	; Input: A = row (0..7) -> HL = CON_BUF + A * 76
+	; Input: A = row (0..7) -> HL = CON_BUF + A * 76 (preserves DE)
+	PUSH	DE
 	LD	L,A
 	LD	H,0
 	ADD	HL,HL			; *2
@@ -1406,6 +1407,7 @@ CON_ROW_PTR:
 	ADD	HL,DE			; *76
 	LD	DE,CON_BUF
 	ADD	HL,DE
+	POP	DE
 	RET
 
 VM_DO_BDOS:
