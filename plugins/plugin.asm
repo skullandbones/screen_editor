@@ -56,9 +56,14 @@ DO_AUTOLOAD_PLUGINS:
 	RET	C			; If file not found or read error, done
 
 	; Parse lines in PLUGIN_CFG_BUF
+	LD	A,0FFH
+	LD	(DAP_CUR_SLOT),A
 	LD	HL,PLUGIN_CFG_BUF
 	JR	DAP_LINE_LOOP
 
+DAP_SKIP_NEWLINE:
+	LD	A,0FFH
+	LD	(DAP_CUR_SLOT),A
 DAP_SKIP_CHAR:
 	INC	HL
 DAP_LINE_LOOP:
@@ -68,9 +73,9 @@ DAP_LINE_LOOP:
 	CP	1AH
 	RET	Z			; CP/M EOF = end of buffer
 	CP	13			; CR
-	JR	Z,DAP_SKIP_CHAR
+	JR	Z,DAP_SKIP_NEWLINE
 	CP	10			; LF
-	JR	Z,DAP_SKIP_CHAR
+	JR	Z,DAP_SKIP_NEWLINE
 	CP	' '
 	JR	Z,DAP_SKIP_CHAR
 	CP	9			; Tab
@@ -106,17 +111,38 @@ DAP_CS_2:
 	JR	NZ,DAP_NOT_SLOT
 DAP_CS_3:
 	INC	HL
-	; Optional slot digit '0'..'7'
+	; Optional 1- or 2-digit slot index ('0'..'15')
+	LD	B,0FFH
 	LD	A,(HL)
 	CP	'0'
 	JR	C,DAP_CS_EQ
-	CP	'8'
+	CP	'9'+1
 	JR	NC,DAP_CS_EQ
+	SUB	'0'
+	LD	B,A
+	INC	HL
+	LD	A,(HL)
+	CP	'0'
+	JR	C,DAP_CS_EQ
+	CP	'9'+1
+	JR	NC,DAP_CS_EQ
+	SUB	'0'
+	LD	C,A			; C = ones digit
+	LD	A,B			; A = tens digit
+	ADD	A,A			; 2x
+	LD	B,A
+	ADD	A,A			; 4x
+	ADD	A,A			; 8x
+	ADD	A,B			; 10x
+	ADD	A,C			; 10*tens + ones
+	LD	B,A
 	INC	HL
 DAP_CS_EQ:
 	LD	A,(HL)
 	CP	'='
 	JR	NZ,DAP_NOT_SLOT
+	LD	A,B
+	LD	(DAP_CUR_SLOT),A
 	INC	HL			; Skip '='
 	POP	AF			; Discard saved line start
 	JP	DAP_LINE_LOOP
@@ -161,7 +187,8 @@ DAP_NAME_DELIM:
 	LD	B,(HL)			; B = delimiter char
 	XOR	A
 	LD	(HL),A			; Null-terminate filename
-	LD	(DAP_CUR_POLICY),A	; Default policy: 0 = RESIDENT
+	LD	A,1
+	LD	(DAP_CUR_POLICY),A	; Default policy: 1 = DYNAMIC
 	LD	A,B
 	OR	A
 	JR	Z,DAP_LOAD_ENTRY
@@ -182,12 +209,20 @@ DAP_POL_WS_NEXT:
 	INC	HL
 	JR	DAP_POL_SKIP_WS
 DAP_POL_CHK:
+	CP	'R'
+	JR	Z,DAP_POL_RES
+	CP	'r'
+	JR	Z,DAP_POL_RES
 	CP	'D'
 	JR	Z,DAP_POL_DYN
 	CP	'd'
 	JR	NZ,DAP_POL_SKIP_REST
 DAP_POL_DYN:
 	LD	A,1
+	LD	(DAP_CUR_POLICY),A
+	JR	DAP_POL_SKIP_REST
+DAP_POL_RES:
+	XOR	A
 	LD	(DAP_CUR_POLICY),A
 DAP_POL_SKIP_REST:
 	LD	A,(HL)
@@ -208,20 +243,34 @@ DAP_LOAD_ENTRY:
 	OR	A
 	JR	NZ,DAP_REG_DYNAMIC
 	CALL	HOST_LOAD_PLUGIN	; DE = filename (RESIDENT)
-	POP	HL
-	JP	DAP_LINE_LOOP
+	JR	DAP_ENTRY_DONE
 
 DAP_REG_DYNAMIC:
 	CALL	REGISTER_DEFERRED_SLOT	; DE = filename (DYNAMIC)
+DAP_ENTRY_DONE:
+	LD	A,0FFH
+	LD	(DAP_CUR_SLOT),A
 	POP	HL
 	JP	DAP_LINE_LOOP
 
 ;------------------------------------------------------------------------------
-; REGISTER_DEFERRED_SLOT: Register DYNAMIC plugin in first free registry slot
+; REGISTER_DEFERRED_SLOT: Register DYNAMIC plugin in parsed or first free slot
 ; Input: DE = null-terminated 8.3 filename (e.g. "DIFF.PRL")
 ;------------------------------------------------------------------------------
 REGISTER_DEFERRED_SLOT:
 	PUSH	DE
+	LD	A,(DAP_CUR_SLOT)
+	CP	16
+	JR	NC,RDS_SCAN_FREE
+	CALL	GET_SLOT_ENTRY_PTR	; HL = parsed slot entry
+	PUSH	HL
+	LD	DE,22
+	ADD	HL,DE
+	LD	A,(HL)			; SLOT_STATE
+	POP	HL
+	OR	A
+	JR	Z,RDS_GOT_SLOT
+RDS_SCAN_FREE:
 	LD	B,0
 RDS_FIND_FREE:
 	LD	A,B
@@ -235,7 +284,7 @@ RDS_FIND_FREE:
 	JR	Z,RDS_GOT_SLOT
 	INC	B
 	LD	A,B
-	CP	8
+	CP	16
 	JR	C,RDS_FIND_FREE
 	POP	DE			; Registry full
 	RET
@@ -316,26 +365,16 @@ RDS_SET_META:
 	RET
 
 DO_SAVE_PLUGIN_CFG:
-	; Clear local PLUGIN_CFG_BUF (256 bytes) with 1AH (EOF)
+	; Clear local PLUGIN_CFG_BUF (512 bytes) with 1AH (EOF)
 	LD	HL,PLUGIN_CFG_BUF
 	LD	(HL),1AH
 	LD	DE,PLUGIN_CFG_BUF+1
-	LD	BC,255
+	LD	BC,511
 	LDIR
 	LD	DE,PLUGIN_CFG_BUF	; DE = destination write pointer
 
-	; Get pointer to PLUGIN_REGISTRY (HOST_API + 44)
-	LD	HL,(HOST_API_PTR)
-	LD	BC,44
-	ADD	HL,BC
-	LD	A,(HL)
-	INC	HL
-	LD	H,(HL)
-	LD	L,A			; HL = PLUGIN_REGISTRY
-	LD	(PLUG_REG_PTR),HL
-
-	; Loop over slots 0..7
-	LD	B,0			; B = slot 0..7
+	; Loop over slots 0..15
+	LD	B,0			; B = slot 0..15
 DSP_SLOT_LOOP:
 	PUSH	BC
 
@@ -353,28 +392,20 @@ DSP_SLOT_LOOP:
 	LD	(DE),A
 	INC	DE
 
-	; Write slot digit '0'..'7'
+	; Write decimal slot index ('0'..'15')
 	LD	A,B
-	ADD	A,'0'
-	LD	(DE),A
-	INC	DE
+	CALL	EMIT_DEC_BYTE_DE
 
 	; Write '='
 	LD	A,'='
 	LD	(DE),A
 	INC	DE
 
-	; Calculate slot ptr: PLUG_REG_PTR + B * 32
-	LD	HL,(PLUG_REG_PTR)
+	; Calculate slot ptr: HOST_REGISTRY_PTR + B * 32 (16-bit safe)
+	PUSH	DE
 	LD	A,B
-	ADD	A,A			; * 2
-	ADD	A,A			; * 4
-	ADD	A,A			; * 8
-	ADD	A,A			; * 16
-	ADD	A,A			; * 32
-	LD	C,A
-	LD	B,0
-	ADD	HL,BC			; HL = slot entry ptr
+	CALL	GET_SLOT_ENTRY_PTR	; HL = slot entry ptr
+	POP	DE
 
 	; Check if slot is loaded: offset 22 (SLOT_STATE != 0)
 	PUSH	HL
@@ -471,7 +502,7 @@ DSP_NEXT_SLOT:
 	POP	BC
 	INC	B
 	LD	A,B
-	CP	8
+	CP	16
 	JP	NZ,DSP_SLOT_LOOP
 
 	; Call HOST_SAVE_PLUGIN_CFG with DE = PLUGIN_CFG_BUF
@@ -496,12 +527,13 @@ DO_PLUGIN_MANAGER:
 	JP	PKL_DO_CTRL_P
 
 DPM_CHECK_SLOT:
-	; Preserve SELECTED_SLOT if valid (< 8) across internal action returns
+	; Preserve SELECTED_SLOT if valid (< 16) across internal action returns
 	LD	A,(SELECTED_SLOT)
-	CP	8
+	CP	16
 	JR	C,DPM_SLOT_OK
 	XOR	A
 	LD	(SELECTED_SLOT),A
+	LD	(PLUG_SCROLL_TOP),A
 DPM_SLOT_OK:
 
 DO_PLUG_REDRAW:
@@ -566,10 +598,10 @@ PKL_NOT_LOWER:
 	CP	'S'
 	JP	Z,PKL_DO_S
 
-	; Slot action: '0'..'7'
+	; Slot action: '0'..'9'
 	CP	'0'
 	JR	C,PLUG_KEY_LOOP
-	CP	'8'
+	CP	'9'+1
 	JR	NC,PLUG_KEY_LOOP
 	SUB	'0'
 	LD	(SELECTED_SLOT),A
@@ -577,7 +609,7 @@ PKL_NOT_LOWER:
 
 PKL_DO_L:
 	LD	A,(FPSL_LOADED_CNT)
-	CP	8
+	CP	16
 	JR	NZ,PKL_DO_L_OPEN
 	LD	DE,STR_PLUG_FULL_TITLE
 	LD	HL,STR_PLUG_FULL_MSG
@@ -612,24 +644,30 @@ PKL_DO_M:
 	CP	2
 	JR	Z,PKL_M_TO_RES
 
-	; RESIDENT -> DYNAMIC: save stem+type, unload, restamp deferred slot
-	PUSH	HL
+	; RESIDENT -> DYNAMIC: preserve metadata, unload Far bank, stamp DYN
+	LD	A,(SELECTED_SLOT)
+	CALL	CONVERT_SLOT_TO_DYNAMIC
+	JP	DO_PLUG_REDRAW
+
+;------------------------------------------------------------------------------
+; CONVERT_SLOT_TO_DYNAMIC: Convert loaded slot A into deferred DYNAMIC slot
+; Preserves full 32B descriptor (name, size, caps, mode, type) across unload.
+;------------------------------------------------------------------------------
+CONVERT_SLOT_TO_DYNAMIC:
+	PUSH	AF
+	CALL	GET_SLOT_ENTRY_PTR
 	LD	DE,SCRATCH_BUF
-	LD	BC,8
+	LD	BC,32
 	LDIR
-	POP	HL
-	LD	DE,28
-	ADD	HL,DE
-	LD	A,(HL)			; FILE_TYPE ('P' or 'O')
-	LD	(SCRATCH_BUF+8),A
-	LD	A,(SELECTED_SLOT)
+	POP	AF
+	PUSH	AF
 	CALL	HOST_UNLOAD_SLOT
-	LD	A,(SELECTED_SLOT)
+	POP	AF
 	CALL	GET_SLOT_ENTRY_PTR
 	PUSH	HL
 	EX	DE,HL
 	LD	HL,SCRATCH_BUF
-	LD	BC,8
+	LD	BC,32
 	LDIR
 	POP	HL
 	PUSH	HL
@@ -640,16 +678,10 @@ PKL_DO_M:
 	INC	HL
 	LD	(HL),0FFH		; FAR_BANK = 0xFF
 	POP	HL
-	PUSH	HL
-	LD	DE,28
-	ADD	HL,DE
-	LD	A,(SCRATCH_BUF+8)
-	LD	(HL),A			; FILE_TYPE
-	POP	HL
 	LD	DE,31
 	ADD	HL,DE
 	LD	(HL),1			; LOAD_POLICY = DYNAMIC
-	JP	DO_PLUG_REDRAW
+	RET
 
 PKL_M_TO_RES:
 	; DYNAMIC (deferred) -> RESIDENT (loaded): build filename and load
@@ -784,14 +816,14 @@ PKL_S_NOT_ESC:
 PLUG_PREV_SLOT:
 	LD	A,(SELECTED_SLOT)
 	DEC	A
-	AND	07H
+	AND	0FH
 	LD	(SELECTED_SLOT),A
 	JP	DO_PLUG_REDRAW
 
 PLUG_NEXT_SLOT:
 	LD	A,(SELECTED_SLOT)
 	INC	A
-	AND	07H
+	AND	0FH
 	LD	(SELECTED_SLOT),A
 	JP	DO_PLUG_REDRAW
 
@@ -889,27 +921,71 @@ PLUG_NO_CONFIG:
 PKL_EXIT:
 	XOR	A
 	LD	(SELECTED_SLOT),A
+	LD	(PLUG_SCROLL_TOP),A
 	LD	(REOPEN_CTRL_P_IN_MGR),A
 	SCF				; Carry = 1 (Exit / dismissed)
 	RET
 
-PLUG_MENU_LINES		EQU	16
-
 ;------------------------------------------------------------------------------
-; Render Full Plugin Manager Screen
+; Render Full Plugin Manager Screen (Option A: 8-row scroll in 80x24, 16 in 40)
 ;------------------------------------------------------------------------------
 RENDER_PLUGIN_SCREEN:
 	CALL	HOST_HIDE_CURSOR
 	LD	DE,STR_CLEAR_SCREEN
 	CALL	HOST_PRINT_STR
 
-	; Calculate vertical top padding: ((HOST_ROWS - 1) - PLUG_MENU_LINES) / 2
+	; Compute viewport height: 16 rows in 120x40 (>=32 rows), else 8 rows
 	LD	A,(HOST_ROWS)
-	DEC	A			; Text rows available (23 in 80x24, 39 in 120x40)
-	SUB	PLUG_MENU_LINES		; 23 - 16 = 7 (80x24), 39 - 16 = 23 (120x40)
+	CP	32
+	JR	C,RPS_MODE_80X24
+	LD	A,16
+	LD	(PLUG_VIS_ROWS),A
+	LD	A,24			; 8 fixed chrome + 16 slot rows
+	LD	(PLUG_MENU_LINES_CUR),A
+	XOR	A
+	LD	(PLUG_SCROLL_TOP),A
+	JR	RPS_CALC_PAD
+
+RPS_MODE_80X24:
+	LD	A,8
+	LD	(PLUG_VIS_ROWS),A
+	LD	A,16			; 8 fixed chrome + 8 visible rows
+	LD	(PLUG_MENU_LINES_CUR),A
+	; Keep SELECTED_SLOT within [PLUG_SCROLL_TOP, PLUG_SCROLL_TOP + 7]
+	LD	A,(PLUG_SCROLL_TOP)
+	LD	B,A
+	LD	A,(SELECTED_SLOT)
+	CP	B
+	JR	NC,RPS_CHK_BOT
+	LD	(PLUG_SCROLL_TOP),A
+	JR	RPS_CLAMP_TOP
+RPS_CHK_BOT:
+	LD	C,A			; C = SELECTED_SLOT
+	LD	A,B
+	ADD	A,8			; A = PLUG_SCROLL_TOP + 8
+	CP	C
+	JR	Z,RPS_SCROLL_DN
+	JR	NC,RPS_CLAMP_TOP
+RPS_SCROLL_DN:
+	LD	A,C
+	SUB	7
+	LD	(PLUG_SCROLL_TOP),A
+RPS_CLAMP_TOP:
+	LD	A,(PLUG_SCROLL_TOP)
+	CP	9
+	JR	C,RPS_CALC_PAD
+	LD	A,8
+	LD	(PLUG_SCROLL_TOP),A
+
+RPS_CALC_PAD:
+	; Vertical top padding: ((HOST_ROWS - 1) - PLUG_MENU_LINES_CUR) / 2
+	LD	A,(HOST_ROWS)
+	DEC	A
+	LD	HL,PLUG_MENU_LINES_CUR
+	SUB	(HL)
 	JR	Z,PLUG_NO_TOP_PAD
 	JR	C,PLUG_NO_TOP_PAD
-	SRL	A			; 3 in 80x24, 11 in 120x40
+	SRL	A			; 3 in 80x24, 7 in 120x40
 	JR	Z,PLUG_NO_TOP_PAD
 	LD	(PLUG_TOP_PAD_COUNT),A
 	LD	B,A
@@ -946,8 +1022,11 @@ PLUG_CONTENT_START:
 	LD	DE,STR_PLUG_SEP
 	CALL	PRINT_ABOUT_LINE
 
-	; Rows 7..14: Slot Rows 0..7
-	LD	B,0
+	; Slot rows: PLUG_SCROLL_TOP .. PLUG_SCROLL_TOP + PLUG_VIS_ROWS - 1
+	LD	A,(PLUG_SCROLL_TOP)
+	LD	B,A
+	LD	A,(PLUG_VIS_ROWS)
+	LD	C,A
 RPS_ROW_LOOP:
 	PUSH	BC
 	CALL	FORMAT_PLUGIN_SLOT_ROW
@@ -955,23 +1034,23 @@ RPS_ROW_LOOP:
 	CALL	PRINT_ABOUT_LINE
 	POP	BC
 	INC	B
-	LD	A,B
-	CP	8
+	DEC	C
 	JR	NZ,RPS_ROW_LOOP
 
-	; Row 15: Blank line
+	; Blank line before footer
 	CALL	PRINT_TILDE_CRLF
 
-	; Row 16: Centered Footer command summary line
+	; Centered Footer command summary line
 	CALL	FORMAT_PLUGIN_FOOTER
 	CALL	PRINT_ABOUT_LINE
 
-	; Bottom padding: (HOST_ROWS - 1) - PLUG_TOP_PAD_COUNT - PLUG_MENU_LINES
+	; Bottom padding: (HOST_ROWS-1) - PLUG_TOP_PAD_COUNT - PLUG_MENU_LINES
 	LD	A,(HOST_ROWS)
-	DEC	A			; Text rows available
+	DEC	A
 	LD	HL,PLUG_TOP_PAD_COUNT
 	SUB	(HL)
-	SUB	PLUG_MENU_LINES
+	LD	HL,PLUG_MENU_LINES_CUR
+	SUB	(HL)
 	JR	Z,RPS_BOTTOM_DONE
 	JR	C,RPS_BOTTOM_DONE
 	LD	B,A
@@ -1085,7 +1164,7 @@ FPSL_NEXT_SLOT:
 	POP	BC
 	INC	B
 	LD	A,B
-	CP	8
+	CP	16
 	JR	NZ,FPSL_SCAN_LOOP
 
 	LD	A,C
@@ -1111,9 +1190,7 @@ FPSL_HAS_BANK:
 
 FPSL_EMIT_COUNT:
 	LD	A,(FPSL_LOADED_CNT)
-	ADD	A,'0'
-	LD	(DE),A
-	INC	DE
+	CALL	EMIT_DEC_BYTE_DE
 	LD	HL,STR_PLUG_SYS_POST
 	CALL	COPY_STR_Z
 	XOR	A
@@ -1121,7 +1198,7 @@ FPSL_EMIT_COUNT:
 	RET
 
 ;------------------------------------------------------------------------------
-; Format Slot Row B (0..7)
+; Format Slot Row B (0..15)
 ;------------------------------------------------------------------------------
 FORMAT_PLUGIN_SLOT_ROW:
 	LD	A,B
@@ -1141,9 +1218,7 @@ FPSR_NOT_SELECTED:
 	LD	(DE),A
 	INC	DE
 	LD	A,B
-	ADD	A,'0'
-	LD	(DE),A
-	INC	DE
+	CALL	EMIT_2DIG_DE
 	LD	A,']'
 	LD	(DE),A
 	INC	DE
@@ -1324,13 +1399,13 @@ FPSR_PRINT_STAT:
 	RET
 
 ;------------------------------------------------------------------------------
-; Prompt: Load Plugin via Host Open File UI
+; Prompt: Load Plugin via Host Open File UI (defaults newly added slot DYNAMIC)
 ;------------------------------------------------------------------------------
 PROMPT_LOAD_PLUGIN:
 	CALL	HOST_OPEN_PLUGIN_UI
 	RET	C			; Cancelled -> retain selection
 	LD	(SELECTED_SLOT),A	; Highlight newly loaded slot
-	RET
+	JP	CONVERT_SLOT_TO_DYNAMIC
 
 ;------------------------------------------------------------------------------
 ; Modal Pop-up: Confirmation to Unload Selected Slot
@@ -1426,9 +1501,7 @@ FORMAT_UNLOAD_PROMPT:
 	LD	HL,STR_UNLOAD_PROMPT_PRE
 	CALL	COPY_STR_Z
 	LD	A,(SELECTED_SLOT)
-	ADD	A,'0'
-	LD	(DE),A
-	INC	DE
+	CALL	EMIT_2DIG_DE
 	LD	HL,STR_UNLOAD_PROMPT_POST
 	CALL	COPY_STR_Z
 	XOR	A
@@ -1531,7 +1604,7 @@ DCPP_RECORD_SLOT:
 DCPP_NEXT_SLOT:
 	INC	B
 	LD	A,B
-	CP	8
+	CP	16
 	JR	C,DCPP_SCAN_LOOP
 
 	; Calculate layout coordinates
@@ -1542,8 +1615,14 @@ DCPP_NEXT_SLOT:
 	INC	A
 	LD	(POPUP_COL),A
 
-	; 2. Total Lines: (MATCH_COUNT == 0) ? 6 : 6 + MATCH_COUNT
+	; 2. Visible rows capped at 8 (scrollable when > 8 matches)
 	LD	A,(POPUP_MATCH_COUNT)
+	CP	8
+	JR	C,DCPP_VIS_OK
+	LD	A,8
+DCPP_VIS_OK:
+	LD	(POPUP_VIS_ROWS),A
+	; Total Lines: (VIS == 0) ? 6 : 6 + VIS
 	OR	A
 	JR	NZ,DCPP_HAS_LINES
 	LD	A,6
@@ -1562,6 +1641,7 @@ DCPP_CALC_ROW:
 
 	XOR	A
 	LD	(POPUP_SELECTED_INDEX),A
+	LD	(POPUP_SCROLL_TOP),A
 
 DCPP_DRAW_BOX:
 	; Render Modal Box
@@ -1606,7 +1686,33 @@ CPK_NM_NOT_ESC:
 	JP	CPKL_DISMISS
 
 DCPP_RENDER_ITEMS:
-	LD	C,0			; Match index 0..MATCH_COUNT-1
+	; Keep POPUP_SELECTED_INDEX inside [POPUP_SCROLL_TOP, +POPUP_VIS_ROWS)
+	LD	A,(POPUP_SCROLL_TOP)
+	LD	B,A
+	LD	A,(POPUP_SELECTED_INDEX)
+	CP	B
+	JR	NC,DRI_CHK_BOT
+	LD	(POPUP_SCROLL_TOP),A
+	JR	DRI_START
+DRI_CHK_BOT:
+	LD	C,A			; C = POPUP_SELECTED_INDEX
+	LD	A,(POPUP_VIS_ROWS)
+	ADD	A,B			; A = POPUP_SCROLL_TOP + POPUP_VIS_ROWS
+	CP	C
+	JR	Z,DRI_ADJ_DN
+	JR	NC,DRI_START
+DRI_ADJ_DN:
+	LD	A,(POPUP_VIS_ROWS)
+	DEC	A
+	LD	B,A
+	LD	A,C
+	SUB	B
+	LD	(POPUP_SCROLL_TOP),A
+DRI_START:
+	LD	A,(POPUP_SCROLL_TOP)
+	LD	C,A			; C = match index
+	LD	A,(POPUP_VIS_ROWS)
+	LD	B,A			; B = remaining visible rows
 DCPP_ITEM_LOOP:
 	LD	E,C
 	LD	D,0
@@ -1617,9 +1723,7 @@ DCPP_ITEM_LOOP:
 	CALL	RENDER_POPUP_ITEM_LINE
 	POP	BC
 	INC	C
-	LD	A,(POPUP_MATCH_COUNT)
-	CP	C
-	JR	NZ,DCPP_ITEM_LOOP
+	DJNZ	DCPP_ITEM_LOOP
 
 	; Separator after items
 	CALL	POPUP_LOCATE_NEXT
@@ -1661,10 +1765,10 @@ CPKL_NOT_LOWER:
 	CP	'U'			; Action: Unload
 	JP	Z,CPK_DO_UNLOAD
 
-	; Digit '0'..'7' selection
+	; Digit '0'..'9' selection
 	CP	'0'
 	JR	C,CPK_KEY_LOOP
-	CP	'8'
+	CP	'9'+1
 	JR	NC,CPK_KEY_LOOP
 
 	SUB	'0'
@@ -2013,11 +2117,9 @@ RPIL_NOT_SEL:
 	LD	(DE),A
 	INC	DE
 
-	; 2. Write slot digit
+	; 2. Write 2-digit slot number (00..15)
 	LD	A,(POPUP_SLOT_SAVED)
-	ADD	A,'0'
-	LD	(DE),A
-	INC	DE
+	CALL	EMIT_2DIG_DE
 
 	; 3. Write "] "
 	LD	A,']'
@@ -2027,10 +2129,10 @@ RPIL_NOT_SEL:
 	LD	(DE),A
 	INC	DE
 
-	; 4. Copy Plugin Name (12 characters, padded with spaces)
+	; 4. Copy Plugin Name (11 characters, padded with spaces)
 	POP	HL
 	PUSH	HL
-	LD	B,12
+	LD	B,11
 RPIL_NAME_LOOP:
 	LD	A,(HL)
 	OR	A
@@ -2372,10 +2474,10 @@ INIT_ERR:
 	SCF				; Carry = 1
 	RET
 
-; Get pointer to slot entry A (0..7) in PLUGIN_REGISTRY
+; Get pointer to slot entry A (0..15) in PLUGIN_REGISTRY
 ; Returns HL = pointer to 32-byte slot record
 GET_SLOT_ENTRY_PTR:
-	AND	07H
+	AND	0FH
 	LD	L,A
 	LD	H,0
 	ADD	HL,HL			; *2
@@ -2385,6 +2487,51 @@ GET_SLOT_ENTRY_PTR:
 	ADD	HL,HL			; *32
 	LD	DE,(HOST_REGISTRY_PTR)
 	ADD	HL,DE
+	RET
+
+; Emit unsigned byte A (0..99) in decimal to (DE), advancing DE
+EMIT_DEC_BYTE_DE:
+	CP	10
+	JR	C,EDB_ONES
+	PUSH	BC
+	LD	B,'0'
+EDB_TENS:
+	SUB	10
+	INC	B
+	CP	10
+	JR	NC,EDB_TENS
+	EX	AF,AF'
+	LD	A,B
+	LD	(DE),A
+	INC	DE
+	EX	AF,AF'
+	POP	BC
+EDB_ONES:
+	ADD	A,'0'
+	LD	(DE),A
+	INC	DE
+	RET
+
+; Emit 2-digit zero-padded decimal byte A (00..99) to (DE), advancing DE
+EMIT_2DIG_DE:
+	PUSH	BC
+	LD	B,'0'
+E2D_TENS:
+	CP	10
+	JR	C,E2D_OUT
+	SUB	10
+	INC	B
+	JR	E2D_TENS
+E2D_OUT:
+	EX	AF,AF'
+	LD	A,B
+	LD	(DE),A
+	INC	DE
+	EX	AF,AF'
+	ADD	A,'0'
+	LD	(DE),A
+	INC	DE
+	POP	BC
 	RET
 
 ; PRINT_ABOUT_LINE: Print '~', center the string at DE horizontally, then CRLF
@@ -2757,12 +2904,12 @@ STR_PLUG_SYS_PRE:	DB	"Far RAM: [", 0
 STR_PLUG_SYS_DYN:	DB	"Dynamic On-Demand]    ", 0
 STR_PLUG_SYS_BNK:	DB	"Bank ", 0
 STR_PLUG_SYS_MID:	DB	"h (32KB)]    Loaded: [", 0
-STR_PLUG_SYS_POST:	DB	"/8]    TPA Slot: [4KB Overlaid]", 0
+STR_PLUG_SYS_POST:	DB	"/16]   TPA Slot: [4KB Overlaid]", 0
 STR_PLUG_HDR:
-	DB	"Slot Plugin Name      Type   Size    Exec Mode  "
+	DB	"Slot  Plugin Name      Type   Size    Exec Mode  "
 	DB	"Capabilities    Status    ", 0
 STR_PLUG_SEP:
-	DB	"----+----------------+------+-------+----------+"
+	DB	"-----+----------------+------+-------+----------+"
 	DB	"---------------+----------", 0
 
 STR_PLUG_CMDS_PRE:	DB	"[Up]   [Down]=Select  ", 0
@@ -2797,7 +2944,7 @@ STR_SAVE_CFG_KEY:	DB	"|           Press any key to continue            |", 0
 STR_UNLOAD_TITLE:	DB	"|                 Unload Plugin                  |", 0
 STR_UNLOAD_DESC:	DB	"|      Unloading plugin frees Far RAM slot       |", 0
 STR_UNLOAD_PROMPT_PRE:	DB	"|                 Unload Slot ", 0
-STR_UNLOAD_PROMPT_POST:	DB	"?                 |", 0
+STR_UNLOAD_PROMPT_POST:	DB	"?                |", 0
 STR_UNLOAD_KEYS:	DB	"|        [Y]es      [N]o      [ESC]=Cancel       |", 0
 
 STR_PLUG_EMPTY_ROW:
@@ -2816,8 +2963,8 @@ STR_CAP_MODAL_FAR:	DB	"Modal, Far     ", 0
 STR_CAP_MUTATE_TPA:	DB	"Mutate, TPA    ", 0
 STR_CAP_DEFAULT:	DB	"Standard       ", 0
 STR_PLUG_STAT_RESIDENT:	DB	"[RESIDENT]", 0
-STR_PLUG_STAT_DYN:	DB	"[DYN]     ", 0
-STR_DESC_DYNAMIC:	DB	"[DYN] Load on Demand         ", 0
+STR_PLUG_STAT_DYN:	DB	"[DYNAMIC] ", 0
+STR_DESC_DYNAMIC:	DB	"[DYNAMIC] Load on Demand     ", 0
 STR_CFG_POL_RES:	DB	",RESIDENT", 0
 STR_CFG_POL_DYN:	DB	",DYNAMIC", 0
 AUTOLOAD_DONE:		DB	0
@@ -2842,14 +2989,20 @@ FMT_LEAD_ZERO		EQU	BSS_START + 12
 POPUP_SLOT_SAVED	EQU	BSS_START + 13
 FPSL_BANK_FOUND		EQU	BSS_START + 14
 FPSL_LOADED_CNT		EQU	BSS_START + 15
-POPUP_MATCH_SLOTS	EQU	BSS_START + 16	; 8 bytes
-VEC_LOCATE_RC		EQU	BSS_START + 24	; 2 bytes: LOCATE_RC vector
-POPUP_TOP_ROW		EQU	BSS_START + 26	; 1 byte: Top row for redraw
-POPUP_SELECTED_INDEX	EQU	BSS_START + 27	; 1 byte: Selected item index
-SCRATCH_BUF		EQU	BSS_START + 28	; 128 bytes scratch buffer
+POPUP_MATCH_SLOTS	EQU	BSS_START + 16	; 16 bytes
+VEC_LOCATE_RC		EQU	BSS_START + 32	; 2 bytes: LOCATE_RC vector
+POPUP_TOP_ROW		EQU	BSS_START + 34	; 1 byte: Top row for redraw
+POPUP_SELECTED_INDEX	EQU	BSS_START + 35	; 1 byte: Selected item index
+PLUG_SCROLL_TOP		EQU	BSS_START + 36	; 1 byte: Top visible slot
+PLUG_VIS_ROWS		EQU	BSS_START + 37	; 1 byte: Visible slot rows
+PLUG_MENU_LINES_CUR	EQU	BSS_START + 38	; 1 byte: Content block lines
+POPUP_SCROLL_TOP	EQU	BSS_START + 39	; 1 byte: Ctrl+P top index
+POPUP_VIS_ROWS		EQU	BSS_START + 40	; 1 byte: Ctrl+P visible rows
+SCRATCH_BUF		EQU	BSS_START + 41	; 128 bytes scratch buffer
 PLUG_REG_PTR		EQU	SCRATCH_BUF + 128 ; 2 bytes: pointer to registry
 DAP_CUR_POLICY		EQU	PLUG_REG_PTR + 2 ; 1 byte: parsed policy flag
-PLUGIN_CFG_BUF		EQU	DAP_CUR_POLICY + 1 ; 256 bytes: cfg I/O buffer
-CFG_BUF_SENTINEL	EQU	PLUGIN_CFG_BUF + 256 ; 1 byte: null sentinel
+DAP_CUR_SLOT		EQU	DAP_CUR_POLICY + 1 ; 1 byte: parsed slot index
+PLUGIN_CFG_BUF		EQU	DAP_CUR_SLOT + 1 ; 512 bytes: cfg I/O buffer
+CFG_BUF_SENTINEL	EQU	PLUGIN_CFG_BUF + 512 ; 1 byte: null sentinel
 BSS_END			EQU	CFG_BUF_SENTINEL + 1
 BSS_SIZE		EQU	BSS_END - BSS_START
