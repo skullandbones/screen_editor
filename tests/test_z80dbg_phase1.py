@@ -536,13 +536,15 @@ def run_test():
                     or b"PC:0104" not in plain2
                     or b"<0102" not in plain2
                     or b">0104" not in plain2
-                    or b"Ran: ADD" not in plain2):
-                print(f"[-] Step 5: Step progression or last-instruction "
-                      f"flow mismatch. Buffer: {repr(plain2[-500:])}",
+                    or b"Ran: ADD" not in plain2
+                    or b"\x1b[7mH:+\x1b[0m" not in out2):
+                print(f"[-] Step 5: Step progression, last-instruction, or "
+                      f"flag highlight mismatch. Buffer: {repr(out2[-500:])}",
                       flush=True)
                 return False
             print("[+] Step 5: [S] Step advanced PC to 0104 (Ins:2), showing "
-                  "<0102 ADD A,28H above >0104 DAA.", flush=True)
+                  "<0102 ADD A,28H above >0104 DAA and inverse H:+ flag.",
+                  flush=True)
 
             print("[*] Step 6: Testing [R]un (full-screen Console), Ctrl+] "
                   "toggle to Debug View, and auto-reload on [R]un...",

@@ -70,8 +70,8 @@ an **OPEN TARGET .COM** modal prompts for `[D[U]:]FILE[.COM] [args]`
 
 | Key | Command | Description |
 |---|---|---|
-| `S` | **Step Into** | Execute 1 instruction (`<` shows last run above `>PC`) |
-| `N` | **Step Over** | Step over `CALL`, `RST`, `DJNZ`, `LDIR`/`CPIR` |
+| `S` | **Step Into** | Execute 1 op (atomic CISC; highlights regs/flags) |
+| `N` | **Step Over** | Step over `CALL`, `RST`, `DJNZ` |
 | `U` | **Step Out** | Run until `RET`/`RETI`/`RETN` (`SP > start_sp`) |
 | `R`/`G` | **Run / Go** | Run (auto-reloads if exited; `^]`/`ESC`/`^C` stops) |
 | `C`/`^]` | **Console** | Toggle full-screen Console <-> Debug View |

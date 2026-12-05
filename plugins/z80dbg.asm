@@ -286,18 +286,6 @@ ZD_DO_NEXT:
 	JR	Z,ZDN_OVER
 	CP	0C7H			; RST p
 	JR	Z,ZDN_OVER
-	LD	A,B
-	CP	0EDH
-	JR	NZ,ZDN_SINGLE
-	LD	A,(DIS_BYTES+1)
-	CP	0B0H			; LDIR
-	JR	Z,ZDN_OVER
-	CP	0B1H			; CPIR
-	JR	Z,ZDN_OVER
-	CP	0B8H			; LDDR
-	JR	Z,ZDN_OVER
-	CP	0B9H			; CPDR
-	JR	Z,ZDN_OVER
 ZDN_SINGLE:
 	CALL	VCPU_EXEC_ONE
 	LD	A,(WP_HIT_FLAG)
@@ -3288,14 +3276,13 @@ EDL_BC:
 	OR	A
 	JR	Z,EDL_F
 	SET	2,B			; P/V = 1 while BC != 0
-	; Repeat if LDIR/LDDR (bit 4 set)
+	; LDIR/LDDR (bit 4 set): execute atomically until BC == 0
 	LD	A,(CUR_OP)
 	BIT	4,A
 	JR	Z,EDL_F
-	LD	HL,(V_PC)
-	DEC	HL
-	DEC	HL
-	LD	(V_PC),HL
+	LD	A,B
+	LD	(V_AF),A
+	JP	ED_LDX
 EDL_F:
 	LD	A,B
 	LD	(V_AF),A
@@ -3335,16 +3322,15 @@ EDC_BC:
 	OR	L
 	JR	Z,EDC_F
 	SET	2,D			; P/V = 1 while BC != 0
-	; Repeat if CPIR/CPDR (bit 4 set) and Z == 0
+	; CPIR/CPDR (bit 4 set): execute atomically until Z == 1 or BC == 0
 	LD	A,(CUR_OP)
 	BIT	4,A
 	JR	Z,EDC_F
 	BIT	6,D			; Z flag
 	JR	NZ,EDC_F
-	LD	HL,(V_PC)
-	DEC	HL
-	DEC	HL
-	LD	(V_PC),HL
+	LD	A,D
+	LD	(V_AF),A
+	JP	ED_CPX
 EDC_F:
 	LD	A,D
 	LD	(V_AF),A
@@ -7167,7 +7153,71 @@ HIGHLIGHT_CHANGED_REGS:
 	LD	DE,(PREV_AF+14)
 	LD	B,7
 	LD	C,11
-	JP	HCR_ONE
+	CALL	HCR_ONE
+
+	; Highlight individual changed flag bits on Row 8:
+	;   [S:+ Z:- H:- P:+ N:- C:+]
+HIGHLIGHT_CHANGED_FLAGS:
+	LD	A,(V_AF)		; Current F
+	LD	B,A
+	LD	A,(PREV_AF)		; Previous F
+	XOR	B			; A = changed bitmask
+	RET	Z
+	LD	C,A			; B = cur F, C = changed bitmask
+	LD	HL,TBL_FLG_HL
+	LD	E,6
+HCF_LP:
+	LD	A,(HL)			; bit mask
+	INC	HL
+	LD	D,A			; D = bit mask
+	AND	C
+	JR	Z,HCF_SK
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	A,(REG_COL_BASE)
+	ADD	A,(HL)			; L = REG_COL_BASE + col_offset
+	INC	HL
+	LD	C,(HL)			; C = flag letter
+	LD	L,A
+	LD	H,8			; Row 8 = Flags row
+	CALL	HOST_LOCATE_RC
+	CALL	UI_INV_ON
+	LD	A,C
+	CALL	HOST_PUTC
+	LD	A,':'
+	CALL	HOST_PUTC
+	POP	HL
+	POP	DE
+	POP	BC
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	A,B			; Current F
+	AND	D			; Test current bit value
+	LD	A,'-'
+	JR	Z,HCF_SG
+	LD	A,'+'
+HCF_SG:
+	CALL	HOST_PUTC
+	CALL	UI_INV_OFF
+	POP	HL
+	POP	DE
+	POP	BC
+HCF_SK:
+	INC	HL
+	INC	HL
+	DEC	E
+	JR	NZ,HCF_LP
+	RET
+
+TBL_FLG_HL:
+	DB	80H,1,'S'
+	DB	40H,5,'Z'
+	DB	10H,9,'H'
+	DB	04H,13,'P'
+	DB	02H,17,'N'
+	DB	01H,21,'C'
 
 HCR_ONE:
 	; Input: HL = cur val, DE = prev val, B = row, C = col_offset

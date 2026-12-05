@@ -427,6 +427,37 @@ def run_test():
                       f"Buffer: {repr(strip_ansi(out)[-400:])}", flush=True)
                 return False
 
+            # Verify atomic CISC LDIR in HELPER: break, step to LDIR, 1 step
+            os.write(master, b"b")
+            read_until(master, b"TOGGLE BREAKPOINT", timeout=10.0)
+            drain_pty(master, idle_s=0.2, max_s=0.8)
+            os.write(master, b"HELPER\r")
+            read_until(master, b"BPs:1", timeout=12.0)
+            drain_pty(master, idle_s=0.3, max_s=1.0)
+            os.write(master, b"r")
+            read_until(master, b"Breakpoint hit at", timeout=15.0)
+            drain_pty(master, idle_s=0.3, max_s=1.0)
+            for _ in range(6):
+                os.write(master, b"s")
+                read_until(master, b"Ran:", timeout=10.0)
+                drain_pty(master, idle_s=0.2, max_s=0.8)
+            os.write(master, b"s")
+            out_ldir = read_until(master, b"Ran: LDIR", timeout=12.0)
+            out_ldir += drain_pty(master, idle_s=0.35, max_s=1.0)
+            plain_ld = strip_ansi(out_ldir)
+            if (b"Ran: LDIR" not in plain_ld
+                    or b"BC:0000" not in plain_ld
+                    or b"BC:0001" in plain_ld):
+                print(f"[-] Step 6: Atomic LDIR single-step failed. "
+                      f"Buffer: {repr(plain_ld[-500:])}", flush=True)
+                return False
+            os.write(master, b"b")
+            read_until(master, b"TOGGLE BREAKPOINT", timeout=10.0)
+            drain_pty(master, idle_s=0.2, max_s=0.8)
+            os.write(master, b"-\r")
+            read_until(master, b"BPs:0", timeout=10.0)
+            drain_pty(master, idle_s=0.3, max_s=1.0)
+
             os.write(master, b"r")
             out = read_until(master, b"[EXITED: Ctrl+] Debug]", timeout=15.0)
             out += drain_pty(master, idle_s=0.4, max_s=1.5)

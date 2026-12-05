@@ -29,8 +29,8 @@ Add Z80DBG.PRL as a DYNAMIC slot in PLUGIN.CFG:
 
 4. DEBUGGER COMMANDS
 --------------------
-  [S]      Step Into (1 inst; '<' shows last run above '>PC' + reg diff)
-  [N]      Step Over (CALL, RST, DJNZ, LDIR/CPIR/LDDR/CPDR)
+  [S]      Step Into (atomic CISC; '<' last op, inverse reg/flag diffs)
+  [N]      Step Over (CALL, RST, DJNZ)
   [U]      Step Out (run until RET/RETI/RETN pops caller frame)
   [R]/[G]  Run / Go (auto-reloads if exited; Ctrl+]/ESC/Ctrl+C interrupts)
   [C]/^]   Toggle Full-Geometry Console (80x24/120x40) <-> Debug View
