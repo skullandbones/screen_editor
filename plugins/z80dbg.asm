@@ -1574,7 +1574,7 @@ CNL_SET:
 	RET
 
 CON_ROW_PTR:
-	; Input: A = row (0..39) -> HL = CON_BUF + A * 120 (128 - 8)
+	; Input: A = row (0..39) -> HL = CON_BUF + A * 120 (preserves DE)
 	PUSH	DE
 	LD	L,A
 	LD	H,0

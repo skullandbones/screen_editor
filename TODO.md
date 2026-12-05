@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (59 Bugs Resolved;
+- **Status**: Active / 0 Open (63 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.57 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.61 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -1185,6 +1185,93 @@ have been resolved and archived.
       moved `BDOS 15` Open ahead of VM reset with atomic `SAVE_TGT_STATE` /
       `RESTORE_TGT_STATE` rollback on failure. Verified end-to-end on RomWBW
       via `tests/test_z80dbg_target_modal.py` and `tests/test_z80dbg_phase1..4`.
+
+  - [x] **Bug 2.1.58: `COMPARE FILE` Prompt Line Overflows 80 Columns and
+    Scrolls Browser Screen Off-Top in `80x24` Mode [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SE.COM` and `SEC.COM`.
+    - *Reference*: `src/core/plugin_mgr.asm` (`STR_TAB_SELECT_HINT`),
+      `src/core/ui_browser.asm` (`DRAW_TAB_MODE_HINT`),
+      `src/core/ui_browser.c` (`draw_tab_mode_hint`).
+    - *Symptom*: Captured via 2D VT100 framebuffer audit during physical
+      RC2014 HIL soak. Opening `COMPARE FILE` via `DIFF.PRL` in `80x24` mode
+      emitted 81 characters on the prompt row (`~  Enter filename to compare:
+      [J0:                 ]  [TAB]=Select File` plus 10 trailing spaces),
+      triggering VT100 auto-wrap onto Row 21, scrolling Row 1 (`~` top pad)
+      off-screen, and positioning the input cursor on the blank wrapped line
+      below the `[J0:...]` field.
+    - *Root Cause*: `STR_TAB_SELECT_HINT` included 10 trailing RLE spaces
+      (`08AH`) to erase the longer highlight-mode hint on `<Tab>` toggle
+      instead of emitting `ESC[K` (`TERM_CLEAR_EOL`), and `ui_browser.c`
+      retained the same 10 trailing spaces despite already calling
+      `hal_console_clear_eol()`.
+    - *Resolution*: Removed the 10 trailing spaces from `STR_TAB_SELECT_HINT`
+      and `draw_tab_mode_hint()`, reducing `COMPARE FILE` prompt width from 81
+      to 71 columns, and added `JP TERM_CLEAR_EOL` in `DRAW_TAB_MODE_HINT` so
+      toggling back from `[TAB]=Edit Name  [Enter]=OK` erases cleanly.
+
+  - [x] **Bug 2.1.59: Stale 16-Slot `Ctrl+P` Popup Borders Persist Behind
+    Dynamic Modal Plugins (`SECZ80`, `Z80ASM`, `WORDCNT`, `Z80DBG`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SE.COM`, `SEC.COM`, and `se-linux`.
+    - *Reference*: `src/core/plugin_mgr.asm` (`DO_CONTEXT_PLUGIN_POPUP`,
+      `DCPP_SET_MODAL`), `src/core/plugin_mgr.c` (`do_context_plugin_popup`).
+    - *Symptom*: Captured via 2D VT100 framebuffer audit on physical RC2014
+      when `PLUGIN.CFG` held 10+ dynamic plugins. Launching a modal plugin
+      (e.g., `SECZ80.PRL` error modal) left the lower border
+      (`+------------------------------------------------+`) of the taller
+      `Ctrl+P` popup visible underneath the plugin's modal box.
+    - *Root Cause*: `DO_CONTEXT_PLUGIN_POPUP` and `do_context_plugin_popup()`
+      checked `CAP_MODAL_UI` (`08h`) in the plugin registry before loading a
+      `DYNAMIC` slot from disk. Because unloaded `DYNAMIC` slots have
+      `CAPABILITIES = 0x0000`, `REDRAW_BASE_SCREEN` was skipped prior to
+      `EXEC_PLUGIN_SLOT_ACTION`.
+    - *Resolution*: Unconditionally invoked `REDRAW_BASE_SCREEN` /
+      `redraw_base_screen(ctx)` before executing any plugin selected from the
+      `Ctrl+P` menu while keeping `POPUP_ACTION_MODAL` return semantics intact.
+
+  - [x] **Bug 2.1.60: `Z80DBG.PRL` `120x40` `CONSOLE OUTPUT` Pane Permanently
+    Blank and Corrupts `CON_BUF[0]` [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `Z80DBG.PRL`.
+    - *Reference*: `plugins/z80dbg.asm` (`CON_ROW_PTR`, `DRAW_WIDE_SCREEN`,
+      `DWS_CC`).
+    - *Symptom*: Captured during physical RC2014 HIL soak in `120x40` wide IDE
+      mode: executing `SOAK.COM` to `[EXITED]` completed all 19 instructions
+      and wrote expected data to virtual RAM, yet all 12 rows of the right-hand
+      `CONSOLE OUTPUT` pane remained completely blank.
+    - *Root Cause*: `DRAW_WIDE_SCREEN` (`DWS_CC`) relied on `DE` still
+      pointing at `UI_LINE_BUF + 78` across `CALL CON_ROW_PTR`, but
+      `CON_ROW_PTR` loaded `LD DE,CON_BUF` to compute `CON_BUF + row * 76`.
+      Consequently `DWS_CC` copied each console row back over `CON_BUF[0]`,
+      wiping line 0 of captured output while leaving `UI_LINE_BUF + 78`
+      NUL-terminated.
+    - *Resolution*: Saved and restored `DE` (`PUSH DE` / `POP DE`) inside
+      `CON_ROW_PTR` in `plugins/z80dbg.asm`.
+
+  - [x] **Bug 2.1.61: Missing `DI` / Stray `EI` in Far RAM Host API
+    Trampolines Causes Intermittent RC2014 Hardware Resets [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SE.COM`.
+    - *Reference*: `src/core/plugin_tramp.asm` (`TRAMP_CHECKOUT_LINE`,
+      `TRAMP_COMMIT_LINE`, `TRAMP_VFS_EXEC`, `TRAMP_FAR_PEEK`,
+      `TRAMP_FAR_POKE`).
+    - *Symptom*: Captured during Round 2 of the 4-hour physical RC2014 HIL
+      soak: executing Far RAM plugins (`SECZ80.PRL` -> `Z80ASM.PRL` ->
+      `Z80DBG.PRL`) intermittently triggered a hard reset straight back to the
+      RomWBW `RC2014 [RC2014_std] Boot Loader / Boot [H=Help]:` prompt.
+    - *Root Cause*: Far RAM plugin and VM target banks mapped into
+      `0000H..7FFFH` do not contain a valid `IM 1` interrupt vector at `0038H`,
+      requiring `DI` whenever a Far RAM bank is active. `TRAMP_CHECKOUT_LINE`
+      and `TRAMP_COMMIT_LINE` switched back to `PLUGIN_FAR_BANK` without `DI`
+      after host HBIOS/BDOS calls re-enabled interrupts (`EI`),
+      `TRAMP_VFS_EXEC` emitted a stray `EI` immediately after restoring
+      `PLUGIN_FAR_BANK`, and `TRAMP_FAR_PEEK`/`TRAMP_FAR_POKE` lacked a
+      defensive `DI` guard when mapping uninitialized VM banks.
+    - *Resolution*: Added `EI`/`DI` bracketing around `HOST_CHECKOUT_LINE` and
+      `HOST_COMMIT_LINE`, removed the stray `EI` after bank restoration in
+      `TRAMP_VFS_EXEC`, and added defensive `DI` guards at entry to
+      `TRAMP_FAR_PEEK` and `TRAMP_FAR_POKE` in `src/core/plugin_tramp.asm`.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
@@ -6184,7 +6271,7 @@ have been resolved and archived.
   Abstraction Layer (`src/hal/cpm/`), z88dk cross-compiler toolchain (`+cpm`).
 - **Build Target**: `make sec-cpm` (or `make SEC.COM`).
 - **Status**: Active / All Identified Defects Resolved (Bugs 2.8.1–2.8.6,
-  2.8.8–2.8.93 Resolved; Bug 2.8.7 Rejected).
+  2.8.8–2.8.96 Resolved; Bug 2.8.7 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md & SE.COM Parity)**:
   - [x] **Bug 2.8.1: Full-Screen Redraw on Keystrokes in Directory Browser**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 7.7, 7.10, 8.3;
@@ -7911,6 +7998,73 @@ have been resolved and archived.
       `\r\n` on the final text row) in `render_tier1_workspace_screen()` under
       `__CPM__`, matching `SE.COM`'s 38 column-0 tilde rows in 120x40 mode.
       Verified via `tests/test_editor_headless.py --sec` (75/75 PASS).
+
+  - [x] **Bug 2.8.94: `SEC.COM` `DIFF.PRL` Compare Prompt Displays `OPEN FILE`
+    Instead of `COMPARE FILE` [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SEC.COM`.
+    - *Reference*: `src/core/plugin_mgr.c` (`host_c_compare_plugin_ui`),
+      `src/core/ui_browser.c` (`ui_browser_compare_dialog`),
+      `src/include/ui_browser.h` (`BROWSER_MODE_COMPARE`).
+    - *Symptom*: Invoking `DIFF.PRL` inside `SEC.COM` on physical RC2014
+      hardware opened the Tier 1 directory browser titled `OPEN FILE` with
+      `Enter filename to open:` instead of `COMPARE FILE` and
+      `Enter filename to compare:`.
+    - *Root Cause*: `host_c_compare_plugin_ui()` called
+      `ui_browser_open_dialog()` directly because `ui_browser.c` lacked a
+      dedicated `BROWSER_MODE_COMPARE` mode.
+    - *Resolution*: Added `BROWSER_MODE_COMPARE` and
+      `ui_browser_compare_dialog()` in `src/include/ui_browser.h` and
+      `src/core/ui_browser.c` displaying `COMPARE FILE` and
+      `Enter filename to compare:` with non-overwrite existence checks, and
+      routed `host_c_compare_plugin_ui()` to it (preserving `+193 B` CCP
+      headroom in `SEC.COM`).
+
+  - [x] **Bug 2.8.95: `SEC.COM` Sub-Allocates Unrelocated 4K / TPA Plugins at
+    Non-Zero `base_page`, Breaking `WORDCNT.OVL` and `ROT13.PRL` [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SEC.COM`.
+    - *Reference*: `src/core/plugin_mgr.c` (`plugin_load_by_name`,
+      `plugin_exec_slot`).
+    - *Symptom*: Captured during the 4-hour physical RC2014 HIL soak in both
+      `80x24` and `120x40` modes: invoking `WORDCNT.OVL` from `Ctrl+P` inside
+      `SEC.COM` silently returned to the editor without rendering the
+      `Document Statistics` modal.
+    - *Root Cause*: `plugin_load_by_name()` set `s_pln_suballoc = 1` for
+      `CAP_TPA_EXEC` and 4K plugins (`WORDCNT.OVL`, `ROT13.PRL`,
+      `BEAUTIFY.PRL`, `HELP.OVL`, `HIBERN.OVL`), packing them into
+      `g_plugin_mgr_bank` at `base_page = 32` (`0x2100`) without applying PRL
+      relocation. `plugin_exec_slot()` then jumped to `0x2100`, where the
+      unrelocated `ORG 0100H` entry `JP 0109H` transferred control directly
+      into `PLUGIN.PRL` at `0x0109`.
+    - *Resolution*: Updated `plugin_load_by_name()` in `src/core/plugin_mgr.c`
+      to allocate a dedicated Far RAM bank at `base_page = 0` (`s_pln_suballoc
+      = 0`, `page_cnt = 128`, `RUN_IN_FAR_RAM = 1`) for all loaded plugins so
+      every `.PRL`/`.OVL` executes natively at `0x0100` with
+      `init_far_bank_page0()` initialized (also reclaiming `+80 B` of `SEC.COM`
+      CCP headroom, bringing headroom to `+273 B`).
+
+  - [x] **Bug 2.8.96: `SEC.COM` `_tramp_far_bdos` Corrupts Plugin Code at `DE`
+    on Scalar BDOS Calls and Drops Non-FCB BDOS Functions [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SEC.COM`.
+    - *Reference*: `src/hal/cpm/hal_cpm_memory.c` (`_tramp_far_bdos`,
+      `host_c_far_bdos`).
+    - *Symptom*: Captured during physical RC2014 HIL verification of `SEC.COM`
+      in both `80x24` and `120x40` modes: launching `FILEMGR.PRL` hung the Z80
+      requiring a PDU cold reboot.
+    - *Root Cause*: `_tramp_far_bdos` unconditionally executed a 36-byte `LDIR`
+      copy from `_g_cpm_fcb` back to `(_g_far_bdos_de)` after every BDOS call
+      except function 26, and `host_c_far_bdos()` only handled 6 functions
+      (`15, 16, 19, 20, 21, 22`). When `FILEMGR.PRL` invoked `BDOS 32` (Get
+      User Area, `E = 0FFH`), the 36-byte `LDIR` overwrote `00FFH..0122H` in
+      the plugin's Far RAM bank, destroying `FILEMGR.PRL`'s own entry code,
+      while `BDOS 14/17/18/23/24/25/32` returned 0 or failed.
+    - *Resolution*: Replaced `host_c_far_bdos()` and the 55-line copy shim with
+      a direct Bank-0 `CALL 0005H` trampoline in `_tramp_far_bdos` (matching
+      `SE.COM`'s `TRAMP_BDOS`) that preserves `BC/DE/IX/IY`, returns full 16-bit
+      `HL` and `AF` across all BDOS functions, and reclaims `+175 B` of
+      `SEC.COM` CCP headroom (total headroom `+448 B`).
 
 ### 2.9 Profile 9: Linux Native Pascal Profile (`ports/pascal/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
