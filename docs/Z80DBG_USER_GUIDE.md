@@ -44,7 +44,8 @@ Invoke `Z80DBG.PRL` from inside `SE.COM` by pressing `Ctrl+P`, selecting
 `Z80DBG`, and pressing `Enter`. The target `<STEM>.COM` and optional
 `<STEM>.SYM` or `<STEM>.MAP` are derived automatically from the open file.
 If no matching `<STEM>.COM` exists (or when launching from `(Untitled)`),
-an **OPEN TARGET .COM** modal prompts for `[D[U]:]FILE[.COM] [args]`
+the canonical Open File directory browser opens with title
+**Select .COM file to debug** and a default `*.COM` filter
 (press `ESC` to cancel cleanly back to `SE.COM`).
 
 ---
@@ -82,7 +83,7 @@ an **OPEN TARGET .COM** modal prompts for `[D[U]:]FILE[.COM] [args]`
 | `T` | **Trace Ring** | View 64-entry PC execution trace with disassembly |
 | `J` | **Goto** | Jump Disassembly view to symbol, hex, or reg |
 | `P` | **Follow PC** | Snap Disassembly view back to current `PC` |
-| `L` | **Load .COM** | Open `[D[U]:]FILE[.COM] [args]` target modal |
+| `L` | **Load .COM** | Open `Select .COM file to debug` (`*.COM`) browser |
 | `A` | **Args/Target** | Set CP/M `0080H`/`005CH` args or `[D[U]:]F.COM` |
 | `O` | **Open Source** | Release banks and open `<STEM>.ASM`/`.C` in `SE` |
 | `X` / `^R` | **Reset** | Reload target `.COM` (preserves breakpoints/WPs) |
