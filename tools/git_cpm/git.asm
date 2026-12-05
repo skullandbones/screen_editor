@@ -63,11 +63,13 @@ FLAG_USE_BODY	EQU	01H
 FLAG_MORE	EQU	01H
 FLAG_MUTATED	EQU	02H
 FLAG_CCP_UPPER	EQU	04H
+FLAG_HASH_TOOLS	EQU	04H
+FLAG_EXEC_TOOLS	EQU	08H
 
 MAX_TAG_LEN	EQU	12
 MAX_USER_LEN	EQU	16
 MAX_PASS_LEN	EQU	24
-MAX_FILES	EQU	48
+MAX_FILES	EQU	64
 
 ;==============================================================================
 ; Entry Point
@@ -82,8 +84,12 @@ START:
 	OR	A
 	JP	Z,SHOW_USAGE
 
-	; Parse optional @TAG prefix into OVERRIDE_TAG
+	; Parse optional @TAG and/or --TOOLS prefix (in either order)
+	XOR	A
+	LD	(ALLOW_TOOLS),A
+	CALL	PARSE_TOOLS_OPT
 	CALL	PARSE_AT_TAG
+	CALL	PARSE_TOOLS_OPT
 
 	; Parse optional -F <FILE> message file (COMMIT / TAG / leading -F)
 	CALL	PARSE_MSG_FILE_OPT
@@ -108,6 +114,24 @@ START:
 	OR	A
 	CALL	Z,LOAD_CONFIG_TAG
 
+	; Enforce --TOOLS requires active repo CPMTOOLS
+	LD	A,(ALLOW_TOOLS)
+	OR	A
+	JR	Z,ST_CHK_ADD
+	LD	HL,ACTIVE_TAG
+	LD	DE,KW_CPMTOOLS
+	CALL	STR_CMP_Z
+	JR	Z,ST_CHK_ADD
+	LD	DE,MSG_TOOLS_REPO
+	CALL	PRINT_Z
+	JP	EXIT_CLEAN
+ST_CHK_ADD:
+	; Option A fast-fail: reject protected files on GIT ADD cleanly
+	CALL	CHECK_CMD_ADD
+	JR	NZ,ST_DO_PROBE
+	CALL	CHECK_ADD_PROTECTED
+	JP	C,EXIT_CLEAN
+ST_DO_PROBE:
 	; Probe CP/NET-GIT host service on HBIOS Unit 1
 	CALL	SERIAL_DRAIN_RX
 	CALL	DO_GIT_PROBE
@@ -270,7 +294,9 @@ HI_OK:
 ;------------------------------------------------------------------------------
 HANDLE_SYNC:
 	CALL	SYNC_META_FILES
-	CALL	LOAD_CONFIG_TAG
+	LD	A,(ACTIVE_TAG)
+	OR	A
+	CALL	Z,LOAD_CONFIG_TAG
 	LD	A,(ACTIVE_TAG)
 	OR	A
 	JR	Z,HS_DONE
@@ -595,6 +621,8 @@ HU_CFG_OK:
 	JP	EXIT_CLEAN
 HU_FOUND:
 	; Rewrite CONFIG.GIT atomically via GIT.$$$
+	XOR	A
+	LD	(FILE_IS_BIN),A
 	LD	HL,FCB_CFG_GIT
 	LD	(TARGET_FCB_PTR),HL
 	CALL	OPEN_TMP_WRITE
@@ -901,6 +929,154 @@ CCT_EMPTY:
 	LD	(CMD_BUF),A
 	LD	HL,CMD_BUF
 	LD	(CMD_PTR),HL
+	RET
+
+PARSE_TOOLS_OPT:
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_TOOLS
+	CALL	MATCH_WORD
+	RET	NZ
+	LD	A,1
+	LD	(ALLOW_TOOLS),A
+	LD	HL,(CMD_PTR)
+	CALL	SKIP_WORD
+	CALL	SKIP_SPACES
+	LD	(CMD_PTR),HL
+	RET
+
+;------------------------------------------------------------------------------
+; CHECK_ADD_PROTECTED: Option A validation for GIT ADD arguments
+; Output: CY=1 if any argument is blocked (error already printed), CY=0 ok
+;------------------------------------------------------------------------------
+CHECK_ADD_PROTECTED:
+	LD	HL,(CMD_PTR)
+	CALL	SKIP_WORD		; Skip "ADD"
+CAP_LP:
+	CALL	SKIP_SPACES
+	LD	A,(HL)
+	OR	A
+	JR	Z,CAP_OK
+	CP	'-'
+	JR	Z,CAP_SKP
+	CP	'.'
+	JR	Z,CAP_SKP
+	CP	'*'
+	JR	Z,CAP_SKP
+	PUSH	HL
+	LD	DE,WORK_FCB+1
+	CALL	PARSE_83_TO_DE
+	POP	HL
+	JR	C,CAP_SKP
+	PUSH	HL
+	CALL	CLASSIFY_WORK_PROT
+	POP	HL
+	OR	A
+	JR	Z,CAP_SKP
+	CP	1
+	JR	Z,CAP_ERR_CTL
+	; Protected CP/M tool file: permitted only with --TOOLS
+	LD	A,(ALLOW_TOOLS)
+	OR	A
+	JR	NZ,CAP_SKP
+	LD	DE,MSG_PROT_TOOL
+	CALL	PRINT_Z
+	SCF
+	RET
+CAP_ERR_CTL:
+	LD	DE,MSG_PROT_CTL
+	CALL	PRINT_Z
+	SCF
+	RET
+CAP_SKP:
+	CALL	SKIP_WORD
+	JR	CAP_LP
+CAP_OK:
+	OR	A
+	RET
+
+; CLASSIFY_WORK_PROT: Inspect WORK_FCB+1..11 -> A=0 normal, 1 control, 2 tool
+CLASSIFY_WORK_PROT:
+	LD	HL,TBL_PROT_CTL
+	CALL	MATCH_FCB11_TBL
+	LD	A,1
+	RET	Z
+	LD	HL,TBL_PROT_TOOL
+	CALL	MATCH_FCB11_TBL
+	LD	A,2
+	RET	Z
+	; Also treat *.PRL and *.OVL as protected CP/M tools
+	LD	HL,TBL_TOOL_EXTS
+	CALL	MATCH_EXT3_TBL
+	LD	A,2
+	RET	Z
+	XOR	A
+	RET
+
+; MATCH_FCB11_TBL: HL -> packed 11-byte names terminated by 0 -> Z if match
+MATCH_FCB11_TBL:
+MFT_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,MFT_NO
+	PUSH	HL
+	LD	DE,WORK_FCB+1
+	LD	B,11
+MFT_C:
+	LD	A,(DE)
+	CP	(HL)
+	JR	NZ,MFT_NX
+	INC	HL
+	INC	DE
+	DJNZ	MFT_C
+	POP	HL
+	XOR	A
+	RET
+MFT_NX:
+	POP	HL
+	LD	DE,11
+	ADD	HL,DE
+	JR	MFT_LP
+MFT_NO:
+	OR	1
+	RET
+
+; MATCH_EXT3_TBL: HL -> packed 3-byte extensions terminated by 0 -> Z if match
+MATCH_EXT3_TBL:
+MET_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,MET_NO
+	PUSH	HL
+	LD	DE,WORK_FCB+9
+	LD	B,3
+MET_C:
+	LD	A,(DE)
+	CP	(HL)
+	JR	NZ,MET_NX
+	INC	HL
+	INC	DE
+	DJNZ	MET_C
+	POP	HL
+	XOR	A
+	RET
+MET_NX:
+	POP	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	JR	MET_LP
+MET_NO:
+	OR	1
+	RET
+
+INIT_WORK_IS_BIN:
+	LD	HL,TBL_BIN_EXTS
+	CALL	MATCH_EXT3_TBL
+	LD	A,1
+	JR	Z,IWIB_ST
+	XOR	A
+IWIB_ST:
+	LD	(FILE_IS_BIN),A
 	RET
 
 PARSE_AT_TAG:
@@ -1782,6 +1958,8 @@ FETCH_META_TO_FILE:
 	; Input: A = which (0/1), HL = target FCB
 	LD	(META_WHICH),A
 	LD	(TARGET_FCB_PTR),HL
+	XOR	A
+	LD	(FILE_IS_BIN),A
 	CALL	OPEN_TMP_WRITE
 	RET	C
 	LD	HL,0
@@ -1944,14 +2122,20 @@ SEND_LOCAL_HASHES:
 	LD	(PLAN_N_DN),A
 	LD	(PLAN_N_DEL),A
 	LD	(HASH_IDX),A
+	LD	A,(ALLOW_TOOLS)
+	OR	A
 	LD	A,01H			; RESET_LIST on first packet
+	JR	Z,SLH_SEQ0
+	OR	FLAG_HASH_TOOLS
+SLH_SEQ0:
 	LD	(HASH_SEQ),A
 
 	; Handle 0 local files cleanly (send empty finalize packet)
 	LD	A,(FILE_COUNT)
 	OR	A
 	JR	NZ,SLH_LOOP
-	LD	A,03H			; RESET | FINALIZE
+	LD	A,(HASH_SEQ)
+	OR	02H			; RESET | FINALIZE (| TOOLS)
 	LD	(HASH_SEQ),A
 	CALL	SEND_ONE_HASH_PKT_EMPTY
 	RET
@@ -2113,6 +2297,7 @@ FPI_ERR:
 ;==============================================================================
 PUT_PLAN_FILE:
 	; Open WORK_FCB for reading
+	CALL	INIT_WORK_IS_BIN
 	CALL	ZERO_WORK_FCB_META
 	LD	DE,WORK_FCB
 	LD	C,15			; BDOS Open
@@ -2293,6 +2478,7 @@ GET_PLAN_FILE:
 
 	LD	HL,WORK_FCB
 	LD	(TARGET_FCB_PTR),HL
+	CALL	INIT_WORK_IS_BIN
 	CALL	OPEN_TMP_WRITE
 	RET	C
 	CALL	CRC32_INIT
@@ -2382,44 +2568,19 @@ GPF_ABORT:
 	RET
 
 SAFE_ERASE_PLAN_FILE:
-	; Never erase protected workspace files or .PRL / .OVL
-	LD	HL,WORK_FCB+9
-	LD	A,(HL)
-	CP	'P'
-	JR	NZ,SEPF_CHK_O
-	INC	HL
-	LD	A,(HL)
-	CP	'R'
-	JR	NZ,SEPF_CHK_G
-	INC	HL
-	LD	A,(HL)
-	CP	'L'
+	; Never erase control files (.GIT/GITMSG.TMP/GIT.$$$) or GIT.COM;
+	; never erase protected CP/M tools unless --TOOLS is active.
+	CALL	CLASSIFY_WORK_PROT
+	OR	A
+	JR	Z,SEPF_DO
+	CP	1
 	RET	Z
-	JR	SEPF_CHK_G
-SEPF_CHK_O:
-	CP	'O'
-	JR	NZ,SEPF_CHK_G
-	INC	HL
-	LD	A,(HL)
-	CP	'V'
-	JR	NZ,SEPF_CHK_G
-	INC	HL
-	LD	A,(HL)
-	CP	'L'
+	; Never delete GIT.COM itself (prevents stranding drive)
+	LD	HL,TBL_GIT_COM
+	CALL	MATCH_FCB11_TBL
 	RET	Z
-SEPF_CHK_G:
-	; Refuse .GIT extension (CONFIG.GIT, FILES.GIT)
-	LD	HL,WORK_FCB+9
-	LD	A,(HL)
-	CP	'G'
-	JR	NZ,SEPF_DO
-	INC	HL
-	LD	A,(HL)
-	CP	'I'
-	JR	NZ,SEPF_DO
-	INC	HL
-	LD	A,(HL)
-	CP	'T'
+	LD	A,(ALLOW_TOOLS)
+	OR	A
 	RET	Z
 SEPF_DO:
 	CALL	ZERO_WORK_FCB_META
@@ -2566,9 +2727,16 @@ DO_GIT_EXEC:
 	LD	C,FLAG_CCP_UPPER
 	LD	A,(HAS_MSG_FILE)
 	OR	A
-	JR	Z,DGE_FLG
+	JR	Z,DGE_CHK_T
 	LD	A,C
 	OR	FLAG_USE_BODY
+	LD	C,A
+DGE_CHK_T:
+	LD	A,(ALLOW_TOOLS)
+	OR	A
+	JR	Z,DGE_FLG
+	LD	A,C
+	OR	FLAG_EXEC_TOOLS
 	LD	C,A
 DGE_FLG:
 	LD	(HL),C
@@ -2678,6 +2846,7 @@ SGO_CHK:
 CALC_WORK_FILE_CRC:
 	XOR	A
 	LD	(FILE_EXISTS),A
+	CALL	INIT_WORK_IS_BIN
 	LD	HL,0
 	LD	(CUR_FSIZE),HL
 	LD	(CUR_FSIZE+2),HL
@@ -2734,18 +2903,21 @@ CWFC_DONE:
 	CALL	CRC32_FINAL
 	RET
 
-; SECTOR_EFF_LEN: Scans IO_DMA (128B); if no NUL, stops at first 0x1A.
+; SECTOR_EFF_LEN: Scans IO_DMA (128B); if binary (ext or NUL), keeps 128B.
 ; Output: B = effective length (0..128), (SEC_HIT_EOF) = 1 if 0x1A hit.
 SECTOR_EFF_LEN:
 	XOR	A
 	LD	(SEC_HIT_EOF),A
-	; First check for NUL byte -> binary sector (keep all 128 bytes)
+	LD	A,(FILE_IS_BIN)
+	OR	A
+	JR	NZ,SEL_BIN
+	; Check for NUL byte -> binary file (latch sticky FILE_IS_BIN)
 	LD	HL,IO_DMA
 	LD	B,128
 SEL_NUL:
 	LD	A,(HL)
 	OR	A
-	JR	Z,SEL_BIN
+	JR	Z,SEL_SET_BIN
 	INC	HL
 	DJNZ	SEL_NUL
 	; Text sector: scan for 0x1A EOF marker
@@ -2765,6 +2937,9 @@ SEL_EOF:
 	LD	A,1
 	LD	(SEC_HIT_EOF),A
 	RET
+SEL_SET_BIN:
+	LD	A,1
+	LD	(FILE_IS_BIN),A
 SEL_BIN:
 	LD	B,128
 	RET
@@ -2881,7 +3056,7 @@ CLOSE_AND_COMMIT_TMP:
 	LD	A,(TMP_POS)
 	OR	A
 	JR	Z,CACT_CLOSE
-	; Pad remaining sector with 0x1A
+	; Pad remaining sector with 0x00 (binary) or 0x1A (text)
 	LD	E,A
 	LD	D,0
 	LD	HL,TMP_DMA
@@ -2890,8 +3065,13 @@ CLOSE_AND_COMMIT_TMP:
 	LD	A,128
 	SUB	B
 	LD	B,A
+	LD	A,(FILE_IS_BIN)
+	OR	A
+	LD	A,1AH
+	JR	Z,CACT_PAD
+	XOR	A
 CACT_PAD:
-	LD	(HL),1AH
+	LD	(HL),A
 	INC	HL
 	DJNZ	CACT_PAD
 	CALL	FLUSH_TMP_DMA
@@ -3352,14 +3532,28 @@ KW_ADD:		DB	"ADD",0
 KW_COMMIT:	DB	"COMMIT",0
 KW_TAG:		DB	"TAG",0
 KW_DASH_F:	DB	"-F",0
+KW_TOOLS:	DB	"--TOOLS",0
+KW_CPMTOOLS:	DB	"CPMTOOLS",0
 KW_ACTIVE:	DB	"ACTIVE=",0
 
+TBL_PROT_CTL:	DB	"CONFIG  GIT"
+		DB	"FILES   GIT"
+		DB	"GITMSG  TMP"
+		DB	"GIT     $$$"
+		DB	0
+TBL_PROT_TOOL:	DB	"SE      COM"
+		DB	"PLUGIN  CFG"
+TBL_GIT_COM:	DB	"GIT     COM"
+		DB	0
+TBL_TOOL_EXTS:	DB	"PRLOVL",0
+TBL_BIN_EXTS:	DB	"COMPRLOVLOBJLIBBINRELSYSSPRNEXDAT",0
+
 MSG_USAGE:	DB	"CP/NET-GIT v1.0 - Usage:",0DH,0AH
-		DB	"  GIT [@TAG] <cmd> [args]",0DH,0AH
+		DB	"  GIT [@TAG] [--TOOLS] <cmd> [args]",0DH,0AH
 		DB	"  GIT COMMIT -F <FILE>",0DH,0AH
 		DB	"  GIT INIT <TAG> [REPO]",0DH,0AH
 		DB	"  GIT REPOS [TAG] | GIT USE <TAG>",0DH,0AH
-		DB	"  GIT SYNC | GIT LOGOUT",0DH,0AH,0
+		DB	"  GIT [@TAG] [--TOOLS] SYNC | LOGOUT",0DH,0AH,0
 MSG_REPOS_HDR:	DB	"CP/NET-GIT Repositories (CONFIG.GIT):",0DH,0AH,0
 MSG_REPOS_FTR:	DB	"Use: GIT REPOS <TAG> for files, "
 		DB	"GIT USE <TAG> to switch.",0DH,0AH,0
@@ -3382,6 +3576,12 @@ MSG_NO_HOST:	DB	"Error: CP/NET-GIT host unreachable or disabled."
 		DB	0DH,0AH,0
 MSG_NO_TAG:	DB	"Error: No active repo. Run GIT INIT <TAG> [REPO]."
 		DB	0DH,0AH,0
+MSG_TOOLS_REPO:	DB	"Error: --TOOLS requires active repo CPMTOOLS "
+		DB	"(run GIT USE CPMTOOLS).",0DH,0AH,0
+MSG_PROT_CTL:	DB	"Error: Protected CP/NET-GIT control file cannot "
+		DB	"be added.",0DH,0AH,0
+MSG_PROT_TOOL:	DB	"Error: Protected CP/M tool (use --TOOLS with "
+		DB	"active repo CPMTOOLS).",0DH,0AH,0
 MSG_USER_PRM:	DB	"Git user: ",0
 MSG_PASS_PRM:	DB	"Password: ",0
 MSG_AUTH_FAIL:	DB	"Authentication failed.",0DH,0AH,0
@@ -3407,7 +3607,6 @@ FCB_TMP_GIT:	DB	0,"GIT     $$$",0,0,0,0
 SAVED_SP:	DW	0
 CMD_LEN:	DB	0
 CMD_PTR:	DW	0
-CMD_BUF:	DS	130,0
 ACTIVE_TAG:	DS	16,0
 CUR_ACTIVE_TAG:	DS	16,0
 REQ_TAG:	DS	16,0
@@ -3416,7 +3615,6 @@ REPO_CNT:	DB	0
 PROP_FLAG:	DB	0
 HAS_ACT_LINE:	DB	0
 WROTE_ACTIVE:	DB	0
-REPO_NAME:	DS	36,0
 IN_MY_TAG:	DB	0
 
 SESS_ID:	DB	0
@@ -3426,9 +3624,7 @@ AUTH_NONCE:	DS	16,0
 AUTH_TOKEN:	DS	8,0
 CUR_TICKS:	DS	4,0
 USER_LEN:	DB	0
-USER_BUF:	DS	20,0
 PASS_LEN:	DB	0
-PASS_BUF:	DS	28,0
 
 RPC_FNC:	DB	0
 RPC_LEN:	DB	0
@@ -3436,10 +3632,11 @@ RX_LEN:		DB	0
 RETRY_CNT:	DB	0
 TMO_TICKS:	DB	0
 TMO_START:	DB	0
-PKT_BUF:	DS	132,0
 
 EXEC_RC:	DB	0
 EXEC_FLAGS:	DB	0
+ALLOW_TOOLS:	DB	0
+FILE_IS_BIN:	DB	0
 HAS_MSG_FILE:	DB	0
 BODY_RST:	DB	0
 OPT_START:	DW	0
@@ -3473,7 +3670,12 @@ RB_REM:		DW	0
 
 ; Uninitialized scratch BSS (not emitted to GIT.COM on disk)
 BSS_BASE:
-WORK_FCB	EQU	BSS_BASE
+CMD_BUF		EQU	BSS_BASE
+PKT_BUF		EQU	CMD_BUF + 130
+REPO_NAME	EQU	PKT_BUF + 132
+USER_BUF	EQU	REPO_NAME + 36
+PASS_BUF	EQU	USER_BUF + 20
+WORK_FCB	EQU	PASS_BUF + 28
 REN_FCB		EQU	WORK_FCB + 36
 MSG_FCB		EQU	REN_FCB + 36
 IO_DMA		EQU	MSG_FCB + 36
