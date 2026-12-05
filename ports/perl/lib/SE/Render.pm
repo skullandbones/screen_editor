@@ -349,7 +349,7 @@ sub show_about_screen {
 
     my @about_lines = (
         "               SE - Screen Editor",
-        "       version 1.3.0 (2026-12-01) (Perl)",
+        "       version 1.4.0 (2026-12-05) (Perl)",
         "                 by Dean Jenkins",
         "",
         "  Google Antigravity 2.26.0 & Gemini 3.8 FLASH",

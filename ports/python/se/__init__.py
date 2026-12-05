@@ -2,5 +2,5 @@
 SE — Screen Editor (Native Python 3 Port for Linux)
 """
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 __author__ = "Dean Jenkins"
