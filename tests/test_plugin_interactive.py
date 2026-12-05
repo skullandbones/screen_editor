@@ -142,14 +142,14 @@ def main(use_sec=False):
             return 1
         print("[+] Verified status bar rendered on Plugin Manager screen.")
 
-        # Verify initial selection cursor on slot 0: >[0]
-        if b">[0]" not in out:
-            ok, out_more = read_until(master, b">[0]", timeout=5.0)
+        # Verify initial selection cursor on slot 0: >[00]
+        if b">[00]" not in out:
+            ok, out_more = read_until(master, b">[00]", timeout=5.0)
             out += out_more
-        if b">[0]" not in out:
-            print(f"[-] Initial selection >[0] not found. Out: {repr(out)}")
+        if b">[00]" not in out:
+            print(f"[-] Initial selection >[00] not found. Out: {repr(out)}")
             return 1
-        print("[+] Verified initial selection cursor on Slot 0: >[0] WORDCNT")
+        print("[+] Verified initial selection cursor on Slot 0: >[00] WORDCNT")
 
         # Verify context help line on Slot 0 (WORDCNT: Unload, About)
         if b"[A]=About" not in out:
@@ -163,7 +163,7 @@ def main(use_sec=False):
         # Test digit action: typing '2' triggers Unload confirmation on Slot 2
         time.sleep(0.3)
         os.write(master, b"2")
-        ok, out = read_until(master, b"Unload Slot 2?", timeout=5.0)
+        ok, out = read_until(master, b"Unload Slot 02?", timeout=5.0)
         if not ok:
             print("[-] Digit '2' failed to show Unload modal. "
                   f"Out: {repr(out)}")
@@ -174,7 +174,7 @@ def main(use_sec=False):
         time.sleep(0.2)
         os.write(master, b"n")
         ok, out = read_until(master, b"[Down]=Select", timeout=5.0)
-        if not ok or b">[2]" not in out:
+        if not ok or b">[02]" not in out:
             print("[-] Cancel unload failed to return to Slot 2. "
                   f"Out: {repr(out)}")
             return 1
@@ -183,7 +183,7 @@ def main(use_sec=False):
         # Test digit action: typing '0' triggers Unload confirmation on Slot 0
         time.sleep(0.3)
         os.write(master, b"0")
-        ok, out = read_until(master, b"Unload Slot 0?", timeout=5.0)
+        ok, out = read_until(master, b"Unload Slot 00?", timeout=5.0)
         if not ok:
             print("[-] Digit '0' failed to show Unload modal. "
                   f"Out: {repr(out)}")
@@ -194,7 +194,7 @@ def main(use_sec=False):
         time.sleep(0.2)
         os.write(master, b"\x1b")
         ok, out = read_until(master, b"[Down]=Select", timeout=5.0)
-        if not ok or b">[0]" not in out:
+        if not ok or b">[00]" not in out:
             print(f"[-] ESC cancel unload failed. Out: {repr(out)}")
             return 1
         print("[+] ESC cancelled unload cleanly; Slot 0 remains selected.")
@@ -202,16 +202,16 @@ def main(use_sec=False):
         # Test Down Arrow via ANSI escape: \x1b[B
         time.sleep(0.3)
         os.write(master, b"\x1b[B")
-        ok, out = read_until(master, b">[1]", timeout=5.0)
+        ok, out = read_until(master, b">[01]", timeout=5.0)
         if not ok:
-            print(f"[-] Down Arrow failed to move to >[1]. Out: {repr(out)}")
+            print(f"[-] Down Arrow failed to move to >[01]. Out: {repr(out)}")
             return 1
-        print("[+] Down Arrow (ESC [ B) moved selection to >[1] ROT13")
+        print("[+] Down Arrow (ESC [ B) moved selection to >[01] ROT13")
 
         # Test Vi key 'j' for down navigation to slot 2
         time.sleep(0.3)
         os.write(master, b"j")
-        ok, out = read_until(master, b">[2]", timeout=5.0)
+        ok, out = read_until(master, b">[02]", timeout=5.0)
         if not ok:
             print(f"[-] 'j' key failed to move selection to >[2]. Out: {repr(out)}")
             return 1
@@ -237,25 +237,25 @@ def main(use_sec=False):
         # Navigate back to Slot 2
         time.sleep(0.3)
         os.write(master, b"k")
-        read_until(master, b">[2]", timeout=3.0)
+        read_until(master, b">[02]", timeout=3.0)
 
         # Test Up Arrow via ANSI escape: \x1b[A
         time.sleep(0.3)
         os.write(master, b"\x1b[A")
-        ok, out = read_until(master, b">[1]", timeout=5.0)
+        ok, out = read_until(master, b">[01]", timeout=5.0)
         if not ok:
-            print(f"[-] Up Arrow failed to move selection to >[1]. Out: {repr(out)}")
+            print(f"[-] Up Arrow failed to move to >[01]. Out: {repr(out)}")
             return 1
-        print("[+] Up Arrow (ESC [ A) successfully moved selection back to >[1] ROT13")
+        print("[+] Up Arrow (ESC [ A) moved selection back to >[01] ROT13")
 
         # Test Vi key 'k' for up navigation back to slot 0
         time.sleep(0.3)
         os.write(master, b"k")
-        ok, out = read_until(master, b">[0]", timeout=5.0)
+        ok, out = read_until(master, b">[00]", timeout=5.0)
         if not ok:
-            print(f"[-] 'k' key failed to move selection to >[0]. Out: {repr(out)}")
+            print(f"[-] 'k' key failed to move to >[00]. Out: {repr(out)}")
             return 1
-        print("[+] Key 'k' successfully moved selection back to >[0] WORDCNT")
+        print("[+] Key 'k' moved selection back to >[00] WORDCNT")
 
         # Test Action 1: Embedded About Screen on Slot 0 (WORDCNT)
         time.sleep(0.3)
@@ -270,7 +270,7 @@ def main(use_sec=False):
         time.sleep(0.3)
         os.write(master, b" ")
         ok, out = read_until(master, b"[Down]=Select", timeout=5.0)
-        if not ok or b">[0]" not in out:
+        if not ok or b">[00]" not in out:
             print("[-] Return from WORDCNT About screen to Plugin Manager "
                   f"failed. out={repr(out)}")
             return 1
@@ -279,7 +279,7 @@ def main(use_sec=False):
         # Navigate to Slot 1 (ROT13) and test embedded About screen
         time.sleep(0.3)
         os.write(master, b"j")
-        read_until(master, b">[1]", timeout=4.0)
+        read_until(master, b">[01]", timeout=4.0)
         time.sleep(0.2)
         os.write(master, b"a")
         ok, out = read_until(master, b"Press any key to continue", timeout=6.0)
@@ -297,7 +297,7 @@ def main(use_sec=False):
         # Navigate to Slot 2 (BEAUTIFY) and test embedded About screen
         time.sleep(0.3)
         os.write(master, b"j")
-        read_until(master, b">[2]", timeout=4.0)
+        read_until(master, b">[02]", timeout=4.0)
         time.sleep(0.2)
         os.write(master, b"a")
         ok, out = read_until(master, b"Press any key to continue", timeout=6.0)
@@ -346,16 +346,16 @@ def main(use_sec=False):
         time.sleep(0.3)
         os.write(master, b"\r")
         ok, out = read_until(master, b"[Down]=Select", timeout=5.0)
-        if not ok or b">[2]" not in out:
+        if not ok or b">[02]" not in out:
             print("[-] Return from BEAUTIFY config screen to Plugin Manager "
                   f"failed. out={repr(out)}")
             return 1
-        print("[+] Successfully exited BEAUTIFY config and returned to Plugin Manager.")
+        print("[+] Exited BEAUTIFY config and returned to Plugin Manager.")
 
         # Test Enter on occupied slot (Slot 2: BEAUTIFY) -> Unload confirmation
         time.sleep(0.3)
         os.write(master, b"\r")
-        ok, out = read_until(master, b"Unload Slot 2?", timeout=6.0)
+        ok, out = read_until(master, b"Unload Slot 02?", timeout=6.0)
         if not ok or b"Unload Plugin" not in out:
             print("[-] Enter on Slot 2 failed to trigger Unload modal. "
                   f"Out: {repr(out)}")

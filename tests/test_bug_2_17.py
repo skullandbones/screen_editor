@@ -128,8 +128,8 @@ def setup_disk_files(
     )
 
 
-def wait_for_plugin_manager(master, slot_str=b">[0]"):
-    ok, out = read_until(master, b"Slot Plugin Name", timeout=8.0)
+def wait_for_plugin_manager(master, slot_str=b">[00]"):
+    ok, out = read_until(master, b"Slot  Plugin Name", timeout=8.0)
     assert ok, f"Plugin Manager table not found: {out}"
     ok, out2 = read_until(master, slot_str, timeout=5.0)
     assert ok, f"Slot cursor {slot_str} not found: {out2}"
@@ -186,7 +186,7 @@ def test_plugin_about_modal(use_sec=False):
         # Open Plugin Manager screen ('p')
         time.sleep(0.3)
         os.write(master, b"p")
-        wait_for_plugin_manager(master, b">[0]")
+        wait_for_plugin_manager(master, b">[00]")
         print("[+] Plugin Manager displayed with selection on Slot 0.")
 
         # ---------------------------------------------------------------------
@@ -210,7 +210,7 @@ def test_plugin_about_modal(use_sec=False):
         # Dismiss modal with space
         time.sleep(0.3)
         os.write(master, b" ")
-        wait_for_plugin_manager(master, b">[0]")
+        wait_for_plugin_manager(master, b">[00]")
         print("[+] Verified Plugin Manager cleanly restored after dismiss.")
 
         # ---------------------------------------------------------------------
@@ -219,7 +219,7 @@ def test_plugin_about_modal(use_sec=False):
         print("[*] Case 2: Testing Slot 1 (ROT13.PRL) About modal...")
         time.sleep(0.3)
         os.write(master, b"j")
-        ok, out = read_until(master, b">[1]", timeout=4.0)
+        ok, out = read_until(master, b">[01]", timeout=4.0)
         assert ok, f"Failed to navigate to Slot 1: {out}"
         time.sleep(0.1)
         drain_all(master)
@@ -241,7 +241,7 @@ def test_plugin_about_modal(use_sec=False):
         # Dismiss modal with Enter
         time.sleep(0.3)
         os.write(master, b"\r")
-        wait_for_plugin_manager(master, b">[1]")
+        wait_for_plugin_manager(master, b">[01]")
         print("[+] Verified Plugin Manager cleanly restored after dismiss.")
 
         # ---------------------------------------------------------------------
@@ -250,7 +250,7 @@ def test_plugin_about_modal(use_sec=False):
         print("[*] Case 3: Testing Slot 2 (BEAUTIFY.PRL) About modal...")
         time.sleep(0.3)
         os.write(master, b"j")
-        ok, out = read_until(master, b">[2]", timeout=4.0)
+        ok, out = read_until(master, b">[02]", timeout=4.0)
         assert ok, f"Failed to navigate to Slot 2: {out}"
         time.sleep(0.1)
         drain_all(master)
@@ -272,7 +272,7 @@ def test_plugin_about_modal(use_sec=False):
         # Dismiss modal with space
         time.sleep(0.3)
         os.write(master, b" ")
-        wait_for_plugin_manager(master, b">[2]")
+        wait_for_plugin_manager(master, b">[02]")
         print("[+] Verified Plugin Manager cleanly restored after dismiss.")
 
         # ---------------------------------------------------------------------
@@ -298,7 +298,7 @@ def test_plugin_about_modal(use_sec=False):
         # Cancel modal with ESC
         time.sleep(0.3)
         os.write(master, b"\x1b")
-        wait_for_plugin_manager(master, b">[2]")
+        wait_for_plugin_manager(master, b">[02]")
         print("[+] Verified Plugin Manager screen cleanly restored after ESC.")
 
         # ---------------------------------------------------------------------

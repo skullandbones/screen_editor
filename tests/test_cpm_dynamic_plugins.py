@@ -3,12 +3,13 @@
 tests/test_cpm_dynamic_plugins.py - CP/M Resident & Dynamic Plugin E2E Test
 
 Validates RESIDENT and DYNAMIC plugin lifecycle on SE.COM under RomWBW RC2014:
-1. Mixed PLUGIN.CFG (RESIDENT + DYNAMIC) loads only resident plugins at boot.
-2. Ctrl+P in editor shows both resident and [DYN] Load on Demand plugins.
+1. Mixed PLUGIN.CFG (RESIDENT + DYNAMIC + bare default) loads only resident
+   plugins at boot and defaults bare entries (including Slot 15) to DYNAMIC.
+2. Ctrl+P in editor shows both resident and [DYNAMIC] Load on Demand plugins.
 3. Invoking DYNAMIC DIFF.PRL loads on demand, runs diff UI, and auto-unloads
-   back to [DYN] upon ESC exit, releasing Far RAM.
+   back to [DYNAMIC] upon ESC exit, releasing Far RAM.
 4. Plugin Manager [M] key toggles RESIDENT <-> DYNAMIC and [S] persists the
-   256-byte PLUGIN.CFG cleanly to CP/M disk.
+   512-byte 16-slot PLUGIN.CFG cleanly to CP/M disk.
 """
 
 import os
@@ -125,7 +126,8 @@ def run_test():
             f.write(
                 b"SLOT0=ROT13.PRL,RESIDENT\r\n"
                 b"SLOT1=DIFF.PRL,DYNAMIC\r\n"
-                b"SLOT2=BEAUTIFY.PRL,DYNAMIC\r\n"
+                b"SLOT2=BEAUTIFY.PRL\r\n"
+                b"SLOT15=WORDCNT.OVL\r\n"
             )
         f1_path = os.path.join(tmpdir, "DYNTEST1.TXT")
         with open(f1_path, "wb") as f:
@@ -141,6 +143,8 @@ def run_test():
             (os.path.join(repo_root, "plugins", "DIFF.PRL"), "DIFF.PRL"),
             (os.path.join(repo_root, "plugins", "BEAUTIFY.PRL"),
              "BEAUTIFY.PRL"),
+            (os.path.join(repo_root, "plugins", "WORDCNT.OVL"),
+             "WORDCNT.OVL"),
             (cfg_path, "PLUGIN.CFG"),
             (f1_path, "DYNTEST1.TXT"),
             (f2_path, "DYNTEST2.TXT"),
@@ -196,18 +200,21 @@ def run_test():
                   flush=True)
 
             # [*] Step 3: Open Ctrl+P and verify RESIDENT + DYNAMIC entries
-            print("[*] Step 3: Opening Ctrl+P to verify [DYN] entries...",
+            print("[*] Step 3: Opening Ctrl+P to verify [DYNAMIC] entries...",
                   flush=True)
             os.write(master, b"\x10")
-            out_cp = read_until(master, b"BEAUTIFY", timeout=15.0)
+            out_cp = read_until(master, b"WORDCNT", timeout=15.0)
             out_cp += drain_pty(master, idle_s=0.3, max_s=1.0)
             if (b"ROT13" not in out_cp or b"DIFF" not in out_cp
-                    or b"[DYN] Load on Demand" not in out_cp):
+                    or b"BEAUTIFY" not in out_cp
+                    or b"[15] WORDCNT" not in out_cp
+                    or b"[DYNAMIC] Load on Demand" not in out_cp):
                 print(f"[-] Step 3: Missing expected Ctrl+P entries. "
                       f"Buffer: {repr(out_cp[-400:])}", flush=True)
                 return False
             print("[+] Step 3: Ctrl+P shows ROT13 (resident) and DIFF/"
-                  "BEAUTIFY ([DYN] Load on Demand).", flush=True)
+                  "BEAUTIFY/WORDCNT[15] ([DYNAMIC] Load on Demand).",
+                  flush=True)
 
             # [*] Step 4: Invoke DYNAMIC DIFF.PRL on demand and exit back
             print("[*] Step 4: Invoking DYNAMIC DIFF.PRL via slot '1'+Enter...",
@@ -239,26 +246,29 @@ def run_test():
             print("[+] Step 4: DYNAMIC DIFF.PRL loaded, executed, and "
                   "exited cleanly.", flush=True)
 
-            # [*] Step 5: Re-open Ctrl+P and confirm DIFF reverted to [DYN]
+            # [*] Step 5: Re-open Ctrl+P and confirm DIFF reverted to [DYNAMIC]
             print("[*] Step 5: Re-opening Ctrl+P to confirm DIFF unloaded...",
                   flush=True)
             os.write(master, b"\x10")
-            out_cp2 = read_until(master, b"[DYN] Load on Demand", timeout=12.0)
+            out_cp2 = read_until(
+                master, b"[DYNAMIC] Load on Demand", timeout=12.0
+            )
             out_cp2 += drain_pty(master, idle_s=0.3, max_s=1.0)
-            if b"DIFF" not in out_cp2 or b"[DYN] Load on Demand" not in out_cp2:
-                print(f"[-] Step 5: DIFF not restored to deferred [DYN]. "
+            if (b"DIFF" not in out_cp2
+                    or b"[DYNAMIC] Load on Demand" not in out_cp2):
+                print(f"[-] Step 5: DIFF not restored to deferred [DYNAMIC]. "
                       f"Buffer: {repr(out_cp2[-400:])}", flush=True)
                 return False
             os.write(master, b"\x1b")
             read_until(master, b"Alpha line one", timeout=10.0)
             drain_pty(master, idle_s=0.3, max_s=1.0)
             time.sleep(0.4)
-            print("[+] Step 5: DIFF.PRL confirmed auto-unloaded to [DYN].",
+            print("[+] Step 5: DIFF.PRL confirmed auto-unloaded to [DYNAMIC].",
                   flush=True)
 
             # [*] Step 6: Toggle mode via Plugin Manager [M] and save CFG [S]
-            print("[*] Step 6: Testing Plugin Manager [M] toggle and [S] "
-                  "256B PLUGIN.CFG save...", flush=True)
+            print("[*] Step 6: Testing Plugin Manager 16-slot scroll, [M] "
+                  "toggle, and 512B PLUGIN.CFG save...", flush=True)
             os.write(master, b"\x1b")  # ESC to Splash Screen
             out_spl = read_until(master, b"Plugin System", timeout=12.0)
             if b"Plugin System" not in out_spl:
@@ -267,11 +277,12 @@ def run_test():
                 return False
             drain_pty(master, idle_s=0.2, max_s=0.8)
             os.write(master, b"p")
-            out_pm = read_until(master, b"[DYN]", timeout=15.0)
+            out_pm = read_until(master, b"[DYNAMIC]", timeout=15.0)
             out_pm += drain_pty(master, idle_s=0.3, max_s=1.0)
-            if (b"[RESIDENT]" not in out_pm or b"[DYN]" not in out_pm
-                    or b"[Free]" not in out_pm or b"[Ready]" in out_pm):
-                print(f"[-] Step 6: Plugin Manager badge mismatch. "
+            if (b"[RESIDENT]" not in out_pm or b"[DYNAMIC]" not in out_pm
+                    or b"[Free]" not in out_pm or b"[Ready]" in out_pm
+                    or b"Loaded: [4/16]" not in out_pm):
+                print(f"[-] Step 6: Plugin Manager badge/count mismatch. "
                       f"Buffer: {repr(out_pm[-400:])}", flush=True)
                 return False
             # Verify uniform left-aligned Status column across all row types
@@ -280,7 +291,7 @@ def run_test():
                 ln = raw_ln.strip(b"\r")
                 if not ln.startswith(b"~"):
                     continue
-                for tok in (b"[RESIDENT]", b"[DYN]", b"[Free]"):
+                for tok in (b"[RESIDENT]", b"[DYNAMIC]", b"[Free]"):
                     pos = ln.find(tok)
                     if pos != -1:
                         status_cols.add(pos)
@@ -288,6 +299,18 @@ def run_test():
                 print(f"[-] Step 6: Status column misaligned: {status_cols}. "
                       f"Buffer: {repr(out_pm[-400:])}", flush=True)
                 return False
+            # Press Up to wrap to Slot 15 and verify 80x24 viewport scrolls
+            os.write(master, b"\x1b[A")
+            out_s15 = read_until(master, b">[15]", timeout=10.0)
+            out_s15 += drain_pty(master, idle_s=0.2, max_s=0.8)
+            if b">[15]" not in out_s15 or b"WORDCNT" not in out_s15:
+                print(f"[-] Step 6: 80x24 scroll to Slot 15 failed. "
+                      f"Buffer: {repr(out_s15[-400:])}", flush=True)
+                return False
+            # Press Down to wrap back to Slot 0 (ROT13)
+            os.write(master, b"\x1b[B")
+            read_until(master, b">[00]", timeout=10.0)
+            drain_pty(master, idle_s=0.2, max_s=0.6)
             # Toggle slot 0 (ROT13) from RESIDENT -> DYNAMIC via 'm'
             os.write(master, b"m")
             out_tog = read_until(master, b"ROT13", timeout=10.0)
@@ -314,7 +337,7 @@ def run_test():
                 proc.kill()
             os.close(master)
 
-        # Extract saved PLUGIN.CFG and verify ROT13 is now DYNAMIC
+        # Extract saved PLUGIN.CFG and verify ROT13 + SLOT15 persisted DYNAMIC
         saved_cfg = os.path.join(tmpdir, "SAVED.CFG")
         if not cpmcp_get(cpmcp_bin, img_file, "PLUGIN.CFG", saved_cfg):
             print("[-] Step 6: Failed to extract saved PLUGIN.CFG.",
@@ -324,12 +347,13 @@ def run_test():
             raw_cfg = f.read()
         if (b"SLOT0=ROT13.PRL,DYNAMIC" not in raw_cfg
                 or b"SLOT1=DIFF.PRL,DYNAMIC" not in raw_cfg
-                or b"SLOT2=BEAUTIFY.PRL,DYNAMIC" not in raw_cfg):
+                or b"SLOT2=BEAUTIFY.PRL,DYNAMIC" not in raw_cfg
+                or b"SLOT15=WORDCNT.OVL,DYNAMIC" not in raw_cfg):
             print(f"[-] Step 6: Saved PLUGIN.CFG mismatch. "
                   f"Buffer: {repr(raw_cfg)}", flush=True)
             return False
-        print("[+] Step 6: Plugin Manager [M] toggle and 256B PLUGIN.CFG "
-              "persistence verified.", flush=True)
+        print("[+] Step 6: Plugin Manager 16-slot scroll, [M] toggle, and "
+              "512B PLUGIN.CFG persistence verified.", flush=True)
 
         elapsed = time.time() - t0
         print(f"[+] All CP/M Dynamic Plugin tests PASSED in {elapsed:.2f}s!",

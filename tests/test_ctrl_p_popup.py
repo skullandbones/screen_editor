@@ -161,23 +161,23 @@ def main(use_sec=False):
             return 1
         print("    [+] Splash pop-up listed all installed plugins (WORDCNT, ROT13, BEAUTIFY)")
 
-        # Test Arrow navigation in pop-up: Down Arrow moves to >[1] ROT13
+        # Test Arrow navigation in pop-up: Down Arrow moves to >[01] ROT13
         time.sleep(0.2)
         os.write(master, b"\x1b[B")
-        out = read_until(master, b">[1] ROT13", timeout=4.0)
-        if b">[1] ROT13" not in out:
+        out = read_until(master, b">[01] ROT13", timeout=4.0)
+        if b">[01] ROT13" not in out:
             print("[-] Test 1 failed: Down arrow did not select slot 1.")
             return 1
-        print("    [+] Pop-up Down Arrow selected >[1] ROT13")
+        print("    [+] Pop-up Down Arrow selected >[01] ROT13")
 
-        # Test Up Arrow in pop-up: Up Arrow moves back to >[0] WORDCNT
+        # Test Up Arrow in pop-up: Up Arrow moves back to >[00] WORDCNT
         time.sleep(0.2)
         os.write(master, b"\x1b[A")
-        out = read_until(master, b">[0] WORDCNT", timeout=4.0)
-        if b">[0] WORDCNT" not in out:
+        out = read_until(master, b">[00] WORDCNT", timeout=4.0)
+        if b">[00] WORDCNT" not in out:
             print("[-] Test 1 failed: Up arrow did not select slot 0.")
             return 1
-        print("    [+] Pop-up Up Arrow selected >[0] WORDCNT")
+        print("    [+] Pop-up Up Arrow selected >[00] WORDCNT")
 
         # Dismiss with ESC
         time.sleep(0.2)

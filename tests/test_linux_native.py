@@ -3090,7 +3090,7 @@ def test_bug_2_4_40_plugin_palette_modal():
                 modal_out
             ), f"Missing 50-col frame border:\n{modal_out}"
             assert ("> 1. ROT13" in modal_out or
-                    ">[0] WORDCNT" in modal_out), (
+                    ">[00] WORDCNT" in modal_out), (
                 f"Missing active selector on plugin item:\n{modal_out}"
             )
             assert "WORDCNT" in modal_out and "BEAUTIFY" in modal_out, (
@@ -3108,7 +3108,7 @@ def test_bug_2_4_40_plugin_palette_modal():
                 "utf-8", errors="replace"
             )
             assert ("> 2. WORDCNT" in down_out or
-                    ">[1] ROT13" in down_out), (
+                    ">[01] ROT13" in down_out), (
                 f"Expected selection moved:\n{down_out}"
             )
 

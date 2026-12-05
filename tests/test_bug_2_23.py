@@ -390,7 +390,7 @@ def test_bug_2_23(use_sec=False):
         selected = False
         for _ in range(8):
             os.write(master, b"\x1b[B")
-            ok, _ = read_until(master, b">[3]", timeout=0.6)
+            ok, _ = read_until(master, b">[03]", timeout=0.6)
             if ok:
                 selected = True
                 break
