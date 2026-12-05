@@ -231,6 +231,31 @@ ZD_DO_STEP:
 	LD	A,(WP_HIT_FLAG)
 	OR	A
 	JP	NZ,ZD_GO_WPHIT
+	LD	A,(VM_STATE)
+	CP	VM_PAUSED
+	JR	NZ,ZDS_RED
+	; Format "Ran: <DIS_BUF>" into status bar for immediate clarity
+	LD	HL,(LAST_EXEC_PC)
+	CALL	DISASM_AT
+	LD	DE,STAT_DYN_BUF
+	LD	HL,STR_ST_RAN
+	CALL	FMT_STR
+	LD	HL,DIS_BUF
+	LD	B,22
+ZDS_CP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,ZDS_CD
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	ZDS_CP
+ZDS_CD:
+	XOR	A
+	LD	(DE),A
+	LD	HL,STAT_DYN_BUF
+	LD	(STAT_MSG_PTR),HL
+ZDS_RED:
 	LD	HL,(V_PC)
 	LD	(DIS_VIEW_PC),HL
 	JP	ZD_REDRAW
@@ -517,6 +542,21 @@ VCPU_EXEC_ONE:
 	CALL	TRACE_RECORD
 	LD	HL,(V_PC)
 	LD	(CUR_INS_PC),HL
+	; Record LAST_EXEC_PC for real instructions (skip BDOS/WBOOT traps)
+	LD	DE,TRAP_BDOS
+	OR	A
+	SBC	HL,DE
+	JR	Z,VEO_NOT_REAL
+	LD	HL,(CUR_INS_PC)
+	LD	DE,TRAP_WBOOT
+	OR	A
+	SBC	HL,DE
+	JR	Z,VEO_NOT_REAL
+	LD	HL,(CUR_INS_PC)
+	LD	(LAST_EXEC_PC),HL
+	LD	A,1
+	LD	(HAS_LAST_EXEC),A
+VEO_NOT_REAL:
 	XOR	A
 	LD	(WP_HIT_FLAG),A
 	INC	A
@@ -1383,6 +1423,7 @@ LRV_SET_SP:
 	LD	(TRACE_HEAD),A
 	LD	(TRACE_COUNT),A
 	LD	(TRACE_SCROLL),A
+	LD	(HAS_LAST_EXEC),A
 	LD	A,VM_PAUSED
 	LD	(VM_STATE),A
 	LD	HL,STR_ST_READY
@@ -8346,8 +8387,40 @@ FDPH_NO:
 FMT_DIS_LEFT_ROW:
 	; Input: A = row index C, B = max label row guard (7 or 17)
 	; Formats left disassembly text into UI_LINE_BUF (advances CODE_CUR)
+	; On Row 0 when following live PC after >=1 executed instruction,
+	; renders '<XXXX ...' for LAST_EXEC_PC without advancing CODE_CUR.
 	LD	DE,UI_LINE_BUF
 	LD	C,A
+	OR	A
+	JR	NZ,FDLR_NORM
+	LD	A,(HAS_LAST_EXEC)
+	OR	A
+	JR	Z,FDLR_NORM
+	LD	HL,(DIS_VIEW_PC)
+	LD	DE,(V_PC)
+	OR	A
+	SBC	HL,DE
+	JR	NZ,FDLR_NORM
+	; Render last executed instruction with '<' prefix (keep CODE_CUR)
+	LD	DE,UI_LINE_BUF
+	LD	A,'<'
+	LD	(DE),A
+	INC	DE
+	LD	HL,(LAST_EXEC_PC)
+	CALL	FMT_HEX16
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	LD	(DE),A
+	INC	DE
+	PUSH	DE
+	LD	HL,(LAST_EXEC_PC)
+	CALL	DISASM_AT
+	POP	DE
+	JR	FDLR_EMIT_BYTES
+
+FDLR_NORM:
+	LD	DE,UI_LINE_BUF
 	LD	A,(DIS_LBL_DONE)
 	OR	A
 	JR	NZ,FDLR_INST
@@ -8404,6 +8477,8 @@ FDLR_PF:
 	CALL	DISASM_AT		; HL = next VA, fills DIS_BUF
 	LD	(CODE_CUR),HL
 	POP	DE
+
+FDLR_EMIT_BYTES:
 
 	LD	HL,DIS_BYTES
 	LD	A,(DIS_LEN)
@@ -9156,6 +9231,7 @@ STR_FTR_KEYS:	DB	" [S]tp [N]xt [U]t [R]un [B]p [M]m [C]on [L]d "
 STR_WFTR_KEYS:	DB	" [S]tep [N]ext [U]Out [R]un [B]rk [M]em "
 		DB	"[C]on(^]) [L]oad [A]rgs [X]Rst [Q]uit | ",0
 STR_ST_READY:	DB	"Ready (64KB Sandbox)",0
+STR_ST_RAN:	DB	"Ran: ",0
 STR_ST_EXIT:	DB	"Program exited (Warm Boot)",0
 STR_ST_HALT:	DB	"CPU HALT executed",0
 STR_ST_BRK:	DB	"Interrupted by user",0
@@ -9423,6 +9499,8 @@ WP_REQ_ST:	DW	0
 WP_REQ_END:	DW	0
 WP_END_PTR:	DW	0
 CUR_INS_PC:	DW	0
+LAST_EXEC_PC:	DW	0
+HAS_LAST_EXEC:	DB	0
 ED_VAL:		DW	0
 ED_IS16:	DB	0
 TRACE_HEAD:	DB	0
