@@ -58,11 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (39 Bugs Resolved;
+- **Status**: Active / 0 Open (59 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
-  Bugs 2.1.2, 2.1.13, 2.1.14, 2.1.16, 2.1.17, 2.1.18, 2.1.19, 2.1.21, 2.1.22,
-  2.1.23, 2.1.24, 2.1.25, 2.1.26, 2.1.27, 2.1.28, 2.1.29, 2.1.30, 2.1.31,
-  2.1.32, 2.1.33, 2.1.34, 2.1.35, 2.1.36, 2.1.37, 2.1.38, 2.1.39 Fixed).
+  Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.57 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -606,7 +605,7 @@ have been resolved and archived.
       (`DO_OPEN_FILE_UI`). Validated via `tests/test_bug_2_1_35.py`,
       `tests/test_fatfs_slot.py`, `tests/test_fatfs_vfs_hook.py`, and
       `tests/test_fatfs_plugin.py`. CCP headroom preserved at +256 bytes.
-  - [x] **Bug 2.1.36: Highlight Bar Horizontal Cursor Regression [FIXED]**:
+  - [x] **Bug 2.1.36A: Highlight Bar Horizontal Cursor Regression [FIXED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.9, 14.1, 14.2;
       `tests/test_dir_highlight_nav.py`.
     - *Issue*: In the Tier 1 Open File screen (`SE.COM`), when `<Tab>` is
@@ -651,7 +650,7 @@ have been resolved and archived.
       3. Validated 100% pass via `tests/test_dir_highlight_nav.py` and
          re-verified CCP margin (+232 B) in `SE.COM`.
 
-  - [x] **Bug 2.1.36: Continuous Down-Scroll Line Corruption in 120x40 Mode
+  - [x] **Bug 2.1.36B: Continuous Down-Scroll Line Corruption in 120x40 Mode
     [FIXED]**:
     - *Hardware / Platform*: SC131 (Z180 / RomWBW CP/M) / CP/M 2.2 & 3.0.
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 2.1, Section 3.1.
@@ -724,8 +723,8 @@ have been resolved and archived.
       (51,777 B, +170 B CCP headroom below `0xD000`) and verified live on
       physical RC2014 hardware (`SEC DOCA.TXT` -> `Ctrl+P` -> dynamic
       `WORDCNT.OVL` -> dynamic `DIFF.PRL` vs `OTHER.TXT` -> clean exit to `J>`).
-  - [x] **Bug 2.1.39: Plugin Manager Status Label (`[Ready]` vs `[RESIDENT]`) &
-    Right-Hand Column Misalignment [FIXED]**:
+  - [x] **Bug 2.1.39A: Plugin Manager Status Label (`[Ready]` vs `[RESIDENT]`)
+    & Right-Hand Column Misalignment [FIXED]**:
     - *Reference*: `plugins/plugin.asm` (`FORMAT_PLUGIN_SLOT_ROW`,
       `STR_PLUG_EMPTY_ROW`, `STR_PLUG_STAT_RESIDENT`, `STR_PLUG_STAT_DYN`) and
       `docs/UI_UX_DESIGN.md` Section 7.
@@ -752,7 +751,7 @@ have been resolved and archived.
       `test_cpm_dynamic_plugins.py` (PASS), and `build_all_variants.py`
       (18/18 PASS).
 
-  - [x] **Bug 2.1.39: `DIFF.PRL` Unsanitized TAB & Control Characters Corrupt
+  - [x] **Bug 2.1.39B: `DIFF.PRL` Unsanitized TAB & Control Characters Corrupt
     Center Divider Alignment in `120x40` & `80x24` [FIXED]**:
     - *Hardware / Platform*: RC2014 (Z80 / RomWBW CP/M 2.2) — `DIFF.PRL`.
     - *Reference*: `plugins/diff.asm` (`RLA_TEXT_LOOP`, `RLM_PRINT_CHAR`,
