@@ -1007,6 +1007,89 @@ have been resolved and archived.
       (0 KB free + mid-file `BDOS 34` abort) via
       `tests/test_secz80_write_error.py`.
 
+  - [x] **Bug 2.1.50: `SECZ80.PRL` Rejects Array Parameter Suffixes
+    (`char *argv[]`) and Truncates `char *` / `char **` Pointers [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SECZ80.PRL` in-editor C89 compiler plugin.
+    - *Reference*: `plugins/secz80.asm` (`PFN_PLP`, `PTS_P`, `IS_LV_BYTE`,
+      `EMIT_LOAD_LV`, `EMIT_STORE_LV`, `PPF_IDX`, `PU_DEREF`, `EE_GLP`,
+      `EE_GARR`, `PARSE_LOCAL_DECL`, `PTU_DECL`).
+    - *Symptom*: Compiling standard C programs declaring
+      `int main(int argc, char *argv[])` failed in `SECZ80.PRL` with 8 syntax
+      errors starting at line 3 (`Line 3: Syntax error`). Additionally,
+      loading, storing, or indexing `char *` / `char **` values truncated
+      16-bit addresses to 1 byte and failed to scale `argv[i]` offsets by 2.
+    - *Root Cause*: `PFN_PLP` did not consume trailing `[` / `]` brackets on
+      parameter declarations, `PTS_P` did not track two-level pointers
+      (`char **`), and codegen routines tested `AND TF_CHAR` without checking
+      `TF_PTR` / `TF_PTRPTR`.
+    - *Resolution*: Added `TF_PTRPTR` (`40H`) and `IS_LV_BYTE` (`TF_CHAR` set
+      and `TF_PTR` clear), extended `PFN_PLP` to parse `[]` / `[N]` parameter
+      suffixes and patch `LSYM_TBL` flags, and updated `PTS_P`, `EMIT_LOAD_LV`,
+      `EMIT_STORE_LV`, `PPF_IDX`, `PU_DEREF`, `EE_GLP`, `EE_GARR`, and
+      local/global array sizing for 16-bit pointer fidelity. Verified via
+      `tests/test_secz80_prl_hello.py` (commit `6d412b5`).
+
+  - [x] **Bug 2.1.51: `SECZ80.PRL` Missing `printf()` Built-In Support
+    [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SECZ80.PRL` in-editor C89 compiler plugin.
+    - *Reference*: `plugins/secz80.asm` (`BUILTIN_TBL`, `PPC_EMIT`,
+      `EMIT_EPILOGUE`, `BLOB_PRINTF`, `BLOB_PINT`).
+    - *Symptom*: Calling `printf(...)` from C programs compiled with
+      `SECZ80.PRL` emitted an unresolved `CALL _printf` symbol that failed
+      assembly under `Z80ASM.PRL`.
+    - *Root Cause*: `BUILTIN_TBL` only registered non-variadic I/O built-ins
+      (`putchar`, `puts`, `getchar`, `print_int`, `print_uint`, `print_hex`,
+      `bdos`, `inp`, `outp`), and `PP_CALL` had no mechanism to pass the
+      pushed argument count to variadic built-ins.
+    - *Resolution*: Registered `"printf"` in `BUILTIN_TBL` with sentinel
+      `0FFH`, emitted `LD A, <argc>` prior to `CALL _printf` in `PPC_EMIT`,
+      added `RT_USED3` / `RT3_PRINTF` dependency propagation (`RT2_PUTC |
+      RT2_PINT | RT2_PUINT` -> `RT_UDIV16`), exposed `__cpi_go` in
+      `BLOB_PINT`, and implemented `BLOB_PRINTF` (`%c`, `%s`, `%d`, `%i`,
+      `%u`, `%x`, `%X`, `%%`, width/flag modifiers). Verified via
+      `tests/test_secz80_prl_hello.py` (commit `6d412b5`).
+
+  - [x] **Bug 2.1.52: `SECZ80.PRL` Startup Prologue Missing CP/M `0080H`
+    `argc`/`argv` Parsing [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SECZ80.PRL` in-editor C89 compiler plugin.
+    - *Reference*: `plugins/secz80.asm` (`BLOB_HDR_CCP`, `BLOB_HDR_TPA`,
+      `BLOB_ARGV`, `EMIT_EPILOGUE`).
+    - *Symptom*: Programs compiled with `SECZ80.PRL` declaring
+      `int main(int argc, char *argv[])` received uninitialized stack garbage
+      for `argc` and `argv` instead of CP/M command-line arguments.
+    - *Root Cause*: `BLOB_HDR_CCP` and `BLOB_HDR_TPA` invoked `CALL _main`
+      directly without reading the CP/M command tail at `0080H` or pushing
+      `argc` and `argv` onto the stack.
+    - *Resolution*: Added `BLOB_ARGV` (`__cz_argv`, copying and tokenizing
+      `0080H` into `_CZ_CMDBUF` and `_CZ_ARGV` with `argv[0] = "PROG"` and up
+      to 16 NULL-terminated arguments) and updated `BLOB_HDR_CCP` /
+      `BLOB_HDR_TPA` to invoke `CALL __cz_argv`, push `DE` (`argc`) and `HL`
+      (`argv`), call `_main`, and clean both words while remaining compatible
+      with `int main(void)`. Verified via `tests/test_secz80_prl_hello.py`
+      and `tests/test_secz80_phase5.py` (commit `6d412b5`).
+
+  - [x] **Bug 2.1.53: `SECZ80.PRL` `READ_ESC` Clobbers Register `B` and
+    Corrupts Pooled String Lengths [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SECZ80.PRL` in-editor C89 compiler plugin.
+    - *Reference*: `plugins/secz80.asm` (`READ_ESC`, `LN_STR`,
+      `EMIT_STR_POOL`).
+    - *Symptom*: Any C string literal containing escape sequences (`\r`, `\n`,
+      `\t`, `\0`) caused `EMIT_STR_POOL` to emit thousands of bytes of random
+      Far RAM (`> 300` `DB` lines per string), inflating generated `.ASM`
+      files from ~300 lines to over 1,395 lines.
+    - *Root Cause*: `LN_STR` accumulated the 16-bit string byte length in
+      `BC`, while `READ_ESC` loaded the translated escape character into
+      register `B` (`LD B, 10` / `LD B, 13` / `LD B, 9`), corrupting the high
+      byte of `BC` by `+2560` or `+3328` bytes per escaped string.
+    - *Resolution*: Rewrote `READ_ESC` to load the translated escape byte
+      directly into `A` without modifying `BC`, `DE`, or `HL`. Verified exact
+      string pool emission and `HELLO.ASM` / `PFMT.ASM` assembly under
+      `Z80ASM.PRL` via `tests/test_secz80_prl_hello.py` (commit `6d412b5`).
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
