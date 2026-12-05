@@ -864,6 +864,77 @@ def run_tests() -> bool:
         print("[+] Step 11: GIT ADD no-mutate and fresh-init identity "
               "fallback verified.", flush=True)
 
+        # ---- Step 12: Bug 2.1.68 nested subcommands under CCP ----
+        print("[*] Step 12: Verifying GIT STASH/REMOTE/REFLOG nested "
+              "subcommands under CCP uppercasing...", flush=True)
+        put_rc2 = put_file(
+            git_srv, sid, sess9, "UNBORN", "NOTE.TXT", b"Dirty edit\r\n"
+        )
+        if put_rc2 != GIT_OK:
+            print(f"[-] Step 12: PUT dirty NOTE.TXT failed: rc={put_rc2}",
+                  flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "UNBORN", "STASH", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0:
+            print(f"[-] Step 12: GIT STASH failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "UNBORN", "STASH LIST", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or b"stash@{0}" not in out:
+            print(f"[-] Step 12: GIT STASH LIST failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "UNBORN", "STASH SHOW STASH@{0}",
+            cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or b"NOTE.TXT" not in out:
+            print(f"[-] Step 12: GIT STASH SHOW STASH@{{0}} failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "UNBORN", "STASH POP", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0:
+            print(f"[-] Step 12: GIT STASH POP failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "UNBORN",
+            "REMOTE ADD ORIGIN https://example.invalid/repo.git", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0:
+            print(f"[-] Step 12: GIT REMOTE ADD failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "UNBORN", "REMOTE -V", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or b"origin\t" not in out:
+            print(f"[-] Step 12: GIT REMOTE -V failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "UNBORN", "REMOTE REMOVE ORIGIN", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0:
+            print(f"[-] Step 12: GIT REMOTE REMOVE failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "UNBORN", "REFLOG SHOW", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or b"HEAD@{0}" not in out:
+            print(f"[-] Step 12: GIT REFLOG SHOW failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        print("[+] Step 12: Nested subcommands (STASH/REMOTE/REFLOG) "
+              "verified under CCP uppercasing.", flush=True)
+
     elapsed = time.monotonic() - t0
     print(f"[+] All CP/NET-GIT Protocol tests PASSED in {elapsed:.2f}s!",
           flush=True)
