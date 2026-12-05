@@ -330,8 +330,8 @@ def run_test():
             drain_pty(master, idle_s=0.15, max_s=0.5)
 
             os.write(master, b"SE P4DBG.ASM\r")
-            out = read_until(master, b"Editor keys", timeout=25.0)
-            out += drain_pty(master, idle_s=0.5, max_s=2.0)
+            out = read_until(master, b"| CP/M  |", timeout=25.0)
+            out += drain_pty(master, idle_s=0.5, max_s=2.5)
             if b"Editor keys" not in strip_ansi(out):
                 print(f"[-] Step 2: SE failed opening P4DBG.ASM. "
                       f"Buffer: {repr(out[-300:])}", flush=True)
