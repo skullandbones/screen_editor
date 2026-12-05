@@ -555,24 +555,41 @@ void plugin_autoload_mgr(void)
                                        *val == 'Y') ? 1 : 0;
                 continue;
             }
-            if (strncmp(p, "SLOT", 4) == 0 && p[4] >= '0' && p[4] <= '7' &&
-                p[5] == '=') {
+            if (strncmp(p, "SLOT", 4) == 0 && p[4] >= '0' && p[4] <= '9') {
                 uint8_t slot = (uint8_t)(p[4] - '0');
-                char *name = p + 6;
-                char *end = name + strlen(name);
-                char resolved[256];
-                while (end > name && (*(end - 1) == '\r' ||
-                                      *(end - 1) == '\n' ||
-                                      *(end - 1) == ' ' ||
-                                      *(end - 1) == '\t' ||
-                                      *(end - 1) == 0x1A)) {
-                    end--;
-                    *end = '\0';
+                char *eq = p + 5;
+                if (*eq >= '0' && *eq <= '9') {
+                    slot = (uint8_t)(slot * 10 + (uint8_t)(*eq - '0'));
+                    eq++;
                 }
-                if (*name != '\0') {
-                    if (plugin_resolve_so_path(name, resolved,
-                                               sizeof(resolved)) == 0) {
-                        plugin_load_so_into_slot(slot, resolved);
+                if (*eq == '=' && slot < PLUGIN_MAX_SLOTS) {
+                    char *name = eq + 1;
+                    char *end = name + strlen(name);
+                    char *comma;
+                    char resolved[256];
+                    while (end > name && (*(end - 1) == '\r' ||
+                                          *(end - 1) == '\n' ||
+                                          *(end - 1) == ' ' ||
+                                          *(end - 1) == '\t' ||
+                                          *(end - 1) == 0x1A)) {
+                        end--;
+                        *end = '\0';
+                    }
+                    comma = strchr(name, ',');
+                    if (comma) {
+                        *comma = '\0';
+                        end = comma;
+                        while (end > name && (*(end - 1) == ' ' ||
+                                              *(end - 1) == '\t')) {
+                            end--;
+                            *end = '\0';
+                        }
+                    }
+                    if (*name != '\0') {
+                        if (plugin_resolve_so_path(name, resolved,
+                                                   sizeof(resolved)) == 0) {
+                            plugin_load_so_into_slot(slot, resolved);
+                        }
                     }
                 }
             }
@@ -686,14 +703,26 @@ int plugin_exec_slot(uint8_t slot, uint8_t action)
 void plugin_manager_ui(void)
 {
     uint8_t selected = 0;
+    uint8_t scroll_top = 0;
     uint8_t i;
-    char line_bufs[16][80];
-    const char *lines[16];
+    char line_bufs[24][80];
+    const char *lines[24];
 
     hal_console_hide_cursor();
 
     while (1) {
         size_t active_count = 0;
+        uint8_t vis_rows = (g_active_rows >= 32) ? PLUGIN_MAX_SLOTS : 8;
+        uint8_t total_lines = (uint8_t)(8 + vis_rows);
+
+        if (vis_rows >= PLUGIN_MAX_SLOTS) {
+            scroll_top = 0;
+        } else if (selected < scroll_top) {
+            scroll_top = selected;
+        } else if (selected >= (uint8_t)(scroll_top + vis_rows)) {
+            scroll_top = (uint8_t)(selected - vis_rows + 1);
+        }
+
         for (i = 0; i < PLUGIN_MAX_SLOTS; i++) {
             if (s_linux_slots[i].entry.active) {
                 active_count++;
@@ -705,34 +734,35 @@ void plugin_manager_ui(void)
             "(64-Bit Dynamic Shared Objects)");
         line_bufs[1][0] = '\0';
         snprintf(line_bufs[2], sizeof(line_bufs[2]),
-                 "   Search: [%-32.32s]                Loaded: [%u/8]",
+                 "   Search: [%-32.32s]               Loaded: [%u/16]",
                  s_plugin_search_path, (unsigned)active_count);
         line_bufs[3][0] = '\0';
         snprintf(line_bufs[4], sizeof(line_bufs[4]),
-            "   Slot Plugin Name      Type   Size    Exec Mode  "
-            "Capabilities     Status ");
+            "  Slot  Plugin Name      Type   Size    Exec Mode  "
+            "Capabilities    Status  ");
         snprintf(line_bufs[5], sizeof(line_bufs[5]),
-            "   ----+----------------+------+-------+----------+"
+            "  -----+----------------+------+-------+----------+"
             "---------------+--------");
 
-        for (i = 0; i < PLUGIN_MAX_SLOTS; i++) {
-            if (s_linux_slots[i].entry.active) {
-                const char *name_str = (s_linux_slots[i].desc &&
-                                        s_linux_slots[i].desc->name[0]) ?
-                                       s_linux_slots[i].desc->name :
-                                       s_linux_slots[i].entry.name;
-                const char *type_str = s_linux_slots[i].is_builtin ?
+        for (i = 0; i < vis_rows; i++) {
+            uint8_t idx = (uint8_t)(scroll_top + i);
+            if (s_linux_slots[idx].entry.active) {
+                const char *name_str = (s_linux_slots[idx].desc &&
+                                        s_linux_slots[idx].desc->name[0]) ?
+                                       s_linux_slots[idx].desc->name :
+                                       s_linux_slots[idx].entry.name;
+                const char *type_str = s_linux_slots[idx].is_builtin ?
                                        "BUILTIN" : "SO";
-                const char *mode_str = s_linux_slots[i].is_builtin ?
+                const char *mode_str = s_linux_slots[idx].is_builtin ?
                                        "BUILTIN" : "SHARED LIB";
                 char size_str[24] = "--";
-                if (s_linux_slots[i].file_size > 0) {
+                if (s_linux_slots[idx].file_size > 0) {
                     snprintf(size_str, sizeof(size_str), "%luB",
-                             (unsigned long)s_linux_slots[i].file_size);
+                             (unsigned long)s_linux_slots[idx].file_size);
                 }
                 const char *cap_str = "Standard";
-                if (s_linux_slots[i].desc) {
-                    uint16_t caps = s_linux_slots[i].desc->capabilities;
+                if (s_linux_slots[idx].desc) {
+                    uint16_t caps = s_linux_slots[idx].desc->capabilities;
                     if ((caps & 0x0004) && (caps & 0x0008)) {
                         cap_str = "Doc, Modal";
                     } else if (caps & 0x0004) {
@@ -746,10 +776,10 @@ void plugin_manager_ui(void)
                     }
                 }
                 snprintf(line_bufs[6 + i], sizeof(line_bufs[6 + i]),
-                         "  %c[%u] %-16.16s %-6.6s %-7.7s %-10.10s %-15.15s "
-                         "[Ready] ",
-                         (i == selected) ? '>' : ' ',
-                         (unsigned)i,
+                         "  %c[%02u] %-16.16s %-6.6s %-7.7s %-10.10s "
+                         "%-15.15s [Ready] ",
+                         (idx == selected) ? '>' : ' ',
+                         (unsigned)idx,
                          name_str,
                          type_str,
                          size_str,
@@ -757,10 +787,10 @@ void plugin_manager_ui(void)
                          cap_str);
             } else {
                 snprintf(line_bufs[6 + i], sizeof(line_bufs[6 + i]),
-                         "  %c[%u] %-16.16s %-6.6s %-7.7s %-10.10s %-15.15s "
-                         "[Free]  ",
-                         (i == selected) ? '>' : ' ',
-                         (unsigned)i,
+                         "  %c[%02u] %-16.16s %-6.6s %-7.7s %-10.10s "
+                         "%-15.15s [Free]  ",
+                         (idx == selected) ? '>' : ' ',
+                         (unsigned)idx,
                          "(empty slot)",
                          "--",
                          "--",
@@ -769,15 +799,15 @@ void plugin_manager_ui(void)
             }
         }
 
-        line_bufs[14][0] = '\0';
-        snprintf(line_bufs[15], sizeof(line_bufs[15]),
+        line_bufs[6 + vis_rows][0] = '\0';
+        snprintf(line_bufs[7 + vis_rows], sizeof(line_bufs[7 + vis_rows]),
             " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   "
             "[S]=Save Config   [Q]=Exit");
 
-        for (i = 0; i < 16; i++) {
+        for (i = 0; i < total_lines; i++) {
             lines[i] = line_bufs[i];
         }
-        render_tier1_workspace_screen(lines, 16, 75);
+        render_tier1_workspace_screen(lines, total_lines, 75);
 
         int k;
         while ((k = hal_console_getkey()) <= 0) {
@@ -798,7 +828,7 @@ void plugin_manager_ui(void)
                        (PLUGIN_MAX_SLOTS - 1) : (selected - 1);
         } else if (k == KEY_DOWN) {
             selected = (selected + 1) % PLUGIN_MAX_SLOTS;
-        } else if (k >= '0' && k <= '7') {
+        } else if (k >= '0' && k <= '9') {
             selected = (uint8_t)(k - '0');
         } else if (k == 'u' || k == 'U') {
             plugin_unload_slot(selected);
@@ -918,28 +948,38 @@ void show_plugin_palette_ctx(uint8_t ctx)
         break;
     }
 
-    height = (uint8_t)(num_items + 6);
+    uint8_t vis_rows = (num_items > 8) ? 8 : num_items;
+    uint8_t scroll_top = 0;
+
+    height = (uint8_t)(vis_rows + 6);
     top = (uint8_t)(((g_active_rows - height) / 2) + 1);
     left = (uint8_t)(((g_active_cols - width) / 2) + 1);
 
     hal_console_hide_cursor();
 
     while (1) {
+        if (selected < scroll_top) {
+            scroll_top = selected;
+        } else if (selected >= (uint8_t)(scroll_top + vis_rows)) {
+            scroll_top = (uint8_t)(selected - vis_rows + 1);
+        }
+
         modal_draw_frame(top, left, width, height, title);
 
-        for (i = 0; i < num_items; i++) {
+        for (i = 0; i < vis_rows; i++) {
             char line_buf[128];
-            uint8_t slot_idx = active_indices[i];
-            snprintf(line_buf, sizeof(line_buf), "%c[%u] %-13.13s%-30.30s",
-                     (i == selected) ? '>' : ' ',
-                     (unsigned)i,
+            uint8_t item_idx = (uint8_t)(scroll_top + i);
+            uint8_t slot_idx = active_indices[item_idx];
+            snprintf(line_buf, sizeof(line_buf), "%c[%02u] %-12.12s%-30.30s",
+                     (item_idx == selected) ? '>' : ' ',
+                     (unsigned)slot_idx,
                      s_linux_slots[slot_idx].desc->name,
                      s_linux_slots[slot_idx].desc->description);
             modal_draw_row_left(top + 3 + i, left, width, line_buf);
         }
 
-        modal_draw_horiz_border(top + 3 + num_items, left, width);
-        modal_draw_row_centered(top + 4 + num_items, left, width,
+        modal_draw_horiz_border(top + 3 + vis_rows, left, width);
+        modal_draw_row_centered(top + 4 + vis_rows, left, width,
             " [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ");
 
         int k;
@@ -1030,7 +1070,7 @@ extern uint16_t g_hbios_dst_addr;
 extern uint16_t g_hbios_len_tmp;
 void hbios_do_copy_len(void);
 
-extern uint8_t  g_plugin_registry[256];
+extern uint8_t  g_plugin_registry[512];
 extern uint8_t  g_plugin_far_bank;
 extern uint8_t  g_plugin_is_far_exec;
 extern uint8_t  g_plugin_mgr_bank;
@@ -1038,10 +1078,6 @@ extern uint8_t  g_plugin_mgr_loaded;
 extern uint8_t  g_popup_context_id;
 extern uint16_t g_far_entry_addr;
 extern uint16_t g_far_de_arg;
-extern uint16_t g_far_reloc_addr;
-extern uint16_t g_far_reloc_bmap;
-extern uint16_t g_far_reloc_size;
-extern uint8_t  g_far_reloc_bias;
 extern uint8_t  g_far_ret_a;
 extern uint8_t  g_far_ret_c;
 extern uint8_t  g_far_ret_carry;
@@ -1051,7 +1087,11 @@ extern uint8_t  g_host_api_rows;
 extern uint8_t  g_host_api_mgr_slot;
 extern uint8_t  tramp_far_bdos;
 void hal_far_exec_call(void);
-void hal_far_relocate_prl(uint8_t bank);
+
+static uint8_t *reg_ent(uint8_t slot)
+{
+    return g_plugin_registry + ((uint16_t)slot << 5);
+}
 
 static uint8_t s_borrowed_banks[4];
 static uint8_t s_borrowed_cnt = 0;
@@ -1112,7 +1152,7 @@ static void release_far_bank(uint8_t bank)
 
 void plugin_init_registry(void)
 {
-    memset(g_plugin_registry, 0, 256);
+    memset(g_plugin_registry, 0, 512);
     s_borrowed_cnt = 0;
     g_plugin_mgr_loaded = 0;
     g_plugin_mgr_bank = 0;
@@ -1139,7 +1179,7 @@ static int is_range_free_in_bank(uint8_t bank, uint8_t cand_page,
         return 0;
     }
     for (s_irf_slot = 0; s_irf_slot < PLUGIN_MAX_SLOTS; s_irf_slot++) {
-        s_irf_ent = &g_plugin_registry[s_irf_slot * 32];
+        s_irf_ent = reg_ent(s_irf_slot);
         if (s_irf_ent[22] == SLOT_STATE_LOADED && s_irf_ent[24] == bank) {
             s_irf_sj = s_irf_ent[25];
             s_irf_ej = (uint8_t)(s_irf_sj + s_irf_ent[27]);
@@ -1310,6 +1350,8 @@ static uint8_t  s_pe_saved_ftype;
 static uint8_t  s_pe_is_dyn;
 static uint8_t *s_pe_ent;
 
+static const uint8_t s_class_pages[4] = {16, 32, 64, 128};
+
 int plugin_load_by_name(const char *filename)
 {
 #ifdef __CPM__
@@ -1322,7 +1364,7 @@ int plugin_load_by_name(const char *filename)
         s_pln_target_slot = 0xFF;
     } else {
         for (s_pln_slot = 0; s_pln_slot < PLUGIN_MAX_SLOTS; s_pln_slot++) {
-            if (g_plugin_registry[s_pln_slot * 32 + 22] == SLOT_STATE_EMPTY) {
+            if (reg_ent(s_pln_slot)[22] == SLOT_STATE_EMPTY) {
                 break;
             }
         }
@@ -1354,7 +1396,8 @@ int plugin_load_by_name(const char *filename)
     s_pln_caps = *(uint16_t *)(g_scratch_line_buf + 28);
     s_pln_sclass = (uint8_t)((s_pln_caps >> 6) & 3);
 
-    if (s_pln_psize > (uint16_t)(4096U << s_pln_sclass)) goto load_err;
+    s_pln_pcnt = s_class_pages[s_pln_sclass];
+    if (s_pln_psize > ((uint16_t)s_pln_pcnt << 8)) goto load_err;
     if (s_pln_sclass >= 2 && (s_pln_caps & CAP_TPA_EXEC)) goto load_err;
     if (s_pln_sclass == 1 && (s_pln_caps & CAP_TPA_EXEC)) {
         s_pln_fp = s_pln_psize + s_pln_bss + 256;
@@ -1370,11 +1413,11 @@ int plugin_load_by_name(const char *filename)
 
     if ((s_pln_caps & CAP_TPA_EXEC) || (s_pln_sclass == 0)) {
         s_pln_suballoc = 1;
-        s_pln_pcnt = (s_pln_caps & CAP_TPA_EXEC) ?
-            (uint8_t)((s_pln_sec + 3U) >> 1) : 16;
+        if (s_pln_caps & CAP_TPA_EXEC) {
+            s_pln_pcnt = (uint8_t)((s_pln_sec + 3U) >> 1);
+        }
     } else {
         s_pln_suballoc = 0;
-        s_pln_pcnt = (uint8_t)(16 << s_pln_sclass);
     }
 
     s_pln_fbank = 0;
@@ -1386,19 +1429,23 @@ int plugin_load_by_name(const char *filename)
 
     s_pln_baddr = (uint16_t)s_pln_bpage << 8;
 
-    s_pln_ent = &g_plugin_registry[s_pln_slot * 32];
+    s_pln_ent = reg_ent(s_pln_slot);
     memcpy(s_pln_ent, g_scratch_line_buf + 12, 16);
-    *(uint16_t *)(s_pln_ent + 16) = s_pln_psize;
-    *(uint16_t *)(s_pln_ent + 18) = s_pln_laddr;
-    *(uint16_t *)(s_pln_ent + 20) = s_pln_caps;
-    s_pln_ent[22] = 1;
-    s_pln_ent[23] = ((s_pln_caps & CAP_FAR_EXEC) &&
-               (s_pln_laddr != 0 || s_pln_bpage == 0)) ? 1 : 0;
-    s_pln_ent[24] = s_pln_fbank;
-    s_pln_ent[25] = s_pln_bpage;
-    s_pln_ent[26] = s_pln_sclass;
-    s_pln_ent[27] = s_pln_pcnt;
-    s_pln_ent[28] = (uint8_t)s_plug_fcb.ext[0];
+    s_pln_ent += 16;
+    *(uint16_t *)s_pln_ent = s_pln_psize;
+    s_pln_ent += 2;
+    *(uint16_t *)s_pln_ent = s_pln_laddr;
+    s_pln_ent += 2;
+    *(uint16_t *)s_pln_ent = s_pln_caps;
+    s_pln_ent += 2;
+    *s_pln_ent++ = 1;
+    *s_pln_ent++ = ((s_pln_caps & CAP_FAR_EXEC) &&
+                    (s_pln_laddr != 0 || s_pln_bpage == 0)) ? 1 : 0;
+    *s_pln_ent++ = s_pln_fbank;
+    *s_pln_ent++ = s_pln_bpage;
+    *s_pln_ent++ = s_pln_sclass;
+    *s_pln_ent++ = s_pln_pcnt;
+    *s_pln_ent = (uint8_t)s_plug_fcb.ext[0];
 
     read_sectors_to_bank(s_pln_fbank, (uint16_t)(s_pln_baddr + 256U),
                          s_pln_sec);
@@ -1541,7 +1588,7 @@ void plugin_unload_slot(uint8_t slot)
     if (slot >= PLUGIN_MAX_SLOTS) {
         return;
     }
-    s_irf_ent = &g_plugin_registry[slot * 32];
+    s_irf_ent = reg_ent(slot);
     s_irf_sj = s_irf_ent[22];
     if (s_irf_sj == SLOT_STATE_EMPTY) {
         return;
@@ -1552,8 +1599,8 @@ void plugin_unload_slot(uint8_t slot)
         return;
     }
     for (s_irf_slot = 0; s_irf_slot < PLUGIN_MAX_SLOTS; s_irf_slot++) {
-        if (g_plugin_registry[s_irf_slot * 32 + 22] == SLOT_STATE_LOADED &&
-            g_plugin_registry[s_irf_slot * 32 + 24] == s_irf_ej) {
+        s_irf_ent = reg_ent(s_irf_slot);
+        if (s_irf_ent[22] == SLOT_STATE_LOADED && s_irf_ent[24] == s_irf_ej) {
             return;
         }
     }
@@ -1574,7 +1621,7 @@ int plugin_exec_slot(uint8_t slot, uint8_t action)
     if (slot >= PLUGIN_MAX_SLOTS) {
         return -1;
     }
-    s_pe_ent = &g_plugin_registry[slot * 32];
+    s_pe_ent = reg_ent(slot);
     if (s_pe_ent[22] == SLOT_STATE_EMPTY) {
         return -1;
     }
@@ -1697,7 +1744,7 @@ void show_plugin_palette_ctx(uint8_t ctx)
             continue;
         }
         s_ppc_modal = (uint8_t)(s_ppc_act != 0 ||
-            (g_plugin_registry[s_ppc_slot * 32 + 20] & CAP_MODAL_UI));
+            (reg_ent(s_ppc_slot)[20] & CAP_MODAL_UI));
         if (s_ppc_modal) {
             redraw_base_screen(ctx);
         }
@@ -1826,7 +1873,7 @@ void show_plugin_palette_ctx(uint8_t ctx)
 int plugin_find_vfs(void)
 {
     for (s_irf_slot = 0; s_irf_slot < PLUGIN_MAX_SLOTS; s_irf_slot++) {
-        s_irf_ent = &g_plugin_registry[s_irf_slot * 32];
+        s_irf_ent = reg_ent(s_irf_slot);
         if (s_irf_ent[22] == SLOT_STATE_LOADED && (s_irf_ent[21] & 0x01)) {
             return (int)s_irf_slot;
         }

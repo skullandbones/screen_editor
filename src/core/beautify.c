@@ -235,7 +235,7 @@ int do_ctrl_y_beautify(void)
     return 0;
 }
 #else
-extern uint8_t g_plugin_registry[256];
+extern uint8_t g_plugin_registry[512];
 
 int do_ctrl_y_beautify(void)
 {
