@@ -1273,6 +1273,103 @@ have been resolved and archived.
       `TRAMP_VFS_EXEC`, and added defensive `DI` guards at entry to
       `TRAMP_FAR_PEEK` and `TRAMP_FAR_POKE` in `src/core/plugin_tramp.asm`.
 
+  - [x] **Bug 2.1.62: `GIT.COM` `GIT ADD <protected>` Prints Misleading
+    `pathspec` Error & Lacks `CPMTOOLS` Override for System Tools [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `GIT.COM` (`tools/git_cpm/git.asm`) and CP/NET-GIT host bridge
+      (`tests/hil/cpnet_git.py`).
+    - *Reference*: `tools/git_cpm/git.asm` (`CHECK_ADD_PROTECTED`,
+      `CLASSIFY_WORK_PROT`, `PARSE_TOOLS_OPT`, `SAFE_ERASE_PLAN_FILE`),
+      `tests/hil/cpnet_git.py` (`ALWAYS_PROTECTED_FILES`,
+      `PROTECTED_TOOL_FILES`, `_handle_hash_list`, `_handle_exec`),
+      `docs/CPNET_GIT_DESIGN.md` Section 4.3, `docs/GITGUIDE.TXT`.
+    - *Symptom*: Running `GIT ADD GIT.COM` on CP/M silently omitted `GIT.COM`
+      from pre-sync upload and invoked host `git add GIT.COM`, printing the
+      misleading error `fatal: pathspec 'GIT.COM' did not match any files`.
+      Additionally, no mechanism existed to commit CP/M system tools
+      (`SE.COM`, `GIT.COM`, `PLUGIN.CFG`, `*.PRL`, `*.OVL`) into a dedicated
+      tools repo for fresh-drive checkout without Xmodem.
+    - *Root Cause*: `is_eligible_cpm_83()` excluded `PROTECTED_CPM_FILES`
+      silently inside `_handle_hash_list` without rejecting protected `add`
+      targets upfront or providing a scoped tools-repo override.
+    - *Resolution*: Split protection into `ALWAYS_PROTECTED_FILES`
+      (`CONFIG.GIT`, `FILES.GIT`, `GITMSG.TMP`, `GIT.$$$`) and
+      `PROTECTED_TOOL_FILES` (`SE.COM`, `GIT.COM`, `PLUGIN.CFG`, `*.PRL`,
+      `*.OVL`), added client- and host-side Option A fast-fail errors, and
+      implemented `GIT.COM --TOOLS` (`FLAG_HASH_TOOLS=0x04`,
+      `FLAG_EXEC_TOOLS=0x08`) gated strictly on `ACTIVE=CPMTOOLS` with
+      fresh-drive `FLAG_EXEC_MUTATED` checkout support and `GIT.COM` delete
+      protection. Verified via `tests/test_git_com_cpmtools.py` (commit
+      `e8d6651`).
+
+  - [x] **Bug 2.1.63: `GIT.COM` `SECTOR_EFF_LEN` Truncates Binary
+    `.COM`/`.PRL`/`.OVL` Files on Z80 `0x1A` (`LD A,(DE)`) Opcodes [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `GIT.COM` (`tools/git_cpm/git.asm`) and `tests/hil/cpnet_git.py`.
+    - *Reference*: `tools/git_cpm/git.asm` (`INIT_WORK_IS_BIN`,
+      `SECTOR_EFF_LEN`, `CLOSE_AND_COMMIT_TMP`), `tests/hil/cpnet_git.py`
+      (`BINARY_EXTS`, `is_binary_file`, `_cpm_record_matches`).
+    - *Symptom*: Uploading Z80 machine-code binaries (`.COM`, `.PRL`, `.OVL`)
+      could truncate mid-file whenever a 128-byte code sector contained an
+      `0x1A` (`LD A,(DE)`) opcode without a `0x00` byte, and downloading
+      non-128-byte-aligned Linux binaries padded the final CP/M sector with
+      `0x1A` and triggered spurious CRC re-uploads on subsequent syncs.
+    - *Root Cause*: `SECTOR_EFF_LEN` tested only the current 128-byte sector
+      for `0x00` rather than tracking binary extensions or sticky binary mode,
+      and `CLOSE_AND_COMMIT_TMP` always padded partial sectors with `0x1A`.
+    - *Resolution*: Added `INIT_WORK_IS_BIN` / `BINARY_EXTS` extension checks
+      and sticky `FILE_IS_BIN` latching so binary files always read full
+      128-byte records and pad partial final sectors with `0x00`, plus host
+      `_cpm_record_matches()` 128-byte zero-padded binary comparison. Verified
+      with real `GIT.COM` and `ROT13.PRL` binaries in
+      `tests/test_git_com_cpmtools.py` (commit `e8d6651`).
+
+  - [x] **Bug 2.1.64: `CP/NET-GIT` `GIT_INIT_REPO` Defaults to `master` and
+    CP/M CCP Uppercasing Breaks `GIT CHECKOUT MAIN` / `GIT PUSH ORIGIN MAIN`
+    [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `GIT.COM` + CP/NET-GIT host bridge (`tests/hil/cpnet_git.py`).
+    - *Reference*: `tests/hil/cpnet_git.py` (`_handle_init_repo`,
+      `_resolve_ccp_refs`), `docs/GITGUIDE.TXT` Section 6.3.
+    - *Symptom*: `GIT INIT` ran bare `git init` (defaulting to `master` with
+      Git's default-branch hint when `init.defaultBranch` was unset), and once
+      switched to `main`, CP/M 2.2 CCP uppercasing turned `GIT CHECKOUT MAIN`
+      and `GIT PUSH -U ORIGIN MAIN` into `git checkout MAIN` and
+      `git push -u ORIGIN MAIN`, failing against lowercase branches/remotes.
+    - *Root Cause*: `_validate_git_args(ccp_upper=True)` only lowercased the
+      Git subcommand and option flags, leaving branch, tag, range, and remote
+      arguments uppercase.
+    - *Resolution*: Changed `_handle_init_repo` to invoke `git init -b main`
+      and added `_resolve_ccp_refs()` under `FLAG_CCP_UPPER` (`0x04`) to
+      resolve uppercased branch, tag, range (`A..B`), refspec (`SRC:DST`), and
+      remote arguments case-insensitively against live repo metadata while
+      lowercasing new branches on `CHECKOUT -B` / `SWITCH -C` / `BRANCH` and
+      preserving uppercase CP/M 8.3 files. Verified via
+      `tests/test_cpnet_git_proto.py` Steps 2 and 9 (commits `623512d`,
+      `60c7deb`).
+
+  - [x] **Bug 2.1.65: `CP/NET-GIT` `_resolve_ccp_refs()` Mishandles
+    `GIT BRANCH -M` as Value-Taking `-m` Message Flag Under CCP [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `GIT.COM` + CP/NET-GIT host bridge (`tests/hil/cpnet_git.py`).
+    - *Reference*: `tests/hil/cpnet_git.py` (`_resolve_ccp_refs`),
+      `tests/test_cpnet_git_proto.py` Step 10.
+    - *Symptom*: Running `GIT BRANCH -M MASTER MAIN` or `GIT BRANCH -M
+      NEWNAME` from CP/M (`FLAG_CCP_UPPER`) skipped ref resolution on the
+      first branch argument after `-m` and failed to lowercase the destination
+      branch name. Additionally, bare `GIT BRANCH`, `-A`, `-V`, branch
+      creation, and `-M` rename lacked dedicated automated test coverage.
+    - *Root Cause*: `"-m"` was listed unconditionally in `val_flags` (for
+      `commit -m` / `tag -m`), setting `skip_next=True` even when `sub ==
+      "branch"`, where `-m`/`-M`/`--move` is a boolean rename mode flag.
+    - *Resolution*: Excluded `sub == "branch" and low == "-m"` from
+      `skip_next`, added explicit `branch_is_move` handling in
+      `_resolve_ccp_refs()` to resolve existing source branch names and
+      lowercase new target names, and added Step 10 in
+      `tests/test_cpnet_git_proto.py` covering `GIT BRANCH`, `-A`, `-V`,
+      create, 1-arg and 2-arg `-M` rename, `-D` delete, and unborn-repo
+      `GIT BRANCH` / `GIT STATUS` behavior.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted

@@ -716,6 +716,117 @@ def run_tests() -> bool:
         print("[+] Step 9: CCP uppercase branch, range, remote, and file "
               "resolution verified.", flush=True)
 
+        # ---- Step 10: Comprehensive GIT BRANCH Subcommand Suite ----
+        print("[*] Step 10: Testing GIT BRANCH list, -A, -V, create, -M "
+              "rename, and -D delete...", flush=True)
+        # 1. Bare GIT BRANCH listing
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "BRANCH", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or b"* main" not in out:
+            print(f"[-] Step 10: Bare GIT BRANCH failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+
+        # 2. GIT BRANCH -A (includes remotes/origin/main)
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "BRANCH -A", cflags=0x04
+        )
+        if (st != GIT_OK or rc != 0 or b"* main" not in out
+                or b"remotes/origin/main" not in out):
+            print(f"[-] Step 10: GIT BRANCH -A failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+
+        # 3. GIT BRANCH -V (verbose listing)
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "BRANCH -V", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or b"* main" not in out:
+            print(f"[-] Step 10: GIT BRANCH -V failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+
+        # 4. GIT BRANCH TOPIC & GIT BRANCH TOPIC2 MAIN (create without co)
+        for cmd in ("BRANCH TOPIC", "BRANCH TOPIC2 MAIN"):
+            st, rc, _, _, out = exec_git(
+                git_srv, sid, sess9, "MYPROJ", cmd, cflags=0x04
+            )
+            if st != GIT_OK or rc != 0:
+                print(f"[-] Step 10: {cmd} failed: rc={rc} "
+                      f"Buffer: {repr(out)}", flush=True)
+                return False
+
+        # 5. GIT BRANCH -M TOPIC TOPIC_NEW (2-arg rename under CCP upper)
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "BRANCH -M TOPIC TOPIC_NEW",
+            cflags=0x04,
+        )
+        if st != GIT_OK or rc != 0:
+            print(f"[-] Step 10: BRANCH -M 2-arg rename failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "BRANCH", cflags=0x04
+        )
+        if (b"topic_new" not in out or b"topic2" not in out
+                or b"  topic\r\n" in out):
+            print(f"[-] Step 10: Post-rename GIT BRANCH mismatch. "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+
+        # 6. Checkout topic_new and test 1-arg rename: GIT BRANCH -M TOPIC_REN
+        st, rc, _, br, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "CHECKOUT TOPIC_NEW", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or br != "topic_new":
+            print(f"[-] Step 10: CHECKOUT TOPIC_NEW failed: rc={rc} "
+                  f"br={br!r} Buffer: {repr(out)}", flush=True)
+            return False
+        st, rc, _, br, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "BRANCH -M TOPIC_REN", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or br != "topic_ren":
+            print(f"[-] Step 10: BRANCH -M 1-arg rename failed: rc={rc} "
+                  f"br={br!r} Buffer: {repr(out)}", flush=True)
+            return False
+
+        # 7. Switch back to main and delete both branches
+        exec_git(git_srv, sid, sess9, "MYPROJ", "CHECKOUT MAIN", cflags=0x04)
+        for dcmd in ("BRANCH -D TOPIC_REN", "BRANCH -D TOPIC2"):
+            st, rc, _, _, out = exec_git(
+                git_srv, sid, sess9, "MYPROJ", dcmd, cflags=0x04
+            )
+            if st != GIT_OK or rc != 0:
+                print(f"[-] Step 10: {dcmd} failed: rc={rc} "
+                      f"Buffer: {repr(out)}", flush=True)
+                return False
+
+        # 8. Unborn repo: GIT BRANCH returns rc=0 empty, GIT STATUS shows main
+        ok_u = git_srv.handle_payload(
+            sid, FNC_GIT_INIT_REPO,
+            bytes([sess9, 6]) + b"UNBORN" + bytes([6]) + b"unborn",
+        )
+        if ok_u[0] != GIT_OK:
+            print(f"[-] Step 10: Init UNBORN failed: {repr(ok_u)}", flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "UNBORN", "BRANCH", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or out != b"":
+            print(f"[-] Step 10: Unborn GIT BRANCH mismatch: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "UNBORN", "STATUS", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or b"On branch main" not in out:
+            print(f"[-] Step 10: Unborn GIT STATUS mismatch: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        print("[+] Step 10: All GIT BRANCH subcommand tests passed.",
+              flush=True)
+
     elapsed = time.monotonic() - t0
     print(f"[+] All CP/NET-GIT Protocol tests PASSED in {elapsed:.2f}s!",
           flush=True)
