@@ -601,6 +601,187 @@ class CpnetGitService:
             pass
         return "(unborn)"
 
+    def _resolve_ccp_refs(
+        self, cfg: RepoConfig, argv: List[str]
+    ) -> List[str]:
+        """Resolves CP/M CCP uppercased branches, tags, and remotes."""
+        if len(argv) < 2:
+            return argv
+        sub = argv[0]
+        if sub in ("add", "rm", "mv", "status"):
+            return argv
+
+        refs_exact: Set[str] = set()
+        refs_map: Dict[str, str] = {}
+        remotes_exact: Set[str] = set()
+        remotes_map: Dict[str, str] = {}
+
+        try:
+            r1 = subprocess.run(
+                [
+                    "git", "for-each-ref",
+                    "--format=%(refname:short)",
+                    "refs/heads", "refs/tags", "refs/remotes",
+                ],
+                cwd=cfg.repo_dir,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+                check=False,
+            )
+            if r1.returncode == 0:
+                for line in r1.stdout.splitlines():
+                    ref = line.strip()
+                    if ref:
+                        refs_exact.add(ref)
+                        refs_map.setdefault(ref.lower(), ref)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+        try:
+            r2 = subprocess.run(
+                ["git", "symbolic-ref", "--short", "HEAD"],
+                cwd=cfg.repo_dir,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+                check=False,
+            )
+            if r2.returncode == 0:
+                hb = r2.stdout.strip()
+                if hb:
+                    refs_exact.add(hb)
+                    refs_map.setdefault(hb.lower(), hb)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+        if sub in ("push", "pull", "fetch", "remote", "ls-remote"):
+            try:
+                r3 = subprocess.run(
+                    ["git", "remote"],
+                    cwd=cfg.repo_dir,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=5.0,
+                    check=False,
+                )
+                if r3.returncode == 0:
+                    for line in r3.stdout.splitlines():
+                        rem = line.strip()
+                        if rem:
+                            remotes_exact.add(rem)
+                            remotes_map.setdefault(rem.lower(), rem)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
+        special = {
+            "HEAD", "FETCH_HEAD", "ORIG_HEAD",
+            "MERGE_HEAD", "CHERRY_PICK_HEAD",
+        }
+        ref_sfx_re = re.compile(r"^([^~^]+)([~^].*)?$")
+
+        def resolve_one(tok: str) -> str:
+            m = ref_sfx_re.match(tok)
+            if not m:
+                return tok
+            base, sfx = m.group(1), m.group(2) or ""
+            if base in special or base in refs_exact:
+                return tok
+            hit = refs_map.get(base.lower())
+            return (hit + sfx) if hit else tok
+
+        def resolve_expr(tok: str) -> str:
+            if "://" in tok or "@" in tok:
+                return tok
+            for sep in ("...", ".."):
+                if sep in tok:
+                    parts = tok.split(sep)
+                    return sep.join(
+                        resolve_one(p) if p else "" for p in parts
+                    )
+            if ":" in tok and sub in ("push", "fetch", "pull"):
+                parts = tok.split(":", 1)
+                lhs, rhs = parts[0], parts[1]
+                pfx = "+" if lhs.startswith("+") else ""
+                lhs_body = lhs[1:] if pfx else lhs
+                l_res = resolve_one(lhs_body) if lhs_body else ""
+                r_res = resolve_one(rhs) if rhs else ""
+                return f"{pfx}{l_res}:{r_res}"
+            return resolve_one(tok)
+
+        val_flags = {
+            "-m", "-n", "--message", "--file", "--max-count", "--author",
+            "--grep", "--format", "--pretty", "--since", "--until",
+        }
+        out = [sub]
+        after_dd = False
+        skip_next = False
+        new_branch_next = False
+        branch_del_or_mv = any(
+            t in ("-d", "-D", "-m", "-M", "--delete", "--move")
+            for t in argv[1:]
+        )
+        branch_pos_seen = 0
+
+        for tok in argv[1:]:
+            if after_dd:
+                out.append(tok)
+                continue
+            if tok == "--":
+                after_dd = True
+                out.append(tok)
+                continue
+            if skip_next:
+                skip_next = False
+                out.append(tok)
+                continue
+            if tok.startswith("-"):
+                out.append(tok)
+                low = tok.lower()
+                if (sub == "checkout" and low in ("-b", "--orphan")) or (
+                    sub == "switch" and low in ("-c", "--orphan")
+                ):
+                    new_branch_next = True
+                elif low in val_flags:
+                    skip_next = True
+                continue
+            if new_branch_next:
+                new_branch_next = False
+                if tok.isupper() and tok not in refs_exact:
+                    out.append(tok.lower())
+                else:
+                    out.append(tok)
+                continue
+            if sub == "branch" and not branch_del_or_mv:
+                branch_pos_seen += 1
+                if (
+                    branch_pos_seen == 1
+                    and tok.isupper()
+                    and tok not in refs_exact
+                    and tok.lower() not in refs_map
+                ):
+                    out.append(tok.lower())
+                    continue
+            if sub in ("push", "pull", "fetch", "remote", "ls-remote"):
+                if tok in remotes_exact:
+                    out.append(tok)
+                    continue
+                rhit = remotes_map.get(tok.lower())
+                if rhit:
+                    out.append(rhit)
+                    continue
+            if (
+                os.path.exists(os.path.join(cfg.sync_dir, tok))
+                or os.path.exists(os.path.join(cfg.repo_dir, tok))
+            ):
+                out.append(tok)
+                continue
+            out.append(resolve_expr(tok))
+        return out
+
     # -----------------------------------------------------------------
     # Main FMT=0x80 Dispatcher (FNC 0x20..0x27)
     # -----------------------------------------------------------------
@@ -973,11 +1154,12 @@ class CpnetGitService:
             cfg = repos.get(tag)
             if cfg is None:
                 return bytes([GIT_ERR_BAD_REPO])
-            argv = self._validate_git_args(
-                cmd_str, ccp_upper=bool(cflags & 0x04)
-            )
+            ccp_upper = bool(cflags & 0x04)
+            argv = self._validate_git_args(cmd_str, ccp_upper=ccp_upper)
             if argv is None:
                 return bytes([GIT_ERR_BAD_CMD])
+            if ccp_upper:
+                argv = self._resolve_ccp_refs(cfg, argv)
 
             req_tools = bool(cflags & FLAG_EXEC_ALLOW_TOOLS)
             branch = self._current_branch(cfg).encode("ascii", errors="ignore")
