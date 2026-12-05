@@ -122,7 +122,7 @@ pub const SE_PLUGIN_DOC_MOD: c_int = 2;
 #[allow(dead_code)]
 pub const SE_PLUGIN_ERR: c_int = -1;
 
-pub const PLUGIN_MAX_SLOTS: usize = 8;
+pub const PLUGIN_MAX_SLOTS: usize = 16;
 
 pub const PLUG_CTX_EDITOR: u8 = 0;
 pub const PLUG_CTX_SPLASH: u8 = 1;
@@ -805,15 +805,23 @@ pub fn plugin_autoload_mgr() {
                     );
                     continue;
                 }
-                if trimmed.starts_with("SLOT") && trimmed.len() >= 6 {
-                    let slot_char = trimmed.as_bytes()[4];
-                    let eq_char = trimmed.as_bytes()[5];
-                    if (b'0'..=b'7').contains(&slot_char) && eq_char == b'=' {
-                        let slot = (slot_char - b'0') as usize;
-                        let val = trimmed[6..].trim();
-                        if !val.is_empty() {
-                            if let Some(resolved) = resolve_so_path(val) {
-                                plugin_load_so_into_slot(slot, &resolved);
+                if let Some(rest) = trimmed.strip_prefix("SLOT") {
+                    if let Some((slot_str, raw_val)) = rest.split_once('=') {
+                        if let Ok(slot) = slot_str.parse::<usize>() {
+                            if slot < PLUGIN_MAX_SLOTS {
+                                let val = raw_val
+                                    .split(',')
+                                    .next()
+                                    .unwrap_or("")
+                                    .trim();
+                                if !val.is_empty() {
+                                    if let Some(resolved) = resolve_so_path(val)
+                                    {
+                                        plugin_load_so_into_slot(
+                                            slot, &resolved,
+                                        );
+                                    }
+                                }
                             }
                         }
                     }
@@ -997,8 +1005,9 @@ pub fn show_plugin_palette_ctx(ctx: u8) {
     }
 
     let num_items = items.len();
+    let vis_rows = num_items.min(8);
     let width: u8 = 50;
-    let height: u8 = (num_items as u8) + 6;
+    let height: u8 = (vis_rows as u8) + 6;
     let top = if active_rows > height {
         ((active_rows - height) / 2) + 1
     } else {
@@ -1023,23 +1032,33 @@ pub fn show_plugin_palette_ctx(ctx: u8) {
     };
 
     let mut sel = 0usize;
+    let mut scroll_top = 0usize;
     hal_console_set_cursor_vis(0);
 
     loop {
-        modal_draw_frame(top, left, width, height, title);
-
-        for (i, (name, desc)) in items.iter().enumerate() {
-            let marker = if i == sel { '>' } else { ' ' };
-            let line_str = format!(
-                "{}[{}] {:<13.13}{:<30.30}",
-                marker, i, name, desc
-            );
-            modal_draw_row_left(top + 3 + i as u8, left, width, &line_str);
+        if sel < scroll_top {
+            scroll_top = sel;
+        } else if sel >= scroll_top + vis_rows {
+            scroll_top = sel - vis_rows + 1;
         }
 
-        modal_draw_horiz_border(top + 3 + num_items as u8, left, width);
+        modal_draw_frame(top, left, width, height, title);
+
+        for row in 0..vis_rows {
+            let idx = scroll_top + row;
+            let (ref name, ref desc) = items[idx];
+            let slot_idx = active_indices[idx];
+            let marker = if idx == sel { '>' } else { ' ' };
+            let line_str = format!(
+                "{}[{:02}] {:<12.12}{:<30.30}",
+                marker, slot_idx, name, desc
+            );
+            modal_draw_row_left(top + 3 + row as u8, left, width, &line_str);
+        }
+
+        modal_draw_horiz_border(top + 3 + vis_rows as u8, left, width);
         modal_draw_row_centered(
-            top + 4 + num_items as u8,
+            top + 4 + vis_rows as u8,
             left,
             width,
             " [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ",
@@ -1120,19 +1139,39 @@ pub fn show_plugin_palette() {
 
 pub fn plugin_manager_ui() {
     let mut selected: usize = 0;
+    let mut scroll_top: usize = 0;
 
     hal_console_set_cursor_vis(0);
 
     loop {
+        let (active_rows, _) = get_active_dims();
+        let vis_rows: usize = if active_rows >= 32 {
+            PLUGIN_MAX_SLOTS
+        } else {
+            8
+        };
+        if vis_rows >= PLUGIN_MAX_SLOTS {
+            scroll_top = 0;
+        } else if selected < scroll_top {
+            scroll_top = selected;
+        } else if selected >= scroll_top + vis_rows {
+            scroll_top = selected - vis_rows + 1;
+        }
+
         let sp = get_plugin_search_path();
         let (active_count, slot_lines) = {
             let reg = get_registry().lock().unwrap();
             let mut count = 0;
-            let mut rows = Vec::with_capacity(PLUGIN_MAX_SLOTS);
             for i in 0..PLUGIN_MAX_SLOTS {
-                let marker = if i == selected { '>' } else { ' ' };
                 if reg[i].active {
                     count += 1;
+                }
+            }
+            let mut rows = Vec::with_capacity(vis_rows);
+            for row in 0..vis_rows {
+                let i = scroll_top + row;
+                let marker = if i == selected { '>' } else { ' ' };
+                if reg[i].active {
                     let type_str = if reg[i].is_builtin {
                         "BUILTIN"
                     } else {
@@ -1164,14 +1203,14 @@ pub fn plugin_manager_ui() {
                         "Standard"
                     };
                     rows.push(format!(
-                        "  {}[{}] {:<16.16} {:<6.6} {:<7.7} {:<10.10} \
+                        "  {}[{:02}] {:<16.16} {:<6.6} {:<7.7} {:<10.10} \
                          {:<15.15} [Ready] ",
                         marker, i, reg[i].name, type_str, size_str, mode_str,
                         cap_str
                     ));
                 } else {
                     rows.push(format!(
-                        "  {}[{}] {:<16.16} {:<6.6} {:<7.7} {:<10.10} \
+                        "  {}[{:02}] {:<16.16} {:<6.6} {:<7.7} {:<10.10} \
                          {:<15.15} [Free]  ",
                         marker, i, "(empty slot)", "--", "--", "--", "--"
                     ));
@@ -1184,19 +1223,19 @@ pub fn plugin_manager_ui() {
                   (64-Bit Dynamic Shared Objects)".to_string();
         let l1 = String::new();
         let l2 = format!(
-            "   Search: [{:<32.32}]                Loaded: [{}/8]",
+            "   Search: [{:<32.32}]               Loaded: [{}/16]",
             sp, active_count
         );
         let l3 = String::new();
-        let l4 = "   Slot Plugin Name      Type   Size    Exec Mode  \
-                  Capabilities     Status ".to_string();
-        let l5 = "   ----+----------------+------+-------+----------+\
+        let l4 = "  Slot  Plugin Name      Type   Size    Exec Mode  \
+                  Capabilities    Status  ".to_string();
+        let l5 = "  -----+----------------+------+-------+----------+\
                   ---------------+--------".to_string();
         let l14 = String::new();
         let l15 = " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   \
                    [S]=Save Config   [Q]=Exit".to_string();
 
-        let mut lines = Vec::with_capacity(16);
+        let mut lines = Vec::with_capacity(8 + vis_rows);
         lines.push(l0.as_str());
         lines.push(l1.as_str());
         lines.push(l2.as_str());
@@ -1231,7 +1270,7 @@ pub fn plugin_manager_ui() {
             };
         } else if k == KEY_DOWN {
             selected = (selected + 1) % PLUGIN_MAX_SLOTS;
-        } else if (b'0'..=b'7').contains(&k) {
+        } else if (b'0'..=b'9').contains(&k) {
             selected = (k - b'0') as usize;
         } else if k == b'u' || k == b'U' {
             plugin_unload_slot(selected);

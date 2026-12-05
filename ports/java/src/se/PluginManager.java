@@ -38,7 +38,8 @@ public final class PluginManager {
         public long fileSize = 0;
     }
 
-    private static final Slot[] slots = new Slot[8];
+    public static final int PLUGIN_MAX_SLOTS = 16;
+    private static final Slot[] slots = new Slot[PLUGIN_MAX_SLOTS];
     public static String searchPath = "plugins:./plugins:.";
     public static boolean autoProbe = false;
     private static boolean jniLoaded = false;
@@ -73,7 +74,7 @@ public final class PluginManager {
     private PluginManager() {}
 
     public static void initRegistry() {
-        for (int i = 0; i < 8; ++i) {
+        for (int i = 0; i < PLUGIN_MAX_SLOTS; ++i) {
             slots[i] = new Slot();
         }
 
@@ -85,7 +86,8 @@ public final class PluginManager {
     }
 
     public static int loadSoIntoSlot(int slot, String path) {
-        if (slot < 0 || slot >= 8 || path == null || path.isEmpty()) {
+        if (slot < 0 || slot >= PLUGIN_MAX_SLOTS ||
+            path == null || path.isEmpty()) {
             return -1;
         }
         if (!jniLoaded) {
@@ -113,7 +115,7 @@ public final class PluginManager {
 
     public static int loadSo(String path) {
         if (path == null || path.isEmpty()) return -1;
-        for (int i = 0; i < 8; ++i) {
+        for (int i = 0; i < PLUGIN_MAX_SLOTS; ++i) {
             if (!slots[i].active) {
                 return loadSoIntoSlot(i, path);
             }
@@ -122,7 +124,7 @@ public final class PluginManager {
     }
 
     public static void unloadSlot(int slot) {
-        if (slot >= 0 && slot < 8 && slots[slot].active) {
+        if (slot >= 0 && slot < PLUGIN_MAX_SLOTS && slots[slot].active) {
             if (!slots[slot].isBuiltin && jniLoaded) {
                 nativeUnloadSlot(slot);
             }
@@ -137,13 +139,13 @@ public final class PluginManager {
     }
 
     public static void cleanup() {
-        for (int i = 0; i < 8; ++i) {
+        for (int i = 0; i < PLUGIN_MAX_SLOTS; ++i) {
             unloadSlot(i);
         }
     }
 
     public static int execSlot(int slot, int action) {
-        if (slot < 0 || slot >= 8 || !slots[slot].active) {
+        if (slot < 0 || slot >= PLUGIN_MAX_SLOTS || !slots[slot].active) {
             return -1;
         }
 
@@ -233,7 +235,7 @@ public final class PluginManager {
             pw.println("AUTO_PROBE=" + (autoProbe ? "1" : "0"));
             pw.println();
 
-            for (int i = 0; i < 8; ++i) {
+            for (int i = 0; i < PLUGIN_MAX_SLOTS; ++i) {
                 if (slots[i].active && slots[i].soPath != null &&
                     !slots[i].soPath.isEmpty()) {
                     File sf = new File(slots[i].soPath);
@@ -251,7 +253,7 @@ public final class PluginManager {
                 pw.println("AUTO_PROBE=" + (autoProbe ? "1" : "0"));
                 pw.println();
 
-                for (int i = 0; i < 8; ++i) {
+                for (int i = 0; i < PLUGIN_MAX_SLOTS; ++i) {
                     if (slots[i].active && slots[i].soPath != null &&
                         !slots[i].soPath.isEmpty()) {
                         File sf = new File(slots[i].soPath);
@@ -298,17 +300,27 @@ public final class PluginManager {
                                     v.equalsIgnoreCase("y");
                         continue;
                     }
-                    if (line.startsWith("SLOT") && line.length() >= 7 &&
-                        line.charAt(5) == '=') {
-                        int slot = line.charAt(4) - '0';
-                        if (slot >= 0 && slot < 8) {
-                            String name = line.substring(6).trim();
-                            if (!name.isEmpty()) {
-                                String resolved = resolveSoPath(name);
-                                if (resolved != null) {
-                                    loadSoIntoSlot(slot, resolved);
+                    if (line.startsWith("SLOT")) {
+                        int eq = line.indexOf('=', 4);
+                        if (eq > 4 && eq <= 6) {
+                            try {
+                                int slot = Integer.parseInt(
+                                    line.substring(4, eq));
+                                if (slot >= 0 && slot < PLUGIN_MAX_SLOTS) {
+                                    String raw = line.substring(eq + 1);
+                                    int comma = raw.indexOf(',');
+                                    if (comma >= 0) {
+                                        raw = raw.substring(0, comma);
+                                    }
+                                    String name = raw.trim();
+                                    if (!name.isEmpty()) {
+                                        String resolved = resolveSoPath(name);
+                                        if (resolved != null) {
+                                            loadSoIntoSlot(slot, resolved);
+                                        }
+                                    }
                                 }
-                            }
+                            } catch (NumberFormatException nfe) {}
                         }
                     }
                 }
@@ -499,9 +511,9 @@ public final class PluginManager {
     }
 
     public static void showPluginPaletteCtx(int ctx) {
-        int[] activeIndices = new int[8];
+        int[] activeIndices = new int[PLUGIN_MAX_SLOTS];
         int numItems = 0;
-        for (int i = 0; i < 8; ++i) {
+        for (int i = 0; i < PLUGIN_MAX_SLOTS; ++i) {
             if (slots[i].active) {
                 activeIndices[numItems++] = i;
             }
@@ -516,8 +528,9 @@ public final class PluginManager {
         int[] dims = HAL.getSize();
         int activeRows = dims[0], activeCols = dims[1];
 
+        int visRows = Math.min(numItems, 8);
         int width = 50;
-        int height = numItems + 6;
+        int height = visRows + 6;
         int top = (activeRows > height) ? ((activeRows - height) / 2) + 1 : 1;
         int left = (activeCols > width) ? ((activeCols - width) / 2) + 1 : 1;
 
@@ -546,23 +559,31 @@ public final class PluginManager {
         }
 
         int sel = 0;
+        int scrollTop = 0;
         HAL.consoleSetCursorVis(false);
 
         while (true) {
-            UIModal.drawFrame(top, left, width, height, title);
-
-            for (int i = 0; i < numItems; ++i) {
-                char marker = (i == sel) ? '>' : ' ';
-                int slotIdx = activeIndices[i];
-                String lineStr = String.format("%c[%d] %-13.13s%-30.30s",
-                    marker, slotIdx, slots[slotIdx].name,
-                    slots[slotIdx].description);
-                UIModal.drawRowLeft(top + 3 + i, left, width, lineStr);
+            if (sel < scrollTop) {
+                scrollTop = sel;
+            } else if (sel >= scrollTop + visRows) {
+                scrollTop = sel - visRows + 1;
             }
 
-            UIModal.drawHorizBorder(top + 3 + numItems, left, width);
+            UIModal.drawFrame(top, left, width, height, title);
+
+            for (int row = 0; row < visRows; ++row) {
+                int idx = scrollTop + row;
+                char marker = (idx == sel) ? '>' : ' ';
+                int slotIdx = activeIndices[idx];
+                String lineStr = String.format("%c[%02d] %-12.12s%-30.30s",
+                    marker, slotIdx, slots[slotIdx].name,
+                    slots[slotIdx].description);
+                UIModal.drawRowLeft(top + 3 + row, left, width, lineStr);
+            }
+
+            UIModal.drawHorizBorder(top + 3 + visRows, left, width);
             UIModal.drawRowCentered(
-                top + 4 + numItems, left, width,
+                top + 4 + visRows, left, width,
                 " [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ");
             HAL.consoleFlush();
 
@@ -584,7 +605,7 @@ public final class PluginManager {
                 sel = (sel + 1) % numItems;
                 continue;
             }
-            if (k >= '0' && k <= '7') {
+            if (k >= '0' && k <= '9') {
                 int targetSlot = k - '0';
                 for (int i = 0; i < numItems; ++i) {
                     if (activeIndices[i] == targetSlot) {
@@ -628,12 +649,23 @@ public final class PluginManager {
         int prevSplash = UIRender.isSplashScreen;
         UIRender.isSplashScreen = 1;
         int sel = 0;
+        int scrollTop = 0;
 
         HAL.consoleSetCursorVis(false);
 
         while (true) {
+            int[] dims = HAL.getSize();
+            int visRows = (dims[0] >= 32) ? PLUGIN_MAX_SLOTS : 8;
+            if (visRows >= PLUGIN_MAX_SLOTS) {
+                scrollTop = 0;
+            } else if (sel < scrollTop) {
+                scrollTop = sel;
+            } else if (sel >= scrollTop + visRows) {
+                scrollTop = sel - visRows + 1;
+            }
+
             int activeCount = 0;
-            for (int i = 0; i < 8; ++i) {
+            for (int i = 0; i < PLUGIN_MAX_SLOTS; ++i) {
                 if (slots[i].active) {
                     activeCount++;
                 }
@@ -642,20 +674,21 @@ public final class PluginManager {
             String spDisp = (searchPath.length() > 32) ?
                 searchPath.substring(0, 32) : searchPath;
 
-            List<String> lines = new ArrayList<>(16);
+            List<String> lines = new ArrayList<>(8 + visRows);
             lines.add("              SE - Plugin Manager " +
                       "(64-Bit Dynamic Shared Objects)");
             lines.add("");
             lines.add(String.format(
-                "   Search: [%-32.32s]                Loaded: [%d/8]",
+                "   Search: [%-32.32s]               Loaded: [%d/16]",
                 spDisp, activeCount));
             lines.add("");
-            lines.add("   Slot Plugin Name      Type   Size    Exec Mode  " +
-                      "Capabilities     Status ");
-            lines.add("   ----+----------------+------+-------+----------+" +
+            lines.add("  Slot  Plugin Name      Type   Size    Exec Mode  " +
+                      "Capabilities    Status  ");
+            lines.add("  -----+----------------+------+-------+----------+" +
                       "---------------+--------");
 
-            for (int i = 0; i < 8; ++i) {
+            for (int row = 0; row < visRows; ++row) {
+                int i = scrollTop + row;
                 char marker = (i == sel) ? '>' : ' ';
                 if (slots[i].active) {
                     String nameStr = slots[i].name;
@@ -679,13 +712,13 @@ public final class PluginManager {
                     }
 
                     lines.add(String.format(
-                        "  %c[%d] %-16.16s %-6.6s %-7.7s %-10.10s %-15.15s " +
-                        "[Ready] ",
+                        "  %c[%02d] %-16.16s %-6.6s %-7.7s %-10.10s " +
+                        "%-15.15s [Ready] ",
                         marker, i, nameStr, typeStr, sizeStr, modeStr, capStr));
                 } else {
                     lines.add(String.format(
-                        "  %c[%d] %-16.16s %-6.6s %-7.7s %-10.10s %-15.15s " +
-                        "[Free]  ",
+                        "  %c[%02d] %-16.16s %-6.6s %-7.7s %-10.10s " +
+                        "%-15.15s [Free]  ",
                         marker, i, "(empty slot)", "--", "--", "--", "--"));
                 }
             }
@@ -702,10 +735,10 @@ public final class PluginManager {
                 break;
             }
             if (k == Constants.KEY_UP) {
-                sel = (sel > 0) ? sel - 1 : 7;
+                sel = (sel > 0) ? sel - 1 : (PLUGIN_MAX_SLOTS - 1);
             } else if (k == Constants.KEY_DOWN || k == Constants.KEY_TAB) {
-                sel = (sel + 1) % 8;
-            } else if (k >= '0' && k <= '7') {
+                sel = (sel + 1) % PLUGIN_MAX_SLOTS;
+            } else if (k >= '0' && k <= '9') {
                 sel = k - '0';
             } else if (k == 'p' || k == 'P') {
                 StringBuilder spBuf = new StringBuilder();

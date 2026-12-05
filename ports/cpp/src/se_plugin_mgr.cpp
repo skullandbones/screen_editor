@@ -34,7 +34,8 @@ struct PluginSlot {
     size_t file_size{0};
 };
 
-static PluginSlot s_slots[8];
+constexpr int PLUGIN_MAX_SLOTS = 16;
+static PluginSlot s_slots[PLUGIN_MAX_SLOTS];
 static std::string s_plugin_search_path = "plugins:./plugins:.";
 static uint8_t s_plugin_auto_probe = 0;
 
@@ -312,13 +313,14 @@ static const se_host_api_t s_host_api = {
 };
 
 void plugin_init_registry() {
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < PLUGIN_MAX_SLOTS; ++i) {
         s_slots[i] = PluginSlot{};
     }
 }
 
 int plugin_load_so_into_slot(int slot, const char* so_path) {
-    if (slot < 0 || slot >= 8 || !so_path || so_path[0] == '\0') {
+    if (slot < 0 || slot >= PLUGIN_MAX_SLOTS ||
+        !so_path || so_path[0] == '\0') {
         return -1;
     }
     dlerror();
@@ -363,7 +365,7 @@ int plugin_load_so_into_slot(int slot, const char* so_path) {
 
 int plugin_load_so(const char* so_path) {
     if (!so_path || so_path[0] == '\0') return -1;
-    for (int slot = 0; slot < 8; ++slot) {
+    for (int slot = 0; slot < PLUGIN_MAX_SLOTS; ++slot) {
         if (!s_slots[slot].active) {
             return plugin_load_so_into_slot(slot, so_path);
         }
@@ -372,7 +374,7 @@ int plugin_load_so(const char* so_path) {
 }
 
 void plugin_unload_slot(int slot) {
-    if (slot >= 0 && slot < 8 && s_slots[slot].active) {
+    if (slot >= 0 && slot < PLUGIN_MAX_SLOTS && s_slots[slot].active) {
         if (s_slots[slot].dl_handle) {
             dlclose(s_slots[slot].dl_handle);
             s_slots[slot].dl_handle = nullptr;
@@ -388,13 +390,14 @@ void plugin_unload_slot(int slot) {
 }
 
 void plugin_cleanup() {
-    for (int slot = 0; slot < 8; ++slot) {
+    for (int slot = 0; slot < PLUGIN_MAX_SLOTS; ++slot) {
         plugin_unload_slot(slot);
     }
 }
 
 int plugin_exec_slot(int slot, int action) {
-    if (slot < 0 || slot >= 8 || !s_slots[slot].active || !s_slots[slot].desc) {
+    if (slot < 0 || slot >= PLUGIN_MAX_SLOTS ||
+        !s_slots[slot].active || !s_slots[slot].desc) {
         return -1;
     }
     const auto* desc = s_slots[slot].desc;
@@ -517,7 +520,7 @@ int plugin_cfg_save() {
     std::fprintf(fp, "SEARCH_PATH=%s\n", s_plugin_search_path.c_str());
     std::fprintf(fp, "AUTO_PROBE=%u\n\n", s_plugin_auto_probe ? 1 : 0);
 
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < PLUGIN_MAX_SLOTS; ++i) {
         if (s_slots[i].active && !s_slots[i].so_path.empty()) {
             size_t slash = s_slots[i].so_path.rfind('/');
             std::string fname = (slash != std::string::npos) ?
@@ -573,22 +576,39 @@ void plugin_autoload_mgr() {
                 continue;
             }
             if (std::strncmp(p, "SLOT", 4) == 0 &&
-                p[4] >= '0' && p[4] <= '7' && p[5] == '=') {
+                p[4] >= '0' && p[4] <= '9') {
                 int slot = p[4] - '0';
-                char* name = p + 6;
-                char* end = name + std::strlen(name);
-                while (end > name && (*(end - 1) == '\r' ||
-                                      *(end - 1) == '\n' ||
-                                      *(end - 1) == ' ' ||
-                                      *(end - 1) == '\t' ||
-                                      *(end - 1) == 0x1A)) {
-                    end--;
-                    *end = '\0';
+                char* eq = p + 5;
+                if (*eq >= '0' && *eq <= '9') {
+                    slot = slot * 10 + (*eq - '0');
+                    eq++;
                 }
-                if (*name != '\0') {
-                    std::string resolved;
-                    if (resolve_so_path(name, resolved) == 0) {
-                        plugin_load_so_into_slot(slot, resolved.c_str());
+                if (*eq == '=' && slot < PLUGIN_MAX_SLOTS) {
+                    char* name = eq + 1;
+                    char* end = name + std::strlen(name);
+                    while (end > name && (*(end - 1) == '\r' ||
+                                          *(end - 1) == '\n' ||
+                                          *(end - 1) == ' ' ||
+                                          *(end - 1) == '\t' ||
+                                          *(end - 1) == 0x1A)) {
+                        end--;
+                        *end = '\0';
+                    }
+                    char* comma = std::strchr(name, ',');
+                    if (comma) {
+                        *comma = '\0';
+                        end = comma;
+                        while (end > name && (*(end - 1) == ' ' ||
+                                              *(end - 1) == '\t')) {
+                            end--;
+                            *end = '\0';
+                        }
+                    }
+                    if (*name != '\0') {
+                        std::string resolved;
+                        if (resolve_so_path(name, resolved) == 0) {
+                            plugin_load_so_into_slot(slot, resolved.c_str());
+                        }
                     }
                 }
             }
@@ -621,9 +641,9 @@ void plugin_autoload_mgr() {
 }
 
 void show_plugin_palette_ctx(int ctx) {
-    int active_indices[8];
+    int active_indices[PLUGIN_MAX_SLOTS];
     int num_items = 0;
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < PLUGIN_MAX_SLOTS; ++i) {
         if (s_slots[i].active && s_slots[i].desc) {
             active_indices[num_items++] = i;
         }
@@ -637,8 +657,9 @@ void show_plugin_palette_ctx(int ctx) {
 
     int active_rows = 24, active_cols = 80;
     get_active_dims(active_rows, active_cols);
+    int vis_rows = (num_items > 8) ? 8 : num_items;
     int width = 50;
-    int height = num_items + 6;
+    int height = vis_rows + 6;
     int top = (active_rows > height) ? ((active_rows - height) / 2) + 1 : 1;
     int left = (active_cols > width) ? ((active_cols - width) / 2) + 1 : 1;
 
@@ -668,27 +689,35 @@ void show_plugin_palette_ctx(int ctx) {
     }
 
     int selected = 0;
+    int scroll_top = 0;
     hal_console_set_cursor_vis(false);
 
     for (;;) {
+        if (selected < scroll_top) {
+            scroll_top = selected;
+        } else if (selected >= scroll_top + vis_rows) {
+            scroll_top = selected - vis_rows + 1;
+        }
+
         modal_draw_frame(top, left, width, height, title);
 
-        for (int i = 0; i < num_items; ++i) {
+        for (int i = 0; i < vis_rows; ++i) {
             char line_buf[64];
-            int slot_idx = active_indices[i];
+            int item_idx = scroll_top + i;
+            int slot_idx = active_indices[item_idx];
             const auto* desc = s_slots[slot_idx].desc;
             std::snprintf(line_buf, sizeof(line_buf),
-                          "%c[%d] %-13.13s%-30.30s",
-                          (i == selected) ? '>' : ' ',
+                          "%c[%02d] %-12.12s%-30.30s",
+                          (item_idx == selected) ? '>' : ' ',
                           slot_idx,
                           desc->name,
                           desc->description);
             modal_draw_row_left(top + 3 + i, left, width, line_buf);
         }
 
-        modal_draw_horiz_border(top + 3 + num_items, left, width);
+        modal_draw_horiz_border(top + 3 + vis_rows, left, width);
         modal_draw_row_centered(
-            top + 4 + num_items, left, width,
+            top + 4 + vis_rows, left, width,
             " [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ");
         hal_console_flush();
 
@@ -715,7 +744,7 @@ void show_plugin_palette_ctx(int ctx) {
             continue;
         }
 
-        if (k >= '0' && k <= '7') {
+        if (k >= '0' && k <= '9') {
             int target_slot = k - '0';
             for (int i = 0; i < num_items; ++i) {
                 if (active_indices[i] == target_slot) {
@@ -761,36 +790,49 @@ void show_plugin_palette() {
 
 void plugin_manager_ui() {
     int selected = 0;
+    int scroll_top = 0;
 
     hal_console_set_cursor_vis(false);
 
     for (;;) {
+        int active_rows = 24, active_cols = 80;
+        get_active_dims(active_rows, active_cols);
+        int vis_rows = (active_rows >= 32) ? PLUGIN_MAX_SLOTS : 8;
+        if (vis_rows >= PLUGIN_MAX_SLOTS) {
+            scroll_top = 0;
+        } else if (selected < scroll_top) {
+            scroll_top = selected;
+        } else if (selected >= scroll_top + vis_rows) {
+            scroll_top = selected - vis_rows + 1;
+        }
+
         size_t active_count = 0;
-        for (int i = 0; i < 8; ++i) {
+        for (int i = 0; i < PLUGIN_MAX_SLOTS; ++i) {
             if (s_slots[i].active) {
                 active_count++;
             }
         }
 
-        std::vector<std::string> lines(16);
+        std::vector<std::string> lines(8 + vis_rows);
         char buf[128];
         lines[0] = "              SE - Plugin Manager "
                    "(64-Bit Dynamic Shared Objects)";
         lines[1] = "";
 
         std::snprintf(buf, sizeof(buf),
-                      "   Search: [%-32.32s]                Loaded: [%u/8]",
+                      "   Search: [%-32.32s]               Loaded: [%u/16]",
                       s_plugin_search_path.c_str(),
                       static_cast<unsigned>(active_count));
         lines[2] = buf;
         lines[3] = "";
 
-        lines[4] = "   Slot Plugin Name      Type   Size    Exec Mode  "
-                   "Capabilities     Status ";
-        lines[5] = "   ----+----------------+------+-------+----------+"
+        lines[4] = "  Slot  Plugin Name      Type   Size    Exec Mode  "
+                   "Capabilities    Status  ";
+        lines[5] = "  -----+----------------+------+-------+----------+"
                    "---------------+--------";
 
-        for (int i = 0; i < 8; ++i) {
+        for (int row = 0; row < vis_rows; ++row) {
+            int i = scroll_top + row;
             if (s_slots[i].active) {
                 const char* name_str =
                     (s_slots[i].desc && s_slots[i].desc->name[0]) ?
@@ -820,7 +862,7 @@ void plugin_manager_ui() {
                     }
                 }
                 std::snprintf(buf, sizeof(buf),
-                              "  %c[%d] %-16.16s %-6.6s %-7.7s %-10.10s "
+                              "  %c[%02d] %-16.16s %-6.6s %-7.7s %-10.10s "
                               "%-15.15s [Ready] ",
                               (i == selected) ? '>' : ' ',
                               i,
@@ -831,7 +873,7 @@ void plugin_manager_ui() {
                               cap_str);
             } else {
                 std::snprintf(buf, sizeof(buf),
-                              "  %c[%d] %-16.16s %-6.6s %-7.7s %-10.10s "
+                              "  %c[%02d] %-16.16s %-6.6s %-7.7s %-10.10s "
                               "%-15.15s [Free]  ",
                               (i == selected) ? '>' : ' ',
                               i,
@@ -841,12 +883,13 @@ void plugin_manager_ui() {
                               "--",
                               "--");
             }
-            lines[6 + i] = buf;
+            lines[6 + row] = buf;
         }
 
-        lines[14] = "";
-        lines[15] = " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   "
-                    "[S]=Save Config   [Q]=Exit";
+        lines[6 + vis_rows] = "";
+        lines[7 + vis_rows] =
+            " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   "
+            "[S]=Save Config   [Q]=Exit";
 
         render_centered_text_block(lines, 75);
         hal_console_flush();
@@ -861,10 +904,10 @@ void plugin_manager_ui() {
         }
 
         if (k == KEY_UP) {
-            selected = (selected > 0) ? selected - 1 : 7;
+            selected = (selected > 0) ? selected - 1 : (PLUGIN_MAX_SLOTS - 1);
         } else if (k == KEY_DOWN || k == KEY_TAB) {
-            selected = (selected + 1) % 8;
-        } else if (k >= '0' && k <= '7') {
+            selected = (selected + 1) % PLUGIN_MAX_SLOTS;
+        } else if (k >= '0' && k <= '9') {
             selected = k - '0';
         } else if (k == 'u' || k == 'U') {
             plugin_unload_slot(selected);

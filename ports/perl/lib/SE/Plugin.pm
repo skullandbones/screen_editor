@@ -27,7 +27,7 @@ use constant {
     SE_PLUGIN_DOC_MOD     => 2,
     SE_PLUGIN_ERR         => -1,
 
-    PLUGIN_MAX_SLOTS      => 8,
+    PLUGIN_MAX_SLOTS      => 16,
 };
 
 our @slots = ();
@@ -521,9 +521,10 @@ sub autoload_plugins {
                     $auto_probe = ($v eq "1" || lc($v) eq "y") ? 1 : 0;
                     next;
                 }
-                if ($line =~ /^SLOT(\d)=(.*)$/i) {
+                if ($line =~ /^SLOT(\d{1,2})=(.*)$/i) {
                     my $slot_id = int($1);
                     my $target = $2;
+                    $target =~ s/,.*$//;
                     $target =~ s/^\s+//;
                     $target =~ s/\s+$//;
                     if ($target ne "" && $slot_id >= 0 &&
@@ -619,35 +620,44 @@ sub show_palette {
 
     my $width = 50;
     my $num_items = scalar(@active);
-    my $height = $num_items + 6;
+    my $vis_rows = ($num_items > 8) ? 8 : $num_items;
+    my $height = $vis_rows + 6;
     my $top = ($SE::HAL::active_rows > $height) ?
         int(($SE::HAL::active_rows - $height) / 2) + 1 : 1;
     my $left = ($SE::HAL::active_cols > $width) ?
         int(($SE::HAL::active_cols - $width) / 2) + 1 : 1;
 
     my $selected = 0;
+    my $scroll_top = 0;
     SE::HAL::set_cursor_vis(0);
     my $title = "        Plugins for Editor (Run Plugin)         ";
     my $footer = " [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ";
 
     while (1) {
-        SE::Modal::draw_frame($top, $left, $width, $height, $title);
-
-        for (my $i = 0; $i < $num_items; $i++) {
-            my $slot = $active[$i];
-            my $marker = ($i == $selected) ? ">" : " ";
-            my $entry = sprintf(
-                "%s[%d] %-13.13s%-30.30s",
-                $marker, $slot->{slot_id}, $slot->{name}, $slot->{description}
-            );
-            SE::Modal::draw_row_left($top + 3 + $i, $left, $width, $entry);
+        if ($selected < $scroll_top) {
+            $scroll_top = $selected;
+        } elsif ($selected >= $scroll_top + $vis_rows) {
+            $scroll_top = $selected - $vis_rows + 1;
         }
 
-        SE::Modal::draw_horiz_border($top + 3 + $num_items, $left, $width);
+        SE::Modal::draw_frame($top, $left, $width, $height, $title);
+
+        for (my $row = 0; $row < $vis_rows; $row++) {
+            my $idx = $scroll_top + $row;
+            my $slot = $active[$idx];
+            my $marker = ($idx == $selected) ? ">" : " ";
+            my $entry = sprintf(
+                "%s[%02d] %-12.12s%-30.30s",
+                $marker, $slot->{slot_id}, $slot->{name}, $slot->{description}
+            );
+            SE::Modal::draw_row_left($top + 3 + $row, $left, $width, $entry);
+        }
+
+        SE::Modal::draw_horiz_border($top + 3 + $vis_rows, $left, $width);
         SE::Modal::draw_row_centered(
-            $top + 4 + $num_items, $left, $width, $footer
+            $top + 4 + $vis_rows, $left, $width, $footer
         );
-        SE::Modal::draw_horiz_border($top + 5 + $num_items, $left, $width);
+        SE::Modal::draw_horiz_border($top + 5 + $vis_rows, $left, $width);
         SE::HAL::flush();
 
         my $k = SE::HAL::wait_key();
@@ -662,7 +672,7 @@ sub show_palette {
             $selected = ($selected > 0) ? $selected - 1 : $num_items - 1;
         } elsif ($k == SE::HAL::KEY_DOWN || $k == 9) {
             $selected = ($selected + 1) % $num_items;
-        } elsif ($k >= ord('0') && $k <= ord('7')) {
+        } elsif ($k >= ord('0') && $k <= ord('9')) {
             my $target_slot = $k - ord('0');
             for (my $i = 0; $i < $num_items; $i++) {
                 if ($active[$i]->{slot_id} == $target_slot) {
@@ -729,9 +739,19 @@ sub manager_ui {
     my $prev_splash = $SE::Render::is_splash_screen;
     $SE::Render::is_splash_screen = 1;
     my $selected = 0;
+    my $scroll_top = 0;
     SE::HAL::set_cursor_vis(0);
 
     while (1) {
+        my $vis_rows = ($SE::HAL::active_rows >= 32) ? PLUGIN_MAX_SLOTS : 8;
+        if ($vis_rows >= PLUGIN_MAX_SLOTS) {
+            $scroll_top = 0;
+        } elsif ($selected < $scroll_top) {
+            $scroll_top = $selected;
+        } elsif ($selected >= $scroll_top + $vis_rows) {
+            $scroll_top = $selected - $vis_rows + 1;
+        }
+
         my $active_count = 0;
         for (my $i = 0; $i < PLUGIN_MAX_SLOTS; $i++) {
             $active_count++ if $slots[$i]->{active};
@@ -744,16 +764,17 @@ sub manager_ui {
             "(64-Bit Dynamic Shared Objects)";
         $lines[1] = "";
         $lines[2] = sprintf(
-            "   Search: [%-32.32s]                Loaded: [%d/8]",
+            "   Search: [%-32.32s]               Loaded: [%d/16]",
             $sp_disp, $active_count
         );
         $lines[3] = "";
-        $lines[4] = "   Slot Plugin Name      Type   Size    Exec Mode  " .
-            "Capabilities     Status ";
-        $lines[5] = "   ----+----------------+------+-------+----------+" .
+        $lines[4] = "  Slot  Plugin Name      Type   Size    Exec Mode  " .
+            "Capabilities    Status  ";
+        $lines[5] = "  -----+----------------+------+-------+----------+" .
             "---------------+--------";
 
-        for (my $i = 0; $i < PLUGIN_MAX_SLOTS; $i++) {
+        for (my $row = 0; $row < $vis_rows; $row++) {
+            my $i = $scroll_top + $row;
             my $slot = $slots[$i];
             my $marker = ($i == $selected) ? ">" : " ";
 
@@ -778,24 +799,24 @@ sub manager_ui {
                     $cap_str = "Read Only";
                 }
 
-                $lines[6 + $i] = sprintf(
-                    "  %s[%d] %-16.16s %-6.6s %-7.7s %-10.10s %-15.15s " .
+                $lines[6 + $row] = sprintf(
+                    "  %s[%02d] %-16.16s %-6.6s %-7.7s %-10.10s %-15.15s " .
                     "[Ready] ",
                     $marker, $i, $name_str, $type_str, $size_str,
                     $mode_str, $cap_str
                 );
             } else {
-                $lines[6 + $i] = sprintf(
-                    "  %s[%d] %-16.16s %-6.6s %-7.7s %-10.10s %-15.15s " .
+                $lines[6 + $row] = sprintf(
+                    "  %s[%02d] %-16.16s %-6.6s %-7.7s %-10.10s %-15.15s " .
                     "[Free]  ",
                     $marker, $i, "(empty slot)", "--", "--", "--", "--"
                 );
             }
         }
 
-        $lines[14] = "";
-        $lines[15] = " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   " .
-            "[S]=Save Config   [Q]=Exit";
+        $lines[6 + $vis_rows] = "";
+        $lines[7 + $vis_rows] = " [Up/Dn]=Sel   [L]=Load   [U]=Unload   " .
+            "[P]=Path   [S]=Save Config   [Q]=Exit";
 
         SE::Render::render_centered_text_block(\@lines, 75);
         SE::HAL::flush();
@@ -804,10 +825,11 @@ sub manager_ui {
         if ($k == SE::HAL::KEY_ESC || $k == ord('q') || $k == ord('Q')) {
             last;
         } elsif ($k == SE::HAL::KEY_UP) {
-            $selected = ($selected > 0) ? $selected - 1 : 7;
+            $selected = ($selected > 0) ?
+                $selected - 1 : (PLUGIN_MAX_SLOTS - 1);
         } elsif ($k == SE::HAL::KEY_DOWN || $k == 9) {
-            $selected = ($selected + 1) % 8;
-        } elsif ($k >= ord('0') && $k <= ord('7')) {
+            $selected = ($selected + 1) % PLUGIN_MAX_SLOTS;
+        } elsif ($k >= ord('0') && $k <= ord('9')) {
             $selected = $k - ord('0');
         } elsif ($k == ord('p') || $k == ord('P')) {
             my $sp = SE::Modal::prompt_text(

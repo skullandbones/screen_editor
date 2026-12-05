@@ -88,7 +88,7 @@
 (defconstant +se-plugin-line-mod+    1)
 (defconstant +se-plugin-doc-mod+     2)
 (defconstant +se-plugin-err+         -1)
-(defconstant +plugin-max-slots+      8)
+(defconstant +plugin-max-slots+      16)
 
 ;;; Plugin palette context constants
 (defconstant +plug-ctx-editor+     0)

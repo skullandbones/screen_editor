@@ -25,7 +25,7 @@ const
   SE_PLUGIN_DOC_MOD     = 2;         { Full document modified }
   SE_PLUGIN_ERR         = -1;        { Plugin execution error }
 
-  PLUGIN_MAX_SLOTS      = 8;
+  PLUGIN_MAX_SLOTS      = 16;
 
 type
   PSeHostApi = ^TSeHostApi;
@@ -799,13 +799,24 @@ begin
         Continue;
       end;
       if (Copy(p, 1, 4) = 'SLOT') and (Length(p) >= 6) and
-         (p[5] in ['0'..'7']) and (p[6] = '=') then
+         (p[5] in ['0'..'9']) then
       begin
         slot := Ord(p[5]) - Ord('0');
-        val := Trim(Copy(p, 7, Length(p) - 6));
-        if val <> '' then
+        if (p[6] = '=') then
+          val := Trim(Copy(p, 7, Length(p) - 6))
+        else if (Length(p) >= 7) and (p[6] in ['0'..'9']) and
+                (p[7] = '=') then
         begin
-          if ResolveSoPath(val, probePath) then
+          slot := Byte(slot * 10 + (Ord(p[6]) - Ord('0')));
+          val := Trim(Copy(p, 8, Length(p) - 7));
+        end
+        else
+          slot := 255;
+        if (slot < PLUGIN_MAX_SLOTS) and (val <> '') then
+        begin
+          if Pos(',', val) > 0 then
+            val := Trim(Copy(val, 1, Pos(',', val) - 1));
+          if (val <> '') and ResolveSoPath(val, probePath) then
             PluginLoadSoIntoSlot(slot, probePath);
         end;
       end;
@@ -893,10 +904,10 @@ end;
 procedure ShowPluginPalette;
 var
   activeIndices: array[0..PLUGIN_MAX_SLOTS - 1] of Byte;
-  numItems, selected, i, slotIdx, targetSlot: Byte;
+  numItems, visRows, scrollTop, selected, i, itemIdx, slotIdx, targetSlot: Byte;
   activeRows, activeCols, availRows, top, left, width, height: Byte;
   prevSplash: Byte;
-  title, lineBuf, nameStr, descStr: string;
+  title, lineBuf, nameStr, descStr, slotTag: string;
   marker: Char;
   k: Byte;
   res: Integer;
@@ -922,8 +933,12 @@ begin
   prevSplash := GetIsSplashScreen;
   SetIsSplashScreen(1);
   HalConsoleGetSize(activeRows, activeCols);
+  if numItems > 8 then
+    visRows := 8
+  else
+    visRows := numItems;
   width := 50;
-  height := Byte(numItems + 6);
+  height := Byte(visRows + 6);
   availRows := activeRows - 1;
   if availRows > height then
     top := ((availRows - height) div 2) + 1
@@ -940,28 +955,37 @@ begin
     title := '        Plugins for Editor (Run Plugin)         ';
 
   selected := 0;
+  scrollTop := 0;
   HalConsoleSetCursorVis(0);
 
   repeat
+    if selected < scrollTop then
+      scrollTop := selected
+    else if selected >= scrollTop + visRows then
+      scrollTop := Byte(selected - visRows + 1);
+
     ModalDrawFrame(top, left, width, height, title);
 
-    for i := 0 to numItems - 1 do
+    for i := 0 to visRows - 1 do
     begin
-      slotIdx := activeIndices[i];
-      if i = selected then
+      itemIdx := Byte(scrollTop + i);
+      slotIdx := activeIndices[itemIdx];
+      if itemIdx = selected then
         marker := '>'
       else
         marker := ' ';
       nameStr := StrPas(GPluginSlots[slotIdx].desc^.name);
       descStr := StrPas(GPluginSlots[slotIdx].desc^.description);
-      lineBuf := marker + '[' + IntToStr(i) + '] ' +
-                 Copy(PadRight(nameStr, 13), 1, 13) +
+      slotTag := Chr(Ord('0') + (slotIdx div 10)) +
+                 Chr(Ord('0') + (slotIdx mod 10));
+      lineBuf := marker + '[' + slotTag + '] ' +
+                 Copy(PadRight(nameStr, 12), 1, 12) +
                  Copy(PadRight(descStr, 30), 1, 30);
       ModalDrawRowLeft(top + 3 + i, left, width, lineBuf);
     end;
 
-    ModalDrawHorizBorder(top + 3 + numItems, left, width);
-    ModalDrawRowCentered(top + 4 + numItems, left, width,
+    ModalDrawHorizBorder(top + 3 + visRows, left, width);
+    ModalDrawRowCentered(top + 4 + visRows, left, width,
                          ' [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ');
 
     repeat
@@ -1040,39 +1064,57 @@ end;
 
 procedure PluginManagerUi;
 var
-  selected, i, activeCount: Byte;
+  selected, scrollTop, visRows, row, i, activeCount: Byte;
+  activeRows, activeCols: Byte;
   k: Byte;
   pathBuf, probePath, typeStr, modeStr, sizeStr, capStr, nameStr: string;
+  slotTag: string;
   caps: Word;
   marker: Char;
   prevSplash: Byte;
-  lines: array[0..15] of string;
+  lines: array of string;
 begin
   EnsureInitialized;
   prevSplash := GetIsSplashScreen;
   SetIsSplashScreen(1);
   selected := 0;
+  scrollTop := 0;
   HalConsoleSetCursorVis(0);
 
   repeat
+    HalConsoleGetSize(activeRows, activeCols);
+    if activeRows >= 32 then
+      visRows := PLUGIN_MAX_SLOTS
+    else
+      visRows := 8;
+    if visRows >= PLUGIN_MAX_SLOTS then
+      scrollTop := 0
+    else if selected < scrollTop then
+      scrollTop := selected
+    else if selected >= scrollTop + visRows then
+      scrollTop := Byte(selected - visRows + 1);
+
     activeCount := 0;
     for i := 0 to PLUGIN_MAX_SLOTS - 1 do
       if GPluginSlots[i].active then Inc(activeCount);
 
+    SetLength(lines, 8 + visRows);
     lines[0] :=
       '              SE - Plugin Manager (64-Bit Dynamic Shared Objects)';
     lines[1] := '';
     lines[2] := '   Search: [' + Copy(PadRight(GPluginSearchPath, 32), 1, 32) +
-                ']                Loaded: [' + IntToStr(activeCount) + '/8]';
+                ']               Loaded: [' + IntToStr(activeCount) + '/16]';
     lines[3] := '';
-    lines[4] := '   Slot Plugin Name      Type   Size    Exec Mode  ' +
-                'Capabilities     Status ';
-    lines[5] := '   ----+----------------+------+-------+----------+' +
+    lines[4] := '  Slot  Plugin Name      Type   Size    Exec Mode  ' +
+                'Capabilities    Status  ';
+    lines[5] := '  -----+----------------+------+-------+----------+' +
                 '---------------+--------';
 
-    for i := 0 to PLUGIN_MAX_SLOTS - 1 do
+    for row := 0 to visRows - 1 do
     begin
+      i := Byte(scrollTop + row);
       if i = selected then marker := '>' else marker := ' ';
+      slotTag := Chr(Ord('0') + (i div 10)) + Chr(Ord('0') + (i mod 10));
       if GPluginSlots[i].active then
       begin
         nameStr := GPluginSlots[i].name;
@@ -1104,7 +1146,7 @@ begin
         else
           capStr := 'Standard';
 
-        lines[6 + i] := '  ' + marker + '[' + IntToStr(i) + '] ' +
+        lines[6 + row] := '  ' + marker + '[' + slotTag + '] ' +
           Copy(PadRight(nameStr, 16), 1, 16) + ' ' +
           Copy(PadRight(typeStr, 6), 1, 6) + ' ' +
           Copy(PadRight(sizeStr, 7), 1, 7) + ' ' +
@@ -1113,7 +1155,7 @@ begin
       end
       else
       begin
-        lines[6 + i] := '  ' + marker + '[' + IntToStr(i) + '] ' +
+        lines[6 + row] := '  ' + marker + '[' + slotTag + '] ' +
           Copy(PadRight('(empty slot)', 16), 1, 16) + ' ' +
           Copy(PadRight('--', 6), 1, 6) + ' ' +
           Copy(PadRight('--', 7), 1, 7) + ' ' +
@@ -1122,9 +1164,9 @@ begin
       end;
     end;
 
-    lines[14] := '';
-    lines[15] := ' [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   ' +
-                 '[S]=Save Config   [Q]=Exit';
+    lines[6 + visRows] := '';
+    lines[7 + visRows] := ' [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path' +
+                          '   [S]=Save Config   [Q]=Exit';
 
     RenderCenteredTextBlock(lines, 75);
     HalConsoleFlush;
@@ -1149,7 +1191,7 @@ begin
     begin
       selected := (selected + 1) mod PLUGIN_MAX_SLOTS;
     end
-    else if (k >= Ord('0')) and (k <= Ord('7')) then
+    else if (k >= Ord('0')) and (k <= Ord('9')) then
     begin
       selected := k - Ord('0');
     end

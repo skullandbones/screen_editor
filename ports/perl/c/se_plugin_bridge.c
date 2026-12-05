@@ -10,7 +10,7 @@
 #include <unistd.h>
 #include "se_plugin_abi.h"
 
-#define PLUGIN_MAX_SLOTS 8
+#define PLUGIN_MAX_SLOTS 16
 
 typedef struct {
     int active;

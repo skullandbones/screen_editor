@@ -50,7 +50,7 @@ SE_PLUGIN_LINE_MOD = 1
 SE_PLUGIN_DOC_MOD = 2
 SE_PLUGIN_ERR = -1
 
-PLUGIN_MAX_SLOTS = 8
+PLUGIN_MAX_SLOTS = 16
 
 # Key mapping from Python terminal symbolic keys to C config.h keycodes
 KEY_MAP = {
@@ -679,18 +679,15 @@ class PluginManager:
                         val = line[len("AUTO_PROBE=") :].strip()
                         self.auto_probe = val in ("1", "y", "Y")
                         continue
-                    if (
-                        line.startswith("SLOT")
-                        and len(line) >= 6
-                        and line[4].isdigit()
-                        and line[5] == "="
-                    ):
-                        slot_id = int(line[4])
-                        target = line[6:].strip()
-                        if target and 0 <= slot_id < PLUGIN_MAX_SLOTS:
-                            p = self.resolve_so_path(target)
-                            if p:
-                                self.load_so_into_slot(slot_id, p)
+                    if line.startswith("SLOT") and "=" in line:
+                        slot_part, raw_target = line[4:].split("=", 1)
+                        if slot_part.isdigit():
+                            slot_id = int(slot_part)
+                            target = raw_target.split(",", 1)[0].strip()
+                            if target and 0 <= slot_id < PLUGIN_MAX_SLOTS:
+                                p = self.resolve_so_path(target)
+                                if p:
+                                    self.load_so_into_slot(slot_id, p)
         except Exception:
             pass
 
@@ -828,12 +825,14 @@ class PluginManager:
 
         width = 50
         num_items = len(active_slots)
-        height = num_items + 6
+        vis_rows = min(num_items, 8)
+        height = vis_rows + 6
         cols, rows = self.editor.terminal.cols, self.editor.terminal.rows
         top = max(1, ((rows - height) // 2) + 1)
         left = max(1, ((cols - width) // 2) + 1)
         title = "        Plugins for Editor (Run Plugin)         "
         selected = 0
+        scroll_top = 0
 
         self.editor.terminal.hide_cursor()
 
@@ -841,6 +840,11 @@ class PluginManager:
         footer = " [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit "
 
         while True:
+            if selected < scroll_top:
+                scroll_top = selected
+            elif selected >= scroll_top + vis_rows:
+                scroll_top = selected - vis_rows + 1
+
             self.editor.terminal.locate(top, left)
             self.editor.terminal.write(border_h)
             self.editor.terminal.locate(top + 1, left)
@@ -848,21 +852,23 @@ class PluginManager:
             self.editor.terminal.locate(top + 2, left)
             self.editor.terminal.write(border_h)
 
-            for i, (slot_idx, slot) in enumerate(active_slots):
-                marker = ">" if i == selected else " "
+            for row in range(vis_rows):
+                idx = scroll_top + row
+                slot_idx, slot = active_slots[idx]
+                marker = ">" if idx == selected else " "
                 row_str = (
-                    f"{marker}[{slot_idx}] "
-                    f"{slot.name:<13.13}{slot.description:<30.30}"
+                    f"{marker}[{slot_idx:02d}] "
+                    f"{slot.name:<12.12}{slot.description:<30.30}"
                 )
                 padded = f"|{row_str.ljust(width - 2)}|"
-                self.editor.terminal.locate(top + 3 + i, left)
+                self.editor.terminal.locate(top + 3 + row, left)
                 self.editor.terminal.write(padded)
 
-            self.editor.terminal.locate(top + 3 + num_items, left)
+            self.editor.terminal.locate(top + 3 + vis_rows, left)
             self.editor.terminal.write(border_h)
-            self.editor.terminal.locate(top + 4 + num_items, left)
+            self.editor.terminal.locate(top + 4 + vis_rows, left)
             self.editor.terminal.write(f"|{footer.center(width - 2)}|")
-            self.editor.terminal.locate(top + 5 + num_items, left)
+            self.editor.terminal.locate(top + 5 + vis_rows, left)
             self.editor.terminal.write(border_h)
             self.editor.terminal.flush()
 
@@ -916,12 +922,24 @@ class PluginManager:
         Display interactive Plugin Manager UI (Ctrl+Z).
         """
         selected = 0
+        scroll_top = 0
         self.editor.terminal.hide_cursor()
 
         while True:
+            vis_rows = (
+                PLUGIN_MAX_SLOTS if self.editor.terminal.rows >= 32 else 8
+            )
+            if vis_rows >= PLUGIN_MAX_SLOTS:
+                scroll_top = 0
+            elif selected < scroll_top:
+                scroll_top = selected
+            elif selected >= scroll_top + vis_rows:
+                scroll_top = selected - vis_rows + 1
+
             active_count = sum(1 for s in self.slots if s.active)
             slot_lines = []
-            for i in range(PLUGIN_MAX_SLOTS):
+            for row in range(vis_rows):
+                i = scroll_top + row
                 slot = self.slots[i]
                 marker = ">" if i == selected else " "
                 if slot.active:
@@ -945,26 +963,27 @@ class PluginManager:
                     else:
                         cap_str = "Standard"
                     slot_lines.append(
-                        f"  {marker}[{i}] {name_str:<16.16} {type_str:<6.6} "
-                        f"{size_str:<7.7} {mode_str:<10.10} {cap_str:<15.15} "
-                        f"[Ready] "
+                        f"  {marker}[{i:02d}] {name_str:<16.16} "
+                        f"{type_str:<6.6} {size_str:<7.7} "
+                        f"{mode_str:<10.10} {cap_str:<15.15} [Ready] "
                     )
                 else:
                     slot_lines.append(
-                        f"  {marker}[{i}] {'(empty slot)':<16.16} {'--':<6.6} "
-                        f"{'--':<7.7} {'--':<10.10} {'--':<15.15} [Free]  "
+                        f"  {marker}[{i:02d}] {'(empty slot)':<16.16} "
+                        f"{'--':<6.6} {'--':<7.7} {'--':<10.10} "
+                        f"{'--':<15.15} [Free]  "
                     )
 
             lines = [
                 "              SE - Plugin Manager "
                 "(64-Bit Dynamic Shared Objects)",
                 "",
-                f"   Search: [{self.search_path:<32.32}]                "
-                f"Loaded: [{active_count}/8]",
+                f"   Search: [{self.search_path:<32.32}]               "
+                f"Loaded: [{active_count}/16]",
                 "",
-                "   Slot Plugin Name      Type   Size    Exec Mode  "
-                "Capabilities     Status ",
-                "   ----+----------------+------+-------+----------+"
+                "  Slot  Plugin Name      Type   Size    Exec Mode  "
+                "Capabilities    Status  ",
+                "  -----+----------------+------+-------+----------+"
                 "---------------+--------",
             ] + slot_lines + [
                 "",
@@ -989,7 +1008,7 @@ class PluginManager:
                 selected = (selected - 1) % PLUGIN_MAX_SLOTS
             elif k in (KEY_DOWN, KEY_TAB):
                 selected = (selected + 1) % PLUGIN_MAX_SLOTS
-            elif k in ("0", "1", "2", "3", "4", "5", "6", "7"):
+            elif k in ("0", "1", "2", "3", "4", "5", "6", "7", "8", "9"):
                 selected = int(k)
             elif k in ("u", "U"):
                 self.unload_slot(selected)

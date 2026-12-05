@@ -25,7 +25,8 @@ typedef struct {
     const se_plugin_desc_t *desc;
 } jni_plugin_slot_t;
 
-static jni_plugin_slot_t s_slots[8];
+#define PLUGIN_MAX_SLOTS 16
+static jni_plugin_slot_t s_slots[PLUGIN_MAX_SLOTS];
 
 static char s_host_active_line_buf[1024];
 static uint16_t s_host_active_line_len = 0;
@@ -415,7 +416,7 @@ JNIEXPORT jint JNICALL Java_se_PluginManager_nativeInit(
         env, g_cls_plugin_mgr, "hostSaveFileDialog",
         "(Ljava/lang/String;)Ljava/lang/String;");
 
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < PLUGIN_MAX_SLOTS; ++i) {
         s_slots[i].active = 0;
         s_slots[i].handle = NULL;
         s_slots[i].desc = NULL;
@@ -427,7 +428,7 @@ JNIEXPORT jint JNICALL Java_se_PluginManager_nativeLoadSo(
     JNIEnv *env, jclass cls, jint slot, jstring jpath)
 {
     (void)cls;
-    if (slot < 0 || slot >= 8 || !jpath) return -1;
+    if (slot < 0 || slot >= PLUGIN_MAX_SLOTS || !jpath) return -1;
 
     const char *path = (*env)->GetStringUTFChars(env, jpath, NULL);
     if (!path || path[0] == '\0') {
@@ -484,7 +485,7 @@ JNIEXPORT void JNICALL Java_se_PluginManager_nativeUnloadSlot(
     JNIEnv *env, jclass cls, jint slot)
 {
     (void)env; (void)cls;
-    if (slot >= 0 && slot < 8 && s_slots[slot].active) {
+    if (slot >= 0 && slot < PLUGIN_MAX_SLOTS && s_slots[slot].active) {
         if (s_slots[slot].handle) {
             dlclose(s_slots[slot].handle);
             s_slots[slot].handle = NULL;
@@ -498,7 +499,8 @@ JNIEXPORT jint JNICALL Java_se_PluginManager_nativeExecSlot(
     JNIEnv *env, jclass cls, jint slot, jint action)
 {
     (void)cls;
-    if (slot < 0 || slot >= 8 || !s_slots[slot].active || !s_slots[slot].desc) {
+    if (slot < 0 || slot >= PLUGIN_MAX_SLOTS ||
+        !s_slots[slot].active || !s_slots[slot].desc) {
         return -1;
     }
     const se_plugin_desc_t *desc = s_slots[slot].desc;
@@ -548,7 +550,8 @@ JNIEXPORT jstring JNICALL Java_se_PluginManager_nativeGetSlotName(
     JNIEnv *env, jclass cls, jint slot)
 {
     (void)cls;
-    if (slot < 0 || slot >= 8 || !s_slots[slot].active || !s_slots[slot].desc) {
+    if (slot < 0 || slot >= PLUGIN_MAX_SLOTS ||
+        !s_slots[slot].active || !s_slots[slot].desc) {
         return (*env)->NewStringUTF(env, "");
     }
     return (*env)->NewStringUTF(env, s_slots[slot].desc->name);
@@ -558,7 +561,8 @@ JNIEXPORT jstring JNICALL Java_se_PluginManager_nativeGetSlotDesc(
     JNIEnv *env, jclass cls, jint slot)
 {
     (void)cls;
-    if (slot < 0 || slot >= 8 || !s_slots[slot].active || !s_slots[slot].desc) {
+    if (slot < 0 || slot >= PLUGIN_MAX_SLOTS ||
+        !s_slots[slot].active || !s_slots[slot].desc) {
         return (*env)->NewStringUTF(env, "");
     }
     return (*env)->NewStringUTF(env, s_slots[slot].desc->description);
@@ -568,7 +572,8 @@ JNIEXPORT jint JNICALL Java_se_PluginManager_nativeGetSlotCaps(
     JNIEnv *env, jclass cls, jint slot)
 {
     (void)env; (void)cls;
-    if (slot < 0 || slot >= 8 || !s_slots[slot].active || !s_slots[slot].desc) {
+    if (slot < 0 || slot >= PLUGIN_MAX_SLOTS ||
+        !s_slots[slot].active || !s_slots[slot].desc) {
         return 0;
     }
     return (jint)s_slots[slot].desc->capabilities;
