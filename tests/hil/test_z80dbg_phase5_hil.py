@@ -299,12 +299,9 @@ def main() -> int:
             drv.write(b"-\r")
             drv.read_until(b"WPs:0", timeout=12.0)
             drv.drain(0.4)
-            drv.write(b"\t")
-            drv.read_until(b"CONSOLE OUTPUT", timeout=12.0)
-            drv.drain(0.4)
 
-            drv.write(b"g")
-            out_g = drv.read_until(b"[EXITED]", timeout=30.0)
+            drv.write(b"r")
+            out_g = drv.read_until(b"[EXITED: Ctrl+] Debug]", timeout=30.0)
             out_g += drv.drain(0.6)
             plain_g = strip_ansi(out_g)
             if (b"Z80DBG_RC2014_OK" not in plain_g
@@ -313,7 +310,15 @@ def main() -> int:
                       f"Buffer: {repr(plain_g[-550:])}", flush=True)
                 return 1
 
-            # Quit Z80DBG -> confirm SE.COM uncorrupted -> Quit SE.COM
+            # Toggle Ctrl+] back to Debug View -> Quit Z80DBG -> Quit SE.COM
+            drv.write(b"\x1d")
+            out_db = drv.read_until(b"[EXITED]", timeout=15.0)
+            out_db += drv.drain(0.4)
+            if b"REG POINTER MEMORY (16B)" not in strip_ansi(out_db):
+                print(f"[-] Step 5: Ctrl+] did not return to Debug View. "
+                      f"Buffer: {repr(strip_ansi(out_db)[-400:])}",
+                      flush=True)
+                return 1
             drv.write(b"q")
             out_q1 = drv.read_until(b"Editor keys", timeout=15.0)
             out_q1 += drv.drain(0.6)

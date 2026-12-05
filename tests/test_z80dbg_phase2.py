@@ -427,15 +427,19 @@ def run_test():
                       f"Buffer: {repr(strip_ansi(out)[-400:])}", flush=True)
                 return False
 
-            os.write(master, b"g")
-            out = read_until(master, b"HELLO_P2_OK", timeout=15.0)
+            os.write(master, b"r")
+            out = read_until(master, b"[EXITED: Ctrl+] Debug]", timeout=15.0)
             out += drain_pty(master, idle_s=0.4, max_s=1.5)
             plain = strip_ansi(out)
-            if b"HELLO_P2_OK" not in plain or b"[EXITED]" not in plain:
+            if (b"HELLO_P2_OK" not in plain
+                    or b"[EXITED: Ctrl+] Debug]" not in plain):
                 print(f"[-] Step 6: HELLO.COM execution failed. "
                       f"Buffer: {repr(plain[-500:])}", flush=True)
                 return False
 
+            os.write(master, b"\x1d")
+            read_until(master, b"[EXITED]", timeout=10.0)
+            drain_pty(master, idle_s=0.3, max_s=1.0)
             os.write(master, b"q")
             read_until(master, b"Editor keys", timeout=12.0)
             drain_pty(master, idle_s=0.35, max_s=1.2)

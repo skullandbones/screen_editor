@@ -55,9 +55,10 @@ VM_FAULT		EQU	4
 TRAP_BDOS		EQU	0FE05H
 TRAP_WBOOT		EQU	0FF00H
 
-; Console Ring Buffer Geometry (8 lines x 76 visible chars)
-CON_ROWS		EQU	8
-CON_COLS		EQU	76
+; Full-Geometry Console Buffer (up to 120 cols x 40 rows = 4,800 B)
+CON_MAX_ROWS		EQU	40
+CON_MAX_COLS		EQU	120
+CON_BUF_SIZE		EQU	CON_MAX_ROWS * CON_MAX_COLS
 
 ;==============================================================================
 ; Action 0: Main Debugger Workspace
@@ -85,8 +86,23 @@ ZD_BNK_OK:
 	LD	(LOWER_PANE),A
 	LD	(WIDE_BOT_TRACE),A
 	LD	(WP_ARMED),A
+	LD	(IN_CONSOLE_VIEW),A
+	LD	(CON_ABORT_FLAG),A
 	LD	HL,0100H
 	LD	(MEM_VIEW_ADDR),HL
+	; Clamp runtime console geometry to CON_MAX_COLS x CON_MAX_ROWS
+	LD	A,(HOST_COLS)
+	CP	CON_MAX_COLS+1
+	JR	C,ZD_CC_OK
+	LD	A,CON_MAX_COLS
+ZD_CC_OK:
+	LD	(CON_CUR_COLS),A
+	LD	A,(HOST_ROWS)
+	CP	CON_MAX_ROWS+1
+	JR	C,ZD_CR_OK
+	LD	A,CON_MAX_ROWS
+ZD_CR_OK:
+	LD	(CON_CUR_ROWS),A
 	; Detect 120x40 wide IDE mode (HOST_COLS >= 120 && HOST_ROWS >= 36)
 	XOR	A
 	LD	(IS_WIDE_UI),A
@@ -134,10 +150,26 @@ ZD_KEY_LP:
 	JP	Z,ZD_DO_OUT
 	CP	'U'
 	JP	Z,ZD_DO_OUT
-	CP	'g'
+	CP	'r'			; [R]un (primary)
+	JP	Z,ZD_DO_GO
+	CP	'R'
+	JP	Z,ZD_DO_GO
+	CP	'g'			; [G]o (alias for Run)
 	JP	Z,ZD_DO_GO
 	CP	'G'
 	JP	Z,ZD_DO_GO
+	CP	'x'			; [X] Reset target
+	JP	Z,ZD_DO_RESET
+	CP	'X'
+	JP	Z,ZD_DO_RESET
+	CP	18			; Ctrl+R Reset target
+	JP	Z,ZD_DO_RESET
+	CP	'c'			; [C] Full-screen Console View
+	JP	Z,ZD_DO_CONSOLE
+	CP	'C'
+	JP	Z,ZD_DO_CONSOLE
+	CP	29			; Ctrl+] Full-screen Console toggle
+	JP	Z,ZD_DO_CONSOLE
 	CP	'b'
 	JP	Z,ZD_DO_BP
 	CP	'B'
@@ -170,16 +202,12 @@ ZD_KEY_LP:
 	JP	Z,ZD_DO_ARGS
 	CP	'A'
 	JP	Z,ZD_DO_ARGS
-	CP	9			; Tab: Console / Memory / Trace
+	CP	9			; Tab: Reg Memory / Trace Ring
 	JP	Z,ZD_DO_TAB
 	CP	'['
 	JP	Z,ZD_MEM_UP
 	CP	']'
 	JP	Z,ZD_MEM_DN
-	CP	'r'
-	JP	Z,ZD_DO_RESET
-	CP	'R'
-	JP	Z,ZD_DO_RESET
 	CP	'j'
 	JP	Z,ZD_DO_GOTO
 	CP	'J'
@@ -203,6 +231,31 @@ ZD_DO_STEP:
 	LD	A,(WP_HIT_FLAG)
 	OR	A
 	JP	NZ,ZD_GO_WPHIT
+	LD	A,(VM_STATE)
+	CP	VM_PAUSED
+	JR	NZ,ZDS_RED
+	; Format "Ran: <DIS_BUF>" into status bar for immediate clarity
+	LD	HL,(LAST_EXEC_PC)
+	CALL	DISASM_AT
+	LD	DE,STAT_DYN_BUF
+	LD	HL,STR_ST_RAN
+	CALL	FMT_STR
+	LD	HL,DIS_BUF
+	LD	B,22
+ZDS_CP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,ZDS_CD
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	ZDS_CP
+ZDS_CD:
+	XOR	A
+	LD	(DE),A
+	LD	HL,STAT_DYN_BUF
+	LD	(STAT_MSG_PTR),HL
+ZDS_RED:
 	LD	HL,(V_PC)
 	LD	(DIS_VIEW_PC),HL
 	JP	ZD_REDRAW
@@ -314,7 +367,7 @@ ZDO_LP:
 	POP	BC
 	LD	A,(WP_HIT_FLAG)
 	OR	A
-	JR	NZ,ZD_GO_WPHIT
+	JP	NZ,ZD_GO_WPHIT
 	LD	A,(VM_STATE)
 	CP	VM_RUNNING
 	JP	NZ,ZD_GO_DONE
@@ -344,34 +397,63 @@ ZDO_CHKBP:
 	JR	ZDO_LP
 
 ;------------------------------------------------------------------------------
-; ZD_DO_GO: [G] Run continuously until BP, WP, exit, halt, or ESC/Ctrl+C
+; ZD_DO_GO: [R]un / [G]o - Run continuously (auto-reloads if exited/halted)
 ;------------------------------------------------------------------------------
 ZD_DO_GO:
 	LD	A,(VM_STATE)
 	CP	VM_PAUSED
-	JP	NZ,ZD_KEY_LP
+	JR	Z,ZDG_RUN
+	CALL	LOAD_AND_RESET_VM
+	JP	C,ZD_REDRAW
+ZDG_RUN:
 	CALL	SNAP_PREV_REGS
+	XOR	A
+	LD	(CON_ABORT_FLAG),A
 	LD	A,VM_RUNNING
 	LD	(VM_STATE),A
+	LD	A,(CFG_AUTO_CON)
+	OR	A
+	JR	Z,ZDG_HDR
+	LD	A,1
+	LD	(IN_CONSOLE_VIEW),A
+	CALL	DRAW_CONSOLE_LIVE
+	JR	ZDG_START
+ZDG_HDR:
 	CALL	DRAW_HEADER_BAR
+ZDG_START:
 	LD	B,64			; Poll keyboard every 64 instructions
 ZD_GO_LP:
 	PUSH	BC
 	CALL	VCPU_EXEC_ONE
 	POP	BC
+	LD	A,(CON_ABORT_FLAG)
+	OR	A
+	JP	NZ,ZD_GO_BRK
 	LD	A,(WP_HIT_FLAG)
 	OR	A
-	JR	NZ,ZD_GO_WPHIT
+	JP	NZ,ZD_GO_WPHIT
 	LD	A,(VM_STATE)
 	CP	VM_RUNNING
-	JR	NZ,ZD_GO_DONE
+	JP	NZ,ZD_GO_STOPPED
 	CALL	BP_CHECK_PC
-	JR	C,ZD_GO_BPHIT
+	JP	C,ZD_GO_BPHIT
 	DJNZ	ZD_GO_LP
 	CALL	POLL_BREAK_KEY
-	JR	C,ZD_GO_BRK
+	JP	C,ZD_GO_BRK
 	LD	B,64
 	JR	ZD_GO_LP
+
+ZD_GO_STOPPED:
+	; If exited while on full-screen Console, stay so output stays visible
+	CP	VM_EXITED
+	JP	NZ,ZD_GO_DONE
+	LD	A,(IN_CONSOLE_VIEW)
+	OR	A
+	JP	Z,ZD_GO_DONE
+	LD	HL,(V_PC)
+	LD	(DIS_VIEW_PC),HL
+	CALL	DRAW_CON_BADGE
+	JP	ZD_CON_KEY_LP
 
 ZD_GO_WPHIT:
 	LD	A,VM_PAUSED
@@ -422,6 +504,33 @@ ZD_GO_BRK:
 	LD	HL,STR_ST_BRK
 	LD	(STAT_MSG_PTR),HL
 ZD_GO_DONE:
+	LD	A,(IN_CONSOLE_VIEW)
+	OR	A
+	JR	Z,ZGD_REDRAW
+	XOR	A
+	LD	(IN_CONSOLE_VIEW),A
+	CALL	HOST_HIDE_CURSOR
+	CALL	UI_CLS
+ZGD_REDRAW:
+	LD	HL,(V_PC)
+	LD	(DIS_VIEW_PC),HL
+	JP	ZD_REDRAW
+
+;------------------------------------------------------------------------------
+; ZD_DO_CONSOLE: [C] / Ctrl+] Full-Geometry Console Screen & Toggle-Back Loop
+;------------------------------------------------------------------------------
+ZD_DO_CONSOLE:
+	LD	A,1
+	LD	(IN_CONSOLE_VIEW),A
+	CALL	DRAW_CONSOLE_SCREEN
+ZD_CON_KEY_LP:
+	CALL	HOST_GET_KEY
+	CP	29			; Ctrl+] (0x1D) -> return to Debug View
+	JR	NZ,ZD_CON_KEY_LP
+	XOR	A
+	LD	(IN_CONSOLE_VIEW),A
+	CALL	HOST_HIDE_CURSOR
+	CALL	UI_CLS
 	LD	HL,(V_PC)
 	LD	(DIS_VIEW_PC),HL
 	JP	ZD_REDRAW
@@ -433,6 +542,21 @@ VCPU_EXEC_ONE:
 	CALL	TRACE_RECORD
 	LD	HL,(V_PC)
 	LD	(CUR_INS_PC),HL
+	; Record LAST_EXEC_PC for real instructions (skip BDOS/WBOOT traps)
+	LD	DE,TRAP_BDOS
+	OR	A
+	SBC	HL,DE
+	JR	Z,VEO_NOT_REAL
+	LD	HL,(CUR_INS_PC)
+	LD	DE,TRAP_WBOOT
+	OR	A
+	SBC	HL,DE
+	JR	Z,VEO_NOT_REAL
+	LD	HL,(CUR_INS_PC)
+	LD	(LAST_EXEC_PC),HL
+	LD	A,1
+	LD	(HAS_LAST_EXEC),A
+VEO_NOT_REAL:
 	XOR	A
 	LD	(WP_HIT_FLAG),A
 	INC	A
@@ -443,14 +567,17 @@ VCPU_EXEC_ONE:
 	RET
 
 POLL_BREAK_KEY:
-	; Returns CF=1 if ESC or Ctrl+C pressed, else CF=0
+	; Returns CF=1 if ESC, Ctrl+C, or Ctrl+] pressed, else CF=0
 	CALL	HOST_CHECK_KEY
 	JR	Z,PBK_NO
 	CALL	HOST_GET_KEY
-	CP	27
+	CP	29			; Ctrl+]
 	SCF
 	RET	Z
-	CP	3
+	CP	27			; ESC
+	SCF
+	RET	Z
+	CP	3			; Ctrl+C
 	SCF
 	RET	Z
 PBK_NO:
@@ -475,7 +602,7 @@ ZD_DO_TRACE:
 	LD	A,(IS_WIDE_UI)
 	OR	A
 	JR	NZ,ZDT_W
-	LD	A,2
+	LD	A,1
 	LD	(LOWER_PANE),A
 	JP	ZD_REDRAW
 ZDT_W:
@@ -497,17 +624,21 @@ ZD_DO_ARGS:
 	JP	ZD_REDRAW
 
 ZD_DO_TAB:
+	LD	A,(IS_WIDE_UI)
+	OR	A
+	JR	NZ,ZDTB_W
 	LD	A,(LOWER_PANE)
-	INC	A
-	CP	3
-	JR	C,ZDTB_ST
-	XOR	A
-ZDTB_ST:
+	XOR	1			; Toggle 0 (Reg Mem) <-> 1 (Trace Ring)
 	LD	(LOWER_PANE),A
+	JP	ZD_REDRAW
+ZDTB_W:
+	LD	A,(WIDE_BOT_TRACE)
+	XOR	1
+	LD	(WIDE_BOT_TRACE),A
 	JP	ZD_REDRAW
 
 ZD_MEM_UP:
-	; If Trace Ring active, scroll trace backwards (newer); else page Mem
+	; If Trace Ring focused, scroll trace newer; else page M addr -16
 	CALL	IS_TRACE_ACTIVE
 	JR	Z,ZMU_MEM
 	LD	A,(TRACE_SCROLL)
@@ -522,7 +653,7 @@ ZMU_TD:
 	JP	ZD_REDRAW
 ZMU_MEM:
 	LD	HL,(MEM_VIEW_ADDR)
-	LD	DE,128
+	LD	DE,16
 	OR	A
 	SBC	HL,DE
 	LD	(MEM_VIEW_ADDR),HL
@@ -541,18 +672,18 @@ ZMD_TD:
 	JP	ZD_REDRAW
 ZMD_MEM:
 	LD	HL,(MEM_VIEW_ADDR)
-	LD	DE,128
+	LD	DE,16
 	ADD	HL,DE
 	LD	(MEM_VIEW_ADDR),HL
 	JP	ZD_REDRAW
 
 IS_TRACE_ACTIVE:
-	; Returns Z if not active, NZ if Trace Ring is displayed
+	; Returns Z if not active, NZ if Trace Ring has [/] scroll focus
 	LD	A,(IS_WIDE_UI)
 	OR	A
 	JR	NZ,ITA_W
 	LD	A,(LOWER_PANE)
-	CP	2
+	CP	1
 	JR	Z,ITA_YES
 	XOR	A
 	RET
@@ -1292,6 +1423,7 @@ LRV_SET_SP:
 	LD	(TRACE_HEAD),A
 	LD	(TRACE_COUNT),A
 	LD	(TRACE_SCROLL),A
+	LD	(HAS_LAST_EXEC),A
 	LD	A,VM_PAUSED
 	LD	(VM_STATE),A
 	LD	HL,STR_ST_READY
@@ -1303,12 +1435,12 @@ LRV_ERR:
 	RET
 
 ;==============================================================================
-; Captured Console Ring Buffer & CP/M 2.2 BDOS Trap Proxy
+; Full-Geometry Captured Console Buffer & CP/M 2.2 BDOS Trap Proxy
 ;==============================================================================
 CON_CLEAR:
 	LD	HL,CON_BUF
 	LD	DE,CON_BUF+1
-	LD	BC,(CON_ROWS*CON_COLS)-1
+	LD	BC,CON_BUF_SIZE-1
 	LD	(HL),' '
 	LDIR
 	XOR	A
@@ -1317,7 +1449,7 @@ CON_CLEAR:
 	RET
 
 CON_PUTC:
-	; Append ASCII char A into CON_BUF (handles CR/LF/wrap/scroll)
+	; Append ASCII char A into full-geometry CON_BUF (+ live echo)
 	PUSH	AF
 	PUSH	BC
 	PUSH	DE
@@ -1326,22 +1458,36 @@ CON_PUTC:
 	JR	Z,CP_CR
 	CP	10
 	JR	Z,CP_LF
+	CP	8
+	JR	Z,CP_BS
+	CP	127
+	JR	Z,CP_BS
+	CP	9
+	JR	Z,CP_TAB
 	CP	20H
-	JR	C,CP_DONE
+	JP	C,CP_DONE
 	CP	7FH
-	JR	NC,CP_DONE
+	JP	NC,CP_DONE
 	PUSH	AF
 	LD	A,(CON_ROW)
-	CALL	CON_ROW_PTR		; HL = CON_BUF + row * CON_COLS
+	CALL	CON_ROW_PTR		; HL = CON_BUF + row * 120
 	LD	A,(CON_COL)
 	LD	E,A
 	LD	D,0
 	ADD	HL,DE
 	POP	AF
 	LD	(HL),A
+	LD	B,A
+	LD	A,(IN_CONSOLE_VIEW)
+	OR	A
+	JR	Z,CP_NO_EC
+	LD	A,B
+	CALL	HOST_PUTC
+CP_NO_EC:
 	LD	A,(CON_COL)
 	INC	A
-	CP	CON_COLS
+	LD	HL,CON_CUR_COLS
+	CP	(HL)
 	JR	C,CP_SC
 	CALL	CON_NEWLINE
 	JR	CP_DONE
@@ -1351,9 +1497,43 @@ CP_SC:
 CP_CR:
 	XOR	A
 	LD	(CON_COL),A
+	LD	A,(IN_CONSOLE_VIEW)
+	OR	A
+	JR	Z,CP_DONE
+	LD	A,13
+	CALL	HOST_PUTC
 	JR	CP_DONE
 CP_LF:
 	CALL	CON_NEWLINE
+	JR	CP_DONE
+CP_BS:
+	LD	A,(CON_COL)
+	OR	A
+	JR	Z,CP_DONE
+	DEC	A
+	LD	(CON_COL),A
+	LD	E,A
+	LD	D,0
+	LD	A,(CON_ROW)
+	CALL	CON_ROW_PTR
+	ADD	HL,DE
+	LD	(HL),' '
+	LD	A,(IN_CONSOLE_VIEW)
+	OR	A
+	JR	Z,CP_DONE
+	LD	A,8
+	CALL	HOST_PUTC
+	LD	A,' '
+	CALL	HOST_PUTC
+	LD	A,8
+	CALL	HOST_PUTC
+	JR	CP_DONE
+CP_TAB:
+	LD	A,' '
+	CALL	CON_PUTC
+	LD	A,(CON_COL)
+	AND	7
+	JR	NZ,CP_TAB
 CP_DONE:
 	POP	HL
 	POP	DE
@@ -1364,49 +1544,171 @@ CP_DONE:
 CON_NEWLINE:
 	XOR	A
 	LD	(CON_COL),A
+	LD	A,(IN_CONSOLE_VIEW)
+	OR	A
+	JR	Z,CNL_BUF
+	LD	A,13
+	CALL	HOST_PUTC
+	LD	A,10
+	CALL	HOST_PUTC
+CNL_BUF:
 	LD	A,(CON_ROW)
 	INC	A
-	CP	CON_ROWS
+	LD	HL,CON_CUR_ROWS
+	CP	(HL)
 	JR	C,CNL_SET
-	; Scroll CON_BUF up 1 row
-	LD	HL,CON_BUF+CON_COLS
+	; Scroll CON_BUF up 1 row across (CON_CUR_ROWS - 1) rows
+	LD	A,(CON_CUR_ROWS)
+	DEC	A
+	CALL	CON_ROW_PTR		; HL = CON_BUF + (rows-1)*120
 	LD	DE,CON_BUF
-	LD	BC,(CON_ROWS-1)*CON_COLS
+	OR	A
+	SBC	HL,DE			; HL = byte count to copy
+	LD	B,H
+	LD	C,L
+	LD	HL,CON_BUF+CON_MAX_COLS
+	LD	DE,CON_BUF
 	LDIR
-	LD	HL,CON_BUF+((CON_ROWS-1)*CON_COLS)
-	LD	DE,CON_BUF+((CON_ROWS-1)*CON_COLS)+1
-	LD	BC,CON_COLS-1
+	; Clear bottom row (CON_CUR_ROWS - 1)
+	LD	A,(CON_CUR_ROWS)
+	DEC	A
+	CALL	CON_ROW_PTR
+	LD	D,H
+	LD	E,L
+	INC	DE
+	LD	BC,CON_MAX_COLS-1
 	LD	(HL),' '
 	LDIR
-	LD	A,CON_ROWS-1
+	LD	A,(CON_CUR_ROWS)
+	DEC	A
 CNL_SET:
 	LD	(CON_ROW),A
 	RET
 
 CON_ROW_PTR:
-	; Input: A = row (0..7) -> HL = CON_BUF + A * 76
+	; Input: A = row (0..39) -> HL = CON_BUF + A * 120 (128 - 8)
+	PUSH	DE
 	LD	L,A
 	LD	H,0
 	ADD	HL,HL			; *2
 	ADD	HL,HL			; *4
+	ADD	HL,HL			; *8
 	LD	D,H
-	LD	E,L			; DE = *4
-	ADD	HL,HL			; *8
-	ADD	HL,DE			; *12 -> wait: 76 = 64 + 8 + 4
-	; Recompute cleanly: DE=*4; HL=*8; save; *16, *32, *64
-	LD	H,D
-	LD	L,E			; *4
-	ADD	HL,HL			; *8
-	PUSH	HL			; save *8
+	LD	E,L			; DE = *8
 	ADD	HL,HL			; *16
 	ADD	HL,HL			; *32
 	ADD	HL,HL			; *64
-	ADD	HL,DE			; *68
-	POP	DE			; *8
-	ADD	HL,DE			; *76
+	ADD	HL,HL			; *128
+	OR	A
+	SBC	HL,DE			; HL = *120
 	LD	DE,CON_BUF
 	ADD	HL,DE
+	POP	DE
 	RET
+
+;------------------------------------------------------------------------------
+; DRAW_CONSOLE_LIVE / DRAW_CONSOLE_SCREEN / DRAW_CON_BADGE
+;   Full-geometry (80x24 / 120x40) Console screen renderer
+;------------------------------------------------------------------------------
+DRAW_CONSOLE_SCREEN:
+	CALL	DRAW_CONSOLE_LIVE
+	JP	DRAW_CON_BADGE
+
+DRAW_CONSOLE_LIVE:
+	CALL	HOST_HIDE_CURSOR
+	CALL	UI_CLS
+	LD	C,0
+DCL_RLP:
+	LD	A,C
+	CALL	CON_ROW_PTR		; HL = row start
+	; Trim trailing spaces for fast serial repaint
+	LD	A,(CON_CUR_COLS)
+	LD	B,A
+	LD	E,A
+	LD	D,0
+	PUSH	HL
+	ADD	HL,DE
+DCL_TRIM:
+	DEC	HL
+	LD	A,(HL)
+	CP	' '
+	JR	NZ,DCL_CHK_CUR
+	DJNZ	DCL_TRIM
+DCL_CHK_CUR:
+	; On active cursor row, preserve trailing spaces up to CON_COL
+	LD	A,(CON_ROW)
+	CP	C
+	JR	NZ,DCL_CHK_NZ
+	LD	A,(CON_COL)
+	CP	B
+	JR	C,DCL_CHK_NZ
+	LD	B,A
+DCL_CHK_NZ:
+	LD	A,B
+	OR	A
+	JR	NZ,DCL_HAS
+	POP	HL
+	JR	DCL_NXT
+DCL_HAS:
+	POP	HL
+	PUSH	BC
+	PUSH	HL
+	LD	A,C
+	INC	A
+	LD	H,A
+	LD	L,1
+	CALL	HOST_LOCATE_RC
+	POP	HL
+	POP	BC
+DCL_CLP:
+	LD	A,(HL)
+	CALL	HOST_PUTC
+	INC	HL
+	DJNZ	DCL_CLP
+DCL_NXT:
+	INC	C
+	LD	A,(CON_CUR_ROWS)
+	CP	C
+	JR	NZ,DCL_RLP
+	CALL	CON_LOCATE_CUR
+	JP	HOST_SHOW_CURSOR
+
+CON_LOCATE_CUR:
+	LD	A,(CON_ROW)
+	INC	A
+	LD	H,A
+	LD	A,(CON_COL)
+	INC	A
+	LD	L,A
+	JP	HOST_LOCATE_RC
+
+DRAW_CON_BADGE:
+	; Non-destructive inverse hint pill (does not modify CON_BUF)
+	CALL	HOST_HIDE_CURSOR
+	LD	A,(CON_CUR_ROWS)
+	DEC	A
+	LD	HL,CON_ROW
+	CP	(HL)
+	LD	H,1			; Top-right if cursor on last row
+	JR	Z,DCB_COL
+	INC	A
+	LD	H,A			; Bottom-right otherwise
+DCB_COL:
+	LD	A,(CON_CUR_COLS)
+	SUB	22
+	LD	L,A
+	CALL	HOST_LOCATE_RC
+	CALL	UI_INV_ON
+	LD	A,(VM_STATE)
+	CP	VM_EXITED
+	LD	HL,STR_CON_BDG_EX
+	JR	Z,DCB_PR
+	LD	HL,STR_CON_BDG_PS
+DCB_PR:
+	CALL	UI_PUTS_RAW
+	CALL	UI_INV_OFF
+	CALL	CON_LOCATE_CUR
+	JP	HOST_SHOW_CURSOR
 
 VM_DO_BDOS:
 	; Emulates CP/M 2.2 BDOS calls when V_PC == TRAP_BDOS
@@ -1470,8 +1772,20 @@ VBD_EXIT:
 	LD	(STAT_MSG_PTR),HL
 	RET
 
+VBD_CTRL_ABORT:
+	; Ctrl+] during BDOS input: pause & return cleanly to Debug View
+	LD	A,1
+	LD	(CON_ABORT_FLAG),A
+	LD	A,VM_PAUSED
+	LD	(VM_STATE),A
+	LD	HL,TRAP_BDOS
+	LD	(V_PC),HL
+	RET
+
 VBD_CONIN:
 	CALL	HOST_GET_KEY
+	CP	29			; Ctrl+] toggles back to Debug View
+	JR	Z,VBD_CTRL_ABORT
 	CALL	CON_PUTC
 	LD	L,A
 	LD	H,0
@@ -1495,6 +1809,8 @@ VBD_DIO_IN:
 	LD	HL,0
 	JP	Z,VBD_RET_HL
 	CALL	HOST_GET_KEY
+	CP	29			; Ctrl+] toggles back to Debug View
+	JR	Z,VBD_CTRL_ABORT
 	LD	L,A
 	JP	VBD_RET_HL
 
@@ -1525,6 +1841,8 @@ VBD_CB_LP:
 	CALL	HOST_GET_KEY
 	POP	HL
 	POP	BC
+	CP	29			; Ctrl+] toggles back to Debug View
+	JR	Z,VBD_CTRL_ABORT
 	CP	13
 	JR	Z,VBD_CB_DN
 	CP	10
@@ -1550,6 +1868,8 @@ VBD_CB_BS:
 	LD	A,C
 	OR	A
 	JR	Z,VBD_CB_LP
+	LD	A,8
+	CALL	CON_PUTC
 	DEC	C
 	DEC	HL
 	JR	VBD_CB_LP
@@ -6071,8 +6391,8 @@ DO_MEM_MODAL:
 	RET
 DMM_OK:
 	LD	(MEM_VIEW_ADDR),DE
-	LD	A,1
-	LD	(LOWER_PANE),A		; Switch lower pane to Memory on 80x24
+	XOR	A
+	LD	(LOWER_PANE),A		; Focus Reg Memory Dump on 80x24
 	PUSH	DE
 	LD	DE,STAT_DYN_BUF
 	LD	HL,STR_ST_MEM
@@ -6608,19 +6928,37 @@ RTNS_EXT:
 	RET
 
 ;------------------------------------------------------------------------------
-; FMT_MEM_ROW: Format 16 virtual bytes at HL -> " XXXX: BB..BB  BB..BB |ASCII|"
-;   Output length = 74 chars (fits both 80x24 lower & 120x40 bottom-left pane)
+; FMT_REG_MEM_ROW: Format 16 virtual bytes at register-pair pointer
+;   Input: A = row index, HL = table (5B/entry: 3-char label + DW ptr),
+;          DE = UI_LINE_BUF
+;   Output: " <LBL3><XXXX>:<16 x 'BB '>|<16 ASCII>|" (75 chars)
 ;------------------------------------------------------------------------------
-FMT_MEM_ROW:
-	; Input: HL = base addr, DE = output cursor -> returns HL = HL+16
+FMT_REG_MEM_ROW:
+	LD	B,0
+	LD	C,A
+	ADD	HL,BC			; +1*A
+	SLA	C
+	RL	B			; 2*A
+	SLA	C
+	RL	B			; 4*A
+	ADD	HL,BC			; +5*A
 	LD	A,' '
 	LD	(DE),A
 	INC	DE
+	LD	BC,3
+	LDIR				; Copy 3-char register label
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)			; BC = address of register variable
+	LD	H,B
+	LD	L,C
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	H,B
+	LD	L,C			; HL = 16-bit pointer value
 	CALL	FMT_HEX16
 	LD	A,':'
-	LD	(DE),A
-	INC	DE
-	LD	A,' '
 	LD	(DE),A
 	INC	DE
 	PUSH	HL			; save base for ASCII pass
@@ -6631,13 +6969,6 @@ FMR_HEX:
 	LD	A,' '
 	LD	(DE),A
 	INC	DE
-	LD	A,B
-	CP	9			; extra space after 8th byte
-	JR	NZ,FMR_NS
-	LD	A,' '
-	LD	(DE),A
-	INC	DE
-FMR_NS:
 	INC	HL
 	DJNZ	FMR_HEX
 	LD	A,'|'
@@ -6661,6 +6992,128 @@ FMR_CH:
 	LD	A,'|'
 	LD	(DE),A
 	INC	DE
+	XOR	A
+	LD	(DE),A
+	RET
+
+TBL_RMEM_80:
+	DB	"PC "
+	DW	V_PC
+	DB	"SP "
+	DW	V_SP
+	DB	"HL "
+	DW	V_HL
+	DB	"DE "
+	DW	V_DE
+	DB	"BC "
+	DW	V_BC
+	DB	"IX "
+	DW	V_IX
+	DB	"IY "
+	DW	V_IY
+	DB	"M  "
+	DW	MEM_VIEW_ADDR
+
+TBL_RMEM_120:
+	DB	"PC "
+	DW	V_PC
+	DB	"SP "
+	DW	V_SP
+	DB	"HL "
+	DW	V_HL
+	DB	"DE "
+	DW	V_DE
+	DB	"BC "
+	DW	V_BC
+	DB	"IX "
+	DW	V_IX
+	DB	"IY "
+	DW	V_IY
+	DB	"BC'"
+	DW	V_BC2
+	DB	"DE'"
+	DW	V_DE2
+	DB	"HL'"
+	DW	V_HL2
+	DB	"M  "
+	DW	MEM_VIEW_ADDR
+	DB	"M+ "
+	DW	MEM_VIEW_P16
+
+;------------------------------------------------------------------------------
+; FMT_TRACE_COMPACT: Compact 37-char PC Trace entry for 120x40 bottom-right
+;   Input: A = visible row (0..11), DE = output cursor in UI_LINE_BUF
+;------------------------------------------------------------------------------
+FMT_TRACE_COMPACT:
+	LD	HL,TRACE_SCROLL
+	ADD	A,(HL)
+	LD	B,A			; B = age
+	LD	A,(TRACE_COUNT)
+	CP	B
+	JR	Z,FTC_EMP
+	JR	C,FTC_EMP
+	LD	A,(TRACE_HEAD)
+	DEC	A
+	SUB	B
+	AND	63
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	PUSH	DE
+	LD	DE,TRACE_RING
+	ADD	HL,DE
+	LD	C,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,C			; HL = trace PC
+	POP	DE
+	LD	A,'#'
+	LD	(DE),A
+	INC	DE
+	LD	A,B
+	LD	C,'0'
+FTC_D10:
+	CP	10
+	JR	C,FTC_D1
+	SUB	10
+	INC	C
+	JR	FTC_D10
+FTC_D1:
+	ADD	A,'0'
+	LD	B,A
+	LD	A,C
+	LD	(DE),A
+	INC	DE
+	LD	A,B
+	LD	(DE),A
+	INC	DE
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	CALL	FMT_HEX16
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	PUSH	DE
+	CALL	DISASM_AT
+	POP	DE
+	LD	HL,DIS_BUF
+	LD	B,28
+FTC_MN:
+	LD	A,(HL)
+	OR	A
+	JR	Z,FTC_DN
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	FTC_MN
+FTC_DN:
+	XOR	A
+	LD	(DE),A
+	RET
+FTC_EMP:
 	XOR	A
 	LD	(DE),A
 	RET
@@ -7652,23 +8105,11 @@ DDS_RLP:
 	LD	A,52
 	CALL	HIGHLIGHT_CHANGED_REGS
 
-	; Row 13: Lower pane header (Console / Memory / Trace Ring)
+	; Row 13: Lower pane header (Register Memory Dump / Trace Ring)
 	LD	A,(LOWER_PANE)
 	OR	A
-	JR	NZ,DDS_LH_NZ
-	LD	DE,STR_CON_HDR
-	JR	DDS_LH_DR
-DDS_LH_NZ:
-	CP	1
 	JR	NZ,DDS_TR_HDR
-	LD	DE,UI_LINE_BUF
-	LD	HL,STR_MEM_PHDR
-	CALL	FMT_STR
-	LD	HL,(MEM_VIEW_ADDR)
-	CALL	FMT_HEX16
-	LD	HL,STR_MEM_PHDR2
-	CALL	FMT_STR
-	LD	DE,UI_LINE_BUF
+	LD	DE,STR_RMEM_HDR
 	JR	DDS_LH_DR
 DDS_TR_HDR:
 	LD	DE,UI_LINE_BUF
@@ -7688,52 +8129,17 @@ DDS_LH_DR:
 	XOR	A
 	CALL	UI_ROW_TEXT
 
-	; Rows 14..21: 8 rows of Console / Hex+ASCII Memory / Trace Ring
+	; Rows 14..21: 8 rows of Register-Pointer Memory Dump or Trace Ring
 	LD	A,(LOWER_PANE)
 	OR	A
-	JR	NZ,DDS_LB_NZ
-	LD	C,0
-DDS_CLP:
-	PUSH	BC
-	LD	A,C
-	CALL	CON_ROW_PTR
-	LD	DE,UI_LINE_BUF
-	LD	A,' '
-	LD	(DE),A
-	INC	DE
-	LD	BC,CON_COLS
-	LDIR
-	XOR	A
-	LD	(DE),A
-	POP	BC
-	PUSH	BC
-	LD	A,C
-	ADD	A,14
-	LD	H,A
-	LD	L,1
-	LD	B,80
-	LD	DE,UI_LINE_BUF
-	XOR	A
-	CALL	UI_ROW_TEXT
-	POP	BC
-	INC	C
-	LD	A,C
-	CP	CON_ROWS
-	JR	NZ,DDS_CLP
-	JR	DDS_FTR
-
-DDS_LB_NZ:
-	CP	1
 	JR	NZ,DDS_TR_BODY
-	LD	HL,(MEM_VIEW_ADDR)
-	LD	(MEM_CUR),HL
 	LD	C,0
 DDS_MLP:
 	PUSH	BC
-	LD	HL,(MEM_CUR)
+	LD	A,C
+	LD	HL,TBL_RMEM_80
 	LD	DE,UI_LINE_BUF
-	CALL	FMT_MEM_ROW
-	LD	(MEM_CUR),HL
+	CALL	FMT_REG_MEM_ROW
 	POP	BC
 	PUSH	BC
 	LD	A,C
@@ -7802,7 +8208,7 @@ DDS_FTR:
 ;------------------------------------------------------------------------------
 ; DRAW_WIDE_SCREEN: 120x40 4-Pane Expanded IDE Layout
 ;   Top-Left (76x18): Disassembly | Top-Right (40x18): Regs, Stack, Breakpoints
-;   Bot-Left (76x12): Hex+ASCII Memory | Bot-Right (40x12): Captured Console
+;   Bot-Left (76x12): 16B Reg-Ptr Memory | Bot-Right (40x12): PC Trace Ring
 ;------------------------------------------------------------------------------
 DRAW_WIDE_SCREEN:
 	LD	H,1
@@ -7874,36 +8280,18 @@ DWS_TLP:
 	LD	C,'-'
 	CALL	UI_BORDER
 
-	; Row 24: Bottom pane titles (Memory Dump or Trace Ring | Console)
+	; Row 24: Bottom pane titles (Reg-Ptr Memory Dump | PC Trace Ring)
 	LD	DE,UI_LINE_BUF
-	LD	A,(WIDE_BOT_TRACE)
-	OR	A
-	JR	NZ,DWS_THDR
 	LD	HL,STR_WMEM_HDR
 	CALL	FMT_STR
-	LD	HL,(MEM_VIEW_ADDR)
-	CALL	FMT_HEX16
-	LD	A,'H'
-	LD	(DE),A
-	INC	DE
-	LD	A,')'
-	LD	(DE),A
-	INC	DE
-	XOR	A
-	LD	(DE),A
-	JR	DWS_BH_P
-DWS_THDR:
-	LD	HL,STR_TR_PHDR
+	CALL	PAD_LINE_TO_76
+	LD	HL,STR_WTR_HDR
 	CALL	FMT_STR
 	LD	A,(TRACE_COUNT)
 	LD	L,A
 	LD	H,0
 	CALL	FMT_DEC16
-	LD	HL,STR_TR_PHDR2
-	CALL	FMT_STR
-DWS_BH_P:
-	CALL	PAD_LINE_TO_76
-	LD	HL,STR_WCON_HDR
+	LD	HL,STR_WTR_HDR2
 	CALL	FMT_STR
 	LD	H,24
 	LD	L,1
@@ -7912,43 +8300,25 @@ DWS_BH_P:
 	XOR	A
 	CALL	UI_ROW_TEXT
 
-	; Rows 25..36 (12 rows): Memory or Trace Ring (76) | Console (40)
+	; Rows 25..36 (12 rows): Reg-Ptr Memory (76) | PC Trace Ring (40)
 	LD	HL,(MEM_VIEW_ADDR)
-	LD	(MEM_CUR),HL
+	LD	DE,16
+	ADD	HL,DE
+	LD	(MEM_VIEW_P16),HL
 	LD	C,0
 DWS_BLP:
 	PUSH	BC
-	LD	A,(WIDE_BOT_TRACE)
-	OR	A
-	JR	NZ,DWS_BTR
-	LD	HL,(MEM_CUR)
-	LD	DE,UI_LINE_BUF
-	CALL	FMT_MEM_ROW
-	LD	(MEM_CUR),HL
-	JR	DWS_BPD
-DWS_BTR:
 	LD	A,C
-	CALL	FMT_TRACE_ROW
-DWS_BPD:
+	LD	HL,TBL_RMEM_120
+	LD	DE,UI_LINE_BUF
+	CALL	FMT_REG_MEM_ROW
 	CALL	PAD_LINE_TO_76
 	LD	HL,STR_COL_SEP
 	CALL	FMT_STR
 	POP	BC
 	PUSH	BC
 	LD	A,C
-	CP	CON_ROWS
-	JR	NC,DWS_BDR
-	CALL	CON_ROW_PTR		; HL -> 76 chars; copy first 38 chars
-	LD	B,38
-DWS_CC:
-	LD	A,(HL)
-	LD	(DE),A
-	INC	HL
-	INC	DE
-	DJNZ	DWS_CC
-	XOR	A
-	LD	(DE),A
-DWS_BDR:
+	CALL	FMT_TRACE_COMPACT
 	POP	BC
 	PUSH	BC
 	LD	A,C
@@ -8017,8 +8387,40 @@ FDPH_NO:
 FMT_DIS_LEFT_ROW:
 	; Input: A = row index C, B = max label row guard (7 or 17)
 	; Formats left disassembly text into UI_LINE_BUF (advances CODE_CUR)
+	; On Row 0 when following live PC after >=1 executed instruction,
+	; renders '<XXXX ...' for LAST_EXEC_PC without advancing CODE_CUR.
 	LD	DE,UI_LINE_BUF
 	LD	C,A
+	OR	A
+	JR	NZ,FDLR_NORM
+	LD	A,(HAS_LAST_EXEC)
+	OR	A
+	JR	Z,FDLR_NORM
+	LD	HL,(DIS_VIEW_PC)
+	LD	DE,(V_PC)
+	OR	A
+	SBC	HL,DE
+	JR	NZ,FDLR_NORM
+	; Render last executed instruction with '<' prefix (keep CODE_CUR)
+	LD	DE,UI_LINE_BUF
+	LD	A,'<'
+	LD	(DE),A
+	INC	DE
+	LD	HL,(LAST_EXEC_PC)
+	CALL	FMT_HEX16
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	LD	(DE),A
+	INC	DE
+	PUSH	DE
+	LD	HL,(LAST_EXEC_PC)
+	CALL	DISASM_AT
+	POP	DE
+	JR	FDLR_EMIT_BYTES
+
+FDLR_NORM:
+	LD	DE,UI_LINE_BUF
 	LD	A,(DIS_LBL_DONE)
 	OR	A
 	JR	NZ,FDLR_INST
@@ -8075,6 +8477,8 @@ FDLR_PF:
 	CALL	DISASM_AT		; HL = next VA, fills DIS_BUF
 	LD	(CODE_CUR),HL
 	POP	DE
+
+FDLR_EMIT_BYTES:
 
 	LD	HL,DIS_BYTES
 	LD	A,(DIS_LEN)
@@ -8512,7 +8916,7 @@ ABT_DONE:
 	RET
 
 ;==============================================================================
-; Action 2: Config Modal (Centered 56x11)
+; Action 2: Config Modal (Centered 56x12)
 ;==============================================================================
 DO_Z80DBG_CONFIG:
 	CALL	INIT_HOST_API
@@ -8520,7 +8924,7 @@ DO_Z80DBG_CONFIG:
 	CALL	HOST_HIDE_CURSOR
 
 	LD	A,(HOST_ROWS)
-	SUB	11
+	SUB	12
 	SRL	A
 	LD	(MOD_TOP),A
 	LD	A,(HOST_COLS)
@@ -8617,6 +9021,24 @@ CFG_S0:
 	XOR	A
 	CALL	UI_ROW_TEXT
 
+	; [5] Run -> Console auto-switch
+	INC	H
+	PUSH	HL
+	LD	DE,UI_LINE_BUF
+	LD	HL,STR_CFG_5
+	CALL	FMT_STR
+	LD	A,(CFG_AUTO_CON)
+	OR	A
+	LD	HL,STR_CFG_STAY
+	JR	Z,CFG_A0
+	LD	HL,STR_CFG_AUTO
+CFG_A0:
+	CALL	FMT_STR
+	POP	HL
+	LD	DE,UI_LINE_BUF
+	XOR	A
+	CALL	UI_ROW_TEXT
+
 	INC	H
 	LD	DE,STR_CFG_HINT
 	XOR	A
@@ -8642,6 +9064,8 @@ CFG_KEY:
 	JR	Z,CFG_T3
 	CP	'4'
 	JR	Z,CFG_T4
+	CP	'5'
+	JR	Z,CFG_T5
 	CP	27
 	JR	Z,CFG_DONE
 	CP	13
@@ -8674,6 +9098,11 @@ CFG_T4:
 	LD	A,(CFG_STACK)
 	XOR	1
 	LD	(CFG_STACK),A
+	JP	CFG_DRAW
+CFG_T5:
+	LD	A,(CFG_AUTO_CON)
+	XOR	1
+	LD	(CFG_AUTO_CON),A
 	JP	CFG_DRAW
 CFG_DONE:
 	CALL	HOST_SHOW_CURSOR
@@ -8763,12 +9192,10 @@ STR_EXT_MAP:	DB	".MAP: ",0
 STR_SYMS_CL:	DB	" syms)",0
 STR_NO_SYMS:	DB	"No .SYM/.MAP)",0
 STR_REG_HDR:	DB	"| REGISTERS, FLAGS & STACK",0
-STR_CON_HDR:	DB	" CONSOLE OUTPUT  ([Tab] Switch: Console / "
-		DB	"Memory / Trace)",0
-STR_MEM_PHDR:	DB	" MEMORY DUMP @ ",0
-STR_MEM_PHDR2:	DB	"H  ([M] Addr  [/] Page  [Tab] Next)",0
+STR_RMEM_HDR:	DB	" REG POINTER MEMORY (16B)  ([M] Addr [/] Pg "
+		DB	"[Tab] Trace [^]] Console)",0
 STR_TR_PHDR:	DB	" PC TRACE RING (",0
-STR_TR_PHDR2:	DB	"/64 entries  [/] Scroll  [Tab] Next)",0
+STR_TR_PHDR2:	DB	"/64  [/] Scroll  [Tab] Reg Mem  [^]] Console)",0
 STR_TR_A:	DB	" A:",0
 STR_TR_HL:	DB	" HL:",0
 STR_TR_SP:	DB	" SP:",0
@@ -8776,8 +9203,12 @@ STR_SAFE_LOG1:	DB	"[SAFE: BDOS ",0
 STR_SAFE_LOG2:	DB	" BLOCKED]",13,10,0
 STR_DOT_ASM:	DB	".ASM",0
 STR_DOT_C:	DB	".C",0
-STR_WMEM_HDR:	DB	" MEMORY DUMP (@",0
-STR_WCON_HDR:	DB	"| CONSOLE OUTPUT",0
+STR_WMEM_HDR:	DB	" REG POINTER MEMORY (16B)  ([M] Addr  [/] Page"
+		DB	"  [^]] Full Console)",0
+STR_WTR_HDR:	DB	"| PC TRACE RING (",0
+STR_WTR_HDR2:	DB	"/64)",0
+STR_CON_BDG_EX:	DB	"[EXITED: Ctrl+] Debug] ",0
+STR_CON_BDG_PS:	DB	"[CONSOLE: Ctrl+] Debug]",0
 STR_WR_DIV:	DB	"--------------------------------------",0
 STR_WR_BPH:	DB	"BREAKPOINTS (Active: ",0
 STR_COL_SEP:	DB	"| ",0
@@ -8795,10 +9226,12 @@ STR_R_BC2:	DB	" BC'",0
 STR_R_HL2:	DB	" HL'",0
 STR_FLG_PRE:	DB	"[",0
 STR_STK_HDR:	DB	"STACK @ SP=",0
-STR_FTR_KEYS:	DB	" [S]tp [N]xt [U]t [G]o [B]p [M]m [L]d [A]r [Q]| ",0
-STR_WFTR_KEYS:	DB	" [S]tep [N]ext [U]Out [G]o [B]rk [M]em "
-		DB	"[J]Goto [L]oad [A]rgs [R]eset [Q]uit | ",0
+STR_FTR_KEYS:	DB	" [S]tp [N]xt [U]t [R]un [B]p [M]m [C]on [L]d "
+		DB	"[Q]| ",0
+STR_WFTR_KEYS:	DB	" [S]tep [N]ext [U]Out [R]un [B]rk [M]em "
+		DB	"[C]on(^]) [L]oad [A]rgs [X]Rst [Q]uit | ",0
 STR_ST_READY:	DB	"Ready (64KB Sandbox)",0
+STR_ST_RAN:	DB	"Ran: ",0
 STR_ST_EXIT:	DB	"Program exited (Warm Boot)",0
 STR_ST_HALT:	DB	"CPU HALT executed",0
 STR_ST_BRK:	DB	"Interrupted by user",0
@@ -8954,15 +9387,19 @@ STR_CFG_PASS:	DB	"PASSTHRU (Live)",0
 STR_CFG_4:	DB	"  [4] Init Stack  : ",0
 STR_CFG_CCP:	DB	"CCP Safe (0D000H)",0
 STR_CFG_TOP:	DB	"Top (0FE00H)",0
-STR_CFG_HINT:	DB	"  Press [1]-[4] to toggle options.",0
-STR_CFG_FTR:	DB	"[1-4] Toggle   [Enter] / [ESC] Close",0
+STR_CFG_5:	DB	"  [5] Run->Console: ",0
+STR_CFG_AUTO:	DB	"AUTO (Full Screen)",0
+STR_CFG_STAY:	DB	"STAY (Debug View)",0
+STR_CFG_HINT:	DB	"  Press [1]-[5] to toggle options.",0
+STR_CFG_FTR:	DB	"[1-5] Toggle   [Enter] / [ESC] Close",0
 
 ; Configuration defaults (1=Z180 MLT enabled by default for SC131/RC2014 compat,
-; 0=SAFE disk writes, 0=STUB I/O, 0=CCP 0D000H stack)
+; 0=SAFE disk writes, 0=STUB I/O, 0=CCP 0D000H stack, 1=AUTO full-screen con)
 CFG_CPU:	DB	1
 CFG_DISK:	DB	0
 CFG_IO:		DB	0
 CFG_STACK:	DB	0
+CFG_AUTO_CON:	DB	1
 
 ; Host & Runtime Variables
 HOST_API_PTR:	DW	0
@@ -9062,6 +9499,8 @@ WP_REQ_ST:	DW	0
 WP_REQ_END:	DW	0
 WP_END_PTR:	DW	0
 CUR_INS_PC:	DW	0
+LAST_EXEC_PC:	DW	0
+HAS_LAST_EXEC:	DB	0
 ED_VAL:		DW	0
 ED_IS16:	DB	0
 TRACE_HEAD:	DB	0
@@ -9090,15 +9529,20 @@ FD_OUT:		DW	0
 FD_LEAD:	DB	0
 CON_ROW:	DB	0
 CON_COL:	DB	0
+CON_CUR_COLS:	DB	80
+CON_CUR_ROWS:	DB	24
+IN_CONSOLE_VIEW: DB	0
+CON_ABORT_FLAG:	DB	0
+MEM_VIEW_P16:	DW	0110H
 
-; Uninitialized Far RAM BSS (accounted via mkprl.py --bss 6400)
+; Uninitialized Far RAM BSS (accounted via mkprl.py --bss 10752)
 ZD_BSS_BASE:
 PREV_AF		EQU	ZD_BSS_BASE			;    16 B
 TGT_FCB		EQU	PREV_AF + 16			;    36 B
 TGT_NAME_STR	EQU	TGT_FCB + 36			;    20 B
 UI_LINE_BUF	EQU	TGT_NAME_STR + 20		;   128 B
-CON_BUF		EQU	UI_LINE_BUF + 128		;   608 B (8 * 76)
-SYM_TBL		EQU	CON_BUF + 608			; 4,096 B (256 * 16)
+CON_BUF		EQU	UI_LINE_BUF + 128		; 4,800 B (40 * 120)
+SYM_TBL		EQU	CON_BUF + CON_BUF_SIZE		; 4,096 B (256 * 16)
 TRACE_RING	EQU	SYM_TBL + 4096			;   512 B (64 * 8)
 BP_TBL		EQU	TRACE_RING + 512		;    64 B (16 * 4)
 WP_TBL		EQU	BP_TBL + 64			;    64 B (8 * 8)

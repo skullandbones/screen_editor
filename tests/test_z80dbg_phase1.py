@@ -532,38 +532,84 @@ def run_test():
             out2 = read_until(master, b"Ins:2", timeout=8.0)
             out2 += drain_pty(master, idle_s=0.25, max_s=1.0)
             plain2 = strip_ansi(out2)
-            if b"Ins:2" not in plain2 or b"PC:0104" not in plain2:
-                print(f"[-] Step 5: Step progression mismatch. "
-                      f"Buffer: {repr(plain2[-400:])}", flush=True)
+            if (b"Ins:2" not in plain2
+                    or b"PC:0104" not in plain2
+                    or b"<0102" not in plain2
+                    or b">0104" not in plain2
+                    or b"Ran: ADD" not in plain2):
+                print(f"[-] Step 5: Step progression or last-instruction "
+                      f"flow mismatch. Buffer: {repr(plain2[-500:])}",
+                      flush=True)
                 return False
-            print("[+] Step 5: [S] Step advanced PC to 0104 with Ins:2.",
-                  flush=True)
+            print("[+] Step 5: [S] Step advanced PC to 0104 (Ins:2), showing "
+                  "<0102 ADD A,28H above >0104 DAA.", flush=True)
 
-            print("[*] Step 6: Testing [G] Go/Run and comparing sandboxed "
-                  "output against native CP/M...", flush=True)
-            os.write(master, b"g")
-            out = read_until(master, b"[EXITED]", timeout=20.0)
+            print("[*] Step 6: Testing [R]un (full-screen Console), Ctrl+] "
+                  "toggle to Debug View, and auto-reload on [R]un...",
+                  flush=True)
+            os.write(master, b"r")
+            out = read_until(master, b"[EXITED: Ctrl+] Debug]", timeout=20.0)
             out += drain_pty(master, idle_s=0.4, max_s=1.5)
             plain = strip_ansi(out)
-            if (b"[EXITED]" not in plain
-                    or b"Program exited (Warm Boot)" not in plain
+            if (b"[EXITED: Ctrl+] Debug]" not in plain
                     or native_out not in plain):
-                print(f"[-] Step 6: Sandboxed Z80 output mismatch! "
-                      f"Expected {native_out!r}. "
+                print(f"[-] Step 6: Sandboxed Z80 full-screen output mismatch!"
+                      f" Expected {native_out!r}. "
                       f"Buffer: {repr(plain[-500:])}", flush=True)
                 return False
-            print(f"[+] Step 6: Sandboxed Z80DBG output matched native Z80 "
-                  f"100% ({native_out.decode('ascii')}).", flush=True)
 
-            print("[*] Step 7: Testing [R] Reset and [Q] Quit back to "
-                  "SE.COM...", flush=True)
+            # Toggle back to Debug View via Ctrl+] (0x1D)
+            os.write(master, b"\x1d")
+            out_db = read_until(master, b"Program exited (Warm Boot)",
+                                timeout=12.0)
+            out_db += drain_pty(master, idle_s=0.35, max_s=1.2)
+            plain_db = strip_ansi(out_db)
+            if (b"[EXITED]" not in plain_db
+                    or b"REG POINTER MEMORY (16B)" not in plain_db
+                    or b"[R]un" not in plain_db):
+                print(f"[-] Step 6: Ctrl+] did not restore Debug View. "
+                      f"Buffer: {repr(plain_db[-500:])}", flush=True)
+                return False
+
+            # Verify [R]un auto-reloads and re-runs from [EXITED] state
             os.write(master, b"r")
+            out_rr = read_until(master, b"[EXITED: Ctrl+] Debug]",
+                                timeout=20.0)
+            out_rr += drain_pty(master, idle_s=0.4, max_s=1.2)
+            if native_out not in strip_ansi(out_rr):
+                print(f"[-] Step 6: [R]un auto-reload from [EXITED] failed. "
+                      f"Buffer: {repr(strip_ansi(out_rr)[-500:])}",
+                      flush=True)
+                return False
+            os.write(master, b"\x1d")
+            read_until(master, b"[EXITED]", timeout=10.0)
+            drain_pty(master, idle_s=0.3, max_s=1.0)
+
+            # Verify manual [C] Full-Screen Console toggle & Ctrl+] back
+            os.write(master, b"c")
+            out_c = read_until(master, b"[EXITED: Ctrl+] Debug]",
+                               timeout=10.0)
+            out_c += drain_pty(master, idle_s=0.3, max_s=1.0)
+            if native_out not in strip_ansi(out_c):
+                print(f"[-] Step 6: [C] manual Console view missing output. "
+                      f"Buffer: {repr(strip_ansi(out_c)[-400:])}", flush=True)
+                return False
+            os.write(master, b"\x1d")
+            read_until(master, b"[EXITED]", timeout=10.0)
+            drain_pty(master, idle_s=0.3, max_s=1.0)
+            print(f"[+] Step 6: Sandboxed Z80DBG full-screen Console matched "
+                  f"native Z80 100% ({native_out.decode('ascii')}) and Ctrl+] "
+                  f"returned to Debug View.", flush=True)
+
+            print("[*] Step 7: Testing [X] Reset and [Q] Quit back to "
+                  "SE.COM...", flush=True)
+            os.write(master, b"x")
             out = read_until(master, b"PC:0100", timeout=10.0)
             out += drain_pty(master, idle_s=0.3, max_s=1.0)
             plain = strip_ansi(out)
             if b"[PAUSED]" not in plain or b"Ins:0" not in plain:
-                print(f"[-] Step 7: Reset failed to restore PC:0100/Ins:0. "
-                      f"Buffer: {repr(plain[-400:])}", flush=True)
+                print(f"[-] Step 7: [X] Reset failed to restore PC:0100/Ins:0."
+                      f" Buffer: {repr(plain[-400:])}", flush=True)
                 return False
 
             os.write(master, b"q")
@@ -580,7 +626,7 @@ def run_test():
                 print(f"[-] Step 7: Ctrl+Q failed to return to C>. "
                       f"Buffer: {repr(out[-300:])}", flush=True)
                 return False
-            print("[+] Step 7: Reset and Quit restored SE.COM cleanly with "
+            print("[+] Step 7: [X] Reset and Quit restored SE.COM cleanly with "
                   "borrowed banks released.", flush=True)
 
             print("[*] Step 8: Verifying bank reuse and Z180 MLT emulation "
@@ -605,7 +651,7 @@ def run_test():
                 return False
 
             os.write(master, b"g")
-            out = read_until(master, b"[EXITED]", timeout=15.0)
+            out = read_until(master, b"[EXITED: Ctrl+] Debug]", timeout=15.0)
             out += drain_pty(master, idle_s=0.4, max_s=1.2)
             plain = strip_ansi(out)
             expected_mlt = b"Z180MLT:0084:00FF:1770"
@@ -615,6 +661,9 @@ def run_test():
                       f"Buffer: {repr(plain[-500:])}", flush=True)
                 return False
 
+            os.write(master, b"\x1d")
+            read_until(master, b"[EXITED]", timeout=10.0)
+            drain_pty(master, idle_s=0.3, max_s=1.0)
             os.write(master, b"q")
             read_until(master, b"Editor keys", timeout=12.0)
             drain_pty(master, idle_s=0.3, max_s=1.0)
