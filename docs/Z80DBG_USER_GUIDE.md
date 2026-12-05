@@ -58,8 +58,9 @@ an **OPEN TARGET .COM** modal prompts for `[D[U]:]FILE[.COM] [args]`
 3. Press `Ctrl+P` -> `Z80DBG` to load `PROG.COM` and `PROG.SYM` into the
    debugger sandbox.
 4. Set breakpoints (`[B] _fact`), watchpoints (`[W] _g_sum`), step
-   (`[S]`/`[N]`/`[U]`), inspect registers/memory/trace (`[M]`/`[T]`/`[Tab]`),
-   edit live state (`[E]`), and run (`[G]`).
+   (`[S]`/`[N]`/`[U]`), inspect register-pointer memory and trace
+   (`[M]`/`[T]`/`[Tab]`), edit live state (`[E]`), switch to the full-screen
+   Console (`[C]` / `Ctrl+]`), and run (`[R]` or `[G]`).
 5. Press `[O]` to jump back to `PROG.ASM` (or `PROG.C`) in `SE.COM`, or
    press `[Q]` to release borrowed banks and resume editing.
 
@@ -72,10 +73,11 @@ an **OPEN TARGET .COM** modal prompts for `[D[U]:]FILE[.COM] [args]`
 | `S` | **Step Into** | Execute 1 instruction; highlight changed regs |
 | `N` | **Step Over** | Step over `CALL`, `RST`, `DJNZ`, `LDIR`/`CPIR` |
 | `U` | **Step Out** | Run until `RET`/`RETI`/`RETN` (`SP > start_sp`) |
-| `G` | **Go / Run** | Run until BP, WP, exit, halt, or `ESC`/`Ctrl+C` |
+| `R`/`G` | **Run / Go** | Run (auto-reloads if exited; `^]`/`ESC`/`^C` stops) |
+| `C`/`^]` | **Console** | Toggle full-screen Console <-> Debug View |
 | `B` | **Breakpoint** | Toggle BP at symbol/hex (blank=view PC, `-`=clear) |
 | `W` | **Watchpoint** | Set WP (`sym`, `a..b`, `R:addr` for RW, `-`=clear) |
-| `M` | **Memory Addr** | Set Hex+ASCII Memory dump base (sym/reg/hex) |
+| `M` | **Memory Addr** | Set custom `M` row address in Register Memory pane |
 | `E` | **Edit Live** | Patch reg (`HL=1234`, `B=15`) or mem (`_x=0064`) |
 | `T` | **Trace Ring** | View 64-entry PC execution trace with disassembly |
 | `J` | **Goto** | Jump Disassembly view to symbol, hex, or reg |
@@ -83,10 +85,10 @@ an **OPEN TARGET .COM** modal prompts for `[D[U]:]FILE[.COM] [args]`
 | `L` | **Load .COM** | Open `[D[U]:]FILE[.COM] [args]` target modal |
 | `A` | **Args/Target** | Set CP/M `0080H`/`005CH` args or `[D[U]:]F.COM` |
 | `O` | **Open Source** | Release banks and open `<STEM>.ASM`/`.C` in `SE` |
-| `R` | **Reset** | Reload target `.COM` (preserves breakpoints/WPs) |
-| `Tab` | **Cycle Pane** | `80x24`: Console -> Memory -> Trace Ring |
+| `X` / `^R` | **Reset** | Reload target `.COM` (preserves breakpoints/WPs) |
+| `Tab` | **Cycle Pane** | `80x24`: Reg Pointer Memory <-> Trace Ring |
 | `Up`/`Dn` | **Scroll Dis** | Scroll Disassembly by instruction |
-| `[`/`]` | **Page Lower** | Page Memory (`-128`/`+128`) or Trace (`-8`/`+8`) |
+| `[`/`]` | **Page Lower** | Page `M` addr (`-16`/`+16`) or Trace (`-8`/`+8`) |
 | `Q`/`^Q` | **Quit** | Release borrowed banks and return cleanly to `SE` |
 
 ---
@@ -120,6 +122,10 @@ resident) -> `[C]` Configure:
 3. **`[3] I/O Ports`**: `STUB (Safe)` (default) returns `0FFH` on `IN` and
    ignores `OUT`; `PASSTHRU (Live)` executes live Z80 `IN`/`OUT` instructions.
 4. **`[4] Init Stack`**: `CCP Safe (0D000H)` (default) or `Top (0FE00H)`.
+5. **`[5] Run->Console`**: `AUTO (Full Screen)` (default) switches to the
+   full-geometry Console on `[R]`/`[G]` Run and returns automatically to Debug
+   View on breakpoint, watchpoint, halt, or `Ctrl+]`; `STAY (Debug View)`
+   keeps Debug View visible until manually toggled via `[C]` or `Ctrl+]`.
 
 ---
 
@@ -127,11 +133,18 @@ resident) -> `[C]` Configure:
 
 * **`80x24` Compact Mode**: Top split between Disassembly (`48` cols) and
   Registers/Flags/Stack (`28` cols) with inverse-video changed-register
-  highlights; lower pane switches between Console Output, Hex+ASCII Memory,
-  and 64-entry Trace Ring via `[Tab]`.
+  highlights; lower pane displays 16-byte Hex+ASCII memory dumps pointed to
+  by `PC`, `SP`, `HL`, `DE`, `BC`, `IX`, `IY`, plus the custom `[M]` address
+  (`M`), and toggles with the 64-entry Trace Ring via `[Tab]`.
 * **`120x40` Wide IDE Mode**: Displays Disassembly (`76x18`), Registers /
-  8-word Stack / Active Breakpoints (`40x18`), Hex+ASCII Memory or Trace Ring
-  (`76x12`), and Captured Console (`40x12`) simultaneously.
-* **Execution Speed**: Continuous `[G]` execution runs at ~100–400 KHz
+  8-word Stack / Active Breakpoints (`40x18`), 12-row Register-Pointer Memory
+  Dump (`PC..IY`, `BC'`, `DE'`, `HL'`, `M`, `M+`; `76x12`), and live PC Trace
+  Ring (`40x12`) simultaneously.
+* **Full-Geometry Console (`[C]` / `Ctrl+]`)**: Uses the full active screen
+  geometry (`80x24` or `120x40`) for live target console I/O with zero border
+  chrome; press `Ctrl+]` (`0x1D`) at any time (even during blocking console
+  input or after program exit) to toggle back to Debug View.
+* **Execution Speed**: Continuous `[R]`/`[G]` execution runs at ~100–400 KHz
   effective virtual clock on 7.37–18.432 MHz Z80/Z180 hardware and polls
-  `ESC`/`Ctrl+C` every 64 instructions so infinite loops remain interruptible.
+  `Ctrl+]`/`ESC`/`Ctrl+C` every 64 instructions so infinite loops remain
+  interruptible.
