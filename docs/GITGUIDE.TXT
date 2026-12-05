@@ -296,6 +296,11 @@ GIT.COM runs directly from the CP/M CCP prompt without loading SE.COM.
 
   Built-in commands:
     GIT INIT <TAG> [REPONAME]   Initialize a new Linux Git repo & sync meta
+    GIT REPOS [TAG]             List all repos in CONFIG.GIT (* = active);
+                                with <TAG>, show settings & FILES.GIT list
+                                (alias: GIT REPO [TAG]; runs offline)
+    GIT USE <TAG>               Switch ACTIVE=<TAG> in local CONFIG.GIT
+                                atomically via GIT.$$$ (runs offline)
     GIT SYNC                    Synchronize local drive with Linux host
     GIT LOGOUT                  Clear cached volatile session & log out host
 
@@ -373,8 +378,10 @@ Example C: Two Repositories on One CP/M Drive
   2. In GIT.PRL, run "sync" to refresh hybrid CONFIG.GIT & FILES.GIT.
   3. Press Ctrl+R to toggle between [MYAPP] and [SE_DOCS] at any time.
   4. Or from the CP/M prompt:
-       J>GIT @SE_DOCS STATUS
-       J>GIT @MYAPP LOG -N 3
+       J>GIT REPOS                 (list all repos; * marks active)
+       J>GIT REPOS SE_DOCS         (show settings & tracked files)
+       J>GIT USE SE_DOCS           (switch ACTIVE=SE_DOCS in CONFIG.GIT)
+       J>GIT @MYAPP LOG -N 3       (one-shot command on another repo)
 
 
 8. TROUBLESHOOTING

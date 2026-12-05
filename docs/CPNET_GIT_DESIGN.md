@@ -395,13 +395,27 @@ J> GIT -F MSG.TXT COMMIT
 J> GIT CHECKOUT V1_0
 J> GIT @SE_PROJ PULL
 J> GIT INIT MYPROJ
+J> GIT REPOS
+J> GIT REPOS SE_PROJ
+J> GIT USE SE_PROJ
 J> GIT SYNC
 J> GIT LOGOUT
 ```
 
 - **Source Location & Build**: `tools/git_cpm/git.asm`, assembled via
   `make git-com` (`z88dk-z80asm`) to produce `GIT.COM`.
-- **Target Size**: ~8 KB transient `.COM` (`ORG 0100H`).
+- **Target Size**: ~7 KB transient `.COM` (`ORG 0100H`, uninitialized scratch
+  BSS omitted from on-disk image).
+- **Offline Repository Management (`REPOS` / `REPO` / `USE`)**:
+  - `GIT REPOS` (or `GIT REPO`): Lists all `[TAG]` sections from local
+    `CONFIG.GIT` with `* ` marking the `ACTIVE=` repository and each section's
+    settings (`SUBDIR`, `EOL`, `AUTOSYNC`). Runs offline without host login.
+  - `GIT REPOS <TAG>` (or `GIT REPO <TAG>` / `GIT @<TAG> REPO`): Prints the
+    selected repository's `CONFIG.GIT` settings and lists every tracked file
+    under `[TAG]` in local `FILES.GIT`.
+  - `GIT USE <TAG>`: Validates `[TAG]` exists in local `CONFIG.GIT` and
+    atomically rewrites `ACTIVE=<TAG>` via `GIT.$$$`, preserving all sections
+    and comments byte-for-byte.
 - **Authentication & Volatile Token Cache**: Prompts once per CP/M boot for
   Linux username/password (masked `*` echo, immediately scrubbed), caches the
   16-byte volatile opaque session record at `CCP_BASE - 16` (`0xCFF0` on
