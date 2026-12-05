@@ -1007,6 +1007,48 @@ have been resolved and archived.
       (0 KB free + mid-file `BDOS 34` abort) via
       `tests/test_secz80_write_error.py`.
 
+  - [x] **Bug 2.1.50: `GIT.COM` Missing CLI Commands to Inspect Repositories
+    and Switch Active Repo on Drive [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      standalone `GIT.COM` (`tools/git_cpm/git.asm`).
+    - *Reference*: `tools/git_cpm/git.asm`, `docs/GITGUIDE.TXT`,
+      `docs/CPNET_GIT_DESIGN.md`.
+    - *Symptom*: Unlike `GIT.PRL`'s `Ctrl+R` switcher inside `SE.COM`,
+      standalone `GIT.COM` provided no CLI subcommand to list all `[TAG]`
+      repositories on a CP/M drive, inspect per-repository settings and tracked
+      files, or switch `ACTIVE=<TAG>` in `CONFIG.GIT` from the CP/M prompt.
+    - *Root Cause*: `START:` in `tools/git_cpm/git.asm` only dispatched
+      `LOGOUT`, `INIT`, `SYNC`, and remote `GIT_EXEC` pass-through commands,
+      forcing users to manually inspect `TYPE CONFIG.GIT` / `TYPE FILES.GIT` or
+      hand-edit `CONFIG.GIT`.
+    - *Resolution*: Added offline built-in commands dispatched before host
+      probe/authentication in `tools/git_cpm/git.asm`: `GIT REPOS [TAG]`
+      (alias `GIT REPO [TAG]`, also supporting `GIT @<TAG> REPO`) to list all
+      `[TAG]` repositories with `*` active marker and settings or display
+      detailed settings and `FILES.GIT` tracked files for a single tag, and
+      `GIT USE <TAG>` to validate `[TAG]` and atomically rewrite
+      `ACTIVE=<TAG>` in `CONFIG.GIT` via `GIT.$$$`. Updated `docs/GITGUIDE.TXT`
+      and `docs/CPNET_GIT_DESIGN.md`, and verified end-to-end on RomWBW CP/M
+      2.2 via `tests/test_git_com_repos.py` and `tests/test_git_com_emu.py`.
+
+  - [x] **Bug 2.1.51: `GIT.COM` On-Disk Image Bloated by 3 KB of Zero-Filled
+    Scratch BSS Buffers [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      standalone `GIT.COM` (`tools/git_cpm/git.asm`).
+    - *Reference*: `tools/git_cpm/git.asm:3474-3483`.
+    - *Symptom*: `GIT.COM` emitted 3,072 bytes of zeroed scratch buffers
+      (`WORK_FCB`, `REN_FCB`, `MSG_FCB`, `IO_DMA`, `TMP_DMA`, `FILE_LIST`,
+      `TEXT_BUF`, `LOCAL_STACK`) directly into the `.COM` binary (`8,728 B`,
+      rising to `10,108 B` with new commands), wasting disk sectors and
+      increasing CP/M CCP load latency on every command invocation.
+    - *Root Cause*: Uninitialized runtime buffers were declared with `DS n,0`
+      directives inside the assembled binary instead of non-emitted BSS
+      equates past the end of code/data.
+    - *Resolution*: Replaced trailing `DS n,0` scratch buffers with `EQU`
+      offsets past `BSS_BASE:` in `tools/git_cpm/git.asm`, shrinking `GIT.COM`
+      on disk from `10,108 B` to `7,036 B` (`-3,072 B`) and speeding up
+      `tests/test_git_com_emu.py` (`61.65s` vs `66.57s`).
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
