@@ -80,6 +80,7 @@ TF_PTR			EQU	04H
 TF_ARR			EQU	08H
 TF_DEF			EQU	10H
 TF_INIT			EQU	20H
+TF_PTRPTR		EQU	40H
 
 ; Runtime usage bitmask (RT_USED_LO / RT_USED_HI)
 RT_MUL16		EQU	01H
@@ -99,6 +100,8 @@ RT2_PUINT		EQU	10H
 RT2_PHEX		EQU	20H
 RT2_BDOS		EQU	40H
 RT2_IO			EQU	80H
+
+RT3_PRINTF		EQU	01H
 
 ; Token IDs
 TOK_EOF			EQU	0
@@ -265,6 +268,7 @@ RESET_STATE:
 	LD	(OUT_SEC_POS),A
 	LD	(RT_USED1),A
 	LD	(RT_USED2),A
+	LD	(RT_USED3),A
 	LD	(GSYM_CNT),A
 	LD	(LSYM_CNT),A
 	LD	(MAC_CNT),A
@@ -1599,22 +1603,26 @@ LNC_RAW:
 	RET
 
 READ_ESC:
+	; Preserves BC, DE, HL (caller LN_STR tracks string length in BC!)
 	CALL	RAW_GETC
 	CP	'n'
-	LD	B,10
-	JR	Z,RE_OK
-	CP	'r'
-	LD	B,13
-	JR	Z,RE_OK
-	CP	't'
-	LD	B,9
-	JR	Z,RE_OK
-	CP	'0'
-	LD	B,0
-	JR	Z,RE_OK
+	JR	NZ,RE_R
+	LD	A,10
 	RET
-RE_OK:
-	LD	A,B
+RE_R:
+	CP	'r'
+	JR	NZ,RE_T
+	LD	A,13
+	RET
+RE_T:
+	CP	't'
+	JR	NZ,RE_Z
+	LD	A,9
+	RET
+RE_Z:
+	CP	'0'
+	RET	NZ
+	XOR	A
 	RET
 
 LN_STR:
@@ -2149,6 +2157,13 @@ EID_NEG:
 	LD	A,')'
 	JP	EMIT_CH
 
+IS_LV_BYTE:
+	; Returns Z iff lvalue is a 1-byte char (TF_CHAR set AND TF_PTR clear)
+	LD	A,(LV_FLAGS)
+	AND	TF_CHAR | TF_PTR
+	CP	TF_CHAR
+	RET
+
 EMIT_LOAD_LV:
 	; Load current LVal (LV_KIND, LV_FLAGS, LV_OFF, LV_NAME) into HL
 	LD	A,(LV_KIND)
@@ -2159,9 +2174,8 @@ EMIT_LOAD_LV:
 	CP	2			; LV_LOCAL
 	JR	Z,ELL_L
 	; LV_INDIRECT: HL holds address
-	LD	A,(LV_FLAGS)
-	AND	TF_CHAR
-	JR	Z,ELL_I16
+	CALL	IS_LV_BYTE
+	JR	NZ,ELL_I16
 	LD	HL,STR_IND_L8
 	CALL	EMIT_STR
 	LD	A,(LV_FLAGS)
@@ -2180,9 +2194,8 @@ ELL_G:
 	LD	A,(LV_FLAGS)
 	AND	TF_ARR
 	JR	NZ,ELL_GA
-	LD	A,(LV_FLAGS)
-	AND	TF_CHAR
-	JR	NZ,ELL_G8
+	CALL	IS_LV_BYTE
+	JR	Z,ELL_G8
 	LD	HL,STR_LD_HL_G
 	CALL	EMIT_STR
 	LD	HL,LV_NAME
@@ -2219,9 +2232,8 @@ ELL_L:
 	LD	HL,(LV_OFF)
 	CALL	EMIT_IX_DISP
 	CALL	EMIT_NL
-	LD	A,(LV_FLAGS)
-	AND	TF_CHAR
-	JR	Z,ELL_L16
+	CALL	IS_LV_BYTE
+	JR	NZ,ELL_L16
 	LD	A,(LV_FLAGS)
 	AND	TF_UNSIG
 	JP	NZ,ELL_Z8
@@ -2252,18 +2264,16 @@ EMIT_STORE_LV:
 	; LV_INDIRECT: address is on stack
 	LD	HL,STR_POP_DE
 	CALL	EMIT_STR
-	LD	A,(LV_FLAGS)
-	AND	TF_CHAR
-	JR	Z,ESL_I16
+	CALL	IS_LV_BYTE
+	JR	NZ,ESL_I16
 	LD	HL,STR_IND_S8
 	JP	EMIT_STR
 ESL_I16:
 	LD	HL,STR_IND_S16
 	JP	EMIT_STR
 ESL_G:
-	LD	A,(LV_FLAGS)
-	AND	TF_CHAR
-	JR	NZ,ESL_G8
+	CALL	IS_LV_BYTE
+	JR	Z,ESL_G8
 	LD	HL,STR_ST_G_HL
 	CALL	EMIT_STR
 	LD	HL,LV_NAME
@@ -2284,9 +2294,8 @@ ESL_L:
 	CALL	EMIT_IX_DISP
 	LD	HL,STR_COM_L_NL
 	CALL	EMIT_STR
-	LD	A,(LV_FLAGS)
-	AND	TF_CHAR
-	RET	NZ
+	CALL	IS_LV_BYTE
+	RET	Z
 	LD	HL,STR_ST_IX
 	CALL	EMIT_STR
 	LD	HL,(LV_OFF)
@@ -2347,6 +2356,13 @@ EP_BDOS:
 
 EMIT_EPILOGUE:
 	; Propagate runtime dependencies
+	LD	A,(RT_USED3)
+	AND	RT3_PRINTF
+	JR	Z,EE_D0
+	LD	A,(RT_USED2)
+	OR	RT2_PUTC | RT2_PINT | RT2_PUINT
+	LD	(RT_USED2),A
+EE_D0:
 	LD	A,(RT_USED1)
 	BIT	2,A			; RT_SDIV16 -> RT_UDIV16
 	JR	Z,EE_D1
@@ -2442,6 +2458,12 @@ EE_N_MUL:
 	AND	RT2_IO
 	LD	HL,BLOB_IO
 	CALL	NZ,EMIT_CBLOB
+	LD	A,(RT_USED3)
+	AND	RT3_PRINTF
+	LD	HL,BLOB_PRINTF
+	CALL	NZ,EMIT_CBLOB
+	LD	HL,BLOB_ARGV
+	CALL	EMIT_CBLOB
 
 	; Emit string literal pool
 	CALL	EMIT_STR_POOL
@@ -2488,8 +2510,9 @@ EE_GLP:
 	AND	TF_ARR
 	JR	NZ,EE_GARR
 	LD	A,C
-	AND	TF_CHAR
-	JR	NZ,EE_G8
+	AND	TF_CHAR | TF_PTR
+	CP	TF_CHAR
+	JR	Z,EE_G8
 	LD	HL,STR_DW
 	CALL	EMIT_STR
 	EX	DE,HL
@@ -2509,9 +2532,10 @@ EE_GARR:
 	CALL	EMIT_STR
 	EX	DE,HL
 	LD	A,C
-	AND	TF_CHAR
-	JR	NZ,EE_GA1
-	ADD	HL,HL			; int array = len * 2
+	AND	TF_CHAR | TF_PTRPTR
+	CP	TF_CHAR
+	JR	Z,EE_GA1
+	ADD	HL,HL			; int or ptr array = len * 2
 EE_GA1:
 	CALL	EMIT_UDEC
 	LD	HL,STR_DS_Z
@@ -2660,8 +2684,17 @@ PTS_P:
 	CP	TOK_STAR
 	JR	NZ,PTS_DN
 	LD	A,C
+	AND	TF_PTR
+	JR	Z,PTS_P1
+	LD	A,C
+	OR	TF_PTRPTR
+	LD	C,A
+	JR	PTS_PN
+PTS_P1:
+	LD	A,C
 	OR	TF_PTR | TF_UNSIG
 	LD	C,A
+PTS_PN:
 	PUSH	BC
 	CALL	LEX_NEXT
 	POP	BC
@@ -2826,7 +2859,7 @@ PPC_END_ARGS:
 	POP	HL
 	LD	(ID_TMP+0),HL
 
-	; Check if builtin to set RT_USED2 bit
+	; Check if builtin to set RT_USED2 / RT_USED3 bit
 	PUSH	BC
 	LD	HL,ID_TMP
 	CALL	GSYM_FIND
@@ -2838,10 +2871,25 @@ PPC_END_ARGS:
 	JR	NZ,PPC_EMIT
 	INC	HL
 	INC	HL
-	LD	A,(HL)			; RT2 bitmask
+	LD	A,(HL)			; RT2 bitmask or 0FFH (printf)
+	CP	0FFH
+	JR	Z,PPC_PF
 	LD	HL,RT_USED2
 	OR	(HL)
 	LD	(HL),A
+	JR	PPC_EMIT
+PPC_PF:
+	LD	A,(RT_USED3)
+	OR	RT3_PRINTF
+	LD	(RT_USED3),A
+	LD	HL,STR_LD_A_N
+	CALL	EMIT_STR
+	POP	BC
+	PUSH	BC
+	LD	L,B
+	LD	H,0
+	CALL	EMIT_UDEC
+	CALL	EMIT_NL
 PPC_EMIT:
 	LD	HL,STR_CALL_FN
 	CALL	EMIT_STR
@@ -2894,7 +2942,7 @@ PPF_LP:
 PPF_IDX:
 	; Array / pointer indexing: base[idx]
 	CALL	EMIT_LOAD_LV
-	LD	A,(LV_FLAGS)
+	LD	A,(EXPR_FLG)
 	PUSH	AF			; save base flags
 	LD	HL,STR_PUSH_HL
 	CALL	EMIT_STR
@@ -2904,9 +2952,10 @@ PPF_IDX:
 	CALL	LEX_EXPECT
 	POP	AF			; A = base flags
 	LD	B,A
-	AND	TF_CHAR
-	JR	NZ,PPF_I1
-	; 16-bit element -> scale index by 2
+	AND	TF_CHAR | TF_PTRPTR
+	CP	TF_CHAR
+	JR	Z,PPF_I1
+	; 16-bit element (int or pointer) -> scale index by 2
 	LD	HL,STR_ADD_HLHL
 	CALL	EMIT_STR
 PPF_I1:
@@ -2914,6 +2963,10 @@ PPF_I1:
 	CALL	EMIT_STR
 	LD	A,B
 	AND	TF_CHAR | TF_UNSIG
+	BIT	6,B			; TF_PTRPTR?
+	JR	Z,PPF_I2
+	OR	TF_PTR
+PPF_I2:
 	LD	(LV_FLAGS),A
 	LD	(EXPR_FLG),A
 	LD	A,3			; LV_INDIRECT
@@ -2974,7 +3027,7 @@ PARSE_UNARY:
 	CP	TOK_STAR
 	JR	Z,PU_DEREF
 	CP	TOK_AMP
-	JR	Z,PU_ADDR
+	JP	Z,PU_ADDR
 	CP	TOK_INC
 	JP	Z,PU_PRE
 	CP	TOK_DEC
@@ -3028,7 +3081,12 @@ PU_DEREF:
 	CALL	PARSE_UNARY
 	CALL	EMIT_LOAD_LV
 	LD	A,(EXPR_FLG)
+	LD	B,A
 	AND	TF_CHAR | TF_UNSIG
+	BIT	6,B			; TF_PTRPTR?
+	JR	Z,PUD_1
+	OR	TF_PTR
+PUD_1:
 	LD	(LV_FLAGS),A
 	LD	(EXPR_FLG),A
 	LD	A,3			; LV_INDIRECT
@@ -3676,9 +3734,10 @@ PLD_NM:
 	CALL	LEX_EXPECT
 	POP	HL			; HL = array len
 	LD	A,(DECL_FLG)
-	AND	TF_CHAR
-	JR	NZ,PLD_AB
-	ADD	HL,HL			; int array = len * 2
+	AND	TF_CHAR | TF_PTR
+	CP	TF_CHAR
+	JR	Z,PLD_AB
+	ADD	HL,HL			; int or ptr array = len * 2
 PLD_AB:
 	LD	A,H
 	OR	L
@@ -3706,6 +3765,10 @@ PLD_ANZ:
 	SUB	H
 	LD	D,A
 	LD	A,(DECL_FLG)
+	BIT	2,A			; already TF_PTR?
+	JR	Z,PLD_A1
+	OR	TF_PTRPTR
+PLD_A1:
 	OR	TF_ARR | TF_PTR | TF_UNSIG
 	LD	C,A
 	LD	B,SK_LOCAL
@@ -4106,6 +4169,10 @@ PTU_NM:
 	CALL	LEX_EXPECT
 	POP	DE
 	LD	A,(DECL_FLG)
+	BIT	2,A			; already TF_PTR?
+	JR	Z,PTU_GA1
+	OR	TF_PTRPTR
+PTU_GA1:
 	OR	TF_ARR | TF_PTR | TF_UNSIG
 	LD	(DECL_FLG),A
 	JR	PTU_G_ADD
@@ -4171,7 +4238,7 @@ PFN_PLP:
 	LD	(P_FLG_TMP),A
 	LD	A,(CUR_TOK)
 	CP	TOK_IDENT
-	JR	NZ,PFN_PNXT
+	JR	NZ,PFN_PBRK
 	; Temporarily store param in LSYM_TBL (fix IX offsets after counting)
 	LD	HL,TOK_BUF
 	LD	B,SK_PARAM
@@ -4179,10 +4246,45 @@ PFN_PLP:
 	LD	C,A
 	LD	DE,0
 	CALL	LSYM_ADD
+	PUSH	DE			; save LSYM_TBL entry ptr
 	LD	A,(PARAM_CNT)
 	INC	A
 	LD	(PARAM_CNT),A
 	CALL	LEX_NEXT
+	; Support array parameter syntax: char *argv[] or char buf[16]
+	LD	A,TOK_LBRACK
+	CALL	LEX_MATCH
+	POP	DE			; DE -> LSYM_TBL entry
+	JR	NC,PFN_PNXT
+	PUSH	DE
+	LD	A,(CUR_TOK)
+	CP	TOK_NUM
+	CALL	Z,LEX_NEXT
+	LD	A,TOK_RBRACK
+	CALL	LEX_EXPECT
+	POP	DE
+	LD	HL,13
+	ADD	HL,DE			; HL -> entry flags byte
+	LD	A,(HL)
+	BIT	2,A			; already TF_PTR (char *argv[])?
+	JR	Z,PFN_PA1
+	OR	TF_PTRPTR
+	JR	PFN_PA2
+PFN_PA1:
+	OR	TF_PTR | TF_UNSIG
+PFN_PA2:
+	LD	(HL),A
+	JR	PFN_PNXT
+PFN_PBRK:
+	; Unnamed prototype param with []: e.g. int f(char *[])
+	LD	A,TOK_LBRACK
+	CALL	LEX_MATCH
+	JR	NC,PFN_PNXT
+	LD	A,(CUR_TOK)
+	CP	TOK_NUM
+	CALL	Z,LEX_NEXT
+	LD	A,TOK_RBRACK
+	CALL	LEX_EXPECT
 PFN_PNXT:
 	LD	A,TOK_COMMA
 	CALL	LEX_MATCH
@@ -5106,6 +5208,7 @@ BUILTIN_TBL:
 	DB	"bdos",0,       RT2_BDOS
 	DB	"inp",0,        RT2_IO
 	DB	"outp",0,       RT2_IO
+	DB	"printf",0,     0FFH
 	DB	0
 
 BLOB_TOK_TBL:
@@ -5135,14 +5238,24 @@ BLOB_HDR1:
 
 BLOB_HDR_CCP:
 	DB	"~LSP, 0D000H",10
+	DB	"~C__cz_argv",10
+	DB	"~PDE",10
+	DB	"~PHL",10
 	DB	"~C_main",10
+	DB	"~OBC",10
+	DB	"~OBC",10
 	DB	"~LSP, (_CZ_SAVED_SP)",10
 	DB	"~T",0
 
 BLOB_HDR_TPA:
 	DB	"~LHL, (0006H)",10
 	DB	"~LSP, HL",10
+	DB	"~C__cz_argv",10
+	DB	"~PDE",10
+	DB	"~PHL",10
 	DB	"~C_main",10
+	DB	"~OBC",10
+	DB	"~OBC",10
 	DB	"~LSP, (_CZ_SAVED_SP)",10
 	DB	"~T",0
 
@@ -5391,6 +5504,7 @@ BLOB_PINT:
 	DB	"~IHL",10
 	DB	"~LD, (HL)",10
 	DB	"~E"
+	DB	"__cpi_go:",10
 	DB	9,"BIT",9,"7, H",10
 	DB	"~RZ, __cpu_go",10
 	DB	"~PHL",10
@@ -5503,6 +5617,238 @@ BLOB_IO:
 	DB	"~LHL, 0",10
 	DB	"~T",0
 
+; _printf: variadic console printf (A = arg count >= 1, args pushed L->R)
+BLOB_PRINTF:
+	DB	"_printf:",10
+	DB	"~ZA",10
+	DB	9,"RET",9,"Z",10
+	DB	"~PIX",10
+	DB	"~LL, A",10
+	DB	"~LH, 0",10
+	DB	"~AHL, HL",10
+	DB	"~IHL",10
+	DB	"~IHL",10
+	DB	"~AHL, SP",10
+	DB	"~LE, (HL)",10
+	DB	"~IHL",10
+	DB	"~LD, (HL)",10
+	DB	"~DHL",10
+	DB	"~DHL",10
+	DB	"~DHL",10
+	DB	"~PHL",10
+	DB	"~OIX",10
+	DB	"~E"
+	DB	"__pf_lp:",10
+	DB	"~LA, (HL)",10
+	DB	"~ZA",10
+	DB	"~JZ, __pf_dn",10
+	DB	"~IHL",10
+	DB	9,"CP",9,"37",10
+	DB	"~RZ, __pf_md",10
+	DB	"~PHL",10
+	DB	"~C__cz_emitc",10
+	DB	"~OHL",10
+	DB	"~R__pf_lp",10
+	DB	"__pf_md:",10
+	DB	"~LA, (HL)",10
+	DB	"~ZA",10
+	DB	"~JZ, __pf_dn",10
+	DB	"~IHL",10
+	DB	9,"CP",9,"45",10
+	DB	"~RZ, __pf_md",10
+	DB	9,"CP",9,"43",10
+	DB	"~RZ, __pf_md",10
+	DB	9,"CP",9,"32",10
+	DB	"~RZ, __pf_md",10
+	DB	9,"CP",9,"46",10
+	DB	"~RZ, __pf_md",10
+	DB	9,"CP",9,"108",10
+	DB	"~RZ, __pf_md",10
+	DB	9,"CP",9,"104",10
+	DB	"~RZ, __pf_md",10
+	DB	9,"CP",9,"48",10
+	DB	"~RC, __pf_sp",10
+	DB	9,"CP",9,"58",10
+	DB	"~RC, __pf_md",10
+	DB	"__pf_sp:",10
+	DB	9,"CP",9,"37",10
+	DB	"~RNZ, __pf_ns",10
+	DB	"~PHL",10
+	DB	"~C__cz_emitc",10
+	DB	"~OHL",10
+	DB	"~J__pf_lp",10
+	DB	"__pf_ns:",10
+	DB	"~LE, (IX+0)",10
+	DB	"~LD, (IX+1)",10
+	DB	"~DIX",10
+	DB	"~DIX",10
+	DB	"~PHL",10
+	DB	9,"CP",9,"99",10
+	DB	"~RZ, __pf_c",10
+	DB	9,"CP",9,"115",10
+	DB	"~RZ, __pf_s",10
+	DB	9,"CP",9,"100",10
+	DB	"~RZ, __pf_d",10
+	DB	9,"CP",9,"105",10
+	DB	"~RZ, __pf_d",10
+	DB	9,"CP",9,"117",10
+	DB	"~RZ, __pf_u",10
+	DB	9,"CP",9,"120",10
+	DB	"~RZ, __pf_xl",10
+	DB	9,"CP",9,"88",10
+	DB	"~RZ, __pf_xu",10
+	DB	"~C__cz_emitc",10
+	DB	"~R__pf_nx",10
+	DB	"__pf_c:",10
+	DB	"~LA, E",10
+	DB	"~C__cz_emitc",10
+	DB	"~R__pf_nx",10
+	DB	"__pf_s:",10
+	DB	"~E"
+	DB	"~LA, H",10
+	DB	"~ZL",10
+	DB	"~RZ, __pf_nx",10
+	DB	"__pf_sl:",10
+	DB	"~LA, (HL)",10
+	DB	"~ZA",10
+	DB	"~RZ, __pf_nx",10
+	DB	"~PHL",10
+	DB	"~C__cz_emitc",10
+	DB	"~OHL",10
+	DB	"~IHL",10
+	DB	"~R__pf_sl",10
+	DB	"__pf_d:",10
+	DB	"~E"
+	DB	"~C__cpi_go",10
+	DB	"~R__pf_nx",10
+	DB	"__pf_u:",10
+	DB	"~E"
+	DB	"~C__cpu_go",10
+	DB	"~R__pf_nx",10
+	DB	"__pf_xl:",10
+	DB	"~LC, 39",10
+	DB	"~R__pf_xh",10
+	DB	"__pf_xu:",10
+	DB	"~LC, 7",10
+	DB	"__pf_xh:",10
+	DB	"~E"
+	DB	"~LB, 4",10
+	DB	"__pf_xp:",10
+	DB	"~XA",10
+	DB	"~AHL, HL",10
+	DB	9,"RLA",10
+	DB	"~AHL, HL",10
+	DB	9,"RLA",10
+	DB	"~AHL, HL",10
+	DB	9,"RLA",10
+	DB	"~AHL, HL",10
+	DB	9,"RLA",10
+	DB	"~ZA",10
+	DB	"~RNZ, __pf_xd",10
+	DB	9,"BIT",9,"7, C",10
+	DB	"~RNZ, __pf_xd",10
+	DB	"~LA, B",10
+	DB	9,"CP",9,"1",10
+	DB	"~RNZ, __pf_xk",10
+	DB	"~XA",10
+	DB	"__pf_xd:",10
+	DB	9,"SET",9,"7, C",10
+	DB	"~AA, 48",10
+	DB	9,"CP",9,"58",10
+	DB	"~RC, __pf_xe",10
+	DB	"~PBC",10
+	DB	"~LB, A",10
+	DB	"~LA, C",10
+	DB	9,"AND",9,"7FH",10
+	DB	"~AA, B",10
+	DB	"~OBC",10
+	DB	"__pf_xe:",10
+	DB	"~PHL",10
+	DB	"~PBC",10
+	DB	"~C__cz_emitc",10
+	DB	"~OBC",10
+	DB	"~OHL",10
+	DB	"__pf_xk:",10
+	DB	9,"DJNZ",9,"__pf_xp",10
+	DB	"__pf_nx:",10
+	DB	"~OHL",10
+	DB	"~J__pf_lp",10
+	DB	"__pf_dn:",10
+	DB	"~OIX",10
+	DB	"~LHL, 0",10
+	DB	"~T",0
+
+; __cz_argv: parse CP/M 0080H command tail -> DE = argc, HL = _CZ_ARGV
+BLOB_ARGV:
+	DB	"__cz_argv:",10
+	DB	"~LHL, 0080H",10
+	DB	"~LA, (HL)",10
+	DB	9,"AND",9,"7FH",10
+	DB	"~LC, A",10
+	DB	"~LB, 0",10
+	DB	"~LDE, _CZ_CMDBUF",10
+	DB	"~ZA",10
+	DB	"~RZ, __ca_nul",10
+	DB	"~IHL",10
+	DB	9,"LDIR",10
+	DB	"__ca_nul:",10
+	DB	"~XA",10
+	DB	"~L(DE), A",10
+	DB	"~LHL, _CZ_PROG0",10
+	DB	"~L(_CZ_ARGV), HL",10
+	DB	"~LHL, _CZ_CMDBUF",10
+	DB	"~LDE, _CZ_ARGV1",10
+	DB	"~LB, 1",10
+	DB	"__ca_skp:",10
+	DB	"~LA, (HL)",10
+	DB	"~ZA",10
+	DB	"~RZ, __ca_dn",10
+	DB	9,"CP",9,"33",10
+	DB	"~RNC, __ca_tok",10
+	DB	"~IHL",10
+	DB	"~R__ca_skp",10
+	DB	"__ca_tok:",10
+	DB	"~LA, B",10
+	DB	9,"CP",9,"16",10
+	DB	"~RNC, __ca_dn",10
+	DB	"~E"
+	DB	"~L(HL), E",10
+	DB	"~IHL",10
+	DB	"~L(HL), D",10
+	DB	"~IHL",10
+	DB	"~E"
+	DB	"~IB",10
+	DB	"__ca_adv:",10
+	DB	"~LA, (HL)",10
+	DB	"~ZA",10
+	DB	"~RZ, __ca_dn",10
+	DB	9,"CP",9,"33",10
+	DB	"~RC, __ca_end",10
+	DB	"~IHL",10
+	DB	"~R__ca_adv",10
+	DB	"__ca_end:",10
+	DB	"~XA",10
+	DB	"~L(HL), A",10
+	DB	"~IHL",10
+	DB	"~R__ca_skp",10
+	DB	"__ca_dn:",10
+	DB	"~XA",10
+	DB	"~L(DE), A",10
+	DB	"~IDE",10
+	DB	"~L(DE), A",10
+	DB	"~LE, B",10
+	DB	"~LD, 0",10
+	DB	"~LHL, _CZ_ARGV",10
+	DB	"~T"
+	DB	"_CZ_PROG0:",10
+	DB	9,"DB",9,"80, 82, 79, 71, 0",10
+	DB	"_CZ_CMDBUF:",10
+	DB	9,"DS",9,"128, 0",10
+	DB	"_CZ_ARGV:",10
+	DB	9,"DW",9,"0",10
+	DB	"_CZ_ARGV1:",10
+	DB	9,"DS",9,"32, 0",10,0
+
 ;==============================================================================
 ; Codegen Strings, UI Labels & Error Messages
 ;==============================================================================
@@ -5529,6 +5875,7 @@ STR_OP_JP:	DB	9,"JP",9,"_L",0
 STR_OP_JPC:	DB	9,"JP",9,0
 STR_COM_L:	DB	", _L",0
 STR_LD_HL:	DB	9,"LD",9,"HL, ",0
+STR_LD_A_N:	DB	9,"LD",9,"A, ",0
 STR_LD_HL0:	DB	9,"LD",9,"HL, 0",10,0
 STR_LD_HL1:	DB	9,"LD",9,"HL, 1",10,0
 STR_LD_HL_S:	DB	9,"LD",9,"HL, _S",0
@@ -5693,6 +6040,7 @@ ERR_COUNT:	DB	0
 OUT_SEC_POS:	DB	0
 RT_USED1:	DB	0
 RT_USED2:	DB	0
+RT_USED3:	DB	0
 GSYM_CNT:	DB	0
 LSYM_CNT:	DB	0
 MAC_CNT:	DB	0
