@@ -869,8 +869,8 @@ _tramp_save_plugin_cfg:
     ld hl, _host_c_cfg_open
     call _tramp_cfg_call
     jr c, _tramp_cfg_ret
-    pop hl
-    push hl
+    ld h, d
+    ld l, e
     ld b, 4
 tspc_loop:
     push bc
