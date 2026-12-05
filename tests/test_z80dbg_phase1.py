@@ -532,12 +532,17 @@ def run_test():
             out2 = read_until(master, b"Ins:2", timeout=8.0)
             out2 += drain_pty(master, idle_s=0.25, max_s=1.0)
             plain2 = strip_ansi(out2)
-            if b"Ins:2" not in plain2 or b"PC:0104" not in plain2:
-                print(f"[-] Step 5: Step progression mismatch. "
-                      f"Buffer: {repr(plain2[-400:])}", flush=True)
+            if (b"Ins:2" not in plain2
+                    or b"PC:0104" not in plain2
+                    or b"<0102" not in plain2
+                    or b">0104" not in plain2
+                    or b"Ran: ADD" not in plain2):
+                print(f"[-] Step 5: Step progression or last-instruction "
+                      f"flow mismatch. Buffer: {repr(plain2[-500:])}",
+                      flush=True)
                 return False
-            print("[+] Step 5: [S] Step advanced PC to 0104 with Ins:2.",
-                  flush=True)
+            print("[+] Step 5: [S] Step advanced PC to 0104 (Ins:2), showing "
+                  "<0102 ADD A,28H above >0104 DAA.", flush=True)
 
             print("[*] Step 6: Testing [R]un (full-screen Console), Ctrl+] "
                   "toggle to Debug View, and auto-reload on [R]un...",
