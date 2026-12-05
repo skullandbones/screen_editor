@@ -38,6 +38,7 @@ OFF_WORK_FCB		EQU	89
 OFF_BDOS		EQU	91
 OFF_FAR_DMA		EQU	94
 OFF_FAR_FCB		EQU	96
+OFF_COMPARE_UI		EQU	110
 OFF_OPEN_TARGET		EQU	119
 OFF_BORROW_BNK		EQU	122
 OFF_RETURN_BNK		EQU	125
@@ -1001,6 +1002,22 @@ HOST_OPEN_TARGET:
 	LD	DE,OFF_OPEN_TARGET
 	ADD	HL,DE
 	LD	A,(PUTC_SAV)
+	JP	(HL)
+
+HOST_SELECT_DEBUG_COM:
+	; Invoke Host API +110 in Debug .COM selector mode:
+	;   FAR_DMA_PTR[0] = 0x01, FAR_DMA_PTR[1] = 0
+	; Output:
+	;   CF = 0 on confirm: FAR_FCB_PTR = 36-byte FCB,
+	;                      FAR_DMA_PTR[0] = CP/M user area (0..15)
+	;   CF = 1 on ESC cancel
+	LD	HL,(FAR_DMA_PTR)
+	LD	(HL),1
+	INC	HL
+	LD	(HL),0
+	LD	HL,(HOST_API_PTR)
+	LD	DE,OFF_COMPARE_UI
+	ADD	HL,DE
 	JP	(HL)
 
 ;==============================================================================
@@ -6395,44 +6412,42 @@ DMM_OK:
 	RET
 
 ;------------------------------------------------------------------------------
-; RUN_LOAD_PROMPT: Display centered Tier 2 OPEN TARGET .COM modal
-;   Output: CF=1 on Enter (PROMPT_BUF filled), CF=0 on ESC cancel
+; APPLY_SELECTED_FCB: Populate TGT_FCB/TGT_USER from Host API +110 selection
+;   Copies 36-byte FCB from FAR_FCB_PTR, clears extent/record fields,
+;   loads confirmed user area from FAR_DMA_PTR[0], clears CMD_ARGS_BUF,
+;   and rebuilds TGT_NAME_STR.
 ;------------------------------------------------------------------------------
-RUN_LOAD_PROMPT:
-	LD	HL,STR_LD_HDR
-	LD	(MOD_HDR_PTR),HL
-	LD	HL,STR_LD_L1
-	LD	(MOD_L1_PTR),HL
-	LD	HL,STR_LD_L2
-	LD	(MOD_L2_PTR),HL
-	LD	A,32
-	LD	(MOD_MAX_LEN),A
-	JP	RUN_INPUT_MODAL
+APPLY_SELECTED_FCB:
+	LD	HL,(FAR_FCB_PTR)
+	LD	DE,TGT_FCB
+	LD	BC,36
+	LDIR
+	LD	HL,TGT_FCB+12
+	LD	(HL),0
+	LD	DE,TGT_FCB+13
+	LD	BC,23
+	LDIR
+	LD	HL,(FAR_DMA_PTR)
+	LD	A,(HL)
+	LD	(TGT_USER),A
+	XOR	A
+	LD	(CMD_ARGS_BUF),A
+	JP	REBUILD_TGT_NAME_STR
 
 ;------------------------------------------------------------------------------
-; DO_STARTUP_LOAD: Prompt for target .COM when initial auto-load fails
+; DO_STARTUP_LOAD: Present Tier 1 "Select .COM file to debug" browser
+;   with *.COM filter when initial auto-load fails.
 ;   Output: CF=0 on successful load, CF=1 if user cancelled (ESC)
 ;------------------------------------------------------------------------------
 DO_STARTUP_LOAD:
-	XOR	A
-	LD	(PROMPT_BUF),A
 DSL_LP:
-	CALL	UI_CLS
-	CALL	RUN_LOAD_PROMPT
-	JR	NC,DSL_CAN
-	LD	HL,PROMPT_BUF
-	CALL	SKIP_WS
-	LD	A,(HL)
-	OR	A
-	JR	Z,DSL_LP
-	XOR	A			; mode 0: .COM extension optional
-	CALL	PARSE_TARGET_SPEC
-	JR	C,DSL_ERR
-	CALL	SKIP_WS
-	CALL	COPY_TO_CMD_ARGS
+	CALL	HOST_SELECT_DEBUG_COM
+	JR	C,DSL_CAN
+	CALL	HOST_HIDE_CURSOR
+	CALL	APPLY_SELECTED_FCB
 	CALL	LOAD_AND_RESET_VM
 	JR	NC,DSL_OK
-DSL_ERR:
+	CALL	UI_CLS
 	CALL	SHOW_LOAD_ERR_MODAL
 	JR	DSL_LP
 DSL_OK:
@@ -6443,26 +6458,28 @@ DSL_CAN:
 	RET
 
 ;------------------------------------------------------------------------------
-; DO_LOAD_MODAL: [L] Load a new [D[U]:]FILE[.COM] [args] mid-session
-;   Non-destructive: preserves active session if open fails or ESC pressed.
+; DO_LOAD_MODAL: [L] Present Tier 1 "Select .COM file to debug" browser
+;   mid-session with *.COM filter.
+;   Non-destructive: preserves active session if load fails or ESC pressed.
 ;------------------------------------------------------------------------------
 DO_LOAD_MODAL:
-	XOR	A
-	LD	(PROMPT_BUF),A
-DLM_LP:
-	CALL	RUN_LOAD_PROMPT
-	RET	NC
-	LD	HL,PROMPT_BUF
-	CALL	SKIP_WS
-	LD	A,(HL)
-	OR	A
-	JR	Z,DLM_LP
-	XOR	A			; mode 0: .COM extension optional
-	CALL	TRY_SWITCH_TARGET
-	RET	NC
-	CALL	SHOW_LOAD_ERR_MODAL
+	CALL	HOST_SELECT_DEBUG_COM
+	JR	C,DLM_CAN
+	CALL	HOST_HIDE_CURSOR
+	CALL	SAVE_TGT_STATE
+	CALL	APPLY_SELECTED_FCB
+	CALL	LOAD_AND_RESET_VM
+	JR	C,DLM_ERR
+	CALL	COMMIT_NEW_TARGET
+	JP	UI_CLS
+DLM_ERR:
+	CALL	RESTORE_TGT_STATE
+	CALL	UI_CLS
 	CALL	DRAW_DEBUG_SCREEN
-	JR	DLM_LP
+	JP	SHOW_LOAD_ERR_MODAL
+DLM_CAN:
+	CALL	HOST_HIDE_CURSOR
+	JP	UI_CLS
 
 ;------------------------------------------------------------------------------
 ; DO_ARGS_MODAL: [A] Set CP/M Command-Line Args (or switch [D[U]:]NAME.COM)
@@ -6521,28 +6538,6 @@ DAM_NOTCOM:
 	CALL	SNAP_PREV_REGS
 	LD	HL,STR_ST_ARGS
 	LD	(STAT_MSG_PTR),HL
-	RET
-
-;------------------------------------------------------------------------------
-; TRY_SWITCH_TARGET: Atomically parse & load new .COM target from HL
-;   Input : HL -> token start, A = mode (0=.COM optional, 1=.COM required)
-;   Output: CF=0 on success (new target loaded & symbols refreshed),
-;           CF=1 on error (previous target state restored intact)
-;------------------------------------------------------------------------------
-TRY_SWITCH_TARGET:
-	CALL	SAVE_TGT_STATE
-	CALL	PARSE_TARGET_SPEC
-	JR	C,TST_FAIL
-	CALL	SKIP_WS
-	CALL	COPY_TO_CMD_ARGS
-	CALL	LOAD_AND_RESET_VM
-	JR	C,TST_FAIL
-	CALL	COMMIT_NEW_TARGET
-	OR	A
-	RET
-TST_FAIL:
-	CALL	RESTORE_TGT_STATE
-	SCF
 	RET
 
 COMMIT_NEW_TARGET:
@@ -9332,10 +9327,6 @@ STR_ED_L2:	DB	"  Examples: HL=1234, A=42, _g_sum=0064",0
 STR_MEM_HDR:	DB	"MEMORY DUMP ADDRESS",0
 STR_MEM_L1:	DB	"  Enter hex addr, symbol, or SP/HL/IX/IY/PC:",0
 STR_MEM_L2:	DB	"  Examples: 0100, _g_sum, WORK, SP",0
-
-STR_LD_HDR:	DB	"OPEN TARGET .COM",0
-STR_LD_L1:	DB	"  Enter [D[U]:]FILE[.COM] (optional args):",0
-STR_LD_L2:	DB	"  Examples: PROG.COM, C:TEST, J0:APP arg1",0
 
 STR_ARG_HDR:	DB	"TARGET .COM & CMDLINE ARGS",0
 STR_ARG_L1:	DB	"  Args or [D[U]:]NEWPROG.COM [args]:",0
