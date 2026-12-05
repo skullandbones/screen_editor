@@ -827,6 +827,43 @@ def run_tests() -> bool:
         print("[+] Step 10: All GIT BRANCH subcommand tests passed.",
               flush=True)
 
+        # ---- Step 11: Bugs 2.1.66 & 2.1.67 regressions ----
+        print("[*] Step 11: Verifying GIT ADD no-mutate (Bug 2.1.66) and "
+              "fresh-init identity fallback (Bug 2.1.67)...", flush=True)
+        put_rc = put_file(
+            git_srv, sid, sess9, "UNBORN", "NOTE.TXT", b"Hello RC2014\r\n"
+        )
+        if put_rc != GIT_OK:
+            print(f"[-] Step 11: PUT NOTE.TXT into UNBORN failed: rc={put_rc}",
+                  flush=True)
+            return False
+        st, rc, oflags, _, out = exec_git(
+            git_srv, sid, sess9, "UNBORN", "ADD NOTE.TXT", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or (oflags & FLAG_EXEC_MUTATED):
+            print(f"[-] Step 11: GIT ADD failed or set FLAG_EXEC_MUTATED: "
+                  f"rc={rc} flags={oflags:02X} Buffer: {repr(out)}",
+                  flush=True)
+            return False
+        old_gcfg = os.environ.get("GIT_CONFIG_GLOBAL")
+        os.environ["GIT_CONFIG_GLOBAL"] = "/dev/null"
+        try:
+            st, rc, _, _, out = exec_git(
+                git_srv, sid, sess9, "UNBORN",
+                'COMMIT -M "Fresh repo commit"', cflags=0x04
+            )
+        finally:
+            if old_gcfg is None:
+                os.environ.pop("GIT_CONFIG_GLOBAL", None)
+            else:
+                os.environ["GIT_CONFIG_GLOBAL"] = old_gcfg
+        if st != GIT_OK or rc != 0 or b"Fresh repo commit" not in out:
+            print(f"[-] Step 11: Fresh-init commit failed without global "
+                  f"gitconfig: rc={rc} Buffer: {repr(out)}", flush=True)
+            return False
+        print("[+] Step 11: GIT ADD no-mutate and fresh-init identity "
+              "fallback verified.", flush=True)
+
     elapsed = time.monotonic() - t0
     print(f"[+] All CP/NET-GIT Protocol tests PASSED in {elapsed:.2f}s!",
           flush=True)
