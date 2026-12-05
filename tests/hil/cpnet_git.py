@@ -1128,7 +1128,7 @@ class CpnetGitService:
         try:
             os.makedirs(target, exist_ok=True)
             res = subprocess.run(
-                ["git", "init"],
+                ["git", "init", "-b", "main"],
                 cwd=target,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
