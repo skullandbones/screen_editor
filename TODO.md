@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (62 Bugs Resolved;
+- **Status**: Active / 0 Open (63 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.60 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.61 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -1248,6 +1248,30 @@ have been resolved and archived.
       NUL-terminated.
     - *Resolution*: Saved and restored `DE` (`PUSH DE` / `POP DE`) inside
       `CON_ROW_PTR` in `plugins/z80dbg.asm`.
+
+  - [x] **Bug 2.1.61: Missing `DI` / Stray `EI` in Far RAM Host API
+    Trampolines Causes Intermittent RC2014 Hardware Resets [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SE.COM`.
+    - *Reference*: `src/core/plugin_tramp.asm` (`TRAMP_CHECKOUT_LINE`,
+      `TRAMP_COMMIT_LINE`, `TRAMP_VFS_EXEC`, `TRAMP_FAR_PEEK`,
+      `TRAMP_FAR_POKE`).
+    - *Symptom*: Captured during Round 2 of the 4-hour physical RC2014 HIL
+      soak: executing Far RAM plugins (`SECZ80.PRL` -> `Z80ASM.PRL` ->
+      `Z80DBG.PRL`) intermittently triggered a hard reset straight back to the
+      RomWBW `RC2014 [RC2014_std] Boot Loader / Boot [H=Help]:` prompt.
+    - *Root Cause*: Far RAM plugin and VM target banks mapped into
+      `0000H..7FFFH` do not contain a valid `IM 1` interrupt vector at `0038H`,
+      requiring `DI` whenever a Far RAM bank is active. `TRAMP_CHECKOUT_LINE`
+      and `TRAMP_COMMIT_LINE` switched back to `PLUGIN_FAR_BANK` without `DI`
+      after host HBIOS/BDOS calls re-enabled interrupts (`EI`),
+      `TRAMP_VFS_EXEC` emitted a stray `EI` immediately after restoring
+      `PLUGIN_FAR_BANK`, and `TRAMP_FAR_PEEK`/`TRAMP_FAR_POKE` lacked a
+      defensive `DI` guard when mapping uninitialized VM banks.
+    - *Resolution*: Added `EI`/`DI` bracketing around `HOST_CHECKOUT_LINE` and
+      `HOST_COMMIT_LINE`, removed the stray `EI` after bank restoration in
+      `TRAMP_VFS_EXEC`, and added defensive `DI` guards at entry to
+      `TRAMP_FAR_PEEK` and `TRAMP_FAR_POKE` in `src/core/plugin_tramp.asm`.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
@@ -6247,7 +6271,7 @@ have been resolved and archived.
   Abstraction Layer (`src/hal/cpm/`), z88dk cross-compiler toolchain (`+cpm`).
 - **Build Target**: `make sec-cpm` (or `make SEC.COM`).
 - **Status**: Active / All Identified Defects Resolved (Bugs 2.8.1–2.8.6,
-  2.8.8–2.8.93 Resolved; Bug 2.8.7 Rejected).
+  2.8.8–2.8.96 Resolved; Bug 2.8.7 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md & SE.COM Parity)**:
   - [x] **Bug 2.8.1: Full-Screen Redraw on Keystrokes in Directory Browser**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 7.7, 7.10, 8.3;
@@ -7995,6 +8019,52 @@ have been resolved and archived.
       `Enter filename to compare:` with non-overwrite existence checks, and
       routed `host_c_compare_plugin_ui()` to it (preserving `+193 B` CCP
       headroom in `SEC.COM`).
+
+  - [x] **Bug 2.8.95: `SEC.COM` Sub-Allocates Unrelocated 4K / TPA Plugins at
+    Non-Zero `base_page`, Breaking `WORDCNT.OVL` and `ROT13.PRL` [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SEC.COM`.
+    - *Reference*: `src/core/plugin_mgr.c` (`plugin_load_by_name`,
+      `plugin_exec_slot`).
+    - *Symptom*: Captured during the 4-hour physical RC2014 HIL soak in both
+      `80x24` and `120x40` modes: invoking `WORDCNT.OVL` from `Ctrl+P` inside
+      `SEC.COM` silently returned to the editor without rendering the
+      `Document Statistics` modal.
+    - *Root Cause*: `plugin_load_by_name()` set `s_pln_suballoc = 1` for
+      `CAP_TPA_EXEC` and 4K plugins (`WORDCNT.OVL`, `ROT13.PRL`,
+      `BEAUTIFY.PRL`, `HELP.OVL`, `HIBERN.OVL`), packing them into
+      `g_plugin_mgr_bank` at `base_page = 32` (`0x2100`) without applying PRL
+      relocation. `plugin_exec_slot()` then jumped to `0x2100`, where the
+      unrelocated `ORG 0100H` entry `JP 0109H` transferred control directly
+      into `PLUGIN.PRL` at `0x0109`.
+    - *Resolution*: Updated `plugin_load_by_name()` in `src/core/plugin_mgr.c`
+      to allocate a dedicated Far RAM bank at `base_page = 0` (`s_pln_suballoc
+      = 0`, `page_cnt = 128`, `RUN_IN_FAR_RAM = 1`) for all loaded plugins so
+      every `.PRL`/`.OVL` executes natively at `0x0100` with
+      `init_far_bank_page0()` initialized (also reclaiming `+80 B` of `SEC.COM`
+      CCP headroom, bringing headroom to `+273 B`).
+
+  - [x] **Bug 2.8.96: `SEC.COM` `_tramp_far_bdos` Corrupts Plugin Code at `DE`
+    on Scalar BDOS Calls and Drops Non-FCB BDOS Functions [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SEC.COM`.
+    - *Reference*: `src/hal/cpm/hal_cpm_memory.c` (`_tramp_far_bdos`,
+      `host_c_far_bdos`).
+    - *Symptom*: Captured during physical RC2014 HIL verification of `SEC.COM`
+      in both `80x24` and `120x40` modes: launching `FILEMGR.PRL` hung the Z80
+      requiring a PDU cold reboot.
+    - *Root Cause*: `_tramp_far_bdos` unconditionally executed a 36-byte `LDIR`
+      copy from `_g_cpm_fcb` back to `(_g_far_bdos_de)` after every BDOS call
+      except function 26, and `host_c_far_bdos()` only handled 6 functions
+      (`15, 16, 19, 20, 21, 22`). When `FILEMGR.PRL` invoked `BDOS 32` (Get
+      User Area, `E = 0FFH`), the 36-byte `LDIR` overwrote `00FFH..0122H` in
+      the plugin's Far RAM bank, destroying `FILEMGR.PRL`'s own entry code,
+      while `BDOS 14/17/18/23/24/25/32` returned 0 or failed.
+    - *Resolution*: Replaced `host_c_far_bdos()` and the 55-line copy shim with
+      a direct Bank-0 `CALL 0005H` trampoline in `_tramp_far_bdos` (matching
+      `SE.COM`'s `TRAMP_BDOS`) that preserves `BC/DE/IX/IY`, returns full 16-bit
+      `HL` and `AF` across all BDOS functions, and reclaims `+175 B` of
+      `SEC.COM` CCP headroom (total headroom `+448 B`).
 
 ### 2.9 Profile 9: Linux Native Pascal Profile (`ports/pascal/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
