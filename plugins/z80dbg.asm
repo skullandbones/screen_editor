@@ -99,11 +99,13 @@ ZD_BNK_OK:
 	LD	A,1
 	LD	(IS_WIDE_UI),A
 ZD_SZ_DN:
+	LD	A,0FFH
+	LD	(TGT_USER),A
 	CALL	BUILD_TARGET_FCB
 	CALL	LOAD_AND_RESET_VM
 	JR	NC,ZD_LOAD_OK
-	CALL	SHOW_LOAD_ERR_MODAL
-	JP	ZD_EXIT_CLEAN
+	CALL	DO_STARTUP_LOAD
+	JP	C,ZD_EXIT_CLEAN
 ZD_LOAD_OK:
 	CALL	LOAD_SYMBOLS
 
@@ -160,6 +162,10 @@ ZD_KEY_LP:
 	JP	Z,ZD_DO_MEM
 	CP	'M'
 	JP	Z,ZD_DO_MEM
+	CP	'l'
+	JP	Z,ZD_DO_LOAD
+	CP	'L'
+	JP	Z,ZD_DO_LOAD
 	CP	'a'
 	JP	Z,ZD_DO_ARGS
 	CP	'A'
@@ -480,6 +486,10 @@ ZDT_W:
 
 ZD_DO_MEM:
 	CALL	DO_MEM_MODAL
+	JP	ZD_REDRAW
+
+ZD_DO_LOAD:
+	CALL	DO_LOAD_MODAL
 	JP	ZD_REDRAW
 
 ZD_DO_ARGS:
@@ -1110,7 +1120,66 @@ BTF_Z:
 	DJNZ	BTF_Z
 	RET
 
+SET_TGT_USER:
+	; Temporarily switch CP/M user area if TGT_USER != 0FFH
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	A,(TGT_USER)
+	CP	0FFH
+	JR	Z,STU_DN
+	LD	E,0FFH
+	LD	C,32			; Get current user
+	CALL	HOST_BDOS
+	LD	(SAV_USER),A
+	LD	A,(TGT_USER)
+	LD	E,A
+	LD	C,32			; Set target user
+	CALL	HOST_BDOS
+STU_DN:
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	RET
+
+RESTORE_SAV_USER:
+	; Restore previous CP/M user area if SET_TGT_USER switched it
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	A,(TGT_USER)
+	CP	0FFH
+	JR	Z,RSU_DN
+	LD	A,(SAV_USER)
+	LD	E,A
+	LD	C,32			; Restore saved user
+	CALL	HOST_BDOS
+RSU_DN:
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	RET
+
 LOAD_AND_RESET_VM:
+	; Open target .COM FIRST so missing file never corrupts active VM!
+	CALL	SET_TGT_USER
+	LD	HL,TGT_FCB
+	LD	DE,(FAR_FCB_PTR)
+	LD	BC,36
+	LDIR
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,15			; BDOS Open
+	CALL	HOST_BDOS
+	CP	0FFH
+	JR	NZ,LRV_OPEN_OK
+	CALL	RESTORE_SAV_USER
+	JP	LRV_ERR
+
+LRV_OPEN_OK:
 	; Zero Page Zero (0000H..00FFH) in virtual RAM
 	LD	HL,0
 	LD	B,0
@@ -1136,17 +1205,6 @@ LRV_Z0:
 	CALL	VM_WRITE16
 
 	CALL	SETUP_VM_ARGS
-
-	; Open target .COM via TRAMP_BDOS (15)
-	LD	HL,TGT_FCB
-	LD	DE,(FAR_FCB_PTR)
-	LD	BC,36
-	LDIR
-	LD	DE,(FAR_FCB_PTR)
-	LD	C,15			; BDOS Open
-	CALL	HOST_BDOS
-	CP	0FFH
-	JP	Z,LRV_ERR
 
 	; Set DMA to FAR_DMA_PTR and stream sectors into virtual 0100H+
 	LD	HL,0100H
@@ -1186,6 +1244,7 @@ LRV_EOF:
 	LD	DE,(FAR_FCB_PTR)
 	LD	C,16			; Close
 	CALL	HOST_BDOS
+	CALL	RESTORE_SAV_USER
 
 	; Reset all virtual registers & telemetry
 	LD	HL,0
@@ -3611,6 +3670,7 @@ BSF_Z:
 
 STREAM_SYM_FILE:
 	; Open SYM_FCB via Host BDOS 15; returns CF=0 on open OK, CF=1 on miss
+	CALL	SET_TGT_USER
 	LD	HL,SYM_FCB
 	LD	DE,(FAR_FCB_PTR)
 	LD	BC,36
@@ -3619,8 +3679,11 @@ STREAM_SYM_FILE:
 	LD	C,15
 	CALL	HOST_BDOS
 	CP	0FFH
+	JR	NZ,SSF_OP_OK
+	CALL	RESTORE_SAV_USER
 	SCF
-	RET	Z
+	RET
+SSF_OP_OK:
 
 	XOR	A
 	LD	(SYM_LINE_LEN),A
@@ -3684,6 +3747,7 @@ SSF_EOF:
 	LD	DE,(FAR_FCB_PTR)
 	LD	C,16
 	CALL	HOST_BDOS
+	CALL	RESTORE_SAV_USER
 	OR	A
 	RET
 
@@ -5363,34 +5427,7 @@ DGM_DRAW:
 
 	; Row with bracketed input field: "  Target: [                ]"
 	INC	H
-	PUSH	HL
-	LD	DE,UI_LINE_BUF
-	LD	HL,STR_GTO_IN
-	CALL	FMT_STR
-	LD	HL,PROMPT_BUF
-	CALL	FMT_STR
-	; Pad inside brackets to 16 chars
-	LD	A,(PROMPT_LEN)
-	LD	C,A
-	LD	A,16
-	SUB	C
-	JR	Z,DGM_BR
-	LD	B,A
-DGM_PD:
-	LD	A,' '
-	LD	(DE),A
-	INC	DE
-	DJNZ	DGM_PD
-DGM_BR:
-	LD	A,']'
-	LD	(DE),A
-	INC	DE
-	XOR	A
-	LD	(DE),A
-	POP	HL
-	LD	DE,UI_LINE_BUF
-	XOR	A
-	CALL	UI_ROW_TEXT
+	CALL	DGM_DRAW_IN
 
 	INC	H
 	LD	DE,STR_GTO_L2
@@ -5406,6 +5443,47 @@ DGM_BR:
 	INC	H
 	LD	C,'='
 	CALL	UI_BORDER
+	JR	DGM_KEY
+
+DGM_DRAW_IN:
+	PUSH	HL
+	LD	DE,UI_LINE_BUF
+	LD	HL,STR_GTO_IN
+	CALL	FMT_STR
+	LD	HL,PROMPT_BUF
+	CALL	FMT_STR
+	; Pad inside brackets to 16 chars
+	LD	A,(PROMPT_LEN)
+	LD	C,A
+	LD	A,16
+	SUB	C
+	JR	Z,DGM_BR
+	JR	C,DGM_BR
+	LD	B,A
+DGM_PD:
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	DJNZ	DGM_PD
+DGM_BR:
+	LD	A,']'
+	LD	(DE),A
+	INC	DE
+	XOR	A
+	LD	(DE),A
+	POP	HL
+	LD	B,48
+	LD	DE,UI_LINE_BUF
+	XOR	A
+	JP	UI_ROW_TEXT
+
+DGM_REDRAW_IN:
+	LD	A,(MOD_TOP)
+	ADD	A,4
+	LD	H,A
+	LD	A,(MOD_LEFT)
+	LD	L,A
+	CALL	DGM_DRAW_IN
 
 DGM_KEY:
 	CALL	HOST_GET_KEY
@@ -5437,7 +5515,7 @@ DGM_KEY:
 	LD	(HL),0
 	INC	A
 	LD	(PROMPT_LEN),A
-	JP	DGM_DRAW
+	JP	DGM_REDRAW_IN
 
 DGM_BS:
 	LD	A,(PROMPT_LEN)
@@ -5450,7 +5528,7 @@ DGM_BS:
 	LD	HL,PROMPT_BUF
 	ADD	HL,DE
 	LD	(HL),0
-	JP	DGM_DRAW
+	JP	DGM_REDRAW_IN
 
 DGM_APPLY:
 	LD	HL,PROMPT_BUF
@@ -5777,35 +5855,7 @@ RIM_DRAW:
 
 	; Bracketed input field: "  Input : [                                ]"
 	INC	H
-	PUSH	HL
-	LD	DE,UI_LINE_BUF
-	LD	HL,STR_INP_PRE
-	CALL	FMT_STR
-	LD	HL,PROMPT_BUF
-	CALL	FMT_STR
-	LD	A,(MOD_MAX_LEN)
-	LD	C,A
-	LD	A,(PROMPT_LEN)
-	LD	B,A
-	LD	A,C
-	SUB	B
-	JR	Z,RIM_BR
-	LD	B,A
-RIM_PD:
-	LD	A,' '
-	LD	(DE),A
-	INC	DE
-	DJNZ	RIM_PD
-RIM_BR:
-	LD	A,']'
-	LD	(DE),A
-	INC	DE
-	XOR	A
-	LD	(DE),A
-	POP	HL
-	LD	DE,UI_LINE_BUF
-	XOR	A
-	CALL	UI_ROW_TEXT
+	CALL	RIM_DRAW_IN
 
 	INC	H
 	LD	DE,(MOD_L2_PTR)
@@ -5821,6 +5871,48 @@ RIM_BR:
 	INC	H
 	LD	C,'='
 	CALL	UI_BORDER
+	JR	RIM_KEY
+
+RIM_DRAW_IN:
+	PUSH	HL
+	LD	DE,UI_LINE_BUF
+	LD	HL,STR_INP_PRE
+	CALL	FMT_STR
+	LD	HL,PROMPT_BUF
+	CALL	FMT_STR
+	LD	A,(MOD_MAX_LEN)
+	LD	C,A
+	LD	A,(PROMPT_LEN)
+	LD	B,A
+	LD	A,C
+	SUB	B
+	JR	Z,RIM_BR
+	JR	C,RIM_BR
+	LD	B,A
+RIM_PD:
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	DJNZ	RIM_PD
+RIM_BR:
+	LD	A,']'
+	LD	(DE),A
+	INC	DE
+	XOR	A
+	LD	(DE),A
+	POP	HL
+	LD	B,52
+	LD	DE,UI_LINE_BUF
+	XOR	A
+	JP	UI_ROW_TEXT
+
+RIM_REDRAW_IN:
+	LD	A,(MOD_TOP)
+	ADD	A,4
+	LD	H,A
+	LD	A,(MOD_LEFT)
+	LD	L,A
+	CALL	RIM_DRAW_IN
 
 RIM_KEY:
 	CALL	HOST_GET_KEY
@@ -5853,7 +5945,7 @@ RIM_KEY:
 	LD	(HL),0
 	INC	A
 	LD	(PROMPT_LEN),A
-	JP	RIM_DRAW
+	JP	RIM_REDRAW_IN
 
 RIM_BS:
 	LD	A,(PROMPT_LEN)
@@ -5866,7 +5958,7 @@ RIM_BS:
 	LD	HL,PROMPT_BUF
 	ADD	HL,DE
 	LD	(HL),0
-	JP	RIM_DRAW
+	JP	RIM_REDRAW_IN
 
 RIM_CAN:
 	OR	A
@@ -5997,7 +6089,77 @@ DMM_OK:
 	RET
 
 ;------------------------------------------------------------------------------
-; DO_ARGS_MODAL: [A] Set CP/M Command-Line Args (or switch TARGET.COM + args)
+; RUN_LOAD_PROMPT: Display centered Tier 2 OPEN TARGET .COM modal
+;   Output: CF=1 on Enter (PROMPT_BUF filled), CF=0 on ESC cancel
+;------------------------------------------------------------------------------
+RUN_LOAD_PROMPT:
+	LD	HL,STR_LD_HDR
+	LD	(MOD_HDR_PTR),HL
+	LD	HL,STR_LD_L1
+	LD	(MOD_L1_PTR),HL
+	LD	HL,STR_LD_L2
+	LD	(MOD_L2_PTR),HL
+	LD	A,32
+	LD	(MOD_MAX_LEN),A
+	JP	RUN_INPUT_MODAL
+
+;------------------------------------------------------------------------------
+; DO_STARTUP_LOAD: Prompt for target .COM when initial auto-load fails
+;   Output: CF=0 on successful load, CF=1 if user cancelled (ESC)
+;------------------------------------------------------------------------------
+DO_STARTUP_LOAD:
+	XOR	A
+	LD	(PROMPT_BUF),A
+DSL_LP:
+	CALL	UI_CLS
+	CALL	RUN_LOAD_PROMPT
+	JR	NC,DSL_CAN
+	LD	HL,PROMPT_BUF
+	CALL	SKIP_WS
+	LD	A,(HL)
+	OR	A
+	JR	Z,DSL_LP
+	XOR	A			; mode 0: .COM extension optional
+	CALL	PARSE_TARGET_SPEC
+	JR	C,DSL_ERR
+	CALL	SKIP_WS
+	CALL	COPY_TO_CMD_ARGS
+	CALL	LOAD_AND_RESET_VM
+	JR	NC,DSL_OK
+DSL_ERR:
+	CALL	SHOW_LOAD_ERR_MODAL
+	JR	DSL_LP
+DSL_OK:
+	OR	A
+	RET
+DSL_CAN:
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; DO_LOAD_MODAL: [L] Load a new [D[U]:]FILE[.COM] [args] mid-session
+;   Non-destructive: preserves active session if open fails or ESC pressed.
+;------------------------------------------------------------------------------
+DO_LOAD_MODAL:
+	XOR	A
+	LD	(PROMPT_BUF),A
+DLM_LP:
+	CALL	RUN_LOAD_PROMPT
+	RET	NC
+	LD	HL,PROMPT_BUF
+	CALL	SKIP_WS
+	LD	A,(HL)
+	OR	A
+	JR	Z,DLM_LP
+	XOR	A			; mode 0: .COM extension optional
+	CALL	TRY_SWITCH_TARGET
+	RET	NC
+	CALL	SHOW_LOAD_ERR_MODAL
+	CALL	DRAW_DEBUG_SCREEN
+	JR	DLM_LP
+
+;------------------------------------------------------------------------------
+; DO_ARGS_MODAL: [A] Set CP/M Command-Line Args (or switch [D[U]:]NAME.COM)
 ;------------------------------------------------------------------------------
 DO_ARGS_MODAL:
 	; Pre-fill PROMPT_BUF with current CMD_ARGS_BUF (up to 32 chars)
@@ -6026,70 +6188,116 @@ DAM_CP_D:
 	CALL	RUN_INPUT_MODAL
 	RET	NC
 
-	; Check if first token ends with ".COM" -> switch target binary
 	LD	HL,PROMPT_BUF
 	CALL	SKIP_WS
-	PUSH	HL
-	LD	D,0			; flag: saw '.'
-DAM_SCAN:
-	LD	A,(HL)
-	OR	A
-	JR	Z,DAM_NOTCOM
-	CP	' '
-	JR	Z,DAM_NOTCOM
-	CP	'.'
-	JR	Z,DAM_DOT
-	INC	HL
-	JR	DAM_SCAN
-DAM_DOT:
-	INC	HL
-	LD	A,(HL)
-	CALL	TO_UPPER
-	CP	'C'
-	JR	NZ,DAM_NOTCOM
-	INC	HL
-	LD	A,(HL)
-	CALL	TO_UPPER
-	CP	'O'
-	JR	NZ,DAM_NOTCOM
-	INC	HL
-	LD	A,(HL)
-	CALL	TO_UPPER
-	CP	'M'
-	JR	NZ,DAM_NOTCOM
-	INC	HL
-	LD	A,(HL)
-	OR	A
-	JR	Z,DAM_ISCOM
-	CP	' '
-	JR	NZ,DAM_NOTCOM
-DAM_ISCOM:
-	; HL -> remainder (args after TARGET.COM), stack top -> start of name
-	PUSH	HL
-	POP	BC			; BC = args tail
-	POP	HL			; HL = start of TARGET.COM
-	CALL	SET_TARGET_FROM_STR
-	LD	H,B
-	LD	L,C
+	; Check if first token is [D[U]:]NAME.COM (mode 1: .COM required)
+	CALL	SAVE_TGT_STATE
+	LD	A,1
+	CALL	PARSE_TARGET_SPEC
+	JR	C,DAM_NOTCOM
 	CALL	SKIP_WS
 	CALL	COPY_TO_CMD_ARGS
-	CALL	BP_CLEAR_ALL
 	CALL	LOAD_AND_RESET_VM
 	JR	NC,DAM_NEWOK
+	CALL	RESTORE_TGT_STATE
 	CALL	SHOW_LOAD_ERR_MODAL
 	RET
 DAM_NEWOK:
-	CALL	LOAD_SYMBOLS
-	CALL	SNAP_PREV_REGS
+	CALL	COMMIT_NEW_TARGET
 	RET
 
 DAM_NOTCOM:
-	POP	HL
+	CALL	RESTORE_TGT_STATE
+	LD	HL,PROMPT_BUF
+	CALL	SKIP_WS
 	CALL	COPY_TO_CMD_ARGS
 	CALL	LOAD_AND_RESET_VM
 	CALL	SNAP_PREV_REGS
 	LD	HL,STR_ST_ARGS
 	LD	(STAT_MSG_PTR),HL
+	RET
+
+;------------------------------------------------------------------------------
+; TRY_SWITCH_TARGET: Atomically parse & load new .COM target from HL
+;   Input : HL -> token start, A = mode (0=.COM optional, 1=.COM required)
+;   Output: CF=0 on success (new target loaded & symbols refreshed),
+;           CF=1 on error (previous target state restored intact)
+;------------------------------------------------------------------------------
+TRY_SWITCH_TARGET:
+	CALL	SAVE_TGT_STATE
+	CALL	PARSE_TARGET_SPEC
+	JR	C,TST_FAIL
+	CALL	SKIP_WS
+	CALL	COPY_TO_CMD_ARGS
+	CALL	LOAD_AND_RESET_VM
+	JR	C,TST_FAIL
+	CALL	COMMIT_NEW_TARGET
+	OR	A
+	RET
+TST_FAIL:
+	CALL	RESTORE_TGT_STATE
+	SCF
+	RET
+
+COMMIT_NEW_TARGET:
+	CALL	BP_CLEAR_ALL
+	CALL	WP_CLEAR_ALL
+	LD	HL,0100H
+	LD	(MEM_VIEW_ADDR),HL
+	CALL	LOAD_SYMBOLS
+	CALL	SNAP_PREV_REGS
+	LD	HL,STR_ST_LOADED
+	LD	(STAT_MSG_PTR),HL
+	RET
+
+SAVE_TGT_STATE:
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	HL,TGT_FCB
+	LD	DE,SAV_TGT_FCB
+	LD	BC,36
+	LDIR
+	LD	HL,TGT_NAME_STR
+	LD	DE,SAV_TGT_NAME
+	LD	BC,20
+	LDIR
+	LD	HL,CMD_ARGS_BUF
+	LD	DE,SAV_CMD_ARGS
+	LD	BC,64
+	LDIR
+	LD	A,(TGT_USER)
+	LD	(SAV_TGT_USER),A
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	RET
+
+RESTORE_TGT_STATE:
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	HL,SAV_TGT_FCB
+	LD	DE,TGT_FCB
+	LD	BC,36
+	LDIR
+	LD	HL,SAV_TGT_NAME
+	LD	DE,TGT_NAME_STR
+	LD	BC,20
+	LDIR
+	LD	HL,SAV_CMD_ARGS
+	LD	DE,CMD_ARGS_BUF
+	LD	BC,64
+	LDIR
+	LD	A,(SAV_TGT_USER)
+	LD	(TGT_USER),A
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
 	RET
 
 COPY_TO_CMD_ARGS:
@@ -6107,32 +6315,113 @@ CTCA_LP:
 	LD	(DE),A
 	RET
 
-SET_TARGET_FROM_STR:
-	; Input: HL -> "NAME.COM" -> populates TGT_FCB and TGT_NAME_STR
-	PUSH	BC
-	LD	DE,TGT_FCB
+;------------------------------------------------------------------------------
+; PARSE_TARGET_SPEC: Parse "[D[U]:]NAME[.COM]" at HL into TGT_FCB/TGT_USER
+;   Input : HL -> token start, A = mode (0=.COM optional, 1=.COM required)
+;   Output: CF=0 on success (HL -> args tail, TGT_FCB/TGT_USER/TGT_NAME_STR)
+;           CF=1 on syntax error or missing .COM in mode 1
+;------------------------------------------------------------------------------
+PARSE_TARGET_SPEC:
+	LD	(PTS_MODE),A
+	LD	(PTS_START),HL
 	XOR	A
-	LD	(DE),A			; default drive
+	LD	(PTS_DRV),A		; 0 = default drive
+	LD	A,0FFH
+	LD	(PTS_USR),A		; 0FFH = current user
+
+	; Scan up to 4 chars for ':' before whitespace / '.' / NUL
+	LD	B,4
+PTS_SC:
+	LD	A,(HL)
+	OR	A
+	JR	Z,PTS_NOPFX
+	CP	' '
+	JR	Z,PTS_NOPFX
+	CP	9
+	JR	Z,PTS_NOPFX
+	CP	'.'
+	JR	Z,PTS_NOPFX
+	CP	':'
+	JR	Z,PTS_PFX
+	INC	HL
+	DJNZ	PTS_SC
+	JR	PTS_NOPFX
+
+PTS_PFX:
+	LD	HL,(PTS_START)
+	LD	A,(HL)
+	CP	':'
+	JP	Z,PTS_FAIL
+	CALL	TO_UPPER
+	CP	'A'
+	JR	C,PTS_CHK_U
+	CP	'P'+1
+	JR	C,PTS_GOT_D
+	CP	'Z'+1
+	JP	C,PTS_FAIL		; invalid drive letter Q..Z
+	JR	PTS_CHK_U
+PTS_GOT_D:
+	SUB	'A'-1			; 1..16 (A..P)
+	LD	(PTS_DRV),A
+	INC	HL
+	LD	A,(HL)
+	CP	':'
+	JR	Z,PTS_PFX_DN
+PTS_CHK_U:
+	; Parse 1..2 decimal digits (0..15) before ':'
+	LD	B,0
+	LD	C,0
+PTS_ULP:
+	LD	A,(HL)
+	CP	':'
+	JR	Z,PTS_UDN
+	CP	'0'
+	JP	C,PTS_FAIL
+	CP	'9'+1
+	JP	NC,PTS_FAIL
+	SUB	'0'
+	LD	D,A
+	LD	A,C
+	CP	2
+	JP	NC,PTS_FAIL
+	LD	A,B
+	ADD	A,A			; *2
+	LD	E,A
+	ADD	A,A			; *4
+	ADD	A,A			; *8
+	ADD	A,E			; *10
+	ADD	A,D
+	LD	B,A
+	INC	C
+	INC	HL
+	JR	PTS_ULP
+PTS_UDN:
+	LD	A,C
+	OR	A
+	JP	Z,PTS_FAIL
+	LD	A,B
+	CP	16
+	JP	NC,PTS_FAIL
+	LD	(PTS_USR),A
+PTS_PFX_DN:
+	INC	HL			; skip ':'
+	JR	PTS_NAME
+
+PTS_NOPFX:
+	LD	HL,(PTS_START)
+
+PTS_NAME:
+	; Initialize TGT_FCB with drive, 8 spaces, "COM", and 24 zero bytes
+	LD	DE,TGT_FCB
+	LD	A,(PTS_DRV)
+	LD	(DE),A
 	INC	DE
 	LD	B,8
-STFS_N:
-	LD	A,(HL)
-	CP	'.'
-	JR	Z,STFS_P
-	OR	A
-	JR	Z,STFS_P
-	CALL	TO_UPPER
-	LD	(DE),A
-	INC	HL
-	INC	DE
-	DJNZ	STFS_N
-	JR	STFS_EXT
-STFS_P:
 	LD	A,' '
+PTS_SP:
 	LD	(DE),A
 	INC	DE
-	DJNZ	STFS_P
-STFS_EXT:
+	DJNZ	PTS_SP
 	LD	A,'C'
 	LD	(DE),A
 	INC	DE
@@ -6144,23 +6433,164 @@ STFS_EXT:
 	INC	DE
 	LD	B,24
 	XOR	A
-STFS_Z:
+PTS_ZR:
 	LD	(DE),A
 	INC	DE
-	DJNZ	STFS_Z
-	; Rebuild TGT_NAME_STR from TGT_FCB+1
-	LD	HL,TGT_FCB+1
-	LD	DE,TGT_NAME_STR
-	LD	B,8
-STFS_S:
+	DJNZ	PTS_ZR
+
+	; Copy 1..8 valid stem characters into TGT_FCB+1..8
+	LD	DE,TGT_FCB+1
+	LD	C,0
+PTS_NLP:
 	LD	A,(HL)
+	OR	A
+	JR	Z,PTS_NDN
 	CP	' '
-	JR	Z,STFS_SD
+	JR	Z,PTS_NDN
+	CP	9
+	JR	Z,PTS_NDN
+	CP	'.'
+	JR	Z,PTS_NDN
+	CALL	IS_BAD_FCB_CH
+	JP	C,PTS_FAIL
+	LD	A,C
+	CP	8
+	JP	NC,PTS_FAIL
+	LD	A,(HL)
+	CALL	TO_UPPER
 	LD	(DE),A
 	INC	DE
 	INC	HL
-	DJNZ	STFS_S
-STFS_SD:
+	INC	C
+	JR	PTS_NLP
+
+PTS_NDN:
+	LD	A,C
+	OR	A
+	JP	Z,PTS_FAIL		; empty stem
+
+	LD	A,(HL)
+	CP	'.'
+	JR	Z,PTS_DOT
+	LD	A,(PTS_MODE)
+	OR	A
+	JP	NZ,PTS_FAIL		; mode 1 requires .COM
+	JR	PTS_OK
+
+PTS_DOT:
+	INC	HL
+	LD	A,(HL)
+	CALL	TO_UPPER
+	CP	'C'
+	JP	NZ,PTS_FAIL
+	INC	HL
+	LD	A,(HL)
+	CALL	TO_UPPER
+	CP	'O'
+	JP	NZ,PTS_FAIL
+	INC	HL
+	LD	A,(HL)
+	CALL	TO_UPPER
+	CP	'M'
+	JP	NZ,PTS_FAIL
+	INC	HL
+	LD	A,(HL)
+	OR	A
+	JR	Z,PTS_OK
+	CP	' '
+	JR	Z,PTS_OK
+	CP	9
+	JP	NZ,PTS_FAIL
+
+PTS_OK:
+	LD	A,(PTS_USR)
+	LD	(TGT_USER),A
+	PUSH	HL
+	CALL	REBUILD_TGT_NAME_STR
+	POP	HL
+	OR	A
+	RET
+
+PTS_FAIL:
+	SCF
+	RET
+
+IS_BAD_FCB_CH:
+	; Input: A = char -> CF=1 if illegal CP/M FCB filename char
+	CP	21H
+	RET	C
+	CP	7FH
+	JR	NC,IBFC_BAD
+	CP	':'
+	JR	Z,IBFC_BAD
+	CP	'/'
+	JR	Z,IBFC_BAD
+	CP	5CH			; backslash
+	JR	Z,IBFC_BAD
+	CP	'*'
+	JR	Z,IBFC_BAD
+	CP	'?'
+	JR	Z,IBFC_BAD
+	CP	'<'
+	JR	Z,IBFC_BAD
+	CP	'>'
+	JR	Z,IBFC_BAD
+	CP	'='
+	JR	Z,IBFC_BAD
+	CP	','
+	JR	Z,IBFC_BAD
+	CP	';'
+	JR	Z,IBFC_BAD
+	CP	'['
+	JR	Z,IBFC_BAD
+	CP	']'
+	JR	Z,IBFC_BAD
+	OR	A
+	RET
+IBFC_BAD:
+	SCF
+	RET
+
+REBUILD_TGT_NAME_STR:
+	; Formats "[D[U]:]<STEM>.COM\0" from TGT_FCB and TGT_USER
+	LD	DE,TGT_NAME_STR
+	LD	C,0
+	LD	A,(TGT_FCB)
+	OR	A
+	JR	Z,RTNS_U
+	DEC	A
+	ADD	A,'A'
+	LD	(DE),A
+	INC	DE
+	LD	C,1
+RTNS_U:
+	LD	A,(TGT_USER)
+	CP	0FFH
+	JR	Z,RTNS_COL
+	LD	L,A
+	LD	H,0
+	CALL	FMT_DEC16
+	LD	C,1
+RTNS_COL:
+	LD	A,C
+	OR	A
+	JR	Z,RTNS_NM
+	LD	A,':'
+	LD	(DE),A
+	INC	DE
+RTNS_NM:
+	LD	HL,TGT_FCB+1
+	LD	B,8
+RTNS_LP:
+	LD	A,(HL)
+	AND	7FH
+	CP	' '
+	JR	Z,RTNS_EXT
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	DJNZ	RTNS_LP
+RTNS_EXT:
 	LD	A,'.'
 	LD	(DE),A
 	INC	DE
@@ -6175,7 +6605,6 @@ STFS_SD:
 	INC	DE
 	XOR	A
 	LD	(DE),A
-	POP	BC
 	RET
 
 ;------------------------------------------------------------------------------
@@ -7032,9 +7461,13 @@ ZDOS_HD:
 	DEC	A			; 0-based drive
 	ADD	A,'A'
 	LD	(SRC_DRV_CH),A
+	LD	A,(TGT_USER)
+	CP	0FFH
+	JR	NZ,ZDOS_HU
 	LD	E,0FFH
 	LD	C,32
 	CALL	HOST_BDOS
+ZDOS_HU:
 	LD	(SRC_USR_NO),A
 
 	; Format "<DRV><USR>:<STEM>.<EXT>" into FAR_DMA_PTR
@@ -7071,6 +7504,7 @@ ZDOS_EX:
 
 TEST_SRC_EXISTS:
 	; Tests if SYM_FCB exists via BDOS 15 + 16; CF=0 if found, CF=1 if miss
+	CALL	SET_TGT_USER
 	LD	HL,SYM_FCB
 	LD	DE,(FAR_FCB_PTR)
 	LD	BC,36
@@ -7079,11 +7513,15 @@ TEST_SRC_EXISTS:
 	LD	C,15
 	CALL	HOST_BDOS
 	CP	0FFH
+	JR	NZ,TSE_OK
+	CALL	RESTORE_SAV_USER
 	SCF
-	RET	Z
+	RET
+TSE_OK:
 	LD	DE,(FAR_FCB_PTR)
 	LD	C,16
 	CALL	HOST_BDOS
+	CALL	RESTORE_SAV_USER
 	OR	A
 	RET
 
@@ -8357,9 +8795,9 @@ STR_R_BC2:	DB	" BC'",0
 STR_R_HL2:	DB	" HL'",0
 STR_FLG_PRE:	DB	"[",0
 STR_STK_HDR:	DB	"STACK @ SP=",0
-STR_FTR_KEYS:	DB	" [S]tp [N]xt [U]t [G]o [B]p [M]m [A]r [Q]| ",0
+STR_FTR_KEYS:	DB	" [S]tp [N]xt [U]t [G]o [B]p [M]m [L]d [A]r [Q]| ",0
 STR_WFTR_KEYS:	DB	" [S]tep [N]ext [U]Out [G]o [B]rk [M]em "
-		DB	"[J]Goto [A]rgs [R]eset [Q]uit | ",0
+		DB	"[J]Goto [L]oad [A]rgs [R]eset [Q]uit | ",0
 STR_ST_READY:	DB	"Ready (64KB Sandbox)",0
 STR_ST_EXIT:	DB	"Program exited (Warm Boot)",0
 STR_ST_HALT:	DB	"CPU HALT executed",0
@@ -8375,6 +8813,7 @@ STR_ST_BPCLR:	DB	"All breakpoints cleared",0
 STR_ST_BPFULL:	DB	"Breakpoints full (16)",0
 STR_ST_MEM:	DB	"Memory @ ",0
 STR_ST_ARGS:	DB	"Args applied & reloaded",0
+STR_ST_LOADED:	DB	"Target .COM loaded",0
 STR_ST_WPHIT:	DB	"WP ",0
 STR_ST_WPARR:	DB	"->",0
 STR_ST_WPAT:	DB	" @",0
@@ -8411,8 +8850,12 @@ STR_MEM_HDR:	DB	"MEMORY DUMP ADDRESS",0
 STR_MEM_L1:	DB	"  Enter hex addr, symbol, or SP/HL/IX/IY/PC:",0
 STR_MEM_L2:	DB	"  Examples: 0100, _g_sum, WORK, SP",0
 
+STR_LD_HDR:	DB	"OPEN TARGET .COM",0
+STR_LD_L1:	DB	"  Enter [D[U]:]FILE[.COM] (optional args):",0
+STR_LD_L2:	DB	"  Examples: PROG.COM, C:TEST, J0:APP arg1",0
+
 STR_ARG_HDR:	DB	"TARGET .COM & CMDLINE ARGS",0
-STR_ARG_L1:	DB	"  Enter args (or NEWPROG.COM args):",0
+STR_ARG_L1:	DB	"  Args or [D[U]:]NEWPROG.COM [args]:",0
 STR_ARG_L2:	DB	"  Populates CP/M 0080H tail & 005CH/006CH.",0
 
 ; Disassembler Mnemonic & Operand Tables
@@ -8628,6 +9071,13 @@ TR_SLOT_PTR:	DW	0
 WIDE_BOT_TRACE:	DB	0
 SRC_DRV_CH:	DB	'A'
 SRC_USR_NO:	DB	0
+TGT_USER:	DB	0FFH
+SAV_USER:	DB	0
+SAV_TGT_USER:	DB	0FFH
+PTS_MODE:	DB	0
+PTS_START:	DW	0
+PTS_DRV:	DB	0
+PTS_USR:	DB	0FFH
 
 MOD_TOP:	DB	0
 MOD_LEFT:	DB	0
@@ -8645,8 +9095,8 @@ CON_COL:	DB	0
 ZD_BSS_BASE:
 PREV_AF		EQU	ZD_BSS_BASE			;    16 B
 TGT_FCB		EQU	PREV_AF + 16			;    36 B
-TGT_NAME_STR	EQU	TGT_FCB + 36			;    16 B
-UI_LINE_BUF	EQU	TGT_NAME_STR + 16		;   128 B
+TGT_NAME_STR	EQU	TGT_FCB + 36			;    20 B
+UI_LINE_BUF	EQU	TGT_NAME_STR + 20		;   128 B
 CON_BUF		EQU	UI_LINE_BUF + 128		;   608 B (8 * 76)
 SYM_TBL		EQU	CON_BUF + 608			; 4,096 B (256 * 16)
 TRACE_RING	EQU	SYM_TBL + 4096			;   512 B (64 * 8)
@@ -8659,4 +9109,7 @@ DIS_BUF		EQU	SYM_LINE_BUF + 96		;    48 B
 PROMPT_BUF	EQU	DIS_BUF + 48			;    40 B
 STAT_DYN_BUF	EQU	PROMPT_BUF + 40			;    48 B
 CMD_ARGS_BUF	EQU	STAT_DYN_BUF + 48		;    64 B
-ZD_BSS_END	EQU	CMD_ARGS_BUF + 64
+SAV_TGT_FCB	EQU	CMD_ARGS_BUF + 64		;    36 B
+SAV_TGT_NAME	EQU	SAV_TGT_FCB + 36		;    20 B
+SAV_CMD_ARGS	EQU	SAV_TGT_NAME + 20		;    64 B
+ZD_BSS_END	EQU	SAV_CMD_ARGS + 64
