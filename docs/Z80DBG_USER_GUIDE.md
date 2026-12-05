@@ -70,7 +70,7 @@ an **OPEN TARGET .COM** modal prompts for `[D[U]:]FILE[.COM] [args]`
 
 | Key | Command | Description |
 |---|---|---|
-| `S` | **Step Into** | Execute 1 instruction; highlight changed regs |
+| `S` | **Step Into** | Execute 1 instruction (`<` shows last run above `>PC`) |
 | `N` | **Step Over** | Step over `CALL`, `RST`, `DJNZ`, `LDIR`/`CPIR` |
 | `U` | **Step Out** | Run until `RET`/`RETI`/`RETN` (`SP > start_sp`) |
 | `R`/`G` | **Run / Go** | Run (auto-reloads if exited; `^]`/`ESC`/`^C` stops) |
