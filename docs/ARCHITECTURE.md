@@ -434,7 +434,7 @@ Base TPA bank 0), `PLUGIN_HOST_API` and all shared editor state buffers
 to `CPM_USER_BANK`, invokes the host routine in `SE.COM`, and restores
 `PLUGIN_FAR_BANK` before returning to the plugin:
 * `+0x00` (`MAGIC`, 2B): `"SE"` signature (`0x53, 0x45`).
-* `+0x02` (`VERSION`, 2B): Host ABI version word (`0x0130` = v1.3.0).
+* `+0x02` (`VERSION`, 2B): Host ABI version word (`0x0140` = v1.4.0).
 * `+0x04` (`LINE_BUF`, 2B): Pointer to 1,024-byte `ACTIVE_LINE_BUF`.
 * `+0x06` (`LINE_LEN`, 2B): Pointer to 16-bit `ACTIVE_LINE_LEN`.
 * `+0x08` (`CUR_ROW`, 2B): Pointer to 0-based `CUR_DOC_ROW`.
