@@ -544,9 +544,50 @@ class CpnetGitService:
         if not tokens[0].startswith("-"):
             tokens[0] = tokens[0].lower()
         if ccp_upper:
-            # Normalize CP/M CCP uppercased flags (e.g. -M -> -m, --ONELINE)
+            nested_subcmds = {
+                "stash": {
+                    "list", "show", "drop", "pop", "apply", "branch",
+                    "push", "save", "clear", "create", "store",
+                },
+                "remote": {
+                    "add", "rename", "remove", "rm", "set-head",
+                    "set-branches", "get-url", "set-url", "show",
+                    "prune", "update",
+                },
+                "bisect": {
+                    "start", "bad", "new", "good", "old", "terms",
+                    "skip", "reset", "visualize", "view", "replay",
+                    "log", "run", "help",
+                },
+                "reflog": {"show", "list", "expire", "delete", "exists"},
+                "notes": {
+                    "list", "add", "copy", "append", "edit", "show",
+                    "merge", "remove", "prune", "get-ref",
+                },
+                "worktree": {
+                    "add", "list", "lock", "move", "prune", "remove",
+                    "repair", "unlock",
+                },
+                "submodule": {
+                    "add", "status", "init", "deinit", "update",
+                    "set-branch", "set-url", "summary", "foreach",
+                    "sync", "absorbgitdirs",
+                },
+            }
+            # Normalize CP/M CCP uppercased nested subcommands and flags
             norm_toks = [tokens[0]]
+            sub_set = nested_subcmds.get(tokens[0])
+            nested_done = False
             for tok in tokens[1:]:
+                if (
+                    sub_set is not None
+                    and not nested_done
+                    and not tok.startswith("-")
+                ):
+                    nested_done = True
+                    if tok.lower() in sub_set:
+                        norm_toks.append(tok.lower())
+                        continue
                 if tok.startswith("--"):
                     norm_toks.append(tok.lower())
                 elif (tok.startswith("-") and len(tok) >= 2
@@ -780,6 +821,9 @@ class CpnetGitService:
                 ):
                     out.append(tok.lower())
                     continue
+            if sub == "stash" and tok.lower().startswith("stash@{"):
+                out.append("stash@" + tok[6:])
+                continue
             if sub in ("push", "pull", "fetch", "remote", "ls-remote"):
                 if tok in remotes_exact:
                     out.append(tok)
@@ -787,6 +831,16 @@ class CpnetGitService:
                 rhit = remotes_map.get(tok.lower())
                 if rhit:
                     out.append(rhit)
+                    continue
+                if (
+                    sub == "remote"
+                    and len(out) >= 2
+                    and out[1] in ("add", "rename")
+                    and tok.isupper()
+                    and "://" not in tok
+                    and "/" not in tok
+                ):
+                    out.append(tok.lower())
                     continue
             if (
                 os.path.exists(os.path.join(cfg.sync_dir, tok))
