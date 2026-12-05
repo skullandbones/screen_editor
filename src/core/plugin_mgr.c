@@ -1745,9 +1745,7 @@ void show_plugin_palette_ctx(uint8_t ctx)
         }
         s_ppc_modal = (uint8_t)(s_ppc_act != 0 ||
             (reg_ent(s_ppc_slot)[20] & CAP_MODAL_UI));
-        if (s_ppc_modal) {
-            redraw_base_screen(ctx);
-        }
+        redraw_base_screen(ctx);
         plugin_exec_slot(s_ppc_slot, s_ppc_act);
         if (!s_ppc_modal) {
             break;
@@ -1830,9 +1828,7 @@ void show_plugin_palette_ctx(uint8_t ctx)
         }
         is_modal = (uint8_t)(act != 0 ||
             (g_plugin_registry[slot * 32 + 20] & CAP_MODAL_UI));
-        if (is_modal) {
-            redraw_base_screen(ctx);
-        }
+        redraw_base_screen(ctx);
         plugin_exec_slot(slot, act);
         if (!is_modal) {
             break;
@@ -1939,7 +1935,7 @@ int host_c_save_plugin_ui(void)
 
 int host_c_compare_plugin_ui(void)
 {
-    if (ui_browser_open_dialog(g_scratch_line_buf, 32) == 1) {
+    if (ui_browser_compare_dialog(g_scratch_line_buf, 32) == 1) {
         file_populate_fcb(g_scratch_line_buf, &g_cpm_work_fcb);
         return 0;
     }
