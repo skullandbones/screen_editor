@@ -182,10 +182,10 @@ def exec_git(
     tag: str,
     cmd: str,
     body: bytes = b"",
+    cflags: int = 0,
 ) -> tuple:
-    cflags = 0
     if body:
-        cflags = 0x01
+        cflags |= 0x01
         for i in range(0, len(body), 100):
             rst = 1 if i == 0 else 0
             rb = git_srv.handle_payload(
@@ -634,6 +634,87 @@ def run_tests() -> bool:
             return False
         print("[+] Step 8: Session resume, reboot detection, and logout OK.",
               flush=True)
+
+        # ---- Step 9: CP/M CCP Uppercase Branch / Tag / Remote Resolution ----
+        print("[*] Step 9: Testing CCP uppercase branch, range, and remote "
+              "resolution...", flush=True)
+        sess9 = authenticate(term, sid, "cpmuser", "secret42")
+        # Create bare remote 'origin' for push/pull resolution tests
+        bare_dir = os.path.join(tmp, "origin.git")
+        subprocess.run(
+            ["git", "init", "--bare", "-b", "main", bare_dir],
+            capture_output=True, check=True,
+        )
+        subprocess.run(
+            ["git", "remote", "add", "origin", bare_dir],
+            cwd=repo1, check=True,
+        )
+
+        # GIT CHECKOUT -B EXP -> creates lowercase 'exp'
+        st, rc, _, br, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "CHECKOUT -B EXP", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or br != "exp":
+            print(f"[-] Step 9: CHECKOUT -B EXP failed: rc={rc} br={br!r} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+
+        # GIT CHECKOUT MAIN -> resolves MAIN -> main
+        st, rc, _, br, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "CHECKOUT MAIN", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or br != "main":
+            print(f"[-] Step 9: CHECKOUT MAIN failed: rc={rc} br={br!r} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+
+        # GIT CHECKOUT -F EXP -> boolean -f does not swallow EXP
+        st, rc, _, br, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "CHECKOUT -F EXP", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or br != "exp":
+            print(f"[-] Step 9: CHECKOUT -F EXP failed: rc={rc} br={br!r} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+
+        # GIT DIFF MAIN..EXP -> resolves both sides of range
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "DIFF MAIN..EXP", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0:
+            print(f"[-] Step 9: DIFF MAIN..EXP failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+
+        # GIT PUSH -U ORIGIN MAIN -> resolves ORIGIN -> origin, MAIN -> main
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "PUSH -U ORIGIN MAIN", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0:
+            print(f"[-] Step 9: PUSH -U ORIGIN MAIN failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+
+        # GIT CHECKOUT MAIN && GIT BRANCH -D EXP
+        exec_git(git_srv, sid, sess9, "MYPROJ", "CHECKOUT MAIN", cflags=0x04)
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "BRANCH -D EXP", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0:
+            print(f"[-] Step 9: BRANCH -D EXP failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+
+        # CP/M uppercase file MAIN.ASM stays uppercase on GIT DIFF MAIN.ASM
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "DIFF MAIN.ASM", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0:
+            print(f"[-] Step 9: DIFF MAIN.ASM failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        print("[+] Step 9: CCP uppercase branch, range, remote, and file "
+              "resolution verified.", flush=True)
 
     elapsed = time.monotonic() - t0
     print(f"[+] All CP/NET-GIT Protocol tests PASSED in {elapsed:.2f}s!",
