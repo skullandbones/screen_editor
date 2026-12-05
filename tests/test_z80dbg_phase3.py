@@ -512,13 +512,25 @@ def run_test():
                           f"Buffer: {repr(plain_w[-600:])}", flush=True)
                     return False
 
+            # Run [G] in 120x40 mode to verify CONSOLE OUTPUT renders
+            # captured text (regression guard for Bug 2.1.60).
+            os.write(master, b"g")
+            out_wg = read_until(master, b"[EXITED]", timeout=25.0)
+            out_wg += drain_pty(master, idle_s=0.5, max_s=2.0)
+            plain_wg = strip_ansi(out_wg)
+            if (b"SECZ80_P3 OK" not in plain_wg
+                    or b"64 120 -7 0022" not in plain_wg):
+                print(f"[-] Step 7: 120x40 CONSOLE OUTPUT missing captured "
+                      f"text. Buffer: {repr(plain_wg[-600:])}", flush=True)
+                return False
+
             os.write(master, b"q")
             read_until(master, b"Editor keys", timeout=12.0)
             drain_pty(master, idle_s=0.3, max_s=1.0)
             os.write(master, b"\x11")
             read_until(master, b"C>", timeout=12.0)
-            print("[+] Step 7: 120x40 4-pane IDE layout verified cleanly.",
-                  flush=True)
+            print("[+] Step 7: 120x40 4-pane IDE layout and CONSOLE OUTPUT "
+                  "verified cleanly.", flush=True)
 
             elapsed = time.time() - t0
             print(f"[+] All Z80DBG.PRL Phase 3 tests PASSED in "
