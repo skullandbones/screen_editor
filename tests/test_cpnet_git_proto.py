@@ -297,6 +297,14 @@ def run_tests() -> bool:
                   flush=True)
             return False
         repo1 = os.path.join(git_root, "my_z80app")
+        br_res = subprocess.run(
+            ["git", "symbolic-ref", "--short", "HEAD"],
+            cwd=repo1, capture_output=True, text=True, check=True,
+        )
+        if br_res.stdout.strip() != "main":
+            print(f"[-] Step 2: Expected default branch 'main', got "
+                  f"{br_res.stdout.strip()!r}.", flush=True)
+            return False
         subprocess.run(
             ["git", "config", "user.email", "test@rc2014.local"],
             cwd=repo1, check=True,
