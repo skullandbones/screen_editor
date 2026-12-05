@@ -4504,7 +4504,7 @@ STR_MODE_ASC:	DB	"ASCII  ([H]=Hex [Space]=Next [Q]=Back)",0
 STR_MODE_HEX:	DB	"HEX    ([H]=ASC [Space]=Next [Q]=Back)",0
 STR_VIEW_FTR:	DB	" | FILEMGR VIEWER | [H]=Toggle Hex/ASCII "
 		DB	"[Up/Down/Space]=Scroll [Q/ESC]=Return | ",0
-STR_ABOUT_TITLE: DB	"FILEMGR.PRL v1.3.0 - Split-Pane File Manager",0
+STR_ABOUT_TITLE: DB	"FILEMGR.PRL v1.4.0 - Split-Pane File Manager",0
 STR_ABOUT_L1:	DB	"Tree/File Manager, Tagging & Hex Viewer.",0
 STR_ABOUT_L2:	DB	"Supports 80x24 & 120x40, Edit via API +119.",0
 STR_HELP_TITLE:	DB	"FILEMGR.PRL Keybindings (Dual-Pane)",0

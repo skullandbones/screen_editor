@@ -598,7 +598,7 @@ _g_far_save_fcb:
 
 _g_plugin_host_api:
     defb 'S', 'E'
-    defw 0130h
+    defw 0140h
     defw _g_active_line_buf
     defw _g_active_line_len
     defw _g_cur_doc_row

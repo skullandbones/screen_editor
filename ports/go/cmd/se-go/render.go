@@ -666,7 +666,7 @@ func showAboutScreen() {
 
 	aboutLines := []string{
 		"               SE - Screen Editor",
-		"         version 1.3.0 (2026-12-01) (Go)",
+		"         version 1.4.0 (2026-12-05) (Go)",
 		"                 by Dean Jenkins",
 		"",
 		"  Google Antigravity 2.26.0 & Gemini 3.8 FLASH",

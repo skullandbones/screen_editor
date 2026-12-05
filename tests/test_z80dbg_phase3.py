@@ -401,7 +401,10 @@ def run_test():
                       f"pane. Buffer: {repr(plain_m[-500:])}", flush=True)
                 return False
 
-            # [Tab] back to Console Output
+            # [Tab] x2 back to Console Output (Memory -> Trace -> Console)
+            os.write(master, b"\t")
+            read_until(master, b"PC TRACE RING", timeout=10.0)
+            drain_pty(master, idle_s=0.2, max_s=0.8)
             os.write(master, b"\t")
             out_t = read_until(master, b"CONSOLE OUTPUT", timeout=10.0)
             out_t += drain_pty(master, idle_s=0.35, max_s=1.2)

@@ -1,5 +1,5 @@
 package Se_Config is
-   SE_VERSION_STR : constant String := "v1.3.0";
+   SE_VERSION_STR : constant String := "v1.4.0";
 
    COLS_80       : constant := 80;
    ROWS_24       : constant := 24;

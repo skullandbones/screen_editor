@@ -21,7 +21,8 @@ Add Z80DBG.PRL as a DYNAMIC slot in PLUGIN.CFG:
 ---------------------------
   1) Open PROG.C in SE.COM -> Ctrl+P -> SECZ80 -> press [O] to open PROG.ASM.
   2) Ctrl+P -> Z80ASM -> press [S] in Build Report to write PROG.SYM.
-  3) Ctrl+P -> Z80DBG -> auto-loads PROG.COM + PROG.SYM (or PROG.MAP).
+  3) Ctrl+P -> Z80DBG -> auto-loads PROG.COM + PROG.SYM (or PROG.MAP),
+     or opens OPEN TARGET .COM modal if no matching .COM is found.
   4) Debug with [B]/[W]/[S]/[N]/[U]/[G]/[M]/[E]/[T]; press [O] to jump back
      to PROG.ASM/.C or [Q] to release banks and return to SE.COM.
 
@@ -37,7 +38,8 @@ Add Z80DBG.PRL as a DYNAMIC slot in PLUGIN.CFG:
   [E]      Edit Live Reg/Mem (HL=1234, B=15, 0200=FF, _g_sum=0064)
   [T]      64-Entry PC Trace Ring (disassembly + A/HL/SP history)
   [J]      Goto Disassembly address or symbol ([P] snaps back to PC)
-  [A]      CP/M Command-Line Args (0080H/005CH) or switch TARGET.COM
+  [L]      Load new target .COM ([D[U]:]FILE[.COM] [args])
+  [A]      CP/M Command-Line Args (0080H/005CH) or [D[U]:]TARGET.COM
   [O]      Jump-to-Source: release banks and open <STEM>.ASM/.C in SE.COM
   [R]      Reload/Reset target .COM (preserves breakpoints & watchpoints)
   [Tab]    Cycle lower pane on 80x24: Console -> Memory -> Trace Ring

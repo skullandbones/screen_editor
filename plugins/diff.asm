@@ -3784,7 +3784,7 @@ STR_ABOUT_TBL:
 STR_ABOUT_2:
 	DB	"|             ABOUT DIFF & MERGE PLUGIN          |", '$'
 STR_ABOUT_4:
-	DB	"| SE.COM Visual Diff & Interactive Merge v1.3.0  |", '$'
+	DB	"| SE.COM Visual Diff & Interactive Merge v1.4.0  |", '$'
 STR_ABOUT_5:
 	DB	"| Press [C] in diff mode to copy hunk to Doc A.  |", '$'
 

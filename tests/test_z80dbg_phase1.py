@@ -495,8 +495,8 @@ def run_test():
             print("[*] Step 4: Launching SE ZDBG1.ASM and invoking "
                   "Z80DBG.PRL...", flush=True)
             os.write(master, b"SE ZDBG1.ASM\r")
-            out = read_until(master, b"Editor keys", timeout=25.0)
-            out += drain_pty(master, idle_s=0.5, max_s=2.0)
+            out = read_until(master, b"| CP/M  |", timeout=25.0)
+            out += drain_pty(master, idle_s=0.5, max_s=2.5)
             if b"Editor keys" not in strip_ansi(out):
                 print(f"[-] Step 4: SE.COM failed to open ZDBG1.ASM. "
                       f"Buffer: {repr(out[-300:])}", flush=True)
@@ -586,8 +586,8 @@ def run_test():
             print("[*] Step 8: Verifying bank reuse and Z180 MLT emulation "
                   "via ZMLT1.COM...", flush=True)
             os.write(master, b"SE ZMLT1.ASM\r")
-            out = read_until(master, b"Editor keys", timeout=25.0)
-            out += drain_pty(master, idle_s=0.5, max_s=2.0)
+            out = read_until(master, b"| CP/M  |", timeout=25.0)
+            out += drain_pty(master, idle_s=0.5, max_s=2.5)
             if b"Editor keys" not in strip_ansi(out):
                 print(f"[-] Step 8: SE.COM failed to open ZMLT1.ASM. "
                       f"Buffer: {repr(out[-300:])}", flush=True)

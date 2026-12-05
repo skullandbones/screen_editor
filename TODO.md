@@ -1132,6 +1132,61 @@ have been resolved and archived.
       string pool emission and `HELLO.ASM` / `PFMT.ASM` assembly under
       `Z80ASM.PRL` via `tests/test_secz80_prl_hello.py` (commit `6d412b5`).
 
+  - [x] **Bug 2.1.56: `Z80DBG.PRL` `RUN_INPUT_MODAL` and `DO_GOTO_MODAL`
+    `B=0` Register Clobber Corrupts Modal Rendering & Drops Keys [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `Z80DBG.PRL`.
+    - *Reference*: `plugins/z80dbg.asm` (`RUN_INPUT_MODAL`, `RIM_DRAW_IN`,
+      `RIM_REDRAW_IN`, `DO_GOTO_MODAL`, `DGM_DRAW_IN`, `DGM_REDRAW_IN`).
+    - *Symptom*: Typing into `Z80DBG.PRL` Tier 2 input modals (`[A]`, `[B]`,
+      `[W]`, `[E]`, `[M]`, `[J]`, and `[L]`) emitted 254-character padded
+      lines and bottom borders (`+===...===+`) on every keystroke, wrapping
+      across the terminal, destroying the modal layout, and causing serial RX
+      overruns that dropped typed characters.
+    - *Root Cause*: The `DJNZ RIM_PD` and `DJNZ DGM_PD` loops that space-pad
+      the bracketed input field exited with register `B = 0`, and the
+      subsequent `UI_ROW_TEXT` / `UI_BORDER` calls relied on `B` still holding
+      the modal width (`52` or `48`). Inside `UI_ROW_TEXT` and `UI_BORDER`,
+      `B - 2` underflowed to `254` (`0xFE`). In addition, every keystroke
+      redrew all 9 modal rows instead of updating only the input line.
+    - *Resolution*: Restored `LD B,52` in `RIM_DRAW_IN` and `LD B,48` in
+      `DGM_DRAW_IN`, added `JR C` underflow guards, and split initial frame
+      rendering from single-row input redraw (`RIM_REDRAW_IN` /
+      `DGM_REDRAW_IN`) on character and backspace input. Verified clean
+      52-column framing with no border overflow on the RomWBW Z80 emulator
+      via `tests/test_z80dbg_target_modal.py` and `tests/test_z80dbg_phase*.py`.
+
+  - [x] **Bug 2.1.57: `Z80DBG.PRL` Unable to Specify Target `.COM` File via
+    Modal on Startup or with `[D[U]:]` Prefixes [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `Z80DBG.PRL`.
+    - *Reference*: `plugins/z80dbg.asm` (`DO_Z80DBG_EXEC`, `DO_STARTUP_LOAD`,
+      `DO_LOAD_MODAL`, `DO_ARGS_MODAL`, `PARSE_TARGET_SPEC`,
+      `LOAD_AND_RESET_VM`, `SET_TGT_USER`, `RESTORE_SAV_USER`,
+      `SAVE_TGT_STATE`, `RESTORE_TGT_STATE`).
+    - *Symptom*: Launching `Z80DBG.PRL` from `(Untitled)` or any file without
+      a matching `<STEM>.COM` displayed `Cannot open target .COM file` and
+      exited immediately back to `SE.COM` with no prompt to choose a `.COM`
+      target. Inside the debugger, `[A]` rejected drive/user prefixes (such
+      as `C:PROG.COM` or `C0:PROG.COM`), treated bare stems (`PROG`) as
+      command-line args rather than a `.COM` filename, and corrupted the
+      active session when a mistyped target failed to open.
+    - *Root Cause*: `DO_Z80DBG_EXEC` jumped directly to `ZD_EXIT_CLEAN` on
+      initial load failure; `SET_TARGET_FROM_STR` hardcoded `TGT_FCB[0] = 0`
+      and copied drive/user prefixes into the 8-byte filename field; no
+      dedicated Load `.COM` modal existed; and `DO_ARGS_MODAL` /
+      `LOAD_AND_RESET_VM` overwrote `TGT_FCB`, `TGT_NAME_STR`, breakpoints,
+      and virtual Page Zero before calling `BDOS 15` (Open).
+    - *Resolution*: Added `DO_STARTUP_LOAD` to open a centered Tier 2
+      `OPEN TARGET .COM` modal on initial auto-load miss (with retry on error
+      and clean `ESC` exit releasing borrowed banks), added dedicated `[L]`
+      Load `.COM` keybinding (`[L]d` / `[L]oad` in footers) and shared
+      `PARSE_TARGET_SPEC` supporting `[D[U]:]FILE[.COM] [args]` with `BDOS 32`
+      user-area save/restore across `.COM`, `.SYM`/`.MAP`, and `[O]`, and
+      moved `BDOS 15` Open ahead of VM reset with atomic `SAVE_TGT_STATE` /
+      `RESTORE_TGT_STATE` rollback on failure. Verified end-to-end on RomWBW
+      via `tests/test_z80dbg_target_modal.py` and `tests/test_z80dbg_phase1..4`.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
