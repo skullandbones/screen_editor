@@ -337,13 +337,19 @@ The first GIT.COM invocation probes the host and prompts for credentials:
 
 6.3 CP/M CCP Uppercase Normalization Note
 CP/M 2.2 CCP converts the entire command tail at 0080H to uppercase before
-running GIT.COM. GIT.COM sets FLAG_CCP_UPPER (0x04) so the host automatically
-lowercases the Git subcommand and option flags (e.g. "GIT LOG -N 5 --ONELINE"
-executes as "git log -n 5 --oneline").
+running GIT.COM. GIT.COM sets FLAG_CCP_UPPER (0x04) so the host automatically:
+  - Lowercases the Git subcommand and option flags (e.g. "GIT LOG -N 5
+    --ONELINE" executes as "git log -n 5 --oneline").
+  - Resolves uppercased branch, tag, and remote names case-insensitively
+    against the repository (e.g. "GIT CHECKOUT MAIN" -> "git checkout main",
+    "GIT PUSH ORIGIN MAIN" -> "git push origin main", "GIT DIFF MAIN..DEV" ->
+    "git diff main..dev"), while preserving uppercase CP/M 8.3 filenames.
+  - Lowercases newly created branch names on "GIT CHECKOUT -B <NAME>",
+    "GIT SWITCH -C <NAME>", and "GIT BRANCH <NAME>".
 
-For mixed-case commit messages, mixed-case branch names, or uppercase short
-flags (such as -S or -M), use GIT.PRL inside SE.COM, which reads raw console
-input and preserves exact case.
+For mixed-case commit messages (or use GIT COMMIT -F <FILE>), mixed-case new
+branch names, or uppercase short flags (such as -S or -M), use GIT.PRL inside
+SE.COM, which reads raw console input and preserves exact case.
 
 
 7. WORKED EXAMPLES
