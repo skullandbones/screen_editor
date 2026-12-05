@@ -245,9 +245,9 @@ required; case is preserved verbatim):
     log -n 10 --oneline
     branch
     checkout -b feature1
-    checkout master
+    checkout main
     tag -a v1.0 -m "Release 1.0"
-    push origin master
+    push origin main
     pull --ff-only
 
   Blocked unsafe flags:
@@ -367,8 +367,8 @@ Example B: Branching and Rolling Back a File
        add HELLO.ASM
        commit -m "Experimental loop"
   3. To revert Drive J: back to the main branch, type:
-       checkout master   (Enter)
-     -> Host reports tree mutation; GIT.PRL downloads master's HELLO.ASM via
+       checkout main   (Enter)
+     -> Host reports tree mutation; GIT.PRL downloads main's HELLO.ASM via
         GIT.$$$ with IEEE CRC32 verification and atomically replaces it.
 
 Example C: Two Repositories on One CP/M Drive
