@@ -602,7 +602,7 @@ def main():
     subprocess.run([sys.executable, mkprl_bin, "-n", "Z80DBG",
                     "-o", os.path.join(plugin_dir, "Z80DBG.PRL"),
                     "--size", "32k", "--far", "--modal",
-                    "--has-about", "--has-config", "--bss", "6400",
+                    "--has-about", "--has-config", "--bss", "10752",
                     os.path.join(plugin_dir, "z80dbg_100.bin"),
                     os.path.join(plugin_dir, "z80dbg_200.bin")], check=True)
 

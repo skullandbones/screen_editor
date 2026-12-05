@@ -58,6 +58,8 @@ FLAG_MORE_DATA = 0x01
 FLAG_HAS_COLLISIONS = 0x02
 FLAG_EXEC_MUTATED = 0x02
 FLAG_EXEC_COLLISIONS = 0x04
+FLAG_HASH_ALLOW_TOOLS = 0x04
+FLAG_EXEC_ALLOW_TOOLS = 0x08
 
 MAX_CHUNK_BYTES = 108
 MAX_OUT_BYTES = 32768
@@ -68,16 +70,32 @@ CPM_UPPER_83_RE = re.compile(r"^[A-Z0-9_$-]{1,8}(\.[A-Z0-9_$-]{1,3})?$")
 TAG_RE = re.compile(r"^[A-Z0-9_-]{1,12}$")
 REPO_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,48}$")
 
-# Protected CP/M workspace files excluded from sync and deletion.
-PROTECTED_CPM_FILES: Set[str] = {
+# Dedicated repository tag permitted to version and sync CP/M system tools.
+CPMTOOLS_TAG = "CPMTOOLS"
+
+# Always-protected CP/NET-GIT control & scratch files (never synced/added).
+ALWAYS_PROTECTED_FILES: Set[str] = {
     "CONFIG.GIT",
     "FILES.GIT",
     "GITMSG.TMP",
     "GIT.$$$",
+}
+
+# Protected CP/M workspace tool files (syncable only via --TOOLS on CPMTOOLS).
+PROTECTED_TOOL_FILES: Set[str] = {
     "SE.COM",
     "PLUGIN.CFG",
     "GIT.COM",
 }
+
+# Default-protected CP/M workspace files excluded from normal repo sync.
+PROTECTED_CPM_FILES: Set[str] = ALWAYS_PROTECTED_FILES | PROTECTED_TOOL_FILES
+
+# Binary CP/M extensions (never CRLF-converted or 0x1A-truncated).
+BINARY_EXTS = (
+    ".COM", ".PRL", ".OVL", ".OBJ", ".LIB",
+    ".BIN", ".REL", ".SYS", ".SPR", ".NEX", ".DAT",
+)
 
 # Dangerous git -c keys blocked for security containment.
 BLOCKED_GIT_CONFIG_PREFIXES = (
@@ -106,14 +124,30 @@ BLOCKED_GIT_FLAGS = {
 }
 
 
-def is_eligible_cpm_83(filename: str) -> bool:
-    """Returns True iff filename is strict uppercase CP/M 8.3 and not hidden."""
+def is_always_protected(filename: str) -> bool:
+    """Returns True for CP/NET-GIT control/scratch files never synced."""
+    return filename.upper() in ALWAYS_PROTECTED_FILES
+
+
+def is_protected_tool_file(filename: str) -> bool:
+    """Returns True for CP/M system/tool binaries gated by --TOOLS."""
+    up = filename.upper()
+    if up in PROTECTED_TOOL_FILES:
+        return True
+    return up.endswith(".PRL") or up.endswith(".OVL")
+
+
+def is_eligible_cpm_83(filename: str, allow_tools: bool = False) -> bool:
+    """Returns True iff filename is strict uppercase CP/M 8.3 and allowed."""
     if not filename or "/" in filename or "\\" in filename:
         return False
-    if filename in PROTECTED_CPM_FILES:
+    if filename in ALWAYS_PROTECTED_FILES:
         return False
-    if filename.endswith(".PRL") or filename.endswith(".OVL"):
-        return False
+    if not allow_tools:
+        if filename in PROTECTED_TOOL_FILES:
+            return False
+        if filename.endswith(".PRL") or filename.endswith(".OVL"):
+            return False
     return bool(CPM_UPPER_83_RE.match(filename))
 
 
@@ -144,9 +178,18 @@ def is_binary_bytes(data: bytes) -> bool:
     return b"\x00" in data[:4096]
 
 
-def host_to_cpm_bytes(raw: bytes, eol: str = "CRLF") -> bytes:
+def is_binary_file(data: bytes, filename: str = "") -> bool:
+    """Returns True if filename has a binary extension or contains NULs."""
+    if filename and filename.upper().endswith(BINARY_EXTS):
+        return True
+    return is_binary_bytes(data)
+
+
+def host_to_cpm_bytes(
+    raw: bytes, eol: str = "CRLF", filename: str = ""
+) -> bytes:
     """Normalizes Linux file bytes for CP/M transfer & CRC comparison."""
-    if is_binary_bytes(raw):
+    if is_binary_file(raw, filename):
         return raw
     if eol.upper() == "CRLF":
         # Normalize any CRLF -> LF first, then LF -> CRLF
@@ -154,9 +197,27 @@ def host_to_cpm_bytes(raw: bytes, eol: str = "CRLF") -> bytes:
     return raw
 
 
-def cpm_to_host_bytes(raw: bytes) -> bytes:
+def _cpm_record_matches(
+    local_pair: Tuple[int, int],
+    host_pair: Tuple[int, int],
+    host_raw: Optional[bytes],
+    filename: str,
+) -> bool:
+    """True if local (size, crc) matches host or 128B zero-padded binary."""
+    if local_pair == host_pair:
+        return True
+    if host_raw is not None and is_binary_file(host_raw, filename):
+        rem = len(host_raw) % 128
+        if rem:
+            padded = host_raw + (b"\x00" * (128 - rem))
+            if local_pair == (len(padded), crc32_u32(padded)):
+                return True
+    return False
+
+
+def cpm_to_host_bytes(raw: bytes, filename: str = "") -> bytes:
     """Normalizes CP/M file bytes for Linux working tree storage."""
-    if is_binary_bytes(raw):
+    if is_binary_file(raw, filename):
         return raw
     # Strip CP/M trailing 0x1A EOF padding and convert CRLF -> LF
     cleaned = raw.rstrip(b"\x1a")
@@ -190,6 +251,7 @@ class _ClientGitState:
     """Per-SID transient upload/download/plan/output state."""
 
     active_tag: str = ""
+    allow_tools: bool = False
     local_hashes: Dict[str, Tuple[int, int]] = field(default_factory=dict)
     plan_upload: List[str] = field(default_factory=list)
     plan_download: List[str] = field(default_factory=list)
@@ -332,7 +394,9 @@ class CpnetGitService:
                 repos[cfg.tag] = cfg
         return repos
 
-    def _git_ls_eligible(self, cfg: RepoConfig) -> Tuple[List[str], int]:
+    def _git_ls_eligible(
+        self, cfg: RepoConfig, allow_tools: bool = False
+    ) -> Tuple[List[str], int]:
         """Returns (sorted eligible 8.3 filenames, skipped host-only count)."""
         try:
             res = subprocess.run(
@@ -358,17 +422,17 @@ class CpnetGitService:
                 if not rel.startswith(prefix):
                     continue
                 rel = rel[len(prefix):]
-            if is_eligible_cpm_83(rel):
+            if is_eligible_cpm_83(rel, allow_tools=allow_tools):
                 eligible.add(rel)
             else:
                 skipped += 1
         return sorted(eligible), skipped
 
     def _disk_eligible_map(
-        self, cfg: RepoConfig
+        self, cfg: RepoConfig, allow_tools: bool = False
     ) -> Tuple[Dict[str, Tuple[int, int]], int]:
         """Maps eligible working-tree 8.3 files -> (cpm_size, cpm_crc32)."""
-        tracked, skipped = self._git_ls_eligible(cfg)
+        tracked, skipped = self._git_ls_eligible(cfg, allow_tools=allow_tools)
         out: Dict[str, Tuple[int, int]] = {}
         sdir = cfg.sync_dir
         for name in tracked:
@@ -376,7 +440,9 @@ class CpnetGitService:
             if os.path.isfile(fpath):
                 try:
                     with open(fpath, "rb") as fp:
-                        cpm_data = host_to_cpm_bytes(fp.read(), cfg.eol)
+                        cpm_data = host_to_cpm_bytes(
+                            fp.read(), cfg.eol, filename=name
+                        )
                     out[name] = (len(cpm_data), crc32_u32(cpm_data))
                 except OSError:
                     pass
@@ -388,7 +454,9 @@ class CpnetGitService:
         """Returns filename -> [tags...] for any cross-repo 8.3 collision."""
         owners: Dict[str, List[str]] = {}
         for tag, cfg in sorted(repos.items()):
-            files, _ = self._git_ls_eligible(cfg)
+            files, _ = self._git_ls_eligible(
+                cfg, allow_tools=(cfg.tag == CPMTOOLS_TAG)
+            )
             for name in files:
                 owners.setdefault(name, []).append(tag)
         return {k: v for k, v in owners.items() if len(v) > 1}
@@ -426,7 +494,9 @@ class CpnetGitService:
         ]
         for tag in sorted(repos.keys()):
             cfg = repos[tag]
-            files, _ = self._git_ls_eligible(cfg)
+            files, _ = self._git_ls_eligible(
+                cfg, allow_tools=(cfg.tag == CPMTOOLS_TAG)
+            )
             lines.append(f"[{cfg.tag}]")
             for fname in files:
                 lines.append(fname)
@@ -530,6 +600,187 @@ class CpnetGitService:
         except (OSError, subprocess.TimeoutExpired):
             pass
         return "(unborn)"
+
+    def _resolve_ccp_refs(
+        self, cfg: RepoConfig, argv: List[str]
+    ) -> List[str]:
+        """Resolves CP/M CCP uppercased branches, tags, and remotes."""
+        if len(argv) < 2:
+            return argv
+        sub = argv[0]
+        if sub in ("add", "rm", "mv", "status"):
+            return argv
+
+        refs_exact: Set[str] = set()
+        refs_map: Dict[str, str] = {}
+        remotes_exact: Set[str] = set()
+        remotes_map: Dict[str, str] = {}
+
+        try:
+            r1 = subprocess.run(
+                [
+                    "git", "for-each-ref",
+                    "--format=%(refname:short)",
+                    "refs/heads", "refs/tags", "refs/remotes",
+                ],
+                cwd=cfg.repo_dir,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+                check=False,
+            )
+            if r1.returncode == 0:
+                for line in r1.stdout.splitlines():
+                    ref = line.strip()
+                    if ref:
+                        refs_exact.add(ref)
+                        refs_map.setdefault(ref.lower(), ref)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+        try:
+            r2 = subprocess.run(
+                ["git", "symbolic-ref", "--short", "HEAD"],
+                cwd=cfg.repo_dir,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+                check=False,
+            )
+            if r2.returncode == 0:
+                hb = r2.stdout.strip()
+                if hb:
+                    refs_exact.add(hb)
+                    refs_map.setdefault(hb.lower(), hb)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+        if sub in ("push", "pull", "fetch", "remote", "ls-remote"):
+            try:
+                r3 = subprocess.run(
+                    ["git", "remote"],
+                    cwd=cfg.repo_dir,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=5.0,
+                    check=False,
+                )
+                if r3.returncode == 0:
+                    for line in r3.stdout.splitlines():
+                        rem = line.strip()
+                        if rem:
+                            remotes_exact.add(rem)
+                            remotes_map.setdefault(rem.lower(), rem)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
+        special = {
+            "HEAD", "FETCH_HEAD", "ORIG_HEAD",
+            "MERGE_HEAD", "CHERRY_PICK_HEAD",
+        }
+        ref_sfx_re = re.compile(r"^([^~^]+)([~^].*)?$")
+
+        def resolve_one(tok: str) -> str:
+            m = ref_sfx_re.match(tok)
+            if not m:
+                return tok
+            base, sfx = m.group(1), m.group(2) or ""
+            if base in special or base in refs_exact:
+                return tok
+            hit = refs_map.get(base.lower())
+            return (hit + sfx) if hit else tok
+
+        def resolve_expr(tok: str) -> str:
+            if "://" in tok or "@" in tok:
+                return tok
+            for sep in ("...", ".."):
+                if sep in tok:
+                    parts = tok.split(sep)
+                    return sep.join(
+                        resolve_one(p) if p else "" for p in parts
+                    )
+            if ":" in tok and sub in ("push", "fetch", "pull"):
+                parts = tok.split(":", 1)
+                lhs, rhs = parts[0], parts[1]
+                pfx = "+" if lhs.startswith("+") else ""
+                lhs_body = lhs[1:] if pfx else lhs
+                l_res = resolve_one(lhs_body) if lhs_body else ""
+                r_res = resolve_one(rhs) if rhs else ""
+                return f"{pfx}{l_res}:{r_res}"
+            return resolve_one(tok)
+
+        val_flags = {
+            "-m", "-n", "--message", "--file", "--max-count", "--author",
+            "--grep", "--format", "--pretty", "--since", "--until",
+        }
+        out = [sub]
+        after_dd = False
+        skip_next = False
+        new_branch_next = False
+        branch_del_or_mv = any(
+            t in ("-d", "-D", "-m", "-M", "--delete", "--move")
+            for t in argv[1:]
+        )
+        branch_pos_seen = 0
+
+        for tok in argv[1:]:
+            if after_dd:
+                out.append(tok)
+                continue
+            if tok == "--":
+                after_dd = True
+                out.append(tok)
+                continue
+            if skip_next:
+                skip_next = False
+                out.append(tok)
+                continue
+            if tok.startswith("-"):
+                out.append(tok)
+                low = tok.lower()
+                if (sub == "checkout" and low in ("-b", "--orphan")) or (
+                    sub == "switch" and low in ("-c", "--orphan")
+                ):
+                    new_branch_next = True
+                elif low in val_flags:
+                    skip_next = True
+                continue
+            if new_branch_next:
+                new_branch_next = False
+                if tok.isupper() and tok not in refs_exact:
+                    out.append(tok.lower())
+                else:
+                    out.append(tok)
+                continue
+            if sub == "branch" and not branch_del_or_mv:
+                branch_pos_seen += 1
+                if (
+                    branch_pos_seen == 1
+                    and tok.isupper()
+                    and tok not in refs_exact
+                    and tok.lower() not in refs_map
+                ):
+                    out.append(tok.lower())
+                    continue
+            if sub in ("push", "pull", "fetch", "remote", "ls-remote"):
+                if tok in remotes_exact:
+                    out.append(tok)
+                    continue
+                rhit = remotes_map.get(tok.lower())
+                if rhit:
+                    out.append(rhit)
+                    continue
+            if (
+                os.path.exists(os.path.join(cfg.sync_dir, tok))
+                or os.path.exists(os.path.join(cfg.repo_dir, tok))
+            ):
+                out.append(tok)
+                continue
+            out.append(resolve_expr(tok))
+        return out
 
     # -----------------------------------------------------------------
     # Main FMT=0x80 Dispatcher (FNC 0x20..0x27)
@@ -649,17 +900,23 @@ class CpnetGitService:
             count = data[3 + tlen]
             pos = 4 + tlen
 
+            req_tools = bool(seq_flag & FLAG_HASH_ALLOW_TOOLS)
+            if req_tools and tag != CPMTOOLS_TAG:
+                return bytes([GIT_ERR_BAD_CMD])
+
             if seq_flag & 0x01:
                 st.local_hashes.clear()
                 st.active_tag = tag
+                st.allow_tools = req_tools
 
+            allow_tools = st.allow_tools and (tag == CPMTOOLS_TAG)
             for _ in range(count):
                 if pos + 19 > len(data):
                     return bytes([GIT_ERR_BAD_CMD])
                 fname = fcb11_to_name(data[pos:pos + 11])
                 sz, crc = struct.unpack_from("<II", data, pos + 11)
                 pos += 19
-                if is_eligible_cpm_83(fname):
+                if is_eligible_cpm_83(fname, allow_tools=allow_tools):
                     st.local_hashes[fname] = (sz, crc)
 
             if not (seq_flag & 0x02):
@@ -674,31 +931,49 @@ class CpnetGitService:
                 fn for fn, tlist in collisions.items() if tag in tlist
             }
 
-            host_map, skipped = self._disk_eligible_map(cfg)
+            host_map, skipped = self._disk_eligible_map(
+                cfg, allow_tools=allow_tools
+            )
             st.skipped_host = skipped
             st.plan_upload = []
             st.plan_download = []
             st.plan_delete = []
 
+            # Cache raw host bytes for 128B binary record match comparison
+            host_raw: Dict[str, bytes] = {}
+            for fname in host_map:
+                fpath = os.path.join(cfg.sync_dir, fname)
+                if os.path.isfile(fpath):
+                    try:
+                        with open(fpath, "rb") as fp:
+                            host_raw[fname] = fp.read()
+                    except OSError:
+                        pass
+
             # Upload local files differing from host (or new locally)
             for fname, (lsz, lcrc) in sorted(st.local_hashes.items()):
                 if fname in colliding:
                     continue
-                if fname not in host_map or host_map[fname] != (lsz, lcrc):
+                if fname not in host_map or not _cpm_record_matches(
+                    (lsz, lcrc), host_map[fname], host_raw.get(fname), fname
+                ):
                     st.plan_upload.append(fname)
 
             # Download host tracked files missing/different locally
             for fname, (hsz, hcrc) in sorted(host_map.items()):
                 if fname in colliding:
                     continue
-                if fname not in st.local_hashes or st.local_hashes[fname] != (
-                    hsz, hcrc
+                if fname not in st.local_hashes or not _cpm_record_matches(
+                    st.local_hashes[fname],
+                    (hsz, hcrc),
+                    host_raw.get(fname),
+                    fname,
                 ):
                     st.plan_download.append(fname)
 
             # Delete files present locally (in active tag) but absent on host
             for fname in sorted(st.local_hashes.keys()):
-                if fname in colliding:
+                if fname in colliding or fname == "GIT.COM":
                     continue
                 if fname not in host_map:
                     st.plan_delete.append(fname)
@@ -748,7 +1023,8 @@ class CpnetGitService:
             repos = self.discover_repos()
             if tag not in repos:
                 return bytes([GIT_ERR_BAD_REPO])
-            if not is_eligible_cpm_83(fname):
+            allow_tools = st.allow_tools and (tag == CPMTOOLS_TAG)
+            if not is_eligible_cpm_83(fname, allow_tools=allow_tools):
                 return bytes([GIT_ERR_NOT_FOUND])
             collisions = self.detect_collisions(repos)
             if fname in collisions and tag in collisions[fname]:
@@ -772,11 +1048,16 @@ class CpnetGitService:
                 return bytes([GIT_ERR_CRC])
             repos = self.discover_repos()
             cfg = repos.get(st.put_tag)
-            if cfg is None or not is_eligible_cpm_83(st.put_name):
+            allow_tools = st.allow_tools and (st.put_tag == CPMTOOLS_TAG)
+            if cfg is None or not is_eligible_cpm_83(
+                st.put_name, allow_tools=allow_tools
+            ):
                 return bytes([GIT_ERR_BAD_REPO])
             os.makedirs(cfg.sync_dir, exist_ok=True)
             dst = os.path.join(cfg.sync_dir, st.put_name)
-            host_bytes = cpm_to_host_bytes(bytes(st.put_buf))
+            host_bytes = cpm_to_host_bytes(
+                bytes(st.put_buf), filename=st.put_name
+            )
             tmp_dst = dst + ".cpnet_tmp"
             try:
                 with open(tmp_dst, "wb") as fp:
@@ -807,7 +1088,8 @@ class CpnetGitService:
             cfg = repos.get(tag)
             if cfg is None:
                 return bytes([GIT_ERR_BAD_REPO])
-            if not is_eligible_cpm_83(fname):
+            allow_tools = st.allow_tools and (tag == CPMTOOLS_TAG)
+            if not is_eligible_cpm_83(fname, allow_tools=allow_tools):
                 return bytes([GIT_ERR_NOT_FOUND])
             collisions = self.detect_collisions(repos)
             if fname in collisions and tag in collisions[fname]:
@@ -817,7 +1099,9 @@ class CpnetGitService:
                 return bytes([GIT_ERR_NOT_FOUND])
             try:
                 with open(fpath, "rb") as fp:
-                    st.get_buf = host_to_cpm_bytes(fp.read(), cfg.eol)
+                    st.get_buf = host_to_cpm_bytes(
+                        fp.read(), cfg.eol, filename=fname
+                    )
             except OSError:
                 return bytes([GIT_ERR_GENERAL])
             return bytes([GIT_OK]) + struct.pack(
@@ -870,13 +1154,51 @@ class CpnetGitService:
             cfg = repos.get(tag)
             if cfg is None:
                 return bytes([GIT_ERR_BAD_REPO])
-            argv = self._validate_git_args(
-                cmd_str, ccp_upper=bool(cflags & 0x04)
-            )
+            ccp_upper = bool(cflags & 0x04)
+            argv = self._validate_git_args(cmd_str, ccp_upper=ccp_upper)
             if argv is None:
                 return bytes([GIT_ERR_BAD_CMD])
+            if ccp_upper:
+                argv = self._resolve_ccp_refs(cfg, argv)
 
-            pre_map, _ = self._disk_eligible_map(cfg)
+            req_tools = bool(cflags & FLAG_EXEC_ALLOW_TOOLS)
+            branch = self._current_branch(cfg).encode("ascii", errors="ignore")
+            if req_tools and tag != CPMTOOLS_TAG:
+                st.out_buf = (
+                    b"Error: --TOOLS requires active repo CPMTOOLS "
+                    b"(run GIT USE CPMTOOLS).\r\n"
+                )
+                return bytes([
+                    GIT_OK, 1, FLAG_MORE_DATA, len(branch)
+                ]) + branch
+
+            allow_tools = req_tools and (tag == CPMTOOLS_TAG)
+
+            # Fail fast with clear Option A diagnostics for protected files
+            if argv[0] == "add":
+                for tok in argv[1:]:
+                    if tok.startswith("-") or tok in (".", "*"):
+                        continue
+                    bn = os.path.basename(tok).upper()
+                    if is_always_protected(bn):
+                        st.out_buf = (
+                            f"Error: '{bn}' is a protected CP/NET-GIT "
+                            f"control file and cannot be added.\r\n"
+                        ).encode("ascii")
+                        return bytes([
+                            GIT_OK, 1, FLAG_MORE_DATA, len(branch)
+                        ]) + branch
+                    if is_protected_tool_file(bn) and not allow_tools:
+                        st.out_buf = (
+                            f"Error: '{bn}' is a protected CP/M tool file "
+                            f"(use GIT --TOOLS with active repo "
+                            f"CPMTOOLS).\r\n"
+                        ).encode("ascii")
+                        return bytes([
+                            GIT_OK, 1, FLAG_MORE_DATA, len(branch)
+                        ]) + branch
+
+            pre_map, _ = self._disk_eligible_map(cfg, allow_tools=allow_tools)
             msg_tmp_path: Optional[str] = None
             try:
                 if (cflags & 0x01) and st.body_buf:
@@ -933,11 +1255,18 @@ class CpnetGitService:
                 if (cflags & 0x02) or (exit_rc == 0 and (cflags & 0x01)):
                     st.body_buf.clear()
 
-            post_map, _ = self._disk_eligible_map(cfg)
+            post_map, _ = self._disk_eligible_map(
+                cfg, allow_tools=allow_tools
+            )
             out_flags = 0
             if len(st.out_buf) > 0:
                 out_flags |= FLAG_MORE_DATA
-            if post_map != pre_map:
+            if post_map != pre_map or (
+                exit_rc == 0
+                and argv[0] in ("checkout", "switch", "restore", "reset",
+                                "pull")
+                and post_map != st.local_hashes
+            ):
                 out_flags |= FLAG_EXEC_MUTATED
             collisions = self.detect_collisions(self.discover_repos())
             if collisions:
@@ -981,7 +1310,7 @@ class CpnetGitService:
         try:
             os.makedirs(target, exist_ok=True)
             res = subprocess.run(
-                ["git", "init"],
+                ["git", "init", "-b", "main"],
                 cwd=target,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,

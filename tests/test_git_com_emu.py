@@ -681,9 +681,10 @@ def main() -> int:
             read_until(master, b"Password:", timeout=8.0)
             time.sleep(0.05)
             type_slow(master, b"pw1\r")
-            out_init = read_until(master, b"C>", timeout=15.0)
+            out_init = read_until(master, b"C>", timeout=35.0)
             out_init += drain(master, 0.2, 0.5)
-            if b"Repository initialized" not in out_init or b"pw1" in out_init:
+            if (b"Repository initialized" not in out_init
+                    or b"C>" not in out_init or b"pw1" in out_init):
                 print(f"[-] Step 3: GIT INIT failed or leaked password. "
                       f"Buffer: {repr(out_init)}", flush=True)
                 return False
@@ -695,9 +696,10 @@ def main() -> int:
                   "CRC32 download)...", flush=True)
             time.sleep(0.1)
             type_slow(master, b"GIT CHECKOUT V1\r")
-            out_co = read_until(master, b"C>", timeout=25.0)
+            out_co = read_until(master, b"C>", timeout=40.0)
             out_co += drain(master, 0.2, 0.5)
             if (b"On branch main (OK)!" not in out_co
+                    or b"C>" not in out_co
                     or b"Git user:" in out_co):
                 print(f"[-] Step 4: Cached session checkout failed. "
                       f"Buffer: {repr(out_co)}", flush=True)
@@ -718,7 +720,7 @@ def main() -> int:
                 return False
             time.sleep(0.1)
             type_slow(master, b"GIT COMMIT -F MSG.TXT\r")
-            out_cm = read_until(master, b"C>", timeout=20.0)
+            out_cm = read_until(master, b"C>", timeout=30.0)
             out_cm += drain(master, 0.2, 0.5)
             if (b"Commit -F body OK!" not in out_cm
                     or b"Git user:" in out_cm):

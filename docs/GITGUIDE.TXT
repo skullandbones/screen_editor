@@ -245,9 +245,9 @@ required; case is preserved verbatim):
     log -n 10 --oneline
     branch
     checkout -b feature1
-    checkout master
+    checkout main
     tag -a v1.0 -m "Release 1.0"
-    push origin master
+    push origin main
     pull --ff-only
 
   Blocked unsafe flags:
@@ -337,13 +337,19 @@ The first GIT.COM invocation probes the host and prompts for credentials:
 
 6.3 CP/M CCP Uppercase Normalization Note
 CP/M 2.2 CCP converts the entire command tail at 0080H to uppercase before
-running GIT.COM. GIT.COM sets FLAG_CCP_UPPER (0x04) so the host automatically
-lowercases the Git subcommand and option flags (e.g. "GIT LOG -N 5 --ONELINE"
-executes as "git log -n 5 --oneline").
+running GIT.COM. GIT.COM sets FLAG_CCP_UPPER (0x04) so the host automatically:
+  - Lowercases the Git subcommand and option flags (e.g. "GIT LOG -N 5
+    --ONELINE" executes as "git log -n 5 --oneline").
+  - Resolves uppercased branch, tag, and remote names case-insensitively
+    against the repository (e.g. "GIT CHECKOUT MAIN" -> "git checkout main",
+    "GIT PUSH ORIGIN MAIN" -> "git push origin main", "GIT DIFF MAIN..DEV" ->
+    "git diff main..dev"), while preserving uppercase CP/M 8.3 filenames.
+  - Lowercases newly created branch names on "GIT CHECKOUT -B <NAME>",
+    "GIT SWITCH -C <NAME>", and "GIT BRANCH <NAME>".
 
-For mixed-case commit messages, mixed-case branch names, or uppercase short
-flags (such as -S or -M), use GIT.PRL inside SE.COM, which reads raw console
-input and preserves exact case.
+For mixed-case commit messages (or use GIT COMMIT -F <FILE>), mixed-case new
+branch names, or uppercase short flags (such as -S or -M), use GIT.PRL inside
+SE.COM, which reads raw console input and preserves exact case.
 
 
 7. WORKED EXAMPLES
@@ -367,8 +373,8 @@ Example B: Branching and Rolling Back a File
        add HELLO.ASM
        commit -m "Experimental loop"
   3. To revert Drive J: back to the main branch, type:
-       checkout master   (Enter)
-     -> Host reports tree mutation; GIT.PRL downloads master's HELLO.ASM via
+       checkout main   (Enter)
+     -> Host reports tree mutation; GIT.PRL downloads main's HELLO.ASM via
         GIT.$$$ with IEEE CRC32 verification and atomically replaces it.
 
 Example C: Two Repositories on One CP/M Drive
@@ -382,6 +388,22 @@ Example C: Two Repositories on One CP/M Drive
        J>GIT REPOS SE_DOCS         (show settings & tracked files)
        J>GIT USE SE_DOCS           (switch ACTIVE=SE_DOCS in CONFIG.GIT)
        J>GIT @MYAPP LOG -N 3       (one-shot command on another repo)
+
+Example D: Versioning CP/M Tools in [CPMTOOLS] & Bootstrapping a Fresh Drive
+  By default, SE.COM, GIT.COM, PLUGIN.CFG, *.PRL, and *.OVL are protected so
+  normal project repos cannot overwrite or erase editor/toolchain binaries.
+  To store and deploy CP/M tools without Xmodem, use the dedicated CPMTOOLS
+  repository with the --TOOLS override (requires ACTIVE=CPMTOOLS):
+  1. On a populated source drive (e.g. J:):
+       J>GIT INIT CPMTOOLS
+       J>GIT USE CPMTOOLS
+       J>GIT --TOOLS ADD GIT.COM SE.COM PLUGIN.CFG SECZ80.PRL Z80ASM.PRL
+       J>GIT --TOOLS COMMIT -M "Save CP/M tools snapshot"
+  2. On a fresh drive (e.g. K:, running GIT.COM from A: or B:):
+       K>A:GIT @CPMTOOLS --TOOLS SYNC
+     (Or: A:GIT SYNC, then A:GIT USE CPMTOOLS, then A:GIT --TOOLS CHECKOUT MAIN)
+     -> Downloads all tracked tools onto K: with CRC32 verification and atomic
+        GIT.$$$ replacement (zero Xmodem transfers required).
 
 
 8. TROUBLESHOOTING

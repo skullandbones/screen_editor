@@ -416,17 +416,15 @@ def run_test():
                       f"Buffer: {repr(plain_e[-500:])}", flush=True)
                 return False
 
-            # Switch lower pane back to Console Output ([Tab])
-            os.write(master, b"\t")
-            read_until(master, b"CONSOLE OUTPUT", timeout=10.0)
-            drain_pty(master, idle_s=0.3, max_s=1.0)
             print("[+] Step 5: WPs cleared and live [E] B=15 -> BC:1500 "
                   "applied.", flush=True)
 
-            print("[*] Step 6: Running [G] to verify BDOS File Read, SAFE "
-                  "Delete Block, and altered P4_SUM=3F...", flush=True)
-            os.write(master, b"g")
-            out_g = read_until(master, b"[EXITED]", timeout=20.0)
+            print("[*] Step 6: Running [R]un (full-screen Console) to verify "
+                  "BDOS File Read, SAFE Delete Block, and P4_SUM=3F...",
+                  flush=True)
+            os.write(master, b"r")
+            out_g = read_until(master, b"[EXITED: Ctrl+] Debug]",
+                               timeout=20.0)
             out_g += drain_pty(master, idle_s=0.5, max_s=2.0)
             plain_g = strip_ansi(out_g)
             checks_6 = [
@@ -439,6 +437,9 @@ def run_test():
                     print(f"[-] Step 6: Missing {chk!r} in Console Output. "
                           f"Buffer: {repr(plain_g[-600:])}", flush=True)
                     return False
+            os.write(master, b"\x1d")
+            read_until(master, b"[EXITED]", timeout=10.0)
+            drain_pty(master, idle_s=0.3, max_s=1.0)
             print("[+] Step 6: BDOS file read, SAFE delete block, and "
                   "live-edited P4_SUM=3F verified.", flush=True)
 
