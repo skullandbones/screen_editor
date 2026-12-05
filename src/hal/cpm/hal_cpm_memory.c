@@ -371,10 +371,7 @@ uint16_t g_tramp_hl_arg = 0;
 uint16_t g_tramp_de_arg = 0;
 uint16_t g_tramp_bc_arg = 0;
 uint8_t  g_tramp_a_arg = 0;
-uint16_t g_far_bdos_dma = 0x0080;
-uint8_t  g_far_bdos_c = 0;
-uint16_t g_far_bdos_de = 0;
-uint8_t  g_far_bdos_ret = 0;
+/* Far BDOS calls execute directly via 0005h in _tramp_far_bdos (Bug 2.8.96). */
 #define g_tramp_str_buf (g_scratch_line_buf + 88)
 
 uint16_t host_c_checkout_line(void)
@@ -516,19 +513,6 @@ void host_c_cfg_close(void)
 {
     bdos(16, (int)&g_cpm_fcb);
     bdos(26, DEFAULT_DMA);
-}
-
-void host_c_far_bdos(void)
-{
-    if (g_far_bdos_c == 15 || g_far_bdos_c == 16 ||
-        g_far_bdos_c == 19 || g_far_bdos_c == 20 ||
-        g_far_bdos_c == 21 || g_far_bdos_c == 22) {
-        bdos(26, (int)g_scratch_line_buf);
-        g_far_bdos_ret = (uint8_t)bdos(g_far_bdos_c, (int)&g_cpm_fcb);
-        bdos(26, DEFAULT_DMA);
-    } else {
-        g_far_bdos_ret = 0;
-    }
 }
 
 void plugin_tramp_dummy_anchor(void)
@@ -973,56 +957,23 @@ _tramp_vfs_exec:
     ret
 
 _tramp_far_bdos:
-    ld a, c
-    cp 26
-    jr nz, tfb_not_dma
-    ld (_g_far_bdos_dma), de
-    xor a
-    ret
-tfb_not_dma:
     push bc
     push de
-    push hl
     push ix
     push iy
-    ld (_g_far_bdos_c), a
-    ld (_g_far_bdos_de), de
-    ld hl, (_g_far_bdos_de)
-    ld de, _g_cpm_fcb
-    ld bc, 36
-    ldir
-    ld a, (_g_far_bdos_c)
-    cp 21
-    jr nz, tfb_no_write_copy
-    ld hl, (_g_far_bdos_dma)
-    ld de, _g_scratch_line_buf
-    ld bc, 128
-    ldir
-tfb_no_write_copy:
+    push bc
+    push de
     call _tramp_enter_user_bank
-    call _host_c_far_bdos
+    pop de
+    pop bc
+    call 0005h
+    push af
+    push hl
     call _tramp_exit_user_bank
-    ld hl, _g_cpm_fcb
-    ld de, (_g_far_bdos_de)
-    ld bc, 36
-    ldir
-    ld a, (_g_far_bdos_c)
-    cp 20
-    jr nz, tfb_done
-    ld a, (_g_far_bdos_ret)
-    or a
-    jr nz, tfb_done
-    ld hl, _g_scratch_line_buf
-    ld de, (_g_far_bdos_dma)
-    ld bc, 128
-    ldir
-tfb_done:
-    ld a, (_g_far_bdos_ret)
-    ld l, a
-    or a
+    pop hl
+    pop af
     pop iy
     pop ix
-    pop hl
     pop de
     pop bc
     ret
