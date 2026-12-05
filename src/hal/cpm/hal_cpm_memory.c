@@ -251,25 +251,14 @@ void hal_dir_entry_set(uint8_t idx, const char *name)
 
 void hal_dir_entry_shift(uint8_t idx, uint8_t count)
 {
-    uint16_t cur = (uint16_t)(idx + count);
+    uint8_t cur = (uint8_t)(idx + count);
     if (!g_cpm_hbios_present || count == 0) {
         return;
     }
     while (cur > idx) {
         cur--;
-        g_hbios_dst_bank = g_cpm_user_bank;
-        g_hbios_src_bank = (uint8_t)(g_cpm_user_bank - 1);
-        g_hbios_src_addr = (uint16_t)(0x7800U + (cur << 4));
-        g_hbios_dst_addr = (uint16_t)g_scratch_line_buf;
-        g_hbios_len_tmp = 16;
-        hbios_do_copy_len();
-
-        g_hbios_dst_bank = (uint8_t)(g_cpm_user_bank - 1);
-        g_hbios_src_bank = g_cpm_user_bank;
-        g_hbios_src_addr = (uint16_t)g_scratch_line_buf;
-        g_hbios_dst_addr = (uint16_t)(0x7810U + (cur << 4));
-        g_hbios_len_tmp = 16;
-        hbios_do_copy_len();
+        hal_dir_entry_get(cur, g_scratch_line_buf);
+        hal_dir_entry_set((uint8_t)(cur + 1), g_scratch_line_buf);
     }
 }
 
@@ -367,7 +356,7 @@ int hal_mem_write_slot(uint16_t slot_id, const uint8_t *src)
 /*==============================================================================
  * Upper Memory Host API Trampoline & Vector Table (Must reside >= 0x8000)
  *============================================================================*/
-uint8_t  g_plugin_registry[256] = {0};
+uint8_t  g_plugin_registry[512];
 uint8_t  g_plugin_far_bank = 0;
 uint8_t  g_plugin_is_far_exec = 0;
 uint8_t  g_plugin_mgr_bank = 0;
@@ -375,11 +364,6 @@ uint8_t  g_plugin_mgr_loaded = 0;
 uint8_t  g_popup_context_id = 0;
 uint16_t g_far_entry_addr = 0;
 uint16_t g_far_de_arg = 0;
-uint16_t g_far_reloc_addr = 0;
-uint16_t g_far_reloc_bmap = 0;
-uint16_t g_far_reloc_size = 0;
-uint8_t  g_far_reloc_bias = 0;
-uint8_t  g_far_reloc_cur_byte = 0;
 uint8_t  g_far_ret_a = 0;
 uint8_t  g_far_ret_c = 0;
 uint8_t  g_far_ret_carry = 0;
@@ -510,53 +494,28 @@ int host_c_open_plugin_ui(void)
     return ui_browser_load_plugin_dialog(fn, sizeof(fn));
 }
 
-static uint8_t s_cfg_res;
-
-static void setup_plugin_cfg_fcb(void)
+int host_c_cfg_open(void)
 {
     file_populate_fcb("PLUGIN.CFG", &g_cpm_fcb);
     g_cpm_fcb.drive = 0;
-    bdos(26, (int)g_scratch_line_buf);
+    if (g_tramp_a_arg) {
+        bdos(19, (int)&g_cpm_fcb);
+        memset(&g_cpm_fcb.extent, 0, 24);
+        return ((uint8_t)bdos(22, (int)&g_cpm_fcb) == 0xFF) ? -1 : 0;
+    }
+    return ((uint8_t)bdos(15, (int)&g_cpm_fcb) == 0xFF) ? -1 : 0;
 }
 
-static int finish_plugin_cfg(void)
+int host_c_cfg_rw_sec(void)
+{
+    bdos(26, (int)g_scratch_line_buf);
+    return ((uint8_t)bdos(g_tramp_a_arg, (int)&g_cpm_fcb) == 0) ? 0 : -1;
+}
+
+void host_c_cfg_close(void)
 {
     bdos(16, (int)&g_cpm_fcb);
     bdos(26, DEFAULT_DMA);
-    return (s_cfg_res == 0) ? 0 : -1;
-}
-
-int host_c_save_plugin_cfg(void)
-{
-    setup_plugin_cfg_fcb();
-    bdos(19, (int)&g_cpm_fcb);
-    setup_plugin_cfg_fcb();
-    if ((uint8_t)bdos(22, (int)&g_cpm_fcb) == 0xFF) {
-        bdos(26, DEFAULT_DMA);
-        return -1;
-    }
-    s_cfg_res = (uint8_t)bdos(21, (int)&g_cpm_fcb);
-    if (s_cfg_res == 0) {
-        bdos(26, (int)(g_scratch_line_buf + 128));
-        s_cfg_res = (uint8_t)bdos(21, (int)&g_cpm_fcb);
-    }
-    return finish_plugin_cfg();
-}
-
-int host_c_load_plugin_cfg(void)
-{
-    setup_plugin_cfg_fcb();
-    if ((uint8_t)bdos(15, (int)&g_cpm_fcb) == 0xFF) {
-        bdos(26, DEFAULT_DMA);
-        return -1;
-    }
-    memset(g_scratch_line_buf, 0x1A, 256);
-    s_cfg_res = (uint8_t)bdos(20, (int)&g_cpm_fcb);
-    if (s_cfg_res == 0) {
-        bdos(26, (int)(g_scratch_line_buf + 128));
-        bdos(20, (int)&g_cpm_fcb);
-    }
-    return finish_plugin_cfg();
 }
 
 void host_c_far_bdos(void)
@@ -883,41 +842,90 @@ _tramp_open_plugin_ui:
     ld hl, _host_c_open_plugin_ui
     jp _tramp_common_int
 
+_tramp_cfg_call:
+    ld (_g_tramp_a_arg), a
+    jp _tramp_common_int
+
+_tramp_cfg_close_ok:
+    ld hl, _host_c_cfg_close
+    call _tramp_common_void
+    or a
+    jr _tramp_cfg_ret
+_tramp_cfg_close_err:
+    ld hl, _host_c_cfg_close
+    call _tramp_common_void
+    scf
+_tramp_cfg_ret:
+    pop hl
+    pop de
+    pop bc
+    ret
+
 _tramp_save_plugin_cfg:
     push bc
     push de
     push hl
-    ld hl, _g_scratch_line_buf
-    ex de, hl
-    ld bc, 256
+    ld a, 1
+    ld hl, _host_c_cfg_open
+    call _tramp_cfg_call
+    jr c, _tramp_cfg_ret
+    ld h, d
+    ld l, e
+    ld b, 4
+tspc_loop:
+    push bc
+    ld de, _g_scratch_line_buf
+    ld bc, 128
     ldir
+    push hl
+    ld a, 21
+    ld hl, _host_c_cfg_rw_sec
+    call _tramp_cfg_call
     pop hl
-    pop de
     pop bc
-    ld hl, _host_c_save_plugin_cfg
-    jp _tramp_common_int
+    jr c, _tramp_cfg_close_err
+    djnz tspc_loop
+    jr _tramp_cfg_close_ok
 
 _tramp_load_plugin_cfg:
     push bc
     push de
     push hl
-    ld hl, _host_c_load_plugin_cfg
-    call _tramp_common_int
-    pop hl
+    xor a
+    ld hl, _host_c_cfg_open
+    call _tramp_cfg_call
+    jr c, _tramp_cfg_ret
+    push de
+    ld h, d
+    ld l, e
+    ld (hl), 1Ah
+    inc de
+    ld bc, 511
+    ldir
     pop de
-    pop bc
-    ret c
+    ld bc, 0400h
+tlpc_loop:
     push bc
     push de
-    push hl
-    ld hl, _g_scratch_line_buf
-    ld bc, 256
-    ldir
-    or a
-    pop hl
+    ld a, 20
+    ld hl, _host_c_cfg_rw_sec
+    call _tramp_cfg_call
     pop de
     pop bc
-    ret
+    jr c, tlpc_eof
+    push bc
+    ld hl, _g_scratch_line_buf
+    ld bc, 128
+    ldir
+    pop bc
+    inc c
+    djnz tlpc_loop
+    jr _tramp_cfg_close_ok
+tlpc_eof:
+    ld a, c
+    or a
+    jr nz, _tramp_cfg_close_ok
+    jr _tramp_cfg_close_err
 
 _tramp_render_status_bar:
     push hl
@@ -1053,59 +1061,6 @@ hfec_no_cy:
     ld (_g_plugin_is_far_exec), a
     pop af
     ld (_g_plugin_far_bank), a
-    pop iy
-    pop ix
-#endasm
-}
-
-void hal_far_relocate_prl(uint8_t bank)
-{
-#asm
-    pop hl
-    pop de
-    push de
-    push hl
-    push ix
-    push iy
-    di
-    ld a, e
-    call 0FFF3h
-    ld hl, (_g_far_reloc_addr)
-    ld de, (_g_far_reloc_bmap)
-    ld bc, (_g_far_reloc_size)
-hfrp_loop:
-    ld a, b
-    or c
-    jr z, hfrp_done
-    ld a, (de)
-    inc de
-    ld (_g_far_reloc_cur_byte), a
-    ld a, 8
-hfrp_bit:
-    push af
-    ld a, (_g_far_reloc_cur_byte)
-    rla
-    ld (_g_far_reloc_cur_byte), a
-    jr nc, hfrp_skip
-    ld a, (_g_far_reloc_bias)
-    add a, (hl)
-    ld (hl), a
-hfrp_skip:
-    inc hl
-    dec bc
-    ld a, b
-    or c
-    jr z, hfrp_pop_done
-    pop af
-    dec a
-    jr nz, hfrp_bit
-    jr hfrp_loop
-hfrp_pop_done:
-    pop af
-hfrp_done:
-    ld a, (_g_cpm_user_bank)
-    call 0FFF3h
-    ei
     pop iy
     pop ix
 #endasm

@@ -219,7 +219,9 @@ def run_test():
             print("[*] Step 3: Invoking DYNAMIC DIFF.PRL (swap eviction)...",
                   flush=True)
             os.write(master, b"\x10")  # Ctrl+P
-            out_cp = read_until(master, b"[DYN] Load on Demand", timeout=15.0)
+            out_cp = read_until(
+                master, b"[DYNAMIC] Load on Demand", timeout=15.0
+            )
             drain_pty(master, idle_s=0.2, max_s=0.8)
             if b"DIFF" not in out_cp:
                 print(f"[-] Step 3: DIFF not shown in Ctrl+P. "

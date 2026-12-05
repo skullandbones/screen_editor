@@ -178,7 +178,7 @@ def run_variant_cfg_test(key, prof):
                 time.sleep(0.3)
             os.write(m_empty, b"p")
             pm_out = read_until(m_empty, b"[Up/Dn]=Sel", timeout=5.0)
-            if b"Loaded: [0/8]" not in pm_out:
+            if b"Loaded: [0/16]" not in pm_out:
                 print(f"[-] Step 2: Missing PLUGIN.CFG failed to yield 0 "
                       f"loaded plugins in {name}. "
                       f"Buffer: {repr(pm_out[-300:])}", flush=True)
@@ -220,6 +220,7 @@ def run_variant_cfg_test(key, prof):
             f.write("# Test PLUGIN.CFG\n")
             f.write("SEARCH_PATH=custom_plugins:plugins:.\n")
             f.write("SLOT0=wordcnt.so\n")
+            f.write("SLOT15=wordcnt.so,DYNAMIC\n")
 
         print(f"[*] Step 3: Launching {name} in {tmpdir} with custom cfg...",
               flush=True)
@@ -267,12 +268,19 @@ def run_variant_cfg_test(key, prof):
                 print(f"[-] Step 4: Failed to open Plugin Manager in {name}. "
                       f"Buffer: {repr(pm_out[-300:])}", flush=True)
                 return False
-            if b"Loaded: [1/8]" not in pm_out:
-                print(f"[-] Step 4: Strict load failed (expected 1 loaded) in "
+            if b"Loaded: [2/16]" not in pm_out:
+                print(f"[-] Step 4: Strict load failed (expected 2/16) in "
                       f"{name}. Buffer: {repr(pm_out[-300:])}", flush=True)
                 return False
-            print(f"[+] Step 4: Plugin Manager verified with Loaded: [1/8] "
-                  f"for {name}.", flush=True)
+            # Press Up to wrap to Slot 15 and verify 80x24 viewport scrolls
+            os.write(master, b"\x1b[A")
+            s15_out = read_until(master, b">[15]", timeout=5.0)
+            if b">[15]" not in s15_out:
+                print(f"[-] Step 4: 80x24 scroll to Slot 15 failed in {name}. "
+                      f"Buffer: {repr(s15_out[-300:])}", flush=True)
+                return False
+            print(f"[+] Step 4: Plugin Manager verified Loaded: [2/16] and "
+                  f"Slot 15 scroll for {name}.", flush=True)
 
             # Check that Search path row is rendered
             print(f"[*] Step 5: Checking Search path banner in {name}...",
@@ -321,8 +329,9 @@ def run_variant_cfg_test(key, prof):
                 saved_content = f.read()
 
             if "SEARCH_PATH=" not in saved_content or \
-               "AUTO_PROBE=0" not in saved_content:
-                print(f"[-] Step 7: PLUGIN.CFG missing directives: "
+               "AUTO_PROBE=0" not in saved_content or \
+               "SLOT15=wordcnt.so" not in saved_content:
+                print(f"[-] Step 7: PLUGIN.CFG missing directives/SLOT15: "
                       f"{saved_content}", flush=True)
                 return False
             print(f"[+] Step 7: PLUGIN.CFG content validated for {name}.",

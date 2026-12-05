@@ -12,7 +12,7 @@
 ; Plugin Registry Limits & Geometry
 ;------------------------------------------------------------------------------
 PLUGIN_ENTRY_SIZE	EQU	32	; 32 bytes per plugin descriptor record
-PLUGIN_MAX_SLOTS	EQU	8	; Up to 8 concurrent plugin slots
+PLUGIN_MAX_SLOTS	EQU	16	; Up to 16 concurrent plugin slots
 PLUGIN_UI_LINES		EQU	17	; Plugin Manager interactive menu height
 
 ;------------------------------------------------------------------------------
@@ -23,7 +23,7 @@ SLOT_STATE_LOADED	EQU	1	; Plugin binary loaded in RAM
 SLOT_STATE_DEFERRED	EQU	2	; Dynamic plugin registered, unloaded
 LOAD_POLICY_RESIDENT	EQU	0	; Loaded at startup, stays resident
 LOAD_POLICY_DYNAMIC	EQU	1	; Loaded on demand, unloaded on exit
-PLUGIN_CFG_BUF_SIZE	EQU	256	; 2 CP/M sectors for PLUGIN.CFG I/O
+PLUGIN_CFG_BUF_SIZE	EQU	512	; 4 CP/M sectors for PLUGIN.CFG I/O
 
 ;------------------------------------------------------------------------------
 ; Plugin Capability Bitflags (Word at Offset +20 in Descriptor)
@@ -76,7 +76,7 @@ HOST_API_OFF_BLOCK_ACT	EQU	36	; Pointer to BLOCK_ACTIVE
 HOST_API_OFF_BLOCK_START EQU	38	; Pointer to BLOCK_START_ROW
 HOST_API_OFF_BLOCK_END	EQU	40	; Pointer to BLOCK_END_ROW
 HOST_API_OFF_TAB_WIDTH	EQU	42	; Pointer to CFG_TAB_WIDTH
-HOST_API_OFF_PLUGIN_REG	EQU	44	; Pointer to PLUGIN_REGISTRY (256 bytes)
+HOST_API_OFF_PLUGIN_REG	EQU	44	; Pointer to PLUGIN_REGISTRY (512 bytes)
 HOST_API_OFF_CHECK_KEY	EQU	46	; JP to CHECK_KEY_READY
 HOST_API_OFF_CLEAR_DOC	EQU	49	; JP to HOST_CLEAR_DOCUMENT
 HOST_API_OFF_LOCATE_RC	EQU	52	; JP to LOCATE_RC (H=Row, L=Col)

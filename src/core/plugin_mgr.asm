@@ -513,7 +513,7 @@ AFPS_FAIL:
 ;------------------------------------------------------------------------------
 GET_REGISTRY_ENTRY_PTR:
 	LD A,B
-	AND 07H
+	AND 0FH
 	LD L,A
 	LD H,0
 	ADD HL,HL			; * 2
@@ -1699,7 +1699,7 @@ DCDS_NOMATCH:
 DCDS_NEXT:
 	INC B
 	LD A,B
-	CP 8
+	CP PLUGIN_MAX_SLOTS
 	JR C,DCDS_SCAN
 DCDS_FAIL:
 	SCF

@@ -193,8 +193,8 @@ def run_test():
             os.write(master, b"\x10")
             out_cp = read_until(master, b"[Down]=Select", timeout=15.0)
             out_cp += drain_pty(master, idle_s=0.2, max_s=0.8)
-            if b"NOEXIST" not in out_cp or b"[DYN]" not in out_cp:
-                print(f"[-] Step 2: NOEXIST [DYN] missing in Ctrl+P. "
+            if b"NOEXIST" not in out_cp or b"[DYNAMIC]" not in out_cp:
+                print(f"[-] Step 2: NOEXIST [DYNAMIC] missing in Ctrl+P. "
                       f"Buffer: {repr(out_cp[-300:])}", flush=True)
                 return False
             os.write(master, b"\r")  # Attempt to load missing NOEXIST.PRL
@@ -205,11 +205,11 @@ def run_test():
                       f"Buffer: {repr(out_rec[-300:])}", flush=True)
                 return False
 
-            # Re-open Ctrl+P and confirm NOEXIST is still [DYN]
+            # Re-open Ctrl+P and confirm NOEXIST is still [DYNAMIC]
             os.write(master, b"\x10")
             out_cp2 = read_until(master, b"[Down]=Select", timeout=12.0)
             out_cp2 += drain_pty(master, idle_s=0.2, max_s=0.8)
-            if b"NOEXIST" not in out_cp2 or b"[DYN]" not in out_cp2:
+            if b"NOEXIST" not in out_cp2 or b"[DYNAMIC]" not in out_cp2:
                 print(f"[-] Step 2: NOEXIST deferred state corrupted. "
                       f"Buffer: {repr(out_cp2[-300:])}", flush=True)
                 return False
@@ -281,13 +281,13 @@ def run_test():
                 return False
             drain_pty(master, idle_s=0.3, max_s=1.0)
 
-            # Open Ctrl+P in SEC.COM and verify MIDPLUG [DYN]
+            # Open Ctrl+P in SEC.COM and verify MIDPLUG [DYNAMIC]
             os.write(master, b"\x10")
             out_scp = read_until(master, b"[Down]=Select", timeout=15.0)
             out_scp += drain_pty(master, idle_s=0.2, max_s=0.8)
             if (b"MIDPLUG" not in out_scp
-                    or b"[DYN] Load on Demand" not in out_scp):
-                print(f"[-] Step 3: SEC.COM Ctrl+P missing MIDPLUG [DYN]. "
+                    or b"[DYNAMIC] Load on Demand" not in out_scp):
+                print(f"[-] Step 3: SEC.COM Ctrl+P missing MIDPLUG [DYNAMIC]. "
                       f"Buffer: {repr(out_scp[-400:])}", flush=True)
                 return False
 
@@ -307,12 +307,12 @@ def run_test():
             read_until(master, b"Hello World", timeout=15.0)
             drain_pty(master, idle_s=0.3, max_s=1.0)
 
-            # Re-open Ctrl+P and verify MIDPLUG reverted to [DYN]
+            # Re-open Ctrl+P and verify MIDPLUG reverted to [DYNAMIC]
             os.write(master, b"\x10")
             out_scp2 = read_until(master, b"[Down]=Select", timeout=15.0)
             out_scp2 += drain_pty(master, idle_s=0.2, max_s=0.8)
             if (b"MIDPLUG" not in out_scp2
-                    or b"[DYN] Load on Demand" not in out_scp2):
+                    or b"[DYNAMIC] Load on Demand" not in out_scp2):
                 print(f"[-] Step 3: SEC.COM MIDPLUG did not auto-unload. "
                       f"Buffer: {repr(out_scp2[-400:])}", flush=True)
                 return False

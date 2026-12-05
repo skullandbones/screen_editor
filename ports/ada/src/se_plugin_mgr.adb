@@ -40,7 +40,7 @@ package body Se_Plugin_Mgr is
    SE_PLUGIN_DOC_MOD     : constant Interfaces.C.int := 2;
    SE_PLUGIN_ERR         : constant Interfaces.C.int := -1;
 
-   PLUGIN_MAX_SLOTS      : constant := 8;
+   PLUGIN_MAX_SLOTS      : constant := 16;
 
    RTLD_NOW              : constant Interfaces.C.int := 2;
 
@@ -394,8 +394,8 @@ package body Se_Plugin_Mgr is
 
       for I in 0 .. PLUGIN_MAX_SLOTS - 1 loop
          declare
-            Slot_Char : constant Character :=
-              Character'Val (Character'Pos ('0') + I);
+            Slot_Num : constant String :=
+              Trim (Natural'Image (I), Ada.Strings.Both);
          begin
             if G_Slots (I).Active and then G_Slots (I).So_Path_Len > 0 then
                declare
@@ -417,11 +417,11 @@ package body Se_Plugin_Mgr is
                         else Full_Path);
                   begin
                      Ada.Text_IO.Put_Line
-                       (Cfg_File, "SLOT" & Slot_Char & "=" & Base_Name);
+                       (Cfg_File, "SLOT" & Slot_Num & "=" & Base_Name);
                   end;
                end;
             else
-               Ada.Text_IO.Put_Line (Cfg_File, "SLOT" & Slot_Char & "=");
+               Ada.Text_IO.Put_Line (Cfg_File, "SLOT" & Slot_Num & "=");
             end if;
          end;
       end loop;
@@ -1275,24 +1275,48 @@ package body Se_Plugin_Mgr is
                   end;
                elsif Line'Length >= 6
                  and then Line (Line'First .. Line'First + 3) = "SLOT"
-                 and then Line (Line'First + 4) in '0' .. '7'
-                 and then Line (Line'First + 5) = '='
+                 and then Line (Line'First + 4) in '0' .. '9'
                then
                   declare
-                     Slot_Idx  : constant Natural :=
+                     Slot_Idx  : Natural :=
                        Character'Pos (Line (Line'First + 4)) -
                        Character'Pos ('0');
-                     Val       : constant String :=
-                       Trim (Line (Line'First + 6 .. Line'Last),
-                             Ada.Strings.Both);
+                     Val_Start : Natural := 0;
                      Probe_Buf : String (1 .. 256) := (others => ' ');
                      Probe_Len : Natural := 0;
                   begin
-                     if Val'Length > 0 then
-                        if Resolve_So_Path (Val, Probe_Buf, Probe_Len) then
-                           Dum := Plugin_Load_So_Into_Slot
-                             (Slot_Idx, Probe_Buf (1 .. Probe_Len));
-                        end if;
+                     if Line (Line'First + 5) = '=' then
+                        Val_Start := Line'First + 6;
+                     elsif Line'Length >= 7
+                       and then Line (Line'First + 5) in '0' .. '9'
+                       and then Line (Line'First + 6) = '='
+                     then
+                        Slot_Idx := Slot_Idx * 10 +
+                          (Character'Pos (Line (Line'First + 5)) -
+                           Character'Pos ('0'));
+                        Val_Start := Line'First + 7;
+                     end if;
+                     if Val_Start > 0 and then Slot_Idx < PLUGIN_MAX_SLOTS then
+                        declare
+                           Raw_Val : constant String :=
+                             Line (Val_Start .. Line'Last);
+                           Comma_Pos : Natural :=
+                             Ada.Strings.Fixed.Index (Raw_Val, ",");
+                           Cut_End : constant Natural :=
+                             (if Comma_Pos > 0 then Comma_Pos - 1
+                              else Raw_Val'Last);
+                           Val : constant String :=
+                             Trim (Raw_Val (Raw_Val'First .. Cut_End),
+                                   Ada.Strings.Both);
+                        begin
+                           if Val'Length > 0 then
+                              if Resolve_So_Path (Val, Probe_Buf, Probe_Len)
+                              then
+                                 Dum := Plugin_Load_So_Into_Slot
+                                   (Slot_Idx, Probe_Buf (1 .. Probe_Len));
+                              end if;
+                           end if;
+                        end;
                      end if;
                   end;
                end if;
@@ -1395,6 +1419,8 @@ package body Se_Plugin_Mgr is
    procedure Show_Plugin_Palette is
       Active_Indices : array (0 .. PLUGIN_MAX_SLOTS - 1) of Natural;
       Num_Items      : Natural := 0;
+      Vis_Rows       : Natural;
+      Scroll_Top     : Natural := 0;
       Active_Rows    : Natural;
       Active_Cols    : Natural;
       Top, Left      : Natural;
@@ -1423,7 +1449,8 @@ package body Se_Plugin_Mgr is
 
       Se_Ui_Render.Set_Is_Splash_Screen (1);
       Se_Hal.Hal_Console_Get_Size (Active_Rows, Active_Cols);
-      Height := Num_Items + 6;
+      Vis_Rows := Natural'Min (Num_Items, 8);
+      Height := Vis_Rows + 6;
       if Active_Rows - 1 > Height then
          Top := ((Active_Rows - 1 - Height) / 2) + 1;
       else
@@ -1438,6 +1465,12 @@ package body Se_Plugin_Mgr is
       Se_Hal.Hal_Console_Set_Cursor_Vis (0);
 
       loop
+         if Selected < Scroll_Top then
+            Scroll_Top := Selected;
+         elsif Selected >= Scroll_Top + Vis_Rows then
+            Scroll_Top := Selected - Vis_Rows + 1;
+         end if;
+
          declare
             Title : constant String :=
               (if Prev_Splash /= 0
@@ -1446,22 +1479,25 @@ package body Se_Plugin_Mgr is
          begin
             Se_Ui_Modal.Modal_Draw_Frame (Top, Left, Width, Height, Title);
 
-            for I in 0 .. Num_Items - 1 loop
+            for Row in 0 .. Vis_Rows - 1 loop
                declare
-                  Slot_Idx : constant Natural := Active_Indices (I);
+                  Item_Idx : constant Natural := Scroll_Top + Row;
+                  Slot_Idx : constant Natural := Active_Indices (Item_Idx);
                   Marker   : constant Character :=
-                    (if I = Selected then '>' else ' ');
+                    (if Item_Idx = Selected then '>' else ' ');
                   N_Str    : constant String :=
                     C_Str_To_Ada (G_Slots (Slot_Idx).Desc.Name (0)'Address, 16);
                   D_Str    : constant String :=
                     C_Str_To_Ada
                       (G_Slots (Slot_Idx).Desc.Description (0)'Address, 48);
-                  P_Name   : String (1 .. 13) := (others => ' ');
+                  P_Name   : String (1 .. 12) := (others => ' ');
                   P_Desc   : String (1 .. 30) := (others => ' ');
-                  Idx_Char : constant Character :=
-                    Character'Val (Character'Pos ('0') + Slot_Idx);
+                  D_Tens   : constant Character :=
+                    Character'Val (Character'Pos ('0') + (Slot_Idx / 10));
+                  D_Ones   : constant Character :=
+                    Character'Val (Character'Pos ('0') + (Slot_Idx mod 10));
                   N_Len    : constant Natural :=
-                    Natural'Min (N_Str'Length, 13);
+                    Natural'Min (N_Str'Length, 12);
                   D_Len    : constant Natural :=
                     Natural'Min (D_Str'Length, 30);
                   Line_Buf : String (1 .. 48);
@@ -1477,20 +1513,21 @@ package body Se_Plugin_Mgr is
 
                   Line_Buf (1) := Marker;
                   Line_Buf (2) := '[';
-                  Line_Buf (3) := Idx_Char;
-                  Line_Buf (4 .. 5) := "] ";
-                  Line_Buf (6 .. 18) := P_Name;
+                  Line_Buf (3) := D_Tens;
+                  Line_Buf (4) := D_Ones;
+                  Line_Buf (5 .. 6) := "] ";
+                  Line_Buf (7 .. 18) := P_Name;
                   Line_Buf (19 .. 48) := P_Desc;
 
                   Se_Ui_Modal.Modal_Draw_Row_Left
-                    (Top + 3 + I, Left, Width, Line_Buf);
+                    (Top + 3 + Row, Left, Width, Line_Buf);
                end;
             end loop;
 
             Se_Ui_Modal.Modal_Draw_Horiz_Border
-              (Top + 3 + Num_Items, Left, Width);
+              (Top + 3 + Vis_Rows, Left, Width);
             Se_Ui_Modal.Modal_Draw_Row_Centered
-              (Top + 4 + Num_Items, Left, Width,
+              (Top + 4 + Vis_Rows, Left, Width,
                " [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ");
             Se_Hal.Hal_Console_Flush;
 
@@ -1513,7 +1550,7 @@ package body Se_Plugin_Mgr is
                return;
             end if;
 
-            if K in Character'Pos ('0') .. Character'Pos ('7') then
+            if K in Character'Pos ('0') .. Character'Pos ('9') then
                Target_Slot := K - Character'Pos ('0');
                for I in 0 .. Num_Items - 1 loop
                   if Active_Indices (I) = Target_Slot then
@@ -1585,18 +1622,36 @@ package body Se_Plugin_Mgr is
    procedure Plugin_Manager_Ui is
       Prev_Splash : constant Natural := Se_Ui_Render.Get_Is_Splash_Screen;
       Selected    : Natural := 0;
+      Scroll_Top  : Natural := 0;
+      Vis_Rows    : Natural := 8;
+      Active_Rows : Natural;
+      Active_Cols : Natural;
       K           : Natural;
       Dum         : Integer;
       pragma Unreferenced (Dum);
-      T_Lines     : Se_Ui_Render.Text_Block_Array (1 .. 16) :=
+      T_Lines     : Se_Ui_Render.Text_Block_Array (1 .. 24) :=
         (others => (others => ' '));
-      T_Lens      : Se_Ui_Render.Text_Block_Lens (1 .. 16) := (others => 0);
+      T_Lens      : Se_Ui_Render.Text_Block_Lens (1 .. 24) := (others => 0);
    begin
       Ensure_Initialized;
       Se_Ui_Render.Set_Is_Splash_Screen (1);
       Se_Hal.Hal_Console_Set_Cursor_Vis (0);
 
       loop
+         Se_Hal.Hal_Console_Get_Size (Active_Rows, Active_Cols);
+         if Active_Rows >= 32 then
+            Vis_Rows := PLUGIN_MAX_SLOTS;
+         else
+            Vis_Rows := 8;
+         end if;
+         if Vis_Rows >= PLUGIN_MAX_SLOTS then
+            Scroll_Top := 0;
+         elsif Selected < Scroll_Top then
+            Scroll_Top := Selected;
+         elsif Selected >= Scroll_Top + Vis_Rows then
+            Scroll_Top := Selected - Vis_Rows + 1;
+         end if;
+
          declare
             S : constant String :=
               "              SE - Plugin Manager " &
@@ -1622,8 +1677,8 @@ package body Se_Plugin_Mgr is
                  Pad_Right
                    (G_Plugin_Search_Path (1 .. G_Plugin_Search_Path_Len), 32);
                Row3 : constant String :=
-                 "   Search: [" & Sp & "]                Loaded: [" &
-                 Act_Str & "/8]";
+                 "   Search: [" & Sp & "]               Loaded: [" &
+                 Act_Str & "/16]";
             begin
                T_Lines (3) (1 .. Row3'Length) := Row3;
                T_Lens (3) := Row3'Length;
@@ -1633,10 +1688,10 @@ package body Se_Plugin_Mgr is
 
          declare
             Hdr : constant String :=
-              "   Slot Plugin Name      Type   Size    Exec Mode  " &
-              "Capabilities     Status ";
+              "  Slot  Plugin Name      Type   Size    Exec Mode  " &
+              "Capabilities    Status  ";
             Div : constant String :=
-              "   ----+----------------+------+-------+----------+" &
+              "  -----+----------------+------+-------+----------+" &
               "---------------+--------";
          begin
             T_Lines (5) (1 .. Hdr'Length) := Hdr;
@@ -1645,15 +1700,18 @@ package body Se_Plugin_Mgr is
             T_Lens (6) := Div'Length;
          end;
 
-         for I in 0 .. PLUGIN_MAX_SLOTS - 1 loop
+         for Row in 0 .. Vis_Rows - 1 loop
             declare
+               I         : constant Natural := Scroll_Top + Row;
                Marker    : constant Character :=
                  (if I = Selected then '>' else ' ');
-               Slot_Char : constant Character :=
-                 Character'Val (Character'Pos ('0') + I);
+               D_Tens    : constant Character :=
+                 Character'Val (Character'Pos ('0') + (I / 10));
+               D_Ones    : constant Character :=
+                 Character'Val (Character'Pos ('0') + (I mod 10));
                Row_Str   : constant String :=
                  (if G_Slots (I).Active then
-                    "  " & Marker & "[" & Slot_Char & "] " &
+                    "  " & Marker & "[" & D_Tens & D_Ones & "] " &
                     Pad_Right
                       (G_Slots (I).Name (1 .. G_Slots (I).Name_Len), 16) &
                     " " &
@@ -1686,30 +1744,30 @@ package body Se_Plugin_Mgr is
                         else "Standard"), 15) &
                     " [Ready] "
                   else
-                    "  " & Marker & "[" & Slot_Char & "] " &
+                    "  " & Marker & "[" & D_Tens & D_Ones & "] " &
                     Pad_Right ("(empty slot)", 16) & " " &
                     Pad_Right ("--", 6) & " " &
                     Pad_Right ("--", 7) & " " &
                     Pad_Right ("--", 10) & " " &
                     Pad_Right ("--", 15) & " [Free]  ");
             begin
-               T_Lines (7 + I) (1 .. Row_Str'Length) := Row_Str;
-               T_Lens (7 + I) := Row_Str'Length;
+               T_Lines (7 + Row) (1 .. Row_Str'Length) := Row_Str;
+               T_Lens (7 + Row) := Row_Str'Length;
             end;
          end loop;
 
-         T_Lens (15) := 0;
+         T_Lens (7 + Vis_Rows) := 0;
 
          declare
             Foot : constant String :=
               " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   " &
               "[S]=Save Config   [Q]=Exit";
          begin
-            T_Lines (16) (1 .. Foot'Length) := Foot;
-            T_Lens (16) := Foot'Length;
+            T_Lines (8 + Vis_Rows) (1 .. Foot'Length) := Foot;
+            T_Lens (8 + Vis_Rows) := Foot'Length;
          end;
 
-         Se_Ui_Render.Render_Centered_Block (T_Lines, T_Lens, 16, 75);
+         Se_Ui_Render.Render_Centered_Block (T_Lines, T_Lens, 8 + Vis_Rows, 75);
          Se_Hal.Hal_Console_Flush;
 
          loop
@@ -1733,7 +1791,7 @@ package body Se_Plugin_Mgr is
             end if;
          elsif K = Se_Config.KEY_DOWN or else K = Se_Config.KEY_TAB then
             Selected := (Selected + 1) mod PLUGIN_MAX_SLOTS;
-         elsif K in Character'Pos ('0') .. Character'Pos ('7') then
+         elsif K in Character'Pos ('0') .. Character'Pos ('9') then
             Selected := K - Character'Pos ('0');
          elsif K = Character'Pos ('p') or else K = Character'Pos ('P') then
             declare

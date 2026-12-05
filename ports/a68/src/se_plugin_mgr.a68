@@ -273,10 +273,10 @@ PROC pad right = (STRING s, INT w) STRING: (
 
 PROC show plugin palette = VOID: (
   INT prev splash = get is splash screen;
-  [1:8] INT active slots;
+  [1:16] INT active slots;
   INT num items := 0;
 
-  FOR i FROM 0 TO 7 DO
+  FOR i FROM 0 TO 15 DO
     IF bridge is slot active(i) /= 0 THEN
       num items +:= 1;
       active slots[num items] := i
@@ -290,8 +290,9 @@ PROC show plugin palette = VOID: (
     set is splash screen(1);
     INT active rows, active cols;
     hal console get size(active rows, active cols);
+    INT vis rows = (num items > 8 | 8 | num items);
     INT width = 50;
-    INT height = num items + 6;
+    INT height = vis rows + 6;
     INT avail rows = active rows - 1;
     INT top = (avail rows > height | (avail rows - height) % 2 + 1 | 1);
     INT left = (active cols > width | (active cols - width) % 2 + 1 | 1);
@@ -301,31 +302,40 @@ PROC show plugin palette = VOID: (
       "          All Available Installed Plugins       ");
 
     INT sel := 0;
+    INT scroll top := 0;
     hal console set cursor vis(0);
 
     BOOL chosen := FALSE;
     WHILE NOT chosen DO
+      IF sel < scroll top THEN
+        scroll top := sel
+      ELIF sel >= scroll top + vis rows THEN
+        scroll top := sel - vis rows + 1
+      FI;
+
       modal draw frame(top, left, width, height, title);
 
-      FOR i FROM 1 TO num items DO
-        INT s = active slots[i];
+      FOR row FROM 1 TO vis rows DO
+        INT idx = scroll top + row;
+        INT s = active slots[idx];
         STRING sname := bridge get slot name(s);
         STRING sdesc := bridge get slot desc(s);
-        IF UPB sname > 13 THEN sname := sname[1:13] FI;
+        IF UPB sname > 12 THEN sname := sname[1:12] FI;
         IF UPB sdesc > 30 THEN sdesc := sdesc[1:30] FI;
 
-        STRING pfx := (i - 1 = sel | ">" | " ");
-        STRING line buf = pfx + "[" + whole(s, 0) + "] " +
-                          pad right(sname, 13) + pad right(sdesc, 30);
-        modal draw row left(top + 3 + (i - 1), left, width, line buf)
+        STRING pfx := (idx - 1 = sel | ">" | " ");
+        STRING stag = REPR (ABS "0" + s OVER 10) + REPR (ABS "0" + s MOD 10);
+        STRING line buf = pfx + "[" + stag + "] " +
+                          pad right(sname, 12) + pad right(sdesc, 30);
+        modal draw row left(top + 3 + (row - 1), left, width, line buf)
       OD;
 
-      hal console locate(top + 3 + num items, left);
+      hal console locate(top + 3 + vis rows, left);
       hal console putc("+");
       IF width - 2 > 0 THEN hal console puts((width - 2) * "-") FI;
       hal console putc("+");
       modal draw row centered(
-        top + 4 + num items, left, width,
+        top + 4 + vis rows, left, width,
         " [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ",
         attr normal
       );
@@ -339,7 +349,7 @@ PROC show plugin palette = VOID: (
         sel := (sel > 0 | sel - 1 | num items - 1)
       ELIF k = key down OR k = key tab THEN
         sel := (sel + 1) MOD num items
-      ELIF k >= ABS "0" AND k <= ABS "7" THEN
+      ELIF k >= ABS "0" AND k <= ABS "9" THEN
         INT target slot = k - ABS "0";
         FOR i FROM 1 TO num items DO
           IF active slots[i] = target slot THEN
@@ -375,12 +385,24 @@ PROC plugin manager ui = VOID: (
   INT prev splash = get is splash screen;
   set is splash screen(1);
   INT sel := 0;
+  INT scroll top := 0;
   hal console set cursor vis(0);
 
   BOOL finished := FALSE;
   WHILE NOT finished DO
+    INT active rows, active cols;
+    hal console get size(active rows, active cols);
+    INT vis rows = (active rows >= 32 | 16 | 8);
+    IF vis rows >= 16 THEN
+      scroll top := 0
+    ELIF sel < scroll top THEN
+      scroll top := sel
+    ELIF sel >= scroll top + vis rows THEN
+      scroll top := sel - vis rows + 1
+    FI;
+
     INT active count := 0;
-    FOR i FROM 0 TO 7 DO
+    FOR i FROM 0 TO 15 DO
       IF bridge is slot active(i) /= 0 THEN
         active count +:= 1
       FI
@@ -389,24 +411,25 @@ PROC plugin manager ui = VOID: (
     STRING spath := get plugin search path;
     IF UPB spath > 32 THEN spath := spath[1:32] FI;
 
-    [1:16] STRING mgr lines;
+    [1:8 + vis rows] STRING mgr lines;
     mgr lines[1] :=
       "              SE - Plugin Manager (64-Bit Dynamic Shared Objects)";
     mgr lines[2] := "";
     mgr lines[3] :=
-      "   Search: [" + pad right(spath, 32) + "]                Loaded: [" +
-      whole(active count, 0) + "/8]";
+      "   Search: [" + pad right(spath, 32) + "]               Loaded: [" +
+      whole(active count, 0) + "/16]";
     mgr lines[4] := "";
     mgr lines[5] :=
-      "   Slot Plugin Name      Type   Size    Exec Mode  " +
-      "Capabilities     Status ";
+      "  Slot  Plugin Name      Type   Size    Exec Mode  " +
+      "Capabilities    Status  ";
     mgr lines[6] :=
-      "   ----+----------------+------+-------+----------+" +
+      "  -----+----------------+------+-------+----------+" +
       "---------------+--------";
 
-    FOR i FROM 0 TO 7 DO
+    FOR r FROM 0 TO vis rows - 1 DO
+      INT i = scroll top + r;
       CHAR marker = (i = sel | ">" | " ");
-      CHAR slot char = REPR (ABS "0" + i);
+      STRING stag = REPR (ABS "0" + i OVER 10) + REPR (ABS "0" + i MOD 10);
       STRING row;
 
       IF bridge is slot active(i) /= 0 THEN
@@ -430,25 +453,25 @@ PROC plugin manager ui = VOID: (
           cap str := "Read Only"
         FI;
 
-        row := "  " + marker + "[" + slot char + "] " +
+        row := "  " + marker + "[" + stag + "] " +
                pad right(name str, 16) + " " +
                pad right(type str, 6) + " " +
                pad right(size str, 7) + " " +
                pad right(mode str, 10) + " " +
                pad right(cap str, 15) + " [Ready] "
       ELSE
-        row := "  " + marker + "[" + slot char + "] " +
+        row := "  " + marker + "[" + stag + "] " +
                pad right("(empty slot)", 16) + " " +
                pad right("--", 6) + " " +
                pad right("--", 7) + " " +
                pad right("--", 10) + " " +
                pad right("--", 15) + " [Free]  "
       FI;
-      mgr lines[7 + i] := row
+      mgr lines[7 + r] := row
     OD;
 
-    mgr lines[15] := "";
-    mgr lines[16] :=
+    mgr lines[7 + vis rows] := "";
+    mgr lines[8 + vis rows] :=
       " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   " +
       "[S]=Save Config   [Q]=Exit";
 
@@ -459,10 +482,10 @@ PROC plugin manager ui = VOID: (
     IF k = key esc OR k = ABS "q" OR k = ABS "Q" THEN
       finished := TRUE
     ELIF k = key up THEN
-      sel := (sel > 0 | sel - 1 | 7)
+      sel := (sel > 0 | sel - 1 | 15)
     ELIF k = key down OR k = key tab THEN
-      sel := (sel + 1) MOD 8
-    ELIF k >= ABS "0" AND k <= ABS "7" THEN
+      sel := (sel + 1) MOD 16
+    ELIF k >= ABS "0" AND k <= ABS "9" THEN
       sel := k - ABS "0"
     ELIF k = ABS "p" OR k = ABS "P" THEN
       STRING cur sp := get plugin search path;

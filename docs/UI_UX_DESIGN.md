@@ -3438,15 +3438,13 @@ and its target profiles.
 2. Vertical & Horizontal Geometry Metrics:
    - Available Workspace Rows: `AvailRows = ACTIVE_ROWS - 1` (`23` in `80x24`,
      `39` in `120x40`).
-   - Top Padding (`PM_TOP_PAD = (AvailRows - 16) / 2`):
-     - `80x24` mode: `3` rows (Screen Rows `1..3` display `~`).
-     - `120x40` mode: `11` rows (Screen Rows `1..11` display `~`).
-   - Content Block Rows (`16` rows total):
-     - `80x24` mode: Screen Rows `4..19`.
-     - `120x40` mode: Screen Rows `12..27`.
-   - Bottom Padding (`AvailRows - PM_TOP_PAD - 16`):
-     - `80x24` mode: `4` rows (Screen Rows `20..23` display `~`).
-     - `120x40` mode: `12` rows (Screen Rows `28..39` display `~`).
+   - Content Block & Viewport Geometry (Option A — 16 Plugin Slots `00..15`):
+     - `80x24` mode (`AvailRows = 23`): 8-row scrollable slot viewport inside
+       `16` content rows (`PM_TOP_PAD = 3`, Rows `4..19`, bottom padding
+       Rows `20..23`), scrolling smoothly across slots `00..15` via `Up`/`Down`.
+     - `120x40` mode (`AvailRows = 39`): Full 16-row slot viewport inside
+       `24` content rows (`PM_TOP_PAD = 7`, Rows `8..31`, bottom padding
+       Rows `32..39`).
    - Universal Status Bar:
      - Rendered on Screen Row `24` (`80x24`) or Screen Row `40` (`120x40`).
 
@@ -3457,20 +3455,20 @@ and its target profiles.
 ~
 ~              SE - Plugin Manager (4K/8K/16K/32K Dynamic Far RAM)
 ~
-~    Far RAM: [Bank 8Ah (32KB)]    Loaded: [1/8]    TPA Slot: [4KB Overlaid]
+~    Far RAM: [Bank 8Ah (32KB)]    Loaded: [1/16]   TPA Slot: [4KB Overlaid]
 ~
-~  Slot Plugin Name      Type   Size    Exec Mode  Capabilities    Status    
-~  ----+----------------+------+-------+----------+---------------+----------
-~  >[0] FATFS            PRL    31580B  FAR (32KB) Modal, Far      [RESIDENT]
-~   [1] (empty slot)     --     --      --         --              [Free]    
-~   [2] (empty slot)     --     --      --         --              [Free]    
-~   [3] (empty slot)     --     --      --         --              [Free]    
-~   [4] (empty slot)     --     --      --         --              [Free]    
-~   [5] (empty slot)     --     --      --         --              [Free]    
-~   [6] (empty slot)     --     --      --         --              [Free]    
-~   [7] (empty slot)     --     --      --         --              [Free]    
+~ Slot  Plugin Name      Type   Size    Exec Mode  Capabilities    Status    
+~ -----+----------------+------+-------+----------+---------------+----------
+~ >[00] FATFS            PRL    31580B  FAR (32KB) Modal, Far      [RESIDENT]
+~  [01] Z80ASM           PRL     9840B  FAR (32KB) Modal, Far      [DYNAMIC] 
+~  [02] (empty slot)     --     --      --         --              [Free]    
+~  [03] (empty slot)     --     --      --         --              [Free]    
+~  [04] (empty slot)     --     --      --         --              [Free]    
+~  [05] (empty slot)     --     --      --         --              [Free]    
+~  [06] (empty slot)     --     --      --         --              [Free]    
+~  [07] (empty slot)     --     --      --         --              [Free]    
 ~
-~ [Up]   [Down]=Select  [Enter]=Unload [A]=About [C]=Config [S]=Save [ESC]=Exit
+~ [Up]   [Down]=Select  [Enter]=Unload [M]=Mode [A/C] [S]=Save [ESC]=Exit
 ~
 ~
 ~
@@ -3485,18 +3483,18 @@ and its target profiles.
 ~
 ~              SE - Plugin Manager (64-Bit Dynamic Shared Objects)
 ~
-~   Search: [plugins:./plugins:.]                         Loaded: [1/8]
+~   Search: [plugins:./plugins:.]                         Loaded: [1/16]
 ~
-~   Slot Plugin Name      Type   Size    Exec Mode  Capabilities     Status 
-~   ----+----------------+------+-------+----------+---------------+--------
-~   >[0] ROT13            SO     16384B  SHARED LIB Doc Mutate       [Ready] 
-~    [1] (empty slot)     --     --      --         --               [Free] 
-~    [2] (empty slot)     --     --      --         --               [Free] 
-~    [3] (empty slot)     --     --      --         --               [Free] 
-~    [4] (empty slot)     --     --      --         --               [Free] 
-~    [5] (empty slot)     --     --      --         --               [Free] 
-~    [6] (empty slot)     --     --      --         --               [Free] 
-~    [7] (empty slot)     --     --      --         --               [Free] 
+~  Slot  Plugin Name      Type   Size    Exec Mode  Capabilities     Status 
+~  -----+----------------+------+-------+----------+---------------+--------
+~  >[00] ROT13            SO     16384B  SHARED LIB Doc Mutate       [Ready] 
+~   [01] (empty slot)     --     --      --         --               [Free] 
+~   [02] (empty slot)     --     --      --         --               [Free] 
+~   [03] (empty slot)     --     --      --         --               [Free] 
+~   [04] (empty slot)     --     --      --         --               [Free] 
+~   [05] (empty slot)     --     --      --         --               [Free] 
+~   [06] (empty slot)     --     --      --         --               [Free] 
+~   [07] (empty slot)     --     --      --         --               [Free] 
 ~
 ~ [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   [S]=Save Config   [Q]=Exit
 ~
@@ -3506,10 +3504,18 @@ and its target profiles.
  | (Untitled)*    |  80x24 | LINUX | Free: 256 MB    | Line    1/1    Col 4   | 
 ```
 
-5. Notes on Status Banner & Profile Adaptations:
+5. Notes on Status Banner, Default Policy & Profile Adaptations:
    - `TPA Slot: [4KB Overlaid]`: Denotes the standard 4 KB TPA overlay size
      class (`CAP_SIZE_4K`) executed inside the 5,120-byte `LINE_STORAGE` buffer
      in Base TPA (see `docs/ARCHITECTURE.md` Section 7.5).
+   - **Default `DYNAMIC` Policy (`PLUGIN.PRL`)**: `PLUGIN.CFG` entries lacking
+     an explicit `,RESIDENT` / `,DYNAMIC` suffix and slots added interactively
+     via `[Enter]` default to `DYNAMIC` (`[DYNAMIC] ` status label; `Ctrl+P`
+     displays `[DYNAMIC] Load on Demand`). Explicit `,RESIDENT` in `PLUGIN.CFG`
+     and `[M]` Mode toggle remain supported (required for `FATFS.PRL` /
+     `CPNET.PRL` VFS backends).
+   - **Scrollable `Ctrl+P` Context Popup**: Supports up to 16 matching plugins
+     with a capped 8-row scrollable window (`Up`/`Down`).
    - On systems with a builtin Plugin Manager (CP/M-86 `SE.CMD` and 64-bit
      Linux ports), the summary line and `Exec Mode` / `Type` columns adapt to
      the target's plugin mechanism (e.g. `16-bit PRL/OVL` on `SE.CMD` or

@@ -26,7 +26,7 @@
 #include <sys/stat.h>
 #include "se_plugin_abi.h"
 
-#define MAX_SLOTS 8
+#define MAX_SLOTS 16
 #define MAX_DOC_LINES 32768
 #define MAX_LINE_LEN 1024
 
@@ -921,22 +921,40 @@ int se_bridge_autoload(void)
                 continue;
             }
             if (strncmp(p, "SLOT", 4) == 0 &&
-                p[4] >= '0' && p[4] <= '7' && p[5] == '=') {
+                p[4] >= '0' && p[4] <= '9') {
                 int slot = p[4] - '0';
-                char *name = p + 6;
-                char *end = name + strlen(name);
-                while (end > name && (*(end - 1) == '\r' ||
-                                      *(end - 1) == '\n' ||
-                                      *(end - 1) == ' ' ||
-                                      *(end - 1) == '\t')) {
-                    end--;
-                    *end = '\0';
+                char *eq = p + 5;
+                if (*eq >= '0' && *eq <= '9') {
+                    slot = slot * 10 + (*eq - '0');
+                    eq++;
                 }
-                if (*name != '\0') {
-                    char resolved[256];
-                    if (resolve_so_path(name, resolved,
-                                        sizeof(resolved)) == 0) {
-                        se_bridge_load_so(slot, resolved);
+                if (*eq == '=' && slot < MAX_SLOTS) {
+                    char *name = eq + 1;
+                    char *end = name + strlen(name);
+                    char *comma;
+                    while (end > name && (*(end - 1) == '\r' ||
+                                          *(end - 1) == '\n' ||
+                                          *(end - 1) == ' ' ||
+                                          *(end - 1) == '\t')) {
+                        end--;
+                        *end = '\0';
+                    }
+                    comma = strchr(name, ',');
+                    if (comma) {
+                        *comma = '\0';
+                        end = comma;
+                        while (end > name && (*(end - 1) == ' ' ||
+                                              *(end - 1) == '\t')) {
+                            end--;
+                            *end = '\0';
+                        }
+                    }
+                    if (*name != '\0') {
+                        char resolved[256];
+                        if (resolve_so_path(name, resolved,
+                                            sizeof(resolved)) == 0) {
+                            se_bridge_load_so(slot, resolved);
+                        }
                     }
                 }
             }

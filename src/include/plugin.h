@@ -26,7 +26,7 @@ extern "C" {
 
 /* Plugin Registry Limits & Geometry */
 #define PLUGIN_ENTRY_SIZE       32  /* Bytes per plugin descriptor */
-#define PLUGIN_MAX_SLOTS        8   /* Maximum concurrent plugin slots */
+#define PLUGIN_MAX_SLOTS        16  /* Maximum concurrent plugin slots */
 #define PLUGIN_UI_LINES         17  /* Plugin Manager interactive menu height */
 
 /* Plugin Slot State & Load Policy Constants */
@@ -35,7 +35,7 @@ extern "C" {
 #define SLOT_STATE_DEFERRED     2   /* Dynamic plugin registered, unloaded */
 #define LOAD_POLICY_RESIDENT    0   /* Loaded at startup, stays resident */
 #define LOAD_POLICY_DYNAMIC     1   /* Loaded on demand, unloaded on exit */
-#define PLUGIN_CFG_BUF_SIZE     256 /* 2 CP/M sectors for PLUGIN.CFG I/O */
+#define PLUGIN_CFG_BUF_SIZE     512 /* 4 CP/M sectors for PLUGIN.CFG I/O */
 
 /* Plugin Capability Bitflags */
 #define CAP_TPA_EXEC            0x0001

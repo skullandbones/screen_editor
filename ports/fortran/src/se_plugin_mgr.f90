@@ -122,7 +122,8 @@ module se_plugin_mgr
     end function se_plugin_exec_fn
   end interface
 
-  type(PluginSlot), save :: gSlots(0:7)
+  integer, parameter :: PLUGIN_MAX_SLOTS = 16
+  type(PluginSlot), save :: gSlots(0:PLUGIN_MAX_SLOTS - 1)
   character(len=256), save :: gPluginSearchPath = "plugins:./plugins:."
   logical, save :: gPluginAutoProbe = .false.
   type(se_host_api_t), target, save :: gHostApi
@@ -564,7 +565,7 @@ contains
 
   subroutine pluginInitRegistry()
     integer :: s
-    do s = 0, 7
+    do s = 0, PLUGIN_MAX_SLOTS - 1
       gSlots(s)%active = .false.
       gSlots(s)%is_builtin = .false.
       gSlots(s)%dl_handle = c_null_ptr
@@ -591,7 +592,7 @@ contains
     integer :: i, l
 
     res = -1
-    if (slot < 0 .or. slot > 7) return
+    if (slot < 0 .or. slot >= PLUGIN_MAX_SLOTS) return
     if (len_trim(soPath) == 0) return
 
     cPath = trim(soPath) // c_null_char
@@ -661,7 +662,7 @@ contains
     character(len=*), intent(in) :: soPath
     integer :: res, s
     res = -1
-    do s = 0, 7
+    do s = 0, PLUGIN_MAX_SLOTS - 1
       if (.not. gSlots(s)%active) then
         res = pluginLoadSoIntoSlot(s, soPath)
         return
@@ -672,7 +673,7 @@ contains
   subroutine pluginUnloadSlot(slot)
     integer, intent(in) :: slot
     integer(c_int) :: dummy
-    if (slot < 0 .or. slot > 7) return
+    if (slot < 0 .or. slot >= PLUGIN_MAX_SLOTS) return
     if (.not. gSlots(slot)%active) return
 
     if (.not. gSlots(slot)%is_builtin .and. &
@@ -692,7 +693,7 @@ contains
 
   subroutine pluginCleanup()
     integer :: s
-    do s = 0, 7
+    do s = 0, PLUGIN_MAX_SLOTS - 1
       if (gSlots(s)%active .and. .not. gSlots(s)%is_builtin) then
         call pluginUnloadSlot(s)
       end if
@@ -793,14 +794,14 @@ contains
     end if
     write(u, '(A)') ""
 
-    do i = 0, 7
+    do i = 0, PLUGIN_MAX_SLOTS - 1
       if (gSlots(i)%active .and. len_trim(gSlots(i)%so_path) > 0) then
         fname = trim(gSlots(i)%so_path)
         slashPos = scan(fname, '/', back=.true.)
         if (slashPos > 0) fname = fname(slashPos + 1:)
-        write(u, '("SLOT", I1, "=", A)') i, trim(fname)
+        write(u, '("SLOT", I0, "=", A)') i, trim(fname)
       else
-        write(u, '("SLOT", I1, "=")') i
+        write(u, '("SLOT", I0, "=")') i
       end if
     end do
 
@@ -809,7 +810,7 @@ contains
   end function savePluginCfg
 
   subroutine pluginAutoloadMgr()
-    integer :: u, ios, s, dummy
+    integer :: u, ios, s, dummy, eqPos, cPos
     character(len=256) :: line, trimmedLine, valPart, probePath
     logical :: ex
 
@@ -863,14 +864,28 @@ contains
 
         if (len_trim(trimmedLine) >= 6 .and. &
             trimmedLine(1:4) == "SLOT" .and. &
-            trimmedLine(5:5) >= '0' .and. trimmedLine(5:5) <= '7' .and. &
-            trimmedLine(6:6) == '=') then
+            trimmedLine(5:5) >= '0' .and. trimmedLine(5:5) <= '9') then
           s = iachar(trimmedLine(5:5)) - iachar('0')
-          valPart = adjustl(trimmedLine(7:))
-          if (len_trim(valPart) > 0) then
-            probePath = resolveSoPath(trim(valPart))
-            if (len_trim(probePath) > 0) then
-              dummy = pluginLoadSoIntoSlot(s, trim(probePath))
+          eqPos = 0
+          if (trimmedLine(6:6) == '=') then
+            eqPos = 6
+          else if (len_trim(trimmedLine) >= 7 .and. &
+                   trimmedLine(6:6) >= '0' .and. &
+                   trimmedLine(6:6) <= '9' .and. &
+                   trimmedLine(7:7) == '=') then
+            s = s * 10 + (iachar(trimmedLine(6:6)) - iachar('0'))
+            eqPos = 7
+          end if
+          if (eqPos > 0 .and. s < PLUGIN_MAX_SLOTS) then
+            valPart = adjustl(trimmedLine(eqPos + 1:))
+            cPos = index(valPart, ',')
+            if (cPos > 0) valPart = valPart(1:cPos - 1)
+            valPart = adjustl(valPart)
+            if (len_trim(valPart) > 0) then
+              probePath = resolveSoPath(trim(valPart))
+              if (len_trim(probePath) > 0) then
+                dummy = pluginLoadSoIntoSlot(s, trim(probePath))
+              end if
             end if
           end if
         end if
@@ -915,7 +930,7 @@ contains
     procedure(se_plugin_exec_fn), pointer :: exec_proc => null()
 
     res = -1
-    if (slot < 0 .or. slot > 7) return
+    if (slot < 0 .or. slot >= PLUGIN_MAX_SLOTS) return
     if (.not. gSlots(slot)%active) return
 
     if (gSlots(slot)%is_builtin) then
@@ -1005,16 +1020,17 @@ contains
   subroutine showPluginPaletteCtx(ctx)
     integer, intent(in) :: ctx
     integer :: activeRows, activeCols, top, left, width, height
-    integer :: k, sel, i, numItems, targetSlot, slotToExec, res
-    integer :: activeIndices(8)
+    integer :: k, sel, scrollTop, visRows, row, idx, i, numItems
+    integer :: targetSlot, slotToExec, res
+    integer :: activeIndices(PLUGIN_MAX_SLOTS)
     character(len=64) :: title
     character(len=80) :: lineStr
     character :: marker
-    character(len=13) :: paddedName
+    character(len=12) :: paddedName
     character(len=30) :: paddedDesc
 
     numItems = 0
-    do i = 0, 7
+    do i = 0, PLUGIN_MAX_SLOTS - 1
       if (gSlots(i)%active) then
         numItems = numItems + 1
         activeIndices(numItems) = i
@@ -1028,8 +1044,9 @@ contains
     end if
 
     call halConsoleGetSize(activeRows, activeCols)
+    visRows = min(numItems, 8)
     width = 50
-    height = numItems + 6
+    height = visRows + 6
     top = 1
     if (activeRows > height) top = ((activeRows - height) / 2) + 1
     left = 1
@@ -1053,26 +1070,34 @@ contains
     end select
 
     sel = 1
+    scrollTop = 0
     call halConsoleSetCursorVis(0)
 
     do
+      if (sel - 1 < scrollTop) then
+        scrollTop = sel - 1
+      else if (sel - 1 >= scrollTop + visRows) then
+        scrollTop = sel - visRows
+      end if
+
       call modalDrawFrame(top, left, width, height, title)
 
-      do i = 1, numItems
-        if (i == sel) then
+      do row = 1, visRows
+        idx = scrollTop + row
+        if (idx == sel) then
           marker = '>'
         else
           marker = ' '
         end if
-        paddedName = gSlots(activeIndices(i))%name
-        paddedDesc = gSlots(activeIndices(i))%description
-        write(lineStr, '(A1, "[", I1, "] ", A13, A30)') &
-          marker, activeIndices(i), paddedName, paddedDesc
-        call modalDrawRowLeft(top + 2 + i, left, width, lineStr(1:48))
+        paddedName = gSlots(activeIndices(idx))%name
+        paddedDesc = gSlots(activeIndices(idx))%description
+        write(lineStr, '(A1, "[", I2.2, "] ", A12, A30)') &
+          marker, activeIndices(idx), paddedName, paddedDesc
+        call modalDrawRowLeft(top + 2 + row, left, width, lineStr(1:48))
       end do
 
-      call modalDrawHorizBorder(top + 3 + numItems, left, width)
-      call modalDrawRowCentered(top + 4 + numItems, left, width, &
+      call modalDrawHorizBorder(top + 3 + visRows, left, width)
+      call modalDrawRowCentered(top + 4 + visRows, left, width, &
         " [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ")
       call halConsoleFlush()
 
@@ -1097,7 +1122,7 @@ contains
         else
           sel = 1
         end if
-      else if (k >= iachar('0') .and. k <= iachar('7')) then
+      else if (k >= iachar('0') .and. k <= iachar('9')) then
         targetSlot = k - iachar('0')
         do i = 1, numItems
           if (activeIndices(i) == targetSlot) then
@@ -1134,8 +1159,9 @@ contains
   end subroutine showPluginPaletteCtx
 
   subroutine pluginManagerUI()
-    integer :: prevSplash, k, sel, i, dummy, activeCount
-    character(len=80) :: lines(16)
+    integer :: prevSplash, k, sel, scrollTop, visRows, row, i, dummy
+    integer :: activeCount, activeRows, activeCols
+    character(len=80) :: lines(24)
     character(len=256) :: lineStr, pathBuf
     character(len=16) :: nameStr
     character(len=6) :: typeStr
@@ -1151,10 +1177,25 @@ contains
     call halConsoleSetCursorVis(0)
 
     sel = 0
+    scrollTop = 0
 
     do
+      call halConsoleGetSize(activeRows, activeCols)
+      if (activeRows >= 32) then
+        visRows = PLUGIN_MAX_SLOTS
+      else
+        visRows = 8
+      end if
+      if (visRows >= PLUGIN_MAX_SLOTS) then
+        scrollTop = 0
+      else if (sel < scrollTop) then
+        scrollTop = sel
+      else if (sel >= scrollTop + visRows) then
+        scrollTop = sel - visRows + 1
+      end if
+
       activeCount = 0
-      do i = 0, 7
+      do i = 0, PLUGIN_MAX_SLOTS - 1
         if (gSlots(i)%active) activeCount = activeCount + 1
       end do
 
@@ -1164,17 +1205,18 @@ contains
         "              SE - Plugin Manager (64-Bit Dynamic Shared Objects)"
       lines(2) = ""
       write(lines(3), &
-        '("   Search: [", A32, "]                Loaded: [", I1, "/8]")') &
+        '("   Search: [", A32, "]               Loaded: [", I0, "/16]")') &
         spDisp, activeCount
       lines(4) = ""
       lines(5) = &
-        "   Slot Plugin Name      Type   Size    Exec Mode  " // &
-        "Capabilities     Status "
+        "  Slot  Plugin Name      Type   Size    Exec Mode  " // &
+        "Capabilities    Status  "
       lines(6) = &
-        "   ----+----------------+------+-------+----------+" // &
+        "  -----+----------------+------+-------+----------+" // &
         "---------------+--------"
 
-      do i = 0, 7
+      do row = 0, visRows - 1
+        i = scrollTop + row
         if (i == sel) then
           marker = '>'
         else
@@ -1211,8 +1253,8 @@ contains
             capStr = "Standard"
           end if
 
-          write(lines(7 + i), &
-            '("  ", A1, "[", I1, "] ", A16, " ", A6, " ", A7, " ", A10, &
+          write(lines(7 + row), &
+            '("  ", A1, "[", I2.2, "] ", A16, " ", A6, " ", A7, " ", A10, &
             & " ", A15, " [Ready] ")') &
             marker, i, nameStr, typeStr, sizeStr, modeStr, capStr
         else
@@ -1221,19 +1263,19 @@ contains
           sizeStr = "--"
           modeStr = "--"
           capStr = "--"
-          write(lines(7 + i), &
-            '("  ", A1, "[", I1, "] ", A16, " ", A6, " ", A7, " ", A10, &
+          write(lines(7 + row), &
+            '("  ", A1, "[", I2.2, "] ", A16, " ", A6, " ", A7, " ", A10, &
             & " ", A15, " [Free]  ")') &
             marker, i, nameStr, typeStr, sizeStr, modeStr, capStr
         end if
       end do
 
-      lines(15) = ""
-      lines(16) = &
+      lines(7 + visRows) = ""
+      lines(8 + visRows) = &
         " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   " // &
         "[S]=Save Config   [Q]=Exit"
 
-      call renderCenteredTextBlock(lines, 16, 75)
+      call renderCenteredTextBlock(lines, 8 + visRows, 75)
       call halConsoleFlush()
 
       k = halKeyboardWaitKey()
@@ -1243,11 +1285,11 @@ contains
         if (sel > 0) then
           sel = sel - 1
         else
-          sel = 7
+          sel = PLUGIN_MAX_SLOTS - 1
         end if
       else if (k == keyDown .or. k == keyTab) then
-        sel = mod(sel + 1, 8)
-      else if (k >= iachar('0') .and. k <= iachar('7')) then
+        sel = mod(sel + 1, PLUGIN_MAX_SLOTS)
+      else if (k >= iachar('0') .and. k <= iachar('9')) then
         sel = k - iachar('0')
       else if (k == iachar('p') .or. k == iachar('P')) then
         pathBuf = gPluginSearchPath(1:min(len_trim(gPluginSearchPath), 128))

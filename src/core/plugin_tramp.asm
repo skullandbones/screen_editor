@@ -40,7 +40,6 @@ FAR_SLOT_BASE_ADDR:	DW	0
 FAR_SECT_DEST:		DW	0
 RELOC_BIAS:		DB	0
 RELOC_CUR_BYTE:		DB	0
-PLUGIN_REGISTRY:	DS	8 * 32
 POPUP_CONTEXT_ID:	DB	0
 POPUP_ROW:		DB	0
 POPUP_COL:		DB	0
@@ -1911,7 +1910,6 @@ BDOS_RESTORE_DMA:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 HOST_SAVE_PLUGIN_CFG_DISK:
-	CALL BDOS_CFG_DMA
 	CALL INIT_PLUGIN_CFG_FCB
 	LD C,19				; Delete existing PLUGIN.CFG
 	CALL BDOS_CFG_FCB
@@ -1920,17 +1918,23 @@ HOST_SAVE_PLUGIN_CFG_DISK:
 	CALL BDOS_CFG_FCB
 	INC A
 	JR Z,HSPC_ERR
-	LD C,21				; Write sector 0 (bytes 0..127)
-	CALL BDOS_CFG_FCB
-	OR A
-	JR NZ,HSPC_ERR_CLOSE
-	LD DE,CFG_IO_BUF+128
-	LD C,26				; Set DMA to sector 1
+	LD HL,CFG_IO_BUF
+	LD B,PLUGIN_CFG_BUF_SIZE / 128	; 4 sectors (512 bytes)
+HSPC_WR_LOOP:
+	PUSH BC
+	PUSH HL
+	EX DE,HL
+	LD C,26				; Set DMA to current sector
 	CALL BDOS_ENTRY
-	LD C,21				; Write sector 1 (bytes 128..255)
+	LD C,21				; Write sequential sector
 	CALL BDOS_CFG_FCB
+	POP HL
+	POP BC
 	OR A
 	JR NZ,HSPC_ERR_CLOSE
+	LD DE,128
+	ADD HL,DE
+	DJNZ HSPC_WR_LOOP
 	LD C,16				; Close file
 	CALL BDOS_CFG_FCB
 	INC A
@@ -1948,10 +1952,10 @@ HSPC_ERR:
 	RET
 
 ;------------------------------------------------------------------------------
-; HOST_LOAD_PLUGIN_CFG_DISK: Read 256-byte configuration from PLUGIN.CFG file
+; HOST_LOAD_PLUGIN_CFG_DISK: Read 512-byte configuration from PLUGIN.CFG file
 ;
 ; Purpose:
-;   Sets DMA to CFG_IO_BUF, opens PLUGIN.CFG, reads up to 256 bytes (2 CP/M
+;   Sets DMA to CFG_IO_BUF, opens PLUGIN.CFG, reads up to 512 bytes (4 CP/M
 ;   sectors) into CFG_IO_BUF, closes file, and restores DMA to 0080H.
 ;
 ; Call Usage / Protocol:
@@ -1967,29 +1971,42 @@ HSPC_ERR:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 HOST_LOAD_PLUGIN_CFG_DISK:
-	CALL BDOS_CFG_DMA
 	CALL INIT_PLUGIN_CFG_FCB
 	LD C,15				; Open
 	CALL BDOS_CFG_FCB
 	INC A
 	JR Z,HLPC_NOT_FOUND
 
-	; Pre-fill CFG_IO_BUF (256 bytes) with 1AH (CP/M EOF)
+	; Pre-fill CFG_IO_BUF (512 bytes) with 1AH (CP/M EOF)
 	LD HL,CFG_IO_BUF
 	LD (HL),1AH
 	LD DE,CFG_IO_BUF+1
 	LD BC,PLUGIN_CFG_BUF_SIZE - 1
 	LDIR
 
-	LD C,20				; Read sector 0
-	CALL BDOS_CFG_FCB
-	OR A
-	JR NZ,HLPC_READ_ERR
-	LD DE,CFG_IO_BUF+128
-	LD C,26				; Set DMA to sector 1
+	LD HL,CFG_IO_BUF
+	LD B,PLUGIN_CFG_BUF_SIZE / 128	; Read up to 4 sectors (512 bytes)
+HLPC_RD_LOOP:
+	PUSH BC
+	PUSH HL
+	EX DE,HL
+	LD C,26				; Set DMA to current sector
 	CALL BDOS_ENTRY
-	LD C,20				; Read sector 1 (EOF ok for 128B cfg)
+	LD C,20				; Read sequential sector
 	CALL BDOS_CFG_FCB
+	POP HL
+	POP BC
+	OR A
+	JR NZ,HLPC_RD_EOF
+	LD DE,128
+	ADD HL,DE
+	DJNZ HLPC_RD_LOOP
+	JR HLPC_CLOSE_OK
+HLPC_RD_EOF:
+	LD A,B
+	CP PLUGIN_CFG_BUF_SIZE / 128	; EOF on very first sector -> error
+	JR Z,HLPC_READ_ERR
+HLPC_CLOSE_OK:
 	LD C,16				; Close
 	CALL BDOS_CFG_FCB
 	CALL BDOS_RESTORE_DMA

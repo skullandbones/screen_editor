@@ -19,7 +19,7 @@ format standards.
 | RomWBW Upper Common RAM (> 0x8000)                                      |
 | - Fixed resident across all bank switches                               |
 | - PLUGIN_HOST_API Vector Table & Inter-Bank Trampolines                 |
-| - PLUGIN_REGISTRY (8 slots x 32 bytes = 256 bytes)                      |
+| - PLUGIN_REGISTRY (16 slots x 32 bytes = 512 bytes)                     |
 | - ACTIVE_LINE_BUF (1,024 bytes) & ACTIVE_LINE_LEN                       |
 +-------------------------------------------------------------------------+
                                    |
@@ -127,8 +127,9 @@ Following the code image is a bitstream of length `(PROG_SIZE + 7) // 8` bytes.
 ## 3. Plugin Registry & Dynamic Far RAM Sub-Allocation
 
 `SE.COM` maintains an active plugin registry in resident Common RAM
-(`PLUGIN_REGISTRY`, 256 bytes). The table supports up to 8 loaded plugins
-simultaneously (`PLUGIN_MAX_SLOTS = 8`), each described by a 32-byte descriptor.
+(`PLUGIN_REGISTRY`, 512 bytes). The table supports up to 16 loaded plugins
+simultaneously (`PLUGIN_MAX_SLOTS = 16`), each described by a 32-byte
+descriptor.
 
 ### 32-Byte Registry Entry Layout
 
@@ -339,16 +340,16 @@ PLUGIN_HOST_API (+0):
 | `+38` | Word | `PTR_BLOCK_START` | Pointer to block start line word. |
 | `+40` | Word | `PTR_BLOCK_END` | Pointer to block end line word. |
 | `+42` | Word | `PTR_TAB_WIDTH` | Pointer to tab width byte (`4` or `8`).|
-| `+44` | Word | `PTR_REGISTRY` | Pointer to 256B `PLUGIN_REGISTRY` table. |
+| `+44` | Word | `PTR_REGISTRY` | Pointer to 512B `PLUGIN_REGISTRY` table. |
 | `+46` | Vector | `CALL_CHECK_KEY` | Non-blocking key check (`Z`/`NZ`). |
 | `+49` | Vector | `CALL_CLEAR_DOCUMENT`| Reset document slots & buffer. |
 | `+52` | Vector | `CALL_LOCATE_RC` | Cursor to Row `H`, Col `L`. |
 | `+55` | Vector | `CALL_LOAD_PLUGIN` | Load plugin (`DE` = filename). |
-| `+58` | Vector | `CALL_UNLOAD_SLOT` | Unload plugin in slot `A` (`0`..`7`). |
+| `+58` | Vector | `CALL_UNLOAD_SLOT` | Unload plugin in slot `A` (`0`..`15`). |
 | `+61` | Vector | `CALL_REDRAW_BASE` | Redraw host screen for context in `A`. |
 | `+64` | Vector | `CALL_OPEN_PLUGIN_UI`| Interactive plugin file selector UI. |
-| `+67` | Vector | `CALL_SAVE_PLUGIN_CFG`| Save 128B plugin config from `DE`. |
-| `+70` | Vector | `CALL_LOAD_PLUGIN_CFG`| Load 128B plugin config to `DE`. |
+| `+67` | Vector | `CALL_SAVE_PLUGIN_CFG`| Save 512B plugin config from `DE`. |
+| `+70` | Vector | `CALL_LOAD_PLUGIN_CFG`| Load 512B plugin config to `DE`. |
 | `+73` | Vector | `CALL_RENDER_STATUS_BAR`| Render bottom status bar. |
 | `+76` | Vector | `CALL_TERM_HIDE_CURSOR`| Hide hardware cursor. |
 | `+79` | Vector | `CALL_TERM_SHOW_CURSOR`| Show hardware cursor. |

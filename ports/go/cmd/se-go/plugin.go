@@ -280,8 +280,10 @@ type pluginSlot struct {
 	fileSize  int64
 }
 
+const pluginMaxSlots = 16
+
 var (
-	gPluginSlots      [8]pluginSlot
+	gPluginSlots      [pluginMaxSlots]pluginSlot
 	gPluginSearchPath = "plugins:./plugins:."
 	gPluginAutoProbe  = false
 )
@@ -601,13 +603,13 @@ func goHostSaveFileDialog(dest *C.char, maxLen C.size_t) C.int {
 }
 
 func pluginInitRegistry() {
-	for i := 0; i < 8; i++ {
+	for i := 0; i < pluginMaxSlots; i++ {
 		gPluginSlots[i] = pluginSlot{}
 	}
 }
 
 func pluginLoadSoIntoSlot(slot int, soPath string) int {
-	if slot < 0 || slot >= 8 || soPath == "" {
+	if slot < 0 || slot >= pluginMaxSlots || soPath == "" {
 		return -1
 	}
 	cPath := C.CString(soPath)
@@ -668,7 +670,7 @@ func pluginLoadByName(filename string) int {
 	if filename == "" {
 		return -1
 	}
-	for i := 0; i < 8; i++ {
+	for i := 0; i < pluginMaxSlots; i++ {
 		if gPluginSlots[i].active &&
 			strings.EqualFold(gPluginSlots[i].name, filename) {
 			return i
@@ -690,7 +692,7 @@ func pluginLoadByName(filename string) int {
 	for _, cand := range candidates {
 		if strings.HasSuffix(cand, ".so") {
 			if _, err := os.Stat(cand); err == nil {
-				for s := 0; s < 8; s++ {
+				for s := 0; s < pluginMaxSlots; s++ {
 					if !gPluginSlots[s].active {
 						return pluginLoadSoIntoSlot(
 							s, cand,
@@ -765,7 +767,7 @@ func savePluginCfg() bool {
 	}
 	fmt.Fprintf(w, "AUTO_PROBE=%d\n\n", probeVal)
 
-	for i := 0; i < 8; i++ {
+	for i := 0; i < pluginMaxSlots; i++ {
 		if gPluginSlots[i].active && gPluginSlots[i].soPath != "" {
 			fname := filepath.Base(gPluginSlots[i].soPath)
 			fmt.Fprintf(w, "SLOT%d=%s\n", i, fname)
@@ -808,17 +810,34 @@ func pluginAutoloadMgr() {
 					v == "y" || v == "Y")
 				continue
 			}
-			if strings.HasPrefix(line, "SLOT") &&
-				len(line) >= 7 &&
-				line[4] >= '0' && line[4] <= '7' &&
-				line[5] == '=' {
-				slot := int(line[4] - '0')
-				val := strings.TrimSpace(line[6:])
+			if strings.HasPrefix(line, "SLOT") {
+				rest := line[4:]
+				eq := strings.IndexByte(rest, '=')
+				if eq < 1 || eq > 2 {
+					continue
+				}
+				slot := 0
+				valid := true
+				for j := 0; j < eq; j++ {
+					c := rest[j]
+					if c < '0' || c > '9' {
+						valid = false
+						break
+					}
+					slot = slot*10 + int(c-'0')
+				}
+				if !valid || slot >= pluginMaxSlots {
+					continue
+				}
+				val := rest[eq+1:]
+				if ci := strings.IndexByte(val, ','); ci >= 0 {
+					val = val[:ci]
+				}
+				val = strings.TrimSpace(val)
 				if val == "" {
 					continue
 				}
-				p := resolveSoPath(val)
-				if p != "" {
+				if p := resolveSoPath(val); p != "" {
 					pluginLoadSoIntoSlot(slot, p)
 				}
 			}
@@ -856,7 +875,7 @@ func pluginAutoloadMgr() {
 }
 
 func pluginUnloadSlot(slot int) {
-	if slot < 0 || slot >= 8 || !gPluginSlots[slot].active {
+	if slot < 0 || slot >= pluginMaxSlots || !gPluginSlots[slot].active {
 		return
 	}
 	if gPluginSlots[slot].handle != nil {
@@ -866,7 +885,7 @@ func pluginUnloadSlot(slot int) {
 }
 
 func pluginCleanup() {
-	for i := 0; i < 8; i++ {
+	for i := 0; i < pluginMaxSlots; i++ {
 		if !gPluginSlots[i].isBuiltin {
 			pluginUnloadSlot(i)
 		}
@@ -874,7 +893,7 @@ func pluginCleanup() {
 }
 
 func pluginExecSlot(slot int, action int) int {
-	if slot < 0 || slot >= 8 || !gPluginSlots[slot].active {
+	if slot < 0 || slot >= pluginMaxSlots || !gPluginSlots[slot].active {
 		return -1
 	}
 
@@ -1004,7 +1023,7 @@ func showPluginPalette() {
 
 func showPluginPaletteCtx(ctx int) {
 	var activeIndices []int
-	for i := 0; i < 8; i++ {
+	for i := 0; i < pluginMaxSlots; i++ {
 		if gPluginSlots[i].active {
 			activeIndices = append(activeIndices, i)
 		}
@@ -1017,8 +1036,12 @@ func showPluginPaletteCtx(ctx int) {
 	}
 
 	activeRows, activeCols := getActiveDims()
+	visRows := len(activeIndices)
+	if visRows > 8 {
+		visRows = 8
+	}
 	width := uint8(50)
-	height := uint8(len(activeIndices) + 6)
+	height := uint8(visRows + 6)
 	top := uint8(1)
 	if activeRows > height {
 		top = ((activeRows - height) / 2) + 1
@@ -1045,29 +1068,38 @@ func showPluginPaletteCtx(ctx int) {
 	}
 
 	sel := 0
+	scrollTop := 0
 	halConsoleSetCursorVis(0)
 
 	for {
+		if sel < scrollTop {
+			scrollTop = sel
+		} else if sel >= scrollTop+visRows {
+			scrollTop = sel - visRows + 1
+		}
+
 		modalDrawFrame(top, left, width, height, title)
 
-		for i, slotIdx := range activeIndices {
+		for row := 0; row < visRows; row++ {
+			idx := scrollTop + row
+			slotIdx := activeIndices[idx]
 			marker := ' '
-			if i == sel {
+			if idx == sel {
 				marker = '>'
 			}
 			name := gPluginSlots[slotIdx].name
 			desc := gPluginSlots[slotIdx].descText
 			lineStr := fmt.Sprintf(
-				"%c[%d] %-13.13s%-30.30s",
+				"%c[%02d] %-12.12s%-30.30s",
 				marker, slotIdx, name, desc,
 			)
-			modalDrawRowLeft(top+3+uint8(i), left, width, lineStr)
+			modalDrawRowLeft(top+3+uint8(row), left, width, lineStr)
 		}
 
-		actCount := uint8(len(activeIndices))
-		modalDrawHorizBorder(top+3+actCount, left, width)
+		visCnt := uint8(visRows)
+		modalDrawHorizBorder(top+3+visCnt, left, width)
 		modalDrawRowCentered(
-			top+4+actCount, left, width,
+			top+4+visCnt, left, width,
 			" [Up]   [Down]=Select  [Enter]=Exec  [ESC]=Exit ",
 		)
 		halConsoleFlush()
@@ -1095,7 +1127,7 @@ func showPluginPaletteCtx(ctx int) {
 			sel = (sel + 1) % len(activeIndices)
 			continue
 		}
-		if k >= '0' && k <= '7' {
+		if k >= '0' && k <= '9' {
 			targetSlot := int(k - '0')
 			found := false
 			for i, idx := range activeIndices {
@@ -1242,12 +1274,26 @@ func pluginManagerUI() {
 	prevSplash := getIsSplashScreen()
 	setIsSplashScreen(1)
 	selected := 0
+	scrollTop := 0
 
 	halConsoleSetCursorVis(0)
 
 	for {
+		activeRows, _ := getActiveDims()
+		visRows := 8
+		if activeRows >= 32 {
+			visRows = pluginMaxSlots
+		}
+		if visRows >= pluginMaxSlots {
+			scrollTop = 0
+		} else if selected < scrollTop {
+			scrollTop = selected
+		} else if selected >= scrollTop+visRows {
+			scrollTop = selected - visRows + 1
+		}
+
 		activeCount := 0
-		for i := 0; i < 8; i++ {
+		for i := 0; i < pluginMaxSlots; i++ {
 			if gPluginSlots[i].active {
 				activeCount++
 			}
@@ -1258,23 +1304,24 @@ func pluginManagerUI() {
 			spDisp = spDisp[:32]
 		}
 
-		lines := make([]string, 16)
+		lines := make([]string, 8+visRows)
 		lines[0] = "              SE - Plugin Manager " +
 			"(64-Bit Dynamic Shared Objects)"
 		lines[1] = ""
 		lines[2] = fmt.Sprintf(
-			"   Search: [%-32.32s]                Loaded: [%d/8]",
+			"   Search: [%-32.32s]               Loaded: [%d/16]",
 			spDisp, activeCount,
 		)
 		lines[3] = ""
-		lines[4] = "   Slot Plugin Name      " +
+		lines[4] = "  Slot  Plugin Name      " +
 			"Type   Size    Exec Mode  " +
-			"Capabilities     Status "
-		lines[5] = "   ----+----------------+" +
+			"Capabilities    Status  "
+		lines[5] = "  -----+----------------+" +
 			"------+-------+----------+" +
 			"---------------+--------"
 
-		for i := 0; i < 8; i++ {
+		for row := 0; row < visRows; row++ {
+			i := scrollTop + row
 			marker := ' '
 			if i == selected {
 				marker = '>'
@@ -1308,8 +1355,8 @@ func pluginManagerUI() {
 					capStr = "Read Only"
 				}
 
-				lines[6+i] = fmt.Sprintf(
-					"  %c[%d] %-16.16s "+
+				lines[6+row] = fmt.Sprintf(
+					"  %c[%02d] %-16.16s "+
 						"%-6.6s %-7.7s "+
 						"%-10.10s %-15.15s "+
 						"[Ready] ",
@@ -1318,8 +1365,8 @@ func pluginManagerUI() {
 					modeStr, capStr,
 				)
 			} else {
-				lines[6+i] = fmt.Sprintf(
-					"  %c[%d] %-16.16s "+
+				lines[6+row] = fmt.Sprintf(
+					"  %c[%02d] %-16.16s "+
 						"%-6.6s %-7.7s "+
 						"%-10.10s %-15.15s "+
 						"[Free]  ",
@@ -1330,8 +1377,8 @@ func pluginManagerUI() {
 			}
 		}
 
-		lines[14] = ""
-		lines[15] = " [Up/Dn]=Sel   [L]=Load   " +
+		lines[6+visRows] = ""
+		lines[7+visRows] = " [Up/Dn]=Sel   [L]=Load   " +
 			"[U]=Unload   [P]=Path   " +
 			"[S]=Save Config   [Q]=Exit"
 
@@ -1346,10 +1393,11 @@ func pluginManagerUI() {
 			break
 		}
 		if k == keyUp {
-			selected = (selected - 1 + 8) % 8
+			selected = (selected - 1 + pluginMaxSlots) %
+				pluginMaxSlots
 		} else if k == keyDown || k == keyTab {
-			selected = (selected + 1) % 8
-		} else if k >= '0' && k <= '7' {
+			selected = (selected + 1) % pluginMaxSlots
+		} else if k >= '0' && k <= '9' {
 			selected = int(k - '0')
 		} else if k == 'p' || k == 'P' {
 			sp := modalPromptText(
