@@ -2,16 +2,19 @@
 """
 tests/test_z80dbg_target_modal.py - E2E RomWBW Test for Z80DBG Target Modals
 
-Validates specifying .COM files via Z80DBG.PRL modals on RomWBW:
-1. Startup OPEN TARGET .COM modal when launching from (Untitled):
-   - Non-existent file shows error notice and returns to modal cleanly.
+Validates specifying .COM files via Z80DBG.PRL on RomWBW:
+1. Startup Tier 1 Open File browser ("Select .COM file to debug") with *.COM
+   filter when launching from (Untitled):
+   - Verifies *.COM filter displays .COM binaries and hides non-.COM files.
+   - Non-existent file shows File Not Found alert and returns to browser.
    - ESC cancels cleanly back to SE.COM with zero bank leak.
-2. Startup OPEN TARGET .COM modal with drive+user prefix and bare stem
-   ('C0:ZMLT1' without '.COM') -> loads C0:ZMLT1.COM and executes Z180 MLT.
-3. Mid-session [L] Load .COM modal:
-   - Non-existent file preserves active C0:ZMLT1.COM session intact.
-   - 'C:ZDBG1.COM ARG1 23' switches target, populates 0080H args, and runs.
+2. Startup "Select .COM file to debug" browser with bare stem ('ZMLT1' on
+   prefilled 'C0:') -> defaults .COM extension, loads C0:ZMLT1.COM, runs MLT.
+3. Mid-session [L] Load .COM opens Tier 1 "Select .COM file to debug" browser:
+   - Non-existent file + ESC preserves active C0:ZMLT1.COM session intact.
+   - Selecting 'ZDBG1.COM' switches target cleanly and runs ZDBG1.COM.
 4. Mid-session [A] Args/Target modal:
+   - Populates virtual 0080H command-line tail ('ARG1 23').
    - Switching via drive-prefixed 'C:ZMLT1.COM' loads cleanly.
    - Non-existent 'C:MISSING.COM' preserves active C:ZMLT1.COM session.
 """
@@ -193,12 +196,15 @@ def run_test():
         zdbg_com_p = os.path.join(tmp_dir, "ZDBG1.COM")
         zmlt_asm_p = os.path.join(tmp_dir, "ZMLT1.ASM")
         zmlt_com_p = os.path.join(tmp_dir, "ZMLT1.COM")
+        znote_txt_p = os.path.join(tmp_dir, "ZNOTE.TXT")
         cfg_p = os.path.join(tmp_dir, "PLUGIN.CFG")
 
         with open(zdbg_asm_p, "wb") as f:
             f.write(ZDBG_MINI_ASM.replace("\n", "\r\n").encode("ascii"))
         with open(zmlt_asm_p, "wb") as f:
             f.write(ZMLT_MINI_ASM.replace("\n", "\r\n").encode("ascii"))
+        with open(znote_txt_p, "wb") as f:
+            f.write(b"NOT A COM FILE\r\n")
 
         for src_p, out_p in ((zdbg_asm_p, zdbg_com_p),
                              (zmlt_asm_p, zmlt_com_p)):
@@ -240,6 +246,7 @@ def run_test():
             (cfg_p, "PLUGIN.CFG"),
             (zdbg_com_p, "ZDBG1.COM"),
             (zmlt_com_p, "ZMLT1.COM"),
+            (znote_txt_p, "ZNOTE.TXT"),
         ]
         for lp, cname in inject_list:
             if not cpmcp_put(cpmrm_bin, cpmcp_bin, img_file, lp, cname):
@@ -291,38 +298,56 @@ def run_test():
             print("[+] Step 2: Entered SE.COM (Untitled) cleanly.",
                   flush=True)
 
-            print("[*] Step 3: Testing startup OPEN TARGET .COM modal "
-                  "(missing file retry & ESC cancel)...", flush=True)
+            print("[*] Step 3: Testing startup 'Select .COM file to debug' "
+                  "browser (*.COM filter, File Not Found, ESC cancel)...",
+                  flush=True)
             os.write(master, b"\x10")
             read_until(master, b"Z80DBG", timeout=12.0)
             drain_pty(master, idle_s=0.25, max_s=1.0)
             os.write(master, b"\r")
-            out = read_until(master, b"OPEN TARGET .COM", timeout=15.0)
-            out += drain_pty(master, idle_s=0.3, max_s=1.2)
+            out = read_until(master, b"Enter filename to open:", timeout=15.0)
+            out += drain_pty(master, idle_s=0.35, max_s=1.5)
             plain_m = strip_ansi(out)
-            if (b"OPEN TARGET .COM" not in plain_m
-                    or b"=" * 60 in plain_m):
-                print(f"[-] Step 3: Startup OPEN TARGET .COM modal missing "
-                      f"or malformed. Buffer: {repr(plain_m[-400:])}",
-                      flush=True)
+            if (b"Select .COM file to debug" not in plain_m
+                    or b"[*.COM]" not in plain_m
+                    or b"SE.COM" not in plain_m
+                    or b"ZNOTE.TXT" in plain_m
+                    or b"PLUGIN.CFG" in plain_m):
+                print(f"[-] Step 3: Startup browser title or *.COM filter "
+                      f"mismatch. Buffer: {repr(plain_m[-600:])}", flush=True)
                 return False
 
+            # If multi-page, PgDn to Page 2 and confirm ZDBG1.COM/ZMLT1.COM
+            if b"Page 1/2" in plain_m:
+                os.write(master, b"\x1b[6~")
+                out_p2 = read_until(master, b"Enter filename to open:",
+                                    timeout=10.0)
+                out_p2 += drain_pty(master, idle_s=0.3, max_s=1.2)
+                plain_p2 = strip_ansi(out_p2)
+                if (b"ZDBG1.COM" not in plain_p2
+                        or b"ZMLT1.COM" not in plain_p2
+                        or b"ZNOTE.TXT" in plain_p2):
+                    print(f"[-] Step 3: Page 2 *.COM listing mismatch. "
+                          f"Buffer: {repr(plain_p2[-600:])}", flush=True)
+                    return False
+
+            # Type missing filename (appended to prefilled C0:)
             os.write(master, b"NOFILE.COM\r")
-            out = read_until(master, b"Cannot open target .COM file",
-                             timeout=10.0)
+            out = read_until(master, b"File Not Found", timeout=10.0)
             out += drain_pty(master, idle_s=0.25, max_s=1.0)
-            if b"Cannot open target .COM file" not in strip_ansi(out):
-                print(f"[-] Step 3: Missing load error notice. "
+            if b"File Not Found" not in strip_ansi(out):
+                print(f"[-] Step 3: Missing File Not Found alert. "
                       f"Buffer: {repr(strip_ansi(out)[-400:])}", flush=True)
                 return False
 
-            # Dismiss error -> must return to OPEN TARGET .COM modal
+            # Dismiss alert -> must return to 'Select .COM file to debug'
             os.write(master, b"\r")
-            out = read_until(master, b"OPEN TARGET .COM", timeout=10.0)
+            out = read_until(master, b"Select .COM file to debug",
+                             timeout=10.0)
             out += drain_pty(master, idle_s=0.25, max_s=1.0)
             plain = strip_ansi(out)
-            if b"OPEN TARGET .COM" not in plain or b"NOFILE.COM" not in plain:
-                print(f"[-] Step 3: Did not return to modal with retry input. "
+            if b"Select .COM file to debug" not in plain:
+                print(f"[-] Step 3: Did not return to debug browser screen. "
                       f"Buffer: {repr(plain[-400:])}", flush=True)
                 return False
 
@@ -334,24 +359,24 @@ def run_test():
                 print(f"[-] Step 3: ESC did not return cleanly to SE.COM. "
                       f"Buffer: {repr(strip_ansi(out)[-400:])}", flush=True)
                 return False
-            print("[+] Step 3: Startup modal retry and ESC cancel verified.",
-                  flush=True)
+            print("[+] Step 3: Startup browser, *.COM filter, File Not Found,"
+                  " and ESC cancel verified.", flush=True)
 
-            print("[*] Step 4: Loading 'C0:ZMLT1' (drive+user, no .COM) "
-                  "via startup modal...", flush=True)
+            print("[*] Step 4: Loading 'ZMLT1' (bare stem on prefilled C0:) "
+                  "via startup debug browser...", flush=True)
             os.write(master, b"\x10")
             read_until(master, b"Z80DBG", timeout=12.0)
             drain_pty(master, idle_s=0.25, max_s=1.0)
             os.write(master, b"\r")
-            out = read_until(master, b"OPEN TARGET .COM", timeout=15.0)
+            out = read_until(master, b"Enter filename to open:", timeout=15.0)
             drain_pty(master, idle_s=0.25, max_s=1.0)
-            os.write(master, b"C0:ZMLT1\r")
+            os.write(master, b"ZMLT1\r")
             out = read_until(master, b"C0:ZMLT1.COM", timeout=15.0)
             out += drain_pty(master, idle_s=0.4, max_s=1.5)
             plain = strip_ansi(out)
             if (b"Z80DBG: C0:ZMLT1.COM [PAUSED]" not in plain
                     or b"[L]d" not in plain):
-                print(f"[-] Step 4: Failed loading C0:ZMLT1 via modal. "
+                print(f"[-] Step 4: Failed loading C0:ZMLT1 via browser. "
                       f"Buffer: {repr(plain[-400:])}", flush=True)
                 return False
 
@@ -368,23 +393,31 @@ def run_test():
             print("[+] Step 4: Loaded and executed C0:ZMLT1.COM cleanly.",
                   flush=True)
 
-            print("[*] Step 5: Testing [L] Load modal non-destructive error "
-                  "and switching to 'C:ZDBG1.COM ARG1 23'...", flush=True)
+            print("[*] Step 5: Testing [L] debug browser non-destructive error"
+                  " and switching to 'ZDBG1.COM'...", flush=True)
             os.write(master, b"l")
-            read_until(master, b"OPEN TARGET .COM", timeout=10.0)
-            drain_pty(master, idle_s=0.2, max_s=0.8)
+            out_l = read_until(master, b"Enter filename to open:",
+                               timeout=10.0)
+            out_l += drain_pty(master, idle_s=0.25, max_s=1.0)
+            plain_l = strip_ansi(out_l)
+            if (b"Select .COM file to debug" not in plain_l
+                    or b"[*.COM]" not in plain_l
+                    or b"ZNOTE.TXT" in plain_l):
+                print(f"[-] Step 5: [L] did not show filtered debug browser. "
+                      f"Buffer: {repr(plain_l[-500:])}", flush=True)
+                return False
+
             os.write(master, b"BADFILE\r")
-            out = read_until(master, b"Cannot open target .COM file",
-                             timeout=10.0)
+            out = read_until(master, b"File Not Found", timeout=10.0)
             drain_pty(master, idle_s=0.2, max_s=0.8)
-            if b"Cannot open target .COM file" not in strip_ansi(out):
-                print(f"[-] Step 5: [L] error notice missing. "
+            if b"File Not Found" not in strip_ansi(out):
+                print(f"[-] Step 5: [L] File Not Found alert missing. "
                       f"Buffer: {repr(strip_ansi(out)[-400:])}", flush=True)
                 return False
 
-            # Dismiss error -> cancel modal -> verify C0:ZMLT1.COM preserved
+            # Dismiss alert -> ESC cancel -> verify C0:ZMLT1.COM preserved
             os.write(master, b"\r")
-            read_until(master, b"OPEN TARGET .COM", timeout=10.0)
+            read_until(master, b"Select .COM file to debug", timeout=10.0)
             drain_pty(master, idle_s=0.2, max_s=0.8)
             os.write(master, b"\x1b")
             out = read_until(master, b"C0:ZMLT1.COM", timeout=10.0)
@@ -394,30 +427,18 @@ def run_test():
                       f"Buffer: {repr(strip_ansi(out)[-400:])}", flush=True)
                 return False
 
-            # Now press [L] and load 'C:ZDBG1.COM ARG1 23'
+            # Press [L] and select 'ZDBG1.COM' (appended to prefilled C0:)
             os.write(master, b"l")
-            read_until(master, b"OPEN TARGET .COM", timeout=10.0)
+            read_until(master, b"Enter filename to open:", timeout=10.0)
             drain_pty(master, idle_s=0.2, max_s=0.8)
-            os.write(master, b"C:ZDBG1.COM ARG1 23\r")
+            os.write(master, b"ZDBG1.COM\r")
             out = read_until(master, b"Target .COM loaded", timeout=15.0)
             out += drain_pty(master, idle_s=0.4, max_s=1.5)
             plain = strip_ansi(out)
-            if (b"Z80DBG: C:ZDBG1.COM [PAUSED]" not in plain
+            if (b"Z80DBG: C0:ZDBG1.COM [PAUSED]" not in plain
                     or b"Target .COM loaded" not in plain):
-                print(f"[-] Step 5: [L] failed switching to C:ZDBG1.COM. "
+                print(f"[-] Step 5: [L] failed switching to C0:ZDBG1.COM. "
                       f"Buffer: {repr(plain[-400:])}", flush=True)
-                return False
-
-            # Verify ARG1 23 populated in virtual 0080H
-            os.write(master, b"m")
-            read_until(master, b"MEMORY DUMP ADDRESS", timeout=10.0)
-            drain_pty(master, idle_s=0.2, max_s=0.8)
-            os.write(master, b"0080\r")
-            out_m = read_until(master, b"ARG1 23", timeout=12.0)
-            out_m += drain_pty(master, idle_s=0.3, max_s=1.0)
-            if b"ARG1 23" not in strip_ansi(out_m):
-                print(f"[-] Step 5: Virtual 0080H missing 'ARG1 23'. "
-                      f"Buffer: {repr(strip_ansi(out_m)[-400:])}", flush=True)
                 return False
 
             # Toggle Trace Ring and back via Tab, then Run to full Console
@@ -438,17 +459,35 @@ def run_test():
                                timeout=15.0)
             out_g += drain_pty(master, idle_s=0.3, max_s=1.0)
             if b"ZDBG_MODAL_OK" not in strip_ansi(out_g):
-                print(f"[-] Step 5: C:ZDBG1.COM output missing. "
+                print(f"[-] Step 5: C0:ZDBG1.COM output missing. "
                       f"Buffer: {repr(strip_ansi(out_g)[-400:])}", flush=True)
                 return False
             os.write(master, b"\x1d")
             read_until(master, b"[EXITED]", timeout=10.0)
             drain_pty(master, idle_s=0.3, max_s=1.0)
-            print("[+] Step 5: [L] non-destructive error and drive-prefixed "
-                  "switch with args verified.", flush=True)
+            print("[+] Step 5: [L] debug browser error handling and target "
+                  "switch verified.", flush=True)
 
-            print("[*] Step 6: Testing [A] modal drive-prefixed switch "
-                  "'C:ZMLT1.COM' and non-destructive error...", flush=True)
+            print("[*] Step 6: Testing [A] modal args ('ARG1 23'), "
+                  "drive-prefixed switch 'C:ZMLT1.COM', and error...",
+                  flush=True)
+            os.write(master, b"a")
+            read_until(master, b"TARGET .COM & CMDLINE ARGS", timeout=10.0)
+            drain_pty(master, idle_s=0.2, max_s=0.8)
+            os.write(master, b"ARG1 23\r")
+            read_until(master, b"C0:ZDBG1.COM", timeout=12.0)
+            drain_pty(master, idle_s=0.3, max_s=1.0)
+            os.write(master, b"m")
+            read_until(master, b"MEMORY DUMP ADDRESS", timeout=10.0)
+            drain_pty(master, idle_s=0.2, max_s=0.8)
+            os.write(master, b"0080\r")
+            out_m = read_until(master, b"ARG1 23", timeout=12.0)
+            out_m += drain_pty(master, idle_s=0.3, max_s=1.0)
+            if b"ARG1 23" not in strip_ansi(out_m):
+                print(f"[-] Step 6: Virtual 0080H missing 'ARG1 23'. "
+                      f"Buffer: {repr(strip_ansi(out_m)[-400:])}", flush=True)
+                return False
+
             os.write(master, b"a")
             read_until(master, b"TARGET .COM & CMDLINE ARGS", timeout=10.0)
             drain_pty(master, idle_s=0.2, max_s=0.8)
