@@ -198,13 +198,31 @@ Triggered automatically after tree-mutating commands (`checkout`, `switch`,
    `GIT.PRL` sets a reload notice or prompts to reload the editor buffer.
 
 ### 4.3 Hard Safety Invariants
-1. **No Foreign Deletes**: Post-command sync MUST NEVER erase `CONFIG.GIT`,
-   `FILES.GIT`, `GITMSG.TMP`, `GIT.$$$`, `SE.COM`, `*.PRL`, `*.OVL`,
-   `PLUGIN.CFG`, or any file not previously tracked under the active `[TAG]`.
+1. **Two-Tier Protected File Policy**:
+   - **Always-Protected Control/Scratch Files**: `CONFIG.GIT`, `FILES.GIT`,
+     `GITMSG.TMP`, and `GIT.$$$` are NEVER synced, added, overwritten by user
+     payloads, or deleted under any mode.
+   - **Protected CP/M System Tools**: `SE.COM`, `GIT.COM`, `PLUGIN.CFG`,
+     `*.PRL`, and `*.OVL` are excluded from sync, addition, and deletion in
+     all normal repositories. Attempting `GIT ADD <tool>` without override
+     fails fast with an explicit protected-file error instead of Git's
+     misleading `pathspec` error.
+   - **Dedicated `CPMTOOLS` Override (`GIT.COM --TOOLS`)**: When the active
+     repository tag is strictly `CPMTOOLS` (via `GIT USE CPMTOOLS` or
+     `@CPMTOOLS`), passing `--TOOLS` sets `FLAG_HASH_TOOLS` (`0x04` on
+     `FNC_GIT_HASH`) and `FLAG_EXEC_TOOLS` (`0x08` on `FNC_GIT_EXEC`) to
+     enable binary-safe staging, committing, syncing, and fresh-drive
+     checkout of CP/M system tools (`SE.COM`, `GIT.COM`, `PLUGIN.CFG`,
+     `*.PRL`, `*.OVL`) without requiring Xmodem. `GIT.COM` itself is still
+     never deleted by post-sync (only atomically updated via `GIT.$$$`).
 2. **Collision Guard**: A repo sync MUST refuse to overwrite a file currently
    owned by another `[TAG]` in `FILES.GIT`.
 3. **Atomic Write Safety**: On CP/M, download to a temporary file (`GIT.$$$`)
    and rename upon complete CRC verification before replacing the target file.
+4. **Binary Record Fidelity**: Binary extensions (`.COM`, `.PRL`, `.OVL`,
+   `.OBJ`, `.LIB`, `.BIN`, `.REL`, `.SYS`, `.SPR`, `.NEX`, `.DAT`) and files
+   containing NUL bytes bypass `0x1A` EOF truncation and CRLF translation,
+   and are padded to 128-byte CP/M sector boundaries with `0x00` bytes.
 
 ---
 

@@ -383,6 +383,22 @@ Example C: Two Repositories on One CP/M Drive
        J>GIT USE SE_DOCS           (switch ACTIVE=SE_DOCS in CONFIG.GIT)
        J>GIT @MYAPP LOG -N 3       (one-shot command on another repo)
 
+Example D: Versioning CP/M Tools in [CPMTOOLS] & Bootstrapping a Fresh Drive
+  By default, SE.COM, GIT.COM, PLUGIN.CFG, *.PRL, and *.OVL are protected so
+  normal project repos cannot overwrite or erase editor/toolchain binaries.
+  To store and deploy CP/M tools without Xmodem, use the dedicated CPMTOOLS
+  repository with the --TOOLS override (requires ACTIVE=CPMTOOLS):
+  1. On a populated source drive (e.g. J:):
+       J>GIT INIT CPMTOOLS
+       J>GIT USE CPMTOOLS
+       J>GIT --TOOLS ADD GIT.COM SE.COM PLUGIN.CFG SECZ80.PRL Z80ASM.PRL
+       J>GIT --TOOLS COMMIT -M "Save CP/M tools snapshot"
+  2. On a fresh drive (e.g. K:, running GIT.COM from A: or B:):
+       K>A:GIT @CPMTOOLS --TOOLS SYNC
+     (Or: A:GIT SYNC, then A:GIT USE CPMTOOLS, then A:GIT --TOOLS CHECKOUT MAIN)
+     -> Downloads all tracked tools onto K: with CRC32 verification and atomic
+        GIT.$$$ replacement (zero Xmodem transfers required).
+
 
 8. TROUBLESHOOTING
 --------------------------------------------------------------------------------
