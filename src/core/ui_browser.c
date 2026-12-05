@@ -560,7 +560,7 @@ static void draw_tab_mode_hint(void)
     hal_console_locate(s_prompt_row, (uint8_t)(s_box_col + s_box_width));
     hal_console_puts(s_hl_active
                      ? "]  [TAB]=Edit Name  [Enter]=OK"
-                     : "]  [TAB]=Select File          ");
+                     : "]  [TAB]=Select File");
     hal_console_clear_eol();
 }
 
@@ -1176,6 +1176,7 @@ static int browser_handle_enter(void)
 
         if (mode == BROWSER_MODE_OPEN || mode == BROWSER_MODE_INSERT ||
             mode == BROWSER_MODE_LOAD_PLUGIN ||
+            mode == BROWSER_MODE_COMPARE ||
             mode == BROWSER_MODE_DEBUG_COM) {
             /* (uint8_t)bdos(15, (int)s_dir_fcb) == 0xFF */
             if (!exists) {
@@ -1267,7 +1268,8 @@ static int browser_handle_enter(int mode, char *selected_filename,
         char check_path[256];
         resolve_linux_path(s_in_buf, check_path, sizeof(check_path), NULL);
         if (mode == BROWSER_MODE_OPEN || mode == BROWSER_MODE_INSERT ||
-            mode == BROWSER_MODE_LOAD_PLUGIN) {
+            mode == BROWSER_MODE_LOAD_PLUGIN ||
+            mode == BROWSER_MODE_COMPARE) {
             FILE *fp_check = fopen(check_path, "rb");
             if (!fp_check) {
                 modal_alert_file_not_found(check_path);
@@ -1830,7 +1832,8 @@ static int ui_browser_workspace(int mode, char *selected_filename,
     {
         static const char * const s_mode_ops[] = {
             "OPEN FILE", "INSERT FILE", "SAVE FILE",
-            "SAVE BLOCK", "LOAD PLUGIN", "Select .COM file to debug"
+            "SAVE BLOCK", "LOAD PLUGIN", "COMPARE FILE",
+            "Select .COM file to debug"
         };
         op_str = s_mode_ops[mode];
         prompt_txt = (mode == BROWSER_MODE_OPEN ||
@@ -1838,13 +1841,15 @@ static int ui_browser_workspace(int mode, char *selected_filename,
             ? "Enter filename to open:"
             : ((mode == BROWSER_MODE_INSERT)
                ? "Enter filename to insert:"
-               : ((mode == BROWSER_MODE_LOAD_PLUGIN)
+               : ((mode == BROWSER_MODE_COMPARE)
+                  ? "Enter filename to compare:"
+                  : ((mode == BROWSER_MODE_LOAD_PLUGIN)
 #ifdef __CPM__
-                  ? "Load Plugin (.PRL/.OVL):"
+                     ? "Load Plugin (.PRL/.OVL):"
 #else
-                  ? "Load Plugin (.so):"
+                     ? "Load Plugin (.so):"
 #endif
-                  : "Enter filename to save:"));
+                     : "Enter filename to save:")));
     }
 
 #ifdef __CPM__
@@ -2199,5 +2204,11 @@ int ui_browser_save_block_dialog(char *selected_filename, size_t max_len)
 int ui_browser_load_plugin_dialog(char *selected_filename, size_t max_len)
 {
     return ui_browser_workspace(BROWSER_MODE_LOAD_PLUGIN, selected_filename,
+                                max_len);
+}
+
+int ui_browser_compare_dialog(char *selected_filename, size_t max_len)
+{
+    return ui_browser_workspace(BROWSER_MODE_COMPARE, selected_filename,
                                 max_len);
 }

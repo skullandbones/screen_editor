@@ -2146,8 +2146,8 @@ DCPP_NOT_MODAL:
 
 DCPP_SET_MODAL:
 	LD (POPUP_ACTION_MODAL),A
-	OR A
-	JR Z,DCPP_EXEC
+	; Always erase Ctrl+P popup before executing plugin (including DYNAMIC
+	; slots whose CAP_MODAL_UI is 0 until loaded from disk).
 	PUSH BC
 	CALL REDRAW_BASE_SCREEN
 	POP BC
@@ -5279,7 +5279,7 @@ STR_SAVE_FMT_LINUX:	DB	"Linux","$"
 STR_SAVE_FMT_SUFFIX:	DB	"]   [^F]=Toggle Format",13,10,"$"
 
 STR_SAVE_PROMPT_TXT:	DB	"Enter filename to save:","$"
-STR_TAB_SELECT_HINT:	DB	"]  [TAB]=Select File",08AH,"$"
+STR_TAB_SELECT_HINT:	DB	"]  [TAB]=Select File","$"
 STR_TAB_EDIT_HINT:	DB	"]  [TAB]=Edit Name  [Enter]=OK","$"
 
 	IFDEF TARGET_NEXT_NATIVE

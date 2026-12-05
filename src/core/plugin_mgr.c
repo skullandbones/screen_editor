@@ -1411,14 +1411,11 @@ int plugin_load_by_name(const char *filename)
     }
     s_pln_sec = (uint16_t)((s_pln_pbytes + 127U) >> 7);
 
-    if ((s_pln_caps & CAP_TPA_EXEC) || (s_pln_sclass == 0)) {
-        s_pln_suballoc = 1;
-        if (s_pln_caps & CAP_TPA_EXEC) {
-            s_pln_pcnt = (uint8_t)((s_pln_sec + 3U) >> 1);
-        }
-    } else {
-        s_pln_suballoc = 0;
-    }
+    /* SEC.COM executes all plugins directly in Far RAM at ORG 0100H
+     * without a TPA overlay or PRL relocation pass; always allocate a
+     * dedicated Far RAM bank at base_page 0 (Bug 2.8.95). */
+    s_pln_suballoc = 0;
+    s_pln_pcnt = 128;
 
     s_pln_fbank = 0;
     s_pln_bpage = 0;
@@ -1439,8 +1436,7 @@ int plugin_load_by_name(const char *filename)
     *(uint16_t *)s_pln_ent = s_pln_caps;
     s_pln_ent += 2;
     *s_pln_ent++ = 1;
-    *s_pln_ent++ = ((s_pln_caps & CAP_FAR_EXEC) &&
-                    (s_pln_laddr != 0 || s_pln_bpage == 0)) ? 1 : 0;
+    *s_pln_ent++ = 1;
     *s_pln_ent++ = s_pln_fbank;
     *s_pln_ent++ = s_pln_bpage;
     *s_pln_ent++ = s_pln_sclass;
@@ -1535,14 +1531,8 @@ load_err:
     }
     sectors = (uint16_t)((payload_bytes + 127U) >> 7);
 
-    if ((caps & CAP_TPA_EXEC) || (size_bits == CAP_SIZE_4K)) {
-        can_suballoc = 1;
-        page_cnt = (caps & CAP_TPA_EXEC) ?
-            (uint8_t)((sectors + 3U) >> 1) : 16;
-    } else {
-        can_suballoc = 0;
-        page_cnt = (size_class == 1) ? 32 : ((size_class == 2) ? 64 : 128);
-    }
+    can_suballoc = 0;
+    page_cnt = 128;
 
     if (alloc_far_plugin_slot(can_suballoc, page_cnt,
                               &far_bank, &base_page) < 0) {
@@ -1560,8 +1550,7 @@ load_err:
     ent[20] = hdr[28];
     ent[21] = hdr[29];
     ent[22] = 1;
-    ent[23] = ((caps & CAP_FAR_EXEC) &&
-               (load_addr != 0 || base_page == 0)) ? 1 : 0;
+    ent[23] = 1;
     ent[24] = far_bank;
     ent[25] = base_page;
     ent[26] = size_class;
@@ -1745,9 +1734,7 @@ void show_plugin_palette_ctx(uint8_t ctx)
         }
         s_ppc_modal = (uint8_t)(s_ppc_act != 0 ||
             (reg_ent(s_ppc_slot)[20] & CAP_MODAL_UI));
-        if (s_ppc_modal) {
-            redraw_base_screen(ctx);
-        }
+        redraw_base_screen(ctx);
         plugin_exec_slot(s_ppc_slot, s_ppc_act);
         if (!s_ppc_modal) {
             break;
@@ -1830,9 +1817,7 @@ void show_plugin_palette_ctx(uint8_t ctx)
         }
         is_modal = (uint8_t)(act != 0 ||
             (g_plugin_registry[slot * 32 + 20] & CAP_MODAL_UI));
-        if (is_modal) {
-            redraw_base_screen(ctx);
-        }
+        redraw_base_screen(ctx);
         plugin_exec_slot(slot, act);
         if (!is_modal) {
             break;
@@ -1940,7 +1925,7 @@ int host_c_save_plugin_ui(void)
 int host_c_compare_plugin_ui(void)
 {
     int mode = ((uint8_t)g_scratch_line_buf[0] == 1)
-        ? BROWSER_MODE_DEBUG_COM : BROWSER_MODE_OPEN;
+        ? BROWSER_MODE_DEBUG_COM : BROWSER_MODE_COMPARE;
     g_scratch_line_buf[0] = '\0';
     if (ui_browser_workspace(mode, g_scratch_line_buf, 32) == 1) {
         file_populate_fcb(g_scratch_line_buf, &g_cpm_work_fcb);
