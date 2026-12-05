@@ -43,6 +43,9 @@ SLOT2=Z80DBG.PRL,DYNAMIC
 Invoke `Z80DBG.PRL` from inside `SE.COM` by pressing `Ctrl+P`, selecting
 `Z80DBG`, and pressing `Enter`. The target `<STEM>.COM` and optional
 `<STEM>.SYM` or `<STEM>.MAP` are derived automatically from the open file.
+If no matching `<STEM>.COM` exists (or when launching from `(Untitled)`),
+an **OPEN TARGET .COM** modal prompts for `[D[U]:]FILE[.COM] [args]`
+(press `ESC` to cancel cleanly back to `SE.COM`).
 
 ---
 
@@ -77,7 +80,8 @@ Invoke `Z80DBG.PRL` from inside `SE.COM` by pressing `Ctrl+P`, selecting
 | `T` | **Trace Ring** | View 64-entry PC execution trace with disassembly |
 | `J` | **Goto** | Jump Disassembly view to symbol, hex, or reg |
 | `P` | **Follow PC** | Snap Disassembly view back to current `PC` |
-| `A` | **Args/Target** | Set CP/M `0080H`/`005CH` args or load `NAME.COM` |
+| `L` | **Load .COM** | Open `[D[U]:]FILE[.COM] [args]` target modal |
+| `A` | **Args/Target** | Set CP/M `0080H`/`005CH` args or `[D[U]:]F.COM` |
 | `O` | **Open Source** | Release banks and open `<STEM>.ASM`/`.C` in `SE` |
 | `R` | **Reset** | Reload target `.COM` (preserves breakpoints/WPs) |
 | `Tab` | **Cycle Pane** | `80x24`: Console -> Memory -> Trace Ring |
