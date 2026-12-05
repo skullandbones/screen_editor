@@ -720,9 +720,11 @@ class CpnetGitService:
         after_dd = False
         skip_next = False
         new_branch_next = False
-        branch_del_or_mv = any(
-            t in ("-d", "-D", "-m", "-M", "--delete", "--move")
-            for t in argv[1:]
+        branch_is_del = any(
+            t in ("-d", "-D", "--delete") for t in argv[1:]
+        )
+        branch_is_move = any(
+            t in ("-m", "-M", "--move") for t in argv[1:]
         )
         branch_pos_seen = 0
 
@@ -745,7 +747,9 @@ class CpnetGitService:
                     sub == "switch" and low in ("-c", "--orphan")
                 ):
                     new_branch_next = True
-                elif low in val_flags:
+                elif low in val_flags and not (
+                    sub == "branch" and low == "-m"
+                ):
                     skip_next = True
                 continue
             if new_branch_next:
@@ -755,10 +759,21 @@ class CpnetGitService:
                 else:
                     out.append(tok)
                 continue
-            if sub == "branch" and not branch_del_or_mv:
+            if sub == "branch":
                 branch_pos_seen += 1
+                if branch_is_move:
+                    if tok in refs_exact:
+                        out.append(tok)
+                    elif tok.lower() in refs_map:
+                        out.append(refs_map[tok.lower()])
+                    elif tok.isupper():
+                        out.append(tok.lower())
+                    else:
+                        out.append(tok)
+                    continue
                 if (
-                    branch_pos_seen == 1
+                    not branch_is_del
+                    and branch_pos_seen == 1
                     and tok.isupper()
                     and tok not in refs_exact
                     and tok.lower() not in refs_map
