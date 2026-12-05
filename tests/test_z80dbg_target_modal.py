@@ -355,13 +355,16 @@ def run_test():
                       f"Buffer: {repr(plain[-400:])}", flush=True)
                 return False
 
-            os.write(master, b"g")
-            out = read_until(master, b"MLT_MODAL:0084", timeout=15.0)
+            os.write(master, b"r")
+            out = read_until(master, b"[EXITED: Ctrl+] Debug]", timeout=15.0)
             out += drain_pty(master, idle_s=0.35, max_s=1.2)
             if b"MLT_MODAL:0084" not in strip_ansi(out):
                 print(f"[-] Step 4: C0:ZMLT1.COM execution mismatch. "
                       f"Buffer: {repr(strip_ansi(out)[-400:])}", flush=True)
                 return False
+            os.write(master, b"\x1d")
+            read_until(master, b"[EXITED]", timeout=10.0)
+            drain_pty(master, idle_s=0.3, max_s=1.0)
             print("[+] Step 4: Loaded and executed C0:ZMLT1.COM cleanly.",
                   flush=True)
 
@@ -417,25 +420,30 @@ def run_test():
                       f"Buffer: {repr(strip_ansi(out_m)[-400:])}", flush=True)
                 return False
 
-            # Switch back to Console (Tab x2: Memory -> Trace -> Console)
+            # Toggle Trace Ring and back via Tab, then Run to full Console
             os.write(master, b"\t")
             read_until(master, b"PC TRACE RING", timeout=10.0)
             drain_pty(master, idle_s=0.2, max_s=0.8)
             os.write(master, b"\t")
-            out_tab = read_until(master, b"CONSOLE OUTPUT", timeout=10.0)
+            out_tab = read_until(master, b"REG POINTER MEMORY (16B)",
+                                 timeout=10.0)
             drain_pty(master, idle_s=0.2, max_s=0.8)
-            if b"CONSOLE OUTPUT" not in strip_ansi(out_tab):
-                print(f"[-] Step 5: Failed cycling back to CONSOLE OUTPUT. "
+            if b"REG POINTER MEMORY (16B)" not in strip_ansi(out_tab):
+                print(f"[-] Step 5: Failed cycling back to Reg Memory. "
                       f"Buffer: {repr(strip_ansi(out_tab)[-300:])}",
                       flush=True)
                 return False
-            os.write(master, b"g")
-            out_g = read_until(master, b"ZDBG_MODAL_OK", timeout=15.0)
+            os.write(master, b"r")
+            out_g = read_until(master, b"[EXITED: Ctrl+] Debug]",
+                               timeout=15.0)
             out_g += drain_pty(master, idle_s=0.3, max_s=1.0)
             if b"ZDBG_MODAL_OK" not in strip_ansi(out_g):
                 print(f"[-] Step 5: C:ZDBG1.COM output missing. "
                       f"Buffer: {repr(strip_ansi(out_g)[-400:])}", flush=True)
                 return False
+            os.write(master, b"\x1d")
+            read_until(master, b"[EXITED]", timeout=10.0)
+            drain_pty(master, idle_s=0.3, max_s=1.0)
             print("[+] Step 5: [L] non-destructive error and drive-prefixed "
                   "switch with args verified.", flush=True)
 

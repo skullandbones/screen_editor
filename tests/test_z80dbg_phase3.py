@@ -387,35 +387,43 @@ def run_test():
             print("[+] Step 5: Changed-reg highlights, BP clear, Step Out, "
                   "and Step Over verified.", flush=True)
 
-            print("[*] Step 6: Testing [M] Memory Dump (_g_sum), [Tab] pane "
-                  "toggle, [G] exit output, and [A] CP/M args...", flush=True)
+            print("[*] Step 6: Testing [M] Reg-Ptr Memory (_g_sum), [Tab] "
+                  "pane toggle, [R]un full-screen console, and [A] args...",
+                  flush=True)
             os.write(master, b"m")
             read_until(master, b"MEMORY DUMP ADDRESS", timeout=10.0)
             drain_pty(master, idle_s=0.2, max_s=0.8)
             os.write(master, b"_g_sum\r")
-            out_m = read_until(master, b"MEMORY DUMP @ ", timeout=12.0)
+            out_m = read_until(master, b"REG POINTER MEMORY (16B)",
+                               timeout=12.0)
             out_m += drain_pty(master, idle_s=0.4, max_s=1.5)
             plain_m = strip_ansi(out_m)
-            if b"MEMORY DUMP @ " not in plain_m or b"0A 00" not in plain_m:
-                print(f"[-] Step 6: _g_sum (=10 -> 0A 00) missing in memory "
-                      f"pane. Buffer: {repr(plain_m[-500:])}", flush=True)
+            if (b"REG POINTER MEMORY (16B)" not in plain_m
+                    or b"0A 00" not in plain_m
+                    or b" PC " not in plain_m
+                    or b" SP " not in plain_m
+                    or b" HL " not in plain_m):
+                print(f"[-] Step 6: Reg-Ptr Memory or _g_sum (=0A 00) "
+                      f"missing. Buffer: {repr(plain_m[-600:])}", flush=True)
                 return False
 
-            # [Tab] x2 back to Console Output (Memory -> Trace -> Console)
+            # [Tab] x2: Reg Memory -> Trace Ring -> Reg Memory
             os.write(master, b"\t")
             read_until(master, b"PC TRACE RING", timeout=10.0)
             drain_pty(master, idle_s=0.2, max_s=0.8)
             os.write(master, b"\t")
-            out_t = read_until(master, b"CONSOLE OUTPUT", timeout=10.0)
+            out_t = read_until(master, b"REG POINTER MEMORY (16B)",
+                               timeout=10.0)
             out_t += drain_pty(master, idle_s=0.35, max_s=1.2)
-            if b"CONSOLE OUTPUT" not in strip_ansi(out_t):
-                print(f"[-] Step 6: [Tab] did not return to Console Output. "
+            if b"REG POINTER MEMORY (16B)" not in strip_ansi(out_t):
+                print(f"[-] Step 6: [Tab] did not return to Reg Memory. "
                       f"Buffer: {repr(strip_ansi(out_t)[-400:])}", flush=True)
                 return False
 
-            # Run [G] to completion and verify captured C console output
-            os.write(master, b"g")
-            out_g = read_until(master, b"[EXITED]", timeout=25.0)
+            # Run [R] to completion -> Full-Screen Console -> Ctrl+] Debug
+            os.write(master, b"r")
+            out_g = read_until(master, b"[EXITED: Ctrl+] Debug]",
+                               timeout=25.0)
             out_g += drain_pty(master, idle_s=0.5, max_s=2.0)
             plain_g = strip_ansi(out_g)
             if (b"SECZ80_P3 OK" not in plain_g
@@ -423,6 +431,9 @@ def run_test():
                 print(f"[-] Step 6: C program console output mismatch. "
                       f"Buffer: {repr(plain_g[-600:])}", flush=True)
                 return False
+            os.write(master, b"\x1d")
+            read_until(master, b"[EXITED]", timeout=12.0)
+            drain_pty(master, idle_s=0.3, max_s=1.0)
 
             # Test [A] Args modal -> populate 0080H with "HELLO 123"
             os.write(master, b"a")
@@ -496,15 +507,17 @@ def run_test():
             os.write(master, b"\x1b[B")
             drain_pty(master, idle_s=0.35, max_s=1.0)
             os.write(master, b"\r")
-            out_w = read_until(master, b"CONSOLE OUTPUT", timeout=50.0)
+            out_w = read_until(master, b"PC TRACE RING (", timeout=50.0)
             out_w += drain_pty(master, idle_s=0.6, max_s=2.5)
             plain_w = strip_ansi(out_w)
             checks_w = [
                 b"[120x40]",
                 b"DISASSEMBLY (.SYM:",
                 b"BREAKPOINTS (Active:",
-                b"MEMORY DUMP (@0100H)",
-                b"CONSOLE OUTPUT",
+                b"REG POINTER MEMORY (16B)",
+                b"PC TRACE RING (",
+                b" BC'",
+                b" HL'",
             ]
             for chk in checks_w:
                 if chk not in plain_w:
