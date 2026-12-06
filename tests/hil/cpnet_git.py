@@ -2420,6 +2420,28 @@ class CpnetGitService:
             if job.subdir:
                 sdir = os.path.join(job.target_dir, job.subdir)
                 if not os.path.isdir(sdir):
+                    # Case-insensitive fallback for CP/M CCP uppercased SUBDIR
+                    cur = job.target_dir
+                    resolved_parts: List[str] = []
+                    matched = True
+                    for part in job.subdir.split("/"):
+                        try:
+                            hits = [
+                                e for e in sorted(os.listdir(cur))
+                                if e.lower() == part.lower()
+                                and os.path.isdir(os.path.join(cur, e))
+                            ]
+                        except OSError:
+                            hits = []
+                        if not hits:
+                            matched = False
+                            break
+                        resolved_parts.append(hits[0])
+                        cur = os.path.join(cur, hits[0])
+                    if matched and resolved_parts:
+                        job.subdir = "/".join(resolved_parts)
+                        sdir = cur
+                if not os.path.isdir(sdir):
                     self._cleanup_clone_dir(job.target_dir)
                     with job.lock:
                         job.state = CLONE_STATE_DONE_ERR
