@@ -249,6 +249,7 @@ CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 	test-fortran test-cpp test-se-cpp test-java se-next-cpm \
 	se-next-native test-next demo-next plugins git-com image next-image \
 	init-image clean-image check-tpa check-ccp check-plugins check-lines \
+	check-security \
 	test test-sec test-sanity test-conformity test_editor_headless.py \
 	tests/test_editor_headless.py test-paging test-config test-32k \
 	test-cpm3 test-plugins test-beautifier test-popup test-slots \
@@ -606,6 +607,10 @@ check-plugins:
 check-lines:
 	@echo "==> Checking for lines exceeding 80 characters..."
 	python3 check_line_length.py
+
+check-security:
+	@echo "==> Auditing Python scripts for security & backdoor patterns..."
+	python3 check_py_security.py
 
 plugins:
 	@echo "==> Building plugins (4K, 8K, 16K, 32K)..."
