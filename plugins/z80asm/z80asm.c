@@ -14,6 +14,7 @@
 #include <time.h>
 
 #include "z80asm.h"
+#include "../plugin_versions.h"
 
 #define NAV_KEY_UP      256
 #define NAV_KEY_DOWN    257
@@ -492,7 +493,8 @@ static int z80asm_about(const se_host_api_t *host, void *arg)
     emit_row_text(host, top + 1, left, w, "ABOUT Z80ASM PLUGIN", 1, 1);
     emit_border(host, top + 2, left, w, '-');
     emit_row_text(host, top + 3, left, w,
-                  "  Z80ASM v1.0 - In-Editor 2-Pass Z80 Assembler", 0, 0);
+                  "  Z80ASM v" SE_LNX_PLUG_VER_Z80ASM_STR
+                  " - In-Editor 2-Pass Z80 Assembler", 0, 0);
     emit_row_text(host, top + 4, left, w,
                   "  Dialect : Zilog Z80 (CB/DD/ED/FD + ORG/EQU/DB/DW/DS)",
                   0, 0);
@@ -596,4 +598,9 @@ static const se_plugin_desc_t k_z80asm_desc = {
 const se_plugin_desc_t *se_plugin_get_descriptor(void)
 {
     return &k_z80asm_desc;
+}
+
+const char *se_plugin_get_version(void)
+{
+    return SE_LNX_PLUG_VER_Z80ASM_STR;
 }

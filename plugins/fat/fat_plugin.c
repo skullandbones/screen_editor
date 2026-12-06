@@ -3,6 +3,7 @@
 /---------------------------------------------------------------------------*/
 
 #include "fat_plugin.h"
+#include "../plugin_versions.h"
 
 static FATFS     s_fs;
 static FIL       s_fil;
@@ -71,7 +72,8 @@ int fat_plugin_about(void) {
 
     print_box_line(r++, left_col, s_border_48);
     print_box_line(r++, left_col,
-        "|          FAT Filesystem Plugin v0.1.0          |");
+        "|          FAT Filesystem Plugin v" SE_CPM_PLUG_VER_FATFS_STR
+        "          |");
     print_box_line(r++, left_col,
         "|        Compatible with SE.COM >= v0.9.7        |");
     print_box_line(r++, left_col, s_border_48);

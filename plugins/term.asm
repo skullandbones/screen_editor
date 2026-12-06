@@ -1592,7 +1592,9 @@ STR_ESC_L4:
 	DB	"|   [ESC] / [Enter] Resume terminal session      |",0
 
 STR_ABT_TITLE:
-	DB	"|               About TERM.PRL v1.0              |",0
+	DB	"|             About TERM.PRL v"
+	INCLUDE	"ver_gen/ver_term.inc"
+	DB	"             |", 0
 STR_ABT_L1:
 	DB	"|   Authenticated Remote BASH Terminal Client    |",0
 STR_ABT_L2:

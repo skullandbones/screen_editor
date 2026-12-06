@@ -5316,7 +5316,10 @@ STR_LINE_PFX:	DB	"Line ",0
 STR_ERR_FTR:	DB	"[Up/Dn] Select  [Enter] Jump  [ESC] Close",0
 
 STR_ABT_HDR:	DB	"ABOUT Z80ASM.PRL",0
-STR_ABT_L1:	DB	"  Z80ASM.PRL v1.0 - 2-Pass Zilog Z80 Assembler",0
+STR_ABT_L1:
+	DB	"  Z80ASM.PRL v"
+	INCLUDE	"ver_gen/ver_z80asm_raw.inc"
+	DB	" - 2-Pass Zilog Z80 Assembler", 0
 STR_ABT_L2:	DB	"  Target : CP/M .COM (0100H) via BDOS 34",0
 STR_ABT_L3:	DB	"  Memory : 32KB Far RAM Class (DYNAMIC)",0
 STR_ABT_FTR:	DB	"[Enter] / [ESC] Close",0

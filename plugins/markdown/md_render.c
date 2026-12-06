@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include "markdown.h"
+#include "../plugin_versions.h"
 
 typedef struct {
     const se_host_api_t *host;
@@ -460,7 +461,8 @@ void md_show_help(md_viewer_state_t *st)
 void md_show_about(md_viewer_state_t *st)
 {
     st->host->modal_alert("About Markdown Viewer",
-        "Plugin Name : MARKDOWN.SO  v1.0.0 (Linux x86_64)",
+        "Plugin Name : MARKDOWN.SO  v" SE_LNX_PLUG_VER_MARKDOWN_STR
+        " (Linux x86_64)",
         "Mode        : Read-Only Document Reader");
 }
 

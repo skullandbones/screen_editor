@@ -2055,7 +2055,10 @@ ASMCONV_ABT_TABLE:
 STR_ABT_TOP:	DB "+------------------------------------------+",0
 STR_ABT_TITLE:	DB "|       About Assembler Converter          |",0
 STR_ABT_SEP:	DB "+------------------------------------------+",0
-STR_ABT_LINE1:	DB "| Plugin: ASMCONV.PRL  v1.0.0 (CP/M 3)     |",0
+STR_ABT_LINE1:
+	DB	"| Plugin: ASMCONV.PRL  v"
+	INCLUDE	"ver_gen/ver_asmconv.inc"
+	DB	"(CP/M 3)     |", 0
 STR_ABT_LINE2:	DB "| Converts between M80, z88dk, sjasmplus   |",0
 STR_ABT_LINE3:	DB "| Auto-detects dialect & flags anomalies   |",0
 STR_ABT_LINE4:	DB "| Batch harmonizes to dominant dialect     |",0

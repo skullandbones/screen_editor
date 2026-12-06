@@ -188,7 +188,12 @@ MID_ABT_TABLE:
 	DW	STR_MID_BORDER
 
 STR_MID_ABT_L2:		DB	"|    MIDPLUG 8KB Reference Plugin    |", 0
-STR_MID_ABT_L4:		DB	"|    Version: v0.1.0 (2026-09-25)    |", 0
+STR_MID_ABT_L4:
+	DB	"|    Version: v"
+	INCLUDE	"ver_gen/ver_midplug.inc"
+	DB	"("
+	INCLUDE	"ver_gen/date_midplug.inc"
+	DB	")    |", 0
 STR_MID_ABT_L5:		DB	"|   Size   : 8KB Far RAM Slot Class   |", 0
 STR_MID_ABT_L6:		DB	"|  Mode   : Far RAM Direct Execution  |", 0
 STR_MID_ABT_L8:		DB	"|     Press any key to continue      |", 0

@@ -28,6 +28,7 @@
 #include <unistd.h>
 
 #include "se_plugin_abi.h"
+#include "../plugin_versions.h"
 
 #define FM_MAX_TREE     256
 #define FM_MAX_FILES    1024
@@ -954,9 +955,10 @@ static int filemgr_about(const se_host_api_t *host, void *arg)
     if (!host || !host->modal_alert) {
         return SE_PLUGIN_ERR;
     }
-    host->modal_alert("FILEMGR.SO v1.4.0 - Split-Pane File Manager",
-                      "POSIX Tree/File Manager, Tagging & Hex Viewer.",
-                      "Supports 80x24 & 120x40+, Direct Edit in SE.");
+    host->modal_alert(
+        "FILEMGR.SO v" SE_LNX_PLUG_VER_FILEMGR_STR " - Split-Pane File Manager",
+        "POSIX Tree/File Manager, Tagging & Hex Viewer.",
+        "Supports 80x24 & 120x40+, Direct Edit in SE.");
     return SE_PLUGIN_OK;
 }
 
@@ -1146,4 +1148,9 @@ static const se_plugin_desc_t s_filemgr_desc = {
 const se_plugin_desc_t *se_plugin_get_descriptor(void)
 {
     return &s_filemgr_desc;
+}
+
+const char *se_plugin_get_version(void)
+{
+    return SE_LNX_PLUG_VER_FILEMGR_STR;
 }
