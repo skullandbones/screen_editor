@@ -265,16 +265,23 @@ Follow these 4 steps:
           - Replace `eval()` -> `ast.literal_eval()` or explicit parsing
 
   Step 4: Only when a flagged capability is genuinely required (for example,
-          a new tool that must connect to local ZEsarUX on `127.0.0.1`), add
-          a narrowly scoped entry to `security_policy.json`:
+          a new tool that must connect to local ZEsarUX on `127.0.0.1`), pin
+          that exact reviewed revision by its SHA-256 digest (`sha256sum
+          <file>`) in `security_policy.json` (prefer `"severity": "warn"` so
+          the capability stays visible on every scan):
 
             "tools/new_helper.py": {
-              "rules": ["PYSEC-004"],
-              "reason": "Connects to local ZEsarUX ZRCP port (127.0.0.1)."
+             "rules": ["PYSEC-004"],
+             "severity": "warn",
+             "reason": "Connects to local ZEsarUX ZRCP port (127.0.0.1).",
+             "sha256": "<64-char sha256sum hex digest>"
             }
 
-          Then re-run `make check-security` and (if using the server gate)
-          copy the updated `security_policy.json` to `/usr/local/libexec/
+          Because the entry is SHA-256-pinned, editing even 1 byte of
+          `tools/new_helper.py` later automatically reverts it to a hard
+          BLOCK (`SHA-256 pin mismatch`) until a human re-reviews the diff.
+          Re-run `make check-security` and (if using the server gate) copy
+          the updated `security_policy.json` to `/usr/local/libexec/
           se-py-audit/` on `colossus`.
 
 --------------------------------------------------------------------------------
@@ -307,6 +314,13 @@ A5: Those 16 legacy test files had a pre-existing broken line before the
     security scanner was introduced. Listing them lets the repo pass today
     while immediately blocking any NEW syntax-broken script. Once those old
     tests are repaired, remove their entries from `security_policy.json`.
+
+Q6: A previously allowlisted or warned file suddenly failed with
+    `SHA-256 pin mismatch`.
+A6: That is working as designed: the file changed by at least 1 byte since it
+    was last reviewed. Inspect `git diff <file>` carefully. If the edit is
+    safe, update its `"sha256"` digest in `security_policy.json` using
+    `sha256sum <file>` (and sync the updated policy to `colossus`).
 
 --------------------------------------------------------------------------------
 9. PART 7: VALIDATION FIRE-DRILL CHECKLIST (PROVE IT WORKS)

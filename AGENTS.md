@@ -476,15 +476,22 @@ How:
         * `PYSEC-010`: Privilege escalation (`os.setuid`, `os.chroot`, SUID
           `chmod`).
         * `PYSEC-011`: Direct process replacement (`os.exec*`, `os.spawn*`).
-    * **Human-Reviewed Capability Policy & Gate Integrity**:
+    * **Human-Reviewed Capability Policy & SHA-256 Pinning**:
       - `security_policy.json` records the exact, human-reviewed per-file
-        capability allowlist for legitimate repo tools (e.g. local ZEsarUX
+        capability policy for legitimate repo tools (e.g. local ZEsarUX
         ZRCP loopback sockets, `pty.fork()` test harnesses, `.so`/PAM FFI).
-      - Agents are STRICTLY FORBIDDEN from silently adding entries to
-        `security_policy.json`, weakening rules in `check_py_security.py`,
-        or bypassing `.githooks/pre-commit` (e.g. via `git commit
-        --no-verify`). Any policy addition or rule change MUST be explicitly
-        justified and approved by the user.
+      - Every entry in `security_policy.json` MUST be pinned to the exact
+        reviewed file content via `"sha256"`. Modifying even a single byte of
+        a pinned file automatically invalidates the pin and reverts findings
+        to a hard **BLOCK** (`SHA-256 pin mismatch`) until re-reviewed.
+      - Entries marked `"severity": "warn"` emit visible `[!] WARNING:`
+        lines on every audit run while passing only for the exact pinned
+        SHA-256 digest.
+      - Agents are STRICTLY FORBIDDEN from silently adding entries, updating
+        `"sha256"` hashes in `security_policy.json`, weakening rules in
+        `check_py_security.py`, or bypassing `.githooks/pre-commit` (e.g.
+        via `git commit --no-verify`). Any policy addition, pin refresh, or
+        rule change MUST be explicitly justified and approved by the user.
       - `.githooks/pre-receive.colossus.sample` provides a server-side push
         gate template backed by an admin-owned copy of `check_py_security.py`
         and `security_policy.json` outside the repository.
