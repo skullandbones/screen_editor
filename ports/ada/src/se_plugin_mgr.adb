@@ -206,6 +206,9 @@ package body Se_Plugin_Mgr is
    type Get_Desc_Fn is access function return Se_Plugin_Desc_Ptr;
    pragma Convention (C, Get_Desc_Fn);
 
+   type Get_Ver_Fn is access function return System.Address;
+   pragma Convention (C, Get_Ver_Fn);
+
    function dlopen
      (Filename : System.Address; Flags : Interfaces.C.int)
       return System.Address;
@@ -230,6 +233,8 @@ package body Se_Plugin_Mgr is
       So_Path_Len  : Natural := 0;
       Name         : String (1 .. 16) := (others => ' ');
       Name_Len     : Natural := 0;
+      Version      : String (1 .. 16) := "--" & (3 .. 16 => ' ');
+      Version_Len  : Natural := 2;
       Capabilities : Interfaces.Unsigned_16 := 0;
       File_Size    : Natural := 0;
    end record;
@@ -1158,6 +1163,37 @@ package body Se_Plugin_Mgr is
          G_Slots (Slot).Name (1 .. G_Slots (Slot).Name_Len) :=
            P_Name (1 .. G_Slots (Slot).Name_Len);
       end if;
+      G_Slots (Slot).Version (1 .. 2) := "--";
+      G_Slots (Slot).Version_Len := 2;
+      declare
+         C_VSym   : constant Interfaces.C.char_array :=
+           Interfaces.C.To_C ("se_plugin_get_version");
+         VSym     : System.Address;
+         function To_Get_Ver_Fn is new Ada.Unchecked_Conversion
+           (System.Address, Get_Ver_Fn);
+      begin
+         VSym := dlsym (H, C_VSym (C_VSym'First)'Address);
+         if VSym /= System.Null_Address then
+            declare
+               VFn   : constant Get_Ver_Fn := To_Get_Ver_Fn (VSym);
+               VAddr : constant System.Address := VFn.all;
+            begin
+               if VAddr /= System.Null_Address then
+                  declare
+                     Raw_V : constant String := C_Str_To_Ada (VAddr, 16);
+                     VLen  : constant Natural :=
+                       Natural'Min (Raw_V'Length, 16);
+                  begin
+                     if VLen > 0 then
+                        G_Slots (Slot).Version (1 .. VLen) :=
+                          Raw_V (Raw_V'First .. Raw_V'First + VLen - 1);
+                        G_Slots (Slot).Version_Len := VLen;
+                     end if;
+                  end;
+               end if;
+            end;
+         end if;
+      end;
       G_Slots (Slot).Capabilities := Desc.Capabilities;
 
       if Ada.Directories.Exists (Path) then
@@ -1688,11 +1724,11 @@ package body Se_Plugin_Mgr is
 
          declare
             Hdr : constant String :=
-              "  Slot  Plugin Name      Type   Size    Exec Mode  " &
-              "Capabilities    Status  ";
+              "  Slot  Plugin Name  Ver    Type Size    Exec Mode  " &
+              "Capabilities  Status  ";
             Div : constant String :=
-              "  -----+----------------+------+-------+----------+" &
-              "---------------+--------";
+              "  -----+------------+------+----+-------+----------+" &
+              "-------------+--------";
          begin
             T_Lines (5) (1 .. Hdr'Length) := Hdr;
             T_Lens (5) := Hdr'Length;
@@ -1709,15 +1745,21 @@ package body Se_Plugin_Mgr is
                  Character'Val (Character'Pos ('0') + (I / 10));
                D_Ones    : constant Character :=
                  Character'Val (Character'Pos ('0') + (I mod 10));
+               Ver_S     : constant String :=
+                 (if G_Slots (I).Version_Len > 0 then
+                    G_Slots (I).Version (1 .. G_Slots (I).Version_Len)
+                  else "--");
                Row_Str   : constant String :=
                  (if G_Slots (I).Active then
                     "  " & Marker & "[" & D_Tens & D_Ones & "] " &
                     Pad_Right
-                      (G_Slots (I).Name (1 .. G_Slots (I).Name_Len), 16) &
+                      (G_Slots (I).Name (1 .. G_Slots (I).Name_Len), 12) &
+                    " " &
+                    Pad_Right (Ver_S, 6) &
                     " " &
                     Pad_Right
-                      ((if G_Slots (I).Is_Builtin then "BUILTIN"
-                        else "SO"), 6) &
+                      ((if G_Slots (I).Is_Builtin then "BLTN"
+                        else "SO"), 4) &
                     " " &
                     Pad_Right
                       ((if G_Slots (I).File_Size > 0 then
@@ -1741,15 +1783,16 @@ package body Se_Plugin_Mgr is
                           "Filter"
                         elsif (G_Slots (I).Capabilities and 16#0002#) /= 0 then
                           "Read Only"
-                        else "Standard"), 15) &
+                        else "Standard"), 13) &
                     " [Ready] "
                   else
                     "  " & Marker & "[" & D_Tens & D_Ones & "] " &
-                    Pad_Right ("(empty slot)", 16) & " " &
+                    Pad_Right ("(empty slot)", 12) & " " &
                     Pad_Right ("--", 6) & " " &
+                    Pad_Right ("--", 4) & " " &
                     Pad_Right ("--", 7) & " " &
                     Pad_Right ("--", 10) & " " &
-                    Pad_Right ("--", 15) & " [Free]  ");
+                    Pad_Right ("--", 13) & " [Free]  ");
             begin
                T_Lines (7 + Row) (1 .. Row_Str'Length) := Row_Str;
                T_Lens (7 + Row) := Row_Str'Length;

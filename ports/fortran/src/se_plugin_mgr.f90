@@ -103,6 +103,7 @@ module se_plugin_mgr
     type(c_ptr) :: desc_ptr = c_null_ptr
     character(len=256) :: so_path = ""
     character(len=16) :: name = ""
+    character(len=16) :: version = "--"
     character(len=48) :: description = ""
     integer(c_int16_t) :: capabilities = 0_c_int16_t
     integer(c_int64_t) :: file_size = 0_c_int64_t
@@ -584,9 +585,10 @@ contains
     character(len=*), intent(in) :: soPath
     integer :: res
     character(len=512) :: cPath
-    type(c_ptr) :: handle, desc_cptr
-    type(c_funptr) :: sym_ptr
+    type(c_ptr) :: handle, desc_cptr, ver_cptr
+    type(c_funptr) :: sym_ptr, ver_sym
     procedure(se_plugin_get_desc_fn), pointer :: get_desc => null()
+    procedure(se_plugin_get_desc_fn), pointer :: get_ver => null()
     type(se_plugin_desc_t), pointer :: desc_fptr => null()
     integer(c_int) :: dummy
     integer :: i, l
@@ -651,6 +653,21 @@ contains
       l = l + 1
       gSlots(slot)%description(l:l) = desc_fptr%description(i)
     end do
+
+    gSlots(slot)%version = "--"
+    ver_sym = dlsym(handle, "se_plugin_get_version" // c_null_char)
+    if (c_associated(ver_sym)) then
+      call c_f_procpointer(ver_sym, get_ver)
+      if (associated(get_ver)) then
+        ver_cptr = get_ver()
+        if (c_associated(ver_cptr)) then
+          gSlots(slot)%version = cPtrToString(ver_cptr, 16)
+          if (len_trim(gSlots(slot)%version) == 0) then
+            gSlots(slot)%version = "--"
+          end if
+        end if
+      end if
+    end if
 
     gSlots(slot)%file_size = 0_c_int64_t
     inquire(file=trim(soPath), size=gSlots(slot)%file_size)
@@ -1163,11 +1180,12 @@ contains
     integer :: activeCount, activeRows, activeCols
     character(len=80) :: lines(24)
     character(len=256) :: lineStr, pathBuf
-    character(len=16) :: nameStr
-    character(len=6) :: typeStr
+    character(len=12) :: nameStr
+    character(len=6) :: verStr
+    character(len=4) :: typeStr
     character(len=7) :: sizeStr
     character(len=10) :: modeStr
-    character(len=15) :: capStr
+    character(len=13) :: capStr
     character(len=32) :: spDisp
     character :: marker
     integer(c_int16_t) :: caps
@@ -1209,11 +1227,11 @@ contains
         spDisp, activeCount
       lines(4) = ""
       lines(5) = &
-        "  Slot  Plugin Name      Type   Size    Exec Mode  " // &
-        "Capabilities    Status  "
+        "  Slot  Plugin Name  Ver    Type Size    Exec Mode  " // &
+        "Capabilities  Status  "
       lines(6) = &
-        "  -----+----------------+------+-------+----------+" // &
-        "---------------+--------"
+        "  -----+------------+------+----+-------+----------+" // &
+        "-------------+--------"
 
       do row = 0, visRows - 1
         i = scrollTop + row
@@ -1225,8 +1243,13 @@ contains
 
         if (gSlots(i)%active) then
           nameStr = gSlots(i)%name
+          if (len_trim(gSlots(i)%version) > 0) then
+            verStr = gSlots(i)%version
+          else
+            verStr = "--"
+          end if
           if (gSlots(i)%is_builtin) then
-            typeStr = "BUILTIN"
+            typeStr = "BLTN"
             modeStr = "BUILTIN"
           else
             typeStr = "SO"
@@ -1254,19 +1277,20 @@ contains
           end if
 
           write(lines(7 + row), &
-            '("  ", A1, "[", I2.2, "] ", A16, " ", A6, " ", A7, " ", A10, &
-            & " ", A15, " [Ready] ")') &
-            marker, i, nameStr, typeStr, sizeStr, modeStr, capStr
+            '("  ", A1, "[", I2.2, "] ", A12, " ", A6, " ", A4, " ", A7, &
+            & " ", A10, " ", A13, " [Ready] ")') &
+            marker, i, nameStr, verStr, typeStr, sizeStr, modeStr, capStr
         else
           nameStr = "(empty slot)"
+          verStr = "--"
           typeStr = "--"
           sizeStr = "--"
           modeStr = "--"
           capStr = "--"
           write(lines(7 + row), &
-            '("  ", A1, "[", I2.2, "] ", A16, " ", A6, " ", A7, " ", A10, &
-            & " ", A15, " [Free]  ")') &
-            marker, i, nameStr, typeStr, sizeStr, modeStr, capStr
+            '("  ", A1, "[", I2.2, "] ", A12, " ", A6, " ", A4, " ", A7, &
+            & " ", A10, " ", A13, " [Free]  ")') &
+            marker, i, nameStr, verStr, typeStr, sizeStr, modeStr, capStr
         end if
       end do
 

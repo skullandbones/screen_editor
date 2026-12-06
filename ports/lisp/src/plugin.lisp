@@ -380,6 +380,7 @@
   (so-handle nil)
   (so-path "" :type string)
   (name "--------" :type string)
+  (version "--" :type string)
   (description "" :type string)
   (capabilities 0 :type (unsigned-byte 16))
   (file-size 0 :type integer)
@@ -466,11 +467,19 @@
                             (code-char (logand code #xFF))))))
               (plugin-unload-slot slot-idx)
               (ignore-errors (sb-alien:load-shared-object so-path))
-              (let ((fsize (or (ignore-errors
+              (let ((ver-str "--")
+                    (vsym (c-dlsym handle "se_plugin_get_version"))
+                    (fsize (or (ignore-errors
                                  (with-open-file (s so-path :element-type
                                                     '(unsigned-byte 8))
                                    (file-length s)))
                                0)))
+                (unless (sb-alien:null-alien vsym)
+                  (let* ((vfn (sb-alien:cast vsym
+                                (* (sb-alien:function sb-alien:c-string))))
+                         (v (ignore-errors (sb-alien:alien-funcall vfn))))
+                    (when (and (stringp v) (> (length v) 0))
+                      (setf ver-str v))))
                 (setf (aref *plugin-slots* slot-idx)
                       (make-plugin-slot
                        :active t
@@ -478,6 +487,7 @@
                        :so-handle handle
                        :so-path so-path
                        :name (string-trim " " name)
+                       :version ver-str
                        :description (string-trim " " desc-str)
                        :capabilities (sb-alien:slot desc 'capabilities)
                        :file-size fsize
@@ -880,20 +890,23 @@
           (setf (nth 3 lines) "")
           (setf (nth 4 lines)
                 (concatenate 'string
-                             "  Slot  Plugin Name      Type   Size    "
-                             "Exec Mode  Capabilities    Status  "))
+                             "  Slot  Plugin Name  Ver    Type Size    "
+                             "Exec Mode  Capabilities  Status  "))
           (setf (nth 5 lines)
                 (concatenate 'string
-                             "  -----+----------------+------+-------+"
-                             "----------+---------------+--------"))
+                             "  -----+------------+------+----+-------+"
+                             "----------+-------------+--------"))
           (loop for row from 0 below vis-rows do
             (let* ((i (+ scroll-top row))
                    (slot (aref *plugin-slots* i))
                    (marker (if (= i selected) #\> #\Space)))
               (if (plugin-slot-active slot)
                   (let* ((name-str (plugin-slot-name slot))
+                         (raw-ver (plugin-slot-version slot))
+                         (ver-str (if (and raw-ver (> (length raw-ver) 0))
+                                      raw-ver "--"))
                          (type-str (if (plugin-slot-is-builtin slot)
-                                       "BUILTIN" "SO"))
+                                       "BLTN" "SO"))
                          (mode-str (if (plugin-slot-is-builtin slot)
                                        "BUILTIN" "SHARED LIB"))
                          (fsize (plugin-slot-file-size slot))
@@ -912,13 +925,20 @@
                                     (t "Standard"))))
                     (setf (nth (+ 6 row) lines)
                           (format nil
-                                  "  ~C[~2,'0D] ~16A ~6A ~7A ~10A ~15A [Ready] "
-                                  marker i name-str type-str size-str
+                                  (concatenate
+                                   'string
+                                   "  ~C[~2,'0D] ~12A ~6A ~4A ~7A "
+                                   "~10A ~13A [Ready] ")
+                                  marker i name-str ver-str type-str size-str
                                   mode-str cap-str)))
                   (setf (nth (+ 6 row) lines)
                         (format nil
-                                "  ~C[~2,'0D] ~16A ~6A ~7A ~10A ~15A [Free]  "
-                                marker i "(empty slot)" "--" "--" "--" "--")))))
+                                (concatenate
+                                 'string
+                                 "  ~C[~2,'0D] ~12A ~6A ~4A ~7A "
+                                 "~10A ~13A [Free]  ")
+                                marker i "(empty slot)" "--" "--" "--" "--"
+                                "--")))))
           (setf (nth (+ 6 vis-rows) lines) "")
           (setf (nth (+ 7 vis-rows) lines)
                 (concatenate 'string

@@ -389,17 +389,19 @@ sub load_so_into_slot {
     my @res = SE::PluginBridge::load_so($slot_id, $so_path);
     return 0 unless scalar(@res) >= 4 && $res[0];
 
-    my ($ok, $raw_name, $raw_desc, $caps) = @res;
+    my ($ok, $raw_name, $raw_desc, $caps, $raw_ver) = @res;
     my $name = $raw_name;
     $name =~ s/\x00.*$//;
     my $desc = $raw_desc;
     $desc =~ s/\x00.*$//;
+    my $ver = (defined $raw_ver && length($raw_ver) > 0) ? $raw_ver : "--";
 
     $slots[$slot_id] = {
         slot_id      => $slot_id,
         active       => 1,
         is_builtin   => 0,
         name         => $name,
+        version      => $ver,
         description  => $desc,
         capabilities => $caps,
         file_size    => (-s $so_path // 0),
@@ -768,10 +770,10 @@ sub manager_ui {
             $sp_disp, $active_count
         );
         $lines[3] = "";
-        $lines[4] = "  Slot  Plugin Name      Type   Size    Exec Mode  " .
-            "Capabilities    Status  ";
-        $lines[5] = "  -----+----------------+------+-------+----------+" .
-            "---------------+--------";
+        $lines[4] = "  Slot  Plugin Name  Ver    Type Size    Exec Mode  " .
+            "Capabilities  Status  ";
+        $lines[5] = "  -----+------------+------+----+-------+----------+" .
+            "-------------+--------";
 
         for (my $row = 0; $row < $vis_rows; $row++) {
             my $i = $scroll_top + $row;
@@ -780,7 +782,8 @@ sub manager_ui {
 
             if ($slot->{active}) {
                 my $name_str = $slot->{name} // "";
-                my $type_str = $slot->{is_builtin} ? "BUILTIN" : "SO";
+                my $ver_str = $slot->{version} // "--";
+                my $type_str = $slot->{is_builtin} ? "BLTN" : "SO";
                 my $mode_str = $slot->{is_builtin} ?
                     "BUILTIN" : "SHARED LIB";
                 my $fsize = $slot->{file_size} // 0;
@@ -800,16 +803,16 @@ sub manager_ui {
                 }
 
                 $lines[6 + $row] = sprintf(
-                    "  %s[%02d] %-16.16s %-6.6s %-7.7s %-10.10s %-15.15s " .
-                    "[Ready] ",
-                    $marker, $i, $name_str, $type_str, $size_str,
+                    "  %s[%02d] %-12.12s %-6.6s %-4.4s %-7.7s %-10.10s " .
+                    "%-13.13s [Ready] ",
+                    $marker, $i, $name_str, $ver_str, $type_str, $size_str,
                     $mode_str, $cap_str
                 );
             } else {
                 $lines[6 + $row] = sprintf(
-                    "  %s[%02d] %-16.16s %-6.6s %-7.7s %-10.10s %-15.15s " .
-                    "[Free]  ",
-                    $marker, $i, "(empty slot)", "--", "--", "--", "--"
+                    "  %s[%02d] %-12.12s %-6.6s %-4.4s %-7.7s %-10.10s " .
+                    "%-13.13s [Free]  ",
+                    $marker, $i, "(empty slot)", "--", "--", "--", "--", "--"
                 );
             }
         }

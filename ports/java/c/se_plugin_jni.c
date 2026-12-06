@@ -23,6 +23,7 @@ typedef struct {
     int active;
     void *handle;
     const se_plugin_desc_t *desc;
+    char version[16];
 } jni_plugin_slot_t;
 
 #define PLUGIN_MAX_SLOTS 16
@@ -476,6 +477,18 @@ JNIEXPORT jint JNICALL Java_se_PluginManager_nativeLoadSo(
     s_slots[slot].active = 1;
     s_slots[slot].handle = handle;
     s_slots[slot].desc = desc;
+    strcpy(s_slots[slot].version, "--");
+    dlerror();
+    se_plugin_get_ver_fn get_ver = (se_plugin_get_ver_fn)dlsym(
+        handle, SE_PLUGIN_VER_SYM);
+    if (dlerror() == NULL && get_ver) {
+        const char *v = get_ver();
+        if (v && v[0]) {
+            strncpy(s_slots[slot].version, v,
+                    sizeof(s_slots[slot].version) - 1);
+            s_slots[slot].version[sizeof(s_slots[slot].version) - 1] = '\0';
+        }
+    }
 
     (*env)->ReleaseStringUTFChars(env, jpath, path);
     return slot;
@@ -555,6 +568,17 @@ JNIEXPORT jstring JNICALL Java_se_PluginManager_nativeGetSlotName(
         return (*env)->NewStringUTF(env, "");
     }
     return (*env)->NewStringUTF(env, s_slots[slot].desc->name);
+}
+
+JNIEXPORT jstring JNICALL Java_se_PluginManager_nativeGetSlotVersion(
+    JNIEnv *env, jclass cls, jint slot)
+{
+    (void)cls;
+    if (slot < 0 || slot >= PLUGIN_MAX_SLOTS ||
+        !s_slots[slot].active || !s_slots[slot].version[0]) {
+        return (*env)->NewStringUTF(env, "--");
+    }
+    return (*env)->NewStringUTF(env, s_slots[slot].version);
 }
 
 JNIEXPORT jstring JNICALL Java_se_PluginManager_nativeGetSlotDesc(

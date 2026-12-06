@@ -184,6 +184,11 @@ static const se_plugin_desc_t *c_call_get_desc(void *fn_ptr) {
     return fn();
 }
 
+static const char *c_call_get_ver(void *fn_ptr) {
+    se_plugin_get_ver_fn fn = (se_plugin_get_ver_fn)fn_ptr;
+    return fn ? fn() : NULL;
+}
+
 static int c_call_execute(const se_plugin_desc_t *desc) {
     if (desc && desc->execute) {
         return desc->execute(&s_host_api, NULL);
@@ -272,6 +277,7 @@ type pluginSlot struct {
 	active    bool
 	isBuiltin bool
 	name      string
+	version   string
 	descText  string
 	soPath    string
 	handle    unsafe.Pointer
@@ -647,6 +653,19 @@ func pluginLoadSoIntoSlot(slot int, soPath string) int {
 	name := C.GoString(&desc.name[0])
 	descText := C.GoString(&desc.description[0])
 
+	verStr := "--"
+	C.c_dlerror()
+	cVerSym := C.CString("se_plugin_get_version")
+	defer C.free(unsafe.Pointer(cVerSym))
+	verFn := C.c_dlsym(handle, cVerSym)
+	if verFn != nil {
+		if cVer := C.c_call_get_ver(verFn); cVer != nil {
+			if s := C.GoString(cVer); s != "" {
+				verStr = s
+			}
+		}
+	}
+
 	var fSize int64
 	if fi, err := os.Stat(soPath); err == nil {
 		fSize = fi.Size()
@@ -656,6 +675,7 @@ func pluginLoadSoIntoSlot(slot int, soPath string) int {
 		active:    true,
 		isBuiltin: false,
 		name:      name,
+		version:   verStr,
 		descText:  descText,
 		soPath:    soPath,
 		handle:    handle,
@@ -1313,12 +1333,12 @@ func pluginManagerUI() {
 			spDisp, activeCount,
 		)
 		lines[3] = ""
-		lines[4] = "  Slot  Plugin Name      " +
-			"Type   Size    Exec Mode  " +
-			"Capabilities    Status  "
-		lines[5] = "  -----+----------------+" +
-			"------+-------+----------+" +
-			"---------------+--------"
+		lines[4] = "  Slot  Plugin Name  Ver    " +
+			"Type Size    Exec Mode  " +
+			"Capabilities  Status  "
+		lines[5] = "  -----+------------+------+" +
+			"----+-------+----------+" +
+			"-------------+--------"
 
 		for row := 0; row < visRows; row++ {
 			i := scrollTop + row
@@ -1328,10 +1348,14 @@ func pluginManagerUI() {
 			}
 			if gPluginSlots[i].active {
 				nameStr := gPluginSlots[i].name
+				verStr := gPluginSlots[i].version
+				if verStr == "" {
+					verStr = "--"
+				}
 				typeStr := "SO"
 				modeStr := "SHARED LIB"
 				if gPluginSlots[i].isBuiltin {
-					typeStr = "BUILTIN"
+					typeStr = "BLTN"
 					modeStr = "BUILTIN"
 				}
 				sizeStr := "--"
@@ -1356,23 +1380,23 @@ func pluginManagerUI() {
 				}
 
 				lines[6+row] = fmt.Sprintf(
-					"  %c[%02d] %-16.16s "+
-						"%-6.6s %-7.7s "+
-						"%-10.10s %-15.15s "+
+					"  %c[%02d] %-12.12s "+
+						"%-6.6s %-4.4s %-7.7s "+
+						"%-10.10s %-13.13s "+
 						"[Ready] ",
-					marker, i, nameStr,
+					marker, i, nameStr, verStr,
 					typeStr, sizeStr,
 					modeStr, capStr,
 				)
 			} else {
 				lines[6+row] = fmt.Sprintf(
-					"  %c[%02d] %-16.16s "+
-						"%-6.6s %-7.7s "+
-						"%-10.10s %-15.15s "+
+					"  %c[%02d] %-12.12s "+
+						"%-6.6s %-4.4s %-7.7s "+
+						"%-10.10s %-13.13s "+
 						"[Free]  ",
 					marker, i,
 					"(empty slot)",
-					"--", "--", "--", "--",
+					"--", "--", "--", "--", "--",
 				)
 			}
 		}

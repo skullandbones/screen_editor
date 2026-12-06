@@ -1246,8 +1246,8 @@ FPSR_LOADED:
 	POP	HL
 	PUSH	HL
 
-	; Name (16 chars)
-	LD	B,16
+	; Name (12 chars, NUL-terminated before +12 version bytes)
+	LD	B,12
 FPSR_NAME_LOOP:
 	LD	A,(HL)
 	OR	A
@@ -1263,6 +1263,14 @@ FPSR_NAME_PAD:
 	INC	DE
 	DJNZ	FPSR_NAME_PAD
 FPSR_NAME_DONE:
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+
+	; Version (6 chars from slot +12..+15: MAJ, MIN, PAT, FLAGS) + 1 space
+	POP	HL
+	PUSH	HL
+	CALL	EMIT_SLOT_VER_6_DE
 	LD	A,' '
 	LD	(DE),A
 	INC	DE
@@ -2283,7 +2291,12 @@ ABT_LINES_TABLE:
 	DW	STR_POPUP_BORDER
 
 STR_ABT_LINE1:	DB	"|   SE.COM Far RAM Plugin Manager (PLUGIN.PRL)   |", 0
-STR_ABT_LINE2:	DB	"|          Version: v1.0.0 (2026-09-25)          |", 0
+STR_ABT_LINE2:
+	DB	"|          Version: v"
+	INCLUDE	"ver_gen/ver_plugin.inc"
+	DB	"("
+	INCLUDE	"ver_gen/date_plugin.inc"
+	DB	")          |", 0
 STR_ABT_LINE3:	DB	"|   Mode   : 16KB Far RAM Modular Plugin (PRL)    |", 0
 STR_ABT_LINE4:	DB	"|  Role   : Dynamic Slot Management & Pop-up UI  |", 0
 STR_ABT_LINE5:	DB	"|           Press any key to continue            |", 0
@@ -2490,6 +2503,115 @@ GET_SLOT_ENTRY_PTR:
 	RET
 
 ; Emit unsigned byte A (0..99) in decimal to (DE), advancing DE
+; Emit 6-char left-aligned plugin version from slot entry HL (+12..+15) to (DE)
+; Layout at HL+12: +12=MAJ, +13=MIN, +14=PAT, +15=FLAGS (bit 0 = version valid)
+EMIT_SLOT_VER_6_DE:
+	PUSH	BC
+	PUSH	HL
+	LD	BC,15
+	ADD	HL,BC
+	LD	A,(HL)			; +15: VER_FLAGS
+	BIT	0,A
+	JR	NZ,ESVD_VALID
+	LD	A,'-'
+	LD	(DE),A
+	INC	DE
+	LD	(DE),A
+	INC	DE
+	LD	B,4
+	JR	ESVD_PAD
+ESVD_VALID:
+	POP	HL
+	PUSH	HL
+	LD	BC,12
+	ADD	HL,BC			; HL -> +12 (MAJ)
+	LD	B,6			; Remaining width budget (6 chars)
+	LD	A,(HL)
+	CALL	ESVD_EMIT_U8
+	LD	A,'.'
+	CALL	ESVD_EMIT_CH
+	INC	HL
+	LD	A,(HL)
+	CALL	ESVD_EMIT_U8
+	LD	A,'.'
+	CALL	ESVD_EMIT_CH
+	INC	HL
+	LD	A,(HL)
+	CALL	ESVD_EMIT_U8
+ESVD_PAD:
+	LD	A,B
+	OR	A
+	JR	Z,ESVD_DONE
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	DEC	B
+	JR	ESVD_PAD
+ESVD_DONE:
+	POP	HL
+	POP	BC
+	RET
+
+; Emit single char A into (DE) if B > 0, decrementing B
+ESVD_EMIT_CH:
+	PUSH	AF
+	LD	A,B
+	OR	A
+	JR	Z,ESVD_CH_SKIP
+	POP	AF
+	LD	(DE),A
+	INC	DE
+	DEC	B
+	RET
+ESVD_CH_SKIP:
+	POP	AF
+	RET
+
+; Emit unsigned byte A (0..255) as decimal into (DE), bounded by B
+ESVD_EMIT_U8:
+	PUSH	HL
+	LD	L,0			; L = emitted flag
+	LD	H,'0'
+ESVD_U8_HUND:
+	CP	100
+	JR	C,ESVD_U8_HUND_OUT
+	SUB	100
+	INC	H
+	JR	ESVD_U8_HUND
+ESVD_U8_HUND_OUT:
+	PUSH	AF
+	LD	A,H
+	CP	'0'
+	JR	Z,ESVD_U8_TENS_INIT
+	LD	L,1
+	CALL	ESVD_EMIT_CH
+ESVD_U8_TENS_INIT:
+	POP	AF
+	LD	H,'0'
+ESVD_U8_TENS:
+	CP	10
+	JR	C,ESVD_U8_TENS_OUT
+	SUB	10
+	INC	H
+	JR	ESVD_U8_TENS
+ESVD_U8_TENS_OUT:
+	PUSH	AF
+	LD	A,H
+	CP	'0'
+	JR	NZ,ESVD_U8_TENS_EMIT
+	LD	A,L
+	OR	A
+	JR	Z,ESVD_U8_ONES
+	LD	A,'0'
+ESVD_U8_TENS_EMIT:
+	CALL	ESVD_EMIT_CH
+ESVD_U8_ONES:
+	POP	AF
+	ADD	A,'0'
+	CALL	ESVD_EMIT_CH
+	POP	HL
+	RET
+
 EMIT_DEC_BYTE_DE:
 	CP	10
 	JR	C,EDB_ONES
@@ -2906,11 +3028,11 @@ STR_PLUG_SYS_BNK:	DB	"Bank ", 0
 STR_PLUG_SYS_MID:	DB	"h (32KB)]    Loaded: [", 0
 STR_PLUG_SYS_POST:	DB	"/16]   TPA Slot: [4KB Overlaid]", 0
 STR_PLUG_HDR:
-	DB	"Slot  Plugin Name      Type   Size    Exec Mode  "
-	DB	"Capabilities    Status    ", 0
+	DB	"Slot  Plugin Name  Ver    Type Size    Exec Mode  "
+	DB	"Capabilities  Status    ", 0
 STR_PLUG_SEP:
-	DB	"-----+----------------+------+-------+----------+"
-	DB	"---------------+----------", 0
+	DB	"-----+------------+------+----+-------+----------+"
+	DB	"-------------+----------", 0
 
 STR_PLUG_CMDS_PRE:	DB	"[Up]   [Down]=Select  ", 0
 STR_PLUG_CMDS_BOTH:
@@ -2948,10 +3070,10 @@ STR_UNLOAD_PROMPT_POST:	DB	"?                |", 0
 STR_UNLOAD_KEYS:	DB	"|        [Y]es      [N]o      [ESC]=Cancel       |", 0
 
 STR_PLUG_EMPTY_ROW:
-	DB	"(empty slot)     --     --      --         "
-	DB	"--              [Free]    ", 0
-STR_PLUG_TYPE_PRL:	DB	"PRL   ", 0
-STR_PLUG_TYPE_OVL:	DB	"OVL   ", 0
+	DB	"(empty slot) --     --   --      --         "
+	DB	"--            [Free]    ", 0
+STR_PLUG_TYPE_PRL:	DB	"PRL ", 0
+STR_PLUG_TYPE_OVL:	DB	"OVL ", 0
 
 STR_PLUG_MODE_TPA4:	DB	"TPA (4KB) ", 0
 STR_PLUG_MODE_FAR4:	DB	"FAR (4KB) ", 0
@@ -2959,9 +3081,9 @@ STR_PLUG_MODE_FAR8:	DB	"FAR (8KB) ", 0
 STR_PLUG_MODE_FAR16:	DB	"FAR (16KB)", 0
 STR_PLUG_MODE_FAR32:	DB	"FAR (32KB)", 0
 
-STR_CAP_MODAL_FAR:	DB	"Modal, Far     ", 0
-STR_CAP_MUTATE_TPA:	DB	"Mutate, TPA    ", 0
-STR_CAP_DEFAULT:	DB	"Standard       ", 0
+STR_CAP_MODAL_FAR:	DB	"Modal, Far   ", 0
+STR_CAP_MUTATE_TPA:	DB	"Mutate, TPA  ", 0
+STR_CAP_DEFAULT:	DB	"Standard     ", 0
 STR_PLUG_STAT_RESIDENT:	DB	"[RESIDENT]", 0
 STR_PLUG_STAT_DYN:	DB	"[DYNAMIC] ", 0
 STR_DESC_DYNAMIC:	DB	"[DYNAMIC] Load on Demand     ", 0

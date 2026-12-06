@@ -1019,10 +1019,14 @@ REGISTER_SLOT_METADATA:
 	CALL GET_REGISTRY_ENTRY_PTR
 	PUSH HL
 
-	; Copy Name (16 bytes)
+	; Copy Name (12 bytes: <= 8 chars + NUL)
 	LD DE,LINE_STORAGE + 4096 + 12
 	EX DE,HL
-	LD BC,16
+	LD BC,12
+	LDIR
+	; +12..+15: Copy Plugin Version (MAJ, MIN, PAT, FLAGS) from hdr 20h..23h
+	LD HL,LINE_STORAGE + 4096 + 32
+	LD BC,4
 	LDIR
 
 	; PROG_SIZE (word)

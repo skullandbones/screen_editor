@@ -30,6 +30,7 @@ struct PluginSlot {
     const se_plugin_desc_t* desc{nullptr};
     std::string so_path{};
     std::string name{};
+    std::string version{"--"};
     uint16_t capabilities{0};
     size_t file_size{0};
 };
@@ -358,6 +359,12 @@ int plugin_load_so_into_slot(int slot, const char* so_path) {
         s_slots[slot].file_size = 0;
     }
     s_slots[slot].name = desc->name;
+    dlerror();
+    auto get_ver = reinterpret_cast<se_plugin_get_ver_fn>(
+        dlsym(handle, SE_PLUGIN_VER_SYM));
+    const char* ver_str =
+        (dlerror() == nullptr && get_ver) ? get_ver() : nullptr;
+    s_slots[slot].version = (ver_str && ver_str[0]) ? ver_str : "--";
     s_slots[slot].capabilities = desc->capabilities;
     s_slots[slot].active = true;
     return slot;
@@ -826,10 +833,10 @@ void plugin_manager_ui() {
         lines[2] = buf;
         lines[3] = "";
 
-        lines[4] = "  Slot  Plugin Name      Type   Size    Exec Mode  "
-                   "Capabilities    Status  ";
-        lines[5] = "  -----+----------------+------+-------+----------+"
-                   "---------------+--------";
+        lines[4] = "  Slot  Plugin Name  Ver    Type Size    Exec Mode  "
+                   "Capabilities  Status  ";
+        lines[5] = "  -----+------------+------+----+-------+----------+"
+                   "-------------+--------";
 
         for (int row = 0; row < vis_rows; ++row) {
             int i = scroll_top + row;
@@ -837,8 +844,10 @@ void plugin_manager_ui() {
                 const char* name_str =
                     (s_slots[i].desc && s_slots[i].desc->name[0]) ?
                     s_slots[i].desc->name : s_slots[i].name.c_str();
+                const char* ver_str = s_slots[i].version.empty() ?
+                                      "--" : s_slots[i].version.c_str();
                 const char* type_str = s_slots[i].is_builtin ?
-                                       "BUILTIN" : "SO";
+                                       "BLTN" : "SO";
                 const char* mode_str = s_slots[i].is_builtin ?
                                        "BUILTIN" : "SHARED LIB";
                 char size_str[24] = "--";
@@ -862,22 +871,24 @@ void plugin_manager_ui() {
                     }
                 }
                 std::snprintf(buf, sizeof(buf),
-                              "  %c[%02d] %-16.16s %-6.6s %-7.7s %-10.10s "
-                              "%-15.15s [Ready] ",
+                              "  %c[%02d] %-12.12s %-6.6s %-4.4s %-7.7s "
+                              "%-10.10s %-13.13s [Ready] ",
                               (i == selected) ? '>' : ' ',
                               i,
                               name_str,
+                              ver_str,
                               type_str,
                               size_str,
                               mode_str,
                               cap_str);
             } else {
                 std::snprintf(buf, sizeof(buf),
-                              "  %c[%02d] %-16.16s %-6.6s %-7.7s %-10.10s "
-                              "%-15.15s [Free]  ",
+                              "  %c[%02d] %-12.12s %-6.6s %-4.4s %-7.7s "
+                              "%-10.10s %-13.13s [Free]  ",
                               (i == selected) ? '>' : ' ',
                               i,
                               "(empty slot)",
+                              "--",
                               "--",
                               "--",
                               "--",

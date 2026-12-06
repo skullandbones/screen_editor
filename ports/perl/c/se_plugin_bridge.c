@@ -598,12 +598,24 @@ XS(XS_bridge_load_so)
             sizeof(s_slots[slot_id].so_path) - 1);
     s_slots[slot_id].so_path[sizeof(s_slots[slot_id].so_path) - 1] = '\0';
 
+    const char *ver_str = "--";
+    dlerror();
+    se_plugin_get_ver_fn get_ver =
+        (se_plugin_get_ver_fn)dlsym(handle, SE_PLUGIN_VER_SYM);
+    if (dlerror() == NULL && get_ver) {
+        const char *v = get_ver();
+        if (v && v[0]) {
+            ver_str = v;
+        }
+    }
+
     SP -= items;
-    EXTEND(SP, 4);
+    EXTEND(SP, 5);
     PUSHs(sv_2mortal(newSViv(1)));
     PUSHs(sv_2mortal(newSVpv(desc->name, 0)));
     PUSHs(sv_2mortal(newSVpv(desc->description, 0)));
     PUSHs(sv_2mortal(newSVuv((UV)desc->capabilities)));
+    PUSHs(sv_2mortal(newSVpv(ver_str, 0)));
     PUTBACK;
     return;
 }

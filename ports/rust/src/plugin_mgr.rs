@@ -607,6 +607,7 @@ pub struct PluginSlot {
     pub desc: *const SePluginDesc,
     pub so_path: String,
     pub name: String,
+    pub version: String,
     pub description: String,
     pub capabilities: u16,
     pub file_size: u64,
@@ -628,6 +629,7 @@ fn get_registry() -> &'static Mutex<Vec<PluginSlot>> {
                 desc: ptr::null(),
                 so_path: String::new(),
                 name: String::new(),
+                version: "--".to_string(),
                 description: String::new(),
                 capabilities: 0,
                 file_size: 0,
@@ -711,6 +713,23 @@ pub fn plugin_load_so_into_slot(slot: usize, so_path: &str) -> i32 {
             .collect();
         let name = String::from_utf8_lossy(&name_bytes).into_owned();
         let description = String::from_utf8_lossy(&desc_bytes).into_owned();
+        let mut version = "--".to_string();
+        if let Ok(ver_sym) = CString::new("se_plugin_get_version") {
+            dlerror();
+            let vsym = dlsym(handle, ver_sym.as_ptr());
+            let verr = dlerror();
+            if verr.is_null() && !vsym.is_null() {
+                type GetVerFn = unsafe extern "C" fn() -> *const c_char;
+                let get_ver: GetVerFn = std::mem::transmute(vsym);
+                let vptr = get_ver();
+                if !vptr.is_null() {
+                    let s = CStr::from_ptr(vptr).to_string_lossy();
+                    if !s.is_empty() {
+                        version = s.into_owned();
+                    }
+                }
+            }
+        }
         let caps = desc.capabilities;
         let file_size = std::fs::metadata(so_path)
             .map(|m| m.len())
@@ -727,6 +746,7 @@ pub fn plugin_load_so_into_slot(slot: usize, so_path: &str) -> i32 {
             desc: desc_ptr,
             so_path: so_path.to_string(),
             name,
+            version,
             description,
             capabilities: caps,
             file_size,
@@ -765,6 +785,7 @@ pub fn plugin_unload_slot(slot: usize) {
             desc: ptr::null(),
             so_path: String::new(),
             name: String::new(),
+            version: "--".to_string(),
             description: String::new(),
             capabilities: 0,
             file_size: 0,
@@ -1172,8 +1193,13 @@ pub fn plugin_manager_ui() {
                 let i = scroll_top + row;
                 let marker = if i == selected { '>' } else { ' ' };
                 if reg[i].active {
+                    let ver_str = if reg[i].version.is_empty() {
+                        "--"
+                    } else {
+                        reg[i].version.as_str()
+                    };
                     let type_str = if reg[i].is_builtin {
-                        "BUILTIN"
+                        "BLTN"
                     } else {
                         "SO"
                     };
@@ -1203,16 +1229,16 @@ pub fn plugin_manager_ui() {
                         "Standard"
                     };
                     rows.push(format!(
-                        "  {}[{:02}] {:<16.16} {:<6.6} {:<7.7} {:<10.10} \
-                         {:<15.15} [Ready] ",
-                        marker, i, reg[i].name, type_str, size_str, mode_str,
-                        cap_str
+                        "  {}[{:02}] {:<12.12} {:<6.6} {:<4.4} {:<7.7} \
+                         {:<10.10} {:<13.13} [Ready] ",
+                        marker, i, reg[i].name, ver_str, type_str, size_str,
+                        mode_str, cap_str
                     ));
                 } else {
                     rows.push(format!(
-                        "  {}[{:02}] {:<16.16} {:<6.6} {:<7.7} {:<10.10} \
-                         {:<15.15} [Free]  ",
-                        marker, i, "(empty slot)", "--", "--", "--", "--"
+                        "  {}[{:02}] {:<12.12} {:<6.6} {:<4.4} {:<7.7} \
+                         {:<10.10} {:<13.13} [Free]  ",
+                        marker, i, "(empty slot)", "--", "--", "--", "--", "--"
                     ));
                 }
             }
@@ -1227,10 +1253,10 @@ pub fn plugin_manager_ui() {
             sp, active_count
         );
         let l3 = String::new();
-        let l4 = "  Slot  Plugin Name      Type   Size    Exec Mode  \
-                  Capabilities    Status  ".to_string();
-        let l5 = "  -----+----------------+------+-------+----------+\
-                  ---------------+--------".to_string();
+        let l4 = "  Slot  Plugin Name  Ver    Type Size    Exec Mode  \
+                  Capabilities  Status  ".to_string();
+        let l5 = "  -----+------------+------+----+-------+----------+\
+                  -------------+--------".to_string();
         let l14 = String::new();
         let l15 = " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   \
                    [S]=Save Config   [Q]=Exit".to_string();
