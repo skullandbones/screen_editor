@@ -7,8 +7,14 @@
 Z80DBG.PRL is a 32KB Far RAM DYNAMIC debugger plugin for SE.COM and SEC.COM
 on RomWBW CP/M-80 systems (RC2014, SC131). Target .COM binaries run inside
 borrowed Far RAM banks (64KB 2-bank sandbox, or 32KB 1-bank fallback) with
-zero risk to SE.COM, open documents, or CP/M Bank 0. Target ALU instructions
-use the host Z80/Z180 ALU for 100% exact S/Z/H/P/N/C flags.
+zero risk to SE.COM, open documents, or CP/M Bank 0.
+
+NATIVE (Hybrid) mode executes safe < 8000H instructions directly on the host
+Z80/Z180 CPU via a relocatable Common-RAM stub (0 bytes added to SE.COM),
+accelerating block ops (LDIR/LDDR/CPIR/CPDR) and multi-byte fetches.
+VERIFY (Lockstep) mode runs both native silicon and software per instruction,
+comparing all 12 register pairs (F & 0D7H) and touched RAM bytes, faulting
+immediately (VFY @XXXX TT N:YYYY S:ZZZZ) on any mismatch.
 
 2. SETUP (PLUGIN.CFG)
 ---------------------
@@ -23,8 +29,8 @@ Add Z80DBG.PRL as a DYNAMIC slot in PLUGIN.CFG:
   2) Ctrl+P -> Z80ASM -> press [S] in Build Report to write PROG.SYM.
   3) Ctrl+P -> Z80DBG -> auto-loads PROG.COM + PROG.SYM (or PROG.MAP),
      or opens 'Select .COM file to debug' (*.COM) Open File browser.
-  4) Debug with [B]/[W]/[S]/[N]/[U]/[R]/[M]/[E]/[T]/[C]; press Ctrl+] to
-     toggle between full-screen Console and Debug View, [O] to open source,
+  4) Debug with [B]/[W]/[S]/[N]/[U]/[K]/[R]/[M]/[F]/[E]/[T]/[V]/[C]; press
+     Ctrl+] to toggle full-screen Console <-> Debug View, [O] to open source,
      or [Q] to release banks and return to SE.COM.
 
 4. DEBUGGER COMMANDS
@@ -32,14 +38,17 @@ Add Z80DBG.PRL as a DYNAMIC slot in PLUGIN.CFG:
   [S]      Step Into (atomic CISC; '<' last op, inverse reg/flag diffs)
   [N]      Step Over (CALL, RST, DJNZ)
   [U]      Step Out (run until RET/RETI/RETN pops caller frame)
+  [K]      Run to Cursor (run until PC reaches Disassembly cursor)
   [R]/[G]  Run / Go (auto-reloads if exited; Ctrl+]/ESC/Ctrl+C interrupts)
   [C]/^]   Toggle Full-Geometry Console (80x24/120x40) <-> Debug View
-  [B]      Toggle Breakpoint (max 16; symbol/hex, blank=view PC, '-'=clear)
+  [B]      Breakpoint (max 16; addr/sym, addr,N pass count, '-'=clear)
   [W]      Watchpoint (max 8; sym, a..b range, R:addr for RW, '-'=clear)
   [M]      Set custom M row address in 16-byte Register Memory Dump pane
+  [F]      Find Bytes/ASCII forward in RAM (hex 'ED B0' or '"TEXT"')
   [E]      Edit Live Reg/Mem (HL=1234, B=15, 0200=FF, _g_sum=0064)
   [T]      64-Entry PC Trace Ring (disassembly + A/HL/SP history)
   [J]      Goto Disassembly address or symbol ([P] snaps back to PC)
+  [V]      Cycle Exec Engine: NATIVE [NAT] -> VERIFY [VFY] -> SIM [SIM]
   [L]      Open 'Select .COM file to debug' (*.COM) directory browser
   [A]      CP/M Command-Line Args (0080H/005CH) or [D[U]:]TARGET.COM
   [O]      Jump-to-Source: release banks and open <STEM>.ASM/.C in SE.COM
@@ -50,10 +59,10 @@ Add Z80DBG.PRL as a DYNAMIC slot in PLUGIN.CFG:
 
 5. REGISTER MEMORY DUMP & FULL CONSOLE
 --------------------------------------
-The lower Memory pane displays 16-byte Hex+ASCII dumps at PC, SP, HL, DE,
-BC, IX, IY, and custom M (120x40 adds BC', DE', HL', M+ alongside Trace).
-Press [C] or Ctrl+] to open the full-screen Console; press Ctrl+] anytime
-to return to Debug View.
+The Registers pane header displays [NAT], [VFY], or [SIM] for the active
+execution engine. The lower Memory pane shows 16-byte Hex+ASCII dumps at
+PC, SP, HL, DE, BC, IX, IY, and custom M (120x40 adds BC', DE', HL', M+
+alongside Trace). Press [C] or Ctrl+] for full-screen Console.
 
 6. SYMBOL TABLES (.SYM / .MAP)
 ------------------------------
@@ -70,4 +79,5 @@ Loads up to 256 symbols automatically from <STEM>.SYM or <STEM>.MAP:
   [3] I/O Ports    : STUB (Safe) [default] / PASSTHRU (Live IN/OUT)
   [4] Init Stack   : CCP Safe (0D000H) [default] / Top (0FE00H)
   [5] Run->Console : AUTO (Full Screen) [default] / STAY (Debug View)
+  [6] Exec Engine  : NATIVE (Hybrid) [default] / SIM / VERIFY (Lockstep)
 ==============================================================================

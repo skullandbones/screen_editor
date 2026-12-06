@@ -18,11 +18,22 @@ Z180 hardware).
 * **1-Bank 32 KB Fallback**: On constrained 4-bank systems editing multi-page
   documents, `SE.COM` flushes inactive document pages to `$$$SE$$$.SWP` while
   keeping Page 0 pinned, and `Z80DBG.PRL` wraps `8000H..FFFFH` into its
-  32 KB sandbox bank so C binaries setting `SP=0D000H` continue to run.
-* **Host-ALU Exact Flags**: Target arithmetic, logic, shift, and `DAA`
-  operations execute on the host Z80/Z180 ALU (`PUSH AF / POP HL`), ensuring
-  100% bit-exact `S, Z, H, P/V, N, C` flags across all `base`, `CB`, `DD`,
-  `FD`, `ED`, `DDCB`, `FDCB`, and Z180 `MLT` instructions.
+  32 KB sandbox bank (while protecting `0000H..0007H` Page Zero traps against
+  `8000H..8007H` wraparound writes) so C binaries setting `SP=0D000H` run.
+* **Picturesque Common-RAM Native Execution & Lockstep Oracle**: Safe
+  non-control-flow target instructions in `< 8000H` RAM execute natively on
+  the physical Z80/Z180 CPU via a relocatable 74-byte instruction buffer and
+  20-byte 4-byte prefetch stub staged inside `FAR_BDOS_DMA` (Common RAM
+  `> 8000H`), adding 0 bytes to `SE.COM` or `SEC.COM`. Control-flow, BDOS
+  traps, active watchpoints, I/O, and `>= 8000H` accesses route transparently
+  to the software interpreter. In **`VERIFY (Lockstep)`** mode, each eligible
+  instruction executes on both native silicon and software, comparing all 12
+  register pairs (documented flags `F & 0D7H`) plus up to 16 touched RAM
+  bytes and halting immediately (`VFY @XXXX TT N:YYYY S:ZZZZ`) on any diff.
+* **Host-ALU Exact Flags**: Software-interpreted target arithmetic, logic,
+  shift, and `DAA` operations execute on the host Z80/Z180 ALU (`PUSH AF /
+  POP HL`), ensuring 100% bit-exact `S, Z, H, P/V, N, C` flags across all
+  `base`, `CB`, `DD`, `FD`, `ED`, `DDCB`, `FDCB`, and Z180 `MLT` opcodes.
 * **Safe-by-Default Disk I/O**: CP/M BDOS write/delete calls (`19, 21, 22,
   23, 34`) are blocked by default (`SAFE` mode) to protect source files.
 
@@ -74,15 +85,18 @@ the canonical Open File directory browser opens with title
 | `S` | **Step Into** | Execute 1 op (atomic CISC; highlights regs/flags) |
 | `N` | **Step Over** | Step over `CALL`, `RST`, `DJNZ` |
 | `U` | **Step Out** | Run until `RET`/`RETI`/`RETN` (`SP > start_sp`) |
+| `K` | **Run Cursor** | Run until `PC` reaches Disassembly cursor |
 | `R`/`G` | **Run / Go** | Run (auto-reloads if exited; `^]`/`ESC`/`^C` stops) |
 | `C`/`^]` | **Console** | Toggle full-screen Console <-> Debug View |
-| `B` | **Breakpoint** | Toggle BP at symbol/hex (blank=view PC, `-`=clear) |
+| `B` | **Breakpoint** | Toggle BP (`addr`/`sym`, `addr,N` pass, `-`=clear) |
 | `W` | **Watchpoint** | Set WP (`sym`, `a..b`, `R:addr` for RW, `-`=clear) |
 | `M` | **Memory Addr** | Set custom `M` row address in Register Memory pane |
+| `F` | **Find RAM** | Search forward for hex (`ED B0`) or `"ASCII"` |
 | `E` | **Edit Live** | Patch reg (`HL=1234`, `B=15`) or mem (`_x=0064`) |
 | `T` | **Trace Ring** | View 64-entry PC execution trace with disassembly |
 | `J` | **Goto** | Jump Disassembly view to symbol, hex, or reg |
 | `P` | **Follow PC** | Snap Disassembly view back to current `PC` |
+| `V` | **Exec Mode** | Cycle `NATIVE` (`[NAT]`) -> `VERIFY` -> `SIM` |
 | `L` | **Load .COM** | Open `Select .COM file to debug` (`*.COM`) browser |
 | `A` | **Args/Target** | Set CP/M `0080H`/`005CH` args or `[D[U]:]F.COM` |
 | `O` | **Open Source** | Release banks and open `<STEM>.ASM`/`.C` in `SE` |
@@ -127,25 +141,33 @@ resident) -> `[C]` Configure:
    full-geometry Console on `[R]`/`[G]` Run and returns automatically to Debug
    View on breakpoint, watchpoint, halt, or `Ctrl+]`; `STAY (Debug View)`
    keeps Debug View visible until manually toggled via `[C]` or `Ctrl+]`.
+6. **`[6] Exec Engine`**: `NATIVE (Hybrid)` (default on RomWBW) executes safe
+   `< 8000H` target ops natively in Common RAM; `SIM (Safe)` uses software
+   interpretation only; `VERIFY (Lockstep)` executes both engines per step and
+   halts on any register or memory mismatch. Press `[V]` inside the workspace
+   to cycle modes live (displayed as `[NAT]`, `[VFY]`, or `[SIM]` in the
+   Registers pane header).
 
 ---
 
 ## 7. Display Layouts & Performance Notes
 
 * **`80x24` Compact Mode**: Top split between Disassembly (`48` cols) and
-  Registers/Flags/Stack (`28` cols) with inverse-video changed-register
-  highlights; lower pane displays 16-byte Hex+ASCII memory dumps pointed to
-  by `PC`, `SP`, `HL`, `DE`, `BC`, `IX`, `IY`, plus the custom `[M]` address
-  (`M`), and toggles with the 64-entry Trace Ring via `[Tab]`.
+  Registers/Flags/Stack (`28` cols, with `[NAT]`/`[VFY]`/`[SIM]` mode badge
+  and inverse-video changed-register highlights); lower pane displays 16-byte
+  Hex+ASCII memory dumps pointed to by `PC`, `SP`, `HL`, `DE`, `BC`, `IX`,
+  `IY`, plus the custom `[M]` address (`M`), and toggles with the 64-entry
+  Trace Ring via `[Tab]`.
 * **`120x40` Wide IDE Mode**: Displays Disassembly (`76x18`), Registers /
-  8-word Stack / Active Breakpoints (`40x18`), 12-row Register-Pointer Memory
-  Dump (`PC..IY`, `BC'`, `DE'`, `HL'`, `M`, `M+`; `76x12`), and live PC Trace
-  Ring (`40x12`) simultaneously.
+  8-word Stack / Active Breakpoints (`40x18`, with `[NAT]`/`[VFY]`/`[SIM]`
+  badge), 12-row Register-Pointer Memory Dump (`PC..IY`, `BC'`, `DE'`, `HL'`,
+  `M`, `M+`; `76x12`), and live PC Trace Ring (`40x12`) simultaneously.
 * **Full-Geometry Console (`[C]` / `Ctrl+]`)**: Uses the full active screen
   geometry (`80x24` or `120x40`) for live target console I/O with zero border
   chrome; press `Ctrl+]` (`0x1D`) at any time (even during blocking console
   input or after program exit) to toggle back to Debug View.
-* **Execution Speed**: Continuous `[R]`/`[G]` execution runs at ~100–400 KHz
-  effective virtual clock on 7.37–18.432 MHz Z80/Z180 hardware and polls
-  `Ctrl+]`/`ESC`/`Ctrl+C` every 64 instructions so infinite loops remain
-  interruptible.
+* **Execution Speed**: Continuous `[R]`/`[G]` execution in `NATIVE (Hybrid)`
+  accelerates bounded `< 8000H` block transfers (`LDIR`/`LDDR`/`CPIR`/`CPDR`)
+  directly on host Z80/Z180 silicon and prefetches up to 4 instruction bytes
+  per bank switch, while polling `Ctrl+]`/`ESC`/`Ctrl+C` every 64 instructions
+  so infinite loops remain interruptible.

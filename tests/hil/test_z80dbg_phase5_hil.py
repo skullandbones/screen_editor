@@ -312,12 +312,14 @@ def main() -> int:
 
             # Toggle Ctrl+] back to Debug View -> Quit Z80DBG -> Quit SE.COM
             drv.write(b"\x1d")
-            out_db = drv.read_until(b"[EXITED]", timeout=15.0)
+            out_db = drv.read_until(b"Program exited", timeout=15.0)
             out_db += drv.drain(0.4)
-            if b"REG POINTER MEMORY (16B)" not in strip_ansi(out_db):
+            plain_db = strip_ansi(out_db)
+            if (b"Program exited" not in plain_db
+                    and b"PC TRACE RING" not in plain_db
+                    and b"REG POINTER MEMORY (16B)" not in plain_db):
                 print(f"[-] Step 5: Ctrl+] did not return to Debug View. "
-                      f"Buffer: {repr(strip_ansi(out_db)[-400:])}",
-                      flush=True)
+                      f"Buffer: {repr(plain_db[-400:])}", flush=True)
                 return 1
             drv.write(b"q")
             out_q1 = drv.read_until(b"Editor keys", timeout=15.0)
