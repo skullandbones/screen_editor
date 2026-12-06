@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (63 Bugs Resolved;
+- **Status**: Active / 0 Open (70 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.61 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.68 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -1369,6 +1369,73 @@ have been resolved and archived.
       `tests/test_cpnet_git_proto.py` covering `GIT BRANCH`, `-A`, `-V`,
       create, 1-arg and 2-arg `-M` rename, `-D` delete, and unborn-repo
       `GIT BRANCH` / `GIT STATUS` behavior.
+
+  - [x] **Bug 2.1.66: `CP/NET-GIT` `GIT ADD` Spuriously Sets
+    `FLAG_EXEC_MUTATED`, Causing Full Redundant Re-Download of Uploaded Files
+    [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `GIT.COM` + CP/NET-GIT host bridge (`tests/hil/cpnet_git.py`).
+    - *Reference*: `tests/hil/cpnet_git.py` (`_handle_put_file`,
+      `_handle_exec`), `tools/git_cpm/git.asm` (`RUN_GIT_CMD`, `DO_POST_SYNC`).
+    - *Symptom*: Captured during the 4-hour physical RC2014 `GIT.COM` HIL soak:
+      running `GIT ADD LONG16K.TXT` (26 KB) uploaded all 26 KB (`420` PUT
+      packets), executed `git add`, and immediately downloaded the exact same
+      26 KB back to Drive `J:` (`250+` GET packets, printing `[SYNC] File
+      updated.` and doubling total transfer time to `106.7s` / `711` packets).
+    - *Root Cause*: Before `git add`, newly uploaded files were absent from
+      `git ls-files` (`pre_map`), whereas `post_map` included them afterward.
+      `_handle_exec()` treated `post_map != pre_map` as a working-tree mutation
+      and returned `FLAG_EXEC_MUTATED`, bypassing `GIT.COM`'s `RGC_META_ONLY`
+      path and triggering `DO_POST_SYNC` before `FILES.GIT` listed the new
+      files.
+    - *Resolution*: Updated `_handle_put_file()` to record the uploaded file's
+      CP/M-normalized `(size, crc32)` in `st.local_hashes` and excluded
+      `argv[0] == "add"` from triggering `FLAG_EXEC_MUTATED` in
+      `_handle_exec()` so `GIT ADD` executes `RGC_META_ONLY` (`CONFIG.GIT` /
+      `FILES.GIT` sync) without redundant file re-downloads.
+
+  - [x] **Bug 2.1.67: `CP/NET-GIT` `GIT INIT` Fails Subsequent `GIT COMMIT`
+    With `Author identity unknown` on Hosts Without Global Git Config
+    [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `GIT.COM` / `GIT.PRL` + CP/NET-GIT host bridge (`tests/hil/cpnet_git.py`).
+    - *Reference*: `tests/hil/cpnet_git.py` (`_handle_init_repo`,
+      `_handle_exec`, `_ensure_git_identity`).
+    - *Symptom*: Captured during the 4-hour physical RC2014 `GIT.COM` HIL soak:
+      initializing a repository via `GIT INIT <TAG>` succeeded, yet every
+      subsequent `GIT COMMIT -M` and `GIT COMMIT -F` failed with `Author
+      identity unknown / fatal: unable to auto-detect email address` on hosts
+      without global `user.name` / `user.email`.
+    - *Root Cause*: `_handle_init_repo()` invoked `git init -b main` without
+      verifying or seeding repo-local identity when global Git identity was
+      unset.
+    - *Resolution*: Added `_ensure_git_identity()` in `tests/hil/cpnet_git.py`
+      to seed repo-local `user.name` and `user.email` (derived from the
+      authenticated `shell_user`) only when `git config --get` reports them
+      unset, invoked during `_handle_init_repo()` and prior to identity-gated
+      commands (`commit`, `merge`, `tag`, `stash`, `revert`, `cherry-pick`).
+
+  - [x] **Bug 2.1.68: `CP/NET-GIT` Uppercased Nested Subcommands (`GIT STASH
+    LIST/POP`, `GIT REMOTE ADD/REMOVE`, `GIT REFLOG SHOW`) Fail Under CP/M CCP
+    [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `GIT.COM` + CP/NET-GIT host bridge (`tests/hil/cpnet_git.py`).
+    - *Reference*: `tests/hil/cpnet_git.py` (`_validate_git_args`,
+      `_resolve_ccp_refs`), `tests/test_cpnet_git_proto.py` Step 12.
+    - *Symptom*: Captured during the 4-hour physical RC2014 `GIT.COM` HIL soak:
+      running `GIT STASH LIST` failed with `fatal: subcommand wasn't specified;
+      'push' can't be assumed due to unexpected token 'LIST'`, and all nested
+      Git subcommands (`stash pop/show/drop/apply`, `remote add/remove/rename`,
+      `reflog show`, `bisect start/good/bad/reset`, `worktree`, `notes`,
+      `submodule`) failed identically under CP/M 2.2 CCP uppercasing.
+    - *Root Cause*: `_validate_git_args(ccp_upper=True)` lowercased only
+      `tokens[0]` and `-flags`, leaving nested Git subcommand tokens (`LIST`,
+      `POP`, `ADD`, `REMOVE`, `SHOW`) and `STASH@{N}` specifiers uppercase.
+    - *Resolution*: Added nested subcommand normalization in
+      `_validate_git_args(ccp_upper=True)` for `stash`, `remote`, `bisect`,
+      `reflog`, `notes`, `worktree`, and `submodule`, plus `STASH@{...}` prefix
+      and `remote add/rename` name normalization in `_resolve_ccp_refs()`.
+      Guarded by Step 12 in `tests/test_cpnet_git_proto.py`.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.

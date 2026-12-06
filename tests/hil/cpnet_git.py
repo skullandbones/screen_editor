@@ -544,9 +544,50 @@ class CpnetGitService:
         if not tokens[0].startswith("-"):
             tokens[0] = tokens[0].lower()
         if ccp_upper:
-            # Normalize CP/M CCP uppercased flags (e.g. -M -> -m, --ONELINE)
+            nested_subcmds = {
+                "stash": {
+                    "list", "show", "drop", "pop", "apply", "branch",
+                    "push", "save", "clear", "create", "store",
+                },
+                "remote": {
+                    "add", "rename", "remove", "rm", "set-head",
+                    "set-branches", "get-url", "set-url", "show",
+                    "prune", "update",
+                },
+                "bisect": {
+                    "start", "bad", "new", "good", "old", "terms",
+                    "skip", "reset", "visualize", "view", "replay",
+                    "log", "run", "help",
+                },
+                "reflog": {"show", "list", "expire", "delete", "exists"},
+                "notes": {
+                    "list", "add", "copy", "append", "edit", "show",
+                    "merge", "remove", "prune", "get-ref",
+                },
+                "worktree": {
+                    "add", "list", "lock", "move", "prune", "remove",
+                    "repair", "unlock",
+                },
+                "submodule": {
+                    "add", "status", "init", "deinit", "update",
+                    "set-branch", "set-url", "summary", "foreach",
+                    "sync", "absorbgitdirs",
+                },
+            }
+            # Normalize CP/M CCP uppercased nested subcommands and flags
             norm_toks = [tokens[0]]
+            sub_set = nested_subcmds.get(tokens[0])
+            nested_done = False
             for tok in tokens[1:]:
+                if (
+                    sub_set is not None
+                    and not nested_done
+                    and not tok.startswith("-")
+                ):
+                    nested_done = True
+                    if tok.lower() in sub_set:
+                        norm_toks.append(tok.lower())
+                        continue
                 if tok.startswith("--"):
                     norm_toks.append(tok.lower())
                 elif (tok.startswith("-") and len(tok) >= 2
@@ -780,6 +821,9 @@ class CpnetGitService:
                 ):
                     out.append(tok.lower())
                     continue
+            if sub == "stash" and tok.lower().startswith("stash@{"):
+                out.append("stash@" + tok[6:])
+                continue
             if sub in ("push", "pull", "fetch", "remote", "ls-remote"):
                 if tok in remotes_exact:
                     out.append(tok)
@@ -787,6 +831,16 @@ class CpnetGitService:
                 rhit = remotes_map.get(tok.lower())
                 if rhit:
                     out.append(rhit)
+                    continue
+                if (
+                    sub == "remote"
+                    and len(out) >= 2
+                    and out[1] in ("add", "rename")
+                    and tok.isupper()
+                    and "://" not in tok
+                    and "/" not in tok
+                ):
+                    out.append(tok.lower())
                     continue
             if (
                 os.path.exists(os.path.join(cfg.sync_dir, tok))
@@ -1080,6 +1134,12 @@ class CpnetGitService:
                 os.replace(tmp_dst, dst)
             except OSError:
                 return bytes([GIT_ERR_GENERAL])
+            cpm_norm = host_to_cpm_bytes(
+                host_bytes, cfg.eol, filename=st.put_name
+            )
+            st.local_hashes[st.put_name] = (
+                len(cpm_norm), crc32_u32(cpm_norm)
+            )
             st.put_buf.clear()
             return bytes([GIT_OK])
 
@@ -1238,6 +1298,10 @@ class CpnetGitService:
                 git_env["EDITOR"] = "false"
                 git_env["VISUAL"] = "false"
                 git_env["GIT_PAGER"] = "cat"
+                if argv[0] in (
+                    "commit", "merge", "tag", "stash", "revert", "cherry-pick"
+                ):
+                    self._ensure_git_identity(cfg.repo_dir)
 
                 res = subprocess.run(
                     ["git"] + argv,
@@ -1276,12 +1340,20 @@ class CpnetGitService:
             out_flags = 0
             if len(st.out_buf) > 0:
                 out_flags |= FLAG_MORE_DATA
-            if post_map != pre_map or (
+            # git add only stages already-uploaded files; never trigger a
+            # redundant post-sync download when working tree bytes match
+            # CP/M (Bug 2.1.66).
+            mutated = False
+            if argv[0] != "add" and post_map != pre_map:
+                mutated = True
+            elif (
                 exit_rc == 0
                 and argv[0] in ("checkout", "switch", "restore", "reset",
                                 "pull")
                 and post_map != st.local_hashes
             ):
+                mutated = True
+            if mutated:
                 out_flags |= FLAG_EXEC_MUTATED
             collisions = self.detect_collisions(self.discover_repos())
             if collisions:
@@ -1335,6 +1407,7 @@ class CpnetGitService:
             )
             if res.returncode != 0:
                 return bytes([GIT_ERR_GENERAL])
+            self._ensure_git_identity(target)
             cfg_path = os.path.join(target, "CONFIG.GIT")
             if not os.path.exists(cfg_path):
                 with open(cfg_path, "w", encoding="ascii") as fp:
@@ -1342,3 +1415,35 @@ class CpnetGitService:
         except (OSError, subprocess.TimeoutExpired):
             return bytes([GIT_ERR_GENERAL])
         return bytes([GIT_OK])
+
+    def _ensure_git_identity(self, repo_dir: str) -> None:
+        """Seed repo-local user.name/email only if unset in git config."""
+        fallback_user = ""
+        if self._term_service is not None:
+            fallback_user = getattr(self._term_service, "shell_user", "") or ""
+        if not fallback_user:
+            fallback_user = os.environ.get("USER") or "rc2014"
+        defaults = (
+            ("user.name", fallback_user),
+            ("user.email", f"{fallback_user}@rc2014.local"),
+        )
+        for key, val in defaults:
+            chk = subprocess.run(
+                ["git", "config", "--get", key],
+                cwd=repo_dir,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+                check=False,
+            )
+            if chk.returncode != 0 or not chk.stdout.strip():
+                subprocess.run(
+                    ["git", "config", key, val],
+                    cwd=repo_dir,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=5.0,
+                    check=False,
+                )
