@@ -6,6 +6,7 @@ Packages fat_100.bin and fat_200.bin into Digital Research CP/M 3
 Page-Relocatable (.PRL) format with 256-byte header and relocation bitmap.
 """
 
+import os
 import struct
 import sys
 
@@ -16,6 +17,8 @@ CAP_HAS_ABOUT  = 0x0010
 CAP_HAS_CONFIG = 0x0020
 CAP_SIZE_32K   = 0x00C0
 CAP_HAS_VFS    = 0x0100
+ABI_VERSION    = 0x0117
+VER_FLAG_PRESENT = 0x01
 
 
 def build_reloc_bitmap(code_100: bytes, code_200: bytes) -> bytes:
@@ -70,7 +73,24 @@ def main():
     name_bytes = b"FATFS\x00"
     header[0x0C:0x0C+len(name_bytes)] = name_bytes
 
-    struct.pack_into("<H", header, 0x1C, caps)       # CAPABILITIES
+    struct.pack_into("<H", header, 0x1C, caps)         # CAPABILITIES
+    struct.pack_into("<H", header, 0x1E, ABI_VERSION)  # ABI_VERSION
+
+    # Stamp plugin version & release date from plugins/VERSIONS.TXT [cpm]
+    repo_root = os.path.abspath(
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+    )
+    tools_dir = os.path.join(repo_root, "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import plugin_versions as pv
+    ver_entry = pv.lookup_version("FATFS", section="cpm")
+    header[0x20] = ver_entry["major"] & 0xFF
+    header[0x21] = ver_entry["minor"] & 0xFF
+    header[0x22] = ver_entry["patch"] & 0xFF
+    header[0x23] = VER_FLAG_PRESENT
+    dbytes = ver_entry["date"].encode("ascii")[:11]
+    header[0x24:0x24 + len(dbytes)] = dbytes
 
     bitmap = build_reloc_bitmap(code_100, code_200)
 
@@ -81,7 +101,8 @@ def main():
 
     reloc_count = sum(bin(b).count("1") for b in bitmap)
     print(f"[+] Successfully wrote {len(result)} bytes to {output_path}")
-    print(f"    Name: FATFS, ProgSize: {prog_size}B, Caps: 0x{caps:04X}, "
+    print(f"    Name: FATFS, Ver: {ver_entry['version']}, "
+          f"ProgSize: {prog_size}B, Caps: 0x{caps:04X}, "
           f"Relocs: {reloc_count}")
 
 

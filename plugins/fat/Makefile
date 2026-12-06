@@ -54,12 +54,14 @@ SOURCES = source/ff.c source/diskio.c fat_plugin.c
 
 all: FATFS.PRL FATTEST.COM VFSTEST.COM
 
-fat_100.bin: fat_entry.asm $(SOURCES) source/ffconf.h fat_plugin.h
+fat_100.bin: fat_entry.asm $(SOURCES) source/ffconf.h fat_plugin.h \
+             ../plugin_versions.h
 	@export PATH="$(TOOLS_BIN):$$PATH"; \
 	export ZCCCFG="$(TOOLS_CFG)"; \
 	$(ZCC) $(ZCC_FLAGS) -zorg=0x0100 -crt0=fat_entry.asm $(SOURCES) -o $@
 
-fat_200.bin: fat_entry_200.asm $(SOURCES) source/ffconf.h fat_plugin.h
+fat_200.bin: fat_entry_200.asm $(SOURCES) source/ffconf.h fat_plugin.h \
+             ../plugin_versions.h
 	@export PATH="$(TOOLS_BIN):$$PATH"; \
 	export ZCCCFG="$(TOOLS_CFG)"; \
 	$(ZCC) $(ZCC_FLAGS) -zorg=0x0200 \

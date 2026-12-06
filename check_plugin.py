@@ -38,6 +38,10 @@ HDR_NAME_OFFSET = 0x0C
 HDR_NAME_LEN = 16
 HDR_CAPS_OFFSET = 0x1C
 HDR_ABI_VERSION = 0x1E
+HDR_VER_OFFSET = 0x20
+HDR_VER_DATE_OFFSET = 0x24
+HDR_VER_DATE_LEN = 12
+VER_FLAG_PRESENT = 0x01
 HDR_MIN_SIZE = 256
 
 # Capability Bitflags (PLUGIN_ABI.md Section 2)
@@ -151,7 +155,23 @@ def decode_capability_flags(caps):
     return flags
 
 
-def analyze_plugin_file(filepath):
+def _load_cpm_version_registry(registry_path=None):
+    """Loads [cpm] plugin versions from plugins/VERSIONS.TXT if available."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    tools_dir = os.path.join(here, "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    reg_file = registry_path or os.path.join(here, "plugins", "VERSIONS.TXT")
+    if not os.path.isfile(reg_file):
+        return None
+    try:
+        import plugin_versions as pv
+        return pv.load_registry(reg_file)["cpm"]
+    except Exception:
+        return None
+
+
+def analyze_plugin_file(filepath, cpm_registry=None):
     """
     Performs comprehensive binary, header, and ABI analysis on a plugin.
     Returns a dictionary of analysis metrics and validation status.
@@ -183,6 +203,31 @@ def analyze_plugin_file(filepath):
     ).strip()
     caps = struct.unpack_from("<H", hdr, HDR_CAPS_OFFSET)[0]
     abi_version = struct.unpack_from("<H", hdr, HDR_ABI_VERSION)[0]
+    ver_major = hdr[HDR_VER_OFFSET]
+    ver_minor = hdr[HDR_VER_OFFSET + 1]
+    ver_patch = hdr[HDR_VER_OFFSET + 2]
+    ver_flags = hdr[HDR_VER_OFFSET + 3]
+    has_version = bool(ver_flags & VER_FLAG_PRESENT)
+    plugin_version = (
+        f"{ver_major}.{ver_minor}.{ver_patch}" if has_version else None
+    )
+    raw_date = hdr[HDR_VER_DATE_OFFSET:HDR_VER_DATE_OFFSET + HDR_VER_DATE_LEN]
+    ver_date = raw_date.split(b"\x00")[0].decode(
+        "ascii", errors="replace"
+    ).strip()
+
+    if cpm_registry is not None and plugin_name in cpm_registry:
+        expected = cpm_registry[plugin_name]
+        if not has_version:
+            errors.append(
+                f"Header missing plugin version (0x20..0x23); "
+                f"registry expects {expected['version']}"
+            )
+        elif plugin_version != expected["version"]:
+            errors.append(
+                f"Header version ({plugin_version}) mismatches "
+                f"plugins/VERSIONS.TXT ({expected['version']})"
+            )
 
     # Format detection: PRL vs OVL
     ext = os.path.splitext(filepath)[1].upper()
@@ -443,6 +488,13 @@ def analyze_plugin_file(filepath):
         "bios_link": bios_link,
         "abi_version": abi_version,
         "abi_version_hex": f"0x{abi_version:04X}",
+        "has_version": has_version,
+        "plugin_version": plugin_version,
+        "ver_major": ver_major,
+        "ver_minor": ver_minor,
+        "ver_patch": ver_patch,
+        "ver_flags": ver_flags,
+        "ver_date": ver_date,
         "capabilities_raw": caps,
         "capabilities_hex": f"0x{caps:04X}",
         "capabilities": cap_flag_names,
@@ -495,6 +547,15 @@ def format_single_report(res, verbose=False, no_color=False):
     )
     lines.append("=" * 80)
     lines.append(f"  Plugin Name        : {res['name']}")
+    ver_str = res["plugin_version"] or "(unversioned)"
+    if res.get("ver_date"):
+        ver_str = f"v{ver_str} ({res['ver_date']})"
+    elif res["plugin_version"]:
+        ver_str = f"v{ver_str}"
+    lines.append(f"  Plugin Version     : {ver_str}")
+    lines.append(
+        f"  Target Plugin ABI  : {res['abi_version_hex']}"
+    )
     lines.append(
         f"  Binary Format      : {res['format']} "
         f"({'Page-Relocatable' if res['format'] == 'PRL' else 'Overlay'})"
@@ -658,12 +719,12 @@ def format_multi_table(results, no_color=False):
     c_reset = "\033[0m" if use_color else ""
 
     tbl_border = (
-        "  +--------------+-----+-----+---------+"
-        "---------+----------+-------+------+"
+        "  +--------------+--------+-----+-----+---------+"
+        "----------+-------+------+"
     )
     tbl_hdr = (
-        "  | Plugin       | Typ | Cls | Program |"
-        " SlotMax | Headroom | Reloc | Stat |"
+        "  | Plugin       | Ver    | Typ | Cls | Program |"
+        " Headroom | Reloc | Stat |"
     )
 
     lines = []
@@ -679,10 +740,12 @@ def format_multi_table(results, no_color=False):
         fname = r["filename"]
         if len(fname) > 12:
             fname = fname[:11] + "~"
+        ver = r["plugin_version"] or "--"
+        if len(ver) > 6:
+            ver = ver[:6]
         fmt = r["format"]
         s_class = r["size_class"]
         prog_b = f"{r['prog_size']:,d}B"
-        slot_b = f"{r['slot_limit']:,d}B" if r["slot_limit"] else "N/A"
         sign = "+" if r["headroom_bytes"] >= 0 else ""
         head_b = f"{sign}{r['headroom_bytes']:,d}B"
         relocs = f"{r['reloc_count']:,d}" if r["has_reloc_bitmap"] else "N/A"
@@ -694,8 +757,8 @@ def format_multi_table(results, no_color=False):
         )
 
         row = (
-            f"  | {fname:<12} | {fmt:<3} | {s_class:>3} | "
-            f"{prog_b:>7} | {slot_b:>7} | {head_b:>8} | "
+            f"  | {fname:<12} | {ver:<6} | {fmt:<3} | {s_class:>3} | "
+            f"{prog_b:>7} | {head_b:>8} | "
             f"{relocs:>5} | {c_stat} |"
         )
         lines.append(row)
@@ -761,6 +824,16 @@ Examples:
         "--no-color",
         action="store_true",
         help="Disable ANSI color output in terminal",
+    )
+    parser.add_argument(
+        "--registry",
+        default=None,
+        help="Path to plugins/VERSIONS.TXT for version validation",
+    )
+    parser.add_argument(
+        "--no-registry",
+        action="store_true",
+        help="Skip cross-checking header versions against VERSIONS.TXT",
     )
     return parser
 
@@ -841,6 +914,12 @@ def main(argv=None):
             seen.add(norm)
     target_files = deduped
 
+    cpm_registry = (
+        None
+        if args.no_registry
+        else _load_cpm_version_registry(args.registry)
+    )
+
     results = []
     has_error = False
 
@@ -850,7 +929,7 @@ def main(argv=None):
             has_error = True
             continue
         try:
-            res = analyze_plugin_file(fpath)
+            res = analyze_plugin_file(fpath, cpm_registry=cpm_registry)
             results.append(res)
         except Exception as e:
             sys.stderr.write(f"[-] Error analyzing '{fpath}': {e}\n")
