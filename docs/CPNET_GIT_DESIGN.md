@@ -1,7 +1,6 @@
 # CP/NET-GIT Design Specification (`GIT.PRL` & `GIT.COM`)
 
-**Status**: v1.0 Implemented & Verified; v1.1 (`GIT CLONE` & Filename Mapping)
-Specified
+**Status**: v1.0 & v1.1 (`GIT CLONE` & Filename Mapping) Implemented & Verified
 **Target Platforms**: RC2014 / SC131 (RomWBW CP/M 2.2, HBIOS UART 1 / CP/NET)
 **Related Specifications**: `docs/UI_UX_DESIGN.md`, `plugins/PLUGIN_ABI.md`,
 `plugins/term.asm`, `tests/hil/cpnet_term.py`, `tests/hil/cpnet_server.py`
