@@ -1,6 +1,7 @@
 # CP/NET-GIT Design Specification (`GIT.PRL` & `GIT.COM`)
 
-**Status**: Implemented & Verified (RC2014 & SC131 Hardware)
+**Status**: v1.0 Implemented & Verified; v1.1 (`GIT CLONE` & Filename Mapping)
+Specified
 **Target Platforms**: RC2014 / SC131 (RomWBW CP/M 2.2, HBIOS UART 1 / CP/NET)
 **Related Specifications**: `docs/UI_UX_DESIGN.md`, `plugins/PLUGIN_ABI.md`,
 `plugins/term.asm`, `tests/hil/cpnet_term.py`, `tests/hil/cpnet_server.py`
@@ -75,6 +76,66 @@ configured `SUBDIR=`) participate in CP/M synchronization and `FILES.GIT`:
 - **Binary Files** (NUL byte detected or `.gitattributes` binary):
   - Transferred verbatim with exact byte length (padded to 128-byte CP/M
     records only on CP/M disk write).
+- **Non-ASCII / UTF-8 Wire Fidelity**:
+  - Text normalization transforms only line endings (`LF` <-> `CRLF`) and
+    trailing CP/M `0x1A` EOF padding. Non-EOL bytes (such as UTF-8 sequences
+    in internet `README.md` files) pass through losslessly so round-trip
+    uploads do not introduce spurious diffs against upstream commits.
+
+### 2.4 Hybrid Filename Mapping Mode (`MAP_NAMES=1`, v1.1)
+For repositories cloned from the internet (which commonly contain lowercase
+names, long filenames, and nested directories), per-repo `CONFIG.GIT` supports
+an opt-in on-the-fly filename mapping mode (`MAP_NAMES=1`). Existing
+CP/M-native repositories default to `MAP_NAMES=0`, preserving strict uppercase
+`8.3` filtering unchanged.
+
+1. **Deterministic Uppercase `8.3` Mapping**:
+   - Extract the filename stem and final extension from each eligible relative
+     path (`src/long_routine.asm` -> stem `LONG_ROUTINE`, ext `ASM`).
+   - Uppercase ASCII letters and replace any character outside `[A-Z0-9_$-]`
+     with `_`, collapsing repeated `_` and stripping leading/trailing `_`.
+   - Truncate stem to `8` characters and extension to `3` characters, matching
+     `CPM_UPPER_83_RE` (`^[A-Z0-9_$-]{1,8}(\.[A-Z0-9_$-]{1,3})?$`) for full
+     CP/M 2.2 CCP, BDOS, and `cpmtools` compatibility.
+   - **Underscore Collision Disambiguation**: When two paths map to the same
+     `8.3` name (e.g. `src/main.c` and `tests/main.c`), assign numeric
+     underscore suffixes (`MAIN.C`, `MAIN_1.C`, `MAIN_2.C`, trimming stem to
+     6 or 5 characters so `len(stem) <= 8`, e.g. `LONGFI_1.ASM`).
+2. **Host-Persisted Mapping Table (`.git/cpnet_map.json`)**:
+   - Stored inside `<repo>/.git/cpnet_map.json` (untracked inside `.git/` so
+     `git status` remains clean).
+   - Preserves existing `CPM83.EXT <-> relative/path` bindings across syncs,
+     pulls, and branch switches so adding a new file never shuffles existing
+     CP/M filenames.
+   - Newly tracked paths receive deterministic slots in sorted `relative/path`
+     order.
+3. **Host-Only Exclusions & Large-Repo Guardrails (`MAP_NAMES=1`)**:
+   - Automatically skip `.git/`, `.github/`, `.gitlab/`, `.vscode/`, `.idea/`,
+     `node_modules/`, dotfiles (`.gitignore`, `.gitattributes`, `.env`),
+     symlinks, and always-protected CP/M control/tool files.
+   - Default per-file size ceiling: `MAX_FILE_KB=64` (configurable in
+     `CONFIG.GIT`; `0` disables). Oversized binaries/assets are counted in
+     `SKIPPED_COUNT` rather than synced over serial.
+   - Default active file cap: `MAX_FILES=128` (`GIT.COM`) / `96` (`GIT.PRL`),
+     preventing Drive `J:` exhaustion on large internet repositories. Use
+     `SUBDIR=<path>` to scope large repositories to a single tree.
+
+### 2.5 Opt-In Commit-Based Conversion Mode (`--CONVERT`, v1.1)
+When a user intentionally wants a standalone CP/M-native fork rather than
+upstream PR compatibility, `GIT CLONE --CONVERT` (or `--CPM-BRANCH`) runs a
+one-time repository conversion after cloning:
+
+1. Creates a dedicated local branch `cpm` (`git checkout -b cpm`), leaving the
+   upstream default branch (`main`/`master`) untouched.
+2. Moves eligible files via `git mv` to flattened uppercase `8.3` root names
+   using the Section 2.4 deterministic underscore rules (skipping host-only
+   directories and oversized files).
+3. Writes `<repo>/CONFIG.GIT` with `MAP_NAMES=0`, `EOL=CRLF`, and
+   `CLONE_MODE=CONVERT`, then records one commit:
+   `chore(cpm): convert filenames to CP/M 8.3`.
+4. Text files remain Unix `LF` in Git history by default (relying on
+   on-the-fly `EOL=CRLF` transfer) unless `--CRLF-COMMIT` is also specified.
+   Note: in-file `#include` / `INCLUDE` directives are not rewritten.
 
 ---
 
@@ -109,6 +170,12 @@ Supported keys per `[TAG]` section:
   the CP/M drive (default: repo root `.`).
 - `EOL=CRLF|LF`: Line-ending conversion mode for text files (default: `CRLF`).
 - `AUTOSYNC=1|0`: Enable automatic pre/post-command sync (default: `1`).
+- `MAP_NAMES=0|1`: Enable on-the-fly `8.3 <-> long/path` mapping (default:
+  `0` for existing repos; `1` for default `GIT CLONE`).
+- `MAX_FILE_KB=<N>`: Per-file sync size ceiling in KiB when `MAP_NAMES=1`
+  (default: `64`; `0` disables size filtering).
+- `CLONE_MODE=MAP|CONVERT`: Informational record of how the repository was
+  cloned (omitted for `GIT INIT` repos).
 
 ### 3.2 Hybrid `CONFIG.GIT` on CP/M Drive (Host-Synthesized)
 The Linux `cpnet_git.py` service scans its configured repositories, reads each
@@ -136,8 +203,8 @@ AUTOSYNC=1
 
 ### 3.3 Auto-Generated `FILES.GIT` on CP/M Drive (Host-Synthesized Allowlist)
 `FILES.GIT` is generated automatically by the Linux host from `git ls-files`
-for every registered repo (filtered by the strict uppercase `8.3` rule) and
-grouped under matching `[TAG]` sections:
+for every registered repo (filtered by strict `8.3` when `MAP_NAMES=0` or via
+`.git/cpnet_map.json` when `MAP_NAMES=1`) and grouped under `[TAG]` sections:
 
 ```ini
 ; Auto-generated by CP/NET-GIT from git ls-files (never committed)
@@ -145,20 +212,32 @@ grouped under matching `[TAG]` sections:
 HELLO.ASM
 DEFS.INC
 
-[MYPROJ]
-MAIN.ASM
-SPRITES.INC
-BUILD.SUB
+[Z80LIB]
+README.MD=README.md
+MAIN.C=src/main.c
+MAIN_1.C=tests/main.c
+LONGFI_1.ASM=src/long_filename_routine.asm
 ```
 
+- **Backward-Compatible Line Grammar**:
+  - `NAME.EXT`: 1:1 identity entry (always used when `MAP_NAMES=0`, or when
+    the host relative path already equals `NAME.EXT`).
+  - `CPM83.EXT=relative/path`: Mapped entry (`MAP_NAMES=1`). CP/M clients
+    (`GIT.COM` and `GIT.PRL`) parse only the left-hand `8.3` token (stopping
+    at `'='`, whitespace, `CR`, `LF`, or `NUL`), incurring zero extra Z80 RAM
+    per path while keeping `TYPE FILES.GIT` human-readable on CP/M.
+- **Streaming Manifest Parser (v1.1)**:
+  - Because mapped paths increase `FILES.GIT` size beyond 2 KB, both `GIT.COM`
+    and `GIT.PRL` stream `FILES.GIT` sector-by-sector (128 B BDOS reads)
+    rather than truncating at a fixed 2,048-byte `TEXT_BUF`.
 - **Replaces `IGNORE.GIT`**: Because sync operates strictly on the allowlist
   under the active `[TAG]`, `SE.COM`, `*.PRL`, `*.OVL`, `PLUGIN.CFG`, scratch
   files, and other repos' files are completely ignored by default.
 - **Collision Detection**: While synthesizing `FILES.GIT`, the host checks for
-  duplicate `8.3` filenames across active `[TAG]` sections on the same drive.
-  If a collision is detected (e.g., `DEFS.INC` present in both `[SE_PROJ]` and
-  `[MYPROJ]`), the host flags a collision warning and blocks destructive
-  overwrites until resolved.
+  duplicate `8.3` filenames (including mapped `8.3` names) across active
+  `[TAG]` sections on the same drive. If a collision is detected (e.g.,
+  `DEFS.INC` present in both `[SE_PROJ]` and `[MYPROJ]`), the host flags a
+  collision warning and blocks destructive overwrites until resolved.
 
 ---
 
@@ -224,13 +303,40 @@ Triggered automatically after tree-mutating commands (`checkout`, `switch`,
    containing NUL bytes bypass `0x1A` EOF truncation and CRLF translation,
    and are padded to 128-byte CP/M sector boundaries with `0x00` bytes.
 
+### 4.4 Bidirectional Path Translation in Mapped Mode (`MAP_NAMES=1`)
+When `MAP_NAMES=1` is active for a repository, all path translation occurs on
+the Linux host (`cpnet_git.py`) while wire packets continue carrying compact
+11-byte CP/M FCB names:
+
+1. **Sync RPCs (`GIT_HASH_LIST`, `GIT_PUT_FILE`, `GIT_GET_FILE`)**:
+   - The host resolves each CP/M `8.3` FCB name through `.git/cpnet_map.json`
+     to its real host path under `sync_dir` (creating missing parent
+     directories on `PUT` only if the mapped relative path already exists in
+     the map).
+   - New uppercase `8.3` files uploaded from CP/M that are absent from
+     `.git/cpnet_map.json` (e.g. `GIT ADD NEWMOD.ASM`) are written at
+     `sync_dir/NEWMOD.ASM` and registered as identity mappings.
+2. **Command Argument Translation (`GIT_EXEC`)**:
+   - Before running `git <argv>`, the host translates positional path
+     arguments matching a mapped `CPM83.EXT` (case-insensitively when
+     `FLAG_CCP_UPPER` is set) back to their real host relative paths for
+     path-taking commands (`add`, `diff`, `log`, `rm`, `restore`, `blame`,
+     `show`, `mv`, and arguments after `--`).
+   - Example: `J> GIT DIFF MAIN_1.C` executes `git diff tests/main.c` on the
+     Linux host; `J> GIT ADD LONGFI_1.ASM` stages
+     `src/long_filename_routine.asm`.
+3. **Cross-Repo Collision Safety**:
+   - `detect_collisions()` validates all effective CP/M `8.3` names across all
+     active `[TAG]` repos (both native `8.3` and mapped `8.3` names) so a
+     cloned repo can never overwrite another repo's file on Drive `J:`.
+
 ---
 
 ## 5. CP/NET-GIT Wire Protocol (`FMT=0x80` / `FMT=0x81`)
 
 CP/NET-GIT reuses the DRI user-defined CP/NET framing proven in `TERM.PRL`
 (`FMT_EXT_REQ = 0x80`, `FMT_EXT_RESP = 0x81`), allocating function codes
-`0x20..0x27` so there is zero collision with CP/M BDOS (`FMT=0x00`) or
+`0x20..0x28` so there is zero collision with CP/M BDOS (`FMT=0x00`) or
 `TERM.PRL` (`0x10..0x16`).
 
 ### 5.1 Function Code Table
@@ -245,6 +351,7 @@ CP/NET-GIT reuses the DRI user-defined CP/NET framing proven in `TERM.PRL`
 | `0x25` | `GIT_EXEC` | Start `git <args>` (with optional body text) |
 | `0x26` | `GIT_READ_OUT` | Poll/stream stdout/stderr + exit status |
 | `0x27` | `GIT_INIT_REPO` | Create fresh Linux repo + `CONFIG.GIT` |
+| `0x28` | `GIT_CLONE` | Async remote `git clone` + map/convert (v1.1) |
 
 - **Chunk Size**: Maximum payload per packet is `112` bytes, fitting safely
   inside both 256-byte HBIOS buffers and 128-byte BDOS 67 DMA buffers.
@@ -269,6 +376,14 @@ CP/NET-GIT reuses the DRI user-defined CP/NET framing proven in `TERM.PRL`
 - **Dangerous Flag Blocking**: Reject `-c` / `--config-env` overrides that
   execute arbitrary host binaries (e.g. `core.sshCommand`, `core.fsmonitor`,
   `core.pager`, `alias.*`, `credential.helper`).
+- **Remote Clone Containment (`GIT_CLONE`, v1.1)**:
+  - Allowlist remote URL schemes strictly to `https://`, `http://`, `ssh://`,
+    and SCP-style `git@<host>:<path>` (rejecting `file://`, `ext::`, local
+    filesystem paths, whitespace/control chars, and leading `-`).
+  - Invoke `git clone` with `--` before the URL, `GIT_TERMINAL_PROMPT=0`,
+    `GIT_LFS_SKIP_SMUDGE=1`, wall-clock timeout (default `120s`), and a
+    host checkout quota (default `50 MB` / `2,000` tree entries) to prevent
+    denial-of-service or disk exhaustion.
 
 ### 5.3 Volatile CP/M Session Token Cache (`GIT.COM` One-Time Login)
 Because `GIT.COM` is a CP/M transient `.COM` utility (`ORG 0100H`) whose TPA
@@ -332,6 +447,47 @@ is avoided via a volatile, zero-disk opaque token cache:
    - **Explicit logout**: `J> GIT LOGOUT` immediately clears CP/M RAM and
      revokes the host session.
 
+### 5.4 Async Remote Clone Protocol (`FNC=0x28` `GIT_CLONE`, v1.1)
+Because `SER_READ_BYTE` uses a bounded serial wait (`<= 5s`) whereas an
+internet `git clone` can run for 10–120 seconds, `FNC_GIT_CLONE` uses a
+non-blocking start/poll pattern with chunked URL upload:
+
+1. **`sub = 0x00` (`CLONE_URL_APPEND`)**:
+   - Request: `[sess_id, 0, reset_flag, url_chunk...]` (<= 96 B per chunk,
+     up to `512` B total).
+   - Preserves exact mixed-case URLs longer than CP/M's 127 B command tail
+     or 112 B CP/NET packet limit.
+   - Response: `[GIT_OK]` (or `GIT_ERR_BAD_CMD` if > 512 B).
+2. **`sub = 0x01` (`CLONE_START`)**:
+   - Request: `[sess_id, 1, flags, depth, tag_len, tag..., rname_len,
+     rname..., subdir_len, subdir...]`
+   - `flags` bitmask:
+     - `0x01` (`CLONE_MAP_NAMES`): Enable `MAP_NAMES=1` (default `1`).
+     - `0x02` (`CLONE_CONVERT_BRANCH`): Create `cpm` branch and commit
+       flattened `8.3` renames (`--CONVERT`, implies `MAP_NAMES=0`).
+     - `0x04` (`CLONE_FULL_HISTORY`): Full clone instead of `--depth 1`.
+     - `0x08` (`CLONE_CRLF_COMMIT`): Store `CRLF` in `--CONVERT` commit.
+     - `0x10` (`CLONE_URL_CCP_UPPER`): URL came from CP/M CCP uppercased tail
+       (host lowercases scheme + hostname before cloning).
+   - `depth`: Shallow clone depth when `CLONE_FULL_HISTORY == 0` (default `1`).
+   - Validates URL, tag, repo directory name, and optional `subdir`; spawns
+     background worker thread and returns `[GIT_OK, job_id]` immediately.
+3. **`sub = 0x02` (`CLONE_POLL`)**:
+   - Request: `[sess_id, 2, job_id]`
+   - Response: `[GIT_OK, state, stage, msg_len, msg_ascii...]`
+     - `state`: `0 = RUNNING`, `1 = DONE_OK`, `2 = DONE_ERR`.
+     - `stage`: `0 = CLONING`, `1 = MAPPING`, `2 = CONVERTING`, `3 = DONE`.
+   - Client polls every ~0.5–1.0 s, printing stage status lines and checking
+     console input so `ESC`/`Ctrl+C` triggers `CLONE_CANCEL`.
+   - Upon `DONE_OK`, the host populates `st.out_buf` with clone summary
+     (readable via `FNC_GIT_READ_OUT`), writes per-repo `CONFIG.GIT` and
+     `.git/cpnet_map.json`, and the client runs `SYNC_META_FILES` followed by
+     an initial pull sync into the current CP/M drive/user.
+4. **`sub = 0x03` (`CLONE_CANCEL`)**:
+   - Request: `[sess_id, 3, job_id]`
+   - Terminates any active `git clone` subprocess, removes the incomplete
+     directory under `git_root`, and returns `[GIT_OK]`.
+
 ---
 
 ## 6. `GIT.PRL` UI/UX Specification (`SE.COM` Plugin)
@@ -369,7 +525,10 @@ Conforms to `docs/UI_UX_DESIGN.md` (80x24 classic and 120x40 wide layouts).
     `Up`/`Down` through an 8-entry command history ring, `Enter` to execute.
   - Supports shorthand commands (`status`, `diff`, `add MAIN.ASM`, `commit`,
     `log -n 10 --oneline`, `checkout dev`, `branch`, `push`, `pull`, `sync`,
-    `init NEWPROJ`).
+    `init NEWPROJ`, `clone TAG <url> [--subdir P] [--convert] [--full]`).
+  - `clone` inside `GIT.PRL` preserves exact mixed-case URLs without CCP
+    uppercasing, displays live async poll status in the status bar, and
+    streams mapped `FILES.GIT` entries (`CPM83.EXT=rel/path`).
 - **Multi-Line Commit / Command Body Editing (`Ctrl+E` via `SE.COM`)**:
   - Pressing `Ctrl+E` prepares `GITMSG.TMP` on the active CP/M drive/user
     (pre-seeded with `# Enter Git commit message` comment lines if absent)
@@ -413,6 +572,10 @@ J> GIT -F MSG.TXT COMMIT
 J> GIT CHECKOUT V1_0
 J> GIT @SE_PROJ PULL
 J> GIT INIT MYPROJ
+J> GIT CLONE Z80LIB
+J> GIT CLONE Z80LIB HTTPS://GITHUB.COM/USER/Z80LIB.GIT
+J> GIT CLONE -F URL.TXT Z80LIB --SUBDIR SRC --FULL
+J> GIT CLONE Z80LIB --CONVERT
 J> GIT REPOS
 J> GIT REPOS SE_PROJ
 J> GIT USE SE_PROJ
@@ -422,15 +585,33 @@ J> GIT LOGOUT
 
 - **Source Location & Build**: `tools/git_cpm/git.asm`, assembled via
   `make git-com` (`z88dk-z80asm`) to produce `GIT.COM`.
-- **Target Size**: ~7 KB transient `.COM` (`ORG 0100H`, uninitialized scratch
-  BSS omitted from on-disk image).
+- **Target Size**: ~7–9 KB transient `.COM` (`ORG 0100H`, uninitialized
+  scratch BSS omitted from on-disk image; >40 KB TPA headroom).
+- **Remote Cloning (`GIT CLONE`, v1.1)**:
+  - Syntax: `GIT CLONE [-F <URLFILE>] <TAG> [URL] [options]`
+  - Options: `--SUBDIR <PATH>` (scope sync to a subdirectory), `--CONVERT`
+    (create `cpm` branch with committed `8.3` renames instead of on-the-fly
+    mapping), `--CRLF-COMMIT` (store `CRLF` in `--CONVERT` commit), `--FULL`
+    (disable default `--depth 1` shallow clone), `--NO-MAP` (keep strict
+    uppercase `8.3` without mapping).
+  - **Mixed-Case URL Input**: When `[URL]` is omitted (and `-F` is not used),
+    `GIT.COM` prompts `Repo URL: ` using BDOS 6 (`READ_LINE_CON`), preserving
+    exact mixed case and supporting URLs up to 512 bytes via `GIT_CLONE`
+    `sub=0`. `-F <URLFILE>` reads the first non-empty line from a CP/M file
+    edited in `SE.COM`. Inline CLI URLs set `CLONE_URL_CCP_UPPER` (`0x10`) so
+    the host lowercases scheme and hostname.
+  - Polls `GIT_CLONE` (`sub=2`) with progress indicators (`ESC`/`Ctrl+C`
+    cancels cleanly), refreshes `CONFIG.GIT`/`FILES.GIT`, sets `ACTIVE=<TAG>`,
+    and pulls mapped files onto the active drive.
 - **Offline Repository Management (`REPOS` / `REPO` / `USE`)**:
   - `GIT REPOS` (or `GIT REPO`): Lists all `[TAG]` sections from local
     `CONFIG.GIT` with `* ` marking the `ACTIVE=` repository and each section's
-    settings (`SUBDIR`, `EOL`, `AUTOSYNC`). Runs offline without host login.
+    settings (`SUBDIR`, `EOL`, `AUTOSYNC`, `MAP_NAMES`). Runs offline without
+    host login.
   - `GIT REPOS <TAG>` (or `GIT REPO <TAG>` / `GIT @<TAG> REPO`): Prints the
     selected repository's `CONFIG.GIT` settings and lists every tracked file
-    under `[TAG]` in local `FILES.GIT`.
+    under `[TAG]` in local `FILES.GIT` (including `-> relative/path` when
+    mapped).
   - `GIT USE <TAG>`: Validates `[TAG]` exists in local `CONFIG.GIT` and
     atomically rewrites `ACTIVE=<TAG>` via `GIT.$$$`, preserving all sections
     and comments byte-for-byte.
@@ -466,23 +647,55 @@ and Git execution on the Linux host.
 
 ## 9. Phased Implementation & Verification Plan
 
+### v1.0 Foundation (Completed & Verified)
 1. **Phase 1 — Host Service & Protocol Tests**:
-   - Implement `tests/hil/cpnet_git.py` and `FMT=0x80` dispatch (`0x20..0x27`)
-     in `tests/hil/cpnet_server.py`.
-   - Verify with `tests/test_cpnet_git_proto.py` (strict `8.3` filter,
+   - Implemented `tests/hil/cpnet_git.py` and `FMT=0x80` dispatch
+     (`0x20..0x27`) in `tests/hil/cpnet_server.py`.
+   - Verified with `tests/test_cpnet_git_proto.py` (strict `8.3` filter,
      `CONFIG.GIT` synthesis, `FILES.GIT` generation, collision guard, delta
      sync, and command security allowlist).
 2. **Phase 2 — Standalone `GIT.COM` Utility (`tools/git_cpm/`)**:
-   - Implement ~3–4 KB CP/M transient `tools/git_cpm/git.asm` (`ORG 0100H`)
-     and add `make git-com` build target.
-   - Verify on RomWBW Z80 emulator (mandatory auth, `init`, `add`, `commit`,
-     `checkout`, `sync`, byte-for-byte fidelity).
+   - Implemented CP/M transient `tools/git_cpm/git.asm` (`ORG 0100H`, `make
+     git-com`), volatile token cache (`0xCFF0`), `REPOS`/`USE`, `-F`, and
+     `--TOOLS`.
+   - Verified on RomWBW Z80 emulator and physical RC2014 hardware.
 3. **Phase 3 — `GIT.PRL` Far RAM Plugin (`SE.COM`)**:
-   - Implement `plugins/git.asm` (`16K` Far RAM `DYNAMIC`) and register in
-     `plugins/build_plugins.py`.
-   - Verify with `check_plugin.py --all` and RomWBW emulator UI/modal/sync
-     tests.
+   - Implemented `plugins/git.asm` (`16K` Far RAM `DYNAMIC`, zero Bank 0 TPA).
+   - Verified with `check_plugin.py --all` and RomWBW emulator tests.
 4. **Phase 4 — Physical RC2014 HIL Verification**:
-   - Add `tests/hil/test_git_plugin_hil.py` exercising end-to-end `init`,
-     editing in `SE.COM`, `commit`, branch `checkout`, auto-sync to Drive `J:`,
-     and SHA-256 verification on physical RC2014 hardware.
+   - Verified `tests/hil/test_git_plugin_hil.py` and multi-hour RC2014
+     hardware soak campaigns with SHA-256 byte fidelity.
+
+### v1.1 Remote Clone & Hybrid Filename Mapping (Planned)
+5. **Phase 5 — Host Filename Mapper & `FNC_GIT_CLONE` (`0x28`)**:
+   - Implement `MAP_NAMES=1`, `MAX_FILE_KB`, deterministic underscore `8.3`
+     mapper with `.git/cpnet_map.json` persistence, extended `FILES.GIT`
+     (`CPM83.EXT=rel/path`), host-only/size exclusions, and bidirectional
+     `HASH`/`PUT`/`GET`/`EXEC` path translation in `tests/hil/cpnet_git.py`.
+   - Implement async `FNC_GIT_CLONE` (`0x28`: `URL_APPEND`, `CLONE_START`,
+     `CLONE_POLL`, `CLONE_CANCEL`), strict URL allowlist, checkout quotas,
+     and opt-in `--CONVERT` (`cpm` branch `git mv` + commit).
+   - Register `0x28` in `tests/hil/cpnet_server.py` and verify via unit &
+     protocol tests (`tests/test_cpnet_git_clone.py` against local HTTP/bare
+     Git fixtures plus security/injection negative tests).
+6. **Phase 6 — `GIT.COM` Streaming Manifest & `GIT CLONE` CLI**:
+   - Upgrade `LOAD_FILES_MANIFEST` in `tools/git_cpm/git.asm` to stream
+     `FILES.GIT` sector-by-sector, stop `PARSE_83_TO_DE` at `'='`, raise
+     `MAX_FILES` to `128`, and show mapped paths in `GIT REPOS <TAG>`.
+   - Implement `GIT CLONE` command parsing, mixed-case `Repo URL:` prompt via
+     `READ_LINE_CON`, `-F <URLFILE>`, `--SUBDIR`/`--CONVERT`/`--FULL` and
+     `--NO-MAP` flags, async poll loop with `ESC`/`Ctrl+C` cancellation, and
+     auto post-clone sync.
+   - Verify end-to-end on RomWBW Z80 emulator (`tests/test_git_clone_cpm.py`)
+     covering mapped edit/diff/add/commit/pull and `--CONVERT` workflows.
+7. **Phase 7 — `GIT.PRL` Parity (`SE.COM` 16K Far RAM Plugin)**:
+   - Update `plugins/git.asm` to stream `FILES.GIT` with `'='` delimiter,
+     raise `MAX_FILES` to `96`, and support `clone <TAG> <url> [opts]` with
+     live status-bar polling inside `SE.COM`.
+   - Verify `check_plugin.py plugins/GIT.PRL` headroom and emulator E2E tests.
+8. **Phase 8 — User Docs (`GITGUIDE.TXT`) & RC2014 Physical HIL Validation**:
+   - Update `docs/GITGUIDE.TXT` (CP/M `CRLF`, <= 80 cols) with `GIT CLONE`
+     and `MAP_NAMES=1` worked examples once implementation is verified.
+   - Run full regression suite (`build_all_variants.py`, `check_tpa.py`,
+     `check_plugin.py --all`, `test_cpnet_git_proto.py`, clone tests) and
+     physical RC2014 HIL clone/sync verification.
