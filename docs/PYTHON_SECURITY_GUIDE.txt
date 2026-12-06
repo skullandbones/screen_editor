@@ -308,6 +308,70 @@ A5: Those 16 legacy test files had a pre-existing broken line before the
     while immediately blocking any NEW syntax-broken script. Once those old
     tests are repaired, remove their entries from `security_policy.json`.
 
+--------------------------------------------------------------------------------
+9. PART 7: VALIDATION FIRE-DRILL CHECKLIST (PROVE IT WORKS)
+--------------------------------------------------------------------------------
+
+Run these four checks after installation (or periodically) to prove every
+security layer is active and catching threats as intended.
+
+Drill 1 — Automated Self-Test Suite (Layers 1 & 4):
+
+    python3 tests/test_py_security.py
+
+  Pass criteria:
+    - Step 1: Full repository baseline audit passes (0 blocked).
+    - Step 2: All 21 synthetic malicious fixtures trigger PYSEC-000..PYSEC-011.
+    - Step 3: --root/--policy allowlist works; PYSEC-001 (BiDi) cannot be
+      allowlisted.
+    - Step 4: Benign sandbox script succeeds; static violation is blocked
+      before running.
+    - Step 5: Runtime sys.addaudithook() blocks all 5 obfuscated backdoor
+      behaviors (socket.connect, os.system, /etc/shadow read, write outside
+      workspace, curl subprocess) with exit code 126.
+
+Drill 2 — Local Pre-Commit Hook Fire-Drill (Layer 2):
+
+    printf 'import socket\n' > sec_drill_tmp.py
+    git add sec_drill_tmp.py
+    git commit -m "chore(test): verify pre-commit block"
+
+  Pass criteria:
+    Commit is aborted with:
+      [-] Python security audit FAILED: 1 unallowlisted finding(s) ...
+          sec_drill_tmp.py:1: [PYSEC-004] Network module import 'socket'
+
+  Clean up immediately:
+    git reset HEAD sec_drill_tmp.py && rm sec_drill_tmp.py
+
+Drill 3 — Server-Side Colossus Bypass Fire-Drill (Layer 3):
+  (Run after completing Part 2 installation on colossus. Deliberately uses
+  `--no-verify` on a throwaway branch to simulate a local hook bypass.)
+
+    git checkout -b sec_push_drill
+    printf 'import socket\n' > sec_drill_tmp.py
+    git add sec_drill_tmp.py
+    git commit --no-verify -m "chore(test): simulate local hook bypass"
+    git push colossus sec_push_drill
+
+  Pass criteria:
+    Remote push is rejected before any branch is created on colossus:
+      remote: [-] Python security audit FAILED: ...
+      remote: [-] pre-receive: Push to refs/heads/sec_push_drill rejected
+                  by Python security audit.
+
+  Clean up immediately (replace <branch> with active working branch):
+    git checkout <branch>
+    git branch -D sec_push_drill
+
+Drill 4 — Kernel Network Namespace Isolation Check (Layer 4):
+
+    unshare -rn ip addr
+
+  Pass criteria:
+    Only a `DOWN` loopback interface (`lo`) is listed, with zero external
+    network interfaces or routes visible inside the isolated namespace.
+
 ================================================================================
 End of Guide — See AGENTS.md Rule 13 for mandatory project governance rules.
 ================================================================================
