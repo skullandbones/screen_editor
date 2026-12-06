@@ -12,6 +12,7 @@ Executes a Python script inside a defense-in-depth runtime sandbox combining:
 
 Usage:
   python3 tools/py_sandbox_run.py [options] <script.py> [script_args...]
+  python3 tools/py_sandbox_run.py [options] -m <module> [script_args...]
 
 Options:
   --allow-net         Permit outbound/inbound network audit events
@@ -20,8 +21,10 @@ Options:
   --allow-write DIR   Permit filesystem writes under DIR (repeatable)
   --no-unshare        Skip kernel network namespace isolation (bwrap/unshare)
   --skip-static       Skip static AST preflight (runtime containment only)
+  -m MODULE           Execute a Python module via runpy.run_module()
 """
 
+import importlib.util
 import os
 import runpy
 import shutil
@@ -259,13 +262,14 @@ def _try_kernel_net_isolation(orig_args: List[str]) -> Optional[int]:
 
 def parse_args(
     argv: List[str],
-) -> Tuple[bool, bool, bool, bool, bool, List[str], str, List[str]]:
-    """Parses sandbox options and separates target script + script args."""
+) -> Tuple[bool, bool, bool, bool, bool, bool, List[str], str, List[str]]:
+    """Parses sandbox options and separates target script/module + args."""
     allow_net = False
     allow_loopback = False
     allow_ffi = False
     no_unshare = False
     skip_static = False
+    is_module = False
     extra_writes: List[str] = []
 
     i = 0
@@ -284,6 +288,10 @@ def parse_args(
         elif arg == "--allow-write" and i + 1 < len(argv):
             i += 1
             extra_writes.append(argv[i])
+        elif arg == "-m" and i + 1 < len(argv):
+            is_module = True
+            i += 1
+            break
         elif arg == "--":
             i += 1
             break
@@ -295,7 +303,8 @@ def parse_args(
 
     if i >= len(argv):
         raise ValueError(
-            "Usage: py_sandbox_run.py [options] <script.py> [args...]"
+            "Usage: py_sandbox_run.py [options] [-m module | script.py] "
+            "[args...]"
         )
 
     target = argv[i]
@@ -306,6 +315,7 @@ def parse_args(
         allow_ffi,
         no_unshare,
         skip_static,
+        is_module,
         extra_writes,
         target,
         script_args,
@@ -321,6 +331,7 @@ def main() -> int:
             allow_ffi,
             no_unshare,
             skip_static,
+            is_module,
             extra_writes,
             target,
             script_args,
@@ -329,14 +340,25 @@ def main() -> int:
         print(f"[-] {exc}", file=sys.stderr, flush=True)
         return 2
 
-    target_abs = os.path.abspath(target)
-    if not os.path.isfile(target_abs):
-        print(
-            f"[-] py_sandbox_run: Target script not found: {target}",
-            file=sys.stderr,
-            flush=True,
-        )
-        return 2
+    if is_module:
+        spec = importlib.util.find_spec(target)
+        if spec is None or not spec.origin or not os.path.isfile(spec.origin):
+            print(
+                f"[-] py_sandbox_run: Target module not found: {target}",
+                file=sys.stderr,
+                flush=True,
+            )
+            return 2
+        target_abs = os.path.abspath(spec.origin)
+    else:
+        target_abs = os.path.abspath(target)
+        if not os.path.isfile(target_abs):
+            print(
+                f"[-] py_sandbox_run: Target script not found: {target}",
+                file=sys.stderr,
+                flush=True,
+            )
+            return 2
 
     # 1. Static AST security preflight before execution
     if not skip_static:
@@ -382,14 +404,18 @@ def main() -> int:
         write_roots=write_roots,
     )
 
-    # 4. Execute target script under active runtime sandbox
+    # 4. Execute target script or module under active runtime sandbox
     sys.argv = [target_abs] + script_args
-    target_dir = os.path.dirname(target_abs)
-    if target_dir not in sys.path:
-        sys.path.insert(0, target_dir)
+    if not is_module:
+        target_dir = os.path.dirname(target_abs)
+        if target_dir not in sys.path:
+            sys.path.insert(0, target_dir)
 
     try:
-        runpy.run_path(target_abs, run_name="__main__")
+        if is_module:
+            runpy.run_module(target, run_name="__main__", alter_sys=True)
+        else:
+            runpy.run_path(target_abs, run_name="__main__")
     except PermissionError as exc:
         print(f"[-] {exc}", file=sys.stderr, flush=True)
         return 126

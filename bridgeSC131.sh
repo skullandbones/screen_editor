@@ -11,6 +11,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PYTHON_BIN="python3"
 if [[ -x "${SCRIPT_DIR}/.venv/bin/python3" ]]; then
     PYTHON_BIN="${SCRIPT_DIR}/.venv/bin/python3"
+elif [[ -x "${SCRIPT_DIR}/../../screen_editor/.venv/bin/python3" ]]; then
+    PYTHON_BIN="${SCRIPT_DIR}/../../screen_editor/.venv/bin/python3"
 fi
 
 ENABLE_CPNET=1
@@ -23,8 +25,10 @@ SHELL_USER=""
 SHELL_AUTH_FILE=""
 CPNET_DIR="${PWD}"
 NO_PORT_B=0
+CUSTOM_HOST=0
 TCP_B="7004"
 BAUD="115200"
+SANDBOX_BIN="${SCRIPT_DIR}/tools/py_sandbox_run.py"
 BRIDGE_ARGS=()
 
 usage() {
@@ -170,6 +174,20 @@ while [[ $# -gt 0 ]]; do
             BRIDGE_ARGS+=("$1")
             shift
             ;;
+        --host)
+            if [[ $# -lt 2 ]]; then
+                echo "[-] Error: --host requires a bind address." >&2
+                exit 1
+            fi
+            CUSTOM_HOST=1
+            BRIDGE_ARGS+=("$1" "$2")
+            shift 2
+            ;;
+        --host=*)
+            CUSTOM_HOST=1
+            BRIDGE_ARGS+=("$1")
+            shift
+            ;;
         *)
             BRIDGE_ARGS+=("$1")
             shift
@@ -182,12 +200,17 @@ if [[ "${NO_PORT_B}" -eq 1 && "${ENABLE_CPNET}" -eq 1 ]]; then
     ENABLE_CPNET=0
 fi
 
+BRIDGE_SANDBOX_ARGS=(--allow-net)
 if [[ "${ENABLE_SHELL}" -eq 1 || "${ENABLE_GIT}" -eq 1 ]]; then
     BRIDGE_ARGS+=(--host 127.0.0.1)
+    if [[ "${CUSTOM_HOST}" -eq 0 ]]; then
+        BRIDGE_SANDBOX_ARGS=(--allow-loopback)
+    fi
 fi
 
 BRIDGE_CMD=(
-    "${PYTHON_BIN}" "${SCRIPT_DIR}/tools/hil_serial_bridge.py"
+    "${PYTHON_BIN}" "${SANDBOX_BIN}" "${BRIDGE_SANDBOX_ARGS[@]}"
+    "${SCRIPT_DIR}/tools/hil_serial_bridge.py"
     --port-a /dev/ttyUSB0 --tcp-a 7003
     --port-b /dev/ttyUSB1 --tcp-b 7004 --no-rtscts-b
     "${BRIDGE_ARGS[@]}"
@@ -277,9 +300,20 @@ if [[ "${ENABLE_SHELL}" -eq 1 || "${ENABLE_GIT}" -eq 1 ]]; then
     fi
 fi
 
+CPNET_SANDBOX_ARGS=(--allow-loopback --allow-write "${CPNET_DIR}")
+if [[ "${ENABLE_GIT}" -eq 1 ]]; then
+    CPNET_SANDBOX_ARGS+=(--allow-write "${GIT_ROOT}")
+fi
+if [[ ( "${ENABLE_SHELL}" -eq 1 || "${ENABLE_GIT}" -eq 1 ) \
+      && -z "${SHELL_AUTH_FILE}" ]]; then
+    CPNET_SANDBOX_ARGS+=(--allow-ffi)
+fi
+
 echo "[*] Starting CP/NET 1.2 service on tcp://127.0.0.1:${TCP_B}"
 echo "[*] CP/NET Root Dir : ${CPNET_DIR}"
-PYTHONPATH="${SCRIPT_DIR}" "${PYTHON_BIN}" -m tests.hil.cpnet_server \
+PYTHONPATH="${SCRIPT_DIR}" "${PYTHON_BIN}" "${SANDBOX_BIN}" \
+    "${CPNET_SANDBOX_ARGS[@]}" \
+    -m tests.hil.cpnet_server \
     --root "${CPNET_DIR}" \
     --endpoint "tcp://127.0.0.1:${TCP_B}" \
     --baud "${BAUD}" \
