@@ -25,6 +25,7 @@ from typing import Dict, List, Optional, Protocol, Tuple
 from .cpnet_git import (
     CpnetGitService,
     DEFAULT_GIT_SESSION_TTL,
+    FNC_GIT_CLONE,
     FNC_GIT_INIT_REPO,
     FNC_GIT_PROBE,
 )
@@ -937,7 +938,7 @@ class CpnetSerialServer:
                 if req is None:
                     continue
                 if req.fmt == FMT_EXT_REQ:
-                    if FNC_GIT_PROBE <= req.fnc <= FNC_GIT_INIT_REPO:
+                    if FNC_GIT_PROBE <= req.fnc <= FNC_GIT_CLONE:
                         ext_pl = self.git_service.handle_payload(
                             req.sid, req.fnc, req.payload
                         )

@@ -1,19 +1,25 @@
-"""CP/NET-GIT v1.0 Host Service (DRI Extension Format FMT 0x80 / 0x81).
+"""CP/NET-GIT v1.1 Host Service (DRI Extension Format FMT 0x80 / 0x81).
 
 Provides authenticated host-offloaded Git execution, strict uppercase 8.3
-file eligibility filtering, per-repo CONFIG.GIT -> hybrid CONFIG.GIT
+file eligibility filtering, optional on-the-fly MAP_NAMES=1 filename mapping,
+async remote GIT_CLONE (FNC 0x28), per-repo CONFIG.GIT -> hybrid CONFIG.GIT
 synthesis, auto-generated FILES.GIT allowlists, collision detection, and
 CRC32 delta synchronization over the CP/NET 1.2 serial link.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
+import shutil
 import struct
 import subprocess
 import tempfile
+import threading
+import time
+import urllib.parse
 import zlib
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Set, Tuple
@@ -36,6 +42,7 @@ FNC_GIT_GET_FILE = 0x24
 FNC_GIT_EXEC = 0x25
 FNC_GIT_READ_OUT = 0x26
 FNC_GIT_INIT_REPO = 0x27
+FNC_GIT_CLONE = 0x28
 
 # Status / error codes
 GIT_OK = 0x00
@@ -61,9 +68,48 @@ FLAG_EXEC_COLLISIONS = 0x04
 FLAG_HASH_ALLOW_TOOLS = 0x04
 FLAG_EXEC_ALLOW_TOOLS = 0x08
 
+# FNC_GIT_CLONE (0x28) flags & state constants
+CLONE_MAP_NAMES = 0x01
+CLONE_CONVERT_BRANCH = 0x02
+CLONE_FULL_HISTORY = 0x04
+CLONE_CRLF_COMMIT = 0x08
+CLONE_URL_CCP_UPPER = 0x10
+
+CLONE_STATE_RUNNING = 0x00
+CLONE_STATE_DONE_OK = 0x01
+CLONE_STATE_DONE_ERR = 0x02
+
+CLONE_STAGE_CLONING = 0x00
+CLONE_STAGE_MAPPING = 0x01
+CLONE_STAGE_CONVERTING = 0x02
+CLONE_STAGE_DONE = 0x03
+
 MAX_CHUNK_BYTES = 108
 MAX_OUT_BYTES = 32768
 MAX_BODY_BYTES = 8192
+MAX_CLONE_URL_BYTES = 512
+DEFAULT_MAX_FILE_KB = 64
+DEFAULT_MAPPED_MAX_FILES = 128
+DEFAULT_CLONE_TIMEOUT_S = 120.0
+DEFAULT_CLONE_MAX_BYTES = 50 * 1024 * 1024
+DEFAULT_CLONE_MAX_ENTRIES = 2000
+
+MAP_EXCLUDED_DIRS: Set[str] = {
+    ".git",
+    ".github",
+    ".gitlab",
+    ".vscode",
+    ".idea",
+    "node_modules",
+    "__pycache__",
+}
+
+_SAFE_HTTP_SSH_URL_RE = re.compile(
+    r"^(https?|ssh)://[A-Za-z0-9._:@\[\]-]+(:[0-9]+)?/[^\s\x00-\x1f\x7f]+$"
+)
+_SAFE_SCP_URL_RE = re.compile(
+    r"^git@[A-Za-z0-9._-]+:[A-Za-z0-9._/@~-]+$"
+)
 
 # Strict uppercase CP/M 8.3 filename eligibility rule (flat, no subdirs).
 CPM_UPPER_83_RE = re.compile(r"^[A-Z0-9_$-]{1,8}(\.[A-Z0-9_$-]{1,3})?$")
@@ -229,6 +275,118 @@ def crc32_u32(data: bytes) -> int:
     return zlib.crc32(data) & 0xFFFFFFFF
 
 
+def validate_clone_url(
+    raw_url: str, ccp_upper: bool = False
+) -> Optional[str]:
+    """Validates remote Git URL against strict scheme allowlist."""
+    url = raw_url.strip()
+    if not url or len(url) > MAX_CLONE_URL_BYTES:
+        return None
+    if url.startswith("-"):
+        return None
+    for ch in url:
+        oc = ord(ch)
+        if oc < 0x21 or oc >= 0x7F:
+            return None
+    low = url.lower()
+    for bad in ("file:", "ext::", "fd::", "git-remote-"):
+        if low.startswith(bad):
+            return None
+    if ccp_upper:
+        if "://" in url:
+            parsed = urllib.parse.urlsplit(url)
+            scheme = parsed.scheme.lower()
+            netloc = parsed.netloc
+            if "@" in netloc:
+                user_part, host_part = netloc.rsplit("@", 1)
+                netloc = f"{user_part}@{host_part.lower()}"
+            else:
+                netloc = netloc.lower()
+            url = urllib.parse.urlunsplit(
+                (scheme, netloc, parsed.path, parsed.query, parsed.fragment)
+            )
+        elif low.startswith("git@") and ":" in url:
+            lhs, rhs = url.split(":", 1)
+            url = lhs.lower() + ":" + rhs
+    if _SAFE_HTTP_SSH_URL_RE.match(url):
+        parsed = urllib.parse.urlsplit(url)
+        if not parsed.hostname:
+            return None
+        return url
+    if _SAFE_SCP_URL_RE.match(url):
+        if ".." in url:
+            return None
+        return url
+    return None
+
+
+def _is_map_excluded_rel(rel: str, allow_tools: bool = False) -> bool:
+    """Returns True if relative path is excluded under MAP_NAMES=1."""
+    if not rel or rel.startswith("/") or rel.startswith("\\"):
+        return True
+    norm = rel.replace("\\", "/")
+    parts = norm.split("/")
+    for seg in parts[:-1]:
+        if not seg or seg in (".", ".."):
+            return True
+        if seg.startswith(".") or seg.lower() in MAP_EXCLUDED_DIRS:
+            return True
+    base = parts[-1]
+    if not base or base.startswith("."):
+        return True
+    if is_always_protected(base):
+        return True
+    if not allow_tools and is_protected_tool_file(base):
+        return True
+    return False
+
+
+def _sanitize_cpm_part(text: str) -> str:
+    """Sanitizes string to uppercase CP/M 8.3 safe charset."""
+    up = text.upper()
+    cleaned = re.sub(r"[^A-Z0-9_$-]", "_", up)
+    cleaned = re.sub(r"_+", "_", cleaned).strip("_")
+    return cleaned
+
+
+def _make_cpm83_base(rel: str) -> Tuple[str, str]:
+    """Derives candidate uppercase (stem<=8, ext<=3) from relative path."""
+    base = os.path.basename(rel.replace("\\", "/"))
+    if "." in base:
+        stem_raw, ext_raw = base.rsplit(".", 1)
+    else:
+        stem_raw, ext_raw = base, ""
+    stem = _sanitize_cpm_part(stem_raw)[:8]
+    ext = _sanitize_cpm_part(ext_raw)[:3]
+    if not stem:
+        stem = "FILE"
+    return stem, ext
+
+
+def _alloc_cpm83(
+    rel: str, used: Set[str], allow_tools: bool = False
+) -> str:
+    """Deterministically allocates a unique uppercase 8.3 name for rel."""
+    if is_eligible_cpm_83(rel, allow_tools=allow_tools) and rel not in used:
+        return rel
+    stem, ext = _make_cpm83_base(rel)
+    cand = f"{stem}.{ext}" if ext else stem
+    if cand not in used and is_eligible_cpm_83(cand, allow_tools=allow_tools):
+        return cand
+    idx = 1
+    while True:
+        sfx = f"_{idx}"
+        base_len = max(1, 8 - len(sfx))
+        s = stem[:base_len].rstrip("_") or "F"
+        cand = f"{s}{sfx}.{ext}" if ext else f"{s}{sfx}"
+        if (
+            cand not in used
+            and is_eligible_cpm_83(cand, allow_tools=allow_tools)
+        ):
+            return cand
+        idx += 1
+
+
 @dataclass
 class RepoConfig:
     """Single-repo binding loaded from <repo>/CONFIG.GIT."""
@@ -238,12 +396,36 @@ class RepoConfig:
     subdir: str = ""
     eol: str = "CRLF"
     autosync: bool = True
+    map_names: bool = False
+    max_file_kb: int = DEFAULT_MAX_FILE_KB
+    clone_mode: str = ""
 
     @property
     def sync_dir(self) -> str:
         if self.subdir:
             return os.path.join(self.repo_dir, self.subdir)
         return self.repo_dir
+
+
+@dataclass
+class _CloneJob:
+    """Background remote git clone job state for FNC_GIT_CLONE (0x28)."""
+
+    job_id: int
+    tag: str
+    rname: str
+    url: str
+    subdir: str
+    flags: int
+    depth: int
+    target_dir: str
+    state: int = CLONE_STATE_RUNNING
+    stage: int = CLONE_STAGE_CLONING
+    message: str = "Cloning..."
+    output: bytes = b""
+    proc: Optional[subprocess.Popen] = None
+    cancelled: bool = False
+    lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 @dataclass
@@ -263,10 +445,13 @@ class _ClientGitState:
     get_buf: bytes = b""
     body_buf: bytearray = field(default_factory=bytearray)
     out_buf: bytes = b""
+    clone_url_buf: bytearray = field(default_factory=bytearray)
+    clone_jobs: Dict[int, _CloneJob] = field(default_factory=dict)
+    next_job_id: int = 1
 
 
 class CpnetGitService:
-    """Handles DRI FMT=0x80/0x81 CP/NET-GIT v1.0 RPCs (FNC=0x20..0x27)."""
+    """Handles DRI FMT=0x80/0x81 CP/NET-GIT v1.1 RPCs (FNC=0x20..0x28)."""
 
     def __init__(
         self,
@@ -275,12 +460,20 @@ class CpnetGitService:
         auth_checker: Optional[Callable[[int, int], bool]] = None,
         term_service: Optional[CpnetTermService] = None,
         session_ttl: float = DEFAULT_GIT_SESSION_TTL,
+        clone_timeout: float = DEFAULT_CLONE_TIMEOUT_S,
+        clone_max_bytes: int = DEFAULT_CLONE_MAX_BYTES,
+        clone_max_entries: int = DEFAULT_CLONE_MAX_ENTRIES,
+        mapped_max_files: int = DEFAULT_MAPPED_MAX_FILES,
     ) -> None:
         self.enabled = enabled
         self.git_root = os.path.abspath(git_root) if git_root else ""
         self._term_service = term_service
         self._auth_checker = auth_checker
         self.session_ttl = max(0.0, float(session_ttl))
+        self.clone_timeout = max(5.0, float(clone_timeout))
+        self.clone_max_bytes = max(1024, int(clone_max_bytes))
+        self.clone_max_entries = max(1, int(clone_max_entries))
+        self.mapped_max_files = max(1, int(mapped_max_files))
         self._clients: Dict[int, _ClientGitState] = {}
 
     def _get_client(self, sid: int) -> _ClientGitState:
@@ -331,6 +524,9 @@ class CpnetGitService:
         subdir = ""
         eol = "CRLF"
         autosync = True
+        map_names = False
+        max_file_kb = DEFAULT_MAX_FILE_KB
+        clone_mode = ""
         try:
             with open(cfg_path, "r", encoding="utf-8", errors="ignore") as fp:
                 for raw in fp:
@@ -358,6 +554,17 @@ class CpnetGitService:
                             eol = v.upper()
                         elif k == "AUTOSYNC":
                             autosync = v not in ("0", "false", "FALSE", "no")
+                        elif k == "MAP_NAMES":
+                            map_names = v.lower() in ("1", "true", "yes")
+                        elif k == "MAX_FILE_KB":
+                            try:
+                                max_file_kb = max(0, int(v))
+                            except ValueError:
+                                pass
+                        elif k == "CLONE_MODE" and v.upper() in (
+                            "MAP", "CONVERT"
+                        ):
+                            clone_mode = v.upper()
         except OSError:
             return None
         if not tag:
@@ -368,6 +575,9 @@ class CpnetGitService:
             subdir=subdir,
             eol=eol,
             autosync=autosync,
+            map_names=map_names,
+            max_file_kb=max_file_kb,
+            clone_mode=clone_mode,
         )
 
     def discover_repos(self) -> Dict[str, RepoConfig]:
@@ -428,22 +638,206 @@ class CpnetGitService:
                 skipped += 1
         return sorted(eligible), skipped
 
+    def _map_file_path(self, cfg: RepoConfig) -> str:
+        return os.path.join(cfg.repo_dir, ".git", "cpnet_map.json")
+
+    def _load_persisted_map(self, cfg: RepoConfig) -> Dict[str, str]:
+        """Loads persisted rel_path -> cpm83 map from .git/cpnet_map.json."""
+        mpath = self._map_file_path(cfg)
+        if not os.path.isfile(mpath):
+            return {}
+        try:
+            with open(mpath, "r", encoding="utf-8") as fp:
+                obj = json.load(fp)
+            if (
+                isinstance(obj, dict)
+                and isinstance(obj.get("rel_to_cpm"), dict)
+            ):
+                return {
+                    str(k): str(v).upper()
+                    for k, v in obj["rel_to_cpm"].items()
+                }
+        except (OSError, ValueError):
+            pass
+        return {}
+
+    def _save_persisted_map(
+        self, cfg: RepoConfig, rel_to_cpm: Dict[str, str]
+    ) -> None:
+        """Atomically writes rel_to_cpm & cpm_to_rel to .git/cpnet_map.json."""
+        git_dir = os.path.join(cfg.repo_dir, ".git")
+        if not os.path.isdir(git_dir):
+            return
+        mpath = self._map_file_path(cfg)
+        cpm_to_rel: Dict[str, str] = {}
+        for rel in sorted(rel_to_cpm.keys()):
+            cpm = rel_to_cpm[rel]
+            if cpm not in cpm_to_rel:
+                cpm_to_rel[cpm] = rel
+        payload = {
+            "version": 1,
+            "cpm_to_rel": cpm_to_rel,
+            "rel_to_cpm": {k: rel_to_cpm[k] for k in sorted(rel_to_cpm)},
+        }
+        tmp = mpath + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as fp:
+                json.dump(payload, fp, indent=2, sort_keys=True)
+                fp.write("\n")
+            os.replace(tmp, mpath)
+        except OSError:
+            pass
+
+    def _safe_sync_path(self, cfg: RepoConfig, rel: str) -> Optional[str]:
+        """Resolves rel strictly inside cfg.sync_dir (no symlink escape)."""
+        if not rel or rel.startswith("/") or rel.startswith("\\"):
+            return None
+        sdir = os.path.realpath(cfg.sync_dir)
+        raw_full = os.path.join(sdir, rel)
+        if os.path.islink(raw_full):
+            return None
+        cand = os.path.realpath(raw_full)
+        if cand == sdir or not cand.startswith(sdir + os.sep):
+            return None
+        return cand
+
+    def _git_ls_mapped(
+        self, cfg: RepoConfig, allow_tools: bool = False
+    ) -> Tuple[Dict[str, str], int]:
+        """Maps tracked git files to deterministic CP/M 8.3 names."""
+        try:
+            res = subprocess.run(
+                ["git", "ls-files", "-z"],
+                cwd=cfg.repo_dir,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=False,
+                timeout=15.0,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return {}, 0
+        if res.returncode != 0:
+            return {}, 0
+
+        prefix = f"{cfg.subdir}/" if cfg.subdir else ""
+        candidates: List[str] = []
+        skipped = 0
+        max_bytes = cfg.max_file_kb * 1024 if cfg.max_file_kb > 0 else 0
+        for raw_entry in res.stdout.split(b"\x00"):
+            if not raw_entry:
+                continue
+            rel = raw_entry.decode("utf-8", errors="surrogateescape").strip()
+            if not rel:
+                continue
+            if prefix:
+                if not rel.startswith(prefix):
+                    continue
+                rel = rel[len(prefix):]
+            if _is_map_excluded_rel(rel, allow_tools=allow_tools):
+                skipped += 1
+                continue
+            fpath = self._safe_sync_path(cfg, rel)
+            if fpath is None:
+                skipped += 1
+                continue
+            if os.path.isfile(fpath):
+                try:
+                    if max_bytes and os.path.getsize(fpath) > max_bytes:
+                        skipped += 1
+                        continue
+                except OSError:
+                    skipped += 1
+                    continue
+            candidates.append(rel)
+
+        candidates = sorted(set(candidates))
+        persisted = self._load_persisted_map(cfg)
+        dirty = False
+        active_cpm_to_rel: Dict[str, str] = {}
+        used_active: Set[str] = set()
+        remaining: List[str] = []
+
+        # Preserve previously assigned mappings first for stability
+        for rel in candidates:
+            prev = persisted.get(rel)
+            if (
+                prev
+                and prev not in used_active
+                and is_eligible_cpm_83(prev, allow_tools=allow_tools)
+            ):
+                active_cpm_to_rel[prev] = rel
+                used_active.add(prev)
+            else:
+                remaining.append(rel)
+
+        # Avoid reusing names currently reserved in persisted map if possible
+        reserved_elsewhere = {
+            cpm for r, cpm in persisted.items() if r not in set(candidates)
+        }
+        for rel in remaining:
+            cpm = _alloc_cpm83(
+                rel, used_active | reserved_elsewhere, allow_tools=allow_tools
+            )
+            active_cpm_to_rel[cpm] = rel
+            used_active.add(cpm)
+            if persisted.get(rel) != cpm:
+                persisted[rel] = cpm
+                dirty = True
+
+        if dirty:
+            self._save_persisted_map(cfg, persisted)
+
+        if len(active_cpm_to_rel) > self.mapped_max_files:
+            kept_keys = sorted(active_cpm_to_rel.keys())[:self.mapped_max_files]
+            skipped += len(active_cpm_to_rel) - len(kept_keys)
+            active_cpm_to_rel = {k: active_cpm_to_rel[k] for k in kept_keys}
+
+        return active_cpm_to_rel, skipped
+
+    def _resolve_repo_files(
+        self, cfg: RepoConfig, allow_tools: bool = False
+    ) -> Tuple[Dict[str, str], int]:
+        """Returns (cpm83 -> rel_path dict, skipped_count) for cfg."""
+        if cfg.map_names:
+            return self._git_ls_mapped(cfg, allow_tools=allow_tools)
+        files, skipped = self._git_ls_eligible(cfg, allow_tools=allow_tools)
+        return {name: name for name in files}, skipped
+
+    def _resolve_cpm_to_rel(
+        self, cfg: RepoConfig, cpm_name: str, allow_tools: bool = False
+    ) -> Optional[str]:
+        """Maps a CP/M 8.3 name to its host relative path under sync_dir."""
+        if not is_eligible_cpm_83(cpm_name, allow_tools=allow_tools):
+            return None
+        if not cfg.map_names:
+            return cpm_name
+        active_map, _ = self._git_ls_mapped(cfg, allow_tools=allow_tools)
+        if cpm_name in active_map:
+            return active_map[cpm_name]
+        persisted = self._load_persisted_map(cfg)
+        for rel, mapped in persisted.items():
+            if mapped == cpm_name:
+                return rel
+        return cpm_name
+
     def _disk_eligible_map(
         self, cfg: RepoConfig, allow_tools: bool = False
     ) -> Tuple[Dict[str, Tuple[int, int]], int]:
         """Maps eligible working-tree 8.3 files -> (cpm_size, cpm_crc32)."""
-        tracked, skipped = self._git_ls_eligible(cfg, allow_tools=allow_tools)
+        cpm_to_rel, skipped = self._resolve_repo_files(
+            cfg, allow_tools=allow_tools
+        )
         out: Dict[str, Tuple[int, int]] = {}
-        sdir = cfg.sync_dir
-        for name in tracked:
-            fpath = os.path.join(sdir, name)
-            if os.path.isfile(fpath):
+        for cpm_name, rel in sorted(cpm_to_rel.items()):
+            fpath = self._safe_sync_path(cfg, rel)
+            if fpath and os.path.isfile(fpath):
                 try:
                     with open(fpath, "rb") as fp:
                         cpm_data = host_to_cpm_bytes(
-                            fp.read(), cfg.eol, filename=name
+                            fp.read(), cfg.eol, filename=cpm_name
                         )
-                    out[name] = (len(cpm_data), crc32_u32(cpm_data))
+                    out[cpm_name] = (len(cpm_data), crc32_u32(cpm_data))
                 except OSError:
                     pass
         return out, skipped
@@ -454,10 +848,10 @@ class CpnetGitService:
         """Returns filename -> [tags...] for any cross-repo 8.3 collision."""
         owners: Dict[str, List[str]] = {}
         for tag, cfg in sorted(repos.items()):
-            files, _ = self._git_ls_eligible(
+            cpm_to_rel, _ = self._resolve_repo_files(
                 cfg, allow_tools=(cfg.tag == CPMTOOLS_TAG)
             )
-            for name in files:
+            for name in sorted(cpm_to_rel.keys()):
                 owners.setdefault(name, []).append(tag)
         return {k: v for k, v in owners.items() if len(v) > 1}
 
@@ -482,6 +876,12 @@ class CpnetGitService:
                 lines.append(f"SUBDIR={cfg.subdir}")
             lines.append(f"EOL={cfg.eol}")
             lines.append(f"AUTOSYNC={'1' if cfg.autosync else '0'}")
+            if cfg.map_names:
+                lines.append("MAP_NAMES=1")
+                if cfg.max_file_kb != DEFAULT_MAX_FILE_KB:
+                    lines.append(f"MAX_FILE_KB={cfg.max_file_kb}")
+            if cfg.clone_mode:
+                lines.append(f"CLONE_MODE={cfg.clone_mode}")
             lines.append("")
         return "\r\n".join(lines).encode("ascii"), bool(collisions)
 
@@ -494,14 +894,20 @@ class CpnetGitService:
         ]
         for tag in sorted(repos.keys()):
             cfg = repos[tag]
-            files, _ = self._git_ls_eligible(
+            cpm_to_rel, _ = self._resolve_repo_files(
                 cfg, allow_tools=(cfg.tag == CPMTOOLS_TAG)
             )
             lines.append(f"[{cfg.tag}]")
-            for fname in files:
-                lines.append(fname)
+            for fname in sorted(cpm_to_rel.keys()):
+                rel = cpm_to_rel[fname]
+                if cfg.map_names and rel != fname:
+                    lines.append(f"{fname}={rel}")
+                else:
+                    lines.append(fname)
             lines.append("")
-        return "\r\n".join(lines).encode("ascii"), bool(collisions)
+        return "\r\n".join(lines).encode("utf-8", errors="replace"), bool(
+            collisions
+        )
 
     def synthesize_collision_report(self) -> Tuple[bytes, bool]:
         """Returns human-readable collision report bytes."""
@@ -923,6 +1329,8 @@ class CpnetGitService:
             return self._handle_read_out(sid, rest)
         if fnc == FNC_GIT_INIT_REPO:
             return self._handle_init_repo(sid, rest)
+        if fnc == FNC_GIT_CLONE:
+            return self._handle_clone(sid, rest)
         return bytes([GIT_ERR_GENERAL])
 
     def _handle_sync_meta(self, sid: int, data: bytes) -> bytes:
@@ -1010,9 +1418,13 @@ class CpnetGitService:
 
             # Cache raw host bytes for 128B binary record match comparison
             host_raw: Dict[str, bytes] = {}
+            cpm_to_rel, _ = self._resolve_repo_files(
+                cfg, allow_tools=allow_tools
+            )
             for fname in host_map:
-                fpath = os.path.join(cfg.sync_dir, fname)
-                if os.path.isfile(fpath):
+                rel = cpm_to_rel.get(fname, fname)
+                fpath = self._safe_sync_path(cfg, rel)
+                if fpath and os.path.isfile(fpath):
                     try:
                         with open(fpath, "rb") as fp:
                             host_raw[fname] = fp.read()
@@ -1122,8 +1534,16 @@ class CpnetGitService:
                 st.put_name, allow_tools=allow_tools
             ):
                 return bytes([GIT_ERR_BAD_REPO])
+            rel = self._resolve_cpm_to_rel(
+                cfg, st.put_name, allow_tools=allow_tools
+            )
+            if rel is None:
+                return bytes([GIT_ERR_BAD_REPO])
             os.makedirs(cfg.sync_dir, exist_ok=True)
-            dst = os.path.join(cfg.sync_dir, st.put_name)
+            dst = self._safe_sync_path(cfg, rel)
+            if dst is None:
+                return bytes([GIT_ERR_BAD_REPO])
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
             host_bytes = cpm_to_host_bytes(
                 bytes(st.put_buf), filename=st.put_name
             )
@@ -1169,8 +1589,13 @@ class CpnetGitService:
             collisions = self.detect_collisions(repos)
             if fname in collisions and tag in collisions[fname]:
                 return bytes([GIT_ERR_COLLISION])
-            fpath = os.path.join(cfg.sync_dir, fname)
-            if not os.path.isfile(fpath):
+            rel = self._resolve_cpm_to_rel(
+                cfg, fname, allow_tools=allow_tools
+            )
+            if rel is None:
+                return bytes([GIT_ERR_NOT_FOUND])
+            fpath = self._safe_sync_path(cfg, rel)
+            if fpath is None or not os.path.isfile(fpath):
                 return bytes([GIT_ERR_NOT_FOUND])
             try:
                 with open(fpath, "rb") as fp:
@@ -1272,6 +1697,11 @@ class CpnetGitService:
                         return bytes([
                             GIT_OK, 1, FLAG_MORE_DATA, len(branch)
                         ]) + branch
+
+            if cfg.map_names:
+                argv = self._translate_mapped_args(
+                    cfg, argv, allow_tools=allow_tools, ccp_upper=ccp_upper
+                )
 
             pre_map, _ = self._disk_eligible_map(cfg, allow_tools=allow_tools)
             msg_tmp_path: Optional[str] = None
@@ -1446,4 +1876,622 @@ class CpnetGitService:
                     text=True,
                     timeout=5.0,
                     check=False,
+                )
+
+    def _translate_mapped_args(
+        self,
+        cfg: RepoConfig,
+        argv: List[str],
+        allow_tools: bool = False,
+        ccp_upper: bool = False,
+    ) -> List[str]:
+        """Translates CP/M 8.3 path arguments to host paths under MAP_NAMES."""
+        if len(argv) < 2:
+            return argv
+        sub = argv[0]
+        path_cmds = {
+            "add", "diff", "log", "rm", "restore", "blame",
+            "show", "mv", "checkout", "reset", "status",
+        }
+        if sub not in path_cmds:
+            return argv
+
+        active_map, _ = self._git_ls_mapped(cfg, allow_tools=allow_tools)
+        persisted = self._load_persisted_map(cfg)
+        cpm_lookup: Dict[str, str] = {}
+        for rel, cpm in persisted.items():
+            cpm_lookup.setdefault(cpm.upper(), rel)
+        for cpm, rel in active_map.items():
+            cpm_lookup[cpm.upper()] = rel
+
+        val_flags = {
+            "-m", "-n", "--message", "--file", "--max-count", "--author",
+            "--grep", "--format", "--pretty", "--since", "--until", "-b", "-c",
+        }
+        out = [sub]
+        after_dd = False
+        skip_next = False
+        for tok in argv[1:]:
+            if tok == "--":
+                after_dd = True
+                out.append(tok)
+                continue
+            if skip_next:
+                skip_next = False
+                out.append(tok)
+                continue
+            if not after_dd and tok.startswith("-"):
+                out.append(tok)
+                if tok.lower() in val_flags:
+                    skip_next = True
+                continue
+            key = tok.upper() if ccp_upper else tok
+            rel = cpm_lookup.get(key)
+            if rel is None and not ccp_upper:
+                rel = cpm_lookup.get(tok.upper())
+            if rel is not None:
+                # For checkout/diff/log before '--', prefer real host path if
+                # it exists; avoid clobbering refs unless token matches map.
+                full_rel = f"{cfg.subdir}/{rel}" if cfg.subdir else rel
+                out.append(full_rel)
+                continue
+            if (
+                cfg.subdir
+                and is_eligible_cpm_83(tok.upper(), allow_tools=allow_tools)
+                and os.path.isfile(os.path.join(cfg.sync_dir, tok.upper()))
+            ):
+                out.append(f"{cfg.subdir}/{tok.upper()}")
+                continue
+            out.append(tok)
+        return out
+
+    def _ensure_git_info_exclude(self, repo_dir: str, entry: str) -> None:
+        """Adds an entry to .git/info/exclude so local files stay untracked."""
+        exc_path = os.path.join(repo_dir, ".git", "info", "exclude")
+        try:
+            os.makedirs(os.path.dirname(exc_path), exist_ok=True)
+            existing = ""
+            if os.path.isfile(exc_path):
+                with open(
+                    exc_path, "r", encoding="utf-8", errors="ignore"
+                ) as f:
+                    existing = f.read()
+            lines = [ln.strip() for ln in existing.splitlines()]
+            if entry not in lines:
+                with open(exc_path, "a", encoding="utf-8") as f:
+                    if existing and not existing.endswith("\n"):
+                        f.write("\n")
+                    f.write(entry + "\n")
+        except OSError:
+            pass
+
+    def _handle_clone(self, sid: int, data: bytes) -> bytes:
+        """Handles FNC_GIT_CLONE (0x28): URL_APPEND, START, POLL, CANCEL."""
+        if len(data) < 1:
+            return bytes([GIT_ERR_BAD_CMD])
+        sub = data[0]
+        st = self._get_client(sid)
+
+        if sub == 0:
+            # URL_APPEND: [0, reset_flag, chunk...]
+            if len(data) < 2:
+                return bytes([GIT_ERR_BAD_CMD])
+            if data[1]:
+                st.clone_url_buf.clear()
+            chunk = data[2:]
+            if len(st.clone_url_buf) + len(chunk) > MAX_CLONE_URL_BYTES:
+                st.clone_url_buf.clear()
+                return bytes([GIT_ERR_BAD_CMD])
+            st.clone_url_buf.extend(chunk)
+            return bytes([GIT_OK])
+
+        if sub == 1:
+            # CLONE_START: [1, flags, depth, tlen, tag..., nlen, rname...,
+            #               slen, subdir...]
+            if len(data) < 6:
+                return bytes([GIT_ERR_BAD_CMD])
+            flags = data[1]
+            depth = data[2]
+            pos = 3
+            tlen = data[pos]
+            pos += 1
+            if pos + tlen + 1 > len(data):
+                return bytes([GIT_ERR_BAD_CMD])
+            tag = data[pos:pos + tlen].decode("ascii", errors="ignore").upper()
+            pos += tlen
+            nlen = data[pos]
+            pos += 1
+            if pos + nlen + 1 > len(data):
+                return bytes([GIT_ERR_BAD_CMD])
+            rname = data[pos:pos + nlen].decode("ascii", errors="ignore")
+            pos += nlen
+            slen = data[pos]
+            pos += 1
+            if pos + slen > len(data):
+                return bytes([GIT_ERR_BAD_CMD])
+            subdir_raw = data[pos:pos + slen].decode("ascii", errors="ignore")
+
+            if not TAG_RE.match(tag):
+                st.out_buf = b"Error: invalid repository tag.\r\n"
+                return bytes([GIT_ERR_BAD_REPO])
+            if not rname:
+                rname = tag.lower()
+            if (
+                not REPO_NAME_RE.match(rname)
+                or rname in (".", "..")
+                or "/" in rname
+                or "\\" in rname
+            ):
+                st.out_buf = b"Error: invalid repository directory name.\r\n"
+                return bytes([GIT_ERR_BAD_REPO])
+
+            subdir = ""
+            if subdir_raw.strip():
+                norm = os.path.normpath(subdir_raw.strip()).replace("\\", "/")
+                if (
+                    norm in (".", "")
+                    or norm.startswith("/")
+                    or norm.startswith("..")
+                ):
+                    st.out_buf = b"Error: invalid --SUBDIR path.\r\n"
+                    return bytes([GIT_ERR_BAD_CMD])
+                subdir = norm
+
+            raw_url = st.clone_url_buf.decode("utf-8", errors="ignore")
+            st.clone_url_buf.clear()
+            url = validate_clone_url(
+                raw_url, ccp_upper=bool(flags & CLONE_URL_CCP_UPPER)
+            )
+            if url is None:
+                st.out_buf = (
+                    b"Error: unsupported or unsafe remote URL "
+                    b"(allowed: https://, http://, ssh://, git@).\r\n"
+                )
+                return bytes([GIT_ERR_BAD_CMD])
+
+            os.makedirs(self.git_root, exist_ok=True)
+            target = self._safe_join_root(rname)
+            if target is None:
+                st.out_buf = b"Error: target path escapes git-root.\r\n"
+                return bytes([GIT_ERR_BAD_REPO])
+            if os.path.exists(target):
+                st.out_buf = (
+                    f"Error: repo directory '{rname}' already exists.\r\n"
+                ).encode("ascii", errors="ignore")
+                return bytes([GIT_ERR_BAD_REPO])
+
+            repos = self.discover_repos()
+            if tag in repos:
+                st.out_buf = (
+                    f"Error: repo tag '[{tag}]' already registered.\r\n"
+                ).encode("ascii", errors="ignore")
+                return bytes([GIT_ERR_BAD_REPO])
+
+            job_id = st.next_job_id
+            st.next_job_id = (st.next_job_id % 250) + 1
+            job = _CloneJob(
+                job_id=job_id,
+                tag=tag,
+                rname=rname,
+                url=url,
+                subdir=subdir,
+                flags=flags,
+                depth=max(1, depth),
+                target_dir=target,
+            )
+            st.clone_jobs[job_id] = job
+            t = threading.Thread(
+                target=self._run_clone_job,
+                args=(st, job),
+                name=f"CPNET-Clone-{job_id}",
+                daemon=True,
+            )
+            t.start()
+            return bytes([GIT_OK, job_id])
+
+        if sub == 2:
+            # CLONE_POLL: [2, job_id]
+            if len(data) < 2:
+                return bytes([GIT_ERR_BAD_CMD])
+            job_id = data[1]
+            job = st.clone_jobs.get(job_id)
+            if job is None:
+                return bytes([GIT_ERR_NOT_FOUND])
+            with job.lock:
+                state = job.state
+                stage = job.stage
+                msg_b = job.message.encode("ascii", errors="ignore")[:96]
+                out_b = job.output
+            if state != CLONE_STATE_RUNNING:
+                st.out_buf = out_b[:MAX_OUT_BYTES]
+            return bytes([GIT_OK, state, stage, len(msg_b)]) + msg_b
+
+        if sub == 3:
+            # CLONE_CANCEL: [3, job_id]
+            if len(data) < 2:
+                return bytes([GIT_ERR_BAD_CMD])
+            job_id = data[1]
+            job = st.clone_jobs.get(job_id)
+            if job is None:
+                return bytes([GIT_OK])
+            with job.lock:
+                job.cancelled = True
+                proc = job.proc
+                job.state = CLONE_STATE_DONE_ERR
+                job.message = "Clone cancelled."
+                job.output = b"Clone cancelled by user.\r\n"
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+            return bytes([GIT_OK])
+
+        return bytes([GIT_ERR_BAD_CMD])
+
+    def _cleanup_clone_dir(self, target_dir: str) -> None:
+        """Safely removes an incomplete cloned directory inside git_root."""
+        if not target_dir or not self.git_root:
+            return
+        root_real = os.path.realpath(self.git_root)
+        cand = os.path.realpath(target_dir)
+        if cand != root_real and cand.startswith(root_real + os.sep):
+            shutil.rmtree(cand, ignore_errors=True)
+
+    def _check_checkout_quota(
+        self, target_dir: str
+    ) -> Tuple[bool, int, int]:
+        """Verifies cloned tree stays within file-count and byte quotas."""
+        entries = 0
+        total_bytes = 0
+        for root, dirs, files in os.walk(target_dir):
+            if ".git" in dirs:
+                dirs.remove(".git")
+            for fn in files:
+                entries += 1
+                if entries > self.clone_max_entries:
+                    return False, entries, total_bytes
+                fpath = os.path.join(root, fn)
+                if not os.path.islink(fpath):
+                    try:
+                        total_bytes += os.path.getsize(fpath)
+                    except OSError:
+                        pass
+                if total_bytes > self.clone_max_bytes:
+                    return False, entries, total_bytes
+        return True, entries, total_bytes
+
+    def _convert_repo_to_cpm_branch(
+        self, job: _CloneJob, git_env: Dict[str, str]
+    ) -> Tuple[bool, str]:
+        """Creates local branch 'cpm' with git-mv flattened 8.3 names."""
+        r_br = subprocess.run(
+            ["git", "checkout", "-b", "cpm"],
+            cwd=job.target_dir,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            env=git_env,
+            timeout=15.0,
+            check=False,
+        )
+        if r_br.returncode != 0:
+            return False, f"git checkout -b cpm failed: {r_br.stderr.strip()}"
+
+        r_ls = subprocess.run(
+            ["git", "ls-files", "-z"],
+            cwd=job.target_dir,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=False,
+            env=git_env,
+            timeout=15.0,
+            check=False,
+        )
+        if r_ls.returncode != 0:
+            return False, "git ls-files failed during convert"
+
+        prefix = f"{job.subdir}/" if job.subdir else ""
+        max_bytes = DEFAULT_MAX_FILE_KB * 1024
+        used: Set[str] = set()
+        moved = 0
+        skipped = 0
+        kept_files: List[str] = []
+
+        for raw_entry in sorted(
+            e for e in r_ls.stdout.split(b"\x00") if e
+        ):
+            rel = raw_entry.decode("utf-8", errors="surrogateescape").strip()
+            if not rel:
+                continue
+            sub_rel = rel
+            if prefix:
+                if not rel.startswith(prefix):
+                    continue
+                sub_rel = rel[len(prefix):]
+            if _is_map_excluded_rel(sub_rel, allow_tools=False):
+                skipped += 1
+                continue
+            fpath = os.path.join(job.target_dir, rel)
+            if os.path.islink(fpath) or not os.path.isfile(fpath):
+                skipped += 1
+                continue
+            try:
+                if os.path.getsize(fpath) > max_bytes:
+                    skipped += 1
+                    continue
+            except OSError:
+                skipped += 1
+                continue
+
+            cpm_name = _alloc_cpm83(sub_rel, used, allow_tools=False)
+            used.add(cpm_name)
+            if rel != cpm_name:
+                r_mv = subprocess.run(
+                    ["git", "mv", "--", rel, cpm_name],
+                    cwd=job.target_dir,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    env=git_env,
+                    timeout=15.0,
+                    check=False,
+                )
+                if r_mv.returncode != 0:
+                    return False, f"git mv {rel} failed: {r_mv.stderr.strip()}"
+                moved += 1
+            kept_files.append(cpm_name)
+
+        if job.flags & CLONE_CRLF_COMMIT:
+            for cpm_name in kept_files:
+                fpath = os.path.join(job.target_dir, cpm_name)
+                try:
+                    with open(fpath, "rb") as fp:
+                        raw = fp.read()
+                    if not is_binary_file(raw, cpm_name):
+                        conv = host_to_cpm_bytes(raw, "CRLF", cpm_name)
+                        if conv != raw:
+                            with open(fpath, "wb") as fp:
+                                fp.write(conv)
+                            subprocess.run(
+                                ["git", "add", "--", cpm_name],
+                                cwd=job.target_dir,
+                                stdin=subprocess.DEVNULL,
+                                capture_output=True,
+                                env=git_env,
+                                timeout=10.0,
+                                check=False,
+                            )
+                except OSError:
+                    pass
+
+        cfg_path = os.path.join(job.target_dir, "CONFIG.GIT")
+        with open(cfg_path, "w", encoding="ascii") as fp:
+            fp.write(
+                f"[{job.tag}]\nEOL=CRLF\nAUTOSYNC=1\n"
+                f"MAP_NAMES=0\nCLONE_MODE=CONVERT\n"
+            )
+        subprocess.run(
+            ["git", "add", "CONFIG.GIT"],
+            cwd=job.target_dir,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            env=git_env,
+            timeout=10.0,
+            check=False,
+        )
+        r_ci = subprocess.run(
+            [
+                "git", "commit", "-m",
+                "chore(cpm): convert filenames to CP/M 8.3",
+            ],
+            cwd=job.target_dir,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            env=git_env,
+            timeout=15.0,
+            check=False,
+        )
+        if r_ci.returncode != 0:
+            return False, f"git commit failed: {r_ci.stderr.strip()}"
+
+        msg = (
+            f"Cloned {job.url} -> [{job.tag}] (branch cpm): "
+            f"{len(kept_files)} files ({moved} renamed), {skipped} skipped.\r\n"
+        )
+        return True, msg
+
+    def _run_clone_job(self, st: _ClientGitState, job: _CloneJob) -> None:
+        """Background thread executing git clone + map/convert pipeline."""
+        git_env = os.environ.copy()
+        git_env["GIT_TERMINAL_PROMPT"] = "0"
+        git_env["GIT_LFS_SKIP_SMUDGE"] = "1"
+        git_env["GIT_EDITOR"] = "false"
+        git_env["EDITOR"] = "false"
+        git_env["VISUAL"] = "false"
+        git_env["GIT_PAGER"] = "cat"
+
+        cmd = ["git", "clone", "--progress"]
+        if not (job.flags & CLONE_FULL_HISTORY):
+            cmd.extend(["--depth", str(max(1, job.depth))])
+        cmd.extend(["--", job.url, job.target_dir])
+
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=git_env,
+            )
+            with job.lock:
+                job.proc = proc
+            deadline = time.monotonic() + self.clone_timeout
+            while proc.poll() is None:
+                with job.lock:
+                    if job.cancelled:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=3.0)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                        self._cleanup_clone_dir(job.target_dir)
+                        return
+                if time.monotonic() > deadline:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=3.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                    self._cleanup_clone_dir(job.target_dir)
+                    with job.lock:
+                        job.state = CLONE_STATE_DONE_ERR
+                        job.message = "Clone timed out."
+                        job.output = (
+                            f"Error: git clone timed out "
+                            f"({int(self.clone_timeout)}s).\r\n"
+                        ).encode("ascii")
+                    return
+                time.sleep(0.05)
+
+            out_raw, err_raw = proc.communicate(timeout=5.0)
+            with job.lock:
+                if job.cancelled:
+                    self._cleanup_clone_dir(job.target_dir)
+                    return
+
+            if proc.returncode != 0:
+                raw_err = (out_raw or b"") + (err_raw or b"")
+                # Fallback automatically if remote is dumb HTTP without shallow
+                if (
+                    not (job.flags & CLONE_FULL_HISTORY)
+                    and b"does not support shallow" in raw_err.lower()
+                ):
+                    self._cleanup_clone_dir(job.target_dir)
+                    fb_cmd = [
+                        "git", "clone", "--progress", "--",
+                        job.url, job.target_dir,
+                    ]
+                    fb_res = subprocess.run(
+                        fb_cmd,
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=False,
+                        env=git_env,
+                        timeout=self.clone_timeout,
+                        check=False,
+                    )
+                    if fb_res.returncode == 0:
+                        proc = fb_res  # type: ignore[assignment]
+                        out_raw = fb_res.stdout
+                        err_raw = fb_res.stderr
+                    else:
+                        raw_err = (fb_res.stdout or b"") + (
+                            fb_res.stderr or b""
+                        )
+                if proc.returncode != 0:
+                    self._cleanup_clone_dir(job.target_dir)
+                    combined = raw_err.replace(b"\r\n", b"\n").replace(
+                        b"\n", b"\r\n"
+                    )
+                    with job.lock:
+                        job.state = CLONE_STATE_DONE_ERR
+                        job.message = (
+                            f"git clone failed (rc={proc.returncode})."
+                        )
+                        job.output = combined or b"Error: git clone failed.\r\n"
+                    return
+
+            ok_quota, n_ent, n_bytes = self._check_checkout_quota(
+                job.target_dir
+            )
+            if not ok_quota:
+                self._cleanup_clone_dir(job.target_dir)
+                with job.lock:
+                    job.state = CLONE_STATE_DONE_ERR
+                    job.message = "Repo exceeds checkout quota."
+                    job.output = (
+                        f"Error: cloned repo exceeds quota "
+                        f"({n_ent} files, {n_bytes} bytes).\r\n"
+                    ).encode("ascii")
+                return
+
+            if job.subdir:
+                sdir = os.path.join(job.target_dir, job.subdir)
+                if not os.path.isdir(sdir):
+                    self._cleanup_clone_dir(job.target_dir)
+                    with job.lock:
+                        job.state = CLONE_STATE_DONE_ERR
+                        job.message = "SUBDIR not found in repo."
+                        job.output = (
+                            f"Error: SUBDIR '{job.subdir}' not found.\r\n"
+                        ).encode("ascii", errors="ignore")
+                    return
+
+            self._ensure_git_identity(job.target_dir)
+
+            if job.flags & CLONE_CONVERT_BRANCH:
+                with job.lock:
+                    job.stage = CLONE_STAGE_CONVERTING
+                    job.message = "Converting to CP/M 8.3..."
+                ok_cv, summary = self._convert_repo_to_cpm_branch(job, git_env)
+                if not ok_cv:
+                    self._cleanup_clone_dir(job.target_dir)
+                    with job.lock:
+                        job.state = CLONE_STATE_DONE_ERR
+                        job.message = "Convert failed."
+                        job.output = (f"Error: {summary}\r\n").encode(
+                            "ascii", errors="ignore"
+                        )
+                    return
+                with job.lock:
+                    job.state = CLONE_STATE_DONE_OK
+                    job.stage = CLONE_STAGE_DONE
+                    job.message = "Clone & convert complete."
+                    job.output = summary.encode("ascii", errors="ignore")
+                return
+
+            with job.lock:
+                job.stage = CLONE_STAGE_MAPPING
+                job.message = "Mapping files..."
+
+            map_names = bool(job.flags & CLONE_MAP_NAMES)
+            cfg_lines = [f"[{job.tag}]"]
+            if job.subdir:
+                cfg_lines.append(f"SUBDIR={job.subdir}")
+            cfg_lines.append("EOL=CRLF")
+            cfg_lines.append("AUTOSYNC=1")
+            if map_names:
+                cfg_lines.append("MAP_NAMES=1")
+                cfg_lines.append(f"MAX_FILE_KB={DEFAULT_MAX_FILE_KB}")
+                cfg_lines.append("CLONE_MODE=MAP")
+            cfg_path = os.path.join(job.target_dir, "CONFIG.GIT")
+            with open(cfg_path, "w", encoding="ascii") as fp:
+                fp.write("\n".join(cfg_lines) + "\n")
+            self._ensure_git_info_exclude(job.target_dir, "CONFIG.GIT")
+
+            cfg = self._parse_repo_config(job.target_dir)
+            n_mapped = 0
+            n_skipped = 0
+            if cfg is not None:
+                file_map, n_skipped = self._resolve_repo_files(cfg)
+                n_mapped = len(file_map)
+            mode_lbl = "MAP" if map_names else "STRICT-8.3"
+            summary = (
+                f"Cloned {job.url} -> [{job.tag}] ({mode_lbl}): "
+                f"{n_mapped} files ready, {n_skipped} skipped.\r\n"
+            )
+            with job.lock:
+                job.state = CLONE_STATE_DONE_OK
+                job.stage = CLONE_STAGE_DONE
+                job.message = "Clone complete."
+                job.output = summary.encode("ascii", errors="ignore")
+        except Exception as exc:
+            self._cleanup_clone_dir(job.target_dir)
+            with job.lock:
+                job.state = CLONE_STATE_DONE_ERR
+                job.message = "Clone error."
+                job.output = f"Error: clone exception: {exc}\r\n".encode(
+                    "ascii", errors="ignore"
                 )
