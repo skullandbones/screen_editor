@@ -84,6 +84,20 @@ This transfers:
   `STDLIB.H`, `CPM.H`, `IO.H`, `HBIOS.H`, `FLOAT32.H`
 - CP/M guide & C89 validation suite: `SEZGUIDE.TXT`, `C89TEST.C` (CRLF-staged)
 
+To upload the curated CP/M C test and example suite (`examples/C89TEST.C` plus
+the 19 programs under `examples/c/*.C`, CRLF-staged) into user area 1 (`J1:`)
+while keeping `J0:` uncluttered:
+
+```bash
+python3 send_binaries.py --c-tests -p /dev/ttyUSB0 -d J:
+```
+
+Target user area defaults to `1` (`J1:`) with `--c-tests` and can be overridden
+via `-u <0..15>` or drive+user notation (e.g. `-d J2:`). `send_binaries.py`
+erases prior copies inside the target user area (`USER <N>` + `ERA`), invokes
+`A:XM R J1:<FILE>` from `USER 0` so RomWBW resolves `A0:XM.COM`, and restores
+`USER 0` upon completion or abort.
+
 ### Validating C89 & `argc`/`argv` on CP/M
 
 Compile and run the bundled `C89TEST.C` suite directly on RomWBW CP/M:
