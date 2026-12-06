@@ -1781,6 +1781,8 @@ class CpnetGitService:
                 ):
                     self._ensure_git_identity(cfg.repo_dir)
 
+                self._ensure_control_files_excluded(cfg.repo_dir)
+
                 res = subprocess.run(
                     ["git"] + argv,
                     cwd=cfg.repo_dir,
@@ -1890,6 +1892,7 @@ class CpnetGitService:
             if not os.path.exists(cfg_path):
                 with open(cfg_path, "w", encoding="ascii") as fp:
                     fp.write(f"[{tag}]\nEOL=CRLF\nAUTOSYNC=1\n")
+            self._ensure_control_files_excluded(target)
         except (OSError, subprocess.TimeoutExpired):
             return bytes([GIT_ERR_GENERAL])
         return bytes([GIT_OK])
@@ -2072,6 +2075,11 @@ class CpnetGitService:
                     f.write(entry + "\n")
         except OSError:
             pass
+
+    def _ensure_control_files_excluded(self, repo_dir: str) -> None:
+        """Excludes CP/NET-GIT control files in .git/info/exclude."""
+        for name in sorted(ALWAYS_PROTECTED_FILES):
+            self._ensure_git_info_exclude(repo_dir, name)
 
     def _handle_clone(self, sid: int, data: bytes) -> bytes:
         """Handles FNC_GIT_CLONE (0x28): URL_APPEND, START, POLL, CANCEL."""

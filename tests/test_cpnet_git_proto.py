@@ -820,9 +820,14 @@ def run_tests() -> bool:
         st, rc, _, _, out = exec_git(
             git_srv, sid, sess9, "UNBORN", "STATUS", cflags=0x04
         )
-        if st != GIT_OK or rc != 0 or b"On branch main" not in out:
-            print(f"[-] Step 10: Unborn GIT STATUS mismatch: rc={rc} "
-                  f"Buffer: {repr(out)}", flush=True)
+        if (
+            st != GIT_OK
+            or rc != 0
+            or b"On branch main" not in out
+            or b"CONFIG.GIT" in out
+        ):
+            print(f"[-] Step 10: Unborn GIT STATUS mismatch (or leaked "
+                  f"CONFIG.GIT): rc={rc} Buffer: {repr(out)}", flush=True)
             return False
         print("[+] Step 10: All GIT BRANCH subcommand tests passed.",
               flush=True)
@@ -1084,6 +1089,13 @@ def run_tests() -> bool:
         if sorted(map_staged) != ["EXTRA.C", "src/main.c"]:
             print(f"[-] Step 13: MAP_NAMES=1 staged mismatch: {map_staged}",
                   flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "MAPWILD", "STATUS", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or b"CONFIG.GIT" in out:
+            print(f"[-] Step 13: Pre-existing repo GIT STATUS leaked "
+                  f"CONFIG.GIT: rc={rc} Buffer: {repr(out)}", flush=True)
             return False
 
         # CPMTOOLS --TOOLS ADD *.PRL test
