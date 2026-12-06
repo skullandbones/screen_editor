@@ -52,6 +52,21 @@ VM_EXITED		EQU	2
 VM_HALTED		EQU	3
 VM_FAULT		EQU	4
 
+; Execution Engine Modes (CFG_EXEC_MODE)
+EXEC_SIM		EQU	0
+EXEC_NATIVE		EQU	1
+EXEC_VERIFY		EQU	2
+
+; Common-RAM Picturesque Stub Offsets (relative to FAR_DMA_PTR)
+NAT_OFF_FRAME		EQU	00H	; 20B: HL',DE',BC',AF',IY,IX,HL,DE,BC,AF
+NAT_OFF_FEND		EQU	14H	; NAT_OFF_FRAME + 20
+NAT_OFF_INSP		EQU	14H	; 2B: input V_SP
+NAT_OFF_OUTSP		EQU	16H	; 2B: output V_SP
+NAT_OFF_DBGSP		EQU	18H	; 2B: saved host SP (> 0x8000)
+NAT_OFF_PBNK		EQU	1AH	; 1B: saved HB_CURBNK (0xFFE0)
+NAT_OFF_TBNK		EQU	1BH	; 1B: TGT_BANK_LO
+NAT_OFF_ENTRY		EQU	1CH	; Stub entry point (102B of 128B DMA)
+
 ; Virtual Trap Addresses
 TRAP_BDOS		EQU	0FE05H
 TRAP_WBOOT		EQU	0FF00H
@@ -67,6 +82,7 @@ CON_BUF_SIZE		EQU	CON_MAX_ROWS * CON_MAX_COLS
 DO_Z80DBG_EXEC:
 	CALL	INIT_HOST_API
 	JP	C,ZD_INIT_ERR
+	CALL	PROBE_HOST_SILICON
 	CALL	HOST_HIDE_CURSOR
 
 	; Initialize bank sentinels before borrowing
@@ -203,6 +219,10 @@ ZD_KEY_LP:
 	JP	Z,ZD_DO_ARGS
 	CP	'A'
 	JP	Z,ZD_DO_ARGS
+	CP	'v'			; [V] Cycle Exec Engine (SIM/NAT/VFY)
+	JP	Z,ZD_DO_EXEC_MODE
+	CP	'V'
+	JP	Z,ZD_DO_EXEC_MODE
 	CP	9			; Tab: Reg Memory / Trace Ring
 	JP	Z,ZD_DO_TAB
 	CP	'['
@@ -612,6 +632,25 @@ ZD_DO_ARGS:
 	CALL	DO_ARGS_MODAL
 	JP	ZD_REDRAW
 
+ZD_DO_EXEC_MODE:
+	LD	A,(CFG_EXEC_MODE)
+	INC	A
+	CP	3
+	JR	C,ZDEM_OK
+	XOR	A
+ZDEM_OK:
+	LD	(CFG_EXEC_MODE),A
+	LD	HL,STR_ST_EX_SIM
+	OR	A
+	JR	Z,ZDEM_SET
+	LD	HL,STR_ST_EX_NAT
+	CP	EXEC_NATIVE
+	JR	Z,ZDEM_SET
+	LD	HL,STR_ST_EX_VFY
+ZDEM_SET:
+	LD	(STAT_MSG_PTR),HL
+	JP	ZD_REDRAW
+
 ZD_DO_TAB:
 	LD	A,(IS_WIDE_UI)
 	OR	A
@@ -912,6 +951,8 @@ HOST_BDOS:
 	LD	(BDOS_DE_SAV),DE
 	LD	A,C
 	LD	(BDOS_C_SAV),A
+	XOR	A
+	LD	(NAT_STUB_READY),A
 	LD	HL,(HOST_API_PTR)
 	LD	DE,OFF_BDOS
 	ADD	HL,DE
@@ -998,6 +1039,8 @@ HOST_FAR_POKE:
 HOST_OPEN_TARGET:
 	; Input: A = 0 (CP/M), path string in FAR_DMA_PTR
 	LD	(PUTC_SAV),A
+	XOR	A
+	LD	(NAT_STUB_READY),A
 	LD	HL,(HOST_API_PTR)
 	LD	DE,OFF_OPEN_TARGET
 	ADD	HL,DE
@@ -1011,6 +1054,8 @@ HOST_SELECT_DEBUG_COM:
 	;   CF = 0 on confirm: FAR_FCB_PTR = 36-byte FCB,
 	;                      FAR_DMA_PTR[0] = CP/M user area (0..15)
 	;   CF = 1 on ESC cancel
+	XOR	A
+	LD	(NAT_STUB_READY),A
 	LD	HL,(FAR_DMA_PTR)
 	LD	(HL),1
 	INC	HL
@@ -2097,6 +2142,1100 @@ VBD_RET_HL:
 	RET
 
 ;==============================================================================
+; Picturesque Common-RAM Native Execution Buffer & Lockstep Verifier
+;==============================================================================
+PROBE_HOST_SILICON:
+	XOR	A
+	LD	(NAT_STUB_READY),A
+	LD	(HOST_CAN_NATIVE),A
+	LD	(HOST_IS_Z180),A
+	; Verify RomWBW HB_BNKSEL (0FFF3H) is a JP vector (0C3H)
+	LD	A,(0FFF3H)
+	CP	0C3H
+	RET	NZ
+	LD	A,1
+	LD	(HOST_CAN_NATIVE),A
+	; Detect Z180 silicon via MLT BC (02H*03H == 0006H; Z80 leaves BC=0203H)
+	LD	BC,0203H
+	DB	0EDH,04CH
+	LD	A,B
+	OR	A
+	RET	NZ
+	LD	A,C
+	CP	6
+	RET	NZ
+	LD	A,1
+	LD	(HOST_IS_Z180),A
+	RET
+
+; Relocatable Common-RAM Picturesque Stub Template (74 bytes; 102B of 128B DMA)
+NAT_STUB_TMPL:
+	DI
+NT_R0:	LD	(NAT_OFF_DBGSP),SP
+	LD	A,(0FFE0H)		; RomWBW HB_CURBNK
+NT_R1:	LD	(NAT_OFF_PBNK),A
+NT_R2:	LD	A,(NAT_OFF_TBNK)
+	CALL	0FFF3H			; RomWBW HB_BNKSEL -> TGT_BANK_LO
+NT_R3:	LD	SP,NAT_OFF_FRAME
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	EXX
+	EX	AF,AF'
+	POP	IY
+	POP	IX
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+NT_R4:	LD	SP,(NAT_OFF_INSP)
+NAT_TMPL_SLOT:
+	NOP
+	NOP
+	NOP
+	NOP
+NT_R5:	LD	(NAT_OFF_OUTSP),SP
+NT_R6:	LD	SP,NAT_OFF_FEND
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	PUSH	IX
+	PUSH	IY
+	EXX
+	EX	AF,AF'
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+NT_R7:	LD	SP,(NAT_OFF_DBGSP)
+NT_R8:	LD	A,(NAT_OFF_PBNK)
+	CALL	0FFF3H			; Restore PLUGIN_FAR_BANK
+	RET
+NAT_STUB_END:
+
+NAT_STUB_LEN	EQU	NAT_STUB_END - NAT_STUB_TMPL
+NAT_OFF_SLOT	EQU	NAT_OFF_ENTRY + (NAT_TMPL_SLOT - NAT_STUB_TMPL)
+
+NAT_RELOC_TBL:
+	DB	(NT_R0 - NAT_STUB_TMPL) + 2
+	DB	(NT_R1 - NAT_STUB_TMPL) + 1
+	DB	(NT_R2 - NAT_STUB_TMPL) + 1
+	DB	(NT_R3 - NAT_STUB_TMPL) + 1
+	DB	(NT_R4 - NAT_STUB_TMPL) + 2
+	DB	(NT_R5 - NAT_STUB_TMPL) + 2
+	DB	(NT_R6 - NAT_STUB_TMPL) + 1
+	DB	(NT_R7 - NAT_STUB_TMPL) + 2
+	DB	(NT_R8 - NAT_STUB_TMPL) + 1
+	DB	0FFH
+
+NAT_REG_PTRS:
+	DW	V_HL2,V_DE2,V_BC2,V_AF2,V_IY,V_IX,V_HL,V_DE,V_BC,V_AF
+
+NAT_ENSURE_STUB:
+	LD	A,(NAT_STUB_READY)
+	OR	A
+	RET	NZ
+	; Copy template to FAR_DMA_PTR + NAT_OFF_ENTRY
+	LD	HL,(FAR_DMA_PTR)
+	LD	DE,NAT_OFF_ENTRY
+	ADD	HL,DE
+	EX	DE,HL			; DE = dst stub base in Common RAM
+	LD	HL,NAT_STUB_TMPL
+	LD	BC,NAT_STUB_LEN
+	LDIR
+	; Relocate 9 internal 16-bit addresses by adding FAR_DMA_PTR
+	LD	HL,NAT_RELOC_TBL
+NES_RLP:
+	LD	A,(HL)
+	CP	0FFH
+	JR	Z,NES_DONE
+	INC	HL
+	PUSH	HL
+	; Compute address of reloc word = FAR_DMA_PTR + NAT_OFF_ENTRY + A
+	LD	E,A
+	LD	D,0
+	LD	HL,NAT_OFF_ENTRY
+	ADD	HL,DE
+	LD	DE,(FAR_DMA_PTR)
+	ADD	HL,DE			; HL -> 16-bit offset word inside stub
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = relative offset
+	EX	DE,HL			; DE -> high byte, HL = rel offset
+	LD	BC,(FAR_DMA_PTR)
+	ADD	HL,BC			; HL = relocated Common RAM address
+	EX	DE,HL			; HL -> high byte, DE = reloc addr
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
+	POP	HL
+	JR	NES_RLP
+NES_DONE:
+	LD	A,1
+	LD	(NAT_STUB_READY),A
+	RET
+
+NAT_EXEC_ONE:
+	CALL	NAT_ENSURE_STUB
+	; Pack 10 reg pairs into FAR_DMA_PTR + 0..19
+	LD	DE,(FAR_DMA_PTR)
+	LD	HL,NAT_REG_PTRS
+	LD	B,10
+NEO_PK:
+	LD	C,(HL)
+	INC	HL
+	PUSH	HL
+	LD	H,(HL)
+	LD	L,C			; HL -> V_reg
+	LD	A,(HL)
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	LD	A,(HL)
+	LD	(DE),A
+	INC	DE
+	POP	HL
+	INC	HL
+	DJNZ	NEO_PK
+	; Store V_SP -> NAT_OFF_INSP (DE already points to FAR_DMA_PTR+20)
+	LD	HL,(V_SP)
+	LD	A,L
+	LD	(DE),A
+	INC	DE
+	LD	A,H
+	LD	(DE),A
+	; Store TGT_BANK_LO -> NAT_OFF_TBNK
+	LD	HL,(FAR_DMA_PTR)
+	LD	DE,NAT_OFF_TBNK
+	ADD	HL,DE
+	LD	A,(TGT_BANK_LO)
+	LD	(HL),A
+	; Fill 4-byte NAT_EXEC_SLOT with NOPs then copy NAT_INS_LEN bytes
+	LD	HL,(FAR_DMA_PTR)
+	LD	DE,NAT_OFF_SLOT
+	ADD	HL,DE
+	PUSH	HL
+	XOR	A
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	POP	DE			; DE -> NAT_EXEC_SLOT
+	LD	HL,NAT_INS_BUF
+	LD	A,(NAT_INS_LEN)
+	LD	C,A
+	LD	B,0
+	LDIR
+	; Execute Picturesque stub in Upper Common RAM!
+	LD	HL,(FAR_DMA_PTR)
+	LD	DE,NAT_OFF_ENTRY
+	ADD	HL,DE
+	CALL	JP_HL
+	; Unpack 10 reg pairs back from FAR_DMA_PTR + 0..19
+	LD	DE,(FAR_DMA_PTR)
+	LD	HL,NAT_REG_PTRS
+	LD	B,10
+NEO_UP:
+	LD	C,(HL)
+	INC	HL
+	PUSH	HL
+	LD	H,(HL)
+	LD	L,C			; HL -> V_reg
+	LD	A,(DE)
+	LD	(HL),A
+	INC	HL
+	INC	DE
+	LD	A,(DE)
+	LD	(HL),A
+	INC	DE
+	POP	HL
+	INC	HL
+	DJNZ	NEO_UP
+	; Unpack NAT_OFF_OUTSP -> V_SP
+	LD	HL,(FAR_DMA_PTR)
+	LD	DE,NAT_OFF_OUTSP
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	(V_SP),DE
+	; Advance V_PC += NAT_INS_LEN
+	LD	HL,(V_PC)
+	LD	A,(NAT_INS_LEN)
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	LD	(V_PC),HL
+	RET
+
+;------------------------------------------------------------------------------
+; CLASSIFY_FOR_NATIVE: Inspect instruction at V_PC for safe native execution
+;   Output: CF=0 if safe (NAT_INS_BUF/LEN, NAT_MEM_KIND, VFY_MEM_ADDR/LEN set)
+;           CF=1 if must use VCPU_STEP_SW software fallback
+;------------------------------------------------------------------------------
+CFN_FETCH:
+	; Read byte at HL via VM_READ8_RAW, store in NAT_INS_BUF[NAT_INS_LEN++]
+	CALL	VM_READ8_RAW
+	PUSH	HL
+	LD	HL,NAT_INS_LEN
+	LD	E,(HL)
+	INC	(HL)
+	LD	D,0
+	LD	HL,NAT_INS_BUF
+	ADD	HL,DE
+	LD	(HL),A
+	POP	HL
+	INC	HL
+	RET
+
+CLASSIFY_FOR_NATIVE:
+	LD	A,(HOST_CAN_NATIVE)
+	OR	A
+	SCF
+	RET	Z
+	XOR	A
+	LD	(NAT_INS_LEN),A
+	LD	(NAT_IDX),A
+	LD	(NAT_MEM_KIND),A
+	LD	(VFY_MEM_LEN),A
+	LD	HL,(V_PC)
+	CALL	CFN_FETCH		; Byte 0
+	CP	0DDH
+	JR	NZ,CFN_N_DD
+	LD	A,1
+	LD	(NAT_IDX),A
+	CALL	CFN_FETCH
+	JR	CFN_HAVE_OP
+CFN_N_DD:
+	CP	0FDH
+	JR	NZ,CFN_HAVE_OP
+	LD	A,2
+	LD	(NAT_IDX),A
+	CALL	CFN_FETCH
+CFN_HAVE_OP:
+	; Reject chained DD/FD prefixes (keeps length <= 4)
+	CP	0DDH
+	SCF
+	RET	Z
+	CP	0FDH
+	SCF
+	RET	Z
+	CP	0CBH
+	JP	Z,CFN_CB
+	CP	0EDH
+	JP	Z,CFN_ED
+	LD	(NAT_OP),A
+	; Dispatch by quadrant x = op >> 6
+	AND	0C0H
+	JR	Z,CFN_X0
+	CP	40H
+	JP	Z,CFN_X1
+	CP	80H
+	JP	Z,CFN_X2
+	JP	CFN_X3
+
+CFN_X0:
+	LD	A,(NAT_OP)
+	LD	B,A
+	AND	7
+	JP	Z,CFN_X0_Z0
+	CP	1
+	JP	Z,CFN_X0_Z1
+	CP	2
+	JP	Z,CFN_X0_Z2
+	CP	3
+	JP	Z,CFN_X0_Z3
+	CP	4
+	JP	Z,CFN_X0_Z45
+	CP	5
+	JP	Z,CFN_X0_Z45
+	CP	6
+	JP	Z,CFN_X0_Z6
+	; z=7: RLCA/RRCA/RLA/RRA/DAA/CPL/SCF/CCF (no DD/FD)
+	LD	A,(NAT_IDX)
+	OR	A
+	SCF
+	RET	NZ
+	JP	CFN_DONE_NOMEM
+
+CFN_X0_Z0:
+	; 00=NOP, 08=EX AF,AF'; 10/18/20/28/30/38=DJNZ/JR (control flow)
+	LD	A,(NAT_IDX)
+	OR	A
+	SCF
+	RET	NZ
+	LD	A,B
+	OR	A
+	JP	Z,CFN_DONE_NOMEM
+	CP	08H
+	JP	Z,CFN_DONE_NOMEM
+	SCF
+	RET
+
+CFN_X0_Z1:
+	; q=0 (01/11/21/31 LD dd,nn) or q=1 (09/19/29/39 ADD HL/IX/IY,dd)
+	BIT	3,B
+	JR	NZ,CFN_X0_ADD16
+	; LD dd,nn: if idx!=0, only 21H (LD IX/IY,nn) is documented
+	LD	A,(NAT_IDX)
+	OR	A
+	JR	Z,CFN_LD_NN
+	LD	A,B
+	CP	21H
+	SCF
+	RET	NZ
+CFN_LD_NN:
+	CALL	CFN_FETCH
+	CALL	CFN_FETCH
+	JP	CFN_DONE_NOMEM
+CFN_X0_ADD16:
+	; 09/19/29/39 valid for both base and DD/FD
+	JP	CFN_DONE_NOMEM
+
+CFN_X0_Z2:
+	; 02/0A (BC), 12/1A (DE), 22/2A (nn) 16-bit, 32/3A (nn) 8-bit
+	LD	A,B
+	CP	22H
+	JR	Z,CFN_MEM16_NN
+	CP	2AH
+	JR	Z,CFN_MEM16_NN
+	; Others reject DD/FD
+	LD	A,(NAT_IDX)
+	OR	A
+	SCF
+	RET	NZ
+	LD	A,B
+	CP	02H
+	JR	Z,CFN_EA_BC
+	CP	0AH
+	JR	Z,CFN_EA_BC
+	CP	12H
+	JR	Z,CFN_EA_DE
+	CP	1AH
+	JR	Z,CFN_EA_DE
+	; 32/3A: LD (nn),A / LD A,(nn)
+	CALL	CFN_FETCH_NN_EA
+	LD	A,1
+	LD	(NAT_MEM_KIND),A
+	JP	CFN_CHK_BOUNDS
+CFN_EA_BC:
+	LD	DE,(V_BC)
+	LD	(NAT_EA),DE
+	LD	A,1
+	LD	(NAT_MEM_KIND),A
+	JP	CFN_CHK_BOUNDS
+CFN_EA_DE:
+	LD	DE,(V_DE)
+	LD	(NAT_EA),DE
+	LD	A,1
+	LD	(NAT_MEM_KIND),A
+	JP	CFN_CHK_BOUNDS
+CFN_MEM16_NN:
+	CALL	CFN_FETCH_NN_EA
+	LD	A,2
+	LD	(NAT_MEM_KIND),A
+	JP	CFN_CHK_BOUNDS
+
+CFN_X0_Z3:
+	; INC/DEC dd: if idx!=0, only 23H/2BH
+	LD	A,(NAT_IDX)
+	OR	A
+	JP	Z,CFN_DONE_NOMEM
+	LD	A,B
+	CP	23H
+	JP	Z,CFN_DONE_NOMEM
+	CP	2BH
+	JP	Z,CFN_DONE_NOMEM
+	SCF
+	RET
+
+CFN_X0_Z45:
+	; INC/DEC r[y]: y==6 -> (HL) or (IX/IY+d)
+	LD	A,B
+	AND	38H
+	CP	30H
+	JR	Z,CFN_HL_OR_IDX
+	LD	A,(NAT_IDX)
+	OR	A
+	SCF
+	RET	NZ
+	JP	CFN_DONE_NOMEM
+
+CFN_X0_Z6:
+	; LD r[y],n: if y==6 -> (HL)/idx + imm8, else reg + imm8
+	LD	A,B
+	AND	38H
+	CP	30H
+	JR	Z,CFN_Z6_MEM
+	LD	A,(NAT_IDX)
+	OR	A
+	SCF
+	RET	NZ
+	CALL	CFN_FETCH		; imm8
+	JP	CFN_DONE_NOMEM
+CFN_Z6_MEM:
+	CALL	CFN_SET_HL_IDX_EA
+	CALL	CFN_FETCH		; imm8
+	LD	A,1
+	LD	(NAT_MEM_KIND),A
+	JP	CFN_CHK_BOUNDS
+
+CFN_X1:
+	; 40..7F: LD r[y],r[z], 76=HALT
+	LD	A,(NAT_OP)
+	CP	76H
+	SCF
+	RET	Z
+	LD	B,A
+	AND	7
+	CP	6
+	JR	Z,CFN_HL_OR_IDX
+	LD	A,B
+	AND	38H
+	CP	30H
+	JR	Z,CFN_HL_OR_IDX
+	; Pure register LD r,r' (reject DD/FD to keep Z180 TRAP-free)
+	LD	A,(NAT_IDX)
+	OR	A
+	SCF
+	RET	NZ
+	JP	CFN_DONE_NOMEM
+
+CFN_X2:
+	; 80..BF: ALU A,r[z]
+	LD	A,(NAT_OP)
+	AND	7
+	CP	6
+	JR	Z,CFN_HL_OR_IDX
+	LD	A,(NAT_IDX)
+	OR	A
+	SCF
+	RET	NZ
+	JP	CFN_DONE_NOMEM
+
+CFN_HL_OR_IDX:
+	CALL	CFN_SET_HL_IDX_EA
+	LD	A,1
+	LD	(NAT_MEM_KIND),A
+	JP	CFN_CHK_BOUNDS
+
+CFN_X3:
+	LD	A,(NAT_OP)
+	LD	B,A
+	; E1=POP, E5=PUSH, E3=EX (SP),HL/IX/IY, F9=LD SP,HL/IX/IY
+	CP	0E1H
+	JR	Z,CFN_STACK_OP
+	CP	0E5H
+	JR	Z,CFN_STACK_OP
+	CP	0E3H
+	JR	Z,CFN_STACK_OP
+	CP	0F9H
+	JP	Z,CFN_DONE_NOMEM
+	; All remaining X3 ops reject DD/FD
+	LD	A,(NAT_IDX)
+	OR	A
+	SCF
+	RET	NZ
+	LD	A,B
+	CP	0C1H
+	JR	Z,CFN_STACK_OP
+	CP	0D1H
+	JR	Z,CFN_STACK_OP
+	CP	0F1H
+	JR	Z,CFN_STACK_OP
+	CP	0C5H
+	JR	Z,CFN_STACK_OP
+	CP	0D5H
+	JR	Z,CFN_STACK_OP
+	CP	0F5H
+	JR	Z,CFN_STACK_OP
+	CP	0D9H			; EXX
+	JP	Z,CFN_DONE_NOMEM
+	CP	0EBH			; EX DE,HL
+	JP	Z,CFN_DONE_NOMEM
+	; C6/CE/D6/DE/E6/EE/F6/FE: ALU A,n
+	AND	0C7H
+	CP	0C6H
+	SCF
+	RET	NZ
+	CALL	CFN_FETCH		; imm8
+	JP	CFN_DONE_NOMEM
+
+CFN_STACK_OP:
+	LD	A,3
+	LD	(NAT_MEM_KIND),A
+	JP	CFN_CHK_BOUNDS
+
+CFN_CB:
+	LD	A,(NAT_IDX)
+	OR	A
+	JR	NZ,CFN_IDX_CB
+	CALL	CFN_FETCH		; CB op2
+	LD	B,A
+	; On Z180 reject undocumented SLL (CB 30..37)
+	LD	A,(HOST_IS_Z180)
+	OR	A
+	JR	Z,CFN_CB_OK
+	LD	A,B
+	AND	0F8H
+	CP	30H
+	SCF
+	RET	Z
+CFN_CB_OK:
+	LD	A,B
+	AND	7
+	CP	6
+	JP	NZ,CFN_DONE_NOMEM
+	LD	DE,(V_HL)
+	LD	(NAT_EA),DE
+	LD	A,1
+	LD	(NAT_MEM_KIND),A
+	JP	CFN_CHK_BOUNDS
+
+CFN_IDX_CB:
+	; DD/FD CB d op2
+	CALL	CFN_SET_HL_IDX_EA	; fetches d and computes IX/IY+d
+	CALL	CFN_FETCH		; op2
+	LD	B,A
+	; Only allow standard (IX/IY+d) forms ((op2&7)==6) and non-SLL on Z180
+	AND	7
+	CP	6
+	SCF
+	RET	NZ
+	LD	A,(HOST_IS_Z180)
+	OR	A
+	JR	Z,CFN_ICB_OK
+	LD	A,B
+	AND	0F8H
+	CP	30H
+	SCF
+	RET	Z
+CFN_ICB_OK:
+	LD	A,1
+	LD	(NAT_MEM_KIND),A
+	JP	CFN_CHK_BOUNDS
+
+CFN_ED:
+	LD	A,(NAT_IDX)
+	OR	A
+	SCF
+	RET	NZ
+	CALL	CFN_FETCH		; ED op2
+	LD	(NAT_OP),A
+	LD	B,A
+	; 44=NEG
+	CP	44H
+	JP	Z,CFN_DONE_NOMEM
+	; 42/52/62/72 SBC HL,rr ; 4A/5A/6A/7A ADC HL,rr
+	AND	0C7H
+	CP	42H
+	JP	Z,CFN_DONE_NOMEM
+	; 43/53/63/73 LD (nn),rr ; 4B/5B/6B/7B LD rr,(nn)
+	CP	43H
+	JR	Z,CFN_ED_NN
+	; 4C/5C/6C/7C Z180 MLT BC/DE/HL/SP (only native on real Z180 host)
+	LD	A,B
+	AND	0CFH
+	CP	4CH
+	JR	NZ,CFN_ED_MORE
+	LD	A,(HOST_IS_Z180)
+	OR	A
+	SCF
+	RET	Z
+	LD	A,(CFG_CPU)
+	OR	A
+	SCF
+	RET	Z
+	JP	CFN_DONE_NOMEM
+CFN_ED_NN:
+	CALL	CFN_FETCH_NN_EA
+	LD	A,2
+	LD	(NAT_MEM_KIND),A
+	JP	CFN_CHK_BOUNDS
+CFN_ED_MORE:
+	LD	A,B
+	; 67=RRD, 6F=RLD
+	CP	67H
+	JR	Z,CFN_ED_HL1
+	CP	6FH
+	JR	Z,CFN_ED_HL1
+	; A0=LDI, A8=LDD
+	CP	0A0H
+	JR	Z,CFN_ED_LDI
+	CP	0A8H
+	JR	Z,CFN_ED_LDI
+	; A1=CPI, A9=CPD
+	CP	0A1H
+	JR	Z,CFN_ED_CPI
+	CP	0A9H
+	JR	Z,CFN_ED_CPI
+	; B0=LDIR, B8=LDDR, B1=CPIR, B9=CPDR
+	CP	0B0H
+	JR	Z,CFN_ED_REP
+	CP	0B8H
+	JR	Z,CFN_ED_REP
+	CP	0B1H
+	JR	Z,CFN_ED_REP
+	CP	0B9H
+	JR	Z,CFN_ED_REP
+	SCF
+	RET
+CFN_ED_HL1:
+	LD	DE,(V_HL)
+	LD	(NAT_EA),DE
+	LD	A,1
+	LD	(NAT_MEM_KIND),A
+	JP	CFN_CHK_BOUNDS
+CFN_ED_LDI:
+	LD	A,4
+	LD	(NAT_MEM_KIND),A
+	JP	CFN_CHK_BOUNDS
+CFN_ED_CPI:
+	LD	A,5
+	LD	(NAT_MEM_KIND),A
+	JP	CFN_CHK_BOUNDS
+CFN_ED_REP:
+	LD	A,6
+	LD	(NAT_MEM_KIND),A
+	JP	CFN_CHK_BOUNDS
+
+; Helpers for EA calculation
+CFN_FETCH_NN_EA:
+	CALL	CFN_FETCH
+	LD	E,A
+	CALL	CFN_FETCH
+	LD	D,A
+	LD	(NAT_EA),DE
+	RET
+
+CFN_SET_HL_IDX_EA:
+	LD	A,(NAT_IDX)
+	OR	A
+	JR	NZ,CSHI_IDX
+	LD	DE,(V_HL)
+	LD	(NAT_EA),DE
+	RET
+CSHI_IDX:
+	CALL	CFN_FETCH		; signed displacement d
+	LD	E,A
+	RLCA
+	SBC	A,A
+	LD	D,A			; DE = sign-extended d
+	LD	A,(NAT_IDX)
+	CP	1
+	JR	Z,CSHI_IX
+	PUSH	HL
+	LD	HL,(V_IY)
+	ADD	HL,DE
+	LD	(NAT_EA),HL
+	POP	HL
+	RET
+CSHI_IX:
+	PUSH	HL
+	LD	HL,(V_IX)
+	ADD	HL,DE
+	LD	(NAT_EA),HL
+	POP	HL
+	RET
+
+CFN_DONE_NOMEM:
+	XOR	A
+	LD	(VFY_MEM_LEN),A
+	OR	A			; CF = 0 (safe!)
+	RET
+
+; Bounds & watchpoint safety gate for all memory-touching instructions
+CFN_CHK_BOUNDS:
+	LD	A,(WP_COUNT)
+	OR	A
+	SCF
+	RET	NZ			; Watchpoints active -> software path
+	LD	A,(NAT_MEM_KIND)
+	CP	1
+	JP	Z,CCB_M1
+	CP	2
+	JP	Z,CCB_M2
+	CP	3
+	JP	Z,CCB_M3
+	CP	4
+	JP	Z,CCB_M4
+	CP	5
+	JP	Z,CCB_M5
+	; Kind 6: LDIR/LDDR/CPIR/CPDR
+	LD	BC,(V_BC)
+	LD	A,B
+	OR	C
+	SCF
+	RET	Z			; BC == 0 (65536 wrap) -> software
+	LD	A,(NAT_OP)
+	CP	0B0H			; LDIR
+	JR	Z,CCB_LDIR
+	CP	0B8H			; LDDR
+	JR	Z,CCB_LDDR
+	CP	0B1H			; CPIR
+	JR	Z,CCB_CPIR
+	; B9 = CPDR
+	LD	HL,(V_HL)
+	CALL	CHK_BWD_RANGE
+	RET	C
+	JR	CFN_DONE_NOMEM
+CCB_CPIR:
+	LD	HL,(V_HL)
+	CALL	CHK_FWD_RANGE
+	RET	C
+	JR	CFN_DONE_NOMEM
+CCB_LDIR:
+	LD	HL,(V_HL)
+	CALL	CHK_FWD_RANGE
+	RET	C
+	LD	HL,(V_DE)
+	CALL	CHK_FWD_RANGE
+	RET	C
+	; In VERIFY mode cap LDIR snapshot at 16 bytes
+	LD	A,(CFG_EXEC_MODE)
+	CP	EXEC_VERIFY
+	JR	NZ,CCB_OK_0
+	LD	A,B
+	OR	A
+	SCF
+	RET	NZ
+	LD	A,C
+	CP	17
+	CCF
+	RET	C
+	LD	(VFY_MEM_LEN),A
+	LD	HL,(V_DE)
+	LD	(VFY_MEM_ADDR),HL
+	OR	A
+	RET
+CCB_LDDR:
+	LD	HL,(V_HL)
+	CALL	CHK_BWD_RANGE
+	RET	C
+	LD	HL,(V_DE)
+	CALL	CHK_BWD_RANGE
+	RET	C
+	; HL now holds V_DE - (BC - 1)
+	LD	A,(CFG_EXEC_MODE)
+	CP	EXEC_VERIFY
+	JR	NZ,CCB_OK_0
+	LD	A,B
+	OR	A
+	SCF
+	RET	NZ
+	LD	A,C
+	CP	17
+	CCF
+	RET	C
+	LD	(VFY_MEM_LEN),A
+	LD	(VFY_MEM_ADDR),HL
+	OR	A
+	RET
+CCB_OK_0:
+	OR	A
+	RET
+
+CCB_M1:
+	LD	HL,(NAT_EA)
+	BIT	7,H
+	SCF
+	RET	NZ			; >= 0x8000
+	LD	(VFY_MEM_ADDR),HL
+	LD	A,1
+	LD	(VFY_MEM_LEN),A
+	OR	A
+	RET
+CCB_M2:
+	LD	HL,(NAT_EA)
+	LD	DE,7FFFH
+	OR	A
+	SBC	HL,DE
+	CCF
+	RET	C			; >= 0x7FFF -> software
+	LD	HL,(NAT_EA)
+	LD	(VFY_MEM_ADDR),HL
+	LD	A,2
+	LD	(VFY_MEM_LEN),A
+	OR	A
+	RET
+CCB_M3:
+	; Stack op: require 0x0004 <= V_SP <= 0x7FFC
+	LD	HL,(V_SP)
+	LD	DE,4
+	OR	A
+	SBC	HL,DE
+	RET	C			; V_SP < 4
+	LD	HL,(V_SP)
+	LD	DE,7FFDH
+	OR	A
+	SBC	HL,DE
+	CCF
+	RET	C			; V_SP > 0x7FFC
+	LD	HL,(V_SP)
+	DEC	HL
+	DEC	HL
+	LD	(VFY_MEM_ADDR),HL
+	LD	A,4
+	LD	(VFY_MEM_LEN),A
+	OR	A
+	RET
+CCB_M4:
+	; LDI / LDD: both HL and DE < 0x8000
+	LD	HL,(V_HL)
+	BIT	7,H
+	SCF
+	RET	NZ
+	LD	HL,(V_DE)
+	BIT	7,H
+	SCF
+	RET	NZ
+	LD	(VFY_MEM_ADDR),HL
+	LD	A,1
+	LD	(VFY_MEM_LEN),A
+	OR	A
+	RET
+CCB_M5:
+	; CPI / CPD: HL < 0x8000 (read-only)
+	LD	HL,(V_HL)
+	BIT	7,H
+	SCF
+	RET	NZ
+	JP	CFN_DONE_NOMEM
+
+CHK_FWD_RANGE:
+	; Input: HL=start, BC=count>0. Output: CF=0 iff start<8000H & end<=8000H
+	BIT	7,H
+	SCF
+	RET	NZ
+	ADD	HL,BC
+	RET	C
+	LD	A,H
+	CP	80H
+	JR	C,CFR_OK
+	JR	NZ,CFR_BAD
+	LD	A,L
+	OR	A
+	JR	Z,CFR_OK
+CFR_BAD:
+	SCF
+	RET
+CFR_OK:
+	OR	A
+	RET
+
+CHK_BWD_RANGE:
+	; Input: HL=start, BC=count>0. Output: CF=0 iff start<8000H & no wrap
+	; Preserves BC; returns HL = start - (count - 1) on CF=0.
+	BIT	7,H
+	SCF
+	RET	NZ
+	PUSH	BC
+	DEC	BC
+	OR	A
+	SBC	HL,BC
+	POP	BC
+	RET
+
+;------------------------------------------------------------------------------
+; VERIFY_LOCKSTEP_STEP: Differential hardware oracle vs VCPU_STEP_SW
+;------------------------------------------------------------------------------
+VERIFY_LOCKSTEP_STEP:
+	; 1. Snapshot initial 24-byte register state (V_AF..V_HL2)
+	LD	HL,V_AF
+	LD	DE,VFY_INIT_REGS
+	LD	BC,24
+	LDIR
+	; 2. Snapshot VFY_MEM_LEN bytes from TGT_BANK_LO at VFY_MEM_ADDR
+	LD	A,(VFY_MEM_LEN)
+	OR	A
+	JR	Z,VLS_RUN_NAT
+	LD	B,A
+	LD	HL,(VFY_MEM_ADDR)
+	LD	DE,VFY_INIT_MEM
+	CALL	VFY_SNAP_LO
+VLS_RUN_NAT:
+	; 3. Execute Native Hardware Oracle
+	CALL	NAT_EXEC_ONE
+	; 4. Save post-native regs & memory
+	LD	HL,V_AF
+	LD	DE,VFY_NAT_REGS
+	LD	BC,24
+	LDIR
+	LD	A,(VFY_MEM_LEN)
+	OR	A
+	JR	Z,VLS_RESTORE
+	LD	B,A
+	LD	HL,(VFY_MEM_ADDR)
+	LD	DE,VFY_NAT_MEM
+	CALL	VFY_SNAP_LO
+VLS_RESTORE:
+	; 5. Restore initial snapshot before running software simulation
+	LD	HL,VFY_INIT_REGS
+	LD	DE,V_AF
+	LD	BC,24
+	LDIR
+	LD	A,(VFY_MEM_LEN)
+	OR	A
+	JR	Z,VLS_RUN_SIM
+	LD	B,A
+	LD	HL,(VFY_MEM_ADDR)
+	LD	DE,VFY_INIT_MEM
+	CALL	VFY_REST_LO
+VLS_RUN_SIM:
+	; 6. Execute Software Simulator (VCPU_STEP_SW)
+	CALL	VCPU_STEP_SW
+	; 7. Compare all 12 register words (AF and AF' low byte masked 0D7H)
+	LD	HL,VFY_NAT_REGS
+	LD	DE,V_AF
+	LD	B,0			; B = register index 0..11
+VLS_CMP_LP:
+	LD	A,(DE)			; sim low byte
+	LD	C,A
+	LD	A,(HL)			; nat low byte
+	XOR	C
+	; Mask F on index 0 (AF) and index 8 (AF') with 0D7H (documented flags)
+	LD	C,A
+	LD	A,B
+	OR	A
+	JR	Z,VLS_MASK_F
+	CP	8
+	JR	NZ,VLS_CHK_LO
+VLS_MASK_F:
+	LD	A,C
+	AND	0D7H
+	LD	C,A
+VLS_CHK_LO:
+	LD	A,C
+	OR	A
+	JR	NZ,VLS_REG_DIFF
+	INC	HL
+	INC	DE
+	LD	A,(DE)			; sim high byte
+	CP	(HL)			; nat high byte
+	JR	NZ,VLS_REG_DIFF_HI
+	INC	HL
+	INC	DE
+	INC	B
+	LD	A,B
+	CP	12
+	JR	C,VLS_CMP_LP
+	; 8. Compare VFY_MEM_LEN bytes in TGT_BANK_LO vs VFY_NAT_MEM
+	LD	A,(VFY_MEM_LEN)
+	OR	A
+	RET	Z
+	LD	B,A
+	LD	HL,(VFY_MEM_ADDR)
+	LD	DE,VFY_NAT_MEM
+VLS_MEM_LP:
+	LD	A,(TGT_BANK_LO)
+	CALL	HOST_FAR_PEEK		; A = sim byte
+	LD	C,A
+	LD	A,(DE)			; A = nat byte
+	CP	C
+	JR	NZ,VLS_MEM_DIFF
+	INC	HL
+	INC	DE
+	DJNZ	VLS_MEM_LP
+	RET
+
+VLS_REG_DIFF_HI:
+	DEC	HL
+	DEC	DE
+VLS_REG_DIFF:
+	; HL -> nat word, DE -> sim word, B = reg index 0..11
+	PUSH	BC
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	(VFY_DIFF_NAT),BC
+	EX	DE,HL
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	(VFY_DIFF_SIM),BC
+	POP	AF			; A = reg index
+	JR	VLS_REPORT_DIFF
+
+VLS_MEM_DIFF:
+	; A = nat byte, C = sim byte
+	LD	L,A
+	LD	H,0
+	LD	(VFY_DIFF_NAT),HL
+	LD	L,C
+	LD	(VFY_DIFF_SIM),HL
+	LD	A,12			; tag index 12 = "MM"
+
+VLS_REPORT_DIFF:
+	; Format "VFY DIFF @XXXX TT N:YYYY S:ZZZZ" into STAT_DYN_BUF
+	PUSH	AF
+	LD	DE,STAT_DYN_BUF
+	LD	HL,STR_VFY_PRE
+	CALL	FMT_STR
+	LD	HL,(CUR_INS_PC)
+	CALL	FMT_HEX16
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	POP	AF
+	ADD	A,A
+	LD	C,A
+	LD	B,0
+	LD	HL,TBL_VFY_TAGS
+	ADD	HL,BC
+	LD	A,(HL)
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	LD	A,(HL)
+	LD	(DE),A
+	INC	DE
+	LD	HL,STR_VFY_N
+	CALL	FMT_STR
+	LD	HL,(VFY_DIFF_NAT)
+	CALL	FMT_HEX16
+	LD	HL,STR_VFY_S
+	CALL	FMT_STR
+	LD	HL,(VFY_DIFF_SIM)
+	CALL	FMT_HEX16
+	XOR	A
+	LD	(DE),A
+	LD	HL,STAT_DYN_BUF
+	LD	(STAT_MSG_PTR),HL
+	LD	HL,(CUR_INS_PC)
+	LD	(V_PC),HL
+	LD	A,VM_FAULT
+	LD	(VM_STATE),A
+	RET
+
+VFY_SNAP_LO:
+	; Copy B bytes from TGT_BANK_LO:HL -> DE
+	LD	A,(TGT_BANK_LO)
+	CALL	HOST_FAR_PEEK
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	VFY_SNAP_LO
+	RET
+
+VFY_REST_LO:
+	; Copy B bytes from DE -> TGT_BANK_LO:HL
+	PUSH	DE
+	LD	A,(DE)
+	LD	E,A
+	LD	A,(TGT_BANK_LO)
+	CALL	HOST_FAR_POKE
+	POP	DE
+	INC	HL
+	INC	DE
+	DJNZ	VFY_REST_LO
+	RET
+
+;==============================================================================
 ; Z80 / Z180 Virtual CPU Core (Host-ALU Exact Flag Bridge)
 ;==============================================================================
 VCPU_STEP:
@@ -2139,6 +3278,18 @@ VS_INC_R:
 	OR	C
 	LD	(V_R),A
 
+	; Hybrid Picturesque Native / Lockstep Verify dispatch
+	LD	A,(CFG_EXEC_MODE)
+	OR	A
+	JR	Z,VCPU_STEP_SW
+	CALL	CLASSIFY_FOR_NATIVE
+	JR	C,VCPU_STEP_SW
+	LD	A,(CFG_EXEC_MODE)
+	CP	EXEC_VERIFY
+	JP	Z,VERIFY_LOCKSTEP_STEP
+	JP	NAT_EXEC_ONE
+
+VCPU_STEP_SW:
 	; Prefix decoding loop (DD=IX, FD=IY, CB, ED)
 	XOR	A
 	LD	(IDX_MODE),A
@@ -2461,9 +3612,11 @@ EX0_Z4:
 	JP	REG8_SET
 EX0_INC_M:
 	CALL	GET_EA_HL_IDX
+	PUSH	HL
 	CALL	VM_READ8
 	CALL	INC8_ALU
 	LD	E,A
+	POP	HL
 	JP	VM_WRITE8
 
 EX0_Z5:
@@ -2483,9 +3636,11 @@ EX0_Z5:
 	JP	REG8_SET
 EX0_DEC_M:
 	CALL	GET_EA_HL_IDX
+	PUSH	HL
 	CALL	VM_READ8
 	CALL	DEC8_ALU
 	LD	E,A
+	POP	HL
 	JP	VM_WRITE8
 
 EX0_Z6:
@@ -2504,8 +3659,10 @@ EX0_Z6:
 	JP	REG8_SET
 EX0_LDMN:
 	CALL	GET_EA_HL_IDX
+	PUSH	HL
 	CALL	VM_FETCH8
 	LD	E,A
+	POP	HL
 	JP	VM_WRITE8
 
 EX0_Z7:
@@ -2837,6 +3994,7 @@ ECB_MEM:
 	CALL	CB_EXEC_BYTE
 	RET	NC
 	LD	E,A
+	LD	HL,(V_HL)
 	JP	VM_WRITE8
 
 CB_EXEC_BYTE:
@@ -8969,7 +10127,7 @@ DO_Z80DBG_CONFIG:
 	CALL	HOST_HIDE_CURSOR
 
 	LD	A,(HOST_ROWS)
-	SUB	12
+	SUB	13
 	SRL	A
 	LD	(MOD_TOP),A
 	LD	A,(HOST_COLS)
@@ -9084,6 +10242,27 @@ CFG_A0:
 	XOR	A
 	CALL	UI_ROW_TEXT
 
+	; [6] Exec Engine (SIM / NATIVE / VERIFY)
+	INC	H
+	PUSH	HL
+	LD	DE,UI_LINE_BUF
+	LD	HL,STR_CFG_6
+	CALL	FMT_STR
+	LD	A,(CFG_EXEC_MODE)
+	LD	HL,STR_CFG_ESIM
+	OR	A
+	JR	Z,CFG_E0
+	LD	HL,STR_CFG_ENAT
+	CP	EXEC_NATIVE
+	JR	Z,CFG_E0
+	LD	HL,STR_CFG_EVFY
+CFG_E0:
+	CALL	FMT_STR
+	POP	HL
+	LD	DE,UI_LINE_BUF
+	XOR	A
+	CALL	UI_ROW_TEXT
+
 	INC	H
 	LD	DE,STR_CFG_HINT
 	XOR	A
@@ -9111,6 +10290,8 @@ CFG_KEY:
 	JR	Z,CFG_T4
 	CP	'5'
 	JR	Z,CFG_T5
+	CP	'6'
+	JR	Z,CFG_T6
 	CP	27
 	JR	Z,CFG_DONE
 	CP	13
@@ -9148,6 +10329,15 @@ CFG_T5:
 	LD	A,(CFG_AUTO_CON)
 	XOR	1
 	LD	(CFG_AUTO_CON),A
+	JP	CFG_DRAW
+CFG_T6:
+	LD	A,(CFG_EXEC_MODE)
+	INC	A
+	CP	3
+	JR	C,CFG_T6_OK
+	XOR	A
+CFG_T6_OK:
+	LD	(CFG_EXEC_MODE),A
 	JP	CFG_DRAW
 CFG_DONE:
 	CALL	HOST_SHOW_CURSOR
@@ -9431,16 +10621,29 @@ STR_CFG_TOP:	DB	"Top (0FE00H)",0
 STR_CFG_5:	DB	"  [5] Run->Console: ",0
 STR_CFG_AUTO:	DB	"AUTO (Full Screen)",0
 STR_CFG_STAY:	DB	"STAY (Debug View)",0
-STR_CFG_HINT:	DB	"  Press [1]-[5] to toggle options.",0
-STR_CFG_FTR:	DB	"[1-5] Toggle   [Enter] / [ESC] Close",0
+STR_CFG_6:	DB	"  [6] Exec Engine : ",0
+STR_CFG_ESIM:	DB	"SIM (Safe)",0
+STR_CFG_ENAT:	DB	"NATIVE (Hybrid)",0
+STR_CFG_EVFY:	DB	"VERIFY (Lockstep)",0
+STR_CFG_HINT:	DB	"  Press [1]-[6] to toggle options.",0
+STR_CFG_FTR:	DB	"[1-6] Toggle   [Enter] / [ESC] Close",0
+STR_ST_EX_SIM:	DB	"Exec: SIM (Safe)",0
+STR_ST_EX_NAT:	DB	"Exec: NATIVE (Hybrid)",0
+STR_ST_EX_VFY:	DB	"Exec: VERIFY (Lockstep)",0
+STR_VFY_PRE:	DB	"VFY @",0
+STR_VFY_N:	DB	" N:",0
+STR_VFY_S:	DB	" S:",0
+TBL_VFY_TAGS:	DB	"AFBCDEHLIXIYSPPCA'B'D'H'MM"
 
 ; Configuration defaults (1=Z180 MLT enabled by default for SC131/RC2014 compat,
-; 0=SAFE disk writes, 0=STUB I/O, 0=CCP 0D000H stack, 1=AUTO full-screen con)
+; 0=SAFE disk writes, 0=STUB I/O, 0=CCP 0D000H stack, 1=AUTO full-screen con,
+; 1=NATIVE hybrid execution engine)
 CFG_CPU:	DB	1
 CFG_DISK:	DB	0
 CFG_IO:		DB	0
 CFG_STACK:	DB	0
 CFG_AUTO_CON:	DB	1
+CFG_EXEC_MODE:	DB	EXEC_NATIVE
 
 ; Host & Runtime Variables
 HOST_API_PTR:	DW	0
@@ -9575,6 +10778,19 @@ CON_CUR_ROWS:	DB	24
 IN_CONSOLE_VIEW: DB	0
 CON_ABORT_FLAG:	DB	0
 MEM_VIEW_P16:	DW	0110H
+HOST_CAN_NATIVE: DB	0
+HOST_IS_Z180:	DB	0
+NAT_STUB_READY:	DB	0
+NAT_INS_LEN:	DB	0
+NAT_INS_BUF:	DS	4
+NAT_IDX:	DB	0
+NAT_OP:		DB	0
+NAT_MEM_KIND:	DB	0
+NAT_EA:		DW	0
+VFY_MEM_ADDR:	DW	0
+VFY_MEM_LEN:	DB	0
+VFY_DIFF_NAT:	DW	0
+VFY_DIFF_SIM:	DW	0
 
 ; Uninitialized Far RAM BSS (accounted via mkprl.py --bss 10752)
 ZD_BSS_BASE:
@@ -9597,4 +10813,8 @@ CMD_ARGS_BUF	EQU	STAT_DYN_BUF + 48		;    64 B
 SAV_TGT_FCB	EQU	CMD_ARGS_BUF + 64		;    36 B
 SAV_TGT_NAME	EQU	SAV_TGT_FCB + 36		;    20 B
 SAV_CMD_ARGS	EQU	SAV_TGT_NAME + 20		;    64 B
-ZD_BSS_END	EQU	SAV_CMD_ARGS + 64
+VFY_INIT_REGS	EQU	SAV_CMD_ARGS + 64		;    24 B
+VFY_NAT_REGS	EQU	VFY_INIT_REGS + 24		;    24 B
+VFY_INIT_MEM	EQU	VFY_NAT_REGS + 24		;    16 B
+VFY_NAT_MEM	EQU	VFY_INIT_MEM + 16		;    16 B
+ZD_BSS_END	EQU	VFY_NAT_MEM + 16
