@@ -7,6 +7,7 @@ policy allowlist and --root resolution, non-overrideable BiDi enforcement,
 and tools/py_sandbox_run.py runtime sys.addaudithook() containment.
 """
 
+import hashlib
 import json
 import os
 import subprocess
@@ -285,9 +286,75 @@ def step3_policy_and_bidi_immutability(tmpdir):
         )
         return False
 
+    # Verify SHA-256-pinned 'warn' severity and tamper re-blocking
+    warn_file = os.path.join(proj_root, "tests", "loopback_fixture.py")
+    warn_src = "import http.server\n"
+    write_text(warn_file, warn_src)
+    warn_sha = hashlib.sha256(warn_src.encode("utf-8")).hexdigest()
+    pin_pol = os.path.join(tmpdir, "pinned_policy.json")
+    write_text(
+        pin_pol,
+        json.dumps(
+            {
+                "allowlist": {
+                    "tests/loopback_fixture.py": {
+                        "rules": ["PYSEC-004"],
+                        "severity": "warn",
+                        "sha256": warn_sha,
+                    }
+                }
+            }
+        ),
+    )
+
+    res_warn = run_cmd([
+        sys.executable,
+        SCANNER,
+        "--root",
+        proj_root,
+        "--policy",
+        pin_pol,
+        warn_file,
+    ])
+    out_warn = res_warn.stdout + res_warn.stderr
+    if (
+        res_warn.returncode != 0
+        or "[WARN]" not in out_warn
+        or "1 warned" not in out_warn
+    ):
+        print(
+            f"[-] Step 3: SHA-256-pinned warn entry failed. "
+            f"Buffer: {repr(out_warn[-300:])}",
+            flush=True,
+        )
+        return False
+
+    # Modify 1 byte: pin must break and revert immediately to hard BLOCK
+    write_text(warn_file, warn_src + "# tampered\n")
+    res_tamper = run_cmd([
+        sys.executable,
+        SCANNER,
+        "--root",
+        proj_root,
+        "--policy",
+        pin_pol,
+        warn_file,
+    ])
+    out_tamper = res_tamper.stdout + res_tamper.stderr
+    if (
+        res_tamper.returncode == 0
+        or "SHA-256 pin mismatch" not in out_tamper
+    ):
+        print(
+            f"[-] Step 3: Tampered SHA-256-pinned file was not re-blocked! "
+            f"Buffer: {repr(out_tamper[-300:])}",
+            flush=True,
+        )
+        return False
+
     print(
-        "[+] Step 3: Allowlist --root resolution, safe urllib.parse, and "
-        "non-allowlistable PYSEC-001 verified.",
+        "[+] Step 3: Allowlist --root resolution, safe urllib.parse, "
+        "SHA-256 warn pinning/tamper-block, and immutable PYSEC-001 verified.",
         flush=True,
     )
     return True
