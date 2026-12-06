@@ -200,6 +200,7 @@ class PluginSlot:
         self.active = False
         self.is_builtin = False
         self.name = "--------"
+        self.version = "--"
         self.description = ""
         self.capabilities = 0
         self.cdll = None
@@ -725,6 +726,16 @@ class PluginManager:
             slot.is_builtin = False
             raw_name = desc.name.decode("latin1", errors="replace")
             slot.name = raw_name.split("\x00")[0].strip()
+            slot.version = "--"
+            get_ver = getattr(cdll, "se_plugin_get_version", None)
+            if get_ver:
+                get_ver.restype = ctypes.c_char_p
+                get_ver.argtypes = []
+                raw_v = get_ver()
+                if raw_v:
+                    v_str = raw_v.decode("ascii", errors="replace").strip()
+                    if v_str:
+                        slot.version = v_str
             raw_desc = desc.description.decode("latin1", errors="replace")
             slot.description = raw_desc.split("\x00")[0].strip()
             slot.capabilities = desc.capabilities
@@ -744,6 +755,7 @@ class PluginManager:
             slot.active = False
             slot.is_builtin = False
             slot.name = "--------"
+            slot.version = "--"
             slot.description = ""
             slot.capabilities = 0
             slot.file_size = 0
@@ -944,7 +956,8 @@ class PluginManager:
                 marker = ">" if i == selected else " "
                 if slot.active:
                     name_str = slot.name
-                    type_str = "BUILTIN" if slot.is_builtin else "SO"
+                    ver_str = slot.version if slot.version else "--"
+                    type_str = "BLTN" if slot.is_builtin else "SO"
                     mode_str = "BUILTIN" if slot.is_builtin else "SHARED LIB"
                     size_str = (
                         f"{slot.file_size}B" if slot.file_size > 0 else "--"
@@ -963,15 +976,15 @@ class PluginManager:
                     else:
                         cap_str = "Standard"
                     slot_lines.append(
-                        f"  {marker}[{i:02d}] {name_str:<16.16} "
-                        f"{type_str:<6.6} {size_str:<7.7} "
-                        f"{mode_str:<10.10} {cap_str:<15.15} [Ready] "
+                        f"  {marker}[{i:02d}] {name_str:<12.12} "
+                        f"{ver_str:<6.6} {type_str:<4.4} {size_str:<7.7} "
+                        f"{mode_str:<10.10} {cap_str:<13.13} [Ready] "
                     )
                 else:
                     slot_lines.append(
-                        f"  {marker}[{i:02d}] {'(empty slot)':<16.16} "
-                        f"{'--':<6.6} {'--':<7.7} {'--':<10.10} "
-                        f"{'--':<15.15} [Free]  "
+                        f"  {marker}[{i:02d}] {'(empty slot)':<12.12} "
+                        f"{'--':<6.6} {'--':<4.4} {'--':<7.7} {'--':<10.10} "
+                        f"{'--':<13.13} [Free]  "
                     )
 
             lines = [
@@ -981,10 +994,10 @@ class PluginManager:
                 f"   Search: [{self.search_path:<32.32}]               "
                 f"Loaded: [{active_count}/16]",
                 "",
-                "  Slot  Plugin Name      Type   Size    Exec Mode  "
-                "Capabilities    Status  ",
-                "  -----+----------------+------+-------+----------+"
-                "---------------+--------",
+                "  Slot  Plugin Name  Ver    Type Size    Exec Mode  "
+                "Capabilities  Status  ",
+                "  -----+------------+------+----+-------+----------+"
+                "-------------+--------",
             ] + slot_lines + [
                 "",
                 " [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   "

@@ -13,6 +13,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "markdown.h"
+#include "../plugin_versions.h"
 
 static int plugin_execute(const se_host_api_t *host, void *arg);
 static int plugin_about(const se_host_api_t *host, void *arg);
@@ -34,12 +35,18 @@ const se_plugin_desc_t *se_plugin_get_descriptor(void)
     return &s_md_descriptor;
 }
 
+const char *se_plugin_get_version(void)
+{
+    return SE_LNX_PLUG_VER_MARKDOWN_STR;
+}
+
 static int plugin_about(const se_host_api_t *host, void *arg)
 {
     (void)arg;
     if (!host) return SE_PLUGIN_ERR;
     host->modal_alert("About Markdown Viewer",
-        "Plugin Name : MARKDOWN.SO  v1.0.0 (Linux x86_64)",
+        "Plugin Name : MARKDOWN.SO  v" SE_LNX_PLUG_VER_MARKDOWN_STR
+        " (Linux x86_64)",
         "Mode        : Read-Only Document Reader");
     return SE_PLUGIN_OK;
 }

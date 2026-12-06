@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "wordcnt.h"
+#include "../plugin_versions.h"
 
 #define WORDCNT_LINE_MAX 256
 
@@ -35,6 +36,11 @@ const se_plugin_desc_t *se_plugin_get_descriptor(void)
     return &s_wordcnt_descriptor;
 }
 
+const char *se_plugin_get_version(void)
+{
+    return SE_LNX_PLUG_VER_WORDCNT_STR;
+}
+
 static int plugin_about(const se_host_api_t *host, void *arg)
 {
     (void)arg;
@@ -42,7 +48,7 @@ static int plugin_about(const se_host_api_t *host, void *arg)
     if (host->modal_alert) {
         host->modal_alert("About WORDCNT",
             "Word, line and character counter",
-            "Version 1.0 (Shared Lib Plugin)");
+            "Version " SE_LNX_PLUG_VER_WORDCNT_STR " (Shared Lib Plugin)");
     }
     return SE_PLUGIN_OK;
 }

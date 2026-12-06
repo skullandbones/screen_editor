@@ -11,6 +11,7 @@
 
 #include <string.h>
 #include "rot13.h"
+#include "../plugin_versions.h"
 
 #define ROT13_LINE_MAX 256
 
@@ -34,13 +35,19 @@ const se_plugin_desc_t *se_plugin_get_descriptor(void)
     return &s_rot13_descriptor;
 }
 
+const char *se_plugin_get_version(void)
+{
+    return SE_LNX_PLUG_VER_ROT13_STR;
+}
+
 static int plugin_about(const se_host_api_t *host, void *arg)
 {
     (void)arg;
     if (!host) return SE_PLUGIN_ERR;
     if (host->modal_alert) {
         host->modal_alert("ROT13 Text Cipher Plugin",
-            "Transforms text by rotating characters 13 positions.",
+            "Plugin Name : ROT13.SO  v" SE_LNX_PLUG_VER_ROT13_STR
+            " (Linux x86_64)",
             "Reversible Caesar cipher transform.");
     }
     return SE_PLUGIN_OK;

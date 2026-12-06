@@ -1,0 +1,42 @@
+# SE Plugin Version Registry
+# Independent of SE.COM editor version and Plugin ABI version (0x0117).
+# Format: <PLUGIN_ID> = <MAJOR>.<MINOR>.<PATCH>  <YYYY-MM-DD>
+#
+# Rules:
+#   - Separate explicit sections for CP/M (.PRL/.OVL) and Linux (.so).
+#   - PLUGIN_ID must be uppercase CP/M 8.3 stem (1..8 chars).
+#   - MAJOR, MINOR, PATCH must be integers in 0..255.
+#   - Date must use ISO-8601 format (YYYY-MM-DD).
+
+[cpm]
+ASMCONV  = 1.0.0  2026-11-26
+BEAUTIFY = 0.1.0  2026-09-23
+BIGPLUG  = 0.1.0  2026-09-24
+CPNET    = 1.0.0  2026-12-03
+DIFF     = 1.4.0  2026-12-05
+FATFS    = 0.1.0  2026-11-19
+FILEMGR  = 1.4.0  2026-12-05
+GIT      = 1.1.0  2026-12-06
+HALFPLUG = 0.1.0  2026-09-24
+HELP     = 1.0.0  2026-10-27
+HELPNEXT = 1.0.0  2026-10-18
+HIBERN   = 1.0.0  2026-10-13
+MARKDOWN = 1.0.0  2026-11-09
+MIDPLUG  = 0.1.0  2026-09-25
+NEXTFS   = 1.0.0  2026-12-03
+PLUGIN   = 1.0.0  2026-12-05
+ROT13    = 0.1.0  2026-09-23
+SECZ80   = 1.0.0  2026-12-06
+TERM     = 1.0.0  2026-12-04
+WORDCNT  = 0.1.0  2026-09-23
+Z80ASM   = 1.0.0  2026-12-03
+Z80DBG   = 1.1.0  2026-12-06
+
+[linux]
+ASMCONV  = 1.0.0  2026-11-26
+BEAUTIFY = 1.0.0  2026-11-13
+FILEMGR  = 1.4.0  2026-12-05
+MARKDOWN = 1.0.0  2026-11-12
+ROT13    = 0.1.0  2026-11-16
+WORDCNT  = 0.1.0  2026-11-16
+Z80ASM   = 1.0.0  2026-12-02

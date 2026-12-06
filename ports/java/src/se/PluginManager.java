@@ -32,6 +32,7 @@ public final class PluginManager {
         public boolean active = false;
         public boolean isBuiltin = false;
         public String name = "--------";
+        public String version = "--";
         public String description = "";
         public int capabilities = 0;
         public String soPath = "";
@@ -66,6 +67,7 @@ public final class PluginManager {
     private static native void nativeUnloadSlot(int slot);
     private static native int nativeExecSlot(int slot, int action);
     private static native String nativeGetSlotName(int slot);
+    private static native String nativeGetSlotVersion(int slot);
     private static native String nativeGetSlotDesc(int slot);
     private static native int nativeGetSlotCaps(int slot);
     private static native String nativeGetActiveLineBuf();
@@ -102,6 +104,8 @@ public final class PluginManager {
         slots[slot].isBuiltin = false;
         slots[slot].soPath = path;
         slots[slot].name = nativeGetSlotName(slot);
+        String ver = nativeGetSlotVersion(slot);
+        slots[slot].version = (ver != null && !ver.isEmpty()) ? ver : "--";
         slots[slot].description = nativeGetSlotDesc(slot);
         slots[slot].capabilities = nativeGetSlotCaps(slot);
         try {
@@ -682,17 +686,20 @@ public final class PluginManager {
                 "   Search: [%-32.32s]               Loaded: [%d/16]",
                 spDisp, activeCount));
             lines.add("");
-            lines.add("  Slot  Plugin Name      Type   Size    Exec Mode  " +
-                      "Capabilities    Status  ");
-            lines.add("  -----+----------------+------+-------+----------+" +
-                      "---------------+--------");
+            lines.add("  Slot  Plugin Name  Ver    Type Size    Exec Mode  " +
+                      "Capabilities  Status  ");
+            lines.add("  -----+------------+------+----+-------+----------+" +
+                      "-------------+--------");
 
             for (int row = 0; row < visRows; ++row) {
                 int i = scrollTop + row;
                 char marker = (i == sel) ? '>' : ' ';
                 if (slots[i].active) {
                     String nameStr = slots[i].name;
-                    String typeStr = slots[i].isBuiltin ? "BUILTIN" : "SO";
+                    String verStr = (slots[i].version != null &&
+                                     !slots[i].version.isEmpty()) ?
+                        slots[i].version : "--";
+                    String typeStr = slots[i].isBuiltin ? "BLTN" : "SO";
                     String modeStr = slots[i].isBuiltin ?
                         "BUILTIN" : "SHARED LIB";
                     String sizeStr = (slots[i].fileSize > 0) ?
@@ -712,14 +719,16 @@ public final class PluginManager {
                     }
 
                     lines.add(String.format(
-                        "  %c[%02d] %-16.16s %-6.6s %-7.7s %-10.10s " +
-                        "%-15.15s [Ready] ",
-                        marker, i, nameStr, typeStr, sizeStr, modeStr, capStr));
+                        "  %c[%02d] %-12.12s %-6.6s %-4.4s %-7.7s %-10.10s " +
+                        "%-13.13s [Ready] ",
+                        marker, i, nameStr, verStr, typeStr, sizeStr,
+                        modeStr, capStr));
                 } else {
                     lines.add(String.format(
-                        "  %c[%02d] %-16.16s %-6.6s %-7.7s %-10.10s " +
-                        "%-15.15s [Free]  ",
-                        marker, i, "(empty slot)", "--", "--", "--", "--"));
+                        "  %c[%02d] %-12.12s %-6.6s %-4.4s %-7.7s %-10.10s " +
+                        "%-13.13s [Free]  ",
+                        marker, i, "(empty slot)", "--", "--", "--", "--",
+                        "--"));
                 }
             }
 

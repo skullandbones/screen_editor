@@ -42,6 +42,7 @@ typedef struct {
     void                    *dl_handle;
     const se_plugin_desc_t  *desc;
     char                     so_path[256];
+    char                     version[16];
     uint8_t                  is_builtin;
     size_t                   file_size;
 } linux_plugin_slot_t;
@@ -340,6 +341,25 @@ int plugin_load_so_into_slot(uint8_t slot, const char *so_path)
             sizeof(s_linux_slots[slot].so_path) - 1);
     s_linux_slots[slot].so_path[sizeof(s_linux_slots[slot].so_path) - 1] = '\0';
     s_linux_slots[slot].is_builtin = 0;
+
+    {
+        se_plugin_get_ver_fn get_ver;
+        const char *ver_str = NULL;
+        dlerror();
+        get_ver = (se_plugin_get_ver_fn)dlsym(handle, SE_PLUGIN_VER_SYM);
+        if (dlerror() == NULL && get_ver) {
+            ver_str = get_ver();
+        }
+        if (ver_str && ver_str[0]) {
+            strncpy(s_linux_slots[slot].version, ver_str,
+                    sizeof(s_linux_slots[slot].version) - 1);
+            s_linux_slots[slot].version[
+                sizeof(s_linux_slots[slot].version) - 1
+            ] = '\0';
+        } else {
+            strcpy(s_linux_slots[slot].version, "--");
+        }
+    }
 
     struct stat st;
     if (stat(so_path, &st) == 0) {
@@ -738,11 +758,11 @@ void plugin_manager_ui(void)
                  s_plugin_search_path, (unsigned)active_count);
         line_bufs[3][0] = '\0';
         snprintf(line_bufs[4], sizeof(line_bufs[4]),
-            "  Slot  Plugin Name      Type   Size    Exec Mode  "
-            "Capabilities    Status  ");
+            "  Slot  Plugin Name  Ver    Type Size    Exec Mode  "
+            "Capabilities  Status  ");
         snprintf(line_bufs[5], sizeof(line_bufs[5]),
-            "  -----+----------------+------+-------+----------+"
-            "---------------+--------");
+            "  -----+------------+------+----+-------+----------+"
+            "-------------+--------");
 
         for (i = 0; i < vis_rows; i++) {
             uint8_t idx = (uint8_t)(scroll_top + i);
@@ -751,8 +771,10 @@ void plugin_manager_ui(void)
                                         s_linux_slots[idx].desc->name[0]) ?
                                        s_linux_slots[idx].desc->name :
                                        s_linux_slots[idx].entry.name;
+                const char *ver_str = s_linux_slots[idx].version[0] ?
+                                      s_linux_slots[idx].version : "--";
                 const char *type_str = s_linux_slots[idx].is_builtin ?
-                                       "BUILTIN" : "SO";
+                                       "BLTN" : "SO";
                 const char *mode_str = s_linux_slots[idx].is_builtin ?
                                        "BUILTIN" : "SHARED LIB";
                 char size_str[24] = "--";
@@ -776,22 +798,24 @@ void plugin_manager_ui(void)
                     }
                 }
                 snprintf(line_bufs[6 + i], sizeof(line_bufs[6 + i]),
-                         "  %c[%02u] %-16.16s %-6.6s %-7.7s %-10.10s "
-                         "%-15.15s [Ready] ",
+                         "  %c[%02u] %-12.12s %-6.6s %-4.4s %-7.7s "
+                         "%-10.10s %-13.13s [Ready] ",
                          (idx == selected) ? '>' : ' ',
                          (unsigned)idx,
                          name_str,
+                         ver_str,
                          type_str,
                          size_str,
                          mode_str,
                          cap_str);
             } else {
                 snprintf(line_bufs[6 + i], sizeof(line_bufs[6 + i]),
-                         "  %c[%02u] %-16.16s %-6.6s %-7.7s %-10.10s "
-                         "%-15.15s [Free]  ",
+                         "  %c[%02u] %-12.12s %-6.6s %-4.4s %-7.7s "
+                         "%-10.10s %-13.13s [Free]  ",
                          (idx == selected) ? '>' : ' ',
                          (unsigned)idx,
                          "(empty slot)",
+                         "--",
                          "--",
                          "--",
                          "--",

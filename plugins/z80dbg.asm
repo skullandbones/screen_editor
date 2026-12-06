@@ -10963,7 +10963,10 @@ STR_ERR_OOM:	DB	"Insufficient Far RAM banks for Z80DBG",0
 STR_ERR_LOAD:	DB	"Cannot open target .COM file",0
 
 STR_ABT_HDR:	DB	"ABOUT Z80DBG.PRL",0
-STR_ABT_L1:	DB	"  Z80DBG.PRL v1.0 - Sandboxed 64KB Z80 Debugger",0
+STR_ABT_L1:
+	DB	"  Z80DBG.PRL v"
+	INCLUDE	"ver_gen/ver_z80dbg_raw.inc"
+	DB	" - Sandboxed 64KB Z80 Debugger", 0
 STR_ABT_L2:	DB	"  CPU    : Z80 + Z180 MLT (Host-ALU Exact Flags)",0
 STR_ABT_L3:	DB	"  Memory : 32KB Far RAM Class (DYNAMIC)",0
 STR_ABT_FTR:	DB	"[Enter] / [ESC] Close",0

@@ -100,6 +100,11 @@ def main():
     z80asm_bin = find_z80asm(repo_root)
     print(f"[*] Using assembler: {z80asm_bin}")
     mkprl_bin = os.path.join(repo_root, "tools", "mkprl.py")
+    pv_bin = os.path.join(repo_root, "tools", "plugin_versions.py")
+    subprocess.run(
+        [sys.executable, pv_bin, "--check", "--gen-headers"],
+        check=True,
+    )
 
     # 1. Build ROT13.PRL
     # Assemble at 0100h

@@ -51,6 +51,10 @@ CAP_SIZE_MASK  = 0x00C0
 CAP_HAS_VFS    = 0x0100
 
 DEFAULT_ABI_VERSION = 0x0117  # Standard SE.COM Plugin ABI Version (v1.1.7)
+VER_FLAG_PRESENT = 0x01
+HDR_VER_OFFSET = 0x20
+HDR_VER_DATE_OFFSET = 0x24
+HDR_VER_DATE_LEN = 12
 
 SIZE_MAP = {
     "4k": CAP_SIZE_4K,
@@ -91,9 +95,21 @@ def build_reloc_bitmap(code_100: bytes, code_200: bytes) -> bytes:
 
     return bytes(bitmap)
 
+def parse_version_tuple(ver_str):
+    """Parses 'MAJOR.MINOR.PATCH' into (major, minor, patch) ints (0..255)."""
+    parts = ver_str.strip().split(".")
+    if len(parts) != 3:
+        raise ValueError(f"Invalid version string: {ver_str!r}")
+    nums = tuple(int(p) for p in parts)
+    if any(n < 0 or n > 255 for n in nums):
+        raise ValueError(f"Version component out of 0..255: {ver_str!r}")
+    return nums
+
+
 def create_header(name: str, prog_size: int, bss_size: int = 0,
                   load_addr: int = 0, capabilities: int = 0,
-                  abi_version: int = DEFAULT_ABI_VERSION) -> bytes:
+                  abi_version: int = DEFAULT_ABI_VERSION,
+                  version=None, ver_date: str = "") -> bytes:
     header = bytearray(256)
     header[0] = 0x00
     struct.pack_into("<H", header, 0x01, prog_size)
@@ -104,19 +120,38 @@ def create_header(name: str, prog_size: int, bss_size: int = 0,
     header[0x09] = 0x00
     struct.pack_into("<H", header, 0x0A, 0x0000)
 
-    clean_name = name.strip().upper().encode("ascii", errors="replace")[:15]
-    header[0x0C:0x0C+len(clean_name)] = clean_name
-    header[0x0C+len(clean_name)] = 0x00
+    clean_name = name.strip().upper().encode("ascii", errors="replace")[:11]
+    header[0x0C:0x0C + len(clean_name)] = clean_name
+    header[0x0C + len(clean_name)] = 0x00
 
     struct.pack_into("<H", header, 0x1C, capabilities)
     struct.pack_into("<H", header, 0x1E, abi_version)
 
+    if version is not None:
+        if isinstance(version, str):
+            maj, mn, pat = parse_version_tuple(version)
+        else:
+            maj, mn, pat = version
+        header[HDR_VER_OFFSET] = maj & 0xFF
+        header[HDR_VER_OFFSET + 1] = mn & 0xFF
+        header[HDR_VER_OFFSET + 2] = pat & 0xFF
+        header[HDR_VER_OFFSET + 3] = VER_FLAG_PRESENT
+        if ver_date:
+            dbytes = ver_date.strip().encode("ascii", errors="replace")[
+                :HDR_VER_DATE_LEN - 1
+            ]
+            header[HDR_VER_DATE_OFFSET:HDR_VER_DATE_OFFSET + len(dbytes)] = (
+                dbytes
+            )
+
     return bytes(header)
+
 
 def make_prl(name: str, code_100: bytes, code_200: bytes = None,
              bss_size: int = 0, load_addr: int = 0, is_ovl: bool = False,
              capabilities: int = CAP_TPA_EXEC, size: str = "4k",
-             abi_version: int = DEFAULT_ABI_VERSION) -> bytes:
+             abi_version: int = DEFAULT_ABI_VERSION,
+             version=None, ver_date: str = "") -> bytes:
     size = size.lower()
     if size not in SIZE_MAP:
         raise ValueError(
@@ -152,7 +187,8 @@ def make_prl(name: str, code_100: bytes, code_200: bytes = None,
 
     if is_ovl:
         header = create_header(name, prog_size, bss_size, load_addr,
-                               capabilities, abi_version)
+                               capabilities, abi_version,
+                               version=version, ver_date=ver_date)
         return header + code_100
     else:
         if code_200 is not None:
@@ -161,7 +197,8 @@ def make_prl(name: str, code_100: bytes, code_200: bytes = None,
             bitmap = bytes((prog_size + 7) // 8)
         header = create_header(name, prog_size, bss_size, load_addr=0,
                                capabilities=capabilities,
-                               abi_version=abi_version)
+                               abi_version=abi_version,
+                               version=version, ver_date=ver_date)
         return header + code_100 + bitmap
 
 def main():
@@ -205,6 +242,14 @@ def main():
     parser.add_argument("--abi-version", type=lambda x: int(x, 0),
                         default=DEFAULT_ABI_VERSION,
                         help="Target Plugin ABI version word (default: 0x0117)")
+    parser.add_argument("--version", default=None,
+                        help="Explicit plugin SemVer X.Y.Z (overrides registry)")
+    parser.add_argument("--ver-date", default="",
+                        help="Explicit ISO-8601 release date YYYY-MM-DD")
+    parser.add_argument("--registry", default=None,
+                        help="Path to plugins/VERSIONS.TXT registry")
+    parser.add_argument("--no-registry", action="store_true", default=False,
+                        help="Skip automatic lookup in plugins/VERSIONS.TXT")
 
     args = parser.parse_args()
 
@@ -287,6 +332,25 @@ def main():
 
         caps = (caps & ~CAP_SIZE_MASK) | SIZE_MAP[size]
 
+    version = args.version
+    ver_date = args.ver_date
+    if version is None and not args.no_registry:
+        tools_dir = os.path.dirname(os.path.abspath(__file__))
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import plugin_versions as pv
+        reg_path = args.registry or pv.DEFAULT_REGISTRY
+        if args.registry:
+            entry = pv.lookup_version(args.name, section="cpm", path=reg_path)
+            version = (entry["major"], entry["minor"], entry["patch"])
+            ver_date = ver_date or entry["date"]
+        elif os.path.isfile(reg_path):
+            reg = pv.load_registry(reg_path)
+            entry = reg["cpm"].get(args.name.strip().upper())
+            if entry:
+                version = (entry["major"], entry["minor"], entry["patch"])
+                ver_date = ver_date or entry["date"]
+
     result = make_prl(
         name=args.name,
         code_100=code_100,
@@ -296,15 +360,23 @@ def main():
         is_ovl=args.ovl,
         capabilities=caps,
         size=size,
-        abi_version=args.abi_version
+        abi_version=args.abi_version,
+        version=version,
+        ver_date=ver_date,
     )
 
     with open(args.output, "wb") as f:
         f.write(result)
 
+    ver_disp = (
+        f"{version[0]}.{version[1]}.{version[2]}"
+        if isinstance(version, tuple)
+        else (version or "unversioned")
+    )
     print(
         f"[+] Successfully wrote {len(result)} bytes to {args.output} "
-        f"(Name: {args.name}, Size: {size.upper()}, Caps: 0x{caps:04X})"
+        f"(Name: {args.name}, Ver: {ver_disp}, Size: {size.upper()}, "
+        f"Caps: 0x{caps:04X})"
     )
 
 if __name__ == "__main__":

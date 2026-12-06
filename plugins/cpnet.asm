@@ -2881,7 +2881,9 @@ STR_BOX_INP:
 	DB	"|   Filename: [            ]    [Enter]=OK       |",0
 
 STR_ABT_TITLE:
-	DB	"|              About CPNET.PRL v1.0              |",0
+	DB	"|             About CPNET.PRL v"
+	INCLUDE	"ver_gen/ver_cpnet.inc"
+	DB	"            |", 0
 STR_ABT_L1:
 	DB	"|   Clean-room CP/NET 1.2 Serial Virtual Disk    |",0
 STR_ABT_L2:

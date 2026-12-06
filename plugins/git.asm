@@ -4191,7 +4191,9 @@ STR_HLP_L5:
 	DB	"|   [Ctrl+R]    Switch active [TAG] repo         |",0
 
 STR_ABT_TITLE:
-	DB	"|                About GIT.PRL v1.1              |",0
+	DB	"|              About GIT.PRL v"
+	INCLUDE	"ver_gen/ver_git.inc"
+	DB	"             |", 0
 STR_ABT_L1:
 	DB	"|   Authenticated CP/NET-GIT Client for SE.COM   |",0
 STR_ABT_L2:

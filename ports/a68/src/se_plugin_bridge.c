@@ -52,6 +52,7 @@ typedef struct {
     const se_plugin_desc_t *desc;
     char so_path[256];
     char name[16];
+    char version[16];
     char desc_str[48];
     uint16_t capabilities;
     size_t file_size;
@@ -737,6 +738,19 @@ int se_bridge_load_so(int slot, const char *path)
     memcpy(s_slots[slot].name, desc->name, sizeof(desc->name));
     s_slots[slot].name[sizeof(s_slots[slot].name) - 1] = '\0';
 
+    strcpy(s_slots[slot].version, "--");
+    dlerror();
+    se_plugin_get_ver_fn get_ver =
+        (se_plugin_get_ver_fn)dlsym(h, SE_PLUGIN_VER_SYM);
+    if (dlerror() == NULL && get_ver) {
+        const char *v = get_ver();
+        if (v && v[0]) {
+            strncpy(s_slots[slot].version, v,
+                    sizeof(s_slots[slot].version) - 1);
+            s_slots[slot].version[sizeof(s_slots[slot].version) - 1] = '\0';
+        }
+    }
+
     memset(s_slots[slot].desc_str, 0, sizeof(s_slots[slot].desc_str));
     memcpy(s_slots[slot].desc_str, desc->description,
            sizeof(desc->description));
@@ -1210,6 +1224,20 @@ void se_bridge_set_slot_name_to_str_buf(int slot)
         }
         s_str_buf[s_str_len] = '\0';
     }
+}
+
+void se_bridge_set_slot_ver_to_str_buf(int slot)
+{
+    const char *v = "--";
+    if (slot >= 0 && slot < MAX_SLOTS && s_slots[slot].active &&
+        s_slots[slot].version[0]) {
+        v = s_slots[slot].version;
+    }
+    se_bridge_str_clear();
+    while (*v && s_str_len < (int)sizeof(s_str_buf) - 1) {
+        s_str_buf[s_str_len++] = *v++;
+    }
+    s_str_buf[s_str_len] = '\0';
 }
 
 void se_bridge_set_slot_desc_to_str_buf(int slot)

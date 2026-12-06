@@ -87,7 +87,17 @@ All plugins are standard Digital Research CP/M 3 binary files consisting of:
 | `0Ch..1Bh` | 16 | String | `NAME` | ASCII uppercase plugin name |
 | `1Ch..1Dh` | 2 | Word | `CAPABILITIES` | Capability bitflags |
 | `1Eh..1Fh` | 2 | Word | `ABI_VERSION` | Target Plugin ABI (e.g. `0x0117`) |
-| `20h..FFh` | 224 | Bytes | `PADDING` | Zero-filled padding to 256B |
+| `20h` | 1 | Byte | `VER_MAJOR` | Plugin semantic major version (`0..255`) |
+| `21h` | 1 | Byte | `VER_MINOR` | Plugin semantic minor version (`0..255`) |
+| `22h` | 1 | Byte | `VER_PATCH` | Plugin semantic patch version (`0..255`) |
+| `23h` | 1 | Byte | `VER_FLAGS` | Bit 0 (`0x01`) = version valid; 1..7 = 0 |
+| `24h..2Fh` | 12 | ASCII | `VER_DATE` | Null-padded ISO date (`YYYY-MM-DD`) |
+| `30h..FFh` | 208 | Bytes | `PADDING` | Zero-filled padding to 256B |
+
+> Independent plugin versions are managed in `plugins/VERSIONS.TXT` with
+> separate `[cpm]` and `[linux]` sections, parsed by `tools/plugin_versions.py`,
+> stamped into `.PRL`/`.OVL` headers by `tools/mkprl.py`, and audited by
+> `check_plugin.py`.
 
 ### Capabilities Bitflags (`1Ch..1Dh`)
 
@@ -135,7 +145,11 @@ descriptor.
 
 | Field | Offset | Size | Description |
 | :--- | :---: | :---: | :--- |
-| `NAME` | `+0` | 16B | ASCII uppercase plugin name, null-padded |
+| `NAME` | `+0` | 12B | ASCII uppercase plugin name (<= 8 chars, NUL-padded) |
+| `VER_MAJOR` | `+12` | Byte | Plugin major version (copied from header `20h`) |
+| `VER_MINOR` | `+13` | Byte | Plugin minor version (copied from header `21h`) |
+| `VER_PATCH` | `+14` | Byte | Plugin patch version (copied from header `22h`) |
+| `VER_FLAGS` | `+15` | Byte | Version flags (`0x01` valid, from `23h`) |
 | `PROG_SIZE` | `+16` | Word | Code + Data size in bytes (little-endian) |
 | `LOAD_ADDR` | `+18` | Word | Load origin address (little-endian) |
 | `CAPABILITIES` | `+20` | Word | 16-bit capability flags |
@@ -827,6 +841,15 @@ The descriptor provides:
 - `char name[16]`: Null-terminated ASCII plugin name (e.g. `"WORDCNT"`).
 - `char description[48]`: Null-terminated brief description.
 - Action entry points: `execute`, `about`, `config`, `vfs_dispatch`.
+
+Each `.so` plugin should also export an optional version symbol (zero ABI
+break; `SE_PLUGIN_ABI_VERSION` remains `0x0117`), sourced from the `[linux]`
+section of `plugins/VERSIONS.TXT` via generated `plugins/plugin_versions.h`:
+```c
+const char *se_plugin_get_version(void);  /* e.g. "0.1.0" */
+```
+Hosts resolve `se_plugin_get_version` via `dlsym()` and display `"--"` when
+absent on legacy `.so` binaries.
 
 ### 13.3 Dynamic Autoloading & Slot Disciplines
 Host implementations initialize all 8 plugin slots to inactive (`active = 0`,

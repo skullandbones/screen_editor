@@ -25,6 +25,7 @@ extern "C" {
 #define SE_PLUGIN_MAGIC         0x4C504553  /* "SEPL" in Little-Endian */
 #define SE_PLUGIN_ABI_VERSION   0x0117      /* Host functional ABI v1.17 */
 #define SE_PLUGIN_ENTRY_SYM     "se_plugin_get_descriptor"
+#define SE_PLUGIN_VER_SYM       "se_plugin_get_version"
 
 /* Capability Bitflags */
 #define SE_CAP_DOC_MUTATE       0x0004      /* Modifies document content */
@@ -114,8 +115,9 @@ typedef struct {
     int (*vfs_dispatch)(const se_host_api_t *host, void *arg);
 } se_plugin_desc_t;
 
-/* Plugin Export Function Type */
+/* Plugin Export Function Types */
 typedef const se_plugin_desc_t *(*se_plugin_get_desc_fn)(void);
+typedef const char *(*se_plugin_get_ver_fn)(void);
 
 #ifdef __cplusplus
 }

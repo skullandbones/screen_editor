@@ -11,6 +11,7 @@
 
 #include <string.h>
 #include "beautify.h"
+#include "../plugin_versions.h"
 
 #define BF_LINE_MAX 256
 
@@ -34,12 +35,18 @@ const se_plugin_desc_t *se_plugin_get_descriptor(void)
     return &s_bf_descriptor;
 }
 
+const char *se_plugin_get_version(void)
+{
+    return SE_LNX_PLUG_VER_BEAUTIFY_STR;
+}
+
 static int plugin_about(const se_host_api_t *host, void *arg)
 {
     (void)arg;
     if (!host) return SE_PLUGIN_ERR;
     host->modal_alert("About Beautify",
-        "Plugin Name : BEAUTIFY.SO  v1.0.0 (Linux x86_64)",
+        "Plugin Name : BEAUTIFY.SO  v" SE_LNX_PLUG_VER_BEAUTIFY_STR
+        " (Linux x86_64)",
         "Columns     : label 0, opcode 8, operand 16, comment 32");
     return SE_PLUGIN_OK;
 }

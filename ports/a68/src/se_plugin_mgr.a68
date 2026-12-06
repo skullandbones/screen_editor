@@ -155,6 +155,12 @@ PROC bridge set slot name to str buf = (INT slot) VOID: CODE
   "se_bridge_set_slot_name_to_str_buf(VALUE(a0));"
 EDOC;
 
+PROC bridge set slot ver to str buf = (INT slot) VOID: CODE
+  "void se_bridge_set_slot_ver_to_str_buf(int); ",
+  "A68_INT *a0 = (A68_INT *) FRAME_OBJECT(0); ",
+  "se_bridge_set_slot_ver_to_str_buf(VALUE(a0));"
+EDOC;
+
 PROC bridge set slot desc to str buf = (INT slot) VOID: CODE
   "void se_bridge_set_slot_desc_to_str_buf(int); ",
   "A68_INT *a0 = (A68_INT *) FRAME_OBJECT(0); ",
@@ -196,6 +202,11 @@ PROC bridge recv str = STRING: (
 
 PROC bridge get slot name = (INT s) STRING: (
   bridge set slot name to str buf(s);
+  bridge recv str
+);
+
+PROC bridge get slot ver = (INT s) STRING: (
+  bridge set slot ver to str buf(s);
   bridge recv str
 );
 
@@ -420,11 +431,11 @@ PROC plugin manager ui = VOID: (
       whole(active count, 0) + "/16]";
     mgr lines[4] := "";
     mgr lines[5] :=
-      "  Slot  Plugin Name      Type   Size    Exec Mode  " +
-      "Capabilities    Status  ";
+      "  Slot  Plugin Name  Ver    Type Size    Exec Mode  " +
+      "Capabilities  Status  ";
     mgr lines[6] :=
-      "  -----+----------------+------+-------+----------+" +
-      "---------------+--------";
+      "  -----+------------+------+----+-------+----------+" +
+      "-------------+--------";
 
     FOR r FROM 0 TO vis rows - 1 DO
       INT i = scroll top + r;
@@ -434,7 +445,9 @@ PROC plugin manager ui = VOID: (
 
       IF bridge is slot active(i) /= 0 THEN
         STRING name str := bridge get slot name(i);
-        STRING type str := (bridge is slot builtin(i) /= 0 | "BUILTIN" | "SO");
+        STRING ver str := bridge get slot ver(i);
+        IF UPB ver str = 0 THEN ver str := "--" FI;
+        STRING type str := (bridge is slot builtin(i) /= 0 | "BLTN" | "SO");
         STRING mode str := (bridge is slot builtin(i) /= 0 |
                             "BUILTIN" | "SHARED LIB");
         INT sz = bridge get slot size(i);
@@ -454,18 +467,20 @@ PROC plugin manager ui = VOID: (
         FI;
 
         row := "  " + marker + "[" + stag + "] " +
-               pad right(name str, 16) + " " +
-               pad right(type str, 6) + " " +
+               pad right(name str, 12) + " " +
+               pad right(ver str, 6) + " " +
+               pad right(type str, 4) + " " +
                pad right(size str, 7) + " " +
                pad right(mode str, 10) + " " +
-               pad right(cap str, 15) + " [Ready] "
+               pad right(cap str, 13) + " [Ready] "
       ELSE
         row := "  " + marker + "[" + stag + "] " +
-               pad right("(empty slot)", 16) + " " +
+               pad right("(empty slot)", 12) + " " +
                pad right("--", 6) + " " +
+               pad right("--", 4) + " " +
                pad right("--", 7) + " " +
                pad right("--", 10) + " " +
-               pad right("--", 15) + " [Free]  "
+               pad right("--", 13) + " [Free]  "
       FI;
       mgr lines[7 + r] := row
     OD;

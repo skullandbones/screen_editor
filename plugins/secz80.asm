@@ -6169,7 +6169,10 @@ STR_LINE_PFX:	DB	"Line ",0
 STR_ERR_FTR:	DB	"[Up/Dn] Select  [Enter] Jump  [ESC] Close",0
 
 STR_ABT_HDR:	DB	"ABOUT SECZ80.PRL",0
-STR_ABT_L1:	DB	"  SECZ80.PRL v1.0 - Native In-Editor C89 Compiler",0
+STR_ABT_L1:
+	DB	"  SECZ80.PRL v"
+	INCLUDE	"ver_gen/ver_secz80_raw.inc"
+	DB	" - Native In-Editor C89 Compiler", 0
 STR_ABT_L2:	DB	"  Output : Z80ASM.PRL / SEZAS.COM Zilog .ASM",0
 STR_ABT_L3:	DB	"  Memory : 32KB Far RAM Class (DYNAMIC)",0
 STR_ABT_FTR:	DB	"[Enter] / [ESC] Close",0

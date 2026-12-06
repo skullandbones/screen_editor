@@ -54,6 +54,9 @@ ports/pascal/build/
 *.OVL
 *.prl
 *.ovl
+plugins/plugin_versions.h
+plugins/plugin_versions.inc
+plugins/ver_gen/
 
 # Emulator transient files and local configurations
 *.idx

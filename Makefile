@@ -299,12 +299,19 @@ $(TARGET_LINUX): $(LINUX_MAIN_SRC) $(C_CORE_SRCS) $(C_HAL_LINUX_SRCS)
 
 # Linux Dynamic Shared Object Plugins
 PLUGINS_LINUX_DIR = plugins
+PLUGIN_VERSIONS_H = plugins/plugin_versions.h
+
+$(PLUGIN_VERSIONS_H): plugins/VERSIONS.TXT tools/plugin_versions.py
+	@echo "==> Generating plugin version headers from VERSIONS.TXT..."
+	python3 tools/plugin_versions.py --check --gen-headers
+
 MARKDOWN_SO       = $(PLUGINS_LINUX_DIR)/markdown.so
 MARKDOWN_SRCS     = $(PLUGINS_LINUX_DIR)/markdown/markdown.c \
                     $(PLUGINS_LINUX_DIR)/markdown/md_parser.c \
                     $(PLUGINS_LINUX_DIR)/markdown/md_render.c
 
-$(MARKDOWN_SO): $(MARKDOWN_SRCS) src/include/se_plugin_abi.h
+$(MARKDOWN_SO): $(MARKDOWN_SRCS) src/include/se_plugin_abi.h \
+                $(PLUGIN_VERSIONS_H)
 	@echo "==> Compiling $(MARKDOWN_SO) with $(CC)..."
 	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include -o $@ $(MARKDOWN_SRCS)
 
@@ -313,7 +320,7 @@ BEAUTIFY_SRCS      = $(PLUGINS_LINUX_DIR)/beautify/beautify.c \
                      $(PLUGINS_LINUX_DIR)/beautify/asm_parser.c
 
 $(BEAUTIFY_SO): $(BEAUTIFY_SRCS) $(PLUGINS_LINUX_DIR)/beautify/beautify.h \
-                src/include/se_plugin_abi.h
+                src/include/se_plugin_abi.h $(PLUGIN_VERSIONS_H)
 	@echo "==> Compiling $(BEAUTIFY_SO) with $(CC)..."
 	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include -o $@ $(BEAUTIFY_SRCS)
 
@@ -321,7 +328,7 @@ ROT13_SO           = $(PLUGINS_LINUX_DIR)/rot13.so
 ROT13_SRCS         = $(PLUGINS_LINUX_DIR)/rot13/rot13.c
 
 $(ROT13_SO): $(ROT13_SRCS) $(PLUGINS_LINUX_DIR)/rot13/rot13.h \
-             src/include/se_plugin_abi.h
+             src/include/se_plugin_abi.h $(PLUGIN_VERSIONS_H)
 	@echo "==> Compiling $(ROT13_SO) with $(CC)..."
 	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include -o $@ $(ROT13_SRCS)
 
@@ -329,7 +336,7 @@ WORDCNT_SO         = $(PLUGINS_LINUX_DIR)/wordcnt.so
 WORDCNT_SRCS       = $(PLUGINS_LINUX_DIR)/wordcnt/wordcnt.c
 
 $(WORDCNT_SO): $(WORDCNT_SRCS) $(PLUGINS_LINUX_DIR)/wordcnt/wordcnt.h \
-              src/include/se_plugin_abi.h
+              src/include/se_plugin_abi.h $(PLUGIN_VERSIONS_H)
 	@echo "==> Compiling $(WORDCNT_SO) with $(CC)..."
 	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include -o $@ $(WORDCNT_SRCS)
 
@@ -341,7 +348,7 @@ ASMCONV_SRCS       = $(PLUGINS_LINUX_DIR)/asmconv/asmconv.c \
                      $(PLUGINS_LINUX_DIR)/asmconv/dialect_conv.c
 
 $(ASMCONV_SO): $(ASMCONV_SRCS) $(PLUGINS_LINUX_DIR)/asmconv/asmconv.h \
-               src/include/se_plugin_abi.h
+               src/include/se_plugin_abi.h $(PLUGIN_VERSIONS_H)
 	@echo "==> Compiling $(ASMCONV_SO) with $(CC)..."
 	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include \
 		-I$(PLUGINS_LINUX_DIR)/asmconv -o $@ $(ASMCONV_SRCS)
@@ -349,7 +356,7 @@ $(ASMCONV_SO): $(ASMCONV_SRCS) $(PLUGINS_LINUX_DIR)/asmconv/asmconv.h \
 FILEMGR_SO         = $(PLUGINS_LINUX_DIR)/filemgr.so
 FILEMGR_SRCS       = $(PLUGINS_LINUX_DIR)/filemgr/filemgr.c
 
-$(FILEMGR_SO): $(FILEMGR_SRCS) src/include/se_plugin_abi.h
+$(FILEMGR_SO): $(FILEMGR_SRCS) src/include/se_plugin_abi.h $(PLUGIN_VERSIONS_H)
 	@echo "==> Compiling $(FILEMGR_SO) with $(CC)..."
 	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include -o $@ $(FILEMGR_SRCS)
 
@@ -359,7 +366,7 @@ Z80ASM_SRCS        = $(PLUGINS_LINUX_DIR)/z80asm/z80asm.c \
                      $(PLUGINS_LINUX_DIR)/z80asm/z80asm_enc.c
 
 $(Z80ASM_SO): $(Z80ASM_SRCS) $(PLUGINS_LINUX_DIR)/z80asm/z80asm.h \
-              src/include/se_plugin_abi.h
+              src/include/se_plugin_abi.h $(PLUGIN_VERSIONS_H)
 	@echo "==> Compiling $(Z80ASM_SO) with $(CC)..."
 	$(CC) $(CFLAGS) -fPIC -shared -Isrc/include \
 		-I$(PLUGINS_LINUX_DIR)/z80asm -o $@ $(Z80ASM_SRCS)
@@ -1103,4 +1110,6 @@ clean:
 		src/*.lst *.obj src/*.obj *.lis *.def *.map *.sym src/*.o \
 		src/*.map src/*.sym plugins/*.PRL plugins/*.OVL plugins/*.bin \
 		plugins/*.lst plugins/*.sym plugins/*.so \
+		plugins/plugin_versions.h plugins/plugin_versions.inc \
 		ports/perl/lib/se_plugin_bridge.so
+	rm -rf plugins/ver_gen

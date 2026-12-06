@@ -119,6 +119,7 @@ type
   end;
 
   TSePluginGetDescFn = function: PSePluginDesc; cdecl;
+  TSePluginGetVerFn = function: PAnsiChar; cdecl;
 
 procedure PluginInitRegistry;
 procedure PluginAutoloadMgr;
@@ -145,6 +146,7 @@ type
     desc: PSePluginDesc;
     so_path: string;
     name: string;
+    version: string;
     capabilities: Word;
     file_size: Int64;
   end;
@@ -657,6 +659,8 @@ function PluginLoadSoIntoSlot(slot: Byte; const soPath: string): Integer;
 var
   hLib: TLibHandle;
   getDescFn: TSePluginGetDescFn;
+  getVerFn: TSePluginGetVerFn;
+  pVer: PAnsiChar;
   pDesc: PSePluginDesc;
   resolvedPath: string;
   fInfo: TSearchRec;
@@ -707,6 +711,14 @@ begin
   GPluginSlots[slot].desc := pDesc;
   GPluginSlots[slot].so_path := resolvedPath;
   GPluginSlots[slot].name := StrPas(pDesc^.name);
+  GPluginSlots[slot].version := '--';
+  getVerFn := TSePluginGetVerFn(GetProcAddress(hLib, 'se_plugin_get_version'));
+  if getVerFn <> nil then
+  begin
+    pVer := getVerFn();
+    if (pVer <> nil) and (pVer^ <> #0) then
+      GPluginSlots[slot].version := StrPas(pVer);
+  end;
   GPluginSlots[slot].capabilities := pDesc^.capabilities;
   if FindFirst(resolvedPath, faAnyFile, fInfo) = 0 then
   begin
@@ -1068,7 +1080,7 @@ var
   activeRows, activeCols: Byte;
   k: Byte;
   pathBuf, probePath, typeStr, modeStr, sizeStr, capStr, nameStr: string;
-  slotTag: string;
+  verStr, slotTag: string;
   caps: Word;
   marker: Char;
   prevSplash: Byte;
@@ -1105,10 +1117,10 @@ begin
     lines[2] := '   Search: [' + Copy(PadRight(GPluginSearchPath, 32), 1, 32) +
                 ']               Loaded: [' + IntToStr(activeCount) + '/16]';
     lines[3] := '';
-    lines[4] := '  Slot  Plugin Name      Type   Size    Exec Mode  ' +
-                'Capabilities    Status  ';
-    lines[5] := '  -----+----------------+------+-------+----------+' +
-                '---------------+--------';
+    lines[4] := '  Slot  Plugin Name  Ver    Type Size    Exec Mode  ' +
+                'Capabilities  Status  ';
+    lines[5] := '  -----+------------+------+----+-------+----------+' +
+                '-------------+--------';
 
     for row := 0 to visRows - 1 do
     begin
@@ -1118,9 +1130,11 @@ begin
       if GPluginSlots[i].active then
       begin
         nameStr := GPluginSlots[i].name;
+        verStr := GPluginSlots[i].version;
+        if verStr = '' then verStr := '--';
         if GPluginSlots[i].is_builtin then
         begin
-          typeStr := 'BUILTIN';
+          typeStr := 'BLTN';
           modeStr := 'BUILTIN';
         end
         else
@@ -1147,20 +1161,22 @@ begin
           capStr := 'Standard';
 
         lines[6 + row] := '  ' + marker + '[' + slotTag + '] ' +
-          Copy(PadRight(nameStr, 16), 1, 16) + ' ' +
-          Copy(PadRight(typeStr, 6), 1, 6) + ' ' +
+          Copy(PadRight(nameStr, 12), 1, 12) + ' ' +
+          Copy(PadRight(verStr, 6), 1, 6) + ' ' +
+          Copy(PadRight(typeStr, 4), 1, 4) + ' ' +
           Copy(PadRight(sizeStr, 7), 1, 7) + ' ' +
           Copy(PadRight(modeStr, 10), 1, 10) + ' ' +
-          Copy(PadRight(capStr, 15), 1, 15) + ' [Ready] ';
+          Copy(PadRight(capStr, 13), 1, 13) + ' [Ready] ';
       end
       else
       begin
         lines[6 + row] := '  ' + marker + '[' + slotTag + '] ' +
-          Copy(PadRight('(empty slot)', 16), 1, 16) + ' ' +
+          Copy(PadRight('(empty slot)', 12), 1, 12) + ' ' +
           Copy(PadRight('--', 6), 1, 6) + ' ' +
+          Copy(PadRight('--', 4), 1, 4) + ' ' +
           Copy(PadRight('--', 7), 1, 7) + ' ' +
           Copy(PadRight('--', 10), 1, 10) + ' ' +
-          Copy(PadRight('--', 15), 1, 15) + ' [Free]  ';
+          Copy(PadRight('--', 13), 1, 13) + ' [Free]  ';
       end;
     end;
 
