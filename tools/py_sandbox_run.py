@@ -343,7 +343,14 @@ def main() -> int:
         allowlist = sec.load_policy()
         rel = sec._norm_rel(target_abs)
         with open(target_abs, "rb") as fp:
-            blocked, _ = sec.scan_source(rel, fp.read(), allowlist)
+            blocked, warned, _ = sec.scan_source(rel, fp.read(), allowlist)
+        if warned:
+            for item in warned:
+                print(
+                    f"[!] py_sandbox_run WARNING: {item}",
+                    file=sys.stderr,
+                    flush=True,
+                )
         if blocked:
             print(
                 f"[-] py_sandbox_run: Static security preflight FAILED "

@@ -1,193 +1,252 @@
 {
-  "_comment": "Human-reviewed capability allowlist for check_py_security.py.",
-  "allowlist": {
-    "ports/python/se/plugin.py": {
-      "rules": ["PYSEC-007"],
-      "reason": "Loads compiled Linux .so editor plugins via ctypes.CDLL."
-    },
-    "send_binaries.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "Re-executes self inside local .venv via os.execv."
-    },
-    "tests/bench_native_variants.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches benchmark binary via os.execvp."
-    },
-    "tests/hil/cpnet_term.py": {
-      "rules": ["PYSEC-007"],
-      "reason": "Invokes system libpam.so via ctypes for mandatory login auth."
-    },
-    "tests/hil/serial_driver.py": {
-      "rules": ["PYSEC-004"],
-      "reason": "Connects to local HIL serial bridge socket."
-    },
-    "tests/test_asmconv_3000_lines.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches se-linux via os.execl."
-    },
-    "tests/test_asmconv_empty_file_h.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches se-linux via os.execl."
-    },
-    "tests/test_asmconv_inconsistent_conv.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches se-linux via os.execl."
-    },
-    "tests/test_asmconv_plugin.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches se-linux via os.execl."
-    },
-    "tests/test_asmconv_roundtrip_fidelity.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches se-linux via os.execl."
-    },
-    "tests/test_browser_file_management.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches editor binary via os.execl."
-    },
-    "tests/test_bug_2_17.py": {
-      "rules": ["PYSEC-000"],
-      "reason": "Legacy syntax error (orphan subprocess.run) tracked separately."
-    },
-    "tests/test_bug_2_18.py": {
-      "rules": ["PYSEC-000"],
-      "reason": "Legacy syntax error (orphan subprocess.run) tracked separately."
-    },
-    "tests/test_bug_2_19.py": {
-      "rules": ["PYSEC-000"],
-      "reason": "Legacy syntax error (orphan subprocess.run) tracked separately."
-    },
-    "tests/test_bug_2_20.py": {
-      "rules": ["PYSEC-000"],
-      "reason": "Legacy syntax error (orphan subprocess.run) tracked separately."
-    },
-    "tests/test_bug_2_21.py": {
-      "rules": ["PYSEC-000"],
-      "reason": "Legacy syntax error (orphan subprocess.run) tracked separately."
-    },
-    "tests/test_bug_2_24.py": {
-      "rules": ["PYSEC-000"],
-      "reason": "Legacy syntax error (orphan subprocess.run) tracked separately."
-    },
-    "tests/test_bug_2_26.py": {
-      "rules": ["PYSEC-000"],
-      "reason": "Legacy syntax error (orphan subprocess.run) tracked separately."
-    },
-    "tests/test_bug_2_27.py": {
-      "rules": ["PYSEC-000"],
-      "reason": "Legacy syntax error (orphan subprocess.run) tracked separately."
-    },
-    "tests/test_bug_2_28.py": {
-      "rules": ["PYSEC-000"],
-      "reason": "Legacy syntax error (orphan subprocess.run) tracked separately."
-    },
-    "tests/test_bug_2_29.py": {
-      "rules": ["PYSEC-000"],
-      "reason": "Legacy syntax error (orphan subprocess.run) tracked separately."
-    },
-    "tests/test_bug_2_30.py": {
-      "rules": ["PYSEC-000"],
-      "reason": "Legacy syntax error (orphan subprocess.run) tracked separately."
-    },
-    "tests/test_bug_2_31.py": {
-      "rules": ["PYSEC-000"],
-      "reason": "Legacy syntax error (orphan subprocess.run) tracked separately."
-    },
-    "tests/test_bug_2_32.py": {
-      "rules": ["PYSEC-000"],
-      "reason": "Legacy syntax error (orphan subprocess.run) tracked separately."
-    },
-    "tests/test_bug_2_33.py": {
-      "rules": ["PYSEC-000"],
-      "reason": "Legacy syntax error (orphan subprocess.run) tracked separately."
-    },
-    "tests/test_bug_2_34.py": {
-      "rules": ["PYSEC-000"],
-      "reason": "Legacy syntax error (orphan subprocess.run) tracked separately."
-    },
-    "tests/test_bug_2_35.py": {
-      "rules": ["PYSEC-000"],
-      "reason": "Legacy syntax error (orphan subprocess.run) tracked separately."
-    },
-    "tests/test_directory_navigation.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches editor binary via os.execl."
-    },
-    "tests/test_editor_common.py": {
-      "rules": ["PYSEC-004"],
-      "reason": "Connects to local ZEsarUX ZRCP TCP port (127.0.0.1)."
-    },
-    "tests/test_linux_beautify_plugin.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches se-linux via os.execl."
-    },
-    "tests/test_linux_native.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches se-linux via os.execl."
-    },
-    "tests/test_linux_plugin_cfg.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches se-linux via os.execve."
-    },
-    "tests/test_linux_plugins.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches se-linux via os.execl."
-    },
-    "tests/test_linux_rot13_plugin.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches se-linux via os.execl."
-    },
-    "tests/test_linux_wordcnt_plugin.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches se-linux via os.execl."
-    },
-    "tests/test_long_filenames_and_native_browser.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches editor binary via os.execvpe."
-    },
-    "tests/test_next_cpm_open_c_drive.py": {
-      "rules": ["PYSEC-004"],
-      "reason": "Connects to local ZEsarUX ZRCP TCP port (127.0.0.1)."
-    },
-    "tests/test_nextcpm_regression.py": {
-      "rules": ["PYSEC-004"],
-      "reason": "Connects to local ZEsarUX ZRCP TCP port (127.0.0.1)."
-    },
-    "tests/test_plugin_load_browser.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches editor binary via os.execvpe."
-    },
-    "tests/test_screen_redraw_perf.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches editor binary via os.execvpe."
-    },
-    "tests/test_se_nex_regression.py": {
-      "rules": ["PYSEC-004"],
-      "reason": "Connects to local ZEsarUX ZRCP TCP port (127.0.0.1)."
-    },
-    "tests/test_shell_terminal_restore.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches editor binary via os.execl."
-    },
-    "tests/test_ui_ux_compliance.py": {
-      "rules": ["PYSEC-011"],
-      "reason": "pty.fork() child launches editor binary via os.execvpe."
-    },
-    "tools/demo_next.py": {
-      "rules": ["PYSEC-004"],
-      "reason": "Connects to local ZEsarUX ZRCP TCP port (127.0.0.1)."
-    },
-    "tools/hil_serial_bridge.py": {
-      "rules": ["PYSEC-004"],
-      "reason": "Localhost TCP-to-serial bridge for RC2014 HIL rig."
-    },
-    "tools/monkey_viewer.py": {
-      "rules": ["PYSEC-004"],
-      "reason": "Local HTTP server and browser launcher for monkey test logs."
-    },
-    "tools/next_cpm_setup.py": {
-      "rules": ["PYSEC-004"],
-      "reason": "Connects to local ZEsarUX ZRCP TCP port (127.0.0.1)."
-    }
+ "_comment": "Human-reviewed SHA-256-pinned policy for check_py_security.py.",
+ "allowlist": {
+  "ports/python/se/plugin.py": {
+   "rules": ["PYSEC-007"],
+   "reason": "Loads compiled Linux .so editor plugins via ctypes.CDLL.",
+   "sha256": "9ff19d04b4f3d1dca92b32388ca2563fa19897b4ff4eb1a0cb619c89eb40cee4"
+  },
+  "send_binaries.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "Re-executes self inside local .venv via os.execv.",
+   "sha256": "0ecb2ac5281252e6fef19acb1c0cc70a452b0063b728b1dad2795b61b657b2cf"
+  },
+  "tests/bench_native_variants.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches benchmark binary via os.execvp.",
+   "sha256": "3c111307be4daa631239e20b84d4f0502f9dbb9fd71360e9237a0e956f0d8991"
+  },
+  "tests/hil/cpnet_term.py": {
+   "rules": ["PYSEC-007"],
+   "reason": "Invokes system libpam.so via ctypes for mandatory login auth.",
+   "sha256": "8ea9e5a49fec00665d12ec7555a646cd897986ade01f68be58a8d8976c699bb0"
+  },
+  "tests/hil/serial_driver.py": {
+   "rules": ["PYSEC-004"],
+   "reason": "Connects to local HIL serial bridge socket.",
+   "sha256": "d024fc9ec2d658d0231d2857d3bfb747ac36dc49b290d552b52988030e62b2b1"
+  },
+  "tests/hil/test_git_clone_hil.py": {
+   "rules": ["PYSEC-004"],
+   "severity": "warn",
+   "reason": "Loopback 127.0.0.1 HTTP Git fixture for RC2014 HIL test.",
+   "sha256": "35ca81d4bcf559c881460ec7fb3e7cab6648e025f9f0746e911d5f1e88b66eea"
+  },
+  "tests/test_asmconv_3000_lines.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches se-linux via os.execl.",
+   "sha256": "4a7ca0f15b6c91557ada54529e67b5146d45061ed7fdc1b2cd458cf732644637"
+  },
+  "tests/test_asmconv_empty_file_h.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches se-linux via os.execl.",
+   "sha256": "27a08019ed811410dc70471b06e1c908b9fde0a187c47026f80711f52932e1f9"
+  },
+  "tests/test_asmconv_inconsistent_conv.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches se-linux via os.execl.",
+   "sha256": "74d718d7d12e30c433f1f8f627c37db2273df173aeefe3f1d5ab53752ed56937"
+  },
+  "tests/test_asmconv_plugin.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches se-linux via os.execl.",
+   "sha256": "db4da98493e3fa835536c312538120a53d8e7c210061845006adea8abf7431df"
+  },
+  "tests/test_asmconv_roundtrip_fidelity.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches se-linux via os.execl.",
+   "sha256": "f5bf35a301adcff6bc6436032992623491b105f7e415a0253f42ce81db23d457"
+  },
+  "tests/test_browser_file_management.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches editor binary via os.execl.",
+   "sha256": "150a20ba33a3dffde6690b58d88ba9e1e559da6ec1d0d4d4304dd4867cbe5306"
+  },
+  "tests/test_bug_2_17.py": {
+   "rules": ["PYSEC-000"],
+   "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
+   "sha256": "33ea83e39adac71a043d7796444f7dbc48a1b906f4214bc9f80186ee19d7df4c"
+  },
+  "tests/test_bug_2_18.py": {
+   "rules": ["PYSEC-000"],
+   "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
+   "sha256": "e6ea0a48745556d591bb2ba11ce3d12b930b3fe2d0759cdf073c390e9baddb77"
+  },
+  "tests/test_bug_2_19.py": {
+   "rules": ["PYSEC-000"],
+   "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
+   "sha256": "25605dc57abfeb147e5be84888221d08252392da818c5c6f604d95b587f008d6"
+  },
+  "tests/test_bug_2_20.py": {
+   "rules": ["PYSEC-000"],
+   "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
+   "sha256": "c9c5f9c1de3ef9a8d0226121dfe491bb521580b62324ef63776607eea8aaf151"
+  },
+  "tests/test_bug_2_21.py": {
+   "rules": ["PYSEC-000"],
+   "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
+   "sha256": "c83685d280f41442542cf2e3210adc94726dca0824f2d8364cb73ee8a4ae229f"
+  },
+  "tests/test_bug_2_24.py": {
+   "rules": ["PYSEC-000"],
+   "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
+   "sha256": "df492605a328c0447de4cda1a3155a4ab0d26c85234bb625a20cfa565ce27934"
+  },
+  "tests/test_bug_2_26.py": {
+   "rules": ["PYSEC-000"],
+   "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
+   "sha256": "3dfedd6572f0ea3dd8171d9d5cedb7e6f262ddcbe7f0a01d8e34a72542e53f11"
+  },
+  "tests/test_bug_2_27.py": {
+   "rules": ["PYSEC-000"],
+   "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
+   "sha256": "8e4db0c4d42a9ee6c5820166a3bc79e6e6b5af6a2746c8c5c48c55c0bbcc0bc4"
+  },
+  "tests/test_bug_2_28.py": {
+   "rules": ["PYSEC-000"],
+   "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
+   "sha256": "0065b70920e45cb47308c5b74b08f2852270d3e585ba714d3a6a92a33f194df7"
+  },
+  "tests/test_bug_2_29.py": {
+   "rules": ["PYSEC-000"],
+   "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
+   "sha256": "c22d6c5abbff914848b42dd05aae8d774eda30224c96b9f1d0bfa2ecbe8dd8d1"
+  },
+  "tests/test_bug_2_30.py": {
+   "rules": ["PYSEC-000"],
+   "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
+   "sha256": "b126a833a827e21c5633ece1bd313ec4081e8fc14bcba1230714a6a5e2a5270d"
+  },
+  "tests/test_bug_2_31.py": {
+   "rules": ["PYSEC-000"],
+   "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
+   "sha256": "5f7c01e03225a59db0e0724bda4aded63a0e71e9717c71f1bb795cdac5149b59"
+  },
+  "tests/test_bug_2_32.py": {
+   "rules": ["PYSEC-000"],
+   "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
+   "sha256": "8442fa6b18f0a51d9099337925a2386cec5a6a708bcb195455354828e8f81a61"
+  },
+  "tests/test_bug_2_33.py": {
+   "rules": ["PYSEC-000"],
+   "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
+   "sha256": "2466f0ab6bd8a9fb46fbe5c3e0a39f24990158ae7e194f5c628652ebe2ceb938"
+  },
+  "tests/test_bug_2_34.py": {
+   "rules": ["PYSEC-000"],
+   "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
+   "sha256": "e6d5b6c510ce2eb6e4edddd6bbb866a116d038705c468b312b11a62908ee6e12"
+  },
+  "tests/test_bug_2_35.py": {
+   "rules": ["PYSEC-000"],
+   "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
+   "sha256": "9f5b64a1fd4a828b287d3cd04a1f4046ca6f85a3d4404f6c12f1591fc1ff8ec0"
+  },
+  "tests/test_cpnet_git_clone.py": {
+   "rules": ["PYSEC-004", "PYSEC-008"],
+   "severity": "warn",
+   "reason": "Loopback HTTP fixture and negative file:// URL rejection.",
+   "sha256": "88d76f8ac749a26074435a8d98ed6f2473fc1fd0e6eff209380413b7f11ce9de"
+  },
+  "tests/test_directory_navigation.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches editor binary via os.execl.",
+   "sha256": "c98622abb09fbd62d6eb0fbb5dc1fbf5a2e899df6e79d032b66c28616e9703bd"
+  },
+  "tests/test_editor_common.py": {
+   "rules": ["PYSEC-004"],
+   "reason": "Connects to local ZEsarUX ZRCP TCP port (127.0.0.1).",
+   "sha256": "cc1b0f208b234e3bfaa846a278eeb31eb9afd16927ea2b1ef41c00938aa14c5f"
+  },
+  "tests/test_linux_beautify_plugin.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches se-linux via os.execl.",
+   "sha256": "1fe946340b01b2c58b808bfb3e79dfcd29e3b17dfa45e042a1e434c4025d3a86"
+  },
+  "tests/test_linux_native.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches se-linux via os.execl.",
+   "sha256": "e7df06c94b785871b31d75a992da3b51e26afa7fffef17d33c151a6b96b945d2"
+  },
+  "tests/test_linux_plugin_cfg.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches se-linux via os.execve.",
+   "sha256": "66adb95e59e660766b03a93f7cd8546d8b2fdad24b10c1eeec1110e0845b60ea"
+  },
+  "tests/test_linux_plugins.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches se-linux via os.execl.",
+   "sha256": "4dab5188c60ceb3a9269e23f6128162a9defa07d4b516446a0f0d95430b1e8cc"
+  },
+  "tests/test_linux_rot13_plugin.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches se-linux via os.execl.",
+   "sha256": "ba4ceab081d33c8215c0b41bce8bac77f57ab2ded7b8270645f1b3b9ea89f887"
+  },
+  "tests/test_linux_wordcnt_plugin.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches se-linux via os.execl.",
+   "sha256": "f09a73d29ad83f76e3d1c1d019ece8528402e45792021b20b49203775b9c0099"
+  },
+  "tests/test_long_filenames_and_native_browser.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches editor binary via os.execvpe.",
+   "sha256": "a1fa22e07b5c3c0026a251f27a1d1a6aeae6c53b6c2e09d44ae72713988aa6a1"
+  },
+  "tests/test_next_cpm_open_c_drive.py": {
+   "rules": ["PYSEC-004"],
+   "reason": "Connects to local ZEsarUX ZRCP TCP port (127.0.0.1).",
+   "sha256": "8eedfa73c9c7c76fa4c5af6462c834bf4d00bd0068ef6054646a88bfb0fc451a"
+  },
+  "tests/test_nextcpm_regression.py": {
+   "rules": ["PYSEC-004"],
+   "reason": "Connects to local ZEsarUX ZRCP TCP port (127.0.0.1).",
+   "sha256": "50e7054533837e313833d8e9bc9a6b50cbdb013d0a99243618d434bdd72fae91"
+  },
+  "tests/test_plugin_load_browser.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches editor binary via os.execvpe.",
+   "sha256": "05dad93612efefd60822c18f8aa923369c681b18324d1b336603eecb2d5dddeb"
+  },
+  "tests/test_screen_redraw_perf.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches editor binary via os.execvpe.",
+   "sha256": "ad4768194432648d46f65023b2df0e9b29295ddab77c27d56e08532fa3caa1f5"
+  },
+  "tests/test_se_nex_regression.py": {
+   "rules": ["PYSEC-004"],
+   "reason": "Connects to local ZEsarUX ZRCP TCP port (127.0.0.1).",
+   "sha256": "12b154313cd8c448e4938a78454595ca47fd574cda9bb317a88f96e6c97cdf77"
+  },
+  "tests/test_shell_terminal_restore.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches editor binary via os.execl.",
+   "sha256": "deb411392408bd988cf685cf3738d100d2e8e0b1508b39ba16bc53cbcfe30a65"
+  },
+  "tests/test_ui_ux_compliance.py": {
+   "rules": ["PYSEC-011"],
+   "reason": "pty.fork() child launches editor binary via os.execvpe.",
+   "sha256": "82bd2d897168ef486a89002d8684cbd0603df8c5b25539df3861e0d7c104f2e0"
+  },
+  "tools/demo_next.py": {
+   "rules": ["PYSEC-004"],
+   "reason": "Connects to local ZEsarUX ZRCP TCP port (127.0.0.1).",
+   "sha256": "d04cf686d661fbb16050faf5112ba411aa20cc12df168208cbce5d771a281b54"
+  },
+  "tools/hil_serial_bridge.py": {
+   "rules": ["PYSEC-004"],
+   "reason": "Localhost TCP-to-serial bridge for RC2014 HIL rig.",
+   "sha256": "64e5a15cf2e68eb681a90df3e3951b892a2e8e14b7d75310ba178713bfd34dfd"
+  },
+  "tools/monkey_viewer.py": {
+   "rules": ["PYSEC-004"],
+   "reason": "Local HTTP server and browser launcher for monkey test logs.",
+   "sha256": "e702dc8485e0b1acc78f5da007dd9e8bb1c4d70988c81717630373133d2b83a3"
+  },
+  "tools/next_cpm_setup.py": {
+   "rules": ["PYSEC-004"],
+   "reason": "Connects to local ZEsarUX ZRCP TCP port (127.0.0.1).",
+   "sha256": "b86714268a04345346e66f02cd9ae90295f97e51ea7eb3dcccc9f4532013d837"
   }
+ }
 }

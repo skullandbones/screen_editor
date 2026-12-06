@@ -14,6 +14,7 @@ Usage:
 """
 
 import ast
+import hashlib
 import json
 import os
 import re
@@ -115,6 +116,20 @@ class Finding:
         return f"{self.path}:{self.line}: [{self.rule}] {self.detail}"
 
 
+class PolicyEntry:
+    """Represents a reviewed per-file policy entry with optional SHA-256."""
+
+    def __init__(
+        self,
+        rules: Set[str],
+        severity: str = "allow",
+        sha256: Optional[str] = None,
+    ) -> None:
+        self.rules = rules
+        self.severity = severity
+        self.sha256 = sha256
+
+
 def _norm_rel(path: str, base_root: str = REPO_ROOT) -> str:
     abs_p = os.path.abspath(path)
     abs_root = os.path.abspath(base_root)
@@ -125,16 +140,31 @@ def _norm_rel(path: str, base_root: str = REPO_ROOT) -> str:
     return rel.replace(os.sep, "/")
 
 
-def load_policy(policy_path: str = POLICY_FILE) -> Dict[str, Set[str]]:
-    """Loads per-file allowed rule IDs from security_policy.json."""
+def load_policy(policy_path: str = POLICY_FILE) -> Dict[str, PolicyEntry]:
+    """Loads per-file policy entries from security_policy.json."""
     if not os.path.isfile(policy_path):
         return {}
     with open(policy_path, "r", encoding="utf-8") as fp:
         raw = json.load(fp)
-    allow: Dict[str, Set[str]] = {}
+    allow: Dict[str, PolicyEntry] = {}
     for rel_path, entry in raw.get("allowlist", {}).items():
-        rules = entry.get("rules", []) if isinstance(entry, dict) else entry
-        allow[rel_path.replace("\\", "/")] = set(rules)
+        if isinstance(entry, dict):
+            rules = set(entry.get("rules", []))
+            sev = str(entry.get("severity", "allow")).lower()
+            if sev not in ("allow", "warn"):
+                sev = "allow"
+            raw_sha = entry.get("sha256")
+            if isinstance(raw_sha, list):
+                sha = "".join(str(p) for p in raw_sha).strip().lower()
+            elif isinstance(raw_sha, str) and raw_sha.strip():
+                sha = raw_sha.strip().lower()
+            else:
+                sha = None
+        else:
+            rules = set(entry)
+            sev = "allow"
+            sha = None
+        allow[rel_path.replace("\\", "/")] = PolicyEntry(rules, sev, sha)
     return allow
 
 
@@ -391,15 +421,48 @@ class SecurityVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
 
+def _classify_finding(
+    finding: Finding,
+    entry: Optional[PolicyEntry],
+    actual_sha: str,
+    blocked: List[Finding],
+    warned: List[Finding],
+    allowed: List[Finding],
+) -> None:
+    if finding.rule == "PYSEC-001" or entry is None:
+        blocked.append(finding)
+        return
+    if finding.rule not in entry.rules:
+        blocked.append(finding)
+        return
+    if entry.sha256 is not None and actual_sha != entry.sha256:
+        blocked.append(
+            Finding(
+                finding.path,
+                finding.line,
+                finding.rule,
+                f"{finding.detail} (SHA-256 pin mismatch: got "
+                f"{actual_sha[:12]}..)",
+            )
+        )
+        return
+    if entry.severity == "warn":
+        warned.append(finding)
+    else:
+        allowed.append(finding)
+
+
 def scan_source(
     rel_path: str,
     source_bytes: bytes,
-    allowlist: Dict[str, Set[str]],
-) -> Tuple[List[Finding], List[Finding]]:
-    """Scans Python source bytes; returns (blocked, allowed) findings."""
+    allowlist: Dict[str, PolicyEntry],
+) -> Tuple[List[Finding], List[Finding], List[Finding]]:
+    """Scans Python bytes; returns (blocked, warned, allowed) findings."""
     blocked: List[Finding] = []
+    warned: List[Finding] = []
     allowed: List[Finding] = []
-    file_allow = allowlist.get(rel_path, set())
+    entry = allowlist.get(rel_path)
+    actual_sha = hashlib.sha256(source_bytes).hexdigest()
 
     try:
         text = source_bytes.decode("utf-8")
@@ -430,11 +493,8 @@ def scan_source(
             "PYSEC-000",
             f"Python syntax error prevents audit: {exc.msg}",
         )
-        if "PYSEC-000" in file_allow:
-            allowed.append(fnd)
-        else:
-            blocked.append(fnd)
-        return blocked, allowed
+        _classify_finding(fnd, entry, actual_sha, blocked, warned, allowed)
+        return blocked, warned, allowed
 
     visitor = SecurityVisitor(rel_path)
     visitor.visit(tree)
@@ -450,12 +510,11 @@ def scan_source(
         )
 
     for finding in visitor.findings:
-        if finding.rule != "PYSEC-001" and finding.rule in file_allow:
-            allowed.append(finding)
-        else:
-            blocked.append(finding)
+        _classify_finding(
+            finding, entry, actual_sha, blocked, warned, allowed
+        )
 
-    return blocked, allowed
+    return blocked, warned, allowed
 
 
 def collect_repo_py_files() -> List[str]:
@@ -631,12 +690,23 @@ def main() -> int:
             print(f"    - {pfile}", flush=True)
 
     all_blocked: List[Finding] = []
+    all_warned: List[Finding] = []
     all_allowed: List[Finding] = []
 
     for rel, data in targets:
-        blk, alw = scan_source(rel, data, allowlist)
+        blk, wrn, alw = scan_source(rel, data, allowlist)
         all_blocked.extend(blk)
+        all_warned.extend(wrn)
         all_allowed.extend(alw)
+
+    if all_warned:
+        print(
+            f"[!] Python security WARNING(S) ({len(all_warned)} "
+            f"content-pinned finding(s)):",
+            flush=True,
+        )
+        for item in all_warned:
+            print(f"    [WARN] {item}", flush=True)
 
     if mode_summary and all_allowed:
         print(
@@ -658,7 +728,8 @@ def main() -> int:
 
     print(
         f"[+] Python security audit PASSED: {len(targets)} file(s) scanned, "
-        f"0 blocked, {len(all_allowed)} allowlisted.",
+        f"0 blocked, {len(all_warned)} warned, {len(all_allowed)} "
+        f"allowlisted.",
         flush=True,
     )
     return 0
