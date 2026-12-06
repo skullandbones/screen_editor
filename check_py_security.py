@@ -39,6 +39,9 @@ NETWORK_MODULES = {
     "paramiko", "asyncore", "asynchat", "webbrowser", "ssl",
 }
 
+# Pure string/exception submodules under urllib that perform no network I/O.
+SAFE_NON_NET_SUBMODULES = {"urllib.parse", "urllib.error"}
+
 NETWORK_ATTR_CALLS = {
     ("asyncio", "start_server"),
     ("asyncio", "open_connection"),
@@ -186,7 +189,10 @@ class SecurityVisitor(ast.NodeVisitor):
 
     def _check_module_import(self, node: ast.AST, mod_name: str) -> None:
         top = mod_name.split(".")[0]
-        if mod_name in NETWORK_MODULES or top in NETWORK_MODULES:
+        if (
+            mod_name not in SAFE_NON_NET_SUBMODULES
+            and (mod_name in NETWORK_MODULES or top in NETWORK_MODULES)
+        ):
             self.add(node, "PYSEC-004", f"Network module import '{mod_name}'")
         if mod_name in NATIVE_FFI_MODULES or top in NATIVE_FFI_MODULES:
             self.add(node, "PYSEC-007", f"Native FFI import '{mod_name}'")
@@ -204,7 +210,12 @@ class SecurityVisitor(ast.NodeVisitor):
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         mod = node.module or ""
         if mod:
-            self._check_module_import(node, mod)
+            all_safe_sub = bool(node.names) and all(
+                f"{mod}.{a.name}" in SAFE_NON_NET_SUBMODULES
+                for a in node.names
+            )
+            if not all_safe_sub:
+                self._check_module_import(node, mod)
         for alias in node.names:
             full = f"{mod}.{alias.name}" if mod else alias.name
             local = alias.asname or alias.name

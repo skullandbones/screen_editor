@@ -96,6 +96,14 @@ def step2_static_rule_detection(tmpdir):
             "import yaml\nyaml.load('a: 1')\n",
         ),
         ("PYSEC-004", "net_sock.py", "import socket\n"),
+        ("PYSEC-004", "net_urllib.py", "import urllib\n"),
+        ("PYSEC-004", "net_urllib_req.py", "import urllib.request\n"),
+        ("PYSEC-004", "net_urllib_from.py", "from urllib import request\n"),
+        (
+            "PYSEC-004",
+            "net_urllib_mixed.py",
+            "from urllib import parse, request\n",
+        ),
         (
             "PYSEC-005",
             "shell_sys.py",
@@ -251,9 +259,35 @@ def step3_policy_and_bidi_immutability(tmpdir):
         )
         return False
 
+    parse_file = os.path.join(proj_root, "tools", "url_parser.py")
+    write_text(
+        parse_file,
+        "import urllib.parse\n"
+        "from urllib.parse import urlparse\n"
+        "from urllib import parse\n"
+        "import urllib.error\n",
+    )
+    res_parse = run_cmd([
+        sys.executable,
+        SCANNER,
+        "--root",
+        proj_root,
+        "--policy",
+        pol_path,
+        parse_file,
+    ])
+    out_parse = res_parse.stdout + res_parse.stderr
+    if res_parse.returncode != 0 or "0 allowlisted" not in out_parse:
+        print(
+            f"[-] Step 3: Safe urllib.parse/urllib.error flagged as network! "
+            f"Buffer: {repr(out_parse[-300:])}",
+            flush=True,
+        )
+        return False
+
     print(
-        "[+] Step 3: Allowlist --root resolution passed and PYSEC-001 "
-        "remained strictly non-allowlistable.",
+        "[+] Step 3: Allowlist --root resolution, safe urllib.parse, and "
+        "non-allowlistable PYSEC-001 verified.",
         flush=True,
     )
     return True
@@ -401,14 +435,17 @@ def step5_sandbox_runtime_audit_hooks(tmpdir):
 
 def main():
     t0 = time.time()
+    skip_baseline = "--skip-baseline" in sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix="se_pysec_test_") as tmpdir:
-        steps = [
-            step1_repo_baseline,
+        steps = []
+        if not skip_baseline:
+            steps.append(step1_repo_baseline)
+        steps.extend([
             lambda: step2_static_rule_detection(tmpdir),
             lambda: step3_policy_and_bidi_immutability(tmpdir),
             lambda: step4_sandbox_benign_and_preflight(tmpdir),
             lambda: step5_sandbox_runtime_audit_hooks(tmpdir),
-        ]
+        ])
         for fn in steps:
             if not fn():
                 return 1
