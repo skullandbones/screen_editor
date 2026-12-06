@@ -857,7 +857,7 @@ def main() -> int:
             if (
                 exp1 not in out_cl1
                 or b"Cloning." not in out_cl1
-                or b"[SYNC] File updated." not in out_cl1
+                or b"[SYNC] Updated LONG_FIL.ASM" not in out_cl1
             ):
                 print(f"[-] Step 3: Interactive clone mismatch. "
                       f"Buffer: {out_cl1[-350:]!r}", flush=True)

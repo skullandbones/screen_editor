@@ -30,7 +30,7 @@
    "rules": ["PYSEC-004"],
    "severity": "warn",
    "reason": "Loopback 127.0.0.1 HTTP Git fixture for RC2014 HIL test.",
-   "sha256": "35ca81d4bcf559c881460ec7fb3e7cab6648e025f9f0746e911d5f1e88b66eea"
+   "sha256": "b83efb70f6936a7b8031f6c2ec7bbad8e77c391a0e998956db130ae086024b6f"
   },
   "tests/test_asmconv_3000_lines.py": {
    "rules": ["PYSEC-011"],
