@@ -3457,16 +3457,16 @@ and its target profiles.
 ~
 ~    Far RAM: [Bank 8Ah (32KB)]    Loaded: [1/16]   TPA Slot: [4KB Overlaid]
 ~
-~ Slot  Plugin Name      Type   Size    Exec Mode  Capabilities    Status    
-~ -----+----------------+------+-------+----------+---------------+----------
-~ >[00] FATFS            PRL    31580B  FAR (32KB) Modal, Far      [RESIDENT]
-~  [01] Z80ASM           PRL     9840B  FAR (32KB) Modal, Far      [DYNAMIC] 
-~  [02] (empty slot)     --     --      --         --              [Free]    
-~  [03] (empty slot)     --     --      --         --              [Free]    
-~  [04] (empty slot)     --     --      --         --              [Free]    
-~  [05] (empty slot)     --     --      --         --              [Free]    
-~  [06] (empty slot)     --     --      --         --              [Free]    
-~  [07] (empty slot)     --     --      --         --              [Free]    
+~ Slot  Plugin Name  Ver    Type Size    Exec Mode  Capabilities  Status    
+~ -----+------------+------+----+-------+----------+-------------+----------
+~ >[00] FATFS        0.1.0  PRL   28698B FAR (32KB) Modal, Far    [RESIDENT]
+~  [01] Z80ASM       1.0.0  PRL    9840B FAR (32KB) Modal, Far    [DYNAMIC] 
+~  [02] (empty slot) --     --   --      --         --            [Free]    
+~  [03] (empty slot) --     --   --      --         --            [Free]    
+~  [04] (empty slot) --     --   --      --         --            [Free]    
+~  [05] (empty slot) --     --   --      --         --            [Free]    
+~  [06] (empty slot) --     --   --      --         --            [Free]    
+~  [07] (empty slot) --     --   --      --         --            [Free]    
 ~
 ~ [Up]   [Down]=Select  [Enter]=Unload [M]=Mode [A/C] [S]=Save [ESC]=Exit
 ~
@@ -3485,16 +3485,16 @@ and its target profiles.
 ~
 ~   Search: [plugins:./plugins:.]                         Loaded: [1/16]
 ~
-~  Slot  Plugin Name      Type   Size    Exec Mode  Capabilities     Status 
-~  -----+----------------+------+-------+----------+---------------+--------
-~  >[00] ROT13            SO     16384B  SHARED LIB Doc Mutate       [Ready] 
-~   [01] (empty slot)     --     --      --         --               [Free] 
-~   [02] (empty slot)     --     --      --         --               [Free] 
-~   [03] (empty slot)     --     --      --         --               [Free] 
-~   [04] (empty slot)     --     --      --         --               [Free] 
-~   [05] (empty slot)     --     --      --         --               [Free] 
-~   [06] (empty slot)     --     --      --         --               [Free] 
-~   [07] (empty slot)     --     --      --         --               [Free] 
+~  Slot  Plugin Name  Ver    Type Size    Exec Mode  Capabilities  Status 
+~  -----+------------+------+----+-------+----------+-------------+--------
+~  >[00] ROT13        0.1.0  SO    16384B SHARED LIB Doc Mutate    [Ready] 
+~   [01] (empty slot) --     --   --      --         --            [Free] 
+~   [02] (empty slot) --     --   --      --         --            [Free] 
+~   [03] (empty slot) --     --   --      --         --            [Free] 
+~   [04] (empty slot) --     --   --      --         --            [Free] 
+~   [05] (empty slot) --     --   --      --         --            [Free] 
+~   [06] (empty slot) --     --   --      --         --            [Free] 
+~   [07] (empty slot) --     --   --      --         --            [Free] 
 ~
 ~ [Up/Dn]=Sel   [L]=Load   [U]=Unload   [P]=Path   [S]=Save Config   [Q]=Exit
 ~
