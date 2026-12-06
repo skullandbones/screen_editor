@@ -1192,60 +1192,33 @@ void plugin_init_registry(void)
     }
 }
 
-static int is_range_free_in_bank(uint8_t bank, uint8_t cand_page,
-                                 uint8_t page_cnt)
+static int is_bank_free(uint8_t bank)
 {
-    s_irf_end = (uint8_t)(cand_page + page_cnt);
-    if (s_irf_end > 128 || s_irf_end < cand_page) {
-        return 0;
-    }
-    if (bank == g_plugin_mgr_bank && cand_page < 32) {
+    if (bank == g_plugin_mgr_bank) {
         return 0;
     }
     for (s_irf_slot = 0; s_irf_slot < PLUGIN_MAX_SLOTS; s_irf_slot++) {
         s_irf_ent = reg_ent(s_irf_slot);
         if (s_irf_ent[22] == SLOT_STATE_LOADED && s_irf_ent[24] == bank) {
-            s_irf_sj = s_irf_ent[25];
-            s_irf_ej = (uint8_t)(s_irf_sj + s_irf_ent[27]);
-            if (cand_page < s_irf_ej && s_irf_sj < s_irf_end) {
-                return 0;
-            }
+            return 0;
         }
     }
     return 1;
 }
 
-static int alloc_far_plugin_slot(uint8_t can_suballoc, uint8_t page_cnt,
-                                 uint8_t *out_bank, uint8_t *out_page)
+static uint8_t alloc_far_plugin_bank(void)
 {
     for (s_afp_i = 0; s_afp_i < s_borrowed_cnt; s_afp_i++) {
         s_afp_b = s_borrowed_banks[s_afp_i];
-        if (can_suballoc) {
-            for (s_afp_c = 0; (uint8_t)(s_afp_c + page_cnt) <= 128;
-                 s_afp_c++) {
-                if (is_range_free_in_bank(s_afp_b, s_afp_c, page_cnt)) {
-                    *out_bank = s_afp_b;
-                    *out_page = s_afp_c;
-                    return 0;
-                }
-            }
-        } else if (is_range_free_in_bank(s_afp_b, 0, 128)) {
-            *out_bank = s_afp_b;
-            *out_page = 0;
-            return 0;
+        if (is_bank_free(s_afp_b)) {
+            return s_afp_b;
         }
     }
-
     s_afp_b = borrow_far_bank();
-    if (s_afp_b == 0) {
-        return -1;
-    }
-    if (s_borrowed_cnt < 4) {
+    if (s_afp_b != 0 && s_borrowed_cnt < 4) {
         s_borrowed_banks[s_borrowed_cnt++] = s_afp_b;
     }
-    *out_bank = s_afp_b;
-    *out_page = 0;
-    return 0;
+    return s_afp_b;
 }
 
 static void sync_host_api_state(void)
@@ -1418,6 +1391,13 @@ int plugin_load_by_name(const char *filename)
     s_pln_bss = *(uint16_t *)(g_scratch_line_buf + 4);
     s_pln_laddr = *(uint16_t *)(g_scratch_line_buf + 7);
     s_pln_caps = *(uint16_t *)(g_scratch_line_buf + 28);
+    s_pln_fp = *(uint16_t *)(g_scratch_line_buf + 30);
+    if (!s_pln_psize || (s_pln_fp && s_pln_fp > 0x0117U) ||
+        g_scratch_line_buf[0] || g_cpm_dma_buf[127] ||
+        (uint8_t)g_scratch_line_buf[12] < 0x21U ||
+        ((uint8_t)g_scratch_line_buf[35] & 0xFEU)) {
+        goto load_err;
+    }
     s_pln_sclass = (uint8_t)((s_pln_caps >> 6) & 3);
 
     s_pln_pcnt = s_class_pages[s_pln_sclass];
@@ -1436,22 +1416,15 @@ int plugin_load_by_name(const char *filename)
     s_pln_sec = (uint16_t)((s_pln_pbytes + 127U) >> 7);
 
     /* SEC.COM executes all plugins directly in Far RAM at ORG 0100H
-     * without a TPA overlay or PRL relocation pass; always allocate a
-     * dedicated Far RAM bank at base_page 0 (Bug 2.8.95). */
-    s_pln_suballoc = 0;
-    s_pln_pcnt = 128;
-
-    s_pln_fbank = 0;
-    s_pln_bpage = 0;
-    if (alloc_far_plugin_slot(s_pln_suballoc, s_pln_pcnt,
-                              &s_pln_fbank, &s_pln_bpage) < 0) {
+     * without a TPA overlay or PRL relocation pass (Bug 2.8.95). */
+    s_pln_fbank = alloc_far_plugin_bank();
+    if (s_pln_fbank == 0) {
         goto load_err;
     }
 
-    s_pln_baddr = (uint16_t)s_pln_bpage << 8;
-
     s_pln_ent = reg_ent(s_pln_slot);
-    memcpy(s_pln_ent, g_scratch_line_buf + 12, 16);
+    memcpy(s_pln_ent, g_scratch_line_buf + 12, 12);
+    memcpy(s_pln_ent + 12, g_scratch_line_buf + 32, 4);
     s_pln_ent += 16;
     *(uint16_t *)s_pln_ent = s_pln_psize;
     s_pln_ent += 2;
@@ -1462,18 +1435,14 @@ int plugin_load_by_name(const char *filename)
     *s_pln_ent++ = 1;
     *s_pln_ent++ = 1;
     *s_pln_ent++ = s_pln_fbank;
-    *s_pln_ent++ = s_pln_bpage;
+    *s_pln_ent++ = 0;
     *s_pln_ent++ = s_pln_sclass;
-    *s_pln_ent++ = s_pln_pcnt;
+    *s_pln_ent++ = 128;
     *s_pln_ent = (uint8_t)s_plug_fcb.ext[0];
 
-    read_sectors_to_bank(s_pln_fbank, (uint16_t)(s_pln_baddr + 256U),
-                         s_pln_sec);
+    read_sectors_to_bank(s_pln_fbank, 0x0100U, s_pln_sec);
     close_plug_fcb(s_pln_origu);
-
-    if (s_pln_bpage == 0) {
-        init_far_bank_page0(s_pln_fbank);
-    }
+    init_far_bank_page0(s_pln_fbank);
 
     return (int)s_pln_slot;
 
@@ -1528,6 +1497,15 @@ load_err:
     bss_size = (uint16_t)hdr[4] | ((uint16_t)hdr[5] << 8);
     load_addr = (uint16_t)hdr[7] | ((uint16_t)hdr[8] << 8);
     caps = (uint16_t)hdr[28] | ((uint16_t)hdr[29] << 8);
+    {
+        uint16_t abi = (uint16_t)hdr[30] | ((uint16_t)hdr[31] << 8);
+        if (prog_size == 0 || (abi != 0 && abi > 0x0117U)) goto load_err;
+        if ((hdr[0] | hdr[3] | hdr[6] | hdr[9] | g_cpm_dma_buf[127] |
+             (hdr[35] & 0xFEU)) != 0 ||
+            hdr[12] < 0x21U || hdr[12] >= 0x7FU) {
+            goto load_err;
+        }
+    }
     size_bits = (uint8_t)(caps & CAP_SIZE_MASK);
 
     if (size_bits == CAP_SIZE_4K) {
@@ -1558,15 +1536,17 @@ load_err:
     can_suballoc = 0;
     page_cnt = 128;
 
-    if (alloc_far_plugin_slot(can_suballoc, page_cnt,
-                              &far_bank, &base_page) < 0) {
+    far_bank = alloc_far_plugin_bank();
+    if (far_bank == 0) {
         goto load_err;
     }
+    base_page = 0;
 
     base_addr = (uint16_t)base_page << 8;
 
     ent = &g_plugin_registry[slot * 32];
-    memcpy(ent, hdr + 12, 16);
+    memcpy(ent, hdr + 12, 12);
+    memcpy(ent + 12, hdr + 32, 4);
     ent[16] = hdr[1];
     ent[17] = hdr[2];
     ent[18] = hdr[7];
