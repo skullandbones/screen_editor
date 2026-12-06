@@ -470,12 +470,26 @@ def run_test():
             f.write(TEST_COM_ASM.replace("\n", "\r\n").encode("ascii"))
 
         res = subprocess.run(
-            [z80asm_bin, "-b", f"-o={test_com}", test_asm],
+            [z80asm_bin, "-b", "-m", f"-o={test_com}", test_asm],
             capture_output=True, text=True,
         )
         if res.returncode != 0:
             print(f"[-] Step 1: Failed assembling TEST.ASM. "
                   f"Buffer: {repr(res.stderr)}", flush=True)
+            return False
+
+        map_p = os.path.join(tmp_dir, "TEST.map")
+        mix_af_addr = None
+        if os.path.isfile(map_p):
+            with open(map_p, "r", encoding="ascii", errors="ignore") as mf:
+                m_mix = re.search(
+                    r"^MIX_AF\s*=\s*\$([0-9A-Fa-f]{4})", mf.read(), re.M
+                )
+                if m_mix:
+                    mix_af_addr = m_mix.group(1).upper()
+        if not mix_af_addr:
+            print("[-] Step 1: Failed locating MIX_AF in TEST.map.",
+                  flush=True)
             return False
 
         cfg_data = (
@@ -560,8 +574,9 @@ def run_test():
             os.write(master, b"\r")
             out = read_until(master, b"TEST.COM [PAUSED]", timeout=20.0)
             out += drain_pty(master, idle_s=0.35, max_s=1.5)
-            if b"TEST.COM [PAUSED]" not in strip_ansi(out):
-                print(f"[-] Step 3: Z80DBG failed loading TEST.COM. "
+            if (b"TEST.COM [PAUSED]" not in strip_ansi(out) or
+                    b"[NAT]" not in strip_ansi(out)):
+                print(f"[-] Step 3: Z80DBG failed loading TEST.COM [NAT]. "
                       f"Buffer: {repr(strip_ansi(out)[-500:])}", flush=True)
                 return False
 
@@ -569,8 +584,9 @@ def run_test():
             os.write(master, b"v")
             out_v = read_until(master, b"VERIFY (Lockstep)", timeout=10.0)
             out_v += drain_pty(master, idle_s=0.25, max_s=1.0)
-            if b"VERIFY (Lockstep)" not in strip_ansi(out_v):
-                print(f"[-] Step 3: Failed switching to VERIFY mode via [V]. "
+            if (b"VERIFY (Lockstep)" not in strip_ansi(out_v) or
+                    b"[VFY]" not in strip_ansi(out_v)):
+                print(f"[-] Step 3: Failed switching to VERIFY [VFY] via [V]. "
                       f"Buffer: {repr(strip_ansi(out_v)[-400:])}", flush=True)
                 return False
 
@@ -603,9 +619,10 @@ def run_test():
             # Toggle [V] -> SIM (Safe), reload & run
             os.write(master, b"v")
             out_s = read_until(master, b"SIM (Safe)", timeout=10.0)
-            drain_pty(master, idle_s=0.2, max_s=0.8)
-            if b"SIM (Safe)" not in strip_ansi(out_s):
-                print(f"[-] Step 4: Failed toggling to SIM mode. "
+            out_s += drain_pty(master, idle_s=0.2, max_s=0.8)
+            if (b"SIM (Safe)" not in strip_ansi(out_s) or
+                    b"[SIM]" not in strip_ansi(out_s)):
+                print(f"[-] Step 4: Failed toggling to SIM [SIM] mode. "
                       f"Buffer: {repr(strip_ansi(out_s)[-300:])}", flush=True)
                 return False
             os.write(master, b"r")
@@ -649,18 +666,92 @@ def run_test():
             print("[+] Step 4: SIM (Safe) and NATIVE (Hybrid) modes matched "
                   f"{golden_tag.decode('ascii')} 100%.", flush=True)
 
-            print("[*] Step 5: Verifying clean Quit and Config [6] Exec "
-                  "Engine modal...", flush=True)
+            print("[*] Step 5: Testing [K] Run-to-Cursor, [B] addr,N Pass "
+                  "BP, and [F] Find Hex/ASCII...", flush=True)
+            os.write(master, b"x")
+            read_until(master, b"[PAUSED]", timeout=10.0)
+            drain_pty(master, idle_s=0.2, max_s=0.8)
+
+            # [K] Run-to-Cursor: scroll disassembly down 3 instructions -> [K]
+            for _ in range(3):
+                os.write(master, b"\x1b[B")
+                time.sleep(0.12)
+            drain_pty(master, idle_s=0.15, max_s=0.5)
+            os.write(master, b"k")
+            out_k = read_until(master, b"Reached cursor PC.", timeout=10.0)
+            out_k += drain_pty(master, idle_s=0.2, max_s=0.6)
+            if b"Reached cursor PC." not in strip_ansi(out_k):
+                print(f"[-] Step 5: [K] Run-to-Cursor failed. "
+                      f"Buffer: {repr(strip_ansi(out_k)[-400:])}", flush=True)
+                return False
+
+            # [B] addr,N Pass-Count BP at MIX_AF,3 -> run -> hits on 3rd pass
+            os.write(master, b"b")
+            read_until(master, b"TOGGLE BREAKPOINT", timeout=10.0)
+            drain_pty(master, idle_s=0.15, max_s=0.4)
+            os.write(master, f"{mix_af_addr},3\r".encode("ascii"))
+            out_bp = read_until(master, b"BP set at", timeout=10.0)
+            out_bp += drain_pty(master, idle_s=0.2, max_s=0.6)
+            if b"BP set at" not in strip_ansi(out_bp):
+                print(f"[-] Step 5: Pass-count BP set failed. "
+                      f"Buffer: {repr(strip_ansi(out_bp)[-400:])}", flush=True)
+                return False
+            os.write(master, b"r")
+            out_bh = read_until(master, b"Breakpoint hit at", timeout=20.0)
+            out_bh += drain_pty(master, idle_s=0.25, max_s=0.8)
+            if (b"Breakpoint hit at" not in strip_ansi(out_bh) or
+                    mix_af_addr.encode("ascii") not in strip_ansi(out_bh)):
+                print(f"[-] Step 5: Pass-count BP at {mix_af_addr} failed. "
+                      f"Buffer: {repr(strip_ansi(out_bh)[-400:])}", flush=True)
+                return False
+            os.write(master, b"b")
+            read_until(master, b"TOGGLE BREAKPOINT", timeout=10.0)
+            drain_pty(master, idle_s=0.1, max_s=0.3)
+            os.write(master, b"-\r")
+            read_until(master, b"All breakpoints cleared", timeout=10.0)
+            drain_pty(master, idle_s=0.15, max_s=0.4)
+
+            # [F] Find ASCII ("VFY_OK:") and Hex (ED B0 = LDIR)
+            os.write(master, b"f")
+            read_until(master, b"FIND BYTES OR ASCII", timeout=10.0)
+            drain_pty(master, idle_s=0.1, max_s=0.3)
+            os.write(master, b'"VFY_OK:"\r')
+            out_fa = read_until(master, b"Found at ", timeout=10.0)
+            out_fa += drain_pty(master, idle_s=0.2, max_s=0.6)
+            if b"Found at " not in strip_ansi(out_fa):
+                print(f"[-] Step 5: [F] Find ASCII failed. "
+                      f"Buffer: {repr(strip_ansi(out_fa)[-400:])}", flush=True)
+                return False
+            os.write(master, b"m")
+            read_until(master, b"MEMORY DUMP ADDRESS", timeout=10.0)
+            drain_pty(master, idle_s=0.1, max_s=0.3)
+            os.write(master, b"0100\r")
+            drain_pty(master, idle_s=0.25, max_s=0.8)
+            os.write(master, b"f")
+            read_until(master, b"FIND BYTES OR ASCII", timeout=10.0)
+            drain_pty(master, idle_s=0.1, max_s=0.3)
+            os.write(master, b"ED B0\r")
+            out_fh = read_until(master, b"Found at ", timeout=10.0)
+            out_fh += drain_pty(master, idle_s=0.2, max_s=0.6)
+            if b"Found at " not in strip_ansi(out_fh):
+                print(f"[-] Step 5: [F] Find hex ED B0 failed. "
+                      f"Buffer: {repr(strip_ansi(out_fh)[-400:])}", flush=True)
+                return False
+            print("[+] Step 5: [K] Run-to-Cursor, [B] addr,N Pass BP, and "
+                  "[F] Find Hex/ASCII verified.", flush=True)
+
+            print("[*] Step 6: Verifying clean Quit to CP/M C>...",
+                  flush=True)
             os.write(master, b"q")
             read_until(master, b"Editor keys", timeout=12.0)
             drain_pty(master, idle_s=0.25, max_s=1.0)
             os.write(master, b"\x11")
             out_q = read_until(master, b"C>", timeout=12.0)
             if b"C>" not in strip_ansi(out_q):
-                print(f"[-] Step 5: Failed returning to C>. "
+                print(f"[-] Step 6: Failed returning to C>. "
                       f"Buffer: {repr(out_q[-300:])}", flush=True)
                 return False
-            print("[+] Step 5: Clean exit to CP/M C> verified.", flush=True)
+            print("[+] Step 6: Clean exit to CP/M C> verified.", flush=True)
 
             elapsed = time.time() - t0
             print(f"[+] All Z80DBG Native & Lockstep Verify tests PASSED in "
