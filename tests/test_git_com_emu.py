@@ -398,6 +398,67 @@ D_HASH:
 \tLD\tA,(BODY_BUF+2)
 \tOR\tA
 \tJR\tNZ,DH_IT
+\tLD\tA,(BODY_BUF+3)
+\tAND\t01H
+\tJR\tZ,DH_NR
+\tXOR\tA
+\tLD\t(C_HCNT),A
+\tLD\t(P_HCNT),A
+DH_NR:
+\tLD\tA,(BODY_BUF+4)
+\tLD\tE,A
+\tLD\tD,0
+\tLD\tHL,BODY_BUF+5
+\tADD\tHL,DE
+\tLD\tA,(HL)
+\tOR\tA
+\tJR\tZ,DH_RP
+\tINC\tHL
+\tPUSH\tHL
+\tLD\tDE,8
+\tADD\tHL,DE
+\tLD\tA,(HL)
+\tCP\t'C'
+\tJR\tNZ,DH_NG
+\tINC\tHL
+\tLD\tA,(HL)
+\tCP\t' '
+\tJR\tNZ,DH_CKSE
+\tINC\tHL
+\tLD\tA,(HL)
+\tCP\t' '
+\tJR\tNZ,DH_DN
+\tLD\tHL,C_HCNT
+\tINC\t(HL)
+\tJR\tDH_DN
+DH_CKSE:
+\tCP\t'O'
+\tJR\tNZ,DH_DN
+\tPOP\tHL
+\tPUSH\tHL
+\tLD\tA,(HL)
+\tCP\t'S'
+\tJR\tNZ,DH_DN
+\tINC\tHL
+\tLD\tA,(HL)
+\tCP\t'E'
+\tJR\tNZ,DH_DN
+\tINC\tHL
+\tLD\tA,(HL)
+\tCP\t' '
+\tJR\tNZ,DH_DN
+\tJR\tDH_IP
+DH_NG:
+\tCP\t'G'
+\tJR\tZ,DH_IP
+\tCP\t'P'
+\tJR\tNZ,DH_DN
+DH_IP:
+\tLD\tHL,P_HCNT
+\tINC\t(HL)
+DH_DN:
+\tPOP\tHL
+DH_RP:
 \tLD\tHL,R_H0
 \tLD\tA,6
 \tCALL\tCOPY_RESP
@@ -442,6 +503,7 @@ DE_RUN:
 \tADD\tHL,DE
 \tLD\tA,(HL)
 \tAND\t5FH
+\tLD\t(LAST_CMD),A
 \tCP\t'C'
 \tPUSH\tAF
 \tLD\tHL,R_EXOK
@@ -459,6 +521,19 @@ DE_RUN:
 \tRET
 
 D_OUT:
+\tLD\tA,(LAST_CMD)
+\tCP\t'A'
+\tJR\tNZ,DO_NA
+\tLD\tA,(C_HCNT)
+\tADD\tA,'0'
+\tLD\t(R_WOK_C),A
+\tLD\tA,(P_HCNT)
+\tADD\tA,'0'
+\tLD\t(R_WOK_P),A
+\tLD\tHL,R_WOK_PKT
+\tLD\tA,23
+\tJP\tCOPY_RESP
+DO_NA:
 \tLD\tA,(USE_BFLG)
 \tOR\tA
 \tJR\tZ,DO_CO
@@ -482,6 +557,11 @@ R_AUTH_OK:\tDB\t0,0,0A1H,0A2H,0A3H,0A4H,0A5H,0A6H,0A7H,0A8H
 R_MAIN_ITEM:\tDB\t0,1,"MAIN    ASM"
 R_OUT_PKT:\tDB\t0,0,22,0,"On branch main (OK)!",0DH,0AH
 R_BOK_PKT:\tDB\t0,0,20,0,"Commit -F body OK!",0DH,0AH
+R_WOK_PKT:\tDB\t0,0,19,0,"Wildcard C="
+R_WOK_C:\tDB\t'0'
+\t\tDB\t" P="
+R_WOK_P:\tDB\t'0'
+\t\tDB\t"!",0DH,0AH
 MAIN_SZCRC:\tDB\t0
 {fmt_db_bytes(size_crc)}
 CFG_BLOB:\tDB\t0,0,{cfg_len},0
@@ -499,6 +579,9 @@ LAST_CO:\tDB\t0
 SES_ACT:\tDB\t0
 GOT_BODY:\tDB\t0
 USE_BFLG:\tDB\t0
+LAST_CMD:\tDB\t0
+C_HCNT:\t\tDB\t0
+P_HCNT:\t\tDB\t0
 TX_CNT:\t\tDB\t0
 TX_RD:\t\tDW\tTX_BUF
 RES_END:
@@ -615,8 +698,16 @@ def main() -> int:
         msg_file = os.path.join(tmp, "MSG.TXT")
         with open(msg_file, "wb") as fp:
             fp.write(b"Hello from SE\r\n")
-
-        for old in ("CONFIG.GIT", "FILES.GIT", "MAIN.ASM", "MSG.TXT"):
+        extra_files = [
+            ("W1.C", b"int w1(void){return 1;}\r\n"),
+            ("W2.C", b"int w2(void){return 2;}\r\n"),
+            ("SE.COM", b"\xC9"),
+            ("DIFF.PRL", b"\x00PRL"),
+        ]
+        for old in (
+            "CONFIG.GIT", "FILES.GIT", "MAIN.ASM", "MSG.TXT",
+            "ALPHA.C", "BASE64.C", "W1.C", "W2.C", "SE.COM", "DIFF.PRL",
+        ):
             subprocess.run(
                 [cpmrm, "-f", "wbw_hd1k_0", img, f"0:{old}"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -624,8 +715,13 @@ def main() -> int:
         cpm_put(cpmrm, cpmcp, img, git_com, "GIT.COM")
         cpm_put(cpmrm, cpmcp, img, sim_com, "GITSIM.COM")
         cpm_put(cpmrm, cpmcp, img, msg_file, "MSG.TXT")
-        print("[+] Step 1: GIT.COM, GITSIM.COM, and MSG.TXT injected onto C:.",
-              flush=True)
+        for ename, edata in extra_files:
+            epath = os.path.join(tmp, ename)
+            with open(epath, "wb") as fp:
+                fp.write(edata)
+            cpm_put(cpmrm, cpmcp, img, epath, ename)
+        print("[+] Step 1: GIT.COM, GITSIM.COM, MSG.TXT, and wildcard fixtures "
+              "injected onto C:.", flush=True)
 
         print("[*] Step 2: Booting RomWBW CP/M 2.2 and loading GITSIM...",
               flush=True)
@@ -707,15 +803,35 @@ def main() -> int:
             print(f"[+] Step 4: GIT CHECKOUT resumed without login; "
                   f"output={repr(out_co)}", flush=True)
 
-            # ---- Step 5: GIT COMMIT -F <FILE> + GIT LOGOUT ----
-            print("[*] Step 5: Testing GIT COMMIT -F <FILE> and GIT LOGOUT...",
+            # ---- Step 5: Wildcard GIT ADD W*.C & protected wildcard skip ----
+            print("[*] Step 5: Running GIT ADD W*.C and "
+                  "GIT ADD *.PRL *.GIT SE.C* (BDOS 17/18 + prot filter)...",
+                  flush=True)
+            for cmd, expect in [
+                (b"GIT ADD W*.C\r", b"Wildcard C=2 P=0!"),
+                (b"GIT ADD *.PRL *.GIT SE.C*\r", b"Wildcard C=0 P=0!"),
+            ]:
+                time.sleep(0.1)
+                type_slow(master, cmd)
+                out_w = read_until(master, b"C>", timeout=40.0)
+                out_w += drain(master, 0.2, 0.4)
+                if expect not in out_w or b"C>" not in out_w:
+                    print(f"[-] Step 5: {cmd!r} failed (want {expect!r}). "
+                          f"Buffer: {repr(out_w)}", flush=True)
+                    return False
+            print("[+] Step 5: BDOS 17/18 wildcard expansion (W*.C -> C=2) "
+                  "and protected filtering (*.PRL *.GIT SE.C* -> P=0) "
+                  "verified.", flush=True)
+
+            # ---- Step 6: GIT COMMIT -F <FILE> + GIT LOGOUT ----
+            print("[*] Step 6: Testing GIT COMMIT -F <FILE> and GIT LOGOUT...",
                   flush=True)
             time.sleep(0.1)
             type_slow(master, b"GIT COMMIT -F NOFILE.TXT\r")
             out_nf = read_until(master, b"C>", timeout=10.0)
             if (b"Message file not found" not in out_nf
                     or b"Git user:" in out_nf):
-                print(f"[-] Step 5: Missing -F file check failed. "
+                print(f"[-] Step 6: Missing -F file check failed. "
                       f"Buffer: {repr(out_nf)}", flush=True)
                 return False
             time.sleep(0.1)
@@ -724,7 +840,7 @@ def main() -> int:
             out_cm += drain(master, 0.2, 0.5)
             if (b"Commit -F body OK!" not in out_cm
                     or b"Git user:" in out_cm):
-                print(f"[-] Step 5: GIT COMMIT -F body upload failed. "
+                print(f"[-] Step 6: GIT COMMIT -F body upload failed. "
                       f"Buffer: {repr(out_cm)}", flush=True)
                 return False
             # Explicit GIT LOGOUT wipes cached token; next cmd must re-prompt
@@ -732,19 +848,19 @@ def main() -> int:
             type_slow(master, b"GIT LOGOUT\r")
             out_lo = read_until(master, b"C>", timeout=10.0)
             if b"logged out" not in out_lo:
-                print(f"[-] Step 5: GIT LOGOUT failed. "
+                print(f"[-] Step 6: GIT LOGOUT failed. "
                       f"Buffer: {repr(out_lo)}", flush=True)
                 return False
             time.sleep(0.1)
             type_slow(master, b"GIT STATUS\r")
             out_re = read_until(master, b"Git user:", timeout=12.0)
             if b"Git user:" not in out_re:
-                print(f"[-] Step 5: Expected login prompt after LOGOUT. "
+                print(f"[-] Step 6: Expected login prompt after LOGOUT. "
                       f"Buffer: {repr(out_re)}", flush=True)
                 return False
             os.write(master, b"\x1b")
             read_until(master, b"C>", timeout=8.0)
-            print("[+] Step 5: GIT COMMIT -F MSG.TXT, cached reuse, and "
+            print("[+] Step 6: GIT COMMIT -F MSG.TXT, cached reuse, and "
                   "GIT LOGOUT verified.", flush=True)
         finally:
             try:
@@ -754,8 +870,8 @@ def main() -> int:
                 proc.kill()
             os.close(master)
 
-        # ---- Step 6: Extract CONFIG.GIT, FILES.GIT, MAIN.ASM & MSG.TXT ----
-        print("[*] Step 6: Verifying extracted CONFIG.GIT, FILES.GIT, "
+        # ---- Step 7: Extract CONFIG.GIT, FILES.GIT, MAIN.ASM & MSG.TXT ----
+        print("[*] Step 7: Verifying extracted CONFIG.GIT, FILES.GIT, "
               "MAIN.ASM, and preserved MSG.TXT...", flush=True)
         for name, expected in [
             ("CONFIG.GIT", CFG_GIT_BLOB),
@@ -773,10 +889,10 @@ def main() -> int:
                 got = (raw.rstrip(b"\x1a\x00") if name == "MSG.TXT"
                        else raw.rstrip(b"\x1a"))
             if got != expected:
-                print(f"[-] Step 6: {name} mismatch! exp={repr(expected)} "
+                print(f"[-] Step 7: {name} mismatch! exp={repr(expected)} "
                       f"got={repr(got)}", flush=True)
                 return False
-        print("[+] Step 6: All 4 CP/M files verified 100% byte-exact.",
+        print("[+] Step 7: All 4 CP/M files verified 100% byte-exact.",
               flush=True)
 
     elapsed = time.monotonic() - t0

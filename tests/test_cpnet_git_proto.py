@@ -935,6 +935,187 @@ def run_tests() -> bool:
         print("[+] Step 12: Nested subcommands (STASH/REMOTE/REFLOG) "
               "verified under CCP uppercasing.", flush=True)
 
+        # ---- Step 13: CP/M Wildcard Expansion (GIT ADD/DIFF *.C, *.*) ----
+        print("[*] Step 13: Testing CP/M wildcard expansion across strict, "
+              "SUBDIR, CPMTOOLS, and MAP_NAMES=1 repos...", flush=True)
+        for cname, body in [
+            ("ALPHA.C", b"int a(void){return 1;}\r\n"),
+            ("BASE64.C", b"int b(void){return 64;}\r\n"),
+            ("SKIP.TXT", b"not a c file\r\n"),
+        ]:
+            if put_file(git_srv, sid, sess9, "UNBORN", cname, body) != GIT_OK:
+                print(f"[-] Step 13: PUT {cname} failed.", flush=True)
+                return False
+        # Plant protected files on host disk to confirm wildcards skip them
+        unborn_dir = os.path.join(git_root, "unborn")
+        for pname in ("CONFIG.GIT", "FILES.GIT", "SE.COM", "DIFF.PRL"):
+            pfull = os.path.join(unborn_dir, pname)
+            if not os.path.exists(pfull):
+                with open(pfull, "wb") as fp:
+                    fp.write(b"PROTECTED\r\n")
+
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "UNBORN", "ADD *.C", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0:
+            print(f"[-] Step 13: GIT ADD *.C failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        staged = subprocess.check_output(
+            ["git", "diff", "--cached", "--name-only"],
+            cwd=unborn_dir,
+            text=True,
+        ).splitlines()
+        if sorted(staged) != ["ALPHA.C", "BASE64.C"]:
+            print(f"[-] Step 13: Unexpected staged files for *.C: {staged}",
+                  flush=True)
+            return False
+
+        # Suffix glob (*64.C) and unmatched protected glob (*.GIT, *.PRL)
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "UNBORN", "ADD *.GIT", cflags=0x04
+        )
+        if st != GIT_OK or rc != 128 or b"did not match" not in out:
+            print(f"[-] Step 13: GIT ADD *.GIT should fail: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "UNBORN", "ADD *.PRL", cflags=0x04
+        )
+        if st != GIT_OK or rc != 128 or b"did not match" not in out:
+            print(f"[-] Step 13: GIT ADD *.PRL without --TOOLS should fail: "
+                  f"rc={rc} Buffer: {repr(out)}", flush=True)
+            return False
+
+        # GIT ADD *.* must stage SKIP.TXT while excluding protected files
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "UNBORN", "ADD *.*", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0:
+            print(f"[-] Step 13: GIT ADD *.* failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        staged_all = subprocess.check_output(
+            ["git", "diff", "--cached", "--name-only"],
+            cwd=unborn_dir,
+            text=True,
+        ).splitlines()
+        for forbidden in ("CONFIG.GIT", "FILES.GIT", "SE.COM", "DIFF.PRL"):
+            if forbidden in staged_all:
+                print(f"[-] Step 13: Protected file {forbidden} leaked into "
+                      f"GIT ADD *.*! staged={staged_all}", flush=True)
+                return False
+        if "SKIP.TXT" not in staged_all:
+            print(f"[-] Step 13: SKIP.TXT missing from *.*: {staged_all}",
+                  flush=True)
+            return False
+
+        # SUBDIR=examples wildcard test on SE_PROJ (repo2)
+        if put_file(
+            git_srv, sid, sess9, "SE_PROJ", "DEMO1.C", b"int d1(void){}\r\n"
+        ) != GIT_OK:
+            print("[-] Step 13: PUT DEMO1.C into SE_PROJ failed.", flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "SE_PROJ", "ADD *.C", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0:
+            print(f"[-] Step 13: SUBDIR GIT ADD *.C failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        sub_staged = subprocess.check_output(
+            ["git", "diff", "--cached", "--name-only"],
+            cwd=repo2, text=True,
+        ).splitlines()
+        if "examples/DEMO1.C" not in sub_staged:
+            print(f"[-] Step 13: examples/DEMO1.C not staged: {sub_staged}",
+                  flush=True)
+            return False
+
+        # MAP_NAMES=1 wildcard ADD & DIFF test
+        mrepo = os.path.join(git_root, "map_wild_repo")
+        os.makedirs(os.path.join(mrepo, "src"), exist_ok=True)
+        subprocess.run(["git", "init"], cwd=mrepo, check=True,
+                       stdout=subprocess.DEVNULL)
+        subprocess.run(["git", "config", "user.email", "t@rc2014.local"],
+                       cwd=mrepo, check=True)
+        subprocess.run(["git", "config", "user.name", "Tester"],
+                       cwd=mrepo, check=True)
+        with open(os.path.join(mrepo, "CONFIG.GIT"), "w",
+                  encoding="ascii") as fp:
+            fp.write("[MAPWILD]\nEOL=CRLF\nAUTOSYNC=1\nMAP_NAMES=1\n")
+        with open(os.path.join(mrepo, "src", "main.c"), "w",
+                  encoding="ascii") as fp:
+            fp.write("int main(void){return 0;}\n")
+        subprocess.run(["git", "add", "src/main.c"], cwd=mrepo, check=True)
+        subprocess.run(["git", "commit", "-m", "Init map"], cwd=mrepo,
+                       check=True, stdout=subprocess.DEVNULL)
+        # Modify src/main.c via mapped CP/M name and upload a new EXTRA.C
+        if put_file(
+            git_srv, sid, sess9, "MAPWILD", "MAIN.C",
+            b"int main(void){return 7;}\r\n"
+        ) != GIT_OK:
+            print("[-] Step 13: PUT mapped MAIN.C failed.", flush=True)
+            return False
+        if put_file(
+            git_srv, sid, sess9, "MAPWILD", "EXTRA.C",
+            b"int extra(void){return 2;}\r\n"
+        ) != GIT_OK:
+            print("[-] Step 13: PUT EXTRA.C failed.", flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "MAPWILD", "DIFF *.C", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or b"return 7;" not in out:
+            print(f"[-] Step 13: MAP_NAMES=1 GIT DIFF *.C failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "MAPWILD", "ADD *.C", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0:
+            print(f"[-] Step 13: MAP_NAMES=1 GIT ADD *.C failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        map_staged = subprocess.check_output(
+            ["git", "diff", "--cached", "--name-only"],
+            cwd=mrepo, text=True,
+        ).splitlines()
+        if sorted(map_staged) != ["EXTRA.C", "src/main.c"]:
+            print(f"[-] Step 13: MAP_NAMES=1 staged mismatch: {map_staged}",
+                  flush=True)
+            return False
+
+        # CPMTOOLS --TOOLS ADD *.PRL test
+        trepo = os.path.join(git_root, "cpmtools_wild")
+        os.makedirs(trepo, exist_ok=True)
+        subprocess.run(["git", "init"], cwd=trepo, check=True,
+                       stdout=subprocess.DEVNULL)
+        with open(os.path.join(trepo, "CONFIG.GIT"), "w",
+                  encoding="ascii") as fp:
+            fp.write("[CPMTOOLS]\nEOL=CRLF\nAUTOSYNC=1\n")
+        for prl in ("DIFF.PRL", "GIT.PRL"):
+            with open(os.path.join(trepo, prl), "wb") as fp:
+                fp.write(b"\x00PRL_DATA")
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "CPMTOOLS", "ADD *.PRL", cflags=0x0C
+        )
+        if st != GIT_OK or rc != 0:
+            print(f"[-] Step 13: CPMTOOLS --TOOLS ADD *.PRL failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        t_staged = subprocess.check_output(
+            ["git", "diff", "--cached", "--name-only"],
+            cwd=trepo, text=True,
+        ).splitlines()
+        if sorted(t_staged) != ["DIFF.PRL", "GIT.PRL"]:
+            print(f"[-] Step 13: CPMTOOLS *.PRL staged mismatch: {t_staged}",
+                  flush=True)
+            return False
+        print("[+] Step 13: CP/M wildcard expansion verified across strict, "
+              "SUBDIR, CPMTOOLS, protected-filter, and MAP_NAMES=1 repos.",
+              flush=True)
+
     elapsed = time.monotonic() - t0
     print(f"[+] All CP/NET-GIT Protocol tests PASSED in {elapsed:.2f}s!",
           flush=True)
