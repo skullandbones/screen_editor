@@ -9,6 +9,7 @@ CRC32 delta synchronization over the CP/NET 1.2 serial link.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -217,6 +218,44 @@ def name_to_fcb11(filename: str) -> bytes:
     s8 = stem[:8].ljust(8, " ").encode("ascii")
     e3 = ext[:3].ljust(3, " ").encode("ascii")
     return s8 + e3
+
+
+def _cpm_wildcard_match(pattern: str, cpm_name: str) -> bool:
+    """Matches uppercase CP/M 8.3 name against CP/M or glob wildcard."""
+    pat = pattern.upper()
+    name = cpm_name.upper()
+    if pat in ("*", "*.*"):
+        return True
+    if "." in pat:
+        pstem, pext = pat.split(".", 1)
+    else:
+        pstem, pext = pat, ""
+    if "." in pext:
+        return fnmatch.fnmatchcase(name, pat)
+    stem_star = pstem.find("*")
+    ext_star = pext.find("*")
+    if (stem_star != -1 and stem_star != len(pstem) - 1) or (
+        ext_star != -1 and ext_star != len(pext) - 1
+    ):
+        return fnmatch.fnmatchcase(name, pat)
+    pfcb = bytearray(b" " * 11)
+    for i, ch in enumerate(pstem[:8]):
+        if ch == "*":
+            for j in range(i, 8):
+                pfcb[j] = ord("?")
+            break
+        pfcb[i] = ord(ch)
+    for i, ch in enumerate(pext[:3]):
+        if ch == "*":
+            for j in range(i, 3):
+                pfcb[8 + j] = ord("?")
+            break
+        pfcb[8 + i] = ord(ch)
+    nfcb = name_to_fcb11(name)
+    for i in range(11):
+        if pfcb[i] != ord("?") and pfcb[i] != nfcb[i]:
+            return False
+    return True
 
 
 def is_binary_bytes(data: bytes) -> bool:
@@ -1677,7 +1716,12 @@ class CpnetGitService:
             # Fail fast with clear Option A diagnostics for protected files
             if argv[0] == "add":
                 for tok in argv[1:]:
-                    if tok.startswith("-") or tok in (".", "*"):
+                    if (
+                        tok.startswith("-")
+                        or tok in (".", "*")
+                        or "*" in tok
+                        or "?" in tok
+                    ):
                         continue
                     bn = os.path.basename(tok).upper()
                     if is_always_protected(bn):
@@ -1698,10 +1742,14 @@ class CpnetGitService:
                             GIT_OK, 1, FLAG_MORE_DATA, len(branch)
                         ]) + branch
 
-            if cfg.map_names:
-                argv = self._translate_mapped_args(
-                    cfg, argv, allow_tools=allow_tools, ccp_upper=ccp_upper
-                )
+            argv, path_err = self._expand_cpm_args(
+                cfg, argv, allow_tools=allow_tools, ccp_upper=ccp_upper
+            )
+            if path_err is not None:
+                st.out_buf = path_err.encode("ascii", errors="replace")
+                return bytes([
+                    GIT_OK, 128, FLAG_MORE_DATA, len(branch)
+                ]) + branch
 
             pre_map, _ = self._disk_eligible_map(cfg, allow_tools=allow_tools)
             msg_tmp_path: Optional[str] = None
@@ -1732,6 +1780,8 @@ class CpnetGitService:
                     "commit", "merge", "tag", "stash", "revert", "cherry-pick"
                 ):
                     self._ensure_git_identity(cfg.repo_dir)
+
+                self._ensure_control_files_excluded(cfg.repo_dir)
 
                 res = subprocess.run(
                     ["git"] + argv,
@@ -1842,6 +1892,7 @@ class CpnetGitService:
             if not os.path.exists(cfg_path):
                 with open(cfg_path, "w", encoding="ascii") as fp:
                     fp.write(f"[{tag}]\nEOL=CRLF\nAUTOSYNC=1\n")
+            self._ensure_control_files_excluded(target)
         except (OSError, subprocess.TimeoutExpired):
             return bytes([GIT_ERR_GENERAL])
         return bytes([GIT_OK])
@@ -1878,36 +1929,50 @@ class CpnetGitService:
                     check=False,
                 )
 
-    def _translate_mapped_args(
+    def _expand_cpm_args(
         self,
         cfg: RepoConfig,
         argv: List[str],
         allow_tools: bool = False,
         ccp_upper: bool = False,
-    ) -> List[str]:
-        """Translates CP/M 8.3 path arguments to host paths under MAP_NAMES."""
+    ) -> Tuple[List[str], Optional[str]]:
+        """Expands CP/M wildcards and maps 8.3/SUBDIR paths to host paths."""
         if len(argv) < 2:
-            return argv
+            return argv, None
         sub = argv[0]
         path_cmds = {
             "add", "diff", "log", "rm", "restore", "blame",
             "show", "mv", "checkout", "reset", "status",
         }
         if sub not in path_cmds:
-            return argv
+            return argv, None
 
-        active_map, _ = self._git_ls_mapped(cfg, allow_tools=allow_tools)
-        persisted = self._load_persisted_map(cfg)
-        cpm_lookup: Dict[str, str] = {}
-        for rel, cpm in persisted.items():
-            cpm_lookup.setdefault(cpm.upper(), rel)
+        active_map, _ = self._resolve_repo_files(cfg, allow_tools=allow_tools)
+        candidates: Dict[str, str] = {}
+        if cfg.map_names:
+            persisted = self._load_persisted_map(cfg)
+            for rel, cpm in persisted.items():
+                candidates.setdefault(cpm.upper(), rel)
         for cpm, rel in active_map.items():
-            cpm_lookup[cpm.upper()] = rel
+            candidates[cpm.upper()] = rel
+
+        # Include newly uploaded eligible 8.3 files in sync_dir for add/status
+        if sub in ("add", "status") and os.path.isdir(cfg.sync_dir):
+            try:
+                for fname in sorted(os.listdir(cfg.sync_dir)):
+                    if not is_eligible_cpm_83(fname, allow_tools=allow_tools):
+                        continue
+                    fpath = os.path.join(cfg.sync_dir, fname)
+                    if os.path.isfile(fpath):
+                        candidates.setdefault(fname.upper(), fname)
+            except OSError:
+                pass
 
         val_flags = {
             "-m", "-n", "--message", "--file", "--max-count", "--author",
             "--grep", "--format", "--pretty", "--since", "--until", "-b", "-c",
         }
+        val_flags_cs = {"-S", "-G", "-U", "-F"}
         out = [sub]
         after_dd = False
         skip_next = False
@@ -1922,28 +1987,74 @@ class CpnetGitService:
                 continue
             if not after_dd and tok.startswith("-"):
                 out.append(tok)
-                if tok.lower() in val_flags:
+                if tok.lower() in val_flags or (
+                    not ccp_upper and tok in val_flags_cs
+                ):
                     skip_next = True
                 continue
-            key = tok.upper() if ccp_upper else tok
-            rel = cpm_lookup.get(key)
-            if rel is None and not ccp_upper:
-                rel = cpm_lookup.get(tok.upper())
-            if rel is not None:
-                # For checkout/diff/log before '--', prefer real host path if
-                # it exists; avoid clobbering refs unless token matches map.
-                full_rel = f"{cfg.subdir}/{rel}" if cfg.subdir else rel
-                out.append(full_rel)
+
+            if (
+                ("*" in tok or "?" in tok)
+                and "/" not in tok
+                and "\\" not in tok
+            ):
+                matched: List[str] = []
+                seen: Set[str] = set()
+                for cpm_k, rel in sorted(candidates.items()):
+                    if _cpm_wildcard_match(tok, cpm_k):
+                        full_rel = (
+                            f"{cfg.subdir}/{rel}" if cfg.subdir else rel
+                        )
+                        if full_rel not in seen:
+                            seen.add(full_rel)
+                            matched.append(full_rel)
+                if not matched:
+                    return (
+                        argv,
+                        f"fatal: pathspec '{tok}' did not match any "
+                        f"eligible CP/M files\r\n",
+                    )
+                out.extend(matched)
+                continue
+
+            if cfg.map_names:
+                key = tok.upper() if ccp_upper else tok
+                rel = candidates.get(key)
+                if rel is None and not ccp_upper:
+                    rel = candidates.get(tok.upper())
+                if rel is not None:
+                    full_rel = f"{cfg.subdir}/{rel}" if cfg.subdir else rel
+                    out.append(full_rel)
+                    continue
+                if (
+                    cfg.subdir
+                    and is_eligible_cpm_83(
+                        tok.upper(), allow_tools=allow_tools
+                    )
+                    and os.path.isfile(
+                        os.path.join(cfg.sync_dir, tok.upper())
+                    )
+                ):
+                    out.append(f"{cfg.subdir}/{tok.upper()}")
+                    continue
+                out.append(tok)
+                continue
+
+            # MAP_NAMES=0: resolve SUBDIR-prefixed or case-folded 8.3 files
+            up = tok.upper()
+            if cfg.subdir and up in candidates:
+                out.append(f"{cfg.subdir}/{candidates[up]}")
                 continue
             if (
-                cfg.subdir
-                and is_eligible_cpm_83(tok.upper(), allow_tools=allow_tools)
-                and os.path.isfile(os.path.join(cfg.sync_dir, tok.upper()))
+                not cfg.subdir
+                and not ccp_upper
+                and up in candidates
+                and not os.path.exists(os.path.join(cfg.sync_dir, tok))
             ):
-                out.append(f"{cfg.subdir}/{tok.upper()}")
+                out.append(candidates[up])
                 continue
             out.append(tok)
-        return out
+        return out, None
 
     def _ensure_git_info_exclude(self, repo_dir: str, entry: str) -> None:
         """Adds an entry to .git/info/exclude so local files stay untracked."""
@@ -1964,6 +2075,11 @@ class CpnetGitService:
                     f.write(entry + "\n")
         except OSError:
             pass
+
+    def _ensure_control_files_excluded(self, repo_dir: str) -> None:
+        """Excludes CP/NET-GIT control files in .git/info/exclude."""
+        for name in sorted(ALWAYS_PROTECTED_FILES):
+            self._ensure_git_info_exclude(repo_dir, name)
 
     def _handle_clone(self, sid: int, data: bytes) -> bytes:
         """Handles FNC_GIT_CLONE (0x28): URL_APPEND, START, POLL, CANCEL."""
