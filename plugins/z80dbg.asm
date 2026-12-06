@@ -65,7 +65,9 @@ NAT_OFF_OUTSP		EQU	16H	; 2B: output V_SP
 NAT_OFF_DBGSP		EQU	18H	; 2B: saved host SP (> 0x8000)
 NAT_OFF_PBNK		EQU	1AH	; 1B: saved HB_CURBNK (0xFFE0)
 NAT_OFF_TBNK		EQU	1BH	; 1B: TGT_BANK_LO
-NAT_OFF_ENTRY		EQU	1CH	; Stub entry point (102B of 128B DMA)
+NAT_OFF_ENTRY		EQU	1CH	; Stub entry point (74B: 1CH..65H)
+NAT_OFF_F4		EQU	66H	; Fast 4-byte fetch stub (20B: 66H..79H)
+NAT_OFF_F4BUF		EQU	7CH	; 4B instruction fetch buffer (7CH..7FH)
 
 ; Virtual Trap Addresses
 TRAP_BDOS		EQU	0FE05H
@@ -223,6 +225,14 @@ ZD_KEY_LP:
 	JP	Z,ZD_DO_EXEC_MODE
 	CP	'V'
 	JP	Z,ZD_DO_EXEC_MODE
+	CP	'k'			; [K] Run to Disassembly Cursor PC
+	JP	Z,ZD_DO_RUN_CUR
+	CP	'K'
+	JP	Z,ZD_DO_RUN_CUR
+	CP	'f'			; [F] Find hex bytes / ASCII in RAM
+	JP	Z,ZD_DO_FIND
+	CP	'F'
+	JP	Z,ZD_DO_FIND
 	CP	9			; Tab: Reg Memory / Trace Ring
 	JP	Z,ZD_DO_TAB
 	CP	'['
@@ -649,6 +659,53 @@ ZDEM_OK:
 	LD	HL,STR_ST_EX_VFY
 ZDEM_SET:
 	LD	(STAT_MSG_PTR),HL
+	JP	ZD_REDRAW
+
+;------------------------------------------------------------------------------
+; ZD_DO_RUN_CUR: [K] Run to Disassembly View PC (temporary target, no BP)
+;------------------------------------------------------------------------------
+ZD_DO_RUN_CUR:
+	LD	A,(VM_STATE)
+	CP	VM_PAUSED
+	JP	NZ,ZD_KEY_LP
+	CALL	SNAP_PREV_REGS
+	LD	HL,(DIS_VIEW_PC)
+	LD	(STEP_TGT_PC),HL
+	LD	A,VM_RUNNING
+	LD	(VM_STATE),A
+	CALL	DRAW_HEADER_BAR
+	LD	B,64
+ZDK_LP:
+	PUSH	BC
+	CALL	VCPU_EXEC_ONE
+	POP	BC
+	LD	A,(WP_HIT_FLAG)
+	OR	A
+	JP	NZ,ZD_GO_WPHIT
+	LD	A,(VM_STATE)
+	CP	VM_RUNNING
+	JP	NZ,ZD_GO_DONE
+	LD	HL,(V_PC)
+	LD	DE,(STEP_TGT_PC)
+	OR	A
+	SBC	HL,DE
+	JR	NZ,ZDK_CHKBP
+	LD	A,VM_PAUSED
+	LD	(VM_STATE),A
+	LD	HL,STR_ST_RUNCUR
+	LD	(STAT_MSG_PTR),HL
+	JP	ZD_GO_DONE
+ZDK_CHKBP:
+	CALL	BP_CHECK_PC
+	JP	C,ZD_GO_BPHIT
+	DJNZ	ZDK_LP
+	CALL	POLL_BREAK_KEY
+	JP	C,ZD_GO_BRK
+	LD	B,64
+	JR	ZDK_LP
+
+ZD_DO_FIND:
+	CALL	DO_FIND_MODAL
 	JP	ZD_REDRAW
 
 ZD_DO_TAB:
@@ -1155,6 +1212,16 @@ VMW_HI:
 	LD	A,(TGT_BANK_HI)
 	CP	0FFH
 	JR	NZ,VMW_HI2
+	; In 1-bank fallback, guard virtual Page Zero traps (8000H..8007H)
+	LD	A,H
+	CP	80H
+	JR	NZ,VMW_LO_WRAP
+	LD	A,L
+	CP	8
+	JR	NC,VMW_LO_WRAP
+	POP	AF
+	RET
+VMW_LO_WRAP:
 	LD	A,(TGT_BANK_LO)		; 1-bank fallback: wrap 8000H..FFFFH
 VMW_HI2:
 	PUSH	HL
@@ -2169,6 +2236,7 @@ PROBE_HOST_SILICON:
 	RET
 
 ; Relocatable Common-RAM Picturesque Stub Template (74 bytes; 102B of 128B DMA)
+; Frame layout: +0..7 = V_AF2..V_HL2 (8B LDIR), +8..19 = V_AF..V_IY (12B LDIR)
 NAT_STUB_TMPL:
 	DI
 NT_R0:	LD	(NAT_OFF_DBGSP),SP
@@ -2177,18 +2245,18 @@ NT_R1:	LD	(NAT_OFF_PBNK),A
 NT_R2:	LD	A,(NAT_OFF_TBNK)
 	CALL	0FFF3H			; RomWBW HB_BNKSEL -> TGT_BANK_LO
 NT_R3:	LD	SP,NAT_OFF_FRAME
-	POP	HL
-	POP	DE
-	POP	BC
 	POP	AF
+	POP	BC
+	POP	DE
+	POP	HL
 	EXX
 	EX	AF,AF'
-	POP	IY
-	POP	IX
-	POP	HL
-	POP	DE
-	POP	BC
 	POP	AF
+	POP	BC
+	POP	DE
+	POP	HL
+	POP	IX
+	POP	IY
 NT_R4:	LD	SP,(NAT_OFF_INSP)
 NAT_TMPL_SLOT:
 	NOP
@@ -2197,25 +2265,38 @@ NAT_TMPL_SLOT:
 	NOP
 NT_R5:	LD	(NAT_OFF_OUTSP),SP
 NT_R6:	LD	SP,NAT_OFF_FEND
-	PUSH	AF
-	PUSH	BC
-	PUSH	DE
-	PUSH	HL
-	PUSH	IX
 	PUSH	IY
+	PUSH	IX
+	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	PUSH	AF
 	EXX
 	EX	AF,AF'
-	PUSH	AF
-	PUSH	BC
-	PUSH	DE
 	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	PUSH	AF
 NT_R7:	LD	SP,(NAT_OFF_DBGSP)
 NT_R8:	LD	A,(NAT_OFF_PBNK)
 	CALL	0FFF3H			; Restore PLUGIN_FAR_BANK
 	RET
 NAT_STUB_END:
 
+; Fast 4-byte instruction fetch stub (20 bytes -> DMA + 66H..79H)
+; Input: HL = V_PC (< 0x7FFD). Copies 4 bytes from TGT_BANK_LO:HL -> +7CH..7FH.
+NAT_F4_TMPL:
+NF4_R0:	LD	A,(NAT_OFF_TBNK)
+	CALL	0FFF3H
+NF4_R1:	LD	DE,NAT_OFF_F4BUF
+	LD	BC,4
+	LDIR
+NF4_R2:	LD	A,(NAT_OFF_PBNK)
+	JP	0FFF3H
+NAT_F4_END:
+
 NAT_STUB_LEN	EQU	NAT_STUB_END - NAT_STUB_TMPL
+NAT_F4_LEN	EQU	NAT_F4_END - NAT_F4_TMPL
 NAT_OFF_SLOT	EQU	NAT_OFF_ENTRY + (NAT_TMPL_SLOT - NAT_STUB_TMPL)
 
 NAT_RELOC_TBL:
@@ -2230,136 +2311,122 @@ NAT_RELOC_TBL:
 	DB	(NT_R8 - NAT_STUB_TMPL) + 1
 	DB	0FFH
 
-NAT_REG_PTRS:
-	DW	V_HL2,V_DE2,V_BC2,V_AF2,V_IY,V_IX,V_HL,V_DE,V_BC,V_AF
+NAT_F4_RELOC:
+	DB	(NF4_R0 - NAT_F4_TMPL) + 1
+	DB	(NF4_R1 - NAT_F4_TMPL) + 1
+	DB	(NF4_R2 - NAT_F4_TMPL) + 1
+	DB	0FFH
 
 NAT_ENSURE_STUB:
 	LD	A,(NAT_STUB_READY)
 	OR	A
 	RET	NZ
-	; Copy template to FAR_DMA_PTR + NAT_OFF_ENTRY
+	; Copy exec template -> FAR_DMA_PTR + NAT_OFF_ENTRY
 	LD	HL,(FAR_DMA_PTR)
 	LD	DE,NAT_OFF_ENTRY
 	ADD	HL,DE
-	EX	DE,HL			; DE = dst stub base in Common RAM
+	LD	(NAT_ENTRY_PTR),HL
+	EX	DE,HL
 	LD	HL,NAT_STUB_TMPL
 	LD	BC,NAT_STUB_LEN
 	LDIR
-	; Relocate 9 internal 16-bit addresses by adding FAR_DMA_PTR
-	LD	HL,NAT_RELOC_TBL
-NES_RLP:
-	LD	A,(HL)
-	CP	0FFH
-	JR	Z,NES_DONE
-	INC	HL
-	PUSH	HL
-	; Compute address of reloc word = FAR_DMA_PTR + NAT_OFF_ENTRY + A
-	LD	E,A
-	LD	D,0
-	LD	HL,NAT_OFF_ENTRY
+	; Copy fast 4-byte fetch stub -> FAR_DMA_PTR + NAT_OFF_F4
+	LD	HL,(FAR_DMA_PTR)
+	LD	DE,NAT_OFF_F4
 	ADD	HL,DE
-	LD	DE,(FAR_DMA_PTR)
-	ADD	HL,DE			; HL -> 16-bit offset word inside stub
-	LD	E,(HL)
+	LD	(NAT_F4_PTR),HL
+	EX	DE,HL
+	LD	HL,NAT_F4_TMPL
+	LD	BC,NAT_F4_LEN
+	LDIR
+	; Cache NAT_SLOT_PTR & NAT_F4_BUF_PTR
+	LD	HL,(FAR_DMA_PTR)
+	LD	DE,NAT_OFF_SLOT
+	ADD	HL,DE
+	LD	(NAT_SLOT_PTR),HL
+	LD	HL,(FAR_DMA_PTR)
+	LD	DE,NAT_OFF_F4BUF
+	ADD	HL,DE
+	LD	(NAT_F4_BUF_PTR),HL
+	; Cache HB_CURBNK -> NAT_OFF_PBNK and TGT_BANK_LO -> NAT_OFF_TBNK
+	LD	HL,(FAR_DMA_PTR)
+	LD	DE,NAT_OFF_PBNK
+	ADD	HL,DE
+	LD	A,(0FFE0H)
+	LD	(HL),A
 	INC	HL
-	LD	D,(HL)			; DE = relative offset
-	EX	DE,HL			; DE -> high byte, HL = rel offset
-	LD	BC,(FAR_DMA_PTR)
-	ADD	HL,BC			; HL = relocated Common RAM address
-	EX	DE,HL			; HL -> high byte, DE = reloc addr
-	LD	(HL),D
-	DEC	HL
-	LD	(HL),E
-	POP	HL
-	JR	NES_RLP
-NES_DONE:
+	LD	A,(TGT_BANK_LO)
+	LD	(HL),A
+	; Relocate exec stub internal addresses
+	LD	HL,NAT_RELOC_TBL
+	LD	DE,(NAT_ENTRY_PTR)
+	CALL	NES_RELOC_LIST
+	; Relocate fast-fetch stub internal addresses
+	LD	HL,NAT_F4_RELOC
+	LD	DE,(NAT_F4_PTR)
+	CALL	NES_RELOC_LIST
 	LD	A,1
 	LD	(NAT_STUB_READY),A
 	RET
 
+NES_RELOC_LIST:
+	; Input: HL = reloc offset table (0FFH term), DE = stub base addr
+	LD	(NAT_RL_BASE),DE
+NRL_LP:
+	LD	A,(HL)
+	CP	0FFH
+	RET	Z
+	INC	HL
+	PUSH	HL
+	LD	E,A
+	LD	D,0
+	LD	HL,(NAT_RL_BASE)
+	ADD	HL,DE			; HL -> 16-bit offset word inside stub
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	LD	BC,(FAR_DMA_PTR)
+	ADD	HL,BC
+	EX	DE,HL
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
+	POP	HL
+	JR	NRL_LP
+
 NAT_EXEC_ONE:
 	CALL	NAT_ENSURE_STUB
-	; Pack 10 reg pairs into FAR_DMA_PTR + 0..19
+	; Fast contiguous LDIR pack: V_AF2..V_HL2 (8B) -> +0..7,
+	; V_AF..V_SP (14B) -> +8..21 (incl NAT_OFF_INSP!)
 	LD	DE,(FAR_DMA_PTR)
-	LD	HL,NAT_REG_PTRS
-	LD	B,10
-NEO_PK:
-	LD	C,(HL)
-	INC	HL
-	PUSH	HL
-	LD	H,(HL)
-	LD	L,C			; HL -> V_reg
-	LD	A,(HL)
-	LD	(DE),A
-	INC	HL
-	INC	DE
-	LD	A,(HL)
-	LD	(DE),A
-	INC	DE
-	POP	HL
-	INC	HL
-	DJNZ	NEO_PK
-	; Store V_SP -> NAT_OFF_INSP (DE already points to FAR_DMA_PTR+20)
-	LD	HL,(V_SP)
-	LD	A,L
-	LD	(DE),A
-	INC	DE
-	LD	A,H
-	LD	(DE),A
-	; Store TGT_BANK_LO -> NAT_OFF_TBNK
-	LD	HL,(FAR_DMA_PTR)
-	LD	DE,NAT_OFF_TBNK
-	ADD	HL,DE
-	LD	A,(TGT_BANK_LO)
-	LD	(HL),A
-	; Fill 4-byte NAT_EXEC_SLOT with NOPs then copy NAT_INS_LEN bytes
-	LD	HL,(FAR_DMA_PTR)
-	LD	DE,NAT_OFF_SLOT
-	ADD	HL,DE
-	PUSH	HL
-	XOR	A
-	LD	(HL),A
-	INC	HL
-	LD	(HL),A
-	INC	HL
-	LD	(HL),A
-	INC	HL
-	LD	(HL),A
-	POP	DE			; DE -> NAT_EXEC_SLOT
-	LD	HL,NAT_INS_BUF
-	LD	A,(NAT_INS_LEN)
-	LD	C,A
-	LD	B,0
+	LD	HL,V_AF2
+	LD	BC,8
 	LDIR
+	LD	HL,V_AF
+	LD	BC,14
+	LDIR
+	; Unrolled 4-byte copy of NOP-padded NAT_INS_BUF -> NAT_SLOT_PTR
+	LD	HL,NAT_INS_BUF
+	LD	DE,(NAT_SLOT_PTR)
+	LDI
+	LDI
+	LDI
+	LDI
 	; Execute Picturesque stub in Upper Common RAM!
-	LD	HL,(FAR_DMA_PTR)
-	LD	DE,NAT_OFF_ENTRY
-	ADD	HL,DE
+	LD	HL,(NAT_ENTRY_PTR)
 	CALL	JP_HL
-	; Unpack 10 reg pairs back from FAR_DMA_PTR + 0..19
-	LD	DE,(FAR_DMA_PTR)
-	LD	HL,NAT_REG_PTRS
-	LD	B,10
-NEO_UP:
-	LD	C,(HL)
-	INC	HL
-	PUSH	HL
-	LD	H,(HL)
-	LD	L,C			; HL -> V_reg
-	LD	A,(DE)
-	LD	(HL),A
-	INC	HL
-	INC	DE
-	LD	A,(DE)
-	LD	(HL),A
-	INC	DE
-	POP	HL
-	INC	HL
-	DJNZ	NEO_UP
-	; Unpack NAT_OFF_OUTSP -> V_SP
+	; Fast contiguous LDIR unpack: +0..7 -> V_AF2..V_HL2,
+	; +8..19 -> V_AF..V_IY, +22..23 (NAT_OFF_OUTSP) -> V_SP
 	LD	HL,(FAR_DMA_PTR)
-	LD	DE,NAT_OFF_OUTSP
-	ADD	HL,DE
+	LD	DE,V_AF2
+	LD	BC,8
+	LDIR
+	LD	DE,V_AF
+	LD	BC,12
+	LDIR
+	INC	HL
+	INC	HL
 	LD	E,(HL)
 	INC	HL
 	LD	D,(HL)
@@ -2379,8 +2446,16 @@ NEO_UP:
 ;           CF=1 if must use VCPU_STEP_SW software fallback
 ;------------------------------------------------------------------------------
 CFN_FETCH:
-	; Read byte at HL via VM_READ8_RAW, store in NAT_INS_BUF[NAT_INS_LEN++]
+	; Read next opcode byte into NAT_INS_BUF[NAT_INS_LEN++]
+	LD	A,(NAT_FAST_F)
+	OR	A
+	JR	Z,CFNF_SLOW
+	; Fast path: HL points directly inside Common-RAM 4B prefetch buffer!
+	LD	A,(HL)
+	JR	CFNF_ST
+CFNF_SLOW:
 	CALL	VM_READ8_RAW
+CFNF_ST:
 	PUSH	HL
 	LD	HL,NAT_INS_LEN
 	LD	E,(HL)
@@ -2403,7 +2478,33 @@ CLASSIFY_FOR_NATIVE:
 	LD	(NAT_IDX),A
 	LD	(NAT_MEM_KIND),A
 	LD	(VFY_MEM_LEN),A
+	LD	(NAT_FAST_F),A
+	; Pre-fill NAT_INS_BUF with 4 NOPs for unrolled LDI in NAT_EXEC_ONE
+	LD	HL,0
+	LD	(NAT_INS_BUF),HL
+	LD	(NAT_INS_BUF+2),HL
+	; Use 1-switch NAT_FETCH4 when V_PC < 0x7FFD (99.9% of .COM code!)
 	LD	HL,(V_PC)
+	LD	DE,7FFDH
+	OR	A
+	SBC	HL,DE
+	LD	HL,(V_PC)
+	JR	NC,CFN_START_F
+	CALL	NAT_ENSURE_STUB
+	LD	HL,(V_PC)
+	LD	DE,(NAT_F4_PTR)
+	EX	DE,HL
+	CALL	CFN_CALL_F4
+	LD	A,1
+	LD	(NAT_FAST_F),A
+	LD	HL,(NAT_F4_BUF_PTR)
+	JR	CFN_START_F
+CFN_CALL_F4:
+	; Swap back: HL = V_PC, JP (DE) via JP_HL
+	PUSH	HL
+	EX	DE,HL
+	RET
+CFN_START_F:
 	CALL	CFN_FETCH		; Byte 0
 	CP	0DDH
 	JR	NZ,CFN_N_DD
@@ -7097,9 +7198,25 @@ BPF_NC:
 	RET
 
 BP_CHECK_PC:
-	; Returns CF=1 if V_PC matches an active breakpoint
+	; Returns CF=1 if V_PC hits an active BP (honors ZSID pass count!)
 	LD	HL,(V_PC)
-	JP	BP_FIND
+	CALL	BP_FIND
+	RET	NC
+	; DE -> matching 4-byte BP slot (addr_lo, addr_hi, enabled, pass_cnt)
+	EX	DE,HL
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	A,(HL)			; pass_cnt (0 or 1 = break now)
+	CP	2
+	JR	C,BPC_HIT
+	DEC	A
+	LD	(HL),A
+	OR	A			; CF = 0 (keep running)
+	RET
+BPC_HIT:
+	SCF
+	RET
 
 BP_TOGGLE:
 	; Input: HL = addr -> A=0 cleared, A=1 set, A=0FFH table full
@@ -7472,7 +7589,7 @@ DO_BP_MODAL:
 	JR	NZ,DBM_PARSE
 	; Empty input -> toggle at DIS_VIEW_PC
 	LD	DE,(DIS_VIEW_PC)
-	JR	DBM_TOG
+	JP	DBM_TOG
 DBM_PARSE:
 	; Check '-' or 'CLEAR' to clear all breakpoints
 	CP	'-'
@@ -7492,10 +7609,90 @@ DBM_CLR:
 	LD	(STAT_MSG_PTR),HL
 	RET
 DBM_SYM:
+	; Optional ZSID pass count: split at ',' (e.g. "_fact,5" or "0120,10")
+	XOR	A
+	LD	(BP_PASS_ARG),A
+	PUSH	HL
+DBM_FIND_C:
+	LD	A,(HL)
+	OR	A
+	JR	Z,DBM_NO_C
+	CP	','
+	JR	Z,DBM_HAS_C
+	INC	HL
+	JR	DBM_FIND_C
+DBM_HAS_C:
+	LD	(HL),0			; NUL-terminate symbol/addr token
+	INC	HL
+	CALL	PARSE_DEC8_HL		; A = 1..255 pass count
+	LD	(BP_PASS_ARG),A
+DBM_NO_C:
+	POP	HL
 	CALL	PARSE_ADDR_OR_SYM
-	JR	C,DBM_TOG
+	JR	C,DBM_TOG_CHK
 	LD	HL,STR_ST_NOSYM
 	LD	(STAT_MSG_PTR),HL
+	RET
+DBM_TOG_CHK:
+	LD	A,(BP_PASS_ARG)
+	OR	A
+	JR	Z,DBM_TOG
+	; Pass-count specified: set/update BP slot pass count (byte 3)
+	EX	DE,HL			; HL = target addr
+	PUSH	HL
+	CALL	BP_FIND
+	JR	C,DBM_UPD_P
+	POP	HL
+	PUSH	HL
+	CALL	BP_TOGGLE		; adds new slot if room
+	CP	0FFH
+	JR	Z,DBM_PFULL
+	POP	HL
+	CALL	BP_FIND
+	JR	NC,DBM_PDONE
+	JR	DBM_WR_P
+DBM_UPD_P:
+	POP	HL
+DBM_WR_P:
+	EX	DE,HL
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	A,(BP_PASS_ARG)
+	LD	(HL),A
+DBM_PDONE:
+	LD	HL,STR_ST_BPSET
+	LD	(STAT_MSG_PTR),HL
+	RET
+DBM_PFULL:
+	POP	HL
+	LD	HL,STR_ST_BPFULL
+	LD	(STAT_MSG_PTR),HL
+	RET
+
+PARSE_DEC8_HL:
+	CALL	SKIP_WS
+	LD	C,0
+PD8_LP:
+	LD	A,(HL)
+	SUB	'0'
+	CP	10
+	JR	NC,PD8_DN
+	LD	B,A
+	LD	A,C
+	ADD	A,A
+	ADD	A,A
+	ADD	A,C
+	ADD	A,A			; C * 10
+	ADD	A,B
+	LD	C,A
+	INC	HL
+	JR	PD8_LP
+PD8_DN:
+	LD	A,C
+	OR	A
+	RET	NZ
+	INC	A			; min pass count = 1
 	RET
 DBM_TOG:
 	PUSH	DE
@@ -8689,6 +8886,148 @@ DWM_BAD:
 	RET
 
 ;------------------------------------------------------------------------------
+; DO_FIND_MODAL: [F] Find hex bytes (e.g. ED B0) or ASCII ("TEXT") in RAM
+;   Starts searching at MEM_VIEW_ADDR + 1 across virtual 64KB; updates
+;   MEM_VIEW_ADDR and DIS_VIEW_PC on match.
+;------------------------------------------------------------------------------
+DO_FIND_MODAL:
+	XOR	A
+	LD	(PROMPT_BUF),A
+	LD	HL,STR_FND_HDR
+	LD	(MOD_HDR_PTR),HL
+	LD	HL,STR_FND_L1
+	LD	(MOD_L1_PTR),HL
+	LD	HL,STR_FND_L2
+	LD	(MOD_L2_PTR),HL
+	LD	A,24
+	LD	(MOD_MAX_LEN),A
+	CALL	RUN_INPUT_MODAL
+	RET	NC
+
+	LD	HL,PROMPT_BUF
+	CALL	SKIP_WS
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	; Parse into FIND_PAT_BUF (up to 12 bytes) -> FIND_PAT_LEN
+	LD	DE,FIND_PAT_BUF
+	LD	B,0
+	CP	'"'
+	JR	Z,DFM_STR
+	CP	27H			; single quote
+	JR	Z,DFM_STR
+	; Hex byte list (space-separated or packed pairs)
+DFM_HLP:
+	CALL	SKIP_WS
+	LD	A,(HL)
+	OR	A
+	JR	Z,DFM_P_DN
+	CALL	HEX_NIB_A
+	JR	C,DFM_BAD
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	LD	C,A
+	INC	HL
+	LD	A,(HL)
+	CALL	HEX_NIB_A
+	JR	C,DFM_BAD
+	OR	C
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	INC	B
+	LD	A,B
+	CP	12
+	JR	C,DFM_HLP
+	JR	DFM_P_DN
+DFM_STR:
+	LD	C,A			; closing quote char
+	INC	HL
+DFM_SLP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,DFM_P_DN
+	CP	C
+	JR	Z,DFM_P_DN
+	LD	(DE),A
+	INC	DE
+	INC	HL
+	INC	B
+	LD	A,B
+	CP	12
+	JR	C,DFM_SLP
+DFM_P_DN:
+	LD	A,B
+	OR	A
+	JR	Z,DFM_BAD
+	LD	(FIND_PAT_LEN),A
+	; Search virtual RAM from MEM_VIEW_ADDR + 1 up to 0x7FFF (or 0xFFFE)
+	LD	HL,(MEM_VIEW_ADDR)
+	INC	HL
+	LD	BC,07F00H		; scan up to 32KB forward
+DFM_SCAN:
+	PUSH	BC
+	PUSH	HL
+	LD	DE,FIND_PAT_BUF
+	LD	A,(FIND_PAT_LEN)
+	LD	B,A
+DFM_CMP:
+	CALL	VM_READ8_RAW
+	EX	DE,HL
+	CP	(HL)
+	EX	DE,HL
+	JR	NZ,DFM_MISS
+	INC	HL
+	INC	DE
+	DJNZ	DFM_CMP
+	; Match found!
+	POP	HL
+	POP	BC
+	LD	(MEM_VIEW_ADDR),HL
+	LD	(DIS_VIEW_PC),HL
+	LD	DE,STAT_DYN_BUF
+	LD	HL,STR_ST_FND
+	CALL	FMT_STR
+	LD	HL,(MEM_VIEW_ADDR)
+	CALL	FMT_HEX16
+	XOR	A
+	LD	(DE),A
+	LD	HL,STAT_DYN_BUF
+	LD	(STAT_MSG_PTR),HL
+	RET
+DFM_MISS:
+	POP	HL
+	POP	BC
+	INC	HL
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,DFM_SCAN
+	LD	HL,STR_ST_NOFND
+	LD	(STAT_MSG_PTR),HL
+	RET
+DFM_BAD:
+	LD	HL,STR_ST_NOSYM
+	LD	(STAT_MSG_PTR),HL
+	RET
+
+HEX_NIB_A:
+	CALL	TO_UPPER
+	SUB	'0'
+	RET	C
+	CP	10
+	CCF
+	RET	NC
+	SUB	7
+	CP	10
+	RET	C
+	CP	16
+	CCF
+	RET
+
+;------------------------------------------------------------------------------
 ; DO_EDIT_MODAL: [E] Live Register (HL=1234, A=42) or Memory (0200=FF, sym=val)
 ;------------------------------------------------------------------------------
 DO_EDIT_MODAL:
@@ -9261,8 +9600,7 @@ DRAW_DEBUG_SCREEN:
 	; Row 4: Section titles
 	CALL	FMT_DIS_PANE_HDR
 	CALL	PAD_LINE_TO_48
-	LD	HL,STR_REG_HDR
-	CALL	FMT_STR
+	CALL	FMT_REG_PANE_HDR
 	LD	H,4
 	LD	L,1
 	LD	B,80
@@ -9429,8 +9767,7 @@ DRAW_WIDE_SCREEN:
 	; Row 4: Top pane titles (76 | 40)
 	CALL	FMT_DIS_PANE_HDR
 	CALL	PAD_LINE_TO_76
-	LD	HL,STR_REG_HDR
-	CALL	FMT_STR
+	CALL	FMT_REG_PANE_HDR
 	LD	H,4
 	LD	L,1
 	LD	B,120
@@ -9566,6 +9903,20 @@ DWS_BLP:
 ;------------------------------------------------------------------------------
 ; Shared Disassembly Pane Formatters (Used by both 80x24 and 120x40)
 ;------------------------------------------------------------------------------
+FMT_REG_PANE_HDR:
+	LD	HL,STR_REG_HDR
+	CALL	FMT_STR
+	LD	A,(CFG_EXEC_MODE)
+	LD	HL,STR_BDG_SIM
+	OR	A
+	JR	Z,FRPH_GO
+	LD	HL,STR_BDG_NAT
+	CP	EXEC_NATIVE
+	JR	Z,FRPH_GO
+	LD	HL,STR_BDG_VFY
+FRPH_GO:
+	JP	FMT_STR
+
 FMT_DIS_PANE_HDR:
 	LD	DE,UI_LINE_BUF
 	LD	HL,STR_DIS_HDR
@@ -10426,7 +10777,16 @@ STR_EXT_SYM:	DB	".SYM: ",0
 STR_EXT_MAP:	DB	".MAP: ",0
 STR_SYMS_CL:	DB	" syms)",0
 STR_NO_SYMS:	DB	"No .SYM/.MAP)",0
-STR_REG_HDR:	DB	"| REGISTERS, FLAGS & STACK",0
+STR_REG_HDR:	DB	"| REGISTERS & FLAGS ",0
+STR_BDG_SIM:	DB	"[SIM]",0
+STR_BDG_NAT:	DB	"[NAT]",0
+STR_BDG_VFY:	DB	"[VFY]",0
+STR_ST_RUNCUR:	DB	"Reached cursor PC.",0
+STR_FND_HDR:	DB	"FIND BYTES OR ASCII IN RAM",0
+STR_FND_L1:	DB	"  Enter hex bytes or \"ASCII\" string:",0
+STR_FND_L2:	DB	"  Examples: ED B0, CD 05 00, \"OK\"",0
+STR_ST_FND:	DB	"Found at ",0
+STR_ST_NOFND:	DB	"Pattern not found.",0
 STR_RMEM_HDR:	DB	" REG POINTER MEMORY (16B)  ([M] Addr [/] Pg "
 		DB	"[Tab] Trace [^]] Console)",0
 STR_TR_PHDR:	DB	" PC TRACE RING (",0
@@ -10791,6 +11151,15 @@ VFY_MEM_ADDR:	DW	0
 VFY_MEM_LEN:	DB	0
 VFY_DIFF_NAT:	DW	0
 VFY_DIFF_SIM:	DW	0
+BP_PASS_ARG:	DB	0
+NAT_ENTRY_PTR:	DW	0
+NAT_SLOT_PTR:	DW	0
+NAT_F4_PTR:	DW	0
+NAT_F4_BUF_PTR:	DW	0
+NAT_RL_BASE:	DW	0
+NAT_FAST_F:	DB	0
+FIND_PAT_LEN:	DB	0
+FIND_PAT_BUF:	DS	12
 
 ; Uninitialized Far RAM BSS (accounted via mkprl.py --bss 10752)
 ZD_BSS_BASE:
