@@ -7199,6 +7199,9 @@ BPF_NC:
 
 BP_CHECK_PC:
 	; Returns CF=1 if V_PC hits an active BP (honors ZSID pass count!)
+	LD	A,(BP_COUNT)
+	OR	A
+	RET	Z			; Fast exit (CF=0) when 0 BPs set
 	LD	HL,(V_PC)
 	CALL	BP_FIND
 	RET	NC
@@ -9257,8 +9260,8 @@ TRACE_RECORD:
 	LD	A,H
 	LD	(DE),A
 	INC	DE
-	CALL	VM_READ8_RAW		; opcode byte at V_PC
-	LD	(DE),A
+	; Byte +2 reserved (Trace display disassembles directly at PC;
+	; skip bank-switching VM_READ8_RAW on every step!)
 	INC	DE
 	LD	A,(V_AF+1)		; A register
 	LD	(DE),A

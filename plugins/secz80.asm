@@ -156,6 +156,8 @@ TOK_INC			EQU	59
 TOK_DEC			EQU	60
 TOK_PLUSEQ		EQU	61
 TOK_MINUSEQ		EQU	62
+TOK_QMARK		EQU	63
+TOK_COLON		EQU	64
 
 ;==============================================================================
 ; Action 0: Main Execution (Compile Active Editor Buffer -> <NAME>.ASM)
@@ -1357,7 +1359,10 @@ LN_WS:
 	LD	A,B
 	CP	'*'
 	JR	NZ,LN_WS
+LN_BC_ST:
 	CALL	RAW_GETC
+	CP	'*'
+	JR	Z,LN_BC_ST
 	CP	'/'
 	JR	NZ,LN_WS
 	XOR	A
@@ -1417,7 +1422,7 @@ LN_EOF:
 
 LN_IDENT:
 	LD	DE,TOK_BUF
-	LD	B,11
+	LD	B,10			; 1st char + up to 10 more = 11 + NUL
 	LD	(DE),A
 	INC	DE
 LN_ILP:
@@ -1629,7 +1634,7 @@ LN_STR:
 	; Pool string literal into STR_POOL; TOK_VAL = string ID
 	LD	A,(STR_CNT)
 	CP	MAX_STRS
-	JR	NC,LNS_SKP
+	JP	NC,LNS_SKP
 	LD	L,A
 	LD	H,0
 	LD	(TOK_VAL),HL
@@ -1649,7 +1654,7 @@ LNS_LP:
 	OR	A
 	JR	Z,LNS_DN
 	CP	'"'
-	JR	Z,LNS_DN
+	JR	Z,LNS_CAT
 	CP	5CH
 	JR	NZ,LNS_ST
 	CALL	READ_ESC
@@ -1673,6 +1678,20 @@ LNS_ST:
 LNS_OV:
 	POP	AF
 	JR	LNS_LP
+LNS_CAT:
+	; C89 adjacent string literal concatenation ("a" "b")
+	CALL	RAW_GETC
+	CP	' '
+	JR	Z,LNS_CAT
+	CP	9
+	JR	Z,LNS_CAT
+	CP	10
+	JR	Z,LNS_CAT
+	CP	13
+	JR	Z,LNS_CAT
+	CP	'"'
+	JR	Z,LNS_LP
+	LD	(UNGOT_CH),A
 LNS_DN:
 	LD	HL,(STR_POOL_POS)
 	LD	DE,STR_POOL
@@ -1741,6 +1760,12 @@ LN_PUNCT:
 	JR	Z,LNP_1
 	CP	'~'
 	LD	B,TOK_TILDE
+	JR	Z,LNP_1
+	CP	'?'
+	LD	B,TOK_QMARK
+	JR	Z,LNP_1
+	CP	':'
+	LD	B,TOK_COLON
 	JR	Z,LNP_1
 	JR	LNP_2
 LNP_1:
@@ -2162,6 +2187,15 @@ IS_LV_BYTE:
 	LD	A,(LV_FLAGS)
 	AND	TF_CHAR | TF_PTR
 	CP	TF_CHAR
+	RET
+
+IS_PTR16_A:
+	; Returns NZ iff type flags in A represent pointer to 16-bit element
+	; (TF_PTR set, and NOT single-level char* / char[]).
+	BIT	2,A			; TF_PTR set?
+	RET	Z			; No -> Z (not pointer)
+	AND	TF_CHAR | TF_PTRPTR
+	CP	TF_CHAR			; Z if single-level char*, NZ if 2B ptr
 	RET
 
 EMIT_LOAD_LV:
@@ -3008,10 +3042,17 @@ PPF_ID_GO:
 	JR	Z,PPF_ID_OP
 	LD	HL,STR_DEC_HL
 PPF_ID_OP:
+	PUSH	HL
 	CALL	EMIT_STR
+	POP	HL
+	LD	A,(LV_FLAGS)
+	CALL	IS_PTR16_A
+	CALL	NZ,EMIT_STR		; 16-bit pointer: step by 2 bytes
 	CALL	EMIT_STORE_LV
 	LD	HL,STR_POP_HL		; restore old value
 	CALL	EMIT_STR
+	LD	A,(LV_FLAGS)
+	LD	(EXPR_FLG),A
 	XOR	A
 	LD	(LV_KIND),A
 	RET
@@ -3119,7 +3160,14 @@ PUA_L:
 PUA_DN:
 	XOR	A
 	LD	(LV_KIND),A
-	LD	A,TF_PTR | TF_UNSIG
+	LD	A,(LV_FLAGS)
+	LD	B,A
+	AND	TF_CHAR
+	BIT	2,B			; already TF_PTR?
+	JR	Z,PUA_P1
+	OR	TF_PTRPTR
+PUA_P1:
+	OR	TF_PTR | TF_UNSIG
 	LD	(EXPR_FLG),A
 	RET
 
@@ -3144,8 +3192,15 @@ PUP_NI:
 	JR	Z,PUP_OP
 	LD	HL,STR_DEC_HL
 PUP_OP:
+	PUSH	HL
 	CALL	EMIT_STR
+	POP	HL
+	LD	A,(LV_FLAGS)
+	CALL	IS_PTR16_A
+	CALL	NZ,EMIT_STR		; 16-bit pointer: step by 2 bytes
 	CALL	EMIT_STORE_LV
+	LD	A,(LV_FLAGS)
+	LD	(EXPR_FLG),A
 	XOR	A
 	LD	(LV_KIND),A
 	RET
@@ -3223,21 +3278,94 @@ PA_LP:
 	CP	TOK_MINUS
 	RET	NZ
 PA_OP:
-	PUSH	AF
+	PUSH	AF			; save op
+	LD	A,(EXPR_FLG)
+	PUSH	AF			; save LHS flags
 	LD	HL,STR_PUSH_HL
 	CALL	EMIT_STR
 	CALL	LEX_NEXT
 	CALL	PARSE_MUL
-	POP	AF
+	POP	BC			; B = LHS flags
+	LD	A,(EXPR_FLG)
+	LD	C,A			; C = RHS flags
+	POP	AF			; A = op
 	CP	TOK_PLUS
 	JR	NZ,PA_SUB
+	; --- Addition: check p + n, n + p, or int + int ---
+	BIT	2,B			; LHS is pointer?
+	JR	Z,PA_P_CHK_R
+	; LHS is pointer: scale RHS by 2 if LHS is 16-bit pointer
+	LD	A,B
+	CALL	IS_PTR16_A
+	JR	Z,PA_P_LDO
+	LD	HL,STR_ADD_HLHL
+	CALL	EMIT_STR
+PA_P_LDO:
 	LD	HL,STR_POP_ADD
 	CALL	EMIT_STR
+	LD	A,B
+	LD	(EXPR_FLG),A
+	JR	PA_LP
+PA_P_CHK_R:
+	BIT	2,C			; RHS is pointer (n + p)?
+	JR	Z,PA_P_INT
+	LD	A,C
+	CALL	IS_PTR16_A
+	JR	Z,PA_P_R1
+	LD	HL,STR_POP_ADD_SL
+	CALL	EMIT_STR
+	JR	PA_P_RF
+PA_P_R1:
+	LD	HL,STR_POP_ADD
+	CALL	EMIT_STR
+PA_P_RF:
+	LD	A,C
+	LD	(EXPR_FLG),A
+	JR	PA_LP
+PA_P_INT:
+	LD	HL,STR_POP_ADD
+	CALL	EMIT_STR
+	LD	A,B
+	OR	C
+	LD	(EXPR_FLG),A
 	JR	PA_LP
 PA_SUB:
+	; --- Subtraction: check p - q, p - n, or int - int ---
+	BIT	2,B			; LHS is pointer?
+	JR	Z,PA_S_INT
+	BIT	2,C			; RHS also pointer (p - q)?
+	JR	NZ,PA_S_PP
+	; p - n: scale RHS by 2 if LHS is 16-bit pointer
+	LD	A,B
+	CALL	IS_PTR16_A
+	JR	Z,PA_S_PN
+	LD	HL,STR_ADD_HLHL
+	CALL	EMIT_STR
+PA_S_PN:
 	LD	HL,STR_POP_SUB
 	CALL	EMIT_STR
-	JR	PA_LP
+	LD	A,B
+	LD	(EXPR_FLG),A
+	JP	PA_LP
+PA_S_PP:
+	LD	HL,STR_POP_SUB
+	CALL	EMIT_STR
+	LD	A,B
+	CALL	IS_PTR16_A
+	JR	Z,PA_S_PPD
+	LD	HL,STR_SRA_HL
+	CALL	EMIT_STR
+PA_S_PPD:
+	XOR	A
+	LD	(EXPR_FLG),A
+	JP	PA_LP
+PA_S_INT:
+	LD	HL,STR_POP_SUB
+	CALL	EMIT_STR
+	LD	A,B
+	OR	C
+	LD	(EXPR_FLG),A
+	JP	PA_LP
 
 PARSE_SHIFT:
 	CALL	PARSE_ADD
@@ -3576,6 +3704,50 @@ PLO_LP:
 	CALL	EMIT_LBL
 	JR	PLO_LP
 
+PCOND_LP:
+	; C89 ternary conditional operator: cond ? true_expr : false_expr
+	LD	A,TOK_QMARK
+	CALL	LEX_MATCH
+	RET	NC
+	CALL	NEW_LBL
+	PUSH	HL			; l_false
+	CALL	NEW_LBL
+	PUSH	HL			; l_done
+	LD	HL,STR_TST_HL
+	CALL	EMIT_STR
+	POP	BC			; l_done
+	POP	HL			; l_false
+	PUSH	HL
+	PUSH	BC
+	LD	DE,STR_CC_Z
+	CALL	EMIT_JP_CC
+	CALL	PARSE_EXPR		; true branch -> HL
+	LD	A,(EXPR_FLG)
+	PUSH	AF			; save true-branch flags
+	LD	A,TOK_COLON
+	CALL	LEX_EXPECT
+	POP	DE			; D = true flags
+	POP	HL			; l_done
+	PUSH	HL
+	PUSH	DE
+	CALL	EMIT_JP
+	POP	DE			; D = true flags
+	POP	BC			; l_done
+	POP	HL			; l_false
+	PUSH	BC			; save l_done
+	PUSH	DE			; save true flags
+	CALL	EMIT_LBL
+	CALL	PARSE_ASSIGN		; false branch (right-assoc) -> HL
+	POP	DE			; D = true flags
+	LD	A,(EXPR_FLG)
+	OR	D
+	LD	(EXPR_FLG),A
+	POP	HL			; l_done
+	CALL	EMIT_LBL
+	XOR	A
+	LD	(LV_KIND),A
+	RET
+
 PARSE_ASSIGN:
 	CALL	PARSE_UNARY
 	LD	A,(CUR_TOK)
@@ -3596,7 +3768,8 @@ PARSE_ASSIGN:
 	CALL	PBX_LP
 	CALL	PBO_LP
 	CALL	PLA_LP
-	JP	PLO_LP
+	CALL	PLO_LP
+	JP	PCOND_LP
 
 PAS_DO:
 	; Save operator + active LVal (kind, flags, off, name) on stack
@@ -3669,14 +3842,21 @@ PAS_EQ:
 	LD	(LV_FLAGS),A
 	POP	BC			; B = op
 	LD	A,B
+	CP	TOK_ASSIGN
+	JR	Z,PAS_ST
+	LD	A,(LV_FLAGS)
+	CALL	IS_PTR16_A
+	JR	Z,PAS_NS
+	LD	HL,STR_ADD_HLHL
+	CALL	EMIT_STR
+PAS_NS:
+	LD	A,B
 	CP	TOK_PLUSEQ
 	JR	NZ,PAS_CM
 	LD	HL,STR_POP_ADD
 	CALL	EMIT_STR
 	JR	PAS_ST
 PAS_CM:
-	CP	TOK_MINUSEQ
-	JR	NZ,PAS_ST
 	LD	HL,STR_POP_SUB
 	CALL	EMIT_STR
 PAS_ST:
@@ -5917,8 +6097,11 @@ STR_POP_BC:	DB	9,"POP",9,"BC",10,0
 STR_EX_DEHL:	DB	9,"EX",9,"DE, HL",10,0
 STR_ADD_HLHL:	DB	9,"ADD",9,"HL, HL",10,0
 STR_POP_ADD:	DB	9,"POP",9,"DE",10,9,"ADD",9,"HL, DE",10,0
+STR_POP_ADD_SL:	DB	9,"POP",9,"DE",10,9,"EX",9,"DE, HL",10
+		DB	9,"ADD",9,"HL, HL",10,9,"ADD",9,"HL, DE",10,0
 STR_POP_SUB:	DB	9,"POP",9,"DE",10,9,"EX",9,"DE, HL",10,9,"OR",9,"A",10
 		DB	9,"SBC",9,"HL, DE",10,0
+STR_SRA_HL:	DB	9,"SRA",9,"H",10,9,"RR",9,"L",10,0
 STR_INC_HL:	DB	9,"INC",9,"HL",10,0
 STR_DEC_HL:	DB	9,"DEC",9,"HL",10,0
 STR_NEG_HL:	DB	9,"XOR",9,"A",10,9,"SUB",9,"L",10,9,"LD",9,"L, A",10

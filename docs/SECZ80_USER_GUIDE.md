@@ -320,7 +320,7 @@ From the `SE.COM` splash screen, press `p` to open the Plugin Manager:
 - **Control flow**: `if`/`else`, `while`, `for`, `break`, `continue`,
   `return`, recursive function calls.
 - **Operators**: `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `~`, `!`, `<<`,
-  `>>`, `&&`, `||`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `++`, `--`, `=`,
+  `>>`, `&&`, `||`, `?:`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `++`, `--`, `=`,
   `+=`, `-=`, unary `-`, `*`, `&`.
 - **Preprocessor**: `#define NAME VALUE`, `#ifdef`, `#ifndef`, `#else`,
   `#endif`, `#asm`..`#endasm`, `//` and `/* ... */` comments.
