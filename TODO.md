@@ -1437,6 +1437,115 @@ have been resolved and archived.
       and `remote add/rename` name normalization in `_resolve_ccp_refs()`.
       Guarded by Step 12 in `tests/test_cpnet_git_proto.py`.
 
+  - [x] **Bug 2.1.69: `SECZ80.PRL` Omits 2-Byte Element Scaling on 16-Bit
+    Pointer Arithmetic and Drops Type Flags in `&x` (`PU_ADDR`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SECZ80.PRL` (`plugins/secz80.asm`).
+    - *Reference*: `plugins/secz80.asm` (`IS_PTR16_A`, `PPF_INCDEC`, `PU_PRE`,
+      `PU_ADDR`, `PARSE_ADD`, `PARSE_ASSIGN`),
+      `tests/test_secz80_prl_c_bugs.py`.
+    - *Symptom*: Discovered during the 4-hour physical RC2014 C coding &
+      debugging HIL campaign (`EDGEC.C` `test_ptr_arith()` returned `12830`
+      instead of GCC ground truth `100`): incrementing/decrementing (`p++`,
+      `++p`, `p--`, `--p`) or adding/subtracting (`p + n`, `n + p`, `p - n`,
+      `p - q`, `p += n`, `p -= n`) on `int *` / `unsigned int *` / `char **`
+      stepped by 1 byte instead of `sizeof(*p) = 2` bytes, reading misaligned
+      word halves; taking `&c` on a `char` dropped `TF_CHAR` and `TF_PTRPTR`.
+    - *Root Cause*: `PPF_INCDEC` and `PU_PRE` unconditionally emitted a single
+      `INC HL` / `DEC HL`; `PARSE_ADD` and `PARSE_ASSIGN` omitted `ADD HL,HL`
+      index scaling and `SRA H / RR L` pointer-difference scaling; `PUA_DN`
+      overwrote `EXPR_FLG` with `TF_PTR | TF_UNSIG`.
+    - *Resolution*: Added `IS_PTR16_A` helper (`TF_PTR` set and not single-
+      level `char *`), emitted double `INC/DEC HL` in `PPF_INCDEC` / `PU_PRE`,
+      added full `p+n`, `n+p`, `p-n`, `p-q` (`SRA H / RR L`), and `p+=n`/`p-=n`
+      scaling in `PARSE_ADD` and `PARSE_ASSIGN`, and preserved `TF_CHAR` /
+      `TF_PTRPTR` in `PUA_DN`. Verified on physical RC2014 (`EDGEC.C`,
+      `QSORT.C`, `EDGEC6.C`).
+
+  - [x] **Bug 2.1.70: `SECZ80.PRL` `LN_IDENT` Off-by-One Overruns 12-Byte
+    Identifier Slots, Emitting Unterminated Far-RAM Garbage in `.ASM` [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SECZ80.PRL` (`plugins/secz80.asm`).
+    - *Reference*: `plugins/secz80.asm` (`LN_IDENT`),
+      `tests/test_secz80_prl_c_bugs.py`.
+    - *Symptom*: Compiling C functions or identifiers of `>= 12` characters
+      (`test_short_circuit`, `test_local_arr`, `test_inc_dec`) emitted binary
+      Far-RAM garbage concatenated onto `.ASM` labels and `CALL` operands
+      (`_test_short_c<garbage>g_side:`), failing `Z80ASM.PRL` assembly.
+    - *Root Cause*: `LN_IDENT` stored the first character into `TOK_BUF[0]`
+      and then looped `LD B, 11` (up to 12 chars + NUL at byte 12), whereas
+      `GSYM_ADD`, `LSYM_ADD`, and all `BC, 12` `LDIR` copies (`ID_TMP`,
+      `FN_NAME`, `LV_NAME`) copy 12 bytes (11 chars + NUL), dropping byte 12.
+    - *Resolution*: Changed `LN_IDENT` loop count from `LD B, 11` to `LD B, 10`
+      so identifiers truncate consistently to 11 chars + NUL (12 bytes total)
+      across lexer, copies, and symbol tables. Verified on physical RC2014
+      (`EDGEC.C`, `EDGEC2.C`).
+
+  - [x] **Bug 2.1.71: `SECZ80.PRL` `LN_STR` Does Not Concatenate Adjacent C89
+    String Literals (`"a" "b"`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SECZ80.PRL` (`plugins/secz80.asm`).
+    - *Reference*: `plugins/secz80.asm` (`LN_STR`, `LNS_CAT`),
+      `tests/test_secz80_prl_c_bugs.py`.
+    - *Symptom*: Multi-line adjacent string literals in `BFVM.C` and
+      `BASE64.C` (`"ABC" "DEF"`) failed `SECZ80.PRL` parsing with syntax errors
+      because each quoted fragment emitted a separate `TOK_STR`.
+    - *Root Cause*: `LN_STR` terminated `TOK_STR` immediately upon the first
+      closing `'"'` without checking for a subsequent adjacent `'"'`.
+    - *Resolution*: Added `LNS_CAT` in `LN_STR` to skip intervening whitespace
+      / CR / LF after closing `'"'`, continuing into `LNS_LP` if immediately
+      followed by another `'"'` and otherwise restoring `UNGOT_CH`. Verified on
+      physical RC2014 (`BFVM.C`, `BASE64.C`).
+
+  - [x] **Bug 2.1.72: `SECZ80.PRL` Lacks C89 Ternary Conditional Operator
+    (`cond ? a : b`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SECZ80.PRL` (`plugins/secz80.asm`).
+    - *Reference*: `plugins/secz80.asm` (`TOK_QMARK`, `TOK_COLON`, `LN_PUNCT`,
+      `PCOND_LP`, `PARSE_ASSIGN`), `tests/test_secz80_prl_c_bugs.py`.
+    - *Symptom*: Compiling `BASE64.C` (`b1 = (i < len) ? (in[i++] & 0xFF) : -1`)
+      failed with 6 syntax errors in `SECZ80.PRL`.
+    - *Root Cause*: `'?'` and `':'` were unrecognized punctuation tokens and
+      `PARSE_ASSIGN` ended its precedence cascade at `PLO_LP`.
+    - *Resolution*: Added `TOK_QMARK` / `TOK_COLON` in `LN_PUNCT` and
+      right-associative `PCOND_LP` after `PLO_LP`, supporting nested and
+      chained ternaries (`a ? b : c ? d : e`). Verified on physical RC2014
+      (`BASE64.C`, `ROMAN.C`, `EDGEC4.C`, `TICTAC.C`).
+
+  - [x] **Bug 2.1.73: `SECZ80.PRL` `IN_BLK_CMT` Consumes Repeated `*` Before
+    `/`, Failing to Close `/**/` and `/** ... **/` Comments [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SECZ80.PRL` (`plugins/secz80.asm`).
+    - *Reference*: `plugins/secz80.asm` (`LN_BC_ST`),
+      `tests/test_secz80_prl_c_bugs.py`.
+    - *Symptom*: Block comments ending with an even run of asterisks (`/**/`
+      or `/** doc **/`) failed to clear `IN_BLK_CMT`, silently swallowing all
+      subsequent source lines until EOF or the next `*/`.
+    - *Root Cause*: When `B == '*'` inside `IN_BLK_CMT`, `RAW_GETC` read the
+      next character and jumped back to `LN_WS` whenever it was not `'/'`,
+      discarding a second `'*'` that immediately preceded `'/'`.
+    - *Resolution*: Added `LN_BC_ST` loop while `RAW_GETC` returns `'*'`
+      before checking `CP '/'`. Verified on physical RC2014 (`EDGEC6.C`).
+
+  - [x] **Bug 2.1.74: `Z80DBG.PRL` `TRACE_RECORD` Performs Unused Per-Step
+    Bank-Switching `VM_READ8_RAW` and `BP_CHECK_PC` Scans Empty Table [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `Z80DBG.PRL` (`plugins/z80dbg.asm`).
+    - *Reference*: `plugins/z80dbg.asm` (`TRACE_RECORD`, `BP_CHECK_PC`).
+    - *Symptom*: Profiling C workloads (`FORTH.C`, `LIFE.C`, `MANDEL.C`) inside
+      `Z80DBG.PRL` on 7.37 MHz physical RC2014 revealed unnecessary execution
+      overhead on every virtual instruction.
+    - *Root Cause*: `TRACE_RECORD` called bank-switching `VM_READ8_RAW` on
+      every step to write `TRACE_RING` byte `+2`, which neither `FMT_TRACE_ROW`
+      nor `DRAW_TRACE_PANE` reads (both disassemble directly at `PC`); in
+      addition, `BP_CHECK_PC` scanned all 16 `BP_TBL` slots even when
+      `BP_COUNT == 0`.
+    - *Resolution*: Removed the unused `CALL VM_READ8_RAW` in `TRACE_RECORD`
+      and added `LD A,(BP_COUNT) / OR A / RET Z` fast-exit in `BP_CHECK_PC`.
+      Measured on physical RC2014 (`FORTH.C`): `NATIVE` dropped from `11.81s`
+      to `8.26s` (`43%` faster) and `VERIFY` from `16.97s` to `13.45s` (`26%`
+      faster).
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
