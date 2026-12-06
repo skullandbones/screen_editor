@@ -1,0 +1,67 @@
+#!/bin/bash
+# .githooks/pre-receive.colossus.sample
+# Server-side Git pre-receive hook for colossus (/git_repos/screen_editor.git)
+#
+# Install on colossus (owned by root/admin, chmod 755):
+#   cp check_py_security.py /usr/local/libexec/se-py-audit/check_py_security.py
+#   cp security_policy.json /usr/local/libexec/se-py-audit/security_policy.json
+#   cp .githooks/pre-receive.colossus.sample \
+#       /git_repos/screen_editor.git/hooks/pre-receive
+#   chmod 755 /git_repos/screen_editor.git/hooks/pre-receive
+#
+# Because this hook uses an admin-owned copy of check_py_security.py and
+# security_policy.json outside the repository, neither '--no-verify' nor a
+# tampered commit can weaken or bypass the security gate.
+
+set -euo pipefail
+
+AUDIT_DIR="${SE_AUDIT_DIR:-/usr/local/libexec/se-py-audit}"
+AUDIT_BIN="$AUDIT_DIR/check_py_security.py"
+ZERO_OID="0000000000000000000000000000000000000000"
+
+if [ ! -f "$AUDIT_BIN" ]; then
+    echo "[-] pre-receive: Missing $AUDIT_BIN on server." >&2
+    exit 1
+fi
+
+tmpdir=$(mktemp -d /tmp/se_prerecv.XXXXXX)
+trap 'rm -rf "$tmpdir"' EXIT
+
+while read -r oldrev newrev refname; do
+    if [ "$newrev" = "$ZERO_OID" ]; then
+        continue
+    fi
+    if [ "$oldrev" = "$ZERO_OID" ]; then
+        range="$newrev"
+    else
+        range="$oldrev..$newrev"
+    fi
+
+    # Extract changed .py blobs from newrev and scan against admin policy
+    py_list=$(git diff-tree -r --no-commit-id --name-only \
+        --diff-filter=ACM "$range" -- '*.py' || true)
+    if [ -z "$py_list" ]; then
+        continue
+    fi
+
+    files=()
+    while IFS= read -r rel; do
+        [ -z "$rel" ] && continue
+        mkdir -p "$tmpdir/$(dirname "$rel")"
+        git show "$newrev:$rel" > "$tmpdir/$rel"
+        files+=("$tmpdir/$rel")
+    done <<< "$py_list"
+
+    if [ "${#files[@]}" -gt 0 ]; then
+        if ! python3 "$AUDIT_BIN" \
+            --root "$tmpdir" \
+            --policy "$AUDIT_DIR/security_policy.json" \
+            "${files[@]}"; then
+            echo "[-] pre-receive: Push to $refname rejected by Python" \
+                 "security audit." >&2
+            exit 1
+        fi
+    fi
+done
+
+exit 0

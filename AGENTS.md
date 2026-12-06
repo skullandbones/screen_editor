@@ -219,8 +219,9 @@ How:
 8. **Pre-Merge Validation & Test Summaries (MANDATORY)**:
    * Agents must not merge unvalidated commits into the `master` branch.
    * All changes must undergo rigorous local validation (sanity checks,
-     regression test suites, line length checks, and TPA headroom audits)
-     prior to requesting a merge.
+     regression test suites, line length checks, Python security audits via
+     `make check-security`, and TPA headroom audits) prior to requesting a
+     merge.
    * **Mandatory Multi-Variant Build Verification (`build_all_variants.py`)**:
      - Running `python3 build_all_variants.py` (or `make build-all`) is
        STRICTLY MANDATORY prior to requesting authorization to merge to the
@@ -429,6 +430,80 @@ How:
       - Once the user resolves an ambiguity, agents must immediately update
         the authoritative specification document to record the clarification,
         ensuring all other agent workspaces remain aligned.
+
+13. **Python Security & Backdoor Prevention (MANDATORY & ENFORCED)**:
+    * **Mandatory Static Security Audit (`check_py_security.py`)**:
+      - Every Python script added or modified in the repository MUST pass
+        the zero-dependency AST and Unicode BiDi security scanner before
+        commit and prior to requesting merge to `master`:
+        ```bash
+        python3 check_py_security.py
+        ```
+        or:
+        ```bash
+        make check-security
+        ```
+      - Command options:
+        * `python3 check_py_security.py`: Audits all tracked `.py` files.
+        * `python3 check_py_security.py --staged`: Audits staged git index
+          blobs (enforced automatically by `.githooks/pre-commit`).
+        * `python3 check_py_security.py --diff`: Audits modified/new `.py`
+          files in the working tree.
+        * `python3 check_py_security.py --summary`: Includes allowlisted
+          capability entries in the audit report.
+      - Enforced rule classes (`PYSEC-000` through `PYSEC-011`):
+        * `PYSEC-000`: Unparseable Python syntax preventing static audit.
+        * `PYSEC-001`: Unicode Trojan Source / BiDi override controls
+          (strictly prohibited; never allowlistable).
+        * `PYSEC-002`: Dynamic execution (`eval`, `exec`, `compile`,
+          `__import__`, dynamic `importlib.import_module`, `getattr` on
+          `builtins`).
+        * `PYSEC-003`: Unsafe deserialization (`pickle`, `marshal`, `shelve`,
+          `yaml.load` without `SafeLoader`).
+        * `PYSEC-004`: Network modules and listeners (`socket`, `urllib`,
+          `http.client`, `requests`, `paramiko`, `asyncio` network calls).
+        * `PYSEC-005`: Shell execution (`os.system`, `os.popen`, `pty.spawn`,
+          `subprocess(..., shell=True)`).
+        * `PYSEC-006`: Restricted network/admin binaries (`curl`, `wget`,
+          `nc`, `ssh`, `sudo`, `crontab`, `systemctl`) and inline
+          `python -c` in `subprocess`.
+        * `PYSEC-007`: Native FFI imports (`ctypes`, `cffi`).
+        * `PYSEC-008`: Sensitive host path literals (`.ssh`,
+          `authorized_keys`, `id_rsa`, `/etc/shadow`, `.bashrc`, `/dev/tcp/`,
+          `.gnupg`, `.aws`, `.git/hooks`).
+        * `PYSEC-009`: Obfuscation payloads (large `base64` blobs or combined
+          decode imports with dynamic execution).
+        * `PYSEC-010`: Privilege escalation (`os.setuid`, `os.chroot`, SUID
+          `chmod`).
+        * `PYSEC-011`: Direct process replacement (`os.exec*`, `os.spawn*`).
+    * **Human-Reviewed Capability Policy & Gate Integrity**:
+      - `security_policy.json` records the exact, human-reviewed per-file
+        capability allowlist for legitimate repo tools (e.g. local ZEsarUX
+        ZRCP loopback sockets, `pty.fork()` test harnesses, `.so`/PAM FFI).
+      - Agents are STRICTLY FORBIDDEN from silently adding entries to
+        `security_policy.json`, weakening rules in `check_py_security.py`,
+        or bypassing `.githooks/pre-commit` (e.g. via `git commit
+        --no-verify`). Any policy addition or rule change MUST be explicitly
+        justified and approved by the user.
+      - `.githooks/pre-receive.colossus.sample` provides a server-side push
+        gate template backed by an admin-owned copy of `check_py_security.py`
+        and `security_policy.json` outside the repository.
+    * **Defense-in-Depth Runtime Containment (`tools/py_sandbox_run.py`)**:
+      - When validating newly authored or untrusted Python scripts, execute
+        them through the runtime sandbox launcher:
+        ```bash
+        python3 tools/py_sandbox_run.py <script.py> [args...]
+        ```
+      - The sandbox layers static AST preflight, optional Linux kernel
+        network namespace isolation (`bwrap --unshare-net` / `unshare -rn`),
+        and Python 3 `sys.addaudithook()` enforcement blocking runtime
+        network calls, `os.system()`, `ctypes.dlopen()`, dangerous
+        subprocesses, sensitive host paths, and writes outside the workspace
+        or system temp directory.
+    * **Security Suite Regression Gate**:
+      - Any change to security tooling or policies MUST pass
+        `python3 tests/test_py_security.py` in addition to
+        `make check-security` before merge authorization is requested.
 
 ---
 

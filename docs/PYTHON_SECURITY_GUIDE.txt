@@ -1,0 +1,377 @@
+================================================================================
+  PYTHON SECURITY & BACKDOOR PREVENTION — IDIOT'S GUIDE (INSTALL & USAGE)
+================================================================================
+
+This plain-text guide explains, step by step, how to install, use, and maintain
+the SE repository's Python security protections.
+
+--------------------------------------------------------------------------------
+1. WHAT THIS PROTECTS AGAINST (IN PLAIN ENGLISH)
+--------------------------------------------------------------------------------
+
+When AI assistants or contributors write Python scripts (tests, build helpers,
+tools), a bug or an indirect prompt-injection attack (for example, hidden text
+on a web page) could try to sneak malicious code into a script:
+  - Reverse shells or outbound connections stealing files or keys
+  - Hidden commands using eval(), exec(), os.system(), or base64 blobs
+  - Reading host secrets (~/.ssh, /etc/shadow, .aws, .gnupg)
+  - Modifying persistence files (~/.bashrc, .git/hooks)
+  - Invisible Unicode Trojan Source characters hiding real code
+
+Protection works in FOUR independent layers so no single bypass breaks security:
+
+  Layer 1: Static Scanner   (check_py_security.py + security_policy.json)
+           Reads every Python file's syntax tree BEFORE execution or commit.
+
+  Layer 2: Local Git Hook   (.githooks/pre-commit)
+           Automatically blocks bad Python scripts on every `git commit`.
+
+  Layer 3: Server Push Gate (.githooks/pre-receive.colossus.sample)
+           Runs on `colossus` using an admin-owned copy outside the repo.
+           Cannot be skipped with `--no-verify` or tampered repo files.
+
+  Layer 4: Runtime Sandbox  (tools/py_sandbox_run.py)
+           Runs new or untrusted scripts with network disabled and Python
+           audit hooks blocking backdoor behavior even if code is obfuscated.
+
+--------------------------------------------------------------------------------
+2. QUICK START — EVERYDAY COMMANDS (CHEAT SHEET)
+--------------------------------------------------------------------------------
+
+Run all commands from the repository root directory:
+
+  Audit every Python file in the repo:
+    make check-security
+    (same as: python3 check_py_security.py)
+
+  Audit only modified or newly added Python files:
+    python3 check_py_security.py --diff
+
+  Audit one specific script before running it:
+    python3 check_py_security.py path/to/script.py
+
+  Audit the whole repo AND print every allowlisted exception:
+    python3 check_py_security.py --summary
+
+  Run a new or untrusted Python script safely inside the sandbox:
+    python3 tools/py_sandbox_run.py path/to/script.py [script args...]
+
+  Run the automated security self-test suite (proves all defenses work):
+    python3 tests/test_py_security.py
+
+--------------------------------------------------------------------------------
+3. PART 1: LOCAL MACHINE SETUP (ONE-TIME PER CLONE)
+--------------------------------------------------------------------------------
+
+Step 1: Verify Git is configured to use the repository's `.githooks` directory:
+
+    git config core.hooksPath
+
+  Expected output:
+    .githooks
+
+  If the output is blank or different, enable the hooks now:
+
+    git config core.hooksPath .githooks
+
+Step 2: Confirm hook scripts and scanner scripts are executable:
+
+    chmod +x .githooks/pre-commit .githooks/commit-msg
+    chmod +x check_py_security.py tools/py_sandbox_run.py
+
+Step 3: Run the baseline audit and self-test suite:
+
+    make check-security
+    python3 tests/test_py_security.py
+
+  Expected output:
+    [+] Python security audit PASSED: ... 0 blocked ...
+    [+] All Python Security Verification tests PASSED in ...s!
+
+  NOTE: If additional git clones of `screen_editor` exist on the machine,
+  repeat Step 1 (`git config core.hooksPath .githooks`) inside each clone.
+
+--------------------------------------------------------------------------------
+4. PART 2: INSTALLING THE SERVER-SIDE GATE ON COLOSSUS (RECOMMENDED)
+--------------------------------------------------------------------------------
+
+Why install on `colossus`?
+  Local hooks can be skipped with `git commit --no-verify`, or an agent could
+  try to edit local `security_policy.json`. Putting an admin-owned copy on the
+  remote Git server (`colossus`) guarantees EVERY push is audited against a
+  policy that neither an agent nor a developer push can tamper with.
+
+Step 1: Copy the 3 files from this workspace to `colossus` (adjust SSH port/
+        host if needed; default repo remote is ssh://192.168.1.53:2223):
+
+    scp -P 2223 \
+        check_py_security.py \
+        security_policy.json \
+        .githooks/pre-receive.colossus.sample \
+        192.168.1.53:/tmp/
+
+Step 2: SSH into `colossus` as an admin/root user and install them outside the
+        repository under `/usr/local/libexec/se-py-audit`:
+
+    ssh -p 2223 192.168.1.53
+
+    sudo mkdir -p /usr/local/libexec/se-py-audit
+    sudo cp /tmp/check_py_security.py /usr/local/libexec/se-py-audit/
+    sudo cp /tmp/security_policy.json /usr/local/libexec/se-py-audit/
+    sudo chown -R root:root /usr/local/libexec/se-py-audit
+    sudo chmod 755 /usr/local/libexec/se-py-audit/check_py_security.py
+    sudo chmod 644 /usr/local/libexec/se-py-audit/security_policy.json
+
+Step 3: Install the `pre-receive` hook into the bare repository on `colossus`:
+
+    sudo cp /tmp/pre-receive.colossus.sample \
+        /git_repos/screen_editor.git/hooks/pre-receive
+    sudo chown root:root /git_repos/screen_editor.git/hooks/pre-receive
+    sudo chmod 755 /git_repos/screen_editor.git/hooks/pre-receive
+
+Step 4: Clean up the temporary copies on `colossus`:
+
+    rm -f /tmp/check_py_security.py \
+          /tmp/security_policy.json \
+          /tmp/pre-receive.colossus.sample
+
+Step 5: Verify the installation on `colossus`:
+
+    python3 /usr/local/libexec/se-py-audit/check_py_security.py \
+        --policy /usr/local/libexec/se-py-audit/security_policy.json \
+        /usr/local/libexec/se-py-audit/check_py_security.py
+
+  Expected output:
+    [+] Python security audit PASSED: 1 file(s) scanned, 0 blocked, ...
+
+  HOW TO UPDATE THE SERVER POLICY LATER:
+  Whenever a human approves a legitimate change to `security_policy.json` or
+  `check_py_security.py`, copy the reviewed file back into
+  `/usr/local/libexec/se-py-audit/` on `colossus` as root/admin.
+
+--------------------------------------------------------------------------------
+5. PART 3: RUNNING UNTRUSTED OR NEW SCRIPTS IN THE SANDBOX
+--------------------------------------------------------------------------------
+
+Whenever an AI agent or contributor creates a brand-new Python script, run it
+through `tools/py_sandbox_run.py` instead of raw `python3`:
+
+    python3 tools/py_sandbox_run.py path/to/new_script.py arg1 arg2
+
+What the sandbox enforces automatically:
+  1. Static AST preflight via `check_py_security.py` BEFORE code starts.
+  2. Linux kernel network namespace isolation (`bwrap --unshare-net` if
+     bubblewrap is installed, otherwise `unshare -rn` if kernel allows it).
+  3. Python 3 `sys.addaudithook()` active inside the interpreter, blocking:
+     - Outbound/inbound sockets, DNS lookups, HTTP/FTP/SMTP/webbrowser calls
+     - `os.system()` shell execution
+     - `ctypes.dlopen()` native library loading
+     - Dangerous binaries (`curl`, `wget`, `nc`, `ssh`, `sudo`, `python -c`)
+     - Setuid/setgid `chmod`
+     - Reading or writing sensitive paths (`.ssh`, `/etc/shadow`, `.bashrc`,
+       `.git/hooks`, `.gnupg`, `.aws`)
+     - Writing, deleting, or renaming files OUTSIDE the repo or `/tmp`
+
+Useful sandbox flags (grant ONLY what a script truly needs):
+
+  --allow-loopback     Permit 127.0.0.1 / ::1 / localhost connections only
+                       (example: ZEsarUX ZRCP or local HIL serial bridge).
+  --allow-net          Permit full network access (trusted scripts only).
+  --allow-ffi          Permit ctypes.dlopen() (trusted .so/PAM loaders only).
+  --allow-write DIR    Permit file writes under one extra directory DIR.
+                       Can be passed multiple times.
+  --no-unshare         Skip kernel network namespace (keep Python audit hook).
+  --skip-static        Skip AST preflight (test runtime audit hook only).
+
+Examples:
+
+  Run a script that talks to local ZEsarUX on 127.0.0.1:
+    python3 tools/py_sandbox_run.py --allow-loopback tools/demo_next.py
+
+  Run a script that writes output to /var/tmp/se_logs:
+    python3 tools/py_sandbox_run.py --allow-write /var/tmp/se_logs mytool.py
+
+Optional host upgrade (stronger kernel sandbox):
+  Installing `bubblewrap` automatically upgrades `py_sandbox_run.py` to use
+  `bwrap --unshare-net` with no configuration changes:
+
+    sudo apt-get update && sudo apt-get install -y bubblewrap
+
+--------------------------------------------------------------------------------
+6. PART 4: WHAT EVERY RULE CODE MEANS (PYSEC-000 .. PYSEC-011)
+--------------------------------------------------------------------------------
+
+  Code       | What It Catches                         | Can Allowlist?
+  -----------+-----------------------------------------+---------------
+  PYSEC-000  | Python SyntaxError (cannot parse/audit) | Legacy only
+  PYSEC-001  | Invisible Unicode BiDi (Trojan Source)  | NEVER
+  PYSEC-002  | eval(), exec(), compile(), __import__(),| Only w/ review
+             | dynamic importlib, getattr(builtins,..) |
+  PYSEC-003  | pickle/marshal/shelve, unsafe yaml.load | Only w/ review
+  PYSEC-004  | Network imports: socket, urllib, http,  | Only w/ review
+             | requests, paramiko, asyncio servers     |
+  PYSEC-005  | os.system(), os.popen(), pty.spawn(),   | Only w/ review
+             | subprocess(..., shell=True)             |
+  PYSEC-006  | subprocess calling curl, wget, nc, ssh, | Only w/ review
+             | sudo, crontab, systemctl, python -c     |
+  PYSEC-007  | Native FFI imports: ctypes, cffi        | Only w/ review
+  PYSEC-008  | Sensitive paths: .ssh, authorized_keys, | Only w/ review
+             | /etc/shadow, .bashrc, /dev/tcp/, hooks  |
+  PYSEC-009  | Large base64 blobs (>64 chars) or       | Only w/ review
+             | base64/zlib combined with eval/exec     |
+  PYSEC-010  | os.setuid/setgid/chroot, SUID chmod     | Only w/ review
+  PYSEC-011  | os.exec*() or os.spawn*()               | Only w/ review
+
+SECURITY TAMPERING NOTICE:
+  Whenever a staged commit modifies ANY security gate file:
+    - check_py_security.py
+    - security_policy.json
+    - .githooks/pre-commit, .githooks/pre-push, .githooks/commit-msg
+  the hook prints:
+
+    [!] SECURITY NOTICE: Staged commit modifies security gate files
+        (human review required):
+
+  Always inspect `git diff --cached` on those files carefully before allowing
+  the commit or merge. Under AGENTS.md Rule 13, AI agents are strictly
+  forbidden from silently editing `security_policy.json` or weakening rules.
+
+--------------------------------------------------------------------------------
+7. PART 5: WHAT TO DO WHEN A SCRIPT IS BLOCKED
+--------------------------------------------------------------------------------
+
+Suppose `git commit` or `make check-security` prints:
+
+    [-] Python security audit FAILED: 1 unallowlisted finding(s):
+        tools/new_helper.py:14: [PYSEC-005] Direct shell 'os.system()'
+
+Follow these 4 steps:
+
+  Step 1: Open the reported file at the exact line number (`tools/new_helper.py`
+          line 14) and read what the code is actually doing.
+
+  Step 2: Ask: "Does this script look suspicious or unexpected?"
+          - If YES (unexpected socket, curl, .ssh read, base64+exec, etc.):
+            DO NOT run it and DO NOT allowlist it. Delete or revert the file
+            immediately (`git checkout -- <file>` or `rm <file>`).
+
+  Step 3: If the goal is legitimate, prefer rewriting the code safely so NO
+          exception is needed:
+          - Replace `os.system("ls -l")` -> `subprocess.run(["ls", "-l"])`
+          - Replace `subprocess.run("cmd", shell=True)` with
+            `subprocess.run(["cmd", ...])` (argv list, no shell)
+          - Replace `yaml.load(s)` -> `yaml.safe_load(s)`
+          - Replace `pickle` -> `json`
+          - Replace `eval()` -> `ast.literal_eval()` or explicit parsing
+
+  Step 4: Only when a flagged capability is genuinely required (for example,
+          a new tool that must connect to local ZEsarUX on `127.0.0.1`), add
+          a narrowly scoped entry to `security_policy.json`:
+
+            "tools/new_helper.py": {
+              "rules": ["PYSEC-004"],
+              "reason": "Connects to local ZEsarUX ZRCP port (127.0.0.1)."
+            }
+
+          Then re-run `make check-security` and (if using the server gate)
+          copy the updated `security_policy.json` to `/usr/local/libexec/
+          se-py-audit/` on `colossus`.
+
+--------------------------------------------------------------------------------
+8. PART 6: TROUBLESHOOTING FAQ
+--------------------------------------------------------------------------------
+
+Q1: `git commit` did not run the security check at all.
+A1: Run `git config core.hooksPath .githooks` and confirm `.githooks/pre-commit`
+    has execute permission (`chmod +x .githooks/pre-commit`).
+
+Q2: A push to `colossus` was rejected, even though `make check-security` passed
+    locally.
+A2: Local `security_policy.json` has a newer allowlist entry than the admin
+    copy at `/usr/local/libexec/se-py-audit/security_policy.json` on `colossus`.
+    Review the diff carefully; if approved, copy `security_policy.json` to
+    `colossus` as shown in Part 2.
+
+Q3: `tools/py_sandbox_run.py` blocked a legitimate temporary file write.
+A3: By default only the repository directory and `/tmp` are writable. Either
+    write temporary files inside `tempfile.gettempdir()` (`/tmp`), or pass
+    `--allow-write /path/to/dir` explicitly.
+
+Q4: A script failed with `PYSEC-000: Python syntax error prevents audit`.
+A4: Syntax errors prevent AST inspection, so they are blocked. Fix the Python
+    syntax (`python3 -m py_compile <file.py>` shows the exact line).
+
+Q5: Why does `security_policy.json` already list `tests/test_bug_2_17.py` ..
+    `tests/test_bug_2_35.py` under `PYSEC-000`?
+A5: Those 16 legacy test files had a pre-existing broken line before the
+    security scanner was introduced. Listing them lets the repo pass today
+    while immediately blocking any NEW syntax-broken script. Once those old
+    tests are repaired, remove their entries from `security_policy.json`.
+
+--------------------------------------------------------------------------------
+9. PART 7: VALIDATION FIRE-DRILL CHECKLIST (PROVE IT WORKS)
+--------------------------------------------------------------------------------
+
+Run these four checks after installation (or periodically) to prove every
+security layer is active and catching threats as intended.
+
+Drill 1 — Automated Self-Test Suite (Layers 1 & 4):
+
+    python3 tests/test_py_security.py
+
+  Pass criteria:
+    - Step 1: Full repository baseline audit passes (0 blocked).
+    - Step 2: All 21 synthetic malicious fixtures trigger PYSEC-000..PYSEC-011.
+    - Step 3: --root/--policy allowlist works; PYSEC-001 (BiDi) cannot be
+      allowlisted.
+    - Step 4: Benign sandbox script succeeds; static violation is blocked
+      before running.
+    - Step 5: Runtime sys.addaudithook() blocks all 5 obfuscated backdoor
+      behaviors (socket.connect, os.system, /etc/shadow read, write outside
+      workspace, curl subprocess) with exit code 126.
+
+Drill 2 — Local Pre-Commit Hook Fire-Drill (Layer 2):
+
+    printf 'import socket\n' > sec_drill_tmp.py
+    git add sec_drill_tmp.py
+    git commit -m "chore(test): verify pre-commit block"
+
+  Pass criteria:
+    Commit is aborted with:
+      [-] Python security audit FAILED: 1 unallowlisted finding(s) ...
+          sec_drill_tmp.py:1: [PYSEC-004] Network module import 'socket'
+
+  Clean up immediately:
+    git reset HEAD sec_drill_tmp.py && rm sec_drill_tmp.py
+
+Drill 3 — Server-Side Colossus Bypass Fire-Drill (Layer 3):
+  (Run after completing Part 2 installation on colossus. Deliberately uses
+  `--no-verify` on a throwaway branch to simulate a local hook bypass.)
+
+    git checkout -b sec_push_drill
+    printf 'import socket\n' > sec_drill_tmp.py
+    git add sec_drill_tmp.py
+    git commit --no-verify -m "chore(test): simulate local hook bypass"
+    git push colossus sec_push_drill
+
+  Pass criteria:
+    Remote push is rejected before any branch is created on colossus:
+      remote: [-] Python security audit FAILED: ...
+      remote: [-] pre-receive: Push to refs/heads/sec_push_drill rejected
+                  by Python security audit.
+
+  Clean up immediately (replace <branch> with active working branch):
+    git checkout <branch>
+    git branch -D sec_push_drill
+
+Drill 4 — Kernel Network Namespace Isolation Check (Layer 4):
+
+    unshare -rn ip addr
+
+  Pass criteria:
+    Only a `DOWN` loopback interface (`lo`) is listed, with zero external
+    network interfaces or routes visible inside the isolated namespace.
+
+================================================================================
+End of Guide — See AGENTS.md Rule 13 for mandatory project governance rules.
+================================================================================

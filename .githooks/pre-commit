@@ -64,4 +64,9 @@ while IFS= read -r -d '' filepath; do
     fi
 done < <(git diff --cached --name-only --diff-filter=ACM -z)
 
+# Audit staged Python scripts for malicious/backdoor patterns
+if [ -f "check_py_security.py" ]; then
+    python3 check_py_security.py --staged || exit 1
+fi
+
 exit 0
