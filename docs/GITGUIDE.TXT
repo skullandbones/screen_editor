@@ -138,10 +138,14 @@ Optional SUBDIR mapping (for repos whose CP/M files live in a subfolder):
   AUTOSYNC=1
 
 Supported keys:
-  [TAG]       Unique uppercase repository tag (1-12 chars, A-Z/0-9/_/-).
-  SUBDIR=     Optional relative subdirectory mapped to the CP/M drive.
-  EOL=        Line-ending conversion mode: CRLF (default) or LF.
-  AUTOSYNC=   1 = automatic pre/post-command sync (default), 0 = manual.
+  [TAG]        Unique uppercase repository tag (1-12 chars, A-Z/0-9/_/-).
+  SUBDIR=      Optional relative subdirectory mapped to the CP/M drive.
+  EOL=         Line-ending conversion mode: CRLF (default) or LF.
+  AUTOSYNC=    1 = automatic pre/post-command sync (default), 0 = manual.
+  MAP_NAMES=   1 = on-the-fly 8.3 <-> long/path mapping (default for CLONE),
+               0 = strict uppercase 8.3 only (default for INIT repos).
+  MAX_FILE_KB= Per-file size cap in KiB under MAP_NAMES=1 (default 64, 0=off).
+  CLONE_MODE=  Informational clone mode (MAP or CONVERT).
 
 4.2 Hybrid CONFIG.GIT & Auto-Generated FILES.GIT (CP/M Side)
 When a CP/M drive shares files across multiple Linux repositories (for example
@@ -162,9 +166,9 @@ the CP/M drive:
   - FILES.GIT  : Auto-generated allowlist derived from "git ls-files" in each
                  repository, grouped by [TAG]. Do not hand-edit FILES.GIT.
 
-4.3 Strict Uppercase 8.3 Eligibility Rule
-Only flat uppercase CP/M 8.3 filenames at the repository root (or configured
-SUBDIR=) participate in CP/M synchronization and FILES.GIT:
+4.3 Strict Uppercase 8.3 Rule & Hybrid Filename Mapping (MAP_NAMES=1)
+By default (MAP_NAMES=0), only flat uppercase CP/M 8.3 filenames at the
+repository root (or configured SUBDIR=) participate in CP/M sync and FILES.GIT:
 
   Pattern: ^[A-Z0-9_$-]{1,8}(\.[A-Z0-9_$-]{1,3})?$
 
@@ -173,6 +177,20 @@ SUBDIR=) participate in CP/M synchronization and FILES.GIT:
 
 Lowercase filenames and nested directories stay safely on Linux and never
 clutter or conflict with the CP/M drive.
+
+When cloning an internet repository via GIT CLONE, MAP_NAMES=1 is enabled by
+default so long/lowercase/nested files are mapped deterministically on the fly
+while keeping upstream Git history and Unix LF line endings clean:
+
+  - FILES.GIT records mappings as CPM83.EXT=relative/path (e.g.
+    MAIN.C=src/main.c, MAIN_1.C=tests/main.c, LONG_FIL.ASM=src/long_file.asm).
+  - Bindings persist in <repo>/.git/cpnet_map.json (never dirtying git status).
+  - Dotfiles (.gitignore), .github/, symlinks, and files > MAX_FILE_KB (64 KiB)
+    are skipped automatically.
+  - GIT ADD, DIFF, LOG, RM, and RESTORE accept the CP/M 8.3 name and translate
+    it back to the real Linux path automatically.
+  - Pass --CONVERT (or --CPM-BRANCH) to GIT CLONE to instead create a local
+    "cpm" branch with committed "git mv" 8.3 renames (MAP_NAMES=0).
 
 4.4 Cross-Repo Collision Guard & Protected Files
   - If two repositories under --git-root track the exact same uppercase 8.3
@@ -233,6 +251,11 @@ required; case is preserved verbatim):
     init <TAG> [REPONAME]  Initialize a new Linux Git repo under --git-root,
                            create its CONFIG.GIT, and sync metadata to CP/M.
                            If REPONAME is omitted, <TAG> is used.
+    clone <TAG> [url] [..] Clone a remote Git repo asynchronously (https://,
+                           http://, ssh://, git@) with on-the-fly MAP_NAMES=1
+                           mapping by default. Options: --subdir <P>,
+                           --convert, --full, --no-map. If <url> is omitted,
+                           reads the URL from GITMSG.TMP (edited via Ctrl+E).
     sync                   Refresh CONFIG.GIT & FILES.GIT and pull latest
                            tracked files from the Linux host down to CP/M.
 
@@ -296,9 +319,16 @@ GIT.COM runs directly from the CP/M CCP prompt without loading SE.COM.
 
   Built-in commands:
     GIT INIT <TAG> [REPONAME]   Initialize a new Linux Git repo & sync meta
+    GIT CLONE [-F <URLF>] <TAG> [URL] [opts]
+                                Clone remote Git repo (https/http/ssh/git@).
+                                Omit [URL] for mixed-case "Repo URL:" prompt
+                                (or use -F URL.TXT authored in SE.COM).
+                                Options: --SUBDIR <P>, --CONVERT, --FULL,
+                                --CRLF-COMMIT, --NO-MAP. Press ESC to cancel.
     GIT REPOS [TAG]             List all repos in CONFIG.GIT (* = active);
                                 with <TAG>, show settings & FILES.GIT list
-                                (alias: GIT REPO [TAG]; runs offline)
+                                (mapped entries display as CPM83 -> rel/path;
+                                alias: GIT REPO [TAG]; runs offline)
     GIT USE <TAG>               Switch ACTIVE=<TAG> in local CONFIG.GIT
                                 atomically via GIT.$$$ (runs offline)
     GIT SYNC                    Synchronize local drive with Linux host
@@ -404,6 +434,31 @@ Example D: Versioning CP/M Tools in [CPMTOOLS] & Bootstrapping a Fresh Drive
      (Or: A:GIT SYNC, then A:GIT USE CPMTOOLS, then A:GIT --TOOLS CHECKOUT MAIN)
      -> Downloads all tracked tools onto K: with CRC32 verification and atomic
         GIT.$$$ replacement (zero Xmodem transfers required).
+
+Example E: Cloning an Internet Repo with On-the-Fly Mapping (MAP_NAMES=1)
+  1. From CP/M Drive J:, run GIT CLONE without an inline URL so exact case is
+     preserved at the interactive prompt:
+       J>GIT CLONE Z80LIB
+       Repo URL: https://github.com/User/Z80Lib.git
+       Cloning...
+       Cloned https://github.com/User/Z80Lib.git -> [Z80LIB] (MAP): 6 files...
+  2. Inspect the mapped CP/M 8.3 names offline:
+       J>GIT REPOS Z80LIB
+         MAIN.C -> src/main.c
+         MAIN_1.C -> tests/main.c
+         LONG_FIL.ASM -> src/long_filename_routine.asm
+  3. Edit LONG_FIL.ASM in SE.COM, save, then commit using its CP/M 8.3 name:
+       J>GIT DIFF LONG_FIL.ASM
+       J>GIT ADD LONG_FIL.ASM
+       J>GIT COMMIT -M "Optimize Z80 loop"
+     -> Upstream Linux paths and Unix LF endings stay clean for git push/PRs.
+
+Example F: Creating a Standalone CP/M Fork Branch (--CONVERT)
+  1. Clone into a dedicated local "cpm" branch with committed 8.3 renames:
+       J>GIT CLONE Z80FORK --CONVERT --FULL
+       Repo URL: https://github.com/User/Z80Lib.git
+     -> Leaves upstream "main" untouched and commits flattened uppercase 8.3
+        files on branch "cpm" with MAP_NAMES=0.
 
 
 8. TROUBLESHOOTING
