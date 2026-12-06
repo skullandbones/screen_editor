@@ -86,7 +86,8 @@ extern char g_ramdrive_char;
 #define s_dir_dma g_cpm_dma_buf
 #define s_dir_fcb ((uint8_t *)&g_cpm_fcb)
 static char    s_browser_drive = 'C';
-static uint8_t s_browser_user = 0;
+uint8_t        g_browser_user = 0;
+#define s_browser_user g_browser_user
 static char    s_browser_filter[14];
 static uint8_t s_browser_is_fat = 0;
 static uint8_t s_browser_fat_unit = 0xFF;
@@ -135,6 +136,18 @@ static const char *set_browser_filter(const char *src)
 #undef ch
 #endif
 }
+
+#ifdef __CPM__
+static void refresh_default_dir(void)
+{
+    if (s_ubw_mode == BROWSER_MODE_DEBUG_COM) {
+        ui_browser_refresh_directory(set_browser_filter("*.COM"));
+    } else {
+        s_browser_filter[0] = '\0';
+        ui_browser_refresh_directory(NULL);
+    }
+}
+#endif
 
 static void format_drv_usr_str(char *dst, char drv, uint8_t usr,
                                const char *str)
@@ -1097,8 +1110,7 @@ static int browser_handle_enter(void)
             s_browser_is_fat = 0;
             s_browser_drive = (char)('A' + cpm_drv - 1);
             s_browser_user = (cpm_usr != 0xFF) ? cpm_usr : 0;
-            s_browser_filter[0] = '\0';
-            ui_browser_refresh_directory(NULL);
+            refresh_default_dir();
             return -2;
         }
         fat_p = s_in_buf;
@@ -1133,8 +1145,7 @@ static int browser_handle_enter(void)
 
         if (*rest == '\0') {
             if (rest > s_in_buf) {
-                s_browser_filter[0] = '\0';
-                ui_browser_refresh_directory(NULL);
+                refresh_default_dir();
                 return -2;
             }
             return 0;
@@ -1156,12 +1167,17 @@ static int browser_handle_enter(void)
             return slot;
         }
 
+        if (mode == BROWSER_MODE_DEBUG_COM && !strchr(rest, '.')) {
+            strcpy(s_in_buf + strlen(s_in_buf), ".COM");
+        }
+
         exists = (uint8_t)hal_cpm_file_exists(s_browser_drive, s_browser_user,
                                               rest);
 
         if (mode == BROWSER_MODE_OPEN || mode == BROWSER_MODE_INSERT ||
             mode == BROWSER_MODE_LOAD_PLUGIN ||
-            mode == BROWSER_MODE_COMPARE) {
+            mode == BROWSER_MODE_COMPARE ||
+            mode == BROWSER_MODE_DEBUG_COM) {
             /* (uint8_t)bdos(15, (int)s_dir_fcb) == 0xFF */
             if (!exists) {
                 modal_alert_file_not_found(rest);
@@ -1816,10 +1832,12 @@ static int ui_browser_workspace(int mode, char *selected_filename,
     {
         static const char * const s_mode_ops[] = {
             "OPEN FILE", "INSERT FILE", "SAVE FILE",
-            "SAVE BLOCK", "LOAD PLUGIN", "COMPARE FILE"
+            "SAVE BLOCK", "LOAD PLUGIN", "COMPARE FILE",
+            "Select .COM file to debug"
         };
         op_str = s_mode_ops[mode];
-        prompt_txt = (mode == BROWSER_MODE_OPEN)
+        prompt_txt = (mode == BROWSER_MODE_OPEN ||
+                      mode == BROWSER_MODE_DEBUG_COM)
             ? "Enter filename to open:"
             : ((mode == BROWSER_MODE_INSERT)
                ? "Enter filename to insert:"
@@ -1889,7 +1907,11 @@ static int ui_browser_workspace(int mode, char *selected_filename,
     s_cursor_pos = (uint8_t)strlen(s_in_buf);
 #endif
 
+#ifdef __CPM__
+    refresh_default_dir();
+#else
     ui_browser_refresh_directory(NULL);
+#endif
 
 #ifdef __CPM__
     s_files_per_page = (g_active_rows >= 40) ? 140 : 60;
@@ -2148,8 +2170,7 @@ do_del_box_char:
 }
 
 #ifdef __CPM__
-static int ui_browser_workspace(int mode, char *selected_filename,
-                                size_t max_len)
+int ui_browser_workspace(int mode, char *selected_filename, size_t max_len)
 {
     s_ubw_mode = mode;
     s_ubw_selected_fn = selected_filename;

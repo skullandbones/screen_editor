@@ -37,6 +37,7 @@ extern "C" {
 #define BROWSER_MODE_SAVE_BLOCK     3
 #define BROWSER_MODE_LOAD_PLUGIN    4
 #define BROWSER_MODE_COMPARE        5
+#define BROWSER_MODE_DEBUG_COM      6
 
 /* Directory File Entry */
 typedef struct {
@@ -51,6 +52,7 @@ typedef struct {
 
 #ifdef __CPM__
 extern char g_browser_in_buf[32];
+extern uint8_t g_browser_user;
 #endif
 
 /* Browser Subsystem Function Entry Points */
@@ -60,6 +62,9 @@ int  ui_browser_insert_dialog(char *selected_filename, size_t max_len);
 int  ui_browser_save_block_dialog(char *selected_filename, size_t max_len);
 int  ui_browser_load_plugin_dialog(char *selected_filename, size_t max_len);
 int  ui_browser_compare_dialog(char *selected_filename, size_t max_len);
+#ifdef __CPM__
+int  ui_browser_workspace(int mode, char *selected_filename, size_t max_len);
+#endif
 void ui_browser_refresh_directory(const char *mask);
 int  ui_browser_get_file_count(void);
 const browser_entry_t *ui_browser_get_entry(int index);

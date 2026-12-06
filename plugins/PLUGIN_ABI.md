@@ -362,7 +362,7 @@ PLUGIN_HOST_API (+0):
 | `+104`| Word | `PTR_DOC_IS_FAT` | Pointer to export/target IS_FAT flag.|
 | `+106`| Word | `PTR_FAT_DOC_UNIT` | Pointer to target FAT_UNIT (1B). |
 | `+108`| Word | `PTR_FAT_DOC_PATH` | Pointer to target FAT_PATH (128B). |
-| `+110`| Vector | `CALL_OPEN_COMPARE_UI`| Secondary compare file selector. |
+| `+110`| Vector | `CALL_OPEN_COMPARE_UI`| Compare / Debug `.COM` (`DMA[0]=1`).|
 | `+113`| Vector | `CALL_SAVE_ACTIVE_FILE`| Save currently active document. |
 | `+116`| Vector | `CALL_HBIOS` | Invoke RomWBW HBIOS (`0xFFF0`) Bank 0. |
 | `+119`| Vector | `CALL_OPEN_FILE_TARGET`| Open file in `FAR_BDOS_DMA` (A=0). |

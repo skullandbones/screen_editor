@@ -1924,8 +1924,12 @@ int host_c_save_plugin_ui(void)
 
 int host_c_compare_plugin_ui(void)
 {
-    if (ui_browser_compare_dialog(g_scratch_line_buf, 32) == 1) {
+    int mode = ((uint8_t)g_scratch_line_buf[0] == 1)
+        ? BROWSER_MODE_DEBUG_COM : BROWSER_MODE_COMPARE;
+    g_scratch_line_buf[0] = '\0';
+    if (ui_browser_workspace(mode, g_scratch_line_buf, 32) == 1) {
         file_populate_fcb(g_scratch_line_buf, &g_cpm_work_fcb);
+        g_scratch_line_buf[0] = (char)g_browser_user;
         return 0;
     }
     return -1;

@@ -5254,6 +5254,8 @@ STR_INSERT_PROMPT_TXT:	DB	"Enter filename to insert:","$"
 STR_TITLE_PLUG_LOAD_PRE: DB	"LOAD PLUGIN","$"
 STR_PLUG_LOAD_PROMPT_TXT: DB	"Load Plugin (.PRL/.OVL):","$"
 STR_TITLE_COMPARE_PRE:	DB	"COMPARE FILE","$"
+STR_TITLE_DEBUG_PRE:	DB	"Select .COM file to debug","$"
+STR_EXT_COM:		DB	"COM",0
 STR_COMPARE_PROMPT_TXT:	DB	"Enter filename to compare:","$"
 STR_TITLE_DIR_DRIVE:	DB	" (DIRECTORY - DRIVE ","$"
 
