@@ -333,6 +333,9 @@ GIT.COM runs directly from the CP/M CCP prompt without loading SE.COM.
                                 atomically via GIT.$$$ (runs offline)
     GIT SYNC                    Synchronize local drive with Linux host
     GIT LOGOUT                  Clear cached volatile session & log out host
+    GIT [@TAG] -I               Enter interactive case-sensitive REPL mode
+                                (alias: --INTERACTIVE); preserves exact case
+                                for branch names, URLs, and commit messages
 
   Standard Git commands:
     GIT STATUS
@@ -374,12 +377,30 @@ running GIT.COM. GIT.COM sets FLAG_CCP_UPPER (0x04) so the host automatically:
     against the repository (e.g. "GIT CHECKOUT MAIN" -> "git checkout main",
     "GIT PUSH ORIGIN MAIN" -> "git push origin main", "GIT DIFF MAIN..DEV" ->
     "git diff main..dev"), while preserving uppercase CP/M 8.3 filenames.
-  - Lowercases newly created branch names on "GIT CHECKOUT -B <NAME>",
-    "GIT SWITCH -C <NAME>", and "GIT BRANCH <NAME>".
+  - Auto-converts branch names to lowercase on "GIT CHECKOUT -B <NAME>",
+    "GIT SWITCH -C <NAME>", "GIT BRANCH <NAME>", "GIT BRANCH -M/-C <NEW>",
+    "GIT STASH BRANCH <NAME>", and new "GIT PUSH" target refspecs (even if an
+    uppercase branch of the same name previously existed, so "GIT BRANCH -M
+    MAIN" renames MAIN to main in one step).
 
-For mixed-case commit messages (or use GIT COMMIT -F <FILE>), mixed-case new
-branch names, or uppercase short flags (such as -S or -M), use GIT.PRL inside
-SE.COM, which reads raw console input and preserves exact case.
+6.4 Interactive Case-Sensitive Mode (GIT -I)
+For mixed-case branch names, case-sensitive URLs, commit messages, or
+uppercase short flags (-M, -D, -S, -F), launch GIT.COM in interactive mode:
+
+  J>GIT -I
+  CP/NET-GIT interactive (case-sensitive; blank Enter or ESC to quit)
+  git [MYAPP]> branch -m MAIN main
+  git [MYAPP]> checkout -b MyFeature
+  git [MYAPP]> remote add origin https://github.com/User/MyRepo.git
+  git [MYAPP]> clone Z80LIB https://github.com/User/Z80Lib.git
+  git [MYAPP]> 
+
+  - Reads commands directly via BDOS 6 (up to 220 chars), bypassing CP/M CCP
+    uppercasing (FLAG_CCP_UPPER=0, CLONE_URL_UPPER=0).
+  - Supports standard Git commands plus built-ins (clone, init, repos, use,
+    sync, logout, help) and optional @TAG / --tools; press Enter on a blank
+    line (or ESC / exit / quit) to return to CP/M.
+
 
 
 7. WORKED EXAMPLES

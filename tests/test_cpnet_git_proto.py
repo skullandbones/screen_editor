@@ -1128,6 +1128,165 @@ def run_tests() -> bool:
               "SUBDIR, CPMTOOLS, protected-filter, and MAP_NAMES=1 repos.",
               flush=True)
 
+        # ---- Step 14: CCP Lowercase Branch Auto-Conversion & Interactive ----
+        print("[*] Step 14: Testing CCP branch auto-lowercasing and "
+              "case-preserving interactive exec...", flush=True)
+        # Seed uppercase 'MAIN' branch via interactive (cflags=0x00)
+        st, rc, _, br, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "branch -m main MAIN", cflags=0x00
+        )
+        if st != GIT_OK or rc != 0 or br != "MAIN":
+            print(f"[-] Step 14: Failed to create uppercase MAIN: rc={rc} "
+                  f"br={br!r} Buffer: {repr(out)}", flush=True)
+            return False
+
+        # 1. CCP 1-arg rename on uppercase MAIN -> auto-lowercased 'main'
+        st, rc, _, br, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "BRANCH -M MAIN", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or br != "main":
+            print(f"[-] Step 14: CCP 1-arg BRANCH -M MAIN failed: rc={rc} "
+                  f"br={br!r} Buffer: {repr(out)}", flush=True)
+            return False
+
+        # 2. CCP 2-arg rename MAIN -> main while on another branch
+        exec_git(
+            git_srv, sid, sess9, "MYPROJ", "branch -m main MAIN", cflags=0x00
+        )
+        exec_git(
+            git_srv, sid, sess9, "MYPROJ", "CHECKOUT -B TEMP_BR", cflags=0x04
+        )
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "BRANCH -M MAIN MAIN", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0:
+            print(f"[-] Step 14: CCP 2-arg BRANCH -M MAIN MAIN failed: "
+                  f"rc={rc} Buffer: {repr(out)}", flush=True)
+            return False
+        st, rc, _, br, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "CHECKOUT MAIN", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or br != "main":
+            print(f"[-] Step 14: Post-2-arg rename CHECKOUT MAIN failed: "
+                  f"rc={rc} br={br!r} Buffer: {repr(out)}", flush=True)
+            return False
+        exec_git(
+            git_srv, sid, sess9, "MYPROJ", "BRANCH -D TEMP_BR", cflags=0x04
+        )
+
+        # 3. CCP CHECKOUT -B MAIN while uppercase MAIN exists -> creates 'main'
+        exec_git(
+            git_srv, sid, sess9, "MYPROJ", "branch -m main MAIN", cflags=0x00
+        )
+        st, rc, _, br, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "CHECKOUT -B MAIN", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or br != "main":
+            print(f"[-] Step 14: CCP CHECKOUT -B MAIN failed: rc={rc} "
+                  f"br={br!r} Buffer: {repr(out)}", flush=True)
+            return False
+        exec_git(
+            git_srv, sid, sess9, "MYPROJ", "branch -D MAIN", cflags=0x00
+        )
+
+        # 4. CCP SWITCH -C and BRANCH -C auto-lowercase
+        st, rc, _, br, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "SWITCH -C FEAT_ONE", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or br != "feat_one":
+            print(f"[-] Step 14: CCP SWITCH -C FEAT_ONE failed: rc={rc} "
+                  f"br={br!r} Buffer: {repr(out)}", flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "BRANCH -C FEAT_ONE FEAT_COPY",
+            cflags=0x04,
+        )
+        if st != GIT_OK or rc != 0:
+            print(f"[-] Step 14: CCP BRANCH -C failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "BRANCH", cflags=0x04
+        )
+        if b"feat_copy" not in out:
+            print(f"[-] Step 14: feat_copy missing after BRANCH -C. "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        exec_git(git_srv, sid, sess9, "MYPROJ", "CHECKOUT MAIN", cflags=0x04)
+        exec_git(
+            git_srv, sid, sess9, "MYPROJ", "BRANCH -D FEAT_ONE", cflags=0x04
+        )
+        exec_git(
+            git_srv, sid, sess9, "MYPROJ", "BRANCH -D FEAT_COPY", cflags=0x04
+        )
+
+        # 5. CCP PUSH refspec lowercases new remote branch + DWIM checkout
+        bare_dst = os.path.join(tmp, "bare_ccp.git")
+        subprocess.run(
+            ["git", "init", "--bare", bare_dst], check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        subprocess.run(
+            ["git", "remote", "set-url", "origin", bare_dst],
+            cwd=repo1, check=True,
+        )
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ",
+            "PUSH ORIGIN MAIN:NEW_REM_BR", cflags=0x04,
+        )
+        if st != GIT_OK or rc != 0:
+            print(f"[-] Step 14: CCP PUSH refspec failed: rc={rc} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        rem_heads = subprocess.check_output(
+            ["git", "for-each-ref", "--format=%(refname:short)", "refs/heads"],
+            cwd=bare_dst, text=True,
+        ).splitlines()
+        if "new_rem_br" not in rem_heads:
+            print(f"[-] Step 14: Remote branch not lowercased: {rem_heads}",
+                  flush=True)
+            return False
+        exec_git(git_srv, sid, sess9, "MYPROJ", "FETCH ORIGIN", cflags=0x04)
+        st, rc, _, br, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "CHECKOUT NEW_REM_BR", cflags=0x04
+        )
+        if st != GIT_OK or rc != 0 or br != "new_rem_br":
+            print(f"[-] Step 14: CCP DWIM CHECKOUT NEW_REM_BR failed: "
+                  f"rc={rc} br={br!r} Buffer: {repr(out)}", flush=True)
+            return False
+        exec_git(git_srv, sid, sess9, "MYPROJ", "CHECKOUT MAIN", cflags=0x04)
+        exec_git(
+            git_srv, sid, sess9, "MYPROJ", "BRANCH -D NEW_REM_BR", cflags=0x04
+        )
+
+        # 6. Interactive (cflags=0x00) preserves exact mixed-case branches/URLs
+        st, rc, _, br, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "checkout -b MyCamelBranch",
+            cflags=0x00,
+        )
+        if st != GIT_OK or rc != 0 or br != "MyCamelBranch":
+            print(f"[-] Step 14: Interactive mixed-case branch failed: "
+                  f"rc={rc} br={br!r} Buffer: {repr(out)}", flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ",
+            "remote add MixedRem https://example.invalid/User/CaseRepo.git",
+            cflags=0x00,
+        )
+        if st != GIT_OK or rc != 0:
+            print(f"[-] Step 14: Interactive mixed-case remote add failed: "
+                  f"rc={rc} Buffer: {repr(out)}", flush=True)
+            return False
+        st, rc, _, _, out = exec_git(
+            git_srv, sid, sess9, "MYPROJ", "remote -v", cflags=0x00
+        )
+        if b"MixedRem\thttps://example.invalid/User/CaseRepo.git" not in out:
+            print(f"[-] Step 14: Mixed-case remote/URL not preserved. "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+        print("[+] Step 14: CCP branch lowercasing and interactive mixed-case "
+              "branches/URLs verified.", flush=True)
+
     elapsed = time.monotonic() - t0
     print(f"[+] All CP/NET-GIT Protocol tests PASSED in {elapsed:.2f}s!",
           flush=True)

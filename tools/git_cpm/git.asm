@@ -85,6 +85,15 @@ START:
 	LD	(SAVED_SP),SP
 	LD	SP,LOCAL_STACK
 
+	; Initialize mode and session state
+	XOR	A
+	LD	(INTERACTIVE_MODE),A
+	LD	(HOST_READY),A
+	LD	(ALLOW_TOOLS),A
+	LD	(BASE_TOOLS),A
+	LD	(ACTIVE_TAG),A
+	LD	(BASE_TAG),A
+
 	; Copy CP/M command tail from 0080H before any BDOS DMA overwrites it
 	CALL	COPY_CMD_TAIL
 	LD	A,(CMD_LEN)
@@ -92,19 +101,25 @@ START:
 	JP	Z,SHOW_USAGE
 
 	; Parse optional @TAG and/or --TOOLS prefix (in either order)
-	XOR	A
-	LD	(ALLOW_TOOLS),A
 	CALL	PARSE_TOOLS_OPT
 	CALL	PARSE_AT_TAG
 	CALL	PARSE_TOOLS_OPT
 
-	; Parse optional -F <FILE> message file (COMMIT / TAG / leading -F)
+	; Check for interactive mode (-I / --INTERACTIVE)
+	CALL	CHECK_CMD_INTER
+	JP	Z,ENTER_INTERACTIVE
+
+;------------------------------------------------------------------------------
+; Command Dispatcher (shared by CCP one-shot and Interactive REPL modes)
+;------------------------------------------------------------------------------
+DISPATCH_CMD:
+	; Parse optional -F <FILE> message file (COMMIT / TAG / CLONE / -F)
 	CALL	PARSE_MSG_FILE_OPT
-	JP	C,EXIT_CLEAN
+	JP	C,CMD_DONE
 	LD	HL,(CMD_PTR)
 	LD	A,(HL)
 	OR	A
-	JP	Z,SHOW_USAGE
+	JP	Z,DC_EMPTY
 
 	; Check built-in local commands before probing host or prompting
 	CALL	CHECK_CMD_LOGOUT
@@ -131,15 +146,18 @@ START:
 	JR	Z,ST_CHK_ADD
 	LD	DE,MSG_TOOLS_REPO
 	CALL	PRINT_Z
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 ST_CHK_ADD:
 	; Option A fast-fail: reject protected files on GIT ADD cleanly
 	CALL	CHECK_CMD_ADD
 	JR	NZ,ST_DO_PROBE
 	CALL	CHECK_ADD_PROTECTED
-	JP	C,EXIT_CLEAN
+	JP	C,CMD_DONE
 ST_DO_PROBE:
-	; Probe CP/NET-GIT host service on HBIOS Unit 1
+	; Probe and authenticate once per GIT.COM invocation
+	LD	A,(HOST_READY)
+	OR	A
+	JR	NZ,ST_AUTH_OK
 	CALL	SERIAL_DRAIN_RX
 	CALL	DO_GIT_PROBE
 	JP	C,ERR_NO_HOST
@@ -147,9 +165,12 @@ ST_DO_PROBE:
 	; Skip password prompt if volatile session token resumed cleanly
 	LD	A,(SES_RESUMED)
 	OR	A
-	JR	NZ,ST_AUTH_OK
+	JR	NZ,ST_MARK_RDY
 	CALL	DO_MANDATORY_AUTH
 	JP	C,EXIT_CLEAN
+ST_MARK_RDY:
+	LD	A,1
+	LD	(HOST_READY),A
 ST_AUTH_OK:
 
 	; Dispatch built-in subcommands: INIT, CLONE, or SYNC, else GIT_EXEC
@@ -166,7 +187,112 @@ ST_AUTH_OK:
 	JP	NZ,RUN_GIT_CMD
 	LD	DE,MSG_NO_TAG
 	CALL	PRINT_Z
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
+
+DC_EMPTY:
+	LD	A,(INTERACTIVE_MODE)
+	OR	A
+	JP	NZ,INTER_LOOP
+	JP	SHOW_USAGE
+
+;------------------------------------------------------------------------------
+; Interactive Case-Sensitive REPL Mode (GIT -I / GIT --INTERACTIVE)
+;------------------------------------------------------------------------------
+ENTER_INTERACTIVE:
+	LD	A,1
+	LD	(INTERACTIVE_MODE),A
+	LD	A,(ALLOW_TOOLS)
+	LD	(BASE_TOOLS),A
+	; Seed BASE_TAG from CLI @TAG or local CONFIG.GIT ACTIVE=
+	LD	A,(ACTIVE_TAG)
+	OR	A
+	CALL	Z,LOAD_CONFIG_TAG
+	LD	HL,ACTIVE_TAG
+	LD	DE,BASE_TAG
+	CALL	COPY_STR_Z
+	LD	DE,MSG_INTER_BAN
+	CALL	PRINT_Z
+
+INTER_LOOP:
+	; Print prompt: "git [TAG]> " or "git> "
+	LD	DE,MSG_INTER_P1
+	CALL	PRINT_Z
+	LD	A,(BASE_TAG)
+	OR	A
+	JR	Z,IL_NO_TAG
+	LD	A,' '
+	CALL	CON_PUTC
+	LD	A,'['
+	CALL	CON_PUTC
+	LD	DE,BASE_TAG
+	CALL	PRINT_Z
+	LD	A,']'
+	CALL	CON_PUTC
+IL_NO_TAG:
+	LD	DE,MSG_INTER_P2
+	CALL	PRINT_Z
+
+	; Read case-sensitive command line via BDOS 6 (ESC / Ctrl+C quits)
+	LD	HL,CMD_BUF
+	LD	B,220
+	LD	C,0			; Plain echo (preserves exact case)
+	CALL	READ_LINE_CON
+	JP	C,EXIT_CLEAN
+	LD	(CMD_LEN),A
+	LD	HL,CMD_BUF
+	CALL	SKIP_SPACES
+	LD	(CMD_PTR),HL
+	LD	A,(HL)
+	OR	A
+	JP	Z,EXIT_CLEAN
+
+	; Strip optional leading "git" prefix if user typed "git <cmd>"
+	LD	DE,KW_GIT
+	PUSH	HL
+	CALL	MATCH_WORD
+	POP	HL
+	JR	NZ,IL_CHK_EXIT
+	CALL	SKIP_WORD
+	CALL	SKIP_SPACES
+	LD	(CMD_PTR),HL
+	LD	A,(HL)
+	OR	A
+	JR	Z,IL_DO_HELP
+
+IL_CHK_EXIT:
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_EXIT
+	CALL	MATCH_WORD
+	JP	Z,EXIT_CLEAN
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_QUIT
+	CALL	MATCH_WORD
+	JP	Z,EXIT_CLEAN
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_HELP
+	CALL	MATCH_WORD
+	JR	Z,IL_DO_HELP
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_QMARK
+	CALL	MATCH_WORD
+	JR	Z,IL_DO_HELP
+
+	; Restore per-command defaults from interactive session state
+	LD	A,(BASE_TOOLS)
+	LD	(ALLOW_TOOLS),A
+	LD	HL,BASE_TAG
+	LD	DE,ACTIVE_TAG
+	CALL	COPY_STR_Z
+	; Parse optional per-command --tools and/or @tag prefixes
+	CALL	PARSE_TOOLS_OPT
+	CALL	PARSE_AT_TAG
+	CALL	PARSE_TOOLS_OPT
+	JP	DISPATCH_CMD
+
+IL_DO_HELP:
+	LD	DE,MSG_INTER_HELP
+	CALL	PRINT_Z
+	JP	INTER_LOOP
 
 ;------------------------------------------------------------------------------
 ; Normal Git Command Flow: Pre-Sync -> GIT_EXEC -> Print Output -> Post-Sync
@@ -180,11 +306,11 @@ RUN_GIT_CMD:
 	OR	A
 	JR	Z,RGC_NO_BODY
 	CALL	UPLOAD_MSG_FILE
-	JP	C,EXIT_CLEAN
+	JP	C,CMD_DONE
 RGC_NO_BODY:
-	; Execute git command via FNC_GIT_EXEC (sub=1, FLAG_CCP_UPPER)
+	; Execute git command via FNC_GIT_EXEC (sub=1)
 	CALL	DO_GIT_EXEC
-	JP	C,EXIT_CLEAN
+	JP	C,CMD_DONE
 
 	; Stream stdout/stderr to CP/M console
 	CALL	STREAM_GIT_OUTPUT
@@ -202,7 +328,7 @@ RGC_POST:
 RGC_META_ONLY:
 	CALL	SYNC_META_FILES
 RGC_DONE:
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 
 ;------------------------------------------------------------------------------
 ; Built-in: GIT INIT <TAG> [REPONAME]
@@ -216,7 +342,7 @@ HANDLE_INIT:
 	OR	A
 	JP	Z,SHOW_USAGE
 
-	; Copy TAG
+	; Copy TAG (uppercased)
 	LD	DE,ACTIVE_TAG
 	LD	B,MAX_TAG_LEN
 HI_TAG_LP:
@@ -225,6 +351,7 @@ HI_TAG_LP:
 	JR	Z,HI_TAG_END
 	CP	' '
 	JR	Z,HI_TAG_END
+	CALL	TO_UPPER_A
 	LD	(DE),A
 	INC	HL
 	INC	DE
@@ -291,12 +418,15 @@ HI_RN_END:
 	JR	Z,HI_OK
 	LD	DE,MSG_INIT_ERR
 	CALL	PRINT_Z
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 HI_OK:
 	LD	DE,MSG_INIT_OK
 	CALL	PRINT_Z
 	CALL	SYNC_META_FILES
-	JP	EXIT_CLEAN
+	LD	HL,ACTIVE_TAG
+	LD	DE,BASE_TAG
+	CALL	COPY_STR_Z
+	JP	CMD_DONE
 
 ;------------------------------------------------------------------------------
 ; Built-in: GIT CLONE [-F <URLFILE>] <TAG> [URL] [options]
@@ -367,8 +497,11 @@ HC_POS_URL:
 	OR	A
 	JR	NZ,HC_SKIP_TOK
 	LD	DE,CLONE_URL_BUF
-	LD	B,124
+	LD	B,240
 	CALL	COPY_TOK_RAW
+	LD	A,(INTERACTIVE_MODE)
+	OR	A
+	JR	NZ,HC_ARG_LP
 	LD	A,(CLONE_FLAGS)
 	OR	CLONE_URL_UPPER
 	LD	(CLONE_FLAGS),A
@@ -419,7 +552,7 @@ HC_ARGS_DONE:
 	JR	NZ,HC_HAVE_TAG
 	LD	DE,MSG_CLONE_USE
 	CALL	PRINT_Z
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 
 HC_HAVE_TAG:
 	; Source URL from -F file, interactive prompt, or inline CLI arg
@@ -427,7 +560,7 @@ HC_HAVE_TAG:
 	OR	A
 	JR	Z,HC_CHK_URL
 	CALL	READ_URL_FROM_MSG
-	JP	C,EXIT_CLEAN
+	JP	C,CMD_DONE
 	LD	A,(CLONE_FLAGS)
 	AND	0FFH - CLONE_URL_UPPER
 	LD	(CLONE_FLAGS),A
@@ -443,9 +576,9 @@ HC_CHK_URL:
 	LD	B,240
 	LD	C,0			; Plain echo (preserves mixed case)
 	CALL	READ_LINE_CON
-	JP	C,EXIT_CLEAN
+	JP	C,CMD_DONE
 	OR	A
-	JP	Z,EXIT_CLEAN
+	JP	Z,CMD_DONE
 	LD	A,(CLONE_FLAGS)
 	AND	0FFH - CLONE_URL_UPPER
 	LD	(CLONE_FLAGS),A
@@ -511,7 +644,7 @@ HC_UNOCPY:
 	JR	Z,HC_UNEXT
 	LD	DE,MSG_CLONE_ERR
 	CALL	PRINT_Z
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 HC_UNEXT:
 	LD	HL,(PUT_PTR)
 	LD	A,(HL)
@@ -566,7 +699,7 @@ HC_START_RPC:
 	LD	A,FLAG_MORE
 	LD	(EXEC_FLAGS),A
 	CALL	STREAM_GIT_OUTPUT
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 
 HC_POLL_INIT:
 	LD	A,(PKT_BUF+1)
@@ -618,7 +751,7 @@ HC_DO_CANCEL:
 	CALL	PRINT_CRLF
 	LD	DE,MSG_CLONE_CAN
 	CALL	PRINT_Z
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 
 HC_POLL_DONE:
 	PUSH	AF
@@ -628,16 +761,19 @@ HC_POLL_DONE:
 	CALL	STREAM_GIT_OUTPUT
 	POP	AF
 	CP	1
-	JP	NZ,EXIT_CLEAN
+	JP	NZ,CMD_DONE
 	CALL	SYNC_META_FILES
 	CALL	DO_POST_SYNC
-	JP	EXIT_CLEAN
+	LD	HL,ACTIVE_TAG
+	LD	DE,BASE_TAG
+	CALL	COPY_STR_Z
+	JP	CMD_DONE
 
 HC_POLL_FAIL:
 	CALL	PRINT_CRLF
 	LD	DE,MSG_CLONE_ERR
 	CALL	PRINT_Z
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 
 ; Helper: copy token at HL into DE (max B chars, stop at space/NUL),
 ; advancing HL to end of token. COPY_TOK_UP uppercases ASCII.
@@ -820,8 +956,14 @@ HANDLE_SYNC:
 	CALL	DO_POST_SYNC
 	LD	DE,MSG_SYNC_OK
 	CALL	PRINT_Z
+	LD	A,(BASE_TAG)
+	OR	A
+	JR	NZ,HS_DONE
+	LD	HL,ACTIVE_TAG
+	LD	DE,BASE_TAG
+	CALL	COPY_STR_Z
 HS_DONE:
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 
 ;------------------------------------------------------------------------------
 ; Built-in: GIT LOGOUT (wipe CP/M volatile token & revoke session on host)
@@ -881,7 +1023,7 @@ HR_HAVE_OPT:
 	JR	NC,HR_CFG_OK
 	LD	DE,MSG_NO_CFG
 	CALL	PRINT_Z
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 HR_CFG_OK:
 	LD	A,(REQ_TAG)
 	OR	A
@@ -1005,7 +1147,7 @@ HR_LIST_END:
 HR_FTR:
 	LD	DE,MSG_REPOS_FTR
 	CALL	PRINT_Z
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 
 HR_DETAIL:
 	LD	DE,REQ_TAG
@@ -1016,7 +1158,7 @@ HR_DETAIL:
 	LD	DE,REQ_TAG
 	CALL	PRINT_Z
 	CALL	PRINT_CRLF
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 HR_DET_FOUND:
 	PUSH	HL			; Save section body pointer
 	LD	DE,MSG_REPO_LBL
@@ -1098,11 +1240,11 @@ HR_DET_FCLS:
 	CALL	STREAM_CLOSE_FILES
 	LD	A,(REPO_CNT)
 	OR	A
-	JP	NZ,EXIT_CLEAN
+	JP	NZ,CMD_DONE
 HR_DET_NOF:
 	LD	DE,MSG_NONE
 	CALL	PRINT_Z
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 
 ; Print LINE_BUF indented by 2 spaces, rendering '=' as " -> " (<=79 cols)
 PRINT_MAPPED_LINE:
@@ -1154,13 +1296,13 @@ HANDLE_USE:
 	JR	NZ,HU_HAVE_TAG
 	LD	DE,MSG_USE_USAGE
 	CALL	PRINT_Z
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 HU_HAVE_TAG:
 	CALL	READ_CFG_INTO_BUF
 	JR	NC,HU_CFG_OK
 	LD	DE,MSG_NO_CFG
 	CALL	PRINT_Z
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 HU_CFG_OK:
 	LD	DE,REQ_TAG
 	CALL	FIND_SECT_IN_BUF
@@ -1170,7 +1312,7 @@ HU_CFG_OK:
 	LD	DE,REQ_TAG
 	CALL	PRINT_Z
 	CALL	PRINT_CRLF
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 HU_FOUND:
 	; Rewrite CONFIG.GIT atomically via GIT.$$$
 	XOR	A
@@ -1181,7 +1323,7 @@ HU_FOUND:
 	JR	NC,HU_OPEN_OK
 	LD	DE,MSG_CFG_WERR
 	CALL	PRINT_Z
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 HU_OPEN_OK:
 	XOR	A
 	LD	(WROTE_ACTIVE),A
@@ -1233,7 +1375,10 @@ HU_CP_DONE:
 	LD	A,'.'
 	CALL	CON_PUTC
 	CALL	PRINT_CRLF
-	JP	EXIT_CLEAN
+	LD	HL,REQ_TAG
+	LD	DE,BASE_TAG
+	CALL	COPY_STR_Z
+	JP	CMD_DONE
 
 ;------------------------------------------------------------------------------
 ; Local Repo Management Helpers (CONFIG.GIT & FILES.GIT)
@@ -1427,16 +1572,20 @@ WRITE_TMP_BYTE:
 SHOW_USAGE:
 	LD	DE,MSG_USAGE
 	CALL	PRINT_Z
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 
 ERR_NO_HOST:
 	LD	DE,MSG_NO_HOST
 	CALL	PRINT_Z
-	JP	EXIT_CLEAN
+	JP	CMD_DONE
 
 ERR_COMM:
 	LD	DE,MSG_COMM_ERR
 	CALL	PRINT_Z
+CMD_DONE:
+	LD	A,(INTERACTIVE_MODE)
+	OR	A
+	JP	NZ,INTER_LOOP
 EXIT_CLEAN:
 	LD	DE,DEF_DMA
 	LD	C,26			; Restore default CP/M DMA (0080H)
@@ -1632,8 +1781,6 @@ IWIB_ST:
 	RET
 
 PARSE_AT_TAG:
-	XOR	A
-	LD	(ACTIVE_TAG),A
 	LD	HL,(CMD_PTR)
 	LD	A,(HL)
 	CP	'@'
@@ -1647,6 +1794,7 @@ PAT_LP:
 	JR	Z,PAT_END
 	CP	' '
 	JR	Z,PAT_END
+	CALL	TO_UPPER_A
 	LD	(DE),A
 	INC	HL
 	INC	DE
@@ -1666,9 +1814,10 @@ PAT_END:
 PARSE_MSG_FILE_OPT:
 	XOR	A
 	LD	(HAS_MSG_FILE),A
+	LD	(PMF_ALLOW_CI),A
 	LD	HL,(CMD_PTR)
 	LD	DE,KW_DASH_F
-	CALL	MATCH_WORD
+	CALL	MATCH_WORD_EXACT
 	JR	Z,PMF_SCAN_GO
 	LD	HL,(CMD_PTR)
 	LD	DE,KW_COMMIT
@@ -1681,10 +1830,13 @@ PARSE_MSG_FILE_OPT:
 	LD	HL,(CMD_PTR)
 	LD	DE,KW_CLONE
 	CALL	MATCH_WORD
-	JR	Z,PMF_SCAN_GO
+	JR	Z,PMF_SCAN_CI
 	OR	A
 	RET
 
+PMF_SCAN_CI:
+	LD	A,1
+	LD	(PMF_ALLOW_CI),A
 PMF_SCAN_GO:
 	LD	HL,(CMD_PTR)
 PMF_TOK_LP:
@@ -1696,7 +1848,14 @@ PMF_TOK_LP:
 	JR	Z,PMF_SKIP_QUOT
 	PUSH	HL
 	LD	DE,KW_DASH_F
+	LD	A,(PMF_ALLOW_CI)
+	OR	A
+	JR	Z,PMF_M_EX
 	CALL	MATCH_WORD
+	JR	PMF_M_CHK
+PMF_M_EX:
+	CALL	MATCH_WORD_EXACT
+PMF_M_CHK:
 	POP	HL
 	JR	Z,PMF_FOUND
 	CALL	SKIP_WORD
@@ -1731,6 +1890,7 @@ PMF_FOUND:
 	CP	':'
 	JR	NZ,PMF_NO_DRV
 	LD	A,(HL)
+	CALL	TO_UPPER_A
 	SUB	'A'
 	CP	16
 	JR	NC,PMF_BAD_FILE
@@ -1806,6 +1966,14 @@ SKIP_WORD:
 	INC	HL
 	JR	SKIP_WORD
 
+CHECK_CMD_INTER:
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_DASH_I
+	CALL	MATCH_WORD
+	RET	Z
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_INTER
+	JR	MATCH_WORD
 CHECK_CMD_INIT:
 	LD	HL,(CMD_PTR)
 	LD	DE,KW_INIT
@@ -1838,6 +2006,19 @@ CHECK_CMD_ADD:
 	LD	HL,(CMD_PTR)
 	LD	DE,KW_ADD
 MATCH_WORD:
+	; Case-insensitive word match: (HL) token vs uppercase (DE) keyword
+	LD	A,(DE)
+	OR	A
+	JR	Z,MW_BOUND
+	LD	C,A
+	LD	A,(HL)
+	CALL	TO_UPPER_A
+	CP	C
+	RET	NZ
+	INC	HL
+	INC	DE
+	JR	MATCH_WORD
+MATCH_WORD_EXACT:
 	LD	A,(DE)
 	OR	A
 	JR	Z,MW_BOUND
@@ -1845,7 +2026,7 @@ MATCH_WORD:
 	RET	NZ
 	INC	HL
 	INC	DE
-	JR	MATCH_WORD
+	JR	MATCH_WORD_EXACT
 MW_BOUND:
 	LD	A,(HL)
 	OR	A
@@ -2555,6 +2736,7 @@ P83_STEM:
 	JR	Z,P83_DONE
 	CP	'.'
 	JR	Z,P83_DOT
+	CALL	TO_UPPER_A
 	LD	(DE),A
 	INC	DE
 	INC	HL
@@ -2588,6 +2770,7 @@ P83_EXT:
 	JR	C,P83_DONE
 	CP	'='
 	JR	Z,P83_DONE
+	CALL	TO_UPPER_A
 	LD	(DE),A
 	INC	DE
 	INC	HL
@@ -3673,7 +3856,12 @@ DO_GIT_EXEC:
 	INC	HL
 	LD	(HL),1			; sub = 1 RUN_CMD
 	INC	HL
+	LD	C,0
+	LD	A,(INTERACTIVE_MODE)
+	OR	A
+	JR	NZ,DGE_NO_CCP
 	LD	C,FLAG_CCP_UPPER
+DGE_NO_CCP:
 	LD	A,(HAS_MSG_FILE)
 	OR	A
 	JR	Z,DGE_CHK_T
@@ -3697,9 +3885,9 @@ DGE_FLG:
 	CALL	COPY_STR_COUNT
 	POP	HL
 	LD	(HL),B
-	; Append command string (capped to fit <= 112B total)
+	; Append command string (capped at 220B -> <= 236B CP/NET packet)
 	LD	HL,(CMD_PTR)
-	LD	B,90
+	LD	B,220
 DGE_CP:
 	LD	A,(HL)
 	OR	A
@@ -4482,6 +4670,13 @@ KW_ADD:		DB	"ADD",0
 KW_COMMIT:	DB	"COMMIT",0
 KW_TAG:		DB	"TAG",0
 KW_DASH_F:	DB	"-F",0
+KW_DASH_I:	DB	"-I",0
+KW_INTER:	DB	"--INTERACTIVE",0
+KW_GIT:		DB	"GIT",0
+KW_EXIT:	DB	"EXIT",0
+KW_QUIT:	DB	"QUIT",0
+KW_HELP:	DB	"HELP",0
+KW_QMARK:	DB	"?",0
 KW_TOOLS:	DB	"--TOOLS",0
 KW_CONVERT:	DB	"--CONVERT",0
 KW_CPM_BR:	DB	"--CPM-BRANCH",0
@@ -4504,13 +4699,28 @@ TBL_GIT_COM:	DB	"GIT     COM"
 TBL_TOOL_EXTS:	DB	"PRLOVL",0
 TBL_BIN_EXTS:	DB	"COMPRLOVLOBJLIBBINRELSYSSPRNEXDAT",0
 
-MSG_USAGE:	DB	"CP/NET-GIT v1.1 - Usage:",0DH,0AH
+MSG_USAGE:	DB	"CP/NET-GIT v1.2 - Usage:",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] <cmd> [args]",0DH,0AH
+		DB	"  GIT [@TAG] [--TOOLS] -I  (interactive, "
+		DB	"case-sensitive)",0DH,0AH
 		DB	"  GIT COMMIT -F <FILE>",0DH,0AH
 		DB	"  GIT INIT <TAG> [REPO]",0DH,0AH
 		DB	"  GIT CLONE [-F <URLF>] <TAG> [URL] [opts]",0DH,0AH
 		DB	"  GIT REPOS [TAG] | GIT USE <TAG>",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] SYNC | LOGOUT",0DH,0AH,0
+MSG_INTER_BAN:	DB	"CP/NET-GIT interactive (case-sensitive; "
+		DB	"blank Enter or ESC to quit)",0DH,0AH,0
+MSG_INTER_P1:	DB	"git",0
+MSG_INTER_P2:	DB	"> ",0
+MSG_INTER_HELP:	DB	"Enter Git commands (exact case preserved):",0DH,0AH
+		DB	"  branch -m MAIN main | checkout -b MyBr",0DH,0AH
+		DB	"  remote add origin https://host/User/Repo.git"
+		DB	0DH,0AH
+		DB	"  clone TAG https://host/User/Repo.git [opts]"
+		DB	0DH,0AH
+		DB	"  init TAG [Repo] | repos [TAG] | use TAG",0DH,0AH
+		DB	"  sync | logout | help | blank Enter/ESC quits"
+		DB	0DH,0AH,0
 MSG_CLONE_USE:	DB	"Usage: GIT CLONE [-F <URLF>] <TAG> [URL] "
 		DB	"[--SUBDIR P] [--CONVERT] [--FULL]",0DH,0AH,0
 MSG_URL_PRM:	DB	"Repo URL: ",0
@@ -4575,6 +4785,7 @@ SAVED_SP:	DW	0
 CMD_LEN:	DB	0
 CMD_PTR:	DW	0
 ACTIVE_TAG:	DS	16,0
+BASE_TAG:	DS	16,0
 CUR_ACTIVE_TAG:	DS	16,0
 REQ_TAG:	DS	16,0
 TMP_TAG:	DS	16,0
@@ -4602,6 +4813,10 @@ TMO_START:	DB	0
 
 EXEC_RC:	DB	0
 EXEC_FLAGS:	DB	0
+INTERACTIVE_MODE: DB	0
+BASE_TOOLS:	DB	0
+HOST_READY:	DB	0
+PMF_ALLOW_CI:	DB	0
 ALLOW_TOOLS:	DB	0
 FILE_IS_BIN:	DB	0
 HAS_MSG_FILE:	DB	0
@@ -4642,8 +4857,8 @@ STRM_EOF:	DB	0
 ; Uninitialized scratch BSS (not emitted to GIT.COM on disk)
 BSS_BASE:
 CMD_BUF		EQU	BSS_BASE
-PKT_BUF		EQU	CMD_BUF + 130
-REPO_NAME	EQU	PKT_BUF + 132
+PKT_BUF		EQU	CMD_BUF + 242
+REPO_NAME	EQU	PKT_BUF + 260
 USER_BUF	EQU	REPO_NAME + 36
 PASS_BUF	EQU	USER_BUF + 20
 WORK_FCB	EQU	PASS_BUF + 28

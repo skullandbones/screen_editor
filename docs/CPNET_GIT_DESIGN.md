@@ -580,12 +580,30 @@ J> GIT REPOS SE_PROJ
 J> GIT USE SE_PROJ
 J> GIT SYNC
 J> GIT LOGOUT
+J> GIT -I
 ```
 
 - **Source Location & Build**: `tools/git_cpm/git.asm`, assembled via
   `make git-com` (`z88dk-z80asm`) to produce `GIT.COM`.
-- **Target Size**: ~7–9 KB transient `.COM` (`ORG 0100H`, uninitialized
+- **Target Size**: ~10 KB transient `.COM` (`ORG 0100H`, uninitialized
   scratch BSS omitted from on-disk image; >40 KB TPA headroom).
+- **Interactive Case-Sensitive Mode (`GIT -I` / `GIT --INTERACTIVE`, v1.2)**:
+  - Launches a case-sensitive REPL (`git [TAG]> `) using BDOS 6
+    (`READ_LINE_CON`, up to 220 chars per command), bypassing CP/M CCP
+    uppercasing so mixed-case branch names (`checkout -b MyFeature`,
+    `branch -m MAIN main`), URLs (`remote add origin https://...`,
+    `clone TAG https://...`), commit messages, and case-sensitive flags
+    (`-M`, `-D`, `-F`, `-f`) are transmitted verbatim (`FLAG_CCP_UPPER=0`,
+    `CLONE_URL_UPPER=0`).
+  - Authenticates once per session, supports built-ins (`clone`, `init`,
+    `repos`, `use`, `sync`, `logout`, `help`, `exit`/`quit`) plus optional
+    `@TAG` / `--tools` prefixes, and exits cleanly on a blank `Enter` (as
+    well as `exit`, `quit`, `ESC`, or `Ctrl+C`).
+  - When invoked directly from the CP/M CCP (non-interactive mode),
+    `FLAG_CCP_UPPER` (`0x04`) auto-converts branch names to lowercase across
+    `branch`, `branch -m/-M/-c/-C` (destination), `checkout -b/--orphan`,
+    `switch -c/--orphan`, `init -b`, `worktree -b`, `stash branch`, and
+    `push` refspecs, while still resolving existing refs case-insensitively.
 - **Remote Cloning (`GIT CLONE`, v1.1)**:
   - Syntax: `GIT CLONE [-F <URLFILE>] <TAG> [URL] [options]`
   - Options: `--SUBDIR <PATH>` (scope sync to a subdirectory), `--CONVERT`

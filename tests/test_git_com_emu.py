@@ -494,6 +494,7 @@ D_EXEC:
 \tJP\tD_OK1
 DE_RUN:
 \tLD\tA,(BODY_BUF+3)
+\tLD\t(LAST_FLG),A
 \tAND\t01H
 \tLD\t(USE_BFLG),A
 \tLD\tA,(BODY_BUF+4)
@@ -501,6 +502,28 @@ DE_RUN:
 \tLD\tD,0
 \tLD\tHL,BODY_BUF+5
 \tADD\tHL,DE
+\tLD\tA,(LAST_FLG)
+\tAND\t04H
+\tJR\tNZ,DE_CCP
+\tLD\tA,(BODY_EXP)
+\tSUB\t8
+\tSUB\tE
+\tCP\t64
+\tJR\tC,DE_CLOK
+\tLD\tA,64
+DE_CLOK:
+\tLD\t(ECHO_LEN),A
+\tOR\tA
+\tJR\tZ,DE_ECDN
+\tLD\tC,A
+\tLD\tB,0
+\tLD\tDE,ECHO_STR
+\tLDIR
+DE_ECDN:
+\tLD\tHL,R_EXOK
+\tLD\tA,8
+\tJP\tCOPY_RESP
+DE_CCP:
 \tLD\tA,(HL)
 \tAND\t5FH
 \tLD\t(LAST_CMD),A
@@ -521,6 +544,44 @@ DE_RUN:
 \tRET
 
 D_OUT:
+\tLD\tA,(LAST_FLG)
+\tAND\t04H
+\tJR\tNZ,DO_CCP
+\tLD\tHL,RESP_BUF
+\tLD\t(HL),0
+\tINC\tHL
+\tLD\t(HL),0
+\tINC\tHL
+\tLD\tA,(ECHO_LEN)
+\tADD\tA,5
+\tLD\t(HL),A
+\tINC\tHL
+\tLD\t(HL),0
+\tINC\tHL
+\tLD\t(HL),'E'
+\tINC\tHL
+\tLD\t(HL),'X'
+\tINC\tHL
+\tLD\t(HL),':'
+\tINC\tHL
+\tEX\tDE,HL
+\tLD\tA,(ECHO_LEN)
+\tOR\tA
+\tJR\tZ,DO_ECTL
+\tLD\tC,A
+\tLD\tB,0
+\tLD\tHL,ECHO_STR
+\tLDIR
+DO_ECTL:
+\tEX\tDE,HL
+\tLD\t(HL),0DH
+\tINC\tHL
+\tLD\t(HL),0AH
+\tLD\tA,(ECHO_LEN)
+\tADD\tA,9
+\tLD\t(RESP_LEN),A
+\tRET
+DO_CCP:
 \tLD\tA,(LAST_CMD)
 \tCP\t'A'
 \tJR\tNZ,DO_NA
@@ -580,6 +641,9 @@ SES_ACT:\tDB\t0
 GOT_BODY:\tDB\t0
 USE_BFLG:\tDB\t0
 LAST_CMD:\tDB\t0
+LAST_FLG:\tDB\t04H
+ECHO_LEN:\tDB\t0
+ECHO_STR:\tDS\t66,0
 C_HCNT:\t\tDB\t0
 P_HCNT:\t\tDB\t0
 TX_CNT:\t\tDB\t0
@@ -824,15 +888,57 @@ def main() -> int:
                   "and protected filtering (*.PRL *.GIT SE.C* -> P=0) "
                   "verified.", flush=True)
 
-            # ---- Step 6: GIT COMMIT -F <FILE> + GIT LOGOUT ----
-            print("[*] Step 6: Testing GIT COMMIT -F <FILE> and GIT LOGOUT...",
+            # ---- Step 6: Interactive Mode (GIT -I) Mixed-Case REPL ----
+            print("[*] Step 6: Testing GIT -I interactive mixed-case "
+                  "branches and URLs...", flush=True)
+            time.sleep(0.1)
+            type_slow(master, b"GIT -I\r")
+            out_i1 = read_until(master, b"git [MYPROJ]> ", timeout=15.0)
+            if (b"CP/NET-GIT interactive" not in out_i1
+                    or b"git [MYPROJ]> " not in out_i1):
+                print(f"[-] Step 6: GIT -I prompt failed. "
+                      f"Buffer: {repr(out_i1)}", flush=True)
+                return False
+            time.sleep(0.05)
+            type_slow(master, b"checkout -b MyFeature\r")
+            out_i2 = read_until(master, b"git [MYPROJ]> ", timeout=25.0)
+            if b"EX:checkout -b MyFeature" not in out_i2:
+                print(f"[-] Step 6: Interactive mixed-case branch failed. "
+                      f"Buffer: {repr(out_i2)}", flush=True)
+                return False
+            time.sleep(0.05)
+            type_slow(
+                master,
+                b"remote add origin https://github.com/User/CaseRepo.git\r",
+            )
+            out_i3 = read_until(master, b"git [MYPROJ]> ", timeout=25.0)
+            exp_url = (
+                b"EX:remote add origin https://github.com/User/CaseRepo.git"
+            )
+            if exp_url not in out_i3 or b"Git user:" in out_i3:
+                print(f"[-] Step 6: Interactive mixed-case URL failed. "
+                      f"Buffer: {repr(out_i3)}", flush=True)
+                return False
+            time.sleep(0.05)
+            type_slow(master, b"\r")
+            out_i4 = read_until(master, b"C>", timeout=10.0)
+            if b"C>" not in out_i4:
+                print(f"[-] Step 6: Interactive blank-Enter exit failed. "
+                      f"Buffer: {repr(out_i4)}", flush=True)
+                return False
+            print("[+] Step 6: GIT -I interactive mode preserved exact "
+                  "mixed-case branch names and URLs and exited on blank "
+                  "Enter.", flush=True)
+
+            # ---- Step 7: GIT COMMIT -F <FILE> + GIT LOGOUT ----
+            print("[*] Step 7: Testing GIT COMMIT -F <FILE> and GIT LOGOUT...",
                   flush=True)
             time.sleep(0.1)
             type_slow(master, b"GIT COMMIT -F NOFILE.TXT\r")
             out_nf = read_until(master, b"C>", timeout=10.0)
             if (b"Message file not found" not in out_nf
                     or b"Git user:" in out_nf):
-                print(f"[-] Step 6: Missing -F file check failed. "
+                print(f"[-] Step 7: Missing -F file check failed. "
                       f"Buffer: {repr(out_nf)}", flush=True)
                 return False
             time.sleep(0.1)
@@ -841,7 +947,7 @@ def main() -> int:
             out_cm += drain(master, 0.2, 0.5)
             if (b"Commit -F body OK!" not in out_cm
                     or b"Git user:" in out_cm):
-                print(f"[-] Step 6: GIT COMMIT -F body upload failed. "
+                print(f"[-] Step 7: GIT COMMIT -F body upload failed. "
                       f"Buffer: {repr(out_cm)}", flush=True)
                 return False
             # Explicit GIT LOGOUT wipes cached token; next cmd must re-prompt
@@ -849,19 +955,19 @@ def main() -> int:
             type_slow(master, b"GIT LOGOUT\r")
             out_lo = read_until(master, b"C>", timeout=10.0)
             if b"logged out" not in out_lo:
-                print(f"[-] Step 6: GIT LOGOUT failed. "
+                print(f"[-] Step 7: GIT LOGOUT failed. "
                       f"Buffer: {repr(out_lo)}", flush=True)
                 return False
             time.sleep(0.1)
             type_slow(master, b"GIT STATUS\r")
             out_re = read_until(master, b"Git user:", timeout=12.0)
             if b"Git user:" not in out_re:
-                print(f"[-] Step 6: Expected login prompt after LOGOUT. "
+                print(f"[-] Step 7: Expected login prompt after LOGOUT. "
                       f"Buffer: {repr(out_re)}", flush=True)
                 return False
             os.write(master, b"\x1b")
             read_until(master, b"C>", timeout=8.0)
-            print("[+] Step 6: GIT COMMIT -F MSG.TXT, cached reuse, and "
+            print("[+] Step 7: GIT COMMIT -F MSG.TXT, cached reuse, and "
                   "GIT LOGOUT verified.", flush=True)
         finally:
             try:
@@ -871,8 +977,8 @@ def main() -> int:
                 proc.kill()
             os.close(master)
 
-        # ---- Step 7: Extract CONFIG.GIT, FILES.GIT, MAIN.ASM & MSG.TXT ----
-        print("[*] Step 7: Verifying extracted CONFIG.GIT, FILES.GIT, "
+        # ---- Step 8: Extract CONFIG.GIT, FILES.GIT, MAIN.ASM & MSG.TXT ----
+        print("[*] Step 8: Verifying extracted CONFIG.GIT, FILES.GIT, "
               "MAIN.ASM, and preserved MSG.TXT...", flush=True)
         for name, expected in [
             ("CONFIG.GIT", CFG_GIT_BLOB),
@@ -890,10 +996,10 @@ def main() -> int:
                 got = (raw.rstrip(b"\x1a\x00") if name == "MSG.TXT"
                        else raw.rstrip(b"\x1a"))
             if got != expected:
-                print(f"[-] Step 7: {name} mismatch! exp={repr(expected)} "
+                print(f"[-] Step 8: {name} mismatch! exp={repr(expected)} "
                       f"got={repr(got)}", flush=True)
                 return False
-        print("[+] Step 7: All 4 CP/M files verified 100% byte-exact.",
+        print("[+] Step 8: All 4 CP/M files verified 100% byte-exact.",
               flush=True)
 
     elapsed = time.monotonic() - t0
