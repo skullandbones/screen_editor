@@ -32,6 +32,12 @@ IGNORED_DIRECTORIES = {
     "tools", ".githooks"
 }
 
+# Intentional >80-column horizontal-panning CP/M diff test fixtures
+IGNORED_FILES = {
+    "examples/VAR50A.TXT",
+    "examples/VAR50B.TXT",
+}
+
 
 def visual_length(line: str, tab_width: int = DEFAULT_TAB_WIDTH) -> int:
     col = 0
@@ -45,6 +51,10 @@ def visual_length(line: str, tab_width: int = DEFAULT_TAB_WIDTH) -> int:
 
 def is_ignored_file(filepath: str) -> bool:
     norm = filepath.replace("\\", "/")
+    if norm in IGNORED_FILES or any(
+        norm.endswith("/" + f) for f in IGNORED_FILES
+    ):
+        return True
     parts = norm.split("/")
     for part in parts:
         if part in IGNORED_DIRECTORIES:

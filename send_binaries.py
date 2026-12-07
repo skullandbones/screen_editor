@@ -292,28 +292,16 @@ def discover_secz80_files(base_dir):
 
 def stage_diff_test_files(base_dir):
     """
-    Generates the 2 x 50-line variable-length (0..100 chars) diff test files
-    (VAR50A.TXT and VAR50B.TXT) with CP/M CRLF endings in a temp directory so
-    they can be uploaded to CP/M without committing CRLF files to git.
+    Returns the repository-tracked 50-line variable-length (0..100 chars)
+    diff test files (examples/VAR50A.TXT and examples/VAR50B.TXT), stored
+    natively with CP/M CRLF endings.
     """
-    tests_dir = os.path.join(base_dir, "tests")
-    if tests_dir not in sys.path:
-        sys.path.insert(0, tests_dir)
-    try:
-        from test_cpm_diff_50_lines_pan import build_50_line_files
-    except ImportError:
-        return []
-
-    doc_a, doc_b = build_50_line_files()
-    out_dir = os.path.join(tempfile.gettempdir(), "se_send_diff_tests")
-    os.makedirs(out_dir, exist_ok=True)
-    path_a = os.path.join(out_dir, "VAR50A.TXT")
-    path_b = os.path.join(out_dir, "VAR50B.TXT")
-    with open(path_a, "wb") as f:
-        f.write(doc_a)
-    with open(path_b, "wb") as f:
-        f.write(doc_b)
-    return [path_a, path_b]
+    paths = []
+    for name in ("VAR50A.TXT", "VAR50B.TXT"):
+        cand = os.path.abspath(os.path.join(base_dir, "examples", name))
+        if os.path.isfile(cand) and is_cpm_83_compliant(cand):
+            paths.append(cand)
+    return paths
 
 
 def discover_binaries(base_dir, com_only=False, secz80_only=False,
