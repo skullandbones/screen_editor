@@ -77,13 +77,19 @@ class XModemDeployer:
         buf.extend(self.serial.read_all())
         return self.expected_prompt in buf
 
+    def _write_paced(self, data: bytes, delay: float = 0.015) -> None:
+        """Writes CP/M CCP command bytes paced for polled UART input."""
+        for b in data:
+            self.serial.write(bytes([b]))
+            time.sleep(delay)
+
     def erase_file(self, filename: str) -> None:
         """Erases existing file on target drive prior to transfer."""
         print(f"[*] [XMODEM] Erasing {self.target_drive}:{filename} "
               f"if present...", flush=True)
         self.serial.reset_buffers()
         cmd = f"ERA {filename}\r".encode("ascii")
-        self.serial.write(cmd)
+        self._write_paced(cmd)
         time.sleep(0.3)
         self.wait_for_prompt(timeout=3.0)
         self.serial.reset_buffers()
@@ -146,7 +152,7 @@ class XModemDeployer:
         # Trigger XM receiver from xm_drive (e.g. A:XM R FILENAME)
         xm_cmd = f"{self.xm_drive}XM R {filename}\r".encode("ascii")
         self.serial.reset_buffers()
-        self.serial.write(xm_cmd)
+        self._write_paced(xm_cmd)
 
         banner, pre_handshake = self.consume_xm_banner(timeout=15.0)
         print(f"[*] [XMODEM] Consumed XM banner ({len(banner)} B). "
