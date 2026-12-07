@@ -833,6 +833,7 @@ static void parse_db_list(const char *p)
                 emit_b((unsigned char)*p++);
             }
             if (*p == '"') p++;
+            else as_err("unterminated str");
         } else {
             ExprVal e;
             eval_expr(&p, &e);
