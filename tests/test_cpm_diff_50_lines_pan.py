@@ -355,19 +355,25 @@ def main():
     (emu_bin, rom_file, img_file, se_bin,
      diff_bin, cpmcp_bin, cpmrm_bin) = find_paths()
 
-    print("[*] Step 1: Generating 2 x 50-line files (0..100 chars/line)...",
-          flush=True)
-    doc_a_bytes, doc_b_bytes = build_50_line_files()
+    print("[*] Step 1: Loading examples/VAR50A.TXT & VAR50B.TXT "
+          "(0..100 chars/line)...", flush=True)
+    repo_root = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..")
+    )
+    doc_a_path = os.path.join(repo_root, "examples", "VAR50A.TXT")
+    doc_b_path = os.path.join(repo_root, "examples", "VAR50B.TXT")
+    exp_a, exp_b = build_50_line_files()
+    with open(doc_a_path, "rb") as f:
+        doc_a_bytes = f.read()
+    with open(doc_b_path, "rb") as f:
+        doc_b_bytes = f.read()
+    if doc_a_bytes != exp_a or doc_b_bytes != exp_b:
+        print("[-] Step 1: Repo examples/VAR50A.TXT or VAR50B.TXT drifted "
+              "from build_50_line_files().", flush=True)
+        return False
     tmp_dir = "/tmp/se_diff_50_pan_test"
     os.makedirs(tmp_dir, exist_ok=True)
-    doc_a_path = os.path.join(tmp_dir, "VAR50A.TXT")
-    doc_b_path = os.path.join(tmp_dir, "VAR50B.TXT")
     cfg_path = os.path.join(tmp_dir, "PLUGIN.CFG")
-
-    with open(doc_a_path, "wb") as f:
-        f.write(doc_a_bytes)
-    with open(doc_b_path, "wb") as f:
-        f.write(doc_b_bytes)
     cfg_data = (
         b"SLOT0=DIFF.PRL\r\n"
         b"SLOT1=\r\nSLOT2=\r\nSLOT3=\r\n"
