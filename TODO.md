@@ -1608,6 +1608,29 @@ have been resolved and archived.
       mismatch. / Plugin rejected; existing slots safe.`) for all other error
       codes.
 
+  - [x] **Bug 2.1.78: `PLUGIN.PRL` Full-Screen Clear (`ESC[2J`) on Up/Down
+    Cursor Movement Causes Visible Flicker [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `PLUGIN.PRL` (`plugins/plugin.asm`).
+    - *Reference*: `plugins/plugin.asm` (`PLUG_PREV_SLOT`, `PLUG_NEXT_SLOT`,
+      `REDRAW_PLUG_SELECTION`, `PRINT_ABOUT_LINE_AT`, `UPDATE_PLUG_SCROLL`),
+      `tests/test_plugin_mgr_flicker.py`.
+    - *Symptom*: Pressing Up or Down arrow keys on the `SE.COM` Plugin Manager
+      screen blanked the entire terminal (`ESC[2J`) and re-transmitted all 24
+      or 40 rows, causing pronounced screen flicker over serial terminals even
+      when only the `>` selection marker and footer line changed.
+    - *Root Cause*: `PLUG_PREV_SLOT` and `PLUG_NEXT_SLOT` jumped directly to
+      `DO_PLUG_REDRAW` (`RENDER_PLUGIN_SCREEN`), which unconditionally emitted
+      `STR_CLEAR_SCREEN` (`ESC[2J` + `ESC[H`) and redrew all chrome, padding,
+      slot rows, and the status bar on every navigation step.
+    - *Resolution*: Added `REDRAW_PLUG_SELECTION`, `REDRAW_SINGLE_SLOT_ROW`,
+      `UPDATE_PLUG_SCROLL`, and `PRINT_ABOUT_LINE_AT` in `plugins/plugin.asm`.
+      Up/Down navigation now updates only the old and new slot rows (or all
+      visible slot rows when `PLUG_SCROLL_TOP` scrolls) plus the centered
+      footer line in place via `HOST_LOCATE_RC` and `STR_CLEAR_EOL` (`ESC[K`),
+      emitting zero `ESC[2J` sequences. Verified in both 80x24 and 120x40 modes
+      via `tests/test_plugin_mgr_flicker.py`.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
