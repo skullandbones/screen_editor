@@ -58,7 +58,7 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (98 Bugs Resolved;
+- **Status**: Active / 2 Open (Bugs 2.1.97, 2.1.98 Open; 98 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
   2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96 Fixed).
@@ -1995,6 +1995,53 @@ have been resolved and archived.
       `MAX_GOTOS 8`), raising `SEZCC1.COM` CCP/stack headroom to `+971 B`
       (`0xCC35 <= 0xD000`). Verified 100% byte-for-byte vs host (`Phase 1-4`)
       and live on physical RC2014 (`SEZCC1: OK -> B:CFIXES.S0` clean).
+
+  - [ ] **Bug 2.1.97: `SEZCC1` Missing Global/Static Array Brace Initializers
+    & General `sizeof(expr)` Support [OPEN]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 & Host — `SEZCC1`
+      (`tools/secz80/src/cz80_stmt.c`, `tools/secz80/src/cz80_expr.c`).
+    - *Reference*: `tools/secz80/src/cz80_stmt.c` (`parse_static_init`,
+      lines 341-355), `tools/secz80/src/cz80_expr.c` (`parse_unary`,
+      `TOK_SIZEOF`, lines 597-618).
+    - *Symptom*: Two standard ANSI C89 constructs are rejected with syntax
+      errors or yield incorrect fallback sizes when compiling C code with
+      `SECZ80`:
+      1. Global or static array brace initializers such as
+         `int gtbl[3] = { 10, 20, 30 };` or `char lut[] = { 1, 2, 3 };`
+         fail to parse because `parse_static_init()` handles `TOK_LBRACK` and
+         `TOK_ASSIGN` as mutually exclusive branches and only parses scalar
+         or single string-literal initializers.
+      2. General `sizeof(expr)` forms such as `sizeof(arr[0])`, `sizeof(*p)`,
+         `sizeof(s.field)`, or `sizeof expr` (without parentheses) either
+         fail with syntax errors on trailing tokens inside `(...)` or fall
+         back to `sz = 2`, because `TOK_SIZEOF` only handles `sizeof(type)`
+         and bare `sizeof(ident)`.
+    - *Constraints / Notes*: Native `SEZCC1.COM` currently operates with
+      `+971 B` of CCP/stack headroom (`0xCC35 <= 0xD000`). Any implementation
+      must preserve safe stack headroom below `REGISTER_SP=0xD000` (e.g., by
+      streaming brace initializer `DB`/`DW`/`DD` elements directly into
+      `emit_data` without expanding BSS arrays, and evaluating `sizeof(expr)`
+      types without emitting dead code).
+
+  - [ ] **Bug 2.1.98: `SEZOPT.COM` Truncates Assembly Lines Exceeding 43
+    Characters Under `__CPM__` (`OPT_LINE_LEN = 44`) [OPEN]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 — `SEZOPT.COM`
+      (`tools/secz80/src/czopt_main.c`).
+    - *Reference*: `tools/secz80/src/czopt_main.c` (`OPT_LINE_LEN`, lines
+      22-30, and `opt_read_file` / `cz_strcpy` calls using `OPT_LINE_LEN`).
+    - *Symptom*: When optimizing `.S0` assembly on CP/M with `-O1` (the
+      default for `SECZ80.COM`), `SEZOPT.COM` compiles with
+      `OPT_LINE_LEN = 44` (vs `80` on host), truncating any assembly line
+      longer than 43 characters. While compiler-generated `SEZCC1` lines stay
+      within 43 characters (`MAX_IDENT = 18`), long hand-written `#asm`
+      blocks, long comments, or wide `DB` directives pass through `SEZOPT.COM`
+      truncated, risking silent corruption or assembler syntax errors on
+      CP/M that do not reproduce on host builds.
+    - *Constraints / Notes*: `SEZOPT.COM` currently has `+17,878 B` of free
+      CCP headroom (`check_ccp.py SEZOPT.COM`). Widening `OPT_LINE_LEN` under
+      `__CPM__` (e.g., to `72` or `80` with `OPT_MAX_LINES` adjusted as
+      needed to remain well within CCP headroom) or passing through overlong
+      lines unbuffered would eliminate CP/M-vs-host divergence.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
