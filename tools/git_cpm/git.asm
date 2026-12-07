@@ -244,7 +244,7 @@ IL_NO_TAG:
 	LD	(CMD_PTR),HL
 	LD	A,(HL)
 	OR	A
-	JR	Z,INTER_LOOP
+	JP	Z,EXIT_CLEAN
 
 	; Strip optional leading "git" prefix if user typed "git <cmd>"
 	LD	DE,KW_GIT
@@ -4709,7 +4709,7 @@ MSG_USAGE:	DB	"CP/NET-GIT v1.2 - Usage:",0DH,0AH
 		DB	"  GIT REPOS [TAG] | GIT USE <TAG>",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] SYNC | LOGOUT",0DH,0AH,0
 MSG_INTER_BAN:	DB	"CP/NET-GIT interactive (case-sensitive; "
-		DB	"'exit' or ESC to quit)",0DH,0AH,0
+		DB	"blank Enter or ESC to quit)",0DH,0AH,0
 MSG_INTER_P1:	DB	"git",0
 MSG_INTER_P2:	DB	"> ",0
 MSG_INTER_HELP:	DB	"Enter Git commands (exact case preserved):",0DH,0AH
@@ -4719,7 +4719,8 @@ MSG_INTER_HELP:	DB	"Enter Git commands (exact case preserved):",0DH,0AH
 		DB	"  clone TAG https://host/User/Repo.git [opts]"
 		DB	0DH,0AH
 		DB	"  init TAG [Repo] | repos [TAG] | use TAG",0DH,0AH
-		DB	"  sync | logout | help | exit (or ESC)",0DH,0AH,0
+		DB	"  sync | logout | help | blank Enter/ESC quits"
+		DB	0DH,0AH,0
 MSG_CLONE_USE:	DB	"Usage: GIT CLONE [-F <URLF>] <TAG> [URL] "
 		DB	"[--SUBDIR P] [--CONVERT] [--FULL]",0DH,0AH,0
 MSG_URL_PRM:	DB	"Repo URL: ",0
