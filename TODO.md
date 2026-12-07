@@ -1546,6 +1546,68 @@ have been resolved and archived.
       to `8.26s` (`43%` faster) and `VERIFY` from `16.97s` to `13.45s` (`26%`
       faster).
 
+  - [x] **Bug 2.1.75: `PLUGIN.PRL` `FORMAT_PLUGIN_SYS_LINE` Displays Bogus
+    `Far RAM: [Bank FFh (32KB)]` When Dynamic Slots Exist [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `PLUGIN.PRL` (`plugins/plugin.asm`).
+    - *Reference*: `plugins/plugin.asm` (`FORMAT_PLUGIN_SYS_LINE`,
+      `REGISTER_DEFERRED_SLOT`), `tests/hil/test_plugin_versions_hil.py`.
+    - *Symptom*: Captured during physical RC2014 HIL Option 3 plugin
+      versioning verification (`Batch2_8K_Far`): the Plugin Manager header
+      rendered `Far RAM: [Bank FFh (32KB)]` whenever any `DYNAMIC` slot
+      appeared after a resident slot (or when all loaded slots were `DYNAMIC`).
+    - *Root Cause*: `REGISTER_DEFERRED_SLOT` stores `0xFF` in slot byte `+24`
+      (`FAR_BANK`) as an unallocated sentinel for deferred `DYNAMIC` plugins,
+      but `FORMAT_PLUGIN_SYS_LINE` only skipped `FAR_BANK == 0`, overwriting
+      `FPSL_BANK_FOUND` with `0xFF`.
+    - *Resolution*: Added `CP 0FFH / JR Z,FPSL_NEXT_SLOT` in
+      `FORMAT_PLUGIN_SYS_LINE` (`plugins/plugin.asm`) so unallocated `DYNAMIC`
+      slots never corrupt the displayed Far RAM bank ID.
+
+  - [x] **Bug 2.1.76: `SE.COM` `LOAD_PLUGIN_BY_NAME` Accepts Corrupt,
+    Zero-Sized, or Truncated `.PRL` Headers [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SE.COM` (`src/core/plugin_mgr.asm`).
+    - *Reference*: `src/core/plugin_mgr.asm` (`LPBN_ABI_OK`,
+      `LPBN_CLEANUP_FAIL`), `plugins/PLUGIN_ABI.md`,
+      `tests/hil/test_plugin_versions_hil.py`.
+    - *Symptom*: Captured during physical RC2014 HIL Option 3 corrupt-header
+      testing (`Suite4_Auto`): a 128-byte truncated `.PRL` (`BADHDR.PRL`)
+      padded with `0x1A` by XMODEM bypassed validation and loaded as a ghost
+      duplicate `ROT13 0.1.0` into Slot 1; `PROG_SIZE == 0` headers were also
+      accepted without rejection.
+    - *Root Cause*: `LOAD_PLUGIN_BY_NAME` checked only `ABI_VERSION` and upper
+      `PROG_SIZE` bounds, omitting checks for `PROG_SIZE == 0`, reserved header
+      bytes (`00h`, `03h`, `06h`, `09h`), zero-filled header tail padding
+      (`FFh`), printable `NAME[0]` (`0Ch`), and reserved `VER_FLAGS` bits
+      (`23h` bits `7..1`), and did not close `PLUGIN_FCB` on early validation
+      errors.
+    - *Resolution*: Added PRL/OVL header sanity validation at `LPBN_ABI_OK`
+      and `BDOS 16` FCB close in `LPBN_CLEANUP_FAIL`
+      (`src/core/plugin_mgr.asm`).
+
+  - [x] **Bug 2.1.77: `SE.COM` `OPEN_PLUGIN_FAIL` Displays Misleading `File
+    Not Found` Dialog on ABI Mismatch or Corrupt `.PRL` Header [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SE.COM` (`src/core/ui_browser.asm`).
+    - *Reference*: `src/core/ui_browser.asm` (`OPEN_PLUGIN_FAIL`),
+      `src/core/plugin_mgr.asm` (`LOAD_PLUGIN_BY_NAME`),
+      `tests/hil/test_plugin_versions_hil.py`.
+    - *Symptom*: Captured during physical RC2014 HIL Option 3 interactive
+      rejection testing (`Suite4_BADABI.PRL`): attempting to load an existing
+      file with incompatible ABI (`BADABI.PRL`) displayed
+      `'J0:BADABI.PRL' was not found. / Specified file not found on disk.`
+      instead of an ABI/header error message.
+    - *Root Cause*: `OPEN_PLUGIN_FAIL` discarded the error code returned in
+      `A` by `LOAD_PLUGIN_BY_NAME` (`1` = not found vs `2..5` = read, size,
+      memory, or ABI/header error) and unconditionally invoked
+      `SHOW_POPUP_FILE_NOT_FOUND`.
+    - *Resolution*: Updated `OPEN_PLUGIN_FAIL` in `src/core/ui_browser.asm`
+      to preserve `A`, invoke `SHOW_POPUP_FILE_NOT_FOUND` only when `A == 1`,
+      and display a `Plugin Load Error` modal (`Invalid PRL header or ABI
+      mismatch. / Plugin rejected; existing slots safe.`) for all other error
+      codes.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
@@ -8338,6 +8400,63 @@ have been resolved and archived.
       `SE.COM`'s `TRAMP_BDOS`) that preserves `BC/DE/IX/IY`, returns full 16-bit
       `HL` and `AF` across all BDOS functions, and reclaims `+175 B` of
       `SEC.COM` CCP headroom (total headroom `+448 B`).
+
+  - [x] **Bug 2.8.97: `SEC.COM` `plugin_load_by_name()` Omits SemVer Header
+    Bytes, Displaying `--` for All Loaded Plugins [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SEC.COM` (`src/core/plugin_mgr.c`).
+    - *Reference*: `src/core/plugin_mgr.c` (`plugin_load_by_name`),
+      `plugins/PLUGIN_ABI.md`, `tests/hil/test_plugin_versions_hil.py`.
+    - *Symptom*: Captured during physical RC2014 HIL Option 3 verification
+      (`Suite5_SEC`): all loaded plugins in `SEC.COM`'s Plugin Manager
+      displayed `--` in the `Ver` column instead of their `VERSIONS.TXT`
+      SemVer strings (`ROT13 0.1.0`, `DIFF 1.4.0`).
+    - *Root Cause*: `plugin_load_by_name()` copied 16 bytes from header offset
+      `12` (`NAME`) into registry bytes `+0..+15`, zeroing `+12..+15` instead
+      of copying 12 bytes of `NAME` (`hdr+12..23`) and 4 bytes of
+      `VER_MAJOR..VER_FLAGS` (`hdr+32..35`) as implemented in `SE.COM`.
+    - *Resolution*: Updated both `#ifdef __CPM__` and `#else` paths in
+      `src/core/plugin_mgr.c` to copy 12 bytes from `hdr+12` and 4 SemVer
+      bytes from `hdr+32` into registry slots `+0..+11` and `+12..+15`.
+
+  - [x] **Bug 2.8.98: `SEC.COM` `plugin_load_by_name()` Omits PRL
+    `ABI_VERSION` and Header Integrity Validation [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SEC.COM` (`src/core/plugin_mgr.c`).
+    - *Reference*: `src/core/plugin_mgr.c` (`plugin_load_by_name`),
+      `plugins/PLUGIN_ABI.md`, `tests/hil/test_plugin_versions_hil.py`.
+    - *Symptom*: Captured during physical RC2014 HIL Option 3 verification
+      (`Suite5_SEC`): `SEC.COM` did not inspect header offset `1Eh..1Fh`
+      (`ABI_VERSION`) or header integrity fields when loading `.PRL`/`.OVL`
+      binaries, allowing ABI-incompatible or corrupt plugins to load.
+    - *Resolution*: Added `ABI_VERSION` (`abi != 0 && abi > 0x0117`) and
+      header sanity validation (`PROG_SIZE == 0`, reserved/padding bytes
+      `00h/03h/06h/09h/FFh`, printable `NAME[0]`, reserved `VER_FLAGS` bits)
+      to `plugin_load_by_name()` in `src/core/plugin_mgr.c`.
+
+  - [x] **Bug 2.8.99: `SEC.COM` Z80 Stack Overflows Into `_g_plugin_registry`
+    Slot 15 and Header Tail Check Mis-Indexed Sector 2 DMA [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SEC.COM` (`src/core/plugin_mgr.c`).
+    - *Reference*: `src/core/plugin_mgr.c` (`read_prl_header`,
+      `alloc_far_plugin_bank`, `plugin_load_by_name`), `SEC.map`,
+      `tests/hil/test_plugin_versions_hil.py`.
+    - *Symptom*: Captured during physical RC2014 HIL Option 3 verification
+      (`Suite5_SEC`): `SEC.COM` reported `Loaded: [3/16]` with bogus
+      `Far RAM: [Bank 57h (32KB)]` while only 2 slots were loaded, and failed
+      to reject 128-byte truncated `BADHDR.PRL`.
+    - *Root Cause*: (1) `read_prl_header()` read header Sector 2 (`128..255`)
+      into `g_cpm_dma_buf` (`0x0080`), while header tail validation checked
+      `g_scratch_line_buf[255]` (beyond the 152-byte `g_scratch_line_buf`
+      array). (2) With only `+140 B` of CCP headroom between `__BSS_END`
+      (`$CF74`, immediately above `_g_plugin_registry` Slot 15) and
+      `REGISTER_SP` (`$D000`), the live Z80 call stack overflowed into Slot 15
+      of `_g_plugin_registry` (writing code return byte `0x57` into
+      `FAR_BANK`).
+    - *Resolution*: Checked `g_cpm_dma_buf[127]` for PRL header byte `255`
+      and removed dead `can_suballoc` / `is_range_free_in_bank` sub-allocator
+      code (unused since Bug 2.8.95) in `src/core/plugin_mgr.c`, reclaiming
+      `+389 B` and raising `SEC.COM` CCP/stack headroom to `+508 B`.
 
 ### 2.9 Profile 9: Linux Native Pascal Profile (`ports/pascal/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi

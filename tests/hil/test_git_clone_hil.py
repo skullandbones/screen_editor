@@ -223,7 +223,7 @@ def main() -> int:
             out_cl = drv_a.read_until(b"J>", timeout=45.0)
             if (
                 b"-> [DEMO] (MAP): 4 files ready, 3 skipped." not in out_cl
-                or b"[SYNC] File updated." not in out_cl
+                or b"[SYNC] Updated " not in out_cl
             ):
                 print(f"[-] Step 4: GIT CLONE DEMO failed. Buffer: "
                       f"{out_cl[-350:]!r}", flush=True)

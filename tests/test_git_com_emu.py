@@ -795,6 +795,7 @@ def main() -> int:
             out_co = read_until(master, b"C>", timeout=40.0)
             out_co += drain(master, 0.2, 0.5)
             if (b"On branch main (OK)!" not in out_co
+                    or b"[SYNC] Updated MAIN.ASM" not in out_co
                     or b"C>" not in out_co
                     or b"Git user:" in out_co):
                 print(f"[-] Step 4: Cached session checkout failed. "

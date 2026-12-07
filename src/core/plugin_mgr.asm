@@ -677,6 +677,37 @@ LPBN_OPEN_OK:
 	CALL CMP_HL_DE
 	JP NC,LPBN_ABI_ERR
 LPBN_ABI_OK:
+	; Validate PRL/OVL header integrity (Bug 2.1.76):
+	; Reject zero PROG_SIZE, non-zero reserved/padding bytes, empty NAME,
+	; or reserved VER_FLAGS bits (bits 7..1).
+	LD HL,(LINE_STORAGE + 4096 + 1)
+	LD A,H
+	OR L
+	JP Z,LPBN_ABI_ERR
+	LD HL,LINE_STORAGE + 4096
+	LD A,(HL)			; +00h reserved
+	LD DE,3
+	ADD HL,DE
+	OR (HL)				; +03h reserved
+	ADD HL,DE
+	OR (HL)				; +06h reserved
+	ADD HL,DE
+	OR (HL)				; +09h reserved
+	LD A,(LINE_STORAGE + 4096 + 255)
+	JR NZ,LPBN_HDR_BAD
+	OR A				; +FFh padding (catches 0x1A trunc)
+	JR NZ,LPBN_HDR_BAD
+	LD A,(LINE_STORAGE + 4096 + 35)
+	AND 0FEH			; +23h VER_FLAGS bits 7..1 must be 0
+	JR NZ,LPBN_HDR_BAD
+	LD A,(LINE_STORAGE + 4096 + 12)
+	CP 21H				; +0Ch NAME[0] printable ASCII
+	JR C,LPBN_HDR_BAD
+	CP 7FH
+	JR C,LPBN_HDR_OK
+LPBN_HDR_BAD:
+	JP LPBN_ABI_ERR
+LPBN_HDR_OK:
 
 	; Parse Capabilities & Size Class from Header
 	; Capabilities word at offset 1Ch (LINE_STORAGE + 4096 + 28)
@@ -981,6 +1012,10 @@ LPBN_ABI_ERR:
 
 LPBN_CLEANUP_FAIL:
 	PUSH AF
+	; Close PLUGIN_FCB if opened (safe no-op if not opened)
+	LD DE,PLUGIN_FCB
+	LD C,16				; BDOS Close File
+	CALL BDOS_ENTRY
 	; Restore BDOS user area to PLUGIN_ORIG_USER
 	LD A,(PLUGIN_ORIG_USER)
 	LD E,A
