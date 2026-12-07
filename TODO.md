@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 2 Open (Bugs 2.1.97, 2.1.98 Open; 98 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 103 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.102 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -2016,32 +2016,113 @@ have been resolved and archived.
          fail with syntax errors on trailing tokens inside `(...)` or fall
          back to `sz = 2`, because `TOK_SIZEOF` only handles `sizeof(type)`
          and bare `sizeof(ident)`.
-    - *Constraints / Notes*: Native `SEZCC1.COM` currently operates with
-      `+971 B` of CCP/stack headroom (`0xCC35 <= 0xD000`). Any implementation
-      must preserve safe stack headroom below `REGISTER_SP=0xD000` (e.g., by
-      streaming brace initializer `DB`/`DW`/`DD` elements directly into
-      `emit_data` without expanding BSS arrays, and evaluating `sizeof(expr)`
-      types without emitting dead code).
+    - *Constraints / Notes*: Reproduced live on physical RC2014 (`B97A.C` ->
+      `Line 2: Error: syntax/decl`; `B97B.C` -> `Line 11: Error: syntax/undef:
+      b`). Native `SEZCC1.COM` currently operates with `+926 B` of CCP/stack
+      headroom (`0xCC62 <= 0xD000`). Left **OPEN** pending design discussion
+      on the CCP/stack headroom trade-off (streaming brace initializer
+      `DB`/`DW`/`DD` elements directly into `emit_data` and adding a
+      non-emitting type-evaluation pass for general `sizeof(expr)`).
 
-  - [ ] **Bug 2.1.98: `SEZOPT.COM` Truncates Assembly Lines Exceeding 43
-    Characters Under `__CPM__` (`OPT_LINE_LEN = 44`) [OPEN]**:
-    - *Hardware / Platform*: RC2014 CP/M 2.2 — `SEZOPT.COM`
+  - [x] **Bug 2.1.98: `SEZOPT.COM` Truncates Assembly Lines Exceeding 43
+    Characters Under `__CPM__` (`OPT_LINE_LEN = 44`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 — `SEZOPT.COM` & `SEZAS.COM`
+      (`tools/secz80/src/czopt_main.c`, `tools/secz80/src/czas_main.c`).
+    - *Reference*: `tools/secz80/src/czopt_main.c` (`OPT_LINE_LEN`,
+      `read_asm_line`, `run_opt`), `tools/secz80/src/czas_main.c`
+      (`parse_db_list`).
+    - *Symptom*: Reproduced live on physical RC2014 with `B98B.C` (`#asm`
+      `DB "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_OVER43_TAIL", 0`): `-O0`
+      (`B980.COM`) printed the full string, whereas `-O1` (`B981.COM`) ran
+      `SEZOPT.COM` (`OPT_LINE_LEN = 44`), truncating the line at 43 chars
+      (stripping the closing `"` and `, 0` NUL terminator) while `SEZAS.COM`
+      silently assembled the unterminated string (`S2=..._O!`).
+    - *Resolution*: Widened `OPT_LINE_LEN` under `__CPM__` to `80` (with
+      `OPT_MAX_LINES = 448`, `+3,456 B` CCP headroom), added streaming
+      pass-through in `read_asm_line()` / `run_opt()` so lines of any length
+      (`> 80` chars) flush unoptimized without truncation, and made
+      `parse_db_list()` in `czas_main.c` report `"unterminated str"` on
+      missing closing quotes. Retested live on physical RC2014 (`B981`,
+      >80-char `B98L`, `SEZAS BADSTR.ASM`) and in
+      `tests/test_secz80_regressions.py`.
+
+  - [x] **Bug 2.1.99: `SEZOPT` `opt_shorten_jumps()` Turns `JP` Into `JR`
+    Across `#asm` `DS`/`DB` Data Directives (`JR range`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 & Host — `SEZOPT`
       (`tools/secz80/src/czopt_main.c`).
-    - *Reference*: `tools/secz80/src/czopt_main.c` (`OPT_LINE_LEN`, lines
-      22-30, and `opt_read_file` / `cz_strcpy` calls using `OPT_LINE_LEN`).
-    - *Symptom*: When optimizing `.S0` assembly on CP/M with `-O1` (the
-      default for `SECZ80.COM`), `SEZOPT.COM` compiles with
-      `OPT_LINE_LEN = 44` (vs `80` on host), truncating any assembly line
-      longer than 43 characters. While compiler-generated `SEZCC1` lines stay
-      within 43 characters (`MAX_IDENT = 18`), long hand-written `#asm`
-      blocks, long comments, or wide `DB` directives pass through `SEZOPT.COM`
-      truncated, risking silent corruption or assembler syntax errors on
-      CP/M that do not reproduce on host builds.
-    - *Constraints / Notes*: `SEZOPT.COM` currently has `+17,878 B` of free
-      CCP headroom (`check_ccp.py SEZOPT.COM`). Widening `OPT_LINE_LEN` under
-      `__CPM__` (e.g., to `72` or `80` with `OPT_MAX_LINES` adjusted as
-      needed to remain well within CCP headroom) or passing through overlong
-      lines unbuffered would eliminate CP/M-vs-host divergence.
+    - *Reference*: `tools/secz80/src/czopt_main.c` (`opt_shorten_jumps`,
+      `is_data_or_asm`).
+    - *Symptom*: Reproduced live on physical RC2014 with `JRDS.C` containing
+      `#asm DS 160` inside an `if` branch: `-O0` (`JRD0.COM`) passed
+      (`JRDS=25,10`), whereas `-O1` (`JRD1.COM`) failed assembly with
+      `SEZAS L19: JR range` because `opt_shorten_jumps()` checked only line
+      count (`dist <= 28`) and assumed <= 4 bytes per line.
+    - *Resolution*: Added `is_data_or_asm()` in `czopt_main.c` checking for
+      `;#asm` / `;#endasm` and data-emitting pseudo-ops (`DB`/`DW`/`DD`/`DS`/
+      `DEFB`/`DEFW`/`DEFS`/`ORG`), skipping `JP -> JR` shortening whenever
+      any intervening line between jump and target matches. Retested live on
+      physical RC2014 (`JRD1` -> `JRDS=25,10`) and in
+      `tests/test_secz80_regressions.py`.
+
+  - [x] **Bug 2.1.100: `SEZOPT` `is_func_start()` Skips Uppercase `L`/`S`/`G`
+    C Functions & Splits Functions at `#asm` Labels [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 & Host — `SEZCC1` & `SEZOPT`
+      (`tools/secz80/src/cz80_lex.c`, `tools/secz80/src/czopt_main.c`).
+    - *Reference*: `tools/secz80/src/czopt_main.c` (`is_func_start`,
+      `run_opt`, `opt_leaf_ix`, `opt_peephole`), `tools/secz80/src/cz80_lex.c`
+      (`handle_inline_asm`).
+    - *Symptom*: `is_func_start()` rejected any label with `s[1]` in
+      `{'L','S','G'}`, leaving user C functions such as `SortPair`, `LoopAcc`,
+      and `GetMix` unoptimized (or merged into preceding functions), while
+      treating inline `#asm` labels like `_JR_SKIP:` as new function starts
+      that split enclosing functions in half and exposed `#asm` code to
+      peephole/dead-code rewrites.
+    - *Resolution*: Narrowed `is_func_start()` to exclude only exact
+      compiler-internal prefixes (`__`, `_CZ_`, `_L<digit>`, `_S<digit>`,
+      `_G_`), emitted `;#asm` / `;#endasm` sentinels in `handle_inline_asm()`,
+      and guarded `run_opt()`, `opt_leaf_ix()`, and `opt_peephole()` against
+      splitting or rewriting inside `;#asm`..`;#endasm` blocks. Retested live
+      on physical RC2014 (`CPPEDG.C -CPP -O1` shrank from `C:1141`/11 mods to
+      `C:1086`/10 mods with `CPPEDG_PASS`) and in
+      `tests/test_secz80_regressions.py`.
+
+  - [x] **Bug 2.1.101: `Z80ASM.PRL` `PN_CHK_0B` Rejects `0B`-Prefixed Z80 Hex
+    Literals (`0BEEFH`, `0B8H`, `0B02H`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 — `Z80ASM.PRL`
+      (`plugins/z80asm.asm`).
+    - *Reference*: `plugins/z80asm.asm` (`PARSE_NUMBER`, `PN_CHK_0B`).
+    - *Symptom*: Reproduced live on physical RC2014 when assembling
+      `VFYCPU.ASM` (`LD DE, 0BEEFH` -> `Line 199: Invalid operand(s)`).
+      `PN_CHK_0B` fell back to `PN_SUFFIX` only when `'H'` immediately
+      followed `'0'`/`'1'` digits, causing any `0B`-prefixed hex literal
+      containing digits `2`-`9` or `A`-`F` (`0BEEFH`, `0B8H`, `0B02H`,
+      `0BA00H`) to enter the `0b` binary parser and fail.
+    - *Resolution*: Updated `PN_CHK_0B` to require at least one `'0'`/`'1'`
+      digit after `0B` and to fall back to `PN_SUFFIX` whenever the
+      terminating character satisfies `IS_IDENT_CHAR` (any hex digit or
+      `'H'`). Rebuilt `Z80ASM.PRL` (`+22,919 B` headroom) and retested live on
+      physical RC2014 (`0BEEFH`, `0B8H`, `0B02H`, `0b1010` -> 0 errors) plus
+      `tests/test_z80asm_cpm.py`.
+
+  - [x] **Bug 2.1.102: `Z80DBG.PRL` `[W]` Watchpoint Clears All on Any `CL*`
+    Symbol (`CLKVAL`) & Accepts Unmatchable Reversed Ranges [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 — `Z80DBG.PRL`
+      (`plugins/z80dbg.asm`).
+    - *Reference*: `plugins/z80dbg.asm` (`DO_WP_MODAL`, `DWM_CLR`,
+      `DWM_HASR`).
+    - *Symptom*: Reproduced live on physical RC2014: entering `[W] CLKVAL`
+      (a valid symbol in `VFYCPU.SYM`) printed `All watchpoints cleared`
+      because `DO_WP_MODAL` matched any 2-char `CL` prefix; entering a
+      reversed range `[W] 0200..0180` silently printed `WP set at 0200H` and
+      stored `start > end`, which could never trigger in `WP_IN_RANGE`.
+    - *Resolution*: Updated `DO_WP_MODAL` to check `SYM_FIND_NAME` before
+      matching exact `"CLR"` / `"CLEAR"` keywords (terminated by NUL/space),
+      and normalized reversed `start..end` ranges in `DWM_HASR` by swapping
+      bounds when `start > end`. Rebuilt `Z80DBG.PRL` (`+11,476 B` headroom)
+      and retested live on physical RC2014 (`[W] CLKVAL` -> `WP set at 0314H`
+      and hit `WP 0314:00->42 @02D3`; `[W] CLR` -> `All watchpoints cleared`;
+      `[W] 0200..0180` -> `WP set at 0180H`) plus
+      `tests/test_z80dbg_native_verify.py`.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
