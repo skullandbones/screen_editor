@@ -388,17 +388,18 @@ For mixed-case branch names, case-sensitive URLs, commit messages, or
 uppercase short flags (-M, -D, -S, -F), launch GIT.COM in interactive mode:
 
   J>GIT -I
-  CP/NET-GIT interactive (case-sensitive; 'exit' or ESC to quit)
+  CP/NET-GIT interactive (case-sensitive; blank Enter or ESC to quit)
   git [MYAPP]> branch -m MAIN main
   git [MYAPP]> checkout -b MyFeature
   git [MYAPP]> remote add origin https://github.com/User/MyRepo.git
   git [MYAPP]> clone Z80LIB https://github.com/User/Z80Lib.git
-  git [MYAPP]> exit
+  git [MYAPP]> 
 
   - Reads commands directly via BDOS 6 (up to 220 chars), bypassing CP/M CCP
     uppercasing (FLAG_CCP_UPPER=0, CLONE_URL_UPPER=0).
   - Supports standard Git commands plus built-ins (clone, init, repos, use,
-    sync, logout, help, exit/quit), optional @TAG / --tools, and ESC to quit.
+    sync, logout, help) and optional @TAG / --tools; press Enter on a blank
+    line (or ESC / exit / quit) to return to CP/M.
 
 
 

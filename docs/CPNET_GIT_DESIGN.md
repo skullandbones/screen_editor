@@ -597,8 +597,8 @@ J> GIT -I
     `CLONE_URL_UPPER=0`).
   - Authenticates once per session, supports built-ins (`clone`, `init`,
     `repos`, `use`, `sync`, `logout`, `help`, `exit`/`quit`) plus optional
-    `@TAG` / `--tools` prefixes, and exits cleanly via `exit`, `quit`,
-    `ESC`, or `Ctrl+C`.
+    `@TAG` / `--tools` prefixes, and exits cleanly on a blank `Enter` (as
+    well as `exit`, `quit`, `ESC`, or `Ctrl+C`).
   - When invoked directly from the CP/M CCP (non-interactive mode),
     `FLAG_CCP_UPPER` (`0x04`) auto-converts branch names to lowercase across
     `branch`, `branch -m/-M/-c/-C` (destination), `checkout -b/--orphan`,
