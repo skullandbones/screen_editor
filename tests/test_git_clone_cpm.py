@@ -898,6 +898,35 @@ def main() -> int:
                 return 1
             print("[+] Step 5: Streaming >2.4 KB FILES.GIT & -> map OK.",
                   flush=True)
+
+            # Step 6: Offline GIT TRACKED & GIT UNTRACKED on >2.4 KB manifest
+            print("[*] Step 6: Running GIT TRACKED and GIT UNTRACKED on "
+                  ">2.4 KB mapped manifest...", flush=True)
+            os.write(master, b"GIT TRACKED DEMO\r")
+            out_tk = _read_until(master, b"C>", timeout=25.0)
+            if (
+                b"LONG_FIL.ASM" not in out_tk
+                or b"[DEMO]" not in out_tk
+                or b"OK     " not in out_tk
+                or b"(src/long_filename_routine.asm)" not in out_tk
+                or b"MISSING" not in out_tk
+                or b"(1 on drive," not in out_tk
+            ):
+                print(f"[-] Step 6: GIT TRACKED DEMO mismatch. "
+                      f"Buffer: {out_tk[-400:]!r}", flush=True)
+                return 1
+            os.write(master, b"GIT UNTRACKED\r")
+            out_ut = _read_until(master, b"C>", timeout=25.0)
+            if (
+                b"URL.TXT" not in out_ut
+                or b"LONG_FIL.ASM" in out_ut
+                or b"CONFIG.GIT" in out_ut
+            ):
+                print(f"[-] Step 6: GIT UNTRACKED mismatch. "
+                      f"Buffer: {out_ut[-350:]!r}", flush=True)
+                return 1
+            print("[+] Step 6: GIT TRACKED (OK/MISSING + mapped paths) and "
+                  "GIT UNTRACKED verified.", flush=True)
         finally:
             try:
                 proc.kill()
@@ -909,8 +938,8 @@ def main() -> int:
             except OSError:
                 pass
 
-        # Step 6: Extract CONFIG.GIT, FILES.GIT, and LONG_FIL.ASM
-        print("[*] Step 6: Verifying extracted CP/M files byte-exact...",
+        # Step 7: Extract CONFIG.GIT, FILES.GIT, and LONG_FIL.ASM
+        print("[*] Step 7: Verifying extracted CP/M files byte-exact...",
               flush=True)
         for fn, expected in (
             ("CONFIG.GIT", CFG_GIT_BLOB),
@@ -925,11 +954,11 @@ def main() -> int:
             with open(dst, "rb") as fp:
                 got = fp.read().rstrip(b"\x1a")
             if got != expected:
-                print(f"[-] Step 6: Byte mismatch on {fn} "
+                print(f"[-] Step 7: Byte mismatch on {fn} "
                       f"(got {len(got)}B vs exp {len(expected)}B). "
                       f"Buffer: {got[-120:]!r}", flush=True)
                 return 1
-        print("[+] Step 6: CONFIG.GIT, >2.4KB FILES.GIT & LONG_FIL.ASM exact.",
+        print("[+] Step 7: CONFIG.GIT, >2.4KB FILES.GIT & LONG_FIL.ASM exact.",
               flush=True)
 
     elapsed = time.monotonic() - t0
