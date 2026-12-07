@@ -11,7 +11,7 @@
 #include <cpm.h>
 #define DRV_MAX_IN   8
 #define DRV_MAX_DEFS 6
-#define DRV_MAX_CMDS 32
+#define DRV_MAX_CMDS 64
 #define DRV_CMD_LEN  120
 #else
 #include <stdlib.h>
@@ -63,6 +63,15 @@ static void push_cmd(const char *cmd)
     if (s_ncmds < DRV_MAX_CMDS) {
         cz_b_strcpy(s_cmds[s_ncmds++], cmd, DRV_CMD_LEN);
     }
+}
+
+static void push_era(const char *path)
+{
+    char ecmd[40];
+    ecmd[0] = 0;
+    cat_str(ecmd, "ERA ", sizeof(ecmd));
+    cat_str(ecmd, path, sizeof(ecmd));
+    push_cmd(ecmd);
 }
 
 static void make_tmp_path(const char *tmp_drv, const char *src,
@@ -119,6 +128,7 @@ int main(void)
     int n_in = 0, n_def = 0, n_obj = 0, i, d;
     int opt_lvl = 1, z180 = 0, only_c = 0, only_s = 0, only_e = 0;
     int use_cpp = 0, use_flt = 0, emit_prl = 0, emit_map = 0, dry_run = 0;
+    int keep_tmp = 0;
     char auto_out[32];
 
     for (i = 0; i < ac; i++) {
@@ -135,6 +145,7 @@ int main(void)
             else if (cz_b_stricmp(a, "-LFLOAT") == 0) use_flt = 1;
             else if (cz_b_stricmp(a, "-PRL") == 0) emit_prl = 1;
             else if (cz_b_stricmp(a, "-M") == 0) emit_map = 1;
+            else if (cz_b_stricmp(a, "-K") == 0) keep_tmp = 1;
             else if (cz_b_stricmp(a, "-N") == 0) dry_run = 1;
             else if (cz_b_stricmp(a, "-O") == 0 && i + 1 < ac) {
                 out_p = s_av[++i];
@@ -211,6 +222,7 @@ int main(void)
             cat_str(cmd, " ", sizeof(cmd));
             cat_str(cmd, opt_lvl ? s0 : s1, sizeof(cmd));
             push_cmd(cmd);
+            if (use_cpp && !keep_tmp) push_era(si);
 
             if (opt_lvl) {
                 cmd[0] = 0;
@@ -219,6 +231,7 @@ int main(void)
                 cat_str(cmd, " ", sizeof(cmd));
                 cat_str(cmd, s1, sizeof(cmd));
                 push_cmd(cmd);
+                if (!keep_tmp) push_era(s0);
             }
             if (!only_s) {
                 cmd[0] = 0;
@@ -227,6 +240,7 @@ int main(void)
                 cat_str(cmd, " ", sizeof(cmd));
                 cat_str(cmd, obj, sizeof(cmd));
                 push_cmd(cmd);
+                if (!keep_tmp) push_era(s1);
                 cz_b_strcpy(objs[n_obj++], obj, 28);
             }
         } else {

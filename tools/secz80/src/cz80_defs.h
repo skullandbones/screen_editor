@@ -17,10 +17,10 @@
 #define MAX_STR_POOL    640
 #define MAX_STR_ENTS    40
 #define MAX_STRUCTS     10
-#define MAX_FIELDS      40
-#define MAX_ENUMS       28
-#define MAX_TYPEDEFS    14
-#define MAX_GOTOS       10
+#define MAX_FIELDS      32
+#define MAX_ENUMS       20
+#define MAX_TYPEDEFS    10
+#define MAX_GOTOS       8
 #define MAX_CASES       20
 #else
 #define MAX_IDENT       24
@@ -79,6 +79,7 @@
 #define SC_LOCAL        3
 #define SC_PARAM        4
 #define SC_BUILTIN      5
+#define SC_STATIC_LOC   6
 
 /* Function / symbol attribute flags */
 #define FN_FASTCALL     0x01
@@ -377,7 +378,7 @@ unsigned int ty_make_struct(unsigned int tag);
 unsigned int ty_elem_size(unsigned int t);
 unsigned int ty_size(unsigned int t);
 unsigned int new_label(void);
-int          add_string_lit(const char *s, unsigned int len);
+int          parse_string_lit(void);
 
 void emit_line(const char *s);
 void emit_op(const char *s);
@@ -394,6 +395,13 @@ void emit_addr_lval(LVal *lv);
 void emit_add_hl_const(unsigned int delta);
 void emit_sign_ext_l(void);
 void emit_zero_ext_l(void);
+void emit_push_hl(void);
+void emit_push_dehl(void);
+void emit_pop_de(void);
+void emit_ex_de_hl(void);
+void emit_ld_hl_0(void);
+void emit_ld_hl_1(void);
+void emit_test_hl(unsigned int t);
 void emit_header(void);
 void emit_footer(void);
 

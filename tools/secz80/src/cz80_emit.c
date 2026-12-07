@@ -87,32 +87,49 @@ unsigned int new_label(void)
     return ++g_next_label;
 }
 
-int add_string_lit(const char *s, unsigned int len)
+int parse_string_lit(void)
 {
+    unsigned int start = s_str_used;
+    unsigned int total = 0;
     unsigned int i, j;
     StrEnt *e;
 
+    while (g_tok == TOK_STR) {
+        for (j = 0; j < g_tok_slen; j++) {
+            if (s_str_used + 1 < MAX_STR_POOL) {
+                s_str_pool[s_str_used++] = g_tok_str[j];
+                total++;
+            } else {
+                io_err_msg("string pool full");
+                break;
+            }
+        }
+        lex_next();
+    }
     for (i = 0; i < s_str_count; i++) {
-        if (s_str_ents[i].len == len) {
+        if (s_str_ents[i].len == total) {
             unsigned int off = s_str_ents[i].pool_off;
             unsigned char same = 1;
-            for (j = 0; j < len; j++) {
-                if (s_str_pool[off + j] != s[j]) { same = 0; break; }
+            for (j = 0; j < total; j++) {
+                if (s_str_pool[off + j] != s_str_pool[start + j]) {
+                    same = 0;
+                    break;
+                }
             }
-            if (same) return (int)i;
+            if (same) {
+                s_str_used = start;
+                return (int)i;
+            }
         }
     }
-    if (s_str_count >= MAX_STR_ENTS ||
-        s_str_used + len + 1 > MAX_STR_POOL) {
+    if (s_str_count >= MAX_STR_ENTS || s_str_used >= MAX_STR_POOL) {
+        s_str_used = start;
         io_err_msg("string pool full");
         return 0;
     }
     e = &s_str_ents[s_str_count];
-    e->pool_off = s_str_used;
-    e->len = len;
-    for (j = 0; j < len; j++) {
-        s_str_pool[s_str_used++] = s[j];
-    }
+    e->pool_off = start;
+    e->len = total;
     s_str_pool[s_str_used++] = 0;
     return (int)(s_str_count++);
 }
@@ -239,6 +256,42 @@ void emit_sign_ext_l(void)
 void emit_zero_ext_l(void)
 {
     io_puts("\tLD\tH, 0\n");
+}
+
+void emit_push_hl(void)
+{
+    io_puts("\tPUSH\tHL\n");
+}
+
+void emit_push_dehl(void)
+{
+    io_puts("\tPUSH\tDE\n\tPUSH\tHL\n");
+}
+
+void emit_pop_de(void)
+{
+    io_puts("\tPOP\tDE\n");
+}
+
+void emit_ex_de_hl(void)
+{
+    io_puts("\tEX\tDE, HL\n");
+}
+
+void emit_ld_hl_0(void)
+{
+    io_puts("\tLD\tHL, 0\n");
+}
+
+void emit_ld_hl_1(void)
+{
+    io_puts("\tLD\tHL, 1\n");
+}
+
+void emit_test_hl(unsigned int t)
+{
+    io_puts("\tLD\tA, H\n\tOR\tL\n");
+    if (ty_is_long(t)) io_puts("\tOR\tD\n\tOR\tE\n");
 }
 
 void emit_add_hl_const(unsigned int delta)
