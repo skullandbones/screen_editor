@@ -1162,7 +1162,7 @@ WFL_COPY_PAYLOAD:
 	; 126 chars copied! Check if next char in HL is null
 	LD A,(HL)
 	OR A
-	JR Z,WFL_STRIDE_EOL
+	JR Z,WFL_STRIDE_EOL_FULL
 
 	; Line continues into next stride!
 	LD (FAR_SRC_LINE_PTR),HL	; Update source line pointer
@@ -1195,9 +1195,8 @@ WFL_COPY_PAYLOAD:
 	JR WFL_STRIDE_LOOP
 
 WFL_OOM_TRUNCATE:
-	LD DE,0FFFFH
 	CALL SET_OOM_STATUS
-	JR WFL_STRIDE_EOL
+	JR WFL_STRIDE_EOL_FULL
 
 WFL_REUSE_SLOT:
 	; DE is slot ID to reuse.
@@ -1220,6 +1219,7 @@ WFL_REUSE_SLOT:
 WFL_STRIDE_EOL:
 	XOR A
 	LD (DE),A			; Null terminate payload in FAR_IO_BUF
+WFL_STRIDE_EOL_FULL:
 	LD DE,0FFFFH
 	LD (FAR_IO_BUF),DE		; NEXT_SLOT_ID = 0xFFFF
 

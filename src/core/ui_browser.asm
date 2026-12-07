@@ -108,6 +108,102 @@ CTDU_SAFE:
 	RET
 
 ;------------------------------------------------------------------------------
+; CHECK_CPM_DRIVE_EXISTS: Probe CP/M BIOS SELDSK to verify drive is mounted
+;
+; Purpose:
+;   Prevents fatal BDOS "Bdos Err On X: Select" warm-boot crashes by probing
+;   BIOS SELDSK (WBOOT + 18H) directly before issuing any BDOS call on a user-
+;   supplied drive letter. Restores the active BIOS disk before returning.
+;
+; Inputs:
+;   A = CP/M drive byte (0 = current/default, 1 = A:, ..., 16 = P:).
+;
+; Outputs:
+;   Carry = 0 if mounted/valid; Carry = 1 if unmounted/invalid.
+;
+; Preserves / Modifies:
+;   Preserves A, BC, DE, HL; updates Carry flag.
+;------------------------------------------------------------------------------
+CHECK_CPM_DRIVE_EXISTS:
+	IFDEF TARGET_NEXT_NATIVE
+	OR A
+	RET
+SHOW_POPUP_DRIVE_INVALID:
+	RET
+	ELSE
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	PUSH AF
+	OR A
+	JR Z,CCDE_OK			; 0 = active drive -> valid
+	CP 17
+	JR NC,CCDE_BAD			; > 16 -> invalid
+	IFDEF TARGET_NEXT_CPM
+	PUSH AF
+	CALL NEXTCPM_CLASSIFY_DRIVE
+	JR NC,CCDE_NOT_NEXT
+	POP AF
+	JR CCDE_OK
+CCDE_NOT_NEXT:
+	POP AF
+	ENDIF
+	DEC A				; 0..15 (A..P)
+	LD B,A				; B = target drive
+	PUSH BC
+	LD C,25				; BDOS Return Current Disk
+	CALL BDOS_ENTRY
+	POP BC
+	PUSH AF				; High byte (D on POP DE) = orig disk
+	LD HL,(0001H)			; WBOOT entry (BIOS + 03H)
+	LD DE,0018H			; Offset to BIOS SELDSK (+1BH)
+	ADD HL,DE
+	PUSH HL				; Save BIOS SELDSK pointer
+	LD C,B
+	LD E,0
+	CALL CCDE_CALL_HL		; HL = DPH ptr or 0000H if unmounted
+	LD A,H
+	OR L
+	POP HL				; Restore BIOS SELDSK pointer
+	POP DE				; D = original disk (0..15)
+	PUSH AF				; Preserve validity Z flag
+	LD C,D
+	LD E,1				; Previously logged-in disk
+	CALL CCDE_CALL_HL
+	POP AF
+	JR Z,CCDE_BAD
+CCDE_OK:
+	POP AF
+	POP HL
+	POP DE
+	POP BC
+	OR A				; Carry = 0 (valid)
+	RET
+CCDE_BAD:
+	POP AF
+	POP HL
+	POP DE
+	POP BC
+	SCF				; Carry = 1 (unmounted)
+	RET
+CCDE_CALL_HL:
+	JP (HL)
+
+SHOW_POPUP_DRIVE_INVALID:
+	LD DE,STR_POPUP_DRV_ERR_TITLE
+	LD HL,STR_POPUP_DRV_ERR_MSG1
+	LD BC,STR_POPUP_DRV_ERR_MSG2
+	JP SHOW_STATUS_EVENT_POPUP_MODAL
+
+STR_POPUP_DRV_ERR_TITLE:
+	DB "|",08EH,"Drive Not Available",08FH,"|",0
+STR_POPUP_DRV_ERR_MSG1:
+	DB "|",086H,"Selected CP/M drive is not mounted.",087H,"|",0
+STR_POPUP_DRV_ERR_MSG2:
+	DB "|",086H,"Operation cancelled; document safe.",087H,"|",0
+	ENDIF
+
+;------------------------------------------------------------------------------
 ; CHECK_FCB_IS_HIBERNATED: Test if target file is a hibernated session file
 ;
 ; Purpose:
@@ -133,7 +229,7 @@ CHECK_FCB_IS_HIBERNATED:
 	LD A,(CURRENT_DEFAULT_DRIVE)
 	INC A
 CFIH_HAVE_DRV:
-	JR CHECK_TARGET_DRIVE_UNAVAILABLE
+	JP CHECK_TARGET_DRIVE_UNAVAILABLE
 
 
 ;------------------------------------------------------------------------------
@@ -1490,10 +1586,12 @@ DO_PARSE_AND_LOAD:
 	LD DE,INPUT_FILENAME_BUF
 	CALL PARSE_FILENAME_TO_FCB
 
-	; Check if target drive is unavailable RAM drive
+	; Check if target drive is unavailable RAM drive or unmounted
 	LD A,(WORK_FCB)
 	CALL CHECK_TARGET_DRIVE_UNAVAILABLE
 	JP C,OPEN_RAMDRV_UNAVAILABLE
+	CALL CHECK_CPM_DRIVE_EXISTS
+	JP C,OPEN_DRIVE_INVALID
 
 	; Clear FAT document flag before loading CP/M file
 	XOR A
@@ -1523,9 +1621,8 @@ OPEN_LINE_DEFAULT:
 	LD HL,0
 	LD (CUR_DOC_ROW),HL
 	LD (TOP_DOC_ROW),HL
-	XOR A
-	LD (CUR_COL),A
-	LD (TARGET_COL),A
+	LD (CUR_COL),HL
+	LD (TARGET_COL),HL
 
 OPEN_RENDER:
 	CALL TERM_INIT
@@ -1535,6 +1632,11 @@ OPEN_RENDER:
 	CALL LOCATE_CURSOR
 	JP MAIN_LOOP
 
+OPEN_DRIVE_INVALID:
+	CALL RESTORE_WORK_FCB_FROM_TEMP
+	CALL SHOW_POPUP_DRIVE_INVALID
+	JP RENDER_OPEN_PAGE
+
 HANDLE_OPEN_DRIVE_SWITCH:
 	; A = new drive (1..16 or 0), C = new user (0..15 or 0xFF)
 	PUSH BC				; Save target user
@@ -1542,11 +1644,18 @@ HANDLE_OPEN_DRIVE_SWITCH:
 	JR Z,HODS_DRIVE_DONE		; Drive unchanged
 
 	CALL CHECK_TARGET_DRIVE_UNAVAILABLE
-	JR NC,HODS_OK
+	JR NC,HODS_CHK_EXISTS
 
 	; Cannot switch to unavailable RAM drive!
 	POP BC
 	JR OPEN_RAMDRV_UNAVAILABLE
+
+HODS_CHK_EXISTS:
+	CALL CHECK_CPM_DRIVE_EXISTS
+	JR NC,HODS_OK
+	POP BC
+	CALL SHOW_POPUP_DRIVE_INVALID
+	JP RENDER_OPEN_PAGE
 
 HODS_OK:
 	LD (CURRENT_DIR_DRIVE),A
@@ -1695,9 +1804,12 @@ OPF_NOT_FOUND:
 	CALL SHOW_POPUP_FILE_NOT_FOUND
 	JP RENDER_OPEN_PAGE
 
-STR_POPUP_PLUG_ERR_TITLE:	DB "Plugin Load Error",0
-STR_POPUP_PLUG_ERR_MSG1:	DB "Invalid PRL header or ABI mismatch.",0
-STR_POPUP_PLUG_ERR_MSG2:	DB "Plugin rejected; existing slots safe.",0
+STR_POPUP_PLUG_ERR_TITLE:
+	DB "|",08FH,"Plugin Load Error",090H,"|",0
+STR_POPUP_PLUG_ERR_MSG1:
+	DB "|",086H,"Invalid PRL header or ABI mismatch.",087H,"|",0
+STR_POPUP_PLUG_ERR_MSG2:
+	DB "|",085H,"Plugin rejected; existing slots safe.",086H,"|",0
 
 RESET_OPEN_UI_STATE:
 	XOR A
@@ -1754,10 +1866,12 @@ DO_PARSE_AND_COMPARE:
 	LD BC,3
 	LDIR
 DPAC_EXT_OK:
-	; Check if target drive is unavailable RAM drive
+	; Check if target drive is unavailable RAM drive or unmounted
 	LD A,(WORK_FCB)
 	CALL CHECK_TARGET_DRIVE_UNAVAILABLE
 	JP C,OPEN_RAMDRV_UNAVAILABLE
+	CALL CHECK_CPM_DRIVE_EXISTS
+	JP C,OPEN_DRIVE_INVALID
 
 	; Switch to parsed target user area before BDOS Open probe
 	CALL SET_WORK_FCB_USER
@@ -1818,10 +1932,12 @@ DO_PARSE_AND_INSERT:
 	LD DE,INPUT_FILENAME_BUF
 	CALL PARSE_FILENAME_TO_FCB
 
-	; Check if target drive is unavailable RAM drive
+	; Check if target drive is unavailable RAM drive or unmounted
 	LD A,(WORK_FCB)
 	CALL CHECK_TARGET_DRIVE_UNAVAILABLE
 	JP C,OPEN_RAMDRV_UNAVAILABLE
+	CALL CHECK_CPM_DRIVE_EXISTS
+	JP C,OPEN_DRIVE_INVALID
 
 	; Copy parsed FCB to INSERT_FCB
 	LD HL,WORK_FCB
@@ -2758,10 +2874,12 @@ DO_PARSE_AND_SAVE:
 	; Parse entered filename into WORK_FCB
 	CALL PARSE_FILENAME_TO_FCB
 
-	; Check if target drive is unavailable RAM drive
+	; Check if target drive is unavailable RAM drive or unmounted
 	LD A,(WORK_FCB)
 	CALL CHECK_TARGET_DRIVE_UNAVAILABLE
 	JP C,SAVE_RAMDRV_UNAVAILABLE
+	CALL CHECK_CPM_DRIVE_EXISTS
+	JP C,SAVE_DRIVE_INVALID
 
 	; Check if file already exists on disk
 	CALL CHECK_FILE_EXISTS
@@ -2847,6 +2965,11 @@ SAVE_RAMDRV_UNAVAILABLE:
 	CALL SHOW_POPUP_RAMDRV_UNAVAIL
 	JP RENDER_SAVE_PAGE
 
+SAVE_DRIVE_INVALID:
+	CALL RESTORE_WORK_FCB_FROM_TEMP
+	CALL SHOW_POPUP_DRIVE_INVALID
+	JP RENDER_SAVE_PAGE
+
 HANDLE_SAVE_DRIVE_SWITCH:
 	; A = new drive (1..16 or 0), C = new user (0..15 or 0xFF)
 	PUSH BC				; Save target user
@@ -2854,11 +2977,18 @@ HANDLE_SAVE_DRIVE_SWITCH:
 	JR Z,HSDS_DRIVE_DONE		; Drive unchanged
 
 	CALL CHECK_TARGET_DRIVE_UNAVAILABLE
-	JR NC,HSDS_DRIVE_OK
+	JR NC,HSDS_CHK_EXISTS
 
 	; Cannot switch to unavailable RAM drive!
 	POP BC
 	JR SAVE_RAMDRV_UNAVAILABLE
+
+HSDS_CHK_EXISTS:
+	CALL CHECK_CPM_DRIVE_EXISTS
+	JR NC,HSDS_DRIVE_OK
+	POP BC
+	CALL SHOW_POPUP_DRIVE_INVALID
+	JP RENDER_SAVE_PAGE
 
 HSDS_DRIVE_OK:
 	LD (CURRENT_DIR_DRIVE),A
@@ -4317,6 +4447,8 @@ CFP_FOUND_WC:
 
 CFP_DRIVE_OK:
 	LD A,C
+	CALL CHECK_CPM_DRIVE_EXISTS
+	JR C,CFP_CHECK_USER_PRE
 	LD (CURRENT_DIR_DRIVE),A
 	ADD A,'A'-1
 	LD (STR_DIR_DRIVE_CHAR),A
