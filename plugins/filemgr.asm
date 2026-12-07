@@ -2583,6 +2583,20 @@ ACT_RENAME_FILE:
 	LD	A,(FILE_COUNT)
 	OR	A
 	JP	Z,FM_MAIN_LOOP
+	; Guard: refuse renaming CP/M Read-Only (R/O) file before BDOS 23
+	LD	A,(FILE_CUR)
+	CALL	GET_FILE_PTR
+	PUSH	HL
+	POP	IX
+	LD	A,(IX+FENT_FLAGS)
+	AND	2
+	JR	Z,ARF_NOT_RO
+	LD	DE,STR_RO_TITLE
+	LD	HL,STR_RO_L1
+	LD	BC,STR_RO_L2
+	CALL	SHOW_MSG_MODAL
+	JP	FM_MAIN_LOOP
+ARF_NOT_RO:
 	LD	DE,STR_PRM_REN
 	LD	HL,INPUT_BUF
 	LD	B,12
@@ -2611,6 +2625,13 @@ ACT_RENAME_FILE:
 	LD	DE,(FAR_FCB_PTR)
 	LD	C,23			; BDOS Rename File
 	CALL	HOST_BDOS
+	CP	0FFH
+	JR	NZ,ARF_REN_OK
+	LD	DE,STR_REN_ERR_T
+	LD	HL,STR_REN_ERR_1
+	LD	BC,STR_REN_ERR_2
+	CALL	SHOW_MSG_MODAL
+ARF_REN_OK:
 	CALL	SCAN_CUR_DIR
 	JP	FM_MAIN_LOOP
 
@@ -2639,9 +2660,20 @@ ACT_DELETE_FILES:
 	LD	A,H
 	OR	L
 	JR	NZ,ADF_BATCH
-	; Delete single highlighted file
+	; Delete single highlighted file (guard R/O before BDOS 19)
 	LD	A,(FILE_CUR)
 	CALL	GET_FILE_PTR
+	PUSH	HL
+	POP	IX
+	LD	A,(IX+FENT_FLAGS)
+	AND	2
+	JR	Z,ADF_SGL_RW
+	LD	DE,STR_RO_TITLE
+	LD	HL,STR_RO_L1
+	LD	BC,STR_RO_L2
+	CALL	SHOW_MSG_MODAL
+	JR	ADF_DONE
+ADF_SGL_RW:
 	CALL	COPY_ENTRY_TO_FCB
 	LD	DE,(FAR_FCB_PTR)
 	LD	C,19			; BDOS Delete File
@@ -2649,6 +2681,8 @@ ACT_DELETE_FILES:
 	JR	ADF_DONE
 
 ADF_BATCH:
+	XOR	A
+	LD	(FM_RO_SKIPPED),A
 	LD	A,(FILE_COUNT)
 	LD	B,A
 	LD	C,0
@@ -2661,6 +2695,14 @@ ADF_LP:
 	LD	A,(IX+FENT_FLAGS)
 	AND	1
 	JR	Z,ADF_SKIP
+	LD	A,(IX+FENT_FLAGS)
+	AND	2
+	JR	Z,ADF_BATCH_RW
+	LD	A,(FM_RO_SKIPPED)
+	INC	A
+	LD	(FM_RO_SKIPPED),A
+	JR	ADF_SKIP
+ADF_BATCH_RW:
 	CALL	COPY_ENTRY_TO_FCB
 	LD	DE,(FAR_FCB_PTR)
 	LD	C,19
@@ -2669,6 +2711,13 @@ ADF_SKIP:
 	POP	BC
 	INC	C
 	DJNZ	ADF_LP
+	LD	A,(FM_RO_SKIPPED)
+	OR	A
+	JR	Z,ADF_DONE
+	LD	DE,STR_RO_TITLE
+	LD	HL,STR_RO_BATCH_1
+	LD	BC,STR_RO_L2
+	CALL	SHOW_MSG_MODAL
 
 ADF_DONE:
 	CALL	SCAN_CUR_DIR
@@ -2774,6 +2823,56 @@ ACM_ZD:
 	INC	HL
 	DJNZ	ACM_ZD
 
+	; Guard against explicit self-copy / self-move onto identical target
+	LD	A,(CUR_DRIVE)
+	LD	B,A
+	LD	A,(DST_DRIVE)
+	CP	B
+	JR	NZ,ACM_NOT_SELF
+	LD	A,(CUR_USER)
+	LD	B,A
+	LD	A,(DST_USER)
+	CP	B
+	JR	NZ,ACM_NOT_SELF
+	LD	HL,SRC_FCB+1
+	LD	DE,DST_FCB+1
+	LD	B,11
+ACM_CMP_SELF:
+	LD	A,(DE)
+	AND	7FH
+	LD	C,A
+	LD	A,(HL)
+	AND	7FH
+	CP	C
+	JR	NZ,ACM_NOT_SELF
+	INC	HL
+	INC	DE
+	DJNZ	ACM_CMP_SELF
+	LD	DE,STR_SELF_T
+	LD	HL,STR_SELF_1
+	LD	BC,STR_SELF_2
+	CALL	SHOW_MSG_MODAL
+	JP	ACM_RESTORE_EXIT
+
+ACM_NOT_SELF:
+	; If Move, guard against R/O source file before copying or deleting
+	LD	A,(IS_MOVE_OP)
+	OR	A
+	JR	Z,ACM_SRC_RO_OK
+	LD	A,(FILE_CUR)
+	CALL	GET_FILE_PTR
+	PUSH	HL
+	POP	IX
+	LD	A,(IX+FENT_FLAGS)
+	AND	2
+	JR	Z,ACM_SRC_RO_OK
+	LD	DE,STR_RO_TITLE
+	LD	HL,STR_RO_L1
+	LD	BC,STR_RO_L2
+	CALL	SHOW_MSG_MODAL
+	JP	ACM_RESTORE_EXIT
+
+ACM_SRC_RO_OK:
 	; Open source on CUR_USER
 	LD	A,(CUR_USER)
 	LD	E,A
@@ -2784,11 +2883,29 @@ ACM_ZD:
 	CP	0FFH
 	JP	Z,ACM_RESTORE_EXIT
 
-	; Delete existing dest & create dest on DST_USER
+	; Guard destination R/O before BDOS Delete on DST_USER
 	LD	A,(DST_USER)
 	LD	E,A
 	LD	C,32
 	CALL	HOST_BDOS
+	LD	HL,DST_FCB
+	CALL	CHECK_LOCAL_FCB_RO
+	JR	NC,ACM_DST_RW_OK
+	LD	A,(CUR_USER)
+	LD	E,A
+	LD	C,32
+	CALL	HOST_BDOS
+	LD	HL,SRC_FCB
+	LD	C,16			; Close Src
+	CALL	BDOS_LOCAL_FCB
+	LD	DE,STR_RO_TITLE
+	LD	HL,STR_RO_DST_1
+	LD	BC,STR_RO_L2
+	CALL	SHOW_MSG_MODAL
+	JP	ACM_RESTORE_EXIT
+
+ACM_DST_RW_OK:
+	CALL	ZERO_DST_FCB_TAIL
 	LD	HL,DST_FCB
 	LD	C,19
 	CALL	BDOS_LOCAL_FCB
@@ -2797,7 +2914,24 @@ ACM_ZD:
 	LD	C,22			; BDOS Make File
 	CALL	BDOS_LOCAL_FCB
 	CP	0FFH
-	JP	Z,ACM_RESTORE_EXIT
+	JR	NZ,ACM_MAKE_OK
+	; Directory full on dest: close source, show error, preserve source
+	LD	A,(CUR_USER)
+	LD	E,A
+	LD	C,32
+	CALL	HOST_BDOS
+	LD	HL,SRC_FCB
+	LD	C,16			; Close Src
+	CALL	BDOS_LOCAL_FCB
+	LD	DE,STR_WR_ERR_T
+	LD	HL,STR_WR_ERR_1
+	LD	BC,STR_WR_ERR_2
+	CALL	SHOW_MSG_MODAL
+	JP	ACM_DONE
+
+ACM_MAKE_OK:
+	XOR	A
+	LD	(COPY_WRITE_ERR),A
 	CALL	SET_FAR_DMA
 
 ACM_CP_LOOP:
@@ -2819,6 +2953,7 @@ ACM_CP_LOOP:
 	CALL	BDOS_LOCAL_FCB
 	OR	A
 	JR	Z,ACM_CP_LOOP
+	LD	(COPY_WRITE_ERR),A	; Latch disk/dir-full write error
 
 ACM_CP_EOF:
 	LD	A,(DST_USER)
@@ -2828,6 +2963,20 @@ ACM_CP_EOF:
 	LD	HL,DST_FCB
 	LD	C,16			; Close Dest
 	CALL	BDOS_LOCAL_FCB
+	CP	0FFH
+	JR	NZ,ACM_CHK_WERR
+	LD	(COPY_WRITE_ERR),A
+ACM_CHK_WERR:
+	LD	A,(COPY_WRITE_ERR)
+	OR	A
+	JR	Z,ACM_CLOSE_SRC
+	; Write/close failed: delete incomplete dest file on DST_USER
+	CALL	ZERO_DST_FCB_TAIL
+	LD	HL,DST_FCB
+	LD	C,19			; BDOS Delete File
+	CALL	BDOS_LOCAL_FCB
+
+ACM_CLOSE_SRC:
 	LD	A,(CUR_USER)
 	LD	E,A
 	LD	C,32
@@ -2836,10 +2985,28 @@ ACM_CP_EOF:
 	LD	C,16			; Close Src
 	CALL	BDOS_LOCAL_FCB
 
+	; If write error occurred, NEVER delete source; report failure
+	LD	A,(COPY_WRITE_ERR)
+	OR	A
+	JR	Z,ACM_CHK_MOVE
+	LD	DE,STR_WR_ERR_T
+	LD	HL,STR_WR_ERR_1
+	LD	BC,STR_WR_ERR_2
+	CALL	SHOW_MSG_MODAL
+	JR	ACM_DONE
+
+ACM_CHK_MOVE:
 	; If Move, delete source file on CUR_USER
 	LD	A,(IS_MOVE_OP)
 	OR	A
 	JR	Z,ACM_DONE
+	LD	HL,SRC_FCB+12
+	LD	B,24
+	XOR	A
+ACM_ZSM:
+	LD	(HL),A
+	INC	HL
+	DJNZ	ACM_ZSM
 	LD	HL,SRC_FCB
 	LD	C,19
 	CALL	BDOS_LOCAL_FCB
@@ -2854,6 +3021,32 @@ ACM_RESTORE_EXIT:
 	CALL	SWAP_SRC_DST_STATE
 ACM_NO_UNSW:
 	JP	FM_MAIN_LOOP
+
+CHECK_LOCAL_FCB_RO:
+	; HL = local 36B FCB (BDOS user already selected).
+	; Returns: Carry = 1 if matching file has R/O bit 7 set; else 0.
+	PUSH	HL
+	CALL	SET_FAR_DMA
+	POP	HL
+	LD	C,17			; BDOS Search First
+	CALL	BDOS_LOCAL_FCB
+	CP	4
+	JR	NC,CLFR_NOT_RO
+	RRCA
+	RRCA
+	RRCA				; A = A * 32 (A in 0..3)
+	ADD	A,9			; T1' offset (R/O bit 7)
+	LD	E,A
+	LD	D,0
+	LD	HL,(FAR_DMA_PTR)
+	ADD	HL,DE
+	BIT	7,(HL)
+	JR	Z,CLFR_NOT_RO
+	SCF
+	RET
+CLFR_NOT_RO:
+	OR	A
+	RET
 
 BDOS_WITH_LOCAL_FCB_OPEN:
 	LD	C,15
@@ -4524,6 +4717,20 @@ STR_PRM_DRV:	DB	"Log Drive & User (e.g. J0, A0):",0
 STR_PRM_REN:	DB	"Rename To (8.3 filename):",0
 STR_PRM_COPY:	DB	"Copy To Dst (8.3, Enter=same name):",0
 STR_PRM_MOVE:	DB	"Move To Dst (8.3, Enter=same name):",0
+STR_RO_TITLE:	DB	"File Is Read-Only (R/O)",0
+STR_RO_L1:	DB	"Target file has CP/M R/O attribute set.",0
+STR_RO_DST_1:	DB	"Destination file has CP/M R/O attribute.",0
+STR_RO_BATCH_1:	DB	"One or more R/O files were skipped.",0
+STR_RO_L2:	DB	"Use STAT $R/W to unlock before modifying.",0
+STR_SELF_T:	DB	"Cannot Copy/Move Onto Self",0
+STR_SELF_1:	DB	"Source and destination refer to the same",0
+STR_SELF_2:	DB	"file. Operation cancelled; file intact.",0
+STR_WR_ERR_T:	DB	"Copy / Move Failed",0
+STR_WR_ERR_1:	DB	"Destination disk or directory is full.",0
+STR_WR_ERR_2:	DB	"Source file preserved; partial removed.",0
+STR_REN_ERR_T:	DB	"Rename Failed",0
+STR_REN_ERR_1:	DB	"Could not rename file on CP/M drive.",0
+STR_REN_ERR_2:	DB	"Check filename or target availability.",0
 STR_BLANK_48:	DB	" ",0
 
 ;==============================================================================
@@ -4585,6 +4792,8 @@ PTR_I:		DW	0
 PTR_A:		DW	0
 PTR_B:		DW	0
 IS_MOVE_OP:	DB	0
+COPY_WRITE_ERR:	DB	0
+FM_RO_SKIPPED:	DB	0
 VIEW_HEX:	DB	0
 VIEW_OFF:	DW	0
 VIEW_LEN:	DW	0
@@ -4607,7 +4816,7 @@ FILTER_STR:	DS	16
 FILTER_FCB:	DS	11
 TMP_NAME:	DS	11
 DEC_BUF:	DS	8
-INPUT_BUF:	DS	16
+INPUT_BUF:	DS	24
 SRC_FCB:	DS	36
 DST_FCB:	DS	36
 FM_BSS_BASE:
