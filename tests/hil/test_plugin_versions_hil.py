@@ -513,7 +513,8 @@ class Option3HilHarness:
                 out_s15 = self.drv.read_until(b"[ESC]=Exit", timeout=12.0)
                 out_s15 += self.drv.drain(0.5)
                 self.check_slot_grid(
-                    round_no, f"{bname}_S15", out_s15, 24, 80, bot_entries
+                    round_no, f"{bname}_S15", out_pm + out_s15,
+                    24, 80, bot_entries,
                 )
 
             # Exit Plugin Manager -> Splash -> CP/M
