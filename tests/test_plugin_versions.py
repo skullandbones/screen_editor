@@ -330,6 +330,48 @@ def run_step_6_cpm_emulator_pm_ver():
     return True
 
 
+def run_step_7_binary_summary():
+    print("[*] Step 7: Verifying plugin_versions.py --summary binary scan...",
+          flush=True)
+    pv_bin = os.path.join(REPO_ROOT, "tools", "plugin_versions.py")
+    res = subprocess.run(
+        [sys.executable, pv_bin, "--summary", "all"],
+        cwd=REPO_ROOT, capture_output=True, text=True, check=False,
+    )
+    out = res.stdout + res.stderr
+    if (res.returncode != 0
+            or "Built CP/M Plugin Versions" not in out
+            or "Built Linux Plugin Versions" not in out
+            or "GIT.PRL" not in out
+            or "rot13.so" not in out):
+        print(f"[-] Step 7: --summary all failed (rc={res.returncode}). "
+              f"Buffer: {repr(out[-400:])}", flush=True)
+        return False
+
+    with tempfile.TemporaryDirectory(prefix="pv_sum_") as tmp:
+        src_prl = os.path.join(REPO_ROOT, "plugins", "ROT13.PRL")
+        dst_prl = os.path.join(tmp, "ROT13.PRL")
+        with open(src_prl, "rb") as fp:
+            blob = bytearray(fp.read())
+        blob[0x20] = (blob[0x20] + 1) & 0xFF
+        with open(dst_prl, "wb") as fp:
+            fp.write(blob)
+        stale = subprocess.run(
+            [sys.executable, pv_bin, "--summary", "cpm",
+             "--plugins-dir", tmp],
+            cwd=REPO_ROOT, capture_output=True, text=True, check=False,
+        )
+        sout = stale.stdout + stale.stderr
+        if stale.returncode == 0 or "STALE" not in sout:
+            print(f"[-] Step 7: Stale binary not flagged! "
+                  f"Buffer: {repr(sout[-400:])}", flush=True)
+            return False
+
+    print("[+] Step 7: Verified --summary cpm/linux and STALE detection.",
+          flush=True)
+    return True
+
+
 def main():
     t0 = time.time()
     steps = [
@@ -339,6 +381,7 @@ def main():
         run_step_4_linux_so_symbols,
         run_step_5_linux_pm_ui,
         run_step_6_cpm_emulator_pm_ver,
+        run_step_7_binary_summary,
     ]
     for fn in steps:
         if not fn():
