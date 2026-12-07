@@ -168,6 +168,9 @@ static void handle_inline_asm(void)
     if (s_cur_ch == '\n') {
         next_ch();
     }
+    if (!s_skipping) {
+        emit_line(";#asm");
+    }
     while (s_cur_ch != -1) {
         n = 0;
         while (s_cur_ch != -1 && s_cur_ch != '\n') {
@@ -186,6 +189,9 @@ static void handle_inline_asm(void)
                 p++;
             }
             if (cz_strcmp(line + p, "#endasm") == 0) {
+                if (!s_skipping) {
+                    emit_line(";#endasm");
+                }
                 return;
             }
         }

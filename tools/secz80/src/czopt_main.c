@@ -20,8 +20,8 @@ unsigned int  g_cur_line = 1;
 char          g_inc_dir[INC_DIR_MAX];
 
 #ifdef __CPM__
-#define OPT_MAX_LINES   512
-#define OPT_LINE_LEN    44
+#define OPT_MAX_LINES   448
+#define OPT_LINE_LEN    80
 #else
 #define OPT_MAX_LINES   1024
 #define OPT_LINE_LEN    80
@@ -122,7 +122,8 @@ static void opt_leaf_ix(void)
     }
     for (i = 4; i < ret_idx; i++) {
         if (contains_str(s_lp[i], "IX") ||
-            contains_str(s_lp[i], "SP")) {
+            contains_str(s_lp[i], "SP") ||
+            cz_strcmp(s_lp[i], ";#asm") == 0) {
             return;
         }
     }
@@ -134,12 +135,23 @@ static void opt_leaf_ix(void)
 static void opt_peephole(void)
 {
     unsigned int i = 0, v;
+    int in_asm = 0;
 
     while (i < s_nlines) {
         char *l0 = s_lp[i];
         char c1;
 
-        if (l0[0] != '\t') {
+        if (cz_strcmp(l0, ";#asm") == 0) {
+            in_asm = 1;
+            i++;
+            continue;
+        }
+        if (cz_strcmp(l0, ";#endasm") == 0) {
+            in_asm = 0;
+            i++;
+            continue;
+        }
+        if (in_asm || l0[0] != '\t') {
             i++;
             continue;
         }
@@ -371,13 +383,56 @@ static void opt_peephole(void)
         i++;
         continue;
 matched:
-        i = (i > 4) ? (i - 4) : 0;
+        {
+            unsigned int back = 4;
+            while (back > 0 && i > 0 &&
+                   cz_strcmp(s_lp[i - 1], ";#endasm") != 0) {
+                i--;
+                back--;
+            }
+        }
     }
+}
+
+static char up_ch(char c)
+{
+    return (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
+}
+
+static int is_ws_or_end(char c)
+{
+    return c == 0 || c == ' ' || c == '\t';
+}
+
+static int is_data_or_asm(const char *s)
+{
+    char a, b, c, d;
+    if (cz_strcmp(s, ";#asm") == 0 || cz_strcmp(s, ";#endasm") == 0) return 1;
+    while (*s == ' ' || *s == '\t') s++;
+    a = up_ch(s[0]);
+    if (a == 'D') {
+        b = up_ch(s[1]);
+        if ((b == 'B' || b == 'W' || b == 'D' || b == 'S') &&
+            is_ws_or_end(s[2])) {
+            return 1;
+        }
+        if (b == 'E' && up_ch(s[2]) == 'F') {
+            d = up_ch(s[3]);
+            if ((d == 'B' || d == 'W' || d == 'S') && is_ws_or_end(s[4])) {
+                return 1;
+            }
+        }
+    } else if (a == 'O') {
+        b = up_ch(s[1]);
+        c = up_ch(s[2]);
+        if (b == 'R' && c == 'G' && is_ws_or_end(s[3])) return 1;
+    }
+    return 0;
 }
 
 static void opt_shorten_jumps(void)
 {
-    unsigned int i, j;
+    unsigned int i, j, k;
     const char *tgt;
     unsigned int tl;
 
@@ -400,8 +455,19 @@ static void opt_shorten_jumps(void)
             if (is_label_line(s_lp[j]) &&
                 starts_with(s_lp[j], tgt) &&
                 s_lp[j][tl] == ':' && s_lp[j][tl + 1] == 0) {
-                unsigned int dist = (j > i) ? (j - i) : (i - j);
-                if (dist <= 28) {
+                unsigned int lo = (j > i) ? i : j;
+                unsigned int hi = (j > i) ? j : i;
+                unsigned int dist = hi - lo;
+                int safe = (dist <= 28);
+                if (safe) {
+                    for (k = lo; k <= hi; k++) {
+                        if (is_data_or_asm(s_lp[k])) {
+                            safe = 0;
+                            break;
+                        }
+                    }
+                }
+                if (safe) {
                     l[2] = 'R'; /* \tJP\t -> \tJR\t */
                     s_opts_applied++;
                 }
@@ -427,10 +493,11 @@ static void flush_buffer(int optimize)
     s_nlines = 0;
 }
 
-static int read_asm_line(char *buf, unsigned int maxn)
+static int read_asm_line(char *buf, unsigned int maxn, int *trunc)
 {
     unsigned int n = 0;
     int c;
+    *trunc = 0;
     for (;;) {
         c = io_getc();
         if (c == -1) {
@@ -441,20 +508,27 @@ static int read_asm_line(char *buf, unsigned int maxn)
             buf[n] = 0;
             return 1;
         }
-        if (n + 1 < maxn) {
-            buf[n++] = (char)c;
+        buf[n++] = (char)c;
+        if (n + 1 >= maxn) {
+            buf[n] = 0;
+            *trunc = 1;
+            return 1;
         }
     }
+}
+
+static int is_digit_ch(char c)
+{
+    return c >= '0' && c <= '9';
 }
 
 static int is_func_start(const char *s)
 {
     if (!is_label_line(s)) return 0;
     if (s[0] != '_') return 0;
-    if (s[1] == '_' || s[1] == 'L' || s[1] == 'S' || s[1] == 'G' ||
-        starts_with(s, "_CZ_")) {
-        return 0;
-    }
+    if (s[1] == '_' || starts_with(s, "_CZ_")) return 0;
+    if ((s[1] == 'L' || s[1] == 'S') && is_digit_ch(s[2])) return 0;
+    if (s[1] == 'G' && s[2] == '_') return 0;
     return 1;
 }
 
@@ -478,6 +552,8 @@ static int run_opt(const char *in_path, const char *out_path)
 {
     char line[OPT_LINE_LEN];
     int buffering_fn = 0;
+    int in_asm = 0;
+    int trunc = 0;
 
     s_nlines = 0;
     s_opts_applied = 0;
@@ -493,8 +569,23 @@ static int run_opt(const char *in_path, const char *out_path)
         return 1;
     }
 
-    while (read_asm_line(line, sizeof(line))) {
-        if (!s_in_runtime && is_runtime_boundary(line)) {
+    while (read_asm_line(line, sizeof(line), &trunc)) {
+        if (trunc) {
+            int c;
+            if (buffering_fn) {
+                flush_buffer(0);
+                buffering_fn = 0;
+            }
+            io_puts(line);
+            while ((c = io_getc()) != -1 && c != '\n') {
+                io_putc((char)c);
+            }
+            io_putc('\n');
+            continue;
+        }
+        if (cz_strcmp(line, ";#asm") == 0) in_asm = 1;
+        else if (cz_strcmp(line, ";#endasm") == 0) in_asm = 0;
+        if (!in_asm && !s_in_runtime && is_runtime_boundary(line)) {
             if (buffering_fn) {
                 flush_buffer(1);
                 buffering_fn = 0;
@@ -506,7 +597,7 @@ static int run_opt(const char *in_path, const char *out_path)
             io_putc('\n');
             continue;
         }
-        if (is_func_start(line)) {
+        if (!in_asm && is_func_start(line)) {
             if (buffering_fn) flush_buffer(1);
             buffering_fn = 1;
             s_lp[0] = s_lines[0];

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-tests/test_secz80_regressions.py - SECZ80 Regression Suite (Bugs 2.1.88-93)
+tests/test_secz80_regressions.py - SECZ80 Regression Suite (Bugs 2.1.88-100)
 
 Verifies fixes for:
 - Bug 2.1.88: Parenthesized assignment expressions ((c = f()) != -1, etc.)
@@ -9,6 +9,9 @@ Verifies fixes for:
 - Bug 2.1.91: Persistent function-local static variables in DATA/BSS
 - Bug 2.1.92: Mixed long/int ternary widening and C89 const expr precedence
 - Bug 2.1.93: Native SEZLD.COM >8 KB CODE linking with LIBFLOAT + LIBC
+- Bug 2.1.98: SEZOPT.COM >43/>80-char line preservation & SEZAS unterminated DB
+- Bug 2.1.99: SEZOPT opt_shorten_jumps() safety across #asm DS/DB blocks
+- Bug 2.1.100: SEZOPT is_func_start() for uppercase L/S/G functions & #asm
 """
 
 import os
@@ -137,6 +140,54 @@ int main(void) {
 }
 """
 
+OPTFIX_C = """\
+#include <stdio.h>
+
+char *get_long_asm(void) {
+#asm
+\tLD\tHL, _OF_STR
+\tLD\tSP, IX
+\tPOP\tIX
+\tRET
+_OF_STR:
+\tDB\t"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_OVER80_LINE_STREAM_OK", 0
+#endasm
+    return 0;
+}
+
+int SortPair(int a, int b) { return a > b ? a - b : b - a; }
+int LoopSum(int n) {
+    int i, s;
+    s = 0;
+    for (i = 1; i <= n; i++) s += i;
+    return s;
+}
+int GetMix(int x) { return (x << 1) + (x >> 1) + (x * 4) + (x - 2) + (x + 2); }
+
+int jr_ds_guard(int flag) {
+    int r = 10;
+    if (flag == 0) {
+        r = 20;
+#asm
+\tJP\t_S_SKIP
+\tDS\t160
+_S_SKIP:
+#endasm
+        r = r + 5;
+    }
+    return r;
+}
+
+int main(void) {
+    int ok = 1;
+    if (SortPair(3, 10) != 7 || LoopSum(10) != 55 || GetMix(10) != 85) ok = 0;
+    if (jr_ds_guard(0) != 25 || jr_ds_guard(1) != 10) ok = 0;
+    printf("S=%s\\n", get_long_asm());
+    if (ok) puts("OPTFIX_PASS");
+    return ok ? 0 : 1;
+}
+"""
+
 
 def find_tools():
     roots = [
@@ -194,6 +245,7 @@ def read_until(fd, marker, timeout=20.0):
 def main():
     t0 = time.monotonic()
     sezcc = os.path.join(REPO_ROOT, "sezcc")
+    sezas = os.path.join(REPO_ROOT, "sezas")
     sezld_com = os.path.join(REPO_ROOT, "SEZLD.COM")
     inc_dir = os.path.join(REPO_ROOT, "tools", "secz80", "include")
     lib_dir = os.path.join(REPO_ROOT, "tools", "secz80", "lib")
@@ -202,8 +254,9 @@ def main():
     print("[*] Step 1: Verifying toolchain binaries and RomWBW emulator...",
           flush=True)
     for lbl, p in (
-        ("sezcc", sezcc), ("SEZLD.COM", sezld_com), ("emu", emu),
-        ("rom", rom), ("golden", golden), ("cpmcp", cpmcp), ("cpmrm", cpmrm),
+        ("sezcc", sezcc), ("sezas", sezas), ("SEZLD.COM", sezld_com),
+        ("emu", emu), ("rom", rom), ("golden", golden), ("cpmcp", cpmcp),
+        ("cpmrm", cpmrm),
     ):
         if not p or not os.path.isfile(p):
             print(f"[-] Step 1: Missing {lbl}: {p}", flush=True)
@@ -223,10 +276,16 @@ def main():
               "BIGFLT.OBJ...", flush=True)
         cf_c = os.path.join(tmp, "CFIXES.C")
         bf_c = os.path.join(tmp, "BIGFLT.C")
+        of_c = os.path.join(tmp, "OPTFIX.C")
+        bad_s = os.path.join(tmp, "BADSTR.ASM")
         with open(cf_c, "w", encoding="ascii") as fp:
             fp.write(CFIXES_C)
         with open(bf_c, "w", encoding="ascii") as fp:
             fp.write(BIGFLT_C)
+        with open(of_c, "w", encoding="ascii") as fp:
+            fp.write(OPTFIX_C)
+        with open(bad_s, "w", encoding="ascii") as fp:
+            fp.write('\t.SECTION\tDATA\n_X:\n\tDB\t"UNTERM\n')
         b64_c = os.path.join(tmp, "BASE64.C")
         bfvm_c = os.path.join(tmp, "BFVM.C")
         shutil.copy2(
@@ -241,6 +300,8 @@ def main():
         b64_com = os.path.join(tmp, "BASE64.COM")
         bfvm_com = os.path.join(tmp, "BFVM.COM")
         bf_obj = os.path.join(tmp, "BIGFLT.OBJ")
+        of0 = os.path.join(tmp, "OPT0.COM")
+        of1 = os.path.join(tmp, "OPT1.COM")
 
         builds = [
             [sezcc, "-O0", "-I", inc_dir, "-L", lib_dir, "-o", cf0, cf_c],
@@ -249,6 +310,8 @@ def main():
             [sezcc, "-O1", "-I", inc_dir, "-L", lib_dir, "-o", bfvm_com,
              bfvm_c],
             [sezcc, "-O1", "-c", "-I", inc_dir, "-o", bf_obj, bf_c],
+            [sezcc, "-O0", "-I", inc_dir, "-L", lib_dir, "-o", of0, of_c],
+            [sezcc, "-O1", "-I", inc_dir, "-L", lib_dir, "-o", of1, of_c],
         ]
         for cmd in builds:
             r = subprocess.run(cmd, capture_output=True, text=True)
@@ -256,6 +319,19 @@ def main():
                 print(f"[-] Step 2: Build failed for {cmd[-1]}. "
                       f"Buffer: {(r.stdout + r.stderr)[-300:]!r}", flush=True)
                 return 1
+        if os.path.getsize(of1) >= os.path.getsize(of0):
+            print("[-] Step 2: SEZOPT did not shrink OPTFIX (-O1 >= -O0).",
+                  flush=True)
+            return 1
+        r_bad = subprocess.run(
+            [sezas, bad_s, os.path.join(tmp, "BADSTR.OBJ")],
+            capture_output=True, text=True,
+        )
+        if r_bad.returncode == 0 or "unterminated str" not in (
+                r_bad.stdout + r_bad.stderr):
+            print(f"[-] Step 2: sezas failed to reject unterminated DB. "
+                  f"Buffer: {(r_bad.stdout + r_bad.stderr)!r}", flush=True)
+            return 1
         print("[+] Step 2: All regression targets compiled cleanly.",
               flush=True)
 
@@ -266,6 +342,7 @@ def main():
             (cf1, "CFIX1.COM"),
             (b64_com, "BASE64.COM"),
             (bfvm_com, "BFVM.COM"),
+            (of1, "OPT1.COM"),
             (bf_obj, "BIGFLT.OBJ"),
             (sezld_com, "SEZLD.COM"),
             (os.path.join(lib_dir, "CRT0.OBJ"), "CRT0.OBJ"),
@@ -311,6 +388,7 @@ def main():
                 ("CFIX1", b"CFIXES_ALL_PASS"),
                 ("BASE64", b"B64_OK"),
                 ("BFVM", b"HI_Z80!"),
+                ("OPT1", b"OPTFIX_PASS"),
             ):
                 os.write(master, f"{cmd}\r".encode("ascii"))
                 out = read_until(master, b"C>", timeout=20.0)
@@ -350,7 +428,7 @@ def main():
             os.close(master)
 
     elapsed = time.monotonic() - t0
-    print(f"[+] All SECZ80 Regression (Bugs 2.1.88-93) tests PASSED in "
+    print(f"[+] All SECZ80 Regression (Bugs 2.1.88-100) tests PASSED in "
           f"{elapsed:.2f}s!", flush=True)
     return 0
 
