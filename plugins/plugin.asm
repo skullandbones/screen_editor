@@ -815,17 +815,133 @@ PKL_S_NOT_ESC:
 
 PLUG_PREV_SLOT:
 	LD	A,(SELECTED_SLOT)
+	LD	(PLUG_OLD_SLOT),A
 	DEC	A
 	AND	0FH
 	LD	(SELECTED_SLOT),A
-	JP	DO_PLUG_REDRAW
+	JR	REDRAW_PLUG_SELECTION
 
 PLUG_NEXT_SLOT:
 	LD	A,(SELECTED_SLOT)
+	LD	(PLUG_OLD_SLOT),A
 	INC	A
 	AND	0FH
 	LD	(SELECTED_SLOT),A
-	JP	DO_PLUG_REDRAW
+
+;------------------------------------------------------------------------------
+; REDRAW_PLUG_SELECTION: Flicker-free in-place update on Up/Down navigation
+;------------------------------------------------------------------------------
+REDRAW_PLUG_SELECTION:
+	LD	A,(PLUG_SCROLL_TOP)
+	LD	(PLUG_OLD_SCROLL),A
+	CALL	UPDATE_PLUG_SCROLL
+	CALL	HOST_HIDE_CURSOR
+
+	LD	A,(PLUG_SCROLL_TOP)
+	LD	HL,PLUG_OLD_SCROLL
+	CP	(HL)
+	JR	NZ,RPS_SCROLL_REDRAW
+
+	; Viewport unchanged: redraw only old and new slot rows in place
+	LD	A,(PLUG_OLD_SLOT)
+	CALL	REDRAW_SINGLE_SLOT_ROW
+	LD	A,(SELECTED_SLOT)
+	CALL	REDRAW_SINGLE_SLOT_ROW
+	JR	RPS_REDRAW_FOOTER
+
+RPS_SCROLL_REDRAW:
+	; Viewport scrolled: overwrite all visible slot rows in place
+	LD	A,(PLUG_TOP_PAD_COUNT)
+	ADD	A,7
+	LD	H,A			; H = 1-based terminal row
+	LD	A,(PLUG_SCROLL_TOP)
+	LD	B,A			; B = slot index
+	LD	A,(PLUG_VIS_ROWS)
+	LD	C,A			; C = row counter
+RPS_SCR_LOOP:
+	PUSH	BC
+	PUSH	HL
+	CALL	FORMAT_PLUGIN_SLOT_ROW
+	LD	DE,SCRATCH_BUF
+	POP	HL
+	CALL	PRINT_ABOUT_LINE_AT
+	POP	BC
+	INC	H
+	INC	B
+	DEC	C
+	JR	NZ,RPS_SCR_LOOP
+
+RPS_REDRAW_FOOTER:
+	; Footer row = PLUG_TOP_PAD_COUNT + 8 + PLUG_VIS_ROWS
+	LD	A,(PLUG_TOP_PAD_COUNT)
+	ADD	A,8
+	LD	HL,PLUG_VIS_ROWS
+	ADD	A,(HL)
+	LD	H,A
+	PUSH	HL
+	CALL	FORMAT_PLUGIN_FOOTER
+	POP	HL
+	CALL	PRINT_ABOUT_LINE_AT
+	CALL	HOST_HIDE_CURSOR
+	JP	PLUG_KEY_LOOP
+
+;------------------------------------------------------------------------------
+; REDRAW_SINGLE_SLOT_ROW: Redraw visible slot row A (0..15) in place
+;------------------------------------------------------------------------------
+REDRAW_SINGLE_SLOT_ROW:
+	LD	B,A			; B = slot index
+	LD	HL,PLUG_SCROLL_TOP
+	SUB	(HL)			; A = slot - PLUG_SCROLL_TOP
+	RET	C			; Guard: above viewport
+	LD	HL,PLUG_VIS_ROWS
+	CP	(HL)
+	RET	NC			; Guard: below viewport
+	LD	HL,PLUG_TOP_PAD_COUNT
+	ADD	A,(HL)
+	ADD	A,7
+	LD	H,A			; H = 1-based terminal row
+	PUSH	HL
+	CALL	FORMAT_PLUGIN_SLOT_ROW
+	POP	HL
+	LD	DE,SCRATCH_BUF
+	JP	PRINT_ABOUT_LINE_AT
+
+;------------------------------------------------------------------------------
+; UPDATE_PLUG_SCROLL: Keep SELECTED_SLOT inside [PLUG_SCROLL_TOP, +VIS_ROWS)
+;------------------------------------------------------------------------------
+UPDATE_PLUG_SCROLL:
+	LD	A,(PLUG_VIS_ROWS)
+	CP	16
+	JR	C,UPS_8ROW
+	XOR	A
+	LD	(PLUG_SCROLL_TOP),A
+	RET
+UPS_8ROW:
+	LD	A,(PLUG_SCROLL_TOP)
+	LD	B,A
+	LD	A,(SELECTED_SLOT)
+	CP	B
+	JR	NC,UPS_CHK_BOT
+	LD	(PLUG_SCROLL_TOP),A
+	JR	UPS_CLAMP_TOP
+UPS_CHK_BOT:
+	LD	C,A			; C = SELECTED_SLOT
+	LD	A,B
+	ADD	A,8			; A = PLUG_SCROLL_TOP + 8
+	CP	C
+	JR	Z,UPS_SCROLL_DN
+	JR	NC,UPS_CLAMP_TOP
+UPS_SCROLL_DN:
+	LD	A,C
+	SUB	7
+	LD	(PLUG_SCROLL_TOP),A
+UPS_CLAMP_TOP:
+	LD	A,(PLUG_SCROLL_TOP)
+	CP	9
+	RET	C
+	LD	A,8
+	LD	(PLUG_SCROLL_TOP),A
+	RET
 
 PLUG_HANDLE_ESC:
 	LD	BC,1000
@@ -951,31 +1067,7 @@ RPS_MODE_80X24:
 	LD	(PLUG_VIS_ROWS),A
 	LD	A,16			; 8 fixed chrome + 8 visible rows
 	LD	(PLUG_MENU_LINES_CUR),A
-	; Keep SELECTED_SLOT within [PLUG_SCROLL_TOP, PLUG_SCROLL_TOP + 7]
-	LD	A,(PLUG_SCROLL_TOP)
-	LD	B,A
-	LD	A,(SELECTED_SLOT)
-	CP	B
-	JR	NC,RPS_CHK_BOT
-	LD	(PLUG_SCROLL_TOP),A
-	JR	RPS_CLAMP_TOP
-RPS_CHK_BOT:
-	LD	C,A			; C = SELECTED_SLOT
-	LD	A,B
-	ADD	A,8			; A = PLUG_SCROLL_TOP + 8
-	CP	C
-	JR	Z,RPS_SCROLL_DN
-	JR	NC,RPS_CLAMP_TOP
-RPS_SCROLL_DN:
-	LD	A,C
-	SUB	7
-	LD	(PLUG_SCROLL_TOP),A
-RPS_CLAMP_TOP:
-	LD	A,(PLUG_SCROLL_TOP)
-	CP	9
-	JR	C,RPS_CALC_PAD
-	LD	A,8
-	LD	(PLUG_SCROLL_TOP),A
+	CALL	UPDATE_PLUG_SCROLL
 
 RPS_CALC_PAD:
 	; Vertical top padding: ((HOST_ROWS - 1) - PLUG_MENU_LINES_CUR) / 2
@@ -2658,8 +2750,8 @@ E2D_OUT:
 	POP	BC
 	RET
 
-; PRINT_ABOUT_LINE: Print '~', center the string at DE horizontally, then CRLF
-PRINT_ABOUT_LINE:
+; PRINT_ABOUT_LINE_CORE: Print '~' and center string at DE horizontally
+PRINT_ABOUT_LINE_CORE:
 	PUSH	AF
 	PUSH	BC
 	PUSH	DE
@@ -2668,38 +2760,64 @@ PRINT_ABOUT_LINE:
 	PUSH	DE
 	POP	HL
 	LD	B,0
-PAL_LEN:
+PALC_LEN:
 	LD	A,(HL)
 	OR	A
-	JR	Z,PAL_LEN_DONE
+	JR	Z,PALC_LEN_DONE
 	CP	'$'
-	JR	Z,PAL_LEN_DONE
+	JR	Z,PALC_LEN_DONE
 	INC	HL
 	INC	B
-	JR	PAL_LEN
-PAL_LEN_DONE:
+	JR	PALC_LEN
+PALC_LEN_DONE:
 	LD	A,'~'
 	CALL	HOST_PUTC
 
 	LD	A,(HOST_COLS)
 	DEC	A			; Columns remaining after '~'
 	SUB	B			; Subtract length in B
-	JR	C,PAL_NO_PAD
+	JR	C,PALC_NO_PAD
 	SRL	A
-	JR	Z,PAL_NO_PAD
+	JR	Z,PALC_NO_PAD
 	LD	B,A
-PAL_PAD_LOOP:
+PALC_PAD_LOOP:
 	LD	A,' '
 	CALL	HOST_PUTC
-	DJNZ	PAL_PAD_LOOP
+	DJNZ	PALC_PAD_LOOP
 
-PAL_NO_PAD:
+PALC_NO_PAD:
 	CALL	HOST_PRINT_STR
+
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	RET
+
+; PRINT_ABOUT_LINE: Print '~', center string at DE horizontally, then CRLF
+PRINT_ABOUT_LINE:
+	CALL	PRINT_ABOUT_LINE_CORE
+	PUSH	AF
 	LD	A,13
 	CALL	HOST_PUTC
 	LD	A,10
 	CALL	HOST_PUTC
+	POP	AF
+	RET
 
+; PRINT_ABOUT_LINE_AT: Position at (row H, col 1), print centered DE + ESC[K
+PRINT_ABOUT_LINE_AT:
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	PUSH	DE
+	LD	L,1
+	CALL	HOST_LOCATE_RC
+	POP	DE
+	CALL	PRINT_ABOUT_LINE_CORE
+	LD	DE,STR_CLEAR_EOL
+	CALL	HOST_PRINT_STR
 	POP	HL
 	POP	DE
 	POP	BC
@@ -3128,5 +3246,7 @@ DAP_CUR_POLICY		EQU	PLUG_REG_PTR + 2 ; 1 byte: parsed policy flag
 DAP_CUR_SLOT		EQU	DAP_CUR_POLICY + 1 ; 1 byte: parsed slot index
 PLUGIN_CFG_BUF		EQU	DAP_CUR_SLOT + 1 ; 512 bytes: cfg I/O buffer
 CFG_BUF_SENTINEL	EQU	PLUGIN_CFG_BUF + 512 ; 1 byte: null sentinel
-BSS_END			EQU	CFG_BUF_SENTINEL + 1
+PLUG_OLD_SLOT		EQU	CFG_BUF_SENTINEL + 1 ; 1 byte: previous slot
+PLUG_OLD_SCROLL		EQU	PLUG_OLD_SLOT + 1 ; 1 byte: prev scroll top
+BSS_END			EQU	PLUG_OLD_SCROLL + 1
 BSS_SIZE		EQU	BSS_END - BSS_START
