@@ -580,6 +580,7 @@ J> GIT REPOS SE_PROJ
 J> GIT USE SE_PROJ
 J> GIT TRACKED [TAG]
 J> GIT UNTRACKED
+J> GIT UNSYNC <TAG|--ALL> [--DRY-RUN] [--YES] [--FORCE] [--OFFLINE] [--META]
 J> GIT SYNC
 J> GIT LOGOUT
 J> GIT -I
@@ -587,8 +588,8 @@ J> GIT -I
 
 - **Source Location & Build**: `tools/git_cpm/git.asm`, assembled via
   `make git-com` (`z88dk-z80asm`) to produce `GIT.COM`.
-- **Target Size**: ~11 KB transient `.COM` (`ORG 0100H`, uninitialized
-  scratch BSS omitted from on-disk image; >30 KB TPA headroom).
+- **Target Size**: ~14 KB transient `.COM` (`ORG 0100H`, uninitialized
+  scratch BSS omitted from on-disk image; >22 KB TPA headroom).
 - **Interactive Case-Sensitive Mode (`GIT -I` / `GIT --INTERACTIVE`, v1.2)**:
   - Launches a case-sensitive REPL (`git [TAG]> `) using BDOS 6
     (`READ_LINE_CON`, up to 220 chars per command), bypassing CP/M CCP
@@ -648,6 +649,18 @@ J> GIT -I
     invalid `[TAG]` headers, orphan lines before `[TAG]`, and malformed `8.3`
     entries) and report `Error: FILES.GIT is corrupted. Run GIT SYNC to
     repair.` rather than printing garbled rows.
+  - **`GIT UNSYNC <TAG|--ALL> [options]`**: Erases local checked-out CP/M
+    working copies without modifying Linux Git repositories (for clearing a
+    CP/M drive before migrating to another drive and running `GIT SYNC`).
+    - Pre-validates `FILES.GIT`, protects `GIT.COM`, `GITMSG.TMP`, `GIT.$$$`,
+      `CONFIG.GIT`/`FILES.GIT` (unless `--ALL --META`), CP/M tools (unless
+      `--TOOLS` for `CPMTOOLS`), and skips cross-repo shared files when
+      unsyncing a single `<TAG>`.
+    - **Option B Dirty Check (default)**: Queries the host via `FNC_GIT_HASH`
+      and aborts with `[DIRTY] <FILE>` if any local CP/M file differs from
+      the Linux working tree (bypass with `--FORCE` or `--OFFLINE`).
+    - Supports `--DRY-RUN` (preview only), `--YES` / `-Y` (skip `Y/N` prompt),
+      `--FORCE`, `--OFFLINE`, and `--META` (with `--ALL`).
 - **Authentication & Volatile Token Cache**: Prompts once per CP/M boot for
   Linux username/password (masked `*` echo, immediately scrubbed), caches the
   16-byte volatile opaque session record at `CCP_BASE - 16` (`0xCFF0` on

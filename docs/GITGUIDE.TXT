@@ -338,6 +338,13 @@ GIT.COM runs directly from the CP/M CCP prompt without loading SE.COM.
                                 [TAG] section of FILES.GIT (runs offline;
                                 flags protected CP/M tools as [tool]; detects
                                 corrupted FILES.GIT)
+    GIT UNSYNC <TAG|--ALL> [opts]
+                                Erase local checked-out CP/M copies without
+                                touching Linux Git repos (host dirty check
+                                by default; spares GIT.COM, tools without
+                                --TOOLS, shared files on single-repo unsync,
+                                and untracked files). Options: --DRY-RUN,
+                                --YES (-Y), --FORCE, --OFFLINE, --META (--ALL)
     GIT SYNC                    Synchronize local drive with Linux host
     GIT LOGOUT                  Clear cached volatile session & log out host
     GIT [@TAG] -I               Enter interactive case-sensitive REPL mode
