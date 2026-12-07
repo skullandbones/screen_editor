@@ -643,6 +643,11 @@ J> GIT -I
     `FILES.GIT` and scanning the local CP/M drive via BDOS 17/18 to list
     every local file not tracked in `FILES.GIT` (skipping CP/NET-GIT control
     files and tagging protected CP/M tools with `[tool]`).
+  - **Manifest Hardening**: Both `GIT TRACKED` and `GIT UNTRACKED` strictly
+    validate `FILES.GIT` syntax (rejecting NUL/control/DEL bytes, unclosed or
+    invalid `[TAG]` headers, orphan lines before `[TAG]`, and malformed `8.3`
+    entries) and report `Error: FILES.GIT is corrupted. Run GIT SYNC to
+    repair.` rather than printing garbled rows.
 - **Authentication & Volatile Token Cache**: Prompts once per CP/M boot for
   Linux username/password (masked `*` echo, immediately scrubbed), caches the
   16-byte volatile opaque session record at `CCP_BASE - 16` (`0xCFF0` on

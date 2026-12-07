@@ -333,10 +333,11 @@ GIT.COM runs directly from the CP/M CCP prompt without loading SE.COM.
                                 atomically via GIT.$$$ (runs offline)
     GIT TRACKED [TAG]           List tracked files from FILES.GIT with [TAG]
                                 and verify on-drive presence (OK / MISSING;
-                                runs offline)
+                                runs offline; detects corrupted FILES.GIT)
     GIT UNTRACKED               Scan local CP/M drive for files not in any
                                 [TAG] section of FILES.GIT (runs offline;
-                                flags protected CP/M tools as [tool])
+                                flags protected CP/M tools as [tool]; detects
+                                corrupted FILES.GIT)
     GIT SYNC                    Synchronize local drive with Linux host
     GIT LOGOUT                  Clear cached volatile session & log out host
     GIT [@TAG] -I               Enter interactive case-sensitive REPL mode
