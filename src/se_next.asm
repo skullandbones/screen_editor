@@ -1347,8 +1347,9 @@ DO_HANDLE_BS:
 	JR Z,DO_BS_CANCEL_SETUP
 	CALL CANCEL_BLOCK
 
-	LD A,(CUR_COL)
-	OR A
+	LD HL,(CUR_COL)
+	LD A,H
+	OR L
 	JR Z,DO_HANDLE_BS_COL0
 
 	; Normal character deletion on current line (CUR_COL > 0)

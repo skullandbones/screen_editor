@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (70 Bugs Resolved;
+- **Status**: Active / 0 Open (86 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.68 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.84 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -1630,6 +1630,146 @@ have been resolved and archived.
       footer line in place via `HOST_LOCATE_RC` and `STR_CLEAR_EOL` (`ESC[K`),
       emitting zero `ESC[2J` sequences. Verified in both 80x24 and 120x40 modes
       via `tests/test_plugin_mgr_flicker.py`.
+
+  - [x] **Bug 2.1.79: `SE.COM` `WRITE_FAR_LINE` Off-by-One Buffer Overflow
+    and Wild `0xFFFF` Write on Far RAM OOM [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SE.COM` (`src/core/memory.asm`, `src/se.asm`).
+    - *Reference*: `src/core/memory.asm` (`WRITE_FAR_LINE`, `WFL_COPY_PAYLOAD`,
+      `WFL_OOM_TRUNCATE`, `WFL_STRIDE_EOL`, `WFL_STRIDE_EOL_FULL`),
+      `tests/hil/test_hil_vuln_fixes_2_1_79_83.py`.
+    - *Symptom*: Committing any document line whose length is an exact non-zero
+      multiple of 126 bytes (126, 252, 378, ...) wrote `0x00` to
+      `FAR_IO_BUF + 128`, silently clobbering the low byte of `ACTIVE_LINE_LEN`.
+      Additionally, on Far RAM slot OOM, `WFL_OOM_TRUNCATE` wrote `0x00`
+      directly to address `0xFFFF` (top of common RAM / HBIOS area).
+    - *Root Cause*: When `WFL_COPY_PAYLOAD` copied 126 bytes (`B == 0`,
+      `DE == FAR_IO_BUF + 128`) and saw trailing NUL, it jumped to
+      `WFL_STRIDE_EOL`, executing `XOR A; LD (DE),A`. Similarly,
+      `WFL_OOM_TRUNCATE` loaded `LD DE,0FFFFH` and jumped to `WFL_STRIDE_EOL`.
+    - *Resolution*: Added `WFL_STRIDE_EOL_FULL` in `src/core/memory.asm`
+      skipping `LD (DE),A` when all 126 payload bytes are full and removed
+      the wild `LD DE,0FFFFH` in `WFL_OOM_TRUNCATE`. Verified on physical
+      RC2014 silicon via `tests/hil/test_hil_vuln_fixes_2_1_79_83.py` Step 6.
+
+  - [x] **Bug 2.1.80: `SE.COM` 8-Bit/16-Bit `CUR_COL` Mismatch in Search &
+    Replace Causes 64KB RAM Wipe & Crash Past Column 255 [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SE.COM` (`src/core/search.asm`, `src/core/ui_browser.asm`).
+    - *Reference*: `src/core/search.asm` (`DO_FIND_NEXT`, `STEP_BACK_ONE_CHAR`,
+      `HIGHLIGHT_FOUND_BLOCK`, `FIND_STRING_FORWARD`, `MATCH_FOUND_AT_DE`,
+      `SEARCH_POS_OK`, `FIND_STRING_BACKWARD_CONT`, `SEARCH_NOT_FOUND`,
+      `DO_REPLACE_UI`, `REPLACE_EXECUTE_SUBST`, `APPLY_LINE_REPLACE`),
+      `src/core/ui_browser.asm` (`OPEN_LINE_DEFAULT`),
+      `tests/hil/test_hil_vuln_fixes_2_1_79_83.py`.
+    - *Symptom*: Reproduced on physical RC2014 silicon (`VSRBUG.TXT`, 280-char
+      line 1): pressing `End` (`Col 280`, `CUR_COL = 0x0118`) and invoking
+      `Ctrl+R` on a short line left the high byte of `CUR_COL` stuck at `0x01`,
+      causing `APPLY_LINE_REPLACE` to underflow `TAIL_LEN` (~65,300 bytes) and
+      wipe Z80 RAM via `LDDR`/`LDIR`. `SEARCH_POS_OK` also stored clobbered
+      register `A` instead of 16-bit `HL` from `CALC_VISUAL_COL` into
+      `TARGET_COL`.
+    - *Root Cause*: Although `CUR_COL`, `TARGET_COL`, `SEARCH_START_COL`,
+      `REPLACE_MATCH_COL`, `PREV_START_COL_TEMP`, `BLOCK_START_COL`,
+      `BLOCK_END_COL`, and `BLOCK_ANCHOR_COL` are 16-bit `DW`s in `src/se.asm`,
+      `src/core/search.asm` and `OPEN_LINE_DEFAULT` accessed them via 8-bit
+      `LD A,(...)` / `LD (...),A`.
+    - *Resolution*: Converted all column reads, writes, increments, decrements,
+      and wrap comparisons in `src/core/search.asm` and `OPEN_LINE_DEFAULT` to
+      16-bit `HL`/`DE` operations and stored `LD (TARGET_COL),HL` after
+      `CALC_VISUAL_COL`. Verified on physical RC2014 silicon via
+      `tests/hil/test_hil_vuln_fixes_2_1_79_83.py` Step 4 (unequal-length
+      `FOO`->`BARBAZ` replace from `Col 280` succeeded with zero corruption).
+
+  - [x] **Bug 2.1.81: `SE.COM` Find (`Ctrl+F`) & Replace (`Ctrl+R`) Blind Past
+    Column 126 Due to `LINE_STORAGE` Cache Truncation [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SE.COM` (`src/core/search.asm`).
+    - *Reference*: `src/core/search.asm` (`FIND_STRING_FORWARD_CONT`,
+      `FIND_STRING_BACKWARD_CONT`, `MATCH_FOUND_AT_DE`, `CSFB_EXTRACT`),
+      `tests/hil/test_hil_vuln_fixes_2_1_79_83.py`.
+    - *Symptom*: Reproduced on physical RC2014 silicon: `Ctrl+F` searching for
+      `"NEEDLE"` at column 160 (`VSRBUG.TXT`) reported `Pattern not found.`,
+      and `Ctrl+R` Replace All on a 200-char line (`VLONG.TXT`) stopped after
+      11 of 50 matches. Matches beyond column 79 did not pan horizontally.
+    - *Root Cause*: Forward and backward search loops called
+      `ENSURE_CACHE_WINDOW` (126-byte `LINE_STORAGE` cache) with 8-bit `B`/`C`
+      column counters instead of full Far RAM lines, and `SEARCH_POS_OK` never
+      called `ADJUST_HORIZ_VIEWPORT`.
+    - *Resolution*: Switched `FIND_STRING_FORWARD_CONT`,
+      `FIND_STRING_BACKWARD_CONT`, and `CSFB_EXTRACT` to `CHECKOUT_ACTIVE_LINE`
+      (`ACTIVE_LINE_BUF`, full 1,000-char Far RAM lines) with 16-bit column
+      tracking and added `CALL ADJUST_HORIZ_VIEWPORT` in `SEARCH_POS_OK`.
+      Verified on physical RC2014 silicon (`Ctrl+F` at col 160, `Ctrl+N` across
+      cols 10/150/290, `[R]everse` backward S&R past col 255, and 50/50 Replace
+      All across 200 chars).
+
+  - [x] **Bug 2.1.82: `SE.COM` `Plugin Load Error` Modal Missing Tier 2 Box
+    Borders and Centering [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SE.COM` (`src/core/ui_browser.asm`).
+    - *Reference*: `src/core/ui_browser.asm` (`OPEN_PLUGIN_FAIL`,
+      `STR_POPUP_PLUG_ERR_TITLE`, `STR_POPUP_PLUG_ERR_MSG1`,
+      `STR_POPUP_PLUG_ERR_MSG2`), `docs/UI_UX_DESIGN.md` Section 7.2,
+      `tests/hil/test_hil_vuln_fixes_2_1_79_83.py`.
+    - *Symptom*: Observed on physical RC2014 silicon when loading corrupt `.PRL`
+      files (`BADABI.PRL`, `BADHDR.PRL`, `BADEMPTY.PRL`, `BADZERO.PRL`): the
+      `Plugin Load Error` modal rendered unframed, left-aligned text without
+      `| ... |` vertical borders.
+    - *Root Cause*: `SHOW_STATUS_EVENT_POPUP_MODAL` requires pre-framed
+      50-column centered `| ... |` strings, whereas `STR_POPUP_PLUG_ERR_*` were
+      defined as bare unframed strings.
+    - *Resolution*: Formatted `STR_POPUP_PLUG_ERR_TITLE`,
+      `STR_POPUP_PLUG_ERR_MSG1`, and `STR_POPUP_PLUG_ERR_MSG2` as centered
+      50-column `| ... |` RLE-padded strings. Verified on physical RC2014
+      silicon via `tests/hil/test_hil_vuln_fixes_2_1_79_83.py` Step 7.
+
+  - [x] **Bug 2.1.83: `SE.COM` Unmounted CP/M Drive Selection (`P:`) Triggers
+    Fatal `Bdos Err On P: Select` Crash Destroying Unsaved Document [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SE.COM` (`src/core/ui_browser.asm`).
+    - *Reference*: `src/core/ui_browser.asm` (`CHECK_CPM_DRIVE_EXISTS`,
+      `SHOW_POPUP_DRIVE_INVALID`, `HANDLE_OPEN_DRIVE_SWITCH`,
+      `HANDLE_SAVE_DRIVE_SWITCH`, `CHECK_FILTER_PATTERN`, `DO_PARSE_AND_LOAD`,
+      `DO_PARSE_AND_SAVE`), `tests/hil/test_hil_vuln_fixes_2_1_79_83.py`.
+    - *Symptom*: Reproduced on physical RC2014 silicon: typing an unmounted
+      CP/M drive (`P:`, `P:TEST.TXT`, `P:*.TXT`) into Open File or Save As
+      caused CP/M 2.2 BDOS to emit `Bdos Err On P: Select` and warm-boot to
+      `J>`, killing `SE.COM` and losing all unsaved edits.
+    - *Root Cause*: Drive switch, wildcard filter, open, and save flows passed
+      drive numbers (1..16) directly to BDOS without probing whether the drive
+      existed in the host CP/M BIOS.
+    - *Resolution*: Added `CHECK_CPM_DRIVE_EXISTS` probing BIOS `SELDSK`
+      (`WBOOT + 18H`, `C = drv-1, E = 0`) and restoring the active BIOS disk
+      (`BDOS 25`, `E = 1`), guarding drive switches, wildcard prefixes, open,
+      insert, compare, and save flows with a framed 50-column `Drive Not
+      Available` modal. Verified on physical RC2014 silicon via
+      `tests/hil/test_hil_vuln_fixes_2_1_79_83.py` Step 8 (`P:`, `P:TEST.TXT`,
+      `P:*.TXT`, and Save As `P:OUT.TXT` all safely rejected with dirty
+      document preserved).
+
+  - [x] **Bug 2.1.84: `SE.COM` 8-Bit `CUR_COL` / `BLOCK_START_COL` Truncation
+    Corrupts Backspace at Col 256 & Plugin/Block Cursor Resets [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 / ZX Spectrum Next — `SE.COM`,
+      `SE_NEXT.COM`, `SE.NEX` (`src/se.asm`, `src/se_next.asm`,
+      `src/se_next_cpm.asm`, `src/core/plugin_tramp.asm`, `src/core/block.asm`).
+    - *Reference*: `src/se.asm` (`DO_HANDLE_BS`), `src/core/plugin_tramp.asm`
+      (`HOFT_SET_FLAGS`), `src/core/block.asm` (`DEL_BLK_SINGLE_SHIFT`,
+      `DO_DEL_BLK_MULTILINE`), `tests/hil/test_hil_vuln_fixes_2_1_84_86.py`.
+    - *Symptom*: Pressing Backspace (`0x08`) at exact column 256 (`0x0100`, or
+      512/768) tested only the low byte of `CUR_COL` (`A == 0`), misrouting to
+      `DO_HANDLE_BS_COL0` and joining lines instead of deleting col 255.
+      Additionally, opening a file from `FILEMGR.PRL`/`CPNET.PRL`/`GIT.PRL` or
+      deleting a block from col >= 256 cleared only the low byte of `CUR_COL`
+      and wrote 8-bit `A` instead of 16-bit `HL` into `TARGET_COL`.
+    - *Root Cause*: Legacy 8-bit `LD A,(CUR_COL); OR A`, `LD (CUR_COL),A`, and
+      `LD (TARGET_COL),A` instructions remained after `CUR_COL`, `TARGET_COL`,
+      and `BLOCK_START_COL` were widened to 16-bit `DW`.
+    - *Resolution*: Converted `DO_HANDLE_BS` to 16-bit `LD HL,(CUR_COL);
+      LD A,H; OR L`, updated `HOFT_SET_FLAGS` to 16-bit `LD (CUR_COL),HL` /
+      `LD (TARGET_COL),HL`, and updated block-delete cursor updates in
+      `src/core/block.asm` to 16-bit `HL`. Verified live on physical RC2014
+      silicon via `tests/hil/test_hil_vuln_fixes_2_1_84_86.py` Step 3.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
@@ -6629,7 +6769,7 @@ have been resolved and archived.
   Abstraction Layer (`src/hal/cpm/`), z88dk cross-compiler toolchain (`+cpm`).
 - **Build Target**: `make sec-cpm` (or `make SEC.COM`).
 - **Status**: Active / All Identified Defects Resolved (Bugs 2.8.1–2.8.6,
-  2.8.8–2.8.96 Resolved; Bug 2.8.7 Rejected).
+  2.8.8–2.8.101 Resolved; Bug 2.8.7 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md & SE.COM Parity)**:
   - [x] **Bug 2.8.1: Full-Screen Redraw on Keystrokes in Directory Browser**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 7.7, 7.10, 8.3;
@@ -8480,6 +8620,47 @@ have been resolved and archived.
       and removed dead `can_suballoc` / `is_range_free_in_bank` sub-allocator
       code (unused since Bug 2.8.95) in `src/core/plugin_mgr.c`, reclaiming
       `+389 B` and raising `SEC.COM` CCP/stack headroom to `+508 B`.
+
+  - [x] **Bug 2.8.100: `SEC.COM` Unmounted CP/M Drive Selection (`P:`)
+    Triggers Fatal `Bdos Err On P: Select` Crash [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `SEC.COM` (`src/hal/cpm/hal_cpm_storage.c`, `src/core/ui_browser.c`).
+    - *Reference*: `src/hal/cpm/hal_cpm_storage.c` (`hal_cpm_drive_exists`),
+      `src/core/ui_browser.c` (`cpm_guard_drive`, `browser_handle_enter`),
+      `tests/hil/test_hil_vuln_fixes_2_1_84_86.py`.
+    - *Symptom*: Entering an unmounted CP/M drive (`P:`, `P:TEST.TXT`,
+      `P:*.TXT`) in `SEC.COM`'s Tier 1 file browser updated `s_browser_drive`
+      and invoked `bdos(17)` / `bdos(15)` without probing BIOS `SELDSK`,
+      causing CP/M 2.2 to warm-boot with `Bdos Err On P: Select`.
+    - *Root Cause*: `browser_handle_enter()` accepted any drive letter `A:`–`P:`
+      without verifying disk mount status via CP/M BIOS `SELDSK`.
+    - *Resolution*: Added `hal_cpm_drive_exists()` probing BIOS `SELDSK`
+      (`(0001H)+0018H`, `C = drive - 'A', E = 0`) and restoring the active
+      BIOS disk via `BDOS 25` + `E = 1`, guarded drive transitions via
+      `cpm_guard_drive()` showing `Drive Not Available` while preserving the
+      prior valid drive. Verified live on physical RC2014 silicon via
+      `tests/hil/test_hil_vuln_fixes_2_1_84_86.py` Step 5.
+
+  - [x] **Bug 2.8.101: `SEC.COM` / `se-linux` Search Match Omits Horizontal
+    Viewport Pan & Reverse Step Caps at Col 255 [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (`SEC.COM`) & Linux (`se-linux`) —
+      `src/core/search.c`.
+    - *Reference*: `src/core/search.c` (`apply_search_match`,
+      `handle_search_not_found`, `step_back_one_char`),
+      `tests/hil/test_hil_vuln_fixes_2_1_84_86.py`.
+    - *Symptom*: Matches past column 79 during `Ctrl+F` and interactive
+      `Ctrl+R` replacement rendered without calling `update_horizontal_pan()`,
+      leaving matched text off-screen during `Replace this occurrence?`
+      prompts; `step_back_one_char()` wrapped previous lines to column `255`
+      instead of `MAX_ACTIVE_PAYLOAD`.
+    - *Root Cause*: `apply_search_match()` and `handle_search_not_found()`
+      called `restore_editor_screen()` without `update_horizontal_pan()`, and
+      `step_back_one_char()` used a hardcoded 8-bit `255` constant.
+    - *Resolution*: Invoked `update_horizontal_pan()` in `apply_search_match()`
+      and `handle_search_not_found()`, and replaced `255` with
+      `MAX_ACTIVE_PAYLOAD` in `step_back_one_char()`. Verified live on
+      physical RC2014 silicon via `tests/hil/test_hil_vuln_fixes_2_1_84_86.py`
+      Step 4.
 
 ### 2.9 Profile 9: Linux Native Pascal Profile (`ports/pascal/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi

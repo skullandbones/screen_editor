@@ -330,17 +330,15 @@ CSFB_CHECK_SOLID:
 	SBC HL,DE
 	JR NZ,CSFB_EXTRACT		; Multi-line row within range: ok
 
-	; Single-line block:
-	LD A,(CUR_COL)
-	LD HL,BLOCK_START_COL
-	CP (HL)
-	; CUR_COL < BLOCK_START_COL -> moved away!
+	; Single-line block: check BLOCK_START_COL <= CUR_COL <= BLOCK_END_COL
+	LD HL,(CUR_COL)
+	LD DE,(BLOCK_START_COL)
+	CALL CMP_HL_DE			; Carry=1 if CUR_COL < BLOCK_START_COL
 	JR C,CSFB_CANCEL_OLD_BLOCK
-	LD HL,BLOCK_END_COL
-	CP (HL)
-	; CUR_COL == BLOCK_END_COL (at end of block): ok!
+	LD DE,(BLOCK_END_COL)
+	CALL CMP_HL_DE			; Carry=1 if CUR_COL < BLOCK_END_COL
 	JR Z,CSFB_EXTRACT
-	JR C,CSFB_EXTRACT		; CUR_COL < BLOCK_END_COL: ok!
+	JR C,CSFB_EXTRACT
 	; CUR_COL > BLOCK_END_COL: moved away!
 
 CSFB_CANCEL_OLD_BLOCK:
@@ -351,17 +349,16 @@ CSFB_EXTRACT:
 	; Set cursor to (BLOCK_START_ROW, BLOCK_START_COL)
 	LD HL,(BLOCK_START_ROW)
 	LD (CUR_DOC_ROW),HL
-	LD A,(BLOCK_START_COL)
-	LD (CUR_COL),A
-	LD (TARGET_COL),A
+	LD HL,(BLOCK_START_COL)
+	LD (CUR_COL),HL
+	LD (TARGET_COL),HL
 
-	; Read block text from BLOCK_START_ROW
-	LD BC,(BLOCK_START_ROW)
-	CALL ENSURE_CACHE_WINDOW	; HL = LINE_STORAGE line start
+	; Read full Far RAM line into ACTIVE_LINE_BUF
+	CALL CHECKOUT_ACTIVE_LINE	; HL = ACTIVE_LINE_BUF
 
 	; Advance HL to BLOCK_START_COL
-	LD A,(BLOCK_START_COL)
-	CALL ADD_HL_A
+	LD DE,(BLOCK_START_COL)
+	ADD HL,DE
 
 	; Calculate block length on this row
 	; Check if BLOCK_START_ROW == BLOCK_END_ROW
@@ -374,11 +371,19 @@ CSFB_EXTRACT:
 	CP E
 	JR NZ,CSFB_DIFF_ROW
 
-	; Same row: length = BLOCK_END_COL - BLOCK_START_COL
-	LD A,(BLOCK_START_COL)
-	LD C,A
-	LD A,(BLOCK_END_COL)
-	SUB C				; A = BLOCK_END_COL - BLOCK_START_COL
+	; Same row: length = BLOCK_END_COL - BLOCK_START_COL (clamped to 29)
+	PUSH HL
+	LD HL,(BLOCK_END_COL)
+	LD DE,(BLOCK_START_COL)
+	OR A
+	SBC HL,DE
+	LD A,H
+	OR A
+	LD A,FIND_POPUP_FIELD_LEN
+	JR NZ,CSFB_LEN_POP
+	LD A,L
+CSFB_LEN_POP:
+	POP HL
 	JR CSFB_GOT_LEN
 
 CSFB_DIFF_ROW:
@@ -444,8 +449,8 @@ DO_FIND_NEXT:
 	; Save current position in case search fails
 	LD HL,(CUR_DOC_ROW)
 	LD (PREV_START_ROW_TEMP),HL
-	LD A,(CUR_COL)
-	LD (PREV_START_COL_TEMP),A
+	LD HL,(CUR_COL)
+	LD (PREV_START_COL_TEMP),HL
 
 	; Check if active block is solidified (state 2)
 	LD A,(BLOCK_ACTIVE)
@@ -455,21 +460,21 @@ DO_FIND_NEXT:
 	; Solidified block match: wrap limit is BLOCK_START_ROW, BLOCK_START_COL
 	LD HL,(BLOCK_START_ROW)
 	LD (SEARCH_START_ROW),HL
-	LD A,(BLOCK_START_COL)
-	LD (SEARCH_START_COL),A
+	LD HL,(BLOCK_START_COL)
+	LD (SEARCH_START_COL),HL
 
 	; Advance from BLOCK_START_COL by 1
-	INC A
-	LD (CUR_COL),A
+	INC HL
+	LD (CUR_COL),HL
 	JR DFN_DO_SEARCH
 
 DFN_NORMAL_START:
 	LD HL,(CUR_DOC_ROW)
 	LD (SEARCH_START_ROW),HL
-	LD A,(CUR_COL)
-	LD (SEARCH_START_COL),A
-	INC A
-	LD (CUR_COL),A
+	LD HL,(CUR_COL)
+	LD (SEARCH_START_COL),HL
+	INC HL
+	LD (CUR_COL),HL
 
 DFN_DO_SEARCH:
 	XOR A
@@ -480,9 +485,9 @@ DFN_DO_SEARCH:
 	; Failed / completed: restore original position
 	LD HL,(PREV_START_ROW_TEMP)
 	LD (CUR_DOC_ROW),HL
-	LD A,(PREV_START_COL_TEMP)
-	LD (CUR_COL),A
-	LD (TARGET_COL),A
+	LD HL,(PREV_START_COL_TEMP)
+	LD (CUR_COL),HL
+	LD (TARGET_COL),HL
 	JP LOCATE_CURSOR
 
 ;------------------------------------------------------------------------------
@@ -505,11 +510,12 @@ DFN_DO_SEARCH:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 STEP_BACK_ONE_CHAR:
-	LD A,(CUR_COL)
-	OR A
+	LD HL,(CUR_COL)
+	LD A,H
+	OR L
 	JR Z,SBOC_PREV_LINE
-	DEC A
-	LD (CUR_COL),A
+	DEC HL
+	LD (CUR_COL),HL
 	RET
 SBOC_PREV_LINE:
 	LD HL,(CUR_DOC_ROW)
@@ -524,8 +530,8 @@ SBOC_WRAP_EOF:
 	DEC HL
 	LD (CUR_DOC_ROW),HL
 SBOC_SET_END:
-	LD A,255
-	LD (CUR_COL),A
+	LD HL,MAX_INPUT_LINE_CHARS
+	LD (CUR_COL),HL
 	RET
 
 ;------------------------------------------------------------------------------
@@ -554,12 +560,12 @@ HIGHLIGHT_FOUND_BLOCK:
 	LD (BLOCK_START_ROW),HL
 	LD (BLOCK_END_ROW),HL
 	LD (BLOCK_ANCHOR_ROW),HL
-	LD A,(CUR_COL)
-	LD (BLOCK_START_COL),A
-	LD (BLOCK_ANCHOR_COL),A
-	LD HL,SEARCH_LEN
-	ADD A,(HL)
-	LD (BLOCK_END_COL),A
+	LD HL,(CUR_COL)
+	LD (BLOCK_START_COL),HL
+	LD (BLOCK_ANCHOR_COL),HL
+	LD A,(SEARCH_LEN)
+	CALL ADD_HL_A
+	LD (BLOCK_END_COL),HL
 	LD A,2				; State 2 = Solidified / Locked
 	LD (BLOCK_ACTIVE),A
 	POP AF
@@ -595,8 +601,8 @@ FIND_STRING_FORWARD:
 	; Record starting position for wrap limit detection
 	LD HL,(CUR_DOC_ROW)
 	LD (SEARCH_START_ROW),HL
-	LD A,(CUR_COL)
-	LD (SEARCH_START_COL),A
+	LD HL,(CUR_COL)
+	LD (SEARCH_START_COL),HL
 	XOR A
 	LD (SEARCH_WRAPPED),A
 
@@ -605,113 +611,88 @@ FIND_STRING_FORWARD_CONT:
 	LD (SEARCH_FIRST_LINE),A
 
 SEARCH_LINE_LOOP:
-	; Fetch line from cache/Far RAM
-	LD BC,(CUR_DOC_ROW)
-	CALL ENSURE_CACHE_WINDOW	; HL = pointer to line in LINE_STORAGE
+	; Fetch full Far RAM line into ACTIVE_LINE_BUF (up to 1022 bytes)
+	CALL CHECKOUT_ACTIVE_LINE	; HL = ACTIVE_LINE_BUF
 
-	; Calculate line length in bytes (null terminated)
-	PUSH HL
-	LD C,0				; C = byte length
+	; Calculate 16-bit line length in bytes (null terminated)
+	LD BC,0
 SCAN_LINE_LEN:
 	LD A,(HL)
 	OR A
 	JR Z,SCAN_LINE_LEN_DONE
 	INC HL
-	INC C
-	LD A,C
-	CP MAX_LINE_STRIDE-2
-	JR C,SCAN_LINE_LEN
+	INC BC
+	JR SCAN_LINE_LEN
 SCAN_LINE_LEN_DONE:
-	POP HL				; HL = line start
-	; Line length is in C (0..120)
-
-	; Check if line length >= SEARCH_LEN
-	LD A,(SEARCH_LEN)
-	CP C
-	JR Z,CAN_MATCH_LEN
-	JP NC,ADVANCE_NEXT_LINE		; If SEARCH_LEN > C, cannot match
-
-CAN_MATCH_LEN:
-	; max_col = C - SEARCH_LEN
+	; Check if line length >= SEARCH_LEN and compute max_col = len - S
+	LD H,B
+	LD L,C
 	LD A,(SEARCH_LEN)
 	LD E,A
-	LD A,C
-	SUB E
-	LD C,A				; C = max_col (0..119)
+	LD D,0
+	OR A
+	SBC HL,DE
+	JP C,ADVANCE_NEXT_LINE		; If line_len < SEARCH_LEN, skip
+	LD B,H
+	LD C,L				; BC = 16-bit max_col
 
-	; Determine candidate start column
+	; Determine candidate start column in DE
 	LD A,(SEARCH_FIRST_LINE)
 	OR A
 	JR Z,START_COL_ZERO
-	LD A,(CUR_COL)
+	LD DE,(CUR_COL)
 	JR GOT_START_COL
 START_COL_ZERO:
-	XOR A
+	LD DE,0
 GOT_START_COL:
-	LD B,A				; B = candidate column (cand_col)
-
-	; If cand_col > max_col, no match on this line
-	LD A,C
-	CP B
+	; If cand_col (DE) > max_col (BC), no match on this line
+	LD H,B
+	LD L,C
+	CALL CMP_HL_DE			; Carry=1 if BC < DE
 	JP C,ADVANCE_NEXT_LINE
 
 SCAN_COL_LOOP:
-	; If wrapped and on SEARCH_START_ROW, do not search beyond
-	; SEARCH_START_COL
+	; If wrapped and on SEARCH_START_ROW, enforce wrap column limit
 	LD A,(SEARCH_WRAPPED)
 	OR A
 	JR Z,CHECK_COL_MATCH
-	PUSH HL
 	LD HL,(CUR_DOC_ROW)
-	LD DE,(SEARCH_START_ROW)
-	OR A
-	SBC HL,DE
-	POP HL
+	LD A,(SEARCH_START_ROW)
+	CP L
 	JR NZ,CHECK_COL_MATCH
-	; On SEARCH_START_ROW wrapped:
+	LD A,(SEARCH_START_ROW+1)
+	CP H
+	JR NZ,CHECK_COL_MATCH
+	; On SEARCH_START_ROW wrapped: compare SEARCH_START_COL vs cand (DE)
+	LD HL,(SEARCH_START_COL)
+	CALL CMP_HL_DE			; Carry=1 if start < cand; Z if eq
+	JP C,SEARCH_NOT_FOUND
+	JR NZ,CHECK_COL_MATCH		; start > cand -> still valid
+	; start == cand: allow only on initial find (SEARCH_EVER_FOUND == 0)
 	LD A,(SEARCH_EVER_FOUND)
 	OR A
-	JR NZ,SCL_WRAP_EXCLUSIVE
-
-	; Inclusive (initial find): B > SEARCH_START_COL -> not found
-	LD A,(SEARCH_START_COL)
-	CP B
-	JP C,SEARCH_NOT_FOUND
-	JR CHECK_COL_MATCH
-
-SCL_WRAP_EXCLUSIVE:
-	; Exclusive (repeat find / replace): B >= SEARCH_START_COL -> search
-	; completed
-	LD A,(SEARCH_START_COL)
-	LD E,A
-	LD A,B
-	CP E
-	JP NC,SEARCH_NOT_FOUND
-	JR CHECK_COL_MATCH
+	JP NZ,SEARCH_NOT_FOUND
 
 CHECK_COL_MATCH:
-	; Check match at column B:
+	; Check match at ACTIVE_LINE_BUF + DE
 	PUSH BC
-	PUSH HL
-	LD E,B
-	LD D,0
-	ADD HL,DE			; HL = line_start + cand_col
-	CALL MATCH_SUBSTRING
-	POP HL
+	LD HL,ACTIVE_LINE_BUF
+	ADD HL,DE
+	CALL MATCH_SUBSTRING		; Preserves DE, HL; Z on match
 	POP BC
-	JR Z,MATCH_FOUND_AT_B
+	JR Z,MATCH_FOUND_AT_DE
 
-	; Not matched, advance cand_col
-	INC B
-	LD A,C				; C = max_col
-	CP B
+	; Not matched, advance cand_col (DE)
+	INC DE
+	LD H,B
+	LD L,C
+	CALL CMP_HL_DE			; Carry=1 if max_col < cand_col
 	JR NC,SCAN_COL_LOOP
 	JP ADVANCE_NEXT_LINE
 
-MATCH_FOUND_AT_B:
-	LD A,B
-	LD (CUR_COL),A
-	LD (TARGET_COL),A
+MATCH_FOUND_AT_DE:
+	LD (CUR_COL),DE
+	LD (TARGET_COL),DE
 
 	; Check if CUR_DOC_ROW is currently on visible screen
 	LD HL,(CUR_DOC_ROW)
@@ -729,14 +710,14 @@ MATCH_FOUND_AT_B:
 	JR SEARCH_POS_OK
 
 DO_SEARCH_RECENTER:
-	PUSH BC
+	LD DE,(CUR_COL)
+	PUSH DE
 	LD HL,(CUR_DOC_ROW)
 	INC HL				; 1-indexed for GOTO_LINE_HL
 	CALL GOTO_LINE_HL
-	POP BC
-	LD A,B
-	LD (CUR_COL),A
-	LD (TARGET_COL),A
+	POP DE
+	LD (CUR_COL),DE
+	LD (TARGET_COL),DE
 
 SEARCH_POS_OK:
 	; Mark that at least one match was found
@@ -746,12 +727,12 @@ SEARCH_POS_OK:
 	; Solidify block highlight on match
 	CALL HIGHLIGHT_FOUND_BLOCK
 
-	; Position cursor at the next character position past the end of the
-	; block
-	LD A,(BLOCK_END_COL)
-	LD (CUR_COL),A
-	CALL CALC_VISUAL_COL
-	LD (TARGET_COL),A
+	; Position cursor at the next character position past match end
+	LD HL,(BLOCK_END_COL)
+	LD (CUR_COL),HL
+	CALL CALC_VISUAL_COL		; Returns 16-bit visual col in HL
+	LD (TARGET_COL),HL
+	CALL ADJUST_HORIZ_VIEWPORT
 
 	LD A,1
 	LD (NEED_SCREEN_RENDER),A
@@ -819,115 +800,79 @@ FIND_STRING_BACKWARD_CONT:
 	LD (SEARCH_FIRST_LINE),A
 
 SEARCH_BW_LINE_LOOP:
-	; Fetch line from cache/Far RAM
-	LD BC,(CUR_DOC_ROW)
-	CALL ENSURE_CACHE_WINDOW	; HL = pointer to line in LINE_STORAGE
+	; Fetch full Far RAM line into ACTIVE_LINE_BUF
+	CALL CHECKOUT_ACTIVE_LINE	; HL = ACTIVE_LINE_BUF
 
-	; Calculate line length in bytes (null terminated)
-	PUSH HL
-	LD C,0				; C = byte length
+	; Calculate 16-bit line length in bytes (null terminated)
+	LD BC,0
 SCAN_BW_LINE_LEN:
 	LD A,(HL)
 	OR A
 	JR Z,SCAN_BW_LINE_LEN_DONE
 	INC HL
-	INC C
-	LD A,C
-	CP MAX_LINE_STRIDE-2
-	JR C,SCAN_BW_LINE_LEN
+	INC BC
+	JR SCAN_BW_LINE_LEN
 SCAN_BW_LINE_LEN_DONE:
-	POP HL				; HL = line start
-	; Line length is in C (0..120)
-
-	; Check if line length >= SEARCH_LEN
-	LD A,(SEARCH_LEN)
-	CP C
-	JR Z,BW_CAN_MATCH_LEN
-	JP NC,RETREAT_PREV_LINE		; If SEARCH_LEN > C, cannot match
-
-BW_CAN_MATCH_LEN:
-	; max_col = C - SEARCH_LEN
+	; Compute max_col = line_len - SEARCH_LEN
+	LD H,B
+	LD L,C
 	LD A,(SEARCH_LEN)
 	LD E,A
-	LD A,C
-	SUB E
-	LD E,A				; E = max_col (0..119)
+	LD D,0
+	OR A
+	SBC HL,DE
+	JP C,RETREAT_PREV_LINE		; If line_len < SEARCH_LEN, skip
+	EX DE,HL			; DE = 16-bit max_col
 
-	; Determine candidate start column in B
+	; Determine candidate start column in DE
 	LD A,(SEARCH_FIRST_LINE)
 	OR A
-	JR Z,BW_START_COL_MAX
+	JR Z,SCAN_BW_COL_LOOP		; Start at max_col (DE)
 
-	; On first line: clamp start col to max_col
-	LD A,(CUR_COL)
-	CP E
-	JR C,BW_GOT_FIRST_COL		; If CUR_COL < max_col, ok
-	LD A,E				; Else clamp to max_col
-BW_GOT_FIRST_COL:
-	LD (SEARCH_START_COL),A		; Store clamped start col for wrap limit
-	JR BW_GOT_START_COL
-
-BW_START_COL_MAX:
-	LD A,E				; Start at max_col
-
-BW_GOT_START_COL:
-	LD B,A				; B = candidate column (cand_col)
+	; On first line: clamp CUR_COL to max_col (DE)
+	LD HL,(CUR_COL)
+	CALL CMP_HL_DE			; Carry=1 if CUR_COL < max_col
+	JR NC,BW_CLAMPED
+	EX DE,HL			; DE = CUR_COL
+BW_CLAMPED:
+	LD (SEARCH_START_COL),DE	; Store clamped start col
 
 SCAN_BW_COL_LOOP:
-	; If wrapped and on SEARCH_START_ROW, do not search before
-	; SEARCH_START_COL
+	; If wrapped and on SEARCH_START_ROW, enforce wrap column limit
 	LD A,(SEARCH_WRAPPED)
 	OR A
 	JR Z,BW_CHECK_COL_MATCH
-	PUSH HL
 	LD HL,(CUR_DOC_ROW)
-	LD DE,(SEARCH_START_ROW)
-	OR A
-	SBC HL,DE
-	POP HL
+	LD A,(SEARCH_START_ROW)
+	CP L
+	JR NZ,BW_CHECK_COL_MATCH
+	LD A,(SEARCH_START_ROW+1)
+	CP H
 	JR NZ,BW_CHECK_COL_MATCH
 
-	; On SEARCH_START_ROW wrapped:
+	; On SEARCH_START_ROW wrapped: compare cand (DE) vs start (HL)
+	LD HL,(SEARCH_START_COL)
+	EX DE,HL
+	CALL CMP_HL_DE			; Carry=1 if cand < start; Z if eq
+	EX DE,HL
+	JP C,SEARCH_NOT_FOUND
+	JR NZ,BW_CHECK_COL_MATCH	; cand > start -> still valid
 	LD A,(SEARCH_EVER_FOUND)
 	OR A
-	JR NZ,BW_WRAP_EXCLUSIVE
-
-	; Inclusive (initial find): B < SEARCH_START_COL -> not found
-	LD A,(SEARCH_START_COL)
-	LD E,A
-	LD A,B
-	CP E
-	JP C,SEARCH_NOT_FOUND
-	JR BW_CHECK_COL_MATCH
-
-BW_WRAP_EXCLUSIVE:
-	; Exclusive (repeat find / replace): B <= SEARCH_START_COL -> search
-	; completed
-	LD A,(SEARCH_START_COL)
-	LD E,A
-	LD A,B
-	CP E
-	JP Z,SEARCH_NOT_FOUND
-	JP C,SEARCH_NOT_FOUND
-	JR BW_CHECK_COL_MATCH
+	JP NZ,SEARCH_NOT_FOUND
 
 BW_CHECK_COL_MATCH:
-	; Check match at column B:
-	PUSH BC
-	PUSH HL
-	LD E,B
-	LD D,0
-	ADD HL,DE			; HL = line_start + cand_col
-	CALL MATCH_SUBSTRING
-	POP HL
-	POP BC
-	JP Z,MATCH_FOUND_AT_B
+	; Check match at ACTIVE_LINE_BUF + DE
+	LD HL,ACTIVE_LINE_BUF
+	ADD HL,DE
+	CALL MATCH_SUBSTRING		; Preserves DE, HL; Z on match
+	JP Z,MATCH_FOUND_AT_DE
 
-	; Not matched: step B backward
-	LD A,B
-	OR A
-	JR Z,RETREAT_PREV_LINE	; Reached col 0: retreat to previous line
-	DEC B
+	; Not matched: step DE backward
+	LD A,D
+	OR E
+	JR Z,RETREAT_PREV_LINE		; Reached col 0 -> previous line
+	DEC DE
 	JR SCAN_BW_COL_LOOP
 
 RETREAT_PREV_LINE:
@@ -972,9 +917,9 @@ SEARCH_NOT_FOUND:
 	; Restore initial cursor position
 	LD HL,(SEARCH_START_ROW)
 	LD (CUR_DOC_ROW),HL
-	LD A,(SEARCH_START_COL)
-	LD (CUR_COL),A
-	LD (TARGET_COL),A
+	LD HL,(SEARCH_START_COL)
+	LD (CUR_COL),HL
+	LD (TARGET_COL),HL
 
 	; Check if replace is currently active
 	LD A,(REPLACE_ACTIVE)
@@ -1873,8 +1818,8 @@ REPLACE_INPUT_CONFIRM:
 	; Lock search wrap origin for this replace session:
 	LD HL,(BLOCK_START_ROW)
 	LD (SEARCH_START_ROW),HL
-	LD A,(BLOCK_START_COL)
-	LD (SEARCH_START_COL),A
+	LD HL,(BLOCK_START_COL)
+	LD (SEARCH_START_COL),HL
 	XOR A
 	LD (SEARCH_WRAPPED),A
 
@@ -2128,15 +2073,15 @@ REPLACE_REVERSE_DIR:
 	JR NZ,REPLACE_REV_TO_BW
 
 	; Reversing to Forward: advance col by 1 from match start
-	LD A,(BLOCK_START_COL)
-	INC A
-	LD (CUR_COL),A
+	LD HL,(BLOCK_START_COL)
+	INC HL
+	LD (CUR_COL),HL
 	JP REPLACE_SEARCH_NEXT
 
 REPLACE_REV_TO_BW:
 	; Reversing to Backward: step back 1 char from match start
-	LD A,(BLOCK_START_COL)
-	LD (CUR_COL),A
+	LD HL,(BLOCK_START_COL)
+	LD (CUR_COL),HL
 	CALL STEP_BACK_ONE_CHAR
 	JP REPLACE_SEARCH_NEXT
 
@@ -2154,23 +2099,23 @@ REPLACE_SKIP:
 	JR NZ,REPLACE_SKIP_BW
 
 	; Forward skip: advance col by 1 from match start
-	LD A,(BLOCK_START_COL)
-	INC A
-	LD (CUR_COL),A
+	LD HL,(BLOCK_START_COL)
+	INC HL
+	LD (CUR_COL),HL
 	JP REPLACE_SEARCH_NEXT
 
 REPLACE_SKIP_BW:
 	; Backward skip: step back 1 char from match start
-	LD A,(BLOCK_START_COL)
-	LD (CUR_COL),A
+	LD HL,(BLOCK_START_COL)
+	LD (CUR_COL),HL
 	CALL STEP_BACK_ONE_CHAR
 	JP REPLACE_SEARCH_NEXT
 
 REPLACE_EXECUTE_SUBST:
-	; Set CUR_COL to match start col before substitution
-	LD A,(BLOCK_START_COL)
-	LD (CUR_COL),A
-	LD (REPLACE_MATCH_COL),A
+	; Set CUR_COL to 16-bit match start col before substitution
+	LD HL,(BLOCK_START_COL)
+	LD (CUR_COL),HL
+	LD (REPLACE_MATCH_COL),HL
 
 	CALL APPLY_LINE_REPLACE
 
@@ -2179,8 +2124,8 @@ REPLACE_EXECUTE_SUBST:
 	JP Z,REPLACE_SEARCH_NEXT
 
 	; Backward: restore to match col, then step back 1 char
-	LD A,(REPLACE_MATCH_COL)
-	LD (CUR_COL),A
+	LD HL,(REPLACE_MATCH_COL)
+	LD (CUR_COL),HL
 	CALL STEP_BACK_ONE_CHAR
 	JP REPLACE_SEARCH_NEXT
 

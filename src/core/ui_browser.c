@@ -1069,6 +1069,7 @@ static void render_browser_screen(const char *op_str, const char *prompt_txt)
 #ifdef __CPM__
 static uint8_t s_bhe_u_unit, s_bhe_cpm_drv, s_bhe_cpm_usr;
 static uint8_t s_bhe_drv, s_bhe_usr, s_bhe_exists;
+static char s_bhe_tgt_d;
 static const char *s_bhe_fat_p;
 static const char *s_bhe_cpm_rest;
 static const char *s_bhe_rest;
@@ -1076,6 +1077,23 @@ static int s_bhe_slot;
 #endif
 
 #ifdef __CPM__
+static int cpm_guard_drive(void)
+{
+    if (g_ramdrive_char != 0 &&
+        g_config.ramdrive_mode != RAMDRV_MODE_PROTECTED &&
+        s_bhe_tgt_d == g_ramdrive_char) {
+        modal_alert("RAM Drive Unavailable",
+                    "Drive is used for editor memory.", NULL);
+        return 0;
+    }
+    if (!hal_cpm_drive_exists(s_bhe_tgt_d)) {
+        modal_alert("Drive Not Available",
+                    "Drive not mounted.", NULL);
+        return 0;
+    }
+    return 1;
+}
+
 static int browser_handle_enter(void)
 {
 #define mode              s_ubw_mode
@@ -1107,8 +1125,12 @@ static int browser_handle_enter(void)
         cpm_usr = 0xFF;
         cpm_rest = cpm_parse_prefix(s_in_buf, &cpm_drv, &cpm_usr);
         if (cpm_rest > s_in_buf && cpm_drv != 0) {
+            s_bhe_tgt_d = (char)('A' + cpm_drv - 1);
+            if (!cpm_guard_drive()) {
+                return -1;
+            }
             s_browser_is_fat = 0;
-            s_browser_drive = (char)('A' + cpm_drv - 1);
+            s_browser_drive = s_bhe_tgt_d;
             s_browser_user = (cpm_usr != 0xFF) ? cpm_usr : 0;
             refresh_default_dir();
             return -2;
@@ -1130,17 +1152,20 @@ static int browser_handle_enter(void)
         rest = cpm_parse_prefix(s_in_buf, &drv, &usr);
 
         while (*rest == ' ') rest++;
-        if (rest > s_in_buf) {
-            if (drv != 0) s_browser_drive = (char)('A' + drv - 1);
-            if (usr != 0xFF) s_browser_user = usr;
+        if (rest > s_in_buf && drv != 0) {
+            s_bhe_tgt_d = (char)('A' + drv - 1);
+            if (!cpm_guard_drive()) {
+                return -1;
+            }
+            s_browser_drive = s_bhe_tgt_d;
+        } else {
+            s_bhe_tgt_d = s_browser_drive;
+            if (!cpm_guard_drive()) {
+                return -1;
+            }
         }
-
-        if (g_ramdrive_char != 0 &&
-            g_config.ramdrive_mode != RAMDRV_MODE_PROTECTED &&
-            s_browser_drive == g_ramdrive_char) {
-            modal_alert("RAM Drive Unavailable",
-                        "Drive is used for editor memory.", NULL);
-            return -1;
+        if (rest > s_in_buf && usr != 0xFF) {
+            s_browser_user = usr;
         }
 
         if (*rest == '\0') {
