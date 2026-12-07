@@ -7,8 +7,8 @@
 #include "cz80_obj.h"
 
 #ifdef __CPM__
-#define LD_MAX_CODE    8192
-#define LD_MAX_DATA    4096
+#define LD_MAX_CODE    14336
+#define LD_MAX_DATA    2560
 #define LD_MAX_GSYMS   256
 #define LD_MAX_MSYMS   384
 #define LD_MAX_RELS    768
@@ -316,7 +316,11 @@ static int archive_pass(const char *path, int *pulled_any)
                 }
                 czf_read(&f2, mhdr, CZ_AR_MEM_SZ);
                 if (read_obj_hdr(&f2, &oh)) {
-                    load_obj_stream(&f2, &oh);
+                    if (!load_obj_stream(&f2, &oh)) {
+                        czf_close(&f2, 0);
+                        czf_close(&f, 0);
+                        return 0;
+                    }
                     s_arch_pulled[i] = 1;
                     *pulled_any = 1;
                 }

@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (86 Bugs Resolved;
+- **Status**: Active / 2 Open (Bugs 2.1.97, 2.1.98 Open; 98 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.84 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -1770,6 +1770,278 @@ have been resolved and archived.
       `LD (TARGET_COL),HL`, and updated block-delete cursor updates in
       `src/core/block.asm` to 16-bit `HL`. Verified live on physical RC2014
       silicon via `tests/hil/test_hil_vuln_fixes_2_1_84_86.py` Step 3.
+
+  - [x] **Bug 2.1.85: `CP/NET-GIT` `--SUBDIR --CONVERT` Escapes Subdirectory
+    and Sweeps Unrelated Root Files [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 + `CP/NET-GIT` Host Service
+      (`tests/hil/cpnet_git.py`, `GIT.COM`).
+    - *Reference*: `tests/hil/cpnet_git.py` (`_convert_repo_to_cpm_branch`),
+      `tests/test_cpnet_git_subdir_convert.py`.
+    - *Symptom*: Cloning a subdirectory with `--CONVERT` (for example
+      `GIT CLONE -F URL.TXT CFLT --SUBDIR tools/secz80/libfloat --CONVERT`)
+      moved converted 8.3 files out of the target subdirectory to the
+      repository root and omitted `SUBDIR=` from `CONFIG.GIT`. Consequently,
+      unrelated root-level uppercase 8.3 files (`2.TXT`, `30.TXT`, `DEMO.MD`,
+      `LICENSE`) were swept into `FILES.GIT`, synced to CP/M Drive `J:`, and
+      erased upon `GIT UNSYNC`.
+    - *Root Cause*: `_convert_repo_to_cpm_branch()` invoked
+      `git mv -- <rel> <cpm_name>` without preserving the `<subdir>/` prefix
+      and wrote `CONFIG.GIT` without a `SUBDIR=<job.subdir>` entry.
+    - *Resolution*: Preserved `<prefix><cpm_name>` inside `job.subdir` during
+      `git mv` and CRLF conversion, and emitted `SUBDIR={job.subdir}` into
+      `CONFIG.GIT` when `job.subdir` is non-empty. Verified via
+      `tests/test_cpnet_git_subdir_convert.py` and live on physical RC2014
+      against Colossus (`GIT CLONE --SUBDIR --CONVERT` + `GIT UNSYNC`).
+
+  - [x] **Bug 2.1.86: `CP/NET-GIT` `GITMSG.TMP` Body Injection Conflicts with
+    Explicit `commit -m` / `tag -m` [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 + `CP/NET-GIT` Host Service
+      (`tests/hil/cpnet_git.py`, `GIT.PRL`).
+    - *Reference*: `tests/hil/cpnet_git.py` (`_handle_exec`),
+      `tests/test_cpnet_git_subdir_convert.py`.
+    - *Symptom*: When `GITMSG.TMP` existed on disk (for example after an
+      earlier `Ctrl+E` edit) and the user executed `commit -m "..."` or
+      `tag -a v1 -m "..."` in `GIT.PRL`, `git` failed with
+      `fatal: options '-F' and '-m' cannot be used together`.
+    - *Root Cause*: `_handle_exec()` checked only `"-F" not in argv` before
+      prepending `-F <msg_tmp_path>` when `cflags & 0x01` was set, ignoring
+      explicit `-m`, `--message`, or `--file` flags and empty comment-only
+      `GITMSG.TMP` bodies.
+    - *Resolution*: Guarded `-F` injection in `_handle_exec()` to skip when
+      `clean_body` is empty or when `-m`, `--message`, `-F`, or `--file` is
+      already present in `argv[1:]`. Verified via
+      `tests/test_cpnet_git_subdir_convert.py` and live on physical RC2014.
+
+  - [x] **Bug 2.1.87: `GIT.PRL` `clone` and `init` Clobber `ACTIVE_TAG`
+    Before RPC Completion [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 — `GIT.PRL` (`plugins/git.asm`).
+    - *Reference*: `plugins/git.asm` (`EXEC_BUILTIN_INIT`,
+      `EXEC_BUILTIN_CLONE`, `COMMIT_PENDING_TAG`).
+    - *Symptom*: Running a failing, invalid, or `ESC`-cancelled `clone` or
+      `init` command inside `GIT.PRL` left the status bar stuck on the
+      non-existent tag (`Repo:BADTAG`) and discarded the previously active
+      repository tag.
+    - *Root Cause*: Both `EXEC_BUILTIN_CLONE` and `EXEC_BUILTIN_INIT` parsed
+      the target tag directly into `ACTIVE_TAG` before sending the CP/NET RPC.
+    - *Resolution*: Added a 16-byte `PENDING_TAG` scratch buffer in
+      `plugins/git.asm`, parsed `init`/`clone` tags into `PENDING_TAG`, and
+      copied `PENDING_TAG` to `ACTIVE_TAG` via `COMMIT_PENDING_TAG` only
+      after RPC success. Rebuilt `GIT.PRL` (`+6,448 B` headroom) and verified
+      live on physical RC2014 hardware.
+
+  - [x] **Bug 2.1.88: `SEZCC1` Rejects Parenthesized Assignment Expressions
+    [FIXED]**:
+    - *Hardware / Platform*: CP/M-80 (`SEZCC1.COM`) & Linux host (`sezcc1`).
+    - *Reference*: `tools/secz80/src/cz80_expr.c` (`parse_unary`,
+      `parse_assign_tail`), `tests/test_secz80_regressions.py`.
+    - *Symptom*: Standard C89 parenthesized assignment idioms such as
+      `while ((c = getchar()) != -1)`, `0 && (s = 1)`,
+      `r = (s1 = 3, s2 = 4, s1 + s2)`, and `(a += 5) * 2` failed compilation
+      with `Error: syntax`.
+    - *Root Cause*: `parse_unary()` inside `(` ... `)` immediately emitted
+      `emit_load_lval(lv)` and called `parse_binary_tail(t)`, bypassing
+      assignment operators (`=`, `+=`, `-=`, etc.).
+    - *Resolution*: Extracted `parse_assign_tail(unsigned int lt, LVal *lv)`
+      from `parse_assign()` and invoked it inside `parse_unary()` for
+      parenthesized expressions. Verified via `tests/test_secz80_regressions.py`
+      and natively on physical RC2014 (`CFIX0.COM`, `CFIXES.COM`).
+
+  - [x] **Bug 2.1.89: `SEZCC1` Missing ANSI C89 Adjacent String Literal
+    Concatenation [FIXED]**:
+    - *Hardware / Platform*: CP/M-80 (`SEZCC1.COM`) & Linux host (`sezcc1`).
+    - *Reference*: `tools/secz80/src/cz80_emit.c` (`parse_string_lit`),
+      `tools/secz80/src/cz80_expr.c`, `tools/secz80/src/cz80_stmt.c`,
+      `examples/c/BASE64.C`, `examples/c/BFVM.C`.
+    - *Symptom*: Adjacent string literals (`"ABC" "DEF"`) failed with
+      `Error: syntax`, breaking shipped examples `examples/c/BASE64.C` and
+      `examples/c/BFVM.C` (`115`-byte concatenated string).
+    - *Root Cause*: `parse_primary()` and `parse_translation_unit()` consumed
+      only a single `TOK_STR` token via `add_string_lit()`.
+    - *Resolution*: Replaced `add_string_lit()` with `parse_string_lit()` in
+      `cz80_emit.c`, concatenating consecutive `TOK_STR` tokens directly into
+      `s_str_pool` with full deduplication and zero extra BSS (supporting
+      concatenated literals exceeding `MAX_STR_LIT`). Verified via
+      `tests/test_secz80_regressions.py` and natively on physical RC2014
+      (`BASE64.COM` -> `B64_OK`, `BFVM.COM` -> `HI_Z80! / BFVM_OK`).
+
+  - [x] **Bug 2.1.90: `SEZCC1` Nested `switch` Corrupts Outer `switch` Jump
+    Table [FIXED]**:
+    - *Hardware / Platform*: CP/M-80 (`SEZCC1.COM`) & Linux host (`sezcc1`).
+    - *Reference*: `tools/secz80/src/cz80_stmt.c` (`parse_switch_stmt`),
+      `tests/test_secz80_regressions.py`.
+    - *Symptom*: Silent miscompilation of nested `switch` statements: outer
+      `case` entries were overwritten by inner `case` values and labels,
+      causing outer dispatch to jump into the inner `switch` body.
+    - *Root Cause*: `parse_switch_stmt()` saved `saved_cnt = s_case_count`
+      but then reset `s_case_count = 0`, reusing `s_case_vals[0..]` and
+      `s_case_lbls[0..]` for the inner `switch`.
+    - *Resolution*: Retained the advancing `s_case_count` high-water mark,
+      emitted dispatch loops over `[saved_cnt .. s_case_count)`, and restored
+      `s_case_count = saved_cnt` on exit (0 extra BSS). Verified via
+      `tests/test_secz80_regressions.py` and natively on physical RC2014.
+
+  - [x] **Bug 2.1.91: `SEZCC1` Silently Allocates Function-Local `static`
+    Variables on the Stack [FIXED]**:
+    - *Hardware / Platform*: CP/M-80 (`SEZCC1.COM`) & Linux host (`sezcc1`).
+    - *Reference*: `tools/secz80/src/cz80_defs.h` (`SC_STATIC_LOC`),
+      `tools/secz80/src/cz80_stmt.c` (`parse_local_decl`),
+      `tools/secz80/src/cz80_expr.c` (`lval_from_local`).
+    - *Symptom*: Silent miscompilation: `static int n = 10;` inside a
+      function was allocated at `(IX-2)` and re-initialized on every call
+      instead of persisting in DATA/BSS across invocations.
+    - *Root Cause*: `parse_local_decl()` invoked `parse_base_type(0, 0)`,
+      discarding the `FN_STATIC` storage-class flag.
+    - *Resolution*: Captured `&sc, &fnf` in `parse_local_decl()`. When
+      `FN_STATIC` is set, allocated a uniquely named `SC_GLOBAL` (`FN_STATIC`)
+      symbol (`S<xx>_<name>`) via shared `parse_static_init()` and bound a
+      `LocalSym` with `SC_STATIC_LOC` so `parse_primary()` emits `LV_GLOBAL`
+      accesses. Verified via `tests/test_secz80_regressions.py` and natively
+      on physical RC2014 (`counter_a()` and `counter_b()` with identical local
+      names).
+
+  - [x] **Bug 2.1.92: `SEZCC1` Mixed `long`/`int` Ternary Missing Widening &
+    Flat Constant-Expression Precedence [FIXED]**:
+    - *Hardware / Platform*: CP/M-80 (`SEZCC1.COM`) & Linux host (`sezcc1`).
+    - *Reference*: `tools/secz80/src/cz80_expr.c` (`parse_cond_tail`,
+      `const_prec`), `tests/test_secz80_regressions.py`.
+    - *Symptom*: Two silent miscompilations: (a) mixed `long`/`int` ternary
+      expressions (`c ? 100000L : 5` and `c ? 5 : 100000L`) returned `TY_LONG`
+      without widening the 16-bit branch into `DEHL`, leaving `DE` as garbage;
+      (b) `const_add()` evaluated `+`, `-`, `<<`, `>>`, `&`, `^`, and `|` at
+      the same precedence level (`1 << 2 + 1` yielded `5` instead of `8`,
+      `1 | 2 & 0` yielded `0` instead of `1`).
+    - *Resolution*: Widened the narrower branch in `parse_cond_tail()` using
+      a zero-buffer `l_t1` thunk when `t2` is `long`, and replaced `const_mul`/
+      `const_add` with compact C89 precedence-climbing `const_prec()`. Verified
+      via `tests/test_secz80_regressions.py` and natively on physical RC2014.
+
+  - [x] **Bug 2.1.93: `SEZLD.COM` `LD_MAX_CODE = 8192` Overflows on `LIBFLOAT`
+    + `LIBC` Programs and `archive_pass()` Ignores Failure [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 — `SEZLD.COM`
+      (`tools/secz80/src/czld_main.c`).
+    - *Reference*: `tools/secz80/src/czld_main.c` (`LD_MAX_CODE`,
+      `archive_pass`), `tests/test_secz80_regressions.py`.
+    - *Symptom*: Linking real programs combining `LIBFLOAT.LIB` and `LIBC.LIB`
+      (`printf`, 32-bit `long`, IEEE-754 float32 — ~9.5 KB CODE) natively on
+      RC2014 failed with `SEZLD: image buffer overflow` despite `+6,754 B` of
+      unused CCP headroom, followed by cascading duplicate overflow and
+      misleading `undefined symbol` errors.
+    - *Root Cause*: `__CPM__` defined `LD_MAX_CODE 8192` / `LD_MAX_DATA 4096`,
+      and `archive_pass()` ignored the return value of `load_obj_stream()`.
+    - *Resolution*: Raised `LD_MAX_CODE` to `14336` (14 KB), tuned
+      `LD_MAX_DATA` to `2560` (preserving `+1,527 B` CCP headroom), and added
+      fail-fast return handling in `archive_pass()`. Verified via
+      `tests/test_secz80_regressions.py` (`8,248 B` CODE) and natively on
+      physical RC2014 (`CTORT2.COM`: `9,984 B` CODE, `PI=3.142`,
+      `CTORT2_ALL_PASS`).
+
+  - [x] **Bug 2.1.94: `Z80DBG.PRL` Pass-Count Breakpoint Omits Hex Address in
+    Status Bar [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 — `Z80DBG.PRL`
+      (`plugins/z80dbg.asm`).
+    - *Reference*: `plugins/z80dbg.asm` (`DBM_TOG_CHK`, `DBM_PDONE`,
+      `DBM_MSG`).
+    - *Symptom*: Setting a breakpoint with a ZSID pass count (for example
+      `[B] _BUMP,3`) displayed truncated `BP set at                   ` in the
+      status bar instead of `BP set at 0127H`.
+    - *Root Cause*: `DBM_PDONE` pointed `STAT_MSG_PTR` directly at the prefix
+      string `STR_ST_BPSET` (`"BP set at "`) without jumping to `DBM_MSG` to
+      format the 16-bit hex address.
+    - *Resolution*: Preserved the target address on the stack across `BP_FIND`/
+      `BP_TOGGLE` and routed `DBM_PDONE` through `POP HL / LD A,1 / JP DBM_MSG`
+      (`-3 B` net size, `+11,545 B` headroom). Verified via
+      `tests/test_z80dbg_native_verify.py` and live on physical RC2014
+      (`BP set at 0127H`).
+
+  - [x] **Bug 2.1.95: `SECZ80.COM` Leaks Temporary `.I`/`.S0`/`.ASM` Files on
+    `-T` RAM Drive Until Disk Full [FIXED]**:
+    - *Hardware / Platform*: RC2014 RomWBW CP/M 2.2 (`B:` 248 KB RAM Drive) —
+      `SECZ80.COM` (`tools/secz80/src/cz80_drv.c`).
+    - *Reference*: `tools/secz80/src/cz80_drv.c` (`push_era`, `main`).
+    - *Symptom*: Compiling 5+ C programs sequentially with `-T B:` filled the
+      248 KB RomWBW RAM disk with orphaned `.S0` and `.ASM` intermediates,
+      causing subsequent builds to fail with
+      `SEZCC1: write error (disk full?)`.
+    - *Root Cause*: Unlike the Linux host driver (`sezcc`), the `__CPM__`
+      driver never queued cleanup commands for temporary intermediates and
+      lacked a `-K` keep-temp option.
+    - *Resolution*: Added `-K` opt-out, raised `DRV_MAX_CMDS` from `32` to
+      `64`, and queued CP/M CCP built-in `ERA` passes for temporary `.I`,
+      `.S0`, and `.ASM` intermediates immediately after each consuming pass.
+      Rebuilt `SECZ80.COM` (`+37,598 B` CCP headroom) and verified live on
+      physical RC2014 (`DIR B:*.S0` and `DIR B:*.ASM` both `NO FILE` after 5
+      consecutive native builds).
+
+  - [x] **Bug 2.1.96: `SEZCC1.COM` Stack-Into-BSS Overwrite on Deeply Nested
+    Expressions & `switch` Blocks [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 — `SEZCC1.COM`
+      (`tools/secz80/src/{cz80_defs.h,cz80_emit.c,cz80_expr.c,cz80_stmt.c}`).
+    - *Reference*: `tools/secz80/src/cz80_stmt.c` (`parse_stmt`),
+      `tools/secz80/src/cz80_emit.c` (`emit_push_hl`, `emit_ld_hl_0`,
+      `emit_ld_hl_1`), `check_ccp.py SEZCC1.COM`.
+    - *Symptom*: Compiling deeply nested `switch` and parenthesized assignment
+      expressions (`CFIXES.C`) natively on CP/M with `< 500 B` of headroom
+      between `BSS_END` and `REGISTER_SP=0xD000` caused the Z80 stack to
+      overwrite the top of BSS (`s_cmd_buf`), corrupting the completion banner
+      (`SEZCC1: OK -> B:CFIXES.| f h`).
+    - *Root Cause*: Recursive `parse_stmt()` allocated `char lname[18]` on
+      every nesting level while duplicated `io_puts()` string literals and
+      oversized CP/M table caps left insufficient stack margin below `0xD000`.
+    - *Resolution*: Extracted shared zero-argument Z80 emit helpers
+      (`emit_push_hl`, `emit_push_dehl`, `emit_pop_de`, `emit_ex_de_hl`,
+      `emit_ld_hl_0`, `emit_ld_hl_1`, `emit_test_hl`), moved `lname` out of
+      recursive `parse_stmt()` stack frames to `static`, and tuned oversized
+      CP/M table caps (`MAX_FIELDS 32`, `MAX_ENUMS 20`, `MAX_TYPEDEFS 10`,
+      `MAX_GOTOS 8`), raising `SEZCC1.COM` CCP/stack headroom to `+971 B`
+      (`0xCC35 <= 0xD000`). Verified 100% byte-for-byte vs host (`Phase 1-4`)
+      and live on physical RC2014 (`SEZCC1: OK -> B:CFIXES.S0` clean).
+
+  - [ ] **Bug 2.1.97: `SEZCC1` Missing Global/Static Array Brace Initializers
+    & General `sizeof(expr)` Support [OPEN]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 & Host — `SEZCC1`
+      (`tools/secz80/src/cz80_stmt.c`, `tools/secz80/src/cz80_expr.c`).
+    - *Reference*: `tools/secz80/src/cz80_stmt.c` (`parse_static_init`,
+      lines 341-355), `tools/secz80/src/cz80_expr.c` (`parse_unary`,
+      `TOK_SIZEOF`, lines 597-618).
+    - *Symptom*: Two standard ANSI C89 constructs are rejected with syntax
+      errors or yield incorrect fallback sizes when compiling C code with
+      `SECZ80`:
+      1. Global or static array brace initializers such as
+         `int gtbl[3] = { 10, 20, 30 };` or `char lut[] = { 1, 2, 3 };`
+         fail to parse because `parse_static_init()` handles `TOK_LBRACK` and
+         `TOK_ASSIGN` as mutually exclusive branches and only parses scalar
+         or single string-literal initializers.
+      2. General `sizeof(expr)` forms such as `sizeof(arr[0])`, `sizeof(*p)`,
+         `sizeof(s.field)`, or `sizeof expr` (without parentheses) either
+         fail with syntax errors on trailing tokens inside `(...)` or fall
+         back to `sz = 2`, because `TOK_SIZEOF` only handles `sizeof(type)`
+         and bare `sizeof(ident)`.
+    - *Constraints / Notes*: Native `SEZCC1.COM` currently operates with
+      `+971 B` of CCP/stack headroom (`0xCC35 <= 0xD000`). Any implementation
+      must preserve safe stack headroom below `REGISTER_SP=0xD000` (e.g., by
+      streaming brace initializer `DB`/`DW`/`DD` elements directly into
+      `emit_data` without expanding BSS arrays, and evaluating `sizeof(expr)`
+      types without emitting dead code).
+
+  - [ ] **Bug 2.1.98: `SEZOPT.COM` Truncates Assembly Lines Exceeding 43
+    Characters Under `__CPM__` (`OPT_LINE_LEN = 44`) [OPEN]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 — `SEZOPT.COM`
+      (`tools/secz80/src/czopt_main.c`).
+    - *Reference*: `tools/secz80/src/czopt_main.c` (`OPT_LINE_LEN`, lines
+      22-30, and `opt_read_file` / `cz_strcpy` calls using `OPT_LINE_LEN`).
+    - *Symptom*: When optimizing `.S0` assembly on CP/M with `-O1` (the
+      default for `SECZ80.COM`), `SEZOPT.COM` compiles with
+      `OPT_LINE_LEN = 44` (vs `80` on host), truncating any assembly line
+      longer than 43 characters. While compiler-generated `SEZCC1` lines stay
+      within 43 characters (`MAX_IDENT = 18`), long hand-written `#asm`
+      blocks, long comments, or wide `DB` directives pass through `SEZOPT.COM`
+      truncated, risking silent corruption or assembler syntax errors on
+      CP/M that do not reproduce on host builds.
+    - *Constraints / Notes*: `SEZOPT.COM` currently has `+17,878 B` of free
+      CCP headroom (`check_ccp.py SEZOPT.COM`). Widening `OPT_LINE_LEN` under
+      `__CPM__` (e.g., to `72` or `80` with `OPT_MAX_LINES` adjusted as
+      needed to remain well within CCP headroom) or passing through overlong
+      lines unbuffered would eliminate CP/M-vs-host divergence.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.

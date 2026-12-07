@@ -1856,11 +1856,24 @@ class CpnetGitService:
                         ln for ln in text.splitlines()
                         if not ln.lstrip().startswith("#")
                     ]
-                    clean_body = "\n".join(kept).strip() + "\n"
-                    fd, msg_tmp_path = tempfile.mkstemp(prefix="cpnet_gitmsg_")
-                    with os.fdopen(fd, "w", encoding="utf-8") as fp:
-                        fp.write(clean_body)
-                    if argv[0] in ("commit", "tag") and "-F" not in argv:
+                    clean_body = "\n".join(kept).strip()
+                    has_msg_flag = any(
+                        a in ("-F", "-m", "--file", "--message")
+                        or a.startswith(
+                            ("-F", "-m", "--file=", "--message=")
+                        )
+                        for a in argv[1:]
+                    )
+                    if (
+                        clean_body
+                        and argv[0] in ("commit", "tag")
+                        and not has_msg_flag
+                    ):
+                        fd, msg_tmp_path = tempfile.mkstemp(
+                            prefix="cpnet_gitmsg_"
+                        )
+                        with os.fdopen(fd, "w", encoding="utf-8") as fp:
+                            fp.write(clean_body + "\n")
                         argv = [argv[0], "-F", msg_tmp_path] + argv[1:]
 
                 git_env = os.environ.copy()
@@ -2435,9 +2448,10 @@ class CpnetGitService:
 
             cpm_name = _alloc_cpm83(sub_rel, used, allow_tools=False)
             used.add(cpm_name)
-            if rel != cpm_name:
+            dst_rel = f"{prefix}{cpm_name}" if prefix else cpm_name
+            if rel != dst_rel:
                 r_mv = subprocess.run(
-                    ["git", "mv", "--", rel, cpm_name],
+                    ["git", "mv", "--", rel, dst_rel],
                     cwd=job.target_dir,
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
@@ -2449,21 +2463,22 @@ class CpnetGitService:
                 if r_mv.returncode != 0:
                     return False, f"git mv {rel} failed: {r_mv.stderr.strip()}"
                 moved += 1
-            kept_files.append(cpm_name)
+            kept_files.append(dst_rel)
 
         if job.flags & CLONE_CRLF_COMMIT:
-            for cpm_name in kept_files:
-                fpath = os.path.join(job.target_dir, cpm_name)
+            for dst_rel in kept_files:
+                fpath = os.path.join(job.target_dir, dst_rel)
                 try:
                     with open(fpath, "rb") as fp:
                         raw = fp.read()
-                    if not is_binary_file(raw, cpm_name):
-                        conv = host_to_cpm_bytes(raw, "CRLF", cpm_name)
+                    bn = os.path.basename(dst_rel)
+                    if not is_binary_file(raw, bn):
+                        conv = host_to_cpm_bytes(raw, "CRLF", bn)
                         if conv != raw:
                             with open(fpath, "wb") as fp:
                                 fp.write(conv)
                             subprocess.run(
-                                ["git", "add", "--", cpm_name],
+                                ["git", "add", "--", dst_rel],
                                 cwd=job.target_dir,
                                 stdin=subprocess.DEVNULL,
                                 capture_output=True,
@@ -2475,10 +2490,11 @@ class CpnetGitService:
                     pass
 
         cfg_path = os.path.join(job.target_dir, "CONFIG.GIT")
+        subdir_line = f"SUBDIR={job.subdir}\n" if job.subdir else ""
         with open(cfg_path, "w", encoding="ascii") as fp:
             fp.write(
                 f"[{job.tag}]\nEOL=CRLF\nAUTOSYNC=1\n"
-                f"MAP_NAMES=0\nCLONE_MODE=CONVERT\n"
+                f"{subdir_line}MAP_NAMES=0\nCLONE_MODE=CONVERT\n"
             )
         subprocess.run(
             ["git", "add", "CONFIG.GIT"],
