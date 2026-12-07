@@ -62,7 +62,7 @@ static void step_back_one_char(void)
         } else {
             g_cur_doc_row = g_doc_total_lines - 1;
         }
-        g_cur_col = 255;
+        g_cur_col = MAX_ACTIVE_PAYLOAD;
     }
 }
 
@@ -83,6 +83,7 @@ static int apply_search_match(uint16_t row, uint16_t col)
         row >= g_top_doc_row + (uint16_t)(g_active_rows - 1)) {
         g_top_doc_row = (row > 5) ? (row - 5) : 0;
     }
+    update_horizontal_pan();
     restore_editor_screen();
     return 0;
 }
@@ -92,6 +93,7 @@ static int handle_search_not_found(void)
     g_cur_doc_row = s_search_start_row;
     g_cur_col = s_search_start_col;
     g_target_col = g_cur_col;
+    update_horizontal_pan();
     if (!s_replace_active) {
         if (!s_search_ever_found) {
             cancel_block();
