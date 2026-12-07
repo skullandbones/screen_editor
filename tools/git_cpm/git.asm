@@ -79,6 +79,9 @@ MAX_PASS_LEN	EQU	24
 MAX_FILES	EQU	128
 ALL_MAX_FILES	EQU	512
 MAX_UNSYNC_TAGS	EQU	32
+EDIT_MAX_LEN	EQU	220
+HIST_MAX	EQU	16
+HIST_STRIDE	EQU	224
 
 UF_ALL		EQU	01H
 UF_DRY		EQU	02H
@@ -217,6 +220,10 @@ DC_EMPTY:
 ENTER_INTERACTIVE:
 	LD	A,1
 	LD	(INTERACTIVE_MODE),A
+	XOR	A
+	LD	(HIST_COUNT),A
+	LD	(HIST_POS),A
+	LD	(HIST_DRAFT_SAVED),A
 	LD	A,(ALLOW_TOOLS)
 	LD	(BASE_TOOLS),A
 	; Seed BASE_TAG from CLI @TAG or local CONFIG.GIT ACTIVE=
@@ -248,11 +255,8 @@ IL_NO_TAG:
 	LD	DE,MSG_INTER_P2
 	CALL	PRINT_Z
 
-	; Read case-sensitive command line via BDOS 6 (ESC / Ctrl+C quits)
-	LD	HL,CMD_BUF
-	LD	B,220
-	LD	C,0			; Plain echo (preserves exact case)
-	CALL	READ_LINE_CON
+	; Read case-sensitive line with editing & session history
+	CALL	READ_LINE_EDIT
 	JP	C,EXIT_CLEAN
 	LD	(CMD_LEN),A
 	LD	HL,CMD_BUF
@@ -261,6 +265,7 @@ IL_NO_TAG:
 	LD	A,(HL)
 	OR	A
 	JP	Z,EXIT_CLEAN
+	CALL	HIST_PUSH
 
 	; Strip optional leading "git" prefix if user typed "git <cmd>"
 	LD	DE,KW_GIT
@@ -4074,6 +4079,544 @@ RLC_DONE:
 	RET
 
 ;==============================================================================
+; Interactive Line Editor & Session Command History (GIT -I)
+; Supports Left/Right/Home/End/Del/BS, Ctrl+A/E/B/F/D/P/N, Up/Down history
+; (16 slots), and disambiguates standalone ESC from ANSI CSI/SS3 sequences.
+; Output: CMD_BUF NUL-terminated, A = EDIT_LEN, CY=1 on standalone ESC / ^C.
+;==============================================================================
+READ_LINE_EDIT:
+	XOR	A
+	LD	(EDIT_LEN),A
+	LD	(EDIT_CUR),A
+	LD	(CMD_BUF),A
+	LD	(HIST_DRAFT_SAVED),A
+	LD	(HIST_DRAFT),A
+	LD	A,(HIST_COUNT)
+	LD	(HIST_POS),A
+
+RLE_LP:
+	LD	E,0FFH
+	LD	C,6			; BDOS 6 Direct Console I/O
+	CALL	BDOS
+	OR	A
+	JR	Z,RLE_LP
+	CP	1BH			; ESC or ANSI CSI/SS3 sequence
+	JP	Z,RLE_ESC
+	CP	03H			; Ctrl+C cancels
+	JP	Z,RLE_CANCEL
+	CP	0DH			; Enter finishes
+	JP	Z,RLE_ENTER
+	CP	08H			; Backspace
+	JP	Z,RLE_BS
+	CP	7FH			; DEL (terminal BS)
+	JP	Z,RLE_BS
+	CP	01H			; Ctrl+A -> Home
+	JP	Z,RLE_HOME
+	CP	05H			; Ctrl+E -> End
+	JP	Z,RLE_END
+	CP	02H			; Ctrl+B -> Left
+	JP	Z,RLE_LEFT
+	CP	06H			; Ctrl+F -> Right
+	JP	Z,RLE_RIGHT
+	CP	04H			; Ctrl+D -> Forward Delete
+	JP	Z,RLE_DEL
+	CP	10H			; Ctrl+P -> History Up
+	JP	Z,RLE_UP
+	CP	0EH			; Ctrl+N -> History Down
+	JP	Z,RLE_DOWN
+	CP	20H
+	JR	C,RLE_LP
+	CP	7FH
+	JR	NC,RLE_LP
+
+	; Insert printable char A at CMD_BUF[EDIT_CUR]
+	LD	E,A
+	LD	A,(EDIT_LEN)
+	CP	EDIT_MAX_LEN
+	JR	NC,RLE_LP
+	LD	B,A			; B = EDIT_LEN
+	LD	A,(EDIT_CUR)
+	LD	C,A			; C = EDIT_CUR
+	LD	A,B
+	SUB	C			; A = tail = EDIT_LEN - EDIT_CUR
+	JR	NZ,RLE_INS_MID
+	; Fast append at end of line
+	LD	L,B
+	LD	H,0
+	LD	BC,CMD_BUF
+	ADD	HL,BC
+	LD	(HL),E
+	INC	HL
+	LD	(HL),0
+	LD	HL,EDIT_LEN
+	INC	(HL)
+	LD	HL,EDIT_CUR
+	INC	(HL)
+	LD	A,E
+	CALL	CON_PUTC
+	JR	RLE_LP
+
+RLE_INS_MID:
+	; Shift tail+1 bytes (CMD_BUF[EDIT_CUR..EDIT_LEN]) right by 1
+	PUSH	AF			; save tail count
+	PUSH	DE			; save char in E
+	LD	C,A
+	INC	C			; BC = tail + 1 (<= 221)
+	LD	B,0
+	LD	A,(EDIT_LEN)
+	LD	L,A
+	LD	H,0
+	LD	DE,CMD_BUF
+	ADD	HL,DE			; HL = &CMD_BUF[EDIT_LEN]
+	LD	D,H
+	LD	E,L
+	INC	DE			; DE = &CMD_BUF[EDIT_LEN + 1]
+	LDDR
+	POP	DE
+	LD	A,(EDIT_CUR)
+	LD	L,A
+	LD	H,0
+	LD	BC,CMD_BUF
+	ADD	HL,BC
+	LD	(HL),E			; insert new char
+	LD	A,(EDIT_LEN)
+	INC	A
+	LD	(EDIT_LEN),A
+	LD	A,(EDIT_CUR)
+	INC	A
+	LD	(EDIT_CUR),A
+	; Redraw tail+1 chars from inserted position, then move back tail
+	POP	AF			; A = tail
+	PUSH	AF
+	INC	A
+	LD	B,A
+	CALL	EDIT_PRINT_N
+	POP	AF
+	LD	B,A
+	CALL	EDIT_BS_N
+	JP	RLE_LP
+
+RLE_BS:
+	LD	A,(EDIT_CUR)
+	OR	A
+	JP	Z,RLE_LP
+	DEC	A
+	LD	(EDIT_CUR),A
+	LD	A,08H
+	CALL	CON_PUTC
+	; Fall through to forward delete at decremented EDIT_CUR
+RLE_DEL:
+	LD	A,(EDIT_LEN)
+	LD	B,A
+	LD	A,(EDIT_CUR)
+	CP	B
+	JP	NC,RLE_LP
+	LD	C,A			; C = EDIT_CUR
+	LD	A,B
+	SUB	C
+	DEC	A			; A = tail = EDIT_LEN - EDIT_CUR - 1
+	PUSH	AF			; save tail
+	; Shift tail+1 bytes (CMD_BUF[EDIT_CUR+1..EDIT_LEN]) left by 1
+	LD	L,C
+	LD	H,0
+	LD	DE,CMD_BUF
+	ADD	HL,DE
+	EX	DE,HL			; DE = &CMD_BUF[EDIT_CUR]
+	LD	H,D
+	LD	L,E
+	INC	HL			; HL = &CMD_BUF[EDIT_CUR + 1]
+	LD	C,A
+	INC	C
+	LD	B,0
+	LDIR
+	LD	HL,EDIT_LEN
+	DEC	(HL)
+	; Redraw remaining tail, blank last cell, move cursor back tail+1
+	POP	AF			; A = tail
+	PUSH	AF
+	OR	A
+	JR	Z,RLE_DEL_SP
+	LD	B,A
+	LD	A,(EDIT_CUR)
+	LD	L,A
+	LD	H,0
+	LD	DE,CMD_BUF
+	ADD	HL,DE
+	CALL	EDIT_PRINT_N
+RLE_DEL_SP:
+	LD	A,' '
+	CALL	CON_PUTC
+	POP	AF
+	INC	A
+	LD	B,A
+	CALL	EDIT_BS_N
+	JP	RLE_LP
+
+RLE_LEFT:
+	LD	A,(EDIT_CUR)
+	OR	A
+	JP	Z,RLE_LP
+	DEC	A
+	LD	(EDIT_CUR),A
+	LD	A,08H
+	CALL	CON_PUTC
+	JP	RLE_LP
+
+RLE_RIGHT:
+	LD	A,(EDIT_LEN)
+	LD	B,A
+	LD	A,(EDIT_CUR)
+	CP	B
+	JP	NC,RLE_LP
+	LD	L,A
+	LD	H,0
+	LD	DE,CMD_BUF
+	ADD	HL,DE
+	LD	A,(HL)
+	CALL	CON_PUTC
+	LD	HL,EDIT_CUR
+	INC	(HL)
+	JP	RLE_LP
+
+RLE_HOME:
+	LD	A,(EDIT_CUR)
+	OR	A
+	JP	Z,RLE_LP
+	LD	B,A
+	CALL	EDIT_BS_N
+	XOR	A
+	LD	(EDIT_CUR),A
+	JP	RLE_LP
+
+RLE_END:
+	LD	A,(EDIT_CUR)
+	LD	C,A
+	LD	A,(EDIT_LEN)
+	SUB	C
+	JP	Z,RLE_LP
+	LD	B,A
+	LD	L,C
+	LD	H,0
+	LD	DE,CMD_BUF
+	ADD	HL,DE
+	CALL	EDIT_PRINT_N
+	LD	A,(EDIT_LEN)
+	LD	(EDIT_CUR),A
+	JP	RLE_LP
+
+RLE_UP:
+	LD	A,(HIST_POS)
+	OR	A
+	JP	Z,RLE_LP
+	LD	B,A
+	LD	A,(HIST_COUNT)
+	CP	B
+	JR	NZ,RLE_UP_GO
+	; Leaving live line -> snapshot current CMD_BUF into HIST_DRAFT
+	LD	HL,CMD_BUF
+	LD	DE,HIST_DRAFT
+	CALL	COPY_STR_Z
+	LD	A,1
+	LD	(HIST_DRAFT_SAVED),A
+RLE_UP_GO:
+	LD	A,(HIST_POS)
+	DEC	A
+	LD	(HIST_POS),A
+	CALL	GET_HIST_PTR
+	CALL	EDIT_REPLACE_LINE
+	JP	RLE_LP
+
+RLE_DOWN:
+	LD	A,(HIST_COUNT)
+	LD	B,A
+	LD	A,(HIST_POS)
+	CP	B
+	JP	NC,RLE_LP
+	INC	A
+	LD	(HIST_POS),A
+	CP	B
+	JR	NZ,RLE_DN_HIST
+	LD	HL,HIST_DRAFT
+	CALL	EDIT_REPLACE_LINE
+	JP	RLE_LP
+RLE_DN_HIST:
+	CALL	GET_HIST_PTR
+	CALL	EDIT_REPLACE_LINE
+	JP	RLE_LP
+
+RLE_ESC:
+	; Distinguish standalone ESC (timeout) vs ANSI CSI/SS3 sequences
+	CALL	POLL_CON_TMO
+	JP	C,RLE_CANCEL
+	CP	'['
+	JR	Z,RLE_CSI
+	CP	'O'
+	JR	Z,RLE_SS3
+	JP	RLE_LP
+
+RLE_SS3:
+	CALL	POLL_CON_TMO
+	JP	C,RLE_LP
+	JR	RLE_DISP_DIR
+
+RLE_CSI:
+	CALL	POLL_CON_TMO
+	JP	C,RLE_LP
+	CP	'0'
+	JR	C,RLE_DISP_DIR
+	CP	'9'+1
+	JR	NC,RLE_DISP_DIR
+	; Numeric CSI parameter (e.g. ESC[3~, ESC[1~, ESC[4~, ESC[1;5C)
+	LD	(EDIT_CSI_P1),A
+	LD	B,16			; bounded sequence consumer
+RLE_CSI_LP:
+	PUSH	BC
+	CALL	POLL_CON_TMO
+	POP	BC
+	JP	C,RLE_LP
+	CP	40H
+	JR	C,RLE_CSI_NX
+	CP	7FH
+	JR	C,RLE_CSI_FIN
+RLE_CSI_NX:
+	DJNZ	RLE_CSI_LP
+	JP	RLE_LP
+RLE_CSI_FIN:
+	CP	'~'
+	JR	NZ,RLE_DISP_DIR
+	LD	A,(EDIT_CSI_P1)
+	CP	'1'
+	JP	Z,RLE_HOME
+	CP	'7'
+	JP	Z,RLE_HOME
+	CP	'4'
+	JP	Z,RLE_END
+	CP	'8'
+	JP	Z,RLE_END
+	CP	'3'
+	JP	Z,RLE_DEL
+	JP	RLE_LP
+
+RLE_DISP_DIR:
+	CP	'A'
+	JP	Z,RLE_UP
+	CP	'B'
+	JP	Z,RLE_DOWN
+	CP	'C'
+	JP	Z,RLE_RIGHT
+	CP	'D'
+	JP	Z,RLE_LEFT
+	CP	'H'
+	JP	Z,RLE_HOME
+	CP	'F'
+	JP	Z,RLE_END
+	JP	RLE_LP
+
+RLE_CANCEL:
+	CALL	PRINT_CRLF
+	SCF
+	RET
+
+RLE_ENTER:
+	LD	A,(EDIT_LEN)
+	LD	L,A
+	LD	H,0
+	LD	DE,CMD_BUF
+	ADD	HL,DE
+	LD	(HL),0
+	CALL	PRINT_CRLF
+	LD	A,(EDIT_LEN)
+	OR	A
+	RET
+
+; EDIT_PRINT_N: Prints B bytes from HL (B >= 1)
+EDIT_PRINT_N:
+	LD	A,(HL)
+	CALL	CON_PUTC
+	INC	HL
+	DJNZ	EDIT_PRINT_N
+	RET
+
+; EDIT_BS_N: Moves cursor left B columns via 0x08 (B >= 1)
+EDIT_BS_N:
+	LD	A,08H
+	CALL	CON_PUTC
+	DJNZ	EDIT_BS_N
+	RET
+
+; EDIT_REPLACE_LINE: Replaces CMD_BUF & screen line with NUL-str at HL
+EDIT_REPLACE_LINE:
+	PUSH	HL
+	LD	A,(EDIT_CUR)
+	OR	A
+	JR	Z,ERL_AT0
+	LD	B,A
+	CALL	EDIT_BS_N
+ERL_AT0:
+	LD	A,(EDIT_LEN)
+	LD	(EDIT_OLD_LEN),A
+	POP	HL
+	LD	DE,CMD_BUF
+	LD	B,EDIT_MAX_LEN
+	LD	C,0
+ERL_CP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,ERL_CP_DN
+	LD	(DE),A
+	CALL	CON_PUTC
+	INC	HL
+	INC	DE
+	INC	C
+	DJNZ	ERL_CP
+ERL_CP_DN:
+	XOR	A
+	LD	(DE),A
+	LD	A,C
+	LD	(EDIT_LEN),A
+	LD	(EDIT_CUR),A
+	LD	A,(EDIT_OLD_LEN)
+	SUB	C
+	RET	Z
+	RET	C
+	PUSH	AF
+	LD	B,A
+	CALL	PRINT_SPACES_B
+	POP	AF
+	LD	B,A
+	JP	EDIT_BS_N
+
+; POLL_CON_TMO: Wait up to ~80ms (4 ticks at 50Hz) for next console byte
+; Output: CY=0 and A=byte if received, CY=1 on timeout
+POLL_CON_TMO:
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	B,BF_SYSGET
+	LD	C,SYSGET_TIMER
+	CALL	HBIOS_ENTRY
+	LD	A,L
+	LD	(TMO_START),A
+	LD	DE,6000
+PCT_LP:
+	PUSH	DE
+	LD	E,0FFH
+	LD	C,6
+	CALL	BDOS
+	POP	DE
+	OR	A
+	JR	NZ,PCT_GOT
+	LD	A,E
+	AND	3FH
+	JR	NZ,PCT_DEC
+	PUSH	DE
+	LD	B,BF_SYSGET
+	LD	C,SYSGET_TIMER
+	CALL	HBIOS_ENTRY
+	OR	A
+	JR	NZ,PCT_NT
+	LD	A,(TMO_START)
+	LD	B,A
+	LD	A,L
+	SUB	B
+	JR	Z,PCT_NT
+	CP	4
+	JR	NC,PCT_TPOP
+	POP	DE
+	LD	DE,0FFFFH
+	JR	PCT_DEC
+PCT_NT:
+	POP	DE
+PCT_DEC:
+	DEC	DE
+	LD	A,D
+	OR	E
+	JR	NZ,PCT_LP
+	JR	PCT_TMO
+PCT_TPOP:
+	POP	DE
+PCT_TMO:
+	POP	HL
+	POP	DE
+	POP	BC
+	SCF
+	RET
+PCT_GOT:
+	POP	HL
+	POP	DE
+	POP	BC
+	OR	A
+	RET
+
+; GET_HIST_PTR: A = slot index (0..15) -> HL = HIST_BUF + A*224
+GET_HIST_PTR:
+	LD	H,A
+	LD	L,0			; A * 256
+	LD	E,A
+	LD	D,0
+	EX	DE,HL
+	ADD	HL,HL			; *2
+	ADD	HL,HL			; *4
+	ADD	HL,HL			; *8
+	ADD	HL,HL			; *16
+	ADD	HL,HL			; *32
+	EX	DE,HL
+	OR	A
+	SBC	HL,DE			; A * 224
+	LD	DE,HIST_BUF
+	ADD	HL,DE
+	RET
+
+; HIST_PUSH: Appends trimmed command at (CMD_PTR) into session history
+HIST_PUSH:
+	LD	HL,(CMD_PTR)
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	; Skip duplicate if identical to most recent entry
+	LD	A,(HIST_COUNT)
+	OR	A
+	JR	Z,HP_STORE
+	DEC	A
+	CALL	GET_HIST_PTR		; HL = last slot
+	LD	DE,(CMD_PTR)
+	CALL	STR_CMP_Z
+	RET	Z
+HP_STORE:
+	LD	A,(HIST_COUNT)
+	CP	HIST_MAX
+	JR	C,HP_ROOM
+	; Shift slots 1..15 down to 0..14
+	LD	HL,HIST_BUF + HIST_STRIDE
+	LD	DE,HIST_BUF
+	LD	BC,(HIST_MAX - 1) * HIST_STRIDE
+	LDIR
+	LD	A,HIST_MAX - 1
+	JR	HP_COPY
+HP_ROOM:
+	PUSH	AF
+	INC	A
+	LD	(HIST_COUNT),A
+	POP	AF
+HP_COPY:
+	CALL	GET_HIST_PTR
+	EX	DE,HL			; DE = dst slot
+	LD	HL,(CMD_PTR)
+	LD	B,EDIT_MAX_LEN
+HP_CP_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,HP_CP_DN
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	HP_CP_LP
+HP_CP_DN:
+	XOR	A
+	LD	(DE),A
+	RET
+
+;==============================================================================
 ; Local CONFIG.GIT & FILES.GIT Parsing
 ;==============================================================================
 LOAD_CONFIG_TAG:
@@ -6357,7 +6900,7 @@ MSG_USAGE:	DB	"CP/NET-GIT v1.2 - Usage:",0DH,0AH
 		DB	"  GIT UNSYNC <TAG|--ALL> [opts]",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] SYNC | LOGOUT",0DH,0AH,0
 MSG_INTER_BAN:	DB	"CP/NET-GIT interactive (case-sensitive; "
-		DB	"blank Enter or ESC to quit)",0DH,0AH,0
+		DB	"arrows/edit; blank Enter/ESC quits)",0DH,0AH,0
 MSG_INTER_P1:	DB	"git",0
 MSG_INTER_P2:	DB	"> ",0
 MSG_INTER_HELP:	DB	"Enter Git commands (exact case preserved):",0DH,0AH
@@ -6571,6 +7114,13 @@ TAG_LIST_CNT:	DB	0
 TAG_IDX:	DB	0
 SAVED_TOOLS:	DB	0
 SAVED_ACT_TAG:	DS	16,0
+EDIT_LEN:	DB	0
+EDIT_CUR:	DB	0
+EDIT_OLD_LEN:	DB	0
+EDIT_CSI_P1:	DB	0
+HIST_COUNT:	DB	0
+HIST_POS:	DB	0
+HIST_DRAFT_SAVED: DB	0
 
 ; Uninitialized scratch BSS (not emitted to GIT.COM on disk)
 BSS_BASE:
@@ -6593,4 +7143,6 @@ TEXT_BUF	EQU	FILE_LIST + (MAX_FILES * 11)
 ALL_LIST	EQU	TEXT_BUF + 2052
 UNSYNC_LIST	EQU	ALL_LIST + (ALL_MAX_FILES * 11)
 TAG_LIST	EQU	UNSYNC_LIST + (ALL_MAX_FILES * 11)
-LOCAL_STACK	EQU	TAG_LIST + (MAX_UNSYNC_TAGS * 13) + 128
+HIST_DRAFT	EQU	TAG_LIST + (MAX_UNSYNC_TAGS * 13)
+HIST_BUF	EQU	HIST_DRAFT + HIST_STRIDE
+LOCAL_STACK	EQU	HIST_BUF + (HIST_MAX * HIST_STRIDE) + 128
