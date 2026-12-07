@@ -1877,10 +1877,16 @@ PN_0X_END:
 	RET
 
 PN_CHK_0B:
-	; Distinguish 0b1010 vs 0BH (suffix hex!)
+	; Distinguish 0b1010 vs 0BH/0BEEFH/0B8H (suffix hex!)
 	CP	'B'
 	JR	NZ,PN_SUFFIX
 	INC	HL
+	LD	A,(HL)
+	CP	'0'
+	JR	Z,PN_0B_GO
+	CP	'1'
+	JR	NZ,PN_SUFFIX		; Non-binary char -> suffix hex!
+PN_0B_GO:
 	PUSH	HL
 PN_0B_SK:
 	LD	A,(HL)
@@ -1892,10 +1898,9 @@ PN_0B_S1:
 	INC	HL
 	JR	PN_0B_SK
 PN_0B_S2:
-	CALL	TO_UPPER
-	CP	'H'
+	CALL	IS_IDENT_CHAR
 	POP	HL
-	JR	Z,PN_SUFFIX		; It is 0BH!
+	JR	NC,PN_SUFFIX		; Followed by H/hex digit -> suffix hex!
 	; Parse binary 0b...
 	LD	DE,0
 PN_0B_LP:

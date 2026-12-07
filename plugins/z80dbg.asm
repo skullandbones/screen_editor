@@ -8752,20 +8752,52 @@ DO_WP_MODAL:
 	RET	Z
 	CP	'-'
 	JR	Z,DWM_CLR
+	; Prefer exact symbol lookup before checking CLR/CLEAR keywords
+	CALL	SYM_FIND_NAME
+	JR	C,DWM_MODE
+	PUSH	HL
+	LD	A,(HL)
 	CALL	TO_UPPER
 	CP	'C'
-	JR	NZ,DWM_MODE
+	JR	NZ,DWM_NCL
 	INC	HL
 	LD	A,(HL)
 	CALL	TO_UPPER
 	CP	'L'
-	DEC	HL
-	JR	NZ,DWM_MODE
+	JR	NZ,DWM_NCL
+	INC	HL
+	LD	A,(HL)
+	CALL	TO_UPPER
+	CP	'R'
+	JR	Z,DWM_CEND
+	CP	'E'
+	JR	NZ,DWM_NCL
+	INC	HL
+	LD	A,(HL)
+	CALL	TO_UPPER
+	CP	'A'
+	JR	NZ,DWM_NCL
+	INC	HL
+	LD	A,(HL)
+	CALL	TO_UPPER
+	CP	'R'
+	JR	NZ,DWM_NCL
+DWM_CEND:
+	INC	HL
+	LD	A,(HL)
+	OR	A
+	JR	Z,DWM_CLOK
+	CP	' '
+	JR	NZ,DWM_NCL
+DWM_CLOK:
+	POP	HL
 DWM_CLR:
 	CALL	WP_CLEAR_ALL
 	LD	HL,STR_ST_WPCLR
 	LD	(STAT_MSG_PTR),HL
 	RET
+DWM_NCL:
+	POP	HL
 
 DWM_MODE:
 	; Check optional "R:" prefix for Read+Write mode (2), else Write (1)
@@ -8813,11 +8845,20 @@ DWM_HASR:
 	LD	(WP_END_PTR),HL
 	POP	HL			; HL -> start token
 	CALL	PARSE_ADDR_OR_SYM
-	JR	NC,DWM_BAD
+	JP	NC,DWM_BAD
 	LD	(WP_REQ_ST),DE
 	LD	HL,(WP_END_PTR)
 	CALL	PARSE_ADDR_OR_SYM
-	JR	NC,DWM_BAD
+	JP	NC,DWM_BAD
+	LD	(WP_REQ_END),DE
+	; Normalize reversed range (start > end) by swapping bounds
+	LD	HL,(WP_REQ_ST)
+	EX	DE,HL
+	OR	A
+	SBC	HL,DE			; HL = end - start
+	JR	NC,DWM_ADD
+	LD	HL,(WP_REQ_END)
+	LD	(WP_REQ_ST),HL
 	LD	(WP_REQ_END),DE
 	JR	DWM_ADD
 
