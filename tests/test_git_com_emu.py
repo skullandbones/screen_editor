@@ -920,14 +920,15 @@ def main() -> int:
                       f"Buffer: {repr(out_i3)}", flush=True)
                 return False
             time.sleep(0.05)
-            type_slow(master, b"exit\r")
+            type_slow(master, b"\r")
             out_i4 = read_until(master, b"C>", timeout=10.0)
             if b"C>" not in out_i4:
-                print(f"[-] Step 6: Interactive exit failed. "
+                print(f"[-] Step 6: Interactive blank-Enter exit failed. "
                       f"Buffer: {repr(out_i4)}", flush=True)
                 return False
             print("[+] Step 6: GIT -I interactive mode preserved exact "
-                  "mixed-case branch names and URLs cleanly.", flush=True)
+                  "mixed-case branch names and URLs and exited on blank "
+                  "Enter.", flush=True)
 
             # ---- Step 7: GIT COMMIT -F <FILE> + GIT LOGOUT ----
             print("[*] Step 7: Testing GIT COMMIT -F <FILE> and GIT LOGOUT...",
