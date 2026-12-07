@@ -588,16 +588,21 @@ J> GIT -I
 
 - **Source Location & Build**: `tools/git_cpm/git.asm`, assembled via
   `make git-com` (`z88dk-z80asm`) to produce `GIT.COM`.
-- **Target Size**: ~14 KB transient `.COM` (`ORG 0100H`, uninitialized
-  scratch BSS omitted from on-disk image; >22 KB TPA headroom).
+- **Target Size**: ~15 KB transient `.COM` (`ORG 0100H`, uninitialized
+  scratch BSS omitted from on-disk image; >18 KB TPA headroom).
 - **Interactive Case-Sensitive Mode (`GIT -I` / `GIT --INTERACTIVE`, v1.2)**:
   - Launches a case-sensitive REPL (`git [TAG]> `) using BDOS 6
-    (`READ_LINE_CON`, up to 220 chars per command), bypassing CP/M CCP
-    uppercasing so mixed-case branch names (`checkout -b MyFeature`,
-    `branch -m MAIN main`), URLs (`remote add origin https://...`,
-    `clone TAG https://...`), commit messages, and case-sensitive flags
-    (`-M`, `-D`, `-F`, `-f`) are transmitted verbatim (`FLAG_CCP_UPPER=0`,
-    `CLONE_URL_UPPER=0`).
+    (`READ_LINE_EDIT`, up to 220 chars per command) with full mid-line
+    editing (`Left`/`Right` arrows, `Home`/`End`, `Del`/`BS`, plus
+    `Ctrl+A`/`E`/`B`/`F`/`D`), a 16-entry per-session `Up`/`Down`
+    (`Ctrl+P`/`N`) command history with live draft preservation, and
+    ~80ms ANSI CSI/SS3 escape-sequence disambiguation so cursor keys are
+    never mistaken for standalone `ESC`.
+  - Bypasses CP/M CCP uppercasing so mixed-case branch names
+    (`checkout -b MyFeature`, `branch -m MAIN main`), URLs
+    (`remote add origin https://...`, `clone TAG https://...`), commit
+    messages, and case-sensitive flags (`-M`, `-D`, `-F`, `-f`) are
+    transmitted verbatim (`FLAG_CCP_UPPER=0`, `CLONE_URL_UPPER=0`).
   - Authenticates once per session, supports built-ins (`clone`, `init`,
     `repos`, `use`, `sync`, `logout`, `help`, `exit`/`quit`) plus optional
     `@TAG` / `--tools` prefixes, and exits cleanly on a blank `Enter` (as
