@@ -980,8 +980,10 @@ class CpnetGitService:
         if not tokens:
             return None
 
-        # Reject -C directory override before any case normalization
+        # Reject global -C directory override before the subcommand
         for tok in tokens:
+            if not tok.startswith("-"):
+                break
             if tok == "-C" or tok.startswith("-C"):
                 return None
 
@@ -1043,13 +1045,16 @@ class CpnetGitService:
             tokens = norm_toks
 
         i = 0
+        in_global = True
         while i < len(tokens):
             tok = tokens[i]
             low = tok.lower()
+            if in_global and not tok.startswith("-"):
+                in_global = False
             for bad in BLOCKED_GIT_FLAGS:
                 if low == bad or low.startswith(bad + "="):
                     return None
-            if tok == "-c":
+            if in_global and tok == "-c":
                 if i + 1 >= len(tokens):
                     return None
                 kv = tokens[i + 1].lower()
@@ -1058,12 +1063,12 @@ class CpnetGitService:
                         return None
                 i += 2
                 continue
-            if low.startswith("-c"):
+            if in_global and low.startswith("-c"):
                 kv = low[2:]
                 for pfx in BLOCKED_GIT_CONFIG_PREFIXES:
                     if kv.startswith(pfx):
                         return None
-            if tok == "-C":
+            if in_global and tok == "-C":
                 return None
             i += 1
         return tokens
@@ -1099,6 +1104,7 @@ class CpnetGitService:
 
         refs_exact: Set[str] = set()
         refs_map: Dict[str, str] = {}
+        remote_br_map: Dict[str, str] = {}
         remotes_exact: Set[str] = set()
         remotes_map: Dict[str, str] = {}
 
@@ -1106,7 +1112,7 @@ class CpnetGitService:
             r1 = subprocess.run(
                 [
                     "git", "for-each-ref",
-                    "--format=%(refname:short)",
+                    "--format=%(refname) %(refname:short)",
                     "refs/heads", "refs/tags", "refs/remotes",
                 ],
                 cwd=cfg.repo_dir,
@@ -1118,10 +1124,17 @@ class CpnetGitService:
             )
             if r1.returncode == 0:
                 for line in r1.stdout.splitlines():
-                    ref = line.strip()
+                    parts = line.strip().split(None, 1)
+                    if len(parts) != 2:
+                        continue
+                    full_ref, ref = parts[0], parts[1]
                     if ref:
                         refs_exact.add(ref)
                         refs_map.setdefault(ref.lower(), ref)
+                        if full_ref.startswith("refs/remotes/") and "/" in ref:
+                            rbr = ref.split("/", 1)[1]
+                            if rbr and rbr != "HEAD":
+                                remote_br_map.setdefault(rbr.lower(), rbr)
         except (OSError, subprocess.TimeoutExpired):
             pass
 
@@ -1174,6 +1187,10 @@ class CpnetGitService:
             if not m:
                 return tok
             base, sfx = m.group(1), m.group(2) or ""
+            if base.upper().startswith("REFS/HEADS/"):
+                bname = base[11:]
+                hit = refs_map.get(bname.lower())
+                return "refs/heads/" + (hit if hit else bname.lower()) + sfx
             if base in special or base in refs_exact:
                 return tok
             hit = refs_map.get(base.lower())
@@ -1195,6 +1212,15 @@ class CpnetGitService:
                 lhs_body = lhs[1:] if pfx else lhs
                 l_res = resolve_one(lhs_body) if lhs_body else ""
                 r_res = resolve_one(rhs) if rhs else ""
+                if (
+                    sub == "push"
+                    and rhs
+                    and r_res == rhs
+                    and rhs.isupper()
+                    and rhs not in special
+                    and rhs not in refs_exact
+                ):
+                    r_res = remote_br_map.get(rhs.lower(), rhs.lower())
                 return f"{pfx}{l_res}:{r_res}"
             return resolve_one(tok)
 
@@ -1202,16 +1228,45 @@ class CpnetGitService:
             "-m", "-n", "--message", "--file", "--max-count", "--author",
             "--grep", "--format", "--pretty", "--since", "--until",
         }
+        branch_ref_flags = {"-u", "--set-upstream-to"}
+        branch_query_flags = {
+            "-l", "--list", "--contains", "--no-contains", "--merged",
+            "--no-merged", "--points-at", "--unset-upstream",
+            "--edit-description",
+        }
         out = [sub]
         after_dd = False
         skip_next = False
         new_branch_next = False
+        branch_ref_next = False
+        stash_br_done = False
         branch_is_del = any(
             t in ("-d", "-D", "--delete") for t in argv[1:]
         )
         branch_is_move = any(
-            t in ("-m", "-M", "--move") for t in argv[1:]
+            t in ("-m", "-M", "--move", "-c", "-C", "--copy")
+            for t in argv[1:]
         )
+        branch_is_query = any(
+            t.lower() in branch_query_flags for t in argv[1:]
+        )
+        branch_pos_total = 0
+        if sub == "branch":
+            skip_cnt = False
+            for t in argv[1:]:
+                if t == "--":
+                    break
+                if skip_cnt:
+                    skip_cnt = False
+                    continue
+                if t.startswith("-"):
+                    tl = t.lower()
+                    if tl in branch_ref_flags or (
+                        tl in val_flags and tl != "-m"
+                    ):
+                        skip_cnt = True
+                    continue
+                branch_pos_total += 1
         branch_pos_seen = 0
 
         for tok in argv[1:]:
@@ -1227,28 +1282,56 @@ class CpnetGitService:
                 out.append(tok)
                 continue
             if tok.startswith("-"):
-                out.append(tok)
                 low = tok.lower()
-                if (sub == "checkout" and low in ("-b", "--orphan")) or (
-                    sub == "switch" and low in ("-c", "--orphan")
+                if sub == "init" and low.startswith("--initial-branch="):
+                    val = tok.split("=", 1)[1]
+                    out.append(
+                        "--initial-branch="
+                        + (val.lower() if val.isupper() else val)
+                    )
+                    continue
+                if sub == "branch" and low.startswith("--set-upstream-to="):
+                    val = tok.split("=", 1)[1]
+                    out.append("--set-upstream-to=" + resolve_expr(val))
+                    continue
+                out.append(tok)
+                if (
+                    (sub == "checkout" and low in ("-b", "--orphan"))
+                    or (sub == "switch" and low in ("-c", "--orphan"))
+                    or (sub == "init" and low in ("-b", "--initial-branch"))
+                    or (sub == "worktree" and low == "-b")
                 ):
                     new_branch_next = True
+                elif sub == "branch" and low in branch_ref_flags:
+                    branch_ref_next = True
                 elif low in val_flags and not (
                     sub == "branch" and low == "-m"
                 ):
                     skip_next = True
                 continue
+            if branch_ref_next:
+                branch_ref_next = False
+                out.append(resolve_expr(tok))
+                continue
             if new_branch_next:
                 new_branch_next = False
-                if tok.isupper() and tok not in refs_exact:
-                    out.append(tok.lower())
-                else:
-                    out.append(tok)
+                out.append(tok.lower() if tok.isupper() else tok)
+                continue
+            if (
+                sub == "stash"
+                and len(out) >= 2
+                and out[1] == "branch"
+                and not stash_br_done
+            ):
+                stash_br_done = True
+                out.append(tok.lower() if tok.isupper() else tok)
                 continue
             if sub == "branch":
                 branch_pos_seen += 1
                 if branch_is_move:
-                    if tok in refs_exact:
+                    if branch_pos_total == 1 or branch_pos_seen >= 2:
+                        out.append(tok.lower() if tok.isupper() else tok)
+                    elif tok in refs_exact:
                         out.append(tok)
                     elif tok.lower() in refs_map:
                         out.append(refs_map[tok.lower()])
@@ -1259,12 +1342,10 @@ class CpnetGitService:
                     continue
                 if (
                     not branch_is_del
+                    and not branch_is_query
                     and branch_pos_seen == 1
-                    and tok.isupper()
-                    and tok not in refs_exact
-                    and tok.lower() not in refs_map
                 ):
-                    out.append(tok.lower())
+                    out.append(tok.lower() if tok.isupper() else tok)
                     continue
             if sub == "stash" and tok.lower().startswith("stash@{"):
                 out.append("stash@" + tok[6:])
@@ -1293,7 +1374,19 @@ class CpnetGitService:
             ):
                 out.append(tok)
                 continue
-            out.append(resolve_expr(tok))
+            res = resolve_expr(tok)
+            if (
+                sub in ("checkout", "switch")
+                and res == tok
+                and tok.isupper()
+                and tok not in special
+                and tok not in refs_exact
+            ):
+                if tok.lower() in remote_br_map:
+                    res = remote_br_map[tok.lower()]
+                elif sub == "switch":
+                    res = tok.lower()
+            out.append(res)
         return out
 
     # -----------------------------------------------------------------
