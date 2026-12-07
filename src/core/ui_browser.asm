@@ -199,9 +199,35 @@ STR_POPUP_DRV_ERR_TITLE:
 	DB "|",08EH,"Drive Not Available",08FH,"|",0
 STR_POPUP_DRV_ERR_MSG1:
 	DB "|",086H,"Selected CP/M drive is not mounted.",087H,"|",0
+	ENDIF
+
 STR_POPUP_DRV_ERR_MSG2:
 	DB "|",086H,"Operation cancelled; document safe.",087H,"|",0
-	ENDIF
+
+SHOW_POPUP_SAVE_FAILURE:
+	LD A,(SAVE_WRITE_ERR)
+	CP 0FDH
+	JP Z,SHOW_POPUP_RAMDRV_UNAVAIL
+	CP 0FEH
+	JR Z,SPSF_RO
+	LD DE,STR_POPUP_SAVE_ERR_TITLE
+	LD HL,STR_POPUP_SAVE_ERR_MSG1
+	JR SPSF_SHOW
+SPSF_RO:
+	LD DE,STR_POPUP_SAVE_RO_TITLE
+	LD HL,STR_POPUP_SAVE_RO_MSG1
+SPSF_SHOW:
+	LD BC,STR_POPUP_DRV_ERR_MSG2
+	JP SHOW_STATUS_EVENT_POPUP_MODAL
+
+STR_POPUP_SAVE_ERR_TITLE:
+	DB "|",092H,"Save Failed",093H,"|",0
+STR_POPUP_SAVE_ERR_MSG1:
+	DB "|",08AH,"Disk full or directory full.",08AH,"|",0
+STR_POPUP_SAVE_RO_TITLE:
+	DB "|",08FH,"File Is Read-Only",090H,"|",0
+STR_POPUP_SAVE_RO_MSG1:
+	DB "|",086H,"Target file has CP/M R/O attribute.",087H,"|",0
 
 ;------------------------------------------------------------------------------
 ; CHECK_FCB_IS_HIBERNATED: Test if target file is a hibernated session file
@@ -911,6 +937,9 @@ DONE_STRIDE_FULL:
 	LD (LOAD_PROGRESS_LINES),HL
 
 LOAD_FINISH:
+	; Strip CP/M attribute high bits (R/O, SYS, F1'-F4') from WORK_FCB
+	CALL STRIP_WORK_FCB_ATTRS
+
 	; Final progress update to show exact total lines loaded
 	CALL UPDATE_LOAD_PROGRESS
 	XOR A
@@ -2915,6 +2944,13 @@ DO_OVERWRITE_CANCELLED:
 ; Preserves / Modifies:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
+DO_DIRECT_SAVE:
+	; Preserve WORK_FCB in DIR_TEMP_FCB before direct save
+	LD HL,WORK_FCB
+	LD DE,DIR_TEMP_FCB
+	LD BC,36
+	LDIR
+
 DO_ACTUAL_SAVE:
 	LD A,(IS_PLUGIN_SAVE_UI)
 	OR A
@@ -2926,8 +2962,14 @@ DO_ACTUAL_SAVE:
 
 	; Save the file from Far RAM to disk
 	CALL SAVE_FILE
-	RET C			; Save failed / target hibernated -> return
+	JR NC,DAS_SAVE_OK
+	CALL RESTORE_WORK_FCB_FROM_TEMP
+	CALL RESTORE_DOC_USER
+	CALL SHOW_POPUP_SAVE_FAILURE
+	SCF				; Carry = 1 (Save failed)
+	RET
 
+DAS_SAVE_OK:
 	; Mark filename as known and saved
 	LD A,1
 	LD (HAS_FILE_ARG),A
@@ -2957,7 +2999,14 @@ DO_ACTUAL_PLUGIN_SAVE:
 
 DO_ACTUAL_BLOCK_SAVE:
 	CALL SAVE_BLOCK_FILE
-	JP RESTORE_WORK_FCB_FROM_TEMP
+	PUSH AF
+	CALL RESTORE_WORK_FCB_FROM_TEMP
+	CALL RESTORE_DOC_USER
+	POP AF
+	RET NC
+	CALL SHOW_POPUP_SAVE_FAILURE
+	SCF
+	RET
 
 
 SAVE_RAMDRV_UNAVAILABLE:
@@ -8537,66 +8586,9 @@ STR_COPY_LOOP:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 SAVE_BLOCK_FILE:
-	; Guard: if target drive is hibernated RAM drive, reject save
-	CALL CHECK_FCB_IS_HIBERNATED
-	JR NC,SAVE_BLK_DRIVE_OK
-	SCF
-	RET
-
-SAVE_BLK_DRIVE_OK:
-	CALL SET_WORK_FCB_USER
-
-	; Flush local cache dirty lines first
-	CALL FLUSH_DIRTY_CACHE
-
-	LD A,(WORK_FCB+1)
-	CP ' '
-	JR NZ,DO_SAVE_BLK_EXISTING
-
-	; Zero entire WORK_FCB (36 bytes)
-	LD HL,WORK_FCB
-	LD (HL),0
-	LD DE,WORK_FCB+1
-	LD BC,35
-	LDIR
-
-	; Copy default filename (0, "OUTPUT  TXT")
-	LD HL,DEFAULT_FCB_NAME
-	LD DE,WORK_FCB
-	LD BC,12
-	LDIR
-
-DO_SAVE_BLK_EXISTING:
-	; Zero FCB extent and record bytes (bytes 12..35)
-	CALL ZERO_WORK_FCB_EXTENTS
-
-	; Delete old file
-	LD DE,WORK_FCB
-	LD C,19				; BDOS Delete File
-	CALL BDOS_ENTRY
-
-	; Create new file
-	LD DE,WORK_FCB
-	LD C,22				; BDOS Make File
-	CALL BDOS_ENTRY
-	CP 0FFH
-	JR NZ,MAKE_BLK_FILE_OK
-
-	; Restore BDOS user area to CURRENT_DIR_USER
-	CALL RESTORE_CURRENT_DIR_USER
-	SCF
-	RET
-
+	CALL BEGIN_SAVE_OUTPUT
+	RET C
 MAKE_BLK_FILE_OK:
-	CALL INIT_SAVE_PROGRESS
-
-	; Prepare DMA write pointer
-	LD DE,DEFAULT_DMA
-	LD (CUR_DMA_PTR),DE
-	LD A,128
-	LD (DMA_BYTES_LEFT),A
-	LD HL,0
-	LD (SAVE_RECORD_NUM),HL
 
 	; Check if block is empty:
 	; BLOCK_START_ROW == BLOCK_END_ROW and BLOCK_START_COL == BLOCK_END_COL
@@ -8952,69 +8944,15 @@ CSP_COMMON:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 SAVE_FILE:
-	; Guard: if target drive is hibernated RAM drive, reject save
-	CALL CHECK_FCB_IS_HIBERNATED
-	JR NC,SAVE_DRIVE_OK
-	SCF
-	RET
-
-SAVE_DRIVE_OK:
-	CALL SET_WORK_FCB_USER
-
-	; Flush local cache dirty lines first
-	CALL FLUSH_DIRTY_CACHE
-
-	LD A,(WORK_FCB+1)
-	CP ' '
-	JR NZ,DO_SAVE_EXISTING
-
-	; Zero entire WORK_FCB (36 bytes)
-	LD HL,WORK_FCB
-	LD (HL),0
-	LD DE,WORK_FCB+1
-	LD BC,35
-	LDIR
-
-	; Copy default filename (0, "OUTPUT  TXT")
-	LD HL,DEFAULT_FCB_NAME
-	LD DE,WORK_FCB
-	LD BC,12
-	LDIR
-
-DO_SAVE_EXISTING:
-	; Zero FCB extent and record bytes (bytes 12..35)
-	CALL ZERO_WORK_FCB_EXTENTS
-
-	; Delete old file
-	LD DE,WORK_FCB
-	LD C,19				; BDOS Delete File
-	CALL BDOS_ENTRY
-
-	; Create new file
-	LD DE,WORK_FCB
-	LD C,22				; BDOS Make File
-	CALL BDOS_ENTRY
-	CP 0FFH
-	JR NZ,MAKE_FILE_OK
-	; Restore BDOS user area to CURRENT_DIR_USER
-	CALL RESTORE_CURRENT_DIR_USER
-	SCF
-	RET
-
+	CALL BEGIN_SAVE_OUTPUT
+	RET C
 MAKE_FILE_OK:
-	CALL INIT_SAVE_PROGRESS
-
-	; Prepare DMA write pointer
-	LD DE,DEFAULT_DMA
-	LD (CUR_DMA_PTR),DE
-	LD A,128
-	LD (DMA_BYTES_LEFT),A
-	LD HL,0
-	LD (SAVE_RECORD_NUM),HL
-
 	; Stream lines from Far RAM banks to disk
 	LD BC,0				; BC = document line counter
 SAVE_LINE_LOOP:
+	LD A,(SAVE_WRITE_ERR)
+	OR A
+	JP NZ,CLOSE_OUTPUT_FILE
 	LD HL,(DOC_TOTAL_LINES)
 	LD A,H
 	CP B
@@ -9073,6 +9011,9 @@ SAVE_LINE_END:
 	JR SAVE_LINE_LOOP
 
 SAVE_FLUSH_REMAINDER:
+	LD A,(SAVE_WRITE_ERR)
+	OR A
+	JR NZ,CLOSE_OUTPUT_FILE
 	; Pad remaining bytes in sector with ^Z (0x1A)
 PAD_SECTOR_LOOP:
 	LD A,(DMA_BYTES_LEFT)
@@ -9086,8 +9027,22 @@ CLOSE_OUTPUT_FILE:
 	LD DE,WORK_FCB
 	LD C,16				; BDOS Close File
 	CALL BDOS_ENTRY
+	LD B,A				; Preserve BDOS Close result
+	LD A,(SAVE_WRITE_ERR)
+	OR A
+	JR NZ,COF_WRITE_FAILED
+	LD A,B
 	CP 0FFH
 	JR NZ,CLOSE_FILE_OK
+	LD (SAVE_WRITE_ERR),A		; Latch 0xFF close failure
+	JR COF_FAIL_CLEANUP
+COF_WRITE_FAILED:
+	; Delete partial/truncated file so no corrupt output remains
+	CALL ZERO_WORK_FCB_EXTENTS
+	LD DE,WORK_FCB
+	LD C,19				; BDOS Delete File
+	CALL BDOS_ENTRY
+COF_FAIL_CLEANUP:
 	CALL CLEANUP_SAVE_PROGRESS
 	; Restore BDOS user area to CURRENT_DIR_USER
 	CALL RESTORE_CURRENT_DIR_USER
@@ -9130,8 +9085,12 @@ CFO_IS_BLK:
 WRITE_BYTE_TO_DMA:
 	PUSH HL
 	PUSH BC
+	LD C,A
+	LD A,(SAVE_WRITE_ERR)
+	OR A
+	JR NZ,WRITE_BYTE_DONE
 	LD HL,(CUR_DMA_PTR)
-	LD (HL),A
+	LD (HL),C
 	INC HL
 	LD (CUR_DMA_PTR),HL
 
@@ -9154,6 +9113,10 @@ WRITE_BYTE_TO_DMA:
 	LD DE,WORK_FCB
 	LD C,34			; BDOS Write Random (prevents ghost extent)
 	CALL BDOS_ENTRY
+	OR A
+	JR Z,WBD_WRITE_OK
+	LD (SAVE_WRITE_ERR),A		; Latch disk/dir-full error
+WBD_WRITE_OK:
 	POP DE
 
 	; Reset DMA buffer pointer
@@ -9165,6 +9128,111 @@ WRITE_BYTE_TO_DMA:
 WRITE_BYTE_DONE:
 	POP BC
 	POP HL
+	RET
+
+;------------------------------------------------------------------------------
+; STRIP_WORK_FCB_ATTRS: Clear CP/M bit-7 attribute flags in WORK_FCB+1..11
+;------------------------------------------------------------------------------
+STRIP_WORK_FCB_ATTRS:
+	LD HL,WORK_FCB+1
+	LD B,11
+SWFA_LOOP:
+	LD A,(HL)
+	AND 7FH
+	LD (HL),A
+	INC HL
+	DJNZ SWFA_LOOP
+	RET
+
+;------------------------------------------------------------------------------
+; CHECK_WORK_FCB_RO: Test if WORK_FCB matches a CP/M Read-Only (T1' bit 7) file
+; Returns: Carry = 1 if R/O, Carry = 0 if writable or not found.
+;------------------------------------------------------------------------------
+CHECK_WORK_FCB_RO:
+	CALL SET_DEFAULT_DMA
+	LD DE,WORK_FCB
+	LD C,17				; BDOS Search First
+	CALL BDOS_ENTRY
+	CP 4
+	JR NC,CWFR_NOT_RO		; 0xFF (not found) or invalid -> OK
+	RRCA
+	RRCA
+	RRCA				; A = A * 32 (A in 0..3)
+	ADD A,9				; Offset to T1' (R/O bit 7)
+	LD L,A
+	LD H,0
+	LD DE,DEFAULT_DMA
+	ADD HL,DE
+	BIT 7,(HL)
+	JR Z,CWFR_NOT_RO
+	SCF
+	RET
+CWFR_NOT_RO:
+	OR A
+	RET
+
+;------------------------------------------------------------------------------
+; BEGIN_SAVE_OUTPUT: Shared preamble for SAVE_FILE and SAVE_BLOCK_FILE
+; Returns: Carry = 0 on success; Carry = 1 on hibernated/R/O/dir-full error.
+;------------------------------------------------------------------------------
+BEGIN_SAVE_OUTPUT:
+	XOR A
+	LD (SAVE_WRITE_ERR),A
+	CALL CHECK_FCB_IS_HIBERNATED
+	JR NC,BSO_DRIVE_OK
+	LD A,0FDH
+	LD (SAVE_WRITE_ERR),A
+	SCF
+	RET
+BSO_DRIVE_OK:
+	CALL SET_WORK_FCB_USER
+	CALL FLUSH_DIRTY_CACHE
+	LD A,(WORK_FCB+1)
+	CP ' '
+	JR NZ,BSO_EXISTING
+	LD HL,WORK_FCB
+	LD (HL),0
+	LD DE,WORK_FCB+1
+	LD BC,35
+	LDIR
+	LD HL,DEFAULT_FCB_NAME
+	LD DE,WORK_FCB
+	LD BC,12
+	LDIR
+BSO_EXISTING:
+	CALL STRIP_WORK_FCB_ATTRS
+	CALL ZERO_WORK_FCB_EXTENTS
+	CALL CHECK_WORK_FCB_RO
+	JR NC,PSOF_NOT_RO
+	LD A,0FEH			; Read-Only error code
+	LD (SAVE_WRITE_ERR),A
+	CALL RESTORE_CURRENT_DIR_USER
+	SCF
+	RET
+PSOF_NOT_RO:
+	LD DE,WORK_FCB
+	LD C,19				; BDOS Delete File
+	CALL BDOS_ENTRY
+	LD DE,WORK_FCB
+	LD C,22				; BDOS Make File
+	CALL BDOS_ENTRY
+	CP 0FFH
+	JR NZ,PSOF_OK
+	LD (SAVE_WRITE_ERR),A		; 0xFF = directory full
+	CALL RESTORE_CURRENT_DIR_USER
+	SCF
+	RET
+PSOF_OK:
+	XOR A
+	LD (SAVE_WRITE_ERR),A
+	CALL INIT_SAVE_PROGRESS
+	LD DE,DEFAULT_DMA
+	LD (CUR_DMA_PTR),DE
+	LD A,128
+	LD (DMA_BYTES_LEFT),A
+	LD HL,0
+	LD (SAVE_RECORD_NUM),HL
+	OR A
 	RET
 
 ;------------------------------------------------------------------------------

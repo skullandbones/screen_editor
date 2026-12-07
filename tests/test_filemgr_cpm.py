@@ -285,7 +285,7 @@ def run_test():
                 return False
             drain_pty(master, idle_s=0.2, max_s=0.6)
             os.write(master, b"\r")
-            out_w = read_until(master, b"120x40", timeout=20.0)
+            out_w = read_until(master, b"TAGGED:", timeout=20.0)
             out_w += drain_pty(master, idle_s=0.35, max_s=1.2)
             if (b"120x40" not in out_w or b"DRIVE :" not in out_w
                     or b"TAGGED:" not in out_w):

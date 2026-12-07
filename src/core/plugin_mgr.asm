@@ -4730,21 +4730,21 @@ STR_POPUP_BLANK_ROW:
 
 ; Find Modal Pop-up Strings (50 cols x 7 rows)
 STR_FIND_POPUP_TITLE:
-	DB "|                   Find Text                    |", 0
+	DB "|",093H,"Find Text",094H,"|", 0
 STR_FIND_POPUP_MODE_EXACT:
-	DB "|       Search Pattern: [Case Sensitive  ]       |", 0
+	DB "|",087H,"Search Pattern: [Case Sensitive  ]",087H,"|", 0
 STR_FIND_POPUP_MODE_INSENS:
-	DB "|       Search Pattern: [Case Insensitive]       |", 0
+	DB "|",087H,"Search Pattern: [Case Insensitive]",087H,"|", 0
 STR_FIND_POPUP_PROMPT:
-	DB "|      Find: [", 0
+	DB "|",086H,"Find: [", 0
 STR_FIND_POPUP_BOX_CLOSE:
-	DB "]      |", 0
+	DB "]",086H,"|", 0
 STR_FIND_POPUP_KEYS:
 	DB "| [Enter]=Find  [Tab]=Toggle Case   [ESC]=Cancel |", 0
 
 ; Replace Modal Pop-up Strings (50 cols x 7 rows)
 STR_REPLACE_POPUP_TITLE:
-	DB "|                  Replace Text                  |", 0
+	DB "|",092H,"Replace Text",092H,"|", 0
 STR_REPLACE_POPUP_PROMPT:
 	DB "|  Replace with: [", 0
 STR_REPLACE_POPUP_BOX_CLOSE:
@@ -4752,15 +4752,15 @@ STR_REPLACE_POPUP_BOX_CLOSE:
 STR_REPLACE_POPUP_MSG:
 	DB "| Enter replacement text to substitute for match |", 0
 STR_REPLACE_POPUP_KEYS:
-	DB "|        [Enter]=Replace     [ESC]=Cancel        |", 0
+	DB "|",088H,"[Enter]=Replace",085H,"[ESC]=Cancel",088H,"|", 0
 
 ; Replace Confirmation Modal Pop-up Strings (50 cols x 7 rows)
 STR_REP_CONFIRM_TITLE:
-	DB "|              Replace Confirmation              |", 0
+	DB "|",08EH,"Replace Confirmation",08EH,"|", 0
 STR_REP_CONFIRM_MSG1:
-	DB "|     Match found for search pattern in text     |", 0
+	DB "|",085H,"Match found for search pattern in text",085H,"|", 0
 STR_REP_CONFIRM_MSG2:
-	DB "|            Replace this occurrence?            |", 0
+	DB "|",08CH,"Replace this occurrence?",08CH,"|", 0
 STR_REP_CONFIRM_KEYS:
 	DB "|  [Y]es  [N]o  [A]ll  [R]everse   [ESC]=Cancel  |", 0
 
@@ -4800,15 +4800,15 @@ STR_REP_DONE_TXT_SFX:
 
 ; Goto Line Modal Pop-up Strings (50 cols x 7 rows)
 STR_GOTO_POPUP_TITLE:
-	DB "|                   Goto Line                    |", 0
+	DB "|",093H,"Goto Line",094H,"|", 0
 STR_GOTO_POPUP_PROMPT:
-	DB "|               Goto line: [", 0
+	DB "|",08FH,"Goto line: [", 0
 STR_GOTO_POPUP_BOX_CLOSE:
-	DB "]               |", 0
+	DB "]",08FH,"|", 0
 STR_GOTO_POPUP_MSG:
-	DB "|          Enter line number to jump to          |", 0
+	DB "|",08AH,"Enter line number to jump to",08AH,"|", 0
 STR_GOTO_POPUP_KEYS:
-	DB "|       [Enter]=Goto Line     [ESC]=Cancel       |", 0
+	DB "|",087H,"[Enter]=Goto Line",085H,"[ESC]=Cancel",087H,"|", 0
 
 STR_DEF_PLUGIN_MGR:	DB	"PLUGIN.PRL", 0
 STR_NAME_BEAUTIFY:	DB	"BEAUTIFY", 0

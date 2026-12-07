@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 103 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 108 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.102 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.107 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -2123,6 +2123,113 @@ have been resolved and archived.
       and hit `WP 0314:00->42 @02D3`; `[W] CLR` -> `All watchpoints cleared`;
       `[W] 0200..0180` -> `WP set at 0180H`) plus
       `tests/test_z80dbg_native_verify.py`.
+
+  - [x] **Bug 2.1.103: `HIBERN.OVL` Stale CP/M BDOS Allocation Vector (`ALV`)
+    After Power-Cycle Restore Silently Overwrites Restored RAM-Drive Files
+    [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 (RomWBW RAM drive `B:` + APC
+      AP7920 PDU) — `HIBERN.OVL` (`plugins/hibern.asm`).
+    - *Reference*: `plugins/hibern.asm` (`HIB_DO_RESTORE_BODY`).
+    - *Symptom*: Reproduced live on physical RC2014 hardware: creating
+      `B:PRECIOUS.TXT` (32 sectors, hash `E0B0`), hibernating to
+      `J:RAMDRV.IMG`, cutting and restoring power via APC AP7920 PDU, running
+      `DIR B:` (caching an empty `ALV` in BDOS), restoring via `SE.COM`, and
+      creating `B:CLOBBER.TXT` (`H=A630`) caused CP/M to allocate the same
+      data blocks and silently overwrite `B:PRECIOUS.TXT` (`H=E0B0` ->
+      `H=A630`).
+    - *Resolution*: Added **BDOS Call 37 (Reset Drive)** for drive bit
+      `1 << RAMDRIVE_DRIVE_NUM` at the end of `HIB_DO_RESTORE_BODY` after
+      writing banks `0x81..0x88` and deleting `RAMDRV.IMG`, forcing CP/M BDOS
+      to re-login `B:` and rebuild `ALV` from the restored directory. Retested
+      live across a physical APC AP7920 PDU hard power cycle: `B:PRECIOUS.TXT`
+      remained 100% intact (`SEC=32 H=0DB4`) after writing `B:CLOBBER.TXT`
+      (`H=4D38`).
+
+  - [x] **Bug 2.1.104: `HIBERN.OVL` Truncated `RAMDRV.IMG` Corrupts Healthy
+    RAM Drive `B:` & Deletes `RAMDRV.IMG` on Orphan Restore Failure [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 — `HIBERN.OVL`
+      (`plugins/hibern.asm`).
+    - *Reference*: `plugins/hibern.asm` (`HIB_DO_RESTORE_BODY`,
+      `HIB_ACTION_HIBERNATE`).
+    - *Symptom*: Reproduced live on physical RC2014: with `B:HEALTHY.TXT`
+      (32 sectors) on `B:` and a truncated 512-byte (4-sector) `J:RAMDRV.IMG`,
+      launching `SE.COM` overwrote bank `0x81:0000..` (destroying `B:`'s
+      directory so `B:HEALTHY.TXT` became `OPEN_FAIL`), then routed the
+      failure into `HAH_WRITE_ERR`, which deleted `J:RAMDRV.IMG`.
+    - *Resolution*: Pre-validated `RAMDRV.IMG` exact size via **BDOS Call 35
+      (Compute File Size)** (`r0=0x00, r1=0x08, r2=0x00` = `2,048` records /
+      256 KB) before writing any RAM bank, and routed orphan restore failure
+      to `HAH_ORPHAN_ERR` so `RAMDRV.IMG` is preserved. Retested live on
+      physical RC2014: `B:HEALTHY.TXT` (`SEC=32 H=08E2`) and truncated
+      `J:RAMDRV.IMG` (`SEC=4`) remained intact.
+
+  - [x] **Bug 2.1.105: `SE.COM` Silent Disk-Full Truncation, Missing Save
+    Error Modal, & Dirty-State Loss on Disk-Full / Directory-Full Save
+    [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 — `SE.COM`
+      (`src/core/ui_browser.asm`, `src/se.asm`, `src/se_next.asm`,
+      `src/se_next_cpm.asm`).
+    - *Reference*: `src/core/ui_browser.asm` (`WRITE_BYTE_TO_DMA`,
+      `SAVE_FILE`, `SAVE_BLOCK_FILE`, `CLOSE_OUTPUT_FILE`, `DO_ACTUAL_SAVE`).
+    - *Symptom*: Reproduced live on physical RC2014: saving 6 KB `J:BIG6K.TXT`
+      to `B:` with `4 KB` free displayed no error modal, switched the status
+      bar to `B:BIG6K.TXT`, cleared `DOC_MODIFIED`, and left a silently
+      truncated 4 KB file on `B:`. On directory-full `B:` (256 entries),
+      `BDOS 22 == 0xFF` displayed no error modal and overwrote the status bar
+      filename to `B:DIRFULL.TXT`. Additionally, Save-on-Exit (`Ctrl+Q` ->
+      `[Y]`) ignored save failure and exited, discarding unsaved edits.
+    - *Resolution*: Added `SAVE_WRITE_ERR` latching on `BDOS 22`/`34`/`16`
+      errors, early loop abort on write error, automatic deletion of partial
+      output files on failure, `WORK_FCB` + user-area restoration, canonical
+      Tier 2 `"Save Failed"` modal (`SHOW_POPUP_SAVE_FAILURE`), and
+      `DO_DIRECT_SAVE` failure recovery on `Ctrl+Q` -> `[Y]` across `SE.COM`,
+      `SE_NEXT.COM`, and `se-next-native`. Factored `BEGIN_SAVE_OUTPUT` and
+      RLE-compressed popup strings to keep `SE.COM` at `47,360 B` (`76 B`
+      alignment margin, `+2,048 B` RomWBW TPA headroom). Retested live on
+      physical RC2014 (disk-full + 256-entry dir-full) and
+      `tests/test_large_file_sizes.py` (16 KB–32 KB 100% byte fidelity).
+
+  - [x] **Bug 2.1.106: `SE.COM` `R/O` File Bit-7 Status Bar Leak (`0xD4`) &
+    Fatal CP/M BDOS `File R/O` Crash on Save [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 — `SE.COM`
+      (`src/core/ui_browser.asm`, `src/core/ui_render.asm`).
+    - *Reference*: `src/core/ui_browser.asm` (`LOAD_FILE`,
+      `BEGIN_SAVE_OUTPUT`, `CHECK_WORK_FCB_RO`), `src/core/ui_render.asm`
+      (`PSF_NAME_LOOP`, `PSF_CHECK_EXT`, `PSF_EXT_LOOP`).
+    - *Symptom*: Reproduced live on physical RC2014: opening `B:ROFILE.TXT`
+      marked `$R/O` rendered `| B:ROFILE.\xD4XT |` in the status bar (`T1'`
+      bit 7 leaked into `'T'`), and confirming save (`Ctrl+S` -> `<Enter>` ->
+      `[Y]`) crashed out of `SE.COM` with `Bdos Err On B: File R/O`, losing
+      unsaved edits.
+    - *Resolution*: Added `STRIP_WORK_FCB_ATTRS` on load and save plus
+      `AND 7FH` masking in `ui_render.asm`, and added `CHECK_WORK_FCB_RO`
+      (`BDOS 17` directory entry `+9` bit 7 check) before `BDOS 19` in
+      `BEGIN_SAVE_OUTPUT` (covering both `SAVE_FILE` and `SAVE_BLOCK_FILE`),
+      showing canonical Tier 2 `"File Is Read-Only"` modal and preserving the
+      session. Retested live on physical RC2014 (`Ctrl+S`, `Ctrl+Q` -> `[Y]`,
+      and `Ctrl+B` Block Save).
+
+  - [x] **Bug 2.1.107: `FILEMGR.PRL` Disk-Full Move Data Loss, Explicit
+    Self-Copy Wipeout, & Missing CP/M `R/O` Guards [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 — `FILEMGR.PRL`
+      (`plugins/filemgr.asm`).
+    - *Reference*: `plugins/filemgr.asm` (`ACT_COPY_FILES`, `ACT_MOVE_FILES`,
+      `ACT_RENAME_FILE`, `ACT_DELETE_FILES`, `CHECK_LOCAL_FCB_RO`).
+    - *Symptom*: Reproduced live on physical RC2014: moving 6 KB
+      `J:MOVSRC.TXT` to `B:` (`4 KB` free) via `[M]` ignored `BDOS 21 != 0`,
+      silently left a truncated 4 KB file on `B:`, and **permanently deleted
+      `J:MOVSRC.TXT`**. Code audit also revealed explicit self-copy/self-move
+      deleted the source before reading, `Delete`/`Rename`/`Copy`/`Move` had
+      no `R/O` guards (triggering fatal CP/M `Bdos Err: File R/O`), and
+      `INPUT_BUF` (`DS 16`) was smaller than `PROMPT_LINE_MODAL`'s `B=18` cap.
+    - *Resolution*: Added `COPY_WRITE_ERR` latching on `BDOS 21`/`22`/`16`
+      with incomplete destination cleanup, strict preservation of source on
+      Move failure, explicit `(drive, user, 8.3)` self-copy/self-move guard,
+      `R/O` guards across Rename, single/batch Delete, Move source, and Copy
+      destination (`CHECK_LOCAL_FCB_RO`), error modals via `SHOW_MSG_MODAL`,
+      and expanded `INPUT_BUF` to 24 bytes. Retested live on physical RC2014
+      (disk-full Move, explicit self-copy, `R/O` Rename/Delete/Move/Copy-dest,
+      batch `R/W`+`R/O` Delete, `B0:` -> `B2:` cross-user copy, empty `B7:`).
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
