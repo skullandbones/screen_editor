@@ -767,9 +767,10 @@ def main() -> int:
             ("W2.C", b"int w2(void){return 2;}\r\n"),
             ("SE.COM", b"\xC9"),
             ("DIFF.PRL", b"\x00PRL"),
+            ("BADMAN.DAT", b"[UNCLOSED\r\n\x00\xffGARBAGE\r\n"),
         ]
         for old in (
-            "CONFIG.GIT", "FILES.GIT", "MAIN.ASM", "MSG.TXT",
+            "CONFIG.GIT", "FILES.GIT", "MAIN.ASM", "MSG.TXT", "BADMAN.DAT",
             "ALPHA.C", "BASE64.C", "W1.C", "W2.C", "SE.COM", "DIFF.PRL",
         ):
             subprocess.run(
@@ -816,6 +817,37 @@ def main() -> int:
                 return False
             print("[+] Step 2: GITSIM virtual Unit 1 responder active.",
                   flush=True)
+
+            # ---- Step 2b: Missing & Corrupted FILES.GIT hardening ----
+            print("[*] Step 2: Testing missing and corrupted FILES.GIT "
+                  "detection in GIT TRACKED and GIT UNTRACKED...", flush=True)
+            type_slow(master, b"GIT TRACKED\r")
+            out_m1 = read_until(master, b"C>", timeout=12.0)
+            if b"FILES.GIT missing" not in out_m1:
+                print(f"[-] Step 2: Missing FILES.GIT TRACKED failed. "
+                      f"Buffer: {repr(out_m1)}", flush=True)
+                return False
+            type_slow(master, b"GIT UNTRACKED\r")
+            out_m2 = read_until(master, b"C>", timeout=12.0)
+            if (b"FILES.GIT missing" not in out_m2
+                    or b"W1.C" not in out_m2):
+                print(f"[-] Step 2: Missing FILES.GIT UNTRACKED failed. "
+                      f"Buffer: {repr(out_m2)}", flush=True)
+                return False
+            type_slow(master, b"REN FILES.GIT=BADMAN.DAT\r")
+            read_until(master, b"C>", timeout=10.0)
+            for cmd in (b"GIT TRACKED\r", b"GIT UNTRACKED\r"):
+                type_slow(master, cmd)
+                out_bad = read_until(master, b"C>", timeout=12.0)
+                if (b"Error: FILES.GIT is corrupted" not in out_bad
+                        or b"Run GIT SYNC" not in out_bad):
+                    print(f"[-] Step 2: {cmd!r} did not reject corrupt "
+                          f"FILES.GIT. Buffer: {repr(out_bad)}", flush=True)
+                    return False
+            type_slow(master, b"ERA FILES.GIT\r")
+            read_until(master, b"C>", timeout=10.0)
+            print("[+] Step 2: Missing and corrupted FILES.GIT rejected "
+                  "cleanly by GIT TRACKED and GIT UNTRACKED.", flush=True)
 
             # ---- Step 3: GIT INIT with wrong-pass reject & masked echo ----
             print("[*] Step 3: Running GIT INIT MYPROJ (auth + meta sync)...",
