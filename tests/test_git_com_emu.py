@@ -767,9 +767,10 @@ def main() -> int:
             ("W2.C", b"int w2(void){return 2;}\r\n"),
             ("SE.COM", b"\xC9"),
             ("DIFF.PRL", b"\x00PRL"),
+            ("BADMAN.DAT", b"[UNCLOSED\r\n\x00\xffGARBAGE\r\n"),
         ]
         for old in (
-            "CONFIG.GIT", "FILES.GIT", "MAIN.ASM", "MSG.TXT",
+            "CONFIG.GIT", "FILES.GIT", "MAIN.ASM", "MSG.TXT", "BADMAN.DAT",
             "ALPHA.C", "BASE64.C", "W1.C", "W2.C", "SE.COM", "DIFF.PRL",
         ):
             subprocess.run(
@@ -817,6 +818,37 @@ def main() -> int:
             print("[+] Step 2: GITSIM virtual Unit 1 responder active.",
                   flush=True)
 
+            # ---- Step 2b: Missing & Corrupted FILES.GIT hardening ----
+            print("[*] Step 2: Testing missing and corrupted FILES.GIT "
+                  "detection in GIT TRACKED and GIT UNTRACKED...", flush=True)
+            type_slow(master, b"GIT TRACKED\r")
+            out_m1 = read_until(master, b"C>", timeout=12.0)
+            if b"FILES.GIT missing" not in out_m1:
+                print(f"[-] Step 2: Missing FILES.GIT TRACKED failed. "
+                      f"Buffer: {repr(out_m1)}", flush=True)
+                return False
+            type_slow(master, b"GIT UNTRACKED\r")
+            out_m2 = read_until(master, b"C>", timeout=12.0)
+            if (b"FILES.GIT missing" not in out_m2
+                    or b"W1.C" not in out_m2):
+                print(f"[-] Step 2: Missing FILES.GIT UNTRACKED failed. "
+                      f"Buffer: {repr(out_m2)}", flush=True)
+                return False
+            type_slow(master, b"REN FILES.GIT=BADMAN.DAT\r")
+            read_until(master, b"C>", timeout=10.0)
+            for cmd in (b"GIT TRACKED\r", b"GIT UNTRACKED\r"):
+                type_slow(master, cmd)
+                out_bad = read_until(master, b"C>", timeout=12.0)
+                if (b"Error: FILES.GIT is corrupted" not in out_bad
+                        or b"Run GIT SYNC" not in out_bad):
+                    print(f"[-] Step 2: {cmd!r} did not reject corrupt "
+                          f"FILES.GIT. Buffer: {repr(out_bad)}", flush=True)
+                    return False
+            type_slow(master, b"ERA FILES.GIT\r")
+            read_until(master, b"C>", timeout=10.0)
+            print("[+] Step 2: Missing and corrupted FILES.GIT rejected "
+                  "cleanly by GIT TRACKED and GIT UNTRACKED.", flush=True)
+
             # ---- Step 3: GIT INIT with wrong-pass reject & masked echo ----
             print("[*] Step 3: Running GIT INIT MYPROJ (auth + meta sync)...",
                   flush=True)
@@ -851,8 +883,26 @@ def main() -> int:
             print("[+] Step 3: Mandatory auth (masked '*') & GIT INIT passed.",
                   flush=True)
 
-            # ---- Step 4: GIT CHECKOUT V1 (auto-resumed, no re-login!) ----
-            print("[*] Step 4: Running GIT CHECKOUT V1 (cached session + "
+            # ---- Step 4: Offline GIT TRACKED before checkout (MISSING) ----
+            print("[*] Step 4: Testing GIT TRACKED before checkout "
+                  "(MAIN.ASM MISSING on drive)...", flush=True)
+            time.sleep(0.1)
+            type_slow(master, b"GIT TRACKED\r")
+            out_tm = read_until(master, b"C>", timeout=15.0)
+            out_tm += drain(master, 0.2, 0.4)
+            if (b"MAIN.ASM" not in out_tm
+                    or b"[MYPROJ]" not in out_tm
+                    or b"MISSING" not in out_tm
+                    or b"Total: 1 tracked (0 on drive, 1 missing)" not in out_tm
+                    or b"Git user:" in out_tm):
+                print(f"[-] Step 4: Pre-checkout GIT TRACKED mismatch. "
+                      f"Buffer: {repr(out_tm)}", flush=True)
+                return False
+            print("[+] Step 4: Offline GIT TRACKED detected MISSING "
+                  "MAIN.ASM cleanly.", flush=True)
+
+            # ---- Step 5: GIT CHECKOUT V1 (auto-resumed, no re-login!) ----
+            print("[*] Step 5: Running GIT CHECKOUT V1 (cached session + "
                   "CRC32 download)...", flush=True)
             time.sleep(0.1)
             type_slow(master, b"GIT CHECKOUT V1\r")
@@ -862,14 +912,50 @@ def main() -> int:
                     or b"[SYNC] Updated MAIN.ASM" not in out_co
                     or b"C>" not in out_co
                     or b"Git user:" in out_co):
-                print(f"[-] Step 4: Cached session checkout failed. "
+                print(f"[-] Step 5: Cached session checkout failed. "
                       f"Buffer: {repr(out_co)}", flush=True)
                 return False
-            print(f"[+] Step 4: GIT CHECKOUT resumed without login; "
+            print(f"[+] Step 5: GIT CHECKOUT resumed without login; "
                   f"output={repr(out_co)}", flush=True)
 
-            # ---- Step 5: Wildcard GIT ADD W*.C & protected wildcard skip ----
-            print("[*] Step 5: Running GIT ADD W*.C and "
+            # ---- Step 6: Offline GIT TRACKED (OK) & GIT UNTRACKED ----
+            print("[*] Step 6: Testing GIT TRACKED (OK) and GIT UNTRACKED "
+                  "(drive scan vs FILES.GIT)...", flush=True)
+            time.sleep(0.1)
+            type_slow(master, b"GIT TRACKED\r")
+            out_to = read_until(master, b"C>", timeout=15.0)
+            out_to += drain(master, 0.2, 0.4)
+            if (b"MAIN.ASM" not in out_to
+                    or b"[MYPROJ]" not in out_to
+                    or b"OK" not in out_to
+                    or b"MISSING" in out_to
+                    or b"Total: 1 tracked (1 on drive, 0 missing)" not in out_to
+                    or b"Git user:" in out_to):
+                print(f"[-] Step 6: Post-checkout GIT TRACKED mismatch. "
+                      f"Buffer: {repr(out_to)}", flush=True)
+                return False
+            time.sleep(0.1)
+            type_slow(master, b"GIT UNTRACKED\r")
+            out_ut = read_until(master, b"C>", timeout=15.0)
+            out_ut += drain(master, 0.2, 0.4)
+            if (b"W1.C" not in out_ut
+                    or b"W2.C" not in out_ut
+                    or b"MSG.TXT" not in out_ut
+                    or b"SE.COM" not in out_ut
+                    or b"[tool]" not in out_ut
+                    or b"MAIN.ASM" in out_ut
+                    or b"CONFIG.GIT" in out_ut
+                    or b"FILES.GIT" in out_ut.split(b"\r\n", 2)[-1]
+                    or b"Total:" not in out_ut
+                    or b"Git user:" in out_ut):
+                print(f"[-] Step 6: GIT UNTRACKED mismatch. "
+                      f"Buffer: {repr(out_ut)}", flush=True)
+                return False
+            print("[+] Step 6: GIT TRACKED (OK) and GIT UNTRACKED (normal, "
+                  "[tool], tracked/control excluded) verified.", flush=True)
+
+            # ---- Step 7: Wildcard GIT ADD W*.C & protected wildcard skip ----
+            print("[*] Step 7: Running GIT ADD W*.C and "
                   "GIT ADD *.PRL *.GIT SE.C* (BDOS 17/18 + prot filter)...",
                   flush=True)
             for cmd, expect in [
@@ -881,29 +967,36 @@ def main() -> int:
                 out_w = read_until(master, b"C>", timeout=40.0)
                 out_w += drain(master, 0.2, 0.4)
                 if expect not in out_w or b"C>" not in out_w:
-                    print(f"[-] Step 5: {cmd!r} failed (want {expect!r}). "
+                    print(f"[-] Step 7: {cmd!r} failed (want {expect!r}). "
                           f"Buffer: {repr(out_w)}", flush=True)
                     return False
-            print("[+] Step 5: BDOS 17/18 wildcard expansion (W*.C -> C=2) "
+            print("[+] Step 7: BDOS 17/18 wildcard expansion (W*.C -> C=2) "
                   "and protected filtering (*.PRL *.GIT SE.C* -> P=0) "
                   "verified.", flush=True)
 
-            # ---- Step 6: Interactive Mode (GIT -I) Mixed-Case REPL ----
-            print("[*] Step 6: Testing GIT -I interactive mixed-case "
-                  "branches and URLs...", flush=True)
+            # ---- Step 8: Interactive Mode (GIT -I) Mixed-Case REPL ----
+            print("[*] Step 8: Testing GIT -I interactive mixed-case "
+                  "branches, URLs, and tracked/untracked...", flush=True)
             time.sleep(0.1)
             type_slow(master, b"GIT -I\r")
             out_i1 = read_until(master, b"git [MYPROJ]> ", timeout=15.0)
             if (b"CP/NET-GIT interactive" not in out_i1
                     or b"git [MYPROJ]> " not in out_i1):
-                print(f"[-] Step 6: GIT -I prompt failed. "
+                print(f"[-] Step 8: GIT -I prompt failed. "
                       f"Buffer: {repr(out_i1)}", flush=True)
+                return False
+            time.sleep(0.05)
+            type_slow(master, b"tracked\r")
+            out_it = read_until(master, b"git [MYPROJ]> ", timeout=15.0)
+            if b"MAIN.ASM" not in out_it or b"OK" not in out_it:
+                print(f"[-] Step 8: Interactive tracked failed. "
+                      f"Buffer: {repr(out_it)}", flush=True)
                 return False
             time.sleep(0.05)
             type_slow(master, b"checkout -b MyFeature\r")
             out_i2 = read_until(master, b"git [MYPROJ]> ", timeout=25.0)
             if b"EX:checkout -b MyFeature" not in out_i2:
-                print(f"[-] Step 6: Interactive mixed-case branch failed. "
+                print(f"[-] Step 8: Interactive mixed-case branch failed. "
                       f"Buffer: {repr(out_i2)}", flush=True)
                 return False
             time.sleep(0.05)
@@ -916,29 +1009,29 @@ def main() -> int:
                 b"EX:remote add origin https://github.com/User/CaseRepo.git"
             )
             if exp_url not in out_i3 or b"Git user:" in out_i3:
-                print(f"[-] Step 6: Interactive mixed-case URL failed. "
+                print(f"[-] Step 8: Interactive mixed-case URL failed. "
                       f"Buffer: {repr(out_i3)}", flush=True)
                 return False
             time.sleep(0.05)
             type_slow(master, b"\r")
             out_i4 = read_until(master, b"C>", timeout=10.0)
             if b"C>" not in out_i4:
-                print(f"[-] Step 6: Interactive blank-Enter exit failed. "
+                print(f"[-] Step 8: Interactive blank-Enter exit failed. "
                       f"Buffer: {repr(out_i4)}", flush=True)
                 return False
-            print("[+] Step 6: GIT -I interactive mode preserved exact "
+            print("[+] Step 8: GIT -I interactive mode preserved exact "
                   "mixed-case branch names and URLs and exited on blank "
                   "Enter.", flush=True)
 
-            # ---- Step 7: GIT COMMIT -F <FILE> + GIT LOGOUT ----
-            print("[*] Step 7: Testing GIT COMMIT -F <FILE> and GIT LOGOUT...",
+            # ---- Step 9: GIT COMMIT -F <FILE> + GIT LOGOUT ----
+            print("[*] Step 9: Testing GIT COMMIT -F <FILE> and GIT LOGOUT...",
                   flush=True)
             time.sleep(0.1)
             type_slow(master, b"GIT COMMIT -F NOFILE.TXT\r")
             out_nf = read_until(master, b"C>", timeout=10.0)
             if (b"Message file not found" not in out_nf
                     or b"Git user:" in out_nf):
-                print(f"[-] Step 7: Missing -F file check failed. "
+                print(f"[-] Step 9: Missing -F file check failed. "
                       f"Buffer: {repr(out_nf)}", flush=True)
                 return False
             time.sleep(0.1)
@@ -947,7 +1040,7 @@ def main() -> int:
             out_cm += drain(master, 0.2, 0.5)
             if (b"Commit -F body OK!" not in out_cm
                     or b"Git user:" in out_cm):
-                print(f"[-] Step 7: GIT COMMIT -F body upload failed. "
+                print(f"[-] Step 9: GIT COMMIT -F body upload failed. "
                       f"Buffer: {repr(out_cm)}", flush=True)
                 return False
             # Explicit GIT LOGOUT wipes cached token; next cmd must re-prompt
@@ -955,19 +1048,19 @@ def main() -> int:
             type_slow(master, b"GIT LOGOUT\r")
             out_lo = read_until(master, b"C>", timeout=10.0)
             if b"logged out" not in out_lo:
-                print(f"[-] Step 7: GIT LOGOUT failed. "
+                print(f"[-] Step 9: GIT LOGOUT failed. "
                       f"Buffer: {repr(out_lo)}", flush=True)
                 return False
             time.sleep(0.1)
             type_slow(master, b"GIT STATUS\r")
             out_re = read_until(master, b"Git user:", timeout=12.0)
             if b"Git user:" not in out_re:
-                print(f"[-] Step 7: Expected login prompt after LOGOUT. "
+                print(f"[-] Step 9: Expected login prompt after LOGOUT. "
                       f"Buffer: {repr(out_re)}", flush=True)
                 return False
             os.write(master, b"\x1b")
             read_until(master, b"C>", timeout=8.0)
-            print("[+] Step 7: GIT COMMIT -F MSG.TXT, cached reuse, and "
+            print("[+] Step 9: GIT COMMIT -F MSG.TXT, cached reuse, and "
                   "GIT LOGOUT verified.", flush=True)
         finally:
             try:
@@ -977,8 +1070,8 @@ def main() -> int:
                 proc.kill()
             os.close(master)
 
-        # ---- Step 8: Extract CONFIG.GIT, FILES.GIT, MAIN.ASM & MSG.TXT ----
-        print("[*] Step 8: Verifying extracted CONFIG.GIT, FILES.GIT, "
+        # ---- Step 10: Extract CONFIG.GIT, FILES.GIT, MAIN.ASM & MSG.TXT ----
+        print("[*] Step 10: Verifying extracted CONFIG.GIT, FILES.GIT, "
               "MAIN.ASM, and preserved MSG.TXT...", flush=True)
         for name, expected in [
             ("CONFIG.GIT", CFG_GIT_BLOB),
@@ -996,10 +1089,10 @@ def main() -> int:
                 got = (raw.rstrip(b"\x1a\x00") if name == "MSG.TXT"
                        else raw.rstrip(b"\x1a"))
             if got != expected:
-                print(f"[-] Step 8: {name} mismatch! exp={repr(expected)} "
+                print(f"[-] Step 10: {name} mismatch! exp={repr(expected)} "
                       f"got={repr(got)}", flush=True)
                 return False
-        print("[+] Step 8: All 4 CP/M files verified 100% byte-exact.",
+        print("[+] Step 10: All 4 CP/M files verified 100% byte-exact.",
               flush=True)
 
     elapsed = time.monotonic() - t0
