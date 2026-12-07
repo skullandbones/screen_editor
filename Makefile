@@ -247,7 +247,8 @@ CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 	sec-cpm se-py test-py test-linux se-rust test-rust test-pascal \
 	test-ada test-a68 test-go test-lisp test-perl test-pl test-for \
 	test-fortran test-cpp test-se-cpp test-java se-next-cpm \
-	se-next-native test-next demo-next plugins git-com image next-image \
+	se-next-native test-next demo-next plugins plugins-linux git-com \
+	image next-image \
 	init-image clean-image check-tpa check-ccp check-plugins check-lines \
 	check-security \
 	test test-sec test-sanity test-conformity test_editor_headless.py \
@@ -373,6 +374,7 @@ $(Z80ASM_SO): $(Z80ASM_SRCS) $(PLUGINS_LINUX_DIR)/z80asm/z80asm.h \
 
 plugins-linux: $(MARKDOWN_SO) $(BEAUTIFY_SO) $(ROT13_SO) $(WORDCNT_SO) \
                $(ASMCONV_SO) $(FILEMGR_SO) $(Z80ASM_SO)
+	@python3 tools/plugin_versions.py --summary linux
 
 se-rust: $(TARGET_RUST)
 
@@ -627,6 +629,7 @@ plugins:
 	$(MAKE) -C plugins/fat TOOLS_DIR="$(TOOLS_ROOT)" \
 		TOOL_DIR="$(TOOLS_ROOT)" all
 	cp -f plugins/fat/FATFS.PRL plugins/FATFS.PRL
+	@python3 tools/plugin_versions.py --summary cpm
 
 git-com: GIT.COM
 

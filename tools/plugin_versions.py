@@ -10,13 +10,23 @@ import argparse
 import datetime
 import os
 import re
+import struct
+import subprocess
 import sys
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_REGISTRY = os.path.join(REPO_ROOT, "plugins", "VERSIONS.TXT")
-DEFAULT_C_HEADER = os.path.join(REPO_ROOT, "plugins", "plugin_versions.h")
-DEFAULT_ASM_INC = os.path.join(REPO_ROOT, "plugins", "plugin_versions.inc")
-DEFAULT_VER_GEN_DIR = os.path.join(REPO_ROOT, "plugins", "ver_gen")
+DEFAULT_PLUGINS_DIR = os.path.join(REPO_ROOT, "plugins")
+DEFAULT_REGISTRY = os.path.join(DEFAULT_PLUGINS_DIR, "VERSIONS.TXT")
+DEFAULT_C_HEADER = os.path.join(DEFAULT_PLUGINS_DIR, "plugin_versions.h")
+DEFAULT_ASM_INC = os.path.join(DEFAULT_PLUGINS_DIR, "plugin_versions.inc")
+DEFAULT_VER_GEN_DIR = os.path.join(DEFAULT_PLUGINS_DIR, "ver_gen")
+
+HDR_MIN_SIZE = 256
+HDR_VER_OFFSET = 0x20
+HDR_VER_DATE_OFFSET = 0x24
+HDR_VER_DATE_LEN = 12
+VER_FLAG_PRESENT = 0x01
+LEA_RIP_RE = re.compile(r"lea\s+0x[0-9a-fA-F]+\(%rip\),%rax\s+#\s+([0-9a-fA-F]+)")
 
 VALID_SECTIONS = ("cpm", "linux")
 PLUGIN_ID_RE = re.compile(r"^[A-Z0-9_$-]{1,8}$")
@@ -290,6 +300,154 @@ def bump_version(section, name, part, path=DEFAULT_REGISTRY, date_str=None):
     return entry["version"], new_ver, new_date
 
 
+def inspect_cpm_binary(path):
+    """Reads version and ISO date from a CP/M .PRL/.OVL 256-byte header."""
+    if not os.path.isfile(path):
+        return None, None, "MISSING"
+    with open(path, "rb") as fp:
+        hdr = fp.read(HDR_MIN_SIZE)
+    if len(hdr) < HDR_MIN_SIZE:
+        return None, None, "UNVER"
+    maj, mn, pat, flags = struct.unpack_from("<BBBB", hdr, HDR_VER_OFFSET)
+    if not (flags & VER_FLAG_PRESENT):
+        return None, None, "UNVER"
+    raw_date = hdr[HDR_VER_DATE_OFFSET:HDR_VER_DATE_OFFSET + HDR_VER_DATE_LEN]
+    date_str = raw_date.split(b"\x00", 1)[0].decode("ascii", "replace").strip()
+    return f"{maj}.{mn}.{pat}", date_str, "PRESENT"
+
+
+def _elf64_vaddr_to_offset(data, vaddr):
+    """Maps an ELF64 virtual address to file offset via PT_LOAD headers."""
+    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2:
+        return None
+    e_phoff = struct.unpack_from("<Q", data, 32)[0]
+    e_phentsize, e_phnum = struct.unpack_from("<HH", data, 54)
+    for idx in range(e_phnum):
+        off = e_phoff + idx * e_phentsize
+        if off + 56 > len(data):
+            break
+        p_type = struct.unpack_from("<I", data, off)[0]
+        if p_type != 1:
+            continue
+        p_offset, p_vaddr, _, p_filesz = struct.unpack_from(
+            "<QQQQ", data, off + 8
+        )
+        if p_vaddr <= vaddr < p_vaddr + p_filesz:
+            return p_offset + (vaddr - p_vaddr)
+    return None
+
+
+def inspect_linux_so(path, plugin_name):
+    """Reads version string from a Linux .so without dlopen/execution."""
+    if not os.path.isfile(path):
+        return None, "MISSING"
+    with open(path, "rb") as fp:
+        data = fp.read()
+
+    # 1. Exact read-only ELF extraction from se_plugin_get_version()
+    res = subprocess.run(
+        ["objdump", "-d", "--disassemble=se_plugin_get_version", path],
+        capture_output=True, text=True, check=False,
+    )
+    if res.returncode == 0:
+        m = LEA_RIP_RE.search(res.stdout)
+        if m:
+            vaddr = int(m.group(1), 16)
+            foff = _elf64_vaddr_to_offset(data, vaddr)
+            if foff is not None and foff < len(data):
+                end = data.find(b"\x00", foff, foff + 32)
+                if end != -1:
+                    ver = data[foff:end].decode("ascii", "replace").strip()
+                    if SEMVER_RE.match(ver):
+                        return ver, "PRESENT"
+
+    # 2. Fallback: verify exported symbol + About version tag in .rodata
+    nm = subprocess.run(
+        ["nm", "-D", "--defined-only", path],
+        capture_output=True, text=True, check=False,
+    )
+    if nm.returncode == 0 and "se_plugin_get_version" in nm.stdout:
+        pat = re.compile(
+            rf"{re.escape(plugin_name)}\.SO\s+v([0-9]+\.[0-9]+\.[0-9]+)"
+            .encode("ascii")
+        )
+        hit = pat.search(data)
+        if hit:
+            return hit.group(1).decode("ascii"), "PRESENT"
+    return None, "UNVER"
+
+
+def _find_cpm_binary(plugins_dir, name):
+    for ext in (".PRL", ".OVL"):
+        cand = os.path.join(plugins_dir, f"{name}{ext}")
+        if os.path.isfile(cand):
+            return cand, f"{name}{ext}"
+    return None, f"{name}.PRL"
+
+
+def print_binary_summary(reg, target="all", plugins_dir=DEFAULT_PLUGINS_DIR):
+    """Prints 80-column built binary version table(s); returns error count."""
+    failures = 0
+
+    if target in ("cpm", "all"):
+        names = sorted(reg["cpm"].keys())
+        print(f"=== Built CP/M Plugin Versions ({len(names)}) ===")
+        print("+--------------+---------+------------+---------+--------+")
+        print("| Binary       | Bin Ver | Bin Date   | Reg Ver | Status |")
+        print("+--------------+---------+------------+---------+--------+")
+        for name in names:
+            exp = reg["cpm"][name]
+            fpath, fname = _find_cpm_binary(plugins_dir, name)
+            if fpath is None:
+                bver, bdate, state = "--", "--", "MISSING"
+                failures += 1
+            else:
+                ver, dt, st = inspect_cpm_binary(fpath)
+                if st != "PRESENT":
+                    bver, bdate, state = "--", "--", st
+                    failures += 1
+                elif ver == exp["version"] and dt == exp["date"]:
+                    bver, bdate, state = ver, dt, "OK"
+                else:
+                    bver, bdate, state = ver, dt or "--", "STALE"
+                    failures += 1
+            print(
+                f"| {fname:<12} | {bver:<7} | {bdate:<10} | "
+                f"{exp['version']:<7} | {state:<6} |"
+            )
+        print("+--------------+---------+------------+---------+--------+")
+
+    if target in ("linux", "all"):
+        names = sorted(reg["linux"].keys())
+        print(f"=== Built Linux Plugin Versions ({len(names)}) ===")
+        print("+--------------+---------+------------+---------+--------+")
+        print("| Binary       | Bin Ver | Reg Date   | Reg Ver | Status |")
+        print("+--------------+---------+------------+---------+--------+")
+        for name in names:
+            exp = reg["linux"][name]
+            fname = f"{name.lower()}.so"
+            fpath = os.path.join(plugins_dir, fname)
+            ver, st = inspect_linux_so(fpath, name)
+            if st == "MISSING":
+                bver, state = "--", "MISSING"
+                failures += 1
+            elif st != "PRESENT":
+                bver, state = "--", "UNVER"
+                failures += 1
+            elif ver == exp["version"]:
+                bver, state = ver, "OK"
+            else:
+                bver, state = ver, "STALE"
+                failures += 1
+            print(
+                f"| {fname:<12} | {bver:<7} | {exp['date']:<10} | "
+                f"{exp['version']:<7} | {state:<6} |"
+            )
+        print("+--------------+---------+------------+---------+--------+")
+
+    return failures
+
+
 def print_table(reg):
     """Prints formatted 80-column registry tables for [cpm] and [linux]."""
     for sec in VALID_SECTIONS:
@@ -340,6 +498,15 @@ def main():
         "--date", default=None,
         help="Explicit YYYY-MM-DD date for --bump (default: today)"
     )
+    parser.add_argument(
+        "--summary", nargs="?", const="all",
+        choices=("cpm", "linux", "all"),
+        help="Inspect built plugin binaries and print version table"
+    )
+    parser.add_argument(
+        "--plugins-dir", default=DEFAULT_PLUGINS_DIR,
+        help="Directory containing built .PRL/.OVL/.so binaries"
+    )
 
     args = parser.parse_args()
 
@@ -366,6 +533,12 @@ def main():
         a_p = generate_asm_inc(reg, out_path=args.asm_inc)
         print(f"[+] Generated {c_p}")
         print(f"[+] Generated {a_p}")
+
+    if args.summary:
+        fails = print_binary_summary(
+            reg, target=args.summary, plugins_dir=args.plugins_dir
+        )
+        return 1 if fails else 0
 
     if args.list or not (args.check or args.gen_headers):
         print_table(reg)
