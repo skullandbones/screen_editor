@@ -974,9 +974,9 @@ def main() -> int:
                   "and protected filtering (*.PRL *.GIT SE.C* -> P=0) "
                   "verified.", flush=True)
 
-            # ---- Step 8: Interactive Mode (GIT -I) Mixed-Case REPL ----
-            print("[*] Step 8: Testing GIT -I interactive mixed-case "
-                  "branches, URLs, and tracked/untracked...", flush=True)
+            # ---- Step 8: Interactive Mode (GIT -I) Editing & History ----
+            print("[*] Step 8: Testing GIT -I line editing (arrows/Home/End/"
+                  "Del/BS), Up/Down history, and mixed-case...", flush=True)
             time.sleep(0.1)
             type_slow(master, b"GIT -I\r")
             out_i1 = read_until(master, b"git [MYPROJ]> ", timeout=15.0)
@@ -985,12 +985,41 @@ def main() -> int:
                 print(f"[-] Step 8: GIT -I prompt failed. "
                       f"Buffer: {repr(out_i1)}", flush=True)
                 return False
+            # Cursor key on empty line must NOT be treated as ESC quit
             time.sleep(0.05)
+            os.write(master, b"\x1b[C")
+            time.sleep(0.15)
             type_slow(master, b"tracked\r")
             out_it = read_until(master, b"git [MYPROJ]> ", timeout=15.0)
             if b"MAIN.ASM" not in out_it or b"OK" not in out_it:
-                print(f"[-] Step 8: Interactive tracked failed. "
+                print(f"[-] Step 8: Interactive tracked (after ESC[C) failed. "
                       f"Buffer: {repr(out_it)}", flush=True)
+                return False
+            # Test Home, Right, mid-line insert, End, Left, Del, BS
+            time.sleep(0.05)
+            type_slow(master, b"banch -m XAIN main")
+            os.write(master, b"\x1b[H")          # Home -> col 0
+            time.sleep(0.08)
+            os.write(master, b"\x1b[C")          # Right -> col 1
+            time.sleep(0.08)
+            os.write(master, b"r")               # -> "branch -m XAIN main"
+            time.sleep(0.08)
+            os.write(master, b"\x1b[F")          # End -> col 19
+            time.sleep(0.08)
+            for _ in range(9):
+                os.write(master, b"\x1b[D")      # Left -> on 'X'
+                time.sleep(0.04)
+            os.write(master, b"\x1b[3~")         # Del 'X'
+            time.sleep(0.08)
+            os.write(master, b"M")               # -> "branch -m MAIN main"
+            time.sleep(0.08)
+            os.write(master, b"\x1b[F")          # End
+            time.sleep(0.08)
+            os.write(master, b"Z\x08\r")         # 'Z', BS, Enter
+            out_ed = read_until(master, b"git [MYPROJ]> ", timeout=25.0)
+            if b"EX:branch -m MAIN main" not in out_ed:
+                print(f"[-] Step 8: Line editing failed. "
+                      f"Buffer: {repr(out_ed)}", flush=True)
                 return False
             time.sleep(0.05)
             type_slow(master, b"checkout -b MyFeature\r")
@@ -1012,6 +1041,28 @@ def main() -> int:
                 print(f"[-] Step 8: Interactive mixed-case URL failed. "
                       f"Buffer: {repr(out_i3)}", flush=True)
                 return False
+            # Test Up/Down session history + draft restore + edit recalled cmd
+            time.sleep(0.05)
+            type_slow(master, b"draft")
+            os.write(master, b"\x1b[A")          # Up -> remote add ...
+            time.sleep(0.1)
+            os.write(master, b"\x1b[A")          # Up -> checkout -b MyFeature
+            time.sleep(0.1)
+            os.write(master, b"\x1b[B")          # Down -> remote add ...
+            time.sleep(0.1)
+            os.write(master, b"\x1b[B")          # Down -> restore "draft"
+            time.sleep(0.1)
+            os.write(master, b"\x1b[A")          # Up -> remote add ...
+            time.sleep(0.1)
+            os.write(master, b"\x1b[A")          # Up -> checkout -b MyFeature
+            time.sleep(0.1)
+            type_slow(master, b"\x08\x08\x08\x08\x08\x08\x08Fix2\r")
+            out_hi = read_until(master, b"git [MYPROJ]> ", timeout=25.0)
+            if b"EX:checkout -b MyFix2" not in out_hi:
+                print(f"[-] Step 8: Up/Down history recall/edit failed. "
+                      f"Buffer: {repr(out_hi)}", flush=True)
+                return False
+            # Test blank-Enter exit cleanly returns to C>
             time.sleep(0.05)
             type_slow(master, b"\r")
             out_i4 = read_until(master, b"C>", timeout=10.0)
@@ -1019,9 +1070,20 @@ def main() -> int:
                 print(f"[-] Step 8: Interactive blank-Enter exit failed. "
                       f"Buffer: {repr(out_i4)}", flush=True)
                 return False
-            print("[+] Step 8: GIT -I interactive mode preserved exact "
-                  "mixed-case branch names and URLs and exited on blank "
-                  "Enter.", flush=True)
+            # Also verify standalone ESC still exits cleanly
+            time.sleep(0.1)
+            type_slow(master, b"GIT -I\r")
+            read_until(master, b"git [MYPROJ]> ", timeout=15.0)
+            time.sleep(0.05)
+            os.write(master, b"\x1b")
+            out_esc = read_until(master, b"C>", timeout=10.0)
+            if b"C>" not in out_esc:
+                print(f"[-] Step 8: Standalone ESC exit failed. "
+                      f"Buffer: {repr(out_esc)}", flush=True)
+                return False
+            print("[+] Step 8: GIT -I line editing, Up/Down history, mixed "
+                  "case, blank-Enter, and standalone ESC verified.",
+                  flush=True)
 
             # ---- Step 9: GIT COMMIT -F <FILE> + GIT LOGOUT ----
             print("[*] Step 9: Testing GIT COMMIT -F <FILE> and GIT LOGOUT...",
