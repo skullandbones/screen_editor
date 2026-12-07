@@ -331,6 +331,12 @@ GIT.COM runs directly from the CP/M CCP prompt without loading SE.COM.
                                 alias: GIT REPO [TAG]; runs offline)
     GIT USE <TAG>               Switch ACTIVE=<TAG> in local CONFIG.GIT
                                 atomically via GIT.$$$ (runs offline)
+    GIT TRACKED [TAG]           List tracked files from FILES.GIT with [TAG]
+                                and verify on-drive presence (OK / MISSING;
+                                runs offline)
+    GIT UNTRACKED               Scan local CP/M drive for files not in any
+                                [TAG] section of FILES.GIT (runs offline;
+                                flags protected CP/M tools as [tool])
     GIT SYNC                    Synchronize local drive with Linux host
     GIT LOGOUT                  Clear cached volatile session & log out host
     GIT [@TAG] -I               Enter interactive case-sensitive REPL mode

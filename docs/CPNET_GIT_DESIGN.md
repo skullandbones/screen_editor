@@ -578,6 +578,8 @@ J> GIT CLONE Z80LIB --CONVERT
 J> GIT REPOS
 J> GIT REPOS SE_PROJ
 J> GIT USE SE_PROJ
+J> GIT TRACKED [TAG]
+J> GIT UNTRACKED
 J> GIT SYNC
 J> GIT LOGOUT
 J> GIT -I
@@ -585,8 +587,8 @@ J> GIT -I
 
 - **Source Location & Build**: `tools/git_cpm/git.asm`, assembled via
   `make git-com` (`z88dk-z80asm`) to produce `GIT.COM`.
-- **Target Size**: ~10 KB transient `.COM` (`ORG 0100H`, uninitialized
-  scratch BSS omitted from on-disk image; >40 KB TPA headroom).
+- **Target Size**: ~11 KB transient `.COM` (`ORG 0100H`, uninitialized
+  scratch BSS omitted from on-disk image; >30 KB TPA headroom).
 - **Interactive Case-Sensitive Mode (`GIT -I` / `GIT --INTERACTIVE`, v1.2)**:
   - Launches a case-sensitive REPL (`git [TAG]> `) using BDOS 6
     (`READ_LINE_CON`, up to 220 chars per command), bypassing CP/M CCP
@@ -632,6 +634,15 @@ J> GIT -I
   - `GIT USE <TAG>`: Validates `[TAG]` exists in local `CONFIG.GIT` and
     atomically rewrites `ACTIVE=<TAG>` via `GIT.$$$`, preserving all sections
     and comments byte-for-byte.
+  - `GIT TRACKED [TAG]` (or `GIT @<TAG> TRACKED`): Runs offline by scanning
+    the local CP/M drive via BDOS 17/18 and streaming `FILES.GIT`
+    sector-by-sector, listing each tracked file alongside its `[TAG]` repo
+    name, on-drive verification status (`OK` / `MISSING`), optional mapped
+    `(relative/path)`, and summary counts.
+  - `GIT UNTRACKED`: Runs offline by streaming all `[TAG]` sections of
+    `FILES.GIT` and scanning the local CP/M drive via BDOS 17/18 to list
+    every local file not tracked in `FILES.GIT` (skipping CP/NET-GIT control
+    files and tagging protected CP/M tools with `[tool]`).
 - **Authentication & Volatile Token Cache**: Prompts once per CP/M boot for
   Linux username/password (masked `*` echo, immediately scrubbed), caches the
   16-byte volatile opaque session record at `CCP_BASE - 16` (`0xCFF0` on
