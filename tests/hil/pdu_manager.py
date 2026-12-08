@@ -1,7 +1,8 @@
 """PDU Manager for APC AP7920 Switched Rack PDU.
 
 Controls AC power to the RC2014 hardware test rig over SNMPv1 / CLI.
-Integrates with /home/dean/projects/tcs/wip/antigravity/projects/apc_control/.
+Auto-discovers apc_control/apc_ctl.py from environment overrides, workspace
+tools/, or the legacy host path.
 """
 
 import json
@@ -12,10 +13,41 @@ import time
 from typing import Any, Dict, Optional
 
 
-APC_DIR = "/home/dean/projects/tcs/wip/antigravity/projects/apc_control"
-APC_CTL = os.path.join(APC_DIR, "apc_ctl.py")
+LEGACY_APC_DIR = "/home/dean/projects/tcs/wip/antigravity/projects/apc_control"
 DEFAULT_PDU_HOST = "192.168.1.105"
 DEFAULT_OUTLET = "1"
+
+
+def _resolve_apc_dir() -> str:
+    """Resolves the directory containing apc_ctl.py across host/container."""
+    candidates = []
+    for env_key in ("APC_CTL_DIR",):
+        val = os.environ.get(env_key)
+        if val:
+            candidates.append(val)
+    for env_key in ("TOOLS_DIR", "TOOL_DIR"):
+        val = os.environ.get(env_key)
+        if val:
+            candidates.append(os.path.join(val, "apc_control"))
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    for depth in (3, 4, 5):
+        base = here
+        for _ in range(depth):
+            base = os.path.dirname(base)
+        candidates.append(os.path.join(base, "tools", "apc_control"))
+
+    candidates.append("/home/ai_user/projects/experiment/tools/apc_control")
+    candidates.append(LEGACY_APC_DIR)
+
+    for cand in candidates:
+        if os.path.isfile(os.path.join(cand, "apc_ctl.py")):
+            return cand
+    return LEGACY_APC_DIR
+
+
+APC_DIR = _resolve_apc_dir()
+APC_CTL = os.path.join(APC_DIR, "apc_ctl.py")
 
 
 class PDUManager:
