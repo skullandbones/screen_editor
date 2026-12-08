@@ -25,14 +25,24 @@ sudo apt-get install -y \
     pkg-config \
     bison \
     flex \
+    m4 \
     libxml2-dev \
+    libicu-dev \
+    liblzma-dev \
     zlib1g-dev \
+    libboost-all-dev \
+    libgmp-dev \
     libmodern-perl-perl \
     cpmtools \
     python3 \
     python3-venv \
     python3-pip
 ```
+
+> **Unprivileged / Container Environments**: When `sudo` or system package
+> installation is unavailable or prohibited (see `AGENTS.md` Section 3.4),
+> follow Method B in `docs/BUILD_SETUP.md` to extract packages hermetically
+> into `tools/` using unprivileged `apt-get download` with a private apt cache.
 
 ---
 
@@ -142,15 +152,19 @@ EOF
 ### 4.2 RC2014 Hardware Emulator (`rc2014`)
 
 The automated regression test suite executes against Alan Cox's multi-system
-RC2014 emulator with RomWBW HBIOS bank-switching support:
+RC2014 emulator with RomWBW HBIOS bank-switching support. In headless
+containers without `libsdl2-dev`, clone from the local `colossus` mirror which
+includes the headless SDL2 patch:
 
 ```bash
-# Clone the RC2014 emulator repository
-git clone https://github.com/etchedpixels/RC2014.git rc2014_emu
+# Local mirror with headless SDL2 patch (preferred in containers):
+git clone ssh://git@192.168.1.53:2223/git_repos/rc2014_emu.git rc2014_emu
+# Or upstream GitHub (requires SDL2 headers if unpatched):
+# git clone https://github.com/etchedpixels/RC2014.git rc2014_emu
 cd rc2014_emu
 
 # Compile the rc2014 executable
-make rc2014
+make -j$(nproc) rc2014
 
 cd ~/experiment/tools
 ```
@@ -165,19 +179,26 @@ ROM binaries, master disk images, and disk definitions:
 mkdir -p romwbw_src
 cd romwbw_src
 
-# Download RomWBW distribution package (v3.6.0 or later)
-curl -L -o romwbw.zip \
-  https://github.com/wwarthen/RomWBW/releases/latest/download/RomWBW.zip
+# Download RomWBW v3.6.0 distribution package
+# (Note: releases/latest/download/RomWBW.zip returns HTTP 404)
+URL="https://github.com/wwarthen/RomWBW/releases/download"
+curl -fL -o romwbw.zip "${URL}/v3.6.0/RomWBW-v3.6.0-Package.zip"
 
-# Unpack distribution
-unzip -q romwbw.zip
+# Unpack distribution (or use Python if unzip is not installed)
+unzip -q romwbw.zip || python3 -m zipfile -e romwbw.zip .
+rm -f romwbw.zip
 
-# Ensure essential files are in place:
-# - Binary/RC2014_std.rom
-# - Binary/hd1k_combo.img
-# - Tools/cpmtools/diskdefs
-# - Tools/Linux/cpmcp, cpmrm
-chmod +x Tools/Linux/cpm* 2>/dev/null || true
+# Lock the master golden disk image read-only (AGENTS.md Rule 10)
+chmod 444 Binary/hd1k_combo.img
+
+# Build native Linux cpmtools from RomWBW's bundled Unix sources
+# (v3.6.0 does not pre-bundle Tools/Linux/ binaries; skip fsed.cpm which
+# requires ncurses.h). This bakes Tools/cpmtools/diskdefs into the binaries.
+cd Tools/unix/cpmtools
+make -j$(nproc) cpmls cpmcp cpmrm mkfs.cpm fsck.cpm cpmchmod cpmchattr
+mkdir -p ../../Linux
+cp -f cpmls cpmcp cpmrm mkfs.cpm fsck.cpm cpmchmod cpmchattr ../../Linux/
+chmod +x ../../Linux/*
 
 cd ~/experiment/tools
 ```
@@ -226,7 +247,7 @@ z88dk-z80asm -h
 cd ~/experiment/src/se.com_dev/agy1_dev
 make -B SE.COM
 ```
-*Expected*: Assembles `src/se.asm` into `SE.COM` (47,872 bytes).
+*Expected*: Assembles `src/se.asm` into `SE.COM` (47,360 bytes).
 
 ### Step 3: Check Memory Headroom (TPA)
 ```bash
@@ -234,17 +255,21 @@ make check-tpa
 ```
 *Expected*: Outputs `VERDICT: [ PASS ] Headroom: +2,048 bytes`.
 
-### Step 4: Check 80-Column Line Length
+### Step 4: Check 80-Column Line Length & Python Security
 ```bash
 make check-lines
+make check-security
 ```
-*Expected*: Outputs `[+] Line length check PASSED`.
+*Expected*: Outputs `[+] Line length check PASSED` and
+`[+] Python security audit PASSED`.
 
-### Step 5: Build Plugins
+### Step 5: Build Plugins & Verify All 19 Variants
 ```bash
 make plugins
+python3 build_all_variants.py
 ```
-*Expected*: Assembles all 10 plugin overlays and Far RAM binaries.
+*Expected*: Assembles all 22 CP/M plugin overlays and Far RAM binaries, and
+achieves `Total Targets: 19 | Passed: 19 | Failed: 0`.
 
 ### Step 6: Initialize Test Disk Image
 ```bash

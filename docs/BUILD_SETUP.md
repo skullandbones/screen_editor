@@ -84,9 +84,10 @@ To install all compiler and toolchain prerequisites system-wide using root
   ```bash
   sudo apt-get update && sudo apt-get install -y \
       build-essential gcc g++ gfortran gnat fpc golang-go sbcl algol68g \
-      default-jdk perl libmodern-perl-perl python3 python3-pip python3-venv \
-      cpmtools mtools curl unzip tar pkg-config git \
-      bison flex libxml2-dev zlib1g-dev libboost-all-dev texinfo libgmp-dev
+      default-jdk rustc cargo perl libmodern-perl-perl python3 \
+      python3-pip python3-venv cpmtools mtools curl unzip tar \
+      pkg-config git bison flex m4 libxml2-dev libicu-dev liblzma-dev \
+      zlib1g-dev libboost-all-dev texinfo libgmp-dev
   ```
 
 - **Fedora / RHEL**:
@@ -146,21 +147,22 @@ cd tools
 mkdir -p romwbw_src
 cd romwbw_src
 
-# Download RomWBW distribution package
-curl -L -o romwbw.zip \
-  https://github.com/wwarthen/RomWBW/releases/latest/download/RomWBW.zip
+# Download RomWBW v3.6.0 distribution package
+# (Note: releases/latest/download/RomWBW.zip returns HTTP 404)
+URL="https://github.com/wwarthen/RomWBW/releases/download"
+curl -fL -o romwbw.zip "${URL}/v3.6.0/RomWBW-v3.6.0-Package.zip"
 
-# Unpack distribution
-unzip -q romwbw.zip
+# Unpack distribution (or use Python if unzip is not installed)
+unzip -q romwbw.zip || python3 -m zipfile -e romwbw.zip .
+rm -f romwbw.zip
+
+# Lock the master golden disk image read-only (AGENTS.md Rule 10)
+chmod 444 Binary/hd1k_combo.img
 
 # Verify critical files
 ls -l Binary/RC2014_std.rom        # Standard RC2014 512KB ROM image
 ls -l Binary/hd1k_combo.img        # Master 512B/sector disk image
 ls -l Tools/cpmtools/diskdefs      # RomWBW disk geometry definitions
-ls -l Tools/Linux/uz80as           # Micro Z80 macro assembler
-
-# Ensure execution permissions on bundled Linux tools
-chmod +x Tools/Linux/* 2>/dev/null || true
 ```
 
 ### 3.2 CP/M Disk Utilities & Workspace Disk Isolation (`tools/cpmtools/`)
@@ -169,24 +171,35 @@ chmod +x Tools/Linux/* 2>/dev/null || true
 Linux host.
 
 #### 3.2.1 Obtaining CP/M Disk Utilities
-Disk manipulation utilities (`cpmcp`, `cpmrm`, `cpmls`) can be provided in two
-ways:
+RomWBW v3.6.0 does not bundle precompiled Linux `cpmtools` binaries in
+`Tools/Linux/` (only Windows `.exe` files are present under `Tools/cpmtools/`).
+Build the non-ncurses Linux binaries directly from RomWBW's bundled Unix
+sources in `Tools/unix/cpmtools/` and install them into `Tools/Linux/`:
 
-1. **Bundled RomWBW Linux Binaries (Hermetic / Recommended)**:
-   The official RomWBW release archive includes precompiled 64-bit Linux
-   binaries in `romwbw_src/Tools/Linux/` (`cpmcp`, `cpmrm`, `cpmls`, etc.).
-   Executing:
-   ```bash
-   chmod +x tools/romwbw_src/Tools/Linux/*
-   ```
-   allows the `Makefile` to automatically use `romwbw_src/Tools/Linux/cpmcp`
-   and `cpmrm` without requiring any host system package installation or root
-   privileges.
+```bash
+cd tools/romwbw_src/Tools/unix/cpmtools
 
-2. **Host System Package Installation**:
-   Alternatively, install `cpmtools` system-wide:
-   - **Debian / Ubuntu**: `sudo apt-get install -y cpmtools`
-   - **Fedora / RHEL**: `sudo dnf install -y cpmtools`
+# Build required utilities (skip fsed.cpm which requires ncurses.h)
+make -j$(nproc) cpmls cpmcp cpmrm mkfs.cpm fsck.cpm cpmchmod cpmchattr
+
+# Install into Tools/Linux/ where Makefile and tests expect them
+mkdir -p ../../Linux
+cp -f cpmls cpmcp cpmrm mkfs.cpm fsck.cpm cpmchmod cpmchattr ../../Linux/
+chmod +x ../../Linux/*
+```
+
+> [!NOTE]
+> Building RomWBW's `Tools/unix/cpmtools` bakes
+> `-DDISKDEFS=".../Tools/cpmtools/diskdefs"` directly into the binaries with
+> zero extra runtime library dependencies. By contrast, Ubuntu's packaged
+> `cpmtools` ignores the `DISKDEFS` environment variable (checking only
+> `./diskdefs` or `/etc/cpmtools/diskdefs`) and requires `libdsk4`.
+> Run `cpmls` outside `Tools/unix/cpmtools/` (which contains an upstream
+> `./diskdefs` lacking `wbw_hd1k_0`) to verify:
+> ```bash
+> tools/romwbw_src/Tools/Linux/cpmls -f wbw_hd1k_0 \
+>     tools/romwbw_src/Binary/hd1k_combo.img | head -n 10
+> ```
 
 #### 3.2.2 Disk Definitions Setup
 Copy or symlink the RomWBW disk definitions:
@@ -212,13 +225,19 @@ export DISKDEFS="$(pwd)/cpmtools/diskdefs"
 ### 3.3 RC2014 Hardware Emulator (`tools/rc2014_emu/`)
 
 The automated CP/M test harness runs headlessly against Alan Cox's multi-system
-RC2014 emulator, which simulates Z80 CPU execution and RomWBW HBIOS banking:
+RC2014 emulator, which simulates Z80 CPU execution and RomWBW HBIOS banking.
+For headless containers without `libsdl2-dev`, clone from the local `colossus`
+mirror which includes the headless SDL2 patch:
 
 ```bash
 cd tools
-git clone https://github.com/etchedpixels/RC2014.git rc2014_emu
+# Local mirror with headless SDL2 patch (preferred in containers):
+git clone ssh://git@192.168.1.53:2223/git_repos/rc2014_emu.git rc2014_emu
+# Or upstream GitHub (requires SDL2 headers if unpatched):
+# git clone https://github.com/etchedpixels/RC2014.git rc2014_emu
+
 cd rc2014_emu
-make rc2014
+make -j$(nproc) rc2014
 chmod +x rc2014
 
 # Verify emulator build
@@ -244,22 +263,31 @@ development headers:
 - **Debian / Ubuntu**:
   ```bash
   sudo apt-get update && sudo apt-get install -y \
-      build-essential bison flex libxml2-dev zlib1g-dev m4 \
-      libboost-all-dev texinfo libgmp-dev curl git \
-      libmodern-perl-perl
+      build-essential bison flex libxml2-dev libicu-dev liblzma-dev \
+      zlib1g-dev m4 pkg-config libboost-all-dev texinfo libgmp-dev \
+      curl git libmodern-perl-perl
   ```
 - **Fedora / RHEL**:
   ```bash
   sudo dnf install -y \
-      gcc gcc-c++ make bison flex libxml2-devel zlib-devel m4 \
-      boost-devel texinfo gmp-devel curl git \
-      perl-Modern-Perl
+      gcc gcc-c++ make bison flex libxml2-devel libicu-devel \
+      zlib-devel m4 pkg-config boost-devel texinfo gmp-devel curl \
+      git perl-Modern-Perl
   ```
 
 > [!NOTE]
 > `libmodern-perl-perl` (`Modern::Perl`) is required during the z88dk target
-> library compilation phase (`./build.sh`). Without it, Perl code generators
-> fail with `Can't locate Modern/Perl.pm in @INC`.
+> library compilation phase (`./build.sh`). On Ubuntu 24.04 (`noble`),
+> `libxml2-dev` includes `<unicode/ucnv.h>`, so `libicu-dev` (and
+> `pkg-config`) is also required to compile `support/graphics/z80svg.c`.
+>
+> In unprivileged containers where `sudo` / `apt-get install` is unavailable,
+> extract these build-time `.deb` packages into a temporary user-space sysroot
+> (e.g. `/tmp/z88dk_sysroot`) via `apt-get download` + `dpkg -x` and export
+> `PATH`, `BISON_PKGDATADIR`, `M4`, `CPATH`, `LIBRARY_PATH`, `PKG_CONFIG_PATH`,
+> and `PERL5LIB` during `./build.sh`. The resulting binaries link against
+> standard system runtime libraries (`libxml2.so.2`, `libz.so.1`,
+> `libgmp.so.10`) and have no runtime dependency on the temporary sysroot.
 
 > [!WARNING]
 > **Debian 12 (Bookworm) / Raspberry Pi 5 Boost Requirement & SDCC**:
@@ -401,12 +429,15 @@ Official precompiled 64-bit Linux distributions are hosted on GitHub:
 ```bash
 cd tools
 VERSION="13.0"  # Pinned release version
-TARBALL="ZEsarUX_linux-x86_64-${VERSION}.tar.gz"
+# Release 13.0 uses distro-specific Linux tarballs
+# (ubuntu24_x86_64, debian13_x86_64, fedora42_x86_64)
+TARBALL="ZEsarUX_linux-${VERSION}-ubuntu24_x86_64.tar.gz"
 BASE_URL="https://github.com/chernandezba/zesarux/releases/download"
 URL="${BASE_URL}/ZEsarUX-${VERSION}/${TARBALL}"
 
-curl -LO "${URL}"
+curl -fLO "${URL}"
 tar -xzf "${TARBALL}"
+rm -f "${TARBALL}"
 
 # Ensure directory is named tools/zesarux and set execution permissions
 if [ -d "ZEsarUX-${VERSION}" ] && [ ! -d "zesarux" ]; then
@@ -498,10 +529,26 @@ into `tools/` with standalone executable wrappers.
 Each native toolchain supports two installation methods:
 1. **Host System Package (Turnkey / Requires `sudo`)**: Install using the
    host distribution package manager. The `Makefile` automatically discovers
-   and invokes system `PATH` executables.
+   and invokes system `PATH` executables (except `CARGO`/`RUSTC`, which default
+   to `tools/rust/bin/`).
 2. **Hermetic User-Space Extraction (Portable / Unprivileged)**: Download
    official standalone archives or extract distribution packages directly into
    `tools/` with standalone shell wrappers, requiring no `sudo` access.
+
+> [!TIP]
+> **Minimal Containers with Empty `/var/lib/apt/lists/`**:
+> When running unprivileged `apt-get download` in a clean container image,
+> initialize a private user-space apt cache first so package resolution works
+> without `sudo`:
+> ```bash
+> APT_USER=/tmp/apt_user
+> mkdir -p "$APT_USER/lists/partial" "$APT_USER/cache/archives/partial"
+> touch "$APT_USER/status"
+> APT_OPTS="-o Dir::State::lists=$APT_USER/lists \
+>   -o Dir::Cache=$APT_USER/cache -o Dir::State::status=$APT_USER/status"
+> apt-get $APT_OPTS update
+> # Then invoke: apt-get $APT_OPTS download <packages...>
+> ```
 
 ### 5.1 GNU Fortran (`tools/gfortran/`)
 * **Role**: Builds Profile 13 (`se-for`).
@@ -521,9 +568,12 @@ Each native toolchain supports two installation methods:
   mkdir -p tools/gfortran_dl tools/gfortran/bin tools/gfortran/usr
   cd tools/gfortran_dl
   # Debian 12 / Raspberry Pi OS (Bookworm):
-  apt-get download gfortran-12 gcc-12 libgfortran-12-dev libgfortran5
-  # Ubuntu 24.04 (Noble):
-  # apt-get download gfortran-13 gcc-13 libgfortran-13-dev libgfortran5
+  # apt-get download gfortran-12 gcc-12 libgfortran-12-dev libgfortran5
+  # Ubuntu 24.04 (Noble) -- gfortran-13/gcc-13 are wrapper meta-packages;
+  # actual compiler binaries and crtbeginS.o require the subpackages below:
+  apt-get download gfortran-13 gfortran-13-x86-64-linux-gnu \
+      gcc-13 gcc-13-x86-64-linux-gnu libgcc-13-dev \
+      libgfortran-13-dev libgfortran5
   for deb in *.deb; do dpkg -x "$deb" ../gfortran; done
   ```
 * **Wrapper Script** (`tools/gfortran/bin/gfortran`):
@@ -540,6 +590,7 @@ Each native toolchain supports two installation methods:
 
   exec "$GFORTRAN_ROOT/usr/bin/x86_64-linux-gnu-gfortran-13" \
       -B"$GFORTRAN_ROOT/usr/libexec/gcc/x86_64-linux-gnu/13/" \
+      -B"$GFORTRAN_ROOT/usr/lib/gcc/x86_64-linux-gnu/13/" \
       -L"$GFORTRAN_ROOT/usr/lib/gcc/x86_64-linux-gnu/13" \
       -L"$GFORTRAN_ROOT/usr/lib/x86_64-linux-gnu" \
       -Wl,-rpath,"$GFORTRAN_ROOT/usr/lib/x86_64-linux-gnu" \
@@ -579,16 +630,16 @@ Each native toolchain supports two installation methods:
 * **Method B: Official Standalone Archive**:
   Official standalone binary archives are hosted on SourceForge:
   ```bash
-  VERSION="2.4.9"   # Or desired release version, e.g. 2.6.10
+  VERSION="2.4.9"   # Or desired release version
   ARCH="x86-64"     # Or arm64
-  TARBALL="sbcl-${VERSION}-${ARCH}-linux-binary.tar.gz"
+  TARBALL="sbcl-${VERSION}-${ARCH}-linux-binary.tar.bz2"
   SF_URL="https://downloads.sourceforge.net/project/sbcl/sbcl/${VERSION}"
   URL="${SF_URL}/${TARBALL}"
 
   mkdir -p tools/sbcl_dl
   cd tools/sbcl_dl
-  curl -LO "${URL}"
-  tar -xzf "${TARBALL}"
+  curl -fLO "${URL}"
+  tar -xjf "${TARBALL}"
   cd "sbcl-${VERSION}-${ARCH}-linux"
   INSTALL_ROOT="$(pwd)/../../sbcl" sh install.sh
   ```
@@ -649,9 +700,11 @@ Each native toolchain supports two installation methods:
   mkdir -p tools/gnat_dl tools/gnat/bin tools/gnat/usr
   cd tools/gnat_dl
   # Debian 12 / Raspberry Pi OS (Bookworm):
-  apt-get download gnat-12 libgnat-12 gcc-12
-  # Ubuntu 24.04 (Noble):
-  # apt-get download gnat-13 libgnat-13 gcc-13
+  # apt-get download gnat-12 libgnat-12 gcc-12
+  # Ubuntu 24.04 (Noble) -- gnat-13/gcc-13 are wrapper meta-packages;
+  # actual compiler binaries and libgcc require the subpackages below:
+  apt-get download gnat-13 gnat-13-x86-64-linux-gnu libgnat-13 \
+      gcc-13 gcc-13-x86-64-linux-gnu libgcc-13-dev
   for deb in *.deb; do dpkg -x "$deb" ../gnat; done
   ```
 * **Wrapper Script** (`tools/gnat/bin/gnatmake`):
@@ -667,13 +720,17 @@ Each native toolchain supports two installation methods:
   export PATH="$GNAT_ROOT/usr/bin:$PATH"
 
   RTS_ARG="--RTS=$GNAT_ROOT/usr/lib/gcc/x86_64-linux-gnu/13"
-  CARG="-B$GNAT_ROOT/usr/libexec/gcc/x86_64-linux-gnu/13/"
+  CARG1="-B$GNAT_ROOT/usr/libexec/gcc/x86_64-linux-gnu/13/"
+  CARG2="-B$GNAT_ROOT/usr/lib/gcc/x86_64-linux-gnu/13/"
+  LARG0="-B$GNAT_ROOT/usr/lib/gcc/x86_64-linux-gnu/13/"
   LARG1="-L$GNAT_ROOT/usr/lib/x86_64-linux-gnu"
-  LARG2="-Wl,-rpath=$GNAT_ROOT/usr/lib/x86_64-linux-gnu"
-  LARG3="-L$GNAT_ROOT/usr/lib/gcc/x86_64-linux-gnu/13/adalib"
+  LARG2="-L$GNAT_ROOT/usr/lib/gcc/x86_64-linux-gnu/13"
+  LARG3="-Wl,-rpath=$GNAT_ROOT/usr/lib/x86_64-linux-gnu"
+  LARG4="-L$GNAT_ROOT/usr/lib/gcc/x86_64-linux-gnu/13/adalib"
 
   exec "$GNAT_ROOT/usr/bin/x86_64-linux-gnu-gnatmake-13" \
-      "$RTS_ARG" "$@" -cargs "$CARG" -largs "$LARG1" "$LARG2" "$LARG3"
+      "$RTS_ARG" "$@" -cargs "$CARG1" "$CARG2" \
+      -largs "$LARG0" "$LARG1" "$LARG2" "$LARG3" "$LARG4"
   ```
   Ensure execution permissions: `chmod +x tools/gnat/bin/gnatmake`.
 * **Verification**: `tools/gnat/bin/gnatmake --version` or
@@ -749,7 +806,9 @@ Each native toolchain supports two installation methods:
      ```bash
      mkdir -p tools/algol68g_dl tools/algol68g/bin tools/algol68g/usr
      cd tools/algol68g_dl
-     apt-get download algol68g
+     # Include shared runtime libraries needed in minimal containers
+     apt-get download algol68g libgsl27 libgslcblas0 libmpfr6 \
+         libpq5 libreadline8t64
      for deb in *.deb; do dpkg -x "$deb" ../algol68g; done
      ```
      Wrapper script (`tools/algol68g/bin/a68g`):
@@ -757,6 +816,8 @@ Each native toolchain supports two installation methods:
      #!/bin/sh
      SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
      A68G_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+     export LD_LIBRARY_PATH="$A68G_ROOT/usr/lib/x86_64-linux-gnu:\
+     $LD_LIBRARY_PATH"
      export CPATH="$A68G_ROOT/usr/include:$CPATH"
      export C_INCLUDE_PATH="$A68G_ROOT/usr/include:$C_INCLUDE_PATH"
      exec "$A68G_ROOT/usr/bin/a68g" "$@"
@@ -769,14 +830,16 @@ Each native toolchain supports two installation methods:
 * **Method A: Host System Package**:
   - **Debian / Ubuntu**: `sudo apt-get install -y cargo rustc`
   - **Fedora / RHEL**: `sudo dnf install -y cargo rustc`
-  - *Fallback*: The `Makefile` automatically invokes `cargo` from `PATH`.
+  - *Note*: `Makefile` defaults `CARGO`/`RUSTC` to `$(TOOLS_ROOT)/rust/bin/`.
+    When using system packages, either pass `CARGO=cargo RUSTC=rustc` or
+    symlink `/usr/bin/{cargo,rustc}` into `tools/rust/bin/`.
 * **Method B: Official Standalone Hermetic Release**:
   Official standalone Rust binary archives are hosted on the static Rust
   release distribution server (`https://static.rust-lang.org/dist/`):
   ```bash
   # Architecture: x86_64-unknown-linux-gnu or aarch64-unknown-linux-gnu
   ARCH="x86_64-unknown-linux-gnu"
-  VERSION="1.99.0"  # Or desired release version, e.g. stable
+  VERSION="1.85.0"  # Verified release version (or stable)
   TARBALL="rust-${VERSION}-${ARCH}.tar.gz"
 
   mkdir -p tools/rust_dl
@@ -830,9 +893,10 @@ All primary build targets are managed through the central `Makefile`:
 
 ### 6.1 CP/M & ZX Spectrum Next Targets
 ```bash
-make SE.COM            # Primary Z80 assembly CP/M binary (47,872 bytes)
+make SE.COM            # Primary Z80 assembly CP/M binary (47,360 bytes)
 make SEC.COM           # Semantic equivalent C CP/M binary via z88dk zcc
 make plugins           # Assemble all CP/M plugin overlays (ROT13, FATFS, etc.)
+make git-com           # Standalone CP/M Git utility (GIT.COM)
 make image             # Create isolated disks/hd1k_combo.img and inject files
 make se-next-cpm       # ZX Spectrum Next CP/M binary (SE_NEXT.COM)
 make se-next-nex       # ZX Spectrum Next standalone executable (SE.NEX)
@@ -857,7 +921,7 @@ make plugins-linux     # Build all Linux shared library plugins (*.so)
 ```
 
 ### 6.3 Multi-Variant Build Verification (`make build-all`)
-Automates building all 18 SE variants sequentially, continuing past failures,
+Automates building all 19 SE variants sequentially, continuing past failures,
 capturing error diagnostics, and printing an 80-column summary table:
 ```bash
 make build-all
