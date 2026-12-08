@@ -43,6 +43,11 @@ def is_cpm_83_compliant(filename: str) -> bool:
     return bool(CPM_83_PATTERN.match(filename))
 
 
+def cpm_ccp_era_pattern(filename: str) -> str:
+    """Maps CP/M 2.2 CCP delimiter '_' to '?' for built-in ERA."""
+    return filename.replace("_", "?")
+
+
 class XModemDeployer:
     """Deploys binaries to CP/M media via RomWBW XM and XMODEM-1K protocol."""
 
@@ -85,10 +90,11 @@ class XModemDeployer:
 
     def erase_file(self, filename: str) -> None:
         """Erases existing file on target drive prior to transfer."""
+        era_target = cpm_ccp_era_pattern(filename)
         print(f"[*] [XMODEM] Erasing {self.target_drive}:{filename} "
               f"if present...", flush=True)
         self.serial.reset_buffers()
-        cmd = f"ERA {filename}\r".encode("ascii")
+        cmd = f"ERA {era_target}\r".encode("ascii")
         self._write_paced(cmd)
         time.sleep(0.3)
         self.wait_for_prompt(timeout=3.0)
