@@ -20,9 +20,40 @@ import tempfile
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
-MMC_BASE = "/usr/share/zesarux/tbblue.mmc"
 MMC_DEFAULT_TARGET = os.path.join(PROJECT_DIR, "disks", "tbblue.mmc")
 FAT_OFFSET = 1048576  # 1 MB (sector 2048 * 512 bytes)
+
+
+def find_tools_root() -> str:
+    """Locate shared tools/ directory via env vars or ancestor walk."""
+    for env_key in ("TOOLS_DIR", "TOOL_DIR"):
+        val = os.environ.get(env_key, "")
+        if val and os.path.isdir(val):
+            return os.path.abspath(val)
+    cur = PROJECT_DIR
+    for _ in range(5):
+        cand = os.path.join(cur, "tools")
+        if os.path.isdir(os.path.join(cand, "zesarux")) or os.path.isdir(
+            os.path.join(cand, "z88dk")
+        ):
+            return os.path.abspath(cand)
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    return os.path.abspath(os.path.join(PROJECT_DIR, "..", "..", "tools"))
+
+
+def find_mmc_base() -> str | None:
+    """Locate base tbblue.mmc template on host or in tools/zesarux/."""
+    tools_root = find_tools_root()
+    for cand in (
+        "/usr/share/zesarux/tbblue.mmc",
+        os.path.join(tools_root, "zesarux", "tbblue.mmc"),
+    ):
+        if os.path.isfile(cand):
+            return cand
+    return None
 
 
 def check_mtools() -> bool:
@@ -38,13 +69,18 @@ def ensure_mmc_image(target_path: str = MMC_DEFAULT_TARGET) -> bool:
     if os.path.exists(target_path):
         return True
 
-    if not os.path.exists(MMC_BASE):
-        print(f"[-] Base MMC template not found at {MMC_BASE}", flush=True)
+    mmc_base = find_mmc_base()
+    if mmc_base is None:
+        print(
+            "[-] Base MMC template not found in /usr/share/zesarux/ or "
+            "tools/zesarux/",
+            flush=True,
+        )
         return False
 
     os.makedirs(os.path.dirname(target_path), exist_ok=True)
     print(f"[*] Copying base MMC template to {target_path}...", flush=True)
-    shutil.copyfile(MMC_BASE, target_path)
+    shutil.copyfile(mmc_base, target_path)
     return True
 
 
@@ -156,7 +192,7 @@ def populate_next_mmc(
     if build_binaries:
         print("[*] Assembling Next binaries with test UART bridge...",
               flush=True)
-        tools_root = os.path.abspath(os.path.join(PROJECT_DIR, "..", "..", "tools"))
+        tools_root = find_tools_root()
         z80asm = os.path.join(tools_root, "z88dk", "bin", "z88dk-z80asm")
         appmake = os.path.join(tools_root, "z88dk", "bin", "z88dk-appmake")
         asm_src = os.path.join(PROJECT_DIR, "src", "se_next.asm")

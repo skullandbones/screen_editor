@@ -20,6 +20,50 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
 
 
+def find_tools_root():
+    """Locate the shared tools/ directory via env vars or ancestor walk."""
+    for env_key in ("TOOLS_DIR", "TOOL_DIR"):
+        val = os.environ.get(env_key, "")
+        if val and os.path.isdir(val):
+            return os.path.abspath(val)
+    cur = PROJECT_DIR
+    for _ in range(5):
+        cand = os.path.join(cur, "tools")
+        if os.path.isdir(os.path.join(cand, "zesarux")) or os.path.isdir(
+            os.path.join(cand, "fake_libs")
+        ):
+            return os.path.abspath(cand)
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    return os.path.abspath(os.path.join(PROJECT_DIR, "..", "..", "tools"))
+
+
+def find_mmc_base():
+    """Locate base tbblue.mmc template on host or in tools/zesarux/."""
+    tools_root = find_tools_root()
+    for cand in (
+        "/usr/share/zesarux/tbblue.mmc",
+        os.path.join(tools_root, "zesarux", "tbblue.mmc"),
+    ):
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def find_zesarux():
+    """Locate ZEsarUX binary in PATH or tools/zesarux/."""
+    found = shutil.which("zesarux") or shutil.which("ZEsarUX")
+    if found:
+        return found
+    tools_root = find_tools_root()
+    cand = os.path.join(tools_root, "zesarux", "zesarux")
+    if os.path.isfile(cand) and os.access(cand, os.X_OK):
+        return cand
+    return None
+
+
 def test_next_cpm():
     """Verify SE_NEXT.COM binary integrity, TPA and CCP headroom margins."""
     print("[*] Validating SE_NEXT.COM (NextCPM target)...")
@@ -172,9 +216,9 @@ def test_next_disk_deployment():
 
     # If tbblue.mmc and mdir exist on host, populate and verify via mdir
     mmc_path = os.path.join(PROJECT_DIR, "disks", "tbblue.mmc")
-    mmc_base = "/usr/share/zesarux/tbblue.mmc"
+    mmc_base = find_mmc_base()
     if shutil.which("mdir") and shutil.which("mcopy") and (
-        os.path.isfile(mmc_path) or os.path.isfile(mmc_base)
+        os.path.isfile(mmc_path) or mmc_base is not None
     ):
         res_pop = subprocess.run(
             [sys.executable, pop_script],
@@ -219,13 +263,21 @@ def test_emulator_harness():
     """Check for CSpect or ZEsarUX and run automated headless test if found."""
     print("[*] Probing for ZX Spectrum Next emulators (CSpect / ZEsarUX)...")
     cspect = shutil.which("cspect") or shutil.which("CSpect")
-    zesarux = shutil.which("zesarux") or shutil.which("ZEsarUX")
+    zesarux = find_zesarux()
 
     if cspect:
         print(f"    [+] Found CSpect at: {cspect}")
         # Run CSpect in headless mode if available
     elif zesarux:
         print(f"    [+] Found ZEsarUX at: {zesarux}")
+        env = os.environ.copy()
+        fake_libs = os.path.join(find_tools_root(), "fake_libs")
+        if os.path.isdir(fake_libs):
+            cur_ld = env.get("LD_LIBRARY_PATH", "")
+            if fake_libs not in cur_ld.split(":"):
+                env["LD_LIBRARY_PATH"] = (
+                    f"{fake_libs}:{cur_ld}" if cur_ld else fake_libs
+                )
         cmd = [
             zesarux,
             "--noconfigfile",
@@ -242,14 +294,14 @@ def test_emulator_harness():
             "--quickexit",
         ]
         res = subprocess.run(
-            cmd, capture_output=True, text=True, cwd=PROJECT_DIR
+            cmd, capture_output=True, text=True, cwd=PROJECT_DIR, env=env
         )
         assert res.returncode == 0, f"ZEsarUX run failed: {res.stderr}"
         print("    [+] ZEsarUX live execution of SE.NEX (TBBlue): [PASS]")
     else:
         print(
-            "    [-] Neither CSpect nor ZEsarUX detected in PATH. "
-            "Skipping live emulation run."
+            "    [-] Neither CSpect nor ZEsarUX detected in PATH or "
+            "tools/zesarux. Skipping live emulation run."
         )
 
 
