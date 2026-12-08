@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 119 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 121 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.118 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.120 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -2454,6 +2454,43 @@ have been resolved and archived.
       explicit `,RESIDENT` suffixes. Retested live on physical RC2014 hardware:
       `test_tier7_plugin_lifecycle.py` passed in `223.51s` and
       `test_tier8_plugins_deep.py` passed in `194.53s`.
+
+  - [x] **Bug 2.1.119: `test_tier6_monkey.py` Lacks Self-Contained Fixture
+    Staging and Fails to Parse 2-Digit `[01]` Ctrl+P Slot Labels [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 HIL harness —
+      `tests/hil/test_tier6_monkey.py`.
+    - *Reference*: `tests/hil/test_tier6_monkey.py` (`_find_plugin_slot`,
+      `deploy_monkey_fixtures`, `run_tier6_monkey_test`).
+    - *Symptom*: Running `test_tier6_monkey.py` after suites that overwrite
+      `J:PLUGIN.CFG` failed at step 40 (`Ctrl+P menu missing DIFF`) because
+      the test did not stage `PLUGIN.CFG` (`DIFF.PRL` + `Z80ASM.PRL`),
+      `DOCA.TXT`, or `OTHER.TXT`. Additionally, `_find_plugin_slot()` matched
+      only single-digit `[0-7]` labels, missing 16-slot `[01] Z80ASM` entries.
+    - *Resolution*: Added `deploy_monkey_fixtures()` to stage `PLUGIN.CFG`
+      (`SLOT0=DIFF.PRL,DYNAMIC`, `SLOT1=Z80ASM.PRL,DYNAMIC`), `DOCA.TXT`, and
+      `OTHER.TXT` via `XModemDeployer` in Step 2b, and updated
+      `_find_plugin_slot()` to match optional leading `0` (`[01]`). Retested
+      live on physical RC2014 hardware: `test_tier6_monkey.py` passed all 120
+      chaos steps and 3 plugin cycles (`DIFF.PRL` + `Z80ASM.PRL`) in `402.42s`.
+
+  - [x] **Bug 2.1.120: `CpnetDeployer._pip_copy()` 120s Timeout and Unpaced
+    `_send_cmd()` Overruns Break `test_cpnet_deploy_smoke.py` [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/NET 1.2 Port B HIL deployer —
+      `tests/hil/cpnet_deployer.py` (observed in
+      `tests/hil/test_cpnet_deploy_smoke.py` Step 2).
+    - *Reference*: `tests/hil/cpnet_deployer.py` (`_send_cmd`, `_pip_copy`,
+      `deploy_files`).
+    - *Symptom*: `A:PIP J:SE.COM=K:SE.COM[V]` served `312` packets (~333 B/s
+      under 2-byte / 4 ms Z180 ASCI1 RX pacing) before hitting `_pip_copy()`'s
+      hardcoded `120.0s` timeout, whereas `SE.COM` (`47,360 B`, 370 records)
+      requires ~145–160s. Additionally, unpaced bursts in `_send_cmd()`
+      corrupted CCP command characters (`K:S .COM[V]`) under polled UART RX.
+    - *Resolution*: Raised `_pip_copy()` default timeout to `240.0s` with
+      size-scaled timeouts in `deploy_files()`, and added 15 ms per-byte
+      pacing to `_send_cmd()`. Retested live on physical RC2014 hardware:
+      `test_cpnet_deploy_smoke.py` passed in `333.41s` (`56,310 B` deployed in
+      `474` packets, `SE.COM` round-trip 100% SHA-256 verified in `392`
+      packets).
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.

@@ -19,6 +19,7 @@ import os
 import random
 import re
 import sys
+import tempfile
 import time
 
 repo_root = os.path.dirname(os.path.dirname(os.path.dirname(
@@ -29,6 +30,7 @@ if repo_root not in sys.path:
 
 from tests.hil.serial_driver import SerialDriver
 from tests.hil.rc2014_controller import RC2014Controller
+from tests.hil.xmodem_transfer import XModemDeployer
 
 
 CRASH_SIGNATURES = [
@@ -149,13 +151,52 @@ def exercise_diff_plugin_cycle(ser: SerialDriver, rng: random.Random) -> bool:
 
 
 def _find_plugin_slot(menu_bytes: bytes, name: bytes) -> bytes:
-    """Locate 0..7 slot digit for a named plugin in Ctrl+P menu output."""
+    """Locate 0..9 slot digit for a named plugin in Ctrl+P menu output."""
     text = menu_bytes.decode("latin1", errors="ignore")
-    pat = r"[\[\(]?([0-7])[\]\)\.]?\s+" + name.decode("ascii")
+    pat = r"[\[\(]?0?([0-9])[\]\)\.]?\s+" + name.decode("ascii")
     m = re.search(pat, text, re.IGNORECASE)
     if m:
         return m.group(1).encode("ascii")
     return b"0"
+
+
+def deploy_monkey_fixtures(ser: SerialDriver) -> bool:
+    """Stages PLUGIN.CFG (DIFF + Z80ASM), DOCA.TXT, and OTHER.TXT to J:."""
+    deployer = XModemDeployer(ser, target_drive="J:", xm_drive="A:")
+    cfg_raw = (
+        b"SLOT0=DIFF.PRL,DYNAMIC\r\n"
+        b"SLOT1=Z80ASM.PRL,DYNAMIC\r\n"
+        b"SLOT2=\r\nSLOT3=\r\nSLOT4=\r\nSLOT5=\r\nSLOT6=\r\nSLOT7=\r\n"
+    )
+    cfg_raw += b"\x1a" * (256 - len(cfg_raw))
+    doca_raw = (
+        b"Line 1: Alpha header\r\n"
+        b"Line 2: Only in Doc A\r\n"
+        b"Line 3: Common line\r\n"
+        b"Line 4: Beta original\r\n"
+        b"Line 5: Delta shared\r\n"
+        b"Line 6: Epilogue text\r\n"
+    )
+    other_raw = (
+        b"Line 1: Alpha header\r\n"
+        b"Line 3: Common line\r\n"
+        b"Line 4: Beta modified in B\r\n"
+        b"Line 5: Delta shared\r\n"
+        b"Line 6: Epilogue text\r\n"
+    )
+    with tempfile.TemporaryDirectory(prefix="hil_monkey_cfg_") as tmp:
+        specs = [
+            ("PLUGIN.CFG", cfg_raw),
+            ("DOCA.TXT", doca_raw),
+            ("OTHER.TXT", other_raw),
+        ]
+        for fname, data in specs:
+            fpath = os.path.join(tmp, fname)
+            with open(fpath, "wb") as fp:
+                fp.write(data)
+            if not deployer.send_file(fpath, erase=True):
+                return False
+    return True
 
 
 def exercise_z80asm_plugin_cycle(
@@ -276,6 +317,16 @@ def run_tier6_monkey_test(
                 ser.close()
                 return False
     print("[+] Step 2: Synchronized at Drive J: prompt (J>).", flush=True)
+
+    # Ensure PLUGIN.CFG (DIFF + Z80ASM) and compare fixtures exist on J:
+    print("[*] Step 2b: Staging PLUGIN.CFG, DOCA.TXT, and OTHER.TXT to J:...",
+          flush=True)
+    if not deploy_monkey_fixtures(ser):
+        print("[-] Step 2b: Failed staging monkey fixtures to Drive J:.",
+              flush=True)
+        ser.close()
+        return False
+    print("[+] Step 2b: Monkey fixtures staged to Drive J:.", flush=True)
 
     # Step 3: Launch SE.COM with target file
     print(f"[*] Step 3: Launching SE {target_file} on physical RC2014...",
