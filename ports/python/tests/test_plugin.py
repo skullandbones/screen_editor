@@ -1,35 +1,57 @@
 """
-Unit tests for Python SE Editor plugin subsystem and built-in plugins.
-Conforms to Rule 9 output standards and <= 80 chars line length.
+Unit tests for Python SE Editor dynamic shared object (.so) plugin subsystem.
+Conforms to Rule 4 (.so mandate), Rule 9 output standards, and <= 80 chars.
 """
 
+import os
 import unittest
-from se.buffer import DocumentBuffer
 from se.editor import Editor
 from se.plugin import PluginManager, HostAPI
-from plugins.beautify import beautify_asm_line
-from plugins.rot13 import rot13_text
+
+REPO_ROOT = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "..", "..")
+)
+PLUGINS_DIR = os.path.join(REPO_ROOT, "plugins")
 
 
 class TestPluginSubsystem(unittest.TestCase):
-    """Test suite validating plugin manager and built-in plugins."""
+    """Test suite validating PluginManager and loadable .so plugins."""
 
     def setUp(self):
         self.editor = Editor()
         self.manager = PluginManager(self.editor)
+        self.manager.search_path = f"{PLUGINS_DIR}:plugins:./plugins:."
+        for slot_id in range(len(self.manager.slots)):
+            self.manager.unload_slot(slot_id)
+        for slot_id, name in enumerate(
+            ("rot13.so", "wordcnt.so", "beautify.so")
+        ):
+            so_path = self.manager.resolve_so_path(name)
+            self.assertIsNotNone(
+                so_path, f"Missing compiled shared plugin: {name}"
+            )
+            self.assertTrue(
+                self.manager.load_so_into_slot(slot_id, so_path),
+                f"Failed to load {so_path} into slot {slot_id}",
+            )
         self.api = HostAPI(self.editor)
 
     def test_01_plugin_discovery(self):
-        """Step 1: Discover registered plugins in plugins directory."""
-        print("[*] Step 1: Discovering registered plugins...", flush=True)
+        """Step 1: Discover dynamically loaded .so plugins in slots."""
+        print("[*] Step 1: Discovering loaded .so plugins...", flush=True)
         plugins = dict(self.manager.list_plugins())
         self.assertIn("ROT13", plugins)
         self.assertIn("WORDCNT", plugins)
         self.assertIn("BEAUTIFY", plugins)
-        print("[+] Step 1: Registered plugins discovered.", flush=True)
+        for slot_id in range(3):
+            slot = self.manager.slots[slot_id]
+            self.assertTrue(slot.active)
+            self.assertFalse(slot.is_builtin)
+            self.assertTrue(slot.so_path.endswith(".so"))
+        print("[+] Step 1: Loaded .so plugins discovered.", flush=True)
 
     def test_02_rot13_line_and_block(self):
-        """Step 2: Test ROT13 execution on line and block selection."""
+        """Step 2: Test ROT13 .so execution on line and block selection."""
         print("[*] Step 2: Testing ROT13 transformation...", flush=True)
         # Line transformation
         self.editor.buffer.set_line(0, "Hello World")
@@ -56,12 +78,11 @@ class TestPluginSubsystem(unittest.TestCase):
 
         ok = self.manager.execute("ROT13")
         self.assertTrue(ok)
-        expected = rot13_text("ABCDEFGHIJ")
-        self.assertEqual(self.editor.buffer.get_line(0), expected)
+        self.assertEqual(self.editor.buffer.get_line(0), "NOPQRSTUVW")
         print("[+] Step 2: ROT13 transformations verified.", flush=True)
 
     def test_03_wordcnt_execution(self):
-        """Step 3: Test WORDCNT execution on document."""
+        """Step 3: Test WORDCNT .so execution on document."""
         print("[*] Step 3: Testing WORDCNT plugin execution...", flush=True)
         self.editor.buffer.lines = [
             "The quick brown fox",
@@ -83,10 +104,16 @@ class TestPluginSubsystem(unittest.TestCase):
         print("[+] Step 3: WORDCNT plugin execution verified.", flush=True)
 
     def test_04_beautify_formatting(self):
-        """Step 4: Test BEAUTIFY plugin Z80 assembly code alignment."""
+        """Step 4: Test BEAUTIFY .so plugin Z80 assembly alignment."""
         print("[*] Step 4: Testing BEAUTIFY formatting...", flush=True)
-        raw_line = "start: ld a, 10 ; init count"
-        formatted = beautify_asm_line(raw_line)
+        # Single-line formatting via beautify.so
+        self.editor.buffer.lines = ["start: ld a, 10 ; init count"]
+        self.editor.buffer.cursor_row = 0
+        self.editor.buffer.cursor_col = 0
+        self.editor.buffer.block_active = 0
+        ok = self.manager.execute("BEAUTIFY")
+        self.assertTrue(ok)
+        formatted = self.editor.buffer.get_line(0)
         self.assertTrue(formatted.startswith("start:"))
         self.assertIn("LD", formatted)
         self.assertIn("; init count", formatted)

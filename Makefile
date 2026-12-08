@@ -1073,7 +1073,7 @@ se-py:
 	@echo "==> Running native Python SE editor..."
 	python3 ports/python/bin/se $(ARGS)
 
-test-py:
+test-py: plugins-linux
 	@echo "==> Running native Python SE test suite..."
 	python3 tests/test_python_port.py
 

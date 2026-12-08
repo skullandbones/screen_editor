@@ -112,8 +112,10 @@ class TestEditorHeadless(unittest.TestCase):
                 flush=True,
             )
             os.write(master_fd, b"\x10")
-            output = read_pty_until(master_fd, "Plugin Palette", timeout=2.0)
-            self.assertIn("Plugin Palette", output)
+            output = read_pty_until(
+                master_fd, "Plugins for Editor (Run Plugin)", timeout=2.0
+            )
+            self.assertIn("Plugins for Editor (Run Plugin)", output)
 
             # Dismiss Plugin Palette with ESC
             os.write(master_fd, b"\x1b")

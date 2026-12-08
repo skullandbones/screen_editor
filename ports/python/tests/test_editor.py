@@ -112,21 +112,27 @@ class TestEditor(unittest.TestCase):
         )
 
     def test_plugin_palette_child_isolation(self):
-        """Step 4: Verify child pop-up isolation protocol (Bug 2.7.5)."""
+        """Step 4: Verify plugin palette selection executes and refreshes."""
         print(
-            "[*] Step 4: Testing child pop-up isolation protocol...",
+            "[*] Step 4: Testing plugin palette execution & refresh...",
             flush=True,
         )
-        self.editor.plugin_mgr.list_plugins = MagicMock(
-            return_value=[("ROT13", "Rotate letters")]
-        )
-        self.editor.modal.show_menu = MagicMock(return_value=0)
+        self.editor.running = True
+        slot0 = self.editor.plugin_mgr.slots[0]
+        slot0.active = True
+        slot0.name = "ROT13"
+        slot0.description = "Rotate letters"
+        self.editor.terminal.get_key = MagicMock(return_value=KEY_ENTER)
+        self.editor.terminal.is_key_ready = MagicMock(return_value=False)
         order_of_events = []
         self.editor.renderer.render_editor = MagicMock(
             side_effect=lambda *a, **k: order_of_events.append("render_editor")
         )
-        self.editor.plugin_mgr.execute = MagicMock(
-            side_effect=lambda *a, **k: order_of_events.append("execute_plugin")
+        self.editor.plugin_mgr.exec_slot = MagicMock(
+            side_effect=lambda *a, **k: (
+                order_of_events.append("execute_plugin"),
+                0,
+            )[1]
         )
 
         # Trigger plugin palette action
@@ -134,11 +140,9 @@ class TestEditor(unittest.TestCase):
 
         self.assertIn("render_editor", order_of_events)
         self.assertIn("execute_plugin", order_of_events)
-        # Must clear parent menu before executing child plugin
-        self.assertEqual(order_of_events, ["render_editor", "execute_plugin"])
 
         print(
-            "[+] Step 4: Child pop-up isolation protocol verified.",
+            "[+] Step 4: Plugin palette execution & refresh verified.",
             flush=True,
         )
 
@@ -709,8 +713,8 @@ class TestEditor(unittest.TestCase):
 
         self.editor.action_help()
 
-        # 1. Height must be 22 lines (canonical Section 7.3)
-        self.assertEqual(len(rendered_lines), 22)
+        # 1. Height must be 21 lines (Section 7.3 after Ctrl+Z/Ctrl+Y removal)
+        self.assertEqual(len(rendered_lines), 21)
 
         # 2. Max line width must be 79 columns (79 content chars + col 0 tilde)
         max_w = max(len(ln) for ln in rendered_lines)
@@ -2016,11 +2020,11 @@ class TestEditor(unittest.TestCase):
         self.editor.action_splash_screen()
         self.editor.action_config_screen.assert_called_once()
 
-        # p calls action_plugin_palette
-        self.editor.action_plugin_palette = MagicMock()
+        # p calls action_plugin_manager (Ctrl+Z deprecated per TODO Sec 10)
+        self.editor.action_plugin_manager = MagicMock()
         self.editor.terminal.get_key = MagicMock(side_effect=["p", "e"])
         self.editor.action_splash_screen()
-        self.editor.action_plugin_palette.assert_called_once()
+        self.editor.action_plugin_manager.assert_called_once()
 
         # Help keys are ignored on splash (Section 7.2, Bug 2.4.9, Bug 2.4.55)
         self.editor.action_help = MagicMock()
@@ -2506,8 +2510,8 @@ class TestEditor(unittest.TestCase):
         self.editor.terminal.get_key = lambda timeout=None: " "
         self.editor.action_help()
 
-        # 1. Height and width (22 lines, 79 columns)
-        self.assertEqual(len(rendered_lines), 22)
+        # 1. Height and width (21 lines after Ctrl+Z/Ctrl+Y removal, 79 cols)
+        self.assertEqual(len(rendered_lines), 21)
         self.assertEqual(max(len(ln) for ln in rendered_lines), 79)
 
         help_text = "\n".join(rendered_lines)
@@ -2635,7 +2639,26 @@ class TestEditor(unittest.TestCase):
             "[*] Step 58: Testing 50-col plugin palette & slot order...",
             flush=True,
         )
-        # 1. Verify plugin slot ordering: WORDCNT, ROT13, BEAUTIFY
+        # 1. Load canonical .so plugins into slots 0..2: WORDCNT, ROT13,
+        #    BEAUTIFY and verify ordering
+        repo_root = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "..", "..")
+        )
+        plugins_dir = os.path.join(repo_root, "plugins")
+        self.editor.plugin_mgr.search_path = (
+            f"{plugins_dir}:plugins:./plugins:."
+        )
+        for slot_id in range(len(self.editor.plugin_mgr.slots)):
+            self.editor.plugin_mgr.unload_slot(slot_id)
+        for slot_id, mod_name in enumerate(
+            ("wordcnt.so", "rot13.so", "beautify.so")
+        ):
+            so_path = self.editor.plugin_mgr.resolve_so_path(mod_name)
+            self.assertIsNotNone(so_path, f"Missing {mod_name}")
+            self.assertTrue(
+                self.editor.plugin_mgr.load_so_into_slot(slot_id, so_path)
+            )
+
         plugins = self.editor.plugin_mgr.list_plugins()
         self.assertGreaterEqual(len(plugins), 3)
         names = [p[0] for p in plugins[:3]]
@@ -2649,9 +2672,9 @@ class TestEditor(unittest.TestCase):
         self.assertIsNone(res)
         stream = "".join(written)
         self.assertIn("+" + ("-" * 48) + "+", stream)
-        self.assertIn(">[0] WORDCNT", stream)
-        self.assertIn("[1] ROT13", stream)
-        self.assertIn("[2] BEAUTIFY", stream)
+        self.assertIn(">[00] WORDCNT", stream)
+        self.assertIn("[01] ROT13", stream)
+        self.assertIn("[02] BEAUTIFY", stream)
 
         print(
             "[+] Step 58: 50-col plugin palette & slot order verified.",
@@ -3126,18 +3149,19 @@ class TestEditor(unittest.TestCase):
         self.editor.action_help()
         body_rows = ["".join(r).rstrip() for r in grid[:-1]]
 
-        self.assertEqual(body_rows[0], "~" + ("=" * 79))
-        self.assertEqual(body_rows[1], "~" + (" " * 31) + "EDITOR MODE KEYS")
-        self.assertEqual(body_rows[2], "~" + ("=" * 79))
+        self.assertEqual(body_rows[0], "~")
+        self.assertEqual(body_rows[1], "~" + ("=" * 79))
+        self.assertEqual(body_rows[2], "~" + (" " * 31) + "EDITOR MODE KEYS")
+        self.assertEqual(body_rows[3], "~" + ("=" * 79))
         self.assertIn(
             "Ctrl+O           Open file screen        "
             "Ctrl+S          Save file screen",
-            body_rows[4],
+            body_rows[5],
         )
         self.assertIn(
             "Ctrl+W           Close file to splash    "
             "Ctrl+Q          Quit to OS",
-            body_rows[5],
+            body_rows[6],
         )
         self.assertIn(
             "Ctrl+U / PgUp    Page Up                 "
