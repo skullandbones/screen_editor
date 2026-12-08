@@ -3143,7 +3143,7 @@ STR_DESC_TOOL:		DB	"Standalone Plugin Tool       ", 0
 
 STR_PLUG_TITLE:		DB	"SE - Plugin Manager (4K/8K/16K/32K Dynamic Far RAM)", 0
 STR_PLUG_SYS_PRE:	DB	"Far RAM: [", 0
-STR_PLUG_SYS_DYN:	DB	"Dynamic On-Demand]    ", 0
+STR_PLUG_SYS_DYN:	DB	"Dynamic On-Demand]  Loaded: [", 0
 STR_PLUG_SYS_BNK:	DB	"Bank ", 0
 STR_PLUG_SYS_MID:	DB	"h (32KB)]    Loaded: [", 0
 STR_PLUG_SYS_POST:	DB	"/16]   TPA Slot: [4KB Overlaid]", 0
