@@ -48,9 +48,11 @@ class CpnetDeployer:
         expect: bytes,
         timeout: float = 15.0,
     ) -> Tuple[bool, bytes]:
-        """Dispatches a CP/M console command and waits for expected marker."""
+        """Dispatches a CP/M console command paced for polled CCP UART RX."""
         self.console.reset_buffers()
-        self.console.write(f"{cmd}\r".encode("ascii"))
+        for b in f"{cmd}\r".encode("ascii"):
+            self.console.write(bytes([b]))
+            time.sleep(0.015)
         out = self.console.read_until(expect, timeout=timeout)
         return (expect in out), out
 
@@ -118,7 +120,7 @@ class CpnetDeployer:
         dst_spec: str,
         src_spec: str,
         verify: bool = True,
-        timeout: float = 120.0,
+        timeout: float = 240.0,
     ) -> bool:
         """Executes PIP copy on CP/M console with optional [V] verification."""
         tgt_prompt = f"{self.target_drive}>".encode("ascii")
@@ -172,11 +174,16 @@ class CpnetDeployer:
                 if not self.mount_virtual_drive():
                     return False
 
-                for _, remote_name in file_specs:
+                for local_path, remote_name in file_specs:
                     name_up = remote_name.upper()
                     dst = f"{self.target_drive}:{name_up}"
                     src = f"{self.virtual_drive}:{name_up}"
-                    if not self._pip_copy(dst, src, verify=verify):
+                    pip_timeout = max(
+                        240.0, os.path.getsize(local_path) / 150.0 + 45.0
+                    )
+                    if not self._pip_copy(
+                        dst, src, verify=verify, timeout=pip_timeout
+                    ):
                         return False
 
                 if unmount_after:
