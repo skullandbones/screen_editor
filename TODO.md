@@ -5928,7 +5928,7 @@ have been resolved and archived.
   `SE.CFG` reader/writer, modular Python plugins.
 - **Build Target**: `make se-py` (verified via `make test-py`).
 - **Status**: Complete / 0 Open (Bugs 2.7.1–2.7.44, 2.7.46–2.7.63,
-  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.110 Resolved; Bugs 2.7.45,
+  2.7.65–2.7.71, 2.7.73–2.7.87, 2.7.89, 2.7.92–2.7.111 Resolved; Bugs 2.7.45,
   2.7.64, 2.7.72, 2.7.88, 2.7.90, 2.7.91 Rejected).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.7.1: Unreachable File Save (Ctrl+S) Due to Dispatch Collision**:
@@ -7539,6 +7539,36 @@ have been resolved and archived.
          execution and drained pending enter keystrokes.
       4. Validated 100% pass across all 11 stages in
          `tests/test_linux_markdown_plugin.py --python`.
+  - [x] **Bug 2.7.111: Stale Python Port Unit & PTY Tests After `.so` Plugin
+    and Help Migrations [FIXED]**:
+    - *Reference*: `ports/python/tests/test_plugin.py`;
+      `ports/python/tests/test_editor.py`;
+      `ports/python/tests/test_headless.py`; `Makefile`.
+    - *Issue*: `make test-py` failed across three test modules after built-in
+      Python plugins were migrated to `.so` shared libraries (TODO Sections
+      11, 14, 15), `Ctrl+Z` / `Ctrl+Y` were removed (TODO Sections 10, 12),
+      and Bug `2.7.110` updated `show_palette()`:
+      1. `test_plugin.py` imported removed built-in Python plugin helpers and
+         expected `WORDCNT` preloaded without loading `.so` libraries.
+      2. `test_editor.py` hung indefinitely in
+         `test_plugin_palette_child_isolation` (mocked obsolete `show_menu`
+         instead of `terminal.get_key`), expected `p` on splash to invoke
+         `action_plugin_palette` instead of `action_plugin_manager`, asserted
+         legacy 22-line Help layouts and 1-digit `[0]` built-in palette slots.
+      3. `test_headless.py` waited for `"Plugin Palette"` instead of the
+         canonical `"Plugins for Editor (Run Plugin)"` header.
+      4. `Makefile` target `test-py` lacked a `plugins-linux` prerequisite.
+    - *Resolution*:
+      - Updated `ports/python/tests/test_plugin.py` to load `rot13.so`,
+        `wordcnt.so`, and `beautify.so` dynamically via `load_so_into_slot()`
+        and removed legacy built-in imports.
+      - Updated `ports/python/tests/test_editor.py` (Steps 4, 19, 42, 54, 58,
+        65) and `ports/python/tests/test_headless.py` (Step 4) to match the
+        canonical `.so` palette, 21-line Help layout, and splash `P` dispatch.
+      - Added `plugins-linux` prerequisite to `test-py` in `Makefile`.
+      - Verified: `make test-py` (all 6 steps PASS in `1.49s`),
+        `test_shell_terminal_restore.py --py` (`4.37s` PASS), and
+        `test_directory_navigation.py --python` (`11.32s` PASS).
 
 ### 2.8 Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)
 - **Target Platform**: Standard CP/M 2.2 / 3.0 (RomWBW v3.6.0+, RC2014, SC131,
