@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 108 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 109 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.107 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.108 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -2230,6 +2230,33 @@ have been resolved and archived.
       and expanded `INPUT_BUF` to 24 bytes. Retested live on physical RC2014
       (disk-full Move, explicit self-copy, `R/O` Rename/Delete/Move/Copy-dest,
       batch `R/W`+`R/O` Delete, `B0:` -> `B2:` cross-user copy, empty `B7:`).
+
+  - [x] **Bug 2.1.108: Unguarded HBIOS `BF_CIOOUT` (`SIO_OUT`) Permanent Hang
+    When Port B `/CTS` Is De-Asserted (`CPNET.PRL`, `GIT.PRL`, `TERM.PRL`,
+    `GIT.COM`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 (Z80 SIO/2 with RTR/CTS hardware
+      flow control) — `CPNET.PRL`, `GIT.PRL`, `TERM.PRL`, and `GIT.COM`.
+    - *Reference*: `plugins/cpnet.asm`, `plugins/git.asm`, `plugins/term.asm`,
+      `tools/git_cpm/git.asm` (`SER_WRITE_BYTE`, `SEND_CPN_PKT`,
+      `SEND_EXT_PKT`, `RECV_EXT_PKT`).
+    - *Symptom*: Reproduced live on physical RC2014 (`test_cpnet_plugin_hil.py`
+      Step 7): when the host closes `/dev/ttyACM1` (or disconnects Port B), the
+      USB-UART adapter de-asserts `/CTS` on Z80 SIO/2. `SER_WRITE_BYTE` invoked
+      blocking RomWBW `BF_CIOOUT` (`01h`) without polling `BF_CIOOST` (`03h`),
+      so once the first `ENQ` occupied the SIO/2 TX buffer (`TBE=0`), retry 2
+      looped indefinitely inside HBIOS `SIO_OUT`, freezing `SE.COM` or `GIT.COM`
+      with no timeout modal or `ESC` recovery. Additionally, `CPNET.PRL`'s
+      `0FFFFH` fallback cap on timerless RC2014 boards took ~14s per timeout.
+    - *Resolution*: Guarded `SER_WRITE_BYTE` across all four binaries
+      (`CPNET.PRL`, `GIT.PRL`, `TERM.PRL`, `GIT.COM`) with a fast-path
+      `BF_CIOOST` (`03h`) check plus a bounded hybrid 50 Hz `SYSGET_TIMER` /
+      fallback iteration loop and `ESC` (plus `Ctrl+C` in `GIT.COM`) abort
+      before calling `BF_CIOOUT`. Propagated `CY=1` TX timeout aborts cleanly
+      through `SEND_CPN_PKT`, `SEND_EXT_PKT`, and `RECV_EXT_PKT`, and calibrated
+      `CPNET.PRL` timerless Far-RAM fallback caps to `8000` iterations/sec.
+      Verified on RomWBW emulator (`test_git_com_emu.py`) and physical RC2014
+      hardware (`test_cpnet_plugin_hil.py`, `test_git_plugin_hil.py`,
+      `test_term_plugin_hil.py`).
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
