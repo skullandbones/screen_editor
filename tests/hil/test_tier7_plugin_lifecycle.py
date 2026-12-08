@@ -54,7 +54,7 @@ def check_free_kb(ser: SerialDriver, expected_kb: int, step_tag: str) -> bool:
 
 
 def load_plugin_in_mgr(ser: SerialDriver, filename: str, name_marker: bytes,
-                       step_tag: str) -> bool:
+                       step_tag: str, make_resident: bool = True) -> bool:
     """From Plugin Manager, presses 'l', submits filename, waits for marker."""
     ser.drain(0.35)
     ser.write(b"l")
@@ -71,6 +71,14 @@ def load_plugin_in_mgr(ser: SerialDriver, filename: str, name_marker: bytes,
               f"Buffer: {repr(out_ld[-250:])}", flush=True)
         return False
     ser.drain(0.5)
+    if make_resident:
+        ser.write(b"m")
+        out_res = ser.read_until(b"[RESIDENT]", timeout=25.0)
+        if b"[RESIDENT]" not in out_res:
+            print(f"[-] {step_tag}: Failed toggling {filename} to RESIDENT. "
+                  f"Buffer: {repr(out_res[-250:])}", flush=True)
+            return False
+        ser.drain(0.5)
     return True
 
 
