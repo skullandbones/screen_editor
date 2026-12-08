@@ -472,7 +472,7 @@ be built in `tools/fake_libs/`:
 mkdir -p tools/fake_libs
 cd tools/fake_libs
 
-# Create minimal stubs if not present
+# Create minimal stubs (with ELF symbol version scripts for Ubuntu 24.04)
 cat << 'EOF' > sdl.c
 int SDL_Init(unsigned int f) { return 0; }
 int SDL_InitSubSystem(unsigned int f) { return 0; }
@@ -481,36 +481,102 @@ const char *SDL_GetError(void) { return ""; }
 int SDL_OpenAudio(void *d, void *o) { return 0; }
 void SDL_CloseAudio(void) {}
 void SDL_PauseAudio(int p) {}
+void SDL_MixAudio(void *d, const void *s, unsigned int l, int v) {}
 int SDL_NumJoysticks(void) { return 0; }
-void *SDL_SetVideoMode(int w, int h, int b, unsigned int f) { return (void*)0; }
+const char *SDL_JoystickName(int i) { return ""; }
+void *SDL_JoystickOpen(int i) { return (void *)0; }
+int SDL_JoystickNumAxes(void *j) { return 0; }
+int SDL_JoystickNumButtons(void *j) { return 0; }
+int SDL_JoystickNumHats(void *j) { return 0; }
+short SDL_JoystickGetAxis(void *j, int a) { return 0; }
+unsigned char SDL_JoystickGetButton(void *j, int b) { return 0; }
+unsigned char SDL_JoystickGetHat(void *j, int h) { return 0; }
+void *SDL_SetVideoMode(int w, int h, int b, unsigned int f) {
+    return (void *)0;
+}
+void *SDL_CreateRGBSurface(unsigned int f, int w, int h, int d,
+                           unsigned int r, unsigned int g,
+                           unsigned int b, unsigned int a) { return (void *)0; }
+void **SDL_ListModes(void *f, unsigned int fl) { return (void **)0; }
 int SDL_PollEvent(void *e) { return 0; }
+int SDL_ShowCursor(int t) { return 0; }
+int SDL_SoftStretch(void *s, void *sr, void *d, void *dr) { return 0; }
+void SDL_UpdateRect(void *s, int x, int y, int w, int h) {}
+void SDL_WM_SetCaption(const char *t, const char *i) {}
+void *SDL_AddTimer(unsigned int i, void *cb, void *p) { return (void *)0; }
+int SDL_RemoveTimer(void *id) { return 0; }
 EOF
 
 cat << 'EOF' > ncurses.c
-int initscr(void) { return 0; }
+void *initscr(void) { return (void *)0; }
 int endwin(void) { return 0; }
 int nodelay(void *w, int b) { return 0; }
 int noecho(void) { return 0; }
 int cbreak(void) { return 0; }
+int curs_set(int v) { return 0; }
+int getmouse(void *e) { return 0; }
+int has_colors(void) { return 0; }
+int init_pair(short p, short f, short b) { return 0; }
+int intrflush(void *w, int b) { return 0; }
+int keypad(void *w, int b) { return 0; }
+unsigned long mousemask(unsigned long n, unsigned long *o) { return 0; }
+int raw(void) { return 0; }
+int start_color(void) { return 0; }
+int waddch(void *w, unsigned long ch) { return 0; }
+int waddnstr(void *w, const char *s, int n) { return 0; }
+int wattr_on(void *w, unsigned long a, void *o) { return 0; }
+int wclear(void *w) { return 0; }
+int wgetch(void *w) { return -1; }
+unsigned long winch(void *w) { return 0; }
+int wmove(void *w, int y, int x) { return 0; }
+int wrefresh(void *w) { return 0; }
+void wtimeout(void *w, int d) {}
+EOF
+
+cat << 'EOF' > ncurses.map
+NCURSES6_5.0.19991023 {
+    global:
+        endwin; getmouse; has_colors; init_pair; initscr; mousemask; noecho;
+        start_color; waddch; waddnstr; wattr_on; wclear; wgetch; winch; wmove;
+        wrefresh;
+    local: *;
+};
 EOF
 
 cat << 'EOF' > pulse.c
-int pa_simple_new(void) { return 0; }
+void *pa_simple_new(void) { return (void *)0; }
 void pa_simple_free(void *s) {}
+int pa_simple_read(void *s, void *d, unsigned long b, int *e) { return 0; }
 int pa_simple_write(void *s, const void *d, unsigned long b, int *e) {
     return 0;
 }
 EOF
 
+cat << 'EOF' > pulse.map
+PULSE_0 {
+    global: pa_simple_new; pa_simple_free; pa_simple_read; pa_simple_write;
+    local: *;
+};
+EOF
+
 cat << 'EOF' > sndfile.c
-void *sf_open(const char *p, int m, void *s) { return (void*)0; }
+void *sf_open(const char *p, int m, void *s) { return (void *)0; }
 int sf_close(void *s) { return 0; }
+const char *sf_strerror(void *s) { return ""; }
+long sf_write_raw(void *s, const void *p, long b) { return 0; }
+EOF
+
+cat << 'EOF' > sndfile.map
+libsndfile.so.1.0 {
+    global: sf_open; sf_close; sf_strerror; sf_write_raw;
+    local: *;
+};
 EOF
 
 gcc -shared -fPIC -o libSDL-1.2.so.0 sdl.c
-gcc -shared -fPIC -o libncurses.so.6 ncurses.c
-gcc -shared -fPIC -o libpulse-simple.so.0 pulse.c
-gcc -shared -fPIC -o libsndfile.so.1 sndfile.c
+gcc -shared -fPIC -Wl,--version-script=ncurses.map -o libncurses.so.6 ncurses.c
+gcc -shared -fPIC -Wl,--version-script=pulse.map -o libpulse-simple.so.0 pulse.c
+gcc -shared -fPIC -Wl,--version-script=sndfile.map -o libsndfile.so.1 sndfile.c
 ```
 
 The test harness launches ZEsarUX headlessly using:

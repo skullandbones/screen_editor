@@ -2533,10 +2533,10 @@ have been resolved and archived.
   memory extensions.
 - **Build Target**: `make se-next-cpm` (produces `SE_NEXT.COM`).
 - **Status**: Active / 2 Open (Bugs 2.2.18, 2.2.19 Open;
-  28 Bugs 2.2.2, 2.2.7, 2.2.8, 2.2.9, 2.2.10, 2.2.11, 2.2.12, 2.2.13, 2.2.14,
+  29 Bugs 2.2.2, 2.2.7, 2.2.8, 2.2.9, 2.2.10, 2.2.11, 2.2.12, 2.2.13, 2.2.14,
   2.2.15, 2.2.16, 2.2.17, 2.2.20, 2.2.21, 2.2.22, 2.2.23, 2.2.24, 2.2.25,
   2.2.26, 2.2.27, 2.2.28, 2.2.29, 2.2.30, 2.2.31, 2.2.32, 2.2.33, 2.2.34,
-  2.2.35 Resolved; Bugs 2.2.1, 2.2.3, 2.2.4, 2.2.5, 2.2.6 Rejected).
+  2.2.35, 2.2.36 Resolved; Bugs 2.2.1, 2.2.3, 2.2.4, 2.2.5, 2.2.6 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.2.1: Status Bar Field Squatting & Layout [REJECTED]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 4.4, 13.2.
@@ -3340,6 +3340,29 @@ have been resolved and archived.
         toggles do not leave `PLUGIN.PRL` orphaned in Bank 11.
       - Verified: `tests/test_next_cpm_open_c_drive.py` PASS (201.38s) and
         all 16 steps of `tests/test_nextcpm_regression.py` PASS (477.50s).
+  - [x] **Bug 2.2.36: `test_next_targets.py` & `populate_next_disk.py` Miss
+    Bundled `tools/zesarux` and `fake_libs` [FIXED]**:
+    - *Reference*: `tests/test_next_targets.py`; `tools/populate_next_disk.py`;
+      `docs/BUILD_SETUP.md` Section 4.2.3.
+    - *Issue*: `tests/test_next_targets.py` only probed `PATH` for `zesarux`
+      and `/usr/share/zesarux/tbblue.mmc` for the base Next MMC image, skipping
+      live ZEsarUX `SE.NEX` execution even when `tools/zesarux/zesarux` and
+      `tools/fake_libs/` were installed. Additionally, `populate_next_disk.py`
+      hardcoded a 2-level `../..` `tools/` path and `/usr/share/zesarux/`, and
+      the documented `tools/fake_libs/` stubs omitted ZEsarUX 13.0 SDL/ncurses
+      symbols and ELF version scripts required under Ubuntu 24.04 glibc.
+    - *Resolution*:
+      - Added `find_tools_root()`, `find_mmc_base()`, and `find_zesarux()` in
+        `tests/test_next_targets.py` with `LD_LIBRARY_PATH` injection for
+        `tools/fake_libs/`.
+      - Added `find_tools_root()` and `find_mmc_base()` in
+        `tools/populate_next_disk.py` for 3-level worktree and bundled
+        `tools/zesarux/tbblue.mmc` discovery.
+      - Updated `docs/BUILD_SETUP.md` Section 4.2.3 with complete ZEsarUX 13.0
+        headless stubs and ELF linker version scripts (`ncurses.map`,
+        `pulse.map`, `sndfile.map`).
+      - Verified: `make test-next` runs live headless ZEsarUX execution of
+        `SE.NEX` (`TBBlue`) and passes 100%.
 
 ### 2.3 Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)
 - **Target Platform**: NextZXOS / ESXDOS standalone browser executable and
