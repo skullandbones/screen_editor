@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 113 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 119 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.112 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.118 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -2432,6 +2432,28 @@ have been resolved and archived.
       `plugins/git.asm`, clamping `UI_PGDN` at EOF and skipping redundant
       redraws. Verified 45-line `log` paging/clamping in both 80x24 and 120x40
       via `tests/test_git_prl_geometry.py`.
+
+  - [x] **Bug 2.1.118: `test_tier7_plugin_lifecycle.py` and
+    `test_tier8_plugins_deep.py` Assume Legacy Default-`RESIDENT` Policy
+    [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 HIL harness —
+      `tests/hil/test_tier7_plugin_lifecycle.py` and
+      `tests/hil/test_tier8_plugins_deep.py`.
+    - *Reference*: `tests/hil/test_tier7_plugin_lifecycle.py`
+      (`load_plugin_in_mgr`), `tests/hil/test_tier8_plugins_deep.py`
+      (`prepare_tier8_files`).
+    - *Symptom*: Under the 16-slot default-`DYNAMIC` plugin loading policy,
+      interactive `[L]`/`[Enter]` loads in `PLUGIN.PRL` default to `[DYNAMIC]`
+      (`0 KB` Far RAM) and bare `PLUGIN.CFG` entries (`SLOT0=BEAUTIFY.PRL`,
+      `SLOT1=MARKDOWN.PRL`) also register as `[DYNAMIC]`. Consequently, Tier 7
+      Step 3 expected `Free: 64 KB` and Tier 8 Step 3 expected `Free: 32 KB`,
+      while `SE.COM` correctly reported `Free: 96 KB`.
+    - *Resolution*: Added `make_resident=True` `[M]` toggle to `[RESIDENT]`
+      inside `load_plugin_in_mgr()` in `test_tier7_plugin_lifecycle.py` and
+      updated `prepare_tier8_files()` in `test_tier8_plugins_deep.py` to emit
+      explicit `,RESIDENT` suffixes. Retested live on physical RC2014 hardware:
+      `test_tier7_plugin_lifecycle.py` passed in `223.51s` and
+      `test_tier8_plugins_deep.py` passed in `194.53s`.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
