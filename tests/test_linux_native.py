@@ -1257,128 +1257,148 @@ def test_bug_2_4_16_status_bar_field_invariance_and_visual_col():
 def test_bug_2_4_17_tier1_file_workspaces_and_directory_scan():
     """Verify Tier 1 File Open/Save workspaces & dir scanning (2.4.17)."""
     print("[*] Testing Tier 1 file workspaces & dir scanning (2.4.17)...")
-    master, slave = pty.openpty()
-    pid = os.fork()
-    if pid == 0:
-        os.close(master)
-        os.dup2(slave, 0)
-        os.dup2(slave, 1)
-        os.dup2(slave, 2)
-        os.close(slave)
-        os.execl(SE_LINUX_BIN, "se-linux")
-    else:
-        os.close(slave)
-        time.sleep(0.3)
-        read_all_available(master, 0.2)
+    # Isolate single-page directory test in a temp dir with deterministic
+    # entries so built binaries in repo root do not trigger Page 1/2.
+    single_dir = tempfile.mkdtemp()
+    try:
+        for fname in ("Makefile", "TODO.md", "sample.txt"):
+            with open(os.path.join(single_dir, fname), "w") as f:
+                f.write("fixture\n")
+        master, slave = pty.openpty()
+        pid = os.fork()
+        if pid == 0:
+            os.chdir(single_dir)
+            os.close(master)
+            os.dup2(slave, 0)
+            os.dup2(slave, 1)
+            os.dup2(slave, 2)
+            os.close(slave)
+            os.execl(SE_LINUX_BIN, "se-linux")
+        else:
+            os.close(slave)
+            time.sleep(0.3)
+            read_all_available(master, 0.2)
 
-        # Launch File Open workspace from Splash screen via 'o'
-        os.write(master, b"o")
-        time.sleep(0.3)
-        open_out = read_all_available(master, 0.4).decode("utf-8",
-                                                          errors="replace")
-        assert "OPEN FILE (DIRECTORY" in open_out, (
-            f"Expected 'OPEN FILE (DIRECTORY' in workspace:\n{open_out}"
-        )
-        assert "~====" in open_out, (
-            f"Expected double rule '~====' in open workspace:\n{open_out}"
-        )
-        assert "Enter filename to open:" in open_out, (
-            f"Expected filename prompt in open workspace:\n{open_out}"
-        )
-        # Single-page directory suppresses pagination controls (Section 7.5)
-        assert "<PgUp>/<PgDn>=Page" not in open_out, (
-            f"Single-page directory must suppress page controls:\n{open_out}"
-        )
-        # Directory scanning verification: Makefile or TODO.md in grid
-        assert "Makefile" in open_out or "TODO.md" in open_out, (
-            f"Directory scan failed to list local repository files:\n{open_out}"
-        )
+            # Launch File Open workspace from Splash screen via 'o'
+            os.write(master, b"o")
+            time.sleep(0.3)
+            open_out = read_all_available(master, 0.4).decode(
+                "utf-8", errors="replace"
+            )
+            assert "OPEN FILE (DIRECTORY" in open_out, (
+                f"Expected 'OPEN FILE (DIRECTORY' in workspace:\n{open_out}"
+            )
+            assert "~====" in open_out, (
+                f"Expected double rule '~====' in open workspace:\n{open_out}"
+            )
+            assert "Enter filename to open:" in open_out, (
+                f"Expected filename prompt in open workspace:\n{open_out}"
+            )
+            # Single-page directory suppresses pagination controls (Sec 7.5)
+            assert "<PgUp>/<PgDn>=Page" not in open_out, (
+                "Single-page directory must suppress page controls:\n"
+                f"{open_out}"
+            )
+            # Directory scanning verification: Makefile or TODO.md in grid
+            assert "Makefile" in open_out or "TODO.md" in open_out, (
+                f"Directory scan failed to list fixture files:\n{open_out}"
+            )
 
-        # Cancel out of Open workspace via ESC
-        os.write(master, b"\x1b")
-        time.sleep(0.2)
-        read_all_available(master, 0.2)
+            # Cancel out of Open workspace via ESC
+            os.write(master, b"\x1b")
+            time.sleep(0.2)
+            read_all_available(master, 0.2)
 
-        # Launch Save workspace from Splash screen via 's'
-        os.write(master, b"s")
-        time.sleep(0.3)
-        save_out = read_all_available(master, 0.4).decode("utf-8",
-                                                          errors="replace")
-        assert "SAVE FILE (DIRECTORY" in save_out, (
-            f"Expected 'SAVE FILE (DIRECTORY' in workspace:\n{save_out}"
-        )
-        assert "Format: [Linux]" in save_out or "Format: [CP/M]" in save_out, (
-            f"Expected format indicator in save workspace:\n{save_out}"
-        )
-        assert "[^F]=Toggle Format" in save_out, (
-            f"Expected format toggle hint in save workspace:\n{save_out}"
-        )
+            # Launch Save workspace from Splash screen via 's'
+            os.write(master, b"s")
+            time.sleep(0.3)
+            save_out = read_all_available(master, 0.4).decode(
+                "utf-8", errors="replace"
+            )
+            assert "SAVE FILE (DIRECTORY" in save_out, (
+                f"Expected 'SAVE FILE (DIRECTORY' in workspace:\n{save_out}"
+            )
+            has_fmt = (
+                "Format: [Linux]" in save_out
+                or "Format: [CP/M]" in save_out
+            )
+            assert has_fmt, (
+                f"Expected format indicator in save workspace:\n{save_out}"
+            )
+            assert "[^F]=Toggle Format" in save_out, (
+                f"Expected format toggle hint in save workspace:\n{save_out}"
+            )
 
-        # Toggle format via Ctrl+F (0x06)
-        os.write(master, b"\x06")
-        time.sleep(0.2)
-        toggle_out = read_all_available(master, 0.4).decode("utf-8",
-                                                            errors="replace")
-        has_toggled = ("Format: [CP/M]" in toggle_out or
-                       "Format: [Linux]" in toggle_out)
-        assert has_toggled, (
-            f"Expected toggled format in save workspace:\n{toggle_out}"
-        )
+            # Toggle format via Ctrl+F (0x06)
+            os.write(master, b"\x06")
+            time.sleep(0.2)
+            toggle_out = read_all_available(master, 0.4).decode(
+                "utf-8", errors="replace"
+            )
+            has_toggled = (
+                "Format: [CP/M]" in toggle_out
+                or "Format: [Linux]" in toggle_out
+            )
+            assert has_toggled, (
+                f"Expected toggled format in save workspace:\n{toggle_out}"
+            )
 
-        # Cancel Save workspace via ESC
-        os.write(master, b"\x1b")
-        time.sleep(0.2)
-        read_all_available(master, 0.2)
+            # Cancel Save workspace via ESC
+            os.write(master, b"\x1b")
+            time.sleep(0.2)
+            read_all_available(master, 0.2)
 
-        # Exit cleanly from splash screen via 'q'
-        os.write(master, b"q")
-        exit_code = wait_pid_with_timeout(pid, 2.0)
-        os.close(master)
+            # Exit cleanly from splash screen via 'q'
+            os.write(master, b"q")
+            exit_code = wait_pid_with_timeout(pid, 2.0)
+            os.close(master)
 
-        assert exit_code == 0, f"Expected exit code 0, got {exit_code}"
+            assert exit_code == 0, f"Expected exit code 0, got {exit_code}"
+    finally:
+        shutil.rmtree(single_dir, ignore_errors=True)
 
-        # Multi-page directory displays pagination controls (Section 7.5)
-        multi_dir = tempfile.mkdtemp()
-        try:
-            for i in range(65):
-                fpath = os.path.join(multi_dir, f"file_{i:02d}.txt")
-                with open(fpath, "w") as f:
-                    f.write("test\n")
-            m_master, m_slave = pty.openpty()
-            m_pid = os.fork()
-            if m_pid == 0:
-                os.chdir(multi_dir)
-                os.close(m_master)
-                os.dup2(m_slave, 0)
-                os.dup2(m_slave, 1)
-                os.dup2(m_slave, 2)
-                os.close(m_slave)
-                os.execl(SE_LINUX_BIN, "se-linux")
-            else:
-                os.close(m_slave)
-                time.sleep(0.3)
-                read_all_available(m_master, 0.2)
-                os.write(m_master, b"o")
-                time.sleep(0.3)
-                multi_out = read_all_available(m_master, 0.4).decode(
-                    "utf-8", errors="replace"
-                )
-                assert "<PgUp>/<PgDn>=Page" in multi_out, (
-                    "Expected page controls in multi-page workspace:\n"
-                    f"{multi_out}"
-                )
-                assert "[Page 1/2]" in multi_out, (
-                    f"Expected [Page 1/2] in multi-page workspace:\n{multi_out}"
-                )
-                os.write(m_master, b"\x1b")
-                time.sleep(0.2)
-                os.write(m_master, b"q")
-                wait_pid_with_timeout(m_pid, 2.0)
-                os.close(m_master)
-        finally:
-            shutil.rmtree(multi_dir, ignore_errors=True)
+    # Multi-page directory displays pagination controls (Section 7.5)
+    multi_dir = tempfile.mkdtemp()
+    try:
+        for i in range(65):
+            fpath = os.path.join(multi_dir, f"file_{i:02d}.txt")
+            with open(fpath, "w") as f:
+                f.write("test\n")
+        m_master, m_slave = pty.openpty()
+        m_pid = os.fork()
+        if m_pid == 0:
+            os.chdir(multi_dir)
+            os.close(m_master)
+            os.dup2(m_slave, 0)
+            os.dup2(m_slave, 1)
+            os.dup2(m_slave, 2)
+            os.close(m_slave)
+            os.execl(SE_LINUX_BIN, "se-linux")
+        else:
+            os.close(m_slave)
+            time.sleep(0.3)
+            read_all_available(m_master, 0.2)
+            os.write(m_master, b"o")
+            time.sleep(0.3)
+            multi_out = read_all_available(m_master, 0.4).decode(
+                "utf-8", errors="replace"
+            )
+            assert "<PgUp>/<PgDn>=Page" in multi_out, (
+                "Expected page controls in multi-page workspace:\n"
+                f"{multi_out}"
+            )
+            assert "[Page 1/2]" in multi_out, (
+                f"Expected [Page 1/2] in multi-page workspace:\n{multi_out}"
+            )
+            os.write(m_master, b"\x1b")
+            time.sleep(0.2)
+            os.write(m_master, b"q")
+            wait_pid_with_timeout(m_pid, 2.0)
+            os.close(m_master)
+    finally:
+        shutil.rmtree(multi_dir, ignore_errors=True)
 
-        print("    [+] Tier 1 file workspaces & dir scanning verified [PASS]")
+    print("    [+] Tier 1 file workspaces & dir scanning verified [PASS]")
 
 
 def test_bug_2_4_18_canonical_config_parser_and_serialization():
