@@ -64,6 +64,16 @@ def find_zesarux():
     return None
 
 
+def ensure_mtools_path():
+    """Prepend hermetically extracted tools/mtools/usr/bin to PATH."""
+    mtools_bin = os.path.join(find_tools_root(), "mtools", "usr", "bin")
+    cur_path = os.environ.get("PATH", "")
+    if os.path.isdir(mtools_bin) and mtools_bin not in cur_path.split(":"):
+        os.environ["PATH"] = (
+            f"{mtools_bin}:{cur_path}" if cur_path else mtools_bin
+        )
+
+
 def test_next_cpm():
     """Verify SE_NEXT.COM binary integrity, TPA and CCP headroom margins."""
     print("[*] Validating SE_NEXT.COM (NextCPM target)...")
@@ -215,6 +225,7 @@ def test_next_disk_deployment():
     )
 
     # If tbblue.mmc and mdir exist on host, populate and verify via mdir
+    ensure_mtools_path()
     mmc_path = os.path.join(PROJECT_DIR, "disks", "tbblue.mmc")
     mmc_base = find_mmc_base()
     if shutil.which("mdir") and shutil.which("mcopy") and (

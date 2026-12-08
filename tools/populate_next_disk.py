@@ -56,8 +56,19 @@ def find_mmc_base() -> str | None:
     return None
 
 
+def ensure_mtools_path() -> None:
+    """Prepend hermetically extracted tools/mtools/usr/bin to PATH."""
+    mtools_bin = os.path.join(find_tools_root(), "mtools", "usr", "bin")
+    cur_path = os.environ.get("PATH", "")
+    if os.path.isdir(mtools_bin) and mtools_bin not in cur_path.split(":"):
+        os.environ["PATH"] = (
+            f"{mtools_bin}:{cur_path}" if cur_path else mtools_bin
+        )
+
+
 def check_mtools() -> bool:
     """Verify mtools utilities (mcopy, mdir) are available."""
+    ensure_mtools_path()
     if not shutil.which("mcopy") or not shutil.which("mdir"):
         print("[-] Error: mtools (mcopy/mdir) not found in PATH.", flush=True)
         return False

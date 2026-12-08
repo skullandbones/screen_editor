@@ -943,7 +943,8 @@ test-fatfs-slot: image
 
 test-fatfs-vfs: image
 	@echo "==> Running FATFS headless VFS integration test suite..."
-	python3 tests/test_fatfs_vfs.py
+	PATH="$(TOOLS_ROOT)/dosfstools/usr/sbin:$$PATH" \
+		python3 tests/test_fatfs_vfs.py
 
 test-fatfs-hook: image
 	@echo "==> Running FATFS Phase 2 VFS hook & status bar test suite..."
@@ -951,11 +952,13 @@ test-fatfs-hook: image
 
 test-next: se-next-cpm se-next-native plugins
 	@echo "==> Running ZX Spectrum Next multi-target test suite..."
-	python3 tests/test_next_targets.py
+	PATH="$(TOOLS_ROOT)/mtools/usr/bin:$$PATH" \
+		python3 tests/test_next_targets.py
 
 test-nextcpm-reg: se-next-cpm plugins
 	@echo "==> Running NextCPM end-to-end regression test suite..."
-	python3 tests/test_nextcpm_regression.py
+	PATH="$(TOOLS_ROOT)/mtools/usr/bin:$$PATH" \
+		python3 tests/test_nextcpm_regression.py
 
 demo-next: se-next-cpm se-next-native
 	@echo "==> Running live ZX Spectrum Next emulator demo..."

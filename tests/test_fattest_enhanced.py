@@ -16,6 +16,7 @@ Tests:
 """
 
 import os
+import shutil
 import sys
 import time
 import tty
@@ -25,14 +26,47 @@ import struct
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(SCRIPT_DIR)
-WORKSPACE_ROOT = os.path.abspath(os.path.join(REPO_ROOT, "..", ".."))
 
-EMU_BIN = os.path.join(WORKSPACE_ROOT, "tools", "rc2014_emu", "rc2014")
+
+def find_tools_root():
+    """Locate shared tools/ directory via env vars or ancestor walk."""
+    for env_key in ("TOOLS_DIR", "TOOL_DIR"):
+        val = os.environ.get(env_key, "")
+        if val and os.path.isdir(val):
+            return os.path.abspath(val)
+    cur = REPO_ROOT
+    for _ in range(5):
+        cand = os.path.join(cur, "tools")
+        if os.path.isdir(os.path.join(cand, "rc2014_emu")):
+            return os.path.abspath(cand)
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    return os.path.abspath(os.path.join(REPO_ROOT, "..", "..", "tools"))
+
+
+def find_mkfs_vfat():
+    """Locate mkfs.vfat on host PATH, /usr/sbin, or tools/dosfstools."""
+    for cand in (
+        shutil.which("mkfs.vfat"),
+        "/usr/sbin/mkfs.vfat",
+        os.path.join(
+            TOOLS_ROOT, "dosfstools", "usr", "sbin", "mkfs.vfat"
+        ),
+    ):
+        if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return "/usr/sbin/mkfs.vfat"
+
+
+TOOLS_ROOT = find_tools_root()
+EMU_BIN = os.path.join(TOOLS_ROOT, "rc2014_emu", "rc2014")
 ROM_FILE = os.path.join(
-    WORKSPACE_ROOT, "tools", "romwbw_src", "Binary", "RC2014_std.rom"
+    TOOLS_ROOT, "romwbw_src", "Binary", "RC2014_std.rom"
 )
 GOLDEN_IMG = os.path.join(
-    WORKSPACE_ROOT, "tools", "romwbw_src", "Binary", "hd1k_combo.img"
+    TOOLS_ROOT, "romwbw_src", "Binary", "hd1k_combo.img"
 )
 IMG_DIR = os.path.join(REPO_ROOT, "disks")
 IMG_FILE = os.path.join(IMG_DIR, "hd1k_combo.img")
@@ -90,8 +124,11 @@ def ensure_fat_test_image(img_file):
     if os.path.getsize(img_file) < target_size:
         with open(img_file, "a") as f:
             f.truncate(target_size)
-    subprocess.run(["/usr/sbin/mkfs.vfat", "-F", "16", "--offset=1050624", img_file, "393216"],
-                   check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(
+        [find_mkfs_vfat(), "-F", "16", "--offset=1050624",
+         img_file, "393216"],
+        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
     part_offset = 1050624 * 512
     slices_content = (
         b"Slice 0: CP/M 2.2 System\r\n"
