@@ -124,13 +124,23 @@ class ByteTransport(Protocol):
 class SerialDriverTransport:
     """Adapts SerialDriver to ByteTransport for CP/NET packet framing."""
 
-    def __init__(self, driver: SerialDriver) -> None:
+    def __init__(
+        self,
+        driver: SerialDriver,
+        stop_evt: Optional[threading.Event] = None,
+    ) -> None:
         self._driver = driver
+        self._stop_evt = stop_evt
+
+    def _check_stopped(self) -> None:
+        if self._stop_evt is not None and self._stop_evt.is_set():
+            raise OSError("CP/NET transport stopped")
 
     def read_exact(self, size: int, timeout: float) -> Optional[bytes]:
         buf = bytearray()
         deadline = time.monotonic() + timeout
         while len(buf) < size:
+            self._check_stopped()
             rem = deadline - time.monotonic()
             if rem <= 0:
                 return None
@@ -145,10 +155,12 @@ class SerialDriverTransport:
         # Pace multi-byte bursts in 2-byte chunks matching the Z180 ASCI1
         # 2-byte hardware RX buffer (1B RDR + 1B shift) and SIO/2 3-byte FIFO
         # so Far RAM plugins (DI between Bank 0 EI polls) never overrun RX.
+        self._check_stopped()
         if len(data) <= 2:
             self._driver.write(data)
             return
         for off in range(0, len(data), 2):
+            self._check_stopped()
             self._driver.write(data[off:off + 2])
             if off + 2 < len(data):
                 time.sleep(0.004)
@@ -884,7 +896,9 @@ class CpnetSerialServer:
                 rtscts=self._rtscts,
             )
             self._driver.open()
-            self._transport = SerialDriverTransport(self._driver)
+            self._transport = SerialDriverTransport(
+                self._driver, stop_evt=self._stop_evt
+            )
 
         self._stop_evt.clear()
         self._thread = threading.Thread(
@@ -959,6 +973,10 @@ class CpnetSerialServer:
                 # 1-byte-RDR UARTs (Z180 ASCI1) consume ACK before ENQ.
                 time.sleep(0.004)
                 ok = send_packet(self._transport, resp, verbose=self._verbose)
+            except AttributeError:
+                if self._stop_evt.is_set():
+                    break
+                raise
             except (SerialException, OSError) as exc:
                 if not self._stop_evt.is_set():
                     time.sleep(0.05)
