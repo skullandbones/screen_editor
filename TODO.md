@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 111 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 113 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.110 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.112 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -2299,6 +2299,45 @@ have been resolved and archived.
       in `_serve_loop()` only when `_stop_evt.is_set()`. Retested live on
       physical RC2014 hardware: `tests/hil/test_cpnet_full_verification_hil.py`
       passed all 8 steps in `237.60s` with zero thread tracebacks.
+
+  - [x] **Bug 2.1.111: `PLUGIN.PRL` Omits `Loaded: [` Label in All-`DYNAMIC`
+    Header Line (`STR_PLUG_SYS_DYN`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 (`SE.COM` and `SEC.COM` executing
+      `PLUGIN.PRL`) — observed in `tests/hil/test_16slot_plugins_hil.py`
+      Step 7.
+    - *Reference*: `plugins/plugin.asm` (`FORMAT_PLUGIN_SYS_LINE`,
+      `STR_PLUG_SYS_DYN`).
+    - *Symptom*: After Bug `2.1.75` (`effa576`) skipped deferred `DYNAMIC`
+      slots (`FAR_BANK == 0xFF`) in `FORMAT_PLUGIN_SYS_LINE`, any all-`DYNAMIC`
+      configuration (zero resident Far RAM banks) takes the `STR_PLUG_SYS_DYN`
+      branch. Because `STR_PLUG_SYS_DYN` was `"Dynamic On-Demand]    "` without
+      `"Loaded: ["`, `PLUGIN.PRL` rendered a malformed unmatched bracket:
+      `Far RAM: [Dynamic On-Demand]    4/16]   TPA Slot: [4KB Overlaid]`.
+    - *Resolution*: Updated `STR_PLUG_SYS_DYN` in `plugins/plugin.asm` to
+      `"Dynamic On-Demand]  Loaded: ["` (exact 72-column width matching the
+      `Bank XXh (32KB)]    Loaded: [` branch) and rebuilt `PLUGIN.PRL`.
+      Verified in `rc2014_emu` and live on physical RC2014 hardware:
+      `tests/hil/test_16slot_plugins_hil.py` passed all 7 steps in `330.42s`.
+
+  - [x] **Bug 2.1.112: `test_tier4_storage.py` and `test_tier5_plugins.py`
+    Lack PDU `cold_boot()` Fallback and Explicit `RESIDENT` Policy [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 HIL harness —
+      `tests/hil/test_tier4_storage.py` and `tests/hil/test_tier5_plugins.py`.
+    - *Reference*: `tests/hil/test_tier4_storage.py` Step 2,
+      `tests/hil/test_tier5_plugins.py` Steps 2 & 4 (`prepare_test_files`).
+    - *Symptom*: When APC PDU Outlet 1 started OFF, both Tier 4 and Tier 5
+      only invoked `ctrl.ping_prompt()` and aborted at Step 2 with
+      `Failed to acquire J> prompt`. Additionally, `test_tier5_plugins.py`
+      generated bare `SLOT0=DIFF.PRL` in `PLUGIN.CFG`, which under the 16-slot
+      default-`DYNAMIC` policy deferred loading `DIFF.PRL` so `[A]` (About)
+      in Step 4 reported `This plugin has no about dialog`.
+    - *Resolution*: Added `ctrl.cold_boot(timeout=40.0)` fallback in Step 2 of
+      both scripts when `ping_prompt()` does not detect `J>`, and updated
+      `test_tier5_plugins.py` to specify `SLOT0=DIFF.PRL,RESIDENT` for Step 4
+      About modal verification. Retested live on physical RC2014 hardware from
+      cold boot: `tests/hil/test_tier4_storage.py` passed in `296.24s` (16KB–
+      32KB 100% byte fidelity) and `tests/hil/test_tier5_plugins.py` passed in
+      `194.35s` (DIFF.PRL About, viewport, merge, and CF fidelity verified).
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
