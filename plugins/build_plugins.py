@@ -559,7 +559,7 @@ def main():
     subprocess.run([sys.executable, mkprl_bin, "-n", "GIT",
                     "-o", os.path.join(plugin_dir, "GIT.PRL"),
                     "--size", "16k", "--far", "--modal",
-                    "--has-about", "--has-config", "--bss", "7000",
+                    "--has-about", "--has-config", "--bss", "7100",
                     os.path.join(plugin_dir, "git_100.bin"),
                     os.path.join(plugin_dir, "git_200.bin")], check=True)
 
