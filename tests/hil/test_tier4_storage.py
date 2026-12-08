@@ -164,14 +164,17 @@ def run_tier4_storage_test(
                               xm_drive="A:")
 
     print("[*] Step 2: Synchronizing CP/M prompt at Drive J:...", flush=True)
-    if not ctrl.ping_prompt(max_retries=3, timeout=5.0):
+    if not ctrl.ping_prompt(max_retries=2, timeout=3.0):
         print("[*] Prompt not at J>; resetting console buffers...", flush=True)
         ser.reset_buffers()
         ser.write(b"\r\nJ:\r\n")
-        if not ctrl.ping_prompt(max_retries=3, timeout=5.0):
-            print("[-] Step 2: Failed to acquire J> prompt.", flush=True)
-            ser.close()
-            return False
+        if not ctrl.ping_prompt(max_retries=2, timeout=3.0):
+            print("[*] Step 2: Console unresponsive; cold-booting RC2014...",
+                  flush=True)
+            if not ctrl.cold_boot(timeout=40.0):
+                print("[-] Step 2: Failed to acquire J> prompt.", flush=True)
+                ser.close()
+                return False
     print("[+] Step 2: Synchronized at Drive J: prompt (J>).", flush=True)
 
     scratch_dir = os.path.join(repo_root, "scratch")
