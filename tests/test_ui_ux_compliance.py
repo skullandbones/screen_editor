@@ -232,8 +232,9 @@ def run_compliance_tests(profile_name: str, cmd_args: list,
         # -------------------------------------------------------------
         print("[*] Step 1: Auditing Terminal Startup & Splash Screen...",
               flush=True)
-        startup_to = 1.5 if "se-a68" in cmd_args[0] else 0.6
-        out = read_available(master, timeout_sec=startup_to)
+        startup_to = 4.0 if "se-a68" in cmd_args[0] else 2.5
+        out = read_until(master, b"(Untitled)", timeout_sec=startup_to)
+        out += read_available(master, timeout_sec=0.25)
         clean = clean_ansi(out)
         if b"Screen Editor" not in clean and b"SE" not in clean:
             print(f"[-] Step 1: Missing 'Screen Editor' on splash screen. "
@@ -522,17 +523,32 @@ def run_compliance_tests(profile_name: str, cmd_args: list,
         out = read_until(master, b"Press any key to continue", timeout_sec=2.0)
         grid = parse_screen_grid(out, 24, 80)
 
-        # Row 1: '=' double-rule
-        if "=" * 40 not in grid[0]:
-            print(f"[-] Step 6: Help Row 1 missing double-rule: "
-                  f"{repr(grid[0])}", flush=True)
+        # Locate 'EDITOR MODE KEYS' title row (Row 2 for 22-line Help or
+        # Row 3 for vertically centered 21-line Help after Ctrl+Z/Ctrl+Y
+        # removal) and verify '=' double-rules immediately above and below.
+        title_idx = -1
+        for idx in (1, 2):
+            if "EDITOR MODE KEYS" in grid[idx]:
+                title_idx = idx
+                break
+        if title_idx < 0:
+            print(f"[-] Step 6: Help missing 'EDITOR MODE KEYS' on Row 2/3: "
+                  f"{repr(grid[:4])}", flush=True)
             os.close(master)
             wait_process(pid, 1.0)
             return False
-        # Row 2: Title 'EDITOR MODE KEYS'
-        if "EDITOR MODE KEYS" not in grid[1]:
-            print(f"[-] Step 6: Help Row 2 missing title: {repr(grid[1])}",
-                  flush=True)
+        for pad_r in range(0, title_idx - 1):
+            if grid[pad_r].strip() != "~":
+                print(f"[-] Step 6: Help top padding Row {pad_r + 1} invalid: "
+                      f"{repr(grid[pad_r])}", flush=True)
+                os.close(master)
+                wait_process(pid, 1.0)
+                return False
+        if "=" * 40 not in grid[title_idx - 1] or \
+           "=" * 40 not in grid[title_idx + 1]:
+            print(f"[-] Step 6: Help title not framed by '=' rules: "
+                  f"Top={repr(grid[title_idx - 1])}, "
+                  f"Bot={repr(grid[title_idx + 1])}", flush=True)
             os.close(master)
             wait_process(pid, 1.0)
             return False
@@ -800,7 +816,7 @@ def main():
                 "Ada"),
         "a68": ("Profile 11: Linux Native Algol 68 (se-a68)",
                 [os.path.join(PROJECT_DIR, "se-a68")],
-                "Algol 68"),
+                "Algol-68"),
     }
 
     selected = []

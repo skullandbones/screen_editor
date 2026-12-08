@@ -226,7 +226,7 @@
   "tests/test_ui_ux_compliance.py": {
    "rules": ["PYSEC-011"],
    "reason": "pty.fork() child launches editor binary via os.execvpe.",
-   "sha256": "82bd2d897168ef486a89002d8684cbd0603df8c5b25539df3861e0d7c104f2e0"
+   "sha256": "ab0c56941e9b7a740d171fedd259083b265f4173e30cce604d2ce47897903ede"
   },
   "tools/demo_next.py": {
    "rules": ["PYSEC-004"],
