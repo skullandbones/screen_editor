@@ -2339,6 +2339,100 @@ have been resolved and archived.
       32KB 100% byte fidelity) and `tests/hil/test_tier5_plugins.py` passed in
       `194.35s` (DIFF.PRL About, viewport, merge, and CF fidelity verified).
 
+  - [x] **Bug 2.1.113: `GIT.PRL` Status Bar Left-Aligned, Missing Closing
+    Border, and Relies on `ESC[K` Reverse-Video Fill (80x24 & 120x40)
+    [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `GIT.PRL` (`plugins/git.asm`).
+    - *Reference*: `plugins/git.asm` (`DRAW_STATUS_ROW`, `STR_STAT_L`,
+      `STR_STAT_80`, `STR_STAT_120`, `STR_STAT_R`), `docs/UI_UX_DESIGN.md`
+      Section 4.2–4.3, `docs/CPNET_GIT_DESIGN.md` Section 6.1,
+      `tests/test_git_prl_geometry.py`.
+    - *Symptom*: In 120x40 mode, the bottom status bar started at column 1
+      instead of centering the 78-character enclosed block with 21 leading
+      reverse-video spaces; in both 80x24 and 120x40, it omitted Field 5
+      padding and the closing ` |` border and relied on `ESC[K` (`STR_VT_EL`)
+      for reverse-video fill (leaving trailing columns un-inverted on non-BCE
+      terminals).
+    - *Root Cause*: `DRAW_STATUS_ROW` omitted `(HOST_COLS - 78) / 2`
+      symmetrical margins, omitted Field 5 17-char padding + ` |`, and used
+      `STR_VT_EL` instead of explicit reverse-video trailing spaces.
+    - *Resolution*: Rewrote `DRAW_STATUS_ROW` and `STR_STAT_L` in
+      `plugins/git.asm` to match `SE.COM`'s `RENDER_STATUS_BAR` (`1+78+1=80`
+      in 80x24, `21+78+21=120` in 120x40, full inverse-video space padding,
+      and closing ` |`). Verified live via `tests/test_git_prl_geometry.py`.
+
+  - [x] **Bug 2.1.114: `GIT.PRL` Login Screen Omits Universal Tier 3 Status
+    Bar (`HOST_ROWS`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `GIT.PRL` (`plugins/git.asm`).
+    - *Reference*: `plugins/git.asm` (`DO_LOGIN_MODAL`, `DLM_DRAW`),
+      `docs/UI_UX_DESIGN.md` Section 4.1, `tests/test_git_prl_geometry.py`.
+    - *Symptom*: Opening `GIT.PRL` cleared the terminal and displayed the
+      7-line login modal with Row 24 (80x24) / Row 40 (120x40) left blank.
+    - *Root Cause*: `DLM_DRAW` emitted `STR_VT_CLR` and rendered only the
+      modal box without calling `DRAW_STATUS_ROW`.
+    - *Resolution*: Added `CALL DRAW_STATUS_ROW` inside `DLM_DRAW` right
+      after `STR_VT_CLR` so Row 24 / Row 40 always renders the canonical
+      centered inverse-video status bar on the Login screen. Verified in both
+      80x24 and 120x40 via `tests/test_git_prl_geometry.py`.
+
+  - [x] **Bug 2.1.115: `GIT.PRL` Command Input Box Hardcoded to 64-Character
+    80-Column Width in 120x40 Mode [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `GIT.PRL` (`plugins/git.asm`, `plugins/build_plugins.py`).
+    - *Reference*: `plugins/git.asm` (`MAX_CMD_80`, `MAX_CMD_120`,
+      `CMD_MAX_CUR`, `DRAW_CMD_ROW`, `CMD_BUF`, `HIST_BUF`),
+      `tests/test_git_prl_geometry.py`.
+    - *Symptom*: In 120x40 mode, the command input box (`git > [ ... ]`)
+      spanned only columns 1..74 (`MAX_CMD_LEN = 64`), leaving columns 75..120
+      unused for long `clone` URLs or `commit -m` commands.
+    - *Root Cause*: `UI_LOOP`, `DRAW_CMD_ROW`, `EXEC_CURRENT_CMD`, and
+      `EBC_URL` hardcoded `MAX_CMD_LEN = 64` with 68-byte `CMD_BUF` /
+      `HIST_STRIDE`.
+    - *Resolution*: Added dynamic `CMD_MAX_CUR` (`64` in 80x24, `104` in
+      120x40 -> columns 1..114, fitting `16 + 104 = 120 <= 128 B` CP/NET
+      packet budget), expanded `CMD_BUF` and `HIST_STRIDE` to `108 B`, and
+      updated `--bss` to `7100` in `plugins/build_plugins.py`. Verified
+      84-character command roundtrip in 120x40 via
+      `tests/test_git_prl_geometry.py`.
+
+  - [x] **Bug 2.1.116: `GIT.PRL` Modal Vertical Centering Hardcodes Height 10
+    Across All Dialogs [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `GIT.PRL` (`plugins/git.asm`).
+    - *Reference*: `plugins/git.asm` (`CALC_MODAL_POS`, `SHOW_MSG_MODAL`,
+      `DO_LOGIN_MODAL`, `DO_GIT_ABOUT`, `DO_GIT_CONFIG`, `ACT_SWITCH_REPO`,
+      `ACT_SHOW_HELP`), `docs/UI_UX_DESIGN.md` Section 7,
+      `tests/test_git_prl_geometry.py`.
+    - *Symptom*: Shorter modals (6-line alerts, 7-line Login, 8-line
+      About/Config, and 6..9-line Repo Switcher) rendered 1–2 rows above
+      vertical center in 80x24 and 120x40.
+    - *Root Cause*: `CALC_MODAL_POS` hardcoded `SUB 10` instead of computing
+      `((HOST_ROWS - 1) - box_height) / 2 + 1` per dialog.
+    - *Resolution*: Parameterized `CALC_MODAL_POS` to accept exact modal row
+      height in `A` (`6`, `7`, `8`, `10`, or `5 + min(REPO_COUNT, 4)`) and
+      center above the Tier 3 status bar row (`HOST_ROWS - 1`). Verified exact
+      row/col coordinates for About, Login, Help, and Repo modals in both
+      80x24 and 120x40 via `tests/test_git_prl_geometry.py`.
+
+  - [x] **Bug 2.1.117: `GIT.PRL` Output Viewport `PgDn` Lacks EOF Clamp and
+    Uses Fixed 6-Line Scroll Step in 120x40 [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (Z80 / Z180, RomWBW CP/M 2.2) —
+      `GIT.PRL` (`plugins/git.asm`).
+    - *Reference*: `plugins/git.asm` (`UI_PGUP`, `UI_PGDN`, `GET_PG_STEP`,
+      `CALC_MAX_OUT_SCROLL`), `tests/test_git_prl_geometry.py`.
+    - *Symptom*: Pressing `PgDn` (`Ctrl+V`) repeatedly scrolled `OUT_SCROLL`
+      past EOF into a blank output viewport (and wrapped at 255), while paging
+      only 6 lines across a 33-row 120x40 viewport.
+    - *Root Cause*: `UI_PGDN` unconditionally added `6` without clamping to
+      `max(0, total_lines - VP_HEIGHT)` or scaling page step to `HOST_ROWS`.
+    - *Resolution*: Added `GET_PG_STEP` (`6` in 80x24, `16` in 120x40) and
+      `CALC_MAX_OUT_SCROLL` (saturating line count minus `VP_HEIGHT`) in
+      `plugins/git.asm`, clamping `UI_PGDN` at EOF and skipping redundant
+      redraws. Verified 45-line `log` paging/clamping in both 80x24 and 120x40
+      via `tests/test_git_prl_geometry.py`.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
