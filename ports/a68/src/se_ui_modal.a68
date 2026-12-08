@@ -392,7 +392,9 @@ PROC modal prompt text = (
   hal console puts(prompt label);
 
   INT field col = left + 4 + UPB prompt label;
-  STRING footer = "[Enter]=Confirm        [ESC]=Cancel";
+  STRING footer = (title = "Goto Line" |
+                   "[Enter]=Goto Line     [ESC]=Cancel" |
+                   "[Enter]=Confirm        [ESC]=Cancel");
   INT fpad = (inner w - UPB footer) % 2;
   hal console locate(top + 5, left + 1 + fpad);
   hal console puts(footer);
