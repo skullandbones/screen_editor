@@ -58,7 +58,7 @@ def prepare_test_files(scratch_dir: str):
         b"Line 6: Epilogue text\r\n"
     )
     cfg_lines = [
-        b"SLOT0=DIFF.PRL\r\n",
+        b"SLOT0=DIFF.PRL,RESIDENT\r\n",
         b"SLOT1=\r\n",
         b"SLOT2=\r\n",
         b"SLOT3=\r\n",
@@ -116,13 +116,16 @@ def run_tier5_plugin_test(
 
     # Step 2: Synchronize CP/M prompt at Drive J:
     print("[*] Step 2: Synchronizing CP/M prompt at Drive J:...", flush=True)
-    if not ctrl.ping_prompt(max_retries=3, timeout=5.0):
+    if not ctrl.ping_prompt(max_retries=2, timeout=3.0):
         ctrl.exit_running_se(timeout=4.0)
         ser.write(b"\r\nJ:\r\n")
-        if not ctrl.ping_prompt(max_retries=3, timeout=5.0):
-            print("[-] Step 2: Failed to acquire J> prompt.", flush=True)
-            ser.close()
-            return False
+        if not ctrl.ping_prompt(max_retries=2, timeout=3.0):
+            print("[*] Step 2: Console unresponsive; cold-booting RC2014...",
+                  flush=True)
+            if not ctrl.cold_boot(timeout=40.0):
+                print("[-] Step 2: Failed to acquire J> prompt.", flush=True)
+                ser.close()
+                return False
     print("[+] Step 2: Synchronized at Drive J: prompt (J>).", flush=True)
 
     # Step 3: Deploy plugin binaries and test documents to Drive J:
