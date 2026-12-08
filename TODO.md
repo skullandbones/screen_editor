@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 109 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 111 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.108 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.110 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -2257,6 +2257,48 @@ have been resolved and archived.
       Verified on RomWBW emulator (`test_git_com_emu.py`) and physical RC2014
       hardware (`test_cpnet_plugin_hil.py`, `test_git_plugin_hil.py`,
       `test_term_plugin_hil.py`).
+
+  - [x] **Bug 2.1.109: `XModemDeployer.erase_file()` Fails on Underscore
+    CP/M 8.3 Filenames Under CP/M 2.2 CCP (`LONG_FIL.ASM`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 HIL harness —
+      `tests/hil/xmodem_transfer.py` (observed in
+      `tests/hil/test_git_clone_hil.py` Step 6).
+    - *Reference*: `tests/hil/xmodem_transfer.py` (`cpm_ccp_era_pattern`,
+      `XModemDeployer.erase_file`), `tests/hil/test_git_clone_hil.py` Step 6.
+    - *Symptom*: In `test_git_clone_hil.py` Step 6, `XModemDeployer.send_file`
+      issued `ERA LONG_FIL.ASM` before launching `A:XM R LONG_FIL.ASM`, yet
+      `XM v12.5` aborted with `++ File exists, use a different name ++`.
+      DRI CP/M 2.2 CCP's built-in `delim` parser treats `_` (`0x5F`) as a
+      filename delimiter (`= _ . : ; < >`), so `ERA LONG_FIL.ASM` parsed
+      only `LONG` and left `J0:LONG_FIL.ASM` intact, whereas `GIT.COM`
+      (BDOS) and `XM.COM` (raw `0x0080` tail) both accept literal `_`.
+    - *Resolution*: Added `cpm_ccp_era_pattern()` in
+      `tests/hil/xmodem_transfer.py` to map `_` to CP/M's single-character
+      wildcard `?` before issuing CCP `ERA` (e.g. `ERA LONG?FIL.ASM`).
+      Retested live on physical RC2014 hardware:
+      `tests/hil/test_git_clone_hil.py` passed all 8 steps in `222.98s`
+      (`106` CP/NET packets served, mapped commit, `--CONVERT`, and
+      `GIT.PRL` inline `--subdir` clone verified).
+
+  - [x] **Bug 2.1.110: `CpnetSerialServer.stop()` Socket Teardown Race Raises
+    Unhandled `AttributeError` in `_serve_loop()` [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/NET HIL host server over TCP serial
+      bridge (`socket://`) — `tests/hil/cpnet_server.py` (observed in
+      `tests/hil/test_cpnet_full_verification_hil.py` after Step 8).
+    - *Reference*: `tests/hil/cpnet_server.py` (`SerialDriverTransport`,
+      `CpnetSerialServer.start`, `CpnetSerialServer._serve_loop`).
+    - *Symptom*: When `CpnetSerialServer.stop()` sets `_stop_evt` while
+      `_serve_loop()` is blocked inside `send_packet()` retries (up to 10s),
+      `self._thread.join(timeout=3.0)` returns early and `self._driver.close()`
+      clears pyserial's `_socket` to `None`. The background thread's next
+      `read()` raises `AttributeError: 'NoneType' object has no attribute
+      'recv'`, printing an unhandled thread traceback.
+    - *Resolution*: Wired `stop_evt` into `SerialDriverTransport` so
+      `read_exact()` and `write_all()` raise `OSError` immediately upon
+      shutdown before the socket closes, and guarded teardown `AttributeError`
+      in `_serve_loop()` only when `_stop_evt.is_set()`. Retested live on
+      physical RC2014 hardware: `tests/hil/test_cpnet_full_verification_hil.py`
+      passed all 8 steps in `237.60s` with zero thread tracebacks.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
