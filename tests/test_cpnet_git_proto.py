@@ -401,16 +401,17 @@ def run_tests() -> bool:
                   f"Buffer: {repr(out_c)}", flush=True)
             return False
 
-        # Verify commit message stripped '#' comment line
+        # Verify commit message stripped '#' comment line & kept body
         rc, ex, _, _, out_log = exec_git(
-            git_srv, sid, sess_id, "MYPROJ", "log -n 1"
+            git_srv, sid, sess_id, "MYPROJ", "log -n 1 --format=%B"
         )
-        if b"Initial CP/M Z80 commit" not in out_log or b"# Enter" in out_log:
+        exp_msg = b"Initial CP/M Z80 commit\r\n\r\nMulti-line body preserved."
+        if exp_msg not in out_log or b"# Enter" in out_log:
             print(f"[-] Step 4: Commit body incorrect. Buffer: {repr(out_log)}",
                   flush=True)
             return False
 
-        # Create branch 'dev', modify MAIN.ASM, commit, switch back
+        # Create branch 'dev', modify MAIN.ASM, commit with -m title & body
         rc, ex, _, _, _ = exec_git(
             git_srv, sid, sess_id, "MYPROJ", "checkout -b dev"
         )
@@ -420,9 +421,17 @@ def run_tests() -> bool:
             git_srv, sid, sess_id, "MYPROJ", "MAIN.ASM", v2_cpm
         ) == GIT_OK
         rc, ex, _, _, _ = exec_git(
-            git_srv, sid, sess_id, "MYPROJ", 'commit -am "Dev edit"'
+            git_srv, sid, sess_id, "MYPROJ",
+            'commit -am "Dev edit" -m "Second paragraph body"',
         )
         assert rc == GIT_OK and ex == 0
+        rc, ex, _, _, out_dev_log = exec_git(
+            git_srv, sid, sess_id, "MYPROJ", "log -n 1 --format=%B"
+        )
+        if b"Dev edit\r\n\r\nSecond paragraph body" not in out_dev_log:
+            print(f"[-] Step 4: Multi-'-m' commit body incorrect. "
+                  f"Buffer: {repr(out_dev_log)}", flush=True)
+            return False
 
         rc, ex, oflags, br_back, _ = exec_git(
             git_srv, sid, sess_id, "MYPROJ", f"checkout {br}"

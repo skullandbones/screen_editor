@@ -281,10 +281,14 @@ def main() -> int:
                     print(f"[-] Step 5: Ctrl+E failed to open GITMSG.TMP. "
                           f"Buffer: {repr(out_ed2[-350:])}", flush=True)
                     return 1
-                # Insert commit message at top of GITMSG.TMP and save (^S)
-                write_paced(
-                    drv_a, b"HIL commit from RC2014 SE.COM\r", delay=0.05
+                # Insert commit title, blank line, and multi-line body (>128B)
+                hil_msg = (
+                    b"HIL commit from RC2014 SE.COM\r"
+                    b"\r"
+                    b"Why:\r"
+                    b"- Verify title and multi-line body over hardware UART2.\r"
                 )
+                write_paced(drv_a, hil_msg, delay=0.05)
                 time.sleep(0.3)
                 drv_a.write(b"\x13")
                 out_sv = drv_a.read_until(
@@ -317,14 +321,19 @@ def main() -> int:
                 log_msg = git_run(
                     hil_repo, "log", "-1", "--format=%B"
                 ).stdout.strip()
-                if (log_msg != "HIL commit from RC2014 SE.COM"
+                exp_msg = (
+                    "HIL commit from RC2014 SE.COM\n\n"
+                    "Why:\n"
+                    "- Verify title and multi-line body over hardware UART2."
+                )
+                if (log_msg != exp_msg
                         or b"Body: none" not in out_cm):
                     print(f"[-] Step 5: Commit or GITMSG cleanup failed! "
                           f"log={repr(log_msg)} buf={repr(out_cm[-350:])}",
                           flush=True)
                     return 1
                 print("[+] Step 5: CRC32 upload, Ctrl+E SE.COM edit, '#' "
-                      "stripping, and commit verified.", flush=True)
+                      "stripping, and multi-line commit verified.", flush=True)
 
                 # ---- Step 6: Branch checkout rollback & lowercase ignore ----
                 print("[*] Step 6: Testing branch dev -> master rollback & "
