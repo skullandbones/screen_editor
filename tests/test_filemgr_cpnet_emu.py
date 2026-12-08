@@ -351,6 +351,8 @@ MOCK_HBIOS:
 \tCP\t01H
 \tJP\tNZ,0FFF0H
 \tLD\tA,B
+\tCP\t03H
+\tJR\tZ,MH_CIOOST
 \tCP\t02H
 \tJR\tZ,MH_CIOIST
 \tCP\t00H
@@ -358,6 +360,10 @@ MOCK_HBIOS:
 \tCP\t01H
 \tJR\tZ,MH_CIOOUT
 \tJP\t0FFF0H
+
+MH_CIOOST:
+\tLD\tA,1
+\tRET
 
 MH_SYSGET:
 \tLD\tA,C
@@ -535,7 +541,11 @@ def run_test() -> bool:
     t0 = time.monotonic()
     ws = os.path.abspath(os.path.join(REPO_ROOT, "..", ".."))
     if not os.path.isdir(os.path.join(ws, "tools")):
-        ws = os.path.abspath(os.path.join(REPO_ROOT, "..", "screen_editor"))
+        ws3 = os.path.abspath(os.path.join(REPO_ROOT, "..", "..", ".."))
+        if os.path.isdir(os.path.join(ws3, "tools")):
+            ws = ws3
+        else:
+            ws = os.path.abspath(os.path.join(REPO_ROOT, "..", "screen_editor"))
 
     emu = os.path.join(ws, "tools", "rc2014_emu", "rc2014")
     rom = os.path.join(ws, "tools", "romwbw_src", "Binary", "RC2014_std.rom")

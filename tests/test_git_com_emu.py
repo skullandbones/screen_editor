@@ -84,13 +84,15 @@ HBIOS_HOOK:
 \tLD\tA,B
 \tCP\t0F8H
 \tJR\tZ,HH_SYSGET
-\tCP\t3
+\tCP\t4
 \tJR\tNC,HH_PASS
 \tLD\tA,C
 \tDEC\tA
 \tJR\tNZ,HH_PASS
 \tPOP\tAF
 \tLD\tA,B
+\tCP\t3
+\tJR\tZ,HH_OST
 \tCP\t2
 \tJR\tZ,HH_IST
 \tOR\tA
@@ -98,6 +100,9 @@ HBIOS_HOOK:
 \tDEC\tA
 \tJR\tZ,HH_OUT
 \tJR\tSAVED_JP
+HH_OST:
+\tLD\tA,1
+\tRET
 HH_PASS:
 \tPOP\tAF
 SAVED_JP:
@@ -719,7 +724,11 @@ def main() -> int:
     t0 = time.monotonic()
     ws = os.path.abspath(os.path.join(REPO_ROOT, "..", ".."))
     if not os.path.isdir(os.path.join(ws, "tools")):
-        ws = os.path.abspath(os.path.join(REPO_ROOT, "..", "screen_editor"))
+        ws3 = os.path.abspath(os.path.join(REPO_ROOT, "..", "..", ".."))
+        if os.path.isdir(os.path.join(ws3, "tools")):
+            ws = ws3
+        else:
+            ws = os.path.abspath(os.path.join(REPO_ROOT, "..", "screen_editor"))
 
     emu = os.path.join(ws, "tools", "rc2014_emu", "rc2014")
     rom = os.path.join(ws, "tools", "romwbw_src", "Binary", "RC2014_std.rom")

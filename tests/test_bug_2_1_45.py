@@ -118,6 +118,8 @@ HBIOS_HOOK:
 \tCP\t01H
 \tJR\tNZ,SAVED_JP
 \tLD\tA,B
+\tCP\t03H
+\tJR\tZ,HH_OST
 \tCP\t02H
 \tJR\tZ,HH_IST
 \tCP\t00H
@@ -126,6 +128,10 @@ HBIOS_HOOK:
 \tJR\tZ,HH_OUT
 SAVED_JP:
 \tDS\t3,0
+
+HH_OST:
+\tLD\tA,1
+\tRET
 
 HH_SYSGET:
 \tLD\tA,C
@@ -452,7 +458,11 @@ def run_test() -> bool:
     t0 = time.monotonic()
     ws = os.path.abspath(os.path.join(REPO_ROOT, "..", ".."))
     if not os.path.isdir(os.path.join(ws, "tools")):
-        ws = os.path.abspath(os.path.join(REPO_ROOT, "..", "screen_editor"))
+        ws3 = os.path.abspath(os.path.join(REPO_ROOT, "..", "..", ".."))
+        if os.path.isdir(os.path.join(ws3, "tools")):
+            ws = ws3
+        else:
+            ws = os.path.abspath(os.path.join(REPO_ROOT, "..", "screen_editor"))
 
     emu = os.path.join(ws, "tools", "rc2014_emu", "rc2014")
     rom = os.path.join(ws, "tools", "romwbw_src", "Binary", "RC2014_std.rom")
