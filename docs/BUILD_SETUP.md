@@ -43,7 +43,12 @@ experiment/
 │   ├── algol68g/                   # Algol 68 Genie interpreter & wrappers
 │   ├── jdk/                        # OpenJDK Java compiler & runtime
 │   ├── rust/                       # Rust compiler (rustc) & Cargo
-│   └── cpmtools/                   # RomWBW diskdefs & disk utilities
+│   ├── cpmtools/                   # RomWBW diskdefs & disk utilities
+│   ├── mtools/                     # FAT16/32 SD/MMC tools (mcopy/mdir)
+│   ├── dosfstools/                 # FAT filesystem tools (mkfs.vfat)
+│   ├── unzip/                      # Info-ZIP unzip / zipinfo utilities
+│   ├── zip/                        # Info-ZIP archive creation utility
+│   └── xxd/                        # Hex dump and binary inspection tool
 └── src/
     └── screen_editor/              # Main repository (master branch)
     └── se.com_dev/
@@ -85,9 +90,9 @@ To install all compiler and toolchain prerequisites system-wide using root
   sudo apt-get update && sudo apt-get install -y \
       build-essential gcc g++ gfortran gnat fpc golang-go sbcl algol68g \
       default-jdk rustc cargo perl libmodern-perl-perl python3 \
-      python3-pip python3-venv cpmtools mtools curl unzip tar \
-      pkg-config git bison flex m4 libxml2-dev libicu-dev liblzma-dev \
-      zlib1g-dev libboost-all-dev texinfo libgmp-dev
+      python3-pip python3-venv cpmtools mtools dosfstools curl unzip zip \
+      xxd tar pkg-config git bison flex m4 libxml2-dev libicu-dev \
+      liblzma-dev zlib1g-dev libboost-all-dev texinfo libgmp-dev
   ```
 
 - **Fedora / RHEL**:
@@ -95,8 +100,9 @@ To install all compiler and toolchain prerequisites system-wide using root
   sudo dnf install -y \
       gcc gcc-c++ make gcc-gfortran gcc-gnat fpc golang sbcl \
       java-21-openjdk-devel perl perl-Modern-Perl python3 \
-      cpmtools mtools curl unzip tar pkg-config git \
-      bison flex libxml2-devel zlib-devel boost-devel texinfo gmp-devel
+      cpmtools mtools dosfstools curl unzip zip vim-common tar pkg-config \
+      git bison flex libxml2-devel zlib-devel boost-devel texinfo \
+      gmp-devel
   ```
 
 If using system packages, the `Makefile` automatically discovers and uses
@@ -243,6 +249,79 @@ chmod +x rc2014
 # Verify emulator build
 ./rc2014 -h 2>&1 | head -n 5
 ```
+
+### 3.4 Host Disk, Archive & Inspection Utilities (`tools/`)
+
+Several FAT filesystem, ZX Spectrum Next MMC, and diagnostic test suites depend
+on standard Linux disk and archive utilities:
+
+| Package | Key Binaries | Primary Role in SE Build & Tests |
+| :--- | :--- | :--- |
+| **`mtools`** | `mcopy`, `mdir`, `mtype` | Next `tbblue.mmc` FAT tools |
+| **`dosfstools`** | `mkfs.vfat`, `fsck.vfat` | FAT16 partition test formatter |
+| **`unzip`** | `unzip`, `zipinfo` | Extract RomWBW & `cpm3bin_unix.zip` |
+| **`zip`** | `zip` | Create zip archives & test fixtures |
+| **`xxd`** | `xxd` | Hex dump inspection of binaries |
+
+- **`mtools`** (`mcopy`, `mdir`, `mmd`, `mdel`, `mtype`): populates and
+  verifies FAT partitions inside `disks/tbblue.mmc` for `make test-next`,
+  `make test-nextcpm-reg`, `tools/populate_next_disk.py`, and
+  `tools/next_cpm_setup.py`.
+- **`dosfstools`** (`mkfs.vfat`, `mkfs.fat`, `fsck.vfat`): formats FAT16 test
+  partitions on `disks/hd1k_combo.img` for `make test-fatfs-vfs` and
+  `tests/test_fattest_enhanced.py`.
+
+#### Method A: Host System Packages (Requires `sudo`)
+- **Debian / Ubuntu**:
+  ```bash
+  sudo apt-get update && sudo apt-get install -y \
+      mtools dosfstools unzip zip xxd
+  ```
+- **Fedora / RHEL**:
+  ```bash
+  sudo dnf install -y mtools dosfstools unzip zip vim-common
+  ```
+
+#### Method B: Hermetic User-Space Extraction (Unprivileged / Containers)
+When `sudo` or system package installation is unavailable (see `AGENTS.md`
+Section 3.4), extract these `.deb` packages directly into `tools/` using a
+private user-space apt cache:
+
+```bash
+APT_USER=/tmp/apt_user_utils
+mkdir -p "$APT_USER/lists/partial" "$APT_USER/cache/archives/partial" \
+    "$APT_USER/debs"
+touch "$APT_USER/status"
+APT_OPTS="-o Dir::State::lists=$APT_USER/lists \
+  -o Dir::Cache=$APT_USER/cache -o Dir::State::status=$APT_USER/status"
+
+apt-get $APT_OPTS update
+cd "$APT_USER/debs"
+apt-get $APT_OPTS download mtools dosfstools unzip zip xxd
+
+TOOLS_DIR=/home/ai_user/projects/experiment/tools
+for pkg in mtools dosfstools unzip zip xxd; do
+    mkdir -p "$TOOLS_DIR/$pkg"
+    for deb in ${pkg}_*.deb; do
+        dpkg -x "$deb" "$TOOLS_DIR/$pkg"
+    done
+done
+```
+
+Verify the extracted binaries:
+```bash
+"$TOOLS_DIR/mtools/usr/bin/mtools" --version | head -n 1
+"$TOOLS_DIR/dosfstools/usr/sbin/mkfs.vfat" --help 2>&1 | head -n 1
+"$TOOLS_DIR/unzip/usr/bin/unzip" -v | head -n 1
+"$TOOLS_DIR/zip/usr/bin/zip" -v | head -n 1
+"$TOOLS_DIR/xxd/usr/bin/xxd" -v 2>&1 | head -n 1
+```
+
+The `Makefile` targets (`test-next`, `test-nextcpm-reg`, `test-fatfs-vfs`) and
+Python helpers (`tests/test_next_targets.py`, `tools/populate_next_disk.py`,
+`tests/test_fatfs_vfs.py`, `tests/test_fattest_enhanced.py`) automatically
+discover `tools/mtools/usr/bin` and `tools/dosfstools/usr/sbin` when those
+binaries are absent from the system `PATH`.
 
 ---
 
@@ -451,17 +530,22 @@ The Next CP/M build relies on `disks/tbblue.mmc`. ZEsarUX distributions bundle
 the base NextZXOS image (`tbblue.mmc`). To configure CP/M 3 on the image:
 
 1. Download the CP/M 3 system files archive (licensed from The Unofficial CP/M
-   Web Site):
+   Web Site) into `tools/zesarux/` and stage a copy into the workspace `disks/`
+   directory:
    ```bash
-   curl -fLo cpm3bin_unix.zip \
+   curl -fLo tools/zesarux/cpm3bin_unix.zip \
        http://www.cpm.z80.de/download/cpm3bin_unix.zip
+   mkdir -p disks
+   cp tools/zesarux/cpm3bin_unix.zip disks/cpm3bin_unix.zip
    ```
+   *(Alternatively, set `export CPM3_ZIP=/path/to/cpm3bin_unix.zip`.)*
 2. Initialize and configure the disk image using `tools/next_cpm_setup.py`:
    ```bash
-   python3 tools/next_cpm_setup.py prepare --zip cpm3bin_unix.zip
+   python3 tools/next_cpm_setup.py prepare --zip disks/cpm3bin_unix.zip
    ```
-   *(Note: This requires `mtools` (`mcopy`, `mdir`) installed on the host:
-   `sudo apt install -y mtools` or `sudo dnf install -y mtools`).*
+   *(Requires `mtools` (`mcopy`, `mdir`, `mmd`, `mdel`, `mtype`); install via
+   system package or hermetic extraction into `tools/mtools/` per Section
+   3.4.)*
 
 #### 4.2.3 Headless Decoupling via `tools/fake_libs/`
 To run ZEsarUX headlessly in automated test harnesses and CI environments

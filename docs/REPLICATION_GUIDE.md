@@ -22,6 +22,8 @@ sudo apt-get install -y \
     git \
     curl \
     unzip \
+    zip \
+    xxd \
     pkg-config \
     bison \
     flex \
@@ -34,6 +36,8 @@ sudo apt-get install -y \
     libgmp-dev \
     libmodern-perl-perl \
     cpmtools \
+    mtools \
+    dosfstools \
     python3 \
     python3-venv \
     python3-pip
@@ -41,8 +45,35 @@ sudo apt-get install -y \
 
 > **Unprivileged / Container Environments**: When `sudo` or system package
 > installation is unavailable or prohibited (see `AGENTS.md` Section 3.4),
-> follow Method B in `docs/BUILD_SETUP.md` to extract packages hermetically
-> into `tools/` using unprivileged `apt-get download` with a private apt cache.
+> follow Method B in `docs/BUILD_SETUP.md` (Section 3.4 and Section 5) to
+> extract packages hermetically into `tools/` using unprivileged
+> `apt-get download` + `dpkg -x` with a private apt cache:
+>
+> ```bash
+> APT_USER=/tmp/apt_user_utils
+> mkdir -p "$APT_USER/lists/partial" "$APT_USER/cache/archives/partial" \
+>     "$APT_USER/debs"
+> touch "$APT_USER/status"
+> APT_OPTS="-o Dir::State::lists=$APT_USER/lists \
+>   -o Dir::Cache=$APT_USER/cache -o Dir::State::status=$APT_USER/status"
+> apt-get $APT_OPTS update
+> cd "$APT_USER/debs"
+> apt-get $APT_OPTS download mtools dosfstools unzip zip xxd
+> for pkg in mtools dosfstools unzip zip xxd; do
+>     mkdir -p "$HOME/experiment/tools/$pkg"
+>     for deb in ${pkg}_*.deb; do
+>         dpkg -x "$deb" "$HOME/experiment/tools/$pkg"
+>     done
+> done
+> ```
+>
+> For NextCPM regression suites (`make test-nextcpm-reg`), also stage the CP/M
+> 3 system archive:
+> ```bash
+> curl -fLo "$HOME/experiment/tools/zesarux/cpm3bin_unix.zip" \
+>     http://www.cpm.z80.de/download/cpm3bin_unix.zip
+> cp "$HOME/experiment/tools/zesarux/cpm3bin_unix.zip" disks/cpm3bin_unix.zip
+> ```
 
 ---
 
@@ -57,6 +88,10 @@ The complete development stack is verified against these tool versions:
 | **`rc2014` Emulator** | Master (`b145b90`) | RC2014 hardware emulator |
 | **RomWBW** | `v3.6.0` (2026-03-28) | RC2014 ROM and master disk images |
 | **`cpmtools`** | RomWBW bundle | `cpmcp` / `cpmrm` disk utilities |
+| **`mtools`** | `4.0.43` | FAT16/32 SD/MMC tools (`mcopy`, `mdir`, `mtype`) |
+| **`dosfstools`** | `4.2` | FAT16 test image formatter (`mkfs.vfat`) |
+| **`unzip` / `zip`** | `6.00` / `3.0` | Archive utilities (RomWBW, CP/M 3) |
+| **`xxd`** | `2023-10-25` | Binary hex dump inspection |
 | **`diskdefs`** | `wbw_hd1k_0` format | RomWBW 512B/sector disk geometry |
 | **Python** | `3.12.3` | Test harness & automation runner |
 | **`pyserial`** | `3.5` | Serial terminal emulation library |
