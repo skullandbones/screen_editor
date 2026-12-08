@@ -9889,7 +9889,7 @@ have been resolved and archived.
   built-in plugin engine.
 - **Build Target**: `./se-a68` (verified via
   `python3 tests/test_linux_native.py --a68`).
-- **Status**: Complete / 0 Open (Bugs 2.11.1–2.11.20 Resolved).
+- **Status**: Complete / 0 Open (Bugs 2.11.1–2.11.21 Resolved).
 - **Active Defects & Issue Tracking**:
   - [x] **Bug 2.11.1: Missing Console Init and Exit Sequences [FIXED]**:
     - *Reference*: `ports/a68/src/se_hal.a68`, `ports/a68/src/se_a68.a68`,
@@ -10357,6 +10357,30 @@ have been resolved and archived.
       `se_plugin_mgr.a68` and `se_editor.a68` to propagate `KEY_CTRL_Q` (17) to
       `set exit flag(1)`. Validated 100% pass via
       `python3 tests/test_linux_markdown_plugin.py --a68`.
+  - [x] **Bug 2.11.21: `se-a68` Goto Line Footer & UI/UX Compliance Suite
+    21-Line Help Alignment [FIXED]**:
+    - *Reference*: `ports/a68/src/se_ui_modal.a68:395`;
+      `tests/test_ui_ux_compliance.py`; `security_policy.json`.
+    - *Issue*: `make test-ui-ux-compliance` failed across all 6 profiles:
+      1. Step 6 assumed the pre-deprecation 22-line Help layout starting on
+         Row 1 instead of the centered 21-line Help layout (`top_pad = 1`)
+         after `Ctrl+Z` / `Ctrl+Y` removal.
+      2. Step 1 used a fixed `read_available()` wait instead of waiting for
+         `(Untitled)`, and Step 2 expected `(Algol 68)` instead of
+         `(Algol-68)`.
+      3. In `ports/a68/src/se_ui_modal.a68`, `modal prompt text` always
+         rendered `[Enter]=Confirm        [ESC]=Cancel` instead of the
+         canonical `[Enter]=Goto Line     [ESC]=Cancel` action verb footer
+         when `title = "Goto Line"`.
+    - *Resolution*:
+      - Updated `ports/a68/src/se_ui_modal.a68` to render
+        `[Enter]=Goto Line     [ESC]=Cancel` for Goto Line dialogs.
+      - Updated `tests/test_ui_ux_compliance.py` Steps 1, 2, and 6 and
+        refreshed its user-approved SHA-256 pin in `security_policy.json`.
+      - Verified: `make test-ui-ux-compliance` (`6/6` profiles PASS),
+        `test_shell_terminal_restore.py --a68` (`4.33s` PASS),
+        `test_directory_navigation.py --a68` (`9.60s` PASS), and
+        `tests/test_py_security.py` (`3.75s` PASS).
 
 ### 2.12 Profile 12: Linux Native Go Profile (`ports/go/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
