@@ -109,7 +109,7 @@ def main() -> int:
             print("[-] Step 1: Cold boot failed.", flush=True)
             return 1
         for stale in ("CONFIG.GIT", "FILES.GIT", "GITMSG.TMP",
-                      "HILAPP.ASM", "DEMO.ASM"):
+                      "HILAPP.ASM", "DEMO.ASM", "README.MD"):
             write_paced(drv_a, f"ERA {stale}\r".encode("ascii"), delay=0.02)
             drv_a.read_until(b"J>", timeout=6.0)
         print("[+] Step 1: RC2014 booted cleanly on J: with clean workspace.",
