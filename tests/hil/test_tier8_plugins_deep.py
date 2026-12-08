@@ -50,8 +50,8 @@ def prepare_tier8_files(scratch_dir: str):
     dialect_path = os.path.join(scratch_dir, "DIALECT.ASM")
 
     cfg_data = (
-        b"SLOT0=BEAUTIFY.PRL\r\n"
-        b"SLOT1=MARKDOWN.PRL\r\n"
+        b"SLOT0=BEAUTIFY.PRL,RESIDENT\r\n"
+        b"SLOT1=MARKDOWN.PRL,RESIDENT\r\n"
         b"SLOT2=\r\nSLOT3=\r\nSLOT4=\r\nSLOT5=\r\nSLOT6=\r\nSLOT7=\r\n"
     )
     cfg_data += b"\x1a" * (128 - (len(cfg_data) % 128))
