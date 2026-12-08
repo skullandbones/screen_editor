@@ -847,6 +847,9 @@ def main():
 
         os.write(master, b"alice\tpass\r")
         out_ui80 = read_until(master, b"On branch main", timeout=15.0)
+        sb_mark = b"^K: Help        | Repo:DEMO"
+        if sb_mark not in out_ui80:
+            out_ui80 += read_until(master, sb_mark, timeout=10.0)
         out_ui80 += drain(master, 0.35)
         err = verify_status_row(out_ui80, 24, 80, "DEMO", "80x24 Main")
         if err:
@@ -957,6 +960,8 @@ def main():
 
         os.write(master, b"alice\tpass\r")
         out_ui40 = read_until(master, b"On branch main", timeout=15.0)
+        if sb_mark not in out_ui40:
+            out_ui40 += read_until(master, sb_mark, timeout=10.0)
         out_ui40 += drain(master, 0.35)
         err = verify_status_row(out_ui40, 40, 120, "DEMO", "120x40 Main")
         if err:
