@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 122 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 123 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.121 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.122 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -2507,6 +2507,24 @@ have been resolved and archived.
       marker `^K: Help        | Repo:DEMO` in both Step 3 (`80x24`) and Step 4
       (`120x40`) before calling `verify_status_row()`. Verified all 4 steps
       pass cleanly (`tests/test_git_prl_geometry.py` PASS in `99.16s`).
+
+  - [x] **Bug 2.1.122: `test_config_file.py` Expects Legacy `120x40` Default,
+    Obsolete Memory Footer, and Fixed 2-Level `tools/` Path [FIXED]**:
+    - *Hardware / Platform*: RomWBW Z80 emulator test harness —
+      `tests/test_config_file.py` (`make test-config` / `make test-full`).
+    - *Reference*: `tests/test_config_file.py` (`find_paths`, Tests 1, 2, 5,
+      8, 10).
+    - *Symptom*: Tests 1, 5, and 8 still asserted `120x40 (Modern Default)`
+      without `SE.CFG` (predating Bug `2.1.2`'s canonical `80x24` default),
+      Test 10 waited on obsolete `"return to splash screen"` instead of
+      `"Press any key to continue"`, and `find_paths()` hardcoded `../..`
+      which failed inside 3-level `se.com_dev/` worktrees.
+    - *Resolution*: Updated Tests 1, 5, and 8 to assert `80x24 (Classic
+      Terminal)` as the default without `SE.CFG`, updated Test 2 to test
+      `SCREEN=120x40` override, updated Test 10 to await `"Press any key to
+      continue"`, and updated `find_paths()` to probe `TOOLS_DIR` and ancestor
+      `tools/` directories. Verified all 10 tests pass (`make test-config`
+      PASS) alongside `make test-conformity` (PASS in `1403s`).
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
