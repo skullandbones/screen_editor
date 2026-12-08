@@ -3779,7 +3779,7 @@ have been resolved and archived.
   Hardware Abstraction Layer (`src/hal/linux/`), `termios` raw mode ANSI
   terminal I/O, dynamic heap buffer management.
 - **Build Target**: `make se-linux` (verified via `make test-linux`).
-- **Status**: Active / 0 Open (Bugs 2.4.1–2.4.69 Resolved).
+- **Status**: Active / 0 Open (Bugs 2.4.1–2.4.70 Resolved).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.4.1: Status Bar Layout Inversion & Missing Canonical Fields**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3.
@@ -5291,6 +5291,27 @@ have been resolved and archived.
       `<Enter>` on a plugin loads it without triggering overwrite modals.
       Verified 100% across all 12 Linux variants in
       `tests/test_plugin_load_browser.py`.
+
+  - [x] **Bug 2.4.70: `test_linux_native.py` Single-Page Browser Check Fails
+    When Repo Root Exceeds 60 Entries [FIXED]**:
+    - *Reference*: `tests/test_linux_native.py:1257-1382`;
+      `security_policy.json`.
+    - *Issue*: `test_bug_2_4_17_tier1_file_workspaces_and_directory_scan()`
+      launched `se-linux` (and every native port tested via `--rust`,
+      `--pascal`, etc.) inside the repository root to assert single-page
+      suppression (`<PgUp>/<PgDn>=Page` absent). Once all 19 build targets and
+      intermediate `.COM`/`.NEX`/`.map` files populated the repo root past 60
+      entries, the browser paginated to `[Page 1/2]` and failed all 11 Linux
+      variant suites on line 1289.
+    - *Resolution*:
+      - Isolated the single-page directory check inside a temporary directory
+        populated with 3 deterministic fixtures (`Makefile`, `TODO.md`,
+        `sample.txt`) and cleaned up via `shutil.rmtree()`.
+      - Refreshed the user-approved SHA-256 pin for `tests/test_linux_native.py`
+        in `security_policy.json`.
+      - Verified: `tests/test_linux_native.py` PASS (`58/58`) across `se-linux`,
+        `make test-rust`, and `make test-pascal`; `check_py_security.py` and
+        `tests/test_py_security.py` (`3.55s`) PASS.
 
 ### 2.5 Profile 5: CP/M-86 Profile (`SE.CMD`)
 - **Target Platform**: 8086 / 8088 Personal Computer & CP/M-86 environments.
