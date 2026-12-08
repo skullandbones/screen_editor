@@ -32,6 +32,7 @@ HBIOS_PROXY	EQU	0FFF0H		; RomWBW HBIOS Common RAM entry
 BF_CIOIN	EQU	00H		; Character input
 BF_CIOOUT	EQU	01H		; Character output
 BF_CIOIST	EQU	02H		; Character input status (count)
+BF_CIOOST	EQU	03H		; Character output status (ready)
 BF_SYSGET	EQU	0F8H		; System get
 SYSGET_CIOCNT	EQU	00H		; Subfunc: serial unit count in E
 SYSGET_TIMER	EQU	0D0H		; Subfunc: 50Hz timer in DE:HL
@@ -1571,39 +1572,48 @@ SCP_TRY:
 	; Step 1: Send ENQ, wait ACK
 	LD	A,CPN_ENQ
 	CALL	SER_WRITE_BYTE
+	JP	C,SCP_ABORT		; TX blocked (CTS high / ESC)
 	CALL	SER_WAIT_ACK
-	JR	C,SCP_RETRY
+	JP	C,SCP_RETRY
 	CP	CPN_ACK
-	JR	NZ,SCP_RETRY
+	JP	NZ,SCP_RETRY
 
 	; Step 2: Send SOH + FMT(00) + DID + SID + FNC + SIZ(len-1) + HCS
 	LD	C,0			; C = running sum
 	LD	A,CPN_SOH
 	CALL	SER_TX_SUM
+	JP	C,SCP_ABORT
 	XOR	A			; FMT = 00h (Request)
 	CALL	SER_TX_SUM
+	JP	C,SCP_ABORT
 	LD	A,(CFG_SERVER_ID)	; DID
 	CALL	SER_TX_SUM
+	JP	C,SCP_ABORT
 	LD	A,(CFG_CLIENT_ID)	; SID
 	CALL	SER_TX_SUM
+	JP	C,SCP_ABORT
 	LD	A,(RPC_FNC)		; FNC
 	CALL	SER_TX_SUM
+	JP	C,SCP_ABORT
 	LD	A,(RPC_LEN)
 	DEC	A			; SIZ = len - 1
 	CALL	SER_TX_SUM
+	JP	C,SCP_ABORT
 	LD	A,C
 	NEG				; HCS = -sum & 0xFF
 	CALL	SER_WRITE_BYTE
+	JP	C,SCP_ABORT
 
 	CALL	SER_WAIT_ACK
-	JR	C,SCP_RETRY
+	JP	C,SCP_RETRY
 	CP	CPN_ACK
-	JR	NZ,SCP_RETRY
+	JP	NZ,SCP_RETRY
 
 	; Step 3: Send STX + payload + ETX + CKS + EOT
 	LD	C,0
 	LD	A,CPN_STX
 	CALL	SER_TX_SUM
+	JP	C,SCP_ABORT
 	LD	HL,PKT_BUF
 	LD	A,(RPC_LEN)
 	LD	B,A
@@ -1611,19 +1621,23 @@ SCP_BODY_LOOP:
 	LD	A,(HL)
 	INC	HL
 	CALL	SER_TX_SUM
+	JP	C,SCP_ABORT
 	DJNZ	SCP_BODY_LOOP
 	LD	A,CPN_ETX
 	CALL	SER_TX_SUM
+	JP	C,SCP_ABORT
 	LD	A,C
 	NEG				; CKS = -sum & 0xFF
 	CALL	SER_WRITE_BYTE
+	JP	C,SCP_ABORT
 	LD	A,CPN_EOT
 	CALL	SER_WRITE_BYTE
+	JP	C,SCP_ABORT
 
 	CALL	SER_WAIT_ACK
-	JR	C,SCP_RETRY
+	JP	C,SCP_RETRY
 	CP	CPN_ACK
-	JR	NZ,SCP_RETRY
+	JP	NZ,SCP_RETRY
 	OR	A			; CY = 0 (Success)
 	RET
 
@@ -1644,6 +1658,7 @@ SCP_RETRY:
 	DEC	A
 	LD	(RETRY_CNT),A
 	JP	NZ,SCP_TRY
+SCP_ABORT:
 	SCF
 	RET
 
@@ -1756,10 +1771,106 @@ SER_TX_SUM:
 	ADD	A,C
 	LD	C,A
 	POP	AF
+;------------------------------------------------------------------------------
+; SER_WRITE_BYTE: Poll CIOOST with 50Hz HBIOS TIMER timeout & ESC abort
+; Input:  A = byte to transmit
+; Output: CY=0 on success, CY=1 on TX timeout (CTS blocked) or ESC abort
+;------------------------------------------------------------------------------
 SER_WRITE_BYTE:
 	PUSH	BC
 	PUSH	DE
 	PUSH	HL
+	PUSH	AF			; Save TX byte on stack
+
+	; Fast path: check BF_CIOOST once before arming 50Hz timer
+	LD	A,(CFG_UNIT)
+	LD	C,A
+	LD	B,BF_CIOOST
+	CALL	CALL_HBIOS
+	OR	A
+	JR	NZ,SWB_SEND
+
+	; Slow path: TX buffer full (e.g. /CTS de-asserted). Arm timer.
+	LD	A,(CFG_TIMEOUT_S)
+	CP	5
+	JR	C,SWB_TMO_OK
+	LD	A,4
+SWB_TMO_OK:
+	LD	B,A
+	XOR	A
+	LD	HL,0
+	LD	DE,8000			; ~1s Far-RAM HBIOS cap at 7.37 MHz
+SWB_MUL50:
+	ADD	A,50
+	ADD	HL,DE
+	DJNZ	SWB_MUL50
+	LD	(TMO_TICKS),A
+	PUSH	HL
+
+	LD	B,BF_SYSGET
+	LD	C,SYSGET_TIMER
+	CALL	CALL_HBIOS
+	LD	A,L
+	LD	(TMO_START),A
+	POP	DE
+SWB_POLL:
+	PUSH	DE
+	LD	A,(CFG_UNIT)
+	LD	C,A
+	LD	B,BF_CIOOST
+	CALL	CALL_HBIOS
+	POP	DE
+	OR	A
+	JR	NZ,SWB_SEND
+
+	LD	A,E
+	AND	3FH
+	JR	NZ,SWB_DEC
+	PUSH	DE
+	CALL	HOST_CHECK_KEY
+	JR	Z,SWB_CHK_TMR
+	CALL	HOST_GET_KEY
+	CP	1BH
+	JR	Z,SWB_ABORT_POP
+SWB_CHK_TMR:
+	LD	B,BF_SYSGET
+	LD	C,SYSGET_TIMER
+	CALL	CALL_HBIOS
+	OR	A
+	JR	NZ,SWB_NOKEY
+	LD	A,(TMO_START)
+	LD	B,A
+	LD	A,L
+	SUB	B
+	JR	Z,SWB_NOKEY		; Timer static: use DE fallback cap
+	LD	B,A
+	LD	A,(TMO_TICKS)
+	CP	B
+	JR	C,SWB_ABORT_POP
+	POP	DE
+	LD	DE,0FFFFH		; Timer advancing: rely on 50Hz ticks
+	JR	SWB_DEC
+SWB_NOKEY:
+	POP	DE
+SWB_DEC:
+	DEC	DE
+	LD	A,D
+	OR	E
+	JR	NZ,SWB_POLL
+	JR	SWB_ABORT
+
+SWB_ABORT_POP:
+	POP	DE
+SWB_ABORT:
+	POP	AF			; Discard saved TX byte
+	POP	HL
+	POP	DE
+	POP	BC
+	SCF
+	RET
+
+SWB_SEND:
+	POP	AF			; Restore TX byte
 	LD	E,A
 	LD	A,(CFG_UNIT)
 	LD	C,A
@@ -1768,6 +1879,7 @@ SER_WRITE_BYTE:
 	POP	HL
 	POP	DE
 	POP	BC
+	OR	A			; CY = 0 (Success)
 	RET
 
 SER_RX_SUM:
@@ -1797,10 +1909,14 @@ SER_READ_BYTE:
 SRB_TMO_OK:
 	LD	B,A
 	XOR	A
+	LD	HL,0
+	LD	DE,8000			; ~1s Far-RAM HBIOS cap at 7.37 MHz
 SRB_MUL50:
 	ADD	A,50
+	ADD	HL,DE
 	DJNZ	SRB_MUL50
 	LD	(TMO_TICKS),A
+	PUSH	HL
 
 	; Snapshot starting 50Hz tick low byte (L) via TRAMP_HBIOS
 	LD	B,BF_SYSGET
@@ -1808,8 +1924,7 @@ SRB_MUL50:
 	CALL	CALL_HBIOS
 	LD	A,L
 	LD	(TMO_START),A
-
-	LD	DE,0FFFFH		; Fallback cap if timer unavailable
+	POP	DE
 SRB_POLL:
 	; TRAMP_HBIOS enters Bank 0 with EI so RomWBW ISR drains UART1
 	PUSH	DE
@@ -1841,10 +1956,14 @@ SRB_CHK_TMR:
 	LD	B,A
 	LD	A,L
 	SUB	B			; Elapsed 50Hz ticks (mod 256)
+	JR	Z,SRB_NOKEY		; Timer static: use DE fallback cap
 	LD	B,A
 	LD	A,(TMO_TICKS)
 	CP	B
 	JR	C,SRB_ABORT_POP		; Elapsed > TMO_TICKS -> timeout
+	POP	DE
+	LD	DE,0FFFFH		; Timer advancing: rely on 50Hz ticks
+	JR	SRB_DEC
 SRB_NOKEY:
 	POP	DE
 

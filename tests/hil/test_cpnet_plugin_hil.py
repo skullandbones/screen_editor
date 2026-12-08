@@ -118,7 +118,7 @@ def main() -> int:
                 drv_a.drain(0.2)
                 drv_a.write(b"\r")
                 out_br = drv_a.read_until(b"HOSTDOC.TXT", timeout=20.0)
-                if (b"CPNET: 00h/A:" not in out_br
+                if (b"Volume: [CPNET:/]" not in out_br
                         or b"HOSTDOC.TXT" not in out_br):
                     print(f"[-] Step 3: CPNET.PRL browser did not list "
                           f"HOSTDOC.TXT (len={len(out_br)}). "
@@ -211,16 +211,21 @@ def main() -> int:
                       flush=True)
 
                 # Exit CPNET.PRL back to SE.COM editor
-                drv_a.drain(0.2)
+                drv_a.drain(0.3)
                 drv_a.write(b"\x1b")
-                drv_a.read_until(b"^K:", timeout=12.0)
+                drv_a.read_until(b"^K: Editor keys", timeout=15.0)
+                drv_a.drain(1.0)
 
             # Server is now stopped -> verify graceful timeout modal!
             print("[*] Step 7: Verifying graceful timeout when host server "
                   "is stopped...", flush=True)
-            drv_a.drain(0.3)
+            drv_a.reset_buffers()
             drv_a.write(b"\x10")
-            drv_a.read_until(b"CPNET", timeout=12.0)
+            out_pm = drv_a.read_until(b"[Enter]=Exec", timeout=12.0)
+            if b"CPNET" not in out_pm or b"[Enter]=Exec" not in out_pm:
+                print(f"[-] Step 7: Plugin palette missing. "
+                      f"Buffer: {repr(out_pm[-300:])}", flush=True)
+                return 1
             drv_a.drain(0.2)
             drv_a.write(b"\r")
             out_tmo = drv_a.read_until(b"unreachable", timeout=25.0)
