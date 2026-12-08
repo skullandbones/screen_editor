@@ -3,12 +3,12 @@
 Test Suite for SE.CFG Configuration File & Configuration Screen.
 Verifies:
   1. Default Startup (No SE.CFG):
-     - Splash screen shows 120x40.
-     - Configuration screen shows [120x40 (Modern Default)],
+     - Splash screen shows 80x24 (Classic Terminal).
+     - Configuration screen shows [80x24 (Classic Terminal)],
        [Protected (Preserve RAM Disk)], and [Default (No SE.CFG found)].
   2. Local Configuration Loading (SE.CFG on current drive):
-     - SE.CFG with SCREEN=80x24 and RAMDRIVE=ON automatically configures settings.
-     - Configuration screen displays [80x24 (Classic Terminal)],
+     - SE.CFG with SCREEN=120x40 and RAMDRIVE=ON overrides defaults.
+     - Configuration screen displays [120x40 (Modern Default)],
        [Enabled (Use for Max RAM)], and [Loaded from local drive (C:SE.CFG)].
   3. Interactive Configuration Screen Toggle & Save:
      - Toggle geometry via '1' (80x24 <-> 120x40).
@@ -33,14 +33,28 @@ import subprocess
 def find_paths(use_sec=False):
     script_dir = os.path.dirname(os.path.abspath(__file__))
     repo_root = os.path.dirname(script_dir)
-    workspace_root = os.path.abspath(os.path.join(repo_root, "..", ".."))
+    tools_dir = os.environ.get("TOOLS_DIR") or os.environ.get("TOOL_DIR")
+    if not tools_dir or not os.path.isdir(tools_dir):
+        probe = repo_root
+        tools_dir = os.path.abspath(
+            os.path.join(repo_root, "..", "..", "tools")
+        )
+        for _ in range(5):
+            cand = os.path.join(probe, "tools")
+            if os.path.isdir(os.path.join(cand, "romwbw_src")):
+                tools_dir = cand
+                break
+            parent = os.path.dirname(probe)
+            if parent == probe:
+                break
+            probe = parent
 
-    emu_bin = os.path.join(workspace_root, "tools", "rc2014_emu", "rc2014")
+    emu_bin = os.path.join(tools_dir, "rc2014_emu", "rc2014")
     rom_file = os.path.join(
-        workspace_root, "tools", "romwbw_src", "Binary", "RC2014_std.rom"
+        tools_dir, "romwbw_src", "Binary", "RC2014_std.rom"
     )
     golden_img = os.path.join(
-        workspace_root, "tools", "romwbw_src", "Binary", "hd1k_combo.img"
+        tools_dir, "romwbw_src", "Binary", "hd1k_combo.img"
     )
     img_dir = os.path.join(repo_root, "disks")
     img_file = os.path.join(img_dir, "hd1k_combo.img")
@@ -52,13 +66,13 @@ def find_paths(use_sec=False):
         os.chmod(img_file, 0o644)
     se_bin = os.path.join(repo_root, "SEC.COM" if use_sec else "SE.COM")
     cpmcp_bin = os.path.join(
-        workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmcp"
+        tools_dir, "romwbw_src", "Tools", "Linux", "cpmcp"
     )
     cpmrm_bin = os.path.join(
-        workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmrm"
+        tools_dir, "romwbw_src", "Tools", "Linux", "cpmrm"
     )
     diskdefs_path = os.path.join(
-        workspace_root, "tools", "romwbw_src", "Tools", "cpmtools", "diskdefs"
+        tools_dir, "romwbw_src", "Tools", "cpmtools", "diskdefs"
     )
     if os.path.isfile(diskdefs_path) and "DISKDEFS" not in os.environ:
         os.environ["DISKDEFS"] = diskdefs_path
@@ -177,37 +191,53 @@ def run_tests(use_sec=False):
         # Run SE
         time.sleep(0.4)
         os.write(master, cmd_name + b"\r")
-        out = read_until(master, b"120x40 (Modern Default)", timeout=25.0)
-        assert b"120x40 (Modern Default)" in out, f"Splash did not show 120x40 default: {out}"
+        out = read_until(master, b"80x24 (Classic Terminal)", timeout=25.0)
+        assert b"80x24 (Classic Terminal)" in out, (
+            f"Splash did not show 80x24 default: {out}"
+        )
         assert b"type   [C]              to configure" in out, (
             "Splash missing 'to configure' option"
         )
-        print("    [+] Splash screen shows 120x40 (Modern Default)")
+        print("    [+] Splash screen shows 80x24 (Classic Terminal)")
 
         # Enter Configuration Screen ('c')
         time.sleep(0.3)
         os.write(master, b"c")
         out = read_until(master, b"[ESC]=Exit", timeout=15.0)
-        assert b"SE - Screen Editor Configuration" in out, "Failed to enter Config Screen"
+        assert b"SE - Screen Editor Configuration" in out, (
+            "Failed to enter Config Screen"
+        )
+        assert b"80x24 (Classic Terminal)" in out, (
+            "Config Screen did not show 80x24 default"
+        )
         assert b"RAM Drive (A:)" in out and (
             b"[Preserve (RAM Drive Active, 128KB)]" in out or
             b"[Protected (Preserve RAM Disk)]" in out
         ), "Default RAM drive blocks not Preserve"
-        assert b"3. Max Doc Lines   : [16K (16,384 Lines)]" in out, "Default max lines not 16K"
-        assert b"4. Tab Width       : [8 Spaces (Default)]" in out, "Default tab width not 8 Spaces"
-        assert b"Config Status      : [Default (No SE.CFG found)]" in out, "Config Screen wrong status"
-        assert b"[1-5]=Toggle Option" in out, "Missing toggle command in footer"
+        assert b"3. Max Doc Lines   : [16K (16,384 Lines)]" in out, (
+            "Default max lines not 16K"
+        )
+        assert b"4. Tab Width       : [8 Spaces (Default)]" in out, (
+            "Default tab width not 8 Spaces"
+        )
+        assert b"Config Status      : [Default (No SE.CFG found)]" in out, (
+            "Config Screen wrong status"
+        )
+        assert b"[1-5]=Toggle Option" in out, (
+            "Missing toggle command in footer"
+        )
         assert b"[S]=Save Config" in out, "Missing save command in footer"
         assert b"[ESC]=Exit" in out, "Missing exit command in footer"
-        print("    [+] Config screen displays 120x40, Protected RAM drive, and Default status")
+        print("    [+] Config screen displays 80x24, Protected RAM drive, "
+              "and Default status")
 
         # Exit to splash screen ('q')
         time.sleep(0.2)
         os.write(master, b"q")
         out = read_until(
-            master, b"Active Screen : [120x40 (Modern Default)]", timeout=15.0
+            master, b"Active Screen : [80x24 (Classic Terminal)]", timeout=15.0
         )
-        assert b"120x40 (Modern Default)" in out, "Failed returning to splash"
+        assert b"80x24 (Classic Terminal)" in out, "Failed returning to splash"
 
         # Exit SE ('q')
         time.sleep(0.2)
@@ -221,10 +251,14 @@ def run_tests(use_sec=False):
         os.close(master)
 
     # -------------------------------------------------------------------------
-    # TEST 2: Local SE.CFG Loading (SCREEN=80x24 & RAMDRIVE=ON)
+    # TEST 2: Local SE.CFG Loading (SCREEN=120x40 & RAMDRIVE=ON)
     # -------------------------------------------------------------------------
-    print("\n[*] TEST 2: Local SE.CFG Loading (SCREEN=80x24 & RAMDRIVE=ON)...", flush=True)
-    put_cfg_to_image(cpmcp_bin, cpmrm_bin, img_file, "# Test Config\r\nSCREEN=80x24\r\nRAMDRIVE=ON\r\n")
+    print("\n[*] TEST 2: Local SE.CFG Loading (SCREEN=120x40 & RAMDRIVE=ON)...",
+          flush=True)
+    put_cfg_to_image(
+        cpmcp_bin, cpmrm_bin, img_file,
+        "# Test Config\r\nSCREEN=120x40\r\nRAMDRIVE=ON\r\n",
+    )
     proc, master = boot_cpm(emu_bin, rom_file, img_file)
 
     try:
@@ -237,27 +271,32 @@ def run_tests(use_sec=False):
         # Run SE
         time.sleep(0.4)
         os.write(master, cmd_name + b"\r")
-        out = read_until(master, b"80x24 (Classic Terminal)", timeout=25.0)
-        assert b"80x24 (Classic Terminal)" in out, f"Splash did not load 80x24 from SE.CFG: {out}"
-        print("    [+] Splash screen shows 80x24 (Classic Terminal) loaded from SE.CFG")
+        out = read_until(master, b"120x40 (Modern Default)", timeout=25.0)
+        assert b"120x40 (Modern Default)" in out, (
+            f"Splash did not load 120x40 from SE.CFG: {out}"
+        )
+        print("    [+] Splash screen shows 120x40 (Modern Default) loaded "
+              "from SE.CFG")
 
         # Enter Configuration Screen ('c')
         time.sleep(0.3)
         os.write(master, b"c")
         out = read_until(master, b"[ESC]=Exit", timeout=10.0)
-        assert b"80x24 (Classic Terminal)" in out, "Config Screen wrong geometry"
+        assert b"120x40 (Modern Default)" in out, "Config Screen wrong geometry"
         assert b"RAM Drive (A:)" in out and (
             b"[Overwrite (Sacrifice Drive, 384KB)]" in out or
             b"[Enabled (Use for Max RAM)]" in out
         ), "Config Screen did not reflect RAMDRIVE=ON/OVERWRITE"
-        assert b"Loaded from local drive (C:SE.CFG)" in out, "Config Screen wrong status"
-        print("    [+] Config screen displays 80x24 geometry, Overwrite RAM "
+        assert b"Loaded from local drive (C:SE.CFG)" in out, (
+            "Config Screen wrong status"
+        )
+        print("    [+] Config screen displays 120x40 geometry, Overwrite RAM "
               "drive, and Loaded status")
 
         # Exit SE
         time.sleep(0.2)
         os.write(master, b"q")
-        read_until(master, b"80x24 (Classic Terminal)", timeout=10.0)
+        read_until(master, b"120x40 (Modern Default)", timeout=10.0)
         time.sleep(0.2)
         os.write(master, b"q")
         out = read_until(master, b"C>", timeout=10.0)
@@ -488,7 +527,7 @@ def run_tests(use_sec=False):
         read_until(master, b"C>", timeout=10.0)
         time.sleep(0.3)
         os.write(master, cmd_name + b"\r")
-        read_until(master, b"120x40 (Modern Default)", timeout=25.0)
+        read_until(master, b"80x24 (Classic Terminal)", timeout=25.0)
 
         # Enter editor, type some text, then exit
         time.sleep(0.3)
@@ -771,7 +810,7 @@ def run_tests(use_sec=False):
         # Launch SE
         time.sleep(0.4)
         os.write(master, cmd_name + b"\r")
-        out = read_until(master, b"120x40 (Modern Default)", timeout=25.0)
+        out = read_until(master, b"80x24 (Classic Terminal)", timeout=25.0)
 
         # Enter Configuration Screen ('c')
         time.sleep(0.3)
@@ -830,7 +869,7 @@ def run_tests(use_sec=False):
         time.sleep(0.4)
         os.write(master, cmd_name + b"\r")
         out = read_until(
-            master, b"Active Screen : [120x40 (Modern Default)]", timeout=25.0
+            master, b"Active Screen : [80x24 (Classic Terminal)]", timeout=25.0
         )
         drain_all(master)
         time.sleep(0.3)
@@ -978,7 +1017,7 @@ def run_tests(use_sec=False):
         # Check Memory Screen ('m')
         time.sleep(0.3)
         os.write(master, b"m")
-        out = read_until(master, b"return to splash screen", timeout=10.0)
+        out = read_until(master, b"Press any key to continue", timeout=10.0)
         assert b"Active: Line Slots (0..16K)" in out, f"Missing Bank 0 line slots in 32K mode: {out}"
         assert b"Active: Line Slots (16K..32K)" in out, f"Missing Bank 1 line slots in 32K mode: {out}"
         print("    [+] Memory screen shows both 32KB line banks (0..16K and 16K..32K) allocated")
