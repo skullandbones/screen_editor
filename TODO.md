@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 121 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 122 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.120 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.121 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -2491,6 +2491,22 @@ have been resolved and archived.
       `test_cpnet_deploy_smoke.py` passed in `333.41s` (`56,310 B` deployed in
       `474` packets, `SE.COM` round-trip 100% SHA-256 verified in `392`
       packets).
+
+  - [x] **Bug 2.1.121: `test_git_prl_geometry.py` Captures Blank Row 24
+    Status Bar Under Emulator Load [FIXED]**:
+    - *Hardware / Platform*: RomWBW Z80 emulator test harness —
+      `tests/test_git_prl_geometry.py` (Steps 3 and 4).
+    - *Reference*: `tests/test_git_prl_geometry.py` (`main`),
+      `plugins/git.asm` (`DRAW_STATUS_ROW`).
+    - *Symptom*: Step 3 intermittently failed with `80x24 Main: Row 24
+      mismatch` (`got: ' ' * 80`) because `GIT.PRL` draws `DRAW_STATUS_ROW`
+      after `DRAW_OUTPUT_VIEWPORT` (`On branch main`), allowing the `0.35s`
+      drain after `read_until(master, b"On branch main")` to finish before
+      Row 24 transmitted.
+    - *Resolution*: Added an explicit `read_until()` wait for the Row 24-only
+      marker `^K: Help        | Repo:DEMO` in both Step 3 (`80x24`) and Step 4
+      (`120x40`) before calling `verify_status_row()`. Verified all 4 steps
+      pass cleanly (`tests/test_git_prl_geometry.py` PASS in `99.16s`).
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
