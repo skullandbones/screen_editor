@@ -80,9 +80,13 @@ def run_test():
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     workspace_root = os.path.abspath(os.path.join(repo_root, "..", ".."))
     if not os.path.isdir(os.path.join(workspace_root, "tools")):
-        workspace_root = os.path.abspath(
-            os.path.join(repo_root, "..", "screen_editor")
-        )
+        ws3 = os.path.abspath(os.path.join(repo_root, "..", "..", ".."))
+        if os.path.isdir(os.path.join(ws3, "tools")):
+            workspace_root = ws3
+        else:
+            workspace_root = os.path.abspath(
+                os.path.join(repo_root, "..", "screen_editor")
+            )
     img_dir = os.path.join(repo_root, "disks")
     img_file = os.path.join(img_dir, "hd1k_combo.img")
     golden_img = os.path.join(

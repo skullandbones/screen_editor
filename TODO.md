@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 123 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 124 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.122 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.123 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -2525,6 +2525,32 @@ have been resolved and archived.
       continue"`, and updated `find_paths()` to probe `TOOLS_DIR` and ancestor
       `tools/` directories. Verified all 10 tests pass (`make test-config`
       PASS) alongside `make test-conformity` (PASS in `1403s`).
+
+  - [x] **Bug 2.1.123: `FILEMGR.PRL` `Dst`-Pane Actions Mutate `Src` Pane
+    Instead of Focused `Dst` Pane (Critical Data Loss) [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM` +
+      `FILEMGR.PRL` 32KB Far RAM plugin) and RomWBW CP/M 2.2 emulator.
+    - *Reference*: `plugins/filemgr.asm` (`DISPATCH_ACTIVE_PANE`,
+      `ACT_DELETE_FILES`, `ACT_RENAME_FILE`, `ACT_VIEW_FILE`, `ACT_EDIT_FILE`,
+      `ACT_TAG_TOGGLE`, `ACT_TAG_ALL`, `ACT_UNTAG_ALL`, `ACT_PGUP`,
+      `ACT_PGDN`, `ACT_SORT_CYCLE`, `ACT_FILTER`, `RENDER_ALL`).
+    - *Symptom*: Discovered during physical RC2014 HIL execution of
+      `tests/hil/test_filemgr_hil.py` Step 7. With `Src` on `J0:` and `Dst`
+      focused (`ACTIVE_PANE == 2`) on `J1:`, pressing `D` (`Delete`) to delete
+      `J1:FM1.TXT` silently deleted `Src` `J0:FM1.TXT` and left `J1:FM1.TXT`
+      orphaned. Only `ACT_NAV_UP`/`DOWN`, `ACT_LOG_DRIVE`, and `ACM_START`
+      honored `ACTIVE_PANE == 2`; Delete, Rename, View, Edit, Tagging,
+      PgUp/PgDn, Sort, Filter, and Row 24 status metrics all operated on `Src`.
+    - *Resolution*: Added `DISPATCH_ACTIVE_PANE` in `plugins/filemgr.asm` to
+      swap `SRC_STATE_BLK <-> DST_STATE_BLK` and clear `IN_VFS_MODE` when
+      `ACTIVE_PANE == 2`, restore state after execution, and resync the peer
+      pane via `DAP_SYNC_NEEDED` when both panes view the same CP/M `(drive,
+      user)`. Routed Delete, Rename, View, Edit, Tagging, and PgUp/PgDn
+      through `DISPATCH_ACTIVE_PANE`, refreshed both panes on Sort/Filter, and
+      displayed active-pane `Files:`/`Tag:` counts on Row 24. Verified via
+      emulator tests (`test_filemgr_cpm.py`, `test_filemgr_cpnet_emu.py`) and
+      a 2-hour physical RC2014 HIL soak (`tests/hil/test_filemgr_hil.py`:
+      `20/20` cycles PASS in `7464.72s`, `1,560` CP/NET packets, `0` errors).
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
