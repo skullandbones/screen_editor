@@ -1823,6 +1823,26 @@ void show_plugin_palette_ctx(uint8_t ctx)
             (g_plugin_registry[slot * 32 + 20] & CAP_MODAL_UI));
         redraw_base_screen(ctx);
         plugin_exec_slot(slot, act);
+        if (s_plugin_ret_code == 4) {
+            uint8_t ds;
+            uint8_t found = 0xFF;
+            for (ds = 0; ds < PLUGIN_MAX_SLOTS; ++ds) {
+                if (memcmp(reg_ent(ds), "Z80DBG", 6) == 0) {
+                    found = ds;
+                    break;
+                }
+            }
+            if (found != 0xFF) {
+                plugin_exec_slot(found, 0);
+            } else {
+                g_far_bdos_dma[0] = 0;
+                s_plugin_ret_code = 0;
+            }
+            break;
+        }
+        if (s_plugin_ret_code == 2 || s_plugin_ret_code == 3) {
+            break;
+        }
         if (!is_modal) {
             break;
         }
