@@ -225,6 +225,7 @@ DC_EMPTY:
 ENTER_INTERACTIVE:
 	LD	A,1
 	LD	(INTERACTIVE_MODE),A
+	LD	(PAGER_ON),A
 	XOR	A
 	LD	(HIST_COUNT),A
 	LD	(HIST_POS),A
@@ -302,6 +303,10 @@ IL_CHK_EXIT:
 	LD	DE,KW_QMARK
 	CALL	MATCH_WORD
 	JR	Z,IL_DO_HELP
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_PAGER
+	CALL	MATCH_WORD
+	JR	Z,IL_DO_PAGER
 
 	; Restore per-command defaults from interactive session state
 	XOR	A
@@ -319,6 +324,37 @@ IL_CHK_EXIT:
 
 IL_DO_HELP:
 	LD	DE,MSG_INTER_HELP
+	CALL	PRINT_Z
+	JP	INTER_LOOP
+
+IL_DO_PAGER:
+	LD	HL,(CMD_PTR)
+	CALL	SKIP_WORD
+	CALL	SKIP_SPACES
+	LD	A,(HL)
+	OR	A
+	JR	Z,IDP_SHOW
+	PUSH	HL
+	LD	DE,KW_ON
+	CALL	MATCH_WORD
+	POP	HL
+	JR	NZ,IDP_CHK_OFF
+	LD	A,1
+	LD	(PAGER_ON),A
+	JR	IDP_SHOW
+IDP_CHK_OFF:
+	LD	DE,KW_OFF
+	CALL	MATCH_WORD
+	JR	NZ,IDP_SHOW
+	XOR	A
+	LD	(PAGER_ON),A
+IDP_SHOW:
+	LD	A,(PAGER_ON)
+	OR	A
+	LD	DE,MSG_PAGER_ON
+	JR	NZ,IDP_PR
+	LD	DE,MSG_PAGER_OFF
+IDP_PR:
 	CALL	PRINT_Z
 	JP	INTER_LOOP
 
@@ -8110,6 +8146,9 @@ STREAM_GIT_OUTPUT:
 	LD	A,(EXEC_FLAGS)
 	AND	FLAG_MORE
 	RET	Z
+	XOR	A
+	LD	(PAGER_LINES),A
+	LD	(PAGER_COLS),A
 	LD	HL,0
 	LD	(OUT_OFF),HL
 SGO_LP:
@@ -8142,10 +8181,27 @@ SGO_LP:
 	LD	(OUT_OFF),HL
 	LD	HL,PKT_BUF+4
 SGO_PR:
+	; Pause before printing next char when 22 lines filled (interactive)
+	LD	A,(PAGER_ON)
+	OR	A
+	JR	Z,SGO_EMIT
+	LD	A,(PAGER_LINES)
+	CP	22
+	JR	C,SGO_EMIT
+	PUSH	HL
+	PUSH	BC
+	CALL	SGO_PAGER_WAIT
+	POP	BC
+	POP	HL
+	RET	C			; User pressed q/ESC -> stop stream
+SGO_EMIT:
 	LD	A,(HL)
 	PUSH	HL
 	PUSH	BC
+	PUSH	AF
 	CALL	CON_PUTC
+	POP	AF
+	CALL	SGO_TRACK_POS
 	POP	BC
 	POP	HL
 	INC	HL
@@ -8154,6 +8210,87 @@ SGO_CHK:
 	LD	A,(PKT_BUF+1)
 	AND	FLAG_MORE
 	JR	NZ,SGO_LP
+	RET
+
+SGO_TRACK_POS:
+	LD	B,A
+	LD	A,(PAGER_ON)
+	OR	A
+	RET	Z
+	LD	A,B
+	CP	0DH			; CR resets column
+	JR	Z,STP_CR
+	CP	0AH			; LF advances line
+	JR	Z,STP_LF
+	CP	20H
+	RET	C
+	CP	7FH
+	RET	NC
+	LD	A,(PAGER_COLS)
+	INC	A
+	CP	80
+	JR	C,STP_SC
+	XOR	A
+	LD	(PAGER_COLS),A
+	LD	HL,PAGER_LINES
+	INC	(HL)
+	RET
+STP_SC:
+	LD	(PAGER_COLS),A
+	RET
+STP_CR:
+	XOR	A
+	LD	(PAGER_COLS),A
+	RET
+STP_LF:
+	XOR	A
+	LD	(PAGER_COLS),A
+	LD	HL,PAGER_LINES
+	INC	(HL)
+	RET
+
+SGO_PAGER_WAIT:
+	; Prompt on current line; Space=page, Enter/j=1 line, q/ESC/^C=quit
+	LD	DE,STR_PAGER_PRM
+	CALL	PRINT_Z
+SPW_LP:
+	LD	E,0FFH
+	LD	C,6
+	CALL	BDOS
+	OR	A
+	JR	Z,SPW_LP
+	CP	' '
+	JR	Z,SPW_PAGE
+	CP	0DH
+	JR	Z,SPW_LINE
+	CP	1BH
+	JR	Z,SPW_QUIT
+	CP	03H
+	JR	Z,SPW_QUIT
+	CALL	TO_UPPER_A
+	CP	'J'
+	JR	Z,SPW_LINE
+	CP	'Q'
+	JR	Z,SPW_QUIT
+	JR	SPW_LP
+SPW_PAGE:
+	XOR	A
+	LD	(PAGER_LINES),A
+	LD	DE,STR_PAGER_CLR
+	CALL	PRINT_Z
+	OR	A			; CY=0 continue
+	RET
+SPW_LINE:
+	LD	A,21
+	LD	(PAGER_LINES),A
+	LD	DE,STR_PAGER_CLR
+	CALL	PRINT_Z
+	OR	A			; CY=0 continue
+	RET
+SPW_QUIT:
+	LD	DE,STR_PAGER_CLR
+	CALL	PRINT_Z
+	SCF				; CY=1 abort output streaming
 	RET
 
 ;==============================================================================
@@ -8970,6 +9107,9 @@ KW_EXIT:	DB	"EXIT",0
 KW_QUIT:	DB	"QUIT",0
 KW_HELP:	DB	"HELP",0
 KW_QMARK:	DB	"?",0
+KW_PAGER:	DB	"PAGER",0
+KW_ON:		DB	"ON",0
+KW_OFF:		DB	"OFF",0
 KW_TOOLS:	DB	"--TOOLS",0
 KW_CONVERT:	DB	"--CONVERT",0
 KW_CPM_BR:	DB	"--CPM-BRANCH",0
@@ -9077,8 +9217,13 @@ MSG_INTER_HELP:	DB	"Enter Git commands (exact case preserved):",0DH,0AH
 		DB	"  init TAG [Repo] | repos [TAG] | use TAG",0DH,0AH
 		DB	"  tracked [TAG] | untracked | unsync <TAG|--ALL>"
 		DB	0DH,0AH
-		DB	"  sync | logout | help | blank Enter/ESC quits"
-		DB	0DH,0AH,0
+		DB	"  sync | pager [on|off] | logout | help | "
+		DB	"Enter/ESC quits",0DH,0AH,0
+STR_PAGER_PRM:	DB	1BH,"[7m--More-- "
+		DB	"(Space:page Enter:line q:quit)",1BH,"[0m",0
+STR_PAGER_CLR:	DB	0DH,1BH,"[K",0
+MSG_PAGER_ON:	DB	"Pager: ON",0DH,0AH,0
+MSG_PAGER_OFF:	DB	"Pager: OFF",0DH,0AH,0
 MSG_CLONE_USE:	DB	"Usage: GIT CLONE [-F <URLF>] <TAG> [URL] "
 		DB	"[--SUBDIR P] [--CONVERT] [--FULL]",0DH,0AH,0
 MSG_URL_PRM:	DB	"Repo URL: ",0
@@ -9227,6 +9372,9 @@ TMO_START:	DB	0
 EXEC_RC:	DB	0
 EXEC_FLAGS:	DB	0
 INTERACTIVE_MODE: DB	0
+PAGER_ON:	DB	0
+PAGER_LINES:	DB	0
+PAGER_COLS:	DB	0
 BASE_TOOLS:	DB	0
 HOST_READY:	DB	0
 PMF_ALLOW_CI:	DB	0
