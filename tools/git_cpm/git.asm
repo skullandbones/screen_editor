@@ -6835,6 +6835,8 @@ CME_KEY_LP:
 	JP	Z,CME_DO_DEL
 	CP	0BH			; Ctrl+K -> Delete Line
 	JP	Z,CME_DO_DEL_LINE
+	CP	0CH			; Ctrl+L -> Full Redraw
+	JP	Z,CME_DO_REDRAW
 	CP	01H			; Ctrl+A -> Home
 	JP	Z,CME_DO_HOME
 	CP	05H			; Ctrl+E -> End
@@ -6986,6 +6988,10 @@ CME_DO_HOME:
 	XOR	A
 	LD	(CME_COL),A
 	CALL	CME_UPDATE_POS
+	JP	CME_KEY_LP
+
+CME_DO_REDRAW:
+	CALL	CME_DRAW_ALL
 	JP	CME_KEY_LP
 
 CME_DO_END:
@@ -7472,12 +7478,20 @@ CME_DRAW_HDR:
 	JR	Z,CDH_CHK_TAG
 	LD	HL,STR_CME_HAMD
 	CALL	CME_HDR_PUTS
-	JR	CDH_PAD
+	JR	CDH_CHK_LEN
 CDH_CHK_TAG:
 	LD	A,(CME_MODE)
 	CP	2
-	JR	NZ,CDH_PAD
+	JR	NZ,CDH_CHK_LEN
 	LD	HL,STR_CME_HTAG
+	CALL	CME_HDR_PUTS
+CDH_CHK_LEN:
+	; Show [>72] warning if Line 1 subject exceeds 72 characters
+	XOR	A
+	CALL	CME_LINE_LEN
+	CP	73
+	JR	C,CDH_PAD
+	LD	HL,STR_CME_LONG
 	CALL	CME_HDR_PUTS
 CDH_PAD:
 	; Pad up to col 63 so right status "Ln XX/YY Col XX " ends at col 80
@@ -8714,10 +8728,11 @@ ANSI_CME_RST:	DB	1BH,"[0m",1BH,"[2J",1BH,"[H",1BH,"[?25h",0
 STR_CME_HDR:	DB	" GIT.COM Commit [",0
 STR_CME_HAMD:	DB	" (--amend)",0
 STR_CME_HTAG:	DB	" (tag)",0
+STR_CME_LONG:	DB	" [>72]",0
 STR_CME_LN:	DB	"Ln ",0
 STR_CME_CL:	DB	" Col ",0
 STR_CME_FTR:	DB	" ^S: Save & Commit | ^X/ESC: Abort | "
-		DB	"^K: Del Line | Arrows/Home/End/BS/Del      ",0
+		DB	"^K: DelLn | ^L: Redraw | Arrows/BS/Del     ",0
 STR_CME_BLANK:	DB	0
 STR_CME_NEW1:	DB	"# Enter commit message "
 		DB	"(Line 1: title, blank line, body).",0
