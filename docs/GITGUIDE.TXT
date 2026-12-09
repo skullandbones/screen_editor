@@ -418,6 +418,22 @@ uppercase short flags (-M, -D, -S, -F), launch GIT.COM in interactive mode:
     tracked, untracked, unsync, sync, logout, help) and @TAG / --tools; press
     Enter on a blank line (or standalone ESC / exit / quit) to return to CP/M.
 
+6.5 Built-in Commit Message Editor (GIT COMMIT / --AMEND / TAG -A)
+Running "commit", "commit --amend", or "tag -a <name>" without -m, -F, or
+--no-edit (in either GIT -I interactive mode or single-shot CLI) automatically
+opens GIT.COM's built-in 80x24 VT100/ANSI commit message editor (up to 48 lines
+x 79 columns):
+
+  - For "commit --amend", GIT.COM fetches the current HEAD commit message from
+    the host ("log -1 --format=%B") and pre-populates the editor buffer.
+  - Keys: Arrows (or Ctrl+P/N/B/F) move, Home/End (Ctrl+A/E), PgUp/PgDn,
+    Enter splits line, Backspace/Del (Ctrl+D) deletes or joins lines,
+    Ctrl+K deletes current line, Ctrl+S saves & commits, Ctrl+X/Ctrl+C/ESC
+    aborts cleanly.
+  - Lines starting with '#' are ignored by Git; saving an empty/comments-only
+    message aborts cleanly without mutating the repository.
+  - Passing -m, -F <FILE>, or --no-edit bypasses the built-in editor.
+
 
 
 7. WORKED EXAMPLES
