@@ -6142,9 +6142,11 @@ MECM_GO:
 	OR	A
 	JR	Z,MECM_NEW
 	CALL	CME_FETCH_HEAD_MSG
-	JR	MECM_EDIT
+	JR	MECM_STAT
 MECM_NEW:
 	CALL	CME_SEED_NEW_MSG
+MECM_STAT:
+	CALL	CME_APPEND_STATUS
 
 MECM_EDIT:
 	CALL	CME_RUN_EDITOR
@@ -6634,6 +6636,173 @@ CSNM_L1:
 	LD	(CME_COL),A
 	LD	(CME_TOP),A
 	RET
+
+;------------------------------------------------------------------------------
+; CME_APPEND_STATUS: Query "status --short" and append '#' change summary lines
+; beneath guidance comments when CME_MODE == 1 (commit / commit --amend).
+;------------------------------------------------------------------------------
+CME_APPEND_STATUS:
+	LD	A,(CME_MODE)
+	CP	1
+	RET	NZ
+	LD	A,(CME_LINE_CNT)
+	CP	CME_MAX_LINES - 1
+	RET	NC
+
+	; Send FNC_GIT_EXEC sub=1 cflags=0 "status --short"
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),1			; sub = 1 RUN_CMD
+	INC	HL
+	LD	(HL),0			; cflags = 0 (exact case)
+	INC	HL
+	PUSH	HL
+	INC	HL
+	EX	DE,HL
+	LD	HL,ACTIVE_TAG
+	CALL	COPY_STR_COUNT
+	POP	HL
+	LD	(HL),B
+	LD	HL,CMD_STAT_SHORT
+CAS_CMD_CP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CAS_SEND
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	JR	CAS_CMD_CP
+CAS_SEND:
+	EX	DE,HL
+	LD	DE,PKT_BUF
+	OR	A
+	SBC	HL,DE
+	LD	A,L
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_EXEC
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	RET	C
+	LD	A,(PKT_BUF)
+	OR	A
+	RET	NZ
+	LD	A,(PKT_BUF+1)		; exit_rc
+	OR	A
+	RET	NZ
+	LD	A,(PKT_BUF+2)
+	AND	FLAG_MORE
+	RET	Z
+
+	; Pre-fill "#   " prefix in LINE_BUF; track len in CME_UP_LEN
+	; and header-emitted flag in CME_CH_TMP
+	LD	HL,LINE_BUF
+	LD	(HL),'#'
+	INC	HL
+	LD	(HL),' '
+	INC	HL
+	LD	(HL),' '
+	INC	HL
+	LD	(HL),' '
+	LD	HL,0
+	LD	(OUT_OFF),HL
+	XOR	A
+	LD	(CME_UP_LEN),A
+	LD	(CME_CH_TMP),A
+
+CAS_OUT_LP:
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	DE,(OUT_OFF)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	LD	A,3
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_OUT
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	JR	C,CAS_FLUSH_TAIL
+	LD	A,(PKT_BUF)
+	OR	A
+	JR	NZ,CAS_FLUSH_TAIL
+	LD	A,(RX_LEN)
+	SUB	4
+	JR	Z,CAS_CHK_MORE
+	JR	C,CAS_CHK_MORE
+	LD	B,A
+	LD	HL,(OUT_OFF)
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	LD	(OUT_OFF),HL
+	LD	HL,PKT_BUF+4
+CAS_BYTE_LP:
+	LD	A,(HL)
+	PUSH	HL
+	PUSH	BC
+	CALL	CAS_FEED_CH
+	POP	BC
+	POP	HL
+	INC	HL
+	DJNZ	CAS_BYTE_LP
+CAS_CHK_MORE:
+	LD	A,(PKT_BUF+1)
+	AND	FLAG_MORE
+	JR	NZ,CAS_OUT_LP
+CAS_FLUSH_TAIL:
+	JP	CAS_FLUSH_LINE
+
+CAS_FEED_CH:
+	CP	0DH			; Strip CR
+	RET	Z
+	CP	0AH			; LF -> emit accumulated line
+	JR	Z,CAS_FLUSH_LINE
+	CP	09H			; TAB -> space
+	JR	NZ,CAS_PR
+	LD	A,' '
+CAS_PR:
+	CP	20H
+	RET	C
+	CP	7FH
+	RET	NC
+	LD	C,A
+	LD	A,(CME_UP_LEN)
+	CP	CME_MAX_COL - 4
+	RET	NC
+	LD	E,A
+	LD	D,0
+	LD	HL,LINE_BUF + 4
+	ADD	HL,DE
+	LD	(HL),C
+	INC	A
+	LD	(CME_UP_LEN),A
+	RET
+
+CAS_FLUSH_LINE:
+	LD	A,(CME_UP_LEN)
+	OR	A
+	RET	Z
+	LD	E,A
+	LD	D,0
+	LD	HL,LINE_BUF + 4
+	ADD	HL,DE
+	LD	(HL),0
+	XOR	A
+	LD	(CME_UP_LEN),A
+	LD	A,(CME_CH_TMP)
+	OR	A
+	JR	NZ,CAS_FL_APP
+	LD	A,1
+	LD	(CME_CH_TMP),A
+	LD	HL,STR_CME_STAT
+	CALL	CME_APPEND_STR
+CAS_FL_APP:
+	LD	HL,LINE_BUF
+	JP	CME_APPEND_STR
 
 ;------------------------------------------------------------------------------
 ; CME_RUN_EDITOR: Full-Screen 80x24 VT100/ANSI Commit Message Editor
@@ -8533,6 +8702,7 @@ TBL_CME_NOEDIT:	DB	"--MESSAGE",0
 		DB	"--PORCELAIN",0
 		DB	0
 CMD_LOG_HEAD:	DB	"log -1 --format=%B",0
+CMD_STAT_SHORT:	DB	"status --short",0
 
 ANSI_CUR_HIDE:	DB	1BH,"[?25l",0
 ANSI_CUR_SHOW:	DB	1BH,"[?25h",0
@@ -8556,6 +8726,7 @@ STR_CME_AMEND1:	DB	"# Editing existing commit message (--amend).",0
 STR_CME_HINT2:	DB	"# Lines starting with '#' are ignored by Git.",0
 STR_CME_HINT3:	DB	"# Ctrl+S: Save & Commit   "
 		DB	"Ctrl+X or ESC: Abort",0
+STR_CME_STAT:	DB	"# Changes (status --short):",0
 MSG_CME_CAN:	DB	"Commit cancelled.",0DH,0AH,0
 MSG_CME_EMPTY:	DB	"Aborting commit due to empty commit message."
 		DB	0DH,0AH,0
