@@ -237,7 +237,8 @@ while keeping upstream Git history and Unix LF line endings clean:
   Up / Down       Recall previous commands (4-slot history)
   PgUp / PgDn     Scroll command output viewport up/down (6 lines per step)
   Ctrl+U / Ctrl+V Alternate output scroll up/down (for terminals without PgUp)
-  Ctrl+E          Edit commit/tag message natively in SE.COM (GITMSG.TMP)
+  Ctrl+E          Edit commit/tag/revert/merge message in SE.COM (GITMSG.TMP)
+  Ctrl+A          Amend: fetch HEAD message into GITMSG.TMP & open in SE.COM
   Ctrl+R          Open multi-repo switcher modal (select active [TAG])
   Ctrl+K          Show centered key help modal
   Backspace / DEL Delete character in command input box
@@ -415,34 +416,45 @@ uppercase short flags (-M, -D, -S, -F), launch GIT.COM in interactive mode:
     Ctrl+A/E/B/F/D), and 16-entry Up/Down (Ctrl+P/N) session history with
     live draft preservation (ANSI cursor sequences never trigger ESC exit).
   - Supports standard Git commands plus built-ins (clone, init, repos, use,
-    tracked, untracked, unsync, sync, logout, help) and @TAG / --tools; press
-    Enter on a blank line (or standalone ESC / exit / quit) to return to CP/M.
+    tracked, untracked, unsync, sync, pager [on|off], logout, help) and @TAG /
+    --tools; press Enter on a blank line (or standalone ESC / exit / quit) to
+    return to CP/M.
+  - Interactive output pager: enabled by default in GIT -I (off in batch CLI),
+    pausing every 22 lines with "--More-- (Space:page Enter:line q:quit)".
+    Pressing q/ESC stops further RPC streaming immediately.
 
-6.5 Built-in Commit Message Editor (GIT COMMIT / --AMEND / TAG -A / REVERT)
-Running "commit", "commit --amend", "tag -a <name>", or "revert <rev>" without
--m, -F, or --no-edit (in either GIT -I interactive mode or single-shot CLI)
-automatically opens GIT.COM's built-in 80x24 VT100/ANSI message editor (up to
-48 lines x 79 columns):
+6.5 Built-in Commit Message Editor (COMMIT / --AMEND / TAG -A / REVERT / MERGE)
+Running "commit", "commit --amend", "tag -a <name>", "revert <rev>", or
+"merge <ref>" without -m, -F, or --no-edit (in either GIT -I interactive mode
+or single-shot CLI) automatically opens GIT.COM's built-in 80x24 VT100/ANSI
+message editor (up to 48 lines x 79 columns):
 
   - For "commit --amend", GIT.COM fetches the current HEAD commit message from
     the host ("log -1 --format=%B") and pre-populates the editor buffer.
+  - For "revert <rev>", GIT.COM fetches 'Revert "<subject>"' and 'This reverts
+    commit <short-sha>.' from the target commit.
+  - For "merge <ref>", GIT.COM pre-fills Line 0 with "Merge branch '<ref>'".
   - For "commit" and "commit --amend", GIT.COM also queries "status --short"
     and appends "# Changes (status --short):" summary lines below the '#'
     guidance comments.
-  - Row 1 displays the active [TAG], mode badge (--amend / tag / revert), live
-    "[>72]" warning whenever Line 1 exceeds 72 characters, and Ln/Col status.
+  - Row 1 displays the active [TAG], mode badge (--amend / tag / revert /
+    merge), live "[>72]" warning whenever Line 1 exceeds 72 characters, and
+    Ln/Col status. Body lines (Line 2+) auto word-wrap at column 72.
   - Keys: Arrows (or Ctrl+P/N/B/F) move, Home/End (Ctrl+A/E), PgUp/PgDn,
     Enter splits line, Backspace/Del (Ctrl+D) deletes or joins lines,
-    Ctrl+K deletes current line, Ctrl+L redraws the full screen, Ctrl+S saves
-    & commits, and Ctrl+X/Ctrl+C/ESC aborts cleanly.
+    Ctrl+K deletes current line, Ctrl+L redraws the full screen, Ctrl+R
+    reloads a saved GITMSG.TMP draft, Ctrl+S saves & commits, and
+    Ctrl+X/Ctrl+C/ESC aborts cleanly.
   - Lines starting with '#' are ignored by Git; saving an empty/comments-only
     message aborts cleanly without mutating the repository.
   - If the host git command fails (non-zero exit or serial error), GIT.COM
     preserves the drafted text in protected GITMSG.TMP (retry with
-    "commit -F GITMSG.TMP").
+    "commit -F GITMSG.TMP", or run "commit" and answer Y at "Load saved
+    GITMSG.TMP draft? (Y/N):"; reloaded drafts auto-delete on success).
   - Passing -m, -F <FILE>, or --no-edit bypasses the built-in editor (for
     "revert", -m selects --mainline; -n/--no-commit/--no-edit/--abort/
-    --continue/--skip/--quit bypass the editor).
+    --continue/--skip/--quit bypass; for "merge", --ff-only/--no-commit/
+    --no-edit/--squash/--abort/--continue/--quit bypass).
 
 
 
