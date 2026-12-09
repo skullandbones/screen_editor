@@ -5,6 +5,14 @@
 #ifndef CZ80_STDIO_H
 #define CZ80_STDIO_H
 
+#ifndef NULL
+#define NULL ((void *)0)
+#endif
+
+#ifndef EOF
+#define EOF  (-1)
+#endif
+
 int  putchar(int c);
 int  puts(const char *s);
 int  getchar(void);

@@ -38,7 +38,8 @@ unsigned int ty_is_unsigned(unsigned int t)
 
 unsigned int ty_is_char(unsigned int t)
 {
-    return ty_ptr_depth(t) == 0 && (t & TY_BASE_MASK) == TY_CHAR;
+    unsigned int b = t & TY_BASE_MASK;
+    return ty_ptr_depth(t) == 0 && (b == TY_CHAR || b == TY_BOOL);
 }
 
 unsigned int ty_is_long(unsigned int t)
@@ -66,7 +67,7 @@ unsigned int ty_size(unsigned int t)
     unsigned int base;
     if (ty_ptr_depth(t) > 0) return 2;
     base = t & TY_BASE_MASK;
-    if (base == TY_CHAR) return 1;
+    if (base == TY_CHAR || base == TY_BOOL) return 1;
     if (base == TY_VOID) return 0;
     if (base == TY_LONG) return 4;
     if (base == TY_STRUCT) {
@@ -87,25 +88,11 @@ unsigned int new_label(void)
     return ++g_next_label;
 }
 
-int parse_string_lit(void)
+static int intern_str_lit(unsigned int start, unsigned int total)
 {
-    unsigned int start = s_str_used;
-    unsigned int total = 0;
     unsigned int i, j;
     StrEnt *e;
 
-    while (g_tok == TOK_STR) {
-        for (j = 0; j < g_tok_slen; j++) {
-            if (s_str_used + 1 < MAX_STR_POOL) {
-                s_str_pool[s_str_used++] = g_tok_str[j];
-                total++;
-            } else {
-                io_err_msg("string pool full");
-                break;
-            }
-        }
-        lex_next();
-    }
     for (i = 0; i < s_str_count; i++) {
         if (s_str_ents[i].len == total) {
             unsigned int off = s_str_ents[i].pool_off;
@@ -132,6 +119,54 @@ int parse_string_lit(void)
     e->len = total;
     s_str_pool[s_str_used++] = 0;
     return (int)(s_str_count++);
+}
+
+int parse_string_lit(void)
+{
+    unsigned int start = s_str_used;
+    unsigned int total = 0;
+    unsigned int j;
+
+    while (g_tok == TOK_STR) {
+        for (j = 0; j < g_tok_slen; j++) {
+            if (s_str_used + 1 < MAX_STR_POOL) {
+                s_str_pool[s_str_used++] = g_tok_str[j];
+                total++;
+            } else {
+                io_err_msg("string pool full");
+                break;
+            }
+        }
+        lex_next();
+    }
+    return intern_str_lit(start, total);
+}
+
+int add_string_lit(const char *s)
+{
+    unsigned int start = s_str_used;
+    unsigned int n = 0;
+
+    while (s[n] && s_str_used + 1 < MAX_STR_POOL) {
+        s_str_pool[s_str_used++] = s[n++];
+    }
+    return intern_str_lit(start, n);
+}
+
+void emit_narrow_type(unsigned int dst_t, unsigned int src_t)
+{
+    if (!ty_is_char(dst_t)) return;
+    if ((dst_t & TY_BASE_MASK) == TY_BOOL) {
+        unsigned int lbl = new_label();
+        emit_test_hl(src_t);
+        emit_jp("Z", lbl);
+        emit_ld_hl_1();
+        emit_label(lbl);
+    } else if (ty_is_unsigned(dst_t)) {
+        emit_zero_ext_l();
+    } else {
+        emit_sign_ext_l();
+    }
 }
 
 /* '~' token expander for compact Z80 runtime assembly strings */
@@ -743,7 +778,7 @@ static void emit_global_datum(Sym *s)
         io_puts("\tDW\t_S");
         io_put_udec((unsigned int)s->init_str);
         io_putc('\n');
-    } else if (g_reloc_mode && !s->has_init) {
+    } else if (g_reloc_mode && !(s->fn_flags & FN_HAS_INIT)) {
         io_puts("\tDS\t");
         io_put_udec(ty_size(s->type));
         io_putc('\n');
@@ -755,8 +790,10 @@ static void emit_global_datum(Sym *s)
         io_put_hex4((unsigned int)((uv >> 16) & 0xFFFFUL));
         io_putc('\n');
     } else if (ty_is_char(s->type)) {
+        unsigned int v = (unsigned int)(s->init_val & 0xFFL);
+        if ((s->type & TY_BASE_MASK) == TY_BOOL) v = (s->init_val != 0);
         io_puts("\tDB\t");
-        io_put_udec((unsigned int)(s->init_val & 0xFFL));
+        io_put_udec(v);
         io_putc('\n');
     } else {
         io_puts("\tDW\t");
@@ -777,7 +814,7 @@ static void emit_globals(void)
     }
     for (i = 0; i < g_sym_count; i++) {
         Sym *s = &g_syms[i];
-        if (s->sclass != SC_GLOBAL || !s->defined) continue;
+        if (s->sclass != SC_GLOBAL || !(s->fn_flags & FN_DEFINED)) continue;
         emit_global_datum(s);
     }
 }
@@ -811,8 +848,8 @@ static void emit_reloc_footer(void)
     for (i = 0; i < g_sym_count; i++) {
         Sym *s = &g_syms[i];
         if (s->sclass != SC_FUNC && s->sclass != SC_GLOBAL) continue;
-        if (s->defined && (s->fn_flags & FN_STATIC)) continue;
-        io_puts(s->defined ? "\t.PUBLIC\t" : "\t.EXTERN\t");
+        if ((s->fn_flags & FN_DEFINED) && (s->fn_flags & FN_STATIC)) continue;
+        io_puts((s->fn_flags & FN_DEFINED) ? "\t.PUBLIC\t" : "\t.EXTERN\t");
         io_puts(s->sclass == SC_FUNC ? "_" : "_G_");
         io_puts(s->name);
         io_putc('\n');
@@ -832,16 +869,16 @@ static void emit_reloc_footer(void)
     emit_string_pool();
     for (i = 0; i < g_sym_count; i++) {
         Sym *s = &g_syms[i];
-        if (s->sclass == SC_GLOBAL && s->defined &&
-            (s->has_init || s->init_str >= 0)) {
+        if (s->sclass == SC_GLOBAL && (s->fn_flags & FN_DEFINED) &&
+            ((s->fn_flags & FN_HAS_INIT) || s->init_str >= 0)) {
             emit_global_datum(s);
         }
     }
     io_puts("\t.SECTION\tBSS\n");
     for (i = 0; i < g_sym_count; i++) {
         Sym *s = &g_syms[i];
-        if (s->sclass == SC_GLOBAL && s->defined &&
-            !s->has_init && s->init_str < 0) {
+        if (s->sclass == SC_GLOBAL && (s->fn_flags & FN_DEFINED) &&
+            !(s->fn_flags & FN_HAS_INIT) && s->init_str < 0) {
             emit_global_datum(s);
         }
     }

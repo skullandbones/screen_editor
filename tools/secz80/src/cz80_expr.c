@@ -30,7 +30,7 @@ static void emit_bit16(const char *op)
 int is_type_token(unsigned char tok)
 {
     unsigned int td;
-    if ((tok >= TOK_CHAR && tok <= TOK_TYPEDEF) ||
+    if ((tok >= TOK_BOOL && tok <= TOK_TYPEDEF) ||
         tok == TOK_FASTCALL || tok == TOK_NAKED) {
         return 1;
     }
@@ -54,10 +54,15 @@ unsigned int parse_base_type(unsigned char *out_sc, unsigned char *out_fn)
         else if (g_tok == TOK_EXTERN) { sc = SC_GLOBAL; fnf |= FN_EXTERN; }
         else if (g_tok == TOK_CONST) flags |= TY_CONST;
         else if (g_tok == TOK_VOLATILE) flags |= TY_VOLATILE;
+        else if (g_tok == TOK_INLINE || g_tok == TOK_RESTRICT) { }
         else if (g_tok == TOK_FASTCALL) fnf |= FN_FASTCALL;
         else if (g_tok == TOK_NAKED) fnf |= FN_NAKED;
         else if (g_tok == TOK_UNSIGNED) flags |= TY_UNSIGNED;
         else if (g_tok == TOK_SIGNED) flags &= ~TY_UNSIGNED;
+        else if (g_tok == TOK_BOOL) {
+            base = TY_BOOL | TY_UNSIGNED;
+            seen_base = 1;
+        }
         else if (g_tok == TOK_CHAR) { base = TY_CHAR; seen_base = 1; }
         else if (g_tok == TOK_INT || g_tok == TOK_SHORT) {
             if (!seen_base) base = TY_INT;
@@ -91,14 +96,19 @@ unsigned int parse_base_type(unsigned char *out_sc, unsigned char *out_fn)
     return base | flags;
 }
 
-unsigned int parse_type_spec(unsigned char *out_sc)
+unsigned int parse_ptr_stars(unsigned int t)
 {
-    unsigned int t = parse_base_type(out_sc, 0);
     while (lex_match(TOK_STAR)) {
         t = ty_ptr_to(t);
-        while (g_tok == TOK_CONST || g_tok == TOK_VOLATILE) lex_next();
+        while (g_tok == TOK_CONST || g_tok == TOK_VOLATILE ||
+               g_tok == TOK_RESTRICT) lex_next();
     }
     return t;
+}
+
+unsigned int parse_type_spec(unsigned char *out_sc)
+{
+    return parse_ptr_stars(parse_base_type(out_sc, 0));
 }
 
 static unsigned int common_type(unsigned int a, unsigned int b)
@@ -263,6 +273,14 @@ static void lval_from_local(LVal *lv, LocalSym *ls)
     lv->type = ls->type;
 }
 
+static unsigned int emit_str_ref(int sid)
+{
+    io_puts("\tLD\tHL, _S");
+    io_put_udec((unsigned int)sid);
+    io_putc('\n');
+    return ty_ptr_to(TY_CHAR);
+}
+
 static unsigned int parse_primary(LVal *lv)
 {
     lv->kind = LV_NONE;
@@ -282,11 +300,7 @@ static unsigned int parse_primary(LVal *lv)
     }
 
     if (g_tok == TOK_STR) {
-        int sid = parse_string_lit();
-        io_puts("\tLD\tHL, _S");
-        io_put_udec((unsigned int)sid);
-        io_putc('\n');
-        return ty_ptr_to(TY_CHAR);
+        return emit_str_ref(parse_string_lit());
     }
 
     if (g_tok == TOK_IDENT) {
@@ -316,8 +330,22 @@ static unsigned int parse_primary(LVal *lv)
                 emit_push_hl();
                 return parse_indirect_call();
             }
-            if (!gs) io_err_sym("undef fn", name);
+            if (!gs) {
+                io_err_sym("undef fn", name);
+            } else if (gs->sclass == SC_BUILTIN &&
+                       !(gs->fn_flags & FN_DECLARED)) {
+                if (g_c99_implicit == 2) {
+                    io_err_sym("implicit decl", name);
+                } else if (g_c99_implicit == 1) {
+                    io_warn_sym("implicit decl", name);
+                    gs->fn_flags |= FN_DECLARED;
+                }
+            }
             return parse_call(name, gs);
+        }
+
+        if (g_cur_fn_name && cz_strcmp(name, "__func__") == 0) {
+            return emit_str_ref(add_string_lit(g_cur_fn_name)) | TY_CONST;
         }
 
         if (enum_find(name, &ev)) {
@@ -413,10 +441,7 @@ static void emit_incdec(LVal *lv, int is_inc, int is_post)
         io_puts("\tLD\tDE, "); io_put_hex4(step);
         io_puts("\n\tOR\tA\n\tSBC\tHL, DE\n");
     }
-    if (ty_is_char(lv->type)) {
-        if (ty_is_unsigned(lv->type)) emit_zero_ext_l();
-        else emit_sign_ext_l();
-    }
+    emit_narrow_type(lv->type, lv->type);
     emit_store_lval(lv);
     if (is_post) io_puts("\tPOP\tHL\n");
 }
@@ -509,10 +534,7 @@ static unsigned int parse_unary(LVal *lv)
             t = parse_unary(lv);
             if (lv->kind != LV_NONE) { emit_load_lval(lv); lv->kind = LV_NONE; }
             if (ty_is_long(dst_t) && !ty_is_long(t)) emit_widen_to_long(t);
-            else if (ty_is_char(dst_t)) {
-                if (ty_is_unsigned(dst_t)) emit_zero_ext_l();
-                else emit_sign_ext_l();
-            }
+            else emit_narrow_type(dst_t, t);
             return dst_t;
         }
         t = parse_unary(lv);
@@ -608,6 +630,9 @@ static unsigned int parse_unary(LVal *lv)
                 } else if (gs) {
                     sz = gs->arr_len ? gs->arr_len * ty_elem_size(gs->type)
                                      : ty_size(gs->type);
+                } else if (g_cur_fn_name &&
+                           cz_strcmp(g_tok_str, "__func__") == 0) {
+                    sz = cz_strlen(g_cur_fn_name) + 1;
                 }
                 lex_next();
             }
@@ -1103,10 +1128,7 @@ static unsigned int parse_assign_tail(unsigned int lt, LVal *lv)
             rt = parse_assign();
             emit_compound_op(op, lv->type, rt);
         }
-        if (ty_is_char(lv->type)) {
-            if (ty_is_unsigned(lv->type)) emit_zero_ext_l();
-            else emit_sign_ext_l();
-        }
+        emit_narrow_type(lv->type, rt);
         emit_store_lval(lv);
         lv->kind = LV_NONE;
         return lv->type;

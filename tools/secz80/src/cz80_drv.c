@@ -128,7 +128,7 @@ int main(void)
     int n_in = 0, n_def = 0, n_obj = 0, i, d;
     int opt_lvl = 1, z180 = 0, only_c = 0, only_s = 0, only_e = 0;
     int use_cpp = 0, use_flt = 0, emit_prl = 0, emit_map = 0, dry_run = 0;
-    int keep_tmp = 0;
+    int keep_tmp = 0, imp_mode = 1;
     char auto_out[32];
 
     for (i = 0; i < ac; i++) {
@@ -147,6 +147,14 @@ int main(void)
             else if (cz_b_stricmp(a, "-M") == 0) emit_map = 1;
             else if (cz_b_stricmp(a, "-K") == 0) keep_tmp = 1;
             else if (cz_b_stricmp(a, "-N") == 0) dry_run = 1;
+            else if (cz_b_stricmp(a, "-STD=C99") == 0 ||
+                     cz_b_stricmp(a, "-C99") == 0 ||
+                     cz_b_stricmp(a, "-WERROR=IMPLICIT") == 0 ||
+                     cz_b_stricmp(a, "-WERR") == 0) imp_mode = 2;
+            else if (cz_b_stricmp(a, "-WIMPLICIT") == 0 ||
+                     cz_b_stricmp(a, "-WIMP") == 0) imp_mode = 1;
+            else if (cz_b_stricmp(a, "-WNO-IMPLICIT") == 0 ||
+                     cz_b_stricmp(a, "-WNOIMP") == 0) imp_mode = 0;
             else if (cz_b_stricmp(a, "-O") == 0 && i + 1 < ac) {
                 out_p = s_av[++i];
             } else if (cz_b_stricmp(a, "-T") == 0 && i + 1 < ac) {
@@ -213,6 +221,8 @@ int main(void)
             cmd[0] = 0;
             cat_str(cmd, "SEZCC1 -C ", sizeof(cmd));
             if (z180) cat_str(cmd, "-Z180 ", sizeof(cmd));
+            if (imp_mode == 2) cat_str(cmd, "-C99 ", sizeof(cmd));
+            else if (imp_mode == 0) cat_str(cmd, "-W0 ", sizeof(cmd));
             if (inc_drv && !use_cpp) {
                 cat_str(cmd, "-I ", sizeof(cmd));
                 cat_str(cmd, inc_drv, sizeof(cmd));
@@ -312,6 +322,7 @@ int main(int argc, char **argv)
     const char *out_p = 0, *inc_dir = 0, *lib_dir = 0;
     int opt_lvl = 1, z180 = 0, only_c = 0, only_s = 0, only_e = 0;
     int use_cpp = 1, use_flt = 0, emit_prl = 0, emit_map = 0, keep_tmp = 0;
+    int imp_mode = 1;
     char bin_dir[160], auto_out[160], cmd[DRV_CMD_LEN];
 
     get_bin_dir(argv[0], bin_dir, sizeof(bin_dir));
@@ -331,6 +342,11 @@ int main(int argc, char **argv)
             else if (cz_b_stricmp(a, "-prl") == 0) emit_prl = 1;
             else if (cz_b_strcmp(a, "-m") == 0) emit_map = 1;
             else if (cz_b_strcmp(a, "-k") == 0) keep_tmp = 1;
+            else if (cz_b_stricmp(a, "-std=c99") == 0 ||
+                     cz_b_stricmp(a, "-c99") == 0 ||
+                     cz_b_stricmp(a, "-Werror=implicit") == 0) imp_mode = 2;
+            else if (cz_b_stricmp(a, "-Wimplicit") == 0) imp_mode = 1;
+            else if (cz_b_stricmp(a, "-Wno-implicit") == 0) imp_mode = 0;
             else if (cz_b_strcmp(a, "-o") == 0 && i + 1 < argc) {
                 out_p = argv[++i];
             } else if (cz_b_strcmp(a, "-I") == 0 && i + 1 < argc) {
@@ -398,6 +414,8 @@ int main(int argc, char **argv)
             cat_str(cmd, bin_dir, sizeof(cmd));
             cat_str(cmd, "sezcc1 -c ", sizeof(cmd));
             if (z180) cat_str(cmd, "-mz180 ", sizeof(cmd));
+            if (imp_mode == 2) cat_str(cmd, "-std=c99 ", sizeof(cmd));
+            else if (imp_mode == 0) cat_str(cmd, "-Wno-implicit ", sizeof(cmd));
             if (inc_dir && !use_cpp) {
                 cat_str(cmd, "-I ", sizeof(cmd));
                 cat_str(cmd, inc_dir, sizeof(cmd));

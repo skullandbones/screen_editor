@@ -10,7 +10,7 @@
 #ifdef __CPM__
 #define MAX_IDENT       18
 #define MAX_STR_LIT     96
-#define MAX_SYMS        72
+#define MAX_SYMS        64
 #define MAX_LOCALS      28
 #define MAX_MACROS      28
 #define MAX_MACRO_POOL  384
@@ -19,7 +19,7 @@
 #define MAX_STRUCTS     10
 #define MAX_FIELDS      32
 #define MAX_ENUMS       20
-#define MAX_TYPEDEFS    10
+#define MAX_TYPEDEFS    16
 #define MAX_GOTOS       8
 #define MAX_CASES       20
 #else
@@ -34,7 +34,7 @@
 #define MAX_STRUCTS     16
 #define MAX_FIELDS      64
 #define MAX_ENUMS       48
-#define MAX_TYPEDEFS    24
+#define MAX_TYPEDEFS    32
 #define MAX_GOTOS       16
 #define MAX_CASES       32
 #endif
@@ -58,6 +58,7 @@
 #define TY_LONG         3
 #define TY_STRUCT       4
 #define TY_FUNCPTR      5
+#define TY_BOOL         6
 #define TY_BASE_MASK    0x0007
 #define TY_UNSIGNED     0x0008
 #define TY_PTR_SHIFT    4
@@ -87,6 +88,9 @@
 #define FN_STATIC       0x04
 #define FN_EXTERN       0x08
 #define FN_VARARG       0x10
+#define FN_DECLARED     0x20
+#define FN_DEFINED      0x40
+#define FN_HAS_INIT     0x80
 
 /* Runtime helper bitmask 1 (16-bit + core I/O) */
 #define RT_MUL16        0x0001
@@ -130,6 +134,9 @@
 #define TOK_NUM         2
 #define TOK_STR         3
 /* Keywords */
+#define TOK_BOOL        7
+#define TOK_INLINE      8
+#define TOK_RESTRICT    9
 #define TOK_CHAR        10
 #define TOK_INT         11
 #define TOK_SHORT       12
@@ -231,8 +238,6 @@ typedef struct {
     unsigned char fn_flags;
     unsigned char p_long_mask;
     unsigned int  arr_len;
-    unsigned char defined;
-    unsigned char has_init;
     long          init_val;
     int           init_str;
 } Sym;
@@ -303,6 +308,8 @@ typedef struct {
 extern unsigned char g_cpu_z180;
 extern unsigned char g_preserve_ccp;
 extern unsigned char g_reloc_mode;
+extern unsigned char g_c99_implicit;
+extern const char   *g_cur_fn_name;
 extern unsigned int  g_rt_used;
 extern unsigned int  g_rt_used2;
 extern unsigned char g_need_argv;
@@ -350,6 +357,7 @@ void io_put_udec(unsigned int v);
 void io_put_hex4(unsigned int v);
 void io_err_msg(const char *msg);
 void io_err_sym(const char *msg, const char *sym);
+void io_warn_sym(const char *msg, const char *sym);
 void io_info(const char *msg);
 void io_abort_submit(void);
 
@@ -379,6 +387,8 @@ unsigned int ty_elem_size(unsigned int t);
 unsigned int ty_size(unsigned int t);
 unsigned int new_label(void);
 int          parse_string_lit(void);
+int          add_string_lit(const char *s);
+void         emit_narrow_type(unsigned int dst_t, unsigned int src_t);
 
 void emit_line(const char *s);
 void emit_op(const char *s);
@@ -423,6 +433,7 @@ unsigned int parse_expr(void);
 unsigned int parse_assign(void);
 long         parse_const_expr(void);
 unsigned int parse_base_type(unsigned char *out_sc, unsigned char *out_fn);
+unsigned int parse_ptr_stars(unsigned int t);
 unsigned int parse_type_spec(unsigned char *out_sc);
 int          is_type_token(unsigned char tok);
 

@@ -384,7 +384,7 @@ static unsigned char lookup_keyword(const char *s)
         "const", "volatile", "static", "extern", "struct", "union", "enum",
         "typedef", "if", "else", "while", "for", "do", "switch", "case",
         "default", "goto", "return", "break", "continue", "sizeof",
-        "__fastcall", "__naked", 0
+        "__fastcall", "__naked", "_Bool", "inline", "restrict", 0
     };
     static const unsigned char kwt[] = {
         TOK_CHAR, TOK_INT, TOK_SHORT, TOK_LONG, TOK_UNSIGNED, TOK_SIGNED,
@@ -392,7 +392,7 @@ static unsigned char lookup_keyword(const char *s)
         TOK_STRUCT, TOK_UNION, TOK_ENUM, TOK_TYPEDEF, TOK_IF, TOK_ELSE,
         TOK_WHILE, TOK_FOR, TOK_DO, TOK_SWITCH, TOK_CASE, TOK_DEFAULT,
         TOK_GOTO, TOK_RETURN, TOK_BREAK, TOK_CONTINUE, TOK_SIZEOF,
-        TOK_FASTCALL, TOK_NAKED
+        TOK_FASTCALL, TOK_NAKED, TOK_BOOL, TOK_INLINE, TOK_RESTRICT
     };
     unsigned int i;
     for (i = 0; kwn[i]; i++) {

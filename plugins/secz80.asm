@@ -108,6 +108,9 @@ TOK_EOF			EQU	0
 TOK_IDENT		EQU	1
 TOK_NUM			EQU	2
 TOK_STR			EQU	3
+TOK_BOOL		EQU	7
+TOK_U8			EQU	8
+TOK_U16			EQU	9
 TOK_INT			EQU	10
 TOK_CHAR		EQU	11
 TOK_VOID		EQU	12
@@ -282,6 +285,7 @@ RESET_STATE:
 	LD	(LINE_POS),A
 	LD	(LINE_LEN),A
 	LD	(UNGOT_CH),A
+	LD	(HAS_STDIO_INC),A
 	LD	HL,0
 	LD	(CUR_ROW_IDX),HL
 	LD	(CUR_LINE_NO),HL
@@ -1127,6 +1131,66 @@ HP_N_IFN:
 	CALL	MAC_ADD
 	RET
 HP_N_DEF:
+	LD	DE,STR_PP_INC
+	CALL	STR_EQ_PP
+	JR	NZ,HP_N_INC
+	; #include <hdr.h> or "hdr.h"
+	LD	A,(HL)
+	CP	'<'
+	JR	Z,HP_INC_RD
+	CP	'"'
+	RET	NZ
+HP_INC_RD:
+	INC	HL
+	LD	DE,PP_WORD
+	LD	B,15
+HP_INC_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,HP_INC_DN
+	CP	'>'
+	JR	Z,HP_INC_DN
+	CP	'"'
+	JR	Z,HP_INC_DN
+	CP	'A'
+	JR	C,HP_INC_ST
+	CP	'Z'+1
+	JR	NC,HP_INC_ST
+	ADD	A,32
+HP_INC_ST:
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	HP_INC_LP
+HP_INC_DN:
+	XOR	A
+	LD	(DE),A
+	LD	DE,STR_HDR_STDIO
+	CALL	STR_EQ_PP
+	JR	NZ,HP_INC_BOOL
+	LD	A,1
+	LD	(HAS_STDIO_INC),A
+	LD	HL,STR_MAC_NULL
+	LD	DE,STR_VAL_0
+	JP	MAC_ADD_LIT
+HP_INC_BOOL:
+	LD	DE,STR_HDR_BOOL
+	CALL	STR_EQ_PP
+	JR	NZ,HP_INC_DEF
+	LD	HL,STR_MAC_TRUE
+	LD	DE,STR_VAL_1
+	CALL	MAC_ADD_LIT
+	LD	HL,STR_MAC_FALSE
+	LD	DE,STR_VAL_0
+	JP	MAC_ADD_LIT
+HP_INC_DEF:
+	LD	DE,STR_HDR_DEF
+	CALL	STR_EQ_PP
+	RET	NZ
+	LD	HL,STR_MAC_NULL
+	LD	DE,STR_VAL_0
+	JP	MAC_ADD_LIT
+HP_N_INC:
 	LD	DE,STR_PP_ASM
 	CALL	STR_EQ_PP
 	JR	NZ,HP_RET
@@ -1290,6 +1354,25 @@ MA_VD:
 MA_FULL:
 	POP	HL
 	RET
+
+MAC_ADD_LIT:
+	; Input: HL = name_str, DE = val_str
+	PUSH	DE
+	LD	DE,TOK_BUF
+	LD	B,15
+MAL_LP:
+	LD	A,(HL)
+	LD	(DE),A
+	OR	A
+	JR	Z,MAL_DN
+	INC	HL
+	INC	DE
+	DJNZ	MAL_LP
+	XOR	A
+	LD	(DE),A
+MAL_DN:
+	POP	HL
+	JP	MAC_ADD
 
 ;------------------------------------------------------------------------------
 ; Character Classification & Lexer
@@ -2665,7 +2748,7 @@ ESP_ZERO:
 IS_TYPE_TOK:
 	; Returns CY=1 if CUR_TOK starts a type specifier
 	LD	A,(CUR_TOK)
-	CP	TOK_INT
+	CP	TOK_BOOL
 	JR	C,ITT_NO
 	CP	TOK_CONST+1
 	JR	C,ITT_YES
@@ -2681,6 +2764,23 @@ PARSE_TYPE_SPEC:
 	LD	C,0
 PTS_LP:
 	LD	A,(CUR_TOK)
+	CP	TOK_BOOL
+	JR	Z,PTS_U8
+	CP	TOK_U8
+	JR	NZ,PTS_U16
+PTS_U8:
+	LD	A,C
+	OR	TF_CHAR | TF_UNSIG
+	LD	C,A
+	JR	PTS_N
+PTS_U16:
+	CP	TOK_U16
+	JR	NZ,PTS_C
+	LD	A,C
+	OR	TF_UNSIG
+	LD	C,A
+	JR	PTS_N
+PTS_C:
 	CP	TOK_CHAR
 	JR	NZ,PTS_U
 	LD	A,C
@@ -2906,6 +3006,24 @@ PPC_END_ARGS:
 	INC	HL
 	INC	HL
 	LD	A,(HL)			; RT2 bitmask or 0FFH (printf)
+	; Check strict <stdio.h> requirement for stdio builtins
+	PUSH	AF
+	CP	0FFH
+	JR	Z,PPC_CHK_STD
+	AND	3FH
+	JR	Z,PPC_STD_OK
+PPC_CHK_STD:
+	LD	A,(CFG_STRICT)
+	OR	A
+	JR	Z,PPC_STD_OK
+	LD	A,(HAS_STDIO_INC)
+	OR	A
+	JR	NZ,PPC_STD_OK
+	LD	HL,(CUR_LINE_NO)
+	LD	DE,ERR_NO_STDIO
+	CALL	ADD_ERROR
+PPC_STD_OK:
+	POP	AF
 	CP	0FFH
 	JR	Z,PPC_PF
 	LD	HL,RT_USED2
@@ -4118,11 +4236,22 @@ PS_FOR:
 	CALL	LEX_NEXT
 	LD	A,TOK_LPAREN
 	CALL	LEX_EXPECT
+	; Save local scope (LSYM_CNT, LOCAL_BYTES) for C99 for-init decl
+	LD	A,(LSYM_CNT)
+	PUSH	AF
+	LD	HL,(LOCAL_BYTES)
+	PUSH	HL
+	CALL	IS_TYPE_TOK
+	JR	NC,PF_INIT_EX
+	CALL	PARSE_LOCAL_DECL
+	JR	PF_INIT_DN
+PF_INIT_EX:
 	LD	A,(CUR_TOK)
 	CP	TOK_SEMI
 	CALL	NZ,PARSE_EXPR
 	LD	A,TOK_SEMI
 	CALL	LEX_EXPECT
+PF_INIT_DN:
 	CALL	NEW_LBL
 	PUSH	HL			; l_cond
 	CALL	NEW_LBL
@@ -4208,7 +4337,29 @@ PF_NOC:
 	CALL	EMIT_JP
 	POP	HL			; l_end
 	CALL	EMIT_LBL
-	JP	LOOP_POP
+	CALL	LOOP_POP
+	; Restore for-loop scope (LOCAL_BYTES, LSYM_CNT)
+	POP	DE			; DE = saved LOCAL_BYTES
+	POP	AF			; A = saved LSYM_CNT
+	LD	(LSYM_CNT),A
+	LD	HL,(LOCAL_BYTES)
+	OR	A
+	SBC	HL,DE
+	RET	Z
+	LD	(LOCAL_BYTES),DE
+	PUSH	DE
+	LD	HL,STR_LOC_ADDR
+	CALL	EMIT_STR
+	POP	HL			; HL = old LOCAL_BYTES
+	XOR	A
+	SUB	L
+	LD	L,A
+	SBC	A,A
+	SUB	H
+	LD	H,A
+	CALL	EMIT_HEX4
+	LD	HL,STR_ADD_SP_L
+	JP	EMIT_STR
 
 LOOP_PUSH:
 	; Input: HL = cont_lbl, DE = brk_lbl
@@ -4514,6 +4665,14 @@ PFN_EMIT:
 	LD	HL,STR_FN_PRO
 	CALL	EMIT_STR
 	CALL	PARSE_BLOCK
+	; C99 implicit return 0; at end of main()
+	LD	HL,FN_NAME
+	LD	DE,STR_MAIN
+	CALL	STR_CMP_HL_DE
+	JR	NZ,PFN_NO_ZRET
+	LD	HL,STR_LD_HL0
+	CALL	EMIT_STR
+PFN_NO_ZRET:
 	LD	HL,(CUR_RET_LBL)
 	CALL	EMIT_LBL
 	LD	HL,STR_FN_EPI
@@ -5214,7 +5373,7 @@ DO_SECZ80_CONFIG:
 	CALL	HOST_HIDE_CURSOR
 
 	LD	A,(HOST_ROWS)
-	SUB	11
+	SUB	12
 	SRL	A
 	LD	(MOD_TOP),A
 	LD	A,(HOST_COLS)
@@ -5293,13 +5452,31 @@ CFG_M0:
 	XOR	A
 	CALL	UI_ROW_TEXT
 
-	; Row 6: Output Format
+	; Row 6: [4] Strict <stdio.h>
+	INC	H
+	PUSH	HL
+	LD	DE,UI_LINE_BUF
+	LD	HL,STR_CFG_4
+	CALL	FMT_STR
+	LD	A,(CFG_STRICT)
+	OR	A
+	LD	HL,STR_CFG_OFF
+	JR	Z,CFG_ST0
+	LD	HL,STR_CFG_ERR
+CFG_ST0:
+	CALL	FMT_STR
+	POP	HL
+	LD	DE,UI_LINE_BUF
+	XOR	A
+	CALL	UI_ROW_TEXT
+
+	; Row 7: Output Format
 	INC	H
 	LD	DE,STR_CFG_FMT
 	XOR	A
 	CALL	UI_ROW_TEXT
 
-	; Row 7: Hint
+	; Row 8: Hint
 	INC	H
 	LD	DE,STR_CFG_HINT
 	XOR	A
@@ -5324,6 +5501,8 @@ CFG_KEY:
 	JR	Z,CFG_T2
 	CP	'3'
 	JR	Z,CFG_T3
+	CP	'4'
+	JR	Z,CFG_T4
 	CP	27
 	JR	Z,CFG_DONE
 	CP	13
@@ -5352,6 +5531,11 @@ CFG_T3:
 	XOR	1
 	LD	(CFG_CMTS),A
 	JP	CFG_DRAW
+CFG_T4:
+	LD	A,(CFG_STRICT)
+	XOR	1
+	LD	(CFG_STRICT),A
+	JP	CFG_DRAW
 CFG_DONE:
 	CALL	HOST_SHOW_CURSOR
 	XOR	A
@@ -5365,10 +5549,21 @@ KW_TABLE:
 	DB	"char",0,     TOK_CHAR
 	DB	"void",0,     TOK_VOID
 	DB	"unsigned",0, TOK_UNSIG
+	DB	"signed",0,   TOK_INT
 	DB	"short",0,    TOK_SHORT
 	DB	"static",0,   TOK_STATIC
 	DB	"extern",0,   TOK_EXTERN
 	DB	"const",0,    TOK_CONST
+	DB	"volatile",0, TOK_CONST
+	DB	"inline",0,   TOK_CONST
+	DB	"restrict",0, TOK_CONST
+	DB	"_Bool",0,    TOK_BOOL
+	DB	"bool",0,     TOK_BOOL
+	DB	"uint8_t",0,  TOK_U8
+	DB	"int8_t",0,   TOK_CHAR
+	DB	"uint16_t",0, TOK_U16
+	DB	"int16_t",0,  TOK_INT
+	DB	"size_t",0,   TOK_U16
 	DB	"if",0,       TOK_IF
 	DB	"else",0,     TOK_ELSE
 	DB	"while",0,    TOK_WHILE
@@ -6045,8 +6240,18 @@ STR_PP_ELSE:	DB	"else",0
 STR_PP_IFDEF:	DB	"ifdef",0
 STR_PP_IFNDEF:	DB	"ifndef",0
 STR_PP_DEF:	DB	"define",0
+STR_PP_INC:	DB	"include",0
 STR_PP_ASM:	DB	"asm",0
 STR_PP_ENDASM:	DB	"endasm",0
+STR_HDR_STDIO:	DB	"stdio.h",0
+STR_HDR_BOOL:	DB	"stdbool.h",0
+STR_HDR_DEF:	DB	"stddef.h",0
+STR_MAC_NULL:	DB	"NULL",0
+STR_MAC_TRUE:	DB	"true",0
+STR_MAC_FALSE:	DB	"false",0
+STR_VAL_0:	DB	"0",0
+STR_VAL_1:	DB	"1",0
+STR_MAIN:	DB	"main",0
 
 STR_L_PFX:	DB	"_L",0
 STR_S_PFX:	DB	"_S",0
@@ -6172,7 +6377,7 @@ STR_ABT_HDR:	DB	"ABOUT SECZ80.PRL",0
 STR_ABT_L1:
 	DB	"  SECZ80.PRL v"
 	INCLUDE	"ver_gen/ver_secz80_raw.inc"
-	DB	" - Native In-Editor C89 Compiler", 0
+	DB	" - In-Editor C89/C99-Lite", 0
 STR_ABT_L2:	DB	"  Output : Z80ASM.PRL / SEZAS.COM Zilog .ASM",0
 STR_ABT_L3:	DB	"  Memory : 32KB Far RAM Class (DYNAMIC)",0
 STR_ABT_FTR:	DB	"[Enter] / [ESC] Close",0
@@ -6185,11 +6390,13 @@ STR_CFG_2:	DB	"  [2] Stack Mode : ",0
 STR_CFG_CCP:	DB	"CCP Safe (0D000H)",0
 STR_CFG_BDOS:	DB	"BDOS Top (0006H)",0
 STR_CFG_3:	DB	"  [3] C Comments : ",0
+STR_CFG_4:	DB	"  [4] Strict I/O : ",0
 STR_CFG_OFF:	DB	"OFF",0
 STR_CFG_ON:	DB	"ON (Source Lines)",0
+STR_CFG_ERR:	DB	"ON (Require <stdio.h>)",0
 STR_CFG_FMT:	DB	"  Output Format  : Zilog .ASM (ORG 0100H)",0
-STR_CFG_HINT:	DB	"  Press [1]-[3] to toggle options.",0
-STR_CFG_FTR:	DB	"[1-3] Toggle   [Enter] / [ESC] Close",0
+STR_CFG_HINT:	DB	"  Press [1]-[4] to toggle options.",0
+STR_CFG_FTR:	DB	"[1-4] Toggle   [Enter] / [ESC] Close",0
 
 ERR_DISK_OPEN:	DB	"Cannot create .ASM file",0
 ERR_BAD_CHAR:	DB	"Invalid character",0
@@ -6199,6 +6406,7 @@ ERR_EXPR:	DB	"Expected expression",0
 ERR_UNDEF:	DB	"Undefined identifier",0
 ERR_LVAL:	DB	"Invalid assignment target",0
 ERR_DECL:	DB	"Expected declaration",0
+ERR_NO_STDIO:	DB	"Missing #include <stdio.h>",0
 
 ;==============================================================================
 ; Initialized Data & Far RAM BSS Workspace
@@ -6206,6 +6414,8 @@ ERR_DECL:	DB	"Expected declaration",0
 CFG_CPU:	DB	0		; 0=Z80, 1=Z180 MLT
 CFG_STACK:	DB	0		; 0=CCP 0D000H, 1=BDOS Top
 CFG_CMTS:	DB	0		; 0=OFF, 1=ON
+CFG_STRICT:	DB	0		; 0=OFF, 1=Require <stdio.h>
+HAS_STDIO_INC:	DB	0		; 1 if #include <stdio.h> seen
 
 HOST_API_PTR:	DW	0
 ACTIVE_LINE_PTR: DW	0

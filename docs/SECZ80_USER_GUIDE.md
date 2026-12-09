@@ -12,9 +12,12 @@ SECZ80 provides two complementary ways to write, compile, and run C programs
 on CP/M 2.2, CP/M 3.0, and RomWBW (RC2014 / SC131) hardware:
 
 1. **Standalone Multi-Pass Toolchain (`SECZ80.COM` + `SEZ*.COM`)**:
-   - Full C89 core (`int`, `char`, `short`, `unsigned`, 32-bit `long`,
-     `struct`, `union`, `enum`, `typedef`, pointers, function pointers,
-     `switch`, `goto`, `__fastcall`, `__naked`, `#asm`..`#endasm`).
+   - Full C89 core + **C99-Lite** extensions (`int`, `char`, `short`,
+     `unsigned`, 32-bit `long`, `_Bool`/`bool`, `struct`, `union`, `enum`
+     with trailing comma, `typedef`, pointers, function pointers, `switch`,
+     `goto`, `inline`/`restrict`, `//` comments, mixed decls/stmts,
+     `for (int i = 0; ...)`, `__func__`, implicit `main()` `return 0;`,
+     `__fastcall`, `__naked`, `#asm`..`#endasm`).
    - Full C89 preprocessor (`SEZCPP.COM`), peephole & branch-shortening
      optimizer (`SEZOPT.COM`), 2-pass relocating Z80/Z180 assembler
      (`SEZAS.COM`), dead-code-stripping relocating linker (`SEZLD.COM`),
@@ -37,7 +40,7 @@ on CP/M 2.2, CP/M 3.0, and RomWBW (RC2014 / SC131) hardware:
 | Capability | `SECZ80.COM` Toolchain | `SECZ80.PRL` Plugin |
 |---|---|---|
 | Execution | CP/M CCP prompt or Linux | Inside `SE.COM` (`Ctrl+P`) |
-| Language | Full C89 + 32-bit `long` | C89 subset (16-bit + ptrs) |
+| Language | C89 + C99-Lite + 32-bit `long` | C89/C99-Lite (16-bit + ptrs) |
 | Preproc | Full C89 (`SEZCPP.COM`) | `#define`, `#ifdef`, `#asm` |
 | Linking | Multi-file + `.LIB` | Single file + built-ins |
 | Output | `.COM`, `.PRL`, `.MAP` | Zilog `.ASM` (`Z80ASM.PRL`) |
@@ -80,8 +83,9 @@ This transfers:
   `SEZAS.COM`, `SEZLD.COM`, `SEZAR.COM`
 - In-editor plugin: `SECZ80.PRL`
 - Runtime startup & archives: `CRT0.OBJ`, `LIBC.LIB`, `LIBFLOAT.LIB`
-- Staged uppercase `8.3` CP/M `CRLF` headers: `STDIO.H`, `STRING.H`,
-  `STDLIB.H`, `CPM.H`, `IO.H`, `HBIOS.H`, `FLOAT32.H`
+- Staged uppercase `8.3` CP/M `CRLF` headers: `STDIO.H`, `STDINT.H`,
+  `STDBOOL.H`, `STDDEF.H`, `LIMITS.H`, `STRING.H`, `STDLIB.H`, `CPM.H`,
+  `IO.H`, `HBIOS.H`, `FLOAT32.H`
 - CP/M guide & C89 validation suite: `SEZGUIDE.TXT`, `C89TEST.C` (CRLF-staged)
 
 To upload the curated CP/M C test and example suite (`examples/C89TEST.C` plus
@@ -200,6 +204,10 @@ SECZ80 [options] FILE1.C [FILE2.C ...] [MOD.OBJ ...]
 | `-M` / `-m` | Emit `.MAP` symbol address map alongside output |
 | `-E` / `-S` / `-C` | Stop after `.I` (preproc), `.ASM`, or `.OBJ` |
 | `-N` | Dry run on CP/M (display queued passes without submit) |
+| `-C99` / `-std=c99` | Strict C99-Lite mode (missing builtin header = error) |
+| `-WERR` / `-Werror=implicit` | Treat undeclared builtin calls as hard error |
+| `-WIMP` / `-Wimplicit` | Warn on undeclared builtin calls (default) |
+| `-WNOIMP` / `-Wno-implicit` | Silence undeclared builtin warnings |
 | `-O FILE` / `-o file` | Output filename (default: first input stem + `.COM`) |
 
 ### 4.2 Multi-File Build & Custom Library Example
@@ -229,8 +237,11 @@ J>SECZ80 -O1 -T B: -CPP -D REV=4 -LFLOAT -O CALC.COM CALC.C
 ### 4.4 Direct Individual Pass Invocation
 
 - **`SEZCPP.COM`**: `SEZCPP [-I DRV:] [-D S[=V]] [-Z180] IN.C OUT.I`
-- **`SEZCC1.COM`**: `SEZCC1 [-Z180] [-C] [-T] [-I DRV:] IN.C [OUT.ASM]`
+- **`SEZCC1.COM`**:
+  `SEZCC1 [-Z180] [-C] [-C99] [-W0|-W1|-W2] [-T] [-I DRV:] IN.C [OUT.ASM]`
   - `-C`: Emit relocatable `.SECTION CODE` / `.GLOBAL` / `.EXTERN` assembly.
+  - `-C99` / `-W2`: Error on undeclared builtin calls; `-W1`: warn (default);
+    `-W0`: disable implicit builtin warnings.
   - `-T`: Use BDOS top `(0006H)` stack instead of CCP-safe `0D000H` stack.
 - **`SEZOPT.COM`**: `SEZOPT IN.ASM OUT.ASM`
 - **`SEZAS.COM`**: `SEZAS [-B] [-O OUT.OBJ] IN.ASM [OUT.OBJ]`
@@ -250,12 +261,20 @@ J>SECZ80 -O1 -T B: -CPP -D REV=4 -LFLOAT -O CALC.COM CALC.C
 
 ### 5.2 Standard & System Headers (`tools/secz80/include/`)
 
-- **`<stdio.h>`**: `printf(const char *fmt, ...)` (`%c`, `%s`, `%d`, `%i`,
-  `%u`, `%x`, `%X`, `%p`, `%ld`, `%li`, `%lu`, `%lx`, `%lX`, `%%`, `-`, `0`,
-  width), `putchar(int c)`, `puts(const char *s)`, `getchar(void)`,
+- **`<stdio.h>`**: `NULL`, `EOF`, `printf(const char *fmt, ...)` (`%c`, `%s`,
+  `%d`, `%i`, `%u`, `%x`, `%X`, `%p`, `%ld`, `%li`, `%lu`, `%lx`, `%lX`, `%%`,
+  `-`, `0`, width), `putchar(int c)`, `puts(const char *s)`, `getchar(void)`,
   `print_int(int n)`, `print_uint(unsigned int n)`,
   `print_hex(unsigned int n)`, `print_long(long n)`,
   `print_ulong(unsigned long n)`, `print_hex32(unsigned long n)`.
+- **`<stdint.h>`**: C99 fixed-width types (`int8_t`, `uint8_t`, `int16_t`,
+  `uint16_t`, `int32_t`, `uint32_t`, `intptr_t`, `uintptr_t`) and standard
+  min/max macros (`INT8_MIN`..`UINTPTR_MAX`).
+- **`<stdbool.h>`**: C99 boolean macros (`bool` -> `_Bool`, `true`, `false`,
+  `__bool_true_false_are_defined`).
+- **`<stddef.h>`**: `size_t`, `ptrdiff_t`, `NULL`, `offsetof(st, m)`.
+- **`<limits.h>`**: `CHAR_BIT`, `SCHAR_*`, `UCHAR_MAX`, `CHAR_*`, `SHRT_*`,
+  `USHRT_MAX`, `INT_*`, `UINT_MAX`, `LONG_*`, `ULONG_MAX`.
 - **`<string.h>`**: `strlen`, `strcpy`, `strcmp`, `memcpy`, `memset`,
   `memcmp`.
 - **`<stdlib.h>`**: `abs(int n)`, `atoi(const char *s)`.
@@ -288,6 +307,32 @@ J>SECZ80 -O1 -T B: -CPP -D REV=4 -LFLOAT -O CALC.COM CALC.C
       HALT
   #endasm
   ```
+
+### 5.4 C99-Lite Language Extensions & Missing-Header Diagnostics
+
+- **Standard C99 headers**: `<stdint.h>`, `<stdbool.h>`, `<stddef.h>`, and
+  `<limits.h>` are provided alongside `<stdio.h>` (which defines `NULL`/`EOF`).
+- **Missing-header diagnostics**:
+  - Calling non-builtin library functions such as `printf()` without
+    `#include <stdio.h>` is always a compile error (`Error: undef fn: printf`).
+  - Calling built-in functions (`puts`, `putchar`, `getchar`, `bdos`, `inp`,
+    `outp`, `print_*`) without their header emits `Warning: implicit decl` by
+    default (`-Wimplicit`), becomes a hard error under `-std=c99` / `-C99` or
+    `-Werror=implicit` / `-WERR`, and can be silenced with `-Wno-implicit` /
+    `-WNOIMP`.
+- **`_Bool` / `bool` normalization**: Converting any non-zero 8/16/32-bit
+  value to `_Bool` normalizes it to `1` (`0` remains `0`).
+- **Loop-scoped declarations**: `for (int i = 0; i < n; i++)` scopes loop
+  variables to the `for` statement and cleans up stack frames on exit/`break`.
+- **Mixed declarations & statements**: Local variable declarations may appear
+  anywhere inside `{ ... }` compound blocks.
+- **Additional C99-Lite syntax**: `//` single-line comments, trailing comma in
+  `enum { A, B, };`, `inline` and `restrict` qualifiers, `__func__` predefined
+  string identifier (with `sizeof(__func__)`), and implicit `return 0;` at the
+  closing brace of `main()`.
+- **Explicitly out of scope**: 64-bit `long long`, VLAs, designated
+  initializers, compound literals, `_Complex`, 64-bit `double`, and variadic
+  macros remain outside the 8-bit Z80 CCP budget.
 
 ---
 
@@ -335,18 +380,28 @@ From the `SE.COM` splash screen, press `p` to open the Plugin Manager:
    - `[1] Target CPU`: `Z80 (Generic)` or `Z180 (MLT)`
    - `[2] Stack Mode`: `CCP Safe (0D000H)` or `BDOS Top (0006H)`
    - `[3] C Comments`: `OFF` or `ON (Source Lines)`
+   - `[4] Strict I/O`: `OFF` or `ON (Require <stdio.h>)` — when `ON`, calling
+     `printf`, `puts`, `putchar`, `getchar`, or `print_*` without
+     `#include <stdio.h>` reports `Missing #include <stdio.h>` in the Error
+     Modal.
 
 ### 6.5 `SECZ80.PRL` Supported Subset & Limits
 
-- **Types**: `int`, `char`, `unsigned`, `short`, `void`, pointers (`*`),
-  1D global/local arrays (`arr[N]`), string & character literals.
-- **Control flow**: `if`/`else`, `while`, `for`, `break`, `continue`,
-  `return`, recursive function calls.
+- **Types**: `int`, `char`, `unsigned`, `signed`, `short`, `void`, `_Bool`,
+  `bool`, `int8_t`, `uint8_t`, `int16_t`, `uint16_t`, `size_t`, `const`,
+  `volatile`, `inline`, `restrict`, pointers (`*`), 1D global/local arrays
+  (`arr[N]`), string & character literals.
+- **Control flow**: `if`/`else`, `while`, `for` (including C99
+  `for (int i = 0; ...)` loop-scoped declarations), mixed declarations and
+  statements in blocks, `break`, `continue`, `return`, implicit `return 0;`
+  at end of `main()`, recursive function calls.
 - **Operators**: `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `~`, `!`, `<<`,
   `>>`, `&&`, `||`, `?:`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `++`, `--`, `=`,
   `+=`, `-=`, unary `-`, `*`, `&`.
-- **Preprocessor**: `#define NAME VALUE`, `#ifdef`, `#ifndef`, `#else`,
-  `#endif`, `#asm`..`#endasm`, `//` and `/* ... */` comments.
+- **Preprocessor**: `#define NAME VALUE`, `#include <stdio.h>` /
+  `<stdbool.h>` / `<stddef.h>` (tracks `<stdio.h>` for Strict I/O and defines
+  `NULL`, `true`, `false`), `#ifdef`, `#ifndef`, `#else`, `#endif`,
+  `#asm`..`#endasm`, `//` and `/* ... */` comments.
 - **Built-ins (emitted on demand)**: `putchar`, `puts`, `getchar`,
   `print_int`, `print_uint`, `print_hex`, `bdos`, `inp`, `outp`.
 - **Far RAM table capacities**: 64 global/function symbols, 24 locals per
@@ -367,5 +422,5 @@ make test-secz80
 
 Individual emulator and physical RC2014 HIL suites:
 
-- Emulator: `tests/test_secz80_phase{1..5}.py`
+- Emulator: `tests/test_secz80_phase{1..5}.py`, `tests/test_secz80_c99_lite.py`
 - Physical RC2014 HIL: `tests/hil/test_secz80_phase{1..5}_hil.py`

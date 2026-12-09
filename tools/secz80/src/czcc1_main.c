@@ -8,6 +8,7 @@
 unsigned char g_cpu_z180 = 0;
 unsigned char g_preserve_ccp = 1;
 unsigned char g_reloc_mode = 0;
+unsigned char g_c99_implicit = 1;
 unsigned int  g_rt_used = 0;
 unsigned int  g_rt_used2 = 0;
 unsigned char g_need_argv = 0;
@@ -128,7 +129,7 @@ int main(void)
     int rc;
     const char *in_path = 0;
     const char *out_path = 0;
-    char auto_out[64];
+    char auto_out[20];
 
     g_inc_dir[0] = 0;
     argc = parse_cpm_cmdline();
@@ -149,6 +150,10 @@ int main(void)
                 g_preserve_ccp = 0;
             } else if (cz_strcmp(a, "-C") == 0 || cz_strcmp(a, "-c") == 0) {
                 g_reloc_mode = 1;
+            } else if (cz_strcmp(a, "-C99") == 0) {
+                g_c99_implicit = 2;
+            } else if (a[1] == 'W' && a[2] >= '0' && a[2] <= '2' && !a[3]) {
+                g_c99_implicit = (unsigned char)(a[2] - '0');
             } else if (cz_strcmp(a, "-I") == 0 && i + 1 < argc) {
                 cz_strcpy(g_inc_dir, s_argv[++i], sizeof(g_inc_dir));
             }
@@ -196,6 +201,14 @@ int main(int argc, char **argv)
                 g_preserve_ccp = 0;
             } else if (cz_strcmp(a, "-c") == 0 || cz_strcmp(a, "-C") == 0) {
                 g_reloc_mode = 1;
+            } else if (cz_strcmp(a, "-std=c99") == 0 ||
+                       cz_strcmp(a, "-c99") == 0 ||
+                       cz_strcmp(a, "-Werror=implicit") == 0) {
+                g_c99_implicit = 2;
+            } else if (cz_strcmp(a, "-Wimplicit") == 0) {
+                g_c99_implicit = 1;
+            } else if (cz_strcmp(a, "-Wno-implicit") == 0) {
+                g_c99_implicit = 0;
             } else if (cz_strcmp(a, "-o") == 0 && i + 1 < argc) {
                 out_path = argv[++i];
             } else if (cz_strcmp(a, "-I") == 0 && i + 1 < argc) {
