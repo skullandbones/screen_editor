@@ -781,6 +781,11 @@ def main() -> int:
             )
             os.chmod(img, 0o644)
 
+        subprocess.run(
+            [cpmrm, "-f", "wbw_hd1k_0", img, "0:GITMSG.TMP"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         for src, dst in (
             (git_com, "GIT.COM"),
             (sim_com, "GITSIM.COM"),
