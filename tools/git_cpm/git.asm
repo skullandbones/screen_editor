@@ -225,6 +225,7 @@ DC_EMPTY:
 ENTER_INTERACTIVE:
 	LD	A,1
 	LD	(INTERACTIVE_MODE),A
+	LD	(PAGER_ON),A
 	XOR	A
 	LD	(HIST_COUNT),A
 	LD	(HIST_POS),A
@@ -302,6 +303,10 @@ IL_CHK_EXIT:
 	LD	DE,KW_QMARK
 	CALL	MATCH_WORD
 	JR	Z,IL_DO_HELP
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_PAGER
+	CALL	MATCH_WORD
+	JR	Z,IL_DO_PAGER
 
 	; Restore per-command defaults from interactive session state
 	XOR	A
@@ -322,12 +327,44 @@ IL_DO_HELP:
 	CALL	PRINT_Z
 	JP	INTER_LOOP
 
+IL_DO_PAGER:
+	LD	HL,(CMD_PTR)
+	CALL	SKIP_WORD
+	CALL	SKIP_SPACES
+	LD	A,(HL)
+	OR	A
+	JR	Z,IDP_SHOW
+	PUSH	HL
+	LD	DE,KW_ON
+	CALL	MATCH_WORD
+	POP	HL
+	JR	NZ,IDP_CHK_OFF
+	LD	A,1
+	LD	(PAGER_ON),A
+	JR	IDP_SHOW
+IDP_CHK_OFF:
+	LD	DE,KW_OFF
+	CALL	MATCH_WORD
+	JR	NZ,IDP_SHOW
+	XOR	A
+	LD	(PAGER_ON),A
+IDP_SHOW:
+	LD	A,(PAGER_ON)
+	OR	A
+	LD	DE,MSG_PAGER_ON
+	JR	NZ,IDP_PR
+	LD	DE,MSG_PAGER_OFF
+IDP_PR:
+	CALL	PRINT_Z
+	JP	INTER_LOOP
+
 ;------------------------------------------------------------------------------
 ; Normal Git Command Flow: Pre-Sync -> GIT_EXEC -> Print Output -> Post-Sync
 ;------------------------------------------------------------------------------
 RUN_GIT_CMD:
 	XOR	A
 	LD	(CME_USED_ED),A
+	LD	(CME_LOADED_TMP),A
 	; Pre-sync local tracked files (plus explicit ADD target if any)
 	CALL	DO_PRE_SYNC
 
@@ -352,10 +389,16 @@ RGC_EXEC_OK:
 	; Stream stdout/stderr to CP/M console
 	CALL	STREAM_GIT_OUTPUT
 
-	; Preserve editor draft locally if host git returned non-zero RC
+	; Preserve editor draft locally if host git returned non-zero RC;
+	; erase reloaded GITMSG.TMP automatically upon successful commit
 	LD	A,(EXEC_RC)
 	OR	A
-	CALL	NZ,CME_MAYBE_SAVE_DRAFT
+	JR	NZ,RGC_FAIL_DR
+	CALL	CME_CLEAN_TMP_ON_OK
+	JR	RGC_AFTER_DR
+RGC_FAIL_DR:
+	CALL	CME_MAYBE_SAVE_DRAFT
+RGC_AFTER_DR:
 
 	; Post-sync if host reported FLAG_MUTATED or command was ADD/RM/CO
 	LD	A,(EXEC_FLAGS)
@@ -6140,9 +6183,24 @@ MECM_GO:
 	CALL	CME_CLEAR_BUF
 	LD	A,(CME_IS_AMEND)
 	OR	A
-	JR	Z,MECM_NEW
+	JR	Z,MECM_CHK_TMP
 	CALL	CME_FETCH_HEAD_MSG
 	JR	MECM_STAT
+MECM_CHK_TMP:
+	LD	A,(CME_MODE)
+	CP	3
+	JR	NZ,MECM_CHK_CI
+	CALL	CME_FETCH_REVERT_MSG
+	JR	MECM_STAT
+MECM_CHK_CI:
+	CP	1
+	JR	NZ,MECM_NEW
+	CALL	CME_CHECK_TMP_EXISTS
+	JR	NC,MECM_NEW
+	CALL	CME_ASK_LOAD_TMP
+	JR	NC,MECM_NEW
+	CALL	CME_LOAD_DRAFT_TMP
+	JR	NC,MECM_STAT
 MECM_NEW:
 	CALL	CME_SEED_NEW_MSG
 MECM_STAT:
@@ -6180,13 +6238,15 @@ MECM_UP_OK:
 
 ;------------------------------------------------------------------------------
 ; CME_CHECK_CMD: Returns CY=1 if CMD_PTR needs built-in message editor.
-; Sets CME_MODE (1=commit, 2=tag, 3=revert) and CME_IS_AMEND (0/1).
+; Sets CME_MODE (1=commit, 2=tag, 3=revert, 4=merge) and CME_IS_AMEND (0/1).
 ;------------------------------------------------------------------------------
 CME_CHECK_CMD:
 	XOR	A
 	LD	(CME_MODE),A
 	LD	(CME_IS_AMEND),A
 	LD	(CME_HAS_ANNOT),A
+	LD	HL,0
+	LD	(CME_REV_PTR),HL
 	LD	HL,(CMD_PTR)
 	LD	DE,KW_COMMIT
 	CALL	MATCH_WORD
@@ -6206,8 +6266,16 @@ CCC_CHK_REV:
 	LD	HL,(CMD_PTR)
 	LD	DE,KW_REVERT
 	CALL	MATCH_WORD
-	JP	NZ,CCC_NO
+	JR	NZ,CCC_CHK_MRG
 	LD	A,3
+	LD	(CME_MODE),A
+	JR	CCC_SCAN
+CCC_CHK_MRG:
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_MERGE
+	CALL	MATCH_WORD
+	JP	NZ,CCC_NO
+	LD	A,4
 	LD	(CME_MODE),A
 
 CCC_SCAN:
@@ -6259,6 +6327,9 @@ CCC_SH_CT:
 	JR	Z,CCC_SH_NO
 	CP	'A'
 	JR	NZ,CCC_SH_TAG
+	LD	A,(CME_MODE)
+	CP	2
+	JR	NZ,CCC_SH_NX
 	LD	A,1
 	LD	(CME_HAS_ANNOT),A
 	JR	CCC_SH_NX
@@ -6328,7 +6399,7 @@ CCC_TB_SK:
 CCC_POS_Q:
 	LD	A,(CME_MODE)
 	CP	3
-	JR	NZ,CCC_SKIP_Q
+	JR	C,CCC_SKIP_Q
 	LD	A,1
 	LD	(CME_HAS_ANNOT),A
 CCC_SKIP_Q:
@@ -6345,7 +6416,8 @@ CCC_SQ_LP:
 CCC_POS_TOK:
 	LD	A,(CME_MODE)
 	CP	3
-	JR	NZ,CCC_NEXT_TOK
+	JR	C,CCC_NEXT_TOK
+	LD	(CME_REV_PTR),HL
 	LD	A,1
 	LD	(CME_HAS_ANNOT),A
 CCC_NEXT_TOK:
@@ -6470,8 +6542,53 @@ CAS_DN:
 	RET
 
 ;------------------------------------------------------------------------------
-; Pre-Population: --amend HEAD fetch via log -1 --format=%B, or new template
+; Pre-Population: --amend HEAD fetch, revert template fetch, or new template
 ;------------------------------------------------------------------------------
+CME_FETCH_REVERT_MSG:
+	LD	HL,(CME_REV_PTR)
+	LD	A,H
+	OR	L
+	JP	Z,CME_SEED_NEW_MSG
+	; Build: log -1 '--format=Revert "%s"%n%nThis reverts commit %h.' <rev>
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),1			; sub = 1 RUN_CMD
+	INC	HL
+	LD	(HL),0			; cflags = 0 (preserve exact format)
+	INC	HL
+	PUSH	HL
+	INC	HL
+	EX	DE,HL
+	LD	HL,ACTIVE_TAG
+	CALL	COPY_STR_COUNT
+	POP	HL
+	LD	(HL),B
+	LD	HL,CMD_LOG_REV
+CFR_CP1:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CFR_REV
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	JR	CFR_CP1
+CFR_REV:
+	LD	HL,(CME_REV_PTR)
+	LD	B,40
+CFR_CP2:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CFH_SEND
+	CP	' '
+	JR	Z,CFH_SEND
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	CFR_CP2
+	JR	CFH_SEND
+
 CME_FETCH_HEAD_MSG:
 	; Send FNC_GIT_EXEC sub=1 cflags=0 "log -1 --format=%B"
 	LD	HL,PKT_BUF
@@ -6584,10 +6701,17 @@ CFH_TRIM_LP:
 	DEC	(HL)
 	JR	CFH_TRIM_LP
 CFH_TRIM_DN:
-	; Append blank separator + '#' guidance comments for --amend
+	; Append blank separator + '#' guidance comments
 	LD	HL,STR_CME_BLANK
 	CALL	CME_APPEND_STR
+	LD	A,(CME_MODE)
+	CP	3
+	JR	Z,CFH_TR_REV
 	LD	HL,STR_CME_AMEND1
+	JR	CFH_TR_L1
+CFH_TR_REV:
+	LD	HL,STR_CME_REV1
+CFH_TR_L1:
 	CALL	CME_APPEND_STR
 	LD	HL,STR_CME_HINT2
 	CALL	CME_APPEND_STR
@@ -6650,6 +6774,36 @@ CFH_NL:
 
 CME_SEED_NEW_MSG:
 	CALL	CME_CLEAR_BUF
+	LD	A,(CME_MODE)
+	CP	4
+	JR	NZ,CSNM_B1
+	; Pre-fill Line 0 with "Merge branch '<ref>'" when target token known
+	LD	HL,(CME_REV_PTR)
+	LD	A,H
+	OR	L
+	JR	Z,CSNM_B1
+	LD	DE,CME_BUF
+	LD	HL,STR_CME_MPFX
+	CALL	COPY_STR_Z		; DE -> NUL terminator
+	LD	HL,(CME_REV_PTR)
+	LD	B,48
+CSNM_MCP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CSNM_MCD
+	CP	' '
+	JR	Z,CSNM_MCD
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	CSNM_MCP
+CSNM_MCD:
+	LD	A,27H			; Closing single quote '\''
+	LD	(DE),A
+	INC	DE
+	XOR	A
+	LD	(DE),A
+CSNM_B1:
 	LD	HL,STR_CME_BLANK
 	CALL	CME_APPEND_STR		; Line 1 blank
 	LD	A,(CME_MODE)
@@ -6657,6 +6811,8 @@ CME_SEED_NEW_MSG:
 	JR	Z,CSNM_TAG
 	CP	3
 	JR	Z,CSNM_REV
+	CP	4
+	JR	Z,CSNM_MRG
 	LD	HL,STR_CME_NEW1
 	JR	CSNM_L1
 CSNM_TAG:
@@ -6664,6 +6820,9 @@ CSNM_TAG:
 	JR	CSNM_L1
 CSNM_REV:
 	LD	HL,STR_CME_REV1
+	JR	CSNM_L1
+CSNM_MRG:
+	LD	HL,STR_CME_MRG1
 CSNM_L1:
 	CALL	CME_APPEND_STR
 	LD	HL,STR_CME_HINT2
@@ -6876,6 +7035,8 @@ CME_KEY_LP:
 	JP	Z,CME_DO_DEL_LINE
 	CP	0CH			; Ctrl+L -> Full Redraw
 	JP	Z,CME_DO_REDRAW
+	CP	12H			; Ctrl+R -> Reload GITMSG.TMP draft
+	JP	Z,CME_DO_RELOAD_TMP
 	CP	01H			; Ctrl+A -> Home
 	JP	Z,CME_DO_HOME
 	CP	05H			; Ctrl+E -> End
@@ -6920,6 +7081,8 @@ CME_CHK_PR:
 	LD	A,B
 	INC	A
 	LD	(CME_COL),A
+	CALL	CME_MAYBE_WRAP
+	JP	C,CME_KEY_LP
 	CALL	CME_DRAW_CUR_LINE
 	JP	CME_KEY_LP
 
@@ -6950,6 +7113,8 @@ CME_INS_MID:
 	LD	(HL),A
 	LD	HL,CME_COL
 	INC	(HL)
+	CALL	CME_MAYBE_WRAP
+	JP	C,CME_KEY_LP
 	CALL	CME_DRAW_CUR_LINE
 	JP	CME_KEY_LP
 
@@ -7030,6 +7195,15 @@ CME_DO_HOME:
 	JP	CME_KEY_LP
 
 CME_DO_REDRAW:
+	CALL	CME_DRAW_ALL
+	JP	CME_KEY_LP
+
+CME_DO_RELOAD_TMP:
+	CALL	CME_CHECK_TMP_EXISTS
+	JP	NC,CME_KEY_LP
+	CALL	CME_CLEAR_BUF
+	CALL	CME_LOAD_DRAFT_TMP
+	CALL	CME_APPEND_STATUS
 	CALL	CME_DRAW_ALL
 	JP	CME_KEY_LP
 
@@ -7133,35 +7307,7 @@ CME_DO_ENTER:
 	LD	A,(CME_LINE_CNT)
 	CP	CME_MAX_LINES
 	JP	NC,CME_KEY_LP
-	; Shift lines [CME_ROW+1 .. CME_LINE_CNT-1] down by 1 slot
-	LD	B,A			; B = old CME_LINE_CNT
-	LD	A,(CME_ROW)
-	INC	A			; A = insert row
-	CP	B
-	JR	Z,CDE_NO_SHIFT
-	LD	A,B
-	DEC	A			; start from last line
-CDE_SH_LP:
-	PUSH	AF
-	CALL	CME_LINE_PTR		; HL = src line[r]
-	POP	AF
-	PUSH	AF
-	INC	A
-	PUSH	HL
-	CALL	CME_LINE_PTR
-	EX	DE,HL			; DE = dst line[r+1]
-	POP	HL
-	LD	BC,CME_STRIDE
-	LDIR
-	POP	AF
-	LD	HL,CME_ROW
-	LD	B,(HL)
-	INC	B			; B = CME_ROW + 1
-	CP	B
-	JR	Z,CDE_NO_SHIFT
-	DEC	A
-	JR	CDE_SH_LP
-CDE_NO_SHIFT:
+	CALL	CME_SHIFT_DOWN_ROW
 	; Copy tail of LINE[CME_ROW] from CME_COL into LINE[CME_ROW+1]
 	LD	A,(CME_ROW)
 	CALL	CME_LINE_PTR
@@ -7196,6 +7342,133 @@ CDE_CP_DN:
 	CALL	CME_SYNC_TOP
 	CALL	CME_DRAW_ALL
 	JP	CME_KEY_LP
+
+; CME_SHIFT_DOWN_ROW: Shifts [CME_ROW+1 .. CME_LINE_CNT-1] down by 1 slot.
+CME_SHIFT_DOWN_ROW:
+	LD	A,(CME_LINE_CNT)
+	LD	B,A			; B = old CME_LINE_CNT
+	LD	A,(CME_ROW)
+	INC	A			; A = insert row
+	CP	B
+	RET	Z
+	LD	A,B
+	DEC	A			; start from last line
+CSDR_LP:
+	PUSH	AF
+	CALL	CME_LINE_PTR		; HL = src line[r]
+	POP	AF
+	PUSH	AF
+	INC	A
+	PUSH	HL
+	CALL	CME_LINE_PTR
+	EX	DE,HL			; DE = dst line[r+1]
+	POP	HL
+	LD	BC,CME_STRIDE
+	LDIR
+	POP	AF
+	LD	HL,CME_ROW
+	LD	B,(HL)
+	INC	B			; B = CME_ROW + 1
+	CP	B
+	RET	Z
+	DEC	A
+	JR	CSDR_LP
+
+;------------------------------------------------------------------------------
+; CME_MAYBE_WRAP: Auto word-wrap body rows (CME_ROW >= 1) when len > 72.
+; Returns CY=1 if wrapped & redrawn, CY=0 if no wrap occurred.
+;------------------------------------------------------------------------------
+CME_MAYBE_WRAP:
+	LD	A,(CME_ROW)
+	OR	A
+	JP	Z,CMW_NO		; Never auto-wrap Line 0 subject
+	LD	A,(CME_LINE_CNT)
+	CP	CME_MAX_LINES
+	JP	NC,CMW_NO		; Buffer full
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_PTR
+	LD	A,(HL)
+	CP	'#'
+	JP	Z,CMW_NO		; Leave '#' comment lines alone
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_LEN
+	CP	73
+	JP	C,CMW_NO		; Length <= 72 -> no wrap needed
+
+	; Scan backwards from col 72 down to 1 for a word-boundary space
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_PTR		; HL = line[CME_ROW]
+	LD	DE,72
+	ADD	HL,DE
+	LD	B,72
+CMW_SCAN:
+	LD	A,(HL)
+	CP	' '
+	JR	Z,CMW_FOUND_SP
+	DEC	HL
+	DJNZ	CMW_SCAN
+	; No space in cols 1..72 -> hard split at col 72
+	LD	B,72			; B = NUL col (72)
+	LD	C,72			; C = tail start col (72)
+	JR	CMW_SPLIT
+CMW_FOUND_SP:
+	; Space at col B (1..72): trim at B, move tail starting at B+1
+	LD	C,B
+	INC	C
+CMW_SPLIT:
+	PUSH	BC			; save B=term_col, C=split_col
+	CALL	CME_SHIFT_DOWN_ROW
+	POP	BC
+	PUSH	BC
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_PTR
+	LD	E,C
+	LD	D,0
+	ADD	HL,DE			; HL = &line[row][split_col]
+	PUSH	HL
+	LD	A,(CME_ROW)
+	INC	A
+	CALL	CME_LINE_PTR
+	EX	DE,HL			; DE = line[row+1]
+	POP	HL
+	CALL	COPY_STR_Z
+	POP	BC
+	; NUL-terminate current line at term_col (B)
+	PUSH	BC
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_PTR
+	LD	E,B
+	LD	D,0
+	ADD	HL,DE
+	LD	(HL),0
+	LD	HL,CME_LINE_CNT
+	INC	(HL)
+	POP	BC
+	; Update cursor if it crossed into wrapped tail
+	LD	A,(CME_COL)
+	CP	C
+	JR	C,CMW_CHK_SP
+	SUB	C
+	LD	(CME_COL),A
+	LD	HL,CME_ROW
+	INC	(HL)
+	JR	CMW_DRAW
+CMW_CHK_SP:
+	CP	B
+	JR	C,CMW_DRAW
+	JR	Z,CMW_DRAW
+	XOR	A
+	LD	(CME_COL),A
+	LD	HL,CME_ROW
+	INC	(HL)
+CMW_DRAW:
+	CALL	CME_SYNC_TOP
+	CALL	CME_DRAW_ALL
+	SCF				; CY=1: wrapped & redrawn
+	RET
+CMW_NO:
+	OR	A
+	RET
 
 CME_DO_BS:
 	LD	A,(CME_COL)
@@ -7527,8 +7800,14 @@ CDH_CHK_TAG:
 	JR	CDH_CHK_LEN
 CDH_CHK_REV:
 	CP	3
-	JR	NZ,CDH_CHK_LEN
+	JR	NZ,CDH_CHK_MRG
 	LD	HL,STR_CME_HREV
+	CALL	CME_HDR_PUTS
+	JR	CDH_CHK_LEN
+CDH_CHK_MRG:
+	CP	4
+	JR	NZ,CDH_CHK_LEN
+	LD	HL,STR_CME_HMRG
 	CALL	CME_HDR_PUTS
 CDH_CHK_LEN:
 	; Show [>72] warning if Line 1 subject exceeds 72 characters
@@ -7875,10 +8154,156 @@ CLC_WS:
 	INC	HL
 	JR	CME_LINE_CLASS
 
+;------------------------------------------------------------------------------
+; Saved Draft Reload & Cleanup (GITMSG.TMP)
+;------------------------------------------------------------------------------
+CME_CHECK_TMP_EXISTS:
+	LD	HL,FCB_GITMSG_TMP
+	CALL	ZERO_FCB_TAIL
+	EX	DE,HL
+	LD	C,15			; BDOS Open File
+	CALL	BDOS
+	INC	A
+	JR	Z,CCTE_NO
+	LD	DE,FCB_GITMSG_TMP
+	LD	C,16			; BDOS Close File
+	CALL	BDOS
+	SCF				; CY=1: GITMSG.TMP exists
+	RET
+CCTE_NO:
+	OR	A
+	RET
+
+CME_ASK_LOAD_TMP:
+	LD	DE,MSG_LOAD_DRAFT
+	CALL	PRINT_Z
+CALT_LP:
+	LD	E,0FFH
+	LD	C,6			; BDOS 6 Direct Console I/O
+	CALL	BDOS
+	OR	A
+	JR	Z,CALT_LP
+	CP	1BH			; ESC -> No
+	JR	Z,CALT_NO
+	CP	0DH			; Enter -> No
+	JR	Z,CALT_NO
+	CALL	TO_UPPER_A
+	CP	'Y'
+	JR	Z,CALT_YES
+	CP	'N'
+	JR	Z,CALT_NO
+	JR	CALT_LP
+CALT_YES:
+	LD	A,'Y'
+	CALL	CON_PUTC
+	CALL	PRINT_CRLF
+	SCF				; CY=1: load draft
+	RET
+CALT_NO:
+	LD	A,'N'
+	CALL	CON_PUTC
+	CALL	PRINT_CRLF
+	OR	A			; CY=0: start fresh
+	RET
+
+CME_LOAD_DRAFT_TMP:
+	LD	HL,FCB_GITMSG_TMP
+	CALL	ZERO_FCB_TAIL
+	EX	DE,HL
+	LD	C,15			; BDOS Open File
+	CALL	BDOS
+	INC	A
+	JP	Z,CLDT_ERR
+	XOR	A
+	LD	(CME_ROW),A
+	LD	(CME_COL),A
+	LD	A,1
+	LD	(CME_LINE_CNT),A
+CLDT_RD:
+	LD	DE,IO_DMA
+	LD	C,26			; BDOS Set DMA
+	CALL	BDOS
+	LD	DE,FCB_GITMSG_TMP
+	LD	C,20			; BDOS Read Sequential
+	CALL	BDOS
+	OR	A
+	JR	NZ,CLDT_EOF
+	LD	HL,IO_DMA
+	LD	B,128
+CLDT_BY:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CLDT_EOF
+	CP	1AH
+	JR	Z,CLDT_EOF
+	PUSH	HL
+	PUSH	BC
+	CALL	CFH_FEED_CH
+	POP	BC
+	POP	HL
+	INC	HL
+	DJNZ	CLDT_BY
+	JR	CLDT_RD
+CLDT_EOF:
+	LD	DE,FCB_GITMSG_TMP
+	LD	C,16			; BDOS Close File
+	CALL	BDOS
+	LD	DE,DEF_DMA
+	LD	C,26			; Restore default DMA
+	CALL	BDOS
+	; Trim trailing empty lines
+CLDT_TR:
+	LD	A,(CME_LINE_CNT)
+	CP	2
+	JR	C,CLDT_TR_DN
+	DEC	A
+	CALL	CME_LINE_LEN
+	OR	A
+	JR	NZ,CLDT_TR_DN
+	LD	HL,CME_LINE_CNT
+	DEC	(HL)
+	JR	CLDT_TR
+CLDT_TR_DN:
+	LD	HL,STR_CME_BLANK
+	CALL	CME_APPEND_STR
+	LD	HL,STR_CME_DRAFT1
+	CALL	CME_APPEND_STR
+	LD	HL,STR_CME_HINT2
+	CALL	CME_APPEND_STR
+	LD	HL,STR_CME_HINT3
+	CALL	CME_APPEND_STR
+	XOR	A
+	LD	(CME_ROW),A
+	LD	(CME_COL),A
+	LD	(CME_TOP),A
+	LD	A,1
+	LD	(CME_LOADED_TMP),A
+	OR	A			; CY=0: loaded OK
+	RET
+CLDT_ERR:
+	SCF
+	RET
+
+CME_CLEAN_TMP_ON_OK:
+	LD	A,(CME_LOADED_TMP)
+	OR	A
+	RET	Z
+	XOR	A
+	LD	(CME_LOADED_TMP),A
+	LD	HL,FCB_GITMSG_TMP
+	CALL	ZERO_FCB_TAIL
+	EX	DE,HL
+	LD	C,19			; BDOS Delete File
+	CALL	BDOS
+	RET
+
 STREAM_GIT_OUTPUT:
 	LD	A,(EXEC_FLAGS)
 	AND	FLAG_MORE
 	RET	Z
+	XOR	A
+	LD	(PAGER_LINES),A
+	LD	(PAGER_COLS),A
 	LD	HL,0
 	LD	(OUT_OFF),HL
 SGO_LP:
@@ -7911,10 +8336,27 @@ SGO_LP:
 	LD	(OUT_OFF),HL
 	LD	HL,PKT_BUF+4
 SGO_PR:
+	; Pause before printing next char when 22 lines filled (interactive)
+	LD	A,(PAGER_ON)
+	OR	A
+	JR	Z,SGO_EMIT
+	LD	A,(PAGER_LINES)
+	CP	22
+	JR	C,SGO_EMIT
+	PUSH	HL
+	PUSH	BC
+	CALL	SGO_PAGER_WAIT
+	POP	BC
+	POP	HL
+	RET	C			; User pressed q/ESC -> stop stream
+SGO_EMIT:
 	LD	A,(HL)
 	PUSH	HL
 	PUSH	BC
+	PUSH	AF
 	CALL	CON_PUTC
+	POP	AF
+	CALL	SGO_TRACK_POS
 	POP	BC
 	POP	HL
 	INC	HL
@@ -7923,6 +8365,87 @@ SGO_CHK:
 	LD	A,(PKT_BUF+1)
 	AND	FLAG_MORE
 	JR	NZ,SGO_LP
+	RET
+
+SGO_TRACK_POS:
+	LD	B,A
+	LD	A,(PAGER_ON)
+	OR	A
+	RET	Z
+	LD	A,B
+	CP	0DH			; CR resets column
+	JR	Z,STP_CR
+	CP	0AH			; LF advances line
+	JR	Z,STP_LF
+	CP	20H
+	RET	C
+	CP	7FH
+	RET	NC
+	LD	A,(PAGER_COLS)
+	INC	A
+	CP	80
+	JR	C,STP_SC
+	XOR	A
+	LD	(PAGER_COLS),A
+	LD	HL,PAGER_LINES
+	INC	(HL)
+	RET
+STP_SC:
+	LD	(PAGER_COLS),A
+	RET
+STP_CR:
+	XOR	A
+	LD	(PAGER_COLS),A
+	RET
+STP_LF:
+	XOR	A
+	LD	(PAGER_COLS),A
+	LD	HL,PAGER_LINES
+	INC	(HL)
+	RET
+
+SGO_PAGER_WAIT:
+	; Prompt on current line; Space=page, Enter/j=1 line, q/ESC/^C=quit
+	LD	DE,STR_PAGER_PRM
+	CALL	PRINT_Z
+SPW_LP:
+	LD	E,0FFH
+	LD	C,6
+	CALL	BDOS
+	OR	A
+	JR	Z,SPW_LP
+	CP	' '
+	JR	Z,SPW_PAGE
+	CP	0DH
+	JR	Z,SPW_LINE
+	CP	1BH
+	JR	Z,SPW_QUIT
+	CP	03H
+	JR	Z,SPW_QUIT
+	CALL	TO_UPPER_A
+	CP	'J'
+	JR	Z,SPW_LINE
+	CP	'Q'
+	JR	Z,SPW_QUIT
+	JR	SPW_LP
+SPW_PAGE:
+	XOR	A
+	LD	(PAGER_LINES),A
+	LD	DE,STR_PAGER_CLR
+	CALL	PRINT_Z
+	OR	A			; CY=0 continue
+	RET
+SPW_LINE:
+	LD	A,21
+	LD	(PAGER_LINES),A
+	LD	DE,STR_PAGER_CLR
+	CALL	PRINT_Z
+	OR	A			; CY=0 continue
+	RET
+SPW_QUIT:
+	LD	DE,STR_PAGER_CLR
+	CALL	PRINT_Z
+	SCF				; CY=1 abort output streaming
 	RET
 
 ;==============================================================================
@@ -8731,6 +9254,7 @@ KW_ADD:		DB	"ADD",0
 KW_COMMIT:	DB	"COMMIT",0
 KW_TAG:		DB	"TAG",0
 KW_REVERT:	DB	"REVERT",0
+KW_MERGE:	DB	"MERGE",0
 KW_DASH_F:	DB	"-F",0
 KW_DASH_I:	DB	"-I",0
 KW_INTER:	DB	"--INTERACTIVE",0
@@ -8739,6 +9263,9 @@ KW_EXIT:	DB	"EXIT",0
 KW_QUIT:	DB	"QUIT",0
 KW_HELP:	DB	"HELP",0
 KW_QMARK:	DB	"?",0
+KW_PAGER:	DB	"PAGER",0
+KW_ON:		DB	"ON",0
+KW_OFF:		DB	"OFF",0
 KW_TOOLS:	DB	"--TOOLS",0
 KW_CONVERT:	DB	"--CONVERT",0
 KW_CPM_BR:	DB	"--CPM-BRANCH",0
@@ -8761,12 +9288,15 @@ TBL_CME_NOEDIT:	DB	"--MESSAGE",0
 		DB	"--SHORT",0
 		DB	"--PORCELAIN",0
 		DB	"--NO-COMMIT",0
+		DB	"--FF-ONLY",0
 		DB	"--ABORT",0
 		DB	"--CONTINUE",0
 		DB	"--SKIP",0
 		DB	"--QUIT",0
 		DB	0
 CMD_LOG_HEAD:	DB	"log -1 --format=%B",0
+CMD_LOG_REV:	DB	"log -1 '--format=Revert ",22H,"%s",22H
+		DB	"%n%nThis reverts commit %h.' ",0
 CMD_STAT_SHORT:	DB	"status --short",0
 
 ANSI_CUR_HIDE:	DB	1BH,"[?25l",0
@@ -8780,6 +9310,7 @@ STR_CME_HDR:	DB	" GIT.COM Commit [",0
 STR_CME_HAMD:	DB	" (--amend)",0
 STR_CME_HTAG:	DB	" (tag)",0
 STR_CME_HREV:	DB	" (revert)",0
+STR_CME_HMRG:	DB	" (merge)",0
 STR_CME_LONG:	DB	" [>72]",0
 STR_CME_LN:	DB	"Ln ",0
 STR_CME_CL:	DB	" Col ",0
@@ -8790,7 +9321,10 @@ STR_CME_NEW1:	DB	"# Enter commit message "
 		DB	"(Line 1: title, blank line, body).",0
 STR_CME_TAG1:	DB	"# Enter annotated tag message.",0
 STR_CME_REV1:	DB	"# Enter revert commit message.",0
+STR_CME_MRG1:	DB	"# Enter merge commit message.",0
+STR_CME_MPFX:	DB	"Merge branch ",27H,0
 STR_CME_AMEND1:	DB	"# Editing existing commit message (--amend).",0
+STR_CME_DRAFT1:	DB	"# Reloaded saved draft from GITMSG.TMP.",0
 STR_CME_HINT2:	DB	"# Lines starting with '#' are ignored by Git.",0
 STR_CME_HINT3:	DB	"# Ctrl+S: Save & Commit   "
 		DB	"Ctrl+X or ESC: Abort",0
@@ -8800,6 +9334,7 @@ MSG_CME_EMPTY:	DB	"Aborting commit due to empty commit message."
 		DB	0DH,0AH,0
 MSG_CME_SAVED:	DB	"Saved draft to GITMSG.TMP "
 		DB	"(retry with commit -F GITMSG.TMP).",0DH,0AH,0
+MSG_LOAD_DRAFT:	DB	"Load saved GITMSG.TMP draft? (Y/N): ",0
 STR_CME_CRLF:	DB	0DH,0AH
 
 TBL_PROT_CTL:	DB	"CONFIG  GIT"
@@ -8818,8 +9353,8 @@ MSG_USAGE:	DB	"CP/NET-GIT v1.2 - Usage:",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] <cmd> [args]",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] -I  (interactive, "
 		DB	"case-sensitive)",0DH,0AH
-		DB	"  GIT COMMIT [--AMEND] | TAG -A | REVERT <R>"
-		DB	" (editor)",0DH,0AH
+		DB	"  GIT COMMIT [--AMEND] | TAG -A | REVERT | MERGE"
+		DB	" (ed)",0DH,0AH
 		DB	"  GIT COMMIT -F <FILE>",0DH,0AH
 		DB	"  GIT INIT <TAG> [REPO]",0DH,0AH
 		DB	"  GIT CLONE [-F <URLF>] <TAG> [URL] [opts]",0DH,0AH
@@ -8832,8 +9367,8 @@ MSG_INTER_BAN:	DB	"CP/NET-GIT interactive (case-sensitive; "
 MSG_INTER_P1:	DB	"git",0
 MSG_INTER_P2:	DB	"> ",0
 MSG_INTER_HELP:	DB	"Enter Git commands (exact case preserved):",0DH,0AH
-		DB	"  commit [--amend] | tag -a <T> | revert <R>"
-		DB	" (built-in editor)",0DH,0AH
+		DB	"  commit [--amend] | tag -a | revert | merge "
+		DB	"(built-in editor)",0DH,0AH
 		DB	"  branch -m MAIN main | checkout -b MyBr",0DH,0AH
 		DB	"  remote add origin https://host/User/Repo.git"
 		DB	0DH,0AH
@@ -8842,8 +9377,13 @@ MSG_INTER_HELP:	DB	"Enter Git commands (exact case preserved):",0DH,0AH
 		DB	"  init TAG [Repo] | repos [TAG] | use TAG",0DH,0AH
 		DB	"  tracked [TAG] | untracked | unsync <TAG|--ALL>"
 		DB	0DH,0AH
-		DB	"  sync | logout | help | blank Enter/ESC quits"
-		DB	0DH,0AH,0
+		DB	"  sync | pager [on|off] | logout | help | "
+		DB	"Enter/ESC quits",0DH,0AH,0
+STR_PAGER_PRM:	DB	1BH,"[7m--More-- "
+		DB	"(Space:page Enter:line q:quit)",1BH,"[0m",0
+STR_PAGER_CLR:	DB	0DH,1BH,"[K",0
+MSG_PAGER_ON:	DB	"Pager: ON",0DH,0AH,0
+MSG_PAGER_OFF:	DB	"Pager: OFF",0DH,0AH,0
 MSG_CLONE_USE:	DB	"Usage: GIT CLONE [-F <URLF>] <TAG> [URL] "
 		DB	"[--SUBDIR P] [--CONVERT] [--FULL]",0DH,0AH,0
 MSG_URL_PRM:	DB	"Repo URL: ",0
@@ -8992,6 +9532,9 @@ TMO_START:	DB	0
 EXEC_RC:	DB	0
 EXEC_FLAGS:	DB	0
 INTERACTIVE_MODE: DB	0
+PAGER_ON:	DB	0
+PAGER_LINES:	DB	0
+PAGER_COLS:	DB	0
 BASE_TOOLS:	DB	0
 HOST_READY:	DB	0
 PMF_ALLOW_CI:	DB	0
@@ -9065,6 +9608,8 @@ CME_HDR_COL:	DB	0
 CME_UP_LEN:	DB	0
 CME_UP_ROW:	DB	0
 CME_USED_ED:	DB	0
+CME_LOADED_TMP:	DB	0
+CME_REV_PTR:	DW	0
 
 ; Uninitialized scratch BSS (not emitted to GIT.COM on disk)
 BSS_BASE:

@@ -1872,6 +1872,14 @@ class CpnetGitService:
                         )
                         for a in argv[1:]
                     )
+                    has_mrg_skip = any(
+                        a in (
+                            "--ff-only", "--no-commit", "--no-edit",
+                            "--squash", "--abort", "--continue", "--quit",
+                            "-h", "--help",
+                        )
+                        for a in argv[1:]
+                    )
                     if (
                         clean_body
                         and argv[0] in ("commit", "tag")
@@ -1883,6 +1891,21 @@ class CpnetGitService:
                         with os.fdopen(fd, "w", encoding="utf-8") as fp:
                             fp.write(clean_body + "\n")
                         argv = [argv[0], "-F", msg_tmp_path] + argv[1:]
+                    elif (
+                        clean_body
+                        and argv[0] == "merge"
+                        and not has_msg_flag
+                        and not has_mrg_skip
+                    ):
+                        fd, msg_tmp_path = tempfile.mkstemp(
+                            prefix="cpnet_gitmsg_"
+                        )
+                        with os.fdopen(fd, "w", encoding="utf-8") as fp:
+                            fp.write(clean_body + "\n")
+                        mrg_args = [
+                            a for a in argv[1:] if a not in ("-e", "--edit")
+                        ]
+                        argv = ["merge", "-F", msg_tmp_path] + mrg_args
                     elif (
                         clean_body
                         and argv[0] == "revert"

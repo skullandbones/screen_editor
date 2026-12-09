@@ -167,6 +167,8 @@ UI_LOOP:
 	JP	Z,UI_RUN_CMD
 	CP	05H			; Ctrl+E -> Edit GITMSG.TMP in SE.COM
 	JP	Z,ACT_EDIT_BODY
+	CP	01H			; Ctrl+A -> Fetch HEAD into GITMSG.TMP
+	JP	Z,ACT_EDIT_AMEND
 	CP	12H			; Ctrl+R -> Repo Switcher Modal
 	JP	Z,ACT_SWITCH_REPO
 	CP	0BH			; Ctrl+K -> Help Modal
@@ -478,6 +480,105 @@ AEB_FAIL:
 	JP	UI_LOOP
 
 ;==============================================================================
+; Ctrl+A: Seed GITMSG.TMP with HEAD commit message (--amend) & open in SE.COM
+;==============================================================================
+ACT_EDIT_AMEND:
+	LD	A,(ACTIVE_TAG)
+	OR	A
+	JP	Z,ACT_EDIT_BODY
+	; Query "log -1 --format=%B" via FNC_GIT_EXEC (sub=1, cflags=0)
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),1			; sub = 1 RUN_CMD
+	INC	HL
+	LD	(HL),0			; cflags = 0 (exact format case)
+	INC	HL
+	PUSH	HL
+	INC	HL
+	EX	DE,HL
+	LD	HL,ACTIVE_TAG
+	CALL	COPY_STR_COUNT
+	POP	HL
+	LD	(HL),B
+	LD	HL,STR_CMD_LOG_HD
+AEA_CP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,AEA_SEND
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	JR	AEA_CP
+AEA_SEND:
+	EX	DE,HL
+	LD	DE,PKT_BUF
+	OR	A
+	SBC	HL,DE
+	LD	A,L
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_EXEC
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	JP	C,ACT_EDIT_BODY
+	LD	A,(PKT_BUF)
+	OR	A
+	JP	NZ,ACT_EDIT_BODY
+	LD	A,(PKT_BUF+1)		; exit_rc
+	OR	A
+	JP	NZ,ACT_EDIT_BODY
+	LD	A,(PKT_BUF+2)
+	LD	(EXEC_FLAGS),A
+	AND	FLAG_MORE
+	JP	Z,ACT_EDIT_BODY
+	CALL	READ_GIT_OUT_TO_BUF
+	LD	A,(OUT_BUF)
+	OR	A
+	JP	Z,ACT_EDIT_BODY
+
+	; Write fetched HEAD message + amend guidance to GITMSG.TMP
+	LD	HL,FCB_GITMSG
+	LD	(TARGET_FCB_PTR),HL
+	CALL	OPEN_TMP_WRITE
+	JP	C,AEB_FAIL
+	LD	HL,OUT_BUF
+AEA_WR_LP:
+	LD	B,0
+	PUSH	HL
+AEA_CNT:
+	LD	A,(HL)
+	OR	A
+	JR	Z,AEA_WR_C
+	INC	HL
+	INC	B
+	LD	A,B
+	CP	64
+	JR	C,AEA_CNT
+AEA_WR_C:
+	POP	HL
+	LD	A,B
+	OR	A
+	JR	Z,AEA_WR_TPL
+	PUSH	HL
+	PUSH	BC
+	CALL	WRITE_TMP_BYTES
+	POP	BC
+	POP	HL
+	LD	E,B
+	LD	D,0
+	ADD	HL,DE
+	JR	AEA_WR_LP
+AEA_WR_TPL:
+	LD	HL,STR_AMEND_TPL
+	LD	B,STR_AMEND_TPL_END - STR_AMEND_TPL
+	CALL	WRITE_TMP_BYTES
+	CALL	CLOSE_AND_COMMIT_TMP
+	LD	A,1
+	LD	(HAS_GITMSG),A
+	JP	AEB_OPEN
+
+;==============================================================================
 ; Ctrl+R: Repo Switcher Modal (Reads [TAG] Sections from CONFIG.GIT)
 ;==============================================================================
 ACT_SWITCH_REPO:
@@ -591,7 +692,7 @@ ASR_CANCEL:
 ;==============================================================================
 ACT_SHOW_HELP:
 	CALL	HOST_HIDE_CUR
-	LD	A,10
+	LD	A,11
 	CALL	CALC_MODAL_POS
 	LD	DE,STR_BOX_TOP
 	CALL	MODAL_LINE
@@ -608,6 +709,8 @@ ACT_SHOW_HELP:
 	LD	DE,STR_HLP_L4
 	CALL	MODAL_LINE
 	LD	DE,STR_HLP_L5
+	CALL	MODAL_LINE
+	LD	DE,STR_HLP_L6
 	CALL	MODAL_LINE
 	LD	DE,STR_BOX_KEY
 	CALL	MODAL_LINE
@@ -948,7 +1051,7 @@ ECC_GO:
 	; 1. Pre-Sync local tracked files (+ add arguments)
 	CALL	DO_PRE_SYNC
 
-	; 2. If GITMSG.TMP exists and cmd is commit/tag, stream body (sub=0)
+	; 2. If GITMSG.TMP exists and cmd is commit/tag/revert/merge, upload
 	CALL	CHECK_GITMSG_EXISTS
 	XOR	A
 	LD	(USE_BODY_FLAG),A
@@ -961,6 +1064,14 @@ ECC_GO:
 	JR	Z,ECC_UP_BODY
 	LD	HL,(CMD_PTR)
 	LD	DE,KW_TAG_LO
+	CALL	MATCH_WORD_CI
+	JR	Z,ECC_UP_BODY
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_REVERT_LO
+	CALL	MATCH_WORD_CI
+	JR	Z,ECC_UP_BODY
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_MERGE_LO
 	CALL	MATCH_WORD_CI
 	JR	NZ,ECC_RUN
 ECC_UP_BODY:
@@ -4638,6 +4749,8 @@ KW_SYNC_LO:	DB	"sync",0
 KW_ADD_LO:	DB	"add",0
 KW_COMMIT_LO:	DB	"commit",0
 KW_TAG_LO:	DB	"tag",0
+KW_REVERT_LO:	DB	"revert",0
+KW_MERGE_LO:	DB	"merge",0
 KW_CONV_LO:	DB	"--convert",0
 KW_CPMBR_LO:	DB	"--cpm-branch",0
 KW_CRLF_LO:	DB	"--crlf-commit",0
@@ -4645,6 +4758,7 @@ KW_FULL_LO:	DB	"--full",0
 KW_NOMAP_LO:	DB	"--no-map",0
 KW_SUB_LO:	DB	"--subdir",0
 STR_CMD_STATUS:	DB	"status",0
+STR_CMD_LOG_HD:	DB	"log -1 --format=%B",0
 STR_GITMSG_FN:	DB	"GITMSG.TMP",0
 STR_NONE:	DB	"(none)",0
 STR_DASH:	DB	"-",0
@@ -4654,7 +4768,7 @@ STR_HDR_BR:	DB	"   Branch:",0
 STR_HDR_DRV:	DB	"   Drive:",0
 STR_CMD_PFX:	DB	" git > [ ",0
 STR_HINTS:
-	DB	" [Enter] Run [Up/Dn] Hist [^E] Edit Body "
+	DB	" [Enter] Run [Up/Dn] Hist [^E] Body [^A] Amend "
 	DB	"[^R] Repo [^K] Help [Esc] Exit",0
 STR_SYNC_PFX:	DB	" Sync: Auto | Exit: ",0
 STR_BODY_PFX:	DB	" | Body: ",0
@@ -4670,6 +4784,10 @@ STR_MSG_TPL:
 	DB	"# Enter Git commit message below.",0DH,0AH
 	DB	"# Save (^S) then return to GIT.PRL (^P).",0DH,0AH,0DH,0AH
 STR_MSG_TPL_END:
+STR_AMEND_TPL:
+	DB	0DH,0AH,"# Editing HEAD commit message (--amend).",0DH,0AH
+	DB	"# Save (^S), return (^P), run: commit --amend",0DH,0AH
+STR_AMEND_TPL_END:
 
 STR_OUT_NOTAG:	DB	"No active repo. Run: init <TAG> [REPO]",0DH,0AH,0
 STR_OUT_INITU:	DB	"Usage: init <TAG> [REPONAME]",0DH,0AH,0
@@ -4716,6 +4834,8 @@ STR_HLP_L4:
 	DB	"|   [Ctrl+E]    Edit commit body in SE.COM       |",0
 STR_HLP_L5:
 	DB	"|   [Ctrl+R]    Switch active [TAG] repo         |",0
+STR_HLP_L6:
+	DB	"|   [Ctrl+A]    Amend: fetch HEAD into SE.COM    |",0
 
 STR_ABT_TITLE:
 	DB	"|              About GIT.PRL v"
