@@ -7035,6 +7035,8 @@ CME_CHK_PR:
 	LD	A,B
 	INC	A
 	LD	(CME_COL),A
+	CALL	CME_MAYBE_WRAP
+	JP	C,CME_KEY_LP
 	CALL	CME_DRAW_CUR_LINE
 	JP	CME_KEY_LP
 
@@ -7065,6 +7067,8 @@ CME_INS_MID:
 	LD	(HL),A
 	LD	HL,CME_COL
 	INC	(HL)
+	CALL	CME_MAYBE_WRAP
+	JP	C,CME_KEY_LP
 	CALL	CME_DRAW_CUR_LINE
 	JP	CME_KEY_LP
 
@@ -7257,35 +7261,7 @@ CME_DO_ENTER:
 	LD	A,(CME_LINE_CNT)
 	CP	CME_MAX_LINES
 	JP	NC,CME_KEY_LP
-	; Shift lines [CME_ROW+1 .. CME_LINE_CNT-1] down by 1 slot
-	LD	B,A			; B = old CME_LINE_CNT
-	LD	A,(CME_ROW)
-	INC	A			; A = insert row
-	CP	B
-	JR	Z,CDE_NO_SHIFT
-	LD	A,B
-	DEC	A			; start from last line
-CDE_SH_LP:
-	PUSH	AF
-	CALL	CME_LINE_PTR		; HL = src line[r]
-	POP	AF
-	PUSH	AF
-	INC	A
-	PUSH	HL
-	CALL	CME_LINE_PTR
-	EX	DE,HL			; DE = dst line[r+1]
-	POP	HL
-	LD	BC,CME_STRIDE
-	LDIR
-	POP	AF
-	LD	HL,CME_ROW
-	LD	B,(HL)
-	INC	B			; B = CME_ROW + 1
-	CP	B
-	JR	Z,CDE_NO_SHIFT
-	DEC	A
-	JR	CDE_SH_LP
-CDE_NO_SHIFT:
+	CALL	CME_SHIFT_DOWN_ROW
 	; Copy tail of LINE[CME_ROW] from CME_COL into LINE[CME_ROW+1]
 	LD	A,(CME_ROW)
 	CALL	CME_LINE_PTR
@@ -7320,6 +7296,133 @@ CDE_CP_DN:
 	CALL	CME_SYNC_TOP
 	CALL	CME_DRAW_ALL
 	JP	CME_KEY_LP
+
+; CME_SHIFT_DOWN_ROW: Shifts [CME_ROW+1 .. CME_LINE_CNT-1] down by 1 slot.
+CME_SHIFT_DOWN_ROW:
+	LD	A,(CME_LINE_CNT)
+	LD	B,A			; B = old CME_LINE_CNT
+	LD	A,(CME_ROW)
+	INC	A			; A = insert row
+	CP	B
+	RET	Z
+	LD	A,B
+	DEC	A			; start from last line
+CSDR_LP:
+	PUSH	AF
+	CALL	CME_LINE_PTR		; HL = src line[r]
+	POP	AF
+	PUSH	AF
+	INC	A
+	PUSH	HL
+	CALL	CME_LINE_PTR
+	EX	DE,HL			; DE = dst line[r+1]
+	POP	HL
+	LD	BC,CME_STRIDE
+	LDIR
+	POP	AF
+	LD	HL,CME_ROW
+	LD	B,(HL)
+	INC	B			; B = CME_ROW + 1
+	CP	B
+	RET	Z
+	DEC	A
+	JR	CSDR_LP
+
+;------------------------------------------------------------------------------
+; CME_MAYBE_WRAP: Auto word-wrap body rows (CME_ROW >= 1) when len > 72.
+; Returns CY=1 if wrapped & redrawn, CY=0 if no wrap occurred.
+;------------------------------------------------------------------------------
+CME_MAYBE_WRAP:
+	LD	A,(CME_ROW)
+	OR	A
+	JP	Z,CMW_NO		; Never auto-wrap Line 0 subject
+	LD	A,(CME_LINE_CNT)
+	CP	CME_MAX_LINES
+	JP	NC,CMW_NO		; Buffer full
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_PTR
+	LD	A,(HL)
+	CP	'#'
+	JP	Z,CMW_NO		; Leave '#' comment lines alone
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_LEN
+	CP	73
+	JP	C,CMW_NO		; Length <= 72 -> no wrap needed
+
+	; Scan backwards from col 72 down to 1 for a word-boundary space
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_PTR		; HL = line[CME_ROW]
+	LD	DE,72
+	ADD	HL,DE
+	LD	B,72
+CMW_SCAN:
+	LD	A,(HL)
+	CP	' '
+	JR	Z,CMW_FOUND_SP
+	DEC	HL
+	DJNZ	CMW_SCAN
+	; No space in cols 1..72 -> hard split at col 72
+	LD	B,72			; B = NUL col (72)
+	LD	C,72			; C = tail start col (72)
+	JR	CMW_SPLIT
+CMW_FOUND_SP:
+	; Space at col B (1..72): trim at B, move tail starting at B+1
+	LD	C,B
+	INC	C
+CMW_SPLIT:
+	PUSH	BC			; save B=term_col, C=split_col
+	CALL	CME_SHIFT_DOWN_ROW
+	POP	BC
+	PUSH	BC
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_PTR
+	LD	E,C
+	LD	D,0
+	ADD	HL,DE			; HL = &line[row][split_col]
+	PUSH	HL
+	LD	A,(CME_ROW)
+	INC	A
+	CALL	CME_LINE_PTR
+	EX	DE,HL			; DE = line[row+1]
+	POP	HL
+	CALL	COPY_STR_Z
+	POP	BC
+	; NUL-terminate current line at term_col (B)
+	PUSH	BC
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_PTR
+	LD	E,B
+	LD	D,0
+	ADD	HL,DE
+	LD	(HL),0
+	LD	HL,CME_LINE_CNT
+	INC	(HL)
+	POP	BC
+	; Update cursor if it crossed into wrapped tail
+	LD	A,(CME_COL)
+	CP	C
+	JR	C,CMW_CHK_SP
+	SUB	C
+	LD	(CME_COL),A
+	LD	HL,CME_ROW
+	INC	(HL)
+	JR	CMW_DRAW
+CMW_CHK_SP:
+	CP	B
+	JR	C,CMW_DRAW
+	JR	Z,CMW_DRAW
+	XOR	A
+	LD	(CME_COL),A
+	LD	HL,CME_ROW
+	INC	(HL)
+CMW_DRAW:
+	CALL	CME_SYNC_TOP
+	CALL	CME_DRAW_ALL
+	SCF				; CY=1: wrapped & redrawn
+	RET
+CMW_NO:
+	OR	A
+	RET
 
 CME_DO_BS:
 	LD	A,(CME_COL)
