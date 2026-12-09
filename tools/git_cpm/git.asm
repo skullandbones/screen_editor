@@ -83,6 +83,10 @@ MAX_UNSYNC_TAGS	EQU	32
 EDIT_MAX_LEN	EQU	220
 HIST_MAX	EQU	16
 HIST_STRIDE	EQU	224
+CME_MAX_LINES	EQU	48
+CME_STRIDE	EQU	80
+CME_MAX_COL	EQU	79
+CME_VIEW_ROWS	EQU	21
 
 UF_ALL		EQU	01H
 UF_DRY		EQU	02H
@@ -322,22 +326,36 @@ IL_DO_HELP:
 ; Normal Git Command Flow: Pre-Sync -> GIT_EXEC -> Print Output -> Post-Sync
 ;------------------------------------------------------------------------------
 RUN_GIT_CMD:
+	XOR	A
+	LD	(CME_USED_ED),A
 	; Pre-sync local tracked files (plus explicit ADD target if any)
 	CALL	DO_PRE_SYNC
 
 	; Upload optional -F <FILE> commit/tag message body via sub=0
 	LD	A,(HAS_MSG_FILE)
 	OR	A
-	JR	Z,RGC_NO_BODY
+	JR	Z,RGC_CHK_EDIT
 	CALL	UPLOAD_MSG_FILE
 	JP	C,CMD_DONE
-RGC_NO_BODY:
+	JR	RGC_EXEC
+RGC_CHK_EDIT:
+	; Open built-in commit/tag message editor if -m/-F/--no-edit omitted
+	CALL	MAYBE_EDIT_COMMIT_MSG
+	JP	C,CMD_DONE
+RGC_EXEC:
 	; Execute git command via FNC_GIT_EXEC (sub=1)
 	CALL	DO_GIT_EXEC
-	JP	C,CMD_DONE
-
+	JR	NC,RGC_EXEC_OK
+	CALL	CME_MAYBE_SAVE_DRAFT
+	JP	CMD_DONE
+RGC_EXEC_OK:
 	; Stream stdout/stderr to CP/M console
 	CALL	STREAM_GIT_OUTPUT
+
+	; Preserve editor draft locally if host git returned non-zero RC
+	LD	A,(EXEC_RC)
+	OR	A
+	CALL	NZ,CME_MAYBE_SAVE_DRAFT
 
 	; Post-sync if host reported FLAG_MUTATED or command was ADD/RM/CO
 	LD	A,(EXEC_FLAGS)
@@ -6107,6 +6125,1756 @@ DGE_ERR:
 	SCF
 	RET
 
+;==============================================================================
+; Built-in Lightweight Commit / Tag Message Editor (Option 1)
+; Triggered on COMMIT (or COMMIT --AMEND / TAG -A) without -m/-F/--no-edit.
+; Streams edited buffer via existing FNC_GIT_EXEC sub=0 (BODY_APPEND).
+;==============================================================================
+MAYBE_EDIT_COMMIT_MSG:
+	CALL	CME_CHECK_CMD
+	JR	C,MECM_GO
+	OR	A			; NC: no editor needed
+	RET
+
+MECM_GO:
+	CALL	CME_CLEAR_BUF
+	LD	A,(CME_IS_AMEND)
+	OR	A
+	JR	Z,MECM_NEW
+	CALL	CME_FETCH_HEAD_MSG
+	JR	MECM_STAT
+MECM_NEW:
+	CALL	CME_SEED_NEW_MSG
+MECM_STAT:
+	CALL	CME_APPEND_STATUS
+
+MECM_EDIT:
+	CALL	CME_RUN_EDITOR
+	JR	NC,MECM_SAVE
+	LD	DE,MSG_CME_CAN
+	CALL	PRINT_Z
+	SCF
+	RET
+
+MECM_SAVE:
+	CALL	CME_HAS_CONTENT
+	JR	NZ,MECM_UP
+	LD	DE,MSG_CME_EMPTY
+	CALL	PRINT_Z
+	SCF
+	RET
+
+MECM_UP:
+	LD	A,1
+	LD	(CME_USED_ED),A
+	CALL	CME_UPLOAD_BODY
+	JR	NC,MECM_UP_OK
+	CALL	CME_MAYBE_SAVE_DRAFT
+	SCF
+	RET
+MECM_UP_OK:
+	LD	A,1
+	LD	(HAS_MSG_FILE),A	; Trigger FLAG_USE_BODY in DO_GIT_EXEC
+	OR	A
+	RET
+
+;------------------------------------------------------------------------------
+; CME_CHECK_CMD: Returns CY=1 if CMD_PTR needs built-in message editor.
+; Sets CME_MODE (1=commit, 2=tag, 3=revert) and CME_IS_AMEND (0/1).
+;------------------------------------------------------------------------------
+CME_CHECK_CMD:
+	XOR	A
+	LD	(CME_MODE),A
+	LD	(CME_IS_AMEND),A
+	LD	(CME_HAS_ANNOT),A
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_COMMIT
+	CALL	MATCH_WORD
+	JR	NZ,CCC_CHK_TAG
+	LD	A,1
+	LD	(CME_MODE),A
+	JR	CCC_SCAN
+CCC_CHK_TAG:
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_TAG
+	CALL	MATCH_WORD
+	JR	NZ,CCC_CHK_REV
+	LD	A,2
+	LD	(CME_MODE),A
+	JR	CCC_SCAN
+CCC_CHK_REV:
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_REVERT
+	CALL	MATCH_WORD
+	JP	NZ,CCC_NO
+	LD	A,3
+	LD	(CME_MODE),A
+
+CCC_SCAN:
+	LD	HL,(CMD_PTR)
+	CALL	SKIP_WORD		; Skip "commit" / "tag" / "revert"
+CCC_TOK_LP:
+	CALL	SKIP_SPACES
+	LD	A,(HL)
+	OR	A
+	JP	Z,CCC_END
+	CP	'"'
+	JP	Z,CCC_POS_Q
+	CP	'-'
+	JP	NZ,CCC_POS_TOK
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	'-'
+	JR	Z,CCC_LONG_OPT
+
+	; Short option cluster (e.g. -a, -am, -m"foo", -F, -C, -h, -n)
+	PUSH	HL
+	INC	HL
+CCC_SH_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CCC_SH_DN
+	CP	' '
+	JR	Z,CCC_SH_DN
+	CALL	TO_UPPER_A
+	CP	'H'
+	JR	Z,CCC_SH_NO
+	LD	B,A
+	LD	A,(CME_MODE)
+	CP	3
+	JR	NZ,CCC_SH_CT
+	; Revert short options: -n (--no-commit) skips editor; -m is mainline
+	LD	A,B
+	CP	'N'
+	JR	Z,CCC_SH_NO
+	JR	CCC_SH_NX
+CCC_SH_CT:
+	LD	A,B
+	CP	'M'
+	JR	Z,CCC_SH_NO
+	CP	'F'
+	JR	Z,CCC_SH_NO
+	CP	'C'
+	JR	Z,CCC_SH_NO
+	CP	'A'
+	JR	NZ,CCC_SH_TAG
+	LD	A,1
+	LD	(CME_HAS_ANNOT),A
+	JR	CCC_SH_NX
+CCC_SH_TAG:
+	LD	A,(CME_MODE)
+	CP	2
+	JR	NZ,CCC_SH_NX
+	LD	A,B
+	CP	'D'
+	JR	Z,CCC_SH_NO
+	CP	'L'
+	JR	Z,CCC_SH_NO
+	CP	'V'
+	JR	Z,CCC_SH_NO
+CCC_SH_NX:
+	INC	HL
+	JR	CCC_SH_LP
+CCC_SH_NO:
+	POP	HL
+	JP	CCC_NO
+CCC_SH_DN:
+	POP	HL
+	JP	CCC_NEXT_TOK
+
+CCC_LONG_OPT:
+	PUSH	HL
+	LD	DE,KW_OPT_AMEND
+	CALL	MATCH_WORD
+	POP	HL
+	JR	NZ,CCC_LO_ANN
+	LD	A,1
+	LD	(CME_IS_AMEND),A
+	JP	CCC_NEXT_TOK
+CCC_LO_ANN:
+	PUSH	HL
+	LD	DE,KW_OPT_ANNOT
+	CALL	MATCH_WORD
+	POP	HL
+	JR	NZ,CCC_LO_SKIP
+	LD	A,(CME_MODE)
+	CP	2
+	JR	NZ,CCC_LO_NXT
+	LD	A,1
+	LD	(CME_HAS_ANNOT),A
+CCC_LO_NXT:
+	JP	CCC_NEXT_TOK
+CCC_LO_SKIP:
+	; Check options that provide message or suppress editor
+	LD	DE,TBL_CME_NOEDIT
+CCC_TB_LP:
+	LD	A,(DE)
+	OR	A
+	JP	Z,CCC_NEXT_TOK
+	PUSH	HL
+	PUSH	DE
+	CALL	CME_MATCH_PFX
+	POP	DE
+	POP	HL
+	JP	Z,CCC_NO
+CCC_TB_SK:
+	LD	A,(DE)
+	INC	DE
+	OR	A
+	JR	NZ,CCC_TB_SK
+	JR	CCC_TB_LP
+
+CCC_POS_Q:
+	LD	A,(CME_MODE)
+	CP	3
+	JR	NZ,CCC_SKIP_Q
+	LD	A,1
+	LD	(CME_HAS_ANNOT),A
+CCC_SKIP_Q:
+	INC	HL
+CCC_SQ_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CCC_END
+	INC	HL
+	CP	'"'
+	JR	NZ,CCC_SQ_LP
+	JP	CCC_TOK_LP
+
+CCC_POS_TOK:
+	LD	A,(CME_MODE)
+	CP	3
+	JR	NZ,CCC_NEXT_TOK
+	LD	A,1
+	LD	(CME_HAS_ANNOT),A
+CCC_NEXT_TOK:
+	CALL	SKIP_WORD
+	JP	CCC_TOK_LP
+
+CCC_END:
+	LD	A,(CME_MODE)
+	CP	1
+	JR	Z,CCC_YES
+	LD	A,(CME_HAS_ANNOT)
+	OR	A
+	JR	Z,CCC_NO
+CCC_YES:
+	SCF
+	RET
+CCC_NO:
+	OR	A
+	RET
+
+; CME_MATCH_PFX: Case-insensitive prefix/word check: HL token vs DE key
+; Matches if DE ends at token end, space, or '=' (Z=1 on match).
+CME_MATCH_PFX:
+	LD	A,(DE)
+	OR	A
+	JR	Z,CMP_END
+	LD	C,A
+	LD	A,(HL)
+	CALL	TO_UPPER_A
+	CP	C
+	RET	NZ
+	INC	HL
+	INC	DE
+	JR	CME_MATCH_PFX
+CMP_END:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CP	' '
+	RET	Z
+	CP	'='
+	RET
+
+;------------------------------------------------------------------------------
+; Buffer & Line Primitives (48 lines x 80 bytes fixed stride in CME_BUF)
+;------------------------------------------------------------------------------
+CME_LINE_PTR:
+	; Input: A = row (0..47) -> Output: HL = CME_BUF + A * 80
+	PUSH	DE
+	LD	L,A
+	LD	H,0
+	LD	E,L
+	LD	D,H
+	ADD	HL,HL			; *2
+	ADD	HL,HL			; *4
+	ADD	HL,DE			; *5
+	ADD	HL,HL			; *10
+	ADD	HL,HL			; *20
+	ADD	HL,HL			; *40
+	ADD	HL,HL			; *80
+	LD	DE,CME_BUF
+	ADD	HL,DE
+	POP	DE
+	RET
+
+CME_LINE_LEN:
+	; Input: A = row -> Output: A = len (0..79), HL = NUL ptr (keeps BC/DE)
+	PUSH	BC
+	CALL	CME_LINE_PTR
+	LD	B,0
+CLL_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CLL_DN
+	INC	HL
+	INC	B
+	LD	A,B
+	CP	CME_MAX_COL
+	JR	C,CLL_LP
+CLL_DN:
+	LD	A,B
+	POP	BC
+	RET
+
+CME_CLEAR_BUF:
+	LD	HL,CME_BUF
+	LD	DE,CME_BUF+1
+	LD	BC,(CME_MAX_LINES * CME_STRIDE) - 1
+	LD	(HL),0
+	LDIR
+	LD	A,1
+	LD	(CME_LINE_CNT),A
+	XOR	A
+	LD	(CME_ROW),A
+	LD	(CME_COL),A
+	LD	(CME_TOP),A
+	RET
+
+CME_APPEND_STR:
+	; Input: HL = NUL-term ASCII string -> appends line if room
+	LD	A,(CME_LINE_CNT)
+	CP	CME_MAX_LINES
+	RET	NC
+	PUSH	HL
+	CALL	CME_LINE_PTR
+	EX	DE,HL			; DE = dst line
+	POP	HL			; HL = src string
+	LD	B,CME_MAX_COL
+CAS_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CAS_DN
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	CAS_LP
+CAS_DN:
+	XOR	A
+	LD	(DE),A
+	LD	HL,CME_LINE_CNT
+	INC	(HL)
+	RET
+
+;------------------------------------------------------------------------------
+; Pre-Population: --amend HEAD fetch via log -1 --format=%B, or new template
+;------------------------------------------------------------------------------
+CME_FETCH_HEAD_MSG:
+	; Send FNC_GIT_EXEC sub=1 cflags=0 "log -1 --format=%B"
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),1			; sub = 1 RUN_CMD
+	INC	HL
+	LD	(HL),0			; cflags = 0 (preserve %B exact case)
+	INC	HL
+	PUSH	HL
+	INC	HL
+	EX	DE,HL
+	LD	HL,ACTIVE_TAG
+	CALL	COPY_STR_COUNT
+	POP	HL
+	LD	(HL),B
+	LD	HL,CMD_LOG_HEAD
+CFH_CP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CFH_SEND
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	JR	CFH_CP
+CFH_SEND:
+	EX	DE,HL
+	LD	DE,PKT_BUF
+	OR	A
+	SBC	HL,DE
+	LD	A,L
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_EXEC
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	JP	C,CME_SEED_NEW_MSG
+	LD	A,(PKT_BUF)
+	OR	A
+	JP	NZ,CME_SEED_NEW_MSG
+	LD	A,(PKT_BUF+1)		; exit_rc
+	OR	A
+	JP	NZ,CME_SEED_NEW_MSG
+	LD	A,(PKT_BUF+2)
+	AND	FLAG_MORE
+	JP	Z,CME_SEED_NEW_MSG
+
+	; Stream FNC_GIT_OUT directly into CME_BUF lines
+	LD	HL,0
+	LD	(OUT_OFF),HL
+	XOR	A
+	LD	(CME_ROW),A
+	LD	(CME_COL),A
+	LD	A,1
+	LD	(CME_LINE_CNT),A
+CFH_OUT_LP:
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	DE,(OUT_OFF)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	LD	A,3
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_OUT
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	JR	C,CFH_DONE_STRM
+	LD	A,(PKT_BUF)
+	OR	A
+	JR	NZ,CFH_DONE_STRM
+	LD	A,(RX_LEN)
+	SUB	4
+	JR	Z,CFH_CHK_MORE
+	JR	C,CFH_CHK_MORE
+	LD	B,A
+	LD	HL,(OUT_OFF)
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	LD	(OUT_OFF),HL
+	LD	HL,PKT_BUF+4
+CFH_BYTE_LP:
+	LD	A,(HL)
+	PUSH	HL
+	PUSH	BC
+	CALL	CFH_FEED_CH
+	POP	BC
+	POP	HL
+	INC	HL
+	DJNZ	CFH_BYTE_LP
+CFH_CHK_MORE:
+	LD	A,(PKT_BUF+1)
+	AND	FLAG_MORE
+	JR	NZ,CFH_OUT_LP
+
+CFH_DONE_STRM:
+	; Trim trailing empty lines left by final newline(s)
+CFH_TRIM_LP:
+	LD	A,(CME_LINE_CNT)
+	CP	2
+	JR	C,CFH_TRIM_DN
+	DEC	A
+	CALL	CME_LINE_LEN
+	OR	A
+	JR	NZ,CFH_TRIM_DN
+	LD	HL,CME_LINE_CNT
+	DEC	(HL)
+	JR	CFH_TRIM_LP
+CFH_TRIM_DN:
+	; Append blank separator + '#' guidance comments for --amend
+	LD	HL,STR_CME_BLANK
+	CALL	CME_APPEND_STR
+	LD	HL,STR_CME_AMEND1
+	CALL	CME_APPEND_STR
+	LD	HL,STR_CME_HINT2
+	CALL	CME_APPEND_STR
+	LD	HL,STR_CME_HINT3
+	CALL	CME_APPEND_STR
+	XOR	A
+	LD	(CME_ROW),A
+	LD	(CME_COL),A
+	LD	(CME_TOP),A
+	RET
+
+CFH_FEED_CH:
+	CP	0DH			; Strip CR
+	RET	Z
+	CP	0AH			; LF -> start next line
+	JR	Z,CFH_NL
+	CP	09H			; TAB -> space
+	JR	NZ,CFH_PR_CHK
+	LD	A,' '
+CFH_PR_CHK:
+	CP	20H
+	RET	C
+	CP	7FH
+	RET	NC
+	LD	C,A			; C = printable char
+	LD	A,(CME_COL)
+	CP	CME_MAX_COL
+	JR	C,CFH_STORE
+	PUSH	BC
+	CALL	CFH_NL
+	POP	BC
+	LD	A,(CME_COL)
+	CP	CME_MAX_COL
+	RET	NC
+CFH_STORE:
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_PTR
+	LD	A,(CME_COL)
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	LD	(HL),C
+	INC	HL
+	LD	(HL),0
+	LD	HL,CME_COL
+	INC	(HL)
+	RET
+
+CFH_NL:
+	; Reserve 4 lines at bottom for blank + '#' amend guidance
+	LD	A,(CME_LINE_CNT)
+	CP	CME_MAX_LINES - 4
+	RET	NC
+	LD	(CME_ROW),A
+	INC	A
+	LD	(CME_LINE_CNT),A
+	XOR	A
+	LD	(CME_COL),A
+	RET
+
+CME_SEED_NEW_MSG:
+	CALL	CME_CLEAR_BUF
+	LD	HL,STR_CME_BLANK
+	CALL	CME_APPEND_STR		; Line 1 blank
+	LD	A,(CME_MODE)
+	CP	2
+	JR	Z,CSNM_TAG
+	CP	3
+	JR	Z,CSNM_REV
+	LD	HL,STR_CME_NEW1
+	JR	CSNM_L1
+CSNM_TAG:
+	LD	HL,STR_CME_TAG1
+	JR	CSNM_L1
+CSNM_REV:
+	LD	HL,STR_CME_REV1
+CSNM_L1:
+	CALL	CME_APPEND_STR
+	LD	HL,STR_CME_HINT2
+	CALL	CME_APPEND_STR
+	LD	HL,STR_CME_HINT3
+	CALL	CME_APPEND_STR
+	XOR	A
+	LD	(CME_ROW),A
+	LD	(CME_COL),A
+	LD	(CME_TOP),A
+	RET
+
+;------------------------------------------------------------------------------
+; CME_APPEND_STATUS: Query "status --short" and append '#' change summary lines
+; beneath guidance comments when CME_MODE == 1 (commit / commit --amend).
+;------------------------------------------------------------------------------
+CME_APPEND_STATUS:
+	LD	A,(CME_MODE)
+	CP	1
+	RET	NZ
+	LD	A,(CME_LINE_CNT)
+	CP	CME_MAX_LINES - 1
+	RET	NC
+
+	; Send FNC_GIT_EXEC sub=1 cflags=0 "status --short"
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),1			; sub = 1 RUN_CMD
+	INC	HL
+	LD	(HL),0			; cflags = 0 (exact case)
+	INC	HL
+	PUSH	HL
+	INC	HL
+	EX	DE,HL
+	LD	HL,ACTIVE_TAG
+	CALL	COPY_STR_COUNT
+	POP	HL
+	LD	(HL),B
+	LD	HL,CMD_STAT_SHORT
+CAS_CMD_CP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CAS_SEND
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	JR	CAS_CMD_CP
+CAS_SEND:
+	EX	DE,HL
+	LD	DE,PKT_BUF
+	OR	A
+	SBC	HL,DE
+	LD	A,L
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_EXEC
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	RET	C
+	LD	A,(PKT_BUF)
+	OR	A
+	RET	NZ
+	LD	A,(PKT_BUF+1)		; exit_rc
+	OR	A
+	RET	NZ
+	LD	A,(PKT_BUF+2)
+	AND	FLAG_MORE
+	RET	Z
+
+	; Pre-fill "#   " prefix in LINE_BUF; track len in CME_UP_LEN
+	; and header-emitted flag in CME_CH_TMP
+	LD	HL,LINE_BUF
+	LD	(HL),'#'
+	INC	HL
+	LD	(HL),' '
+	INC	HL
+	LD	(HL),' '
+	INC	HL
+	LD	(HL),' '
+	LD	HL,0
+	LD	(OUT_OFF),HL
+	XOR	A
+	LD	(CME_UP_LEN),A
+	LD	(CME_CH_TMP),A
+
+CAS_OUT_LP:
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	DE,(OUT_OFF)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	LD	A,3
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_OUT
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	JR	C,CAS_FLUSH_TAIL
+	LD	A,(PKT_BUF)
+	OR	A
+	JR	NZ,CAS_FLUSH_TAIL
+	LD	A,(RX_LEN)
+	SUB	4
+	JR	Z,CAS_CHK_MORE
+	JR	C,CAS_CHK_MORE
+	LD	B,A
+	LD	HL,(OUT_OFF)
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	LD	(OUT_OFF),HL
+	LD	HL,PKT_BUF+4
+CAS_BYTE_LP:
+	LD	A,(HL)
+	PUSH	HL
+	PUSH	BC
+	CALL	CAS_FEED_CH
+	POP	BC
+	POP	HL
+	INC	HL
+	DJNZ	CAS_BYTE_LP
+CAS_CHK_MORE:
+	LD	A,(PKT_BUF+1)
+	AND	FLAG_MORE
+	JR	NZ,CAS_OUT_LP
+CAS_FLUSH_TAIL:
+	JP	CAS_FLUSH_LINE
+
+CAS_FEED_CH:
+	CP	0DH			; Strip CR
+	RET	Z
+	CP	0AH			; LF -> emit accumulated line
+	JR	Z,CAS_FLUSH_LINE
+	CP	09H			; TAB -> space
+	JR	NZ,CAS_PR
+	LD	A,' '
+CAS_PR:
+	CP	20H
+	RET	C
+	CP	7FH
+	RET	NC
+	LD	C,A
+	LD	A,(CME_UP_LEN)
+	CP	CME_MAX_COL - 4
+	RET	NC
+	LD	E,A
+	LD	D,0
+	LD	HL,LINE_BUF + 4
+	ADD	HL,DE
+	LD	(HL),C
+	INC	A
+	LD	(CME_UP_LEN),A
+	RET
+
+CAS_FLUSH_LINE:
+	LD	A,(CME_UP_LEN)
+	OR	A
+	RET	Z
+	LD	E,A
+	LD	D,0
+	LD	HL,LINE_BUF + 4
+	ADD	HL,DE
+	LD	(HL),0
+	XOR	A
+	LD	(CME_UP_LEN),A
+	LD	A,(CME_CH_TMP)
+	OR	A
+	JR	NZ,CAS_FL_APP
+	LD	A,1
+	LD	(CME_CH_TMP),A
+	LD	HL,STR_CME_STAT
+	CALL	CME_APPEND_STR
+CAS_FL_APP:
+	LD	HL,LINE_BUF
+	JP	CME_APPEND_STR
+
+;------------------------------------------------------------------------------
+; CME_RUN_EDITOR: Full-Screen 80x24 VT100/ANSI Commit Message Editor
+; Output: CY=0 saved (Ctrl+S), CY=1 aborted (Ctrl+X / Ctrl+C / ESC)
+;------------------------------------------------------------------------------
+CME_RUN_EDITOR:
+	CALL	CME_DRAW_ALL
+CME_KEY_LP:
+	LD	E,0FFH
+	LD	C,6			; BDOS 6 Direct Console I/O
+	CALL	BDOS
+	OR	A
+	JR	Z,CME_KEY_LP
+
+	CP	13H			; Ctrl+S -> Save & Commit
+	JP	Z,CME_DO_SAVE
+	CP	18H			; Ctrl+X -> Abort
+	JP	Z,CME_DO_ABORT
+	CP	03H			; Ctrl+C -> Abort
+	JP	Z,CME_DO_ABORT
+	CP	1BH			; ESC or ANSI CSI/SS3
+	JP	Z,CME_DO_ESC
+	CP	0DH			; Enter -> Split line
+	JP	Z,CME_DO_ENTER
+	CP	08H			; Backspace
+	JP	Z,CME_DO_BS
+	CP	7FH			; DEL (terminal BS)
+	JP	Z,CME_DO_BS
+	CP	04H			; Ctrl+D -> Forward Delete
+	JP	Z,CME_DO_DEL
+	CP	0BH			; Ctrl+K -> Delete Line
+	JP	Z,CME_DO_DEL_LINE
+	CP	0CH			; Ctrl+L -> Full Redraw
+	JP	Z,CME_DO_REDRAW
+	CP	01H			; Ctrl+A -> Home
+	JP	Z,CME_DO_HOME
+	CP	05H			; Ctrl+E -> End
+	JP	Z,CME_DO_END
+	CP	02H			; Ctrl+B -> Left
+	JP	Z,CME_DO_LEFT
+	CP	06H			; Ctrl+F -> Right
+	JP	Z,CME_DO_RIGHT
+	CP	10H			; Ctrl+P -> Up
+	JP	Z,CME_DO_UP
+	CP	0EH			; Ctrl+N -> Down
+	JP	Z,CME_DO_DOWN
+	CP	09H			; TAB -> space
+	JR	NZ,CME_CHK_PR
+	LD	A,' '
+CME_CHK_PR:
+	CP	20H
+	JR	C,CME_KEY_LP
+	CP	7FH
+	JR	NC,CME_KEY_LP
+
+	; Insert printable ASCII char A at (CME_ROW, CME_COL)
+	LD	(CME_CH_TMP),A
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_LEN		; A = len
+	CP	CME_MAX_COL
+	JR	NC,CME_KEY_LP
+	LD	B,A			; B = len
+	LD	A,(CME_COL)
+	CP	B
+	JR	C,CME_INS_MID
+	; Append at end of line
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_PTR
+	LD	E,B
+	LD	D,0
+	ADD	HL,DE
+	LD	A,(CME_CH_TMP)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),0
+	LD	A,B
+	INC	A
+	LD	(CME_COL),A
+	CALL	CME_DRAW_CUR_LINE
+	JP	CME_KEY_LP
+
+CME_INS_MID:
+	; Shift bytes [CME_COL..len] right by 1 via LDDR
+	LD	C,A			; C = CME_COL
+	LD	A,B			; A = len
+	SUB	C
+	INC	A			; tail + NUL
+	LD	C,A
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_PTR
+	LD	E,B			; E = len
+	LD	D,0
+	ADD	HL,DE			; HL = &line[len]
+	LD	D,H
+	LD	E,L
+	INC	DE			; DE = &line[len+1]
+	LD	B,0			; BC = tail + 1
+	LDDR
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_PTR
+	LD	A,(CME_COL)
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	LD	A,(CME_CH_TMP)
+	LD	(HL),A
+	LD	HL,CME_COL
+	INC	(HL)
+	CALL	CME_DRAW_CUR_LINE
+	JP	CME_KEY_LP
+
+CME_DO_ESC:
+	CALL	POLL_CON_TMO
+	JP	C,CME_DO_ABORT		; Standalone ESC aborts
+	CP	'['
+	JR	Z,CME_CSI
+	CP	'O'
+	JR	Z,CME_SS3
+	JP	CME_KEY_LP
+
+CME_SS3:
+	CALL	POLL_CON_TMO
+	JP	C,CME_KEY_LP
+	JR	CME_DISP_DIR
+
+CME_CSI:
+	CALL	POLL_CON_TMO
+	JP	C,CME_KEY_LP
+	CP	'0'
+	JR	C,CME_DISP_DIR
+	CP	'9'+1
+	JR	NC,CME_DISP_DIR
+	LD	(EDIT_CSI_P1),A
+	LD	B,16
+CME_CSI_LP:
+	PUSH	BC
+	CALL	POLL_CON_TMO
+	POP	BC
+	JP	C,CME_KEY_LP
+	CP	40H
+	JR	C,CME_CSI_NX
+	CP	7FH
+	JR	C,CME_CSI_FIN
+CME_CSI_NX:
+	DJNZ	CME_CSI_LP
+	JP	CME_KEY_LP
+CME_CSI_FIN:
+	CP	'~'
+	JR	NZ,CME_DISP_DIR
+	LD	A,(EDIT_CSI_P1)
+	CP	'1'
+	JP	Z,CME_DO_HOME
+	CP	'7'
+	JP	Z,CME_DO_HOME
+	CP	'4'
+	JP	Z,CME_DO_END
+	CP	'8'
+	JP	Z,CME_DO_END
+	CP	'3'
+	JP	Z,CME_DO_DEL
+	CP	'5'
+	JP	Z,CME_DO_PGUP
+	CP	'6'
+	JP	Z,CME_DO_PGDN
+	JP	CME_KEY_LP
+
+CME_DISP_DIR:
+	CP	'A'
+	JP	Z,CME_DO_UP
+	CP	'B'
+	JP	Z,CME_DO_DOWN
+	CP	'C'
+	JP	Z,CME_DO_RIGHT
+	CP	'D'
+	JP	Z,CME_DO_LEFT
+	CP	'H'
+	JP	Z,CME_DO_HOME
+	CP	'F'
+	JP	Z,CME_DO_END
+	JP	CME_KEY_LP
+
+CME_DO_HOME:
+	XOR	A
+	LD	(CME_COL),A
+	CALL	CME_UPDATE_POS
+	JP	CME_KEY_LP
+
+CME_DO_REDRAW:
+	CALL	CME_DRAW_ALL
+	JP	CME_KEY_LP
+
+CME_DO_END:
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_LEN
+	LD	(CME_COL),A
+	CALL	CME_UPDATE_POS
+	JP	CME_KEY_LP
+
+CME_DO_LEFT:
+	LD	A,(CME_COL)
+	OR	A
+	JR	Z,CDL_WRAP
+	DEC	A
+	LD	(CME_COL),A
+	CALL	CME_UPDATE_POS
+	JP	CME_KEY_LP
+CDL_WRAP:
+	LD	A,(CME_ROW)
+	OR	A
+	JP	Z,CME_KEY_LP
+	DEC	A
+	LD	(CME_ROW),A
+	CALL	CME_LINE_LEN
+	LD	(CME_COL),A
+	CALL	CME_ENSURE_VIS
+	JP	CME_KEY_LP
+
+CME_DO_RIGHT:
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_LEN
+	LD	B,A
+	LD	A,(CME_COL)
+	CP	B
+	JR	NC,CDR_WRAP
+	INC	A
+	LD	(CME_COL),A
+	CALL	CME_UPDATE_POS
+	JP	CME_KEY_LP
+CDR_WRAP:
+	LD	A,(CME_ROW)
+	INC	A
+	LD	HL,CME_LINE_CNT
+	CP	(HL)
+	JP	NC,CME_KEY_LP
+	LD	(CME_ROW),A
+	XOR	A
+	LD	(CME_COL),A
+	CALL	CME_ENSURE_VIS
+	JP	CME_KEY_LP
+
+CME_DO_UP:
+	LD	A,(CME_ROW)
+	OR	A
+	JP	Z,CME_KEY_LP
+	DEC	A
+	LD	(CME_ROW),A
+	CALL	CME_CLAMP_COL
+	CALL	CME_ENSURE_VIS
+	JP	CME_KEY_LP
+
+CME_DO_DOWN:
+	LD	A,(CME_ROW)
+	INC	A
+	LD	HL,CME_LINE_CNT
+	CP	(HL)
+	JP	NC,CME_KEY_LP
+	LD	(CME_ROW),A
+	CALL	CME_CLAMP_COL
+	CALL	CME_ENSURE_VIS
+	JP	CME_KEY_LP
+
+CME_DO_PGUP:
+	LD	A,(CME_ROW)
+	SUB	10
+	JR	NC,CDPU_SET
+	XOR	A
+CDPU_SET:
+	LD	(CME_ROW),A
+	CALL	CME_CLAMP_COL
+	CALL	CME_ENSURE_VIS
+	JP	CME_KEY_LP
+
+CME_DO_PGDN:
+	LD	A,(CME_ROW)
+	ADD	A,10
+	LD	HL,CME_LINE_CNT
+	LD	B,(HL)
+	DEC	B
+	CP	B
+	JR	C,CDPD_SET
+	LD	A,B
+CDPD_SET:
+	LD	(CME_ROW),A
+	CALL	CME_CLAMP_COL
+	CALL	CME_ENSURE_VIS
+	JP	CME_KEY_LP
+
+CME_DO_ENTER:
+	LD	A,(CME_LINE_CNT)
+	CP	CME_MAX_LINES
+	JP	NC,CME_KEY_LP
+	; Shift lines [CME_ROW+1 .. CME_LINE_CNT-1] down by 1 slot
+	LD	B,A			; B = old CME_LINE_CNT
+	LD	A,(CME_ROW)
+	INC	A			; A = insert row
+	CP	B
+	JR	Z,CDE_NO_SHIFT
+	LD	A,B
+	DEC	A			; start from last line
+CDE_SH_LP:
+	PUSH	AF
+	CALL	CME_LINE_PTR		; HL = src line[r]
+	POP	AF
+	PUSH	AF
+	INC	A
+	PUSH	HL
+	CALL	CME_LINE_PTR
+	EX	DE,HL			; DE = dst line[r+1]
+	POP	HL
+	LD	BC,CME_STRIDE
+	LDIR
+	POP	AF
+	LD	HL,CME_ROW
+	LD	B,(HL)
+	INC	B			; B = CME_ROW + 1
+	CP	B
+	JR	Z,CDE_NO_SHIFT
+	DEC	A
+	JR	CDE_SH_LP
+CDE_NO_SHIFT:
+	; Copy tail of LINE[CME_ROW] from CME_COL into LINE[CME_ROW+1]
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_PTR
+	LD	A,(CME_COL)
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE			; HL = &line[row][col]
+	PUSH	HL
+	LD	A,(CME_ROW)
+	INC	A
+	CALL	CME_LINE_PTR
+	EX	DE,HL			; DE = line[row+1]
+	POP	HL
+	PUSH	HL			; save split point for NUL termination
+CDE_CP_TAIL:
+	LD	A,(HL)
+	LD	(DE),A
+	OR	A
+	JR	Z,CDE_CP_DN
+	INC	HL
+	INC	DE
+	JR	CDE_CP_TAIL
+CDE_CP_DN:
+	POP	HL
+	LD	(HL),0			; NUL-terminate current line at split
+	LD	HL,CME_LINE_CNT
+	INC	(HL)
+	LD	HL,CME_ROW
+	INC	(HL)
+	XOR	A
+	LD	(CME_COL),A
+	CALL	CME_SYNC_TOP
+	CALL	CME_DRAW_ALL
+	JP	CME_KEY_LP
+
+CME_DO_BS:
+	LD	A,(CME_COL)
+	OR	A
+	JR	Z,CDBS_JOIN
+	DEC	A
+	LD	(CME_COL),A
+	CALL	CME_DEL_CHAR_AT
+	CALL	CME_DRAW_CUR_LINE
+	JP	CME_KEY_LP
+CDBS_JOIN:
+	LD	A,(CME_ROW)
+	OR	A
+	JP	Z,CME_KEY_LP
+	DEC	A
+	LD	B,A			; B = prev row
+	CALL	CME_LINE_LEN		; A = prev len
+	LD	C,A			; C = prev len (new col)
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_LEN		; A = cur len
+	ADD	A,C
+	CP	CME_MAX_COL + 1
+	JP	NC,CME_KEY_LP		; Combined > 79 -> refuse join
+	; Append LINE[CME_ROW] onto end of LINE[CME_ROW-1]
+	PUSH	BC
+	LD	A,B
+	CALL	CME_LINE_PTR
+	LD	E,C
+	LD	D,0
+	ADD	HL,DE
+	EX	DE,HL			; DE = end of prev line
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_PTR		; HL = cur line
+	CALL	COPY_STR_Z
+	LD	A,(CME_ROW)
+	CALL	CME_REMOVE_ROW
+	POP	BC
+	LD	A,B
+	LD	(CME_ROW),A
+	LD	A,C
+	LD	(CME_COL),A
+	CALL	CME_SYNC_TOP
+	CALL	CME_DRAW_ALL
+	JP	CME_KEY_LP
+
+CME_DO_DEL:
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_LEN
+	LD	B,A
+	LD	A,(CME_COL)
+	CP	B
+	JR	NC,CDEL_JOIN
+	CALL	CME_DEL_CHAR_AT
+	CALL	CME_DRAW_CUR_LINE
+	JP	CME_KEY_LP
+CDEL_JOIN:
+	LD	A,(CME_ROW)
+	INC	A
+	LD	HL,CME_LINE_CNT
+	CP	(HL)
+	JP	NC,CME_KEY_LP
+	LD	C,A			; C = next row
+	CALL	CME_LINE_LEN		; A = next len
+	ADD	A,B			; B = cur len
+	CP	CME_MAX_COL + 1
+	JP	NC,CME_KEY_LP		; Combined > 79 -> refuse join
+	PUSH	BC
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_PTR
+	LD	E,B
+	LD	D,0
+	ADD	HL,DE
+	EX	DE,HL			; DE = end of cur line
+	LD	A,C
+	CALL	CME_LINE_PTR		; HL = next line
+	CALL	COPY_STR_Z
+	POP	BC
+	LD	A,C
+	CALL	CME_REMOVE_ROW
+	CALL	CME_DRAW_ALL
+	JP	CME_KEY_LP
+
+CME_DO_DEL_LINE:
+	LD	A,(CME_LINE_CNT)
+	CP	2
+	JR	NC,CDDL_RM
+	; Only 1 line -> clear it to empty
+	LD	A,0
+	CALL	CME_LINE_PTR
+	LD	(HL),0
+	XOR	A
+	LD	(CME_COL),A
+	CALL	CME_DRAW_CUR_LINE
+	JP	CME_KEY_LP
+CDDL_RM:
+	LD	A,(CME_ROW)
+	CALL	CME_REMOVE_ROW
+	LD	A,(CME_ROW)
+	LD	HL,CME_LINE_CNT
+	CP	(HL)
+	JR	C,CDDL_OK
+	LD	A,(HL)
+	DEC	A
+	LD	(CME_ROW),A
+CDDL_OK:
+	XOR	A
+	LD	(CME_COL),A
+	CALL	CME_SYNC_TOP
+	CALL	CME_DRAW_ALL
+	JP	CME_KEY_LP
+
+CME_DEL_CHAR_AT:
+	; Deletes byte at (CME_ROW, CME_COL) shifting tail left
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_PTR
+	LD	A,(CME_COL)
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	EX	DE,HL			; DE = &line[col]
+	LD	H,D
+	LD	L,E
+	INC	HL			; HL = &line[col+1]
+CDCA_LP:
+	LD	A,(HL)
+	LD	(DE),A
+	OR	A
+	RET	Z
+	INC	HL
+	INC	DE
+	JR	CDCA_LP
+
+CME_REMOVE_ROW:
+	; Input: A = row index to remove (CME_LINE_CNT >= 2)
+	LD	B,A
+CRR_LP:
+	LD	A,B
+	INC	A
+	LD	HL,CME_LINE_CNT
+	CP	(HL)
+	JR	NC,CRR_DN
+	PUSH	BC
+	CALL	CME_LINE_PTR		; HL = line[r+1]
+	POP	BC
+	PUSH	BC
+	PUSH	HL
+	LD	A,B
+	CALL	CME_LINE_PTR
+	EX	DE,HL			; DE = line[r]
+	POP	HL
+	LD	BC,CME_STRIDE
+	LDIR
+	POP	BC
+	INC	B
+	JR	CRR_LP
+CRR_DN:
+	LD	HL,CME_LINE_CNT
+	DEC	(HL)
+	RET
+
+CME_CLAMP_COL:
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_LEN
+	LD	B,A
+	LD	A,(CME_COL)
+	CP	B
+	RET	C
+	LD	A,B
+	LD	(CME_COL),A
+	RET
+
+; CME_SYNC_TOP: Adjusts CME_TOP so CME_ROW is within [CME_TOP, CME_TOP+20]
+; Returns Z=0 if CME_TOP changed (caller needs full redraw), Z=1 otherwise.
+CME_SYNC_TOP:
+	LD	A,(CME_TOP)
+	LD	B,A
+	LD	A,(CME_ROW)
+	CP	B
+	JR	NC,CST_CHK_BOT
+	LD	(CME_TOP),A
+	OR	1			; NZ: changed
+	RET
+CST_CHK_BOT:
+	LD	A,B
+	ADD	A,CME_VIEW_ROWS
+	LD	C,A			; C = CME_TOP + 21
+	LD	A,(CME_ROW)
+	CP	C
+	JR	C,CST_SAME
+	SUB	CME_VIEW_ROWS - 1
+	LD	(CME_TOP),A
+	OR	1			; NZ: changed
+	RET
+CST_SAME:
+	XOR	A			; Z: unchanged
+	RET
+
+CME_ENSURE_VIS:
+	CALL	CME_SYNC_TOP
+	JR	NZ,CME_DRAW_ALL
+	JP	CME_UPDATE_POS
+
+CME_DO_SAVE:
+	CALL	CME_TERM_RESET
+	OR	A			; CY=0 saved
+	RET
+
+CME_DO_ABORT:
+	CALL	CME_TERM_RESET
+	SCF				; CY=1 aborted
+	RET
+
+CME_TERM_RESET:
+	LD	DE,ANSI_CME_RST
+	JP	PRINT_Z
+
+;------------------------------------------------------------------------------
+; VT100/ANSI Rendering Helpers (80x24 Safe)
+;------------------------------------------------------------------------------
+CME_DRAW_ALL:
+	LD	DE,ANSI_CUR_HIDE
+	CALL	PRINT_Z
+	CALL	CME_DRAW_HDR
+
+	; Draw 21 editable rows (screen rows 2..22)
+	LD	B,0			; B = screen offset 0..20
+CDA_LP:
+	PUSH	BC
+	LD	A,B
+	ADD	A,2
+	LD	C,1
+	CALL	CME_GOTO_RC
+	POP	BC
+	PUSH	BC
+	LD	A,(CME_TOP)
+	ADD	A,B
+	LD	HL,CME_LINE_CNT
+	CP	(HL)
+	JR	NC,CDA_TILDE
+	CALL	CME_LINE_PTR
+	EX	DE,HL
+	CALL	PRINT_Z
+	JR	CDA_EOL
+CDA_TILDE:
+	LD	A,'~'
+	CALL	CON_PUTC
+CDA_EOL:
+	LD	DE,ANSI_CLREOL
+	CALL	PRINT_Z
+	POP	BC
+	INC	B
+	LD	A,B
+	CP	CME_VIEW_ROWS
+	JR	C,CDA_LP
+
+	; Row 23: horizontal rule (80 '-')
+	LD	A,23
+	LD	C,1
+	CALL	CME_GOTO_RC
+	LD	B,80
+CDA_R23:
+	LD	A,'-'
+	CALL	CON_PUTC
+	DJNZ	CDA_R23
+
+	; Row 24: inverse footer keybar
+	LD	A,24
+	LD	C,1
+	CALL	CME_GOTO_RC
+	LD	DE,ANSI_INV_ON
+	CALL	PRINT_Z
+	LD	DE,STR_CME_FTR
+	CALL	PRINT_Z
+	LD	DE,ANSI_INV_OFF
+	CALL	PRINT_Z
+	JP	CME_PLACE_CUR
+
+CME_DRAW_CUR_LINE:
+	LD	DE,ANSI_CUR_HIDE
+	CALL	PRINT_Z
+	LD	A,(CME_ROW)
+	LD	HL,CME_TOP
+	SUB	(HL)
+	ADD	A,2
+	LD	C,1
+	CALL	CME_GOTO_RC
+	LD	A,(CME_ROW)
+	CALL	CME_LINE_PTR
+	EX	DE,HL
+	CALL	PRINT_Z
+	LD	DE,ANSI_CLREOL
+	CALL	PRINT_Z
+	CALL	CME_DRAW_HDR
+	JP	CME_PLACE_CUR
+
+CME_UPDATE_POS:
+	LD	DE,ANSI_CUR_HIDE
+	CALL	PRINT_Z
+	CALL	CME_DRAW_HDR
+	JP	CME_PLACE_CUR
+
+CME_DRAW_HDR:
+	; Row 1 inverse header bar (exactly 80 columns)
+	LD	A,1
+	LD	C,1
+	CALL	CME_GOTO_RC
+	LD	DE,ANSI_INV_ON
+	CALL	PRINT_Z
+	XOR	A
+	LD	(CME_HDR_COL),A
+	LD	HL,STR_CME_HDR
+	CALL	CME_HDR_PUTS
+	LD	HL,ACTIVE_TAG
+	CALL	CME_HDR_PUTS
+	LD	A,']'
+	CALL	CME_HDR_PUTC
+	LD	A,(CME_IS_AMEND)
+	OR	A
+	JR	Z,CDH_CHK_TAG
+	LD	HL,STR_CME_HAMD
+	CALL	CME_HDR_PUTS
+	JR	CDH_CHK_LEN
+CDH_CHK_TAG:
+	LD	A,(CME_MODE)
+	CP	2
+	JR	NZ,CDH_CHK_REV
+	LD	HL,STR_CME_HTAG
+	CALL	CME_HDR_PUTS
+	JR	CDH_CHK_LEN
+CDH_CHK_REV:
+	CP	3
+	JR	NZ,CDH_CHK_LEN
+	LD	HL,STR_CME_HREV
+	CALL	CME_HDR_PUTS
+CDH_CHK_LEN:
+	; Show [>72] warning if Line 1 subject exceeds 72 characters
+	XOR	A
+	CALL	CME_LINE_LEN
+	CP	73
+	JR	C,CDH_PAD
+	LD	HL,STR_CME_LONG
+	CALL	CME_HDR_PUTS
+CDH_PAD:
+	; Pad up to col 63 so right status "Ln XX/YY Col XX " ends at col 80
+	LD	A,(CME_HDR_COL)
+	CP	63
+	JR	NC,CDH_STAT
+	LD	A,' '
+	CALL	CME_HDR_PUTC
+	JR	CDH_PAD
+CDH_STAT:
+	LD	HL,STR_CME_LN
+	CALL	CME_HDR_PUTS
+	LD	A,(CME_ROW)
+	INC	A
+	CALL	CME_HDR_DEC2
+	LD	A,'/'
+	CALL	CME_HDR_PUTC
+	LD	A,(CME_LINE_CNT)
+	CALL	CME_HDR_DEC2
+	LD	HL,STR_CME_CL
+	CALL	CME_HDR_PUTS
+	LD	A,(CME_COL)
+	INC	A
+	CALL	CME_HDR_DEC2
+CDH_TRAIL:
+	LD	A,(CME_HDR_COL)
+	CP	80
+	JR	NC,CDH_DN
+	LD	A,' '
+	CALL	CME_HDR_PUTC
+	JR	CDH_TRAIL
+CDH_DN:
+	LD	DE,ANSI_INV_OFF
+	JP	PRINT_Z
+
+CME_HDR_PUTC:
+	PUSH	HL
+	LD	HL,CME_HDR_COL
+	PUSH	AF
+	LD	A,(HL)
+	CP	80
+	JR	NC,CHPC_SK
+	INC	(HL)
+	POP	AF
+	POP	HL
+	JP	CON_PUTC
+CHPC_SK:
+	POP	AF
+	POP	HL
+	RET
+
+CME_HDR_PUTS:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CALL	CME_HDR_PUTC
+	INC	HL
+	JR	CME_HDR_PUTS
+
+CME_HDR_DEC2:
+	; Print 2-digit decimal 00..99 into header
+	LD	B,0
+CHD2_LP:
+	CP	10
+	JR	C,CHD2_OUT
+	SUB	10
+	INC	B
+	JR	CHD2_LP
+CHD2_OUT:
+	PUSH	AF
+	LD	A,B
+	ADD	A,'0'
+	CALL	CME_HDR_PUTC
+	POP	AF
+	ADD	A,'0'
+	JP	CME_HDR_PUTC
+
+CME_PLACE_CUR:
+	LD	A,(CME_ROW)
+	LD	HL,CME_TOP
+	SUB	(HL)
+	ADD	A,2
+	LD	HL,CME_COL
+	LD	C,(HL)
+	INC	C
+	CALL	CME_GOTO_RC
+	LD	DE,ANSI_CUR_SHOW
+	JP	PRINT_Z
+
+CME_GOTO_RC:
+	; Input: A = 1-based row, C = 1-based col -> emits ESC[<row>;<col>H
+	PUSH	BC
+	PUSH	AF
+	LD	A,1BH
+	CALL	CON_PUTC
+	LD	A,'['
+	CALL	CON_PUTC
+	POP	AF
+	CALL	CME_PUT_UDEC8
+	LD	A,';'
+	CALL	CON_PUTC
+	POP	BC
+	LD	A,C
+	CALL	CME_PUT_UDEC8
+	LD	A,'H'
+	JP	CON_PUTC
+
+CME_PUT_UDEC8:
+	; Print unsigned 8-bit integer A (1..99) in minimal ASCII decimal
+	LD	B,0
+CPU8_LP:
+	CP	10
+	JR	C,CPU8_DN
+	SUB	10
+	INC	B
+	JR	CPU8_LP
+CPU8_DN:
+	PUSH	AF
+	LD	A,B
+	OR	A
+	JR	Z,CPU8_LO
+	ADD	A,'0'
+	CALL	CON_PUTC
+CPU8_LO:
+	POP	AF
+	ADD	A,'0'
+	JP	CON_PUTC
+
+;------------------------------------------------------------------------------
+; Content Check & Streaming Upload via FNC_GIT_EXEC sub=0 (BODY_APPEND)
+;------------------------------------------------------------------------------
+CME_HAS_CONTENT:
+	; Returns NZ if at least 1 non-empty, non-'#' line exists; Z if empty
+	LD	B,0
+CHC_LP:
+	LD	A,(CME_LINE_CNT)
+	CP	B
+	JR	Z,CHC_EMPTY
+	JR	C,CHC_EMPTY
+	LD	A,B
+	CALL	CME_LINE_PTR
+CHC_WS:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CHC_NX
+	CP	' '
+	JR	Z,CHC_W1
+	CP	09H
+	JR	Z,CHC_W1
+	CP	'#'
+	JR	Z,CHC_NX
+	OR	1			; NZ: real commit content found
+	RET
+CHC_W1:
+	INC	HL
+	JR	CHC_WS
+CHC_NX:
+	INC	B
+	JR	CHC_LP
+CHC_EMPTY:
+	XOR	A			; Z: empty / comments only
+	RET
+
+CME_UPLOAD_BODY:
+	; Stream all CME_BUF lines + '\n' in 96B chunks via sub=0 BODY_APPEND
+	LD	A,1
+	LD	(BODY_RST),A
+	XOR	A
+	LD	(CME_UP_LEN),A
+	LD	(CME_UP_ROW),A
+CUB_ROW_LP:
+	LD	A,(CME_UP_ROW)
+	LD	HL,CME_LINE_CNT
+	CP	(HL)
+	JR	NC,CUB_FLUSH_END
+	CALL	CME_LINE_PTR
+CUB_CH_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CUB_NL
+	PUSH	HL
+	CALL	CUB_EMIT_BYTE
+	POP	HL
+	RET	C
+	INC	HL
+	JR	CUB_CH_LP
+CUB_NL:
+	LD	A,0AH
+	CALL	CUB_EMIT_BYTE
+	RET	C
+	LD	HL,CME_UP_ROW
+	INC	(HL)
+	JR	CUB_ROW_LP
+
+CUB_FLUSH_END:
+	LD	A,(CME_UP_LEN)
+	OR	A
+	RET	Z
+	JP	CUB_FLUSH_PKT
+
+CUB_EMIT_BYTE:
+	LD	C,A
+	LD	A,(CME_UP_LEN)
+	LD	E,A
+	LD	D,0
+	LD	HL,PKT_BUF+3
+	ADD	HL,DE
+	LD	(HL),C
+	INC	A
+	LD	(CME_UP_LEN),A
+	CP	96
+	JR	C,CEB_OK
+	JP	CUB_FLUSH_PKT
+CEB_OK:
+	OR	A
+	RET
+
+CUB_FLUSH_PKT:
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),0			; sub = 0 BODY_APPEND
+	INC	HL
+	LD	A,(BODY_RST)
+	LD	(HL),A
+	XOR	A
+	LD	(BODY_RST),A
+	LD	A,(CME_UP_LEN)
+	ADD	A,3
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_EXEC
+	LD	(RPC_FNC),A
+	CALL	DO_RPC
+	JR	C,CFP_ERR
+	LD	A,(PKT_BUF)
+	OR	A
+	JR	NZ,CFP_ERR
+	XOR	A
+	LD	(CME_UP_LEN),A
+	OR	A
+	RET
+CFP_ERR:
+	LD	DE,MSG_COMM_ERR
+	CALL	PRINT_Z
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; CME_MAYBE_SAVE_DRAFT: Writes non-comment CME_BUF lines to GITMSG.TMP (CRLF)
+; if the built-in editor was used and the subsequent commit/upload failed.
+;------------------------------------------------------------------------------
+CME_MAYBE_SAVE_DRAFT:
+	LD	A,(CME_USED_ED)
+	OR	A
+	RET	Z
+	XOR	A
+	LD	(CME_USED_ED),A
+	; Find last row index containing real (non-empty, non-'#') text
+	LD	A,(CME_LINE_CNT)
+	OR	A
+	RET	Z
+	LD	B,A
+CMSD_FIND:
+	DEC	B
+	LD	A,B
+	CALL	CME_LINE_PTR
+	CALL	CME_LINE_CLASS		; A=0 empty, 1 comment, 2 text
+	CP	2
+	JR	Z,CMSD_GOT_LAST
+	LD	A,B
+	OR	A
+	JR	NZ,CMSD_FIND
+	RET				; Nothing to save
+CMSD_GOT_LAST:
+	LD	A,B
+	LD	(CME_UP_LEN),A		; Reuse CME_UP_LEN = last_row
+	XOR	A
+	LD	(FILE_IS_BIN),A		; Text file (pad tail with 0x1A)
+	LD	HL,FCB_GITMSG_TMP
+	LD	(TARGET_FCB_PTR),HL
+	CALL	OPEN_TMP_WRITE
+	RET	C
+	XOR	A
+	LD	(CME_UP_ROW),A
+CMSD_WR_LP:
+	LD	A,(CME_UP_ROW)
+	CALL	CME_LINE_PTR
+	PUSH	HL
+	CALL	CME_LINE_CLASS
+	POP	HL
+	CP	1			; Skip '#' comment lines
+	JR	Z,CMSD_WR_NX
+	LD	A,(CME_UP_ROW)
+	CALL	CME_LINE_LEN		; A = len, HL = end (re-fetch ptr)
+	OR	A
+	JR	Z,CMSD_WR_EOL
+	LD	B,A
+	LD	A,(CME_UP_ROW)
+	CALL	CME_LINE_PTR
+	CALL	WRITE_TMP_BYTES
+CMSD_WR_EOL:
+	LD	HL,STR_CME_CRLF
+	LD	B,2
+	CALL	WRITE_TMP_BYTES
+CMSD_WR_NX:
+	LD	A,(CME_UP_ROW)
+	LD	HL,CME_UP_LEN
+	CP	(HL)
+	JR	NC,CMSD_DONE
+	INC	A
+	LD	(CME_UP_ROW),A
+	JR	CMSD_WR_LP
+CMSD_DONE:
+	CALL	CLOSE_AND_COMMIT_TMP
+	LD	DE,MSG_CME_SAVED
+	JP	PRINT_Z
+
+; CME_LINE_CLASS: HL = line -> A=0 blank, A=1 '#' comment, A=2 text
+CME_LINE_CLASS:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CP	' '
+	JR	Z,CLC_WS
+	CP	09H
+	JR	Z,CLC_WS
+	CP	'#'
+	JR	NZ,CLC_TXT
+	LD	A,1
+	RET
+CLC_TXT:
+	LD	A,2
+	RET
+CLC_WS:
+	INC	HL
+	JR	CME_LINE_CLASS
+
 STREAM_GIT_OUTPUT:
 	LD	A,(EXEC_FLAGS)
 	AND	FLAG_MORE
@@ -6962,6 +8730,7 @@ KW_OPT_META:	DB	"--META",0
 KW_ADD:		DB	"ADD",0
 KW_COMMIT:	DB	"COMMIT",0
 KW_TAG:		DB	"TAG",0
+KW_REVERT:	DB	"REVERT",0
 KW_DASH_F:	DB	"-F",0
 KW_DASH_I:	DB	"-I",0
 KW_INTER:	DB	"--INTERACTIVE",0
@@ -6979,6 +8748,59 @@ KW_NO_MAP:	DB	"--NO-MAP",0
 KW_SUBDIR:	DB	"--SUBDIR",0
 KW_CPMTOOLS:	DB	"CPMTOOLS",0
 KW_ACTIVE:	DB	"ACTIVE=",0
+KW_OPT_AMEND:	DB	"--AMEND",0
+KW_OPT_ANNOT:	DB	"--ANNOTATE",0
+TBL_CME_NOEDIT:	DB	"--MESSAGE",0
+		DB	"--FILE",0
+		DB	"--NO-EDIT",0
+		DB	"--REUSE-MESSAGE",0
+		DB	"--FIXUP",0
+		DB	"--SQUASH",0
+		DB	"--HELP",0
+		DB	"--DRY-RUN",0
+		DB	"--SHORT",0
+		DB	"--PORCELAIN",0
+		DB	"--NO-COMMIT",0
+		DB	"--ABORT",0
+		DB	"--CONTINUE",0
+		DB	"--SKIP",0
+		DB	"--QUIT",0
+		DB	0
+CMD_LOG_HEAD:	DB	"log -1 --format=%B",0
+CMD_STAT_SHORT:	DB	"status --short",0
+
+ANSI_CUR_HIDE:	DB	1BH,"[?25l",0
+ANSI_CUR_SHOW:	DB	1BH,"[?25h",0
+ANSI_CLREOL:	DB	1BH,"[K",0
+ANSI_INV_ON:	DB	1BH,"[7m",0
+ANSI_INV_OFF:	DB	1BH,"[0m",0
+ANSI_CME_RST:	DB	1BH,"[0m",1BH,"[2J",1BH,"[H",1BH,"[?25h",0
+
+STR_CME_HDR:	DB	" GIT.COM Commit [",0
+STR_CME_HAMD:	DB	" (--amend)",0
+STR_CME_HTAG:	DB	" (tag)",0
+STR_CME_HREV:	DB	" (revert)",0
+STR_CME_LONG:	DB	" [>72]",0
+STR_CME_LN:	DB	"Ln ",0
+STR_CME_CL:	DB	" Col ",0
+STR_CME_FTR:	DB	" ^S: Save & Commit | ^X/ESC: Abort | "
+		DB	"^K: DelLn | ^L: Redraw | Arrows/BS/Del     ",0
+STR_CME_BLANK:	DB	0
+STR_CME_NEW1:	DB	"# Enter commit message "
+		DB	"(Line 1: title, blank line, body).",0
+STR_CME_TAG1:	DB	"# Enter annotated tag message.",0
+STR_CME_REV1:	DB	"# Enter revert commit message.",0
+STR_CME_AMEND1:	DB	"# Editing existing commit message (--amend).",0
+STR_CME_HINT2:	DB	"# Lines starting with '#' are ignored by Git.",0
+STR_CME_HINT3:	DB	"# Ctrl+S: Save & Commit   "
+		DB	"Ctrl+X or ESC: Abort",0
+STR_CME_STAT:	DB	"# Changes (status --short):",0
+MSG_CME_CAN:	DB	"Commit cancelled.",0DH,0AH,0
+MSG_CME_EMPTY:	DB	"Aborting commit due to empty commit message."
+		DB	0DH,0AH,0
+MSG_CME_SAVED:	DB	"Saved draft to GITMSG.TMP "
+		DB	"(retry with commit -F GITMSG.TMP).",0DH,0AH,0
+STR_CME_CRLF:	DB	0DH,0AH
 
 TBL_PROT_CTL:	DB	"CONFIG  GIT"
 		DB	"FILES   GIT"
@@ -6996,6 +8818,8 @@ MSG_USAGE:	DB	"CP/NET-GIT v1.2 - Usage:",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] <cmd> [args]",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] -I  (interactive, "
 		DB	"case-sensitive)",0DH,0AH
+		DB	"  GIT COMMIT [--AMEND] | TAG -A | REVERT <R>"
+		DB	" (editor)",0DH,0AH
 		DB	"  GIT COMMIT -F <FILE>",0DH,0AH
 		DB	"  GIT INIT <TAG> [REPO]",0DH,0AH
 		DB	"  GIT CLONE [-F <URLF>] <TAG> [URL] [opts]",0DH,0AH
@@ -7008,6 +8832,8 @@ MSG_INTER_BAN:	DB	"CP/NET-GIT interactive (case-sensitive; "
 MSG_INTER_P1:	DB	"git",0
 MSG_INTER_P2:	DB	"> ",0
 MSG_INTER_HELP:	DB	"Enter Git commands (exact case preserved):",0DH,0AH
+		DB	"  commit [--amend] | tag -a <T> | revert <R>"
+		DB	" (built-in editor)",0DH,0AH
 		DB	"  branch -m MAIN main | checkout -b MyBr",0DH,0AH
 		DB	"  remote add origin https://host/User/Repo.git"
 		DB	0DH,0AH
@@ -7126,6 +8952,8 @@ FCB_FILES_GIT:	DB	0,"FILES   GIT",0,0,0,0
 		DS	20,0
 FCB_TMP_GIT:	DB	0,"GIT     $$$",0,0,0,0
 		DS	20,0
+FCB_GITMSG_TMP:	DB	0,"GITMSG  TMP",0,0,0,0
+		DS	20,0
 
 ;==============================================================================
 ; Runtime Buffers
@@ -7225,6 +9053,18 @@ EDIT_CSI_P1:	DB	0
 HIST_COUNT:	DB	0
 HIST_POS:	DB	0
 HIST_DRAFT_SAVED: DB	0
+CME_MODE:	DB	0
+CME_IS_AMEND:	DB	0
+CME_HAS_ANNOT:	DB	0
+CME_LINE_CNT:	DB	0
+CME_ROW:	DB	0
+CME_COL:	DB	0
+CME_TOP:	DB	0
+CME_CH_TMP:	DB	0
+CME_HDR_COL:	DB	0
+CME_UP_LEN:	DB	0
+CME_UP_ROW:	DB	0
+CME_USED_ED:	DB	0
 
 ; Uninitialized scratch BSS (not emitted to GIT.COM on disk)
 BSS_BASE:
@@ -7249,4 +9089,5 @@ UNSYNC_LIST	EQU	ALL_LIST + (ALL_MAX_FILES * 11)
 TAG_LIST	EQU	UNSYNC_LIST + (ALL_MAX_FILES * 11)
 HIST_DRAFT	EQU	TAG_LIST + (MAX_UNSYNC_TAGS * 13)
 HIST_BUF	EQU	HIST_DRAFT + HIST_STRIDE
-LOCAL_STACK	EQU	HIST_BUF + (HIST_MAX * HIST_STRIDE) + 128
+CME_BUF		EQU	HIST_BUF + (HIST_MAX * HIST_STRIDE)
+LOCAL_STACK	EQU	CME_BUF + (CME_MAX_LINES * CME_STRIDE) + 128

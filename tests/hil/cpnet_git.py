@@ -1846,6 +1846,7 @@ class CpnetGitService:
 
             pre_map, _ = self._disk_eligible_map(cfg, allow_tools=allow_tools)
             msg_tmp_path: Optional[str] = None
+            revert_amend = False
             try:
                 if (cflags & 0x01) and st.body_buf:
                     # Strip '#' comment lines from SE.COM GITMSG.TMP body
@@ -1864,6 +1865,13 @@ class CpnetGitService:
                         )
                         for a in argv[1:]
                     )
+                    has_rev_skip = any(
+                        a in (
+                            "-n", "--no-commit", "--no-edit", "--abort",
+                            "--continue", "--skip", "--quit", "-h", "--help",
+                        )
+                        for a in argv[1:]
+                    )
                     if (
                         clean_body
                         and argv[0] in ("commit", "tag")
@@ -1875,6 +1883,21 @@ class CpnetGitService:
                         with os.fdopen(fd, "w", encoding="utf-8") as fp:
                             fp.write(clean_body + "\n")
                         argv = [argv[0], "-F", msg_tmp_path] + argv[1:]
+                    elif (
+                        clean_body
+                        and argv[0] == "revert"
+                        and not has_rev_skip
+                    ):
+                        fd, msg_tmp_path = tempfile.mkstemp(
+                            prefix="cpnet_gitmsg_"
+                        )
+                        with os.fdopen(fd, "w", encoding="utf-8") as fp:
+                            fp.write(clean_body + "\n")
+                        rev_args = [
+                            a for a in argv[1:] if a not in ("-e", "--edit")
+                        ]
+                        argv = ["revert", "--no-edit"] + rev_args
+                        revert_amend = True
 
                 git_env = os.environ.copy()
                 git_env["GIT_TERMINAL_PROMPT"] = "0"
@@ -1900,11 +1923,26 @@ class CpnetGitService:
                     check=False,
                 )
                 combined = (res.stdout or b"") + (res.stderr or b"")
+                exit_rc = res.returncode & 0xFF
+                if revert_amend and res.returncode == 0 and msg_tmp_path:
+                    amend_res = subprocess.run(
+                        ["git", "commit", "--amend", "-F", msg_tmp_path],
+                        cwd=cfg.repo_dir,
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=False,
+                        env=git_env,
+                        timeout=30.0,
+                        check=False,
+                    )
+                    combined = (
+                        (amend_res.stdout or b"") + (amend_res.stderr or b"")
+                    )
+                    exit_rc = amend_res.returncode & 0xFF
                 combined = combined.replace(b"\r\n", b"\n").replace(
                     b"\n", b"\r\n"
                 )
                 st.out_buf = combined[:MAX_OUT_BYTES]
-                exit_rc = res.returncode & 0xFF
             except subprocess.TimeoutExpired:
                 st.out_buf = b"git command timed out (30s)\r\n"
                 exit_rc = 124

@@ -566,8 +566,11 @@ J> GIT STATUS
 J> GIT DIFF MAIN.ASM
 J> GIT ADD MAIN.ASM
 J> GIT COMMIT -M "Fix UART polling loop"
+J> GIT COMMIT
+J> GIT COMMIT --AMEND
 J> GIT COMMIT -F MSG.TXT
 J> GIT -F MSG.TXT COMMIT
+J> GIT REVERT HEAD
 J> GIT CHECKOUT V1_0
 J> GIT @SE_PROJ PULL
 J> GIT INIT MYPROJ
@@ -588,8 +591,48 @@ J> GIT -I
 
 - **Source Location & Build**: `tools/git_cpm/git.asm`, assembled via
   `make git-com` (`z88dk-z80asm`) to produce `GIT.COM`.
-- **Target Size**: ~15 KB transient `.COM` (`ORG 0100H`, uninitialized
-  scratch BSS omitted from on-disk image; >18 KB TPA headroom).
+- **Target Size**: ~19 KB transient `.COM` (`ORG 0100H`, uninitialized
+  scratch BSS including `CME_BUF` omitted from on-disk image; >17 KB
+  CCP-safe TPA headroom below `0xD000`).
+- **Built-in Commit / Tag / Revert Message Editor (v1.2)**:
+  - **Triggers**: Automatically opens for `commit`, `commit --amend`,
+    `tag -a <name>` (or `--annotate`), and `revert <rev>` (in both `GIT -I`
+    and single-shot CLI) whenever no message or editor-suppressing flag is
+    present. Bypasses on `-m`/`--message`, `-F`/`--file`,
+    `-C`/`--reuse-message`, `--fixup`, `--squash`, `--no-edit`, `--dry-run`,
+    `--short`, `--porcelain`, and `-h`/`--help` (plus `-d`/`-l`/`-v` for
+    `tag`, and `-n`/`--no-commit`/`--abort`/`--continue`/`--skip`/`--quit`
+    for `revert`, while preserving `-m` as `--mainline` on `revert`).
+  - **80x24 VT100/ANSI UI (`CME_RUN_EDITOR`)**: Uses a `48 x 80` byte
+    (`3,840 B`) BSS line buffer (`CME_BUF`) with 21 scrolling text rows
+    (Rows 2..22), Row 1 inverse header showing `[TAG]`, mode badge
+    (`(--amend)`, `(tag)`, `(revert)`), live `[>72]` warning whenever Line 1
+    exceeds 72 characters, and `Ln XX/YY Col XX`, Row 23 divider, and Row 24
+    inverse key bar.
+  - **Controls**: Arrow keys (`Ctrl+P`/`N`/`B`/`F`), `Home`/`End`
+    (`Ctrl+A`/`E`), `PgUp`/`PgDn`, `Enter` (split line), `Backspace`/`Del`
+    (`Ctrl+D`, delete or join lines), `Ctrl+K` (delete line), `Ctrl+L` (full
+    screen redraw), `Ctrl+S` (save & execute), `Ctrl+X`/`Ctrl+C`/`ESC`
+    (abort cleanly). Empty or `#`-only buffers abort without mutating Git.
+  - **Context Pre-Population**: `commit --amend` fetches `HEAD`'s message
+    via `FNC_GIT_EXEC` (`sub=1`, `cflags=0`, `"log -1 --format=%B"`) +
+    `FNC_GIT_OUT`. For `commit` and `commit --amend`, `CME_APPEND_STATUS`
+    also queries `"status --short"` (`sub=1`, `cflags=0`) and appends
+    `# Changes (status --short):` + `#   <entry>` comment lines below the
+    guidance header.
+  - **Wire Reuse & Host `revert` Handling**: Streams the edited buffer in
+    96-byte chunks via existing `FNC_GIT_EXEC` `sub=0` (`BODY_APPEND`) and
+    sets `FLAG_USE_BODY` (`0x01`) with zero new CP/NET opcodes. Host
+    `tests/hil/cpnet_git.py` strips `#` lines; for `commit`/`tag` it passes
+    `-F <tmp>`; for `revert` (which has no `-F` flag in Git) it strips
+    `-e`/`--edit`, runs `git revert --no-edit <args>`, and on exit 0 runs
+    `git commit --amend -F <tmp>` with the cleaned message.
+  - **Failure Draft Preservation (`GITMSG.TMP`)**: If body upload fails,
+    `DO_GIT_EXEC` fails, or host `git` returns non-zero `EXEC_RC`,
+    `CME_MAYBE_SAVE_DRAFT` strips `#` comments and trailing blanks and
+    atomically writes the draft (`CRLF` + `0x1A` EOF) via `GIT.$$$` to
+    protected `GITMSG.TMP`, printing `Saved draft to GITMSG.TMP (retry with
+    commit -F GITMSG.TMP).`.
 - **Interactive Case-Sensitive Mode (`GIT -I` / `GIT --INTERACTIVE`, v1.2)**:
   - Launches a case-sensitive REPL (`git [TAG]> `) using BDOS 6
     (`READ_LINE_EDIT`, up to 220 chars per command) with full mid-line

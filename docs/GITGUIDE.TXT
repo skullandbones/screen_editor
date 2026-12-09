@@ -418,6 +418,32 @@ uppercase short flags (-M, -D, -S, -F), launch GIT.COM in interactive mode:
     tracked, untracked, unsync, sync, logout, help) and @TAG / --tools; press
     Enter on a blank line (or standalone ESC / exit / quit) to return to CP/M.
 
+6.5 Built-in Commit Message Editor (GIT COMMIT / --AMEND / TAG -A / REVERT)
+Running "commit", "commit --amend", "tag -a <name>", or "revert <rev>" without
+-m, -F, or --no-edit (in either GIT -I interactive mode or single-shot CLI)
+automatically opens GIT.COM's built-in 80x24 VT100/ANSI message editor (up to
+48 lines x 79 columns):
+
+  - For "commit --amend", GIT.COM fetches the current HEAD commit message from
+    the host ("log -1 --format=%B") and pre-populates the editor buffer.
+  - For "commit" and "commit --amend", GIT.COM also queries "status --short"
+    and appends "# Changes (status --short):" summary lines below the '#'
+    guidance comments.
+  - Row 1 displays the active [TAG], mode badge (--amend / tag / revert), live
+    "[>72]" warning whenever Line 1 exceeds 72 characters, and Ln/Col status.
+  - Keys: Arrows (or Ctrl+P/N/B/F) move, Home/End (Ctrl+A/E), PgUp/PgDn,
+    Enter splits line, Backspace/Del (Ctrl+D) deletes or joins lines,
+    Ctrl+K deletes current line, Ctrl+L redraws the full screen, Ctrl+S saves
+    & commits, and Ctrl+X/Ctrl+C/ESC aborts cleanly.
+  - Lines starting with '#' are ignored by Git; saving an empty/comments-only
+    message aborts cleanly without mutating the repository.
+  - If the host git command fails (non-zero exit or serial error), GIT.COM
+    preserves the drafted text in protected GITMSG.TMP (retry with
+    "commit -F GITMSG.TMP").
+  - Passing -m, -F <FILE>, or --no-edit bypasses the built-in editor (for
+    "revert", -m selects --mainline; -n/--no-commit/--no-edit/--abort/
+    --continue/--skip/--quit bypass the editor).
+
 
 
 7. WORKED EXAMPLES
