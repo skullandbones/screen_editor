@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 127 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 129 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.126 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.128 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -2614,6 +2614,53 @@ have been resolved and archived.
       `tests/hil/test_z80dbg_quick_run_hil.py`. Verified on emulator
       (`111.60s`) and a 2-hour physical RC2014 HIL soak (`35/35` cycles in
       `7353.35s`, `0` errors).
+
+  - [x] **Bug 2.1.127: `SECZ80.PRL` Rejects Post-Pointer Qualifiers
+    (`int * restrict p` / `int * const p`) with Syntax Error [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM` +
+      `SECZ80.PRL v1.1.0` C99-Lite plugin) and RomWBW CP/M 2.2 emulator.
+    - *Reference*: `plugins/secz80.asm` (`PARSE_TYPE_SPEC` / `PTS_P`,
+      `PARSE_LOCAL_DECL` / `PLD_LP`).
+    - *Symptom*: Discovered during physical RC2014 HIL execution of
+      `tests/hil/test_secz80_c99_hil.py` Step 2. Compiling C99 function
+      parameter `static int add_ptr(int * restrict p, int * restrict q)`
+      failed with `Line 12: Syntax error` even though `SECZ80.PRL v1.1.0`
+      mapped `restrict` to `TOK_CONST`. Both `PTS_P` and `PLD_LP` only
+      consumed `TOK_STAR` after the base type and did not consume post-`*`
+      qualifiers (`const`, `volatile`, `restrict`).
+    - *Resolution*: Updated `PTS_P` (in `PARSE_TYPE_SPEC`) and `PLD_LP` (in
+      `PARSE_LOCAL_DECL`) inside `plugins/secz80.asm` to consume `TOK_CONST`
+      interleaved with `TOK_STAR` so canonical C99 `int * restrict p`,
+      `int * const p`, and multi-declarator pointer lists parse cleanly.
+      Verified on emulator (`test_secz80_c99_lite.py`: `257.82s`) and a
+      1.5-hour physical RC2014 HIL soak (`tests/hil/test_secz80_c99_hil.py`:
+      `21/21` cycles in `5479.95s`, `0` errors).
+
+  - [x] **Bug 2.1.128: `Z80DBG.PRL` 2-Bank Initial `SP = 0D000H` Collides with
+    CCP-Preserving C Startup (`LD SP, 0D000H`), Causing Infinite Loop [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM` +
+      `Z80DBG.PRL` / `RUNCOM.PRL` in 2-bank 64KB sandbox mode running
+      `SECZ80.PRL` / `SECZ80.COM` C binaries).
+    - *Reference*: `plugins/z80dbg.asm` (`LOAD_AND_RESET_VM` / `LRV_SET_SP`),
+      `plugins/secz80.asm` (`BLOB_HDR_CCP`), `tools/secz80/lib/crt0.asm`.
+    - *Symptom*: Discovered during physical RC2014 HIL execution of
+      `tests/hil/test_secz80_c99_hil.py` Step 6 (`120x40` Splash `RUNCOM`
+      running `C99OK.COM`). `C99OK.COM` exited cleanly in 1-bank mode (Step 2,
+      initial `SP = 7F00H`), but looped infinitely printing
+      `C99OK:SUM=33:BOOL=1:PTR=42` in 2-bank mode (Splash Screen, 2 free Far
+      RAM banks). `LOAD_AND_RESET_VM` initialized `V_SP = 0D000H` and pushed
+      the `0000H` warm-boot return address at `0CFFEH`; `CRT0` saved
+      `SP = 0CFFEH`, executed `LD SP, 0D000H`, and overwrote `0CFFEH` with
+      `argc = 0001H`. On exit, `LD SP, (_CZ_SAVED_SP); RET` popped `0001H`
+      (`NOP`, `RST 38H`, NOP slide into `0100H`), restarting `C99OK.COM`
+      forever.
+    - *Resolution*: Changed `LOAD_AND_RESET_VM` in `plugins/z80dbg.asm` to
+      initialize 2-bank `CFG_STACK == 0` simulated CCP `V_SP` to `0D700H`
+      (inside simulated CCP `0D000H..0D7FFH`, matching real RomWBW CP/M 2.2
+      CCP), placing the `0000H` return address safely at `0D6FEH` above
+      program stacks at `0D000H`. Verified on emulator (`96.93s`) and a
+      1.5-hour physical RC2014 HIL soak (`21/21` cycles in `5479.95s`, `0`
+      errors).
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
