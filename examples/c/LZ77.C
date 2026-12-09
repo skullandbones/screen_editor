@@ -1,5 +1,7 @@
 /* LZ77.C - Run-length encoder and decoder round-trip for SECZ80. */
 
+#include <stdio.h>
+
 char rle_out[48];
 char rle_dec[48];
 

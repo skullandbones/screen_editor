@@ -1,5 +1,7 @@
 /* CRC16.C - CRC-16 CCITT and RC4 stream cipher round-trip for SECZ80. */
 
+#include <stdio.h>
+
 char rc4_s[64];
 char msg[16];
 char enc[16];

@@ -1,5 +1,7 @@
 /* BASE64.C - Base64 encoder and decoder round-trip for SECZ80. */
 
+#include <stdio.h>
+
 char b64_enc[32];
 char b64_dec[32];
 

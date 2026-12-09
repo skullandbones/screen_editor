@@ -1,5 +1,7 @@
 /* FORTH.C - Mini Forth stack virtual machine with loops for SECZ80. */
 
+#include <stdio.h>
+
 #define OP_HALT 0
 #define OP_PUSH 1
 #define OP_DUP  2

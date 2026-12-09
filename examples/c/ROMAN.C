@@ -1,5 +1,7 @@
 /* ROMAN.C - Roman numeral encoder and decoder round-trip for SECZ80. */
 
+#include <stdio.h>
+
 int r_vals[13];
 char *r_syms[13];
 char r_buf[24];

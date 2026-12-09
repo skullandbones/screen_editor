@@ -1,5 +1,7 @@
 /* HANOI.C - Recursive Towers of Hanoi solver (5 disks) for SECZ80. */
 
+#include <stdio.h>
+
 int moves;
 int mhash;
 int peg_cnt[3];

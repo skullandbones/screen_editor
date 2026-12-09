@@ -1,5 +1,7 @@
 /* INLASM.C - Inline #asm..#endasm Z80 assembly demo for SECZ80.PRL. */
 
+#include <stdio.h>
+
 int asm_val;
 
 int fast_rot_add(void) {

@@ -1,5 +1,7 @@
 /* MANDEL.C - 16-bit fixed-point ASCII Mandelbrot (SCALE=32) for SECZ80. */
 
+#include <stdio.h>
+
 #define SCALE 32
 #define MAXIT 10
 

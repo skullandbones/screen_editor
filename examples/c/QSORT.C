@@ -1,5 +1,7 @@
 /* QSORT.C - Pointer-based recursive QuickSort and binary search. */
 
+#include <stdio.h>
+
 int data[12];
 int swaps;
 

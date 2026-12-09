@@ -1,5 +1,8 @@
 /* FCOUNT.C - CP/M BDOS file line and byte counter reading SIEVE.C. */
 
+#include <stdio.h>
+#include <cpm.h>
+
 char fcb[36];
 char dma[128];
 

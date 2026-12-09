@@ -1,5 +1,7 @@
 /* HEAP.C - Binary min-heap priority queue and HeapSort for SECZ80. */
 
+#include <stdio.h>
+
 int hp[16];
 int hsz;
 int sifts;

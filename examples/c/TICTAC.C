@@ -1,5 +1,7 @@
 /* TICTAC.C - Minimax Tic-Tac-Toe AI solver for SECZ80. */
 
+#include <stdio.h>
+
 char ttt[9];
 int nodes;
 
