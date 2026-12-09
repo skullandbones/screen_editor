@@ -141,6 +141,9 @@ def cpmcp_put(cpmrm, cpmcp, img, src, dst):
 def build_gitsim_asm(base_addr: int = 0xC200) -> str:
     """Builds resident HBIOS Unit 1 responder capturing BODY_APPEND & CMD."""
     base_hex = f"0{base_addr:04X}H"
+    long_lines = "".join(
+        f'\t\tDB\t"Line {i:02d}",0DH,0AH\n' for i in range(1, 31)
+    )
     return f"""; GITSIM.ASM - Commit Editor E2E CP/NET-GIT Unit 1 responder
 \tORG\t0100H
 
@@ -467,16 +470,25 @@ DE_RUN:
 \tLD\tA,(HL)
 \tCP\t'g'
 \tJR\tNZ,DE_N3
-\t; Serve HEAD commit message for log -1 --format=%B
+\t; Distinguish revert template query (len >= 24) vs HEAD --amend
+\tLD\tA,(CMD_LEN_R)
+\tCP\t24
+\tJR\tNC,DE_LOG_REV
 \tLD\tHL,HEAD_MSG
 \tLD\t(OUT_PTR),HL
 \tLD\tHL,HEAD_MSG_END - HEAD_MSG
 \tLD\t(OUT_LEN),HL
 \tJP\tDE_RET_OK
+DE_LOG_REV:
+\tLD\tHL,REV_MSG
+\tLD\t(OUT_PTR),HL
+\tLD\tHL,REV_MSG_END - REV_MSG
+\tLD\t(OUT_LEN),HL
+\tJP\tDE_RET_OK
 DE_CHK_STAT:
 \t; Check if cmd starts with "sta" (status --short)
 \tCP\t's'
-\tJR\tNZ,DE_NORMAL
+\tJR\tNZ,DE_CHK_DIFF
 \tINC\tHL
 \tLD\tA,(HL)
 \tCP\t't'
@@ -488,6 +500,23 @@ DE_CHK_STAT:
 \tLD\tHL,STAT_MSG
 \tLD\t(OUT_PTR),HL
 \tLD\tHL,STAT_MSG_END - STAT_MSG
+\tLD\t(OUT_LEN),HL
+\tJP\tDE_RET_OK
+DE_CHK_DIFF:
+\t; Check if cmd starts with "dif" (30-line output for pager test)
+\tCP\t'd'
+\tJR\tNZ,DE_NORMAL
+\tINC\tHL
+\tLD\tA,(HL)
+\tCP\t'i'
+\tJR\tNZ,DE_N2
+\tINC\tHL
+\tLD\tA,(HL)
+\tCP\t'f'
+\tJR\tNZ,DE_N3
+\tLD\tHL,LONG_MSG
+\tLD\t(OUT_PTR),HL
+\tLD\tHL,LONG_MSG_END - LONG_MSG
 \tLD\t(OUT_LEN),HL
 \tJP\tDE_RET_OK
 DE_N3:
@@ -666,9 +695,14 @@ S_BODY:\t\tDB\t"|BODY=",0
 HEAD_MSG:\tDB\t"Old commit title",0DH,0AH,0DH,0AH
 \t\tDB\t"Old body line 1",0DH,0AH
 HEAD_MSG_END:
+REV_MSG:\tDB\t"Revert ",22H,"Old commit title",22H,0DH,0AH,0DH,0AH
+\t\tDB\t"This reverts commit deadbee.",0DH,0AH
+REV_MSG_END:
 STAT_MSG:\tDB\t"M  MAIN.ASM",0DH,0AH
 \t\tDB\t"?? NOTES.TXT",0DH,0AH
 STAT_MSG_END:
+LONG_MSG:
+{long_lines}LONG_MSG_END:
 
 RX_ST:\t\tDB\t0
 RX_POS:\t\tDB\t0
@@ -914,28 +948,37 @@ def main() -> int:
             )
             return 1
 
-        # Clear line 0 via Ctrl+K, then Enter to open blank line 0 again?
-        # Simpler: Ctrl+K deletes line 0 (now blank line 1 is at row 0).
+        # Clear line 0 via Ctrl+K (blank line 1 shifts to row 0).
         os.write(master, b"\x0b")
         time.sleep(0.15)
-        # Type "Add C99x" + BS + " ok", Enter, Enter, "BodyX", Left, Ctrl+D
-        os.write(master, b"Add C99x\x08 ok\r\rBodyX")
-        time.sleep(0.2)
-        os.write(master, b"\x02\x04")  # Left + Ctrl+D (delete 'X')
-        time.sleep(0.15)
+        # Type title + BS + blank line + body line >72 chars to test word-wrap
+        os.write(master, b"Add C99x\x08 ok\r\r")
+        drain_pty(master, idle_s=0.2, max_s=0.8)
+        wrap_txt = (
+            b"BodyX\x02\x04 wraps cleanly once the body paragraph crosses "
+            b"seventy two columns here."
+        )
+        for i in range(0, len(wrap_txt), 16):
+            os.write(master, wrap_txt[i:i + 16])
+            drain_pty(master, idle_s=0.15, max_s=1.0)
         os.write(master, b"\x13")  # Ctrl+S
         out_c2 = read_until(master, b"git [CEXAMPLE]> ", timeout=20.0)
         plain_c2 = strip_ansi(out_c2)
-        if b"EXEC|B=1|CMD=commit|BODY=Add C99 ok^^Body^" not in plain_c2:
+        exp_wrap = (
+            b"EXEC|B=1|CMD=commit|BODY=Add C99 ok^^"
+            b"Body wraps cleanly once the body paragraph crosses "
+            b"seventy two columns^here.^"
+        )
+        if exp_wrap not in plain_c2:
             print(
-                f"[-] Step 3: Fresh commit payload mismatch. "
+                f"[-] Step 3: Fresh commit / 72-col wrap payload mismatch. "
                 f"Buffer: {repr(plain_c2[-350:])}",
                 flush=True,
             )
             return 1
         print(
-            "[+] Step 3: Fresh `commit` (status, [>72], Ctrl+L, BS/Del) "
-            "verified.",
+            "[+] Step 3: Fresh `commit` (status, [>72], Ctrl+L, 72-col wrap, "
+            "BS/Del) verified.",
             flush=True,
         )
 
@@ -949,10 +992,12 @@ def main() -> int:
         )
         os.write(master, b"help\r")
         out_hp = read_until(master, b"git [CEXAMPLE]> ", timeout=10.0)
-        if b"revert <R> (built-in editor)" not in strip_ansi(out_hp):
+        plain_hp = strip_ansi(out_hp)
+        if (b"revert | merge (built-in editor)" not in plain_hp or
+                b"pager [on|off]" not in plain_hp):
             print(
-                f"[-] Step 4: Interactive help missing built-in editor note. "
-                f"Buffer: {repr(strip_ansi(out_hp)[-300:])}",
+                f"[-] Step 4: Interactive help missing editor/pager note. "
+                f"Buffer: {repr(plain_hp[-300:])}",
                 flush=True,
             )
             return 1
@@ -1043,26 +1088,30 @@ def main() -> int:
             )
             return 1
 
-        # Verify `revert HEAD` opens (revert) editor and uploads body
+        # Verify `revert HEAD` opens (revert) editor pre-populated from target
         os.write(master, b"revert HEAD\r")
         out_rv = read_until(master, b"^L: Redraw | Arrows/BS/Del", timeout=15.0)
         out_rv += drain_pty(master, idle_s=0.25, max_s=0.8)
         plain_rv = strip_ansi(out_rv)
         if (b"GIT.COM Commit [CEXAMPLE] (revert)" not in plain_rv or
-                b"# Enter revert commit message." not in plain_rv):
+                b'Revert "Old commit title"' not in plain_rv or
+                b"This reverts commit deadbee." not in plain_rv):
             print(
-                f"[-] Step 5: Revert editor header/template missing. "
-                f"Buffer: {repr(plain_rv[-300:])}",
+                f"[-] Step 5: Revert editor pre-populated template missing. "
+                f"Buffer: {repr(plain_rv[-350:])}",
                 flush=True,
             )
             return 1
-        os.write(master, b"Revert bad patch\x13")
+        os.write(master, b"\x13")  # Accept pre-populated revert message
         out_rv2 = read_until(master, b"git [CEXAMPLE]> ", timeout=15.0)
-        if (b"EXEC|B=1|CMD=revert HEAD|BODY=Revert bad patch^"
-                not in strip_ansi(out_rv2)):
+        exp_rev = (
+            b'EXEC|B=1|CMD=revert HEAD|BODY=Revert "Old commit title"^^'
+            b"This reverts commit deadbee.^"
+        )
+        if exp_rev not in strip_ansi(out_rv2):
             print(
                 f"[-] Step 5: Revert payload mismatch. "
-                f"Buffer: {repr(strip_ansi(out_rv2)[-300:])}",
+                f"Buffer: {repr(strip_ansi(out_rv2)[-350:])}",
                 flush=True,
             )
             return 1
@@ -1102,8 +1151,91 @@ def main() -> int:
                 flush=True,
             )
             return 1
+
+        # Verify `merge --no-ff dev` opens (merge) editor + --ff-only bypass
+        os.write(master, b"merge --no-ff dev\r")
+        out_mg = read_until(master, b"^L: Redraw | Arrows/BS/Del", timeout=15.0)
+        out_mg += drain_pty(master, idle_s=0.25, max_s=0.8)
+        plain_mg = strip_ansi(out_mg)
+        if (b"GIT.COM Commit [CEXAMPLE] (merge)" not in plain_mg or
+                b"Merge branch 'dev'" not in plain_mg or
+                b"# Enter merge commit message." not in plain_mg):
+            print(
+                f"[-] Step 5: Merge editor header/template missing. "
+                f"Buffer: {repr(plain_mg[-350:])}",
+                flush=True,
+            )
+            return 1
+        os.write(master, b"\x13")
+        out_mg2 = read_until(master, b"git [CEXAMPLE]> ", timeout=15.0)
+        if (b"EXEC|B=1|CMD=merge --no-ff dev|BODY=Merge branch 'dev'^"
+                not in strip_ansi(out_mg2)):
+            print(
+                f"[-] Step 5: Merge payload mismatch. "
+                f"Buffer: {repr(strip_ansi(out_mg2)[-300:])}",
+                flush=True,
+            )
+            return 1
+
+        os.write(master, b"merge --ff-only dev\r")
+        out_mff = read_until(master, b"git [CEXAMPLE]> ", timeout=15.0)
+        if b"EXEC|B=0|CMD=merge --ff-only dev|BODY=" not in strip_ansi(
+            out_mff
+        ):
+            print(
+                f"[-] Step 5: merge --ff-only did not bypass editor. "
+                f"Buffer: {repr(strip_ansi(out_mff)[-300:])}",
+                flush=True,
+            )
+            return 1
+
+        # Verify interactive --More-- pager (q early quit + pager off/on)
+        os.write(master, b"diff\r")
+        out_pg = read_until(master, b"--More--", timeout=15.0)
+        out_pg += drain_pty(master, idle_s=0.25, max_s=0.8)
+        plain_pg = strip_ansi(out_pg)
+        if (b"--More-- (Space:page Enter:line q:quit)" not in plain_pg or
+                b"Line 22" not in plain_pg or b"Line 25" in plain_pg):
+            print(
+                f"[-] Step 5: Pager did not pause at line 22. "
+                f"Buffer: {repr(plain_pg[-300:])}",
+                flush=True,
+            )
+            return 1
+        os.write(master, b"q")
+        out_pq = read_until(master, b"git [CEXAMPLE]> ", timeout=15.0)
+        if b"Line 30" in strip_ansi(out_pq):
+            print(
+                f"[-] Step 5: Pager 'q' did not stop streaming. "
+                f"Buffer: {repr(strip_ansi(out_pq)[-300:])}",
+                flush=True,
+            )
+            return 1
+
+        os.write(master, b"pager off\r")
+        out_po = read_until(master, b"git [CEXAMPLE]> ", timeout=10.0)
+        if b"Pager: OFF" not in out_po:
+            print(
+                f"[-] Step 5: `pager off` failed. "
+                f"Buffer: {repr(out_po[-200:])}",
+                flush=True,
+            )
+            return 1
+        os.write(master, b"diff\r")
+        out_d2 = read_until(master, b"git [CEXAMPLE]> ", timeout=15.0)
+        plain_d2 = strip_ansi(out_d2)
+        if b"Line 30" not in plain_d2 or b"--More--" in plain_d2:
+            print(
+                f"[-] Step 5: `pager off` did not disable paging. "
+                f"Buffer: {repr(plain_d2[-300:])}",
+                flush=True,
+            )
+            return 1
+        os.write(master, b"pager on\r")
+        read_until(master, b"git [CEXAMPLE]> ", timeout=10.0)
         print(
-            "[+] Step 5: `tag -a` and `revert` (-m/--no-edit/-n) verified.",
+            "[+] Step 5: `tag -a`, `revert` (pre-populated), `merge`, and "
+            "interactive `--More--` pager verified.",
             flush=True,
         )
 
@@ -1129,6 +1261,63 @@ def main() -> int:
                 flush=True,
             )
             return 1
+
+        # Verify interactive reload prompt + auto-cleanup of GITMSG.TMP
+        os.write(master, b"commit\r")
+        out_pr = read_until(
+            master, b"Load saved GITMSG.TMP draft? (Y/N):", timeout=15.0
+        )
+        if b"Load saved GITMSG.TMP draft?" not in out_pr:
+            print(
+                f"[-] Step 6: GITMSG.TMP reload prompt missing. "
+                f"Buffer: {repr(out_pr[-250:])}",
+                flush=True,
+            )
+            return 1
+        os.write(master, b"Y")
+        out_ld = read_until(master, b"^L: Redraw | Arrows/BS/Del", timeout=15.0)
+        out_ld += drain_pty(master, idle_s=0.25, max_s=0.8)
+        plain_ld = strip_ansi(out_ld)
+        if (b"Saved Draft Title" not in plain_ld or
+                b"Saved draft body" not in plain_ld or
+                b"# Reloaded saved draft from GITMSG.TMP." not in plain_ld):
+            print(
+                f"[-] Step 6: Reloaded GITMSG.TMP buffer mismatch. "
+                f"Buffer: {repr(plain_ld[-350:])}",
+                flush=True,
+            )
+            return 1
+        os.write(master, b"\x13")  # Commit reloaded draft -> auto-deletes tmp
+        out_rlc = read_until(master, b"git [CEXAMPLE]> ", timeout=20.0)
+        if (b"EXEC|B=1|CMD=commit|BODY=Saved Draft Title^^"
+                b"Saved draft body^" not in strip_ansi(out_rlc)):
+            print(
+                f"[-] Step 6: Reloaded draft commit payload mismatch. "
+                f"Buffer: {repr(strip_ansi(out_rlc)[-350:])}",
+                flush=True,
+            )
+            return 1
+
+        # Confirm GITMSG.TMP was auto-deleted (next commit has NO prompt)
+        os.write(master, b"commit\r")
+        out_np = read_until(master, b"^L: Redraw | Arrows/BS/Del", timeout=15.0)
+        drain_pty(master, idle_s=0.2, max_s=0.8)
+        if b"Load saved GITMSG.TMP" in strip_ansi(out_np):
+            print(
+                f"[-] Step 6: GITMSG.TMP was not auto-deleted after success. "
+                f"Buffer: {repr(strip_ansi(out_np)[-300:])}",
+                flush=True,
+            )
+            return 1
+        os.write(master, b"\x1b")  # Cancel
+        read_until(master, b"git [CEXAMPLE]> ", timeout=15.0)
+
+        # Save draft again via commit --fail to test TYPE + CLI -F retry
+        os.write(master, b"commit --fail\r")
+        read_until(master, b"^L: Redraw | Arrows/BS/Del", timeout=15.0)
+        drain_pty(master, idle_s=0.2, max_s=0.8)
+        os.write(master, b"Saved Draft Title\r\rSaved draft body\x13")
+        read_until(master, b"git [CEXAMPLE]> ", timeout=20.0)
 
         # Exit interactive shell and inspect GITMSG.TMP + CLI retry/amend
         os.write(master, b"quit\r")
@@ -1407,6 +1596,49 @@ def verify_real_cpnet_amend(tmpdir: str):
         rev_bytes = fp.read()
     if rev_bytes != b"; init\n":
         return False, f"reverted MAIN.ASM bytes mismatch: {rev_bytes!r}"
+    # 6e: Verify host revert template query and real `merge --no-ff` body
+    rc, out_rt = run_exec(
+        b"log -1 '--format=Revert \"%s\"%n%nThis reverts commit %h.' HEAD",
+        cflags=0,
+    )
+    if (rc != 0 or b'Revert "Custom revert title"' not in out_rt or
+            b"This reverts commit " not in out_rt):
+        return False, f"revert log template failed: rc={rc} out={out_rt!r}"
+
+    rc, out_br = run_exec(b"checkout -b feat", cflags=0)
+    if rc != 0:
+        return False, f"checkout -b feat failed: {out_br!r}"
+    r_m0 = srv.handle_payload(
+        sid, FNC_GIT_PUT_FILE,
+        bytes([sess, 0, len(tag)]) + tag + b"MAIN    ASM",
+    )
+    r_m1 = srv.handle_payload(
+        sid, FNC_GIT_PUT_FILE, bytes([sess, 1]) + payload2
+    )
+    r_m2 = srv.handle_payload(
+        sid, FNC_GIT_PUT_FILE,
+        bytes([sess, 2]) + struct.pack("<I", crc32_u32(payload2)),
+    )
+    if (not r_m0 or r_m0[0] != GIT_OK or not r_m1 or r_m1[0] != GIT_OK or
+            not r_m2 or r_m2[0] != GIT_OK):
+        return False, f"Put3 failed: {r_m0!r} {r_m1!r} {r_m2!r}"
+    rc, out_fc = run_exec(b'commit -am "Feat change"', cflags=0)
+    if rc != 0:
+        return False, f"feat commit failed: {out_fc!r}"
+    rc, out_cm = run_exec(b"checkout -", cflags=0)
+    if rc != 0:
+        return False, f"checkout back failed: {out_cm!r}"
+    mrg_body = (
+        b"Merge branch 'feat'\n\nMerged via GIT.COM editor.\n"
+        b"# Enter merge commit message.\n"
+    )
+    rc, out_mg = run_exec(b"merge --no-ff feat", cflags=0, body_b=mrg_body)
+    if rc != 0:
+        return False, f"merge --no-ff with body failed: rc={rc} out={out_mg!r}"
+    rc, head4 = run_exec(b"log -1 --format=%B", cflags=0)
+    if (b"Merge branch 'feat'\r\n\r\nMerged via GIT.COM editor."
+            not in head4 or b"# Enter" in head4):
+        return False, f"merge HEAD message mismatch: {head4!r}"
     return True, "OK"
 
 
