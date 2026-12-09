@@ -403,7 +403,13 @@ def main() -> bool:
                       f"Buffer: {repr(plain_sr[-350:])}", flush=True)
                 return False
             os.write(master, b"q")
-            read_until(master, b"for about", timeout=15.0)
+            out_sp_ret = read_until(master, b"for about", timeout=15.0)
+            if b"for about" not in strip_ansi(out_sp_ret):
+                print(f"[-] Step 5: Splash RUNCOM [Q] did not return to "
+                      f"Splash Screen (Bug 2.1.126). "
+                      f"Buffer: {repr(strip_ansi(out_sp_ret)[-300:])}",
+                      flush=True)
+                return False
             print("[+] Step 5: Z80ASM [D] Debug handoff and Splash RUNCOM "
                   "browser launch verified.", flush=True)
         finally:

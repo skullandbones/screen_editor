@@ -991,12 +991,19 @@ PLUG_DO_ABOUT:
 	JP	DO_PLUG_REDRAW
 
 PDA_CHECK_CAP:
+	; Deferred dynamic slots (SLOT_STATE == 2) have CAPABILITIES == 0
+	; until loaded on demand; dispatch Action 1 directly so SE.COM loads
+	; and invokes the plugin's About dialog.
+	LD	A,(HL)			; +22: SLOT_STATE
+	CP	2
+	JR	Z,PDA_HAS_ABOUT
 	DEC	HL
 	DEC	HL			; HL = offset +20 (Capabilities low byte)
 	LD	A,(HL)
 	BIT	4,A			; CAP_HAS_ABOUT (bit 4 = 0x10)
 	JR	Z,PLUG_NO_ABOUT
 
+PDA_HAS_ABOUT:
 	LD	A,(SELECTED_SLOT)
 	LD	C,1			; Action 1: About
 	OR	A			; Clear Carry (CY=0)
@@ -2021,16 +2028,23 @@ CPK_DO_ABOUT:
 	CP	B
 	JR	Z,CDA_MGR_ABOUT
 
-	; Check if plugin has CAP_HAS_ABOUT (bit 4 of offset +20)
+	; Allow deferred dynamic slots (SLOT_STATE == 2) to load on demand,
+	; otherwise require CAP_HAS_ABOUT (bit 4 of offset +20).
 	LD	A,(SELECTED_SLOT)
 	CALL	GET_SLOT_ENTRY_PTR
-	LD	DE,20
+	LD	DE,22
 	ADD	HL,DE
-	LD	A,(HL)
+	LD	A,(HL)			; +22: SLOT_STATE
+	CP	2
+	JR	Z,CDA_HAS_ABOUT
+	DEC	HL
+	DEC	HL
+	LD	A,(HL)			; +20: CAPABILITIES low byte
 	BIT	4,A			; CAP_HAS_ABOUT (10h)
 	JR	Z,CDA_ALERT_NO_ABOUT
 
-	; Plugin has About dialog
+CDA_HAS_ABOUT:
+	; Plugin has About dialog (or deferred dynamic load)
 	; Hide parent pop-up before spawning child pop-up
 	CALL	POPUP_HIDE_PARENT
 

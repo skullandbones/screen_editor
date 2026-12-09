@@ -27,6 +27,7 @@ ENTRY:
 ;------------------------------------------------------------------------------
 OFF_MAGIC		EQU	0
 OFF_COLS		EQU	14
+OFF_CONTEXT		EQU	15
 OFF_ROWS		EQU	16
 OFF_PUTC		EQU	24
 OFF_GET_KEY		EQU	30
@@ -942,7 +943,12 @@ RNK_IGN:
 ZD_EXIT_CLEAN:
 	CALL	FREE_VM_BANKS
 	CALL	HOST_SHOW_CURSOR
-	LD	A,3			; Full editor redraw on return
+	LD	A,(HOST_CONTEXT)
+	OR	A
+	LD	A,3			; Editor Mode: full editor redraw
+	JR	Z,ZDEC_RET
+	XOR	A			; Non-editor (Splash): redraw base
+ZDEC_RET:
 	OR	A
 	RET
 
@@ -985,6 +991,8 @@ IHA_E:
 	LD	A,80
 IHA_C:
 	LD	(HOST_COLS),A
+	LD	A,(IX+OFF_CONTEXT)
+	LD	(HOST_CONTEXT),A
 	LD	A,(IX+OFF_ROWS)
 	OR	A
 	JR	NZ,IHA_R
@@ -11390,6 +11398,7 @@ NAT_F4_BUF_PTR:	DW	0
 NAT_RL_BASE:	DW	0
 NAT_FAST_F:	DB	0
 QUICK_RUN_MODE:	DB	0
+HOST_CONTEXT:	DB	0
 FIND_PAT_LEN:	DB	0
 FIND_PAT_BUF:	DS	12
 

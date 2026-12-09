@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 124 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 127 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.123 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.126 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -2551,6 +2551,69 @@ have been resolved and archived.
       emulator tests (`test_filemgr_cpm.py`, `test_filemgr_cpnet_emu.py`) and
       a 2-hour physical RC2014 HIL soak (`tests/hil/test_filemgr_hil.py`:
       `20/20` cycles PASS in `7464.72s`, `1,560` CP/NET packets, `0` errors).
+
+  - [x] **Bug 2.1.124: `PLUGIN.PRL` Rejects `[A]` About Dialog for All
+    `DYNAMIC` Plugins with False "This plugin has no about dialog" [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM` +
+      `PLUGIN.PRL` + `DYNAMIC` plugins in `PLUGIN.CFG`) and RomWBW CP/M 2.2.
+    - *Reference*: `plugins/plugin.asm` (`CPK_DO_ABOUT`, `PDA_CHECK_CAP`).
+    - *Symptom*: Discovered during physical RC2014 HIL execution of
+      `tests/hil/test_z80dbg_quick_run_hil.py` Step 7. Pressing `[A]` (About)
+      on `RUNCOM.PRL` (or any other `DYNAMIC` plugin with `CAP_HAS_ABOUT`) in
+      the `Ctrl+P` popup or Plugin Manager displayed `"This plugin has no
+      about dialog"`. `DYNAMIC` slots remain in `SLOT_STATE = 2` (`DEFERRED`)
+      with `CAPABILITIES = 0x0000` until loaded on demand, and `CPK_DO_ABOUT`
+      and `PDA_CHECK_CAP` checked `BIT 4` without bypassing `SLOT_STATE == 2`.
+    - *Resolution*: Updated `CPK_DO_ABOUT` and `PDA_CHECK_CAP` in
+      `plugins/plugin.asm` to check `SLOT_STATE` (`+22`) for `2` (`DEFERRED`)
+      before gating on `CAP_HAS_ABOUT`, allowing `SE.COM`'s
+      `EXEC_PLUGIN_SLOT_ACTION` to load the `DYNAMIC` plugin on demand and run
+      Action 1 (`About`). Verified across a 2-hour physical RC2014 HIL soak
+      (`tests/hil/test_z80dbg_quick_run_hil.py`: `35/35` cycles in `7353.35s`).
+
+  - [x] **Bug 2.1.125: `RUNCOM.PRL` Dereferences Scalar `OFF_COLS` /
+    `OFF_ROWS` Host API Bytes as 16-Bit Pointers in About Modal [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM` +
+      `RUNCOM.PRL` 4KB Far RAM plugin) and RomWBW CP/M 2.2.
+    - *Reference*: `plugins/runcom.asm` (`INIT_HOST_API`, `DO_RUNCOM_ABOUT`).
+    - *Symptom*: `INIT_HOST_API` loaded `(IY+OFF_COLS)` / `(IY+OFF_ROWS)` via
+      `LD L,(IY+...); LD H,(IY+...+1); LD A,(HL)` instead of reading the 8-bit
+      scalar geometry bytes directly (`80`/`120`, `24`/`40`), reading garbage
+      low-RAM bytes into `HOST_COLS`/`HOST_ROWS` and scrambling `ABOUT
+      RUNCOM.PRL` box coordinates. `DO_RUNCOM_ABOUT` also omitted `+1` for
+      1-based ANSI row centering.
+    - *Resolution*: Changed `INIT_HOST_API` in `plugins/runcom.asm` to load
+      `A` directly from `(IY+OFF_COLS)` and `(IY+OFF_ROWS)` with `80`/`24`
+      fallbacks, and added `INC A` in `DO_RUNCOM_ABOUT` for 1-based vertical
+      centering. Verified exact `120x40` centered CUP coordinates (`col=33`)
+      across a 2-hour physical RC2014 HIL soak (`35/35` cycles in `7353.35s`).
+
+  - [x] **Bug 2.1.126: `Z80DBG.PRL` / `RUNCOM.PRL` `[Q]` Exit from Splash
+    Screen Forcibly Enters `(Untitled)` Editor Mode Instead of Splash [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM` +
+      `Z80DBG.PRL` / `RUNCOM.PRL`) and RomWBW CP/M 2.2 emulator.
+    - *Reference*: `plugins/z80dbg.asm` (`INIT_HOST_API`, `ZD_EXIT_CLEAN`),
+      `src/core/plugin_mgr.asm` (`DCPP_DISMISS`),
+      `tests/test_z80dbg_quick_run.py` (Step 5).
+    - *Symptom*: Discovered during physical RC2014 HIL execution of
+      `tests/hil/test_z80dbg_quick_run_hil.py` Steps 7–8. Exiting `Z80DBG.PRL`
+      or `RUNCOM.PRL` Quick-Run with `[Q]` after launching from the `SE.COM`
+      Splash Screen (`HOST_API_CONTEXT == 1`) dropped the user into an
+      `(Untitled)` Editor Mode buffer instead of returning to the Splash
+      Screen. `ZD_EXIT_CLEAN` unconditionally returned `A = 3`, causing
+      `DCPP_DISMISS` to jump to `ENTER_EDITOR_WITH_ACTIVE_LINE` even when
+      launched from Splash Screen (`tests/test_z80dbg_quick_run.py` Step 5
+      missed it because its final `read_until(b"for about")` was unchecked).
+    - *Resolution*: Saved `OFF_CONTEXT` (`+15`) into `HOST_CONTEXT` during
+      `INIT_HOST_API` in `plugins/z80dbg.asm`, and updated `ZD_EXIT_CLEAN` to
+      return `A = 3` only when `HOST_CONTEXT == 0` (Editor Mode) and `A = 0`
+      otherwise so `DCPP_DISMISS` calls `REDRAW_BASE_SCREEN` back to the
+      Splash Screen (`ZD_DO_OPEN_SRC` still returns `A = 2` to enter Editor
+      Mode). Added explicit Splash-return assertions in
+      `tests/test_z80dbg_quick_run.py` and
+      `tests/hil/test_z80dbg_quick_run_hil.py`. Verified on emulator
+      (`111.60s`) and a 2-hour physical RC2014 HIL soak (`35/35` cycles in
+      `7353.35s`, `0` errors).
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
