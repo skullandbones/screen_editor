@@ -8818,6 +8818,8 @@ MSG_USAGE:	DB	"CP/NET-GIT v1.2 - Usage:",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] <cmd> [args]",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] -I  (interactive, "
 		DB	"case-sensitive)",0DH,0AH
+		DB	"  GIT COMMIT [--AMEND] | TAG -A | REVERT <R>"
+		DB	" (editor)",0DH,0AH
 		DB	"  GIT COMMIT -F <FILE>",0DH,0AH
 		DB	"  GIT INIT <TAG> [REPO]",0DH,0AH
 		DB	"  GIT CLONE [-F <URLF>] <TAG> [URL] [opts]",0DH,0AH
@@ -8830,6 +8832,8 @@ MSG_INTER_BAN:	DB	"CP/NET-GIT interactive (case-sensitive; "
 MSG_INTER_P1:	DB	"git",0
 MSG_INTER_P2:	DB	"> ",0
 MSG_INTER_HELP:	DB	"Enter Git commands (exact case preserved):",0DH,0AH
+		DB	"  commit [--amend] | tag -a <T> | revert <R>"
+		DB	" (built-in editor)",0DH,0AH
 		DB	"  branch -m MAIN main | checkout -b MyBr",0DH,0AH
 		DB	"  remote add origin https://host/User/Repo.git"
 		DB	0DH,0AH
