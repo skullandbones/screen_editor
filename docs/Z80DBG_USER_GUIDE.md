@@ -41,14 +41,15 @@ Z180 hardware).
 
 ## 2. Installation & Configuration (`PLUGIN.CFG`)
 
-Deploy `Z80DBG.PRL` alongside `SE.COM`, `PLUGIN.PRL`, `SECZ80.PRL`, and
-`Z80ASM.PRL` (automated via `send_binaries.py`), then register it in
-`PLUGIN.CFG` as a `DYNAMIC` plugin:
+Deploy `Z80DBG.PRL` and `RUNCOM.PRL` alongside `SE.COM`, `PLUGIN.PRL`,
+`SECZ80.PRL`, and `Z80ASM.PRL` (automated via `send_binaries.py`), then
+register them in `PLUGIN.CFG` as `DYNAMIC` plugins:
 
 ```text
 SLOT0=SECZ80.PRL,DYNAMIC
 SLOT1=Z80ASM.PRL,DYNAMIC
 SLOT2=Z80DBG.PRL,DYNAMIC
+SLOT3=RUNCOM.PRL,DYNAMIC
 ```
 
 Invoke `Z80DBG.PRL` from inside `SE.COM` by pressing `Ctrl+P`, selecting
@@ -65,15 +66,32 @@ the canonical Open File directory browser opens with title
 
 1. Open `PROG.C` in `SE.COM` and press `Ctrl+P` -> `SECZ80` to compile
    `PROG.C` to `PROG.ASM`, then press `[O]` to open `PROG.ASM`.
-2. Press `Ctrl+P` -> `Z80ASM` to assemble `PROG.ASM` to `PROG.COM`, then
-   press `[S]` in the build report to write `PROG.SYM`.
-3. Press `Ctrl+P` -> `Z80DBG` to load `PROG.COM` and `PROG.SYM` into the
-   debugger sandbox.
-4. Set breakpoints (`[B] _fact`), watchpoints (`[W] _g_sum`), step
-   (`[S]`/`[N]`/`[U]`), inspect register-pointer memory and trace
-   (`[M]`/`[T]`/`[Tab]`), edit live state (`[E]`), switch to the full-screen
-   Console (`[C]` / `Ctrl+]`), and run (`[R]` or `[G]`).
-5. Press `[O]` to jump back to `PROG.ASM` (or `PROG.C`) in `SE.COM`, or
+2. Press `Ctrl+P` -> `Z80ASM` to assemble `PROG.ASM` to `PROG.COM`. In the
+   Build Report modal:
+   - Press `[S]` to write `PROG.SYM`.
+   - Press `[R]` (**Quick-Run**) to immediately execute `PROG.COM` inside
+     `Z80DBG.PRL`'s full-screen sandboxed Console View.
+   - Press `[D]` (**Debug**) to open `PROG.COM` directly in `Z80DBG.PRL`'s
+     interactive debugger workspace.
+3. To run any already-built `.COM` again **without rebuilding first**, press
+   `Ctrl+P` -> `RUNCOM` from Editor Mode (auto-runs `<STEM>.COM` if present)
+   or from the Splash Screen (opens the `*.COM` file browser and immediately
+   executes the selected `.COM`).
+4. Inside Quick-Run Console View
+   (`[EXITED: R=Run A=Args L=Load D=Debug Q=Exit]`):
+   - `[R]` reloads `<TARGET>.COM` from disk and runs it again immediately.
+   - `[A]` sets CP/M command-line arguments (or switches `[D[U]:]NAME.COM`)
+     and re-runs immediately.
+   - `[L]` opens the `*.COM` browser to load and run another `.COM`.
+   - `[D]` (or `Ctrl+]`) switches into the full Z80 debugger view (including
+     after a fault, halt, or `ESC`/`Ctrl+C` break).
+   - `[Q]` or `ESC` exits cleanly back to `SE.COM`.
+5. For step-by-step debugging, press `Ctrl+P` -> `Z80DBG` (or `[D]` from
+   `Z80ASM` / Quick-Run), set breakpoints (`[B] _fact`), watchpoints
+   (`[W] _g_sum`), step (`[S]`/`[N]`/`[U]`), inspect register-pointer memory
+   and trace (`[M]`/`[T]`/`[Tab]`), edit live state (`[E]`), switch to the
+   full-screen Console (`[C]` / `Ctrl+]`), and run (`[R]` or `[G]`).
+6. Press `[O]` to jump back to `PROG.ASM` (or `PROG.C`) in `SE.COM`, or
    press `[Q]` to release borrowed banks and resume editing.
 
 ---

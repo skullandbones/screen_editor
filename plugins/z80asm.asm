@@ -131,13 +131,49 @@ ZA_P2_OPEN_OK:
 	JR	NZ,ZA_P2_ABORT
 
 	CALL	COM_CLOSE
-	CALL	SHOW_SUCCESS_MODAL
+	CALL	SHOW_SUCCESS_MODAL	; A=0 close, 1=[R] Run, 2=[D] Debug
+	PUSH	AF
 	LD	DE,(ORIG_CUR_ROW)
 	LD	HL,(PTR_CUR_ROW)
 	LD	(HL),E
 	INC	HL
 	LD	(HL),D
-	JR	ZA_CLEAN_EXIT
+	POP	AF
+	OR	A
+	JR	Z,ZA_CLEAN_EXIT
+	; Populate "ZDBG" handoff in Upper Common RAM (FAR_DMA_PTR)
+	LD	B,A			; 1=Quick-Run, 2=Debug
+	LD	DE,(FAR_DMA_PTR)
+	LD	A,'Z'
+	LD	(DE),A
+	INC	DE
+	LD	A,'D'
+	LD	(DE),A
+	INC	DE
+	LD	A,'B'
+	LD	(DE),A
+	INC	DE
+	LD	A,'G'
+	LD	(DE),A
+	INC	DE
+	LD	A,B
+	CP	1
+	LD	A,1
+	JR	Z,ZA_HD_MD
+	XOR	A
+ZA_HD_MD:
+	LD	(DE),A			; [4] = QUICK_RUN_MODE (1 or 0)
+	INC	DE
+	LD	A,1
+	LD	(DE),A			; [5] = has_fcb (1)
+	INC	DE
+	LD	HL,OUT_FCB
+	LD	BC,12
+	LDIR				; [6..17] = 12B drive+8.3 .COM FCB
+	CALL	HOST_SHOW_CURSOR
+	LD	A,4			; EPT_CHAIN_Z80DBG
+	OR	A
+	RET
 
 ZA_P2_ABORT:
 	CALL	COM_ABORT
@@ -4631,23 +4667,40 @@ SSM_END0:
 
 SSM_WAIT:
 	CALL	HOST_GET_KEY
+	CP	'r'
+	JR	Z,SSM_RUN
+	CP	'R'
+	JR	Z,SSM_RUN
+	CP	'd'
+	JR	Z,SSM_DBG
+	CP	'D'
+	JR	Z,SSM_DBG
 	CP	's'
 	JR	Z,SSM_SYM
 	CP	'S'
 	JR	Z,SSM_SYM
 	CP	27
-	RET	Z
+	JR	Z,SSM_CLOSE
 	CP	13
-	RET	Z
+	JR	Z,SSM_CLOSE
 	CP	10
-	RET	Z
+	JR	Z,SSM_CLOSE
 	CP	' '
-	RET	Z
+	JR	Z,SSM_CLOSE
 	CP	'q'
-	RET	Z
+	JR	Z,SSM_CLOSE
 	CP	'Q'
-	RET	Z
+	JR	Z,SSM_CLOSE
 	JR	SSM_WAIT
+SSM_CLOSE:
+	XOR	A
+	RET
+SSM_RUN:
+	LD	A,1
+	RET
+SSM_DBG:
+	LD	A,2
+	RET
 
 SSM_SYM:
 	CALL	EXPORT_SYM_FILE
@@ -5311,9 +5364,9 @@ STR_BYTES_L:	DB	" bytes (",0
 STR_RECS_END:	DB	" CP/M records)",0
 STR_LBL_SYMS:	DB	"  Symbols : ",0
 STR_ERR0_END:	DB	" defined   Errors : 0",0
-STR_REP_FTR:	DB	"[S] Write .SYM   [Enter] / [ESC] Close",0
-STR_SYM_OK:	DB	"Wrote .SYM file  [Enter] / [ESC] Close",0
-STR_SYM_ERR:	DB	"Failed .SYM write  [Enter] / [ESC] Close",0
+STR_REP_FTR:	DB	"[R] Run  [D] Debug  [S] Write .SYM  [ESC] Close",0
+STR_SYM_OK:	DB	"Wrote .SYM   [R] Run  [D] Debug  [ESC] Close",0
+STR_SYM_ERR:	DB	"Failed .SYM  [R] Run  [D] Debug  [ESC] Close",0
 
 STR_ERR_HDR1:	DB	"Z80 ASSEMBLER - ",0
 STR_ERR_HDR2:	DB	" ERROR(S)",0

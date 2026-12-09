@@ -136,13 +136,21 @@ ZD_CR_OK:
 ZD_SZ_DN:
 	LD	A,0FFH
 	LD	(TGT_USER),A
+	XOR	A
+	LD	(QUICK_RUN_MODE),A
+	CALL	CHECK_ZDBG_HANDOFF
+	JR	NC,ZD_TRY_LOAD
 	CALL	BUILD_TARGET_FCB
+ZD_TRY_LOAD:
 	CALL	LOAD_AND_RESET_VM
 	JR	NC,ZD_LOAD_OK
 	CALL	DO_STARTUP_LOAD
 	JP	C,ZD_EXIT_CLEAN
 ZD_LOAD_OK:
 	CALL	LOAD_SYMBOLS
+	LD	A,(QUICK_RUN_MODE)
+	OR	A
+	JP	NZ,ZD_QUICK_RUN_GO
 
 ZD_MAIN_UI:
 	CALL	UI_CLS
@@ -424,6 +432,17 @@ ZD_DO_GO:
 	JR	Z,ZDG_RUN
 	CALL	LOAD_AND_RESET_VM
 	JP	C,ZD_REDRAW
+ZD_QUICK_RUN_GO:
+	LD	A,1
+	LD	(IN_CONSOLE_VIEW),A
+	CALL	DRAW_CONSOLE_LIVE
+	CALL	SNAP_PREV_REGS
+	XOR	A
+	LD	(CON_ABORT_FLAG),A
+	LD	A,VM_RUNNING
+	LD	(VM_STATE),A
+	JR	ZDG_START
+
 ZDG_RUN:
 	CALL	SNAP_PREV_REGS
 	XOR	A
@@ -463,12 +482,19 @@ ZD_GO_LP:
 	JR	ZD_GO_LP
 
 ZD_GO_STOPPED:
-	; If exited while on full-screen Console, stay so output stays visible
+	; Quick-Run stays in Console View on all stop states; Debug stays
+	; only on VM_EXITED when already in Console View.
+	LD	B,A
+	LD	A,(QUICK_RUN_MODE)
+	OR	A
+	JR	NZ,ZD_GO_STAY_CON
+	LD	A,B
 	CP	VM_EXITED
 	JP	NZ,ZD_GO_DONE
 	LD	A,(IN_CONSOLE_VIEW)
 	OR	A
 	JP	Z,ZD_GO_DONE
+ZD_GO_STAY_CON:
 	LD	HL,(V_PC)
 	LD	(DIS_VIEW_PC),HL
 	CALL	DRAW_CON_BADGE
@@ -522,6 +548,9 @@ ZD_GO_BRK:
 	LD	(VM_STATE),A
 	LD	HL,STR_ST_BRK
 	LD	(STAT_MSG_PTR),HL
+	LD	A,(QUICK_RUN_MODE)
+	OR	A
+	JR	NZ,ZD_GO_STAY_CON
 ZD_GO_DONE:
 	LD	A,(IN_CONSOLE_VIEW)
 	OR	A
@@ -545,8 +574,72 @@ ZD_DO_CONSOLE:
 ZD_CON_KEY_LP:
 	CALL	HOST_GET_KEY
 	CP	29			; Ctrl+] (0x1D) -> return to Debug View
+	JR	Z,ZD_CON_TO_DBG
+	LD	B,A
+	LD	A,(QUICK_RUN_MODE)
+	OR	A
+	JR	NZ,ZD_QR_KEY
+	; Normal Debug Console View: allow [R] to re-run once exited
+	LD	A,B
+	CP	'r'
+	JR	Z,ZD_DBG_CON_R
+	CP	'R'
 	JR	NZ,ZD_CON_KEY_LP
+ZD_DBG_CON_R:
+	LD	A,(VM_STATE)
+	CP	VM_EXITED
+	JR	NZ,ZD_CON_KEY_LP
+	JP	ZD_DO_GO
+
+ZD_QR_KEY:
+	LD	A,B
+	CP	'q'
+	JP	Z,ZD_EXIT_CLEAN
+	CP	'Q'
+	JP	Z,ZD_EXIT_CLEAN
+	CP	27			; ESC -> Exit to SE.COM
+	JP	Z,ZD_EXIT_CLEAN
+	CP	17			; Ctrl+Q -> Exit to SE.COM
+	JP	Z,ZD_EXIT_CLEAN
+	CP	'd'
+	JR	Z,ZD_CON_TO_DBG
+	CP	'D'
+	JR	Z,ZD_CON_TO_DBG
+	CP	'r'
+	JR	Z,ZD_QR_RERUN
+	CP	'R'
+	JR	Z,ZD_QR_RERUN
+	CP	'a'
+	JR	Z,ZD_QR_ARGS
+	CP	'A'
+	JR	Z,ZD_QR_ARGS
+	CP	'l'
+	JR	Z,ZD_QR_LOAD
+	CP	'L'
+	JR	Z,ZD_QR_LOAD
+	JR	ZD_CON_KEY_LP
+
+ZD_QR_RERUN:
+	CALL	LOAD_AND_RESET_VM
+	JR	C,ZD_QR_REDRAW
+	JP	ZD_QUICK_RUN_GO
+
+ZD_QR_ARGS:
+	CALL	HOST_HIDE_CURSOR
+	CALL	DO_ARGS_MODAL
+	JP	C,ZD_QUICK_RUN_GO
+	JR	ZD_QR_REDRAW
+
+ZD_QR_LOAD:
+	CALL	DO_LOAD_MODAL
+	JP	C,ZD_QUICK_RUN_GO
+ZD_QR_REDRAW:
+	CALL	DRAW_CONSOLE_SCREEN
+	JR	ZD_CON_KEY_LP
+
+ZD_CON_TO_DBG:
 	XOR	A
+	LD	(QUICK_RUN_MODE),A
 	LD	(IN_CONSOLE_VIEW),A
 	CALL	HOST_HIDE_CURSOR
 	CALL	UI_CLS
@@ -1306,6 +1399,58 @@ VM_POP16:
 ;==============================================================================
 ; Target .COM FCB Construction, Loader & CP/M Page Zero Initialization
 ;==============================================================================
+;------------------------------------------------------------------------------
+; CHECK_ZDBG_HANDOFF: Consume optional "ZDBG" handoff packet in FAR_DMA_PTR
+;   Layout: [0..3]="ZDBG", [4]=QUICK_RUN_MODE, [5]=has_fcb, [6..17]=12B FCB
+;   Output: CF=0 if TGT_FCB was populated from handoff; CF=1 to use default FCB
+;------------------------------------------------------------------------------
+CHECK_ZDBG_HANDOFF:
+	LD	HL,(FAR_DMA_PTR)
+	LD	A,(HL)
+	CP	'Z'
+	JR	NZ,CZH_NONE
+	INC	HL
+	LD	A,(HL)
+	CP	'D'
+	JR	NZ,CZH_NONE
+	INC	HL
+	LD	A,(HL)
+	CP	'B'
+	JR	NZ,CZH_NONE
+	INC	HL
+	LD	A,(HL)
+	CP	'G'
+	JR	NZ,CZH_NONE
+	; Matched: clear one-shot magic byte at FAR_DMA_PTR[0]
+	INC	HL
+	LD	A,(HL)
+	LD	(QUICK_RUN_MODE),A
+	INC	HL
+	LD	B,(HL)			; B = has_fcb
+	INC	HL			; HL = FAR_DMA_PTR + 6
+	PUSH	HL
+	LD	HL,(FAR_DMA_PTR)
+	LD	(HL),0
+	POP	HL
+	LD	A,B
+	OR	A
+	JR	Z,CZH_NONE
+	; Copy 12-byte FCB prefix (drive + 8.3) into TGT_FCB and zero tail
+	LD	DE,TGT_FCB
+	LD	BC,12
+	LDIR
+	LD	HL,TGT_FCB+12
+	LD	(HL),0
+	LD	DE,TGT_FCB+13
+	LD	BC,23
+	LDIR
+	CALL	REBUILD_TGT_NAME_STR
+	OR	A			; CF = 0 (target FCB ready)
+	RET
+CZH_NONE:
+	SCF
+	RET
+
 BUILD_TARGET_FCB:
 	LD	HL,(WORK_FCB_PTR)
 	LD	DE,TGT_FCB
@@ -1811,6 +1956,9 @@ DRAW_CON_BADGE:
 	INC	A
 	LD	H,A			; Bottom-right otherwise
 DCB_COL:
+	LD	A,(QUICK_RUN_MODE)
+	OR	A
+	JR	NZ,DCB_QR
 	LD	A,(CON_CUR_COLS)
 	SUB	22
 	LD	L,A
@@ -1821,6 +1969,24 @@ DCB_COL:
 	LD	HL,STR_CON_BDG_EX
 	JR	Z,DCB_PR
 	LD	HL,STR_CON_BDG_PS
+	JR	DCB_PR
+DCB_QR:
+	LD	A,(CON_CUR_COLS)
+	SUB	43
+	LD	L,A
+	CALL	HOST_LOCATE_RC
+	CALL	UI_INV_ON
+	LD	A,(VM_STATE)
+	CP	VM_EXITED
+	LD	HL,STR_QR_BDG_EX
+	JR	Z,DCB_PR
+	CP	VM_FAULT
+	LD	HL,STR_QR_BDG_FL
+	JR	Z,DCB_PR
+	CP	VM_HALTED
+	LD	HL,STR_QR_BDG_HL
+	JR	Z,DCB_PR
+	LD	HL,STR_QR_BDG_BR
 DCB_PR:
 	CALL	UI_PUTS_RAW
 	CALL	UI_INV_OFF
@@ -7827,15 +7993,28 @@ DO_LOAD_MODAL:
 	CALL	LOAD_AND_RESET_VM
 	JR	C,DLM_ERR
 	CALL	COMMIT_NEW_TARGET
-	JP	UI_CLS
+	CALL	UI_CLS
+	SCF				; CF=1: new target loaded
+	RET
 DLM_ERR:
 	CALL	RESTORE_TGT_STATE
 	CALL	UI_CLS
+	LD	A,(QUICK_RUN_MODE)
+	OR	A
+	JR	NZ,DLM_ERR_QR
 	CALL	DRAW_DEBUG_SCREEN
-	JP	SHOW_LOAD_ERR_MODAL
+	JR	DLM_ERR_SH
+DLM_ERR_QR:
+	CALL	DRAW_CONSOLE_LIVE
+DLM_ERR_SH:
+	CALL	SHOW_LOAD_ERR_MODAL
+	OR	A			; CF=0: load failed
+	RET
 DLM_CAN:
 	CALL	HOST_HIDE_CURSOR
-	JP	UI_CLS
+	CALL	UI_CLS
+	OR	A			; CF=0: cancelled
+	RET
 
 ;------------------------------------------------------------------------------
 ; DO_ARGS_MODAL: [A] Set CP/M Command-Line Args (or switch [D[U]:]NAME.COM)
@@ -7880,9 +8059,11 @@ DAM_CP_D:
 	JR	NC,DAM_NEWOK
 	CALL	RESTORE_TGT_STATE
 	CALL	SHOW_LOAD_ERR_MODAL
+	OR	A			; CF=0: target load failed
 	RET
 DAM_NEWOK:
 	CALL	COMMIT_NEW_TARGET
+	SCF				; CF=1: applied & reloaded
 	RET
 
 DAM_NOTCOM:
@@ -7894,6 +8075,7 @@ DAM_NOTCOM:
 	CALL	SNAP_PREV_REGS
 	LD	HL,STR_ST_ARGS
 	LD	(STAT_MSG_PTR),HL
+	SCF				; CF=1: args applied & reloaded
 	RET
 
 COMMIT_NEW_TARGET:
@@ -10846,6 +11028,10 @@ STR_WTR_HDR:	DB	"| PC TRACE RING (",0
 STR_WTR_HDR2:	DB	"/64)",0
 STR_CON_BDG_EX:	DB	"[EXITED: Ctrl+] Debug] ",0
 STR_CON_BDG_PS:	DB	"[CONSOLE: Ctrl+] Debug]",0
+STR_QR_BDG_EX:	DB	"[EXITED: R=Run A=Args L=Load D=Debug Q=Exit]",0
+STR_QR_BDG_FL:	DB	"[FAULT:  R=Run A=Args L=Load D=Debug Q=Exit]",0
+STR_QR_BDG_HL:	DB	"[HALTED: R=Run A=Args L=Load D=Debug Q=Exit]",0
+STR_QR_BDG_BR:	DB	"[BREAK:  R=Run A=Args L=Load D=Debug Q=Exit]",0
 STR_WR_DIV:	DB	"--------------------------------------",0
 STR_WR_BPH:	DB	"BREAKPOINTS (Active: ",0
 STR_COL_SEP:	DB	"| ",0
@@ -11203,6 +11389,7 @@ NAT_F4_PTR:	DW	0
 NAT_F4_BUF_PTR:	DW	0
 NAT_RL_BASE:	DW	0
 NAT_FAST_F:	DB	0
+QUICK_RUN_MODE:	DB	0
 FIND_PAT_LEN:	DB	0
 FIND_PAT_BUF:	DS	12
 
