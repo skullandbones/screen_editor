@@ -6152,6 +6152,11 @@ MECM_GO:
 	JR	MECM_STAT
 MECM_CHK_TMP:
 	LD	A,(CME_MODE)
+	CP	3
+	JR	NZ,MECM_CHK_CI
+	CALL	CME_FETCH_REVERT_MSG
+	JR	MECM_STAT
+MECM_CHK_CI:
 	CP	1
 	JR	NZ,MECM_NEW
 	CALL	CME_CHECK_TMP_EXISTS
@@ -6204,6 +6209,8 @@ CME_CHECK_CMD:
 	LD	(CME_MODE),A
 	LD	(CME_IS_AMEND),A
 	LD	(CME_HAS_ANNOT),A
+	LD	HL,0
+	LD	(CME_REV_PTR),HL
 	LD	HL,(CMD_PTR)
 	LD	DE,KW_COMMIT
 	CALL	MATCH_WORD
@@ -6363,6 +6370,7 @@ CCC_POS_TOK:
 	LD	A,(CME_MODE)
 	CP	3
 	JR	NZ,CCC_NEXT_TOK
+	LD	(CME_REV_PTR),HL
 	LD	A,1
 	LD	(CME_HAS_ANNOT),A
 CCC_NEXT_TOK:
@@ -6487,8 +6495,53 @@ CAS_DN:
 	RET
 
 ;------------------------------------------------------------------------------
-; Pre-Population: --amend HEAD fetch via log -1 --format=%B, or new template
+; Pre-Population: --amend HEAD fetch, revert template fetch, or new template
 ;------------------------------------------------------------------------------
+CME_FETCH_REVERT_MSG:
+	LD	HL,(CME_REV_PTR)
+	LD	A,H
+	OR	L
+	JP	Z,CME_SEED_NEW_MSG
+	; Build: log -1 '--format=Revert "%s"%n%nThis reverts commit %h.' <rev>
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),1			; sub = 1 RUN_CMD
+	INC	HL
+	LD	(HL),0			; cflags = 0 (preserve exact format)
+	INC	HL
+	PUSH	HL
+	INC	HL
+	EX	DE,HL
+	LD	HL,ACTIVE_TAG
+	CALL	COPY_STR_COUNT
+	POP	HL
+	LD	(HL),B
+	LD	HL,CMD_LOG_REV
+CFR_CP1:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CFR_REV
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	JR	CFR_CP1
+CFR_REV:
+	LD	HL,(CME_REV_PTR)
+	LD	B,40
+CFR_CP2:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CFH_SEND
+	CP	' '
+	JR	Z,CFH_SEND
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	CFR_CP2
+	JR	CFH_SEND
+
 CME_FETCH_HEAD_MSG:
 	; Send FNC_GIT_EXEC sub=1 cflags=0 "log -1 --format=%B"
 	LD	HL,PKT_BUF
@@ -6601,10 +6654,17 @@ CFH_TRIM_LP:
 	DEC	(HL)
 	JR	CFH_TRIM_LP
 CFH_TRIM_DN:
-	; Append blank separator + '#' guidance comments for --amend
+	; Append blank separator + '#' guidance comments
 	LD	HL,STR_CME_BLANK
 	CALL	CME_APPEND_STR
+	LD	A,(CME_MODE)
+	CP	3
+	JR	Z,CFH_TR_REV
 	LD	HL,STR_CME_AMEND1
+	JR	CFH_TR_L1
+CFH_TR_REV:
+	LD	HL,STR_CME_REV1
+CFH_TR_L1:
 	CALL	CME_APPEND_STR
 	LD	HL,STR_CME_HINT2
 	CALL	CME_APPEND_STR
@@ -8938,6 +8998,8 @@ TBL_CME_NOEDIT:	DB	"--MESSAGE",0
 		DB	"--QUIT",0
 		DB	0
 CMD_LOG_HEAD:	DB	"log -1 --format=%B",0
+CMD_LOG_REV:	DB	"log -1 '--format=Revert ",22H,"%s",22H
+		DB	"%n%nThis reverts commit %h.' ",0
 CMD_STAT_SHORT:	DB	"status --short",0
 
 ANSI_CUR_HIDE:	DB	1BH,"[?25l",0
@@ -9239,6 +9301,7 @@ CME_UP_LEN:	DB	0
 CME_UP_ROW:	DB	0
 CME_USED_ED:	DB	0
 CME_LOADED_TMP:	DB	0
+CME_REV_PTR:	DW	0
 
 ; Uninitialized scratch BSS (not emitted to GIT.COM on disk)
 BSS_BASE:
