@@ -2813,10 +2813,15 @@ PTS_N:
 	POP	BC
 	JR	PTS_LP
 PTS_P:
-	; Consume pointer stars '*'
+	; Consume pointer stars '*' and post-pointer qualifiers
+	; (const / volatile / restrict -> TOK_CONST)
 	LD	A,(CUR_TOK)
 	CP	TOK_STAR
-	JR	NZ,PTS_DN
+	JR	Z,PTS_IS_STAR
+	CP	TOK_CONST
+	JR	Z,PTS_PN
+	JR	PTS_DN
+PTS_IS_STAR:
 	LD	A,C
 	AND	TF_PTR
 	JR	Z,PTS_P1
@@ -4001,7 +4006,12 @@ PARSE_LOCAL_DECL:
 PLD_LP:
 	LD	A,(CUR_TOK)
 	CP	TOK_STAR
+	JR	Z,PLD_STAR
+	CP	TOK_CONST
 	JR	NZ,PLD_ID
+	CALL	LEX_NEXT
+	JR	PLD_LP
+PLD_STAR:
 	LD	A,(DECL_FLG)
 	OR	TF_PTR | TF_UNSIG
 	LD	(DECL_FLG),A
