@@ -1672,14 +1672,17 @@ LRV_EOF:
 	LD	(V_PC),HL
 	LD	(DIS_VIEW_PC),HL
 
-	; Initial stack: 0D000H (CCP Safe) or 0FE00H (or 7F00H if 1-bank mode)
+	; Initial stack: 0D700H (inside simulated CCP 0D000H..0D7FFH so
+	; CCP-preserving programs executing LD (_SAVED_SP),SP / LD SP,0D000H
+	; never overwrite the pushed 0000H return address at 0D6FEH),
+	; 0FE00H (Top), or 7F00H (1-bank mode)
 	LD	A,(TGT_BANK_HI)
 	CP	0FFH
 	LD	HL,7F00H
 	JR	Z,LRV_SET_SP
 	LD	A,(CFG_STACK)
 	OR	A
-	LD	HL,0D000H
+	LD	HL,0D700H
 	JR	Z,LRV_SET_SP
 	LD	HL,0FE00H
 LRV_SET_SP:
