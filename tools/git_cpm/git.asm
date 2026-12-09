@@ -6180,7 +6180,7 @@ MECM_UP_OK:
 
 ;------------------------------------------------------------------------------
 ; CME_CHECK_CMD: Returns CY=1 if CMD_PTR needs built-in message editor.
-; Sets CME_MODE (1=commit, 2=tag) and CME_IS_AMEND (0/1).
+; Sets CME_MODE (1=commit, 2=tag, 3=revert) and CME_IS_AMEND (0/1).
 ;------------------------------------------------------------------------------
 CME_CHECK_CMD:
 	XOR	A
@@ -6198,29 +6198,37 @@ CCC_CHK_TAG:
 	LD	HL,(CMD_PTR)
 	LD	DE,KW_TAG
 	CALL	MATCH_WORD
-	JP	NZ,CCC_NO
+	JR	NZ,CCC_CHK_REV
 	LD	A,2
+	LD	(CME_MODE),A
+	JR	CCC_SCAN
+CCC_CHK_REV:
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_REVERT
+	CALL	MATCH_WORD
+	JP	NZ,CCC_NO
+	LD	A,3
 	LD	(CME_MODE),A
 
 CCC_SCAN:
 	LD	HL,(CMD_PTR)
-	CALL	SKIP_WORD		; Skip "commit" / "tag"
+	CALL	SKIP_WORD		; Skip "commit" / "tag" / "revert"
 CCC_TOK_LP:
 	CALL	SKIP_SPACES
 	LD	A,(HL)
 	OR	A
 	JP	Z,CCC_END
 	CP	'"'
-	JP	Z,CCC_SKIP_Q
+	JP	Z,CCC_POS_Q
 	CP	'-'
-	JP	NZ,CCC_NEXT_TOK
+	JP	NZ,CCC_POS_TOK
 	INC	HL
 	LD	A,(HL)
 	DEC	HL
 	CP	'-'
 	JR	Z,CCC_LONG_OPT
 
-	; Short option cluster (e.g. -a, -am, -m"foo", -F, -C, -h)
+	; Short option cluster (e.g. -a, -am, -m"foo", -F, -C, -h, -n)
 	PUSH	HL
 	INC	HL
 CCC_SH_LP:
@@ -6230,13 +6238,24 @@ CCC_SH_LP:
 	CP	' '
 	JR	Z,CCC_SH_DN
 	CALL	TO_UPPER_A
+	CP	'H'
+	JR	Z,CCC_SH_NO
+	LD	B,A
+	LD	A,(CME_MODE)
+	CP	3
+	JR	NZ,CCC_SH_CT
+	; Revert short options: -n (--no-commit) skips editor; -m is mainline
+	LD	A,B
+	CP	'N'
+	JR	Z,CCC_SH_NO
+	JR	CCC_SH_NX
+CCC_SH_CT:
+	LD	A,B
 	CP	'M'
 	JR	Z,CCC_SH_NO
 	CP	'F'
 	JR	Z,CCC_SH_NO
 	CP	'C'
-	JR	Z,CCC_SH_NO
-	CP	'H'
 	JR	Z,CCC_SH_NO
 	CP	'A'
 	JR	NZ,CCC_SH_TAG
@@ -6244,7 +6263,6 @@ CCC_SH_LP:
 	LD	(CME_HAS_ANNOT),A
 	JR	CCC_SH_NX
 CCC_SH_TAG:
-	LD	B,A
 	LD	A,(CME_MODE)
 	CP	2
 	JR	NZ,CCC_SH_NX
@@ -6260,10 +6278,10 @@ CCC_SH_NX:
 	JR	CCC_SH_LP
 CCC_SH_NO:
 	POP	HL
-	JR	CCC_NO
+	JP	CCC_NO
 CCC_SH_DN:
 	POP	HL
-	JR	CCC_NEXT_TOK
+	JP	CCC_NEXT_TOK
 
 CCC_LONG_OPT:
 	PUSH	HL
@@ -6273,29 +6291,33 @@ CCC_LONG_OPT:
 	JR	NZ,CCC_LO_ANN
 	LD	A,1
 	LD	(CME_IS_AMEND),A
-	JR	CCC_NEXT_TOK
+	JP	CCC_NEXT_TOK
 CCC_LO_ANN:
 	PUSH	HL
 	LD	DE,KW_OPT_ANNOT
 	CALL	MATCH_WORD
 	POP	HL
 	JR	NZ,CCC_LO_SKIP
+	LD	A,(CME_MODE)
+	CP	2
+	JR	NZ,CCC_LO_NXT
 	LD	A,1
 	LD	(CME_HAS_ANNOT),A
-	JR	CCC_NEXT_TOK
+CCC_LO_NXT:
+	JP	CCC_NEXT_TOK
 CCC_LO_SKIP:
 	; Check options that provide message or suppress editor
 	LD	DE,TBL_CME_NOEDIT
 CCC_TB_LP:
 	LD	A,(DE)
 	OR	A
-	JR	Z,CCC_NEXT_TOK
+	JP	Z,CCC_NEXT_TOK
 	PUSH	HL
 	PUSH	DE
 	CALL	CME_MATCH_PFX
 	POP	DE
 	POP	HL
-	JR	Z,CCC_NO
+	JP	Z,CCC_NO
 CCC_TB_SK:
 	LD	A,(DE)
 	INC	DE
@@ -6303,6 +6325,12 @@ CCC_TB_SK:
 	JR	NZ,CCC_TB_SK
 	JR	CCC_TB_LP
 
+CCC_POS_Q:
+	LD	A,(CME_MODE)
+	CP	3
+	JR	NZ,CCC_SKIP_Q
+	LD	A,1
+	LD	(CME_HAS_ANNOT),A
 CCC_SKIP_Q:
 	INC	HL
 CCC_SQ_LP:
@@ -6314,14 +6342,20 @@ CCC_SQ_LP:
 	JR	NZ,CCC_SQ_LP
 	JP	CCC_TOK_LP
 
+CCC_POS_TOK:
+	LD	A,(CME_MODE)
+	CP	3
+	JR	NZ,CCC_NEXT_TOK
+	LD	A,1
+	LD	(CME_HAS_ANNOT),A
 CCC_NEXT_TOK:
 	CALL	SKIP_WORD
 	JP	CCC_TOK_LP
 
 CCC_END:
 	LD	A,(CME_MODE)
-	CP	2
-	JR	NZ,CCC_YES
+	CP	1
+	JR	Z,CCC_YES
 	LD	A,(CME_HAS_ANNOT)
 	OR	A
 	JR	Z,CCC_NO
@@ -6621,10 +6655,15 @@ CME_SEED_NEW_MSG:
 	LD	A,(CME_MODE)
 	CP	2
 	JR	Z,CSNM_TAG
+	CP	3
+	JR	Z,CSNM_REV
 	LD	HL,STR_CME_NEW1
 	JR	CSNM_L1
 CSNM_TAG:
 	LD	HL,STR_CME_TAG1
+	JR	CSNM_L1
+CSNM_REV:
+	LD	HL,STR_CME_REV1
 CSNM_L1:
 	CALL	CME_APPEND_STR
 	LD	HL,STR_CME_HINT2
@@ -7482,8 +7521,14 @@ CME_DRAW_HDR:
 CDH_CHK_TAG:
 	LD	A,(CME_MODE)
 	CP	2
-	JR	NZ,CDH_CHK_LEN
+	JR	NZ,CDH_CHK_REV
 	LD	HL,STR_CME_HTAG
+	CALL	CME_HDR_PUTS
+	JR	CDH_CHK_LEN
+CDH_CHK_REV:
+	CP	3
+	JR	NZ,CDH_CHK_LEN
+	LD	HL,STR_CME_HREV
 	CALL	CME_HDR_PUTS
 CDH_CHK_LEN:
 	; Show [>72] warning if Line 1 subject exceeds 72 characters
@@ -8685,6 +8730,7 @@ KW_OPT_META:	DB	"--META",0
 KW_ADD:		DB	"ADD",0
 KW_COMMIT:	DB	"COMMIT",0
 KW_TAG:		DB	"TAG",0
+KW_REVERT:	DB	"REVERT",0
 KW_DASH_F:	DB	"-F",0
 KW_DASH_I:	DB	"-I",0
 KW_INTER:	DB	"--INTERACTIVE",0
@@ -8714,6 +8760,11 @@ TBL_CME_NOEDIT:	DB	"--MESSAGE",0
 		DB	"--DRY-RUN",0
 		DB	"--SHORT",0
 		DB	"--PORCELAIN",0
+		DB	"--NO-COMMIT",0
+		DB	"--ABORT",0
+		DB	"--CONTINUE",0
+		DB	"--SKIP",0
+		DB	"--QUIT",0
 		DB	0
 CMD_LOG_HEAD:	DB	"log -1 --format=%B",0
 CMD_STAT_SHORT:	DB	"status --short",0
@@ -8728,6 +8779,7 @@ ANSI_CME_RST:	DB	1BH,"[0m",1BH,"[2J",1BH,"[H",1BH,"[?25h",0
 STR_CME_HDR:	DB	" GIT.COM Commit [",0
 STR_CME_HAMD:	DB	" (--amend)",0
 STR_CME_HTAG:	DB	" (tag)",0
+STR_CME_HREV:	DB	" (revert)",0
 STR_CME_LONG:	DB	" [>72]",0
 STR_CME_LN:	DB	"Ln ",0
 STR_CME_CL:	DB	" Col ",0
@@ -8737,6 +8789,7 @@ STR_CME_BLANK:	DB	0
 STR_CME_NEW1:	DB	"# Enter commit message "
 		DB	"(Line 1: title, blank line, body).",0
 STR_CME_TAG1:	DB	"# Enter annotated tag message.",0
+STR_CME_REV1:	DB	"# Enter revert commit message.",0
 STR_CME_AMEND1:	DB	"# Editing existing commit message (--amend).",0
 STR_CME_HINT2:	DB	"# Lines starting with '#' are ignored by Git.",0
 STR_CME_HINT3:	DB	"# Ctrl+S: Save & Commit   "
