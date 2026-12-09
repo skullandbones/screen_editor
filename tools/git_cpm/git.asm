@@ -328,6 +328,7 @@ IL_DO_HELP:
 RUN_GIT_CMD:
 	XOR	A
 	LD	(CME_USED_ED),A
+	LD	(CME_LOADED_TMP),A
 	; Pre-sync local tracked files (plus explicit ADD target if any)
 	CALL	DO_PRE_SYNC
 
@@ -352,10 +353,16 @@ RGC_EXEC_OK:
 	; Stream stdout/stderr to CP/M console
 	CALL	STREAM_GIT_OUTPUT
 
-	; Preserve editor draft locally if host git returned non-zero RC
+	; Preserve editor draft locally if host git returned non-zero RC;
+	; erase reloaded GITMSG.TMP automatically upon successful commit
 	LD	A,(EXEC_RC)
 	OR	A
-	CALL	NZ,CME_MAYBE_SAVE_DRAFT
+	JR	NZ,RGC_FAIL_DR
+	CALL	CME_CLEAN_TMP_ON_OK
+	JR	RGC_AFTER_DR
+RGC_FAIL_DR:
+	CALL	CME_MAYBE_SAVE_DRAFT
+RGC_AFTER_DR:
 
 	; Post-sync if host reported FLAG_MUTATED or command was ADD/RM/CO
 	LD	A,(EXEC_FLAGS)
@@ -6140,9 +6147,19 @@ MECM_GO:
 	CALL	CME_CLEAR_BUF
 	LD	A,(CME_IS_AMEND)
 	OR	A
-	JR	Z,MECM_NEW
+	JR	Z,MECM_CHK_TMP
 	CALL	CME_FETCH_HEAD_MSG
 	JR	MECM_STAT
+MECM_CHK_TMP:
+	LD	A,(CME_MODE)
+	CP	1
+	JR	NZ,MECM_NEW
+	CALL	CME_CHECK_TMP_EXISTS
+	JR	NC,MECM_NEW
+	CALL	CME_ASK_LOAD_TMP
+	JR	NC,MECM_NEW
+	CALL	CME_LOAD_DRAFT_TMP
+	JR	NC,MECM_STAT
 MECM_NEW:
 	CALL	CME_SEED_NEW_MSG
 MECM_STAT:
@@ -6876,6 +6893,8 @@ CME_KEY_LP:
 	JP	Z,CME_DO_DEL_LINE
 	CP	0CH			; Ctrl+L -> Full Redraw
 	JP	Z,CME_DO_REDRAW
+	CP	12H			; Ctrl+R -> Reload GITMSG.TMP draft
+	JP	Z,CME_DO_RELOAD_TMP
 	CP	01H			; Ctrl+A -> Home
 	JP	Z,CME_DO_HOME
 	CP	05H			; Ctrl+E -> End
@@ -7030,6 +7049,15 @@ CME_DO_HOME:
 	JP	CME_KEY_LP
 
 CME_DO_REDRAW:
+	CALL	CME_DRAW_ALL
+	JP	CME_KEY_LP
+
+CME_DO_RELOAD_TMP:
+	CALL	CME_CHECK_TMP_EXISTS
+	JP	NC,CME_KEY_LP
+	CALL	CME_CLEAR_BUF
+	CALL	CME_LOAD_DRAFT_TMP
+	CALL	CME_APPEND_STATUS
 	CALL	CME_DRAW_ALL
 	JP	CME_KEY_LP
 
@@ -7874,6 +7902,149 @@ CLC_TXT:
 CLC_WS:
 	INC	HL
 	JR	CME_LINE_CLASS
+
+;------------------------------------------------------------------------------
+; Saved Draft Reload & Cleanup (GITMSG.TMP)
+;------------------------------------------------------------------------------
+CME_CHECK_TMP_EXISTS:
+	LD	HL,FCB_GITMSG_TMP
+	CALL	ZERO_FCB_TAIL
+	EX	DE,HL
+	LD	C,15			; BDOS Open File
+	CALL	BDOS
+	INC	A
+	JR	Z,CCTE_NO
+	LD	DE,FCB_GITMSG_TMP
+	LD	C,16			; BDOS Close File
+	CALL	BDOS
+	SCF				; CY=1: GITMSG.TMP exists
+	RET
+CCTE_NO:
+	OR	A
+	RET
+
+CME_ASK_LOAD_TMP:
+	LD	DE,MSG_LOAD_DRAFT
+	CALL	PRINT_Z
+CALT_LP:
+	LD	E,0FFH
+	LD	C,6			; BDOS 6 Direct Console I/O
+	CALL	BDOS
+	OR	A
+	JR	Z,CALT_LP
+	CP	1BH			; ESC -> No
+	JR	Z,CALT_NO
+	CP	0DH			; Enter -> No
+	JR	Z,CALT_NO
+	CALL	TO_UPPER_A
+	CP	'Y'
+	JR	Z,CALT_YES
+	CP	'N'
+	JR	Z,CALT_NO
+	JR	CALT_LP
+CALT_YES:
+	LD	A,'Y'
+	CALL	CON_PUTC
+	CALL	PRINT_CRLF
+	SCF				; CY=1: load draft
+	RET
+CALT_NO:
+	LD	A,'N'
+	CALL	CON_PUTC
+	CALL	PRINT_CRLF
+	OR	A			; CY=0: start fresh
+	RET
+
+CME_LOAD_DRAFT_TMP:
+	LD	HL,FCB_GITMSG_TMP
+	CALL	ZERO_FCB_TAIL
+	EX	DE,HL
+	LD	C,15			; BDOS Open File
+	CALL	BDOS
+	INC	A
+	JP	Z,CLDT_ERR
+	XOR	A
+	LD	(CME_ROW),A
+	LD	(CME_COL),A
+	LD	A,1
+	LD	(CME_LINE_CNT),A
+CLDT_RD:
+	LD	DE,IO_DMA
+	LD	C,26			; BDOS Set DMA
+	CALL	BDOS
+	LD	DE,FCB_GITMSG_TMP
+	LD	C,20			; BDOS Read Sequential
+	CALL	BDOS
+	OR	A
+	JR	NZ,CLDT_EOF
+	LD	HL,IO_DMA
+	LD	B,128
+CLDT_BY:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CLDT_EOF
+	CP	1AH
+	JR	Z,CLDT_EOF
+	PUSH	HL
+	PUSH	BC
+	CALL	CFH_FEED_CH
+	POP	BC
+	POP	HL
+	INC	HL
+	DJNZ	CLDT_BY
+	JR	CLDT_RD
+CLDT_EOF:
+	LD	DE,FCB_GITMSG_TMP
+	LD	C,16			; BDOS Close File
+	CALL	BDOS
+	LD	DE,DEF_DMA
+	LD	C,26			; Restore default DMA
+	CALL	BDOS
+	; Trim trailing empty lines
+CLDT_TR:
+	LD	A,(CME_LINE_CNT)
+	CP	2
+	JR	C,CLDT_TR_DN
+	DEC	A
+	CALL	CME_LINE_LEN
+	OR	A
+	JR	NZ,CLDT_TR_DN
+	LD	HL,CME_LINE_CNT
+	DEC	(HL)
+	JR	CLDT_TR
+CLDT_TR_DN:
+	LD	HL,STR_CME_BLANK
+	CALL	CME_APPEND_STR
+	LD	HL,STR_CME_DRAFT1
+	CALL	CME_APPEND_STR
+	LD	HL,STR_CME_HINT2
+	CALL	CME_APPEND_STR
+	LD	HL,STR_CME_HINT3
+	CALL	CME_APPEND_STR
+	XOR	A
+	LD	(CME_ROW),A
+	LD	(CME_COL),A
+	LD	(CME_TOP),A
+	LD	A,1
+	LD	(CME_LOADED_TMP),A
+	OR	A			; CY=0: loaded OK
+	RET
+CLDT_ERR:
+	SCF
+	RET
+
+CME_CLEAN_TMP_ON_OK:
+	LD	A,(CME_LOADED_TMP)
+	OR	A
+	RET	Z
+	XOR	A
+	LD	(CME_LOADED_TMP),A
+	LD	HL,FCB_GITMSG_TMP
+	CALL	ZERO_FCB_TAIL
+	EX	DE,HL
+	LD	C,19			; BDOS Delete File
+	CALL	BDOS
+	RET
 
 STREAM_GIT_OUTPUT:
 	LD	A,(EXEC_FLAGS)
@@ -8791,6 +8962,7 @@ STR_CME_NEW1:	DB	"# Enter commit message "
 STR_CME_TAG1:	DB	"# Enter annotated tag message.",0
 STR_CME_REV1:	DB	"# Enter revert commit message.",0
 STR_CME_AMEND1:	DB	"# Editing existing commit message (--amend).",0
+STR_CME_DRAFT1:	DB	"# Reloaded saved draft from GITMSG.TMP.",0
 STR_CME_HINT2:	DB	"# Lines starting with '#' are ignored by Git.",0
 STR_CME_HINT3:	DB	"# Ctrl+S: Save & Commit   "
 		DB	"Ctrl+X or ESC: Abort",0
@@ -8800,6 +8972,7 @@ MSG_CME_EMPTY:	DB	"Aborting commit due to empty commit message."
 		DB	0DH,0AH,0
 MSG_CME_SAVED:	DB	"Saved draft to GITMSG.TMP "
 		DB	"(retry with commit -F GITMSG.TMP).",0DH,0AH,0
+MSG_LOAD_DRAFT:	DB	"Load saved GITMSG.TMP draft? (Y/N): ",0
 STR_CME_CRLF:	DB	0DH,0AH
 
 TBL_PROT_CTL:	DB	"CONFIG  GIT"
@@ -9065,6 +9238,7 @@ CME_HDR_COL:	DB	0
 CME_UP_LEN:	DB	0
 CME_UP_ROW:	DB	0
 CME_USED_ED:	DB	0
+CME_LOADED_TMP:	DB	0
 
 ; Uninitialized scratch BSS (not emitted to GIT.COM on disk)
 BSS_BASE:
