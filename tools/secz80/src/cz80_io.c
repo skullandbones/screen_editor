@@ -293,26 +293,34 @@ static void con_put_udec(unsigned int v)
     }
 }
 
+static void con_diag(const char *kind, const char *msg, const char *sym)
+{
+    cpm_conputs("Line ");
+    con_put_udec(g_cur_line);
+    cpm_conputs(kind);
+    cpm_conputs(msg);
+    if (sym) {
+        cpm_conputs(": ");
+        cpm_conputs(sym);
+    }
+    cpm_conputs("\n");
+}
+
 void io_err_msg(const char *msg)
 {
     g_err_count++;
-    cpm_conputs("Line ");
-    con_put_udec(g_cur_line);
-    cpm_conputs(": Error: ");
-    cpm_conputs(msg);
-    cpm_conputs("\n");
+    con_diag(": Error: ", msg, 0);
 }
 
 void io_err_sym(const char *msg, const char *sym)
 {
     g_err_count++;
-    cpm_conputs("Line ");
-    con_put_udec(g_cur_line);
-    cpm_conputs(": Error: ");
-    cpm_conputs(msg);
-    cpm_conputs(": ");
-    cpm_conputs(sym);
-    cpm_conputs("\n");
+    con_diag(": Error: ", msg, sym);
+}
+
+void io_warn_sym(const char *msg, const char *sym)
+{
+    con_diag(": Warning: ", msg, sym);
 }
 
 void io_info(const char *msg)
@@ -474,6 +482,11 @@ void io_err_sym(const char *msg, const char *sym)
 {
     g_err_count++;
     fprintf(stderr, "Line %u: Error: %s: %s\n", g_cur_line, msg, sym);
+}
+
+void io_warn_sym(const char *msg, const char *sym)
+{
+    fprintf(stderr, "Line %u: Warning: %s: %s\n", g_cur_line, msg, sym);
 }
 
 void io_info(const char *msg)

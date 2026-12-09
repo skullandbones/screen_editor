@@ -12,6 +12,7 @@ int          g_local_bytes = 0;
 unsigned int g_cur_ret_type = TY_INT;
 unsigned int g_cur_ret_lbl = 0;
 unsigned char g_cur_fn_flags = 0;
+const char   *g_cur_fn_name = 0;
 
 StructDef    g_structs[MAX_STRUCTS];
 unsigned int g_struct_count = 0;
@@ -67,8 +68,6 @@ Sym *sym_add(const char *name, unsigned int type, unsigned char sc)
     s->fn_flags = 0;
     s->p_long_mask = 0;
     s->arr_len = 0;
-    s->defined = 0;
-    s->has_init = 0;
     s->init_val = 0;
     s->init_str = -1;
     return s;
@@ -231,7 +230,7 @@ unsigned int parse_struct_or_union(int is_union)
             char fname[MAX_IDENT];
             FieldDef *f;
 
-            while (lex_match(TOK_STAR)) ft = ty_ptr_to(ft);
+            ft = parse_ptr_stars(ft);
             if (g_tok == TOK_LPAREN) {
                 lex_next();
                 lex_expect(TOK_STAR);
@@ -347,8 +346,7 @@ static void parse_static_init(Sym *s, unsigned int t)
         s->type = ty_ptr_to(t) | TY_ARRAY;
         s->arr_len = alen;
     } else if (lex_match(TOK_ASSIGN)) {
-        s->defined = 1;
-        s->has_init = 1;
+        s->fn_flags |= FN_DEFINED | FN_HAS_INIT;
         if (g_tok == TOK_STR) s->init_str = parse_string_lit();
         else s->init_val = parse_const_expr();
     }
@@ -381,8 +379,7 @@ static void parse_local_decl(void)
     if (lex_match(TOK_SEMI)) return;
 
     for (;;) {
-        t = base_t;
-        while (lex_match(TOK_STAR)) t = ty_ptr_to(t);
+        t = parse_ptr_stars(base_t);
         if (g_tok == TOK_LPAREN) {
             lex_next(); lex_expect(TOK_STAR);
             t = parse_fnptr_decl(name);
@@ -399,8 +396,7 @@ static void parse_local_decl(void)
             Sym *gs;
             make_static_local_name(sname, name);
             gs = sym_add(sname, t, SC_GLOBAL);
-            gs->fn_flags |= FN_STATIC;
-            gs->defined = 1;
+            gs->fn_flags |= FN_STATIC | FN_DEFINED;
             parse_static_init(gs, t);
             local_add(name, gs->type, SC_STATIC_LOC, (int)(gs - g_syms),
                       gs->arr_len);
@@ -436,17 +432,23 @@ static void parse_local_decl(void)
             g_local_bytes += 2;
             local_add(name, t, SC_LOCAL, -g_local_bytes, 0);
             if (lex_match(TOK_ASSIGN)) {
-                parse_assign();
-                if (ty_is_char(t)) {
-                    if (ty_is_unsigned(t)) emit_zero_ext_l();
-                    else emit_sign_ext_l();
-                }
+                unsigned int rt = parse_assign();
+                emit_narrow_type(t, rt);
             }
             emit_push_hl();
         }
         if (!lex_match(TOK_COMMA)) break;
     }
     lex_expect(TOK_SEMI);
+}
+
+static void leave_scope(unsigned int saved_lc, int saved_lb)
+{
+    if (g_local_bytes > saved_lb) {
+        emit_adjust_sp(g_local_bytes - saved_lb);
+        g_local_bytes = saved_lb;
+    }
+    g_local_count = saved_lc;
 }
 
 static void parse_block(int is_func_body)
@@ -461,11 +463,8 @@ static void parse_block(int is_func_body)
     }
     lex_expect(TOK_RBRACE);
 
-    if (!is_func_body && g_local_bytes > saved_lb) {
-        emit_adjust_sp(g_local_bytes - saved_lb);
-        g_local_bytes = saved_lb;
-    }
-    g_local_count = saved_lc;
+    if (!is_func_body) leave_scope(saved_lc, saved_lb);
+    else g_local_count = saved_lc;
 }
 
 static void emit_test_cond_jz(unsigned int t, unsigned int lbl)
@@ -516,6 +515,37 @@ static void parse_switch_stmt(void)
     emit_label(l_end);
 
     s_case_count = saved_cnt; s_def_lbl = saved_def; s_in_switch = saved_in;
+}
+
+static void parse_for_stmt(void)
+{
+    unsigned int l_cond = new_label(), l_step = new_label();
+    unsigned int l_body = new_label(), l_end = new_label();
+    unsigned int saved_lc = g_local_count;
+    int saved_lb = g_local_bytes;
+
+    lex_expect(TOK_LPAREN);
+    if (is_type_token(g_tok)) {
+        parse_local_decl();
+    } else {
+        if (g_tok != TOK_SEMI) parse_expr();
+        lex_expect(TOK_SEMI);
+    }
+    emit_label(l_cond);
+    if (g_tok != TOK_SEMI) emit_test_cond_jz(parse_expr(), l_end);
+    lex_expect(TOK_SEMI);
+    emit_jp(0, l_body);
+    emit_label(l_step);
+    if (g_tok != TOK_RPAREN) parse_expr();
+    lex_expect(TOK_RPAREN);
+    emit_jp(0, l_cond);
+    emit_label(l_body);
+    push_loop(l_end, l_step, 0);
+    parse_stmt();
+    if (s_loop_sp > 0) s_loop_sp--;
+    emit_jp(0, l_step);
+    emit_label(l_end);
+    leave_scope(saved_lc, saved_lb);
 }
 
 static void parse_stmt(void)
@@ -599,28 +629,7 @@ static void parse_stmt(void)
         emit_label(l_end);
         return;
     }
-    if (lex_match(TOK_FOR)) {
-        unsigned int l_cond = new_label(), l_step = new_label();
-        unsigned int l_body = new_label(), l_end = new_label();
-        lex_expect(TOK_LPAREN);
-        if (g_tok != TOK_SEMI) parse_expr();
-        lex_expect(TOK_SEMI);
-        emit_label(l_cond);
-        if (g_tok != TOK_SEMI) emit_test_cond_jz(parse_expr(), l_end);
-        lex_expect(TOK_SEMI);
-        emit_jp(0, l_body);
-        emit_label(l_step);
-        if (g_tok != TOK_RPAREN) parse_expr();
-        lex_expect(TOK_RPAREN);
-        emit_jp(0, l_cond);
-        emit_label(l_body);
-        push_loop(l_end, l_step, 0);
-        parse_stmt();
-        if (s_loop_sp > 0) s_loop_sp--;
-        emit_jp(0, l_step);
-        emit_label(l_end);
-        return;
-    }
+    if (lex_match(TOK_FOR)) { parse_for_stmt(); return; }
     if (lex_match(TOK_BREAK)) {
         lex_expect(TOK_SEMI);
         if (s_loop_sp == 0) io_err_msg("break");
@@ -648,9 +657,8 @@ static void parse_stmt(void)
             unsigned int rt = parse_expr();
             if (ty_is_long(g_cur_ret_type) && !ty_is_long(rt)) {
                 emit_widen_to_long(rt);
-            } else if (ty_is_char(g_cur_ret_type)) {
-                if (ty_is_unsigned(g_cur_ret_type)) emit_zero_ext_l();
-                else emit_sign_ext_l();
+            } else {
+                emit_narrow_type(g_cur_ret_type, rt);
             }
         }
         lex_expect(TOK_SEMI);
@@ -698,14 +706,14 @@ static void parse_func_def(Sym *fn, unsigned char fn_flags)
     char pnames[MAX_PARAMS][MAX_IDENT];
     unsigned int np = 0, i, total_pbytes = 0, cum = 0;
     unsigned char lmask = 0;
+    unsigned char is_main = 0;
 
     lex_next();
     if (g_tok != TOK_RPAREN) {
         if (g_tok == TOK_VOID) {
             lex_next();
             if (g_tok != TOK_RPAREN) {
-                unsigned int pt = TY_VOID;
-                while (lex_match(TOK_STAR)) pt = ty_ptr_to(pt);
+                unsigned int pt = parse_ptr_stars(TY_VOID);
                 parse_one_param(ptypes, pnames, &np, pt);
                 while (lex_match(TOK_COMMA)) {
                     if (lex_match(TOK_ELLIPSIS)) {
@@ -739,25 +747,28 @@ static void parse_func_def(Sym *fn, unsigned char fn_flags)
 
     if (fn->sclass != SC_BUILTIN) fn->sclass = SC_FUNC;
     fn->nparams = (unsigned char)np;
-    fn->fn_flags |= fn_flags;
+    fn->fn_flags |= fn_flags | FN_DECLARED;
     fn->p_long_mask = lmask;
 
     if (lex_match(TOK_SEMI)) return;
 
     fn->sclass = SC_FUNC;
-    fn->defined = 1;
+    fn->fn_flags |= FN_DEFINED;
     g_local_count = 0;
     g_local_bytes = 0;
     s_goto_count = 0;
     g_cur_ret_type = fn->type;
     g_cur_ret_lbl = new_label();
     g_cur_fn_flags = fn->fn_flags;
+    g_cur_fn_name = fn->name;
+    is_main = (cz_strcmp(fn->name, "main") == 0);
 
     emit_fn_label(fn->name);
     if (fn->fn_flags & FN_NAKED) {
         parse_block(1);
         emit_label(g_cur_ret_lbl);
         g_local_count = 0; g_local_bytes = 0;
+        g_cur_fn_name = 0;
         return;
     }
 
@@ -773,7 +784,7 @@ static void parse_func_def(Sym *fn, unsigned char fn_flags)
             local_add(pnames[i], ptypes[i], SC_PARAM,
                       4 + (int)(total_pbytes - cum), 0);
         }
-        if (g_reloc_mode && cz_strcmp(fn->name, "main") == 0 && np >= 1) {
+        if (g_reloc_mode && is_main && np >= 1) {
             g_need_argv = 1;
             io_puts("\tCALL\t__cz_argv\n");
             if (np == 1) {
@@ -787,10 +798,14 @@ static void parse_func_def(Sym *fn, unsigned char fn_flags)
 
     parse_block(1);
 
+    if (is_main && fn->type != TY_VOID) {
+        emit_ld_hl_0();
+    }
     emit_label(g_cur_ret_lbl);
     io_puts("\tLD\tSP, IX\n\tPOP\tIX\n\tRET\n");
     g_local_count = 0;
     g_local_bytes = 0;
+    g_cur_fn_name = 0;
 }
 
 void parse_translation_unit(void)
@@ -812,8 +827,7 @@ void parse_translation_unit(void)
 
         base_t = parse_base_type(&sc, &fnf);
         if (lex_match(TOK_SEMI)) continue;
-        t = base_t;
-        while (lex_match(TOK_STAR)) t = ty_ptr_to(t);
+        t = parse_ptr_stars(base_t);
         if (g_tok == TOK_LPAREN) {
             lex_next(); lex_expect(TOK_STAR);
             t = parse_fnptr_decl(name);
@@ -835,11 +849,10 @@ void parse_translation_unit(void)
         for (;;) {
             s = sym_add(name, t, SC_GLOBAL);
             s->fn_flags |= fnf;
-            if (!(fnf & FN_EXTERN)) s->defined = 1;
+            if (!(fnf & FN_EXTERN)) s->fn_flags |= FN_DEFINED;
             parse_static_init(s, t);
             if (!lex_match(TOK_COMMA)) break;
-            t = base_t;
-            while (lex_match(TOK_STAR)) t = ty_ptr_to(t);
+            t = parse_ptr_stars(base_t);
             if (g_tok == TOK_LPAREN) {
                 lex_next(); lex_expect(TOK_STAR);
                 t = parse_fnptr_decl(name);
