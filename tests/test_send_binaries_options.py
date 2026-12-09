@@ -6,6 +6,7 @@ Validates the new --boot and --exit-se options using virtual serial PTY pairs.
 
 import os
 import pty
+import subprocess
 import tty
 import sys
 import time
@@ -80,7 +81,7 @@ class FakeSerialPort:
 def test_cli_argument_parsing():
     """Validates command-line flags and alias parsing."""
     print("[*] Step 1: Validating CLI argument parsing for --boot, --exit-se, "
-          "and --secz80-only...", flush=True)
+          "--secz80-only, and --all...", flush=True)
 
     # Test defaults
     parser = argparse.ArgumentParser()
@@ -91,10 +92,11 @@ def test_cli_argument_parsing():
                         action="store_true", dest="exit_se")
     parser.add_argument("--secz80-only", "--secz80",
                         action="store_true", dest="secz80_only")
+    parser.add_argument("--all", action="store_true", dest="all_cpm")
 
     args = parser.parse_args([])
     if (args.boot is not False or args.exit_se is not False or
-            args.secz80_only is not False):
+            args.secz80_only is not False or args.all_cpm is not False):
         print("[-] Step 1: Default flag values incorrect.", flush=True)
         return False
 
@@ -120,6 +122,12 @@ def test_cli_argument_parsing():
             print(f"[-] Step 1: Flag {flag} did not set secz80_only=True.",
                   flush=True)
             return False
+
+    # Test --all
+    args = parser.parse_args(["--all"])
+    if not args.all_cpm:
+        print("[-] Step 1: Flag --all did not set all_cpm=True.", flush=True)
+        return False
 
     print("[+] Step 1: CLI argument parsing and aliases verified.",
           flush=True)
@@ -382,6 +390,130 @@ def test_discover_secz80_only():
     return True
 
 
+def test_discover_all_cpm():
+    """Validates --all returns all CP/M-80 files and excludes Next/CFG."""
+    print("[*] Step 7: Validating discover_binaries(all_cpm=True)...",
+          flush=True)
+
+    all_files = send_binaries.discover_binaries(repo_root, all_cpm=True)
+    all_basenames = [os.path.basename(p) for p in all_files]
+    if len(all_basenames) != len(set(all_basenames)):
+        print(f"[-] Step 7: Duplicate basenames in --all: "
+              f"{repr(all_basenames)}", flush=True)
+        return False
+    if all_basenames != sorted(all_basenames):
+        print(f"[-] Step 7: --all file list not sorted: "
+              f"{repr(all_basenames)}", flush=True)
+        return False
+
+    all_map = {os.path.basename(p): p for p in all_files}
+    all_names = set(all_map.keys())
+
+    # Union of default + secz80 + c-tests + HELLO.ASM
+    expected_union = (
+        {os.path.basename(p)
+         for p in send_binaries.discover_binaries(repo_root, com_only=False)}
+        | {os.path.basename(p)
+           for p in send_binaries.discover_binaries(
+               repo_root, secz80_only=True
+           )}
+        | {os.path.basename(p)
+           for p in send_binaries.discover_binaries(
+               repo_root, c_tests_only=True
+           )}
+        | {"HELLO.ASM"}
+    )
+    missing = sorted(expected_union - all_names)
+    extra = sorted(all_names - expected_union)
+    if missing or extra:
+        print(f"[-] Step 7: --all union mismatch. Missing: {missing}, "
+              f"Extra: {extra}. Buffer: {repr(sorted(all_names))}",
+              flush=True)
+        return False
+
+    # Must exclude ZX Spectrum Next binaries and PLUGIN.CFG
+    forbidden = {"SE_NEXT.COM", "HELPNEXT.OVL", "NEXTFS.PRL", "PLUGIN.CFG"}
+    leaked = sorted(all_names & forbidden)
+    if leaked:
+        print(f"[-] Step 7: Excluded files leaked into --all: {leaked}",
+              flush=True)
+        return False
+
+    # Verify HELLO.ASM is CRLF-staged while git source stays LF
+    with open(all_map["HELLO.ASM"], "rb") as fp:
+        staged_asm = fp.read()
+    if b"\r\n" not in staged_asm or b"\n" in staged_asm.replace(b"\r\n", b""):
+        print(f"[-] Step 7: Staged HELLO.ASM is not pure CRLF. "
+              f"Buffer: {repr(staged_asm[:80])}", flush=True)
+        return False
+    src_asm = os.path.join(repo_root, "examples", "HELLO.ASM")
+    with open(src_asm, "rb") as fp:
+        if b"\r" in fp.read():
+            print("[-] Step 7: Git examples/HELLO.ASM contains CR byte.",
+                  flush=True)
+            return False
+
+    print(f"[+] Step 7: --all discovery verified ({len(all_names)} files, "
+          "deduplicated, CRLF-staged, Next & PLUGIN.CFG excluded).",
+          flush=True)
+    return True
+
+
+def test_cli_all_dry_run_and_conflicts():
+    """Validates --all CLI --dry-run destination and mode conflicts."""
+    print("[*] Step 8: Validating CLI --all --dry-run and conflicts...",
+          flush=True)
+    script = os.path.join(repo_root, "send_binaries.py")
+
+    r1 = subprocess.run(
+        [sys.executable, script, "--all", "--dry-run"],
+        capture_output=True, text=True, check=False,
+    )
+    out1 = r1.stdout + r1.stderr
+    required = (
+        "Target: J:", "SE.COM", "GIT.PRL", "SECZ80.PRL", "SEZGUIDE.TXT",
+        "STDIO.H", "C89TEST.C", "SIEVE.C", "HELLO.ASM",
+    )
+    if r1.returncode != 0 or any(tok not in out1 for tok in required):
+        print(f"[-] Step 8: --all --dry-run failed. Buffer: {repr(out1)}",
+              flush=True)
+        return False
+    for bad_tok in ("SE_NEXT.COM", "HELPNEXT.OVL", "NEXTFS.PRL", "PLUGIN.CFG"):
+        if bad_tok in out1:
+            print(f"[-] Step 8: Forbidden {bad_tok} present in --all output. "
+                  f"Buffer: {repr(out1)}", flush=True)
+            return False
+
+    r2 = subprocess.run(
+        [sys.executable, script, "--all", "-d", "K:", "-u", "2", "--dry-run"],
+        capture_output=True, text=True, check=False,
+    )
+    out2 = r2.stdout + r2.stderr
+    if r2.returncode != 0 or "Target: K2:" not in out2:
+        print(f"[-] Step 8: --all -d K: -u 2 failed. Buffer: {repr(out2)}",
+              flush=True)
+        return False
+
+    for bad_pair in [
+        ["--all", "--com-only", "--dry-run"],
+        ["--all", "--secz80-only", "--dry-run"],
+        ["--all", "--c-tests", "--dry-run"],
+    ]:
+        r_bad = subprocess.run(
+            [sys.executable, script] + bad_pair,
+            capture_output=True, text=True, check=False,
+        )
+        if r_bad.returncode != 2:
+            print(f"[-] Step 8: Expected exit 2 for {bad_pair}, got "
+                  f"{r_bad.returncode}. "
+                  f"Buffer: {repr(r_bad.stdout + r_bad.stderr)}", flush=True)
+            return False
+
+    print("[+] Step 8: CLI --all --dry-run, -d/-u override, and mode "
+          "conflicts verified.", flush=True)
+    return True
+
+
 def main():
     t0 = time.time()
     print("============================================================")
@@ -404,6 +536,12 @@ def main():
         sys.exit(1)
 
     if not test_discover_secz80_only():
+        sys.exit(1)
+
+    if not test_discover_all_cpm():
+        sys.exit(1)
+
+    if not test_cli_all_dry_run_and_conflicts():
         sys.exit(1)
 
     elapsed = time.time() - t0

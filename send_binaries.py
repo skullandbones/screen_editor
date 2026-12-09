@@ -121,7 +121,13 @@ def progress_callback(total_packets, success_count, error_count):
 
 
 # Binaries targeting non-RomWBW platforms (e.g. ZX Spectrum Next CP/M)
-EXCLUDED_BINARIES = {"SE_NEXT.COM"}
+EXCLUDED_BINARIES = {"SE_NEXT.COM", "HELPNEXT.OVL", "NEXTFS.PRL"}
+
+# Config files that must not be blindly overwritten during batch transfers
+EXCLUDED_ALL_FILES = EXCLUDED_BINARIES | {"PLUGIN.CFG"}
+
+# Curated CP/M Z80 assembly examples (CRLF-staged when transferred)
+ASM_EXAMPLE_FILES = ("HELLO.ASM",)
 
 # SECZ80 native C toolchain artifacts: excluded from default SE transfers and
 # transferred exclusively when --secz80-only is specified.
@@ -304,18 +310,74 @@ def stage_diff_test_files(base_dir):
     return paths
 
 
+def stage_asm_examples(base_dir):
+    """
+    Stages CP/M Z80 assembly examples (e.g. examples/HELLO.ASM) into a temp
+    directory with native CP/M CRLF line endings while keeping LF in git.
+    """
+    ex_dir = os.path.join(base_dir, "examples")
+    if not os.path.isdir(ex_dir):
+        return []
+    out_dir = os.path.join(tempfile.gettempdir(), "se_send_asm_examples")
+    os.makedirs(out_dir, exist_ok=True)
+    staged = []
+    for fname in ASM_EXAMPLE_FILES:
+        if not is_cpm_83_compliant(fname):
+            continue
+        src_path = os.path.join(ex_dir, fname)
+        if not os.path.isfile(src_path):
+            continue
+        staged.append(_stage_crlf_file(src_path, out_dir, fname))
+    return staged
+
+
+def discover_all_cpm_files(base_dir):
+    """
+    Discovers all CP/M-80 relevant files for --all transfer to a single
+    destination drive/user:
+      - Default SE binaries, CP/M-80 plugins, VAR50A/B.TXT, and guides
+      - SECZ80 toolchain (.COM passes, SECZ80.PRL, libs, CRLF headers, guide)
+      - Curated CP/M C test/example programs (CRLF-staged)
+      - Z80 assembly example (examples/HELLO.ASM, CRLF-staged)
+    Excludes ZX Spectrum Next binaries (SE_NEXT.COM, HELPNEXT.OVL, NEXTFS.PRL)
+    and PLUGIN.CFG.
+    """
+    combined = {}
+    sources = (
+        discover_binaries(base_dir, com_only=False),
+        discover_secz80_files(base_dir),
+        discover_c_test_files(base_dir),
+        stage_asm_examples(base_dir),
+    )
+    for group in sources:
+        for path in group:
+            bname = os.path.basename(path)
+            if bname.upper() in EXCLUDED_ALL_FILES:
+                continue
+            if not is_cpm_83_compliant(bname):
+                continue
+            combined[bname] = path
+    return [combined[k] for k in sorted(combined.keys())]
+
+
 def discover_binaries(base_dir, com_only=False, secz80_only=False,
-                      c_tests_only=False):
+                      c_tests_only=False, all_cpm=False):
     """
     Discovers CP/M 8:3 files across the repository.
+      - all_cpm=True     : Union of default CP/M-80 files, SECZ80 toolchain,
+        C test/example programs, and HELLO.ASM (excludes ZX Next files and
+        PLUGIN.CFG).
       - c_tests_only=True: ONLY CP/M C test/example programs
         (examples/C89TEST.C + examples/c/*.C, CRLF-staged).
       - secz80_only=True : ONLY SECZ80 toolchain files (.COM, SECZ80.PRL,
         CRT0.OBJ, LIBC.LIB, LIBFLOAT.LIB, staged headers, SEZGUIDE.TXT).
-      - Default (False)  : SE.COM, SEC.COM, GIT.COM, non-SECZ80 plugins
-        (.OVL/.PRL), VAR50A/B.TXT, and GITGUIDE.TXT (excludes SECZ80 files).
+      - Default (False)  : SE.COM, SEC.COM, GIT.COM, non-SECZ80 CP/M-80
+        plugins (.OVL/.PRL), VAR50A/B.TXT, GITGUIDE.TXT, and DBGGUIDE.TXT
+        (excludes SECZ80 and ZX Next files).
       - com_only=True    : Non-SECZ80 *.COM binaries only.
     """
+    if all_cpm:
+        return discover_all_cpm_files(base_dir)
     if c_tests_only:
         return discover_c_test_files(base_dir)
     if secz80_only:
@@ -354,7 +416,7 @@ def discover_binaries(base_dir, com_only=False, secz80_only=False,
     if not com_only:
         for test_path in stage_diff_test_files(base_dir):
             found_files[os.path.basename(test_path)] = test_path
-        for doc_name in ("GITGUIDE.TXT", "SEZGUIDE.TXT", "DBGGUIDE.TXT"):
+        for doc_name in ("GITGUIDE.TXT", "DBGGUIDE.TXT"):
             doc_path = os.path.abspath(
                 os.path.join(base_dir, "docs", doc_name)
             )
@@ -913,6 +975,15 @@ def main():
              "*.COM and plugins in git repo)"
     )
     parser.add_argument(
+        "--all",
+        action="store_true",
+        dest="all_cpm",
+        help="Transfer all CP/M-80 relevant files (SE binaries, CP/M-80 "
+             "plugins, guides, SECZ80 toolchain, headers, C tests, and "
+             "HELLO.ASM; excludes ZX Next files and PLUGIN.CFG) to the "
+             "target drive/user"
+    )
+    parser.add_argument(
         "--com-only",
         action="store_true",
         help="Only transfer non-SECZ80 *.COM files (skip .OVL/.PRL plugins)"
@@ -996,6 +1067,7 @@ def main():
 
     mode_flags = [
         name for flag, name in (
+            (args.all_cpm, "--all"),
             (args.com_only, "--com-only"),
             (args.secz80_only, "--secz80-only"),
             (args.c_tests, "--c-tests"),
@@ -1040,6 +1112,7 @@ def main():
             com_only=args.com_only,
             secz80_only=args.secz80_only,
             c_tests_only=args.c_tests,
+            all_cpm=args.all_cpm,
         )
 
     if not target_files:
