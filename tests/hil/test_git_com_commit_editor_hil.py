@@ -38,6 +38,7 @@ if REPO_ROOT not in sys.path:
 
 from tests.hil.cpnet_server import CpnetSerialServer
 from tests.hil.cpnet_term import create_auth_file_entry
+from tests.hil.pdu_manager import PDUManager
 from tests.hil.rc2014_controller import RC2014Controller
 from tests.hil.serial_driver import SerialDriver
 from tests.hil.xmodem_transfer import XModemDeployer
@@ -58,15 +59,19 @@ def write_paced(drv: SerialDriver, data: bytes, delay: float = 0.04) -> None:
         time.sleep(delay)
 
 
-def git_log_body(repo_dir: str) -> str:
+def git_run(repo_dir: str, *args: str) -> str:
     res = subprocess.run(
-        ["git", "log", "-1", "--format=%B"],
+        ["git", *args],
         cwd=repo_dir,
         capture_output=True,
         text=True,
         check=True,
     )
     return res.stdout
+
+
+def git_log_body(repo_dir: str) -> str:
+    return git_run(repo_dir, "log", "-1", "--format=%B")
 
 
 def main() -> int:
@@ -83,6 +88,16 @@ def main() -> int:
 
     print("[*] Step 1: Cold-booting RC2014 to Drive J: and cleaning slate...",
           flush=True)
+    pdu = PDUManager()
+    powered_on_by_script = False
+    if not pdu.is_outlet_on():
+        if not pdu.power_on():
+            print("[-] Step 1: Failed to power ON RC2014 PDU outlet.",
+                  flush=True)
+            return 1
+        powered_on_by_script = True
+        time.sleep(3.0)
+
     drv_a = SerialDriver(endpoint=port_a, baudrate=115200, timeout=2.0)
     drv_a.open()
     ctrl = RC2014Controller(drv_a, target_drive="J:")
@@ -231,11 +246,10 @@ def main() -> int:
                           flush=True)
                     return 1
 
-                # Mutate HILCME.ASM on host, sync, stage, and reload draft
-                with open(os.path.join(repo_dir, "HILCME.ASM"), "wb") as fp:
+                # Stage a distinct host file (untracked by CP/M FILES.GIT)
+                with open(os.path.join(repo_dir, "DRAFTV2.ASM"), "wb") as fp:
                     fp.write(V2_ASM.replace(b"\r\n", b"\n"))
-                write_paced(drv_a, b"add HILCME.ASM\r", delay=0.03)
-                drv_a.read_until(b"git [HILCME]> ", timeout=25.0)
+                git_run(repo_dir, "add", "DRAFTV2.ASM")
                 write_paced(drv_a, b"commit\r", delay=0.03)
                 out_pr = drv_a.read_until(
                     b"Load saved GITMSG.TMP draft? (Y/N):", timeout=20.0
@@ -306,11 +320,12 @@ def main() -> int:
 
                 write_paced(drv_a, b"checkout -b feat\r", delay=0.03)
                 drv_a.read_until(b"git [HILCME]> ", timeout=20.0)
-                with open(os.path.join(repo_dir, "HILCME.ASM"), "wb") as fp:
+                with open(os.path.join(repo_dir, "FEAT.ASM"), "wb") as fp:
                     fp.write(V2_ASM.replace(b"\r\n", b"\n"))
-                write_paced(drv_a, b"commit -am FeatChange\r", delay=0.03)
+                git_run(repo_dir, "add", "FEAT.ASM")
+                write_paced(drv_a, b"commit -m FeatChange\r", delay=0.03)
                 drv_a.read_until(b"git [HILCME]> ", timeout=20.0)
-                write_paced(drv_a, b"checkout master\r", delay=0.03)
+                write_paced(drv_a, b"checkout main\r", delay=0.03)
                 drv_a.read_until(b"git [HILCME]> ", timeout=20.0)
                 write_paced(drv_a, b"merge --no-ff feat\r", delay=0.03)
                 out_mg = drv_a.read_until(
@@ -344,6 +359,8 @@ def main() -> int:
         return 0
     finally:
         drv_a.close()
+        if powered_on_by_script:
+            pdu.power_off()
 
 
 if __name__ == "__main__":
