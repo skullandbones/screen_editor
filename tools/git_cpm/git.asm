@@ -6238,7 +6238,7 @@ MECM_UP_OK:
 
 ;------------------------------------------------------------------------------
 ; CME_CHECK_CMD: Returns CY=1 if CMD_PTR needs built-in message editor.
-; Sets CME_MODE (1=commit, 2=tag, 3=revert) and CME_IS_AMEND (0/1).
+; Sets CME_MODE (1=commit, 2=tag, 3=revert, 4=merge) and CME_IS_AMEND (0/1).
 ;------------------------------------------------------------------------------
 CME_CHECK_CMD:
 	XOR	A
@@ -6266,8 +6266,16 @@ CCC_CHK_REV:
 	LD	HL,(CMD_PTR)
 	LD	DE,KW_REVERT
 	CALL	MATCH_WORD
-	JP	NZ,CCC_NO
+	JR	NZ,CCC_CHK_MRG
 	LD	A,3
+	LD	(CME_MODE),A
+	JR	CCC_SCAN
+CCC_CHK_MRG:
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_MERGE
+	CALL	MATCH_WORD
+	JP	NZ,CCC_NO
+	LD	A,4
 	LD	(CME_MODE),A
 
 CCC_SCAN:
@@ -6319,6 +6327,9 @@ CCC_SH_CT:
 	JR	Z,CCC_SH_NO
 	CP	'A'
 	JR	NZ,CCC_SH_TAG
+	LD	A,(CME_MODE)
+	CP	2
+	JR	NZ,CCC_SH_NX
 	LD	A,1
 	LD	(CME_HAS_ANNOT),A
 	JR	CCC_SH_NX
@@ -6388,7 +6399,7 @@ CCC_TB_SK:
 CCC_POS_Q:
 	LD	A,(CME_MODE)
 	CP	3
-	JR	NZ,CCC_SKIP_Q
+	JR	C,CCC_SKIP_Q
 	LD	A,1
 	LD	(CME_HAS_ANNOT),A
 CCC_SKIP_Q:
@@ -6405,7 +6416,7 @@ CCC_SQ_LP:
 CCC_POS_TOK:
 	LD	A,(CME_MODE)
 	CP	3
-	JR	NZ,CCC_NEXT_TOK
+	JR	C,CCC_NEXT_TOK
 	LD	(CME_REV_PTR),HL
 	LD	A,1
 	LD	(CME_HAS_ANNOT),A
@@ -6763,6 +6774,37 @@ CFH_NL:
 
 CME_SEED_NEW_MSG:
 	CALL	CME_CLEAR_BUF
+	LD	A,(CME_MODE)
+	CP	4
+	JR	NZ,CSNM_B1
+	; Pre-fill Line 0 with "Merge branch '<ref>'" when target token known
+	LD	HL,(CME_REV_PTR)
+	LD	A,H
+	OR	L
+	JR	Z,CSNM_B1
+	LD	DE,CME_BUF
+	LD	HL,STR_CME_MPFX
+	CALL	COPY_STR_Z
+	DEC	DE			; Back up over NUL
+	LD	HL,(CME_REV_PTR)
+	LD	B,48
+CSNM_MCP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CSNM_MCD
+	CP	' '
+	JR	Z,CSNM_MCD
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	CSNM_MCP
+CSNM_MCD:
+	LD	A,27H			; Closing single quote '\''
+	LD	(DE),A
+	INC	DE
+	XOR	A
+	LD	(DE),A
+CSNM_B1:
 	LD	HL,STR_CME_BLANK
 	CALL	CME_APPEND_STR		; Line 1 blank
 	LD	A,(CME_MODE)
@@ -6770,6 +6812,8 @@ CME_SEED_NEW_MSG:
 	JR	Z,CSNM_TAG
 	CP	3
 	JR	Z,CSNM_REV
+	CP	4
+	JR	Z,CSNM_MRG
 	LD	HL,STR_CME_NEW1
 	JR	CSNM_L1
 CSNM_TAG:
@@ -6777,6 +6821,9 @@ CSNM_TAG:
 	JR	CSNM_L1
 CSNM_REV:
 	LD	HL,STR_CME_REV1
+	JR	CSNM_L1
+CSNM_MRG:
+	LD	HL,STR_CME_MRG1
 CSNM_L1:
 	CALL	CME_APPEND_STR
 	LD	HL,STR_CME_HINT2
@@ -7754,8 +7801,14 @@ CDH_CHK_TAG:
 	JR	CDH_CHK_LEN
 CDH_CHK_REV:
 	CP	3
-	JR	NZ,CDH_CHK_LEN
+	JR	NZ,CDH_CHK_MRG
 	LD	HL,STR_CME_HREV
+	CALL	CME_HDR_PUTS
+	JR	CDH_CHK_LEN
+CDH_CHK_MRG:
+	CP	4
+	JR	NZ,CDH_CHK_LEN
+	LD	HL,STR_CME_HMRG
 	CALL	CME_HDR_PUTS
 CDH_CHK_LEN:
 	; Show [>72] warning if Line 1 subject exceeds 72 characters
@@ -9202,6 +9255,7 @@ KW_ADD:		DB	"ADD",0
 KW_COMMIT:	DB	"COMMIT",0
 KW_TAG:		DB	"TAG",0
 KW_REVERT:	DB	"REVERT",0
+KW_MERGE:	DB	"MERGE",0
 KW_DASH_F:	DB	"-F",0
 KW_DASH_I:	DB	"-I",0
 KW_INTER:	DB	"--INTERACTIVE",0
@@ -9235,6 +9289,7 @@ TBL_CME_NOEDIT:	DB	"--MESSAGE",0
 		DB	"--SHORT",0
 		DB	"--PORCELAIN",0
 		DB	"--NO-COMMIT",0
+		DB	"--FF-ONLY",0
 		DB	"--ABORT",0
 		DB	"--CONTINUE",0
 		DB	"--SKIP",0
@@ -9256,6 +9311,7 @@ STR_CME_HDR:	DB	" GIT.COM Commit [",0
 STR_CME_HAMD:	DB	" (--amend)",0
 STR_CME_HTAG:	DB	" (tag)",0
 STR_CME_HREV:	DB	" (revert)",0
+STR_CME_HMRG:	DB	" (merge)",0
 STR_CME_LONG:	DB	" [>72]",0
 STR_CME_LN:	DB	"Ln ",0
 STR_CME_CL:	DB	" Col ",0
@@ -9266,6 +9322,8 @@ STR_CME_NEW1:	DB	"# Enter commit message "
 		DB	"(Line 1: title, blank line, body).",0
 STR_CME_TAG1:	DB	"# Enter annotated tag message.",0
 STR_CME_REV1:	DB	"# Enter revert commit message.",0
+STR_CME_MRG1:	DB	"# Enter merge commit message.",0
+STR_CME_MPFX:	DB	"Merge branch ",27H,0
 STR_CME_AMEND1:	DB	"# Editing existing commit message (--amend).",0
 STR_CME_DRAFT1:	DB	"# Reloaded saved draft from GITMSG.TMP.",0
 STR_CME_HINT2:	DB	"# Lines starting with '#' are ignored by Git.",0
@@ -9296,8 +9354,8 @@ MSG_USAGE:	DB	"CP/NET-GIT v1.2 - Usage:",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] <cmd> [args]",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] -I  (interactive, "
 		DB	"case-sensitive)",0DH,0AH
-		DB	"  GIT COMMIT [--AMEND] | TAG -A | REVERT <R>"
-		DB	" (editor)",0DH,0AH
+		DB	"  GIT COMMIT [--AMEND] | TAG -A | REVERT | MERGE"
+		DB	" (ed)",0DH,0AH
 		DB	"  GIT COMMIT -F <FILE>",0DH,0AH
 		DB	"  GIT INIT <TAG> [REPO]",0DH,0AH
 		DB	"  GIT CLONE [-F <URLF>] <TAG> [URL] [opts]",0DH,0AH
@@ -9310,8 +9368,8 @@ MSG_INTER_BAN:	DB	"CP/NET-GIT interactive (case-sensitive; "
 MSG_INTER_P1:	DB	"git",0
 MSG_INTER_P2:	DB	"> ",0
 MSG_INTER_HELP:	DB	"Enter Git commands (exact case preserved):",0DH,0AH
-		DB	"  commit [--amend] | tag -a <T> | revert <R>"
-		DB	" (built-in editor)",0DH,0AH
+		DB	"  commit [--amend] | tag -a | revert | merge "
+		DB	"(built-in editor)",0DH,0AH
 		DB	"  branch -m MAIN main | checkout -b MyBr",0DH,0AH
 		DB	"  remote add origin https://host/User/Repo.git"
 		DB	0DH,0AH
