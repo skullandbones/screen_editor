@@ -1,5 +1,7 @@
 /* HASH.C - Open-addressed linear-probing hash table for SECZ80. */
 
+#include <stdio.h>
+
 #define HCAP 16
 
 char *ht_keys[16];

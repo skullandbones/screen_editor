@@ -1,5 +1,7 @@
 /* SUDOKU.C - 4x4 Shidoku recursive backtracking solver for SECZ80. */
 
+#include <stdio.h>
+
 char board[16];
 int tries;
 

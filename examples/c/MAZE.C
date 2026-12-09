@@ -1,5 +1,7 @@
 /* MAZE.C - Recursive DFS ASCII maze solver (11x7) for SECZ80. */
 
+#include <stdio.h>
+
 #define MW 11
 #define MH 7
 

@@ -1,5 +1,7 @@
 /* SIEVE.C - Sieve of Eratosthenes primes <= 200 and twin primes. */
 
+#include <stdio.h>
+
 #define LIMIT 200
 
 char comp[201];

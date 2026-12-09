@@ -1,5 +1,7 @@
 /* LIFE.C - Conway's Game of Life (12x6 toroidal grid) for SECZ80. */
 
+#include <stdio.h>
+
 #define W 12
 #define H 6
 #define SZ 72

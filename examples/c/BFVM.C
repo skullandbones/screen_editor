@@ -1,5 +1,7 @@
 /* BFVM.C - Brainfuck virtual machine executing HI_Z80! for SECZ80. */
 
+#include <stdio.h>
+
 char tape[32];
 int dp;
 int ops;

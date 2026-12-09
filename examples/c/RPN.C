@@ -1,5 +1,7 @@
 /* RPN.C - Reverse Polish Notation expression evaluator for SECZ80. */
 
+#include <stdio.h>
+
 int stk[16];
 int sp;
 
