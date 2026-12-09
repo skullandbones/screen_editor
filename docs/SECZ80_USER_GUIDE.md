@@ -98,6 +98,15 @@ erases prior copies inside the target user area (`USER <N>` + `ERA`), invokes
 `A:XM R J1:<FILE>` from `USER 0` so RomWBW resolves `A0:XM.COM`, and restores
 `USER 0` upon completion or abort.
 
+To transfer **all** CP/M-80 relevant files (core SE binaries, CP/M-80 plugins,
+guides, SECZ80 toolchain, CRLF headers, C examples, and `HELLO.ASM`, excluding
+ZX Spectrum Next files and `PLUGIN.CFG`) in one batch to a single destination
+drive/user (default `J:`):
+
+```bash
+python3 send_binaries.py --all -p /dev/ttyUSB0 -d J:
+```
+
 ### Validating C89 & `argc`/`argv` on CP/M
 
 Compile and run the bundled `C89TEST.C` suite directly on RomWBW CP/M:
