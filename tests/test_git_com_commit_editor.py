@@ -6,20 +6,25 @@ virtual HBIOS Unit 1 CP/NET-GIT responder (GITSIM.COM at 0xC400) and verifies:
   Step 1: Assemble GITSIM.COM, inject GIT.COM, GITSIM.COM, and CONFIG.GIT
           onto workspace-local disks/hd1k_combo.img, boot RomWBW to C>.
   Step 2: Interactive `git [CEXAMPLE]> commit --amend` -> verifies HEAD fetch
-          via `log -1 --format=%B`, pre-populated editor with `(--amend)`
+          via `log -1 --format=%B`, `status --short` `#` preview, `(--amend)`
           header, Ctrl+K/type/Down/End/Enter editing, Ctrl+S save & upload via
           FNC_GIT_EXEC sub=0 + FLAG_USE_BODY, and return to `git [CEXAMPLE]>`.
-  Step 3: Interactive `git [CEXAMPLE]> commit` -> fresh template, typing with
-          Backspace, Left, Delete, Enter multi-line body, Ctrl+S save & upload.
+  Step 3: Interactive `git [CEXAMPLE]> commit` -> fresh template + `status`
+          `#` summary, live `[>72]` subject-length indicator, `Ctrl+L` full
+          redraw, and Backspace/Left/Delete/Enter multi-line editing.
   Step 4: Cancel with standalone ESC (`Commit cancelled.`), empty commit guard
-          (`Aborting commit due to empty commit message.`), and no-editor
-          pass-through for `commit --amend --no-edit` and `commit -am "Quick"`.
-  Step 5: Annotated `tag -a v1.0` built-in editor + single-shot CP/M CLI
-          `GIT COMMIT --AMEND` end-to-end verification.
-  Step 6: Real host CpnetGitService + real git repo verification of
-          `log -1 --format=%B`, `commit --amend` (interactive `cflags=0x01`),
-          and `COMMIT --AMEND` (CCP uppercase `cflags=0x05`) with `#` comment
-          stripping.
+          (`Aborting commit due to empty commit message.`), no-editor
+          pass-through (`commit --amend --no-edit`, `commit -am "Quick"`), and
+          interactive `help` text verification.
+  Step 5: Annotated `tag -a v1.0` and `revert HEAD` (with `-m 1` mainline
+          check and `--no-edit`/`-n` bypass) in interactive mode.
+  Step 6: Failed commit (`EXEC_RC=1`) draft auto-save to `GITMSG.TMP` (with
+          `#` comments stripped), `TYPE GITMSG.TMP`, retry via
+          `GIT COMMIT -F GITMSG.TMP`, and single-shot `GIT COMMIT --AMEND`.
+  Step 7: Real host CpnetGitService + real git repo verification of
+          `log -1 --format=%B`, `status --short`, `commit --amend`
+          (interactive & CCP uppercase), and real `revert HEAD` with custom
+          uploaded message body.
 """
 
 import os
@@ -453,7 +458,7 @@ DE_RUN:
 \t; Check if cmd starts with "log"
 \tLD\tA,(HL)
 \tCP\t'l'
-\tJR\tNZ,DE_NORMAL
+\tJR\tNZ,DE_CHK_STAT
 \tINC\tHL
 \tLD\tA,(HL)
 \tCP\t'o'
@@ -467,12 +472,45 @@ DE_RUN:
 \tLD\t(OUT_PTR),HL
 \tLD\tHL,HEAD_MSG_END - HEAD_MSG
 \tLD\t(OUT_LEN),HL
-\tJR\tDE_RET_OK
+\tJP\tDE_RET_OK
+DE_CHK_STAT:
+\t; Check if cmd starts with "sta" (status --short)
+\tCP\t's'
+\tJR\tNZ,DE_NORMAL
+\tINC\tHL
+\tLD\tA,(HL)
+\tCP\t't'
+\tJR\tNZ,DE_N2
+\tINC\tHL
+\tLD\tA,(HL)
+\tCP\t'a'
+\tJR\tNZ,DE_N3
+\tLD\tHL,STAT_MSG
+\tLD\t(OUT_PTR),HL
+\tLD\tHL,STAT_MSG_END - STAT_MSG
+\tLD\t(OUT_LEN),HL
+\tJP\tDE_RET_OK
 DE_N3:
 \tDEC\tHL
 DE_N2:
 \tDEC\tHL
 DE_NORMAL:
+\t; Check for simulated failure command "commit --fail" (len>=13, [9]=='f')
+\tXOR\tA
+\tLD\t(FAIL_FLAG),A
+\tLD\tA,(CMD_LEN_R)
+\tCP\t13
+\tJR\tC,DE_NF
+\tPUSH\tHL
+\tLD\tDE,9
+\tADD\tHL,DE
+\tLD\tA,(HL)
+\tPOP\tHL
+\tCP\t'f'
+\tJR\tNZ,DE_NF
+\tLD\tA,1
+\tLD\t(FAIL_FLAG),A
+DE_NF:
 \t; Build "EXEC|B=<0|1>|CMD=<cmd>|BODY=<body_lines>\\r\\n" in DYN_OUT
 \tPUSH\tHL\t\t\t; save cmd ptr
 \tLD\tDE,DYN_OUT
@@ -534,6 +572,12 @@ DE_NO_B:
 \tLD\t(OUT_PTR),HL
 \tLD\tHL,0
 \tLD\t(CAP_LEN),HL
+\tLD\tA,(FAIL_FLAG)
+\tOR\tA
+\tJR\tZ,DE_RET_OK
+\tLD\tHL,R_EXEC_FAIL
+\tLD\tA,8
+\tJP\tCOPY_RESP
 DE_RET_OK:
 \tLD\tHL,R_EXEC_OK
 \tLD\tA,8
@@ -613,6 +657,7 @@ HDR_TX:\t\tDB\t01H,81H,0FFH,00H,20H,00H,00H
 R_PROBE:\tDB\t0,'G','T',1,0,1DH,1
 R_HASH:\t\tDB\t0,0,0,0,0,0
 R_EXEC_OK:\tDB\t0,0,1,4,"main"
+R_EXEC_FAIL:\tDB\t0,1,1,4,"main"
 
 S_EXEC_B:\tDB\t"EXEC|B=",0
 S_CMD:\t\tDB\t"|CMD=",0
@@ -621,6 +666,9 @@ S_BODY:\t\tDB\t"|BODY=",0
 HEAD_MSG:\tDB\t"Old commit title",0DH,0AH,0DH,0AH
 \t\tDB\t"Old body line 1",0DH,0AH
 HEAD_MSG_END:
+STAT_MSG:\tDB\t"M  MAIN.ASM",0DH,0AH
+\t\tDB\t"?? NOTES.TXT",0DH,0AH
+STAT_MSG_END:
 
 RX_ST:\t\tDB\t0
 RX_POS:\t\tDB\t0
@@ -629,6 +677,7 @@ TX_CNT:\t\tDB\t0
 TX_RD:\t\tDW\t0
 RESP_LEN:\tDB\t0
 CMD_LEN_R:\tDB\t0
+FAIL_FLAG:\tDB\t0
 OUT_PTR:\tDW\t0
 OUT_LEN:\tDW\t0
 CAP_LEN:\tDW\t0
@@ -768,14 +817,16 @@ def main() -> int:
             return 1
 
         os.write(master, b"commit --amend\r")
-        out_ed = read_until(master, b"Arrows/Home/End/BS/Del", timeout=20.0)
+        out_ed = read_until(master, b"^L: Redraw | Arrows/BS/Del", timeout=20.0)
         out_ed += drain_pty(master, idle_s=0.3, max_s=1.0)
         plain_ed = strip_ansi(out_ed)
         if (b"GIT.COM Commit [CEXAMPLE] (--amend)" not in plain_ed or
                 b"Old commit title" not in plain_ed or
-                b"Old body line 1" not in plain_ed):
+                b"Old body line 1" not in plain_ed or
+                b"# Changes (status --short):" not in plain_ed or
+                b"#   M  MAIN.ASM" not in plain_ed):
             print(
-                f"[-] Step 2: --amend editor missing pre-populated HEAD msg. "
+                f"[-] Step 2: --amend editor missing HEAD or status summary. "
                 f"Buffer: {repr(plain_ed[-350:])}",
                 flush=True,
             )
@@ -811,25 +862,62 @@ def main() -> int:
         )
 
         # ------------------------------------------------------------------
-        # Step 3: Interactive `git [CEXAMPLE]> commit` with BS/Del/Enter
+        # Step 3: Interactive `commit` (status, [>72], Ctrl+L, BS/Left/Del)
         # ------------------------------------------------------------------
         print(
-            "[*] Step 3: Testing fresh `commit` editor (BS/Left/Del/Enter)...",
+            "[*] Step 3: Testing fresh `commit` (status, [>72], Ctrl+L, "
+            "editing)...",
             flush=True,
         )
         os.write(master, b"commit\r")
-        out_c = read_until(master, b"Arrows/Home/End/BS/Del", timeout=15.0)
+        out_c = read_until(master, b"^L: Redraw | Arrows/BS/Del", timeout=15.0)
         out_c += drain_pty(master, idle_s=0.3, max_s=1.0)
         plain_c = strip_ansi(out_c)
         if (b"GIT.COM Commit [CEXAMPLE]" not in plain_c or
-                b"# Enter commit message" not in plain_c):
+                b"# Enter commit message" not in plain_c or
+                b"# Changes (status --short):" not in plain_c or
+                b"#   M  MAIN.ASM" not in plain_c or
+                b"#   ?? NOTES.TXT" not in plain_c):
             print(
-                f"[-] Step 3: Fresh commit editor template missing. "
+                f"[-] Step 3: Fresh commit editor template/status missing. "
                 f"Buffer: {repr(plain_c[-350:])}",
                 flush=True,
             )
             return 1
 
+        # Verify live [>72] indicator at 73 chars, then clear via BS + Ctrl+L
+        for _ in range(4):
+            os.write(master, b"A" * 16)
+            drain_pty(master, idle_s=0.15, max_s=1.0)
+        os.write(master, b"A" * 9)
+        out_73 = read_until(master, b"[>72]", timeout=10.0)
+        out_73 += drain_pty(master, idle_s=0.2, max_s=0.8)
+        if b"[>72]" not in strip_ansi(out_73):
+            print(
+                f"[-] Step 3: [>72] subject warning missing at 73 chars. "
+                f"Buffer: {repr(strip_ansi(out_73)[-300:])}",
+                flush=True,
+            )
+            return 1
+        os.write(master, b"\x08")  # Back to 72 chars
+        drain_pty(master, idle_s=0.2, max_s=0.8)
+        os.write(master, b"\x0c")  # Ctrl+L full redraw
+        out_rl = read_until(master, b"^L: Redraw | Arrows/BS/Del", timeout=10.0)
+        out_rl += drain_pty(master, idle_s=0.25, max_s=0.8)
+        plain_rl = strip_ansi(out_rl)
+        if (b"GIT.COM Commit [CEXAMPLE]" not in plain_rl or
+                b"[>72]" in plain_rl):
+            print(
+                f"[-] Step 3: Ctrl+L redraw failed or stale [>72] shown. "
+                f"Buffer: {repr(plain_rl[-300:])}",
+                flush=True,
+            )
+            return 1
+
+        # Clear line 0 via Ctrl+K, then Enter to open blank line 0 again?
+        # Simpler: Ctrl+K deletes line 0 (now blank line 1 is at row 0).
+        os.write(master, b"\x0b")
+        time.sleep(0.15)
         # Type "Add C99x" + BS + " ok", Enter, Enter, "BodyX", Left, Ctrl+D
         os.write(master, b"Add C99x\x08 ok\r\rBodyX")
         time.sleep(0.2)
@@ -846,19 +934,31 @@ def main() -> int:
             )
             return 1
         print(
-            "[+] Step 3: Fresh `commit` editing (BS/Left/Del/Enter) verified.",
+            "[+] Step 3: Fresh `commit` (status, [>72], Ctrl+L, BS/Del) "
+            "verified.",
             flush=True,
         )
 
         # ------------------------------------------------------------------
-        # Step 4: ESC cancel, empty msg guard, and no-editor pass-through
+        # Step 4: ESC cancel, empty guard, pass-through, and help text
         # ------------------------------------------------------------------
         print(
-            "[*] Step 4: Testing ESC cancel, empty guard, and pass-through...",
+            "[*] Step 4: Testing ESC cancel, empty guard, pass-through, "
+            "and help...",
             flush=True,
         )
+        os.write(master, b"help\r")
+        out_hp = read_until(master, b"git [CEXAMPLE]> ", timeout=10.0)
+        if b"revert <R> (built-in editor)" not in strip_ansi(out_hp):
+            print(
+                f"[-] Step 4: Interactive help missing built-in editor note. "
+                f"Buffer: {repr(strip_ansi(out_hp)[-300:])}",
+                flush=True,
+            )
+            return 1
+
         os.write(master, b"commit\r")
-        read_until(master, b"Arrows/Home/End/BS/Del", timeout=15.0)
+        read_until(master, b"^L: Redraw | Arrows/BS/Del", timeout=15.0)
         drain_pty(master, idle_s=0.2, max_s=0.8)
         os.write(master, b"\x1b")  # Standalone ESC -> abort
         out_can = read_until(master, b"git [CEXAMPLE]> ", timeout=15.0)
@@ -871,7 +971,7 @@ def main() -> int:
             return 1
 
         os.write(master, b"commit\r")
-        read_until(master, b"Arrows/Home/End/BS/Del", timeout=15.0)
+        read_until(master, b"^L: Redraw | Arrows/BS/Del", timeout=15.0)
         drain_pty(master, idle_s=0.2, max_s=0.8)
         os.write(master, b"\x13")  # Ctrl+S on empty/comments-only buffer
         out_emp = read_until(master, b"git [CEXAMPLE]> ", timeout=15.0)
@@ -909,20 +1009,20 @@ def main() -> int:
             )
             return 1
         print(
-            "[+] Step 4: ESC cancel, empty guard, and --no-edit/-am bypass "
+            "[+] Step 4: Help text, ESC cancel, empty guard, and bypass "
             "verified.",
             flush=True,
         )
 
         # ------------------------------------------------------------------
-        # Step 5: Annotated `tag -a v1.0` & single-shot `GIT COMMIT --AMEND`
+        # Step 5: `tag -a v1.0` and `revert HEAD` (-m/--no-edit/-n)
         # ------------------------------------------------------------------
         print(
-            "[*] Step 5: Testing `tag -a v1.0` and CLI `GIT COMMIT --AMEND`...",
+            "[*] Step 5: Testing `tag -a v1.0` and `revert` editor flows...",
             flush=True,
         )
         os.write(master, b"tag -a v1.0\r")
-        out_tg = read_until(master, b"Arrows/Home/End/BS/Del", timeout=15.0)
+        out_tg = read_until(master, b"^L: Redraw | Arrows/BS/Del", timeout=15.0)
         out_tg += drain_pty(master, idle_s=0.25, max_s=0.8)
         if b"GIT.COM Commit [CEXAMPLE] (tag)" not in strip_ansi(out_tg):
             print(
@@ -943,23 +1043,139 @@ def main() -> int:
             )
             return 1
 
-        # Exit interactive shell and test single-shot CP/M CLI
+        # Verify `revert HEAD` opens (revert) editor and uploads body
+        os.write(master, b"revert HEAD\r")
+        out_rv = read_until(master, b"^L: Redraw | Arrows/BS/Del", timeout=15.0)
+        out_rv += drain_pty(master, idle_s=0.25, max_s=0.8)
+        plain_rv = strip_ansi(out_rv)
+        if (b"GIT.COM Commit [CEXAMPLE] (revert)" not in plain_rv or
+                b"# Enter revert commit message." not in plain_rv):
+            print(
+                f"[-] Step 5: Revert editor header/template missing. "
+                f"Buffer: {repr(plain_rv[-300:])}",
+                flush=True,
+            )
+            return 1
+        os.write(master, b"Revert bad patch\x13")
+        out_rv2 = read_until(master, b"git [CEXAMPLE]> ", timeout=15.0)
+        if (b"EXEC|B=1|CMD=revert HEAD|BODY=Revert bad patch^"
+                not in strip_ansi(out_rv2)):
+            print(
+                f"[-] Step 5: Revert payload mismatch. "
+                f"Buffer: {repr(strip_ansi(out_rv2)[-300:])}",
+                flush=True,
+            )
+            return 1
+
+        # Verify `-m 1` (mainline) still opens editor, while --no-edit/-n skip
+        os.write(master, b"revert -m 1 HEAD\r")
+        out_rm = read_until(master, b"^L: Redraw | Arrows/BS/Del", timeout=15.0)
+        drain_pty(master, idle_s=0.2, max_s=0.8)
+        if b"GIT.COM Commit [CEXAMPLE] (revert)" not in strip_ansi(out_rm):
+            print(
+                f"[-] Step 5: revert -m 1 failed to open editor. "
+                f"Buffer: {repr(strip_ansi(out_rm)[-300:])}",
+                flush=True,
+            )
+            return 1
+        os.write(master, b"\x1b")  # Abort cleanly
+        read_until(master, b"git [CEXAMPLE]> ", timeout=15.0)
+
+        os.write(master, b"revert --no-edit HEAD\r")
+        out_rne = read_until(master, b"git [CEXAMPLE]> ", timeout=15.0)
+        if b"EXEC|B=0|CMD=revert --no-edit HEAD|BODY=" not in strip_ansi(
+            out_rne
+        ):
+            print(
+                f"[-] Step 5: revert --no-edit did not bypass editor. "
+                f"Buffer: {repr(strip_ansi(out_rne)[-300:])}",
+                flush=True,
+            )
+            return 1
+
+        os.write(master, b"revert -n HEAD\r")
+        out_rn = read_until(master, b"git [CEXAMPLE]> ", timeout=15.0)
+        if b"EXEC|B=0|CMD=revert -n HEAD|BODY=" not in strip_ansi(out_rn):
+            print(
+                f"[-] Step 5: revert -n did not bypass editor. "
+                f"Buffer: {repr(strip_ansi(out_rn)[-300:])}",
+                flush=True,
+            )
+            return 1
+        print(
+            "[+] Step 5: `tag -a` and `revert` (-m/--no-edit/-n) verified.",
+            flush=True,
+        )
+
+        # ------------------------------------------------------------------
+        # Step 6: Failed commit draft save to GITMSG.TMP, -F retry, CLI amend
+        # ------------------------------------------------------------------
+        print(
+            "[*] Step 6: Testing GITMSG.TMP draft save, -F retry, and CLI "
+            "`GIT COMMIT --AMEND`...",
+            flush=True,
+        )
+        os.write(master, b"commit --fail\r")
+        read_until(master, b"^L: Redraw | Arrows/BS/Del", timeout=15.0)
+        drain_pty(master, idle_s=0.2, max_s=0.8)
+        os.write(master, b"Saved Draft Title\r\rSaved draft body\x13")
+        out_fl = read_until(master, b"git [CEXAMPLE]> ", timeout=20.0)
+        plain_fl = strip_ansi(out_fl)
+        if (b"Saved draft to GITMSG.TMP (retry with commit -F GITMSG.TMP)."
+                not in plain_fl):
+            print(
+                f"[-] Step 6: Failed commit did not save GITMSG.TMP draft. "
+                f"Buffer: {repr(plain_fl[-350:])}",
+                flush=True,
+            )
+            return 1
+
+        # Exit interactive shell and inspect GITMSG.TMP + CLI retry/amend
         os.write(master, b"quit\r")
         out_q = read_until(master, b"C>", timeout=10.0)
         if b"C>" not in out_q:
             print(
-                f"[-] Step 5: Failed exiting GIT -I. "
+                f"[-] Step 6: Failed exiting GIT -I. "
                 f"Buffer: {repr(out_q[-250:])}",
                 flush=True,
             )
             return 1
 
+        os.write(master, b"TYPE GITMSG.TMP\r")
+        out_ty = read_until(master, b"C>", timeout=10.0)
+        if (b"Saved Draft Title" not in out_ty or
+                b"Saved draft body" not in out_ty or
+                b"# Enter" in out_ty or
+                b"# Changes" in out_ty):
+            print(
+                f"[-] Step 6: GITMSG.TMP content invalid. "
+                f"Buffer: {repr(out_ty[-300:])}",
+                flush=True,
+            )
+            return 1
+
+        os.write(master, b"GIT COMMIT -F GITMSG.TMP\r")
+        out_rf = read_until(master, b"C>", timeout=15.0)
+        plain_rf = strip_ansi(out_rf)
+        if (b"EXEC|B=1|CMD=COMMIT" not in plain_rf or
+                b"|BODY=Saved Draft Title\r^\r^Saved draft body\r^"
+                not in plain_rf):
+            print(
+                f"[-] Step 6: Retry with -F GITMSG.TMP failed. "
+                f"Buffer: {repr(plain_rf[-300:])}",
+                flush=True,
+            )
+            return 1
+
+        # Verify single-shot CP/M CLI `GIT COMMIT --AMEND`
         os.write(master, b"GIT COMMIT --AMEND\r")
-        out_cli = read_until(master, b"Arrows/Home/End/BS/Del", timeout=20.0)
+        out_cli = read_until(
+            master, b"^L: Redraw | Arrows/BS/Del", timeout=20.0
+        )
         out_cli += drain_pty(master, idle_s=0.3, max_s=1.0)
         if b"Old commit title" not in strip_ansi(out_cli):
             print(
-                f"[-] Step 5: Single-shot GIT COMMIT --AMEND missing HEAD. "
+                f"[-] Step 6: Single-shot GIT COMMIT --AMEND missing HEAD. "
                 f"Buffer: {repr(strip_ansi(out_cli)[-300:])}",
                 flush=True,
             )
@@ -969,32 +1185,33 @@ def main() -> int:
         if (b"EXEC|B=1|CMD=COMMIT --AMEND|BODY=Old commit title^^"
                 b"Old body line 1^" not in strip_ansi(out_cli2)):
             print(
-                f"[-] Step 5: Single-shot COMMIT --AMEND payload mismatch. "
+                f"[-] Step 6: Single-shot COMMIT --AMEND payload mismatch. "
                 f"Buffer: {repr(strip_ansi(out_cli2)[-350:])}",
                 flush=True,
             )
             return 1
         print(
-            "[+] Step 5: Annotated `tag -a` and CLI `GIT COMMIT --AMEND` "
-            "verified.",
+            "[+] Step 6: GITMSG.TMP draft save, `-F` retry, and CLI "
+            "`GIT COMMIT --AMEND` verified.",
             flush=True,
         )
 
         # ------------------------------------------------------------------
-        # Step 6: Real CpnetGitService + real git repo `--amend` round-trip
+        # Step 7: Real CpnetGitService + real git (`--amend`, `status`,
+        #         and `revert HEAD` with custom message)
         # ------------------------------------------------------------------
         print(
-            "[*] Step 6: Verifying real CpnetGitService `log -1 --format=%B` "
-            "and `commit --amend`...",
+            "[*] Step 7: Verifying real CpnetGitService `--amend`, "
+            "`status --short`, and `revert`...",
             flush=True,
         )
         ok_srv, srv_msg = verify_real_cpnet_amend(tmpdir)
         if not ok_srv:
-            print(f"[-] Step 6: {srv_msg}", flush=True)
+            print(f"[-] Step 7: {srv_msg}", flush=True)
             return 1
         print(
-            "[+] Step 6: Real CpnetGitService `--amend` (interactive & CCP "
-            "uppercase) verified.",
+            "[+] Step 7: Real CpnetGitService `--amend`, `status --short`, "
+            "and `revert HEAD` verified.",
             flush=True,
         )
 
@@ -1148,6 +1365,48 @@ def verify_real_cpnet_amend(tmpdir: str):
     rc, head2 = run_exec(b"log -1 --format=%B", cflags=0)
     if b"CCP Amended Title" not in head2 or b"# ignored" in head2:
         return False, f"amended HEAD2 mismatch: {head2!r}"
+
+    # 6d: Modify MAIN.ASM -> verify `status --short`, commit, then `revert`
+    payload2 = b"; init\r\n; change2\r\n"
+    r_q0 = srv.handle_payload(
+        sid, FNC_GIT_PUT_FILE,
+        bytes([sess, 0, len(tag)]) + tag + b"MAIN    ASM",
+    )
+    r_q1 = srv.handle_payload(
+        sid, FNC_GIT_PUT_FILE, bytes([sess, 1]) + payload2
+    )
+    r_q2 = srv.handle_payload(
+        sid, FNC_GIT_PUT_FILE,
+        bytes([sess, 2]) + struct.pack("<I", crc32_u32(payload2)),
+    )
+    if (not r_q0 or r_q0[0] != GIT_OK or not r_q1 or r_q1[0] != GIT_OK or
+            not r_q2 or r_q2[0] != GIT_OK):
+        return False, f"Put2 failed: {r_q0!r} {r_q1!r} {r_q2!r}"
+
+    rc, out_st = run_exec(b"status --short", cflags=0)
+    if rc != 0 or b"M MAIN.ASM" not in out_st:
+        return False, f"status --short mismatch: rc={rc} out={out_st!r}"
+
+    rc, out_c2 = run_exec(b'commit -am "Second commit"')
+    if rc != 0:
+        return False, f"second commit failed: {out_c2!r}"
+
+    rev_body = (
+        b"Custom revert title\n\nReverting second change.\n"
+        b"# Enter revert commit message.\n"
+    )
+    rc, out_rv = run_exec(b"revert HEAD", cflags=0, body_b=rev_body)
+    if rc != 0:
+        return False, f"revert HEAD with body failed: rc={rc} out={out_rv!r}"
+    rc, head3 = run_exec(b"log -1 --format=%B", cflags=0)
+    if (b"Custom revert title\r\n\r\nReverting second change." not in head3 or
+            b"# Enter" in head3):
+        return False, f"revert HEAD message mismatch: {head3!r}"
+    main_path = os.path.join(repos, "CEXAMPLE", "MAIN.ASM")
+    with open(main_path, "rb") as fp:
+        rev_bytes = fp.read()
+    if rev_bytes != b"; init\n":
+        return False, f"reverted MAIN.ASM bytes mismatch: {rev_bytes!r}"
     return True, "OK"
 
 
