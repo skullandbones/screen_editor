@@ -326,6 +326,8 @@ IL_DO_HELP:
 ; Normal Git Command Flow: Pre-Sync -> GIT_EXEC -> Print Output -> Post-Sync
 ;------------------------------------------------------------------------------
 RUN_GIT_CMD:
+	XOR	A
+	LD	(CME_USED_ED),A
 	; Pre-sync local tracked files (plus explicit ADD target if any)
 	CALL	DO_PRE_SYNC
 
@@ -343,10 +345,17 @@ RGC_CHK_EDIT:
 RGC_EXEC:
 	; Execute git command via FNC_GIT_EXEC (sub=1)
 	CALL	DO_GIT_EXEC
-	JP	C,CMD_DONE
-
+	JR	NC,RGC_EXEC_OK
+	CALL	CME_MAYBE_SAVE_DRAFT
+	JP	CMD_DONE
+RGC_EXEC_OK:
 	; Stream stdout/stderr to CP/M console
 	CALL	STREAM_GIT_OUTPUT
+
+	; Preserve editor draft locally if host git returned non-zero RC
+	LD	A,(EXEC_RC)
+	OR	A
+	CALL	NZ,CME_MAYBE_SAVE_DRAFT
 
 	; Post-sync if host reported FLAG_MUTATED or command was ADD/RM/CO
 	LD	A,(EXEC_FLAGS)
@@ -6154,8 +6163,14 @@ MECM_SAVE:
 	RET
 
 MECM_UP:
+	LD	A,1
+	LD	(CME_USED_ED),A
 	CALL	CME_UPLOAD_BODY
-	RET	C
+	JR	NC,MECM_UP_OK
+	CALL	CME_MAYBE_SAVE_DRAFT
+	SCF
+	RET
+MECM_UP_OK:
 	LD	A,1
 	LD	(HAS_MSG_FILE),A	; Trigger FLAG_USE_BODY in DO_GIT_EXEC
 	OR	A
@@ -7542,6 +7557,96 @@ CFP_ERR:
 	SCF
 	RET
 
+;------------------------------------------------------------------------------
+; CME_MAYBE_SAVE_DRAFT: Writes non-comment CME_BUF lines to GITMSG.TMP (CRLF)
+; if the built-in editor was used and the subsequent commit/upload failed.
+;------------------------------------------------------------------------------
+CME_MAYBE_SAVE_DRAFT:
+	LD	A,(CME_USED_ED)
+	OR	A
+	RET	Z
+	XOR	A
+	LD	(CME_USED_ED),A
+	; Find last row index containing real (non-empty, non-'#') text
+	LD	A,(CME_LINE_CNT)
+	OR	A
+	RET	Z
+	LD	B,A
+CMSD_FIND:
+	DEC	B
+	LD	A,B
+	CALL	CME_LINE_PTR
+	CALL	CME_LINE_CLASS		; A=0 empty, 1 comment, 2 text
+	CP	2
+	JR	Z,CMSD_GOT_LAST
+	LD	A,B
+	OR	A
+	JR	NZ,CMSD_FIND
+	RET				; Nothing to save
+CMSD_GOT_LAST:
+	LD	A,B
+	LD	(CME_UP_LEN),A		; Reuse CME_UP_LEN = last_row
+	XOR	A
+	LD	(FILE_IS_BIN),A		; Text file (pad tail with 0x1A)
+	LD	HL,FCB_GITMSG_TMP
+	LD	(TARGET_FCB_PTR),HL
+	CALL	OPEN_TMP_WRITE
+	RET	C
+	XOR	A
+	LD	(CME_UP_ROW),A
+CMSD_WR_LP:
+	LD	A,(CME_UP_ROW)
+	CALL	CME_LINE_PTR
+	PUSH	HL
+	CALL	CME_LINE_CLASS
+	POP	HL
+	CP	1			; Skip '#' comment lines
+	JR	Z,CMSD_WR_NX
+	LD	A,(CME_UP_ROW)
+	CALL	CME_LINE_LEN		; A = len, HL = end (re-fetch ptr)
+	OR	A
+	JR	Z,CMSD_WR_EOL
+	LD	B,A
+	LD	A,(CME_UP_ROW)
+	CALL	CME_LINE_PTR
+	CALL	WRITE_TMP_BYTES
+CMSD_WR_EOL:
+	LD	HL,STR_CME_CRLF
+	LD	B,2
+	CALL	WRITE_TMP_BYTES
+CMSD_WR_NX:
+	LD	A,(CME_UP_ROW)
+	LD	HL,CME_UP_LEN
+	CP	(HL)
+	JR	NC,CMSD_DONE
+	INC	A
+	LD	(CME_UP_ROW),A
+	JR	CMSD_WR_LP
+CMSD_DONE:
+	CALL	CLOSE_AND_COMMIT_TMP
+	LD	DE,MSG_CME_SAVED
+	JP	PRINT_Z
+
+; CME_LINE_CLASS: HL = line -> A=0 blank, A=1 '#' comment, A=2 text
+CME_LINE_CLASS:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CP	' '
+	JR	Z,CLC_WS
+	CP	09H
+	JR	Z,CLC_WS
+	CP	'#'
+	JR	NZ,CLC_TXT
+	LD	A,1
+	RET
+CLC_TXT:
+	LD	A,2
+	RET
+CLC_WS:
+	INC	HL
+	JR	CME_LINE_CLASS
+
 STREAM_GIT_OUTPUT:
 	LD	A,(EXEC_FLAGS)
 	AND	FLAG_MORE
@@ -8454,6 +8559,9 @@ STR_CME_HINT3:	DB	"# Ctrl+S: Save & Commit   "
 MSG_CME_CAN:	DB	"Commit cancelled.",0DH,0AH,0
 MSG_CME_EMPTY:	DB	"Aborting commit due to empty commit message."
 		DB	0DH,0AH,0
+MSG_CME_SAVED:	DB	"Saved draft to GITMSG.TMP "
+		DB	"(retry with commit -F GITMSG.TMP).",0DH,0AH,0
+STR_CME_CRLF:	DB	0DH,0AH
 
 TBL_PROT_CTL:	DB	"CONFIG  GIT"
 		DB	"FILES   GIT"
@@ -8601,6 +8709,8 @@ FCB_FILES_GIT:	DB	0,"FILES   GIT",0,0,0,0
 		DS	20,0
 FCB_TMP_GIT:	DB	0,"GIT     $$$",0,0,0,0
 		DS	20,0
+FCB_GITMSG_TMP:	DB	0,"GITMSG  TMP",0,0,0,0
+		DS	20,0
 
 ;==============================================================================
 ; Runtime Buffers
@@ -8711,6 +8821,7 @@ CME_CH_TMP:	DB	0
 CME_HDR_COL:	DB	0
 CME_UP_LEN:	DB	0
 CME_UP_ROW:	DB	0
+CME_USED_ED:	DB	0
 
 ; Uninitialized scratch BSS (not emitted to GIT.COM on disk)
 BSS_BASE:
