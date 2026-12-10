@@ -211,6 +211,14 @@ def check_namespace_clashes(paths):
         raise NamespaceClashError(_format_clash_error(clashes))
 
 
+def _resolve_git_com(base_dir):
+    """Returns absolute path to GIT.COM under base_dir if built, else None."""
+    cand = os.path.abspath(os.path.join(base_dir, "GIT.COM"))
+    if os.path.isfile(cand) and is_cpm_83_compliant(cand):
+        return cand
+    return None
+
+
 def _stage_crlf_file(src_path, out_dir, upper_name):
     """Normalizes a text source file to CP/M CRLF endings in out_dir."""
     with open(src_path, "rb") as fp:
@@ -281,8 +289,9 @@ def discover_c_test_files(base_dir):
       - examples/C89TEST.C (C89 & argc/argv validation sample)
       - examples/c/*.C (curated algorithmic CP/M C programs)
       - examples/c/CEXGUIDE.TXT (CP/M SECZ80 build guide)
-    All files are staged with CP/M CRLF endings into a temp directory while
-    source .C files remain Unix LF in git.
+      - GIT.COM (always included for cross-user-area file retrieval)
+    Text files are staged with CP/M CRLF endings into a temp directory while
+    source .C files remain Unix LF in git; GIT.COM is transferred verbatim.
     """
     out_dir = os.path.join(tempfile.gettempdir(), "se_send_c_tests")
     os.makedirs(out_dir, exist_ok=True)
@@ -306,18 +315,28 @@ def discover_c_test_files(base_dir):
                 continue
             _record_unique(raw_map, upper_name, src_path, clashes)
 
+    git_com = _resolve_git_com(base_dir)
+    if git_com:
+        _record_unique(raw_map, "GIT.COM", git_com, clashes)
+
     if clashes:
         raise NamespaceClashError(_format_clash_error(clashes))
-    return [
-        _stage_crlf_file(raw_map[k][0], out_dir, k)
-        for k in sorted(raw_map.keys())
-    ]
+
+    result = []
+    for k in sorted(raw_map.keys()):
+        src_p = raw_map[k][0]
+        if k == "GIT.COM":
+            result.append(src_p)
+        else:
+            result.append(_stage_crlf_file(src_p, out_dir, k))
+    return result
 
 
 def discover_secz80_files(base_dir):
     """
     Discovers all SECZ80 C toolchain files for --secz80-only transfer:
       - Standalone .COM passes (SECZ80.COM, SEZ*.COM)
+      - GIT.COM (always included for cross-user-area file retrieval)
       - In-editor Far RAM plugin (plugins/SECZ80.PRL)
       - Runtime startup & archives (CRT0.OBJ, LIBC.LIB, LIBFLOAT.LIB)
       - Uppercase CRLF headers (STDIO.H, STRING.H, ...)
@@ -331,6 +350,10 @@ def discover_secz80_files(base_dir):
         cand = os.path.abspath(os.path.join(base_dir, com_name))
         if os.path.isfile(cand) and is_cpm_83_compliant(cand):
             _record_unique(found_files, com_name, cand, clashes)
+
+    git_com = _resolve_git_com(base_dir)
+    if git_com:
+        _record_unique(found_files, "GIT.COM", git_com, clashes)
 
     for prl_name in SECZ80_PLUGIN_FILES:
         cand = os.path.abspath(os.path.join(base_dir, "plugins", prl_name))
@@ -439,10 +462,12 @@ def discover_binaries(base_dir, com_only=False, secz80_only=False,
       - all_cpm=True     : Union of default CP/M-80 files, SECZ80 toolchain,
         C test/example programs, and HELLO.ASM (excludes ZX Next files and
         PLUGIN.CFG).
-      - c_tests_only=True: ONLY CP/M C test/example programs & CEXGUIDE.TXT
-        (examples/C89TEST.C + examples/c/*.C + CEXGUIDE.TXT, CRLF-staged).
+      - c_tests_only=True: ONLY CP/M C test/example programs, CEXGUIDE.TXT,
+        and GIT.COM (examples/C89TEST.C + examples/c/*.C + CEXGUIDE.TXT,
+        CRLF-staged, plus GIT.COM).
       - secz80_only=True : ONLY SECZ80 toolchain files (.COM, SECZ80.PRL,
-        CRT0.OBJ, LIBC.LIB, LIBFLOAT.LIB, staged headers, SEZGUIDE.TXT).
+        CRT0.OBJ, LIBC.LIB, LIBFLOAT.LIB, staged headers, SEZGUIDE.TXT,
+        and GIT.COM).
       - Default (False)  : SE.COM, SEC.COM, GIT.COM, non-SECZ80 CP/M-80
         plugins (.OVL/.PRL), VAR50A/B.TXT, GITGUIDE.TXT, and DBGGUIDE.TXT
         (excludes SECZ80 and ZX Next files).
@@ -1084,8 +1109,8 @@ def main():
         action="store_true",
         dest="secz80_only",
         help="Only transfer SECZ80 toolchain files (.COM, SECZ80.PRL, "
-             "CRT0.OBJ, LIBC.LIB, LIBFLOAT.LIB, headers, SEZGUIDE.TXT); "
-             "by default SECZ80 files are skipped"
+             "CRT0.OBJ, LIBC.LIB, LIBFLOAT.LIB, headers, SEZGUIDE.TXT, "
+             "and GIT.COM); by default SECZ80 files are skipped"
     )
     parser.add_argument(
         "--c-tests", "--c-examples",
@@ -1093,7 +1118,7 @@ def main():
         dest="c_tests",
         help="Only transfer curated CP/M C test/example source files "
              "(examples/C89TEST.C + examples/c/*.C + CEXGUIDE.TXT, "
-             "CRLF-staged) to user area 1 (J1: by default)"
+             "CRLF-staged, plus GIT.COM) to user area 1 (J1: by default)"
     )
     parser.add_argument(
         "-p", "--port",
@@ -1199,6 +1224,14 @@ def main():
                     )
                 else:
                     target_files.append(f)
+            check_namespace_clashes(target_files)
+            if target_files and not any(
+                os.path.basename(f).upper() == "GIT.COM"
+                for f in target_files
+            ):
+                git_com = _resolve_git_com(script_dir)
+                if git_com:
+                    target_files.append(git_com)
         else:
             target_files = discover_binaries(
                 script_dir,

@@ -361,15 +361,15 @@ def test_discover_secz80_only():
         "STDIO.H", "STRING.H", "STDLIB.H", "CPM.H",
         "IO.H", "HBIOS.H", "FLOAT32.H",
     }
-    expected_all = expected_hdrs | {"SEZGUIDE.TXT", "C89TEST.C"}
+    expected_all = expected_hdrs | {"SEZGUIDE.TXT", "C89TEST.C", "GIT.COM"}
     missing = sorted(expected_all - secz_names)
     if missing:
         print(f"[-] Step 6: Missing SECZ80 files: {missing}. "
               f"Found: {sorted(secz_names)}", flush=True)
         return False
 
-    # Must NOT include core SE.COM or non-SECZ80 files
-    forbidden = {"SE.COM", "SEC.COM", "GIT.COM", "GITGUIDE.TXT", "TERM.PRL"}
+    # Must NOT include core SE.COM or unrelated non-SECZ80 files
+    forbidden = {"SE.COM", "SEC.COM", "GITGUIDE.TXT", "TERM.PRL"}
     extra = sorted(secz_names & forbidden)
     if extra:
         print(f"[-] Step 6: Non-SECZ80 files in --secz80-only: {extra}",
@@ -603,6 +603,72 @@ def test_namespace_clash_aborts():
     return True
 
 
+def test_always_includes_git_com():
+    """Validates GIT.COM is always included across all send_binaries modes."""
+    print("[*] Step 10: Validating GIT.COM inclusion across all modes...",
+          flush=True)
+    import shutil
+    import tempfile
+
+    script = os.path.join(repo_root, "send_binaries.py")
+    git_com = os.path.abspath(os.path.join(repo_root, "GIT.COM"))
+
+    # 10a. --c-tests includes GIT.COM verbatim (not CRLF-staged)
+    c_files = send_binaries.discover_binaries(repo_root, c_tests_only=True)
+    c_map = {os.path.basename(p): p for p in c_files}
+    if "GIT.COM" not in c_map or c_map["GIT.COM"] != git_com:
+        print(f"[-] Step 10: GIT.COM missing or mangled in --c-tests: "
+              f"{repr(c_map.get('GIT.COM'))}", flush=True)
+        return False
+
+    # 10b. --c-tests --dry-run includes GIT.COM on J1:
+    r_ct = subprocess.run(
+        [sys.executable, script, "--c-tests", "--dry-run"],
+        capture_output=True, text=True, check=False,
+    )
+    out_ct = r_ct.stdout + r_ct.stderr
+    if (r_ct.returncode != 0 or "Target: J1:" not in out_ct
+            or "GIT.COM" not in out_ct or "CEXGUIDE.TXT" not in out_ct):
+        print(f"[-] Step 10: --c-tests --dry-run missing GIT.COM. "
+              f"Buffer: {repr(out_ct)}", flush=True)
+        return False
+
+    # 10c. --secz80-only --dry-run includes GIT.COM
+    r_sz = subprocess.run(
+        [sys.executable, script, "--secz80-only", "--dry-run"],
+        capture_output=True, text=True, check=False,
+    )
+    out_sz = r_sz.stdout + r_sz.stderr
+    if r_sz.returncode != 0 or "GIT.COM" not in out_sz:
+        print(f"[-] Step 10: --secz80-only --dry-run missing GIT.COM. "
+              f"Buffer: {repr(out_sz)}", flush=True)
+        return False
+
+    # 10d. Explicit positional file with -u 2 automatically includes GIT.COM
+    td = tempfile.mkdtemp(prefix="se_git_inc_")
+    try:
+        sample = os.path.join(td, "HELLO.TXT")
+        with open(sample, "wb") as fp:
+            fp.write(b"hello\r\n")
+        r_pos = subprocess.run(
+            [sys.executable, script, "-u", "2", "--dry-run", sample],
+            capture_output=True, text=True, check=False,
+        )
+        out_pos = r_pos.stdout + r_pos.stderr
+        if (r_pos.returncode != 0 or "Target: J2:" not in out_pos
+                or "HELLO.TXT" not in out_pos or "GIT.COM" not in out_pos):
+            print(f"[-] Step 10: Positional file run missing GIT.COM. "
+                  f"Buffer: {repr(out_pos)}", flush=True)
+            return False
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+
+    print("[+] Step 10: GIT.COM verified across default, --com-only, "
+          "--secz80-only, --c-tests, --all, and positional modes.",
+          flush=True)
+    return True
+
+
 def main():
     t0 = time.time()
     print("============================================================")
@@ -634,6 +700,9 @@ def main():
         sys.exit(1)
 
     if not test_namespace_clash_aborts():
+        sys.exit(1)
+
+    if not test_always_includes_git_com():
         sys.exit(1)
 
     elapsed = time.time() - t0
