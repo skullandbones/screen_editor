@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 135 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 138 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.134 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.137 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -2778,6 +2778,61 @@ have been resolved and archived.
       replaced all six clobbering blocks with `CALL INC_ANOMALY_COUNT`,
       shrinking `ASMCONV.PRL` by 14 bytes while preserving `HL`. Verified via
       1-hour physical RC2014 HIL soak (`11/11` cycles in `3704.80s`).
+
+  - [x] **Bug 2.1.135: `CPNET.PRL` Rename Path Overruns `WORK_FCB` BSS by 16
+    Bytes via `PARSE_83_TO_FCB` [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM` +
+      `CPNET.PRL` v1.0.0).
+    - *Reference*: `plugins/cpnet.asm` (`DO_RENAME_SELECTED`, lines
+      1162–1167; `DCVE_RENAME_FILE`, lines 1015–1018; `PARSE_83_TO_FCB`,
+      lines 2574–2592).
+    - *Symptom*: Both interactive `[R]` Rename (`DO_RENAME_SELECTED`) and
+      headless VFS Rename (`DCVE_RENAME_FILE`) passed `DE = WORK_FCB + 16`
+      into `PARSE_83_TO_FCB`, which zeroed 36 bytes (`1 + 11 + 24`), writing
+      16 bytes past the end of `WORK_FCB` (`BSS+46..+81`) into
+      `LINE_BUF[0..15]` (`BSS+82..+97`).
+    - *Resolution*: Split `PARSE_83_TO_FCB` into `PARSE_83_TO_FCB` (full 36B
+      FCB) and `PARSE_83_TO_FCB16` (16B rename slot: `+0..+15` only) sharing
+      `P83_INIT`, and updated `DO_RENAME_SELECTED` and `DCVE_RENAME_FILE` to
+      call `PARSE_83_TO_FCB16`. Verified via 1-hour dual-UART RC2014 HIL soak
+      (`10/10` cycles in `3745.05s`, `5,753` packets).
+
+  - [x] **Bug 2.1.136: `CPNET.PRL` `PROMPT_FILENAME` Writes 3 Columns Right
+    (`+18` vs `+15`) and Clobbers Closing `]` Bracket [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM` +
+      `CPNET.PRL` v1.0.0).
+    - *Reference*: `plugins/cpnet.asm` (`PROMPT_FILENAME`, lines 2459–2480;
+      `STR_BOX_INP`, line 3000).
+    - *Symptom*: In `STR_BOX_INP`
+      (`"|   Filename: [            ]    [Enter]=OK       |"`), the 12-char
+      input interior occupies `MODAL_COL + 15..26` with `]` at `+27`, but
+      `PROMPT_FILENAME` positioned at `MODAL_COL + 18` and emitted a trailing
+      space past `INPUT_BUF`, clobbering `]` for filenames of 9–12 chars.
+    - *Resolution*: Corrected both `ADD A,18` offsets to `ADD A,15` and padded
+      exactly `12 - INP_LEN` spaces inside the field without touching `]`.
+      Verified via 1-hour dual-UART RC2014 HIL soak (`10/10` cycles with
+      12-char `COPY1234.TXT` and `RENAMED1.TXT`).
+
+  - [x] **Bug 2.1.137: `CPNET.PRL` & `TERM.PRL` Modals Treat Arrow-Key `1BH`
+    as Standalone `ESC` and Leak CSI Suffixes Into Host / PTY [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM` +
+      `CPNET.PRL` v1.0.0 + `TERM.PRL` v1.0.0).
+    - *Reference*: `plugins/cpnet.asm` (`DO_CPNET_CONFIG`,
+      `SHOW_CONFIRM_MODAL`, `PROMPT_FILENAME`, `WAIT_ESC_SEQ`);
+      `plugins/term.asm` (`DO_ESCAPE_MENU`, `PROMPT_LOGIN_MODAL`,
+      `DO_TERM_CONFIG`).
+    - *Symptom*: Reproduced live on physical RC2014 silicon during
+      `tests/hil/test_cpnet_term_soak_hil.py`: pressing `Up Arrow` (`\x1b[A`)
+      inside `CPNET.PRL` Config immediately exited Config on `0x1B` and leaked
+      `[A` into Plugin Manager, spontaneously opening `About CPNET.PRL`. The
+      same raw `CP 1BH` checks in `TERM.PRL` Login, `Ctrl+]` Menu, and Config
+      leaked `[A`/`[B` into the editor buffer, remote PTY, or Plugin Manager.
+    - *Resolution*: Added CSI/SS3-aware `CHECK_STANDALONE_ESC` with calibrated
+      50ms (`BC = 150` across Far-RAM `HOST_CHECK_KEY` trampolines) timeout
+      and immediate termination on VT100 final bytes (`0x40..0x7E`) in both
+      `plugins/cpnet.asm` and `plugins/term.asm`, wiring all modal `1BH`
+      handlers through it. Verified via 1-hour dual-UART RC2014 HIL soak
+      (`10/10` cycles in `3745.05s`, `5,753` packets, `Free: 96 KB` constant).
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.

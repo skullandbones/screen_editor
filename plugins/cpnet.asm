@@ -266,11 +266,11 @@ EXEC_ABI_ERR:
 	RET
 
 ;------------------------------------------------------------------------------
-; WAIT_ESC_SEQ: Poll briefly for follow-up byte after ESC
+; WAIT_ESC_SEQ: Poll briefly (~50ms on 7.37 MHz Far RAM) for follow-up byte
 ; Output: CY=0, A=byte if received; CY=1 if standalone ESC
 ;------------------------------------------------------------------------------
 WAIT_ESC_SEQ:
-	LD	BC,1500
+	LD	BC,150
 WES_LOOP:
 	CALL	HOST_CHECK_KEY
 	JR	NZ,WES_GOT
@@ -283,6 +283,34 @@ WES_LOOP:
 WES_GOT:
 	CALL	HOST_GET_KEY
 	OR	A
+	RET
+
+;------------------------------------------------------------------------------
+; CHECK_STANDALONE_ESC: Distinguish standalone ESC from VT100 escape sequence
+; Output: CY=1 if standalone ESC; CY=0 if escape sequence was drained
+;------------------------------------------------------------------------------
+CHECK_STANDALONE_ESC:
+	CALL	WAIT_ESC_SEQ
+	RET	C			; Timeout -> standalone ESC (CY=1)
+	CP	'['
+	JR	Z,CSE_CSI
+	CP	'O'
+	JR	Z,CSE_SS3
+	OR	A			; 2-byte ESC sequence consumed
+	RET
+CSE_SS3:
+	CALL	WAIT_ESC_SEQ		; Consume single SS3 final byte
+	OR	A
+	RET
+CSE_CSI:
+	CALL	WAIT_ESC_SEQ
+	JR	C,CSE_DONE
+	CP	40H			; VT100 CSI final byte is 40H..7EH
+	JR	C,CSE_CSI
+	CP	7FH
+	JR	NC,CSE_CSI
+CSE_DONE:
+	OR	A			; CY=0 -> ignore arrow/function key
 	RET
 
 ;------------------------------------------------------------------------------
@@ -341,7 +369,7 @@ DO_CPNET_ABOUT:
 ;------------------------------------------------------------------------------
 DO_CPNET_CONFIG:
 	CALL	INIT_HOST_API
-	JR	C,EXEC_ABI_ERR
+	JP	C,EXEC_ABI_ERR
 CFG_LOOP:
 	CALL	HOST_HIDE_CURSOR
 	CALL	CALC_MODAL_POS
@@ -367,7 +395,7 @@ CFG_LOOP:
 
 	CALL	HOST_GET_KEY
 	CP	1BH
-	JR	Z,CFG_DONE
+	JR	Z,CFG_CHK_ESC
 	CP	0DH
 	JR	Z,CFG_DONE
 	CP	'u'
@@ -382,6 +410,11 @@ CFG_LOOP:
 	JR	Z,CFG_INC_TMO
 	CP	'T'
 	JR	Z,CFG_INC_TMO
+	JR	CFG_LOOP
+
+CFG_CHK_ESC:
+	CALL	CHECK_STANDALONE_ESC
+	JR	C,CFG_DONE
 	JR	CFG_LOOP
 
 CFG_INC_UNIT:
@@ -400,7 +433,7 @@ CFG_INC_SRV:
 	INC	A
 	AND	0FH			; Cycle Server ID 00h..0Fh
 	LD	(CFG_SERVER_ID),A
-	JR	CFG_LOOP
+	JP	CFG_LOOP
 
 CFG_INC_TMO:
 	LD	A,(CFG_TIMEOUT_S)
@@ -1014,7 +1047,7 @@ DCVE_RENAME_FILE:
 	LD	L,(IX+6)
 	LD	H,(IX+7)		; HL = new name
 	LD	DE,WORK_FCB + 16
-	CALL	PARSE_83_TO_FCB
+	CALL	PARSE_83_TO_FCB16
 	JP	C,DCVE_ERR_FF
 	CALL	CPNET_RENAME_FCB
 	JP	C,DCVE_ERR_FF
@@ -1160,10 +1193,10 @@ DO_RENAME_SELECTED:
 	JP	C,BROWSER_LOOP
 
 	CALL	BUILD_SEL_FCB
-	; Parse new 8.3 name into WORK_FCB + 16
+	; Parse new 8.3 name into WORK_FCB + 16 (16-byte rename slot)
 	LD	HL,INPUT_BUF
 	LD	DE,WORK_FCB + 16
-	CALL	PARSE_83_TO_FCB
+	CALL	PARSE_83_TO_FCB16
 	JR	NC,DRS_OK
 	LD	DE,STR_ERR_BADNAME
 	CALL	SHOW_MSG_MODAL
@@ -2422,7 +2455,11 @@ SCM_KEY:
 	CP	'N'
 	JR	Z,SCM_NO
 	CP	1BH
-	JR	Z,SCM_NO
+	JR	Z,SCM_CHK_ESC
+	JR	SCM_KEY
+SCM_CHK_ESC:
+	CALL	CHECK_STANDALONE_ESC
+	JR	C,SCM_NO
 	JR	SCM_KEY
 SCM_YES:
 	OR	A			; CY = 0
@@ -2457,19 +2494,27 @@ PROMPT_FILENAME:
 	CALL	HOST_SHOW_CURSOR
 
 PF_LOOP:
-	; Position cursor inside [            ] at MODAL_COL + 18 + INP_LEN
+	; Position cursor inside [            ] at MODAL_COL + 15
 	LD	A,(INP_ROW)
 	LD	H,A
 	LD	A,(MODAL_COL)
-	ADD	A,18
+	ADD	A,15
 	LD	L,A
 	CALL	HOST_LOCATE_RC
 	LD	DE,INPUT_BUF
 	CALL	PRINT_STR_Z
+	LD	A,12
+	LD	HL,INP_LEN
+	SUB	(HL)
+	JR	Z,PF_CUR_POS
+	LD	B,A
+PF_PAD_SPC:
 	LD	A,' '
 	CALL	HOST_PUTC
+	DJNZ	PF_PAD_SPC
+PF_CUR_POS:
 	LD	A,(MODAL_COL)
-	ADD	A,18
+	ADD	A,15
 	LD	B,A
 	LD	A,(INP_LEN)
 	ADD	A,B
@@ -2480,7 +2525,7 @@ PF_LOOP:
 
 	CALL	HOST_GET_KEY
 	CP	1BH
-	JR	Z,PF_CANCEL
+	JR	Z,PF_CHK_ESC
 	CP	0DH
 	JR	Z,PF_ENTER
 	CP	08H
@@ -2514,10 +2559,15 @@ PF_UP_OK:
 	LD	(INP_LEN),A
 	JR	PF_LOOP
 
+PF_CHK_ESC:
+	CALL	CHECK_STANDALONE_ESC
+	JR	C,PF_CANCEL
+	JR	PF_LOOP
+
 PF_BS:
 	LD	A,(INP_LEN)
 	OR	A
-	JR	Z,PF_LOOP
+	JP	Z,PF_LOOP
 	DEC	A
 	LD	(INP_LEN),A
 	LD	HL,INPUT_BUF
@@ -2525,7 +2575,7 @@ PF_BS:
 	LD	E,A
 	ADD	HL,DE
 	LD	(HL),0
-	JR	PF_LOOP
+	JP	PF_LOOP
 
 PF_ENTER:
 	CALL	HOST_HIDE_CURSOR
@@ -2574,7 +2624,17 @@ BSF_CLR:
 PARSE_83_TO_FCB:
 	; Input: HL = null-terminated 8.3 string, DE = 36-byte FCB dest
 	; Output: CY=0 valid, CY=1 invalid
+	LD	B,24			; Zero bytes +12..+35 (full 36B FCB)
+	JR	P83_INIT
+
+PARSE_83_TO_FCB16:
+	; Input: HL = null-terminated 8.3 string, DE = 16-byte rename slot
+	; Output: CY=0 valid, CY=1 invalid (writes only +0..+15, no overrun)
+	LD	B,4			; Zero bytes +12..+15 only
+
+P83_INIT:
 	PUSH	DE
+	PUSH	BC
 	LD	(DE),0
 	INC	DE
 	LD	B,11
@@ -2583,7 +2643,7 @@ P83_SPC:
 	LD	(DE),A
 	INC	DE
 	DJNZ	P83_SPC
-	LD	B,24
+	POP	BC
 P83_Z:
 	XOR	A
 	LD	(DE),A
