@@ -949,6 +949,143 @@ static int fm_do_edit(fm_state_t *st)
 /*----------------------------------------------------------------------------
  * Plugin Entry Points
  *--------------------------------------------------------------------------*/
+static void fm_show_help(fm_state_t *st)
+{
+    static const char *const lines_80[] = {
+        " NAVIGATION & PANES",
+        "  Up / Down or K / J     Move highlight up or down in active pane",
+        "  TAB / Left / Right     Switch focus between Tree and File pane",
+        "  Enter                  Tree: switch dir; File: open dir or view",
+        " DIRECTORY & VOLUME LOGGING (Press L)",
+        "  L  Change Directory    Prompt for directory path (e.g. /tmp, ..)",
+        "                         Resolves realpath and refreshes tree/files",
+        " FILE ACTIONS & VIEWING",
+        "  E  Edit in SE          Open highlighted file directly in SE editor",
+        "  V  View File           Full-screen viewer (H=Hex/ASCII Q/ESC=Exit)",
+        "  C  Copy  /  M  Move    Copy or Move selected/tagged file(s) to dir",
+        "  R  Rename  /  D  Del   Rename highlighted file; Delete w/ confirm",
+        " BATCH TAGGING, FILTERING & SORTING",
+        "  T or Space             Toggle tag (*) on file and move down",
+        "  Ctrl+T  /  Ctrl+U      Tag all files  /  Untag all files in pane",
+        "  F  Filter Mask         Filter files by glob (e.g. *.c, *.h, *)",
+        "  S  Cycle Sort Order    Cycle sort: Name -> Extension -> Size",
+        " HELP & EXIT",
+        "  Ctrl+K                 Display this full-screen keyboard reference",
+        "  Q, ESC, or Ctrl+C      Exit FILEMGR.SO and return cleanly to SE",
+        NULL
+    };
+    static const char *const lines_120[] = {
+        "",
+        " NAVIGATION & PANE FOCUS",
+        "  Up / Down  (or K / J)     Move selection bar up or down within "
+        "the active pane",
+        "  TAB                       Toggle focus between the Directory "
+        "Tree pane and the File List pane",
+        "  Left / Right Arrows       Move focus directly to Tree pane "
+        "(Left) or File List pane (Right)",
+        "  Enter                     In Tree: enter highlighted directory; "
+        "in File Pane: enter dir or open viewer",
+        "",
+        " CHANGING DIRECTORIES  (Press L)",
+        "  L  Change Directory       Opens a prompt to jump directly to "
+        "any POSIX directory path:",
+        "     Examples:              /etc   ..   ../docs   ./plugins   "
+        "/home/user/projects",
+        "                            Resolves symlinks/relative paths and "
+        "rebuilds both Tree and File panes",
+        "",
+        " FILE VIEWING, EDITING & MANAGEMENT",
+        "  E  Edit in SE             Load the highlighted file directly "
+        "into the SE editor buffer (warns if dirty)",
+        "  V  View File              Open built-in full-screen viewer "
+        "(H toggles Hex/ASCII, Up/Down/Space, Q/ESC)",
+        "  C  Copy File(s)           Prompt for destination directory and "
+        "copy highlighted file or all tagged files",
+        "  M  Move File(s)           Prompt for destination directory and "
+        "move highlighted file or all tagged files",
+        "  R  Rename File            Prompt for a new filename in the "
+        "current directory for the highlighted file",
+        "  D  Delete File(s)         Delete highlighted file or all tagged "
+        "files (always prompts Y/N confirmation)",
+        "",
+        " BATCH TAGGING, FILTERING & SORTING",
+        "  T  or  Space              Toggle tag marker (*) on highlighted "
+        "file and advance cursor to next entry",
+        "  Ctrl+T  /  Ctrl+U         Tag all non-directory files  /  Untag "
+        "all files in the current directory",
+        "  F  Filter Wildcard        Filter displayed files by glob mask "
+        "(e.g. *.c, *.asm, *.md, or * for all)",
+        "  S  Cycle Sort Order       Cycle file sort order: Name "
+        "(ascending) -> Extension -> Size (largest first)",
+        "",
+        " HELP & EXIT",
+        "  Ctrl+K                    Display this full-screen keyboard "
+        "reference and usage guide",
+        "  Q,  ESC,  or  Ctrl+C      Exit FILEMGR.SO and return cleanly "
+        "to the SE editor",
+        NULL
+    };
+    const char *const *lines;
+    const char *hdr;
+    int wide = (st->cols >= 100 && st->rows >= 40);
+    int r, i, body_rows, n_lines = 0;
+    int k;
+
+    lines = wide ? lines_120 : lines_80;
+    hdr = wide
+        ? " FILEMGR.SO - Full Keyboard Reference & Usage Guide "
+          "(120x40+ Wide Mode)"
+        : " FILEMGR.SO - Keyboard Reference & Usage Guide (80x24)";
+    while (lines[n_lines] != NULL) {
+        n_lines++;
+    }
+
+    fm_inv_off(st);
+    st->host->locate(1, 1);
+    fm_inv_on(st);
+    st->col_rem = st->cols;
+    fm_emit_str(st, hdr);
+    fm_pad_spaces(st);
+    fm_inv_off(st);
+
+    st->host->locate(2, 1);
+    for (i = 0; i < st->cols; i++) {
+        st->host->putc('=');
+    }
+
+    body_rows = (int)st->rows - 4;
+    for (r = 0; r < body_rows; r++) {
+        st->host->locate((uint8_t)(r + 3), 1);
+        st->col_rem = st->cols;
+        if (r < n_lines) {
+            fm_emit_str(st, lines[r]);
+        }
+        fm_pad_spaces(st);
+    }
+
+    st->host->locate((uint8_t)(st->rows - 1), 1);
+    for (i = 0; i < st->cols; i++) {
+        st->host->putc('=');
+    }
+
+    st->host->locate(st->rows, 1);
+    fm_inv_on(st);
+    st->col_rem = st->cols;
+    fm_emit_str(st, " Press any key (or ESC / Q) to return to File Manager");
+    fm_pad_spaces(st);
+    fm_inv_off(st);
+
+    k = st->host->get_key();
+    if (k == 27 && st->host->check_key) {
+        for (i = 0; i < 16 && st->host->check_key(); i++) {
+            int seq = st->host->get_key();
+            if (seq >= 0x40 && seq < 0x7F && i > 0) {
+                break;
+            }
+        }
+    }
+}
+
 static int filemgr_about(const se_host_api_t *host, void *arg)
 {
     (void)arg;
@@ -1017,9 +1154,7 @@ static int filemgr_execute(const se_host_api_t *host, void *arg)
         } else if (k == '\t') {
             st->active_pane = !st->active_pane;
         } else if (k == 11) {
-            host->modal_alert("FILEMGR.SO Keybindings",
-                "[E]dit [V]iew [T]ag [^T/^U] [C]opy [M]ove",
-                "[R]en [D]el [F]ilt [S]ort [L]og [TAB] [Q]");
+            fm_show_help(st);
         } else if (k == 'j' || k == 'J') {
             if (st->active_pane == 0 && st->tree_cur + 1 < st->tree_count) {
                 st->tree_cur++;

@@ -263,8 +263,21 @@ def run_test():
                       f"Buffer: {repr(out_cp2[-300:])}", flush=True)
                 return False
             drain_pty(master)
-            print("[+] Step 4: Tag, Sort, ASCII/Hex View, and Copy verified.",
-                  flush=True)
+            # Full-screen Ctrl+K Help in 80x24 mode
+            os.write(master, b"\x0b")
+            out_h80 = read_until(master, b"Press any key", timeout=15.0)
+            out_h80 += drain_pty(master, idle_s=0.25, max_s=0.8)
+            if (b"Keyboard Reference & Usage Guide (80x24)" not in out_h80
+                    or b"J1 -> J1: (Drive J, User 1)" not in out_h80
+                    or b"Press any key" not in out_h80):
+                print(f"[-] Step 4: 80x24 Ctrl+K help missing or truncated. "
+                      f"Buffer: {repr(out_h80[-350:])}", flush=True)
+                return False
+            os.write(master, b" ")
+            read_until(master, b"[FILEMGR]", timeout=12.0)
+            drain_pty(master, idle_s=0.2, max_s=0.6)
+            print("[+] Step 4: Tag, Sort, View, Copy, and 80x24 Ctrl+K "
+                  "help verified.", flush=True)
 
             print("[*] Step 5: Switching to 120x40 and verifying 3-pane "
                   "FILEMGR.PRL...", flush=True)
@@ -296,8 +309,22 @@ def run_test():
                 print(f"[-] Step 5: 120x40 3-pane Stats Panel missing. "
                       f"Buffer: {repr(out_w[-350:])}", flush=True)
                 return False
-            print("[+] Step 5: 120x40 three-pane layout with Stats Panel "
-                  "verified.", flush=True)
+            # Full-screen Ctrl+K Help in 120x40 wide mode
+            os.write(master, b"\x0b")
+            out_h120 = read_until(master, b"Press any key", timeout=20.0)
+            out_h120 += drain_pty(master, idle_s=0.3, max_s=1.0)
+            if (b"Usage Guide (120x40 Wide Mode)" not in out_h120
+                    or b"J1   -> logs J1: (Drive J, User 1)" not in out_h120
+                    or b"Dual-Pane Tip:" not in out_h120
+                    or b"Press any key" not in out_h120):
+                print(f"[-] Step 5: 120x40 Ctrl+K help missing or truncated. "
+                      f"Buffer: {repr(out_h120[-400:])}", flush=True)
+                return False
+            os.write(master, b" ")
+            read_until(master, b"TAGGED:", timeout=15.0)
+            drain_pty(master, idle_s=0.2, max_s=0.6)
+            print("[+] Step 5: 120x40 three-pane layout & 120x40 Ctrl+K "
+                  "help verified.", flush=True)
 
             print("[*] Step 6: Filtering to ALPHA.TXT and pressing 'E' to "
                   "open in SE.COM via Host API +119...", flush=True)
