@@ -77,13 +77,59 @@ HELP_KEY_LOOP:
 	CP	KEY_ESC
 	JR	NZ,HELP_RET_NORMAL
 
-	; Standalone ESC or escape sequence -> drain extra keys
+	; Standalone ESC or CSI/SS3 escape sequence -> debounced drain
 HELP_DRAIN_ESC:
-	CALL	API_CHECK_KEY
-	OR	A
+	CALL	HELP_WAIT_NEXT_KEY
+	JR	Z,HELP_RET_NORMAL	; Timeout -> standalone ESC
+	CP	'['
+	JR	Z,HELP_DRAIN_CSI
+	CP	'O'
+	JR	NZ,HELP_RET_NORMAL	; 2-byte ESC <ch> already consumed
+	; SS3 sequence (ESC O <ch>): consume 1 trailing byte if arriving
+	CALL	HELP_WAIT_NEXT_KEY
+	JR	HELP_RET_NORMAL
+
+HELP_DRAIN_CSI:
+	; CSI sequence (ESC [ params... final): drain until 0x40..0x7E
+	LD	D,16			; Safety cap on CSI byte count
+HELP_CSI_LOOP:
+	CALL	HELP_WAIT_NEXT_KEY
 	JR	Z,HELP_RET_NORMAL
+	CP	040H
+	JR	C,HELP_CSI_NEXT
+	CP	07FH
+	JR	C,HELP_RET_NORMAL	; CSI final byte consumed
+HELP_CSI_NEXT:
+	DEC	D
+	JR	NZ,HELP_CSI_LOOP
+	JR	HELP_RET_NORMAL
+
+; Wait up to ~20-65ms for next byte of an escape sequence.
+; Returns Z=1 on timeout, or Z=0 with A=key (consumed) if received.
+HELP_WAIT_NEXT_KEY:
+	LD	BC,2500
+HWNK_LOOP:
+	PUSH	BC
+	PUSH	DE
+	CALL	API_CHECK_KEY
+	POP	DE
+	POP	BC
+	OR	A
+	JR	NZ,HWNK_GOT_KEY
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,HWNK_LOOP
+	XOR	A			; Z=1 (timeout)
+	RET
+HWNK_GOT_KEY:
+	PUSH	DE
 	CALL	API_GET_KEY
-	JR	HELP_DRAIN_ESC
+	POP	DE
+	OR	A
+	RET	NZ			; Z=0, A=key
+	INC	A			; Ensure Z=0 for 0x00 byte
+	RET
 
 HELP_RET_CTRL_P:
 	LD	A,KEY_CTRL_P

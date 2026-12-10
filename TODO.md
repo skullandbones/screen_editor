@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 138 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 141 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.137 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.140 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -2833,6 +2833,66 @@ have been resolved and archived.
       `plugins/cpnet.asm` and `plugins/term.asm`, wiring all modal `1BH`
       handlers through it. Verified via 1-hour dual-UART RC2014 HIL soak
       (`10/10` cycles in `3745.05s`, `5,753` packets, `Free: 96 KB` constant).
+
+  - [x] **Bug 2.1.138: `RUN_HIBERN_STARTUP` Double-`POP` Stack Crash When
+    `HIBERN.OVL` Action 0 Detect Returns Carry [FIXED]**:
+    - *Hardware / Platform*: `SE.COM` (`src/core/ui_browser.asm`) on CP/M
+      systems without a RomWBW `MD0:` RAM drive or where Action 0 fails.
+    - *Reference*: `src/core/ui_browser.asm` (`RUN_HIBERN_STARTUP`).
+    - *Symptom*: `RUN_HIBERN_STARTUP` pushed `AF` and `BC` before
+      `CALL LOAD_HIBERN_OVERLAY`, branched `JR C, RHS_LOAD_ERR` on overlay
+      load error, then popped `BC` and `AF` before calling `HIBERN.OVL`
+      Action 0 (`LINE_STORAGE + 256 + 0`). When Action 0 returned Carry
+      (no RAM drive), `JR C, RHS_LOAD_ERR` jumped back to `POP BC; POP AF`,
+      popping 4 bytes of caller frame and return address off the stack and
+      crashing the Z80 on `RET`.
+    - *Resolution*: Split `RHS_LOAD_ERR` with a post-`POP` label
+      `RHS_DETECT_ERR` and updated Action 0's `JR C` target to
+      `RHS_DETECT_ERR`, preserving exact stack balance across both error
+      paths. Verified via 1-hour RC2014 HIL soak
+      (`tests/hil/test_hibern_core_soak_hil.py`, `16/16` cycles in
+      `3829.56s`, `Free: 384 KB` constant).
+
+  - [x] **Bug 2.1.139: `HELP.OVL` & `HELPNEXT.OVL` Zero-Debounce ESC Drain
+    Leaks Arrow-Key CSI Suffixes Into Open Editor Document [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM` +
+      `HELP.OVL` v1.0.0) and ZX Spectrum Next (`HELPNEXT.OVL` v1.0.0).
+    - *Reference*: `plugins/help.asm` & `plugins/helpnext.asm`
+      (`HELP_DRAIN_ESC`).
+    - *Symptom*: Reproduced live on physical RC2014 silicon during
+      `tests/hil/test_hibern_core_soak_hil.py`: dismissing `HELP.OVL`
+      (`Ctrl+K`) with Up Arrow (`\x1b[A` with 3 ms serial jitter) exited
+      immediately after reading `0x1B` because `HELP_DRAIN_ESC` polled
+      `API_CHECK_KEY` with zero inter-byte debounce delay, leaking `[A`
+      directly into line 1 of `CORE24K.TXT*` (`[AL001_...`, `Col 2`).
+    - *Resolution*: Replaced the zero-debounce loop in both `plugins/help.asm`
+      and `plugins/helpnext.asm` with CSI/SS3-aware `HELP_DRAIN_ESC` and
+      calibrated `HELP_WAIT_NEXT_KEY` (`BC = 2500` preserving `DE`/`BC`),
+      consuming full sequences and exiting immediately on CSI final bytes
+      (`0x40..0x7E`). Verified via 1-hour RC2014 HIL soak (`16/16` cycles,
+      `0` leaked bytes across all 16 `HELP.OVL` arrow dismissals).
+
+  - [x] **Bug 2.1.140: Early CLI Error Exits Fail to Restore Drive & User
+    Area Before `RESTORE_RAMDRIVE`, Orphaning `RAMDRV.IMG` [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM` +
+      `HIBERN.OVL` v1.0.0 with `RAMDRIVE=HIBERNATE`).
+    - *Reference*: `src/se.asm` (`ALNF_EXPLICIT_DRIVE`,
+      `ALNF_FAT_PLUGIN_ERR`, `EXIT_PROGRAM`).
+    - *Symptom*: Running `SE J1:NOFILE.TXT` from `J0:` with
+      `RAMDRIVE=HIBERNATE` created `J0:RAMDRV.IMG`, switched BDOS User Area
+      (BDOS 32) to `1` inside `LOAD_FILE` (overwriting `CURRENT_DIR_USER`),
+      and on file-not-found called `RESTORE_RAMDRIVE` without restoring
+      `ORIG_CPM_USER` (`0`) or `CURRENT_DEFAULT_DRIVE` (`J:`). `HIBERN.OVL`
+      failed to find `J0:RAMDRV.IMG` in User `1`, leaving `B:` unrestored,
+      `J0:RAMDRV.IMG` orphaned, and CP/M stranded in User `1`.
+    - *Resolution*: Unified `EXIT_PROGRAM`, `ALNF_EXPLICIT_DRIVE`, and
+      `ALNF_FAT_PLUGIN_ERR` to tail-jump to shared
+      `RESTORE_ORIG_USER_AND_EXIT`, restoring `CURRENT_DEFAULT_DRIVE`
+      (BDOS 14) and `ORIG_CPM_USER` (BDOS 32) before `CALL RESTORE_RAMDRIVE`
+      (net `-1 B` code size in `SE.COM`, preserving `BSS_END = 0xD000`).
+      Verified live on physical RC2014 via Step 1c (`SE J1:NOFILE.TXT`
+      restored `B:`, deleted `RAMDRV.IMG`, and returned cleanly to `J0>`)
+      and 1-hour soak (`16/16` cycles, `3829.56s`, `0` failures).
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
