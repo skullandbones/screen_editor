@@ -1,0 +1,145 @@
+===============================================================================
+                  SECZ80 C SOURCE EXAMPLES - CP/M BUILD GUIDE
+           Native CP/M-80 Build Commands for SECZ80.COM & SECZ80.PRL
+===============================================================================
+
+1. OVERVIEW & PREREQUISITES
+-------------------------------------------------------------------------------
+This directory contains 19 curated C example programs for CP/M-80 (Z80/Z180),
+plus C89TEST.C (C89 & argc/argv validation suite in the parent examples/ dir).
+All programs build natively on CP/M 2.2 / CP/M 3.0 using the SECZ80 toolchain.
+
+Required files on the active working drive and user area (e.g. J0:):
+  - Toolchain : SECZ80.COM, SEZCC1.COM, SEZOPT.COM, SEZAS.COM, SEZLD.COM
+                (plus SEZCPP.COM when using -CPP or -D flags)
+  - Libraries : CRT0.OBJ, LIBC.LIB
+  - Headers   : STDIO.H, CPM.H, STRING.H, STDLIB.H
+  - Work Disk : Writable A: (for A:$$$.SUB) and optional RomWBW RAM drive B:
+
+Notes:
+  - The commands below pass -T B: to place temporary files (.S0/.ASM) on the
+    fast RomWBW RAM drive B:. Omit -T B: on systems without a RAM drive.
+  - If the toolchain is in J0: and examples were uploaded to User Area 1 (J1:)
+    via send_binaries.py --c-tests, copy a source file to J0: first, e.g.:
+      J>A:PIP J0:=J1:SIEVE.C[G1]
+    (or copy between user areas using FILEMGR.PRL inside SE.COM).
+  - Optional flags: -Z180 (Z180 MLT multiply), -O0 (skip SEZOPT), -M (.MAP),
+    -C99 (strict header checks), -CPP (run full SEZCPP preprocessor).
+
+
+2. BUILD & RUN COMMANDS FOR EACH C EXAMPLE (SECZ80.COM)
+-------------------------------------------------------------------------------
+Type the SECZ80 command at the CP/M prompt. SECZ80 writes A:$$$.SUB and chains
+SEZCC1 -> SEZOPT -> SEZAS -> SEZLD automatically to produce the .COM binary.
+
+  BASE64.C  - Base64 encoder and decoder round-trip
+    Build : SECZ80 -O1 -T B: -O BASE64.COM BASE64.C
+    Run   : BASE64
+
+  BFVM.C    - Brainfuck virtual machine executing HI_Z80!
+    Build : SECZ80 -O1 -T B: -O BFVM.COM BFVM.C
+    Run   : BFVM
+
+  C89TEST.C - C89 language & CP/M argc/argv validation suite
+    Build : SECZ80 -O1 -T B: -O C89TEST.COM C89TEST.C
+    Run   : C89TEST FOO BAR 123
+
+  CRC16.C   - CRC-16 CCITT and RC4 stream cipher round-trip
+    Build : SECZ80 -O1 -T B: -O CRC16.COM CRC16.C
+    Run   : CRC16
+
+  FCOUNT.C  - CP/M BDOS file line and byte counter (reads SIEVE.C)
+    Build : SECZ80 -O1 -T B: -O FCOUNT.COM FCOUNT.C
+    Run   : FCOUNT
+    Note  : SIEVE.C must exist on the active drive and user area when run.
+
+  FORTH.C   - Mini Forth stack virtual machine with loops
+    Build : SECZ80 -O1 -T B: -O FORTH.COM FORTH.C
+    Run   : FORTH
+
+  HANOI.C   - Recursive Towers of Hanoi solver (5 disks)
+    Build : SECZ80 -O1 -T B: -O HANOI.COM HANOI.C
+    Run   : HANOI
+
+  HASH.C    - Open-addressed linear-probing hash table
+    Build : SECZ80 -O1 -T B: -O HASH.COM HASH.C
+    Run   : HASH
+
+  HEAP.C    - Binary min-heap priority queue and HeapSort
+    Build : SECZ80 -O1 -T B: -O HEAP.COM HEAP.C
+    Run   : HEAP
+
+  INLASM.C  - Inline #asm..#endasm Z80 assembly demo (SECZ80.PRL plugin)
+    Build : Built inside SE.COM with SECZ80.PRL + Z80ASM.PRL (see Section 3).
+    Run   : INLASM
+    Note  : INLASM.C references _asm_val (SECZ80.PRL global label). To build
+            with standalone SECZ80.COM instead, change LD (_asm_val), HL to
+            LD (_G_asm_val), HL and run:
+              SECZ80 -O1 -T B: -O INLASM.COM INLASM.C
+
+  LIFE.C    - Conway's Game of Life (12x6 toroidal grid)
+    Build : SECZ80 -O1 -T B: -O LIFE.COM LIFE.C
+    Run   : LIFE
+
+  LZ77.C    - Run-length encoder and decoder round-trip
+    Build : SECZ80 -O1 -T B: -O LZ77.COM LZ77.C
+    Run   : LZ77
+
+  MANDEL.C  - 16-bit fixed-point ASCII Mandelbrot set (SCALE=32)
+    Build : SECZ80 -O1 -T B: -O MANDEL.COM MANDEL.C
+    Run   : MANDEL
+
+  MAZE.C    - Recursive DFS ASCII maze solver (11x7)
+    Build : SECZ80 -O1 -T B: -O MAZE.COM MAZE.C
+    Run   : MAZE
+
+  QSORT.C   - Pointer-based recursive QuickSort and binary search
+    Build : SECZ80 -O1 -T B: -O QSORT.COM QSORT.C
+    Run   : QSORT
+
+  ROMAN.C   - Roman numeral encoder and decoder round-trip
+    Build : SECZ80 -O1 -T B: -O ROMAN.COM ROMAN.C
+    Run   : ROMAN
+
+  RPN.C     - Reverse Polish Notation expression evaluator
+    Build : SECZ80 -O1 -T B: -O RPN.COM RPN.C
+    Run   : RPN
+
+  SIEVE.C   - Sieve of Eratosthenes primes <= 200 and twin primes
+    Build : SECZ80 -O1 -T B: -O SIEVE.COM SIEVE.C
+    Run   : SIEVE
+
+  SUDOKU.C  - 4x4 Shidoku recursive backtracking solver
+    Build : SECZ80 -O1 -T B: -O SUDOKU.COM SUDOKU.C
+    Run   : SUDOKU
+
+  TICTAC.C  - Minimax Tic-Tac-Toe AI solver
+    Build : SECZ80 -O1 -T B: -O TICTAC.COM TICTAC.C
+    Run   : TICTAC
+
+
+3. BUILDING INSIDE SE.COM (SECZ80.PRL + Z80ASM.PRL)
+-------------------------------------------------------------------------------
+All 19 programs in examples/c/ (including INLASM.C) can also be compiled inside
+SE.COM using the SECZ80.PRL and Z80ASM.PRL Far-RAM plugins:
+
+  1. Register SECZ80.PRL and Z80ASM.PRL in PLUGIN.CFG (DYNAMIC mode).
+  2. Open the source file in SE.COM, e.g.:  J>SE INLASM.C
+  3. Press Ctrl+P -> select SECZ80 -> press Enter to emit INLASM.ASM.
+  4. On the SECZ80 report screen, press O to open INLASM.ASM in SE.COM.
+  5. Press Ctrl+P -> select Z80ASM -> press Enter to assemble INLASM.COM.
+  6. Press R to run immediately (via RUNCOM.PRL) or Ctrl+Q to return to CP/M.
+
+
+4. MANUAL PASS-BY-PASS BUILD (WITHOUT A:$$$.SUB)
+-------------------------------------------------------------------------------
+On read-only A: systems where SECZ80.COM cannot write A:$$$.SUB, invoke each
+pass directly (example for SIEVE.C using B: for intermediates):
+
+  SEZCC1 -C SIEVE.C B:SIEVE.S0
+  SEZOPT B:SIEVE.S0 B:SIEVE.ASM
+  SEZAS B:SIEVE.ASM SIEVE.OBJ
+  SEZLD -O SIEVE.COM CRT0.OBJ SIEVE.OBJ LIBC.LIB
+  SIEVE
+
+For full compiler flags and library details, run: TYPE SEZGUIDE.TXT
