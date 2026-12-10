@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 141 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 144 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.140 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.143 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -2893,6 +2893,73 @@ have been resolved and archived.
       Verified live on physical RC2014 via Step 1c (`SE J1:NOFILE.TXT`
       restored `B:`, deleted `RAMDRV.IMG`, and returned cleanly to `J0>`)
       and 1-hour soak (`16/16` cycles, `3829.56s`, `0` failures).
+
+  - [x] **Bug 2.1.141: Cross-User Save of Swapped Document (`$$$SE$$$.SWP`)
+    Silently Zero-Fills Swapped Pages & Orphans Swap File [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM` with
+      `LINES=32K`, `RAMDRIVE=PROTECTED`, `PLUGINS=AUTOLOAD`, `Free: 64 KB`),
+      `SE_NEXT.COM`, and `SE.NEX`.
+    - *Reference*: `src/core/memory.asm` (`CREATE_SWAP_FILE`,
+      `FLUSH_BANK_TO_SWAP`, `FETCH_PAGE_FROM_SWAP`, `CLEANUP_SWAP_FILE`);
+      `src/se.asm`, `src/se_next_cpm.asm`, `src/se_next.asm`.
+    - *Symptom*: Reproduced live on physical RC2014 silicon during
+      `tests/hil/test_swap_32k_plugins_soak_hil.py`: opening 768-line
+      `J0:SWAP32K.TXT` created `J0:$$$SE$$$.SWP` in User `0` without recording
+      its owner user area. Saving the swapped document cross-user to
+      `J1:SWPOUT.TXT` switched BDOS User Area to `1` (`SET_WORK_FCB_USER`),
+      causing `FETCH_PAGE_FROM_SWAP` (`BDOS 33`) to miss `$$$SE$$$.SWP` in
+      User `1` and silently zero-fill all 256 lines of Page 1 and Page 2 to
+      blank lines (only checked-out `ACTIVE_LINE_BUF` Line 700 survived), and
+      causing `CLEANUP_SWAP_FILE` to leave `J0:$$$SE$$$.SWP` orphaned on disk.
+    - *Resolution*: Added `SWAP_USER_NUM` and `SWAP_SAVED_USER` plus shared
+      `SWAP_ENTER_USER` / `SWAP_LEAVE_USER` helpers in `src/core/memory.asm`.
+      `CREATE_SWAP_FILE` now records the owning BDOS user area and shields
+      `DEFAULT_DMA` (`0x0080`) with `SWAP_IO_BUF` across `BDOS 19`/`22`;
+      `FLUSH_BANK_TO_SWAP`, `FETCH_PAGE_FROM_SWAP`, and `CLEANUP_SWAP_FILE`
+      switch to `SWAP_USER_NUM` and restore the caller user area on exit.
+      Shared `CALC_PAGE_BIT`, `SWAP_PREP_IO`, `SWAP_SET_REC_A`, and
+      `CALC_SLOT_OFF_C` preserved `SE.COM` CCP headroom (`BSS_END = 0xD000`).
+      Verified via 1-hour RC2014 HIL soak (`10/10` cycles in `3,896.87s`,
+      100% SHA-256 across both `J0:SWAP32K.TXT` and `J1:SWPOUT.TXT`, `0`
+      orphaned swap files in `J0:` or `J1:`).
+
+  - [x] **Bug 2.1.142: `SELECT_VICTIM_BANK` Treats Unmapped `0xFF` Reclaimed
+    Banks as Page 255 Instead of Immediate Free Victims [FIXED]**:
+    - *Hardware / Platform*: `SE.COM` (`src/core/memory.asm`), `SE_NEXT.COM`,
+      and `SE.NEX`.
+    - *Reference*: `src/core/memory.asm` (`SELECT_VICTIM_BANK`);
+      `src/core/plugin_mgr.asm` (`RELEASE_FAR_BANK`).
+    - *Symptom*: When `RELEASE_FAR_BANK` returned a dynamic plugin's Far RAM
+      bank with `BANK_PAGE_TABLE[i] = 0xFF` (unmapped), `SELECT_VICTIM_BANK`
+      computed `abs(target - 255)` rather than recognizing `0xFF` as empty,
+      allowing a live dirty page to be evicted to `$$$SE$$$.SWP` while an
+      empty reclaimed bank remained unused.
+    - *Resolution*: Added an immediate `CP 0FFH / JR Z, SVB_USE_EMPTY` short-
+      circuit inside `SVB_LOOP` so empty reclaimed banks are chosen first with
+      zero disk flush overhead. Verified across `10/10` cycles of the 1-hour
+      swap + dynamic plugin thrashing soak (`3,896.87s`).
+
+  - [x] **Bug 2.1.143: Reference Plugins (`WORDCNT`, `ROT13`, `MIDPLUG`,
+    `HALFPLUG`, `BIGPLUG`) Leak Arrow-Key CSI Suffixes on Modal Dismiss &
+    Config [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM` +
+      `WORDCNT.OVL`, `ROT13.PRL`, `MIDPLUG.PRL`, `HALFPLUG.PRL`,
+      `BIGPLUG.PRL`).
+    - *Reference*: `plugins/wordcnt.asm`, `plugins/rot13.asm`,
+      `plugins/midplug.asm`, `plugins/halfplug.asm`, `plugins/bigplug.asm`.
+    - *Symptom*: Reproduced live on physical RC2014 silicon during
+      `tests/hil/test_swap_32k_plugins_soak_hil.py`: pressing Up Arrow
+      (`\x1b[A` with 3 ms jitter) inside `WORDCNT.OVL` Config aborted Config
+      on raw `CP 27` and leaked `[A` into `PLUGIN.PRL`, spontaneously opening
+      `About WORDCNT`; all five reference plugins called raw `CALL_HOST_GETKEY`
+      without draining escape tails, leaking `[A` into the editor or Plugin
+      Manager on arrow-key dismiss.
+    - *Resolution*: Added CSI/SS3-aware debounced escape draining
+      (`WAIT_KEY_HYGIENIC` / `CHECK_STANDALONE_ESC` via `IX+46`
+      `CALL_HOST_CHECKKEY`) across all five plugins, ignoring arrow sequences
+      inside `WORDCNT.OVL` Config while honoring standalone `ESC`. Verified
+      across `10/10` cycles (`100` arrow-key modal dismissals, `0` leaked
+      bytes, `Free: 64 KB` constant in `3,896.87s`).
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.

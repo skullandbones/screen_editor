@@ -1116,15 +1116,7 @@ WRITE_SLOT_NEXT_TERM:
 	LD E,A				; Src Bank = CPM_USER_BANK
 
 	; far_offset = C * 128 = (C << 7)
-	LD L,C
-	LD H,0
-	ADD HL,HL			; *2
-	ADD HL,HL			; *4
-	ADD HL,HL			; *8
-	ADD HL,HL			; *16
-	ADD HL,HL			; *32
-	ADD HL,HL			; *64
-	ADD HL,HL			; *128
+	CALL CALC_SLOT_OFF_C
 	EX DE,HL		; DE = far_offset, H = Dest Bank, L = Src Bank
 
 	; SYSSETCPY: D = Dest Bank, E = Src Bank, HL = 2 bytes
