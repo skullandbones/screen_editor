@@ -7503,7 +7503,7 @@ CAS_FL_APP:
 
 ;------------------------------------------------------------------------------
 ; CME_RUN_EDITOR: Full-Screen 80x24 VT100/ANSI Commit Message Editor
-; Output: CY=0 saved (Ctrl+S), CY=1 aborted (Ctrl+C / ESC)
+; Output: CY=0 saved (Ctrl+S), CY=1 aborted (Ctrl+Q / Ctrl+C)
 ;------------------------------------------------------------------------------
 CME_RUN_EDITOR:
 	LD	DE,ANSI_CME_CLR
@@ -7515,9 +7515,11 @@ CME_KEY_LP:
 	CALL	BDOS
 	OR	A
 	JR	Z,CME_KEY_LP
-
+CME_DISPATCH_KEY:
 	CP	13H			; Ctrl+S -> Save & Commit
 	JP	Z,CME_DO_SAVE
+	CP	11H			; Ctrl+Q -> Abort
+	JP	Z,CME_DO_ABORT
 	CP	03H			; Ctrl+C -> Abort
 	JP	Z,CME_DO_ABORT
 	CP	1BH			; ESC or ANSI CSI/SS3
@@ -7619,12 +7621,12 @@ CME_INS_MID:
 
 CME_DO_ESC:
 	CALL	POLL_CON_TMO
-	JP	C,CME_DO_ABORT		; Standalone ESC aborts
+	JP	C,CME_KEY_LP		; Standalone ESC ignored (vi-safe)
 	CP	'['
 	JR	Z,CME_CSI
 	CP	'O'
 	JR	Z,CME_SS3
-	JP	CME_KEY_LP
+	JP	CME_DISPATCH_KEY	; Non-CSI/SS3 key: do not swallow!
 
 CME_SS3:
 	CALL	POLL_CON_TMO
@@ -9819,8 +9821,8 @@ STR_CME_HMRG:	DB	" (merge)",0
 STR_CME_LONG:	DB	" [>72]",0
 STR_CME_LN:	DB	"Ln ",0
 STR_CME_CL:	DB	" Col ",0
-STR_CME_FTR:	DB	" ^S: Save & Commit | ESC: Abort | "
-		DB	"^K: DelLn | ^L: Redraw | Arrows/BS/Del        ",0
+STR_CME_FTR:	DB	" ^S: Save & Commit | ^Q: Abort | "
+		DB	"^K: DelLn | ^L: Redraw | Arrows/BS/Del         ",0
 STR_CME_BLANK:	DB	0
 STR_CME_NEW1:	DB	"# Enter commit message "
 		DB	"(Line 1: title, blank line, body).",0
@@ -9832,7 +9834,7 @@ STR_CME_AMEND1:	DB	"# Editing existing commit message (--amend).",0
 STR_CME_DRAFT1:	DB	"# Reloaded saved draft from GITMSG.TMP.",0
 STR_CME_HINT2:	DB	"# Lines starting with '#' are ignored by Git.",0
 STR_CME_HINT3:	DB	"# Ctrl+S: Save & Commit   "
-		DB	"ESC: Abort",0
+		DB	"Ctrl+Q: Abort",0
 STR_CME_STAT:	DB	"# Changes (status --short):",0
 MSG_CME_CAN:	DB	"Commit cancelled.",0DH,0AH,0
 MSG_CME_EMPTY:	DB	"Aborting commit due to empty commit message."
