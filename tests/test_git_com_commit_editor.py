@@ -921,9 +921,11 @@ def main() -> int:
                 flush=True,
             )
             return 1
-        if b"^X" in plain_c or b"Ctrl+X" in plain_c:
+        if (b"^X" in plain_c or b"Ctrl+X" in plain_c or
+                b"ESC: Abort" in plain_c or b"^Q: Abort" not in plain_c or
+                b"Ctrl+Q: Abort" not in plain_c):
             print(
-                f"[-] Step 3: Removed Ctrl+X hint still displayed. "
+                f"[-] Step 3: Commit editor abort hint mismatch. "
                 f"Buffer: {repr(plain_c[-350:])}",
                 flush=True,
             )
@@ -1029,22 +1031,24 @@ def main() -> int:
         os.write(master, b"commit\r")
         read_until(master, b"^L: Redraw | Arrows/BS/Del", timeout=15.0)
         drain_pty(master, idle_s=0.2, max_s=0.8)
-        # Verify removed Ctrl+X (0x18) does NOT abort or exit the editor
+        # Verify removed Ctrl+X (0x18) & standalone ESC do NOT abort editor
         os.write(master, b"\x18")
         out_cx = drain_pty(master, idle_s=0.3, max_s=0.8)
+        os.write(master, b"\x1b")
+        out_cx += drain_pty(master, idle_s=0.35, max_s=0.9)
         if (b"Commit cancelled." in strip_ansi(out_cx) or
                 b"git [CEXAMPLE]> " in strip_ansi(out_cx)):
             print(
-                f"[-] Step 4: Ctrl+X unexpectedly aborted commit editor. "
+                f"[-] Step 4: Ctrl+X or ESC unexpectedly aborted editor. "
                 f"Buffer: {repr(strip_ansi(out_cx)[-300:])}",
                 flush=True,
             )
             return 1
-        os.write(master, b"\x1b")  # Standalone ESC -> abort
+        os.write(master, b"\x11")  # Ctrl+Q -> abort
         out_can = read_until(master, b"git [CEXAMPLE]> ", timeout=15.0)
         if b"Commit cancelled." not in strip_ansi(out_can):
             print(
-                f"[-] Step 4: ESC abort message missing. "
+                f"[-] Step 4: Ctrl+Q abort message missing. "
                 f"Buffer: {repr(strip_ansi(out_can)[-300:])}",
                 flush=True,
             )
@@ -1162,7 +1166,7 @@ def main() -> int:
                 flush=True,
             )
             return 1
-        os.write(master, b"\x1b")  # Abort cleanly
+        os.write(master, b"\x11")  # Ctrl+Q abort cleanly
         read_until(master, b"git [CEXAMPLE]> ", timeout=15.0)
 
         os.write(master, b"revert --no-edit HEAD\r")
@@ -1344,7 +1348,7 @@ def main() -> int:
                 flush=True,
             )
             return 1
-        os.write(master, b"\x1b")  # Cancel
+        os.write(master, b"\x11")  # Ctrl+Q cancel
         read_until(master, b"git [CEXAMPLE]> ", timeout=15.0)
 
         # Save draft again via commit --fail to test TYPE + CLI -F retry
