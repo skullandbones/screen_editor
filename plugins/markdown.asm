@@ -1517,6 +1517,9 @@ PRINT_STRING_BC:
 	OR	C
 	RET	Z
 
+	; Save start pointer for intraword underscore boundary checks
+	LD	(PSBC_START_PTR),HL
+
 	; Reset inline formatting states for line
 	XOR	A
 	LD	(IN_BOLD_STATE),A
@@ -1665,6 +1668,9 @@ PSBC_CHECK_STAR:
 	JR	PSBC_PROCESS_DELIM
 
 PSBC_CHECK_UNDERSCORE:
+	; GFM / CommonMark: intraword '_' must not trigger emphasis
+	CALL	CHECK_UNDERSCORE_BOUNDARY
+	JP	C,PSBC_EMIT_RAW
 	LD	D,'_'
 
 PSBC_PROCESS_DELIM:
@@ -1800,6 +1806,126 @@ PSBC_LINE_END:
 	LD	(IN_LINK_STATE),A
 
 PSBC_DONE:
+	RET
+
+;------------------------------------------------------------------------------
+; CHECK_UNDERSCORE_BOUNDARY: Reject intraword '_' / '__' per CommonMark / GFM
+; Input:  HL = pointer to current '_', BC = remaining length in line
+; Output: CY = 1 if intraword (emit raw '_'), CY = 0 if valid emphasis delim
+; Preserves: HL, BC, DE
+;------------------------------------------------------------------------------
+CHECK_UNDERSCORE_BOUNDARY:
+	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	; Determine if double '__' (A = 1 if double, 0 if single)
+	XOR	A
+	LD	D,A
+	LD	A,B
+	OR	A
+	JR	NZ,CUB_CHK_DBL
+	LD	A,C
+	CP	2
+	JR	C,CUB_KIND_OK
+CUB_CHK_DBL:
+	INC	HL
+	LD	A,(HL)
+	DEC	HL
+	CP	'_'
+	JR	NZ,CUB_KIND_OK
+	LD	D,1			; D = 1 -> double '__'
+CUB_KIND_OK:
+	; Determine if closing active state or opening new state
+	LD	A,D
+	OR	A
+	JR	NZ,CUB_IS_DBL
+	LD	A,(IN_ITALIC_STATE)
+	OR	A
+	JR	NZ,CUB_CHK_CLOSE_1
+	JR	CUB_CHK_OPEN
+CUB_IS_DBL:
+	LD	A,(IN_BOLD_STATE)
+	OR	A
+	JR	NZ,CUB_CHK_CLOSE_2
+
+CUB_CHK_OPEN:
+	; Opening: reject if preceded by word char (alnum or '_')
+	LD	DE,(PSBC_START_PTR)
+	OR	A
+	SBC	HL,DE
+	JR	Z,CUB_ALLOW		; At start of line -> allowed
+	ADD	HL,DE
+	DEC	HL
+	LD	A,(HL)
+	CALL	IS_WORD_CHAR
+	JR	NC,CUB_REJECT		; Preceded by word char -> raw
+	JR	CUB_ALLOW
+
+CUB_CHK_CLOSE_1:
+	; Closing single '_': reject if followed by word char
+	LD	A,B
+	OR	A
+	JR	NZ,CUB_CC1_NEXT
+	LD	A,C
+	CP	2
+	JR	C,CUB_ALLOW		; At end of line -> allowed
+CUB_CC1_NEXT:
+	INC	HL
+	LD	A,(HL)
+	CALL	IS_WORD_CHAR
+	JR	NC,CUB_REJECT
+	JR	CUB_ALLOW
+
+CUB_CHK_CLOSE_2:
+	; Closing double '__': reject if char at HL+2 is word char
+	LD	A,B
+	OR	A
+	JR	NZ,CUB_CC2_NEXT
+	LD	A,C
+	CP	3
+	JR	C,CUB_ALLOW		; At end of line -> allowed
+CUB_CC2_NEXT:
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	CALL	IS_WORD_CHAR
+	JR	NC,CUB_REJECT
+
+CUB_ALLOW:
+	POP	DE
+	POP	BC
+	POP	HL
+	OR	A			; CY = 0 (valid delimiter)
+	RET
+
+CUB_REJECT:
+	POP	DE
+	POP	BC
+	POP	HL
+	SCF				; CY = 1 (intraword -> raw '_')
+	RET
+
+; IS_WORD_CHAR: CY = 0 if A in [0-9A-Za-z_], CY = 1 otherwise
+IS_WORD_CHAR:
+	CP	'_'
+	JR	Z,IWC_YES
+	CP	'0'
+	JR	C,IWC_NO
+	CP	'9' + 1
+	JR	C,IWC_YES
+	CP	'A'
+	JR	C,IWC_NO
+	CP	'Z' + 1
+	JR	C,IWC_YES
+	CP	'a'
+	JR	C,IWC_NO
+	CP	'z' + 1
+	JR	C,IWC_YES
+IWC_NO:
+	SCF
+	RET
+IWC_YES:
+	OR	A
 	RET
 
 ;------------------------------------------------------------------------------
@@ -3922,6 +4048,7 @@ IN_BOLD_STATE:		DB	0	; 1 if inside **bold**
 IN_ITALIC_STATE:	DB	0	; 1 if inside *italic*
 IN_INLINE_CODE:		DB	0	; 1 if inside `code`
 IN_LINK_STATE:		DB	0	; 1 if inside [link]
+PSBC_START_PTR:		DW	0	; Start ptr of current inline scan
 SAVED_PUTC_A:		DB	0	; Preserved byte for CALL_HOST_PUTC
 IS_SAVING_RENDERED:	DB	0	; 1 if streaming rendered text to disk
 SAVE_DMA_INDEX:		DB	0	; Byte offset in SAVE_DMA_BUF (0..128)
