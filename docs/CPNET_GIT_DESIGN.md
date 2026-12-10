@@ -910,7 +910,7 @@ J> GIT -I
   to preserve exact mixed-case text authored in `SE.COM`, and leaves the local
   file intact. Other commands (`PUSH -F`, `RM -F`, `CHECKOUT -F`) pass `-f`
   through unmodified as `--force`.
-- **Drive/User Binding & Transparent Worktree Commands (v1.3, Planned)**:
+- **Drive/User Binding & Transparent Worktree Commands (v1.3)**:
   - `GIT BIND [<TAG>] [<DU>|ANY]`: Assigns or clears `DRIVE=` for `<TAG>`
     (defaults to active repo and current CP/M drive/user) via `FNC=0x29`
     `sub=3` (`WT_BIND`), then refreshes local `CONFIG.GIT`/`FILES.GIT`.
@@ -988,29 +988,31 @@ and Git execution on the Linux host.
 8. **Phase 8 — User Docs (`GITGUIDE.TXT`) & RC2014 Physical HIL Validation**:
    - Updated `docs/GITGUIDE.TXT` and verified on physical RC2014 hardware.
 
-### v1.3 Drive/User-Scoped Repositories & Transparent Worktrees (Planned)
+### v1.3 Drive/User-Scoped Repositories & Transparent Worktrees (Completed)
 9. **Phase 9 — Host Worktrees, Per-Drive Collisions & `FNC=0x29`**:
-   - Update `discover_repos()` in `tests/hil/cpnet_git.py` to support linked
+   - Updated `discover_repos()` in `tests/hil/cpnet_git.py` to support linked
      `.git` pointer files, resolve `cpnet_map.json` and `cpnet_bind.json` via
      `git rev-parse --git-dir`, and scope `detect_collisions()` per `DRIVE=`.
-   - Extend `FNC_GIT_SYNC_META` (`0x21`) with optional `cur_du` filtering so
+   - Extended `FNC_GIT_SYNC_META` (`0x21`) with optional `cur_du` filtering so
      `FILES.GIT` and `ACTIVE=` scope cleanly to the caller's drive/user.
-   - Implement `FNC_GIT_WORKTREE` (`0x29`: `WT_ADD`, `WT_LIST`, `WT_REMOVE`,
-     `WT_BIND`) in `cpnet_git.py` and register `0x29` in `cpnet_server.py`.
-   - Verify with real multi-worktree Git protocol and security tests
+   - Implemented `FNC_GIT_WORKTREE` (`0x29`: `WT_ADD`, `WT_LIST`, `WT_REMOVE`,
+     `WT_BIND`) in `cpnet_git.py` and registered `0x29` in `cpnet_server.py`.
+   - Verified with real multi-worktree Git protocol and security tests
      (`tests/test_cpnet_git_worktree.py`), including dev->main merge without
      overwriting `DRIVE=` bindings and collision isolation across `J0:`/`J1:`.
 10. **Phase 10 — `GIT.COM` Option A Guardrails, `GIT BIND` & `GIT WORKTREE`**:
-    - Query `BDOS 25` + `BDOS 32` (`CUR_DU`) in `tools/git_cpm/git.asm`,
-      send `CUR_DU` in `SYNC_META`, auto-select the active repo for `CUR_DU`,
-      and enforce the Option A cross-drive/user guardrail.
-    - Implement `GIT BIND` and `GIT WORKTREE ADD|LIST|REMOVE`, update
-      `GIT INIT`/`GIT CLONE` with `--DRIVE`, and display `DRIVE=` + worktree
+    - Queried `BDOS 25` + `BDOS 32` (`CUR_DU`) in `tools/git_cpm/git.asm`,
+      sent `CUR_DU` in `SYNC_META`, auto-selected the active repo for `CUR_DU`,
+      and enforced the Option A cross-drive/user guardrail.
+    - Implemented `GIT BIND` and `GIT WORKTREE ADD|LIST|REMOVE`, updated
+      `GIT INIT`/`GIT CLONE` with `--DRIVE`, and displayed `DRIVE=` + worktree
       lineage in `GIT REPOS`.
-    - Verify end-to-end on unmodified RomWBW CP/M 2.2 emulator across `USER 0`
-      (`main`) and `USER 1` (`dev`) promotion flows.
+    - Verified end-to-end on unmodified RomWBW CP/M 2.2 emulator
+      (`tests/test_git_worktree_emu.py`) across `USER 0` (`C0:`) and `USER 1`
+      (`C1:`).
 11. **Phase 11 — `GIT.PRL` Parity & `GITGUIDE.TXT` Update**:
-    - Mirror `CUR_DU` scoping, Option A guardrail, and worktree/bind display
-      in `plugins/git.asm` (verifying 16K Far RAM headroom).
-    - Document the dev-to-production worktree workflow in `docs/GITGUIDE.TXT`
+    - Mirrored `CUR_DU` scoping, Option A guardrail, and worktree/bind support
+      in `plugins/git.asm` (verified 16K Far RAM headroom and
+      `tests/test_git_prl_geometry.py`).
+    - Documented the dev-to-production worktree workflow in `docs/GITGUIDE.TXT`
       (pure CP/M `CRLF`, <= 80 cols).
