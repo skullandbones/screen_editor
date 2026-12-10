@@ -3164,44 +3164,134 @@ BDOS_LOCAL_FCB:
 	RET
 
 ;------------------------------------------------------------------------------
-; ACT_HELP: Full Centered Keybindings Help Modal (Ctrl+K)
+; ACT_HELP: Full-Screen Geometry-Aware Keybindings & Usage Guide (Ctrl+K)
+; Renders 80x24 compact verbose layout or 120x40 wide verbose layout across
+; all HOST_COLS x HOST_ROWS rows, then waits for any key (draining ESC seqs).
 ;------------------------------------------------------------------------------
 ACT_HELP:
-	CALL	CALC_MODAL_ORIGIN
-	DEC	H			; Center 9-row modal nicely
+	CALL	SET_INV_OFF
+	; Select 120x40 wide help when HOST_COLS >= 100 and HOST_ROWS >= 40
+	LD	A,(HOST_COLS)
+	CP	100
+	JR	C,AH_USE_80
+	LD	A,(HOST_ROWS)
+	CP	40
+	JR	C,AH_USE_80
+	LD	DE,STR_HLP_HDR120
+	LD	HL,HELP_BODY_120
+	JR	AH_DRAW
+AH_USE_80:
+	LD	DE,STR_HLP_HDR80
+	LD	HL,HELP_BODY_80
+
+AH_DRAW:
+	PUSH	HL			; Save packed help body pointer
+	; Row 1: Full-width inverse header bar
+	PUSH	DE
+	LD	H,1
+	LD	L,1
+	CALL	HOST_LOCATE
+	CALL	SET_INV_ON
+	LD	A,(HOST_COLS)
+	LD	(COL_REM),A
+	POP	DE
+	CALL	EMIT_BUDGET_STR
+	CALL	PAD_BUDGET_SPACES
+	CALL	SET_INV_OFF
+
+	; Row 2: Full-width '=' horizontal rule
+	LD	H,2
+	LD	L,1
+	CALL	HOST_LOCATE
+	CALL	AH_DRAW_RULE
+
+	; Rows 3 .. (HOST_ROWS - 2): Packed NUL-terminated help body lines
+	POP	HL			; HL = help body pointer
+	LD	A,(HOST_ROWS)
+	SUB	4			; Count of body rows (20 or 36)
+	JR	Z,AH_BOT_RULE
+	JR	C,AH_BOT_RULE
+	LD	B,A			; B = remaining body rows
+	LD	C,3			; C = current 1-based screen row
+AH_ROW_LP:
+	PUSH	BC
 	PUSH	HL
-	CALL	DRAW_MODAL_BORDER
+	LD	H,C
+	LD	L,1
+	CALL	HOST_LOCATE
+	LD	A,(HOST_COLS)
+	LD	(COL_REM),A
 	POP	HL
-	INC	H
+	LD	A,(HL)
+	CP	0FFH
+	JR	Z,AH_ROW_PAD
+AH_CH_LP:
+	LD	A,(HL)
+	INC	HL
+	OR	A
+	JR	Z,AH_ROW_PAD
 	PUSH	HL
+	CALL	EMIT_BUDGET_CHAR
+	POP	HL
+	JR	AH_CH_LP
+AH_ROW_PAD:
+	PUSH	HL
+	CALL	PAD_BUDGET_SPACES
+	POP	HL
 	POP	BC
-	LD	DE,STR_HELP_TITLE
-	CALL	DRAW_MODAL_LINE
-	INC	B
-	LD	H,B
-	LD	L,C
-	CALL	DRAW_MODAL_BORDER
-	INC	B
-	LD	DE,STR_HELP_L1
-	CALL	DRAW_MODAL_LINE
-	INC	B
-	LD	DE,STR_HELP_L2
-	CALL	DRAW_MODAL_LINE
-	INC	B
-	LD	DE,STR_HELP_L3
-	CALL	DRAW_MODAL_LINE
-	INC	B
-	LD	DE,STR_HELP_L4
-	CALL	DRAW_MODAL_LINE
-	INC	B
-	LD	DE,STR_PRESS_KEY
-	CALL	DRAW_MODAL_LINE
-	INC	B
-	LD	H,B
-	LD	L,C
-	CALL	DRAW_MODAL_BORDER
+	INC	C
+	DJNZ	AH_ROW_LP
+
+AH_BOT_RULE:
+	; Row (HOST_ROWS - 1): Full-width '=' horizontal rule
+	LD	A,(HOST_ROWS)
+	DEC	A
+	LD	H,A
+	LD	L,1
+	CALL	HOST_LOCATE
+	CALL	AH_DRAW_RULE
+
+	; Row HOST_ROWS: Full-width inverse footer prompt
+	LD	A,(HOST_ROWS)
+	LD	H,A
+	LD	L,1
+	CALL	HOST_LOCATE
+	CALL	SET_INV_ON
+	LD	A,(HOST_COLS)
+	LD	(COL_REM),A
+	LD	DE,STR_HLP_FTR
+	CALL	EMIT_BUDGET_STR
+	CALL	PAD_BUDGET_SPACES
+	CALL	SET_INV_OFF
+
+	; Wait for dismiss key; drain trailing CSI/SS3 bytes if ESC pressed
 	CALL	HOST_GETKEY
+	CP	27
+	JP	NZ,FM_MAIN_LOOP
+	LD	B,16
+AH_ESC_DR:
+	PUSH	BC
+	CALL	WAIT_KEY_BRIEF
+	POP	BC
+	JP	C,FM_MAIN_LOOP
+	CP	40H
+	JR	C,AH_ESC_NX
+	CP	7FH
+	JP	C,FM_MAIN_LOOP
+AH_ESC_NX:
+	DJNZ	AH_ESC_DR
 	JP	FM_MAIN_LOOP
+
+AH_DRAW_RULE:
+	LD	A,(HOST_COLS)
+	LD	B,A
+AH_RL_LP:
+	PUSH	BC
+	LD	A,'='
+	CALL	HOST_PUTC
+	POP	BC
+	DJNZ	AH_RL_LP
+	RET
 
 ;==============================================================================
 ; Modal Dialog Helpers (Centered for 80x24 & 120x40)
@@ -4795,17 +4885,125 @@ STR_ABOUT_TITLE:
 	DB	" - Split-Pane File Manager", 0
 STR_ABOUT_L1:	DB	"Tree/File Manager, Tagging & Hex Viewer.",0
 STR_ABOUT_L2:	DB	"Supports 80x24 & 120x40, Edit via API +119.",0
-STR_HELP_TITLE:	DB	"FILEMGR.PRL Keybindings (Dual-Pane)",0
-STR_HELP_L1:	DB	"[TAB] Pane (Tree/Src/Dst)  [X] Swap Src/Dst",0
-STR_HELP_L2:	DB	"[E] Edit in SE.COM  [V] View   [L] Log Drive",0
-STR_HELP_L3:	DB	"[C] Copy (Src->Dst) [M] Move   [R] Rename",0
-STR_HELP_L4:	DB	"[D] Del [T/Spc] Tag [^T/^U] [F]lt [S]rt [Q]",0
+STR_HLP_HDR80:	DB	" FILEMGR.PRL - Keyboard Reference & Usage "
+		DB	"Guide (80x24)",0
+STR_HLP_HDR120:	DB	" FILEMGR.PRL - Full Keyboard Reference & "
+		DB	"Usage Guide (120x40 Wide Mode)",0
+STR_HLP_FTR:	DB	" Press any key (or ESC / Q) to return to "
+		DB	"File Manager",0
 STR_PRESS_KEY:	DB	"Press any key to continue...",0
+
+; Packed NUL-terminated lines for 80x24 full-screen help (20 rows, <= 78 cols)
+HELP_BODY_80:
+	DB	" NAVIGATION & PANES",0
+	DB	"  Up / Down or K / J     Move highlight up or down in "
+	DB	"active pane",0
+	DB	"  PgUp / PgDn (^B / ^V)  Scroll active pane up or down "
+	DB	"one full page",0
+	DB	"  TAB / Left / Right     Cycle active pane (Tree -> "
+	DB	"Source -> Dest)",0
+	DB	"  Enter                  Select tree node, open dir, or "
+	DB	"view file",0
+	DB	"  X                      Swap Source and Destination "
+	DB	"panes",0
+	DB	" LOGGING DRIVES & VOLUMES (Press L)",0
+	DB	"  L  Log Drive / User    Changes active pane (Source, or "
+	DB	"Dest in Dst)",0
+	DB	"     CP/M examples:      J -> J0:   J1 -> J1: (Drive J, "
+	DB	"User 1) 0..15",0
+	DB	"     Other volumes:      VFS or U0..U7 (FATFS)    CPNET "
+	DB	"(CP/NET host)",0
+	DB	" FILE ACTIONS & TAGGING",0
+	DB	"  E  Edit in SE.COM      Open highlighted file directly "
+	DB	"in SE editor",0
+	DB	"  V  View File           Full-screen viewer (H=Hex/ASCII "
+	DB	"Q/ESC=Exit)",0
+	DB	"  C  Copy  /  M  Move    Copy or Move file(s) from "
+	DB	"Source -> Dest",0
+	DB	"  R  Rename  /  D  Del   Rename highlighted file; Delete "
+	DB	"selected/tag",0
+	DB	"  T or Space             Tag / untag highlighted file "
+	DB	"and move down",0
+	DB	"  Ctrl+T  /  Ctrl+U      Tag all files  /  Untag all "
+	DB	"files in pane",0
+	DB	"  F  Filter  /  S  Sort  Set mask (e.g. *.ASM, *.*); "
+	DB	"Name/Ext/Size",0
+	DB	"  Ctrl+K  /  Q or ESC    Show this help screen; Exit "
+	DB	"back to SE.COM",0
+	DB	" Tip: Press TAB into Dest pane, then press L and type "
+	DB	"J1 + Enter -> J1:",0
+	DB	0FFH
+
+; Packed NUL-terminated lines for 120x40 full-screen help (36 rows, <= 116 cols)
+HELP_BODY_120:
+	DB	0
+	DB	" NAVIGATION & PANE FOCUS",0
+	DB	"  Up / Down  (or K / J)     Move selection bar up or "
+	DB	"down within the active pane",0
+	DB	"  PgUp / PgDn (^B / ^V)     Scroll the active pane up "
+	DB	"or down by one full page",0
+	DB	"  TAB                       Cycle focus across panes: "
+	DB	"Tree -> Source Pane -> Destination Pane",0
+	DB	"  Left / Right Arrows       Move focus directly between "
+	DB	"Tree, Source, and Destination panes",0
+	DB	"  Enter                     In Tree: log drive/user; "
+	DB	"in File Pane: open directory or view file",0
+	DB	"  X                         Swap Source and Destination "
+	DB	"panes (swaps drives, users, and paths)",0
+	DB	0
+	DB	" LOGGING DRIVES, USER AREAS & VOLUMES  (Press L)",0
+	DB	"  L  Log Drive / Volume     Opens prompt to change the "
+	DB	"active pane (Source, or Dest when in Dest)",0
+	DB	"     CP/M Drive & User:     Type drive A..P with "
+	DB	"optional user 0..15 (default user 0), press Enter:",0
+	DB	"                              J    -> logs J0: (Drive J,"
+	DB	" User 0)     B   -> logs B0: (Drive B, User 0)",0
+	DB	"                              J1   -> logs J1: (Drive J,"
+	DB	" User 1)     J15 -> logs J15: (Drive J, User 15)",0
+	DB	"     FATFS / SD Volumes:    Type VFS (active unit) or "
+	DB	"U0..U7 (HBIOS unit) when FATFS.PRL is loaded",0
+	DB	"     CP/NET Host Volume:    Type CPNET (or CPN) to "
+	DB	"browse and transfer files with the CP/NET host",0
+	DB	"     Dual-Pane Tip:         Press TAB until the "
+	DB	"Destination pane is active, press L, then type J1",0
+	DB	"                            + Enter to copy/move files "
+	DB	"directly from Source (J0:) to Dest (J1:)",0
+	DB	0
+	DB	" FILE VIEWING, EDITING & MANAGEMENT",0
+	DB	"  E  Edit in SE.COM         Open the highlighted file "
+	DB	"directly in SE.COM (CP/M, FATFS, or CPNET)",0
+	DB	"  V  View File              Open built-in full-screen "
+	DB	"viewer (H=Hex/ASCII, Space/PgDn, Q/ESC=Exit)",0
+	DB	"  C  Copy  (Src -> Dst)     Copy highlighted file (or "
+	DB	"all tagged files) from Source to Destination",0
+	DB	"  M  Move  (Src -> Dst)     Move highlighted file (or "
+	DB	"all tagged files) from Source to Destination",0
+	DB	"  R  Rename File            Prompt for a new CP/M 8.3 "
+	DB	"(or VFS/CPNET) name for the highlighted file",0
+	DB	"  D  Delete File(s)         Delete highlighted file or "
+	DB	"all tagged files (prompts Y/N to confirm)",0
+	DB	0
+	DB	" BATCH TAGGING, FILTERING & SORTING",0
+	DB	"  T  or  Space              Toggle tag marker (*) on "
+	DB	"highlighted file and advance to next entry",0
+	DB	"  Ctrl+T  /  Ctrl+U         Tag all files in the active "
+	DB	"pane  /  Untag all files in the active pane",0
+	DB	"  F  Filter Wildcard        Filter files by CP/M mask "
+	DB	"(e.g. *.ASM, *.C, SE*.*, or *.* to show all)",0
+	DB	"  S  Cycle Sort Order       Cycle file sort order: "
+	DB	"Name (ascending) -> Extension -> Size (desc)",0
+	DB	0
+	DB	" HELP & EXIT",0
+	DB	"  Ctrl+K                    Display this full-screen "
+	DB	"keyboard reference and usage guide",0
+	DB	"  Q,  ESC,  or  Ctrl+C      Exit FILEMGR.PRL and return "
+	DB	"cleanly to SE.COM (restores drive/user)",0
+	DB	0FFH
 STR_DEL_TITLE:	DB	"Confirm File Deletion",0
 STR_DEL_MSG:	DB	"Delete selected / tagged file(s)?",0
 STR_YN_KEYS:	DB	"[Y]es to delete   [N]o / [ESC] to cancel",0
 STR_PRM_FILT:	DB	"Filter Mask (e.g. *.PRL, *.*):",0
-STR_PRM_DRV:	DB	"Log Drive & User (e.g. J0, A0):",0
+STR_PRM_DRV:	DB	"Log Drive & User (e.g. J0, J1, CPNET):",0
 STR_PRM_REN:	DB	"Rename To (8.3 filename):",0
 STR_PRM_COPY:	DB	"Copy To Dst (8.3, Enter=same name):",0
 STR_PRM_MOVE:	DB	"Move To Dst (8.3, Enter=same name):",0
