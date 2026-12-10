@@ -8033,7 +8033,7 @@ have been resolved and archived.
   Abstraction Layer (`src/hal/cpm/`), z88dk cross-compiler toolchain (`+cpm`).
 - **Build Target**: `make sec-cpm` (or `make SEC.COM`).
 - **Status**: Active / All Identified Defects Resolved (Bugs 2.8.1–2.8.6,
-  2.8.8–2.8.101 Resolved; Bug 2.8.7 Rejected).
+  2.8.8–2.8.105 Resolved; Bug 2.8.7 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md & SE.COM Parity)**:
   - [x] **Bug 2.8.1: Full-Screen Redraw on Keystrokes in Directory Browser**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 7.7, 7.10, 8.3;
@@ -9925,6 +9925,84 @@ have been resolved and archived.
       `MAX_ACTIVE_PAYLOAD` in `step_back_one_char()`. Verified live on
       physical RC2014 silicon via `tests/hil/test_hil_vuln_fixes_2_1_84_86.py`
       Step 4.
+
+  - [x] **Bug 2.8.102: `SEC.COM` Saving Over CP/M `$R/O` File Triggers
+    `Bdos Err On J: File R/O` Warm-Boot Crash & Data Loss [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (`SEC.COM`) — `src/core/file_io.c`,
+      `src/hal/cpm/hal_cpm_storage.c`, `src/include/hal.h`.
+    - *Reference*: `file_write_op_worker()`, `hal_cpm_file_delete()`,
+      `tests/hil/test_sec_cpm_soak_hil.py` Step 3e.
+    - *Symptom*: Saving over a CP/M `$R/O` file (e.g. `ROTEST.TXT`) invoked
+      `bdos(19)` (Delete File) directly, causing CP/M 2.2 to print
+      `Bdos Err On J: File R/O` and warm-boot to `J>`, destroying the unsaved
+      document. `file_write_op_worker()` also overwrote `g_current_filename`
+      and cleared `g_doc_modified` before creation succeeded, omitted error
+      modals on `bdos(22)` / write errors, and left partial output on disk.
+    - *Root Cause*: Neither `file_write_op_worker()` nor `hal_cpm_file_delete()`
+      probed the directory entry's `T1'` bit 7 Read-Only attribute via BDOS 17
+      prior to invoking BDOS 19.
+    - *Resolution*: Added compact Z80 `hal_cpm_fcb_is_ro()` in
+      `src/hal/cpm/hal_cpm_storage.c` (probing BDOS 17 `T1'` bit 7) and guarded
+      both `file_write_op_worker()` and `hal_cpm_file_delete()`. Deferred
+      `g_current_filename` / `g_doc_drive` / `g_doc_user` / `g_doc_modified`
+      updates until after `cpm_close_and_restore()` succeeds, displayed
+      canonical `File Is Read-Only` / `Save Failed` modals via a shared
+      `save_fail:` path, and deleted partial output on `write_err:`. Verified
+      across 11/11 cycles (`3,786.83s`) on physical RC2014 hardware.
+
+  - [x] **Bug 2.8.103: `SEC.COM` Tier 1 File Browser Takes 21.1s on Populated
+    CP/M Drives Due to O(N^2) Single-Entry HBIOS Shifting [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (`SEC.COM`) —
+      `src/core/ui_browser.c`, `src/hal/cpm/hal_cpm_memory.c`,
+      `src/include/hal.h`.
+    - *Reference*: `scan_cpm_directory()`, `browser_insert_entry_sorted()`,
+      `hal_dir_entry_shift()`, `tests/hil/test_sec_cpm_soak_hil.py` Step 3.
+    - *Symptom*: Opening `OPEN FILE` or `SAVE FILE` on physical RC2014 Drive
+      `J:` (128+ files) stalled for `21.08s`–`21.10s` per invocation (`14x`
+      slower than `SE.COM`), exceeding interactive timeouts.
+    - *Root Cause*: `browser_insert_entry_sorted()` shifted entries 16 bytes
+      at a time in Far RAM bank `g_cpm_user_bank - 1` via `hal_dir_entry_shift`
+      (4 HBIOS `RST 08h` bank-switch calls per entry, ~16,000+ calls per scan).
+    - *Resolution*: Replaced sorted insertion and removed `hal_dir_entry_shift`
+      with O(N) Far-RAM append (`browser_append_entry`) followed by a compact
+      8-bit-indexed Shell Sort (`browser_sort_entries`) at the end of
+      `ui_browser_refresh_directory()`. Reduced Drive `J:` browser scan latency
+      from `21.1s` to ~`2s` (~`10x` speedup) while saving BSS and keeping
+      `SEC.COM` CCP headroom at `+251 B` (`__tail = 0xCF05`). Verified across
+      11/11 cycles (`3,786.83s`) on physical RC2014 hardware.
+
+  - [x] **Bug 2.8.104: `SEC.COM` Double Drive/User Prefix Bypassed Exists Check
+    & Failed Splash Open Dropped to Empty `(Untitled)` Editor [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (`SEC.COM`) & Linux (`se-linux`) —
+      `src/core/ui_browser.c`, `src/core/ui_render.c`.
+    - *Reference*: `browser_handle_enter()`, `show_splash_screen()`,
+      `tests/hil/test_sec_cpm_soak_hil.py` Step 4.
+    - *Symptom*: Typing a prefixed filename (e.g. `J0:SECBLK.TXT`) onto the
+      pre-filled `J0:` input box formed `J0:J0:SECBLK.TXT`.
+      `hal_cpm_file_exists()` re-parsed the inner prefix and returned true,
+      then `file_load()` failed and `show_splash_screen()` unconditionally
+      broke out to an empty `(Untitled)` editor.
+    - *Root Cause*: `browser_handle_enter()` invoked `cpm_parse_prefix()` only
+      once, and `show_splash_screen()` ignored the `-1` return of `file_load()`.
+    - *Resolution*: Looped `cpm_parse_prefix()` in `browser_handle_enter()` so
+      explicit user-typed `D[U]:` prefixes cleanly override the pre-filled
+      prefix (while preserving `:line` suffixes), and guarded
+      `if (file_load(dlg_fname) == 0) break;` in `show_splash_screen()`.
+      Verified across 11/11 cycles (`3,786.83s`) on physical RC2014 hardware.
+
+  - [x] **Bug 2.8.105: `SEC.COM` Missing Initial CP/M User Area Restoration on
+    Exit [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (`SEC.COM`) — `src/sec_cpm.c`.
+    - *Reference*: `main()`, `clean_exit_sp:`,
+      `tests/hil/test_sec_cpm_soak_hil.py` Step 5a.
+    - *Symptom*: `SEC.COM` did not capture or restore the caller's initial
+      CP/M BDOS user area before returning to CCP at `clean_exit_sp:`.
+    - *Root Cause*: `src/sec_cpm.c:main()` lacked an initial `bdos(32, 0xFF)`
+      capture and exit-path `bdos(32, s_orig_cpm_user)` restore.
+    - *Resolution*: Recorded `s_orig_cpm_user = (uint8_t)bdos(32, 0xFF)` at
+      startup in `src/sec_cpm.c` and restored `bdos(32, s_orig_cpm_user)` at
+      `clean_exit_sp:`. Verified User `0` restoration (`DIR SEC.COM`) across
+      11/11 cycles (`3,786.83s`) on physical RC2014 hardware.
 
 ### 2.9 Profile 9: Linux Native Pascal Profile (`ports/pascal/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
