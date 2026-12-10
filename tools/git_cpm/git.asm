@@ -156,6 +156,8 @@ DISPATCH_CMD:
 	JP	Z,HANDLE_MODIFIED
 	CALL	CHECK_CMD_UNSYNC
 	JP	Z,HANDLE_UNSYNC
+	CALL	CHECK_CMD_HELP
+	JP	Z,HANDLE_HELP
 
 	; Load ACTIVE= tag from local CONFIG.GIT if no @TAG override
 	LD	A,(ACTIVE_TAG)
@@ -3645,6 +3647,73 @@ SHOW_USAGE:
 	CALL	PRINT_Z
 	JP	CMD_DONE
 
+;------------------------------------------------------------------------------
+; Built-in: GIT HELP [subcmd] / GIT -H / GIT --HELP
+; For bare GIT HELP, prints GIT.COM-specific commands first (offline-safe),
+; then queries standard host Git help (read-only, without pre/post sync).
+; For GIT HELP <subcmd>, queries host git help <subcmd> directly (read-only).
+;------------------------------------------------------------------------------
+HANDLE_HELP:
+	LD	HL,(CMD_PTR)
+	CALL	SKIP_WORD
+	CALL	SKIP_SPACES
+	LD	A,(HL)
+	OR	A
+	JR	NZ,HH_WITH_ARG
+	LD	DE,MSG_USAGE
+	CALL	PRINT_Z
+	LD	A,1
+	JR	HH_DO_HOST
+HH_WITH_ARG:
+	XOR	A
+HH_DO_HOST:
+	PUSH	AF			; 1=bare help, 0=subcommand help
+	LD	A,(ACTIVE_TAG)
+	OR	A
+	CALL	Z,LOAD_CONFIG_TAG
+	LD	A,(ACTIVE_TAG)
+	OR	A
+	JR	Z,HH_NO_TAG
+	LD	A,(HOST_READY)
+	OR	A
+	JR	NZ,HH_READY
+	CALL	SERIAL_DRAIN_RX
+	CALL	DO_GIT_PROBE
+	JR	C,HH_NO_HOST
+	LD	A,(SES_RESUMED)
+	OR	A
+	JR	NZ,HH_MARK
+	CALL	DO_MANDATORY_AUTH
+	JR	C,HH_ABORT
+HH_MARK:
+	LD	A,1
+	LD	(HOST_READY),A
+HH_READY:
+	POP	AF
+	OR	A
+	JR	Z,HH_EXEC
+	LD	DE,MSG_STD_HELP
+	CALL	PRINT_Z
+HH_EXEC:
+	CALL	DO_GIT_EXEC
+	CALL	NC,STREAM_GIT_OUTPUT
+	JP	CMD_DONE
+HH_NO_TAG:
+	POP	AF
+	OR	A
+	JP	NZ,CMD_DONE
+	LD	DE,MSG_NO_TAG
+	CALL	PRINT_Z
+	JP	CMD_DONE
+HH_NO_HOST:
+	POP	AF
+	OR	A
+	JP	NZ,CMD_DONE
+	JP	ERR_NO_HOST
+HH_ABORT:
+	POP	AF
+	JP	EXIT_CLEAN
+
 ERR_NO_HOST:
 	LD	DE,MSG_NO_HOST
 	CALL	PRINT_Z
@@ -4090,6 +4159,18 @@ CHECK_CMD_MOD:
 CHECK_CMD_UNSYNC:
 	LD	HL,(CMD_PTR)
 	LD	DE,KW_UNSYNC
+	JR	MATCH_WORD
+CHECK_CMD_HELP:
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_HELP
+	CALL	MATCH_WORD
+	RET	Z
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_DASH_H
+	CALL	MATCH_WORD
+	RET	Z
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_D_HELP
 	JR	MATCH_WORD
 CHECK_CMD_ADD:
 	LD	HL,(CMD_PTR)
@@ -9683,6 +9764,8 @@ KW_GIT:		DB	"GIT",0
 KW_EXIT:	DB	"EXIT",0
 KW_QUIT:	DB	"QUIT",0
 KW_HELP:	DB	"HELP",0
+KW_DASH_H:	DB	"-H",0
+KW_D_HELP:	DB	"--HELP",0
 KW_QMARK:	DB	"?",0
 KW_PAGER:	DB	"PAGER",0
 KW_ON:		DB	"ON",0
@@ -9772,7 +9855,7 @@ TBL_GIT_COM:	DB	"GIT     COM"
 TBL_TOOL_EXTS:	DB	"PRLOVL",0
 TBL_BIN_EXTS:	DB	"COMPRLOVLOBJLIBBINRELSYSSPRNEXDAT",0
 
-MSG_USAGE:	DB	"CP/NET-GIT v1.2 - Usage:",0DH,0AH
+MSG_USAGE:	DB	"CP/NET-GIT v1.2 - GIT.COM Commands:",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] <cmd> [args]",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] -I  (interactive, "
 		DB	"case-sensitive)",0DH,0AH
@@ -9785,25 +9868,27 @@ MSG_USAGE:	DB	"CP/NET-GIT v1.2 - Usage:",0DH,0AH
 		DB	"  GIT TRACKED [TAG] | GIT MODIFIED [TAG]",0DH,0AH
 		DB	"  GIT UNTRACKED | GIT UNSYNC <TAG|--ALL> [opts]"
 		DB	0DH,0AH
-		DB	"  GIT [@TAG] [--TOOLS] SYNC | LOGOUT",0DH,0AH,0
+		DB	"  GIT [@TAG] [--TOOLS] SYNC | LOGOUT | HELP"
+		DB	0DH,0AH,0
+MSG_STD_HELP:	DB	0DH,0AH,"--- Standard Git Help ---",0DH,0AH,0
 MSG_INTER_BAN:	DB	"CP/NET-GIT interactive (case-sensitive; "
 		DB	"arrows/edit; blank Enter/ESC quits)",0DH,0AH,0
 MSG_INTER_P1:	DB	"git",0
 MSG_INTER_P2:	DB	"> ",0
-MSG_INTER_HELP:	DB	"Enter Git commands (exact case preserved):",0DH,0AH
+MSG_INTER_HELP:	DB	"GIT.COM commands (exact case preserved):",0DH,0AH
+		DB	"  init TAG [Repo] | clone TAG [URL] [opts]"
+		DB	0DH,0AH
+		DB	"  repos [TAG] | use TAG | tracked [TAG]",0DH,0AH
+		DB	"  modified [TAG] | untracked | unsync <TAG|--ALL>"
+		DB	0DH,0AH
+		DB	"  sync | pager [on|off] | logout | help",0DH,0AH
 		DB	"  commit [--amend] | tag -a | revert | merge "
 		DB	"(built-in editor)",0DH,0AH
-		DB	"  branch -m MAIN main | checkout -b MyBr",0DH,0AH
-		DB	"  remote add origin https://host/User/Repo.git"
+		DB	"Standard Git examples (Enter/ESC quits):",0DH,0AH
+		DB	"  status | diff | log -n 5 | branch -m MAIN main"
 		DB	0DH,0AH
-		DB	"  clone TAG https://host/User/Repo.git [opts]"
-		DB	0DH,0AH
-		DB	"  init TAG [Repo] | repos [TAG] | use TAG",0DH,0AH
-		DB	"  tracked [TAG] | modified [TAG] | untracked"
-		DB	0DH,0AH
-		DB	"  unsync <TAG|--ALL> | sync | pager [on|off]"
-		DB	0DH,0AH
-		DB	"  logout | help | Enter/ESC quits",0DH,0AH,0
+		DB	"  checkout -b MyBr | remote add origin <URL>"
+		DB	0DH,0AH,0
 STR_PAGER_PRM:	DB	1BH,"[7m--More-- "
 		DB	"(Space:page Enter:line q:quit)",1BH,"[0m",0
 STR_PAGER_CLR:	DB	0DH,1BH,"[K",0
