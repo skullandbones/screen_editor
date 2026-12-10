@@ -248,6 +248,7 @@ CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 	test-ada test-a68 test-go test-lisp test-perl test-pl test-for \
 	test-fortran test-cpp test-se-cpp test-java se-next-cpm \
 	se-next-native test-next demo-next plugins plugins-linux git-com \
+	crc32-com \
 	image next-image \
 	init-image clean-image check-tpa check-ccp check-plugins check-lines \
 	check-security check-repo-security \
@@ -272,7 +273,8 @@ bench-cpm:
 bench-all:
 	python3 bench_all_variants.py
 
-all: $(TARGET) $(TARGET_SEC) $(TARGET_NEXT_CPM) plugins git-com secz80 image
+all: $(TARGET) $(TARGET_SEC) $(TARGET_NEXT_CPM) plugins git-com crc32-com \
+	secz80 image
 
 sec-cpm: $(TARGET_SEC)
 
@@ -642,6 +644,12 @@ git-com: GIT.COM
 GIT.COM: tools/git_cpm/git.asm
 	@echo "==> Assembling GIT.COM (CP/NET-GIT standalone utility)..."
 	$(Z80ASM) -b -o=GIT.COM tools/git_cpm/git.asm
+
+crc32-com: CRC32.COM
+
+CRC32.COM: tools/crc32_cpm/crc32.asm
+	@echo "==> Assembling CRC32.COM (CP/M fast CRC32 scanner)..."
+	$(Z80ASM) -b -o=CRC32.COM tools/crc32_cpm/crc32.asm
 
 SEZCC1_HDRS = tools/secz80/src/cz80_defs.h
 SEZCC1_SRCS = tools/secz80/src/cz80_io.c tools/secz80/src/cz80_lex.c \
@@ -1105,7 +1113,7 @@ clean:
 		ports/pascal/build/*.o \
 		$(TARGET_ADA) ports/ada/build/*.ali ports/ada/build/*.o \
 		$(TARGET_A68) ports/a68/src/*.so ports/a68/build/* \
-		$(TARGET_NEXT_CPM) $(TARGET_NEXT_NEX) SE.nex GIT.COM \
+		$(TARGET_NEXT_CPM) $(TARGET_NEXT_NEX) SE.nex GIT.COM CRC32.COM \
 		sezcc SECZ80.COM SECZ80.map SECZ80_BSS.bin \
 		sezcpp SEZCPP.COM SEZCPP.map SEZCPP_BSS.bin \
 		sezcc1 SEZCC1.COM SEZCC1.map SEZCC1_BSS.bin \
@@ -1117,7 +1125,7 @@ clean:
 		tools/secz80/lib/LIBFLOAT.LIB $(CZ_LIB_OBJS) $(CZ_FLT_OBJS) \
 		$(CZ_FLT_OBJS:.OBJ=.i) $(CZ_FLT_OBJS:.OBJ=.s0) \
 		$(CZ_FLT_OBJS:.OBJ=.asm) \
-		tools/git_cpm/*.o \
+		tools/git_cpm/*.o tools/crc32_cpm/*.o \
 		$(TARGET_NEXT_DOT) SE SE_NEX.BIN dot_se.bin SEC.map *.lst \
 		src/*.lst *.obj src/*.obj *.lis *.def *.map *.sym src/*.o \
 		src/*.map src/*.sym plugins/*.PRL plugins/*.OVL plugins/*.bin \
