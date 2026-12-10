@@ -1024,12 +1024,18 @@ PLUG_DO_CONFIG:
 	OR	A
 	JP	Z,PLUG_KEY_LOOP		; Empty slot
 
+	; Deferred dynamic slots (SLOT_STATE == 2) have CAPABILITIES == 0
+	; until loaded on demand; dispatch Action 2 directly so SE.COM loads
+	; and invokes the plugin's Config dialog.
+	CP	2
+	JR	Z,PDC_HAS_CONFIG
 	DEC	HL
 	DEC	HL			; HL = offset +20 (Capabilities low byte)
 	LD	A,(HL)
 	BIT	5,A			; CAP_HAS_CONFIG (bit 5 = 0x20)
 	JR	Z,PLUG_NO_CONFIG
 
+PDC_HAS_CONFIG:
 	LD	A,(SELECTED_SLOT)
 	LD	C,2			; Action 2: Config
 	OR	A			; Clear Carry (CY=0)

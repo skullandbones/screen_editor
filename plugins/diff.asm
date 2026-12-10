@@ -933,11 +933,11 @@ VIEWPORT_KEY_LOOP:
 
 CHECK_Q_EXIT:
 	CP	'q'
-	RET	Z			; Exit diff mode
+	JP	Z,DO_Q_EXIT
 	CP	'Q'
-	RET	Z
+	JP	Z,DO_Q_EXIT
 	CP	3			; Ctrl+C (3)
-	RET	Z
+	JP	Z,DO_Q_EXIT
 
 	; Up navigation: 'k', 'K', Ctrl+E (5)
 	CP	'k'
@@ -1046,6 +1046,13 @@ CHECK_Q_EXIT:
 	JP	Z,DO_PANE_RIGHT
 
 	JP	VIEWPORT_KEY_LOOP
+
+DO_Q_EXIT:
+	; Guard unsaved Doc B modifications (not retained in host editor)
+	LD	A,(DOC_B_MUTATED_FLAG)
+	OR	A
+	RET	Z			; Doc B clean -> exit to editor
+	; Fall through to DO_ESC_EXIT -> Unsaved Modifications modal
 
 DO_ESC_EXIT:
 	CALL	CHECK_UNSAVED_BEFORE_ACTION

@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 131 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 135 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.130 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.134 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -2705,6 +2705,79 @@ have been resolved and archived.
       idempotent re-init of the same directory. Verified via 2-hour physical
       RC2014 HIL soak (`25/25` cycles in `7262.88s`, `4,525` packets, `0`
       errors).
+
+  - [x] **Bug 2.1.131: `PLUGIN.PRL` `PLUG_DO_CONFIG` Rejects `[C]` Config on
+    `DYNAMIC` Slots (`SLOT_STATE == 2`) [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM` +
+      `PLUGIN.PRL` v1.0.0 + `BEAUTIFY.PRL` v0.1.0).
+    - *Reference*: `plugins/plugin.asm` (`PLUG_DO_CONFIG`, lines 1018–1042).
+    - *Symptom*: Discovered during physical RC2014 HIL testing of
+      `tests/hil/test_doc_plugins_soak_hil.py`. Pressing `[C]` on a deferred
+      `DYNAMIC` slot (`SLOT3=BEAUTIFY.PRL,DYNAMIC`) showed `"This plugin has
+      no configuration screen"` because deferred `DYNAMIC` slots carry
+      `CAPABILITIES == 0` until loaded on demand, causing `BIT 5, A`
+      (`CAP_HAS_CONFIG`) to fail before `SE.COM` could load the plugin.
+    - *Resolution*: Updated `PLUG_DO_CONFIG` in `plugins/plugin.asm` to
+      bypass the pre-load `CAP_HAS_CONFIG` check when `SLOT_STATE == 2`
+      (matching `PDA_CHECK_CAP` from Bug 2.1.124) and dispatch Action 2 so
+      `SE.COM` loads and invokes the plugin's configuration dialog on demand.
+      Verified via 1-hour physical RC2014 HIL soak (`11/11` cycles in
+      `3704.80s`, `Free: 96 KB` constant).
+
+  - [x] **Bug 2.1.132: `DIFF.PRL` `'q'`/`'Q'`/`Ctrl+C` Exit Silently Discards
+    Unsaved Document B Modifications [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM` +
+      `DIFF.PRL` v1.4.0).
+    - *Reference*: `plugins/diff.asm` (`CHECK_Q_EXIT`, lines 934–941;
+      `DO_ESC_EXIT`, lines 1050–1053).
+    - *Symptom*: Discovered during physical RC2014 HIL testing of
+      `tests/hil/test_doc_plugins_soak_hil.py`. After toggling active pane to
+      Document B (`Tab`) and merging a hunk into Document B (`DIFFB.TXT*`),
+      pressing `'q'` exited immediately to `SE.COM` without invoking
+      `CHECK_UNSAVED_BEFORE_ACTION`. Because Document B is not held in the
+      host editor buffer, all unsaved Document B edits were silently lost.
+    - *Resolution*: Updated `CHECK_Q_EXIT` in `plugins/diff.asm` to jump to
+      `DO_Q_EXIT`, which checks `DOC_B_MUTATED_FLAG` and falls through to
+      `DO_ESC_EXIT` (`Unsaved Modifications` modal) whenever Document B has
+      unsaved edits, while preserving direct `'q'` return for Document A edits.
+      Verified via 1-hour physical RC2014 HIL soak (`11/11` cycles in
+      `3704.80s`).
+
+  - [x] **Bug 2.1.133: `MARKDOWN.PRL` Strips and Italicizes Intraword
+    Underscores (`snake_case` Identifiers) [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM` +
+      `MARKDOWN.PRL` v1.0.0).
+    - *Reference*: `plugins/markdown.asm` (`PRINT_STRING_BC`, lines 1515–1585;
+      `PSBC_CHECK_UNDERSCORE`, lines 1667–1748).
+    - *Symptom*: Discovered during physical RC2014 HIL testing of
+      `tests/hil/test_doc_plugins_soak_hil.py`. Identifiers containing
+      underscores (e.g., `MD_EOF_OK`) were parsed as `_italic_` emphasis and
+      rendered as `MDEOFOK` with underscores stripped, violating CommonMark /
+      GFM intraword underscore rules.
+    - *Resolution*: Saved `PSBC_START_PTR` in `PRINT_STRING_BC` and added
+      `CHECK_UNDERSCORE_BOUNDARY` + `IS_WORD_CHAR` in `plugins/markdown.asm`
+      to emit raw `'_'` whenever opening `'_'`/`'__'` is preceded by a word
+      character (`[0-9A-Za-z_]`) or closing `'_'`/`'__'` is followed by a word
+      character. Verified via 1-hour physical RC2014 HIL soak (`11/11` cycles
+      in `3704.80s`, including `Ctrl+S` rendered `DOCMD.TXT` CF output).
+
+  - [x] **Bug 2.1.134: `ASMCONV.PRL` `CHECK_LINE_ANOMALIES` Clobbers Scan
+    Pointer `HL` With `ANOMALY_COUNT` [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM` +
+      `ASMCONV.PRL` v1.0.0).
+    - *Reference*: `plugins/asmconv.asm` (`CHECK_LINE_ANOMALIES`, lines
+      972–1186).
+    - *Symptom*: All six anomaly-match handlers (`CLA_Z88_MATCH_DB`,
+      `CLA_Z88_TRY_H`, `CLA_M80_MATCH_DEF`, `CLA_M80_0X_DIGIT`,
+      `CLA_SJASM_MATCH_DEF`, `CLA_SJASM_TRY_H`) executed
+      `LD HL,(ANOMALY_COUNT)` without saving/restoring `HL`, overwriting the
+      line scan pointer `HL` with `0x0001..0x0005` and jumping back to
+      `CLA_LOOP` to scan arbitrary Far RAM memory up to `LINE_END_PTR`.
+    - *Resolution*: Extracted `INC_ANOMALY_COUNT` (`PUSH HL` / increment
+      `(ANOMALY_COUNT)` / `POP HL` / `RET`) in `plugins/asmconv.asm` and
+      replaced all six clobbering blocks with `CALL INC_ANOMALY_COUNT`,
+      shrinking `ASMCONV.PRL` by 14 bytes while preserving `HL`. Verified via
+      1-hour physical RC2014 HIL soak (`11/11` cycles in `3704.80s`).
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
