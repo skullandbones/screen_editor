@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 129 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 131 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.128 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.130 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -2660,6 +2660,50 @@ have been resolved and archived.
       CCP), placing the `0000H` return address safely at `0D6FEH` above
       program stacks at `0D000H`. Verified on emulator (`96.93s`) and a
       1.5-hour physical RC2014 HIL soak (`21/21` cycles in `5479.95s`, `0`
+      errors).
+
+  - [x] **Bug 2.1.129: `test_git_com_commit_editor_hil.py` Pre-Sync Clobbers
+    Host Mutations, Uses Wrong `master` Branch, and Omits PDU Power Control
+    [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL test harness —
+      `tests/hil/test_git_com_commit_editor_hil.py` (`GIT.COM` + `cpnet_git`).
+    - *Reference*: `tests/hil/test_git_com_commit_editor_hil.py` (Steps 1, 5,
+      7), `tests/hil/cpnet_git.py` (`git init -b main`).
+    - *Symptom*: Discovered during first live physical RC2014 execution of the
+      `GIT.COM` commit-editor HIL flow. (1) Step 5 and Step 7 mutated tracked
+      `HILCME.ASM` on the Linux host before running `add HILCME.ASM` /
+      `commit`, which `GIT.COM` CP/M Pre-Sync immediately overwrote back to
+      `V1_ASM` from Drive `J:`, causing the reloaded draft commit to fail with
+      a clean tree. (2) Step 7 ran `checkout master`, failing with
+      `pathspec 'master' did not match` because `cpnet_git.py` initializes
+      repositories on branch `main`. (3) Step 1 lacked `PDUManager` power-on /
+      power-off management.
+    - *Resolution*: Added `PDUManager` lifecycle handling in Step 1, staged
+      distinct untracked host files (`DRAFTV2.ASM`, `FEAT.ASM`) not overwritten
+      by CP/M `FILES.GIT` Pre-Sync in Steps 5 and 7, and updated Step 7 to
+      `checkout main`. Verified directly on physical RC2014 HIL
+      (`test_git_com_commit_editor_hil.py`: `7/7` PASS in `157.59s`) and
+      2-hour soak (`test_git_editor_pager_soak_hil.py`: `25/25` cycles in
+      `7262.88s`, `4,525` packets).
+
+  - [x] **Bug 2.1.130: `CpnetGitService._handle_init_repo()` Allows Duplicate
+    `[TAG]` in Another Directory, Silently Misdirecting Commands [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL CP/NET-GIT server —
+      `tests/hil/cpnet_git.py` (`_handle_init_repo`, `discover_repos`).
+    - *Reference*: `tests/hil/cpnet_git.py` (`_handle_init_repo`, lines
+      2040–2065; `discover_repos`, lines 622–644).
+    - *Symptom*: Discovered during 2-hour physical RC2014 HIL soaking of
+      `tests/hil/test_git_editor_pager_soak_hil.py`. Invoking
+      `init HILCME hilcme2` while `hilcme1` already owned tag `[HILCME]`
+      returned `GIT_OK` and created a second `CONFIG.GIT` with `[HILCME]`;
+      subsequent `add`/`commit` RPCs resolved `repos["HILCME"]` to the
+      alphabetically earlier `hilcme1` directory via `discover_repos()`,
+      silently routing commands to the wrong repository.
+    - *Resolution*: Added a duplicate-tag guard in `_handle_init_repo()` in
+      `tests/hil/cpnet_git.py` that rejects initializing a different directory
+      with an already-registered `[TAG]` (`GIT_ERR_BAD_REPO`) while preserving
+      idempotent re-init of the same directory. Verified via 2-hour physical
+      RC2014 HIL soak (`25/25` cycles in `7262.88s`, `4,525` packets, `0`
       errors).
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)

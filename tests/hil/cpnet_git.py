@@ -2041,6 +2041,11 @@ class CpnetGitService:
         target = self._safe_join_root(rname)
         if target is None:
             return bytes([GIT_ERR_BAD_REPO])
+        existing = self.discover_repos().get(tag)
+        if (existing is not None
+                and os.path.abspath(existing.repo_dir)
+                != os.path.abspath(target)):
+            return bytes([GIT_ERR_BAD_REPO])
         try:
             os.makedirs(target, exist_ok=True)
             res = subprocess.run(
