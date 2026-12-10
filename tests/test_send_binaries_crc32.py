@@ -194,6 +194,13 @@ def test_crc_helpers():
             print(f"[-] Step 2: Wrong selection. to_send={to_send}, "
                   f"skipped={skipped}", flush=True)
             return False
+        ok_du, map_du, rep_du = send_binaries.parse_crc32_output_du(
+            "CRC32\r\nCRC32_END 0 J1:\r\nJ>"
+        )
+        if not ok_du or map_du or rep_du != "J1:":
+            print(f"[-] Step 2: DU parse failed: {(ok_du, map_du, rep_du)}",
+                  flush=True)
+            return False
         print("[+] Step 2: parse_crc32_output & select_changed_files verified.",
               flush=True)
         return True
@@ -201,13 +208,21 @@ def test_crc_helpers():
         shutil.rmtree(td, ignore_errors=True)
 
 
-def run_virtual_cpm_session(disk_files, batch_kwargs):
+def run_virtual_cpm_session(disk_files, batch_kwargs, initial_user=0,
+                            force_reported_du=None, stuck_prompt_user=None):
     """Runs send_batch against an in-memory PTY CP/M drive simulator."""
     master, slave = pty.openpty()
     tty.setraw(slave)
     stop_ev = threading.Event()
     xm_received = []
     crc_cmds = []
+    user_cmds = []
+    cur_user = [initial_user]
+
+    def _prompt():
+        if stuck_prompt_user is not None:
+            return f"\r\nJ{stuck_prompt_user}>".encode("ascii")
+        return b"\r\nJ>"
 
     def sim_cpm():
         line_buf = bytearray()
@@ -227,17 +242,22 @@ def run_virtual_cpm_session(disk_files, batch_kwargs):
                     line_buf.clear()
                     up = cmd.upper()
                     if not up or up == "J:":
-                        os.write(master, b"\r\nJ>")
+                        os.write(master, _prompt())
                     elif up.startswith("USER "):
-                        os.write(master, b"\r\nJ>")
+                        user_cmds.append(up)
+                        try:
+                            cur_user[0] = int(up.split(None, 1)[1].strip())
+                        except ValueError:
+                            pass
+                        os.write(master, _prompt())
                     elif up.startswith("ERA "):
                         fn = up.split(None, 1)[1].strip()
                         disk_files.pop(fn, None)
-                        os.write(master, b"\r\nJ>")
+                        os.write(master, _prompt())
                     elif up == "CRC32" or up.startswith("CRC32 "):
                         crc_cmds.append(up)
                         if "CRC32.COM" not in disk_files:
-                            os.write(master, b"\r\nCRC32?\r\nJ>")
+                            os.write(master, b"\r\nCRC32?" + _prompt())
                         else:
                             toks = up.split()[1:]
                             if toks:
@@ -252,12 +272,17 @@ def run_virtual_cpm_session(disk_files, batch_kwargs):
                                 out_lines.append(
                                     f"{nm} {recs} {crc:08X}".encode("ascii")
                                 )
+                            du = (
+                                force_reported_du
+                                if force_reported_du is not None
+                                else f"J{cur_user[0]}:"
+                            )
                             out_lines.append(
-                                f"CRC32_END {len(names)}".encode("ascii")
+                                f"CRC32_END {len(names)} {du}".encode("ascii")
                             )
                             os.write(
                                 master,
-                                b"\r\n".join(out_lines) + b"\r\nJ>",
+                                b"\r\n".join(out_lines) + _prompt(),
                             )
                     elif "XM R " in up:
                         fn = up.split("XM R ", 1)[1].strip()
@@ -284,9 +309,9 @@ def run_virtual_cpm_session(disk_files, batch_kwargs):
                         blob = bytes(rx[hdr_end:hdr_end + need])
                         disk_files[fn] = blob
                         xm_received.append(fn)
-                        os.write(master, b"\x06\r\nJ>")
+                        os.write(master, b"\x06" + _prompt())
                     else:
-                        os.write(master, b"\r\nJ>")
+                        os.write(master, _prompt())
                 elif b != 0x0A:
                     line_buf.append(b)
 
@@ -346,20 +371,23 @@ def test_pty_changed_only_and_force():
             fp.write(b"GAMMA_V1\r\n")
 
         disk = {}
-        # Run 1: Empty drive -> must bootstrap CRC32.COM and send all 3 files
+        # Run 1: Start CP/M on USER 1 while targeting J0: -> must switch to
+        # USER 0, confirm J0: via CRC32.COM, bootstrap helper, and send all 3
         ok1, out1, rx1, _ = run_virtual_cpm_session(
             disk,
             dict(
                 port="/dev/mock", target_drive="J:", files=[f1, f2, f3],
                 force=False, crc32_helper=helper,
             ),
+            initial_user=1,
         )
         if (not ok1
                 or rx1 != ["CRC32.COM", "ALPHA.COM", "BETA.COM", "GAMMA.TXT"]
+                or "Confirmed CP/M drive/user via CRC32.COM: J0:" not in out1
                 or "Files Sent         : 3" not in out1
                 or "Files Not Sent     : 0" not in out1):
             print(f"[-] Step 3 (Run 1): Bootstrap failed. rx={rx1}\n"
-                  f"Buffer: {repr(out1[-400:])}", flush=True)
+                  f"Buffer: {repr(out1[-450:])}", flush=True)
             return False
 
         # Run 2: Modify only BETA.COM -> must skip ALPHA.COM & GAMMA.TXT
@@ -420,6 +448,37 @@ def test_pty_changed_only_and_force():
             return False
         print("[+] Step 4: --force override bypassed CRC32 and sent all 3.",
               flush=True)
+
+        # Step 4b: Verify abort on BDOS J1: != J0: and stuck J1> prompt
+        ok_bd, out_bd, rx_bd, _ = run_virtual_cpm_session(
+            dict(disk),
+            dict(
+                port="/dev/mock", target_drive="J:", files=[f1, f2, f3],
+                force=False, crc32_helper=helper,
+            ),
+            force_reported_du="J1:",
+        )
+        if ok_bd or rx_bd != [] or "expected J0:" not in out_bd:
+            print(f"[-] Step 4: BDOS user mismatch did not abort. "
+                  f"ok={ok_bd} rx={rx_bd} Buffer: {repr(out_bd[-400:])}",
+                  flush=True)
+            return False
+
+        ok_pr, out_pr, rx_pr, _ = run_virtual_cpm_session(
+            dict(disk),
+            dict(
+                port="/dev/mock", target_drive="J:", files=[f1, f2, f3],
+                force=False, crc32_helper=helper,
+            ),
+            stuck_prompt_user=1,
+        )
+        if ok_pr or rx_pr != [] or "reported J1>" not in out_pr:
+            print(f"[-] Step 4: Stuck J1> prompt did not abort. "
+                  f"ok={ok_pr} rx={rx_pr} Buffer: {repr(out_pr[-400:])}",
+                  flush=True)
+            return False
+        print("[+] Step 4: Drive/user mismatch aborts (BDOS J1: & prompt J1>)"
+              " verified with zero transfers.", flush=True)
         return True
     finally:
         shutil.rmtree(td, ignore_errors=True)
@@ -554,18 +613,17 @@ def test_crc32_com_romwbw_emu():
         type_slow(master, b"USER 5\r")
         read_until(master, b"C>", timeout=12.0)
 
-        # 6a. Targeted multi-argument invocation
+        # 6a. Targeted multi-argument invocation on C5:
         type_slow(master, b"CRC32 SHORT.TXT EXACT128.BIN NOEXT\r")
         out_t = read_until(master, b"C>", timeout=25.0)
-        ok_t, map_t = send_binaries.parse_crc32_output(
+        ok_t, map_t, du_t = send_binaries.parse_crc32_output_du(
             out_t.decode("ascii", errors="replace")
         )
-        if not ok_t or set(map_t.keys()) != {
-            "SHORT.TXT", "EXACT128.BIN", "NOEXT"
-        }:
+        if (not ok_t or du_t != "C5:"
+                or set(map_t.keys()) != {"SHORT.TXT", "EXACT128.BIN", "NOEXT"}):
             print(f"[-] Step 6: Targeted CRC32 output invalid. "
-                  f"Parsed={(ok_t, map_t)} Buffer: {repr(out_t[-400:])}",
-                  flush=True)
+                  f"Parsed={(ok_t, du_t, map_t)} "
+                  f"Buffer: {repr(out_t[-400:])}", flush=True)
             return False
         for name in ("SHORT.TXT", "EXACT128.BIN", "NOEXT"):
             cands = send_binaries.compute_host_cpm_crcs(host_paths[name])
@@ -594,24 +652,25 @@ def test_crc32_com_romwbw_emu():
                       f"cpm={map_w[name]} host={cands}", flush=True)
                 return False
 
-        # Missing file must cleanly print CRC32_END 0
+        # Missing file must cleanly print CRC32_END 0 C5:
         type_slow(master, b"CRC32 NOSUCH.FIL\r")
         out_z = read_until(master, b"C>", timeout=15.0)
-        ok_z, map_z = send_binaries.parse_crc32_output(
+        ok_z, map_z, du_z = send_binaries.parse_crc32_output_du(
             out_z.decode("ascii", errors="replace")
         )
-        if not ok_z or map_z or b"CRC32_END 0" not in out_z:
-            print(f"[-] Step 7: Missing file did not emit CRC32_END 0. "
+        if (not ok_z or map_z or du_z != "C5:"
+                or b"CRC32_END 0 C5:" not in out_z):
+            print(f"[-] Step 7: Missing file did not emit CRC32_END 0 C5:. "
                   f"Buffer: {repr(out_z[-300:])}", flush=True)
             return False
 
         # Bare CRC32 full-drive scan on C5: must hash all 6 injected files
         type_slow(master, b"CRC32\r")
         out_all = read_until(master, b"C>", timeout=45.0, idle_timeout=15.0)
-        ok_a, map_a = send_binaries.parse_crc32_output(
+        ok_a, map_a, du_a = send_binaries.parse_crc32_output_du(
             out_all.decode("ascii", errors="replace")
         )
-        if (not ok_a or b"CRC32_END 6" not in out_all
+        if (not ok_a or du_a != "C5:" or b"CRC32_END 6 C5:" not in out_all
                 or "CRC32.COM" not in map_a or "MULTI.BIN" not in map_a):
             print(f"[-] Step 7: Full scan missing files. "
                   f"Parsed={(ok_a, len(map_a))} "
