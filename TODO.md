@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 144 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 146 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.143 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.145 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -2960,6 +2960,51 @@ have been resolved and archived.
       inside `WORDCNT.OVL` Config while honoring standalone `ESC`. Verified
       across `10/10` cycles (`100` arrow-key modal dismissals, `0` leaked
       bytes, `Free: 64 KB` constant in `3,896.87s`).
+
+  - [x] **Bug 2.1.144: `DO_CLOSE_DOCUMENT` Resets `DOC_USER_NUM` /
+    `WORK_FCB_USER` to Hardcoded User `0` Instead of `ORIG_CPM_USER`
+    [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM` in
+      `src/se.asm`, `SE_NEXT.COM` in `src/se_next_cpm.asm`).
+    - *Reference*: `DO_CLOSE_DOCUMENT`;
+      `tests/hil/test_git_worktree_soak_hil.py` Step 5.
+    - *Symptom*: Reproduced live on physical RC2014 silicon during CP/NET-GIT
+      v1.3 worktree testing from `USER 1` (`J1:`): after `Ctrl+W` (Close) or
+      `N` (New), saving a new file (`DEVONLY.ASM`) silently wrote it into
+      User `0` (`J0:`) and switched BDOS to User `0`, causing `GIT.PRL` to
+      attach to the `J0:` production repo (`WTAPP`) instead of `J1:`
+      (`WTAPP_DEV`).
+    - *Root Cause*: `DO_CLOSE_DOCUMENT` cleared `DOC_USER_NUM` and
+      `WORK_FCB_USER` via `XOR A` (hardcoded User `0`) rather than restoring
+      `ORIG_CPM_USER` and synchronizing `CURRENT_DIR_USER` / BDOS user area.
+    - *Resolution*: Updated `DO_CLOSE_DOCUMENT` in `src/se.asm` and
+      `src/se_next_cpm.asm` to restore `DOC_USER_NUM`, `WORK_FCB_USER`, and
+      `CURRENT_DIR_USER` from `ORIG_CPM_USER` and invoke
+      `RESTORE_CURRENT_DIR_USER` (preserving `SE.COM` `BSS_END = 0xD000`).
+      Verified across `12/12` cycles (`3,943.16s`) on physical RC2014 hardware.
+
+  - [x] **Bug 2.1.145: Zero-Debounce `HOST_CHECK_KEY` in `GIT.PRL` Causes
+    Arrow/PgUp/PgDn Keys at 115,200 Baud to Exit UI / Abort `Ctrl+R` Modal
+    [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`plugins/git.asm` ->
+      `GIT.PRL`).
+    - *Reference*: `UI_HANDLE_ESC`, `ASR_ESC`, `ACT_SHOW_HELP`,
+      `SHOW_MSG_MODAL`; `tests/hil/test_git_worktree_soak_hil.py` Step 5.
+    - *Symptom*: Pressing Up/Down Arrow (`\x1b[A`/`\x1b[B`, 3 ms UART jitter)
+      or PgUp/PgDn inside `GIT.PRL` or its `Ctrl+R` Repo Switcher polled
+      `HOST_CHECK_KEY` only once (~5 us vs 87+ us/byte at 115,200 baud),
+      misclassifying CSI sequences as standalone `ESC` and leaking `[A`/`[B`
+      into `SE.COM` or `GIT.PRL`'s input box; `ACT_SHOW_HELP` and
+      `SHOW_MSG_MODAL` also did not drain CSI/SS3 tails on dismiss.
+    - *Root Cause*: Single-poll `HOST_CHECK_KEY` in `UI_HANDLE_ESC` and
+      `ASR_ESC` with no UART debounce window, plus raw `HOST_GET_KEY` modal
+      dismissals.
+    - *Resolution*: Added debounced `WAIT_ESC_FOLLOW` (~32 ms poll via
+      `HOST_CHECK_KEY`) and `WAIT_KEY_HYGIENIC` CSI/SS3 drainer in
+      `plugins/git.asm`, applying them to `UI_HANDLE_ESC`, `ASR_ESC`,
+      `ACT_SHOW_HELP`, and `SHOW_MSG_MODAL` (`+4,083 B` slot headroom).
+      Verified across `12/12` cycles (`3,943.16s`, 3 ms jitter Up/Down Arrow
+      history & `Ctrl+R` Repo Switcher navigation) on physical RC2014 hardware.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
