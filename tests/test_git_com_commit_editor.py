@@ -912,6 +912,22 @@ def main() -> int:
         out_c = read_until(master, b"^L: Redraw | Arrows/BS/Del", timeout=15.0)
         out_c += drain_pty(master, idle_s=0.3, max_s=1.0)
         plain_c = strip_ansi(out_c)
+        clr_pos = out_c.find(b"\x1b[2J\x1b[H")
+        hdr_pos = out_c.find(b"GIT.COM Commit [CEXAMPLE]")
+        if clr_pos < 0 or hdr_pos < 0 or clr_pos > hdr_pos:
+            print(
+                f"[-] Step 3: Screen clear missing before commit editor. "
+                f"Buffer: {repr(out_c[:200])}",
+                flush=True,
+            )
+            return 1
+        if b"^X" in plain_c or b"Ctrl+X" in plain_c:
+            print(
+                f"[-] Step 3: Removed Ctrl+X hint still displayed. "
+                f"Buffer: {repr(plain_c[-350:])}",
+                flush=True,
+            )
+            return 1
         if (b"GIT.COM Commit [CEXAMPLE]" not in plain_c or
                 b"# Enter commit message" not in plain_c or
                 b"# Changes (status --short):" not in plain_c or
@@ -1010,6 +1026,17 @@ def main() -> int:
         os.write(master, b"commit\r")
         read_until(master, b"^L: Redraw | Arrows/BS/Del", timeout=15.0)
         drain_pty(master, idle_s=0.2, max_s=0.8)
+        # Verify removed Ctrl+X (0x18) does NOT abort or exit the editor
+        os.write(master, b"\x18")
+        out_cx = drain_pty(master, idle_s=0.3, max_s=0.8)
+        if (b"Commit cancelled." in strip_ansi(out_cx) or
+                b"git [CEXAMPLE]> " in strip_ansi(out_cx)):
+            print(
+                f"[-] Step 4: Ctrl+X unexpectedly aborted commit editor. "
+                f"Buffer: {repr(strip_ansi(out_cx)[-300:])}",
+                flush=True,
+            )
+            return 1
         os.write(master, b"\x1b")  # Standalone ESC -> abort
         out_can = read_until(master, b"git [CEXAMPLE]> ", timeout=15.0)
         if b"Commit cancelled." not in strip_ansi(out_can):

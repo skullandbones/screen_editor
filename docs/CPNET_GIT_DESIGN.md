@@ -606,7 +606,8 @@ J> GIT -I
     `--continue`/`--skip`/`--quit` for `revert` while preserving `-m` as
     `--mainline`, and `--ff-only`/`--no-commit`/`--squash`/`--abort`/
     `--continue`/`--quit` for `merge`).
-  - **80x24 VT100/ANSI UI (`CME_RUN_EDITOR`)**: Uses a `48 x 80` byte
+  - **80x24 VT100/ANSI UI (`CME_RUN_EDITOR`)**: Clears the terminal screen
+    (`ESC[0m ESC[2J ESC[H`) before drawing. Uses a `48 x 80` byte
     (`3,840 B`) BSS line buffer (`CME_BUF`) with 21 scrolling text rows
     (Rows 2..22), Row 1 inverse header showing `[TAG]`, mode badge
     (`(--amend)`, `(tag)`, `(revert)`, `(merge)`), live `[>72]` warning
@@ -615,11 +616,12 @@ J> GIT -I
   - **Controls & Word-Wrap**: Arrow keys (`Ctrl+P`/`N`/`B`/`F`),
     `Home`/`End` (`Ctrl+A`/`E`), `PgUp`/`PgDn`, `Enter` (split line),
     `Backspace`/`Del` (`Ctrl+D`, delete or join lines), `Ctrl+K` (delete
-    line), `Ctrl+L` (full screen redraw), `Ctrl+R` (reload saved
-    `GITMSG.TMP` draft), `Ctrl+S` (save & execute), `Ctrl+X`/`Ctrl+C`/`ESC`
-    (abort cleanly). Body rows (`CME_ROW >= 1`, non-`#`) automatically
-    word-wrap at column 72 while Line 0 stays unwrapped for `[>72]` review.
-    Empty or `#`-only buffers abort without mutating Git.
+    line), `Ctrl+L` (clear and full screen redraw), `Ctrl+R` (reload saved
+    `GITMSG.TMP` draft), `Ctrl+S` (save & execute), `ESC`/`Ctrl+C`
+    (abort cleanly; `Ctrl+X` is disabled). Body rows (`CME_ROW >= 1`,
+    non-`#`) automatically word-wrap at column 72 while Line 0 stays
+    unwrapped for `[>72]` review. Empty or `#`-only buffers abort without
+    mutating Git.
   - **Context Pre-Population**: `commit --amend` fetches `HEAD`'s message
     via `FNC_GIT_EXEC` (`sub=1`, `cflags=0`, `"log -1 --format=%B"`) +
     `FNC_GIT_OUT`. `revert <rev>` fetches the standard revert template via
