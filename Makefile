@@ -250,7 +250,7 @@ CFLAGS ?= -Wall -Wextra -Werror -O2 -Isrc/include
 	se-next-native test-next demo-next plugins plugins-linux git-com \
 	image next-image \
 	init-image clean-image check-tpa check-ccp check-plugins check-lines \
-	check-security \
+	check-security check-repo-security \
 	test test-sec test-sanity test-conformity test_editor_headless.py \
 	tests/test_editor_headless.py test-paging test-config test-32k \
 	test-cpm3 test-plugins test-beautifier test-popup test-slots \
@@ -620,6 +620,12 @@ check-lines:
 check-security:
 	@echo "==> Auditing Python scripts for security & backdoor patterns..."
 	python3 check_py_security.py
+	@echo "==> Auditing non-Python repo files (polyglot security)..."
+	python3 check_repo_security.py
+
+check-repo-security:
+	@echo "==> Auditing non-Python repo files (polyglot security)..."
+	python3 check_repo_security.py
 
 plugins:
 	@echo "==> Building plugins (4K, 8K, 16K, 32K)..."

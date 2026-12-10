@@ -1,0 +1,105 @@
+{
+ "_comment": "Human-reviewed SHA-256-pinned policy for check_repo_security.py.",
+ "allowlist": {
+  "Makefile": {
+   "rules": ["REPOSEC-004", "REPOSEC-007"],
+   "reason": "Algol 68 launcher exports local se_plugin_bridge.so preload.",
+   "sha256": "86ff806cfbc071170fb53f869925e63f295e17060bb4480a54162c60afad4972"
+  },
+  "ports/a68/src/se_hal.a68": {
+   "rules": ["REPOSEC-003"],
+   "reason": "Algol 68 HAL invokes quoted POSIX file ops via system().",
+   "sha256": "1b108aa3f741056ff047a51ae262f19af0fa7f7b45dc6ab2c4aa00fb7467766b"
+  },
+  "ports/a68/src/se_plugin_bridge.c": {
+   "rules": ["REPOSEC-005"],
+   "reason": "Algol 68 C bridge loads Linux .so editor plugins via dlopen().",
+   "sha256": "e6e63e82dd660310b51ade37551fc3bb133d26ab524150042f24061737dc0733"
+  },
+  "ports/a68/src/se_plugin_mgr.a68": {
+   "rules": ["REPOSEC-005"],
+   "reason": "Algol 68 plugin manager FFI declarations for dlopen bridge.",
+   "sha256": "79d536b721a658fe233b91026e963b62dc3c7c091023e434a915262aaeec326e"
+  },
+  "ports/ada/src/se_plugin_mgr.adb": {
+   "rules": ["REPOSEC-005"],
+   "reason": "Ada plugin manager loads Linux .so editor plugins via dlopen.",
+   "sha256": "3a4a16ce2e6f398cd3e13fc972a16ade0e2be4b51dbb2589bd1b57d918695ee6"
+  },
+  "ports/cpp/src/se_plugin_mgr.cpp": {
+   "rules": ["REPOSEC-005"],
+   "reason": "C++20 plugin manager loads Linux .so plugins via dlopen().",
+   "sha256": "2b214efd57c4e502004399cb1b0b09de4f81a555dce2bc5b81d102e6d1dacdd5"
+  },
+  "ports/fortran/src/se_c_posix.f90": {
+   "rules": ["REPOSEC-005"],
+   "reason": "Fortran ISO_C_BINDING interface to POSIX dlopen.",
+   "sha256": "6f755cd650f635704ebc8377cff3fd3821c44e60df6843c81d133333a5b79984"
+  },
+  "ports/fortran/src/se_plugin_mgr.f90": {
+   "rules": ["REPOSEC-005"],
+   "reason": "Fortran plugin manager loads Linux .so plugins via dlopen.",
+   "sha256": "f6dc5ccb3217d7c27a539ba3d657f27068e4691b64336f1bca78b6078f294eb2"
+  },
+  "ports/go/cmd/se-go/plugin.go": {
+   "rules": ["REPOSEC-005"],
+   "reason": "Go CGo plugin loader opens Linux .so plugins via dlopen().",
+   "sha256": "7538f7bb526b3082010073f643aa1f5998d802b71684816bebeb805638985836"
+  },
+  "ports/java/c/se_plugin_jni.c": {
+   "rules": ["REPOSEC-005"],
+   "reason": "Java JNI bridge loads Linux .so editor plugins via dlopen().",
+   "sha256": "9e767ba6f373815a08b93c61c4d2af8d31e777df0a6e44a225b2ed353813b8d6"
+  },
+  "ports/java/src/se/HAL.java": {
+   "rules": ["REPOSEC-003"],
+   "reason": "Java HAL invokes stty via ProcessBuilder for raw TTY mode.",
+   "sha256": "064af044c9c9ca01813f9a503b314db4cf8222b7ce938a9bf29aab1ac94247bb"
+  },
+  "ports/java/src/se/PluginManager.java": {
+   "rules": ["REPOSEC-005"],
+   "reason": "Java plugin manager loads compiled local JNI bridge via load().",
+   "sha256": "77db5dd48e80338a3e9bf5bab5bab5b36cbf9805e946d30b07503d9d790be8a1"
+  },
+  "ports/lisp/src/plugin.lisp": {
+   "rules": ["REPOSEC-005"],
+   "reason": "SBCL plugin manager loads Linux .so plugins via sb-alien.",
+   "sha256": "d7fa2380d3317b6a890debc49493a637435d23b04de7dc6ef30ce527d7f05772"
+  },
+  "ports/pascal/src/SePluginMgr.pas": {
+   "rules": ["REPOSEC-005"],
+   "reason": "Free Pascal plugin manager loads Linux .so plugins.",
+   "sha256": "84433fb4d7f99c49243e70896b1930de006f4697763b0115d03ea33524100bd3"
+  },
+  "ports/perl/c/se_plugin_bridge.c": {
+   "rules": ["REPOSEC-005"],
+   "reason": "Perl XS bridge loads Linux .so editor plugins via dlopen().",
+   "sha256": "26ed0dcdf483965759f5d16b670e7de05768f76aeb32b45ed60ba614adc0acde"
+  },
+  "ports/perl/lib/SE/Plugin.pm": {
+   "rules": ["REPOSEC-005"],
+   "reason": "Perl plugin module loads compiled local se_plugin_bridge.so.",
+   "sha256": "503323bea089cf5c5bd4352ae6879d9c4357c73ce43d1743679eca1a2eebb58b"
+  },
+  "ports/rust/src/hal_linux.rs": {
+   "rules": ["REPOSEC-006"],
+   "reason": "Rust Linux HAL uses unsafe FFI for POSIX termios/ioctl calls.",
+   "sha256": "206e9f23ec8524e85c0b7291ec4f44591c97aefeecada72c0b92f8e2f351f27a"
+  },
+  "ports/rust/src/plugin_mgr.rs": {
+   "rules": ["REPOSEC-005", "REPOSEC-006"],
+   "reason": "Rust plugin manager uses unsafe dlopen FFI for Linux .so ABI.",
+   "sha256": "8aa8d0473b7715077bbd74a420576fa1b150d742f1be4a9deba4c2ff91f87416"
+  },
+  "src/core/plugin_mgr.c": {
+   "rules": ["REPOSEC-005"],
+   "reason": "Linux C plugin manager loads .so editor plugins via dlopen().",
+   "sha256": "794b788807feea6068914b10b287ae89c610d135cf3600ac2111fdcdfcebb8c1"
+  },
+  "tools/secz80/src/cz80_drv.c": {
+   "rules": ["REPOSEC-003"],
+   "reason": "SECZ80 compiler driver invokes cpp/cc1/opt/as/ld via system().",
+   "sha256": "da7ee57e1c777f09ecd69eacd984d9627b33bb8069106314d264c3e19ab38c21"
+  }
+ }
+}

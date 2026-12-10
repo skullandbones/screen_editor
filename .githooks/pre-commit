@@ -69,4 +69,9 @@ if [ -f "check_py_security.py" ]; then
     python3 check_py_security.py --staged || exit 1
 fi
 
+# Audit staged non-Python files for polyglot Trojan/backdoor patterns
+if [ -f "check_repo_security.py" ]; then
+    python3 check_repo_security.py --staged || exit 1
+fi
+
 exit 0
