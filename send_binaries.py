@@ -590,17 +590,25 @@ def discover_binaries(base_dir, com_only=False, secz80_only=False,
     if secz80_only:
         return discover_secz80_files(base_dir)
 
-    excluded_dirs = {".git", ".venv", "__pycache__"}
-    target_exts = {".COM"} if com_only else {".COM", ".OVL", ".PRL"}
+    # Scan ONLY known top-level build output directories (non-recursive) so
+    # untracked local directories (e.g. CPM_REPOS/, disks/, scratch/) and
+    # build intermediate subdirectories (e.g. plugins/fat/) are never scanned.
+    scan_dirs = [(base_dir, {".COM"})]
+    if not com_only:
+        scan_dirs.append(
+            (os.path.join(base_dir, "plugins"), {".OVL", ".PRL"})
+        )
 
-    found_files = {}  # uppercase basename -> filepath
+    found_files = {}  # uppercase basename -> (filepath, origin)
     clashes = {}
 
-    for root, dirs, files in os.walk(base_dir):
-        # Prune excluded directories in-place
-        dirs[:] = [d for d in dirs if d not in excluded_dirs]
-
-        for fname in files:
+    for scan_dir, target_exts in scan_dirs:
+        if not os.path.isdir(scan_dir):
+            continue
+        for fname in sorted(os.listdir(scan_dir)):
+            full_path = os.path.abspath(os.path.join(scan_dir, fname))
+            if not os.path.isfile(full_path):
+                continue
             upper_name = fname.upper()
             if (upper_name in EXCLUDED_BINARIES or
                     upper_name in SECZ80_EXCLUDED_DEFAULT):
@@ -609,23 +617,10 @@ def discover_binaries(base_dir, com_only=False, secz80_only=False,
             # Only consider uppercase target extensions (case-sensitive)
             if ext not in target_exts:
                 continue
-
             # Must be strictly compliant with CP/M 8:3 naming conventions
             if not is_cpm_83_compliant(fname):
                 continue
-
-            full_path = os.path.abspath(os.path.join(root, fname))
-            key = upper_name
-            if key not in found_files:
-                _record_unique(found_files, key, full_path, clashes)
-            elif _files_identical(found_files[key][0], full_path):
-                # Identical build copy (e.g. plugins/ vs subdirs): keep shallow
-                if full_path.count(os.sep) < found_files[key][0].count(os.sep):
-                    found_files[key] = (
-                        full_path, _canonical_origin(full_path)
-                    )
-            else:
-                _record_unique(found_files, key, full_path, clashes)
+            _record_unique(found_files, upper_name, full_path, clashes)
 
     if not com_only:
         for test_path in stage_diff_test_files(base_dir):

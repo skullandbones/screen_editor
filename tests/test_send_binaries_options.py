@@ -669,6 +669,74 @@ def test_always_includes_git_com():
     return True
 
 
+def test_ignores_untracked_local_subdirs():
+    """Validates discovery never recurses into untracked dirs like CPM_REPOS."""
+    print("[*] Step 11: Verifying discovery ignores CPM_REPOS and "
+          "plugins/fat subdirs...", flush=True)
+    import shutil
+    import tempfile
+
+    td = tempfile.mkdtemp(prefix="se_cpmrepos_")
+    try:
+        os.makedirs(os.path.join(td, "plugins", "fat"))
+        os.makedirs(os.path.join(td, "CPM_REPOS", "CPMTOOLS"))
+        os.makedirs(os.path.join(td, "scratch"))
+
+        with open(os.path.join(td, "SE.COM"), "wb") as fp:
+            fp.write(b"ROOT_SE_NEW")
+        with open(os.path.join(td, "GIT.COM"), "wb") as fp:
+            fp.write(b"ROOT_GIT_NEW")
+        with open(os.path.join(td, "plugins", "FATFS.PRL"), "wb") as fp:
+            fp.write(b"PLUGIN_FATFS_NEW")
+        # Divergent copies inside untracked/subdir paths must NOT clash
+        with open(
+            os.path.join(td, "CPM_REPOS", "CPMTOOLS", "SE.COM"), "wb"
+        ) as fp:
+            fp.write(b"OLD_CPMREPO_SE")
+        with open(
+            os.path.join(td, "CPM_REPOS", "CPMTOOLS", "GIT.COM"), "wb"
+        ) as fp:
+            fp.write(b"OLD_CPMREPO_GIT")
+        with open(
+            os.path.join(td, "CPM_REPOS", "CPMTOOLS", "FATFS.PRL"), "wb"
+        ) as fp:
+            fp.write(b"OLD_CPMREPO_FATFS")
+        with open(
+            os.path.join(td, "plugins", "fat", "FATFS.PRL"), "wb"
+        ) as fp:
+            fp.write(b"SUBDIR_FATFS_STALE")
+        with open(
+            os.path.join(td, "plugins", "fat", "FATTEST.COM"), "wb"
+        ) as fp:
+            fp.write(b"FATTEST_BIN")
+        with open(os.path.join(td, "scratch", "EXTRA.COM"), "wb") as fp:
+            fp.write(b"SCRATCH_COM")
+
+        for kwargs in (
+            dict(com_only=False),
+            dict(com_only=True),
+            dict(all_cpm=True),
+        ):
+            found = send_binaries.discover_binaries(td, **kwargs)
+            names = {os.path.basename(p) for p in found}
+            for leaked in ("FATTEST.COM", "EXTRA.COM"):
+                if leaked in names:
+                    print(f"[-] Step 11: Leaked {leaked} under {kwargs}: "
+                          f"{found}", flush=True)
+                    return False
+            for p in found:
+                if "CPM_REPOS" in p or os.sep + "fat" + os.sep in p:
+                    print(f"[-] Step 11: Recursed into ignored dir: {p}",
+                          flush=True)
+                    return False
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+
+    print("[+] Step 11: Untracked local dirs (CPM_REPOS, scratch, "
+          "plugins/fat) ignored with zero clashes.", flush=True)
+    return True
+
+
 def main():
     t0 = time.time()
     print("============================================================")
@@ -703,6 +771,9 @@ def main():
         sys.exit(1)
 
     if not test_always_includes_git_com():
+        sys.exit(1)
+
+    if not test_ignores_untracked_local_subdirs():
         sys.exit(1)
 
     elapsed = time.time() - t0
