@@ -150,8 +150,8 @@ SHOW_DIALOG:
 	LD	C,38
 	CALL	RENDER_CENTERED_BOX
 
-	; Wait for any keypress via HOST_GET_KEY (IX+30)
-	CALL	CALL_HOST_GETKEY
+	; Wait for any keypress (draining any CSI/SS3 escape sequence)
+	CALL	WAIT_KEY_HYGIENIC
 
 	LD	A,0			; A = 0: Clean, document unmodified
 	OR	A
@@ -179,7 +179,7 @@ ABT_API_OK:
 	LD	B,11
 	LD	C,38
 	CALL	RENDER_CENTERED_BOX
-	CALL	CALL_HOST_GETKEY
+	CALL	WAIT_KEY_HYGIENIC
 
 	XOR	A			; A = 0: Clean, document unmodified
 	OR	A			; Clear Carry (CY=0)
@@ -246,7 +246,9 @@ PUT_WS_STR:
 	JR	Z,TOGGLE_WS
 	CP	13			; CR: Save & Exit
 	JR	Z,CFG_DONE
-	CP	27			; ESC: Cancel
+	CP	27			; ESC: Standalone cancel vs arrow seq
+	JR	NZ,CFG_DISPLAY_LOOP
+	CALL	CHECK_STANDALONE_ESC
 	JR	Z,CFG_CANCEL
 	JR	CFG_DISPLAY_LOOP
 
@@ -351,6 +353,74 @@ CALL_HOST_GETKEY:
 	LD	BC,30
 	ADD	HL,BC
 	JP	(HL)
+
+CALL_HOST_CHECKKEY:
+	PUSH	IX
+	POP	HL
+	LD	BC,46			; Offset +46: CHECK_KEY_READY
+	ADD	HL,BC
+	JP	(HL)
+
+; WAIT_KEY_HYGIENIC: Read a keypress; if ESC (27), drain any CSI/SS3 tail
+WAIT_KEY_HYGIENIC:
+	CALL	CALL_HOST_GETKEY
+	CP	27
+	RET	NZ
+	CALL	CHECK_STANDALONE_ESC
+	RET
+
+; CHECK_STANDALONE_ESC: Called right after reading 0x1B.
+; Returns Z=1 if standalone ESC (timeout); Z=0 if CSI/SS3 sequence drained.
+CHECK_STANDALONE_ESC:
+	CALL	WAIT_ESC_BYTE
+	RET	Z			; Timeout -> standalone ESC (Z=1)
+	CP	'['
+	JR	Z,CSE_CSI
+	CP	'O'
+	JR	NZ,CSE_DRAINED
+	CALL	WAIT_ESC_BYTE
+	JR	CSE_DRAINED
+CSE_CSI:
+	LD	D,16
+CSE_CSI_LP:
+	CALL	WAIT_ESC_BYTE
+	JR	Z,CSE_DRAINED
+	CP	040H
+	JR	C,CSE_CSI_NXT
+	CP	07FH
+	JR	C,CSE_DRAINED		; Final byte 0x40..0x7E consumed
+CSE_CSI_NXT:
+	DEC	D
+	JR	NZ,CSE_CSI_LP
+CSE_DRAINED:
+	LD	A,1
+	OR	A			; Z=0 (escape sequence drained)
+	RET
+
+WAIT_ESC_BYTE:
+	LD	BC,250
+WEB_LOOP:
+	PUSH	BC
+	PUSH	DE
+	CALL	CALL_HOST_CHECKKEY
+	POP	DE
+	POP	BC
+	OR	A
+	JR	NZ,WEB_GOT
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,WEB_LOOP
+	XOR	A			; Z=1 (timeout)
+	RET
+WEB_GOT:
+	PUSH	DE
+	CALL	CALL_HOST_GETKEY
+	POP	DE
+	OR	A
+	RET	NZ
+	INC	A
+	RET
 
 CALL_HOST_LOCATE:
 	PUSH	IX
