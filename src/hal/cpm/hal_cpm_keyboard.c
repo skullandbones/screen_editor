@@ -17,46 +17,31 @@
 int bios_const(void)
 {
 #asm
-    push ix
-    push iy
-    push bc
-    push de
-    ld hl,(0x0001)
-    inc hl
-    inc hl
-    inc hl
-    call bios_call_hl_const
-    pop de
-    pop bc
-    pop iy
-    pop ix
-    ld l,a
-    ld h,0
-    ret
-bios_call_hl_const:
-    jp (hl)
+    ld de, 3
+    jr bios_call_de_ret_a
 #endasm
 }
 
 int bios_conin(void)
 {
 #asm
+    ld de, 6
+bios_call_de_ret_a:
     push ix
     push iy
     push bc
     push de
-    ld hl,(0x0001)
-    ld de,6
-    add hl,de
-    call bios_call_hl_conin
+    ld hl, (0x0001)
+    add hl, de
+    call bios_call_hl_kb
     pop de
     pop bc
     pop iy
     pop ix
-    ld l,a
-    ld h,0
+    ld l, a
+    ld h, 0
     ret
-bios_call_hl_conin:
+bios_call_hl_kb:
     jp (hl)
 #endasm
 }
@@ -74,6 +59,11 @@ static int cpm_read_byte_timeout(uint16_t max_loops)
         }
     }
     return -1;
+}
+
+static int cpm_read_csi(void)
+{
+    return cpm_read_byte_timeout(20000);
 }
 
 static uint8_t s_gk_c;
@@ -96,7 +86,7 @@ int hal_console_getkey(void)
 
         /* CSI sequence: \033[... */
         if (s_gk_b == '[') {
-            s_gk_b = cpm_read_byte_timeout(20000);
+            s_gk_b = cpm_read_csi();
             s_gk_pfx = 0;
             s_gk_mod = 0;
             s_gk_in_mod = 0;
@@ -115,12 +105,12 @@ int hal_console_getkey(void)
                 } else {
                     s_gk_mod = (uint8_t)(s_gk_mod * 10 + (s_gk_b - '0'));
                 }
-                s_gk_b = cpm_read_byte_timeout(20000);
+                s_gk_b = cpm_read_csi();
             }
 
             /* Drain any intermediate or private CSI bytes (0x20..0x3F) */
             while (s_gk_b >= 0x20 && s_gk_b <= 0x3F) {
-                s_gk_b = cpm_read_byte_timeout(20000);
+                s_gk_b = cpm_read_csi();
             }
 
             if (s_gk_b < 0) {
@@ -168,7 +158,7 @@ int hal_console_getkey(void)
             return 0;
         } else if (s_gk_b == 'O') {
             /* SS3 sequence: \033O... */
-            s_gk_b = cpm_read_byte_timeout(20000);
+            s_gk_b = cpm_read_csi();
             if (s_gk_b >= 'A' && s_gk_b <= 'D') {
                 return KEY_UP + s_arrow_off[s_gk_b - 'A'];
             }

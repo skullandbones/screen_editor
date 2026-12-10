@@ -96,7 +96,6 @@ static char    s_browser_fat_path[32] = "/";
 static uint8_t s_sbf_fi;
 static char s_sbf_ch;
 #define s_bie_cur  (g_scratch_line_buf + 64)
-static int s_bie_lo, s_bie_hi, s_bie_mid, s_bie_cmp;
 static int s_scd_orig, s_scd_res;
 static uint8_t *s_scd_entry;
 #define s_dir_name (g_scratch_line_buf + 80)
@@ -163,50 +162,40 @@ static void format_drv_usr_str(char *dst, char drv, uint8_t usr,
     strcpy(dst, str);
 }
 
-static void browser_insert_entry_sorted(const char *name)
+static void browser_append_entry(const char *name)
 {
-#ifdef __CPM__
+    if (s_browser_count < MAX_BROWSER_FILES) {
+        hal_dir_entry_set((uint8_t)s_browser_count, name);
+        s_browser_count++;
+    }
+}
+
+static void browser_sort_entries(void)
+{
 #define cur s_bie_cur
-#define lo  s_bie_lo
-#define hi  s_bie_hi
-#define mid s_bie_mid
-#define cmp s_bie_cmp
-#else
-    char cur[16];
-    int lo, hi, mid, cmp;
-#endif
-    lo = 0;
-    hi = s_browser_count - 1;
-    while (lo <= hi) {
-        mid = (lo + hi) >> 1;
-        hal_dir_entry_get((uint8_t)mid, cur);
-        cmp = strcmp(name, cur);
-        if (cmp == 0) {
-            return;
-        }
-        if (cmp < 0) {
-            hi = mid - 1;
-        } else {
-            lo = mid + 1;
+#define tmp s_dir_name
+#define gap s_sbf_fi
+#define i   s_scd_ni
+#define j   s_scd_j
+#define n   s_sfd_match
+    n = (uint8_t)s_browser_count;
+    for (gap = n >> 1; gap; gap >>= 1) {
+        for (i = gap; i < n; i++) {
+            hal_dir_entry_get(i, tmp);
+            for (j = i; j >= gap; j -= gap) {
+                hal_dir_entry_get((uint8_t)(j - gap), cur);
+                if (strcmp(cur, tmp) <= 0) break;
+                hal_dir_entry_set(j, cur);
+            }
+            if (j != i) hal_dir_entry_set(j, tmp);
         }
     }
-    if (lo < MAX_BROWSER_FILES) {
-        if (s_browser_count < MAX_BROWSER_FILES) {
-            s_browser_count++;
-        }
-        if (s_browser_count - 1 > lo) {
-            hal_dir_entry_shift((uint8_t)lo,
-                                (uint8_t)(s_browser_count - 1 - lo));
-        }
-        hal_dir_entry_set((uint8_t)lo, name);
-    }
-#ifdef __CPM__
 #undef cur
-#undef lo
-#undef hi
-#undef mid
-#undef cmp
-#endif
+#undef tmp
+#undef gap
+#undef i
+#undef j
+#undef n
 }
 
 static void scan_cpm_directory(char drive, uint8_t user, const char *mask)
@@ -242,7 +231,10 @@ static void scan_cpm_directory(char drive, uint8_t user, const char *mask)
 
             if (ni > 0 && !(name[0] == '$' && name[1] == '$' &&
                             name[2] == '$')) {
-                browser_insert_entry_sorted(name);
+                browser_append_entry(name);
+                if (s_browser_count >= MAX_BROWSER_FILES) {
+                    break;
+                }
             }
         }
         res = bdos(18, (int)s_dir_fcb);
@@ -307,7 +299,7 @@ static void scan_fat_directory(uint8_t unit, const char *path,
 
         if (is_dir) {
             if (raw[0] == '.' && raw[1] == '.') {
-                browser_insert_entry_sorted("../");
+                browser_append_entry("../");
                 continue;
             }
         } else if (has_filter) {
@@ -338,7 +330,7 @@ static void scan_fat_directory(uint8_t unit, const char *path,
         }
         disp_name[ni] = '\0';
         if (ni > 0) {
-            browser_insert_entry_sorted(disp_name);
+            browser_append_entry(disp_name);
         }
     }
 #undef filt_fcb
@@ -402,6 +394,7 @@ void ui_browser_refresh_directory(const char *mask)
     } else {
         scan_cpm_directory(s_browser_drive, s_browser_user, mask);
     }
+    browser_sort_entries();
 #endif
 #ifndef __CPM__
     qsort(s_browser_files, s_browser_count, sizeof(browser_entry_t),
@@ -1149,9 +1142,14 @@ static int browser_handle_enter(void)
     {
         drv = 0;
         usr = 0xFF;
-        rest = cpm_parse_prefix(s_in_buf, &drv, &usr);
-
-        while (*rest == ' ') rest++;
+        rest = s_in_buf;
+        while ((cpm_rest = cpm_parse_prefix(rest, &cpm_drv,
+                                            &cpm_usr)) > rest) {
+            if (cpm_drv != 0) drv = cpm_drv;
+            if (cpm_usr != 0xFF) usr = cpm_usr;
+            rest = cpm_rest;
+            while (*rest == ' ') rest++;
+        }
         if (rest > s_in_buf && drv != 0) {
             s_bhe_tgt_d = (char)('A' + drv - 1);
             if (!cpm_guard_drive()) {
@@ -1199,10 +1197,7 @@ static int browser_handle_enter(void)
         exists = (uint8_t)hal_cpm_file_exists(s_browser_drive, s_browser_user,
                                               rest);
 
-        if (mode == BROWSER_MODE_OPEN || mode == BROWSER_MODE_INSERT ||
-            mode == BROWSER_MODE_LOAD_PLUGIN ||
-            mode == BROWSER_MODE_COMPARE ||
-            mode == BROWSER_MODE_DEBUG_COM) {
+        if (!s_is_save) {
             /* (uint8_t)bdos(15, (int)s_dir_fcb) == 0xFF */
             if (!exists) {
                 modal_alert_file_not_found(rest);
@@ -1860,21 +1855,21 @@ static int ui_browser_workspace(int mode, char *selected_filename,
             "SAVE BLOCK", "LOAD PLUGIN", "COMPARE FILE",
             "Select .COM file to debug"
         };
-        op_str = s_mode_ops[mode];
-        prompt_txt = (mode == BROWSER_MODE_OPEN ||
-                      mode == BROWSER_MODE_DEBUG_COM)
-            ? "Enter filename to open:"
-            : ((mode == BROWSER_MODE_INSERT)
-               ? "Enter filename to insert:"
-               : ((mode == BROWSER_MODE_COMPARE)
-                  ? "Enter filename to compare:"
-                  : ((mode == BROWSER_MODE_LOAD_PLUGIN)
+        static const char * const s_mode_prompts[] = {
+            "Enter filename to open:",
+            "Enter filename to insert:",
+            "Enter filename to save:",
+            "Enter filename to save:",
 #ifdef __CPM__
-                     ? "Load Plugin (.PRL/.OVL):"
+            "Load Plugin (.PRL/.OVL):",
 #else
-                     ? "Load Plugin (.so):"
+            "Load Plugin (.so):",
 #endif
-                     : "Enter filename to save:")));
+            "Enter filename to compare:",
+            "Enter filename to open:"
+        };
+        op_str = s_mode_ops[mode];
+        prompt_txt = s_mode_prompts[mode];
     }
 
 #ifdef __CPM__
@@ -1898,15 +1893,11 @@ static int ui_browser_workspace(int mode, char *selected_filename,
     s_browser_user = g_doc_drive ? g_doc_user : (uint8_t)bdos(32, 0xFF);
     s_browser_filter[0] = '\0';
     if (s_browser_is_fat) {
+        reset_browser_input_prefix();
         if (mode == BROWSER_MODE_SAVE && g_doc_is_fat &&
             g_doc_fat_path[0] != '\0') {
-            s_in_buf[0] = 'U';
-            s_in_buf[1] = (char)('0' + g_doc_fat_unit);
-            s_in_buf[2] = ':';
             strncpy(s_in_buf + 3, g_doc_fat_path, IN_BUF_CAP - 4);
             s_in_buf[IN_BUF_CAP - 1] = '\0';
-        } else {
-            reset_browser_input_prefix();
         }
     } else {
         s_ubw_src = (selected_filename && selected_filename[0])
@@ -2000,10 +1991,8 @@ static int ui_browser_workspace(int mode, char *selected_filename,
         }
 
         if (k == KEY_ESC) {
-            hal_console_show_cursor();
-            g_need_screen_render = 1;
-            g_is_splash_screen = prev_splash;
-            return MODAL_RES_CANCEL;
+            res = MODAL_RES_CANCEL;
+            goto browser_exit;
         } else if (k == KEY_CTRL_F) {
             if (s_is_save) {
                 g_file_format = (g_file_format == FMT_CPM)
@@ -2043,21 +2032,20 @@ static int ui_browser_workspace(int mode, char *selected_filename,
 #ifndef __CPM__
             uint8_t was_hl = s_hl_active;
 #endif
-            hal_console_show_cursor();
-            g_need_screen_render = 1;
             if (s_in_buf[0] == '\0') {
-                g_is_splash_screen = prev_splash;
-                return MODAL_RES_CANCEL;
+                res = MODAL_RES_CANCEL;
+                goto browser_exit;
             }
+            hal_console_show_cursor();
 #ifdef __CPM__
             res = browser_handle_enter();
 #else
             res = browser_handle_enter(mode, selected_filename, max_len);
 #endif
             if (res >= 0) {
-                g_is_splash_screen = prev_splash;
-                return (res == 1) ? MODAL_RES_OK :
-                       ((res == 0) ? MODAL_RES_CANCEL : res);
+                res = (res == 1) ? MODAL_RES_OK :
+                      ((res == 0) ? MODAL_RES_CANCEL : res);
+                goto browser_exit;
             }
             if (res == -2) {
                 reset_browser_input_prefix();
@@ -2164,21 +2152,23 @@ do_del_box_char:
 #else
             if (in_len < (IN_BUF_CAP - 2)) {
 #endif
-                if (s_cursor_pos == in_len) {
-                    s_in_buf[s_cursor_pos++] = (char)k;
-                    s_in_buf[s_cursor_pos] = '\0';
+                for (new_idx = in_len + 1; new_idx > s_cursor_pos; new_idx--) {
+                    s_in_buf[new_idx] = s_in_buf[new_idx - 1];
+                }
+                s_in_buf[s_cursor_pos++] = (char)k;
+                if (s_cursor_pos == in_len + 1) {
                     hal_console_putc((char)k);
                 } else {
-                    for (new_idx = in_len; new_idx > s_cursor_pos; new_idx--) {
-                        s_in_buf[new_idx] = s_in_buf[new_idx - 1];
-                    }
-                    s_in_buf[s_cursor_pos++] = (char)k;
-                    s_in_buf[in_len + 1] = '\0';
                     refresh_browser_box();
                 }
             }
         }
     }
+browser_exit:
+    hal_console_show_cursor();
+    g_need_screen_render = 1;
+    g_is_splash_screen = prev_splash;
+    return res;
 #undef prev_splash
 #undef op_str
 #undef prompt_txt

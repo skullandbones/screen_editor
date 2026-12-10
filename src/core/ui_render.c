@@ -766,8 +766,9 @@ void show_splash_screen(void)
             dlg_fname[0] = '\0';
             if (ui_browser_open_dialog(dlg_fname, 24) ==
                 MODAL_RES_OK && dlg_fname[0]) {
-                file_load(dlg_fname);
-                break;
+                if (file_load(dlg_fname) == 0) {
+                    break;
+                }
             }
             if (prev_splash) {
                 break;
@@ -1203,13 +1204,14 @@ void show_mem_info_screen(void)
             "Active: Line Slots (0..16K)";
         s_mem_lines[8] = s_mem_l14;
         s_mem_lines[9] = s_press_any_key + 6;
-        show_tier1_screen(s_mem_lines, 10, 66, PLUG_CTX_MEM_INFO);
-        return;
+    } else {
+        s_mem_lines[6] = s_mem_l13_16k;
+        s_mem_lines[7] = s_mem_l14;
+        s_mem_lines[8] = s_press_any_key + 6;
     }
-    s_mem_lines[6] = s_mem_l13_16k;
-    s_mem_lines[7] = s_mem_l14;
-    s_mem_lines[8] = s_press_any_key + 6;
-    show_tier1_screen(s_mem_lines, 9, 66, PLUG_CTX_MEM_INFO);
+    show_tier1_screen(s_mem_lines,
+                      (g_config.lines_mode == 1) ? 10 : 9,
+                      66, PLUG_CTX_MEM_INFO);
 }
 #else
 void show_mem_info_screen(void)

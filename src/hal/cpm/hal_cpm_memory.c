@@ -223,43 +223,36 @@ void hbios_do_copy_len(void)
 #endasm
 }
 
+static void hal_dir_setup_far(uint8_t idx)
+{
+    g_hbios_len_tmp = 16;
+    g_hbios_src_addr = (uint16_t)(0x7800U + ((uint16_t)idx << 4));
+    g_hbios_src_bank = (uint8_t)(g_cpm_user_bank - 1);
+    g_hbios_dst_bank = g_cpm_user_bank;
+}
+
 void hal_dir_entry_get(uint8_t idx, char *out_name)
 {
-    if (g_cpm_hbios_present) {
-        g_hbios_dst_bank = g_cpm_user_bank;
-        g_hbios_src_bank = (uint8_t)(g_cpm_user_bank - 1);
-        g_hbios_src_addr = (uint16_t)(0x7800U + ((uint16_t)idx << 4));
-        g_hbios_dst_addr = (uint16_t)out_name;
-        g_hbios_len_tmp = 16;
-        hbios_do_copy_len();
-    } else {
+    if (!g_cpm_hbios_present) {
         out_name[0] = '\0';
+        return;
     }
+    hal_dir_setup_far(idx);
+    g_hbios_dst_addr = (uint16_t)out_name;
+    hbios_do_copy_len();
 }
 
 void hal_dir_entry_set(uint8_t idx, const char *name)
 {
-    if (g_cpm_hbios_present) {
-        g_hbios_dst_bank = (uint8_t)(g_cpm_user_bank - 1);
-        g_hbios_src_bank = g_cpm_user_bank;
-        g_hbios_src_addr = (uint16_t)name;
-        g_hbios_dst_addr = (uint16_t)(0x7800U + ((uint16_t)idx << 4));
-        g_hbios_len_tmp = 16;
-        hbios_do_copy_len();
-    }
-}
-
-void hal_dir_entry_shift(uint8_t idx, uint8_t count)
-{
-    uint8_t cur = (uint8_t)(idx + count);
-    if (!g_cpm_hbios_present || count == 0) {
+    if (!g_cpm_hbios_present) {
         return;
     }
-    while (cur > idx) {
-        cur--;
-        hal_dir_entry_get(cur, g_scratch_line_buf);
-        hal_dir_entry_set((uint8_t)(cur + 1), g_scratch_line_buf);
-    }
+    hal_dir_setup_far(idx);
+    g_hbios_dst_addr = g_hbios_src_addr;
+    g_hbios_src_addr = (uint16_t)name;
+    g_hbios_dst_bank = g_hbios_src_bank;
+    g_hbios_src_bank = g_cpm_user_bank;
+    hbios_do_copy_len();
 }
 
 uint16_t hal_line_slot_get(uint16_t idx)

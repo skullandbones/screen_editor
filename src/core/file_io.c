@@ -362,6 +362,12 @@ static uint8_t     s_fro_is_insert;
 #endif
 
 #ifdef __CPM__
+static void cpm_del_io_fcb(void)
+{
+    memset(&s_cpm_io_fcb.extent, 0, 24);
+    bdos(19, (int)&s_cpm_io_fcb);
+}
+
 static void cpm_close_and_restore(void)
 {
     bdos(16, (int)&s_cpm_io_fcb);
@@ -691,33 +697,29 @@ static int file_write_op(const char *filename, uint16_t start_row,
         if (!is_block) {
             set_fat_doc_path(g_scratch_line_buf);
         }
-        checkout_active_line(g_cur_doc_row);
-        g_need_screen_render = 1;
-        g_need_status_render = 1;
-        return 0;
+        goto save_ok;
     }
 
     commit_active_line();
 
     file_populate_fcb(filename, &s_cpm_io_fcb);
 
-    if (!is_block) {
-        cpm_format_doc_filename(&s_cpm_io_fcb, g_target_user);
-    }
-    g_doc_modified = 0;
-    draw_progress_modal("Saving File",
-                        is_block ? filename : g_current_filename, 0);
-
     s_fio_orig_usr = bdos(32, 0xFF);
     bdos(32, g_target_user);
 
-    memset(&s_cpm_io_fcb.extent, 0, 24);
-    bdos(19, (int)&s_cpm_io_fcb);
+    if (hal_cpm_fcb_is_ro()) {
+        s_fro_lcol = "File Is Read-Only";
+        s_fio_fat_p = "Target file has CP/M R/O attribute.";
+        goto save_fail;
+    }
+
+    draw_progress_modal("Saving File", filename, 0);
+
+    cpm_del_io_fcb();
     if ((uint8_t)bdos(22, (int)&s_cpm_io_fcb) == 0xFF) {
-        bdos(32, s_fio_orig_usr);
-        g_doc_modified = s_fio_smod;
-        g_need_screen_render = 1;
-        return -1;
+        s_fro_lcol = "Save Failed";
+        s_fio_fat_p = "Disk full or write error.";
+        goto save_fail;
     }
 
     bdos(26, (int)s_cpm_sec_buf);
@@ -777,17 +779,28 @@ static int file_write_op(const char *filename, uint16_t start_row,
     if (is_block) {
         g_doc_modified = s_fio_smod;
     } else {
+        g_doc_modified = 0;
         g_doc_drive = s_cpm_io_fcb.drive;
         g_doc_user = g_target_user;
+        cpm_format_doc_filename(&s_cpm_io_fcb, g_target_user);
     }
+save_ok:
     checkout_active_line(g_cur_doc_row);
     g_need_screen_render = 1;
     g_need_status_render = 1;
     return 0;
 
 write_err:
+    bdos(16, (int)&s_cpm_io_fcb);
+    cpm_del_io_fcb();
+    s_fro_lcol = "Save Failed";
+    s_fio_fat_p = "Disk full or write error.";
+save_fail:
+    bdos(26, DEFAULT_DMA);
+    bdos(32, s_fio_orig_usr);
     g_doc_modified = s_fio_smod;
-    cpm_close_and_restore();
+    modal_alert(s_fro_lcol, s_fio_fat_p, NULL);
+    g_need_screen_render = 1;
     return -1;
 }
 

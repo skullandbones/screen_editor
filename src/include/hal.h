@@ -49,7 +49,6 @@ void     hal_line_slot_set(uint16_t idx, uint16_t slot_id);
 #ifdef __CPM__
 void     hal_dir_entry_get(uint8_t idx, char *out_name);
 void     hal_dir_entry_set(uint8_t idx, const char *name);
-void     hal_dir_entry_shift(uint8_t idx, uint8_t count);
 extern uint8_t g_ext_bank_table[14];
 extern uint8_t g_ext_bank_count;
 #endif
@@ -62,6 +61,7 @@ int  hal_storage_read_sec(void *handle, uint8_t *buf);
 int  hal_storage_write_sec(void *handle, const uint8_t *buf);
 #ifdef __CPM__
 int  hal_cpm_drive_exists(char drive);
+int  hal_cpm_fcb_is_ro(void);
 #endif
 int  hal_cpm_file_exists(char drive, uint8_t user, const char *name);
 int  hal_cpm_file_delete(char drive, uint8_t user, const char *name);
