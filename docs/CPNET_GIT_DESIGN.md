@@ -617,11 +617,11 @@ J> GIT -I
     `Home`/`End` (`Ctrl+A`/`E`), `PgUp`/`PgDn`, `Enter` (split line),
     `Backspace`/`Del` (`Ctrl+D`, delete or join lines), `Ctrl+K` (delete
     line), `Ctrl+L` (clear and full screen redraw), `Ctrl+R` (reload saved
-    `GITMSG.TMP` draft), `Ctrl+S` (save & execute), `ESC`/`Ctrl+C`
-    (abort cleanly; `Ctrl+X` is disabled). Body rows (`CME_ROW >= 1`,
-    non-`#`) automatically word-wrap at column 72 while Line 0 stays
-    unwrapped for `[>72]` review. Empty or `#`-only buffers abort without
-    mutating Git.
+    `GITMSG.TMP` draft), `Ctrl+S` (save & execute), `Ctrl+Q`/`Ctrl+C`
+    (abort cleanly; standalone `ESC` and `Ctrl+X` are ignored to avoid
+    accidental aborts). Body rows (`CME_ROW >= 1`, non-`#`) automatically
+    word-wrap at column 72 while Line 0 stays unwrapped for `[>72]` review.
+    Empty or `#`-only buffers abort without mutating Git.
   - **Context Pre-Population**: `commit --amend` fetches `HEAD`'s message
     via `FNC_GIT_EXEC` (`sub=1`, `cflags=0`, `"log -1 --format=%B"`) +
     `FNC_GIT_OUT`. `revert <rev>` fetches the standard revert template via
