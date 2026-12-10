@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <cpm.h>
 #include "include/config.h"
 #include "include/buffer.h"
 #include "include/editor.h"
@@ -24,6 +25,7 @@
 
 #define s_target_file g_browser_in_buf
 static uint8_t s_has_target;
+static uint8_t s_orig_cpm_user;
 /* parse_target_filename(char *out_buf, size_t max_len, */
 /*                       int argc, char **argv) */
 /* char target_file[32]; */
@@ -36,6 +38,7 @@ int main(int argc, char **argv)
     (void)argc;
     (void)argv;
 
+    s_orig_cpm_user = (uint8_t)bdos(32, 0xFF);
     s_has_target = 0;
     if (cpm_cmd_len > 0) {
         tail[cpm_cmd_len] = '\0';
@@ -89,6 +92,7 @@ int main(int argc, char **argv)
     hal_console_show_cursor();
     hal_console_puts("\r\nExiting SE.COM. Returned to CP/M.\r\n");
 clean_exit_sp:
+    bdos(32, s_orig_cpm_user);
 #asm
     extern __restore_sp_onexit
     ld sp, (__restore_sp_onexit + 1)

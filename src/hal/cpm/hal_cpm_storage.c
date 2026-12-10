@@ -143,9 +143,42 @@ int hal_cpm_file_exists(char drive, uint8_t user, const char *name)
     return (s_cpm_res != 0xFF) ? 1 : 0;
 }
 
+int hal_cpm_fcb_is_ro(void)
+{
+#asm
+    push ix
+    push iy
+    ld de, 0080h
+    ld c, 26
+    call 0005h
+    ld de, 005Ch
+    ld c, 17
+    call 0005h
+    ld hl, 0
+    cp 4
+    jr nc, fcb_ro_done
+    rrca
+    rrca
+    rrca
+    add a, 89h
+    ld l, a
+    ld a, (hl)
+    rlca
+    and 1
+    ld l, a
+fcb_ro_done:
+    pop iy
+    pop ix
+#endasm
+}
+
 int hal_cpm_file_delete(char drive, uint8_t user, const char *name)
 {
     cpm_enter_du(drive, user, name);
+    if (hal_cpm_fcb_is_ro()) {
+        cpm_leave_u();
+        return -1;
+    }
     s_cpm_res = bdos(19, (int)&g_cpm_fcb);
     cpm_leave_u();
     return (s_cpm_res != 0xFF) ? 0 : -1;
