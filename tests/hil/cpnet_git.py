@@ -477,6 +477,7 @@ class _ClientGitState:
     plan_upload: List[str] = field(default_factory=list)
     plan_download: List[str] = field(default_factory=list)
     plan_delete: List[str] = field(default_factory=list)
+    plan_dirty: List[Tuple[str, int]] = field(default_factory=list)
     skipped_host: int = 0
     put_tag: str = ""
     put_name: str = ""
@@ -1617,7 +1618,100 @@ class CpnetGitService:
                 return bytes([GIT_OK, 0]) + (b" " * 11)
             return bytes([GIT_OK, 1]) + name_to_fcb11(plist[idx])
 
+        if sub == 2:
+            # Compute dirty/staged status merging local CRC32 + git HEAD/index
+            repos = self.discover_repos()
+            cfg = repos.get(st.active_tag)
+            if cfg is None:
+                return bytes([GIT_ERR_BAD_REPO])
+            allow_tools = st.allow_tools and (st.active_tag == CPMTOOLS_TAG)
+            collisions = self.detect_collisions(repos)
+            colliding = {
+                fn for fn, tlist in collisions.items()
+                if st.active_tag in tlist
+            }
+            cpm_to_rel, _ = self._resolve_repo_files(
+                cfg, allow_tools=allow_tools
+            )
+            porcelain = self._git_porcelain_map(cfg)
+            local_diff_set = set(st.plan_upload)
+            st.plan_dirty = []
+            clean_count = 0
+            for fname in sorted(cpm_to_rel.keys()):
+                if fname in colliding:
+                    continue
+                rel = cpm_to_rel[fname]
+                xy = porcelain.get(rel, "  ")
+                on_drive = fname in st.local_hashes
+                local_diff = fname in local_diff_set
+                idx_dirty = len(xy) >= 2 and xy[0] not in (" ", "?", "!")
+                wt_dirty = len(xy) >= 2 and xy[1] not in (" ", "?", "!")
+                flags = (
+                    (0x01 if local_diff else 0)
+                    | (0x02 if wt_dirty else 0)
+                    | (0x04 if idx_dirty else 0)
+                )
+                if flags:
+                    if not on_drive:
+                        flags |= 0x08
+                    st.plan_dirty.append((fname, flags))
+                elif on_drive:
+                    clean_count += 1
+            return bytes([
+                GIT_OK,
+                min(255, len(st.plan_dirty)),
+                min(255, clean_count),
+            ])
+
+        if sub == 3:
+            if len(data) < 2:
+                return bytes([GIT_ERR_BAD_CMD])
+            idx = data[1]
+            if idx >= len(st.plan_dirty):
+                return bytes([GIT_OK, 0, 0]) + (b" " * 11)
+            fname, flags = st.plan_dirty[idx]
+            return bytes([GIT_OK, 1, flags]) + name_to_fcb11(fname)
+
         return bytes([GIT_ERR_BAD_CMD])
+
+    def _git_porcelain_map(self, cfg: RepoConfig) -> Dict[str, str]:
+        """Returns {rel_under_sync_dir: XY} from git status --porcelain -z."""
+        if not os.path.isdir(os.path.join(cfg.repo_dir, ".git")):
+            return {}
+        try:
+            res = subprocess.run(
+                ["git", "status", "--porcelain=v1", "-z"],
+                cwd=cfg.repo_dir,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=False,
+                timeout=15.0,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return {}
+        if res.returncode != 0:
+            return {}
+        prefix = f"{cfg.subdir}/" if cfg.subdir else ""
+        tokens = res.stdout.split(b"\x00")
+        out: Dict[str, str] = {}
+        i = 0
+        while i < len(tokens):
+            entry = tokens[i]
+            i += 1
+            if len(entry) < 4:
+                continue
+            xy = entry[:2].decode("ascii", errors="ignore")
+            raw_path = entry[3:].decode("utf-8", errors="surrogateescape")
+            # Rename/copy emits a second NUL-terminated source path
+            if xy and xy[0] in ("R", "C"):
+                i += 1
+            if prefix:
+                if not raw_path.startswith(prefix):
+                    continue
+                raw_path = raw_path[len(prefix):]
+            out[raw_path] = xy
+        return out
 
     def _handle_put_file(self, sid: int, data: bytes) -> bytes:
         if len(data) < 1:

@@ -335,6 +335,10 @@ GIT.COM runs directly from the CP/M CCP prompt without loading SE.COM.
     GIT TRACKED [TAG]           List tracked files from FILES.GIT with [TAG]
                                 and verify on-drive presence (OK / MISSING;
                                 runs offline; detects corrupted FILES.GIT)
+    GIT MODIFIED [TAG]          Check tracked files across all repos in
+                                FILES.GIT (or [TAG]) against both host copy
+                                and Git HEAD/index (MODIFIED (local), MODIFIED,
+                                STAGED, STAGED+M); read-only, no sync/writes
     GIT UNTRACKED               Scan local CP/M drive for files not in any
                                 [TAG] section of FILES.GIT (runs offline;
                                 flags protected CP/M tools as [tool]; detects
@@ -416,9 +420,9 @@ uppercase short flags (-M, -D, -S, -F), launch GIT.COM in interactive mode:
     Ctrl+A/E/B/F/D), and 16-entry Up/Down (Ctrl+P/N) session history with
     live draft preservation (ANSI cursor sequences never trigger ESC exit).
   - Supports standard Git commands plus built-ins (clone, init, repos, use,
-    tracked, untracked, unsync, sync, pager [on|off], logout, help) and @TAG /
-    --tools; press Enter on a blank line (or standalone ESC / exit / quit) to
-    return to CP/M.
+    tracked, modified, untracked, unsync, sync, pager [on|off], logout, help)
+    and @TAG / --tools; press Enter on a blank line (or standalone ESC /
+    exit / quit) to return to CP/M.
   - Interactive output pager: enabled by default in GIT -I (off in batch CLI),
     pausing every 22 lines with "--More-- (Space:page Enter:line q:quit)".
     Pressing q/ESC stops further RPC streaming immediately.
