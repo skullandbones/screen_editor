@@ -1,10 +1,11 @@
-"""CP/NET-GIT v1.1 Host Service (DRI Extension Format FMT 0x80 / 0x81).
+"""CP/NET-GIT v1.3 Host Service (DRI Extension Format FMT 0x80 / 0x81).
 
 Provides authenticated host-offloaded Git execution, strict uppercase 8.3
 file eligibility filtering, optional on-the-fly MAP_NAMES=1 filename mapping,
-async remote GIT_CLONE (FNC 0x28), per-repo CONFIG.GIT -> hybrid CONFIG.GIT
-synthesis, auto-generated FILES.GIT allowlists, collision detection, and
-CRC32 delta synchronization over the CP/NET 1.2 serial link.
+async remote GIT_CLONE (FNC 0x28), drive/user-scoped repositories and
+transparent linked Git worktrees (FNC 0x29), per-repo CONFIG.GIT -> hybrid
+CONFIG.GIT synthesis, auto-generated FILES.GIT allowlists, per-drive collision
+detection, and CRC32 delta synchronization over the CP/NET 1.2 serial link.
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ FNC_GIT_EXEC = 0x25
 FNC_GIT_READ_OUT = 0x26
 FNC_GIT_INIT_REPO = 0x27
 FNC_GIT_CLONE = 0x28
+FNC_GIT_WORKTREE = 0x29
 
 # Status / error codes
 GIT_OK = 0x00
@@ -85,6 +87,13 @@ CLONE_STAGE_MAPPING = 0x01
 CLONE_STAGE_CONVERTING = 0x02
 CLONE_STAGE_DONE = 0x03
 
+# FNC_GIT_WORKTREE (0x29) flags & limits
+WT_CREATE_BRANCH = 0x01
+WT_AUTO_BRANCH = 0x02
+WT_CCP_UPPER = 0x04
+WT_FORCE = 0x01
+DEFAULT_MAX_WORKTREES = 16
+
 MAX_CHUNK_BYTES = 108
 MAX_OUT_BYTES = 32768
 MAX_BODY_BYTES = 8192
@@ -116,6 +125,17 @@ _SAFE_SCP_URL_RE = re.compile(
 CPM_UPPER_83_RE = re.compile(r"^[A-Z0-9_$-]{1,8}(\.[A-Z0-9_$-]{1,3})?$")
 TAG_RE = re.compile(r"^[A-Z0-9_-]{1,12}$")
 REPO_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,48}$")
+DRIVE_DU_RE = re.compile(r"^[A-P]([0-9]|1[0-5]):$")
+
+
+def normalize_drive_du(raw: str) -> Optional[str]:
+    """Validates CP/M drive+user string ('J0:'..'P15:', '' or 'ANY')."""
+    val = raw.strip().upper()
+    if not val or val == "ANY":
+        return ""
+    if DRIVE_DU_RE.match(val):
+        return val
+    return None
 
 # Dedicated repository tag permitted to version and sync CP/M system tools.
 CPMTOOLS_TAG = "CPMTOOLS"
@@ -428,7 +448,7 @@ def _alloc_cpm83(
 
 @dataclass
 class RepoConfig:
-    """Single-repo binding loaded from <repo>/CONFIG.GIT."""
+    """Single-repo or linked-worktree binding loaded from CONFIG.GIT."""
 
     tag: str
     repo_dir: str
@@ -438,6 +458,10 @@ class RepoConfig:
     map_names: bool = False
     max_file_kb: int = DEFAULT_MAX_FILE_KB
     clone_mode: str = ""
+    drive: str = ""
+    parent_tag: str = ""
+    is_worktree: bool = False
+    git_dir: str = ""
 
     @property
     def sync_dir(self) -> str:
@@ -458,6 +482,7 @@ class _CloneJob:
     flags: int
     depth: int
     target_dir: str
+    drive: str = ""
     state: int = CLONE_STATE_RUNNING
     stage: int = CLONE_STAGE_CLONING
     message: str = "Cloning..."
@@ -485,13 +510,14 @@ class _ClientGitState:
     get_buf: bytes = b""
     body_buf: bytearray = field(default_factory=bytearray)
     out_buf: bytes = b""
+    wt_list_buf: bytes = b""
     clone_url_buf: bytearray = field(default_factory=bytearray)
     clone_jobs: Dict[int, _CloneJob] = field(default_factory=dict)
     next_job_id: int = 1
 
 
 class CpnetGitService:
-    """Handles DRI FMT=0x80/0x81 CP/NET-GIT v1.1 RPCs (FNC=0x20..0x28)."""
+    """Handles DRI FMT=0x80/0x81 CP/NET-GIT v1.3 RPCs (FNC=0x20..0x29)."""
 
     def __init__(
         self,
@@ -504,6 +530,7 @@ class CpnetGitService:
         clone_max_bytes: int = DEFAULT_CLONE_MAX_BYTES,
         clone_max_entries: int = DEFAULT_CLONE_MAX_ENTRIES,
         mapped_max_files: int = DEFAULT_MAPPED_MAX_FILES,
+        max_worktrees: int = DEFAULT_MAX_WORKTREES,
     ) -> None:
         self.enabled = enabled
         self.git_root = os.path.abspath(git_root) if git_root else ""
@@ -514,6 +541,7 @@ class CpnetGitService:
         self.clone_max_bytes = max(1024, int(clone_max_bytes))
         self.clone_max_entries = max(1, int(clone_max_entries))
         self.mapped_max_files = max(1, int(mapped_max_files))
+        self.max_worktrees = max(1, int(max_worktrees))
         self._clients: Dict[int, _ClientGitState] = {}
 
     def _get_client(self, sid: int) -> _ClientGitState:
@@ -620,28 +648,217 @@ class CpnetGitService:
             clone_mode=clone_mode,
         )
 
+    def _resolve_git_dir(self, repo_dir: str) -> str:
+        """Resolves real Git metadata directory for primary or worktree."""
+        dot_git = os.path.join(repo_dir, ".git")
+        if os.path.isdir(dot_git):
+            return os.path.realpath(dot_git)
+        if os.path.isfile(dot_git):
+            try:
+                with open(
+                    dot_git, "r", encoding="utf-8", errors="ignore"
+                ) as fp:
+                    first = fp.readline().strip()
+                if first.lower().startswith("gitdir:"):
+                    raw_gd = first.split(":", 1)[1].strip()
+                    if raw_gd:
+                        cand = (
+                            raw_gd
+                            if os.path.isabs(raw_gd)
+                            else os.path.join(repo_dir, raw_gd)
+                        )
+                        real = os.path.realpath(cand)
+                        if os.path.isdir(real):
+                            return real
+            except OSError:
+                pass
+            try:
+                res = subprocess.run(
+                    ["git", "rev-parse", "--git-dir"],
+                    cwd=repo_dir,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=5.0,
+                    check=False,
+                )
+                if res.returncode == 0 and res.stdout.strip():
+                    out = res.stdout.strip()
+                    cand = (
+                        out
+                        if os.path.isabs(out)
+                        else os.path.join(repo_dir, out)
+                    )
+                    real = os.path.realpath(cand)
+                    if os.path.isdir(real):
+                        return real
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        return ""
+
+    def _resolve_common_git_dir(self, repo_dir: str, git_dir: str = "") -> str:
+        """Resolves common .git directory shared across linked worktrees."""
+        gd = git_dir or self._resolve_git_dir(repo_dir)
+        if not gd:
+            return ""
+        cmn_file = os.path.join(gd, "commondir")
+        if os.path.isfile(cmn_file):
+            try:
+                with open(
+                    cmn_file, "r", encoding="utf-8", errors="ignore"
+                ) as fp:
+                    rel = fp.readline().strip()
+                if rel:
+                    cand = (
+                        rel if os.path.isabs(rel) else os.path.join(gd, rel)
+                    )
+                    real = os.path.realpath(cand)
+                    if os.path.isdir(real):
+                        return real
+            except OSError:
+                pass
+        return gd
+
+    def _load_bind_json(self, git_dir: str) -> Dict[str, str]:
+        """Reads non-tracked per-worktree binding from cpnet_bind.json."""
+        if not git_dir:
+            return {}
+        bpath = os.path.join(git_dir, "cpnet_bind.json")
+        if not os.path.isfile(bpath):
+            return {}
+        try:
+            with open(bpath, "r", encoding="utf-8") as fp:
+                obj = json.load(fp)
+            if not isinstance(obj, dict):
+                return {}
+            out: Dict[str, str] = {}
+            raw_tag = str(obj.get("tag", "")).strip().upper()
+            if TAG_RE.match(raw_tag):
+                out["tag"] = raw_tag
+            raw_drv = str(obj.get("drive", "")).strip()
+            drv = normalize_drive_du(raw_drv)
+            if drv is not None:
+                out["drive"] = drv
+            raw_par = str(obj.get("parent_tag", "")).strip().upper()
+            if TAG_RE.match(raw_par):
+                out["parent_tag"] = raw_par
+            return out
+        except (OSError, ValueError):
+            return {}
+
+    def _save_bind_json(
+        self,
+        git_dir: str,
+        tag: str,
+        drive: str,
+        parent_tag: str = "",
+    ) -> bool:
+        """Atomically persists per-worktree binding into cpnet_bind.json."""
+        if not git_dir or not os.path.isdir(git_dir):
+            return False
+        bpath = os.path.join(git_dir, "cpnet_bind.json")
+        payload = {
+            "version": 1,
+            "tag": tag.upper(),
+            "drive": drive,
+            "parent_tag": parent_tag.upper() if parent_tag else "",
+        }
+        tmp = bpath + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as fp:
+                json.dump(payload, fp, indent=2, sort_keys=True)
+                fp.write("\n")
+            os.replace(tmp, bpath)
+            return True
+        except OSError:
+            return False
+
     def discover_repos(self) -> Dict[str, RepoConfig]:
-        """Scans git_root for directories containing .git and CONFIG.GIT."""
+        """Scans git_root for primary repos (.git/) and linked worktrees."""
         repos: Dict[str, RepoConfig] = {}
         if not self.git_root or not os.path.isdir(self.git_root):
             return repos
-        # Support either git_root itself being a repo or containing child repos
-        candidates: List[str] = []
-        if os.path.isdir(os.path.join(self.git_root, ".git")):
-            candidates.append(self.git_root)
+        primaries: List[str] = []
+        worktrees: List[str] = []
+
+        def _classify(path: str) -> None:
+            dg = os.path.join(path, ".git")
+            if os.path.isdir(dg):
+                primaries.append(path)
+            elif os.path.isfile(dg):
+                worktrees.append(path)
+
+        _classify(self.git_root)
         try:
             for entry in sorted(os.listdir(self.git_root)):
                 full = os.path.join(self.git_root, entry)
-                if os.path.isdir(full) and os.path.isdir(
-                    os.path.join(full, ".git")
-                ):
-                    candidates.append(full)
+                if os.path.isdir(full):
+                    _classify(full)
         except OSError:
             pass
-        for path in candidates:
+
+        primary_by_common: Dict[str, RepoConfig] = {}
+        for path in primaries:
+            git_dir = self._resolve_git_dir(path)
+            if not git_dir:
+                continue
             cfg = self._parse_repo_config(path)
-            if cfg is not None and cfg.tag not in repos:
+            if cfg is None:
+                continue
+            bind = self._load_bind_json(git_dir)
+            cfg.git_dir = git_dir
+            cfg.is_worktree = False
+            cfg.drive = bind.get("drive", "")
+            cfg.parent_tag = ""
+            primary_by_common[git_dir] = cfg
+            if cfg.tag not in repos:
                 repos[cfg.tag] = cfg
+
+        for path in worktrees:
+            git_dir = self._resolve_git_dir(path)
+            if not git_dir:
+                continue
+            common_dir = self._resolve_common_git_dir(path, git_dir)
+            parent_cfg = primary_by_common.get(common_dir)
+            if parent_cfg is None and common_dir:
+                parent_cfg = self._parse_repo_config(
+                    os.path.dirname(common_dir)
+                )
+            bind = self._load_bind_json(git_dir)
+            cfg = self._parse_repo_config(path)
+            if cfg is None:
+                tag = bind.get("tag", "")
+                if not tag:
+                    cand = os.path.basename(path).upper()
+                    if TAG_RE.match(cand):
+                        tag = cand
+                if not tag:
+                    continue
+                cfg = RepoConfig(
+                    tag=tag,
+                    repo_dir=path,
+                    subdir=parent_cfg.subdir if parent_cfg else "",
+                    eol=parent_cfg.eol if parent_cfg else "CRLF",
+                    autosync=parent_cfg.autosync if parent_cfg else True,
+                    map_names=parent_cfg.map_names if parent_cfg else False,
+                    max_file_kb=(
+                        parent_cfg.max_file_kb
+                        if parent_cfg
+                        else DEFAULT_MAX_FILE_KB
+                    ),
+                    clone_mode=parent_cfg.clone_mode if parent_cfg else "",
+                )
+            elif bind.get("tag"):
+                cfg.tag = bind["tag"]
+            cfg.git_dir = git_dir
+            cfg.is_worktree = True
+            cfg.drive = bind.get("drive", "")
+            cfg.parent_tag = bind.get("parent_tag", "") or (
+                parent_cfg.tag if parent_cfg else ""
+            )
+            if cfg.tag not in repos:
+                repos[cfg.tag] = cfg
+
         return repos
 
     def _git_ls_eligible(
@@ -679,7 +896,10 @@ class CpnetGitService:
         return sorted(eligible), skipped
 
     def _map_file_path(self, cfg: RepoConfig) -> str:
-        return os.path.join(cfg.repo_dir, ".git", "cpnet_map.json")
+        git_dir = cfg.git_dir or self._resolve_git_dir(cfg.repo_dir)
+        if not git_dir:
+            git_dir = os.path.join(cfg.repo_dir, ".git")
+        return os.path.join(git_dir, "cpnet_map.json")
 
     def _load_persisted_map(self, cfg: RepoConfig) -> Dict[str, str]:
         """Loads persisted rel_path -> cpm83 map from .git/cpnet_map.json."""
@@ -704,9 +924,9 @@ class CpnetGitService:
     def _save_persisted_map(
         self, cfg: RepoConfig, rel_to_cpm: Dict[str, str]
     ) -> None:
-        """Atomically writes rel_to_cpm & cpm_to_rel to .git/cpnet_map.json."""
-        git_dir = os.path.join(cfg.repo_dir, ".git")
-        if not os.path.isdir(git_dir):
+        """Atomically writes rel_to_cpm & cpm_to_rel to cpnet_map.json."""
+        git_dir = cfg.git_dir or self._resolve_git_dir(cfg.repo_dir)
+        if not git_dir or not os.path.isdir(git_dir):
             return
         mpath = self._map_file_path(cfg)
         cpm_to_rel: Dict[str, str] = {}
@@ -882,10 +1102,10 @@ class CpnetGitService:
                     pass
         return out, skipped
 
-    def detect_collisions(
+    def _detect_bucket_collisions(
         self, repos: Dict[str, RepoConfig]
     ) -> Dict[str, List[str]]:
-        """Returns filename -> [tags...] for any cross-repo 8.3 collision."""
+        """Returns filename -> [tags...] for repos sharing one drive bucket."""
         owners: Dict[str, List[str]] = {}
         for tag, cfg in sorted(repos.items()):
             cpm_to_rel, _ = self._resolve_repo_files(
@@ -895,15 +1115,64 @@ class CpnetGitService:
                 owners.setdefault(name, []).append(tag)
         return {k: v for k, v in owners.items() if len(v) > 1}
 
+    def detect_collisions(
+        self,
+        repos: Dict[str, RepoConfig],
+        cur_du: str = "",
+    ) -> Dict[str, List[str]]:
+        """Returns filename -> [tags...] for cross-repo 8.3 collisions.
+
+        Collisions are scoped per CP/M (drive, user) bucket: repositories
+        bound to distinct drives/users (e.g. J0: vs J1:) never collide, while
+        legacy unbound repos ('') participate in every bucket.
+        """
+        du = normalize_drive_du(cur_du) or ""
+        if du:
+            scoped = {
+                t: c for t, c in repos.items() if c.drive in ("", du)
+            }
+            return self._detect_bucket_collisions(scoped)
+        buckets = sorted({c.drive for c in repos.values() if c.drive})
+        if not buckets:
+            return self._detect_bucket_collisions(repos)
+        merged: Dict[str, Set[str]] = {}
+        for bkt in buckets:
+            scoped = {
+                t: c for t, c in repos.items() if c.drive in ("", bkt)
+            }
+            for fname, tags in self._detect_bucket_collisions(scoped).items():
+                merged.setdefault(fname, set()).update(tags)
+        return {k: sorted(v) for k, v in merged.items()}
+
     def synthesize_hybrid_config(
-        self, active_tag: str = ""
+        self,
+        active_tag: str = "",
+        cur_du: str = "",
     ) -> Tuple[bytes, bool]:
-        """Builds merged hybrid CONFIG.GIT bytes for CP/M Drive J:."""
+        """Builds merged hybrid CONFIG.GIT bytes scoped to optional cur_du."""
+        du = normalize_drive_du(cur_du) or ""
         repos = self.discover_repos()
-        collisions = self.detect_collisions(repos)
-        chosen = active_tag.upper() if active_tag.upper() in repos else ""
-        if not chosen and repos:
-            chosen = sorted(repos.keys())[0]
+        collisions = self.detect_collisions(repos, cur_du=du)
+        req_tag = active_tag.upper()
+        if du:
+            eligible = [
+                t for t, c in sorted(repos.items()) if c.drive in ("", du)
+            ]
+            strict = [
+                t for t, c in sorted(repos.items()) if c.drive == du
+            ]
+            if req_tag in eligible:
+                chosen = req_tag
+            elif strict:
+                chosen = strict[0]
+            elif eligible:
+                chosen = eligible[0]
+            else:
+                chosen = ""
+        else:
+            chosen = req_tag if req_tag in repos else ""
+            if not chosen and repos:
+                chosen = sorted(repos.keys())[0]
         lines = [
             "; Auto-synthesized by CP/NET-GIT (do not commit hybrid copy)",
             f"ACTIVE={chosen}",
@@ -922,18 +1191,32 @@ class CpnetGitService:
                     lines.append(f"MAX_FILE_KB={cfg.max_file_kb}")
             if cfg.clone_mode:
                 lines.append(f"CLONE_MODE={cfg.clone_mode}")
+            if cfg.drive:
+                lines.append(f"DRIVE={cfg.drive}")
+            br = self._current_branch(cfg)
+            if br:
+                lines.append(f"BRANCH={br}")
+            if cfg.is_worktree and cfg.parent_tag:
+                lines.append(f"WORKTREE_OF={cfg.parent_tag}")
             lines.append("")
-        return "\r\n".join(lines).encode("ascii"), bool(collisions)
+        return "\r\n".join(lines).encode("ascii", errors="ignore"), bool(
+            collisions
+        )
 
-    def synthesize_files_manifest(self) -> Tuple[bytes, bool]:
-        """Builds auto-generated FILES.GIT allowlist from git ls-files."""
+    def synthesize_files_manifest(
+        self, cur_du: str = ""
+    ) -> Tuple[bytes, bool]:
+        """Builds auto-generated FILES.GIT allowlist scoped to cur_du."""
+        du = normalize_drive_du(cur_du) or ""
         repos = self.discover_repos()
-        collisions = self.detect_collisions(repos)
+        collisions = self.detect_collisions(repos, cur_du=du)
         lines = [
             "; Auto-generated by CP/NET-GIT from git ls-files",
         ]
         for tag in sorted(repos.keys()):
             cfg = repos[tag]
+            if du and cfg.drive not in ("", du):
+                continue
             cpm_to_rel, _ = self._resolve_repo_files(
                 cfg, allow_tools=(cfg.tag == CPMTOOLS_TAG)
             )
@@ -949,10 +1232,13 @@ class CpnetGitService:
             collisions
         )
 
-    def synthesize_collision_report(self) -> Tuple[bytes, bool]:
+    def synthesize_collision_report(
+        self, cur_du: str = ""
+    ) -> Tuple[bytes, bool]:
         """Returns human-readable collision report bytes."""
+        du = normalize_drive_du(cur_du) or ""
         repos = self.discover_repos()
-        collisions = self.detect_collisions(repos)
+        collisions = self.detect_collisions(repos, cur_du=du)
         if not collisions:
             return b"", False
         lines = ["Cross-repo 8.3 filename collisions detected:"]
@@ -1464,6 +1750,8 @@ class CpnetGitService:
             return self._handle_init_repo(sid, rest)
         if fnc == FNC_GIT_CLONE:
             return self._handle_clone(sid, rest)
+        if fnc == FNC_GIT_WORKTREE:
+            return self._handle_worktree(sid, rest)
         return bytes([GIT_ERR_GENERAL])
 
     def _handle_sync_meta(self, sid: int, data: bytes) -> bytes:
@@ -1471,15 +1759,20 @@ class CpnetGitService:
             return bytes([GIT_ERR_BAD_CMD])
         which = data[0]
         offset = struct.unpack_from("<H", data, 1)[0]
-        active_tag = (
-            data[3:].split(b"\x00", 1)[0].decode("ascii", errors="ignore")
+        parts = data[3:].split(b"\x00")
+        active_tag = parts[0].decode("ascii", errors="ignore").strip()
+        raw_du = (
+            parts[1].decode("ascii", errors="ignore").strip()
+            if len(parts) > 1
+            else ""
         )
+        cur_du = normalize_drive_du(raw_du) or ""
         if which == 0:
-            blob, has_col = self.synthesize_hybrid_config(active_tag)
+            blob, has_col = self.synthesize_hybrid_config(active_tag, cur_du)
         elif which == 1:
-            blob, has_col = self.synthesize_files_manifest()
+            blob, has_col = self.synthesize_files_manifest(cur_du)
         elif which == 2:
-            blob, has_col = self.synthesize_collision_report()
+            blob, has_col = self.synthesize_collision_report(cur_du)
         else:
             return bytes([GIT_ERR_BAD_CMD])
 
@@ -1676,7 +1969,7 @@ class CpnetGitService:
 
     def _git_porcelain_map(self, cfg: RepoConfig) -> Dict[str, str]:
         """Returns {rel_under_sync_dir: XY} from git status --porcelain -z."""
-        if not os.path.isdir(os.path.join(cfg.repo_dir, ".git")):
+        if not os.path.exists(os.path.join(cfg.repo_dir, ".git")):
             return {}
         try:
             res = subprocess.run(
@@ -2096,7 +2389,9 @@ class CpnetGitService:
                 mutated = True
             if mutated:
                 out_flags |= FLAG_EXEC_MUTATED
-            collisions = self.detect_collisions(self.discover_repos())
+            collisions = self.detect_collisions(
+                self.discover_repos(), cur_du=cfg.drive
+            )
             if collisions:
                 out_flags |= FLAG_EXEC_COLLISIONS
 
@@ -2125,7 +2420,21 @@ class CpnetGitService:
             return bytes([GIT_ERR_BAD_CMD])
         tag = data[1:1 + tlen].decode("ascii", errors="ignore").upper()
         nlen = data[1 + tlen]
+        if len(data) < 2 + tlen + nlen:
+            return bytes([GIT_ERR_BAD_CMD])
         rname = data[2 + tlen:2 + tlen + nlen].decode("ascii", errors="ignore")
+        pos = 2 + tlen + nlen
+        drive_du = ""
+        if pos < len(data):
+            dlen = data[pos]
+            pos += 1
+            if pos + dlen > len(data):
+                return bytes([GIT_ERR_BAD_CMD])
+            raw_du = data[pos:pos + dlen].decode("ascii", errors="ignore")
+            norm_du = normalize_drive_du(raw_du)
+            if norm_du is None:
+                return bytes([GIT_ERR_BAD_CMD])
+            drive_du = norm_du
         if not TAG_RE.match(tag) or not REPO_NAME_RE.match(rname):
             return bytes([GIT_ERR_BAD_REPO])
         if rname in (".", "..") or "/" in rname or "\\" in rname:
@@ -2159,6 +2468,10 @@ class CpnetGitService:
                 with open(cfg_path, "w", encoding="ascii") as fp:
                     fp.write(f"[{tag}]\nEOL=CRLF\nAUTOSYNC=1\n")
             self._ensure_control_files_excluded(target)
+            if drive_du:
+                gd = self._resolve_git_dir(target)
+                if gd:
+                    self._save_bind_json(gd, tag, drive_du, "")
         except (OSError, subprocess.TimeoutExpired):
             return bytes([GIT_ERR_GENERAL])
         return bytes([GIT_OK])
@@ -2323,8 +2636,11 @@ class CpnetGitService:
         return out, None
 
     def _ensure_git_info_exclude(self, repo_dir: str, entry: str) -> None:
-        """Adds an entry to .git/info/exclude so local files stay untracked."""
-        exc_path = os.path.join(repo_dir, ".git", "info", "exclude")
+        """Adds an entry to common .git/info/exclude so files stay untracked."""
+        common_dir = self._resolve_common_git_dir(repo_dir)
+        if not common_dir:
+            common_dir = os.path.join(repo_dir, ".git")
+        exc_path = os.path.join(common_dir, "info", "exclude")
         try:
             os.makedirs(os.path.dirname(exc_path), exist_ok=True)
             existing = ""
@@ -2392,6 +2708,22 @@ class CpnetGitService:
             if pos + slen > len(data):
                 return bytes([GIT_ERR_BAD_CMD])
             subdir_raw = data[pos:pos + slen].decode("ascii", errors="ignore")
+            pos += slen
+            drive_du = ""
+            if pos < len(data):
+                dlen = data[pos]
+                pos += 1
+                if pos + dlen > len(data):
+                    return bytes([GIT_ERR_BAD_CMD])
+                raw_du = data[pos:pos + dlen].decode("ascii", errors="ignore")
+                norm_du = normalize_drive_du(raw_du)
+                if norm_du is None:
+                    st.out_buf = (
+                        b"Error: invalid --DRIVE value "
+                        b"(use e.g. J0:, J1:, or ANY).\r\n"
+                    )
+                    return bytes([GIT_ERR_BAD_CMD])
+                drive_du = norm_du
 
             if not TAG_RE.match(tag):
                 st.out_buf = b"Error: invalid repository tag.\r\n"
@@ -2460,6 +2792,7 @@ class CpnetGitService:
                 flags=flags,
                 depth=max(1, depth),
                 target_dir=target,
+                drive=drive_du,
             )
             st.clone_jobs[job_id] = job
             t = threading.Thread(
@@ -2852,6 +3185,10 @@ class CpnetGitService:
                             "ascii", errors="ignore"
                         )
                     return
+                if job.drive:
+                    gd = self._resolve_git_dir(job.target_dir)
+                    if gd:
+                        self._save_bind_json(gd, job.tag, job.drive, "")
                 with job.lock:
                     job.state = CLONE_STATE_DONE_OK
                     job.stage = CLONE_STAGE_DONE
@@ -2877,6 +3214,10 @@ class CpnetGitService:
             with open(cfg_path, "w", encoding="ascii") as fp:
                 fp.write("\n".join(cfg_lines) + "\n")
             self._ensure_git_info_exclude(job.target_dir, "CONFIG.GIT")
+            if job.drive:
+                gd = self._resolve_git_dir(job.target_dir)
+                if gd:
+                    self._save_bind_json(gd, job.tag, job.drive, "")
 
             cfg = self._parse_repo_config(job.target_dir)
             n_mapped = 0
@@ -2902,3 +3243,448 @@ class CpnetGitService:
                 job.output = f"Error: clone exception: {exc}\r\n".encode(
                     "ascii", errors="ignore"
                 )
+
+    # -----------------------------------------------------------------
+    # Transparent Worktree & Drive/User Binding (FNC=0x29, v1.3)
+    # -----------------------------------------------------------------
+    @staticmethod
+    def _wt_msg_resp(rc: int, msg: str) -> bytes:
+        msg_b = msg.encode("ascii", errors="ignore")[:96]
+        return bytes([rc, len(msg_b)]) + msg_b
+
+    @staticmethod
+    def _validate_branch_name(repo_dir: str, branch: str) -> bool:
+        """Validates branch name via git check-ref-format --branch."""
+        if not branch or branch.startswith("-") or len(branch) > 64:
+            return False
+        for ch in branch:
+            oc = ord(ch)
+            if oc < 0x21 or oc >= 0x7F:
+                return False
+        try:
+            res = subprocess.run(
+                ["git", "check-ref-format", "--branch", branch],
+                cwd=repo_dir,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+                check=False,
+            )
+            return res.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+
+    def _resolve_wt_branch(
+        self, repo_dir: str, raw_branch: str, flags: int
+    ) -> str:
+        """Resolves CCP-uppercased branch names for WT_ADD."""
+        branch = raw_branch.strip()
+        if not branch or not (flags & WT_CCP_UPPER) or not branch.isupper():
+            return branch
+        if not (flags & WT_CREATE_BRANCH):
+            try:
+                res = subprocess.run(
+                    [
+                        "git", "for-each-ref",
+                        "--format=%(refname:short)", "refs/heads",
+                    ],
+                    cwd=repo_dir,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=5.0,
+                    check=False,
+                )
+                if res.returncode == 0:
+                    want = branch.lower()
+                    for line in res.stdout.splitlines():
+                        br = line.strip()
+                        if br.lower() == want:
+                            return br
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        return branch.lower()
+
+    @staticmethod
+    def _branch_exists_local(repo_dir: str, branch: str) -> bool:
+        try:
+            res = subprocess.run(
+                [
+                    "git", "show-ref", "--verify", "--quiet",
+                    f"refs/heads/{branch}",
+                ],
+                cwd=repo_dir,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=5.0,
+                check=False,
+            )
+            return res.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+
+    @staticmethod
+    def _first_error_line(raw: bytes, fallback: str) -> str:
+        text = raw.decode("ascii", errors="ignore")
+        for ln in text.splitlines():
+            s = ln.strip()
+            if s:
+                return s[:96]
+        return fallback
+
+    def _handle_worktree(self, sid: int, data: bytes) -> bytes:
+        """Handles FNC_GIT_WORKTREE (0x29): ADD, LIST, REMOVE, BIND."""
+        if len(data) < 1:
+            return self._wt_msg_resp(GIT_ERR_BAD_CMD, "Malformed request.")
+        sub = data[0]
+        st = self._get_client(sid)
+
+        if sub == 0:
+            # WT_ADD: [0, flags, slen, src, nlen, new, blen, br, dlen, du]
+            if len(data) < 6:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_CMD, "Malformed WT_ADD request."
+                )
+            flags = data[1]
+            pos = 2
+            fields: List[str] = []
+            for _ in range(4):
+                if pos >= len(data):
+                    return self._wt_msg_resp(
+                        GIT_ERR_BAD_CMD, "Truncated WT_ADD request."
+                    )
+                flen = data[pos]
+                pos += 1
+                if pos + flen > len(data):
+                    return self._wt_msg_resp(
+                        GIT_ERR_BAD_CMD, "Truncated WT_ADD field."
+                    )
+                fields.append(
+                    data[pos:pos + flen].decode("ascii", errors="ignore")
+                )
+                pos += flen
+            src_tag = fields[0].strip().upper()
+            new_tag = fields[1].strip().upper()
+            raw_branch = fields[2].strip()
+            raw_du = fields[3].strip()
+
+            repos = self.discover_repos()
+            src_cfg = repos.get(src_tag)
+            if src_cfg is None:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_REPO,
+                    f"Source repo [{src_tag}] not found.",
+                )
+            if not TAG_RE.match(new_tag):
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_REPO,
+                    "Invalid worktree tag (1-12 chars A-Z0-9_-).",
+                )
+            if new_tag in repos:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_REPO,
+                    f"Repo tag [{new_tag}] already exists.",
+                )
+            du_norm = normalize_drive_du(raw_du)
+            if du_norm is None:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_CMD,
+                    "Invalid drive/user (use e.g. J0:, J1:, or ANY).",
+                )
+
+            wt_count = sum(1 for c in repos.values() if c.is_worktree)
+            if wt_count >= self.max_worktrees:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_CMD,
+                    f"Worktree quota reached (max {self.max_worktrees}).",
+                )
+
+            branch = self._resolve_wt_branch(
+                src_cfg.repo_dir, raw_branch, flags
+            )
+            if not self._validate_branch_name(src_cfg.repo_dir, branch):
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_CMD,
+                    f"Invalid branch name: {branch}",
+                )
+
+            rname = new_tag.lower()
+            target = self._safe_join_root(rname)
+            if target is None:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_REPO, "Worktree path escapes git-root."
+                )
+            if os.path.exists(target):
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_REPO,
+                    f"Directory '{rname}' already exists.",
+                )
+
+            if du_norm:
+                src_files = set(
+                    self._resolve_repo_files(
+                        src_cfg, allow_tools=(src_tag == CPMTOOLS_TAG)
+                    )[0].keys()
+                )
+                for otag, ocfg in sorted(repos.items()):
+                    if ocfg.drive != du_norm:
+                        continue
+                    ofiles = set(
+                        self._resolve_repo_files(
+                            ocfg, allow_tools=(otag == CPMTOOLS_TAG)
+                        )[0].keys()
+                    )
+                    overlap = sorted(src_files & ofiles)
+                    if overlap:
+                        return self._wt_msg_resp(
+                            GIT_ERR_COLLISION,
+                            f"Collision on {du_norm}: "
+                            f"{overlap[0]} (with {otag}).",
+                        )
+
+            git_env = os.environ.copy()
+            git_env["GIT_TERMINAL_PROMPT"] = "0"
+            git_env["GIT_EDITOR"] = "false"
+            git_env["EDITOR"] = "false"
+            git_env["VISUAL"] = "false"
+            git_env["GIT_PAGER"] = "cat"
+
+            if flags & WT_CREATE_BRANCH:
+                cmd = ["git", "worktree", "add", "-b", branch, target]
+            elif flags & WT_AUTO_BRANCH:
+                if self._branch_exists_local(src_cfg.repo_dir, branch):
+                    cmd = ["git", "worktree", "add", target, branch]
+                else:
+                    cmd = ["git", "worktree", "add", "-b", branch, target]
+            else:
+                cmd = ["git", "worktree", "add", target, branch]
+
+            try:
+                res = subprocess.run(
+                    cmd,
+                    cwd=src_cfg.repo_dir,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=False,
+                    env=git_env,
+                    timeout=30.0,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                self._cleanup_clone_dir(target)
+                return self._wt_msg_resp(
+                    GIT_ERR_GENERAL, f"git worktree error: {exc}"
+                )
+
+            if res.returncode != 0:
+                self._cleanup_clone_dir(target)
+                err_raw = (res.stderr or b"") + (res.stdout or b"")
+                st.out_buf = err_raw.replace(b"\r\n", b"\n").replace(
+                    b"\n", b"\r\n"
+                )[:MAX_OUT_BYTES]
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_CMD,
+                    self._first_error_line(
+                        err_raw, "git worktree add failed."
+                    ),
+                )
+
+            wt_git_dir = self._resolve_git_dir(target)
+            parent_tag = (
+                src_cfg.parent_tag
+                if (src_cfg.is_worktree and src_cfg.parent_tag)
+                else src_cfg.tag
+            )
+            self._save_bind_json(wt_git_dir, new_tag, du_norm, parent_tag)
+            self._ensure_control_files_excluded(target)
+
+            if du_norm:
+                msg = (
+                    f"Worktree [{new_tag}] ({branch}) bound to {du_norm}."
+                )
+            else:
+                msg = f"Worktree [{new_tag}] ({branch}) created."
+            return self._wt_msg_resp(GIT_OK, msg)
+
+        if sub == 1:
+            # WT_LIST: [1, off_lo, off_hi]
+            if len(data) < 3:
+                return bytes([GIT_ERR_BAD_CMD])
+            offset = struct.unpack_from("<H", data, 1)[0]
+            if offset == 0 or not st.wt_list_buf:
+                repos = self.discover_repos()
+                lines: List[str] = []
+                for tag in sorted(repos.keys()):
+                    cfg = repos[tag]
+                    drv = cfg.drive or "ANY"
+                    br = self._current_branch(cfg)
+                    if cfg.is_worktree and cfg.parent_tag:
+                        role = f"worktree of {cfg.parent_tag}"
+                    elif cfg.is_worktree:
+                        role = "worktree"
+                    else:
+                        role = "primary"
+                    lines.append(
+                        f"{cfg.tag:<12} {drv:<4} ({br}) [{role}]"
+                    )
+                if not lines:
+                    lines.append("(no repositories registered)")
+                st.wt_list_buf = (
+                    "\r\n".join(lines) + "\r\n"
+                ).encode("ascii", errors="ignore")
+            total = len(st.wt_list_buf)
+            chunk = st.wt_list_buf[offset:offset + MAX_CHUNK_BYTES]
+            flags = FLAG_MORE_DATA if (offset + len(chunk) < total) else 0
+            return (
+                bytes([GIT_OK, flags]) + struct.pack("<H", total) + chunk
+            )
+
+        if sub == 2:
+            # WT_REMOVE: [2, flags, tlen, tag]
+            if len(data) < 3:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_CMD, "Malformed WT_REMOVE request."
+                )
+            flags = data[1]
+            tlen = data[2]
+            if len(data) < 3 + tlen:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_CMD, "Truncated WT_REMOVE tag."
+                )
+            tag = data[3:3 + tlen].decode("ascii", errors="ignore").upper()
+            repos = self.discover_repos()
+            cfg = repos.get(tag)
+            if cfg is None:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_REPO, f"Repo [{tag}] not found."
+                )
+            if not cfg.is_worktree:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_CMD,
+                    "Cannot remove primary repo (worktrees only).",
+                )
+            root_real = os.path.realpath(self.git_root)
+            wt_real = os.path.realpath(cfg.repo_dir)
+            if wt_real == root_real or not wt_real.startswith(
+                root_real + os.sep
+            ):
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_REPO, "Worktree path escapes git-root."
+                )
+            common_dir = self._resolve_common_git_dir(
+                cfg.repo_dir, cfg.git_dir
+            )
+            primary_dir = (
+                os.path.dirname(common_dir) if common_dir else self.git_root
+            )
+            cmd = ["git", "worktree", "remove"]
+            if flags & WT_FORCE:
+                cmd.append("--force")
+            cmd.append(cfg.repo_dir)
+            try:
+                res = subprocess.run(
+                    cmd,
+                    cwd=primary_dir,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=False,
+                    timeout=30.0,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                return self._wt_msg_resp(
+                    GIT_ERR_GENERAL, f"git worktree remove error: {exc}"
+                )
+            if res.returncode != 0:
+                err_raw = (res.stderr or b"") + (res.stdout or b"")
+                st.out_buf = err_raw.replace(b"\r\n", b"\n").replace(
+                    b"\n", b"\r\n"
+                )[:MAX_OUT_BYTES]
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_CMD,
+                    self._first_error_line(
+                        err_raw, "git worktree remove failed."
+                    ),
+                )
+            subprocess.run(
+                ["git", "worktree", "prune"],
+                cwd=primary_dir,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=10.0,
+                check=False,
+            )
+            return self._wt_msg_resp(
+                GIT_OK, f"Removed worktree [{tag}]."
+            )
+
+        if sub == 3:
+            # WT_BIND: [3, tlen, tag, dlen, du]
+            if len(data) < 3:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_CMD, "Malformed WT_BIND request."
+                )
+            tlen = data[1]
+            pos = 2
+            if pos + tlen + 1 > len(data):
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_CMD, "Truncated WT_BIND tag."
+                )
+            tag = data[pos:pos + tlen].decode("ascii", errors="ignore").upper()
+            pos += tlen
+            dlen = data[pos]
+            pos += 1
+            if pos + dlen > len(data):
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_CMD, "Truncated WT_BIND drive."
+                )
+            raw_du = data[pos:pos + dlen].decode("ascii", errors="ignore")
+            repos = self.discover_repos()
+            cfg = repos.get(tag)
+            if cfg is None:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_REPO, f"Repo [{tag}] not found."
+                )
+            du_norm = normalize_drive_du(raw_du)
+            if du_norm is None:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_CMD,
+                    "Invalid drive/user (use e.g. J0:, J1:, or ANY).",
+                )
+            my_files = set(
+                self._resolve_repo_files(
+                    cfg, allow_tools=(tag == CPMTOOLS_TAG)
+                )[0].keys()
+            )
+            for otag, ocfg in sorted(repos.items()):
+                if otag == tag:
+                    continue
+                if du_norm == "" or ocfg.drive == du_norm:
+                    ofiles = set(
+                        self._resolve_repo_files(
+                            ocfg, allow_tools=(otag == CPMTOOLS_TAG)
+                        )[0].keys()
+                    )
+                    overlap = sorted(my_files & ofiles)
+                    if overlap:
+                        lbl = du_norm or "ANY"
+                        return self._wt_msg_resp(
+                            GIT_ERR_COLLISION,
+                            f"Collision on {lbl}: "
+                            f"{overlap[0]} (with {otag}).",
+                        )
+            git_dir = cfg.git_dir or self._resolve_git_dir(cfg.repo_dir)
+            if not self._save_bind_json(
+                git_dir, cfg.tag, du_norm, cfg.parent_tag
+            ):
+                return self._wt_msg_resp(
+                    GIT_ERR_GENERAL, "Failed to persist cpnet_bind.json."
+                )
+            if du_norm:
+                return self._wt_msg_resp(
+                    GIT_OK, f"Bound [{tag}] to {du_norm}."
+                )
+            return self._wt_msg_resp(GIT_OK, f"Unbound [{tag}] (ANY).")
+
+        return self._wt_msg_resp(GIT_ERR_BAD_CMD, "Unknown WT subcommand.")

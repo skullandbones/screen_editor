@@ -259,6 +259,12 @@ required; case is preserved verbatim):
                            reads the URL from GITMSG.TMP (edited via Ctrl+E).
     sync                   Refresh CONFIG.GIT & FILES.GIT and pull latest
                            tracked files from the Linux host down to CP/M.
+    bind [TAG] [DU|ANY]    Bind repository to a CP/M drive+user (e.g. J0:,
+                           J1:) or ANY (unbound). Stored outside Git in
+                           <git-dir>/cpnet_bind.json (never dirties repo).
+    worktree add|list|remove
+                           Create, list, or remove linked host worktrees
+                           without logging into Linux.
 
   Standard Git commands (examples):
     status
@@ -350,6 +356,14 @@ GIT.COM runs directly from the CP/M CCP prompt without loading SE.COM.
                                 --TOOLS, shared files on single-repo unsync,
                                 and untracked files). Options: --DRY-RUN,
                                 --YES (-Y), --FORCE, --OFFLINE, --META (--ALL)
+    GIT BIND [<TAG>] [<DU>|ANY] Bind repo to CP/M drive+user (J0:, J1:, ANY)
+                                Stored outside Git in cpnet_bind.json
+    GIT WORKTREE ADD <TAG> <BR> [--FROM <SRC>] [--DRIVE <DU>]
+                                Create linked host worktree on <BR> sharing
+                                <SRC>'s Git repo and bind to <DU>
+    GIT WORKTREE LIST           Show all repos, drives, branches & lineage
+    GIT WORKTREE REMOVE <TAG> [--FORCE]
+                                Remove a linked host worktree (refuses primary)
     GIT SYNC                    Synchronize local drive with Linux host
     GIT LOGOUT                  Clear cached volatile session & log out host
     GIT [@TAG] -I               Enter interactive case-sensitive REPL mode
@@ -460,6 +474,25 @@ VT100/ANSI message editor (up to 48 lines x 79 columns):
     --continue/--skip/--quit bypass; for "merge", --ff-only/--no-commit/
     --no-edit/--squash/--abort/--continue/--quit bypass).
 
+6.6 Drive/User Scoping (Option A) & Transparent CP/M Worktrees (v1.3)
+Repositories and linked worktrees can be bound to specific CP/M drives and
+user areas (such as J0: for production main and J1: for development dev):
+
+  - Bindings live strictly outside tracked Git files inside
+    <git-dir>/cpnet_bind.json, so git status stays clean and merging dev
+    into main never overwrites J0:'s DRIVE=J0: binding with J1:.
+  - GIT.COM and GIT.PRL detect the current CP/M drive/user (BDOS 25 + 32)
+    and send it to the host during metadata sync. FILES.GIT and ACTIVE=
+    are scoped automatically to repositories bound to that drive/user.
+  - Option A Guardrail: Neither GIT.COM nor GIT.PRL silently switches CP/M
+    drives/users. Any working-tree command targeting a repo bound elsewhere
+    aborts safely before syncing with:
+      Error: [TAG] is bound to J1: (currently on J0:). Switch to J1: first.
+  - Repos bound to different drives/users (e.g. J0: vs J1:) never collide
+    even when they track the exact same uppercase 8.3 filenames.
+  - GIT INIT and GIT CLONE accept --DRIVE <DU>|ANY (defaulting to current
+    drive/user). GIT REPOS and GIT WORKTREE LIST work from any drive/user.
+
 
 
 7. WORKED EXAMPLES
@@ -539,6 +572,26 @@ Example F: Creating a Standalone CP/M Fork Branch (--CONVERT)
        Repo URL: https://github.com/User/Z80Lib.git
      -> Leaves upstream "main" untouched and commits flattened uppercase 8.3
         files on branch "cpm" with MAP_NAMES=0.
+
+Example G: Dev (J1:) to Production (J0:) Promotion via Linked Worktrees
+  Share one Linux Git repository across two CP/M user areas on separate
+  branches and merge directly from CP/M without logging into Linux:
+  1. Bind production repository (branch main) to J0: and create dev on J1::
+       J0>GIT BIND MYAPP J0:
+       J0>GIT WORKTREE ADD MYAPP_DEV DEV --DRIVE J1:
+       J0>GIT WORKTREE LIST
+  2. Switch to J1:, populate working files, develop, and commit to dev:
+       J0>USER 1
+       J1>GIT SYNC
+       J1>GIT STATUS
+       J1>GIT ADD MAIN.ASM
+       J1>GIT COMMIT -M "New feature tested on J1"
+  3. Return to production J0:, review diff, and merge dev into main:
+       J1>USER 0
+       J0>GIT DIFF MAIN..DEV
+       J0>GIT MERGE DEV
+     -> Merges dev into main and post-syncs updated MAIN.ASM onto J0: while
+        preserving both DRIVE=J0: and DRIVE=J1: bindings.
 
 
 8. TROUBLESHOOTING

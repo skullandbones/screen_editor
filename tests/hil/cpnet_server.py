@@ -28,6 +28,7 @@ from .cpnet_git import (
     FNC_GIT_CLONE,
     FNC_GIT_INIT_REPO,
     FNC_GIT_PROBE,
+    FNC_GIT_WORKTREE,
 )
 from .cpnet_term import (
     CpnetTermService,
@@ -952,7 +953,7 @@ class CpnetSerialServer:
                 if req is None:
                     continue
                 if req.fmt == FMT_EXT_REQ:
-                    if FNC_GIT_PROBE <= req.fnc <= FNC_GIT_CLONE:
+                    if FNC_GIT_PROBE <= req.fnc <= FNC_GIT_WORKTREE:
                         ext_pl = self.git_service.handle_payload(
                             req.sid, req.fnc, req.payload
                         )
