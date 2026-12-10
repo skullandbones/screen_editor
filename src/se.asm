@@ -264,9 +264,7 @@ ALNF_FAT_PLUGIN_ERR:
 	CALL PRINT_STR
 	LD DE,STR_FILE_NOT_FOUND_SUFFIX
 	CALL PRINT_STR
-	CALL RESTORE_RAMDRIVE
-	LD SP,(SAVED_SP)
-	RET
+	JP RESTORE_ORIG_USER_AND_EXIT
 
 AUTO_LOAD_NOT_FOUND:
 	LD A,(CMDLINE_HAS_DRIVE)
@@ -291,9 +289,7 @@ ALNF_EXPLICIT_DRIVE:
 	CALL PRINT_STR
 	LD DE,STR_FILE_NOT_FOUND_SUFFIX
 	CALL PRINT_STR
-	CALL RESTORE_RAMDRIVE
-	LD SP,(SAVED_SP)
-	RET
+	JP RESTORE_ORIG_USER_AND_EXIT
 
 ;------------------------------------------------------------------------------
 ; ENTER_EDITOR: Top-level entry into editor mode from splash screen loop
@@ -2076,7 +2072,13 @@ EXIT_PROGRAM:
 	CALL PRINT_STR
 	CALL TERM_SHOW_CURSOR
 
-	; Restore original CP/M user area
+RESTORE_ORIG_USER_AND_EXIT:
+	; Restore launch-time CP/M default drive and user area before
+	; HIBERN.OVL restoration so RAMDRV.IMG is always found cleanly
+	LD A,(CURRENT_DEFAULT_DRIVE)
+	LD E,A
+	LD C,14				; BDOS Select Disk
+	CALL BDOS_ENTRY
 	LD A,(ORIG_CPM_USER)
 	LD E,A
 	LD C,32				; BDOS Set User Area
