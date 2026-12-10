@@ -582,6 +582,7 @@ J> GIT REPOS
 J> GIT REPOS SE_PROJ
 J> GIT USE SE_PROJ
 J> GIT TRACKED [TAG]
+J> GIT MODIFIED [TAG]
 J> GIT UNTRACKED
 J> GIT UNSYNC <TAG|--ALL> [--DRY-RUN] [--YES] [--FORCE] [--OFFLINE] [--META]
 J> GIT SYNC
@@ -708,6 +709,14 @@ J> GIT -I
     sector-by-sector, listing each tracked file alongside its `[TAG]` repo
     name, on-drive verification status (`OK` / `MISSING`), optional mapped
     `(relative/path)`, and summary counts.
+  - `GIT MODIFIED [TAG]` (or `GIT @<TAG> MODIFIED`): Read-only modification
+    check across all `[TAG]` repositories in `FILES.GIT` (or a single
+    requested `[TAG]`). Computes local CP/M CRC32 via `FNC_GIT_HASH`
+    (`sub=0`) and queries the host's `git status --porcelain=v1 -z` via
+    `FNC_GIT_HASH` (`sub=2`/`sub=3`), reporting every modified or staged
+    tracked file with its owning `[TAG]` and state (`MODIFIED (local)`,
+    `MODIFIED`, `MODIFIED (host)`, `STAGED`, `STAGED (host)`, or `STAGED+M`)
+    without uploading, downloading, or deleting any files.
   - `GIT UNTRACKED`: Runs offline by streaming all `[TAG]` sections of
     `FILES.GIT` and scanning the local CP/M drive via BDOS 17/18 to list
     every local file not tracked in `FILES.GIT` (skipping CP/NET-GIT control
