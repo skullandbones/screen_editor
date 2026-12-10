@@ -235,12 +235,25 @@ def run_test():
                 print(f"[-] Step 4: Parent ascent failed. "
                       f"Buffer: {repr(out_u[-300:])}", flush=True)
                 return False
+            # Full-screen Ctrl+K Help in 80x24 mode
+            os.write(master, b"\x0b")
+            out_h80 = read_until(master, b"Press any key", timeout=6.0)
+            out_h80 += drain_pty(master)
+            if (b"Keyboard Reference & Usage Guide (80x24)" not in out_h80
+                    or b"Change Directory" not in out_h80
+                    or b"Press any key" not in out_h80):
+                print(f"[-] Step 4: 80x24 Ctrl+K help invalid. "
+                      f"Buffer: {repr(out_h80[-350:])}", flush=True)
+                return False
+            os.write(master, b" ")
+            read_until(master, b"filemgr.so", timeout=5.0)
+            drain_pty(master)
             os.write(master, b"q")
             read_until(master, b"for about", timeout=5.0)
             os.write(master, b"\x11")
             proc.wait(timeout=5.0)
-            print("[+] Step 4: Subdirectory descent and '..' ascent verified.",
-                  flush=True)
+            print("[+] Step 4: Subdirectory nav & 80x24 Ctrl+K help "
+                  "verified.", flush=True)
         finally:
             try:
                 proc.terminate()
@@ -269,6 +282,19 @@ def run_test():
                 print(f"[-] Step 5: 120x40 Stats Panel incomplete. "
                       f"Buffer: {repr(out_w[-350:])}", flush=True)
                 return False
+            # Full-screen Ctrl+K Help in 120x40 wide mode
+            os.write(master, b"\x0b")
+            out_h120 = read_until(master, b"Press any key", timeout=6.0)
+            out_h120 += drain_pty(master)
+            if (b"Usage Guide (120x40+ Wide Mode)" not in out_h120
+                    or b"CHANGING DIRECTORIES" not in out_h120
+                    or b"Press any key" not in out_h120):
+                print(f"[-] Step 5: 120x40 Ctrl+K help invalid. "
+                      f"Buffer: {repr(out_h120[-350:])}", flush=True)
+                return False
+            os.write(master, b" ")
+            read_until(master, b"filemgr.so", timeout=5.0)
+            drain_pty(master)
             # Row 0="..", Row 1="docs", Row 2="alpha.txt" -> j, j, e
             os.write(master, b"jj")
             drain_pty(master)
