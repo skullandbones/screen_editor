@@ -148,6 +148,82 @@ SECZ80_EXCLUDED_DEFAULT = (
 )
 
 
+_STAGED_ORIGINS = {}
+
+
+class NamespaceClashError(ValueError):
+    """Raised when distinct source files map to the same CP/M 8.3 name."""
+
+
+def _canonical_origin(path):
+    """Returns canonical realpath of a file or its pre-staged source origin."""
+    abs_p = os.path.abspath(path)
+    return os.path.realpath(_STAGED_ORIGINS.get(abs_p, abs_p))
+
+
+def _files_identical(path_a, path_b):
+    """Returns True if two existing files have identical byte contents."""
+    try:
+        if os.path.getsize(path_a) != os.path.getsize(path_b):
+            return False
+        with open(path_a, "rb") as fa, open(path_b, "rb") as fb:
+            return fa.read() == fb.read()
+    except OSError:
+        return False
+
+
+def _format_clash_error(clashes):
+    """Formats a human-readable error listing all clashing CP/M filenames."""
+    lines = ["CP/M filename namespace clash detected:"]
+    for key in sorted(clashes.keys()):
+        lines.append(f"  {key}:")
+        for orig in clashes[key]:
+            lines.append(f"    - {orig}")
+    return "\n".join(lines)
+
+
+def _record_unique(mapping, key, path, clashes, origin=None):
+    """Registers key -> (path, origin); records clash on distinct origin."""
+    upper_key = key.upper()
+    new_orig = _canonical_origin(origin or path)
+    if upper_key in mapping:
+        _, old_orig = mapping[upper_key]
+        if old_orig != new_orig:
+            bucket = clashes.setdefault(upper_key, [old_orig])
+            if new_orig not in bucket:
+                bucket.append(new_orig)
+        return False
+    mapping[upper_key] = (path, new_orig)
+    return True
+
+
+def check_namespace_clashes(paths):
+    """
+    Checks a list of transfer paths for case-insensitive CP/M 8.3 basename
+    collisions originating from distinct files. Raises NamespaceClashError if
+    any clash is detected.
+    """
+    seen = {}
+    clashes = {}
+    for path in paths:
+        _record_unique(seen, os.path.basename(path), path, clashes)
+    if clashes:
+        raise NamespaceClashError(_format_clash_error(clashes))
+
+
+def _stage_crlf_file(src_path, out_dir, upper_name):
+    """Normalizes a text source file to CP/M CRLF endings in out_dir."""
+    with open(src_path, "rb") as fp:
+        raw = fp.read()
+    norm = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    crlf = norm.replace(b"\n", b"\r\n")
+    dst_path = os.path.abspath(os.path.join(out_dir, upper_name))
+    with open(dst_path, "wb") as fp:
+        fp.write(crlf)
+    _STAGED_ORIGINS[dst_path] = _canonical_origin(src_path)
+    return dst_path
+
+
 def stage_secz80_headers(base_dir):
     """
     Stages SECZ80 C headers from tools/secz80/include/*.h into a temp directory
@@ -158,7 +234,8 @@ def stage_secz80_headers(base_dir):
         return []
     out_dir = os.path.join(tempfile.gettempdir(), "se_send_secz80_hdrs")
     os.makedirs(out_dir, exist_ok=True)
-    staged = []
+    raw_map = {}
+    clashes = {}
     for fname in sorted(os.listdir(inc_dir)):
         if not fname.lower().endswith(".h"):
             continue
@@ -168,15 +245,13 @@ def stage_secz80_headers(base_dir):
         src_path = os.path.join(inc_dir, fname)
         if not os.path.isfile(src_path):
             continue
-        with open(src_path, "rb") as fp:
-            raw = fp.read()
-        norm = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-        crlf = norm.replace(b"\n", b"\r\n")
-        dst_path = os.path.join(out_dir, upper_name)
-        with open(dst_path, "wb") as fp:
-            fp.write(crlf)
-        staged.append(dst_path)
-    return staged
+        _record_unique(raw_map, upper_name, src_path, clashes)
+    if clashes:
+        raise NamespaceClashError(_format_clash_error(clashes))
+    return [
+        _stage_crlf_file(raw_map[k][0], out_dir, k)
+        for k in sorted(raw_map.keys())
+    ]
 
 
 def stage_secz80_examples(base_dir):
@@ -196,27 +271,8 @@ def stage_secz80_examples(base_dir):
         src_path = os.path.join(ex_dir, fname)
         if not os.path.isfile(src_path):
             continue
-        with open(src_path, "rb") as fp:
-            raw = fp.read()
-        norm = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-        crlf = norm.replace(b"\n", b"\r\n")
-        dst_path = os.path.join(out_dir, fname)
-        with open(dst_path, "wb") as fp:
-            fp.write(crlf)
-        staged.append(dst_path)
+        staged.append(_stage_crlf_file(src_path, out_dir, fname))
     return staged
-
-
-def _stage_crlf_file(src_path, out_dir, upper_name):
-    """Normalizes a text source file to CP/M CRLF endings in out_dir."""
-    with open(src_path, "rb") as fp:
-        raw = fp.read()
-    norm = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-    crlf = norm.replace(b"\n", b"\r\n")
-    dst_path = os.path.join(out_dir, upper_name)
-    with open(dst_path, "wb") as fp:
-        fp.write(crlf)
-    return dst_path
 
 
 def discover_c_test_files(base_dir):
@@ -224,21 +280,23 @@ def discover_c_test_files(base_dir):
     Discovers and stages CP/M C test/example source files for --c-tests:
       - examples/C89TEST.C (C89 & argc/argv validation sample)
       - examples/c/*.C (curated algorithmic CP/M C programs)
+      - examples/c/CEXGUIDE.TXT (CP/M SECZ80 build guide)
     All files are staged with CP/M CRLF endings into a temp directory while
-    remaining Unix LF in git.
+    source .C files remain Unix LF in git.
     """
     out_dir = os.path.join(tempfile.gettempdir(), "se_send_c_tests")
     os.makedirs(out_dir, exist_ok=True)
-    staged = {}
+    raw_map = {}
+    clashes = {}
 
     for ex_path in stage_secz80_examples(base_dir):
         bname = os.path.basename(ex_path)
-        staged[bname] = _stage_crlf_file(ex_path, out_dir, bname)
+        _record_unique(raw_map, bname, ex_path, clashes)
 
     c_dir = os.path.join(base_dir, "examples", "c")
     if os.path.isdir(c_dir):
         for fname in sorted(os.listdir(c_dir)):
-            if not fname.lower().endswith(".c"):
+            if not fname.lower().endswith((".c", ".txt")):
                 continue
             upper_name = fname.upper()
             if not is_cpm_83_compliant(upper_name):
@@ -246,11 +304,14 @@ def discover_c_test_files(base_dir):
             src_path = os.path.join(c_dir, fname)
             if not os.path.isfile(src_path):
                 continue
-            staged[upper_name] = _stage_crlf_file(
-                src_path, out_dir, upper_name
-            )
+            _record_unique(raw_map, upper_name, src_path, clashes)
 
-    return [staged[k] for k in sorted(staged.keys())]
+    if clashes:
+        raise NamespaceClashError(_format_clash_error(clashes))
+    return [
+        _stage_crlf_file(raw_map[k][0], out_dir, k)
+        for k in sorted(raw_map.keys())
+    ]
 
 
 def discover_secz80_files(base_dir):
@@ -264,36 +325,43 @@ def discover_secz80_files(base_dir):
       - C89 & argc/argv validation sample (examples/C89TEST.C, CRLF-staged)
     """
     found_files = {}
+    clashes = {}
 
     for com_name in SECZ80_COM_FILES:
         cand = os.path.abspath(os.path.join(base_dir, com_name))
         if os.path.isfile(cand) and is_cpm_83_compliant(cand):
-            found_files[com_name] = cand
+            _record_unique(found_files, com_name, cand, clashes)
 
     for prl_name in SECZ80_PLUGIN_FILES:
         cand = os.path.abspath(os.path.join(base_dir, "plugins", prl_name))
         if os.path.isfile(cand) and is_cpm_83_compliant(cand):
-            found_files[prl_name] = cand
+            _record_unique(found_files, prl_name, cand, clashes)
 
     for lib_name in SECZ80_LIB_FILES:
         cand = os.path.abspath(
             os.path.join(base_dir, "tools", "secz80", "lib", lib_name)
         )
         if os.path.isfile(cand) and is_cpm_83_compliant(cand):
-            found_files[lib_name] = cand
+            _record_unique(found_files, lib_name, cand, clashes)
 
     for hdr_path in stage_secz80_headers(base_dir):
-        found_files[os.path.basename(hdr_path)] = hdr_path
+        _record_unique(
+            found_files, os.path.basename(hdr_path), hdr_path, clashes
+        )
 
     for ex_path in stage_secz80_examples(base_dir):
-        found_files[os.path.basename(ex_path)] = ex_path
+        _record_unique(
+            found_files, os.path.basename(ex_path), ex_path, clashes
+        )
 
     for doc_name in SECZ80_DOC_FILES:
         cand = os.path.abspath(os.path.join(base_dir, "docs", doc_name))
         if os.path.isfile(cand) and is_cpm_83_compliant(cand):
-            found_files[doc_name] = cand
+            _record_unique(found_files, doc_name, cand, clashes)
 
-    return [found_files[k] for k in sorted(found_files.keys())]
+    if clashes:
+        raise NamespaceClashError(_format_clash_error(clashes))
+    return [found_files[k][0] for k in sorted(found_files.keys())]
 
 
 def stage_diff_test_files(base_dir):
@@ -337,12 +405,14 @@ def discover_all_cpm_files(base_dir):
     destination drive/user:
       - Default SE binaries, CP/M-80 plugins, VAR50A/B.TXT, and guides
       - SECZ80 toolchain (.COM passes, SECZ80.PRL, libs, CRLF headers, guide)
-      - Curated CP/M C test/example programs (CRLF-staged)
+      - Curated CP/M C test/example programs & CEXGUIDE.TXT (CRLF-staged)
       - Z80 assembly example (examples/HELLO.ASM, CRLF-staged)
     Excludes ZX Spectrum Next binaries (SE_NEXT.COM, HELPNEXT.OVL, NEXTFS.PRL)
-    and PLUGIN.CFG.
+    and PLUGIN.CFG. Raises NamespaceClashError on filename collisions across
+    distinct source files.
     """
     combined = {}
+    clashes = {}
     sources = (
         discover_binaries(base_dir, com_only=False),
         discover_secz80_files(base_dir),
@@ -356,8 +426,10 @@ def discover_all_cpm_files(base_dir):
                 continue
             if not is_cpm_83_compliant(bname):
                 continue
-            combined[bname] = path
-    return [combined[k] for k in sorted(combined.keys())]
+            _record_unique(combined, bname, path, clashes)
+    if clashes:
+        raise NamespaceClashError(_format_clash_error(clashes))
+    return [combined[k][0] for k in sorted(combined.keys())]
 
 
 def discover_binaries(base_dir, com_only=False, secz80_only=False,
@@ -367,8 +439,8 @@ def discover_binaries(base_dir, com_only=False, secz80_only=False,
       - all_cpm=True     : Union of default CP/M-80 files, SECZ80 toolchain,
         C test/example programs, and HELLO.ASM (excludes ZX Next files and
         PLUGIN.CFG).
-      - c_tests_only=True: ONLY CP/M C test/example programs
-        (examples/C89TEST.C + examples/c/*.C, CRLF-staged).
+      - c_tests_only=True: ONLY CP/M C test/example programs & CEXGUIDE.TXT
+        (examples/C89TEST.C + examples/c/*.C + CEXGUIDE.TXT, CRLF-staged).
       - secz80_only=True : ONLY SECZ80 toolchain files (.COM, SECZ80.PRL,
         CRT0.OBJ, LIBC.LIB, LIBFLOAT.LIB, staged headers, SEZGUIDE.TXT).
       - Default (False)  : SE.COM, SEC.COM, GIT.COM, non-SECZ80 CP/M-80
@@ -387,6 +459,7 @@ def discover_binaries(base_dir, com_only=False, secz80_only=False,
     target_exts = {".COM"} if com_only else {".COM", ".OVL", ".PRL"}
 
     found_files = {}  # uppercase basename -> filepath
+    clashes = {}
 
     for root, dirs, files in os.walk(base_dir):
         # Prune excluded directories in-place
@@ -407,24 +480,35 @@ def discover_binaries(base_dir, com_only=False, secz80_only=False,
                 continue
 
             full_path = os.path.abspath(os.path.join(root, fname))
-            key = fname
-            # If duplicate, prefer shallower path (e.g. plugins/ vs subdirs)
-            if (key not in found_files or
-                    full_path.count(os.sep) < found_files[key].count(os.sep)):
-                found_files[key] = full_path
+            key = upper_name
+            if key not in found_files:
+                _record_unique(found_files, key, full_path, clashes)
+            elif _files_identical(found_files[key][0], full_path):
+                # Identical build copy (e.g. plugins/ vs subdirs): keep shallow
+                if full_path.count(os.sep) < found_files[key][0].count(os.sep):
+                    found_files[key] = (
+                        full_path, _canonical_origin(full_path)
+                    )
+            else:
+                _record_unique(found_files, key, full_path, clashes)
 
     if not com_only:
         for test_path in stage_diff_test_files(base_dir):
-            found_files[os.path.basename(test_path)] = test_path
+            _record_unique(
+                found_files, os.path.basename(test_path), test_path, clashes
+            )
         for doc_name in ("GITGUIDE.TXT", "DBGGUIDE.TXT"):
             doc_path = os.path.abspath(
                 os.path.join(base_dir, "docs", doc_name)
             )
             if os.path.isfile(doc_path) and is_cpm_83_compliant(doc_path):
-                found_files[doc_name] = doc_path
+                _record_unique(found_files, doc_name, doc_path, clashes)
+
+    if clashes:
+        raise NamespaceClashError(_format_clash_error(clashes))
 
     # Return sorted by filename for deterministic transfer order
-    return [found_files[k] for k in sorted(found_files.keys())]
+    return [found_files[k][0] for k in sorted(found_files.keys())]
 
 
 def exit_running_se(ser, timeout=3.0):
@@ -747,6 +831,17 @@ def erase_cpm_file(ser, filename, target_drive="J:", timeout=3.0,
 def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
                xm_drive="A:", files=None, erase=True,
                boot=False, exit_se=False, user_area=0):
+    if not files:
+        print("[-] No files specified for transfer.")
+        return False
+
+    try:
+        check_namespace_clashes(files)
+    except NamespaceClashError as exc:
+        print(f"[-] {exc}")
+        print("[-] Aborting: no files transferred.")
+        return False
+
     if serial is None or XMODEM is None:
         print("[-] Error: 'pyserial' and/or 'xmodem' are not installed.")
         print("    Please run: source .venv/bin/activate && "
@@ -755,10 +850,6 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
 
     if not (0 <= user_area <= 15):
         print(f"[-] Invalid CP/M user area: {user_area} (must be 0..15)")
-        return False
-
-    if not files:
-        print("[-] No files specified for transfer.")
         return False
 
     for f in files:
@@ -1001,8 +1092,8 @@ def main():
         action="store_true",
         dest="c_tests",
         help="Only transfer curated CP/M C test/example source files "
-             "(examples/C89TEST.C + examples/c/*.C, CRLF-staged) to user "
-             "area 1 (J1: by default)"
+             "(examples/C89TEST.C + examples/c/*.C + CEXGUIDE.TXT, "
+             "CRLF-staged) to user area 1 (J1: by default)"
     )
     parser.add_argument(
         "-p", "--port",
@@ -1091,29 +1182,36 @@ def main():
     dest_label = format_cpm_dest(drive, user_area)
 
     # Determine files to send
-    if args.files:
-        raw_files = [os.path.abspath(f) for f in args.files]
-        target_files = []
-        for f in raw_files:
-            bname = os.path.basename(f)
-            if bname.upper() in EXCLUDED_BINARIES:
-                print(
-                    f"[-] Skipping {bname}: incompatible with RomWBW CP/M"
-                )
-            elif not is_cpm_83_compliant(bname):
-                print(
-                    f"[-] Refusing non-compliant CP/M 8:3 file: {bname} ({f})"
-                )
-            else:
-                target_files.append(f)
-    else:
-        target_files = discover_binaries(
-            script_dir,
-            com_only=args.com_only,
-            secz80_only=args.secz80_only,
-            c_tests_only=args.c_tests,
-            all_cpm=args.all_cpm,
-        )
+    try:
+        if args.files:
+            raw_files = [os.path.abspath(f) for f in args.files]
+            target_files = []
+            for f in raw_files:
+                bname = os.path.basename(f)
+                if bname.upper() in EXCLUDED_BINARIES:
+                    print(
+                        f"[-] Skipping {bname}: incompatible with RomWBW CP/M"
+                    )
+                elif not is_cpm_83_compliant(bname):
+                    print(
+                        f"[-] Refusing non-compliant CP/M 8:3 file: "
+                        f"{bname} ({f})"
+                    )
+                else:
+                    target_files.append(f)
+        else:
+            target_files = discover_binaries(
+                script_dir,
+                com_only=args.com_only,
+                secz80_only=args.secz80_only,
+                c_tests_only=args.c_tests,
+                all_cpm=args.all_cpm,
+            )
+        check_namespace_clashes(target_files)
+    except NamespaceClashError as exc:
+        print(f"[-] {exc}")
+        print("[-] Aborting: no files transferred.")
+        sys.exit(1)
 
     if not target_files:
         print("[-] No valid CP/M 8:3 files found to transfer!")
