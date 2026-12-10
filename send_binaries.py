@@ -260,28 +260,45 @@ CRC32_LINE_RE = re.compile(
     r"^([A-Z0-9_$#@!%&'()~^-]{1,8}(?:\.[A-Z0-9_$#@!%&'()~^-]{1,3})?)"
     r"\s+(\d+)\s+([0-9A-F]{8})$"
 )
-CRC32_END_RE = re.compile(r"^CRC32_END\s+(\d+)$")
+CRC32_END_RE = re.compile(
+    r"^CRC32_END\s+(\d+)(?:\s+([A-P])(\d{1,2}):)?$"
+)
+
+
+def parse_crc32_output_du(raw_text):
+    """
+    Parses console output from CRC32.COM.
+    Returns (completed, crc_map, reported_du) where completed is True iff the
+    'CRC32_END <N> [DU:]' sentinel was observed, crc_map maps uppercase
+    filename -> (records_128, crc32_u32), and reported_du is e.g. 'J0:' or
+    'J1:' when reported by BDOS 25/32 (else None).
+    """
+    completed = False
+    crc_map = {}
+    reported_du = None
+    for line in raw_text.replace("\r", "\n").splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        me = CRC32_END_RE.match(s)
+        if me:
+            completed = True
+            if me.group(2) is not None and me.group(3) is not None:
+                reported_du = f"{me.group(2)}{int(me.group(3))}:"
+            continue
+        m = CRC32_LINE_RE.match(s)
+        if m:
+            crc_map[m.group(1).upper()] = (int(m.group(2)), int(m.group(3), 16))
+    return completed, crc_map, reported_du
 
 
 def parse_crc32_output(raw_text):
     """
     Parses console output from CRC32.COM.
-    Returns (completed, crc_map) where completed is True iff the
-    'CRC32_END <N>' sentinel was observed, and crc_map maps uppercase
-    filename -> (records_128, crc32_u32).
+    Returns (completed, crc_map) for compatibility with callers that do not
+    inspect reported_du.
     """
-    completed = False
-    crc_map = {}
-    for line in raw_text.replace("\r", "\n").splitlines():
-        s = line.strip()
-        if not s:
-            continue
-        if CRC32_END_RE.match(s):
-            completed = True
-            continue
-        m = CRC32_LINE_RE.match(s)
-        if m:
-            crc_map[m.group(1).upper()] = (int(m.group(2)), int(m.group(3), 16))
+    completed, crc_map, _ = parse_crc32_output_du(raw_text)
     return completed, crc_map
 
 
@@ -900,7 +917,23 @@ def consume_xm_banner(ser, duration=3.0):
 def _cpm_prompt_re(target_drive="J:"):
     """Matches standard CP/M 2.2 ('J>') and ZCPR/ZSDOS ('J1>') prompts."""
     drv = target_drive.upper().rstrip(":")
-    return re.compile(rf"{re.escape(drv)}(?:[0-9]|1[0-5])?>".encode("ascii"))
+    return re.compile(rf"{re.escape(drv)}([0-9]|1[0-5])?>".encode("ascii"))
+
+
+def _extract_prompt_user(buf, target_drive="J:"):
+    """
+    Returns (matched, prompt_user) from the last matching CP/M prompt in buf.
+    prompt_user is an int 0..15 if the prompt displays a user area (e.g.
+    'J1>' -> 1, 'J0>' -> 0), or None for standard CP/M 2.2 ('J>').
+    """
+    matches = list(_cpm_prompt_re(target_drive).finditer(buf))
+    if not matches:
+        return False, None
+    last = matches[-1]
+    u_bytes = last.group(1)
+    if u_bytes is None:
+        return True, None
+    return True, int(u_bytes.decode("ascii"))
 
 
 def wait_for_cpm_prompt(ser, target_drive="J:", timeout=5.0):
@@ -930,15 +963,42 @@ def wait_for_cpm_prompt(ser, target_drive="J:", timeout=5.0):
 
 def set_cpm_user(ser, user_area, target_drive="J:", timeout=3.0):
     """
-    Switches the active CP/M CCP user area (0..15) via 'USER <N>' and waits
-    for the command prompt to return.
+    Switches the active CP/M CCP user area (0..15) via 'USER <N>', waits for
+    the prompt to return, rejects CCP '?' errors, and verifies that any
+    prompt-visible user number (e.g. 'J1>' on ZSDOS/ZCPR) matches user_area.
     """
     ser.reset_input_buffer()
     ser.write(f"USER {user_area}\r".encode("ascii"))
-    time.sleep(0.2)
-    ok = wait_for_cpm_prompt(ser, target_drive=target_drive, timeout=timeout)
+    prompt_re = _cpm_prompt_re(target_drive)
+    t0 = time.time()
+    buf = bytearray()
+    while time.time() - t0 < timeout:
+        if ser.in_waiting:
+            buf.extend(ser.read(ser.in_waiting))
+            if prompt_re.search(buf):
+                break
+        time.sleep(0.05)
+    if not prompt_re.search(buf):
+        ser.write(b"\r")
+        time.sleep(0.3)
+        if ser.in_waiting:
+            buf.extend(ser.read(ser.in_waiting))
     ser.reset_input_buffer()
-    return ok
+
+    raw = bytes(buf)
+    matched, prompt_user = _extract_prompt_user(raw, target_drive=target_drive)
+    if not matched:
+        return False
+    nl_pos = raw.find(b"\n")
+    tail = raw[nl_pos + 1:] if nl_pos >= 0 else raw
+    if b"?" in tail:
+        return False
+    if prompt_user is not None and prompt_user != user_area:
+        drv = target_drive.upper().rstrip(":")
+        print(f"[-] CP/M prompt reported {drv}{prompt_user}> after "
+              f"'USER {user_area}' (expected user {user_area})!")
+        return False
+    return True
 
 
 def erase_cpm_file(ser, filename, target_drive="J:", timeout=3.0,
@@ -995,10 +1055,11 @@ def _run_one_crc32_cmd(ser, cmd, target_drive="J:", idle_timeout=30.0,
 
 
 def query_cpm_crc32(ser, filenames, target_drive="J:", idle_timeout=30.0,
-                    max_timeout=300.0):
+                    max_timeout=300.0, expected_du=None):
     """
     Invokes CRC32.COM on the active CP/M drive/user for candidate filenames
     (chunked into CCP-safe command lines) and merges all parsed results.
+    Stops immediately if any chunk reports a mismatched BDOS drive/user.
     Returns (completed, crc_map, raw_text).
     """
     cmds = build_crc32_commands(filenames)
@@ -1012,6 +1073,9 @@ def query_cpm_crc32(ser, filenames, target_drive="J:", idle_timeout=30.0,
         texts.append(part_text)
         if not ok:
             return False, merged, "\n".join(texts)
+        _, _, part_du = parse_crc32_output_du(part_text)
+        if expected_du and part_du is not None and part_du != expected_du:
+            return True, merged, "\n".join(texts)
         merged.update(part_map)
     return True, merged, "\n".join(texts)
 
@@ -1032,23 +1096,26 @@ def _transfer_single_file(ser, filepath, target_drive="J:", xm_drive="A:",
     # 1. Erase destination file on CP/M target drive/user
     #    (RomWBW XM will not overwrite existing files)
     if erase:
+        if active_user_box[0] != user_area:
+            print(f"    -> Switching to USER {user_area} for ERA...")
+            if not set_cpm_user(ser, user_area, target_drive=target_drive):
+                print(f"[-] Failed to switch to USER {user_area} for ERA!")
+                return False
+            active_user_box[0] = user_area
+        erase_cpm_file(
+            ser, filename, target_drive=target_drive, user_area=user_area
+        )
         if user_area > 0:
-            if active_user_box[0] != user_area:
-                print(f"    -> Switching to USER {user_area} for ERA...")
-                set_cpm_user(ser, user_area, target_drive=target_drive)
-                active_user_box[0] = user_area
-            erase_cpm_file(
-                ser, filename, target_drive=target_drive,
-                user_area=user_area
-            )
             print("    -> Restoring USER 0 for A:XM...")
-            set_cpm_user(ser, 0, target_drive=target_drive)
+            if not set_cpm_user(ser, 0, target_drive=target_drive):
+                print("[-] Failed to restore USER 0 for A:XM!")
+                return False
             active_user_box[0] = 0
-        else:
-            erase_cpm_file(ser, filename, target_drive=target_drive)
-    elif user_area > 0 and active_user_box[0] != 0:
+    elif active_user_box[0] != 0:
         print("    -> Restoring USER 0 for A:XM...")
-        set_cpm_user(ser, 0, target_drive=target_drive)
+        if not set_cpm_user(ser, 0, target_drive=target_drive):
+            print("[-] Failed to restore USER 0 for A:XM!")
+            return False
         active_user_box[0] = 0
 
     # 2. Send command to start XM receiver
@@ -1208,7 +1275,8 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
 
     time.sleep(0.5)
 
-    active_user_box = [0]
+    active_user_box = [None]
+    expected_du = f"{drv}{user_area}:"
     sent_files = []
     skipped_files = []
     helper_uploaded = False
@@ -1226,6 +1294,17 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
         if not ping_cpm_drive(ser, target_drive=target_drive):
             return False
 
+        # Step 1a: Always explicitly select and verify target CP/M user area
+        # (including USER 0 when targeting J0: so a console left on J1: never
+        # scans, erases, or writes into the wrong user area).
+        print(f"[*] Confirming CP/M user area {expected_du} "
+              f"(USER {user_area})...")
+        if not set_cpm_user(ser, user_area, target_drive=target_drive):
+            print(f"[-] Error: Could not confirm CP/M user area "
+                  f"{expected_du}. Aborting: no files transferred.")
+            return False
+        active_user_box[0] = user_area
+
         start_time = time.time()
         total_bytes_sent = 0
 
@@ -1234,39 +1313,62 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
             to_send = [(f, "forced") for f in files]
             skipped_files = []
         else:
-            if user_area > 0:
-                print(f"[*] Switching to USER {user_area} for CRC32 scan...")
-                set_cpm_user(ser, user_area, target_drive=target_drive)
-                active_user_box[0] = user_area
-
             cand_names = [os.path.basename(f).upper() for f in files]
             print(f"[*] Scanning {dest_label} with CRC32.COM...")
-            completed, cpm_crcs, _ = query_cpm_crc32(
-                ser, cand_names, target_drive=target_drive
+            completed, cpm_crcs, crc_text = query_cpm_crc32(
+                ser, cand_names, target_drive=target_drive,
+                expected_du=expected_du,
             )
 
-            if not completed and crc32_helper and os.path.isfile(crc32_helper):
+            need_upgrade = False
+            if completed:
+                _, _, first_du = parse_crc32_output_du(crc_text)
+                if first_du is None:
+                    need_upgrade = True
+
+            if ((not completed or need_upgrade) and crc32_helper and
+                    os.path.isfile(crc32_helper)):
                 hsize = os.path.getsize(crc32_helper)
-                print(f"[*] CRC32.COM not found on {dest_label}; uploading "
-                      f"helper ({hsize} bytes)...")
+                if need_upgrade:
+                    print(f"[*] Upgrading older CRC32.COM on {dest_label} "
+                          f"for BDOS drive/user confirmation ({hsize} B)...")
+                else:
+                    print(f"[*] CRC32.COM not found on {dest_label}; "
+                          f"uploading helper ({hsize} bytes)...")
                 ok_h = _transfer_single_file(
                     ser, crc32_helper, target_drive=target_drive,
-                    xm_drive=xm_drive, user_area=user_area, erase=False,
+                    xm_drive=xm_drive, user_area=user_area,
+                    erase=need_upgrade,
                     active_user_box=active_user_box,
                 )
                 if not ok_h:
                     return False
                 helper_uploaded = True
                 total_bytes_sent += hsize
-                if user_area > 0 and active_user_box[0] != user_area:
-                    set_cpm_user(ser, user_area, target_drive=target_drive)
+                if active_user_box[0] != user_area:
+                    if not set_cpm_user(
+                        ser, user_area, target_drive=target_drive
+                    ):
+                        print(f"[-] Error: Could not re-select {expected_du} "
+                              "after uploading CRC32.COM.")
+                        return False
                     active_user_box[0] = user_area
                 print(f"[*] Re-scanning {dest_label} with CRC32.COM...")
-                completed, cpm_crcs, _ = query_cpm_crc32(
-                    ser, cand_names, target_drive=target_drive
+                completed, cpm_crcs, crc_text = query_cpm_crc32(
+                    ser, cand_names, target_drive=target_drive,
+                    expected_du=expected_du,
                 )
 
             if completed:
+                _, _, reported_du = parse_crc32_output_du(crc_text)
+                if reported_du is not None:
+                    if reported_du != expected_du:
+                        print(f"[-] Error: CP/M BDOS reported active area "
+                              f"{reported_du}, expected {expected_du}! "
+                              "Aborting: no files transferred.")
+                        return False
+                    print(f"[+] Confirmed CP/M drive/user via CRC32.COM: "
+                          f"{reported_du}")
                 to_send, skipped_files = select_changed_files(files, cpm_crcs)
                 if helper_uploaded:
                     new_skipped = []
@@ -1296,7 +1398,9 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
         # explicit du: destination (e.g. J1:FILE.C) to RomWBW XM v12.5.
         if to_send and user_area > 0 and active_user_box[0] != 0:
             print("[*] Ensuring CP/M USER 0 is active for A:XM lookup...")
-            set_cpm_user(ser, 0, target_drive=target_drive)
+            if not set_cpm_user(ser, 0, target_drive=target_drive):
+                print("[-] Error: Failed to switch to USER 0 for A:XM.")
+                return False
             active_user_box[0] = 0
 
         # Step 2: Transfer each selected file sequentially

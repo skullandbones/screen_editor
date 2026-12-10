@@ -9,7 +9,7 @@
   "send_binaries.py": {
    "rules": ["PYSEC-011"],
    "reason": "Re-executes self inside local .venv via os.execv.",
-   "sha256": "e7041689d22637de6d3981a2305114fd0806d4c5722b0b7219907ff32a435d9c"
+   "sha256": "76f554b02083bcb28eda3ec842b92ab6c7c4c8a0a261236e6f06de286b2af9f6"
   },
   "tests/bench_native_variants.py": {
    "rules": ["PYSEC-011"],
