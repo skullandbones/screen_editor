@@ -23,6 +23,7 @@ import argparse
 import glob
 import re
 import tempfile
+import zlib
 
 # Auto re-exec with virtual environment python if available and not already
 # in venv
@@ -217,6 +218,115 @@ def _resolve_git_com(base_dir):
     if os.path.isfile(cand) and is_cpm_83_compliant(cand):
         return cand
     return None
+
+
+def _resolve_crc32_com(base_dir):
+    """Returns absolute path to CRC32.COM under base_dir if built."""
+    cand = os.path.abspath(os.path.join(base_dir, "CRC32.COM"))
+    if os.path.isfile(cand) and is_cpm_83_compliant(cand):
+        return cand
+    return None
+
+
+def _pad_payload(raw, block_size, pad_byte):
+    """Pads non-empty payload up to a multiple of block_size with pad_byte."""
+    if not raw:
+        return b""
+    rem = len(raw) % block_size
+    if rem == 0:
+        return raw
+    return raw + bytes([pad_byte]) * (block_size - rem)
+
+
+def compute_host_cpm_crcs(filepath):
+    """
+    Computes the set of valid (records_128, crc32_u32) tuples a CP/M 2.2
+    copy of filepath can produce after XMODEM-1K (1024 B, 0x1A-padded) or
+    128-byte sector placement (0x1A-padded or 0x00-padded).
+    """
+    with open(filepath, "rb") as fp:
+        raw = fp.read()
+    if not raw:
+        return {(0, 0)}
+    cands = set()
+    for blk, pad in ((1024, 0x1A), (128, 0x1A), (128, 0x00)):
+        padded = _pad_payload(raw, blk, pad)
+        crc = zlib.crc32(padded) & 0xFFFFFFFF
+        cands.add((len(padded) // 128, crc))
+    return cands
+
+
+CRC32_LINE_RE = re.compile(
+    r"^([A-Z0-9_$#@!%&'()~^-]{1,8}(?:\.[A-Z0-9_$#@!%&'()~^-]{1,3})?)"
+    r"\s+(\d+)\s+([0-9A-F]{8})$"
+)
+CRC32_END_RE = re.compile(r"^CRC32_END\s+(\d+)$")
+
+
+def parse_crc32_output(raw_text):
+    """
+    Parses console output from CRC32.COM.
+    Returns (completed, crc_map) where completed is True iff the
+    'CRC32_END <N>' sentinel was observed, and crc_map maps uppercase
+    filename -> (records_128, crc32_u32).
+    """
+    completed = False
+    crc_map = {}
+    for line in raw_text.replace("\r", "\n").splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if CRC32_END_RE.match(s):
+            completed = True
+            continue
+        m = CRC32_LINE_RE.match(s)
+        if m:
+            crc_map[m.group(1).upper()] = (int(m.group(2)), int(m.group(3), 16))
+    return completed, crc_map
+
+
+def build_crc32_commands(filenames, max_len=110):
+    """
+    Packs filenames into minimal CP/M CCP-safe 'CRC32 <f1> <f2> ...' commands
+    (each <= max_len chars) so CRC32.COM hashes only candidate files and
+    skips unrelated files on the CP/M drive.
+    """
+    upper = [f.upper() for f in filenames]
+    if not upper:
+        return ["CRC32"]
+    cmds = []
+    cur = "CRC32"
+    for name in upper:
+        cand = f"{cur} {name}"
+        if len(cand) > max_len and cur != "CRC32":
+            cmds.append(cur)
+            cur = f"CRC32 {name}"
+        else:
+            cur = cand
+    cmds.append(cur)
+    return cmds
+
+
+def select_changed_files(files, cpm_crcs):
+    """
+    Partitions host file list into (to_send, skipped) using CP/M CRC32 map.
+    to_send items are (filepath, reason) with reason in ('missing', 'changed').
+    skipped items are (filepath, 'unchanged').
+    """
+    to_send = []
+    skipped = []
+    for filepath in files:
+        fname = os.path.basename(filepath).upper()
+        cpm_entry = cpm_crcs.get(fname)
+        if cpm_entry is None:
+            to_send.append((filepath, "missing"))
+        else:
+            host_cands = compute_host_cpm_crcs(filepath)
+            if cpm_entry in host_cands:
+                skipped.append((filepath, "unchanged"))
+            else:
+                to_send.append((filepath, "changed"))
+    return to_send, skipped
 
 
 def _stage_crlf_file(src_path, out_dir, upper_name):
@@ -853,9 +963,171 @@ def erase_cpm_file(ser, filename, target_drive="J:", timeout=3.0,
 
 
 
+def _run_one_crc32_cmd(ser, cmd, target_drive="J:", idle_timeout=30.0,
+                       max_timeout=300.0):
+    """Runs a single CRC32.COM invocation with activity-based timeout."""
+    prompt_re = _cpm_prompt_re(target_drive)
+    ser.reset_input_buffer()
+    ser.write(f"{cmd}\r".encode("ascii"))
+
+    t_start = time.time()
+    t_last = t_start
+    buf = bytearray()
+    saw_end = False
+    while (time.time() - t_start < max_timeout and
+           time.time() - t_last < idle_timeout):
+        if ser.in_waiting:
+            chunk = ser.read(ser.in_waiting)
+            buf.extend(chunk)
+            t_last = time.time()
+            if b"CRC32_END" in buf:
+                saw_end = True
+            nl_pos = buf.find(b"\n")
+            if nl_pos >= 0:
+                tail = bytes(buf[nl_pos + 1:])
+                if saw_end and prompt_re.search(tail):
+                    break
+                if b"CRC32?" in tail and prompt_re.search(tail):
+                    break
+                if (not saw_end and b"?" in tail and prompt_re.search(tail)):
+                    break
+        time.sleep(0.05)
+
+    text = buf.decode("ascii", errors="replace")
+    completed, crc_map = parse_crc32_output(text)
+    ser.reset_input_buffer()
+    return completed, crc_map, text
+
+
+def query_cpm_crc32(ser, filenames, target_drive="J:", idle_timeout=30.0,
+                    max_timeout=300.0):
+    """
+    Invokes CRC32.COM on the active CP/M drive/user for candidate filenames
+    (chunked into CCP-safe command lines) and merges all parsed results.
+    Returns (completed, crc_map, raw_text).
+    """
+    cmds = build_crc32_commands(filenames)
+    merged = {}
+    texts = []
+    for cmd in cmds:
+        ok, part_map, part_text = _run_one_crc32_cmd(
+            ser, cmd, target_drive=target_drive,
+            idle_timeout=idle_timeout, max_timeout=max_timeout,
+        )
+        texts.append(part_text)
+        if not ok:
+            return False, merged, "\n".join(texts)
+        merged.update(part_map)
+    return True, merged, "\n".join(texts)
+
+
+def _transfer_single_file(ser, filepath, target_drive="J:", xm_drive="A:",
+                          user_area=0, erase=True, active_user_box=None,
+                          banner_duration=3.0):
+    """
+    Transfers one CP/M 8:3 file to target_drive/user_area via A:XM R +
+    XMODEM-1K. Returns True on success, False on error.
+    """
+    if active_user_box is None:
+        active_user_box = [0]
+    drv = target_drive.upper().rstrip(":")
+    dest_label = format_cpm_dest(target_drive, user_area)
+    filename = os.path.basename(filepath)
+
+    # 1. Erase destination file on CP/M target drive/user
+    #    (RomWBW XM will not overwrite existing files)
+    if erase:
+        if user_area > 0:
+            if active_user_box[0] != user_area:
+                print(f"    -> Switching to USER {user_area} for ERA...")
+                set_cpm_user(ser, user_area, target_drive=target_drive)
+                active_user_box[0] = user_area
+            erase_cpm_file(
+                ser, filename, target_drive=target_drive,
+                user_area=user_area
+            )
+            print("    -> Restoring USER 0 for A:XM...")
+            set_cpm_user(ser, 0, target_drive=target_drive)
+            active_user_box[0] = 0
+        else:
+            erase_cpm_file(ser, filename, target_drive=target_drive)
+    elif user_area > 0 and active_user_box[0] != 0:
+        print("    -> Restoring USER 0 for A:XM...")
+        set_cpm_user(ser, 0, target_drive=target_drive)
+        active_user_box[0] = 0
+
+    # 2. Send command to start XM receiver
+    if user_area > 0:
+        xm_target = f"{drv}{user_area}:{filename}"
+    else:
+        xm_target = filename
+    xm_cmd = f"{xm_drive}XM R {xm_target}\r".encode("ascii")
+    ser.write(xm_cmd)
+    print(f"    -> Sent command: {xm_drive}XM R {xm_target}")
+
+    # 3. Consume XM banner text
+    banner_text, pre_handshake = consume_xm_banner(
+        ser, duration=banner_duration
+    )
+    if banner_text:
+        for bline in banner_text.splitlines():
+            print(f"       | {bline}")
+
+    if "++ File exists" in banner_text or "++ Error" in banner_text:
+        print("[-] XM reported error: Destination file could not be "
+              "created!")
+        return False
+
+    # 4. Setup XMODEM stream handlers
+    initial_bytes = [pre_handshake] if pre_handshake else []
+
+    def getc(size, timeout=1):
+        if initial_bytes:
+            return initial_bytes.pop(0)
+        ser.timeout = timeout
+        c = ser.read(size) or None
+        if c == b'C':
+            time.sleep(0.04)
+            if ser.in_waiting:
+                peek = ser.read(1)
+                if peek != b'K':
+                    initial_bytes.append(peek)
+        return c
+
+    def putc(data, timeout=1):
+        ser.timeout = timeout
+        return ser.write(data)
+
+    print("    -> Starting Python XMODEM transfer (RTS/CTS, 1K blocks)...")
+    modem = XMODEM(getc, putc, mode='xmodem1k')
+
+    with open(filepath, "rb") as fp:
+        success = modem.send(
+            fp, retry=30, timeout=10, callback=progress_callback
+        )
+
+    print("")
+    if not success:
+        print(f"[-] FAILED to transfer {filename}! Aborting batch.")
+        return False
+
+    print(f"[+] {dest_label}{filename} successfully transferred and verified.")
+
+    # 5. Wait for CP/M to return to target drive prompt
+    print(f"    -> Waiting for CP/M {target_drive} prompt...")
+    if not wait_for_cpm_prompt(ser, target_drive=target_drive, timeout=5.0):
+        print(f"[-] Warning: Did not detect {target_drive} prompt "
+              f"after {filename}, flushing console...")
+        ser.reset_input_buffer()
+        ser.write(b"\r\n")
+        time.sleep(0.5)
+    return True
+
+
 def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
                xm_drive="A:", files=None, erase=True,
-               boot=False, exit_se=False, user_area=0):
+               boot=False, exit_se=False, user_area=0,
+               force=False, crc32_helper=None):
     if not files:
         print("[-] No files specified for transfer.")
         return False
@@ -887,8 +1159,16 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
                   f"{bname}")
             return False
 
+    if crc32_helper is None:
+        crc32_helper = _resolve_crc32_com(script_dir)
+
     drv = target_drive.upper().rstrip(":")
     dest_label = format_cpm_dest(target_drive, user_area)
+    mode_desc = (
+        "FORCE (send all)"
+        if force
+        else "CHANGED ONLY (CRC32.COM check; --force to override)"
+    )
 
     print("============================================================")
     print("   SC131 / RomWBW CP/M 2.2 Serial Binary Batch Uploader")
@@ -898,13 +1178,14 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
     print(f"[*] Hardware Flow Control: Full-duplex RTR/CTS (RTS/CTS = True)")
     print(f"[*] Target Destination   : {dest_label} "
           f"(Drive {drv}:, User {user_area})")
+    print(f"[*] Transfer Mode        : {mode_desc}")
     print(f"[*] XM Utility Drive     : {xm_drive}")
     print(f"[*] Erase Existing Files : {'YES' if erase else 'NO'}")
     print(f"[*] SC131 Power-Up Boot  : "
           f"{'YES (Option 2 + SUBMIT SE.SUB)' if boot else 'NO'}")
     print(f"[*] Exit Running SE.COM  : "
           f"{'YES (ESC*3 + Q)' if exit_se else 'NO'}")
-    print(f"[*] Total Files to Send  : {len(files)}")
+    print(f"[*] Candidate Files      : {len(files)}")
     print("------------------------------------------------------------")
     for idx, f in enumerate(files, 1):
         size = os.path.getsize(f)
@@ -932,7 +1213,10 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
 
     time.sleep(0.5)
 
-    active_user = 0
+    active_user_box = [0]
+    sent_files = []
+    skipped_files = []
+    helper_uploaded = False
     try:
         # Optional Step 0a: Exit running SE.COM session if requested
         if exit_se:
@@ -947,19 +1231,81 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
         if not ping_cpm_drive(ser, target_drive=target_drive):
             return False
 
-        # When targeting a non-zero user area (e.g. J1:), ensure USER 0 is
-        # active so CP/M 2.2 CCP resolves A:XM.COM from A0:, while passing
-        # explicit du: destination (e.g. J1:FILE.C) to RomWBW XM v12.5.
-        if user_area > 0:
-            print("[*] Ensuring CP/M USER 0 is active for A:XM lookup...")
-            set_cpm_user(ser, 0, target_drive=target_drive)
-            active_user = 0
-
         start_time = time.time()
         total_bytes_sent = 0
 
-        # Step 2: Transfer each file sequentially
-        for idx, filepath in enumerate(files, 1):
+        # Step 1b: Query CP/M CRC32 values unless --force is specified
+        if force:
+            to_send = [(f, "forced") for f in files]
+            skipped_files = []
+        else:
+            if user_area > 0:
+                print(f"[*] Switching to USER {user_area} for CRC32 scan...")
+                set_cpm_user(ser, user_area, target_drive=target_drive)
+                active_user_box[0] = user_area
+
+            cand_names = [os.path.basename(f).upper() for f in files]
+            print(f"[*] Scanning {dest_label} with CRC32.COM...")
+            completed, cpm_crcs, _ = query_cpm_crc32(
+                ser, cand_names, target_drive=target_drive
+            )
+
+            if not completed and crc32_helper and os.path.isfile(crc32_helper):
+                hsize = os.path.getsize(crc32_helper)
+                print(f"[*] CRC32.COM not found on {dest_label}; uploading "
+                      f"helper ({hsize} bytes)...")
+                ok_h = _transfer_single_file(
+                    ser, crc32_helper, target_drive=target_drive,
+                    xm_drive=xm_drive, user_area=user_area, erase=False,
+                    active_user_box=active_user_box,
+                )
+                if not ok_h:
+                    return False
+                helper_uploaded = True
+                total_bytes_sent += hsize
+                if user_area > 0 and active_user_box[0] != user_area:
+                    set_cpm_user(ser, user_area, target_drive=target_drive)
+                    active_user_box[0] = user_area
+                print(f"[*] Re-scanning {dest_label} with CRC32.COM...")
+                completed, cpm_crcs, _ = query_cpm_crc32(
+                    ser, cand_names, target_drive=target_drive
+                )
+
+            if completed:
+                to_send, skipped_files = select_changed_files(files, cpm_crcs)
+                if helper_uploaded:
+                    new_skipped = []
+                    for fp, reason in skipped_files:
+                        if os.path.basename(fp).upper() == "CRC32.COM":
+                            sent_files.append(
+                                (fp, "bootstrapped", os.path.getsize(fp))
+                            )
+                        else:
+                            new_skipped.append((fp, reason))
+                    skipped_files = new_skipped
+                print(f"[*] CRC32 check on {dest_label}: "
+                      f"{len(to_send)} to send, "
+                      f"{len(skipped_files)} unchanged.")
+                for fp, reason in to_send:
+                    print(f"    [SEND] {os.path.basename(fp):<16} ({reason})")
+                for fp, reason in skipped_files:
+                    print(f"    [SKIP] {os.path.basename(fp):<16} ({reason})")
+            else:
+                print(f"[-] Warning: CRC32.COM unavailable on {dest_label}; "
+                      "sending all files.")
+                to_send = [(f, "fallback") for f in files]
+                skipped_files = []
+
+        # When targeting a non-zero user area (e.g. J1:), ensure USER 0 is
+        # active so CP/M 2.2 CCP resolves A:XM.COM from A0:, while passing
+        # explicit du: destination (e.g. J1:FILE.C) to RomWBW XM v12.5.
+        if to_send and user_area > 0 and active_user_box[0] != 0:
+            print("[*] Ensuring CP/M USER 0 is active for A:XM lookup...")
+            set_cpm_user(ser, 0, target_drive=target_drive)
+            active_user_box[0] = 0
+
+        # Step 2: Transfer each selected file sequentially
+        for idx, (filepath, reason) in enumerate(to_send, 1):
             filename = os.path.basename(filepath)
             if not is_cpm_83_compliant(filename):
                 print(f"[-] Refusing to XMODEM non-compliant CP/M 8:3 file: "
@@ -967,100 +1313,23 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
                 continue
             filesize = os.path.getsize(filepath)
 
-            print(f"\n[{idx}/{len(files)}] Transferring {filename} -> "
-                  f"{dest_label} ({filesize} bytes)...")
+            print(f"\n[{idx}/{len(to_send)}] Transferring {filename} -> "
+                  f"{dest_label} ({filesize} bytes, {reason})...")
 
-            # 1. Erase destination file on CP/M target drive/user
-            #    (RomWBW XM will not overwrite existing files)
-            if erase:
-                if user_area > 0:
-                    print(f"    -> Switching to USER {user_area} for ERA...")
-                    set_cpm_user(ser, user_area, target_drive=target_drive)
-                    active_user = user_area
-                    erase_cpm_file(
-                        ser, filename, target_drive=target_drive,
-                        user_area=user_area
-                    )
-                    print("    -> Restoring USER 0 for A:XM...")
-                    set_cpm_user(ser, 0, target_drive=target_drive)
-                    active_user = 0
-                else:
-                    erase_cpm_file(ser, filename, target_drive=target_drive)
-
-            # 2. Send command to start XM receiver
-            if user_area > 0:
-                xm_target = f"{drv}{user_area}:{filename}"
-            else:
-                xm_target = filename
-            xm_cmd = f"{xm_drive}XM R {xm_target}\r".encode("ascii")
-            ser.write(xm_cmd)
-            print(f"    -> Sent command: {xm_drive}XM R {xm_target}")
-
-            # 3. Consume XM banner text for 3 seconds
-            banner_text, pre_handshake = consume_xm_banner(ser, duration=3.0)
-            if banner_text:
-                for bline in banner_text.splitlines():
-                    print(f"       | {bline}")
-
-            # Check if XM reported an error (file exists, disk full, etc.)
-            if "++ File exists" in banner_text or "++ Error" in banner_text:
-                print("[-] XM reported error: Destination file could not be "
-                      "created!")
+            ok = _transfer_single_file(
+                ser, filepath, target_drive=target_drive, xm_drive=xm_drive,
+                user_area=user_area, erase=erase,
+                active_user_box=active_user_box,
+            )
+            if not ok:
                 return False
 
-            # 4. Setup XMODEM stream handlers
-            initial_bytes = [pre_handshake] if pre_handshake else []
-
-            def getc(size, timeout=1):
-                if initial_bytes:
-                    return initial_bytes.pop(0)
-                ser.timeout = timeout
-                c = ser.read(size) or None
-                # If XM emits 'C' followed by 'K' (1K advertisement),
-                # drain 'K' so it does not collide with packet 1 ACK
-                if c == b'C':
-                    time.sleep(0.04)
-                    if ser.in_waiting:
-                        peek = ser.read(1)
-                        if peek != b'K':
-                            initial_bytes.append(peek)
-                return c
-
-            def putc(data, timeout=1):
-                ser.timeout = timeout
-                return ser.write(data)
-
-            print("    -> Starting Python XMODEM transfer "
-                  "(RTS/CTS, 1K blocks)...")
-            modem = XMODEM(getc, putc, mode='xmodem1k')
-
-            with open(filepath, "rb") as fp:
-                success = modem.send(
-                    fp, retry=30, timeout=10, callback=progress_callback
-                )
-
-            print("")
-            if not success:
-                print(f"[-] FAILED to transfer {filename}! Aborting batch.")
-                return False
-
-            print(f"[+] {dest_label}{filename} successfully transferred "
-                  "and verified.")
+            sent_files.append((filepath, reason, filesize))
             total_bytes_sent += filesize
-
-            # 5. Wait for CP/M to return to target drive prompt
-            print(f"    -> Waiting for CP/M {target_drive} prompt...")
-            if not wait_for_cpm_prompt(ser, target_drive=target_drive,
-                                       timeout=5.0):
-                print(f"[-] Warning: Did not detect {target_drive} prompt "
-                      f"after {filename}, flushing console...")
-                ser.reset_input_buffer()
-                ser.write(b"\r\n")
-                time.sleep(0.5)
 
         elapsed = time.time() - start_time
     finally:
-        if user_area > 0 and active_user != 0:
+        if user_area > 0 and active_user_box[0] != 0:
             try:
                 print("[*] Restoring CP/M USER 0 before closing serial...")
                 set_cpm_user(ser, 0, target_drive=target_drive)
@@ -1071,9 +1340,21 @@ def send_batch(port="/dev/ttyUSB0", baudrate=115200, target_drive="J:",
     rate_kbs = (total_bytes_sent / 1024.0) / elapsed if elapsed > 0 else 0
     print("\n============================================================")
     print("[+] Batch upload completed successfully!")
-    print(f"[*] Files Transferred : {len(files)} to {dest_label}")
-    print(f"[*] Total Data Sent   : {total_bytes_sent} bytes")
-    print(f"[*] Elapsed Time      : {elapsed:.1f} seconds "
+    print(f"[*] Target Destination : {dest_label}")
+    if helper_uploaded and crc32_helper:
+        print(f"[*] Helper Bootstrapped: CRC32.COM "
+              f"({os.path.getsize(crc32_helper)} bytes)")
+    print(f"[*] Files Sent         : {len(sent_files)}")
+    for fp, reason, fsz in sent_files:
+        print(f"  [SENT] {os.path.basename(fp):<16} ({fsz:>6d} bytes) "
+              f"[{reason}]")
+    print(f"[*] Files Not Sent     : {len(skipped_files)}")
+    for fp, reason in skipped_files:
+        fsz = os.path.getsize(fp)
+        print(f"  [SKIP] {os.path.basename(fp):<16} ({fsz:>6d} bytes) "
+              f"[{reason}]")
+    print(f"[*] Total Data Sent    : {total_bytes_sent} bytes")
+    print(f"[*] Elapsed Time       : {elapsed:.1f} seconds "
           f"(~{rate_kbs:.1f} KB/s)")
     print("============================================================")
     return True
@@ -1154,6 +1435,13 @@ def main():
         action="store_true",
         help="List discovered files to transfer and exit without opening "
              "serial port"
+    )
+    parser.add_argument(
+        "-f", "--force",
+        action="store_true",
+        default=False,
+        help="Transfer all files unconditionally, bypassing CP/M CRC32.COM "
+             "change detection"
     )
     parser.add_argument(
         "--no-erase",
@@ -1252,8 +1540,13 @@ def main():
         sys.exit(1)
 
     if args.dry_run:
-        print(f"[*] Dry run mode (Target: {dest_label}). "
-              "The following files would be transferred:")
+        mode_note = (
+            "force (send all)"
+            if args.force
+            else "changed-only via CRC32.COM on live run (--force to override)"
+        )
+        print(f"[*] Dry run mode (Target: {dest_label}, Mode: {mode_note}). "
+              "Candidate files:")
         for idx, f in enumerate(target_files, 1):
             bname = os.path.basename(f)
             sz = os.path.getsize(f)
@@ -1274,6 +1567,7 @@ def main():
         boot=args.boot,
         exit_se=args.exit_se,
         user_area=user_area,
+        force=args.force,
     )
 
     sys.exit(0 if success else 1)
