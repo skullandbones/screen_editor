@@ -3788,6 +3788,8 @@ DEC_WORD_BUF:	DS	6	; Buffer for PRINT_DEC_WORD (5 digits + null)
 
 ; 1 if $$$SE$$$.SWP is active, 0 if RAM-only
 SWAP_ACTIVE:		DB	0
+SWAP_USER_NUM:		DB	0	; CP/M user area owning $$$SE$$$.SWP
+SWAP_SAVED_USER:	DB	0	; Caller user area saved during swap I/O
 SWAP_FCB:		DS	36		; FCB for temporary swap file
 ; Virtual page number (0..255) resident in Bank 0..11
 BANK_PAGE_TABLE:	DS	12

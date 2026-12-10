@@ -48,6 +48,12 @@ POP_HDBA_RET:
 	POP AF
 	RET
 
+POP_HDB_OK_RET:
+	OR A
+	JR POP_HDB_RET
+
+POP_HDB_ERR_RET:
+	SCF
 POP_HDB_RET:
 	POP HL
 	POP DE
@@ -84,69 +90,36 @@ ADD_HL_A:
 ; Preserves / Modifies:
 ;   Preserves BC, DE, HL; modifies AF (flags).
 ;------------------------------------------------------------------------------
-TEST_PAGE_ON_DISK:
-	PUSH BC
-	PUSH DE
-	PUSH HL
+; CALC_PAGE_BIT: Internal helper computing HL = bitmap ptr, B = bit mask
+; Inputs: A = page (0..255). Clobbers AF, B, DE, HL.
+CALC_PAGE_BIT:
 	LD C,A
 	AND 7
-	LD E,A
-	LD D,0
 	LD HL,BIT_MASK_TABLE
-	ADD HL,DE
+	CALL ADD_HL_A
 	LD B,(HL)			; B = bit mask (1, 2, 4, 8...)
-
 	LD A,C
 	RRCA
 	RRCA
 	RRCA
 	AND 01FH			; A = byte offset (0..31)
-	LD E,A
 	LD HL,PAGE_ON_DISK_BITMAP
-	ADD HL,DE
+	JP ADD_HL_A
+
+TEST_PAGE_ON_DISK:
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	CALL CALC_PAGE_BIT
 	LD A,(HL)
 	AND B				; Test bit: Z if 0, NZ if 1
 	JP POP_HDB_RET
 
-;------------------------------------------------------------------------------
-; SET_PAGE_ON_DISK: Mark page A as written to swap file in bitmap
-;
-; Purpose:
-;   Marks virtual swap page A as written to disk by setting bit A in
-;   PAGE_ON_DISK_BITMAP.
-;
-; Call Usage / Protocol:
-;   Called after writing a virtual page to $$$SE$$$.SWP.
-;
-; Inputs:
-;   A = 8-bit Page Number (0..255).
-;
-; Outputs:
-;   Bitmap updated.
-;
-; Preserves / Modifies:
-;   Preserves BC, DE, HL; modifies AF.
-;------------------------------------------------------------------------------
 SET_PAGE_ON_DISK:
 	PUSH BC
 	PUSH DE
 	PUSH HL
-	LD C,A
-	AND 7
-	LD E,A
-	LD D,0
-	LD HL,BIT_MASK_TABLE
-	ADD HL,DE
-	LD B,(HL)			; B = bit mask
-
-	LD A,C
-	RRCA
-	RRCA
-	RRCA
-	AND 01FH
-	LD E,A
-	LD HL,PAGE_ON_DISK_BITMAP
-	ADD HL,DE
+	CALL CALC_PAGE_BIT
 	LD A,(HL)
 	OR B				; Set bit
 	LD (HL),A
@@ -217,80 +190,92 @@ CPSC_EMPTY:
 ; Preserves / Modifies:
 ;   Preserves BC, DE, HL; clobbers AF.
 ;------------------------------------------------------------------------------
+STR_SWAP_FNAME:
+	DB "$$$SE$$$SWP"
+
+CSF_ZERO_24:
+	LD HL,SWAP_FCB+12
+	LD B,24
+CSF_Z24_LP:
+	LD (HL),0
+	INC HL
+	DJNZ CSF_Z24_LP
+	RET
+
 CREATE_SWAP_FILE:
 	PUSH BC
 	PUSH DE
 	PUSH HL
 
+	; Record current BDOS user area as swap file owner
+	LD A,0FFH
+	CALL SWAP_BDOS_USER_A
+	LD (SWAP_USER_NUM),A
+
+	; Shield DEFAULT_DMA (0x0080) during BDOS 19/22 directory I/O
+	LD DE,SWAP_IO_BUF
+	LD C,26				; BDOS Set DMA
+	CALL BDOS_ENTRY
+
 	; Initialize SWAP_FCB with drive matching document (WORK_FCB)
 	LD A,(WORK_FCB)
 	LD (SWAP_FCB),A
-	LD HL,SWAP_FCB+1
-	LD (HL),'$'
-	INC HL
-	LD (HL),'$'
-	INC HL
-	LD (HL),'$'
-	INC HL
-	LD (HL),'S'
-	INC HL
-	LD (HL),'E'
-	INC HL
-	LD (HL),'$'
-	INC HL
-	LD (HL),'$'
-	INC HL
-	LD (HL),'$'
-	INC HL
-	LD (HL),'S'
-	INC HL
-	LD (HL),'W'
-	INC HL
-	LD (HL),'P'
-	INC HL
-
-	; Zero bytes 12..35 (24 bytes)
-	LD B,24
-CSF_ZERO1:
-	LD (HL),0
-	INC HL
-	DJNZ CSF_ZERO1
+	LD HL,STR_SWAP_FNAME
+	LD DE,SWAP_FCB+1
+	LD BC,11
+	LDIR
+	CALL CSF_ZERO_24
 
 	; Delete any existing $$$SE$$$.SWP (BDOS 19)
 	LD DE,SWAP_FCB
 	LD C,19
 	CALL BDOS_ENTRY
-
-	; Re-zero bytes 12..35 after delete
-	LD HL,SWAP_FCB+12
-	LD B,24
-CSF_ZERO2:
-	LD (HL),0
-	INC HL
-	DJNZ CSF_ZERO2
+	CALL CSF_ZERO_24
 
 	; Create $$$SE$$$.SWP (BDOS 22)
 	LD DE,SWAP_FCB
 	LD C,22
 	CALL BDOS_ENTRY
+	PUSH AF
+	CALL SET_DEFAULT_DMA
+	POP AF
 	CP 0FFH
 	JR Z,CSF_FAIL
 
 	LD A,1
 	LD (SWAP_ACTIVE),A
-
-	POP HL
-	POP DE
-	POP BC
-	OR A				; Carry = 0
-	RET
+	JP POP_HDB_OK_RET
 
 CSF_FAIL:
-	POP HL
-	POP DE
-	POP BC
-	SCF				; Carry = 1
-	RET
+	JP POP_HDB_ERR_RET
+
+;------------------------------------------------------------------------------
+; SWAP_ENTER_USER / SWAP_LEAVE_USER: Switch BDOS user area for SWAP_FCB I/O
+;------------------------------------------------------------------------------
+SWAP_ENTER_USER:
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	LD A,0FFH
+	CALL SWAP_BDOS_USER_A
+	LD (SWAP_SAVED_USER),A
+	LD A,(SWAP_USER_NUM)
+	CALL SWAP_BDOS_USER_A
+	JP POP_HDB_RET
+
+SWAP_LEAVE_USER:
+	PUSH AF
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	LD A,(SWAP_SAVED_USER)
+	CALL SWAP_BDOS_USER_A
+	JP POP_HDBA_RET
+
+SWAP_BDOS_USER_A:
+	LD E,A
+	LD C,32				; BDOS Get/Set User Area
+	JP BDOS_ENTRY
 
 ;------------------------------------------------------------------------------
 ; CLEANUP_SWAP_FILE: Close and delete temporary swap file $$$SE$$$.SWP
@@ -320,6 +305,8 @@ CLEANUP_SWAP_FILE:
 	PUSH DE
 	PUSH HL
 
+	CALL SWAP_ENTER_USER
+
 	; Close SWAP_FCB (BDOS 16)
 	LD DE,SWAP_FCB
 	LD C,16
@@ -329,6 +316,8 @@ CLEANUP_SWAP_FILE:
 	LD DE,SWAP_FCB
 	LD C,19
 	CALL BDOS_ENTRY
+
+	CALL SWAP_LEAVE_USER
 
 	XOR A
 	LD (SWAP_ACTIVE),A
@@ -354,47 +343,51 @@ CLEANUP_SWAP_FILE:
 ; Preserves / Modifies:
 ;   Clobbers AF, BC, DE, HL.
 ;------------------------------------------------------------------------------
-FLUSH_BANK_TO_SWAP:
-	; Determine Far RAM bank ID
+; SWAP_PREP_IO: Resolve EXT_BANK_TABLE[B], compute slot count for page A,
+; switch to swap user area, and point BDOS DMA to SWAP_IO_BUF.
+; Returns Z=1 if 0 slots; Z=0 with B=slot count, C=0, HL=0 ready for loop.
+SWAP_PREP_IO:
+	PUSH AF
+	LD A,B
 	LD HL,EXT_BANK_TABLE
-	LD E,B
-	LD D,0
-	ADD HL,DE
+	CALL ADD_HL_A
 	LD A,(HL)
 	LD (SWAP_BNK_ID),A
-
-	; Calculate number of slots to flush
-	LD A,(SWAP_PAGE_OLD)
+	POP AF
 	CALL CALC_PAGE_SLOT_COUNT
-	JR Z,FBTS_DONE_SUCCESS
-
-	; 1. Set BDOS DMA to SWAP_IO_BUF once before loop
-	PUSH BC				; Save B = slot count
+	RET Z
+	CALL SWAP_ENTER_USER
+	PUSH BC
 	LD DE,SWAP_IO_BUF
 	LD C,26				; BDOS Set DMA
 	CALL BDOS_ENTRY
-	POP BC				; Restore B
+	POP BC
+	LD C,0				; C = slot index (0..N-1)
+	LD HL,0			; HL = Far RAM offset (0, 128, 256...)
+	LD A,1
+	OR A				; Z=0 (ready)
+	RET
 
-	; 2. Setup SWAP_FCB random record high bytes once before loop
-	LD A,(SWAP_PAGE_OLD)
+; SWAP_SET_REC_A: Set SWAP_FCB random record r0=C, r1=A, r2=0.
+SWAP_SET_REC_A:
 	LD (SWAP_FCB+34),A		; r1
+	LD A,C
+	LD (SWAP_FCB+33),A		; r0
 	XOR A
 	LD (SWAP_FCB+35),A		; r2
+	RET
 
-	LD C,0				; C = slot index (0..N-1)
-	LD HL,0			; HL = Far RAM source offset (0, 128, 256...)
+FLUSH_BANK_TO_SWAP:
+	LD A,(SWAP_PAGE_OLD)
+	CALL SWAP_PREP_IO
+	JR Z,FBTS_DONE_SUCCESS
 
 FBTS_SLOT_LOOP:
 	PUSH BC			; Save B (remaining count), C (slot index)
 	PUSH HL				; Save Far RAM offset
 
-	; Setup SWAP_FCB record r0 = C, r1 = SWAP_PAGE_OLD, r2 = 0
-	LD A,C
-	LD (SWAP_FCB+33),A		; r0
 	LD A,(SWAP_PAGE_OLD)
-	LD (SWAP_FCB+34),A		; r1
-	XOR A
-	LD (SWAP_FCB+35),A		; r2
+	CALL SWAP_SET_REC_A
 
 	; SYSSETCPY: D = CPM_USER_BANK, E = SWAP_BNK_ID, HL = 128
 	LD A,(CPM_USER_BANK)
@@ -430,8 +423,9 @@ FBTS_SLOT_LOOP:
 	LD A,(SWAP_PAGE_OLD)
 	CALL SET_PAGE_ON_DISK
 
-	; Restore BDOS DMA to DEFAULT_DMA (0x0080)
+	; Restore BDOS DMA to DEFAULT_DMA (0x0080) and caller user area
 	CALL SET_DEFAULT_DMA
+	CALL SWAP_LEAVE_USER
 
 FBTS_DONE_SUCCESS:
 	OR A				; Carry = 0
@@ -440,8 +434,9 @@ FBTS_DONE_SUCCESS:
 FBTS_WRITE_ERR:
 	POP HL
 	POP BC
-	; Restore BDOS DMA to DEFAULT_DMA (0x0080)
+	; Restore BDOS DMA to DEFAULT_DMA (0x0080) and caller user area
 	CALL SET_DEFAULT_DMA
+	CALL SWAP_LEAVE_USER
 
 	LD A,1
 	LD (FILE_IS_TRUNCATED),A
@@ -469,46 +464,16 @@ FBTS_WRITE_ERR:
 ;   Clobbers AF, BC, DE, HL.
 ;------------------------------------------------------------------------------
 FETCH_PAGE_FROM_SWAP:
-	; Determine Far RAM bank ID
-	LD HL,EXT_BANK_TABLE
-	LD E,B
-	LD D,0
-	ADD HL,DE
-	LD A,(HL)
-	LD (SWAP_BNK_ID),A
-
-	; Calculate number of slots to fetch
 	LD A,(SWAP_PAGE_NEW)
-	CALL CALC_PAGE_SLOT_COUNT
+	CALL SWAP_PREP_IO
 	JP Z,FPFS_DONE_SUCCESS
-
-	; 1. Set BDOS DMA to SWAP_IO_BUF once before loop
-	PUSH BC
-	LD DE,SWAP_IO_BUF
-	LD C,26
-	CALL BDOS_ENTRY
-	POP BC
-
-	; 2. Setup SWAP_FCB random record high bytes once before loop
-	LD A,(SWAP_PAGE_NEW)
-	LD (SWAP_FCB+34),A		; r1
-	XOR A
-	LD (SWAP_FCB+35),A		; r2
-
-	LD C,0				; C = slot index (0..N-1)
-	LD HL,0			; HL = Far RAM dest offset (0, 128, 256...)
 
 FPFS_SLOT_LOOP:
 	PUSH BC
 	PUSH HL
 
-	; Setup SWAP_FCB record r0 = C, r1 = SWAP_PAGE_NEW, r2 = 0
-	LD A,C
-	LD (SWAP_FCB+33),A		; r0
 	LD A,(SWAP_PAGE_NEW)
-	LD (SWAP_FCB+34),A		; r1
-	XOR A
-	LD (SWAP_FCB+35),A		; r2
+	CALL SWAP_SET_REC_A
 
 	; BDOS 33 (Read Random)
 	LD DE,SWAP_FCB
@@ -548,8 +513,9 @@ FPFS_READ_OK:
 	INC C
 	DJNZ FPFS_SLOT_LOOP
 
-	; Restore BDOS DMA to DEFAULT_DMA (0x0080)
+	; Restore BDOS DMA to DEFAULT_DMA (0x0080) and caller user area
 	CALL SET_DEFAULT_DMA
+	CALL SWAP_LEAVE_USER
 
 FPFS_DONE_SUCCESS:
 	OR A				; Carry = 0
@@ -588,6 +554,9 @@ SVB_LOOP:
 	CP C
 	JR Z,SVB_DONE
 	JR C,SVB_DONE
+	LD A,(HL)
+	CP 0FFH
+	JR Z,SVB_USE_EMPTY		; Free reclaimed bank -> immediate win
 	LD A,(SWAP_PAGE_TEMP)
 	SUB (HL)			; A = target - resident
 	JR NC,SVB_POS
@@ -602,6 +571,8 @@ SVB_NOT_MAX:
 	INC HL
 	INC C
 	JR SVB_LOOP
+SVB_USE_EMPTY:
+	LD B,C
 SVB_DONE:
 	RET
 
@@ -742,11 +713,7 @@ ENSURE_PAGE_RESIDENT:
 	XOR A
 	LD (SWAP_BANK_TEMP),A
 	LD A,(EXT_BANK_TABLE)		; Bank 0 ID
-	POP HL
-	POP DE
-	POP BC
-	OR A				; Carry = 0
-	RET
+	JP POP_HDB_OK_RET
 
 EPR_NOT_PAGE_0:
 	; Guard: Non-zero pages require at least 2 Far RAM banks
@@ -784,19 +751,10 @@ EPR_HIT:
 	LD D,0
 	ADD HL,DE
 	LD A,(HL)			; A = Far RAM Bank ID
-
-	POP HL
-	POP DE
-	POP BC
-	OR A				; Carry = 0
-	RET
+	JP POP_HDB_OK_RET
 
 EPR_FAULT_ERR:
-	POP HL
-	POP DE
-	POP BC
-	SCF				; Carry = 1
-	RET
+	JP POP_HDB_ERR_RET
 
 ;------------------------------------------------------------------------------
 ; ENSURE_PAGE_RESIDENT_DIRTY: Ensure page A is resident and mark bank dirty
@@ -924,6 +882,19 @@ IPS_NEXT_BANK:
 ; Preserves / Modifies:
 ;   Preserves BC, DE, HL; clobbers AF.
 ;------------------------------------------------------------------------------
+; CALC_SLOT_OFF_C: Compute HL = C * 128 (in-bank Far RAM slot offset)
+CALC_SLOT_OFF_C:
+	LD L,C
+	LD H,0
+	ADD HL,HL			; *2
+	ADD HL,HL			; *4
+	ADD HL,HL			; *8
+	ADD HL,HL			; *16
+	ADD HL,HL			; *32
+	ADD HL,HL			; *64
+	ADD HL,HL			; *128
+	RET
+
 WRITE_FAR_SLOT:
 	PUSH BC
 	PUSH DE
@@ -937,16 +908,7 @@ WRITE_FAR_SLOT:
 	JR C,WFS_ERR
 	LD (FAR_DEST_BANK),A
 
-	; far_offset = C * 128 = (C << 7)
-	LD L,C
-	LD H,0
-	ADD HL,HL			; *2
-	ADD HL,HL			; *4
-	ADD HL,HL			; *8
-	ADD HL,HL			; *16
-	ADD HL,HL			; *32
-	ADD HL,HL			; *64
-	ADD HL,HL			; *128
+	CALL CALC_SLOT_OFF_C
 	LD (FAR_DEST_ADDR),HL
 
 	; SYSSETCPY: D = Dest Bank, E = Src Bank, HL = 128
@@ -961,19 +923,10 @@ WRITE_FAR_SLOT:
 	LD HL,(FAR_LOCAL_ADDR)
 	LD DE,(FAR_DEST_ADDR)
 	CALL DO_SYSBNKCPY
-
-	POP HL
-	POP DE
-	POP BC
-	OR A				; Carry = 0
-	RET
+	JP POP_HDB_OK_RET
 
 WFS_ERR:
-	POP HL
-	POP DE
-	POP BC
-	SCF				; Carry = 1
-	RET
+	JP POP_HDB_ERR_RET
 
 ;------------------------------------------------------------------------------
 ; READ_FAR_SLOT: Read 128-byte line from Far RAM slot into local memory
@@ -1008,16 +961,7 @@ READ_FAR_SLOT:
 	JR C,RFS_ERR
 	LD (FAR_SRC_BANK),A
 
-	; far_offset = C * 128
-	LD L,C
-	LD H,0
-	ADD HL,HL			; *2
-	ADD HL,HL			; *4
-	ADD HL,HL			; *8
-	ADD HL,HL			; *16
-	ADD HL,HL			; *32
-	ADD HL,HL			; *64
-	ADD HL,HL			; *128
+	CALL CALC_SLOT_OFF_C
 	LD (FAR_SRC_ADDR),HL
 
 	; SYSSETCPY: D = Dest Bank (CPM_USER_BANK), E = Src Bank, HL = 128
@@ -1032,19 +976,10 @@ READ_FAR_SLOT:
 	LD HL,(FAR_SRC_ADDR)
 	LD DE,(FAR_LOCAL_ADDR)
 	CALL DO_SYSBNKCPY
-
-	POP HL
-	POP DE
-	POP BC
-	OR A				; Carry = 0
-	RET
+	JP POP_HDB_OK_RET
 
 RFS_ERR:
-	POP HL
-	POP DE
-	POP BC
-	SCF				; Carry = 1
-	RET
+	JP POP_HDB_ERR_RET
 
 
 ;------------------------------------------------------------------------------
