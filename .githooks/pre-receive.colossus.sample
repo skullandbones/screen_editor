@@ -5,18 +5,23 @@
 # Install on colossus (owned by root/admin, chmod 755):
 #   cp check_py_security.py /usr/local/libexec/se-py-audit/check_py_security.py
 #   cp security_policy.json /usr/local/libexec/se-py-audit/security_policy.json
+#   cp check_repo_security.py \
+#       /usr/local/libexec/se-py-audit/check_repo_security.py
+#   cp repo_security_policy.json \
+#       /usr/local/libexec/se-py-audit/repo_security_policy.json
 #   cp .githooks/pre-receive.colossus.sample \
 #       /git_repos/screen_editor.git/hooks/pre-receive
 #   chmod 755 /git_repos/screen_editor.git/hooks/pre-receive
 #
-# Because this hook uses an admin-owned copy of check_py_security.py and
-# security_policy.json outside the repository, neither '--no-verify' nor a
-# tampered commit can weaken or bypass the security gate.
+# Because this hook uses admin-owned copies of the scanners and policies
+# outside the repository, neither '--no-verify' nor a tampered commit can
+# weaken or bypass the security gates.
 
 set -euo pipefail
 
 AUDIT_DIR="${SE_AUDIT_DIR:-/usr/local/libexec/se-py-audit}"
 AUDIT_BIN="$AUDIT_DIR/check_py_security.py"
+REPO_AUDIT_BIN="$AUDIT_DIR/check_repo_security.py"
 ZERO_OID="0000000000000000000000000000000000000000"
 
 if [ ! -f "$AUDIT_BIN" ]; then
@@ -37,27 +42,42 @@ while read -r oldrev newrev refname; do
         range="$oldrev..$newrev"
     fi
 
-    # Extract changed .py blobs from newrev and scan against admin policy
-    py_list=$(git diff-tree -r --no-commit-id --name-only \
-        --diff-filter=ACM "$range" -- '*.py' || true)
-    if [ -z "$py_list" ]; then
+    # Extract changed files from newrev and audit with admin-owned policies
+    changed_list=$(git diff-tree -r --no-commit-id --name-only \
+        --diff-filter=ACM "$range" || true)
+    if [ -z "$changed_list" ]; then
         continue
     fi
 
-    files=()
+    py_files=()
+    repo_files=()
     while IFS= read -r rel; do
         [ -z "$rel" ] && continue
         mkdir -p "$tmpdir/$(dirname "$rel")"
         git show "$newrev:$rel" > "$tmpdir/$rel"
-        files+=("$tmpdir/$rel")
-    done <<< "$py_list"
+        case "$rel" in
+            *.py) py_files+=("$tmpdir/$rel") ;;
+            *)    repo_files+=("$tmpdir/$rel") ;;
+        esac
+    done <<< "$changed_list"
 
-    if [ "${#files[@]}" -gt 0 ]; then
+    if [ "${#py_files[@]}" -gt 0 ]; then
         if ! python3 "$AUDIT_BIN" \
             --root "$tmpdir" \
             --policy "$AUDIT_DIR/security_policy.json" \
-            "${files[@]}"; then
+            "${py_files[@]}"; then
             echo "[-] pre-receive: Push to $refname rejected by Python" \
+                 "security audit." >&2
+            exit 1
+        fi
+    fi
+
+    if [ -f "$REPO_AUDIT_BIN" ] && [ "${#repo_files[@]}" -gt 0 ]; then
+        if ! python3 "$REPO_AUDIT_BIN" \
+            --root "$tmpdir" \
+            --policy "$AUDIT_DIR/repo_security_policy.json" \
+            "${repo_files[@]}"; then
+            echo "[-] pre-receive: Push to $refname rejected by polyglot" \
                  "security audit." >&2
             exit 1
         fi
