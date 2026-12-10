@@ -1014,11 +1014,14 @@ def main() -> int:
         os.write(master, b"help\r")
         out_hp = read_until(master, b"git [CEXAMPLE]> ", timeout=10.0)
         plain_hp = strip_ansi(out_hp)
-        if (b"revert | merge (built-in editor)" not in plain_hp or
+        p_gcom = plain_hp.find(b"GIT.COM commands")
+        p_std = plain_hp.find(b"Standard Git examples")
+        if (p_gcom < 0 or p_std < 0 or p_gcom > p_std or
+                b"revert | merge (built-in editor)" not in plain_hp or
                 b"pager [on|off]" not in plain_hp):
             print(
-                f"[-] Step 4: Interactive help missing editor/pager note. "
-                f"Buffer: {repr(plain_hp[-300:])}",
+                f"[-] Step 4: Interactive help ordering or content invalid. "
+                f"Buffer: {repr(plain_hp[-350:])}",
                 flush=True,
             )
             return 1
@@ -1411,9 +1414,40 @@ def main() -> int:
                 flush=True,
             )
             return 1
+        # Verify single-shot `GIT HELP` shows GIT.COM commands before host help
+        os.write(master, b"GIT HELP\r")
+        out_gh = read_until(master, b"C>", timeout=15.0)
+        plain_gh = strip_ansi(out_gh)
+        idx_gc = plain_gh.find(b"CP/NET-GIT v1.2 - GIT.COM Commands:")
+        idx_sep = plain_gh.find(b"--- Standard Git Help ---")
+        idx_ex = plain_gh.find(b"EXEC|B=0|CMD=HELP")
+        if idx_gc < 0 or idx_sep < 0 or idx_ex < 0 or not (
+            idx_gc < idx_sep < idx_ex
+        ):
+            print(
+                f"[-] Step 6: GIT HELP ordering mismatch. "
+                f"idxs={(idx_gc, idx_sep, idx_ex)} "
+                f"Buffer: {repr(plain_gh[-400:])}",
+                flush=True,
+            )
+            return 1
+
+        # Verify `GIT HELP DIFF` passes straight to host git help diff
+        os.write(master, b"GIT HELP DIFF\r")
+        out_ghd = read_until(master, b"C>", timeout=15.0)
+        plain_ghd = strip_ansi(out_ghd)
+        if (b"CP/NET-GIT v1.2 - GIT.COM Commands:" in plain_ghd or
+                b"EXEC|B=0|CMD=HELP DIFF" not in plain_ghd):
+            print(
+                f"[-] Step 6: GIT HELP DIFF mismatch. "
+                f"Buffer: {repr(plain_ghd[-350:])}",
+                flush=True,
+            )
+            return 1
+
         print(
-            "[+] Step 6: GITMSG.TMP draft save, `-F` retry, and CLI "
-            "`GIT COMMIT --AMEND` verified.",
+            "[+] Step 6: GITMSG.TMP draft save, `-F` retry, CLI "
+            "`GIT COMMIT --AMEND`, and `GIT HELP` verified.",
             flush=True,
         )
 
