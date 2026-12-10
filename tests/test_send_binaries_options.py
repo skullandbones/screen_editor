@@ -472,7 +472,7 @@ def test_cli_all_dry_run_and_conflicts():
     out1 = r1.stdout + r1.stderr
     required = (
         "Target: J:", "SE.COM", "GIT.PRL", "SECZ80.PRL", "SEZGUIDE.TXT",
-        "STDIO.H", "C89TEST.C", "SIEVE.C", "HELLO.ASM",
+        "STDIO.H", "C89TEST.C", "SIEVE.C", "CEXGUIDE.TXT", "HELLO.ASM",
     )
     if r1.returncode != 0 or any(tok not in out1 for tok in required):
         print(f"[-] Step 8: --all --dry-run failed. Buffer: {repr(out1)}",
@@ -514,6 +514,95 @@ def test_cli_all_dry_run_and_conflicts():
     return True
 
 
+def test_namespace_clash_aborts():
+    """Validates namespace clash detection aborts with zero files sent."""
+    print("[*] Step 9: Validating namespace clash detection and abort...",
+          flush=True)
+    import shutil
+    import tempfile
+
+    script = os.path.join(repo_root, "send_binaries.py")
+    td = tempfile.mkdtemp(prefix="se_clash_")
+    try:
+        # 9a. Explicit CLI positional files with identical basename
+        d1 = os.path.join(td, "d1")
+        d2 = os.path.join(td, "d2")
+        os.makedirs(d1)
+        os.makedirs(d2)
+        f1 = os.path.join(d1, "FOO.TXT")
+        f2 = os.path.join(d2, "FOO.TXT")
+        with open(f1, "wb") as fp:
+            fp.write(b"one\r\n")
+        with open(f2, "wb") as fp:
+            fp.write(b"two\r\n")
+        res = subprocess.run(
+            [sys.executable, script, "--dry-run", f1, f2],
+            capture_output=True, text=True, check=False,
+        )
+        out = res.stdout + res.stderr
+        if (res.returncode == 0 or "namespace clash" not in out.lower()
+                or "no files transferred" not in out.lower()
+                or "FOO.TXT" not in out):
+            print(f"[-] Step 9: CLI clash did not abort. rc={res.returncode} "
+                  f"Buffer: {repr(out)}", flush=True)
+            return False
+
+        # 9b. send_batch() aborts immediately before opening serial port
+        ok_batch = send_binaries.send_batch(
+            port="/dev/nonexistent_se_port",
+            files=[f1, f2],
+        )
+        if ok_batch is not False:
+            print("[-] Step 9: send_batch() did not abort on clash.",
+                  flush=True)
+            return False
+
+        # 9c. Cross-group --all clash (docs/GITGUIDE.TXT vs examples/c/)
+        mock_repo = os.path.join(td, "repo_all")
+        os.makedirs(os.path.join(mock_repo, "docs"))
+        os.makedirs(os.path.join(mock_repo, "examples", "c"))
+        with open(os.path.join(mock_repo, "docs", "GITGUIDE.TXT"), "wb") as fp:
+            fp.write(b"doc\r\n")
+        with open(
+            os.path.join(mock_repo, "examples", "c", "GITGUIDE.TXT"), "wb"
+        ) as fp:
+            fp.write(b"clash\r\n")
+        try:
+            send_binaries.discover_binaries(mock_repo, all_cpm=True)
+            print("[-] Step 9: --all cross-group clash not detected.",
+                  flush=True)
+            return False
+        except send_binaries.NamespaceClashError as exc:
+            if "GITGUIDE.TXT" not in str(exc):
+                print(f"[-] Step 9: Missing filename in clash error: {exc}",
+                      flush=True)
+                return False
+
+        # 9d. Case-insensitive clash inside examples/c/ (foo.c vs FOO.C)
+        mock_c = os.path.join(td, "repo_ci")
+        os.makedirs(os.path.join(mock_c, "examples", "c"))
+        with open(os.path.join(mock_c, "examples", "c", "foo.c"), "wb") as fp:
+            fp.write(b"int a;\n")
+        with open(os.path.join(mock_c, "examples", "c", "FOO.C"), "wb") as fp:
+            fp.write(b"int b;\n")
+        try:
+            send_binaries.discover_binaries(mock_c, c_tests_only=True)
+            print("[-] Step 9: Case-insensitive clash not detected.",
+                  flush=True)
+            return False
+        except send_binaries.NamespaceClashError as exc:
+            if "FOO.C" not in str(exc):
+                print(f"[-] Step 9: Missing FOO.C in clash error: {exc}",
+                      flush=True)
+                return False
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+
+    print("[+] Step 9: Namespace clash detection & zero-transfer abort "
+          "verified.", flush=True)
+    return True
+
+
 def main():
     t0 = time.time()
     print("============================================================")
@@ -542,6 +631,9 @@ def main():
         sys.exit(1)
 
     if not test_cli_all_dry_run_and_conflicts():
+        sys.exit(1)
+
+    if not test_namespace_clash_aborts():
         sys.exit(1)
 
     elapsed = time.time() - t0
