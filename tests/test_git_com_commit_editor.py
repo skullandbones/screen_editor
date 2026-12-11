@@ -1422,7 +1422,7 @@ def main() -> int:
         os.write(master, b"GIT HELP\r")
         out_gh = read_until(master, b"C>", timeout=15.0)
         plain_gh = strip_ansi(out_gh)
-        idx_gc = plain_gh.find(b"CP/NET-GIT v1.2 - GIT.COM Commands:")
+        idx_gc = plain_gh.find(b"CP/NET-GIT v1.3 - GIT.COM Commands:")
         idx_sep = plain_gh.find(b"--- Standard Git Help ---")
         idx_ex = plain_gh.find(b"EXEC|B=0|CMD=HELP")
         if idx_gc < 0 or idx_sep < 0 or idx_ex < 0 or not (
@@ -1440,7 +1440,7 @@ def main() -> int:
         os.write(master, b"GIT HELP DIFF\r")
         out_ghd = read_until(master, b"C>", timeout=15.0)
         plain_ghd = strip_ansi(out_ghd)
-        if (b"CP/NET-GIT v1.2 - GIT.COM Commands:" in plain_ghd or
+        if (b"CP/NET-GIT v1.3 - GIT.COM Commands:" in plain_ghd or
                 b"EXEC|B=0|CMD=HELP DIFF" not in plain_ghd):
             print(
                 f"[-] Step 6: GIT HELP DIFF mismatch. "

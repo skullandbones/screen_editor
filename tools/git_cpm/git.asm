@@ -58,6 +58,7 @@ GIT_ERR_AUTH	EQU	01H
 GIT_ERR_LOCKED	EQU	02H
 GIT_ERR_DIS	EQU	03H
 GIT_ERR_COLL	EQU	06H
+GIT_ERR_WDRV	EQU	09H
 
 AUTH_WHITENED	EQU	01H
 CAP_ENABLED	EQU	01H
@@ -84,7 +85,7 @@ MAX_TAG_LEN	EQU	12
 MAX_USER_LEN	EQU	16
 MAX_PASS_LEN	EQU	24
 MAX_FILES	EQU	128
-ALL_MAX_FILES	EQU	512
+ALL_MAX_FILES	EQU	384
 MAX_UNSYNC_TAGS	EQU	32
 EDIT_MAX_LEN	EQU	220
 HIST_MAX	EQU	16
@@ -234,6 +235,7 @@ ST_DO_PROBE:
 ST_MARK_RDY:
 	LD	A,1
 	LD	(HOST_READY),A
+	CALL	SEND_CUR_DU
 ST_AUTH_OK:
 
 	; Dispatch built-in subcommands: INIT, CLONE, BIND, WORKTREE, SYNC
@@ -410,6 +412,11 @@ RUN_GIT_CMD:
 	LD	(CME_LOADED_TMP),A
 	; Pre-sync local tracked files (plus explicit ADD target if any)
 	CALL	DO_PRE_SYNC
+	JR	NC,RGC_PRE_OK
+	LD	A,(PKT_BUF)
+	CP	GIT_ERR_WDRV
+	JP	Z,CMD_DONE
+RGC_PRE_OK:
 
 	; Upload optional -F <FILE> commit/tag message body via sub=0
 	LD	A,(HAS_MSG_FILE)
@@ -1145,7 +1152,17 @@ HS_CHK_TAG:
 	CALL	CHECK_TAG_DRIVE_GUARD
 	JP	C,CMD_DONE
 	CALL	DO_PRE_SYNC
+	JR	NC,HS_DO_POST
+	LD	A,(PKT_BUF)
+	CP	GIT_ERR_WDRV
+	JP	Z,CMD_DONE
+HS_DO_POST:
 	CALL	DO_POST_SYNC
+	JR	NC,HS_SYNC_OK
+	LD	A,(PKT_BUF)
+	CP	GIT_ERR_WDRV
+	JP	Z,CMD_DONE
+HS_SYNC_OK:
 	LD	DE,MSG_SYNC_OK
 	CALL	PRINT_Z
 	LD	HL,ACTIVE_TAG
@@ -1365,6 +1382,7 @@ HWT_REMOVE:
 	XOR	A
 	LD	(WT_FLAGS),A
 	LD	(WT_TAG),A
+	LD	(ARG_DRIVE),A
 	CALL	SKIP_WORD
 HWTR_LP:
 	CALL	SKIP_SPACES
@@ -1378,9 +1396,17 @@ HWTR_LP:
 	JR	Z,HWTR_FRC
 	LD	A,(WT_TAG)
 	OR	A
-	JR	NZ,HWTR_SKP
+	JR	NZ,HWTR_POS2
 	LD	DE,WT_TAG
 	LD	B,MAX_TAG_LEN
+	CALL	COPY_TOK_UP
+	JR	HWTR_LP
+HWTR_POS2:
+	LD	A,(ARG_DRIVE)
+	OR	A
+	JR	NZ,HWTR_SKP
+	LD	DE,ARG_DRIVE
+	LD	B,6
 	CALL	COPY_TOK_UP
 	JR	HWTR_LP
 HWTR_FRC:
@@ -1394,7 +1420,7 @@ HWTR_SEND:
 	LD	A,(WT_TAG)
 	OR	A
 	JP	Z,HWT_USAGE
-	; Build FNC_GIT_WT sub=2: [sess, 2, flags, tlen, tag...]
+	; Build sub=2: [sess, 2, flags, tlen, tag..., (opt) dlen, du...]
 	LD	HL,PKT_BUF
 	LD	A,(SESS_ID)
 	LD	(HL),A
@@ -1412,6 +1438,18 @@ HWTR_SEND:
 	POP	HL
 	LD	(HL),B
 	EX	DE,HL
+	LD	A,(ARG_DRIVE)
+	OR	A
+	JR	Z,HWTR_LEN
+	PUSH	HL
+	INC	HL
+	EX	DE,HL
+	LD	HL,ARG_DRIVE
+	CALL	COPY_STR_COUNT
+	POP	HL
+	LD	(HL),B
+	EX	DE,HL
+HWTR_LEN:
 	LD	DE,PKT_BUF
 	OR	A
 	SBC	HL,DE
@@ -1429,6 +1467,7 @@ HWTR_SEND:
 	JP	CMD_DONE
 
 HWT_ADD:
+	; Option 1: GIT WORKTREE ADD [<TAG>] <BR> [--DRIVE <DU>] [-B]
 	; Defaults: WT_SRC=ACTIVE_TAG, ARG_DRIVE=CUR_DU, WT_FLAGS=AUTO(+CCP)
 	PUSH	HL
 	LD	HL,ACTIVE_TAG
@@ -1438,7 +1477,7 @@ HWT_ADD:
 	LD	DE,ARG_DRIVE
 	CALL	COPY_STR_Z
 	XOR	A
-	LD	(WT_TAG),A
+	LD	(WT_TOK1),A		; positional arg count (0, 1, 2)
 	LD	(WT_BRANCH),A
 	LD	A,(INTERACTIVE_MODE)
 	OR	A
@@ -1453,7 +1492,7 @@ HWTA_LP:
 	CALL	SKIP_SPACES
 	LD	A,(HL)
 	OR	A
-	JR	Z,HWTA_DN
+	JP	Z,HWTA_DN
 	PUSH	HL
 	LD	DE,KW_OPT_FROM
 	CALL	MATCH_WORD
@@ -1469,17 +1508,28 @@ HWTA_LP:
 	CALL	MATCH_WORD
 	POP	HL
 	JR	Z,HWTA_FLGB
-	LD	A,(WT_TAG)
+	LD	A,(WT_TOK1)
 	OR	A
 	JR	NZ,HWTA_POS2
-	LD	DE,WT_TAG
-	LD	B,MAX_TAG_LEN
-	CALL	COPY_TOK_UP
+	; 1st positional token -> provisionally WT_BRANCH (raw case)
+	LD	A,1
+	LD	(WT_TOK1),A
+	LD	DE,WT_BRANCH
+	LD	B,32
+	CALL	COPY_TOK_RAW
 	JR	HWTA_LP
 HWTA_POS2:
-	LD	A,(WT_BRANCH)
-	OR	A
+	CP	1
 	JR	NZ,HWTA_SKP
+	; 2nd positional token -> promote 1st to WT_SRC_TAG (upper), 2nd=BR
+	LD	A,2
+	LD	(WT_TOK1),A
+	PUSH	HL
+	LD	HL,WT_BRANCH
+	LD	DE,WT_SRC_TAG
+	LD	B,MAX_TAG_LEN
+	CALL	COPY_TOK_UP
+	POP	HL
 	LD	DE,WT_BRANCH
 	LD	B,32
 	CALL	COPY_TOK_RAW
@@ -1489,7 +1539,7 @@ HWTA_FROM:
 	CALL	SKIP_SPACES
 	LD	A,(HL)
 	OR	A
-	JR	Z,HWTA_DN
+	JP	Z,HWTA_DN
 	LD	DE,WT_SRC_TAG
 	LD	B,MAX_TAG_LEN
 	CALL	COPY_TOK_UP
@@ -1499,23 +1549,20 @@ HWTA_DRV:
 	CALL	SKIP_SPACES
 	LD	A,(HL)
 	OR	A
-	JR	Z,HWTA_DN
+	JP	Z,HWTA_DN
 	LD	DE,ARG_DRIVE
 	LD	B,6
 	CALL	COPY_TOK_UP
-	JR	HWTA_LP
+	JP	HWTA_LP
 HWTA_FLGB:
 	LD	A,(WT_FLAGS)
 	OR	WT_CREATE_BR
 	LD	(WT_FLAGS),A
 HWTA_SKP:
 	CALL	SKIP_WORD
-	JR	HWTA_LP
+	JP	HWTA_LP
 
 HWTA_DN:
-	LD	A,(WT_TAG)
-	OR	A
-	JP	Z,HWT_USAGE
 	LD	A,(WT_BRANCH)
 	OR	A
 	JP	Z,HWT_USAGE
@@ -1527,7 +1574,7 @@ HWTA_DN:
 	JP	CMD_DONE
 
 HWTA_SEND:
-	; Build sub=0: [sess,0,flags,slen,src,nlen,new,blen,br,dlen,du]
+	; Build sub=0: [sess,0,flags,slen,src,nlen=0,blen,br,dlen,du]
 	LD	HL,PKT_BUF
 	LD	A,(SESS_ID)
 	LD	(HL),A
@@ -1545,14 +1592,8 @@ HWTA_SEND:
 	POP	HL
 	LD	(HL),B
 	EX	DE,HL
-	PUSH	HL
+	LD	(HL),0			; nlen = 0 (Option 1: keep src tag)
 	INC	HL
-	EX	DE,HL
-	LD	HL,WT_TAG
-	CALL	COPY_STR_COUNT
-	POP	HL
-	LD	(HL),B
-	EX	DE,HL
 	PUSH	HL
 	INC	HL
 	EX	DE,HL
@@ -1583,14 +1624,14 @@ HWTA_SEND:
 	OR	A
 	JP	NZ,CMD_DONE
 
-	; If bound to current drive/user (or ANY), activate & sync files;
-	; else refresh metadata and prompt user to switch drives (Option A).
+	; If bound to current drive/user, activate & sync files;
+	; else refresh metadata and prompt user to switch drives.
 	CALL	IS_DRIVE_LOCAL
 	JR	NZ,HWTA_OTHER
-	LD	HL,WT_TAG
+	LD	HL,WT_SRC_TAG
 	LD	DE,ACTIVE_TAG
 	CALL	COPY_STR_Z
-	LD	HL,WT_TAG
+	LD	HL,WT_SRC_TAG
 	LD	DE,BASE_TAG
 	CALL	COPY_STR_Z
 	CALL	SYNC_META_FILES
@@ -1600,6 +1641,34 @@ HWTA_OTHER:
 	CALL	SYNC_META_FILES
 	CALL	PRINT_SWITCH_HINT
 	JP	CMD_DONE
+
+; Register active CP/M drive/user with host via FNC_GIT_WT sub=4 (WT_SET_DU)
+SEND_CUR_DU:
+	LD	A,(CUR_DU)
+	OR	A
+	RET	Z
+	LD	HL,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),4			; sub = 4 WT_SET_DU
+	INC	HL
+	PUSH	HL
+	INC	HL
+	EX	DE,HL
+	LD	HL,CUR_DU
+	CALL	COPY_STR_COUNT
+	POP	HL
+	LD	(HL),B
+	EX	DE,HL
+	LD	DE,PKT_BUF
+	OR	A
+	SBC	HL,DE
+	LD	A,L
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_WT
+	LD	(RPC_FNC),A
+	JP	DO_RPC
 
 ; Print length-prefixed ASCII message at PKT_BUF+1 (+ CRLF)
 PRINT_PKT_MSG:
@@ -2661,6 +2730,7 @@ HMD_PRB_OK:
 HMD_MARK_RDY:
 	LD	A,1
 	LD	(HOST_READY),A
+	CALL	SEND_CUR_DU
 
 HMD_HOST_RDY:
 	; Preserve ACTIVE_TAG and ALLOW_TOOLS while scanning target repos
@@ -3370,6 +3440,7 @@ HUS_DC_PRB:
 HUS_DC_MRK:
 	LD	A,1
 	LD	(HOST_READY),A
+	CALL	SEND_CUR_DU
 HUS_DC_RDY:
 	; Save ACTIVE_TAG and ALLOW_TOOLS while hashing each target [TAG]
 	LD	HL,ACTIVE_TAG
@@ -3929,7 +4000,7 @@ ITC_OK:
 	RET
 
 ;------------------------------------------------------------------------------
-; Offline Drive/Manifest Scan Helpers (ALL_LIST up to 512 entries)
+; Offline Drive/Manifest Scan Helpers (ALL_LIST up to 384 entries)
 ;------------------------------------------------------------------------------
 CLEAR_ALL_LIST:
 	LD	HL,0
@@ -4410,6 +4481,7 @@ HH_DO_HOST:
 HH_MARK:
 	LD	A,1
 	LD	(HOST_READY),A
+	CALL	SEND_CUR_DU
 HH_READY:
 	POP	AF
 	OR	A
@@ -7293,6 +7365,10 @@ SLH_FINISH_TX:
 	OR	A
 	RET
 SLH_ERR:
+	CP	GIT_ERR_WDRV
+	JR	NZ,SLH_RET_C
+	CALL	PRINT_PKT_MSG
+SLH_RET_C:
 	SCF
 	RET
 
@@ -7893,6 +7969,12 @@ DGE_COMM:
 	SCF
 	RET
 DGE_ERR:
+	CP	GIT_ERR_WDRV
+	JR	NZ,DGE_GEN
+	CALL	PRINT_PKT_MSG
+	SCF
+	RET
+DGE_GEN:
 	LD	DE,MSG_EXEC_ERR
 	CALL	PRINT_Z
 	SCF
@@ -11210,7 +11292,7 @@ MSG_CLONE_CAN:	DB	"Clone cancelled.",0DH,0AH,0
 MSG_MAP_ARR:	DB	" -> ",0
 MSG_REPOS_HDR:	DB	"CP/NET-GIT Repositories (CONFIG.GIT):",0DH,0AH,0
 MSG_REPOS_FTR:	DB	"Use: GIT REPOS <TAG> for files, "
-		DB	"GIT USE <TAG> to switch.",0DH,0AH,0
+		DB	"GIT WORKTREE LIST for all drives.",0DH,0AH,0
 MSG_NO_CFG:	DB	"No repos found (CONFIG.GIT missing). "
 		DB	"Run GIT SYNC or GIT INIT.",0DH,0AH,0
 MSG_REPO_404:	DB	"Error: Repo not found in CONFIG.GIT: ",0
@@ -11320,11 +11402,11 @@ MSG_SYNC_DEL:	DB	"[SYNC] Deleted ",0
 MSG_SYNC_CRC:	DB	"[SYNC] CRC32 mismatch: ",0
 MSG_SYNC_ABRT:	DB	" (aborted)",0DH,0AH,0
 MSG_BIND_USE:	DB	"Usage: GIT BIND [<TAG>] [<DU>|ANY]",0DH,0AH,0
-MSG_WT_USE:	DB	"Usage: GIT WORKTREE ADD <TAG> <BR> "
-		DB	"[--FROM <SRC>] [--DRIVE <DU>]",0DH,0AH
+MSG_WT_USE:	DB	"Usage: GIT WORKTREE ADD [TAG] <BR> "
+		DB	"[--DRIVE <DU>] [-B]",0DH,0AH
 		DB	"       GIT WORKTREE LIST",0DH,0AH
-		DB	"       GIT WORKTREE REMOVE <TAG> [--FORCE]"
-		DB	0DH,0AH,0
+		DB	"       GIT WORKTREE REMOVE <TAG> [<DU>] "
+		DB	"[--FORCE]",0DH,0AH,0
 MSG_SW_HINT1:	DB	"Switch to ",0
 MSG_SW_HINT2:	DB	" and run GIT SYNC to populate local files."
 		DB	0DH,0AH,0
@@ -11516,8 +11598,8 @@ TAG_LIST	EQU	UNSYNC_LIST + (ALL_MAX_FILES * 11)
 HIST_DRAFT	EQU	TAG_LIST + (MAX_UNSYNC_TAGS * 13)
 HIST_BUF	EQU	HIST_DRAFT + HIST_STRIDE
 ; Mutually exclusive scratch overlays (keep LOCAL_STACK well below 0xCFC0):
-;   - CME_BUF (3,840B) overlays UNSYNC_LIST (5,632B)
-;   - FILE_LIST (1,408B) + CLONE_* (300B) overlay ALL_LIST (5,632B)
+;   - CME_BUF (3,840B) overlays UNSYNC_LIST (4,224B)
+;   - FILE_LIST (1,408B) + CLONE_* (300B) overlay ALL_LIST (4,224B)
 CME_BUF		EQU	UNSYNC_LIST
 FILE_LIST	EQU	ALL_LIST
 CLONE_SUBDIR	EQU	ALL_LIST + (MAX_FILES * 11)

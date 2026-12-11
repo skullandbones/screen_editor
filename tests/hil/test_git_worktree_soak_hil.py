@@ -13,25 +13,21 @@ Port B (:7002):
           J0:, GIT INIT WTAPP (auto-binds J0:), GIT BIND WTAPP J0: idempotency,
           GIT ADD MAIN.ASM, GIT COMMIT on branch main, verify host
           .git/cpnet_bind.json (drive=J0:, clean git status).
-  Step 3: GIT WORKTREE ADD WTAPP_DEV dev --DRIVE J1:, GIT WORKTREE LIST,
-          duplicate-branch refusal (dev on J2:), Option A cross-drive guards
-          on J0: (GIT USE WTAPP_DEV, GIT @WTAPP_DEV STATUS), and GIT REPOS.
-  Step 4: Switch to USER 1 (J1:), run GIT SYNC (auto-selects WTAPP_DEV &
-          downloads MAIN.ASM), verify J1: Option A guardrail (@WTAPP STATUS),
-          and verify GIT.COM interactive status on dev.
+  Step 3: GIT WORKTREE ADD WTAPP dev --DRIVE J1:, GIT WORKTREE LIST,
+          duplicate-branch refusal (dev on J2:), and J0:-scoped GIT REPOS.
+  Step 4: Switch to USER 1 (J1:), run GIT SYNC (auto-selects WTAPP on dev &
+          downloads MAIN.ASM), and verify GIT.COM status on dev.
   Step 5: On J1:, launch SE.COM MAIN.ASM, edit to V2, open GIT.PRL (Ctrl+P),
-          verify Repo:WTAPP_DEV / Drive:J1:, test Up-Arrow (3 ms jitter)
-          history hygiene, test Ctrl+R Repo Switcher Down-Arrow (3 ms jitter)
-          & Option A refusal when picking WTAPP (bound to J0:), run worktree
-          list, commit V2 MAIN.ASM + new DEVONLY.ASM on dev, verify J0:
-          MAIN.ASM remains untouched V1!
+          verify Repo:WTAPP / Drive:J1:, test Up-Arrow (3 ms jitter)
+          history hygiene, run worktree list, commit V2 MAIN.ASM + new
+          DEVONLY.ASM on dev, verify J0: MAIN.ASM remains untouched V1!
   Step 6: Switch to USER 0 (J0:), verify GIT DIFF main..dev, promote dev ->
           main via GIT MERGE --no-ff dev (auto post-sync downloads V2 MAIN.ASM
           and DEVONLY.ASM onto J0:), then in SE.COM + GIT.PRL on J0: run
-          worktree add WTAPP_HOT hotfix --drive J2:, worktree list (3 rows),
-          and worktree remove WTAPP_HOT.
-  Step 7: Verify primary repo removal refusal (GIT WORKTREE REMOVE WTAPP),
-          clean GIT WORKTREE REMOVE WTAPP_DEV + host prune, User 0 prompt,
+          worktree add WTAPP hotfix --drive J2:, worktree list (3 rows),
+          and worktree remove WTAPP J2:.
+  Step 7: Verify primary repo removal refusal (GIT WORKTREE REMOVE WTAPP J0:),
+          clean GIT WORKTREE REMOVE WTAPP J1: + host prune, User 0 prompt,
           clean host git status / worktree list, and 100% Port A XMODEM-CRC
           SHA-256 verification of promoted J0:MAIN.ASM & J0:DEVONLY.ASM.
 """
@@ -391,14 +387,15 @@ def run_single_cycle(
           "V1 committed cleanly.", flush=True)
 
     # ------------------------------------------------------------------
-    # Step 3: GIT WORKTREE ADD J1:, LIST, dup-branch & Option A guards
+    # Step 3: GIT WORKTREE ADD (same tag WTAPP on J1:), LIST, dup-branch
     # ------------------------------------------------------------------
-    print(f"[*] Step 3: {tag} Testing GIT WORKTREE ADD WTAPP_DEV dev "
-          "--DRIVE J1:, LIST, dup-branch & J0: Option A guards...", flush=True)
+    print(f"[*] Step 3: {tag} Testing GIT WORKTREE ADD WTAPP dev "
+          "--DRIVE J1:, LIST, dup-branch & J0:-scoped GIT REPOS...",
+          flush=True)
     out_wa, ok = run_git_cmd(
-        drv, "GIT WORKTREE ADD WTAPP_DEV dev --DRIVE J1:", username, password
+        drv, "GIT WORKTREE ADD WTAPP dev --DRIVE J1:", username, password
     )
-    if (not ok or b"Worktree [WTAPP_DEV]" not in out_wa
+    if (not ok or b"Worktree [WTAPP]" not in out_wa
             or b"J1:" not in out_wa
             or b"Switch to J1: and run GIT SYNC" not in out_wa):
         return False, (
@@ -407,50 +404,37 @@ def run_single_cycle(
 
     out_wl, ok = run_git_cmd(drv, "GIT WORKTREE LIST", username, password)
     if (not ok or b"WTAPP" not in out_wl or b"J0:" not in out_wl
-            or b"WTAPP_DEV" not in out_wl or b"J1:" not in out_wl
-            or b"[worktree of WTAPP]" not in out_wl):
+            or b"J1:" not in out_wl or b"[primary]" not in out_wl
+            or b"[worktree]" not in out_wl):
         return False, (
             f"Step 3: GIT WORKTREE LIST mismatch. "
             f"Buffer: {repr(out_wl[-350:])}"
         )
 
-    # Duplicate branch refusal (branch dev already checked out in WTAPP_DEV)
+    # Duplicate branch refusal (branch dev already checked out on J1:)
     out_dup, ok = run_git_cmd(
-        drv, "GIT WORKTREE ADD WTAPP_DUP dev --DRIVE J2:", username, password
+        drv, "GIT WORKTREE ADD WTAPP dev --DRIVE J2:", username, password
     )
-    if not ok or b"Worktree [WTAPP_DUP]" in out_dup:
+    if not ok or b"bound to J2:" in out_dup:
         return False, (
             f"Step 3: Duplicate branch worktree was not rejected! "
             f"Buffer: {repr(out_dup[-300:])}"
         )
 
-    want_j0_err = (
-        b"Error: [WTAPP_DEV] is bound to J1: "
-        b"(currently on J0:). Switch to J1: first."
-    )
-    for gcmd in ("GIT USE WTAPP_DEV", "GIT @WTAPP_DEV STATUS"):
-        out_g, ok = run_git_cmd(drv, gcmd, username, password)
-        if not ok or want_j0_err not in out_g:
-            return False, (
-                f"Step 3: Option A guard failed for {gcmd!r}. "
-                f"Buffer: {repr(out_g[-300:])}"
-            )
-
     out_rp, ok = run_git_cmd(drv, "GIT REPOS", username, password)
-    if (not ok or b"DRIVE=J0:" not in out_rp or b"DRIVE=J1:" not in out_rp
-            or b"WORKTREE_OF=WTAPP" not in out_rp):
+    if (not ok or b"DRIVE=J0:" not in out_rp or b"DRIVE=J1:" in out_rp):
         return False, (
-            f"Step 3: GIT REPOS missing worktree metadata. "
+            f"Step 3: GIT REPOS J0: scoping mismatch. "
             f"Buffer: {repr(out_rp[-350:])}"
         )
-    print(f"[+] Step 3: {tag} Worktree ADD/LIST, duplicate-branch guard, "
-          "J0: Option A guards, and GIT REPOS passed.", flush=True)
+    print(f"[+] Step 3: {tag} Same-tag Worktree ADD/LIST, duplicate-branch "
+          "guard, and J0:-scoped GIT REPOS passed.", flush=True)
 
     # ------------------------------------------------------------------
-    # Step 4: USER 1 (J1:) GIT SYNC + J1: Option A guardrail
+    # Step 4: USER 1 (J1:) GIT SYNC + J1: status on dev
     # ------------------------------------------------------------------
     print(f"[*] Step 4: {tag} Switching to USER 1 (J1:), running GIT SYNC "
-          "& testing J1: Option A guardrail...", flush=True)
+          "& verifying dev branch...", flush=True)
     out_u1, ok = send_cpm_cmd(drv, "USER 1", timeout=15.0)
     if not ok:
         return False, (
@@ -464,24 +448,14 @@ def run_single_cycle(
             f"Step 4: J1: GIT SYNC failed. Buffer: {repr(out_sy[-350:])}"
         )
 
-    want_j1_err = (
-        b"Error: [WTAPP] is bound to J0: "
-        b"(currently on J1:). Switch to J0: first."
-    )
-    out_g1, ok = run_git_cmd(drv, "GIT @WTAPP STATUS", username, password)
-    if not ok or want_j1_err not in out_g1:
-        return False, (
-            f"Step 4: J1: Option A guard failed. Buffer: {repr(out_g1[-300:])}"
-        )
-
     out_st1, ok = run_git_cmd(drv, "GIT STATUS", username, password)
     if not ok or b"On branch dev" not in out_st1:
         return False, (
             f"Step 4: J1: GIT STATUS did not auto-select dev. "
             f"Buffer: {repr(out_st1[-300:])}"
         )
-    print(f"[+] Step 4: {tag} J1: GIT SYNC auto-selected WTAPP_DEV (dev) "
-          "and enforced J1: Option A guardrail.", flush=True)
+    print(f"[+] Step 4: {tag} J1: GIT SYNC auto-selected WTAPP (dev) "
+          "cleanly.", flush=True)
 
     # ------------------------------------------------------------------
     # Step 5: On J1:, SE.COM edit V2 + DEVONLY.ASM, GIT.PRL arrow hygiene,
@@ -539,17 +513,17 @@ def run_single_cycle(
 
     # Launch GIT.PRL on J1:
     out_gp, ok = open_git_prl(drv, username, password)
-    if not ok or b"WTAPP_DEV" not in out_gp or b"Drive:J1:" not in out_gp:
+    if not ok or b"WTAPP" not in out_gp or b"Drive:J1:" not in out_gp:
         return False, (
-            f"Step 5: GIT.PRL on J1: did not auto-select WTAPP_DEV/J1:. "
+            f"Step 5: GIT.PRL on J1: did not auto-select WTAPP/J1:. "
             f"Buffer: {repr(out_gp[-350:])}"
         )
 
     # Run worktree list inside GIT.PRL
     out_pwl, ok = run_git_prl_cmd(
-        drv, "worktree list", b"[worktree of WTAPP]", timeout=25.0
+        drv, "worktree list", b"[worktree]", timeout=25.0
     )
-    if not ok or b"WTAPP_DEV" not in out_pwl:
+    if not ok or b"WTAPP" not in out_pwl or b"J1:" not in out_pwl:
         return False, (
             f"Step 5: GIT.PRL worktree list failed. "
             f"Buffer: {repr(out_pwl[-350:])}"
@@ -568,45 +542,6 @@ def run_single_cycle(
     # Clear recalled command via Backspace x 14
     send_slow(drv, b"\x08" * 14, delay=0.02)
     time.sleep(0.2)
-
-    # Test Ctrl+R Repo Switcher with Down-Arrow (3 ms jitter!):
-    # On J1:, CONFIG.GIT lists [WTAPP] (J0:) and [WTAPP_DEV] (J1:).
-    # Picking [WTAPP] (entry 0) MUST display Option A cross-drive error;
-    # Down-Arrow MUST move highlight to [WTAPP_DEV] without aborting modal!
-    drv.drain(0.2)
-    drv.write(b"\x12")  # Ctrl+R
-    _, p_rm, ok = read_plain_until(drv, b"WTAPP_DEV", timeout=12.0)
-    if not ok or b"WTAPP" not in p_rm:
-        return False, (
-            f"Step 5: GIT.PRL Ctrl+R Repo Switcher missing repos. "
-            f"Buffer: {repr(p_rm[-350:])}"
-        )
-    # Verify Down-Arrow (3 ms jitter) moves selection to WTAPP_DEV, then
-    # Up-Arrow (3 ms jitter) returns to WTAPP, then Enter triggers Option A
-    drv.drain(0.15)
-    send_slow(drv, b"\x1b[B", delay=0.003)
-    _, p_dn, ok_dn = read_plain_until(drv, b"> [WTAPP_DEV]", timeout=8.0)
-    if not ok_dn:
-        return False, (
-            f"Step 5: GIT.PRL Ctrl+R Down-Arrow (3 ms jitter) failed! "
-            f"Buffer: {repr(p_dn[-350:])}"
-        )
-    drv.drain(0.15)
-    send_slow(drv, b"\x1b[A", delay=0.003)
-    _, p_up, ok_up = read_plain_until(drv, b"> [WTAPP]", timeout=8.0)
-    if not ok_up:
-        return False, (
-            f"Step 5: GIT.PRL Ctrl+R Up-Arrow (3 ms jitter) failed! "
-            f"Buffer: {repr(p_up[-350:])}"
-        )
-    drv.drain(0.15)
-    drv.write(b"\r")
-    _, p_gd, ok_gd = read_plain_until(drv, b"bound to J0:", timeout=12.0)
-    if not ok_gd or b"Switch to J0: first." not in p_gd:
-        return False, (
-            f"Step 5: GIT.PRL Ctrl+R Option A cross-drive guard failed. "
-            f"Buffer: {repr(p_gd[-350:])}"
-        )
 
     # Stage & commit MAIN.ASM and DEVONLY.ASM on dev from GIT.PRL
     out_pa1, ok = run_git_prl_cmd(
@@ -705,30 +640,30 @@ def run_single_cycle(
         )
 
     out_hadd, ok = run_git_prl_cmd(
-        drv, "worktree add WTAPP_HOT hotfix --drive J2:",
-        b"WTAPP_HOT", timeout=35.0,
+        drv, "worktree add WTAPP hotfix --drive J2:",
+        b"J2:", timeout=35.0,
     )
-    if not ok or b"J2:" not in out_hadd:
+    if not ok or b"WTAPP" not in out_hadd:
         return False, (
-            f"Step 6: GIT.PRL worktree add WTAPP_HOT failed. "
+            f"Step 6: GIT.PRL worktree add WTAPP hotfix failed. "
             f"Buffer: {repr(out_hadd[-350:])}"
         )
 
     out_hlst, ok = run_git_prl_cmd(
-        drv, "worktree list", b"WTAPP_HOT", timeout=25.0
+        drv, "worktree list", b"hotfix", timeout=25.0
     )
-    if not ok or b"WTAPP_DEV" not in out_hlst or b"J2:" not in out_hlst:
+    if not ok or b"J1:" not in out_hlst or b"J2:" not in out_hlst:
         return False, (
             f"Step 6: GIT.PRL worktree list missing 3 worktrees. "
             f"Buffer: {repr(out_hlst[-350:])}"
         )
 
     out_hrm, ok = run_git_prl_cmd(
-        drv, "worktree remove WTAPP_HOT", b"Removed", timeout=30.0
+        drv, "worktree remove WTAPP J2:", b"Removed", timeout=30.0
     )
-    if not ok or b"WTAPP_HOT" not in out_hrm:
+    if not ok or b"J2:" not in out_hrm:
         return False, (
-            f"Step 6: GIT.PRL worktree remove WTAPP_HOT failed. "
+            f"Step 6: GIT.PRL worktree remove WTAPP J2: failed. "
             f"Buffer: {repr(out_hrm[-350:])}"
         )
 
@@ -747,12 +682,12 @@ def run_single_cycle(
           "worktree add/list/remove passed.", flush=True)
 
     # ------------------------------------------------------------------
-    # Step 7: Primary removal refusal, remove WTAPP_DEV, host & SHA-256
+    # Step 7: Primary removal refusal, remove WTAPP J1:, host & SHA-256
     # ------------------------------------------------------------------
-    print(f"[*] Step 7: {tag} Verifying primary removal guard, WTAPP_DEV "
+    print(f"[*] Step 7: {tag} Verifying primary removal guard, WTAPP J1: "
           "cleanup/prune, User 0, and J0: XMODEM SHA-256...", flush=True)
     out_pr, ok = run_git_cmd(
-        drv, "GIT WORKTREE REMOVE WTAPP", username, password
+        drv, "GIT WORKTREE REMOVE WTAPP J0:", username, password
     )
     if not ok or b"Cannot remove primary repo" not in out_pr:
         return False, (
@@ -761,16 +696,16 @@ def run_single_cycle(
         )
 
     out_rm, ok = run_git_cmd(
-        drv, "GIT WORKTREE REMOVE WTAPP_DEV", username, password
+        drv, "GIT WORKTREE REMOVE WTAPP J1:", username, password
     )
     if not ok or b"Removed" not in out_rm:
         return False, (
-            f"Step 7: GIT WORKTREE REMOVE WTAPP_DEV failed. "
+            f"Step 7: GIT WORKTREE REMOVE WTAPP J1: failed. "
             f"Buffer: {repr(out_rm[-300:])}"
         )
 
     out_wl2, ok = run_git_cmd(drv, "GIT WORKTREE LIST", username, password)
-    if not ok or b"WTAPP_DEV" in out_wl2 or b"[primary]" not in out_wl2:
+    if not ok or b"J1:" in out_wl2 or b"[primary]" not in out_wl2:
         return False, (
             f"Step 7: Stale worktree left in LIST. "
             f"Buffer: {repr(out_wl2[-300:])}"
@@ -780,8 +715,8 @@ def run_single_cycle(
     host_wt = git_host(repo_dir, "worktree", "list", "--porcelain")
     if host_wt.count("worktree ") != 1:
         return False, f"Step 7: Host worktree list not pruned:\n{host_wt}"
-    if os.path.exists(os.path.join(git_root, "wtapp_dev")):
-        return False, "Step 7: Host directory wtapp_dev still exists!"
+    if os.path.exists(os.path.join(git_root, "wtapp__j1")):
+        return False, "Step 7: Host directory wtapp__j1 still exists!"
     if git_host(repo_dir, "status", "--porcelain").strip() != "":
         return False, "Step 7: Host primary repo dirty after merge/remove!"
 
