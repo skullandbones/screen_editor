@@ -301,7 +301,8 @@ PROC show plugin palette = VOID: (
     set is splash screen(1);
     INT active rows, active cols;
     hal console get size(active rows, active cols);
-    INT vis rows = (num items > 8 | 8 | num items);
+    INT max vis = (active rows >= 32 | 16 | 8);
+    INT vis rows = (num items > max vis | max vis | num items);
     INT width = 50;
     INT height = vis rows + 6;
     INT avail rows = active rows - 1;

@@ -532,7 +532,8 @@ public final class PluginManager {
         int[] dims = HAL.getSize();
         int activeRows = dims[0], activeCols = dims[1];
 
-        int visRows = Math.min(numItems, 8);
+        int maxVis = (activeRows >= 32) ? PLUGIN_MAX_SLOTS : 8;
+        int visRows = Math.min(numItems, maxVis);
         int width = 50;
         int height = visRows + 6;
         int top = (activeRows > height) ? ((activeRows - height) / 2) + 1 : 1;

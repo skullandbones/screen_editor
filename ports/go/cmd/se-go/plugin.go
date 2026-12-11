@@ -1056,9 +1056,13 @@ func showPluginPaletteCtx(ctx int) {
 	}
 
 	activeRows, activeCols := getActiveDims()
+	maxVis := 8
+	if activeRows >= 32 {
+		maxVis = pluginMaxSlots
+	}
 	visRows := len(activeIndices)
-	if visRows > 8 {
-		visRows = 8
+	if visRows > maxVis {
+		visRows = maxVis
 	}
 	width := uint8(50)
 	height := uint8(visRows + 6)

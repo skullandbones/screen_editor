@@ -972,7 +972,8 @@ void show_plugin_palette_ctx(uint8_t ctx)
         break;
     }
 
-    uint8_t vis_rows = (num_items > 8) ? 8 : num_items;
+    uint8_t max_vis = (g_active_rows >= 32) ? PLUGIN_MAX_SLOTS : 8;
+    uint8_t vis_rows = (num_items > max_vis) ? max_vis : num_items;
     uint8_t scroll_top = 0;
 
     height = (uint8_t)(vis_rows + 6);

@@ -4,7 +4,7 @@
   "ports/python/se/plugin.py": {
    "rules": ["PYSEC-007"],
    "reason": "Loads compiled Linux .so editor plugins via ctypes.CDLL.",
-   "sha256": "c7ff8cb5291c9464f533a2858a9eb22648abb451cdca9d2583d8fd0cc67f622c"
+   "sha256": "d8108b610e862c666944fa8cc8a686f3a041800ffdc6c7b4f251e32c9ab3704b"
   },
   "send_binaries.py": {
    "rules": ["PYSEC-011"],
