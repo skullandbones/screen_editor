@@ -71,11 +71,16 @@ CAP_AUTH_FILE = 0x04
 
 FLAG_MORE_DATA = 0x01
 FLAG_SHELL_EOF = 0x02
+FLAG_RX_RLE = 0x04
+RLE_ESC = 0xFF
+OPEN_FLAG_RLE = 0x01
+OPEN_FLAG_FAST_IO = 0x02
 
 AUTH_MODE_WHITENED_PASS = 0x01
 AUTH_MODE_SHA256_CHAL = 0x02
 
 MAX_RX_CHUNK = 104       # Fits 128B BDOS 67 DMA even with 14B SEC v2.0 AEAD
+MAX_RX_HBIOS = 224       # Direct HBIOS 256B frame (224 + 3 + 14 = 241 <= 255)
 MAX_RING_BYTES = 32768
 TERM_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,16}$")
 
@@ -304,6 +309,9 @@ class _TermSession:
     token: bytes = field(default_factory=lambda: os.urandom(8))
     last_cpm_ticks: Optional[int] = None
     crypto: Optional[CryptoSession] = None
+    rle_enabled: bool = False
+    fast_plain_io: bool = False
+    max_rx_chunk: int = MAX_RX_CHUNK
 
     def start_pty(
         self,
@@ -414,7 +422,7 @@ class _TermSession:
         deadline = time.monotonic() + settle_s
         while True:
             with self.rx_lock:
-                if len(self.rx_buf) >= MAX_RX_CHUNK or self.eof:
+                if len(self.rx_buf) >= self.max_rx_chunk or self.eof:
                     return
                 self.rx_ready.clear()
             rem = deadline - time.monotonic()
@@ -428,6 +436,54 @@ class _TermSession:
             del self.rx_buf[:len(chunk)]
             more = len(self.rx_buf) > 0
         return chunk, more
+
+    def read_chunk_rle(
+        self, max_len: int = MAX_RX_CHUNK
+    ) -> tuple[bytes, bool, bool]:
+        """Read up to max_len wire bytes, using lossless RLE when beneficial.
+
+        Returns (wire_bytes, more_data, is_rle). RLE token format:
+        [0xFF, count(1..255), byte] for runs >= 4 or literal 0xFF.
+        """
+        with self.rx_lock:
+            n = len(self.rx_buf)
+            if n == 0:
+                return b"", False, False
+            if not self.rle_enabled or max_len < 4:
+                chunk = bytes(self.rx_buf[:max_len])
+                del self.rx_buf[:len(chunk)]
+                return chunk, len(self.rx_buf) > 0, False
+
+            buf = self.rx_buf
+            out = bytearray()
+            pos = 0
+            while pos < n:
+                b = buf[pos]
+                run = 1
+                lim = min(n, pos + 255)
+                while pos + run < lim and buf[pos + run] == b:
+                    run += 1
+                if run >= 4 or b == RLE_ESC:
+                    if len(out) + 3 > max_len:
+                        break
+                    out.append(RLE_ESC)
+                    out.append(run)
+                    out.append(b)
+                    pos += run
+                else:
+                    if len(out) + 1 > max_len:
+                        break
+                    out.append(b)
+                    pos += 1
+
+            raw_lim = min(n, max_len)
+            if pos > raw_lim or (pos == n and len(out) < n):
+                del self.rx_buf[:pos]
+                return bytes(out), len(self.rx_buf) > 0, True
+
+            chunk = bytes(self.rx_buf[:raw_lim])
+            del self.rx_buf[:raw_lim]
+            return chunk, len(self.rx_buf) > 0, False
 
     def resize(self, cols: int, rows: int) -> None:
         if self.master_fd is not None:
@@ -677,15 +733,24 @@ class CpnetTermService:
         if not self.enabled:
             return bytes([TERM_ERR_DISABLED])
         if not encrypted and not self.allow_insecure_auth:
-            print(
-                f"[-] [CP/NET-SEC] Rejected unencrypted TERM RPC 0x{fnc:02X} "
-                f"from sid=0x{sid:02X} (CP/NET-SEC v2.0 encryption required).",
-                flush=True,
-            )
-            return bytes([TERM_ERR_AUTH])
+            # Allow opt-in unencrypted terminal I/O ONLY if authorized inside
+            # encrypted FNC_TERM_OPEN for this exact authenticated session.
+            allow_fast = False
+            if fnc in (FNC_TERM_IO, FNC_TERM_RESIZE, FNC_TERM_CLOSE):
+                sess = self._get_authed_session(sid, payload)
+                if sess is not None and sess.fast_plain_io:
+                    allow_fast = True
+            if not allow_fast:
+                print(
+                    f"[-] [CP/NET-SEC] Rejected unencrypted TERM RPC "
+                    f"0x{fnc:02X} from sid=0x{sid:02X} "
+                    f"(CP/NET-SEC v2.0 encryption required).",
+                    flush=True,
+                )
+                return bytes([TERM_ERR_AUTH])
 
         if fnc == FNC_TERM_OPEN:
-            return self._handle_open(sid, payload)
+            return self._handle_open(sid, payload, encrypted=encrypted)
         if fnc == FNC_TERM_IO:
             return self._handle_io(sid, payload)
         if fnc == FNC_TERM_RESIZE:
@@ -887,7 +952,9 @@ class CpnetTermService:
         sess.last_active = time.monotonic()
         return sess
 
-    def _handle_open(self, sid: int, payload: bytes) -> bytes:
+    def _handle_open(
+        self, sid: int, payload: bytes, encrypted: bool = False
+    ) -> bytes:
         sess = self._get_authed_session(sid, payload)
         if sess is None or len(payload) < 4:
             return bytes([TERM_ERR_SESSION])
@@ -897,6 +964,18 @@ class CpnetTermService:
         term_name = payload[4:4 + tlen].decode("ascii", errors="ignore")
         if not term_name:
             term_name = "vt100"
+        ext_idx = 4 + tlen
+        open_flags = payload[ext_idx] if len(payload) > ext_idx else 0
+        req_max = (
+            payload[ext_idx + 1]
+            if len(payload) > ext_idx + 1
+            else MAX_RX_CHUNK
+        )
+        sess.rle_enabled = bool(open_flags & OPEN_FLAG_RLE)
+        sess.fast_plain_io = bool(
+            (open_flags & OPEN_FLAG_FAST_IO) and encrypted
+        )
+        sess.max_rx_chunk = max(32, min(MAX_RX_HBIOS, req_max))
         ok = sess.start_pty(
             cols=cols,
             rows=rows,
@@ -906,8 +985,13 @@ class CpnetTermService:
         )
         if not ok:
             return bytes([TERM_ERR_GENERAL])
-        print(f"[+] [CP/NET-TERM] Opened PTY ({cols}x{rows}, {term_name}) "
-              f"for '{sess.username}'.", flush=True)
+        io_mode = "fast-plain" if sess.fast_plain_io else "enc"
+        print(
+            f"[+] [CP/NET-TERM] Opened PTY ({cols}x{rows}, {term_name}, "
+            f"rle={int(sess.rle_enabled)}, rx={sess.max_rx_chunk}, "
+            f"io={io_mode}) for '{sess.username}'.",
+            flush=True,
+        )
         return bytes([TERM_OK])
 
     def _handle_io(self, sid: int, payload: bytes) -> bytes:
@@ -920,12 +1004,14 @@ class CpnetTermService:
             sess.write_input(tx_bytes)
             sess.wait_for_output()
 
-        rx_chunk, more = sess.read_chunk(MAX_RX_CHUNK)
+        rx_chunk, more, is_rle = sess.read_chunk_rle(sess.max_rx_chunk)
         flags = 0
         if more:
             flags |= FLAG_MORE_DATA
         if sess.eof and not rx_chunk and not more:
             flags |= FLAG_SHELL_EOF
+        if is_rle:
+            flags |= FLAG_RX_RLE
         return bytes([TERM_OK, flags, len(rx_chunk)]) + rx_chunk
 
     def _handle_resize(self, sid: int, payload: bytes) -> bytes:

@@ -36,6 +36,7 @@ from tests.hil.cpnet_term import (  # noqa: E402
     CAP_ENABLED,
     CpnetTermService,
     FLAG_MORE_DATA,
+    FLAG_RX_RLE,
     FLAG_SHELL_EOF,
     FMT_EXT_REQ,
     FMT_EXT_RESP,
@@ -46,6 +47,10 @@ from tests.hil.cpnet_term import (  # noqa: E402
     FNC_TERM_OPEN,
     FNC_TERM_PROBE,
     FNC_TERM_RESIZE,
+    MAX_RX_HBIOS,
+    OPEN_FLAG_FAST_IO,
+    OPEN_FLAG_RLE,
+    RLE_ESC,
     TERM_ERR_AUTH,
     TERM_ERR_DISABLED,
     TERM_ERR_LOCKED,
@@ -388,6 +393,94 @@ def run_tests() -> bool:
                       "verified ('START_MIDDLE_TEXT_END').", flush=True)
         finally:
             srv.stop()
+
+        print("[*] Step 6: Verifying lossless RLE, 224B RX, and strict "
+              "encrypted-login gate for Fast Plain I/O...", flush=True)
+        strict_svc = CpnetTermService(
+            enabled=True,
+            allowed_user="demouser",
+            auth_verifier=lambda u, p: u == "demouser" and p == "pass123",
+            shell_cmd=["/bin/bash", "--noprofile", "--norc"],
+            cwd=tmpdir,
+            fail_delay_s=0.0,
+            allow_insecure_auth=False,
+        )
+        r_noenc = strict_svc.handle_payload(
+            0x33, FNC_TERM_OPEN,
+            bytes([1, 120, 40, 5]) + b"xterm"
+            + bytes([OPEN_FLAG_RLE | OPEN_FLAG_FAST_IO, MAX_RX_HBIOS]),
+            encrypted=False,
+        )
+        if r_noenc != bytes([TERM_ERR_AUTH]):
+            print(f"[-] Step 6: Plaintext TERM_OPEN not rejected! "
+                  f"Buffer: {repr(r_noenc)}", flush=True)
+            return False
+
+        from tests.hil.cpnet_term import _TermSession
+        sess_rle = _TermSession(
+            sid=0x33, session_id=7, nonce=b"\x00" * 16,
+            authenticated=True, username="demouser",
+            rle_enabled=True, max_rx_chunk=MAX_RX_HBIOS,
+        )
+        vi_raw = (
+            b"".join(b"~" + b" " * 119 + b"\r\n" for _ in range(12))
+            + b"FF:\xff\xff\xff\xff\xff:END"
+        )
+        sess_rle.rx_buf.extend(vi_raw)
+        dec = bytearray()
+        pkts = 0
+        while True:
+            wire, more, is_rle = sess_rle.read_chunk_rle(MAX_RX_HBIOS)
+            pkts += 1
+            if not is_rle:
+                dec.extend(wire)
+            else:
+                i = 0
+                while i < len(wire):
+                    if wire[i] == RLE_ESC:
+                        dec.extend(bytes([wire[i + 2]]) * wire[i + 1])
+                        i += 3
+                    else:
+                        dec.append(wire[i])
+                        i += 1
+            if not more:
+                break
+        if bytes(dec) != vi_raw or pkts > 2:
+            print(f"[-] Step 6: RLE decode mismatch or poor ratio "
+                  f"(pkts={pkts}, got={len(dec)}B vs {len(vi_raw)}B).",
+                  flush=True)
+            return False
+
+        strict_svc._sessions[0x33] = sess_rle
+        r_enc_open = strict_svc.handle_payload(
+            0x33, FNC_TERM_OPEN,
+            bytes([7, 80, 24, 5]) + b"xterm"
+            + bytes([OPEN_FLAG_RLE | OPEN_FLAG_FAST_IO, MAX_RX_HBIOS]),
+            encrypted=True,
+        )
+        if r_enc_open != bytes([TERM_OK]) or not sess_rle.fast_plain_io:
+            print(f"[-] Step 6: Encrypted OPEN failed to enable Fast I/O! "
+                  f"Buffer: {repr(r_enc_open)}", flush=True)
+            return False
+        r_bad_sid = strict_svc.handle_payload(
+            0x33, FNC_TERM_IO, bytes([99, 0]), encrypted=False
+        )
+        if r_bad_sid != bytes([TERM_ERR_AUTH]):
+            print(f"[-] Step 6: Wrong sess_id accepted on Fast Plain I/O! "
+                  f"Buffer: {repr(r_bad_sid)}", flush=True)
+            return False
+        r_fast_io = strict_svc.handle_payload(
+            0x33, FNC_TERM_IO, bytes([7, 0]), encrypted=False
+        )
+        if not r_fast_io or r_fast_io[0] != TERM_OK:
+            print(f"[-] Step 6: Authorized Fast Plain TERM_IO failed! "
+                  f"Buffer: {repr(r_fast_io)}", flush=True)
+            return False
+        strict_svc.handle_payload(
+            0x33, FNC_TERM_CLOSE, bytes([7]), encrypted=False
+        )
+        print(f"[+] Step 6: Lossless RLE ({len(vi_raw)}B -> {pkts} pkt), "
+              "224B RX, and Fast Plain I/O auth gate verified.", flush=True)
 
         elapsed = time.monotonic() - t0
         print(f"[+] All CP/NET-TERM Protocol tests PASSED in {elapsed:.2f}s!",

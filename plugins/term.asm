@@ -1,6 +1,6 @@
 ;==============================================================================
 ; TERM.ASM - Authenticated Remote BASH Terminal Plugin for SE.COM (TERM.PRL)
-; Digital Research CP/M 3 Page-Relocatable (.PRL) Format (16KB Far RAM Slot)
+; Digital Research CP/M 3 Page-Relocatable (.PRL) Format (32KB Far RAM Slot)
 ;
 ; Implements CP/NET-SEC v2.0 (X25519 + ChaCha20 + HMAC-SHA256, FMT=0x82/0x83)
 ; and CP/NET-TERM v1.0 over DRI Extension Format FMT=0x80 / FMT=0x81.
@@ -55,6 +55,11 @@ TERM_ERR_DIS	EQU	03H
 
 FLAG_MORE_DATA	EQU	01H
 FLAG_SHELL_EOF	EQU	02H
+FLAG_RX_RLE	EQU	04H		; Lossless RLE (0xFF, count, byte)
+OPEN_FLAG_RLE	EQU	01H		; Client supports FLAG_RX_RLE decode
+OPEN_FLAG_FAST	EQU	02H		; Opt-in unencrypted TERM_IO after auth
+MAX_RX_BDOS	EQU	104		; BDOS 67 128B DMA ceiling
+MAX_RX_HBIOS	EQU	224		; Direct HBIOS 256B frame ceiling
 AUTH_WHITENED	EQU	01H
 
 ESC_HOTKEY	EQU	1DH		; Ctrl+] local escape prefix
@@ -96,6 +101,8 @@ DTE_TRANS_OK:
 	LD	(SEC_ACTIVE),A
 	LD	(QS_READY),A
 	LD	(CON_RING_EN),A
+	LD	(IO_FAST_PLAIN),A
+	LD	(IO_PLAIN_ACTIVE),A
 	LD	(SEC_ENT_POS),A
 	LD	(SEC_ENT_CTR),A
 	CALL	TERM_SEED_ENTROPY
@@ -644,14 +651,44 @@ TERM_START_PTY:
 TSP_TERM_OK:
 	LD	BC,5
 	LDIR
+	; Append optional [OPEN_FLAGS, MAX_RX] inside encrypted TERM_OPEN
+	LD	A,OPEN_FLAG_RLE
+	LD	C,A
+	LD	A,(SEC_ACTIVE)
+	OR	A
+	JR	Z,TSP_NO_FAST
+	LD	A,(IO_FAST_PLAIN)
+	OR	A
+	JR	Z,TSP_NO_FAST
+	LD	A,C
+	OR	OPEN_FLAG_FAST
+	LD	C,A
+TSP_NO_FAST:
+	LD	A,C
+	LD	(DE),A
+	INC	DE
+	LD	A,(USE_BDOS_NET)
+	OR	A
+	LD	A,MAX_RX_HBIOS
+	JR	Z,TSP_RX_OK
+	LD	A,MAX_RX_BDOS
+TSP_RX_OK:
+	LD	(DE),A
 	LD	A,FNC_TERM_OPEN
-	LD	B,9
+	LD	B,11
 	CALL	TERM_RPC
 	JP	C,DTE_ERR_CONN
 	LD	A,(PKT_BUF)
 	OR	A
 	JP	NZ,DTE_ERR_CONN
 
+	; Activate opt-in Fast Plain I/O ONLY after encrypted OPEN succeeded
+	LD	A,(SEC_ACTIVE)
+	OR	A
+	JR	Z,TSP_START_IO
+	LD	A,(IO_FAST_PLAIN)
+	LD	(IO_PLAIN_ACTIVE),A
+TSP_START_IO:
 	; Enter raw VT100 pass-through mode
 	LD	DE,STR_VT_RESET
 	CALL	PRINT_STR_Z
@@ -744,10 +781,10 @@ TIL_RPC:
 	LD	B,A
 	LD	A,FNC_TERM_IO
 	CALL	TERM_RPC
-	JR	C,TIL_CONN_LOST
+	JP	C,TIL_CONN_LOST
 	LD	A,(PKT_BUF)
 	OR	A
-	JR	NZ,TIL_CONN_LOST
+	JP	NZ,TIL_CONN_LOST
 
 	LD	A,(PKT_BUF + 1)
 	LD	(IO_FLAGS),A
@@ -756,15 +793,53 @@ TIL_RPC:
 	OR	A
 	JR	Z,TIL_CHK_EOF
 
-	; Emit received PTY bytes to local console, filtering xterm OSC
+	; Emit received PTY bytes (raw or lossless RLE), filtering xterm OSC
 	LD	B,A
 	LD	HL,PKT_BUF + 3
+	LD	A,(IO_FLAGS)
+	BIT	2,A			; FLAG_RX_RLE?
+	JR	NZ,TIL_RLE_LP
 TIL_OUT_LP:
 	CALL	PUMP_CON_RX
 	LD	A,(HL)
 	INC	HL
 	CALL	TERM_OUT_BYTE
 	DJNZ	TIL_OUT_LP
+	JR	TIL_CHK_EOF
+TIL_RLE_LP:
+	CALL	PUMP_CON_RX
+	LD	A,(HL)
+	INC	HL
+	CP	0FFH			; RLE escape token: [0xFF, cnt, byte]
+	JR	NZ,TIL_RLE_LIT
+	DEC	B
+	JR	Z,TIL_CHK_EOF
+	LD	C,(HL)
+	INC	HL
+	DEC	B
+	JR	Z,TIL_CHK_EOF
+	LD	A,(HL)
+	INC	HL
+	PUSH	BC
+	LD	B,C
+	INC	B
+	DEC	B
+	JR	Z,TIL_RLE_DONE
+TIL_RLE_REP:
+	PUSH	AF
+	CALL	PUMP_CON_RX
+	POP	AF
+	PUSH	AF
+	CALL	TERM_OUT_BYTE
+	POP	AF
+	DJNZ	TIL_RLE_REP
+TIL_RLE_DONE:
+	POP	BC
+	JR	TIL_RLE_NX
+TIL_RLE_LIT:
+	CALL	TERM_OUT_BYTE
+TIL_RLE_NX:
+	DJNZ	TIL_RLE_LP
 
 TIL_CHK_EOF:
 	LD	A,(IO_FLAGS)
@@ -795,6 +870,7 @@ TIL_ACTIVE:
 TIL_CONN_LOST:
 	XOR	A
 	LD	(CON_RING_EN),A
+	LD	(IO_PLAIN_ACTIVE),A
 	LD	DE,STR_VT_RESET
 	CALL	PRINT_STR_Z
 	LD	DE,STR_ERR_LOST
@@ -805,6 +881,8 @@ TIL_REMOTE_EOF:
 	XOR	A
 	LD	(CON_RING_EN),A
 	CALL	SEND_TERM_CLOSE
+	XOR	A
+	LD	(IO_PLAIN_ACTIVE),A
 	LD	DE,STR_VT_RESET
 	CALL	PRINT_STR_Z
 	LD	DE,STR_MSG_EOF
@@ -815,12 +893,16 @@ TERM_CLOSE_EXIT:
 	XOR	A
 	LD	(CON_RING_EN),A
 	CALL	SEND_TERM_CLOSE
+	XOR	A
+	LD	(IO_PLAIN_ACTIVE),A
 	JP	TERM_CLEAN_EXIT
 
 TERM_CLOSE_LOGIN:
 	XOR	A
 	LD	(CON_RING_EN),A
 	CALL	SEND_TERM_CLOSE
+	XOR	A
+	LD	(IO_PLAIN_ACTIVE),A
 	CALL	SEC_WIPE_TEMP
 	CALL	SEC_CLEAR_KEYS
 	LD	DE,STR_VT_RESET
@@ -837,6 +919,7 @@ SEND_TERM_CLOSE:
 TERM_CLEAN_EXIT:
 	XOR	A
 	LD	(CON_RING_EN),A
+	LD	(IO_PLAIN_ACTIVE),A
 	LD	DE,STR_VT_RESET
 	CALL	PRINT_STR_Z
 TERM_RET_CLEAN:
@@ -1190,6 +1273,14 @@ PLM_NO_FP:
 	LD	(PWD_ROW),A
 	LD	DE,STR_LOG_PWD
 	CALL	MODAL_LINE
+	LD	A,(SEC_ACTIVE)
+	OR	A
+	JR	Z,PLM_NO_IO_ROW
+	LD	A,(MODAL_ROW)
+	LD	(IO_ROW),A
+	LD	DE,STR_LOG_IO
+	CALL	MODAL_LINE
+PLM_NO_IO_ROW:
 	LD	DE,STR_LOG_FTR
 	CALL	MODAL_LINE
 	LD	DE,STR_BOX_TOP
@@ -1232,18 +1323,44 @@ PLM_PWD_SP:
 	SUB	(HL)
 	CALL	PRINT_N_SPACES
 
-	; Position hardware cursor in active field
+	; Redraw opt-in I/O mode toggle when CP/NET-SEC v2.0 is active
+	LD	A,(SEC_ACTIVE)
+	OR	A
+	JR	Z,PLM_POS_CUR
+	LD	A,(IO_ROW)
+	LD	H,A
+	LD	A,(MODAL_COL)
+	ADD	A,12
+	LD	L,A
+	CALL	HOST_LOCATE_RC
+	LD	A,(IO_FAST_PLAIN)
+	OR	A
+	LD	DE,STR_IO_ENC
+	JR	Z,PLM_PR_IO
+	LD	DE,STR_IO_FAST
+PLM_PR_IO:
+	CALL	PRINT_STR_Z
+
+PLM_POS_CUR:
+	; Position hardware cursor in active field (0=User, 1=Pass, 2=I/O)
 	LD	A,(CUR_FIELD)
 	OR	A
-	JR	NZ,PLM_CUR_PWD
+	JR	NZ,PLM_CUR_12
 	LD	A,(USR_ROW)
 	LD	H,A
 	LD	A,(USER_LEN)
 	JR	PLM_CUR_SET
-PLM_CUR_PWD:
+PLM_CUR_12:
+	DEC	A
+	JR	NZ,PLM_CUR_IO
 	LD	A,(PWD_ROW)
 	LD	H,A
 	LD	A,(PASS_LEN)
+	JR	PLM_CUR_SET
+PLM_CUR_IO:
+	LD	A,(IO_ROW)
+	LD	H,A
+	LD	A,1
 PLM_CUR_SET:
 	LD	B,A
 	LD	A,(MODAL_COL)
@@ -1258,24 +1375,24 @@ PLM_CUR_SET:
 	POP	AF
 	CP	1BH
 	JP	Z,PLM_CHK_ESC
-	CP	09H			; Tab switches User <-> Pass
-	JR	Z,PLM_TOGGLE
+	CP	09H			; Tab cycles User -> Pass -> I/O
+	JP	Z,PLM_TOGGLE
 	CP	0DH
 	JP	Z,PLM_ENTER
 	CP	08H
-	JR	Z,PLM_BS
+	JP	Z,PLM_BS
 	CP	7FH
-	JR	Z,PLM_BS
+	JP	Z,PLM_BS
 	CP	20H
 	JP	C,PLM_LOOP
 	CP	7FH
 	JP	NC,PLM_LOOP
 
-	; Append printable ASCII char to active buffer
+	; Handle printable char for active field (0=User, 1=Pass, 2=I/O)
 	LD	C,A
 	LD	A,(CUR_FIELD)
 	OR	A
-	JR	NZ,PLM_ADD_PWD
+	JR	NZ,PLM_ADD_12
 	LD	A,(USER_LEN)
 	CP	MAX_USER_LEN
 	JP	NC,PLM_LOOP
@@ -1290,7 +1407,9 @@ PLM_CUR_SET:
 	LD	(USER_LEN),A
 	JP	PLM_LOOP
 
-PLM_ADD_PWD:
+PLM_ADD_12:
+	DEC	A
+	JR	NZ,PLM_IO_KEY
 	LD	A,(PASS_LEN)
 	CP	MAX_PASS_LEN
 	JP	NC,PLM_LOOP
@@ -1305,16 +1424,54 @@ PLM_ADD_PWD:
 	LD	(PASS_LEN),A
 	JP	PLM_LOOP
 
+PLM_IO_KEY:
+	LD	A,C
+	CP	' '
+	JR	Z,PLM_IO_FLIP
+	CP	'e'
+	JR	Z,PLM_IO_E
+	CP	'E'
+	JR	Z,PLM_IO_E
+	CP	'f'
+	JR	Z,PLM_IO_F
+	CP	'F'
+	JR	Z,PLM_IO_F
+	JP	PLM_LOOP
+PLM_IO_FLIP:
+	LD	A,(IO_FAST_PLAIN)
+	XOR	1
+	LD	(IO_FAST_PLAIN),A
+	JP	PLM_LOOP
+PLM_IO_E:
+	XOR	A
+	LD	(IO_FAST_PLAIN),A
+	JP	PLM_LOOP
+PLM_IO_F:
+	LD	A,1
+	LD	(IO_FAST_PLAIN),A
+	JP	PLM_LOOP
+
 PLM_TOGGLE:
+	LD	A,(SEC_ACTIVE)
+	OR	A
+	JR	Z,PLM_TOG_2
+	LD	A,(CUR_FIELD)
+	INC	A
+	CP	3
+	JR	C,PLM_TOG_ST
+	XOR	A
+	JR	PLM_TOG_ST
+PLM_TOG_2:
 	LD	A,(CUR_FIELD)
 	XOR	1
+PLM_TOG_ST:
 	LD	(CUR_FIELD),A
 	JP	PLM_LOOP
 
 PLM_BS:
 	LD	A,(CUR_FIELD)
 	OR	A
-	JR	NZ,PLM_BS_PWD
+	JR	NZ,PLM_BS_12
 	LD	A,(USER_LEN)
 	OR	A
 	JP	Z,PLM_LOOP
@@ -1327,7 +1484,9 @@ PLM_BS:
 	LD	(HL),0
 	JP	PLM_LOOP
 
-PLM_BS_PWD:
+PLM_BS_12:
+	DEC	A
+	JP	NZ,PLM_LOOP		; Ignore Backspace on I/O toggle field
 	LD	A,(PASS_LEN)
 	OR	A
 	JP	Z,PLM_LOOP
@@ -1650,6 +1809,9 @@ TERM_RPC:
 	LD	A,(SEC_ACTIVE)
 	OR	A
 	JR	Z,TR_PLAIN
+	LD	A,(IO_PLAIN_ACTIVE)
+	OR	A
+	JR	NZ,TR_PLAIN		; Opt-in Fast Plain I/O after enc login
 	; Encrypt & MAC into SEC_WIRE_BUF
 	LD	A,(RPC_LEN)
 	LD	B,A
@@ -1908,6 +2070,9 @@ REP_WAIT_ENQ:
 	LD	A,(RX_LEN)
 	LD	B,A
 REP_DAT:
+	LD	A,B
+	AND	07H
+	CALL	Z,PUMP_CON_RX
 	PUSH	HL
 	PUSH	BC
 	CALL	SER_READ_CKS
@@ -2078,10 +2243,18 @@ SWA_OK:
 	RET
 
 SER_READ_BYTE:
-	CALL	PUMP_CON_RX
 	PUSH	BC
 	PUSH	DE
 	PUSH	HL
+	; Fast path: if Port B RX already has a byte, read immediately without
+	; timer setup overhead (keeps 243B bursts well ahead of 115,200 baud).
+	LD	A,(CFG_UNIT)
+	LD	C,A
+	LD	B,BF_CIOIST
+	CALL	CALL_HBIOS
+	OR	A
+	JR	NZ,SRB_READY
+	CALL	PUMP_CON_RX
 	; Compute 50Hz ticks = min(CFG_TIMEOUT_S, 4) * 50 and fallback iter cap
 	; 12,500 iters/s-unit => ~2.7s/try on 7.37MHz RC2014, ~2.2s on 18.4MHz
 	LD	A,(CFG_TIMEOUT_S)
@@ -2475,6 +2648,12 @@ STR_LOG_USR:
 	DB	"|   User : [                ]                    |",0
 STR_LOG_PWD:
 	DB	"|   Pass : [                        ]            |",0
+STR_LOG_IO:
+	DB	"|   I/O  : [ Encrypted  ]  [Space]=Toggle        |",0
+STR_IO_ENC:
+	DB	" Encrypted  ",0
+STR_IO_FAST:
+	DB	" Fast Plain ",0
 STR_LOG_FTR:
 	DB	"|    [Tab]=Field   [Enter]=Login   [ESC]=Exit    |",0
 
@@ -2766,7 +2945,10 @@ CON_RX_HEAD	EQU	CON_RING_EN + 1		; 2B
 CON_RX_TAIL	EQU	CON_RX_HEAD + 2		; 2B
 CON_RX_CNT	EQU	CON_RX_TAIL + 2		; 2B
 IDLE_TICKS	EQU	CON_RX_CNT + 2		; 1B adaptive idle poll ticks
-CRYPTO_BSS	EQU	IDLE_TICKS + 1
+IO_ROW		EQU	IDLE_TICKS + 1		; 1B login modal I/O row
+IO_FAST_PLAIN	EQU	IO_ROW + 1		; 1B 0=Encrypted, 1=Fast Plain
+IO_PLAIN_ACTIVE	EQU	IO_FAST_PLAIN + 1	; 1B active after enc OPEN
+CRYPTO_BSS	EQU	IO_PLAIN_ACTIVE + 1
 ; 2KB console RX ring overlays handshake-only QS_RAW (1280B) at end of BSS
 CON_RX_RING	EQU	QS_RAW
 BSS_END		EQU	CON_RX_RING + CON_RX_SIZE

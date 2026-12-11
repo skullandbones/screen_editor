@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 167 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 168 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.166 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.167 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3416,7 +3416,36 @@ have been resolved and archived.
       CCP-safe (`+2,048 B` TPA / `+0 B` CCP headroom). Verified across `11/11`
       1-hour soak cycles (`3,687.13s`, `0` failures) on physical RC2014 silicon.
 
-  - [x] **Bug 2.1.164: `PLUGIN.PRL` `DRAIN_ESC_SEQUENCE` Zero Inter-Byte Wait
+  - [x] **Bug 2.1.164: Slow Full-Screen `vi` Redraw Throughput in `TERM.PRL`
+    (104B Chunks + Uncompressed Space Runs) [FIXED]**:
+    - *Hardware / Platform*: RomWBW RC2014 / SC131 (`plugins/term.asm` ->
+      `TERM.PRL`, `tools/cpnet_crypto/cpnet_crypto.inc`,
+      `tests/hil/cpnet_term.py`).
+    - *Reference*: `TERM_START_PTY` / `TIL_OUT_LP` / `PROMPT_LOGIN_MODAL`
+      (`plugins/term.asm`), `CC_ROTL12` / `CC_ROTL7` (`cpnet_crypto.inc`),
+      `_handle_open` / `read_chunk_rle` (`tests/hil/cpnet_term.py`),
+      `docs/CPNET_SECURITY_DESIGN.md` Section 5.
+    - *Symptom*: Opening `vi` in `120x40` took ~1 second per empty `~` line
+      while UART B LEDs remained non-bursty (~97% idle).
+    - *Root Cause*: `vi` emits `5,111 B` for an empty `120x40` screen (4,536 B
+      = 88.7% runs of 119 repeated spaces). With `MAX_RX_CHUNK` hardcoded to
+      `104 B`, `vi` required ~50 sequential encrypted RPCs (~1 per `~` line),
+      CPU-bound in Z80 ChaCha20/HMAC rather than UART B bandwidth.
+    - *Resolution*: Implemented Option A (lossless `FLAG_RX_RLE = 0x04` PTY
+      output compression `[0xFF, count, byte]`, negotiated `MAX_RX_HBIOS = 224`
+      in direct HBIOS mode vs `104` in BDOS 66/67 mode, register-fast
+      `CC_ROTL12` / `CC_ROTL7` in `cpnet_crypto.inc`, `SER_READ_BYTE` fast
+      path, `TERM.PRL` upgraded to 32K slot `11,569 B` / `+21,199 B` headroom)
+      plus opt-in Option B
+      (`I/O : [ Encrypted  ]` / `[ Fast Plain ]` toggle in the `TERM.PRL` Login
+      Modal setting `OPEN_FLAG_FAST_IO = 0x02` inside encrypted `FNC_TERM_OPEN`
+      while keeping X25519 keyex, auth, open, and all CP/NET-GIT RPCs strictly
+      encrypted). Updated `docs/CPNET_SECURITY_DESIGN.md` and
+      `docs/UI_UX_DESIGN.md`. Verified via `tests/test_cpnet_term_proto.py`,
+      `tests/test_z80_crypto_emu.py`, `tests/test_term_plugin_emu.py`, and
+      `tests/test_cpnet_sec_e2e.py`.
+
+  - [x] **Bug 2.1.165: `PLUGIN.PRL` `DRAIN_ESC_SEQUENCE` Zero Inter-Byte Wait
     Leaks CSI Tails Under 3 ms UART Jitter Across Modals [FIXED]**:
     - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`plugins/plugin.asm`
       -> `PLUGIN.PRL`).
@@ -3439,7 +3468,7 @@ have been resolved and archived.
       `+1,156 B` slot headroom). Verified across `15/15` 1-hour soak cycles
       (`3,820.75s`, `0` leaks) on physical RC2014 silicon.
 
-  - [x] **Bug 2.1.165: `PLUGIN.PRL` `PKL_M_TO_RES` Silently Drops Metadata and
+  - [x] **Bug 2.1.166: `PLUGIN.PRL` `PKL_M_TO_RES` Silently Drops Metadata and
     Shows No Alert on Far RAM Exhaustion (OOM) [FIXED]**:
     - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`plugins/plugin.asm`
       -> `PLUGIN.PRL`).
@@ -3459,7 +3488,7 @@ have been resolved and archived.
       cycles (`96 -> 64 -> 32 -> 0 KB`, OOM alert + recovery + release to
       `96 KB`).
 
-  - [x] **Bug 2.1.166: `PLUGIN.PRL` `PKL_M_TO_RES` and `DO_AUTOLOAD_PLUGINS`
+  - [x] **Bug 2.1.167: `PLUGIN.PRL` `PKL_M_TO_RES` and `DO_AUTOLOAD_PLUGINS`
     Teleport Non-Zero Slots Into Earlier Empty Slots [FIXED]**:
     - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`plugins/plugin.asm`
       -> `PLUGIN.PRL`).

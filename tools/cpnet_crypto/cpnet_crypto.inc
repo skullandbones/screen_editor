@@ -1112,54 +1112,71 @@ CC_ROTL8:
 	RET
 
 CC_ROTL12:
-	; ROTL8 then 4x ROTL1
-	PUSH	AF
-	CALL	CC_ROTL8
-	POP	AF
+	; Fast register ROTL8 load + 4x ROTL1 on LE (E=b0, D=b1, C=b2, B=b3)
 	CALL	CC_WORD_PTR
-	LD	B,4
-CCR12_LP:
-	PUSH	HL
-	LD	A,(HL)
+	LD	D,(HL)			; m0 -> b1
 	INC	HL
-	LD	C,(HL)
+	LD	C,(HL)			; m1 -> b2
 	INC	HL
-	LD	D,(HL)
+	LD	B,(HL)			; m2 -> b3
 	INC	HL
-	LD	E,(HL)
-	; CY = bit 7 of E
-	RLC	E
-	POP	HL
-	PUSH	HL
-	RL	(HL)
-	INC	HL
-	RL	(HL)
-	INC	HL
-	RL	(HL)
-	INC	HL
-	RL	(HL)
-	POP	HL
-	DJNZ	CCR12_LP
+	LD	E,(HL)			; m3 -> b0 (already ROTL8)
+	LD	A,B
+	RLCA
+	RL	E
+	RL	D
+	RL	C
+	RL	B
+	LD	A,B
+	RLCA
+	RL	E
+	RL	D
+	RL	C
+	RL	B
+	LD	A,B
+	RLCA
+	RL	E
+	RL	D
+	RL	C
+	RL	B
+	LD	A,B
+	RLCA
+	RL	E
+	RL	D
+	RL	C
+	RL	B
+	LD	(HL),B
+	DEC	HL
+	LD	(HL),C
+	DEC	HL
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
 	RET
 
 CC_ROTL7:
-	; ROTL8 then 1x ROTR1
-	PUSH	AF
-	CALL	CC_ROTL8
-	POP	AF
+	; Fast register ROTL8 load + 1x ROTR1 on LE (E=b0, D=b1, C=b2, B=b3)
 	CALL	CC_WORD_PTR
-	LD	A,(HL)			; bit 0 -> CY
-	RRCA
+	LD	D,(HL)			; m0 -> b1
 	INC	HL
+	LD	C,(HL)			; m1 -> b2
 	INC	HL
+	LD	B,(HL)			; m2 -> b3
 	INC	HL
-	RR	(HL)
+	LD	E,(HL)			; m3 -> b0 (already ROTL8)
+	LD	A,E
+	RRCA				; CY = bit 0 of E (LSB)
+	RR	B
+	RR	C
+	RR	D
+	RR	E
+	LD	(HL),B
 	DEC	HL
-	RR	(HL)
+	LD	(HL),C
 	DEC	HL
-	RR	(HL)
+	LD	(HL),D
 	DEC	HL
-	RR	(HL)
+	LD	(HL),E
 	RET
 
 ;==============================================================================
