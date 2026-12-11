@@ -24,7 +24,28 @@ import termios
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Optional, Tuple
+
+from .cpnet_crypto import (
+    AUTH_MODE_ENC_PASS,
+    CAP_CRYPTO_REQ,
+    CAP_CRYPTO_V2,
+    CAP_PSK_REQ,
+    CryptoSession,
+    FNC_SEC_KEYEX,
+    FMT_SEC_REQ,
+    FMT_SEC_RESP,
+    SEC_PROTO_VER,
+    compute_srv_proof,
+    compute_transcript,
+    derive_session_master,
+    format_host_fp,
+    hmac_sha256,
+    load_or_create_host_fp,
+    load_strict_secret_file,
+    x25519_keypair,
+    x25519_shared_secret,
+)
 
 FMT_EXT_REQ = 0x80
 FMT_EXT_RESP = 0x81
@@ -54,7 +75,7 @@ FLAG_SHELL_EOF = 0x02
 AUTH_MODE_WHITENED_PASS = 0x01
 AUTH_MODE_SHA256_CHAL = 0x02
 
-MAX_RX_CHUNK = 112       # Fits safely in both 256B HBIOS & 128B BDOS 67 DMA
+MAX_RX_CHUNK = 104       # Fits 128B BDOS 67 DMA even with 14B SEC v2.0 AEAD
 MAX_RING_BYTES = 32768
 TERM_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,16}$")
 
@@ -154,20 +175,38 @@ def verify_pam_password(
 
 
 def create_auth_file_entry(username: str, password: str) -> str:
-    """Formats a salted SHA-256 line 'user:salt_hex:sha256_hex'."""
+    """Formats a scrypt auth-file line 'user:scrypt:salt_hex:dk_hex'."""
     salt = os.urandom(16)
-    digest = hashlib.sha256(salt + password.encode("utf-8")).hexdigest()
-    return f"{username}:{salt.hex()}:{digest}\n"
+    dk = hashlib.scrypt(
+        password.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=32
+    )
+    return f"{username}:scrypt:{salt.hex()}:{dk.hex()}\n"
 
 
-def verify_auth_file(
-    auth_file: str,
-    username: str,
-    password: str,
-) -> bool:
-    """Verifies (username, password) against salted SHA-256 auth file."""
-    if not auth_file or not os.path.isfile(auth_file):
+def _auth_file_perms_safe(auth_file: str) -> bool:
+    """Returns True iff auth_file is not group/world readable/writable."""
+    try:
+        st = os.stat(auth_file)
+    except OSError:
         return False
+    if st.st_mode & 0o077:
+        print(
+            f"[-] [CP/NET-SEC] Refusing insecure auth file '{auth_file}' "
+            f"(run: chmod 600 {auth_file}).",
+            flush=True,
+        )
+        return False
+    return True
+
+
+def get_auth_file_sha256_entry(
+    auth_file: str, username: str
+) -> Optional[Tuple[bytes, bytes]]:
+    """Returns (salt_16B, sha256_32B) for legacy 3-field SHA-256 entry."""
+    if not auth_file or not os.path.isfile(auth_file):
+        return None
+    if not _auth_file_perms_safe(auth_file):
+        return None
     try:
         with open(auth_file, "r", encoding="utf-8") as fp:
             for raw in fp:
@@ -175,17 +214,52 @@ def verify_auth_file(
                 if not line or line.startswith("#"):
                     continue
                 parts = line.split(":")
-                if len(parts) != 3:
+                if len(parts) == 3 and parts[0] == username:
+                    salt = bytes.fromhex(parts[1])
+                    dig = bytes.fromhex(parts[2])
+                    if len(salt) == 16 and len(dig) == 32:
+                        return salt, dig
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def verify_auth_file(
+    auth_file: str,
+    username: str,
+    password: str,
+) -> bool:
+    """Verifies (username, password) against 0600 scrypt/SHA-256 auth file."""
+    if not auth_file or not os.path.isfile(auth_file):
+        return False
+    if not _auth_file_perms_safe(auth_file):
+        return False
+    pw_bytes = password.encode("utf-8")
+    try:
+        with open(auth_file, "r", encoding="utf-8") as fp:
+            for raw in fp:
+                line = raw.strip()
+                if not line or line.startswith("#"):
                     continue
-                user, salt_hex, expected_hex = parts
-                if user != username:
-                    continue
-                salt = bytes.fromhex(salt_hex)
-                got = hashlib.sha256(
-                    salt + password.encode("utf-8")
-                ).hexdigest()
-                if hmac.compare_digest(got, expected_hex.lower()):
-                    return True
+                parts = line.split(":")
+                if (
+                    len(parts) == 4
+                    and parts[0] == username
+                    and parts[1] == "scrypt"
+                ):
+                    salt = bytes.fromhex(parts[2])
+                    expected = bytes.fromhex(parts[3])
+                    got = hashlib.scrypt(
+                        pw_bytes, salt=salt, n=16384, r=8, p=1, dklen=32
+                    )
+                    if hmac.compare_digest(got, expected):
+                        return True
+                elif len(parts) == 3 and parts[0] == username:
+                    salt = bytes.fromhex(parts[1])
+                    expected_hex = parts[2].lower()
+                    got_hex = hashlib.sha256(salt + pw_bytes).hexdigest()
+                    if hmac.compare_digest(got_hex, expected_hex):
+                        return True
     except (OSError, ValueError):
         return False
     return False
@@ -228,6 +302,7 @@ class _TermSession:
     last_active: float = field(default_factory=time.monotonic)
     token: bytes = field(default_factory=lambda: os.urandom(8))
     last_cpm_ticks: Optional[int] = None
+    crypto: Optional[CryptoSession] = None
 
     def start_pty(
         self,
@@ -377,9 +452,14 @@ class CpnetTermService:
         lockout_s: float = 30.0,
         max_failures: int = 3,
         allow_ext_auth: bool = False,
+        allow_insecure_auth: bool = False,
+        psk: Optional[bytes] = None,
+        psk_file: Optional[str] = None,
+        host_id_file: Optional[str] = None,
     ) -> None:
         self.enabled = enabled
         self.allow_ext_auth = allow_ext_auth
+        self.allow_insecure_auth = allow_insecure_auth
         self.server_id = server_id & 0xFF
         self.allowed_user = allowed_user or getpass.getuser()
         self.auth_file = auth_file
@@ -389,6 +469,15 @@ class CpnetTermService:
         self._fail_delay_s = fail_delay_s
         self._lockout_s = lockout_s
         self._max_failures = max_failures
+        if psk is not None:
+            if len(psk) != 32:
+                raise ValueError("PSK must be exactly 32 bytes")
+            self.psk: Optional[bytes] = psk
+        elif psk_file:
+            self.psk = load_strict_secret_file(psk_file, expected_len=32)
+        else:
+            self.psk = None
+        self.host_fp = load_or_create_host_fp(host_id_file)
 
         self._sessions: Dict[int, _TermSession] = {}
         self._fail_counts: Dict[int, int] = {}
@@ -401,15 +490,44 @@ class CpnetTermService:
             sess.close_pty()
         self._sessions.clear()
 
+    def crypto_caps_bits(self) -> int:
+        """Returns CP/NET-SEC v2.0 capability bits advertised on PROBE."""
+        bits = CAP_CRYPTO_V2
+        if not self.allow_insecure_auth:
+            bits |= CAP_CRYPTO_REQ
+        if self.psk is not None:
+            bits |= CAP_PSK_REQ
+        return bits
+
     def _caps_byte(self) -> int:
         if not self.enabled:
             return 0
-        caps = CAP_ENABLED
+        caps = CAP_ENABLED | self.crypto_caps_bits()
         if self.auth_file:
             caps |= CAP_AUTH_FILE
         elif pam_available() or self._auth_verifier is not None:
             caps |= CAP_PAM
         return caps
+
+    def get_crypto_session(self, sid: int) -> Optional[CryptoSession]:
+        """Returns active CryptoSession for sid if keyex completed."""
+        sess = self._sessions.get(sid)
+        if sess is None:
+            return None
+        return sess.crypto
+
+    def open_secure_packet(
+        self, sid: int, did: int, wire_payload: bytes
+    ) -> Optional[Tuple[CryptoSession, int, bytes]]:
+        """Authenticates and decrypts an incoming FMT=0x82 request."""
+        sess = self._sessions.get(sid)
+        if sess is None or sess.crypto is None:
+            return None
+        opened = sess.crypto.open(True, did, sid, wire_payload)
+        if opened is None:
+            return None
+        inner_fnc, inner_payload = opened
+        return sess.crypto, inner_fnc, inner_payload
 
     def is_authenticated(self, sid: int, sess_id: int) -> bool:
         """Returns True iff (sid, sess_id) holds a valid authenticated token."""
@@ -493,22 +611,37 @@ class CpnetTermService:
         self._sessions.pop(sid, None)
         return True
 
-    def handle_payload(self, sid: int, fnc: int, payload: bytes) -> bytes:
-        """Processes a FMT=0x80 terminal request and returns response bytes."""
+    def handle_payload(
+        self,
+        sid: int,
+        fnc: int,
+        payload: bytes,
+        encrypted: bool = False,
+    ) -> bytes:
+        """Processes a FMT=0x80/0x82 terminal request and returns response."""
         if fnc == FNC_TERM_PROBE:
             return bytes([
                 TERM_OK, ord("T"), ord("M"), 0x01, 0x00, self._caps_byte()
             ])
 
+        if fnc == FNC_SEC_KEYEX:
+            if not (self.enabled or self.allow_ext_auth):
+                return bytes([TERM_ERR_DISABLED])
+            return self._handle_sec_keyex(sid, payload)
+
         if fnc in (FNC_TERM_CHALLENGE, FNC_TERM_AUTH):
             if not (self.enabled or self.allow_ext_auth):
                 return bytes([TERM_ERR_DISABLED])
             if fnc == FNC_TERM_CHALLENGE:
+                if not self.allow_insecure_auth:
+                    return bytes([TERM_ERR_AUTH, 0])
                 return self._handle_challenge(sid)
-            return self._handle_auth(sid, payload)
+            return self._handle_auth(sid, payload, encrypted=encrypted)
 
         if not self.enabled:
             return bytes([TERM_ERR_DISABLED])
+        if not encrypted and not self.allow_insecure_auth:
+            return bytes([TERM_ERR_AUTH])
 
         if fnc == FNC_TERM_OPEN:
             return self._handle_open(sid, payload)
@@ -545,6 +678,64 @@ class CpnetTermService:
             return verify_auth_file(self.auth_file, username, password)
         return verify_pam_password(username, password)
 
+    def _handle_sec_keyex(self, sid: int, payload: bytes) -> bytes:
+        """Handles FNC_SEC_KEYEX (0x17) ephemeral X25519 key agreement."""
+        rem = self._check_lockout(sid)
+        if rem > 0:
+            return bytes([TERM_ERR_LOCKED, rem])
+        if len(payload) < 51 or payload[0] != 0 or payload[1] != SEC_PROTO_VER:
+            return bytes([TERM_ERR_AUTH, 0])
+        cli_pub = payload[3:35]
+        cli_nonce = payload[35:51]
+        srv_priv, srv_pub = x25519_keypair()
+        ss = x25519_shared_secret(srv_priv, cli_pub)
+        if ss is None:
+            return bytes([TERM_ERR_AUTH, 0])
+
+        old = self._sessions.pop(sid, None)
+        if old is not None:
+            old.close_pty()
+
+        sess_id = self._next_sess_id
+        self._next_sess_id = (self._next_sess_id % 250) + 1
+        srv_nonce = os.urandom(16)
+        transcript = compute_transcript(
+            cli_pub, srv_pub, cli_nonce, srv_nonce,
+            self.host_fp, sid, sess_id,
+        )
+        k_sess = derive_session_master(ss, transcript, psk=self.psk)
+        crypto = CryptoSession.from_master(sess_id, k_sess, self.host_fp)
+        srv_proof = compute_srv_proof(crypto.k_mac_s2c, transcript)
+
+        srv_flags = 0x01 if self.psk is not None else 0x00
+        sha_ent = (
+            get_auth_file_sha256_entry(self.auth_file, self.allowed_user)
+            if self.auth_file
+            else None
+        )
+        if sha_ent is not None:
+            srv_flags |= 0x02
+            user_salt = sha_ent[0]
+        else:
+            user_salt = os.urandom(16)
+
+        self._sessions[sid] = _TermSession(
+            sid=sid, session_id=sess_id, nonce=srv_nonce, crypto=crypto
+        )
+        print(
+            f"[+] [CP/NET-SEC] X25519 keyex OK (sid=0x{sid:02X}, "
+            f"sess={sess_id}, fp={format_host_fp(self.host_fp)}).",
+            flush=True,
+        )
+        return (
+            bytes([TERM_OK, sess_id, srv_flags])
+            + srv_pub
+            + srv_nonce
+            + self.host_fp
+            + srv_proof
+            + user_salt
+        )
+
     def _handle_challenge(self, sid: int) -> bytes:
         rem = self._check_lockout(sid)
         if rem > 0:
@@ -563,7 +754,9 @@ class CpnetTermService:
         )
         return bytes([TERM_OK, sess_id]) + nonce
 
-    def _handle_auth(self, sid: int, payload: bytes) -> bytes:
+    def _handle_auth(
+        self, sid: int, payload: bytes, encrypted: bool = False
+    ) -> bytes:
         rem = self._check_lockout(sid)
         if rem > 0:
             return bytes([TERM_ERR_LOCKED, rem])
@@ -584,9 +777,29 @@ class CpnetTermService:
             return bytes([TERM_ERR_SESSION, 0])
 
         ok = False
-        if mode == AUTH_MODE_WHITENED_PASS:
-            password = dewhiten_password(cred, sess.nonce)
-            ok = self._verify_credentials(user, password)
+        if mode == AUTH_MODE_ENC_PASS:
+            if encrypted and sess.crypto is not None:
+                password = cred.decode("utf-8", errors="ignore")
+                ok = self._verify_credentials(user, password)
+        elif mode == AUTH_MODE_SHA256_CHAL:
+            if (
+                (encrypted or self.allow_insecure_auth)
+                and self.auth_file
+                and user == self.allowed_user
+                and user != "root"
+                and len(cred) == 32
+            ):
+                sha_ent = get_auth_file_sha256_entry(self.auth_file, user)
+                if sha_ent is not None:
+                    exp = hmac_sha256(
+                        sha_ent[1],
+                        sess.nonce + bytes([sid & 0xFF, sess_id & 0xFF]),
+                    )
+                    ok = hmac.compare_digest(cred, exp)
+        elif mode == AUTH_MODE_WHITENED_PASS:
+            if self.allow_insecure_auth:
+                password = dewhiten_password(cred, sess.nonce)
+                ok = self._verify_credentials(user, password)
 
         if ok:
             sess.authenticated = True

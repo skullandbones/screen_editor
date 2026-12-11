@@ -1502,6 +1502,7 @@ def verify_real_cpnet_amend(tmpdir: str):
     auth_file = os.path.join(base, "users.auth")
     with open(auth_file, "w", encoding="utf-8") as fp:
         fp.write(create_auth_file_entry("cpm", "pw1"))
+    os.chmod(auth_file, 0o600)
     repos = os.path.join(base, "repos")
     os.makedirs(repos, exist_ok=True)
 
@@ -1511,6 +1512,7 @@ def verify_real_cpnet_amend(tmpdir: str):
         auth_file=auth_file,
         fail_delay_s=0.0,
         allow_ext_auth=True,
+        allow_insecure_auth=True,
     )
     srv = CpnetGitService(
         enabled=True, git_root=repos, term_service=term

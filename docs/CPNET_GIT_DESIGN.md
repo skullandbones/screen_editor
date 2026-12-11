@@ -1,9 +1,10 @@
 # CP/NET-GIT Design Specification (`GIT.PRL` & `GIT.COM`)
 
-**Status**: v1.0 & v1.1 (`GIT CLONE` & Filename Mapping) Implemented & Verified
+**Status**: v1.0–v1.3 & CP/NET-SEC v2.0 Encrypted Transport Verified
 **Target Platforms**: RC2014 / SC131 (RomWBW CP/M 2.2, HBIOS UART 1 / CP/NET)
-**Related Specifications**: `docs/UI_UX_DESIGN.md`, `plugins/PLUGIN_ABI.md`,
-`plugins/term.asm`, `tests/hil/cpnet_term.py`, `tests/hil/cpnet_server.py`
+**Related Specifications**: `docs/CPNET_SECURITY_DESIGN.md`,
+`docs/UI_UX_DESIGN.md`, `plugins/PLUGIN_ABI.md`, `plugins/term.asm`,
+`tests/hil/cpnet_term.py`, `tests/hil/cpnet_server.py`
 
 ---
 
@@ -23,17 +24,23 @@ proven by `TERM.PRL`).
 CP/NET-GIT exposes one shared host service (`cpnet_git.py`) to two CP/M
 frontends:
 
-1. **`GIT.PRL`** (16KB Far RAM `DYNAMIC` plugin for `SE.COM`):
+1. **`GIT.PRL`** (32KB Far RAM `DYNAMIC` plugin for `SE.COM`, zero Bank 0 TPA):
    - Interactive pseudo-command-line input box (`git > [ ... ]`) with command
      history and scrollable output viewport.
    - Support for editing multi-line commit messages and command text bodies
      directly in `SE.COM` via `GITMSG.TMP` and Host API `+119` (`Ctrl+E`).
-   - Multi-repo switching (`Ctrl+R`) and automatic buffer reload if `checkout`,
-     `pull`, or `restore` modifies the currently open file in `SE.COM`.
-2. **`GIT.COM`** (~3–4 KB standalone CP/M transient utility in `tools/git_cpm`):
+   - Multi-repo switching (`Ctrl+R`), automatic buffer reload if `checkout`,
+     `pull`, or `restore` modifies the open file in `SE.COM`, and mandatory
+     CP/NET-SEC v2.0 encryption (`FMT=0x82/0x83`, X25519 + ChaCha20 + HMAC).
+2. **`GIT.COM`** (standalone CP/M transient utility in `tools/git_cpm`):
    - Direct CCP invocation (`J> GIT STATUS`, `J> GIT COMMIT -M "msg"`,
-     `J> GIT CHECKOUT DEV`, `J> GIT SYNC`, `J> GIT @SE_PROJ LOG`) and
-     `SUBMIT` build-script integration.
+     `J> GIT CHECKOUT DEV`, `J> GIT SYNC`, `J> GIT @SE_PROJ LOG`), `SUBMIT`
+     build-script integration, mandatory CP/NET-SEC v2.0 encryption, and
+     64-byte volatile Bank 0 `"GIT2"` session cache at `CCP_BASE - 64`
+     (`0xCFC0..0xCFFF`, caching encrypted `K_sess` and sequence counters —
+     never password or PSK). See `docs/CPNET_SECURITY_DESIGN.md` for full
+     cryptographic, key-schedule, `scrypt` `0600` auth-file, and `--psk-file`
+     specifications.
 
 ---
 

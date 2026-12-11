@@ -12,12 +12,12 @@ IEEE CRC32 delta verification.
 
 Two CP/M clients share the same host service and workspace metadata:
 
-  - GIT.PRL : 16KB DYNAMIC Far RAM plugin inside SE.COM (zero Bank 0 TPA).
+  - GIT.PRL : 32KB DYNAMIC Far RAM plugin inside SE.COM (zero Bank 0 TPA).
               Provides an interactive 80x24/120x40 workspace, command history,
               scrollable output, Ctrl+R multi-repo switching, and Ctrl+E
               native commit message editing directly inside SE.COM.
 
-  - GIT.COM : Standalone CP/M 2.2 command-line utility (~7.5 KB) run directly
+  - GIT.COM : Standalone CP/M 2.2 command-line utility run directly
               from the CCP prompt (e.g. J>GIT STATUS, J>GIT LOG -N 5).
 
 Both clients enforce mandatory host authentication, atomic file downloads via
@@ -47,7 +47,7 @@ same drive (or load it from the SE.COM Plugin Manager via Ctrl+P -> [L]):
 
   SLOT0=GIT.PRL,DYNAMIC
 
-Note: GIT.PRL requires a 16KB Far RAM slot (RomWBW banked memory). Loading it
+Note: GIT.PRL requires a 32KB Far RAM slot (RomWBW banked memory). Loading it
 as DYNAMIC keeps Bank 0 TPA completely free while editing.
 
 
@@ -100,18 +100,20 @@ Common endpoint options:
   --endpoint tcp://127.0.0.1:7004  SC131 Port B bridge (bridgeSC131.sh)
   --no-rtscts                      Required for SC131 Z180 ASCI1 without CTS
 
-Authentication options (mandatory whenever --enable-git is active):
-  - Default (Linux PAM): Validates the username and password against Linux
-    PAM (libpam.so.0). Root (UID 0) login is unconditionally refused.
-  - Salted SHA-256 Auth File: Pass --shell-auth-file /path/to/auth.txt and
-    optionally --shell-user <username> to authenticate against a dedicated
-    credential file instead of system PAM.
-  - Note: Enabling --enable-git enables authentication (FNC 0x11/0x12) for
-    Git RPCs only. Remote BASH shell (TERM.PRL) remains disabled unless
-    --enable-shell is also passed explicitly.
-  - Security: Passwords are XOR-whitened with a per-session 16-byte nonce on
-    the wire, echoed only as '*' on CP/M, and scrubbed from Z80 RAM after
-    transmission. Three consecutive failed logins trigger exponential lockout.
+Authentication & CP/NET-SEC v2.0 Transport Security (mandatory by default):
+  - Encrypted Tunnel (FMT=0x82/0x83): All credentials, Git commands, file
+    payloads, and terminal I/O are protected by ephemeral X25519 ECDH +
+    ChaCha20 + HMAC-SHA256 Encrypt-then-MAC with strict replay protection.
+    Legacy unencrypted auth is rejected unless --allow-insecure-auth is set.
+  - Host Identity & Optional PSK: The server prints and transmits a stable
+    Host ID (XXXX-XXXX-XXXX-XXXX, --host-id-file). Pass --psk-file (0600)
+    with a matching 64-hex-char CPNET.KEY on CP/M for mutual authentication.
+  - Linux PAM / scrypt Auth File: Default validates via Linux PAM inside the
+    encrypted tunnel (root UID 0 always refused). Or pass --shell-auth-file
+    (strictly chmod 0600, scrypt or legacy SHA-256) and --shell-user <user>.
+  - Note: --enable-git enables auth for Git RPCs only; TERM.PRL shell stays
+    disabled unless --enable-shell is also passed. Plaintext passwords are
+    masked as '*' and unconditionally scrubbed from Z80 RAM on all paths.
 
 Ensure Git author identity is configured on the Linux host (globally or per
 repository) so commits succeed:

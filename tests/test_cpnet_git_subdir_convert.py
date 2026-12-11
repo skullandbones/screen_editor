@@ -154,9 +154,10 @@ def main() -> int:
         auth_file = os.path.join(tmp, "auth.txt")
         with open(auth_file, "w", encoding="ascii") as fp:
             fp.write(create_auth_file_entry("cpmuser", "secret123") + "\n")
+        os.chmod(auth_file, 0o600)
         term = CpnetTermService(
             enabled=False, allowed_user="cpmuser", auth_file=auth_file,
-            fail_delay_s=0.0, allow_ext_auth=True,
+            fail_delay_s=0.0, allow_ext_auth=True, allow_insecure_auth=True,
         )
         srv = CpnetGitService(
             enabled=True, git_root=git_root, term_service=term

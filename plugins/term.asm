@@ -1,9 +1,9 @@
 ;==============================================================================
 ; TERM.ASM - Authenticated Remote BASH Terminal Plugin for SE.COM (TERM.PRL)
-; Digital Research CP/M 3 Page-Relocatable (.PRL) Format (8KB Far RAM Slot)
+; Digital Research CP/M 3 Page-Relocatable (.PRL) Format (16KB Far RAM Slot)
 ;
-; Implements CP/NET-TERM v1.0 over DRI Extension Format FMT=0x80 / FMT=0x81
-; (zero collision with CP/M 2.2 or MP/M II BDOS functions under FMT=0x00).
+; Implements CP/NET-SEC v2.0 (X25519 + ChaCha20 + HMAC-SHA256, FMT=0x82/0x83)
+; and CP/NET-TERM v1.0 over DRI Extension Format FMT=0x80 / FMT=0x81.
 ; Supports both direct RomWBW HBIOS UART 1 (TRAMP_HBIOS 0FFF0H) and resident
 ; CP/NET BDOS 66/67 (Send/Receive Message) transports with zero Bank 0 TPA.
 ;==============================================================================
@@ -85,7 +85,16 @@ DO_TERM_EXEC:
 	RET
 
 DTE_TRANS_OK:
-	; Step 1: Probe host for CP/NET-TERM v1.0 support
+	; Reset crypto state and seed entropy pool from HBIOS 50Hz timer
+	XOR	A
+	LD	(HOST_CAPS),A
+	LD	(SEC_ACTIVE),A
+	LD	(QS_READY),A
+	LD	(SEC_ENT_POS),A
+	LD	(SEC_ENT_CTR),A
+	CALL	TERM_SEED_ENTROPY
+
+	; Step 1: Probe host for CP/NET-TERM + CP/NET-SEC v2.0 support
 	LD	HL,PKT_BUF
 	LD	(HL),'T'
 	INC	HL
@@ -113,8 +122,9 @@ DTE_PROBE_OK:
 	CP	'M'
 	JR	NZ,DTE_ERR_CONN
 	LD	A,(PKT_BUF + 5)		; caps byte
+	LD	(HOST_CAPS),A
 	BIT	0,A
-	JR	NZ,LOGIN_LOOP
+	JP	NZ,LOGIN_LOOP
 	LD	DE,STR_ERR_DIS
 	CALL	SHOW_MSG_MODAL
 	JP	TERM_RET_CLEAN
@@ -125,21 +135,397 @@ DTE_ERR_CONN:
 	JP	TERM_RET_CLEAN
 
 ;------------------------------------------------------------------------------
-; Authentication Flow: Challenge -> Tier 2 Login Modal -> Auth RPC
+; TERM_SEED_ENTROPY: Mix HBIOS 50Hz timer & R register into entropy pool
+;------------------------------------------------------------------------------
+TERM_SEED_ENTROPY:
+	LD	B,BF_SYSGET
+	LD	C,SYSGET_TIMER
+	CALL	CALL_HBIOS
+	LD	A,L
+	CALL	CRYPTO_ENTROPY_MIX
+	LD	A,H
+	CALL	CRYPTO_ENTROPY_MIX
+	LD	A,E
+	CALL	CRYPTO_ENTROPY_MIX
+	LD	A,D
+	JP	CRYPTO_ENTROPY_MIX
+
+;------------------------------------------------------------------------------
+; TERM_LOAD_PSK: Load 64 hex chars from CPNET.KEY via Common RAM DMA/FCB
+; Output: CY=0 OK (SEC_HAS_PSK=1), CY=1 missing/invalid
+;------------------------------------------------------------------------------
+TERM_LOAD_PSK:
+	XOR	A
+	LD	(SEC_HAS_PSK),A
+	LD	IX,(HOST_API_PTR)
+	LD	E,(IX+96)
+	LD	D,(IX+97)		; DE = FAR_BDOS_FCB
+	PUSH	DE
+	LD	HL,STR_FCB_KEY
+	LD	BC,16
+	LDIR
+	XOR	A
+	LD	B,20
+TLP_ZFCB:
+	LD	(DE),A
+	INC	DE
+	DJNZ	TLP_ZFCB
+	POP	DE
+	PUSH	DE
+	LD	C,15			; BDOS Open File
+	CALL	HOST_BDOS
+	POP	DE
+	INC	A
+	JR	Z,TLP_FAIL
+	PUSH	DE
+	LD	IX,(HOST_API_PTR)
+	LD	E,(IX+94)
+	LD	D,(IX+95)		; DE = FAR_BDOS_DMA
+	LD	C,26			; BDOS Set DMA
+	CALL	HOST_BDOS
+	POP	DE
+	PUSH	DE
+	LD	C,20			; BDOS Read Sequential
+	CALL	HOST_BDOS
+	POP	DE
+	PUSH	AF
+	LD	C,16			; BDOS Close File
+	CALL	HOST_BDOS
+	POP	AF
+	OR	A
+	JR	NZ,TLP_FAIL
+	LD	IX,(HOST_API_PTR)
+	LD	L,(IX+94)
+	LD	H,(IX+95)		; HL = FAR_BDOS_DMA
+	LD	DE,SEC_PSK
+	LD	B,32
+	LD	C,128
+TLP_BYTE:
+	CALL	TLP_NIB
+	JR	C,TLP_FAIL
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	LD	(LPF_HI),A
+	CALL	TLP_NIB
+	JR	C,TLP_FAIL
+	PUSH	HL
+	LD	HL,LPF_HI
+	OR	(HL)
+	POP	HL
+	LD	(DE),A
+	INC	DE
+	DJNZ	TLP_BYTE
+	; Wipe FAR_BDOS_DMA immediately
+	LD	IX,(HOST_API_PTR)
+	LD	L,(IX+94)
+	LD	H,(IX+95)
+	LD	BC,128
+	CALL	CRYPTO_WIPE
+	LD	A,1
+	LD	(SEC_HAS_PSK),A
+	OR	A
+	RET
+TLP_FAIL:
+	LD	IX,(HOST_API_PTR)
+	LD	L,(IX+94)
+	LD	H,(IX+95)
+	LD	BC,128
+	CALL	CRYPTO_WIPE
+	LD	HL,SEC_PSK
+	LD	BC,32
+	CALL	CRYPTO_WIPE
+	SCF
+	RET
+TLP_NIB:
+	LD	A,C
+	OR	A
+	JR	Z,TLP_NBAD
+	LD	A,(HL)
+	INC	HL
+	DEC	C
+	CP	' '
+	JR	Z,TLP_NIB
+	CP	09H
+	JR	Z,TLP_NIB
+	CP	0DH
+	JR	Z,TLP_NIB
+	CP	0AH
+	JR	Z,TLP_NIB
+	CP	'0'
+	JR	C,TLP_NBAD
+	CP	'9'+1
+	JR	C,TLP_N09
+	AND	5FH
+	CP	'A'
+	JR	C,TLP_NBAD
+	CP	'F'+1
+	JR	NC,TLP_NBAD
+	SUB	'A' - 10
+	OR	A
+	RET
+TLP_N09:
+	SUB	'0'
+	OR	A
+	RET
+TLP_NBAD:
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; TERM_DO_KEYEX: Perform CP/NET-SEC v2.0 X25519 Key Exchange (FNC 0x17)
+; Output: CY=0 SEC_ACTIVE=1, CY=1 failed/locked (modal already shown)
+;------------------------------------------------------------------------------
+TERM_DO_KEYEX:
+	XOR	A
+	LD	(SEC_ACTIVE),A
+	LD	(SEC_HAS_PSK),A
+	LD	(QS_READY),A
+	LD	A,(HOST_CAPS)
+	AND	CAP_PSK_REQ
+	JR	Z,TDK_NO_PSK
+	CALL	TERM_LOAD_PSK
+	JR	NC,TDK_NO_PSK
+	LD	DE,STR_ERR_PSK
+	CALL	SHOW_MSG_MODAL
+	SCF
+	RET
+TDK_NO_PSK:
+	; Display non-blocking status banner while X25519 runs
+	CALL	HOST_HIDE_CURSOR
+	LD	DE,STR_VT_RESET
+	CALL	PRINT_STR_Z
+	CALL	CALC_MODAL_POS
+	LD	DE,STR_BOX_TOP
+	CALL	MODAL_LINE
+	LD	DE,STR_MSG_TITLE
+	CALL	MODAL_LINE
+	LD	DE,STR_BOX_TOP
+	CALL	MODAL_LINE
+	LD	DE,STR_SEC_WAIT
+	CALL	MODAL_LINE
+	LD	DE,STR_BOX_TOP
+	CALL	MODAL_LINE
+
+	CALL	TERM_SEED_ENTROPY
+	LD	DE,SEC_CLI_PRIV
+	CALL	CRYPTO_GEN_RAND32
+	LD	DE,SEC_CLI_NONCE
+	CALL	CRYPTO_GEN_RAND32
+	LD	HL,SEC_CLI_PRIV
+	LD	DE,X25519_BASE9
+	CALL	X25519_SCALARMULT
+	LD	HL,FE_OUT
+	LD	DE,SEC_CLI_PUB
+	LD	BC,32
+	LDIR
+
+	; Send FNC_SEC_KEYEX (0x17): [0, 2, has_psk, pub(32), nonce(16)]
+	LD	HL,PKT_BUF
+	LD	(HL),0
+	INC	HL
+	LD	(HL),SEC_PROTO_VER
+	INC	HL
+	LD	A,(SEC_HAS_PSK)
+	LD	(HL),A
+	INC	HL
+	EX	DE,HL
+	LD	HL,SEC_CLI_PUB
+	LD	BC,32
+	LDIR
+	LD	HL,SEC_CLI_NONCE
+	LD	BC,16
+	LDIR
+	LD	A,FNC_SEC_KEYEX
+	LD	B,51
+	CALL	TERM_RPC
+	JP	C,TDK_ERR_CONN
+	LD	A,(PKT_BUF)
+	CP	TERM_ERR_LOCKED
+	JP	Z,TDK_LOCKED
+	OR	A
+	JP	NZ,TDK_ERR_SEC
+	LD	A,(RX_LEN)
+	CP	83
+	JP	C,TDK_ERR_SEC
+
+	LD	A,(PKT_BUF+1)
+	LD	(SESS_ID),A
+	LD	(SEC_SESS_ID),A
+	LD	(SEC_HS_SESS),A
+	LD	A,(PKT_BUF+2)
+	LD	(SEC_SRV_FLAGS),A
+	LD	HL,PKT_BUF+3
+	LD	DE,SEC_SRV_PUB
+	LD	BC,32
+	LDIR
+	LD	HL,PKT_BUF+35
+	LD	DE,SEC_SRV_NONCE
+	LD	BC,16
+	LDIR
+	LD	HL,PKT_BUF+51
+	LD	DE,SEC_HOST_FP
+	LD	BC,8
+	LDIR
+	LD	HL,PKT_BUF+51
+	LD	DE,SEC_HS_FP
+	LD	BC,8
+	LDIR
+	LD	HL,PKT_BUF+59
+	LD	DE,SRV_PROOF_TMP
+	LD	BC,8
+	LDIR
+	LD	HL,PKT_BUF+67
+	LD	DE,SEC_USER_SALT
+	LD	BC,16
+	LDIR
+	LD	A,(CFG_SERVER_ID)
+	LD	(SEC_DID),A
+	LD	A,(CFG_CLIENT_ID)
+	LD	(SEC_SID),A
+	LD	(SEC_HS_SID),A
+
+	LD	HL,SEC_CLI_PRIV
+	LD	DE,SEC_SRV_PUB
+	CALL	X25519_SCALARMULT
+	CALL	SEC_COMPUTE_TRANSCRIPT
+	CALL	SEC_DERIVE_MASTER
+	JR	C,TDK_ERR_SEC
+	LD	HL,SRV_PROOF_TMP
+	CALL	SEC_VERIFY_SRV_PROOF
+	JR	NZ,TDK_ERR_SEC
+
+	; Immediately scrub ephemeral private key, shared secret, and PSK
+	LD	HL,SEC_CLI_PRIV
+	LD	BC,32
+	CALL	CRYPTO_WIPE
+	LD	HL,FE_K
+	LD	BC,32
+	CALL	CRYPTO_WIPE
+	LD	HL,FE_OUT
+	LD	BC,32
+	CALL	CRYPTO_WIPE
+	LD	HL,SEC_PSK
+	LD	BC,32
+	CALL	CRYPTO_WIPE
+
+	LD	HL,0
+	LD	(SEC_TX_SEQ),HL
+	LD	(SEC_TX_SEQ+2),HL
+	LD	(SEC_RX_SEQ),HL
+	LD	(SEC_RX_SEQ+2),HL
+	LD	A,1
+	LD	(SEC_ACTIVE),A
+	OR	A
+	RET
+TDK_LOCKED:
+	CALL	SEC_WIPE_TEMP
+	LD	DE,STR_ERR_LOCK
+	CALL	SHOW_MSG_MODAL
+	SCF
+	RET
+TDK_ERR_CONN:
+	CALL	SEC_WIPE_TEMP
+	LD	DE,STR_ERR_CONN
+	CALL	SHOW_MSG_MODAL
+	SCF
+	RET
+TDK_ERR_SEC:
+	CALL	SEC_WIPE_TEMP
+	CALL	SEC_CLEAR_KEYS
+	LD	DE,STR_ERR_SEC
+	CALL	SHOW_MSG_MODAL
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; Authentication Flow: X25519 Keyex -> Tier 2 Login Modal -> Encrypted Auth RPC
 ;------------------------------------------------------------------------------
 LOGIN_LOOP:
-	; Request fresh session ID + 16-byte nonce
+	LD	A,(HOST_CAPS)
+	AND	CAP_CRYPTO_V2
+	JP	Z,LOGIN_LEGACY
+	LD	A,(SEC_ACTIVE)
+	OR	A
+	JR	NZ,LL_V2_PROMPT
+	CALL	TERM_DO_KEYEX
+	JP	C,TERM_RET_CLEAN
+LL_V2_PROMPT:
+	CALL	PROMPT_LOGIN_MODAL
+	JP	C,TERM_RET_CLEAN
+	; Build encrypted TERM_AUTH packet (AUTH_MODE_CHAL or AUTH_MODE_ENCPW)
+	LD	DE,PKT_BUF
+	LD	A,(SESS_ID)
+	LD	(DE),A
+	INC	DE
+	LD	A,(SEC_SRV_FLAGS)
+	AND	02H
+	JR	NZ,LL_V2_CHAL
+	LD	A,AUTH_MODE_ENCPW
+	LD	(DE),A
+	INC	DE
+	LD	A,(USER_LEN)
+	LD	(DE),A
+	INC	DE
+	OR	A
+	JR	Z,LL_V2_NOU
+	LD	C,A
+	LD	B,0
+	LD	HL,USER_BUF
+	LDIR
+LL_V2_NOU:
+	LD	A,(PASS_LEN)
+	LD	(DE),A
+	INC	DE
+	OR	A
+	JP	Z,LL_WIPE_PASS
+	LD	C,A
+	LD	B,0
+	LD	HL,PASS_BUF
+	LDIR
+	JP	LL_WIPE_PASS
+LL_V2_CHAL:
+	PUSH	DE
+	LD	DE,PASS_BUF
+	LD	A,(PASS_LEN)
+	LD	C,A
+	CALL	SEC_COMPUTE_CHAL_MAC
+	POP	DE
+	LD	A,AUTH_MODE_CHAL
+	LD	(DE),A
+	INC	DE
+	LD	A,(USER_LEN)
+	LD	(DE),A
+	INC	DE
+	OR	A
+	JR	Z,LL_V2_CNOU
+	LD	C,A
+	LD	B,0
+	LD	HL,USER_BUF
+	LDIR
+LL_V2_CNOU:
+	LD	A,32
+	LD	(DE),A
+	INC	DE
+	LD	HL,SEC_CHAL_RESP
+	LD	BC,32
+	LDIR
+	JR	LL_WIPE_PASS
+
+LOGIN_LEGACY:
+	; Legacy fallback (only if host omits CAP_CRYPTO_V2)
 	XOR	A
 	LD	(PKT_BUF),A
 	LD	A,FNC_TERM_CHAL
 	LD	B,1
 	CALL	TERM_RPC
-	JR	C,DTE_ERR_CONN
+	JP	C,DTE_ERR_CONN
 	LD	A,(PKT_BUF)
 	CP	TERM_ERR_LOCKED
 	JP	Z,LL_LOCKED
 	OR	A
-	JR	NZ,DTE_ERR_CONN
+	JP	NZ,DTE_ERR_CONN
 	LD	A,(PKT_BUF + 1)
 	LD	(SESS_ID),A
 	LD	HL,PKT_BUF + 2
@@ -393,6 +779,8 @@ TERM_CLOSE_EXIT:
 
 TERM_CLOSE_LOGIN:
 	CALL	SEND_TERM_CLOSE
+	CALL	SEC_WIPE_TEMP
+	CALL	SEC_CLEAR_KEYS
 	LD	DE,STR_VT_RESET
 	CALL	PRINT_STR_Z
 	JP	LOGIN_LOOP
@@ -409,6 +797,11 @@ TERM_CLEAN_EXIT:
 	CALL	PRINT_STR_Z
 TERM_RET_CLEAN:
 	CALL	WIPE_PASS_BUF
+	LD	HL,PKT_BUF
+	LD	BC,256
+	CALL	CRYPTO_WIPE
+	CALL	SEC_WIPE_TEMP
+	CALL	SEC_CLEAR_KEYS
 	CALL	HOST_SHOW_CURSOR
 	XOR	A
 	OR	A			; A=0, CY=0 (no doc mutation)
@@ -554,6 +947,24 @@ PROMPT_LOGIN_MODAL:
 	CALL	MODAL_LINE
 	LD	DE,STR_LOG_TITLE
 	CALL	MODAL_LINE
+	LD	A,(SEC_ACTIVE)
+	OR	A
+	JR	Z,PLM_NO_FP
+	; Show Host ID TOFU fingerprint row inside Tier 2 login modal
+	LD	DE,STR_LOG_FP
+	CALL	MODAL_LINE
+	LD	A,(MODAL_ROW)
+	DEC	A
+	LD	H,A
+	LD	A,(MODAL_COL)
+	ADD	A,14
+	LD	L,A
+	CALL	HOST_LOCATE_RC
+	LD	DE,LINE_BUF
+	CALL	SEC_FMT_HOST_FP
+	LD	DE,LINE_BUF
+	CALL	PRINT_STR_Z
+PLM_NO_FP:
 	LD	DE,STR_BOX_TOP
 	CALL	MODAL_LINE
 	LD	A,(MODAL_ROW)
@@ -627,6 +1038,9 @@ PLM_CUR_SET:
 	CALL	HOST_LOCATE_RC
 
 	CALL	HOST_GET_KEY
+	PUSH	AF
+	CALL	TERM_SEED_ENTROPY
+	POP	AF
 	CP	1BH
 	JP	Z,PLM_CHK_ESC
 	CP	09H			; Tab switches User <-> Pass
@@ -864,6 +1278,9 @@ CFG_LOOP:
 	CALL	MODAL_LINE
 
 	CALL	HOST_GET_KEY
+	PUSH	AF
+	CALL	TERM_SEED_ENTROPY
+	POP	AF
 	CP	1BH
 	JR	Z,CFG_CHK_ESC
 	CP	0DH
@@ -889,7 +1306,7 @@ CFG_LOOP:
 CFG_CHK_ESC:
 	CALL	CHECK_STANDALONE_ESC
 	JR	C,CFG_DONE
-	JR	CFG_LOOP
+	JP	CFG_LOOP
 
 CFG_U:
 	LD	A,(CFG_UNIT)
@@ -987,18 +1404,73 @@ TIT_NO_UART:
 	RET
 
 ;==============================================================================
-; DRI CP/NET 1.2 Framing Layer (FMT=0x80 Request / FMT=0x81 Response)
+; DRI CP/NET 1.2 Framing Layer (FMT=0x80/0x81 & Encrypted FMT=0x82/0x83)
 ;==============================================================================
 TERM_RPC:
-	; Input: A=FNC, B=payload_len (1..255) at PKT_BUF
+	; Input: A=FNC, B=payload_len (1..240) at PKT_BUF
 	; Output: CY=0 OK (RX_LEN, PKT_BUF populated), CY=1 error
 	LD	(RPC_FNC),A
 	LD	A,B
 	LD	(RPC_LEN),A
+	LD	A,(SEC_ACTIVE)
+	OR	A
+	JR	Z,TR_PLAIN
+	; Encrypt & MAC into SEC_WIRE_BUF
+	LD	A,(RPC_LEN)
+	LD	B,A
+	LD	A,(RPC_FNC)
+	LD	HL,PKT_BUF
+	CALL	SEC_SEAL_C2S
+	LD	(TX_LEN_RPC),A
+	LD	A,FMT_SEC_REQ
+	LD	(TX_FMT),A
+	XOR	A
+	LD	(TX_FNC),A
+	LD	HL,SEC_WIRE_BUF
+	LD	(TX_PTR),HL
+	LD	A,FMT_SEC_RESP
+	LD	(EXP_RX_FMT),A
+	LD	(RX_PTR),HL
+	CALL	TR_DO_XFER
+	RET	C
+	LD	HL,SEC_WIRE_BUF
+	LD	A,(RX_LEN)
+	LD	B,A
+	CALL	SEC_OPEN_S2C
+	RET	C
+	LD	HL,RPC_FNC
+	CP	(HL)
+	JR	Z,TR_FNC_OK
+	SCF
+	RET
+TR_FNC_OK:
+	LD	A,B
+	LD	(RX_LEN),A
+	OR	A
+	RET	Z
+	LD	C,A
+	LD	B,0
+	LD	HL,SEC_WIRE_BUF + 6
+	LD	DE,PKT_BUF
+	LDIR
+	OR	A
+	RET
+TR_PLAIN:
+	LD	A,FMT_EXT_REQ
+	LD	(TX_FMT),A
+	LD	A,(RPC_FNC)
+	LD	(TX_FNC),A
+	LD	A,(RPC_LEN)
+	LD	(TX_LEN_RPC),A
+	LD	HL,PKT_BUF
+	LD	(TX_PTR),HL
+	LD	A,FMT_EXT_RESP
+	LD	(EXP_RX_FMT),A
+	LD	(RX_PTR),HL
+TR_DO_XFER:
 	LD	A,(USE_BDOS_NET)
 	OR	A
 	JP	NZ,TERM_RPC_BDOS66
-
 	CALL	SEND_EXT_PKT
 	RET	C
 	JP	RECV_EXT_PKT
@@ -1010,7 +1482,7 @@ TERM_RPC_BDOS66:
 	LD	E,(IX+94)
 	LD	D,(IX+95)		; DE = FAR_BDOS_DMA (Common RAM)
 	PUSH	DE
-	LD	A,FMT_EXT_REQ
+	LD	A,(TX_FMT)
 	LD	(DE),A
 	INC	DE
 	LD	A,(CFG_SERVER_ID)
@@ -1019,17 +1491,17 @@ TERM_RPC_BDOS66:
 	LD	A,(CFG_CLIENT_ID)
 	LD	(DE),A
 	INC	DE
-	LD	A,(RPC_FNC)
+	LD	A,(TX_FNC)
 	LD	(DE),A
 	INC	DE
-	LD	A,(RPC_LEN)
+	LD	A,(TX_LEN_RPC)
 	DEC	A
 	LD	(DE),A
 	INC	DE
-	LD	A,(RPC_LEN)
+	LD	A,(TX_LEN_RPC)
 	LD	C,A
 	LD	B,0
-	LD	HL,PKT_BUF
+	LD	HL,(TX_PTR)
 	LDIR
 	POP	DE
 	PUSH	DE
@@ -1044,8 +1516,11 @@ TERM_RPC_BDOS66:
 	POP	HL
 	INC	A
 	JR	Z,TRB_ERR
-	LD	A,(HL)			; FMT must be 0x81
-	CP	FMT_EXT_RESP
+	LD	A,(HL)
+	PUSH	HL
+	LD	HL,EXP_RX_FMT
+	CP	(HL)
+	POP	HL
 	JR	NZ,TRB_ERR
 	INC	HL
 	INC	HL
@@ -1057,7 +1532,7 @@ TERM_RPC_BDOS66:
 	INC	HL
 	LD	C,A
 	LD	B,0
-	LD	DE,PKT_BUF
+	LD	DE,(RX_PTR)
 	LDIR
 	OR	A
 	RET
@@ -1080,7 +1555,7 @@ SEP_TRY:
 	LD	A,CPN_SOH
 	CALL	SER_WRITE_CKS
 	JP	C,SEP_ABORT
-	LD	A,FMT_EXT_REQ
+	LD	A,(TX_FMT)
 	CALL	SER_WRITE_CKS
 	JP	C,SEP_ABORT
 	LD	A,(CFG_SERVER_ID)
@@ -1089,10 +1564,10 @@ SEP_TRY:
 	LD	A,(CFG_CLIENT_ID)
 	CALL	SER_WRITE_CKS
 	JP	C,SEP_ABORT
-	LD	A,(RPC_FNC)
+	LD	A,(TX_FNC)
 	CALL	SER_WRITE_CKS
 	JP	C,SEP_ABORT
-	LD	A,(RPC_LEN)
+	LD	A,(TX_LEN_RPC)
 	DEC	A
 	CALL	SER_WRITE_CKS
 	JP	C,SEP_ABORT
@@ -1107,8 +1582,8 @@ SEP_TRY:
 	LD	A,CPN_STX
 	CALL	SER_WRITE_CKS
 	JP	C,SEP_ABORT
-	LD	HL,PKT_BUF
-	LD	A,(RPC_LEN)
+	LD	HL,(TX_PTR)
+	LD	A,(TX_LEN_RPC)
 	LD	B,A
 SEP_DAT:
 	LD	A,(HL)
@@ -1156,7 +1631,7 @@ REP_WAIT_ENQ:
 	CALL	SER_WRITE_BYTE
 	RET	C
 
-	; Header: SOH, FMT(0x81), DID, SID, FNC, SIZ, HCS
+	; Header: SOH, FMT, DID, SID, FNC, SIZ, HCS
 	LD	C,0
 	CALL	SER_READ_CKS
 	RET	C
@@ -1164,7 +1639,8 @@ REP_WAIT_ENQ:
 	JR	NZ,REP_NAK
 	CALL	SER_READ_CKS		; FMT
 	RET	C
-	CP	FMT_EXT_RESP
+	LD	HL,EXP_RX_FMT
+	CP	(HL)
 	JR	NZ,REP_NAK
 	CALL	SER_READ_CKS		; DID
 	RET	C
@@ -1190,7 +1666,7 @@ REP_WAIT_ENQ:
 	RET	C
 	CP	CPN_STX
 	JR	NZ,REP_NAK
-	LD	HL,PKT_BUF
+	LD	HL,(RX_PTR)
 	LD	A,(RX_LEN)
 	LD	B,A
 REP_DAT:
@@ -1291,6 +1767,9 @@ SWB_POLL:
 	CALL	HOST_CHECK_KEY
 	JR	Z,SWB_CHK_TMR
 	CALL	HOST_GET_KEY
+	PUSH	AF
+	CALL	TERM_SEED_ENTROPY
+	POP	AF
 	CP	1BH
 	JR	Z,SWB_TMO_POP
 SWB_CHK_TMR:
@@ -1734,6 +2213,8 @@ STR_BOX_KEY:
 
 STR_LOG_TITLE:
 	DB	"|          SE - Remote BASH Shell Login          |",0
+STR_LOG_FP:
+	DB	"|   Host ID:                                     |",0
 STR_LOG_USR:
 	DB	"|   User : [                ]                    |",0
 STR_LOG_PWD:
@@ -1759,7 +2240,7 @@ STR_ABT_TITLE:
 STR_ABT_L1:
 	DB	"|   Authenticated Remote BASH Terminal Client    |",0
 STR_ABT_L2:
-	DB	"|   CP/NET-TERM v1.0 (DRI FMT 0x80 / 0x81)       |",0
+	DB	"|   CP/NET-SEC v2.0 (X25519 + ChaCha20 + HMAC)   |",0
 STR_ABT_L3:
 	DB	"|   HBIOS UART 1 & BDOS 66/67 - Ctrl+] Escape    |",0
 
@@ -1804,6 +2285,16 @@ STR_ERR_LOST:
 	DB	"|  Connection to host shell lost (timeout)       |",0
 STR_MSG_EOF:
 	DB	"|  Remote BASH session exited cleanly            |",0
+STR_SEC_WAIT:
+	DB	"|  Securing connection (X25519 key exchange)...  |",0
+STR_ERR_SEC:
+	DB	"|  Secure key exchange / host proof failed       |",0
+STR_ERR_PSK:
+	DB	"|  Host requires PSK (CPNET.KEY missing/bad)     |",0
+STR_FCB_KEY:
+	DB	0,"CPNET   KEY",0,0,0,0
+
+	INCLUDE	"../tools/cpnet_crypto/cpnet_crypto.inc"
 
 ;==============================================================================
 ; Uninitialized BSS (Zero Binary Footprint, Defined via EQU)
@@ -1837,6 +2328,16 @@ USER_BUF	EQU	BSS_START + 40		; 17B
 PASS_BUF	EQU	BSS_START + 57		; 25B
 TX_BUF		EQU	BSS_START + 82		; 34B
 LINE_BUF	EQU	BSS_START + 116		; 64B
-PKT_BUF		EQU	BSS_START + 180		; 256B
-BSS_END		EQU	PKT_BUF + 256
-BSS_SIZE	EQU	BSS_END - BSS_START	; 436 bytes
+PKT_BUF		EQU	BSS_START + 180		; 260B
+HOST_CAPS	EQU	PKT_BUF + 260		; 1B
+TX_FMT		EQU	HOST_CAPS + 1		; 1B
+TX_FNC		EQU	TX_FMT + 1		; 1B
+TX_LEN_RPC	EQU	TX_FNC + 1		; 1B
+TX_PTR		EQU	TX_LEN_RPC + 1		; 2B
+EXP_RX_FMT	EQU	TX_PTR + 2		; 1B
+RX_PTR		EQU	EXP_RX_FMT + 1		; 2B
+LPF_HI		EQU	RX_PTR + 2		; 1B
+SRV_PROOF_TMP	EQU	LPF_HI + 1		; 8B
+CRYPTO_BSS	EQU	SRV_PROOF_TMP + 8
+BSS_END		EQU	CRYPTO_BSS + CRYPTO_BSS_SIZE
+BSS_SIZE	EQU	BSS_END - BSS_START

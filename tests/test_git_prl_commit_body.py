@@ -903,12 +903,14 @@ def run_host_git_replay(captured_body_cpm: bytes) -> bool:
         auth_file = os.path.join(tmp, "auth.txt")
         with open(auth_file, "w", encoding="ascii") as fp:
             fp.write(create_auth_file_entry("cpm", "pw1") + "\n")
+        os.chmod(auth_file, 0o600)
         term = CpnetTermService(
             enabled=False,
             allowed_user="cpm",
             auth_file=auth_file,
             fail_delay_s=0.0,
             allow_ext_auth=True,
+            allow_insecure_auth=True,
         )
         srv = CpnetGitService(
             enabled=True, git_root=root, term_service=term
