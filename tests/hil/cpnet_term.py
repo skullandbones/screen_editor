@@ -634,6 +634,12 @@ class CpnetTermService:
                 return bytes([TERM_ERR_DISABLED])
             if fnc == FNC_TERM_CHALLENGE:
                 if not self.allow_insecure_auth:
+                    print(
+                        f"[-] [CP/NET-SEC] Rejected legacy unencrypted "
+                        f"FNC_TERM_CHALLENGE from sid=0x{sid:02X} "
+                        f"(upgrade client GIT.COM/GIT.PRL/TERM.PRL to v2.0).",
+                        flush=True,
+                    )
                     return bytes([TERM_ERR_AUTH, 0])
                 return self._handle_challenge(sid)
             return self._handle_auth(sid, payload, encrypted=encrypted)
@@ -641,6 +647,11 @@ class CpnetTermService:
         if not self.enabled:
             return bytes([TERM_ERR_DISABLED])
         if not encrypted and not self.allow_insecure_auth:
+            print(
+                f"[-] [CP/NET-SEC] Rejected unencrypted TERM RPC 0x{fnc:02X} "
+                f"from sid=0x{sid:02X} (CP/NET-SEC v2.0 encryption required).",
+                flush=True,
+            )
             return bytes([TERM_ERR_AUTH])
 
         if fnc == FNC_TERM_OPEN:
@@ -800,6 +811,13 @@ class CpnetTermService:
             if self.allow_insecure_auth:
                 password = dewhiten_password(cred, sess.nonce)
                 ok = self._verify_credentials(user, password)
+            else:
+                print(
+                    f"[-] [CP/NET-SEC] Rejected legacy whitened auth "
+                    f"(mode=0x01) from sid=0x{sid:02X} "
+                    f"(upgrade client to v2.0).",
+                    flush=True,
+                )
 
         if ok:
             sess.authenticated = True
