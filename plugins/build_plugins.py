@@ -515,7 +515,7 @@ def main():
                     os.path.join(plugin_dir, "z80asm_100.bin"),
                     os.path.join(plugin_dir, "z80asm_200.bin")], check=True)
 
-    # 18. Build TERM.PRL (16KB Far RAM Authenticated Remote BASH Terminal)
+    # 18. Build TERM.PRL (32KB Far RAM Authenticated Remote BASH Terminal)
     subprocess.run([z80asm_bin, "-b",
                     f"-o={os.path.join(plugin_dir, 'term_100.bin')}",
                     os.path.join(plugin_dir, "term.asm")], check=True)
@@ -534,8 +534,8 @@ def main():
 
     subprocess.run([sys.executable, mkprl_bin, "-n", "TERM",
                     "-o", os.path.join(plugin_dir, "TERM.PRL"),
-                    "--size", "16k", "--far", "--modal",
-                    "--has-about", "--has-config", "--bss", "4900",
+                    "--size", "32k", "--far", "--modal",
+                    "--has-about", "--has-config", "--bss", "5000",
                     os.path.join(plugin_dir, "term_100.bin"),
                     os.path.join(plugin_dir, "term_200.bin")], check=True)
 

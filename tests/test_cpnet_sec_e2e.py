@@ -434,8 +434,13 @@ class MuxBridge:
             enc.append(ESC_MARK)
             enc.append(0x40 | ((b >> 4) & 0x0F))
             enc.append(0x40 | (b & 0x0F))
-        with self._write_lock:
-            os.write(self._fd, bytes(enc))
+        # Pace large 3x-expanded frames (e.g. 241B -> 723B) in 48B chunks so
+        # rc2014_emu's single shared Unit 0 SIO RX queue does not overflow.
+        for i in range(0, len(enc), 48):
+            with self._write_lock:
+                os.write(self._fd, bytes(enc[i:i + 48]))
+            if i + 48 < len(enc):
+                time.sleep(0.003)
         return len(data)
 
 
@@ -783,6 +788,43 @@ def main() -> int:
                 print("[-] Step 7: Plaintext BASH/password leaked on wire!",
                       flush=True)
                 return 1
+            # Test lossless RLE decoding inside encrypted TERM_IO (119 spaces)
+            bridge.write_console(b"printf '~%119sRLE_ENC_OK\\n' ''\r")
+            rle_exp = b"~" + b" " * 119 + b"RLE_ENC_OK"
+            out_rle = bridge.read_console_until(rle_exp, timeout=25.0)
+            if rle_exp not in out_rle:
+                print(f"[-] Step 7: Encrypted RLE 119-space decode failed! "
+                      f"Buffer: {repr(out_rle[-250:])}", flush=True)
+                return 1
+            # Test opt-in Option B (Fast Plain I/O via Login Modal toggle)
+            # after mandatory encrypted X25519 + AUTH + OPEN
+            bridge.write_console(b"\x1d")
+            bridge.read_console_until(b"Remote Terminal Menu", timeout=10.0)
+            bridge.write_console(b"d")
+            out_relog = bridge.read_console_until(
+                b"[Enter]=Login", timeout=120.0
+            )
+            if b"Encrypted" not in out_relog:
+                print(f"[-] Step 7: Login modal I/O toggle missing! "
+                      f"Buffer: {repr(out_relog[-300:])}", flush=True)
+                return 1
+            # Tab to Pass, type pass, Tab to I/O, Space -> Fast Plain, Enter
+            bridge.write_console(
+                b"alice\t" + secret_pw.encode("ascii") + b"\t \r"
+            )
+            time.sleep(1.0)
+            bridge.write_console(b"printf '~%119sFAST_IO_OK\\n' ''\r")
+            fast_exp = b"~" + b" " * 119 + b"FAST_IO_OK"
+            out_fast = bridge.read_console_until(fast_exp, timeout=15.0)
+            if fast_exp not in out_fast:
+                print(f"[-] Step 7: Opt-in Fast Plain I/O + RLE failed! "
+                      f"Buffer: {repr(out_fast[-250:])}", flush=True)
+                return 1
+            # Password must STILL never appear in plaintext on wire!
+            if secret_pw.encode("ascii") in bytes(bridge._wire_c2s):
+                print("[-] Step 7: Password leaked during Fast Plain login!",
+                      flush=True)
+                return 1
             bridge.write_console(b"\x1d")
             bridge.read_console_until(b"Remote Terminal Menu", timeout=10.0)
             bridge.write_console(b"q")
@@ -792,8 +834,9 @@ def main() -> int:
                 print(f"[-] Step 7: Clean return from TERM.PRL to SE failed. "
                       f"Buffer: {repr(out_ret[-250:])}", flush=True)
                 return 1
-            print("[+] Step 7: TERM.PRL X25519 + Host ID + encrypted BASH "
-                  "PTY + zero wire leaks verified!", flush=True)
+            print("[+] Step 7: TERM.PRL X25519 + encrypted BASH/RLE + opt-in "
+                  "Fast Plain I/O + zero password leaks verified!",
+                  flush=True)
 
             print("[*] Step 8: Launching GIT.PRL (32KB Far RAM) for "
                   "encrypted Git TUI...", flush=True)
