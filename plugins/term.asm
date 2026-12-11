@@ -771,20 +771,25 @@ TIL_CHK_EOF:
 	BIT	1,A			; FLAG_SHELL_EOF
 	JR	NZ,TIL_REMOTE_EOF
 
-	; Adaptive poll: immediate re-poll if active, MORE_DATA, or ring data
+	; Adaptive poll: immediate re-poll & reset backoff on any activity
 	BIT	0,A			; FLAG_MORE_DATA
-	JP	NZ,TERM_IO_LOOP
+	JR	NZ,TIL_ACTIVE
 	LD	A,(TX_LEN)
 	OR	A
-	JP	NZ,TERM_IO_LOOP
+	JR	NZ,TIL_ACTIVE
 	LD	A,(IO_RXLEN)
 	OR	A
-	JP	NZ,TERM_IO_LOOP
+	JR	NZ,TIL_ACTIVE
 	CALL	CON_RX_HAS_DATA
-	JP	NZ,TERM_IO_LOOP
+	JR	NZ,TIL_ACTIVE
 
-	; Idle: wait up to 2 ticks (40ms) while waking immediately on keypress
+	; Idle: wait up to IDLE_TICKS (40..500ms), waking instantly on key
 	CALL	IDLE_WAIT_KBD
+	JP	TERM_IO_LOOP
+
+TIL_ACTIVE:
+	LD	A,2
+	LD	(IDLE_TICKS),A
 	JP	TERM_IO_LOOP
 
 TIL_CONN_LOST:
@@ -995,7 +1000,8 @@ TOB_OSC_ESC:
 	RET
 
 ;------------------------------------------------------------------------------
-; IDLE_WAIT_KBD: Wait up to 2 ticks (40ms) or wake immediately on keypress
+; IDLE_WAIT_KBD: Adaptive idle wait (2->4->10->25 ticks = 40..500ms) waking
+; immediately (<0.1ms) on any keypress so TERM.PRL is not trapped in empty RPCs.
 ;------------------------------------------------------------------------------
 IDLE_WAIT_KBD:
 	LD	A,(USE_BDOS_NET)
@@ -1008,7 +1014,7 @@ IDLE_WAIT_KBD:
 	LD	(IDLE_T0),A
 IWK_TMR_LP:
 	CALL	CON_RX_HAS_DATA
-	RET	NZ
+	JR	NZ,IWK_WAKE
 	LD	B,BF_SYSGET
 	LD	C,SYSGET_TIMER
 	CALL	CALL_HBIOS
@@ -1016,20 +1022,47 @@ IWK_TMR_LP:
 	LD	B,A
 	LD	A,L
 	SUB	B
-	CP	2
+	LD	HL,IDLE_TICKS
+	CP	(HL)
 	JR	C,IWK_TMR_LP
-	RET
+	JR	IWK_STEP_UP
 IWK_FALLBACK:
-	LD	BC,1200
+	LD	A,(IDLE_TICKS)
+	LD	D,A
+IWK_FB_OUTER:
+	LD	BC,600
 IWK_FB_LP:
 	PUSH	BC
 	CALL	CON_RX_HAS_DATA
 	POP	BC
-	RET	NZ
+	JR	NZ,IWK_WAKE
 	DEC	BC
 	LD	A,B
 	OR	C
 	JR	NZ,IWK_FB_LP
+	DEC	D
+	JR	NZ,IWK_FB_OUTER
+IWK_STEP_UP:
+	; Step idle interval: 2 -> 4 -> 10 -> 25 ticks (40..500ms)
+	LD	A,(IDLE_TICKS)
+	CP	4
+	JR	C,IWK_SET4
+	CP	10
+	JR	C,IWK_SET10
+	LD	A,25
+	LD	(IDLE_TICKS),A
+	RET
+IWK_SET4:
+	LD	A,4
+	LD	(IDLE_TICKS),A
+	RET
+IWK_SET10:
+	LD	A,10
+	LD	(IDLE_TICKS),A
+	RET
+IWK_WAKE:
+	LD	A,2
+	LD	(IDLE_TICKS),A
 	RET
 
 ;------------------------------------------------------------------------------
@@ -2536,6 +2569,8 @@ CON_RING_INIT:
 	LD	(QS_READY),A		; CON_RX_RING overlays QS_RAW
 	INC	A
 	LD	(CON_RING_EN),A
+	INC	A
+	LD	(IDLE_TICKS),A		; Initial 2 ticks (40ms)
 	RET
 
 ; PUMP_CON_RX: Drain all ready RomWBW console RX bytes into 2KB CON_RX_RING.
@@ -2730,7 +2765,8 @@ CON_RING_EN	EQU	OSC_REM + 1		; 1B
 CON_RX_HEAD	EQU	CON_RING_EN + 1		; 2B
 CON_RX_TAIL	EQU	CON_RX_HEAD + 2		; 2B
 CON_RX_CNT	EQU	CON_RX_TAIL + 2		; 2B
-CRYPTO_BSS	EQU	CON_RX_CNT + 2
+IDLE_TICKS	EQU	CON_RX_CNT + 2		; 1B adaptive idle poll ticks
+CRYPTO_BSS	EQU	IDLE_TICKS + 1
 ; 2KB console RX ring overlays handshake-only QS_RAW (1280B) at end of BSS
 CON_RX_RING	EQU	QS_RAW
 BSS_END		EQU	CON_RX_RING + CON_RX_SIZE

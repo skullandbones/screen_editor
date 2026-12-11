@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 160 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 161 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.159 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.160 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3314,6 +3314,36 @@ have been resolved and archived.
       Verified via `tests/test_term_plugin_emu.py` (220 B zero-delay paste
       burst), `tests/test_cpnet_sec_e2e.py` (189 B zero-delay encrypted BASH
       PTY paste burst + `GIT.PRL`), and `tests/test_z80_crypto_emu.py`.
+
+  - [x] **Bug 2.1.160: `TERM.PRL` Interactive Keystroke Latency (~2-3s) Under
+    Encrypted CP/NET-SEC v2.0 [FIXED]**:
+    - *Hardware / Platform*: RomWBW RC2014 / SC131 (`plugins/term.asm` ->
+      `TERM.PRL`, `tools/cpnet_crypto/cpnet_crypto.inc`,
+      `tests/hil/cpnet_term.py`).
+    - *Reference*: `IDLE_WAIT_KBD` (`plugins/term.asm`), `SEC_SEAL_C2S` /
+      `SEC_OPEN_S2C` / `ROTR32_BE_N` (`tools/cpnet_crypto/cpnet_crypto.inc`),
+      `_handle_io` (`tests/hil/cpnet_term.py`), `docs/CPNET_SECURITY_DESIGN.md`.
+    - *Symptom*: Pressing Enter or typing at a remote Linux prompt inside
+      `TERM.PRL` took ~2-3 seconds with 2-3 sequential UART B exchanges before
+      the echo/refreshed prompt arrived.
+    - *Root Cause*: (1) Each encrypted `FNC_TERM_IO` round-trip executed 8
+      `SHA256_COMPRESS` calls (~0.8-1.0 s on 7.37 MHz Z80), 4 of which
+      re-hashed constant HMAC ipad/opad blocks, while `ROTR32_BE_N` shifted
+      memory `(HL)` bit-by-bit in one direction; (2) `IDLE_WAIT_KBD` slept only
+      40 ms before launching another empty poll, trapping the CPU ~95% of idle
+      time; (3) host `_handle_io` called `read_chunk()` microseconds after
+      `write_input()`, returning empty RX before `bash` echoed and forcing a
+      second full encrypted round-trip per keystroke.
+    - *Resolution*: Added precomputed 128 B HMAC-SHA256 ipad/opad midstate
+      caching (`SEC_C2S_IPAD/OPAD`, `SEC_S2C_IPAD/OPAD`) in
+      `SEC_DERIVE_SUBKEYS` (halving SHA-256 compressions from 8 to 4 per RPC)
+      and fast register-based shortest-direction `ROTR32_BE_N` / `SHR32_BE_N`
+      in `cpnet_crypto.inc`; added adaptive idle poll backoff (`2->4->10->25`
+      ticks = `40..500 ms`, `<0.1 ms` keypress wake) in `TERM.PRL` (`11,179 B`
+      / `+5,205 B` slot headroom, `BSS_END = 0x3F9A < 0x4000`); added host PTY
+      `wait_for_output()` (up to 35 ms + 5 ms settle on non-empty TX) in
+      `tests/hil/cpnet_term.py`; updated `docs/CPNET_SECURITY_DESIGN.md`,
+      `docs/CPNET_GIT_DESIGN.md`, and `docs/UI_UX_DESIGN.md`.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
