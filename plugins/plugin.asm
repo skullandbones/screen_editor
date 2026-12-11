@@ -243,6 +243,15 @@ DAP_LOAD_ENTRY:
 	OR	A
 	JR	NZ,DAP_REG_DYNAMIC
 	CALL	HOST_LOAD_PLUGIN	; DE = filename (RESIDENT)
+	JR	C,DAP_ENTRY_DONE
+	LD	B,A			; Save loaded slot
+	LD	A,(DAP_CUR_SLOT)
+	CP	16
+	JR	NC,DAP_ENTRY_DONE
+	LD	C,A			; C = target slot
+	LD	A,B			; A = loaded slot
+	LD	B,C			; B = target slot
+	CALL	RELOCATE_LOADED_SLOT
 	JR	DAP_ENTRY_DONE
 
 DAP_REG_DYNAMIC:
@@ -684,20 +693,14 @@ CONVERT_SLOT_TO_DYNAMIC:
 	RET
 
 PKL_M_TO_RES:
-	; DYNAMIC (deferred) -> RESIDENT (loaded): build filename and load
+	; DYNAMIC (deferred) -> RESIDENT (loaded): preserve full 32B descriptor
 	PUSH	HL
-	LD	DE,SCRATCH_BUF+16
-	LD	BC,8
+	LD	DE,SCRATCH_BUF+32
+	LD	BC,32
 	LDIR
 	POP	HL
-	PUSH	HL
-	LD	DE,28
-	ADD	HL,DE
-	LD	A,(HL)
-	LD	(SCRATCH_BUF+24),A
-	POP	HL
 
-	; Build 8.3 filename in SCRATCH_BUF
+	; Build 8.3 filename in SCRATCH_BUF from preserved entry
 	PUSH	HL
 	LD	DE,SCRATCH_BUF
 	LD	B,8
@@ -715,7 +718,7 @@ PMTR_DOT:
 	LD	A,'.'
 	LD	(DE),A
 	INC	DE
-	LD	A,(SCRATCH_BUF+24)
+	LD	A,(SCRATCH_BUF+32+28)
 	CP	'O'
 	JR	Z,PMTR_OVL
 	LD	A,'P'
@@ -737,7 +740,7 @@ PMTR_EXT_END:
 	XOR	A
 	LD	(DE),A
 
-	; Temporarily clear SLOT_STATE so HOST_LOAD_PLUGIN reuses slot
+	; Temporarily clear SLOT_STATE so HOST_LOAD_PLUGIN can allocate
 	POP	HL
 	LD	DE,22
 	ADD	HL,DE
@@ -746,40 +749,73 @@ PMTR_EXT_END:
 	CALL	HOST_LOAD_PLUGIN
 	JR	NC,PMTR_OK
 
-	; Load failed: restore deferred slot
+	; Load failed (e.g. Far RAM OOM): restore full 32B deferred metadata
 	LD	A,(SELECTED_SLOT)
 	CALL	GET_SLOT_ENTRY_PTR
-	PUSH	HL
 	EX	DE,HL
-	LD	HL,SCRATCH_BUF+16
-	LD	BC,8
+	LD	HL,SCRATCH_BUF+32
+	LD	BC,32
 	LDIR
-	POP	HL
-	PUSH	HL
-	LD	DE,22
-	ADD	HL,DE
-	LD	(HL),2
-	INC	HL
-	INC	HL
-	LD	(HL),0FFH
-	POP	HL
-	PUSH	HL
-	LD	DE,28
-	ADD	HL,DE
-	LD	A,(SCRATCH_BUF+24)
-	LD	(HL),A
-	POP	HL
-	LD	DE,31
-	ADD	HL,DE
-	LD	(HL),1
+	LD	DE,STR_PLUG_FULL_TITLE
+	LD	HL,STR_PLUG_OOM_MSG
+	CALL	SHOW_ALERT_POPUP
 	JP	DO_PLUG_REDRAW
 
 PMTR_OK:
+	; Preserve original SELECTED_SLOT even if an earlier slot was empty
+	LD	B,A			; B = actual loaded slot
+	LD	A,(SELECTED_SLOT)
+	LD	C,A			; C = target slot
+	LD	A,B
+	LD	B,C
+	CALL	RELOCATE_LOADED_SLOT
 	CALL	GET_SLOT_ENTRY_PTR
 	LD	DE,31
 	ADD	HL,DE
 	LD	(HL),0			; LOAD_POLICY = RESIDENT
 	JP	DO_PLUG_REDRAW
+
+;------------------------------------------------------------------------------
+; RELOCATE_LOADED_SLOT: Move loaded slot A into empty target slot B (0..15)
+; Output: A = final slot index (B if relocated, else A)
+;------------------------------------------------------------------------------
+RELOCATE_LOADED_SLOT:
+	CP	B
+	RET	Z			; Already in desired slot
+	PUSH	AF			; Save source slot (A)
+	LD	A,B
+	CALL	GET_SLOT_ENTRY_PTR	; HL = target slot entry
+	PUSH	HL
+	LD	DE,22
+	ADD	HL,DE
+	LD	A,(HL)			; Target SLOT_STATE
+	POP	HL
+	OR	A
+	JR	Z,RLS_DO_MOVE
+	POP	AF			; Target occupied -> leave in source
+	RET
+RLS_DO_MOVE:
+	POP	AF			; A = source slot
+	PUSH	AF			; Save source slot for zeroing
+	PUSH	BC			; Save target slot B
+	PUSH	HL			; Save target slot ptr
+	CALL	GET_SLOT_ENTRY_PTR	; HL = source slot ptr
+	POP	DE			; DE = target slot ptr
+	LD	BC,32
+	LDIR
+	POP	BC			; Restore target slot B
+	POP	AF			; A = source slot to clear
+	PUSH	BC
+	CALL	GET_SLOT_ENTRY_PTR
+	LD	(HL),0
+	LD	D,H
+	LD	E,L
+	INC	DE
+	LD	BC,31
+	LDIR
+	POP	BC
+	LD	A,B			; Return final slot index B
+	RET
 
 PLUG_DO_ENTER:
 	LD	A,(SELECTED_SLOT)
@@ -969,7 +1005,12 @@ PHE_CSI:
 	JP	Z,PLUG_PREV_SLOT
 	CP	'B'			; Down Arrow
 	JP	Z,PLUG_NEXT_SLOT
-	CALL	DRAIN_ESC_SEQUENCE
+	CP	40H
+	JR	C,PHE_CSI_DR
+	CP	7FH
+	JP	C,PLUG_KEY_LOOP		; Already CSI final byte
+PHE_CSI_DR:
+	CALL	DRAIN_ESC_CSI
 	JP	PLUG_KEY_LOOP
 
 PLUG_DO_ABOUT:
@@ -1582,7 +1623,11 @@ CUS_KEY_LOOP:
 	CALL	HOST_GET_KEY
 	CP	27			; ESC
 	JR	NZ,CUS_NOT_ESC
-	CALL	DRAIN_ESC_SEQUENCE
+	CALL	WAIT_ESC_BYTE
+	JR	Z,CUS_ESC_CANCEL	; Standalone ESC cancels
+	CALL	DRAIN_ESC_AFTER_WAIT	; Swallow CSI/SS3 arrow/PgDn
+	JR	CUS_KEY_LOOP
+CUS_ESC_CANCEL:
 	CALL	HOST_HIDE_CURSOR
 	SCF				; Carry = 1 (cancelled)
 	RET
@@ -1989,7 +2034,12 @@ CPHE_CSI:
 	JP	Z,CPK_PREV_ITEM
 	CP	'B'			; Down Arrow
 	JP	Z,CPK_NEXT_ITEM
-	CALL	DRAIN_ESC_SEQUENCE
+	CP	40H
+	JR	C,CPHE_CSI_DR
+	CP	7FH
+	JP	C,CPK_KEY_LOOP		; Already CSI final byte
+CPHE_CSI_DR:
+	CALL	DRAIN_ESC_CSI
 	JP	CPK_KEY_LOOP
 
 CPKL_FOUND_MATCH:
@@ -2394,6 +2444,8 @@ DPA_LOOP:
 	DJNZ	DPA_LOOP
 
 	CALL	HOST_GET_KEY
+	CP	27
+	CALL	Z,DRAIN_ESC_SEQUENCE
 
 	XOR	A
 	OR	A			; A = 0, Carry = 0
@@ -2484,7 +2536,7 @@ SSCP_PRINT_MSG:
 	LD	DE,STR_POPUP_BORDER
 	CALL	HOST_PRINT_STR
 
-	; Wait for keypress to dismiss
+	; Wait for keypress to dismiss (PKL_DO_S drains ESC tail if A == 27)
 	CALL	HOST_GET_KEY
 	RET
 
@@ -2939,17 +2991,51 @@ COPY_STR_Z:
 	INC	DE
 	JR	COPY_STR_Z
 
-DRAIN_ESC_SEQUENCE:
-	LD	BC,500
-DES_LOOP:
+; Wait up to ~35 ms (BC=600 Far-trampoline polls) for next escape byte.
+; Returns NZ if a byte is ready, Z if timed out.
+WAIT_ESC_BYTE:
+	LD	BC,600
+WEB_LP:
 	CALL	HOST_CHECK_KEY
-	JR	Z,DES_DONE
-	CALL	HOST_GET_KEY
+	RET	NZ
 	DEC	BC
 	LD	A,B
 	OR	C
-	JR	NZ,DES_LOOP
-DES_DONE:
+	JR	NZ,WEB_LP
+	RET
+
+; Drain remaining CSI ('[' .. 0x40..0x7E) or SS3 ('O' + 1B) sequence
+; bytes across ~35 ms inter-byte UART jitter windows.
+DRAIN_ESC_SEQUENCE:
+	CALL	WAIT_ESC_BYTE
+	RET	Z
+DRAIN_ESC_AFTER_WAIT:
+	CALL	HOST_GET_KEY
+	CP	'['
+	JR	Z,DRAIN_ESC_CSI
+	CP	'O'
+	JR	NZ,DES_NON_CSI
+	CALL	WAIT_ESC_BYTE
+	RET	Z
+	JP	HOST_GET_KEY
+DRAIN_ESC_CSI:
+	LD	B,16
+DES_CSI_LP:
+	PUSH	BC
+	CALL	WAIT_ESC_BYTE
+	POP	BC
+	RET	Z
+	CALL	HOST_GET_KEY
+	CP	40H
+	JR	C,DES_CSI_NX
+	CP	7FH
+	RET	C			; Final CSI byte (0x40..0x7E)
+DES_CSI_NX:
+	DJNZ	DES_CSI_LP
+	RET
+DES_NON_CSI:
+	CP	40H
+	JR	C,DRAIN_ESC_CSI
 	RET
 
 ;------------------------------------------------------------------------------
@@ -3204,6 +3290,8 @@ STR_PLUG_FULL_TITLE:
 	DB	"|               Plugin Load Error                |", 0
 STR_PLUG_FULL_MSG:
 	DB	"|      All plugin slots are currently full       |", 0
+STR_PLUG_OOM_MSG:
+	DB	"|      Insufficient Far RAM or load failure      |", 0
 STR_SAVE_CFG_TITLE:	DB	"|           Save Plugin Configuration            |", 0
 STR_SAVE_CFG_BLANK:	DB	"|                                                |", 0
 STR_SAVE_CFG_OK:	DB	"|             [Saved to PLUGIN.CFG]              |", 0
