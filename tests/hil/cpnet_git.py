@@ -1834,6 +1834,12 @@ class CpnetGitService:
             return bytes([GIT_ERR_DISABLED])
 
         if require_enc and not encrypted:
+            print(
+                f"[-] [CP/NET-SEC] Rejected unencrypted GIT RPC 0x{fnc:02X} "
+                f"from sid=0x{sid:02X} "
+                f"(upgrade client GIT.COM/GIT.PRL to v2.0).",
+                flush=True,
+            )
             return bytes([GIT_ERR_AUTH])
 
         if len(payload) < 1:
