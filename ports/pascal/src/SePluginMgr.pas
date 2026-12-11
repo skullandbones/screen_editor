@@ -916,7 +916,8 @@ end;
 procedure ShowPluginPalette;
 var
   activeIndices: array[0..PLUGIN_MAX_SLOTS - 1] of Byte;
-  numItems, visRows, scrollTop, selected, i, itemIdx, slotIdx, targetSlot: Byte;
+  numItems, maxVis, visRows, scrollTop, selected, i, itemIdx, slotIdx,
+    targetSlot: Byte;
   activeRows, activeCols, availRows, top, left, width, height: Byte;
   prevSplash: Byte;
   title, lineBuf, nameStr, descStr, slotTag: string;
@@ -945,8 +946,12 @@ begin
   prevSplash := GetIsSplashScreen;
   SetIsSplashScreen(1);
   HalConsoleGetSize(activeRows, activeCols);
-  if numItems > 8 then
-    visRows := 8
+  if activeRows >= 32 then
+    maxVis := PLUGIN_MAX_SLOTS
+  else
+    maxVis := 8;
+  if numItems > maxVis then
+    visRows := maxVis
   else
     visRows := numItems;
   width := 50;

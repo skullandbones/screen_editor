@@ -1026,7 +1026,12 @@ pub fn show_plugin_palette_ctx(ctx: u8) {
     }
 
     let num_items = items.len();
-    let vis_rows = num_items.min(8);
+    let max_vis = if active_rows >= 32 {
+        PLUGIN_MAX_SLOTS
+    } else {
+        8
+    };
+    let vis_rows = num_items.min(max_vis);
     let width: u8 = 50;
     let height: u8 = (vis_rows as u8) + 6;
     let top = if active_rows > height {

@@ -3258,6 +3258,30 @@ have been resolved and archived.
       SS3, and VT100 sequences. Verified in `tests/test_term_plugin_emu.py`
       and `tests/test_cpnet_sec_e2e.py`.
 
+  - [x] **Bug 2.1.158: `Ctrl+P` Context Plugin Modal Hardcodes 8 Visible Rows
+    in `120x40` Geometry Across `PLUGIN.PRL` and All Ports [FIXED]**:
+    - *Hardware / Platform*: All SE profiles (`plugins/plugin.asm` ->
+      `PLUGIN.PRL`, `src/core/plugin_mgr.c`, and all 11 language ports under
+      `ports/`).
+    - *Reference*: `DO_CONTEXT_POPUP_INTERNAL` (`plugins/plugin.asm`),
+      `plugin_show_context_popup` (`src/core/plugin_mgr.c`),
+      `docs/UI_UX_DESIGN.md` Section 15.5.
+    - *Symptom*: Pressing `Ctrl+P` in `120x40` geometry (`HOST_ROWS >= 32`)
+      rendered a modal capped at 8 visible rows (requiring scrolling for slots
+      8..15), even though the Tier 1 Plugin Manager shows all 16 slots and
+      `6 + 16 = 22` rows fits comfortably in 40-row terminals.
+    - *Root Cause*: When the plugin registry expanded from 8 to 16 slots,
+      only the Tier 1 Plugin Manager screen added the `HOST_ROWS >= 32` check;
+      the `Ctrl+P` context modal remained hardcoded to `min(num_items, 8)`.
+    - *Resolution*: Updated `DO_CONTEXT_POPUP_INTERNAL` (`plugins/plugin.asm`,
+      `6,865 B` / `+1,327 B` headroom), `src/core/plugin_mgr.c`, all 11
+      language ports under `ports/`, and `docs/UI_UX_DESIGN.md` to cap `Ctrl+P`
+      at `16` (`PLUGIN_MAX_SLOTS`) visible rows when `HOST_ROWS >= 32`
+      (`120x40`) and `8` when `HOST_ROWS < 32` (`80x24`). Verified via
+      `tests/test_ctrl_p_16slots_geom.py` (CP/M `PLUGIN.PRL` + all 12 Linux
+      variants), `test_directory_navigation.py` (12/12), and
+      `test_shell_terminal_restore.py` (12/12).
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted

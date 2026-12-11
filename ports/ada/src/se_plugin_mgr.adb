@@ -1455,6 +1455,7 @@ package body Se_Plugin_Mgr is
    procedure Show_Plugin_Palette is
       Active_Indices : array (0 .. PLUGIN_MAX_SLOTS - 1) of Natural;
       Num_Items      : Natural := 0;
+      Max_Vis        : Natural;
       Vis_Rows       : Natural;
       Scroll_Top     : Natural := 0;
       Active_Rows    : Natural;
@@ -1485,7 +1486,8 @@ package body Se_Plugin_Mgr is
 
       Se_Ui_Render.Set_Is_Splash_Screen (1);
       Se_Hal.Hal_Console_Get_Size (Active_Rows, Active_Cols);
-      Vis_Rows := Natural'Min (Num_Items, 8);
+      Max_Vis := (if Active_Rows >= 32 then PLUGIN_MAX_SLOTS else 8);
+      Vis_Rows := Natural'Min (Num_Items, Max_Vis);
       Height := Vis_Rows + 6;
       if Active_Rows - 1 > Height then
          Top := ((Active_Rows - 1 - Height) / 2) + 1;

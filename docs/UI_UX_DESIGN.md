@@ -3514,8 +3514,10 @@ and its target profiles.
      displays `[DYNAMIC] Load on Demand`). Explicit `,RESIDENT` in `PLUGIN.CFG`
      and `[M]` Mode toggle remain supported (required for `FATFS.PRL` /
      `CPNET.PRL` VFS backends).
-   - **Scrollable `Ctrl+P` Context Popup**: Supports up to 16 matching plugins
-     with a capped 8-row scrollable window (`Up`/`Down`).
+   - **Geometry-Aware `Ctrl+P` Context Popup**: Supports up to 16 matching
+     plugins, displaying up to 16 visible rows without scrolling when
+     `HOST_ROWS >= 32` (`120x40`) and a capped 8-row scrollable window
+     (`Up`/`Down`) when `HOST_ROWS < 32` (`80x24`).
    - On systems with a builtin Plugin Manager (CP/M-86 `SE.CMD` and 64-bit
      Linux ports), the summary line and `Exec Mode` / `Type` columns adapt to
      the target's plugin mechanism (e.g. `16-bit PRL/OVL` on `SE.CMD` or

@@ -1730,11 +1730,17 @@ DCPP_NEXT_SLOT:
 	INC	A
 	LD	(POPUP_COL),A
 
-	; 2. Visible rows capped at 8 (scrollable when > 8 matches)
+	; 2. Visible rows cap: 16 in 120x40 (HOST_ROWS >= 32), else 8 (80x24)
+	LD	B,8
+	LD	A,(HOST_ROWS)
+	CP	32
+	JR	C,DCPP_MAX_OK
+	LD	B,16
+DCPP_MAX_OK:
 	LD	A,(POPUP_MATCH_COUNT)
-	CP	8
+	CP	B
 	JR	C,DCPP_VIS_OK
-	LD	A,8
+	LD	A,B
 DCPP_VIS_OK:
 	LD	(POPUP_VIS_ROWS),A
 	; Total Lines: (VIS == 0) ? 6 : 6 + VIS
