@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 149 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 151 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.148 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.150 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3068,7 +3068,49 @@ have been resolved and archived.
       headroom). Verified across `15/15` cycles (`3,728.40s`, `120x40` Plugin
       Manager About arrow hygiene) on physical RC2014 hardware.
 
-  - [x] **Bug 2.1.149: `TERM.PRL` Hardcodes `TERM=vt100` in `FNC_TERM_OPEN`,
+  - [x] **Bug 2.1.149: Zero-Debounce `HOST_CHECK_KEY` and Raw Modal ESC Loops
+    in `SECZ80.PRL` Abort Modals and Corrupt `.C` Buffers Under 3 ms UART
+    Jitter [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL
+      (`plugins/secz80.asm` -> `SECZ80.PRL`).
+    - *Reference*: `SSM_WAIT`, `SEM_KEY`, `ABT_WAIT`, `CFG_KEY`;
+      `tests/hil/test_secz80_soak_hil.py` Steps 2, 3, and 5.
+    - *Symptom*: Pressing Down Arrow (`\x1b[B`, 3 ms inter-byte UART jitter)
+      inside `SECZ80.PRL`'s Error Modal (`SEM_KEY`) polled `HOST_CHECK_KEY`
+      once with zero debounce, aborted the modal as standalone `ESC`, and
+      leaked `[B` directly into Line 1 of `C99MERR.C` (`J:C99MERR.C*`). Build
+      Report (`SSM_WAIT`), About (`ABT_WAIT`), and Config (`CFG_KEY`) also
+      exited on raw `CP 27` without draining CSI/SS3 tail sequences.
+    - *Root Cause*: Single-poll `HOST_CHECK_KEY` in `SEM_KEY` lacked a UART
+      debounce window and CSI parameter/final-byte drainer, while `SSM_WAIT`,
+      `ABT_WAIT`, and `CFG_KEY` called raw `HOST_GET_KEY`.
+    - *Resolution*: Added ~32 ms debounced `WAIT_ESC_FOLLOW` (`BC=600`) and
+      full CSI/SS3 `READ_NAV_KEY` drainer in `plugins/secz80.asm`, routing
+      all four modal input loops (`SSM_WAIT`, `SEM_KEY`, `ABT_WAIT`,
+      `CFG_KEY`) through `READ_NAV_KEY`. Verified across `9/9` cycles
+      (`4,002.20s`, `0` failures) on physical RC2014 hardware.
+
+  - [x] **Bug 2.1.150: `SECZ80.PRL` BDOS-Top Stack Prologue (`BLOB_HDR_TPA`)
+    Returns via `RET` Into Overwritten CCP Instead of CP/M Warm Boot [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL
+      (`plugins/secz80.asm` -> `SECZ80.PRL`).
+    - *Reference*: `BLOB_HDR_TPA`; `tests/hil/test_secz80_soak_hil.py` Step 6.
+    - *Symptom*: Programs compiled with Config `[2] Stack Mode = BDOS Top
+      (0006H)` set `SP = (0006H)` (reclaiming the 2 KB CCP region at
+      `0xD000..0xD7FF`), overwrote the resident CCP with stack frames during
+      execution, then executed `LD SP, (_CZ_SAVED_SP)` / `RET` into the
+      corrupted CCP, crashing back to Drive `A>` instead of returning cleanly
+      to Drive `J>` on physical CP/M 2.2 silicon.
+    - *Root Cause*: `BLOB_HDR_TPA` reused the CCP-Safe `RET` epilogue instead
+      of exiting via CP/M 2.2 Warm Boot (`JP 0000H`).
+    - *Resolution*: Replaced the `BLOB_HDR_TPA` epilogue in
+      `plugins/secz80.asm` with `~J0000H` (`JP 0000H`, -15 B; `16,667 B` code,
+      `+16,101 B` slot headroom), reloading CCP cleanly with `CDISK` (`J>`)
+      preserved on physical CP/M 2.2 and trapping `TRAP_WBOOT` in
+      `Z80DBG.PRL` / `RUNCOM.PRL`. Verified across `9/9` cycles (`4,002.20s`,
+      `0` failures, `9/9` XMODEM SHA-256 matches) on physical RC2014 hardware.
+
+  - [x] **Bug 2.1.151: `TERM.PRL` Hardcodes `TERM=vt100` in `FNC_TERM_OPEN`,
     Causing Linux `vi`/`vim` to Misinterpret Home/End/Del/PgUp/PgDn Keys
     [FIXED]**:
     - *Hardware / Platform*: RC2014 / SC131 CP/M (`plugins/term.asm` ->
@@ -3091,7 +3133,7 @@ have been resolved and archived.
       `vi -u NONE -N` Home/End/Arrow editing -> `START_MIDDLE_TEXT_END`),
       `tests/test_term_plugin_emu.py`, and `tests/test_cpnet_sec_e2e.py`.
 
-  - [x] **Bug 2.1.150: `TERM.PRL` `TIL_KBD_LP` Splits Multi-Byte Escape
+  - [x] **Bug 2.1.152: `TERM.PRL` `TIL_KBD_LP` Splits Multi-Byte Escape
     Sequences Across Separate `FNC_TERM_IO` RPC Packets [FIXED]**:
     - *Hardware / Platform*: RC2014 / SC131 CP/M (`plugins/term.asm` ->
       `TERM.PRL`).
@@ -3115,7 +3157,7 @@ have been resolved and archived.
       `TX_BUF` expanded to 48 B (`MAX_TX_ABS = 46`). Verified under inter-byte
       delay in `tests/test_term_plugin_emu.py` (`\x1bOH` and `\x1b[4~`).
 
-  - [x] **Bug 2.1.151: `TERM.PRL` `STR_VT_RESET` Omits DECCKM and Alternate
+  - [x] **Bug 2.1.153: `TERM.PRL` `STR_VT_RESET` Omits DECCKM and Alternate
     Screen Reset on Disconnect [FIXED]**:
     - *Hardware / Platform*: RC2014 / SC131 CP/M (`plugins/term.asm` ->
       `TERM.PRL`).
