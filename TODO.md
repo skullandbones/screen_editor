@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 146 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 149 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.145 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.148 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3005,6 +3005,68 @@ have been resolved and archived.
       `ACT_SHOW_HELP`, and `SHOW_MSG_MODAL` (`+4,083 B` slot headroom).
       Verified across `12/12` cycles (`3,943.16s`, 3 ms jitter Up/Down Arrow
       history & `Ctrl+R` Repo Switcher navigation) on physical RC2014 hardware.
+
+  - [x] **Bug 2.1.146: Zero-Debounce `HOST_CHECK_KEY` in `Z80ASM.PRL` Causes
+    Arrow Keys Under 3 ms UART Jitter to Abort Error Modal and Corrupt Buffer
+    [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL
+      (`plugins/z80asm.asm` -> `Z80ASM.PRL`).
+    - *Reference*: `SEM_KEY`, `SSM_WAIT`, `ABT_WAIT`;
+      `tests/hil/test_z80_toolchain_soak_hil.py` Steps 2 and 5.
+    - *Symptom*: Pressing Down Arrow (`\x1b[B` with 3 ms inter-byte UART
+      jitter) inside the `Z80ASM.PRL` Error Modal polled `HOST_CHECK_KEY` once
+      without debouncing, aborted the modal as standalone `ESC`, and leaked
+      `[B` directly into Line 1 of `TCBAD.ASM` (`[B      ORG     0100H`,
+      dirty flag `*`). Build Summary (`SSM_WAIT`) and About (`ABT_WAIT`) also
+      exited on raw `ESC` without draining CSI/SS3 tail bytes.
+    - *Root Cause*: Single-poll `HOST_CHECK_KEY` in `SEM_KEY` had no UART
+      debounce window, and `SSM_WAIT` / `ABT_WAIT` checked raw `CP 27`.
+    - *Resolution*: Added ~32 ms debounced `WAIT_ESC_FOLLOW` (`BC=600`) and
+      full CSI/SS3 `READ_NAV_KEY` drainer in `plugins/z80asm.asm`, applied to
+      `SEM_KEY`, `SSM_WAIT`, and `ABT_WAIT` (`10,019 B` code, `+22,749 B`
+      slot headroom). Verified across `15/15` cycles (`3,728.40s`, `0`
+      failures) on physical RC2014 hardware.
+
+  - [x] **Bug 2.1.147: Short 2.1 ms ESC Debounce and Raw Modal `HOST_GET_KEY`
+    Loops in `Z80DBG.PRL` Drop/Leak Arrow & PgUp/PgDn Keys at 115,200 Baud
+    [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL
+      (`plugins/z80dbg.asm` -> `Z80DBG.PRL`).
+    - *Reference*: `READ_NAV_KEY`, `ZD_CON_KEY_LP`, `DGM_KEY`, `RIM_KEY`,
+      `SA_W`, `ABT_WAIT`, `CFG_KEY`;
+      `tests/hil/test_z80_toolchain_soak_hil.py` Steps 3, 4, and 5.
+    - *Symptom*: `READ_NAV_KEY` polled only `LD B, 40` (~2.1 ms) and failed to
+      drain CSI parameter bytes (`0x20..0x3F`) through final byte
+      (`0x40..0x7E`), misclassifying 3 ms jitter arrow keys as `ESC` and
+      leaving trailing `'~'` unconsumed on PgUp/PgDn (`\x1b[5~`/`\x1b[6~`).
+      Six modal loops (`ZD_CON_KEY_LP`, `DGM_KEY`, `RIM_KEY`, `SA_W`,
+      `ABT_WAIT`, `CFG_KEY`) called raw `HOST_GET_KEY`, leaking CSI tails
+      into Quick-Run Console, Memory Dump, Args, Config, and About dialogs.
+    - *Root Cause*: Insufficient 8-bit `B=40` debounce window, incomplete CSI
+      tail parser, and unguarded `HOST_GET_KEY` calls across six modal loops.
+    - *Resolution*: Upgraded `READ_NAV_KEY` to 16-bit `WAIT_ESC_FOLLOW`
+      (`BC=600`, ~32 ms) with full CSI parameter/terminator draining and
+      switched all six modal loops to `READ_NAV_KEY` (+32 B net; `32,577 B`
+      total, `+191 B` free in 32 KB bank, `+10,943 B` slot headroom).
+      Verified across `15/15` cycles (`3,728.40s`, `0` VERIFY Lockstep
+      mismatches) on physical RC2014 hardware.
+
+  - [x] **Bug 2.1.148: Missing ESC Debounce and CSI Draining in `RUNCOM.PRL`
+    About Modal Leaks Arrow Key Tails Into `SE.COM` [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL
+      (`plugins/runcom.asm` -> `RUNCOM.PRL`).
+    - *Reference*: `ABT_WAIT`; `tests/hil/test_z80_toolchain_soak_hil.py`
+      Step 5.
+    - *Symptom*: Pressing an arrow key (`\x1b[A` / `\x1b[B`) inside the
+      `RUNCOM.PRL` About modal exited on raw `CP 27` without draining the
+      CSI sequence, leaking `[A` / `[B` into the host `SE.COM` Plugin Manager.
+    - *Root Cause*: `plugins/runcom.asm` omitted `OFF_CHECK_KEY` /
+      `HOST_CHECK_KEY` and dismissed `ABT_WAIT` via raw `HOST_GET_KEY`.
+    - *Resolution*: Added `OFF_CHECK_KEY EQU 46`, `HOST_CHECK_KEY`,
+      `WAIT_ESC_FOLLOW` (`BC=600`), and `READ_KEY_HYG` in `plugins/runcom.asm`
+      and routed `ABT_WAIT` through `READ_KEY_HYG` (`715 B`, `+3,381 B` slot
+      headroom). Verified across `15/15` cycles (`3,728.40s`, `120x40` Plugin
+      Manager About arrow hygiene) on physical RC2014 hardware.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.

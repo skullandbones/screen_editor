@@ -573,7 +573,7 @@ ZD_DO_CONSOLE:
 	LD	(IN_CONSOLE_VIEW),A
 	CALL	DRAW_CONSOLE_SCREEN
 ZD_CON_KEY_LP:
-	CALL	HOST_GET_KEY
+	CALL	READ_NAV_KEY
 	CP	29			; Ctrl+] (0x1D) -> return to Debug View
 	JR	Z,ZD_CON_TO_DBG
 	LD	B,A
@@ -902,20 +902,30 @@ ZD_DO_UP:
 	JP	ZD_REDRAW
 
 ;------------------------------------------------------------------------------
-; READ_NAV_KEY: Read key and decode VT100 Up (80H) / Down (81H) arrows
+; WAIT_ESC_FOLLOW: Debounced UART poll for CSI/SS3 follow-up (~32ms @ 7.37MHz)
+;------------------------------------------------------------------------------
+WAIT_ESC_FOLLOW:
+	LD	BC,600
+WEF_LP:
+	CALL	HOST_CHECK_KEY
+	OR	A
+	RET	NZ
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,WEF_LP
+	RET
+
+;------------------------------------------------------------------------------
+; READ_NAV_KEY: Read key and decode VT100 Up (80H) / Down (81H) arrows,
+; draining full CSI/SS3 sequences cleanly so no trailing bytes leak.
 ;------------------------------------------------------------------------------
 READ_NAV_KEY:
 	CALL	HOST_GET_KEY
 	CP	27
 	RET	NZ
-	; Brief poll for CSI '[' or 'O' after ESC
-	LD	B,40
-RNK_POLL:
-	PUSH	BC
-	CALL	HOST_CHECK_KEY
-	POP	BC
+	CALL	WAIT_ESC_FOLLOW
 	JR	NZ,RNK_SEQ
-	DJNZ	RNK_POLL
 	LD	A,27			; Standalone ESC
 	RET
 RNK_SEQ:
@@ -923,10 +933,23 @@ RNK_SEQ:
 	CP	'['
 	JR	Z,RNK_CSI
 	CP	'O'
-	JR	Z,RNK_CSI
+	JR	Z,RNK_SS3
+	XOR	A
 	RET
-RNK_CSI:
+RNK_SS3:
+	CALL	WAIT_ESC_FOLLOW
+	JR	Z,RNK_IGN
 	CALL	HOST_GET_KEY
+	JR	RNK_FIN
+RNK_CSI:
+	CALL	WAIT_ESC_FOLLOW
+	JR	Z,RNK_IGN
+	CALL	HOST_GET_KEY
+	CP	40H
+	JR	C,RNK_CSI
+	CP	7FH
+	JR	NC,RNK_CSI
+RNK_FIN:
 	CP	'A'
 	JR	NZ,RNK_CHK_B
 	LD	A,80H			; Up arrow
@@ -937,7 +960,7 @@ RNK_CHK_B:
 	LD	A,81H			; Down arrow
 	RET
 RNK_IGN:
-	XOR	A			; Ignore other CSI sequences
+	XOR	A			; Ignore other CSI/SS3 sequences
 	RET
 
 ZD_EXIT_CLEAN:
@@ -7245,7 +7268,7 @@ DGM_REDRAW_IN:
 	CALL	DGM_DRAW_IN
 
 DGM_KEY:
-	CALL	HOST_GET_KEY
+	CALL	READ_NAV_KEY
 	CP	27			; ESC -> cancel
 	RET	Z
 	CP	13			; Enter -> resolve
@@ -7693,7 +7716,7 @@ RIM_REDRAW_IN:
 	CALL	RIM_DRAW_IN
 
 RIM_KEY:
-	CALL	HOST_GET_KEY
+	CALL	READ_NAV_KEY
 	CP	27			; ESC -> cancel
 	JR	Z,RIM_CAN
 	CP	13			; Enter -> confirm
@@ -10623,7 +10646,7 @@ SHOW_ALERT:
 	LD	C,'='
 	CALL	UI_BORDER
 SA_W:
-	CALL	HOST_GET_KEY
+	CALL	READ_NAV_KEY
 	CP	27
 	RET	Z
 	CP	13
@@ -10685,7 +10708,7 @@ DO_Z80DBG_ABOUT:
 	CALL	UI_BORDER
 
 ABT_WAIT:
-	CALL	HOST_GET_KEY
+	CALL	READ_NAV_KEY
 	CP	27
 	JR	Z,ABT_DONE
 	CP	13
@@ -10865,7 +10888,7 @@ CFG_E0:
 	CALL	UI_BORDER
 
 CFG_KEY:
-	CALL	HOST_GET_KEY
+	CALL	READ_NAV_KEY
 	CP	'1'
 	JR	Z,CFG_T1
 	CP	'2'
