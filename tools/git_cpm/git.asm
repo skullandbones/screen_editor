@@ -85,7 +85,7 @@ MAX_TAG_LEN	EQU	12
 MAX_USER_LEN	EQU	16
 MAX_PASS_LEN	EQU	24
 MAX_FILES	EQU	128
-ALL_MAX_FILES	EQU	512
+ALL_MAX_FILES	EQU	384
 MAX_UNSYNC_TAGS	EQU	32
 EDIT_MAX_LEN	EQU	220
 HIST_MAX	EQU	16
@@ -4000,7 +4000,7 @@ ITC_OK:
 	RET
 
 ;------------------------------------------------------------------------------
-; Offline Drive/Manifest Scan Helpers (ALL_LIST up to 512 entries)
+; Offline Drive/Manifest Scan Helpers (ALL_LIST up to 384 entries)
 ;------------------------------------------------------------------------------
 CLEAR_ALL_LIST:
 	LD	HL,0
@@ -11598,8 +11598,8 @@ TAG_LIST	EQU	UNSYNC_LIST + (ALL_MAX_FILES * 11)
 HIST_DRAFT	EQU	TAG_LIST + (MAX_UNSYNC_TAGS * 13)
 HIST_BUF	EQU	HIST_DRAFT + HIST_STRIDE
 ; Mutually exclusive scratch overlays (keep LOCAL_STACK well below 0xCFC0):
-;   - CME_BUF (3,840B) overlays UNSYNC_LIST (5,632B)
-;   - FILE_LIST (1,408B) + CLONE_* (300B) overlay ALL_LIST (5,632B)
+;   - CME_BUF (3,840B) overlays UNSYNC_LIST (4,224B)
+;   - FILE_LIST (1,408B) + CLONE_* (300B) overlay ALL_LIST (4,224B)
 CME_BUF		EQU	UNSYNC_LIST
 FILE_LIST	EQU	ALL_LIST
 CLONE_SUBDIR	EQU	ALL_LIST + (MAX_FILES * 11)

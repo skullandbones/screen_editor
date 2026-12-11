@@ -91,7 +91,7 @@ def build_wtsim_asm() -> str:
     get1 = bytes([0x00, 0x00]) + MAIN_ASM_DEV
     return f"""\tORG\t0100H
 
-RES_BASE\tEQU\t0C000H
+RES_BASE\tEQU\t0C600H
 HBIOS_VEC\tEQU\t0FFF0H
 
 INSTALL:
