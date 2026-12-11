@@ -80,13 +80,13 @@ def cpm_put(cpmrm, cpmcp, img, src, dst):
 
 
 def build_termsim_asm() -> str:
-    """Build resident virtual Unit 1 CP/NET-TERM responder in 0xCD00..0xCFFF."""
+    """Build resident virtual Unit 1 CP/NET-TERM responder in 0xD000..0xD6FF."""
     return """; TERMSIM.ASM - Virtual CP/NET-TERM v1.0 Unit 1 responder
 \tORG\t0100H
 
 INSTALL:
 \tLD\tHL,RES_SRC
-\tLD\tDE,0CD00H
+\tLD\tDE,0D000H
 \tLD\tBC,RES_END - RES_START
 \tLDIR
 \tLD\tHL,0FFF0H
@@ -102,14 +102,45 @@ INSTALL:
 \tLD\tDE,MSG_INST
 \tLD\tC,9
 \tCALL\t0005H
-\tRET
+\tJP\tLAUNCH_SE
 
 MSG_INST:
 \tDB\t"TERMSIM_OK$"
 
 RES_SRC:
-\tPHASE\t0CD00H
+\tPHASE\t0D000H
 RES_START:
+
+LAUNCH_SE:
+\tLD\tDE,FCB_SE
+\tLD\tC,15
+\tCALL\t0005H
+\tINC\tA
+\tJP\tZ,0000H
+\tLD\tHL,0100H
+LSE_RD:
+\tPUSH\tHL
+\tEX\tDE,HL
+\tLD\tC,26
+\tCALL\t0005H
+\tLD\tDE,FCB_SE
+\tLD\tC,20
+\tCALL\t0005H
+\tPOP\tHL
+\tOR\tA
+\tJR\tNZ,LSE_GO
+\tLD\tDE,128
+\tADD\tHL,DE
+\tJR\tLSE_RD
+LSE_GO:
+\tLD\tDE,0080H
+\tLD\tC,26
+\tCALL\t0005H
+\tXOR\tA
+\tLD\t(0080H),A
+\tJP\t0100H
+FCB_SE:\tDB\t0,"SE      COM",0,0,0,0
+\tDS\t20,0
 
 HBIOS_HOOK:
 \tLD\tA,B
@@ -325,12 +356,8 @@ RSP_AUTH:
 \tINC\tHL
 \tLD\tDE,STR_USER
 \tLD\tB,5
-RA_ULP:\tLD\tA,(DE)
-\tCP\t(HL)
+\tCALL\tCMP_MEM
 \tJR\tNZ,RA_FAIL
-\tINC\tHL
-\tINC\tDE
-\tDJNZ\tRA_ULP
 \tLD\tA,(HL)
 \tCP\t6
 \tJR\tNZ,RA_FAIL
@@ -354,12 +381,30 @@ RA_FAIL:
 \tJP\tBUILD_1B
 
 RSP_OPEN:
+\tLD\tHL,REQ_BUF + 3
+\tLD\tA,(HL)
+\tCP\t5
+\tJR\tNZ,RA_FAIL
+\tINC\tHL
+\tLD\tDE,STR_XTERM
+\tLD\tB,5
+\tCALL\tCMP_MEM
+\tJR\tNZ,RA_FAIL
 \tXOR\tA
 \tLD\t(IO_STAGE),A
 \tLD\t(RSZ_PEND),A
 RSP_OK1:
 \tXOR\tA
 \tJP\tBUILD_1B
+
+CMP_MEM:
+\tLD\tA,(DE)
+\tCP\t(HL)
+\tRET\tNZ
+\tINC\tHL
+\tINC\tDE
+\tDJNZ\tCMP_MEM
+\tRET
 
 RSP_RESIZE:
 \tLD\tA,1
@@ -374,7 +419,7 @@ RSP_IO:
 \tLD\t(RSZ_PEND),A
 \tLD\tDE,STR_RSZ
 \tLD\tB,5
-\tJR\tEMIT_IO_STR
+\tJP\tEMIT_IO_STR
 RIO_NORM:
 \tLD\tA,(IO_STAGE)
 \tOR\tA
@@ -384,7 +429,7 @@ RIO_NORM:
 \tLD\tDE,STR_PROMPT
 \tLD\tB,7
 \tXOR\tA
-\tJR\tEMIT_IO_STR
+\tJP\tEMIT_IO_STR
 RIO_CHK_B:
 \tCP\t2
 \tJR\tZ,RIO_B1
@@ -394,6 +439,30 @@ RIO_CHK_B:
 \tLD\tB,A
 \tOR\tA
 \tJR\tZ,EMIT_IO_STR
+\t; Check atomic Home SS3 (1BH,'O','H') or End CSI (1BH,'[','4','~')
+\tLD\tHL,REQ_BUF + 2
+\tCP\t3
+\tJR\tNZ,RIO_CHK_END
+\tLD\tDE,SEQ_HOME
+\tCALL\tCMP_MEM
+\tJR\tNZ,RIO_ECHO
+\tLD\tDE,STR_HOME_OK
+\tLD\tB,4
+\tXOR\tA
+\tJR\tEMIT_IO_STR
+RIO_CHK_END:
+\tCP\t4
+\tJR\tNZ,RIO_ECHO
+\tLD\tDE,SEQ_END
+\tCALL\tCMP_MEM
+\tJR\tNZ,RIO_ECHO
+\tLD\tDE,STR_END_OK
+\tLD\tB,4
+\tXOR\tA
+\tJR\tEMIT_IO_STR
+RIO_ECHO:
+\tLD\tA,(REQ_BUF + 1)
+\tLD\tB,A
 \tLD\tDE,REQ_BUF + 2
 \tPUSH\tBC
 \tPUSH\tDE
@@ -530,6 +599,16 @@ STR_BURST2:
 \tDB\t"C2",0DH,0AH,"alice$ "
 STR_RSZ:
 \tDB\t"[RSZ]"
+STR_XTERM:
+\tDB\t"xterm"
+SEQ_HOME:
+\tDB\t1BH,"OH"
+SEQ_END:
+\tDB\t1BH,"[4~"
+STR_HOME_OK:
+\tDB\t"[HM]"
+STR_END_OK:
+\tDB\t"[EN]"
 
 ST:\tDB\t0
 HCNT:\tDB\t0
@@ -591,9 +670,9 @@ def main():
         f.write(build_termsim_asm())
     subprocess.run([z80asm, "-b", f"-o={sim_com}", sim_asm], check=True)
     sim_sz = os.path.getsize(sim_com)
-    res_sz = sim_sz - 51
-    if res_sz + 56 > 768:
-        print(f"[-] Step 1: TERMSIM too large (res={res_sz}+56 > 768B)!",
+    res_sz = sim_sz - 53
+    if res_sz + 56 > 1792:
+        print(f"[-] Step 1: TERMSIM too large (res={res_sz}+56 > 1792B)!",
               flush=True)
         sys.exit(1)
 
@@ -644,19 +723,10 @@ def main():
         read_until(master, b"C>", timeout=12.0)
         drain(master, 0.15, 0.4)
         os.write(master, b"TERMSIM\r")
-        out = read_until(master, b"TERMSIM_OK", timeout=10.0)
-        if b"TERMSIM_OK" not in out:
-            print(f"[-] Step 2: TERMSIM install failed. "
+        out = read_until(master, b"Plugin System", timeout=25.0)
+        if b"TERMSIM_OK" not in out or b"Plugin System" not in out:
+            print(f"[-] Step 2: TERMSIM / SE launch failed. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
-            sys.exit(1)
-        read_until(master, b"C>", timeout=10.0)
-        drain(master, 0.15, 0.4)
-
-        os.write(master, b"SE\r")
-        out = read_until(master, b"Plugin System", timeout=20.0)
-        if b"Plugin System" not in out:
-            print(f"[-] Step 2: SE launch failed. Buffer: {repr(out[-300:])}",
-                  flush=True)
             sys.exit(1)
         drain(master, 0.25, 0.7)
         os.write(master, b"e")
@@ -731,8 +801,31 @@ def main():
             print(f"[-] Step 5: Multi-chunk TERM_IO burst incomplete. "
                   f"Buffer: {repr(out[-400:])}", flush=True)
             sys.exit(1)
-        print("[+] Step 5: Authenticated PTY & MORE_DATA burst verified.",
-              flush=True)
+        drain(master, 0.2, 0.5)
+
+        # Send Home (\x1bOH) and End (\x1b[4~) with inter-byte serial delay
+        # and verify TERM.PRL coalesces each into ONE atomic TERM_IO packet
+        for ch in (b"\x1b", b"O", b"H"):
+            os.write(master, ch)
+            time.sleep(0.001)
+        out_hm = read_until(master, b"[HM]", timeout=10.0)
+        if b"[HM]" not in out_hm:
+            print(f"[-] Step 5: Home ESC sequence split/dropped! "
+                  f"Buffer: {repr(out_hm[-300:])}", flush=True)
+            sys.exit(1)
+        drain(master, 0.15, 0.4)
+
+        for ch in (b"\x1b", b"[", b"4", b"~"):
+            os.write(master, ch)
+            time.sleep(0.001)
+        out_en = read_until(master, b"[EN]", timeout=10.0)
+        if b"[EN]" not in out_en:
+            print(f"[-] Step 5: End CSI sequence split/dropped! "
+                  f"Buffer: {repr(out_en[-300:])}", flush=True)
+            sys.exit(1)
+        drain(master, 0.15, 0.4)
+        print("[+] Step 5: xterm TERM, MORE_DATA burst, and atomic Home/End "
+              "ESC coalescing verified.", flush=True)
 
         print("[*] Step 6: Testing Ctrl+] escape menu ([R] resize, [Q] quit)"
               "...", flush=True)
@@ -757,12 +850,13 @@ def main():
             sys.exit(1)
         os.write(master, b"q")
         out = read_until(master, b"^K: Editor keys", timeout=12.0)
-        if b"^K: Editor keys" not in out:
-            print(f"[-] Step 6: Clean return to SE.COM failed. "
+        if (b"^K: Editor keys" not in out
+                or b"\x1b[?1l\x1b>\x1b[?1049l" not in out):
+            print(f"[-] Step 6: Clean return / DECCKM reset missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             sys.exit(1)
-        print("[+] Step 6: Ctrl+] resize, disconnect, and SE.COM return OK.",
-              flush=True)
+        print("[+] Step 6: Ctrl+] resize, DECCKM/alt-screen reset, and "
+              "SE.COM return OK.", flush=True)
 
         elapsed = time.monotonic() - t0
         print(f"[+] All TERM.PRL Emulator tests PASSED in {elapsed:.2f}s!",

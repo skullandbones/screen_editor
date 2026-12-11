@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 154 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 157 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.153 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.156 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3110,7 +3110,69 @@ have been resolved and archived.
       `Z80DBG.PRL` / `RUNCOM.PRL`. Verified across `9/9` cycles (`4,002.20s`,
       `0` failures, `9/9` XMODEM SHA-256 matches) on physical RC2014 hardware.
 
-  - [x] **Bug 2.1.151: `SWB_POLL` / `SWB_PL` in `TERM.PRL` and `GIT.PRL`
+  - [x] **Bug 2.1.151: `TERM.PRL` Hardcodes `TERM=vt100` in `FNC_TERM_OPEN`,
+    Causing Linux `vi`/`vim` to Misinterpret Home/End/Del/PgUp/PgDn Keys
+    [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 CP/M (`plugins/term.asm` ->
+      `TERM.PRL`, host `tests/hil/cpnet_term.py`).
+    - *Reference*: `TERM_START_PTY`, `STR_XTERM`, `CFG_TERM_TYPE`
+      (`plugins/term.asm`); `start_pty` (`tests/hil/cpnet_term.py`).
+    - *Symptom*: Running Linux `vi`/`vim` inside `TERM.PRL` misinterprets
+      `Home` (`\x1bOH` / `\x1b[H` / `\x1b[1~`), `End` (`\x1bOF` / `\x1b[F` /
+      `\x1b[4~`), `Delete`, `PgUp`, and `PgDn` as literal `vi` commands (e.g.,
+      opening a new line above and inserting `H` or `F`, or toggling case via
+      `1~`/`4~`).
+    - *Root Cause*: `TERM_START_PTY` hardcoded `term_name = "vt100"` in
+      `FNC_TERM_OPEN`. Linux `terminfo` for `vt100` defines no `khome`, `kend`,
+      `kdch1`, `kich1`, `kpp`, or `knp` entries (and sets `kbs=^H` instead of
+      `^?`), so `vi` could not decode Home/End/navigation key sequences sent by
+      modern terminal emulators after `smkx` (`\x1b[?1h\x1b=`).
+    - *Resolution*: Defaulted `TERM.PRL` `FNC_TERM_OPEN` `term_name` to `xterm`
+      (`CFG_TERM_TYPE = 0`, with `[E]` toggle between `xterm` and `vt100` in
+      `[C] Config`). Verified via `tests/test_cpnet_term_proto.py` (real Linux
+      `vi -u NONE -N` Home/End/Arrow editing -> `START_MIDDLE_TEXT_END`),
+      `tests/test_term_plugin_emu.py`, and `tests/test_cpnet_sec_e2e.py`.
+
+  - [x] **Bug 2.1.152: `TERM.PRL` `TIL_KBD_LP` Splits Multi-Byte Escape
+    Sequences Across Separate `FNC_TERM_IO` RPC Packets [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 CP/M (`plugins/term.asm` ->
+      `TERM.PRL`).
+    - *Reference*: `TIL_KBD_LP`, `TIL_COALESCE_ESC`, `WAIT_ESC_SEQ`
+      (`plugins/term.asm`).
+    - *Symptom*: Pressing `Home`, `End`, arrow keys, `Delete`, `PgUp`, or
+      `PgDn` inside Linux `vi` over a serial console split `0x1B` (`ESC`) from
+      its trailing bytes (`OH`, `OF`, `[1~`, `[4~`, `OA`, etc.) across two
+      separate encrypted `FNC_TERM_IO` RPC round-trips. `vi`'s `ttimeoutlen`
+      expired between packets, interpreting `0x1B` as standalone `ESC` and the
+      tail as literal `vi` commands.
+    - *Root Cause*: `TIL_KBD_LP` polled `HOST_CHECK_KEY` in a tight loop with
+      zero inter-byte wait after `0x1B` (~15 us vs 87+ us/byte at 115,200 baud
+      and 1.04 ms/byte at 9,600 baud), immediately transmitting the lone `0x1B`
+      before byte 1 arrived in Console UART 0. Sequences starting near
+      `MAX_TX_BURST` (32) could also split at the burst limit.
+    - *Resolution*: Added `TIL_COALESCE_ESC` in `plugins/term.asm` (upgrading
+      `WAIT_ESC_SEQ` to `BC=400`, ~21 ms at 7.37 MHz / ~8.5 ms at 18.43 MHz)
+      to keep full SS3 (`ESC O <ch>`), CSI (`ESC [ <params> <0x40..0x7E>`),
+      and nested `ESC` sequences atomic inside one `FNC_TERM_IO` packet with
+      `TX_BUF` expanded to 48 B (`MAX_TX_ABS = 46`). Verified under inter-byte
+      delay in `tests/test_term_plugin_emu.py` (`\x1bOH` and `\x1b[4~`).
+
+  - [x] **Bug 2.1.153: `TERM.PRL` `STR_VT_RESET` Omits DECCKM and Alternate
+    Screen Reset on Disconnect [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 CP/M (`plugins/term.asm` ->
+      `TERM.PRL`).
+    - *Reference*: `STR_VT_RESET` (`plugins/term.asm`).
+    - *Symptom*: Disconnecting from `TERM.PRL` via `Ctrl+] -> Q` or timeout
+      while Linux `vi` is open could leave the user's terminal stuck in
+      Application Cursor Mode (`DECCKM`, `\x1bOA`..`\x1bOD`) or alternate
+      screen buffer upon returning to `SE.COM`.
+    - *Root Cause*: `STR_VT_RESET` emitted only `\x1b[r\x1b[0m\x1b[2J\x1b[H`,
+      omitting `\x1b[?1l\x1b>` (`rmkx`) and `\x1b[?1049l` (`rmcup`).
+    - *Resolution*: Prepended `\x1b[?1l\x1b>\x1b[?1049l` to `STR_VT_RESET` in
+      `plugins/term.asm` (`10,576 B` code, `+5,808 B` Far RAM headroom).
+      Verified in `tests/test_term_plugin_emu.py` Step 6.
+
+  - [x] **Bug 2.1.154: `SWB_POLL` / `SWB_PL` in `TERM.PRL` and `GIT.PRL`
     Consumes Console Keystrokes During Port B TX Busy Polls [FIXED]**:
     - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`plugins/term.asm`
       -> `TERM.PRL`, `plugins/git.asm` -> `GIT.PRL`).
@@ -3129,7 +3191,7 @@ have been resolved and archived.
       timeouts (matching `SRB_POLL`). Verified across `4/4` cycles
       (`3,698.55s`, `0` failures) on physical RC2014 hardware.
 
-  - [x] **Bug 2.1.152: Far RAM `DI` Crypto Loops Overrun Z80 SIO/2 3-Byte RX
+  - [x] **Bug 2.1.155: Far RAM `DI` Crypto Loops Overrun Z80 SIO/2 3-Byte RX
     FIFO and `FE_MUL` / `FE_SQR` Leak `EI` in Far RAM [FIXED]**:
     - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL
       (`tools/cpnet_crypto/cpnet_crypto.inc`, `plugins/term.asm`,
@@ -3150,12 +3212,12 @@ have been resolved and archived.
       (`HOST_CHECK_KEY` preserving `AF/BC/DE/HL/IX/IY`) every 4 `SC_EXP`/
       `SC_RND` rounds and every ChaCha20 double-round (~1.5–2 ms max `DI`
       window), and suppressed `DI`/`EI` in `FE_MUL`/`FE_SQR` under
-      `CRYPTO_FAR_RAM` (`TERM.PRL` `10,345 B` / `+6,039 B` slot, `GIT.PRL`
+      `CRYPTO_FAR_RAM` (`TERM.PRL` `10,600 B` / `+5,784 B` slot, `GIT.PRL`
       `18,464 B` / `+14,304 B` slot). Verified in `test_z80_crypto_emu.py`,
       `test_cpnet_sec_e2e.py`, and `4/4` RC2014 soak cycles (`3,698.55s`,
       `24,208 B` Port B wiretap audited, `0` leaks).
 
-  - [x] **Bug 2.1.153: Missing ESC/CSI Debounce and Tail Draining in `GIT.PRL`
+  - [x] **Bug 2.1.156: Missing ESC/CSI Debounce and Tail Draining in `GIT.PRL`
     Login Modal and `TERM.PRL` About / Message Modals [FIXED]**:
     - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`plugins/git.asm`
       -> `GIT.PRL`, `plugins/term.asm` -> `TERM.PRL`).
