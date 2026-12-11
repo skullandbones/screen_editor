@@ -59,6 +59,45 @@ static void print_box_line(int row, int col, const char *s) {
     host_print(s);
 }
 
+/* Non-blocking debounce poll (~35 ms at 7.37 MHz across Far trampoline) */
+static unsigned char wait_esc_follow(void) {
+    unsigned int i;
+    for (i = 0; i < 400; i++) {
+        if (host_check_key()) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Read key with ESC/CSI/SS3 UART-jitter debounce & tail draining.
+ * Returns 0x1B for standalone ESC, 0 for swallowed CSI/SS3 sequences.
+ */
+static int read_key_hygienic(void) {
+    int key = (unsigned char)host_get_key();
+    if (key == 0x1B && wait_esc_follow()) {
+        unsigned char b = (unsigned char)host_get_key();
+        unsigned char n;
+        if (b == '[') {
+            for (n = 0; n < 16; n++) {
+                if (!wait_esc_follow()) {
+                    break;
+                }
+                b = (unsigned char)host_get_key();
+                if (b >= 0x40 && b <= 0x7E) {
+                    break;
+                }
+            }
+        } else if (b == 'O') {
+            if (wait_esc_follow()) {
+                (void)host_get_key();
+            }
+        }
+        return 0;
+    }
+    return key;
+}
+
 /*---------------------------------------------------------------------------/
 / Action 1: About Screen (CAP_HAS_ABOUT)
 /---------------------------------------------------------------------------*/
@@ -97,7 +136,7 @@ int fat_plugin_about(void) {
         "|           Press any key to continue            |");
     print_box_line(r++, left_col, s_border_48);
 
-    host_get_key();
+    (void)read_key_hygienic();
     return PLUG_RET_CLEAN;
 }
 
@@ -136,7 +175,7 @@ int fat_plugin_config(void) {
             "|     Select [0-7] to change    [ESC]=Cancel     |");
         print_box_line(r++, left_col, s_border_48);
 
-        key = host_get_key();
+        key = read_key_hygienic();
         if (key >= '0' && key <= '7') {
             set_hbios_disk_unit((unsigned char)(key - '0'));
         } else if (key == 0x1B) {
@@ -458,9 +497,9 @@ static int vfs_ensure_mounted(unsigned char unit) {
             return VFS_STAT_INV_UNIT;
         }
         if (unit != get_hbios_disk_unit()) {
-            set_hbios_disk_unit(unit);
             s_fs.fs_type = 0;
         }
+        set_hbios_disk_unit(unit);
     }
     if (s_fs.fs_type == 0) {
         FRESULT fr = f_mount(&s_fs, "", 1);
