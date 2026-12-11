@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 161 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 164 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.160 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.163 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3344,6 +3344,77 @@ have been resolved and archived.
       `wait_for_output()` (up to 35 ms + 5 ms settle on non-empty TX) in
       `tests/hil/cpnet_term.py`; updated `docs/CPNET_SECURITY_DESIGN.md`,
       `docs/CPNET_GIT_DESIGN.md`, and `docs/UI_UX_DESIGN.md`.
+
+  - [x] **Bug 2.1.161: `FATFS.PRL` / `FATTEST.COM` Silent HBIOS Unit Hijack on
+    Unpopulated Drives (`U3:` / `U4:` Mounting `IDE0:` Unit 2) [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL
+      (`plugins/fat/source/diskio.c`, `plugins/fat/fat_plugin.c`).
+    - *Reference*: `disk_initialize`, `disk_status` (`diskio.c`);
+      `vfs_ensure_mounted` (`fat_plugin.c`);
+      `tests/hil/test_fatfs_soak_hil.py` Step 2 and Step 5.
+    - *Symptom*: Requesting unpopulated physical HBIOS drives (`FATTEST 3` on
+      `IDE1: NO MEDIA`, `FATTEST 4` on `SD0: NO MEDIA`, or `U3:`/`U4:` in
+      `SE.COM`) silently overwrote `s_hbios_unit` to Unit 2 (`IDE0:` CF) and
+      mounted Unit 2's live FAT16 volume as if it were Unit 3 or Unit 4.
+    - *Root Cause*: `set_hbios_disk_unit()` latched `s_unit_configured = 1`,
+      but `disk_initialize()` and `disk_status()` never checked
+      `s_unit_configured` before scanning units `2..7`. Additionally,
+      `vfs_ensure_mounted()` skipped `set_hbios_disk_unit(unit)` when the
+      explicitly requested unit matched the unconfigured default (`2`).
+    - *Resolution*: Guarded the `u = 2..7` fallback probe in
+      `disk_initialize()` and `disk_status()` with `!s_unit_configured` and
+      always latched `set_hbios_disk_unit(unit)` in `vfs_ensure_mounted()`
+      whenever `unit != 0xFF`. Verified `FR_NOT_READY` on Units 3/4 and live
+      FAT16 CRUD on Unit 2 across `11/11` 1-hour soak cycles (`3,687.13s`).
+
+  - [x] **Bug 2.1.162: Missing ESC/CSI Debounce and Tail Draining in `FATFS.PRL`
+    Config and About Modals [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL
+      (`plugins/fat/fat_plugin.c` -> `FATFS.PRL`).
+    - *Reference*: `fat_plugin_about`, `fat_plugin_config`
+      (`plugins/fat/fat_plugin.c`); `tests/hil/test_fatfs_soak_hil.py` Step 4.
+    - *Symptom*: Pressing arrow or PgDn keys (`\x1b[A`, `\x1b[B`, `\x1b[6~`)
+      with 3 ms inter-byte UART jitter inside `FAT Plugin Configuration`
+      aborted the modal on `0x1B` and leaked `[A` into `SE.COM` Plugin
+      Manager, re-triggering the About dialog. Dismissing `fat_plugin_about()`
+      with `\x1b[A` likewise leaked `[A` and re-opened the About modal.
+    - *Root Cause*: Both modals called raw `host_get_key()` without polling
+      `host_check_key()` across an ESC debounce window or draining CSI/SS3
+      escape tails.
+    - *Resolution*: Implemented `wait_esc_follow()` (~35 ms debounce polling
+      `host_check_key()`) and `read_key_hygienic()` in
+      `plugins/fat/fat_plugin.c` and routed both `fat_plugin_about()` and
+      `fat_plugin_config()` through it. Verified in both `80x24` and `120x40`
+      modes across `11/11` 1-hour soak cycles (`0` aborts, `0` leaks).
+
+  - [x] **Bug 2.1.163: Dynamic Plugin Post-Execution Unload Wipes 32-Byte Slot
+    Metadata and `VFS_EXEC_REQUEST` Skips Deferred VFS Materialization
+    [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM`
+      `src/core/plugin_mgr.asm`, `SEC.COM` `src/core/plugin_mgr.c`).
+    - *Reference*: `EPS_AFTER_EXEC`, `VFS_EXEC_REQUEST`
+      (`src/core/plugin_mgr.asm`); `restore_deferred_slot`, `plugin_find_vfs`,
+      `plugin_vfs_exec_cmd` (`src/core/plugin_mgr.c`);
+      `tests/hil/test_fatfs_soak_hil.py` Step 5.
+    - *Symptom*: After loading `FATFS.PRL` via Plugin Manager `[L]` (default
+      `DYNAMIC`) and invoking `Config` or `About`, the Plugin Manager row
+      degraded to `Ver=-- Size=0B TPA (4KB) Standard` and subsequent `U2:` /
+      `U3:` browser switches falsely popped up `FAT Subsystem Missing: Feature
+      requires FATFS.PRL`. Calling `VFS_EXEC_REQUEST` on a deferred `DYNAMIC`
+      slot with `CAP_HAS_VFS` preserved also passed `FAR_BANK = 0xFF` directly
+      to `HB_BNKCALL`.
+    - *Root Cause*: `EPS_AFTER_EXEC` (and `restore_deferred_slot()`) saved
+      only the 8-byte stem and 1-byte `FILE_TYPE` across `UNLOAD_PLUGIN_SLOT`,
+      zeroing `VERSION`, `PROG_SIZE`, `LOAD_ADDR`, `CAPABILITIES` (wiping
+      `CAP_HAS_VFS`), `EXEC_MODE`, and size fields. `VFS_EXEC_REQUEST` did not
+      check `SLOT_STATE_DEFERRED` before jumping into Far RAM.
+    - *Resolution*: Preserved all 32 bytes (`PLUGIN_ENTRY_SIZE`) across
+      dynamic post-execution unload in `plugin_mgr.asm` and `plugin_mgr.c`,
+      added `BUILD_SLOT_FILENAME_DE` and transparent on-demand deferred VFS
+      materialization in `VFS_EXEC_REQUEST` / `plugin_vfs_exec_cmd()`, and
+      factored `GET_SLOT_STATE_HL` / `CLEAR_SLOT_ENTRY_HL` to keep `SE.COM`
+      CCP-safe (`+2,048 B` TPA / `+0 B` CCP headroom). Verified across `11/11`
+      1-hour soak cycles (`3,687.13s`, `0` failures) on physical RC2014 silicon.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.

@@ -1343,8 +1343,8 @@ void plugin_autoload_mgr(void)
 }
 
 static uint8_t  s_pln_target_slot = 0xFF;
-static uint8_t  s_pe_saved_name[8];
-static uint8_t  s_pe_saved_ftype;
+static uint8_t  s_pe_saved_ent[32];
+static char     s_vfs_mat_name[16];
 static uint8_t  s_pe_is_dyn;
 static uint8_t *s_pe_ent;
 
@@ -1603,10 +1603,9 @@ void plugin_unload_slot(uint8_t slot)
 
 static void restore_deferred_slot(void)
 {
-    memcpy(s_pe_ent, s_pe_saved_name, 8);
+    memcpy(s_pe_ent, s_pe_saved_ent, 32);
     s_pe_ent[22] = SLOT_STATE_DEFERRED;
     s_pe_ent[24] = 0xFF;
-    s_pe_ent[28] = s_pe_saved_ftype;
     s_pe_ent[31] = LOAD_POLICY_DYNAMIC;
 }
 
@@ -1620,22 +1619,22 @@ int plugin_exec_slot(uint8_t slot, uint8_t action)
         return -1;
     }
     s_pe_is_dyn = (s_pe_ent[31] == LOAD_POLICY_DYNAMIC) ? 1 : 0;
-    memcpy(s_pe_saved_name, s_pe_ent, 8);
-    s_pe_saved_ftype = s_pe_ent[28];
+    memcpy(s_pe_saved_ent, s_pe_ent, 32);
 
     if (s_pe_ent[22] == SLOT_STATE_DEFERRED) {
-        for (s_irf_slot = 0; s_irf_slot < 8 && s_pe_saved_name[s_irf_slot] &&
-             s_pe_saved_name[s_irf_slot] != ' '; s_irf_slot++) {
-            g_scratch_line_buf[s_irf_slot] = (char)s_pe_saved_name[s_irf_slot];
+        for (s_irf_slot = 0; s_irf_slot < 8 && s_pe_saved_ent[s_irf_slot] &&
+             s_pe_saved_ent[s_irf_slot] != ' '; s_irf_slot++) {
+            g_scratch_line_buf[s_irf_slot] = (char)s_pe_saved_ent[s_irf_slot];
         }
         strcpy(&g_scratch_line_buf[s_irf_slot],
-               (s_pe_saved_ftype == 'O') ? ".OVL" : ".PRL");
+               (s_pe_saved_ent[28] == 'O') ? ".OVL" : ".PRL");
         s_pln_target_slot = slot;
         if (plugin_load_by_name(g_scratch_line_buf) < 0) {
             restore_deferred_slot();
             return -1;
         }
         s_pe_ent[31] = LOAD_POLICY_DYNAMIC;
+        memcpy(s_pe_saved_ent, s_pe_ent, 32);
         s_pe_is_dyn = 1;
     }
 
@@ -1884,7 +1883,7 @@ int plugin_find_vfs(void)
 {
     for (s_irf_slot = 0; s_irf_slot < PLUGIN_MAX_SLOTS; s_irf_slot++) {
         s_irf_ent = reg_ent(s_irf_slot);
-        if (s_irf_ent[22] == SLOT_STATE_LOADED && (s_irf_ent[21] & 0x01)) {
+        if (s_irf_ent[22] != SLOT_STATE_EMPTY && (s_irf_ent[21] & 0x01)) {
             return (int)s_irf_slot;
         }
     }
@@ -1904,7 +1903,22 @@ int plugin_vfs_exec_cmd(uint8_t cmd, uint8_t unit, const char *path,
                         void *buf, uint16_t size, uint16_t start,
                         uint16_t end)
 {
-    if (plugin_find_vfs() < 0) return -1;
+    int slot = plugin_find_vfs();
+    if (slot < 0) return -1;
+    s_irf_ent = reg_ent((uint8_t)slot);
+    if (s_irf_ent[22] == SLOT_STATE_DEFERRED) {
+        uint8_t i;
+        uint8_t ftype = s_irf_ent[28];
+        for (i = 0; i < 8 && s_irf_ent[i] && s_irf_ent[i] != ' '; i++) {
+            s_vfs_mat_name[i] = (char)s_irf_ent[i];
+        }
+        strcpy(&s_vfs_mat_name[i], (ftype == 'O') ? ".OVL" : ".PRL");
+        s_pln_target_slot = (uint8_t)slot;
+        if (plugin_load_by_name(s_vfs_mat_name) < 0) {
+            return -1;
+        }
+        s_irf_ent = reg_ent((uint8_t)slot);
+    }
     s_vfs_req.cmd = cmd;
     s_vfs_req.unit = unit;
     s_vfs_req.status = 0;
