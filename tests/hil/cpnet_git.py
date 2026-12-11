@@ -57,6 +57,7 @@ GIT_ERR_BAD_CMD = 0x05
 GIT_ERR_COLLISION = 0x06
 GIT_ERR_CRC = 0x07
 GIT_ERR_NOT_FOUND = 0x08
+GIT_ERR_WRONG_DRIVE = 0x09
 GIT_ERR_GENERAL = 0xFF
 
 CAP_AUTH_MANDATORY = 0x08
@@ -497,6 +498,7 @@ class _ClientGitState:
     """Per-SID transient upload/download/plan/output state."""
 
     active_tag: str = ""
+    cur_du: str = ""
     allow_tools: bool = False
     local_hashes: Dict[str, Tuple[int, int]] = field(default_factory=dict)
     plan_upload: List[str] = field(default_factory=list)
@@ -773,11 +775,12 @@ class CpnetGitService:
         except OSError:
             return False
 
-    def discover_repos(self) -> Dict[str, RepoConfig]:
-        """Scans git_root for primary repos (.git/) and linked worktrees."""
-        repos: Dict[str, RepoConfig] = {}
+    def discover_all_repos(self) -> List[RepoConfig]:
+        """Scans git_root for all (TAG, DRIVE) primary repos & worktrees."""
+        found: List[RepoConfig] = []
+        seen_keys: Set[Tuple[str, str]] = set()
         if not self.git_root or not os.path.isdir(self.git_root):
-            return repos
+            return found
         primaries: List[str] = []
         worktrees: List[str] = []
 
@@ -811,8 +814,10 @@ class CpnetGitService:
             cfg.drive = bind.get("drive", "")
             cfg.parent_tag = ""
             primary_by_common[git_dir] = cfg
-            if cfg.tag not in repos:
-                repos[cfg.tag] = cfg
+            key = (cfg.tag, cfg.drive)
+            if key not in seen_keys:
+                seen_keys.add(key)
+                found.append(cfg)
 
         for path in worktrees:
             git_dir = self._resolve_git_dir(path)
@@ -827,7 +832,9 @@ class CpnetGitService:
             bind = self._load_bind_json(git_dir)
             cfg = self._parse_repo_config(path)
             if cfg is None:
-                tag = bind.get("tag", "")
+                tag = bind.get("tag", "") or (
+                    parent_cfg.tag if parent_cfg else ""
+                )
                 if not tag:
                     cand = os.path.basename(path).upper()
                     if TAG_RE.match(cand):
@@ -854,12 +861,76 @@ class CpnetGitService:
             cfg.is_worktree = True
             cfg.drive = bind.get("drive", "")
             cfg.parent_tag = bind.get("parent_tag", "") or (
-                parent_cfg.tag if parent_cfg else ""
+                parent_cfg.tag if parent_cfg else cfg.tag
             )
+            key = (cfg.tag, cfg.drive)
+            if key not in seen_keys:
+                seen_keys.add(key)
+                found.append(cfg)
+
+        found.sort(
+            key=lambda c: (
+                c.tag,
+                1 if c.is_worktree else 0,
+                c.drive,
+                c.repo_dir,
+            )
+        )
+        return found
+
+    def discover_repos(self, cur_du: str = "") -> Dict[str, RepoConfig]:
+        """Returns tag -> RepoConfig visible for cur_du (or all primaries)."""
+        all_repos = self.discover_all_repos()
+        du = normalize_drive_du(cur_du) or ""
+        repos: Dict[str, RepoConfig] = {}
+        if du:
+            for cfg in all_repos:
+                if cfg.drive == du:
+                    repos[cfg.tag] = cfg
+            for cfg in all_repos:
+                if cfg.drive == "" and cfg.tag not in repos:
+                    repos[cfg.tag] = cfg
+            return repos
+        for cfg in all_repos:
+            if not cfg.is_worktree and cfg.tag not in repos:
+                repos[cfg.tag] = cfg
+        for cfg in all_repos:
             if cfg.tag not in repos:
                 repos[cfg.tag] = cfg
-
         return repos
+
+    def _resolve_repo_for_client(
+        self, sid: int, tag: str
+    ) -> Tuple[Optional[RepoConfig], int, str]:
+        """Authoritatively resolves (tag, st.cur_du) and enforces binding."""
+        st = self._get_client(sid)
+        all_repos = self.discover_all_repos()
+        matches = [c for c in all_repos if c.tag == tag]
+        if not matches:
+            return None, GIT_ERR_BAD_REPO, f"Repo [{tag}] not found."
+        if st.cur_du:
+            for cfg in matches:
+                if cfg.drive == st.cur_du:
+                    return cfg, GIT_OK, ""
+            for cfg in matches:
+                if cfg.drive == "":
+                    return cfg, GIT_OK, ""
+            drives = ", ".join(c.drive for c in matches if c.drive)
+            return (
+                None,
+                GIT_ERR_WRONG_DRIVE,
+                f"Error: [{tag}] is bound to {drives} "
+                f"(currently on {st.cur_du}).",
+            )
+        for cfg in matches:
+            if cfg.drive == "":
+                return cfg, GIT_OK, ""
+        drives = ", ".join(c.drive for c in matches if c.drive)
+        return (
+            None,
+            GIT_ERR_WRONG_DRIVE,
+            f"Error: [{tag}] is bound to {drives} (client drive unset).",
+        )
 
     def _git_ls_eligible(
         self, cfg: RepoConfig, allow_tools: bool = False
@@ -1103,43 +1174,57 @@ class CpnetGitService:
         return out, skipped
 
     def _detect_bucket_collisions(
-        self, repos: Dict[str, RepoConfig]
+        self, repo_list: List[RepoConfig]
     ) -> Dict[str, List[str]]:
         """Returns filename -> [tags...] for repos sharing one drive bucket."""
         owners: Dict[str, List[str]] = {}
-        for tag, cfg in sorted(repos.items()):
+        for cfg in sorted(repo_list, key=lambda c: (c.tag, c.drive)):
             cpm_to_rel, _ = self._resolve_repo_files(
                 cfg, allow_tools=(cfg.tag == CPMTOOLS_TAG)
             )
             for name in sorted(cpm_to_rel.keys()):
-                owners.setdefault(name, []).append(tag)
+                owners.setdefault(name, []).append(cfg.tag)
         return {k: v for k, v in owners.items() if len(v) > 1}
 
     def detect_collisions(
         self,
-        repos: Dict[str, RepoConfig],
+        repos: object = None,
         cur_du: str = "",
     ) -> Dict[str, List[str]]:
         """Returns filename -> [tags...] for cross-repo 8.3 collisions.
 
         Collisions are scoped per CP/M (drive, user) bucket: repositories
         bound to distinct drives/users (e.g. J0: vs J1:) never collide, while
-        legacy unbound repos ('') participate in every bucket.
+        legacy unbound repos ('') participate in every bucket unless shadowed
+        by a drive-bound repo of the same tag.
         """
+        if repos is None:
+            repo_list = self.discover_all_repos()
+        elif isinstance(repos, dict):
+            repo_list = list(repos.values())
+        else:
+            repo_list = list(repos)  # type: ignore[arg-type]
+
         du = normalize_drive_du(cur_du) or ""
         if du:
-            scoped = {
-                t: c for t, c in repos.items() if c.drive in ("", du)
-            }
+            bound_tags = {c.tag for c in repo_list if c.drive == du}
+            scoped = [
+                c for c in repo_list
+                if c.drive == du
+                or (c.drive == "" and c.tag not in bound_tags)
+            ]
             return self._detect_bucket_collisions(scoped)
-        buckets = sorted({c.drive for c in repos.values() if c.drive})
+        buckets = sorted({c.drive for c in repo_list if c.drive})
         if not buckets:
-            return self._detect_bucket_collisions(repos)
+            return self._detect_bucket_collisions(repo_list)
         merged: Dict[str, Set[str]] = {}
         for bkt in buckets:
-            scoped = {
-                t: c for t, c in repos.items() if c.drive in ("", bkt)
-            }
+            bound_tags = {c.tag for c in repo_list if c.drive == bkt}
+            scoped = [
+                c for c in repo_list
+                if c.drive == bkt
+                or (c.drive == "" and c.tag not in bound_tags)
+            ]
             for fname, tags in self._detect_bucket_collisions(scoped).items():
                 merged.setdefault(fname, set()).update(tags)
         return {k: sorted(v) for k, v in merged.items()}
@@ -1149,18 +1234,15 @@ class CpnetGitService:
         active_tag: str = "",
         cur_du: str = "",
     ) -> Tuple[bytes, bool]:
-        """Builds merged hybrid CONFIG.GIT bytes scoped to optional cur_du."""
+        """Builds cur_du-scoped hybrid CONFIG.GIT with unique [TAG] blocks."""
         du = normalize_drive_du(cur_du) or ""
-        repos = self.discover_repos()
-        collisions = self.detect_collisions(repos, cur_du=du)
+        all_repos = self.discover_all_repos()
+        visible = self.discover_repos(cur_du=du)
+        collisions = self.detect_collisions(all_repos, cur_du=du)
         req_tag = active_tag.upper()
         if du:
-            eligible = [
-                t for t, c in sorted(repos.items()) if c.drive in ("", du)
-            ]
-            strict = [
-                t for t, c in sorted(repos.items()) if c.drive == du
-            ]
+            eligible = sorted(visible.keys())
+            strict = [t for t, c in sorted(visible.items()) if c.drive == du]
             if req_tag in eligible:
                 chosen = req_tag
             elif strict:
@@ -1170,16 +1252,16 @@ class CpnetGitService:
             else:
                 chosen = ""
         else:
-            chosen = req_tag if req_tag in repos else ""
-            if not chosen and repos:
-                chosen = sorted(repos.keys())[0]
+            chosen = req_tag if req_tag in visible else ""
+            if not chosen and visible:
+                chosen = sorted(visible.keys())[0]
         lines = [
             "; Auto-synthesized by CP/NET-GIT (do not commit hybrid copy)",
             f"ACTIVE={chosen}",
             "",
         ]
-        for tag in sorted(repos.keys()):
-            cfg = repos[tag]
+        for tag in sorted(visible.keys()):
+            cfg = visible[tag]
             lines.append(f"[{cfg.tag}]")
             if cfg.subdir:
                 lines.append(f"SUBDIR={cfg.subdir}")
@@ -1196,8 +1278,8 @@ class CpnetGitService:
             br = self._current_branch(cfg)
             if br:
                 lines.append(f"BRANCH={br}")
-            if cfg.is_worktree and cfg.parent_tag:
-                lines.append(f"WORKTREE_OF={cfg.parent_tag}")
+            if cfg.is_worktree:
+                lines.append(f"WORKTREE_OF={cfg.parent_tag or cfg.tag}")
             lines.append("")
         return "\r\n".join(lines).encode("ascii", errors="ignore"), bool(
             collisions
@@ -1208,15 +1290,14 @@ class CpnetGitService:
     ) -> Tuple[bytes, bool]:
         """Builds auto-generated FILES.GIT allowlist scoped to cur_du."""
         du = normalize_drive_du(cur_du) or ""
-        repos = self.discover_repos()
-        collisions = self.detect_collisions(repos, cur_du=du)
+        all_repos = self.discover_all_repos()
+        visible = self.discover_repos(cur_du=du)
+        collisions = self.detect_collisions(all_repos, cur_du=du)
         lines = [
             "; Auto-generated by CP/NET-GIT from git ls-files",
         ]
-        for tag in sorted(repos.keys()):
-            cfg = repos[tag]
-            if du and cfg.drive not in ("", du):
-                continue
+        for tag in sorted(visible.keys()):
+            cfg = visible[tag]
             cpm_to_rel, _ = self._resolve_repo_files(
                 cfg, allow_tools=(cfg.tag == CPMTOOLS_TAG)
             )
@@ -1237,8 +1318,8 @@ class CpnetGitService:
     ) -> Tuple[bytes, bool]:
         """Returns human-readable collision report bytes."""
         du = normalize_drive_du(cur_du) or ""
-        repos = self.discover_repos()
-        collisions = self.detect_collisions(repos, cur_du=du)
+        all_repos = self.discover_all_repos()
+        collisions = self.detect_collisions(all_repos, cur_du=du)
         if not collisions:
             return b"", False
         lines = ["Cross-repo 8.3 filename collisions detected:"]
@@ -1699,11 +1780,12 @@ class CpnetGitService:
                     s_id = payload[1]
                     tok = payload[2:10]
                     if self._term_service.revoke_session(sid, s_id, tok):
+                        self._get_client(sid).cur_du = ""
                         print(f"[*] [CP/NET-GIT] Logged out sess={s_id} "
                               f"(sid=0x{sid:02X}).", flush=True)
                 return bytes([GIT_OK])
 
-            repos = self.discover_repos() if self.enabled else {}
+            repos = self.discover_all_repos() if self.enabled else []
             caps = self._caps_byte()
             if (sub == 1 and self.enabled and self._term_service is not None
                     and len(payload) >= 14):
@@ -1767,6 +1849,8 @@ class CpnetGitService:
             else ""
         )
         cur_du = normalize_drive_du(raw_du) or ""
+        if cur_du:
+            self._get_client(sid).cur_du = cur_du
         if which == 0:
             blob, has_col = self.synthesize_hybrid_config(active_tag, cur_du)
         elif which == 1:
@@ -1825,11 +1909,15 @@ class CpnetGitService:
             if not (seq_flag & 0x02):
                 return bytes([GIT_OK, 0, 0, 0, 0, 0])
 
-            repos = self.discover_repos()
-            cfg = repos.get(tag)
+            cfg, rc, msg = self._resolve_repo_for_client(sid, tag)
             if cfg is None:
-                return bytes([GIT_ERR_BAD_REPO])
-            collisions = self.detect_collisions(repos)
+                if rc == GIT_ERR_WRONG_DRIVE:
+                    st.out_buf = (msg + "\r\n").encode("ascii", "ignore")
+                    return self._wt_msg_resp(GIT_ERR_WRONG_DRIVE, msg)
+                return bytes([rc])
+            collisions = self.detect_collisions(
+                self.discover_all_repos(), cur_du=cfg.drive or st.cur_du
+            )
             colliding = {
                 fn for fn, tlist in collisions.items() if tag in tlist
             }
@@ -1913,12 +2001,16 @@ class CpnetGitService:
 
         if sub == 2:
             # Compute dirty/staged status merging local CRC32 + git HEAD/index
-            repos = self.discover_repos()
-            cfg = repos.get(st.active_tag)
+            cfg, rc, msg = self._resolve_repo_for_client(sid, st.active_tag)
             if cfg is None:
-                return bytes([GIT_ERR_BAD_REPO])
+                if rc == GIT_ERR_WRONG_DRIVE:
+                    st.out_buf = (msg + "\r\n").encode("ascii", "ignore")
+                    return self._wt_msg_resp(GIT_ERR_WRONG_DRIVE, msg)
+                return bytes([rc])
             allow_tools = st.allow_tools and (st.active_tag == CPMTOOLS_TAG)
-            collisions = self.detect_collisions(repos)
+            collisions = self.detect_collisions(
+                self.discover_all_repos(), cur_du=cfg.drive or st.cur_du
+            )
             colliding = {
                 fn for fn, tlist in collisions.items()
                 if st.active_tag in tlist
@@ -2020,13 +2112,18 @@ class CpnetGitService:
                 return bytes([GIT_ERR_BAD_CMD])
             tag = data[2:2 + tlen].decode("ascii", errors="ignore").upper()
             fname = fcb11_to_name(data[2 + tlen:2 + tlen + 11])
-            repos = self.discover_repos()
-            if tag not in repos:
-                return bytes([GIT_ERR_BAD_REPO])
+            cfg, rc, msg = self._resolve_repo_for_client(sid, tag)
+            if cfg is None:
+                if rc == GIT_ERR_WRONG_DRIVE:
+                    st.out_buf = (msg + "\r\n").encode("ascii", "ignore")
+                    return self._wt_msg_resp(GIT_ERR_WRONG_DRIVE, msg)
+                return bytes([rc])
             allow_tools = st.allow_tools and (tag == CPMTOOLS_TAG)
             if not is_eligible_cpm_83(fname, allow_tools=allow_tools):
                 return bytes([GIT_ERR_NOT_FOUND])
-            collisions = self.detect_collisions(repos)
+            collisions = self.detect_collisions(
+                self.discover_all_repos(), cur_du=cfg.drive or st.cur_du
+            )
             if fname in collisions and tag in collisions[fname]:
                 return bytes([GIT_ERR_COLLISION])
             st.put_tag = tag
@@ -2046,12 +2143,14 @@ class CpnetGitService:
             if got_crc != expected_crc:
                 st.put_buf.clear()
                 return bytes([GIT_ERR_CRC])
-            repos = self.discover_repos()
-            cfg = repos.get(st.put_tag)
+            cfg, rc, msg = self._resolve_repo_for_client(sid, st.put_tag)
             allow_tools = st.allow_tools and (st.put_tag == CPMTOOLS_TAG)
-            if cfg is None or not is_eligible_cpm_83(
-                st.put_name, allow_tools=allow_tools
-            ):
+            if cfg is None:
+                if rc == GIT_ERR_WRONG_DRIVE:
+                    st.out_buf = (msg + "\r\n").encode("ascii", "ignore")
+                    return self._wt_msg_resp(GIT_ERR_WRONG_DRIVE, msg)
+                return bytes([rc])
+            if not is_eligible_cpm_83(st.put_name, allow_tools=allow_tools):
                 return bytes([GIT_ERR_BAD_REPO])
             rel = self._resolve_cpm_to_rel(
                 cfg, st.put_name, allow_tools=allow_tools
@@ -2098,14 +2197,18 @@ class CpnetGitService:
                 return bytes([GIT_ERR_BAD_CMD])
             tag = data[2:2 + tlen].decode("ascii", errors="ignore").upper()
             fname = fcb11_to_name(data[2 + tlen:2 + tlen + 11])
-            repos = self.discover_repos()
-            cfg = repos.get(tag)
+            cfg, rc, msg = self._resolve_repo_for_client(sid, tag)
             if cfg is None:
-                return bytes([GIT_ERR_BAD_REPO])
+                if rc == GIT_ERR_WRONG_DRIVE:
+                    st.out_buf = (msg + "\r\n").encode("ascii", "ignore")
+                    return self._wt_msg_resp(GIT_ERR_WRONG_DRIVE, msg)
+                return bytes([rc])
             allow_tools = st.allow_tools and (tag == CPMTOOLS_TAG)
             if not is_eligible_cpm_83(fname, allow_tools=allow_tools):
                 return bytes([GIT_ERR_NOT_FOUND])
-            collisions = self.detect_collisions(repos)
+            collisions = self.detect_collisions(
+                self.discover_all_repos(), cur_du=cfg.drive or st.cur_du
+            )
             if fname in collisions and tag in collisions[fname]:
                 return bytes([GIT_ERR_COLLISION])
             rel = self._resolve_cpm_to_rel(
@@ -2169,10 +2272,12 @@ class CpnetGitService:
             tag = data[3:3 + tlen].decode("ascii", errors="ignore").upper()
             cmd_str = data[3 + tlen:].decode("utf-8", errors="ignore")
 
-            repos = self.discover_repos()
-            cfg = repos.get(tag)
+            cfg, rc, msg = self._resolve_repo_for_client(sid, tag)
             if cfg is None:
-                return bytes([GIT_ERR_BAD_REPO])
+                if rc == GIT_ERR_WRONG_DRIVE:
+                    st.out_buf = (msg + "\r\n").encode("ascii", "ignore")
+                    return self._wt_msg_resp(GIT_ERR_WRONG_DRIVE, msg)
+                return bytes([rc])
             ccp_upper = bool(cflags & 0x04)
             argv = self._validate_git_args(cmd_str, ccp_upper=ccp_upper)
             if argv is None:
@@ -2390,7 +2495,7 @@ class CpnetGitService:
             if mutated:
                 out_flags |= FLAG_EXEC_MUTATED
             collisions = self.detect_collisions(
-                self.discover_repos(), cur_du=cfg.drive
+                self.discover_all_repos(), cur_du=cfg.drive or st.cur_du
             )
             if collisions:
                 out_flags |= FLAG_EXEC_COLLISIONS
@@ -3334,14 +3439,38 @@ class CpnetGitService:
         return fallback
 
     def _handle_worktree(self, sid: int, data: bytes) -> bytes:
-        """Handles FNC_GIT_WORKTREE (0x29): ADD, LIST, REMOVE, BIND."""
+        """Handles FNC_GIT_WORKTREE (0x29): ADD, LIST, REMOVE, BIND, SET_DU."""
         if len(data) < 1:
             return self._wt_msg_resp(GIT_ERR_BAD_CMD, "Malformed request.")
         sub = data[0]
         st = self._get_client(sid)
 
+        if sub == 4:
+            # WT_SET_DU: [4, dlen, du]
+            if len(data) < 2:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_CMD, "Malformed WT_SET_DU request."
+                )
+            dlen = data[1]
+            if len(data) < 2 + dlen:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_CMD, "Truncated WT_SET_DU drive."
+                )
+            raw_du = data[2:2 + dlen].decode("ascii", errors="ignore")
+            norm_du = normalize_drive_du(raw_du)
+            if norm_du is None:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_CMD,
+                    "Invalid drive/user (use e.g. J0:, J1:, or ANY).",
+                )
+            st.cur_du = norm_du
+            return self._wt_msg_resp(
+                GIT_OK, f"Drive set to {norm_du or 'ANY'}."
+            )
+
         if sub == 0:
             # WT_ADD: [0, flags, slen, src, nlen, new, blen, br, dlen, du]
+            # Option 1: linked worktrees share the primary tag (TAG, DRIVE).
             if len(data) < 6:
                 return self._wt_msg_resp(
                     GIT_ERR_BAD_CMD, "Malformed WT_ADD request."
@@ -3369,31 +3498,61 @@ class CpnetGitService:
             raw_branch = fields[2].strip()
             raw_du = fields[3].strip()
 
-            repos = self.discover_repos()
-            src_cfg = repos.get(src_tag)
+            if not TAG_RE.match(src_tag):
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_REPO,
+                    "Invalid repo tag (1-12 chars A-Z0-9_-).",
+                )
+            if new_tag and not TAG_RE.match(new_tag):
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_REPO,
+                    "Invalid worktree tag (1-12 chars A-Z0-9_-).",
+                )
+            if new_tag and new_tag != src_tag:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_REPO,
+                    f"Worktrees share source tag [{src_tag}] "
+                    f"(use --DRIVE <DU>).",
+                )
+
+            all_repos = self.discover_all_repos()
+            src_matches = [c for c in all_repos if c.tag == src_tag]
+            src_cfg = next(
+                (c for c in src_matches if not c.is_worktree),
+                src_matches[0] if src_matches else None,
+            )
             if src_cfg is None:
                 return self._wt_msg_resp(
                     GIT_ERR_BAD_REPO,
                     f"Source repo [{src_tag}] not found.",
                 )
-            if not TAG_RE.match(new_tag):
-                return self._wt_msg_resp(
-                    GIT_ERR_BAD_REPO,
-                    "Invalid worktree tag (1-12 chars A-Z0-9_-).",
-                )
-            if new_tag in repos:
-                return self._wt_msg_resp(
-                    GIT_ERR_BAD_REPO,
-                    f"Repo tag [{new_tag}] already exists.",
-                )
+
             du_norm = normalize_drive_du(raw_du)
             if du_norm is None:
                 return self._wt_msg_resp(
                     GIT_ERR_BAD_CMD,
-                    "Invalid drive/user (use e.g. J0:, J1:, or ANY).",
+                    "Invalid drive/user (use e.g. J0:, J1:).",
+                )
+            if not du_norm:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_CMD,
+                    "Worktree requires a drive/user (e.g. --DRIVE J1:).",
+                )
+            if not src_cfg.drive:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_CMD,
+                    f"Bind primary [{src_tag}] first "
+                    f"(GIT BIND {src_tag} <DU>).",
+                )
+            if any(
+                c.tag == src_tag and c.drive == du_norm for c in all_repos
+            ):
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_REPO,
+                    f"Repo [{src_tag}] already bound to {du_norm}.",
                 )
 
-            wt_count = sum(1 for c in repos.values() if c.is_worktree)
+            wt_count = sum(1 for c in all_repos if c.is_worktree)
             if wt_count >= self.max_worktrees:
                 return self._wt_msg_resp(
                     GIT_ERR_BAD_CMD,
@@ -3409,8 +3568,14 @@ class CpnetGitService:
                     f"Invalid branch name: {branch}",
                 )
 
-            rname = new_tag.lower()
+            base_rname = f"{src_tag.lower()}__{du_norm[:-1].lower()}"
+            rname = base_rname
             target = self._safe_join_root(rname)
+            idx = 2
+            while target is not None and os.path.exists(target) and idx < 99:
+                rname = f"{base_rname}_{idx}"
+                target = self._safe_join_root(rname)
+                idx += 1
             if target is None:
                 return self._wt_msg_resp(
                     GIT_ERR_BAD_REPO, "Worktree path escapes git-root."
@@ -3421,27 +3586,26 @@ class CpnetGitService:
                     f"Directory '{rname}' already exists.",
                 )
 
-            if du_norm:
-                src_files = set(
+            src_files = set(
+                self._resolve_repo_files(
+                    src_cfg, allow_tools=(src_tag == CPMTOOLS_TAG)
+                )[0].keys()
+            )
+            for ocfg in all_repos:
+                if ocfg.drive not in ("", du_norm):
+                    continue
+                ofiles = set(
                     self._resolve_repo_files(
-                        src_cfg, allow_tools=(src_tag == CPMTOOLS_TAG)
+                        ocfg, allow_tools=(ocfg.tag == CPMTOOLS_TAG)
                     )[0].keys()
                 )
-                for otag, ocfg in sorted(repos.items()):
-                    if ocfg.drive != du_norm:
-                        continue
-                    ofiles = set(
-                        self._resolve_repo_files(
-                            ocfg, allow_tools=(otag == CPMTOOLS_TAG)
-                        )[0].keys()
+                overlap = sorted(src_files & ofiles)
+                if overlap:
+                    return self._wt_msg_resp(
+                        GIT_ERR_COLLISION,
+                        f"Collision on {du_norm}: "
+                        f"{overlap[0]} (with {ocfg.tag}).",
                     )
-                    overlap = sorted(src_files & ofiles)
-                    if overlap:
-                        return self._wt_msg_resp(
-                            GIT_ERR_COLLISION,
-                            f"Collision on {du_norm}: "
-                            f"{overlap[0]} (with {otag}).",
-                        )
 
             git_env = os.environ.copy()
             git_env["GIT_TERMINAL_PROMPT"] = "0"
@@ -3496,15 +3660,10 @@ class CpnetGitService:
                 if (src_cfg.is_worktree and src_cfg.parent_tag)
                 else src_cfg.tag
             )
-            self._save_bind_json(wt_git_dir, new_tag, du_norm, parent_tag)
+            self._save_bind_json(wt_git_dir, src_tag, du_norm, parent_tag)
             self._ensure_control_files_excluded(target)
 
-            if du_norm:
-                msg = (
-                    f"Worktree [{new_tag}] ({branch}) bound to {du_norm}."
-                )
-            else:
-                msg = f"Worktree [{new_tag}] ({branch}) created."
+            msg = f"Worktree [{src_tag}] ({branch}) bound to {du_norm}."
             return self._wt_msg_resp(GIT_OK, msg)
 
         if sub == 1:
@@ -3513,18 +3672,12 @@ class CpnetGitService:
                 return bytes([GIT_ERR_BAD_CMD])
             offset = struct.unpack_from("<H", data, 1)[0]
             if offset == 0 or not st.wt_list_buf:
-                repos = self.discover_repos()
+                all_repos = self.discover_all_repos()
                 lines: List[str] = []
-                for tag in sorted(repos.keys()):
-                    cfg = repos[tag]
+                for cfg in all_repos:
                     drv = cfg.drive or "ANY"
                     br = self._current_branch(cfg)
-                    if cfg.is_worktree and cfg.parent_tag:
-                        role = f"worktree of {cfg.parent_tag}"
-                    elif cfg.is_worktree:
-                        role = "worktree"
-                    else:
-                        role = "primary"
+                    role = "worktree" if cfg.is_worktree else "primary"
                     lines.append(
                         f"{cfg.tag:<12} {drv:<4} ({br}) [{role}]"
                     )
@@ -3541,24 +3694,67 @@ class CpnetGitService:
             )
 
         if sub == 2:
-            # WT_REMOVE: [2, flags, tlen, tag]
+            # WT_REMOVE: [2, flags, tlen, tag, (optional) dlen, du]
             if len(data) < 3:
                 return self._wt_msg_resp(
                     GIT_ERR_BAD_CMD, "Malformed WT_REMOVE request."
                 )
             flags = data[1]
             tlen = data[2]
-            if len(data) < 3 + tlen:
+            pos = 3 + tlen
+            if len(data) < pos:
                 return self._wt_msg_resp(
                     GIT_ERR_BAD_CMD, "Truncated WT_REMOVE tag."
                 )
-            tag = data[3:3 + tlen].decode("ascii", errors="ignore").upper()
-            repos = self.discover_repos()
-            cfg = repos.get(tag)
-            if cfg is None:
+            tag = data[3:pos].decode("ascii", errors="ignore").upper()
+            du_req = ""
+            if pos < len(data):
+                dlen = data[pos]
+                pos += 1
+                if pos + dlen > len(data):
+                    return self._wt_msg_resp(
+                        GIT_ERR_BAD_CMD, "Truncated WT_REMOVE drive."
+                    )
+                raw_du = data[pos:pos + dlen].decode("ascii", errors="ignore")
+                du_norm = normalize_drive_du(raw_du)
+                if du_norm is None:
+                    return self._wt_msg_resp(
+                        GIT_ERR_BAD_CMD,
+                        "Invalid drive/user (use e.g. J1:).",
+                    )
+                du_req = du_norm
+
+            all_repos = self.discover_all_repos()
+            matches = [c for c in all_repos if c.tag == tag]
+            if not matches:
                 return self._wt_msg_resp(
                     GIT_ERR_BAD_REPO, f"Repo [{tag}] not found."
                 )
+            cfg: Optional[RepoConfig] = None
+            if du_req:
+                cfg = next((c for c in matches if c.drive == du_req), None)
+                if cfg is None:
+                    return self._wt_msg_resp(
+                        GIT_ERR_BAD_REPO,
+                        f"Repo [{tag}] not found on {du_req}.",
+                    )
+            else:
+                wt_matches = [c for c in matches if c.is_worktree]
+                if not wt_matches:
+                    cfg = matches[0]
+                elif st.cur_du:
+                    cfg = next(
+                        (c for c in wt_matches if c.drive == st.cur_du),
+                        wt_matches[0] if len(wt_matches) == 1 else None,
+                    )
+                elif len(wt_matches) == 1:
+                    cfg = wt_matches[0]
+                if cfg is None:
+                    return self._wt_msg_resp(
+                        GIT_ERR_BAD_CMD,
+                        f"Specify drive: GIT WORKTREE REMOVE {tag} <DU>.",
+                    )
+
             if not cfg.is_worktree:
                 return self._wt_msg_resp(
                     GIT_ERR_BAD_CMD,
@@ -3615,12 +3811,13 @@ class CpnetGitService:
                 timeout=10.0,
                 check=False,
             )
+            drv_lbl = f" on {cfg.drive}" if cfg.drive else ""
             return self._wt_msg_resp(
-                GIT_OK, f"Removed worktree [{tag}]."
+                GIT_OK, f"Removed worktree [{tag}]{drv_lbl}."
             )
 
         if sub == 3:
-            # WT_BIND: [3, tlen, tag, dlen, du]
+            # WT_BIND: [3, tlen, tag, dlen, new_du, (optional) odlen, old_du]
             if len(data) < 3:
                 return self._wt_msg_resp(
                     GIT_ERR_BAD_CMD, "Malformed WT_BIND request."
@@ -3640,30 +3837,94 @@ class CpnetGitService:
                     GIT_ERR_BAD_CMD, "Truncated WT_BIND drive."
                 )
             raw_du = data[pos:pos + dlen].decode("ascii", errors="ignore")
-            repos = self.discover_repos()
-            cfg = repos.get(tag)
-            if cfg is None:
-                return self._wt_msg_resp(
-                    GIT_ERR_BAD_REPO, f"Repo [{tag}] not found."
+            pos += dlen
+            old_du = ""
+            if pos < len(data):
+                odlen = data[pos]
+                pos += 1
+                if pos + odlen > len(data):
+                    return self._wt_msg_resp(
+                        GIT_ERR_BAD_CMD, "Truncated WT_BIND source drive."
+                    )
+                raw_old = data[pos:pos + odlen].decode(
+                    "ascii", errors="ignore"
                 )
+                norm_old = normalize_drive_du(raw_old)
+                if norm_old is None:
+                    return self._wt_msg_resp(
+                        GIT_ERR_BAD_CMD,
+                        "Invalid source drive/user (use e.g. J0:, J1:).",
+                    )
+                old_du = norm_old
+
             du_norm = normalize_drive_du(raw_du)
             if du_norm is None:
                 return self._wt_msg_resp(
                     GIT_ERR_BAD_CMD,
                     "Invalid drive/user (use e.g. J0:, J1:, or ANY).",
                 )
+
+            all_repos = self.discover_all_repos()
+            matches = [c for c in all_repos if c.tag == tag]
+            if not matches:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_REPO, f"Repo [{tag}] not found."
+                )
+            cfg: Optional[RepoConfig] = None
+            if old_du:
+                cfg = next((c for c in matches if c.drive == old_du), None)
+            elif st.cur_du:
+                cfg = next((c for c in matches if c.drive == st.cur_du), None)
+            if cfg is None and not old_du:
+                if len(matches) == 1:
+                    cfg = matches[0]
+                else:
+                    cfg = next((c for c in matches if not c.is_worktree), None)
+            if cfg is None:
+                return self._wt_msg_resp(
+                    GIT_ERR_BAD_REPO, f"Repo [{tag}] not found on {old_du}."
+                )
+
+            if du_norm == "":
+                if cfg.is_worktree:
+                    return self._wt_msg_resp(
+                        GIT_ERR_COLLISION,
+                        "Worktrees must stay bound to a drive/user.",
+                    )
+                if any(
+                    c.is_worktree and c.tag == tag and c is not cfg
+                    for c in all_repos
+                ):
+                    return self._wt_msg_resp(
+                        GIT_ERR_COLLISION,
+                        f"Cannot unbind [{tag}] while worktrees exist.",
+                    )
+
+            for ocfg in all_repos:
+                if ocfg.repo_dir == cfg.repo_dir:
+                    continue
+                if ocfg.tag == cfg.tag and ocfg.drive == du_norm:
+                    return self._wt_msg_resp(
+                        GIT_ERR_COLLISION,
+                        f"[{tag}] is already bound to {du_norm}.",
+                    )
+
             my_files = set(
                 self._resolve_repo_files(
                     cfg, allow_tools=(tag == CPMTOOLS_TAG)
                 )[0].keys()
             )
-            for otag, ocfg in sorted(repos.items()):
-                if otag == tag:
+            for ocfg in all_repos:
+                if ocfg.repo_dir == cfg.repo_dir:
                     continue
-                if du_norm == "" or ocfg.drive == du_norm:
+                if (
+                    du_norm == ""
+                    or ocfg.drive == du_norm
+                    or ocfg.drive == ""
+                ):
                     ofiles = set(
                         self._resolve_repo_files(
-                            ocfg, allow_tools=(otag == CPMTOOLS_TAG)
+                            ocfg, allow_tools=(ocfg.tag == CPMTOOLS_TAG)
                         )[0].keys()
                     )
                     overlap = sorted(my_files & ofiles)
@@ -3672,7 +3933,7 @@ class CpnetGitService:
                         return self._wt_msg_resp(
                             GIT_ERR_COLLISION,
                             f"Collision on {lbl}: "
-                            f"{overlap[0]} (with {otag}).",
+                            f"{overlap[0]} (with {ocfg.tag}).",
                         )
             git_dir = cfg.git_dir or self._resolve_git_dir(cfg.repo_dir)
             if not self._save_bind_json(
