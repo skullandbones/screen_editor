@@ -277,6 +277,11 @@ SHA256_COMPRESS:
 	LD	HL,SHA_W + 64		; &W[16]
 	LD	B,48
 SC_EXP:
+	IFDEF	CRYPTO_FAR_RAM
+	LD	A,B
+	AND	3
+	CALL	Z,CRYPTO_YIELD
+	ENDIF
 	PUSH	BC
 	PUSH	HL
 	; SHA_T1 = s0(W[i-15])  (HL - 60)
@@ -334,6 +339,11 @@ SC_EXP:
 	LD	(SHA_KPTR),HL
 	LD	B,64
 SC_RND:
+	IFDEF	CRYPTO_FAR_RAM
+	LD	A,B
+	AND	3
+	CALL	Z,CRYPTO_YIELD
+	ENDIF
 	PUSH	BC
 	; SHA_T1 = h + S1(e) + Ch(e,f,g) + K[i] + W[i]
 	LD	HL,SHA_V + 16		; e
@@ -854,6 +864,9 @@ CC_BLK_LP:
 	; 10 double-rounds (8 quarter-rounds each)
 	LD	B,10
 CC_DR_LP:
+	IFDEF	CRYPTO_FAR_RAM
+	CALL	CRYPTO_YIELD
+	ENDIF
 	PUSH	BC
 	LD	HL,CC_QR_TBL
 	LD	B,8
@@ -1557,7 +1570,9 @@ FM_I_LP:
 	LD	D,A
 	; Set up shadow regs: DE' = FE_SRC2, HL' = &FE_PROD[i], B' = 32
 	; Disable IM 1 during per-row EXX (~0.5 ms << 20 ms RomWBW tick)
+	IFNDEF	CRYPTO_FAR_RAM
 	DI
+	ENDIF
 	EXX
 	LD	DE,(FE_SRC2)
 	LD	A,(FE_I)
@@ -1634,7 +1649,9 @@ FM_JZ:
 FM_NEXT_J:
 	DJNZ	FM_J_LP
 	EXX				; Restore main set
+	IFNDEF	CRYPTO_FAR_RAM
 	EI
+	ENDIF
 FM_I_NEXT:
 	LD	A,(FE_I)
 	INC	A
@@ -1911,7 +1928,9 @@ FSQ_I_LP:
 	LD	E,A
 	LD	A,(QS_PG)
 	LD	D,A
+	IFNDEF	CRYPTO_FAR_RAM
 	DI
+	ENDIF
 	EXX
 	LD	A,(FE_I)
 	INC	A
@@ -1999,7 +2018,9 @@ FSQ_JZ:
 FSQ_NEXT_J:
 	DJNZ	FSQ_J_LP
 	EXX
+	IFNDEF	CRYPTO_FAR_RAM
 	EI
+	ENDIF
 FSQ_I_NEXT:
 	LD	A,(FE_I)
 	INC	A
