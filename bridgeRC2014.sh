@@ -23,6 +23,9 @@ GIT_ROOT=""
 GIT_SESSION_TTL=""
 SHELL_USER=""
 SHELL_AUTH_FILE=""
+PSK_FILE=""
+HOST_ID_FILE=""
+ALLOW_INSECURE_AUTH=0
 CPNET_DIR="${PWD}"
 NO_PORT_B=0
 NO_RTSCTS_B=0
@@ -54,7 +57,10 @@ Options:
   --git-root DIR      Root directory for CP/NET-GIT repos (default: --root)
   --git-session-ttl S Idle seconds for GIT.COM session cache (default: 1800)
   --shell-user USER   Allowed Linux username for TERM/GIT (default: current)
-  --shell-auth-file F Salted SHA-256 auth file for TERM/GIT (default: PAM)
+  --shell-auth-file F 0600 scrypt/SHA-256 auth file for TERM/GIT (default: PAM)
+  --psk-file F        0600 32-byte PSK file for CP/NET-SEC v2.0 mutual auth
+  --host-id-file F    0600 8-byte Host ID fingerprint file for CP/NET-SEC v2.0
+  --allow-insecure-auth Allow legacy unencrypted FMT=0x80 auth (NOT recommended)
   --no-rtscts-b       Disable RTS/CTS on Port B (both bridge and CP/NET)
   -v, --verbose       Log every CP/NET packet, RX error, and TX retry
   -h, --help          Show this help message and exit
@@ -132,6 +138,34 @@ while [[ $# -gt 0 ]]; do
             ;;
         --shell-auth-file=*)
             SHELL_AUTH_FILE="${1#*=}"
+            shift
+            ;;
+        --psk-file)
+            if [[ $# -lt 2 ]]; then
+                echo "[-] Error: --psk-file requires a file path." >&2
+                exit 1
+            fi
+            PSK_FILE="$2"
+            shift 2
+            ;;
+        --psk-file=*)
+            PSK_FILE="${1#*=}"
+            shift
+            ;;
+        --host-id-file)
+            if [[ $# -lt 2 ]]; then
+                echo "[-] Error: --host-id-file requires a file path." >&2
+                exit 1
+            fi
+            HOST_ID_FILE="$2"
+            shift 2
+            ;;
+        --host-id-file=*)
+            HOST_ID_FILE="${1#*=}"
+            shift
+            ;;
+        --allow-insecure-auth)
+            ALLOW_INSECURE_AUTH=1
             shift
             ;;
         --cpnet-dir|--root)
@@ -310,6 +344,15 @@ if [[ "${ENABLE_SHELL}" -eq 1 || "${ENABLE_GIT}" -eq 1 ]]; then
     fi
     if [[ -n "${SHELL_AUTH_FILE}" ]]; then
         CPNET_EXTRA_ARGS+=(--shell-auth-file "${SHELL_AUTH_FILE}")
+    fi
+    if [[ -n "${PSK_FILE}" ]]; then
+        CPNET_EXTRA_ARGS+=(--psk-file "${PSK_FILE}")
+    fi
+    if [[ -n "${HOST_ID_FILE}" ]]; then
+        CPNET_EXTRA_ARGS+=(--host-id-file "${HOST_ID_FILE}")
+    fi
+    if [[ "${ALLOW_INSECURE_AUTH}" -eq 1 ]]; then
+        CPNET_EXTRA_ARGS+=(--allow-insecure-auth)
     fi
 fi
 

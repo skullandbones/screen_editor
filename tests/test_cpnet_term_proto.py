@@ -126,6 +126,7 @@ def run_tests() -> bool:
         with open(auth_path, "w", encoding="utf-8") as fp:
             fp.write(create_auth_file_entry("demouser", "S3cr3tPass!"))
             fp.write(create_auth_file_entry("root", "rootpass"))
+        os.chmod(auth_path, 0o600)
 
         svc = CpnetTermService(
             enabled=True,
@@ -136,6 +137,7 @@ def run_tests() -> bool:
             fail_delay_s=0.0,
             lockout_s=2.0,
             max_failures=3,
+            allow_insecure_auth=True,
         )
 
         # Attempt 1: root unconditionally rejected
@@ -188,8 +190,9 @@ def run_tests() -> bool:
                       sid=0x22)
             want_caps = CAP_ENABLED | CAP_AUTH_FILE
             if (not rp or rp.fmt != FMT_EXT_RESP or
-                    rp.payload != bytes([0, ord("T"), ord("M"), 1, 0,
-                                         want_caps])):
+                    len(rp.payload) < 6 or
+                    rp.payload[:5] != bytes([0, ord("T"), ord("M"), 1, 0]) or
+                    (rp.payload[5] & want_caps) != want_caps):
                 print(f"[-] Step 3: TERM_PROBE mismatch: {rp!r}", flush=True)
                 return False
 

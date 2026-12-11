@@ -153,12 +153,14 @@ def run_host_protocol_tests() -> bool:
         auth_file = os.path.join(td, "auth.txt")
         with open(auth_file, "w", encoding="ascii") as fp:
             fp.write(create_auth_file_entry("cpm", "pw1") + "\n")
+        os.chmod(auth_file, 0o600)
         term = CpnetTermService(
             enabled=False,
             allowed_user="cpm",
             auth_file=auth_file,
             fail_delay_s=0.0,
             allow_ext_auth=True,
+            allow_insecure_auth=True,
         )
         root = os.path.join(td, "gitroot")
         os.makedirs(root, exist_ok=True)

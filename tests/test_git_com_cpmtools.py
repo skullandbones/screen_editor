@@ -211,6 +211,7 @@ def run_host_protocol_tests() -> bool:
         auth_file = os.path.join(tmp, "users.auth")
         with open(auth_file, "w", encoding="utf-8") as fp:
             fp.write(create_auth_file_entry("cpmuser", "secret99"))
+        os.chmod(auth_file, 0o600)
         git_root = os.path.join(tmp, "repos")
         os.makedirs(git_root, exist_ok=True)
         term = CpnetTermService(
@@ -219,6 +220,7 @@ def run_host_protocol_tests() -> bool:
             auth_file=auth_file,
             fail_delay_s=0.0,
             allow_ext_auth=True,
+            allow_insecure_auth=True,
         )
         srv = CpnetGitService(
             enabled=True, git_root=git_root, term_service=term
