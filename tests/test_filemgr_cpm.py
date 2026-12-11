@@ -140,12 +140,13 @@ def run_test():
             if not cpmcp_put(cpmrm_bin, cpmcp_bin, img_file, src, dst):
                 print(f"[-] Step 1: Failed injecting {dst}.", flush=True)
                 return False
-        # Ensure COPY1.TXT does not exist from a previous run
-        subprocess.run(
-            [cpmrm_bin, "-f", "wbw_hd1k_0", img_file, "0:COPY1.TXT"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        # Ensure COPY1.TXT (user 0) and ALPHA.TXT/BETA.ASM (user 1) clean
+        for stale in ("0:COPY1.TXT", "1:ALPHA.TXT", "1:BETA.ASM"):
+            subprocess.run(
+                [cpmrm_bin, "-f", "wbw_hd1k_0", img_file, stale],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         print("[+] Step 1: Injected SE.COM, FILEMGR.PRL, and fixtures.",
               flush=True)
 
@@ -255,17 +256,62 @@ def run_test():
             read_until(master, b"[FILEMGR]", timeout=10.0)
             drain_pty(master, idle_s=0.2, max_s=0.6)
 
-            # Copy highlighted file -> COPY1.TXT
-            os.write(master, b"c")
-            out_c = read_until(master, b"Copy To", timeout=10.0)
-            if b"Copy To" not in out_c:
-                print(f"[-] Step 4: Copy prompt missing. "
-                      f"Buffer: {repr(out_c[-250:])}", flush=True)
+            # Log Drive modal on Dst pane: verify fixed-width [          ]
+            # and cursor strictly inside [ ] at row 12 col 19, then log C1:
+            os.write(master, b"\t")
+            read_until(master, b"Pane:Dst", timeout=10.0)
+            drain_pty(master, idle_s=0.15, max_s=0.5)
+            os.write(master, b"l")
+            out_ld = read_until(master, b"[          ]", timeout=10.0)
+            out_ld += drain_pty(master, idle_s=0.2, max_s=0.5)
+            if (b"[          ]" not in out_ld or b"[]" in out_ld
+                    or b"\x1b[12;19H" not in out_ld):
+                print(f"[-] Step 4: Log Drive edit box/cursor mismatch. "
+                      f"Buffer: {repr(out_ld[-300:])}", flush=True)
                 return False
-            os.write(master, b"COPY1.TXT\r")
+            os.write(master, b"C1\r")
+            out_c1 = read_until(master, b"Dst:C1:", timeout=12.0)
+            if b"Dst:C1:" not in out_c1:
+                print(f"[-] Step 4: Failed to log Dst pane to C1:. "
+                      f"Buffer: {repr(out_c1[-250:])}", flush=True)
+                return False
+            drain_pty(master, idle_s=0.2, max_s=0.6)
+
+            # Switch back to Src pane, move up to row 0 (ALPHA.TXT), and Copy:
+            # Verify Copy modal defaults to [C1:...] with cursor inside
+            # and omits "Enter=same name", then press Return to copy to C1:
+            os.write(master, b"\x1b[D")
+            read_until(master, b"Pane:Src", timeout=10.0)
+            drain_pty(master, idle_s=0.15, max_s=0.5)
+            os.write(master, b"\x1b[A")
+            drain_pty(master, idle_s=0.2, max_s=0.6)
+            os.write(master, b"c")
+            out_c = read_until(master, b"[C1:", timeout=10.0)
+            out_c += drain_pty(master, idle_s=0.2, max_s=0.5)
+            exp_cbox = b"[C1:                   ]"
+            if (b"Copy To" not in out_c or exp_cbox not in out_c
+                    or b"\x1b[12;22H" not in out_c
+                    or b"Enter=same name" in out_c
+                    or b"press enter" in out_c.lower()):
+                print(f"[-] Step 4: Copy modal default/text mismatch. "
+                      f"Buffer: {repr(out_c[-300:])}", flush=True)
+                return False
+            os.write(master, b"\r")
+            out_cp1 = read_until(master, b"Dst:C1:", timeout=15.0)
+            out_cp1 += drain_pty(master, idle_s=0.25, max_s=0.8)
+            if b"ALPHA   .TXT" not in out_cp1:
+                print(f"[-] Step 4: Default C1: copy failed. "
+                      f"Buffer: {repr(out_cp1[-300:])}", flush=True)
+                return False
+
+            # Copy with edited drive:user (backspace C1: -> C0:COPY1.TXT)
+            os.write(master, b"c")
+            read_until(master, b"[C1:", timeout=10.0)
+            drain_pty(master, idle_s=0.15, max_s=0.4)
+            os.write(master, b"\x08\x08\x08C0:COPY1.TXT\r")
             out_cp2 = read_until(master, b"COPY1", timeout=15.0)
             if b"COPY1" not in out_cp2:
-                print(f"[-] Step 4: COPY1.TXT not listed after copy. "
+                print(f"[-] Step 4: COPY1.TXT not listed after edited copy. "
                       f"Buffer: {repr(out_cp2[-300:])}", flush=True)
                 return False
             drain_pty(master)
@@ -376,6 +422,30 @@ def run_test():
             except Exception:
                 proc.kill()
             os.close(master)
+
+        print("[*] Step 7: Verifying copied files on CP/M disk image...",
+              flush=True)
+        for cpm_spec, local_nm in (
+            ("1:ALPHA.TXT", "out_u1_alpha.txt"),
+            ("0:COPY1.TXT", "out_u0_copy1.txt"),
+        ):
+            out_p = os.path.join(tmpdir, local_nm)
+            res = subprocess.run(
+                [cpmcp_bin, "-f", "wbw_hd1k_0", img_file, cpm_spec, out_p],
+                capture_output=True,
+            )
+            if res.returncode != 0 or not os.path.isfile(out_p):
+                print(f"[-] Step 7: Missing {cpm_spec} on disk. "
+                      f"Buffer: {repr(res.stderr)}", flush=True)
+                return False
+            with open(out_p, "rb") as fp:
+                data = fp.read()
+            if b"ALPHA_CANARY_LINE_ONE" not in data:
+                print(f"[-] Step 7: Content mismatch in {cpm_spec}. "
+                      f"Buffer: {repr(data[:120])}", flush=True)
+                return False
+        print("[+] Step 7: Both 1:ALPHA.TXT (default C1: Enter) and "
+              "0:COPY1.TXT (edited C0:) verified on disk.", flush=True)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 

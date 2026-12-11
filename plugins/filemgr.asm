@@ -2198,7 +2198,7 @@ BFF_ES_LP:
 ACT_LOG_DRIVE:
 	LD	DE,STR_PRM_DRV
 	LD	HL,INPUT_BUF
-	LD	B,6
+	LD	B,10
 	CALL	PROMPT_LINE_MODAL
 	JP	C,FM_MAIN_LOOP
 	LD	A,(INPUT_BUF)
@@ -2856,13 +2856,22 @@ ACM_NSW:
 	JP	Z,CPM_COPY_TO_CPNET
 	JP	ACM_RESTORE_EXIT
 ACM_CPM_PROMPT:
+	CALL	PREFILL_DST_DU
 	LD	HL,INPUT_BUF
-	LD	B,18
-	CALL	PROMPT_LINE_MODAL
+	LD	B,22
+	CALL	PROMPT_LINE_MODAL_PREFILL
 	JP	C,ACM_RESTORE_EXIT
-	; Check explicit "CPNET:" prefix in destination filename
-	CALL	CHECK_INPUT_CPNET_PFX
-	JP	Z,CPM_COPY_TO_CPNET_PFX
+	; Check explicit "CPNET:" prefix at start of destination
+	LD	HL,INPUT_BUF
+	CALL	CHECK_HL_CPNET_PFX
+	JP	Z,CPM_COPY_TO_CPNET_HL
+	; Parse optional "<D>[<U>]:" target drive/user prefix
+	CALL	PARSE_COPY_TARGET
+	JP	C,ACM_RESTORE_EXIT
+	; Also allow "<D><U>:CPNET:<name>" without clearing prefix
+	CALL	CHECK_HL_CPNET_PFX
+	JP	Z,CPM_COPY_TO_CPNET_HL
+	LD	(COPY_NAME_PTR),HL
 
 	; Build SRC_FCB from (CUR_DRIVE, CUR_USER)
 	LD	A,(CUR_DRIVE)
@@ -2881,25 +2890,15 @@ ACM_ZS:
 	INC	HL
 	DJNZ	ACM_ZS
 
-	; Build DST_FCB on (DST_DRIVE, DST_USER)
-	LD	A,(DST_DRIVE)
+	; Build DST_FCB on (TARGET_DRIVE, TARGET_USER)
+	LD	A,(TARGET_DRIVE)
 	INC	A
 	LD	(DST_FCB),A
-	LD	A,(INPUT_BUF)
+	LD	HL,(COPY_NAME_PTR)
+	LD	A,(HL)
 	OR	A
 	JR	NZ,ACM_PARSE_IN
-	; Empty input: allow same filename iff (SRC D,U) != (DST D,U)
-	LD	A,(CUR_DRIVE)
-	LD	B,A
-	LD	A,(DST_DRIVE)
-	CP	B
-	JR	NZ,ACM_SAME_NM
-	LD	A,(CUR_USER)
-	LD	B,A
-	LD	A,(DST_USER)
-	CP	B
-	JP	Z,ACM_RESTORE_EXIT	; Same drive+user+name: cancel
-ACM_SAME_NM:
+	; No explicit filename: keep source 8.3 filename on target drive/user
 	LD	HL,SRC_FCB+1
 	LD	DE,DST_FCB+1
 	LD	BC,11
@@ -2907,7 +2906,6 @@ ACM_SAME_NM:
 	JR	ACM_ZERO_D
 ACM_PARSE_IN:
 	LD	DE,DST_FCB+1
-	LD	HL,INPUT_BUF
 	CALL	PARSE_83_TO_DE
 ACM_ZERO_D:
 	LD	HL,DST_FCB+12
@@ -2921,12 +2919,12 @@ ACM_ZD:
 	; Guard against explicit self-copy / self-move onto identical target
 	LD	A,(CUR_DRIVE)
 	LD	B,A
-	LD	A,(DST_DRIVE)
+	LD	A,(TARGET_DRIVE)
 	CP	B
 	JR	NZ,ACM_NOT_SELF
 	LD	A,(CUR_USER)
 	LD	B,A
-	LD	A,(DST_USER)
+	LD	A,(TARGET_USER)
 	CP	B
 	JR	NZ,ACM_NOT_SELF
 	LD	HL,SRC_FCB+1
@@ -2978,8 +2976,8 @@ ACM_SRC_RO_OK:
 	CP	0FFH
 	JP	Z,ACM_RESTORE_EXIT
 
-	; Guard destination R/O before BDOS Delete on DST_USER
-	LD	A,(DST_USER)
+	; Guard destination R/O before BDOS Delete on TARGET_USER
+	LD	A,(TARGET_USER)
 	LD	E,A
 	LD	C,32
 	CALL	HOST_BDOS
@@ -3039,7 +3037,7 @@ ACM_CP_LOOP:
 	CALL	BDOS_LOCAL_FCB
 	OR	A
 	JR	NZ,ACM_CP_EOF
-	LD	A,(DST_USER)
+	LD	A,(TARGET_USER)
 	LD	E,A
 	LD	C,32
 	CALL	HOST_BDOS
@@ -3051,7 +3049,7 @@ ACM_CP_LOOP:
 	LD	(COPY_WRITE_ERR),A	; Latch disk/dir-full write error
 
 ACM_CP_EOF:
-	LD	A,(DST_USER)
+	LD	A,(TARGET_USER)
 	LD	E,A
 	LD	C,32
 	CALL	HOST_BDOS
@@ -3376,13 +3374,29 @@ CYN_NO:
 	RET
 
 PROMPT_LINE_MODAL:
-	; DE=prompt title, HL=dest buf, B=max_len. Returns CY=0 Enter, CY=1 ESC
+	; DE=prompt title, HL=dest buf, B=max_len. Clears buf. CY=0 Enter/1 ESC
+	LD	(HL),0
+PROMPT_LINE_MODAL_PREFILL:
+	; DE=prompt title, HL=pre-filled NUL-term buf, B=max_len.
 	LD	(PLM_BUF),HL
 	LD	A,B
 	LD	(PLM_MAX),A
-	XOR	A
-	LD	(PLM_LEN),A
+	LD	C,0
+PLM_STRLEN:
+	LD	A,(HL)
+	OR	A
+	JR	Z,PLM_SL_DONE
+	LD	A,C
+	CP	B
+	JR	NC,PLM_SL_TRUNC
+	INC	HL
+	INC	C
+	JR	PLM_STRLEN
+PLM_SL_TRUNC:
 	LD	(HL),0
+PLM_SL_DONE:
+	LD	A,C
+	LD	(PLM_LEN),A
 
 	PUSH	DE
 	CALL	CALC_MODAL_ORIGIN
@@ -3406,9 +3420,9 @@ PROMPT_LINE_MODAL:
 	LD	H,B
 	LD	L,C
 	CALL	DRAW_MODAL_BORDER
-	CALL	HOST_SHOW_CURSOR
 
 PLM_LOOP:
+	CALL	HOST_HIDE_CURSOR
 	LD	BC,(PLM_ROW)
 	LD	H,B
 	LD	L,C
@@ -3419,30 +3433,58 @@ PLM_LOOP:
 	CALL	HOST_PUTC
 	LD	HL,(PLM_BUF)
 	CALL	FM_PRINT_STR
-	LD	A,']'
-	CALL	HOST_PUTC
+	; Pad remaining fixed field width: PLM_MAX - PLM_LEN spaces
+	LD	A,(PLM_MAX)
+	LD	HL,PLM_LEN
+	SUB	(HL)
+	JR	Z,PLM_CLOSE_BRK
+	LD	B,A
+PLM_PAD_LP:
 	LD	A,' '
 	CALL	HOST_PUTC
+	DJNZ	PLM_PAD_LP
+PLM_CLOSE_BRK:
+	LD	A,']'
+	CALL	HOST_PUTC
+	; Position cursor inside [ ] at C + 3 + min(PLM_LEN, PLM_MAX - 1)
+	LD	A,(PLM_MAX)
+	DEC	A
+	LD	D,A
+	LD	A,(PLM_LEN)
+	CP	D
+	JR	C,PLM_CUR_OK
+	LD	A,D
+PLM_CUR_OK:
+	LD	BC,(PLM_ROW)
+	LD	H,B
+	LD	L,C
+	ADD	A,3
+	ADD	A,L
+	LD	L,A
+	CALL	HOST_LOCATE
+	CALL	HOST_SHOW_CURSOR
 
 	CALL	HOST_GETKEY
 	CP	27
-	JR	Z,PLM_CANCEL
+	JR	Z,PLM_CHK_ESC
 	CP	13
 	JR	Z,PLM_OK
+	CP	21			; Ctrl+U: clear input field
+	JR	Z,PLM_CLR
 	CP	8
 	JR	Z,PLM_BS
 	CP	127
 	JR	Z,PLM_BS
 	CP	20H
-	JR	C,PLM_LOOP
+	JP	C,PLM_LOOP
 	CP	7FH
-	JR	NC,PLM_LOOP
+	JP	NC,PLM_LOOP
 	LD	C,A
 	LD	A,(PLM_MAX)
 	LD	B,A
 	LD	A,(PLM_LEN)
 	CP	B
-	JR	NC,PLM_LOOP
+	JP	NC,PLM_LOOP
 	LD	E,A
 	LD	D,0
 	LD	HL,(PLM_BUF)
@@ -3452,11 +3494,34 @@ PLM_LOOP:
 	LD	(HL),0
 	INC	A
 	LD	(PLM_LEN),A
-	JR	PLM_LOOP
+	JP	PLM_LOOP
+PLM_CHK_ESC:
+	CALL	WAIT_KEY_BRIEF
+	JR	C,PLM_CANCEL
+	; Drain CSI/SS3 escape sequence bytes so arrows do not leak
+	LD	B,12
+PLM_ESC_DR:
+	PUSH	BC
+	CALL	WAIT_KEY_BRIEF
+	POP	BC
+	JP	C,PLM_LOOP
+	CP	40H
+	JR	C,PLM_ESC_NX
+	CP	7FH
+	JP	C,PLM_LOOP
+PLM_ESC_NX:
+	DJNZ	PLM_ESC_DR
+	JP	PLM_LOOP
+PLM_CLR:
+	XOR	A
+	LD	(PLM_LEN),A
+	LD	HL,(PLM_BUF)
+	LD	(HL),A
+	JP	PLM_LOOP
 PLM_BS:
 	LD	A,(PLM_LEN)
 	OR	A
-	JR	Z,PLM_LOOP
+	JP	Z,PLM_LOOP
 	DEC	A
 	LD	(PLM_LEN),A
 	LD	E,A
@@ -3464,13 +3529,132 @@ PLM_BS:
 	LD	HL,(PLM_BUF)
 	ADD	HL,DE
 	LD	(HL),0
-	JR	PLM_LOOP
+	JP	PLM_LOOP
 PLM_OK:
 	CALL	HOST_HIDE_CURSOR
 	OR	A
 	RET
 PLM_CANCEL:
 	CALL	HOST_HIDE_CURSOR
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; PREFILL_DST_DU: Write "<DST_DRIVE+'A'><DST_USER>:\0" to INPUT_BUF.
+; Preserves DE (prompt string pointer).
+;------------------------------------------------------------------------------
+PREFILL_DST_DU:
+	PUSH	DE
+	LD	DE,INPUT_BUF
+	LD	A,(DST_DRIVE)
+	ADD	A,'A'
+	LD	(DE),A
+	INC	DE
+	LD	A,(DST_USER)
+	CALL	WRITE_DEC_TO_DE
+	LD	A,':'
+	LD	(DE),A
+	INC	DE
+	XOR	A
+	LD	(DE),A
+	POP	DE
+	RET
+
+;------------------------------------------------------------------------------
+; PARSE_COPY_TARGET: Parse optional CP/M "<D>[<U>]:" prefix in INPUT_BUF.
+; Outputs:
+;   TARGET_DRIVE = parsed drive (0..15) or DST_DRIVE if no ':' prefix
+;   TARGET_USER  = parsed user  (0..15) or DST_USER  if no ':' prefix
+;   HL           = pointer to filename portion (after ':' or INPUT_BUF)
+;   Carry = 0 valid, Carry = 1 invalid drive/user prefix before ':'
+;------------------------------------------------------------------------------
+PARSE_COPY_TARGET:
+	LD	A,(DST_DRIVE)
+	LD	(TARGET_DRIVE),A
+	LD	A,(DST_USER)
+	LD	(TARGET_USER),A
+	LD	HL,INPUT_BUF
+	LD	B,0
+PCT_FIND:
+	LD	A,(HL)
+	OR	A
+	JR	Z,PCT_NO_COLON
+	CP	':'
+	JR	Z,PCT_GOT_COLON
+	INC	HL
+	INC	B
+	JR	PCT_FIND
+PCT_NO_COLON:
+	LD	HL,INPUT_BUF
+	OR	A
+	RET
+PCT_GOT_COLON:
+	LD	A,B
+	OR	A
+	JR	Z,PCT_BAD
+	CP	4
+	JR	NC,PCT_BAD
+	INC	HL			; HL -> filename portion after ':'
+	PUSH	HL
+	LD	HL,INPUT_BUF
+	LD	A,(HL)
+	CALL	TO_UPPER_A
+	CP	'A'
+	JR	C,PCT_BAD_POP
+	CP	'P'+1
+	JR	NC,PCT_BAD_POP
+	SUB	'A'
+	LD	(TARGET_DRIVE),A
+	LD	A,B
+	CP	1
+	JR	NZ,PCT_U1
+	XOR	A
+	LD	(TARGET_USER),A
+	POP	HL
+	OR	A
+	RET
+PCT_U1:
+	INC	HL
+	LD	A,(HL)
+	CP	'0'
+	JR	C,PCT_BAD_POP
+	CP	'9'+1
+	JR	NC,PCT_BAD_POP
+	SUB	'0'
+	LD	C,A
+	LD	A,B
+	CP	2
+	JR	NZ,PCT_U2
+	LD	A,C
+	LD	(TARGET_USER),A
+	POP	HL
+	OR	A
+	RET
+PCT_U2:
+	INC	HL
+	LD	A,(HL)
+	CP	'0'
+	JR	C,PCT_BAD_POP
+	CP	'9'+1
+	JR	NC,PCT_BAD_POP
+	SUB	'0'
+	LD	D,A
+	LD	A,C
+	ADD	A,A			; *2
+	LD	E,A
+	ADD	A,A			; *4
+	ADD	A,A			; *8
+	ADD	A,E			; *10
+	ADD	A,D
+	CP	16
+	JR	NC,PCT_BAD_POP
+	LD	(TARGET_USER),A
+	POP	HL
+	OR	A
+	RET
+PCT_BAD_POP:
+	POP	HL
+PCT_BAD:
 	SCF
 	RET
 
@@ -4363,11 +4547,15 @@ VFS_COPY_TO_CPM:
 	LD	A,(IX+FENT_FLAGS)
 	AND	FENT_IS_DIR
 	JP	NZ,FM_MAIN_LOOP
+	CALL	PREFILL_DST_DU
 	LD	DE,STR_PRM_COPY
 	LD	HL,INPUT_BUF
-	LD	B,12
-	CALL	PROMPT_LINE_MODAL
+	LD	B,22
+	CALL	PROMPT_LINE_MODAL_PREFILL
 	JP	C,FM_MAIN_LOOP
+	CALL	PARSE_COPY_TARGET
+	JP	C,FM_MAIN_LOOP
+	LD	(COPY_NAME_PTR),HL
 
 	; Open VFS source
 	LD	A,(FILE_CUR)
@@ -4387,15 +4575,16 @@ VFS_COPY_TO_CPM:
 	OR	A
 	JP	NZ,FM_MAIN_LOOP
 
-	; Create CP/M destination on (DST_DRIVE, DST_USER)
-	LD	A,(DST_USER)
+	; Create CP/M destination on (TARGET_DRIVE, TARGET_USER)
+	LD	A,(TARGET_USER)
 	LD	E,A
 	LD	C,32
 	CALL	HOST_BDOS
-	LD	A,(DST_DRIVE)
+	LD	A,(TARGET_DRIVE)
 	INC	A
 	LD	(DST_FCB),A
-	LD	A,(INPUT_BUF)
+	LD	HL,(COPY_NAME_PTR)
+	LD	A,(HL)
 	OR	A
 	JR	NZ,VCTC_PARSE_IN
 	LD	A,(FILE_CUR)
@@ -4406,7 +4595,6 @@ VFS_COPY_TO_CPM:
 	JR	VCTC_ZERO_D
 VCTC_PARSE_IN:
 	LD	DE,DST_FCB+1
-	LD	HL,INPUT_BUF
 	CALL	PARSE_83_TO_DE
 VCTC_ZERO_D:
 	CALL	ZERO_DST_FCB_TAIL
@@ -4453,7 +4641,7 @@ VCTC_PAD:
 	INC	HL
 	DJNZ	VCTC_PAD
 VCTC_WR:
-	LD	A,(DST_USER)
+	LD	A,(TARGET_USER)
 	LD	E,A
 	LD	C,32
 	CALL	HOST_BDOS
@@ -4464,7 +4652,7 @@ VCTC_WR:
 	OR	A
 	JR	Z,VCTC_LP
 VCTC_DONE:
-	LD	A,(DST_USER)
+	LD	A,(TARGET_USER)
 	LD	E,A
 	LD	C,32
 	CALL	HOST_BDOS
@@ -4536,46 +4724,55 @@ SHOW_CPNET_RESIDENT_MODAL:
 	LD	BC,STR_CPN_RES_2
 	JP	SHOW_MSG_MODAL
 
-; CHECK_INPUT_CPNET_PFX: Z=1 if INPUT_BUF starts with "CPNET:" (case-insens)
-CHECK_INPUT_CPNET_PFX:
-	LD	HL,INPUT_BUF
+; CHECK_HL_CPNET_PFX: Z=1 if (HL) starts with "CPNET:" (case-insensitive).
+; On match (Z=1), HL is advanced past "CPNET:" (+6). On mismatch, HL preserved.
+CHECK_HL_CPNET_PFX:
+	PUSH	HL
 	LD	DE,STR_CPN_PFX
 	LD	B,6
-CICP_LP:
+CHCP_LP:
 	LD	A,(HL)
 	CALL	TO_UPPER_A
 	EX	DE,HL
 	CP	(HL)
 	EX	DE,HL
-	RET	NZ
+	JR	NZ,CHCP_NO
 	INC	HL
 	INC	DE
-	DJNZ	CICP_LP
+	DJNZ	CHCP_LP
+	POP	DE			; Drop saved HL; keep HL = orig + 6
 	XOR	A			; Z = 1
+	RET
+CHCP_NO:
+	POP	HL
+	OR	1			; Z = 0
 	RET
 
 ;------------------------------------------------------------------------------
 ; CPM_COPY_TO_CPNET: Copy highlighted CP/M file -> CPNET: (bidirectional)
-; Entry CPM_COPY_TO_CPNET: prompts for target name (empty = keep source name).
-; Entry CPM_COPY_TO_CPNET_PFX: INPUT_BUF already has "CPNET:<name>".
+; Entry CPM_COPY_TO_CPNET: pre-fills "CPNET:" and prompts for target name.
+; Entry CPM_COPY_TO_CPNET_HL: HL already points to target name after "CPNET:".
 ;------------------------------------------------------------------------------
 CPM_COPY_TO_CPNET:
 	LD	A,(IS_MOVE_OP)
 	OR	A
 	JP	NZ,ACM_RESTORE_EXIT
+	LD	HL,STR_CPN_PFX
+	LD	DE,INPUT_BUF
+	CALL	COPY_ZSTR_HL_DE
 	LD	DE,STR_PRM_COPY
 	LD	HL,INPUT_BUF
-	LD	B,12
-	CALL	PROMPT_LINE_MODAL
+	LD	B,22
+	CALL	PROMPT_LINE_MODAL_PREFILL
 	JP	C,ACM_RESTORE_EXIT
 	LD	HL,INPUT_BUF
+	CALL	CHECK_HL_CPNET_PFX
 	JR	CCTC_GO
 
-CPM_COPY_TO_CPNET_PFX:
+CPM_COPY_TO_CPNET_HL:
 	LD	A,(IS_MOVE_OP)
 	OR	A
 	JP	NZ,ACM_RESTORE_EXIT
-	LD	HL,INPUT_BUF + 6	; Skip "CPNET:"
 
 CCTC_GO:
 	PUSH	HL			; Save target name ptr
@@ -5005,8 +5202,8 @@ STR_YN_KEYS:	DB	"[Y]es to delete   [N]o / [ESC] to cancel",0
 STR_PRM_FILT:	DB	"Filter Mask (e.g. *.PRL, *.*):",0
 STR_PRM_DRV:	DB	"Log Drive & User (e.g. J0, J1, CPNET):",0
 STR_PRM_REN:	DB	"Rename To (8.3 filename):",0
-STR_PRM_COPY:	DB	"Copy To Dst (8.3, Enter=same name):",0
-STR_PRM_MOVE:	DB	"Move To Dst (8.3, Enter=same name):",0
+STR_PRM_COPY:	DB	"Copy To (e.g. J1: or J1:NAME.EXT):",0
+STR_PRM_MOVE:	DB	"Move To (e.g. J1: or J1:NAME.EXT):",0
 STR_RO_TITLE:	DB	"File Is Read-Only (R/O)",0
 STR_RO_L1:	DB	"Target file has CP/M R/O attribute set.",0
 STR_RO_DST_1:	DB	"Destination file has CP/M R/O attribute.",0
@@ -5095,6 +5292,9 @@ PLM_BUF:	DW	0
 PLM_MAX:	DB	0
 PLM_LEN:	DB	0
 PLM_ROW:	DW	0
+TARGET_DRIVE:	DB	0
+TARGET_USER:	DB	0
+COPY_NAME_PTR:	DW	0
 IN_VFS_MODE:	DB	0
 VFS_AVAIL:	DB	0
 CPNET_STATE:	DB	0
