@@ -251,10 +251,19 @@ sharing a single Linux Git object store and branch namespace, CP/NET-GIT v1.3
 combines **Option A drive/user scoping** with transparent host **`git
 worktree`** management.
 
-#### 3.4.1 Merge-Safe Per-Worktree Bindings (`<git-dir>/cpnet_bind.json`)
-- Each repository or linked worktree may be bound to a canonical CP/M
-  drive+user string `<A..P><0..15>:` (e.g. `J0:`, `J1:`, `K0:`) or remain
-  unbound (`""` / `ANY`, preserving full v1.0–v1.2 backwards compatibility).
+#### 3.4.1 Composite `(TAG, DRIVE)` Identity & Bindings (`cpnet_bind.json`)
+- Each repository checkout is uniquely identified by the composite key
+  `(TAG, DRIVE)` rather than by tag name alone. Linked Git worktrees share
+  the **same logical repository tag** as their primary checkout on distinct
+  CP/M drives/users (e.g., primary `[MYAPP]` on `J0:` for `main`, linked
+  worktree `[MYAPP]` on `J1:` for `dev`), eliminating the need to invent
+  renamed tags such as `MYAPP_DEV`.
+- Each primary repository or linked worktree is bound to a canonical CP/M
+  drive+user string `<A..P><0..15>:` (e.g. `J0:`, `J1:`, `K0:`). Legacy
+  standalone repositories without worktrees may remain unbound (`""` / `ANY`,
+  preserving v1.0–v1.2 backwards compatibility). Linked worktrees and primary
+  repositories with active linked worktrees MUST remain bound to a specific
+  drive/user so every `(TAG, DRIVE)` key is unambiguous.
 - **Mandatory Non-Tracked Storage**: The binding is stored strictly outside
   the Git working tree at `<git-dir>/cpnet_bind.json` (resolved via
   `git rev-parse --git-dir`, so the primary checkout writes
@@ -263,7 +272,7 @@ worktree`** management.
   ```json
   {
     "version": 1,
-    "tag": "MYAPP_DEV",
+    "tag": "MYAPP",
     "drive": "J1:",
     "parent_tag": "MYAPP"
   }
@@ -271,65 +280,86 @@ worktree`** management.
 - Storing bindings inside `<git-dir>` guarantees `git status` remains clean
   and merging `dev` into `main` can never overwrite `J0:`'s `DRIVE=J0:` with
   `J1:`'s `DRIVE=J1:`.
-- `cpnet_git.py`'s `discover_repos()` recognizes both primary repositories
-  (`.git/` directory) and linked Git worktrees (`.git` pointer file via
-  `os.path.exists(os.path.join(full, ".git"))`), and stores `cpnet_map.json`
+- `cpnet_git.py`'s `discover_all_repos()` scans both primary repositories
+  (`.git/` directory) and linked Git worktrees (`.git` pointer file), keying
+  discovered checkouts by `(tag, drive)`. `discover_repos(cur_du)` returns
+  the single-drive view visible on `cur_du`, while `cpnet_map.json` lives
   under `git rev-parse --git-dir` so each worktree maintains independent
   `MAP_NAMES=1` mappings.
+- Linked worktree directories under `--git-root` are derived deterministically
+  from `(tag, drive)` as `<tag_lower>__<du_lower>` (e.g. `myapp__j1`, with
+  numeric `_2`..`_98` fallback if a rebound directory already exists).
 - If a linked worktree has no separate `CONFIG.GIT`, the host inherits
   `SUBDIR`, `EOL`, `AUTOSYNC`, `MAP_NAMES`, `MAX_FILE_KB`, and `CLONE_MODE`
   from the shared repository's `CONFIG.GIT` while applying the worktree's own
   `tag` and `drive` from `cpnet_bind.json`.
 
-#### 3.4.2 Option A: Per-Drive/User Scoping & Guardrails (MANDATORY)
-- **Active Drive/User Detection**: `GIT.COM` and `GIT.PRL` query the caller's
-  current CP/M drive (`BDOS 25` -> `A..P`) and user area (`BDOS 32, E=0FFH` ->
-  `0..15`) to form `CUR_DU` (e.g. `J0:` or `J1:`) and append it as an optional
-  second NUL-terminated field in `FNC_GIT_SYNC_META` (`0x21`):
+#### 3.4.2 Authoritative Server-Side Enforcement & Per-Drive Scoping
+- **Active Drive/User Registration (`WT_SET_DU`, `sub=4`)**: `GIT.COM` and
+  `GIT.PRL` query the caller's live CP/M drive (`BDOS 25` -> `A..P`) and user
+  area (`BDOS 32, E=0FFH` -> `0..15`) to form `CUR_DU` (e.g. `J0:` or `J1:`).
+  Immediately after session login/resume, clients register `CUR_DU` with the
+  host via `FNC_GIT_WORKTREE` `sub=4` (`WT_SET_DU`), and also pass `CUR_DU`
+  in `FNC_GIT_SYNC_META` (`0x21`):
   `[sess, which, off_lo, off_hi, active_tag..., NUL, cur_du..., NUL]`.
-  Older clients omitting `cur_du` continue to receive the legacy unfiltered
-  manifest.
-- **Scoped Synthesis**:
-  - `CONFIG.GIT` on `CUR_DU` lists all registered `[TAG]` blocks with their
-    `DRIVE=<DU>`, `BRANCH=<branch>`, and `WORKTREE_OF=<parent_tag>` metadata
-    (so `GIT REPOS` displays full cross-drive topology), while automatically
-    setting `ACTIVE=<TAG>` to a repository matching `CUR_DU`.
-  - `FILES.GIT` on `CUR_DU` includes **only** `[TAG]` sections bound to
-    `CUR_DU` (plus any legacy unbound repos). Consequently, `GIT TRACKED`,
-    `GIT UNTRACKED`, and `GIT MODIFIED` on `J1:` operate cleanly on `J1:`
-    without false `MISSING` entries from `J0:`.
+- **Authoritative Host-Side Drive Check (MANDATORY)**:
+  - The host stores `cur_du` per client session (`_ClientGitState.cur_du`)
+    and resolves every repo-scoped RPC — `GIT_HASH_LIST` (`0x22`),
+    `GIT_PUT_FILE` (`0x23`), `GIT_GET_FILE` (`0x24`), and `GIT_EXEC`
+    (`0x25`) — strictly through `_resolve_repo_for_client(sid, tag)`:
+    1. Exact match `(tag, cur_du)` is permitted.
+    2. Legacy unbound `(tag, "")` is permitted when not shadowed on `cur_du`.
+    3. Any mismatch (wrong drive/user OR unset client drive for a bound repo)
+       is hard-rejected on the server with `GIT_ERR_WRONG_DRIVE` (`0x09`) and
+       a length-prefixed diagnostic message:
+       ```text
+       Error: [MYAPP] is bound to J0:, J1: (currently on K0:).
+       ```
+  - This closes both the missing/stale local `CONFIG.GIT` bypass and any
+    older-client bypass: a repository bound to `J0:` cannot be accessed from
+    `J1:` or `K0:` regardless of local CP/M metadata state.
+- **Strictly Drive-Scoped Synthesis**:
+  - `CONFIG.GIT` synthesized for `CUR_DU` emits **only** `[TAG]` sections
+    eligible for `CUR_DU` (`DRIVE == CUR_DU`, plus unshadowed unbound repos),
+    so `J0:`'s `CONFIG.GIT` holds one unambiguous `[MYAPP]` (`DRIVE=J0:`,
+    `BRANCH=main`) and `J1:`'s `CONFIG.GIT` holds one unambiguous `[MYAPP]`
+    (`DRIVE=J1:`, `BRANCH=dev`, `WORKTREE_OF=MYAPP`), with zero duplicate INI
+    sections.
+  - `FILES.GIT` on `CUR_DU` likewise includes **only** `[TAG]` sections bound
+    to `CUR_DU` (plus unshadowed unbound repos), so `GIT TRACKED`,
+    `GIT UNTRACKED`, and `GIT MODIFIED` on `J1:` never report false `MISSING`
+    entries from `J0:`.
+  - Cross-drive topology across all drives/users is inspected at any time via
+    `GIT WORKTREE LIST` (`FNC=0x29 sub=1`).
 - **No Silent Drive/User Switching (Guardrail)**:
   - Neither `GIT.COM` nor `GIT.PRL` silently calls `BDOS 14` or `BDOS 32` to
     mutate files on another drive/user behind the caller's back.
-  - Any mutating or working-tree command (`SYNC`, `DIFF`, `STATUS`, `ADD`,
-    `COMMIT`, `CHECKOUT`, `MERGE`, `USE`, `UNSYNC`, `@<TAG> <cmd>`) targeting
-    a repository bound to a different drive/user aborts before any pre-sync or
-    Git execution with:
-    ```text
-    Error: [MYAPP_DEV] is bound to J1: (currently on J0:). Switch to J1: first.
-    ```
-  - Read-only topology commands (`GIT REPOS [TAG]`, `GIT WORKTREE LIST`) and
-    host-only worktree lifecycle commands (`GIT WORKTREE ADD ... --DRIVE J1:`,
-    `GIT WORKTREE REMOVE <TAG>`) are permitted from any drive/user.
+  - Client-side guards provide immediate offline rejection when local
+    `CONFIG.GIT` reports a mismatched `DRIVE=`, backed by authoritative
+    server-side `GIT_ERR_WRONG_DRIVE` (`0x09`) on every connected RPC.
+  - Host-level topology and worktree lifecycle commands (`GIT WORKTREE LIST`,
+    `GIT WORKTREE ADD ... --DRIVE J1:`, `GIT WORKTREE REMOVE <TAG> <DU>`)
+    are permitted from any drive/user.
 
 #### 3.4.3 Transparent Dev-to-Production Promotion Workflow (No Linux Login)
-Because linked worktrees share one Git object database on the Linux host,
-CP/M users create dev branches, test side-by-side, and merge directly into a
-production drive entirely from the CP/M prompt:
+Because linked worktrees share one Git object database on the Linux host and
+retain the same `[MYAPP]` tag across distinct CP/M user areas, CP/M users
+create dev branches, test side-by-side, and merge directly into a production
+drive entirely from the CP/M prompt:
 
 ```text
 ; 1. Bind existing production repo (branch main) to J0:
 J0> GIT BIND MYAPP J0:
 
-; 2. Create linked dev worktree on branch dev bound to J1: (from J0: or J1:)
-J0> GIT WORKTREE ADD MYAPP_DEV DEV --DRIVE J1:
-Worktree [MYAPP_DEV] (branch dev) created and bound to J1:.
+; 2. Create linked dev worktree of MYAPP on branch dev bound to J1:
+J0> GIT WORKTREE ADD MYAPP DEV --DRIVE J1:
+Worktree [MYAPP] (dev) bound to J1:.
 Switch to J1: and run GIT SYNC to populate local files.
 
 ; 3. Populate and develop on J1: (J0: production stays untouched)
 J0> USER 1
 J1> GIT SYNC
-J1> GIT STATUS               ; Auto-selects [MYAPP_DEV] on branch dev
+J1> GIT STATUS               ; Auto-selects [MYAPP] on J1: (branch dev)
 ; ... edit, assemble, and test on J1: ...
 J1> GIT ADD MAIN.ASM
 J1> GIT COMMIT               ; Commits directly to shared branch dev
@@ -604,8 +634,9 @@ Linux host. All sub-commands require a valid authenticated `sess` token.
 | :---: | :--- | :--- | :--- |
 | `0` | `WT_ADD` | `[sess,0,flg,src,new,br,du]` (1B len) | `[rc,mlen,msg]` |
 | `1` | `WT_LIST` | `[sess, 1, off_lo, off_hi]` | `[rc,flg,tot,dat]` |
-| `2` | `WT_REMOVE` | `[sess, 2, flags, tlen, tag]` | `[rc,mlen,msg]` |
-| `3` | `WT_BIND` | `[sess, 3, tlen, tag, dlen, du]` | `[rc,mlen,msg]` |
+| `2` | `WT_REMOVE` | `[sess,2,flg,tlen,tag,(dlen,du)]` | `[rc,mlen,msg]` |
+| `3` | `WT_BIND` | `[sess,3,tlen,tag,dlen,du,(od,old)]` | `[rc,mlen,msg]` |
+| `4` | `WT_SET_DU` | `[sess, 4, dlen, du]` | `[rc,mlen,msg]` |
 
 - **`WT_ADD` (`sub=0`)**:
   - `flags` bit 0 (`0x01`): `WT_CREATE_BRANCH` (create new branch `-b <branch>`
@@ -613,32 +644,49 @@ Linux host. All sub-commands require a valid authenticated `sess` token.
     out `<branch>` if it already exists or create it if absent).
   - `flags` bit 2 (`0x04`): `WT_CCP_UPPER` (auto-lowercase CCP-uppercased
     branch names, consistent with `GIT CHECKOUT -B`).
-  - Host creates `<git_root>/<new_tag.lower()>` via `git worktree add`, writes
-    `<wt_git_dir>/cpnet_bind.json` with `tag`, `drive`, and `parent_tag`, and
-    returns `GIT_OK` (or `GIT_ERR_BAD_CMD` + human-readable Git stderr if the
-    branch is already checked out in another worktree).
+  - `new` (`nlen`) MUST be `0` or equal to `src_tag`; linked worktrees always
+    preserve the source repository's logical tag under `(TAG, DRIVE)`.
+  - `du` MUST be a valid non-empty CP/M drive/user distinct from existing
+    checkouts of `src_tag`, and the primary checkout MUST already be bound to
+    a drive/user.
+  - Host creates `<git_root>/<src_tag.lower()>__<du_no_colon>` (with numeric
+    fallback if occupied) via `git worktree add`, writes
+    `<wt_git_dir>/cpnet_bind.json` with `tag = src_tag`, `drive = du`, and
+    `parent_tag`, and returns `GIT_OK` (or `GIT_ERR_BAD_CMD` + human-readable
+    Git stderr if the branch is already checked out in another worktree).
 - **`WT_LIST` (`sub=1`)**:
   - Streams an ASCII table (chunked identically to `GIT_SYNC_META`) listing
-    every repository and linked worktree:
-    `<TAG>  <DRIVE>  (<BRANCH>)  [primary | worktree of <PARENT>]`.
+    every `(TAG, DRIVE)` repository and linked worktree across all drives:
+    `<TAG>  <DRIVE>  (<BRANCH>)  [primary | worktree]`.
 - **`WT_REMOVE` (`sub=2`)**:
   - `flags` bit 0 (`0x01`): `WT_FORCE` (`--force`).
+  - Optional trailing `(dlen, du)` disambiguates which drive/user's linked
+    worktree of `<TAG>` to remove (defaulting to `st.cur_du` or the sole
+    linked worktree of `<TAG>` when unambiguous).
   - Refuses to remove a primary repository checkout (only linked worktrees are
     removable via `WT_REMOVE`). Runs `git worktree remove [--force] <wt_dir>`
     followed by `git worktree prune`. Does not delete files on CP/M; the user
     runs `GIT UNSYNC <TAG>` on the bound drive/user if local cleanup is wanted.
 - **`WT_BIND` (`sub=3`)**:
   - Validates `du` (`^[A-P]([0-9]|1[0-5]):$` or empty / `ANY` to unbind),
-    checks for filename collisions against other repos bound to the target
-    `du`, and atomically writes `<git-dir>/cpnet_bind.json`.
+    optionally takes trailing `(odlen, old_du)` to target a specific checkout
+    (defaulting to `st.cur_du` or primary), refuses unbinding linked worktrees
+    or primaries with active worktrees to `ANY`, rejects duplicate
+    `(TAG, DRIVE)` bindings and per-drive 8.3 filename collisions, and
+    atomically writes `<git-dir>/cpnet_bind.json`.
+- **`WT_SET_DU` (`sub=4`)**:
+  - Registers the client's active CP/M `(drive, user)` string (e.g. `J0:`,
+    `J1:`) in `_ClientGitState.cur_du` for authoritative server-side drive
+    enforcement on `0x22..0x25` (`GIT_ERR_WRONG_DRIVE = 0x09` on mismatch).
 - **Default Binding on `GIT_INIT_REPO` (`0x27`) & `GIT_CLONE` (`0x28`)**:
   - Both commands optionally accept a trailing `cur_du` / `--DRIVE <DU>`
     binding so newly initialized or cloned repos bind automatically to the
     caller's CP/M drive/user (unless `--DRIVE ANY` is specified).
 - **Security & Quota Enforcement (`GIT_WORKTREE`, v1.3)**:
   - All worktree directories MUST be created as direct children of
-    `--git-root` using a sanitized lowercase name derived strictly from the
-    validated `TAG_RE` tag (no `/`, `\`, `..`, or symlink escapes).
+    `--git-root` using a sanitized lowercase `<tag>__<du>` name derived
+    strictly from validated `TAG_RE` and `DRIVE_DU_RE` tokens (no `/`, `\`,
+    `..`, or symlink escapes).
   - Branch names MUST pass `git check-ref-format --branch` and MUST NOT begin
     with `-`.
   - Worktree creation enforces a host quota (default max `16` linked worktrees
@@ -914,25 +962,26 @@ J> GIT -I
   - `GIT BIND [<TAG>] [<DU>|ANY]`: Assigns or clears `DRIVE=` for `<TAG>`
     (defaults to active repo and current CP/M drive/user) via `FNC=0x29`
     `sub=3` (`WT_BIND`), then refreshes local `CONFIG.GIT`/`FILES.GIT`.
-  - `GIT WORKTREE ADD <NEW_TAG> <BRANCH> [--FROM <SRC_TAG>] [--DRIVE <DU>]`:
-    Creates a linked host Git worktree sharing `<SRC_TAG>`'s repository
-    (defaults to active repo), creating or checking out `<BRANCH>`, and
-    binding it to `<DU>` (defaults to caller's current drive/user). When
-    `<DU>` matches the caller's current drive/user, automatically syncs
-    `CONFIG.GIT`, `FILES.GIT`, and working files onto the drive; when `<DU>`
-    targets another drive/user, prints a prompt to switch to `<DU>` and run
-    `GIT SYNC` (Option A guardrail).
-  - `GIT WORKTREE LIST`: Displays all repos and linked worktrees with bound
-    `DRIVE=`, current branch, and primary/worktree lineage (allowed from any
-    drive/user).
-  - `GIT WORKTREE REMOVE <TAG> [--FORCE]`: Removes a linked host worktree via
-    `FNC=0x29` `sub=2` (refuses primary repos; preserves CP/M files until
-    `GIT UNSYNC`).
+  - `GIT WORKTREE ADD [<TAG>] <BRANCH> [--DRIVE <DU>] [-B]`: Creates a linked
+    host Git worktree preserving the same logical tag `<TAG>` (defaults to
+    active repo), creating or checking out `<BRANCH>`, and binding it to
+    `<DU>` (defaults to caller's current drive/user). When `<DU>` matches the
+    caller's current drive/user, automatically syncs `CONFIG.GIT`,
+    `FILES.GIT`, and working files onto the drive; when `<DU>` targets
+    another drive/user, prints a prompt to switch to `<DU>` and run
+    `GIT SYNC`.
+  - `GIT WORKTREE LIST`: Displays all `(TAG, DRIVE)` repos and linked
+    worktrees across every drive/user with bound `DRIVE=`, current branch,
+    and `[primary]` / `[worktree]` role (allowed from any drive/user).
+  - `GIT WORKTREE REMOVE <TAG> [<DU>] [--FORCE]`: Removes a linked host
+    worktree bound to `<DU>` (defaults to current drive/user or sole
+    worktree) via `FNC=0x29` `sub=2` (refuses primary repos; preserves CP/M
+    files until `GIT UNSYNC`).
   - `GIT INIT` and `GIT CLONE` accept optional `--DRIVE <DU>|ANY` (defaulting
     to the caller's current `(drive, user)`).
-  - `GIT REPOS` annotates each repository with its `DRIVE=` binding and
-    worktree parent (e.g., `* [MYAPP] J0: (main)` and
-    `  [MYAPP_DEV] J1: (dev, worktree of MYAPP)`).
+  - `GIT REPOS` displays repositories bound to the current drive/user from
+    local `CONFIG.GIT` (with `DRIVE=`, `BRANCH=`, and `WORKTREE_OF=` fields)
+    and directs users to `GIT WORKTREE LIST` for full cross-drive topology.
 - **Behavior**: Reads `CONFIG.GIT` and `FILES.GIT` from the active CP/M
   drive/user, runs the same pre-sync -> `GIT_EXEC` -> stream output ->
   post-sync cycle over `FMT=0x80`, and returns cleanly to the CP/M CCP.
@@ -989,30 +1038,33 @@ and Git execution on the Linux host.
    - Updated `docs/GITGUIDE.TXT` and verified on physical RC2014 hardware.
 
 ### v1.3 Drive/User-Scoped Repositories & Transparent Worktrees (Completed)
-9. **Phase 9 — Host Worktrees, Per-Drive Collisions & `FNC=0x29`**:
-   - Updated `discover_repos()` in `tests/hil/cpnet_git.py` to support linked
-     `.git` pointer files, resolve `cpnet_map.json` and `cpnet_bind.json` via
-     `git rev-parse --git-dir`, and scope `detect_collisions()` per `DRIVE=`.
-   - Extended `FNC_GIT_SYNC_META` (`0x21`) with optional `cur_du` filtering so
-     `FILES.GIT` and `ACTIVE=` scope cleanly to the caller's drive/user.
+9. **Phase 9 — Host `(TAG, DRIVE)` Identity, Enforcement & `FNC=0x29`**:
+   - Added `discover_all_repos()` keyed by `(TAG, DRIVE)` in
+     `tests/hil/cpnet_git.py`, resolving `cpnet_map.json` and
+     `cpnet_bind.json` via `git rev-parse --git-dir`, and scoping
+     `detect_collisions()` per `DRIVE=` bucket.
+   - Extended `FNC_GIT_SYNC_META` (`0x21`) with `cur_du` filtering so
+     `CONFIG.GIT`, `FILES.GIT`, and `ACTIVE=` stay strictly scoped per
+     drive/user with unique `[TAG]` blocks.
    - Implemented `FNC_GIT_WORKTREE` (`0x29`: `WT_ADD`, `WT_LIST`, `WT_REMOVE`,
-     `WT_BIND`) in `cpnet_git.py` and registered `0x29` in `cpnet_server.py`.
+     `WT_BIND`, `WT_SET_DU`) in `cpnet_git.py` and authoritative server-side
+     drive enforcement (`GIT_ERR_WRONG_DRIVE = 0x09`) across `0x22..0x25`.
    - Verified with real multi-worktree Git protocol and security tests
-     (`tests/test_cpnet_git_worktree.py`), including dev->main merge without
-     overwriting `DRIVE=` bindings and collision isolation across `J0:`/`J1:`.
-10. **Phase 10 — `GIT.COM` Option A Guardrails, `GIT BIND` & `GIT WORKTREE`**:
+     (`tests/test_cpnet_git_worktree.py`), including same-tag `J0:`/`J1:`
+     dev->main merge and server-side rejection of unauthorized drives.
+10. **Phase 10 — `GIT.COM` Same-Tag Worktrees, `WT_SET_DU` & `GIT BIND`**:
     - Queried `BDOS 25` + `BDOS 32` (`CUR_DU`) in `tools/git_cpm/git.asm`,
-      sent `CUR_DU` in `SYNC_META`, auto-selected the active repo for `CUR_DU`,
-      and enforced the Option A cross-drive/user guardrail.
-    - Implemented `GIT BIND` and `GIT WORKTREE ADD|LIST|REMOVE`, updated
-      `GIT INIT`/`GIT CLONE` with `--DRIVE`, and displayed `DRIVE=` + worktree
-      lineage in `GIT REPOS`.
+      registered `CUR_DU` via `WT_SET_DU` (`sub=4`) on login/resume, sent
+      `CUR_DU` in `SYNC_META`, and handled `GIT_ERR_WRONG_DRIVE` (`0x09`).
+    - Implemented `GIT BIND` and Option 1 `GIT WORKTREE ADD|LIST|REMOVE`
+      (same-tag worktrees, optional `<DU>` disambiguation) and updated
+      `GIT INIT`/`GIT CLONE` with `--DRIVE`.
     - Verified end-to-end on unmodified RomWBW CP/M 2.2 emulator
-      (`tests/test_git_worktree_emu.py`) across `USER 0` (`C0:`) and `USER 1`
-      (`C1:`).
+      (`tests/test_git_worktree_emu.py`) across `USER 0` (`C0:`), `USER 1`
+      (`C1:`), and unauthorized `USER 2` (`C2:` with no `CONFIG.GIT`).
 11. **Phase 11 — `GIT.PRL` Parity & `GITGUIDE.TXT` Update**:
-    - Mirrored `CUR_DU` scoping, Option A guardrail, and worktree/bind support
-      in `plugins/git.asm` (verified 16K Far RAM headroom and
-      `tests/test_git_prl_geometry.py`).
-    - Documented the dev-to-production worktree workflow in `docs/GITGUIDE.TXT`
-      (pure CP/M `CRLF`, <= 80 cols).
+    - Mirrored `WT_SET_DU`, `GIT_ERR_WRONG_DRIVE` handling, `CUR_DU` scoping,
+      and Option 1 worktree/bind commands in `plugins/git.asm` (verified 16K
+      Far RAM headroom and `tests/test_git_prl_commit_body.py`).
+    - Documented the same-tag `(TAG, DRIVE)` dev-to-production worktree
+      workflow in `docs/GITGUIDE.TXT` (pure CP/M `CRLF`, <= 80 cols).
