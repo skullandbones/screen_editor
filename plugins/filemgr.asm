@@ -275,7 +275,7 @@ IHA_80:
 	LD	(IS_WIDE),A
 IHA_ROWS_CALC:
 	LD	A,(HOST_ROWS)
-	SUB	4			; Row1=hdr, Row2=sep, R-1=cmd, R=stat
+	SUB	3			; Row1=hdr, Row2=sep, R=stat
 	LD	(DATA_ROWS),A
 	OR	A
 	RET
@@ -1046,16 +1046,28 @@ CE_MEMCMP:
 ;==============================================================================
 RENDER_ALL:
 	CALL	SET_INV_OFF
-	; Row 1: Header Bar
+	; Row 1: Pane-Aligned Header Bar (geometry-dependent columns)
+	;   80x24 : TREE(12) | SRC(33) | DST(33)
+	;   120x40: TREE(16) | SRC(37) | DST(37) | STATS(27)
 	LD	H,1
 	LD	L,1
 	CALL	HOST_LOCATE
 	CALL	SET_INV_ON
-	LD	A,(HOST_COLS)
+
+	; Segment 1 (Tree Pane column: width TREE_W)
+	LD	A,(TREE_W)
 	LD	(COL_REM),A
 	LD	DE,STR_HDR_PFX
 	CALL	EMIT_BUDGET_STR
-	; Print current drive+user (e.g. J0:) or VFS/CPNET path
+	CALL	PAD_BUDGET_SPACES
+	LD	A,'|'
+	CALL	HOST_PUTC
+
+	; Segment 2 (Source Pane column: width FILE_W)
+	LD	A,(FILE_W)
+	LD	(COL_REM),A
+	LD	DE,STR_HDR_SRC
+	CALL	EMIT_BUDGET_STR
 	LD	A,(IN_VFS_MODE)
 	OR	A
 	JR	Z,RA_HDR_CPM
@@ -1093,6 +1105,22 @@ RA_HDR_MSK:
 	LD	DE,STR_SORT_SIZE
 RA_SOK:
 	CALL	EMIT_BUDGET_STR
+	CALL	PAD_BUDGET_SPACES
+	LD	A,'|'
+	CALL	HOST_PUTC
+
+	; Segment 3 (Destination Pane column: width FILE_W)
+	LD	A,(FILE_W)
+	LD	(COL_REM),A
+	LD	DE,STR_HDR_DST
+	CALL	EMIT_BUDGET_STR
+	LD	A,(DST_DRIVE)
+	ADD	A,'A'
+	CALL	EMIT_BUDGET_CHAR
+	LD	A,(DST_USER)
+	CALL	EMIT_BUDGET_DEC2
+	LD	A,':'
+	CALL	EMIT_BUDGET_CHAR
 	LD	DE,STR_HDR_PANE
 	CALL	EMIT_BUDGET_STR
 	LD	A,(ACTIVE_PANE)
@@ -1105,16 +1133,20 @@ RA_SOK:
 	LD	DE,STR_PANE_DST
 RA_POK:
 	CALL	EMIT_BUDGET_STR
-	LD	DE,STR_HDR_DST
-	CALL	EMIT_BUDGET_STR
-	LD	A,(DST_DRIVE)
-	ADD	A,'A'
-	CALL	EMIT_BUDGET_CHAR
-	LD	A,(DST_USER)
-	CALL	EMIT_BUDGET_DEC2
-	LD	A,':'
-	CALL	EMIT_BUDGET_CHAR
 	CALL	PAD_BUDGET_SPACES
+
+	; Segment 4 (120x40 Stats Pane column: width STAT_W)
+	LD	A,(IS_WIDE)
+	OR	A
+	JR	Z,RA_HDR_DONE
+	LD	A,'|'
+	CALL	HOST_PUTC
+	LD	A,(STAT_W)
+	LD	(COL_REM),A
+	LD	DE,STR_HDR_STAT
+	CALL	EMIT_BUDGET_STR
+	CALL	PAD_BUDGET_SPACES
+RA_HDR_DONE:
 	CALL	SET_INV_OFF
 
 	; Row 2: Horizontal Separator with '+' at exact divider column(s)
@@ -1140,7 +1172,7 @@ RA_POK:
 	CALL	EMIT_DASHES
 
 RA_DATA:
-	; Rows 3 .. (HOST_ROWS - 2): Tree | Source | Dest [| Stats on 120x40]
+	; Rows 3 .. (HOST_ROWS - 1): Tree | Source | Dest [| Stats on 120x40]
 	LD	A,(DATA_ROWS)
 	LD	B,A
 	LD	C,0			; C = screen row offset 0..DATA_ROWS-1
@@ -1177,37 +1209,6 @@ RA_ROW_NEXT:
 	POP	BC
 	INC	C
 	DJNZ	RA_ROW_LOOP
-
-	; Row (HOST_ROWS - 1): Clean Pane Summary Bar (Key Help moved to ^K)
-	CALL	SET_INV_OFF
-	LD	A,(HOST_ROWS)
-	DEC	A
-	LD	H,A
-	LD	L,1
-	CALL	HOST_LOCATE
-	LD	A,(HOST_COLS)
-	LD	(COL_REM),A
-	LD	DE,STR_INFO_SRC
-	CALL	EMIT_BUDGET_STR
-	LD	A,(CUR_DRIVE)
-	ADD	A,'A'
-	CALL	EMIT_BUDGET_CHAR
-	LD	A,(CUR_USER)
-	CALL	EMIT_BUDGET_DEC2
-	LD	A,':'
-	CALL	EMIT_BUDGET_CHAR
-	LD	DE,STR_INFO_DST
-	CALL	EMIT_BUDGET_STR
-	LD	A,(DST_DRIVE)
-	ADD	A,'A'
-	CALL	EMIT_BUDGET_CHAR
-	LD	A,(DST_USER)
-	CALL	EMIT_BUDGET_DEC2
-	LD	A,':'
-	CALL	EMIT_BUDGET_CHAR
-	LD	DE,STR_INFO_HLP
-	CALL	EMIT_BUDGET_STR
-	CALL	PAD_BUDGET_SPACES
 
 	; Row HOST_ROWS: Inverse Status Bar
 	LD	A,(HOST_ROWS)
@@ -4829,8 +4830,9 @@ CALL_HL:
 STR_INV_ON:	DB	27,"[7m",0
 STR_INV_OFF:	DB	27,"[0m",0
 STR_HDR_PFX:	DB	" [FILEMGR] ",0
-STR_HDR_MASK:	DB	"  Mask:",0
-STR_HDR_SORT:	DB	"  Sort:",0
+STR_HDR_SRC:	DB	" Src:",0
+STR_HDR_MASK:	DB	" Mask:",0
+STR_HDR_SORT:	DB	" Sort:",0
 STR_SORT_NAME:	DB	"Name",0
 STR_SORT_EXT:	DB	"Ext ",0
 STR_SORT_SIZE:	DB	"Size",0
@@ -4838,10 +4840,8 @@ STR_HDR_PANE:	DB	"  Pane:",0
 STR_PANE_TREE:	DB	"Tree",0
 STR_PANE_SRC:	DB	"Src ",0
 STR_PANE_DST:	DB	"Dst ",0
-STR_HDR_DST:	DB	"  Dst:",0
-STR_INFO_SRC:	DB	" Src:",0
-STR_INFO_DST:	DB	" | Dst:",0
-STR_INFO_HLP:	DB	" | [TAB] Switch Pane | Press ^K for Help",0
+STR_HDR_DST:	DB	" Dst:",0
+STR_HDR_STAT:	DB	" Stats",0
 STR_STAT_PFX:	DB	" | FILEMGR.PRL    | ",0
 STR_GEOM_80:	DB	" 80x24",0
 STR_GEOM_120:	DB	"120x40",0
@@ -5034,7 +5034,7 @@ HOST_ROWS:	DB	24
 TREE_W:		DB	12
 FILE_W:		DB	33
 STAT_W:		DB	0
-DATA_ROWS:	DB	20
+DATA_ROWS:	DB	21
 IS_WIDE:	DB	0
 CUR_INV:	DB	0
 COL_REM:	DB	0

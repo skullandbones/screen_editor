@@ -198,13 +198,19 @@ def run_test():
             os.write(master, b"\r")
             out_fm = read_until(master, b"FILEMGR.PRL", timeout=25.0)
             out_fm += drain_pty(master, idle_s=0.35, max_s=1.5)
-            if (b"[FILEMGR]" not in out_fm or b"ALPHA" not in out_fm
-                    or b"80x24" not in out_fm):
-                print(f"[-] Step 3: FILEMGR 80x24 UI incomplete. "
-                      f"Buffer: {repr(out_fm[-400:])}", flush=True)
+            exp_h80 = (
+                b" [FILEMGR]  | Src:C0: Mask:*.* Sort:Name      "
+                b"| Dst:C0:  Pane:Src               "
+            )
+            if (exp_h80 not in out_fm or b"ALPHA" not in out_fm
+                    or b"80x24" not in out_fm
+                    or b"Switch Pane" in out_fm
+                    or b"Press ^K for Help" in out_fm):
+                print(f"[-] Step 3: FILEMGR 80x24 header/layout mismatch. "
+                      f"Buffer: {repr(out_fm[:320])}", flush=True)
                 return False
-            print("[+] Step 3: FILEMGR.PRL 80x24 split-pane rendered.",
-                  flush=True)
+            print("[+] Step 3: FILEMGR.PRL 80x24 pane-aligned header & clean "
+                  "bottom bar verified.", flush=True)
 
             print("[*] Step 4: Testing Tag ('T'), Sort ('S'), View ('V'/'H'), "
                   "and Copy ('C')...", flush=True)
@@ -304,10 +310,17 @@ def run_test():
             os.write(master, b"\r")
             out_w = read_until(master, b"TAGGED:", timeout=20.0)
             out_w += drain_pty(master, idle_s=0.35, max_s=1.2)
-            if (b"120x40" not in out_w or b"DRIVE :" not in out_w
-                    or b"TAGGED:" not in out_w):
-                print(f"[-] Step 5: 120x40 3-pane Stats Panel missing. "
-                      f"Buffer: {repr(out_w[-350:])}", flush=True)
+            exp_h120 = (
+                b" [FILEMGR]      | Src:C0: Mask:*.* Sort:Name          "
+                b"| Dst:C0:  Pane:Src                   "
+                b"| Stats                     "
+            )
+            if (exp_h120 not in out_w or b"120x40" not in out_w
+                    or b"DRIVE :" not in out_w or b"TAGGED:" not in out_w
+                    or b"Switch Pane" in out_w
+                    or b"Press ^K for Help" in out_w):
+                print(f"[-] Step 5: 120x40 pane-aligned header/Stats mismatch. "
+                      f"Buffer: {repr(out_w[:350])}", flush=True)
                 return False
             # Full-screen Ctrl+K Help in 120x40 wide mode
             os.write(master, b"\x0b")
