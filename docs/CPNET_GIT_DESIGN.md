@@ -502,10 +502,13 @@ CP/NET-GIT reuses the DRI user-defined CP/NET framing proven in `TERM.PRL`
   HBIOS UART 1 (`TRAMP_HBIOS 0FFF0H`, zero TPA) and resident CP/NET BDOS 66/67.
 
 ### 5.2 Host Security Model (`cpnet_git.py`)
-- **Mandatory Authentication (REQUIRED)**: Authentication is strictly
-  mandatory whenever `--enable-git` is active. Clients MUST authenticate via
-  the shared `FMT=0x80` PAM / auth-file challenge-response handshake
-  (`FNC=0x11` `CHALLENGE` -> `FNC=0x12` `AUTH`, identical to `TERM.PRL`)
+- **Mandatory Authentication & Encryption (REQUIRED)**: Authentication and
+  CP/NET-SEC v2.0 end-to-end encryption (`FMT=0x82/0x83`, X25519 + ChaCha20 +
+  precomputed-midstate HMAC-SHA256) are strictly mandatory by default whenever
+  `--enable-git` is active (`--allow-insecure-auth` is required to permit
+  legacy plaintext `FMT=0x80`). Clients authenticate via `FNC=0x11`
+  (`CHALLENGE`) -> `FNC=0x12` (`AUTH`) inside the encrypted tunnel (identical
+  to `TERM.PRL`; see `docs/CPNET_SECURITY_DESIGN.md`).
   to obtain a valid session token before invoking `FNC=0x21..0x29`. Any
   unauthenticated call (except `0x20` `GIT_PROBE`) is rejected with
   `GIT_ERR_AUTH` (`0x01`), and repeated failures trigger brute-force lockout.

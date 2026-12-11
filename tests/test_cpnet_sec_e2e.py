@@ -761,8 +761,24 @@ def main() -> int:
                 print(f"[-] Step 7: Encrypted BASH echo missing! "
                       f"Buffer: {repr(out_sh[-300:])}", flush=True)
                 return 1
+            # Zero-delay 180B paste burst into encrypted BASH PTY (exercises
+            # 2KB CON_RX_RING + CRYPTO_YIELD pumping under ChaCha20+HMAC)
+            paste_tok = (
+                b"PSEC_"
+                + b"".join(f"{i:02d}_".encode("ascii") for i in range(55))
+                + b"DONE"
+            )
+            bridge.write_console(b"printf '%s\\n' " + paste_tok + b"\r")
+            out_pst = bridge.read_console_until(
+                b"\r\n" + paste_tok + b"\r\n", timeout=35.0
+            )
+            if paste_tok not in out_pst:
+                print(f"[-] Step 7: Encrypted 180B paste burst dropped chars! "
+                      f"Buffer: {repr(out_pst[-300:])}", flush=True)
+                return 1
             wire_s2c = bytes(bridge._wire_s2c)
             if (b"TERM_SEC_V2_OK" in wire_s2c
+                    or paste_tok in wire_s2c
                     or secret_pw.encode("ascii") in bytes(bridge._wire_c2s)):
                 print("[-] Step 7: Plaintext BASH/password leaked on wire!",
                       flush=True)

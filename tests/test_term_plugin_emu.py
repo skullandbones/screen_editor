@@ -623,7 +623,7 @@ RX_PTR:\tDW\tRX_BUF
 REQ_PTR:\tDW\tREQ_BUF
 RES_END:
 REQ_BUF\tEQU\tRES_END
-RX_BUF\tEQU\tREQ_BUF + 20
+RX_BUF\tEQU\tREQ_BUF + 128
 \tDEPHASE
 """
 
@@ -671,8 +671,8 @@ def main():
     subprocess.run([z80asm, "-b", f"-o={sim_com}", sim_asm], check=True)
     sim_sz = os.path.getsize(sim_com)
     res_sz = sim_sz - 53
-    if res_sz + 56 > 1792:
-        print(f"[-] Step 1: TERMSIM too large (res={res_sz}+56 > 1792B)!",
+    if res_sz + 256 > 1792:
+        print(f"[-] Step 1: TERMSIM too large (res={res_sz}+256 > 1792B)!",
               flush=True)
         sys.exit(1)
 
@@ -829,8 +829,23 @@ def main():
                   f"Buffer: {repr(out_en[-300:])}", flush=True)
             sys.exit(1)
         drain(master, 0.15, 0.4)
-        print("[+] Step 5: xterm TERM, MORE_DATA burst, and atomic Home/End "
-              "ESC coalescing verified.", flush=True)
+
+        # Zero-delay 220-byte paste burst (>2x MAX_TX_BURST=96) through 2KB
+        # CON_RX_RING verifying 100% byte fidelity with zero dropped chars
+        paste_seq = (
+            b"PASTE00:"
+            + b"".join(f"S{i:02d}_".encode("ascii") for i in range(52))
+            + b"ENDP"
+        )
+        os.write(master, paste_seq)
+        out_p = read_until(master, b"ENDP", timeout=15.0)
+        if paste_seq not in out_p:
+            print(f"[-] Step 5: 220B paste burst dropped/corrupted bytes! "
+                  f"Got {len(out_p)}B: {repr(out_p[-300:])}", flush=True)
+            sys.exit(1)
+        drain(master, 0.15, 0.4)
+        print("[+] Step 5: xterm TERM, MORE_DATA burst, atomic Home/End ESC, "
+              "and 220B paste burst verified.", flush=True)
 
         print("[*] Step 6: Testing Ctrl+] escape menu ([R] resize, [Q] quit)"
               "...", flush=True)

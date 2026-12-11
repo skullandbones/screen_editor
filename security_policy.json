@@ -4,7 +4,7 @@
   "ports/python/se/plugin.py": {
    "rules": ["PYSEC-007"],
    "reason": "Loads compiled Linux .so editor plugins via ctypes.CDLL.",
-   "sha256": "c7ff8cb5291c9464f533a2858a9eb22648abb451cdca9d2583d8fd0cc67f622c"
+   "sha256": "d8108b610e862c666944fa8cc8a686f3a041800ffdc6c7b4f251e32c9ab3704b"
   },
   "send_binaries.py": {
    "rules": ["PYSEC-011"],
@@ -19,7 +19,7 @@
   "tests/hil/cpnet_term.py": {
    "rules": ["PYSEC-007"],
    "reason": "Invokes system libpam.so via ctypes for mandatory login auth.",
-   "sha256": "41de62c991e5a20ac7ca31e9dcf1a2922904a7f3638aefa14dbda4425219ef3d"
+   "sha256": "973cf8c547dd4607ae161a3732f91140031cd9f328e0231f36525dbb0d8ea333"
   },
   "tests/hil/serial_driver.py": {
    "rules": ["PYSEC-004"],

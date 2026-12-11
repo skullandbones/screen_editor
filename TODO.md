@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 161 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 164 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.160 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.163 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3258,7 +3258,94 @@ have been resolved and archived.
       SS3, and VT100 sequences. Verified in `tests/test_term_plugin_emu.py`
       and `tests/test_cpnet_sec_e2e.py`.
 
-  - [x] **Bug 2.1.158: `FATFS.PRL` / `FATTEST.COM` Silent HBIOS Unit Hijack on
+  - [x] **Bug 2.1.158: `Ctrl+P` Context Plugin Modal Hardcodes 8 Visible Rows
+    in `120x40` Geometry Across `PLUGIN.PRL` and All Ports [FIXED]**:
+    - *Hardware / Platform*: All SE profiles (`plugins/plugin.asm` ->
+      `PLUGIN.PRL`, `src/core/plugin_mgr.c`, and all 11 language ports under
+      `ports/`).
+    - *Reference*: `DO_CONTEXT_POPUP_INTERNAL` (`plugins/plugin.asm`),
+      `plugin_show_context_popup` (`src/core/plugin_mgr.c`),
+      `docs/UI_UX_DESIGN.md` Section 15.5.
+    - *Symptom*: Pressing `Ctrl+P` in `120x40` geometry (`HOST_ROWS >= 32`)
+      rendered a modal capped at 8 visible rows (requiring scrolling for slots
+      8..15), even though the Tier 1 Plugin Manager shows all 16 slots and
+      `6 + 16 = 22` rows fits comfortably in 40-row terminals.
+    - *Root Cause*: When the plugin registry expanded from 8 to 16 slots,
+      only the Tier 1 Plugin Manager screen added the `HOST_ROWS >= 32` check;
+      the `Ctrl+P` context modal remained hardcoded to `min(num_items, 8)`.
+    - *Resolution*: Updated `DO_CONTEXT_POPUP_INTERNAL` (`plugins/plugin.asm`,
+      `6,865 B` / `+1,327 B` headroom), `src/core/plugin_mgr.c`, all 11
+      language ports under `ports/`, and `docs/UI_UX_DESIGN.md` to cap `Ctrl+P`
+      at `16` (`PLUGIN_MAX_SLOTS`) visible rows when `HOST_ROWS >= 32`
+      (`120x40`) and `8` when `HOST_ROWS < 32` (`80x24`). Verified via
+      `tests/test_ctrl_p_16slots_geom.py` (CP/M `PLUGIN.PRL` + all 12 Linux
+      variants), `test_directory_navigation.py` (12/12), and
+      `test_shell_terminal_restore.py` (12/12).
+
+  - [x] **Bug 2.1.159: `TERM.PRL` Drops Pasted Characters at Linux Shell
+    Prompt [FIXED]**:
+    - *Hardware / Platform*: RomWBW RC2014 / SC131 (`plugins/term.asm` ->
+      `TERM.PRL`, `tools/cpnet_crypto/cpnet_crypto.inc`).
+    - *Reference*: `TERM_IO_LOOP` / `TIL_KBD_LP` / `CRYPTO_YIELD`
+      (`plugins/term.asm`), `SHA256_COMPRESS` / `CHACHA20_XOR`
+      (`tools/cpnet_crypto/cpnet_crypto.inc`).
+    - *Symptom*: Pasting text into a Linux shell prompt running inside
+      `TERM.PRL` drops characters during multi-character bursts at 115,200
+      baud (~11.5 B/ms).
+    - *Root Cause*: Four compounding bottlenecks: (1) `CRYPTO_YIELD` only
+      polled `HOST_CHECK_KEY` (`BIOS CONST`) without draining RomWBW's ~32-byte
+      console RX ring buffer, which overflows in ~2.8 ms during a ~100-250 ms
+      encrypted `FNC_TERM_IO` round-trip; (2) `SHA256_COMPRESS` (every 4
+      rounds) and `CHACHA20_XOR` (every 8 quarter-rounds) held `DI` in Far RAM
+      longer than the 3-byte SIO/2 (260 us) and 2-byte ASCI (173 us) hardware
+      RX FIFO horizons; (3) `TIL_KBD_LP` dispatched immediately on byte 1 with
+      `MAX_TX_BURST = 32` and no paste-coalescing window; (4) `SER_WRITE_BYTE`,
+      `SER_READ_BYTE`, `TERM_RPC_BDOS66`, and `TIL_OUT_LP` did not drain
+      console RX during active I/O and echo.
+    - *Resolution*: Added a 2,048-byte (`2 KB`) Far RAM Console RX ring buffer
+      (`CON_RX_RING`, overlaying handshake-only `QS_RAW` in BSS, `BSS_END` at
+      `0x3E45 < 0x4000`, `TERM.PRL` `10,967 B` / `+5,417 B` slot headroom) with
+      active `PUMP_CON_RX` draining from `CRYPTO_YIELD`, `SER_WRITE_BYTE`,
+      `SER_READ_BYTE`, `TERM_RPC_BDOS66`, and `TIL_OUT_LP`; tightened
+      `CRYPTO_YIELD` cadence under `CRYPTO_FAR_RAM` (twice per SHA-256 round
+      and per ChaCha20 quarter-round); raised `MAX_TX_BURST` to `96`
+      (`MAX_TX_ABS = 104`) with a brief paste-coalescing spin window
+      (`PASTE_SPIN_CNT = 80`) and ring-ordered escape sequence handling.
+      Verified via `tests/test_term_plugin_emu.py` (220 B zero-delay paste
+      burst), `tests/test_cpnet_sec_e2e.py` (189 B zero-delay encrypted BASH
+      PTY paste burst + `GIT.PRL`), and `tests/test_z80_crypto_emu.py`.
+
+  - [x] **Bug 2.1.160: `TERM.PRL` Interactive Keystroke Latency (~2-3s) Under
+    Encrypted CP/NET-SEC v2.0 [FIXED]**:
+    - *Hardware / Platform*: RomWBW RC2014 / SC131 (`plugins/term.asm` ->
+      `TERM.PRL`, `tools/cpnet_crypto/cpnet_crypto.inc`,
+      `tests/hil/cpnet_term.py`).
+    - *Reference*: `IDLE_WAIT_KBD` (`plugins/term.asm`), `SEC_SEAL_C2S` /
+      `SEC_OPEN_S2C` / `ROTR32_BE_N` (`tools/cpnet_crypto/cpnet_crypto.inc`),
+      `_handle_io` (`tests/hil/cpnet_term.py`), `docs/CPNET_SECURITY_DESIGN.md`.
+    - *Symptom*: Pressing Enter or typing at a remote Linux prompt inside
+      `TERM.PRL` took ~2-3 seconds with 2-3 sequential UART B exchanges before
+      the echo/refreshed prompt arrived.
+    - *Root Cause*: (1) Each encrypted `FNC_TERM_IO` round-trip executed 8
+      `SHA256_COMPRESS` calls (~0.8-1.0 s on 7.37 MHz Z80), 4 of which
+      re-hashed constant HMAC ipad/opad blocks, while `ROTR32_BE_N` shifted
+      memory `(HL)` bit-by-bit in one direction; (2) `IDLE_WAIT_KBD` slept only
+      40 ms before launching another empty poll, trapping the CPU ~95% of idle
+      time; (3) host `_handle_io` called `read_chunk()` microseconds after
+      `write_input()`, returning empty RX before `bash` echoed and forcing a
+      second full encrypted round-trip per keystroke.
+    - *Resolution*: Added precomputed 128 B HMAC-SHA256 ipad/opad midstate
+      caching (`SEC_C2S_IPAD/OPAD`, `SEC_S2C_IPAD/OPAD`) in
+      `SEC_DERIVE_SUBKEYS` (halving SHA-256 compressions from 8 to 4 per RPC)
+      and fast register-based shortest-direction `ROTR32_BE_N` / `SHR32_BE_N`
+      in `cpnet_crypto.inc`; added adaptive idle poll backoff (`2->4->10->25`
+      ticks = `40..500 ms`, `<0.1 ms` keypress wake) in `TERM.PRL` (`11,179 B`
+      / `+5,205 B` slot headroom, `BSS_END = 0x3F9A < 0x4000`); added host PTY
+      `wait_for_output()` (up to 35 ms + 5 ms settle on non-empty TX) in
+      `tests/hil/cpnet_term.py`; updated `docs/CPNET_SECURITY_DESIGN.md`,
+      `docs/CPNET_GIT_DESIGN.md`, and `docs/UI_UX_DESIGN.md`.
+
+  - [x] **Bug 2.1.161: `FATFS.PRL` / `FATTEST.COM` Silent HBIOS Unit Hijack on
     Unpopulated Drives (`U3:` / `U4:` Mounting `IDE0:` Unit 2) [FIXED]**:
     - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL
       (`plugins/fat/source/diskio.c`, `plugins/fat/fat_plugin.c`).
@@ -3280,7 +3367,7 @@ have been resolved and archived.
       whenever `unit != 0xFF`. Verified `FR_NOT_READY` on Units 3/4 and live
       FAT16 CRUD on Unit 2 across `11/11` 1-hour soak cycles (`3,687.13s`).
 
-  - [x] **Bug 2.1.159: Missing ESC/CSI Debounce and Tail Draining in `FATFS.PRL`
+  - [x] **Bug 2.1.162: Missing ESC/CSI Debounce and Tail Draining in `FATFS.PRL`
     Config and About Modals [FIXED]**:
     - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL
       (`plugins/fat/fat_plugin.c` -> `FATFS.PRL`).
@@ -3300,7 +3387,7 @@ have been resolved and archived.
       `fat_plugin_config()` through it. Verified in both `80x24` and `120x40`
       modes across `11/11` 1-hour soak cycles (`0` aborts, `0` leaks).
 
-  - [x] **Bug 2.1.160: Dynamic Plugin Post-Execution Unload Wipes 32-Byte Slot
+  - [x] **Bug 2.1.163: Dynamic Plugin Post-Execution Unload Wipes 32-Byte Slot
     Metadata and `VFS_EXEC_REQUEST` Skips Deferred VFS Materialization
     [FIXED]**:
     - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`SE.COM`

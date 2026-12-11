@@ -244,3 +244,53 @@ Offset  Size  Field
    (`GIT.PRL`, 32K Far RAM slot), and `plugins/term.asm` (`TERM.PRL`, 16K Far
    RAM slot), verified end-to-end on RomWBW CP/M 2.2 emulator
    (`tests/test_cpnet_sec_e2e.py`).
+
+---
+
+## 5. Z80 Performance & `TERM.PRL` Interactive Latency Architecture
+
+Full Encrypt-then-MAC (`ChaCha20` + `HMAC-SHA256`) on a 7.37 MHz Z80 requires
+careful cryptographic and polling optimization to keep interactive BASH/`vi`
+sessions responsive without weakening wire security:
+
+1. **Precomputed HMAC-SHA256 Midstate Cache (`cpnet_crypto.inc`)**:
+   - `SEC_DERIVE_SUBKEYS` precomputes the 4 constant 32-byte SHA-256 midstates
+     (`SEC_C2S_IPAD`, `SEC_C2S_OPAD`, `SEC_S2C_IPAD`, `SEC_S2C_OPAD`; 128 B BSS,
+     automatically scrubbed by `SEC_CLEAR_KEYS`).
+   - `SEC_SEAL_C2S`, `SEC_OPEN_S2C`, and `SEC_VERIFY_SRV_PROOF` resume directly
+     from these cached midstates (`HMAC_INIT_MID` / `HMAC_FINAL_MID`), halving
+     per-round-trip `SHA256_COMPRESS` calls from **8 down to 4** with 100%
+     RFC 2104 bit-for-bit equivalence across `TERM.PRL`, `GIT.PRL`, and
+     `GIT.COM`.
+2. **Register-Based SHA-256 Rotations & Shifts (`cpnet_crypto.inc`)**:
+   - `ROTR32_BE_N` and `SHR32_BE_N` load the 32-bit big-endian word into Z80
+     registers `(L, H, E, D)` instead of shifting memory `(HL)` and rotate in
+     the shortest direction (left-rotate for `rem = 5..7`, capping every
+     SHA-256 bit-shift loop at `<= 3` iterations).
+3. **2 KB Console RX Ring Buffer & Paste Coalescing (`plugins/term.asm`)**:
+   - `CON_RX_RING` (2,048 B in Far RAM BSS, overlaying handshake-only `QS_RAW`
+     so `BSS_END < 0x4000`) actively drains RomWBW's ~32-byte UART RX queue via
+     `PUMP_CON_RX` during `CRYPTO_YIELD` (twice per SHA-256 round and per
+     ChaCha20 quarter-round under `CRYPTO_FAR_RAM`), Port B serial I/O,
+     `BDOS 66/67` boundaries, and PTY echo (`TIL_OUT_LP`).
+   - `TIL_KBD_LP` packs up to `MAX_TX_BURST = 96` bytes (`MAX_TX_ABS = 104`)
+     with a brief `PASTE_SPIN_CNT = 80` (~1–2 ms) paste-coalescing window and
+     atomic CSI/SS3 escape sequence coalescing (`TIL_COALESCE_ESC`).
+4. **Adaptive Idle Poll Backoff (`plugins/term.asm`)**:
+   - `IDLE_WAIT_KBD` backs off empty `TX_LEN = 0` polls progressively
+     (`2 -> 4 -> 10 -> 25` ticks = `40 -> 80 -> 200 -> 500 ms`) while polling
+     `CON_RX_HAS_DATA` continuously so any keypress wakes in `< 0.1 ms` and
+     resets to `2 ticks`. This prevents the Z80 from sitting trapped inside an
+     in-flight empty encrypted RPC when the user starts typing.
+5. **Host PTY Response Coalescing (`tests/hil/cpnet_term.py`)**:
+   - When `_handle_io` receives non-empty `tx_bytes`, `wait_for_output()` waits
+     up to `35 ms` on a `threading.Event` notified by the PTY reader thread
+     (plus a `5 ms` settle window once first bytes arrive), returning keystroke
+     echo and refreshed shell prompts in the **same** `FNC_TERM_IO` reply
+     instead of requiring a second encrypted round-trip.
+6. **Terminal Paste Note (`vi` / `vim`)**:
+   - `TERM.PRL` forwards xterm bracketed paste enable (`ESC[?2004h`) and
+     coalesces `ESC[200~` / `ESC[201~` atomically. Pass-through serial clients
+     (e.g. `picocom`) with full `vim` handle pasted code automatically; clients
+     with an internal VT102 emulator (e.g. `minicom`) swallow `ESC[?2004h`, so
+     use `:set paste` in `vi` before pasting indented source code.

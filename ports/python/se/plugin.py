@@ -837,9 +837,10 @@ class PluginManager:
 
         width = 50
         num_items = len(active_slots)
-        vis_rows = min(num_items, 8)
-        height = vis_rows + 6
         cols, rows = self.editor.terminal.cols, self.editor.terminal.rows
+        max_vis = PLUGIN_MAX_SLOTS if rows >= 32 else 8
+        vis_rows = min(num_items, max_vis)
+        height = vis_rows + 6
         top = max(1, ((rows - height) // 2) + 1)
         left = max(1, ((cols - width) // 2) + 1)
         title = "        Plugins for Editor (Run Plugin)         "

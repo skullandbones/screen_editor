@@ -3514,8 +3514,10 @@ and its target profiles.
      displays `[DYNAMIC] Load on Demand`). Explicit `,RESIDENT` in `PLUGIN.CFG`
      and `[M]` Mode toggle remain supported (required for `FATFS.PRL` /
      `CPNET.PRL` VFS backends).
-   - **Scrollable `Ctrl+P` Context Popup**: Supports up to 16 matching plugins
-     with a capped 8-row scrollable window (`Up`/`Down`).
+   - **Geometry-Aware `Ctrl+P` Context Popup**: Supports up to 16 matching
+     plugins, displaying up to 16 visible rows without scrolling when
+     `HOST_ROWS >= 32` (`120x40`) and a capped 8-row scrollable window
+     (`Up`/`Down`) when `HOST_ROWS < 32` (`80x24`).
    - On systems with a builtin Plugin Manager (CP/M-86 `SE.CMD` and 64-bit
      Linux ports), the summary line and `Exec Mode` / `Type` columns adapt to
      the target's plugin mechanism (e.g. `16-bit PRL/OVL` on `SE.CMD` or
@@ -3963,21 +3965,27 @@ Notes:
 15.13 CP/M-80 SE — Authenticated Remote BASH Terminal (`TERM.PRL`)
 --------------------------------------------------------------------------------
 1. Source Reference:
-   - CP/M 3 PRL: `plugins/term.asm` (`TERM.PRL`, 8KB `DYNAMIC` Far RAM slot)
+   - CP/M 3 PRL: `plugins/term.asm` (`TERM.PRL`, 16KB `DYNAMIC` Far RAM slot)
+   - Crypto Library: `tools/cpnet_crypto/cpnet_crypto.inc` (CP/NET-SEC v2.0)
    - Host Service: `tests/hil/cpnet_term.py`, `tests/hil/cpnet_server.py`
 
-2. Tier 2 Login Modal Dialog (50x7, Archetype C dual-field):
+2. Tier 2 Login Modal Dialog (50x8 with TOFU Host ID, Archetype C dual-field):
 ```text
 +------------------------------------------------+
 |          SE - Remote BASH Shell Login          |
 +------------------------------------------------+
+|   Host ID: XXXX-XXXX-XXXX-XXXX                 |
 |   User : [                ]                    |
 |   Pass : [                        ]            |
 |    [Tab]=Field   [Enter]=Login   [ESC]=Exit    |
 +------------------------------------------------+
 ```
+- Performs X25519 ephemeral key exchange (`FNC_SEC_KEYEX = 0x17`) before login
+  when `CAP_CRYPTO_V2` is advertised, displays the TOFU Host ID fingerprint,
+  and encrypts all subsequent `TERM_AUTH` / `TERM_IO` traffic over `FMT=0x82`
+  / `FMT=0x83` (ChaCha20 + precomputed-midstate HMAC-SHA256).
 - Password field echoes `*` only; plaintext is never echoed to console and is
-  scrubbed from plugin BSS immediately after nonce-whitened `TERM_AUTH`.
+  scrubbed from plugin BSS immediately after `TERM_AUTH`.
 - `[Tab]` toggles between `User` (16 chars max) and `Pass` (24 chars max).
 - `[Enter]` advances from `User` to `Pass` or submits on `Pass`; `[ESC]` exits.
 
@@ -3992,13 +4000,21 @@ Notes:
 |   [ESC] / [Enter] Resume terminal session      |
 +------------------------------------------------+
 ```
-- Triggered during raw VT100 pass-through by `Ctrl+]` (`0x1D`), matching
+- Triggered during raw terminal pass-through by `Ctrl+]` (`0x1D`), matching
   classic `telnet` conventions and leaving `Ctrl+C`, `Ctrl+D`, `Ctrl+Z`, and
   `ESC` unintercepted for remote shell applications.
-- On `[Q]`, `[D]`, or remote EOF, `TERM.PRL` emits VT100 reset
-  (`ESC[r ESC[0m ESC[2J ESC[H`) before returning to `SE.COM` or Login.
+- On `[Q]`, `[D]`, or remote EOF, `TERM.PRL` emits full VT100/xterm reset
+  (`ESC[?1l ESC> ESC[?1049l ESC[r ESC[0m ESC[2J ESC[H`) restoring DECCKM,
+  numeric keypad, and primary screen buffer before returning to `SE.COM`.
+- Output path filters xterm OSC 0/2 window title sequences (`ESC]...BEL` and
+  `ESC]...ESC\`) across chunk boundaries to prevent prompt corruption on
+  VT100/minicom displays.
+- Input path buffers console RX through a 2 KB Far RAM ring (`CON_RX_RING`),
+  coalesces multi-byte SS3/CSI sequences and 96-byte paste bursts, and backs
+  off idle polls (`40..500 ms`, instant wake on keypress) while host
+  `_handle_io` coalesces PTY echo/prompt responses into the same RPC.
 
-4. Configuration Modal (`[C]` Action 2, 50x9):
+4. Configuration Modal (`[C]` Action 2, 50x10):
 ```text
 +------------------------------------------------+
 |             TERM.PRL Configuration             |
@@ -4007,14 +4023,15 @@ Notes:
 |   [S] CP/NET Server ID (DID): [ 00h ]          |
 |   [T] Serial Timeout (1..5s): [ 2 ]            |
 |   [M] Transport Mode        : [ AUTO  ]        |
-|    Press [U/S/T/M] to change, [ESC] to exit    |
+|   [E] Remote TERM Type      : [ xterm ]        |
+|   Press [U/S/T/M/E] to change, [ESC] to exit   |
 +------------------------------------------------+
 ```
 
 15.14 CP/M-80 SE — Authenticated CP/NET-GIT Client (`GIT.PRL`)
 --------------------------------------------------------------------------------
 1. Source Reference:
-   - CP/M 3 PRL: `plugins/git.asm` (`GIT.PRL`, 16KB `DYNAMIC` Far RAM slot)
+   - CP/M 3 PRL: `plugins/git.asm` (`GIT.PRL`, 32KB `DYNAMIC` Far RAM slot)
    - Standalone CLI: `tools/git_cpm/git.asm` (`GIT.COM`)
    - Host Service: `tests/hil/cpnet_git.py`, `tests/hil/cpnet_server.py`
 

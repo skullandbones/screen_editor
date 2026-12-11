@@ -1037,7 +1037,7 @@ contains
   subroutine showPluginPaletteCtx(ctx)
     integer, intent(in) :: ctx
     integer :: activeRows, activeCols, top, left, width, height
-    integer :: k, sel, scrollTop, visRows, row, idx, i, numItems
+    integer :: k, sel, scrollTop, maxVis, visRows, row, idx, i, numItems
     integer :: targetSlot, slotToExec, res
     integer :: activeIndices(PLUGIN_MAX_SLOTS)
     character(len=64) :: title
@@ -1061,7 +1061,12 @@ contains
     end if
 
     call halConsoleGetSize(activeRows, activeCols)
-    visRows = min(numItems, 8)
+    if (activeRows >= 32) then
+      maxVis = PLUGIN_MAX_SLOTS
+    else
+      maxVis = 8
+    end if
+    visRows = min(numItems, maxVis)
     width = 50
     height = visRows + 6
     top = 1

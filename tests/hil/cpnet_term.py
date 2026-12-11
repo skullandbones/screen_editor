@@ -296,6 +296,7 @@ class _TermSession:
     proc: Optional[subprocess.Popen] = None
     rx_buf: bytearray = field(default_factory=bytearray)
     rx_lock: threading.Lock = field(default_factory=threading.Lock)
+    rx_ready: threading.Event = field(default_factory=threading.Event)
     reader_stop: threading.Event = field(default_factory=threading.Event)
     reader_thread: Optional[threading.Thread] = None
     eof: bool = False
@@ -347,6 +348,7 @@ class _TermSession:
         self.proc = proc
         self.eof = False
         self.rx_buf.clear()
+        self.rx_ready.clear()
         self.reader_stop.clear()
         self.reader_thread = threading.Thread(
             target=self._reader_loop,
@@ -363,10 +365,12 @@ class _TermSession:
                 r, _, _ = select.select([fd], [], [], 0.1)
             except (OSError, ValueError):
                 self.eof = True
+                self.rx_ready.set()
                 break
             if not r:
                 if self.proc is not None and self.proc.poll() is not None:
                     self.eof = True
+                    self.rx_ready.set()
                     break
                 continue
             try:
@@ -375,14 +379,17 @@ class _TermSession:
                 continue
             except OSError:
                 self.eof = True
+                self.rx_ready.set()
                 break
             if not chunk:
                 self.eof = True
+                self.rx_ready.set()
                 break
             with self.rx_lock:
                 space = MAX_RING_BYTES - len(self.rx_buf)
                 if space > 0:
                     self.rx_buf.extend(chunk[:space])
+            self.rx_ready.set()
 
     def write_input(self, data: bytes) -> None:
         if not data or self.master_fd is None:
@@ -391,6 +398,29 @@ class _TermSession:
             os.write(self.master_fd, data)
         except OSError:
             self.eof = True
+
+    def wait_for_output(
+        self,
+        max_wait_s: float = 0.035,
+        settle_s: float = 0.005,
+    ) -> None:
+        """Wait briefly for PTY echo/prompt after TX to avoid a 2nd RPC."""
+        with self.rx_lock:
+            if self.rx_buf or self.eof:
+                return
+            self.rx_ready.clear()
+        if not self.rx_ready.wait(timeout=max_wait_s):
+            return
+        deadline = time.monotonic() + settle_s
+        while True:
+            with self.rx_lock:
+                if len(self.rx_buf) >= MAX_RX_CHUNK or self.eof:
+                    return
+                self.rx_ready.clear()
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                return
+            self.rx_ready.wait(timeout=rem)
 
     def read_chunk(self, max_len: int = MAX_RX_CHUNK) -> tuple[bytes, bool]:
         with self.rx_lock:
@@ -888,6 +918,7 @@ class CpnetTermService:
         tx_bytes = payload[2:2 + tx_len]
         if tx_bytes:
             sess.write_input(tx_bytes)
+            sess.wait_for_output()
 
         rx_chunk, more = sess.read_chunk(MAX_RX_CHUNK)
         flags = 0

@@ -664,7 +664,8 @@ void show_plugin_palette_ctx(int ctx) {
 
     int active_rows = 24, active_cols = 80;
     get_active_dims(active_rows, active_cols);
-    int vis_rows = (num_items > 8) ? 8 : num_items;
+    int max_vis = (active_rows >= 32) ? PLUGIN_MAX_SLOTS : 8;
+    int vis_rows = (num_items > max_vis) ? max_vis : num_items;
     int width = 50;
     int height = vis_rows + 6;
     int top = (active_rows > height) ? ((active_rows - height) / 2) + 1 : 1;

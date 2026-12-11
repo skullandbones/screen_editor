@@ -622,7 +622,8 @@ sub show_palette {
 
     my $width = 50;
     my $num_items = scalar(@active);
-    my $vis_rows = ($num_items > 8) ? 8 : $num_items;
+    my $max_vis = ($SE::HAL::active_rows >= 32) ? PLUGIN_MAX_SLOTS : 8;
+    my $vis_rows = ($num_items > $max_vis) ? $max_vis : $num_items;
     my $height = $vis_rows + 6;
     my $top = ($SE::HAL::active_rows > $height) ?
         int(($SE::HAL::active_rows - $height) / 2) + 1 : 1;

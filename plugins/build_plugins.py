@@ -535,7 +535,7 @@ def main():
     subprocess.run([sys.executable, mkprl_bin, "-n", "TERM",
                     "-o", os.path.join(plugin_dir, "TERM.PRL"),
                     "--size", "16k", "--far", "--modal",
-                    "--has-about", "--has-config", "--bss", "4100",
+                    "--has-about", "--has-config", "--bss", "4900",
                     os.path.join(plugin_dir, "term_100.bin"),
                     os.path.join(plugin_dir, "term_200.bin")], check=True)
 
