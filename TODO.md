@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 164 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 167 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.163 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.166 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3415,6 +3415,71 @@ have been resolved and archived.
       factored `GET_SLOT_STATE_HL` / `CLEAR_SLOT_ENTRY_HL` to keep `SE.COM`
       CCP-safe (`+2,048 B` TPA / `+0 B` CCP headroom). Verified across `11/11`
       1-hour soak cycles (`3,687.13s`, `0` failures) on physical RC2014 silicon.
+
+  - [x] **Bug 2.1.164: `PLUGIN.PRL` `DRAIN_ESC_SEQUENCE` Zero Inter-Byte Wait
+    Leaks CSI Tails Under 3 ms UART Jitter Across Modals [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`plugins/plugin.asm`
+      -> `PLUGIN.PRL`).
+    - *Reference*: `DRAIN_ESC_SEQUENCE`, `SHOW_ALERT_POPUP`,
+      `CONFIRM_UNLOAD_SLOT`, `DO_PLUGIN_ABOUT`, `PLUG_HANDLE_ESC`,
+      `CPK_HANDLE_ESC` (`plugins/plugin.asm`);
+      `tests/hil/test_16slot_bank_soak_hil.py` Steps 2, 3, 4, and 5.
+    - *Symptom*: Dismissing the `16/16` Slots Full alert, OOM alert, Save
+      `PLUGIN.CFG` popup, or pressing an arrow key inside `Unload Slot 00?`
+      with 3 ms inter-byte UART jitter (`\x1b[A`) exited `DRAIN_ESC_SEQUENCE`
+      on the first `HOST_CHECK_KEY == 0`, leaking `[A` straight into
+      `PLUG_KEY_LOOP` and launching `FILEMGR.PRL`'s About dialog.
+    - *Root Cause*: `DRAIN_ESC_SEQUENCE` aborted immediately on `JR Z,DES_DONE`
+      with zero inter-byte debounce window; `DO_PLUGIN_ABOUT` omitted ESC
+      tail draining; `CONFIRM_UNLOAD_SLOT` cancelled on any `0x1B` byte.
+    - *Resolution*: Added `WAIT_ESC_BYTE` (`BC=600` ~35 ms debounce polling
+      `HOST_CHECK_KEY`) and debounced CSI/SS3 tail draining
+      (`DRAIN_ESC_SEQUENCE`, `DRAIN_ESC_AFTER_WAIT`, `DRAIN_ESC_CSI`) across
+      all `PLUGIN.PRL` modal and navigation handlers (`PLUGIN.PRL` `7,036 B`,
+      `+1,156 B` slot headroom). Verified across `15/15` 1-hour soak cycles
+      (`3,820.75s`, `0` leaks) on physical RC2014 silicon.
+
+  - [x] **Bug 2.1.165: `PLUGIN.PRL` `PKL_M_TO_RES` Silently Drops Metadata and
+    Shows No Alert on Far RAM Exhaustion (OOM) [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`plugins/plugin.asm`
+      -> `PLUGIN.PRL`).
+    - *Reference*: `PKL_M_TO_RES` (`plugins/plugin.asm`);
+      `tests/hil/test_16slot_bank_soak_hil.py` Step 4.
+    - *Symptom*: Toggling a 4th `32 KB` plugin (`BIGPLUG.PRL`) to `[RESIDENT]`
+      via `[M]` while all `96 KB` of free Far RAM was occupied (`Free: 0 KB`)
+      failed silently without displaying an error popup and wiped the slot's
+      32-byte metadata down to name + file type only.
+    - *Root Cause*: `PKL_M_TO_RES` preserved only 8 stem bytes and 1 byte
+      `FILE_TYPE` across `HOST_LOAD_PLUGIN` and jumped directly to
+      `DO_PLUG_REDRAW` on `Carry = 1` without invoking `SHOW_ALERT_POPUP`.
+    - *Resolution*: Preserved all 32 bytes of the deferred slot descriptor in
+      `SCRATCH_BUF+32..63`, restored all 32 bytes on `Carry = 1`, and added a
+      centered `Plugin Load Error` / `Insufficient Far RAM or load failure`
+      alert modal (`STR_PLUG_OOM_MSG`). Verified across `15/15` 1-hour soak
+      cycles (`96 -> 64 -> 32 -> 0 KB`, OOM alert + recovery + release to
+      `96 KB`).
+
+  - [x] **Bug 2.1.166: `PLUGIN.PRL` `PKL_M_TO_RES` and `DO_AUTOLOAD_PLUGINS`
+    Teleport Non-Zero Slots Into Earlier Empty Slots [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`plugins/plugin.asm`
+      -> `PLUGIN.PRL`).
+    - *Reference*: `PKL_M_TO_RES`, `DO_AUTOLOAD_PLUGINS`,
+      `RELOCATE_LOADED_SLOT` (`plugins/plugin.asm`);
+      `tests/hil/test_16slot_bank_soak_hil.py` Step 5.
+    - *Symptom*: When Slot `00` was empty and a non-zero slot (e.g. Slot `11`
+      `ROT13.PRL [DYNAMIC]`) was toggled to `[RESIDENT]` via `[M]` (or an
+      explicit `SLOT15=...,RESIDENT` entry was autoloaded with earlier slots
+      empty), `HOST_LOAD_PLUGIN` scanned from Slot `00` and relocated the
+      plugin into Slot `00`, leaving the original slot empty.
+    - *Root Cause*: `HOST_LOAD_PLUGIN` (`LOAD_PLUGIN_BY_NAME`) always
+      allocates the lowest free slot index, and neither `PKL_M_TO_RES` nor
+      `DO_AUTOLOAD_PLUGINS` moved the resulting 32-byte registry descriptor
+      back to the target slot index.
+    - *Resolution*: Added `RELOCATE_LOADED_SLOT` in `plugins/plugin.asm` to
+      move the freshly populated 32-byte registry entry from the allocated
+      slot into the target slot (when empty) and clear the temporary slot.
+      Verified Slot `11` `[M]` preservation while Slot `00` remains empty
+      across `15/15` 1-hour soak cycles (`3,820.75s`) on physical RC2014.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
