@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 151 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 154 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.150 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.153 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3109,6 +3109,72 @@ have been resolved and archived.
       preserved on physical CP/M 2.2 and trapping `TRAP_WBOOT` in
       `Z80DBG.PRL` / `RUNCOM.PRL`. Verified across `9/9` cycles (`4,002.20s`,
       `0` failures, `9/9` XMODEM SHA-256 matches) on physical RC2014 hardware.
+
+  - [x] **Bug 2.1.151: `SWB_POLL` / `SWB_PL` in `TERM.PRL` and `GIT.PRL`
+    Consumes Console Keystrokes During Port B TX Busy Polls [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`plugins/term.asm`
+      -> `TERM.PRL`, `plugins/git.asm` -> `GIT.PRL`).
+    - *Reference*: `SWB_POLL` (`plugins/term.asm`), `SWB_PL`
+      (`plugins/git.asm`); `tests/hil/test_cpnet_sec_soak_hil.py` Step 3.
+    - *Symptom*: Typing `echo TERM_SEC_V2_RC2014` into the encrypted BASH PTY
+      on physical 7.3728 MHz RC2014 SIO/2 hardware dropped queued Port A
+      console characters and could abort packets mid-frame on `0x1B`.
+    - *Root Cause*: `SER_WRITE_BYTE` initialized `DE` to multiples of `8000`
+      (`0x1F40`, so `E & 0x3F == 0` on iteration 1), causing `SWB_POLL` /
+      `SWB_PL` to invoke `HOST_CHECK_KEY` / `HOST_GET_KEY` whenever physical
+      Port B `BF_CIOOST` returned `0`, discarding user console input.
+    - *Resolution*: Removed console-eating `HOST_CHECK_KEY` / `HOST_GET_KEY`
+      polls from `SWB_POLL` (`plugins/term.asm`) and `SWB_PL`
+      (`plugins/git.asm`), relying cleanly on `SYSGET_TIMER` + `DE` bounded
+      timeouts (matching `SRB_POLL`). Verified across `4/4` cycles
+      (`3,698.55s`, `0` failures) on physical RC2014 hardware.
+
+  - [x] **Bug 2.1.152: Far RAM `DI` Crypto Loops Overrun Z80 SIO/2 3-Byte RX
+    FIFO and `FE_MUL` / `FE_SQR` Leak `EI` in Far RAM [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL
+      (`tools/cpnet_crypto/cpnet_crypto.inc`, `plugins/term.asm`,
+      `plugins/git.asm`).
+    - *Reference*: `SC_EXP`, `SC_RND`, `CC_DR_LP`, `FE_MUL`, `FE_SQR`;
+      `tests/hil/test_cpnet_sec_soak_hil.py` Steps 3–4.
+    - *Symptom*: Executing `SEC_SEAL_C2S` + `SEC_OPEN_S2C` (8x `SHA256_COMPRESS`
+      + 2x `CHACHA20_XOR`, ~200–400 ms continuously under `DI` in Far RAM)
+      prevented RomWBW's SIO/2 IM 1 ISR from draining the 3-byte hardware RX
+      FIFO or de-asserting `/RTS`, dropping 16 of 22 keystrokes (`ec201`).
+      `FE_MUL` / `FE_SQR` also blindly executed `EI` while Far RAM was mapped
+      at `0x0000..0x7FFF`.
+    - *Root Cause*: `SE.COM` executes Far RAM plugins with `DI`; long crypto
+      loops never yielded to Bank 0 `EI`, while `FE_MUL` / `FE_SQR` assumed
+      Bank 0 `EI` context.
+    - *Resolution*: Added `CRYPTO_FAR_RAM` guards in
+      `tools/cpnet_crypto/cpnet_crypto.inc` yielding via `CRYPTO_YIELD`
+      (`HOST_CHECK_KEY` preserving `AF/BC/DE/HL/IX/IY`) every 4 `SC_EXP`/
+      `SC_RND` rounds and every ChaCha20 double-round (~1.5–2 ms max `DI`
+      window), and suppressed `DI`/`EI` in `FE_MUL`/`FE_SQR` under
+      `CRYPTO_FAR_RAM` (`TERM.PRL` `10,345 B` / `+6,039 B` slot, `GIT.PRL`
+      `18,464 B` / `+14,304 B` slot). Verified in `test_z80_crypto_emu.py`,
+      `test_cpnet_sec_e2e.py`, and `4/4` RC2014 soak cycles (`3,698.55s`,
+      `24,208 B` Port B wiretap audited, `0` leaks).
+
+  - [x] **Bug 2.1.153: Missing ESC/CSI Debounce and Tail Draining in `GIT.PRL`
+    Login Modal and `TERM.PRL` About / Message Modals [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`plugins/git.asm`
+      -> `GIT.PRL`, `plugins/term.asm` -> `TERM.PRL`).
+    - *Reference*: `DLM_KEY` (`plugins/git.asm`); `WAIT_ESC_SEQ`,
+      `DO_TERM_ABOUT`, `SHOW_MSG_MODAL` (`plugins/term.asm`);
+      `tests/hil/test_cpnet_sec_soak_hil.py` Steps 3–4.
+    - *Symptom*: Pressing Up/Down/PgDn (`\x1b[A`, `\x1b[B`, `\x1b[6~`) with
+      3 ms UART jitter inside `SE - CP/NET-GIT Login` (`DLM_KEY`) aborted
+      login immediately on raw `CP 1BH` and leaked CSI tails into `SE.COM`.
+      `TERM.PRL`'s `DO_TERM_ABOUT` and `SHOW_MSG_MODAL` called raw
+      `HOST_GET_KEY`, and `WAIT_ESC_SEQ` polled only `BC=150` (~8 ms).
+    - *Root Cause*: Unguarded `CP 1BH -> JP Z,DLM_CANCEL` in `DLM_KEY`, raw
+      `HOST_GET_KEY` modal dismissals, and shorter `BC=150` debounce in
+      `TERM.PRL`.
+    - *Resolution*: Added `WAIT_ESC_FOLLOW` + `WKH_DR` CSI/SS3 draining to
+      `DLM_KEY` (`plugins/git.asm`), upgraded `WAIT_ESC_SEQ` to `BC=600`
+      (~32 ms), and routed `DO_TERM_ABOUT` and `SHOW_MSG_MODAL` through
+      `WAIT_KEY_HYGIENIC` (`plugins/term.asm`). Verified across `4/4` cycles
+      (`3,698.55s`, `0` failures) on physical RC2014 hardware.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
