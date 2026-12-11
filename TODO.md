@@ -3068,6 +3068,68 @@ have been resolved and archived.
       headroom). Verified across `15/15` cycles (`3,728.40s`, `120x40` Plugin
       Manager About arrow hygiene) on physical RC2014 hardware.
 
+  - [x] **Bug 2.1.149: `TERM.PRL` Hardcodes `TERM=vt100` in `FNC_TERM_OPEN`,
+    Causing Linux `vi`/`vim` to Misinterpret Home/End/Del/PgUp/PgDn Keys
+    [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 CP/M (`plugins/term.asm` ->
+      `TERM.PRL`, host `tests/hil/cpnet_term.py`).
+    - *Reference*: `TERM_START_PTY`, `STR_XTERM`, `CFG_TERM_TYPE`
+      (`plugins/term.asm`); `start_pty` (`tests/hil/cpnet_term.py`).
+    - *Symptom*: Running Linux `vi`/`vim` inside `TERM.PRL` misinterprets
+      `Home` (`\x1bOH` / `\x1b[H` / `\x1b[1~`), `End` (`\x1bOF` / `\x1b[F` /
+      `\x1b[4~`), `Delete`, `PgUp`, and `PgDn` as literal `vi` commands (e.g.,
+      opening a new line above and inserting `H` or `F`, or toggling case via
+      `1~`/`4~`).
+    - *Root Cause*: `TERM_START_PTY` hardcoded `term_name = "vt100"` in
+      `FNC_TERM_OPEN`. Linux `terminfo` for `vt100` defines no `khome`, `kend`,
+      `kdch1`, `kich1`, `kpp`, or `knp` entries (and sets `kbs=^H` instead of
+      `^?`), so `vi` could not decode Home/End/navigation key sequences sent by
+      modern terminal emulators after `smkx` (`\x1b[?1h\x1b=`).
+    - *Resolution*: Defaulted `TERM.PRL` `FNC_TERM_OPEN` `term_name` to `xterm`
+      (`CFG_TERM_TYPE = 0`, with `[E]` toggle between `xterm` and `vt100` in
+      `[C] Config`). Verified via `tests/test_cpnet_term_proto.py` (real Linux
+      `vi -u NONE -N` Home/End/Arrow editing -> `START_MIDDLE_TEXT_END`),
+      `tests/test_term_plugin_emu.py`, and `tests/test_cpnet_sec_e2e.py`.
+
+  - [x] **Bug 2.1.150: `TERM.PRL` `TIL_KBD_LP` Splits Multi-Byte Escape
+    Sequences Across Separate `FNC_TERM_IO` RPC Packets [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 CP/M (`plugins/term.asm` ->
+      `TERM.PRL`).
+    - *Reference*: `TIL_KBD_LP`, `TIL_COALESCE_ESC`, `WAIT_ESC_SEQ`
+      (`plugins/term.asm`).
+    - *Symptom*: Pressing `Home`, `End`, arrow keys, `Delete`, `PgUp`, or
+      `PgDn` inside Linux `vi` over a serial console split `0x1B` (`ESC`) from
+      its trailing bytes (`OH`, `OF`, `[1~`, `[4~`, `OA`, etc.) across two
+      separate encrypted `FNC_TERM_IO` RPC round-trips. `vi`'s `ttimeoutlen`
+      expired between packets, interpreting `0x1B` as standalone `ESC` and the
+      tail as literal `vi` commands.
+    - *Root Cause*: `TIL_KBD_LP` polled `HOST_CHECK_KEY` in a tight loop with
+      zero inter-byte wait after `0x1B` (~15 us vs 87+ us/byte at 115,200 baud
+      and 1.04 ms/byte at 9,600 baud), immediately transmitting the lone `0x1B`
+      before byte 1 arrived in Console UART 0. Sequences starting near
+      `MAX_TX_BURST` (32) could also split at the burst limit.
+    - *Resolution*: Added `TIL_COALESCE_ESC` in `plugins/term.asm` (upgrading
+      `WAIT_ESC_SEQ` to `BC=400`, ~21 ms at 7.37 MHz / ~8.5 ms at 18.43 MHz)
+      to keep full SS3 (`ESC O <ch>`), CSI (`ESC [ <params> <0x40..0x7E>`),
+      and nested `ESC` sequences atomic inside one `FNC_TERM_IO` packet with
+      `TX_BUF` expanded to 48 B (`MAX_TX_ABS = 46`). Verified under inter-byte
+      delay in `tests/test_term_plugin_emu.py` (`\x1bOH` and `\x1b[4~`).
+
+  - [x] **Bug 2.1.151: `TERM.PRL` `STR_VT_RESET` Omits DECCKM and Alternate
+    Screen Reset on Disconnect [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 CP/M (`plugins/term.asm` ->
+      `TERM.PRL`).
+    - *Reference*: `STR_VT_RESET` (`plugins/term.asm`).
+    - *Symptom*: Disconnecting from `TERM.PRL` via `Ctrl+] -> Q` or timeout
+      while Linux `vi` is open could leave the user's terminal stuck in
+      Application Cursor Mode (`DECCKM`, `\x1bOA`..`\x1bOD`) or alternate
+      screen buffer upon returning to `SE.COM`.
+    - *Root Cause*: `STR_VT_RESET` emitted only `\x1b[r\x1b[0m\x1b[2J\x1b[H`,
+      omitting `\x1b[?1l\x1b>` (`rmkx`) and `\x1b[?1049l` (`rmcup`).
+    - *Resolution*: Prepended `\x1b[?1l\x1b>\x1b[?1049l` to `STR_VT_RESET` in
+      `plugins/term.asm` (`10,576 B` code, `+5,808 B` Far RAM headroom).
+      Verified in `tests/test_term_plugin_emu.py` Step 6.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted

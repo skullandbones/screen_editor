@@ -296,6 +296,96 @@ def run_tests() -> bool:
                 return False
             print("[+] Step 4: TERM_RESIZE, SHELL_EOF, and TERM_CLOSE "
                   "verified.", flush=True)
+
+            # ---- Step 5: Real Linux vi Home/End key test (TERM=xterm) ----
+            if shutil.which("vi"):
+                print("[*] Step 5: Testing Linux vi Home/End/Arrow keys under "
+                      "TERM=xterm...", flush=True)
+                vi_file = os.path.join(tmpdir, "vi_keys.txt")
+                with open(vi_file, "w", encoding="utf-8") as fp:
+                    fp.write("MIDDLE_TEXT\n")
+
+                rc2 = _rpc(cli_t, FMT_EXT_REQ, FNC_TERM_CHALLENGE, b"\x00",
+                           sid=0x23)
+                sess2 = rc2.payload[1]
+                nonce2 = rc2.payload[2:18]
+                cred2 = _whiten("S3cr3tPass!", nonce2)
+                pl2 = (
+                    bytes([sess2, AUTH_MODE_WHITENED_PASS, 8]) + b"demouser" +
+                    bytes([len(cred2)]) + cred2
+                )
+                ra2 = _rpc(cli_t, FMT_EXT_REQ, FNC_TERM_AUTH, pl2, sid=0x23)
+                ro2 = _rpc(
+                    cli_t, FMT_EXT_REQ, FNC_TERM_OPEN,
+                    bytes([sess2, 80, 24, 5]) + b"xterm", sid=0x23,
+                )
+                if (not ra2 or ra2.payload[0] != TERM_OK or
+                        not ro2 or ro2.payload[0] != TERM_OK):
+                    print("[-] Step 5: xterm session setup failed.",
+                          flush=True)
+                    return False
+
+                def _term_tx(data: bytes) -> None:
+                    _rpc(cli_t, FMT_EXT_REQ, FNC_TERM_IO,
+                         bytes([sess2, len(data)]) + data, sid=0x23)
+
+                def _term_wait(marker: bytes, timeout: float = 5.0) -> bytes:
+                    buf = bytearray()
+                    dl = time.monotonic() + timeout
+                    while time.monotonic() < dl:
+                        r = _rpc(cli_t, FMT_EXT_REQ, FNC_TERM_IO,
+                                 bytes([sess2, 0]), sid=0x23)
+                        if r and r.payload[0] == TERM_OK and r.payload[2] > 0:
+                            buf.extend(r.payload[3:3 + r.payload[2]])
+                            if marker in buf:
+                                return bytes(buf)
+                        else:
+                            time.sleep(0.02)
+                    return bytes(buf)
+
+                # Launch vi -u NONE -N on vi_file
+                launch = f"vi -u NONE -N {vi_file}; echo VI_DONE\n".encode()
+                _term_tx(launch)
+                out_vi = _term_wait(b"MIDDLE_TEXT", timeout=5.0)
+                if b"MIDDLE_TEXT" not in out_vi:
+                    print(f"[-] Step 5: vi failed to open file. "
+                          f"Buffer: {repr(out_vi[-300:])}", flush=True)
+                    return False
+
+                # Insert mode -> right x3 -> Home (\x1bOH) -> "START_" ->
+                # End (\x1bOF) -> "_END" -> ESC -> :wq
+                _term_tx(b"i")
+                time.sleep(0.08)
+                _term_tx(b"\x1bOC")
+                _term_tx(b"\x1bOC")
+                _term_tx(b"\x1bOC")
+                time.sleep(0.08)
+                _term_tx(b"\x1bOH")
+                time.sleep(0.08)
+                _term_tx(b"START_")
+                time.sleep(0.08)
+                _term_tx(b"\x1bOF")
+                time.sleep(0.08)
+                _term_tx(b"_END")
+                time.sleep(0.08)
+                _term_tx(b"\x1b")
+                time.sleep(0.15)
+                _term_tx(b":wq\r")
+                out_done = _term_wait(b"VI_DONE", timeout=5.0)
+                _rpc(cli_t, FMT_EXT_REQ, FNC_TERM_CLOSE,
+                     bytes([sess2]), sid=0x23)
+
+                with open(vi_file, "r", encoding="utf-8") as fp:
+                    got_txt = fp.read()
+                if b"VI_DONE" not in out_done or got_txt != (
+                    "START_MIDDLE_TEXT_END\n"
+                ):
+                    print(f"[-] Step 5: vi Home/End corrupted file: "
+                          f"got={got_txt!r} out={repr(out_done[-200:])}",
+                          flush=True)
+                    return False
+                print("[+] Step 5: Real Linux vi Home/End/Arrow edit "
+                      "verified ('START_MIDDLE_TEXT_END').", flush=True)
         finally:
             srv.stop()
 
