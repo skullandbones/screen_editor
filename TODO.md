@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 157 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 160 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.156 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.159 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3281,6 +3281,39 @@ have been resolved and archived.
       `tests/test_ctrl_p_16slots_geom.py` (CP/M `PLUGIN.PRL` + all 12 Linux
       variants), `test_directory_navigation.py` (12/12), and
       `test_shell_terminal_restore.py` (12/12).
+
+  - [x] **Bug 2.1.159: `TERM.PRL` Drops Pasted Characters at Linux Shell
+    Prompt [FIXED]**:
+    - *Hardware / Platform*: RomWBW RC2014 / SC131 (`plugins/term.asm` ->
+      `TERM.PRL`, `tools/cpnet_crypto/cpnet_crypto.inc`).
+    - *Reference*: `TERM_IO_LOOP` / `TIL_KBD_LP` / `CRYPTO_YIELD`
+      (`plugins/term.asm`), `SHA256_COMPRESS` / `CHACHA20_XOR`
+      (`tools/cpnet_crypto/cpnet_crypto.inc`).
+    - *Symptom*: Pasting text into a Linux shell prompt running inside
+      `TERM.PRL` drops characters during multi-character bursts at 115,200
+      baud (~11.5 B/ms).
+    - *Root Cause*: Four compounding bottlenecks: (1) `CRYPTO_YIELD` only
+      polled `HOST_CHECK_KEY` (`BIOS CONST`) without draining RomWBW's ~32-byte
+      console RX ring buffer, which overflows in ~2.8 ms during a ~100-250 ms
+      encrypted `FNC_TERM_IO` round-trip; (2) `SHA256_COMPRESS` (every 4
+      rounds) and `CHACHA20_XOR` (every 8 quarter-rounds) held `DI` in Far RAM
+      longer than the 3-byte SIO/2 (260 us) and 2-byte ASCI (173 us) hardware
+      RX FIFO horizons; (3) `TIL_KBD_LP` dispatched immediately on byte 1 with
+      `MAX_TX_BURST = 32` and no paste-coalescing window; (4) `SER_WRITE_BYTE`,
+      `SER_READ_BYTE`, `TERM_RPC_BDOS66`, and `TIL_OUT_LP` did not drain
+      console RX during active I/O and echo.
+    - *Resolution*: Added a 2,048-byte (`2 KB`) Far RAM Console RX ring buffer
+      (`CON_RX_RING`, overlaying handshake-only `QS_RAW` in BSS, `BSS_END` at
+      `0x3E45 < 0x4000`, `TERM.PRL` `10,967 B` / `+5,417 B` slot headroom) with
+      active `PUMP_CON_RX` draining from `CRYPTO_YIELD`, `SER_WRITE_BYTE`,
+      `SER_READ_BYTE`, `TERM_RPC_BDOS66`, and `TIL_OUT_LP`; tightened
+      `CRYPTO_YIELD` cadence under `CRYPTO_FAR_RAM` (twice per SHA-256 round
+      and per ChaCha20 quarter-round); raised `MAX_TX_BURST` to `96`
+      (`MAX_TX_ABS = 104`) with a brief paste-coalescing spin window
+      (`PASTE_SPIN_CNT = 80`) and ring-ordered escape sequence handling.
+      Verified via `tests/test_term_plugin_emu.py` (220 B zero-delay paste
+      burst), `tests/test_cpnet_sec_e2e.py` (189 B zero-delay encrypted BASH
+      PTY paste burst + `GIT.PRL`), and `tests/test_z80_crypto_emu.py`.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
