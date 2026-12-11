@@ -241,7 +241,7 @@ Offset  Size  Field
    bit-for-bit against RFC test vectors on RomWBW Z80 emulator
    (`tests/test_z80_crypto_emu.py`).
 4. **CP/M Clients**: `tools/git_cpm/git.asm` (`GIT.COM`), `plugins/git.asm`
-   (`GIT.PRL`, 32K Far RAM slot), and `plugins/term.asm` (`TERM.PRL`, 16K Far
+   (`GIT.PRL`, 32K Far RAM slot), and `plugins/term.asm` (`TERM.PRL`, 32K Far
    RAM slot), verified end-to-end on RomWBW CP/M 2.2 emulator
    (`tests/test_cpnet_sec_e2e.py`).
 
@@ -262,33 +262,64 @@ sessions responsive without weakening wire security:
      per-round-trip `SHA256_COMPRESS` calls from **8 down to 4** with 100%
      RFC 2104 bit-for-bit equivalence across `TERM.PRL`, `GIT.PRL`, and
      `GIT.COM`.
-2. **Register-Based SHA-256 Rotations & Shifts (`cpnet_crypto.inc`)**:
+2. **Register-Based SHA-256 & ChaCha20 Rotations (`cpnet_crypto.inc`)**:
    - `ROTR32_BE_N` and `SHR32_BE_N` load the 32-bit big-endian word into Z80
      registers `(L, H, E, D)` instead of shifting memory `(HL)` and rotate in
      the shortest direction (left-rotate for `rem = 5..7`, capping every
      SHA-256 bit-shift loop at `<= 3` iterations).
-3. **2 KB Console RX Ring Buffer & Paste Coalescing (`plugins/term.asm`)**:
-   - `CON_RX_RING` (2,048 B in Far RAM BSS, overlaying handshake-only `QS_RAW`
-     so `BSS_END < 0x4000`) actively drains RomWBW's ~32-byte UART RX queue via
-     `PUMP_CON_RX` during `CRYPTO_YIELD` (twice per SHA-256 round and per
-     ChaCha20 quarter-round under `CRYPTO_FAR_RAM`), Port B serial I/O,
-     `BDOS 66/67` boundaries, and PTY echo (`TIL_OUT_LP`).
+   - `CC_ROTL12` and `CC_ROTL7` in `CHACHA20_XOR` likewise load directly in
+     ROTL8-permuted register order `(E, D, C, B)` and shift in registers,
+     accelerating ChaCha20 quarter-rounds across `TERM.PRL`, `GIT.PRL`, and
+     `GIT.COM`.
+3. **Lossless PTY RLE Compression & 224 B Direct HBIOS RX Chunks**:
+   - `FNC_TERM_OPEN` appends two backward-compatible optional bytes inside the
+     encrypted request: `[OPEN_FLAGS, MAX_RX]`:
+     - `OPEN_FLAG_RLE` (`0x01`): enables lossless RLE on PTY output
+       (`FLAG_RX_RLE = 0x04` in `IO_FLAGS`; token `[0xFF, count(1..255), byte]`
+       for runs `>= 4` or literal `0xFF`, used only when RLE packs more raw
+       bytes than an uncompressed chunk). Compresses `vi` `120x40` empty-screen
+       redraws (`5,111 B`, 88.7% spaces) by ~8.5×.
+     - `MAX_RX`: `224` bytes in direct HBIOS UART 1 mode (`224 + 3 + 14 = 241`
+       `<= 255` B frame limit) or `104` bytes in resident CP/NET BDOS 66/67
+       mode (128 B DMA ceiling). Combined with RLE, a `120x40` `vi` redraw
+       drops from ~50 RPCs down to ~3 RPCs.
+4. **Opt-In Fast Plain Terminal I/O After Mandatory Encrypted Login**:
+   - Login, X25519 key exchange, `FNC_TERM_AUTH`, `FNC_TERM_OPEN`, and all
+     `CP/NET-GIT` RPCs remain **strictly encrypted (`FMT=0x82/0x83`)** —
+     credentials are never transmitted in plaintext.
+   - In the `TERM.PRL` Tier 2 Login Modal, the `I/O` field defaults to
+     `[ Encrypted  ]`. Users on a physically trusted local serial link may
+     opt-in by tabbing to `I/O` and pressing `Space` (`[ Fast Plain ]`), which
+     sets `OPEN_FLAG_FAST_IO` (`0x02`) inside the encrypted `FNC_TERM_OPEN`.
+   - When authorized inside encrypted `FNC_TERM_OPEN`, the host permits
+     unencrypted `FMT=0x80/0x81` strictly for `FNC_TERM_IO` (`0x14`),
+     `FNC_TERM_RESIZE` (`0x15`), and `FNC_TERM_CLOSE` (`0x16`) matching that
+     exact authenticated `(sid, session_id)` — delivering raw 115,200 baud
+     wire speed (~60 ms full `vi` screen redraw, ~8 KB/s bulk dumps). Logout
+     or disconnect immediately revokes fast-plain mode and requires fresh
+     encrypted keyex/login.
+5. **2 KB Console RX Ring Buffer & Paste Coalescing (`plugins/term.asm`)**:
+   - `CON_RX_RING` (2,048 B in Far RAM BSS, overlaying handshake-only `QS_RAW`)
+     actively drains RomWBW's ~32-byte UART RX queue via `PUMP_CON_RX` during
+     `CRYPTO_YIELD` (twice per SHA-256 round and per ChaCha20 quarter-round
+     under `CRYPTO_FAR_RAM`), Port B serial I/O, `BDOS 66/67` boundaries, and
+     PTY echo / RLE expansion (`TIL_OUT_LP` / `TIL_RLE_LP`).
    - `TIL_KBD_LP` packs up to `MAX_TX_BURST = 96` bytes (`MAX_TX_ABS = 104`)
      with a brief `PASTE_SPIN_CNT = 80` (~1–2 ms) paste-coalescing window and
      atomic CSI/SS3 escape sequence coalescing (`TIL_COALESCE_ESC`).
-4. **Adaptive Idle Poll Backoff (`plugins/term.asm`)**:
+6. **Adaptive Idle Poll Backoff (`plugins/term.asm`)**:
    - `IDLE_WAIT_KBD` backs off empty `TX_LEN = 0` polls progressively
      (`2 -> 4 -> 10 -> 25` ticks = `40 -> 80 -> 200 -> 500 ms`) while polling
      `CON_RX_HAS_DATA` continuously so any keypress wakes in `< 0.1 ms` and
      resets to `2 ticks`. This prevents the Z80 from sitting trapped inside an
      in-flight empty encrypted RPC when the user starts typing.
-5. **Host PTY Response Coalescing (`tests/hil/cpnet_term.py`)**:
+7. **Host PTY Response Coalescing (`tests/hil/cpnet_term.py`)**:
    - When `_handle_io` receives non-empty `tx_bytes`, `wait_for_output()` waits
      up to `35 ms` on a `threading.Event` notified by the PTY reader thread
      (plus a `5 ms` settle window once first bytes arrive), returning keystroke
      echo and refreshed shell prompts in the **same** `FNC_TERM_IO` reply
      instead of requiring a second encrypted round-trip.
-6. **Terminal Paste Note (`vi` / `vim`)**:
+8. **Terminal Paste Note (`vi` / `vim`)**:
    - `TERM.PRL` forwards xterm bracketed paste enable (`ESC[?2004h`) and
      coalesces `ESC[200~` / `ESC[201~` atomically. Pass-through serial clients
      (e.g. `picocom`) with full `vim` handle pasted code automatically; clients

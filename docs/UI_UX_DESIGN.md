@@ -3965,11 +3965,11 @@ Notes:
 15.13 CP/M-80 SE — Authenticated Remote BASH Terminal (`TERM.PRL`)
 --------------------------------------------------------------------------------
 1. Source Reference:
-   - CP/M 3 PRL: `plugins/term.asm` (`TERM.PRL`, 16KB `DYNAMIC` Far RAM slot)
+   - CP/M 3 PRL: `plugins/term.asm` (`TERM.PRL`, 32KB `DYNAMIC` Far RAM slot)
    - Crypto Library: `tools/cpnet_crypto/cpnet_crypto.inc` (CP/NET-SEC v2.0)
    - Host Service: `tests/hil/cpnet_term.py`, `tests/hil/cpnet_server.py`
 
-2. Tier 2 Login Modal Dialog (50x8 with TOFU Host ID, Archetype C dual-field):
+2. Tier 2 Login Modal Dialog (50x9 with TOFU Host ID & I/O Mode Toggle):
 ```text
 +------------------------------------------------+
 |          SE - Remote BASH Shell Login          |
@@ -3977,17 +3977,24 @@ Notes:
 |   Host ID: XXXX-XXXX-XXXX-XXXX                 |
 |   User : [                ]                    |
 |   Pass : [                        ]            |
+|   I/O  : [ Encrypted  ]  [Space]=Toggle        |
 |    [Tab]=Field   [Enter]=Login   [ESC]=Exit    |
 +------------------------------------------------+
 ```
 - Performs X25519 ephemeral key exchange (`FNC_SEC_KEYEX = 0x17`) before login
   when `CAP_CRYPTO_V2` is advertised, displays the TOFU Host ID fingerprint,
-  and encrypts all subsequent `TERM_AUTH` / `TERM_IO` traffic over `FMT=0x82`
-  / `FMT=0x83` (ChaCha20 + precomputed-midstate HMAC-SHA256).
+  and encrypts `TERM_AUTH` and `TERM_OPEN` over `FMT=0x82/0x83` (ChaCha20 +
+  precomputed-midstate HMAC-SHA256).
+- `I/O` defaults to `[ Encrypted  ]` (full ChaCha20+HMAC on all `TERM_IO`).
+  Tabbing to `I/O` and pressing `[Space]` (or `F`/`E`) opts into
+  `[ Fast Plain ]`, authorized inside encrypted `FNC_TERM_OPEN`
+  (`OPEN_FLAG_FAST_IO = 0x02`) for wire-speed `TERM_IO`/`RESIZE`/`CLOSE` while
+  keeping login, auth, open, and all CP/NET-GIT traffic strictly encrypted.
 - Password field echoes `*` only; plaintext is never echoed to console and is
   scrubbed from plugin BSS immediately after `TERM_AUTH`.
-- `[Tab]` toggles between `User` (16 chars max) and `Pass` (24 chars max).
-- `[Enter]` advances from `User` to `Pass` or submits on `Pass`; `[ESC]` exits.
+- `[Tab]` cycles `User` (16 chars max) -> `Pass` (24 chars max) -> `I/O`.
+- `[Enter]` advances from `User` to `Pass` or submits from `Pass`/`I/O`;
+  `[ESC]` exits.
 
 3. Local Escape Command Menu (`Ctrl+]` / `0x1D`, 50x8):
 ```text
@@ -4006,9 +4013,10 @@ Notes:
 - On `[Q]`, `[D]`, or remote EOF, `TERM.PRL` emits full VT100/xterm reset
   (`ESC[?1l ESC> ESC[?1049l ESC[r ESC[0m ESC[2J ESC[H`) restoring DECCKM,
   numeric keypad, and primary screen buffer before returning to `SE.COM`.
-- Output path filters xterm OSC 0/2 window title sequences (`ESC]...BEL` and
-  `ESC]...ESC\`) across chunk boundaries to prevent prompt corruption on
-  VT100/minicom displays.
+- Output path negotiates lossless RLE (`FLAG_RX_RLE = 0x04`) and `224 B` RX
+  chunks in direct HBIOS mode (`104 B` in BDOS 66/67 mode), and filters xterm
+  OSC 0/2 window title sequences (`ESC]...BEL` and `ESC]...ESC\`) across chunk
+  boundaries to prevent prompt corruption on VT100/minicom displays.
 - Input path buffers console RX through a 2 KB Far RAM ring (`CON_RX_RING`),
   coalesces multi-byte SS3/CSI sequences and 96-byte paste bursts, and backs
   off idle polls (`40..500 ms`, instant wake on keypress) while host
