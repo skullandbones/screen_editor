@@ -427,7 +427,7 @@ RIO_NORM:
 \tINC\tA
 \tLD\t(IO_STAGE),A
 \tLD\tDE,STR_PROMPT
-\tLD\tB,7
+\tLD\tB,25
 \tXOR\tA
 \tJP\tEMIT_IO_STR
 RIO_CHK_B:
@@ -482,14 +482,14 @@ RIO_B1:
 \tLD\t(IO_STAGE),A
 \tLD\tDE,STR_BURST1
 \tLD\tA,1
-\tLD\tB,15
+\tLD\tB,21
 \tJR\tEMIT_IO_STR
 RIO_B2:
 \tLD\tA,1
 \tLD\t(IO_STAGE),A
 \tLD\tDE,STR_BURST2
 \tXOR\tA
-\tLD\tB,11
+\tLD\tB,16
 EMIT_IO_STR:
 \tPUSH\tDE
 \tPUSH\tAF
@@ -592,11 +592,11 @@ STR_USER:
 STR_PASS:
 \tDB\t"s3cr3t"
 STR_PROMPT:
-\tDB\t"alice$ "
+\tDB\t1BH,"]0;alice@pc: ~/w",07H,"alice$ "
 STR_BURST1:
-\tDB\t0DH,0AH,"HI_TERM",0DH,0AH,"C1",0DH,0AH
+\tDB\t0DH,0AH,"HI_TERM",0DH,0AH,"C1",0DH,0AH,1BH,"]2;TI"
 STR_BURST2:
-\tDB\t"C2",0DH,0AH,"alice$ "
+\tDB\t"TLE",1BH,5CH,"C2",0DH,0AH,"alice$ "
 STR_RSZ:
 \tDB\t"[RSZ]"
 STR_XTERM:
@@ -793,12 +793,17 @@ def main():
             print(f"[-] Step 5: Plaintext password 's3cr3t' leaked! "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             sys.exit(1)
+        if b"0;alice@pc" in out:
+            print(f"[-] Step 5: OSC 0 window title leaked into prompt! "
+                  f"Buffer: {repr(out[-300:])}", flush=True)
+            sys.exit(1)
 
         os.write(master, b"echo hi\r")
         out = read_until(master, b"C2", timeout=12.0)
         if (b"HI_TERM" not in out or
-                b"C1" not in out or b"C2" not in out):
-            print(f"[-] Step 5: Multi-chunk TERM_IO burst incomplete. "
+                b"C1" not in out or b"C2" not in out or
+                b"TITLE" in out or b"2;TI" in out):
+            print(f"[-] Step 5: Multi-chunk TERM_IO/OSC filter mismatch. "
                   f"Buffer: {repr(out[-400:])}", flush=True)
             sys.exit(1)
         drain(master, 0.2, 0.5)

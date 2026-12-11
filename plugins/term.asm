@@ -654,6 +654,7 @@ TSP_TERM_OK:
 	CALL	HOST_SHOW_CURSOR
 	XOR	A
 	LD	(PENDING_LIT_ESC),A
+	LD	(OUT_STATE),A
 
 TERM_IO_LOOP:
 	; Collect up to MAX_TX_BURST queued local keystrokes
@@ -741,13 +742,13 @@ TIL_RPC:
 	OR	A
 	JR	Z,TIL_CHK_EOF
 
-	; Emit received PTY bytes directly to local VT100 console
+	; Emit received PTY bytes to local console, filtering xterm OSC
 	LD	B,A
 	LD	HL,PKT_BUF + 3
 TIL_OUT_LP:
 	LD	A,(HL)
 	INC	HL
-	CALL	HOST_PUTC
+	CALL	TERM_OUT_BYTE
 	DJNZ	TIL_OUT_LP
 
 TIL_CHK_EOF:
@@ -888,6 +889,82 @@ TCE_CSI_LP:
 	RET	C
 TCE_CSI_NX:
 	DJNZ	TCE_CSI_LP
+	RET
+
+;------------------------------------------------------------------------------
+; TERM_OUT_BYTE: Emit PTY byte in A to local console, stripping xterm OSC
+; sequences (ESC ] ... BEL and ESC ] ... ESC \) so VT100/minicom terminals
+; do not render raw window titles (e.g. "0;user@host: ~/dir") in the prompt.
+; Preserves BC, HL.
+;------------------------------------------------------------------------------
+TERM_OUT_BYTE:
+	LD	E,A
+	LD	A,(OUT_STATE)
+	OR	A
+	JR	Z,TOB_NORM
+	DEC	A
+	JR	Z,TOB_ESC
+	DEC	A
+	JR	Z,TOB_OSC
+	; State 3: inside OSC after 0x1B (checking for ST = '\' = 0x5C)
+	LD	A,E
+	CP	5CH
+	JR	Z,TOB_END_OSC
+	CP	07H
+	JR	Z,TOB_END_OSC
+	CP	']'
+	JR	Z,TOB_ENTER_OSC
+	; Not ST: exit OSC and emit ESC + E
+	JR	TOB_ESC_FLUSH
+
+TOB_NORM:
+	LD	A,E
+	CP	1BH
+	JP	NZ,HOST_PUTC
+	LD	A,1
+	LD	(OUT_STATE),A
+	RET
+
+TOB_ESC:
+	LD	A,E
+	CP	']'
+	JR	Z,TOB_ENTER_OSC
+	CP	1BH
+	JP	Z,HOST_PUTC		; Back-to-back ESC: flush first, keep 1
+TOB_ESC_FLUSH:
+	XOR	A
+	LD	(OUT_STATE),A
+	LD	A,E
+	PUSH	AF
+	LD	A,1BH
+	CALL	HOST_PUTC
+	POP	AF
+	JP	HOST_PUTC
+
+TOB_ENTER_OSC:
+	LD	A,2
+	LD	(OUT_STATE),A
+	LD	A,255			; Safety cap for unterminated OSC
+	LD	(OSC_REM),A
+	RET
+
+TOB_OSC:
+	LD	A,E
+	CP	07H			; BEL terminates OSC
+	JR	Z,TOB_END_OSC
+	CP	1BH			; ESC may start ST (ESC \)
+	JR	Z,TOB_OSC_ESC
+	LD	A,(OSC_REM)
+	DEC	A
+	LD	(OSC_REM),A
+	RET	NZ
+TOB_END_OSC:
+	XOR	A
+	LD	(OUT_STATE),A
+	RET
+TOB_OSC_ESC:
+	LD	A,3
+	LD	(OUT_STATE),A
 	RET
 
 ;------------------------------------------------------------------------------
@@ -2470,6 +2547,8 @@ EXP_RX_FMT	EQU	TX_PTR + 2		; 1B
 RX_PTR		EQU	EXP_RX_FMT + 1		; 2B
 LPF_HI		EQU	RX_PTR + 2		; 1B
 SRV_PROOF_TMP	EQU	LPF_HI + 1		; 8B
-CRYPTO_BSS	EQU	SRV_PROOF_TMP + 8
+OUT_STATE	EQU	SRV_PROOF_TMP + 8	; 1B
+OSC_REM		EQU	OUT_STATE + 1		; 1B
+CRYPTO_BSS	EQU	OSC_REM + 1
 BSS_END		EQU	CRYPTO_BSS + CRYPTO_BSS_SIZE
 BSS_SIZE	EQU	BSS_END - BSS_START

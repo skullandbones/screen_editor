@@ -3238,6 +3238,26 @@ have been resolved and archived.
       `WAIT_KEY_HYGIENIC` (`plugins/term.asm`). Verified across `4/4` cycles
       (`3,698.55s`, `0` failures) on physical RC2014 hardware.
 
+  - [x] **Bug 2.1.157: `TERM.PRL` Leaks Raw xterm OSC Window-Title Text
+    (`0;user@host: ~/dir`) Into Linux BASH Prompt on VT100/Minicom Consoles
+    [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 CP/M (`plugins/term.asm` ->
+      `TERM.PRL`).
+    - *Reference*: `TIL_OUT_LP`, `TERM_OUT_BYTE` (`plugins/term.asm`).
+    - *Symptom*: With `TERM=xterm`, Ubuntu/Debian `~/.bashrc` emits an xterm
+      OSC 0 window-title escape sequence (`\x1b]0;user@host: ~/dir\x07`) before
+      `PS1`. Serial terminals lacking OSC support (e.g., `minicom` VT102 mode
+      or hardware VT100 terminals) swallow `\x1b]` and display raw text
+      `0;user@host: ~/dir` prepended onto the BASH prompt.
+    - *Root Cause*: `TIL_OUT_LP` forwarded all PTY output bytes directly to
+      `HOST_PUTC` without stripping xterm OSC sequences (`ESC ] ... BEL` or
+      `ESC ] ... ESC \`).
+    - *Resolution*: Added stateful `TERM_OUT_BYTE` OSC filter (`OUT_STATE` /
+      `OSC_REM`) in `plugins/term.asm` to drop BEL- and ST-terminated OSC
+      sequences seamlessly across chunk boundaries while preserving all CSI,
+      SS3, and VT100 sequences. Verified in `tests/test_term_plugin_emu.py`
+      and `tests/test_cpnet_sec_e2e.py`.
+
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
 - **Core Technology**: Z80 assembly (`src/se_next_cpm.asm`), Next-adapted
