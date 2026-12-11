@@ -525,6 +525,16 @@ GET_REGISTRY_ENTRY_PTR:
 	ADD HL,DE
 	RET
 
+; Read SLOT_STATE (HL+22) into A with Z/NZ flags; preserves HL & BC.
+GET_SLOT_STATE_HL:
+	PUSH HL
+	LD DE,22
+	ADD HL,DE
+	LD A,(HL)
+	POP HL
+	OR A
+	RET
+
 ;------------------------------------------------------------------------------
 ; LOAD_PLUGIN_BY_NAME: Load, relocate, and register PRL/OVL plugin binary
 ;
@@ -1183,25 +1193,10 @@ RSM_SAVE_MODE:
 UNLOAD_PLUGIN_SLOT:
 	LD B,A
 	CALL GET_REGISTRY_ENTRY_PTR
-	PUSH HL
-	LD DE,22
-	ADD HL,DE
-	LD A,(HL)			; SLOT_STATE
-	POP HL
-	OR A
+	CALL GET_SLOT_STATE_HL
 	RET Z				; Already free
 	CP SLOT_STATE_DEFERRED
-	JR NZ,UPS_UNLOAD_LOADED
-	; Deferred slot: clear 32-byte entry without releasing Far RAM
-	LD (HL),0
-	LD D,H
-	LD E,L
-	INC DE
-	LD BC,PLUGIN_ENTRY_SIZE - 1
-	LDIR
-	RET
-UPS_UNLOAD_LOADED:
-
+	JR Z,CLEAR_SLOT_ENTRY_HL
 	; If unloading PLUGIN_MGR_SLOT, reset PLUGIN_MGR_SLOT to 0xFF
 	LD A,(PLUGIN_MGR_SLOT)
 	CP B
@@ -1220,12 +1215,7 @@ UPS_NOT_MGR:
 
 	; Clear 32-byte entry
 	PUSH BC
-	LD (HL),0
-	LD D,H
-	LD E,L
-	INC DE
-	LD BC,PLUGIN_ENTRY_SIZE - 1
-	LDIR
+	CALL CLEAR_SLOT_ENTRY_HL
 	LD HL,PLUGIN_LOAD_COUNT
 	DEC (HL)
 	POP BC				; C = released slot's FAR_BANK
@@ -1236,16 +1226,12 @@ UPS_NOT_MGR:
 	RET Z				; Bank 0: nothing to release
 	LD B,0
 UPS_CHECK_BANK_LOOP:
-	PUSH BC
 	CALL GET_REGISTRY_ENTRY_PTR
-	LD DE,22
-	ADD HL,DE
-	LD A,(HL)			; SLOT_STATE
-	POP BC
+	CALL GET_SLOT_STATE_HL
 	CP SLOT_STATE_LOADED
 	JR NZ,UPS_CHECK_NEXT
-	INC HL
-	INC HL				; Points to offset +24 (FAR_BANK)
+	LD DE,24
+	ADD HL,DE			; Points to offset +24 (FAR_BANK)
 	LD A,(HL)
 	CP C
 	RET Z		; Another active slot uses bank C! Do not release.
@@ -1258,6 +1244,15 @@ UPS_CHECK_NEXT:
 	; No active slot uses bank C: release bank C back to EXT_BANK_TABLE
 	LD A,C
 	JP RELEASE_FAR_BANK
+
+CLEAR_SLOT_ENTRY_HL:
+	LD (HL),0
+	LD D,H
+	LD E,L
+	INC DE
+	LD BC,PLUGIN_ENTRY_SIZE - 1
+	LDIR
+	RET
 
 ;------------------------------------------------------------------------------
 ; EXEC_PLUGIN_SLOT: Execute main action (Action 0) of registered plugin
@@ -1329,12 +1324,7 @@ EXEC_PLUGIN_SLOT_ACTION:
 	LD BC,128
 	LDIR
 	CALL GET_CUR_SLOT_PTR		; HL = slot descriptor
-	PUSH HL
-	LD DE,22
-	ADD HL,DE
-	LD A,(HL)			; SLOT_STATE
-	POP HL
-	OR A
+	CALL GET_SLOT_STATE_HL
 	RET Z				; Empty slot
 
 	CP SLOT_STATE_DEFERRED
@@ -1381,16 +1371,10 @@ EPS_AFTER_EXEC:
 	CP LOAD_POLICY_DYNAMIC
 	JR NZ,EPS_DONE_RET
 
-	; Dynamic plugin: save 8-byte stem + FILE_TYPE, unload, restore slot
-	PUSH HL
+	; Dynamic plugin: preserve full 32-byte metadata across unload
 	LD DE,LOAD_LINE_TEMP
-	LD BC,8
+	LD BC,PLUGIN_ENTRY_SIZE
 	LDIR
-	POP HL
-	LD DE,28
-	ADD HL,DE
-	LD A,(HL)			; FILE_TYPE ('P' or 'O')
-	LD (LOAD_LINE_TEMP+8),A
 
 	LD A,(PLUGIN_CUR_SLOT)
 	CALL UNLOAD_PLUGIN_SLOT		; Free Far RAM & release bank
@@ -1398,13 +1382,9 @@ EPS_AFTER_EXEC:
 	CALL GET_CUR_SLOT_PTR		; HL = cleared slot descriptor
 	EX DE,HL
 	LD HL,LOAD_LINE_TEMP
-	LD BC,8
+	LD BC,PLUGIN_ENTRY_SIZE
 	LDIR
 	CALL STAMP_CUR_DEFERRED
-	LD DE,28
-	ADD HL,DE
-	LD A,(LOAD_LINE_TEMP+8)
-	LD (HL),A
 
 EPS_DONE_RET:
 	LD A,(PLUGIN_RET_CODE)
@@ -1438,8 +1418,10 @@ STAMP_CUR_DEFERRED:
 ; Outputs: DE = LOAD_LINE_TEMP
 ;------------------------------------------------------------------------------
 BUILD_SLOT_FILENAME:
-	PUSH HL				; Save entry start
 	LD DE,LOAD_LINE_TEMP
+BUILD_SLOT_FILENAME_DE:
+	PUSH DE				; Return original buffer ptr in DE
+	PUSH HL				; Save entry start
 	LD B,8
 BSF_LOOP:
 	LD A,(HL)
@@ -1479,7 +1461,7 @@ BSF_TAIL:
 	INC DE
 	XOR A
 	LD (DE),A
-	LD DE,LOAD_LINE_TEMP
+	POP DE
 	RET
 
 ;------------------------------------------------------------------------------
@@ -2456,16 +2438,8 @@ VFS_FIND_PLUGIN:
 	PUSH DE
 	LD B,0
 VFP_LOOP:
-	PUSH BC
 	CALL GET_REGISTRY_ENTRY_PTR
-	POP BC
-	; Check SLOT_STATE at HL+22
-	PUSH HL
-	LD DE,22
-	ADD HL,DE
-	LD A,(HL)
-	POP HL
-	OR A
+	CALL GET_SLOT_STATE_HL
 	JR Z,VFP_NEXT_SLOT
 
 	; Check CAPABILITIES word at HL+20 (CAP_HAS_VFS = 0x0100)
@@ -2511,15 +2485,8 @@ VFS_FIND_CPNET:
 	PUSH DE
 	LD B,0
 VFC_LOOP:
-	PUSH BC
 	CALL GET_REGISTRY_ENTRY_PTR	; HL = slot entry
-	POP BC
-	PUSH HL
-	LD DE,22
-	ADD HL,DE
-	LD A,(HL)			; SLOT_STATE
-	POP HL
-	OR A
+	CALL GET_SLOT_STATE_HL
 	JR Z,VFC_NEXT
 	PUSH HL
 	PUSH BC
@@ -2611,19 +2578,41 @@ VFS_EXEC_REQUEST:
 	CALL VFS_FIND_PLUGIN
 	JR NC,VER_HAVE_FAT
 	LD A,0FFH			; VFS_STAT_UNSUPPORTED
-	JR VER_ERR_STAT
+	JP VER_ERR_STAT
 VER_HAVE_FAT:
+	LD B,A
+	CALL GET_REGISTRY_ENTRY_PTR
+	CALL GET_SLOT_STATE_HL
+	CP SLOT_STATE_DEFERRED
+	JR NZ,VER_FAT_RDY
+	LD A,(PLUGIN_CUR_SLOT)
+	PUSH AF
+	LD A,B
+	LD (PLUGIN_CUR_SLOT),A
+	LD DE,LOAD_LINE_TEMP+240
+	CALL BUILD_SLOT_FILENAME_DE
+	LD A,(PLUGIN_CUR_SLOT)
+	CALL LOAD_PLUGIN_INTO_SLOT
+	JR NC,VER_MAT_OK
+	CALL STAMP_CUR_DEFERRED
+	POP AF
+	LD (PLUGIN_CUR_SLOT),A
+	LD A,2				; VFS_STAT_DISK_ERR
+	JP VER_ERR_STAT
+VER_MAT_OK:
+	CALL GET_CUR_SLOT_PTR
+	POP AF
+	LD (PLUGIN_CUR_SLOT),A
+VER_FAT_RDY:
 	LD E,9				; Action 3 entry offset (+9)
-	JR VER_DISPATCH
+	JR VER_HAVE_ENTRY
 VER_ROUTE_CPNET:
 	CALL VFS_FIND_CPNET
-	JR C,VER_ERR_STAT
-	LD E,12				; Action 4 entry offset (+12)
-VER_DISPATCH:
+	JP C,VER_ERR_STAT
 	LD B,A
-	PUSH DE				; Save entry offset in E
 	CALL GET_REGISTRY_ENTRY_PTR
-	POP DE
+	LD E,12				; Action 4 entry offset (+12)
+VER_HAVE_ENTRY:
 
 	; Preserve caller plugin execution context
 	LD A,(PLUGIN_FAR_BANK)
