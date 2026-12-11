@@ -61,6 +61,7 @@ ESC_HOTKEY	EQU	1DH		; Ctrl+] local escape prefix
 MAX_USER_LEN	EQU	16
 MAX_PASS_LEN	EQU	24
 MAX_TX_BURST	EQU	32
+MAX_TX_ABS	EQU	46
 
 ;------------------------------------------------------------------------------
 ; Persistent In-Image Configuration Defaults (modifiable via [C] Config)
@@ -70,6 +71,7 @@ CFG_SERVER_ID:	DB	00H		; CP/NET Server DID (00h..0Fh)
 CFG_CLIENT_ID:	DB	0FFH		; CP/NET Client SID
 CFG_TIMEOUT_S:	DB	2		; Serial byte timeout (1..5s)
 CFG_TRANSPORT:	DB	0		; 0=AUTO, 1=HBIOS, 2=BDOS66
+CFG_TERM_TYPE:	DB	0		; 0=xterm (default), 1=vt100
 
 ;------------------------------------------------------------------------------
 ; Action 0: Main Remote BASH Terminal Entry
@@ -630,7 +632,12 @@ TERM_START_PTY:
 	LD	(HL),5
 	INC	HL
 	EX	DE,HL
+	LD	A,(CFG_TERM_TYPE)
+	OR	A
+	LD	HL,STR_XTERM
+	JR	Z,TSP_TERM_OK
 	LD	HL,STR_VT100
+TSP_TERM_OK:
 	LD	BC,5
 	LDIR
 	LD	A,FNC_TERM_OPEN
@@ -678,9 +685,13 @@ TIL_KBD_LP:
 	JR	Z,TIL_ESCAPE
 	LD	(HL),A
 	INC	HL
+	PUSH	AF
 	LD	A,(TX_LEN)
 	INC	A
 	LD	(TX_LEN),A
+	POP	AF
+	CP	1BH			; ESC: coalesce full SS3/CSI sequence
+	CALL	Z,TIL_COALESCE_ESC
 	JR	TIL_KBD_LP
 
 TIL_ESCAPE:
@@ -810,6 +821,73 @@ TERM_RET_CLEAN:
 EXEC_ABI_ERR:
 	LD	A,0FFH
 	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; TIL_COALESCE_ESC: Keep multi-byte SS3/CSI sequences atomic in one TERM_IO TX
+; Input/Output: HL -> next free byte in TX_BUF (updates TX_LEN up to MAX_TX_ABS)
+;------------------------------------------------------------------------------
+TIL_COALESCE_ESC:
+	LD	A,(TX_LEN)
+	CP	MAX_TX_ABS
+	RET	NC
+	PUSH	HL
+	CALL	WAIT_ESC_SEQ
+	POP	HL
+	RET	C			; Standalone ESC timeout
+	LD	(HL),A
+	INC	HL
+	PUSH	AF
+	LD	A,(TX_LEN)
+	INC	A
+	LD	(TX_LEN),A
+	POP	AF
+	CP	1BH			; Nested ESC (e.g. ESC then arrow)
+	JR	Z,TIL_COALESCE_ESC
+	CP	'['
+	JR	Z,TCE_CSI
+	CP	'O'
+	RET	NZ			; Alt+<ch> or 2-byte ESC seq complete
+	; SS3 sequence: ESC O <final byte>
+	LD	A,(TX_LEN)
+	CP	MAX_TX_ABS
+	RET	NC
+	PUSH	HL
+	CALL	WAIT_ESC_SEQ
+	POP	HL
+	RET	C
+	LD	(HL),A
+	INC	HL
+	LD	A,(TX_LEN)
+	INC	A
+	LD	(TX_LEN),A
+	RET
+TCE_CSI:
+	; CSI sequence: ESC [ <0x20..0x3F>* <0x40..0x7E> (up to 12 bytes)
+	LD	B,12
+TCE_CSI_LP:
+	LD	A,(TX_LEN)
+	CP	MAX_TX_ABS
+	RET	NC
+	PUSH	BC
+	PUSH	HL
+	CALL	WAIT_ESC_SEQ
+	POP	HL
+	POP	BC
+	RET	C
+	LD	(HL),A
+	INC	HL
+	PUSH	AF
+	LD	A,(TX_LEN)
+	INC	A
+	LD	(TX_LEN),A
+	POP	AF
+	CP	40H			; CSI final byte: 0x40..0x7E
+	JR	C,TCE_CSI_NX
+	CP	7FH
+	RET	C
+TCE_CSI_NX:
+	DJNZ	TCE_CSI_LP
 	RET
 
 ;------------------------------------------------------------------------------
@@ -1156,7 +1234,7 @@ PLM_CANCEL:
 ; Output: CHECK_STANDALONE_ESC returns CY=1 standalone ESC, CY=0 drained seq
 ;------------------------------------------------------------------------------
 WAIT_ESC_SEQ:
-	LD	BC,150
+	LD	BC,400
 WES_LOOP:
 	CALL	HOST_CHECK_KEY
 	JR	NZ,WES_GOT
@@ -1272,6 +1350,9 @@ CFG_LOOP:
 	CALL	FORMAT_CFG_TRN
 	LD	DE,LINE_BUF
 	CALL	MODAL_LINE
+	CALL	FORMAT_CFG_TERM
+	LD	DE,LINE_BUF
+	CALL	MODAL_LINE
 	LD	DE,STR_CFG_KEYS
 	CALL	MODAL_LINE
 	LD	DE,STR_BOX_TOP
@@ -1301,7 +1382,11 @@ CFG_LOOP:
 	JR	Z,CFG_M
 	CP	'M'
 	JR	Z,CFG_M
-	JR	CFG_LOOP
+	CP	'e'
+	JR	Z,CFG_E
+	CP	'E'
+	JR	Z,CFG_E
+	JP	CFG_LOOP
 
 CFG_CHK_ESC:
 	CALL	CHECK_STANDALONE_ESC
@@ -1340,6 +1425,11 @@ CFG_M:
 	XOR	A
 CFG_SM:
 	LD	(CFG_TRANSPORT),A
+	JP	CFG_LOOP
+CFG_E:
+	LD	A,(CFG_TERM_TYPE)
+	XOR	1
+	LD	(CFG_TERM_TYPE),A
 	JP	CFG_LOOP
 
 CFG_DONE:
@@ -2051,6 +2141,21 @@ FCT_CPY:
 	LD	(DE),A
 	RET
 
+FORMAT_CFG_TERM:
+	LD	HL,STR_CFG_E
+	LD	DE,LINE_BUF
+	CALL	COPY_STR_Z
+	LD	A,(CFG_TERM_TYPE)
+	OR	A
+	LD	HL,STR_TRM_XTERM
+	JR	Z,FCE_CPY
+	LD	HL,STR_TRM_VT100
+FCE_CPY:
+	CALL	COPY_STR_Z
+	XOR	A
+	LD	(DE),A
+	RET
+
 COPY_STR_Z:
 	LD	A,(HL)
 	OR	A
@@ -2201,7 +2306,10 @@ CALL_HBIOS:
 ;==============================================================================
 ; Read-Only Strings
 ;==============================================================================
-STR_VT_RESET:	DB	1BH,"[r",1BH,"[0m",1BH,"[2J",1BH,"[H",0
+STR_VT_RESET:
+	DB	1BH,"[?1l",1BH,">",1BH,"[?1049l"
+	DB	1BH,"[r",1BH,"[0m",1BH,"[2J",1BH,"[H",0
+STR_XTERM:	DB	"xterm"
 STR_VT100:	DB	"vt100"
 
 STR_BOX_TOP:
@@ -2254,6 +2362,8 @@ STR_CFG_T:
 	DB	"|   [T] Serial Timeout (1..5s): [ ",0
 STR_CFG_M:
 	DB	"|   [M] Transport Mode        : [ ",0
+STR_CFG_E:
+	DB	"|   [E] Terminal Type (TERM)  : [ ",0
 STR_CFG_P1:
 	DB	" ]            |",0
 STR_CFG_P2:
@@ -2264,8 +2374,12 @@ STR_TRN_HBIOS:
 	DB	"HBIOS ]        |",0
 STR_TRN_BDOS:
 	DB	"BDOS66]        |",0
+STR_TRM_XTERM:
+	DB	"xterm ]        |",0
+STR_TRM_VT100:
+	DB	"vt100 ]        |",0
 STR_CFG_KEYS:
-	DB	"|    Press [U/S/T/M] to change, [ESC] to exit    |",0
+	DB	"|   Press [U/S/T/M/E] to change, [ESC] to exit   |",0
 
 STR_ERR_RES:
 	DB	"|  CP/NET resident: set Transport to AUTO/BDOS66 |",0
@@ -2326,9 +2440,9 @@ PASS_LEN	EQU	BSS_START + 23		; 1B
 NONCE_BUF	EQU	BSS_START + 24		; 16B
 USER_BUF	EQU	BSS_START + 40		; 17B
 PASS_BUF	EQU	BSS_START + 57		; 25B
-TX_BUF		EQU	BSS_START + 82		; 34B
-LINE_BUF	EQU	BSS_START + 116		; 64B
-PKT_BUF		EQU	BSS_START + 180		; 260B
+TX_BUF		EQU	BSS_START + 82		; 48B
+LINE_BUF	EQU	BSS_START + 130		; 64B
+PKT_BUF		EQU	BSS_START + 194		; 260B
 HOST_CAPS	EQU	PKT_BUF + 260		; 1B
 TX_FMT		EQU	HOST_CAPS + 1		; 1B
 TX_FNC		EQU	TX_FMT + 1		; 1B
