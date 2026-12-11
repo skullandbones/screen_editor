@@ -30,7 +30,7 @@ DEFAULT_TCP_A = 7001
 DEFAULT_PORT_B = "/dev/ttyACM1"
 DEFAULT_TCP_B = 7002
 DEFAULT_BAUD = 115200
-DEFAULT_HOST = "0.0.0.0"
+DEFAULT_HOST = "127.0.0.1"
 
 
 class SerialBridgeChannel(threading.Thread):
@@ -248,6 +248,12 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    if args.host == "0.0.0.0":
+        print(
+            "[!] WARNING: Bridging raw unencrypted UART to 0.0.0.0 (LAN)! "
+            "Use 127.0.0.1 + SSH tunnel for remote access.",
+            flush=True,
+        )
     if args.no_port_a and args.no_port_b:
         print("[-] Error: both --no-port-a and --no-port-b were specified; "
               "nothing to bridge.", file=sys.stderr, flush=True)

@@ -563,6 +563,7 @@ class CpnetGitService:
             return 0
         caps = CAP_ENABLED | CAP_AUTH_MANDATORY
         if self._term_service is not None:
+            caps |= self._term_service.crypto_caps_bits()
             if self._term_service.auth_file:
                 caps |= CAP_AUTH_FILE
             elif (
@@ -1679,14 +1680,28 @@ class CpnetGitService:
     # -----------------------------------------------------------------
     # Main FMT=0x80 Dispatcher (FNC 0x20..0x27)
     # -----------------------------------------------------------------
-    def handle_payload(self, sid: int, fnc: int, payload: bytes) -> bytes:
-        """Handles a CP/NET-GIT FMT=0x80 request and returns response bytes."""
+    def handle_payload(
+        self,
+        sid: int,
+        fnc: int,
+        payload: bytes,
+        encrypted: bool = False,
+    ) -> bytes:
+        """Handles a CP/NET-GIT FMT=0x80/0x82 request and returns response."""
+        require_enc = (
+            self._term_service is not None
+            and not self._term_service.allow_insecure_auth
+        )
         if fnc == FNC_GIT_PROBE:
             sub = payload[0] if payload else 0
             if sub == 2:
                 # Bind CP/M 50Hz boot ticks: [2, sess, token(8), ticks(4)]
-                if (self.enabled and self._term_service is not None
-                        and len(payload) >= 14):
+                if (
+                    self.enabled
+                    and self._term_service is not None
+                    and (encrypted or not require_enc)
+                    and len(payload) >= 14
+                ):
                     s_id = payload[1]
                     tok = payload[2:10]
                     ticks = struct.unpack_from("<I", payload, 10)[0]
@@ -1694,8 +1709,12 @@ class CpnetGitService:
                 return bytes([GIT_OK])
             if sub == 3:
                 # Explicit logout: [3, sess, token(8)]
-                if (self.enabled and self._term_service is not None
-                        and len(payload) >= 10):
+                if (
+                    self.enabled
+                    and self._term_service is not None
+                    and (encrypted or not require_enc)
+                    and len(payload) >= 10
+                ):
                     s_id = payload[1]
                     tok = payload[2:10]
                     if self._term_service.revoke_session(sid, s_id, tok):
@@ -1705,8 +1724,13 @@ class CpnetGitService:
 
             repos = self.discover_repos() if self.enabled else {}
             caps = self._caps_byte()
-            if (sub == 1 and self.enabled and self._term_service is not None
-                    and len(payload) >= 14):
+            if (
+                sub == 1
+                and self.enabled
+                and self._term_service is not None
+                and (encrypted or not require_enc)
+                and len(payload) >= 14
+            ):
                 s_id = payload[1]
                 tok = payload[2:10]
                 ticks = struct.unpack_from("<I", payload, 10)[0]
@@ -1726,6 +1750,9 @@ class CpnetGitService:
 
         if not self.enabled or not self.git_root:
             return bytes([GIT_ERR_DISABLED])
+
+        if require_enc and not encrypted:
+            return bytes([GIT_ERR_AUTH])
 
         if len(payload) < 1:
             return bytes([GIT_ERR_AUTH])

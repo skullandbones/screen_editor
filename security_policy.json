@@ -19,7 +19,7 @@
   "tests/hil/cpnet_term.py": {
    "rules": ["PYSEC-007"],
    "reason": "Invokes system libpam.so via ctypes for mandatory login auth.",
-   "sha256": "8ea9e5a49fec00665d12ec7555a646cd897986ade01f68be58a8d8976c699bb0"
+   "sha256": "92fe3f33d486b1e4344e3b5de7d0f1ab62c15f3682ec78915fff03b6494bc75c"
   },
   "tests/hil/serial_driver.py": {
    "rules": ["PYSEC-004"],
@@ -146,7 +146,7 @@
    "rules": ["PYSEC-004", "PYSEC-008"],
    "severity": "warn",
    "reason": "Loopback HTTP fixture and negative file:// URL rejection.",
-   "sha256": "88d76f8ac749a26074435a8d98ed6f2473fc1fd0e6eff209380413b7f11ce9de"
+   "sha256": "091447a7ce19a1bbd1882e2fabadd9a8df4baee76addc27390c68d70eb360710"
   },
   "tests/test_directory_navigation.py": {
    "rules": ["PYSEC-011"],
@@ -236,7 +236,7 @@
   "tools/hil_serial_bridge.py": {
    "rules": ["PYSEC-004"],
    "reason": "Localhost TCP-to-serial bridge for RC2014 HIL rig.",
-   "sha256": "64e5a15cf2e68eb681a90df3e3951b892a2e8e14b7d75310ba178713bfd34dfd"
+   "sha256": "d213bc91bbbc2f2612e6a171e6f8bc2a1b20d03b46766e5812ee419a28f11c53"
   },
   "tools/monkey_viewer.py": {
    "rules": ["PYSEC-004"],

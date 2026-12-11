@@ -22,6 +22,11 @@ import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Protocol, Tuple
 
+from .cpnet_crypto import (
+    FNC_SEC_KEYEX,
+    FMT_SEC_REQ,
+    FMT_SEC_RESP,
+)
 from .cpnet_git import (
     CpnetGitService,
     DEFAULT_GIT_SESSION_TTL,
@@ -32,8 +37,10 @@ from .cpnet_git import (
 )
 from .cpnet_term import (
     CpnetTermService,
+    FNC_TERM_AUTH,
     FMT_EXT_REQ,
     FMT_EXT_RESP,
+    TERM_ERR_AUTH,
 )
 from .serial_driver import DEFAULT_BAUDRATE, DEFAULT_PORT_B, SerialDriver
 
@@ -278,7 +285,10 @@ def recv_packet(
             or body[-3] != ETX or body[-1] != EOT):
         if verbose:
             raw_body = body or b""
-            tag = "<timeout>" if body is None else raw_body.hex()
+            if fnc in (FNC_TERM_AUTH, FNC_SEC_KEYEX) or fmt == FMT_SEC_REQ:
+                tag = "<redacted>"
+            else:
+                tag = "<timeout>" if body is None else raw_body.hex()
             print(f"  [CP/NET] [RX] bad body ({len(raw_body)}/"
                   f"{payload_len + 4}B) fnc=0x{fnc:02X}: {tag}", flush=True)
         transport.write_all(bytes([NAK]))
@@ -858,6 +868,9 @@ class CpnetSerialServer:
         git_root: Optional[str] = None,
         git_service: Optional[CpnetGitService] = None,
         git_session_ttl: float = DEFAULT_GIT_SESSION_TTL,
+        allow_insecure_auth: bool = False,
+        psk_file: Optional[str] = None,
+        host_id_file: Optional[str] = None,
     ) -> None:
         self.bdos = CpnetHostBdos(root_dir=root_dir, server_id=server_id)
         self.term_service = term_service or CpnetTermService(
@@ -867,6 +880,9 @@ class CpnetSerialServer:
             auth_file=shell_auth_file,
             cwd=root_dir,
             allow_ext_auth=enable_git,
+            allow_insecure_auth=allow_insecure_auth,
+            psk_file=psk_file,
+            host_id_file=host_id_file,
         )
         if enable_git:
             self.term_service.allow_ext_auth = True
@@ -952,14 +968,50 @@ class CpnetSerialServer:
                 )
                 if req is None:
                     continue
-                if req.fmt == FMT_EXT_REQ:
+                if req.fmt == FMT_SEC_REQ:
+                    opened = self.term_service.open_secure_packet(
+                        req.sid, req.did, req.payload
+                    )
+                    if opened is None:
+                        resp = CpnetPacket(
+                            fmt=FMT_EXT_RESP,
+                            did=req.sid,
+                            sid=self.bdos.server_id,
+                            fnc=0,
+                            payload=bytes([TERM_ERR_AUTH]),
+                        )
+                    else:
+                        crypto, inner_fnc, inner_pl = opened
+                        if FNC_GIT_PROBE <= inner_fnc <= FNC_GIT_WORKTREE:
+                            ext_pl = self.git_service.handle_payload(
+                                req.sid, inner_fnc, inner_pl, encrypted=True
+                            )
+                        else:
+                            ext_pl = self.term_service.handle_payload(
+                                req.sid, inner_fnc, inner_pl, encrypted=True
+                            )
+                        sealed = crypto.seal(
+                            False,
+                            req.sid,
+                            self.bdos.server_id,
+                            inner_fnc,
+                            ext_pl,
+                        )
+                        resp = CpnetPacket(
+                            fmt=FMT_SEC_RESP,
+                            did=req.sid,
+                            sid=self.bdos.server_id,
+                            fnc=0,
+                            payload=sealed,
+                        )
+                elif req.fmt == FMT_EXT_REQ:
                     if FNC_GIT_PROBE <= req.fnc <= FNC_GIT_WORKTREE:
                         ext_pl = self.git_service.handle_payload(
-                            req.sid, req.fnc, req.payload
+                            req.sid, req.fnc, req.payload, encrypted=False
                         )
                     else:
                         ext_pl = self.term_service.handle_payload(
-                            req.sid, req.fnc, req.payload
+                            req.sid, req.fnc, req.payload, encrypted=False
                         )
                     resp = CpnetPacket(
                         fmt=FMT_EXT_RESP,
@@ -1064,6 +1116,24 @@ def main() -> int:
         ),
     )
     parser.add_argument(
+        "--allow-insecure-auth",
+        action="store_true",
+        help=(
+            "Permit legacy unencrypted FMT=0x80 XOR auth/RPCs "
+            "(disabled by default; CP/NET-SEC v2.0 is mandatory)."
+        ),
+    )
+    parser.add_argument(
+        "--psk-file",
+        default=None,
+        help="Optional 0600 32-byte/hex PSK file for mutual authentication.",
+    )
+    parser.add_argument(
+        "--host-id-file",
+        default=None,
+        help="Optional 0600 32-byte host identity seed for stable Host ID.",
+    )
+    parser.add_argument(
         "-v", "--verbose",
         action="store_true",
         help="Log every CP/NET packet, RX error, and TX retry.",
@@ -1082,6 +1152,9 @@ def main() -> int:
         enable_git=args.enable_git,
         git_root=args.git_root,
         git_session_ttl=args.git_session_ttl,
+        allow_insecure_auth=args.allow_insecure_auth,
+        psk_file=args.psk_file,
+        host_id_file=args.host_id_file,
     )
     stop_now = threading.Event()
 
