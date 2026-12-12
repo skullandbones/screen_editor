@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 173 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 175 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.172 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.174 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3627,6 +3627,52 @@ have been resolved and archived.
       stage `SHORT34.TXT` on the 256 KB `A:` RAM disk (`RAMDRIVE=OFF`) so swap
       exhaustion verifies clamping, `File Truncated` modals, and zero data
       loss. Verified all 4 suites PASS.
+
+  - [x] **Bug 2.1.173: `FILEMGR.PRL` `PROBE_VFS_PROVIDER` Locks Unprobed HBIOS
+    Unit `2` and Returns Empty `VFS:/` Listing (`Files:0`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 RomWBW CP/M-80 (`FILEMGR.PRL` +
+      `FATFS.PRL`) — `plugins/filemgr.asm`.
+    - *Reference*: `plugins/filemgr.asm` (`PROBE_VFS_PROVIDER`),
+      `plugins/fat/source/diskio.c`, `tests/test_filemgr_vfs.py`.
+    - *Symptom*: Opening `FILEMGR.PRL` with `FATFS.PRL` resident displayed
+      `VFS:U2/` in the Tree Pane; switching to `VFS:/` via `[L]og` showed
+      `(No matching files)` (`Files:0 Tag:0`) even when a valid FAT16 volume
+      was attached on SD Unit `4`.
+    - *Root Cause*: `PROBE_VFS_PROVIDER` called `VFS_CMD_GET_DEF_UNIT` (8)
+      before any mount, returning the unprobed default `s_hbios_unit = 2`.
+      `SCAN_VFS_DIR` then passed `unit = 2` to `VFS_CMD_LIST_DIR`, setting
+      `s_unit_configured = 1` in `FATFS.PRL` and suppressing `disk_initialize()`
+      auto-probing of HBIOS units `2..7`.
+    - *Resolution*: Updated `PROBE_VFS_PROVIDER` in `plugins/filemgr.asm` to
+      call `VFS_CMD_PROBE_MOUNT` (`0`, `unit=0xFF`) first so `FATFS.PRL` /
+      `NEXTFS.PRL` auto-probes and mounts the active unit (Unit `4`), falling
+      back to `VFS_CMD_GET_DEF_UNIT` only if no FAT media is mounted. Verified
+      `tests/test_filemgr_vfs.py` (`51.31s`, all 6 steps) and
+      `tests/test_filemgr_cpnet_emu.py` (`98.68s`) PASS.
+
+  - [x] **Bug 2.1.174: Tier 3 Emulator Suites Harness Races and `GITSIM` Drift
+    (`D3`, `E1`, `F1`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 RomWBW CP/M-80 emulator regression suites
+      (`tests/test_filemgr_vfs.py`, `tests/test_cpm_diff_3000_lines.py`,
+      `tests/test_git_plugin_emu.py`).
+    - *Reference*: Tier 3 emulator validation sweep (`12/12` suites).
+    - *Symptom*: `test_filemgr_vfs.py` matched `80x24` on the intermediate
+      Splash redraw before dynamic `FILEMGR.PRL` loaded;
+      `test_cpm_diff_3000_lines.py` timed out at `15.0s` during 32 KB bank
+      eviction + dynamic `DIFF.PRL` load (`17.6s`) and split `C0:` across
+      `read_until`; `test_git_plugin_emu.py` rejected `1,241 B` `GITSIM` with a
+      stale `768 B` check and received `GIT -I` echo responses instead of
+      checkout/sync output.
+    - *Root Cause*: Test harness timing and shared `GITSIM` responder drifted
+      behind dynamic plugin loading and `GIT -I` echo additions in
+      `tests/test_git_com_emu.py`.
+    - *Resolution*: Updated `test_filemgr_vfs.py` Step 3 to wait on `VFS:U`
+      (`35.0s`), updated `test_cpm_diff_3000_lines.py` Step 5 to wait on
+      `[TAB]=Select File` (`45.0s`), and relocated `GITSIM` in
+      `test_git_plugin_emu.py` to `0xD000` (above `SE.COM` BSS, below BDOS
+      `0xD800`) with direct `LAUNCH_SE` chaining and checkout/sync routing.
+      Verified `D3` (`51.31s`), `E1` (`149.42s`), and `F1` (`116.81s`) PASS
+      (Tier 3 `12/12` PASS).
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
