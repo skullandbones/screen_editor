@@ -74,7 +74,7 @@ KEY_CTRL_Z		EQU	26	; Open Plugin Manager Screen
 KEY_ESC			EQU	27	; Escape prefix / Cancel dialog
 KEY_DEL			EQU	127	; Rubout / Delete character
 
-ESC_TIMEOUT_LOOPS	EQU	5000	; Escape debounce timeout (~15-20ms)
+ESC_TIMEOUT_LOOPS	EQU	1000	; Escape debounce (~170ms@7.37MHz)
 
 ;------------------------------------------------------------------------------
 ; Modal Confirmation Action Codes

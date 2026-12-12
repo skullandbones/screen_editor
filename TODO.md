@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 0 Open (176 Bugs Resolved;
+- **Status**: Active / 0 Open (180 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.174 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.178 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3678,6 +3678,86 @@ have been resolved and archived.
       `0xD800`) with direct `LAUNCH_SE` chaining and checkout/sync routing.
       Verified `D3` (`51.31s`), `E1` (`149.42s`), and `F1` (`116.81s`) PASS
       (Tier 3 `12/12` PASS).
+
+  - [x] **Bug 2.1.175: `SE.COM` `ESC_TIMEOUT_LOOPS` ~850 ms Key-Swallow Stall
+    & `DCT_DRAIN_LOOP` Control-Byte Timeout Reset [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL
+      (`src/include/config.inc`, `src/core/editor.asm`).
+    - *Reference*: `ESC_TIMEOUT_LOOPS` (`src/include/config.inc:77`),
+      `DCT_DRAIN_LOOP` / `DCT_GOT_BYTE` (`src/core/editor.asm:425-448`);
+      `tests/hil/test_monkey_chaos_soak_hil.py` Step 2.
+    - *Symptom*: Pressing standalone `ESC` or receiving a truncated SS3/CSI
+      sequence (`\x1bO`) stalled input for ~850 ms on 7.37 MHz RC2014 silicon
+      and silently swallowed any hotkey pressed within that window. Sending a
+      control byte (`0x1B`, `0x0D`) during `DCT_DRAIN_LOOP` reset the timer
+      instead of aborting the drain.
+    - *Root Cause*: `ESC_TIMEOUT_LOOPS = 5000` executed 5,000 bank-switched
+      RomWBW `BIOS_CONST_VEC` calls (~850 ms at 7.37 MHz, vs. commented
+      15–20 ms), and `DCT_GOT_BYTE` treated all bytes `< 'A'` (including C0
+      control bytes `< 0x20`) as CSI parameter bytes.
+    - *Resolution*: Lowered `ESC_TIMEOUT_LOOPS` to `1000` (~170 ms at
+      7.37 MHz, >34x above 5 ms UART jitter) and tightened `DCT_GOT_BYTE` to
+      ECMA-48 (`< 0x20` aborts drain, `0x20..0x3F` loops, `>= 0x40` finishes),
+      saving 11 bytes in `SE.COM`. Verified across `30/30` 4-hour chaos soak
+      cycles (`14,681.78s`, `3,600` actions, `802` jitter CSI) on RC2014.
+
+  - [x] **Bug 2.1.176: `BEAUTIFY.PRL` Modal & Animation Key Loops Leak ESC/CSI
+    Tails Under 3 ms UART Jitter [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL
+      (`plugins/beautify.asm` -> `BEAUTIFY.PRL`).
+    - *Reference*: `DO_BEAUTIFY_ABOUT`, `BEAUTIFY_FINISHED`,
+      `BEAUTIFY_CANCELLED`, `BT_CFG_LOOP`, `DO_ANIM_STEP`, `WAIT_KEY_HYGIENIC`,
+      `CHECK_STANDALONE_ESC` (`plugins/beautify.asm`);
+      `tests/hil/test_monkey_chaos_soak_hil.py` Steps 2–3.
+    - *Symptom*: Dismissing `About BEAUTIFY.PRL` with `\x1b[A` under 3 ms UART
+      jitter leaked `'A'` into `PLUGIN.PRL` and immediately re-opened the About
+      dialog; `BEAUTIFY_FINISHED`, `BEAUTIFY_CANCELLED`, `BT_CFG_LOOP`, and
+      `DO_ANIM_STEP` similarly leaked CSI suffixes or aborted on arrow keys.
+    - *Root Cause*: All five key-wait sites invoked raw `CALL_HOST_GETKEY`
+      without draining trailing VT100 CSI/SS3 escape bytes.
+    - *Resolution*: Factored shared `CALL_HOST_VEC_BC` wrappers to preserve
+      positive TPA overlay headroom (`4,060 B`, `+4 B` TPA / `+3,840 B` Far),
+      added `WAIT_ESC_SEQ` (`600`), `CHECK_STANDALONE_ESC`, and
+      `WAIT_KEY_HYGIENIC`, and routed all five paths through them. Verified
+      across `30/30` 4-hour chaos soak cycles on physical RC2014 hardware.
+
+  - [x] **Bug 2.1.177: `PLUGIN.PRL` Uninitialized `SELECTED_SLOT` and
+    `PLUG_SCROLL_TOP` Far RAM BSS Opens Random Slot on Cold Boot [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 SRAM HIL
+      (`plugins/plugin.asm` -> `PLUGIN.PRL`).
+    - *Reference*: `DPM_CHECK_SLOT`, `SELECTED_SLOT`, `PLUG_SCROLL_TOP`
+      (`plugins/plugin.asm`); `tests/hil/test_monkey_chaos_soak_hil.py` Step 2.
+    - *Symptom*: On physical RC2014 cold power-on, opening the Plugin Manager
+      randomly positioned the cursor on an arbitrary slot (e.g. `>[15]` or
+      `>[02]`) with uninitialized scroll offset, scrolling Slots `00–07` off
+      screen. Invisible on zero-initialized emulators.
+    - *Root Cause*: `SELECTED_SLOT` and `PLUG_SCROLL_TOP` were defined in
+      uninitialized Far RAM BSS (`BSS_START + 8` / `+ 36`). Any power-on SRAM
+      value in `0..15` passed `DPM_CHECK_SLOT`'s `CP 16 / JR C,DPM_SLOT_OK`
+      check without zeroing either variable.
+    - *Resolution*: Moved `SELECTED_SLOT: DB 0` and `PLUG_SCROLL_TOP: DB 0`
+      into the binary-initialized data section of `plugins/plugin.asm` so every
+      load starts deterministically at Slot `00` / scroll `0` while preserving
+      slot selection across internal action returns. Verified across `30/30`
+      4-hour chaos soak cycles (`0` failures) on physical RC2014 hardware.
+
+  - [x] **Bug 2.1.178: `SE.COM` `CONFIG_LOOP` Exits Configuration Screen on
+    Any Arrow / CSI Escape Sequence [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`src/se.asm`,
+      `src/se_next.asm`, `src/se_next_cpm.asm`).
+    - *Reference*: `CONFIG_LOOP` (`src/se.asm:644-649`,
+      `src/se_next.asm:747-752`, `src/se_next_cpm.asm:645-650`);
+      `tests/hil/test_monkey_chaos_soak_hil.py` Step 2.
+    - *Symptom*: Pressing an arrow or extended CSI key (e.g. `\x1b[1;2D`)
+      inside the `SE.COM` Configuration screen immediately exited back to the
+      Splash Screen instead of ignoring the escape sequence.
+    - *Root Cause*: `CONFIG_LOOP` called `DRAIN_ESC_SEQUENCE` upon `KEY_ESC`
+      and jumped unconditionally to `SHOW_SPLASH_SCREEN` without testing the
+      returned `Z` flag (`Z=1` standalone ESC, `NZ` drained sequence).
+    - *Resolution*: Added `JR NZ,CONFIG_LOOP` after `CALL DRAIN_ESC_SEQUENCE`
+      across `src/se.asm`, `src/se_next.asm`, and `src/se_next_cpm.asm`.
+      Verified across `30/30` 4-hour chaos soak cycles (`80x24` and `120x40`)
+      on physical RC2014 hardware.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
