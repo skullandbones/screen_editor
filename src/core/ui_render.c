@@ -479,6 +479,32 @@ void render_status_bar(void)
 static uint8_t s_t1_top, s_t1_left, s_t1_r, s_t1_c;
 static char s_t1_ch;
 
+static const char *s_t1_tok[6] = {
+    "  type   [",
+    "Ctrl+",
+    "Application Memory",
+    "Active: Line Slots (",
+    "Press any key to continue",
+    "]  or  [^"
+};
+
+static void t1_puts(const char *s)
+{
+    uint8_t b;
+    while ((b = (uint8_t)*s++) != 0) {
+        if (b >= 0x80) {
+            b &= 0x7F;
+            while (b--) {
+                hal_console_putc(' ');
+            }
+        } else if (b <= 6) {
+            hal_console_puts(s_t1_tok[b - 1]);
+        } else {
+            hal_console_putc((char)b);
+        }
+    }
+}
+
 void render_tier1_workspace_screen(const char **lines,
                                    size_t count,
                                    size_t content_width)
@@ -509,11 +535,7 @@ void render_tier1_workspace_screen(const char **lines,
                 }
             } else if (s_t1_ch != '\0') {
                 hal_console_locate(s_t1_r, s_t1_left);
-                if (s_t1_ch == 1) {
-                    hal_console_puts("  type   [");
-                    lp++;
-                }
-                hal_console_puts(lp);
+                t1_puts(lp);
             }
         }
         hal_console_clear_eol();
@@ -584,19 +606,19 @@ static const char *s_splash_lines[] = {
     "           SE - Screen Editor",
     "",
     "\x01" "E]  or  [Enter] to edit",
-    "\x01" "N]              to new file",
-    "\x01" "O]  or  [^O]    to open file",
-    "\x01" "S]  or  [^S]    to save file",
-    "\x01" "W]  or  [^W]    to close file",
-    "\x01" "L]  or  [^L]    to goto line",
-    "\x01" "A]              for about",
-    "\x01" "M]              for memory info",
-    "\x01" "P]              for plugins",
-    "\x01" "^P]             for context plugin menu",
-    "\x01" "C]              to configure",
-    "\x01" "1]              set 80x24",
-    "\x01" "2]              set 120x40",
-    "\x01" "Q]  or  [^Q]    to exit",
+    "\x01" "N]" "\x8e" "to new file",
+    "  type   [O]  or  [^O]    to open file",
+    "  type   [S]  or  [^S]    to save file",
+    "\x01" "W\x06" "W]" "\x84" "to close file",
+    "\x01" "L\x06" "L]" "\x84" "to goto line",
+    "\x01" "A]" "\x8e" "for about",
+    "\x01" "M]" "\x8e" "for memory info",
+    "\x01" "P]" "\x8e" "for plugins",
+    "\x01" "^P]" "\x8d" "for context plugin menu",
+    "\x01" "C]" "\x8e" "to configure",
+    "\x01" "1]" "\x8e" "set 80x24",
+    "\x01" "2]" "\x8e" "set 120x40",
+    "\x01" "Q\x06" "Q]" "\x84" "to exit",
     "",
     NULL,
     NULL,
@@ -855,35 +877,37 @@ void show_splash_screen(void)
     g_need_screen_render = 1;
 }
 
+#ifndef __CPM__
 static const char s_press_any_key[] =
     "                          Press any key to continue";
+#endif
 static const char s_eq[] = "=";
 static const char s_dash[] = "-";
 
 #ifdef __CPM__
 static const char *s_help_lines[22] = {
-  s_eq,
-  "                               EDITOR MODE KEYS",
-  s_eq,
-  " FILE:",
-  "    Ctrl+O: Open File Ctrl+S: Save",
-  "    Ctrl+W: Close  Ctrl+Q: Quit",
-  "    Ctrl+K: Help   Ctrl+P: Plugins",
-  "    Ctrl+Y Beautify text",
-  " NAV & SEARCH:",
-  "    Arrows Ctrl+A / Home: Start",
-  "    Ctrl+U / PgUp Ctrl+E / End",
-  "    Ctrl+V / PgDn Ctrl+T: Top",
-  "    Ctrl+L: Line  Ctrl+G: End",
-  "    Ctrl+F: Find  Ctrl+N: Next",
-  "    Ctrl+R: Repl  Ctrl+I: Case",
-  " EDIT & BLOCK:",
-  "    Ins: Insert   New line / Lock",
-  "    Delete / Ctrl+D  Ctrl+B: Blk",
-  "    Ctrl+C / Ctrl+X Copy / Move block",
-  "",
-  s_dash,
-  s_press_any_key
+    s_eq,
+    "\x9f" "EDITOR MODE KEYS",
+    s_eq,
+    " FILE:",
+    "\x84" "Ctrl+O: Open File " "\x02" "S: Save",
+    "\x84\x02" "W: Close  " "\x02" "Q: Quit",
+    "\x84\x02" "K: Help" "\x83\x02" "P: Plugins",
+    "\x84" "Ctrl+Y Beautify text",
+    " NAV & SEARCH:",
+    "\x84" "Arrows " "\x02" "A / Home: Start",
+    "\x84" "Ctrl+U / PgUp " "\x02" "E / End",
+    "\x84" "Ctrl+V / PgDn " "\x02" "T: Top",
+    "\x84\x02" "L: Line  " "\x02" "G: End",
+    "\x84\x02" "F: Find  " "\x02" "N: Next",
+    "\x84\x02" "R: Repl  " "\x02" "I: Case",
+    " EDIT & BLOCK:",
+    "\x84" "Ins: Insert" "\x83" "New line / Lock",
+    "\x84" "Delete / Ctrl+D  " "\x02" "B: Blk",
+    "\x84" "Ctrl+C / Ctrl+X Copy / Move block",
+    "",
+    s_dash,
+    "\x9a\x05"
 };
 #else
 static const char *s_help_lines[21] = {
@@ -919,6 +943,19 @@ static const char *s_help_lines[21] = {
 };
 #endif
 
+#ifdef __CPM__
+static const char *s_about_lines[9] = {
+    "\x8f" "SE - Screen Editor",
+    "\x89" "version 1.4.0 (2026-12-05) (C)",
+    "\x91" "by Dean Jenkins",
+    "",
+    "  Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
+    "",
+    "\x83" "Open source software under the MIT License",
+    "",
+    "\x8c\x05"
+};
+#else
 static const char *s_about_lines[9] = {
     "               SE - Screen Editor",
     "         version 1.4.0 (2026-12-05) (C)",
@@ -930,6 +967,7 @@ static const char *s_about_lines[9] = {
     "",
     s_press_any_key + 14
 };
+#endif
 
 #ifdef __CPM__
 static void show_tier1_screen(const char **lines, uint8_t count,
@@ -994,7 +1032,7 @@ static const char *s_cfg_lines[11] = {
     "4. Tab Width        : ",
     "5. Plugin Manager   : ",
     "",
-    ""
+    "[1-5]=Toggle Option  [S]=Save Config  [ESC]=Exit"
 };
 
 static void cfg_put_val(uint8_t row_off, uint8_t col_off, const char *val)
@@ -1023,7 +1061,6 @@ static void render_config_content(void)
         "Demand" :
         ((g_config.plugin_mode == PLUGIN_MODE_DISABLED) ?
          "Disabled" : "Autoload"));
-    cfg_put_val(10, 0, "[1-5]=Toggle Option  [S]=Save Config  [ESC]=Exit");
 }
 #else
 static char s_cfg_line_bufs[11][80];
@@ -1176,20 +1213,26 @@ void show_config_screen(void)
 
 #ifdef __CPM__
 static const char s_mem_l13_16k[] =
-    "13    8Dh    32K    Application Memory      Active: 16K Line Slot Table";
+    "13" "\x84" "8Dh" "\x84" "32K" "\x84\x03\x86"
+    "Active: 16K Line Slot Table";
 static const char s_mem_l14[] =
-    "14    8Eh    32K    CP/M 2.2 TPA & Base     Active: SE Program & Cache";
+    "14" "\x84" "8Eh" "\x84" "32K" "\x84" "CP/M 2.2 TPA & Base" "\x85"
+    "Active: SE Program & Cache";
+
+static const char s_mem_pak[] = "\x94\x05";
 
 static const char *s_mem_lines[10] = {
     "SE.COM - Extended Memory Map",
     "HBIOS: RomWBW v3.4 | OS: CP/M 2.2 | RAM: 512 KB (16x32K) | SE: 192 KB",
     "",
-    "Bank  Phys   Size   System / OS Role        SE.COM Usage",
-    "00    80h    32K    HBIOS System Firmware   Reserved: Protected HBIOS",
-    "01    81h    32K    RAM Disk (MD0:)         Preserved: RAM Disk Active",
+    "Bank  Phys" "\x83" "Size" "\x83" "System / OS Role" "\x88" "SE.COM Usage",
+    "00" "\x84" "80h" "\x84" "32K" "\x84" "HBIOS System Firmware" "\x83"
+    "Reserved: Protected HBIOS",
+    "01" "\x84" "81h" "\x84" "32K" "\x84" "RAM Disk (MD0:)" "\x89"
+    "Preserved: RAM Disk Active",
     s_mem_l13_16k,
     s_mem_l14,
-    s_press_any_key + 6,
+    s_mem_pak,
     NULL
 };
 
@@ -1197,17 +1240,15 @@ void show_mem_info_screen(void)
 {
     if (g_config.lines_mode == 1) {
         s_mem_lines[6] =
-            "12    8Ch    32K    Application Memory      "
-            "Active: Line Slots (16K..32K)";
+            "12" "\x84" "8Ch" "\x84" "32K" "\x84\x03\x86\x04" "16K..32K)";
         s_mem_lines[7] =
-            "13    8Dh    32K    Application Memory      "
-            "Active: Line Slots (0..16K)";
+            "13" "\x84" "8Dh" "\x84" "32K" "\x84\x03\x86\x04" "0..16K)";
         s_mem_lines[8] = s_mem_l14;
-        s_mem_lines[9] = s_press_any_key + 6;
+        s_mem_lines[9] = s_mem_pak;
     } else {
         s_mem_lines[6] = s_mem_l13_16k;
         s_mem_lines[7] = s_mem_l14;
-        s_mem_lines[8] = s_press_any_key + 6;
+        s_mem_lines[8] = s_mem_pak;
     }
     show_tier1_screen(s_mem_lines,
                       (g_config.lines_mode == 1) ? 10 : 9,
