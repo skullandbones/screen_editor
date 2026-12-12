@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 171 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 173 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.170 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.172 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3582,6 +3582,51 @@ have been resolved and archived.
       Help screen status bar, and updated `120x40` Plugin Manager padding to
       `7` top / `8` bottom. Verified `tests/test_screen_consistency.py` PASS
       100% across both `80x24` and `120x40` modes.
+
+  - [x] **Bug 2.1.171: `tests/hil/cpnet_server.py` Unconditional `serial_driver`
+    Import Breaks Headless CP/NET Suites Without `pyserial` [FIXED]**:
+    - *Hardware / Platform*: RC2014 RomWBW emulator CP/NET suites
+      (`tests/test_cpnet_fault_injection.py`, `tests/test_cpnet_sec_e2e.py`).
+    - *Reference*: `tests/hil/cpnet_server.py`, `tests/hil/serial_driver.py`.
+    - *Symptom*: Importing `CPNetServer` crashed immediately with
+      `AttributeError: 'NoneType' object has no attribute 'Serial'` inside
+      `tests/hil/serial_driver.py:118` whenever `pyserial` was not installed,
+      blocking headless PTY/socket CP/NET emulator tests.
+    - *Root Cause*: `tests/hil/cpnet_server.py` unconditionally imported
+      `serial_driver` at module load time even when no hardware serial port
+      was used. `tests/hil/serial_driver.py` is SHA-256 pinned in
+      `security_policy.json`.
+    - *Resolution*: Guarded the optional `serial_driver` import in
+      `tests/hil/cpnet_server.py` (`try/except (ImportError, AttributeError)`),
+      raising a clear `RuntimeError` only if serial-port mode is requested.
+      Verified `tests/test_cpnet_fault_injection.py` (`31.12s`) and
+      `tests/test_cpnet_sec_e2e.py` (`226.25s`, 8/8 steps) PASS.
+
+  - [x] **Bug 2.1.172: Tier 2 Emulator Suites Stale Expectations (`A3`, `A4`,
+    `C4`, `C5`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 RomWBW CP/M-80 emulator regression suites
+      (`tests/test_plugin_slots.py`, `tests/test_splash_plugin_load_crash.py`,
+      `tests/test_long_lines.py`, `tests/test_oversized_guard.py`).
+    - *Reference*: Tier 2 emulator validation sweep.
+    - *Symptom*: Four Tier 2 suites failed against current canonical `SE.COM`:
+      `test_plugin_slots.py` expected preloaded resident 4KB slots and single-
+      digit `Unload Slot 3?`; `test_splash_plugin_load_crash.py` waited for
+      legacy `[Up]/[Down]=Select`; `test_long_lines.py` assumed `120x40`
+      default geometry and pressed `'2'` to select `80x24`; and
+      `test_oversized_guard.py` generated 3,400 lines on `C:` expecting legacy
+      3,072/3,328 truncation despite swap-backed 16K line capacity.
+    - *Root Cause*: Test harnesses drifted behind 16-slot dynamic plugin
+      defaults, canonical footer spacing, `80x24` default geometry (`[1]` /
+      `[2]` hotkeys), and Phase 4 swap paging.
+    - *Resolution*: Updated `test_plugin_slots.py` to use an isolated sparse
+      disk copy with resident `WORDCNT.OVL`/`ROT13.PRL`, promote 8K/16K/32K
+      plugins via `'m'`, and check `Unload Slot 02?`; updated
+      `test_splash_plugin_load_crash.py` to wait for `[Up]   [Down]=Select`;
+      updated `test_long_lines.py` to select `120x40` (`'2'`) for Part 1 and
+      `80x24` (`'1'`) for Part 2; and updated `test_oversized_guard.py` to
+      stage `SHORT34.TXT` on the 256 KB `A:` RAM disk (`RAMDRIVE=OFF`) so swap
+      exhaustion verifies clamping, `File Truncated` modals, and zero data
+      loss. Verified all 4 suites PASS.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
@@ -8655,7 +8700,7 @@ have been resolved and archived.
   Abstraction Layer (`src/hal/cpm/`), z88dk cross-compiler toolchain (`+cpm`).
 - **Build Target**: `make sec-cpm` (or `make SEC.COM`).
 - **Status**: Active / All Identified Defects Resolved (Bugs 2.8.1–2.8.6,
-  2.8.8–2.8.105 Resolved; Bug 2.8.7 Rejected).
+  2.8.8–2.8.106 Resolved; Bug 2.8.7 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md & SE.COM Parity)**:
   - [x] **Bug 2.8.1: Full-Screen Redraw on Keystrokes in Directory Browser**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 7.7, 7.10, 8.3;
@@ -10625,6 +10670,34 @@ have been resolved and archived.
       startup in `src/sec_cpm.c` and restored `bdos(32, s_orig_cpm_user)` at
       `clean_exit_sp:`. Verified User `0` restoration (`DIR SEC.COM`) across
       11/11 cycles (`3,786.83s`) on physical RC2014 hardware.
+
+  - [x] **Bug 2.8.106: `SEC.COM` Z80 Stack-vs-BSS Collision Crash at Boot
+    (`BSS_END=0xCFFA` Below `REGISTER_SP=0xD000`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (`SEC.COM`) — `src/sec_cpm.c`,
+      `src/core/ui_render.c`, `check_ccp.py`.
+    - *Reference*: `tests/test_ccp_stack_preservation.py`,
+      `tests/test_sanity.py --sec`, `tests/test_sec_help_screen.py`.
+    - *Symptom*: Launching `SEC.COM` on RomWBW immediately crashed back to the
+      `C>` warm-boot prompt before rendering the splash screen, failing
+      `test_ccp_stack_preservation.py` and `test_sanity.py --sec`.
+    - *Root Cause*: Growth in `SEC.COM` pushed `BSS_END` to `0xCFFA`, leaving
+      only `6 B` below `REGISTER_SP=0xD000` while z88dk CRT also subtracted
+      `64 B` from `SP` for unused `atexit()` handlers. `plugin_init_registry()`
+      zeroed `_g_plugin_registry` (`$CDF4..$CFF4`) directly over the active Z80
+      call stack, overwriting its return address with `0x0000`. `check_ccp.py`
+      only enforced `BSS_END <= 0xD000` and missed the stack-clearance floor.
+    - *Resolution*: Added `#pragma output CLIB_EXIT_STACK_SIZE = 0` in
+      `src/sec_cpm.c` (reclaiming `64 B` of runtime stack and removing
+      `exit_vars` BSS), added CP/M-only `t1_puts()` space-RLE/token expansion
+      in `src/core/ui_render.c` (preserving all binary-scanned Help/About/
+      Splash/Config strings; `SEC.COM` `51,073 B`, `BSS_END=0xCEA9`,
+      `+343 B` stack headroom), and enforced `MIN_EXTERNAL_STACK_BYTES = 256`
+      in `check_ccp.py`. Verified `check_ccp.py`,
+      `test_ccp_stack_preservation.py`, `test_sanity.py --sec`,
+      `test_sec_help_screen.py`, `test_sec_help_spacing.py`,
+      `test_sec_config_layout.py`, `test_sec_splash_metadata.py`,
+      `test_sec_tpa_headroom.py`, `test_shell_terminal_restore.py --c`, and
+      `test_directory_navigation.py --c` all PASS.
 
 ### 2.9 Profile 9: Linux Native Pascal Profile (`ports/pascal/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
