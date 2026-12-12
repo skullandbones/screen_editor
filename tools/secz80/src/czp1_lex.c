@@ -107,7 +107,7 @@ static void macro_define(const char *name, const char *val)
             return;
         }
         m = &s_macros[s_macro_count++];
-        cz_b_strcpy(m->name, name, MAX_IDENT);
+        m->name = name_intern(name);
     }
     len = cz_b_strlen(val);
     if (s_macro_used + len + 2 >= MAX_MACRO_POOL) {

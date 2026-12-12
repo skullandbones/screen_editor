@@ -51,6 +51,7 @@ static int run_p1(const char *in_path, const char *out_path)
     g_field_count = 0;
     g_enum_count = 0;
     g_typedef_count = 0;
+    name_pool_reset();
     str_pool_reset();
 
     if (g_cpu_z180) flags |= IR_FLG_Z180;

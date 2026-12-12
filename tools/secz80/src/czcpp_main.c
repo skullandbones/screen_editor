@@ -8,8 +8,8 @@
 #include "cz80_obj.h"
 
 #ifdef __CPM__
-#define CPP_MAX_MACS    80
-#define CPP_POOL_SZ     3072
+#define CPP_MAX_MACS    160
+#define CPP_POOL_SZ     4096
 #define CPP_LINE_SZ     256
 #define CPP_OUT_SZ      512
 #define CPP_INC_DEPTH   4

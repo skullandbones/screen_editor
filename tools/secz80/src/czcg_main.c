@@ -689,7 +689,21 @@ static int run_pass1(const char *in_path)
             out_c('_'); out_s(s_strbuf); out_s(":\n");
             if (a & IR_FN_NAKED) break;
             out_s("\tPUSH\tIX\n\tLD\tIX, 0\n\tADD\tIX, SP\n");
-            if ((a & IR_FN_FASTCALL) && b == 1) {
+            if (a & IR_FN_VARARG) {
+                unsigned int fb = (unsigned int)b;
+                out_s("\tEX\tDE, HL\n\tPUSH\tIX\n\tPOP\tHL\n"
+                      "\tADD\tHL, DE\n\tLD\tDE, ");
+                out_hex4((unsigned int)(4 - (int)fb) & 0xFFFFU);
+                out_s("\n\tADD\tHL, DE\n\tPUSH\tHL\n");
+                if (fb > 0) {
+                    out_s("\tEX\tDE, HL\n\tLD\tHL, ");
+                    out_hex4((unsigned int)(-(int)fb) & 0xFFFFU);
+                    out_s("\n\tADD\tHL, SP\n\tLD\tSP, HL\n"
+                          "\tEX\tDE, HL\n\tLD\tBC, ");
+                    out_hex4(fb);
+                    out_s("\n\tLDIR\n");
+                }
+            } else if ((a & IR_FN_FASTCALL) && b == 1) {
                 out_s("\tPUSH\tHL\n");
             } else if ((s_flags & IR_FLG_RELOC) && c && b >= 1) {
                 s_need_argv = 1;

@@ -13,10 +13,11 @@
 #ifdef __CPM__
 #define MAX_IDENT       18
 #define MAX_STR_LIT     96
-#define MAX_SYMS        64
+#define MAX_SYMS        128
 #define MAX_LOCALS      28
-#define MAX_MACROS      28
-#define MAX_MACRO_POOL  384
+#define MAX_MACROS      48
+#define MAX_MACRO_POOL  512
+#define NAME_POOL_SZ    1536
 #define MAX_STR_POOL    640
 #define MAX_STR_ENTS    40
 #define MAX_STRUCTS     12
@@ -33,6 +34,7 @@
 #define MAX_LOCALS      64
 #define MAX_MACROS      64
 #define MAX_MACRO_POOL  2048
+#define NAME_POOL_SZ    8192
 #define MAX_STR_POOL    4096
 #define MAX_STR_ENTS    192
 #define MAX_STRUCTS     32
@@ -202,7 +204,7 @@ typedef struct {
 
 /* Global/function symbol entry */
 typedef struct {
-    char          name[MAX_IDENT];
+    const char   *name;
     unsigned int  type;
     unsigned char sclass;
     unsigned char nparams;
@@ -215,7 +217,7 @@ typedef struct {
 
 /* Local/parameter symbol entry */
 typedef struct {
-    char          name[MAX_IDENT];
+    const char   *name;
     unsigned int  type;
     unsigned char sclass;
     int           offset;
@@ -225,7 +227,7 @@ typedef struct {
 
 /* Struct / union definition */
 typedef struct {
-    char          name[MAX_IDENT];
+    const char   *name;
     unsigned int  size;
     unsigned char is_union;
     unsigned char field_start;
@@ -234,7 +236,7 @@ typedef struct {
 
 /* Struct / union field entry */
 typedef struct {
-    char          name[MAX_IDENT];
+    const char   *name;
     unsigned int  type;
     unsigned int  offset;
     unsigned int  arr_len;
@@ -245,13 +247,13 @@ typedef struct {
 
 /* Enum constant entry */
 typedef struct {
-    char          name[MAX_IDENT];
+    const char   *name;
     int           val;
 } EnumVal;
 
 /* Typedef alias entry (supports nested ptr/array/fnptr declarators) */
 typedef struct {
-    char          name[MAX_IDENT];
+    const char   *name;
     unsigned int  type;
     unsigned int  arr_len;
     unsigned int  arr_dim2;
@@ -259,13 +261,13 @@ typedef struct {
 
 /* Per-function goto label */
 typedef struct {
-    char          name[MAX_IDENT];
+    const char   *name;
     unsigned int  lbl_id;
 } GotoLbl;
 
 /* Macro entry */
 typedef struct {
-    char          name[MAX_IDENT];
+    const char   *name;
     unsigned int  pool_off;
     unsigned char active;
 } Macro;
@@ -388,6 +390,8 @@ int          add_string_lit(const char *s);
 void         emit_ir_strings(void);
 
 /* Symbol & aggregate helpers (czp1_stmt.c) */
+void        name_pool_reset(void);
+const char *name_intern(const char *s);
 Sym        *sym_find(const char *name);
 Sym        *sym_add(const char *name, unsigned int type, unsigned char sc);
 LocalSym   *local_find(const char *name);

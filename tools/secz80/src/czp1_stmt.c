@@ -39,7 +39,40 @@ static unsigned int  s_def_lbl = 0;
 static unsigned char s_in_switch = 0;
 static unsigned int  s_static_seq = 0;
 
+static char          s_npool[NAME_POOL_SZ];
+static unsigned int  s_npool_used = 1;
+
 static void parse_stmt(void);
+
+void name_pool_reset(void)
+{
+    s_npool[0] = 0;
+    s_npool_used = 1;
+}
+
+const char *name_intern(const char *s)
+{
+    unsigned int pos = 1, len = 0;
+    char *dst;
+
+    if (!s || !s[0]) return &s_npool[0];
+    while (pos < s_npool_used) {
+        const char *e = &s_npool[pos];
+        if (cz_b_strcmp(e, s) == 0) return e;
+        while (s_npool[pos]) pos++;
+        pos++;
+    }
+    while (s[len] && len + 1 < MAX_IDENT) len++;
+    if (s_npool_used + len + 1 > NAME_POOL_SZ) {
+        p1_err_msg("npool full");
+        return &s_npool[0];
+    }
+    dst = &s_npool[s_npool_used];
+    for (pos = 0; pos < len; pos++) dst[pos] = s[pos];
+    dst[len] = 0;
+    s_npool_used += len + 1;
+    return dst;
+}
 
 /* Symbol & tag lookup tables */
 Sym *sym_find(const char *name)
@@ -66,7 +99,7 @@ Sym *sym_add(const char *name, unsigned int type, unsigned char sc)
         return &g_syms[0];
     }
     s = &g_syms[g_sym_count++];
-    cz_b_strcpy(s->name, name, MAX_IDENT);
+    s->name = name_intern(name);
     s->type = type;
     s->sclass = sc;
     s->nparams = 0;
@@ -96,7 +129,7 @@ LocalSym *local_add(const char *name, unsigned int type, unsigned char sc,
         return &g_locals[0];
     }
     ls = &g_locals[g_local_count++];
-    cz_b_strcpy(ls->name, name, MAX_IDENT);
+    ls->name = name_intern(name);
     ls->type = type;
     ls->sclass = sc;
     ls->offset = off;
@@ -139,7 +172,7 @@ static void typedef_add(const char *name, unsigned int type,
         }
     }
     if (g_typedef_count >= MAX_TYPEDEFS) { p1_err_msg("td full"); return; }
-    cz_b_strcpy(g_typedefs[g_typedef_count].name, name, MAX_IDENT);
+    g_typedefs[g_typedef_count].name = name_intern(name);
     g_typedefs[g_typedef_count].type = type;
     g_typedefs[g_typedef_count].arr_len = d1;
     g_typedefs[g_typedef_count++].arr_dim2 = d2;
@@ -281,7 +314,7 @@ static void add_struct_field(StructDef *sd, const char *fname,
     FieldDef *f;
     if (g_field_count >= MAX_FIELDS) { p1_err_msg("fld full"); return; }
     f = &g_fields[g_field_count++];
-    cz_b_strcpy(f->name, fname, MAX_IDENT);
+    f->name = name_intern(fname);
     f->type = ft;
     f->offset = off;
     f->arr_len = alen;
@@ -315,7 +348,7 @@ unsigned int parse_struct_or_union(int is_union)
             }
             tag = (int)g_struct_count++;
             sd = &g_structs[tag];
-            cz_b_strcpy(sd->name, tag_name, MAX_IDENT);
+            sd->name = name_intern(tag_name);
             sd->is_union = (unsigned char)is_union;
             sd->size = 0;
             sd->field_start = 0;
@@ -332,7 +365,7 @@ unsigned int parse_struct_or_union(int is_union)
         tag = (int)g_struct_count++;
     }
     sd = &g_structs[tag];
-    cz_b_strcpy(sd->name, tag_name, MAX_IDENT);
+    sd->name = name_intern(tag_name);
     sd->is_union = (unsigned char)is_union;
     sd->field_start = (unsigned char)g_field_count;
     sd->field_count = 0;
@@ -407,7 +440,7 @@ void parse_enum_spec(void)
         lex_next();
         if (lex_match(TOK_ASSIGN)) next_val = (int)parse_const_expr();
         if (g_enum_count < MAX_ENUMS) {
-            cz_b_strcpy(g_enums[g_enum_count].name, ename, MAX_IDENT);
+            g_enums[g_enum_count].name = name_intern(ename);
             g_enums[g_enum_count++].val = next_val;
         } else {
             p1_err_msg("en full");
@@ -425,7 +458,7 @@ static unsigned int goto_find_or_add(const char *name)
         if (cz_b_strcmp(s_gotos[i].name, name) == 0) return s_gotos[i].lbl_id;
     }
     if (s_goto_count >= MAX_GOTOS) { p1_err_msg("gt full"); return 0; }
-    cz_b_strcpy(s_gotos[s_goto_count].name, name, MAX_IDENT);
+    s_gotos[s_goto_count].name = name_intern(name);
     s_gotos[s_goto_count].lbl_id = new_label();
     return s_gotos[s_goto_count++].lbl_id;
 }
@@ -1214,12 +1247,20 @@ static void parse_func_def(Sym *fn, unsigned char fn_flags)
     ir_u8(IR_FUNC_BEGIN);
     ir_str(fn->name);
     ir_u8(fn->fn_flags & (IR_FN_FASTCALL | IR_FN_NAKED | IR_FN_VARARG));
-    ir_u8((unsigned char)np);
+    ir_u8((unsigned char)((fn->fn_flags & FN_VARARG) ? total_pbytes : np));
     ir_u8(is_main);
     ir_u8(ty_to_ir(fn->type));
 
     if (!(fn->fn_flags & FN_NAKED)) {
-        if ((fn->fn_flags & FN_FASTCALL) && np == 1) {
+        if (fn->fn_flags & FN_VARARG) {
+            g_local_bytes = 2 + (int)total_pbytes;
+            for (i = 0; i < np; i++) {
+                unsigned int psz = ty_is_long(ptypes[i]) ? 4 : 2;
+                cum += psz;
+                local_add(pnames[i], ptypes[i], SC_PARAM,
+                          -2 - (int)cum, 0, pdim2[i]);
+            }
+        } else if ((fn->fn_flags & FN_FASTCALL) && np == 1) {
             g_local_bytes = 2;
             local_add(pnames[0], ptypes[0], SC_PARAM, -2, 0, pdim2[0]);
         } else {

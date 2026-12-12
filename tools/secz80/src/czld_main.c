@@ -13,7 +13,7 @@
 #define LD_MAX_MSYMS   384
 #define LD_MAX_RELS    768
 #define LD_MAX_INPUTS  12
-#define LD_MAX_ARCH    48
+#define LD_MAX_ARCH    128
 #else
 #define LD_MAX_CODE    32768
 #define LD_MAX_DATA    16384
@@ -147,22 +147,12 @@ static int read_obj_syms(CzFile *f, unsigned int cnt)
     return 1;
 }
 
-static int load_obj_stream(CzFile *f, const CzObjHdr *oh)
+static int commit_obj_stream(CzFile *f, const CzObjHdr *oh)
 {
     unsigned int cbase = s_code_sz;
     unsigned int dbase = s_data_sz;
     unsigned int bbase = s_bss_sz;
     unsigned int i;
-
-    if (cbase + oh->code_sz > LD_MAX_CODE ||
-        dbase + oh->data_sz > LD_MAX_DATA) {
-        cz_con_puts("SEZLD: image buffer overflow\n");
-        s_err_cnt++;
-        return 0;
-    }
-    if (!czf_read(f, s_code + cbase, oh->code_sz)) return 0;
-    if (!czf_read(f, s_data + dbase, oh->data_sz)) return 0;
-    if (!read_obj_syms(f, oh->sym_cnt)) return 0;
 
     /* Register globals & externs */
     for (i = 0; i < oh->sym_cnt; i++) {
@@ -235,6 +225,38 @@ static int load_obj_stream(CzFile *f, const CzObjHdr *oh)
     return 1;
 }
 
+static int load_obj_stream(CzFile *f, const CzObjHdr *oh)
+{
+    if (s_code_sz + oh->code_sz > LD_MAX_CODE ||
+        s_data_sz + oh->data_sz > LD_MAX_DATA) {
+        cz_con_puts("SEZLD: image buffer overflow\n");
+        s_err_cnt++;
+        return 0;
+    }
+    if (!czf_read(f, s_code + s_code_sz, oh->code_sz)) return 0;
+    if (!czf_read(f, s_data + s_data_sz, oh->data_sz)) return 0;
+    if (!read_obj_syms(f, oh->sym_cnt)) return 0;
+    return commit_obj_stream(f, oh);
+}
+
+static int has_unresolved(void)
+{
+    unsigned int i;
+    for (i = 0; i < s_gsym_cnt; i++) {
+        if (s_gsyms[i].referenced && !s_gsyms[i].defined) {
+            if (cz_b_strcmp(s_gsyms[i].name, "__code_end") == 0 ||
+                cz_b_strcmp(s_gsyms[i].name, "__data_end") == 0 ||
+                cz_b_strcmp(s_gsyms[i].name, "__bss_start") == 0 ||
+                cz_b_strcmp(s_gsyms[i].name, "__bss_end") == 0 ||
+                cz_b_strcmp(s_gsyms[i].name, "__bss_size") == 0) {
+                continue;
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int load_obj_file(const char *path)
 {
     CzFile f;
@@ -263,6 +285,7 @@ static int archive_pass(const char *path, int *pulled_any)
     unsigned char hdr[CZ_AR_HDR_SZ];
     unsigned int mod_cnt, i;
 
+    if (!has_unresolved()) return 1;
     if (!czf_open_r(&f, path)) return 0;
     if (!czf_read(&f, hdr, CZ_AR_HDR_SZ) ||
         hdr[0] != CZ_AR_MAGIC0 || hdr[1] != CZ_AR_MAGIC1 ||
@@ -277,20 +300,25 @@ static int archive_pass(const char *path, int *pulled_any)
         unsigned char mhdr[CZ_AR_MEM_SZ];
         unsigned int msz;
         CzObjHdr oh;
-        int needed = 0;
+        int needed = 0, fits;
         unsigned int j;
 
         if (!czf_read(&f, mhdr, CZ_AR_MEM_SZ)) break;
         msz = rd_u16(mhdr + 16);
         if (s_arch_pulled[i]) {
-            skip_n(&f, msz);
+            if (!skip_n(&f, msz)) break;
             continue;
         }
-        /* Peek symbols by reading header + skipping payloads */
         if (!read_obj_hdr(&f, &oh)) break;
-        if (!skip_n(&f, oh.code_sz + oh.data_sz)) break;
+        fits = (s_code_sz + oh.code_sz <= LD_MAX_CODE &&
+                s_data_sz + oh.data_sz <= LD_MAX_DATA);
+        if (fits) {
+            if (!czf_read(&f, s_code + s_code_sz, oh.code_sz)) break;
+            if (!czf_read(&f, s_data + s_data_sz, oh.data_sz)) break;
+        } else {
+            if (!skip_n(&f, oh.code_sz + oh.data_sz)) break;
+        }
         if (!read_obj_syms(&f, oh.sym_cnt)) break;
-        if (!skip_n(&f, oh.rel_cnt * CZ_OBJ_REL_SZ)) break;
 
         for (j = 0; j < oh.sym_cnt; j++) {
             if (s_msyms[j].flags == CZ_SYM_GLOBAL) {
@@ -303,29 +331,21 @@ static int archive_pass(const char *path, int *pulled_any)
             }
         }
         if (needed) {
-            /* Re-open archive & seek to member i to load cleanly */
-            CzFile f2;
-            unsigned int k;
-            unsigned char h2[CZ_AR_HDR_SZ];
-            if (czf_open_r(&f2, path)) {
-                czf_read(&f2, h2, CZ_AR_HDR_SZ);
-                for (k = 0; k < i; k++) {
-                    unsigned char mh2[CZ_AR_MEM_SZ];
-                    czf_read(&f2, mh2, CZ_AR_MEM_SZ);
-                    skip_n(&f2, rd_u16(mh2 + 16));
-                }
-                czf_read(&f2, mhdr, CZ_AR_MEM_SZ);
-                if (read_obj_hdr(&f2, &oh)) {
-                    if (!load_obj_stream(&f2, &oh)) {
-                        czf_close(&f2, 0);
-                        czf_close(&f, 0);
-                        return 0;
-                    }
-                    s_arch_pulled[i] = 1;
-                    *pulled_any = 1;
-                }
-                czf_close(&f2, 0);
+            if (!fits) {
+                cz_con_puts("SEZLD: image buffer overflow\n");
+                s_err_cnt++;
+                czf_close(&f, 0);
+                return 0;
             }
+            if (!commit_obj_stream(&f, &oh)) {
+                czf_close(&f, 0);
+                return 0;
+            }
+            s_arch_pulled[i] = 1;
+            *pulled_any = 1;
+            if (!has_unresolved()) break;
+        } else {
+            if (!skip_n(&f, oh.rel_cnt * CZ_OBJ_REL_SZ)) break;
         }
     }
     czf_close(&f, 0);
