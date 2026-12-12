@@ -71,7 +71,7 @@ def drain_all(master_fd, quiet_time=0.15):
         except (BlockingIOError, OSError):
             break
 
-def run_screen_consistency_test(mode_name="80x24"):
+def run_screen_consistency_test(mode_name="80x24", use_sec=False):
     print(f"\n=======================================================", flush=True)
     print(f"[*] Running Screen Consistency Test in {mode_name} mode", flush=True)
     print(f"=======================================================", flush=True)
@@ -117,12 +117,12 @@ def run_screen_consistency_test(mode_name="80x24"):
             print(f"[-] SE splash not displayed. Buffer: {repr(out_splash)}", flush=True)
             return False
 
-        # Configure screen mode
+        # Configure screen mode ([1]=80x24, [2]=120x40)
         if mode_name == "80x24":
-            os.write(master, b"2")  # Set 80x24
+            os.write(master, b"1")  # Set 80x24
             read_until(master, b"SE - Screen Editor", timeout=5.0)
         elif mode_name == "120x40":
-            os.write(master, b"1")  # Set 120x40
+            os.write(master, b"2")  # Set 120x40
             read_until(master, b"SE - Screen Editor", timeout=5.0)
         time.sleep(0.5)
         drain_all(master)
@@ -147,9 +147,11 @@ def run_screen_consistency_test(mode_name="80x24"):
                   f"{mode_name}. Buffer: {repr(out_plug)}", flush=True)
             return False
 
-        # Verify symmetrical margin padding (top and bottom)
-        expected_top_pad = b"~\r\n" * (3 if mode_name == "80x24" else 11)
-        expected_bottom_pad = b"~\r\n" * (4 if mode_name == "80x24" else 12)
+        # Verify symmetrical margin padding (top and bottom):
+        # 80x24 displays 8 slots (16 rows -> 3 top, 4 bottom);
+        # 120x40 displays 16 slots (24 rows -> 7 top, 8 bottom).
+        expected_top_pad = b"~\r\n" * (3 if mode_name == "80x24" else 7)
+        expected_bottom_pad = b"~\r\n" * (4 if mode_name == "80x24" else 8)
         status_row_esc = (
             b"\x1b[24;1H" if mode_name == "80x24" else b"\x1b[40;1H"
         )
@@ -200,7 +202,7 @@ def run_screen_consistency_test(mode_name="80x24"):
         out_help = read_until(
             master, b"Press any key to continue", timeout=5.0
         )
-        out_help += read_until(master, b"\x1b[?25l", timeout=3.0)
+        out_help += read_until(master, b"\x1b[0m", timeout=3.0)
         if b"EDITOR MODE KEYS" not in out_help:
             print(f"[-] Help screen missing title. Buffer: {repr(out_help)}", flush=True)
             return False

@@ -128,7 +128,7 @@ def main(use_sec=False):
         time.sleep(0.3)
         drain_all(master)
         os.write(master, b"\x10")  # Ctrl+P
-        out = read_until(master, b"[Up]/[Down]=Select", timeout=6.0)
+        out = read_until(master, b"[Up]   [Down]=Select", timeout=6.0)
         if b"Plugins with Embedded Documentation" not in out:
             print(f"[-] Failed to open Ctrl+P menu on About screen. Output:\n{out.decode('latin1', errors='replace')}")
             return 1
@@ -159,9 +159,9 @@ def main(use_sec=False):
         time.sleep(0.3)
         drain_all(master)
         os.write(master, b" ")
-        out = read_until(master, b"[Up]/[Down]=Select", timeout=6.0)
+        out = read_until(master, b"[Up]   [Down]=Select", timeout=6.0)
         if (b"Plugins with Embedded Documentation" not in out or
-                b"[Up]/[Down]=Select" not in out):
+                b"[Up]   [Down]=Select" not in out):
             print("[-] HIERARCHY FAILURE: Expected Ctrl+P menu after popup!")
             return 1
         print("[+] Modal hierarchy verified: About returned to Ctrl+P menu!")
