@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 168 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 169 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.167 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.168 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3509,6 +3509,33 @@ have been resolved and archived.
       slot into the target slot (when empty) and clear the temporary slot.
       Verified Slot `11` `[M]` preservation while Slot `00` remains empty
       across `15/15` 1-hour soak cycles (`3,820.75s`) on physical RC2014.
+
+  - [x] **Bug 2.1.168: `CPNET.PRL` Modal & Browser CSI Escape Tail Leak Under
+    3 ms UART Jitter [FIXED]**:
+    - *Hardware / Platform*: Physical RC2014 Z80/Z180 HIL (`plugins/cpnet.asm`
+      -> `CPNET.PRL`).
+    - *Reference*: `DO_CPNET_ABOUT`, `DO_CPNET_HELP`, `SHOW_MSG_MODAL`,
+      `BL_HANDLE_ESC`, `WAIT_ESC_SEQ`, `WAIT_KEY_HYGIENIC`
+      (`plugins/cpnet.asm`); `tests/hil/test_cpnet_vfs_reconnect_soak_hil.py`
+      Steps 2–3.
+    - *Symptom*: Pressing an arrow key (`\x1b[A`) with 3 ms inter-byte UART
+      jitter to dismiss `About CPNET.PRL` leaked `'A'` directly back into
+      `PLUGIN.PRL` Plugin Manager, immediately re-opening `About CPNET.PRL`.
+      Similarly, `DO_CPNET_HELP` and `SHOW_MSG_MODAL` leaked trailing CSI
+      bytes, `BL_HANDLE_ESC` only consumed 2 bytes after `ESC` (allowing 4/6-
+      byte sequences such as `\x1b[1;2D` to trigger `[D]` Delete), and
+      `WAIT_ESC_SEQ` polled only `150` iterations.
+    - *Root Cause*: `DO_CPNET_ABOUT`, `DO_CPNET_HELP`, and `SHOW_MSG_MODAL`
+      invoked raw `HOST_GET_KEY` without draining VT100 CSI/SS3 suffixes;
+      `BL_HANDLE_ESC` did not drain multi-byte CSI sequences through their
+      `0x40..0x7E` final byte; `WAIT_ESC_SEQ` used `LD BC,150` instead of
+      `LD BC,600`.
+    - *Resolution*: Added `WAIT_KEY_HYGIENIC` in `plugins/cpnet.asm` and routed
+      `DO_CPNET_ABOUT`, `DO_CPNET_HELP`, and `SHOW_MSG_MODAL` through it;
+      updated `BL_HANDLE_ESC` to drain complete SS3 and CSI sequences through
+      `0x40..0x7E`; raised `WAIT_ESC_SEQ` poll count to `LD BC,600`. Verified
+      across `4/4` 1-hour soak cycles (`4,045.94s`, `2,337` CP/NET packets,
+      `0` failures) on physical RC2014 hardware.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
