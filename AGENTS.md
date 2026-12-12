@@ -21,6 +21,8 @@ Why:
 How:
 - Detail concrete implementation changes and routines modified
 - List specific files, entry points, or data structures updated
+
+Assisted-By: Antigravity
 ```
 
 ### Commit Rules:
@@ -30,6 +32,21 @@ How:
 * **Body line length**: Maximum **80 characters** strictly across all lines.
 * **Mandatory Sections**: Both `Why:` and `How:` sections must be present
   with non-empty descriptive content.
+* **AI Agent Attribution Trailer (MANDATORY FOR AGENT COMMITS)**:
+  - All non-merge commits created by an AI agent MUST end with an
+    `Assisted-By: <Agent>` trailer separated from the `How:` section by
+    exactly one blank line (for Antigravity: `Assisted-By: Antigravity`).
+  - Enforced automatically by `.githooks/commit-msg` on all
+    `agy*_dev_branch` agent branches.
+  - AI agents MUST NOT emit a `Signed-off-by:` trailer under an agent
+    identity; DCO sign-offs are reserved exclusively for human contributors.
+* **Git Author Identity (`user.name` & `user.email`)**:
+  - `git config user.name` and `user.email` MUST reflect the actual human
+    user directing and operating the AI agent.
+  - Other human developers MUST NOT reuse the project maintainer's name or
+    email address; each human user configures their own `user.name` and
+    `user.email` while the AI agent discloses its participation via the
+    `Assisted-By:` trailer.
 * **Focused Sub-system Scope (MANDATORY)**:
   - Commits must be strictly scoped to a single logical sub-system or concern.
   - NEVER combine unrelated changes into one commit (e.g. do NOT bundle
@@ -38,8 +55,8 @@ How:
   - Use accurate conventional commit scopes (e.g. `feat(plugin)`,
     `fix(editor)`, `test(monkey)`, `docs(ui)`, `chore(tools)`).
 * **Merge commits**: Standard git merge messages (starting with `Merge `)
-  are exempt from `Why:` / `How:` requirements but must still respect the
-  $\le 80$ character line width limit.
+  are exempt from `Why:` / `How:` and `Assisted-By:` requirements but must
+  still respect the $\le 80$ character line width limit.
 
 ### Acceptable vs. Unacceptable Body Styles
 
@@ -66,6 +83,8 @@ How:
    - Boot RC2014 RomWBW emulator, verify document load and line counts.
    - Test top and bottom jumps (Ctrl+G and Ctrl+T), trigger Ctrl+S save cycle.
    - Extract saved files via cpmcp and verify 100% byte fidelity.
+
+   Assisted-By: Antigravity
    ```
 
 2. **Prose / Numbered Implementation Style**:
@@ -88,6 +107,8 @@ How:
    3. BDOS Call 34 only allocates extents when records are actually written,
       preventing phantom extent creation upon filling extent boundaries.
    4. Verify 100% byte fidelity across all 4 large file sizes (16KB to 32KB).
+
+   Assisted-By: Antigravity
    ```
 
 #### Unacceptable Styles (Strictly Forbidden):
@@ -662,10 +683,14 @@ When initializing a new agent instance (e.g. `agy3`):
 2. **Switch to agent workspace**:
    Ensure all file edits, builds, and test commands are executed strictly
    within `projects/experiment/src/se.com_dev/agy3_dev`.
-3. **Configure local git hooks**:
+3. **Configure local git hooks & human operator identity**:
    ```bash
    git config core.hooksPath .githooks
+   git config user.name "<Human User Name>"
+   git config user.email "<human.user@example.com>"
    ```
+   *(Set `user.name` and `user.email` to the actual human user operating the
+   AI agent; never reuse another developer's or maintainer's identity.)*
 4. **Publish initial branch to remote**:
    ```bash
    git push -u colossus agy3_dev_branch
