@@ -283,7 +283,7 @@ def run_test():
             time.sleep(0.25)
             drain_pty(master, idle_s=0.15, max_s=0.4)
             os.write(master, b"\r")
-            out_fm = read_until(master, b"80x24", timeout=25.0)
+            out_fm = read_until(master, b"VFS:U", timeout=35.0)
             out_fm += drain_pty(master, idle_s=0.35, max_s=1.2)
             if b"VFS:U" not in out_fm:
                 print(f"[-] Step 3: VFS root node missing in Tree Pane. "

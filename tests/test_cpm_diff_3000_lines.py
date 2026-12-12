@@ -305,19 +305,17 @@ def main():
         time.sleep(0.3)
         os.write(master, b"0\r")  # Launch Slot 0 (DIFF.PRL)
         ok, out = read_until(
-            master, b"Enter filename to compare:", timeout=15.0
+            master, b"[TAB]=Select File", timeout=45.0
         )
-        if not ok or b"COMPARE FILE" not in out:
+        if (not ok or b"COMPARE FILE" not in out
+                or b"Enter filename to compare:" not in out):
             print(f"[-] Step 5: Compare File Open screen missing. "
                   f"Buffer: {repr(out[-300:])}", flush=True)
             return 1
         if b"C0:" not in out:
-            ok, out2 = read_until(master, b"C0:", timeout=5.0)
-            if not ok:
-                print(f"[-] Step 5: Standard prefix C0: missing in compare "
-                      f"box. Buffer: {repr(out2[-300:])}", flush=True)
-                return 1
-            out = out + out2
+            print(f"[-] Step 5: Standard prefix C0: missing in compare "
+                  f"box. Buffer: {repr(out[-300:])}", flush=True)
+            return 1
         box_text = out[out.find(b"Enter filename to compare:"):]
         if b"OTHER.TXT" in box_text:
             print(f"[-] Step 5: Deprecated OTHER.TXT found in compare box. "

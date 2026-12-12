@@ -161,16 +161,41 @@ def run_long_lines_test(use_sec=False):
         print("[+] Switched to Drive C>.", flush=True)
 
         # ---------------------------------------------------------------------
-        # Part 1: Open 'se LONGLINE.TXT' in default 120x40 mode
+        # Part 1: Open 'se LONGLINE.TXT' and switch to 120x40 mode
         # ---------------------------------------------------------------------
-        print("[*] Part 1: Opening multi-stride file in 120x40 mode...", flush=True)
+        print("[*] Part 1: Opening multi-stride file and selecting 120x40...",
+              flush=True)
         time.sleep(0.5)
         os.write(master, cmd_name + b" LONGLINE.TXT\r")
         out_load = read_until(master, b"Line    1/5", timeout=30.0)
         if b"LONGLINE.TXT" not in out_load or b"Line    1/5" not in out_load:
-            print(f"[-] Failed to load LONGLINE.TXT. Buffer: {repr(out_load[-300:])}", flush=True)
+            print(f"[-] Failed to load LONGLINE.TXT. "
+                  f"Buffer: {repr(out_load[-300:])}", flush=True)
             return False
-        print("[+] LONGLINE.TXT loaded successfully: 5 lines verified in status bar.", flush=True)
+        print("[+] LONGLINE.TXT loaded: 5 lines verified in status bar.",
+              flush=True)
+
+        # Switch from default 80x24 to 120x40 via splash ('2') and resume ('e')
+        time.sleep(0.2)
+        os.write(master, b"\x1b")
+        read_until(master, b"for about", timeout=8.0)
+        time.sleep(0.2)
+        drain_all(master)
+        os.write(master, b"2")
+        out_m120 = read_until(master, b"120x40", timeout=6.0)
+        if b"120x40" not in out_m120:
+            print(f"[-] Failed to switch to 120x40 mode. "
+                  f"Buffer: {repr(out_m120[-250:])}", flush=True)
+            return False
+        time.sleep(0.2)
+        drain_all(master)
+        os.write(master, b"e")
+        out_120_ed = read_until(master, b"Line    1/5", timeout=10.0)
+        if b"120x40" not in out_120_ed:
+            print(f"[-] Failed to resume editor in 120x40 mode. "
+                  f"Buffer: {repr(out_120_ed[-250:])}", flush=True)
+            return False
+        print("[+] Switched to 120x40 mode for Part 1.", flush=True)
 
         # Test extending Line 1 (50 chars) past column 119 barrier by interactive typing
         print("[*] Extending Line 1 past column 119 barrier by interactive typing...", flush=True)
@@ -288,12 +313,14 @@ def run_long_lines_test(use_sec=False):
         os.write(master, b"\x1b")
         read_until(master, b"for about", timeout=8.0)
 
-        # Switch to 80x24 mode ('2')
+        # Switch to 80x24 mode ('1')
         time.sleep(0.2)
-        os.write(master, b"2")
-        out_m80 = read_until(master, b"80x24 (Classic Terminal)", timeout=6.0)
+        drain_all(master)
+        os.write(master, b"1")
+        out_m80 = read_until(master, b"80x24", timeout=6.0)
         if b"80x24" not in out_m80:
-            print("[-] Failed to switch to 80x24 mode in splash screen.", flush=True)
+            print(f"[-] Failed to switch to 80x24 mode in splash screen. "
+                  f"Buffer: {repr(out_m80[-250:])}", flush=True)
             return False
         time.sleep(0.2)
         drain_all(master)

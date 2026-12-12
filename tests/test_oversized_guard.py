@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-Test Suite for Phase 2: File Size Probe, Truncation Detection & Save Protection.
+Test Suite for Phase 2: File Size Probe, Truncation Detection & Save Guard.
 Verifies:
-  1. Opening a file exceeding line capacity (3,400 lines) stops cleanly at MAX_DOC_LINES (3,328).
-  2. Status bar displays Out of memory / [FILE TRUNCATED].
-  3. Attempting to save via Ctrl+S triggers 'ERROR: SAVE DISABLED (PROTECTION)'.
-  4. Dismissing the save error returns safely to the editor.
-  5. The original file on disk remains 100% intact and untruncated (Zero Data Loss).
+  1. Opening a 3,400-line file on the constrained A: RAM disk (RAMDRIVE=OFF)
+     clamps cleanly below 3,400 lines when swap storage exhausts capacity.
+  2. Initial File Truncated modal pop-up warns that save is disabled.
+  3. Attempting to save via Ctrl+S triggers the File Truncated save guard.
+  4. Dismissing the save warning returns safely to the editor.
+  5. Original file on disk remains 100% intact and untruncated.
 """
 
 import os
@@ -89,28 +90,43 @@ def main(use_sec=False):
     cmd_name = b"sec" if use_sec else b"se"
     test_file = "/tmp/SHORT34.TXT"
     cpm_user = "0:SHORT34.TXT"
+    se_cfg = "/tmp/oversized_se.cfg"
 
-    # Create 3,400 lines of short text (exceeds MAX_DOC_LINES = 3,328)
-    print("[*] Generating test file with 3,400 lines...")
+    # Create 3,400 lines (~435 KB virtual slots > 256 KB A: RAM disk swap)
+    print("[*] Step 1: Generating test file with 3,400 lines...", flush=True)
     with open(test_file, "wb") as f:
-        for i in range(1, 3401):
+        for _ in range(3400):
             f.write(b"X\r\n")
+    with open(se_cfg, "w") as f:
+        f.write("LINES=16K\r\nRAMDRIVE=OFF\r\n")
     orig_size = os.path.getsize(test_file)
-    print(f"[+] Created {test_file} ({orig_size} bytes).")
+    print(f"[+] Step 1: Created {test_file} ({orig_size} bytes).", flush=True)
 
-    # Inject into disk image
+    # Inject into isolated disk copy
+    work_img = "/tmp/test_oversized_guard.img"
+    subprocess.run(["cp", "--sparse=always", img_file, work_img], check=True)
+    img_file = work_img
     subprocess.run([cpmrm_bin, "-f", "wbw_hd1k_0", img_file, target_cpm],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run([cpmrm_bin, "-f", "wbw_hd1k_0", img_file, cpm_user],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run([cpmrm_bin, "-f", "wbw_hd1k_0", img_file, "0:SE.CFG"],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(
         [cpmcp_bin, "-f", "wbw_hd1k_0", img_file, se_bin, target_cpm],
         check=True
     )
-    subprocess.run([cpmcp_bin, "-f", "wbw_hd1k_0", img_file, test_file, cpm_user], check=True)
+    subprocess.run(
+        [cpmcp_bin, "-f", "wbw_hd1k_0", img_file, se_cfg, "0:SE.CFG"],
+        check=True
+    )
+    subprocess.run(
+        [cpmcp_bin, "-f", "wbw_hd1k_0", img_file, test_file, cpm_user],
+        check=True
+    )
     print(
-        f"[+] Injected {target_name} and SHORT34.TXT into disk "
-        f"image."
+        f"[+] Step 1: Injected {target_name}, SE.CFG, and SHORT34.TXT.",
+        flush=True
     )
 
     master, slave = os.openpty()
@@ -131,52 +147,84 @@ def main(use_sec=False):
         read_until(master, b"C>")
         time.sleep(0.5)
 
-        print(f"[*] Launching '{cmd_name.decode()} SHORT34.TXT'...")
+        # Stage SHORT34.TXT on A: (256 KB RAM disk) so swap exhausts fast
+        print("[*] Step 2: Copying SHORT34.TXT to A: and launching editor...",
+              flush=True)
+        os.write(master, b"b:pip a:=c:short34.txt\r")
+        out_pip = read_until(master, b"C>", timeout=15.0)
+        if b"C>" not in out_pip:
+            print(f"[-] Step 2: PIP to A: failed. "
+                  f"Buffer: {repr(out_pip[-300:])}", flush=True)
+            return False
+        time.sleep(0.3)
+        drain_all(master)
+
         t0 = time.time()
-        os.write(master, cmd_name + b" SHORT34.TXT\r")
-        out = read_until(master, b"Line    1/", timeout=35.0)
+        os.write(master, cmd_name + b" a:SHORT34.TXT\r")
+        out = read_until(master, b"File Truncated", timeout=60.0)
         dt = time.time() - t0
         time.sleep(0.3)
         out += drain_all(master)
-        print(f"[*] Entered editor in {dt:.1f}s.")
+        print(f"[*] Step 2: Loaded and displayed dialog in {dt:.1f}s.",
+              flush=True)
 
-        # Verify status bar reflects line clamping and truncation/OOM
-        has_line_clamp = b"Line    1/3072" in out or b"Line    1/3328" in out
-        has_trunc = b"[FILE TRUNCATED]" in out or b"Out of memory" in out
+        # Verify line clamping (< 3400) and File Truncated modal pop-up
+        has_line_clamp = b"Line    1/" in out and b"Line    1/3400" not in out
+        has_trunc = (
+            b"File Truncated" in out
+            or b"[FILE TRUNCATED]" in out
+            or b"Out of memory" in out
+        )
         if not has_line_clamp or not has_trunc:
-            print(f"[-] Clamping/truncation check failed. Buffer: {repr(out[-300:])}")
+            print(f"[-] Step 2: Clamping/truncation check failed. "
+                  f"Buffer: {repr(out[-400:])}", flush=True)
             return False
-        print("[+] Line clamping and truncation indicator verified!")
+        print("[+] Step 2: Line clamping and truncation pop-up verified.",
+              flush=True)
+
+        # Dismiss initial File Truncated alert on load
+        time.sleep(0.2)
+        os.write(master, b"\r")
+        read_until(master, b"Line    1/", timeout=6.0)
+        time.sleep(0.2)
+        drain_all(master)
 
         # Attempt save via Ctrl+S
-        print("[*] Attempting Ctrl+S save on truncated document...")
-        time.sleep(0.3)
+        print("[*] Step 3: Attempting Ctrl+S save on truncated document...",
+              flush=True)
         os.write(master, b"\x13")  # Ctrl+S
         out_save = read_until(master, b"File Truncated", timeout=6.0)
         time.sleep(0.2)
         out_save += drain_all(master)
 
         if b"File Truncated" not in out_save:
-            print("[-] Save protection pop-up not shown: "
-                  f"{repr(out_save[-300:])}")
+            print(f"[-] Step 3: Save protection pop-up not shown. "
+                  f"Buffer: {repr(out_save[-300:])}", flush=True)
             return False
-        print("[+] SAVE PROTECTION ACTIVE: Screen displayed File Truncated "
-              "modal pop-up!")
+        print("[+] Step 3: Save protection displayed File Truncated modal.",
+              flush=True)
 
         # Dismiss warning with Enter
         time.sleep(0.2)
         os.write(master, b"\r")
-        out_resume = read_until(master, b"Line    1/", timeout=6.0)
+        read_until(master, b"Line    1/", timeout=6.0)
         time.sleep(0.2)
-        print("[+] Resumed editor after dismissing warning.")
+        print("[+] Step 3: Resumed editor after dismissing warning.",
+              flush=True)
 
-        # Clean exit to CP/M with Ctrl+Q -> n
+        # Clean exit to CP/M with Ctrl+Q
+        print("[*] Step 4: Exiting cleanly to CP/M via Ctrl+Q...", flush=True)
         time.sleep(0.2)
         os.write(master, b"\x11")  # Ctrl+Q
-        time.sleep(0.2)
-        os.write(master, b"n")
-        read_until(master, b"C>", timeout=5.0)
-        print("[+] Exited cleanly to CP/M prompt.")
+        out_exit = read_until(master, b"C>", timeout=6.0)
+        if b"C>" not in out_exit:
+            os.write(master, b"n")
+            out_exit += read_until(master, b"C>", timeout=5.0)
+        if b"C>" not in out_exit:
+            print(f"[-] Step 4: Clean exit failed. "
+                  f"Buffer: {repr(out_exit[-300:])}", flush=True)
+            return False
+        print("[+] Step 4: Exited cleanly to CP/M prompt.", flush=True)
 
         # Verify original file on disk
         extracted = "/tmp/EXTR_SHORT.TXT"
@@ -202,8 +250,9 @@ def main(use_sec=False):
         proc.terminate()
         proc.wait()
         os.close(master)
-        if os.path.exists(test_file):
-            os.remove(test_file)
+        for tmp_p in (test_file, se_cfg, work_img):
+            if os.path.exists(tmp_p):
+                os.remove(tmp_p)
 
 if __name__ == "__main__":
     use_sec_arg = "--sec" in sys.argv

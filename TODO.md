@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 169 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 175 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.168 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.174 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3536,6 +3536,143 @@ have been resolved and archived.
       `0x40..0x7E`; raised `WAIT_ESC_SEQ` poll count to `LD BC,600`. Verified
       across `4/4` 1-hour soak cycles (`4,045.94s`, `2,337` CP/NET packets,
       `0` failures) on physical RC2014 hardware.
+
+  - [x] **Bug 2.1.169: `PLUGIN.PRL` `Ctrl+P` Popup Hides Deferred `[DYNAMIC]`
+    Plugins on About and Help Screens [FIXED]**:
+    - *Hardware / Platform*: RC2014 RomWBW CP/M-80 (`plugins/plugin.asm` ->
+      `PLUGIN.PRL`).
+    - *Reference*: `DO_CONTEXT_POPUP_INTERNAL` (`plugins/plugin.asm:1698-1715`);
+      `tests/test_popup_hierarchy_centering.py`.
+    - *Symptom*: On a clean boot with standard `PLUGIN.CFG` (where entries
+      default to `[DYNAMIC]` / `SLOT_STATE == 2`), pressing `Ctrl+P` on the
+      About (`PLUG_CTX_ABOUT`) or Help (`PLUG_CTX_HELP`) screen displayed
+      `No plugins found for this screen context`, preventing on-demand plugin
+      About dialog invocation and failing `test_popup_hierarchy_centering.py`.
+    - *Root Cause*: `DCPP_SCAN_LOOP` allowed deferred dynamic slots
+      (`SLOT_STATE == 2`) only in `PLUG_CTX_EDITOR` (`0`), `PLUG_CTX_SPLASH`
+      (`1`), and `PLUG_CTX_PLUGIN_MGR` (`4`), omitting `PLUG_CTX_HELP` (`5`)
+      and `PLUG_CTX_ABOUT` (`6`) even though `CPK_DO_ABOUT`, `CPKL_FOUND_MATCH`,
+      and `EXEC_PLUGIN_SLOT_ACTION` already support on-demand loading for
+      Action 1 (About).
+    - *Resolution*: Extended `DCPP_SCAN_LOOP` in `plugins/plugin.asm` to
+      record deferred dynamic slots (`SLOT_STATE == 2`) for `PLUG_CTX_HELP`
+      and `PLUG_CTX_ABOUT` (`PLUGIN.PRL` `7,044 B`, `+1,148 B` headroom in 8K
+      slot). Updated `tests/test_popup_hierarchy_centering.py` prompt check
+      from legacy `[Up]/[Down]=Select` to canonical `[Up]   [Down]=Select`.
+      Verified `tests/test_popup_hierarchy_centering.py` PASS end-to-end.
+
+  - [x] **Bug 2.1.170: `tests/test_screen_consistency.py` Signature Crash,
+    Inverted Mode Keys, Status Read Race, and Stale 120x40 Padding [FIXED]**:
+    - *Hardware / Platform*: RC2014 RomWBW CP/M-80 emulator regression suite
+      (`tests/test_screen_consistency.py`).
+    - *Reference*: `tests/test_screen_consistency.py` lines 74, 121-126,
+      150-155, 200-203.
+    - *Symptom*: Running `python3 tests/test_screen_consistency.py` crashed
+      immediately with `TypeError: run_screen_consistency_test() got an
+      unexpected keyword argument 'use_sec'`. After restoring the parameter,
+      `80x24`/`120x40` keys were swapped (`2`/`1` instead of `1`/`2`), Help
+      status-bar capture stopped prematurely on the leading `\x1b[?25l` before
+      `\x1b[0m`, and `120x40` Plugin Manager expected legacy 8-slot padding
+      (`11`/`12`) rather than the 16-slot layout (`7`/`8`; `7+24+8=39`).
+    - *Root Cause*: Test harness drifted out of sync with the `--sec` runner
+      call site, splash keybindings, `RENDER_STATUS_BAR` escape sequence, and
+      16-slot `120x40` Plugin Manager geometry.
+    - *Resolution*: Added `use_sec=False` to `run_screen_consistency_test()`,
+      corrected `[1]`/`[2]` mode selection keys, waited on `\x1b[0m` for the
+      Help screen status bar, and updated `120x40` Plugin Manager padding to
+      `7` top / `8` bottom. Verified `tests/test_screen_consistency.py` PASS
+      100% across both `80x24` and `120x40` modes.
+
+  - [x] **Bug 2.1.171: `tests/hil/cpnet_server.py` Unconditional `serial_driver`
+    Import Breaks Headless CP/NET Suites Without `pyserial` [FIXED]**:
+    - *Hardware / Platform*: RC2014 RomWBW emulator CP/NET suites
+      (`tests/test_cpnet_fault_injection.py`, `tests/test_cpnet_sec_e2e.py`).
+    - *Reference*: `tests/hil/cpnet_server.py`, `tests/hil/serial_driver.py`.
+    - *Symptom*: Importing `CPNetServer` crashed immediately with
+      `AttributeError: 'NoneType' object has no attribute 'Serial'` inside
+      `tests/hil/serial_driver.py:118` whenever `pyserial` was not installed,
+      blocking headless PTY/socket CP/NET emulator tests.
+    - *Root Cause*: `tests/hil/cpnet_server.py` unconditionally imported
+      `serial_driver` at module load time even when no hardware serial port
+      was used. `tests/hil/serial_driver.py` is SHA-256 pinned in
+      `security_policy.json`.
+    - *Resolution*: Guarded the optional `serial_driver` import in
+      `tests/hil/cpnet_server.py` (`try/except (ImportError, AttributeError)`),
+      raising a clear `RuntimeError` only if serial-port mode is requested.
+      Verified `tests/test_cpnet_fault_injection.py` (`31.12s`) and
+      `tests/test_cpnet_sec_e2e.py` (`226.25s`, 8/8 steps) PASS.
+
+  - [x] **Bug 2.1.172: Tier 2 Emulator Suites Stale Expectations (`A3`, `A4`,
+    `C4`, `C5`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 RomWBW CP/M-80 emulator regression suites
+      (`tests/test_plugin_slots.py`, `tests/test_splash_plugin_load_crash.py`,
+      `tests/test_long_lines.py`, `tests/test_oversized_guard.py`).
+    - *Reference*: Tier 2 emulator validation sweep.
+    - *Symptom*: Four Tier 2 suites failed against current canonical `SE.COM`:
+      `test_plugin_slots.py` expected preloaded resident 4KB slots and single-
+      digit `Unload Slot 3?`; `test_splash_plugin_load_crash.py` waited for
+      legacy `[Up]/[Down]=Select`; `test_long_lines.py` assumed `120x40`
+      default geometry and pressed `'2'` to select `80x24`; and
+      `test_oversized_guard.py` generated 3,400 lines on `C:` expecting legacy
+      3,072/3,328 truncation despite swap-backed 16K line capacity.
+    - *Root Cause*: Test harnesses drifted behind 16-slot dynamic plugin
+      defaults, canonical footer spacing, `80x24` default geometry (`[1]` /
+      `[2]` hotkeys), and Phase 4 swap paging.
+    - *Resolution*: Updated `test_plugin_slots.py` to use an isolated sparse
+      disk copy with resident `WORDCNT.OVL`/`ROT13.PRL`, promote 8K/16K/32K
+      plugins via `'m'`, and check `Unload Slot 02?`; updated
+      `test_splash_plugin_load_crash.py` to wait for `[Up]   [Down]=Select`;
+      updated `test_long_lines.py` to select `120x40` (`'2'`) for Part 1 and
+      `80x24` (`'1'`) for Part 2; and updated `test_oversized_guard.py` to
+      stage `SHORT34.TXT` on the 256 KB `A:` RAM disk (`RAMDRIVE=OFF`) so swap
+      exhaustion verifies clamping, `File Truncated` modals, and zero data
+      loss. Verified all 4 suites PASS.
+
+  - [x] **Bug 2.1.173: `FILEMGR.PRL` `PROBE_VFS_PROVIDER` Locks Unprobed HBIOS
+    Unit `2` and Returns Empty `VFS:/` Listing (`Files:0`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 RomWBW CP/M-80 (`FILEMGR.PRL` +
+      `FATFS.PRL`) — `plugins/filemgr.asm`.
+    - *Reference*: `plugins/filemgr.asm` (`PROBE_VFS_PROVIDER`),
+      `plugins/fat/source/diskio.c`, `tests/test_filemgr_vfs.py`.
+    - *Symptom*: Opening `FILEMGR.PRL` with `FATFS.PRL` resident displayed
+      `VFS:U2/` in the Tree Pane; switching to `VFS:/` via `[L]og` showed
+      `(No matching files)` (`Files:0 Tag:0`) even when a valid FAT16 volume
+      was attached on SD Unit `4`.
+    - *Root Cause*: `PROBE_VFS_PROVIDER` called `VFS_CMD_GET_DEF_UNIT` (8)
+      before any mount, returning the unprobed default `s_hbios_unit = 2`.
+      `SCAN_VFS_DIR` then passed `unit = 2` to `VFS_CMD_LIST_DIR`, setting
+      `s_unit_configured = 1` in `FATFS.PRL` and suppressing `disk_initialize()`
+      auto-probing of HBIOS units `2..7`.
+    - *Resolution*: Updated `PROBE_VFS_PROVIDER` in `plugins/filemgr.asm` to
+      call `VFS_CMD_PROBE_MOUNT` (`0`, `unit=0xFF`) first so `FATFS.PRL` /
+      `NEXTFS.PRL` auto-probes and mounts the active unit (Unit `4`), falling
+      back to `VFS_CMD_GET_DEF_UNIT` only if no FAT media is mounted. Verified
+      `tests/test_filemgr_vfs.py` (`51.31s`, all 6 steps) and
+      `tests/test_filemgr_cpnet_emu.py` (`98.68s`) PASS.
+
+  - [x] **Bug 2.1.174: Tier 3 Emulator Suites Harness Races and `GITSIM` Drift
+    (`D3`, `E1`, `F1`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 RomWBW CP/M-80 emulator regression suites
+      (`tests/test_filemgr_vfs.py`, `tests/test_cpm_diff_3000_lines.py`,
+      `tests/test_git_plugin_emu.py`).
+    - *Reference*: Tier 3 emulator validation sweep (`12/12` suites).
+    - *Symptom*: `test_filemgr_vfs.py` matched `80x24` on the intermediate
+      Splash redraw before dynamic `FILEMGR.PRL` loaded;
+      `test_cpm_diff_3000_lines.py` timed out at `15.0s` during 32 KB bank
+      eviction + dynamic `DIFF.PRL` load (`17.6s`) and split `C0:` across
+      `read_until`; `test_git_plugin_emu.py` rejected `1,241 B` `GITSIM` with a
+      stale `768 B` check and received `GIT -I` echo responses instead of
+      checkout/sync output.
+    - *Root Cause*: Test harness timing and shared `GITSIM` responder drifted
+      behind dynamic plugin loading and `GIT -I` echo additions in
+      `tests/test_git_com_emu.py`.
+    - *Resolution*: Updated `test_filemgr_vfs.py` Step 3 to wait on `VFS:U`
+      (`35.0s`), updated `test_cpm_diff_3000_lines.py` Step 5 to wait on
+      `[TAB]=Select File` (`45.0s`), and relocated `GITSIM` in
+      `test_git_plugin_emu.py` to `0xD000` (above `SE.COM` BSS, below BDOS
+      `0xD800`) with direct `LAUNCH_SE` chaining and checkout/sync routing.
+      Verified `D3` (`51.31s`), `E1` (`149.42s`), and `F1` (`116.81s`) PASS
+      (Tier 3 `12/12` PASS).
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
@@ -8609,7 +8746,7 @@ have been resolved and archived.
   Abstraction Layer (`src/hal/cpm/`), z88dk cross-compiler toolchain (`+cpm`).
 - **Build Target**: `make sec-cpm` (or `make SEC.COM`).
 - **Status**: Active / All Identified Defects Resolved (Bugs 2.8.1–2.8.6,
-  2.8.8–2.8.105 Resolved; Bug 2.8.7 Rejected).
+  2.8.8–2.8.106 Resolved; Bug 2.8.7 Rejected).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md & SE.COM Parity)**:
   - [x] **Bug 2.8.1: Full-Screen Redraw on Keystrokes in Directory Browser**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 7.5, 7.7, 7.10, 8.3;
@@ -10579,6 +10716,34 @@ have been resolved and archived.
       startup in `src/sec_cpm.c` and restored `bdos(32, s_orig_cpm_user)` at
       `clean_exit_sp:`. Verified User `0` restoration (`DIR SEC.COM`) across
       11/11 cycles (`3,786.83s`) on physical RC2014 hardware.
+
+  - [x] **Bug 2.8.106: `SEC.COM` Z80 Stack-vs-BSS Collision Crash at Boot
+    (`BSS_END=0xCFFA` Below `REGISTER_SP=0xD000`) [FIXED]**:
+    - *Hardware / Platform*: RC2014 / SC131 (`SEC.COM`) — `src/sec_cpm.c`,
+      `src/core/ui_render.c`, `check_ccp.py`.
+    - *Reference*: `tests/test_ccp_stack_preservation.py`,
+      `tests/test_sanity.py --sec`, `tests/test_sec_help_screen.py`.
+    - *Symptom*: Launching `SEC.COM` on RomWBW immediately crashed back to the
+      `C>` warm-boot prompt before rendering the splash screen, failing
+      `test_ccp_stack_preservation.py` and `test_sanity.py --sec`.
+    - *Root Cause*: Growth in `SEC.COM` pushed `BSS_END` to `0xCFFA`, leaving
+      only `6 B` below `REGISTER_SP=0xD000` while z88dk CRT also subtracted
+      `64 B` from `SP` for unused `atexit()` handlers. `plugin_init_registry()`
+      zeroed `_g_plugin_registry` (`$CDF4..$CFF4`) directly over the active Z80
+      call stack, overwriting its return address with `0x0000`. `check_ccp.py`
+      only enforced `BSS_END <= 0xD000` and missed the stack-clearance floor.
+    - *Resolution*: Added `#pragma output CLIB_EXIT_STACK_SIZE = 0` in
+      `src/sec_cpm.c` (reclaiming `64 B` of runtime stack and removing
+      `exit_vars` BSS), added CP/M-only `t1_puts()` space-RLE/token expansion
+      in `src/core/ui_render.c` (preserving all binary-scanned Help/About/
+      Splash/Config strings; `SEC.COM` `51,073 B`, `BSS_END=0xCEA9`,
+      `+343 B` stack headroom), and enforced `MIN_EXTERNAL_STACK_BYTES = 256`
+      in `check_ccp.py`. Verified `check_ccp.py`,
+      `test_ccp_stack_preservation.py`, `test_sanity.py --sec`,
+      `test_sec_help_screen.py`, `test_sec_help_spacing.py`,
+      `test_sec_config_layout.py`, `test_sec_splash_metadata.py`,
+      `test_sec_tpa_headroom.py`, `test_shell_terminal_restore.py --c`, and
+      `test_directory_navigation.py --c` all PASS.
 
 ### 2.9 Profile 9: Linux Native Pascal Profile (`ports/pascal/`)
 - **Target Platform**: Linux PC / Workstation (`x86_64-linux`) and Raspberry Pi
