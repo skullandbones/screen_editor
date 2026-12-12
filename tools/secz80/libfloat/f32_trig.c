@@ -1,5 +1,5 @@
 /* f32_trig.c - Range-reduced sin, cos, tan for IEEE-754 single precision */
-#include <math.h>
+#include <float32.h>
 
 #define S_C3 0xBE2AAAABUL  /* -1/6 */
 #define S_C5 0x3C088889UL  /*  1/120 */
@@ -38,9 +38,9 @@ static f32_t trig_core(f32_t x, int quad_off)
     f32_t kf, r, y;
     int k, q;
 
-    kf = f32_floor(f32_add(f32_mul(x, M_2_PI), F32_HALF));
+    kf = f32_floor(f32_add(f32_mul(x, F32_2_PI), F32_HALF));
     k = f32_to_int(kf);
-    r = f32_sub(x, f32_mul(kf, M_PI_2));
+    r = f32_sub(x, f32_mul(kf, F32_PI_2));
     q = (k + quad_off) & 3;
     if ((q & 1) == 0) y = poly_sin(r);
     else y = poly_cos(r);
@@ -65,4 +65,25 @@ f32_t f32_tan(f32_t x)
     s = trig_core(x, 0);
     c = trig_core(x, 1);
     return f32_div(s, c);
+}
+
+__naked f32_t sin(f32_t x)
+{
+#asm
+	JP	_f32_sin
+#endasm
+}
+
+__naked f32_t cos(f32_t x)
+{
+#asm
+	JP	_f32_cos
+#endasm
+}
+
+__naked f32_t tan(f32_t x)
+{
+#asm
+	JP	_f32_tan
+#endasm
 }

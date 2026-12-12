@@ -1,5 +1,5 @@
 /* f32_atan.c - Range-reduced atan & atan2 for IEEE-754 single precision */
-#include <math.h>
+#include <float32.h>
 
 #define TAN_PI8  0x3ED413CDUL  /* tan(pi/8)  */
 #define TAN_3PI8 0x401A827AUL  /* tan(3pi/8) */
@@ -21,10 +21,10 @@ f32_t f32_atan(f32_t x)
 
     if (f32_cmp(ax, TAN_3PI8) > 0) {
         z = f32_neg(f32_div(F32_ONE, ax));
-        off = M_PI_2;
+        off = F32_PI_2;
     } else if (f32_cmp(ax, TAN_PI8) > 0) {
         z = f32_div(f32_sub(ax, F32_ONE), f32_add(ax, F32_ONE));
-        off = M_PI_4;
+        off = F32_PI_4;
     } else {
         z = ax;
         off = 0UL;
@@ -48,13 +48,27 @@ f32_t f32_atan2(f32_t y, f32_t x)
 
     if ((x & 0x7FFFFFFFUL) == 0UL) {
         if ((y & 0x7FFFFFFFUL) == 0UL) return 0UL;
-        if (y & 0x80000000UL) return f32_neg(M_PI_2);
-        return M_PI_2;
+        if (y & 0x80000000UL) return f32_neg(F32_PI_2);
+        return F32_PI_2;
     }
     xneg = ((x & 0x80000000UL) != 0UL);
     yneg = ((y & 0x80000000UL) != 0UL);
     a = f32_atan(f32_div(y, x));
     if (!xneg) return a;
-    if (yneg) return f32_sub(a, M_PI);
-    return f32_add(a, M_PI);
+    if (yneg) return f32_sub(a, F32_PI);
+    return f32_add(a, F32_PI);
+}
+
+__naked f32_t atan(f32_t x)
+{
+#asm
+	JP	_f32_atan
+#endasm
+}
+
+__naked f32_t atan2(f32_t y, f32_t x)
+{
+#asm
+	JP	_f32_atan2
+#endasm
 }

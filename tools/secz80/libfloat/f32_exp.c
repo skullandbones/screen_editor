@@ -1,5 +1,5 @@
 /* f32_exp.c - Range-reduced exp(x) for IEEE-754 single precision */
-#include <math.h>
+#include <float32.h>
 
 #define EXP_MAX  0x42B17218UL  /*  88.7228 */
 #define EXP_MIN  0xC2AEAC50UL  /* -87.3365 */
@@ -18,9 +18,9 @@ f32_t f32_exp(f32_t x)
     if (f32_cmp(x, EXP_MAX) > 0) return 0x7F800000UL;
     if (f32_cmp(x, EXP_MIN) < 0) return 0UL;
 
-    kf = f32_floor(f32_add(f32_mul(x, M_LOG2E), F32_HALF));
+    kf = f32_floor(f32_add(f32_mul(x, F32_LOG2E), F32_HALF));
     k = f32_to_int(kf);
-    r = f32_sub(x, f32_mul(kf, M_LN2));
+    r = f32_sub(x, f32_mul(kf, F32_LN2));
 
     p = f32_add(f32_mul(E_C6, r), E_C5);
     p = f32_add(f32_mul(p, r), E_C4);
@@ -29,4 +29,11 @@ f32_t f32_exp(f32_t x)
     p = f32_add(f32_mul(p, r), F32_ONE);
     p = f32_add(f32_mul(p, r), F32_ONE);
     return f32_ldexp(p, k);
+}
+
+__naked f32_t exp(f32_t x)
+{
+#asm
+	JP	_f32_exp
+#endasm
 }

@@ -1,5 +1,5 @@
 /* f32_util.c - floor, ceil, fmod, ldexp for IEEE-754 single precision */
-#include <math.h>
+#include <float32.h>
 
 f32_t f32_floor(f32_t x)
 {
@@ -48,4 +48,32 @@ f32_t f32_ldexp(f32_t x, int n)
     if (exp <= 0) return 0UL;
     if (exp >= 255) return s | 0x7F800000UL;
     return s | ((unsigned long)exp << 23) | (x & 0x007FFFFFUL);
+}
+
+__naked f32_t floor(f32_t x)
+{
+#asm
+	JP	_f32_floor
+#endasm
+}
+
+__naked f32_t ceil(f32_t x)
+{
+#asm
+	JP	_f32_ceil
+#endasm
+}
+
+__naked f32_t fmod(f32_t x, f32_t y)
+{
+#asm
+	JP	_f32_fmod
+#endasm
+}
+
+__naked f32_t ldexp(f32_t x, int n)
+{
+#asm
+	JP	_f32_ldexp
+#endasm
 }
