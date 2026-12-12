@@ -5,7 +5,7 @@
 
 #include "cz80_obj.h"
 
-char cz_b_toupper(char c)
+char cz_b_toupper(char c) CZ_FAST
 {
     if (c >= 'a' && c <= 'z') return (char)(c - 32);
     return c;
@@ -35,7 +35,7 @@ void cz_b_strcpy(char *dst, const char *src, unsigned int maxn)
     dst[i] = 0;
 }
 
-unsigned int cz_b_strlen(const char *s)
+unsigned int cz_b_strlen(const char *s) CZ_FAST
 {
     unsigned int n = 0;
     while (s[n]) n++;
@@ -122,7 +122,7 @@ int czf_open_w(CzFile *f, const char *path)
     return 1;
 }
 
-int czf_getc(CzFile *f)
+int czf_getc(CzFile *f) CZ_FAST
 {
     if (!f->open || f->eof) return -1;
     if (f->pos >= 128) {
@@ -199,7 +199,7 @@ int czf_close(CzFile *f, unsigned char pad_byte)
     return !f->err;
 }
 
-int czf_erase(const char *path)
+int czf_erase(const char *path) CZ_FAST
 {
     unsigned char fcb[36];
     build_fcb(fcb, path);
@@ -207,7 +207,7 @@ int czf_erase(const char *path)
     return 1;
 }
 
-void cz_con_putc(char c)
+void cz_con_putc(char c) CZ_FAST
 {
     if (c == '\n') bdos(2, '\r');
     bdos(2, (unsigned int)(unsigned char)c);
@@ -257,7 +257,7 @@ int czf_open_w(CzFile *f, const char *path)
     return f->open;
 }
 
-int czf_getc(CzFile *f)
+int czf_getc(CzFile *f) CZ_FAST
 {
     if (!f->open || !f->fp) return -1;
     return fgetc(f->fp);
@@ -303,12 +303,12 @@ int czf_close(CzFile *f, unsigned char pad_byte)
     return !f->err;
 }
 
-int czf_erase(const char *path)
+int czf_erase(const char *path) CZ_FAST
 {
     return remove(path) == 0 ? 1 : 0;
 }
 
-void cz_con_putc(char c)
+void cz_con_putc(char c) CZ_FAST
 {
     fputc((unsigned char)c, stdout);
 }
@@ -331,12 +331,12 @@ int czf_read_u16(CzFile *f, unsigned int *out)
     return 1;
 }
 
-void cz_con_puts(const char *s)
+void cz_con_puts(const char *s) CZ_FAST
 {
     while (*s) cz_con_putc(*s++);
 }
 
-void cz_con_udec(unsigned int v)
+void cz_con_udec(unsigned int v) CZ_FAST
 {
     char buf[8];
     unsigned int n = 0;
@@ -348,7 +348,7 @@ void cz_con_udec(unsigned int v)
     while (n > 0) cz_con_putc(buf[--n]);
 }
 
-void cz_con_hex4(unsigned int v)
+void cz_con_hex4(unsigned int v) CZ_FAST
 {
     static const char hx[] = "0123456789ABCDEF";
     cz_con_putc(hx[(v >> 12) & 0x0F]);

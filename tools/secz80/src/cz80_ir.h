@@ -25,6 +25,7 @@
 #define IR_T_S32        5
 #define IR_T_U32        6
 #define IR_T_VOID       7
+#define IR_T_F32        8
 
 /* Jump condition codes */
 #define IR_CC_NONE      0
@@ -117,6 +118,9 @@
 #define IR_CALL         0x32 /* str name, u16 clean_b, u8 rty, u8 is_va */
 #define IR_CALL_IND     0x33 /* u16 arg_b, u8 rty */
 #define IR_ZERO_LOC     0x34 /* s16 off, u16 bytes (zero local aggregate) */
+#define IR_CONV_FLT     0x35 /* u8 kind (0..11: int/long <-> f32 & stk) */
+#define IR_FLT_FMT      0x36 /* (none): install printf %f formatter hook */
+#define IR_CONST_F32    0x37 /* str ascii: decimal float literal -> DE:HL */
 
 /* Pass 2 (PUBLIC/EXTERN, DATA, BSS) opcodes */
 #define IR_SYM_VIS      0x40 /* u8 is_pub, u8 is_fn, str name */
@@ -128,5 +132,7 @@
 #define IR_DATA_END     0x46 /* (none) */
 #define IR_BSS_DEF      0x47 /* str name, u16 size */
 #define IR_BUILTIN_REF  0x48 /* str name (mark builtin helper extern) */
+#define IR_DATA_F32     0x49 /* u8 neg, str ascii: static f32 literal */
+#define IR_DATA_I2F     0x4A /* s32 val: static int-to-f32 initializer */
 
 #endif /* CZ80_IR_H */

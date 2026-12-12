@@ -34,27 +34,27 @@ static unsigned char s_if_skip[MAX_IF_DEPTH];
 static unsigned char s_if_sp = 0;
 static unsigned char s_skipping = 0;
 
-static int is_alpha(int c)
+static int is_alpha(int c) P1_FAST
 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
 }
 
-static int is_digit(int c)
+static int is_digit(int c) P1_FAST
 {
     return c >= '0' && c <= '9';
 }
 
-static int is_alnum(int c)
+static int is_alnum(int c) P1_FAST
 {
     return is_alpha(c) || is_digit(c);
 }
 
-static int is_hex(int c)
+static int is_hex(int c) P1_FAST
 {
     return is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 }
 
-static int hex_val(int c)
+static int hex_val(int c) P1_FAST
 {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -77,14 +77,18 @@ static void next_ch(void)
     }
     if (s_cur_ch == '\n') {
         g_cur_line++;
+        g_cur_col = 1;
         s_at_bol = 1;
-    } else if (s_cur_ch != ' ' && s_cur_ch != '\t' && s_cur_ch != 0) {
-        s_at_bol = 0;
+    } else if (s_cur_ch >= 0) {
+        g_cur_col++;
+        if (s_cur_ch != ' ' && s_cur_ch != '\t' && s_cur_ch != 0) {
+            s_at_bol = 0;
+        }
     }
     s_cur_ch = p1_getc();
 }
 
-static Macro *macro_find(const char *name)
+static Macro *macro_find(const char *name) P1_FAST
 {
     unsigned int i;
     for (i = 0; i < s_macro_count; i++) {
@@ -126,10 +130,28 @@ static void skip_to_eol(void)
     while (s_cur_ch != -1 && s_cur_ch != '\n') next_ch();
 }
 
+static void skip_hws(void)
+{
+    while (s_cur_ch == ' ' || s_cur_ch == '\t') next_ch();
+}
+
+static void skip_block_cmt(void)
+{
+    next_ch();
+    while (s_cur_ch != -1) {
+        if (s_cur_ch == '*') {
+            next_ch();
+            if (s_cur_ch == '/') { next_ch(); return; }
+        } else {
+            next_ch();
+        }
+    }
+}
+
 static void read_pp_ident(char *buf, unsigned int maxn)
 {
     unsigned int i = 0;
-    while (s_cur_ch == ' ' || s_cur_ch == '\t') next_ch();
+    skip_hws();
     while (is_alnum(s_cur_ch)) {
         if (i + 1 < maxn) buf[i++] = (char)s_cur_ch;
         next_ch();
@@ -175,24 +197,46 @@ static void handle_inline_asm(void)
         }
         if (!s_skipping) ir_emit_asm_line(line);
     }
-    p1_err_msg("unterminated #asm block");
+    p1_err_msg("unterm #asm");
 }
 
 static void handle_directive(void)
 {
-    char dir[20], name[MAX_IDENT], val[96];
+    char dir[16], name[MAX_IDENT];
     unsigned int n;
     int delim;
 
     next_ch();
     read_pp_ident(dir, sizeof(dir));
 
+    if (cz_b_strcmp(dir, "line") == 0) {
+        unsigned int ln = 0;
+        skip_hws();
+        while (is_digit(s_cur_ch)) {
+            ln = ln * 10 + (unsigned int)(s_cur_ch - '0');
+            next_ch();
+        }
+        skip_hws();
+        if (s_cur_ch == '"') {
+            next_ch();
+            n = 0;
+            while (s_cur_ch != -1 && s_cur_ch != '"' && s_cur_ch != '\n') {
+                if (n + 1 < CUR_FILE_MAX) g_cur_file[n++] = (char)s_cur_ch;
+                next_ch();
+            }
+            g_cur_file[n] = 0;
+        }
+        skip_to_eol();
+        if (ln > 0) g_cur_line = ln - 1;
+        return;
+    }
+
     if (cz_b_strcmp(dir, "ifdef") == 0 || cz_b_strcmp(dir, "ifndef") == 0) {
         int is_ndef = (dir[2] == 'n');
         read_pp_ident(name, sizeof(name));
         skip_to_eol();
         if (s_if_sp >= MAX_IF_DEPTH) {
-            p1_err_msg("#ifdef nesting too deep");
+            p1_err_msg("ifdef depth");
             return;
         }
         if (s_skipping) {
@@ -206,14 +250,14 @@ static void handle_directive(void)
     }
     if (cz_b_strcmp(dir, "else") == 0) {
         skip_to_eol();
-        if (s_if_sp == 0) { p1_err_msg("#else without #ifdef"); return; }
+        if (s_if_sp == 0) { p1_err_msg("stray #else"); return; }
         s_if_skip[s_if_sp - 1] = (unsigned char)(!s_if_skip[s_if_sp - 1]);
         recalc_skip();
         return;
     }
     if (cz_b_strcmp(dir, "endif") == 0) {
         skip_to_eol();
-        if (s_if_sp == 0) { p1_err_msg("#endif without #ifdef"); return; }
+        if (s_if_sp == 0) { p1_err_msg("stray #endif"); return; }
         s_if_sp--;
         recalc_skip();
         return;
@@ -222,33 +266,23 @@ static void handle_directive(void)
 
     if (cz_b_strcmp(dir, "define") == 0) {
         read_pp_ident(name, sizeof(name));
-        while (s_cur_ch == ' ' || s_cur_ch == '\t') next_ch();
+        skip_hws();
         n = 0;
         while (s_cur_ch != -1 && s_cur_ch != '\n') {
             if (s_cur_ch == '/') {
                 next_ch();
                 if (s_cur_ch == '/') { skip_to_eol(); break; }
-                if (s_cur_ch == '*') {
-                    next_ch();
-                    while (s_cur_ch != -1) {
-                        if (s_cur_ch == '*') {
-                            next_ch();
-                            if (s_cur_ch == '/') { next_ch(); break; }
-                        } else {
-                            next_ch();
-                        }
-                    }
-                    break;
-                }
-                if (n + 1 < sizeof(val)) val[n++] = '/';
+                if (s_cur_ch == '*') { skip_block_cmt(); break; }
+                if (n + 1 < MAX_STR_LIT) g_tok_str[n++] = '/';
                 continue;
             }
-            if (n + 1 < sizeof(val)) val[n++] = (char)s_cur_ch;
+            if (n + 1 < MAX_STR_LIT) g_tok_str[n++] = (char)s_cur_ch;
             next_ch();
         }
-        while (n > 0 && (val[n - 1] == ' ' || val[n - 1] == '\t')) n--;
-        val[n] = 0;
-        if (name[0]) macro_define(name, val);
+        while (n > 0 && (g_tok_str[n - 1] == ' ' ||
+                         g_tok_str[n - 1] == '\t')) n--;
+        g_tok_str[n] = 0;
+        if (name[0]) macro_define(name, g_tok_str);
         return;
     }
 
@@ -262,19 +296,19 @@ static void handle_directive(void)
     }
 
     if (cz_b_strcmp(dir, "include") == 0) {
-        while (s_cur_ch == ' ' || s_cur_ch == '\t') next_ch();
+        skip_hws();
         if (s_cur_ch == '"') delim = '"';
         else if (s_cur_ch == '<') delim = '>';
-        else { p1_err_msg("expected include filename"); skip_to_eol(); return; }
+        else { p1_err_msg("bad #include"); skip_to_eol(); return; }
         next_ch();
         n = 0;
         while (s_cur_ch != -1 && s_cur_ch != '\n' && s_cur_ch != delim) {
-            if (n + 1 < sizeof(val)) val[n++] = (char)s_cur_ch;
+            if (n + 1 < MAX_STR_LIT) g_tok_str[n++] = (char)s_cur_ch;
             next_ch();
         }
-        val[n] = 0;
+        g_tok_str[n] = 0;
         skip_to_eol();
-        if (p1_push_include(val)) {
+        if (p1_push_include(g_tok_str)) {
             s_cur_ch = p1_getc();
             s_at_bol = 1;
         }
@@ -313,10 +347,11 @@ static int read_escape(void)
     return c;
 }
 
-static unsigned char lookup_keyword(const char *s)
+static unsigned char lookup_keyword(const char *s) P1_FAST
 {
     static const char * const kwn[] = {
         "char", "int", "short", "long", "unsigned", "signed", "void",
+        "float", "double",
         "const", "volatile", "static", "extern", "struct", "union", "enum",
         "typedef", "if", "else", "while", "for", "do", "switch", "case",
         "default", "goto", "return", "break", "continue", "sizeof",
@@ -324,17 +359,52 @@ static unsigned char lookup_keyword(const char *s)
     };
     static const unsigned char kwt[] = {
         TOK_CHAR, TOK_INT, TOK_SHORT, TOK_LONG, TOK_UNSIGNED, TOK_SIGNED,
-        TOK_VOID, TOK_CONST, TOK_VOLATILE, TOK_STATIC, TOK_EXTERN,
-        TOK_STRUCT, TOK_UNION, TOK_ENUM, TOK_TYPEDEF, TOK_IF, TOK_ELSE,
-        TOK_WHILE, TOK_FOR, TOK_DO, TOK_SWITCH, TOK_CASE, TOK_DEFAULT,
-        TOK_GOTO, TOK_RETURN, TOK_BREAK, TOK_CONTINUE, TOK_SIZEOF,
-        TOK_FASTCALL, TOK_NAKED, TOK_BOOL, TOK_INLINE, TOK_RESTRICT
+        TOK_VOID, TOK_FLOAT, TOK_DOUBLE, TOK_CONST, TOK_VOLATILE, TOK_STATIC,
+        TOK_EXTERN, TOK_STRUCT, TOK_UNION, TOK_ENUM, TOK_TYPEDEF, TOK_IF,
+        TOK_ELSE, TOK_WHILE, TOK_FOR, TOK_DO, TOK_SWITCH, TOK_CASE,
+        TOK_DEFAULT, TOK_GOTO, TOK_RETURN, TOK_BREAK, TOK_CONTINUE,
+        TOK_SIZEOF, TOK_FASTCALL, TOK_NAKED, TOK_BOOL, TOK_INLINE,
+        TOK_RESTRICT
     };
     unsigned int i;
     for (i = 0; kwn[i]; i++) {
         if (cz_b_strcmp(s, kwn[i]) == 0) return kwt[i];
     }
     return TOK_IDENT;
+}
+
+static unsigned int scan_digits(unsigned int n) P1_FAST
+{
+    while (is_digit(s_cur_ch)) {
+        if (n + 1 < MAX_STR_LIT) g_tok_str[n++] = (char)s_cur_ch;
+        next_ch();
+    }
+    return n;
+}
+
+static void finish_f32_lit(unsigned int n) P1_FAST
+{
+    if (s_cur_ch == '.') {
+        if (n + 1 < MAX_STR_LIT) g_tok_str[n++] = '.';
+        next_ch();
+    }
+    n = scan_digits(n);
+    if (s_cur_ch == 'e' || s_cur_ch == 'E') {
+        if (n + 1 < MAX_STR_LIT) g_tok_str[n++] = (char)s_cur_ch;
+        next_ch();
+        if (s_cur_ch == '+' || s_cur_ch == '-') {
+            if (n + 1 < MAX_STR_LIT) g_tok_str[n++] = (char)s_cur_ch;
+            next_ch();
+        }
+        n = scan_digits(n);
+    }
+    g_tok_str[n] = 0;
+    g_tok_slen = n;
+    if (s_cur_ch == 'f' || s_cur_ch == 'F' ||
+        s_cur_ch == 'l' || s_cur_ch == 'L') {
+        next_ch();
+    }
+    g_tok = TOK_FNUM;
 }
 
 void lex_unget(unsigned char tok, const char *str, long val)
@@ -414,26 +484,19 @@ void lex_next(void)
             continue;
         }
         if (s_cur_ch == '/') {
+            g_tok_line = g_cur_line;
+            g_tok_col = g_cur_col;
             next_ch();
             if (s_cur_ch == '/') { skip_to_eol(); continue; }
-            if (s_cur_ch == '*') {
-                next_ch();
-                while (s_cur_ch != -1) {
-                    if (s_cur_ch == '*') {
-                        next_ch();
-                        if (s_cur_ch == '/') { next_ch(); break; }
-                    } else {
-                        next_ch();
-                    }
-                }
-                continue;
-            }
+            if (s_cur_ch == '*') { skip_block_cmt(); continue; }
             if (s_skipping) continue;
             if (s_cur_ch == '=') { next_ch(); g_tok = TOK_SLASHEQ; }
             else g_tok = TOK_SLASH;
             return;
         }
         if (s_skipping) { skip_to_eol(); continue; }
+        g_tok_line = g_cur_line;
+        g_tok_col = g_cur_col;
 
         if (is_alpha(s_cur_ch)) {
             Macro *m;
@@ -460,36 +523,42 @@ void lex_next(void)
         }
 
         if (is_digit(s_cur_ch)) {
-            unsigned long v = 0;
+            static unsigned long s_lv;
+            unsigned int ni = 0, is_oct = 0, k;
+
+            s_lv = 0UL;
             if (s_cur_ch == '0') {
+                g_tok_str[ni++] = '0';
                 next_ch();
                 if (s_cur_ch == 'x' || s_cur_ch == 'X') {
                     next_ch();
                     while (is_hex(s_cur_ch)) {
-                        v = (v << 4) | (unsigned long)hex_val(s_cur_ch);
+                        s_lv = (s_lv << 4) | (unsigned long)hex_val(s_cur_ch);
                         next_ch();
                     }
-                } else {
-                    while (s_cur_ch >= '0' && s_cur_ch <= '7') {
-                        v = (v << 3) | (unsigned long)(s_cur_ch - '0');
-                        next_ch();
-                    }
+                    goto int_sfx;
                 }
-            } else {
-                while (is_digit(s_cur_ch)) {
-                    v = v * 10UL + (unsigned long)(s_cur_ch - '0');
-                    next_ch();
-                }
+                is_oct = 1;
             }
+            ni = scan_digits(ni);
+            if (s_cur_ch == '.' || s_cur_ch == 'e' || s_cur_ch == 'E') {
+                finish_f32_lit(ni);
+                return;
+            }
+            for (k = 0; k < ni; k++) {
+                unsigned long d = (unsigned long)(g_tok_str[k] - '0');
+                s_lv = is_oct ? ((s_lv << 3) | d) : (s_lv * 10UL + d);
+            }
+        int_sfx:
             while (s_cur_ch == 'u' || s_cur_ch == 'U' ||
                    s_cur_ch == 'l' || s_cur_ch == 'L') {
                 if (s_cur_ch == 'l' || s_cur_ch == 'L') g_tok_is_long = 1;
                 else g_tok_is_unsigned = 1;
                 next_ch();
             }
-            if (v > 65535UL) g_tok_is_long = 1;
+            if (s_lv > 65535UL) g_tok_is_long = 1;
             g_tok = TOK_NUM;
-            g_tok_val = (long)v;
+            g_tok_val = (long)s_lv;
             return;
         }
 
@@ -498,7 +567,7 @@ void lex_next(void)
             if (s_cur_ch == '\\') g_tok_val = (long)read_escape();
             else { g_tok_val = (long)s_cur_ch; next_ch(); }
             if (s_cur_ch == '\'') next_ch();
-            else p1_err_msg("unterminated char literal");
+            else p1_err_msg("unterm char");
             g_tok = TOK_NUM;
             return;
         }
@@ -514,7 +583,7 @@ void lex_next(void)
             g_tok_str[n] = 0;
             g_tok_slen = n;
             if (s_cur_ch == '"') next_ch();
-            else p1_err_msg("unterminated string literal");
+            else p1_err_msg("unterm str");
             g_tok = TOK_STR;
             return;
         }
@@ -532,19 +601,37 @@ void lex_next(void)
                 if (c == sch[n]) { g_tok = stk[n]; return; }
             }
         }
-        if (c == '+') { g_tok = lex_dbl_eq('+', TOK_PLUS, TOK_INC, TOK_PLUSEQ); return; }
+        {
+            static const char dch[] = "+&|";
+            static const unsigned char dt1[] = { TOK_PLUS, TOK_AMP, TOK_PIPE };
+            static const unsigned char dt2[] = { TOK_INC, TOK_LAND, TOK_LOR };
+            static const unsigned char dt3[] = {
+                TOK_PLUSEQ, TOK_ANDEQ, TOK_OREQ
+            };
+            for (n = 0; dch[n]; n++) {
+                if (c == dch[n]) {
+                    g_tok = lex_dbl_eq(c, dt1[n], dt2[n], dt3[n]);
+                    return;
+                }
+            }
+        }
         if (c == '-') {
             if (s_cur_ch == '>') { next_ch(); g_tok = TOK_ARROW; return; }
             g_tok = lex_dbl_eq('-', TOK_MINUS, TOK_DEC, TOK_MINUSEQ);
             return;
         }
-        if (c == '&') { g_tok = lex_dbl_eq('&', TOK_AMP, TOK_LAND, TOK_ANDEQ); return; }
-        if (c == '|') { g_tok = lex_dbl_eq('|', TOK_PIPE, TOK_LOR, TOK_OREQ); return; }
-        if (c == '*') { g_tok = lex_eq(TOK_STAR, TOK_STAREQ); return; }
-        if (c == '%') { g_tok = lex_eq(TOK_PERCENT, TOK_MODEQ); return; }
-        if (c == '^') { g_tok = lex_eq(TOK_CARET, TOK_XOREQ); return; }
-        if (c == '!') { g_tok = lex_eq(TOK_BANG, TOK_NE); return; }
-        if (c == '=') { g_tok = lex_eq(TOK_ASSIGN, TOK_EQ); return; }
+        {
+            static const char ech[] = "*%^!=";
+            static const unsigned char et1[] = {
+                TOK_STAR, TOK_PERCENT, TOK_CARET, TOK_BANG, TOK_ASSIGN
+            };
+            static const unsigned char et2[] = {
+                TOK_STAREQ, TOK_MODEQ, TOK_XOREQ, TOK_NE, TOK_EQ
+            };
+            for (n = 0; ech[n]; n++) {
+                if (c == ech[n]) { g_tok = lex_eq(et1[n], et2[n]); return; }
+            }
+        }
         if (c == '<') {
             if (s_cur_ch == '<') {
                 next_ch(); g_tok = lex_eq(TOK_SHL, TOK_SHLEQ);
@@ -558,6 +645,11 @@ void lex_next(void)
             return;
         }
         if (c == '.') {
+            if (is_digit(s_cur_ch)) {
+                g_tok_str[0] = '.';
+                finish_f32_lit(1);
+                return;
+            }
             if (s_cur_ch == '.') {
                 next_ch();
                 if (s_cur_ch == '.') { next_ch(); g_tok = TOK_ELLIPSIS; }
@@ -565,11 +657,11 @@ void lex_next(void)
             } else g_tok = TOK_DOT;
             return;
         }
-        p1_err_msg("unexpected character");
+        p1_err_msg("bad char");
     }
 }
 
-int lex_match(unsigned char tok)
+int lex_match(unsigned int tok) P1_FAST
 {
     if (g_tok == tok) {
         lex_next();
@@ -578,7 +670,7 @@ int lex_match(unsigned char tok)
     return 0;
 }
 
-int lex_expect(unsigned char tok)
+int lex_expect(unsigned int tok) P1_FAST
 {
     if (g_tok == tok) {
         lex_next();

@@ -530,6 +530,26 @@ static int write_image(const char *out_path)
     return 1;
 }
 
+static void make_sibling_lib(const char *ref_p, const char *name,
+                             char *out, unsigned int maxn)
+{
+    unsigned int i = 0, last_sep = 0;
+    unsigned char has_sep = 0;
+
+    if (ref_p) {
+        while (ref_p[i] && i + 16 < maxn) {
+            out[i] = ref_p[i];
+            if (ref_p[i] == '/' || ref_p[i] == '\\' || ref_p[i] == ':') {
+                last_sep = i + 1;
+                has_sep = 1;
+            }
+            i++;
+        }
+    }
+    i = has_sep ? last_sep : 0;
+    cz_b_strcpy(out + i, name, maxn - i);
+}
+
 static int run_czld(int argc, char **argv)
 {
     const char *inputs[LD_MAX_INPUTS];
@@ -581,6 +601,33 @@ static int run_czld(int argc, char **argv)
             pulled = 0;
             if (!archive_pass(inputs[i], &pulled)) return 1;
         } while (pulled);
+    }
+
+    /* Auto-link LIBFLOAT.LIB whenever float/math symbols remain unresolved */
+    if (has_unresolved()) {
+        char fpath[160];
+        const char *libc_p = 0;
+        for (i = n_in - 1; i >= 0; i--) {
+            if (is_lib[i]) { libc_p = inputs[i]; break; }
+        }
+        make_sibling_lib(libc_p, "LIBFLOAT.LIB", fpath, sizeof(fpath));
+        if (is_archive_file(fpath)) {
+            unsigned int k;
+            int pulled, any_flt = 0;
+            for (k = 0; k < LD_MAX_ARCH; k++) s_arch_pulled[k] = 0;
+            do {
+                pulled = 0;
+                if (!archive_pass(fpath, &pulled)) return 1;
+                if (pulled) any_flt = 1;
+            } while (pulled);
+            if (any_flt && libc_p && has_unresolved()) {
+                for (k = 0; k < LD_MAX_ARCH; k++) s_arch_pulled[k] = 0;
+                do {
+                    pulled = 0;
+                    if (!archive_pass(libc_p, &pulled)) return 1;
+                } while (pulled);
+            }
+        }
     }
 
     if (!resolve_and_patch()) return 1;

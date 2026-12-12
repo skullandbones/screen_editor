@@ -58,6 +58,7 @@ static int           s_in_sp = -1;
 static CzFile        s_out;
 static char          s_inc_dir[CPP_DIR_MAX];
 static unsigned char s_in_block_cmt = 0;
+static unsigned char s_sync_line = 0;
 static unsigned int  s_err_cnt = 0;
 
 /* Conditional compilation stack: bit0=parent_active, bit1=cur_active,
@@ -109,6 +110,25 @@ static void out_putc(char c)
 static void out_puts(const char *s)
 {
     while (*s) out_putc(*s++);
+}
+
+static void out_udec(unsigned int v)
+{
+    char b[8];
+    unsigned int k = 0;
+    if (v == 0) { out_putc('0'); return; }
+    while (v > 0) { b[k++] = (char)('0' + (v % 10)); v /= 10; }
+    while (k > 0) out_putc(b[--k]);
+}
+
+static void emit_line_dir(unsigned int ln, const char *fname, int with_nl)
+{
+    out_puts("#line ");
+    out_udec(ln);
+    out_puts(" \"");
+    out_puts(fname);
+    out_putc('"');
+    if (with_nl) out_putc('\n');
 }
 
 static int mac_find(const char *name)
@@ -253,6 +273,10 @@ static int read_logical_line(char *buf, unsigned int maxn)
             if (n > 0) { buf[n] = 0; return 1; }
             czf_close(&fr->f, 0);
             s_in_sp--;
+            if (s_in_sp >= 0) {
+                emit_line_dir(s_in[s_in_sp].line_no + 1,
+                              s_in[s_in_sp].fname, 1);
+            }
             continue;
         }
         if (n == 0) fr->line_no++;
@@ -273,7 +297,7 @@ static int read_logical_line(char *buf, unsigned int maxn)
         }
         if (c == '\\') {
             int c2 = in_raw_getc(fr);
-            if (c2 == '\n') { fr->line_no++; continue; }
+            if (c2 == '\n') { fr->line_no++; s_sync_line = 1; continue; }
             if (in_str && c2 >= 0) {
                 if (n + 2 < maxn) { buf[n++] = '\\'; buf[n++] = (char)c2; }
                 continue;
@@ -938,11 +962,37 @@ static void handle_directive(const char *p)
             p++;
         }
         inc[ni] = 0;
-        open_include(inc, is_ang);
+        if (open_include(inc, is_ang)) {
+            emit_line_dir(1, s_in[s_in_sp].fname, 0);
+        }
+        return;
+    }
+    if (cz_b_strcmp(dir, "line") == 0) {
+        unsigned int ln = 0;
+        const char *q = p;
+        while (*q >= '0' && *q <= '9') {
+            ln = ln * 10 + (unsigned int)(*q - '0');
+            q++;
+        }
+        q = skip_ws(q);
+        if (s_in_sp >= 0) {
+            if (ln > 0) s_in[s_in_sp].line_no = ln - 1;
+            if (*q == '"') {
+                unsigned int fn = 0;
+                q++;
+                while (*q && *q != '"') {
+                    if (fn + 1 < 48) s_in[s_in_sp].fname[fn++] = *q;
+                    q++;
+                }
+                s_in[s_in_sp].fname[fn] = 0;
+            }
+        }
+        out_puts("#line ");
+        out_puts(p);
         return;
     }
     if (cz_b_strcmp(dir, "asm") == 0 || cz_b_strcmp(dir, "endasm") == 0) {
-        out_putc('#'); out_puts(dir); out_putc('\n');
+        out_putc('#'); out_puts(dir);
     }
 }
 
@@ -967,7 +1017,7 @@ static int run_sezcpp(int argc, char **argv)
     char line[CPP_LINE_SZ], out_line[CPP_OUT_SZ];
 
     s_mac_cnt = 0; s_pool_used = 0; s_in_sp = -1;
-    s_if_sp = 0; s_in_block_cmt = 0; s_err_cnt = 0;
+    s_if_sp = 0; s_in_block_cmt = 0; s_sync_line = 0; s_err_cnt = 0;
     s_inc_dir[0] = 0;
 
     mac_define("__SECZ80__", -1, 0, 0, "1");
@@ -1010,6 +1060,8 @@ static int run_sezcpp(int argc, char **argv)
         return 1;
     }
 
+    emit_line_dir(1, s_in[0].fname, 1);
+
     while (read_logical_line(line, sizeof(line))) {
         const char *p = skip_ws(line);
         if (*p == '#') {
@@ -1021,6 +1073,11 @@ static int run_sezcpp(int argc, char **argv)
             out_putc('\n');
         } else {
             out_putc('\n');
+        }
+        if (s_sync_line && s_in_sp >= 0) {
+            s_sync_line = 0;
+            emit_line_dir(s_in[s_in_sp].line_no + 1,
+                          s_in[s_in_sp].fname, 1);
         }
     }
 

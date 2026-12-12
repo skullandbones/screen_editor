@@ -9,10 +9,19 @@ unsigned char g_cpu_z180 = 0;
 unsigned char g_preserve_ccp = 1;
 unsigned char g_reloc_mode = 1;
 unsigned char g_c99_implicit = 1;
+unsigned char g_warn_all = 0;
+unsigned char g_werror = 0;
+unsigned char g_syntax_only = 0;
 unsigned char g_no_emit = 0;
+unsigned char g_expr_cflag = 0;
 unsigned int  g_next_label = 0;
 unsigned int  g_err_count = 0;
 unsigned int  g_cur_line = 1;
+unsigned int  g_cur_col = 1;
+unsigned int  g_tok_line = 1;
+unsigned int  g_tok_col = 1;
+char          g_cur_file[CUR_FILE_MAX];
+const char   *g_diag_path = 0;
 char          g_inc_dir[INC_DIR_MAX];
 
 static void make_default_out(const char *in_path, char *out_path,
@@ -67,12 +76,14 @@ static int run_p1(const char *in_path, const char *out_path)
         p1_info("SEZP1: cannot create output file\n");
         return 1;
     }
+    p1_open_diag(g_diag_path);
 
     register_builtins();
     lex_init();
     parse_translation_unit();
-    emit_ir_footer();
+    if (!g_syntax_only) emit_ir_footer();
 
+    p1_close_diag();
     p1_close_in();
     if (!p1_close_ir()) {
         p1_info("SEZP1: write error (disk full?)\n");
@@ -81,6 +92,10 @@ static int run_p1(const char *in_path, const char *out_path)
     if (g_err_count > 0) {
         p1_info("SEZP1: compilation failed.\n");
         return 1;
+    }
+    if (g_syntax_only) {
+        p1_info("SEZP1: syntax OK\n");
+        return 0;
     }
     p1_info("SEZP1: OK -> ");
     p1_info(out_path);
@@ -110,17 +125,23 @@ int main(void)
     for (i = 0; i < argc; i++) {
         const char *a = s_argv[i];
         if (a[0] == '-') {
-            if (cz_b_stricmp(a, "-Z180") == 0 ||
-                cz_b_stricmp(a, "-MZ180") == 0) g_cpu_z180 = 1;
-            else if (cz_b_stricmp(a, "-Z80") == 0 ||
-                     cz_b_stricmp(a, "-MZ80") == 0) g_cpu_z180 = 0;
-            else if (cz_b_stricmp(a, "-T") == 0) g_preserve_ccp = 0;
-            else if (cz_b_stricmp(a, "-C") == 0) g_reloc_mode = 1;
-            else if (cz_b_stricmp(a, "-C99") == 0) g_c99_implicit = 2;
-            else if ((a[1] == 'W' || a[1] == 'w') &&
-                     a[2] >= '0' && a[2] <= '2' && !a[3]) {
-                g_c99_implicit = (unsigned char)(a[2] - '0');
-            } else if (cz_b_stricmp(a, "-I") == 0 && i + 1 < argc) {
+            const char *f = a + 1;
+            if (*f == 'M' || *f == 'm') f++;
+            if (cz_b_stricmp(f, "Z180") == 0) g_cpu_z180 = 1;
+            else if (cz_b_stricmp(f, "Z80") == 0) g_cpu_z180 = 0;
+            else if (cz_b_stricmp(f, "T") == 0) g_preserve_ccp = 0;
+            else if (cz_b_stricmp(f, "C") == 0) g_reloc_mode = 1;
+            else if (cz_b_stricmp(f, "C99") == 0) g_c99_implicit = 2;
+            else if (cz_b_stricmp(f, "WALL") == 0) g_warn_all = 1;
+            else if (cz_b_stricmp(f, "WERROR") == 0) g_werror = 1;
+            else if (cz_b_stricmp(f, "FSYNTAX-ONLY") == 0 ||
+                     cz_b_stricmp(f, "SYNTAX") == 0) g_syntax_only = 1;
+            else if (cz_b_stricmp(f, "FDIAG") == 0 && i + 1 < argc) {
+                g_diag_path = s_argv[++i];
+            } else if ((f[0] == 'W' || f[0] == 'w') &&
+                       f[1] >= '0' && f[1] <= '2' && !f[2]) {
+                g_c99_implicit = (unsigned char)(f[1] - '0');
+            } else if (cz_b_stricmp(f, "I") == 0 && i + 1 < argc) {
                 cz_b_strcpy(g_inc_dir, s_argv[++i], sizeof(g_inc_dir));
             }
         } else if (!in_path) {
@@ -170,6 +191,14 @@ int main(int argc, char **argv)
                 g_c99_implicit = 1;
             } else if (cz_b_stricmp(a, "-Wno-implicit") == 0) {
                 g_c99_implicit = 0;
+            } else if (cz_b_stricmp(a, "-Wall") == 0) {
+                g_warn_all = 1;
+            } else if (cz_b_stricmp(a, "-Werror") == 0) {
+                g_werror = 1;
+            } else if (cz_b_stricmp(a, "-fsyntax-only") == 0) {
+                g_syntax_only = 1;
+            } else if (cz_b_stricmp(a, "-fdiag") == 0 && i + 1 < argc) {
+                g_diag_path = argv[++i];
             } else if (cz_b_strcmp(a, "-o") == 0 && i + 1 < argc) {
                 out_path = argv[++i];
             } else if (cz_b_strcmp(a, "-I") == 0 && i + 1 < argc) {

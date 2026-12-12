@@ -91,28 +91,34 @@ typedef struct {
 } CzFile;
 #endif
 
+#ifdef __CPM__
+#define CZ_FAST __z88dk_fastcall
+#else
+#define CZ_FAST
+#endif
+
 /* Portable I/O & string helpers (cz80_bio.c) */
 int  czf_open_r(CzFile *f, const char *path);
 int  czf_open_w(CzFile *f, const char *path);
-int  czf_getc(CzFile *f);
+int  czf_getc(CzFile *f) CZ_FAST;
 int  czf_read(CzFile *f, unsigned char *buf, unsigned int n);
 int  czf_putc(CzFile *f, unsigned char b);
 int  czf_write(CzFile *f, const unsigned char *buf, unsigned int n);
 int  czf_write_u16(CzFile *f, unsigned int v);
 int  czf_read_u16(CzFile *f, unsigned int *out);
 int  czf_close(CzFile *f, unsigned char pad_byte);
-int  czf_erase(const char *path);
+int  czf_erase(const char *path) CZ_FAST;
 
-void cz_con_putc(char c);
-void cz_con_puts(const char *s);
-void cz_con_udec(unsigned int v);
-void cz_con_hex4(unsigned int v);
+void cz_con_putc(char c) CZ_FAST;
+void cz_con_puts(const char *s) CZ_FAST;
+void cz_con_udec(unsigned int v) CZ_FAST;
+void cz_con_hex4(unsigned int v) CZ_FAST;
 
 int          cz_b_strcmp(const char *a, const char *b);
 int          cz_b_stricmp(const char *a, const char *b);
 void         cz_b_strcpy(char *dst, const char *src, unsigned int maxn);
-unsigned int cz_b_strlen(const char *s);
-char         cz_b_toupper(char c);
+unsigned int cz_b_strlen(const char *s) CZ_FAST;
+char         cz_b_toupper(char c) CZ_FAST;
 void         cz_b_basename(const char *path, char *out, unsigned int maxn);
 
 #ifdef __CPM__
