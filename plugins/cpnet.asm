@@ -201,18 +201,33 @@ BL_PARENT_DIR:
 	JR	BROWSER_LOOP
 
 BL_HANDLE_ESC:
-	; Check if ESC is start of VT100 arrow sequence (ESC [ A/B)
+	; Check if ESC is start of VT100 arrow/CSI/SS3 sequence
 	CALL	WAIT_ESC_SEQ
 	JR	C,BL_EXIT		; Standalone ESC -> exit browser
 	CP	'['
-	JR	NZ,BL_EXIT
+	JR	Z,BL_CSI
+	CP	'O'
+	JR	Z,BL_SS3
+	JR	BROWSER_KEY_LOOP	; Ignore unknown 2-byte ESC seq
+BL_SS3:
+	CALL	WAIT_ESC_SEQ		; Consume single SS3 final byte
+	JR	BROWSER_KEY_LOOP
+BL_CSI:
 	CALL	WAIT_ESC_SEQ
-	JR	C,BL_EXIT
+	JP	C,BROWSER_KEY_LOOP
 	CP	'A'
 	JR	Z,BL_MOVE_UP
 	CP	'B'
 	JR	Z,BL_MOVE_DOWN
-	JR	BROWSER_KEY_LOOP
+BL_CSI_DRAIN:
+	CP	40H			; VT100 CSI final byte: 40H..7EH
+	JR	C,BL_CSI_NEXT
+	CP	7FH
+	JP	C,BROWSER_KEY_LOOP
+BL_CSI_NEXT:
+	CALL	WAIT_ESC_SEQ
+	JP	C,BROWSER_KEY_LOOP
+	JR	BL_CSI_DRAIN
 
 BL_MOVE_UP:
 	LD	A,(SEL_IDX)
@@ -270,7 +285,7 @@ EXEC_ABI_ERR:
 ; Output: CY=0, A=byte if received; CY=1 if standalone ESC
 ;------------------------------------------------------------------------------
 WAIT_ESC_SEQ:
-	LD	BC,150
+	LD	BC,600
 WES_LOOP:
 	CALL	HOST_CHECK_KEY
 	JR	NZ,WES_GOT
@@ -283,6 +298,16 @@ WES_LOOP:
 WES_GOT:
 	CALL	HOST_GET_KEY
 	OR	A
+	RET
+
+;------------------------------------------------------------------------------
+; WAIT_KEY_HYGIENIC: Read any key and drain trailing ESC/CSI/SS3 bytes
+;------------------------------------------------------------------------------
+WAIT_KEY_HYGIENIC:
+	CALL	HOST_GET_KEY
+	CP	1BH
+	RET	NZ
+	CALL	CHECK_STANDALONE_ESC
 	RET
 
 ;------------------------------------------------------------------------------
@@ -359,7 +384,7 @@ DO_CPNET_ABOUT:
 	CALL	MODAL_LINE
 	LD	DE,STR_BOX_TOP
 	CALL	MODAL_LINE
-	CALL	HOST_GET_KEY
+	CALL	WAIT_KEY_HYGIENIC
 	CALL	HOST_SHOW_CURSOR
 	XOR	A
 	RET
@@ -2231,7 +2256,7 @@ DCH_ROW_OK:
 	CALL	MODAL_LINE
 	LD	DE,STR_BOX_TOP
 	CALL	MODAL_LINE
-	CALL	HOST_GET_KEY
+	CALL	WAIT_KEY_HYGIENIC
 	JP	BROWSER_LOOP
 
 ;------------------------------------------------------------------------------
@@ -2425,7 +2450,7 @@ SHOW_MSG_MODAL:
 	CALL	MODAL_LINE
 	LD	DE,STR_BOX_TOP
 	CALL	MODAL_LINE
-	CALL	HOST_GET_KEY
+	CALL	WAIT_KEY_HYGIENIC
 	RET
 
 SHOW_CONFIRM_MODAL:
