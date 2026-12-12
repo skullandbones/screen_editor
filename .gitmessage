@@ -6,7 +6,10 @@ Why:
 How:
 - 
 
+Assisted-By: Antigravity
+
 # --- SE.COM Commit Standards (Strict Maximum 80 Chars / Line) ---
 # Format: <type>(<scope>): <summary> (<= 72 chars)
 # Types: feat, fix, refactor, perf, docs, test, chore
 # 'Why:' and 'How:' sections are mandatory and enforced by git hook.
+# Agent commits on agy*_dev_branch require an 'Assisted-By: <Agent>' trailer.

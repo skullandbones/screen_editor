@@ -10,7 +10,9 @@ Validates:
   5. Presence of structured 'How:' section with descriptive content.
   6. Compact list formatting (no double-spaced items or orphan lines).
   7. Section header spacing (no blank line immediately following Why/How).
-  8. Merge commits are exempt from structured Why/How requirements.
+  8. Merge commits are exempt from structured Why/How and Assisted-By checks.
+  9. Agent commits on agy*_dev_branch require a trailing 'Assisted-By:'
+     trailer separated from 'How:' by a single blank line.
 """
 
 import os
@@ -32,6 +34,27 @@ def get_current_branch() -> str:
     except Exception:
         pass
     return ""
+
+
+TRAILER_LINE_RE = re.compile(r"^[A-Za-z0-9-]+:\s+\S.*$")
+
+
+def is_agent_branch(branch: str) -> bool:
+    return bool(re.match(r"^agy.*_dev_branch$", branch))
+
+
+def extract_trailer_block(non_comment_lines: list) -> list:
+    """Return final paragraph if separated by a blank line and trailers."""
+    last_blank = -1
+    for idx, line in enumerate(non_comment_lines):
+        if not line.strip():
+            last_blank = idx
+    if last_blank == -1 or last_blank + 1 >= len(non_comment_lines):
+        return []
+    block = non_comment_lines[last_blank + 1:]
+    if not all(TRAILER_LINE_RE.match(ln) for ln in block):
+        return []
+    return block
 
 
 def is_merge_active() -> bool:
@@ -207,16 +230,40 @@ def validate_commit_msg(msg_file_path: str) -> int:
         print_usage_guide()
         return 1
 
-    # 8. Check for 'How:' section
+    # 8. Check for 'How:' section (excluding trailing trailer lines)
     how_match = re.search(
         r"^[ \t]*(?:How|HOW):[ \t]*\n([\s\S]*?)(?=^[ \t]*(?:Why|WHY):|\Z)",
         full_text,
         re.MULTILINE,
     )
-    if not how_match or not how_match.group(1).strip():
+    how_body = ""
+    if how_match:
+        how_lines = [
+            ln for ln in how_match.group(1).splitlines()
+            if not re.match(r"^Assisted-By\s*:", ln)
+        ]
+        how_body = "\n".join(how_lines).strip()
+    if not how_body:
         print("[-] Hook Error: Missing or empty 'How:' section.")
         print_usage_guide()
         return 1
+
+    # 9. Enforce 'Assisted-By: <Agent>' trailer for agent commits
+    if is_agent_branch(branch):
+        trailer_block = extract_trailer_block(non_comment_lines)
+        assisted_pat = re.compile(r"^Assisted-By:\s+\S.*$")
+        has_assisted = any(assisted_pat.match(ln) for ln in trailer_block)
+        if not has_assisted:
+            print(
+                f"[-] Hook Error: Missing 'Assisted-By: <Agent>' trailer "
+                f"for agent branch '{branch}'."
+            )
+            print(
+                "    Add a trailing 'Assisted-By: Antigravity' line "
+                "separated from 'How:' by one blank line."
+            )
+            print_usage_guide()
+            return 1
 
     return 0
 
@@ -232,6 +279,8 @@ def print_usage_guide():
     print("")
     print("  How:")
     print("  - List concrete implementation changes and routines modified")
+    print("")
+    print("  Assisted-By: Antigravity")
     print("")
 
 
