@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 169 Bugs Resolved;
+- **Status**: Active / 1 Open (Bug 2.1.97 Open; 171 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.168 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.170 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -3536,6 +3536,52 @@ have been resolved and archived.
       `0x40..0x7E`; raised `WAIT_ESC_SEQ` poll count to `LD BC,600`. Verified
       across `4/4` 1-hour soak cycles (`4,045.94s`, `2,337` CP/NET packets,
       `0` failures) on physical RC2014 hardware.
+
+  - [x] **Bug 2.1.169: `PLUGIN.PRL` `Ctrl+P` Popup Hides Deferred `[DYNAMIC]`
+    Plugins on About and Help Screens [FIXED]**:
+    - *Hardware / Platform*: RC2014 RomWBW CP/M-80 (`plugins/plugin.asm` ->
+      `PLUGIN.PRL`).
+    - *Reference*: `DO_CONTEXT_POPUP_INTERNAL` (`plugins/plugin.asm:1698-1715`);
+      `tests/test_popup_hierarchy_centering.py`.
+    - *Symptom*: On a clean boot with standard `PLUGIN.CFG` (where entries
+      default to `[DYNAMIC]` / `SLOT_STATE == 2`), pressing `Ctrl+P` on the
+      About (`PLUG_CTX_ABOUT`) or Help (`PLUG_CTX_HELP`) screen displayed
+      `No plugins found for this screen context`, preventing on-demand plugin
+      About dialog invocation and failing `test_popup_hierarchy_centering.py`.
+    - *Root Cause*: `DCPP_SCAN_LOOP` allowed deferred dynamic slots
+      (`SLOT_STATE == 2`) only in `PLUG_CTX_EDITOR` (`0`), `PLUG_CTX_SPLASH`
+      (`1`), and `PLUG_CTX_PLUGIN_MGR` (`4`), omitting `PLUG_CTX_HELP` (`5`)
+      and `PLUG_CTX_ABOUT` (`6`) even though `CPK_DO_ABOUT`, `CPKL_FOUND_MATCH`,
+      and `EXEC_PLUGIN_SLOT_ACTION` already support on-demand loading for
+      Action 1 (About).
+    - *Resolution*: Extended `DCPP_SCAN_LOOP` in `plugins/plugin.asm` to
+      record deferred dynamic slots (`SLOT_STATE == 2`) for `PLUG_CTX_HELP`
+      and `PLUG_CTX_ABOUT` (`PLUGIN.PRL` `7,044 B`, `+1,148 B` headroom in 8K
+      slot). Updated `tests/test_popup_hierarchy_centering.py` prompt check
+      from legacy `[Up]/[Down]=Select` to canonical `[Up]   [Down]=Select`.
+      Verified `tests/test_popup_hierarchy_centering.py` PASS end-to-end.
+
+  - [x] **Bug 2.1.170: `tests/test_screen_consistency.py` Signature Crash,
+    Inverted Mode Keys, Status Read Race, and Stale 120x40 Padding [FIXED]**:
+    - *Hardware / Platform*: RC2014 RomWBW CP/M-80 emulator regression suite
+      (`tests/test_screen_consistency.py`).
+    - *Reference*: `tests/test_screen_consistency.py` lines 74, 121-126,
+      150-155, 200-203.
+    - *Symptom*: Running `python3 tests/test_screen_consistency.py` crashed
+      immediately with `TypeError: run_screen_consistency_test() got an
+      unexpected keyword argument 'use_sec'`. After restoring the parameter,
+      `80x24`/`120x40` keys were swapped (`2`/`1` instead of `1`/`2`), Help
+      status-bar capture stopped prematurely on the leading `\x1b[?25l` before
+      `\x1b[0m`, and `120x40` Plugin Manager expected legacy 8-slot padding
+      (`11`/`12`) rather than the 16-slot layout (`7`/`8`; `7+24+8=39`).
+    - *Root Cause*: Test harness drifted out of sync with the `--sec` runner
+      call site, splash keybindings, `RENDER_STATUS_BAR` escape sequence, and
+      16-slot `120x40` Plugin Manager geometry.
+    - *Resolution*: Added `use_sec=False` to `run_screen_consistency_test()`,
+      corrected `[1]`/`[2]` mode selection keys, waited on `\x1b[0m` for the
+      Help screen status bar, and updated `120x40` Plugin Manager padding to
+      `7` top / `8` bottom. Verified `tests/test_screen_consistency.py` PASS
+      100% across both `80x24` and `120x40` modes.
 
 ### 2.2 Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)
 - **Target Platform**: NextCPM / CP/M 2.2 / CP/M Plus on ZX Spectrum Next.
