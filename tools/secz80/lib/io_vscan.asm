@@ -1,0 +1,598 @@
+; io_vscan.asm - Shared formatted input scanner core for sscanf / fscanf
+; Entry: HL=fmt, DE=va_list, BC=getc_fn (HL=0..255 or -1),
+;        (_VS_UGFN) already set to ungetc_fn(A=char)
+; Returns: HL = assigned item count, or -1 (EOF) if input ends before match
+; Supports: %d %i %u %o %x %X %ld %li %lu %lo %lx %lX %s %c %n %% * width
+	.SECTION	CODE
+	.PUBLIC	__cz_vscan
+	.PUBLIC	_VS_UGFN
+	.EXTERN	__cz_call_hl
+	.EXTERN	__cz_lneg
+
+__cz_vscan:
+	PUSH	IX
+	LD	(VS_FMT), HL
+	LD	(VS_ARG), DE
+	LD	(VS_GFN), BC
+	LD	HL, 0
+	LD	(VS_ASGN), HL
+	LD	(VS_CONS), HL
+	XOR	A
+	LD	(VS_EOF), A
+
+VS_LOOP:
+	CALL	VS_FGET
+	OR	A
+	JP	Z, VS_DONE
+	CALL	VS_ISWS
+	JR	NZ, VS_NWS
+; Format whitespace: skip zero or more input whitespace chars
+VS_SKW:
+	CALL	VS_IGET
+	JR	C, VS_LOOP
+	CALL	VS_ISWS
+	JR	Z, VS_SKW
+	CALL	VS_IUNGET
+	JR	VS_LOOP
+
+VS_NWS:
+	CP	25H
+	JR	Z, VS_SPEC
+; Literal character match
+	LD	B, A
+	CALL	VS_IGET
+	JR	C, VS_INEND
+	CP	B
+	JR	Z, VS_LOOP
+	CALL	VS_IUNGET
+	JP	VS_DONE
+
+VS_INEND:
+	LD	A, 1
+	LD	(VS_EOF), A
+	JP	VS_DONE
+
+VS_SPEC:
+	XOR	A
+	LD	(VS_FLG), A
+	LD	(VS_WID), A
+	CALL	VS_FGET
+	CP	25H
+	JR	NZ, VS_S_ST
+; Literal '%%'
+	CALL	VS_IGET
+	JR	C, VS_INEND
+	CP	25H
+	JR	Z, VS_LOOP
+	CALL	VS_IUNGET
+	JP	VS_DONE
+
+; Optional '*' suppression (b0)
+VS_S_ST:
+	CP	2AH
+	JR	NZ, VS_S_WD
+	LD	A, 01H
+	LD	(VS_FLG), A
+	CALL	VS_FGET
+
+; Optional decimal field width (0 = unlimited)
+VS_S_WD:
+	CP	30H
+	JR	C, VS_S_MD
+	CP	3AH
+	JR	NC, VS_S_MD
+	SUB	30H
+	LD	B, A
+	LD	A, (VS_WID)
+	LD	C, A
+	ADD	A, A
+	ADD	A, A
+	ADD	A, C
+	ADD	A, A
+	ADD	A, B
+	LD	(VS_WID), A
+	CALL	VS_FGET
+	JR	VS_S_WD
+
+; Optional 'l'/'L' (b1) or 'h' length modifier
+VS_S_MD:
+	CP	6CH
+	JR	Z, VS_SL
+	CP	4CH
+	JR	Z, VS_SL
+	CP	68H
+	JR	NZ, VS_DISP
+	CALL	VS_FGET
+	JR	VS_DISP
+VS_SL:
+	LD	A, (VS_FLG)
+	OR	02H
+	LD	(VS_FLG), A
+	CALL	VS_FGET
+
+VS_DISP:
+	CP	6EH
+	JP	Z, VS_DO_N
+	CP	63H
+	JP	Z, VS_DO_C
+	CP	73H
+	JP	Z, VS_DO_S
+	CP	64H
+	JR	Z, VS_INT10
+	CP	75H
+	JR	Z, VS_INT10
+	CP	69H
+	JR	Z, VS_INT0
+	CP	6FH
+	JR	Z, VS_INT8
+	CP	78H
+	JR	Z, VS_INT16
+	CP	58H
+	JR	Z, VS_INT16
+	JP	VS_DONE
+
+VS_INT0:
+	XOR	A
+	JR	VS_DO_INT
+VS_INT8:
+	LD	A, 8
+	JR	VS_DO_INT
+VS_INT10:
+	LD	A, 10
+	JR	VS_DO_INT
+VS_INT16:
+	LD	A, 16
+
+; Integer conversion (base in A: 0=auto, 8, 10, 16)
+VS_DO_INT:
+	LD	(VS_BASE), A
+	XOR	A
+	LD	(VS_NEG), A
+	LD	(VS_DIGS), A
+	LD	HL, 0
+	LD	(VS_VLO), HL
+	LD	(VS_VHI), HL
+; Skip leading whitespace
+VS_ISKP:
+	CALL	VS_IGET
+	JP	C, VS_INEND
+	CALL	VS_ISWS
+	JR	Z, VS_ISKP
+; Setup remaining width (255 if 0)
+	LD	B, A
+	LD	A, (VS_WID)
+	OR	A
+	JR	NZ, VS_IWOK
+	LD	A, 255
+VS_IWOK:
+	LD	(VS_REM), A
+	LD	A, B
+; Optional sign
+	CP	2DH
+	JR	Z, VS_SGN_M
+	CP	2BH
+	JR	Z, VS_SGN_P
+	JR	VS_PFX
+VS_SGN_M:
+	LD	A, 1
+	LD	(VS_NEG), A
+VS_SGN_P:
+	CALL	VS_DECW
+	JP	Z, VS_DONE
+	CALL	VS_IGET
+	JP	C, VS_DONE
+; Handle 0 / 0x prefix for base 0 or 16
+VS_PFX:
+	CP	30H
+	JR	NZ, VS_NB0
+	LD	A, (VS_BASE)
+	CP	10
+	LD	A, 30H
+	JR	Z, VS_DLP
+	LD	A, 1
+	LD	(VS_DIGS), A
+	CALL	VS_DECW
+	JR	Z, VS_IDN
+	CALL	VS_IGET
+	JR	C, VS_IDN
+	LD	B, A
+	LD	A, (VS_BASE)
+	CP	8
+	LD	A, B
+	JR	Z, VS_DLP
+	CP	78H
+	JR	Z, VS_HX
+	CP	58H
+	JR	Z, VS_HX
+	LD	B, A
+	LD	A, (VS_BASE)
+	OR	A
+	JR	NZ, VS_PX2
+	LD	A, 8
+	LD	(VS_BASE), A
+VS_PX2:
+	LD	A, B
+	JR	VS_DLP
+VS_HX:
+	LD	A, 16
+	LD	(VS_BASE), A
+	CALL	VS_DECW
+	JR	Z, VS_IDN
+	CALL	VS_IGET
+	JR	C, VS_IDN
+	JR	VS_DLP
+VS_NB0:
+	LD	B, A
+	LD	A, (VS_BASE)
+	OR	A
+	JR	NZ, VS_NB1
+	LD	A, 10
+	LD	(VS_BASE), A
+VS_NB1:
+	LD	A, B
+
+VS_DLP:
+	CALL	VS_CH2D
+	JR	C, VS_DEND
+	LD	B, A
+	LD	A, (VS_BASE)
+	CP	B
+	JR	Z, VS_DEND
+	JR	C, VS_DEND
+	LD	A, 1
+	LD	(VS_DIGS), A
+	LD	A, B
+	CALL	VS_MULADD
+	CALL	VS_DECW
+	JR	Z, VS_IDN
+	CALL	VS_IGET
+	JR	C, VS_IDN
+	JR	VS_DLP
+
+VS_DEND:
+	CALL	VS_IUNGET
+VS_IDN:
+	LD	A, (VS_DIGS)
+	OR	A
+	JP	Z, VS_DONE
+	LD	HL, (VS_VLO)
+	LD	DE, (VS_VHI)
+	LD	A, (VS_NEG)
+	OR	A
+	JR	Z, VS_IST
+	CALL	__cz_lneg
+VS_IST:
+	LD	A, (VS_FLG)
+	BIT	0, A
+	JP	NZ, VS_LOOP
+	PUSH	DE
+	PUSH	HL
+	CALL	VS_NEXT16
+	POP	BC
+	LD	(HL), C
+	INC	HL
+	LD	(HL), B
+	POP	BC
+	LD	A, (VS_FLG)
+	BIT	1, A
+	JR	Z, VS_I16
+	INC	HL
+	LD	(HL), C
+	INC	HL
+	LD	(HL), B
+VS_I16:
+	CALL	VS_INC_A
+	JP	VS_LOOP
+
+; %s: skip whitespace, copy non-whitespace up to width, NUL-terminate
+VS_DO_S:
+	CALL	VS_IGET
+	JP	C, VS_INEND
+	CALL	VS_ISWS
+	JR	Z, VS_DO_S
+	LD	B, A
+	LD	A, (VS_WID)
+	OR	A
+	JR	NZ, VS_SWOK
+	LD	A, 255
+VS_SWOK:
+	LD	(VS_REM), A
+	LD	HL, 0
+	LD	A, (VS_FLG)
+	BIT	0, A
+	JR	NZ, VS_SSUP
+	PUSH	BC
+	CALL	VS_NEXT16
+	POP	BC
+VS_SSUP:
+	LD	(VS_PTR), HL
+	LD	A, B
+VS_SLP:
+	CALL	VS_ISWS
+	JR	Z, VS_SUN
+	LD	B, A
+	LD	A, (VS_FLG)
+	BIT	0, A
+	JR	NZ, VS_SSK
+	LD	HL, (VS_PTR)
+	LD	(HL), B
+	INC	HL
+	LD	(VS_PTR), HL
+VS_SSK:
+	CALL	VS_DECW
+	JR	Z, VS_SDN
+	CALL	VS_IGET
+	JR	C, VS_SDN
+	JR	VS_SLP
+VS_SUN:
+	CALL	VS_IUNGET
+VS_SDN:
+	LD	A, (VS_FLG)
+	BIT	0, A
+	JP	NZ, VS_LOOP
+	LD	HL, (VS_PTR)
+	LD	(HL), 0
+	CALL	VS_INC_A
+	JP	VS_LOOP
+
+; %c: read exact width chars (default 1), NO leading ws skip
+VS_DO_C:
+	LD	A, (VS_WID)
+	OR	A
+	JR	NZ, VS_CWOK
+	LD	A, 1
+VS_CWOK:
+	LD	(VS_REM), A
+	LD	HL, 0
+	LD	A, (VS_FLG)
+	BIT	0, A
+	JR	NZ, VS_CSUP
+	CALL	VS_NEXT16
+VS_CSUP:
+	LD	(VS_PTR), HL
+	LD	C, 0
+VS_CLP:
+	CALL	VS_IGET
+	JR	C, VS_CEOF
+	LD	C, 1
+	LD	B, A
+	LD	A, (VS_FLG)
+	BIT	0, A
+	JR	NZ, VS_CSK
+	LD	HL, (VS_PTR)
+	LD	(HL), B
+	INC	HL
+	LD	(VS_PTR), HL
+VS_CSK:
+	CALL	VS_DECW
+	JR	NZ, VS_CLP
+	LD	A, (VS_FLG)
+	BIT	0, A
+	JP	NZ, VS_LOOP
+	CALL	VS_INC_A
+	JP	VS_LOOP
+VS_CEOF:
+	LD	A, C
+	OR	A
+	JP	Z, VS_INEND
+	LD	A, (VS_FLG)
+	BIT	0, A
+	JP	NZ, VS_DONE
+	CALL	VS_INC_A
+	JP	VS_DONE
+
+; %n: store chars consumed so far (does NOT increment assigned count)
+VS_DO_N:
+	LD	A, (VS_FLG)
+	BIT	0, A
+	JP	NZ, VS_LOOP
+	CALL	VS_NEXT16
+	LD	DE, (VS_CONS)
+	LD	(HL), E
+	INC	HL
+	LD	(HL), D
+	JP	VS_LOOP
+
+; Helpers
+VS_INC_A:
+	LD	HL, (VS_ASGN)
+	INC	HL
+	LD	(VS_ASGN), HL
+	RET
+
+VS_DECW:
+	LD	A, (VS_REM)
+	DEC	A
+	LD	(VS_REM), A
+	RET
+
+VS_ISWS:
+	CP	20H
+	RET	Z
+	CP	09H
+	RET	Z
+	CP	0AH
+	RET	Z
+	CP	0DH
+	RET	Z
+	CP	0BH
+	RET	Z
+	CP	0CH
+	RET
+
+; Convert ASCII char A to digit 0..15; CF=1 if not hex digit
+VS_CH2D:
+	LD	C, A
+	SUB	30H
+	JR	C, VS_C2B
+	CP	10
+	JR	NC, VS_C2A
+	OR	A
+	RET
+VS_C2A:
+	LD	A, C
+	AND	0DFH
+	SUB	41H
+	JR	C, VS_C2B
+	CP	6
+	JR	NC, VS_C2B
+	ADD	A, 10
+	OR	A
+	RET
+VS_C2B:
+	LD	A, C
+	SCF
+	RET
+
+; 32-bit VS_VHI:VS_VLO = VS_VHI:VS_VLO * VS_BASE + A (base 8, 10, 16)
+VS_MULADD:
+	PUSH	AF
+	LD	HL, (VS_VLO)
+	LD	DE, (VS_VHI)
+	LD	A, (VS_BASE)
+	CP	8
+	JR	Z, VS_M8
+	CP	16
+	JR	Z, VS_M16
+; Base 10: x*10 = (x*2) + (x*8)
+	CALL	VS_SHL1
+	PUSH	DE
+	PUSH	HL
+	CALL	VS_SHL1
+	CALL	VS_SHL1
+	POP	BC
+	ADD	HL, BC
+	POP	BC
+	EX	DE, HL
+	ADC	HL, BC
+	EX	DE, HL
+	JR	VS_MADD
+VS_M16:
+	CALL	VS_SHL1
+VS_M8:
+	CALL	VS_SHL1
+	CALL	VS_SHL1
+	CALL	VS_SHL1
+VS_MADD:
+	POP	AF
+	LD	C, A
+	LD	B, 0
+	ADD	HL, BC
+	JR	NC, VS_MNC
+	INC	DE
+VS_MNC:
+	LD	(VS_VLO), HL
+	LD	(VS_VHI), DE
+	RET
+
+VS_SHL1:
+	ADD	HL, HL
+	RL	E
+	RL	D
+	RET
+
+VS_FGET:
+	LD	HL, (VS_FMT)
+	LD	A, (HL)
+	INC	HL
+	LD	(VS_FMT), HL
+	RET
+
+; Read next input char -> A=char, CF=0; or CF=1 on EOF
+VS_IGET:
+	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	LD	HL, (VS_GFN)
+	CALL	__cz_call_hl
+	BIT	7, H
+	JR	NZ, VS_IGE
+	LD	A, L
+	LD	HL, (VS_CONS)
+	INC	HL
+	LD	(VS_CONS), HL
+	POP	BC
+	POP	DE
+	POP	HL
+	OR	A
+	RET
+VS_IGE:
+	POP	BC
+	POP	DE
+	POP	HL
+	SCF
+	RET
+
+VS_IUNGET:
+	PUSH	AF
+	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	LD	HL, (VS_CONS)
+	DEC	HL
+	LD	(VS_CONS), HL
+	LD	HL, (_VS_UGFN)
+	CALL	__cz_call_hl
+	POP	BC
+	POP	DE
+	POP	HL
+	POP	AF
+	RET
+
+VS_NEXT16:
+	LD	HL, (VS_ARG)
+	DEC	HL
+	DEC	HL
+	LD	(VS_ARG), HL
+	LD	E, (HL)
+	INC	HL
+	LD	D, (HL)
+	EX	DE, HL
+	RET
+
+VS_DONE:
+	LD	HL, (VS_ASGN)
+	LD	A, H
+	OR	L
+	JR	NZ, VS_RET
+	LD	A, (VS_EOF)
+	OR	A
+	JR	Z, VS_RET
+	LD	HL, 0FFFFH
+VS_RET:
+	POP	IX
+	RET
+
+	.SECTION	BSS
+_VS_UGFN:
+	DS	2
+VS_FMT:
+	DS	2
+VS_ARG:
+	DS	2
+VS_GFN:
+	DS	2
+VS_ASGN:
+	DS	2
+VS_CONS:
+	DS	2
+VS_PTR:
+	DS	2
+VS_VLO:
+	DS	2
+VS_VHI:
+	DS	2
+VS_FLG:
+	DS	1
+VS_WID:
+	DS	1
+VS_REM:
+	DS	1
+VS_BASE:
+	DS	1
+VS_NEG:
+	DS	1
+VS_DIGS:
+	DS	1
+VS_EOF:
+	DS	1
