@@ -435,17 +435,11 @@ DCT_WAIT:
 
 DCT_GOT_BYTE:
 	CALL GET_KEY
-	CP '~'
-	RET Z
-	CP 'A'
-	JR C,DCT_DRAIN_LOOP
-	CP 'Z'+1
+	CP 20H				; Control char (< 0x20): abort drain
 	RET C
-	CP 'a'
+	CP 40H				; 0x20..0x3F: CSI param/interm -> loop
 	JR C,DCT_DRAIN_LOOP
-	CP 'z'+1
-	RET C
-	JR DCT_DRAIN_LOOP
+	RET				; 0x40..0xFF: CSI final byte -> done
 
 CHECK_CSI_SHIFT:
 	LD A,(CSI_MODIFIER)

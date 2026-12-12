@@ -642,10 +642,11 @@ CONFIG_LOOP:
 	JR CONFIG_LOOP
 CONFIG_NOT_CTRL_P:
 
-	; Standalone ESC or escape sequence -> return to splash
+	; Standalone ESC -> return to splash; arrow/CSI sequence -> ignore
 	CP KEY_ESC
 	JR NZ,CONFIG_NOT_ESC
 	CALL DRAIN_ESC_SEQUENCE
+	JR NZ,CONFIG_LOOP
 	JP SHOW_SPLASH_SCREEN
 
 CONFIG_NOT_ESC:
