@@ -26,6 +26,7 @@ extern "C" {
 #define SE_PLUGIN_ABI_VERSION   0x0117      /* Host functional ABI v1.17 */
 #define SE_PLUGIN_ENTRY_SYM     "se_plugin_get_descriptor"
 #define SE_PLUGIN_VER_SYM       "se_plugin_get_version"
+#define SE_PLUGIN_VER_SECTION   ".se_version"
 
 /* Capability Bitflags */
 #define SE_CAP_DOC_MUTATE       0x0004      /* Modifies document content */
@@ -118,6 +119,17 @@ typedef struct {
 /* Plugin Export Function Types */
 typedef const se_plugin_desc_t *(*se_plugin_get_desc_fn)(void);
 typedef const char *(*se_plugin_get_ver_fn)(void);
+
+/* Embed read-only ELF .se_version section & define se_plugin_get_version() */
+#if defined(__GNUC__) || defined(__clang__)
+#define SE_PLUGIN_DECLARE_VERSION(ver_str) \
+    __attribute__((section(SE_PLUGIN_VER_SECTION), used)) \
+    static const char se_plugin_elf_version_[] = (ver_str); \
+    const char *se_plugin_get_version(void) { return se_plugin_elf_version_; }
+#else
+#define SE_PLUGIN_DECLARE_VERSION(ver_str) \
+    const char *se_plugin_get_version(void) { return (ver_str); }
+#endif
 
 #ifdef __cplusplus
 }

@@ -26,7 +26,13 @@ HDR_VER_OFFSET = 0x20
 HDR_VER_DATE_OFFSET = 0x24
 HDR_VER_DATE_LEN = 12
 VER_FLAG_PRESENT = 0x01
-LEA_RIP_RE = re.compile(r"lea\s+0x[0-9a-fA-F]+\(%rip\),%rax\s+#\s+([0-9a-fA-F]+)")
+ELF_VER_SECTION = b".se_version"
+LEA_RIP_RE = re.compile(
+    r"lea\s+0x[0-9a-fA-F]+\(%rip\),%rax\s+#\s+([0-9a-fA-F]+)"
+)
+AARCH64_ADRP_RE = re.compile(r"\badrp\s+x0,\s*(?:0x)?([0-9a-fA-F]+)")
+AARCH64_ADD_RE = re.compile(r"\badd\s+x0,\s*x0,\s*#0x([0-9a-fA-F]+)")
+AARCH64_ADR_RE = re.compile(r"\badr\s+x0,\s*(?:0x)?([0-9a-fA-F]+)")
 
 VALID_SECTIONS = ("cpm", "linux")
 PLUGIN_ID_RE = re.compile(r"^[A-Z0-9_$-]{1,8}$")
@@ -316,6 +322,63 @@ def inspect_cpm_binary(path):
     return f"{maj}.{mn}.{pat}", date_str, "PRESENT"
 
 
+def _elf64_read_section(data, section_name):
+    """Reads raw bytes of a named ELF64 section without executing code."""
+    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2:
+        return None
+    if data[5] == 1:
+        endian = "<"
+    elif data[5] == 2:
+        endian = ">"
+    else:
+        return None
+    e_shoff = struct.unpack_from(endian + "Q", data, 40)[0]
+    e_shentsize, e_shnum, e_shstrndx = struct.unpack_from(
+        endian + "HHH", data, 58
+    )
+    if (e_shoff == 0 or e_shentsize < 64 or e_shnum == 0
+            or e_shstrndx >= e_shnum):
+        return None
+    if e_shoff + e_shnum * e_shentsize > len(data):
+        return None
+    str_hdr = e_shoff + e_shstrndx * e_shentsize
+    str_off, str_sz = struct.unpack_from(endian + "QQ", data, str_hdr + 24)
+    if str_off + str_sz > len(data):
+        return None
+    shstrtab = data[str_off:str_off + str_sz]
+    for idx in range(e_shnum):
+        off = e_shoff + idx * e_shentsize
+        sh_name = struct.unpack_from(endian + "I", data, off)[0]
+        if sh_name >= len(shstrtab):
+            continue
+        nul = shstrtab.find(b"\x00", sh_name)
+        if nul == -1:
+            continue
+        if shstrtab[sh_name:nul] == section_name:
+            sh_off, sh_sz = struct.unpack_from(endian + "QQ", data, off + 24)
+            if sh_off + sh_sz <= len(data):
+                return data[sh_off:sh_off + sh_sz]
+            return None
+    return None
+
+
+def _extract_version_vaddr(disasm_stdout):
+    """Extracts version string vaddr from x86-64 or AArch64 disassembly."""
+    m = LEA_RIP_RE.search(disasm_stdout)
+    if m:
+        return int(m.group(1), 16)
+    m_adrp = AARCH64_ADRP_RE.search(disasm_stdout)
+    if m_adrp:
+        page = int(m_adrp.group(1), 16)
+        m_add = AARCH64_ADD_RE.search(disasm_stdout, m_adrp.end())
+        off = int(m_add.group(1), 16) if m_add else 0
+        return page + off
+    m_adr = AARCH64_ADR_RE.search(disasm_stdout)
+    if m_adr:
+        return int(m_adr.group(1), 16)
+    return None
+
+
 def _elf64_vaddr_to_offset(data, vaddr):
     """Maps an ELF64 virtual address to file offset via PT_LOAD headers."""
     if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2:
@@ -344,15 +407,21 @@ def inspect_linux_so(path, plugin_name):
     with open(path, "rb") as fp:
         data = fp.read()
 
-    # 1. Exact read-only ELF extraction from se_plugin_get_version()
+    # 1. Primary: architecture-independent ELF .se_version section
+    sec_bytes = _elf64_read_section(data, ELF_VER_SECTION)
+    if sec_bytes:
+        ver = sec_bytes.split(b"\x00", 1)[0].decode("ascii", "replace").strip()
+        if SEMVER_RE.match(ver):
+            return ver, "PRESENT"
+
+    # 2. Fallback: read-only ELF extraction from se_plugin_get_version()
     res = subprocess.run(
         ["objdump", "-d", "--disassemble=se_plugin_get_version", path],
         capture_output=True, text=True, check=False,
     )
     if res.returncode == 0:
-        m = LEA_RIP_RE.search(res.stdout)
-        if m:
-            vaddr = int(m.group(1), 16)
+        vaddr = _extract_version_vaddr(res.stdout)
+        if vaddr is not None:
             foff = _elf64_vaddr_to_offset(data, vaddr)
             if foff is not None and foff < len(data):
                 end = data.find(b"\x00", foff, foff + 32)
@@ -361,7 +430,7 @@ def inspect_linux_so(path, plugin_name):
                     if SEMVER_RE.match(ver):
                         return ver, "PRESENT"
 
-    # 2. Fallback: verify exported symbol + About version tag in .rodata
+    # 3. Last-resort fallback: exported symbol + About version tag in .rodata
     nm = subprocess.run(
         ["nm", "-D", "--defined-only", path],
         capture_output=True, text=True, check=False,

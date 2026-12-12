@@ -1285,7 +1285,4 @@ const se_plugin_desc_t *se_plugin_get_descriptor(void)
     return &s_filemgr_desc;
 }
 
-const char *se_plugin_get_version(void)
-{
-    return SE_LNX_PLUG_VER_FILEMGR_STR;
-}
+SE_PLUGIN_DECLARE_VERSION(SE_LNX_PLUG_VER_FILEMGR_STR)
