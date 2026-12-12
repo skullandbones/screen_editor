@@ -4079,6 +4079,46 @@ Notes:
    - `[C]` Action 2: 50-column Configuration Modal (`[U]` HBIOS Unit 1..7,
      `[S]` Server DID, `[T]` Serial Timeout 1..5s).
 
+15.15 CP/M-80 SE — Assembler & Compiler Wait Modals (Z80ASM / SECZ80)
+--------------------------------------------------------------------------------
+1. Source Reference:
+   - Z80 Assembler PRL: `plugins/z80asm.asm` (`Z80ASM.PRL`, 32KB Far RAM)
+   - C Compiler PRL: `plugins/secz80.asm` (`SECZ80.PRL`, 32KB Far RAM)
+
+2. Non-Blocking Processing Wait Modals (Archetype A, 50 cols x 7 rows):
+   - Rendered immediately upon entering Action 0 (`DO_Z80ASM_EXEC` /
+     `DO_SECZ80_EXEC`) after resolving source and output filenames, before
+     assembly or compilation begins.
+   - Centered over the active editor viewport (`top = (HOST_ROWS - 7) / 2`,
+     `left = (HOST_COLS - 50) / 2 + 1`), strictly enclosed within the
+     subsequent 60x11 Build Report and 60x14 Error Modal so completion
+     cleanly overwrites every cell with zero leftover border artifacts.
+   - Non-blocking (zero confirmation keypress required).
+
+   `Z80ASM.PRL` Assembling Wait Modal (50x7):
+```text
++================================================+
+|             Z80 ASSEMBLER (Z80ASM)             |
++------------------------------------------------+
+|          Assembling <SRC> -> <OUT>             |
+|         Pass 1: Collecting symbols...          |
+|                 Please wait...                 |
++================================================+
+```
+   - Before Pass 2 starts (`ZA_P2_OPEN_OK`), Row 5 updates in place to:
+     `Pass 2: Generating binary...` (centered).
+
+   `SECZ80.PRL` Compiling Wait Modal (50x7):
+```text
++================================================+
+|               SECZ80 C COMPILER                |
++------------------------------------------------+
+|           Compiling <SRC> -> <OUT>             |
+|       Compiling C source to Z80 ASM...         |
+|                 Please wait...                 |
++================================================+
+```
+
 
 
 
