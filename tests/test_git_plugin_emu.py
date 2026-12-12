@@ -74,8 +74,61 @@ def main() -> bool:
     with tempfile.TemporaryDirectory(prefix="git_prl_emu_") as tmp:
         sim_asm = os.path.join(tmp, "gitsim.asm")
         sim_com = os.path.join(tmp, "GITSIM.COM")
+        # Install GITSIM at 0xD000 (above SE.COM BSS 0xD000, below BDOS 0xD800)
+        # and chain-load SE.COM directly since 0xD000 overlays CCP.
+        gitsim_base = 0xD000
+        sim_src = build_gitsim_asm(base_addr=gitsim_base)
+        launch_se_asm = (
+            "\tJP\tLAUNCH_SE\n"
+        )
+        launch_se_body = (
+            "LAUNCH_SE:\n"
+            "\tLD\tDE,FCB_SE\n"
+            "\tLD\tC,15\n"
+            "\tCALL\t0005H\n"
+            "\tINC\tA\n"
+            "\tJP\tZ,0000H\n"
+            "\tLD\tHL,0100H\n"
+            "LSE_RD:\n"
+            "\tPUSH\tHL\n"
+            "\tEX\tDE,HL\n"
+            "\tLD\tC,26\n"
+            "\tCALL\t0005H\n"
+            "\tLD\tDE,FCB_SE\n"
+            "\tLD\tC,20\n"
+            "\tCALL\t0005H\n"
+            "\tPOP\tHL\n"
+            "\tOR\tA\n"
+            "\tJR\tNZ,LSE_GO\n"
+            "\tLD\tDE,128\n"
+            "\tADD\tHL,DE\n"
+            "\tJR\tLSE_RD\n"
+            "LSE_GO:\n"
+            "\tLD\tDE,0080H\n"
+            "\tLD\tC,26\n"
+            "\tCALL\t0005H\n"
+            "\tXOR\tA\n"
+            "\tLD\t(0080H),A\n"
+            "\tJP\t0100H\n"
+            "FCB_SE:\tDB\t0,\"SE      COM\",0,0,0,0\n"
+            "\tDS\t20,0\n"
+        )
+        sim_src = sim_src.replace(
+            "\tCALL\t0005H\n\tRET\n",
+            "\tCALL\t0005H\n" + launch_se_asm,
+            1,
+        )
+        sim_src = sim_src.replace(
+            "RES_START:\n",
+            "RES_START:\n" + launch_se_body,
+            1,
+        )
+        # Route interactive GIT.PRL commands through checkout/sync responder
+        # rather than GIT -I echo mode (which keys off CCP flag bit 2).
+        sim_src = sim_src.replace("\tJR\tNZ,DE_CCP\n", "\tJR\tDE_CCP\n", 1)
+        sim_src = sim_src.replace("\tJR\tNZ,DO_CCP\n", "\tJR\tDO_CCP\n", 1)
         with open(sim_asm, "w", encoding="ascii") as fp:
-            fp.write(build_gitsim_asm())
+            fp.write(sim_src)
         res = subprocess.run(
             [z80asm, "-b", f"-o={sim_com}", sim_asm],
             capture_output=True, text=True,
@@ -84,9 +137,10 @@ def main() -> bool:
             print(f"[-] Step 1: GITSIM asm failed: {res.stderr}", flush=True)
             return False
         sim_sz = os.path.getsize(sim_com)
-        res_tot = (sim_sz - 49) + 44
-        if res_tot > 768:
-            print(f"[-] Step 1: GITSIM resident {res_tot}B > 768B!",
+        res_tot = (sim_sz - 49) + 128
+        max_res = 0xD800 - gitsim_base
+        if res_tot > max_res:
+            print(f"[-] Step 1: GITSIM resident {res_tot}B > {max_res}B!",
                   flush=True)
             return False
 
@@ -137,17 +191,9 @@ def main() -> bool:
             drain(master, 0.2, 0.5)
 
             type_slow(master, b"GITSIM\r")
-            out_s = read_until(master, b"GITSIM_OK", timeout=10.0)
-            read_until(master, b"C>", timeout=6.0)
-            if b"GITSIM_OK" not in out_s:
-                print(f"[-] Step 2: GITSIM failed. Buffer: {repr(out_s)}",
-                      flush=True)
-                return False
-
-            type_slow(master, b"SE\r")
-            out_sp = read_until(master, b"for about", timeout=20.0)
-            if b"for about" not in out_sp:
-                print(f"[-] Step 2: SE splash missing. "
+            out_sp = read_until(master, b"for about", timeout=25.0)
+            if b"GITSIM_OK" not in out_sp or b"for about" not in out_sp:
+                print(f"[-] Step 2: GITSIM/SE splash missing. "
                       f"Buffer: {repr(out_sp[-250:])}", flush=True)
                 return False
             drain(master, 0.2, 0.5)
