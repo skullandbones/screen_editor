@@ -58,10 +58,10 @@ have been resolved and archived.
 - **Core Technology**: 100% Z80 assembly (`src/se.asm`), RomWBW HBIOS 512KB
   Far RAM banking (`RST 08H`), BDOS console & FCB file storage.
 - **Build Target**: `make SE.COM` (or `make`).
-- **Status**: Active / 1 Open (Bug 2.1.97 Open; 175 Bugs Resolved;
+- **Status**: Active / 0 Open (176 Bugs Resolved;
   Bugs 2.1.1, 2.1.3-2.1.12, 2.1.15, 2.1.20 Rejected;
   Bugs 2.1.2, 2.1.13-2.1.14, 2.1.16-2.1.19, 2.1.21-2.1.35, 2.1.36A-2.1.36B,
-  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.96, 2.1.98-2.1.174 Fixed).
+  2.1.37-2.1.38, 2.1.39A-2.1.39B, 2.1.40-2.1.174 Fixed).
 - **Active Defects & Issue Tracking (UI_UX_DESIGN.md Conformance)**:
   - [x] **Bug 2.1.1: Status Bar Field Squatting & Layout [REJECTED / WONTFIX]**:
     - *Reference*: `docs/UI_UX_DESIGN.md` Section 4.3, 6.6, 9.2.
@@ -1996,33 +1996,38 @@ have been resolved and archived.
       (`0xCC35 <= 0xD000`). Verified 100% byte-for-byte vs host (`Phase 1-4`)
       and live on physical RC2014 (`SEZCC1: OK -> B:CFIXES.S0` clean).
 
-  - [ ] **Bug 2.1.97: `SEZCC1` Missing Global/Static Array Brace Initializers
-    & General `sizeof(expr)` Support [OPEN]**:
-    - *Hardware / Platform*: RC2014 CP/M 2.2 & Host — `SEZCC1`
-      (`tools/secz80/src/cz80_stmt.c`, `tools/secz80/src/cz80_expr.c`).
-    - *Reference*: `tools/secz80/src/cz80_stmt.c` (`parse_static_init`,
-      lines 341-355), `tools/secz80/src/cz80_expr.c` (`parse_unary`,
-      `TOK_SIZEOF`, lines 597-618).
-    - *Symptom*: Two standard ANSI C89 constructs are rejected with syntax
-      errors or yield incorrect fallback sizes when compiling C code with
+  - [x] **Bug 2.1.97: `SEZCC1` Missing Global/Static Array Brace Initializers
+    & General `sizeof(expr)` Support [FIXED]**:
+    - *Hardware / Platform*: RC2014 CP/M 2.2 & Host — `SEZP1` / `SEZCG`
+      (`tools/secz80/src/cz80_ir.h`, `czp1_*.c`, `czcg_main.c`, `cz80_drv.c`).
+    - *Reference*: `tools/secz80/src/czp1_stmt.c` (`parse_static_init`,
+      `parse_init_array`, `parse_init_struct`), `tools/secz80/src/czp1_expr.c`
+      (`eval_sizeof`, `parse_const_expr`).
+    - *Symptom*: Two standard ANSI C89 constructs were rejected with syntax
+      errors or yielded incorrect fallback sizes when compiling C code with
       `SECZ80`:
       1. Global or static array brace initializers such as
          `int gtbl[3] = { 10, 20, 30 };` or `char lut[] = { 1, 2, 3 };`
-         fail to parse because `parse_static_init()` handles `TOK_LBRACK` and
-         `TOK_ASSIGN` as mutually exclusive branches and only parses scalar
-         or single string-literal initializers.
+         failed to parse because `parse_static_init()` handled `TOK_LBRACK`
+         and `TOK_ASSIGN` as mutually exclusive branches and only parsed
+         scalar or single string-literal initializers.
       2. General `sizeof(expr)` forms such as `sizeof(arr[0])`, `sizeof(*p)`,
          `sizeof(s.field)`, or `sizeof expr` (without parentheses) either
-         fail with syntax errors on trailing tokens inside `(...)` or fall
-         back to `sz = 2`, because `TOK_SIZEOF` only handles `sizeof(type)`
+         failed with syntax errors on trailing tokens inside `(...)` or fell
+         back to `sz = 2`, because `TOK_SIZEOF` only handled `sizeof(type)`
          and bare `sizeof(ident)`.
-    - *Constraints / Notes*: Reproduced live on physical RC2014 (`B97A.C` ->
-      `Line 2: Error: syntax/decl`; `B97B.C` -> `Line 11: Error: syntax/undef:
-      b`). Native `SEZCC1.COM` currently operates with `+926 B` of CCP/stack
-      headroom (`0xCC62 <= 0xD000`). Left **OPEN** pending design discussion
-      on the CCP/stack headroom trade-off (streaming brace initializer
-      `DB`/`DW`/`DD` elements directly into `emit_data` and adding a
-      non-emitting type-evaluation pass for general `sizeof(expr)`).
+    - *Resolution*: Split the SECZ80 compiler front-end into two streaming
+      passes connected by a compact binary IR (`.IR`): `SEZP1.COM` (`+4,538 B`
+      CCP headroom) and `SEZCG.COM` (`+33,974 B` CCP headroom), wired in
+      `SECZ80.COM` (`cz80_drv.c`) with `CLIB_EXIT_STACK_SIZE=0` across all
+      `SEZ*.COM` tools. Implemented streaming global/static array, string,
+      pointer, and nested struct/union brace initializers into `.DATA`,
+      side-effect-free `eval_sizeof()` for general `sizeof(expr)` /
+      `sizeof expr` (including inside constant expressions), function-local
+      `static` aggregates, 2D arrays (`a[R][C]`, `a[][C]`, `(*p)[C]`),
+      `struct` bitfields, and nested `typedef` declarators. Verified 100%
+      byte-for-byte between host `sezcc` and native RomWBW CP/M `SECZ80.COM`
+      via `tests/test_secz80_bug_2_1_97.py` (`NAT97.COM` = `5,805 B`).
 
   - [x] **Bug 2.1.98: `SEZOPT.COM` Truncates Assembly Lines Exceeding 43
     Characters Under `__CPM__` (`OPT_LINE_LEN = 44`) [FIXED]**:
