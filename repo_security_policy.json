@@ -4,7 +4,7 @@
   "Makefile": {
    "rules": ["REPOSEC-004", "REPOSEC-007"],
    "reason": "Algol 68 launcher exports local se_plugin_bridge.so preload.",
-   "sha256": "f9a4069febfd00146f62e1c107579a0b031cdb897dd44a26c86147d013ce6df3"
+   "sha256": "133c47f4c748ac3b43a9ff524b15cc048562e7ac4cbedd2cfdb4a2a8d4f4d9ec"
   },
   "ports/a68/src/se_hal.a68": {
    "rules": ["REPOSEC-003"],
@@ -98,8 +98,8 @@
   },
   "tools/secz80/src/cz80_drv.c": {
    "rules": ["REPOSEC-003"],
-   "reason": "SECZ80 compiler driver invokes cpp/cc1/opt/as/ld via system().",
-   "sha256": "da7ee57e1c777f09ecd69eacd984d9627b33bb8069106314d264c3e19ab38c21"
+   "reason": "SECZ80 compiler driver invokes cpp/p1/cg/opt/as/ld via system().",
+   "sha256": "1d0d455ab6f3f2e3c93e7819e3936daf2ff8e7b58302f5450079765d6f25bd25"
   }
  }
 }

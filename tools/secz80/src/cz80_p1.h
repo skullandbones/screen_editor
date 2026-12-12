@@ -1,0 +1,422 @@
+/*
+ * cz80_p1.h - Front-End Definitions for SEZP1 (Pass 1 C89/C99-Lite Parser)
+ * Emits compact streaming binary IR (cz80_ir.h) consumed by SEZCG.
+ */
+
+#ifndef CZ80_P1_H
+#define CZ80_P1_H
+
+#include "cz80_obj.h"
+#include "cz80_ir.h"
+
+/* Table limits: generous headroom now that codegen lives in SEZCG */
+#ifdef __CPM__
+#define MAX_IDENT       18
+#define MAX_STR_LIT     96
+#define MAX_SYMS        64
+#define MAX_LOCALS      28
+#define MAX_MACROS      28
+#define MAX_MACRO_POOL  384
+#define MAX_STR_POOL    640
+#define MAX_STR_ENTS    40
+#define MAX_STRUCTS     12
+#define MAX_FIELDS      40
+#define MAX_ENUMS       24
+#define MAX_TYPEDEFS    18
+#define MAX_GOTOS       8
+#define MAX_CASES       20
+#define INC_DIR_MAX     32
+#else
+#define MAX_IDENT       24
+#define MAX_STR_LIT     128
+#define MAX_SYMS        256
+#define MAX_LOCALS      64
+#define MAX_MACROS      64
+#define MAX_MACRO_POOL  2048
+#define MAX_STR_POOL    4096
+#define MAX_STR_ENTS    192
+#define MAX_STRUCTS     32
+#define MAX_FIELDS      128
+#define MAX_ENUMS       64
+#define MAX_TYPEDEFS    64
+#define MAX_GOTOS       24
+#define MAX_CASES       64
+#define INC_DIR_MAX     256
+#endif
+
+#define MAX_INC_DEPTH   3
+#define MAX_IF_DEPTH    8
+#define MAX_LOOP_DEPTH  8
+#define MAX_PARAMS      8
+
+/* Type encoding (16-bit packed descriptor)
+ * bits 0..2  : base type (0..6)
+ * bit  3     : unsigned flag
+ * bits 4..6  : pointer depth (0..7)
+ * bit  7     : array flag
+ * bit  8     : const flag
+ * bit  9     : volatile flag
+ * bits 10..15: struct/union tag index (0..63)
+ */
+#define TY_VOID         0
+#define TY_CHAR         1
+#define TY_INT          2
+#define TY_LONG         3
+#define TY_STRUCT       4
+#define TY_FUNCPTR      5
+#define TY_BOOL         6
+#define TY_BASE_MASK    0x0007
+#define TY_UNSIGNED     0x0008
+#define TY_PTR_SHIFT    4
+#define TY_PTR_MASK     0x0070
+#define TY_ARRAY        0x0080
+#define TY_CONST        0x0100
+#define TY_VOLATILE     0x0200
+#define TY_TAG_SHIFT    10
+#define TY_TAG_MASK     0xFC00
+
+#define TY_UCHAR        (TY_CHAR | TY_UNSIGNED)
+#define TY_UINT         (TY_INT  | TY_UNSIGNED)
+#define TY_ULONG        (TY_LONG | TY_UNSIGNED)
+
+/* Symbol storage classes */
+#define SC_NONE         0
+#define SC_GLOBAL       1
+#define SC_FUNC         2
+#define SC_LOCAL        3
+#define SC_PARAM        4
+#define SC_BUILTIN      5
+#define SC_STATIC_LOC   6
+
+/* Function / symbol attribute flags */
+#define FN_FASTCALL     0x01
+#define FN_NAKED        0x02
+#define FN_STATIC       0x04
+#define FN_EXTERN       0x08
+#define FN_VARARG       0x10
+#define FN_DECLARED     0x20
+#define FN_DEFINED      0x40
+#define FN_HAS_INIT     0x80
+
+/* Token IDs */
+#define TOK_EOF         0
+#define TOK_IDENT       1
+#define TOK_NUM         2
+#define TOK_STR         3
+#define TOK_BOOL        7
+#define TOK_INLINE      8
+#define TOK_RESTRICT    9
+#define TOK_CHAR        10
+#define TOK_INT         11
+#define TOK_SHORT       12
+#define TOK_LONG        13
+#define TOK_UNSIGNED    14
+#define TOK_SIGNED      15
+#define TOK_VOID        16
+#define TOK_CONST       17
+#define TOK_VOLATILE    18
+#define TOK_STATIC      19
+#define TOK_EXTERN      20
+#define TOK_STRUCT      21
+#define TOK_UNION       22
+#define TOK_ENUM        23
+#define TOK_TYPEDEF     24
+#define TOK_IF          25
+#define TOK_ELSE        26
+#define TOK_WHILE       27
+#define TOK_FOR         28
+#define TOK_DO          29
+#define TOK_SWITCH      30
+#define TOK_CASE        31
+#define TOK_DEFAULT     32
+#define TOK_GOTO        33
+#define TOK_RETURN      34
+#define TOK_BREAK       35
+#define TOK_CONTINUE    36
+#define TOK_SIZEOF      37
+#define TOK_FASTCALL    38
+#define TOK_NAKED       39
+#define TOK_LPAREN      40
+#define TOK_RPAREN      41
+#define TOK_LBRACE      42
+#define TOK_RBRACE      43
+#define TOK_LBRACK      44
+#define TOK_RBRACK      45
+#define TOK_SEMI        46
+#define TOK_COMMA       47
+#define TOK_PLUS        48
+#define TOK_MINUS       49
+#define TOK_STAR        50
+#define TOK_SLASH       51
+#define TOK_PERCENT     52
+#define TOK_AMP         53
+#define TOK_PIPE        54
+#define TOK_CARET       55
+#define TOK_TILDE       56
+#define TOK_BANG        57
+#define TOK_ASSIGN      58
+#define TOK_LT          59
+#define TOK_GT          60
+#define TOK_QUEST       61
+#define TOK_COLON       62
+#define TOK_DOT         63
+#define TOK_EQ          70
+#define TOK_NE          71
+#define TOK_LE          72
+#define TOK_GE          73
+#define TOK_SHL         74
+#define TOK_SHR         75
+#define TOK_LAND        76
+#define TOK_LOR         77
+#define TOK_INC         78
+#define TOK_DEC         79
+#define TOK_PLUSEQ      80
+#define TOK_MINUSEQ     81
+#define TOK_STAREQ      82
+#define TOK_SLASHEQ     83
+#define TOK_MODEQ       84
+#define TOK_ANDEQ       85
+#define TOK_OREQ        86
+#define TOK_XOREQ       87
+#define TOK_SHLEQ       88
+#define TOK_SHREQ       89
+#define TOK_ARROW       90
+#define TOK_ELLIPSIS    91
+
+/* Lvalue descriptor */
+#define LV_NONE         0
+#define LV_GLOBAL       1
+#define LV_LOCAL        2
+#define LV_INDIRECT     3
+
+typedef struct {
+    unsigned char kind;
+    unsigned int  type;
+    int           offset;
+    unsigned int  arr_dim2;
+    unsigned int  sizeof_ov;
+    unsigned char bit_off;
+    unsigned char bit_width;
+    char          name[MAX_IDENT];
+} LVal;
+
+/* Global/function symbol entry */
+typedef struct {
+    char          name[MAX_IDENT];
+    unsigned int  type;
+    unsigned char sclass;
+    unsigned char nparams;
+    unsigned char fn_flags;
+    unsigned char p_long_mask;
+    unsigned int  arr_len;
+    unsigned int  arr_dim2;
+    unsigned char data_emitted;
+} Sym;
+
+/* Local/parameter symbol entry */
+typedef struct {
+    char          name[MAX_IDENT];
+    unsigned int  type;
+    unsigned char sclass;
+    int           offset;
+    unsigned int  arr_len;
+    unsigned int  arr_dim2;
+} LocalSym;
+
+/* Struct / union definition */
+typedef struct {
+    char          name[MAX_IDENT];
+    unsigned int  size;
+    unsigned char is_union;
+    unsigned char field_start;
+    unsigned char field_count;
+} StructDef;
+
+/* Struct / union field entry */
+typedef struct {
+    char          name[MAX_IDENT];
+    unsigned int  type;
+    unsigned int  offset;
+    unsigned int  arr_len;
+    unsigned int  arr_dim2;
+    unsigned char bit_off;
+    unsigned char bit_width;
+} FieldDef;
+
+/* Enum constant entry */
+typedef struct {
+    char          name[MAX_IDENT];
+    int           val;
+} EnumVal;
+
+/* Typedef alias entry (supports nested ptr/array/fnptr declarators) */
+typedef struct {
+    char          name[MAX_IDENT];
+    unsigned int  type;
+    unsigned int  arr_len;
+    unsigned int  arr_dim2;
+} TypedefEnt;
+
+/* Per-function goto label */
+typedef struct {
+    char          name[MAX_IDENT];
+    unsigned int  lbl_id;
+} GotoLbl;
+
+/* Macro entry */
+typedef struct {
+    char          name[MAX_IDENT];
+    unsigned int  pool_off;
+    unsigned char active;
+} Macro;
+
+/* String literal table entry */
+typedef struct {
+    unsigned int  pool_off;
+    unsigned int  len;
+} StrEnt;
+
+/* Global compiler state */
+extern unsigned char g_cpu_z180;
+extern unsigned char g_preserve_ccp;
+extern unsigned char g_reloc_mode;
+extern unsigned char g_c99_implicit;
+extern unsigned char g_no_emit;
+extern const char   *g_cur_fn_name;
+extern unsigned int  g_next_label;
+extern unsigned int  g_err_count;
+extern unsigned int  g_cur_line;
+extern char          g_inc_dir[INC_DIR_MAX];
+
+extern Sym           g_syms[MAX_SYMS];
+extern unsigned int  g_sym_count;
+extern LocalSym      g_locals[MAX_LOCALS];
+extern unsigned int  g_local_count;
+extern int           g_local_bytes;
+extern unsigned int  g_cur_ret_type;
+extern unsigned int  g_cur_ret_lbl;
+extern unsigned char g_cur_fn_flags;
+
+extern StructDef     g_structs[MAX_STRUCTS];
+extern unsigned int  g_struct_count;
+extern FieldDef      g_fields[MAX_FIELDS];
+extern unsigned int  g_field_count;
+extern EnumVal       g_enums[MAX_ENUMS];
+extern unsigned int  g_enum_count;
+extern TypedefEnt    g_typedefs[MAX_TYPEDEFS];
+extern unsigned int  g_typedef_count;
+
+extern unsigned char g_tok;
+extern long          g_tok_val;
+extern unsigned char g_tok_is_long;
+extern unsigned char g_tok_is_unsigned;
+extern char          g_tok_str[MAX_STR_LIT];
+extern unsigned int  g_tok_slen;
+
+/* I/O & IR writer (czp1_io.c) */
+int  p1_open_in(const char *path);
+void p1_close_in(void);
+int  p1_getc(void);
+int  p1_push_include(const char *name);
+int  p1_open_ir(const char *path, unsigned int flags);
+int  p1_close_ir(void);
+void p1_err_msg(const char *msg);
+void p1_err_sym(const char *msg, const char *sym);
+void p1_warn_sym(const char *msg, const char *sym);
+void p1_info(const char *msg);
+void p1_abort_submit(void);
+
+/* Low-level IR record emitters (honor g_no_emit for Pass 1 ops) */
+void ir_u8(unsigned char v);
+void ir_u16(unsigned int v);
+void ir_u32(unsigned long v);
+void ir_str(const char *s);
+void ir_bytes(const unsigned char *buf, unsigned int n);
+
+void ir_emit_op(unsigned char op);
+void ir_emit_u8(unsigned char op, unsigned char a);
+void ir_emit_u16(unsigned char op, unsigned int a);
+void ir_emit_u32(unsigned char op, unsigned long a);
+void ir_emit_u8_u16(unsigned char op, unsigned char a, unsigned int b);
+void ir_emit_u8_u8(unsigned char op, unsigned char a, unsigned char b);
+void ir_emit_str(unsigned char op, const char *s);
+void ir_emit_u8_str(unsigned char op, unsigned char a, const char *s);
+void ir_emit_bf(unsigned char op, unsigned char ty, unsigned char boff,
+                unsigned char bwid);
+void ir_emit_asm_line(const char *line);
+
+/* Unconditional Pass 2 (.DATA/.BSS/visibility/strings) emitters */
+void ir_raw_u8(unsigned char v);
+void ir_raw_u16(unsigned int v);
+void ir_raw_str(const char *s);
+void ir_raw_bytes(const unsigned char *buf, unsigned int n);
+void ir_data_begin(const char *name);
+void ir_data_bytes(const unsigned char *buf, unsigned int n);
+void ir_data_zero(unsigned int count);
+void ir_data_sym(unsigned char kind, unsigned int id_or_off, const char *s);
+void ir_data_end(void);
+void ir_bss_def(const char *name, unsigned int size);
+void ir_sym_vis(unsigned char is_pub, unsigned char is_fn, const char *s);
+void ir_builtin_ref(const char *name);
+
+/* Lexer & mini-preprocessor (czp1_lex.c) */
+void lex_init(void);
+void lex_next(void);
+void lex_unget(unsigned char tok, const char *str, long val);
+int  lex_expect(unsigned char tok);
+int  lex_match(unsigned char tok);
+
+/* Type & string pool helpers (czp1_expr.c / czp1_stmt.c) */
+unsigned int ty_ptr_depth(unsigned int t);
+unsigned int ty_ptr_to(unsigned int t);
+unsigned int ty_deref(unsigned int t);
+unsigned int ty_is_unsigned(unsigned int t);
+unsigned int ty_is_char(unsigned int t);
+unsigned int ty_is_long(unsigned int t);
+unsigned int ty_is_struct(unsigned int t);
+unsigned int ty_struct_tag(unsigned int t);
+unsigned int ty_make_struct(unsigned int tag);
+unsigned int ty_elem_size(unsigned int t);
+unsigned int ty_size(unsigned int t);
+unsigned int ty_arr_bytes(unsigned int t, unsigned int d1, unsigned int d2);
+unsigned char ty_to_ir(unsigned int t);
+void         ir_test_jp(unsigned int t, unsigned char cc, unsigned int lbl);
+unsigned int new_label(void);
+void         str_pool_reset(void);
+int          parse_string_lit(unsigned int *out_len);
+int          add_string_lit(const char *s);
+void         emit_ir_strings(void);
+
+/* Symbol & aggregate helpers (czp1_stmt.c) */
+Sym        *sym_find(const char *name);
+Sym        *sym_add(const char *name, unsigned int type, unsigned char sc);
+LocalSym   *local_find(const char *name);
+LocalSym   *local_add(const char *name, unsigned int type, unsigned char sc,
+                      int off, unsigned int arr_len, unsigned int arr_dim2);
+int         enum_find(const char *name, int *out_val);
+TypedefEnt *typedef_find(const char *name);
+FieldDef   *field_find(unsigned int tag, const char *name);
+unsigned int parse_struct_or_union(int is_union);
+void        parse_enum_spec(void);
+void        register_builtins(void);
+void        parse_translation_unit(void);
+void        emit_ir_footer(void);
+
+/* Expression parser & constant evaluator (czp1_expr.c) */
+unsigned int parse_expr(void);
+unsigned int parse_assign(void);
+long         parse_const_expr(void);
+unsigned int eval_sizeof(void);
+unsigned int parse_base_type(unsigned char *out_sc, unsigned char *out_fn,
+                             unsigned int *out_d1, unsigned int *out_d2);
+unsigned int parse_ptr_stars(unsigned int t, unsigned int *d1,
+                             unsigned int *d2);
+unsigned int parse_type_spec(unsigned char *out_sc, unsigned int *out_d1,
+                             unsigned int *out_d2);
+int          is_type_token(unsigned char tok);
+void         ir_load_lval(LVal *lv);
+void         ir_store_lval(LVal *lv);
+void         ir_addr_lval(LVal *lv);
+void         ir_narrow_type(unsigned int dst_t, unsigned int src_t);
+
+#endif /* CZ80_P1_H */

@@ -655,6 +655,13 @@ SEZCC1_HDRS = tools/secz80/src/cz80_defs.h
 SEZCC1_SRCS = tools/secz80/src/cz80_io.c tools/secz80/src/cz80_lex.c \
 	tools/secz80/src/cz80_emit.c tools/secz80/src/cz80_expr.c \
 	tools/secz80/src/cz80_stmt.c tools/secz80/src/czcc1_main.c
+SEZP1_HDRS  = tools/secz80/src/cz80_obj.h tools/secz80/src/cz80_ir.h \
+	tools/secz80/src/cz80_p1.h
+SEZP1_SRCS  = tools/secz80/src/cz80_bio.c tools/secz80/src/czp1_io.c \
+	tools/secz80/src/czp1_lex.c tools/secz80/src/czp1_expr.c \
+	tools/secz80/src/czp1_stmt.c tools/secz80/src/czp1_main.c
+SEZCG_HDRS  = tools/secz80/src/cz80_obj.h tools/secz80/src/cz80_ir.h
+SEZCG_SRCS  = tools/secz80/src/cz80_bio.c tools/secz80/src/czcg_main.c
 
 SEZOPT_SRCS = tools/secz80/src/cz80_io.c tools/secz80/src/czopt_main.c
 CZOBJ_HDR  = tools/secz80/src/cz80_obj.h
@@ -671,6 +678,7 @@ CZ_ZCC_FLG = +cpm -compiler=sccz80 -O3 -create-app -m \
 	-pragma-define:CRT_COMMANDLINE_REDIRECTION=0 \
 	-pragma-define:CLIB_OPEN_MAX=0 \
 	-pragma-define:CLIB_FOPEN_MAX=0 \
+	-pragma-define:CLIB_EXIT_STACK_SIZE=0 \
 	-pragma-define:CRT_ENABLE_STDIO=0 \
 	-pragma-define:CRT_ON_EXIT=0 \
 	-pragma-output:noprotectmsdos=1 \
@@ -682,7 +690,8 @@ CZ_FLT_SRCS = $(sort $(wildcard tools/secz80/libfloat/*.c))
 CZ_FLT_OBJS = $(patsubst %.c,%.OBJ,$(CZ_FLT_SRCS))
 
 .PHONY: secz80 test-secz80
-secz80: sezcpp SEZCPP.COM sezcc1 SEZCC1.COM sezopt SEZOPT.COM sezas SEZAS.COM \
+secz80: sezcpp SEZCPP.COM sezp1 SEZP1.COM sezcg SEZCG.COM \
+	sezcc1 SEZCC1.COM sezopt SEZOPT.COM sezas SEZAS.COM \
 	sezld SEZLD.COM sezar SEZAR.COM sezcc SECZ80.COM \
 	tools/secz80/lib/CRT0.OBJ tools/secz80/lib/LIBC.LIB \
 	tools/secz80/lib/LIBFLOAT.LIB
@@ -758,12 +767,32 @@ tools/secz80/lib/LIBC.LIB: $(CZ_LIB_OBJS) sezar
 	./sezar r $@ $(CZ_LIB_OBJS)
 
 tools/secz80/libfloat/%.OBJ: tools/secz80/libfloat/%.c \
-		sezcc sezcpp sezcc1 sezopt sezas
+		sezcc sezcpp sezp1 sezcg sezopt sezas
 	./sezcc -O1 -c -I tools/secz80/include -o $@ $<
 
 tools/secz80/lib/LIBFLOAT.LIB: $(CZ_FLT_OBJS) sezar
 	@echo "==> Archiving LIBFLOAT.LIB ($(words $(CZ_FLT_OBJS)) mods)..."
 	./sezar r $@ $(CZ_FLT_OBJS)
+
+sezp1: $(SEZP1_SRCS) $(SEZP1_HDRS)
+	@echo "==> Compiling sezp1 (host Linux C89)..."
+	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/secz80/src \
+		-o sezp1 $(SEZP1_SRCS)
+
+SEZP1.COM: $(SEZP1_SRCS) $(SEZP1_HDRS)
+	@echo "==> Compiling SEZP1.COM with zcc -compiler=sccz80 +cpm..."
+	$(ZCC) $(CZ_ZCC_FLG) -o SEZP1.COM $(SEZP1_SRCS)
+	python3 check_ccp.py SEZP1.COM
+
+sezcg: $(SEZCG_SRCS) $(SEZCG_HDRS)
+	@echo "==> Compiling sezcg (host Linux C89)..."
+	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/secz80/src \
+		-o sezcg $(SEZCG_SRCS)
+
+SEZCG.COM: $(SEZCG_SRCS) $(SEZCG_HDRS)
+	@echo "==> Compiling SEZCG.COM with zcc -compiler=sccz80 +cpm..."
+	$(ZCC) $(CZ_ZCC_FLG) -o SEZCG.COM $(SEZCG_SRCS)
+	python3 check_ccp.py SEZCG.COM
 
 sezcc1: $(SEZCC1_SRCS) $(SEZCC1_HDRS)
 	@echo "==> Compiling sezcc1 (host Linux C89)..."
@@ -1116,6 +1145,8 @@ clean:
 		$(TARGET_NEXT_CPM) $(TARGET_NEXT_NEX) SE.nex GIT.COM CRC32.COM \
 		sezcc SECZ80.COM SECZ80.map SECZ80_BSS.bin \
 		sezcpp SEZCPP.COM SEZCPP.map SEZCPP_BSS.bin \
+		sezp1 SEZP1.COM SEZP1.map SEZP1_BSS.bin \
+		sezcg SEZCG.COM SEZCG.map SEZCG_BSS.bin \
 		sezcc1 SEZCC1.COM SEZCC1.map SEZCC1_BSS.bin \
 		sezopt SEZOPT.COM SEZOPT.map SEZOPT_BSS.bin \
 		sezas SEZAS.COM SEZAS.map SEZAS_BSS.bin \
@@ -1123,8 +1154,8 @@ clean:
 		sezar SEZAR.COM SEZAR.map SEZAR_BSS.bin \
 		tools/secz80/lib/CRT0.OBJ tools/secz80/lib/LIBC.LIB \
 		tools/secz80/lib/LIBFLOAT.LIB $(CZ_LIB_OBJS) $(CZ_FLT_OBJS) \
-		$(CZ_FLT_OBJS:.OBJ=.i) $(CZ_FLT_OBJS:.OBJ=.s0) \
-		$(CZ_FLT_OBJS:.OBJ=.asm) \
+		$(CZ_FLT_OBJS:.OBJ=.i) $(CZ_FLT_OBJS:.OBJ=.ir) \
+		$(CZ_FLT_OBJS:.OBJ=.s0) $(CZ_FLT_OBJS:.OBJ=.asm) \
 		tools/git_cpm/*.o tools/crc32_cpm/*.o \
 		$(TARGET_NEXT_DOT) SE SE_NEX.BIN dot_se.bin SEC.map *.lst \
 		src/*.lst *.obj src/*.obj *.lis *.def *.map *.sym src/*.o \

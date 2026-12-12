@@ -1,6 +1,6 @@
 /*
  * cz80_drv.c - Multi-Pass Compiler Driver (sezcc host / SECZ80.COM CP/M)
- * Pipeline: [SEZCPP] -> SEZCC1 -c -> [SEZOPT] -> SEZAS -> SEZLD ([LIBFLOAT] LIBC)
+ * Pipeline: [SEZCPP] -> SEZP1 -> SEZCG -> [SEZOPT] -> SEZAS -> SEZLD
  * On CP/M-80, writes A:$$$.SUB in CCP reverse-record format and chains via
  * warm boot (with optional -T DRV: RomWBW RAM-disk temp routing).
  */
@@ -186,7 +186,7 @@ int main(void)
     s_ncmds = 0;
     for (i = 0; i < n_in; i++) {
         if (has_ext(inputs[i], ".C")) {
-            char si[32], s0[32], s1[32], obj[28], cmd[DRV_CMD_LEN];
+            char si[32], sir[32], s0[32], s1[32], obj[28], cmd[DRV_CMD_LEN];
             const char *cc_in = inputs[i];
 
             if (use_cpp) {
@@ -213,13 +213,14 @@ int main(void)
                 if (only_e) continue;
             }
 
+            make_tmp_path(tmp_drv, inputs[i], ".IR", sir, sizeof(sir));
             make_tmp_path(tmp_drv, inputs[i], ".S0", s0, sizeof(s0));
             if (only_s) swap_ext(inputs[i], ".ASM", s1, sizeof(s1));
             else make_tmp_path(tmp_drv, inputs[i], ".ASM", s1, sizeof(s1));
             swap_ext(inputs[i], ".OBJ", obj, sizeof(obj));
 
             cmd[0] = 0;
-            cat_str(cmd, "SEZCC1 -C ", sizeof(cmd));
+            cat_str(cmd, "SEZP1 -C ", sizeof(cmd));
             if (z180) cat_str(cmd, "-Z180 ", sizeof(cmd));
             if (imp_mode == 2) cat_str(cmd, "-C99 ", sizeof(cmd));
             else if (imp_mode == 0) cat_str(cmd, "-W0 ", sizeof(cmd));
@@ -230,9 +231,18 @@ int main(void)
             }
             cat_str(cmd, cc_in, sizeof(cmd));
             cat_str(cmd, " ", sizeof(cmd));
-            cat_str(cmd, opt_lvl ? s0 : s1, sizeof(cmd));
+            cat_str(cmd, sir, sizeof(cmd));
             push_cmd(cmd);
             if (use_cpp && !keep_tmp) push_era(si);
+
+            cmd[0] = 0;
+            cat_str(cmd, "SEZCG -C ", sizeof(cmd));
+            if (z180) cat_str(cmd, "-Z180 ", sizeof(cmd));
+            cat_str(cmd, sir, sizeof(cmd));
+            cat_str(cmd, " ", sizeof(cmd));
+            cat_str(cmd, opt_lvl ? s0 : s1, sizeof(cmd));
+            push_cmd(cmd);
+            if (!keep_tmp) push_era(sir);
 
             if (opt_lvl) {
                 cmd[0] = 0;
@@ -375,10 +385,11 @@ int main(int argc, char **argv)
 
     for (i = 0; i < n_in; i++) {
         if (has_ext(inputs[i], ".c")) {
-            char si[160], s0[160], s1[160], obj[160];
+            char si[160], sir[160], s0[160], s1[160], obj[160];
             const char *cc_in = inputs[i];
 
             swap_ext(inputs[i], ".i", si, sizeof(si));
+            swap_ext(inputs[i], ".ir", sir, sizeof(sir));
             swap_ext(inputs[i], ".s0", s0, sizeof(s0));
             swap_ext(inputs[i], ".asm", s1, sizeof(s1));
             swap_ext(inputs[i], ".obj", obj, sizeof(obj));
@@ -412,7 +423,7 @@ int main(int argc, char **argv)
 
             cmd[0] = 0;
             cat_str(cmd, bin_dir, sizeof(cmd));
-            cat_str(cmd, "sezcc1 -c ", sizeof(cmd));
+            cat_str(cmd, "sezp1 -c ", sizeof(cmd));
             if (z180) cat_str(cmd, "-mz180 ", sizeof(cmd));
             if (imp_mode == 2) cat_str(cmd, "-std=c99 ", sizeof(cmd));
             else if (imp_mode == 0) cat_str(cmd, "-Wno-implicit ", sizeof(cmd));
@@ -422,11 +433,22 @@ int main(int argc, char **argv)
                 cat_str(cmd, " ", sizeof(cmd));
             }
             cat_str(cmd, "-o ", sizeof(cmd));
-            cat_str(cmd, opt_lvl ? s0 : s1, sizeof(cmd));
+            cat_str(cmd, sir, sizeof(cmd));
             cat_str(cmd, " ", sizeof(cmd));
             cat_str(cmd, cc_in, sizeof(cmd));
             if (!run_sys(cmd)) return 1;
             if (use_cpp && !keep_tmp) czf_erase(si);
+
+            cmd[0] = 0;
+            cat_str(cmd, bin_dir, sizeof(cmd));
+            cat_str(cmd, "sezcg -c ", sizeof(cmd));
+            if (z180) cat_str(cmd, "-mz180 ", sizeof(cmd));
+            cat_str(cmd, "-o ", sizeof(cmd));
+            cat_str(cmd, opt_lvl ? s0 : s1, sizeof(cmd));
+            cat_str(cmd, " ", sizeof(cmd));
+            cat_str(cmd, sir, sizeof(cmd));
+            if (!run_sys(cmd)) return 1;
+            if (!keep_tmp) czf_erase(sir);
 
             if (opt_lvl) {
                 cmd[0] = 0;
