@@ -186,9 +186,20 @@ def run_step_4_linux_so_symbols():
             print(f"[-] Step 4: {so_path} missing se_plugin_get_version! "
                   f"Buffer: {repr(nm.stdout + nm.stderr)}", flush=True)
             return False
+        with open(so_path, "rb") as fp:
+            sec = pv._elf64_read_section(fp.read(), pv.ELF_VER_SECTION)
+        sec_ver = (
+            sec.split(b"\x00", 1)[0].decode("ascii", "replace").strip()
+            if sec else None
+        )
+        if sec_ver != reg[name]["version"]:
+            print(f"[-] Step 4: {so_path} .se_version mismatch: got "
+                  f"{sec_ver!r}, expected {reg[name]['version']!r}. "
+                  f"Buffer: {repr(sec)}", flush=True)
+            return False
 
-    print(f"[+] Step 4: Verified se_plugin_get_version in all {len(reg)} "
-          "Linux .so plugins.", flush=True)
+    print(f"[+] Step 4: Verified se_plugin_get_version and .se_version in "
+          f"all {len(reg)} Linux .so plugins.", flush=True)
     return True
 
 

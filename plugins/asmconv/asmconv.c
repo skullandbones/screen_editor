@@ -38,10 +38,7 @@ const se_plugin_desc_t *se_plugin_get_descriptor(void)
     return &s_asmconv_descriptor;
 }
 
-const char *se_plugin_get_version(void)
-{
-    return SE_LNX_PLUG_VER_ASMCONV_STR;
-}
+SE_PLUGIN_DECLARE_VERSION(SE_LNX_PLUG_VER_ASMCONV_STR)
 
 static int plugin_about(const se_host_api_t *host, void *arg)
 {
