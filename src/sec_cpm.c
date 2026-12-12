@@ -14,6 +14,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <cpm.h>
+#pragma output CLIB_EXIT_STACK_SIZE = 0
 #include "include/config.h"
 #include "include/buffer.h"
 #include "include/editor.h"

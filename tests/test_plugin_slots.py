@@ -53,8 +53,14 @@ def find_paths(use_sec=False):
         os.chmod(img_file, 0o644)
     se_bin = os.path.join(repo_root, "SEC.COM" if use_sec else "SE.COM")
     mkprl_bin = os.path.join(repo_root, "tools", "mkprl.py")
+    cpmcp_bin = os.path.join(
+        workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmcp"
+    )
+    cpmrm_bin = os.path.join(
+        workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmrm"
+    )
 
-    return emu_bin, rom_file, img_file, se_bin, mkprl_bin
+    return emu_bin, rom_file, img_file, se_bin, mkprl_bin, cpmcp_bin, cpmrm_bin
 
 
 def test_tooling_validations(mkprl_bin):
@@ -138,7 +144,7 @@ def drain_all(master_fd, quiet_time=0.1):
 def run_slots_test(use_sec=False):
     t_start = time.time()
     (
-        emu_bin, rom_file, img_file, se_bin, mkprl_bin
+        emu_bin, rom_file, base_img, se_bin, mkprl_bin, cpmcp_bin, cpmrm_bin
     ) = find_paths(use_sec=use_sec)
     target_name = "SEC.COM" if use_sec else "SE.COM"
     cmd_name = b"sec" if use_sec else b"se"
@@ -152,9 +158,31 @@ def run_slots_test(use_sec=False):
     if not os.path.isfile(rom_file):
         print(f"[-] ROM file not found: {rom_file}", flush=True)
         return False
-    if not os.path.isfile(img_file):
-        print(f"[-] Disk image not found: {img_file}", flush=True)
+    if not os.path.isfile(base_img):
+        print(f"[-] Disk image not found: {base_img}", flush=True)
         return False
+
+    # Use an isolated sparse disk copy with resident 4KB baseline slots
+    img_file = "/tmp/test_plugin_slots.img"
+    plug_cfg = "/tmp/test_plugin_slots_plugin.cfg"
+    se_cfg = "/tmp/test_plugin_slots_se.cfg"
+    subprocess.run(["cp", "--sparse=always", base_img, img_file], check=True)
+    with open(plug_cfg, "w") as f:
+        f.write("SLOT0=WORDCNT.OVL,RESIDENT\r\n")
+        f.write("SLOT1=ROT13.PRL,RESIDENT\r\n")
+        for idx in range(2, 16):
+            f.write(f"SLOT{idx}=\r\n")
+    with open(se_cfg, "w") as f:
+        f.write("PLUGINS=AUTOLOAD\r\n")
+    for fn, src in [("PLUGIN.CFG", plug_cfg), ("SE.CFG", se_cfg)]:
+        subprocess.run(
+            [cpmrm_bin, "-f", "wbw_hd1k_0", img_file, f"0:{fn}"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        subprocess.run(
+            [cpmcp_bin, "-f", "wbw_hd1k_0", img_file, src, f"0:{fn}"],
+            check=True
+        )
 
     print("[*] Launching RomWBW on RC2014 emulator (Plugin Slots Test)...",
           flush=True)
@@ -209,7 +237,7 @@ def run_slots_test(use_sec=False):
 
         # Verify 4KB mode display
         if b"FAR (4KB)" not in out or b"TPA (4KB)" not in out:
-            ok, out_more = read_until(master, b"0..7:select", timeout=5.0)
+            ok, out_more = read_until(master, b"[ESC]=Exit", timeout=5.0)
             out += out_more
         if b"FAR (4KB)" not in out or b"TPA (4KB)" not in out:
             print("[-] Plugin Manager did not display 4KB slot modes. "
@@ -218,7 +246,7 @@ def run_slots_test(use_sec=False):
         print("[+] Plugin Manager displayed 4KB slot mode identifiers.",
               flush=True)
 
-        # 4. Load 8KB Plugin (MIDPLUG.PRL)
+        # 4. Load 8KB Plugin (MIDPLUG.PRL) into Slot 2 and promote to RESIDENT
         time.sleep(0.3)
         drain_all(master)
         os.write(master, b"l")
@@ -230,10 +258,19 @@ def run_slots_test(use_sec=False):
             print(f"[-] Failed to load MIDPLUG.PRL as 8KB Far RAM slot. "
                   f"Buffer: {repr(out_mp)}", flush=True)
             return False
-        print("[+] MIDPLUG.PRL successfully loaded into Slot 3 as 'FAR (8KB)'.",
+        read_until(master, b"[ESC]=Exit", timeout=5.0)
+        time.sleep(0.2)
+        drain_all(master)
+        os.write(master, b"m")
+        ok, out_mp_res = read_until(master, b"[RESIDENT]", timeout=8.0)
+        if not ok:
+            print(f"[-] Failed to promote MIDPLUG to RESIDENT. "
+                  f"Buffer: {repr(out_mp_res)}", flush=True)
+            return False
+        print("[+] MIDPLUG.PRL loaded into Slot 2 as 'FAR (8KB)' RESIDENT.",
               flush=True)
 
-        # 5. View MIDPLUG About (Slot 3) via 'a'
+        # 5. View MIDPLUG About (Slot 2) via 'a'
         time.sleep(0.3)
         drain_all(master)
         os.write(master, b"a")
@@ -251,13 +288,14 @@ def run_slots_test(use_sec=False):
         os.write(master, b" ")
         read_until(master, b"SE - Plugin Manager", timeout=5.0)
 
-        # 6. Unload MIDPLUG (Slot 3) - releases Far RAM bank via modal pop-up
+        # 6. Unload MIDPLUG (Slot 2) - releases Far RAM bank via modal pop-up
         time.sleep(0.3)
         drain_all(master)
         os.write(master, b"\r")
         ok, out_pop = read_until(master, b"[ESC]=Cancel", timeout=4.0)
         assert ok, "Unload modal popup prompt missing"
-        assert b"Unload Slot 3?" in out_pop, "Unload modal popup prompt missing"
+        assert b"Unload Slot 02?" in out_pop, \
+            f"Unload modal popup prompt missing: {repr(out_pop)}"
         assert b"Unload Plugin" in out_pop, "Unload modal popup title missing"
         assert b"Unloading plugin frees Far RAM slot" in out_pop, \
             "Unload modal popup description missing"
@@ -266,15 +304,15 @@ def run_slots_test(use_sec=False):
         border_line = b"+------------------------------------------------+"
         assert border_line in out_pop, "Unload modal popup border missing"
         os.write(master, b"y")
-        ok, out_u3 = read_until(master, b"(empty slot)", timeout=6.0)
+        ok, out_u2 = read_until(master, b"(empty slot)", timeout=6.0)
         if not ok:
-            print(f"[-] Unload slot 3 failed. Buffer: {repr(out_u3)}",
+            print(f"[-] Unload slot 2 failed. Buffer: {repr(out_u2)}",
                   flush=True)
             return False
-        print("[+] Slot 3 (MIDPLUG 8KB) unloaded and bank released.",
+        print("[+] Slot 2 (MIDPLUG 8KB) unloaded and bank released.",
               flush=True)
 
-        # 7. Load 16KB Plugin (HALFPLUG.PRL)
+        # 7. Load 16KB Plugin (HALFPLUG.PRL) into Slot 2 and promote RESIDENT
         time.sleep(0.3)
         drain_all(master)
         os.write(master, b"l")
@@ -286,10 +324,19 @@ def run_slots_test(use_sec=False):
             print(f"[-] Failed to load HALFPLUG.PRL as 16KB Far RAM slot. "
                   f"Buffer: {repr(out_hp)}", flush=True)
             return False
-        print("[+] HALFPLUG.PRL loaded into Slot 3 as 'FAR (16KB)'.",
+        read_until(master, b"[ESC]=Exit", timeout=5.0)
+        time.sleep(0.2)
+        drain_all(master)
+        os.write(master, b"m")
+        ok, out_hp_res = read_until(master, b"[RESIDENT]", timeout=8.0)
+        if not ok:
+            print(f"[-] Failed to promote HALFPLUG to RESIDENT. "
+                  f"Buffer: {repr(out_hp_res)}", flush=True)
+            return False
+        print("[+] HALFPLUG.PRL loaded into Slot 2 as 'FAR (16KB)' RESIDENT.",
               flush=True)
 
-        # 8. View HALFPLUG About (Slot 3) via cursor and 'a'
+        # 8. View HALFPLUG About (Slot 2) via cursor and 'a'
         time.sleep(0.3)
         drain_all(master)
         os.write(master, b"a")
@@ -307,21 +354,21 @@ def run_slots_test(use_sec=False):
         os.write(master, b" ")
         read_until(master, b"SE - Plugin Manager", timeout=5.0)
 
-        # 9. Unload HALFPLUG (Slot 3) - releases Far RAM bank
+        # 9. Unload HALFPLUG (Slot 2) - releases Far RAM bank
         time.sleep(0.3)
         drain_all(master)
-        os.write(master, b"3")
-        read_until(master, b"Unload Slot 3?", timeout=4.0)
+        os.write(master, b"2")
+        read_until(master, b"Unload Slot 02?", timeout=4.0)
         os.write(master, b"y")
-        ok, out_u3 = read_until(master, b"(empty slot)", timeout=6.0)
+        ok, out_u2 = read_until(master, b"(empty slot)", timeout=6.0)
         if not ok:
-            print(f"[-] Unload slot 3 failed. Buffer: {repr(out_u3)}",
+            print(f"[-] Unload slot 2 failed. Buffer: {repr(out_u2)}",
                   flush=True)
             return False
-        print("[+] Slot 3 (HALFPLUG 16KB) unloaded and bank released.",
+        print("[+] Slot 2 (HALFPLUG 16KB) unloaded and bank released.",
               flush=True)
 
-        # 10. Load 32KB Plugin (BIGPLUG.PRL)
+        # 10. Load 32KB Plugin (BIGPLUG.PRL) into Slot 2 and promote RESIDENT
         time.sleep(0.3)
         drain_all(master)
         os.write(master, b"l")
@@ -333,10 +380,19 @@ def run_slots_test(use_sec=False):
             print(f"[-] Failed to load BIGPLUG.PRL as 32KB Far RAM slot. "
                   f"Buffer: {repr(out_bp)}", flush=True)
             return False
-        print("[+] BIGPLUG.PRL loaded into Slot 3 as 'FAR (32KB)' "
+        read_until(master, b"[ESC]=Exit", timeout=5.0)
+        time.sleep(0.2)
+        drain_all(master)
+        os.write(master, b"m")
+        ok, out_bp_res = read_until(master, b"[RESIDENT]", timeout=8.0)
+        if not ok:
+            print(f"[-] Failed to promote BIGPLUG to RESIDENT. "
+                  f"Buffer: {repr(out_bp_res)}", flush=True)
+            return False
+        print("[+] BIGPLUG.PRL loaded into Slot 2 as 'FAR (32KB)' "
               "(Multi-Bank Far RAM allocation).", flush=True)
 
-        # 11. View BIGPLUG About (Slot 3) via 'a'
+        # 11. View BIGPLUG About (Slot 2) via 'a'
         time.sleep(0.3)
         drain_all(master)
         os.write(master, b"a")
@@ -354,18 +410,18 @@ def run_slots_test(use_sec=False):
         os.write(master, b" ")
         read_until(master, b"SE - Plugin Manager", timeout=5.0)
 
-        # 12. Unload BIGPLUG (Slot 3)
+        # 12. Unload BIGPLUG (Slot 2)
         time.sleep(0.3)
         drain_all(master)
         os.write(master, b"\r")
-        read_until(master, b"Unload Slot 3?", timeout=4.0)
+        read_until(master, b"Unload Slot 02?", timeout=4.0)
         os.write(master, b"y")
         ok, out_u4 = read_until(master, b"(empty slot)", timeout=6.0)
         if not ok:
-            print(f"[-] Unload slot 3 failed. Buffer: {repr(out_u4)}",
+            print(f"[-] Unload slot 2 failed. Buffer: {repr(out_u4)}",
                   flush=True)
             return False
-        print("[+] Slot 3 (BIGPLUG 32KB) successfully unloaded and Far RAM "
+        print("[+] Slot 2 (BIGPLUG 32KB) successfully unloaded and Far RAM "
               "bank released.", flush=True)
 
         # 13. Exit Plugin Manager back to Splash Screen
@@ -407,6 +463,9 @@ def run_slots_test(use_sec=False):
             os.close(master)
         except OSError:
             pass
+        for tmp_p in (img_file, plug_cfg, se_cfg):
+            if os.path.exists(tmp_p):
+                os.remove(tmp_p)
 
 
 if __name__ == "__main__":

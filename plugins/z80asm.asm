@@ -104,6 +104,9 @@ DO_Z80ASM_EXEC:
 	LD	D,(HL)
 	LD	(TOTAL_LINES),DE
 
+	; Show non-blocking Processing Wait modal before Pass 1 starts
+	CALL	SHOW_WAIT_MODAL
+
 	; --- Pass 1: Collect symbols & validate Pass 1 syntax ---
 	LD	A,1
 	LD	(CUR_PASS),A
@@ -122,6 +125,7 @@ DO_Z80ASM_EXEC:
 	JP	ZA_SHOW_ERRORS
 
 ZA_P2_OPEN_OK:
+	CALL	UPDATE_WAIT_PASS2
 	LD	A,2
 	LD	(CUR_PASS),A
 	CALL	RUN_PASS
@@ -4529,6 +4533,85 @@ FDD_EM:
 	RET
 
 ;------------------------------------------------------------------------------
+; SHOW_WAIT_MODAL: Centered 50x7 Non-Blocking Processing Wait Modal
+;------------------------------------------------------------------------------
+SHOW_WAIT_MODAL:
+	LD	A,(HOST_ROWS)
+	SUB	7
+	SRL	A
+	LD	(MOD_TOP),A
+	LD	A,(HOST_COLS)
+	SUB	50
+	SRL	A
+	INC	A
+	LD	(MOD_LEFT),A
+
+	LD	A,(MOD_TOP)
+	LD	H,A
+	LD	A,(MOD_LEFT)
+	LD	L,A
+	LD	B,50
+	LD	C,'='
+	CALL	UI_BORDER
+	INC	H
+	LD	DE,STR_WAIT_HDR
+	LD	A,3			; inv + center
+	CALL	UI_ROW_TEXT
+	INC	H
+	LD	C,'-'
+	CALL	UI_BORDER
+
+	; Row 3: "Assembling <SRC> -> <OUT>"
+	INC	H
+	PUSH	HL
+	LD	DE,UI_LINE_BUF
+	LD	HL,STR_WAIT_PRE
+	CALL	FMT_STR
+	LD	HL,SRC_NAME_STR
+	CALL	FMT_STR
+	LD	HL,STR_WAIT_ARR
+	CALL	FMT_STR
+	LD	HL,OUT_NAME_STR
+	CALL	FMT_STR
+	POP	HL
+	LD	DE,UI_LINE_BUF
+	LD	A,2			; center
+	CALL	UI_ROW_TEXT
+
+	; Row 4: "Pass 1: Collecting symbols..."
+	INC	H
+	LD	DE,STR_WAIT_P1
+	LD	A,2
+	CALL	UI_ROW_TEXT
+
+	; Row 5: "Please wait..."
+	INC	H
+	LD	DE,STR_WAIT_MSG
+	LD	A,2
+	CALL	UI_ROW_TEXT
+
+	; Row 6: Bottom border
+	INC	H
+	LD	C,'='
+	CALL	UI_BORDER
+	RET
+
+;------------------------------------------------------------------------------
+; UPDATE_WAIT_PASS2: Update Pass status row in-place before Pass 2 begins
+;------------------------------------------------------------------------------
+UPDATE_WAIT_PASS2:
+	LD	A,(MOD_TOP)
+	ADD	A,4
+	LD	H,A
+	LD	A,(MOD_LEFT)
+	LD	L,A
+	LD	B,50
+	LD	DE,STR_WAIT_P2
+	LD	A,2
+	CALL	UI_ROW_TEXT
+	RET
+
+;------------------------------------------------------------------------------
 ; SHOW_SUCCESS_MODAL: Centered 60x11 Build Report Modal
 ;------------------------------------------------------------------------------
 SHOW_SUCCESS_MODAL:
@@ -5401,6 +5484,13 @@ STR_UNTITLED:	DB	"(Untitled)",0
 STR_EMPTY:	DB	0
 ANSI_INV_ON:	DB	27,"[7m",0
 ANSI_INV_OFF:	DB	27,"[0m",0
+
+STR_WAIT_HDR:	DB	"Z80 ASSEMBLER (Z80ASM)",0
+STR_WAIT_PRE:	DB	"Assembling ",0
+STR_WAIT_ARR:	DB	" -> ",0
+STR_WAIT_P1:	DB	"Pass 1: Collecting symbols...",0
+STR_WAIT_P2:	DB	"Pass 2: Generating binary...",0
+STR_WAIT_MSG:	DB	"Please wait...",0
 
 STR_REP_HDR:	DB	"Z80 ASSEMBLER REPORT",0
 STR_LBL_SRC:	DB	"  Source  : ",0

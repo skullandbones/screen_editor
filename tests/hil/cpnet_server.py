@@ -42,7 +42,16 @@ from .cpnet_term import (
     FMT_EXT_RESP,
     TERM_ERR_AUTH,
 )
-from .serial_driver import DEFAULT_BAUDRATE, DEFAULT_PORT_B, SerialDriver
+try:
+    from .serial_driver import (
+        DEFAULT_BAUDRATE,
+        DEFAULT_PORT_B,
+        SerialDriver,
+    )
+except (ImportError, AttributeError):
+    DEFAULT_PORT_B = "/dev/ttyACM1"
+    DEFAULT_BAUDRATE = 115200
+    SerialDriver = None  # type: ignore[assignment,misc]
 
 try:
     from serial import SerialException
@@ -906,6 +915,10 @@ class CpnetSerialServer:
     def start(self) -> None:
         """Opens Port B transport (if needed) and starts the server thread."""
         if self._external_transport is None:
+            if SerialDriver is None:
+                raise RuntimeError(
+                    "SerialDriver unavailable (install pyserial for HIL)."
+                )
             self._driver = SerialDriver(
                 endpoint=self._endpoint,
                 baudrate=self._baudrate,

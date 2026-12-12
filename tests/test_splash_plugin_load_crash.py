@@ -165,7 +165,7 @@ def main(use_sec=False):
         time.sleep(0.3)
         print("[*] Typing BEAUTIFY.PRL and Enter...")
         os.write(master, b"BEAUTIFY.PRL\r")
-        ok, out = read_until(master, b"[Up]/[Down]=Select", timeout=15.0)
+        ok, out = read_until(master, b"[Up]   [Down]=Select", timeout=15.0)
         assert ok, f"Failed waiting for plugin manager ready: {out}"
         print("[+] Plugin BEAUTIFY.PRL loaded successfully")
 

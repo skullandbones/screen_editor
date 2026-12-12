@@ -138,6 +138,18 @@ def compile_and_assemble(master, base_name, step_num):
         timeout=35.0,
     )
     out_rep += drain_pty(master, idle_s=0.4, max_s=2.0)
+    # Verify 50x7 Compiling Wait modal preceded Build Report
+    wait_c_pos = out_rep.find(b"SECZ80 C COMPILER")
+    rep_c_pos = out_rep.find(b"SECZ80 C COMPILER REPORT")
+    exp_comp = f"Compiling {src_name} -> {asm_name}".encode("ascii")
+    if (wait_c_pos == -1 or rep_c_pos == -1 or wait_c_pos >= rep_c_pos or
+            b"\x1b[8;16H" not in out_rep or
+            exp_comp not in out_rep or
+            b"Compiling C source to Z80 ASM..." not in out_rep or
+            b"Please wait..." not in out_rep):
+        print(f"[-] Step {step_num}: Compiling Wait modal missing on "
+              f"{src_name}. Buffer: {repr(out_rep[:400])}", flush=True)
+        return False
     if (b"SECZ80 C COMPILER REPORT" not in out_rep or
             f"{asm_name} (OK)".encode("ascii") not in out_rep or
             b"Errors : 0" not in out_rep):
@@ -169,6 +181,19 @@ def compile_and_assemble(master, base_name, step_num):
         timeout=65.0,
     )
     out_z += drain_pty(master, idle_s=0.4, max_s=2.0)
+    # Verify 50x7 Assembling Wait modal (Pass 1 + Pass 2) preceded Report
+    wait_a_pos = out_z.find(b"Z80 ASSEMBLER (Z80ASM)")
+    rep_a_pos = out_z.find(b"Z80 ASSEMBLER REPORT")
+    exp_asm = f"Assembling {asm_name} -> {com_name}".encode("ascii")
+    if (wait_a_pos == -1 or rep_a_pos == -1 or wait_a_pos >= rep_a_pos or
+            b"\x1b[8;16H" not in out_z or
+            exp_asm not in out_z or
+            b"Pass 1: Collecting symbols..." not in out_z or
+            b"Pass 2: Generating binary..." not in out_z or
+            b"Please wait..." not in out_z):
+        print(f"[-] Step {step_num}: Assembling Wait modal missing on "
+              f"{asm_name}. Buffer: {repr(out_z[:400])}", flush=True)
+        return False
     if (b"Z80 ASSEMBLER REPORT" not in out_z or
             f"{com_name} (OK)".encode("ascii") not in out_z or
             b"Errors : 0" not in out_z):

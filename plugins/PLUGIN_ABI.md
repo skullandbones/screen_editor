@@ -842,14 +842,24 @@ The descriptor provides:
 - `char description[48]`: Null-terminated brief description.
 - Action entry points: `execute`, `about`, `config`, `vfs_dispatch`.
 
-Each `.so` plugin should also export an optional version symbol (zero ABI
+Each `.so` plugin should also declare its version via
+`SE_PLUGIN_DECLARE_VERSION(...)` from `src/include/se_plugin_abi.h` (zero ABI
 break; `SE_PLUGIN_ABI_VERSION` remains `0x0117`), sourced from the `[linux]`
 section of `plugins/VERSIONS.TXT` via generated `plugins/plugin_versions.h`:
 ```c
-const char *se_plugin_get_version(void);  /* e.g. "0.1.0" */
+SE_PLUGIN_DECLARE_VERSION(SE_LNX_PLUG_VER_WORDCNT_STR)
 ```
+This macro both:
+- Embeds the NUL-terminated semver string (e.g. `"0.1.0\0"`) into a read-only
+  ELF section named `.se_version` (`SE_PLUGIN_VER_SECTION`) for architecture-
+  independent static inspection by `tools/plugin_versions.py`.
+- Exports `const char *se_plugin_get_version(void)` returning that exact
+  string so runtime `dlsym()` and static ELF metadata stay strictly identical.
+
 Hosts resolve `se_plugin_get_version` via `dlsym()` and display `"--"` when
-absent on legacy `.so` binaries.
+absent on legacy `.so` binaries. Static tooling falls back to `objdump`
+disassembly (x86-64 `lea` and AArch64 `adrp`/`add`/`adr`) on legacy `.so`
+binaries lacking `.se_version`.
 
 ### 13.3 Dynamic Autoloading & Slot Disciplines
 Host implementations initialize all 8 plugin slots to inactive (`active = 0`,

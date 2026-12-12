@@ -32,6 +32,10 @@ DEFAULT_CCP_BASE = 0xD000
 # Expected BSS buffer size (LINE_STORAGE: 40 lines x 128 bytes = 5,120 bytes)
 DEFAULT_BSS_SIZE = 5120
 
+# Minimum Z80 call-stack space below REGISTER_SP when no internal LOCAL_STACK
+# exists (e.g. SEC.COM with REGISTER_SP=0xD000 growing down toward BSS_END).
+MIN_EXTERNAL_STACK_BYTES = 256
+
 
 def find_companion_file(com_path, extension):
     """Locate companion .map or .sym file."""
@@ -164,6 +168,12 @@ def audit_ccp_headroom(
     ccp_headroom = ccp_base - bss_end
     max_safe_code_end = ccp_base - line_storage_size
 
+    # External stack headroom check (SEC.COM uses REGISTER_SP=0xD000 growing
+    # downward toward BSS_END without an internal LOCAL_STACK buffer).
+    ext_stack_bytes = None
+    if local_stack is None and stack_top is not None:
+        ext_stack_bytes = stack_top - bss_end
+
     # Status evaluation
     if stack_top is not None and stack_top > ccp_base:
         status = "FAIL"
@@ -176,6 +186,14 @@ def audit_ccp_headroom(
         summary = (
             f"OVERFLOW: Runtime memory penetrates {abs(ccp_headroom)} "
             f"bytes into CCP (0x{ccp_base:04X})!"
+        )
+    elif (ext_stack_bytes is not None
+          and ext_stack_bytes < MIN_EXTERNAL_STACK_BYTES):
+        status = "FAIL"
+        summary = (
+            f"OVERFLOW: Stack headroom below 0x{stack_top:04X} is only "
+            f"{ext_stack_bytes} B (min {MIN_EXTERNAL_STACK_BYTES} B to "
+            f"avoid BSS collision)!"
         )
     elif code_end > max_safe_code_end:
         status = "FAIL"

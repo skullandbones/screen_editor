@@ -4166,7 +4166,18 @@ HOST_VFS_EXEC:
 ; Phase 2: VFS-Provider-Agnostic Subsystem (via Host API +101 TRAMP_VFS_EXEC)
 ;==============================================================================
 PROBE_VFS_PROVIDER:
-	; Query default HBIOS unit via VFS_CMD_GET_DEF_UNIT (8)
+	; Auto-probe & mount active VFS unit via VFS_CMD_PROBE_MOUNT (0, 0xFF)
+	CALL	ZERO_VFS_PKT
+	LD	A,0FFH
+	LD	(VFS_PKT+1),A
+	LD	DE,VFS_PKT
+	CALL	HOST_VFS_EXEC
+	JR	C,PVP_FALLBACK_DEF
+	LD	A,(VFS_PKT+2)		; status
+	OR	A
+	JR	Z,PVP_FOUND
+PVP_FALLBACK_DEF:
+	; Query default HBIOS unit when no FAT media is mounted yet
 	CALL	ZERO_VFS_PKT
 	LD	A,8			; VFS_CMD_GET_DEF_UNIT
 	LD	(VFS_PKT+0),A
@@ -4178,6 +4189,7 @@ PROBE_VFS_PROVIDER:
 	LD	A,(VFS_PKT+2)		; status
 	OR	A
 	JR	NZ,PROBE_CPNET_PROVIDER
+PVP_FOUND:
 	LD	A,1
 	LD	(VFS_AVAIL),A
 	LD	A,(VFS_PKT+1)

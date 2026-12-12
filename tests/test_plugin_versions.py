@@ -186,9 +186,20 @@ def run_step_4_linux_so_symbols():
             print(f"[-] Step 4: {so_path} missing se_plugin_get_version! "
                   f"Buffer: {repr(nm.stdout + nm.stderr)}", flush=True)
             return False
+        with open(so_path, "rb") as fp:
+            sec = pv._elf64_read_section(fp.read(), pv.ELF_VER_SECTION)
+        sec_ver = (
+            sec.split(b"\x00", 1)[0].decode("ascii", "replace").strip()
+            if sec else None
+        )
+        if sec_ver != reg[name]["version"]:
+            print(f"[-] Step 4: {so_path} .se_version mismatch: got "
+                  f"{sec_ver!r}, expected {reg[name]['version']!r}. "
+                  f"Buffer: {repr(sec)}", flush=True)
+            return False
 
-    print(f"[+] Step 4: Verified se_plugin_get_version in all {len(reg)} "
-          "Linux .so plugins.", flush=True)
+    print(f"[+] Step 4: Verified se_plugin_get_version and .se_version in "
+          f"all {len(reg)} Linux .so plugins.", flush=True)
     return True
 
 
@@ -372,6 +383,88 @@ def run_step_7_binary_summary():
     return True
 
 
+def _build_synthetic_elf64(sec_name, sec_payload):
+    """Builds a minimal valid little-endian ELF64 image with one section."""
+    shstrtab = b"\x00.shstrtab\x00" + sec_name + b"\x00"
+    sec_name_off = len(b"\x00.shstrtab\x00")
+    shstr_off = 64
+    sec_off = shstr_off + len(shstrtab)
+    shoff = sec_off + len(sec_payload)
+
+    ehdr = bytearray(64)
+    ehdr[0:4] = b"\x7fELF"
+    ehdr[4] = 2  # ELFCLASS64
+    ehdr[5] = 1  # ELFDATA2LSB
+    ehdr[6] = 1  # EV_CURRENT
+    struct.pack_into("<Q", ehdr, 40, shoff)
+    struct.pack_into("<HHH", ehdr, 58, 64, 3, 1)
+
+    sh_null = bytes(64)
+    sh_str = bytearray(64)
+    struct.pack_into("<I", sh_str, 0, 1)  # ".shstrtab"
+    struct.pack_into("<I", sh_str, 4, 3)  # SHT_STRTAB
+    struct.pack_into("<QQ", sh_str, 24, shstr_off, len(shstrtab))
+
+    sh_ver = bytearray(64)
+    struct.pack_into("<I", sh_ver, 0, sec_name_off)
+    struct.pack_into("<I", sh_ver, 4, 1)  # SHT_PROGBITS
+    struct.pack_into("<QQ", sh_ver, 24, sec_off, len(sec_payload))
+
+    return (
+        bytes(ehdr) + shstrtab + sec_payload
+        + sh_null + bytes(sh_str) + bytes(sh_ver)
+    )
+
+
+def run_step_8_elf_and_disasm_extraction():
+    print("[*] Step 8: Verifying ELF .se_version reader and x86-64/AArch64 "
+          "disassembly decoding...", flush=True)
+    samples = [
+        ("x86_64_lea", " 710: lea 0x1234(%rip),%rax # 2008 <str>\n", 0x2008),
+        (
+            "aarch64_adrp_add",
+            " 3400: b0000020 adrp x0, 8000 <sym>\n"
+            " 3404: 913b2000 add  x0, x0, #0xec8\n"
+            " 3408: d65f03c0 ret\n",
+            0x8EC8,
+        ),
+        (
+            "aarch64_adrp_zero",
+            " 910: 90000000 adrp x0, 1000 <sym>\n"
+            " 914: d65f03c0 ret\n",
+            0x1000,
+        ),
+        ("aarch64_adr", " 910: 100005c0 adr x0, 9c8 <sym>\n", 0x9C8),
+    ]
+    for label, text, expected in samples:
+        got = pv._extract_version_vaddr(text)
+        if got != expected:
+            print(f"[-] Step 8: {label} expected 0x{expected:x}, got {got!r}. "
+                  f"Buffer: {repr(text)}", flush=True)
+            return False
+
+    elf_blob = _build_synthetic_elf64(b".se_version", b"2.3.4\x00")
+    raw = pv._elf64_read_section(elf_blob, pv.ELF_VER_SECTION)
+    if raw != b"2.3.4\x00":
+        print(f"[-] Step 8: _elf64_read_section mismatch. Buffer: {repr(raw)}",
+              flush=True)
+        return False
+
+    with tempfile.TemporaryDirectory(prefix="pv_elf_") as tmp:
+        so_path = os.path.join(tmp, "dummy.so")
+        with open(so_path, "wb") as fp:
+            fp.write(elf_blob)
+        ver, status = pv.inspect_linux_so(so_path, "DUMMY")
+        if ver != "2.3.4" or status != "PRESENT":
+            print(f"[-] Step 8: inspect_linux_so failed on .se_version. "
+                  f"Buffer: {repr((ver, status))}", flush=True)
+            return False
+
+    print("[+] Step 8: Verified .se_version ELF64 reader and x86-64/AArch64 "
+          "disassembly decoders.", flush=True)
+    return True
+
+
 def main():
     t0 = time.time()
     steps = [
@@ -382,6 +475,7 @@ def main():
         run_step_5_linux_pm_ui,
         run_step_6_cpm_emulator_pm_ver,
         run_step_7_binary_summary,
+        run_step_8_elf_and_disasm_extraction,
     ]
     for fn in steps:
         if not fn():
