@@ -1697,14 +1697,18 @@ DCPP_SCAN_LOOP:
 	JR	Z,DCPP_NEXT_SLOT
 	CP	2
 	JR	NZ,DCPP_CHK_CAPS
-	; Deferred dynamic slot: always visible in Editor (0), Splash (1),
-	; and Plugin Manager (4) contexts
+	; Deferred dynamic slot: visible in Editor (0), Splash (1),
+	; Plugin Manager (4), Help (5), and About (6) contexts
 	LD	A,(HOST_CONTEXT_ID)
 	OR	A
 	JR	Z,DCPP_RECORD_SLOT
 	CP	1
 	JR	Z,DCPP_RECORD_SLOT
 	CP	PLUG_CTX_PLUGIN_MGR
+	JR	Z,DCPP_RECORD_SLOT
+	CP	PLUG_CTX_HELP
+	JR	Z,DCPP_RECORD_SLOT
+	CP	PLUG_CTX_ABOUT
 	JR	Z,DCPP_RECORD_SLOT
 	JR	DCPP_NEXT_SLOT
 DCPP_CHK_CAPS:
