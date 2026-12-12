@@ -305,6 +305,18 @@ def run_test():
             os.write(master, b"\r")
             out_rep = read_until(master, b"Z80 ASSEMBLER REPORT", timeout=20.0)
             out_rep += drain_pty(master, idle_s=0.4, max_s=2.0)
+            # Verify 50x7 Assembling Wait modal preceded Build Report
+            wait_pos = out_rep.find(b"Z80 ASSEMBLER (Z80ASM)")
+            rep_pos = out_rep.find(b"Z80 ASSEMBLER REPORT")
+            if (wait_pos == -1 or rep_pos == -1 or wait_pos >= rep_pos or
+                    b"\x1b[8;16H" not in out_rep or
+                    b"Assembling HELLO.ASM -> HELLO.COM" not in out_rep or
+                    b"Pass 1: Collecting symbols..." not in out_rep or
+                    b"Pass 2: Generating binary..." not in out_rep or
+                    b"Please wait..." not in out_rep):
+                print(f"[-] Step 3: Assembling Wait modal missing/misordered. "
+                      f"Buffer: {repr(out_rep[:400])}", flush=True)
+                return False
             if (b"Z80 ASSEMBLER REPORT" not in out_rep or
                     b"HELLO.COM (OK)" not in out_rep or
                     b"Errors : 0" not in out_rep):
@@ -312,8 +324,8 @@ def run_test():
                       f"Buffer: {repr(out_rep[-350:])}", flush=True)
                 return False
             os.write(master, b"s")
-            out_sym = read_until(master, b"Wrote .SYM file", timeout=10.0)
-            if b"Wrote .SYM file" not in out_sym:
+            out_sym = read_until(master, b"Wrote .SYM", timeout=10.0)
+            if b"Wrote .SYM" not in out_sym:
                 print(f"[-] Step 3: .SYM export failed. "
                       f"Buffer: {repr(out_sym[-250:])}", flush=True)
                 return False
