@@ -87,7 +87,7 @@ def main() -> int:
     lib_dir = os.path.join(REPO_ROOT, "tools", "secz80", "lib")
 
     bins = [os.path.join(REPO_ROOT, b) for b in (
-        "SECZ80.COM", "SEZCPP.COM", "SEZCC1.COM", "SEZOPT.COM",
+        "SECZ80.COM", "SEZCPP.COM", "SEZP1.COM", "SEZCG.COM", "SEZOPT.COM",
         "SEZAS.COM", "SEZLD.COM"
     )]
     libs = [os.path.join(lib_dir, "CRT0.OBJ"),

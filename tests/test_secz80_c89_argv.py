@@ -175,7 +175,7 @@ def main() -> int:
                     fo.write(to_cpm_crlf(fi.read()))
             inject.append((dst_h, hdr.upper()))
 
-        for tool in ("SECZ80.COM", "SEZCC1.COM", "SEZOPT.COM",
+        for tool in ("SECZ80.COM", "SEZP1.COM", "SEZCG.COM", "SEZOPT.COM",
                      "SEZAS.COM", "SEZLD.COM"):
             inject.append((os.path.join(REPO_ROOT, tool), tool))
 

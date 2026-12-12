@@ -206,7 +206,7 @@ def main() -> int:
             (hell_p, "HELLPF.C"), (stdio_p, "STDIO.H"),
             (crt0_obj, "CRT0.OBJ"), (libc_lib, "LIBC.LIB"),
         ]
-        for tool in ("SECZ80.COM", "SEZCC1.COM", "SEZOPT.COM",
+        for tool in ("SECZ80.COM", "SEZP1.COM", "SEZCG.COM", "SEZOPT.COM",
                      "SEZAS.COM", "SEZLD.COM"):
             inject.append((os.path.join(REPO_ROOT, tool), tool))
 

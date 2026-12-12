@@ -211,7 +211,7 @@ def main() -> int:
     crt0_obj = os.path.join(lib_dir, "CRT0.OBJ")
     libc_lib = os.path.join(lib_dir, "LIBC.LIB")
     cpm_bins = [os.path.join(REPO_ROOT, b) for b in (
-        "SECZ80.COM", "SEZCC1.COM", "SEZOPT.COM", "SEZAS.COM",
+        "SECZ80.COM", "SEZP1.COM", "SEZCG.COM", "SEZOPT.COM", "SEZAS.COM",
         "SEZLD.COM", "SEZAR.COM"
     )]
 
