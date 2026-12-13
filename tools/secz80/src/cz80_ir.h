@@ -93,6 +93,7 @@
 #define IR_DBG_FILE     0x08 /* str filename */
 #define IR_DBG_LINE     0x09 /* u16 line */
 #define IR_DBG_VAR      0x0A /* str name, u8 ty, s16 off */
+#define IR_SYNC_SP      0x0B /* s16 off (sync SP to IX + off at goto label) */
 
 #define IR_CONST16      0x10 /* u16 val */
 #define IR_CONST32      0x11 /* u32 val */

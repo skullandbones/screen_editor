@@ -84,19 +84,22 @@
 #define RT4_SCMP_K      0x0400
 #define RT4_LDIX        0x0800
 #define RT4_LDIXP       0x1000
+#define RT4_LDIXA       0x2000
+#define RT4_STIX        0x4000
+#define RT4_LDIX8U      0x8000
 
 /* Per-function IR buffer limits (expanded on host for large C functions) */
 #ifdef __CPM__
-#define CG_FBUF_SZ      1536
-#define CG_MAX_OPS      384
+#define CG_FBUF_SZ      1280
+#define CG_MAX_OPS      256
 #else
 #define CG_FBUF_SZ      32768
 #define CG_MAX_OPS      8192
 #endif
 #define CG_MAX_SLOTS    20
-#define CG_OP_GUARD     200
+#define CG_OP_GUARD     300
 #ifdef __CPM__
-#define CG_MAX_SW       32
+#define CG_MAX_SW       72
 #else
 #define CG_MAX_SW       128
 #endif
@@ -118,6 +121,7 @@ static unsigned int  s_rt1 = 0;
 static unsigned int  s_rt2 = 0;
 static unsigned int  s_rt3 = 0;
 static unsigned int  s_rt4 = 0;
+static unsigned char s_need_ldix16 = 0;
 static unsigned char s_need_argv = 0;
 static unsigned int  s_cg_lbl = 0;
 static unsigned char s_ir_err = 0;
@@ -145,6 +149,7 @@ static unsigned char s_use_ix = 1;
 static unsigned char s_use_iy = 0;
 static unsigned char s_use_bc = 0;
 static unsigned char s_bc_spill = 0;
+static unsigned char s_bc_live = 0;
 static unsigned char s_emit_subsec = 1;
 
 /* Switch case workspace (shared across calls, never nested) */
@@ -357,6 +362,22 @@ static int adj_ix_off(int off) CZ_FAST
 static void emit_local_addr(int off) CZ_FAST
 {
     int aoff = adj_ix_off(off);
+    if (s_use_ix && aoff != 0 && !(s_fn_flags & IR_FN_BANKED)) {
+        if (aoff >= -128 && aoff <= 127) {
+            s_rt4 |= RT4_LDIXA;
+            emit_call("__cz_ldixa");
+            out_s("\tDB\t");
+            out_hex2((unsigned int)aoff & 0xFFU);
+            out_c('\n');
+            return;
+        }
+        s_need_ldix16 = 1;
+        emit_call("__cz_ldix16");
+        out_s("\tDW\t");
+        out_hex4((unsigned int)aoff & 0xFFFFU);
+        out_c('\n');
+        return;
+    }
     out_s("\tPUSH\tIX\n\tPOP\tHL\n");
     if (aoff != 0) {
         out_s("\tLD\tDE, ");
@@ -486,7 +507,7 @@ static void emit_mul_hl_const(unsigned int k)
 static void emit_spill_bc(void)
 {
     int aoff;
-    if (!s_bc_spill || s_bc_slot < 0) return;
+    if (!s_bc_spill || s_bc_slot < 0 || !s_bc_live) return;
     aoff = adj_ix_off(s_slots[s_bc_slot].off);
     out_s("\tLD\t"); emit_ix_disp(aoff); out_s(", C\n\tLD\t");
     emit_ix_disp(aoff + 1); out_s(", B\n");
@@ -495,7 +516,7 @@ static void emit_spill_bc(void)
 static void emit_reload_bc(void)
 {
     int aoff;
-    if (!s_bc_spill || s_bc_slot < 0) return;
+    if (!s_bc_spill || s_bc_slot < 0 || !s_bc_live) return;
     aoff = adj_ix_off(s_slots[s_bc_slot].off);
     out_s("\tLD\tC, "); emit_ix_disp(aoff); out_s("\n\tLD\tB, ");
     emit_ix_disp(aoff + 1); out_c('\n');
@@ -1221,8 +1242,13 @@ static void emit_binop_const(unsigned char bop, unsigned char ty,
     }
     /* Signed 16-bit constant compare via compact BC-preserving helper */
     out_s("\tLD\tDE, "); out_hex4(k ^ 0x8000U); out_c('\n');
-    s_rt4 |= RT4_SCMP_K;
-    emit_call("__cz_scmp_k");
+    if (s_fn_flags & IR_FN_BANKED) {
+        out_s("\tLD\tA, H\n\tXOR\t080H\n\tLD\tH, A\n"
+              "\tOR\tA\n\tSBC\tHL, DE\n");
+    } else {
+        s_rt4 |= RT4_SCMP_K;
+        emit_call("__cz_scmp_k");
+    }
     if (fused_jp) emit_rel_branch(bop, jp_cc, jp_lbl);
     else emit_rel_flags(bop);
 }
@@ -1377,7 +1403,7 @@ static int is_cold_slot(int off) CZ_FAST
 {
     unsigned int i;
     for (i = 0; i < s_slot_cnt; i++) {
-        if (s_slots[i].off == off) return s_slots[i].score < 20;
+        if (s_slots[i].off == off) return s_slots[i].score < 80;
     }
     return 1;
 }
@@ -1408,6 +1434,22 @@ static void emit_load_loc(unsigned char ty, int off)
             emit_ind_load(ty);
         }
     } else if (aoff >= -126 && aoff <= 125) {
+        if (s_use_ix && is_cold_slot(off) && !(s_fn_flags & IR_FN_BANKED)) {
+            if (!is_t_char(ty)) {
+                s_rt4 |= RT4_LDIX;
+                emit_call("__cz_ldix");
+                out_s("\tDB\t"); out_hex2((unsigned int)aoff & 0xFFU);
+                out_c('\n');
+                return;
+            }
+            if (is_t_unsigned(ty)) {
+                s_rt4 |= RT4_LDIX8U;
+                emit_call("__cz_ldix8u");
+                out_s("\tDB\t"); out_hex2((unsigned int)aoff & 0xFFU);
+                out_c('\n');
+                return;
+            }
+        }
         out_s("\tLD\tL, "); emit_ix_disp(aoff); out_c('\n');
         if (is_t_char(ty)) {
             if (is_t_unsigned(ty)) out_s("\tLD\tH, 0\n");
@@ -1457,9 +1499,17 @@ static void emit_store_loc(unsigned char ty, int off)
                   "\tLD\tH, B\n\tLD\tL, C\n");
         }
     } else if (aoff >= -126 && aoff <= 125) {
-        out_s("\tLD\t"); emit_ix_disp(aoff); out_s(", L\n");
-        if (!is_t_char(ty)) {
-            out_s("\tLD\t"); emit_ix_disp(aoff + 1); out_s(", H\n");
+        if (!is_t_char(ty) && s_use_ix && is_cold_slot(off) &&
+            !(s_fn_flags & IR_FN_BANKED)) {
+            s_rt4 |= RT4_STIX;
+            emit_call("__cz_stix");
+            out_s("\tDB\t"); out_hex2((unsigned int)aoff & 0xFFU);
+            out_c('\n');
+        } else {
+            out_s("\tLD\t"); emit_ix_disp(aoff); out_s(", L\n");
+            if (!is_t_char(ty)) {
+                out_s("\tLD\t"); emit_ix_disp(aoff + 1); out_s(", H\n");
+            }
         }
     } else {
         out_s("\tPUSH\tHL\n");
@@ -1550,7 +1600,10 @@ static void emit_func_prologue(void)
     out_c('_'); out_s(s_fn_name); out_s(":\n");
     if (s_fn_flags & IR_FN_NAKED) return;
 
-    if (s_use_ix && s_use_iy) {
+    if (s_fn_flags & IR_FN_BANKED) {
+        if (s_use_iy) out_s("\tPUSH\tIY\n");
+        if (s_use_ix) out_s("\tPUSH\tIX\n\tLD\tIX, 0\n\tADD\tIX, SP\n");
+    } else if (s_use_ix && s_use_iy) {
         s_rt4 |= RT4_ENT_IXY;
         emit_call("__cz_ent_ixy");
     } else if (s_use_ix) {
@@ -1599,8 +1652,10 @@ static void emit_func_prologue(void)
         }
     }
 
+    s_bc_live = 0;
     if (s_bc_slot >= 0 && s_slots[s_bc_slot].is_param) {
         emit_load_reg_param(s_bc_slot, 1);
+        s_bc_live = 1;
     }
     if (s_iy_slot >= 0 && s_slots[s_iy_slot].is_param) {
         emit_load_reg_param(s_iy_slot, 2);
@@ -1613,7 +1668,8 @@ static void emit_func_epilogue(int emit_ret, const char *tail_fn)
                        !(s_fn_flags & (IR_FN_VARARG | IR_FN_FASTCALL |
                                        IR_FN_BANKED))) ? s_fn_pb : 0;
 
-    if (emit_ret && !tail_fn && pb == 0 && s_use_ix) {
+    if (emit_ret && !tail_fn && pb == 0 && s_use_ix &&
+        !(s_fn_flags & IR_FN_BANKED)) {
         if (s_use_iy) {
             s_rt4 |= RT4_RET_IXY;
             out_s("\tJP\t__cz_ret_ixy\n");
@@ -1764,6 +1820,7 @@ static int buffer_one_op(unsigned char op)
     case IR_LABEL:
     case IR_DBG_LINE:
     case IR_ADJ_SP:
+    case IR_SYNC_SP:
     case IR_CONST16:
     case IR_STR_ADDR:
     case IR_ADDR_LOC:
@@ -2005,6 +2062,9 @@ static void analyze_func(void)
             }
             break;
         }
+        case IR_SYNC_SP:
+            f_has_agg = 1;
+            break;
         case IR_ADJ_SP: {
             int d = (int)(short)fb_u16(pos + 1);
             if (d < 0) {
@@ -2643,6 +2703,7 @@ static void emit_func_ir(int emit_pro)
                     if (rk == 1) {
                         out_s("\tLD\tBC, "); out_hex4(mv & 0xFFFFU); out_c('\n');
                         if (s_use_ix) out_s("\tPUSH\tBC\n");
+                        s_bc_live = 1;
                     } else {
                         out_s("\tLD\tIY, "); out_hex4(mv & 0xFFFFU); out_c('\n');
                         if (s_use_ix) out_s("\tPUSH\tIY\n");
@@ -2890,6 +2951,16 @@ static void emit_func_ir(int emit_pro)
         case IR_ADJ_SP:
             emit_adj_sp((int)(short)fb_u16(pos + 1));
             break;
+        case IR_SYNC_SP: {
+            int off = (int)(short)fb_u16(pos + 1);
+            if (adj_ix_off(off) == 0) {
+                out_s("\tLD\tSP, IX\n");
+            } else {
+                emit_local_addr(off);
+                out_s("\tLD\tSP, HL\n");
+            }
+            break;
+        }
         case IR_ASM_LINE:
             fb_str(pos + 1, s_strbuf, sizeof(s_strbuf));
             out_s(s_strbuf); out_c('\n');
@@ -2935,6 +3006,7 @@ static void emit_func_ir(int emit_pro)
             } else if (rk == 1) {
                 if (dlf & IR_DL_INIT) emit_store_loc(ty, off);
                 if (s_use_ix) out_s("\tPUSH\tBC\n");
+                s_bc_live = 1;
             } else if (rk == 2) {
                 if (dlf & IR_DL_INIT) emit_store_loc(ty, off);
                 if (s_use_ix) out_s("\tPUSH\tIY\n");
@@ -2977,7 +3049,8 @@ static void emit_func_ir(int emit_pro)
             int off = (int)(short)fb_u16(pos + 2);
             int aoff = adj_ix_off(off);
             if (!is_t_char(ty) && !is_t_long(ty) && off_reg_kind(off) == 0 &&
-                s_use_ix && aoff >= -126 && aoff <= 125 && is_cold_slot(off)) {
+                s_use_ix && !(s_fn_flags & IR_FN_BANKED) &&
+                aoff >= -126 && aoff <= 125 && is_cold_slot(off)) {
                 if (k + 1 < s_op_cnt && s_fbuf[s_op_off[k + 1]] == IR_PUSH16 &&
                     is_hl_dead_at(k + 2) &&
                     (k + 3 >= s_op_cnt ||
@@ -2990,11 +3063,6 @@ static void emit_func_ir(int emit_pro)
                     k++;
                     break;
                 }
-                s_rt4 |= RT4_LDIX;
-                emit_call("__cz_ldix");
-                out_s("\tDB\t"); out_hex2((unsigned int)aoff & 0xFFU);
-                out_c('\n');
-                break;
             }
             emit_load_loc(ty, off);
             if (ty == IR_T_U8 || ty == IR_T_BOOL) next_u8 = 1;
@@ -3286,7 +3354,8 @@ static int skip_ir_op(unsigned char op)
     case IR_DBG_FILE:   return skip_str();
     case IR_DBG_VAR:    return skip_str() && skip_bytes(3);
     case IR_JP:         return skip_bytes(3);
-    case IR_ADJ_SP:     return skip_bytes(2);
+    case IR_ADJ_SP:
+    case IR_SYNC_SP:    return skip_bytes(2);
     case IR_ASM_LINE:   return skip_str();
     case IR_SWITCH:
         if (!skip_bytes(4) || !rd_u16(&u1)) return 0;
@@ -3352,20 +3421,35 @@ static int skip_ir_op(unsigned char op)
     }
 }
 
-/* Streaming fallback if a huge function exceeds CG_FBUF_SZ */
+/* Chunked streaming fallback if a huge function exceeds CG_FBUF_SZ */
 static void stream_overflow_func(unsigned char pending_op)
 {
     unsigned char op = pending_op;
+    s_slot_cnt = 0;
     s_bc_slot = -1; s_iy_slot = -1;
     s_use_ix = 1; s_use_iy = 0; s_use_bc = 0; s_bc_spill = 0;
+    s_fn_ret_lbl = 0xFFFFU;
     emit_func_ir(1);
     for (;;) {
+        int done = 0, has_next = 0;
+        unsigned char next_op = 0;
         s_fbuf_len = 0;
         s_op_cnt = 0;
         if (!buffer_one_op(op)) break;
+        if (op == IR_FUNC_END) {
+            done = 1;
+        } else {
+            while (!s_ir_err && rd_u8(&next_op) && next_op != IR_EOF) {
+                if (!buffer_one_op(next_op)) {
+                    if (!s_ir_err) has_next = 1;
+                    break;
+                }
+                if (next_op == IR_FUNC_END) { done = 1; break; }
+            }
+        }
         if (s_op_cnt > 0) emit_func_ir(0);
-        if (op == IR_FUNC_END || s_ir_err || s_out.err) break;
-        if (!rd_u8(&op) || op == IR_EOF) break;
+        if (done || s_ir_err || s_out.err || !has_next) break;
+        op = next_op;
     }
 }
 
@@ -3443,6 +3527,7 @@ static void emit_rt_ext_list(unsigned int bits, const char *p)
                 if (*p == ',') out_s("\n\t.EXTERN\t");
                 else if (*p == '~') out_s("__cz_");
                 else if (*p == '!') out_s("_print_");
+                else if (*p == '@') out_s("_f32_");
                 else out_c(*p);
                 p++;
             }
@@ -3489,14 +3574,16 @@ static int run_pass2(const char *in_path)
         "~lshl ~llsr ~lasr ~land,~lor,~lxor ~lucmp,~lscmp "
         "~prom_u,~prom_s ~lneg !long !ulong _inp _outp");
     emit_rt_ext_list(s_rt3,
-        "_f32_add _f32_sub _f32_mul _f32_div _f32_cmp _f32_neg "
-        "_f32_from_int _f32_from_uint _f32_from_long _f32_from_ulong "
-        "_f32_to_int _f32_to_uint _f32_to_long _f32_to_ulong "
+        "@add @sub @mul @div @cmp @neg "
+        "@from_int @from_uint @from_long @from_ulong "
+        "@to_int @to_uint @to_long @to_ulong "
         "_printf_float_on");
     emit_rt_ext_list(s_rt4,
         "_~far_ld8 _~far_ld16 _~far_ld32 _~far_st8 _~far_st16 _~far_st32 "
-        "~ent_ix ~ent_ixy ~ret_ix ~ret_ixy ~scmp_k ~ldix ~ldixp");
+        "~ent_ix ~ent_ixy ~ret_ix ~ret_ixy ~scmp_k ~ldix ~ldixp ~ldixa "
+        "~stix ~ldix8u");
     if (s_need_argv) out_s("\t.EXTERN\t__cz_argv\n");
+    if (s_need_ldix16) out_s("\t.EXTERN\t__cz_ldix16\n");
 
     out_s("\t.SECTION\tDATA\n");
 
@@ -3624,6 +3711,7 @@ static void make_default_out(const char *in_p, char *out_p, unsigned int maxn)
 static int run_cg(const char *in_p, const char *out_p)
 {
     s_rt1 = 0; s_rt2 = 0; s_rt3 = 0; s_rt4 = 0;
+    s_need_ldix16 = 0;
     s_need_argv = 0; s_cg_lbl = 0; s_ir_err = 0;
     if (!czf_open_w(&s_out, out_p)) {
         cz_con_puts("SEZCG: cannot create output file\n");

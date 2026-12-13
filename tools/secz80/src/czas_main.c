@@ -7,32 +7,72 @@
 #include "cz80_obj.h"
 
 #ifdef __CPM__
-#define AS_MAX_CODE   6144
-#define AS_MAX_DATA   3072
-#define AS_MAX_SYMS   384
-#define AS_MAX_RELS   768
-#define AS_MAX_CHUNKS 64
+#define AS_MAX_SYMS   320
+#define AS_MAX_LLBL   2304
+#define AS_MAX_LHI    256
+#define AS_MAX_LCJ    160
+#define AS_MAX_SLBL   640
+#define AS_MAX_CHUNKS 128
 #define AS_MAX_DBG    1024
 #define AS_LINE_LEN   96
 #else
 #define AS_MAX_CODE   65536
 #define AS_MAX_DATA   32768
 #define AS_MAX_SYMS   4096
+#define AS_MAX_LLBL   8192
+#define AS_MAX_LHI    1024
+#define AS_MAX_LCJ    1024
+#define AS_MAX_SLBL   2048
 #define AS_MAX_RELS   16384
 #define AS_MAX_CHUNKS 1024
 #define AS_MAX_DBG    16384
 #define AS_LINE_LEN   256
 #endif
 
+#define AS_SD_MAX     256
+#define AS_SD_POOL    2560
+#define AS_SD_LEN     48
+
+#ifdef __CPM__
+static CzFile        s_fcode;
+static CzFile        s_fdata;
+static CzFile        s_frel;
+#else
 static unsigned char s_code[AS_MAX_CODE];
 static unsigned char s_data[AS_MAX_DATA];
-static CzObjSym      s_syms[AS_MAX_SYMS];
-static unsigned char s_sym_used[AS_MAX_SYMS];
 static CzObjRel      s_rels[AS_MAX_RELS];
+#endif
+static CzObjSym      s_syms[AS_MAX_SYMS];
+static unsigned int  s_sym_head[64];
+static unsigned int  s_sym_next[AS_MAX_SYMS];
+static unsigned char s_sym_used[AS_MAX_SYMS];
+static unsigned int  s_llbl_val[AS_MAX_LLBL];
+static unsigned int  s_lhi_val[AS_MAX_LHI];
+static unsigned int  s_lcj_val[AS_MAX_LCJ];
+static unsigned int  s_slbl_val[AS_MAX_SLBL];
+static unsigned char s_slbl_dup[(AS_MAX_SLBL + 7) / 8];
+static unsigned char s_sd_pool[AS_SD_POOL];
+static unsigned int  s_sd_off[AS_SD_MAX];
+static unsigned char s_sd_len[AS_SD_MAX];
+static unsigned int  s_sd_pc[AS_SD_MAX];
+static unsigned int  s_sd_cnt = 0;
+static unsigned int  s_sd_used = 0;
+static unsigned char s_cur_str[AS_SD_LEN];
+static int           s_cap_sid = -1;
+static unsigned int  s_cap_pc = 0;
+static unsigned int  s_cap_len = 0;
+static unsigned char s_cap_ok = 0;
+static unsigned char s_skip_dup = 0;
 static unsigned int  s_chk_off[AS_MAX_CHUNKS + 1];
 static unsigned char s_chk_bnk[AS_MAX_CHUNKS];
 static unsigned int  s_chk_cnt = 0;
 static unsigned char s_has_bank = 0;
+static unsigned int  s_cur_chk_start = 0;
+static unsigned char s_cur_chk_bnk = 0;
+static int           s_cur_fn_sym = -1;
+static int           s_anc_code = -1;
+static int           s_anc_data = -1;
+static unsigned int  s_anc_seq = 0;
 static unsigned char s_dbg_buf[AS_MAX_DBG];
 static unsigned int  s_dbg_len = 0;
 static unsigned int  s_dbg_fn_pc = 0;
@@ -64,11 +104,21 @@ static int is_alnum_sym(char c)
            (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '@';
 }
 
+static unsigned int sym_hash(const char *s)
+{
+    unsigned int h = 0;
+    while (*s) h = ((h << 2) + h) ^ (unsigned char)*s++;
+    return h & 63U;
+}
+
 static int sym_find(const char *name)
 {
-    unsigned int i;
-    for (i = 0; i < s_sym_cnt; i++) {
-        if (cz_b_strcmp(s_syms[i].name, name) == 0) return (int)i;
+    unsigned int i = s_sym_head[sym_hash(name)];
+    char c0 = name[0];
+    while (i != 0xFFFFU) {
+        if (s_syms[i].name[0] == c0 &&
+            cz_b_strcmp(s_syms[i].name, name) == 0) return (int)i;
+        i = s_sym_next[i];
     }
     return -1;
 }
@@ -76,6 +126,7 @@ static int sym_find(const char *name)
 static int sym_add(const char *name)
 {
     int idx = sym_find(name);
+    unsigned int h;
     if (idx >= 0) return idx;
     if (s_sym_cnt >= AS_MAX_SYMS) {
         as_err("sym table full");
@@ -87,13 +138,169 @@ static int sym_add(const char *name)
     s_syms[idx].flags = CZ_SYM_LOCAL;
     s_syms[idx].val = 0;
     s_sym_used[idx] = 0;
+    h = sym_hash(name);
+    s_sym_next[idx] = s_sym_head[h];
+    s_sym_head[h] = (unsigned int)idx;
     return idx;
+}
+
+static int parse_compact_lbl(const char *s, unsigned int *out_id)
+{
+    unsigned long v = 0;
+    const char *p;
+    int kind = 0;
+
+    if (s[0] != '_') return 0;
+    if (s[1] == 'L') {
+        if (s[2] == 'c' && s[3] == 'j' && s[4] >= '0' && s[4] <= '9') {
+            p = s + 4; kind = 3;
+        } else if (s[2] >= '0' && s[2] <= '9') {
+            p = s + 2; kind = 1;
+        } else return 0;
+    } else if (s[1] == 'S' && s[2] >= '0' && s[2] <= '9') {
+        p = s + 2; kind = 4;
+    } else {
+        return 0;
+    }
+    while (*p >= '0' && *p <= '9') {
+        v = v * 10UL + (unsigned long)(*p++ - '0');
+        if (v > 65000UL) return 0;
+    }
+    if (*p != 0) return 0;
+    if (kind == 1) {
+        if (v < (unsigned long)AS_MAX_LLBL) {
+            *out_id = (unsigned int)v; return 1;
+        }
+        if (v >= 50000UL && v < 50000UL + (unsigned long)AS_MAX_LHI) {
+            *out_id = (unsigned int)(v - 50000UL); return 2;
+        }
+        return 0;
+    }
+    if (kind == 3 && v < (unsigned long)AS_MAX_LCJ) {
+        *out_id = (unsigned int)v; return 3;
+    }
+    if (kind == 4 && v < (unsigned long)AS_MAX_SLBL) {
+        *out_id = (unsigned int)v; return 4;
+    }
+    return 0;
+}
+
+static void clbl_set(int kind, unsigned int id, unsigned int val)
+{
+    if (kind == 1) s_llbl_val[id] = val;
+    else if (kind == 2) s_lhi_val[id] = val;
+    else if (kind == 3) s_lcj_val[id] = val;
+    else if (kind == 4) s_slbl_val[id] = val;
+}
+
+static int clbl_get(int kind, unsigned int id, unsigned int *out_val,
+                    unsigned char *out_sec)
+{
+    unsigned int v = 0xFFFFU;
+    if (kind == 1) { v = s_llbl_val[id]; *out_sec = CZ_SEC_CODE; }
+    else if (kind == 2) { v = s_lhi_val[id]; *out_sec = CZ_SEC_CODE; }
+    else if (kind == 3) { v = s_lcj_val[id]; *out_sec = CZ_SEC_CODE; }
+    else if (kind == 4) { v = s_slbl_val[id]; *out_sec = CZ_SEC_DATA; }
+    if (v == 0xFFFFU) return 0;
+    *out_val = v;
+    return 1;
+}
+
+static int get_data_anchor(void)
+{
+    if (s_anc_data < 0) {
+        s_anc_data = sym_add(".__d0");
+        s_syms[s_anc_data].sec = CZ_SEC_DATA;
+        s_syms[s_anc_data].flags = CZ_SYM_LOCAL;
+        s_syms[s_anc_data].val = 0;
+    }
+    return s_anc_data;
+}
+
+static int get_code_anchor(void)
+{
+    if (s_cur_fn_sym >= 0) return s_cur_fn_sym;
+    if (s_cur_chk_bnk || s_cur_chk_start > 0) {
+        char an[16];
+        unsigned int seq = s_anc_seq++, n = 0, p = 0;
+        char nb[8];
+        int idx;
+        an[p++] = '.'; an[p++] = '_'; an[p++] = '_';
+        an[p++] = s_cur_chk_bnk ? 'b' : 'c';
+        if (seq == 0) nb[n++] = '0';
+        while (seq > 0) { nb[n++] = (char)('0' + (seq % 10)); seq /= 10; }
+        while (n > 0) an[p++] = nb[--n];
+        an[p] = 0;
+        idx = sym_add(an);
+        s_syms[idx].sec = CZ_SEC_CODE;
+        s_syms[idx].flags = CZ_SYM_LOCAL;
+        s_syms[idx].val = s_cur_chk_start;
+        s_cur_fn_sym = idx;
+        return idx;
+    }
+    if (s_anc_code < 0) {
+        s_anc_code = sym_add(".__c0");
+        s_syms[s_anc_code].sec = CZ_SEC_CODE;
+        s_syms[s_anc_code].flags = CZ_SYM_LOCAL;
+        s_syms[s_anc_code].val = 0;
+    }
+    return s_anc_code;
+}
+
+static void flush_pending_str(void)
+{
+    unsigned int i, j;
+    if (s_cap_sid < 0) return;
+    if (s_pass == 1 && s_cap_ok && s_cap_len > 0) {
+        for (i = 0; i < s_sd_cnt; i++) {
+            if ((unsigned int)s_sd_len[i] == s_cap_len) {
+                unsigned char *sp = s_sd_pool + s_sd_off[i];
+                for (j = 0; j < s_cap_len; j++) {
+                    if (sp[j] != s_cur_str[j]) break;
+                }
+                if (j == s_cap_len) {
+                    s_slbl_val[s_cap_sid] = s_sd_pc[i];
+                    s_slbl_dup[s_cap_sid >> 3] |=
+                        (unsigned char)(1U << (s_cap_sid & 7));
+                    s_pc[CZ_SEC_DATA] = s_cap_pc;
+                    s_cap_sid = -1;
+                    return;
+                }
+            }
+        }
+        if (s_sd_cnt < AS_SD_MAX && s_sd_used + s_cap_len <= AS_SD_POOL) {
+            s_sd_off[s_sd_cnt] = s_sd_used;
+            s_sd_len[s_sd_cnt] = (unsigned char)s_cap_len;
+            s_sd_pc[s_sd_cnt] = s_cap_pc;
+            for (j = 0; j < s_cap_len; j++) {
+                s_sd_pool[s_sd_used++] = s_cur_str[j];
+            }
+            s_sd_cnt++;
+        }
+    }
+    s_cap_sid = -1;
 }
 
 static void emit_b(unsigned char b)
 {
-    unsigned int pc = s_pc[s_cur_sec];
-    if (s_pass == 2) {
+    if (s_pass == 1) {
+        if (s_cap_sid >= 0) {
+            if (s_cur_sec == CZ_SEC_DATA && s_cap_len < AS_SD_LEN) {
+                s_cur_str[s_cap_len++] = b;
+            } else {
+                s_cap_ok = 0;
+            }
+        }
+        s_pc[s_cur_sec]++;
+        return;
+    }
+    if (s_skip_dup) return;
+#ifdef __CPM__
+    if (s_cur_sec == CZ_SEC_CODE) czf_putc(&s_fcode, b);
+    else if (s_cur_sec == CZ_SEC_DATA) czf_putc(&s_fdata, b);
+#else
+    {
+        unsigned int pc = s_pc[s_cur_sec];
         if (s_cur_sec == CZ_SEC_CODE) {
             if (pc < AS_MAX_CODE) s_code[pc] = b;
             else as_err("CODE overflow");
@@ -102,13 +309,21 @@ static void emit_b(unsigned char b)
             else as_err("DATA overflow");
         }
     }
+#endif
     s_pc[s_cur_sec]++;
 }
 
 static void add_rel(unsigned char type, int sym_idx)
 {
-    if (s_pass != 2 || sym_idx < 0) return;
-    if (s_flat_bin) return;
+    if (s_pass != 2 || sym_idx < 0 || s_flat_bin || s_skip_dup) return;
+#ifdef __CPM__
+    czf_putc(&s_frel, s_cur_sec);
+    czf_putc(&s_frel, type);
+    czf_write_u16(&s_frel, s_pc[s_cur_sec]);
+    czf_write_u16(&s_frel, (unsigned int)sym_idx);
+    s_sym_used[sym_idx] = 1;
+    s_rel_cnt++;
+#else
     if (s_rel_cnt >= AS_MAX_RELS) {
         as_err("reloc table full");
         return;
@@ -119,6 +334,7 @@ static void add_rel(unsigned char type, int sym_idx)
     s_rels[s_rel_cnt].sym = (unsigned int)sym_idx;
     s_sym_used[sym_idx] = 1;
     s_rel_cnt++;
+#endif
 }
 
 typedef struct {
@@ -232,6 +448,28 @@ static void eval_atom(const char **pp, ExprVal *r)
         }
         name[n] = 0;
         *pp = p;
+        {
+            unsigned int cid = 0, cval = 0;
+            unsigned char csec = 0;
+            int ck = parse_compact_lbl(name, &cid);
+            if (ck > 0) {
+                if (s_pass == 1) return;
+                if (!clbl_get(ck, cid, &cval, &csec)) {
+                    as_err("undef sym");
+                    return;
+                }
+                if (s_flat_bin) {
+                    r->val = (long)(cval + s_org);
+                } else {
+                    int anc = (csec == CZ_SEC_DATA) ? get_data_anchor()
+                                                    : get_code_anchor();
+                    r->sym = anc;
+                    r->sec = csec;
+                    r->val = (long)cval - (long)s_syms[anc].val;
+                }
+                return;
+            }
+        }
         idx = sym_find(name);
         if (idx < 0) {
             if (s_pass == 2) as_err("undef sym");
@@ -892,6 +1130,7 @@ static void parse_db_list(const char *p)
         } else {
             ExprVal e;
             eval_expr(&p, &e);
+            if (e.sym >= 0) s_cap_ok = 0;
             emit_b((unsigned char)(e.val & 0xFF));
         }
         p = skip_ws(p);
@@ -941,15 +1180,43 @@ static void process_line(char *line)
         while (is_alnum_sym(*q)) q++;
         if (*q == ':') {
             char lname[CZ_SYM_NAME_MAX];
-            unsigned int ln = (unsigned int)(q - p);
-            int idx;
+            unsigned int ln = (unsigned int)(q - p), cid = 0;
+            int idx, ck;
             if (ln >= CZ_SYM_NAME_MAX) ln = CZ_SYM_NAME_MAX - 1;
             for (n = 0; n < ln; n++) lname[n] = p[n];
             lname[ln] = 0;
+            ck = parse_compact_lbl(lname, &cid);
             if (s_pass == 1) {
-                idx = sym_add(lname);
-                s_syms[idx].sec = s_cur_sec;
-                s_syms[idx].val = s_pc[s_cur_sec];
+                flush_pending_str();
+                if (ck == 4 && s_cur_sec == CZ_SEC_DATA) {
+                    clbl_set(4, cid, s_pc[CZ_SEC_DATA]);
+                    s_cap_sid = (int)cid;
+                    s_cap_pc = s_pc[CZ_SEC_DATA];
+                    s_cap_len = 0;
+                    s_cap_ok = 1;
+                } else if (ck >= 1 && ck <= 3 && s_cur_sec == CZ_SEC_CODE) {
+                    clbl_set(ck, cid, s_pc[CZ_SEC_CODE]);
+                } else {
+                    idx = sym_add(lname);
+                    s_syms[idx].sec = s_cur_sec;
+                    s_syms[idx].val = s_pc[s_cur_sec];
+                }
+            } else {
+                if (ck == 4 && s_cur_sec == CZ_SEC_DATA) {
+                    s_skip_dup = (unsigned char)
+                        ((s_slbl_dup[cid >> 3] >> (cid & 7)) & 1);
+                } else {
+                    s_skip_dup = 0;
+                    if (ck == 0 && s_cur_sec == CZ_SEC_CODE &&
+                        s_cur_fn_sym < 0 && !s_cur_chk_bnk &&
+                        s_pc[CZ_SEC_CODE] == s_cur_chk_start) {
+                        idx = sym_find(lname);
+                        if (idx >= 0 && s_syms[idx].sec == CZ_SEC_CODE &&
+                            s_syms[idx].val == s_cur_chk_start) {
+                            s_cur_fn_sym = idx;
+                        }
+                    }
+                }
             }
             p = (char *)skip_ws(q + 1);
             if (!*p) return;
@@ -988,9 +1255,14 @@ static void process_line(char *line)
         cz_b_stricmp(tok, "SECTION") == 0) {
         char sn[32];
         int is_sub = 0, is_bnk = 0;
+        flush_pending_str();
+        s_skip_dup = 0;
         trim_copy(sn, p, sizeof(sn));
         if (cz_b_stricmp(sn, "CODE") == 0) {
             s_cur_sec = CZ_SEC_CODE;
+            s_cur_chk_start = 0;
+            s_cur_chk_bnk = 0;
+            s_cur_fn_sym = -1;
         } else if (cz_b_toupper(sn[0]) == 'C' && cz_b_toupper(sn[1]) == 'O' &&
                    cz_b_toupper(sn[2]) == 'D' && cz_b_toupper(sn[3]) == 'E' &&
                    sn[4] == '.') {
@@ -1011,6 +1283,9 @@ static void process_line(char *line)
         }
         if (is_sub) {
             s_cur_sec = CZ_SEC_CODE;
+            s_cur_chk_start = s_pc[CZ_SEC_CODE];
+            s_cur_chk_bnk = (unsigned char)is_bnk;
+            s_cur_fn_sym = -1;
             s_dbg_fn_pc = s_pc[CZ_SEC_CODE];
             if (is_bnk) s_has_bank = 1;
             if (s_pass == 1) {
@@ -1146,6 +1421,8 @@ static void process_line(char *line)
         return;
     }
     if (cz_b_stricmp(tok, "DW") == 0 || cz_b_stricmp(tok, "DEFW") == 0) {
+        flush_pending_str();
+        s_skip_dup = 0;
         parse_dw_list(p);
         return;
     }
@@ -1154,6 +1431,8 @@ static void process_line(char *line)
         ExprVal cnt, fev;
         unsigned char fill = 0;
         unsigned int k;
+        flush_pending_str();
+        s_skip_dup = 0;
         eval_expr(&ep, &cnt);
         ep = skip_ws(ep);
         if (*ep == ',') {
@@ -1168,8 +1447,14 @@ static void process_line(char *line)
         }
         return;
     }
-    if (cz_b_stricmp(tok, "END") == 0) return;
+    if (cz_b_stricmp(tok, "END") == 0) {
+        flush_pending_str();
+        s_skip_dup = 0;
+        return;
+    }
 
+    flush_pending_str();
+    s_skip_dup = 0;
     assemble_insn(tok, p);
 }
 
@@ -1184,8 +1469,23 @@ static int run_pass(const char *in_path, unsigned char pass)
     s_cur_sec = CZ_SEC_CODE;
     s_pc[0] = 0; s_pc[1] = 0; s_pc[2] = 0; s_pc[3] = 0;
     s_line_no = 0;
+    s_cap_sid = -1;
+    s_skip_dup = 0;
+    s_cur_chk_start = 0;
+    s_cur_chk_bnk = 0;
+    s_cur_fn_sym = -1;
     if (pass == 1) { s_chk_cnt = 0; s_chk_off[0] = 0; s_has_bank = 0; }
-    if (pass == 2) { s_rel_cnt = 0; s_dbg_len = 0; s_dbg_fn_pc = 0; }
+    if (pass == 2) {
+        s_rel_cnt = 0; s_dbg_len = 0; s_dbg_fn_pc = 0;
+#ifdef __CPM__
+        if (!czf_open_w(&s_fcode, "$ASCOD.$$$") ||
+            !czf_open_w(&s_fdata, "$ASDAT.$$$") ||
+            (!s_flat_bin && !czf_open_w(&s_frel, "$ASREL.$$$"))) {
+            cz_con_puts("SEZAS: cannot create temp file\n");
+            return 0;
+        }
+#endif
+    }
 
     if (!czf_open_r(&f, in_path)) {
         cz_con_puts("SEZAS: cannot open input\n");
@@ -1209,9 +1509,39 @@ static int run_pass(const char *in_path, unsigned char pass)
             line[n++] = (char)c;
         }
     }
+    flush_pending_str();
     czf_close(&f, 0);
+#ifdef __CPM__
+    if (pass == 2) {
+        if (!czf_close(&s_fcode, 0) || !czf_close(&s_fdata, 0) ||
+            (!s_flat_bin && !czf_close(&s_frel, 0))) {
+            cz_con_puts("SEZAS: temp write error\n");
+            return 0;
+        }
+    }
+#endif
     return s_err_cnt == 0;
 }
+
+#ifdef __CPM__
+static int stream_copy(CzFile *dst, const char *src_path, unsigned int n)
+{
+    CzFile sf;
+    unsigned char buf[128];
+    if (n == 0) return 1;
+    if (!czf_open_r(&sf, src_path)) return 0;
+    while (n > 0) {
+        unsigned int c = (n > sizeof(buf)) ? sizeof(buf) : n;
+        if (!czf_read(&sf, buf, c) || !czf_write(dst, buf, c)) {
+            czf_close(&sf, 0);
+            return 0;
+        }
+        n -= c;
+    }
+    czf_close(&sf, 0);
+    return 1;
+}
+#endif
 
 static int write_output(const char *out_path)
 {
@@ -1224,8 +1554,15 @@ static int write_output(const char *out_path)
         return 0;
     }
     if (s_flat_bin) {
+#ifdef __CPM__
+        stream_copy(&f, "$ASCOD.$$$", s_pc[CZ_SEC_CODE]);
+        stream_copy(&f, "$ASDAT.$$$", s_pc[CZ_SEC_DATA]);
+        czf_erase("$ASCOD.$$$");
+        czf_erase("$ASDAT.$$$");
+#else
         czf_write(&f, s_code, s_pc[CZ_SEC_CODE]);
         czf_write(&f, s_data, s_pc[CZ_SEC_DATA]);
+#endif
         if (!czf_close(&f, 0)) {
             cz_con_puts("SEZAS: write error (disk full?)\n");
             return 0;
@@ -1262,8 +1599,13 @@ static int write_output(const char *out_path)
     czf_write_u16(&f, keep_cnt);
     czf_write_u16(&f, s_rel_cnt);
 
+#ifdef __CPM__
+    stream_copy(&f, "$ASCOD.$$$", s_pc[CZ_SEC_CODE]);
+    stream_copy(&f, "$ASDAT.$$$", s_pc[CZ_SEC_DATA]);
+#else
     czf_write(&f, s_code, s_pc[CZ_SEC_CODE]);
     czf_write(&f, s_data, s_pc[CZ_SEC_DATA]);
+#endif
 
     for (i = 0; i < s_sym_cnt; i++) {
         unsigned char nb[CZ_SYM_NAME_MAX];
@@ -1279,12 +1621,33 @@ static int write_output(const char *out_path)
         czf_write_u16(&f, s_syms[i].val);
     }
 
+#ifdef __CPM__
+    if (s_rel_cnt > 0) {
+        CzFile rf;
+        if (czf_open_r(&rf, "$ASREL.$$$")) {
+            for (i = 0; i < s_rel_cnt; i++) {
+                unsigned char rb[6];
+                unsigned int rsym;
+                if (!czf_read(&rf, rb, 6)) break;
+                rsym = (unsigned int)rb[4] | ((unsigned int)rb[5] << 8);
+                rsym = s_remap[rsym];
+                czf_write(&f, rb, 4);
+                czf_write_u16(&f, rsym);
+            }
+            czf_close(&rf, 0);
+        }
+    }
+    czf_erase("$ASCOD.$$$");
+    czf_erase("$ASDAT.$$$");
+    czf_erase("$ASREL.$$$");
+#else
     for (i = 0; i < s_rel_cnt; i++) {
         czf_putc(&f, s_rels[i].sec);
         czf_putc(&f, s_rels[i].type);
         czf_write_u16(&f, s_rels[i].off);
         czf_write_u16(&f, s_remap[s_rels[i].sym]);
     }
+#endif
 
     if (s_obj_flags & CZ_FLG_GC) {
         czf_write_u16(&f, s_chk_cnt);
@@ -1331,6 +1694,17 @@ static int run_sezas(int argc, char **argv)
 
     s_sym_cnt = 0; s_rel_cnt = 0; s_err_cnt = 0;
     s_flat_bin = 0; s_org = 0; s_obj_flags = CZ_FLG_REL;
+    s_sd_cnt = 0; s_sd_used = 0; s_cap_sid = -1; s_skip_dup = 0;
+    s_anc_code = -1; s_anc_data = -1; s_anc_seq = 0;
+    {
+        unsigned int k;
+        for (k = 0; k < 64; k++) s_sym_head[k] = 0xFFFFU;
+        for (k = 0; k < AS_MAX_LLBL; k++) s_llbl_val[k] = 0xFFFFU;
+        for (k = 0; k < AS_MAX_LHI; k++) s_lhi_val[k] = 0xFFFFU;
+        for (k = 0; k < AS_MAX_LCJ; k++) s_lcj_val[k] = 0xFFFFU;
+        for (k = 0; k < AS_MAX_SLBL; k++) s_slbl_val[k] = 0xFFFFU;
+        for (k = 0; k < sizeof(s_slbl_dup); k++) s_slbl_dup[k] = 0;
+    }
 
     for (i = 0; i < argc; i++) {
         const char *a = argv[i];

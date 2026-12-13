@@ -216,6 +216,7 @@
 #define TOK_ARROW       90
 #define TOK_ELLIPSIS    91
 
+#ifndef CZ_IO_ONLY
 /* Lvalue descriptor */
 typedef struct {
     unsigned char kind;     /* 0=none, 1=global, 2=local/param, 3=indirect */
@@ -298,6 +299,7 @@ typedef struct {
     unsigned int  pool_off;
     unsigned int  len;
 } StrEnt;
+#endif /* !CZ_IO_ONLY */
 
 #ifdef __CPM__
 #define INC_DIR_MAX     32
@@ -305,6 +307,7 @@ typedef struct {
 #define INC_DIR_MAX     256
 #endif
 
+#ifndef CZ_IO_ONLY
 extern unsigned char g_cpu_z180;
 extern unsigned char g_preserve_ccp;
 extern unsigned char g_reloc_mode;
@@ -314,10 +317,12 @@ extern unsigned int  g_rt_used;
 extern unsigned int  g_rt_used2;
 extern unsigned char g_need_argv;
 extern unsigned int  g_next_label;
+#endif
 extern unsigned int  g_err_count;
 extern unsigned int  g_cur_line;
 extern char          g_inc_dir[INC_DIR_MAX];
 
+#ifndef CZ_IO_ONLY
 extern Sym           g_syms[MAX_SYMS];
 extern unsigned int  g_sym_count;
 extern LocalSym      g_locals[MAX_LOCALS];
@@ -342,6 +347,7 @@ extern unsigned char g_tok_is_long;
 extern unsigned char g_tok_is_unsigned;
 extern char          g_tok_str[MAX_STR_LIT];
 extern unsigned int  g_tok_slen;
+#endif
 
 /* I/O layer (cz80_io.c) */
 int  io_open_in(const char *path);
@@ -366,6 +372,7 @@ int  cz_strcmp(const char *a, const char *b);
 void cz_strcpy(char *dst, const char *src, unsigned int maxn);
 unsigned int cz_strlen(const char *s);
 
+#ifndef CZ_IO_ONLY
 /* Lexer & Preprocessor (cz80_lex.c) */
 void lex_init(void);
 void lex_next(void);
@@ -439,5 +446,6 @@ int          is_type_token(unsigned char tok);
 
 /* Statement & translation unit parser (cz80_stmt.c) */
 void parse_translation_unit(void);
+#endif /* !CZ_IO_ONLY */
 
 #endif /* CZ80_DEFS_H */

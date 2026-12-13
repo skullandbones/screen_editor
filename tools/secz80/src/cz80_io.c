@@ -3,6 +3,7 @@
  * Under __CPM__, uses raw BDOS FCB I/O (zero z88dk stdio bloat).
  */
 
+#define CZ_IO_ONLY
 #include "cz80_defs.h"
 
 #ifdef __CPM__
@@ -548,6 +549,43 @@ void io_put_hex4(unsigned int v)
     io_putc('H');
 }
 
+#ifdef __SECZ80__
+int cz_strcmp(const char *a, const char *b) __naked
+{
+#asm
+	LD	HL, 2
+	ADD	HL, SP
+	LD	E, (HL)
+	INC	HL
+	LD	D, (HL)
+	INC	HL
+	LD	A, (HL)
+	INC	HL
+	LD	H, (HL)
+	LD	L, A
+_czsc_lp:
+	LD	A, (DE)
+	CP	(HL)
+	JR	NZ, _czsc_df
+	OR	A
+	JR	Z, _czsc_eq
+	INC	HL
+	INC	DE
+	JR	_czsc_lp
+_czsc_eq:
+	LD	HL, 0
+	RET
+_czsc_df:
+	LD	A, (HL)
+	EX	DE, HL
+	SUB	(HL)
+	LD	L, A
+	SBC	A, A
+	LD	H, A
+	RET
+#endasm
+}
+#else
 int cz_strcmp(const char *a, const char *b)
 {
     while (*a && (*a == *b)) {
@@ -556,6 +594,7 @@ int cz_strcmp(const char *a, const char *b)
     }
     return (int)(unsigned char)*a - (int)(unsigned char)*b;
 }
+#endif
 
 void cz_strcpy(char *dst, const char *src, unsigned int maxn)
 {

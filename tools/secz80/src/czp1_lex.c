@@ -4,6 +4,9 @@
  * 32-bit integer literals, ANSI C89 + C99-Lite keywords, and 1-token unget.
  */
 
+#define CZ_NO_FILE_IO
+#define P1_NEED_IO
+#define P1_NEED_LEX
 #include "cz80_p1.h"
 
 unsigned char g_tok = TOK_EOF;
@@ -99,7 +102,7 @@ static Macro *macro_find(const char *name) P1_FAST
     return 0;
 }
 
-static void macro_define(const char *name, const char *val)
+static void macro_define(const char *name, const char *val) P1_CALLEE
 {
     Macro *m;
     unsigned int len, i;
@@ -114,6 +117,11 @@ static void macro_define(const char *name, const char *val)
         m->name = name_intern(name);
     }
     len = cz_b_strlen(val);
+    if (len == 0) {
+        m->pool_off = 0;
+        m->active = 1;
+        return;
+    }
     if (s_macro_used + len + 2 >= MAX_MACRO_POOL) {
         p1_err_msg("macro pool full");
         return;
@@ -148,7 +156,7 @@ static void skip_block_cmt(void)
     }
 }
 
-static void read_pp_ident(char *buf, unsigned int maxn)
+static void read_pp_ident(char *buf, unsigned int maxn) P1_CALLEE
 {
     unsigned int i = 0;
     skip_hws();
@@ -173,7 +181,6 @@ static void recalc_skip(void)
 
 static void handle_inline_asm(void)
 {
-    char line[128];
     unsigned int n;
 
     skip_to_eol();
@@ -182,34 +189,33 @@ static void handle_inline_asm(void)
     while (s_cur_ch != -1) {
         n = 0;
         while (s_cur_ch != -1 && s_cur_ch != '\n') {
-            if (n + 1 < sizeof(line)) line[n++] = (char)s_cur_ch;
+            if (n + 1 < MAX_STR_LIT) g_tok_str[n++] = (char)s_cur_ch;
             next_ch();
         }
-        line[n] = 0;
+        g_tok_str[n] = 0;
         if (s_cur_ch == '\n') next_ch();
         {
             unsigned int p = 0;
-            while (line[p] == ' ' || line[p] == '\t') p++;
-            if (cz_b_strcmp(line + p, "#endasm") == 0) {
+            while (g_tok_str[p] == ' ' || g_tok_str[p] == '\t') p++;
+            if (cz_b_strcmp(g_tok_str + p, "#endasm") == 0) {
                 if (!s_skipping) ir_emit_asm_line(";#endasm");
                 return;
             }
         }
-        if (!s_skipping) ir_emit_asm_line(line);
+        if (!s_skipping) ir_emit_asm_line(g_tok_str);
     }
     p1_err_msg("unterm #asm");
 }
 
 static void handle_directive(void)
 {
-    char dir[16], name[MAX_IDENT];
     unsigned int n;
     int delim;
 
     next_ch();
-    read_pp_ident(dir, sizeof(dir));
+    read_pp_ident(g_tok_str, 16);
 
-    if (cz_b_strcmp(dir, "line") == 0) {
+    if (cz_b_strcmp(g_tok_str, "line") == 0) {
         unsigned int ln = 0;
         skip_hws();
         while (is_digit(s_cur_ch)) {
@@ -231,9 +237,10 @@ static void handle_directive(void)
         return;
     }
 
-    if (cz_b_strcmp(dir, "ifdef") == 0 || cz_b_strcmp(dir, "ifndef") == 0) {
-        int is_ndef = (dir[2] == 'n');
-        read_pp_ident(name, sizeof(name));
+    if (cz_b_strcmp(g_tok_str, "ifdef") == 0 ||
+        cz_b_strcmp(g_tok_str, "ifndef") == 0) {
+        int is_ndef = (g_tok_str[2] == 'n');
+        read_pp_ident(s_ug_str, MAX_IDENT);
         skip_to_eol();
         if (s_if_sp >= MAX_IF_DEPTH) {
             p1_err_msg("ifdef depth");
@@ -242,20 +249,20 @@ static void handle_directive(void)
         if (s_skipping) {
             s_if_skip[s_if_sp++] = 1;
         } else {
-            int defd = (macro_find(name) != 0);
+            int defd = (macro_find(s_ug_str) != 0);
             s_if_skip[s_if_sp++] = (unsigned char)(is_ndef ? defd : !defd);
         }
         recalc_skip();
         return;
     }
-    if (cz_b_strcmp(dir, "else") == 0) {
+    if (cz_b_strcmp(g_tok_str, "else") == 0) {
         skip_to_eol();
         if (s_if_sp == 0) { p1_err_msg("stray #else"); return; }
         s_if_skip[s_if_sp - 1] = (unsigned char)(!s_if_skip[s_if_sp - 1]);
         recalc_skip();
         return;
     }
-    if (cz_b_strcmp(dir, "endif") == 0) {
+    if (cz_b_strcmp(g_tok_str, "endif") == 0) {
         skip_to_eol();
         if (s_if_sp == 0) { p1_err_msg("stray #endif"); return; }
         s_if_sp--;
@@ -264,8 +271,8 @@ static void handle_directive(void)
     }
     if (s_skipping) { skip_to_eol(); return; }
 
-    if (cz_b_strcmp(dir, "define") == 0) {
-        read_pp_ident(name, sizeof(name));
+    if (cz_b_strcmp(g_tok_str, "define") == 0) {
+        read_pp_ident(s_ug_str, MAX_IDENT);
         skip_hws();
         n = 0;
         while (s_cur_ch != -1 && s_cur_ch != '\n') {
@@ -282,20 +289,20 @@ static void handle_directive(void)
         while (n > 0 && (g_tok_str[n - 1] == ' ' ||
                          g_tok_str[n - 1] == '\t')) n--;
         g_tok_str[n] = 0;
-        if (name[0]) macro_define(name, g_tok_str);
+        if (s_ug_str[0]) macro_define(s_ug_str, g_tok_str);
         return;
     }
 
-    if (cz_b_strcmp(dir, "undef") == 0) {
+    if (cz_b_strcmp(g_tok_str, "undef") == 0) {
         Macro *m;
-        read_pp_ident(name, sizeof(name));
+        read_pp_ident(s_ug_str, MAX_IDENT);
         skip_to_eol();
-        m = macro_find(name);
+        m = macro_find(s_ug_str);
         if (m) m->active = 0;
         return;
     }
 
-    if (cz_b_strcmp(dir, "include") == 0) {
+    if (cz_b_strcmp(g_tok_str, "include") == 0) {
         skip_hws();
         if (s_cur_ch == '"') delim = '"';
         else if (s_cur_ch == '<') delim = '>';
@@ -315,7 +322,7 @@ static void handle_directive(void)
         return;
     }
 
-    if (cz_b_strcmp(dir, "asm") == 0) {
+    if (cz_b_strcmp(g_tok_str, "asm") == 0) {
         handle_inline_asm();
         return;
     }
@@ -430,7 +437,8 @@ void lex_init(void)
 {
     s_has_unget = 0;
     s_macro_count = 0;
-    s_macro_used = 0;
+    s_macro_pool[0] = 0;
+    s_macro_used = 1;
     s_exp_ptr = 0;
     s_saved_ch = -2;
     s_if_sp = 0;
@@ -443,7 +451,7 @@ void lex_init(void)
     lex_next();
 }
 
-static unsigned char lex_eq(unsigned char base, unsigned char eq_tok)
+static unsigned char lex_eq(unsigned char base, unsigned char eq_tok) P1_CALLEE
 {
     if (s_cur_ch == '=') { next_ch(); return eq_tok; }
     return base;
@@ -451,6 +459,7 @@ static unsigned char lex_eq(unsigned char base, unsigned char eq_tok)
 
 static unsigned char lex_dbl_eq(int ch, unsigned char base,
                                 unsigned char dbl_tok, unsigned char eq_tok)
+                     P1_CALLEE
 {
     if (s_cur_ch == ch) { next_ch(); return dbl_tok; }
     return lex_eq(base, eq_tok);

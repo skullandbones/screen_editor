@@ -3,6 +3,10 @@
  * Usage: SEZP1 [-Z180] [-T] [-C] [-C99|-W0..2] [-I dir] in.c [out.ir]
  */
 
+#define CZ_NO_FILE_IO
+#define P1_NEED_IO
+#define P1_NEED_PARSE
+#define P1_NEED_MAIN
 #include "cz80_p1.h"
 
 unsigned char g_cpu_z180 = 0;
@@ -110,13 +114,13 @@ static int run_p1(const char *in_path, const char *out_path)
 
 static char s_cmd_buf[130];
 static char *s_argv[12];
+static char s_auto_out[20];
 
 int main(void)
 {
     int argc, i, rc;
     const char *in_path = 0;
     const char *out_path = 0;
-    char auto_out[20];
 
     g_inc_dir[0] = 0;
     argc = cz_cpm_cmdline(s_cmd_buf, s_argv, 12);
@@ -160,8 +164,8 @@ int main(void)
         return 1;
     }
     if (!out_path) {
-        make_default_out(in_path, auto_out, sizeof(auto_out));
-        out_path = auto_out;
+        make_default_out(in_path, s_auto_out, sizeof(s_auto_out));
+        out_path = s_auto_out;
     }
     rc = run_p1(in_path, out_path);
     if (rc != 0) p1_abort_submit();

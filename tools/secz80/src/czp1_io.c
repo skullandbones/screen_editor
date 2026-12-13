@@ -3,6 +3,9 @@
  * Uses cz80_bio.c for portable binary output (Host POSIX + CP/M-80 BDOS).
  */
 
+#define P1_NEED_IO
+#define P1_NEED_DATA_IR
+#define P1_NEED_EXPR_H
 #include "cz80_p1.h"
 
 static CzFile s_ir_out;
@@ -51,6 +54,7 @@ static void d_udec(unsigned int v) P1_FAST
 }
 
 static void emit_diag(unsigned char is_err, const char *msg, const char *sym)
+            P1_CALLEE
 {
     unsigned int ln = g_tok_line ? g_tok_line : g_cur_line;
     unsigned int col = g_tok_col ? g_tok_col : 1;
@@ -83,7 +87,7 @@ void p1_err_msg(const char *msg) P1_FAST
     emit_diag(1, msg, 0);
 }
 
-void p1_err_sym(const char *msg, const char *sym)
+void p1_err_sym(const char *msg, const char *sym) P1_CALLEE
 {
     emit_diag(1, msg, sym);
 }
@@ -93,7 +97,7 @@ void p1_warn_msg(const char *msg) P1_FAST
     emit_diag(0, msg, 0);
 }
 
-void p1_warn_sym(const char *msg, const char *sym)
+void p1_warn_sym(const char *msg, const char *sym) P1_CALLEE
 {
     emit_diag(0, msg, sym);
 }
@@ -405,65 +409,72 @@ void ir_str(const char *s) P1_FAST
     if (!g_no_emit) ir_raw_str(s);
 }
 
-void ir_bytes(const unsigned char *buf, unsigned int n)
-{
-    if (!g_no_emit) czf_write(&s_ir_out, buf, n);
-}
-
 void ir_lbl(unsigned int lbl) P1_FAST
 {
-    ir_u8(IR_LABEL);
-    ir_u16(lbl);
+    ir_e16(IR_LABEL, lbl);
 }
 
 void ir_jmp(unsigned int lbl) P1_FAST
 {
-    ir_u8(IR_JP);
-    ir_u8(IR_CC_NONE);
-    ir_u16(lbl);
+    ir_e816(IR_JP, IR_CC_NONE, lbl);
 }
 
 void ir_c16(unsigned int v) P1_FAST
 {
-    ir_u8(IR_CONST16);
-    ir_u16(v);
+    ir_e16(IR_CONST16, v);
 }
 
 void ir_c32_u16(unsigned int v) P1_FAST
 {
-    ir_u8(IR_CONST32);
-    ir_u16(v);
+    ir_e16(IR_CONST32, v);
     ir_u16(0);
 }
 
 void ir_binop(unsigned int bop_ty) P1_FAST
 {
-    ir_u8(IR_BINOP);
-    ir_u16(bop_ty);
+    ir_e16(IR_BINOP, bop_ty);
 }
 
-void ir_widen32(unsigned int is_u) P1_FAST
+void ir_e8(unsigned char op, unsigned char a) P1_CALLEE
 {
-    ir_u8(IR_WIDEN32);
-    ir_u8((unsigned char)is_u);
+    if (g_no_emit) return;
+    czf_putc(&s_ir_out, op);
+    czf_putc(&s_ir_out, a);
+}
+
+void ir_e16(unsigned char op, unsigned int a) P1_CALLEE
+{
+    if (g_no_emit) return;
+    czf_putc(&s_ir_out, op);
+    czf_write_u16(&s_ir_out, a);
+}
+
+void ir_e88(unsigned char op, unsigned char a, unsigned char b) P1_CALLEE
+{
+    if (g_no_emit) return;
+    czf_putc(&s_ir_out, op);
+    czf_putc(&s_ir_out, a);
+    czf_putc(&s_ir_out, b);
+}
+
+void ir_e816(unsigned char op, unsigned char a, unsigned int b) P1_CALLEE
+{
+    if (g_no_emit) return;
+    czf_putc(&s_ir_out, op);
+    czf_putc(&s_ir_out, a);
+    czf_write_u16(&s_ir_out, b);
+}
+
+void ir_estr(unsigned char op, const char *s) P1_CALLEE
+{
+    if (g_no_emit) return;
+    czf_putc(&s_ir_out, op);
+    ir_raw_str(s);
 }
 
 void ir_scale16(unsigned int sz) P1_FAST
 {
-    ir_u16(IR_SCALE16);
-    ir_u16(sz);
-}
-
-void ir_adj_sp(int d) P1_FAST
-{
-    ir_u8(IR_ADJ_SP);
-    ir_u16((unsigned int)d);
-}
-
-void ir_add_c(unsigned int v) P1_FAST
-{
-    ir_u8(IR_ADD_CONST);
-    ir_u16(v);
+    ir_e816(IR_SCALE16, 0, sz);
 }
 
 void ir_push16(void)
@@ -483,7 +494,7 @@ void ir_data_begin(const char *name) P1_FAST
     ir_raw_str(name);
 }
 
-void ir_data_bytes(const unsigned char *buf, unsigned int n)
+void ir_data_bytes(const unsigned char *buf, unsigned int n) P1_CALLEE
 {
     if (n == 0) return;
     ir_raw_u8(IR_DATA_BYTES);
@@ -499,6 +510,7 @@ void ir_data_zero(unsigned int count) P1_FAST
 }
 
 void ir_data_sym(unsigned char kind, unsigned int id_or_off, const char *s)
+     P1_CALLEE
 {
     ir_raw_u8(IR_DATA_SYM);
     ir_raw_u8(kind);
