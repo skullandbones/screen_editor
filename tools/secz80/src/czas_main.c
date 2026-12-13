@@ -7,17 +7,19 @@
 #include "cz80_obj.h"
 
 #ifdef __CPM__
-#define AS_MAX_CODE  6144
-#define AS_MAX_DATA  3072
-#define AS_MAX_SYMS  448
-#define AS_MAX_RELS  768
-#define AS_LINE_LEN  96
+#define AS_MAX_CODE   6144
+#define AS_MAX_DATA   3072
+#define AS_MAX_SYMS   448
+#define AS_MAX_RELS   768
+#define AS_MAX_CHUNKS 64
+#define AS_LINE_LEN   96
 #else
-#define AS_MAX_CODE  32768
-#define AS_MAX_DATA  16384
-#define AS_MAX_SYMS  1024
-#define AS_MAX_RELS  4096
-#define AS_LINE_LEN  256
+#define AS_MAX_CODE   32768
+#define AS_MAX_DATA   16384
+#define AS_MAX_SYMS   1024
+#define AS_MAX_RELS   4096
+#define AS_MAX_CHUNKS 256
+#define AS_LINE_LEN   256
 #endif
 
 static unsigned char s_code[AS_MAX_CODE];
@@ -25,6 +27,8 @@ static unsigned char s_data[AS_MAX_DATA];
 static CzObjSym      s_syms[AS_MAX_SYMS];
 static unsigned char s_sym_used[AS_MAX_SYMS];
 static CzObjRel      s_rels[AS_MAX_RELS];
+static unsigned int  s_chk_off[AS_MAX_CHUNKS + 1];
+static unsigned int  s_chk_cnt = 0;
 
 static unsigned int  s_sym_cnt = 0;
 static unsigned int  s_rel_cnt = 0;
@@ -614,12 +618,14 @@ static void assemble_insn(const char *mnem, const char *ops)
         static const char * const ed0n[] = {
             "NEG", "RETN", "RETI", "LDI", "CPI", "INI", "OUTI",
             "LDD", "CPD", "IND", "OUTD", "LDIR", "CPIR", "INIR",
-            "OTIR", "LDDR", "CPDR", "INDR", "OTDR", 0
+            "OTIR", "LDDR", "CPDR", "INDR", "OTDR",
+            "OTIM", "OTDM", "OTIMR", "OTDMR", "SLP", 0
         };
         static const unsigned char ed0c[] = {
             0x44, 0x45, 0x4D, 0xA0, 0xA1, 0xA2, 0xA3,
             0xA8, 0xA9, 0xAA, 0xAB, 0xB0, 0xB1, 0xB2,
-            0xB3, 0xB8, 0xB9, 0xBA, 0xBB
+            0xB3, 0xB8, 0xB9, 0xBA, 0xBB,
+            0x83, 0x8B, 0x93, 0x9B, 0x76
         };
         unsigned int i;
         for (i = 0; z0n[i]; i++) {
@@ -627,6 +633,7 @@ static void assemble_insn(const char *mnem, const char *ops)
         }
         for (i = 0; ed0n[i]; i++) {
             if (cz_b_stricmp(mnem, ed0n[i]) == 0) {
+                if (i >= 19) s_obj_flags |= CZ_FLG_Z180;
                 emit_b(0xED); emit_b(ed0c[i]); return;
             }
         }
@@ -819,6 +826,47 @@ static void assemble_insn(const char *mnem, const char *ops)
         emit_b(0xED); emit_b((unsigned char)(0x4C | (a.reg << 4)));
         return;
     }
+    if (cz_b_stricmp(mnem, "TST") == 0) {
+        parse_operand(sa, 0, &a);
+        s_obj_flags |= CZ_FLG_Z180;
+        if (a.kind == OP_REG8 || a.kind == OP_INDHL) {
+            emit_b(0xED); emit_b((unsigned char)(0x04 | (a.reg << 3)));
+            return;
+        }
+        if (a.kind == OP_IMM) {
+            emit_b(0xED); emit_b(0x64);
+            emit_b((unsigned char)(a.ev.val & 0xFF));
+            return;
+        }
+        as_err("bad TST"); return;
+    }
+    if (cz_b_stricmp(mnem, "TSTIO") == 0) {
+        parse_operand(sa, 0, &a);
+        s_obj_flags |= CZ_FLG_Z180;
+        emit_b(0xED); emit_b(0x74);
+        emit_b((unsigned char)(a.ev.val & 0xFF));
+        return;
+    }
+    if (cz_b_stricmp(mnem, "IN0") == 0) {
+        parse_operand(sa, 0, &a); parse_operand(sb, 0, &b);
+        s_obj_flags |= CZ_FLG_Z180;
+        if (a.kind == OP_REG8 && b.kind == OP_MEM) {
+            emit_b(0xED); emit_b((unsigned char)(a.reg << 3));
+            emit_b((unsigned char)(b.ev.val & 0xFF));
+            return;
+        }
+        as_err("bad IN0"); return;
+    }
+    if (cz_b_stricmp(mnem, "OUT0") == 0) {
+        parse_operand(sa, 0, &a); parse_operand(sb, 0, &b);
+        s_obj_flags |= CZ_FLG_Z180;
+        if (a.kind == OP_MEM && b.kind == OP_REG8) {
+            emit_b(0xED); emit_b((unsigned char)(0x01 | (b.reg << 3)));
+            emit_b((unsigned char)(a.ev.val & 0xFF));
+            return;
+        }
+        as_err("bad OUT0"); return;
+    }
     as_err("unknown opcode");
 }
 
@@ -931,13 +979,37 @@ static void process_line(char *line)
 
     if (cz_b_stricmp(tok, ".SECTION") == 0 ||
         cz_b_stricmp(tok, "SECTION") == 0) {
-        char sn[16];
+        char sn[32];
         trim_copy(sn, p, sizeof(sn));
-        if (cz_b_stricmp(sn, "CODE") == 0) s_cur_sec = CZ_SEC_CODE;
-        else if (cz_b_stricmp(sn, "DATA") == 0 ||
-                 cz_b_stricmp(sn, "RODATA") == 0) s_cur_sec = CZ_SEC_DATA;
-        else if (cz_b_stricmp(sn, "BSS") == 0) s_cur_sec = CZ_SEC_BSS;
-        else as_err("bad section");
+        if (cz_b_stricmp(sn, "CODE") == 0) {
+            s_cur_sec = CZ_SEC_CODE;
+        } else if (cz_b_toupper(sn[0]) == 'C' && cz_b_toupper(sn[1]) == 'O' &&
+                   cz_b_toupper(sn[2]) == 'D' && cz_b_toupper(sn[3]) == 'E' &&
+                   sn[4] == '.') {
+            s_cur_sec = CZ_SEC_CODE;
+            if (s_pass == 1) {
+                unsigned int pc = s_pc[CZ_SEC_CODE];
+                if (s_chk_cnt == 0) {
+                    s_chk_off[0] = 0;
+                    if (pc > 0 && AS_MAX_CHUNKS >= 2) {
+                        s_chk_off[1] = pc;
+                        s_chk_cnt = 2;
+                    } else {
+                        s_chk_cnt = 1;
+                    }
+                } else if (pc > s_chk_off[s_chk_cnt - 1] &&
+                           s_chk_cnt < AS_MAX_CHUNKS) {
+                    s_chk_off[s_chk_cnt++] = pc;
+                }
+            }
+        } else if (cz_b_stricmp(sn, "DATA") == 0 ||
+                   cz_b_stricmp(sn, "RODATA") == 0) {
+            s_cur_sec = CZ_SEC_DATA;
+        } else if (cz_b_stricmp(sn, "BSS") == 0) {
+            s_cur_sec = CZ_SEC_BSS;
+        } else {
+            as_err("bad section");
+        }
         return;
     }
     if (cz_b_stricmp(tok, ".PUBLIC") == 0 ||
@@ -1013,6 +1085,7 @@ static int run_pass(const char *in_path, unsigned char pass)
     s_cur_sec = CZ_SEC_CODE;
     s_pc[0] = 0; s_pc[1] = 0; s_pc[2] = 0; s_pc[3] = 0;
     s_line_no = 0;
+    if (pass == 1) { s_chk_cnt = 0; s_chk_off[0] = 0; }
     if (pass == 2) s_rel_cnt = 0;
 
     if (!czf_open_r(&f, in_path)) {
@@ -1070,6 +1143,14 @@ static int write_output(const char *out_path)
         }
     }
 
+    /* Append CODE chunk table when >= 2 per-function sub-sections exist */
+    if (s_chk_cnt >= 2 && s_pc[CZ_SEC_CODE] > 0) {
+        s_chk_off[s_chk_cnt] = s_pc[CZ_SEC_CODE];
+        s_obj_flags |= CZ_FLG_GC;
+    } else {
+        s_chk_cnt = 0;
+    }
+
     czf_putc(&f, CZ_OBJ_MAGIC0);
     czf_putc(&f, CZ_OBJ_MAGIC1);
     czf_putc(&f, CZ_OBJ_MAGIC2);
@@ -1103,6 +1184,13 @@ static int write_output(const char *out_path)
         czf_putc(&f, s_rels[i].type);
         czf_write_u16(&f, s_rels[i].off);
         czf_write_u16(&f, s_remap[s_rels[i].sym]);
+    }
+
+    if (s_obj_flags & CZ_FLG_GC) {
+        czf_write_u16(&f, s_chk_cnt);
+        for (i = 0; i < s_chk_cnt; i++) {
+            czf_write_u16(&f, s_chk_off[i + 1] - s_chk_off[i]);
+        }
     }
 
     if (!czf_close(&f, 0)) {

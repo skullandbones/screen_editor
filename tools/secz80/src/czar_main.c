@@ -21,6 +21,16 @@ static unsigned int rd_u16(const unsigned char *p)
     return (unsigned int)p[0] | ((unsigned int)p[1] << 8);
 }
 
+static int skip_bytes(CzFile *in, unsigned int n)
+{
+    while (n > 0) {
+        unsigned int chunk = (n > AR_BUF_SZ) ? AR_BUF_SZ : n;
+        if (!czf_read(in, s_buf, chunk)) return 0;
+        n -= chunk;
+    }
+    return 1;
+}
+
 static unsigned int read_obj_exact_size(const char *path, CzObjHdr *oh)
 {
     CzFile f;
@@ -32,9 +42,9 @@ static unsigned int read_obj_exact_size(const char *path, CzObjHdr *oh)
         czf_close(&f, 0);
         return 0;
     }
-    czf_close(&f, 0);
     if (h[0] != CZ_OBJ_MAGIC0 || h[1] != CZ_OBJ_MAGIC1 ||
         h[2] != CZ_OBJ_MAGIC2 || h[3] != CZ_OBJ_MAGIC3) {
+        czf_close(&f, 0);
         return 0;
     }
     oh->flags   = rd_u16(h + 4);
@@ -46,6 +56,19 @@ static unsigned int read_obj_exact_size(const char *path, CzObjHdr *oh)
     sz = (unsigned long)CZ_OBJ_HDR_SZ + oh->code_sz + oh->data_sz +
          (unsigned long)oh->sym_cnt * CZ_OBJ_SYM_SZ +
          (unsigned long)oh->rel_cnt * CZ_OBJ_REL_SZ;
+    if (oh->flags & CZ_FLG_GC) {
+        unsigned char nb[2];
+        unsigned int nchk;
+        unsigned long skip = sz - (unsigned long)CZ_OBJ_HDR_SZ;
+        if (skip > 65535UL || !skip_bytes(&f, (unsigned int)skip) ||
+            !czf_read(&f, nb, 2)) {
+            czf_close(&f, 0);
+            return 0;
+        }
+        nchk = rd_u16(nb);
+        sz += 2UL + (unsigned long)nchk * 2UL;
+    }
+    czf_close(&f, 0);
     if (sz > 65535UL) return 0;
     return (unsigned int)sz;
 }
@@ -56,16 +79,6 @@ static int copy_bytes(CzFile *in, CzFile *out, unsigned int n)
         unsigned int chunk = (n > AR_BUF_SZ) ? AR_BUF_SZ : n;
         if (!czf_read(in, s_buf, chunk)) return 0;
         if (!czf_write(out, s_buf, chunk)) return 0;
-        n -= chunk;
-    }
-    return 1;
-}
-
-static int skip_bytes(CzFile *in, unsigned int n)
-{
-    while (n > 0) {
-        unsigned int chunk = (n > AR_BUF_SZ) ? AR_BUF_SZ : n;
-        if (!czf_read(in, s_buf, chunk)) return 0;
         n -= chunk;
     }
     return 1;

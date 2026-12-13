@@ -6,9 +6,7 @@
 
 #include "cz80_p1.h"
 
-static char         s_str_pool[MAX_STR_POOL];
-static unsigned int s_str_used = 0;
-static StrEnt       s_str_ents[MAX_STR_ENTS];
+static char         s_last_str[MAX_STR_CAT];
 static unsigned int s_str_count = 0;
 static int          s_last_sid = -1;
 
@@ -132,49 +130,25 @@ unsigned int new_label(void)
     return ++g_next_label;
 }
 
-/* String literal pool */
+/* Streaming string literal emitter (zero fixed pool limit on CP/M) */
 void str_pool_reset(void)
 {
-    s_str_used = 0;
     s_str_count = 0;
+    s_last_sid = -1;
 }
 
-static int intern_str_lit(unsigned int start, unsigned int total)
+static int emit_str_lit(const char *buf, unsigned int len)
 {
-    unsigned int i, j;
-    StrEnt *e;
-
-    for (i = 0; i < s_str_count; i++) {
-        if (s_str_ents[i].len == total) {
-            unsigned int off = s_str_ents[i].pool_off;
-            unsigned char same = 1;
-            for (j = 0; j < total; j++) {
-                if (s_str_pool[off + j] != s_str_pool[start + j]) {
-                    same = 0;
-                    break;
-                }
-            }
-            if (same) {
-                s_str_used = start;
-                return (int)i;
-            }
-        }
-    }
-    if (s_str_count >= MAX_STR_ENTS || s_str_used >= MAX_STR_POOL) {
-        s_str_used = start;
-        p1_err_msg("string pool full");
-        return 0;
-    }
-    e = &s_str_ents[s_str_count];
-    e->pool_off = start;
-    e->len = total;
-    s_str_pool[s_str_used++] = 0;
-    return (int)(s_str_count++);
+    unsigned int id = s_str_count++;
+    ir_raw_u8(IR_STR_DEF);
+    ir_raw_u16(id);
+    ir_raw_u16(len);
+    if (len > 0) ir_raw_bytes((const unsigned char *)buf, len);
+    return (int)id;
 }
 
 int parse_string_lit(unsigned int *out_len) P1_FAST
 {
-    unsigned int start = s_str_used;
     unsigned int total = 0, j;
 
     if (g_no_emit) {
@@ -187,43 +161,27 @@ int parse_string_lit(unsigned int *out_len) P1_FAST
     }
     while (g_tok == TOK_STR) {
         for (j = 0; j < g_tok_slen; j++) {
-            if (s_str_used + 1 < MAX_STR_POOL) {
-                s_str_pool[s_str_used++] = g_tok_str[j];
-                total++;
+            if (total + 1 < MAX_STR_CAT) {
+                s_last_str[total++] = g_tok_str[j];
             } else {
-                p1_err_msg("string pool full");
+                p1_err_msg("string literal too long");
                 break;
             }
         }
         lex_next();
     }
+    s_last_str[total] = 0;
     if (out_len) *out_len = total;
-    s_last_sid = intern_str_lit(start, total);
+    s_last_sid = emit_str_lit(s_last_str, total);
     return s_last_sid;
 }
 
 int add_string_lit(const char *s) P1_FAST
 {
-    unsigned int start = s_str_used;
     unsigned int n = 0;
-
     if (g_no_emit) return 0;
-    while (s[n] && s_str_used + 1 < MAX_STR_POOL) {
-        s_str_pool[s_str_used++] = s[n++];
-    }
-    return intern_str_lit(start, n);
-}
-
-void emit_ir_strings(void)
-{
-    unsigned int i;
-    for (i = 0; i < s_str_count; i++) {
-        StrEnt *e = &s_str_ents[i];
-        ir_raw_u8(IR_STR_DEF);
-        ir_raw_u16(i);
-        ir_raw_u16(e->len);
-        ir_raw_bytes((const unsigned char *)&s_str_pool[e->pool_off], e->len);
-    }
+    while (s[n]) n++;
+    return emit_str_lit(s, n);
 }
 
 /* LValue IR helpers */
@@ -346,7 +304,7 @@ void ir_store_lval(LVal *lv) P1_FAST
 int is_type_token(unsigned int tok) P1_FAST
 {
     if ((tok >= TOK_FLOAT && tok <= TOK_TYPEDEF) ||
-        tok == TOK_FASTCALL || tok == TOK_NAKED) {
+        (tok >= TOK_FASTCALL && tok <= TOK_REGISTER)) {
         return 1;
     }
     if (tok == TOK_IDENT && typedef_find(g_tok_str)) return 1;
@@ -372,6 +330,8 @@ unsigned int parse_base_type(unsigned char *out_sc, unsigned char *out_fn,
         else if (g_tok == TOK_INLINE || g_tok == TOK_RESTRICT) { }
         else if (g_tok == TOK_FASTCALL) fnf |= FN_FASTCALL;
         else if (g_tok == TOK_NAKED) fnf |= FN_NAKED;
+        else if (g_tok == TOK_CALLEE) fnf |= FN_CALLEE;
+        else if (g_tok == TOK_REGISTER) sc = SC_REG;
         else if (g_tok == TOK_UNSIGNED) flags |= TY_UNSIGNED;
         else if (g_tok == TOK_SIGNED) flags &= ~TY_UNSIGNED;
         else if (g_tok == TOK_BOOL) {
@@ -625,6 +585,7 @@ static unsigned int parse_call(const char *name, Sym *s)
     unsigned int pbytes = 0, arg_idx = 0, fcnt = 0;
     unsigned int is_fc = (s && (s->fn_flags & FN_FASTCALL));
     unsigned int is_va = (s && (s->fn_flags & FN_VARARG));
+    unsigned int is_cal = (s && (s->fn_flags & FN_CALLEE) && !is_va);
     unsigned int ret_t = s ? s->type : TY_INT;
     int pf_idx = printf_fmt_arg(name);
     unsigned char need_ffmt = 0, has_fmt = 0, extra_w = 0;
@@ -639,8 +600,7 @@ static unsigned int parse_call(const char *name, Sym *s)
             at = parse_assign();
             if (was_str && s_last_sid >= 0) {
                 s_need_ffmt = 0;
-                fcnt = parse_printf_fmt(
-                    &s_str_pool[s_str_ents[s_last_sid].pool_off]);
+                fcnt = parse_printf_fmt(s_last_str);
                 if (s_need_ffmt) need_ffmt = 1;
                 if (*name != 'v') has_fmt = 1;
             }
@@ -650,7 +610,10 @@ static unsigned int parse_call(const char *name, Sym *s)
                              &extra_w);
             }
             if (is_fc && arg_idx == 0) {
-                /* 1-arg __fastcall passed in HL */
+                /* 1-arg __fastcall passed in HL (16-bit) or DE:HL (32-bit) */
+                if (s->p_flt_mask & 1U) ir_convert_val(TY_FLOAT, at);
+                else if (s->p_long_mask & 1U) ir_convert_val(TY_LONG, at);
+                else if (ty_is_float(at)) ir_convert_val(TY_INT, at);
             } else if (s && arg_idx < 8 && (s->p_flt_mask & (1U << arg_idx))) {
                 ir_convert_val(TY_FLOAT, at);
                 ir_emit_op(IR_PUSH32);
@@ -682,12 +645,14 @@ static unsigned int parse_call(const char *name, Sym *s)
     }
     if (s && s->sclass == SC_BUILTIN) ir_builtin_ref(name);
     if (!g_no_emit) {
+        unsigned char cfl = (unsigned char)((is_va ? IR_CF_VARARG : 0) |
+                            ((is_cal && pbytes) ? IR_CF_CALLEE : 0));
         if (need_ffmt) ir_emit_op(IR_FLT_FMT);
         ir_u8(IR_CALL);
         ir_str(name);
-        ir_u16(pbytes);
+        ir_u16(is_cal ? 0 : pbytes);
         ir_u8(ty_to_ir(ret_t));
-        ir_u8((unsigned char)(is_va ? 1 : 0));
+        ir_u8(cfl);
     }
     g_expr_cflag = 0;
     return ret_t;
@@ -1265,7 +1230,12 @@ static unsigned int parse_bin_prec(unsigned int lt, unsigned char min_p)
         }
         if (ty_is_float(res_t)) promote_binary_flt(lt, rt);
         else if (ty_is_long(res_t)) promote_binary_long(lt, rt);
-        ir_emit_u8_u8(IR_BINOP, bop, ty_to_ir(res_t));
+        if (p <= 5 && ty_is_char(lt) && ty_is_char(rt) &&
+            ty_is_unsigned(lt) == ty_is_unsigned(rt)) {
+            ir_emit_u8_u8(IR_BINOP, bop, ty_to_ir(lt));
+        } else {
+            ir_emit_u8_u8(IR_BINOP, bop, ty_to_ir(res_t));
+        }
         lt = (p == 4 || p == 5) ? TY_INT : res_t;
     }
     return lt;

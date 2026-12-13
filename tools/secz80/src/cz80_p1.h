@@ -24,8 +24,7 @@
 #define MAX_MACROS      40
 #define MAX_MACRO_POOL  320
 #define NAME_POOL_SZ    1152
-#define MAX_STR_POOL    448
-#define MAX_STR_ENTS    32
+#define MAX_STR_CAT     128
 #define MAX_STRUCTS     12
 #define MAX_FIELDS      32
 #define MAX_ENUMS       20
@@ -43,8 +42,7 @@
 #define MAX_MACROS      64
 #define MAX_MACRO_POOL  2048
 #define NAME_POOL_SZ    8192
-#define MAX_STR_POOL    4096
-#define MAX_STR_ENTS    192
+#define MAX_STR_CAT     512
 #define MAX_STRUCTS     32
 #define MAX_FIELDS      128
 #define MAX_ENUMS       64
@@ -99,6 +97,7 @@
 #define SC_PARAM        4
 #define SC_BUILTIN      5
 #define SC_STATIC_LOC   6
+#define SC_REG          7
 
 /* Function / symbol attribute flags */
 #define FN_FASTCALL     0x01
@@ -109,6 +108,7 @@
 #define FN_DECLARED     0x20
 #define FN_DEFINED      0x40
 #define FN_HAS_INIT     0x80
+#define FN_CALLEE       0x80 /* SC_FUNC only */
 #define SYM_DATA_EMIT   0x01 /* SC_GLOBAL only */
 
 /* Token IDs */
@@ -150,8 +150,6 @@
 #define TOK_BREAK       35
 #define TOK_CONTINUE    36
 #define TOK_SIZEOF      37
-#define TOK_FASTCALL    38
-#define TOK_NAKED       39
 #define TOK_LPAREN      40
 #define TOK_RPAREN      41
 #define TOK_LBRACE      42
@@ -176,6 +174,10 @@
 #define TOK_QUEST       61
 #define TOK_COLON       62
 #define TOK_DOT         63
+#define TOK_FASTCALL    64
+#define TOK_NAKED       65
+#define TOK_CALLEE      66
+#define TOK_REGISTER    67
 #define TOK_EQ          70
 #define TOK_NE          71
 #define TOK_LE          72
@@ -292,12 +294,6 @@ typedef struct {
     unsigned int  pool_off;
     unsigned char active;
 } Macro;
-
-/* String literal table entry */
-typedef struct {
-    unsigned int  pool_off;
-    unsigned int  len;
-} StrEnt;
 
 /* Global compiler state */
 extern unsigned char g_cpu_z180;
@@ -428,7 +424,6 @@ unsigned int new_label(void);
 void         str_pool_reset(void);
 int          parse_string_lit(unsigned int *out_len) P1_FAST;
 int          add_string_lit(const char *s) P1_FAST;
-void         emit_ir_strings(void);
 
 /* Symbol & aggregate helpers (czp1_stmt.c) */
 void        name_pool_reset(void);

@@ -60,7 +60,16 @@
 /* Function flags carried in IR_FUNC_BEGIN / IR_FUNC_END */
 #define IR_FN_FASTCALL  0x01
 #define IR_FN_NAKED     0x02
+#define IR_FN_CALLEE    0x04
 #define IR_FN_VARARG    0x10
+
+/* IR_DECL_LOC flags */
+#define IR_DL_INIT      0x01
+#define IR_DL_REG       0x02
+
+/* IR_CALL call_fl flags */
+#define IR_CF_VARARG    0x01
+#define IR_CF_CALLEE    0x02
 
 /* Symbol relocation kinds in IR_DATA_SYM */
 #define IR_DSYM_STR     0   /* DW _S<id> */
@@ -71,8 +80,8 @@
 #define IR_EOF          0x00
 
 /* Pass 1 (CODE section) opcodes */
-#define IR_FUNC_BEGIN   0x01 /* str name, u8 fnf, u8 np, u8 is_main, u8 rty */
-#define IR_FUNC_END     0x02 /* u16 ret_lbl, u8 fnf, u8 is_main, u8 rty */
+#define IR_FUNC_BEGIN   0x01 /* str name, u8 fnf, u8 np, u8 main, u8 rty, u8 pb */
+#define IR_FUNC_END     0x02 /* u16 ret_lbl, u8 fnf, u8 main, u8 rty, u8 pb */
 #define IR_LABEL        0x03 /* u16 lbl */
 #define IR_JP           0x04 /* u8 cc, u16 lbl */
 #define IR_ADJ_SP       0x05 /* s16 delta */
@@ -85,6 +94,8 @@
 #define IR_FN_ADDR      0x13 /* str name */
 #define IR_ADDR_GLOB    0x14 /* str name */
 #define IR_ADDR_LOC     0x15 /* s16 off */
+#define IR_DECL_LOC     0x16 /* u8 dl_flags, u8 ty, s16 off */
+#define IR_REG_PARAM    0x17 /* u8 ty, s16 off */
 
 #define IR_LOAD_GLOB    0x18 /* u8 ty, str name */
 #define IR_STORE_GLOB   0x19 /* u8 ty, str name */
@@ -115,7 +126,7 @@
 
 #define IR_UNARY        0x30 /* u8 uop, u8 ty */
 #define IR_BINOP        0x31 /* u8 bop, u8 ty */
-#define IR_CALL         0x32 /* str name, u16 clean_b, u8 rty, u8 is_va */
+#define IR_CALL         0x32 /* str name, u16 clean_b, u8 rty, u8 call_fl */
 #define IR_CALL_IND     0x33 /* u16 arg_b, u8 rty */
 #define IR_ZERO_LOC     0x34 /* s16 off, u16 bytes (zero local aggregate) */
 #define IR_CONV_FLT     0x35 /* u8 kind (0..11: int/long <-> f32 & stk) */

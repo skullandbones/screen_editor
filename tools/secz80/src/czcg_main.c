@@ -1,8 +1,17 @@
 /*
- * czcg_main.c - Pass 2 Streaming Binary IR -> Z80/Z180 Code Generator (SEZCG)
+ * czcg_main.c - Pass 2 Register-Allocating Z80/Z180 Code Generator (SEZCG)
  * Dual-target: Linux host (sezcg) and native CP/M-80 (SEZCG.COM).
- * Uses two linear streaming passes over .IR (Pass 1: CODE, Pass 2: DATA/BSS)
- * so SEZOPT optimizes every function and RAM footprint stays minimal.
+ *
+ * Phase 4 codegen features:
+ *  - Per-function IR buffering with graceful streaming fallback
+ *  - Register allocation for up to 2 hot locals/params in BC (leaf) & IY
+ *  - Leaf-function IX frame pointer elision
+ *  - 16/32-bit __fastcall and __callee calling conventions
+ *  - True 8-bit A/E/L paths, compare+branch fusion, and RHS operand folding
+ *  - Strength reduction (*3,*5,*6,*7,*9,*10,*12,*128, pow2 * / % << >>)
+ *  - Dense switch jump tables (>= 4 cases) and compact 8-bit CP switches
+ *  - Z180 mode (-Z180): MLT, TST, and constant-port IN0/OUT0
+ *  - Direct tail-call optimization (CALL + RET -> JP)
  */
 
 #include "cz80_obj.h"
@@ -61,6 +70,27 @@
 #define RT3_FF2UL       0x2000
 #define RT3_FFMT        0x4000
 
+/* Identical window limits on host & CP/M ensure 100% bit-exact parity */
+#define CG_FBUF_SZ      2560
+#define CG_MAX_OPS      640
+#define CG_MAX_SLOTS    20
+#define CG_OP_GUARD     200
+#ifdef __CPM__
+#define CG_MAX_SW       32
+#else
+#define CG_MAX_SW       128
+#endif
+
+typedef struct {
+    int           off;
+    unsigned char ty;
+    unsigned char bad;
+    unsigned char popped;
+    unsigned char is_reg;
+    unsigned char is_param;
+    unsigned int  score;
+} CgSlot;
+
 static CzFile        s_in;
 static CzFile        s_out;
 static unsigned int  s_flags = 0;
@@ -72,8 +102,36 @@ static unsigned int  s_cg_lbl = 0;
 static unsigned char s_ir_err = 0;
 static char          s_strbuf[256];
 
+/* Per-function IR buffer & register allocator state */
+static unsigned char s_fbuf[CG_FBUF_SZ];
+static unsigned int  s_op_off[CG_MAX_OPS];
+static unsigned int  s_fbuf_len = 0;
+static unsigned int  s_op_cnt = 0;
+static CgSlot        s_slots[CG_MAX_SLOTS];
+static unsigned int  s_slot_cnt = 0;
+
+static char          s_fn_name[32];
+static unsigned char s_fn_flags = 0;
+static unsigned char s_fn_np = 0;
+static unsigned char s_fn_main = 0;
+static unsigned char s_fn_rty = 0;
+static unsigned char s_fn_pb = 0;
+static unsigned int  s_fn_ret_lbl = 0;
+
+static int           s_bc_slot = -1;
+static int           s_iy_slot = -1;
+static unsigned char s_use_ix = 1;
+static unsigned char s_use_iy = 0;
+static unsigned char s_use_bc = 0;
+static unsigned char s_bc_spill = 0;
+static unsigned char s_emit_subsec = 1;
+
+/* Switch case workspace (shared across calls, never nested) */
+static int           s_sw_val[CG_MAX_SW];
+static unsigned int  s_sw_lbl[CG_MAX_SW];
+
 /* Text output helpers (CRLF on __CPM__, LF on POSIX) */
-static void out_c(char c)
+static void out_c(char c) CZ_FAST
 {
 #ifdef __CPM__
     if (c == '\n') czf_putc(&s_out, '\r');
@@ -81,12 +139,12 @@ static void out_c(char c)
     czf_putc(&s_out, (unsigned char)c);
 }
 
-static void out_s(const char *s)
+static void out_s(const char *s) CZ_FAST
 {
     while (*s) out_c(*s++);
 }
 
-static void out_udec(unsigned int v)
+static void out_udec(unsigned int v) CZ_FAST
 {
     char buf[8];
     unsigned int n = 0;
@@ -95,7 +153,7 @@ static void out_udec(unsigned int v)
     while (n > 0) out_c(buf[--n]);
 }
 
-static void out_dec(int v)
+static void out_dec(int v) CZ_FAST
 {
     unsigned int uv;
     if (v < 0) {
@@ -107,7 +165,7 @@ static void out_dec(int v)
     out_udec(uv);
 }
 
-static void out_hex4(unsigned int v)
+static void out_hex4(unsigned int v) CZ_FAST
 {
     static const char hx[] = "0123456789ABCDEF";
     out_c('0');
@@ -118,7 +176,7 @@ static void out_hex4(unsigned int v)
     out_c('H');
 }
 
-static void out_hex2(unsigned int v)
+static void out_hex2(unsigned int v) CZ_FAST
 {
     static const char hx[] = "0123456789ABCDEF";
     out_c('0');
@@ -132,13 +190,13 @@ static unsigned int next_cg_lbl(void)
     return ++s_cg_lbl;
 }
 
-static void out_cg_lbl(unsigned int id)
+static void out_cg_lbl(unsigned int id) CZ_FAST
 {
     out_s("_L");
     out_udec(50000U + id);
 }
 
-/* Binary IR reader helpers */
+/* Binary IR stream reader helpers */
 static int rd_u8(unsigned char *out)
 {
     int c = czf_getc(&s_in);
@@ -191,24 +249,57 @@ static int skip_str(void)
     return skip_bytes((unsigned int)len);
 }
 
+/* Buffer reader helpers (operate on s_fbuf) */
+static unsigned int fb_u16(unsigned int pos) CZ_FAST
+{
+    return (unsigned int)s_fbuf[pos] | ((unsigned int)s_fbuf[pos + 1] << 8);
+}
+
+static unsigned long fb_u32(unsigned int pos) CZ_FAST
+{
+    return (unsigned long)fb_u16(pos) | ((unsigned long)fb_u16(pos + 2) << 16);
+}
+
+static void fb_str(unsigned int pos, char *dst, unsigned int maxn)
+{
+    unsigned int len = s_fbuf[pos];
+    unsigned int i;
+    for (i = 0; i < len && i + 1 < maxn; i++) {
+        dst[i] = (char)s_fbuf[pos + 1 + i];
+    }
+    dst[(len < maxn) ? len : (maxn - 1)] = 0;
+}
+
 /* Scalar type predicates on IR_T_* */
-static int is_t_long(unsigned char t)
+static int is_t_long(unsigned char t) CZ_FAST
 {
     return t == IR_T_S32 || t == IR_T_U32 || t == IR_T_F32;
 }
 
-static int is_t_char(unsigned char t)
+static int is_t_char(unsigned char t) CZ_FAST
 {
     return t == IR_T_S8 || t == IR_T_U8 || t == IR_T_BOOL;
 }
 
-static int is_t_unsigned(unsigned char t)
+static int is_t_unsigned(unsigned char t) CZ_FAST
 {
     return t == IR_T_U8 || t == IR_T_BOOL || t == IR_T_U16 || t == IR_T_U32;
 }
 
-/* Core Z80 instruction helpers */
-static void emit_call(const char *fn)
+static int is_pow2(unsigned int v) CZ_FAST
+{
+    return v != 0 && (v & (v - 1)) == 0;
+}
+
+static unsigned int log2_u16(unsigned int v) CZ_FAST
+{
+    unsigned int n = 0;
+    while (v > 1) { v >>= 1; n++; }
+    return n;
+}
+
+/* Core Z80/Z180 instruction helpers */
+static void emit_call(const char *fn) CZ_FAST
 {
     out_s("\tCALL\t");
     out_s(fn);
@@ -228,7 +319,7 @@ static void emit_jp(unsigned char cc, unsigned int lbl)
     out_c('\n');
 }
 
-static void emit_ix_disp(int off)
+static void emit_ix_disp(int off) CZ_FAST
 {
     out_s("(IX");
     if (off >= 0) out_c('+');
@@ -236,12 +327,19 @@ static void emit_ix_disp(int off)
     out_c(')');
 }
 
-static void emit_local_addr(int off)
+static int adj_ix_off(int off) CZ_FAST
 {
+    if (off >= 4 && s_use_iy) return off + 2;
+    return off;
+}
+
+static void emit_local_addr(int off) CZ_FAST
+{
+    int aoff = adj_ix_off(off);
     out_s("\tPUSH\tIX\n\tPOP\tHL\n");
-    if (off != 0) {
+    if (aoff != 0) {
         out_s("\tLD\tDE, ");
-        out_hex4((unsigned int)off & 0xFFFF);
+        out_hex4((unsigned int)aoff & 0xFFFF);
         out_s("\n\tADD\tHL, DE\n");
     }
 }
@@ -258,32 +356,259 @@ static void emit_add_hl_const(unsigned int delta)
         while (delta--) out_s("\tINC\tHL\n");
         return;
     }
+    if (delta >= 0xFFFD) {
+        unsigned int decs = (unsigned int)(0x10000UL - delta);
+        while (decs--) out_s("\tDEC\tHL\n");
+        return;
+    }
     out_s("\tLD\tDE, ");
     out_hex4(delta);
     out_s("\n\tADD\tHL, DE\n");
 }
 
+static void emit_sub_hl_const(unsigned int delta)
+{
+    emit_add_hl_const((unsigned int)(-(int)delta) & 0xFFFFU);
+}
+
 static void emit_adj_sp(int delta)
 {
-    if (delta == 0) return;
-    if (delta == 2) { out_s("\tPOP\tBC\n"); return; }
-    if (delta == 4) { out_s("\tPOP\tBC\n\tPOP\tBC\n"); return; }
+    if (delta == 0 || !s_use_ix) return;
+    if (delta == 2) {
+        out_s(s_use_bc ? "\tPOP\tAF\n" : "\tPOP\tBC\n");
+        return;
+    }
+    if (delta == 4) {
+        out_s(s_use_bc ? "\tPOP\tAF\n\tPOP\tAF\n" : "\tPOP\tBC\n\tPOP\tBC\n");
+        return;
+    }
     out_s("\tLD\tHL, ");
     out_hex4((unsigned int)delta & 0xFFFF);
     out_s("\n\tADD\tHL, SP\n\tLD\tSP, HL\n");
 }
 
+/* Strength-reduced constant multiply HL * k (returns 1 if inlined, 0=helper) */
+static int can_inline_mul_const(unsigned int k)
+{
+    if (k <= 10 || k == 12 || k == 16 || k == 32 || k == 64 ||
+        k == 128 || k == 256) return 1;
+    if ((s_flags & IR_FLG_Z180) && k <= 255) return 1;
+    return 0;
+}
+
+static void emit_mul_hl_const(unsigned int k)
+{
+    unsigned int i;
+    if (k == 0) { out_s("\tLD\tHL, 00000H\n"); return; }
+    if (k == 1) return;
+    if (k == 2) { out_s("\tADD\tHL, HL\n"); return; }
+    if (k == 3) {
+        out_s("\tLD\tD, H\n\tLD\tE, L\n\tADD\tHL, HL\n\tADD\tHL, DE\n");
+        return;
+    }
+    if (k == 4) { out_s("\tADD\tHL, HL\n\tADD\tHL, HL\n"); return; }
+    if (k == 5) {
+        out_s("\tLD\tD, H\n\tLD\tE, L\n\tADD\tHL, HL\n"
+              "\tADD\tHL, HL\n\tADD\tHL, DE\n");
+        return;
+    }
+    if (k == 6) {
+        out_s("\tADD\tHL, HL\n\tLD\tD, H\n\tLD\tE, L\n"
+              "\tADD\tHL, HL\n\tADD\tHL, DE\n");
+        return;
+    }
+    if (k == 7) {
+        out_s("\tLD\tD, H\n\tLD\tE, L\n\tADD\tHL, HL\n\tADD\tHL, HL\n"
+              "\tADD\tHL, HL\n\tOR\tA\n\tSBC\tHL, DE\n");
+        return;
+    }
+    if (k == 8 || k == 16 || k == 32 || k == 64) {
+        unsigned int sh = log2_u16(k);
+        for (i = 0; i < sh; i++) out_s("\tADD\tHL, HL\n");
+        return;
+    }
+    if (k == 9) {
+        out_s("\tLD\tD, H\n\tLD\tE, L\n\tADD\tHL, HL\n\tADD\tHL, HL\n"
+              "\tADD\tHL, HL\n\tADD\tHL, DE\n");
+        return;
+    }
+    if (k == 10) {
+        out_s("\tADD\tHL, HL\n\tLD\tD, H\n\tLD\tE, L\n"
+              "\tADD\tHL, HL\n\tADD\tHL, HL\n\tADD\tHL, DE\n");
+        return;
+    }
+    if (k == 12) {
+        out_s("\tADD\tHL, HL\n\tADD\tHL, HL\n\tLD\tD, H\n\tLD\tE, L\n"
+              "\tADD\tHL, HL\n\tADD\tHL, DE\n");
+        return;
+    }
+    if (k == 128) {
+        out_s("\tSRL\tH\n\tRR\tL\n\tLD\tH, L\n"
+              "\tLD\tA, 0\n\tRRA\n\tLD\tL, A\n");
+        return;
+    }
+    if (k == 256) {
+        out_s("\tLD\tH, L\n\tLD\tL, 0\n");
+        return;
+    }
+    if ((s_flags & IR_FLG_Z180) && k <= 255) {
+        out_s("\tLD\tD, H\n\tLD\tE, "); out_hex2(k);
+        out_s("\n\tMLT\tDE\n\tLD\tH, L\n\tLD\tL, "); out_hex2(k);
+        out_s("\n\tMLT\tHL\n\tLD\tA, H\n\tADD\tA, E\n\tLD\tH, A\n");
+        return;
+    }
+    out_s("\tEX\tDE, HL\n\tLD\tHL, "); out_hex4(k); out_c('\n');
+    s_rt1 |= RT_MUL16;
+    emit_call("__cz_mul16");
+}
+
+static void emit_spill_bc(void)
+{
+    int aoff;
+    if (!s_bc_spill || s_bc_slot < 0) return;
+    aoff = adj_ix_off(s_slots[s_bc_slot].off);
+    out_s("\tLD\t"); emit_ix_disp(aoff); out_s(", C\n\tLD\t");
+    emit_ix_disp(aoff + 1); out_s(", B\n");
+}
+
+static void emit_reload_bc(void)
+{
+    int aoff;
+    if (!s_bc_spill || s_bc_slot < 0) return;
+    aoff = adj_ix_off(s_slots[s_bc_slot].off);
+    out_s("\tLD\tC, "); emit_ix_disp(aoff); out_s("\n\tLD\tB, ");
+    emit_ix_disp(aoff + 1); out_c('\n');
+}
+
 static void emit_scale_hl(unsigned int sz)
 {
     if (sz <= 1) return;
-    if (sz == 2) { out_s("\tADD\tHL, HL\n"); return; }
-    if (sz == 4) { out_s("\tADD\tHL, HL\n\tADD\tHL, HL\n"); return; }
+    if (can_inline_mul_const(sz)) {
+        if (sz == 2 || sz == 4 || sz == 8 || sz == 16 || sz == 32 ||
+            sz == 64 || sz == 128 || sz == 256) {
+            emit_mul_hl_const(sz);
+        } else {
+            out_s("\tPUSH\tDE\n");
+            emit_mul_hl_const(sz);
+            out_s("\tPOP\tDE\n");
+        }
+        return;
+    }
+    emit_spill_bc();
     out_s("\tPUSH\tDE\n\tLD\tDE, ");
     out_hex4(sz);
     out_c('\n');
     s_rt1 |= RT_MUL16;
     emit_call("__cz_mul16");
     out_s("\tPOP\tDE\n");
+    emit_reload_bc();
+}
+
+/* Inline constant bitmask/shift/div/mod checks (BC-safe!) */
+static int can_inline_const_op(unsigned char bop, unsigned char ty,
+                               unsigned int k)
+{
+    if (is_t_long(ty)) return 0;
+    if (bop == IR_BOP_ADD || bop == IR_BOP_SUB ||
+        bop == IR_BOP_AND || bop == IR_BOP_OR || bop == IR_BOP_XOR ||
+        bop == IR_BOP_EQ || bop == IR_BOP_NE) return 1;
+    if (bop == IR_BOP_LT || bop == IR_BOP_LE ||
+        bop == IR_BOP_GT || bop == IR_BOP_GE) return 1;
+    if (bop == IR_BOP_MUL) return can_inline_mul_const(k);
+    if (bop == IR_BOP_SHL) return (k <= 15);
+    if (bop == IR_BOP_SHR) {
+        if (is_t_unsigned(ty)) return (k <= 4 || k == 7 || (k >= 8 && k <= 15));
+        return (k <= 4 || k == 8);
+    }
+    if (bop == IR_BOP_DIV) {
+        if (k == 1) return 1;
+        if (is_t_unsigned(ty)) {
+            return (k == 2 || k == 4 || k == 8 || k == 16 ||
+                    k == 128 || k == 256);
+        }
+        return (k == 2 || k == 4);
+    }
+    if (bop == IR_BOP_MOD) {
+        return is_t_unsigned(ty) && is_pow2(k);
+    }
+    return 0;
+}
+
+static void emit_const_shl(unsigned int k)
+{
+    unsigned int i;
+    k &= 15U;
+    if (k == 0) return;
+    if (k <= 6) {
+        for (i = 0; i < k; i++) out_s("\tADD\tHL, HL\n");
+    } else if (k == 7) {
+        emit_mul_hl_const(128);
+    } else {
+        out_s("\tLD\tH, L\n\tLD\tL, 0\n");
+        for (i = 8; i < k; i++) out_s("\tSLA\tH\n");
+    }
+}
+
+static void emit_const_shr(unsigned char ty, unsigned int k)
+{
+    unsigned int i;
+    k &= 15U;
+    if (k == 0) return;
+    if (ty == IR_T_U8 || ty == IR_T_BOOL) {
+        if (k >= 8) { out_s("\tLD\tHL, 00000H\n"); return; }
+        for (i = 0; i < k; i++) out_s("\tSRL\tL\n");
+        return;
+    }
+    if (is_t_unsigned(ty)) {
+        if (k <= 4) {
+            for (i = 0; i < k; i++) out_s("\tSRL\tH\n\tRR\tL\n");
+        } else if (k == 7) {
+            out_s("\tSLA\tL\n\tRL\tH\n\tLD\tL, H\n"
+                  "\tLD\tA, 0\n\tRLA\n\tLD\tH, A\n");
+        } else {
+            out_s("\tLD\tL, H\n\tLD\tH, 0\n");
+            for (i = 8; i < k; i++) out_s("\tSRL\tL\n");
+        }
+    } else {
+        if (k <= 4) {
+            for (i = 0; i < k; i++) out_s("\tSRA\tH\n\tRR\tL\n");
+        } else {
+            out_s("\tLD\tL, H\n");
+            emit_sign_ext_l();
+        }
+    }
+}
+
+static void emit_const_bit(unsigned char bop, unsigned int k)
+{
+    unsigned int lo = k & 0xFFU;
+    unsigned int hi = (k >> 8) & 0xFFU;
+    if (bop == IR_BOP_AND) {
+        if (lo == 0) out_s("\tLD\tL, 0\n");
+        else if (lo != 0xFFU) {
+            out_s("\tLD\tA, L\n\tAND\t"); out_hex2(lo); out_s("\n\tLD\tL, A\n");
+        }
+        if (hi == 0) out_s("\tLD\tH, 0\n");
+        else if (hi != 0xFFU) {
+            out_s("\tLD\tA, H\n\tAND\t"); out_hex2(hi); out_s("\n\tLD\tH, A\n");
+        }
+    } else if (bop == IR_BOP_OR) {
+        if (lo == 0xFFU) out_s("\tLD\tL, 0FFH\n");
+        else if (lo != 0) {
+            out_s("\tLD\tA, L\n\tOR\t"); out_hex2(lo); out_s("\n\tLD\tL, A\n");
+        }
+        if (hi == 0xFFU) out_s("\tLD\tH, 0FFH\n");
+        else if (hi != 0) {
+            out_s("\tLD\tA, H\n\tOR\t"); out_hex2(hi); out_s("\n\tLD\tH, A\n");
+        }
+    } else {
+        if (lo != 0) {
+            out_s("\tLD\tA, L\n\tXOR\t"); out_hex2(lo); out_s("\n\tLD\tL, A\n");
+        }
+        if (hi != 0) {
+            out_s("\tLD\tA, H\n\tXOR\t"); out_hex2(hi); out_s("\n\tLD\tH, A\n");
+        }
+    }
 }
 
 static void emit_ind_load(unsigned char ty)
@@ -320,13 +645,17 @@ static void emit_clean_stack(unsigned int bytes, unsigned char rty)
     }
 }
 
-static void emit_bit16(const char *op)
+static void emit_bit16(const char *op, int pop_de, unsigned char ty)
 {
-    out_s("\tPOP\tDE\n\tLD\tA, L\n\t");
-    out_s(op);
-    out_s("\tE\n\tLD\tL, A\n\tLD\tA, H\n\t");
-    out_s(op);
-    out_s("\tD\n\tLD\tH, A\n");
+    if (pop_de) out_s("\tPOP\tDE\n");
+    out_s("\tLD\tA, L\n\t"); out_s(op); out_s("\tE\n\tLD\tL, A\n");
+    if (ty == IR_T_U8 || ty == IR_T_BOOL) {
+        out_s("\tLD\tH, 0\n");
+    } else if (ty == IR_T_S8) {
+        emit_sign_ext_l();
+    } else {
+        out_s("\tLD\tA, H\n\t"); out_s(op); out_s("\tD\n\tLD\tH, A\n");
+    }
 }
 
 static void emit_bf_sign_ext(unsigned int ty, unsigned int bwid)
@@ -455,33 +784,67 @@ static void emit_bf_store(unsigned int ty, unsigned int boff,
     emit_bf_sign_ext(ty, bwid);
 }
 
+/* Emit boolean materialization (0/1 in HL) from CY (LHS<RHS) & Z (LHS==RHS) */
 static void emit_rel_flags(unsigned char bop)
 {
     unsigned int l_true = next_cg_lbl();
     unsigned int l_done = next_cg_lbl();
 
-    if (bop == IR_BOP_LT) {
-        out_s("\tJP\tC, "); out_cg_lbl(l_true); out_c('\n');
-    } else if (bop == IR_BOP_GE) {
-        out_s("\tJP\tNC, "); out_cg_lbl(l_true); out_c('\n');
-    } else if (bop == IR_BOP_LE) {
-        out_s("\tJP\tC, "); out_cg_lbl(l_true); out_c('\n');
-        out_s("\tJP\tZ, "); out_cg_lbl(l_true); out_c('\n');
-    } else {
-        out_s("\tJP\tC, "); out_cg_lbl(l_done); out_c('\n');
-        out_s("\tJP\tZ, "); out_cg_lbl(l_done); out_c('\n');
-        out_s("\tJP\t"); out_cg_lbl(l_true); out_c('\n');
+    if (bop == IR_BOP_EQ || bop == IR_BOP_NE) {
+        out_s("\tLD\tHL, 1\n\tJP\t");
+        out_s(bop == IR_BOP_EQ ? "Z, " : "NZ, ");
+        out_cg_lbl(l_done);
+        out_s("\n\tDEC\tHL\n");
+        out_cg_lbl(l_done); out_s(":\n");
+        return;
     }
-    if (bop != IR_BOP_GT) {
-        out_s("\tLD\tHL, 0\n\tJP\t"); out_cg_lbl(l_done); out_c('\n');
-        out_cg_lbl(l_true); out_s(":\n\tLD\tHL, 1\n");
+    if (bop == IR_BOP_LT || bop == IR_BOP_GE) {
+        out_s("\tLD\tHL, 1\n\tJP\t");
+        out_s(bop == IR_BOP_LT ? "C, " : "NC, ");
+        out_cg_lbl(l_done);
+        out_s("\n\tDEC\tHL\n");
+        out_cg_lbl(l_done); out_s(":\n");
+        return;
+    }
+    if (bop == IR_BOP_LE) {
+        out_s("\tLD\tHL, 1\n\tJP\tC, "); out_cg_lbl(l_done);
+        out_s("\n\tJP\tZ, "); out_cg_lbl(l_done);
+        out_s("\n\tDEC\tHL\n");
         out_cg_lbl(l_done); out_s(":\n");
     } else {
-        unsigned int l_end = next_cg_lbl();
-        out_cg_lbl(l_done); out_s(":\n\tLD\tHL, 0\n\tJP\t");
-        out_cg_lbl(l_end); out_c('\n');
-        out_cg_lbl(l_true); out_s(":\n\tLD\tHL, 1\n");
-        out_cg_lbl(l_end); out_s(":\n");
+        out_s("\tLD\tHL, 0\n\tJP\tC, "); out_cg_lbl(l_done);
+        out_s("\n\tJP\tZ, "); out_cg_lbl(l_done);
+        out_s("\n\tINC\tHL\n");
+        out_cg_lbl(l_done); out_s(":\n");
+        (void)l_true;
+    }
+}
+
+/* Direct branch from CY (LHS<RHS) & Z (LHS==RHS) for fused cmp + test + jp */
+static void emit_rel_branch(unsigned char bop, unsigned char cc,
+                            unsigned int lbl)
+{
+    int want_true = (cc == IR_CC_NZ);
+    if (!want_true) {
+        if (bop == IR_BOP_EQ) bop = IR_BOP_NE;
+        else if (bop == IR_BOP_NE) bop = IR_BOP_EQ;
+        else if (bop == IR_BOP_LT) bop = IR_BOP_GE;
+        else if (bop == IR_BOP_GE) bop = IR_BOP_LT;
+        else if (bop == IR_BOP_LE) bop = IR_BOP_GT;
+        else if (bop == IR_BOP_GT) bop = IR_BOP_LE;
+    }
+    if (bop == IR_BOP_EQ)      emit_jp(IR_CC_Z, lbl);
+    else if (bop == IR_BOP_NE) emit_jp(IR_CC_NZ, lbl);
+    else if (bop == IR_BOP_LT) emit_jp(IR_CC_C, lbl);
+    else if (bop == IR_BOP_GE) emit_jp(IR_CC_NC, lbl);
+    else if (bop == IR_BOP_LE) {
+        emit_jp(IR_CC_C, lbl);
+        emit_jp(IR_CC_Z, lbl);
+    } else {
+        unsigned int sk = next_cg_lbl();
+        out_s("\tJR\tC, "); out_cg_lbl(sk); out_c('\n');
+        emit_jp(IR_CC_NZ, lbl);
+        out_cg_lbl(sk); out_s(":\n");
     }
 }
 
@@ -538,7 +901,30 @@ static void emit_conv_flt(unsigned char kind)
     }
 }
 
-static void emit_binop(unsigned char bop, unsigned char ty)
+/* Emit compare flags for DE (LHS) vs HL (RHS): CY=(LHS<RHS), Z=(LHS==RHS) */
+static void emit_cmp_de_hl(unsigned char ty)
+{
+    if (ty == IR_T_U8 || ty == IR_T_BOOL) {
+        out_s("\tLD\tA, E\n\tCP\tL\n");
+    } else if (ty == IR_T_S8) {
+        out_s("\tLD\tA, E\n\tXOR\t80H\n\tLD\tD, A\n"
+              "\tLD\tA, L\n\tXOR\t80H\n\tLD\tE, A\n\tLD\tA, D\n\tCP\tE\n");
+    } else if (is_t_unsigned(ty)) {
+        out_s("\tEX\tDE, HL\n\tOR\tA\n\tSBC\tHL, DE\n");
+    } else if (s_use_bc) {
+        out_s("\tLD\tA, D\n\tXOR\t80H\n\tLD\tD, A\n"
+              "\tLD\tA, H\n\tXOR\t80H\n\tLD\tH, A\n"
+              "\tEX\tDE, HL\n\tOR\tA\n\tSBC\tHL, DE\n");
+    } else {
+        s_rt1 |= RT_SCMP;
+        emit_call("__cz_scmp");
+    }
+}
+
+/* Core binary op emitter (pop_de=1 pops LHS into DE; 0 means LHS already DE) */
+static void emit_binop_ex(unsigned char bop, unsigned char ty, int pop_de,
+                          int fused_jp, unsigned char jp_cc,
+                          unsigned int jp_lbl)
 {
     if (ty == IR_T_F32) {
         if (bop == IR_BOP_ADD) {
@@ -600,68 +986,175 @@ static void emit_binop(unsigned char bop, unsigned char ty)
         } else if (bop == IR_BOP_XOR) {
             s_rt2 |= RT2_LBIT; emit_call("__cz_lxor");
         } else if (bop == IR_BOP_EQ || bop == IR_BOP_NE) {
-            unsigned int lbl = next_cg_lbl();
             s_rt2 |= RT2_LCMP;
             emit_call("__cz_lucmp");
-            out_s("\tLD\tHL, 1\n\tJP\t");
-            out_s(bop == IR_BOP_EQ ? "Z, " : "NZ, ");
-            out_cg_lbl(lbl);
-            out_s("\n\tDEC\tHL\n");
-            out_cg_lbl(lbl);
-            out_s(":\n");
+            if (fused_jp) emit_rel_branch(bop, jp_cc, jp_lbl);
+            else emit_rel_flags(bop);
         } else {
             s_rt2 |= RT2_LCMP;
             emit_call(is_t_unsigned(ty) ? "__cz_lucmp" : "__cz_lscmp");
-            emit_rel_flags(bop);
+            if (fused_jp) emit_rel_branch(bop, jp_cc, jp_lbl);
+            else emit_rel_flags(bop);
         }
         return;
     }
 
-    if (bop == IR_BOP_AND) { emit_bit16("AND"); return; }
-    if (bop == IR_BOP_OR)  { emit_bit16("OR");  return; }
-    if (bop == IR_BOP_XOR) { emit_bit16("XOR"); return; }
+    if (bop == IR_BOP_AND) { emit_bit16("AND", pop_de, ty); return; }
+    if (bop == IR_BOP_OR)  { emit_bit16("OR", pop_de, ty);  return; }
+    if (bop == IR_BOP_XOR) { emit_bit16("XOR", pop_de, ty); return; }
+
+    if (pop_de) out_s("\tPOP\tDE\n");
 
     if (bop == IR_BOP_EQ || bop == IR_BOP_NE) {
-        unsigned int lbl = next_cg_lbl();
-        out_s("\tPOP\tDE\n\tOR\tA\n\tSBC\tHL, DE\n\tLD\tHL, 1\n\tJP\t");
-        out_s(bop == IR_BOP_EQ ? "Z, " : "NZ, ");
-        out_cg_lbl(lbl);
-        out_s("\n\tDEC\tHL\n");
-        out_cg_lbl(lbl);
-        out_s(":\n");
+        if (ty == IR_T_U8 || ty == IR_T_S8 || ty == IR_T_BOOL) {
+            out_s("\tLD\tA, E\n\tCP\tL\n");
+        } else {
+            out_s("\tOR\tA\n\tSBC\tHL, DE\n");
+        }
+        if (fused_jp) emit_rel_branch(bop, jp_cc, jp_lbl);
+        else emit_rel_flags(bop);
         return;
     }
 
-    out_s("\tPOP\tDE\n");
     if (bop == IR_BOP_ADD) {
         out_s("\tADD\tHL, DE\n");
     } else if (bop == IR_BOP_SUB) {
         out_s("\tEX\tDE, HL\n\tOR\tA\n\tSBC\tHL, DE\n");
     } else if (bop == IR_BOP_MUL) {
+        emit_spill_bc();
         s_rt1 |= RT_MUL16; emit_call("__cz_mul16");
+        emit_reload_bc();
     } else if (bop == IR_BOP_DIV || bop == IR_BOP_MOD) {
+        emit_spill_bc();
         if (is_t_unsigned(ty)) {
             s_rt1 |= RT_UDIV16; emit_call("__cz_udiv16");
         } else {
             s_rt1 |= RT_SDIV16; emit_call("__cz_sdiv16");
         }
         if (bop == IR_BOP_MOD) out_s("\tEX\tDE, HL\n");
+        emit_reload_bc();
     } else if (bop == IR_BOP_SHL) {
+        emit_spill_bc();
         s_rt1 |= RT_SHL16; emit_call("__cz_shl16");
+        emit_reload_bc();
     } else if (bop == IR_BOP_SHR) {
+        emit_spill_bc();
         if (is_t_unsigned(ty)) {
             s_rt1 |= RT_LSR16; emit_call("__cz_lsr16");
         } else {
             s_rt1 |= RT_ASR16; emit_call("__cz_asr16");
         }
+        emit_reload_bc();
     } else {
-        if (is_t_unsigned(ty)) {
-            s_rt1 |= RT_UCMP; emit_call("__cz_ucmp");
-        } else {
-            s_rt1 |= RT_SCMP; emit_call("__cz_scmp");
+        /* Unsigned LE/GT: HL - DE gives CY=(LHS>RHS), NC=(LHS<=RHS)! */
+        if (!is_t_char(ty) && is_t_unsigned(ty) &&
+            (bop == IR_BOP_LE || bop == IR_BOP_GT) && fused_jp) {
+            int want_gt = (bop == IR_BOP_GT) ? (jp_cc == IR_CC_NZ)
+                                             : (jp_cc == IR_CC_Z);
+            out_s("\tOR\tA\n\tSBC\tHL, DE\n");
+            emit_jp(want_gt ? IR_CC_C : IR_CC_NC, jp_lbl);
+            return;
         }
-        emit_rel_flags(bop);
+        emit_cmp_de_hl(ty);
+        if (fused_jp) emit_rel_branch(bop, jp_cc, jp_lbl);
+        else emit_rel_flags(bop);
     }
+}
+
+/* Folded LHS (in HL) op CONST16(k) emitter (+ optional fused branch) */
+static void emit_binop_const(unsigned char bop, unsigned char ty,
+                             unsigned int k, int lhs_u8,
+                             int fused_jp, unsigned char jp_cc,
+                             unsigned int jp_lbl)
+{
+    if (bop == IR_BOP_ADD) { emit_add_hl_const(k); return; }
+    if (bop == IR_BOP_SUB) { emit_sub_hl_const(k); return; }
+    if (bop == IR_BOP_AND && fused_jp && k <= 255) {
+        out_s("\tLD\tA, L\n");
+        if (s_flags & IR_FLG_Z180) {
+            out_s("\tTST\t"); out_hex2(k); out_c('\n');
+        } else {
+            out_s("\tAND\t"); out_hex2(k); out_c('\n');
+        }
+        emit_jp(jp_cc, jp_lbl);
+        return;
+    }
+    if (bop == IR_BOP_AND || bop == IR_BOP_OR || bop == IR_BOP_XOR) {
+        emit_const_bit(bop, k);
+        return;
+    }
+    if (bop == IR_BOP_MUL) { emit_mul_hl_const(k); return; }
+    if (bop == IR_BOP_SHL) { emit_const_shl(k); return; }
+    if (bop == IR_BOP_SHR) { emit_const_shr(ty, k); return; }
+    if (bop == IR_BOP_DIV) {
+        if (k == 1) return;
+        if (is_t_unsigned(ty)) {
+            emit_const_shr(IR_T_U16, log2_u16(k));
+        } else {
+            unsigned int lp = next_cg_lbl();
+            out_s("\tBIT\t7, H\n\tJR\tZ, "); out_cg_lbl(lp); out_c('\n');
+            if (k == 2) out_s("\tINC\tHL\n");
+            else out_s("\tLD\tDE, 00003H\n\tADD\tHL, DE\n");
+            out_cg_lbl(lp); out_s(":\n");
+            emit_const_shr(IR_T_S16, log2_u16(k));
+        }
+        return;
+    }
+    if (bop == IR_BOP_MOD) {
+        if (k == 1) out_s("\tLD\tHL, 00000H\n");
+        else emit_const_bit(IR_BOP_AND, k - 1);
+        return;
+    }
+    if ((bop == IR_BOP_EQ || bop == IR_BOP_NE) && k == 0) {
+        if (lhs_u8 || ty == IR_T_U8 || ty == IR_T_BOOL) {
+            out_s("\tLD\tA, L\n\tOR\tA\n");
+        } else {
+            out_s("\tLD\tA, H\n\tOR\tL\n");
+        }
+        if (fused_jp) emit_rel_branch(bop, jp_cc, jp_lbl);
+        else emit_rel_flags(bop);
+        return;
+    }
+    /* Fast unsigned 8-bit constant compare (0 <= k <= 255) */
+    if ((ty == IR_T_U8 || ty == IR_T_BOOL || lhs_u8) && k <= 255) {
+        if ((bop == IR_BOP_LE || bop == IR_BOP_GT) && k < 255) {
+            out_s("\tLD\tA, L\n\tCP\t"); out_hex2(k + 1); out_c('\n');
+            bop = (bop == IR_BOP_LE) ? IR_BOP_LT : IR_BOP_GE;
+        } else {
+            out_s("\tLD\tA, L\n\tCP\t"); out_hex2(k); out_c('\n');
+        }
+        if (fused_jp) emit_rel_branch(bop, jp_cc, jp_lbl);
+        else emit_rel_flags(bop);
+        return;
+    }
+    if (bop == IR_BOP_EQ || bop == IR_BOP_NE) {
+        out_s("\tLD\tDE, "); out_hex4(k);
+        out_s("\n\tOR\tA\n\tSBC\tHL, DE\n");
+        if (fused_jp) emit_rel_branch(bop, jp_cc, jp_lbl);
+        else emit_rel_flags(bop);
+        return;
+    }
+    if (is_t_unsigned(ty)) {
+        if ((bop == IR_BOP_LE || bop == IR_BOP_GT) && fused_jp) {
+            int want_gt = (bop == IR_BOP_GT) ? (jp_cc == IR_CC_NZ)
+                                             : (jp_cc == IR_CC_Z);
+            out_s("\tEX\tDE, HL\n\tLD\tHL, "); out_hex4(k);
+            out_s("\n\tOR\tA\n\tSBC\tHL, DE\n");
+            emit_jp(want_gt ? IR_CC_C : IR_CC_NC, jp_lbl);
+            return;
+        }
+        out_s("\tLD\tDE, "); out_hex4(k);
+        out_s("\n\tOR\tA\n\tSBC\tHL, DE\n");
+        if (fused_jp) emit_rel_branch(bop, jp_cc, jp_lbl);
+        else emit_rel_flags(bop);
+        return;
+    }
+    /* Signed 16-bit constant compare: flip sign bits, ZERO runtime call! */
+    out_s("\tLD\tA, H\n\tXOR\t80H\n\tLD\tH, A\n\tLD\tDE, ");
+    out_hex4(k ^ 0x8000U);
+    out_s("\n\tOR\tA\n\tSBC\tHL, DE\n");
+    if (fused_jp) emit_rel_branch(bop, jp_cc, jp_lbl);
+    else emit_rel_flags(bop);
 }
 
 static void mark_builtin_rt(const char *name)
@@ -773,14 +1266,1657 @@ static void emit_f32_db(unsigned long bits)
     out_udec((unsigned int)((bits >> 24) & 0xFFUL)); out_c('\n');
 }
 
-/* Skip any Pass 1 opcode payload during Pass 2 */
+/* Register-slot lookup helpers */
+static int find_or_add_slot(int off, unsigned char ty)
+{
+    unsigned int i;
+    unsigned char ov = 0;
+    for (i = 0; i < s_slot_cnt; i++) {
+        if (s_slots[i].off == off) {
+            if (s_slots[i].ty != ty) s_slots[i].bad = 1;
+            return (int)i;
+        }
+        if ((is_t_long(ty) && s_slots[i].off == off + 2) ||
+            (is_t_long(s_slots[i].ty) && off == s_slots[i].off + 2)) {
+            s_slots[i].bad = 1;
+            ov = 1;
+        }
+    }
+    if (s_slot_cnt >= CG_MAX_SLOTS) return -1;
+    i = s_slot_cnt++;
+    s_slots[i].off = off;
+    s_slots[i].ty = ty;
+    s_slots[i].bad = (is_t_long(ty) || ov) ? 1 : 0;
+    s_slots[i].popped = 0;
+    s_slots[i].is_reg = 0;
+    s_slots[i].is_param = (off >= 4 ||
+                           ((s_fn_flags & IR_FN_FASTCALL) &&
+                            s_fn_np == 1 && off == -2)) ? 1 : 0;
+    s_slots[i].score = 0;
+    return (int)i;
+}
+
+static int off_reg_kind(int off) CZ_FAST
+{
+    if (s_bc_slot >= 0 && s_slots[s_bc_slot].off == off) return 1;
+    if (s_iy_slot >= 0 && s_slots[s_iy_slot].off == off) return 2;
+    return 0;
+}
+
+/* Emit load/store for local slot (register BC, register IY, or IX+d) */
+static void emit_load_loc(unsigned char ty, int off)
+{
+    int rk = off_reg_kind(off);
+    int aoff;
+    if (rk == 1) {
+        out_s("\tLD\tH, B\n\tLD\tL, C\n");
+        return;
+    }
+    if (rk == 2) {
+        out_s("\tPUSH\tIY\n\tPOP\tHL\n");
+        return;
+    }
+    aoff = adj_ix_off(off);
+    if (is_t_long(ty)) {
+        if (aoff >= -124 && aoff <= 123) {
+            out_s("\tLD\tL, "); emit_ix_disp(aoff);
+            out_s("\n\tLD\tH, "); emit_ix_disp(aoff + 1);
+            out_s("\n\tLD\tE, "); emit_ix_disp(aoff + 2);
+            out_s("\n\tLD\tD, "); emit_ix_disp(aoff + 3);
+            out_c('\n');
+        } else {
+            emit_local_addr(off);
+            emit_ind_load(ty);
+        }
+    } else if (aoff >= -126 && aoff <= 125) {
+        out_s("\tLD\tL, "); emit_ix_disp(aoff); out_c('\n');
+        if (is_t_char(ty)) {
+            if (is_t_unsigned(ty)) out_s("\tLD\tH, 0\n");
+            else emit_sign_ext_l();
+        } else {
+            out_s("\tLD\tH, "); emit_ix_disp(aoff + 1); out_c('\n');
+        }
+    } else {
+        emit_local_addr(off);
+        emit_ind_load(ty);
+    }
+}
+
+static void emit_store_loc(unsigned char ty, int off)
+{
+    int rk = off_reg_kind(off);
+    int aoff;
+    if (rk == 1) {
+        if (ty == IR_T_U8 || ty == IR_T_BOOL) {
+            out_s("\tLD\tB, 0\n\tLD\tC, L\n");
+        } else {
+            if (ty == IR_T_S8) emit_sign_ext_l();
+            out_s("\tLD\tB, H\n\tLD\tC, L\n");
+        }
+        return;
+    }
+    if (rk == 2) {
+        if (ty == IR_T_U8 || ty == IR_T_BOOL) out_s("\tLD\tH, 0\n");
+        else if (ty == IR_T_S8) emit_sign_ext_l();
+        out_s("\tPUSH\tHL\n\tPOP\tIY\n");
+        return;
+    }
+    aoff = adj_ix_off(off);
+    if (is_t_long(ty)) {
+        if (aoff >= -124 && aoff <= 123) {
+            out_s("\tLD\t"); emit_ix_disp(aoff);
+            out_s(", L\n\tLD\t"); emit_ix_disp(aoff + 1);
+            out_s(", H\n\tLD\t"); emit_ix_disp(aoff + 2);
+            out_s(", E\n\tLD\t"); emit_ix_disp(aoff + 3);
+            out_s(", D\n");
+        } else {
+            out_s("\tPUSH\tDE\n\tPUSH\tHL\n");
+            emit_local_addr(off);
+            out_s("\tPOP\tBC\n\tLD\t(HL), C\n\tINC\tHL\n"
+                  "\tLD\t(HL), B\n\tINC\tHL\n\tPOP\tDE\n"
+                  "\tLD\t(HL), E\n\tINC\tHL\n\tLD\t(HL), D\n"
+                  "\tLD\tH, B\n\tLD\tL, C\n");
+        }
+    } else if (aoff >= -126 && aoff <= 125) {
+        out_s("\tLD\t"); emit_ix_disp(aoff); out_s(", L\n");
+        if (!is_t_char(ty)) {
+            out_s("\tLD\t"); emit_ix_disp(aoff + 1); out_s(", H\n");
+        }
+    } else {
+        out_s("\tPUSH\tHL\n");
+        emit_local_addr(off);
+        out_s("\tEX\tDE, HL\n\tPOP\tHL\n\tLD\tA, L\n\tLD\t(DE), A\n");
+        if (!is_t_char(ty)) {
+            out_s("\tINC\tDE\n\tLD\tA, H\n\tLD\t(DE), A\n");
+        }
+    }
+}
+
+/* Emit function prologue and epilogue */
+static void emit_load_reg_param(int slot_idx, int reg_kind)
+{
+    int off = s_slots[slot_idx].off;
+    unsigned char ty = s_slots[slot_idx].ty;
+    int is_fc1 = ((s_fn_flags & IR_FN_FASTCALL) && s_fn_np == 1 && off == -2);
+
+    if (is_fc1) {
+        if (reg_kind == 1) {
+            if (ty == IR_T_U8 || ty == IR_T_BOOL) {
+                out_s("\tLD\tB, 0\n\tLD\tC, L\n");
+            } else {
+                if (ty == IR_T_S8) emit_sign_ext_l();
+                out_s("\tLD\tB, H\n\tLD\tC, L\n");
+            }
+        } else {
+            if (ty == IR_T_U8 || ty == IR_T_BOOL) out_s("\tLD\tH, 0\n");
+            else if (ty == IR_T_S8) emit_sign_ext_l();
+            out_s("\tPUSH\tHL\n\tPOP\tIY\n");
+        }
+        return;
+    }
+
+    if (s_use_ix) {
+        int aoff = adj_ix_off(off);
+        if (reg_kind == 1) {
+            out_s("\tLD\tC, "); emit_ix_disp(aoff); out_c('\n');
+            if (ty == IR_T_U8 || ty == IR_T_BOOL) {
+                out_s("\tLD\tB, 0\n");
+            } else if (ty == IR_T_S8) {
+                out_s("\tLD\tA, C\n\tRLCA\n\tSBC\tA, A\n\tLD\tB, A\n");
+            } else {
+                out_s("\tLD\tB, "); emit_ix_disp(aoff + 1); out_c('\n');
+            }
+        } else {
+            out_s("\tLD\tL, "); emit_ix_disp(aoff); out_c('\n');
+            if (ty == IR_T_U8 || ty == IR_T_BOOL) out_s("\tLD\tH, 0\n");
+            else if (ty == IR_T_S8) emit_sign_ext_l();
+            else { out_s("\tLD\tH, "); emit_ix_disp(aoff + 1); out_c('\n'); }
+            out_s("\tPUSH\tHL\n\tPOP\tIY\n");
+        }
+    } else {
+        int sp_off = s_use_iy ? off : (off - 2);
+        out_s("\tLD\tHL, "); out_hex4((unsigned int)sp_off);
+        out_s("\n\tADD\tHL, SP\n");
+        if (reg_kind == 1) {
+            out_s("\tLD\tC, (HL)\n");
+            if (ty == IR_T_U8 || ty == IR_T_BOOL) {
+                out_s("\tLD\tB, 0\n");
+            } else if (ty == IR_T_S8) {
+                out_s("\tLD\tA, C\n\tRLCA\n\tSBC\tA, A\n\tLD\tB, A\n");
+            } else {
+                out_s("\tINC\tHL\n\tLD\tB, (HL)\n");
+            }
+        } else {
+            out_s("\tLD\tE, (HL)\n");
+            if (ty == IR_T_U8 || ty == IR_T_BOOL) {
+                out_s("\tLD\tD, 0\n");
+            } else if (ty == IR_T_S8) {
+                out_s("\tLD\tA, E\n\tRLCA\n\tSBC\tA, A\n\tLD\tD, A\n");
+            } else {
+                out_s("\tINC\tHL\n\tLD\tD, (HL)\n");
+            }
+            out_s("\tPUSH\tDE\n\tPOP\tIY\n");
+        }
+    }
+}
+
+static void emit_func_prologue(void)
+{
+    if (s_emit_subsec) {
+        out_s("\t.SECTION\tCODE._");
+        out_s(s_fn_name);
+        out_c('\n');
+    }
+    out_c('_'); out_s(s_fn_name); out_s(":\n");
+    if (s_fn_flags & IR_FN_NAKED) return;
+
+    if (s_use_iy) out_s("\tPUSH\tIY\n");
+    if (s_use_ix) {
+        out_s("\tPUSH\tIX\n\tLD\tIX, 0\n\tADD\tIX, SP\n");
+    }
+
+    if (s_fn_flags & IR_FN_VARARG) {
+        unsigned int fb = (unsigned int)s_fn_np;
+        out_s("\tEX\tDE, HL\n\tPUSH\tIX\n\tPOP\tHL\n"
+              "\tADD\tHL, DE\n\tLD\tDE, ");
+        out_hex4((unsigned int)(4 - (int)fb) & 0xFFFFU);
+        out_s("\n\tADD\tHL, DE\n\tPUSH\tHL\n");
+        if (fb > 0) {
+            out_s("\tEX\tDE, HL\n\tLD\tHL, ");
+            out_hex4((unsigned int)(-(int)fb) & 0xFFFFU);
+            out_s("\n\tADD\tHL, SP\n\tLD\tSP, HL\n"
+                  "\tEX\tDE, HL\n\tLD\tBC, ");
+            out_hex4(fb);
+            out_s("\n\tLDIR\n");
+        }
+        return;
+    }
+
+    if ((s_fn_flags & IR_FN_FASTCALL) && s_fn_np == 1) {
+        if (s_fn_pb == 4) {
+            out_s("\tPUSH\tDE\n\tPUSH\tHL\n");
+        } else if (s_use_ix) {
+            out_s("\tPUSH\tHL\n");
+        }
+    } else if ((s_flags & IR_FLG_RELOC) && s_fn_main && s_fn_np >= 1) {
+        int a4 = adj_ix_off(4);
+        int a6 = adj_ix_off(6);
+        s_need_argv = 1;
+        emit_call("__cz_argv");
+        if (s_fn_np == 1) {
+            out_s("\tLD\t"); emit_ix_disp(a4);
+            out_s(", L\n\tLD\t"); emit_ix_disp(a4 + 1); out_s(", H\n");
+        } else {
+            out_s("\tLD\t"); emit_ix_disp(a6);
+            out_s(", L\n\tLD\t"); emit_ix_disp(a6 + 1);
+            out_s(", H\n\tLD\t"); emit_ix_disp(a4);
+            out_s(", E\n\tLD\t"); emit_ix_disp(a4 + 1); out_s(", D\n");
+        }
+    }
+
+    if (s_bc_slot >= 0 && s_slots[s_bc_slot].is_param) {
+        emit_load_reg_param(s_bc_slot, 1);
+    }
+    if (s_iy_slot >= 0 && s_slots[s_iy_slot].is_param) {
+        emit_load_reg_param(s_iy_slot, 2);
+    }
+}
+
+static void emit_func_epilogue(int emit_ret, const char *tail_fn)
+{
+    unsigned int pb = ((s_fn_flags & IR_FN_CALLEE) &&
+                       !(s_fn_flags & IR_FN_VARARG) &&
+                       !(s_fn_flags & IR_FN_FASTCALL)) ? s_fn_pb : 0;
+
+    if (s_use_ix) out_s("\tLD\tSP, IX\n\tPOP\tIX\n");
+    if (s_use_iy) out_s("\tPOP\tIY\n");
+
+    if (tail_fn) {
+        out_s("\tJP\t_"); out_s(tail_fn); out_c('\n');
+        return;
+    }
+    if (!emit_ret) return;
+
+    if (pb > 0) {
+        unsigned int i;
+        if (is_t_long(s_fn_rty)) {
+            out_s("\tEX\tDE, HL\n\tEX\t(SP), HL\n\tLD\tB, H\n\tLD\tC, L\n"
+                  "\tPOP\tHL\n");
+            for (i = 0; i < pb; i += 2) out_s("\tPOP\tAF\n");
+            out_s("\tEX\tDE, HL\n\tPUSH\tBC\n\tRET\n");
+        } else {
+            out_s("\tPOP\tDE\n");
+            if (pb <= 8) {
+                for (i = 0; i < pb; i += 2) out_s("\tPOP\tBC\n");
+            } else {
+                out_s("\tLD\tB, H\n\tLD\tC, L\n\tLD\tHL, ");
+                out_udec(pb);
+                out_s("\n\tADD\tHL, SP\n\tLD\tSP, HL\n\tLD\tH, B\n\tLD\tL, C\n");
+            }
+            out_s("\tPUSH\tDE\n\tRET\n");
+        }
+    } else {
+        out_s("\tRET\n");
+    }
+}
+
+/* Switch emission: dense jump table (>=4), compact 8-bit CP, or 16-bit */
+static void emit_switch(unsigned int def_lbl, unsigned int end_lbl,
+                        unsigned int n)
+{
+    unsigned int i, fallback = def_lbl ? def_lbl : end_lbl;
+    int min_v = 0, max_v = 0;
+    unsigned char all_u8 = 1;
+    long span = 0;
+
+    if (n > 0) {
+        min_v = s_sw_val[0];
+        max_v = s_sw_val[0];
+        for (i = 0; i < n; i++) {
+            int v = s_sw_val[i];
+            if (v < min_v) min_v = v;
+            if (v > max_v) max_v = v;
+            if (v < 0 || v > 255) all_u8 = 0;
+        }
+        span = (long)max_v - (long)min_v + 1L;
+    }
+
+    if (n >= 4 && span > 0 && span <= 128L && span <= (long)n * 2L + 2L) {
+        unsigned int jt_lbl = next_cg_lbl();
+        unsigned int s, sp = (unsigned int)span;
+        if (min_v != 0) {
+            emit_add_hl_const((unsigned int)(-min_v) & 0xFFFFU);
+        }
+        out_s("\tLD\tA, H\n\tOR\tA\n");
+        emit_jp(IR_CC_NZ, fallback);
+        out_s("\tLD\tA, L\n\tCP\t"); out_hex2(sp); out_c('\n');
+        emit_jp(IR_CC_NC, fallback);
+        out_s("\tADD\tHL, HL\n\tLD\tDE, "); out_cg_lbl(jt_lbl);
+        out_s("\n\tADD\tHL, DE\n\tLD\tE, (HL)\n\tINC\tHL\n"
+              "\tLD\tD, (HL)\n\tEX\tDE, HL\n\tJP\t(HL)\n");
+        out_cg_lbl(jt_lbl); out_s(":\n");
+        for (s = 0; s < sp; s++) {
+            int target_v = min_v + (int)s;
+            unsigned int tl = fallback;
+            for (i = 0; i < n; i++) {
+                if (s_sw_val[i] == target_v) { tl = s_sw_lbl[i]; break; }
+            }
+            out_s("\tDW\t_L"); out_udec(tl); out_c('\n');
+        }
+        return;
+    }
+
+    if (n >= 2 && all_u8) {
+        out_s("\tLD\tA, H\n\tOR\tA\n");
+        emit_jp(IR_CC_NZ, fallback);
+        out_s("\tLD\tA, L\n");
+        for (i = 0; i < n; i++) {
+            out_s("\tCP\t"); out_hex2((unsigned int)s_sw_val[i]); out_c('\n');
+            emit_jp(IR_CC_Z, s_sw_lbl[i]);
+        }
+        if (def_lbl) emit_jp(IR_CC_NONE, def_lbl);
+        return;
+    }
+
+    out_s("\tEX\tDE, HL\n");
+    for (i = 0; i < n; i++) {
+        out_s("\tLD\tHL, "); out_hex4((unsigned int)s_sw_val[i] & 0xFFFFU);
+        out_s("\n\tOR\tA\n\tSBC\tHL, DE\n");
+        emit_jp(IR_CC_Z, s_sw_lbl[i]);
+    }
+    if (def_lbl) emit_jp(IR_CC_NONE, def_lbl);
+}
+
+/* Read one Pass 1 op from s_in into s_fbuf (returns 0 on EOF/overflow/err) */
+static int fb_push_u8(unsigned char v)
+{
+    if (s_fbuf_len >= CG_FBUF_SZ) return 0;
+    s_fbuf[s_fbuf_len++] = v;
+    return 1;
+}
+
+static int fb_copy_bytes(unsigned int n)
+{
+    unsigned int i;
+    if (s_fbuf_len + n > CG_FBUF_SZ) return 0;
+    for (i = 0; i < n; i++) {
+        int c = czf_getc(&s_in);
+        if (c < 0) { s_ir_err = 1; return 0; }
+        s_fbuf[s_fbuf_len++] = (unsigned char)c;
+    }
+    return 1;
+}
+
+static int fb_copy_str(void)
+{
+    unsigned char len;
+    if (!rd_u8(&len)) return 0;
+    if (!fb_push_u8(len)) return 0;
+    return fb_copy_bytes((unsigned int)len);
+}
+
+static int buffer_one_op(unsigned char op)
+{
+    unsigned int u1, u2;
+    if (s_op_cnt >= CG_MAX_OPS || s_fbuf_len + CG_OP_GUARD > CG_FBUF_SZ) {
+        return 0;
+    }
+    s_op_off[s_op_cnt++] = s_fbuf_len;
+    if (!fb_push_u8(op)) return 0;
+    switch (op) {
+    case IR_FUNC_END:   return fb_copy_bytes(6);
+    case IR_LABEL:
+    case IR_ADJ_SP:
+    case IR_CONST16:
+    case IR_STR_ADDR:
+    case IR_ADDR_LOC:
+    case IR_ADD_CONST:
+    case IR_SUB_CONST:
+    case IR_PTR_DIFF:   return fb_copy_bytes(2);
+    case IR_JP:
+    case IR_LOAD_LOC:
+    case IR_STORE_LOC:
+    case IR_REG_PARAM:
+    case IR_BF_LOAD:
+    case IR_BF_STORE:
+    case IR_SCALE16:
+    case IR_CALL_IND:   return fb_copy_bytes(3);
+    case IR_DECL_LOC:
+    case IR_CONST32:
+    case IR_ZERO_LOC:   return fb_copy_bytes(4);
+    case IR_ASM_LINE:
+    case IR_FN_ADDR:
+    case IR_ADDR_GLOB:
+    case IR_CONST_F32:
+    case IR_BUILTIN_REF:return fb_copy_str();
+    case IR_LOAD_GLOB:
+    case IR_STORE_GLOB: return fb_copy_bytes(1) && fb_copy_str();
+    case IR_CALL:       return fb_copy_str() && fb_copy_bytes(4);
+    case IR_LOAD_IND:
+    case IR_STORE_IND:
+    case IR_POP_BC:
+    case IR_WIDEN32:
+    case IR_PROM_STK32:
+    case IR_TEST:
+    case IR_CONV_FLT:   return fb_copy_bytes(1);
+    case IR_NARROW:
+    case IR_UNARY:
+    case IR_BINOP:      return fb_copy_bytes(2);
+    case IR_PUSH16:
+    case IR_PUSH32:
+    case IR_POP16_DE:
+    case IR_POP32:
+    case IR_EX_DE_HL:
+    case IR_POST_IND16:
+    case IR_POST_IND32:
+    case IR_FLT_FMT:    return 1;
+    case IR_SWITCH:
+        if (!fb_copy_bytes(6)) return 0;
+        u1 = fb_u16(s_fbuf_len - 2);
+        return fb_copy_bytes(u1 * 4);
+    default:
+        /* Pass 2 ops interleaved in stream: skip cleanly */
+        s_op_cnt--;
+        s_fbuf_len = s_op_off[s_op_cnt];
+        if (op == IR_SYM_VIS) return skip_bytes(2) && skip_str();
+        if (op == IR_STR_DEF) {
+            if (!rd_u16(&u1) || !rd_u16(&u2)) return 0;
+            return skip_bytes(u2);
+        }
+        if (op == IR_DATA_BEGIN) return skip_str();
+        if (op == IR_DATA_BYTES) {
+            if (!rd_u16(&u1)) return 0;
+            return skip_bytes(u1);
+        }
+        if (op == IR_DATA_ZERO) return skip_bytes(2);
+        if (op == IR_DATA_SYM) return skip_bytes(3) && skip_str();
+        if (op == IR_DATA_END) return 1;
+        if (op == IR_BSS_DEF) return skip_str() && skip_bytes(2);
+        if (op == IR_DATA_F32) return skip_bytes(1) && skip_str();
+        if (op == IR_DATA_I2F) return skip_bytes(4);
+        s_ir_err = 1;
+        return 0;
+    }
+}
+
+/* Check if op k starts an inlined Z180 constant-port inp(port) call */
+static int match_z180_inp(unsigned int k, unsigned int *out_port,
+                          unsigned int *out_len)
+{
+    unsigned int p0, p1, cidx;
+    if (!(s_flags & IR_FLG_Z180) || k + 2 >= s_op_cnt) return 0;
+    p0 = s_op_off[k]; p1 = s_op_off[k + 1];
+    if (s_fbuf[p0] != IR_CONST16 || s_fbuf[p1] != IR_PUSH16) return 0;
+    if (fb_u16(p0 + 1) > 255) return 0;
+    cidx = k + 2;
+    if (cidx < s_op_cnt && s_fbuf[s_op_off[cidx]] == IR_BUILTIN_REF) cidx++;
+    if (cidx >= s_op_cnt || s_fbuf[s_op_off[cidx]] != IR_CALL) return 0;
+    fb_str(s_op_off[cidx] + 1, s_strbuf, sizeof(s_strbuf));
+    if (cz_b_strcmp(s_strbuf, "inp") != 0) return 0;
+    if (out_port) *out_port = fb_u16(p0 + 1);
+    if (out_len) *out_len = cidx - k + 1;
+    return 1;
+}
+
+/* Check if op k starts an inlined Z180 constant-port outp(port, simple_val) */
+static int match_z180_outp(unsigned int k, unsigned int *out_port,
+                           unsigned int *out_len)
+{
+    unsigned int p0, p1, p2, idx;
+    unsigned char vop;
+    if (!(s_flags & IR_FLG_Z180) || k + 4 >= s_op_cnt) return 0;
+    p0 = s_op_off[k]; p1 = s_op_off[k + 1]; p2 = s_op_off[k + 2];
+    if (s_fbuf[p0] != IR_CONST16 || s_fbuf[p1] != IR_PUSH16) return 0;
+    if (fb_u16(p0 + 1) > 255) return 0;
+    vop = s_fbuf[p2];
+    if (vop != IR_CONST16 && vop != IR_LOAD_LOC && vop != IR_LOAD_GLOB) {
+        return 0;
+    }
+    idx = k + 3;
+    if (idx < s_op_cnt && s_fbuf[s_op_off[idx]] == IR_NARROW) idx++;
+    if (idx >= s_op_cnt || s_fbuf[s_op_off[idx]] != IR_PUSH16) return 0;
+    idx++;
+    if (idx < s_op_cnt && s_fbuf[s_op_off[idx]] == IR_BUILTIN_REF) idx++;
+    if (idx >= s_op_cnt || s_fbuf[s_op_off[idx]] != IR_CALL) return 0;
+    fb_str(s_op_off[idx] + 1, s_strbuf, sizeof(s_strbuf));
+    if (cz_b_strcmp(s_strbuf, "outp") != 0) return 0;
+    if (out_port) *out_port = fb_u16(p0 + 1);
+    if (out_len) *out_len = idx - k + 1;
+    return 1;
+}
+
+/* Pre-scan buffered function IR to allocate BC & IY and decide leaf IX */
+static void analyze_func(void)
+{
+    unsigned int k, i, loop_lo = 0xFFFFU, loop_hi = 0, bc_clobs = 0;
+    unsigned char f_no_bc = 0, f_has_asm = 0, f_has_addr = 0;
+    unsigned char f_has_zero = 0, f_has_setjmp = 0, f_has_agg = 0;
+    int cur_sp = 0, agg_lo = 0, agg_hi = -32768;
+
+    s_slot_cnt = 0;
+    s_bc_slot = -1;
+    s_iy_slot = -1;
+    s_use_ix = 1;
+    s_use_iy = 0;
+    s_use_bc = 0;
+    s_bc_spill = 0;
+    s_fn_ret_lbl = 0;
+    if (s_fn_flags & IR_FN_VARARG) cur_sp = -2 - (int)s_fn_pb;
+    else if ((s_fn_flags & IR_FN_FASTCALL) && s_fn_np == 1) {
+        cur_sp = -(int)s_fn_pb;
+    }
+
+    /* Pass A: detect backward-jump loop span */
+    for (k = 0; k < s_op_cnt; k++) {
+        unsigned int pos = s_op_off[k];
+        if (s_fbuf[pos] == IR_JP) {
+            unsigned int tgt = fb_u16(pos + 2);
+            unsigned int j;
+            for (j = 0; j < k; j++) {
+                unsigned int jp = s_op_off[j];
+                if (s_fbuf[jp] == IR_LABEL && fb_u16(jp + 1) == tgt) {
+                    if (j < loop_lo) loop_lo = j;
+                    if (k > loop_hi) loop_hi = k;
+                    break;
+                }
+            }
+        }
+    }
+
+    /* Pass B: scan slots, register hints, and BC/IX constraints */
+    for (k = 0; k < s_op_cnt; k++) {
+        unsigned int pos = s_op_off[k];
+        unsigned char op = s_fbuf[pos];
+        unsigned int w = (k >= loop_lo && k <= loop_hi) ? 5 : 1;
+
+        {
+            unsigned int mlen = 0;
+            if (match_z180_inp(k, 0, &mlen)) { k += mlen - 1; continue; }
+            if (match_z180_outp(k, 0, &mlen)) {
+                unsigned int vp = s_op_off[k + 2];
+                if (s_fbuf[vp] == IR_LOAD_LOC) {
+                    int si = find_or_add_slot((int)(short)fb_u16(vp + 2),
+                                              s_fbuf[vp + 1]);
+                    if (si >= 0) s_slots[si].score += w;
+                }
+                k += mlen - 1;
+                continue;
+            }
+        }
+
+        switch (op) {
+        case IR_FUNC_END:
+            s_fn_ret_lbl = fb_u16(pos + 1);
+            break;
+        case IR_DECL_LOC: {
+            unsigned char dlf = s_fbuf[pos + 1];
+            unsigned char ty = s_fbuf[pos + 2];
+            int off = (int)(short)fb_u16(pos + 3);
+            int si = find_or_add_slot(off, ty);
+            cur_sp -= is_t_long(ty) ? 4 : 2;
+            if (si >= 0) {
+                if (dlf & IR_DL_REG) {
+                    s_slots[si].is_reg = 1;
+                    s_slots[si].score += 50;
+                }
+                if (dlf & IR_DL_INIT) s_slots[si].score += 1;
+            }
+            break;
+        }
+        case IR_REG_PARAM: {
+            int si = find_or_add_slot((int)(short)fb_u16(pos + 2),
+                                      s_fbuf[pos + 1]);
+            if (si >= 0) {
+                s_slots[si].is_reg = 1;
+                s_slots[si].is_param = 1;
+                s_slots[si].score += 50;
+            }
+            break;
+        }
+        case IR_LOAD_LOC:
+        case IR_STORE_LOC: {
+            unsigned char ty = s_fbuf[pos + 1];
+            int off = (int)(short)fb_u16(pos + 2);
+            int si = find_or_add_slot(off, ty);
+            if (si >= 0) s_slots[si].score += w;
+            if (is_t_long(ty)) f_no_bc = 1;
+            break;
+        }
+        case IR_ADDR_LOC: {
+            int off = (int)(short)fb_u16(pos + 1);
+            f_has_addr = 1;
+            for (i = 0; i < s_slot_cnt; i++) {
+                int d = s_slots[i].off - off;
+                if (d >= -1 && d <= 1) s_slots[i].bad = 1;
+            }
+            break;
+        }
+        case IR_ZERO_LOC: {
+            int zoff = (int)(short)fb_u16(pos + 1);
+            unsigned int zsz = fb_u16(pos + 3);
+            f_has_zero = 1;
+            f_no_bc = 1;
+            for (i = 0; i < s_slot_cnt; i++) {
+                if (s_slots[i].off + 2 > zoff &&
+                    s_slots[i].off < zoff + (int)zsz) {
+                    s_slots[i].bad = 1;
+                }
+            }
+            break;
+        }
+        case IR_ADJ_SP: {
+            int d = (int)(short)fb_u16(pos + 1);
+            if (d < 0) {
+                int old_sp = cur_sp;
+                cur_sp += d;
+                f_has_agg = 1;
+                if (cur_sp < agg_lo) agg_lo = cur_sp;
+                if (old_sp > agg_hi) agg_hi = old_sp;
+            } else if (d > 0) {
+                cur_sp += d;
+                f_has_agg = 1;
+                for (i = 0; i < s_slot_cnt; i++) {
+                    if (s_slots[i].off < cur_sp) s_slots[i].popped = 1;
+                }
+            }
+            break;
+        }
+        case IR_ASM_LINE:
+            f_has_asm = 1;
+            f_no_bc = 1;
+            break;
+        case IR_CALL:
+            bc_clobs++;
+            fb_str(pos + 1, s_strbuf, sizeof(s_strbuf));
+            if (cz_b_strcmp(s_strbuf, "setjmp") == 0) {
+                f_has_setjmp = 1;
+                f_no_bc = 1;
+            }
+            break;
+        case IR_CALL_IND:
+            bc_clobs++;
+            break;
+        case IR_FLT_FMT:
+        case IR_CONV_FLT:
+        case IR_BF_STORE:
+        case IR_POST_IND16:
+        case IR_POST_IND32:
+        case IR_PUSH32:
+        case IR_POP32:
+        case IR_WIDEN32:
+        case IR_PROM_STK32:
+            f_no_bc = 1;
+            break;
+        case IR_LOAD_IND:
+        case IR_STORE_IND:
+            if (is_t_long(s_fbuf[pos + 1])) f_no_bc = 1;
+            break;
+        case IR_UNARY:
+            if (is_t_long(s_fbuf[pos + 2])) f_no_bc = 1;
+            break;
+        case IR_SCALE16:
+            if (!can_inline_mul_const(fb_u16(pos + 2))) bc_clobs++;
+            break;
+        case IR_PTR_DIFF: {
+            unsigned int esz = fb_u16(pos + 1);
+            if (esz != 1 && esz != 2 && esz != 4) bc_clobs++;
+            break;
+        }
+        case IR_BINOP: {
+            unsigned char bop = s_fbuf[pos + 1];
+            unsigned char ty = s_fbuf[pos + 2];
+            if (is_t_long(ty)) { f_no_bc = 1; break; }
+            if (bop == IR_BOP_MUL || bop == IR_BOP_DIV ||
+                bop == IR_BOP_MOD || bop == IR_BOP_SHL ||
+                bop == IR_BOP_SHR) {
+                int inl = 0;
+                if (k >= 2 && s_fbuf[s_op_off[k - 2]] == IR_PUSH16 &&
+                    s_fbuf[s_op_off[k - 1]] == IR_CONST16) {
+                    unsigned int kv = fb_u16(s_op_off[k - 1] + 1);
+                    inl = can_inline_const_op(bop, ty, kv);
+                }
+                if (!inl) bc_clobs++;
+            }
+            break;
+        }
+        default:
+            break;
+        }
+    }
+
+    /* Re-mark any slot overlapped by ADDR_LOC / ZERO_LOC discovered earlier */
+    if (f_has_addr || f_has_zero) {
+        for (k = 0; k < s_op_cnt; k++) {
+            unsigned int pos = s_op_off[k];
+            if (s_fbuf[pos] == IR_ADDR_LOC) {
+                int off = (int)(short)fb_u16(pos + 1);
+                for (i = 0; i < s_slot_cnt; i++) {
+                    int d = s_slots[i].off - off;
+                    if (d >= -1 && d <= 1) s_slots[i].bad = 1;
+                }
+            } else if (s_fbuf[pos] == IR_ZERO_LOC) {
+                int zoff = (int)(short)fb_u16(pos + 1);
+                unsigned int zsz = fb_u16(pos + 3);
+                for (i = 0; i < s_slot_cnt; i++) {
+                    if (s_slots[i].off + 2 > zoff &&
+                        s_slots[i].off < zoff + (int)zsz) {
+                        s_slots[i].bad = 1;
+                    }
+                }
+            }
+        }
+    }
+
+    if (agg_lo < agg_hi) {
+        for (i = 0; i < s_slot_cnt; i++) {
+            if (s_slots[i].off >= agg_lo && s_slots[i].off < agg_hi) {
+                s_slots[i].bad = 1;
+            }
+        }
+    }
+
+    if (s_fn_main && s_fn_np >= 1) {
+        for (i = 0; i < s_slot_cnt; i++) {
+            if (s_slots[i].off == 4 || s_slots[i].off == 6) s_slots[i].bad = 1;
+        }
+    }
+
+    if ((s_fn_flags & (IR_FN_NAKED | IR_FN_VARARG)) || f_has_asm) {
+        s_use_ix = 1;
+        return;
+    }
+
+    /* Allocate Slot 1: BC (leaf zero-cost OR rare-call IX-spillable) */
+    if (!f_no_bc && bc_clobs <= 3) {
+        unsigned int min_sc = (bc_clobs == 0) ? 1 : (bc_clobs * 6 + 6);
+        unsigned int best = 0;
+        for (i = 0; i < s_slot_cnt; i++) {
+            if (s_slots[i].bad || s_slots[i].score < min_sc) continue;
+            if (bc_clobs > 0 &&
+                (s_slots[i].popped || s_slots[i].off < -126 ||
+                 s_slots[i].off > 123)) continue;
+            if (s_slots[i].score > best) {
+                best = s_slots[i].score;
+                s_bc_slot = (int)i;
+            }
+        }
+        if (s_bc_slot >= 0) {
+            s_use_bc = 1;
+            s_bc_spill = (bc_clobs > 0) ? 1 : 0;
+        }
+    }
+
+    /* Allocate Slot 2: IY (callee-saved across ALL C/LIBC/BDOS/HBIOS calls!) */
+    if (!f_has_setjmp) {
+        unsigned int best = 0;
+        int cand = -1;
+        unsigned int iy_min = (!f_has_addr && !f_has_zero && !f_has_agg &&
+                               !s_bc_spill && s_slot_cnt <= 2) ? 1 : 3;
+        for (i = 0; i < s_slot_cnt; i++) {
+            if ((int)i == s_bc_slot || s_slots[i].bad) continue;
+            if (!s_slots[i].is_reg && s_slots[i].score < iy_min) continue;
+            if (s_slots[i].score > best) {
+                best = s_slots[i].score;
+                cand = (int)i;
+            }
+        }
+        if (cand >= 0) {
+            s_iy_slot = cand;
+            s_use_iy = 1;
+        }
+    }
+
+    /* Decide leaf IX frame elision: skip IX iff zero stack slots remain */
+    {
+        unsigned char need_ix = f_has_addr || f_has_zero || f_has_agg ||
+                                s_bc_spill || (s_fn_main && s_fn_np >= 1) ||
+                                ((s_fn_flags & IR_FN_FASTCALL) && s_fn_pb == 4);
+        if (!need_ix) {
+            for (i = 0; i < s_slot_cnt; i++) {
+                if ((int)i != s_bc_slot && (int)i != s_iy_slot) {
+                    need_ix = 1;
+                    break;
+                }
+            }
+        }
+        s_use_ix = need_ix ? 1 : 0;
+    }
+}
+
+/* Conservative liveness check: returns 1 iff HL is unconditionally dead at k */
+static int is_hl_overwritten_op(unsigned int k)
+{
+    unsigned int pos;
+    unsigned char op;
+    if (k >= s_op_cnt) return 0;
+    pos = s_op_off[k];
+    op = s_fbuf[pos];
+    if (op == IR_CONST16 || op == IR_CONST32 || op == IR_CONST_F32 ||
+        op == IR_STR_ADDR || op == IR_FN_ADDR || op == IR_ADDR_GLOB ||
+        op == IR_ADDR_LOC || op == IR_LOAD_GLOB || op == IR_LOAD_LOC ||
+        op == IR_ZERO_LOC) return 1;
+    if (op == IR_DECL_LOC && !(s_fbuf[pos + 1] & IR_DL_INIT)) return 1;
+    if (op == IR_FUNC_END &&
+        (s_fn_rty == IR_T_VOID || s_fn_main)) return 1;
+    return 0;
+}
+
+static int is_hl_dead_at(unsigned int k)
+{
+    unsigned int pos;
+    if (k >= s_op_cnt) return 0;
+    if (is_hl_overwritten_op(k)) return 1;
+    pos = s_op_off[k];
+    if (s_fbuf[pos] == IR_JP && s_fbuf[pos + 1] == IR_CC_NONE) {
+        unsigned int tgt = fb_u16(pos + 2);
+        unsigned int j;
+        if (tgt == s_fn_ret_lbl) return (s_fn_rty == IR_T_VOID);
+        for (j = 0; j + 1 < s_op_cnt; j++) {
+            unsigned int jp = s_op_off[j];
+            if (s_fbuf[jp] == IR_LABEL && fb_u16(jp + 1) == tgt) {
+                return is_hl_overwritten_op(j + 1);
+            }
+        }
+    }
+    return 0;
+}
+
+/* Check if op k+1..k+2 is IR_TEST(0) + IR_JP(Z|NZ, lbl) */
+static int match_test_jp(unsigned int k, unsigned char *out_cc,
+                         unsigned int *out_lbl)
+{
+    unsigned int p0, p1;
+    if (k + 1 >= s_op_cnt) return 0;
+    p0 = s_op_off[k]; p1 = s_op_off[k + 1];
+    if (s_fbuf[p0] != IR_TEST || s_fbuf[p0 + 1] != 0) return 0;
+    if (s_fbuf[p1] != IR_JP) return 0;
+    if (s_fbuf[p1 + 1] != IR_CC_Z && s_fbuf[p1 + 1] != IR_CC_NZ) return 0;
+    *out_cc = s_fbuf[p1 + 1];
+    *out_lbl = fb_u16(p1 + 2);
+    return 1;
+}
+
+/* Check if op k is a simple 16-bit RHS load (does not clobber DE!) */
+static int is_simple_rhs(unsigned int k)
+{
+    unsigned int pos;
+    unsigned char op;
+    if (k >= s_op_cnt) return 0;
+    pos = s_op_off[k];
+    op = s_fbuf[pos];
+    if (op == IR_CONST16 || op == IR_STR_ADDR || op == IR_FN_ADDR ||
+        op == IR_ADDR_GLOB) return 1;
+    if (op == IR_LOAD_GLOB && !is_t_long(s_fbuf[pos + 1])) return 1;
+    if (op == IR_LOAD_LOC && !is_t_long(s_fbuf[pos + 1])) {
+        int off = (int)(short)fb_u16(pos + 2);
+        int aoff = adj_ix_off(off);
+        if (off_reg_kind(off) > 0 || (aoff >= -126 && aoff <= 125)) return 1;
+    }
+    return 0;
+}
+
+/* Emit a single buffered op (used by both fused helpers and main emitter) */
+static void emit_simple_load(unsigned int k)
+{
+    unsigned int pos = s_op_off[k];
+    unsigned char op = s_fbuf[pos];
+    if (op == IR_CONST16) {
+        out_s("\tLD\tHL, "); out_hex4(fb_u16(pos + 1)); out_c('\n');
+    } else if (op == IR_STR_ADDR) {
+        out_s("\tLD\tHL, _S"); out_udec(fb_u16(pos + 1)); out_c('\n');
+    } else if (op == IR_FN_ADDR) {
+        fb_str(pos + 1, s_strbuf, sizeof(s_strbuf));
+        out_s("\tLD\tHL, _"); out_s(s_strbuf); out_c('\n');
+    } else if (op == IR_ADDR_GLOB) {
+        fb_str(pos + 1, s_strbuf, sizeof(s_strbuf));
+        out_s("\tLD\tHL, _G_"); out_s(s_strbuf); out_c('\n');
+    } else if (op == IR_LOAD_GLOB) {
+        unsigned char ty = s_fbuf[pos + 1];
+        fb_str(pos + 2, s_strbuf, sizeof(s_strbuf));
+        if (is_t_char(ty)) {
+            out_s("\tLD\tA, (_G_"); out_s(s_strbuf);
+            out_s(")\n\tLD\tL, A\n");
+            if (is_t_unsigned(ty)) out_s("\tLD\tH, 0\n");
+            else emit_sign_ext_l();
+        } else {
+            out_s("\tLD\tHL, (_G_"); out_s(s_strbuf); out_s(")\n");
+        }
+    } else if (op == IR_LOAD_LOC) {
+        emit_load_loc(s_fbuf[pos + 1], (int)(short)fb_u16(pos + 2));
+    }
+}
+
+/* Emit buffered function IR with peephole/fusion/register patterns */
+static void emit_func_ir(int emit_pro)
+{
+    unsigned int k = 0;
+    unsigned char lhs_u8 = 0;
+
+    if (emit_pro) emit_func_prologue();
+
+    while (k < s_op_cnt) {
+        unsigned int pos = s_op_off[k];
+        unsigned char op = s_fbuf[pos];
+        unsigned char next_u8 = 0;
+
+        /* Pattern 1: Z180 constant-port inp(port) -> IN0 L, (port) */
+        {
+            unsigned int port, mlen = 0;
+            if (match_z180_inp(k, &port, &mlen)) {
+                out_s("\tIN0\tL, ("); out_hex2(port);
+                out_s(")\n\tLD\tH, 0\n");
+                lhs_u8 = 1;
+                k += mlen;
+                continue;
+            }
+            if (match_z180_outp(k, &port, &mlen)) {
+                emit_simple_load(k + 2);
+                out_s("\tLD\tA, L\n\tOUT0\t("); out_hex2(port);
+                out_s("), A\n");
+                lhs_u8 = 0;
+                k += mlen;
+                continue;
+            }
+        }
+
+        /* Pattern 2: Direct local/reg increment & decrement with dead HL */
+        if (op == IR_LOAD_LOC && !is_t_long(s_fbuf[pos + 1])) {
+            unsigned char ty = s_fbuf[pos + 1];
+            int off = (int)(short)fb_u16(pos + 2);
+            unsigned int m = k + 1;
+            int is_post = 0, is_inc = 0;
+            unsigned int step = 0;
+
+            if (m < s_op_cnt && s_fbuf[s_op_off[m]] == IR_PUSH16) {
+                is_post = 1;
+                m++;
+            }
+            if (m < s_op_cnt && (s_fbuf[s_op_off[m]] == IR_ADD_CONST ||
+                                 s_fbuf[s_op_off[m]] == IR_SUB_CONST)) {
+                is_inc = (s_fbuf[s_op_off[m]] == IR_ADD_CONST);
+                step = fb_u16(s_op_off[m] + 1);
+                m++;
+                if (m < s_op_cnt && s_fbuf[s_op_off[m]] == IR_NARROW) m++;
+                if (m < s_op_cnt && s_fbuf[s_op_off[m]] == IR_STORE_LOC &&
+                    s_fbuf[s_op_off[m] + 1] == ty &&
+                    (int)(short)fb_u16(s_op_off[m] + 2) == off) {
+                    m++;
+                    if (!is_post ||
+                        (m + 1 < s_op_cnt &&
+                         s_fbuf[s_op_off[m]] == IR_POP16_DE &&
+                         s_fbuf[s_op_off[m + 1]] == IR_EX_DE_HL)) {
+                        if (is_post) m += 2;
+                        if (step >= 1 && step <= 2 && is_hl_dead_at(m)) {
+                            int rk = off_reg_kind(off);
+                            int aoff = adj_ix_off(off);
+                            unsigned int s;
+                            if (rk == 1 && !is_t_char(ty)) {
+                                for (s = 0; s < step; s++) {
+                                    out_s(is_inc ? "\tINC\tBC\n"
+                                                 : "\tDEC\tBC\n");
+                                }
+                                lhs_u8 = 0; k = m; continue;
+                            }
+                            if (rk == 1 && ty == IR_T_U8) {
+                                for (s = 0; s < step; s++) {
+                                    out_s(is_inc ? "\tINC\tC\n"
+                                                 : "\tDEC\tC\n");
+                                }
+                                lhs_u8 = 0; k = m; continue;
+                            }
+                            if (rk == 2 && !is_t_char(ty)) {
+                                for (s = 0; s < step; s++) {
+                                    out_s(is_inc ? "\tINC\tIY\n"
+                                                 : "\tDEC\tIY\n");
+                                }
+                                lhs_u8 = 0; k = m; continue;
+                            }
+                            if (rk == 0 && is_t_char(ty) &&
+                                aoff >= -126 && aoff <= 125) {
+                                for (s = 0; s < step; s++) {
+                                    out_s(is_inc ? "\tINC\t" : "\tDEC\t");
+                                    emit_ix_disp(aoff); out_c('\n');
+                                }
+                                lhs_u8 = 0; k = m; continue;
+                            }
+                            if (rk == 0 && !is_t_char(ty) && is_post) {
+                                emit_load_loc(ty, off);
+                                for (s = 0; s < step; s++) {
+                                    out_s(is_inc ? "\tINC\tHL\n"
+                                                 : "\tDEC\tHL\n");
+                                }
+                                emit_store_loc(ty, off);
+                                lhs_u8 = 0; k = m; continue;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        /* Pattern 3: IY += BC (2 bytes!) or reg += reg with dead HL */
+        if (op == IR_LOAD_LOC && !is_t_char(s_fbuf[pos + 1]) &&
+            !is_t_long(s_fbuf[pos + 1]) && k + 4 < s_op_cnt) {
+            int o1 = (int)(short)fb_u16(pos + 2);
+            unsigned int p1 = s_op_off[k + 1], p2 = s_op_off[k + 2];
+            unsigned int p3 = s_op_off[k + 3], p4 = s_op_off[k + 4];
+            if (s_fbuf[p1] == IR_PUSH16 && s_fbuf[p2] == IR_LOAD_LOC &&
+                !is_t_char(s_fbuf[p2 + 1]) && !is_t_long(s_fbuf[p2 + 1]) &&
+                s_fbuf[p3] == IR_BINOP && s_fbuf[p3 + 1] == IR_BOP_ADD &&
+                !is_t_long(s_fbuf[p3 + 2]) &&
+                s_fbuf[p4] == IR_STORE_LOC &&
+                (int)(short)fb_u16(p4 + 2) == o1 && is_hl_dead_at(k + 5)) {
+                int o2 = (int)(short)fb_u16(p2 + 2);
+                int rk1 = off_reg_kind(o1), rk2 = off_reg_kind(o2);
+                if (rk1 == 2 && rk2 == 1) {
+                    out_s("\tADD\tIY, BC\n");
+                    lhs_u8 = 0; k += 5; continue;
+                }
+                if (rk1 == 2 && rk2 == 2) {
+                    out_s("\tADD\tIY, IY\n");
+                    lhs_u8 = 0; k += 5; continue;
+                }
+            }
+        }
+
+        /* Pattern 3b: BC unsigned <= or > constant + fused branch */
+        if (op == IR_LOAD_LOC && off_reg_kind((int)(short)fb_u16(pos + 2)) == 1 &&
+            k + 5 < s_op_cnt) {
+            unsigned int p1 = s_op_off[k + 1], p2 = s_op_off[k + 2];
+            unsigned int p3 = s_op_off[k + 3];
+            if (s_fbuf[p1] == IR_PUSH16 && s_fbuf[p2] == IR_CONST16 &&
+                s_fbuf[p3] == IR_BINOP && is_t_unsigned(s_fbuf[p3 + 2]) &&
+                !is_t_char(s_fbuf[p3 + 2]) && !is_t_long(s_fbuf[p3 + 2]) &&
+                (s_fbuf[p3 + 1] == IR_BOP_LE || s_fbuf[p3 + 1] == IR_BOP_GT)) {
+                unsigned char jcc;
+                unsigned int jlbl;
+                if (match_test_jp(k + 4, &jcc, &jlbl)) {
+                    int want_gt = (s_fbuf[p3 + 1] == IR_BOP_GT)
+                                  ? (jcc == IR_CC_NZ) : (jcc == IR_CC_Z);
+                    out_s("\tLD\tHL, "); out_hex4(fb_u16(p2 + 1));
+                    out_s("\n\tOR\tA\n\tSBC\tHL, BC\n");
+                    emit_jp(want_gt ? IR_CC_C : IR_CC_NC, jlbl);
+                    lhs_u8 = 0; k += 6; continue;
+                }
+            }
+        }
+
+        /* Pattern 4: Direct constant init/store into reg or 8-bit local */
+        if (op == IR_CONST16 && k + 1 < s_op_cnt) {
+            unsigned int cv = fb_u16(pos + 1);
+            unsigned int p1 = s_op_off[k + 1];
+            unsigned char op1 = s_fbuf[p1];
+            if (op1 == IR_DECL_LOC && (s_fbuf[p1 + 1] & IR_DL_INIT) &&
+                !is_t_long(s_fbuf[p1 + 2])) {
+                unsigned char ty = s_fbuf[p1 + 2];
+                int off = (int)(short)fb_u16(p1 + 3);
+                int rk = off_reg_kind(off);
+                if (rk == 1 || rk == 2) {
+                    unsigned int mv = (ty == IR_T_U8 || ty == IR_T_BOOL)
+                                      ? (cv & 0xFFU)
+                                      : ((ty == IR_T_S8)
+                                         ? (unsigned int)(int)(signed char)cv
+                                         : cv);
+                    if (rk == 1) {
+                        out_s("\tLD\tBC, "); out_hex4(mv & 0xFFFFU); out_c('\n');
+                        if (s_use_ix) out_s("\tPUSH\tBC\n");
+                    } else {
+                        out_s("\tLD\tIY, "); out_hex4(mv & 0xFFFFU); out_c('\n');
+                        if (s_use_ix) out_s("\tPUSH\tIY\n");
+                    }
+                    lhs_u8 = 0; k += 2; continue;
+                }
+            } else if (op1 == IR_STORE_LOC && !is_t_long(s_fbuf[p1 + 1]) &&
+                       is_hl_dead_at(k + 2)) {
+                unsigned char ty = s_fbuf[p1 + 1];
+                int off = (int)(short)fb_u16(p1 + 2);
+                int rk = off_reg_kind(off);
+                int aoff = adj_ix_off(off);
+                if (rk == 1) {
+                    unsigned int mv = (ty == IR_T_U8 || ty == IR_T_BOOL)
+                                      ? (cv & 0xFFU) : cv;
+                    out_s("\tLD\tBC, "); out_hex4(mv & 0xFFFFU); out_c('\n');
+                    lhs_u8 = 0; k += 2; continue;
+                }
+                if (rk == 2) {
+                    unsigned int mv = (ty == IR_T_U8 || ty == IR_T_BOOL)
+                                      ? (cv & 0xFFU) : cv;
+                    out_s("\tLD\tIY, "); out_hex4(mv & 0xFFFFU); out_c('\n');
+                    lhs_u8 = 0; k += 2; continue;
+                }
+                if (is_t_char(ty) && aoff >= -126 && aoff <= 125) {
+                    out_s("\tLD\t"); emit_ix_disp(aoff); out_s(", ");
+                    out_hex2(cv & 0xFFU); out_c('\n');
+                    lhs_u8 = 0; k += 2; continue;
+                }
+            }
+        }
+
+        /* Pattern 5: Fused 8-bit load + IR_TEST(0) + IR_JP(Z|NZ) */
+        if ((op == IR_LOAD_IND || op == IR_LOAD_LOC || op == IR_LOAD_GLOB) &&
+            is_t_char(s_fbuf[pos + 1])) {
+            unsigned char jcc;
+            unsigned int jlbl;
+            if (match_test_jp(k + 1, &jcc, &jlbl)) {
+                if (op == IR_LOAD_IND) {
+                    out_s("\tLD\tA, (HL)\n\tOR\tA\n");
+                    emit_jp(jcc, jlbl);
+                    lhs_u8 = 0; k += 3; continue;
+                }
+                if (op == IR_LOAD_GLOB) {
+                    fb_str(pos + 2, s_strbuf, sizeof(s_strbuf));
+                    out_s("\tLD\tA, (_G_"); out_s(s_strbuf);
+                    out_s(")\n\tOR\tA\n");
+                    emit_jp(jcc, jlbl);
+                    lhs_u8 = 0; k += 3; continue;
+                }
+                if (op == IR_LOAD_LOC) {
+                    int off = (int)(short)fb_u16(pos + 2);
+                    int rk = off_reg_kind(off);
+                    int aoff = adj_ix_off(off);
+                    if (rk == 1) {
+                        out_s("\tLD\tA, C\n\tOR\tA\n");
+                        emit_jp(jcc, jlbl);
+                        lhs_u8 = 0; k += 3; continue;
+                    }
+                    if (rk == 0 && aoff >= -126 && aoff <= 125) {
+                        out_s("\tLD\tA, "); emit_ix_disp(aoff);
+                        out_s("\n\tOR\tA\n");
+                        emit_jp(jcc, jlbl);
+                        lhs_u8 = 0; k += 3; continue;
+                    }
+                }
+            }
+        }
+
+        /* Pattern 6: PUSH16 + CONST8 + STORE_IND(U8/S8) -> LD (HL), val! */
+        if (op == IR_PUSH16 && k + 2 < s_op_cnt) {
+            unsigned int p1 = s_op_off[k + 1], p2 = s_op_off[k + 2];
+            if (s_fbuf[p1] == IR_CONST16 && s_fbuf[p2] == IR_STORE_IND &&
+                is_t_char(s_fbuf[p2 + 1])) {
+                unsigned int cv = fb_u16(p1 + 1);
+                out_s("\tLD\t(HL), "); out_hex2(cv & 0xFFU); out_c('\n');
+                if (!is_hl_dead_at(k + 3)) {
+                    out_s("\tLD\tHL, "); out_hex4(cv); out_c('\n');
+                }
+                lhs_u8 = 0; k += 3; continue;
+            }
+        }
+
+        /* Pattern 7: PUSH16 + CONST16 + BINOP [+ TEST + JP] */
+        if (op == IR_PUSH16 && k + 2 < s_op_cnt) {
+            unsigned int p1 = s_op_off[k + 1], p2 = s_op_off[k + 2];
+            if (s_fbuf[p1] == IR_CONST16 && s_fbuf[p2] == IR_BINOP) {
+                unsigned int kv = fb_u16(p1 + 1);
+                unsigned char bop = s_fbuf[p2 + 1];
+                unsigned char ty = s_fbuf[p2 + 2];
+                if (can_inline_const_op(bop, ty, kv)) {
+                    unsigned char jcc = 0;
+                    unsigned int jlbl = 0;
+                    int fjp = ((bop >= IR_BOP_EQ ||
+                                (bop == IR_BOP_AND && kv <= 255)) &&
+                               match_test_jp(k + 3, &jcc, &jlbl));
+                    emit_binop_const(bop, ty, kv, lhs_u8, fjp, jcc, jlbl);
+                    lhs_u8 = (!fjp && (ty == IR_T_U8 || ty == IR_T_BOOL) &&
+                              bop >= IR_BOP_AND && bop <= IR_BOP_XOR) ? 1 : 0;
+                    k += fjp ? 5 : 3;
+                    continue;
+                }
+            }
+            /* Pattern 8: PUSH16 + simple RHS + BINOP [+ TEST + JP] */
+            if (is_simple_rhs(k + 1) && s_fbuf[p2] == IR_BINOP &&
+                !is_t_long(s_fbuf[p2 + 2])) {
+                unsigned char bop = s_fbuf[p2 + 1];
+                unsigned char ty = s_fbuf[p2 + 2];
+                unsigned char jcc = 0;
+                unsigned int jlbl = 0;
+                int fjp = (bop >= IR_BOP_EQ &&
+                           match_test_jp(k + 3, &jcc, &jlbl));
+                /* Fast path when RHS is in register BC! */
+                if (s_fbuf[p1] == IR_LOAD_LOC &&
+                    off_reg_kind((int)(short)fb_u16(p1 + 2)) == 1) {
+                    if (bop == IR_BOP_ADD) {
+                        out_s("\tADD\tHL, BC\n");
+                        lhs_u8 = 0; k += 3; continue;
+                    }
+                    if (bop == IR_BOP_SUB) {
+                        out_s("\tOR\tA\n\tSBC\tHL, BC\n");
+                        lhs_u8 = 0; k += 3; continue;
+                    }
+                    if (bop == IR_BOP_EQ || bop == IR_BOP_NE) {
+                        if (ty == IR_T_U8 || ty == IR_T_S8 || ty == IR_T_BOOL) {
+                            out_s("\tLD\tA, L\n\tCP\tC\n");
+                        } else {
+                            out_s("\tOR\tA\n\tSBC\tHL, BC\n");
+                        }
+                        if (fjp) emit_rel_branch(bop, jcc, jlbl);
+                        else emit_rel_flags(bop);
+                        lhs_u8 = 0; k += fjp ? 5 : 3; continue;
+                    }
+                    if ((ty == IR_T_U8 || ty == IR_T_BOOL) &&
+                        bop >= IR_BOP_LT) {
+                        out_s("\tLD\tA, L\n\tCP\tC\n");
+                        if (fjp) emit_rel_branch(bop, jcc, jlbl);
+                        else emit_rel_flags(bop);
+                        lhs_u8 = 0; k += fjp ? 5 : 3; continue;
+                    }
+                    if (is_t_unsigned(ty) && !is_t_char(ty) &&
+                        (bop == IR_BOP_LT || bop == IR_BOP_GE)) {
+                        out_s("\tOR\tA\n\tSBC\tHL, BC\n");
+                        if (fjp) emit_rel_branch(bop, jcc, jlbl);
+                        else emit_rel_flags(bop);
+                        lhs_u8 = 0; k += fjp ? 5 : 3; continue;
+                    }
+                }
+                /* Z180 fast 8x8 unsigned multiply (u8 * u8 -> MLT HL!) */
+                if (bop == IR_BOP_MUL && (s_flags & IR_FLG_Z180) && lhs_u8 &&
+                    (s_fbuf[p1] == IR_LOAD_LOC || s_fbuf[p1] == IR_LOAD_GLOB) &&
+                    s_fbuf[p1 + 1] == IR_T_U8) {
+                    out_s("\tEX\tDE, HL\n");
+                    emit_simple_load(k + 1);
+                    out_s("\tLD\tH, E\n\tMLT\tHL\n");
+                    lhs_u8 = 0; k += 3; continue;
+                }
+                out_s("\tEX\tDE, HL\n");
+                emit_simple_load(k + 1);
+                emit_binop_ex(bop, ty, 0, fjp, jcc, jlbl);
+                lhs_u8 = 0;
+                k += fjp ? 5 : 3;
+                continue;
+            }
+        }
+
+        /* Pattern 9: Standalone compare IR_BINOP + IR_TEST(0) + IR_JP */
+        if (op == IR_BINOP && s_fbuf[pos + 1] >= IR_BOP_EQ &&
+            s_fbuf[pos + 2] != IR_T_F32) {
+            unsigned char jcc = 0;
+            unsigned int jlbl = 0;
+            if (match_test_jp(k + 1, &jcc, &jlbl)) {
+                emit_binop_ex(s_fbuf[pos + 1], s_fbuf[pos + 2], 1, 1,
+                              jcc, jlbl);
+                lhs_u8 = 0; k += 3; continue;
+            }
+        }
+
+        /* Pattern 10: Direct tail-call CALL(0 stack args) + JP ret_lbl */
+        if (op == IR_CALL && fb_u16(pos + 2 + s_fbuf[pos + 1]) == 0 &&
+            !(s_fbuf[pos + 5 + s_fbuf[pos + 1]] &
+              (IR_CF_VARARG | IR_CF_CALLEE)) &&
+            !((s_fn_flags & IR_FN_CALLEE) && s_fn_pb > 0) &&
+            !(s_fn_flags & IR_FN_NAKED) && k + 1 < s_op_cnt) {
+            unsigned int p1 = s_op_off[k + 1];
+            if (s_fbuf[p1] == IR_JP && s_fbuf[p1 + 1] == IR_CC_NONE &&
+                fb_u16(p1 + 2) == s_fn_ret_lbl) {
+                fb_str(pos + 1, s_strbuf, sizeof(s_strbuf));
+                emit_func_epilogue(0, s_strbuf);
+                lhs_u8 = 0; k += 2; continue;
+            }
+        }
+
+        /* Single-opcode emission */
+        switch (op) {
+        case IR_FUNC_END: {
+            unsigned int rlbl = fb_u16(pos + 1);
+            if (s_fn_flags & IR_FN_NAKED) {
+                out_s("_L"); out_udec(rlbl); out_s(":\n");
+            } else {
+                if (s_fn_main && s_fn_rty != IR_T_VOID) {
+                    out_s("\tLD\tHL, 0\n");
+                }
+                out_s("_L"); out_udec(rlbl); out_s(":\n");
+                emit_func_epilogue(1, 0);
+            }
+            break;
+        }
+        case IR_LABEL:
+            out_s("_L"); out_udec(fb_u16(pos + 1)); out_s(":\n");
+            break;
+        case IR_JP:
+            emit_jp(s_fbuf[pos + 1], fb_u16(pos + 2));
+            break;
+        case IR_ADJ_SP:
+            emit_adj_sp((int)(short)fb_u16(pos + 1));
+            break;
+        case IR_ASM_LINE:
+            fb_str(pos + 1, s_strbuf, sizeof(s_strbuf));
+            out_s(s_strbuf); out_c('\n');
+            break;
+        case IR_SWITCH: {
+            unsigned int dl = fb_u16(pos + 1);
+            unsigned int el = fb_u16(pos + 3);
+            unsigned int nc = fb_u16(pos + 5);
+            unsigned int i, cp = pos + 7;
+            if (nc > CG_MAX_SW) nc = CG_MAX_SW;
+            for (i = 0; i < nc; i++) {
+                s_sw_val[i] = (int)(short)fb_u16(cp);
+                s_sw_lbl[i] = fb_u16(cp + 2);
+                cp += 4;
+            }
+            emit_switch(dl, el, nc);
+            break;
+        }
+        case IR_CONST16:
+        case IR_STR_ADDR:
+        case IR_FN_ADDR:
+        case IR_ADDR_GLOB:
+            emit_simple_load(k);
+            break;
+        case IR_CONST32: {
+            unsigned long ul = fb_u32(pos + 1);
+            out_s("\tLD\tHL, "); out_hex4((unsigned int)(ul & 0xFFFFUL));
+            out_s("\n\tLD\tDE, ");
+            out_hex4((unsigned int)((ul >> 16) & 0xFFFFUL));
+            out_c('\n');
+            break;
+        }
+        case IR_ADDR_LOC:
+            emit_local_addr((int)(short)fb_u16(pos + 1));
+            break;
+        case IR_DECL_LOC: {
+            unsigned char dlf = s_fbuf[pos + 1];
+            unsigned char ty = s_fbuf[pos + 2];
+            int off = (int)(short)fb_u16(pos + 3);
+            int rk = off_reg_kind(off);
+            if (is_t_long(ty)) {
+                out_s("\tPUSH\tDE\n\tPUSH\tHL\n");
+            } else if (rk == 1) {
+                if (dlf & IR_DL_INIT) emit_store_loc(ty, off);
+                if (s_use_ix) out_s("\tPUSH\tBC\n");
+            } else if (rk == 2) {
+                if (dlf & IR_DL_INIT) emit_store_loc(ty, off);
+                if (s_use_ix) out_s("\tPUSH\tIY\n");
+            } else {
+                out_s("\tPUSH\tHL\n");
+            }
+            break;
+        }
+        case IR_REG_PARAM:
+            break;
+        case IR_LOAD_GLOB: {
+            unsigned char ty = s_fbuf[pos + 1];
+            fb_str(pos + 2, s_strbuf, sizeof(s_strbuf));
+            if (is_t_long(ty)) {
+                out_s("\tLD\tHL, (_G_"); out_s(s_strbuf);
+                out_s(")\n\tLD\tDE, (_G_"); out_s(s_strbuf); out_s("+2)\n");
+            } else {
+                emit_simple_load(k);
+                if (ty == IR_T_U8 || ty == IR_T_BOOL) next_u8 = 1;
+            }
+            break;
+        }
+        case IR_STORE_GLOB: {
+            unsigned char ty = s_fbuf[pos + 1];
+            fb_str(pos + 2, s_strbuf, sizeof(s_strbuf));
+            if (is_t_long(ty)) {
+                out_s("\tLD\t(_G_"); out_s(s_strbuf);
+                out_s("), HL\n\tLD\t(_G_"); out_s(s_strbuf);
+                out_s("+2), DE\n");
+            } else if (is_t_char(ty)) {
+                out_s("\tLD\tA, L\n\tLD\t(_G_"); out_s(s_strbuf); out_s("), A\n");
+            } else {
+                out_s("\tLD\t(_G_"); out_s(s_strbuf); out_s("), HL\n");
+            }
+            break;
+        }
+        case IR_LOAD_LOC: {
+            unsigned char ty = s_fbuf[pos + 1];
+            emit_load_loc(ty, (int)(short)fb_u16(pos + 2));
+            if (ty == IR_T_U8 || ty == IR_T_BOOL) next_u8 = 1;
+            break;
+        }
+        case IR_STORE_LOC:
+            emit_store_loc(s_fbuf[pos + 1], (int)(short)fb_u16(pos + 2));
+            break;
+        case IR_LOAD_IND:
+            emit_ind_load(s_fbuf[pos + 1]);
+            if (s_fbuf[pos + 1] == IR_T_U8 || s_fbuf[pos + 1] == IR_T_BOOL) {
+                next_u8 = 1;
+            }
+            break;
+        case IR_STORE_IND: {
+            unsigned char ty = s_fbuf[pos + 1];
+            if (is_t_long(ty)) {
+                out_s("\tLD\tB, H\n\tLD\tC, L\n\tPOP\tHL\n\tLD\t(HL), C\n"
+                      "\tINC\tHL\n\tLD\t(HL), B\n\tINC\tHL\n\tLD\t(HL), E\n"
+                      "\tINC\tHL\n\tLD\t(HL), D\n\tLD\tH, B\n\tLD\tL, C\n");
+            } else {
+                out_s("\tPOP\tDE\n\tLD\tA, L\n\tLD\t(DE), A\n");
+                if (!is_t_char(ty)) {
+                    out_s("\tINC\tDE\n\tLD\tA, H\n\tLD\t(DE), A\n");
+                }
+            }
+            break;
+        }
+        case IR_BF_LOAD:
+            emit_bf_load(s_fbuf[pos + 1], s_fbuf[pos + 2], s_fbuf[pos + 3]);
+            break;
+        case IR_BF_STORE:
+            emit_bf_store(s_fbuf[pos + 1], s_fbuf[pos + 2], s_fbuf[pos + 3]);
+            break;
+        case IR_PUSH16:
+            out_s("\tPUSH\tHL\n");
+            break;
+        case IR_PUSH32:
+            out_s("\tPUSH\tDE\n\tPUSH\tHL\n");
+            break;
+        case IR_POP16_DE:
+            out_s("\tPOP\tDE\n");
+            break;
+        case IR_POP32:
+            out_s("\tPOP\tHL\n\tPOP\tDE\n");
+            break;
+        case IR_POP_BC: {
+            unsigned int i, cnt = s_fbuf[pos + 1];
+            for (i = 0; i < cnt; i++) {
+                out_s(s_use_bc ? "\tPOP\tAF\n" : "\tPOP\tBC\n");
+            }
+            break;
+        }
+        case IR_EX_DE_HL:
+            out_s("\tEX\tDE, HL\n");
+            break;
+        case IR_POST_IND16:
+            out_s("\tEX\tDE, HL\n\tPOP\tBC\n\tPUSH\tDE\n"
+                  "\tPUSH\tBC\n\tEX\tDE, HL\n");
+            break;
+        case IR_POST_IND32:
+            out_s("\tPUSH\tDE\n\tPUSH\tHL\n\tLD\tHL, 8\n\tADD\tHL, SP\n"
+                  "\tLD\tC, (HL)\n\tINC\tHL\n\tLD\tB, (HL)\n"
+                  "\tPOP\tHL\n\tPOP\tDE\n\tPUSH\tBC\n");
+            break;
+        case IR_ADD_CONST:
+            emit_add_hl_const(fb_u16(pos + 1));
+            break;
+        case IR_SUB_CONST:
+            emit_sub_hl_const(fb_u16(pos + 1));
+            break;
+        case IR_SCALE16: {
+            unsigned char in_de = s_fbuf[pos + 1];
+            unsigned int sz = fb_u16(pos + 2);
+            if (sz > 1) {
+                if (in_de) out_s("\tEX\tDE, HL\n");
+                emit_scale_hl(sz);
+                if (in_de) out_s("\tEX\tDE, HL\n");
+            }
+            break;
+        }
+        case IR_PTR_DIFF: {
+            unsigned int esz = fb_u16(pos + 1);
+            if (esz == 2) out_s("\tSRA\tH\n\tRR\tL\n");
+            else if (esz == 4) {
+                out_s("\tSRA\tH\n\tRR\tL\n\tSRA\tH\n\tRR\tL\n");
+            } else if (esz > 1) {
+                emit_spill_bc();
+                out_s("\tEX\tDE, HL\n\tLD\tHL, "); out_hex4(esz); out_c('\n');
+                s_rt1 |= RT_SDIV16;
+                emit_call("__cz_sdiv16");
+                emit_reload_bc();
+            }
+            break;
+        }
+        case IR_WIDEN32:
+            if (s_fbuf[pos + 1]) out_s("\tLD\tDE, 0\n");
+            else out_s("\tLD\tA, H\n\tRLCA\n\tSBC\tA, A\n"
+                       "\tLD\tD, A\n\tLD\tE, A\n");
+            break;
+        case IR_PROM_STK32:
+            s_rt2 |= RT2_LPROM;
+            emit_call(s_fbuf[pos + 1] ? "__cz_prom_u" : "__cz_prom_s");
+            break;
+        case IR_NARROW: {
+            unsigned char dst = s_fbuf[pos + 1], src = s_fbuf[pos + 2];
+            if (dst == IR_T_BOOL) {
+                unsigned int lbl = next_cg_lbl();
+                if (src == IR_T_F32) {
+                    out_s("\tLD\tA, D\n\tAND\t7FH\n\tOR\tE\n\tOR\tH\n\tOR\tL\n");
+                } else {
+                    out_s("\tLD\tA, H\n\tOR\tL\n");
+                    if (is_t_long(src)) out_s("\tOR\tD\n\tOR\tE\n");
+                }
+                out_s("\tJP\tZ, "); out_cg_lbl(lbl);
+                out_s("\n\tLD\tHL, 1\n");
+                out_cg_lbl(lbl); out_s(":\n");
+                next_u8 = 1;
+            } else if (dst == IR_T_U8) {
+                if (!lhs_u8) out_s("\tLD\tH, 0\n");
+                next_u8 = 1;
+            } else if (dst == IR_T_S8) {
+                emit_sign_ext_l();
+            }
+            break;
+        }
+        case IR_TEST: {
+            unsigned char m = s_fbuf[pos + 1];
+            if (m == 2) {
+                out_s("\tLD\tA, D\n\tAND\t7FH\n\tOR\tE\n\tOR\tH\n\tOR\tL\n");
+            } else {
+                out_s("\tLD\tA, H\n\tOR\tL\n");
+                if (m) out_s("\tOR\tD\n\tOR\tE\n");
+            }
+            break;
+        }
+        case IR_UNARY: {
+            unsigned char uop = s_fbuf[pos + 1], ty = s_fbuf[pos + 2];
+            if (uop == IR_UOP_NEG) {
+                if (ty == IR_T_F32) {
+                    s_rt3 |= RT3_FNEG;
+                    out_s("\tPUSH\tDE\n\tPUSH\tHL\n");
+                    emit_call("_f32_neg");
+                    emit_clean_stack(4, IR_T_F32);
+                } else if (is_t_long(ty)) {
+                    s_rt2 |= RT2_LNEG;
+                    emit_call("__cz_lneg");
+                } else {
+                    out_s("\tXOR\tA\n\tSUB\tL\n\tLD\tL, A\n"
+                          "\tSBC\tA, A\n\tSUB\tH\n\tLD\tH, A\n");
+                }
+            } else if (uop == IR_UOP_NOT) {
+                out_s("\tLD\tA, L\n\tCPL\n\tLD\tL, A\n"
+                      "\tLD\tA, H\n\tCPL\n\tLD\tH, A\n");
+                if (is_t_long(ty)) {
+                    out_s("\tLD\tA, E\n\tCPL\n\tLD\tE, A\n"
+                          "\tLD\tA, D\n\tCPL\n\tLD\tD, A\n");
+                }
+            } else {
+                unsigned int lbl = next_cg_lbl();
+                if (ty == IR_T_F32) {
+                    out_s("\tLD\tA, D\n\tAND\t7FH\n\tOR\tE\n\tOR\tH\n\tOR\tL\n");
+                } else {
+                    out_s("\tLD\tA, H\n\tOR\tL\n");
+                    if (is_t_long(ty)) out_s("\tOR\tD\n\tOR\tE\n");
+                }
+                out_s("\tLD\tHL, 1\n\tJP\tZ, "); out_cg_lbl(lbl);
+                out_s("\n\tDEC\tHL\n");
+                out_cg_lbl(lbl); out_s(":\n");
+            }
+            break;
+        }
+        case IR_BINOP:
+            emit_binop_ex(s_fbuf[pos + 1], s_fbuf[pos + 2], 1, 0, 0, 0);
+            break;
+        case IR_CALL: {
+            unsigned int slen = s_fbuf[pos + 1];
+            unsigned int cln = fb_u16(pos + 2 + slen);
+            unsigned char rty = s_fbuf[pos + 4 + slen];
+            unsigned char cfl = s_fbuf[pos + 5 + slen];
+            fb_str(pos + 1, s_strbuf, sizeof(s_strbuf));
+            emit_spill_bc();
+            if (cfl & IR_CF_VARARG) {
+                out_s("\tLD\tHL, "); out_hex4(cln); out_c('\n');
+            }
+            out_s("\tCALL\t_"); out_s(s_strbuf); out_c('\n');
+            emit_clean_stack(cln, rty);
+            emit_reload_bc();
+            if (rty == IR_T_U8 || rty == IR_T_BOOL) next_u8 = 1;
+            break;
+        }
+        case IR_CALL_IND: {
+            unsigned int ab = fb_u16(pos + 1);
+            unsigned char rty = s_fbuf[pos + 3];
+            emit_spill_bc();
+            out_s("\tLD\tHL, "); out_udec(ab);
+            out_s("\n\tADD\tHL, SP\n\tLD\tE, (HL)\n\tINC\tHL\n"
+                  "\tLD\tD, (HL)\n\tEX\tDE, HL\n");
+            s_rt1 |= RT_CALL_HL;
+            emit_call("__cz_call_hl");
+            emit_clean_stack(ab + 2, rty);
+            emit_reload_bc();
+            break;
+        }
+        case IR_ZERO_LOC: {
+            int zoff = (int)(short)fb_u16(pos + 1);
+            unsigned int zsz = fb_u16(pos + 3);
+            if (zsz > 0) {
+                unsigned int lbl = next_cg_lbl();
+                emit_local_addr(zoff);
+                out_s("\tLD\tBC, "); out_hex4(zsz); out_c('\n');
+                out_cg_lbl(lbl);
+                out_s(":\n\tLD\t(HL), 0\n\tINC\tHL\n\tDEC\tBC\n"
+                      "\tLD\tA, B\n\tOR\tC\n\tJR\tNZ, ");
+                out_cg_lbl(lbl); out_c('\n');
+            }
+            break;
+        }
+        case IR_CONV_FLT:
+            emit_conv_flt(s_fbuf[pos + 1]);
+            break;
+        case IR_FLT_FMT:
+            s_rt3 |= RT3_FFMT;
+            emit_call("_printf_float_on");
+            break;
+        case IR_CONST_F32: {
+            unsigned long ul;
+            fb_str(pos + 1, s_strbuf, sizeof(s_strbuf));
+            ul = parse_f32_str(s_strbuf);
+            out_s("\tLD\tDE, ");
+            out_hex4((unsigned int)((ul >> 16) & 0xFFFFUL));
+            out_s("\n\tLD\tHL, ");
+            out_hex4((unsigned int)(ul & 0xFFFFUL));
+            out_c('\n');
+            break;
+        }
+        case IR_BUILTIN_REF:
+            fb_str(pos + 1, s_strbuf, sizeof(s_strbuf));
+            mark_builtin_rt(s_strbuf);
+            break;
+        default:
+            s_ir_err = 1;
+            break;
+        }
+        lhs_u8 = next_u8;
+        k++;
+        if (s_ir_err || s_out.err) break;
+    }
+}
+
+/* Skip any IR opcode payload during Pass 2 */
 static int skip_ir_op(unsigned char op)
 {
     unsigned int u1, u2;
     unsigned char b1;
     switch (op) {
-    case IR_FUNC_BEGIN: return skip_str() && skip_bytes(4);
-    case IR_FUNC_END:   return skip_bytes(5);
+    case IR_FUNC_BEGIN: return skip_str() && skip_bytes(5);
+    case IR_FUNC_END:   return skip_bytes(6);
     case IR_LABEL:      return skip_bytes(2);
     case IR_JP:         return skip_bytes(3);
     case IR_ADJ_SP:     return skip_bytes(2);
@@ -794,6 +2930,8 @@ static int skip_ir_op(unsigned char op)
     case IR_FN_ADDR:    return skip_str();
     case IR_ADDR_GLOB:  return skip_str();
     case IR_ADDR_LOC:   return skip_bytes(2);
+    case IR_DECL_LOC:   return skip_bytes(4);
+    case IR_REG_PARAM:  return skip_bytes(3);
     case IR_LOAD_GLOB:
     case IR_STORE_GLOB: return rd_u8(&b1) && skip_str();
     case IR_LOAD_LOC:
@@ -845,6 +2983,23 @@ static int skip_ir_op(unsigned char op)
     }
 }
 
+/* Streaming fallback if a huge function exceeds CG_FBUF_SZ */
+static void stream_overflow_func(unsigned char pending_op)
+{
+    unsigned char op = pending_op;
+    s_bc_slot = -1; s_iy_slot = -1;
+    s_use_ix = 1; s_use_iy = 0; s_use_bc = 0; s_bc_spill = 0;
+    emit_func_ir(1);
+    for (;;) {
+        s_fbuf_len = 0;
+        s_op_cnt = 0;
+        if (!buffer_one_op(op)) break;
+        if (s_op_cnt > 0) emit_func_ir(0);
+        if (op == IR_FUNC_END || s_ir_err || s_out.err) break;
+        if (!rd_u8(&op) || op == IR_EOF) break;
+    }
+}
+
 static int open_ir_stream(const char *path)
 {
     unsigned char hdr[4];
@@ -859,468 +3014,50 @@ static int open_ir_stream(const char *path)
     return 1;
 }
 
-/* Pass 1: emit .SECTION CODE */
+/* Pass 1: emit .SECTION CODE per function */
 static int run_pass1(const char *in_path)
 {
     unsigned char op;
 
     if (!open_ir_stream(in_path)) return 0;
-    out_s("; SECZ80 Pass 2\n\t.SECTION\tCODE\n");
+    if (s_flags & IR_FLG_Z180) out_s("; SECZ80 Pass 2 (Z180)\n");
+    else out_s("; SECZ80 Pass 2\n");
+    out_s("\t.SECTION\tCODE\n");
 
     while (rd_u8(&op) && op != IR_EOF) {
-        unsigned char a, b, c, d;
-        unsigned int u1, u2, u3, i;
-        unsigned long ul;
-        int s1;
-
         if (op >= 0x40 && op != IR_BUILTIN_REF) {
             if (!skip_ir_op(op)) break;
             continue;
         }
-        switch (op) {
-        case IR_BUILTIN_REF:
+        if (op == IR_BUILTIN_REF) {
             if (!rd_str(s_strbuf, sizeof(s_strbuf))) break;
             mark_builtin_rt(s_strbuf);
-            break;
-
-        case IR_FUNC_BEGIN:
-            if (!rd_str(s_strbuf, sizeof(s_strbuf)) ||
-                !rd_u8(&a) || !rd_u8(&b) || !rd_u8(&c) || !rd_u8(&d)) break;
-            out_c('_'); out_s(s_strbuf); out_s(":\n");
-            if (a & IR_FN_NAKED) break;
-            out_s("\tPUSH\tIX\n\tLD\tIX, 0\n\tADD\tIX, SP\n");
-            if (a & IR_FN_VARARG) {
-                unsigned int fb = (unsigned int)b;
-                out_s("\tEX\tDE, HL\n\tPUSH\tIX\n\tPOP\tHL\n"
-                      "\tADD\tHL, DE\n\tLD\tDE, ");
-                out_hex4((unsigned int)(4 - (int)fb) & 0xFFFFU);
-                out_s("\n\tADD\tHL, DE\n\tPUSH\tHL\n");
-                if (fb > 0) {
-                    out_s("\tEX\tDE, HL\n\tLD\tHL, ");
-                    out_hex4((unsigned int)(-(int)fb) & 0xFFFFU);
-                    out_s("\n\tADD\tHL, SP\n\tLD\tSP, HL\n"
-                          "\tEX\tDE, HL\n\tLD\tBC, ");
-                    out_hex4(fb);
-                    out_s("\n\tLDIR\n");
-                }
-            } else if ((a & IR_FN_FASTCALL) && b == 1) {
-                out_s("\tPUSH\tHL\n");
-            } else if ((s_flags & IR_FLG_RELOC) && c && b >= 1) {
-                s_need_argv = 1;
-                emit_call("__cz_argv");
-                if (b == 1) {
-                    out_s("\tLD\t(IX+4), L\n\tLD\t(IX+5), H\n");
-                } else {
-                    out_s("\tLD\t(IX+6), L\n\tLD\t(IX+7), H\n"
-                          "\tLD\t(IX+4), E\n\tLD\t(IX+5), D\n");
-                }
-            }
-            break;
-
-        case IR_FUNC_END:
-            if (!rd_u16(&u1) || !rd_u8(&a) || !rd_u8(&b) || !rd_u8(&c)) break;
-            if (a & IR_FN_NAKED) {
-                out_s("_L"); out_udec(u1); out_s(":\n");
-                break;
-            }
-            if (b && c != IR_T_VOID) out_s("\tLD\tHL, 0\n");
-            out_s("_L"); out_udec(u1); out_s(":\n");
-            out_s("\tLD\tSP, IX\n\tPOP\tIX\n\tRET\n");
-            break;
-
-        case IR_LABEL:
-            if (!rd_u16(&u1)) break;
-            out_s("_L"); out_udec(u1); out_s(":\n");
-            break;
-
-        case IR_JP:
-            if (!rd_u8(&a) || !rd_u16(&u1)) break;
-            emit_jp(a, u1);
-            break;
-
-        case IR_ADJ_SP:
-            if (!rd_u16(&u1)) break;
-            emit_adj_sp((int)(short)u1);
-            break;
-
-        case IR_ASM_LINE:
-            if (!rd_str(s_strbuf, sizeof(s_strbuf))) break;
-            out_s(s_strbuf); out_c('\n');
-            break;
-
-        case IR_SWITCH:
-            if (!rd_u16(&u1) || !rd_u16(&u2) || !rd_u16(&u3)) break;
-            out_s("\tEX\tDE, HL\n");
-            for (i = 0; i < u3; i++) {
-                unsigned int cv, cl;
-                if (!rd_u16(&cv) || !rd_u16(&cl)) break;
-                out_s("\tLD\tHL, "); out_hex4(cv);
-                out_s("\n\tOR\tA\n\tSBC\tHL, DE\n");
-                emit_jp(IR_CC_Z, cl);
-            }
-            if (u1) emit_jp(IR_CC_NONE, u1);
-            break;
-
-        case IR_CONST16:
-            if (!rd_u16(&u1)) break;
-            out_s("\tLD\tHL, "); out_hex4(u1); out_c('\n');
-            break;
-
-        case IR_CONST32:
-            if (!rd_u32(&ul)) break;
-            out_s("\tLD\tHL, "); out_hex4((unsigned int)(ul & 0xFFFFUL));
-            out_s("\n\tLD\tDE, ");
-            out_hex4((unsigned int)((ul >> 16) & 0xFFFFUL));
-            out_c('\n');
-            break;
-
-        case IR_STR_ADDR:
-            if (!rd_u16(&u1)) break;
-            out_s("\tLD\tHL, _S"); out_udec(u1); out_c('\n');
-            break;
-
-        case IR_FN_ADDR:
-            if (!rd_str(s_strbuf, sizeof(s_strbuf))) break;
-            out_s("\tLD\tHL, _"); out_s(s_strbuf); out_c('\n');
-            break;
-
-        case IR_ADDR_GLOB:
-            if (!rd_str(s_strbuf, sizeof(s_strbuf))) break;
-            out_s("\tLD\tHL, _G_"); out_s(s_strbuf); out_c('\n');
-            break;
-
-        case IR_ADDR_LOC:
-            if (!rd_u16(&u1)) break;
-            emit_local_addr((int)(short)u1);
-            break;
-
-        case IR_LOAD_GLOB:
-            if (!rd_u8(&a) || !rd_str(s_strbuf, sizeof(s_strbuf))) break;
-            if (is_t_long(a)) {
-                out_s("\tLD\tHL, (_G_"); out_s(s_strbuf);
-                out_s(")\n\tLD\tDE, (_G_"); out_s(s_strbuf);
-                out_s("+2)\n");
-            } else if (is_t_char(a)) {
-                out_s("\tLD\tA, (_G_"); out_s(s_strbuf);
-                out_s(")\n\tLD\tL, A\n");
-                if (is_t_unsigned(a)) out_s("\tLD\tH, 0\n");
-                else emit_sign_ext_l();
-            } else {
-                out_s("\tLD\tHL, (_G_"); out_s(s_strbuf); out_s(")\n");
-            }
-            break;
-
-        case IR_STORE_GLOB:
-            if (!rd_u8(&a) || !rd_str(s_strbuf, sizeof(s_strbuf))) break;
-            if (is_t_long(a)) {
-                out_s("\tLD\t(_G_"); out_s(s_strbuf);
-                out_s("), HL\n\tLD\t(_G_"); out_s(s_strbuf);
-                out_s("+2), DE\n");
-            } else if (is_t_char(a)) {
-                out_s("\tLD\tA, L\n\tLD\t(_G_");
-                out_s(s_strbuf); out_s("), A\n");
-            } else {
-                out_s("\tLD\t(_G_"); out_s(s_strbuf); out_s("), HL\n");
-            }
-            break;
-
-        case IR_LOAD_LOC:
-            if (!rd_u8(&a) || !rd_u16(&u1)) break;
-            s1 = (int)(short)u1;
-            if (is_t_long(a)) {
-                if (s1 >= -124 && s1 <= 123) {
-                    out_s("\tLD\tL, "); emit_ix_disp(s1);
-                    out_s("\n\tLD\tH, "); emit_ix_disp(s1 + 1);
-                    out_s("\n\tLD\tE, "); emit_ix_disp(s1 + 2);
-                    out_s("\n\tLD\tD, "); emit_ix_disp(s1 + 3);
-                    out_c('\n');
-                } else {
-                    emit_local_addr(s1);
-                    emit_ind_load(a);
-                }
-            } else if (s1 >= -126 && s1 <= 125) {
-                out_s("\tLD\tL, "); emit_ix_disp(s1); out_c('\n');
-                if (is_t_char(a)) {
-                    if (is_t_unsigned(a)) out_s("\tLD\tH, 0\n");
-                    else emit_sign_ext_l();
-                } else {
-                    out_s("\tLD\tH, "); emit_ix_disp(s1 + 1); out_c('\n');
-                }
-            } else {
-                emit_local_addr(s1);
-                emit_ind_load(a);
-            }
-            break;
-
-        case IR_STORE_LOC:
-            if (!rd_u8(&a) || !rd_u16(&u1)) break;
-            s1 = (int)(short)u1;
-            if (is_t_long(a)) {
-                if (s1 >= -124 && s1 <= 123) {
-                    out_s("\tLD\t"); emit_ix_disp(s1);
-                    out_s(", L\n\tLD\t"); emit_ix_disp(s1 + 1);
-                    out_s(", H\n\tLD\t"); emit_ix_disp(s1 + 2);
-                    out_s(", E\n\tLD\t"); emit_ix_disp(s1 + 3);
-                    out_s(", D\n");
-                } else {
-                    out_s("\tPUSH\tDE\n\tPUSH\tHL\n");
-                    emit_local_addr(s1);
-                    out_s("\tPOP\tBC\n\tLD\t(HL), C\n\tINC\tHL\n"
-                          "\tLD\t(HL), B\n\tINC\tHL\n\tPOP\tDE\n"
-                          "\tLD\t(HL), E\n\tINC\tHL\n\tLD\t(HL), D\n"
-                          "\tLD\tH, B\n\tLD\tL, C\n");
-                }
-            } else if (s1 >= -126 && s1 <= 125) {
-                out_s("\tLD\t"); emit_ix_disp(s1); out_s(", L\n");
-                if (!is_t_char(a)) {
-                    out_s("\tLD\t"); emit_ix_disp(s1 + 1); out_s(", H\n");
-                }
-            } else {
-                out_s("\tPUSH\tHL\n");
-                emit_local_addr(s1);
-                out_s("\tEX\tDE, HL\n\tPOP\tHL\n\tLD\tA, L\n\tLD\t(DE), A\n");
-                if (!is_t_char(a)) {
-                    out_s("\tINC\tDE\n\tLD\tA, H\n\tLD\t(DE), A\n");
-                }
-            }
-            break;
-
-        case IR_LOAD_IND:
-            if (!rd_u8(&a)) break;
-            emit_ind_load(a);
-            break;
-
-        case IR_STORE_IND:
-            if (!rd_u8(&a)) break;
-            if (is_t_long(a)) {
-                out_s("\tLD\tB, H\n\tLD\tC, L\n\tPOP\tHL\n\tLD\t(HL), C\n"
-                      "\tINC\tHL\n\tLD\t(HL), B\n\tINC\tHL\n\tLD\t(HL), E\n"
-                      "\tINC\tHL\n\tLD\t(HL), D\n\tLD\tH, B\n\tLD\tL, C\n");
-            } else {
-                out_s("\tPOP\tDE\n\tLD\tA, L\n\tLD\t(DE), A\n");
-                if (!is_t_char(a)) {
-                    out_s("\tINC\tDE\n\tLD\tA, H\n\tLD\t(DE), A\n");
-                }
-            }
-            break;
-
-        case IR_BF_LOAD:
-            if (!rd_u8(&a) || !rd_u8(&b) || !rd_u8(&c)) break;
-            emit_bf_load(a, b, c);
-            break;
-
-        case IR_BF_STORE:
-            if (!rd_u8(&a) || !rd_u8(&b) || !rd_u8(&c)) break;
-            emit_bf_store(a, b, c);
-            break;
-
-        case IR_PUSH16:
-            out_s("\tPUSH\tHL\n");
-            break;
-
-        case IR_PUSH32:
-            out_s("\tPUSH\tDE\n\tPUSH\tHL\n");
-            break;
-
-        case IR_POP16_DE:
-            out_s("\tPOP\tDE\n");
-            break;
-
-        case IR_POP32:
-            out_s("\tPOP\tHL\n\tPOP\tDE\n");
-            break;
-
-        case IR_POP_BC:
-            if (!rd_u8(&a)) break;
-            for (i = 0; i < a; i++) out_s("\tPOP\tBC\n");
-            break;
-
-        case IR_EX_DE_HL:
-            out_s("\tEX\tDE, HL\n");
-            break;
-
-        case IR_POST_IND16:
-            out_s("\tEX\tDE, HL\n\tPOP\tBC\n\tPUSH\tDE\n"
-                  "\tPUSH\tBC\n\tEX\tDE, HL\n");
-            break;
-
-        case IR_POST_IND32:
-            out_s("\tPUSH\tDE\n\tPUSH\tHL\n\tLD\tHL, 8\n\tADD\tHL, SP\n"
-                  "\tLD\tC, (HL)\n\tINC\tHL\n\tLD\tB, (HL)\n"
-                  "\tPOP\tHL\n\tPOP\tDE\n\tPUSH\tBC\n");
-            break;
-
-        case IR_ADD_CONST:
-            if (!rd_u16(&u1)) break;
-            emit_add_hl_const(u1);
-            break;
-
-        case IR_SUB_CONST:
-            if (!rd_u16(&u1)) break;
-            out_s("\tLD\tDE, "); out_hex4(u1);
-            out_s("\n\tOR\tA\n\tSBC\tHL, DE\n");
-            break;
-
-        case IR_SCALE16:
-            if (!rd_u8(&a) || !rd_u16(&u1)) break;
-            if (u1 <= 1) break;
-            if (a) out_s("\tEX\tDE, HL\n");
-            emit_scale_hl(u1);
-            if (a) out_s("\tEX\tDE, HL\n");
-            break;
-
-        case IR_PTR_DIFF:
-            if (!rd_u16(&u1)) break;
-            if (u1 == 2) out_s("\tSRA\tH\n\tRR\tL\n");
-            else if (u1 == 4) {
-                out_s("\tSRA\tH\n\tRR\tL\n\tSRA\tH\n\tRR\tL\n");
-            } else if (u1 > 1) {
-                out_s("\tEX\tDE, HL\n\tLD\tHL, "); out_hex4(u1); out_c('\n');
-                s_rt1 |= RT_SDIV16;
-                emit_call("__cz_sdiv16");
-            }
-            break;
-
-        case IR_WIDEN32:
-            if (!rd_u8(&a)) break;
-            if (a) out_s("\tLD\tDE, 0\n");
-            else out_s("\tLD\tA, H\n\tRLCA\n\tSBC\tA, A\n"
-                       "\tLD\tD, A\n\tLD\tE, A\n");
-            break;
-
-        case IR_PROM_STK32:
-            if (!rd_u8(&a)) break;
-            s_rt2 |= RT2_LPROM;
-            emit_call(a ? "__cz_prom_u" : "__cz_prom_s");
-            break;
-
-        case IR_NARROW:
-            if (!rd_u8(&a) || !rd_u8(&b)) break;
-            if (a == IR_T_BOOL) {
-                unsigned int lbl = next_cg_lbl();
-                if (b == IR_T_F32) {
-                    out_s("\tLD\tA, D\n\tAND\t7FH\n\tOR\tE\n\tOR\tH\n\tOR\tL\n");
-                } else {
-                    out_s("\tLD\tA, H\n\tOR\tL\n");
-                    if (is_t_long(b)) out_s("\tOR\tD\n\tOR\tE\n");
-                }
-                out_s("\tJP\tZ, "); out_cg_lbl(lbl);
-                out_s("\n\tLD\tHL, 1\n");
-                out_cg_lbl(lbl); out_s(":\n");
-            } else if (a == IR_T_U8) {
-                out_s("\tLD\tH, 0\n");
-            } else if (a == IR_T_S8) {
-                emit_sign_ext_l();
-            }
-            break;
-
-        case IR_TEST:
-            if (!rd_u8(&a)) break;
-            if (a == 2) {
-                out_s("\tLD\tA, D\n\tAND\t7FH\n\tOR\tE\n\tOR\tH\n\tOR\tL\n");
-            } else {
-                out_s("\tLD\tA, H\n\tOR\tL\n");
-                if (a) out_s("\tOR\tD\n\tOR\tE\n");
-            }
-            break;
-
-        case IR_UNARY:
-            if (!rd_u8(&a) || !rd_u8(&b)) break;
-            if (a == IR_UOP_NEG) {
-                if (b == IR_T_F32) {
-                    s_rt3 |= RT3_FNEG;
-                    out_s("\tPUSH\tDE\n\tPUSH\tHL\n");
-                    emit_call("_f32_neg");
-                    emit_clean_stack(4, IR_T_F32);
-                } else if (is_t_long(b)) {
-                    s_rt2 |= RT2_LNEG;
-                    emit_call("__cz_lneg");
-                } else {
-                    out_s("\tXOR\tA\n\tSUB\tL\n\tLD\tL, A\n"
-                          "\tSBC\tA, A\n\tSUB\tH\n\tLD\tH, A\n");
-                }
-            } else if (a == IR_UOP_NOT) {
-                out_s("\tLD\tA, L\n\tCPL\n\tLD\tL, A\n"
-                      "\tLD\tA, H\n\tCPL\n\tLD\tH, A\n");
-                if (is_t_long(b)) {
-                    out_s("\tLD\tA, E\n\tCPL\n\tLD\tE, A\n"
-                          "\tLD\tA, D\n\tCPL\n\tLD\tD, A\n");
-                }
-            } else {
-                unsigned int lbl = next_cg_lbl();
-                if (b == IR_T_F32) {
-                    out_s("\tLD\tA, D\n\tAND\t7FH\n\tOR\tE\n\tOR\tH\n\tOR\tL\n");
-                } else {
-                    out_s("\tLD\tA, H\n\tOR\tL\n");
-                    if (is_t_long(b)) out_s("\tOR\tD\n\tOR\tE\n");
-                }
-                out_s("\tLD\tHL, 1\n\tJP\tZ, "); out_cg_lbl(lbl);
-                out_s("\n\tDEC\tHL\n");
-                out_cg_lbl(lbl); out_s(":\n");
-            }
-            break;
-
-        case IR_BINOP:
-            if (!rd_u8(&a) || !rd_u8(&b)) break;
-            emit_binop(a, b);
-            break;
-
-        case IR_CALL:
-            if (!rd_str(s_strbuf, sizeof(s_strbuf)) ||
-                !rd_u16(&u1) || !rd_u8(&a) || !rd_u8(&b)) break;
-            if (b) { out_s("\tLD\tHL, "); out_hex4(u1); out_c('\n'); }
-            out_s("\tCALL\t_"); out_s(s_strbuf); out_c('\n');
-            emit_clean_stack(u1, a);
-            break;
-
-        case IR_CALL_IND:
-            if (!rd_u16(&u1) || !rd_u8(&a)) break;
-            out_s("\tLD\tHL, "); out_udec(u1);
-            out_s("\n\tADD\tHL, SP\n\tLD\tE, (HL)\n\tINC\tHL\n"
-                  "\tLD\tD, (HL)\n\tEX\tDE, HL\n");
-            s_rt1 |= RT_CALL_HL;
-            emit_call("__cz_call_hl");
-            emit_clean_stack(u1 + 2, a);
-            break;
-
-        case IR_ZERO_LOC:
-            if (!rd_u16(&u1) || !rd_u16(&u2)) break;
-            if (u2 > 0) {
-                unsigned int lbl = next_cg_lbl();
-                emit_local_addr((int)(short)u1);
-                out_s("\tLD\tBC, "); out_hex4(u2); out_c('\n');
-                out_cg_lbl(lbl);
-                out_s(":\n\tLD\t(HL), 0\n\tINC\tHL\n\tDEC\tBC\n"
-                      "\tLD\tA, B\n\tOR\tC\n\tJR\tNZ, ");
-                out_cg_lbl(lbl); out_c('\n');
-            }
-            break;
-
-        case IR_CONV_FLT:
-            if (!rd_u8(&a)) break;
-            emit_conv_flt(a);
-            break;
-
-        case IR_FLT_FMT:
-            s_rt3 |= RT3_FFMT;
-            emit_call("_printf_float_on");
-            break;
-
-        case IR_CONST_F32:
-            if (!rd_str(s_strbuf, sizeof(s_strbuf))) break;
-            ul = parse_f32_str(s_strbuf);
-            out_s("\tLD\tDE, ");
-            out_hex4((unsigned int)((ul >> 16) & 0xFFFFUL));
-            out_s("\n\tLD\tHL, ");
-            out_hex4((unsigned int)(ul & 0xFFFFUL));
-            out_c('\n');
-            break;
-
-        default:
-            s_ir_err = 1;
-            break;
+            continue;
         }
-        if (s_ir_err || s_out.err) break;
+        if (op == IR_FUNC_BEGIN) {
+            unsigned char fop;
+            int ovf = 0;
+            if (!rd_str(s_fn_name, sizeof(s_fn_name)) ||
+                !rd_u8(&s_fn_flags) || !rd_u8(&s_fn_np) ||
+                !rd_u8(&s_fn_main) || !rd_u8(&s_fn_rty) ||
+                !rd_u8(&s_fn_pb)) break;
+            s_fbuf_len = 0;
+            s_op_cnt = 0;
+            while (rd_u8(&fop) && fop != IR_EOF) {
+                if (!buffer_one_op(fop)) {
+                    if (!s_ir_err) { ovf = 1; stream_overflow_func(fop); }
+                    break;
+                }
+                if (fop == IR_FUNC_END) break;
+            }
+            if (!ovf && !s_ir_err) {
+                analyze_func();
+                emit_func_ir(1);
+            }
+            if (s_ir_err || s_out.err) break;
+            continue;
+        }
+        if (!skip_ir_op(op)) break;
     }
 
     czf_close(&s_in, 0);
@@ -1371,6 +3108,7 @@ static int run_pass2(const char *in_path)
 {
     unsigned char op;
     unsigned char in_bss = 0;
+    unsigned char has_strs = 0;
 
     if (!open_ir_stream(in_path)) return 0;
 
@@ -1392,7 +3130,7 @@ static int run_pass2(const char *in_path)
 
     while (rd_u8(&op) && op != IR_EOF) {
         unsigned char a, b;
-        unsigned int u1, u2;
+        unsigned int u1;
         unsigned long ul;
 
         if (op < 0x40 || op == IR_BUILTIN_REF) {
@@ -1410,11 +3148,8 @@ static int run_pass2(const char *in_path)
             break;
 
         case IR_STR_DEF:
-            if (!rd_u16(&u1) || !rd_u16(&u2)) break;
-            if (in_bss) { out_s("\t.SECTION\tDATA\n"); in_bss = 0; }
-            out_s("_S"); out_udec(u1); out_s(":\n");
-            if (u2 > 0) emit_db_stream(u2);
-            out_s("\tDB\t0\n");
+            has_strs = 1;
+            if (!skip_ir_op(op)) s_ir_err = 1;
             break;
 
         case IR_DATA_BEGIN:
@@ -1478,6 +3213,23 @@ static int run_pass2(const char *in_path)
     }
 
     czf_close(&s_in, 0);
+    if (has_strs && !s_ir_err && !s_out.err) {
+        if (!open_ir_stream(in_path)) return 0;
+        if (in_bss) out_s("\t.SECTION\tDATA\n");
+        while (rd_u8(&op) && op != IR_EOF) {
+            if (op == IR_STR_DEF) {
+                unsigned int u1, u2;
+                if (!rd_u16(&u1) || !rd_u16(&u2)) break;
+                out_s("_S"); out_udec(u1); out_s(":\n");
+                if (u2 > 0) emit_db_stream(u2);
+                out_s("\tDB\t0\n");
+            } else if (!skip_ir_op(op)) {
+                break;
+            }
+            if (s_ir_err || s_out.err) break;
+        }
+        czf_close(&s_in, 0);
+    }
     return !s_ir_err && !s_out.err;
 }
 

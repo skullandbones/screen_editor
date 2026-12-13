@@ -7,19 +7,23 @@
 #include "cz80_obj.h"
 
 #ifdef __CPM__
+#define LD_FAST        __z88dk_fastcall
 #define LD_MAX_CODE    14336
 #define LD_MAX_DATA    2560
 #define LD_MAX_GSYMS   256
-#define LD_MAX_MSYMS   384
-#define LD_MAX_RELS    768
+#define LD_MAX_MSYMS   256
+#define LD_MAX_RELS    640
+#define LD_MAX_CHUNKS  96
 #define LD_MAX_INPUTS  12
 #define LD_MAX_ARCH    128
 #else
+#define LD_FAST
 #define LD_MAX_CODE    32768
 #define LD_MAX_DATA    16384
 #define LD_MAX_GSYMS   1024
 #define LD_MAX_MSYMS   512
 #define LD_MAX_RELS    4096
+#define LD_MAX_CHUNKS  512
 #define LD_MAX_INPUTS  64
 #define LD_MAX_ARCH    256
 #endif
@@ -41,27 +45,53 @@ typedef struct {
     unsigned int  target;    /* gsym idx OR local section offset */
 } LdRel;
 
+typedef struct {
+    unsigned int  old_off;
+    unsigned int  size;
+    unsigned int  new_off;
+    unsigned char live;
+    unsigned char gc_ok;
+} LdChunk;
+
 static unsigned char s_code[LD_MAX_CODE];
 static unsigned char s_data[LD_MAX_DATA];
-static unsigned char s_prl_bmp[(LD_MAX_CODE + LD_MAX_DATA + 7) / 8];
 static GSym          s_gsyms[LD_MAX_GSYMS];
-static CzObjSym      s_msyms[LD_MAX_MSYMS];
 static LdRel         s_rels[LD_MAX_RELS];
 static unsigned char s_arch_pulled[LD_MAX_ARCH];
+
+/* Non-overlapping lifetime overlays keep SEZLD.COM CCP headroom ample */
+static union {
+    CzObjSym     msyms[LD_MAX_MSYMS];
+    unsigned int map_ord[LD_MAX_GSYMS];
+} s_sym_u;
+#define s_msyms   s_sym_u.msyms
+#define s_map_ord s_sym_u.map_ord
+
+static union {
+    LdChunk       chunks[LD_MAX_CHUNKS];
+    unsigned char prl_bmp[(LD_MAX_CODE + LD_MAX_DATA + 7) / 8];
+} s_gc_u;
+#define s_chunks  s_gc_u.chunks
+#define s_prl_bmp s_gc_u.prl_bmp
 
 static unsigned int  s_code_sz = 0;
 static unsigned int  s_data_sz = 0;
 static unsigned int  s_bss_sz = 0;
 static unsigned int  s_gsym_cnt = 0;
 static unsigned int  s_rel_cnt = 0;
+static unsigned int  s_chk_cnt = 0;
 static unsigned int  s_mod_cnt = 0;
 static unsigned int  s_org = 0x0100;
 static unsigned char s_emit_prl = 0;
 static unsigned char s_emit_map = 0;
+static unsigned char s_gc_sections = 1;
+static unsigned char s_chk_ovf = 0;
+static unsigned int  s_gc_bytes = 0;
+static unsigned int  s_gc_cnt = 0;
 static unsigned int  s_prl_caps = 0x0001;
 static unsigned int  s_err_cnt = 0;
 
-static unsigned int rd_u16(const unsigned char *p)
+static unsigned int rd_u16(const unsigned char *p) LD_FAST
 {
     return (unsigned int)p[0] | ((unsigned int)p[1] << 8);
 }
@@ -218,6 +248,39 @@ static int commit_obj_stream(CzFile *f, const CzObjHdr *oh)
         }
     }
 
+    /* Record CODE sub-section chunks for section-level GC */
+    if (oh->flags & CZ_FLG_GC) {
+        unsigned int nchk = 0, cur = cbase;
+        if (!czf_read_u16(f, &nchk)) return 0;
+        for (i = 0; i < nchk; i++) {
+            unsigned int csz = 0;
+            if (!czf_read_u16(f, &csz)) return 0;
+            if (csz == 0) continue;
+            if (s_chk_cnt < LD_MAX_CHUNKS) {
+                LdChunk *ck = &s_chunks[s_chk_cnt++];
+                ck->old_off = cur;
+                ck->size = csz;
+                ck->new_off = 0;
+                ck->live = 0;
+                ck->gc_ok = 1;
+            } else {
+                s_chk_ovf = 1;
+            }
+            cur += csz;
+        }
+    } else if (oh->code_sz > 0) {
+        if (s_chk_cnt < LD_MAX_CHUNKS) {
+            LdChunk *ck = &s_chunks[s_chk_cnt++];
+            ck->old_off = cbase;
+            ck->size = oh->code_sz;
+            ck->new_off = 0;
+            ck->live = 1;
+            ck->gc_ok = 0;
+        } else {
+            s_chk_ovf = 1;
+        }
+    }
+
     s_code_sz += oh->code_sz;
     s_data_sz += oh->data_sz;
     s_bss_sz  += oh->bss_sz;
@@ -346,6 +409,11 @@ static int archive_pass(const char *path, int *pulled_any)
             if (!has_unresolved()) break;
         } else {
             if (!skip_n(&f, oh.rel_cnt * CZ_OBJ_REL_SZ)) break;
+            if (oh.flags & CZ_FLG_GC) {
+                unsigned int nchk = 0;
+                if (!czf_read_u16(&f, &nchk)) break;
+                if (!skip_n(&f, nchk * 2)) break;
+            }
         }
     }
     czf_close(&f, 0);
@@ -455,11 +523,204 @@ static int resolve_and_patch(void)
     return 1;
 }
 
+static int find_chunk(unsigned int off)
+{
+    unsigned int i;
+    for (i = 0; i < s_chk_cnt; i++) {
+        if (off >= s_chunks[i].old_off &&
+            off < s_chunks[i].old_off + s_chunks[i].size) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static void gc_code_sections(void)
+{
+    unsigned int i, nc = 0, nr = 0, nlive = 0;
+    int any_gc = 0, any_dead = 0, changed, gi;
+
+    if (!s_gc_sections || s_chk_ovf || s_chk_cnt < 2) return;
+    for (i = 0; i < s_chk_cnt; i++) {
+        if (s_chunks[i].gc_ok) any_gc = 1;
+        s_chunks[i].live = s_chunks[i].gc_ok ? 0 : 1;
+    }
+    if (!any_gc) return;
+
+    /* Root 1: entry point chunk at offset 0 (CRT0 or PRL entry) */
+    s_chunks[0].live = 1;
+
+    /* Root 2: _CZ_START and _main if defined in CODE */
+    gi = gsym_find("_CZ_START");
+    if (gi >= 0 && s_gsyms[gi].defined && s_gsyms[gi].sec == CZ_SEC_CODE) {
+        int c = find_chunk(s_gsyms[gi].val);
+        if (c >= 0) s_chunks[c].live = 1;
+    }
+    gi = gsym_find("_main");
+    if (gi >= 0 && s_gsyms[gi].defined && s_gsyms[gi].sec == CZ_SEC_CODE) {
+        int c = find_chunk(s_gsyms[gi].val);
+        if (c >= 0) s_chunks[c].live = 1;
+    }
+
+    /* Fixed-point reachability from live CODE chunks and all DATA relocs */
+    do {
+        changed = 0;
+        for (i = 0; i < s_rel_cnt; i++) {
+            LdRel *lr = &s_rels[i];
+            int tc = -1;
+            if (lr->sec == CZ_SEC_CODE) {
+                int sc = find_chunk(lr->off);
+                if (sc < 0 || !s_chunks[sc].live) continue;
+            }
+            if (lr->is_global) {
+                GSym *gs = &s_gsyms[lr->target];
+                if (gs->defined && gs->sec == CZ_SEC_CODE) {
+                    tc = find_chunk(gs->val);
+                }
+            } else if (lr->loc_sec == CZ_SEC_CODE) {
+                tc = find_chunk(lr->target);
+            }
+            if (tc >= 0 && !s_chunks[tc].live) {
+                s_chunks[tc].live = 1;
+                changed = 1;
+            }
+        }
+    } while (changed);
+
+    for (i = 0; i < s_chk_cnt; i++) {
+        if (!s_chunks[i].live) any_dead = 1;
+    }
+    if (!any_dead) return;
+
+    /* Compact live CODE chunks in-place */
+    for (i = 0; i < s_chk_cnt; i++) {
+        LdChunk *ck = &s_chunks[i];
+        if (ck->live) {
+            unsigned int j;
+            ck->new_off = nc;
+            if (nc != ck->old_off) {
+                for (j = 0; j < ck->size; j++) {
+                    s_code[nc + j] = s_code[ck->old_off + j];
+                }
+            }
+            nc += ck->size;
+        } else {
+            ck->new_off = 0xFFFFU;
+            s_gc_bytes += ck->size;
+            s_gc_cnt++;
+        }
+    }
+
+    /* Remap global symbols and drop stripped CODE definitions */
+    for (i = 0; i < s_gsym_cnt; i++) {
+        s_gsyms[i].referenced = 0;
+        if (s_gsyms[i].defined && s_gsyms[i].sec == CZ_SEC_CODE) {
+            int c = find_chunk(s_gsyms[i].val);
+            if (c >= 0 && s_chunks[c].live) {
+                s_gsyms[i].val = s_chunks[c].new_off +
+                                 (s_gsyms[i].val - s_chunks[c].old_off);
+            } else {
+                s_gsyms[i].defined = 0;
+                s_gsyms[i].sec = CZ_SEC_UNDEF;
+                s_gsyms[i].val = 0;
+            }
+        }
+    }
+
+    /* Compact and remap relocations, re-marking live global references */
+    for (i = 0; i < s_rel_cnt; i++) {
+        LdRel *src = &s_rels[i];
+        LdRel *dst;
+        unsigned int roff = src->off;
+        unsigned int rtgt = src->target;
+        if (src->sec == CZ_SEC_CODE) {
+            int sc = find_chunk(roff);
+            if (sc < 0 || !s_chunks[sc].live) continue;
+            roff = s_chunks[sc].new_off + (roff - s_chunks[sc].old_off);
+        }
+        if (src->is_global) {
+            s_gsyms[rtgt].referenced = 1;
+        } else if (src->loc_sec == CZ_SEC_CODE) {
+            int tc = find_chunk(rtgt);
+            if (tc >= 0 && s_chunks[tc].live) {
+                rtgt = s_chunks[tc].new_off + (rtgt - s_chunks[tc].old_off);
+            }
+        }
+        dst = &s_rels[nr++];
+        dst->sec = src->sec;
+        dst->type = src->type;
+        dst->is_global = src->is_global;
+        dst->loc_sec = src->loc_sec;
+        dst->off = roff;
+        dst->target = rtgt;
+    }
+    s_rel_cnt = nr;
+    s_code_sz = nc;
+
+    /* Compact chunk table itself so a subsequent GC pass stays exact */
+    for (i = 0; i < s_chk_cnt; i++) {
+        if (s_chunks[i].live) {
+            LdChunk *src = &s_chunks[i];
+            LdChunk *dst = &s_chunks[nlive++];
+            dst->old_off = src->new_off;
+            dst->size = src->size;
+            dst->new_off = src->new_off;
+            dst->live = 1;
+            dst->gc_ok = src->gc_ok;
+        }
+    }
+    s_chk_cnt = nlive;
+}
+
+static void map_puts(CzFile *f, const char *s)
+{
+    while (*s) czf_putc(f, (unsigned char)*s++);
+}
+
+static void map_hex4(CzFile *f, unsigned int v)
+{
+    static const char hx[] = "0123456789ABCDEF";
+    czf_putc(f, (unsigned char)hx[(v >> 12) & 0x0F]);
+    czf_putc(f, (unsigned char)hx[(v >> 8) & 0x0F]);
+    czf_putc(f, (unsigned char)hx[(v >> 4) & 0x0F]);
+    czf_putc(f, (unsigned char)hx[v & 0x0F]);
+}
+
+static void map_udec_pad(CzFile *f, unsigned int v, unsigned int w)
+{
+    char nb[8];
+    unsigned int n = 0, k;
+    if (v == 0) nb[n++] = '0';
+    while (v > 0) { nb[n++] = (char)('0' + (v % 10)); v /= 10; }
+    for (k = n; k < w; k++) czf_putc(f, ' ');
+    while (n > 0) czf_putc(f, (unsigned char)nb[--n]);
+}
+
+static void map_sec_row(CzFile *f, const char *name, unsigned int org,
+                        unsigned int sz)
+{
+    map_puts(f, "; ");
+    map_puts(f, name);
+    map_puts(f, "  ");
+    map_hex4(f, org);
+    map_puts(f, "  ");
+    map_hex4(f, sz);
+    map_puts(f, " (");
+    map_udec_pad(f, sz, 0);
+    map_puts(f, " B)\r\n");
+}
+
 static void write_map_file(const char *out_path)
 {
+    static const char * const sec_nm[5] = {
+        "UNDF", "CODE", "DATA", "BSS ", "ABS "
+    };
     char mpath[96];
     CzFile f;
-    unsigned int i, dot = 0;
+    unsigned int i, j, dot = 0, cnt = 0;
+    unsigned int code_end = s_org + s_code_sz;
+    unsigned int data_end = code_end + s_data_sz;
+    unsigned int bss_end  = data_end + s_bss_sz;
     unsigned char has_dot = 0;
 
     for (i = 0; out_path[i] && i + 5 < sizeof(mpath); i++) {
@@ -472,17 +733,61 @@ static void write_map_file(const char *out_path)
     cz_b_strcpy(mpath + i, ".MAP", sizeof(mpath) - i);
     if (!czf_open_w(&f, mpath)) return;
 
+    /* Section summary header */
+    map_puts(&f, "; SECZ80 Linker Map\r\n");
+    map_puts(&f, "; SEC   ORG   SIZE\r\n");
+    map_sec_row(&f, "CODE", s_org, s_code_sz);
+    map_sec_row(&f, "DATA", code_end, s_data_sz);
+    map_sec_row(&f, "BSS ", data_end, s_bss_sz);
+    map_sec_row(&f, "TOT ", s_org, s_code_sz + s_data_sz + s_bss_sz);
+    if (s_gc_cnt > 0) {
+        map_puts(&f, "; GC    ");
+        map_udec_pad(&f, s_gc_bytes, 0);
+        map_puts(&f, " B stripped (");
+        map_udec_pad(&f, s_gc_cnt, 0);
+        map_puts(&f, " sections)\r\n");
+    }
+    map_puts(&f, "; ADDR SEC   SIZE SYMBOL\r\n");
+
+    /* Collect and insertion-sort defined symbols by (val, sec) */
     for (i = 0; i < s_gsym_cnt; i++) {
-        static const char hx[] = "0123456789ABCDEF";
-        unsigned int v = s_gsyms[i].val;
-        const char *p = s_gsyms[i].name;
         if (!s_gsyms[i].defined) continue;
-        czf_putc(&f, (unsigned char)hx[(v >> 12) & 0x0F]);
-        czf_putc(&f, (unsigned char)hx[(v >> 8) & 0x0F]);
-        czf_putc(&f, (unsigned char)hx[(v >> 4) & 0x0F]);
-        czf_putc(&f, (unsigned char)hx[v & 0x0F]);
+        j = cnt++;
+        while (j > 0) {
+            unsigned int pi = s_map_ord[j - 1];
+            if (s_gsyms[pi].val < s_gsyms[i].val ||
+                (s_gsyms[pi].val == s_gsyms[i].val &&
+                 s_gsyms[pi].sec <= s_gsyms[i].sec)) break;
+            s_map_ord[j] = pi;
+            j--;
+        }
+        s_map_ord[j] = i;
+    }
+
+    for (i = 0; i < cnt; i++) {
+        GSym *gs = &s_gsyms[s_map_ord[i]];
+        unsigned int ssz = 0, sec_top = 0;
+        if (gs->sec == CZ_SEC_CODE) sec_top = code_end;
+        else if (gs->sec == CZ_SEC_DATA) sec_top = data_end;
+        else if (gs->sec == CZ_SEC_BSS) sec_top = bss_end;
+        if (sec_top >= gs->val) {
+            unsigned int nxt = sec_top;
+            for (j = i + 1; j < cnt; j++) {
+                GSym *ns = &s_gsyms[s_map_ord[j]];
+                if (ns->sec == gs->sec && ns->val > gs->val) {
+                    nxt = ns->val;
+                    break;
+                }
+            }
+            ssz = nxt - gs->val;
+        }
+        map_hex4(&f, gs->val);
         czf_putc(&f, ' ');
-        while (*p) czf_putc(&f, (unsigned char)*p++);
+        map_puts(&f, sec_nm[(gs->sec <= 4) ? gs->sec : 0]);
+        czf_putc(&f, ' ');
+        map_udec_pad(&f, ssz, 5);
+        czf_putc(&f, ' ');
+        map_puts(&f, gs->name);
         czf_putc(&f, '\r');
         czf_putc(&f, '\n');
     }
@@ -558,8 +863,9 @@ static int run_czld(int argc, char **argv)
     const char *out_p = 0;
 
     s_code_sz = 0; s_data_sz = 0; s_bss_sz = 0;
-    s_gsym_cnt = 0; s_rel_cnt = 0; s_mod_cnt = 0;
+    s_gsym_cnt = 0; s_rel_cnt = 0; s_chk_cnt = 0; s_mod_cnt = 0;
     s_org = 0x0100; s_emit_prl = 0; s_emit_map = 0;
+    s_gc_sections = 1; s_chk_ovf = 0; s_gc_bytes = 0; s_gc_cnt = 0;
     s_prl_caps = 0x0001; s_err_cnt = 0;
 
     for (i = 0; i < argc; i++) {
@@ -571,13 +877,19 @@ static int run_czld(int argc, char **argv)
                 s_emit_prl = 1;
             } else if (cz_b_stricmp(a, "-m") == 0) {
                 s_emit_map = 1;
+            } else if (cz_b_stricmp(a, "--gc-sections") == 0 ||
+                       cz_b_stricmp(a, "-gc") == 0) {
+                s_gc_sections = 1;
+            } else if (cz_b_stricmp(a, "--no-gc-sections") == 0 ||
+                       cz_b_stricmp(a, "-nogc") == 0) {
+                s_gc_sections = 0;
             }
         } else if (n_in < LD_MAX_INPUTS) {
             inputs[n_in++] = a;
         }
     }
     if (n_in == 0) {
-        cz_con_puts("Usage: SEZLD [-prl] [-m] [-o OUT.COM] "
+        cz_con_puts("Usage: SEZLD [-prl] [-m] [-gc|-nogc] [-o OUT.COM] "
                     "M1.OBJ ... [LIBC.LIB]\n");
         return 1;
     }
@@ -590,6 +902,9 @@ static int run_czld(int argc, char **argv)
             if (!load_obj_file(inputs[i])) return 1;
         }
     }
+
+    /* Strip unreferenced user functions BEFORE pulling library archives */
+    gc_code_sections();
 
     /* Iteratively pull required modules from each .LIB archive */
     for (i = 0; i < n_in; i++) {
@@ -629,6 +944,9 @@ static int run_czld(int argc, char **argv)
             }
         }
     }
+
+    /* Second GC pass strips unused sibling functions from pulled .LIB mods */
+    gc_code_sections();
 
     if (!resolve_and_patch()) return 1;
     if (!write_image(out_p)) return 1;

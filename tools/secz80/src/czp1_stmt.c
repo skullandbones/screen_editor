@@ -910,6 +910,7 @@ static void parse_local_decl(void)
         } else {
             LocalSym *ls;
             unsigned char is32 = (unsigned char)ty_is_32(t);
+            unsigned char dlf = (sc == SC_REG) ? IR_DL_REG : 0;
             g_local_bytes += is32 ? 4 : 2;
             ls = local_add(name, t, SC_LOCAL, -g_local_bytes, 0, d2);
             if (lex_match(TOK_ASSIGN)) {
@@ -917,8 +918,14 @@ static void parse_local_decl(void)
                 warn_implicit_conv(t, rt);
                 ir_convert_val(t, rt);
                 ls->lflags |= LF_INIT;
+                dlf |= IR_DL_INIT;
             }
-            ir_emit_op(is32 ? IR_PUSH32 : IR_PUSH16);
+            if (!g_no_emit) {
+                ir_u8(IR_DECL_LOC);
+                ir_u8(dlf);
+                ir_u8(ty_to_ir(t));
+                ir_u16((unsigned int)(-g_local_bytes));
+            }
         }
         if (!lex_match(TOK_COMMA)) break;
     }
@@ -1193,14 +1200,16 @@ static void parse_func_def(Sym *fn, unsigned char fn_flags)
 {
     unsigned int ptypes[MAX_PARAMS];
     unsigned int pdim2[MAX_PARAMS];
+    unsigned char pregs[MAX_PARAMS];
     char pnames[MAX_PARAMS][MAX_IDENT];
     unsigned int np = 0, i, total_pbytes = 0, cum = 0;
-    unsigned char lmask = 0, fmask = 0, is_main = 0;
+    unsigned char lmask = 0, fmask = 0, is_main = 0, ir_fnf;
 
     lex_next();
     if (g_tok != TOK_RPAREN) {
         for (;;) {
             unsigned int bd1 = 0, bd2 = 0, bt;
+            unsigned char psc = 0;
             if (lex_match(TOK_ELLIPSIS)) {
                 fn_flags |= FN_VARARG;
                 break;
@@ -1210,13 +1219,21 @@ static void parse_func_def(Sym *fn, unsigned char fn_flags)
                 if (g_tok == TOK_RPAREN) break;
                 bt = TY_VOID;
             } else {
-                bt = parse_base_type(0, 0, &bd1, &bd2);
+                bt = parse_base_type(&psc, 0, &bd1, &bd2);
             }
+            if (np < MAX_PARAMS) pregs[np] = (psc == SC_REG) ? 1 : 0;
             parse_one_param(ptypes, pdim2, pnames, &np, bt, bd1, bd2);
             if (!lex_match(TOK_COMMA)) break;
         }
     }
     lex_expect(TOK_RPAREN);
+    while (g_tok == TOK_FASTCALL || g_tok == TOK_CALLEE ||
+           g_tok == TOK_NAKED) {
+        if (g_tok == TOK_FASTCALL) fn_flags |= FN_FASTCALL;
+        else if (g_tok == TOK_CALLEE) fn_flags |= FN_CALLEE;
+        else fn_flags |= FN_NAKED;
+        lex_next();
+    }
 
     for (i = 0; i < np; i++) {
         if (ty_is_float(ptypes[i])) {
@@ -1249,12 +1266,16 @@ static void parse_func_def(Sym *fn, unsigned char fn_flags)
     g_cur_fn_name = fn->name;
     is_main = (cz_b_strcmp(fn->name, "main") == 0);
 
+    ir_fnf = (unsigned char)((fn->fn_flags & (IR_FN_FASTCALL | IR_FN_NAKED |
+                                              IR_FN_VARARG)) |
+                             ((fn->fn_flags & FN_CALLEE) ? IR_FN_CALLEE : 0));
     ir_u8(IR_FUNC_BEGIN);
     ir_str(fn->name);
-    ir_u8(fn->fn_flags & (IR_FN_FASTCALL | IR_FN_NAKED | IR_FN_VARARG));
+    ir_u8(ir_fnf);
     ir_u8((unsigned char)((fn->fn_flags & FN_VARARG) ? total_pbytes : np));
     ir_u8(is_main);
     ir_u8(ty_to_ir(fn->type));
+    ir_u8((unsigned char)total_pbytes);
 
     if (!(fn->fn_flags & FN_NAKED)) {
         if (fn->fn_flags & FN_VARARG) {
@@ -1265,13 +1286,23 @@ static void parse_func_def(Sym *fn, unsigned char fn_flags)
                           -2 - (int)cum, 0, pdim2[i]);
             }
         } else if ((fn->fn_flags & FN_FASTCALL) && np == 1) {
-            g_local_bytes = 2;
-            local_add(pnames[0], ptypes[0], SC_PARAM, -2, 0, pdim2[0]);
+            int fsz = ty_is_32(ptypes[0]) ? 4 : 2;
+            g_local_bytes = fsz;
+            local_add(pnames[0], ptypes[0], SC_PARAM, -fsz, 0, pdim2[0]);
+            if (pregs[0] && fsz == 2) {
+                ir_emit_u8_u16(IR_REG_PARAM, ty_to_ir(ptypes[0]),
+                               (unsigned int)(-fsz));
+            }
         } else {
             for (i = 0; i < np; i++) {
+                int poff;
                 cum += ty_is_32(ptypes[i]) ? 4 : 2;
-                local_add(pnames[i], ptypes[i], SC_PARAM,
-                          4 + (int)(total_pbytes - cum), 0, pdim2[i]);
+                poff = 4 + (int)(total_pbytes - cum);
+                local_add(pnames[i], ptypes[i], SC_PARAM, poff, 0, pdim2[i]);
+                if (pregs[i] && !ty_is_32(ptypes[i])) {
+                    ir_emit_u8_u16(IR_REG_PARAM, ty_to_ir(ptypes[i]),
+                                   (unsigned int)poff);
+                }
             }
         }
     }
@@ -1281,9 +1312,10 @@ static void parse_func_def(Sym *fn, unsigned char fn_flags)
 
     ir_u8(IR_FUNC_END);
     ir_u16(g_cur_ret_lbl);
-    ir_u8(fn->fn_flags & (IR_FN_FASTCALL | IR_FN_NAKED | IR_FN_VARARG));
+    ir_u8(ir_fnf);
     ir_u8(is_main);
     ir_u8(ty_to_ir(fn->type));
+    ir_u8((unsigned char)total_pbytes);
 
     g_local_count = 0;
     g_local_bytes = 0;
@@ -1344,8 +1376,6 @@ void emit_ir_footer(void)
                    (unsigned char)(s->sclass == SC_FUNC ? 1 : 0),
                    s->name);
     }
-
-    emit_ir_strings();
 
     for (i = 0; i < g_sym_count; i++) {
         Sym *s = &g_syms[i];
