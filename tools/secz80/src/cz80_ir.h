@@ -141,6 +141,7 @@
 #define IR_CONST_F32    0x37 /* str ascii: decimal float literal -> DE:HL */
 #define IR_LOAD_FAR     0x38 /* u8 ty: DE:HL far ptr -> HL / DE:HL */
 #define IR_STORE_FAR    0x39 /* u8 ty: stack far ptr, val -> Far RAM */
+#define IR_STRUCT_COPY  0x3A /* u16 bytes: copy [HL] -> [stack top] */
 
 /* Pass 2 (PUBLIC/EXTERN, DATA, BSS) opcodes */
 #define IR_SYM_VIS      0x40 /* u8 is_pub, u8 is_fn, str name */

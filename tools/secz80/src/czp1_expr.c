@@ -289,6 +289,10 @@ void ir_load_lval(LVal *lv) P1_FAST
         ir_emit_bf(IR_BF_LOAD, ty, lv->bit_off, lv->bit_width);
         return;
     }
+    if (ty_is_struct(lv->type)) {
+        ir_addr_lval(lv);
+        return;
+    }
     if (lv->kind == LV_GLOBAL) {
         ir_emit_u8_str(IR_LOAD_GLOB, ty, lv->name);
     } else if (lv->kind == LV_LOCAL) {
@@ -491,6 +495,7 @@ static unsigned int parse_abstract_type(unsigned int *out_sz) P1_FAST
 
 static unsigned int common_type(unsigned int a, unsigned int b) P1_CALLEE
 {
+    if (ty_is_struct(a)) return a;
     if (ty_ptr_depth(a) > 0) return a;
     if (ty_ptr_depth(b) > 0) return b;
     if (ty_is_float(a) || ty_is_float(b)) return TY_FLOAT;
@@ -1432,6 +1437,19 @@ static unsigned char compound_to_bop(unsigned char op) P1_FAST
     return map[op - TOK_PLUSEQ];
 }
 
+void parse_struct_copy(unsigned int dst_t) P1_FAST
+{
+    unsigned int sz = ty_size(dst_t);
+    unsigned int rt;
+    ir_push16();
+    rt = parse_assign();
+    if (!ty_is_struct(rt) || ty_struct_tag(rt) != ty_struct_tag(dst_t)) {
+        p1_err_msg("struct");
+    }
+    if (sz > 0) ir_emit_u16(IR_STRUCT_COPY, sz);
+    else ir_emit_op(IR_POP16_DE);
+}
+
 static unsigned int parse_assign_op(unsigned int lt, LVal *lv) P1_CALLEE
 {
     unsigned char op = g_tok;
@@ -1441,6 +1459,13 @@ static unsigned int parse_assign_op(unsigned int lt, LVal *lv) P1_CALLEE
         p1_err_msg("lval");
         parse_assign();
         return lt;
+    }
+    if (op == TOK_ASSIGN && ty_is_struct(lv->type)) {
+        if (lv->kind == LV_FAR) p1_err_msg("struct");
+        else ir_addr_lval(lv);
+        parse_struct_copy(lv->type);
+        lv->kind = LV_NONE;
+        return lv->type;
     }
     if (lv->kind == LV_INDIRECT) ir_push16();
     else if (lv->kind == LV_FAR) ir_push32();

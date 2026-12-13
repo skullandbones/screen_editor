@@ -210,31 +210,27 @@ static void typedef_add(const char *name, unsigned int type,
     td->type = type;
     td->arr_len = d1;
     td->arr_dim2 = d2;
+    if (ty_is_struct(type)) g_structs[ty_struct_tag(type)].is_union |= 2;
 }
 
-FieldDef *field_find(unsigned int tag, const char *name)
+static FieldDef *next_fld(FieldDef *f, unsigned int tag) P1_CALLEE
 {
-    unsigned int i;
-    StructDef *sd;
-    FieldDef *f;
-    if (tag >= g_struct_count) return 0;
-    sd = &g_structs[tag];
-    f = &g_fields[sd->field_start];
-    for (i = sd->field_count; i; i--, f++) {
-        if (cz_b_strcmp(f->name, name) == 0) return f;
+    FieldDef *end = g_fields + g_field_count;
+    while (f < end) {
+        if (f->owner == (unsigned char)tag) return f;
+        f++;
     }
     return 0;
 }
 
-static int struct_find_tag(const char *name) P1_FAST
+FieldDef *field_find(unsigned int tag, const char *name)
 {
-    StructDef *sd = g_structs;
-    unsigned int i;
-    if (!name[0]) return -1;
-    for (i = 0; i < g_struct_count; i++, sd++) {
-        if (cz_b_strcmp(sd->name, name) == 0) return (int)i;
+    FieldDef *f = g_fields;
+    while ((f = next_fld(f, tag)) != 0) {
+        if (cz_b_strcmp(f->name, name) == 0) return f;
+        f++;
     }
-    return -1;
+    return 0;
 }
 
 /* Unified C89 declarator parser: pointers, (*fn)(...), (*p)[N], a[R][C] */
@@ -341,22 +337,19 @@ static void parse_typedef_decl(void)
     lex_expect(TOK_SEMI);
 }
 
-static void add_struct_field(StructDef *sd, const char *fname,
-                             unsigned int ft, unsigned int off,
-                             unsigned int alen, unsigned int adim2,
-                             unsigned char boff, unsigned char bwid) P1_CALLEE
+static FieldDef *add_field(unsigned int tag, const char *fn,
+                           unsigned int ft, unsigned int off) P1_CALLEE
 {
     FieldDef *f;
-    if (g_field_count >= MAX_FIELDS) { p1_err_msg("fld full"); return; }
+    if (g_field_count >= MAX_FIELDS) { p1_err_msg("fld full"); return 0; }
     f = &g_fields[g_field_count++];
-    f->name = name_intern(fname);
+    f->name = fn;
     f->type = ft;
     f->offset = off;
-    f->arr_len = alen;
-    f->arr_dim2 = adim2;
-    f->bit_off = boff;
-    f->bit_width = bwid;
-    sd->field_count++;
+    f->arr_len = 0; f->arr_dim2 = 0;
+    f->bit_off = 0; f->bit_width = 0;
+    f->owner = (unsigned char)tag;
+    return f;
 }
 
 unsigned int parse_struct_or_union(int is_union) P1_FAST
@@ -369,9 +362,15 @@ unsigned int parse_struct_or_union(int is_union) P1_FAST
     unsigned int bf_unit_off = 0;
 
     if (g_tok == TOK_IDENT) {
+        unsigned int si;
         tn = name_intern(g_tok_str);
         lex_next();
-        tag = struct_find_tag(tn);
+        for (si = 0; si < g_struct_count; si++) {
+            if (cz_b_strcmp(g_structs[si].name, tn) == 0) {
+                tag = (int)si;
+                break;
+            }
+        }
     }
 
     if (tag < 0) {
@@ -384,16 +383,12 @@ unsigned int parse_struct_or_union(int is_union) P1_FAST
         sd->name = tn;
         sd->is_union = (unsigned char)is_union;
         sd->size = 0;
-        sd->field_start = 0;
-        sd->field_count = 0;
     }
     if (g_tok != TOK_LBRACE) return ty_make_struct((unsigned int)tag);
 
     sd = &g_structs[tag];
     sd->name = tn;
     sd->is_union = (unsigned char)is_union;
-    sd->field_start = (unsigned char)g_field_count;
-    sd->field_count = 0;
 
     lex_next();
     while (g_tok != TOK_RBRACE && g_tok != TOK_EOF) {
@@ -410,42 +405,74 @@ unsigned int parse_struct_or_union(int is_union) P1_FAST
                 unsigned int bw = (unsigned int)parse_const_expr();
                 unsigned char usz = ty_is_char(ft) ? 1 : 2;
                 unsigned char ubits = (unsigned char)(usz * 8);
+                unsigned int boff_u = 0;
+                unsigned char bbit_u = 0;
                 if (bw == 0) {
                     bf_active = 0; bf_bit = 0;
-                } else if (is_union) {
-                    if (fn[0]) {
-                        add_struct_field(sd, fn, ft, 0, 0, 0, 0,
-                                         (unsigned char)bw);
-                    }
-                    if (usz > max_sz) max_sz = usz;
                 } else {
-                    if (!bf_active || bf_unit_sz != usz ||
-                        (unsigned int)bf_bit + bw > ubits) {
-                        bf_unit_off = cur_off;
-                        bf_unit_sz = usz;
-                        bf_bit = 0;
-                        bf_active = 1;
-                        cur_off += usz;
+                    if (is_union) {
+                        if (usz > max_sz) max_sz = usz;
+                    } else {
+                        if (!bf_active || bf_unit_sz != usz ||
+                            (unsigned int)bf_bit + bw > ubits) {
+                            bf_unit_off = cur_off;
+                            bf_unit_sz = usz;
+                            bf_bit = 0;
+                            bf_active = 1;
+                            cur_off += usz;
+                        }
+                        boff_u = bf_unit_off;
+                        bbit_u = bf_bit;
+                        bf_bit = (unsigned char)(bf_bit + bw);
                     }
                     if (fn[0]) {
-                        add_struct_field(sd, fn, ft, bf_unit_off, 0, 0,
-                                         bf_bit, (unsigned char)bw);
+                        FieldDef *f = add_field((unsigned int)tag, fn, ft,
+                                                boff_u);
+                        if (f) {
+                            f->bit_off = bbit_u;
+                            f->bit_width = (unsigned char)bw;
+                        }
                     }
-                    bf_bit = (unsigned char)(bf_bit + bw);
                 }
                 if (!lex_match(TOK_COMMA)) break;
                 continue;
             }
 
             bf_active = 0; bf_bit = 0;
-            if (!fn[0]) { p1_err_msg("field"); break; }
-            fsz = (ft & TY_ARRAY) ? ty_arr_bytes(ft, alen, adim2)
-                                  : ty_size(ft);
-            add_struct_field(sd, fn, ft, is_union ? 0 : cur_off,
-                             alen, adim2, 0, 0);
+            fsz = 0;
+            if (!fn[0]) {
+                if (!ty_is_struct(ft) || (ft & TY_ARRAY)) {
+                    p1_err_msg("field");
+                    break;
+                }
+                {
+                    unsigned int itag = ty_struct_tag(ft);
+                    StructDef *in = &g_structs[itag];
+                    if (!in->name[0] && !(in->is_union & 2)) {
+                        unsigned int boff = is_union ? 0 : cur_off;
+                        FieldDef *pf = g_fields;
+                        while ((pf = next_fld(pf, itag)) != 0) {
+                            pf->owner = (unsigned char)tag;
+                            pf->offset += boff;
+                            pf++;
+                        }
+                        fsz = in->size;
+                        if (itag + 1 == g_struct_count) g_struct_count--;
+                    }
+                }
+            } else {
+                FieldDef *f = add_field((unsigned int)tag, fn, ft,
+                                        is_union ? 0 : cur_off);
+                fsz = (ft & TY_ARRAY) ? ty_arr_bytes(ft, alen, adim2)
+                                      : ty_size(ft);
+                if (f) {
+                    f->arr_len = alen;
+                    f->arr_dim2 = adim2;
+                }
+            }
             if (is_union) { if (fsz > max_sz) max_sz = fsz; }
             else cur_off += fsz;
-            if (!lex_match(TOK_COMMA)) break;
+            if (!fn[0] || !lex_match(TOK_COMMA)) break;
         }
         lex_expect(TOK_SEMI);
     }
@@ -659,7 +686,8 @@ static void parse_init_struct(unsigned int tag, int braced, int is_loc,
                               int base_off) P1_CALLEE
 {
     StructDef *sd;
-    unsigned int i = 0, cur_off = 0;
+    FieldDef *f = next_fld(g_fields, tag);
+    unsigned int cur_off = 0;
 
     if (tag >= g_struct_count) {
         if (braced) lex_expect(TOK_RBRACE);
@@ -667,10 +695,14 @@ static void parse_init_struct(unsigned int tag, int braced, int is_loc,
     }
     sd = &g_structs[tag];
 
-    while (i < sd->field_count) {
-        FieldDef *f = &g_fields[sd->field_start + i];
-        int foff = base_off + (int)f->offset;
+    while (f) {
+        int foff;
+        if (!(sd->is_union & 1) && f->offset < cur_off) {
+            f = next_fld(f + 1, tag);
+            continue;
+        }
         if (braced && g_tok == TOK_RBRACE) break;
+        foff = base_off + (int)f->offset;
         if (!is_loc && f->offset > cur_off) {
             ir_data_zero(f->offset - cur_off);
             cur_off = f->offset;
@@ -690,19 +722,20 @@ static void parse_init_struct(unsigned int tag, int braced, int is_loc,
                 unsigned char usz = ty_is_char(f->type) ? 1 : 2;
                 unsigned int accum = 0;
                 unsigned char b[2];
-                while (i < sd->field_count) {
-                    FieldDef *bf = &g_fields[sd->field_start + i];
+                while (f && f->bit_width && f->offset == uoff) {
                     unsigned int mask;
                     long v;
-                    if (bf->bit_width == 0 || bf->offset != uoff) break;
-                    if (braced && g_tok == TOK_RBRACE) { i++; continue; }
+                    if (braced && g_tok == TOK_RBRACE) {
+                        f = next_fld(f + 1, tag);
+                        continue;
+                    }
                     v = parse_const_expr();
-                    mask = (bf->bit_width >= 16) ? 0xFFFFU
-                                                 : ((1U << bf->bit_width) - 1U);
-                    accum |= (((unsigned int)v & mask) << bf->bit_off);
-                    i++;
-                    if (sd->is_union) break;
-                    if (i < sd->field_count && !(braced && g_tok == TOK_RBRACE)) {
+                    mask = (f->bit_width >= 16) ? 0xFFFFU
+                                                : ((1U << f->bit_width) - 1U);
+                    accum |= (((unsigned int)v & mask) << f->bit_off);
+                    f = next_fld(f + 1, tag);
+                    if (sd->is_union & 1) break;
+                    if (f && !(braced && g_tok == TOK_RBRACE)) {
                         if (!lex_match(TOK_COMMA)) break;
                     }
                 }
@@ -710,10 +743,7 @@ static void parse_init_struct(unsigned int tag, int braced, int is_loc,
                 b[1] = (unsigned char)((accum >> 8) & 0xFFU);
                 ir_data_bytes(b, usz);
                 cur_off += usz;
-                if (sd->is_union) break;
-                if (i < sd->field_count && braced && g_tok == TOK_COMMA) {
-                    lex_next();
-                }
+                if (sd->is_union & 1) break;
                 continue;
             }
         }
@@ -732,9 +762,9 @@ static void parse_init_struct(unsigned int tag, int braced, int is_loc,
             cur_off += ty_size(f->type);
         }
     next_field:
-        i++;
-        if (sd->is_union) break;
-        if (i >= sd->field_count) {
+        f = next_fld(f + 1, tag);
+        if (sd->is_union & 1) break;
+        if (!f) {
             if (braced) lex_match(TOK_COMMA);
             break;
         }
@@ -948,13 +978,17 @@ static void parse_local_decl(void)
             local_add(s_decl_name, t, SC_LOCAL, -g_local_bytes, 0, 0);
             ir_emit_u16(IR_ADJ_SP, (unsigned int)(-(int)bytes));
             if (lex_match(TOK_ASSIGN)) {
-                if (!g_no_emit) {
-                    ir_u8(IR_ZERO_LOC);
-                    ir_u16((unsigned int)(-g_local_bytes));
-                    ir_u16(bytes);
+                if (lex_match(TOK_LBRACE)) {
+                    if (!g_no_emit) {
+                        ir_u8(IR_ZERO_LOC);
+                        ir_u16((unsigned int)(-g_local_bytes));
+                        ir_u16(bytes);
+                    }
+                    parse_init_struct(ty_struct_tag(t), 1, 1, -g_local_bytes);
+                } else {
+                    ir_emit_u16(IR_ADDR_LOC, (unsigned int)(-g_local_bytes));
+                    parse_struct_copy(t);
                 }
-                parse_init_struct(ty_struct_tag(t), lex_match(TOK_LBRACE), 1,
-                                  -g_local_bytes);
             }
         } else {
             LocalSym *ls;

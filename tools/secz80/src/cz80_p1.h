@@ -27,11 +27,11 @@
 #define MAX_STR_LIT     80
 #define MAX_SYMS        192
 #define MAX_LOCALS      36
-#define MAX_MACROS      32
+#define MAX_MACROS      28
 #define NAME_POOL_SZ    2496
 #define LNAME_POOL_SZ   320
 #define MAX_STR_CAT     160
-#define MAX_STRUCTS     10
+#define MAX_STRUCTS     16
 #define MAX_FIELDS      48
 #define MAX_ENUMS       8
 #define MAX_TYPEDEFS    14
@@ -260,15 +260,6 @@ typedef struct {
     unsigned int  aux2;      /* p_flt_mask  (FUNC) or arr_dim2 (GLOBAL) */
 } Sym;
 
-/* Struct / union definition */
-typedef struct {
-    const char   *name;
-    unsigned int  size;
-    unsigned char is_union;
-    unsigned char field_start;
-    unsigned char field_count;
-} StructDef;
-
 /* Struct / union field entry */
 typedef struct {
     const char   *name;
@@ -278,7 +269,15 @@ typedef struct {
     unsigned int  arr_dim2;
     unsigned char bit_off;
     unsigned char bit_width;
+    unsigned char owner;
 } FieldDef;
+
+/* Struct / union definition */
+typedef struct {
+    const char   *name;
+    unsigned int  size;
+    unsigned char is_union;
+} StructDef;
 
 /* Enum constant entry */
 typedef struct {
@@ -501,6 +500,7 @@ unsigned int parse_ptr_stars(unsigned int t, unsigned int *d1,
                              unsigned int *d2) P1_CALLEE;
 int          is_type_token(unsigned int tok) P1_FAST;
 void         ir_convert_val(unsigned int dst_t, unsigned int src_t) P1_CALLEE;
+void         parse_struct_copy(unsigned int dst_t) P1_FAST;
 void         warn_implicit_conv(unsigned int dst_t, unsigned int src_t)
              P1_CALLEE;
 #ifdef P1_NEED_EXPR_H
