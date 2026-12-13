@@ -16,8 +16,9 @@ programs on CP/M 2.2, CP/M 3.0, and RomWBW (RC2014 / SC131) hardware:
    - Full ANSI C89 core + **C99-Lite** extensions: `int`, `char`, `short`,
      `unsigned`, 32-bit `long`, native IEEE-754 `float`/`double`,
      `_Bool`/`bool`, `struct`/`union` (including whole-struct/union `LDIR`
-     value assignment, inline nested named structs/unions, multi-level
-     anonymous structs/unions, and global/local brace initializers), `enum`
+     value assignment, pass-by-value, return-by-value, inline nested named
+     structs/unions, multi-level anonymous structs/unions, and global/local
+     brace initializers), `enum`
      with trailing comma, `typedef`, pointers, function pointers, general
      `sizeof(expr)`, `switch` (with dense jump tables), `goto`,
      `inline`/`restrict`, `//` comments, mixed decls/stmts,
@@ -35,8 +36,9 @@ programs on CP/M 2.2, CP/M 3.0, and RomWBW (RC2014 / SC131) hardware:
      output, and RomWBW Far-RAM banking), library archiver (`SEZAR.COM`),
      modular 90-module `LIBC.LIB` (buffered `FILE *`, `malloc`/`free`,
      `qsort`, `<ctype.h>`, `<stdarg.h>`, `<setjmp.h>`, `<fcntl.h>`,
-     `<unistd.h>`, `<hbios.h>`, `<z180.h>`, `<se_plugin.h>`), and 17-module
-     auto-linked `LIBFLOAT.LIB` with a hand-tuned Z80/Z180 assembly core.
+     `<unistd.h>`, `<hbios.h>`, `<z180.h>`, `<se_plugin.h>`), and 18-module
+     auto-linked `LIBFLOAT.LIB` with hand-tuned Z80 and Z180 `MLT` assembly
+     core routines.
    - Dual-target & self-hosting: identical C89 source builds both native CP/M
      `.COM` tools (`SEZ*.COM`), fast Linux host cross-tools (`sezcc`,
      `sezcpp`, `sezp1`, `sezcg`, `sezopt`, `sezas`, `sezld`, `sezar`), and
@@ -206,7 +208,7 @@ SECZ80 [options] FILE1.C [FILE2.C ...] [MOD.OBJ ...]
 | `-D SYM` / `-D SYM=VAL` | Define preprocessor macro (implies `-CPP`) |
 | `-I DRV:` / `-I dir` | Include search drive (CP/M) or directory (Linux) |
 | `-T DRV:` | Temporary work drive on CP/M (recommended: `-T B:`) |
-| `-Z180` / `-mz180` | Emit Z180 hardware `MLT`, `TST`, `IN0`/`OUT0`, `OTIMR` |
+| `-Z180` / `-mz180` | Z180 `MLT` + `f32_mul_z180`, `TST`, `IN0`/`OUT0` |
 | `-LFLOAT` / `-lfloat` | Force-link `LIBFLOAT.LIB` (auto-linked on float use) |
 | `-PRL` / `-prl` | Emit CP/M 3 page-relocatable `.PRL` binary |
 | `-MPRL` / `-mprl` | Build `SE.COM` Far-RAM `.PRL` plugin (`CRT0_PRL.OBJ`) |
@@ -287,10 +289,12 @@ page-relocatable `.PRL` with the 256-byte `SE.COM` plugin ABI header.
 ### 5.2 Standard & System Headers (`tools/secz80/include/`)
 
 `LIBC.LIB` contains **90 demand-linked `.OBJ` modules** and `LIBFLOAT.LIB`
-contains **17 demand-linked `.OBJ` modules** (with a hand-tuned Z80/Z180
-assembly core for `f32_add`, `f32_sub`, `f32_mul`, `f32_div`, `f32_cmp`,
-`f32_sqrt`, and `f32_conv`). Integer-only programs link zero `LIBFLOAT.LIB`
-bytes (`TINY.COM` = `45 B`, `HELLO.COM` = `124 B`).
+contains **18 demand-linked `.OBJ` modules** (with a hand-tuned Z80 assembly
+core for `f32_add`, `f32_sub`, `f32_mul`, `f32_div`, `f32_cmp`, `f32_sqrt`,
+and `f32_conv`, plus hardware `MLT`-accelerated `f32_mul_z180` selected
+automatically under `-Z180` / `-mz180` for a `2.64x` float multiply speedup
+while keeping Z80 builds free of Z180 opcodes). Integer-only programs link
+zero `LIBFLOAT.LIB` bytes (`TINY.COM` = `45 B`, `HELLO.COM` = `124 B`).
 
 - **`<stdio.h>`**: Buffered `FILE *` streams (`stdin`, `stdout`, `stderr`,
   `fopen`, `fclose`, `fflush`, `fread`, `fwrite`, `fgetc`, `fputc`, `ungetc`,
@@ -310,9 +314,9 @@ bytes (`TINY.COM` = `45 B`, `HELLO.COM` = `124 B`).
   `isspace`, `isupper`, `islower`, `isxdigit`, `isprint`, `ispunct`,
   `iscntrl`, `toupper`, `tolower`.
 - **`<math.h>` & `<float32.h>`**: Native 32-bit IEEE-754 single-precision
-  arithmetic (`f32_add`, `f32_sub`, `f32_mul`, `f32_div`, `f32_cmp`,
-  `f32_sqrt`, `sqrt`, `fabs`, `floor`, `ceil`, `fmod`, `ldexp`, `sin`,
-  `cos`, `tan`, `atan`, `atan2`, `exp`, `log`, `log10`, `pow`, `M_PI`).
+  arithmetic (`f32_add`, `f32_sub`, `f32_mul`, `f32_mul_z180`, `f32_div`,
+  `f32_cmp`, `f32_sqrt`, `sqrt`, `fabs`, `floor`, `ceil`, `fmod`, `ldexp`,
+  `sin`, `cos`, `tan`, `atan`, `atan2`, `exp`, `log`, `log10`, `pow`, `M_PI`).
 - **`<stdarg.h>` & `<setjmp.h>`**: `va_list`, `va_start`, `va_arg`,
   `va_end`; Z80 `jmp_buf`, `setjmp`, `longjmp`.
 - **`<fcntl.h>`, `<unistd.h>`, `<errno.h>`**: Low-level CP/M file
@@ -330,11 +334,14 @@ bytes (`TINY.COM` = `45 B`, `HELLO.COM` = `124 B`).
 
 ### 5.3 Z80/Z180 & C89 Language Extensions
 
-- **Whole-struct/union assignment & nested structs**: Supports `a = b`,
-  chained `a = b = c`, `(a = b).field`, ternary struct rvalues, inline
-  nested named `struct`/`union` definitions, and multi-level anonymous
-  nested `struct`/`union` declarations (compiles unmodified Dhrystone 2.1
-  `Rec_Type` via inline `LDIR`).
+- **Full ANSI C89 struct/union value semantics**: Supports whole-struct/union
+  `LDIR` assignment (`a = b`, `a = b = c`, `(a = b).field`, ternary struct
+  rvalues), pass-by-value (including odd-sized structs and indirect function
+  pointer calls), return-by-value (hidden first `sret` pointer with per-frame
+  disjoint temporaries supporting `f().x`, `f().v[g().i]`, `add(f(), g())`,
+  self-aliasing `p = swap(&p)`, recursion, and zero-leak loops), inline nested
+  named `struct`/`union` definitions, and multi-level anonymous nested
+  `struct`/`union` declarations (compiles unmodified Dhrystone 2.1 `Rec_Type`).
 - **`__banked` & `__far`**: Places `__banked` functions into 32 KB RomWBW
   Far-RAM banks with automatic Bank-0 `HB_BNKCALL` stubs (`>64 KB` programs)
   and reads/writes `__far` pointers across banks via `SYSBNKCPY`.
@@ -413,9 +420,10 @@ RomWBW emulator validation suites under `tests/`:
   `test_secz80_c99_lite.py`, `test_secz80_c89_argv.py`,
   `test_secz80_regressions.py`
 - Standard Library & Float: `test_secz80_stdlib.py`,
-  `test_secz80_phase3_float_diag.py`, `test_secz80_phase7c_libfloat.py`
+  `test_secz80_phase3_float_diag.py`, `test_secz80_phase7c_libfloat.py`,
+  `test_secz80_phase8b_z180_f32.py`
 - Optimizer, Extensions & Self-Hosting: `test_secz80_phase4_opt.py`,
   `test_secz80_phase5_ext.py`, `test_secz80_phase6_sec.py`,
   `test_secz80_phase6_selfhost.py`, `test_secz80_phase7a_structs.py`,
-  `test_secz80_phase7b_o2.py`
+  `test_secz80_phase7b_o2.py`, `test_secz80_phase8c_struct_abi.py`
 - Physical RC2014 HIL: `tests/hil/test_secz80_phase{1..5}_hil.py`

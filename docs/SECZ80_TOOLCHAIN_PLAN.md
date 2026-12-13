@@ -26,19 +26,19 @@ Next hardware.
 | `LIBFLOAT.LIB` (IEEE-754) | 9,863 B | — | — | Demand-linked |
 | `SECZ80.PRL` (SE Plugin) | 16,866 B | 5,376 B | Far 32 KB | +15,902 B |
 
-#### Post-Phase 7 Shipped Footprint (`make secz80`, `sccz80` / Self-Hosted S2)
+#### Post-Phase 8 Shipped Footprint (`make secz80`, `sccz80` / Self-Hosted S2)
 | Binary / Archive | On-Disk (`zcc`) | `zcc` CCP Headroom | Stage 2 Headroom |
 |---|---:|---:|---:|
 | `SECZ80.COM` (Driver) | 8,947 B | +36,190 B | +36,126 B |
 | `SEZCPP.COM` (Preproc) | 19,457 B | +12,934 B | +12,287 B |
-| `SEZP1.COM` (Pass 1 FE) | 43,994 B | +987 B | +1,220 B |
-| `SEZCG.COM` (Pass 2 CG) | 49,707 B | +396 B | +1,009 B |
+| `SEZP1.COM` (Pass 1 FE) | 44,539 B | +442 B | +588 B |
+| `SEZCG.COM` (Pass 2 CG) | 48,579 B | +1,524 B | +1,551 B |
 | `SEZOPT.COM` (`-O1/-O2`) | 39,462 B | +1,107 B | +3,340 B |
 | `SEZAS.COM` (Assembler) | 26,354 B | +2,532 B | +1,304 B |
 | `SEZLD.COM` (Linker) | 19,817 B | +9,048 B | +7,696 B |
 | `SEZAR.COM` (Archiver) | 6,268 B | +46,037 B | +46,075 B |
 | `LIBC.LIB` (90 modules) | 38,666 B | — | Demand-linked |
-| `LIBFLOAT.LIB` (17 mods) | 23,016 B | — | Z80 ASM core |
+| `LIBFLOAT.LIB` (18 mods) | 23,856 B | — | Z80+Z180 ASM |
 | `SECZ80.PRL` (SE Plugin) | 26,917 B | Far 32 KB | +9,070 B |
 
 ### 1.2 Primary Constraints
@@ -63,7 +63,7 @@ Next hardware.
 
 ## 2. Comparison Matrix: SECZ80 vs. Vintage & Modern Toolchains
 
-| Capability | Hi-Tech v3.09 | `z88dk`/`SDCC` | SECZ80 (Phase 7) | Status |
+| Capability | Hi-Tech v3.09 | `z88dk`/`SDCC` | SECZ80 (Phase 8) | Status |
 |---|---|---|---|---|
 | Native CP/M compilation | Yes | Cross-only | Yes (CCP-safe) | Done |
 | Dual Linux cross-tools | No | Yes | Yes (`sez*`) | Done |
@@ -84,6 +84,8 @@ Next hardware.
 | Whole-struct assign & nested | Yes | Yes | Yes (`LDIR`) | Phase 7A |
 | Dedicated `-O2` speed mode | `-O` | `-O3` | Beats Hi-Tech | Phase 7B |
 | Hand-tuned Z80 ASM `LIBFLOAT` | Yes | Yes | Bit-exact IEEE | Phase 7C |
+| Z180 `MLT` float multiply | No | Partial | `2.64x` (`-Z180`) | Phase 8B |
+| Struct pass/return by value | Yes | Yes | Full C89 ABI | Phase 8C |
 
 ---
 
@@ -373,6 +375,55 @@ Measured wall-clock `START -> END` runtime on RomWBW RC2014 at exact 7.3728 MHz
 | `dhry` | 3,787 | **3,946** | 10,387 | 14,364 | 2.6x smaller |
 | `dhry_unmod` | — | **3,927** | 10,387 | 14,364 | 2.6x smaller |
 | `f32` | 7,002 | **4,887** | 12,821 | 10,669 | 2.6x smaller |
+
+---
+
+### Phase 8 — Headroom Reclamation, Z180 Float `MLT` & Struct Value ABI [DONE]
+
+**Goal**: Reclaim comfortable CCP headroom in `SEZCG.COM`, accelerate `-Z180`
+floating-point multiplication with hardware `MLT`, and complete ANSI C89
+aggregate value semantics (struct/union pass-by-value and return-by-value).
+
+**Concrete Deliverables**:
+1. **Phase 8A — `SEZCG.COM` Table-Driven IR Decoder**:
+   - Replaced duplicated 50-case `skip_ir_op()` and `buffer_one_op()` switches
+     in `tools/secz80/src/czcg_main.c` with a compact 75-byte `s_ir_fmt[0x4B]`
+     payload format table.
+   - Reclaimed `+1,239 B` on `zcc` `SEZCG.COM` (`+396 B -> +1,635 B`) and
+     `+791 B` on Stage 2 `SEZCG.COM` (`+1,009 B -> +1,800 B`), maintaining
+     `+1,524 B` (`zcc`) / `+1,551 B` (Stage 2) even after Phases 8B and 8C.
+2. **Phase 8B — `-Z180` Hardware `MLT` IEEE-754 Multiply (`f32_mul_z180`)**:
+   - Added `tools/secz80/libfloat/f32_mulz.c` (`434 B` code, `10 B` BSS) using
+     9 hardware `MLT` instructions with exact guard/round/sticky tracking and
+     IEEE-754 round-to-nearest-even parity against `f32_mul`.
+   - Dispatched float `*` in `SEZCG` to `_f32_mul_z180` (`RT3_FMULZ`) when
+     `IR_FLG_Z180` is set and `_f32_mul` otherwise (zero Z180 opcodes ever
+     linked into pure Z80 programs via demand-linked `LIBFLOAT.LIB`, 18 mods).
+   - Measured cycle-accurate Z180 T-states (`z88dk-ticks -mz180`, steady-state
+     `pi * e` minus call/loop baseline):
+     - Software Z80 `f32_mul` on Z180: `3,602.4 T/mul`
+     - Hardware `MLT` `f32_mul_z180` on Z180: **`1,363.4 T/mul`** (**`2.64x`
+       faster**, saving `2,239.0 T/mul`).
+   - Verified by `tests/test_secz80_phase8b_z180_f32.py` (100/100 bit-exact
+     IEEE-754 vectors across Z80/Z180, `>= 2.0x` speedup gate, and 100%
+     byte-for-byte native CP/M `SECZ80 -Z180 -O2` parity).
+3. **Phase 8C — ANSI C89 Struct/Union Pass-by-Value & Return-by-Value**:
+   - Added `IR_PUSH_STRUCT` (`0x3B`) and `IR_SRET_ADDR` (`0x3C`) in
+     `cz80_ir.h` and `czcg_main.c`.
+   - Implemented struct/union pass-by-value (`parse_call`,
+     `parse_indirect_call`, `parse_func_def` with cached `s_psizes[]`) and
+     odd-byte stack cleanup (`INC SP`) in `emit_clean_stack` /
+     `emit_func_epilogue`.
+   - Implemented hidden first `sret` pointer return-by-value with a dedicated
+     per-function `s_sret_sz` frame arena below `IX` (`adj_ix_off()`),
+     expression-depth-scoped `s_sret_cur` reuse, and expanded `IR_ADDR_LOC` /
+     `find_or_add_slot` overlap guards for mutated struct/union parameters —
+     guaranteeing zero aliasing (`p = swap(&p)`), safe nested/chained rvalue
+     calls (`add(make(), make())`, `f().v[g().x]`), full recursion, and zero
+     stack growth in loops.
+   - Verified by `tests/test_secz80_phase8c_struct_abi.py` (17 checks across
+     `-O0`/`-O1`/`-O2` vs. `gcc -std=c89` and 100% byte-for-byte native CP/M
+     parity, `NAT8C.COM = 5,421 B`).
 
 ---
 

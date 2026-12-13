@@ -16,10 +16,10 @@ CP/M 3.0, and RomWBW (RC2014 / SC131) Z80 and Z180 computers:
                  and chains straight to Z80ASM.PRL via [B] Build+Assemble.
 
 Both targets emit Zilog Z80/Z180 code with CCP-safe stacks (0D000H) so programs
-return cleanly to the CP/M prompt. SECZ80 supports whole-struct assignment,
-nested/anonymous structs, native IEEE-754 float/double (hand-tuned Z80 assembly
-LIBFLOAT.LIB), -O2 speed optimization, __banked/__far >64KB programs, -G source
-debugging (Z80DBG.PRL), and -MPRL C-authored SE.COM plugins.
+return cleanly to the CP/M prompt. SECZ80 supports full ANSI C89 struct value
+semantics (assign/pass/return, nested/anonymous structs), native IEEE-754 float
+(Z80 & Z180 MLT ASM LIBFLOAT.LIB), -O2 speed mode, __banked/__far >64KB, -G
+source debugging (Z80DBG.PRL), and -MPRL C-authored SE.COM plugins.
 
 
 2. BUILDING & DEPLOYING TO CP/M
@@ -88,7 +88,7 @@ Edit-compile-assemble-run workflow:
   -D SYM[=VAL]     Define preprocessor macro (automatically enables -CPP)
   -I DRV:          Header search drive on CP/M (e.g. -I J:)
   -T DRV:          Temporary file drive on CP/M (recommended: -T B:)
-  -Z180            Emit Z180 MLT, TST, IN0/OUT0, and OTIMR instructions
+  -Z180            Emit Z180 MLT (incl. f32_mul_z180), TST, IN0/OUT0, OTIMR
   -LFLOAT          Force-link LIBFLOAT.LIB (auto-linked on float use)
   -PRL             Emit CP/M 3 page-relocatable .PRL output
   -MPRL / -MOVL    Build SE.COM C plugin (.PRL Far RAM / .OVL 4KB Bank 0)
@@ -127,7 +127,7 @@ Linux host cross-tools use the same pipeline:
 5. HEADERS, LIBRARIES & Z80/Z180 EXTENSIONS
 --------------------------------------------------------------------------------
 Predefined macros: __SECZ80__=1, __CPM__=1, __Z180__=1 (-Z180), __LINE/FILE__.
-LIBC.LIB (90 demand-linked mods) + LIBFLOAT.LIB (17 mods, Z80 ASM core).
+LIBC.LIB (90 demand-linked mods) + LIBFLOAT.LIB (18 mods, Z80+Z180 ASM core).
 
   STDIO.H   : FILE *, fopen, fclose, fread, fwrite, fgetc, fputc, fgets, fputs,
               fseek, ftell, printf/fprintf/sprintf/snprintf (auto %f), sscanf
@@ -146,7 +146,7 @@ LIBC.LIB (90 demand-linked mods) + LIBFLOAT.LIB (17 mods, Z80 ASM core).
   SE_PLUGI.H: SE.COM C plugin ABI wrappers for -MPRL / -MOVL builds
 
 Language & Z80 extensions:
-  struct/union   : Whole-struct LDIR copy, nested & anonymous structs/unions
+  struct/union   : LDIR assign, pass/return by value, nested/anonymous structs
   __banked/__far : RomWBW >64KB banked functions & cross-bank Far pointers
   __fastcall     : Pass single 16-bit argument directly in HL
   __callee       : Callee-cleaned stack frames for compact hot routines
