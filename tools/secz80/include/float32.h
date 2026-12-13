@@ -35,6 +35,7 @@ f32_t         f32_abs(f32_t a);
 f32_t         f32_add(f32_t a, f32_t b);
 f32_t         f32_sub(f32_t a, f32_t b);
 f32_t         f32_mul(f32_t a, f32_t b);
+f32_t         f32_mul_z180(f32_t a, f32_t b);
 f32_t         f32_div(f32_t a, f32_t b);
 int           f32_cmp(f32_t a, f32_t b);
 f32_t         f32_sqrt(f32_t a);

@@ -69,6 +69,7 @@
 #define RT3_FF2L        0x1000
 #define RT3_FF2UL       0x2000
 #define RT3_FFMT        0x4000
+#define RT3_FMULZ       0x8000
 
 /* Runtime extern bitmask 4 (Far-RAM + compact frame/compare helpers) */
 #define RT4_FLD8        0x0001
@@ -995,7 +996,11 @@ static void emit_binop_ex(unsigned char bop, unsigned char ty, int pop_de,
         } else if (bop == IR_BOP_SUB) {
             s_rt3 |= RT3_FSUB; emit_f32_bin("_f32_sub", IR_T_F32);
         } else if (bop == IR_BOP_MUL) {
-            s_rt3 |= RT3_FMUL; emit_f32_bin("_f32_mul", IR_T_F32);
+            if (s_flags & IR_FLG_Z180) {
+                s_rt3 |= RT3_FMULZ; emit_f32_bin("_f32_mul_z180", IR_T_F32);
+            } else {
+                s_rt3 |= RT3_FMUL; emit_f32_bin("_f32_mul", IR_T_F32);
+            }
         } else if (bop == IR_BOP_DIV) {
             s_rt3 |= RT3_FDIV; emit_f32_bin("_f32_div", IR_T_F32);
         } else {
@@ -3508,7 +3513,7 @@ static int run_pass2(const char *in_path)
         "@add @sub @mul @div @cmp @neg "
         "@from_int @from_uint @from_long @from_ulong "
         "@to_int @to_uint @to_long @to_ulong "
-        "_printf_float_on");
+        "_printf_float_on @mul_z180");
     emit_rt_ext_list(s_rt4,
         "_~far_ld8 _~far_ld16 _~far_ld32 _~far_st8 _~far_st16 _~far_st32 "
         "~ent_ix ~ent_ixy ~ret_ix ~ret_ixy ~scmp_k ~ldix ~ldixp ~ldixa "
