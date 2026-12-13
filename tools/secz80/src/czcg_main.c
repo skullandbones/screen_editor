@@ -1828,95 +1828,71 @@ static int fb_copy_str(void)
     return fb_copy_bytes((unsigned int)len);
 }
 
+/* Compact IR opcode payload format table (shared by skip & buffer)
+ * 0..6: N bytes; 0x10+N: str + N bytes; 0x20+N: N bytes + str;
+ * 0x30: IR_SWITCH; 0x31: IR_STR_DEF; 0x32: IR_DATA_BYTES; 0xFF: invalid */
+static const unsigned char s_ir_fmt[0x4B] = {
+    0xFF, 0x15, 0x06, 0x02, 0x03, 0x02, 0x10, 0x30,
+    0x10, 0x02, 0x13, 0x02, 0xFF, 0xFF, 0xFF, 0xFF,
+    0x02, 0x04, 0x02, 0x10, 0x10, 0x02, 0x04, 0x03,
+    0x21, 0x21, 0x03, 0x03, 0x01, 0x01, 0x03, 0x03,
+    0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0x02, 0x02, 0x03, 0x02, 0x01, 0x01, 0x02, 0x01,
+    0x02, 0x02, 0x14, 0x03, 0x04, 0x01, 0x00, 0x10,
+    0x01, 0x01, 0x02, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0x22, 0x31, 0x10, 0x32, 0x02, 0x23, 0x00, 0x12,
+    0x10, 0x21, 0x04
+};
+
+/* Skip any IR opcode payload during Pass 1/Pass 2 */
+static int skip_ir_op(unsigned char op)
+{
+    unsigned char fmt;
+    unsigned int u1, u2;
+    if (op >= sizeof(s_ir_fmt) || (fmt = s_ir_fmt[op]) == 0xFF) {
+        s_ir_err = 1;
+        return 0;
+    }
+    if (fmt <= 6) return fmt ? skip_bytes(fmt) : 1;
+    if (fmt < 0x20) {
+        return skip_str() && ((fmt & 15) ? skip_bytes(fmt & 15) : 1);
+    }
+    if (fmt < 0x30) return skip_bytes(fmt & 15) && skip_str();
+    if (fmt == 0x30) {
+        if (!skip_bytes(4) || !rd_u16(&u1)) return 0;
+        return skip_bytes(u1 * 4);
+    }
+    if (fmt == 0x31) {
+        if (!rd_u16(&u1) || !rd_u16(&u2)) return 0;
+        return skip_bytes(u2);
+    }
+    if (!rd_u16(&u1)) return 0;
+    return skip_bytes(u1);
+}
+
 static int buffer_one_op(unsigned char op)
 {
-    unsigned int u1, u2;
+    unsigned char fmt;
+    unsigned int u1;
+    if (op >= 0x40 && op != IR_BUILTIN_REF) return skip_ir_op(op);
+    if (op == IR_FUNC_BEGIN || op >= sizeof(s_ir_fmt) ||
+        (fmt = s_ir_fmt[op]) == 0xFF) {
+        s_ir_err = 1;
+        return 0;
+    }
     if (s_op_cnt >= CG_MAX_OPS || s_fbuf_len + CG_OP_GUARD > CG_FBUF_SZ) {
         return 0;
     }
     s_op_off[s_op_cnt++] = s_fbuf_len;
     if (!fb_push_u8(op)) return 0;
-    switch (op) {
-    case IR_FUNC_END:   return fb_copy_bytes(6);
-    case IR_LABEL:
-    case IR_DBG_LINE:
-    case IR_ADJ_SP:
-    case IR_SYNC_SP:
-    case IR_CONST16:
-    case IR_STR_ADDR:
-    case IR_ADDR_LOC:
-    case IR_ADD_CONST:
-    case IR_SUB_CONST:
-    case IR_PTR_DIFF:
-    case IR_STRUCT_COPY:return fb_copy_bytes(2);
-    case IR_JP:
-    case IR_LOAD_LOC:
-    case IR_STORE_LOC:
-    case IR_REG_PARAM:
-    case IR_BF_LOAD:
-    case IR_BF_STORE:
-    case IR_SCALE16:
-    case IR_CALL_IND:   return fb_copy_bytes(3);
-    case IR_DECL_LOC:
-    case IR_CONST32:
-    case IR_ZERO_LOC:   return fb_copy_bytes(4);
-    case IR_ASM_LINE:
-    case IR_DBG_FILE:
-    case IR_FN_ADDR:
-    case IR_ADDR_GLOB:
-    case IR_CONST_F32:
-    case IR_BUILTIN_REF:return fb_copy_str();
-    case IR_LOAD_GLOB:
-    case IR_STORE_GLOB: return fb_copy_bytes(1) && fb_copy_str();
-    case IR_DBG_VAR:    return fb_copy_str() && fb_copy_bytes(3);
-    case IR_CALL:       return fb_copy_str() && fb_copy_bytes(4);
-    case IR_LOAD_IND:
-    case IR_STORE_IND:
-    case IR_LOAD_FAR:
-    case IR_STORE_FAR:
-    case IR_POP_BC:
-    case IR_WIDEN32:
-    case IR_PROM_STK32:
-    case IR_TEST:
-    case IR_CONV_FLT:   return fb_copy_bytes(1);
-    case IR_NARROW:
-    case IR_UNARY:
-    case IR_BINOP:      return fb_copy_bytes(2);
-    case IR_PUSH16:
-    case IR_PUSH32:
-    case IR_POP16_DE:
-    case IR_POP32:
-    case IR_EX_DE_HL:
-    case IR_POST_IND16:
-    case IR_POST_IND32:
-    case IR_FLT_FMT:    return 1;
-    case IR_SWITCH:
-        if (!fb_copy_bytes(6)) return 0;
-        u1 = fb_u16(s_fbuf_len - 2);
-        return fb_copy_bytes(u1 * 4);
-    default:
-        /* Pass 2 ops interleaved in stream: skip cleanly */
-        s_op_cnt--;
-        s_fbuf_len = s_op_off[s_op_cnt];
-        if (op == IR_SYM_VIS) return skip_bytes(2) && skip_str();
-        if (op == IR_STR_DEF) {
-            if (!rd_u16(&u1) || !rd_u16(&u2)) return 0;
-            return skip_bytes(u2);
-        }
-        if (op == IR_DATA_BEGIN) return skip_str();
-        if (op == IR_DATA_BYTES) {
-            if (!rd_u16(&u1)) return 0;
-            return skip_bytes(u1);
-        }
-        if (op == IR_DATA_ZERO) return skip_bytes(2);
-        if (op == IR_DATA_SYM) return skip_bytes(3) && skip_str();
-        if (op == IR_DATA_END) return 1;
-        if (op == IR_BSS_DEF) return skip_str() && skip_bytes(2);
-        if (op == IR_DATA_F32) return skip_bytes(1) && skip_str();
-        if (op == IR_DATA_I2F) return skip_bytes(4);
-        s_ir_err = 1;
-        return 0;
+    if (fmt <= 6) return fmt ? fb_copy_bytes(fmt) : 1;
+    if (fmt < 0x20) {
+        return fb_copy_str() && ((fmt & 15) ? fb_copy_bytes(fmt & 15) : 1);
     }
+    if (fmt < 0x30) return fb_copy_bytes(fmt & 15) && fb_copy_str();
+    if (!fb_copy_bytes(6)) return 0;
+    u1 = fb_u16(s_fbuf_len - 2);
+    return fb_copy_bytes(u1 * 4);
 }
 
 /* Check if op k starts an inlined Z180 constant-port inp(port) call */
@@ -3373,87 +3349,6 @@ static void emit_func_ir(int emit_pro)
         lhs_s8 = next_s8;
         k++;
         if (s_ir_err || s_out.err) break;
-    }
-}
-
-/* Skip any IR opcode payload during Pass 2 */
-static int skip_ir_op(unsigned char op)
-{
-    unsigned int u1, u2;
-    unsigned char b1;
-    switch (op) {
-    case IR_FUNC_BEGIN: return skip_str() && skip_bytes(5);
-    case IR_FUNC_END:   return skip_bytes(6);
-    case IR_LABEL:
-    case IR_DBG_LINE:   return skip_bytes(2);
-    case IR_DBG_FILE:   return skip_str();
-    case IR_DBG_VAR:    return skip_str() && skip_bytes(3);
-    case IR_JP:         return skip_bytes(3);
-    case IR_ADJ_SP:
-    case IR_SYNC_SP:    return skip_bytes(2);
-    case IR_ASM_LINE:   return skip_str();
-    case IR_SWITCH:
-        if (!skip_bytes(4) || !rd_u16(&u1)) return 0;
-        return skip_bytes(u1 * 4);
-    case IR_CONST16:    return skip_bytes(2);
-    case IR_CONST32:    return skip_bytes(4);
-    case IR_STR_ADDR:   return skip_bytes(2);
-    case IR_FN_ADDR:    return skip_str();
-    case IR_ADDR_GLOB:  return skip_str();
-    case IR_ADDR_LOC:   return skip_bytes(2);
-    case IR_DECL_LOC:   return skip_bytes(4);
-    case IR_REG_PARAM:  return skip_bytes(3);
-    case IR_LOAD_GLOB:
-    case IR_STORE_GLOB: return rd_u8(&b1) && skip_str();
-    case IR_LOAD_LOC:
-    case IR_STORE_LOC:  return skip_bytes(3);
-    case IR_LOAD_IND:
-    case IR_STORE_IND:
-    case IR_LOAD_FAR:
-    case IR_STORE_FAR:  return skip_bytes(1);
-    case IR_BF_LOAD:
-    case IR_BF_STORE:   return skip_bytes(3);
-    case IR_PUSH16:
-    case IR_PUSH32:
-    case IR_POP16_DE:
-    case IR_POP32:
-    case IR_EX_DE_HL:
-    case IR_POST_IND16:
-    case IR_POST_IND32: return 1;
-    case IR_POP_BC:     return skip_bytes(1);
-    case IR_ADD_CONST:
-    case IR_SUB_CONST:
-    case IR_PTR_DIFF:
-    case IR_STRUCT_COPY:return skip_bytes(2);
-    case IR_SCALE16:    return skip_bytes(3);
-    case IR_WIDEN32:
-    case IR_PROM_STK32:
-    case IR_TEST:       return skip_bytes(1);
-    case IR_NARROW:
-    case IR_UNARY:
-    case IR_BINOP:      return skip_bytes(2);
-    case IR_CALL:       return skip_str() && skip_bytes(4);
-    case IR_CALL_IND:   return skip_bytes(3);
-    case IR_ZERO_LOC:   return skip_bytes(4);
-    case IR_CONV_FLT:   return skip_bytes(1);
-    case IR_FLT_FMT:    return 1;
-    case IR_CONST_F32:  return skip_str();
-    case IR_SYM_VIS:    return skip_bytes(2) && skip_str();
-    case IR_STR_DEF:
-        if (!rd_u16(&u1) || !rd_u16(&u2)) return 0;
-        return skip_bytes(u2);
-    case IR_DATA_BEGIN: return skip_str();
-    case IR_DATA_BYTES:
-        if (!rd_u16(&u1)) return 0;
-        return skip_bytes(u1);
-    case IR_DATA_ZERO:  return skip_bytes(2);
-    case IR_DATA_SYM:   return skip_bytes(3) && skip_str();
-    case IR_DATA_END:   return 1;
-    case IR_BSS_DEF:    return skip_str() && skip_bytes(2);
-    case IR_BUILTIN_REF:return skip_str();
-    case IR_DATA_F32:   return rd_u8(&b1) && skip_str();
-    case IR_DATA_I2F:   return skip_bytes(4);
-    default:            s_ir_err = 1; return 0;
     }
 }
 
