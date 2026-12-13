@@ -318,10 +318,13 @@ def build_stage1_host(stage1_dir, verbose=True):
         m["path"] = out_com
         m["sha256"] = sha256_file(out_com)
         m["size"] = os.path.getsize(out_com)
-        if m["bss_end"] > 0xCF00:
+        min_head = 512 if com_name == "SEZP1.COM" else 256
+        max_bss = 0xD000 - min_head
+        if m["bss_end"] > max_bss:
             raise RuntimeError(
                 f"Stage 1 {com_name} CCP headroom FAIL: "
-                f"BSS_END=0x{m['bss_end']:04X} > 0xCF00"
+                f"BSS_END=0x{m['bss_end']:04X} > 0x{max_bss:04X} "
+                f"(need >= +{min_head} B)"
             )
         results[com_name] = m
         if verbose:
@@ -511,10 +514,13 @@ def build_stage_native(stage_num, tool_dir, out_dir, img_file,
         m["exact_size"] = exact_sz
         m["sha256"] = hashlib.sha256(raw[:exact_sz]).hexdigest()
         m["sha256_raw"] = hashlib.sha256(raw).hexdigest()
-        if m["bss_end"] > 0xCF00:
+        min_head = 512 if com_name == "SEZP1.COM" else 256
+        max_bss = 0xD000 - min_head
+        if m["bss_end"] > max_bss:
             raise RuntimeError(
                 f"{pfx} {com_name} CCP headroom FAIL: "
-                f"BSS_END=0x{m['bss_end']:04X} > 0xCF00"
+                f"BSS_END=0x{m['bss_end']:04X} > 0x{max_bss:04X} "
+                f"(need >= +{min_head} B)"
             )
         results[com_name] = m
         if verbose:

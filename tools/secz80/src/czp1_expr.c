@@ -668,26 +668,21 @@ static unsigned int parse_call(const char *name, Sym *s)
                 if (s->aux2 & 1U) ir_convert_val(TY_FLOAT, at);
                 else if (s->aux1 & 1U) ir_convert_val(TY_LONG, at);
                 else if (ty_is_float(at)) ir_convert_val(TY_INT, at);
-            } else if (s && arg_idx < 16 &&
-                       (s->aux2 & (1U << arg_idx))) {
-                ir_convert_val(TY_FLOAT, at);
-                ir_emit_op(IR_PUSH32);
-                pbytes += 4;
-            } else if (s && arg_idx < 16 &&
-                       (s->aux1 & (1U << arg_idx))) {
-                ir_convert_val(TY_LONG, at);
-                ir_emit_op(IR_PUSH32);
-                pbytes += 4;
-            } else if (s && arg_idx < (unsigned int)(s->nparams & NP_MASK)) {
-                if (ty_is_float(at)) ir_convert_val(TY_INT, at);
-                ir_emit_op(IR_PUSH16);
-                pbytes += 2;
-            } else if (ty_is_32(at)) {
-                ir_emit_op(IR_PUSH32);
-                pbytes += 4;
             } else {
-                ir_emit_op(IR_PUSH16);
-                pbytes += 2;
+                unsigned char is32 = 0;
+                if (s && arg_idx < 16 && (s->aux2 & (1U << arg_idx))) {
+                    ir_convert_val(TY_FLOAT, at);
+                    is32 = 1;
+                } else if (s && arg_idx < 16 && (s->aux1 & (1U << arg_idx))) {
+                    ir_convert_val(TY_LONG, at);
+                    is32 = 1;
+                } else if (s && arg_idx < (unsigned int)(s->nparams & NP_MASK)) {
+                    if (ty_is_float(at)) ir_convert_val(TY_INT, at);
+                } else if (ty_is_32(at)) {
+                    is32 = 1;
+                }
+                if (is32) { ir_push32(); pbytes += 4; }
+                else { ir_push16(); pbytes += 2; }
             }
             arg_idx++;
             if (!lex_match(TOK_COMMA)) break;
@@ -723,13 +718,8 @@ static unsigned int parse_indirect_call(void)
     if (g_tok != TOK_RPAREN) {
         for (;;) {
             unsigned int at = parse_assign();
-            if (ty_is_32(at)) {
-                ir_emit_op(IR_PUSH32);
-                pbytes += 4;
-            } else {
-                ir_emit_op(IR_PUSH16);
-                pbytes += 2;
-            }
+            push_val(at);
+            pbytes += ty_is_32(at) ? 4 : 2;
             if (!lex_match(TOK_COMMA)) break;
         }
     }
@@ -746,14 +736,10 @@ static unsigned int parse_indirect_call(void)
 
 static void lval_init(LVal *lv) P1_FAST
 {
-    lv->kind = LV_NONE;
+    unsigned char *p = (unsigned char *)lv;
+    unsigned char n = (unsigned char)sizeof(LVal);
+    while (n--) *p++ = 0;
     lv->type = TY_INT;
-    lv->offset = 0;
-    lv->arr_dim2 = 0;
-    lv->sizeof_ov = 0;
-    lv->bit_off = 0;
-    lv->bit_width = 0;
-    lv->loc = 0;
     lv->name = "";
 }
 
@@ -830,7 +816,7 @@ static unsigned int parse_primary(LVal *lv) P1_FAST
             do_ind_call:
                 ir_load_lval(lv);
                 lv->kind = LV_NONE;
-                ir_emit_op(IR_PUSH16);
+                ir_push16();
                 return parse_indirect_call();
             }
             if (!gs && !g_no_emit) {
@@ -911,21 +897,23 @@ static unsigned int parse_primary(LVal *lv) P1_FAST
 
 static void emit_incdec(LVal *lv, int is_inc, int is_post) P1_CALLEE
 {
+    unsigned int t = lv->type;
+    unsigned char lk = lv->kind;
     unsigned int step = 1;
-    if (ty_ptr_depth(lv->type) > 0) {
-        step = lv->arr_dim2 ? lv->arr_dim2 * ty_elem_size(lv->type)
-                            : ty_elem_size(lv->type);
+    if (ty_ptr_depth(t) > 0) {
+        step = lv->arr_dim2 ? lv->arr_dim2 * ty_elem_size(t)
+                            : ty_elem_size(t);
     }
 
-    if (ty_is_32(lv->type)) {
-        if (lv->kind == LV_INDIRECT) ir_emit_op(IR_PUSH16);
+    if (ty_is_32(t)) {
+        if (lk == LV_INDIRECT) ir_push16();
         ir_load_lval(lv);
-        if (is_post) ir_emit_op(IR_PUSH32);
-        ir_emit_op(IR_PUSH32);
-        ir_emit_u32(IR_CONST32, ty_is_float(lv->type) ? 0x3F800000UL : 1UL);
+        if (is_post) ir_push32();
+        ir_push32();
+        ir_emit_u32(IR_CONST32, ty_is_float(t) ? 0x3F800000UL : 1UL);
         ir_emit_u8_u8(IR_BINOP, is_inc ? IR_BOP_ADD : IR_BOP_SUB,
-                      ty_to_ir(lv->type));
-        if (lv->kind == LV_INDIRECT && is_post) {
+                      ty_to_ir(t));
+        if (lk == LV_INDIRECT && is_post) {
             ir_emit_op(IR_POST_IND32);
             ir_store_lval(lv);
             ir_emit_op(IR_POP32);
@@ -937,7 +925,7 @@ static void emit_incdec(LVal *lv, int is_inc, int is_post) P1_CALLEE
         return;
     }
 
-    if (lv->kind == LV_INDIRECT) {
+    if (lk == LV_INDIRECT) {
         ir_push16();
         ir_load_lval(lv);
         if (is_post) ir_emit_op(IR_POST_IND16);
@@ -947,7 +935,7 @@ static void emit_incdec(LVal *lv, int is_inc, int is_post) P1_CALLEE
     }
     if (is_inc) ir_add_c(step);
     else ir_emit_u16(IR_SUB_CONST, step);
-    if (lv->bit_width == 0) ir_narrow_type(lv->type, lv->type);
+    if (lv->bit_width == 0) ir_narrow_type(t, t);
     ir_store_lval(lv);
     if (is_post) {
         ir_emit_op(IR_POP16_DE);
@@ -997,25 +985,28 @@ static unsigned int parse_member_access(unsigned int t, LVal *lv,
         ir_add_c(f->offset);
         lv->kind = LV_INDIRECT;
     }
-    lv->type = f->type;
-    lv->bit_off = f->bit_off;
-    lv->bit_width = f->bit_width;
-    lv->arr_dim2 = f->arr_dim2;
+    {
+        unsigned int ft = f->type;
+        lv->type = ft;
+        lv->bit_off = f->bit_off;
+        lv->bit_width = f->bit_width;
+        lv->arr_dim2 = f->arr_dim2;
 
-    if (f->bit_width > 0) {
-        if (lv->kind == LV_LOCAL) {
-            ir_addr_lval(lv);
-            lv->kind = LV_INDIRECT;
+        if (f->bit_width > 0) {
+            if (lv->kind == LV_LOCAL) {
+                ir_addr_lval(lv);
+                lv->kind = LV_INDIRECT;
+            }
+            return ft;
         }
-        return f->type;
+        if (f->arr_len > 0) {
+            if (lv->kind != LV_INDIRECT) ir_addr_lval(lv);
+            lv->kind = LV_NONE;
+            lv->sizeof_ov = ty_arr_bytes(ft, f->arr_len, f->arr_dim2);
+            return ft & ~TY_ARRAY;
+        }
+        return ft;
     }
-    if (f->arr_len > 0) {
-        if (lv->kind != LV_INDIRECT) ir_addr_lval(lv);
-        lv->kind = LV_NONE;
-        lv->sizeof_ov = ty_arr_bytes(f->type, f->arr_len, f->arr_dim2);
-        return f->type & ~TY_ARRAY;
-    }
-    return f->type;
 }
 
 static unsigned int parse_postfix_tail(unsigned int t, LVal *lv) P1_CALLEE
@@ -1066,7 +1057,7 @@ static unsigned int parse_postfix_tail(unsigned int t, LVal *lv) P1_CALLEE
                    (t & TY_BASE_MASK) == TY_FUNCPTR) {
             if (lv->kind != LV_NONE) { ir_load_lval(lv); lv->kind = LV_NONE; }
             lv->sizeof_ov = 0;
-            ir_emit_op(IR_PUSH16);
+            ir_push16();
             t = parse_indirect_call();
         } else if (g_tok == TOK_INC || g_tok == TOK_DEC) {
             int is_inc = (g_tok == TOK_INC);
@@ -1453,60 +1444,61 @@ void parse_struct_copy(unsigned int dst_t) P1_FAST
 static unsigned int parse_assign_op(unsigned int lt, LVal *lv) P1_CALLEE
 {
     unsigned char op = g_tok;
-    unsigned int rt;
+    unsigned int rt, t;
     lex_next();
     if (lv->kind == LV_NONE) {
         p1_err_msg("lval");
         parse_assign();
         return lt;
     }
-    if (op == TOK_ASSIGN && ty_is_struct(lv->type)) {
+    t = lv->type;
+    if (op == TOK_ASSIGN && ty_is_struct(t)) {
         if (lv->kind == LV_FAR) p1_err_msg("struct");
         else ir_addr_lval(lv);
-        parse_struct_copy(lv->type);
+        parse_struct_copy(t);
         lv->kind = LV_NONE;
-        return lv->type;
+        return t;
     }
     if (lv->kind == LV_INDIRECT) ir_push16();
     else if (lv->kind == LV_FAR) ir_push32();
     if (op == TOK_ASSIGN) {
         rt = parse_assign();
         if (lv->bit_width == 0) {
-            warn_implicit_conv(lv->type, rt);
-            ir_convert_val(lv->type, rt);
+            warn_implicit_conv(t, rt);
+            ir_convert_val(t, rt);
         }
     } else {
         unsigned char bop = compound_to_bop(op);
         ir_load_lval(lv);
-        push_val(lv->type);
+        push_val(t);
         rt = parse_assign();
-        if (ty_is_float(lv->type) || ty_is_float(rt)) {
-            promote_binary_flt(lv->type, rt);
+        if (ty_is_float(t) || ty_is_float(rt)) {
+            promote_binary_flt(t, rt);
             ir_emit_u8_u8(IR_BINOP, bop, IR_T_F32);
-            if (!ty_is_float(lv->type) && lv->bit_width == 0) {
-                ir_convert_val(lv->type, TY_FLOAT);
+            if (!ty_is_float(t) && lv->bit_width == 0) {
+                ir_convert_val(t, TY_FLOAT);
             }
         } else {
-            if (ty_is_far_ptr(lv->type)) {
-                emit_far_scale(rt, ty_elem_size(lv->type));
-            } else if (ty_is_long(lv->type)) {
+            if (ty_is_far_ptr(t)) {
+                emit_far_scale(rt, ty_elem_size(t));
+            } else if (ty_is_long(t)) {
                 if (op != TOK_SHLEQ && op != TOK_SHREQ && !ty_is_long(rt)) {
                     ir_widen32(ty_is_unsigned(rt));
                 }
             } else if ((op == TOK_PLUSEQ || op == TOK_MINUSEQ) &&
-                       ty_ptr_depth(lv->type) > 0) {
+                       ty_ptr_depth(t) > 0) {
                 unsigned int step = lv->arr_dim2
-                                    ? lv->arr_dim2 * ty_elem_size(lv->type)
-                                    : ty_elem_size(lv->type);
+                                    ? lv->arr_dim2 * ty_elem_size(t)
+                                    : ty_elem_size(t);
                 ir_scale16(step);
             }
-            ir_emit_u8_u8(IR_BINOP, bop, ty_to_ir(lv->type));
-            if (lv->bit_width == 0) ir_narrow_type(lv->type, rt);
+            ir_emit_u8_u8(IR_BINOP, bop, ty_to_ir(t));
+            if (lv->bit_width == 0) ir_narrow_type(t, rt);
         }
     }
     ir_store_lval(lv);
     lv->kind = LV_NONE;
-    return lv->type;
+    return t;
 }
 
 unsigned int parse_assign(void)

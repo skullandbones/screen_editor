@@ -325,9 +325,6 @@ static int read_escape(void)
     if (c == 'r') return '\r';
     if (c == 't') return '\t';
     if (c == '0') return 0;
-    if (c == '\\') return '\\';
-    if (c == '\'') return '\'';
-    if (c == '"') return '"';
     if (c == 'x' || c == 'X') {
         int v = 0;
         while (is_hex(s_cur_ch)) {

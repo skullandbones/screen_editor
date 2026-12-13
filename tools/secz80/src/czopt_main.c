@@ -2258,7 +2258,17 @@ static int run_opt(const char *in_path, const char *out_path)
     while (read_asm_line(line, sizeof(line), &trunc)) {
         if (trunc) {
             int c;
-            if (buffering_fn) {
+            if (!in_asm && !s_in_runtime &&
+                (starts_with(line, "\t.SECTION\tCODE") ||
+                 starts_with(line, "\t.SECTION\tBANK"))) {
+                if (buffering_fn) {
+                    flush_buffer(buffering_fn);
+                    buffering_fn = 0;
+                }
+                s_is_reloc = 1;
+                s_in_bank = (unsigned char)starts_with(line,
+                                                       "\t.SECTION\tBANK");
+            } else if (buffering_fn) {
                 flush_buffer(0);
                 buffering_fn = 0;
             }
