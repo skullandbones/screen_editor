@@ -124,11 +124,12 @@ int main(void)
     const char *inputs[DRV_MAX_IN];
     const char *defs[DRV_MAX_DEFS];
     char objs[DRV_MAX_IN][28];
-    const char *out_p = 0, *tmp_drv = 0, *inc_drv = 0;
+    const char *out_p = 0, *tmp_drv = 0, *inc_drv = 0, *diag_p = 0;
     int n_in = 0, n_def = 0, n_obj = 0, i, d;
     int opt_lvl = 1, z180 = 0, only_c = 0, only_s = 0, only_e = 0;
     int use_cpp = 0, use_flt = 0, emit_prl = 0, emit_map = 0, dry_run = 0;
     int keep_tmp = 0, imp_mode = 1;
+    int warn_all = 0, werror = 0, syntax_only = 0;
     char auto_out[32];
 
     for (i = 0; i < ac; i++) {
@@ -155,7 +156,13 @@ int main(void)
                      cz_b_stricmp(a, "-WIMP") == 0) imp_mode = 1;
             else if (cz_b_stricmp(a, "-WNO-IMPLICIT") == 0 ||
                      cz_b_stricmp(a, "-WNOIMP") == 0) imp_mode = 0;
-            else if (cz_b_stricmp(a, "-O") == 0 && i + 1 < ac) {
+            else if (cz_b_stricmp(a, "-WALL") == 0) warn_all = 1;
+            else if (cz_b_stricmp(a, "-WERROR") == 0) werror = 1;
+            else if (cz_b_stricmp(a, "-FSYNTAX-ONLY") == 0 ||
+                     cz_b_stricmp(a, "-SYNTAX") == 0) syntax_only = 1;
+            else if (cz_b_stricmp(a, "-FDIAG") == 0 && i + 1 < ac) {
+                diag_p = s_av[++i];
+            } else if (cz_b_stricmp(a, "-O") == 0 && i + 1 < ac) {
                 out_p = s_av[++i];
             } else if (cz_b_stricmp(a, "-T") == 0 && i + 1 < ac) {
                 tmp_drv = s_av[++i];
@@ -224,16 +231,27 @@ int main(void)
             if (z180) cat_str(cmd, "-Z180 ", sizeof(cmd));
             if (imp_mode == 2) cat_str(cmd, "-C99 ", sizeof(cmd));
             else if (imp_mode == 0) cat_str(cmd, "-W0 ", sizeof(cmd));
+            if (warn_all) cat_str(cmd, "-WALL ", sizeof(cmd));
+            if (werror) cat_str(cmd, "-WERROR ", sizeof(cmd));
+            if (syntax_only) cat_str(cmd, "-FSYNTAX-ONLY ", sizeof(cmd));
+            if (diag_p) {
+                cat_str(cmd, "-FDIAG ", sizeof(cmd));
+                cat_str(cmd, diag_p, sizeof(cmd));
+                cat_str(cmd, " ", sizeof(cmd));
+            }
             if (inc_drv && !use_cpp) {
                 cat_str(cmd, "-I ", sizeof(cmd));
                 cat_str(cmd, inc_drv, sizeof(cmd));
                 cat_str(cmd, " ", sizeof(cmd));
             }
             cat_str(cmd, cc_in, sizeof(cmd));
-            cat_str(cmd, " ", sizeof(cmd));
-            cat_str(cmd, sir, sizeof(cmd));
+            if (!syntax_only) {
+                cat_str(cmd, " ", sizeof(cmd));
+                cat_str(cmd, sir, sizeof(cmd));
+            }
             push_cmd(cmd);
             if (use_cpp && !keep_tmp) push_era(si);
+            if (syntax_only) continue;
 
             cmd[0] = 0;
             cat_str(cmd, "SEZCG -C ", sizeof(cmd));
@@ -268,7 +286,7 @@ int main(void)
         }
     }
 
-    if (!only_e && !only_s && !only_c) {
+    if (!only_e && !only_s && !only_c && !syntax_only) {
         char cmd[DRV_CMD_LEN];
         cmd[0] = 0;
         cat_str(cmd, "SEZLD ", sizeof(cmd));
@@ -329,10 +347,10 @@ int main(int argc, char **argv)
     char objs[DRV_MAX_IN][160];
     char tmp_objs[DRV_MAX_IN][160];
     int n_in = 0, n_def = 0, n_obj = 0, n_tmp = 0, i, d;
-    const char *out_p = 0, *inc_dir = 0, *lib_dir = 0;
+    const char *out_p = 0, *inc_dir = 0, *lib_dir = 0, *diag_p = 0;
     int opt_lvl = 1, z180 = 0, only_c = 0, only_s = 0, only_e = 0;
     int use_cpp = 1, use_flt = 0, emit_prl = 0, emit_map = 0, keep_tmp = 0;
-    int imp_mode = 1;
+    int imp_mode = 1, warn_all = 0, werror = 0, syntax_only = 0;
     char bin_dir[160], auto_out[160], cmd[DRV_CMD_LEN];
 
     get_bin_dir(argv[0], bin_dir, sizeof(bin_dir));
@@ -357,7 +375,12 @@ int main(int argc, char **argv)
                      cz_b_stricmp(a, "-Werror=implicit") == 0) imp_mode = 2;
             else if (cz_b_stricmp(a, "-Wimplicit") == 0) imp_mode = 1;
             else if (cz_b_stricmp(a, "-Wno-implicit") == 0) imp_mode = 0;
-            else if (cz_b_strcmp(a, "-o") == 0 && i + 1 < argc) {
+            else if (cz_b_stricmp(a, "-Wall") == 0) warn_all = 1;
+            else if (cz_b_stricmp(a, "-Werror") == 0) werror = 1;
+            else if (cz_b_stricmp(a, "-fsyntax-only") == 0) syntax_only = 1;
+            else if (cz_b_stricmp(a, "-fdiag") == 0 && i + 1 < argc) {
+                diag_p = argv[++i];
+            } else if (cz_b_strcmp(a, "-o") == 0 && i + 1 < argc) {
                 out_p = argv[++i];
             } else if (cz_b_strcmp(a, "-I") == 0 && i + 1 < argc) {
                 inc_dir = argv[++i];
@@ -427,17 +450,28 @@ int main(int argc, char **argv)
             if (z180) cat_str(cmd, "-mz180 ", sizeof(cmd));
             if (imp_mode == 2) cat_str(cmd, "-std=c99 ", sizeof(cmd));
             else if (imp_mode == 0) cat_str(cmd, "-Wno-implicit ", sizeof(cmd));
+            if (warn_all) cat_str(cmd, "-Wall ", sizeof(cmd));
+            if (werror) cat_str(cmd, "-Werror ", sizeof(cmd));
+            if (syntax_only) cat_str(cmd, "-fsyntax-only ", sizeof(cmd));
+            if (diag_p) {
+                cat_str(cmd, "-fdiag ", sizeof(cmd));
+                cat_str(cmd, diag_p, sizeof(cmd));
+                cat_str(cmd, " ", sizeof(cmd));
+            }
             if (inc_dir && !use_cpp) {
                 cat_str(cmd, "-I ", sizeof(cmd));
                 cat_str(cmd, inc_dir, sizeof(cmd));
                 cat_str(cmd, " ", sizeof(cmd));
             }
-            cat_str(cmd, "-o ", sizeof(cmd));
-            cat_str(cmd, sir, sizeof(cmd));
-            cat_str(cmd, " ", sizeof(cmd));
+            if (!syntax_only) {
+                cat_str(cmd, "-o ", sizeof(cmd));
+                cat_str(cmd, sir, sizeof(cmd));
+                cat_str(cmd, " ", sizeof(cmd));
+            }
             cat_str(cmd, cc_in, sizeof(cmd));
             if (!run_sys(cmd)) return 1;
             if (use_cpp && !keep_tmp) czf_erase(si);
+            if (syntax_only) continue;
 
             cmd[0] = 0;
             cat_str(cmd, bin_dir, sizeof(cmd));
@@ -477,7 +511,7 @@ int main(int argc, char **argv)
         }
     }
 
-    if (!only_e && !only_s && !only_c) {
+    if (!only_e && !only_s && !only_c && !syntax_only) {
         char ldir[160];
         if (lib_dir) {
             cz_b_strcpy(ldir, lib_dir, sizeof(ldir));
