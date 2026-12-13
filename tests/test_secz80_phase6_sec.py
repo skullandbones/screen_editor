@@ -164,12 +164,13 @@ def run_test():
         )
 
         print(
-            "[*] Step 2: Staging SECCZ.COM, ROT13.PRL, and PLUGIN.CFG on "
-            "workspace disk...",
+            "[*] Step 2: Staging SECCZ.COM, PLUGIN.PRL, ROT13.PRL, and "
+            "PLUGIN.CFG on workspace disk...",
             flush=True,
         )
+        plugin_prl = os.path.join(repo_root, "plugins", "PLUGIN.PRL")
         rot13_prl = os.path.join(repo_root, "plugins", "ROT13.PRL")
-        if not os.path.isfile(rot13_prl):
+        if not os.path.isfile(plugin_prl) or not os.path.isfile(rot13_prl):
             subprocess.run(["make", "plugins"], cwd=repo_root, check=True)
         cfg_path = os.path.join(tmpdir, "PLUGIN.CFG")
         cfg_data = b"SLOT0=ROT13.PRL,DYNAMIC\r\n"
@@ -183,6 +184,7 @@ def run_test():
                 stderr=subprocess.DEVNULL,
             )
         stage_file(cpmrm_bin, cpmcp_bin, img_file, out_com, "SECCZ.COM")
+        stage_file(cpmrm_bin, cpmcp_bin, img_file, plugin_prl, "PLUGIN.PRL")
         stage_file(cpmrm_bin, cpmcp_bin, img_file, rot13_prl, "ROT13.PRL")
         stage_file(cpmrm_bin, cpmcp_bin, img_file, cfg_path, "PLUGIN.CFG")
         print("[+] Step 2: Workspace CP/M disk staged cleanly.", flush=True)
