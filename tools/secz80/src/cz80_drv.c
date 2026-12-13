@@ -145,7 +145,10 @@ int main(void)
             else if (cz_b_stricmp(a, "-CPP") == 0) use_cpp = 1;
             else if (cz_b_stricmp(a, "-LFLOAT") == 0) use_flt = 1;
             else if (cz_b_stricmp(a, "-PRL") == 0) emit_prl = 1;
-            else if (cz_b_stricmp(a, "-M") == 0) emit_map = 1;
+            else if (cz_b_stricmp(a, "-MPRL") == 0) emit_prl = 2;
+            else if (cz_b_stricmp(a, "-MOVL") == 0) emit_prl = 3;
+            else if (cz_b_stricmp(a, "-M") == 0) emit_map |= 1;
+            else if (cz_b_stricmp(a, "-G") == 0) emit_map |= 2;
             else if (cz_b_stricmp(a, "-K") == 0) keep_tmp = 1;
             else if (cz_b_stricmp(a, "-N") == 0) dry_run = 1;
             else if (cz_b_stricmp(a, "-STD=C99") == 0 ||
@@ -185,7 +188,8 @@ int main(void)
         return 1;
     }
     if (!out_p) {
-        swap_ext(inputs[0], emit_prl ? ".PRL" : ".COM",
+        swap_ext(inputs[0],
+                 emit_prl == 3 ? ".OVL" : (emit_prl ? ".PRL" : ".COM"),
                  auto_out, sizeof(auto_out));
         out_p = auto_out;
     }
@@ -233,6 +237,7 @@ int main(void)
             else if (imp_mode == 0) cat_str(cmd, "-W0 ", sizeof(cmd));
             if (warn_all) cat_str(cmd, "-WALL ", sizeof(cmd));
             if (werror) cat_str(cmd, "-WERROR ", sizeof(cmd));
+            if (emit_map & 2) cat_str(cmd, "-G ", sizeof(cmd));
             if (syntax_only) cat_str(cmd, "-FSYNTAX-ONLY ", sizeof(cmd));
             if (diag_p) {
                 cat_str(cmd, "-FDIAG ", sizeof(cmd));
@@ -290,11 +295,15 @@ int main(void)
         char cmd[DRV_CMD_LEN];
         cmd[0] = 0;
         cat_str(cmd, "SEZLD ", sizeof(cmd));
-        if (emit_prl) cat_str(cmd, "-PRL ", sizeof(cmd));
-        if (emit_map) cat_str(cmd, "-M ", sizeof(cmd));
+        if (emit_prl == 1) cat_str(cmd, "-PRL ", sizeof(cmd));
+        else if (emit_prl == 2) cat_str(cmd, "-MPRL ", sizeof(cmd));
+        else if (emit_prl == 3) cat_str(cmd, "-MOVL ", sizeof(cmd));
+        if (emit_map & 1) cat_str(cmd, "-M ", sizeof(cmd));
+        if (emit_map & 2) cat_str(cmd, "-G ", sizeof(cmd));
         cat_str(cmd, "-O ", sizeof(cmd));
         cat_str(cmd, out_p, sizeof(cmd));
-        cat_str(cmd, " CRT0.OBJ", sizeof(cmd));
+        cat_str(cmd, emit_prl >= 2 ? " CRT0_PRL.OBJ" : " CRT0.OBJ",
+                sizeof(cmd));
         for (i = 0; i < n_obj; i++) {
             cat_str(cmd, " ", sizeof(cmd));
             cat_str(cmd, objs[i], sizeof(cmd));
@@ -368,7 +377,10 @@ int main(int argc, char **argv)
             else if (cz_b_stricmp(a, "-nocpp") == 0) use_cpp = 0;
             else if (cz_b_stricmp(a, "-lfloat") == 0) use_flt = 1;
             else if (cz_b_stricmp(a, "-prl") == 0) emit_prl = 1;
-            else if (cz_b_strcmp(a, "-m") == 0) emit_map = 1;
+            else if (cz_b_stricmp(a, "-mprl") == 0) emit_prl = 2;
+            else if (cz_b_stricmp(a, "-movl") == 0) emit_prl = 3;
+            else if (cz_b_strcmp(a, "-m") == 0) emit_map |= 1;
+            else if (cz_b_strcmp(a, "-g") == 0) emit_map |= 2;
             else if (cz_b_strcmp(a, "-k") == 0) keep_tmp = 1;
             else if (cz_b_stricmp(a, "-std=c99") == 0 ||
                      cz_b_stricmp(a, "-c99") == 0 ||
@@ -401,7 +413,8 @@ int main(int argc, char **argv)
         return 1;
     }
     if (!out_p) {
-        swap_ext(inputs[0], emit_prl ? ".prl" : ".com",
+        swap_ext(inputs[0],
+                 emit_prl == 3 ? ".ovl" : (emit_prl ? ".prl" : ".com"),
                  auto_out, sizeof(auto_out));
         out_p = auto_out;
     }
@@ -452,6 +465,7 @@ int main(int argc, char **argv)
             else if (imp_mode == 0) cat_str(cmd, "-Wno-implicit ", sizeof(cmd));
             if (warn_all) cat_str(cmd, "-Wall ", sizeof(cmd));
             if (werror) cat_str(cmd, "-Werror ", sizeof(cmd));
+            if (emit_map & 2) cat_str(cmd, "-g ", sizeof(cmd));
             if (syntax_only) cat_str(cmd, "-fsyntax-only ", sizeof(cmd));
             if (diag_p) {
                 cat_str(cmd, "-fdiag ", sizeof(cmd));
@@ -523,13 +537,17 @@ int main(int argc, char **argv)
         cmd[0] = 0;
         cat_str(cmd, bin_dir, sizeof(cmd));
         cat_str(cmd, "sezld ", sizeof(cmd));
-        if (emit_prl) cat_str(cmd, "-prl ", sizeof(cmd));
-        if (emit_map) cat_str(cmd, "-m ", sizeof(cmd));
+        if (emit_prl == 1) cat_str(cmd, "-prl ", sizeof(cmd));
+        else if (emit_prl == 2) cat_str(cmd, "-mprl ", sizeof(cmd));
+        else if (emit_prl == 3) cat_str(cmd, "-movl ", sizeof(cmd));
+        if (emit_map & 1) cat_str(cmd, "-m ", sizeof(cmd));
+        if (emit_map & 2) cat_str(cmd, "-g ", sizeof(cmd));
         cat_str(cmd, "-o ", sizeof(cmd));
         cat_str(cmd, out_p, sizeof(cmd));
         cat_str(cmd, " ", sizeof(cmd));
         cat_str(cmd, ldir, sizeof(cmd));
-        cat_str(cmd, "CRT0.OBJ", sizeof(cmd));
+        cat_str(cmd, emit_prl >= 2 ? "CRT0_PRL.OBJ" : "CRT0.OBJ",
+                sizeof(cmd));
         for (i = 0; i < n_obj; i++) {
             cat_str(cmd, " ", sizeof(cmd));
             cat_str(cmd, objs[i], sizeof(cmd));
