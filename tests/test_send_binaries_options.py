@@ -348,18 +348,22 @@ def test_discover_default_excludes_secz80():
 
 
 def test_discover_secz80_only():
-    """Validates --secz80-only sends exclusively SECZ80 toolchain files."""
+    """Validates --secz80-only sends active SECZ80 Phase 1-7 toolchain."""
     print("[*] Step 6: Validating discover_binaries(secz80_only=True)...",
           flush=True)
+    import shutil
+    import tempfile
 
     secz = send_binaries.discover_binaries(repo_root, secz80_only=True)
     secz_map = {os.path.basename(p): p for p in secz}
     secz_names = set(secz_map.keys())
 
-    # Must include guide, C89TEST.C, and all uppercase headers
+    # Must include guide, C89TEST.C, GIT.COM, and all 21 uppercase headers
     expected_hdrs = {
-        "STDIO.H", "STRING.H", "STDLIB.H", "CPM.H",
-        "IO.H", "HBIOS.H", "FLOAT32.H",
+        "CPM.H", "CTYPE.H", "ERRNO.H", "FCNTL.H", "FLOAT32.H", "HBIOS.H",
+        "IO.H", "LIMITS.H", "MATH.H", "SE_PLUGI.H", "SETJMP.H", "STDARG.H",
+        "STDBOOL.H", "STDDEF.H", "STDINT.H", "STDIO.H", "STDLIB.H",
+        "STRING.H", "STRINGS.H", "UNISTD.H", "Z180.H",
     }
     expected_all = expected_hdrs | {"SEZGUIDE.TXT", "C89TEST.C", "GIT.COM"}
     missing = sorted(expected_all - secz_names)
@@ -368,16 +372,16 @@ def test_discover_secz80_only():
               f"Found: {sorted(secz_names)}", flush=True)
         return False
 
-    # Must NOT include core SE.COM or unrelated non-SECZ80 files
-    forbidden = {"SE.COM", "SEC.COM", "GITGUIDE.TXT", "TERM.PRL"}
+    # Must NOT include core SE.COM, unrelated plugins, or legacy SEZCC1.COM
+    forbidden = {"SE.COM", "SEC.COM", "GITGUIDE.TXT", "TERM.PRL", "SEZCC1.COM"}
     extra = sorted(secz_names & forbidden)
     if extra:
-        print(f"[-] Step 6: Non-SECZ80 files in --secz80-only: {extra}",
+        print(f"[-] Step 6: Forbidden files in --secz80-only: {extra}",
               flush=True)
         return False
 
-    # Verify staged headers and C89TEST.C use native CP/M CRLF line endings
-    for staged_name in ("STDIO.H", "C89TEST.C"):
+    # Verify staged headers (including 8.3 SE_PLUGI.H) & C89TEST.C are CRLF
+    for staged_name in ("STDIO.H", "SE_PLUGI.H", "C89TEST.C"):
         with open(secz_map[staged_name], "rb") as fp:
             raw = fp.read()
         if b"\r\n" not in raw or b"\n" in raw.replace(b"\r\n", b""):
@@ -385,8 +389,61 @@ def test_discover_secz80_only():
                   f"Sample: {repr(raw[:80])}", flush=True)
             return False
 
+    # Isolated mock repo audit for all 8 active .COMs, CRT0_PRL.OBJ & legacy
+    td = tempfile.mkdtemp(prefix="se_secz80_mock_")
+    try:
+        os.makedirs(os.path.join(td, "plugins"))
+        os.makedirs(os.path.join(td, "tools", "secz80", "lib"))
+        os.makedirs(os.path.join(td, "tools", "secz80", "include"))
+        os.makedirs(os.path.join(td, "docs"))
+        active_coms = (
+            "SECZ80.COM", "SEZCPP.COM", "SEZP1.COM", "SEZCG.COM",
+            "SEZOPT.COM", "SEZAS.COM", "SEZLD.COM", "SEZAR.COM",
+        )
+        for name in active_coms + ("SEZCC1.COM", "SE.COM", "GIT.COM"):
+            with open(os.path.join(td, name), "wb") as fp:
+                fp.write(b"BIN")
+        with open(os.path.join(td, "plugins", "SECZ80.PRL"), "wb") as fp:
+            fp.write(b"PRL")
+        active_libs = ("CRT0.OBJ", "CRT0_PRL.OBJ", "LIBC.LIB", "LIBFLOAT.LIB")
+        for lib in active_libs:
+            with open(
+                os.path.join(td, "tools", "secz80", "lib", lib), "wb"
+            ) as fp:
+                fp.write(b"LIB")
+        with open(
+            os.path.join(td, "tools", "secz80", "include", "se_plugin.h"), "wb"
+        ) as fp:
+            fp.write(b"#define SE_TEST 1\n")
+
+        m_secz = {
+            os.path.basename(p)
+            for p in send_binaries.discover_binaries(td, secz80_only=True)
+        }
+        want_mock = (set(active_coms) | set(active_libs)
+                     | {"SECZ80.PRL", "SE_PLUGI.H", "GIT.COM"})
+        miss_m = sorted(want_mock - m_secz)
+        if miss_m or "SEZCC1.COM" in m_secz or "SE.COM" in m_secz:
+            print(f"[-] Step 6: Mock --secz80-only mismatch. Missing={miss_m}, "
+                  f"Found={sorted(m_secz)}", flush=True)
+            return False
+
+        for com_only in (False, True):
+            m_def = {
+                os.path.basename(p)
+                for p in send_binaries.discover_binaries(td, com_only=com_only)
+            }
+            leaked = sorted(m_def & (set(active_coms) | {"SEZCC1.COM"}))
+            if leaked:
+                print(f"[-] Step 6: SECZ80 leaked into com_only={com_only}: "
+                      f"{leaked}", flush=True)
+                return False
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+
     print(f"[+] Step 6: --secz80-only verified ({len(secz_names)} files, "
-          f"uppercase CRLF headers & C89TEST.C OK).", flush=True)
+          f"all 8 passes, CRT0_PRL.OBJ, 21 CRLF headers incl. SE_PLUGI.H, "
+          f"legacy SEZCC1.COM excluded).", flush=True)
     return True
 
 
@@ -472,13 +529,17 @@ def test_cli_all_dry_run_and_conflicts():
     out1 = r1.stdout + r1.stderr
     required = (
         "Target: J:", "SE.COM", "GIT.PRL", "SECZ80.PRL", "SEZGUIDE.TXT",
-        "STDIO.H", "C89TEST.C", "SIEVE.C", "CEXGUIDE.TXT", "HELLO.ASM",
+        "STDIO.H", "SE_PLUGI.H", "C89TEST.C", "SIEVE.C", "CEXGUIDE.TXT",
+        "HELLO.ASM",
     )
     if r1.returncode != 0 or any(tok not in out1 for tok in required):
         print(f"[-] Step 8: --all --dry-run failed. Buffer: {repr(out1)}",
               flush=True)
         return False
-    for bad_tok in ("SE_NEXT.COM", "HELPNEXT.OVL", "NEXTFS.PRL", "PLUGIN.CFG"):
+    for bad_tok in (
+        "SE_NEXT.COM", "HELPNEXT.OVL", "NEXTFS.PRL", "PLUGIN.CFG",
+        "SEZCC1.COM",
+    ):
         if bad_tok in out1:
             print(f"[-] Step 8: Forbidden {bad_tok} present in --all output. "
                   f"Buffer: {repr(out1)}", flush=True)

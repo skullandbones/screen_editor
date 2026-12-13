@@ -131,17 +131,20 @@ EXCLUDED_ALL_FILES = EXCLUDED_BINARIES | {"PLUGIN.CFG"}
 ASM_EXAMPLE_FILES = ("HELLO.ASM",)
 
 # SECZ80 native C toolchain artifacts: excluded from default SE transfers and
-# transferred exclusively when --secz80-only is specified.
+# transferred exclusively when --secz80-only (or --all) is specified.
 SECZ80_COM_FILES = (
-    "SECZ80.COM", "SEZCPP.COM", "SEZCC1.COM", "SEZOPT.COM",
-    "SEZAS.COM", "SEZLD.COM", "SEZAR.COM",
+    "SECZ80.COM", "SEZCPP.COM", "SEZP1.COM", "SEZCG.COM",
+    "SEZOPT.COM", "SEZAS.COM", "SEZLD.COM", "SEZAR.COM",
 )
+# Superseded monolithic Pass 1 binary: excluded from default & --secz80-only
+SECZ80_LEGACY_COM_FILES = ("SEZCC1.COM",)
 SECZ80_PLUGIN_FILES = ("SECZ80.PRL",)
-SECZ80_LIB_FILES = ("CRT0.OBJ", "LIBC.LIB", "LIBFLOAT.LIB")
+SECZ80_LIB_FILES = ("CRT0.OBJ", "CRT0_PRL.OBJ", "LIBC.LIB", "LIBFLOAT.LIB")
 SECZ80_DOC_FILES = ("SEZGUIDE.TXT",)
 SECZ80_EXAMPLE_FILES = ("C89TEST.C",)
 SECZ80_EXCLUDED_DEFAULT = (
     set(SECZ80_COM_FILES)
+    | set(SECZ80_LEGACY_COM_FILES)
     | set(SECZ80_PLUGIN_FILES)
     | set(SECZ80_LIB_FILES)
     | set(SECZ80_DOC_FILES)
@@ -362,7 +365,8 @@ def _stage_crlf_file(src_path, out_dir, upper_name):
 def stage_secz80_headers(base_dir):
     """
     Stages SECZ80 C headers from tools/secz80/include/*.h into a temp directory
-    using uppercase CP/M 8:3 filenames (e.g. STDIO.H) with native CRLF endings.
+    using uppercase CP/M 8:3 filenames (matching cz80_bio build_fcb truncation,
+    e.g. STDIO.H, SE_PLUGI.H) with native CRLF endings.
     """
     inc_dir = os.path.join(base_dir, "tools", "secz80", "include")
     if not os.path.isdir(inc_dir):
@@ -374,7 +378,8 @@ def stage_secz80_headers(base_dir):
     for fname in sorted(os.listdir(inc_dir)):
         if not fname.lower().endswith(".h"):
             continue
-        upper_name = fname.upper()
+        stem, ext = os.path.splitext(fname.upper())
+        upper_name = f"{stem[:8]}{ext[:4]}"
         if not is_cpm_83_compliant(upper_name):
             continue
         src_path = os.path.join(inc_dir, fname)
@@ -465,7 +470,8 @@ def discover_secz80_files(base_dir):
       - Standalone .COM passes (SECZ80.COM, SEZ*.COM)
       - GIT.COM (always included for cross-user-area file retrieval)
       - In-editor Far RAM plugin (plugins/SECZ80.PRL)
-      - Runtime startup & archives (CRT0.OBJ, LIBC.LIB, LIBFLOAT.LIB)
+      - Runtime startup & archives (CRT0.OBJ, CRT0_PRL.OBJ, LIBC.LIB,
+        LIBFLOAT.LIB)
       - Uppercase CRLF headers (STDIO.H, STRING.H, ...)
       - CP/M user guide (docs/SEZGUIDE.TXT)
       - C89 & argc/argv validation sample (examples/C89TEST.C, CRLF-staged)
@@ -593,8 +599,8 @@ def discover_binaries(base_dir, com_only=False, secz80_only=False,
         and GIT.COM (examples/C89TEST.C + examples/c/*.C + CEXGUIDE.TXT,
         CRLF-staged, plus GIT.COM).
       - secz80_only=True : ONLY SECZ80 toolchain files (.COM, SECZ80.PRL,
-        CRT0.OBJ, LIBC.LIB, LIBFLOAT.LIB, staged headers, SEZGUIDE.TXT,
-        and GIT.COM).
+        CRT0.OBJ, CRT0_PRL.OBJ, LIBC.LIB, LIBFLOAT.LIB, staged headers,
+        SEZGUIDE.TXT, and GIT.COM).
       - Default (False)  : SE.COM, SEC.COM, GIT.COM, non-SECZ80 CP/M-80
         plugins (.OVL/.PRL), VAR50A/B.TXT, GITGUIDE.TXT, and DBGGUIDE.TXT
         (excludes SECZ80 and ZX Next files).
@@ -1489,8 +1495,8 @@ def main():
         action="store_true",
         dest="secz80_only",
         help="Only transfer SECZ80 toolchain files (.COM, SECZ80.PRL, "
-             "CRT0.OBJ, LIBC.LIB, LIBFLOAT.LIB, headers, SEZGUIDE.TXT, "
-             "and GIT.COM); by default SECZ80 files are skipped"
+             "CRT0.OBJ, CRT0_PRL.OBJ, LIBC.LIB, LIBFLOAT.LIB, headers, "
+             "SEZGUIDE.TXT, and GIT.COM); by default SECZ80 files are skipped"
     )
     parser.add_argument(
         "--c-tests", "--c-examples",
