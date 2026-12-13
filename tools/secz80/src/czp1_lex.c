@@ -25,8 +25,6 @@ static char          s_ug_str[MAX_IDENT];
 
 static Macro         s_macros[MAX_MACROS];
 static unsigned int  s_macro_count = 0;
-static char          s_macro_pool[MAX_MACRO_POOL];
-static unsigned int  s_macro_used = 0;
 
 static const char   *s_exp_ptr = 0;
 static int           s_saved_ch = -2;
@@ -104,10 +102,8 @@ static Macro *macro_find(const char *name) P1_FAST
 
 static void macro_define(const char *name, const char *val) P1_CALLEE
 {
-    Macro *m;
-    unsigned int len, i;
+    Macro *m = macro_find(name);
 
-    m = macro_find(name);
     if (!m) {
         if (s_macro_count >= MAX_MACROS) {
             p1_err_msg("macro table full");
@@ -116,20 +112,7 @@ static void macro_define(const char *name, const char *val) P1_CALLEE
         m = &s_macros[s_macro_count++];
         m->name = name_intern(name);
     }
-    len = cz_b_strlen(val);
-    if (len == 0) {
-        m->pool_off = 0;
-        m->active = 1;
-        return;
-    }
-    if (s_macro_used + len + 2 >= MAX_MACRO_POOL) {
-        p1_err_msg("macro pool full");
-        return;
-    }
-    m->pool_off = s_macro_used;
-    for (i = 0; i < len; i++) s_macro_pool[s_macro_used++] = val[i];
-    s_macro_pool[s_macro_used++] = ' ';
-    s_macro_pool[s_macro_used++] = 0;
+    m->val = name_intern(val);
     m->active = 1;
 }
 
@@ -273,6 +256,7 @@ static void handle_directive(void)
 
     if (cz_b_strcmp(g_tok_str, "define") == 0) {
         read_pp_ident(s_ug_str, MAX_IDENT);
+        if (s_cur_ch == '(') { skip_to_eol(); return; }
         skip_hws();
         n = 0;
         while (s_cur_ch != -1 && s_cur_ch != '\n') {
@@ -288,6 +272,7 @@ static void handle_directive(void)
         }
         while (n > 0 && (g_tok_str[n - 1] == ' ' ||
                          g_tok_str[n - 1] == '\t')) n--;
+        if (n > 0 && n + 1 < MAX_STR_LIT) g_tok_str[n++] = ' ';
         g_tok_str[n] = 0;
         if (s_ug_str[0]) macro_define(s_ug_str, g_tok_str);
         return;
@@ -437,17 +422,15 @@ void lex_init(void)
 {
     s_has_unget = 0;
     s_macro_count = 0;
-    s_macro_pool[0] = 0;
-    s_macro_used = 1;
     s_exp_ptr = 0;
     s_saved_ch = -2;
     s_if_sp = 0;
     s_skipping = 0;
     s_at_bol = 1;
     s_cur_ch = p1_getc();
-    macro_define("__SECZ80__", "1");
-    if (g_cpu_z180) macro_define("__Z180__", "1");
-    else macro_define("__Z80__", "1");
+    macro_define("__SECZ80__", "1 ");
+    if (g_cpu_z180) macro_define("__Z180__", "1 ");
+    else macro_define("__Z80__", "1 ");
     lex_next();
 }
 
@@ -520,9 +503,9 @@ void lex_next(void)
             if (!s_exp_ptr) {
                 m = macro_find(g_tok_str);
                 if (m) {
-                    if (s_macro_pool[m->pool_off]) {
+                    if (m->val[0]) {
                         s_saved_ch = s_cur_ch;
-                        s_exp_ptr = &s_macro_pool[m->pool_off];
+                        s_exp_ptr = m->val;
                         next_ch();
                     }
                     continue;
