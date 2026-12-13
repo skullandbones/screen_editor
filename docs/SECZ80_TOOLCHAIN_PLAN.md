@@ -12,6 +12,7 @@ Next hardware.
 
 ### 1.1 Measured Binary Footprint (CP/M CCP Boundary = `0xD000`)
 
+#### Pre-Phase 1 Historical Baseline
 | Binary / Archive | On-Disk Size | BSS Size | Runtime Top | CCP Headroom |
 |---|---:|---:|---:|---:|
 | `SECZ80.COM` (Driver) | 7,863 B | — | < 0xD000 | Ample |
@@ -24,6 +25,21 @@ Next hardware.
 | `LIBC.LIB` (36 modules) | 8,386 B | — | — | Demand-linked |
 | `LIBFLOAT.LIB` (IEEE-754) | 9,863 B | — | — | Demand-linked |
 | `SECZ80.PRL` (SE Plugin) | 16,866 B | 5,376 B | Far 32 KB | +15,902 B |
+
+#### Post-Phase 7 Shipped Footprint (`make secz80`, `sccz80` / Self-Hosted S2)
+| Binary / Archive | On-Disk (`zcc`) | `zcc` CCP Headroom | Stage 2 Headroom |
+|---|---:|---:|---:|
+| `SECZ80.COM` (Driver) | 8,947 B | +36,190 B | +36,126 B |
+| `SEZCPP.COM` (Preproc) | 19,457 B | +12,934 B | +12,287 B |
+| `SEZP1.COM` (Pass 1 FE) | 43,994 B | +987 B | +1,220 B |
+| `SEZCG.COM` (Pass 2 CG) | 49,707 B | +396 B | +1,009 B |
+| `SEZOPT.COM` (`-O1/-O2`) | 39,462 B | +1,107 B | +3,340 B |
+| `SEZAS.COM` (Assembler) | 26,354 B | +2,532 B | +1,304 B |
+| `SEZLD.COM` (Linker) | 19,817 B | +9,048 B | +7,696 B |
+| `SEZAR.COM` (Archiver) | 6,268 B | +46,037 B | +46,075 B |
+| `LIBC.LIB` (90 modules) | 38,666 B | — | Demand-linked |
+| `LIBFLOAT.LIB` (17 mods) | 23,016 B | — | Z80 ASM core |
+| `SECZ80.PRL` (SE Plugin) | 26,917 B | Far 32 KB | +9,070 B |
 
 ### 1.2 Primary Constraints
 
@@ -47,30 +63,33 @@ Next hardware.
 
 ## 2. Comparison Matrix: SECZ80 vs. Vintage & Modern Toolchains
 
-| Capability | Hi-Tech v3.09 | `z88dk`/`SDCC` | SECZ80 Now | Phase |
+| Capability | Hi-Tech v3.09 | `z88dk`/`SDCC` | SECZ80 (Phase 7) | Status |
 |---|---|---|---|---|
-| Native CP/M compilation | Yes | Cross-only | Yes (CCP-safe) | Preserved |
-| Dual Linux cross-tools | No | Yes | Yes (`sez*`) | Preserved |
-| C99-Lite syntax | No (K&R/C89) | Partial/C99 | Yes | Phase 1–2 |
-| Global array/struct `{}` init | Yes | Yes | Bug 2.1.97 | **Phase 1** |
-| General `sizeof(expr)` | Yes | Yes | Bug 2.1.97 | **Phase 1** |
-| Buffered `FILE *` `<stdio.h>` | Yes | Yes | Console only | **Phase 2** |
-| `malloc`/`free`/`qsort` | Yes | Yes | No | **Phase 2** |
-| `<ctype.h>`, `<stdarg.h>` | Yes | Yes | No | **Phase 2** |
-| Native `float` expressions | Yes (`LIBF`) | Yes | `f32_t` API | **Phase 3** |
-| Register locals & leaf elision | Yes | Yes | Stack locals | **Phase 4** |
-| Switch jump tables & TCO | Yes | Yes | Linear chains | **Phase 4** |
-| Per-function linker GC | No (per-obj) | Partial | Per-obj | **Phase 4** |
-| Source-level C debug on CP/M | No | No | Asm `.SYM` | **Phase 5** |
-| First-class `__banked`/`__far` | No | Manual | `<hbios.h>` | **Phase 5** |
-| Direct `-mprl` SE plugin build | No | No | External `mkprl` | **Phase 5** |
-| Self-hosting `SEC.COM`/tools | Yes | N/A | Not yet | **Phase 6** |
+| Native CP/M compilation | Yes | Cross-only | Yes (CCP-safe) | Done |
+| Dual Linux cross-tools | No | Yes | Yes (`sez*`) | Done |
+| C99-Lite syntax | No (K&R/C89) | Partial/C99 | Yes | Done |
+| Global array/struct `{}` init | Yes | Yes | Yes (`SEZP1`) | Phase 1 |
+| General `sizeof(expr)` | Yes | Yes | Yes (`SEZP1`) | Phase 1 |
+| Buffered `FILE *` `<stdio.h>` | Yes | Yes | Yes (90 mods) | Phase 2 |
+| `malloc`/`free`/`qsort` | Yes | Yes | Yes (`LIBC`) | Phase 2 |
+| `<ctype.h>`, `<stdarg.h>` | Yes | Yes | Yes (`LIBC`) | Phase 2 |
+| Native `float` + `-Wall` | Yes / No | Yes / Yes | Yes (auto-link) | Phase 3 |
+| Register locals & leaf elision | Yes | Yes | Yes (`BC`/`IY`) | Phase 4 |
+| Switch jump tables & TCO | Yes | Yes | Yes (`SEZOPT`) | Phase 4 |
+| Per-function linker GC | No (per-obj) | Partial | Yes (`SEZLD`) | Phase 4 |
+| Source-level C debug on CP/M | No | No | Yes (`Z80DBG`) | Phase 5 |
+| First-class `__banked`/`__far` | No | Manual | Yes (RomWBW) | Phase 5 |
+| Direct `-mprl` SE plugin build | No | No | Yes (`SEZLD`) | Phase 5 |
+| Self-hosting `SEC.COM`/tools | Yes | N/A | Yes (3-stage) | Phase 6 |
+| Whole-struct assign & nested | Yes | Yes | Yes (`LDIR`) | Phase 7A |
+| Dedicated `-O2` speed mode | `-O` | `-O3` | Beats Hi-Tech | Phase 7B |
+| Hand-tuned Z80 ASM `LIBFLOAT` | Yes | Yes | Bit-exact IEEE | Phase 7C |
 
 ---
 
 ## 3. Phased Implementation Plan
 
-### Phase 1 — Break the `SEZCC1` TPA Wall & Close C89 Compliance (`Bug 2.1.97`)
+### Phase 1 — Break `SEZCC1` TPA Wall & Close C89 (`Bug 2.1.97`) [DONE]
 
 **Goal**: Eliminate the `+523 B` headroom bottleneck in `SEZCC1.COM` so every
 subsequent compiler feature has safe headroom (`>= 4 KB` free below `0xD000`),
@@ -118,7 +137,7 @@ and close the sole remaining open C89 defect.
 
 ---
 
-### Phase 2 — Full Hi-Tech-Grade C Standard Library (`LIBC.LIB` & `LIBMATH.LIB`)
+### Phase 2 — Hi-Tech-Grade Standard Library (`LIBC` / `LIBFLOAT`) [DONE]
 
 **Goal**: Make real vintage CP/M C programs and portable ANSI C89 utilities
 compile and run unmodified with `SECZ80`.
@@ -167,7 +186,7 @@ compile and run unmodified with `SECZ80`.
 
 ---
 
-### Phase 3 — Native `float` / `double` Language Integration & Diagnostics
+### Phase 3 — Native `float` / `double` & Modern Diagnostics [DONE]
 
 **Goal**: Match Hi-Tech C v3.09's seamless floating-point compilation while
 exceeding it with modern compiler warnings.
@@ -196,7 +215,7 @@ exceeding it with modern compiler warnings.
 
 ---
 
-### Phase 4 — Register-Allocating Codegen, Advanced Optimizer & LTO Linker
+### Phase 4 — Register Codegen, Optimizer & LTO Linker [DONE]
 
 **Goal**: Match or exceed vintage Hi-Tech C v3.09 (`OPTIM`) and approach modern
 `SDCC`/`z88dk` code density and Z80/Z180 runtime performance.
@@ -235,7 +254,7 @@ exceeding it with modern compiler warnings.
 
 ---
 
-### Phase 5 — Capabilities Exceeding Vintage Hi-Tech C & Modern Cross-Toolchains
+### Phase 5 — Far-RAM Banking, C Debugging & Native `-mprl` Plugins [DONE]
 
 **Goal**: Leverage `SE.COM`, RomWBW Far RAM, and `Z80DBG.PRL` to deliver an
 integrated native Z80 C development environment unavailable elsewhere.
@@ -274,29 +293,86 @@ integrated native Z80 C development environment unavailable elsewhere.
 
 ---
 
-### Phase 6 — Self-Hosting Milestone (`SEC.COM` & `SECZ80` Compiled by `SECZ80`)
+### Phase 6 — Self-Hosting (`SEC.COM` & `SECZ80` Toolchain) [DONE]
 
 **Goal**: Prove production-grade compiler correctness and code density by
 compiling real, large project codebases with `SECZ80` itself.
 
 **Concrete Deliverables**:
-1. **Compile `SEC.COM` with `SECZ80`**:
-   - Target `make sec-secz80` producing a CCP-safe (`BSS_END <= 0xD000`,
-     `>= 256 B` stack headroom) `SEC.COM` binary compiled by `sezcc` instead of
-     `z88dk` `sccz80`.
-   - Pass `tests/test_sanity.py --sec`, `tests/test_ccp_stack_preservation.py`,
-     and `tests/run_all_sec_tests.py`.
-2. **Full Bootstrap Self-Hosting (`Stage 1 → Stage 2 → Stage 3`)**:
-   - Build `SEZP1.COM`, `SEZCG.COM`, `SEZOPT.COM`, `SEZAS.COM`, `SEZLD.COM`,
-     `SEZCPP.COM`, and `SECZ80.COM` using `sezcc` (Stage 1), rebuild them with
-     Stage 1 (Stage 2), rebuild again (Stage 3), and assert **100% byte-for-byte
-     Stage 2 == Stage 3 reproducibility** on both Linux and RomWBW CP/M.
+1. **Compile `SEC.COM` with `SECZ80` (Phase 6.1 — Done)**:
+   - Target `make sec-secz80` (`tools/secz80/build_sec_secz80.py`) produces a
+     CCP-safe `SECCZ.COM` (`50,653 B`, Far-RAM trampolines `>= 0x8000`)
+     verified by `tests/test_secz80_phase6_sec.py` (splash, HBIOS paging,
+     edit/Help/Goto/Find/Save, CLI reload, live `ROT13.PRL` execution).
+2. **Full 3-Stage Self-Hosting Bootstrap (Phase 6.2 — Done)**:
+   - `tools/secz80/bootstrap_secz80.py` and
+     `tests/test_secz80_phase6_selfhost.py` cross-compile all 8 CP/M binaries
+     (`SEZAR`, `SECZ80`, `SEZCPP`, `SEZAS`, `SEZLD`, `SEZOPT`, `SEZP1`,
+     `SEZCG`) into Stage 1, rebuild all 8 natively on RomWBW CP/M into
+     Stage 2, rebuild all 8 again with Stage 2 into Stage 3, and assert
+     **100% SHA-256 byte-for-byte Stage 2 == Stage 3 reproducibility** with
+     all 8 tools exceeding `+1,000 B` stack headroom (`>= +512 B` gate on
+     `SEZP1.COM`, `>= +256 B` gate on all other tools).
 
-**Verification & Exit Gate**:
-- Zero-diff Stage 2 vs. Stage 3 SHA-256 verification across all 7 toolchain
-  binaries.
-- `SEC.COM` built with `SECZ80` passes all CP/M sanity, CCP stack, and TPA
-  headroom checks.
+---
+
+### Phase 7 — Performance & ANSI C89 Completeness [DONE]
+
+**Goal**: Close remaining ANSI C89 struct gaps (unmodified Dhrystone 2.1) and
+beat Modern Hi-Tech C v3.09 (`-O`) across both integer and floating-point Z80
+benchmarks while keeping `-O1`/`-Os` compact for CP/M self-hosting.
+
+**Concrete Deliverables**:
+1. **Phase 7A — Whole-Struct Assignment & Nested/Anonymous Structs**:
+   - Added `IR_STRUCT_COPY` (`LDIR` emission in `SEZCG` with BC-spill safety),
+     compact `FieldDef.owner` flat table (`MAX_STRUCTS = 16`, `MAX_FIELDS = 48`)
+     supporting arbitrary inline named and multi-level anonymous nested
+     `struct`/`union` declarations, chained `a = b = c`, `(a = b).x`, ternary
+     struct rvalues, and local struct copy-initialization.
+   - Verified by `tests/test_secz80_phase7a_structs.py` (100% native parity).
+2. **Phase 7B — Dedicated `-O2` Speed Mode & 8-Bit `__cz_mul16` Fast Path**:
+   - Added 8-bit `DJNZ` fast path (`__cz_mul8`, 46 B total) to
+     `tools/secz80/lib/rt_mul16.asm`.
+   - Refactored `czopt_main.c` (`+1,107 B` `zcc` / `+3,340 B` Stage 2 CCP
+     headroom) and added `-O2` passes (preserving bit-identical `-O1`/`-Os`):
+     inline `(IX+d)` local loads/stores, inline `__cz_scmp_k` + single-branch
+     signed `<=`/`>`, `LD (HL), imm8` / `LD (IY+0..1), imm16`,
+     `PUSH BC / CALL <rt> / POP BC`, array-base fold, and `for`-loop step-block
+     rotation. Wired `-O2`/`-Os` in `cz80_drv.c`.
+   - Verified by `tests/test_secz80_phase7b_o2.py` (100% native parity).
+3. **Phase 7C — Hand-Tuned Z80/Z180 Assembly `LIBFLOAT.LIB` Core**:
+   - Rewrote `f32_add`/`f32_sub` (`494 B`), `f32_mul` (`388 B`, power-of-2 &
+     zero-byte fast paths), `f32_div` (`370 B`), `f32_sqrt` (`304 B`, exact
+     25-bit digit-by-digit binary sqrt), `f32_cmp` (`84 B`), and `f32_conv`
+     (`231 B`) in strictly Z80/Z180-portable assembly with IEEE-754
+     round-to-nearest-even (`1,871 B` total vs. `~5,700 B` prior C).
+   - Verified by `tests/test_secz80_phase7c_libfloat.py` (64/64 bit-exact
+     hex checks vs. `gcc -lm`, 100% native parity) and
+     `tests/test_secz80_phase3_float_diag.py` (Whetstone + trig tables).
+
+#### Measured Exact 7.3728 MHz RomWBW Benchmarks (Runtime & Binary Size)
+
+Measured wall-clock `START -> END` runtime on RomWBW RC2014 at exact 7.3728 MHz
+(`rc2014` without `-f`) with verified identical checksums:
+
+| Bench | CZ `-O1` | **CZ P7 `-O2`** | Hi-Tech `-O` | `sccz80` `-O3` | vs. HT |
+|---|---:|---:|---:|---:|---|
+| `sieve` | 39.227s | **12.842s** | 16.964s | 28.042s | 24% faster |
+| `matmul` | 5.714s | **2.897s** | 4.217s | 3.627s | 31% faster |
+| `ctrl` | 6.696s | **5.317s** | 12.140s | 5.865s | 56% faster |
+| `dhry` | 9.973s | **6.013s** | 8.293s | 7.355s | 28% faster |
+| `dhry_unmod` | — | **6.007s** | 8.293s | 7.355s | 28% faster |
+| `f32` | 24.056s | **1.261s** | 2.082s | 0.902s | 39% faster |
+| **Total (5)** | 85.666s | **28.330s** | 43.696s | 45.791s | 35% faster |
+
+| Bench | CZ `-O1` | **CZ P7 `-O2`** | Hi-Tech | `sccz80` | vs. HT |
+|---|---:|---:|---:|---:|---|
+| `sieve` | 2,194 | **2,070** | 8,820 | 15,751 | 4.3x smaller |
+| `matmul` | 2,593 | **2,528** | 9,292 | 9,455 | 3.7x smaller |
+| `ctrl` | 3,524 | **3,499** | 10,029 | 9,123 | 2.9x smaller |
+| `dhry` | 3,787 | **3,946** | 10,387 | 14,364 | 2.6x smaller |
+| `dhry_unmod` | — | **3,927** | 10,387 | 14,364 | 2.6x smaller |
+| `f32` | 7,002 | **4,887** | 12,821 | 10,669 | 2.6x smaller |
 
 ---
 

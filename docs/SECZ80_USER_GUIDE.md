@@ -1,51 +1,67 @@
 # SECZ80 User Guide — Standalone C Toolchain & SE.COM Plugin
 
-Comprehensive user guide for the **SECZ80** native CP/M-80 (Z80/Z180) C89
-compiler toolchain (`SECZ80.COM` + `SEZ*.COM`) and the **`SECZ80.PRL`**
-in-editor 32 KB Far RAM compiler plugin for `SE.COM` / `SEC.COM`.
+Comprehensive user guide for the **SECZ80** native CP/M-80 (Z80/Z180) ANSI C89
+and C99-Lite compiler toolchain (`SECZ80.COM` + `SEZ*.COM`) and the
+**`SECZ80.PRL`** in-editor 32 KB Far RAM compiler plugin for `SE.COM` /
+`SEC.COM`.
 
 ---
 
 ## 1. Overview
 
-SECZ80 provides two complementary ways to write, compile, and run C programs
-on CP/M 2.2, CP/M 3.0, and RomWBW (RC2014 / SC131) hardware:
+SECZ80 provides two complementary ways to write, compile, debug, and run C
+programs on CP/M 2.2, CP/M 3.0, and RomWBW (RC2014 / SC131) hardware:
 
 1. **Standalone Multi-Pass Toolchain (`SECZ80.COM` + `SEZ*.COM`)**:
-   - Full C89 core + **C99-Lite** extensions (`int`, `char`, `short`,
-     `unsigned`, 32-bit `long`, `_Bool`/`bool`, `struct`, `union`, `enum`
-     with trailing comma, `typedef`, pointers, function pointers, `switch`,
-     `goto`, `inline`/`restrict`, `//` comments, mixed decls/stmts,
+   - Full ANSI C89 core + **C99-Lite** extensions: `int`, `char`, `short`,
+     `unsigned`, 32-bit `long`, native IEEE-754 `float`/`double`,
+     `_Bool`/`bool`, `struct`/`union` (including whole-struct/union `LDIR`
+     value assignment, inline nested named structs/unions, multi-level
+     anonymous structs/unions, and global/local brace initializers), `enum`
+     with trailing comma, `typedef`, pointers, function pointers, general
+     `sizeof(expr)`, `switch` (with dense jump tables), `goto`,
+     `inline`/`restrict`, `//` comments, mixed decls/stmts,
      `for (int i = 0; ...)`, `__func__`, implicit `main()` `return 0;`,
-     `__fastcall`, `__naked`, `#asm`..`#endasm`).
-   - Full C89 preprocessor (`SEZCPP.COM`), peephole & branch-shortening
-     optimizer (`SEZOPT.COM`), 2-pass relocating Z80/Z180 assembler
-     (`SEZAS.COM`), dead-code-stripping relocating linker (`SEZLD.COM`),
-     library archiver (`SEZAR.COM`), modular `LIBC.LIB` (36 modules, including
-     variadic `printf` and demand-loaded CP/M `argc`/`argv`),
-     RomWBW `<hbios.h>` Far-RAM API, and IEEE-754 `LIBFLOAT.LIB`.
-   - Dual-target: identical source builds both native CP/M `.COM` tools
-     and fast Linux host cross-tools (`sezcc`, `sezcpp`, `sezcc1`,
-     `sezopt`, `sezas`, `sezld`, `sezar`).
+     `__fastcall`, `__callee`, `__naked`, `__banked`, `__far`, and
+     `#asm`..`#endasm`.
+   - Split two-pass C compiler (`SEZP1.COM` front-end/type-checker -> binary
+     `.IR` -> `SEZCG.COM` Z80/Z180 register-allocating code generator), full
+     C89 preprocessor (`SEZCPP.COM` with `#line` tracking), dual-mode
+     optimizer (`SEZOPT.COM`: compact `-O1`/`-Os` for CP/M self-hosting and
+     high-speed `-O2` beating Hi-Tech C v3.09 across integer and float
+     benchmarks), 2-pass relocating Z80/Z180 assembler (`SEZAS.COM`),
+     section-level dead-code-stripping relocating linker (`SEZLD.COM` with
+     `--gc-sections`, `.DBG` source-debug emission, `-mprl`/`-movl` SE plugin
+     output, and RomWBW Far-RAM banking), library archiver (`SEZAR.COM`),
+     modular 90-module `LIBC.LIB` (buffered `FILE *`, `malloc`/`free`,
+     `qsort`, `<ctype.h>`, `<stdarg.h>`, `<setjmp.h>`, `<fcntl.h>`,
+     `<unistd.h>`, `<hbios.h>`, `<z180.h>`, `<se_plugin.h>`), and 17-module
+     auto-linked `LIBFLOAT.LIB` with a hand-tuned Z80/Z180 assembly core.
+   - Dual-target & self-hosting: identical C89 source builds both native CP/M
+     `.COM` tools (`SEZ*.COM`), fast Linux host cross-tools (`sezcc`,
+     `sezcpp`, `sezp1`, `sezcg`, `sezopt`, `sezas`, `sezld`, `sezar`), and
+     passes 3-stage Stage 2 == Stage 3 zero-diff self-hosting on RomWBW.
 2. **In-Editor SE.COM Plugin (`SECZ80.PRL`)**:
    - Hand-crafted Z80 assembly single-pass C89-subset compiler running in a
-     32 KB Far RAM bank (`+18,944 B` headroom, zero Bank 0 TPA used).
-   - Compiles the active `SE.COM` document buffer straight to `.ASM`,
-     supports `[O]` Open `.ASM` directly in `SE.COM` for immediate assembly
-     with `Z80ASM.PRL`, and provides a scrollable Error Modal with cursor
-     Jump-to-Line.
+     32 KB Far RAM bank (`+9,070 B` headroom, zero Bank 0 TPA used).
+   - Supports `struct`/`union`, `typedef`, `switch`, `do..while`, 32-bit
+     `long`, and C99-Lite ergonomics; compiles the active `SE.COM` document
+     buffer straight to `.ASM` with `[B]` one-key Build+Assemble chaining
+     into `Z80ASM.PRL`, `[O]` Open `.ASM`, and a scrollable Error Modal with
+     cursor Jump-to-Line.
 
 ### Standalone vs. Plugin Comparison
 
 | Capability | `SECZ80.COM` Toolchain | `SECZ80.PRL` Plugin |
 |---|---|---|
 | Execution | CP/M CCP prompt or Linux | Inside `SE.COM` (`Ctrl+P`) |
-| Language | C89 + C99-Lite + 32-bit `long` | C89/C99-Lite (16-bit + ptrs) |
+| Language | Full C89 + C99-Lite + `float` | C89 subset (`struct`, `long`) |
 | Preproc | Full C89 (`SEZCPP.COM`) | `#define`, `#ifdef`, `#asm` |
-| Linking | Multi-file + `.LIB` | Single file + built-ins |
-| Output | `.COM`, `.PRL`, `.MAP` | Zilog `.ASM` (`Z80ASM.PRL`) |
-| Z180 MLT | `-Z180` / `-mz180` | Config `[1] Z180 (MLT)` |
-| Speed | 4-5 passes (`A:$$$.SUB`) | Single pass (~10s RC2014) |
+| Optimizer | `-O0`, `-O1`/`-Os`, `-O2` | Direct Z80/Z180 emission |
+| Linking | Multi-file + `.LIB` + GC | Single file + built-ins |
+| Output | `.COM`, `.PRL`, `.OVL`, `.DBG` | `.ASM` (`[B]` -> `Z80ASM.PRL`) |
+| Z180 | `-Z180` / `-mz180` (MLT/IN0) | Config `[1] Z180 (MLT)` |
+| Far RAM | First-class `__banked`/`__far` | Runs inside 32 KB Far RAM |
 
 ---
 
@@ -54,12 +70,15 @@ on CP/M 2.2, CP/M 3.0, and RomWBW (RC2014 / SC131) hardware:
 From the repository root on the Linux host:
 
 ```bash
-# Build SE.COM, SEC.COM, all 21 plugins (including SECZ80.PRL),
+# Build SE.COM, SEC.COM, all 23 CP/M plugins (including SECZ80.PRL),
 # GIT.COM, and the complete SECZ80/SEZ* toolchain + libraries:
 make all
 
 # Or build only the SECZ80 toolchain and libraries:
 make secz80
+
+# Or compile SEC.COM itself with the SECZ80 toolchain:
+make sec-secz80
 
 # Or build only the SE.COM plugins (including plugins/SECZ80.PRL):
 make plugins
@@ -71,25 +90,15 @@ make clean
 ### Automated Deployment via `send_binaries.py`
 
 Normal `send_binaries.py` transfers skip the SECZ80 toolchain so standard SE
-deployments stay fast. Pass `--secz80-only` (or `--secz80`) to deploy ONLY the
-complete SECZ80 C toolchain in one batch:
+deployments stay fast. Pass `--secz80-only` (or `--secz80`) to deploy the
+SECZ80 toolchain batch:
 
 ```bash
 python3 send_binaries.py --secz80-only -p /dev/ttyUSB0 -d J:
 ```
 
-This transfers:
-- Standalone passes: `SECZ80.COM`, `SEZCPP.COM`, `SEZCC1.COM`, `SEZOPT.COM`,
-  `SEZAS.COM`, `SEZLD.COM`, `SEZAR.COM`
-- In-editor plugin: `SECZ80.PRL`
-- Runtime startup & archives: `CRT0.OBJ`, `LIBC.LIB`, `LIBFLOAT.LIB`
-- Staged uppercase `8.3` CP/M `CRLF` headers: `STDIO.H`, `STDINT.H`,
-  `STDBOOL.H`, `STDDEF.H`, `LIMITS.H`, `STRING.H`, `STDLIB.H`, `CPM.H`,
-  `IO.H`, `HBIOS.H`, `FLOAT32.H`
-- CP/M guide & C89 validation suite: `SEZGUIDE.TXT`, `C89TEST.C` (CRLF-staged)
-
 To upload the curated CP/M C test and example suite (`examples/C89TEST.C` plus
-the 19 programs under `examples/c/*.C`, CRLF-staged) into user area 1 (`J1:`)
+the programs under `examples/c/*.C`, CRLF-staged) into user area 1 (`J1:`)
 while keeping `J0:` uncluttered:
 
 ```bash
@@ -102,9 +111,7 @@ erases prior copies inside the target user area (`USER <N>` + `ERA`), invokes
 `A:XM R J1:<FILE>` from `USER 0` so RomWBW resolves `A0:XM.COM`, and restores
 `USER 0` upon completion or abort.
 
-To transfer **all** CP/M-80 relevant files (core SE binaries, CP/M-80 plugins,
-guides, SECZ80 toolchain, CRLF headers, C examples, and `HELLO.ASM`, excluding
-ZX Spectrum Next files and `PLUGIN.CFG`) in one batch to a single destination
+To transfer **all** CP/M-80 relevant files in one batch to a single destination
 drive/user (default `J:`):
 
 ```bash
@@ -116,7 +123,7 @@ python3 send_binaries.py --all -p /dev/ttyUSB0 -d J:
 Compile and run the bundled `C89TEST.C` suite directly on RomWBW CP/M:
 
 ```text
-J>SECZ80 -O1 -T B: -O C89TEST.COM C89TEST.C
+J>SECZ80 -O2 -T B: -O C89TEST.COM C89TEST.C
 J>C89TEST FOO BAR 123
 J>C89TEST "HELLO WORLD" 42
 ```
@@ -145,22 +152,22 @@ int main(void)
 
 ### Method A: Standalone CP/M Command Line (`SECZ80.COM`)
 
-On RomWBW (using RAM drive `B:` for fast temporary files):
+On RomWBW (using RAM drive `B:` or `A:` for fast temporary files):
 
 ```text
-J>SECZ80 -O1 -T B: -O HELLO.COM HELLO.C
+J>SECZ80 -O2 -T B: -O HELLO.COM HELLO.C
 J>HELLO
 Hello from SECZ80!
 ```
 
-`SECZ80.COM` writes `A:$$$.SUB` and returns to CCP, which runs `SEZCC1`,
-`SEZOPT`, `SEZAS`, and `SEZLD` automatically in sequence. Every pass
+`SECZ80.COM` writes `A:$$$.SUB` and returns to CCP, which runs `SEZP1`,
+`SEZCG`, `SEZOPT`, `SEZAS`, and `SEZLD` automatically in sequence. Every pass
 preserves the CP/M CCP (`SP = 0xD000`) with zero warm-boot overhead.
 
 ### Method B: Linux Host Cross-Compile (`sezcc`)
 
 ```bash
-./sezcc -O1 -I tools/secz80/include -L tools/secz80/lib \
+./sezcc -O2 -I tools/secz80/include -L tools/secz80/lib \
     -o HELLO.COM HELLO.C
 ```
 
@@ -174,10 +181,9 @@ preserves the CP/M CCP (`SP = 0xD000`) with zero warm-boot overhead.
 2. Open `HELLO.C` in `SE.COM`: `J>SE HELLO.C`
 3. Press `Ctrl+P`, select `SECZ80`, and press `Enter`.
 4. At `SECZ80 C COMPILER REPORT` (`HELLO.ASM (OK)`, `Errors : 0`), press
-   `O` to open `HELLO.ASM` directly in `SE.COM`.
-5. Press `Ctrl+P`, highlight `Z80ASM`, and press `Enter` to assemble
-   `HELLO.ASM -> HELLO.COM` (`Errors : 0`).
-6. Press `Enter`, then `Ctrl+Q` to exit `SE.COM`, and run `J>HELLO`.
+   `B` to chain straight into `Z80ASM.PRL` and assemble `HELLO.COM` in one
+   step (or press `O` to inspect `HELLO.ASM` first).
+5. Exit `SE.COM` (`Ctrl+Q`) and run `J>HELLO`.
 
 ---
 
@@ -193,60 +199,77 @@ SECZ80 [options] FILE1.C [FILE2.C ...] [MOD.OBJ ...]
 
 | Flag (CP/M / Linux) | Description |
 |---|---|
-| `-O0` / `-O1` | Disable / enable `SEZOPT` peephole & branch optimizer |
-| `-CPP` | Run full C89 preprocessor (`SEZCPP`) before `SEZCC1` |
+| `-O0` | Disable `SEZOPT` optimizer |
+| `-O1` / `-Os` | Compact peephole, branch-shortening & cross-jump mode |
+| `-O2` | Speed mode: inline `(IX+d)` & `__cz_scmp_k`, loop rotation |
+| `-CPP` | Run full C89 preprocessor (`SEZCPP`) before `SEZP1` |
 | `-D SYM` / `-D SYM=VAL` | Define preprocessor macro (implies `-CPP`) |
 | `-I DRV:` / `-I dir` | Include search drive (CP/M) or directory (Linux) |
 | `-T DRV:` | Temporary work drive on CP/M (recommended: `-T B:`) |
-| `-Z180` / `-mz180` | Emit Z180 hardware `MLT` multiply instructions |
-| `-LFLOAT` / `-lfloat` | Link IEEE-754 single-precision `LIBFLOAT.LIB` |
-| `-PRL` / `-prl` | Emit CP/M 3 / `SE.COM` page-relocatable `.PRL` output |
-| `-M` / `-m` | Emit `.MAP` symbol address map alongside output |
+| `-Z180` / `-mz180` | Emit Z180 hardware `MLT`, `TST`, `IN0`/`OUT0`, `OTIMR` |
+| `-LFLOAT` / `-lfloat` | Force-link `LIBFLOAT.LIB` (auto-linked on float use) |
+| `-PRL` / `-prl` | Emit CP/M 3 page-relocatable `.PRL` binary |
+| `-MPRL` / `-mprl` | Build `SE.COM` Far-RAM `.PRL` plugin (`CRT0_PRL.OBJ`) |
+| `-MOVL` / `-movl` | Build `SE.COM` 4 KB Bank-0 `.OVL` plugin |
+| `-G` / `-g` | Emit `.SYM` + `.DBG` C source-debug info for `Z80DBG.PRL` |
+| `-M` / `-m` | Emit sorted `.MAP` symbol and section size report |
 | `-E` / `-S` / `-C` | Stop after `.I` (preproc), `.ASM`, or `.OBJ` |
-| `-N` | Dry run on CP/M (display queued passes without submit) |
+| `-K` / `-k` | Keep intermediate `.I`/`.IR`/`.S0`/`.ASM` files |
+| `-N` | Dry run on CP/M (print queued passes without submit) |
+| `-WALL` / `-Wall` | Enable modern C diagnostics (6 warning categories) |
+| `-WERROR` / `-Werror` | Promote warnings to hard compile errors |
+| `-FSYNTAX-ONLY` | Run front-end checks and warnings without codegen |
+| `-FDIAG FILE` | Export machine-readable diagnostics for `SE.COM` modals |
 | `-C99` / `-std=c99` | Strict C99-Lite mode (missing builtin header = error) |
-| `-WERR` / `-Werror=implicit` | Treat undeclared builtin calls as hard error |
-| `-WIMP` / `-Wimplicit` | Warn on undeclared builtin calls (default) |
-| `-WNOIMP` / `-Wno-implicit` | Silence undeclared builtin warnings |
 | `-O FILE` / `-o file` | Output filename (default: first input stem + `.COM`) |
 
 ### 4.2 Multi-File Build & Custom Library Example
 
-Compile two C modules and link with `LIBC.LIB` on CP/M:
+Compile two C modules with `-O2` and link with `LIBC.LIB` on CP/M:
 
 ```text
-J>SECZ80 -O1 -T B: -M -O APP.COM MAIN.C UTILS.C
+J>SECZ80 -O2 -T B: -M -O APP.COM MAIN.C UTILS.C
 ```
 
 Build and inspect a custom `.LIB` archive using `SEZAR.COM`:
 
 ```text
-J>SECZ80 -O1 -C -T B: MATH.C
-J>SECZ80 -O1 -C -T B: STR.C
+J>SECZ80 -O2 -C -T B: MATH.C
+J>SECZ80 -O2 -C -T B: STR.C
 J>SEZAR R MYLIB.LIB MATH.OBJ STR.OBJ
 J>SEZAR T MYLIB.LIB
 J>SEZLD -O APP.COM CRT0.OBJ MAIN.OBJ MYLIB.LIB LIBC.LIB
 ```
 
-### 4.3 Full 5-Pass Build with Macros & Floating Point
+### 4.3 Floating-Point & Source-Debug Build
+
+Floating-point programs using `float`/`double`, `<math.h>`, or `%f` in
+`printf` auto-link `LIBFLOAT.LIB` with zero extra flags:
 
 ```text
-J>SECZ80 -O1 -T B: -CPP -D REV=4 -LFLOAT -O CALC.COM CALC.C
+J>SECZ80 -O2 -G -WALL -T B: -O CALC.COM CALC.C
 ```
 
-### 4.4 Direct Individual Pass Invocation
+### 4.4 Building an `SE.COM` Plugin in C (`-mprl`)
+
+```text
+J>SECZ80 -O1 -MPRL -T B: -O MYPLUG.PRL MYPLUG.C
+```
+
+Includes `<se_plugin.h>` and links `CRT0_PRL.OBJ` automatically to emit a
+page-relocatable `.PRL` with the 256-byte `SE.COM` plugin ABI header.
+
+### 4.5 Direct Individual Pass Invocation
 
 - **`SEZCPP.COM`**: `SEZCPP [-I DRV:] [-D S[=V]] [-Z180] IN.C OUT.I`
-- **`SEZCC1.COM`**:
-  `SEZCC1 [-Z180] [-C] [-C99] [-W0|-W1|-W2] [-T] [-I DRV:] IN.C [OUT.ASM]`
-  - `-C`: Emit relocatable `.SECTION CODE` / `.GLOBAL` / `.EXTERN` assembly.
-  - `-C99` / `-W2`: Error on undeclared builtin calls; `-W1`: warn (default);
-    `-W0`: disable implicit builtin warnings.
-  - `-T`: Use BDOS top `(0006H)` stack instead of CCP-safe `0D000H` stack.
-- **`SEZOPT.COM`**: `SEZOPT IN.ASM OUT.ASM`
+- **`SEZP1.COM`**:
+  `SEZP1 -C [-Z180] [-WALL] [-WERROR] [-G] [-FSYNTAX-ONLY] [-I DRV:] IN OUT.IR`
+- **`SEZCG.COM`**: `SEZCG -C [-Z180] IN.IR OUT.S0`
+- **`SEZOPT.COM`**: `SEZOPT [-O2] IN.S0 OUT.ASM`
 - **`SEZAS.COM`**: `SEZAS [-B] [-O OUT.OBJ] IN.ASM [OUT.OBJ]`
 - **`SEZLD.COM`**:
-  `SEZLD [-PRL] [-M] [-O OUT.COM] CRT0.OBJ MOD1.OBJ ... LIBC.LIB`
+  `SEZLD [-PRL|-MPRL|-MOVL] [-G] [-M] -O OUT CRT0.OBJ MOD1.OBJ ... LIBC.LIB`
+  (supports `--gc-sections` [default] and `--no-gc-sections`)
 - **`SEZAR.COM`**: `SEZAR R|T|X LIB.LIB [MOD1.OBJ ...]`
 
 ---
@@ -255,172 +278,144 @@ J>SECZ80 -O1 -T B: -CPP -D REV=4 -LFLOAT -O CALC.COM CALC.C
 
 ### 5.1 Predefined Macros
 
-- `__SECZ80__`: Defined as `1` by `SEZCPP` and `SEZCC1`.
+- `__SECZ80__`: Defined as `1` by `SEZCPP` and `SEZP1`.
+- `__CPM__`: Defined as `1` on CP/M builds (or via `-D__CPM__` on host).
 - `__Z180__`: Defined as `1` when `-Z180` / `-mz180` is enabled.
-- `__LINE__`, `__FILE__`: Maintained by `SEZCPP`.
+- `__LINE__`, `__FILE__`: Maintained by `SEZCPP` across `#include` chains
+  via `#line` directives.
 
 ### 5.2 Standard & System Headers (`tools/secz80/include/`)
 
-- **`<stdio.h>`**: `NULL`, `EOF`, `printf(const char *fmt, ...)` (`%c`, `%s`,
-  `%d`, `%i`, `%u`, `%x`, `%X`, `%p`, `%ld`, `%li`, `%lu`, `%lx`, `%lX`, `%%`,
-  `-`, `0`, width), `putchar(int c)`, `puts(const char *s)`, `getchar(void)`,
-  `print_int(int n)`, `print_uint(unsigned int n)`,
-  `print_hex(unsigned int n)`, `print_long(long n)`,
-  `print_ulong(unsigned long n)`, `print_hex32(unsigned long n)`.
-- **`<stdint.h>`**: C99 fixed-width types (`int8_t`, `uint8_t`, `int16_t`,
-  `uint16_t`, `int32_t`, `uint32_t`, `intptr_t`, `uintptr_t`) and standard
-  min/max macros (`INT8_MIN`..`UINTPTR_MAX`).
-- **`<stdbool.h>`**: C99 boolean macros (`bool` -> `_Bool`, `true`, `false`,
-  `__bool_true_false_are_defined`).
-- **`<stddef.h>`**: `size_t`, `ptrdiff_t`, `NULL`, `offsetof(st, m)`.
-- **`<limits.h>`**: `CHAR_BIT`, `SCHAR_*`, `UCHAR_MAX`, `CHAR_*`, `SHRT_*`,
-  `USHRT_MAX`, `INT_*`, `UINT_MAX`, `LONG_*`, `ULONG_MAX`.
-- **`<string.h>`**: `strlen`, `strcpy`, `strcmp`, `memcpy`, `memset`,
-  `memcmp`.
-- **`<stdlib.h>`**: `abs(int n)`, `atoi(const char *s)`.
-- **`<cpm.h>`**: `bdos(int fn, unsigned int de)`, `bdos_a(int fn, int de)`,
-  `cpm_version(void)`, `cpm_exit(void)`.
-- **`<io.h>`**: `inp(unsigned int port)`, `outp(unsigned int port, int val)`.
-- **`<hbios.h>`** (RomWBW 512 KB banked memory & HBIOS services):
-  - `hb_present(void)`, `hb_ver(void)`, `hb_meminfo(void)`,
-    `hb_curbank(void)`, `hb_appbanks(void)`, `hb_timer(void)`.
-  - `hb_peek(unsigned int bank, unsigned int addr)`
-  - `hb_poke(unsigned int bank, unsigned int addr, int val)`
-  - `hb_bnkcpy(unsigned int dst_bnk, unsigned int dst_addr,
-    unsigned int src_bnk, unsigned int src_addr, unsigned int len)`
-  - Helper macros: `HB_VER_MAJ(v)`, `HB_VER_MIN(v)`, `HB_RAM_BANKS(m)`,
-    `HB_APP_FIRST(a)`, `HB_APP_COUNT(a)`.
-- **`<float32.h>`** (requires `-LFLOAT` / `-lfloat`):
-  - Type: `f32_t` (IEEE-754 single-precision stored in 32-bit `unsigned long`).
-  - Constants: `F32_ZERO`, `F32_ONE`, `F32_TWO`, `F32_PI`.
-  - Functions: `f32_from_int`, `f32_to_int`, `f32_add`, `f32_sub`,
-    `f32_mul`, `f32_div`, `f32_sqrt`, `f32_cmp`, `f32_print(x, decimals)`.
+`LIBC.LIB` contains **90 demand-linked `.OBJ` modules** and `LIBFLOAT.LIB`
+contains **17 demand-linked `.OBJ` modules** (with a hand-tuned Z80/Z180
+assembly core for `f32_add`, `f32_sub`, `f32_mul`, `f32_div`, `f32_cmp`,
+`f32_sqrt`, and `f32_conv`). Integer-only programs link zero `LIBFLOAT.LIB`
+bytes (`TINY.COM` = `45 B`, `HELLO.COM` = `124 B`).
 
-### 5.3 Z80 Language Extensions
+- **`<stdio.h>`**: Buffered `FILE *` streams (`stdin`, `stdout`, `stderr`,
+  `fopen`, `fclose`, `fflush`, `fread`, `fwrite`, `fgetc`, `fputc`, `ungetc`,
+  `fgets`, `fputs`, `fseek`, `ftell`, `rewind`, `feof`, `ferror`, `clearerr`,
+  `remove`, `rename`), formatted I/O (`printf`, `fprintf`, `sprintf`,
+  `snprintf`, `vprintf`, `vfprintf`, `vsprintf`, `vsnprintf`, `sscanf`,
+  `fscanf` with auto-linked `%f`), console helpers (`putchar`, `puts`,
+  `getchar`, `print_*`).
+- **`<stdlib.h>`**: Heap allocator (`malloc`, `calloc`, `realloc`, `free`,
+  `sbrk`), `exit`, `atexit`, `abort`, `qsort`, `bsearch`, `abs`, `labs`,
+  `atoi`, `atol`, `strtol`, `strtoul`, `rand`, `srand`, `itoa`, `utoa`,
+  `ltoa`.
+- **`<string.h>` & `<strings.h>`**: `strlen`, `strcpy`, `strncpy`, `strcat`,
+  `strncat`, `strcmp`, `strncmp`, `strcasecmp`, `strchr`, `strrchr`,
+  `strstr`, `strtok`, `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`.
+- **`<ctype.h>`**: 128-byte table-driven `isalpha`, `isdigit`, `isalnum`,
+  `isspace`, `isupper`, `islower`, `isxdigit`, `isprint`, `ispunct`,
+  `iscntrl`, `toupper`, `tolower`.
+- **`<math.h>` & `<float32.h>`**: Native 32-bit IEEE-754 single-precision
+  arithmetic (`f32_add`, `f32_sub`, `f32_mul`, `f32_div`, `f32_cmp`,
+  `f32_sqrt`, `sqrt`, `fabs`, `floor`, `ceil`, `fmod`, `ldexp`, `sin`,
+  `cos`, `tan`, `atan`, `atan2`, `exp`, `log`, `log10`, `pow`, `M_PI`).
+- **`<stdarg.h>` & `<setjmp.h>`**: `va_list`, `va_start`, `va_arg`,
+  `va_end`; Z80 `jmp_buf`, `setjmp`, `longjmp`.
+- **`<fcntl.h>`, `<unistd.h>`, `<errno.h>`**: Low-level CP/M file
+  descriptors (`open`, `creat`, `close`, `read`, `write`, `lseek`, `unlink`,
+  `rename`, `errno`).
+- **`<stdint.h>`, `<stdbool.h>`, `<stddef.h>`, `<limits.h>`**: C99
+  fixed-width types, `_Bool`/`bool`, `size_t`, `ptrdiff_t`, `offsetof`,
+  type limits.
+- **`<cpm.h>`, `<io.h>`, `<z180.h>`**: CP/M BDOS calls, Z80 I/O ports, Z180
+  `IN0`/`OUT0`/`TST`/`OTIMR` helpers.
+- **`<hbios.h>`**: RomWBW 512 KB banked memory & HBIOS services (`hb_present`,
+  `hb_ver`, `hb_meminfo`, `hb_curbank`, `hb_appbanks`, `hb_peek`, `hb_poke`,
+  `hb_bnkcpy`, `hb_timer`).
+- **`<se_plugin.h>`**: `SE.COM` C plugin ABI wrappers for `-mprl` / `-movl`.
 
-- **`__fastcall`**: Passes a single 16-bit argument in `HL` (no stack push).
-- **`__naked`**: Omits function prologue/epilogue for raw Z80 assembly stubs.
-- **Inline assembly**:
-  ```c
-  #asm
-      DI
-      HALT
-  #endasm
-  ```
+### 5.3 Z80/Z180 & C89 Language Extensions
 
-### 5.4 C99-Lite Language Extensions & Missing-Header Diagnostics
+- **Whole-struct/union assignment & nested structs**: Supports `a = b`,
+  chained `a = b = c`, `(a = b).field`, ternary struct rvalues, inline
+  nested named `struct`/`union` definitions, and multi-level anonymous
+  nested `struct`/`union` declarations (compiles unmodified Dhrystone 2.1
+  `Rec_Type` via inline `LDIR`).
+- **`__banked` & `__far`**: Places `__banked` functions into 32 KB RomWBW
+  Far-RAM banks with automatic Bank-0 `HB_BNKCALL` stubs (`>64 KB` programs)
+  and reads/writes `__far` pointers across banks via `SYSBNKCPY`.
+- **`__fastcall` & `__callee`**: Single 16-bit arg in `HL` (`__fastcall`)
+  and callee-cleaned stack frames (`__callee`).
+- **`__naked` & `#asm`..`#endasm`**: Raw Z80/Z180 assembly functions and
+  inline assembly blocks preserved verbatim across `SEZOPT`.
 
-- **Standard C99 headers**: `<stdint.h>`, `<stdbool.h>`, `<stddef.h>`, and
-  `<limits.h>` are provided alongside `<stdio.h>` (which defines `NULL`/`EOF`).
-- **Missing-header diagnostics**:
-  - Calling non-builtin library functions such as `printf()` without
-    `#include <stdio.h>` is always a compile error (`Error: undef fn: printf`).
-  - Calling built-in functions (`puts`, `putchar`, `getchar`, `bdos`, `inp`,
-    `outp`, `print_*`) without their header emits `Warning: implicit decl` by
-    default (`-Wimplicit`), becomes a hard error under `-std=c99` / `-C99` or
-    `-Werror=implicit` / `-WERR`, and can be silenced with `-Wno-implicit` /
-    `-WNOIMP`.
-- **`_Bool` / `bool` normalization**: Converting any non-zero 8/16/32-bit
-  value to `_Bool` normalizes it to `1` (`0` remains `0`).
-- **Loop-scoped declarations**: `for (int i = 0; i < n; i++)` scopes loop
-  variables to the `for` statement and cleans up stack frames on exit/`break`.
-- **Mixed declarations & statements**: Local variable declarations may appear
-  anywhere inside `{ ... }` compound blocks.
-- **Additional C99-Lite syntax**: `//` single-line comments, trailing comma in
-  `enum { A, B, };`, `inline` and `restrict` qualifiers, `__func__` predefined
-  string identifier (with `sizeof(__func__)`), and implicit `return 0;` at the
-  closing brace of `main()`.
-- **Explicitly out of scope**: 64-bit `long long`, VLAs, designated
-  initializers, compound literals, `_Complex`, 64-bit `double`, and variadic
-  macros remain outside the 8-bit Z80 CCP budget.
+### 5.4 C99-Lite Extensions & Modern Diagnostics (`-Wall`)
+
+- **`-Wall` warning categories**: unused locals/parameters, implicit narrowing
+  conversions, missing `return` in non-`void` functions, uninitialized local
+  reads, incompatible pointer conversions, and `printf` format/argument
+  mismatches (with exact `#line` file/line attribution across `#include`).
+- **C99-Lite syntax**: `_Bool`/`bool` normalization, `for (int i = 0; ...)`,
+  mixed declarations and statements, `//` comments, trailing `enum` comma,
+  `inline`/`restrict`, `__func__`, and implicit `return 0;` in `main()`.
+- **Out of scope**: 64-bit `long long`, VLAs, designated initializers,
+  compound literals, `_Complex`, 64-bit `double`, and variadic macros.
 
 ---
 
-## 6. Using `SECZ80.PRL` Inside `SE.COM`
+## 6. Using `SECZ80.PRL` & `Z80DBG.PRL` Inside `SE.COM`
 
 ### 6.1 Plugin Configuration (`PLUGIN.CFG`)
 
-`SECZ80.PRL` is a 32 KB Far RAM plugin (`Caps: 0x00FA`). Configure it as
-`DYNAMIC` alongside `Z80ASM.PRL` in `PLUGIN.CFG` on the working drive:
+Configure `SECZ80.PRL`, `Z80ASM.PRL`, and `Z80DBG.PRL` as 32 KB Far-RAM
+plugins in `PLUGIN.CFG`:
 
 ```text
 SLOT0=SECZ80.PRL,DYNAMIC
 SLOT1=Z80ASM.PRL,DYNAMIC
+SLOT2=Z80DBG.PRL,DYNAMIC
 ```
 
-### 6.2 Build Report Modal & `[O]` Open `.ASM`
+### 6.2 Build Report Modal, `[B]` Chain & `[O]` Open `.ASM`
 
-Invoking `Ctrl+P` -> `SECZ80` compiles the current editor buffer into
-`<STEM>.ASM` on the active drive and displays the centered Build Report:
+Invoking `Ctrl+P` -> `SECZ80` compiles the open `.C` buffer into `<STEM>.ASM`
+and displays the centered Build Report:
 
-- `[Enter]` / `[ESC]` / `[Q]`: Return to the `.C` source file in `SE.COM`.
-- `[O]`: Open the freshly generated `<STEM>.ASM` directly in `SE.COM` via
-  Host API `+119`, ready for immediate `Ctrl+P` -> `Z80ASM` assembly into
-  `<STEM>.COM`.
+- `[B]`: Chain directly into `Z80ASM.PRL` to assemble `<STEM>.ASM` ->
+  `<STEM>.COM` in one keypress.
+- `[O]`: Open `<STEM>.ASM` directly in `SE.COM` (Host API `+119`).
+- `[Enter]` / `[ESC]` / `[Q]`: Return to the `.C` buffer.
 
-### 6.3 Scrollable Error Modal & Jump-to-Line
+### 6.3 Scrollable Error Modal & Source-Level C Debugging (`Z80DBG.PRL`)
 
-If compilation encounters errors (up to 32 diagnostics recorded):
+- On compile errors (up to 32 diagnostics), incomplete `.ASM` output is
+  erased and the scrollable Error Modal allows `[Up]`/`[Down]` + `[Enter]`
+  to jump straight to the offending source line.
+- Programs compiled with `SECZ80 -G` produce `<PROG>.SYM` + `<PROG>.DBG`.
+  Loading the program in `Z80DBG.PRL` unlocks C source-line stepping (`[N]`
+  next C line, `[S]` step into), live `C LOCALS` frame inspection, and `[O]`
+  jump back to the active C line in `SE.COM`.
 
-- Incomplete `.ASM` output is automatically erased so stale code cannot be
-  assembled by mistake.
-- The `SECZ80 C COMPILER - N ERROR(S)` modal lists `Line NNNN: <message>`.
-- Use `[Up]`/`[Down]` (or `k`/`j`) to select an error and press `[Enter]`
-  to jump the `SE.COM` cursor straight to the offending line.
+### 6.4 About, Config Modals & `SECZ80.PRL` Subset
 
-### 6.4 About & Config Modals (Plugin Manager)
-
-From the `SE.COM` splash screen, press `p` to open the Plugin Manager:
-
-1. Highlight `SECZ80`. If loaded as `DYNAMIC`, press `m` once to toggle it
-   into resident `FAR (32KB)` mode so `About` and `Config` actions are
-   available.
-2. Press `a` to open `ABOUT SECZ80.PRL`.
-3. Press `c` to open `SECZ80 COMPILER CONFIGURATION`:
-   - `[1] Target CPU`: `Z80 (Generic)` or `Z180 (MLT)`
-   - `[2] Stack Mode`: `CCP Safe (0D000H)` or `BDOS Top (0006H)`
-   - `[3] C Comments`: `OFF` or `ON (Source Lines)`
-   - `[4] Strict I/O`: `OFF` or `ON (Require <stdio.h>)` — when `ON`, calling
-     `printf`, `puts`, `putchar`, `getchar`, or `print_*` without
-     `#include <stdio.h>` reports `Missing #include <stdio.h>` in the Error
-     Modal.
-
-### 6.5 `SECZ80.PRL` Supported Subset & Limits
-
-- **Types**: `int`, `char`, `unsigned`, `signed`, `short`, `void`, `_Bool`,
-  `bool`, `int8_t`, `uint8_t`, `int16_t`, `uint16_t`, `size_t`, `const`,
-  `volatile`, `inline`, `restrict`, pointers (`*`), 1D global/local arrays
-  (`arr[N]`), string & character literals.
-- **Control flow**: `if`/`else`, `while`, `for` (including C99
-  `for (int i = 0; ...)` loop-scoped declarations), mixed declarations and
-  statements in blocks, `break`, `continue`, `return`, implicit `return 0;`
-  at end of `main()`, recursive function calls.
-- **Operators**: `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `~`, `!`, `<<`,
-  `>>`, `&&`, `||`, `?:`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `++`, `--`, `=`,
-  `+=`, `-=`, unary `-`, `*`, `&`.
-- **Preprocessor**: `#define NAME VALUE`, `#include <stdio.h>` /
-  `<stdbool.h>` / `<stddef.h>` (tracks `<stdio.h>` for Strict I/O and defines
-  `NULL`, `true`, `false`), `#ifdef`, `#ifndef`, `#else`, `#endif`,
-  `#asm`..`#endasm`, `//` and `/* ... */` comments.
-- **Built-ins (emitted on demand)**: `putchar`, `puts`, `getchar`,
-  `print_int`, `print_uint`, `print_hex`, `bdos`, `inp`, `outp`.
-- **Far RAM table capacities**: 64 global/function symbols, 24 locals per
-  function, 32 macros, 32 string literals (1,024 B pool), 32 diagnostics.
-- For programs needing `struct`/`union`, 32-bit `long`, `switch`,
-  `#include`, multi-file linking, or `LIBFLOAT.LIB`, compile from the CP/M
-  prompt with standalone `SECZ80.COM`.
+From the `SE.COM` splash screen, press `p` (Plugin Manager), highlight
+`SECZ80`, toggle resident (`m`) if needed, then press `a` (About) or `c`
+(Config: `[1] Target CPU Z80/Z180`, `[2] Stack Mode 0D000H/0006H`,
+`[3] C Comments`, `[4] Strict I/O`). `SECZ80.PRL` supports 16/32-bit types
+(`int`, `char`, `unsigned`, `short`, `long`, `_Bool`, pointers, 1D arrays,
+`struct`/`union`, `typedef`), `if`/`else`, `while`, `do..while`, `for`,
+`switch`, `break`/`continue`/`return`, `#define`/`#ifdef`/`#asm`, and
+on-demand built-ins. Use standalone `SECZ80.COM` for full C89 multi-file
+linking, `LIBC.LIB`, `LIBFLOAT.LIB`, `-O2`, `__banked`/`__far`, or `-mprl`.
 
 ---
 
 ## 7. Automated Test Suites
 
-Run all 5 RomWBW emulator suites from the repository root:
+Run the core differential suite via `make test-secz80`, or run individual
+RomWBW emulator validation suites under `tests/`:
 
-```bash
-make test-secz80
-```
-
-Individual emulator and physical RC2014 HIL suites:
-
-- Emulator: `tests/test_secz80_phase{1..5}.py`, `tests/test_secz80_c99_lite.py`
+- Core & C89/C99: `test_secz80_phase{1..5}.py`, `test_secz80_bug_2_1_97.py`,
+  `test_secz80_c99_lite.py`, `test_secz80_c89_argv.py`,
+  `test_secz80_regressions.py`
+- Standard Library & Float: `test_secz80_stdlib.py`,
+  `test_secz80_phase3_float_diag.py`, `test_secz80_phase7c_libfloat.py`
+- Optimizer, Extensions & Self-Hosting: `test_secz80_phase4_opt.py`,
+  `test_secz80_phase5_ext.py`, `test_secz80_phase6_sec.py`,
+  `test_secz80_phase6_selfhost.py`, `test_secz80_phase7a_structs.py`,
+  `test_secz80_phase7b_o2.py`
 - Physical RC2014 HIL: `tests/hil/test_secz80_phase{1..5}_hil.py`
