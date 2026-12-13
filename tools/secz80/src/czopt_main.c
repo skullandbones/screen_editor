@@ -29,6 +29,7 @@ static unsigned int s_nlines = 0;
 static unsigned int s_opts_applied = 0;
 static unsigned char s_in_runtime = 0;
 static unsigned char s_z180 = 0;
+static unsigned char s_in_bank = 0;
 static unsigned int s_cj_id = 0;
 
 static int is_data_or_asm(const char *s);
@@ -561,7 +562,7 @@ static void opt_peephole(void)
             }
         } else if (c1 == 'C') {
             /* Rule 13: Tail-call CALL _fn / RET -> JP _fn */
-            if (i + 1 < s_nlines &&
+            if (!s_in_bank && i + 1 < s_nlines &&
                 starts_with(l0, "\tCALL\t_") &&
                 cz_strcmp(s_lp[i + 1], "\tRET") == 0) {
                 char tmp[OPT_LINE_LEN];
@@ -610,7 +611,8 @@ static int is_ws_or_end(char c)
 static int is_data_or_asm(const char *s)
 {
     char a, b, c, d;
-    if (cz_strcmp(s, ";#asm") == 0 || cz_strcmp(s, ";#endasm") == 0) return 1;
+    if (cz_strcmp(s, ";#asm") == 0 || cz_strcmp(s, ";#endasm") == 0 ||
+        starts_with(s, "\t.DBG")) return 1;
     while (*s == ' ' || *s == '\t') s++;
     a = up_ch(s[0]);
     if (a == 'D') {
@@ -827,6 +829,7 @@ static int run_opt(const char *in_path, const char *out_path)
     s_opts_applied = 0;
     s_in_runtime = 0;
     s_z180 = 0;
+    s_in_bank = 0;
     s_cj_id = 0;
 
     if (!io_open_in(in_path)) {
@@ -857,11 +860,13 @@ static int run_opt(const char *in_path, const char *out_path)
         else if (cz_strcmp(line, ";#endasm") == 0) in_asm = 0;
         if (starts_with(line, "; SECZ80 Pass 2 (Z180)")) s_z180 = 1;
         if (!in_asm && !s_in_runtime &&
-            starts_with(line, "\t.SECTION\tCODE")) {
+            (starts_with(line, "\t.SECTION\tCODE") ||
+             starts_with(line, "\t.SECTION\tBANK"))) {
             if (buffering_fn) {
                 flush_buffer(1);
                 buffering_fn = 0;
             }
+            s_in_bank = (unsigned char)starts_with(line, "\t.SECTION\tBANK");
             io_puts(line);
             io_putc('\n');
             continue;

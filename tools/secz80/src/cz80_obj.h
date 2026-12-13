@@ -29,6 +29,7 @@
 #define CZ_FLG_CCP      0x0002
 #define CZ_FLG_REL      0x0004
 #define CZ_FLG_GC       0x0008
+#define CZ_FLG_DBG      0x0010
 
 /* Section IDs */
 #define CZ_SEC_UNDEF    0

@@ -70,9 +70,17 @@
 #define RT3_FF2UL       0x2000
 #define RT3_FFMT        0x4000
 
+/* Runtime extern bitmask 4 (Far-RAM __far pointer helpers) */
+#define RT4_FLD8        0x0001
+#define RT4_FLD16       0x0002
+#define RT4_FLD32       0x0004
+#define RT4_FST8        0x0008
+#define RT4_FST16       0x0010
+#define RT4_FST32       0x0020
+
 /* Identical window limits on host & CP/M ensure 100% bit-exact parity */
-#define CG_FBUF_SZ      2560
-#define CG_MAX_OPS      640
+#define CG_FBUF_SZ      2304
+#define CG_MAX_OPS      512
 #define CG_MAX_SLOTS    20
 #define CG_OP_GUARD     200
 #ifdef __CPM__
@@ -97,10 +105,11 @@ static unsigned int  s_flags = 0;
 static unsigned int  s_rt1 = 0;
 static unsigned int  s_rt2 = 0;
 static unsigned int  s_rt3 = 0;
+static unsigned int  s_rt4 = 0;
 static unsigned char s_need_argv = 0;
 static unsigned int  s_cg_lbl = 0;
 static unsigned char s_ir_err = 0;
-static char          s_strbuf[256];
+static char          s_strbuf[128];
 
 /* Per-function IR buffer & register allocator state */
 static unsigned char s_fbuf[CG_FBUF_SZ];
@@ -1463,7 +1472,8 @@ static void emit_load_reg_param(int slot_idx, int reg_kind)
 static void emit_func_prologue(void)
 {
     if (s_emit_subsec) {
-        out_s("\t.SECTION\tCODE._");
+        out_s((s_fn_flags & IR_FN_BANKED) ? "\t.SECTION\tBANK._"
+                                          : "\t.SECTION\tCODE._");
         out_s(s_fn_name);
         out_c('\n');
     }
@@ -1525,8 +1535,8 @@ static void emit_func_prologue(void)
 static void emit_func_epilogue(int emit_ret, const char *tail_fn)
 {
     unsigned int pb = ((s_fn_flags & IR_FN_CALLEE) &&
-                       !(s_fn_flags & IR_FN_VARARG) &&
-                       !(s_fn_flags & IR_FN_FASTCALL)) ? s_fn_pb : 0;
+                       !(s_fn_flags & (IR_FN_VARARG | IR_FN_FASTCALL |
+                                       IR_FN_BANKED))) ? s_fn_pb : 0;
 
     if (s_use_ix) out_s("\tLD\tSP, IX\n\tPOP\tIX\n");
     if (s_use_iy) out_s("\tPOP\tIY\n");
@@ -1666,6 +1676,7 @@ static int buffer_one_op(unsigned char op)
     switch (op) {
     case IR_FUNC_END:   return fb_copy_bytes(6);
     case IR_LABEL:
+    case IR_DBG_LINE:
     case IR_ADJ_SP:
     case IR_CONST16:
     case IR_STR_ADDR:
@@ -1685,15 +1696,19 @@ static int buffer_one_op(unsigned char op)
     case IR_CONST32:
     case IR_ZERO_LOC:   return fb_copy_bytes(4);
     case IR_ASM_LINE:
+    case IR_DBG_FILE:
     case IR_FN_ADDR:
     case IR_ADDR_GLOB:
     case IR_CONST_F32:
     case IR_BUILTIN_REF:return fb_copy_str();
     case IR_LOAD_GLOB:
     case IR_STORE_GLOB: return fb_copy_bytes(1) && fb_copy_str();
+    case IR_DBG_VAR:    return fb_copy_str() && fb_copy_bytes(3);
     case IR_CALL:       return fb_copy_str() && fb_copy_bytes(4);
     case IR_LOAD_IND:
     case IR_STORE_IND:
+    case IR_LOAD_FAR:
+    case IR_STORE_FAR:
     case IR_POP_BC:
     case IR_WIDEN32:
     case IR_PROM_STK32:
@@ -1938,6 +1953,8 @@ static void analyze_func(void)
             break;
         case IR_FLT_FMT:
         case IR_CONV_FLT:
+        case IR_LOAD_FAR:
+        case IR_STORE_FAR:
         case IR_BF_STORE:
         case IR_POST_IND16:
         case IR_POST_IND32:
@@ -2543,7 +2560,7 @@ static void emit_func_ir(int emit_pro)
             !(s_fbuf[pos + 5 + s_fbuf[pos + 1]] &
               (IR_CF_VARARG | IR_CF_CALLEE)) &&
             !((s_fn_flags & IR_FN_CALLEE) && s_fn_pb > 0) &&
-            !(s_fn_flags & IR_FN_NAKED) && k + 1 < s_op_cnt) {
+            !(s_fn_flags & (IR_FN_NAKED | IR_FN_BANKED)) && k + 1 < s_op_cnt) {
             unsigned int p1 = s_op_off[k + 1];
             if (s_fbuf[p1] == IR_JP && s_fbuf[p1 + 1] == IR_CC_NONE &&
                 fb_u16(p1 + 2) == s_fn_ret_lbl) {
@@ -2571,6 +2588,27 @@ static void emit_func_ir(int emit_pro)
         case IR_LABEL:
             out_s("_L"); out_udec(fb_u16(pos + 1)); out_s(":\n");
             break;
+        case IR_DBG_FILE:
+            fb_str(pos + 1, s_strbuf, sizeof(s_strbuf));
+            out_s("\t.DBGF\t"); out_s(s_strbuf); out_c('\n');
+            break;
+        case IR_DBG_LINE:
+            out_s("\t.DBGL\t"); out_udec(fb_u16(pos + 1)); out_c('\n');
+            break;
+        case IR_DBG_VAR: {
+            unsigned int nlen = s_fbuf[pos + 1];
+            unsigned int vp = pos + 2 + nlen;
+            unsigned char vty = s_fbuf[vp];
+            int voff = (int)(short)fb_u16(vp + 1);
+            int rk = off_reg_kind(voff);
+            fb_str(pos + 1, s_strbuf, sizeof(s_strbuf));
+            out_s("\t.DBGV\t"); out_s(s_strbuf); out_s(", ");
+            out_udec(vty); out_s(", ");
+            if (rk == 1) out_s("BC\n");
+            else if (rk == 2) out_s("IY\n");
+            else { out_dec(adj_ix_off(voff)); out_c('\n'); }
+            break;
+        }
         case IR_JP:
             emit_jp(s_fbuf[pos + 1], fb_u16(pos + 2));
             break;
@@ -2693,6 +2731,29 @@ static void emit_func_ir(int emit_pro)
         case IR_BF_STORE:
             emit_bf_store(s_fbuf[pos + 1], s_fbuf[pos + 2], s_fbuf[pos + 3]);
             break;
+        case IR_LOAD_FAR: {
+            unsigned char ty = s_fbuf[pos + 1];
+            if (is_t_long(ty)) {
+                s_rt4 |= RT4_FLD32; emit_call("___cz_far_ld32");
+            } else if (is_t_char(ty)) {
+                s_rt4 |= RT4_FLD8; emit_call("___cz_far_ld8");
+                if (ty == IR_T_S8) emit_sign_ext_l();
+            } else {
+                s_rt4 |= RT4_FLD16; emit_call("___cz_far_ld16");
+            }
+            break;
+        }
+        case IR_STORE_FAR: {
+            unsigned char ty = s_fbuf[pos + 1];
+            if (is_t_long(ty)) {
+                s_rt4 |= RT4_FST32; emit_call("___cz_far_st32");
+            } else if (is_t_char(ty)) {
+                s_rt4 |= RT4_FST8; emit_call("___cz_far_st8");
+            } else {
+                s_rt4 |= RT4_FST16; emit_call("___cz_far_st16");
+            }
+            break;
+        }
         case IR_PUSH16:
             out_s("\tPUSH\tHL\n");
             break;
@@ -2917,7 +2978,10 @@ static int skip_ir_op(unsigned char op)
     switch (op) {
     case IR_FUNC_BEGIN: return skip_str() && skip_bytes(5);
     case IR_FUNC_END:   return skip_bytes(6);
-    case IR_LABEL:      return skip_bytes(2);
+    case IR_LABEL:
+    case IR_DBG_LINE:   return skip_bytes(2);
+    case IR_DBG_FILE:   return skip_str();
+    case IR_DBG_VAR:    return skip_str() && skip_bytes(3);
     case IR_JP:         return skip_bytes(3);
     case IR_ADJ_SP:     return skip_bytes(2);
     case IR_ASM_LINE:   return skip_str();
@@ -2937,7 +3001,9 @@ static int skip_ir_op(unsigned char op)
     case IR_LOAD_LOC:
     case IR_STORE_LOC:  return skip_bytes(3);
     case IR_LOAD_IND:
-    case IR_STORE_IND:  return skip_bytes(1);
+    case IR_STORE_IND:
+    case IR_LOAD_FAR:
+    case IR_STORE_FAR:  return skip_bytes(1);
     case IR_BF_LOAD:
     case IR_BF_STORE:   return skip_bytes(3);
     case IR_PUSH16:
@@ -3124,6 +3190,8 @@ static int run_pass2(const char *in_path)
         "_f32_from_int _f32_from_uint _f32_from_long _f32_from_ulong "
         "_f32_to_int _f32_to_uint _f32_to_long _f32_to_ulong "
         "_printf_float_on");
+    emit_rt_ext_list(s_rt4,
+        "_~far_ld8 _~far_ld16 _~far_ld32 _~far_st8 _~far_st16 _~far_st32");
     if (s_need_argv) out_s("\t.EXTERN\t__cz_argv\n");
 
     out_s("\t.SECTION\tDATA\n");
@@ -3251,7 +3319,8 @@ static void make_default_out(const char *in_p, char *out_p, unsigned int maxn)
 
 static int run_cg(const char *in_p, const char *out_p)
 {
-    s_rt1 = 0; s_rt2 = 0; s_rt3 = 0; s_need_argv = 0; s_cg_lbl = 0; s_ir_err = 0;
+    s_rt1 = 0; s_rt2 = 0; s_rt3 = 0; s_rt4 = 0;
+    s_need_argv = 0; s_cg_lbl = 0; s_ir_err = 0;
     if (!czf_open_w(&s_out, out_p)) {
         cz_con_puts("SEZCG: cannot create output file\n");
         return 1;

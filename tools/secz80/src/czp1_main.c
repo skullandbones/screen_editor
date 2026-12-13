@@ -12,6 +12,8 @@ unsigned char g_c99_implicit = 1;
 unsigned char g_warn_all = 0;
 unsigned char g_werror = 0;
 unsigned char g_syntax_only = 0;
+unsigned char g_debug_info = 0;
+unsigned char g_decl_banked = 0;
 unsigned char g_no_emit = 0;
 unsigned char g_expr_cflag = 0;
 unsigned int  g_next_label = 0;
@@ -66,6 +68,7 @@ static int run_p1(const char *in_path, const char *out_path)
     if (g_cpu_z180) flags |= IR_FLG_Z180;
     if (g_preserve_ccp) flags |= IR_FLG_CCP;
     if (g_reloc_mode) flags |= IR_FLG_RELOC;
+    if (g_debug_info) flags |= IR_FLG_DBG;
 
     if (!p1_open_in(in_path)) {
         p1_info("SEZP1: cannot open input file\n");
@@ -134,6 +137,7 @@ int main(void)
             else if (cz_b_stricmp(f, "C99") == 0) g_c99_implicit = 2;
             else if (cz_b_stricmp(f, "WALL") == 0) g_warn_all = 1;
             else if (cz_b_stricmp(f, "WERROR") == 0) g_werror = 1;
+            else if (cz_b_stricmp(f, "G") == 0) g_debug_info = 1;
             else if (cz_b_stricmp(f, "FSYNTAX-ONLY") == 0 ||
                      cz_b_stricmp(f, "SYNTAX") == 0) g_syntax_only = 1;
             else if (cz_b_stricmp(f, "FDIAG") == 0 && i + 1 < argc) {
@@ -193,6 +197,8 @@ int main(int argc, char **argv)
                 g_c99_implicit = 0;
             } else if (cz_b_stricmp(a, "-Wall") == 0) {
                 g_warn_all = 1;
+            } else if (cz_b_stricmp(a, "-g") == 0) {
+                g_debug_info = 1;
             } else if (cz_b_stricmp(a, "-Werror") == 0) {
                 g_werror = 1;
             } else if (cz_b_stricmp(a, "-fsyntax-only") == 0) {

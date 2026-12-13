@@ -56,17 +56,29 @@ static unsigned int read_obj_exact_size(const char *path, CzObjHdr *oh)
     sz = (unsigned long)CZ_OBJ_HDR_SZ + oh->code_sz + oh->data_sz +
          (unsigned long)oh->sym_cnt * CZ_OBJ_SYM_SZ +
          (unsigned long)oh->rel_cnt * CZ_OBJ_REL_SZ;
-    if (oh->flags & CZ_FLG_GC) {
+    if (oh->flags & (CZ_FLG_GC | CZ_FLG_DBG)) {
         unsigned char nb[2];
-        unsigned int nchk;
         unsigned long skip = sz - (unsigned long)CZ_OBJ_HDR_SZ;
-        if (skip > 65535UL || !skip_bytes(&f, (unsigned int)skip) ||
-            !czf_read(&f, nb, 2)) {
+        if (skip > 65535UL || !skip_bytes(&f, (unsigned int)skip)) {
             czf_close(&f, 0);
             return 0;
         }
-        nchk = rd_u16(nb);
-        sz += 2UL + (unsigned long)nchk * 2UL;
+        if (oh->flags & CZ_FLG_GC) {
+            unsigned int nchk;
+            if (!czf_read(&f, nb, 2)) { czf_close(&f, 0); return 0; }
+            nchk = rd_u16(nb);
+            sz += 2UL + (unsigned long)nchk * 2UL;
+            if ((oh->flags & CZ_FLG_DBG) && !skip_bytes(&f, nchk * 2)) {
+                czf_close(&f, 0);
+                return 0;
+            }
+        }
+        if (oh->flags & CZ_FLG_DBG) {
+            unsigned int dlen;
+            if (!czf_read(&f, nb, 2)) { czf_close(&f, 0); return 0; }
+            dlen = rd_u16(nb);
+            sz += 2UL + (unsigned long)dlen;
+        }
     }
     czf_close(&f, 0);
     if (sz > 65535UL) return 0;

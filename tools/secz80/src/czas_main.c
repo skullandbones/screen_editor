@@ -12,6 +12,7 @@
 #define AS_MAX_SYMS   448
 #define AS_MAX_RELS   768
 #define AS_MAX_CHUNKS 64
+#define AS_MAX_DBG    1024
 #define AS_LINE_LEN   96
 #else
 #define AS_MAX_CODE   32768
@@ -19,6 +20,7 @@
 #define AS_MAX_SYMS   1024
 #define AS_MAX_RELS   4096
 #define AS_MAX_CHUNKS 256
+#define AS_MAX_DBG    8192
 #define AS_LINE_LEN   256
 #endif
 
@@ -28,7 +30,12 @@ static CzObjSym      s_syms[AS_MAX_SYMS];
 static unsigned char s_sym_used[AS_MAX_SYMS];
 static CzObjRel      s_rels[AS_MAX_RELS];
 static unsigned int  s_chk_off[AS_MAX_CHUNKS + 1];
+static unsigned char s_chk_bnk[AS_MAX_CHUNKS];
 static unsigned int  s_chk_cnt = 0;
+static unsigned char s_has_bank = 0;
+static unsigned char s_dbg_buf[AS_MAX_DBG];
+static unsigned int  s_dbg_len = 0;
+static unsigned int  s_dbg_fn_pc = 0;
 
 static unsigned int  s_sym_cnt = 0;
 static unsigned int  s_rel_cnt = 0;
@@ -980,28 +987,19 @@ static void process_line(char *line)
     if (cz_b_stricmp(tok, ".SECTION") == 0 ||
         cz_b_stricmp(tok, "SECTION") == 0) {
         char sn[32];
+        int is_sub = 0, is_bnk = 0;
         trim_copy(sn, p, sizeof(sn));
         if (cz_b_stricmp(sn, "CODE") == 0) {
             s_cur_sec = CZ_SEC_CODE;
         } else if (cz_b_toupper(sn[0]) == 'C' && cz_b_toupper(sn[1]) == 'O' &&
                    cz_b_toupper(sn[2]) == 'D' && cz_b_toupper(sn[3]) == 'E' &&
                    sn[4] == '.') {
-            s_cur_sec = CZ_SEC_CODE;
-            if (s_pass == 1) {
-                unsigned int pc = s_pc[CZ_SEC_CODE];
-                if (s_chk_cnt == 0) {
-                    s_chk_off[0] = 0;
-                    if (pc > 0 && AS_MAX_CHUNKS >= 2) {
-                        s_chk_off[1] = pc;
-                        s_chk_cnt = 2;
-                    } else {
-                        s_chk_cnt = 1;
-                    }
-                } else if (pc > s_chk_off[s_chk_cnt - 1] &&
-                           s_chk_cnt < AS_MAX_CHUNKS) {
-                    s_chk_off[s_chk_cnt++] = pc;
-                }
-            }
+            is_sub = 1;
+        } else if (cz_b_toupper(sn[0]) == 'B' && cz_b_toupper(sn[1]) == 'A' &&
+                   cz_b_toupper(sn[2]) == 'N' && cz_b_toupper(sn[3]) == 'K' &&
+                   (sn[4] == 0 || sn[4] == '.')) {
+            is_sub = 1;
+            is_bnk = 1;
         } else if (cz_b_stricmp(sn, "DATA") == 0 ||
                    cz_b_stricmp(sn, "RODATA") == 0) {
             s_cur_sec = CZ_SEC_DATA;
@@ -1009,6 +1007,107 @@ static void process_line(char *line)
             s_cur_sec = CZ_SEC_BSS;
         } else {
             as_err("bad section");
+            return;
+        }
+        if (is_sub) {
+            s_cur_sec = CZ_SEC_CODE;
+            s_dbg_fn_pc = s_pc[CZ_SEC_CODE];
+            if (is_bnk) s_has_bank = 1;
+            if (s_pass == 1) {
+                unsigned int pc = s_pc[CZ_SEC_CODE];
+                if (s_chk_cnt == 0) {
+                    s_chk_off[0] = 0;
+                    if (pc > 0 && AS_MAX_CHUNKS >= 2) {
+                        s_chk_bnk[0] = 0;
+                        s_chk_off[1] = pc;
+                        s_chk_bnk[1] = (unsigned char)is_bnk;
+                        s_chk_cnt = 2;
+                    } else {
+                        s_chk_bnk[0] = (unsigned char)is_bnk;
+                        s_chk_cnt = 1;
+                    }
+                } else if (pc == s_chk_off[s_chk_cnt - 1]) {
+                    s_chk_bnk[s_chk_cnt - 1] = (unsigned char)is_bnk;
+                } else if (s_chk_cnt < AS_MAX_CHUNKS) {
+                    s_chk_bnk[s_chk_cnt] = (unsigned char)is_bnk;
+                    s_chk_off[s_chk_cnt++] = pc;
+                }
+            }
+        }
+        return;
+    }
+    if (cz_b_stricmp(tok, ".DBGF") == 0) {
+        if (s_pass == 2) {
+            char fn[32];
+            unsigned int flen, k;
+            trim_copy(fn, p, sizeof(fn));
+            flen = cz_b_strlen(fn);
+            if (s_dbg_len + 2 + flen <= AS_MAX_DBG) {
+                s_dbg_buf[s_dbg_len++] = 0x01;
+                s_dbg_buf[s_dbg_len++] = (unsigned char)flen;
+                for (k = 0; k < flen; k++) {
+                    s_dbg_buf[s_dbg_len++] = (unsigned char)fn[k];
+                }
+            }
+        }
+        return;
+    }
+    if (cz_b_stricmp(tok, ".DBGL") == 0) {
+        if (s_pass == 2 && s_dbg_len + 5 <= AS_MAX_DBG) {
+            unsigned int ln = 0, pc = s_pc[CZ_SEC_CODE];
+            while (*p >= '0' && *p <= '9') {
+                ln = ln * 10 + (unsigned int)(*p++ - '0');
+            }
+            s_dbg_buf[s_dbg_len++] = 0x02;
+            s_dbg_buf[s_dbg_len++] = (unsigned char)(pc & 0xFF);
+            s_dbg_buf[s_dbg_len++] = (unsigned char)((pc >> 8) & 0xFF);
+            s_dbg_buf[s_dbg_len++] = (unsigned char)(ln & 0xFF);
+            s_dbg_buf[s_dbg_len++] = (unsigned char)((ln >> 8) & 0xFF);
+        }
+        return;
+    }
+    if (cz_b_stricmp(tok, ".DBGV") == 0) {
+        if (s_pass == 2) {
+            char vn[20], loc[12];
+            unsigned int vlen = 0, ty = 0, lk = 0, k;
+            int off = 0, neg = 0;
+            while (*p && *p != ',' && *p != ' ' && *p != '\t') {
+                if (vlen + 1 < sizeof(vn)) vn[vlen++] = *p;
+                p++;
+            }
+            vn[vlen] = 0;
+            while (*p && *p != ',') p++;
+            if (*p == ',') p++;
+            p = (char *)skip_ws(p);
+            while (*p >= '0' && *p <= '9') {
+                ty = ty * 10 + (unsigned int)(*p++ - '0');
+            }
+            while (*p && *p != ',') p++;
+            if (*p == ',') p++;
+            trim_copy(loc, p, sizeof(loc));
+            if (cz_b_stricmp(loc, "BC") == 0) lk = 1;
+            else if (cz_b_stricmp(loc, "IY") == 0) lk = 2;
+            else {
+                const char *q = loc;
+                if (*q == '-') { neg = 1; q++; }
+                while (*q >= '0' && *q <= '9') off = off * 10 + (*q++ - '0');
+                if (neg) off = -off;
+            }
+            if (s_dbg_len + 8 + vlen <= AS_MAX_DBG) {
+                unsigned int uo = (unsigned int)off;
+                s_dbg_buf[s_dbg_len++] = 0x03;
+                s_dbg_buf[s_dbg_len++] = (unsigned char)(s_dbg_fn_pc & 0xFF);
+                s_dbg_buf[s_dbg_len++] =
+                    (unsigned char)((s_dbg_fn_pc >> 8) & 0xFF);
+                s_dbg_buf[s_dbg_len++] = (unsigned char)ty;
+                s_dbg_buf[s_dbg_len++] = (unsigned char)lk;
+                s_dbg_buf[s_dbg_len++] = (unsigned char)(uo & 0xFF);
+                s_dbg_buf[s_dbg_len++] = (unsigned char)((uo >> 8) & 0xFF);
+                s_dbg_buf[s_dbg_len++] = (unsigned char)vlen;
+                for (k = 0; k < vlen; k++) {
+                    s_dbg_buf[s_dbg_len++] = (unsigned char)vn[k];
+                }
+            }
         }
         return;
     }
@@ -1085,8 +1184,8 @@ static int run_pass(const char *in_path, unsigned char pass)
     s_cur_sec = CZ_SEC_CODE;
     s_pc[0] = 0; s_pc[1] = 0; s_pc[2] = 0; s_pc[3] = 0;
     s_line_no = 0;
-    if (pass == 1) { s_chk_cnt = 0; s_chk_off[0] = 0; }
-    if (pass == 2) s_rel_cnt = 0;
+    if (pass == 1) { s_chk_cnt = 0; s_chk_off[0] = 0; s_has_bank = 0; }
+    if (pass == 2) { s_rel_cnt = 0; s_dbg_len = 0; s_dbg_fn_pc = 0; }
 
     if (!czf_open_r(&f, in_path)) {
         cz_con_puts("SEZAS: cannot open input\n");
@@ -1143,13 +1242,14 @@ static int write_output(const char *out_path)
         }
     }
 
-    /* Append CODE chunk table when >= 2 per-function sub-sections exist */
-    if (s_chk_cnt >= 2 && s_pc[CZ_SEC_CODE] > 0) {
+    /* Append CODE/BANK chunk table when >= 2 sub-sections or banked exist */
+    if ((s_chk_cnt >= 2 || s_has_bank) && s_pc[CZ_SEC_CODE] > 0) {
         s_chk_off[s_chk_cnt] = s_pc[CZ_SEC_CODE];
         s_obj_flags |= CZ_FLG_GC;
     } else {
         s_chk_cnt = 0;
     }
+    if (s_dbg_len > 0) s_obj_flags |= CZ_FLG_DBG;
 
     czf_putc(&f, CZ_OBJ_MAGIC0);
     czf_putc(&f, CZ_OBJ_MAGIC1);
@@ -1189,8 +1289,14 @@ static int write_output(const char *out_path)
     if (s_obj_flags & CZ_FLG_GC) {
         czf_write_u16(&f, s_chk_cnt);
         for (i = 0; i < s_chk_cnt; i++) {
-            czf_write_u16(&f, s_chk_off[i + 1] - s_chk_off[i]);
+            unsigned int cw = (s_chk_off[i + 1] - s_chk_off[i]) |
+                              (s_chk_bnk[i] ? 0x8000U : 0U);
+            czf_write_u16(&f, cw);
         }
+    }
+    if (s_obj_flags & CZ_FLG_DBG) {
+        czf_write_u16(&f, s_dbg_len);
+        czf_write(&f, s_dbg_buf, s_dbg_len);
     }
 
     if (!czf_close(&f, 0)) {

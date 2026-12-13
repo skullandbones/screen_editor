@@ -429,6 +429,53 @@ void ir_c16(unsigned int v) P1_FAST
     ir_u16(v);
 }
 
+void ir_c32_u16(unsigned int v) P1_FAST
+{
+    ir_u8(IR_CONST32);
+    ir_u16(v);
+    ir_u16(0);
+}
+
+void ir_binop(unsigned int bop_ty) P1_FAST
+{
+    ir_u8(IR_BINOP);
+    ir_u16(bop_ty);
+}
+
+void ir_widen32(unsigned int is_u) P1_FAST
+{
+    ir_u8(IR_WIDEN32);
+    ir_u8((unsigned char)is_u);
+}
+
+void ir_scale16(unsigned int sz) P1_FAST
+{
+    ir_u16(IR_SCALE16);
+    ir_u16(sz);
+}
+
+void ir_adj_sp(int d) P1_FAST
+{
+    ir_u8(IR_ADJ_SP);
+    ir_u16((unsigned int)d);
+}
+
+void ir_add_c(unsigned int v) P1_FAST
+{
+    ir_u8(IR_ADD_CONST);
+    ir_u16(v);
+}
+
+void ir_push16(void)
+{
+    ir_u8(IR_PUSH16);
+}
+
+void ir_push32(void)
+{
+    ir_u8(IR_PUSH32);
+}
+
 /* Unconditional Pass 2 emitters */
 void ir_data_begin(const char *name) P1_FAST
 {

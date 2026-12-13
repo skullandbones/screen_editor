@@ -19,20 +19,20 @@
 #ifdef __CPM__
 #define MAX_IDENT       18
 #define MAX_STR_LIT     96
-#define MAX_SYMS        112
-#define MAX_LOCALS      28
-#define MAX_MACROS      40
-#define MAX_MACRO_POOL  320
-#define NAME_POOL_SZ    1152
-#define MAX_STR_CAT     128
-#define MAX_STRUCTS     12
-#define MAX_FIELDS      32
-#define MAX_ENUMS       20
-#define MAX_TYPEDEFS    16
+#define MAX_SYMS        96
+#define MAX_LOCALS      24
+#define MAX_MACROS      32
+#define MAX_MACRO_POOL  256
+#define NAME_POOL_SZ    832
+#define MAX_STR_CAT     96
+#define MAX_STRUCTS     10
+#define MAX_FIELDS      24
+#define MAX_ENUMS       16
+#define MAX_TYPEDEFS    14
 #define MAX_GOTOS       8
-#define MAX_CASES       20
+#define MAX_CASES       16
 #define INC_DIR_MAX     32
-#define MAX_INC_DEPTH   2
+#define MAX_INC_DEPTH   1
 #define CUR_FILE_MAX    16
 #else
 #define MAX_IDENT       24
@@ -83,7 +83,8 @@
 #define TY_CONST        0x0100
 #define TY_VOLATILE     0x0200
 #define TY_TAG_SHIFT    10
-#define TY_TAG_MASK     0xFC00
+#define TY_TAG_MASK     0x7C00
+#define TY_FAR          0x8000
 
 #define TY_UCHAR        (TY_CHAR | TY_UNSIGNED)
 #define TY_UINT         (TY_INT  | TY_UNSIGNED)
@@ -178,6 +179,8 @@
 #define TOK_NAKED       65
 #define TOK_CALLEE      66
 #define TOK_REGISTER    67
+#define TOK_BANKED      68
+#define TOK_FAR         69
 #define TOK_EQ          70
 #define TOK_NE          71
 #define TOK_LE          72
@@ -222,6 +225,7 @@ typedef struct {
 #define LV_GLOBAL       1
 #define LV_LOCAL        2
 #define LV_INDIRECT     3
+#define LV_FAR          4
 
 typedef struct {
     unsigned char kind;
@@ -303,6 +307,8 @@ extern unsigned char g_c99_implicit;
 extern unsigned char g_warn_all;
 extern unsigned char g_werror;
 extern unsigned char g_syntax_only;
+extern unsigned char g_debug_info;
+extern unsigned char g_decl_banked;
 extern unsigned char g_no_emit;
 extern unsigned char g_expr_cflag;
 extern const char   *g_cur_fn_name;
@@ -366,20 +372,35 @@ void ir_bytes(const unsigned char *buf, unsigned int n);
 void ir_lbl(unsigned int lbl) P1_FAST;
 void ir_jmp(unsigned int lbl) P1_FAST;
 void ir_c16(unsigned int v) P1_FAST;
+void ir_c32_u16(unsigned int v) P1_FAST;
+void ir_binop(unsigned int bop_ty) P1_FAST;
+void ir_widen32(unsigned int is_u) P1_FAST;
+void ir_scale16(unsigned int sz) P1_FAST;
+void ir_adj_sp(int d) P1_FAST;
+void ir_add_c(unsigned int v) P1_FAST;
+void ir_push16(void);
+void ir_push32(void);
 
 #define ir_emit_op(op)            ir_u8((op))
-#define ir_emit_u8(op, a)         do { ir_u8((op)); ir_u8((a)); } while (0)
+#define ir_emit_u8(op, a)         ir_u16((unsigned int)(op) | \
+                                  ((unsigned int)(unsigned char)(a) << 8))
 #define ir_emit_u16(op, a)        do { ir_u8((op)); ir_u16((a)); } while (0)
 #define ir_emit_u32(op, a)        do { ir_u8((op)); ir_u32((a)); } while (0)
-#define ir_emit_u8_u16(op, a, b)  do { ir_u8((op)); ir_u8((a)); \
+#define ir_emit_u8_u16(op, a, b)  do { ir_u16((unsigned int)(op) | \
+                                       ((unsigned int)(unsigned char)(a) << 8)); \
                                        ir_u16((b)); } while (0)
-#define ir_emit_u8_u8(op, a, b)   do { ir_u8((op)); ir_u8((a)); \
+#define ir_emit_u8_u8(op, a, b)   do { ir_u16((unsigned int)(op) | \
+                                       ((unsigned int)(unsigned char)(a) << 8)); \
                                        ir_u8((b)); } while (0)
 #define ir_emit_str(op, s)        do { ir_u8((op)); ir_str((s)); } while (0)
-#define ir_emit_u8_str(op, a, s)  do { ir_u8((op)); ir_u8((a)); \
+#define ir_emit_u8_str(op, a, s)  do { ir_u16((unsigned int)(op) | \
+                                       ((unsigned int)(unsigned char)(a) << 8)); \
                                        ir_str((s)); } while (0)
-#define ir_emit_bf(op, ty, o, w)  do { ir_u8((op)); ir_u8((ty)); \
-                                       ir_u8((o)); ir_u8((w)); } while (0)
+#define ir_emit_bf(op, ty, o, w)  do { ir_u16((unsigned int)(op) | \
+                                       ((unsigned int)(unsigned char)(ty) << 8)); \
+                                       ir_u16((unsigned int)(o) | \
+                                       ((unsigned int)(unsigned char)(w) << 8)); \
+                                       } while (0)
 #define ir_emit_asm_line(line)    ir_emit_str(IR_ASM_LINE, (line))
 
 /* Unconditional Pass 2 (.DATA/.BSS/visibility/strings) emitters */
@@ -411,6 +432,7 @@ unsigned int ty_is_unsigned(unsigned int t) P1_FAST;
 unsigned int ty_is_char(unsigned int t) P1_FAST;
 unsigned int ty_is_long(unsigned int t) P1_FAST;
 unsigned int ty_is_float(unsigned int t) P1_FAST;
+unsigned int ty_is_far_ptr(unsigned int t) P1_FAST;
 unsigned int ty_is_32(unsigned int t) P1_FAST;
 unsigned int ty_is_struct(unsigned int t) P1_FAST;
 unsigned int ty_struct_tag(unsigned int t) P1_FAST;

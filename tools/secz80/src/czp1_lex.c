@@ -349,15 +349,12 @@ static int read_escape(void)
 
 static unsigned char lookup_keyword(const char *s) P1_FAST
 {
-    static const char * const kwn[] = {
-        "char", "int", "short", "long", "unsigned", "signed", "void",
-        "float", "double",
-        "const", "volatile", "static", "extern", "struct", "union", "enum",
-        "typedef", "if", "else", "while", "for", "do", "switch", "case",
-        "default", "goto", "return", "break", "continue", "sizeof",
-        "__fastcall", "__naked", "__callee", "register",
-        "_Bool", "inline", "restrict", 0
-    };
+    static const char kwn[] =
+        "char\0int\0short\0long\0unsigned\0signed\0void\0float\0double\0"
+        "const\0volatile\0static\0extern\0struct\0union\0enum\0typedef\0"
+        "if\0else\0while\0for\0do\0switch\0case\0default\0goto\0return\0"
+        "break\0continue\0sizeof\0__fastcall\0__naked\0__callee\0"
+        "register\0__banked\0__far\0_Bool\0inline\0restrict\0";
     static const unsigned char kwt[] = {
         TOK_CHAR, TOK_INT, TOK_SHORT, TOK_LONG, TOK_UNSIGNED, TOK_SIGNED,
         TOK_VOID, TOK_FLOAT, TOK_DOUBLE, TOK_CONST, TOK_VOLATILE, TOK_STATIC,
@@ -365,11 +362,14 @@ static unsigned char lookup_keyword(const char *s) P1_FAST
         TOK_ELSE, TOK_WHILE, TOK_FOR, TOK_DO, TOK_SWITCH, TOK_CASE,
         TOK_DEFAULT, TOK_GOTO, TOK_RETURN, TOK_BREAK, TOK_CONTINUE,
         TOK_SIZEOF, TOK_FASTCALL, TOK_NAKED, TOK_CALLEE, TOK_REGISTER,
-        TOK_BOOL, TOK_INLINE, TOK_RESTRICT
+        TOK_BANKED, TOK_FAR, TOK_BOOL, TOK_INLINE, TOK_RESTRICT
     };
-    unsigned int i;
-    for (i = 0; kwn[i]; i++) {
-        if (cz_b_strcmp(s, kwn[i]) == 0) return kwt[i];
+    const char *p = kwn;
+    unsigned int i = 0;
+    while (*p) {
+        if (cz_b_strcmp(s, p) == 0) return kwt[i];
+        while (*p++) { }
+        i++;
     }
     return TOK_IDENT;
 }

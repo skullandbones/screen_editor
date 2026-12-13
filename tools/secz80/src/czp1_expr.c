@@ -31,8 +31,9 @@ unsigned int ty_ptr_to(unsigned int t) P1_FAST
 unsigned int ty_deref(unsigned int t) P1_FAST
 {
     unsigned int d = ty_ptr_depth(t);
-    if (d == 0) return t & ~TY_ARRAY;
+    if (d == 0) return t & ~(TY_ARRAY | TY_FAR);
     d--;
+    if (d == 0) t &= ~TY_FAR;
     return (t & ~(TY_PTR_MASK | TY_ARRAY)) | (d << TY_PTR_SHIFT);
 }
 
@@ -58,9 +59,17 @@ unsigned int ty_is_float(unsigned int t) P1_FAST
     return ty_ptr_depth(t) == 0 && (t & TY_BASE_MASK) == TY_FLOAT;
 }
 
+unsigned int ty_is_far_ptr(unsigned int t) P1_FAST
+{
+    return (t & TY_FAR) != 0 && ty_ptr_depth(t) > 0;
+}
+
 unsigned int ty_is_32(unsigned int t) P1_FAST
 {
-    return ty_is_long(t) || ty_is_float(t);
+    unsigned int b;
+    if (t & TY_PTR_MASK) return (t & TY_FAR) != 0;
+    b = t & TY_BASE_MASK;
+    return b == TY_LONG || b == TY_FLOAT;
 }
 
 unsigned int ty_is_struct(unsigned int t) P1_FAST
@@ -81,7 +90,7 @@ unsigned int ty_make_struct(unsigned int tag) P1_FAST
 unsigned int ty_size(unsigned int t) P1_FAST
 {
     unsigned int base;
-    if (ty_ptr_depth(t) > 0) return 2;
+    if (ty_ptr_depth(t) > 0) return (t & TY_FAR) ? 4 : 2;
     base = t & TY_BASE_MASK;
     if (base == TY_CHAR || base == TY_BOOL) return 1;
     if (base == TY_VOID) return 0;
@@ -106,7 +115,7 @@ unsigned int ty_arr_bytes(unsigned int t, unsigned int d1, unsigned int d2)
 
 void ir_test_jp(unsigned int t, unsigned char cc, unsigned int lbl)
 {
-    unsigned char mode = ty_is_float(t) ? 2 : (unsigned char)ty_is_long(t);
+    unsigned char mode = ty_is_float(t) ? 2 : (unsigned char)ty_is_32(t);
     ir_emit_u8(IR_TEST, mode);
     ir_emit_u8_u16(IR_JP, cc, lbl);
 }
@@ -114,7 +123,7 @@ void ir_test_jp(unsigned int t, unsigned char cc, unsigned int lbl)
 unsigned char ty_to_ir(unsigned int t) P1_FAST
 {
     unsigned int base;
-    if (ty_ptr_depth(t) > 0) return IR_T_U16;
+    if (ty_ptr_depth(t) > 0) return (t & TY_FAR) ? IR_T_U32 : IR_T_U16;
     base = t & TY_BASE_MASK;
     if (base == TY_VOID) return IR_T_VOID;
     if (base == TY_BOOL) return IR_T_BOOL;
@@ -215,7 +224,7 @@ void ir_convert_val(unsigned int dst_t, unsigned int src_t)
         if (!ty_is_long(dst_t)) ir_narrow_type(dst_t, TY_INT);
         return;
     }
-    if (ty_is_long(dst_t) && !ty_is_long(src_t)) {
+    if ((ty_is_long(dst_t) || ty_is_far_ptr(dst_t)) && !ty_is_32(src_t)) {
         ir_emit_u8(IR_WIDEN32, (unsigned char)ty_is_unsigned(src_t));
     } else {
         ir_narrow_type(dst_t, src_t);
@@ -280,6 +289,8 @@ void ir_load_lval(LVal *lv) P1_FAST
         ir_emit_u8_u16(IR_LOAD_LOC, ty, (unsigned int)lv->offset);
     } else if (lv->kind == LV_INDIRECT) {
         ir_emit_u8(IR_LOAD_IND, ty);
+    } else if (lv->kind == LV_FAR) {
+        ir_emit_u8(IR_LOAD_FAR, ty);
     }
 }
 
@@ -297,6 +308,8 @@ void ir_store_lval(LVal *lv) P1_FAST
         ir_emit_u8_u16(IR_STORE_LOC, ty, (unsigned int)lv->offset);
     } else if (lv->kind == LV_INDIRECT) {
         ir_emit_u8(IR_STORE_IND, ty);
+    } else if (lv->kind == LV_FAR) {
+        ir_emit_u8(IR_STORE_FAR, ty);
     }
 }
 
@@ -304,7 +317,7 @@ void ir_store_lval(LVal *lv) P1_FAST
 int is_type_token(unsigned int tok) P1_FAST
 {
     if ((tok >= TOK_FLOAT && tok <= TOK_TYPEDEF) ||
-        (tok >= TOK_FASTCALL && tok <= TOK_REGISTER)) {
+        (tok >= TOK_FASTCALL && tok <= TOK_FAR)) {
         return 1;
     }
     if (tok == TOK_IDENT && typedef_find(g_tok_str)) return 1;
@@ -322,6 +335,7 @@ unsigned int parse_base_type(unsigned char *out_sc, unsigned char *out_fn,
     unsigned char fnf = 0;
     TypedefEnt *td;
 
+    g_decl_banked = 0;
     for (;;) {
         if (g_tok == TOK_STATIC) { sc = SC_GLOBAL; fnf |= FN_STATIC; }
         else if (g_tok == TOK_EXTERN) { sc = SC_GLOBAL; fnf |= FN_EXTERN; }
@@ -332,6 +346,8 @@ unsigned int parse_base_type(unsigned char *out_sc, unsigned char *out_fn,
         else if (g_tok == TOK_NAKED) fnf |= FN_NAKED;
         else if (g_tok == TOK_CALLEE) fnf |= FN_CALLEE;
         else if (g_tok == TOK_REGISTER) sc = SC_REG;
+        else if (g_tok == TOK_BANKED) g_decl_banked = 1;
+        else if (g_tok == TOK_FAR) flags |= TY_FAR;
         else if (g_tok == TOK_UNSIGNED) flags |= TY_UNSIGNED;
         else if (g_tok == TOK_SIGNED) flags &= ~TY_UNSIGNED;
         else if (g_tok == TOK_BOOL) {
@@ -377,9 +393,20 @@ unsigned int parse_base_type(unsigned char *out_sc, unsigned char *out_fn,
     return base | flags;
 }
 
+static unsigned int skip_ptr_quals(unsigned int t) P1_FAST
+{
+    while (g_tok == TOK_FAR || g_tok == TOK_CONST || g_tok == TOK_VOLATILE ||
+           g_tok == TOK_RESTRICT) {
+        if (g_tok == TOK_FAR) t |= TY_FAR;
+        lex_next();
+    }
+    return t;
+}
+
 unsigned int parse_ptr_stars(unsigned int t, unsigned int *d1,
                              unsigned int *d2)
 {
+    t = skip_ptr_quals(t);
     while (lex_match(TOK_STAR)) {
         if ((t & TY_ARRAY) && d1 && *d1 > 0 && d2 && *d2 == 0) {
             t &= ~TY_ARRAY;
@@ -390,10 +417,7 @@ unsigned int parse_ptr_stars(unsigned int t, unsigned int *d1,
             if (d1) *d1 = 0;
             if (d2) *d2 = 0;
         }
-        while (g_tok == TOK_CONST || g_tok == TOK_VOLATILE ||
-               g_tok == TOK_RESTRICT) {
-            lex_next();
-        }
+        t = skip_ptr_quals(t);
     }
     return t;
 }
@@ -410,7 +434,7 @@ unsigned int parse_type_spec(unsigned char *out_sc, unsigned int *out_d1,
 }
 
 /* Parse abstract type-name for casts and sizeof(type-name) */
-static unsigned int parse_abstract_type(unsigned int *out_sz)
+static unsigned int parse_abstract_type(unsigned int *out_sz) P1_FAST
 {
     unsigned int d1 = 0, d2 = 0;
     unsigned int t = parse_type_spec(0, &d1, &d2);
@@ -471,13 +495,28 @@ static unsigned int common_type(unsigned int a, unsigned int b)
 
 static void push_val(unsigned int t) P1_FAST
 {
-    ir_emit_op(ty_is_32(t) ? IR_PUSH32 : IR_PUSH16);
+    if (ty_is_32(t)) ir_push32();
+    else ir_push16();
 }
 
 static void promote_binary_long(unsigned int lt, unsigned int rt)
 {
-    if (!ty_is_long(lt)) ir_emit_u8(IR_PROM_STK32, (unsigned char)ty_is_unsigned(lt));
-    if (!ty_is_long(rt)) ir_emit_u8(IR_WIDEN32, (unsigned char)ty_is_unsigned(rt));
+    if (!ty_is_32(lt)) {
+        ir_emit_u8(IR_PROM_STK32, (unsigned char)ty_is_unsigned(lt));
+    }
+    if (!ty_is_32(rt)) {
+        ir_emit_u8(IR_WIDEN32, (unsigned char)ty_is_unsigned(rt));
+    }
+}
+
+static void emit_far_scale(unsigned int it, unsigned int esz)
+{
+    if (!ty_is_32(it)) ir_widen32(ty_is_unsigned(it));
+    if (esz > 1) {
+        ir_push32();
+        ir_c32_u16(esz);
+        ir_binop(IR_BOP_MUL | (IR_T_U32 << 8));
+    }
 }
 
 static void promote_binary_flt(unsigned int lt, unsigned int rt)
@@ -882,14 +921,14 @@ static void emit_incdec(LVal *lv, int is_inc, int is_post)
     }
 
     if (lv->kind == LV_INDIRECT) {
-        ir_emit_op(IR_PUSH16);
+        ir_push16();
         ir_load_lval(lv);
         if (is_post) ir_emit_op(IR_POST_IND16);
     } else {
         ir_load_lval(lv);
-        if (is_post) ir_emit_op(IR_PUSH16);
+        if (is_post) ir_push16();
     }
-    if (is_inc) ir_emit_u16(IR_ADD_CONST, step);
+    if (is_inc) ir_add_c(step);
     else ir_emit_u16(IR_SUB_CONST, step);
     if (lv->bit_width == 0) ir_narrow_type(lv->type, lv->type);
     ir_store_lval(lv);
@@ -914,9 +953,10 @@ static unsigned int parse_member_access(unsigned int t, LVal *lv,
     lv->arr_dim2 = 0;
     if (!g_no_emit && lv->loc) lv->loc->lflags |= LF_READ;
     if (is_arrow) {
+        unsigned char was_far = (unsigned char)ty_is_far_ptr(t);
         if (lv->kind != LV_NONE) ir_load_lval(lv);
         t = ty_deref(t);
-        lv->kind = LV_INDIRECT;
+        lv->kind = was_far ? LV_FAR : LV_INDIRECT;
         lv->loc = 0;
     } else if (lv->kind == LV_GLOBAL) {
         ir_addr_lval(lv);
@@ -931,8 +971,14 @@ static unsigned int parse_member_access(unsigned int t, LVal *lv,
 
     if (lv->kind == LV_LOCAL) {
         lv->offset += (int)f->offset;
+    } else if (lv->kind == LV_FAR) {
+        if (f->offset > 0) {
+            ir_push32();
+            ir_c32_u16(f->offset);
+            ir_binop(IR_BOP_ADD | (IR_T_U32 << 8));
+        }
     } else {
-        ir_emit_u16(IR_ADD_CONST, f->offset);
+        ir_add_c(f->offset);
         lv->kind = LV_INDIRECT;
     }
     lv->type = f->type;
@@ -966,22 +1012,35 @@ static unsigned int parse_postfix_tail(unsigned int t, LVal *lv)
             lv->bit_width = 0;
             lv->arr_dim2 = 0;
             lv->sizeof_ov = 0;
-            ir_emit_op(IR_PUSH16);
-            parse_expr();
-            lex_expect(TOK_RBRACK);
-            if (row_d > 0) {
-                unsigned int row_bytes = row_d * ty_elem_size(t);
-                ir_emit_u8_u16(IR_SCALE16, 0, row_bytes);
-                ir_emit_u8_u8(IR_BINOP, IR_BOP_ADD, IR_T_U16);
-                lv->kind = LV_NONE;
-                lv->sizeof_ov = row_bytes;
-            } else {
-                ir_emit_u8_u16(IR_SCALE16, 0, ty_elem_size(t));
-                ir_emit_u8_u8(IR_BINOP, IR_BOP_ADD, IR_T_U16);
+            if (ty_is_far_ptr(t)) {
+                unsigned int it;
+                ir_push32();
+                it = parse_expr();
+                lex_expect(TOK_RBRACK);
+                emit_far_scale(it, ty_elem_size(t));
+                ir_binop(IR_BOP_ADD | (IR_T_U32 << 8));
                 t = ty_deref(t);
-                lv->kind = LV_INDIRECT;
+                lv->kind = LV_FAR;
                 lv->loc = 0;
                 lv->type = t;
+            } else {
+                ir_push16();
+                parse_expr();
+                lex_expect(TOK_RBRACK);
+                if (row_d > 0) {
+                    unsigned int row_bytes = row_d * ty_elem_size(t);
+                    ir_scale16(row_bytes);
+                    ir_binop(IR_BOP_ADD | (IR_T_U16 << 8));
+                    lv->kind = LV_NONE;
+                    lv->sizeof_ov = row_bytes;
+                } else {
+                    ir_scale16(ty_elem_size(t));
+                    ir_binop(IR_BOP_ADD | (IR_T_U16 << 8));
+                    t = ty_deref(t);
+                    lv->kind = LV_INDIRECT;
+                    lv->loc = 0;
+                    lv->type = t;
+                }
             }
         } else if (lex_match(TOK_DOT)) {
             t = parse_member_access(t, lv, 0);
@@ -1106,11 +1165,14 @@ static unsigned int parse_unary(LVal *lv) P1_FAST
             lv->kind = LV_NONE;
             return t;
         }
-        t = ty_deref(t);
-        lv->kind = LV_INDIRECT;
-        lv->loc = 0;
-        lv->type = t;
-        return t;
+        {
+            unsigned char was_far = (unsigned char)ty_is_far_ptr(t);
+            t = ty_deref(t);
+            lv->kind = was_far ? LV_FAR : LV_INDIRECT;
+            lv->loc = 0;
+            lv->type = t;
+            return t;
+        }
     }
     if (lex_match(TOK_AMP)) {
         t = parse_unary(lv);
@@ -1203,24 +1265,40 @@ static unsigned int parse_bin_prec(unsigned int lt, unsigned char min_p)
         }
         res_t = common_type(lt, rt);
         if (p == 7 && (ty_ptr_depth(lt) > 0 || ty_ptr_depth(rt) > 0)) {
+            if (ty_is_far_ptr(lt)) {
+                unsigned int esz = ty_elem_size(lt);
+                if (ty_ptr_depth(rt) == 0) {
+                    emit_far_scale(rt, esz);
+                    ir_binop((unsigned int)bop | (IR_T_U32 << 8));
+                } else {
+                    ir_binop(IR_BOP_SUB | (IR_T_U32 << 8));
+                    if (esz > 1) {
+                        ir_push32();
+                        ir_c32_u16(esz);
+                        ir_binop(IR_BOP_DIV | (IR_T_S32 << 8));
+                    }
+                    lt = TY_LONG;
+                }
+                continue;
+            }
             if (bop == IR_BOP_ADD) {
                 if (ty_ptr_depth(lt) > 0) {
-                    ir_emit_u8_u16(IR_SCALE16, 0, ty_elem_size(lt));
-                    ir_emit_u8_u8(IR_BINOP, IR_BOP_ADD, IR_T_U16);
+                    ir_scale16(ty_elem_size(lt));
+                    ir_binop(IR_BOP_ADD | (IR_T_U16 << 8));
                 } else {
                     ir_emit_op(IR_POP16_DE);
                     ir_emit_u8_u16(IR_SCALE16, 1, ty_elem_size(rt));
                     ir_emit_op(IR_EX_DE_HL);
-                    ir_emit_op(IR_PUSH16);
+                    ir_push16();
                     ir_emit_op(IR_EX_DE_HL);
-                    ir_emit_u8_u8(IR_BINOP, IR_BOP_ADD, IR_T_U16);
+                    ir_binop(IR_BOP_ADD | (IR_T_U16 << 8));
                     lt = rt;
                 }
             } else {
                 if (ty_ptr_depth(lt) > 0 && ty_ptr_depth(rt) == 0) {
-                    ir_emit_u8_u16(IR_SCALE16, 0, ty_elem_size(lt));
+                    ir_scale16(ty_elem_size(lt));
                 }
-                ir_emit_u8_u8(IR_BINOP, IR_BOP_SUB, IR_T_U16);
+                ir_binop(IR_BOP_SUB | (IR_T_U16 << 8));
                 if (ty_ptr_depth(lt) > 0 && ty_ptr_depth(rt) > 0) {
                     ir_emit_u16(IR_PTR_DIFF, ty_elem_size(lt));
                     lt = TY_INT;
@@ -1229,7 +1307,9 @@ static unsigned int parse_bin_prec(unsigned int lt, unsigned char min_p)
             continue;
         }
         if (ty_is_float(res_t)) promote_binary_flt(lt, rt);
-        else if (ty_is_long(res_t)) promote_binary_long(lt, rt);
+        else if (ty_is_long(res_t) || ty_is_far_ptr(res_t)) {
+            promote_binary_long(lt, rt);
+        }
         if (p <= 5 && ty_is_char(lt) && ty_is_char(rt) &&
             ty_is_unsigned(lt) == ty_is_unsigned(rt)) {
             ir_emit_u8_u8(IR_BINOP, bop, ty_to_ir(lt));
@@ -1345,7 +1425,8 @@ static unsigned int parse_assign_tail(unsigned int lt, LVal *lv)
             parse_assign();
             return lt;
         }
-        if (lv->kind == LV_INDIRECT) ir_emit_op(IR_PUSH16);
+        if (lv->kind == LV_INDIRECT) ir_push16();
+        else if (lv->kind == LV_FAR) ir_push32();
         if (op == TOK_ASSIGN) {
             rt = parse_assign();
             if (lv->bit_width == 0) {
@@ -1364,16 +1445,18 @@ static unsigned int parse_assign_tail(unsigned int lt, LVal *lv)
                     ir_convert_val(lv->type, TY_FLOAT);
                 }
             } else {
-                if (ty_is_long(lv->type)) {
+                if (ty_is_far_ptr(lv->type)) {
+                    emit_far_scale(rt, ty_elem_size(lv->type));
+                } else if (ty_is_long(lv->type)) {
                     if (op != TOK_SHLEQ && op != TOK_SHREQ && !ty_is_long(rt)) {
-                        ir_emit_u8(IR_WIDEN32, (unsigned char)ty_is_unsigned(rt));
+                        ir_widen32(ty_is_unsigned(rt));
                     }
                 } else if ((op == TOK_PLUSEQ || op == TOK_MINUSEQ) &&
                            ty_ptr_depth(lv->type) > 0) {
                     unsigned int step = lv->arr_dim2
                                         ? lv->arr_dim2 * ty_elem_size(lv->type)
                                         : ty_elem_size(lv->type);
-                    ir_emit_u8_u16(IR_SCALE16, 0, step);
+                    ir_scale16(step);
                 }
                 ir_emit_u8_u8(IR_BINOP, bop, ty_to_ir(lv->type));
                 if (lv->bit_width == 0) ir_narrow_type(lv->type, rt);
@@ -1452,7 +1535,7 @@ static unsigned char const_op_prec(unsigned char t) P1_FAST
     return p ? (unsigned char)(p + 2) : 0;
 }
 
-static long const_prec(unsigned char min_p)
+static long const_prec(unsigned char min_p) P1_FAST
 {
     long v = const_unary();
     for (;;) {

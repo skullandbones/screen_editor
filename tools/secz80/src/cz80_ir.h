@@ -15,6 +15,7 @@
 #define IR_FLG_Z180     0x0001
 #define IR_FLG_CCP      0x0002
 #define IR_FLG_RELOC    0x0004
+#define IR_FLG_DBG      0x0008
 
 /* Compact scalar type tag for IR instructions */
 #define IR_T_S8         0
@@ -61,6 +62,7 @@
 #define IR_FN_FASTCALL  0x01
 #define IR_FN_NAKED     0x02
 #define IR_FN_CALLEE    0x04
+#define IR_FN_BANKED    0x08
 #define IR_FN_VARARG    0x10
 
 /* IR_DECL_LOC flags */
@@ -87,6 +89,9 @@
 #define IR_ADJ_SP       0x05 /* s16 delta */
 #define IR_ASM_LINE     0x06 /* str line */
 #define IR_SWITCH       0x07 /* u16 def, u16 end, u16 n, n*(s16 v, u16 l) */
+#define IR_DBG_FILE     0x08 /* str filename */
+#define IR_DBG_LINE     0x09 /* u16 line */
+#define IR_DBG_VAR      0x0A /* str name, u8 ty, s16 off */
 
 #define IR_CONST16      0x10 /* u16 val */
 #define IR_CONST32      0x11 /* u32 val */
@@ -132,6 +137,8 @@
 #define IR_CONV_FLT     0x35 /* u8 kind (0..11: int/long <-> f32 & stk) */
 #define IR_FLT_FMT      0x36 /* (none): install printf %f formatter hook */
 #define IR_CONST_F32    0x37 /* str ascii: decimal float literal -> DE:HL */
+#define IR_LOAD_FAR     0x38 /* u8 ty: DE:HL far ptr -> HL / DE:HL */
+#define IR_STORE_FAR    0x39 /* u8 ty: stack far ptr, val -> Far RAM */
 
 /* Pass 2 (PUBLIC/EXTERN, DATA, BSS) opcodes */
 #define IR_SYM_VIS      0x40 /* u8 is_pub, u8 is_fn, str name */
