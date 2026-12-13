@@ -365,8 +365,8 @@ unsigned int parse_struct_or_union(int is_union) P1_FAST
         unsigned int si;
         tn = name_intern(g_tok_str);
         lex_next();
-        for (si = 0; si < g_struct_count; si++) {
-            if (cz_b_strcmp(g_structs[si].name, tn) == 0) {
+        for (si = 0, sd = g_structs; si < g_struct_count; si++, sd++) {
+            if (cz_b_strcmp(sd->name, tn) == 0) {
                 tag = (int)si;
                 break;
             }
@@ -387,8 +387,6 @@ unsigned int parse_struct_or_union(int is_union) P1_FAST
     if (g_tok != TOK_LBRACE) return ty_make_struct((unsigned int)tag);
 
     sd = &g_structs[tag];
-    sd->name = tn;
-    sd->is_union = (unsigned char)is_union;
 
     lex_next();
     while (g_tok != TOK_RBRACE && g_tok != TOK_EOF) {

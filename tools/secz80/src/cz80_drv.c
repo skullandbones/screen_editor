@@ -136,7 +136,9 @@ int main(void)
         const char *a = s_av[i];
         if (a[0] == '-') {
             if (cz_b_stricmp(a, "-O0") == 0) opt_lvl = 0;
-            else if (cz_b_stricmp(a, "-O1") == 0) opt_lvl = 1;
+            else if (cz_b_stricmp(a, "-O1") == 0 ||
+                     cz_b_stricmp(a, "-Os") == 0) opt_lvl = 1;
+            else if (cz_b_stricmp(a, "-O2") == 0) opt_lvl = 2;
             else if (cz_b_stricmp(a, "-MZ180") == 0 ||
                      cz_b_stricmp(a, "-Z180") == 0) z180 = 1;
             else if (cz_b_stricmp(a, "-C") == 0) only_c = 1;
@@ -270,6 +272,7 @@ int main(void)
             if (opt_lvl) {
                 cmd[0] = 0;
                 cat_str(cmd, "SEZOPT ", sizeof(cmd));
+                if (opt_lvl >= 2) cat_str(cmd, "-O2 ", sizeof(cmd));
                 cat_str(cmd, s0, sizeof(cmd));
                 cat_str(cmd, " ", sizeof(cmd));
                 cat_str(cmd, s1, sizeof(cmd));
@@ -367,7 +370,9 @@ int main(int argc, char **argv)
         const char *a = argv[i];
         if (a[0] == '-') {
             if (cz_b_stricmp(a, "-O0") == 0) opt_lvl = 0;
-            else if (cz_b_stricmp(a, "-O1") == 0) opt_lvl = 1;
+            else if (cz_b_stricmp(a, "-O1") == 0 ||
+                     cz_b_stricmp(a, "-Os") == 0) opt_lvl = 1;
+            else if (cz_b_stricmp(a, "-O2") == 0) opt_lvl = 2;
             else if (cz_b_stricmp(a, "-mz180") == 0 ||
                      cz_b_stricmp(a, "-z180") == 0) z180 = 1;
             else if (cz_b_stricmp(a, "-mz80") == 0) z180 = 0;
@@ -502,6 +507,7 @@ int main(int argc, char **argv)
                 cmd[0] = 0;
                 cat_str(cmd, bin_dir, sizeof(cmd));
                 cat_str(cmd, "sezopt ", sizeof(cmd));
+                if (opt_lvl >= 2) cat_str(cmd, "-O2 ", sizeof(cmd));
                 cat_str(cmd, s0, sizeof(cmd));
                 cat_str(cmd, " ", sizeof(cmd));
                 cat_str(cmd, s1, sizeof(cmd));

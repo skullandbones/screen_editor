@@ -39,9 +39,13 @@ static unsigned char s_in_bank = 0;
 static unsigned char s_used_sext = 0;
 static unsigned char s_used_sti = 0;
 static unsigned char s_used_stde = 0;
+static unsigned char s_opt2 = 0;
 static unsigned int s_cj_id = 0;
 
 static int is_data_or_asm(const char *s);
+static unsigned int jp_target_off(const char *s);
+static void fmt_hex2(char *dst, unsigned int v);
+static void fmt_hex4(char *dst, unsigned int v);
 
 #ifdef __SECZ80__
 static int starts_with(const char *s, const char *pfx) __naked
@@ -102,15 +106,137 @@ static int is_label_line(const char *s)
     return s[n - 1] == ':';
 }
 
+static void set_s(char *dst, const char *s)
+{
+    cz_strcpy(dst, s, OPT_LINE_LEN);
+}
+
+static void set_l(unsigned int idx, const char *s)
+{
+    cz_strcpy(s_lp[idx], s, OPT_LINE_LEN);
+}
+
+static int eq_s(const char *a, const char *b)
+{
+    return cz_strcmp(a, b) == 0;
+}
+
+static int eq_l(unsigned int idx, const char *s)
+{
+    return idx < s_nlines && cz_strcmp(s_lp[idx], s) == 0;
+}
+
+static int sw_l(unsigned int idx, const char *pfx)
+{
+    return idx < s_nlines && starts_with(s_lp[idx], pfx);
+}
+
+static int is_lbl_eq(unsigned int idx, const char *lbl)
+{
+    unsigned int tl;
+    const char *s;
+    if (idx >= s_nlines) return 0;
+    s = s_lp[idx];
+    tl = cz_strlen(lbl);
+    return starts_with(s, lbl) && s[tl] == ':' && s[tl + 1] == 0;
+}
+
+static int is_jp_cc(unsigned int idx)
+{
+    return idx < s_nlines && sw_l(idx, "\tJP\t") &&
+           jp_target_off(s_lp[idx]) >= 7;
+}
+
+static void fmt_op_hex(char *dst, const char *pfx, unsigned int v, int is4)
+{
+    unsigned int pl = cz_strlen(pfx);
+    set_s(dst, pfx);
+    if (is4) fmt_hex4(dst + pl, v);
+    else fmt_hex2(dst + pl, v & 0xFFU);
+}
+
+static void fmt_jp_cc(char *dst, const char *cc_jp, int inv, const char *tgt)
+{
+    static const char * const ccs[4] = {
+        "\tJP\tZ, ", "\tJP\tNZ, ", "\tJP\tC, ", "\tJP\tNC, "
+    };
+    unsigned int idx = (cc_jp[4] == 'Z') ? 0 :
+                       (cc_jp[4] == 'C') ? 2 :
+                       (cc_jp[5] == 'Z') ? 1 : 3;
+    unsigned int pl;
+    if (inv) idx ^= 1;
+    set_s(dst, ccs[idx]);
+    pl = cz_strlen(dst);
+    cz_strcpy(dst + pl, tgt, OPT_LINE_LEN - pl);
+}
+
+static int eq_seq(unsigned int idx, const char *seq)
+{
+    const char *p = seq;
+    while (*p) {
+        const char *s;
+        if (idx >= s_nlines) return 0;
+        s = s_lp[idx++];
+        while (*p && *p != '\n') {
+            if (*s++ != *p++) return 0;
+        }
+        if (*s != 0) return 0;
+        if (*p == '\n') p++;
+    }
+    return 1;
+}
+
 static void del_lines(unsigned int idx, unsigned int cnt)
 {
     unsigned int i;
     if (idx + cnt > s_nlines) cnt = s_nlines - idx;
-    for (i = idx; i + cnt < s_nlines; i++) {
-        s_lp[i] = s_lp[i + cnt];
+    while (cnt--) {
+        char *freed = s_lp[idx];
+        for (i = idx; i + 1 < s_nlines; i++) {
+            s_lp[i] = s_lp[i + 1];
+        }
+        s_lp[--s_nlines] = freed;
     }
-    s_nlines -= cnt;
     s_opts_applied++;
+}
+
+static int ins_line(unsigned int idx, const char *s)
+{
+    unsigned int i;
+    char *slot;
+    if (s_nlines >= OPT_MAX_LINES) return 0;
+    slot = s_lp[s_nlines];
+    for (i = s_nlines; i > idx; i--) s_lp[i] = s_lp[i - 1];
+    s_lp[idx] = slot;
+    set_s(slot, s);
+    s_nlines++;
+    s_opts_applied++;
+    return 1;
+}
+
+static int repl_lines(unsigned int idx, unsigned int del_n, const char *seq)
+{
+    unsigned int add_n = 1, k = 0;
+    const char *p = seq;
+    char tmp[OPT_LINE_LEN];
+    while (*p) { if (*p == '\n') add_n++; p++; }
+    if (s_nlines + add_n - del_n > OPT_MAX_LINES) return 0;
+    if (del_n > add_n) del_lines(idx + add_n, del_n - add_n);
+    p = seq;
+    while (*p) {
+        unsigned int n = 0;
+        while (*p && *p != '\n') {
+            if (n + 1 < OPT_LINE_LEN) tmp[n++] = *p;
+            p++;
+        }
+        tmp[n] = 0;
+        if (*p == '\n') p++;
+        if (k < del_n) set_l(idx + k, tmp);
+        else ins_line(idx + k, tmp);
+        k++;
+    }
+    s_opts_applied++;
+    return (int)add_n;
 }
 
 static int parse_hex_tok(const char *p, unsigned int *out_val)
@@ -134,21 +260,24 @@ static int is_const_ld_hl(const char *s, unsigned int *out_val)
     return parse_hex_tok(s + 8, out_val);
 }
 
-static void fmt_iy_disp(char *dst, const char *pfx, unsigned int off,
-                        const char *sfx)
+static void fmt_idx_disp(char *dst, const char *pfx, char reg, int off,
+                         const char *sfx)
 {
     char nb[8];
-    unsigned int n = 0, p;
-    cz_strcpy(dst, pfx, OPT_LINE_LEN);
+    unsigned int n = 0, p, uv;
+    set_s(dst, pfx);
     p = cz_strlen(dst);
-    dst[p++] = '('; dst[p++] = 'I'; dst[p++] = 'Y';
-    if (off > 0) {
-        dst[p++] = '+';
-        while (off > 0) { nb[n++] = (char)('0' + (off % 10)); off /= 10; }
-        while (n > 0) dst[p++] = nb[--n];
+    dst[p++] = '('; dst[p++] = 'I'; dst[p++] = reg;
+    if (off < 0) {
+        dst[p++] = '-';
+        uv = (unsigned int)(-off);
     } else {
-        dst[p++] = '+'; dst[p++] = '0';
+        dst[p++] = '+';
+        uv = (unsigned int)off;
     }
+    if (uv == 0) nb[n++] = '0';
+    while (uv > 0) { nb[n++] = (char)('0' + (uv % 10)); uv /= 10; }
+    while (n > 0) dst[p++] = nb[--n];
     dst[p++] = ')';
     cz_strcpy(dst + p, sfx, OPT_LINE_LEN - p);
 }
@@ -156,19 +285,17 @@ static void fmt_iy_disp(char *dst, const char *pfx, unsigned int off,
 static int is_local_ld_hl(unsigned int i)
 {
     if (i + 1 >= s_nlines) return 0;
-    if ((starts_with(s_lp[i], "\tLD\tL, (IX") &&
-         (starts_with(s_lp[i + 1], "\tLD\tH, (IX") ||
-          cz_strcmp(s_lp[i + 1], "\tLD\tH, 0") == 0)) ||
-        (starts_with(s_lp[i], "\tLD\tL, (IY") &&
-         (starts_with(s_lp[i + 1], "\tLD\tH, (IY") ||
-          cz_strcmp(s_lp[i + 1], "\tLD\tH, 0") == 0))) return 1;
-    if (cz_strcmp(s_lp[i], "\tLD\tH, B") == 0 &&
-        cz_strcmp(s_lp[i + 1], "\tLD\tL, C") == 0) return 1;
-    if (cz_strcmp(s_lp[i], "\tPUSH\tIY") == 0 &&
-        cz_strcmp(s_lp[i + 1], "\tPOP\tHL") == 0) return 1;
-    if ((cz_strcmp(s_lp[i], "\tCALL\t__cz_ldix") == 0 ||
-         cz_strcmp(s_lp[i], "\tCALL\t__cz_ldix8u") == 0) &&
-        starts_with(s_lp[i + 1], "\tDB\t0")) return 1;
+    if ((sw_l(i, "\tLD\tL, (IX") &&
+         (sw_l(i + 1, "\tLD\tH, (IX") ||
+          eq_l(i + 1, "\tLD\tH, 0"))) ||
+        (sw_l(i, "\tLD\tL, (IY") &&
+         (sw_l(i + 1, "\tLD\tH, (IY") ||
+          eq_l(i + 1, "\tLD\tH, 0")))) return 1;
+    if (eq_seq(i, "\tLD\tH, B\n\tLD\tL, C")) return 1;
+    if (eq_seq(i, "\tPUSH\tIY\n\tPOP\tHL")) return 1;
+    if ((eq_l(i, "\tCALL\t__cz_ldix") ||
+         eq_l(i, "\tCALL\t__cz_ldix8u")) &&
+        sw_l(i + 1, "\tDB\t0")) return 1;
     return 0;
 }
 
@@ -209,11 +336,11 @@ static void fmt_hex4(char *dst, unsigned int v)
 static int is_inline_db_arg(unsigned int i)
 {
     if (i == 0) return 0;
-    if (starts_with(s_lp[i], "\tDB\t0") && cz_strlen(s_lp[i]) <= 8 &&
-        (starts_with(s_lp[i - 1], "\tCALL\t__cz_ldix") ||
-         starts_with(s_lp[i - 1], "\tCALL\t__cz_stix"))) return 1;
-    if (starts_with(s_lp[i], "\tDW\t") &&
-        cz_strcmp(s_lp[i - 1], "\tCALL\t__cz_ldix16") == 0) return 1;
+    if (sw_l(i, "\tDB\t0") && cz_strlen(s_lp[i]) <= 8 &&
+        (sw_l(i - 1, "\tCALL\t__cz_ldix") ||
+         sw_l(i - 1, "\tCALL\t__cz_stix"))) return 1;
+    if (sw_l(i, "\tDW\t") &&
+        eq_l(i - 1, "\tCALL\t__cz_ldix16")) return 1;
     return 0;
 }
 
@@ -242,31 +369,12 @@ static unsigned int insn_max_bytes(const char *s)
         starts_with(s, "\tLD\tA, 0") || starts_with(s, "\tLD\tH, 0") ||
         starts_with(s, "\tLD\tL, 0") || starts_with(s, "\tLD\tB, 0") ||
         starts_with(s, "\tLD\tC, 0") || starts_with(s, "\tLD\tD, 0") ||
-        starts_with(s, "\tLD\tE, 0") || starts_with(s, "\tLD\t(HL), ")) {
+        starts_with(s, "\tLD\tE, 0") || starts_with(s, "\tLD\t(HL), ") ||
+        starts_with(s, "\tXOR\t0") || starts_with(s, "\tAND\t0") ||
+        starts_with(s, "\tOR\t0") || starts_with(s, "\tCP\t0")) {
         return 2;
     }
     return 1;
-}
-
-static int ins_line(unsigned int idx, const char *txt)
-{
-    unsigned int i, slot;
-    if (s_nlines >= OPT_MAX_LINES) return 0;
-    for (slot = 0; slot < OPT_MAX_LINES; slot++) {
-        char *p = s_lines[slot];
-        int in_use = 0;
-        for (i = 0; i < s_nlines; i++) {
-            if (s_lp[i] == p) { in_use = 1; break; }
-        }
-        if (!in_use) {
-            for (i = s_nlines; i > idx; i--) s_lp[i] = s_lp[i - 1];
-            s_lp[idx] = p;
-            cz_strcpy(p, txt, OPT_LINE_LEN);
-            s_nlines++;
-            return 1;
-        }
-    }
-    return 0;
 }
 
 static int is_global_ld_hl(const char *s)
@@ -279,10 +387,7 @@ static int is_global_ld_hl(const char *s)
 static int is_sext_l(unsigned int i)
 {
     return i + 3 < s_nlines &&
-           cz_strcmp(s_lp[i], "\tLD\tA, L") == 0 &&
-           cz_strcmp(s_lp[i + 1], "\tRLCA") == 0 &&
-           cz_strcmp(s_lp[i + 2], "\tSBC\tA, A") == 0 &&
-           cz_strcmp(s_lp[i + 3], "\tLD\tH, A") == 0;
+           eq_seq(i, "\tLD\tA, L\n\tRLCA\n\tSBC\tA, A\n\tLD\tH, A");
 }
 
 static int is_hl_clobber(unsigned int i)
@@ -290,21 +395,21 @@ static int is_hl_clobber(unsigned int i)
     const char *s;
     if (i >= s_nlines) return 0;
     s = s_lp[i];
-    if (starts_with(s, "\tLD\tHL, ") || cz_strcmp(s, "\tPOP\tHL") == 0) {
+    if (starts_with(s, "\tLD\tHL, ") || eq_s(s, "\tPOP\tHL")) {
         return 1;
     }
     if (i + 1 < s_nlines) {
         const char *n = s_lp[i + 1];
-        if (cz_strcmp(s, "\tLD\tH, B") == 0 &&
-            cz_strcmp(n, "\tLD\tL, C") == 0) return 1;
-        if (cz_strcmp(s, "\tPUSH\tIY") == 0 &&
-            cz_strcmp(n, "\tPOP\tHL") == 0) return 1;
+        if (eq_s(s, "\tLD\tH, B") &&
+            eq_s(n, "\tLD\tL, C")) return 1;
+        if (eq_s(s, "\tPUSH\tIY") &&
+            eq_s(n, "\tPOP\tHL")) return 1;
         if (starts_with(s, "\tLD\tA, (_G_") &&
-            cz_strcmp(n, "\tLD\tL, A") == 0) return 1;
+            eq_s(n, "\tLD\tL, A")) return 1;
         if (starts_with(s, "\tLD\tL, (IX") &&
             (starts_with(n, "\tLD\tH, (IX") ||
-             cz_strcmp(n, "\tLD\tH, 0") == 0 ||
-             cz_strcmp(n, "\tLD\tA, L") == 0)) return 1;
+             eq_s(n, "\tLD\tH, 0") ||
+             eq_s(n, "\tLD\tA, L"))) return 1;
     }
     return 0;
 }
@@ -332,22 +437,22 @@ static int is_hl_dead_step(unsigned int i, unsigned int depth)
         return is_hl_dead_step(i + 1, depth + 1);
     }
     if ((starts_with(s, "\tINC\t(IX") || starts_with(s, "\tDEC\t(IX") ||
-         cz_strcmp(s, "\tINC\tBC") == 0 || cz_strcmp(s, "\tDEC\tBC") == 0 ||
-         cz_strcmp(s, "\tINC\tIY") == 0 || cz_strcmp(s, "\tDEC\tIY") == 0 ||
-         starts_with(s, "\tLD\tBC, ") || starts_with(s, "\tLD\tIY, "))) {
+         eq_s(s, "\tINC\tBC") || eq_s(s, "\tDEC\tBC") ||
+         eq_s(s, "\tINC\tIY") || eq_s(s, "\tDEC\tIY") ||
+         starts_with(s, "\tLD\tBC, ") || starts_with(s, "\tLD\tIY, ") ||
+         starts_with(s, "\tLD\tDE, "))) {
         return is_hl_dead_step(i + 1, depth + 1);
     }
     if (i + 1 < s_nlines &&
-        (cz_strcmp(s, "\tXOR\tA") == 0 || starts_with(s, "\tLD\tA, 0")) &&
-        starts_with(s_lp[i + 1], "\tLD\t(_G_")) {
+        (eq_s(s, "\tXOR\tA") || starts_with(s, "\tLD\tA, 0")) &&
+        sw_l(i + 1, "\tLD\t(_G_")) {
         return is_hl_dead_step(i + 2, depth + 1);
     }
     if (starts_with(s, "\tJP\t_L") || starts_with(s, "\tJR\t_L")) {
         const char *tgt = s + 4;
-        unsigned int tl = cz_strlen(tgt), k;
+        unsigned int k;
         for (k = 0; k + 1 < s_nlines; k++) {
-            if (is_label_line(s_lp[k]) && starts_with(s_lp[k], tgt) &&
-                s_lp[k][tl] == ':' && s_lp[k][tl + 1] == 0) {
+            if (is_lbl_eq(k, tgt)) {
                 return is_hl_dead_step(k + 1, depth + 1);
             }
         }
@@ -362,14 +467,21 @@ static int is_hl_dead(unsigned int i)
 
 static int is_lbl_hl_dead(const char *lbl)
 {
-    unsigned int k, tl = cz_strlen(lbl);
+    unsigned int k;
     for (k = 0; k + 1 < s_nlines; k++) {
-        if (is_label_line(s_lp[k]) && starts_with(s_lp[k], lbl) &&
-            s_lp[k][tl] == ':' && s_lp[k][tl + 1] == 0) {
+        if (is_lbl_eq(k, lbl)) {
             return is_hl_dead_step(k + 1, 1);
         }
     }
     return 0;
+}
+
+static int dead_branch(unsigned int ji)
+{
+    unsigned int off = jp_target_off(s_lp[ji]);
+    if (!off) return 0;
+    return (ji + 1 >= s_nlines || is_hl_dead(ji + 1)) &&
+           is_lbl_hl_dead(s_lp[ji] + off);
 }
 
 static int parse_de_u8(const char *s, unsigned int *out_v)
@@ -392,56 +504,56 @@ static int opt_iy_field(unsigned int i)
     unsigned int j = i + 2, off = 0, dv;
     char *l0 = s_lp[i];
     if (i + 2 >= s_nlines ||
-        cz_strcmp(l0, "\tPUSH\tIY") != 0 ||
-        cz_strcmp(s_lp[i + 1], "\tPOP\tHL") != 0) return 0;
+        !eq_s(l0, "\tPUSH\tIY") ||
+        !eq_l(i + 1, "\tPOP\tHL")) return 0;
     if (j + 1 < s_nlines &&
         parse_de_u8(s_lp[j], &dv) && dv <= 125 &&
-        cz_strcmp(s_lp[j + 1], "\tADD\tHL, DE") == 0) {
+        eq_l(j + 1, "\tADD\tHL, DE")) {
         off = dv;
         j += 2;
     } else {
         while (j < s_nlines && off < 4 &&
-               cz_strcmp(s_lp[j], "\tINC\tHL") == 0) {
+               eq_l(j, "\tINC\tHL")) {
             off++;
             j++;
         }
     }
     if (j + 3 < s_nlines && off <= 125 &&
-        cz_strcmp(s_lp[j], "\tLD\tE, (HL)") == 0 &&
-        cz_strcmp(s_lp[j + 1], "\tINC\tHL") == 0 &&
-        cz_strcmp(s_lp[j + 2], "\tLD\tD, (HL)") == 0 &&
-        cz_strcmp(s_lp[j + 3], "\tEX\tDE, HL") == 0) {
-        fmt_iy_disp(l0, "\tLD\tL, ", off, "");
-        fmt_iy_disp(s_lp[i + 1], "\tLD\tH, ", off + 1, "");
+        eq_l(j, "\tLD\tE, (HL)") &&
+        eq_l(j + 1, "\tINC\tHL") &&
+        eq_l(j + 2, "\tLD\tD, (HL)") &&
+        eq_l(j + 3, "\tEX\tDE, HL")) {
+        fmt_idx_disp(l0, "\tLD\tL, ", 'Y', (int)off, "");
+        fmt_idx_disp(s_lp[i + 1], "\tLD\tH, ", 'Y', (int)(off + 1), "");
         del_lines(i + 2, (j + 4) - (i + 2));
         return 1;
     }
     if (j + 1 < s_nlines && off <= 126 &&
-        cz_strcmp(s_lp[j], "\tLD\tL, (HL)") == 0 &&
-        cz_strcmp(s_lp[j + 1], "\tLD\tH, 0") == 0) {
-        fmt_iy_disp(l0, "\tLD\tL, ", off, "");
-        cz_strcpy(s_lp[i + 1], "\tLD\tH, 0", OPT_LINE_LEN);
+        eq_l(j, "\tLD\tL, (HL)") &&
+        eq_l(j + 1, "\tLD\tH, 0")) {
+        fmt_idx_disp(l0, "\tLD\tL, ", 'Y', (int)off, "");
+        set_l(i + 1, "\tLD\tH, 0");
         del_lines(i + 2, (j + 2) - (i + 2));
         return 1;
     }
     if (j + 2 < s_nlines && off <= 126 &&
-        cz_strcmp(s_lp[j], "\tLD\tA, (HL)") == 0 &&
-        (cz_strcmp(s_lp[j + 1], "\tOR\tA") == 0 ||
-         starts_with(s_lp[j + 1], "\tCP\t") ||
-         cz_strcmp(s_lp[j + 1], "\tXOR\t080H") == 0) &&
-        (starts_with(s_lp[j + 2], "\tJP\t") ||
-         starts_with(s_lp[j + 2], "\tJR\t"))) {
-        fmt_iy_disp(l0, "\tLD\tA, ", off, "");
+        eq_l(j, "\tLD\tA, (HL)") &&
+        (eq_l(j + 1, "\tOR\tA") ||
+         sw_l(j + 1, "\tCP\t") ||
+         eq_l(j + 1, "\tXOR\t080H")) &&
+        (sw_l(j + 2, "\tJP\t") ||
+         sw_l(j + 2, "\tJR\t"))) {
+        fmt_idx_disp(l0, "\tLD\tA, ", 'Y', (int)off, "");
         del_lines(i + 1, j - i);
         return 1;
     }
     if (j < s_nlines && off <= 126 &&
-        starts_with(s_lp[j], "\tLD\t(HL), ") &&
+        sw_l(j, "\tLD\t(HL), ") &&
         s_lp[j][10] >= '0' && s_lp[j][10] <= '9' &&
         is_hl_dead(j + 1)) {
         char imm[12];
         cz_strcpy(imm, s_lp[j] + 8, sizeof(imm));
-        fmt_iy_disp(l0, "\tLD\t", off, imm);
+        fmt_idx_disp(l0, "\tLD\t", 'Y', (int)off, imm);
         del_lines(i + 1, j - i);
         return 1;
     }
@@ -450,10 +562,10 @@ static int opt_iy_field(unsigned int i)
 
 static unsigned int count_lbl_refs(const char *lbl)
 {
-    unsigned int k, cnt = 0, tl = cz_strlen(lbl);
+    unsigned int k, cnt = 0;
     for (k = 0; k < s_nlines; k++) {
         const char *s = s_lp[k];
-        if (starts_with(s, lbl) && s[tl] == ':' && s[tl + 1] == 0) {
+        if (is_lbl_eq(k, lbl)) {
             cnt++;
         } else {
             unsigned int off = jp_target_off(s);
@@ -473,21 +585,21 @@ static void opt_leaf_ix(void)
 
     if (s_nlines < 7) return;
     if (!is_label_line(s_lp[0])) return;
-    if (cz_strcmp(s_lp[1], "\tPUSH\tIX") != 0 ||
-        cz_strcmp(s_lp[2], "\tLD\tIX, 0") != 0 ||
-        cz_strcmp(s_lp[3], "\tADD\tIX, SP") != 0) {
+    if (!eq_l(1, "\tPUSH\tIX") ||
+        !eq_l(2, "\tLD\tIX, 0") ||
+        !eq_l(3, "\tADD\tIX, SP")) {
         return;
     }
     ret_idx = s_nlines - 3;
-    if (cz_strcmp(s_lp[ret_idx], "\tLD\tSP, IX") != 0 ||
-        cz_strcmp(s_lp[ret_idx + 1], "\tPOP\tIX") != 0 ||
-        cz_strcmp(s_lp[ret_idx + 2], "\tRET") != 0) {
+    if (!eq_l(ret_idx, "\tLD\tSP, IX") ||
+        !eq_l(ret_idx + 1, "\tPOP\tIX") ||
+        !eq_l(ret_idx + 2, "\tRET")) {
         return;
     }
     for (i = 4; i < ret_idx; i++) {
         if (contains_str(s_lp[i], "IX") ||
             contains_str(s_lp[i], "SP") ||
-            cz_strcmp(s_lp[i], ";#asm") == 0) {
+            eq_l(i, ";#asm")) {
             return;
         }
     }
@@ -505,12 +617,12 @@ static void opt_peephole(int full_fn)
         char *l0 = s_lp[i];
         char c1;
 
-        if (cz_strcmp(l0, ";#asm") == 0) {
+        if (eq_s(l0, ";#asm")) {
             in_asm = 1;
             i++;
             continue;
         }
-        if (cz_strcmp(l0, ";#endasm") == 0) {
+        if (eq_s(l0, ";#endasm")) {
             in_asm = 0;
             i++;
             continue;
@@ -524,112 +636,94 @@ static void opt_peephole(int full_fn)
         if (c1 == 'P') {
             /* Rule 1: PUSH HL / POP DE -> EX DE, HL */
             if (i + 1 < s_nlines &&
-                cz_strcmp(l0, "\tPUSH\tHL") == 0 &&
-                cz_strcmp(s_lp[i + 1], "\tPOP\tDE") == 0) {
-                cz_strcpy(l0, "\tEX\tDE, HL", OPT_LINE_LEN);
+                eq_seq(i, "\tPUSH\tHL\n\tPOP\tDE")) {
+                set_s(l0, "\tEX\tDE, HL");
                 del_lines(i + 1, 1);
                 goto matched;
             }
 
             /* Rule 1b: POP DE / EX DE, HL / (POP DE | LD DE,) -> POP HL */
             if (i + 2 < s_nlines &&
-                cz_strcmp(l0, "\tPOP\tDE") == 0 &&
-                cz_strcmp(s_lp[i + 1], "\tEX\tDE, HL") == 0 &&
-                (cz_strcmp(s_lp[i + 2], "\tPOP\tDE") == 0 ||
-                 starts_with(s_lp[i + 2], "\tLD\tDE, "))) {
-                cz_strcpy(l0, "\tPOP\tHL", OPT_LINE_LEN);
+                eq_seq(i, "\tPOP\tDE\n\tEX\tDE, HL") &&
+                (eq_l(i + 2, "\tPOP\tDE") ||
+                 sw_l(i + 2, "\tLD\tDE, "))) {
+                set_s(l0, "\tPOP\tHL");
                 del_lines(i + 1, 1);
                 goto matched;
             }
 
             /* Rule 2: PUSH HL / LD HL, imm|global / POP DE */
             if (i + 2 < s_nlines &&
-                cz_strcmp(l0, "\tPUSH\tHL") == 0 &&
+                eq_s(l0, "\tPUSH\tHL") &&
                 (is_const_ld_hl(s_lp[i + 1], 0) ||
                  is_global_ld_hl(s_lp[i + 1])) &&
-                cz_strcmp(s_lp[i + 2], "\tPOP\tDE") == 0) {
-                cz_strcpy(l0, "\tEX\tDE, HL", OPT_LINE_LEN);
+                eq_l(i + 2, "\tPOP\tDE")) {
+                set_s(l0, "\tEX\tDE, HL");
                 del_lines(i + 2, 1);
                 goto matched;
             }
 
             /* Rule 3: PUSH HL / LD L,(IX+d) / LD H,(IX+d+1) / POP DE */
             if (i + 3 < s_nlines &&
-                cz_strcmp(l0, "\tPUSH\tHL") == 0 &&
+                eq_s(l0, "\tPUSH\tHL") &&
                 is_local_ld_hl(i + 1) &&
-                cz_strcmp(s_lp[i + 3], "\tPOP\tDE") == 0) {
-                cz_strcpy(l0, "\tEX\tDE, HL", OPT_LINE_LEN);
+                eq_l(i + 3, "\tPOP\tDE")) {
+                set_s(l0, "\tEX\tDE, HL");
                 del_lines(i + 3, 1);
                 goto matched;
             }
             /* Rule 3c: PUSH HL / global byte load / POP DE -> EX DE, HL */
             if (i + 4 < s_nlines &&
-                cz_strcmp(l0, "\tPUSH\tHL") == 0 &&
-                starts_with(s_lp[i + 1], "\tLD\tA, (_G_") &&
-                cz_strcmp(s_lp[i + 2], "\tLD\tL, A") == 0 &&
-                cz_strcmp(s_lp[i + 3], "\tLD\tH, 0") == 0 &&
-                cz_strcmp(s_lp[i + 4], "\tPOP\tDE") == 0) {
-                cz_strcpy(l0, "\tEX\tDE, HL", OPT_LINE_LEN);
+                eq_s(l0, "\tPUSH\tHL") &&
+                sw_l(i + 1, "\tLD\tA, (_G_") &&
+                eq_seq(i + 2, "\tLD\tL, A\n\tLD\tH, 0\n\tPOP\tDE")) {
+                set_s(l0, "\tEX\tDE, HL");
                 del_lines(i + 4, 1);
                 goto matched;
             }
             if (i + 7 < s_nlines &&
-                cz_strcmp(l0, "\tPUSH\tHL") == 0 &&
-                starts_with(s_lp[i + 1], "\tLD\tA, (_G_") &&
-                cz_strcmp(s_lp[i + 2], "\tLD\tL, A") == 0 &&
-                cz_strcmp(s_lp[i + 3], "\tRLCA") == 0 &&
-                cz_strcmp(s_lp[i + 4], "\tSBC\tA, A") == 0 &&
-                cz_strcmp(s_lp[i + 5], "\tLD\tH, A") == 0 &&
-                cz_strcmp(s_lp[i + 6], "\tPOP\tDE") == 0) {
-                cz_strcpy(l0, "\tEX\tDE, HL", OPT_LINE_LEN);
+                eq_s(l0, "\tPUSH\tHL") &&
+                sw_l(i + 1, "\tLD\tA, (_G_") &&
+                eq_seq(i + 2, "\tLD\tL, A\n\tRLCA\n\tSBC\tA, A\n\tLD\tH, A\n"
+                              "\tPOP\tDE")) {
+                set_s(l0, "\tEX\tDE, HL");
                 del_lines(i + 6, 1);
                 goto matched;
             }
             /* Rule 3b: PUSH HL / POP IY / PUSH IY / POP HL -> drop reload */
             if (i + 3 < s_nlines &&
-                cz_strcmp(l0, "\tPUSH\tHL") == 0 &&
-                cz_strcmp(s_lp[i + 1], "\tPOP\tIY") == 0 &&
-                cz_strcmp(s_lp[i + 2], "\tPUSH\tIY") == 0 &&
-                cz_strcmp(s_lp[i + 3], "\tPOP\tHL") == 0) {
+                eq_seq(i, "\tPUSH\tHL\n\tPOP\tIY\n\tPUSH\tIY\n\tPOP\tHL")) {
                 del_lines(i + 2, 2);
                 goto matched;
             }
             if (i + 3 < s_nlines &&
-                cz_strcmp(l0, "\tPUSH\tIY") == 0 &&
-                cz_strcmp(s_lp[i + 1], "\tPOP\tHL") == 0 &&
-                cz_strcmp(s_lp[i + 2], "\tPUSH\tHL") == 0 &&
-                cz_strcmp(s_lp[i + 3], "\tPOP\tIY") == 0) {
+                eq_seq(i, "\tPUSH\tIY\n\tPOP\tHL\n\tPUSH\tHL\n\tPOP\tIY")) {
                 del_lines(i + 2, 2);
                 goto matched;
             }
             /* Rule 3e: PUSH IY / POP HL / PUSH HL / <hl_dead> -> PUSH IY */
             if (i + 3 < s_nlines &&
-                cz_strcmp(l0, "\tPUSH\tIY") == 0 &&
-                cz_strcmp(s_lp[i + 1], "\tPOP\tHL") == 0 &&
-                cz_strcmp(s_lp[i + 2], "\tPUSH\tHL") == 0 &&
+                eq_seq(i, "\tPUSH\tIY\n\tPOP\tHL\n\tPUSH\tHL") &&
                 is_hl_dead(i + 3)) {
                 del_lines(i + 1, 2);
                 goto matched;
             }
             /* Rule 3g: PUSH BC / load HL / POP DE / ADD HL, DE -> load / ADD HL, BC */
-            if (cz_strcmp(l0, "\tPUSH\tBC") == 0) {
+            if (eq_s(l0, "\tPUSH\tBC")) {
                 if (i + 3 < s_nlines &&
                     (is_const_ld_hl(s_lp[i + 1], 0) ||
                      is_global_ld_hl(s_lp[i + 1])) &&
-                    cz_strcmp(s_lp[i + 2], "\tPOP\tDE") == 0 &&
-                    cz_strcmp(s_lp[i + 3], "\tADD\tHL, DE") == 0) {
-                    cz_strcpy(s_lp[i + 3], "\tADD\tHL, BC", OPT_LINE_LEN);
+                    eq_seq(i + 2, "\tPOP\tDE\n\tADD\tHL, DE")) {
+                    set_l(i + 3, "\tADD\tHL, BC");
                     del_lines(i + 2, 1);
                     del_lines(i, 1);
                     goto matched;
                 }
                 if (i + 5 < s_nlines &&
-                    starts_with(s_lp[i + 1], "\tLD\tA, (_G_") &&
-                    cz_strcmp(s_lp[i + 2], "\tLD\tL, A") == 0 &&
-                    cz_strcmp(s_lp[i + 3], "\tLD\tH, 0") == 0 &&
-                    cz_strcmp(s_lp[i + 4], "\tPOP\tDE") == 0 &&
-                    cz_strcmp(s_lp[i + 5], "\tADD\tHL, DE") == 0) {
-                    cz_strcpy(s_lp[i + 5], "\tADD\tHL, BC", OPT_LINE_LEN);
+                    sw_l(i + 1, "\tLD\tA, (_G_") &&
+                    eq_seq(i + 2, "\tLD\tL, A\n\tLD\tH, 0\n\tPOP\tDE\n"
+                                  "\tADD\tHL, DE")) {
+                    set_l(i + 5, "\tADD\tHL, BC");
                     del_lines(i + 4, 1);
                     del_lines(i, 1);
                     goto matched;
@@ -638,13 +732,12 @@ static void opt_peephole(int full_fn)
             /* Rule 3f: Dead post-inc save PUSH HL / INC|DEC / LD (_G),HL /
              *          POP DE / EX DE, HL / <hl_dead> */
             if (i + 5 < s_nlines &&
-                cz_strcmp(l0, "\tPUSH\tHL") == 0 &&
-                (cz_strcmp(s_lp[i + 1], "\tINC\tHL") == 0 ||
-                 cz_strcmp(s_lp[i + 1], "\tDEC\tHL") == 0) &&
-                starts_with(s_lp[i + 2], "\tLD\t(_G_") &&
+                eq_s(l0, "\tPUSH\tHL") &&
+                (eq_l(i + 1, "\tINC\tHL") ||
+                 eq_l(i + 1, "\tDEC\tHL")) &&
+                sw_l(i + 2, "\tLD\t(_G_") &&
                 contains_str(s_lp[i + 2], "), HL") &&
-                cz_strcmp(s_lp[i + 3], "\tPOP\tDE") == 0 &&
-                cz_strcmp(s_lp[i + 4], "\tEX\tDE, HL") == 0 &&
+                eq_seq(i + 3, "\tPOP\tDE\n\tEX\tDE, HL") &&
                 is_hl_dead(i + 5)) {
                 del_lines(i + 3, 2);
                 del_lines(i, 1);
@@ -655,8 +748,7 @@ static void opt_peephole(int full_fn)
         } else if (c1 == 'E') {
             /* Rule 4: EX DE, HL / EX DE, HL -> delete both */
             if (i + 1 < s_nlines &&
-                cz_strcmp(l0, "\tEX\tDE, HL") == 0 &&
-                cz_strcmp(s_lp[i + 1], "\tEX\tDE, HL") == 0) {
+                eq_seq(i, "\tEX\tDE, HL\n\tEX\tDE, HL")) {
                 del_lines(i, 2);
                 goto matched;
             }
@@ -664,59 +756,52 @@ static void opt_peephole(int full_fn)
             /* Rule 4b: EX DE, HL / LD HL, imm / LD A, L / LD (DE), A
              * when HL is dead afterward -> LD (HL), imm8 */
             if (i + 4 < s_nlines &&
-                cz_strcmp(l0, "\tEX\tDE, HL") == 0 &&
+                eq_s(l0, "\tEX\tDE, HL") &&
                 is_const_ld_hl(s_lp[i + 1], &v) &&
-                cz_strcmp(s_lp[i + 2], "\tLD\tA, L") == 0 &&
-                cz_strcmp(s_lp[i + 3], "\tLD\t(DE), A") == 0 &&
-                cz_strcmp(s_lp[i + 4], "\tINC\tDE") != 0 &&
+                eq_seq(i + 2, "\tLD\tA, L\n\tLD\t(DE), A") &&
+                !eq_l(i + 4, "\tINC\tDE") &&
                 is_hl_dead(i + 4)) {
-                char tmp[24];
-                cz_strcpy(tmp, "\tLD\t(HL), ", sizeof(tmp));
-                fmt_hex2(tmp + 10, v & 0xFFU);
-                cz_strcpy(l0, tmp, OPT_LINE_LEN);
+                fmt_op_hex(l0, "\tLD\t(HL), ", v, 0);
                 del_lines(i + 1, 3);
                 goto matched;
             }
 
             /* Rule 4c: EX DE, HL / LD HL, imm / ADD HL, DE -> LD DE, imm / ADD */
             if (i + 2 < s_nlines &&
-                cz_strcmp(l0, "\tEX\tDE, HL") == 0 &&
+                eq_s(l0, "\tEX\tDE, HL") &&
                 is_const_ld_hl(s_lp[i + 1], &v) && v > 2 &&
-                cz_strcmp(s_lp[i + 2], "\tADD\tHL, DE") == 0) {
-                char tmp[24];
-                cz_strcpy(tmp, "\tLD\tDE, ", sizeof(tmp));
-                cz_strcpy(tmp + 8, s_lp[i + 1] + 8, sizeof(tmp) - 8);
-                cz_strcpy(l0, tmp, OPT_LINE_LEN);
-                del_lines(i + 1, 1);
+                eq_l(i + 2, "\tADD\tHL, DE")) {
+                s_lp[i + 1][4] = 'D';
+                s_lp[i + 1][5] = 'E';
+                del_lines(i, 1);
                 goto matched;
             }
 
             /* Rule 4d: EX DE, HL / LD HL, (_G_x) / EX DE, HL -> LD DE, (_G_x) */
             if (i + 2 < s_nlines &&
-                cz_strcmp(l0, "\tEX\tDE, HL") == 0 &&
-                starts_with(s_lp[i + 1], "\tLD\tHL, (_G_") &&
-                cz_strcmp(s_lp[i + 2], "\tEX\tDE, HL") == 0) {
-                char tmp[OPT_LINE_LEN];
-                cz_strcpy(tmp, "\tLD\tDE, ", sizeof(tmp));
-                cz_strcpy(tmp + 8, s_lp[i + 1] + 8, sizeof(tmp) - 8);
-                cz_strcpy(l0, tmp, OPT_LINE_LEN);
-                del_lines(i + 1, 2);
+                eq_s(l0, "\tEX\tDE, HL") &&
+                sw_l(i + 1, "\tLD\tHL, (_G_") &&
+                eq_l(i + 2, "\tEX\tDE, HL")) {
+                s_lp[i + 1][4] = 'D';
+                s_lp[i + 1][5] = 'E';
+                del_lines(i + 2, 1);
+                del_lines(i, 1);
                 goto matched;
             }
 
             /* Rule 5: Constant add (0, 1, 2) with EX DE,HL / LD HL,k / ADD */
             if (i + 2 < s_nlines &&
-                cz_strcmp(l0, "\tEX\tDE, HL") == 0 &&
+                eq_s(l0, "\tEX\tDE, HL") &&
                 is_const_ld_hl(s_lp[i + 1], &v) && v <= 2 &&
-                cz_strcmp(s_lp[i + 2], "\tADD\tHL, DE") == 0) {
+                eq_l(i + 2, "\tADD\tHL, DE")) {
                 if (v == 0) {
                     del_lines(i, 3);
                 } else if (v == 1) {
-                    cz_strcpy(l0, "\tINC\tHL", OPT_LINE_LEN);
+                    set_s(l0, "\tINC\tHL");
                     del_lines(i + 1, 2);
                 } else {
-                    cz_strcpy(l0, "\tINC\tHL", OPT_LINE_LEN);
-                    cz_strcpy(s_lp[i + 1], "\tINC\tHL", OPT_LINE_LEN);
+                    set_s(l0, "\tINC\tHL");
+                    set_l(i + 1, "\tINC\tHL");
                     del_lines(i + 2, 1);
                 }
                 goto matched;
@@ -724,17 +809,15 @@ static void opt_peephole(int full_fn)
 
             /* Rule 6: Constant sub (1, 2) */
             if (i + 4 < s_nlines &&
-                cz_strcmp(l0, "\tEX\tDE, HL") == 0 &&
+                eq_s(l0, "\tEX\tDE, HL") &&
                 is_const_ld_hl(s_lp[i + 1], &v) && (v == 1 || v == 2) &&
-                cz_strcmp(s_lp[i + 2], "\tEX\tDE, HL") == 0 &&
-                cz_strcmp(s_lp[i + 3], "\tOR\tA") == 0 &&
-                cz_strcmp(s_lp[i + 4], "\tSBC\tHL, DE") == 0) {
+                eq_seq(i + 2, "\tEX\tDE, HL\n\tOR\tA\n\tSBC\tHL, DE")) {
                 if (v == 1) {
-                    cz_strcpy(l0, "\tDEC\tHL", OPT_LINE_LEN);
+                    set_s(l0, "\tDEC\tHL");
                     del_lines(i + 1, 4);
                 } else {
-                    cz_strcpy(l0, "\tDEC\tHL", OPT_LINE_LEN);
-                    cz_strcpy(s_lp[i + 1], "\tDEC\tHL", OPT_LINE_LEN);
+                    set_s(l0, "\tDEC\tHL");
+                    set_l(i + 1, "\tDEC\tHL");
                     del_lines(i + 2, 3);
                 }
                 goto matched;
@@ -742,69 +825,64 @@ static void opt_peephole(int full_fn)
 
             /* Rule 7: Zero comparison folding before LD HL, 1 or JP Z|NZ */
             if (i + 4 < s_nlines &&
-                cz_strcmp(l0, "\tEX\tDE, HL") == 0 &&
+                eq_s(l0, "\tEX\tDE, HL") &&
                 is_const_ld_hl(s_lp[i + 1], &v) && v == 0 &&
-                cz_strcmp(s_lp[i + 2], "\tOR\tA") == 0 &&
-                cz_strcmp(s_lp[i + 3], "\tSBC\tHL, DE") == 0 &&
+                eq_seq(i + 2, "\tOR\tA\n\tSBC\tHL, DE") &&
                 !(i + 7 < s_nlines &&
-                  cz_strcmp(s_lp[i + 7], "\tSBC\tHL, DE") == 0) &&
-                (cz_strcmp(s_lp[i + 4], "\tLD\tHL, 1") == 0 ||
-                 starts_with(s_lp[i + 4], "\tJP\tZ, _L") ||
-                 starts_with(s_lp[i + 4], "\tJP\tNZ, _L"))) {
-                cz_strcpy(l0, "\tLD\tA, H", OPT_LINE_LEN);
-                cz_strcpy(s_lp[i + 1], "\tOR\tL", OPT_LINE_LEN);
+                  eq_l(i + 7, "\tSBC\tHL, DE")) &&
+                (eq_l(i + 4, "\tLD\tHL, 1") ||
+                 sw_l(i + 4, "\tJP\tZ, _L") ||
+                 sw_l(i + 4, "\tJP\tNZ, _L"))) {
+                set_s(l0, "\tLD\tA, H");
+                set_l(i + 1, "\tOR\tL");
                 del_lines(i + 2, 2);
                 goto matched;
             }
             /* Rule 7b: EX DE, HL / LD HL, imm / OR A / SBC HL, DE / JP Z|NZ
              *          -> LD DE, imm / OR A / SBC HL, DE / JP Z|NZ */
             if (i + 4 < s_nlines &&
-                cz_strcmp(l0, "\tEX\tDE, HL") == 0 &&
+                eq_s(l0, "\tEX\tDE, HL") &&
                 is_const_ld_hl(s_lp[i + 1], &v) && v != 0 &&
-                cz_strcmp(s_lp[i + 2], "\tOR\tA") == 0 &&
-                cz_strcmp(s_lp[i + 3], "\tSBC\tHL, DE") == 0 &&
-                !(i + 7 < s_nlines &&
-                  cz_strcmp(s_lp[i + 7], "\tSBC\tHL, DE") == 0) &&
-                (starts_with(s_lp[i + 4], "\tJP\tZ, _L") ||
-                 starts_with(s_lp[i + 4], "\tJP\tNZ, _L"))) {
-                char tmp[24];
-                cz_strcpy(tmp, "\tLD\tDE, ", sizeof(tmp));
-                cz_strcpy(tmp + 8, s_lp[i + 1] + 8, sizeof(tmp) - 8);
-                cz_strcpy(l0, tmp, OPT_LINE_LEN);
-                del_lines(i + 1, 1);
+                eq_seq(i + 2, "\tOR\tA\n\tSBC\tHL, DE") &&
+                !eq_l(i + 7, "\tSBC\tHL, DE") &&
+                (sw_l(i + 4, "\tJP\tZ, _L") ||
+                 sw_l(i + 4, "\tJP\tNZ, _L"))) {
+                s_lp[i + 1][4] = 'D';
+                s_lp[i + 1][5] = 'E';
+                del_lines(i, 1);
                 goto matched;
             }
 
             /* Rule 8: Constant multiply strength reduction */
             if (i + 2 < s_nlines &&
-                cz_strcmp(l0, "\tEX\tDE, HL") == 0 &&
+                eq_s(l0, "\tEX\tDE, HL") &&
                 is_const_ld_hl(s_lp[i + 1], &v) &&
-                cz_strcmp(s_lp[i + 2], "\tCALL\t__cz_mul16") == 0) {
+                eq_l(i + 2, "\tCALL\t__cz_mul16")) {
                 if (v == 0) {
-                    cz_strcpy(l0, "\tLD\tHL, 00000H", OPT_LINE_LEN);
+                    set_s(l0, "\tLD\tHL, 00000H");
                     del_lines(i + 1, 2);
                     goto matched;
                 } else if (v == 1) {
                     del_lines(i, 3);
                     goto matched;
                 } else if (v == 2) {
-                    cz_strcpy(l0, "\tADD\tHL, HL", OPT_LINE_LEN);
+                    set_s(l0, "\tADD\tHL, HL");
                     del_lines(i + 1, 2);
                     goto matched;
                 } else if (v == 4) {
-                    cz_strcpy(l0, "\tADD\tHL, HL", OPT_LINE_LEN);
-                    cz_strcpy(s_lp[i + 1], "\tADD\tHL, HL", OPT_LINE_LEN);
+                    set_s(l0, "\tADD\tHL, HL");
+                    set_l(i + 1, "\tADD\tHL, HL");
                     del_lines(i + 2, 1);
                     goto matched;
                 } else if (v == 8) {
-                    cz_strcpy(l0, "\tADD\tHL, HL", OPT_LINE_LEN);
-                    cz_strcpy(s_lp[i + 1], "\tADD\tHL, HL", OPT_LINE_LEN);
-                    cz_strcpy(s_lp[i + 2], "\tADD\tHL, HL", OPT_LINE_LEN);
+                    set_s(l0, "\tADD\tHL, HL");
+                    set_l(i + 1, "\tADD\tHL, HL");
+                    set_l(i + 2, "\tADD\tHL, HL");
                     s_opts_applied++;
                     goto matched;
                 } else if (v == 256) {
-                    cz_strcpy(l0, "\tLD\tH, L", OPT_LINE_LEN);
-                    cz_strcpy(s_lp[i + 1], "\tLD\tL, 0", OPT_LINE_LEN);
+                    set_s(l0, "\tLD\tH, L");
+                    set_l(i + 1, "\tLD\tL, 0");
                     del_lines(i + 2, 1);
                     goto matched;
                 }
@@ -812,86 +890,57 @@ static void opt_peephole(int full_fn)
 
             /* Rule 8b: Power-of-two unsigned div/mod strength reduction */
             if (i + 2 < s_nlines &&
-                cz_strcmp(l0, "\tEX\tDE, HL") == 0 &&
+                eq_s(l0, "\tEX\tDE, HL") &&
                 is_const_ld_hl(s_lp[i + 1], &v) &&
-                cz_strcmp(s_lp[i + 2], "\tCALL\t__cz_udiv16") == 0) {
+                eq_l(i + 2, "\tCALL\t__cz_udiv16")) {
                 if (i + 3 < s_nlines &&
-                    cz_strcmp(s_lp[i + 3], "\tEX\tDE, HL") == 0) {
+                    eq_l(i + 3, "\tEX\tDE, HL")) {
                     /* Unsigned modulo by power of two */
                     if (v == 256) {
-                        cz_strcpy(l0, "\tLD\tH, 0", OPT_LINE_LEN);
+                        set_s(l0, "\tLD\tH, 0");
                         del_lines(i + 1, 3);
                         goto matched;
                     }
                     if (v >= 2 && v <= 128 && (v & (v - 1)) == 0) {
-                        char tmp[24];
-                        cz_strcpy(l0, "\tLD\tA, L", OPT_LINE_LEN);
-                        cz_strcpy(tmp, "\tAND\t", sizeof(tmp));
-                        fmt_hex2(tmp + 5, v - 1);
-                        cz_strcpy(s_lp[i + 1], tmp, OPT_LINE_LEN);
-                        cz_strcpy(s_lp[i + 2], "\tLD\tL, A", OPT_LINE_LEN);
-                        cz_strcpy(s_lp[i + 3], "\tLD\tH, 0", OPT_LINE_LEN);
+                        set_s(l0, "\tLD\tA, L");
+                        fmt_op_hex(s_lp[i + 1], "\tAND\t", v - 1, 0);
+                        set_l(i + 2, "\tLD\tL, A");
+                        set_l(i + 3, "\tLD\tH, 0");
                         s_opts_applied++;
                         goto matched;
                     }
                 } else if (v == 2) {
-                    cz_strcpy(l0, "\tSRL\tH", OPT_LINE_LEN);
-                    cz_strcpy(s_lp[i + 1], "\tRR\tL", OPT_LINE_LEN);
-                    del_lines(i + 2, 1);
+                    repl_lines(i, 3, "\tSRL\tH\n\tRR\tL");
                     goto matched;
                 } else if (v == 256) {
-                    cz_strcpy(l0, "\tLD\tL, H", OPT_LINE_LEN);
-                    cz_strcpy(s_lp[i + 1], "\tLD\tH, 0", OPT_LINE_LEN);
-                    del_lines(i + 2, 1);
+                    repl_lines(i, 3, "\tLD\tL, H\n\tLD\tH, 0");
                     goto matched;
                 }
             }
 
             /* Rule 9: Constant shift strength reduction */
             if (i + 2 < s_nlines &&
-                cz_strcmp(l0, "\tEX\tDE, HL") == 0 &&
+                eq_s(l0, "\tEX\tDE, HL") &&
                 is_const_ld_hl(s_lp[i + 1], &v)) {
-                if (cz_strcmp(s_lp[i + 2], "\tCALL\t__cz_shl16") == 0 &&
+                if (eq_l(i + 2, "\tCALL\t__cz_shl16") &&
                     (v == 1 || v == 2 || v == 3 || v == 8)) {
-                    if (v == 8) {
-                        cz_strcpy(l0, "\tLD\tH, L", OPT_LINE_LEN);
-                        cz_strcpy(s_lp[i + 1], "\tLD\tL, 0", OPT_LINE_LEN);
-                        del_lines(i + 2, 1);
-                    } else {
-                        cz_strcpy(l0, "\tADD\tHL, HL", OPT_LINE_LEN);
-                        if (v == 1) {
-                            del_lines(i + 1, 2);
-                        } else if (v == 2) {
-                            cz_strcpy(s_lp[i + 1], "\tADD\tHL, HL",
-                                      OPT_LINE_LEN);
-                            del_lines(i + 2, 1);
-                        } else {
-                            cz_strcpy(s_lp[i + 1], "\tADD\tHL, HL",
-                                      OPT_LINE_LEN);
-                            cz_strcpy(s_lp[i + 2], "\tADD\tHL, HL",
-                                      OPT_LINE_LEN);
-                            s_opts_applied++;
-                        }
-                    }
+                    if (v == 8) repl_lines(i, 3, "\tLD\tH, L\n\tLD\tL, 0");
+                    else if (v == 1) repl_lines(i, 3, "\tADD\tHL, HL");
+                    else if (v == 2)
+                        repl_lines(i, 3, "\tADD\tHL, HL\n\tADD\tHL, HL");
+                    else repl_lines(i, 3,
+                                    "\tADD\tHL, HL\n\tADD\tHL, HL\n\tADD\tHL, HL");
                     goto matched;
                 }
-                if (cz_strcmp(s_lp[i + 2], "\tCALL\t__cz_lsr16") == 0 &&
+                if (eq_l(i + 2, "\tCALL\t__cz_lsr16") &&
                     (v == 1 || v == 8)) {
-                    if (v == 8) {
-                        cz_strcpy(l0, "\tLD\tL, H", OPT_LINE_LEN);
-                        cz_strcpy(s_lp[i + 1], "\tLD\tH, 0", OPT_LINE_LEN);
-                    } else {
-                        cz_strcpy(l0, "\tSRL\tH", OPT_LINE_LEN);
-                        cz_strcpy(s_lp[i + 1], "\tRR\tL", OPT_LINE_LEN);
-                    }
-                    del_lines(i + 2, 1);
+                    repl_lines(i, 3, (v == 8) ? "\tLD\tL, H\n\tLD\tH, 0"
+                                              : "\tSRL\tH\n\tRR\tL");
                     goto matched;
                 }
-                if (cz_strcmp(s_lp[i + 2], "\tCALL\t__cz_asr16") == 0 &&
+                if (eq_l(i + 2, "\tCALL\t__cz_asr16") &&
                     v == 1) {
-                    cz_strcpy(l0, "\tSRA\tH", OPT_LINE_LEN);
-                    cz_strcpy(s_lp[i + 1], "\tRR\tL", OPT_LINE_LEN);
-                    del_lines(i + 2, 1);
+                    repl_lines(i, 3, "\tSRA\tH\n\tRR\tL");
                     goto matched;
                 }
             }
@@ -900,7 +949,7 @@ static void opt_peephole(int full_fn)
             if (i + 1 < s_nlines &&
                 starts_with(l0, "\tLD\t(_G_") &&
                 contains_str(l0, "), HL") &&
-                starts_with(s_lp[i + 1], "\tLD\tHL, (_G_")) {
+                sw_l(i + 1, "\tLD\tHL, (_G_")) {
                 /* Compare variable name after (_G_ */
                 const char *a = l0 + 8;
                 const char *b = s_lp[i + 1] + 12;
@@ -916,7 +965,7 @@ static void opt_peephole(int full_fn)
             if (i + 1 < s_nlines &&
                 starts_with(l0, "\tLD\t(_G_") &&
                 contains_str(l0, "), A") &&
-                starts_with(s_lp[i + 1], "\tLD\tA, (_G_")) {
+                sw_l(i + 1, "\tLD\tA, (_G_")) {
                 const char *a = l0 + 8;
                 const char *b = s_lp[i + 1] + 11;
                 unsigned int k = 0;
@@ -929,9 +978,9 @@ static void opt_peephole(int full_fn)
             /* Rule 10v: Drop redundant LD HL,(_G) / LD A,(_G) across cmp+JP */
             if (i + 5 < s_nlines &&
                 starts_with(l0, "\tLD\tHL, (_G_") &&
-                cz_strcmp(s_lp[i + 1], "\tLD\tA, L") == 0 &&
-                starts_with(s_lp[i + 2], "\tSUB\t0") &&
-                cz_strcmp(s_lp[i + 3], "\tOR\tH") == 0 &&
+                eq_l(i + 1, "\tLD\tA, L") &&
+                sw_l(i + 2, "\tSUB\t0") &&
+                eq_l(i + 3, "\tOR\tH") &&
                 jp_target_off(s_lp[i + 4])) {
                 if (cz_strcmp(l0, s_lp[i + 5]) == 0) {
                     del_lines(i + 5, 1);
@@ -939,15 +988,13 @@ static void opt_peephole(int full_fn)
                 }
                 if (full_fn) {
                     const char *t = s_lp[i + 4] + jp_target_off(s_lp[i + 4]);
-                    unsigned int tl = cz_strlen(t), k;
+                    unsigned int k;
                     if (count_lbl_refs(t) == 2) {
                         for (k = 1; k + 1 < s_nlines; k++) {
-                            if (is_label_line(s_lp[k]) &&
-                                starts_with(s_lp[k], t) &&
-                                s_lp[k][tl] == ':' && s_lp[k][tl + 1] == 0) {
-                                if ((starts_with(s_lp[k - 1], "\tJP\t_L") ||
-                                     starts_with(s_lp[k - 1], "\tJP\t__cz_r") ||
-                                     cz_strcmp(s_lp[k - 1], "\tRET") == 0) &&
+                            if (is_lbl_eq(k, t)) {
+                                if ((sw_l(k - 1, "\tJP\t_L") ||
+                                     sw_l(k - 1, "\tJP\t__cz_r") ||
+                                     eq_l(k - 1, "\tRET")) &&
                                     cz_strcmp(l0, s_lp[k + 1]) == 0) {
                                     del_lines(k + 1, 1);
                                     goto matched;
@@ -960,7 +1007,7 @@ static void opt_peephole(int full_fn)
             }
             if (i + 3 < s_nlines &&
                 starts_with(l0, "\tLD\tA, (_G_") &&
-                starts_with(s_lp[i + 1], "\tCP\t0") &&
+                sw_l(i + 1, "\tCP\t0") &&
                 jp_target_off(s_lp[i + 2]) &&
                 cz_strcmp(l0, s_lp[i + 3]) == 0) {
                 del_lines(i + 3, 1);
@@ -968,34 +1015,31 @@ static void opt_peephole(int full_fn)
             }
             /* Rule 10u: LD L,(HL) / [LD H,0] / LD A,L / (OR A|CP|XOR 80H) */
             if (i + 3 < s_nlines &&
-                cz_strcmp(l0, "\tLD\tL, (HL)") == 0) {
-                unsigned int h0 = (cz_strcmp(s_lp[i + 1], "\tLD\tH, 0") == 0);
+                eq_s(l0, "\tLD\tL, (HL)")) {
+                unsigned int h0 = (eq_l(i + 1, "\tLD\tH, 0"));
                 unsigned int b = i + 1 + h0;
                 if (b + 2 < s_nlines &&
-                    cz_strcmp(s_lp[b], "\tLD\tA, L") == 0) {
+                    eq_l(b, "\tLD\tA, L")) {
                     unsigned int ji = 0;
-                    if ((cz_strcmp(s_lp[b + 1], "\tOR\tA") == 0 ||
-                         starts_with(s_lp[b + 1], "\tCP\t")) &&
+                    if ((eq_l(b + 1, "\tOR\tA") ||
+                         sw_l(b + 1, "\tCP\t")) &&
                         jp_target_off(s_lp[b + 2])) {
                         ji = b + 2;
                     } else if (b + 3 < s_nlines &&
-                               cz_strcmp(s_lp[b + 1], "\tXOR\t80H") == 0 &&
-                               starts_with(s_lp[b + 2], "\tCP\t") &&
+                               eq_l(b + 1, "\tXOR\t80H") &&
+                               sw_l(b + 2, "\tCP\t") &&
                                jp_target_off(s_lp[b + 3])) {
                         ji = b + 3;
                     }
-                    if (ji && (ji + 1 >= s_nlines || is_hl_dead(ji + 1)) &&
-                        is_lbl_hl_dead(s_lp[ji] + jp_target_off(s_lp[ji]))) {
-                        cz_strcpy(l0, "\tLD\tA, (HL)", OPT_LINE_LEN);
+                    if (ji && dead_branch(ji)) {
+                        set_s(l0, "\tLD\tA, (HL)");
                         del_lines(i + 1, 1 + h0);
                         goto matched;
                     }
                 }
             }
             /* Rule 10d: Redundant LD L, A / LD A, L -> drop LD A, L */
-            if (i + 1 < s_nlines &&
-                cz_strcmp(l0, "\tLD\tL, A") == 0 &&
-                cz_strcmp(s_lp[i + 1], "\tLD\tA, L") == 0) {
+            if (eq_seq(i, "\tLD\tL, A\n\tLD\tA, L")) {
                 del_lines(i + 1, 1);
                 goto matched;
             }
@@ -1005,124 +1049,53 @@ static void opt_peephole(int full_fn)
                     del_lines(i + 4, 4);
                     goto matched;
                 }
-                if (i + 4 < s_nlines &&
-                    cz_strcmp(s_lp[i + 4], "\tLD\tH, 0") == 0) {
+                if (eq_l(i + 4, "\tLD\tH, 0")) {
                     del_lines(i, 4);
                     goto matched;
                 }
-                if (i + 6 < s_nlines &&
-                    cz_strcmp(s_lp[i + 4], "\tLD\tA, L") == 0 &&
-                    starts_with(s_lp[i + 5], "\tLD\t(_G_") &&
-                    contains_str(s_lp[i + 5], "), A") &&
-                    is_hl_dead(i + 6)) {
+                if (eq_l(i + 4, "\tLD\tA, L") && sw_l(i + 5, "\tLD\t(_G_") &&
+                    contains_str(s_lp[i + 5], "), A") && is_hl_dead(i + 6)) {
                     del_lines(i, 4);
                     goto matched;
                 }
-                if (i + 7 < s_nlines &&
-                    cz_strcmp(s_lp[i + 4], "\tPOP\tDE") == 0 &&
-                    cz_strcmp(s_lp[i + 5], "\tLD\tA, L") == 0 &&
-                    cz_strcmp(s_lp[i + 6], "\tLD\t(DE), A") == 0 &&
+                if (eq_seq(i + 4, "\tPOP\tDE\n\tLD\tA, L\n\tLD\t(DE), A") &&
                     is_hl_dead(i + 7)) {
                     del_lines(i, 4);
                     goto matched;
                 }
-                if (i + 6 < s_nlines &&
-                    cz_strcmp(s_lp[i + 4], "\tLD\tA, L") == 0 &&
-                    (starts_with(s_lp[i + 5], "\tCP\t") ||
-                     cz_strcmp(s_lp[i + 5], "\tOR\tA") == 0) &&
-                    jp_target_off(s_lp[i + 6]) &&
-                    (i + 7 >= s_nlines || is_hl_dead(i + 7)) &&
-                    is_lbl_hl_dead(s_lp[i + 6] + jp_target_off(s_lp[i + 6]))) {
-                    del_lines(i, 4);
-                    goto matched;
-                }
-                if (i + 7 < s_nlines &&
-                    cz_strcmp(s_lp[i + 4], "\tLD\tA, L") == 0 &&
-                    cz_strcmp(s_lp[i + 5], "\tXOR\t80H") == 0 &&
-                    starts_with(s_lp[i + 6], "\tCP\t") &&
-                    jp_target_off(s_lp[i + 7]) &&
-                    (i + 8 >= s_nlines || is_hl_dead(i + 8)) &&
-                    is_lbl_hl_dead(s_lp[i + 7] + jp_target_off(s_lp[i + 7]))) {
-                    del_lines(i, 4);
-                    goto matched;
-                }
-                if (i + 5 < s_nlines &&
-                    cz_strcmp(s_lp[i + 4], "\tBIT\t7, L") == 0 &&
-                    jp_target_off(s_lp[i + 5]) &&
-                    (i + 6 >= s_nlines || is_hl_dead(i + 6)) &&
-                    is_lbl_hl_dead(s_lp[i + 5] + jp_target_off(s_lp[i + 5]))) {
+                if ((eq_l(i + 4, "\tLD\tA, L") &&
+                     (sw_l(i + 5, "\tCP\t") || eq_l(i + 5, "\tOR\tA")) &&
+                     dead_branch(i + 6)) ||
+                    (eq_seq(i + 4, "\tLD\tA, L\n\tXOR\t80H") &&
+                     sw_l(i + 6, "\tCP\t") && dead_branch(i + 7)) ||
+                    (eq_l(i + 4, "\tBIT\t7, L") && dead_branch(i + 5))) {
                     del_lines(i, 4);
                     goto matched;
                 }
             }
             /* Rule 10c2: 3-line RLCA / SBC A, A / LD H, A after LD L, A */
-            if (i + 3 < s_nlines &&
-                cz_strcmp(l0, "\tLD\tL, A") == 0 &&
-                cz_strcmp(s_lp[i + 1], "\tRLCA") == 0 &&
-                cz_strcmp(s_lp[i + 2], "\tSBC\tA, A") == 0 &&
-                cz_strcmp(s_lp[i + 3], "\tLD\tH, A") == 0) {
-                if (i + 6 < s_nlines &&
-                    cz_strcmp(s_lp[i + 4], "\tLD\tA, L") == 0 &&
-                    (starts_with(s_lp[i + 5], "\tCP\t") ||
-                     cz_strcmp(s_lp[i + 5], "\tOR\tA") == 0) &&
-                    jp_target_off(s_lp[i + 6]) &&
-                    (i + 7 >= s_nlines || is_hl_dead(i + 7)) &&
-                    is_lbl_hl_dead(s_lp[i + 6] + jp_target_off(s_lp[i + 6]))) {
-                    del_lines(i, 5);
-                    goto matched;
-                }
-                if (i + 7 < s_nlines &&
-                    cz_strcmp(s_lp[i + 4], "\tLD\tA, L") == 0 &&
-                    cz_strcmp(s_lp[i + 5], "\tXOR\t80H") == 0 &&
-                    starts_with(s_lp[i + 6], "\tCP\t") &&
-                    jp_target_off(s_lp[i + 7]) &&
-                    (i + 8 >= s_nlines || is_hl_dead(i + 8)) &&
-                    is_lbl_hl_dead(s_lp[i + 7] + jp_target_off(s_lp[i + 7]))) {
-                    del_lines(i, 5);
-                    goto matched;
-                }
+            if (eq_seq(i, "\tLD\tL, A\n\tRLCA\n\tSBC\tA, A\n\tLD\tH, A") &&
+                ((eq_l(i + 4, "\tLD\tA, L") &&
+                  (sw_l(i + 5, "\tCP\t") || eq_l(i + 5, "\tOR\tA")) &&
+                  dead_branch(i + 6)) ||
+                 (eq_seq(i + 4, "\tLD\tA, L\n\tXOR\t80H") &&
+                  sw_l(i + 6, "\tCP\t") && dead_branch(i + 7)))) {
+                del_lines(i, 5);
+                goto matched;
             }
             /* Rule 16a: Fold LD HL,1 / JP cc,_L5.. / DEC HL / _L5..: /
              *           LD A,H / OR L / JP Z|NZ, _L2 -> JP [!]cc, _L2 */
-            if (i + 6 < s_nlines &&
-                cz_strcmp(l0, "\tLD\tHL, 1") == 0 &&
-                (starts_with(s_lp[i + 1], "\tJP\tZ, _L5") ||
-                 starts_with(s_lp[i + 1], "\tJP\tNZ, _L5") ||
-                 starts_with(s_lp[i + 1], "\tJP\tC, _L5") ||
-                 starts_with(s_lp[i + 1], "\tJP\tNC, _L5")) &&
-                cz_strcmp(s_lp[i + 2], "\tDEC\tHL") == 0 &&
-                is_label_line(s_lp[i + 3]) &&
-                cz_strcmp(s_lp[i + 4], "\tLD\tA, H") == 0 &&
-                cz_strcmp(s_lp[i + 5], "\tOR\tL") == 0 &&
-                (starts_with(s_lp[i + 6], "\tJP\tZ, _L") ||
-                 starts_with(s_lp[i + 6], "\tJP\tNZ, _L"))) {
-                const char *l1 = (s_lp[i + 1][5] == ',') ? (s_lp[i + 1] + 7)
-                                                         : (s_lp[i + 1] + 8);
-                unsigned int tl = cz_strlen(l1);
-                if (starts_with(s_lp[i + 3], l1) &&
-                    s_lp[i + 3][tl] == ':' && s_lp[i + 3][tl + 1] == 0 &&
+            if (eq_s(l0, "\tLD\tHL, 1") && is_jp_cc(i + 1) &&
+                eq_l(i + 2, "\tDEC\tHL") &&
+                eq_seq(i + 4, "\tLD\tA, H\n\tOR\tL") &&
+                (sw_l(i + 6, "\tJP\tZ, _L") ||
+                 sw_l(i + 6, "\tJP\tNZ, _L"))) {
+                const char *l1 = s_lp[i + 1] + jp_target_off(s_lp[i + 1]);
+                if (starts_with(l1, "_L5") && is_lbl_eq(i + 3, l1) &&
                     count_lbl_refs(l1) == 2) {
                     int inv = (s_lp[i + 6][4] == 'Z');
-                    const char *l2 = inv ? (s_lp[i + 6] + 7)
-                                         : (s_lp[i + 6] + 8);
-                    char jb[32];
-                    char cc0 = s_lp[i + 1][4], cc1 = s_lp[i + 1][5];
-                    if (cc0 == 'Z') {
-                        cz_strcpy(jb, inv ? "\tJP\tNZ, " : "\tJP\tZ, ",
-                                  sizeof(jb));
-                    } else if (cc0 == 'N' && cc1 == 'Z') {
-                        cz_strcpy(jb, inv ? "\tJP\tZ, " : "\tJP\tNZ, ",
-                                  sizeof(jb));
-                    } else if (cc0 == 'C') {
-                        cz_strcpy(jb, inv ? "\tJP\tNC, " : "\tJP\tC, ",
-                                  sizeof(jb));
-                    } else {
-                        cz_strcpy(jb, inv ? "\tJP\tC, " : "\tJP\tNC, ",
-                                  sizeof(jb));
-                    }
-                    cz_strcpy(jb + cz_strlen(jb), l2,
-                              sizeof(jb) - cz_strlen(jb));
-                    cz_strcpy(l0, jb, OPT_LINE_LEN);
+                    const char *l2 = s_lp[i + 6] + jp_target_off(s_lp[i + 6]);
+                    fmt_jp_cc(l0, s_lp[i + 1], inv, l2);
                     del_lines(i + 1, 6);
                     goto matched;
                 }
@@ -1131,14 +1104,13 @@ static void opt_peephole(int full_fn)
              *           LD A,H / OR L / JP Z|NZ, _L7 */
             if (i + 7 < s_nlines &&
                 is_const_ld_hl(l0, &v) && v <= 1 &&
-                starts_with(s_lp[i + 1], "\tJP\t_L") &&
+                sw_l(i + 1, "\tJP\t_L") &&
                 is_label_line(s_lp[i + 2]) &&
                 is_const_ld_hl(s_lp[i + 3], &v) && v <= 1 &&
                 is_label_line(s_lp[i + 4]) &&
-                cz_strcmp(s_lp[i + 5], "\tLD\tA, H") == 0 &&
-                cz_strcmp(s_lp[i + 6], "\tOR\tL") == 0 &&
-                (starts_with(s_lp[i + 7], "\tJP\tZ, _L") ||
-                 starts_with(s_lp[i + 7], "\tJP\tNZ, _L"))) {
+                eq_seq(i + 5, "\tLD\tA, H\n\tOR\tL") &&
+                (sw_l(i + 7, "\tJP\tZ, _L") ||
+                 sw_l(i + 7, "\tJP\tNZ, _L"))) {
                 unsigned int v1 = 0, v2 = 0;
                 const char *l_dn = s_lp[i + 1] + 4;
                 unsigned int dl = cz_strlen(l_dn);
@@ -1155,12 +1127,12 @@ static void opt_peephole(int full_fn)
                     cz_strcpy(jtgt + 4, l7, sizeof(jtgt) - 4);
                     if ((v1 == 1 && br_z) || (v1 == 0 && !br_z)) {
                         /* v1 falls through to _L9, v2 jumps to _L7 */
-                        cz_strcpy(s_lp[i + 3], jtgt, OPT_LINE_LEN);
+                        set_l(i + 3, jtgt);
                         del_lines(i + 5, 3);
                         del_lines(i, 1);
                     } else {
                         /* v1 jumps to _L7, v2 falls through to _L9 */
-                        cz_strcpy(s_lp[i + 1], jtgt, OPT_LINE_LEN);
+                        set_l(i + 1, jtgt);
                         del_lines(i + 5, 3);
                         del_lines(i + 3, 1);
                         del_lines(i, 1);
@@ -1171,19 +1143,17 @@ static void opt_peephole(int full_fn)
             /* Rule 10p: Global u8 dead post-inc/dec -> LD HL, _G_x / INC (HL) */
             if (i + 9 < s_nlines &&
                 starts_with(l0, "\tLD\tA, (_G_") &&
-                cz_strcmp(s_lp[i + 1], "\tLD\tL, A") == 0 &&
-                cz_strcmp(s_lp[i + 2], "\tLD\tH, 0") == 0 &&
-                cz_strcmp(s_lp[i + 3], "\tPUSH\tHL") == 0 &&
-                (cz_strcmp(s_lp[i + 4], "\tINC\tHL") == 0 ||
-                 cz_strcmp(s_lp[i + 4], "\tDEC\tHL") == 0)) {
+                eq_seq(i + 1, "\tLD\tL, A\n\tLD\tH, 0\n\tPUSH\tHL") &&
+                (eq_l(i + 4, "\tINC\tHL") ||
+                 eq_l(i + 4, "\tDEC\tHL"))) {
                 unsigned int off = 5;
-                if (cz_strcmp(s_lp[i + off], "\tLD\tH, 0") == 0) off++;
+                if (eq_l(i + off, "\tLD\tH, 0")) off++;
                 if (i + off + 4 < s_nlines &&
-                    cz_strcmp(s_lp[i + off], "\tLD\tA, L") == 0 &&
-                    starts_with(s_lp[i + off + 1], "\tLD\t(_G_") &&
+                    eq_l(i + off, "\tLD\tA, L") &&
+                    sw_l(i + off + 1, "\tLD\t(_G_") &&
                     contains_str(s_lp[i + off + 1], "), A") &&
-                    cz_strcmp(s_lp[i + off + 2], "\tPOP\tDE") == 0 &&
-                    cz_strcmp(s_lp[i + off + 3], "\tEX\tDE, HL") == 0 &&
+                    eq_l(i + off + 2, "\tPOP\tDE") &&
+                    eq_l(i + off + 3, "\tEX\tDE, HL") &&
                     is_hl_dead(i + off + 4)) {
                     const char *a = l0 + 8;
                     const char *b = s_lp[i + off + 1] + 5;
@@ -1197,11 +1167,9 @@ static void opt_peephole(int full_fn)
                         for (k = 0; a[k] && a[k] != ')' && p + 2 < sizeof(hbuf);
                              k++) hbuf[p++] = a[k];
                         hbuf[p] = 0;
-                        cz_strcpy(l0, hbuf, OPT_LINE_LEN);
-                        cz_strcpy(s_lp[i + 1],
-                                  (s_lp[i + 4][1] == 'I') ? "\tINC\t(HL)"
-                                                          : "\tDEC\t(HL)",
-                                  OPT_LINE_LEN);
+                        set_s(l0, hbuf);
+                        set_l(i + 1, (s_lp[i + 4][1] == 'I') ? "\tINC\t(HL)"
+                                                          : "\tDEC\t(HL)");
                         del_lines(i + 2, off + 2);
                         goto matched;
                     }
@@ -1210,45 +1178,36 @@ static void opt_peephole(int full_fn)
             /* Rule 10q: Global u8 load followed by CP or 8-bit SBC compare */
             if (i + 4 < s_nlines &&
                 starts_with(l0, "\tLD\tA, (_G_") &&
-                cz_strcmp(s_lp[i + 1], "\tLD\tL, A") == 0 &&
-                cz_strcmp(s_lp[i + 2], "\tLD\tH, 0") == 0) {
+                eq_seq(i + 1, "\tLD\tL, A\n\tLD\tH, 0")) {
                 unsigned int cv = 0;
-                if (starts_with(s_lp[i + 3], "\tCP\t") &&
-                    (starts_with(s_lp[i + 4], "\tJP\t") ||
-                     starts_with(s_lp[i + 4], "\tJR\t")) &&
+                if (sw_l(i + 3, "\tCP\t") &&
+                    (sw_l(i + 4, "\tJP\t") ||
+                     sw_l(i + 4, "\tJR\t")) &&
                     (i + 5 >= s_nlines || is_hl_dead(i + 5))) {
                     del_lines(i + 1, 2);
                     goto matched;
                 }
                 if (i + 6 < s_nlines &&
                     parse_de_u8(s_lp[i + 3], &cv) &&
-                    cz_strcmp(s_lp[i + 4], "\tOR\tA") == 0 &&
-                    cz_strcmp(s_lp[i + 5], "\tSBC\tHL, DE") == 0 &&
-                    (starts_with(s_lp[i + 6], "\tJP\tZ, _L") ||
-                     starts_with(s_lp[i + 6], "\tJP\tNZ, _L") ||
-                     starts_with(s_lp[i + 6], "\tJP\tC, _L") ||
-                     starts_with(s_lp[i + 6], "\tJP\tNC, _L"))) {
-                    char cbuf[20];
-                    cz_strcpy(cbuf, "\tCP\t", sizeof(cbuf));
-                    fmt_hex2(cbuf + 4, cv);
-                    cz_strcpy(s_lp[i + 1], cbuf, OPT_LINE_LEN);
+                    eq_seq(i + 4, "\tOR\tA\n\tSBC\tHL, DE") &&
+                    is_jp_cc(i + 6)) {
+                    fmt_op_hex(s_lp[i + 1], "\tCP\t", cv, 0);
                     del_lines(i + 2, 4);
                     goto matched;
                 }
                 if (i + 4 < s_nlines &&
-                    starts_with(s_lp[i + 3], "\tLD\t(_G_") &&
+                    sw_l(i + 3, "\tLD\t(_G_") &&
                     contains_str(s_lp[i + 3], "), A") &&
                     is_hl_dead(i + 4)) {
                     del_lines(i + 1, 2);
                     goto matched;
                 }
                 if (i + 5 < s_nlines &&
-                    cz_strcmp(s_lp[i + 3], "\tLD\tA, H") == 0 &&
-                    cz_strcmp(s_lp[i + 4], "\tOR\tL") == 0 &&
-                    (starts_with(s_lp[i + 5], "\tJP\tZ, _L") ||
-                     starts_with(s_lp[i + 5], "\tJP\tNZ, _L")) &&
+                    eq_seq(i + 3, "\tLD\tA, H\n\tOR\tL") &&
+                    (sw_l(i + 5, "\tJP\tZ, _L") ||
+                     sw_l(i + 5, "\tJP\tNZ, _L")) &&
                     (i + 6 >= s_nlines || is_hl_dead(i + 6))) {
-                    cz_strcpy(s_lp[i + 1], "\tOR\tA", OPT_LINE_LEN);
+                    set_l(i + 1, "\tOR\tA");
                     del_lines(i + 2, 3);
                     goto matched;
                 }
@@ -1256,8 +1215,8 @@ static void opt_peephole(int full_fn)
             /* Rule 10r: Fold LD HL, _G_x / LD DE, imm / ADD HL, DE */
             if (i + 2 < s_nlines &&
                 starts_with(l0, "\tLD\tHL, _G_") &&
-                starts_with(s_lp[i + 1], "\tLD\tDE, 0") &&
-                cz_strcmp(s_lp[i + 2], "\tADD\tHL, DE") == 0) {
+                sw_l(i + 1, "\tLD\tDE, 0") &&
+                eq_l(i + 2, "\tADD\tHL, DE")) {
                 unsigned int l0n = cz_strlen(l0);
                 unsigned int dlen = cz_strlen(s_lp[i + 1] + 8);
                 if (l0n + 1 + dlen < OPT_LINE_LEN) {
@@ -1270,9 +1229,8 @@ static void opt_peephole(int full_fn)
             }
             /* Rule 10s: Dead LD H, 0 before LD A, L / LD (_G_x), A */
             if (i + 3 < s_nlines &&
-                cz_strcmp(l0, "\tLD\tH, 0") == 0 &&
-                cz_strcmp(s_lp[i + 1], "\tLD\tA, L") == 0 &&
-                starts_with(s_lp[i + 2], "\tLD\t(_G_") &&
+                eq_seq(i, "\tLD\tH, 0\n\tLD\tA, L") &&
+                sw_l(i + 2, "\tLD\t(_G_") &&
                 contains_str(s_lp[i + 2], "), A") &&
                 is_hl_dead(i + 3)) {
                 del_lines(i, 1);
@@ -1281,99 +1239,71 @@ static void opt_peephole(int full_fn)
             /* Rule 10g: LD HL, imm (<256) / LD H, 0 -> drop LD H, 0 */
             if (i + 1 < s_nlines &&
                 is_const_ld_hl(l0, &v) && v <= 0xFFU &&
-                cz_strcmp(s_lp[i + 1], "\tLD\tH, 0") == 0) {
+                eq_l(i + 1, "\tLD\tH, 0")) {
                 del_lines(i + 1, 1);
                 goto matched;
             }
             /* Rule 10h: LD HL, imm / INC|DEC HL -> folded LD HL, imm+-1 */
-            if (i + 1 < s_nlines &&
-                is_const_ld_hl(l0, &v) &&
-                (cz_strcmp(s_lp[i + 1], "\tINC\tHL") == 0 ||
-                 cz_strcmp(s_lp[i + 1], "\tDEC\tHL") == 0)) {
-                char tmp[24];
+            if (is_const_ld_hl(l0, &v) &&
+                (eq_l(i + 1, "\tINC\tHL") ||
+                 eq_l(i + 1, "\tDEC\tHL"))) {
                 v = (s_lp[i + 1][1] == 'I') ? ((v + 1U) & 0xFFFFU)
                                             : ((v - 1U) & 0xFFFFU);
-                cz_strcpy(tmp, "\tLD\tHL, ", sizeof(tmp));
-                fmt_hex4(tmp + 8, v);
-                cz_strcpy(l0, tmp, OPT_LINE_LEN);
+                fmt_op_hex(l0, "\tLD\tHL, ", v, 1);
                 del_lines(i + 1, 1);
                 goto matched;
             }
             /* Rule 10i: LD HL, imm / unary neg -> LD HL, -imm */
-            if (i + 6 < s_nlines &&
-                is_const_ld_hl(l0, &v) &&
-                cz_strcmp(s_lp[i + 1], "\tXOR\tA") == 0 &&
-                cz_strcmp(s_lp[i + 2], "\tSUB\tL") == 0 &&
-                cz_strcmp(s_lp[i + 3], "\tLD\tL, A") == 0 &&
-                cz_strcmp(s_lp[i + 4], "\tSBC\tA, A") == 0 &&
-                cz_strcmp(s_lp[i + 5], "\tSUB\tH") == 0 &&
-                cz_strcmp(s_lp[i + 6], "\tLD\tH, A") == 0) {
-                char tmp[24];
-                v = (0U - v) & 0xFFFFU;
-                cz_strcpy(tmp, "\tLD\tHL, ", sizeof(tmp));
-                fmt_hex4(tmp + 8, v);
-                cz_strcpy(l0, tmp, OPT_LINE_LEN);
+            if (is_const_ld_hl(l0, &v) &&
+                eq_seq(i + 1, "\tXOR\tA\n\tSUB\tL\n\tLD\tL, A\n\tSBC\tA, A\n"
+                              "\tSUB\tH\n\tLD\tH, A")) {
+                fmt_op_hex(l0, "\tLD\tHL, ", (0U - v) & 0xFFFFU, 1);
                 del_lines(i + 1, 6);
                 goto matched;
             }
             /* Rule 10j: LD HL, imm / LD A, L / LD (_G_x), A / <hl_clob>
              *           -> XOR A (or LD A, imm8) / LD (_G_x), A */
-            if (i + 3 < s_nlines &&
-                is_const_ld_hl(l0, &v) &&
-                cz_strcmp(s_lp[i + 1], "\tLD\tA, L") == 0 &&
-                starts_with(s_lp[i + 2], "\tLD\t(_G_") &&
+            if (is_const_ld_hl(l0, &v) &&
+                eq_l(i + 1, "\tLD\tA, L") &&
+                sw_l(i + 2, "\tLD\t(_G_") &&
                 contains_str(s_lp[i + 2], "), A") &&
                 is_hl_dead(i + 3)) {
-                if ((v & 0xFFU) == 0) {
-                    cz_strcpy(l0, "\tXOR\tA", OPT_LINE_LEN);
-                } else {
-                    char tmp[24];
-                    cz_strcpy(tmp, "\tLD\tA, ", sizeof(tmp));
-                    fmt_hex2(tmp + 7, v & 0xFFU);
-                    cz_strcpy(l0, tmp, OPT_LINE_LEN);
-                }
+                if ((v & 0xFFU) == 0) set_s(l0, "\tXOR\tA");
+                else fmt_op_hex(l0, "\tLD\tA, ", v, 0);
                 del_lines(i + 1, 1);
                 goto matched;
             }
             /* Rule 10k: LD HL, X / PUSH HL / LD HL, X -> drop dup LD HL, X */
             if (i + 2 < s_nlines &&
                 (is_const_ld_hl(l0, 0) || is_global_ld_hl(l0)) &&
-                cz_strcmp(s_lp[i + 1], "\tPUSH\tHL") == 0 &&
+                eq_l(i + 1, "\tPUSH\tHL") &&
                 cz_strcmp(l0, s_lp[i + 2]) == 0) {
                 del_lines(i + 2, 1);
                 goto matched;
             }
             /* Rule 10l: LD L, A / LD H, 0 / LD A, L -> drop LD A, L */
             if (i + 2 < s_nlines &&
-                cz_strcmp(l0, "\tLD\tL, A") == 0 &&
-                cz_strcmp(s_lp[i + 1], "\tLD\tH, 0") == 0 &&
-                cz_strcmp(s_lp[i + 2], "\tLD\tA, L") == 0) {
+                eq_seq(i, "\tLD\tL, A\n\tLD\tH, 0\n\tLD\tA, L")) {
                 del_lines(i + 2, 1);
                 goto matched;
             }
             /* Rule 10m: LD H, B / LD L, C / PUSH HL / <hl_dead> -> PUSH BC */
             if (i + 3 < s_nlines &&
-                cz_strcmp(l0, "\tLD\tH, B") == 0 &&
-                cz_strcmp(s_lp[i + 1], "\tLD\tL, C") == 0 &&
-                cz_strcmp(s_lp[i + 2], "\tPUSH\tHL") == 0 &&
+                eq_seq(i, "\tLD\tH, B\n\tLD\tL, C\n\tPUSH\tHL") &&
                 is_hl_dead(i + 3)) {
-                cz_strcpy(l0, "\tPUSH\tBC", OPT_LINE_LEN);
+                set_s(l0, "\tPUSH\tBC");
                 del_lines(i + 1, 2);
                 goto matched;
             }
             /* Rule 10n: Signed < 0 / >= 0 via BIT 7, H */
             if (i + 6 < s_nlines &&
-                cz_strcmp(l0, "\tLD\tA, H") == 0 &&
-                cz_strcmp(s_lp[i + 1], "\tXOR\t80H") == 0 &&
-                cz_strcmp(s_lp[i + 2], "\tLD\tH, A") == 0 &&
-                cz_strcmp(s_lp[i + 3], "\tLD\tDE, 08000H") == 0 &&
-                cz_strcmp(s_lp[i + 4], "\tOR\tA") == 0 &&
-                cz_strcmp(s_lp[i + 5], "\tSBC\tHL, DE") == 0 &&
-                (starts_with(s_lp[i + 6], "\tJP\tC, _L") ||
-                 starts_with(s_lp[i + 6], "\tJP\tNC, _L")) &&
+                eq_seq(i, "\tLD\tA, H\n\tXOR\t80H\n\tLD\tH, A\n"
+                          "\tLD\tDE, 08000H\n\tOR\tA\n\tSBC\tHL, DE") &&
+                (sw_l(i + 6, "\tJP\tC, _L") ||
+                 sw_l(i + 6, "\tJP\tNC, _L")) &&
                 (i + 7 >= s_nlines ||
-                 (!starts_with(s_lp[i + 7], "\tJP\tZ, ") &&
-                  !starts_with(s_lp[i + 7], "\tJP\tNZ, ")))) {
+                 (!sw_l(i + 7, "\tJP\tZ, ") &&
+                  !sw_l(i + 7, "\tJP\tNZ, ")))) {
                 char jbuf[32];
                 if (s_lp[i + 6][4] == 'C') {
                     cz_strcpy(jbuf, "\tJP\tNZ, ", sizeof(jbuf));
@@ -1382,18 +1312,17 @@ static void opt_peephole(int full_fn)
                     cz_strcpy(jbuf, "\tJP\tZ, ", sizeof(jbuf));
                     cz_strcpy(jbuf + 7, s_lp[i + 6] + 8, sizeof(jbuf) - 7);
                 }
-                cz_strcpy(l0, "\tBIT\t7, H", OPT_LINE_LEN);
-                cz_strcpy(s_lp[i + 1], jbuf, OPT_LINE_LEN);
+                set_s(l0, "\tBIT\t7, H");
+                set_l(i + 1, jbuf);
                 del_lines(i + 2, 5);
                 goto matched;
             }
             /* Rule 10o: Sign-ext L then eq/ne compare vs 0..127 -> CP imm8 */
             if (is_sext_l(i) && i + 7 < s_nlines &&
-                starts_with(s_lp[i + 4], "\tLD\tDE, 000") &&
-                cz_strcmp(s_lp[i + 5], "\tOR\tA") == 0 &&
-                cz_strcmp(s_lp[i + 6], "\tSBC\tHL, DE") == 0 &&
-                (starts_with(s_lp[i + 7], "\tJP\tZ, _L") ||
-                 starts_with(s_lp[i + 7], "\tJP\tNZ, _L"))) {
+                sw_l(i + 4, "\tLD\tDE, 000") &&
+                eq_seq(i + 5, "\tOR\tA\n\tSBC\tHL, DE") &&
+                (sw_l(i + 7, "\tJP\tZ, _L") ||
+                 sw_l(i + 7, "\tJP\tNZ, _L"))) {
                 const char *hp = s_lp[i + 4] + 11;
                 unsigned int h1 = 0, h2 = 0, ok = 1;
                 if (hp[0] >= '0' && hp[0] <= '7') {
@@ -1408,7 +1337,7 @@ static void opt_peephole(int full_fn)
                     char cbuf[20];
                     cz_strcpy(cbuf, "\tCP\t", sizeof(cbuf));
                     fmt_hex2(cbuf + 4, (h1 << 4) | h2);
-                    cz_strcpy(s_lp[i + 1], cbuf, OPT_LINE_LEN);
+                    set_l(i + 1, cbuf);
                     del_lines(i + 2, 5);
                     goto matched;
                 }
@@ -1428,24 +1357,17 @@ static void opt_peephole(int full_fn)
                 goto matched;
             }
             if (i + 1 < s_nlines &&
-                cz_strcmp(l0, "\tLD\tA, L") == 0 &&
-                cz_strcmp(s_lp[i + 1], "\tLD\tL, A") == 0) {
+                eq_seq(i, "\tLD\tA, L\n\tLD\tL, A")) {
                 del_lines(i + 1, 1);
                 goto matched;
             }
             if (i + 3 < s_nlines &&
-                cz_strcmp(l0, "\tLD\tB, H") == 0 &&
-                cz_strcmp(s_lp[i + 1], "\tLD\tC, L") == 0 &&
-                cz_strcmp(s_lp[i + 2], "\tLD\tH, B") == 0 &&
-                cz_strcmp(s_lp[i + 3], "\tLD\tL, C") == 0) {
+                eq_seq(i, "\tLD\tB, H\n\tLD\tC, L\n\tLD\tH, B\n\tLD\tL, C")) {
                 del_lines(i + 2, 2);
                 goto matched;
             }
             if (i + 3 < s_nlines &&
-                cz_strcmp(l0, "\tLD\tH, B") == 0 &&
-                cz_strcmp(s_lp[i + 1], "\tLD\tL, C") == 0 &&
-                cz_strcmp(s_lp[i + 2], "\tLD\tB, H") == 0 &&
-                cz_strcmp(s_lp[i + 3], "\tLD\tC, L") == 0) {
+                eq_seq(i, "\tLD\tH, B\n\tLD\tL, C\n\tLD\tB, H\n\tLD\tC, L")) {
                 del_lines(i + 2, 2);
                 goto matched;
             }
@@ -1453,17 +1375,17 @@ static void opt_peephole(int full_fn)
             /* Rule 15: Z180 TST peephole when A is dead after branch */
             if (s_z180 && i + 3 < s_nlines &&
                 starts_with(l0, "\tLD\tA, ") &&
-                starts_with(s_lp[i + 1], "\tAND\t0") &&
-                (starts_with(s_lp[i + 2], "\tJP\tZ, _L") ||
-                 starts_with(s_lp[i + 2], "\tJP\tNZ, _L")) &&
-                (starts_with(s_lp[i + 3], "\tLD\tA, ") ||
-                 cz_strcmp(s_lp[i + 3], "\tXOR\tA") == 0 ||
-                 starts_with(s_lp[i + 3], "\tLD\tHL, ") ||
-                 cz_strcmp(s_lp[i + 3], "\tRET") == 0)) {
+                sw_l(i + 1, "\tAND\t0") &&
+                (sw_l(i + 2, "\tJP\tZ, _L") ||
+                 sw_l(i + 2, "\tJP\tNZ, _L")) &&
+                (sw_l(i + 3, "\tLD\tA, ") ||
+                 eq_l(i + 3, "\tXOR\tA") ||
+                 sw_l(i + 3, "\tLD\tHL, ") ||
+                 eq_l(i + 3, "\tRET"))) {
                 char tmp[OPT_LINE_LEN];
                 cz_strcpy(tmp, "\tTST\t", OPT_LINE_LEN);
                 cz_strcpy(tmp + 5, s_lp[i + 1] + 5, OPT_LINE_LEN - 5);
-                cz_strcpy(s_lp[i + 1], tmp, OPT_LINE_LEN);
+                set_l(i + 1, tmp);
                 s_opts_applied++;
                 goto matched;
             }
@@ -1472,10 +1394,10 @@ static void opt_peephole(int full_fn)
             if (i + 3 < s_nlines &&
                 starts_with(l0, "\tLD\t(IX") &&
                 contains_str(l0, "), L") &&
-                starts_with(s_lp[i + 1], "\tLD\t(IX") &&
+                sw_l(i + 1, "\tLD\t(IX") &&
                 contains_str(s_lp[i + 1], "), H") &&
-                starts_with(s_lp[i + 2], "\tLD\tL, (IX") &&
-                starts_with(s_lp[i + 3], "\tLD\tH, (IX")) {
+                sw_l(i + 2, "\tLD\tL, (IX") &&
+                sw_l(i + 3, "\tLD\tH, (IX")) {
                 const char *d1 = l0 + 4;
                 const char *d2 = s_lp[i + 2] + 7;
                 unsigned int k = 0;
@@ -1488,58 +1410,29 @@ static void opt_peephole(int full_fn)
         } else if (c1 == 'J') {
             /* Rule 12c: Inverted conditional branch over JP:
              *   JP cc, _L1 / JP _L2 / _L1: -> JP !cc, _L2 / _L1: */
-            if (i + 2 < s_nlines &&
-                starts_with(s_lp[i + 1], "\tJP\t_L") &&
-                is_label_line(s_lp[i + 2]) &&
-                (starts_with(l0, "\tJP\tZ, _L") ||
-                 starts_with(l0, "\tJP\tNZ, _L") ||
-                 starts_with(l0, "\tJP\tC, _L") ||
-                 starts_with(l0, "\tJP\tNC, _L"))) {
-                const char *l1 = (l0[5] == ',') ? (l0 + 7) : (l0 + 8);
-                unsigned int tl = cz_strlen(l1);
-                if (starts_with(s_lp[i + 2], l1) &&
-                    s_lp[i + 2][tl] == ':' && s_lp[i + 2][tl + 1] == 0) {
+            if (is_jp_cc(i) && sw_l(i + 1, "\tJP\t_L")) {
+                const char *l1 = l0 + jp_target_off(l0);
+                if (is_lbl_eq(i + 2, l1)) {
                     char nb[32];
-                    if (l0[4] == 'Z') cz_strcpy(nb, "\tJP\tNZ, ", sizeof(nb));
-                    else if (l0[4] == 'N' && l0[5] == 'Z')
-                        cz_strcpy(nb, "\tJP\tZ, ", sizeof(nb));
-                    else if (l0[4] == 'C')
-                        cz_strcpy(nb, "\tJP\tNC, ", sizeof(nb));
-                    else cz_strcpy(nb, "\tJP\tC, ", sizeof(nb));
-                    cz_strcpy(nb + cz_strlen(nb), s_lp[i + 1] + 4,
-                              sizeof(nb) - cz_strlen(nb));
-                    cz_strcpy(l0, nb, OPT_LINE_LEN);
+                    fmt_jp_cc(nb, l0, 1, s_lp[i + 1] + 4);
+                    set_s(l0, nb);
                     del_lines(i + 1, 1);
                     goto matched;
                 }
             }
             /* Rule 12: JP _Lx immediately followed by _Lx: */
-            if (i + 1 < s_nlines &&
-                starts_with(l0, "\tJP\t_L") &&
-                is_label_line(s_lp[i + 1])) {
-                const char *tgt = l0 + 4;
-                unsigned int tl = cz_strlen(tgt);
-                if (starts_with(s_lp[i + 1], tgt) &&
-                    s_lp[i + 1][tl] == ':' &&
-                    s_lp[i + 1][tl + 1] == 0) {
-                    del_lines(i, 1);
-                    goto matched;
-                }
+            if (starts_with(l0, "\tJP\t_L") && is_lbl_eq(i + 1, l0 + 4)) {
+                del_lines(i, 1);
+                goto matched;
             }
 
             /* Rule 12b: Leaf JP _Lret -> RET when _Lret: is followed by RET */
             if (full_fn && s_nlines >= 2 && starts_with(l0, "\tJP\t_L") &&
-                is_label_line(s_lp[s_nlines - 2]) &&
-                cz_strcmp(s_lp[s_nlines - 1], "\tRET") == 0) {
-                const char *tgt = l0 + 4;
-                unsigned int tl = cz_strlen(tgt);
-                if (starts_with(s_lp[s_nlines - 2], tgt) &&
-                    s_lp[s_nlines - 2][tl] == ':' &&
-                    s_lp[s_nlines - 2][tl + 1] == 0) {
-                    cz_strcpy(l0, "\tRET", OPT_LINE_LEN);
-                    s_opts_applied++;
-                    goto matched;
-                }
+                is_lbl_eq(s_nlines - 2, l0 + 4) &&
+                eq_l(s_nlines - 1, "\tRET")) {
+                set_s(l0, "\tRET");
+                s_opts_applied++;
+                goto matched;
             }
 
             /* Rule 14a: Dead code immediately after unconditional JP */
@@ -1556,21 +1449,21 @@ static void opt_peephole(int full_fn)
             if (!s_in_bank && i + 1 < s_nlines &&
                 starts_with(l0, "\tCALL\t_") &&
                 !starts_with(l0, "\tCALL\t__") &&
-                cz_strcmp(s_lp[i + 1], "\tRET") == 0 &&
+                eq_l(i + 1, "\tRET") &&
                 (i == 0 ||
-                 (!starts_with(s_lp[i - 1], "\tPUSH\t") &&
-                  !starts_with(s_lp[i - 1], "\tDB\t")))) {
+                 (!sw_l(i - 1, "\tPUSH\t") &&
+                  !sw_l(i - 1, "\tDB\t")))) {
                 char tmp[OPT_LINE_LEN];
                 cz_strcpy(tmp, "\tJP\t", OPT_LINE_LEN);
                 cz_strcpy(tmp + 4, l0 + 6, OPT_LINE_LEN - 4);
-                cz_strcpy(l0, tmp, OPT_LINE_LEN);
+                set_s(l0, tmp);
                 del_lines(i + 1, 1);
                 goto matched;
             }
         } else if (c1 == 'R') {
             /* Rule 14b: Dead code immediately after RET */
             if (i + 1 < s_nlines &&
-                cz_strcmp(l0, "\tRET") == 0 &&
+                eq_s(l0, "\tRET") &&
                 !is_label_line(s_lp[i + 1]) &&
                 !is_data_or_asm(s_lp[i + 1]) &&
                 s_lp[i + 1][0] != ';') {
@@ -1585,7 +1478,7 @@ matched:
         {
             unsigned int back = 4;
             while (back > 0 && i > 0 &&
-                   cz_strcmp(s_lp[i - 1], ";#endasm") != 0) {
+                   !eq_l(i - 1, ";#endasm")) {
                 i--;
                 back--;
             }
@@ -1606,7 +1499,7 @@ static int is_ws_or_end(char c)
 static int is_data_or_asm(const char *s)
 {
     char a, b, c, d;
-    if (cz_strcmp(s, ";#asm") == 0 || cz_strcmp(s, ";#endasm") == 0 ||
+    if (eq_s(s, ";#asm") || eq_s(s, ";#endasm") ||
         starts_with(s, "\t.DBG")) return 1;
     while (*s == ' ' || *s == '\t') s++;
     a = up_ch(s[0]);
@@ -1682,9 +1575,9 @@ static void opt_shorten_jumps(void)
 
 static int is_tail_term(const char *s)
 {
-    return cz_strcmp(s, "\tRET") == 0 || starts_with(s, "\tJP\t_L") ||
-           cz_strcmp(s, "\tJP\t__cz_ret_ix") == 0 ||
-           cz_strcmp(s, "\tJP\t__cz_ret_ixy") == 0;
+    return eq_s(s, "\tRET") || starts_with(s, "\tJP\t_L") ||
+           eq_s(s, "\tJP\t__cz_ret_ix") ||
+           eq_s(s, "\tJP\t__cz_ret_ixy");
 }
 
 static int is_mergeable_insn(const char *s)
@@ -1702,13 +1595,13 @@ static void opt_cross_jump(void)
     int in_asm = 0, has_asm = 0;
 
     for (i = 0; i < s_nlines; i++) {
-        if (cz_strcmp(s_lp[i], ";#asm") == 0) { has_asm = 1; break; }
+        if (eq_l(i, ";#asm")) { has_asm = 1; break; }
     }
     for (i = 0; i < s_nlines; i++) {
         char c1;
         if (has_asm) {
-            if (cz_strcmp(s_lp[i], ";#asm") == 0) { in_asm = 1; continue; }
-            if (cz_strcmp(s_lp[i], ";#endasm") == 0) { in_asm = 0; continue; }
+            if (eq_l(i, ";#asm")) { in_asm = 1; continue; }
+            if (eq_l(i, ";#endasm")) { in_asm = 0; continue; }
         }
         if (in_asm || !is_tail_term(s_lp[i])) continue;
         c1 = s_lp[i][1];
@@ -1720,7 +1613,7 @@ static void opt_cross_jump(void)
                 int j_asm = 0;
                 unsigned int k;
                 for (k = i; k <= j; k++) {
-                    if (cz_strcmp(s_lp[k], ";#asm") == 0) { j_asm = 1; break; }
+                    if (eq_l(k, ";#asm")) { j_asm = 1; break; }
                 }
                 if (j_asm) continue;
             }
@@ -1748,7 +1641,7 @@ static void opt_cross_jump(void)
                 }
                 cz_strcpy(jcmd, "\tJP\t", sizeof(jcmd));
                 cz_strcpy(jcmd + 4, lbl, sizeof(jcmd) - 4);
-                cz_strcpy(s_lp[i - ml], jcmd, OPT_LINE_LEN);
+                set_l(i - ml, jcmd);
                 del_lines(i - ml + 1, ml);
                 i = i - ml;
                 break;
@@ -1763,24 +1656,23 @@ static void opt_u8_ld_hl(void)
     unsigned int i = 0;
     int in_asm = 0;
     while (i + 2 < s_nlines) {
-        if (cz_strcmp(s_lp[i], ";#asm") == 0) { in_asm = 1; i++; continue; }
-        if (cz_strcmp(s_lp[i], ";#endasm") == 0) { in_asm = 0; i++; continue; }
+        if (eq_l(i, ";#asm")) { in_asm = 1; i++; continue; }
+        if (eq_l(i, ";#endasm")) { in_asm = 0; i++; continue; }
         if (!in_asm && i + 3 < s_nlines &&
-            starts_with(s_lp[i], "\tLD\tA, (_G_") &&
-            cz_strcmp(s_lp[i + 1], "\tLD\tL, A") == 0 &&
-            cz_strcmp(s_lp[i + 2], "\tLD\tH, 0") == 0 &&
-            !starts_with(s_lp[i + 3], "\tCP\t") &&
-            !starts_with(s_lp[i + 3], "\tOR\t") &&
-            !starts_with(s_lp[i + 3], "\tAND\t") &&
-            !starts_with(s_lp[i + 3], "\tXOR\t") &&
-            !starts_with(s_lp[i + 3], "\tSUB\t") &&
-            !starts_with(s_lp[i + 3], "\tADD\tA") &&
-            !starts_with(s_lp[i + 3], "\tLD\t(") &&
-            !starts_with(s_lp[i + 3], "\tBIT\t")) {
+            sw_l(i, "\tLD\tA, (_G_") &&
+            eq_seq(i + 1, "\tLD\tL, A\n\tLD\tH, 0") &&
+            !sw_l(i + 3, "\tCP\t") &&
+            !sw_l(i + 3, "\tOR\t") &&
+            !sw_l(i + 3, "\tAND\t") &&
+            !sw_l(i + 3, "\tXOR\t") &&
+            !sw_l(i + 3, "\tSUB\t") &&
+            !sw_l(i + 3, "\tADD\tA") &&
+            !sw_l(i + 3, "\tLD\t(") &&
+            !sw_l(i + 3, "\tBIT\t")) {
             char tmp[OPT_LINE_LEN];
             cz_strcpy(tmp, "\tLD\tHL, ", sizeof(tmp));
             cz_strcpy(tmp + 8, s_lp[i] + 7, sizeof(tmp) - 8);
-            cz_strcpy(s_lp[i], tmp, OPT_LINE_LEN);
+            set_l(i, tmp);
             del_lines(i + 1, 1);
             continue;
         }
@@ -1794,7 +1686,7 @@ static int opt_thread_jumps(void)
     int changed = 0;
 
     for (i = 0; i < s_nlines; i++) {
-        if (is_data_or_asm(s_lp[i]) && !starts_with(s_lp[i], "\t.DBG") &&
+        if (is_data_or_asm(s_lp[i]) && !sw_l(i, "\t.DBG") &&
             !is_inline_db_arg(i)) {
             return 0;
         }
@@ -1861,38 +1753,386 @@ static void opt_sext_l(void)
     int in_asm = 0;
     if (!s_is_reloc || s_in_bank) return;
     while (i + 3 < s_nlines) {
-        if (cz_strcmp(s_lp[i], ";#asm") == 0) { in_asm = 1; i++; continue; }
-        if (cz_strcmp(s_lp[i], ";#endasm") == 0) { in_asm = 0; i++; continue; }
+        if (eq_l(i, ";#asm")) { in_asm = 1; i++; continue; }
+        if (eq_l(i, ";#endasm")) { in_asm = 0; i++; continue; }
         if (!in_asm && is_sext_l(i)) {
-            cz_strcpy(s_lp[i], "\tCALL\t__cz_sext_l", OPT_LINE_LEN);
+            set_l(i, "\tCALL\t__cz_sext_l");
             del_lines(i + 1, 3);
             s_used_sext = 1;
             continue;
         }
-        if (!in_asm && i + 5 < s_nlines &&
-            cz_strcmp(s_lp[i], "\tPOP\tDE") == 0 &&
-            cz_strcmp(s_lp[i + 1], "\tLD\tA, L") == 0 &&
-            cz_strcmp(s_lp[i + 2], "\tLD\t(DE), A") == 0 &&
-            cz_strcmp(s_lp[i + 3], "\tINC\tDE") == 0 &&
-            cz_strcmp(s_lp[i + 4], "\tLD\tA, H") == 0 &&
-            cz_strcmp(s_lp[i + 5], "\tLD\t(DE), A") == 0) {
-            cz_strcpy(s_lp[i], "\tCALL\t__cz_stind16", OPT_LINE_LEN);
+        if (!in_asm && eq_seq(i, "\tPOP\tDE\n\tLD\tA, L\n\tLD\t(DE), A\n"
+                                 "\tINC\tDE\n\tLD\tA, H\n\tLD\t(DE), A")) {
+            set_l(i, "\tCALL\t__cz_stind16");
             del_lines(i + 1, 5);
             s_used_sti = 1;
             continue;
         }
-        if (!in_asm && i + 4 < s_nlines &&
-            cz_strcmp(s_lp[i], "\tLD\tA, L") == 0 &&
-            cz_strcmp(s_lp[i + 1], "\tLD\t(DE), A") == 0 &&
-            cz_strcmp(s_lp[i + 2], "\tINC\tDE") == 0 &&
-            cz_strcmp(s_lp[i + 3], "\tLD\tA, H") == 0 &&
-            cz_strcmp(s_lp[i + 4], "\tLD\t(DE), A") == 0) {
-            cz_strcpy(s_lp[i], "\tCALL\t__cz_stde16", OPT_LINE_LEN);
+        if (!in_asm && eq_seq(i, "\tLD\tA, L\n\tLD\t(DE), A\n\tINC\tDE\n"
+                                 "\tLD\tA, H\n\tLD\t(DE), A")) {
+            set_l(i, "\tCALL\t__cz_stde16");
             del_lines(i + 1, 4);
             s_used_stde = 1;
             continue;
         }
         i++;
+    }
+}
+
+static void fmt_ld_de_hex4(char *dst, unsigned int v)
+{
+    set_s(dst, "\tLD\tDE, ");
+    fmt_hex4(dst + 8, v);
+}
+
+static void opt_o2_expand(void)
+{
+    unsigned int i = 0;
+    int in_asm = 0, r;
+    while (i < s_nlines) {
+        char *l0 = s_lp[i];
+        if (eq_s(l0, ";#asm")) { in_asm = 1; i++; continue; }
+        if (eq_s(l0, ";#endasm")) { in_asm = 0; i++; continue; }
+        if (in_asm) { i++; continue; }
+
+        /* Inline __cz_ldix / __cz_stix / __cz_ldix8u / __cz_ldixp / ldixa */
+        if (i + 1 < s_nlines && sw_l(i + 1, "\tDB\t0")) {
+            unsigned int uv = 0;
+            if (parse_hex_tok(s_lp[i + 1] + 4, &uv)) {
+                int d = (uv >= 128) ? (int)uv - 256 : (int)uv;
+                if (eq_s(l0, "\tCALL\t__cz_ldix") && d >= -128 && d <= 126) {
+                    fmt_idx_disp(l0, "\tLD\tL, ", 'X', d, "");
+                    fmt_idx_disp(s_lp[i + 1], "\tLD\tH, ", 'X', d + 1, "");
+                    i += 2; continue;
+                }
+                if (eq_s(l0, "\tCALL\t__cz_stix") && d >= -128 && d <= 126) {
+                    fmt_idx_disp(l0, "\tLD\t", 'X', d, ", L");
+                    fmt_idx_disp(s_lp[i + 1], "\tLD\t", 'X', d + 1, ", H");
+                    i += 2; continue;
+                }
+                if (eq_s(l0, "\tCALL\t__cz_ldix8u")) {
+                    fmt_idx_disp(l0, "\tLD\tL, ", 'X', d, "");
+                    set_l(i + 1, "\tLD\tH, 0");
+                    i += 2; continue;
+                }
+                if (eq_s(l0, "\tCALL\t__cz_ldixp") && d >= -128 && d <= 126 &&
+                    s_nlines + 1 < OPT_MAX_LINES) {
+                    fmt_idx_disp(l0, "\tLD\tL, ", 'X', d, "");
+                    fmt_idx_disp(s_lp[i + 1], "\tLD\tH, ", 'X', d + 1, "");
+                    ins_line(i + 2, "\tPUSH\tHL");
+                    i += 3; continue;
+                }
+                if (eq_s(l0, "\tCALL\t__cz_ldixa") &&
+                    s_nlines + 2 < OPT_MAX_LINES) {
+                    char tmp[OPT_LINE_LEN];
+                    set_s(l0, "\tPUSH\tIX");
+                    set_l(i + 1, "\tPOP\tHL");
+                    fmt_ld_de_hex4(tmp, (unsigned int)(d & 0xFFFF));
+                    ins_line(i + 2, tmp);
+                    ins_line(i + 3, "\tADD\tHL, DE");
+                    i += 4; continue;
+                }
+            }
+        }
+
+        /* Fold 2-branch <= / > signed const compares and inline __cz_scmp_k */
+        if (i + 1 < s_nlines && starts_with(l0, "\tLD\tDE, 0") &&
+            eq_l(i + 1, "\tCALL\t__cz_scmp_k")) {
+            unsigned int dv = 0;
+            if (parse_hex_tok(l0 + 8, &dv) && dv != 0xFFFFU &&
+                i + 3 < s_nlines) {
+                char *b1 = s_lp[i + 2], *b2 = s_lp[i + 3];
+                if (starts_with(b1, "\tJP\tC, _L") &&
+                    starts_with(b2, "\tJP\tNZ, _L") && i + 4 < s_nlines) {
+                    char *b3 = s_lp[i + 4];
+                    const char *t1 = b1 + 7;
+                    unsigned int tl = cz_strlen(t1);
+                    if ((starts_with(b3, "\tJP\t_L") &&
+                         cz_strcmp(b3 + 4, t1) == 0) ||
+                        (is_label_line(b3) && starts_with(b3, t1) &&
+                         b3[tl] == ':' && b3[tl + 1] == 0)) {
+                        fmt_ld_de_hex4(l0, dv + 1);
+                        b2[5] = 'C';
+                        del_lines(i + 2, 1);
+                    }
+                } else if (starts_with(b1, "\tJP\tC, _L") &&
+                           starts_with(b2, "\tJP\tZ, _L") &&
+                           cz_strcmp(b1 + 7, b2 + 7) == 0) {
+                    fmt_ld_de_hex4(l0, dv + 1);
+                    del_lines(i + 3, 1);
+                }
+            }
+            r = repl_lines(i + 1, 1,
+                           "\tLD\tA, H\n\tXOR\t080H\n\tLD\tH, A\n"
+                           "\tOR\tA\n\tSBC\tHL, DE");
+            if (r) { i += (unsigned int)(r + 1); continue; }
+        }
+
+        /* Inline IX/IY prologue and epilogue helpers */
+        r = 0;
+        if (eq_s(l0, "\tCALL\t__cz_ent_ix"))
+            r = repl_lines(i, 1, "\tPUSH\tIX\n\tLD\tIX, 0\n\tADD\tIX, SP");
+        else if (eq_s(l0, "\tCALL\t__cz_ent_ixy"))
+            r = repl_lines(i, 1,
+                           "\tPUSH\tIY\n\tPUSH\tIX\n\tLD\tIX, 0\n\tADD\tIX, SP");
+        else if (eq_s(l0, "\tJP\t__cz_ret_ix"))
+            r = repl_lines(i, 1, "\tLD\tSP, IX\n\tPOP\tIX\n\tRET");
+        else if (eq_s(l0, "\tJP\t__cz_ret_ixy"))
+            r = repl_lines(i, 1, "\tLD\tSP, IX\n\tPOP\tIX\n\tPOP\tIY\n\tRET");
+        if (r) { i += (unsigned int)r; continue; }
+        i++;
+    }
+}
+
+static int is_reg_rt_call(const char *s)
+{
+    return eq_s(s, "\tCALL\t__cz_mul16") ||
+           eq_s(s, "\tCALL\t__cz_sdiv16") ||
+           eq_s(s, "\tCALL\t__cz_udiv16") ||
+           eq_s(s, "\tCALL\t__cz_shl16") ||
+           eq_s(s, "\tCALL\t__cz_asr16") ||
+           eq_s(s, "\tCALL\t__cz_lsr16");
+}
+
+static int is_hl_only_mid(unsigned int idx)
+{
+    const char *s = s_lp[idx];
+    return eq_l(idx, "\tLD\tH, B") || eq_l(idx, "\tLD\tL, C") ||
+           eq_l(idx, "\tADD\tHL, HL") || eq_l(idx, "\tINC\tHL") ||
+           eq_l(idx, "\tDEC\tHL") || eq_l(idx, "\tLD\tH, 0") ||
+           starts_with(s, "\tLD\tL, (IX") ||
+           starts_with(s, "\tLD\tH, (IX") ||
+           starts_with(s, "\tLD\tHL, ");
+}
+
+static int scan_hl_mid(unsigned int start, unsigned int *out_pop)
+{
+    unsigned int k = start, lim = start + 10;
+    if (lim > s_nlines) lim = s_nlines;
+    if (start >= s_nlines || !is_hl_clobber(start)) return 0;
+    while (k < lim) {
+        if (k + 1 < s_nlines && eq_l(k, "\tPOP\tDE") &&
+            eq_l(k + 1, "\tADD\tHL, DE")) {
+            if (k == start) return 0;
+            *out_pop = k;
+            return 1;
+        }
+        if (k + 1 < lim && eq_l(k, "\tPUSH\tIY") && eq_l(k + 1, "\tPOP\tHL")) {
+            k += 2;
+            continue;
+        }
+        if (is_hl_only_mid(k)) {
+            k++;
+            continue;
+        }
+        break;
+    }
+    return 0;
+}
+
+static void opt_o2_peep(void)
+{
+    unsigned int i = 0;
+    int in_asm = 0;
+    while (i < s_nlines) {
+        char *l0 = s_lp[i];
+        unsigned int cv = 0;
+        if (eq_l(i, ";#asm")) { in_asm = 1; i++; continue; }
+        if (eq_l(i, ";#endasm")) { in_asm = 0; i++; continue; }
+        if (in_asm) { i++; continue; }
+
+        /* Constant sign-extend fold: LD HL, imm + sext_l -> LD HL, sext8 */
+        if (i + 4 < s_nlines && is_const_ld_hl(l0, &cv) && is_sext_l(i + 1)) {
+            unsigned int sv = (cv & 0x80U) ? (0xFF00U | (cv & 0xFFU))
+                                           : (cv & 0xFFU);
+            set_s(l0, "\tLD\tHL, ");
+            fmt_hex4(l0 + 8, sv);
+            del_lines(i + 1, 4);
+            continue;
+        }
+
+        /* LD HL, sym_or_imm / EX DE, HL -> LD DE, sym_or_imm */
+        if (i + 1 < s_nlines && starts_with(l0, "\tLD\tHL, ") &&
+            l0[8] != '(' && eq_l(i + 1, "\tEX\tDE, HL")) {
+            l0[4] = 'D';
+            l0[5] = 'E';
+            del_lines(i + 1, 1);
+            continue;
+        }
+
+        /* PUSH HL / LD HL, imm / POP DE / LD A, L / LD (DE), A -> LD (HL), k */
+        if (eq_s(l0, "\tPUSH\tHL") && i + 4 < s_nlines &&
+            is_const_ld_hl(s_lp[i + 1], &cv) &&
+            eq_seq(i + 2, "\tPOP\tDE\n\tLD\tA, L\n\tLD\t(DE), A") &&
+            is_hl_dead(i + 5)) {
+            set_s(l0, "\tLD\t(HL), ");
+            fmt_hex2(l0 + 10, cv & 0xFFU);
+            del_lines(i + 1, 4);
+            continue;
+        }
+
+        /* PUSH HL|IY / LD HL, imm16 / POP DE / stde16 -> direct imm store */
+        if ((eq_s(l0, "\tPUSH\tHL") || eq_s(l0, "\tPUSH\tIY")) &&
+            i + 7 < s_nlines && is_const_ld_hl(s_lp[i + 1], &cv) &&
+            eq_seq(i + 2, "\tPOP\tDE\n\tLD\tA, L\n\tLD\t(DE), A\n"
+                          "\tINC\tDE\n\tLD\tA, H\n\tLD\t(DE), A") &&
+            is_hl_dead(i + 8)) {
+            if (eq_s(l0, "\tPUSH\tIY")) {
+                set_s(l0, "\tLD\t(IY+0), ");
+                fmt_hex2(l0 + 12, cv & 0xFFU);
+                set_l(i + 1, "\tLD\t(IY+1), ");
+                fmt_hex2(s_lp[i + 1] + 12, (cv >> 8) & 0xFFU);
+                del_lines(i + 2, 6);
+            } else {
+                set_s(l0, "\tLD\t(HL), ");
+                fmt_hex2(l0 + 10, cv & 0xFFU);
+                set_l(i + 1, "\tINC\tHL");
+                set_l(i + 2, "\tLD\t(HL), ");
+                fmt_hex2(s_lp[i + 2] + 10, (cv >> 8) & 0xFFU);
+                del_lines(i + 3, 5);
+            }
+            continue;
+        }
+
+        /* IX-slot BC spill/reload around reg-only RT -> PUSH BC / CALL / POP */
+        if (i + 4 < s_nlines && starts_with(l0, "\tLD\t(IX") &&
+            contains_str(l0, "), C") && sw_l(i + 1, "\tLD\t(IX") &&
+            contains_str(s_lp[i + 1], "), B") && is_reg_rt_call(s_lp[i + 2]) &&
+            sw_l(i + 3, "\tLD\tC, (IX") && sw_l(i + 4, "\tLD\tB, (IX")) {
+            unsigned int dl = cz_strlen(l0);
+            if (dl > 7 && cz_strlen(s_lp[i + 3]) == dl) {
+                unsigned int m, ok = 1;
+                for (m = 0; m < dl - 7; m++) {
+                    if (l0[4 + m] != s_lp[i + 3][7 + m]) { ok = 0; break; }
+                }
+                if (ok) {
+                    set_s(l0, "\tPUSH\tBC");
+                    del_lines(i + 1, 1);
+                    set_l(i + 2, "\tPOP\tBC");
+                    del_lines(i + 3, 1);
+                    continue;
+                }
+            }
+        }
+
+        /* Self-add fold for IY and BC */
+        if (eq_seq(i, "\tPUSH\tIY\n\tPOP\tHL\n\tEX\tDE, HL\n"
+                      "\tPUSH\tIY\n\tPOP\tHL\n\tADD\tHL, DE") ||
+            eq_seq(i, "\tLD\tH, B\n\tLD\tL, C\n\tEX\tDE, HL\n"
+                      "\tLD\tH, B\n\tLD\tL, C\n\tADD\tHL, DE")) {
+            set_l(i + 2, "\tADD\tHL, HL");
+            del_lines(i + 3, 3);
+            continue;
+        }
+
+        /* LD HL, sym / PUSH HL / <HL-only> / POP DE / ADD HL, DE -> LD DE */
+        if (i + 3 < s_nlines && starts_with(l0, "\tLD\tHL, ") &&
+            l0[8] != '(' && eq_l(i + 1, "\tPUSH\tHL")) {
+            unsigned int pop_i = 0;
+            if (scan_hl_mid(i + 2, &pop_i)) {
+                char tmp[OPT_LINE_LEN];
+                set_s(tmp, l0);
+                tmp[4] = 'D';
+                tmp[5] = 'E';
+                set_l(pop_i, tmp);
+                del_lines(i, 2);
+                continue;
+            }
+        }
+
+        /* PUSH HL / <HL-only> / POP DE / ADD HL, DE -> EX DE, HL / ... */
+        if (i + 2 < s_nlines && eq_l(i, "\tPUSH\tHL")) {
+            unsigned int pop_i = 0;
+            if (scan_hl_mid(i + 1, &pop_i)) {
+                set_l(i, "\tEX\tDE, HL");
+                del_lines(pop_i, 1);
+                continue;
+            }
+        }
+        i++;
+    }
+}
+
+static void opt_rotate_for(void)
+{
+    int changed = 1;
+    while (changed) {
+        unsigned int i;
+        changed = 0;
+        for (i = 0; i + 4 < s_nlines; i++) {
+            const char *l_body, *l_step;
+            char step_lbl[24], body_lbl[24], step_jp[28];
+            unsigned int j, k, sl, m, ok;
+            if (!sw_l(i, "\tJP\t_L")) continue;
+            if (!is_label_line(s_lp[i + 1]) ||
+                !sw_l(i + 1, "_L")) continue;
+            l_body = s_lp[i] + 4;
+            cz_strcpy(body_lbl, l_body, sizeof(body_lbl));
+            l_step = s_lp[i + 1];
+            sl = cz_strlen(l_step);
+            if (sl < 3 || sl >= sizeof(step_lbl)) continue;
+            cz_strcpy(step_lbl, l_step, sizeof(step_lbl));
+            step_lbl[sl - 1] = 0; /* strip ':' */
+
+            /* Find end of step block (<= 16 insns, ends with JP _Lcond) */
+            j = i + 2;
+            ok = 0;
+            while (j < s_nlines && j <= i + 18) {
+                if (is_label_line(s_lp[j]) || is_data_or_asm(s_lp[j]) ||
+                    eq_l(j, ";#asm")) break;
+                if (sw_l(j, "\tJP\t_L")) {
+                    if (cz_strcmp(s_lp[j] + 4, step_lbl) != 0 &&
+                        cz_strcmp(s_lp[j] + 4, body_lbl) != 0) {
+                        ok = 1;
+                    }
+                    break;
+                }
+                j++;
+            }
+            if (!ok || j + 2 >= s_nlines) continue;
+            if (!is_label_line(s_lp[j + 1]) ||
+                !starts_with(s_lp[j + 1], body_lbl) ||
+                s_lp[j + 1][cz_strlen(body_lbl)] != ':') continue;
+
+            /* Refuse if step_lbl appears in a DW jump table */
+            for (m = 0; m < s_nlines; m++) {
+                if (sw_l(m, "\tDW\t") &&
+                    cz_strcmp(s_lp[m] + 4, step_lbl) == 0) {
+                    ok = 0;
+                    break;
+                }
+            }
+            if (!ok) continue;
+
+            /* Find last unconditional JP step_lbl in loop body */
+            cz_strcpy(step_jp, "\tJP\t", sizeof(step_jp));
+            cz_strcpy(step_jp + 4, step_lbl, sizeof(step_jp) - 4);
+            k = 0;
+            for (m = j + 2; m < s_nlines; m++) {
+                if (eq_l(m, step_jp) &&
+                    (m + 1 == s_nlines || is_label_line(s_lp[m + 1]))) {
+                    k = m;
+                }
+            }
+            if (k == 0) continue;
+
+            /* Move [i+1 .. j] to overwrite k, and delete i (JP body) */
+            {
+                unsigned int blen = j - i;
+                unsigned int r, idx;
+                del_lines(k, 1);
+                for (r = 0; r < blen; r++) {
+                    char *mv = s_lp[i + 1];
+                    for (idx = i + 1; idx + 1 < k; idx++) {
+                        s_lp[idx] = s_lp[idx + 1];
+                    }
+                    s_lp[k - 1] = mv;
+                }
+                del_lines(i, 1);
+                changed = 1;
+                break;
+            }
+        }
     }
 }
 
@@ -1902,14 +2142,23 @@ static void flush_buffer(int mode)
     if (s_nlines == 0) return;
     if (mode >= 1) {
         if (mode >= 2) opt_leaf_ix();
+        if (s_opt2) opt_o2_expand();
         opt_peephole(mode >= 2);
+        if (s_opt2) {
+            opt_o2_peep();
+            opt_peephole(mode >= 2);
+            if (mode >= 2) opt_rotate_for();
+        }
         if (mode >= 2 && opt_thread_jumps()) {
             opt_peephole(1);
+            if (s_opt2) opt_o2_peep();
             opt_thread_jumps();
         }
         opt_u8_ld_hl();
-        opt_sext_l();
-        opt_cross_jump();
+        if (!s_opt2) {
+            opt_sext_l();
+            opt_cross_jump();
+        }
         opt_shorten_jumps();
     }
     for (i = 0; i < s_nlines; i++) {
@@ -1980,7 +2229,11 @@ static int run_opt(const char *in_path, const char *out_path)
     int buffering_fn = 0;
     int in_asm = 0;
     int trunc = 0;
+    unsigned int init_i;
 
+    for (init_i = 0; init_i < OPT_MAX_LINES; init_i++) {
+        s_lp[init_i] = s_lines[init_i];
+    }
     s_nlines = 0;
     s_opts_applied = 0;
     s_in_runtime = 0;
@@ -2047,8 +2300,7 @@ static int run_opt(const char *in_path, const char *out_path)
         if (!in_asm && is_func_start(line)) {
             if (buffering_fn) flush_buffer(buffering_fn);
             buffering_fn = 2;
-            s_lp[0] = s_lines[0];
-            cz_strcpy(s_lp[0], line, OPT_LINE_LEN);
+            set_l(0, line);
             s_nlines = 1;
             continue;
         }
@@ -2064,15 +2316,13 @@ static int run_opt(const char *in_path, const char *out_path)
                 flush_now = 1;
             }
             if (!flush_now) {
-                s_lp[s_nlines] = s_lines[s_nlines];
-                cz_strcpy(s_lp[s_nlines], line, OPT_LINE_LEN);
+                set_l(s_nlines, line);
                 s_nlines++;
             } else {
                 /* Function larger than buffer: flush chunk at safe boundary */
                 flush_buffer(1);
                 buffering_fn = 1;
-                s_lp[0] = s_lines[0];
-                cz_strcpy(s_lp[0], line, OPT_LINE_LEN);
+                set_l(0, line);
                 s_nlines = 1;
             }
         } else {
@@ -2132,16 +2382,22 @@ static int parse_cpm_cmdline(void)
 
 int main(void)
 {
-    int argc;
+    int argc, ai = 0;
     int rc;
     g_inc_dir[0] = 0;
+    s_opt2 = 0;
     argc = parse_cpm_cmdline();
-    if (argc < 2) {
-        io_info("Usage: SEZOPT IN.ASM OUT.ASM\n");
+    if (argc > 0 && (cz_strcmp(s_argv[0], "-O2") == 0 ||
+                     cz_strcmp(s_argv[0], "-o2") == 0)) {
+        s_opt2 = 1;
+        ai = 1;
+    }
+    if (argc - ai < 2) {
+        io_info("Usage: SEZOPT [-O2] IN.ASM OUT.ASM\n");
         io_abort_submit();
         return 1;
     }
-    rc = run_opt(s_argv[0], s_argv[1]);
+    rc = run_opt(s_argv[ai], s_argv[ai + 1]);
     if (rc != 0) {
         io_abort_submit();
     }
@@ -2152,12 +2408,19 @@ int main(void)
 
 int main(int argc, char **argv)
 {
+    int ai = 1;
     g_inc_dir[0] = 0;
-    if (argc < 3) {
-        io_info("Usage: sezopt in.asm out.asm\n");
+    s_opt2 = 0;
+    if (argc > 1 && (cz_strcmp(argv[1], "-O2") == 0 ||
+                     cz_strcmp(argv[1], "-o2") == 0)) {
+        s_opt2 = 1;
+        ai = 2;
+    }
+    if (argc - ai < 2) {
+        io_info("Usage: sezopt [-O2] in.asm out.asm\n");
         return 1;
     }
-    return run_opt(argv[1], argv[2]);
+    return run_opt(argv[ai], argv[ai + 1]);
 }
 
 #endif

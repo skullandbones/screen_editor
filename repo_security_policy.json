@@ -99,7 +99,7 @@
   "tools/secz80/src/cz80_drv.c": {
    "rules": ["REPOSEC-003"],
    "reason": "SECZ80 compiler driver invokes cpp/p1/cg/opt/as/ld via system().",
-   "sha256": "94546c8a724d71223fa7b9ced991500e5c7ea79d6b7733ca6fd84a63069d92ae"
+   "sha256": "2ee4386c5cf973cf64dba45fd9963f9d1eedcb339eda4dc32422ec4160ce3d04"
   }
  }
 }
