@@ -1,6 +1,7 @@
-; cpm_bdos.asm - bdos(fn, de) returning HL (CP/M 2.2/3)
+; cpm_bdos.asm - bdos(fn, de) [cdecl] & _bdos_c(fn, de) [__callee] (CP/M 2.2/3)
 	.SECTION	CODE
 	.PUBLIC	_bdos
+	.PUBLIC	__bdos_c
 _bdos:
 	PUSH	IX
 	LD	IX, 0
@@ -12,4 +13,13 @@ _bdos:
 	CALL	0005H
 	POP	IY
 	POP	IX
+	RET
+__bdos_c:
+	POP	HL
+	POP	DE
+	POP	BC
+	PUSH	HL
+	PUSH	IY
+	CALL	0005H
+	POP	IY
 	RET

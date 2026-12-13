@@ -1,18 +1,14 @@
-; str_ncpy.asm - strncpy(dst, src, n) -> dst (zero-padded to n)
+; str_ncpy.asm - __callee strncpy(dst, src, n) -> dst (zero-padded to n)
 	.SECTION	CODE
 	.PUBLIC	_strncpy
 
 _strncpy:
-	PUSH	IX
-	LD	IX, 0
-	ADD	IX, SP
-	LD	E, (IX+8)
-	LD	D, (IX+9)
-	PUSH	DE
-	LD	L, (IX+6)
-	LD	H, (IX+7)
-	LD	C, (IX+4)
-	LD	B, (IX+5)
+	POP	HL
+	POP	BC
+	POP	DE
+	EX	(SP), HL
+	PUSH	HL
+	EX	DE, HL
 _snc_lp:
 	LD	A, B
 	OR	C
@@ -36,5 +32,4 @@ _snc_zp:
 	JR	_snc_zp
 _snc_dn:
 	POP	HL
-	POP	IX
 	RET

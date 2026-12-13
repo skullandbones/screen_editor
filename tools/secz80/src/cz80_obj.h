@@ -17,12 +17,12 @@
 #define CZ_AR_MAGIC3    'R'
 
 #define CZ_OBJ_HDR_SZ   16
-#define CZ_OBJ_SYM_SZ   24
+#define CZ_OBJ_SYM_SZ   30
 #define CZ_OBJ_REL_SZ   6
 #define CZ_AR_HDR_SZ    8
 #define CZ_AR_MEM_SZ    18
 
-#define CZ_SYM_NAME_MAX 20
+#define CZ_SYM_NAME_MAX 26
 
 /* Object header flags */
 #define CZ_FLG_Z180     0x0001

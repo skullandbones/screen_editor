@@ -70,17 +70,29 @@
 #define RT3_FF2UL       0x2000
 #define RT3_FFMT        0x4000
 
-/* Runtime extern bitmask 4 (Far-RAM __far pointer helpers) */
+/* Runtime extern bitmask 4 (Far-RAM + compact frame/compare helpers) */
 #define RT4_FLD8        0x0001
 #define RT4_FLD16       0x0002
 #define RT4_FLD32       0x0004
 #define RT4_FST8        0x0008
 #define RT4_FST16       0x0010
 #define RT4_FST32       0x0020
+#define RT4_ENT_IX      0x0040
+#define RT4_ENT_IXY     0x0080
+#define RT4_RET_IX      0x0100
+#define RT4_RET_IXY     0x0200
+#define RT4_SCMP_K      0x0400
+#define RT4_LDIX        0x0800
+#define RT4_LDIXP       0x1000
 
-/* Identical window limits on host & CP/M ensure 100% bit-exact parity */
-#define CG_FBUF_SZ      2304
-#define CG_MAX_OPS      512
+/* Per-function IR buffer limits (expanded on host for large C functions) */
+#ifdef __CPM__
+#define CG_FBUF_SZ      1536
+#define CG_MAX_OPS      384
+#else
+#define CG_FBUF_SZ      32768
+#define CG_MAX_OPS      8192
+#endif
 #define CG_MAX_SLOTS    20
 #define CG_OP_GUARD     200
 #ifdef __CPM__
@@ -639,7 +651,7 @@ static void emit_clean_stack(unsigned int bytes, unsigned char rty)
 {
     unsigned int i;
     if (bytes == 0) return;
-    if (bytes <= 6) {
+    if (bytes <= 12) {
         for (i = 0; i < bytes; i += 2) out_s("\tPOP\tBC\n");
         return;
     }
@@ -1072,7 +1084,7 @@ static void emit_binop_ex(unsigned char bop, unsigned char ty, int pop_de,
 
 /* Folded LHS (in HL) op CONST16(k) emitter (+ optional fused branch) */
 static void emit_binop_const(unsigned char bop, unsigned char ty,
-                             unsigned int k, int lhs_u8,
+                             unsigned int k, int lhs_u8, int lhs_s8,
                              int fused_jp, unsigned char jp_cc,
                              unsigned int jp_lbl)
 {
@@ -1115,7 +1127,8 @@ static void emit_binop_const(unsigned char bop, unsigned char ty,
         return;
     }
     if ((bop == IR_BOP_EQ || bop == IR_BOP_NE) && k == 0) {
-        if (lhs_u8 || ty == IR_T_U8 || ty == IR_T_BOOL) {
+        if (lhs_u8 || lhs_s8 || ty == IR_T_U8 || ty == IR_T_S8 ||
+            ty == IR_T_BOOL) {
             out_s("\tLD\tA, L\n\tOR\tA\n");
         } else {
             out_s("\tLD\tA, H\n\tOR\tL\n");
@@ -1123,6 +1136,35 @@ static void emit_binop_const(unsigned char bop, unsigned char ty,
         if (fused_jp) emit_rel_branch(bop, jp_cc, jp_lbl);
         else emit_rel_flags(bop);
         return;
+    }
+    /* Fast signed 8-bit compare against [-128..127] */
+    if ((lhs_s8 || ty == IR_T_S8) && (k <= 127 || k >= 0xFF80U)) {
+        if (bop == IR_BOP_EQ || bop == IR_BOP_NE) {
+            out_s("\tLD\tA, L\n\tCP\t"); out_hex2(k & 0xFFU); out_c('\n');
+            if (fused_jp) emit_rel_branch(bop, jp_cc, jp_lbl);
+            else emit_rel_flags(bop);
+            return;
+        }
+        if (!is_t_unsigned(ty)) {
+            if (k == 0 && (bop == IR_BOP_LT || bop == IR_BOP_GE) && fused_jp) {
+                int want_lt = (bop == IR_BOP_LT) ? (jp_cc == IR_CC_NZ)
+                                                 : (jp_cc == IR_CC_Z);
+                out_s("\tBIT\t7, L\n");
+                emit_jp(want_lt ? IR_CC_NZ : IR_CC_Z, jp_lbl);
+                return;
+            }
+            out_s("\tLD\tA, L\n\tXOR\t80H\n\tCP\t");
+            if ((bop == IR_BOP_LE || bop == IR_BOP_GT) && k != 127) {
+                out_hex2(((k + 1U) & 0xFFU) ^ 0x80U);
+                bop = (bop == IR_BOP_LE) ? IR_BOP_LT : IR_BOP_GE;
+            } else {
+                out_hex2((k & 0xFFU) ^ 0x80U);
+            }
+            out_c('\n');
+            if (fused_jp) emit_rel_branch(bop, jp_cc, jp_lbl);
+            else emit_rel_flags(bop);
+            return;
+        }
     }
     /* Fast unsigned 8-bit constant compare (0 <= k <= 255) */
     if ((ty == IR_T_U8 || ty == IR_T_BOOL || lhs_u8) && k <= 255) {
@@ -1137,8 +1179,19 @@ static void emit_binop_const(unsigned char bop, unsigned char ty,
         return;
     }
     if (bop == IR_BOP_EQ || bop == IR_BOP_NE) {
-        out_s("\tLD\tDE, "); out_hex4(k);
-        out_s("\n\tOR\tA\n\tSBC\tHL, DE\n");
+        if (k == 1) {
+            out_s("\tDEC\tHL\n\tLD\tA, H\n\tOR\tL\n");
+        } else if (k >= 2 && k <= 255) {
+            out_s("\tLD\tA, L\n\tSUB\t"); out_hex2(k);
+            out_s("\n\tOR\tH\n");
+        } else if (k == 0xFFFFU || k == 0xFFFEU) {
+            out_s("\tINC\tHL\n");
+            if (k == 0xFFFEU) out_s("\tINC\tHL\n");
+            out_s("\tLD\tA, H\n\tOR\tL\n");
+        } else {
+            out_s("\tLD\tDE, "); out_hex4(k);
+            out_s("\n\tOR\tA\n\tSBC\tHL, DE\n");
+        }
         if (fused_jp) emit_rel_branch(bop, jp_cc, jp_lbl);
         else emit_rel_flags(bop);
         return;
@@ -1158,10 +1211,18 @@ static void emit_binop_const(unsigned char bop, unsigned char ty,
         else emit_rel_flags(bop);
         return;
     }
-    /* Signed 16-bit constant compare: flip sign bits, ZERO runtime call! */
-    out_s("\tLD\tA, H\n\tXOR\t80H\n\tLD\tH, A\n\tLD\tDE, ");
-    out_hex4(k ^ 0x8000U);
-    out_s("\n\tOR\tA\n\tSBC\tHL, DE\n");
+    /* Fast signed < 0 / >= 0 via BIT 7, H */
+    if (k == 0 && (bop == IR_BOP_LT || bop == IR_BOP_GE) && fused_jp) {
+        int want_lt = (bop == IR_BOP_LT) ? (jp_cc == IR_CC_NZ)
+                                         : (jp_cc == IR_CC_Z);
+        out_s("\tBIT\t7, H\n");
+        emit_jp(want_lt ? IR_CC_NZ : IR_CC_Z, jp_lbl);
+        return;
+    }
+    /* Signed 16-bit constant compare via compact BC-preserving helper */
+    out_s("\tLD\tDE, "); out_hex4(k ^ 0x8000U); out_c('\n');
+    s_rt4 |= RT4_SCMP_K;
+    emit_call("__cz_scmp_k");
     if (fused_jp) emit_rel_branch(bop, jp_cc, jp_lbl);
     else emit_rel_flags(bop);
 }
@@ -1310,6 +1371,15 @@ static int off_reg_kind(int off) CZ_FAST
     if (s_bc_slot >= 0 && s_slots[s_bc_slot].off == off) return 1;
     if (s_iy_slot >= 0 && s_slots[s_iy_slot].off == off) return 2;
     return 0;
+}
+
+static int is_cold_slot(int off) CZ_FAST
+{
+    unsigned int i;
+    for (i = 0; i < s_slot_cnt; i++) {
+        if (s_slots[i].off == off) return s_slots[i].score < 20;
+    }
+    return 1;
 }
 
 /* Emit load/store for local slot (register BC, register IY, or IX+d) */
@@ -1480,9 +1550,14 @@ static void emit_func_prologue(void)
     out_c('_'); out_s(s_fn_name); out_s(":\n");
     if (s_fn_flags & IR_FN_NAKED) return;
 
-    if (s_use_iy) out_s("\tPUSH\tIY\n");
-    if (s_use_ix) {
-        out_s("\tPUSH\tIX\n\tLD\tIX, 0\n\tADD\tIX, SP\n");
+    if (s_use_ix && s_use_iy) {
+        s_rt4 |= RT4_ENT_IXY;
+        emit_call("__cz_ent_ixy");
+    } else if (s_use_ix) {
+        s_rt4 |= RT4_ENT_IX;
+        emit_call("__cz_ent_ix");
+    } else if (s_use_iy) {
+        out_s("\tPUSH\tIY\n");
     }
 
     if (s_fn_flags & IR_FN_VARARG) {
@@ -1537,6 +1612,17 @@ static void emit_func_epilogue(int emit_ret, const char *tail_fn)
     unsigned int pb = ((s_fn_flags & IR_FN_CALLEE) &&
                        !(s_fn_flags & (IR_FN_VARARG | IR_FN_FASTCALL |
                                        IR_FN_BANKED))) ? s_fn_pb : 0;
+
+    if (emit_ret && !tail_fn && pb == 0 && s_use_ix) {
+        if (s_use_iy) {
+            s_rt4 |= RT4_RET_IXY;
+            out_s("\tJP\t__cz_ret_ixy\n");
+        } else {
+            s_rt4 |= RT4_RET_IX;
+            out_s("\tJP\t__cz_ret_ix\n");
+        }
+        return;
+    }
 
     if (s_use_ix) out_s("\tLD\tSP, IX\n\tPOP\tIX\n");
     if (s_use_iy) out_s("\tPOP\tIY\n");
@@ -2101,41 +2187,48 @@ static void analyze_func(void)
 }
 
 /* Conservative liveness check: returns 1 iff HL is unconditionally dead at k */
-static int is_hl_overwritten_op(unsigned int k)
+static int is_hl_dead_step(unsigned int k, unsigned int depth)
 {
     unsigned int pos;
     unsigned char op;
-    if (k >= s_op_cnt) return 0;
+    if (k >= s_op_cnt || depth > 8) return 0;
     pos = s_op_off[k];
     op = s_fbuf[pos];
     if (op == IR_CONST16 || op == IR_CONST32 || op == IR_CONST_F32 ||
         op == IR_STR_ADDR || op == IR_FN_ADDR || op == IR_ADDR_GLOB ||
         op == IR_ADDR_LOC || op == IR_LOAD_GLOB || op == IR_LOAD_LOC ||
-        op == IR_ZERO_LOC) return 1;
+        op == IR_ZERO_LOC || op == IR_CALL_IND) return 1;
+    if (op == IR_CALL) {
+        unsigned int slen = s_fbuf[pos + 1];
+        unsigned char cfl = s_fbuf[pos + 5 + slen];
+        if (!(cfl & IR_CF_FASTCALL)) return 1;
+        return 0;
+    }
     if (op == IR_DECL_LOC && !(s_fbuf[pos + 1] & IR_DL_INIT)) return 1;
     if (op == IR_FUNC_END &&
         (s_fn_rty == IR_T_VOID || s_fn_main)) return 1;
-    return 0;
-}
-
-static int is_hl_dead_at(unsigned int k)
-{
-    unsigned int pos;
-    if (k >= s_op_cnt) return 0;
-    if (is_hl_overwritten_op(k)) return 1;
-    pos = s_op_off[k];
-    if (s_fbuf[pos] == IR_JP && s_fbuf[pos + 1] == IR_CC_NONE) {
+    if (op == IR_LABEL || op == IR_DBG_LINE || op == IR_DBG_FILE ||
+        op == IR_DBG_VAR || op == IR_BUILTIN_REF || op == IR_REG_PARAM ||
+        op == IR_ADJ_SP) {
+        return is_hl_dead_step(k + 1, depth + 1);
+    }
+    if (op == IR_JP && s_fbuf[pos + 1] == IR_CC_NONE) {
         unsigned int tgt = fb_u16(pos + 2);
         unsigned int j;
         if (tgt == s_fn_ret_lbl) return (s_fn_rty == IR_T_VOID);
         for (j = 0; j + 1 < s_op_cnt; j++) {
             unsigned int jp = s_op_off[j];
             if (s_fbuf[jp] == IR_LABEL && fb_u16(jp + 1) == tgt) {
-                return is_hl_overwritten_op(j + 1);
+                return is_hl_dead_step(j + 1, depth + 1);
             }
         }
     }
     return 0;
+}
+
+static int is_hl_dead_at(unsigned int k)
+{
+    return is_hl_dead_step(k, 0);
 }
 
 /* Check if op k+1..k+2 is IR_TEST(0) + IR_JP(Z|NZ, lbl) */
@@ -2207,14 +2300,17 @@ static void emit_simple_load(unsigned int k)
 static void emit_func_ir(int emit_pro)
 {
     unsigned int k = 0;
-    unsigned char lhs_u8 = 0;
+    unsigned char lhs_u8 = 0, lhs_s8 = 0;
 
     if (emit_pro) emit_func_prologue();
 
     while (k < s_op_cnt) {
         unsigned int pos = s_op_off[k];
         unsigned char op = s_fbuf[pos];
-        unsigned char next_u8 = 0;
+        unsigned char prev_u8 = lhs_u8, prev_s8 = lhs_s8;
+        unsigned char next_u8 = 0, next_s8 = 0;
+        lhs_u8 = 0;
+        lhs_s8 = 0;
 
         /* Pattern 1: Z180 constant-port inp(port) -> IN0 L, (port) */
         {
@@ -2222,7 +2318,7 @@ static void emit_func_ir(int emit_pro)
             if (match_z180_inp(k, &port, &mlen)) {
                 out_s("\tIN0\tL, ("); out_hex2(port);
                 out_s(")\n\tLD\tH, 0\n");
-                lhs_u8 = 1;
+                lhs_u8 = 1; lhs_s8 = 0;
                 k += mlen;
                 continue;
             }
@@ -2230,9 +2326,139 @@ static void emit_func_ir(int emit_pro)
                 emit_simple_load(k + 2);
                 out_s("\tLD\tA, L\n\tOUT0\t("); out_hex2(port);
                 out_s("), A\n");
-                lhs_u8 = 0;
+                lhs_u8 = 0; lhs_s8 = 0;
                 k += mlen;
                 continue;
+            }
+        }
+
+        /* Pattern 1b: IR_ADDR_GLOB + IR_ADD_CONST -> LD HL, _G_sym+off */
+        if (op == IR_ADDR_GLOB && k + 1 < s_op_cnt &&
+            s_fbuf[s_op_off[k + 1]] == IR_ADD_CONST) {
+            unsigned int off = fb_u16(s_op_off[k + 1] + 1);
+            fb_str(pos + 1, s_strbuf, sizeof(s_strbuf));
+            out_s("\tLD\tHL, _G_"); out_s(s_strbuf);
+            if (off > 0) { out_c('+'); out_udec(off); }
+            out_c('\n');
+            lhs_u8 = 0; lhs_s8 = 0; k += 2; continue;
+        }
+
+        /* Pattern 1c: Byte load stored as byte (skip sign-ext / narrow!) */
+        if ((op == IR_LOAD_IND || op == IR_LOAD_GLOB || op == IR_LOAD_LOC) &&
+            is_t_char(s_fbuf[pos + 1]) && k + 1 < s_op_cnt) {
+            unsigned int m = k + 1;
+            unsigned char op1 = s_fbuf[s_op_off[m]];
+            if (s_fbuf[pos + 1] == IR_T_S8 && op1 == IR_NARROW &&
+                s_fbuf[s_op_off[m] + 1] == IR_T_U8) {
+                if (op == IR_LOAD_IND) {
+                    out_s("\tLD\tL, (HL)\n\tLD\tH, 0\n");
+                    lhs_u8 = 1; k += 2; continue;
+                }
+                if (op == IR_LOAD_GLOB) {
+                    fb_str(pos + 2, s_strbuf, sizeof(s_strbuf));
+                    out_s("\tLD\tA, (_G_"); out_s(s_strbuf);
+                    out_s(")\n\tLD\tL, A\n\tLD\tH, 0\n");
+                    lhs_u8 = 1; k += 2; continue;
+                }
+                if (op == IR_LOAD_LOC) {
+                    int loff = (int)(short)fb_u16(pos + 2);
+                    int rk = off_reg_kind(loff), aoff = adj_ix_off(loff);
+                    if (rk == 0 && aoff >= -126 && aoff <= 125) {
+                        out_s("\tLD\tL, "); emit_ix_disp(aoff);
+                        out_s("\n\tLD\tH, 0\n");
+                        lhs_u8 = 1; k += 2; continue;
+                    }
+                }
+            }
+            if (op1 == IR_NARROW &&
+                (s_fbuf[s_op_off[m] + 1] == IR_T_S8 ||
+                 s_fbuf[s_op_off[m] + 1] == IR_T_U8) && m + 1 < s_op_cnt) {
+                m++;
+                op1 = s_fbuf[s_op_off[m]];
+            }
+            if ((op1 == IR_STORE_IND || op1 == IR_STORE_GLOB ||
+                 op1 == IR_STORE_LOC) &&
+                is_t_char(s_fbuf[s_op_off[m] + 1]) && is_hl_dead_at(m + 1)) {
+                if (op == IR_LOAD_GLOB && op1 == IR_STORE_IND) {
+                    fb_str(pos + 2, s_strbuf, sizeof(s_strbuf));
+                    out_s("\tLD\tA, (_G_"); out_s(s_strbuf);
+                    out_s(")\n\tPOP\tDE\n\tLD\t(DE), A\n");
+                    k = m + 1; continue;
+                }
+                if (op == IR_LOAD_GLOB && op1 == IR_STORE_GLOB) {
+                    fb_str(pos + 2, s_strbuf, sizeof(s_strbuf));
+                    out_s("\tLD\tA, (_G_"); out_s(s_strbuf); out_s(")\n");
+                    fb_str(s_op_off[m] + 2, s_strbuf, sizeof(s_strbuf));
+                    out_s("\tLD\t(_G_"); out_s(s_strbuf); out_s("), A\n");
+                    k = m + 1; continue;
+                }
+                if (op == IR_LOAD_IND && s_fbuf[pos + 1] == IR_T_S8) {
+                    out_s("\tLD\tL, (HL)\n");
+                    k = m; continue;
+                }
+                if (op == IR_LOAD_LOC && s_fbuf[pos + 1] == IR_T_S8) {
+                    int loff = (int)(short)fb_u16(pos + 2);
+                    int rk = off_reg_kind(loff), aoff = adj_ix_off(loff);
+                    if (rk == 0 && aoff >= -126 && aoff <= 125) {
+                        out_s("\tLD\tL, "); emit_ix_disp(aoff); out_c('\n');
+                        k = m; continue;
+                    }
+                }
+            }
+        }
+
+        /* Pattern 2b: Direct global increment & decrement with dead HL */
+        if (op == IR_LOAD_GLOB && !is_t_long(s_fbuf[pos + 1])) {
+            unsigned char ty = s_fbuf[pos + 1];
+            unsigned int m = k + 1, step = 0;
+            int is_post = 0, is_inc = 0;
+            if (m < s_op_cnt && s_fbuf[s_op_off[m]] == IR_PUSH16) {
+                is_post = 1; m++;
+            }
+            if (m < s_op_cnt && (s_fbuf[s_op_off[m]] == IR_ADD_CONST ||
+                                 s_fbuf[s_op_off[m]] == IR_SUB_CONST)) {
+                is_inc = (s_fbuf[s_op_off[m]] == IR_ADD_CONST);
+                step = fb_u16(s_op_off[m] + 1);
+                m++;
+                if (m < s_op_cnt && s_fbuf[s_op_off[m]] == IR_NARROW) m++;
+                if (m < s_op_cnt && s_fbuf[s_op_off[m]] == IR_STORE_GLOB &&
+                    s_fbuf[s_op_off[m] + 1] == ty) {
+                    char g1[40], g2[40];
+                    fb_str(pos + 2, g1, sizeof(g1));
+                    fb_str(s_op_off[m] + 2, g2, sizeof(g2));
+                    if (cz_b_strcmp(g1, g2) == 0) {
+                        m++;
+                        if (!is_post ||
+                            (m + 1 < s_op_cnt &&
+                             s_fbuf[s_op_off[m]] == IR_POP16_DE &&
+                             s_fbuf[s_op_off[m + 1]] == IR_EX_DE_HL)) {
+                            if (is_post) m += 2;
+                            if (step >= 1 && step <= 2 && is_hl_dead_at(m)) {
+                                unsigned int s;
+                                if (is_t_char(ty)) {
+                                    out_s("\tLD\tHL, _G_"); out_s(g1);
+                                    out_c('\n');
+                                    for (s = 0; s < step; s++) {
+                                        out_s(is_inc ? "\tINC\t(HL)\n"
+                                                     : "\tDEC\t(HL)\n");
+                                    }
+                                    k = m; continue;
+                                }
+                                if (is_post) {
+                                    out_s("\tLD\tHL, (_G_"); out_s(g1);
+                                    out_s(")\n");
+                                    for (s = 0; s < step; s++) {
+                                        out_s(is_inc ? "\tINC\tHL\n"
+                                                     : "\tDEC\tHL\n");
+                                    }
+                                    out_s("\tLD\t(_G_"); out_s(g1);
+                                    out_s("), HL\n");
+                                    k = m; continue;
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -2305,6 +2531,38 @@ static void emit_func_ir(int emit_pro)
                                 emit_store_loc(ty, off);
                                 lhs_u8 = 0; k = m; continue;
                             }
+                        } else if (step >= 1 && step <= 2 && is_post &&
+                                   !is_t_char(ty)) {
+                            int rk = off_reg_kind(off);
+                            unsigned int s;
+                            if (rk == 1) {
+                                out_s("\tLD\tH, B\n\tLD\tL, C\n");
+                                for (s = 0; s < step; s++) {
+                                    out_s(is_inc ? "\tINC\tBC\n"
+                                                 : "\tDEC\tBC\n");
+                                }
+                                k = m; continue;
+                            }
+                            if (rk == 2) {
+                                if (step == 1 && is_inc && m + 2 < s_op_cnt &&
+                                    s_fbuf[s_op_off[m]] == IR_PUSH16 &&
+                                    s_fbuf[s_op_off[m + 1]] == IR_CONST16 &&
+                                    s_fbuf[s_op_off[m + 2]] == IR_STORE_IND &&
+                                    is_t_char(s_fbuf[s_op_off[m + 2] + 1]) &&
+                                    is_hl_dead_at(m + 3)) {
+                                    unsigned int cv = fb_u16(s_op_off[m + 1] + 1);
+                                    out_s("\tLD\t(IY+0), ");
+                                    out_hex2(cv & 0xFFU);
+                                    out_s("\n\tINC\tIY\n");
+                                    k = m + 3; continue;
+                                }
+                                out_s("\tPUSH\tIY\n\tPOP\tHL\n");
+                                for (s = 0; s < step; s++) {
+                                    out_s(is_inc ? "\tINC\tIY\n"
+                                                 : "\tDEC\tIY\n");
+                                }
+                                k = m; continue;
+                            }
                         }
                     }
                 }
@@ -2358,13 +2616,21 @@ static void emit_func_ir(int emit_pro)
             }
         }
 
-        /* Pattern 4: Direct constant init/store into reg or 8-bit local */
+        /* Pattern 4: Direct constant init/store into reg or 8-bit local/glob */
         if (op == IR_CONST16 && k + 1 < s_op_cnt) {
             unsigned int cv = fb_u16(pos + 1);
-            unsigned int p1 = s_op_off[k + 1];
+            unsigned int m = k + 1;
+            unsigned int p1 = s_op_off[m];
             unsigned char op1 = s_fbuf[p1];
-            if (op1 == IR_DECL_LOC && (s_fbuf[p1 + 1] & IR_DL_INIT) &&
-                !is_t_long(s_fbuf[p1 + 2])) {
+            if (op1 == IR_NARROW &&
+                (s_fbuf[p1 + 1] == IR_T_U8 || s_fbuf[p1 + 1] == IR_T_S8) &&
+                m + 1 < s_op_cnt) {
+                m++;
+                p1 = s_op_off[m];
+                op1 = s_fbuf[p1];
+            }
+            if (m == k + 1 && op1 == IR_DECL_LOC &&
+                (s_fbuf[p1 + 1] & IR_DL_INIT) && !is_t_long(s_fbuf[p1 + 2])) {
                 unsigned char ty = s_fbuf[p1 + 2];
                 int off = (int)(short)fb_u16(p1 + 3);
                 int rk = off_reg_kind(off);
@@ -2381,10 +2647,10 @@ static void emit_func_ir(int emit_pro)
                         out_s("\tLD\tIY, "); out_hex4(mv & 0xFFFFU); out_c('\n');
                         if (s_use_ix) out_s("\tPUSH\tIY\n");
                     }
-                    lhs_u8 = 0; k += 2; continue;
+                    lhs_u8 = 0; k = m + 1; continue;
                 }
             } else if (op1 == IR_STORE_LOC && !is_t_long(s_fbuf[p1 + 1]) &&
-                       is_hl_dead_at(k + 2)) {
+                       is_hl_dead_at(m + 1)) {
                 unsigned char ty = s_fbuf[p1 + 1];
                 int off = (int)(short)fb_u16(p1 + 2);
                 int rk = off_reg_kind(off);
@@ -2393,19 +2659,26 @@ static void emit_func_ir(int emit_pro)
                     unsigned int mv = (ty == IR_T_U8 || ty == IR_T_BOOL)
                                       ? (cv & 0xFFU) : cv;
                     out_s("\tLD\tBC, "); out_hex4(mv & 0xFFFFU); out_c('\n');
-                    lhs_u8 = 0; k += 2; continue;
+                    lhs_u8 = 0; k = m + 1; continue;
                 }
                 if (rk == 2) {
                     unsigned int mv = (ty == IR_T_U8 || ty == IR_T_BOOL)
                                       ? (cv & 0xFFU) : cv;
                     out_s("\tLD\tIY, "); out_hex4(mv & 0xFFFFU); out_c('\n');
-                    lhs_u8 = 0; k += 2; continue;
+                    lhs_u8 = 0; k = m + 1; continue;
                 }
                 if (is_t_char(ty) && aoff >= -126 && aoff <= 125) {
                     out_s("\tLD\t"); emit_ix_disp(aoff); out_s(", ");
                     out_hex2(cv & 0xFFU); out_c('\n');
-                    lhs_u8 = 0; k += 2; continue;
+                    lhs_u8 = 0; k = m + 1; continue;
                 }
+            } else if (op1 == IR_STORE_GLOB && is_t_char(s_fbuf[p1 + 1]) &&
+                       is_hl_dead_at(m + 1)) {
+                fb_str(p1 + 2, s_strbuf, sizeof(s_strbuf));
+                if ((cv & 0xFFU) == 0) out_s("\tXOR\tA\n");
+                else { out_s("\tLD\tA, "); out_hex2(cv & 0xFFU); out_c('\n'); }
+                out_s("\tLD\t(_G_"); out_s(s_strbuf); out_s("), A\n");
+                k = m + 1; continue;
             }
         }
 
@@ -2473,9 +2746,11 @@ static void emit_func_ir(int emit_pro)
                     int fjp = ((bop >= IR_BOP_EQ ||
                                 (bop == IR_BOP_AND && kv <= 255)) &&
                                match_test_jp(k + 3, &jcc, &jlbl));
-                    emit_binop_const(bop, ty, kv, lhs_u8, fjp, jcc, jlbl);
+                    emit_binop_const(bop, ty, kv, prev_u8, prev_s8,
+                                     fjp, jcc, jlbl);
                     lhs_u8 = (!fjp && (ty == IR_T_U8 || ty == IR_T_BOOL) &&
                               bop >= IR_BOP_AND && bop <= IR_BOP_XOR) ? 1 : 0;
+                    lhs_s8 = 0;
                     k += fjp ? 5 : 3;
                     continue;
                 }
@@ -2526,7 +2801,7 @@ static void emit_func_ir(int emit_pro)
                     }
                 }
                 /* Z180 fast 8x8 unsigned multiply (u8 * u8 -> MLT HL!) */
-                if (bop == IR_BOP_MUL && (s_flags & IR_FLG_Z180) && lhs_u8 &&
+                if (bop == IR_BOP_MUL && (s_flags & IR_FLG_Z180) && prev_u8 &&
                     (s_fbuf[p1] == IR_LOAD_LOC || s_fbuf[p1] == IR_LOAD_GLOB) &&
                     s_fbuf[p1 + 1] == IR_T_U8) {
                     out_s("\tEX\tDE, HL\n");
@@ -2679,6 +2954,7 @@ static void emit_func_ir(int emit_pro)
             } else {
                 emit_simple_load(k);
                 if (ty == IR_T_U8 || ty == IR_T_BOOL) next_u8 = 1;
+                else if (ty == IR_T_S8) next_s8 = 1;
             }
             break;
         }
@@ -2698,8 +2974,31 @@ static void emit_func_ir(int emit_pro)
         }
         case IR_LOAD_LOC: {
             unsigned char ty = s_fbuf[pos + 1];
-            emit_load_loc(ty, (int)(short)fb_u16(pos + 2));
+            int off = (int)(short)fb_u16(pos + 2);
+            int aoff = adj_ix_off(off);
+            if (!is_t_char(ty) && !is_t_long(ty) && off_reg_kind(off) == 0 &&
+                s_use_ix && aoff >= -126 && aoff <= 125 && is_cold_slot(off)) {
+                if (k + 1 < s_op_cnt && s_fbuf[s_op_off[k + 1]] == IR_PUSH16 &&
+                    is_hl_dead_at(k + 2) &&
+                    (k + 3 >= s_op_cnt ||
+                     (s_fbuf[s_op_off[k + 3]] != IR_BINOP &&
+                      s_fbuf[s_op_off[k + 3]] != IR_STORE_IND))) {
+                    s_rt4 |= RT4_LDIXP;
+                    emit_call("__cz_ldixp");
+                    out_s("\tDB\t"); out_hex2((unsigned int)aoff & 0xFFU);
+                    out_c('\n');
+                    k++;
+                    break;
+                }
+                s_rt4 |= RT4_LDIX;
+                emit_call("__cz_ldix");
+                out_s("\tDB\t"); out_hex2((unsigned int)aoff & 0xFFU);
+                out_c('\n');
+                break;
+            }
+            emit_load_loc(ty, off);
             if (ty == IR_T_U8 || ty == IR_T_BOOL) next_u8 = 1;
+            else if (ty == IR_T_S8) next_s8 = 1;
             break;
         }
         case IR_STORE_LOC:
@@ -2709,6 +3008,8 @@ static void emit_func_ir(int emit_pro)
             emit_ind_load(s_fbuf[pos + 1]);
             if (s_fbuf[pos + 1] == IR_T_U8 || s_fbuf[pos + 1] == IR_T_BOOL) {
                 next_u8 = 1;
+            } else if (s_fbuf[pos + 1] == IR_T_S8) {
+                next_s8 = 1;
             }
             break;
         case IR_STORE_IND: {
@@ -2839,10 +3140,11 @@ static void emit_func_ir(int emit_pro)
                 out_cg_lbl(lbl); out_s(":\n");
                 next_u8 = 1;
             } else if (dst == IR_T_U8) {
-                if (!lhs_u8) out_s("\tLD\tH, 0\n");
+                if (!prev_u8) out_s("\tLD\tH, 0\n");
                 next_u8 = 1;
             } else if (dst == IR_T_S8) {
-                emit_sign_ext_l();
+                if (!prev_s8) emit_sign_ext_l();
+                next_s8 = 1;
             }
             break;
         }
@@ -2965,6 +3267,7 @@ static void emit_func_ir(int emit_pro)
             break;
         }
         lhs_u8 = next_u8;
+        lhs_s8 = next_s8;
         k++;
         if (s_ir_err || s_out.err) break;
     }
@@ -3191,7 +3494,8 @@ static int run_pass2(const char *in_path)
         "_f32_to_int _f32_to_uint _f32_to_long _f32_to_ulong "
         "_printf_float_on");
     emit_rt_ext_list(s_rt4,
-        "_~far_ld8 _~far_ld16 _~far_ld32 _~far_st8 _~far_st16 _~far_st32");
+        "_~far_ld8 _~far_ld16 _~far_ld32 _~far_st8 _~far_st16 _~far_st32 "
+        "~ent_ix ~ent_ixy ~ret_ix ~ret_ixy ~scmp_k ~ldix ~ldixp");
     if (s_need_argv) out_s("\t.EXTERN\t__cz_argv\n");
 
     out_s("\t.SECTION\tDATA\n");

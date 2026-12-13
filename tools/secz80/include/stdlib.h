@@ -45,4 +45,15 @@ void *bsearch(const void *key, const void *base, unsigned int nmemb,
 int  rand(void);
 void srand(unsigned int seed);
 
+#ifdef __CPM__
+#ifdef __SECZ80__
+#ifndef bdos
+__callee int _bdos_c(int func, int de);
+#define bdos(f, d) _bdos_c((f), (d))
+#endif
+#else
+int  bdos(int func, int de);
+#endif
+#endif
+
 #endif

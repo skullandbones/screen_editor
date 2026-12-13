@@ -9,18 +9,18 @@
 #ifdef __CPM__
 #define AS_MAX_CODE   6144
 #define AS_MAX_DATA   3072
-#define AS_MAX_SYMS   448
+#define AS_MAX_SYMS   384
 #define AS_MAX_RELS   768
 #define AS_MAX_CHUNKS 64
 #define AS_MAX_DBG    1024
 #define AS_LINE_LEN   96
 #else
-#define AS_MAX_CODE   32768
-#define AS_MAX_DATA   16384
-#define AS_MAX_SYMS   1024
-#define AS_MAX_RELS   4096
-#define AS_MAX_CHUNKS 256
-#define AS_MAX_DBG    8192
+#define AS_MAX_CODE   65536
+#define AS_MAX_DATA   32768
+#define AS_MAX_SYMS   4096
+#define AS_MAX_RELS   16384
+#define AS_MAX_CHUNKS 1024
+#define AS_MAX_DBG    16384
 #define AS_LINE_LEN   256
 #endif
 

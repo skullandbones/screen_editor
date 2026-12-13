@@ -10,9 +10,9 @@
 #define LD_FAST        __z88dk_fastcall
 #define LD_MAX_CODE    12288
 #define LD_MAX_DATA    2048
-#define LD_MAX_GSYMS   256
+#define LD_MAX_GSYMS   232
 #define LD_MAX_MSYMS   256
-#define LD_MAX_ARSYMS  64
+#define LD_MAX_ARSYMS  48
 #define LD_MAX_RELS    640
 #define LD_MAX_CHUNKS  96
 #define LD_MAX_INPUTS  12
@@ -20,12 +20,12 @@
 #else
 #define LD_FAST
 #define LD_MAX_CODE    131072
-#define LD_MAX_DATA    16384
-#define LD_MAX_GSYMS   1024
-#define LD_MAX_MSYMS   512
-#define LD_MAX_ARSYMS  512
-#define LD_MAX_RELS    4096
-#define LD_MAX_CHUNKS  512
+#define LD_MAX_DATA    32768
+#define LD_MAX_GSYMS   4096
+#define LD_MAX_MSYMS   2048
+#define LD_MAX_ARSYMS  1024
+#define LD_MAX_RELS    32768
+#define LD_MAX_CHUNKS  2048
 #define LD_MAX_INPUTS  64
 #define LD_MAX_ARCH    256
 #endif

@@ -17,46 +17,47 @@
 
 /* Table limits: generous headroom now that codegen lives in SEZCG */
 #ifdef __CPM__
-#define MAX_IDENT       18
+#define MAX_IDENT       26
 #define MAX_STR_LIT     96
-#define MAX_SYMS        96
-#define MAX_LOCALS      24
+#define MAX_SYMS        144
+#define MAX_LOCALS      32
 #define MAX_MACROS      32
 #define MAX_MACRO_POOL  256
-#define NAME_POOL_SZ    832
+#define NAME_POOL_SZ    2048
 #define MAX_STR_CAT     96
 #define MAX_STRUCTS     10
-#define MAX_FIELDS      24
+#define MAX_FIELDS      48
 #define MAX_ENUMS       16
 #define MAX_TYPEDEFS    14
 #define MAX_GOTOS       8
-#define MAX_CASES       16
+#define MAX_CASES       32
+#define MAX_PARAMS      12
 #define INC_DIR_MAX     32
 #define MAX_INC_DEPTH   1
 #define CUR_FILE_MAX    16
 #else
-#define MAX_IDENT       24
-#define MAX_STR_LIT     128
-#define MAX_SYMS        256
-#define MAX_LOCALS      64
-#define MAX_MACROS      64
-#define MAX_MACRO_POOL  2048
-#define NAME_POOL_SZ    8192
-#define MAX_STR_CAT     512
-#define MAX_STRUCTS     32
-#define MAX_FIELDS      128
-#define MAX_ENUMS       64
-#define MAX_TYPEDEFS    64
-#define MAX_GOTOS       24
-#define MAX_CASES       64
+#define MAX_IDENT       40
+#define MAX_STR_LIT     256
+#define MAX_SYMS        1024
+#define MAX_LOCALS      128
+#define MAX_MACROS      128
+#define MAX_MACRO_POOL  4096
+#define NAME_POOL_SZ    32768
+#define MAX_STR_CAT     1024
+#define MAX_STRUCTS     64
+#define MAX_FIELDS      512
+#define MAX_ENUMS       256
+#define MAX_TYPEDEFS    128
+#define MAX_GOTOS       32
+#define MAX_CASES       128
+#define MAX_PARAMS      16
 #define INC_DIR_MAX     256
-#define MAX_INC_DEPTH   3
+#define MAX_INC_DEPTH   4
 #define CUR_FILE_MAX    32
 #endif
 
 #define MAX_IF_DEPTH    8
 #define MAX_LOOP_DEPTH  8
-#define MAX_PARAMS      8
 
 /* Type encoding (16-bit packed descriptor)
  * bits 0..2  : base type (0..6)
@@ -246,8 +247,8 @@ typedef struct {
     unsigned char sclass;
     unsigned char nparams;
     unsigned char fn_flags;
-    unsigned char p_long_mask;
-    unsigned char p_flt_mask;
+    unsigned int  p_long_mask;
+    unsigned int  p_flt_mask;
     unsigned int  arr_len;
     unsigned int  arr_dim2;
 } Sym;

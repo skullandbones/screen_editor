@@ -1234,7 +1234,8 @@ static void parse_one_param(unsigned int *np, unsigned int bt,
 static void parse_func_def(Sym *fn, unsigned char fn_flags)
 {
     unsigned int np = 0, i, total_pbytes = 0, cum = 0;
-    unsigned char lmask = 0, fmask = 0, is_main = 0, ir_fnf;
+    unsigned int lmask = 0, fmask = 0;
+    unsigned char is_main = 0, ir_fnf;
     unsigned char is_bnk = g_decl_banked;
 
     lex_next();
@@ -1270,10 +1271,10 @@ static void parse_func_def(Sym *fn, unsigned char fn_flags)
 
     for (i = 0; i < np; i++) {
         if (ty_is_float(s_ptypes[i])) {
-            fmask |= (unsigned char)(1U << i);
+            if (i < 16) fmask |= (1U << i);
             total_pbytes += 4;
         } else if (ty_is_long(s_ptypes[i]) || ty_is_far_ptr(s_ptypes[i])) {
-            lmask |= (unsigned char)(1U << i);
+            if (i < 16) lmask |= (1U << i);
             total_pbytes += 4;
         } else {
             total_pbytes += 2;

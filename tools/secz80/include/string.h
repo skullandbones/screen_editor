@@ -10,7 +10,7 @@
 
 unsigned int __fastcall strlen(const char *s);
 __callee char *strcpy(char *dst, const char *src);
-char *strncpy(char *dst, const char *src, unsigned int n);
+__callee char *strncpy(char *dst, const char *src, unsigned int n);
 __callee char *strcat(char *dst, const char *src);
 char *strncat(char *dst, const char *src, unsigned int n);
 __callee int   strcmp(const char *a, const char *b);

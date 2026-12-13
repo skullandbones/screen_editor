@@ -72,6 +72,7 @@
 /* IR_CALL call_fl flags */
 #define IR_CF_VARARG    0x01
 #define IR_CF_CALLEE    0x02
+#define IR_CF_FASTCALL  0x04
 
 /* Symbol relocation kinds in IR_DATA_SYM */
 #define IR_DSYM_STR     0   /* DW _S<id> */

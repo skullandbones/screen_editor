@@ -28,6 +28,13 @@
 #define BDOS_SETUSR     32
 #define BDOS_WRITERND   34
 
+#ifdef __SECZ80__
+#ifndef bdos
+__callee int _bdos_c(int fn, int de);
+#define bdos(f, d) _bdos_c((f), (d))
+#endif
+#else
 int bdos(int fn, int de);
+#endif
 
 #endif

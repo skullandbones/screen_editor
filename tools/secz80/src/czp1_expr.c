@@ -139,16 +139,46 @@ unsigned int new_label(void)
     return ++g_next_label;
 }
 
-/* Streaming string literal emitter (zero fixed pool limit on CP/M) */
+/* Streaming string literal emitter with intra-module short-string dedup */
+#ifdef __CPM__
+#define STR_DEDUP_MAX   16
+#define STR_DEDUP_LEN   24
+#else
+#define STR_DEDUP_MAX   256
+#define STR_DEDUP_LEN   48
+#endif
+static unsigned int s_sd_cnt = 0;
+static unsigned int s_sd_id[STR_DEDUP_MAX];
+static unsigned char s_sd_len[STR_DEDUP_MAX];
+static char s_sd_txt[STR_DEDUP_MAX][STR_DEDUP_LEN];
+
 void str_pool_reset(void)
 {
     s_str_count = 0;
+    s_sd_cnt = 0;
     s_last_sid = -1;
 }
 
 static int emit_str_lit(const char *buf, unsigned int len)
 {
-    unsigned int id = s_str_count++;
+    unsigned int id, i, j;
+    if (len <= STR_DEDUP_LEN) {
+        for (i = 0; i < s_sd_cnt; i++) {
+            if ((unsigned int)s_sd_len[i] == len) {
+                for (j = 0; j < len; j++) {
+                    if (s_sd_txt[i][j] != buf[j]) break;
+                }
+                if (j == len) return (int)s_sd_id[i];
+            }
+        }
+    }
+    id = s_str_count++;
+    if (len <= STR_DEDUP_LEN && s_sd_cnt < STR_DEDUP_MAX) {
+        s_sd_id[s_sd_cnt] = id;
+        s_sd_len[s_sd_cnt] = (unsigned char)len;
+        for (j = 0; j < len; j++) s_sd_txt[s_sd_cnt][j] = buf[j];
+        s_sd_cnt++;
+    }
     ir_raw_u8(IR_STR_DEF);
     ir_raw_u16(id);
     ir_raw_u16(len);
@@ -653,11 +683,13 @@ static unsigned int parse_call(const char *name, Sym *s)
                 if (s->p_flt_mask & 1U) ir_convert_val(TY_FLOAT, at);
                 else if (s->p_long_mask & 1U) ir_convert_val(TY_LONG, at);
                 else if (ty_is_float(at)) ir_convert_val(TY_INT, at);
-            } else if (s && arg_idx < 8 && (s->p_flt_mask & (1U << arg_idx))) {
+            } else if (s && arg_idx < 16 &&
+                       (s->p_flt_mask & (1U << arg_idx))) {
                 ir_convert_val(TY_FLOAT, at);
                 ir_emit_op(IR_PUSH32);
                 pbytes += 4;
-            } else if (s && arg_idx < 8 && (s->p_long_mask & (1U << arg_idx))) {
+            } else if (s && arg_idx < 16 &&
+                       (s->p_long_mask & (1U << arg_idx))) {
                 ir_convert_val(TY_LONG, at);
                 ir_emit_op(IR_PUSH32);
                 pbytes += 4;
@@ -685,7 +717,8 @@ static unsigned int parse_call(const char *name, Sym *s)
     if (s && s->sclass == SC_BUILTIN) ir_builtin_ref(name);
     if (!g_no_emit) {
         unsigned char cfl = (unsigned char)((is_va ? IR_CF_VARARG : 0) |
-                            ((is_cal && pbytes) ? IR_CF_CALLEE : 0));
+                            ((is_cal && pbytes) ? IR_CF_CALLEE : 0) |
+                            (is_fc ? IR_CF_FASTCALL : 0));
         if (need_ffmt) ir_emit_op(IR_FLT_FMT);
         ir_u8(IR_CALL);
         ir_str(name);
