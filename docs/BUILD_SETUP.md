@@ -33,6 +33,7 @@ experiment/
 │   ├── z88dk/                      # Z80 assembler & C cross-compiler
 │   ├── romwbw_src/                 # RomWBW firmware, diskdefs & cpmtools
 │   ├── rc2014_emu/                 # RC2014 hardware emulator
+│   ├── apc_control/                # APC AP7920 PDU scripts (RC2014 HIL)
 │   ├── zesarux/                    # ZX Spectrum Next emulator
 │   ├── fake_libs/                  # Headless library stubs for ZEsarUX
 │   ├── gfortran/                   # GNU Fortran compiler & wrappers
@@ -322,6 +323,40 @@ Python helpers (`tests/test_next_targets.py`, `tools/populate_next_disk.py`,
 `tests/test_fatfs_vfs.py`, `tests/test_fattest_enhanced.py`) automatically
 discover `tools/mtools/usr/bin` and `tools/dosfstools/usr/sbin` when those
 binaries are absent from the system `PATH`.
+
+### 3.5 APC AP7920 PDU Control Scripts (`tools/apc_control/`, Optional for HIL)
+
+Automated physical RC2014 HIL suites (`tests/hil/`) use
+`tests/hil/pdu_manager.py` to power-cycle the RC2014 test rig via an APC
+AP7920 Switched Rack PDU (`192.168.1.105`). The controller scripts live in a
+separate zero-dependency Python 3 repository on Colossus (`apc_control.git`):
+
+```bash
+cd tools
+git clone ssh://git@192.168.1.53:2223/git_repos/apc_control.git apc_control
+
+# Run offline SNMPv1 codec unit tests
+python3 -m unittest discover -s apc_control -p "test_*.py"
+
+# Query PDU status (requires LAN reachability to 192.168.1.105)
+python3 apc_control/apc_ctl.py status
+```
+
+`tests/hil/pdu_manager.py` probes for `apc_ctl.py` in priority order:
+1. `APC_CTL_DIR` (direct directory containing `apc_ctl.py`).
+2. `$TOOLS_DIR/apc_control` or `$TOOL_DIR/apc_control`.
+3. `<ancestor>/tools/apc_control` at depths 3, 4, or 5 above
+   `tests/hil/pdu_manager.py` (for example, `experiment/tools/apc_control`).
+   Cloning into `<repo_root>/tools/apc_control` (depth 2) is not
+   auto-discovered without setting `APC_CTL_DIR` or `TOOLS_DIR`.
+4. Static fallback paths (`/home/ai_user/projects/experiment/tools/apc_control`
+   and legacy host paths).
+
+On standalone HIL hosts (such as a Raspberry Pi 5), either place the clone in
+`<parent_of_screen_editor>/tools/apc_control` or export
+`APC_CTL_DIR=/path/to/apc_control`. PDU connection overrides (`APC_HOST`,
+`APC_SNMP_PORT`, `APC_READ_COMMUNITY`, `APC_WRITE_COMMUNITY`) are documented
+in `apc_control/README.md`.
 
 ---
 

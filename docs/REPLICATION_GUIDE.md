@@ -86,6 +86,7 @@ The complete development stack is verified against these tool versions:
 | **Antigravity** | `2.19.1` | Agentic AI coding environment |
 | **`z88dk-z80asm`** | `v2.4+` (`b9b1d45`) | Z80 Macro Assembler (z88dk/z88dk) |
 | **`rc2014` Emulator** | Master (`b145b90`) | RC2014 hardware emulator |
+| **`apc_control`** | `main` (`22cde89`) | APC AP7920 PDU scripts (RC2014 HIL) |
 | **RomWBW** | `v3.6.0` (2026-03-28) | RC2014 ROM and master disk images |
 | **`cpmtools`** | RomWBW bundle | `cpmcp` / `cpmrm` disk utilities |
 | **`mtools`** | `4.0.43` | FAT16/32 SD/MMC tools (`mcopy`, `mdir`, `mtype`) |
@@ -146,7 +147,7 @@ git config core.hooksPath .githooks
 
 ## 4. Bootstrapping Toolchains in `tools/`
 
-Return to `~/experiment` to set up the four core external tool components:
+Return to `~/experiment` to set up the external tool components:
 
 ```bash
 cd ~/experiment/tools
@@ -247,6 +248,44 @@ mkdir -p cpmtools
 cp romwbw_src/Tools/cpmtools/diskdefs cpmtools/diskdefs
 export DISKDEFS="$HOME/experiment/tools/cpmtools/diskdefs"
 ```
+
+### 4.5 APC AP7920 PDU Control Scripts (`apc_control`, Optional for HIL)
+
+Physical RC2014 Hardware-in-the-Loop (HIL) tests (`tests/hil/`) control AC
+power cycling on the APC AP7920 Switched Rack PDU (`192.168.1.105`) through a
+separate zero-dependency Python 3 repository (`apc_control`, standard library
+only). Clone it into `tools/apc_control`:
+
+```bash
+git clone ssh://git@192.168.1.53:2223/git_repos/apc_control.git apc_control
+
+# Verify SNMPv1 unit tests (no PDU required)
+python3 -m unittest discover -s apc_control -p "test_*.py"
+
+# Query live PDU load and outlet states (requires lab LAN access)
+python3 apc_control/apc_ctl.py status
+```
+
+`tests/hil/pdu_manager.py` resolves `apc_ctl.py` automatically in this order:
+1. `APC_CTL_DIR` environment variable (direct path containing `apc_ctl.py`).
+2. `$TOOLS_DIR/apc_control` or `$TOOL_DIR/apc_control`.
+3. `<ancestor>/tools/apc_control` at depths 3, 4, or 5 above
+   `tests/hil/pdu_manager.py` (for example, `~/experiment/tools/apc_control`).
+   Note that `<repo_root>/tools/apc_control` is depth 2 and requires exporting
+   `APC_CTL_DIR` or `TOOLS_DIR`.
+4. Static fallback paths (`/home/ai_user/projects/experiment/tools/apc_control`
+   and legacy host paths).
+
+If cloning outside `~/experiment/tools/apc_control` (such as on a standalone
+Raspberry Pi HIL runner), export `APC_CTL_DIR`:
+
+```bash
+export APC_CTL_DIR=/path/to/apc_control
+```
+
+Optional runtime overrides supported by `apc_ctl.py`: `APC_HOST` (default
+`192.168.1.105`), `APC_SNMP_PORT` (`161`), `APC_READ_COMMUNITY` (`public`),
+and `APC_WRITE_COMMUNITY` (`private`).
 
 ---
 
