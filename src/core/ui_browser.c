@@ -868,6 +868,8 @@ static uint8_t s_rbs_grid_rows, s_rbs_file_rows, s_rbs_prompt_rows;
 static uint8_t s_rbs_body_rows, s_rbs_r, s_rbs_col, s_rbs_srow, s_rbs_tlen;
 static uint8_t s_rbs_tspaces, s_rbs_idx, s_rbs_target;
 static int s_rbs_avail;
+static const char *s_ubw_op_str;
+static const char *s_ubw_prompt_txt;
 #ifdef __CPM__
 static char *s_rbs_p;
 #endif
@@ -1309,8 +1311,8 @@ static int browser_handle_enter(int mode, char *selected_filename,
     strncpy(selected_filename, s_in_buf, max_len - 1);
     selected_filename[max_len - 1] = '\0';
     return 1;
-#endif
 }
+#endif
 
 #ifdef __CPM__
 static int s_rho_i;
@@ -1806,8 +1808,6 @@ static void browser_cpm_copy(void)
 #endif
 
 static uint8_t s_ubw_splash, s_ubw_need_render, s_ubw_new_idx, s_ubw_in_len;
-static const char *s_ubw_op_str;
-static const char *s_ubw_prompt_txt;
 static int s_ubw_k, s_ubw_res;
 #ifdef __CPM__
 static char *s_ubw_slash;

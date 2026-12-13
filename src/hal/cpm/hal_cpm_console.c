@@ -16,7 +16,11 @@
 #include "../../include/ui.h"
 #include "../../include/hal.h"
 
+#ifdef __SECZ80__
+static void bios_conout(char c) __naked
+#else
 static void bios_conout(char c)
+#endif
 {
 #asm
     pop hl

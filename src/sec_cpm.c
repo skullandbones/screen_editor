@@ -94,10 +94,12 @@ int main(int argc, char **argv)
     hal_console_puts("\r\nExiting SE.COM. Returned to CP/M.\r\n");
 clean_exit_sp:
     bdos(32, s_orig_cpm_user);
+#ifndef __SECZ80__
 #asm
     extern __restore_sp_onexit
     ld sp, (__restore_sp_onexit + 1)
     ret
 #endasm
+#endif
     return 0;
 }

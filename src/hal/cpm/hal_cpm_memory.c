@@ -94,7 +94,11 @@ ramdrv_loop:
     jr nz, ramdrv_next
     ld a, c
     add a, 'A'
+#ifdef __SECZ80__
+    ld (_G_g_ramdrive_char), a
+#else
     ld (_g_ramdrive_char), a
+#endif
     jr no_ramdrv
 ramdrv_next:
     inc c
@@ -203,6 +207,26 @@ static void hbios_do_copy_2(void)
 
 void hbios_do_copy_len(void)
 {
+#ifdef __SECZ80__
+#asm
+    push ix
+    push iy
+    ld a, (_G_g_hbios_dst_bank)
+    ld d, a
+    ld a, (_G_g_hbios_src_bank)
+    ld e, a
+    ld hl, (_G_g_hbios_len_tmp)
+    ld b, 0F4h
+    rst 08h
+
+    ld hl, (_G_g_hbios_src_addr)
+    ld de, (_G_g_hbios_dst_addr)
+    ld b, 0F5h
+    rst 08h
+    pop iy
+    pop ix
+#endasm
+#else
 #asm
     push ix
     push iy
@@ -221,6 +245,7 @@ void hbios_do_copy_len(void)
     pop iy
     pop ix
 #endasm
+#endif
 }
 
 static void hal_dir_setup_far(uint8_t idx)
@@ -508,6 +533,7 @@ void host_c_cfg_close(void)
     bdos(26, DEFAULT_DMA);
 }
 
+#ifndef __SECZ80__
 void plugin_tramp_dummy_anchor(void)
 {
 #asm
@@ -1009,3 +1035,4 @@ hfec_no_cy:
     pop ix
 #endasm
 }
+#endif

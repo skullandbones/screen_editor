@@ -80,6 +80,45 @@ uint8_t g_cpm_probe_drv;
 int hal_cpm_drive_exists(char drive)
 {
     g_cpm_probe_drv = (uint8_t)(drive - 'A');
+#ifdef __SECZ80__
+#asm
+    push ix
+    push iy
+    ld a, (_G_g_cpm_probe_drv)
+    cp 16
+    jr nc, cpm_drv_no
+    ld b, a
+    ld hl, (0001h)
+    ld de, 0018h
+    add hl, de
+    push hl
+    ld c, b
+    ld e, 0
+    call cpm_seldsk_jp
+    ld a, h
+    or l
+    pop hl
+    push af
+    push hl
+    ld c, 25
+    call 0005h
+    ld c, a
+    ld e, 1
+    pop hl
+    call cpm_seldsk_jp
+    pop af
+    jr z, cpm_drv_no
+    ld hl, 1
+    jr cpm_drv_done
+cpm_seldsk_jp:
+    jp (hl)
+cpm_drv_no:
+    ld hl, 0
+cpm_drv_done:
+    pop iy
+    pop ix
+#endasm
+#else
 #asm
     push ix
     push iy
@@ -117,6 +156,7 @@ cpm_drv_done:
     pop iy
     pop ix
 #endasm
+#endif
 }
 
 static void cpm_enter_du(char drive, uint8_t user, const char *name)
