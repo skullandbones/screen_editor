@@ -1,0 +1,751 @@
+; io_vfmt.asm - Shared formatted output core for printf/fprintf/sprintf/snprintf
+; Entry: HL=fmt, DE=va_list (points above 1st vararg), BC=emit_fn(A=char)
+; Returns: HL = total chars emitted (including truncated snprintf chars)
+; Supports: %c %s %d %i %u %x %X %o %p %ld %li %lu %lx %lX %lo %% %f(opt-in)
+; Flags: '-' '0' '+' ' '  Width: num or '*'  Precision: .num or .*  Mods: l h
+	.SECTION	CODE
+	.PUBLIC	__cz_vfmt
+	.PUBLIC	_G___cz_ffmt
+	.EXTERN	__cz_udiv16
+	.EXTERN	__cz_ludiv
+	.EXTERN	__cz_lneg
+	.EXTERN	_CZ_LREM
+	.EXTERN	__cz_call_hl
+
+__cz_vfmt:
+	PUSH	IX
+	LD	(VF_FMT), HL
+	LD	(VF_ARG), DE
+	LD	(VF_EFN), BC
+	LD	HL, 0
+	LD	(VF_CNT), HL
+
+VF_LOOP:
+	CALL	VF_GETC
+	OR	A
+	JP	Z, VF_DONE
+	CP	25H
+	JR	Z, VF_SPEC
+	CALL	VF_EMIT
+	JR	VF_LOOP
+
+VF_SPEC:
+	XOR	A
+	LD	(VF_FLG), A
+	LD	(VF_WID), A
+	LD	(VF_PRC), A
+	LD	(VF_SGN), A
+
+; Parse flags: '-' (b0), '0' (b1), '+' (b5), ' ' (b6)
+VF_FLG_LP:
+	CALL	VF_GETC
+	CP	2DH
+	JR	Z, VF_F_LT
+	CP	30H
+	JR	Z, VF_F_ZR
+	CP	2BH
+	JR	Z, VF_F_PL
+	CP	20H
+	JR	Z, VF_F_SP
+	JR	VF_WID_CHK
+VF_F_LT:
+	LD	A, (VF_FLG)
+	OR	01H
+	LD	(VF_FLG), A
+	JR	VF_FLG_LP
+VF_F_ZR:
+	LD	A, (VF_FLG)
+	OR	02H
+	LD	(VF_FLG), A
+	JR	VF_FLG_LP
+VF_F_PL:
+	LD	A, (VF_FLG)
+	OR	20H
+	LD	(VF_FLG), A
+	JR	VF_FLG_LP
+VF_F_SP:
+	LD	A, (VF_FLG)
+	OR	40H
+	LD	(VF_FLG), A
+	JR	VF_FLG_LP
+
+; Parse width: '*' or decimal digits
+VF_WID_CHK:
+	CP	2AH
+	JR	NZ, VF_WID_DIG
+	CALL	VF_NEXT16
+	BIT	7, H
+	JR	Z, VF_WST_P
+	LD	A, (VF_FLG)
+	OR	01H
+	LD	(VF_FLG), A
+	XOR	A
+	SUB	L
+	LD	L, A
+VF_WST_P:
+	LD	A, L
+	LD	(VF_WID), A
+	CALL	VF_GETC
+	JR	VF_PRC_CHK
+VF_WID_LP:
+	CALL	VF_GETC
+VF_WID_DIG:
+	CP	30H
+	JR	C, VF_PRC_CHK
+	CP	3AH
+	JR	NC, VF_PRC_CHK
+	SUB	30H
+	LD	B, A
+	LD	A, (VF_WID)
+	LD	C, A
+	ADD	A, A
+	ADD	A, A
+	ADD	A, C
+	ADD	A, A
+	ADD	A, B
+	LD	(VF_WID), A
+	JR	VF_WID_LP
+
+; Optional '.' precision (b7)
+VF_PRC_CHK:
+	CP	2EH
+	JR	NZ, VF_MOD_CHK
+	LD	A, (VF_FLG)
+	OR	80H
+	LD	(VF_FLG), A
+	CALL	VF_GETC
+	CP	2AH
+	JR	NZ, VF_PRC_DIG
+	CALL	VF_NEXT16
+	BIT	7, H
+	JR	Z, VF_PST_P
+	LD	A, (VF_FLG)
+	AND	7FH
+	LD	(VF_FLG), A
+	JR	VF_PST_N
+VF_PST_P:
+	LD	A, L
+	LD	(VF_PRC), A
+VF_PST_N:
+	CALL	VF_GETC
+	JR	VF_MOD_CHK
+VF_PRC_LP:
+	CALL	VF_GETC
+VF_PRC_DIG:
+	CP	30H
+	JR	C, VF_MOD_CHK
+	CP	3AH
+	JR	NC, VF_MOD_CHK
+	SUB	30H
+	LD	B, A
+	LD	A, (VF_PRC)
+	LD	C, A
+	ADD	A, A
+	ADD	A, A
+	ADD	A, C
+	ADD	A, A
+	ADD	A, B
+	LD	(VF_PRC), A
+	JR	VF_PRC_LP
+
+; Optional 'l'/'L' (b2) or 'h' length modifier
+VF_MOD_CHK:
+	CP	6CH
+	JR	Z, VF_SET_L
+	CP	4CH
+	JR	Z, VF_SET_L
+	CP	68H
+	JR	NZ, VF_DISP
+	CALL	VF_GETC
+	JR	VF_DISP
+VF_SET_L:
+	LD	A, (VF_FLG)
+	OR	04H
+	LD	(VF_FLG), A
+	CALL	VF_GETC
+
+VF_DISP:
+	OR	A
+	JP	Z, VF_DONE
+	CP	25H
+	JR	Z, VF_PCT
+	CP	63H
+	JR	Z, VF_CHAR
+	CP	73H
+	JP	Z, VF_STR
+	CP	64H
+	JP	Z, VF_SDEC
+	CP	69H
+	JP	Z, VF_SDEC
+	CP	75H
+	JP	Z, VF_UDEC
+	CP	6FH
+	JP	Z, VF_OCT
+	CP	78H
+	JP	Z, VF_LHEX
+	CP	58H
+	JP	Z, VF_UHEX
+	CP	70H
+	JP	Z, VF_PTR
+	CP	66H
+	JP	Z, VF_FLT
+	CP	46H
+	JP	Z, VF_FLT
+; Unknown specifier: emit '%' then char
+	PUSH	AF
+	LD	A, 25H
+	CALL	VF_EMIT
+	POP	AF
+	CALL	VF_EMIT
+	JP	VF_LOOP
+
+VF_PCT:
+	LD	A, 25H
+	CALL	VF_EMIT
+	JP	VF_LOOP
+
+VF_CHAR:
+	CALL	VF_NEXT16
+	LD	A, L
+	LD	(VF_BUF), A
+	LD	A, 1
+	LD	(VF_LEN), A
+	LD	A, (VF_FLG)
+	AND	01H
+	LD	(VF_FLG), A
+	JP	VF_EMIT_NUM
+
+VF_STR:
+	CALL	VF_NEXT16
+	LD	A, H
+	OR	L
+	JR	NZ, VF_STR_OK
+	LD	HL, VF_NULL_S
+VF_STR_OK:
+	LD	A, (VF_FLG)
+	BIT	7, A
+	JR	NZ, VF_STR_WP
+	LD	A, (VF_WID)
+	OR	A
+	JR	NZ, VF_STR_WP
+; Fast unpadded, untruncated string
+VF_STR_RAW:
+	LD	A, (HL)
+	OR	A
+	JP	Z, VF_LOOP
+	CALL	VF_EMIT
+	INC	HL
+	JR	VF_STR_RAW
+
+; Width/precision formatted string
+VF_STR_WP:
+	PUSH	HL
+	LD	B, 0
+	LD	C, 255
+	LD	A, (VF_FLG)
+	BIT	7, A
+	JR	Z, VF_SLEN
+	LD	A, (VF_PRC)
+	LD	C, A
+VF_SLEN:
+	LD	A, B
+	CP	C
+	JR	Z, VF_SLEN_DN
+	LD	A, (HL)
+	OR	A
+	JR	Z, VF_SLEN_DN
+	INC	HL
+	INC	B
+	JR	VF_SLEN
+VF_SLEN_DN:
+	LD	A, B
+	LD	(VF_LEN), A
+	LD	A, (VF_WID)
+	SUB	B
+	JR	NC, VF_SPAD_OK
+	XOR	A
+VF_SPAD_OK:
+	LD	C, A
+	LD	A, (VF_FLG)
+	BIT	0, A
+	JR	NZ, VF_S_LEFT
+	LD	A, C
+	CALL	VF_SPACES
+	POP	HL
+	LD	A, (VF_LEN)
+	CALL	VF_EMIT_N
+	JP	VF_LOOP
+VF_S_LEFT:
+	POP	HL
+	LD	A, (VF_LEN)
+	CALL	VF_EMIT_N
+	LD	A, C
+	CALL	VF_SPACES
+	JP	VF_LOOP
+
+VF_EMIT_N:
+	OR	A
+	RET	Z
+	LD	B, A
+VF_EN_LP:
+	LD	A, (HL)
+	CALL	VF_EMIT
+	INC	HL
+	DJNZ	VF_EN_LP
+	RET
+
+VF_SDEC:
+	LD	A, (VF_FLG)
+	BIT	2, A
+	JR	NZ, VF_SDEC32
+	CALL	VF_NEXT16
+	BIT	7, H
+	JR	Z, VF_SD16_P
+	LD	A, 2DH
+	LD	(VF_SGN), A
+	XOR	A
+	SUB	L
+	LD	L, A
+	SBC	A, A
+	SUB	H
+	LD	H, A
+	JR	VF_SD16_G
+VF_SD16_P:
+	CALL	VF_POS_SGN
+VF_SD16_G:
+	LD	A, 10
+	JP	VF_U16_BASE
+
+VF_SDEC32:
+	CALL	VF_NEXT32
+	BIT	7, D
+	JR	Z, VF_SD32_P
+	LD	A, 2DH
+	LD	(VF_SGN), A
+	CALL	__cz_lneg
+	JR	VF_SD32_G
+VF_SD32_P:
+	CALL	VF_POS_SGN
+VF_SD32_G:
+	LD	A, 10
+	JP	VF_U32_BASE
+
+VF_POS_SGN:
+	LD	A, (VF_FLG)
+	BIT	5, A
+	JR	Z, VF_PS_SP
+	LD	A, 2BH
+	LD	(VF_SGN), A
+	RET
+VF_PS_SP:
+	BIT	6, A
+	RET	Z
+	LD	A, 20H
+	LD	(VF_SGN), A
+	RET
+
+VF_UDEC:
+	LD	A, 10
+	JR	VF_U_DISP
+VF_OCT:
+	LD	A, 8
+	JR	VF_U_DISP
+VF_UHEX:
+	LD	A, (VF_FLG)
+	OR	08H
+	LD	(VF_FLG), A
+VF_LHEX:
+	LD	A, 16
+VF_U_DISP:
+	LD	(VF_BASE), A
+	LD	A, (VF_FLG)
+	BIT	2, A
+	JR	NZ, VF_U_32
+	CALL	VF_NEXT16
+	LD	A, (VF_BASE)
+	JP	VF_U16_BASE
+VF_U_32:
+	CALL	VF_NEXT32
+	LD	A, (VF_BASE)
+	JP	VF_U32_BASE
+
+VF_PTR:
+	LD	A, 30H
+	CALL	VF_EMIT
+	LD	A, 78H
+	CALL	VF_EMIT
+	CALL	VF_NEXT16
+	LD	A, 0AH
+	LD	(VF_FLG), A
+	LD	A, 4
+	LD	(VF_WID), A
+	LD	A, 16
+	JP	VF_U16_BASE
+
+; Opt-in %f: call (*_G___cz_ffmt)(val32, prec, width, flags, emit)
+VF_FLT:
+	CALL	VF_NEXT32
+	LD	BC, (_G___cz_ffmt)
+	LD	A, B
+	OR	C
+	JR	NZ, VF_FLT_GO
+	LD	HL, VF_FLT_S
+	JP	VF_STR_RAW
+VF_FLT_GO:
+	PUSH	DE
+	PUSH	HL
+	LD	A, (VF_FLG)
+	BIT	7, A
+	JR	NZ, VF_FLT_PR
+	LD	HL, 0FFFFH
+	JR	VF_FLT_P2
+VF_FLT_PR:
+	LD	A, (VF_PRC)
+	LD	L, A
+	LD	H, 0
+VF_FLT_P2:
+	PUSH	HL
+	LD	A, (VF_WID)
+	LD	L, A
+	LD	H, 0
+	PUSH	HL
+	LD	A, (VF_FLG)
+	LD	L, A
+	LD	H, 0
+	PUSH	HL
+	LD	HL, VF_C_EMIT
+	PUSH	HL
+	LD	HL, (_G___cz_ffmt)
+	CALL	__cz_call_hl
+	LD	HL, 12
+	ADD	HL, SP
+	LD	SP, HL
+	JP	VF_LOOP
+
+; C-callable void emit(int c) adapter for float hook
+VF_C_EMIT:
+	POP	DE
+	POP	HL
+	PUSH	HL
+	PUSH	DE
+	LD	A, L
+	JP	VF_EMIT
+
+; Convert unsigned 16-bit HL in base A (8, 10, 16) into VF_BUF (LSB first)
+VF_U16_BASE:
+	LD	(VF_BASE), A
+	LD	A, H
+	OR	L
+	JR	NZ, VF_U16_NZ
+	LD	A, (VF_FLG)
+	BIT	7, A
+	JR	Z, VF_U16_Z1
+	LD	A, (VF_PRC)
+	OR	A
+	JR	NZ, VF_U16_Z1
+	XOR	A
+	LD	(VF_LEN), A
+	JP	VF_EMIT_NUM
+VF_U16_Z1:
+	LD	A, 30H
+	LD	(VF_BUF), A
+	LD	A, 1
+	LD	(VF_LEN), A
+	JP	VF_EMIT_NUM
+VF_U16_NZ:
+	LD	DE, VF_BUF
+	LD	(VF_BPTR), DE
+	XOR	A
+	LD	(VF_LEN), A
+VF_U16_LP:
+	LD	A, H
+	OR	L
+	JP	Z, VF_EMIT_NUM
+	EX	DE, HL
+	LD	A, (VF_BASE)
+	LD	L, A
+	LD	H, 0
+	CALL	__cz_udiv16
+	LD	A, E
+	CALL	VF_DIG_CH
+	PUSH	HL
+	LD	HL, (VF_BPTR)
+	LD	(HL), A
+	INC	HL
+	LD	(VF_BPTR), HL
+	LD	A, (VF_LEN)
+	INC	A
+	LD	(VF_LEN), A
+	POP	HL
+	JR	VF_U16_LP
+
+; Convert unsigned 32-bit DE:HL in base A (8, 10, 16) into VF_BUF
+VF_U32_BASE:
+	LD	(VF_BASE), A
+	LD	A, H
+	OR	L
+	OR	D
+	OR	E
+	JR	NZ, VF_U32_NZ
+	LD	A, (VF_FLG)
+	BIT	7, A
+	JR	Z, VF_U32_Z1
+	LD	A, (VF_PRC)
+	OR	A
+	JR	NZ, VF_U32_Z1
+	XOR	A
+	LD	(VF_LEN), A
+	JP	VF_EMIT_NUM
+VF_U32_Z1:
+	LD	A, 30H
+	LD	(VF_BUF), A
+	LD	A, 1
+	LD	(VF_LEN), A
+	JP	VF_EMIT_NUM
+VF_U32_NZ:
+	PUSH	HL
+	LD	HL, VF_BUF
+	LD	(VF_BPTR), HL
+	XOR	A
+	LD	(VF_LEN), A
+	POP	HL
+VF_U32_LP:
+	LD	A, H
+	OR	L
+	OR	D
+	OR	E
+	JP	Z, VF_EMIT_NUM
+	PUSH	DE
+	PUSH	HL
+	LD	DE, 0
+	LD	A, (VF_BASE)
+	LD	L, A
+	LD	H, 0
+	CALL	__cz_ludiv
+	LD	A, (_CZ_LREM)
+	CALL	VF_DIG_CH
+	PUSH	HL
+	LD	HL, (VF_BPTR)
+	LD	(HL), A
+	INC	HL
+	LD	(VF_BPTR), HL
+	LD	A, (VF_LEN)
+	INC	A
+	LD	(VF_LEN), A
+	POP	HL
+	JR	VF_U32_LP
+
+; Emit VF_BUF with sign, precision zeros, width, and alignment
+VF_EMIT_NUM:
+	XOR	A
+	LD	(VF_PZR), A
+	LD	A, (VF_FLG)
+	BIT	7, A
+	JR	Z, VF_EN_NP
+; Precision disables '0' flag on integer conversions
+	AND	0FDH
+	LD	(VF_FLG), A
+	LD	A, (VF_LEN)
+	LD	B, A
+	LD	A, (VF_PRC)
+	SUB	B
+	JR	C, VF_EN_NP
+	LD	(VF_PZR), A
+VF_EN_NP:
+	LD	A, (VF_LEN)
+	LD	HL, VF_PZR
+	ADD	A, (HL)
+	LD	B, A
+	LD	A, (VF_SGN)
+	OR	A
+	JR	Z, VF_EN_NS
+	INC	B
+VF_EN_NS:
+	LD	A, (VF_WID)
+	SUB	B
+	JR	NC, VF_EN_PD
+	XOR	A
+VF_EN_PD:
+	LD	C, A
+	LD	A, (VF_FLG)
+	BIT	0, A
+	JR	NZ, VF_EN_LT
+	BIT	1, A
+	JR	NZ, VF_EN_ZR
+; Right-justified with spaces
+	LD	A, C
+	CALL	VF_SPACES
+	CALL	VF_EMIT_SGN
+	LD	A, (VF_PZR)
+	CALL	VF_ZEROS
+	CALL	VF_EMIT_DIG
+	JP	VF_LOOP
+; Right-justified with leading zeros after sign
+VF_EN_ZR:
+	CALL	VF_EMIT_SGN
+	LD	A, C
+	CALL	VF_ZEROS
+	CALL	VF_EMIT_DIG
+	JP	VF_LOOP
+; Left-justified with trailing spaces
+VF_EN_LT:
+	CALL	VF_EMIT_SGN
+	LD	A, (VF_PZR)
+	CALL	VF_ZEROS
+	CALL	VF_EMIT_DIG
+	LD	A, C
+	CALL	VF_SPACES
+	JP	VF_LOOP
+
+VF_EMIT_SGN:
+	LD	A, (VF_SGN)
+	OR	A
+	RET	Z
+	JP	VF_EMIT
+
+VF_EMIT_DIG:
+	LD	A, (VF_LEN)
+	OR	A
+	RET	Z
+	LD	B, A
+	LD	E, A
+	LD	D, 0
+	LD	HL, VF_BUF
+	ADD	HL, DE
+VF_ED_LP:
+	DEC	HL
+	LD	A, (HL)
+	CALL	VF_EMIT
+	DJNZ	VF_ED_LP
+	RET
+
+VF_SPACES:
+	OR	A
+	RET	Z
+	LD	B, A
+VF_SP_LP:
+	LD	A, 20H
+	CALL	VF_EMIT
+	DJNZ	VF_SP_LP
+	RET
+
+VF_ZEROS:
+	OR	A
+	RET	Z
+	LD	B, A
+VF_ZR_LP:
+	LD	A, 30H
+	CALL	VF_EMIT
+	DJNZ	VF_ZR_LP
+	RET
+
+VF_DIG_CH:
+	CP	10
+	JR	C, VF_DC_DEC
+	LD	B, A
+	LD	A, (VF_FLG)
+	BIT	3, A
+	LD	A, B
+	JR	NZ, VF_DC_UP
+	ADD	A, 57H
+	RET
+VF_DC_UP:
+	ADD	A, 37H
+	RET
+VF_DC_DEC:
+	ADD	A, 30H
+	RET
+
+VF_GETC:
+	LD	HL, (VF_FMT)
+	LD	A, (HL)
+	INC	HL
+	LD	(VF_FMT), HL
+	RET
+
+VF_NEXT16:
+	LD	HL, (VF_ARG)
+	DEC	HL
+	DEC	HL
+	LD	(VF_ARG), HL
+	LD	E, (HL)
+	INC	HL
+	LD	D, (HL)
+	EX	DE, HL
+	RET
+
+VF_NEXT32:
+	LD	HL, (VF_ARG)
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	LD	(VF_ARG), HL
+	LD	C, (HL)
+	INC	HL
+	LD	B, (HL)
+	INC	HL
+	LD	E, (HL)
+	INC	HL
+	LD	D, (HL)
+	LD	L, C
+	LD	H, B
+	RET
+
+VF_EMIT:
+	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	PUSH	IX
+	LD	HL, (VF_EFN)
+	CALL	__cz_call_hl
+	LD	HL, (VF_CNT)
+	INC	HL
+	LD	(VF_CNT), HL
+	POP	IX
+	POP	BC
+	POP	DE
+	POP	HL
+	RET
+
+VF_DONE:
+	LD	HL, (VF_CNT)
+	POP	IX
+	RET
+
+VF_NULL_S:
+	DB	28H, 6EH, 75H, 6CH, 6CH, 29H, 00H
+VF_FLT_S:
+	DB	28H, 66H, 6CH, 74H, 29H, 00H
+
+	.SECTION	DATA
+_G___cz_ffmt:
+	DW	0
+
+	.SECTION	BSS
+VF_FMT:
+	DS	2
+VF_ARG:
+	DS	2
+VF_EFN:
+	DS	2
+VF_CNT:
+	DS	2
+VF_BPTR:
+	DS	2
+VF_FLG:
+	DS	1
+VF_WID:
+	DS	1
+VF_PRC:
+	DS	1
+VF_SGN:
+	DS	1
+VF_PZR:
+	DS	1
+VF_BASE:
+	DS	1
+VF_LEN:
+	DS	1
+VF_BUF:
+	DS	12

@@ -127,11 +127,14 @@ def main() -> int:
         print("[*] Step 1: Testing host SECZ80 tools against /dev/full...",
               flush=True)
         tiny_c = os.path.join(tmp, "tiny.c")
+        tiny_ir = os.path.join(tmp, "tiny.ir")
         tiny_asm = os.path.join(tmp, "tiny.asm")
         tiny_obj = os.path.join(tmp, "tiny.obj")
         with open(tiny_c, "w", encoding="ascii") as fp:
             fp.write(TINY_C)
-        subprocess.run([os.path.join(REPO_ROOT, "sezcc1"), "-C", tiny_c,
+        subprocess.run([os.path.join(REPO_ROOT, "sezp1"), "-c", tiny_c,
+                        tiny_ir], check=True)
+        subprocess.run([os.path.join(REPO_ROOT, "sezcg"), "-c", tiny_ir,
                         tiny_asm], check=True)
         subprocess.run([os.path.join(REPO_ROOT, "sezas"), tiny_asm, tiny_obj],
                        check=True)
@@ -139,6 +142,10 @@ def main() -> int:
         host_cases = [
             ("sezcpp", [os.path.join(REPO_ROOT, "sezcpp"), tiny_c,
                         "/dev/full"]),
+            ("sezp1", [os.path.join(REPO_ROOT, "sezp1"), "-c", tiny_c,
+                       "/dev/full"]),
+            ("sezcg", [os.path.join(REPO_ROOT, "sezcg"), "-c", tiny_ir,
+                       "/dev/full"]),
             ("sezcc1", [os.path.join(REPO_ROOT, "sezcc1"), "-C", tiny_c,
                         "/dev/full"]),
             ("sezopt", [os.path.join(REPO_ROOT, "sezopt"), tiny_asm,
@@ -161,7 +168,7 @@ def main() -> int:
                 print(f"[-] Step 1: {name} falsely printed OK. "
                       f"Buffer: {repr(comb)}", flush=True)
                 return 1
-        print("[+] Step 1: All 6 host tools failed with write error on "
+        print("[+] Step 1: All 8 host tools failed with write error on "
               "/dev/full.", flush=True)
 
         print("[*] Step 2: Building FILLDISK.COM & staging workspace disk...",
@@ -189,6 +196,7 @@ def main() -> int:
         inject = [
             (fill_com, "FILLDISK.COM"),
             (tiny_c_cpm, "TINY.C"),
+            (tiny_ir, "TINY.IR"),
             (tiny_a_cpm, "TINY.ASM"),
             (tiny_obj, "TINY.OBJ"),
             (c89_cpm, "C89TEST.C"),
@@ -201,8 +209,8 @@ def main() -> int:
                 with open(dst_h, "wb") as fo:
                     fo.write(to_cpm_crlf(fi.read()))
             inject.append((dst_h, hdr.upper()))
-        for tool in ("SECZ80.COM", "SEZCPP.COM", "SEZCC1.COM", "SEZOPT.COM",
-                     "SEZAS.COM", "SEZLD.COM"):
+        for tool in ("SECZ80.COM", "SEZCPP.COM", "SEZP1.COM", "SEZCG.COM",
+                     "SEZCC1.COM", "SEZOPT.COM", "SEZAS.COM", "SEZLD.COM"):
             inject.append((os.path.join(REPO_ROOT, tool), tool))
 
         for src, dst in inject:
@@ -243,6 +251,8 @@ def main() -> int:
                 return 1
 
             cpm_cases = [
+                ("SEZP1", "SEZP1 -C TINY.C A:OUT.IR"),
+                ("SEZCG", "SEZCG -C TINY.IR A:OUT.S0"),
                 ("SEZCC1", "SEZCC1 -C TINY.C A:OUT.S0"),
                 ("SEZOPT", "SEZOPT TINY.ASM A:OUT.ASM"),
                 ("SEZAS", "SEZAS TINY.ASM A:OUT.OBJ"),
@@ -256,8 +266,8 @@ def main() -> int:
                     print(f"[-] Step 3: {name} missed CP/M disk-full error. "
                           f"Buffer: {repr(raw[-300:])}", flush=True)
                     return 1
-            print("[+] Step 3: SEZCC1, SEZOPT, SEZAS, SEZLD, SEZCPP all "
-                  "caught BDOS 34 disk-full error on RomWBW.", flush=True)
+            print("[+] Step 3: SEZP1, SEZCG, SEZCC1, SEZOPT, SEZAS, SEZLD, "
+                  "SEZCPP all caught BDOS 34 disk-full error.", flush=True)
 
             print("[*] Step 4: Testing mid-file disk-full A:$$$.SUB abort "
                   "during SECZ80 pipeline...", flush=True)
@@ -265,18 +275,18 @@ def main() -> int:
             read_until(master, b"C>", 10.0)
 
             os.write(master, b"SECZ80 -O1 -T A: -O ABORT.COM C89TEST.C\r")
-            out_ab = read_until(master, b"SEZCC1: write error", 60.0)
+            out_ab = read_until(master, b": write error", 60.0)
             out_ab += read_until(master, b"C>", 15.0)
             time.sleep(0.5)
             # Drain any unexpected subsequent submit command
             out_ab += read_until(master, b"SEZOPT A:C89TEST.S0", 2.0)
 
-            if b"SEZCC1: write error" not in out_ab:
-                print(f"[-] Step 4: SEZCC1 did not report mid-file write "
+            if b": write error" not in out_ab:
+                print(f"[-] Step 4: Pipeline did not report mid-file write "
                       f"error. Buffer: {repr(out_ab[-400:])}", flush=True)
                 return 1
-            # Check that SEZOPT was NOT executed after SEZCC1 failed
-            after_err = out_ab.split(b"SEZCC1: write error", 1)[1]
+            # Check that SEZOPT was NOT executed after write error
+            after_err = out_ab.split(b": write error", 1)[1]
             if b"SEZOPT" in after_err or b"SEZAS" in after_err:
                 print(f"[-] Step 4: A:$$$.SUB was not aborted after write "
                       f"error. Buffer: {repr(after_err[-300:])}", flush=True)

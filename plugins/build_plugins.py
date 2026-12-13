@@ -583,7 +583,7 @@ def main():
     subprocess.run([sys.executable, mkprl_bin, "-n", "SECZ80",
                     "-o", os.path.join(plugin_dir, "SECZ80.PRL"),
                     "--size", "32k", "--far", "--modal",
-                    "--has-about", "--has-config", "--bss", "5376",
+                    "--has-about", "--has-config", "--bss", "6784",
                     os.path.join(plugin_dir, "secz80_100.bin"),
                     os.path.join(plugin_dir, "secz80_200.bin")], check=True)
 
@@ -607,7 +607,7 @@ def main():
     subprocess.run([sys.executable, mkprl_bin, "-n", "Z80DBG",
                     "-o", os.path.join(plugin_dir, "Z80DBG.PRL"),
                     "--size", "32k", "--far", "--modal",
-                    "--has-about", "--has-config", "--bss", "10752",
+                    "--has-about", "--has-config", "--bss", "8512",
                     os.path.join(plugin_dir, "z80dbg_100.bin"),
                     os.path.join(plugin_dir, "z80dbg_200.bin")], check=True)
 

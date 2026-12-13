@@ -448,7 +448,8 @@ def run_host_gcc(c_code, tmpdir, name):
     with open(c_path, "w") as fp:
         fp.write(c_code)
     subprocess.run(
-        ["gcc", "-O2", "-include", shim, c_path, "-o", exe_path],
+        ["gcc", "-O2", "-fsigned-char", "-include", shim, c_path,
+         "-o", exe_path],
         check=True,
     )
     res = subprocess.run([exe_path], capture_output=True, text=True, check=True)

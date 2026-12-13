@@ -232,7 +232,7 @@ def main() -> int:
     libc = os.path.join(lib_dir, "LIBC.LIB")
     libflt = os.path.join(lib_dir, "LIBFLOAT.LIB")
     cpm_bins = [os.path.join(REPO_ROOT, b) for b in (
-        "SECZ80.COM", "SEZCPP.COM", "SEZCC1.COM", "SEZOPT.COM",
+        "SECZ80.COM", "SEZCPP.COM", "SEZP1.COM", "SEZCG.COM", "SEZOPT.COM",
         "SEZAS.COM", "SEZLD.COM"
     )]
 

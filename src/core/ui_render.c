@@ -1271,8 +1271,8 @@ void show_mem_info_screen(void)
     mem_lines[4] = "";
     mem_lines[5] = "          Press any key to continue";
     show_tier1_screen(mem_lines, 6, 46, PLUG_CTX_MEM_INFO);
-#endif
 }
+#endif
 
 void redraw_base_screen(uint8_t ctx)
 {

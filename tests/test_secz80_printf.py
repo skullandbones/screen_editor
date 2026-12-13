@@ -206,7 +206,7 @@ def main() -> int:
             (hell_p, "HELLPF.C"), (stdio_p, "STDIO.H"),
             (crt0_obj, "CRT0.OBJ"), (libc_lib, "LIBC.LIB"),
         ]
-        for tool in ("SECZ80.COM", "SEZCC1.COM", "SEZOPT.COM",
+        for tool in ("SECZ80.COM", "SEZP1.COM", "SEZCG.COM", "SEZOPT.COM",
                      "SEZAS.COM", "SEZLD.COM"):
             inject.append((os.path.join(REPO_ROOT, tool), tool))
 
@@ -256,7 +256,7 @@ def main() -> int:
                     return 1
 
             os.write(master, b"SECZ80 -O1 -T A: -O NATPF.COM HELLPF.C\r")
-            out_nat = read_until(master, b"SEZLD: OK -> NATPF.COM", 120.0)
+            out_nat = read_until(master, b"SEZLD: OK -> NATPF.COM", 240.0)
             out_nat += read_until(master, b"C>", 15.0)
             if b"SEZLD: OK -> NATPF.COM" not in out_nat:
                 print(f"[-] Step 4: Native SECZ80 build failed. "

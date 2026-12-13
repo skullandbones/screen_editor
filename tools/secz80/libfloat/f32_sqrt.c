@@ -18,3 +18,10 @@ f32_t f32_sqrt(f32_t a)
     }
     return x;
 }
+
+__naked f32_t sqrt(f32_t a)
+{
+#asm
+	JP	_f32_sqrt
+#endasm
+}

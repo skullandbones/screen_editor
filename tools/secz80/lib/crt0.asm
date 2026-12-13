@@ -1,6 +1,7 @@
 ; crt0.asm - CP/M-80 CCP-preserving C startup (CZ80 Phase 3)
 	.SECTION	CODE
 	.PUBLIC	_CZ_START
+	.PUBLIC	_CZ_SAVED_SP
 	.EXTERN	_main
 	.EXTERN	__bss_start
 	.EXTERN	__bss_size

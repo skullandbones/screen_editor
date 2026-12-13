@@ -1,20 +1,16 @@
-; mem_set.asm - Hand-tuned Z80 LDIR memset(dst, ch, n) -> dst
+; mem_set.asm - Hand-tuned Z80 LDIR __callee memset(dst, ch, n) -> dst
 	.SECTION	CODE
 	.PUBLIC	_memset
 _memset:
-	PUSH	IX
-	LD	IX, 0
-	ADD	IX, SP
-	LD	L, (IX+8)
-	LD	H, (IX+9)
+	POP	HL
+	POP	BC
+	POP	DE
+	EX	(SP), HL
 	PUSH	HL
-	LD	C, (IX+4)
-	LD	B, (IX+5)
 	LD	A, B
 	OR	C
 	JR	Z, __cz_mset_dn
-	LD	A, (IX+6)
-	LD	(HL), A
+	LD	(HL), E
 	DEC	BC
 	LD	A, B
 	OR	C
@@ -25,5 +21,4 @@ _memset:
 	LDIR
 __cz_mset_dn:
 	POP	HL
-	POP	IX
 	RET

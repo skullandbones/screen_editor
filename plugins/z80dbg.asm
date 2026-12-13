@@ -26,9 +26,15 @@ ENTRY:
 ; Host API Vector Offsets (PLUGIN_HOST_API v1.4.0)
 ;------------------------------------------------------------------------------
 OFF_MAGIC		EQU	0
+OFF_CUR_ROW		EQU	8
+OFF_TOTAL_LINES		EQU	10
 OFF_COLS		EQU	14
 OFF_CONTEXT		EQU	15
 OFF_ROWS		EQU	16
+SYM_MAX			EQU	80
+DBG_MAX_LINES		EQU	80
+DBG_MAX_VARS		EQU	24
+DBG_VAR_ESZ		EQU	16
 OFF_PUTC		EQU	24
 OFF_GET_KEY		EQU	30
 OFF_CHECK_KEY		EQU	46
@@ -149,6 +155,7 @@ ZD_TRY_LOAD:
 	JP	C,ZD_EXIT_CLEAN
 ZD_LOAD_OK:
 	CALL	LOAD_SYMBOLS
+	CALL	LOAD_DBG_INFO
 	LD	A,(QUICK_RUN_MODE)
 	OR	A
 	JP	NZ,ZD_QUICK_RUN_GO
@@ -174,6 +181,10 @@ ZD_KEY_LP:
 	JP	Z,ZD_DO_NEXT
 	CP	'N'
 	JP	Z,ZD_DO_NEXT
+	CP	'i'
+	JP	Z,ZD_DO_STEP_MODE
+	CP	'I'
+	JP	Z,ZD_DO_STEP_MODE
 	CP	'u'
 	JP	Z,ZD_DO_OUT
 	CP	'U'
@@ -266,6 +277,13 @@ ZD_DO_STEP:
 	LD	A,(VM_STATE)
 	CP	VM_PAUSED
 	JP	NZ,ZD_KEY_LP
+	LD	A,(DBG_ACTIVE)
+	OR	A
+	JR	Z,ZDS_ASM
+	LD	A,(DBG_STEP_C)
+	OR	A
+	JP	NZ,ZD_DO_C_STEP
+ZDS_ASM:
 	CALL	SNAP_PREV_REGS
 	CALL	VCPU_EXEC_ONE
 	LD	A,(WP_HIT_FLAG)
@@ -307,6 +325,13 @@ ZD_DO_NEXT:
 	LD	A,(VM_STATE)
 	CP	VM_PAUSED
 	JP	NZ,ZD_KEY_LP
+	LD	A,(DBG_ACTIVE)
+	OR	A
+	JR	Z,ZDN_ASM
+	LD	A,(DBG_STEP_C)
+	OR	A
+	JP	NZ,ZD_DO_C_NEXT
+ZDN_ASM:
 	CALL	SNAP_PREV_REGS
 	; Disassemble opcode at V_PC to inspect length & call/loop type
 	LD	HL,(V_PC)
@@ -806,8 +831,20 @@ ZD_DO_TAB:
 	LD	A,(IS_WIDE_UI)
 	OR	A
 	JR	NZ,ZDTB_W
+	LD	A,(DBG_ACTIVE)
+	OR	A
+	JR	NZ,ZDTB_C
 	LD	A,(LOWER_PANE)
 	XOR	1			; Toggle 0 (Reg Mem) <-> 1 (Trace Ring)
+	LD	(LOWER_PANE),A
+	JP	ZD_REDRAW
+ZDTB_C:
+	LD	A,(LOWER_PANE)
+	INC	A
+	CP	3
+	JR	C,ZDTB_CS
+	XOR	A
+ZDTB_CS:
 	LD	(LOWER_PANE),A
 	JP	ZD_REDRAW
 ZDTB_W:
@@ -999,6 +1036,12 @@ IHA_E:
 	PUSH	IX
 	POP	HL
 	LD	(HOST_API_PTR),HL
+	LD	L,(IX+OFF_CUR_ROW)
+	LD	H,(IX+OFF_CUR_ROW+1)
+	LD	(PTR_CUR_ROW),HL
+	LD	L,(IX+OFF_TOTAL_LINES)
+	LD	H,(IX+OFF_TOTAL_LINES+1)
+	LD	(PTR_TOTAL_LINES),HL
 	LD	L,(IX+OFF_WORK_FCB)
 	LD	H,(IX+OFF_WORK_FCB+1)
 	LD	(WORK_FCB_PTR),HL
@@ -5519,10 +5562,10 @@ SSF_EOL:
 	POP	BC
 SSF_NXT:
 	DJNZ	SSF_BYT
-	; Stop early if symbol table full (256 entries)
-	LD	A,(SYM_COUNT+1)
-	OR	A
-	JR	Z,SSF_SEC
+	; Stop early if symbol table full (SYM_MAX entries)
+	LD	A,(SYM_COUNT)
+	CP	SYM_MAX
+	JR	C,SSF_SEC
 
 SSF_EOF:
 	CALL	FLUSH_SYM_LINE
@@ -5652,6 +5695,49 @@ PSL_NO_EQ:
 PSL_B_SP:
 	LD	(SYM_TMP_ADDR),DE
 	CALL	SKIP_WS
+	; Detect SEZLD .MAP 4-col format: "XXXX SEC SIZE NAME"
+	; If token 2 is followed by ws + digit + ws + NAME, advance to NAME.
+	PUSH	HL
+PSL_B_T2:
+	LD	A,(HL)
+	OR	A
+	JR	Z,PSL_B_USE1
+	CP	' '
+	JR	Z,PSL_B_S2
+	CP	9
+	JR	Z,PSL_B_S2
+	INC	HL
+	JR	PSL_B_T2
+PSL_B_S2:
+	CALL	SKIP_WS
+	LD	A,(HL)
+	CP	'0'
+	JR	C,PSL_B_USE1
+	CP	'9'+1
+	JR	NC,PSL_B_USE1
+PSL_B_T3:
+	LD	A,(HL)
+	CP	'0'
+	JR	C,PSL_B_S3
+	CP	'9'+1
+	JR	NC,PSL_B_S3
+	INC	HL
+	JR	PSL_B_T3
+PSL_B_S3:
+	CP	' '
+	JR	Z,PSL_B_S3W
+	CP	9
+	JR	NZ,PSL_B_USE1
+PSL_B_S3W:
+	CALL	SKIP_WS
+	LD	A,(HL)
+	OR	A
+	JR	Z,PSL_B_USE1
+	POP	BC			; discard token 2 ptr, keep HL -> NAME
+	JR	PSL_B_CPY
+PSL_B_USE1:
+	POP	HL
+PSL_B_CPY:
 	CALL	COPY_SYM_NAME
 	RET	NC
 	JP	SYM_ADD_ENTRY
@@ -5796,9 +5882,9 @@ CSN_PL:
 	RET
 
 SYM_ADD_ENTRY:
-	LD	A,(SYM_COUNT+1)
-	OR	A
-	RET	NZ			; Table full (256 entries)
+	LD	A,(SYM_COUNT)
+	CP	SYM_MAX
+	RET	NC			; Table full (SYM_MAX entries)
 	LD	HL,(SYM_COUNT)
 	; Offset = HL * 16
 	ADD	HL,HL
@@ -8118,6 +8204,7 @@ COMMIT_NEW_TARGET:
 	LD	HL,0100H
 	LD	(MEM_VIEW_ADDR),HL
 	CALL	LOAD_SYMBOLS
+	CALL	LOAD_DBG_INFO
 	CALL	SNAP_PREV_REGS
 	LD	HL,STR_ST_LOADED
 	LD	(STAT_MSG_PTR),HL
@@ -9679,6 +9766,17 @@ FTR_EMP:
 ;   Releases borrowed VM Far RAM banks BEFORE invoking HOST_OPEN_TARGET!
 ;------------------------------------------------------------------------------
 ZD_DO_OPEN_SRC:
+	; Phase 5.2: if .DBG loaded, prefer C source & jump to active C line
+	LD	A,(DBG_ACTIVE)
+	OR	A
+	JR	Z,ZDOS_NO_DBG
+	LD	A,(DBG_FILE_STR)
+	OR	A
+	JR	Z,ZDOS_NO_DBG
+	CALL	BUILD_DBG_SRC_FCB
+	CALL	TEST_SRC_EXISTS
+	JR	NC,ZDOS_DBG_C
+ZDOS_NO_DBG:
 	; Check if <STEM>.ASM exists; else try <STEM>.C
 	LD	A,'A'
 	LD	B,'S'
@@ -9696,6 +9794,54 @@ ZD_DO_OPEN_SRC:
 	LD	(STAT_MSG_PTR),HL
 	JP	ZD_REDRAW
 
+ZDOS_DBG_C:
+	LD	HL,(V_PC)
+	CALL	DBG_FIND_LINE
+	JR	C,ZDOS_HLN
+	LD	HL,0
+ZDOS_HLN:
+	LD	(DBG_JUMP_LINE),HL
+	CALL	QUERY_SRC_DRV_USR
+	LD	DE,(FAR_DMA_PTR)
+	CALL	FMT_DRV_USR_PFX
+	LD	HL,DBG_FILE_STR
+	CALL	FMT_STR
+	CALL	FREE_VM_BANKS
+	CALL	HOST_SHOW_CURSOR
+	XOR	A
+	CALL	HOST_OPEN_TARGET
+	JR	C,ZDOS_RET3
+	LD	HL,(DBG_JUMP_LINE)
+	LD	A,H
+	OR	L
+	JR	Z,ZDOS_RET3
+	DEC	HL			; 0-based target row
+	EX	DE,HL
+	LD	HL,(PTR_TOTAL_LINES)
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)			; BC = total lines
+	LD	A,B
+	OR	C
+	JR	Z,ZDOS_RET3
+	DEC	BC			; max valid row = total - 1
+	LD	H,B
+	LD	L,C
+	OR	A
+	SBC	HL,DE			; max_row - target_row
+	JR	NC,ZDOS_ROW_OK
+	LD	D,B
+	LD	E,C
+ZDOS_ROW_OK:
+	LD	HL,(PTR_CUR_ROW)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+ZDOS_RET3:
+	LD	A,3			; EPT_DOC_LOADED
+	OR	A
+	RET
+
 ZDOS_ASM:
 	LD	HL,STR_DOT_ASM
 	JR	ZDOS_GO
@@ -9703,38 +9849,9 @@ ZDOS_C:
 	LD	HL,STR_DOT_C
 ZDOS_GO:
 	PUSH	HL			; save extension ptr
-	; Query current drive (BDOS 25) and user (BDOS 32)
-	LD	A,(TGT_FCB)
-	OR	A
-	JR	NZ,ZDOS_HD
-	LD	C,25
-	CALL	HOST_BDOS
-	INC	A			; 1-based drive
-ZDOS_HD:
-	DEC	A			; 0-based drive
-	ADD	A,'A'
-	LD	(SRC_DRV_CH),A
-	LD	A,(TGT_USER)
-	CP	0FFH
-	JR	NZ,ZDOS_HU
-	LD	E,0FFH
-	LD	C,32
-	CALL	HOST_BDOS
-ZDOS_HU:
-	LD	(SRC_USR_NO),A
-
-	; Format "<DRV><USR>:<STEM>.<EXT>" into FAR_DMA_PTR
+	CALL	QUERY_SRC_DRV_USR
 	LD	DE,(FAR_DMA_PTR)
-	LD	A,(SRC_DRV_CH)
-	LD	(DE),A
-	INC	DE
-	LD	A,(SRC_USR_NO)
-	LD	L,A
-	LD	H,0
-	CALL	FMT_DEC16
-	LD	A,':'
-	LD	(DE),A
-	INC	DE
+	CALL	FMT_DRV_USR_PFX
 	LD	HL,TGT_FCB+1
 	LD	B,8
 ZDOS_NM:
@@ -9754,6 +9871,40 @@ ZDOS_EX:
 	CALL	HOST_SHOW_CURSOR
 	XOR	A			; A = 0 (CP/M file)
 	JP	HOST_OPEN_TARGET
+
+QUERY_SRC_DRV_USR:
+	LD	A,(TGT_FCB)
+	OR	A
+	JR	NZ,QSD_HD
+	LD	C,25
+	CALL	HOST_BDOS
+	INC	A
+QSD_HD:
+	DEC	A
+	ADD	A,'A'
+	LD	(SRC_DRV_CH),A
+	LD	A,(TGT_USER)
+	CP	0FFH
+	JR	NZ,QSD_HU
+	LD	E,0FFH
+	LD	C,32
+	CALL	HOST_BDOS
+QSD_HU:
+	LD	(SRC_USR_NO),A
+	RET
+
+FMT_DRV_USR_PFX:
+	LD	A,(SRC_DRV_CH)
+	LD	(DE),A
+	INC	DE
+	LD	A,(SRC_USR_NO)
+	LD	L,A
+	LD	H,0
+	CALL	FMT_DEC16
+	LD	A,':'
+	LD	(DE),A
+	INC	DE
+	RET
 
 TEST_SRC_EXISTS:
 	; Tests if SYM_FCB exists via BDOS 15 + 16; CF=0 if found, CF=1 if miss
@@ -9904,13 +10055,15 @@ DDS_RLP:
 	LD	A,52
 	CALL	HIGHLIGHT_CHANGED_REGS
 
-	; Row 13: Lower pane header (Register Memory Dump / Trace Ring)
+	; Row 13: Lower pane header (Reg Memory / Trace Ring / C Locals)
 	LD	A,(LOWER_PANE)
 	OR	A
-	JR	NZ,DDS_TR_HDR
+	JR	NZ,DDS_LH_NZ
 	LD	DE,STR_RMEM_HDR
 	JR	DDS_LH_DR
-DDS_TR_HDR:
+DDS_LH_NZ:
+	CP	2
+	JR	Z,DDS_LOC_HDR
 	LD	DE,UI_LINE_BUF
 	LD	HL,STR_TR_PHDR
 	CALL	FMT_STR
@@ -9921,6 +10074,10 @@ DDS_TR_HDR:
 	LD	HL,STR_TR_PHDR2
 	CALL	FMT_STR
 	LD	DE,UI_LINE_BUF
+	JR	DDS_LH_DR
+DDS_LOC_HDR:
+	CALL	FMT_DBG_LOC_HDR
+	LD	DE,UI_LINE_BUF
 DDS_LH_DR:
 	LD	H,13
 	LD	L,1
@@ -9928,10 +10085,10 @@ DDS_LH_DR:
 	XOR	A
 	CALL	UI_ROW_TEXT
 
-	; Rows 14..21: 8 rows of Register-Pointer Memory Dump or Trace Ring
+	; Rows 14..21: 8 rows of Reg Mem / Trace Ring / C Locals
 	LD	A,(LOWER_PANE)
 	OR	A
-	JR	NZ,DDS_TR_BODY
+	JR	NZ,DDS_LB_NZ
 	LD	C,0
 DDS_MLP:
 	PUSH	BC
@@ -9956,7 +10113,9 @@ DDS_MLP:
 	JR	NZ,DDS_MLP
 	JR	DDS_FTR
 
-DDS_TR_BODY:
+DDS_LB_NZ:
+	CP	2
+	JR	Z,DDS_LOC_BODY
 	LD	C,0
 DDS_TLP:
 	PUSH	BC
@@ -9977,6 +10136,29 @@ DDS_TLP:
 	LD	A,C
 	CP	8
 	JR	NZ,DDS_TLP
+	JR	DDS_FTR
+
+DDS_LOC_BODY:
+	LD	C,0
+DDS_LLP:
+	PUSH	BC
+	LD	A,C
+	CALL	FMT_DBG_VAR_ROW
+	POP	BC
+	PUSH	BC
+	LD	A,C
+	ADD	A,14
+	LD	H,A
+	LD	L,1
+	LD	B,80
+	LD	DE,UI_LINE_BUF
+	XOR	A
+	CALL	UI_ROW_TEXT
+	POP	BC
+	INC	C
+	LD	A,C
+	CP	8
+	JR	NZ,DDS_LLP
 
 DDS_FTR:
 	; Row 22: Footer divider
@@ -10179,6 +10361,28 @@ FMT_DIS_PANE_HDR:
 	LD	DE,UI_LINE_BUF
 	LD	HL,STR_DIS_HDR
 	CALL	FMT_STR
+	LD	A,(DBG_ACTIVE)
+	OR	A
+	JR	Z,FDPH_SYM
+	LD	HL,STR_C_PFX
+	CALL	FMT_STR
+	LD	HL,DBG_FILE_STR
+	CALL	FMT_STR
+	LD	HL,(V_PC)
+	CALL	DBG_FIND_LINE
+	JR	NC,FDPH_CCL
+	LD	A,':'
+	LD	(DE),A
+	INC	DE
+	CALL	FMT_DEC16
+FDPH_CCL:
+	LD	A,')'
+	LD	(DE),A
+	INC	DE
+	XOR	A
+	LD	(DE),A
+	RET
+FDPH_SYM:
 	LD	A,(SYM_SRC_EXT)
 	OR	A
 	JR	Z,FDPH_NO
@@ -10658,6 +10862,968 @@ SA_W:
 	JR	SA_W
 
 ;==============================================================================
+; Phase 5.2: On-Hardware C Source-Level Debugging (.DBG Loader, Stepping, Vars)
+;==============================================================================
+LOAD_DBG_INFO:
+	XOR	A
+	LD	(DBG_ACTIVE),A
+	LD	(DBG_LINE_CNT),A
+	LD	(DBG_VAR_CNT),A
+	LD	(DBG_FILE_STR),A
+	INC	A
+	LD	(DBG_STEP_C),A
+
+	LD	A,'D'
+	LD	B,'B'
+	LD	C,'G'
+	CALL	BUILD_SYM_FCB
+	CALL	SET_TGT_USER
+	LD	HL,SYM_FCB
+	LD	DE,(FAR_FCB_PTR)
+	LD	BC,36
+	LDIR
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,15
+	CALL	HOST_BDOS
+	CP	0FFH
+	JR	NZ,LDI_OPEN_OK
+	CALL	RESTORE_SAV_USER
+	LD	A,(LOWER_PANE)
+	CP	2
+	RET	NZ
+	XOR	A
+	LD	(LOWER_PANE),A
+	RET
+
+LDI_OPEN_OK:
+	XOR	A
+	LD	(SYM_LINE_LEN),A
+LDI_SEC:
+	LD	DE,(FAR_DMA_PTR)
+	LD	C,26
+	CALL	HOST_BDOS
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,20
+	CALL	HOST_BDOS
+	OR	A
+	JR	NZ,LDI_EOF
+	LD	HL,(FAR_DMA_PTR)
+	LD	DE,SYM_SEC_BUF
+	LD	BC,128
+	LDIR
+	LD	HL,SYM_SEC_BUF
+	LD	B,128
+LDI_BYT:
+	LD	A,(HL)
+	INC	HL
+	CP	1AH
+	JR	Z,LDI_EOF
+	CP	13
+	JR	Z,LDI_EOL
+	CP	10
+	JR	Z,LDI_EOL
+	LD	C,A
+	LD	A,(SYM_LINE_LEN)
+	CP	94
+	JR	NC,LDI_NXT
+	PUSH	HL
+	LD	E,A
+	LD	D,0
+	LD	HL,SYM_LINE_BUF
+	ADD	HL,DE
+	LD	(HL),C
+	INC	A
+	LD	(SYM_LINE_LEN),A
+	POP	HL
+	JR	LDI_NXT
+LDI_EOL:
+	PUSH	BC
+	PUSH	HL
+	CALL	FLUSH_DBG_LINE
+	POP	HL
+	POP	BC
+LDI_NXT:
+	DJNZ	LDI_BYT
+	JR	LDI_SEC
+
+LDI_EOF:
+	CALL	FLUSH_DBG_LINE
+	LD	DE,(FAR_FCB_PTR)
+	LD	C,16
+	CALL	HOST_BDOS
+	CALL	RESTORE_SAV_USER
+	LD	A,(DBG_LINE_CNT)
+	LD	HL,DBG_VAR_CNT
+	OR	(HL)
+	RET	Z
+	LD	A,1
+	LD	(DBG_ACTIVE),A
+	LD	A,2
+	LD	(LOWER_PANE),A
+	RET
+
+FLUSH_DBG_LINE:
+	LD	A,(SYM_LINE_LEN)
+	OR	A
+	RET	Z
+	LD	E,A
+	LD	D,0
+	LD	HL,SYM_LINE_BUF
+	ADD	HL,DE
+	XOR	A
+	LD	(HL),A
+	LD	(SYM_LINE_LEN),A
+	JP	PARSE_DBG_LINE
+
+PARSE_DBG_LINE:
+	LD	HL,SYM_LINE_BUF
+	CALL	SKIP_WS
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CP	';'
+	RET	Z
+	INC	HL
+	LD	B,A
+	LD	A,(HL)
+	CP	' '
+	RET	NZ
+	CALL	SKIP_WS
+	LD	A,B
+	CP	'F'
+	JR	Z,PDL_FILE
+	CP	'L'
+	JR	Z,PDL_LINE
+	CP	'V'
+	JP	Z,PDL_VAR
+	RET
+
+PDL_FILE:
+	; Keep first source filename in DBG_FILE_STR (max 15 chars, upper)
+	LD	A,(DBG_FILE_STR)
+	OR	A
+	RET	NZ
+	LD	DE,DBG_FILE_STR
+	LD	B,15
+PDL_FL:
+	LD	A,(HL)
+	OR	A
+	JR	Z,PDL_FD
+	CP	' '
+	JR	Z,PDL_FD
+	CALL	TO_UPPER
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	PDL_FL
+PDL_FD:
+	XOR	A
+	LD	(DE),A
+	RET
+
+PDL_LINE:
+	; L <hex_addr> <dec_line>
+	LD	A,(DBG_LINE_CNT)
+	CP	DBG_MAX_LINES
+	RET	NC
+	CALL	PARSE_HEX16_TOK
+	RET	NC
+	LD	(DBG_TMP_A),DE
+	CALL	SKIP_WS
+	CALL	PARSE_DEC16_TOK
+	RET	NC
+	LD	(DBG_TMP_B),DE
+	LD	A,(DBG_LINE_CNT)
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL
+	ADD	HL,HL			; * 4
+	LD	DE,DBG_LINE_TBL
+	ADD	HL,DE
+	LD	DE,(DBG_TMP_A)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	DE,(DBG_TMP_B)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	LD	HL,DBG_LINE_CNT
+	INC	(HL)
+	RET
+
+PDL_VAR:
+	; V <fn> <start> <end> <name> <type> <loc>
+	LD	A,(DBG_VAR_CNT)
+	CP	DBG_MAX_VARS
+	RET	NC
+	; Skip <fn> token
+PDV_SFN:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CP	' '
+	JR	Z,PDV_S1
+	INC	HL
+	JR	PDV_SFN
+PDV_S1:
+	CALL	SKIP_WS
+	CALL	PARSE_HEX16_TOK		; start
+	RET	NC
+	LD	(DBG_TMP_A),DE
+	CALL	SKIP_WS
+	CALL	PARSE_HEX16_TOK		; end
+	RET	NC
+	LD	(DBG_TMP_B),DE
+	CALL	SKIP_WS
+	; Copy <name> (up to 11 chars) into SYM_TMP_NAME
+	CALL	COPY_SYM_NAME
+	RET	NC
+PDV_SNM:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CP	' '
+	JR	Z,PDV_TY
+	INC	HL
+	JR	PDV_SNM
+PDV_TY:
+	CALL	SKIP_WS
+	; Parse type token: S8/U8/BL/S16/U16/S32/U32/VD/F32
+	LD	A,(HL)
+	CALL	TO_UPPER
+	LD	B,A
+	INC	HL
+	LD	A,(HL)
+	CALL	TO_UPPER
+	LD	C,A
+	; Advance past remaining type token chars
+PDV_STY:
+	LD	A,(HL)
+	OR	A
+	JR	Z,PDV_TYD
+	CP	' '
+	JR	Z,PDV_TYD
+	INC	HL
+	JR	PDV_STY
+PDV_TYD:
+	; Map (B,C) -> type_id in A
+	LD	A,3			; default S16
+	LD	D,A
+	LD	A,B
+	CP	'S'
+	JR	Z,PDV_TS
+	CP	'U'
+	JR	Z,PDV_TU
+	CP	'B'
+	JR	NZ,PDV_TF
+	LD	D,2			; BL
+	JR	PDV_LOC
+PDV_TF:
+	CP	'F'
+	JR	NZ,PDV_LOC
+	LD	D,8			; F32
+	JR	PDV_LOC
+PDV_TS:
+	LD	A,C
+	CP	'8'
+	JR	NZ,PDV_TS3
+	LD	D,0			; S8
+	JR	PDV_LOC
+PDV_TS3:
+	CP	'3'
+	JR	NZ,PDV_LOC
+	LD	D,5			; S32
+	JR	PDV_LOC
+PDV_TU:
+	LD	A,C
+	CP	'8'
+	JR	NZ,PDV_TU1
+	LD	D,1			; U8
+	JR	PDV_LOC
+PDV_TU1:
+	CP	'1'
+	JR	NZ,PDV_TU3
+	LD	D,4			; U16
+	JR	PDV_LOC
+PDV_TU3:
+	LD	D,6			; U32
+PDV_LOC:
+	LD	A,D
+	LD	(DBG_TMP_TY),A
+	CALL	SKIP_WS
+	; Parse location: "BC" (kind 1), "IY" (kind 2), or signed dec (kind 0)
+	LD	A,(HL)
+	CALL	TO_UPPER
+	CP	'B'
+	JR	NZ,PDV_LIY
+	LD	A,1
+	LD	(DBG_TMP_KND),A
+	LD	DE,0
+	JR	PDV_STORE
+PDV_LIY:
+	CP	'I'
+	JR	NZ,PDV_LIX
+	LD	A,2
+	LD	(DBG_TMP_KND),A
+	LD	DE,0
+	JR	PDV_STORE
+PDV_LIX:
+	XOR	A
+	LD	(DBG_TMP_KND),A
+	LD	B,0			; sign flag
+	LD	A,(HL)
+	CP	'-'
+	JR	NZ,PDV_LP
+	LD	B,1
+	INC	HL
+PDV_LP:
+	PUSH	BC
+	CALL	PARSE_DEC16_TOK
+	POP	BC
+	RET	NC
+	LD	A,B
+	OR	A
+	JR	Z,PDV_STORE
+	; Negate DE
+	XOR	A
+	SUB	E
+	LD	E,A
+	SBC	A,A
+	SUB	D
+	LD	D,A
+PDV_STORE:
+	LD	(DBG_TMP_OFF),DE
+	; Slot addr = DBG_VAR_TBL + DBG_VAR_CNT * 16
+	LD	A,(DBG_VAR_CNT)
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL			; *2
+	ADD	HL,HL			; *4
+	ADD	HL,HL			; *8
+	ADD	HL,HL			; *16
+	LD	DE,DBG_VAR_TBL
+	ADD	HL,DE
+	EX	DE,HL			; DE -> slot
+	LD	HL,(DBG_TMP_A)
+	LD	A,L
+	LD	(DE),A
+	INC	DE
+	LD	A,H
+	LD	(DE),A
+	INC	DE
+	LD	HL,(DBG_TMP_B)
+	LD	A,L
+	LD	(DE),A
+	INC	DE
+	LD	A,H
+	LD	(DE),A
+	INC	DE
+	LD	A,(DBG_TMP_KND)
+	LD	(DE),A
+	INC	DE
+	LD	A,(DBG_TMP_TY)
+	LD	(DE),A
+	INC	DE
+	LD	HL,(DBG_TMP_OFF)
+	LD	A,L
+	LD	(DE),A
+	INC	DE
+	LD	A,H
+	LD	(DE),A
+	INC	DE
+	LD	HL,SYM_TMP_NAME
+	LD	BC,7
+	LDIR
+	XOR	A
+	LD	(DE),A
+	LD	HL,DBG_VAR_CNT
+	INC	(HL)
+	RET
+
+PARSE_DEC16_TOK:
+	; Input: HL -> unsigned decimal digits; Output: CF=1, DE=val, HL=next
+	LD	DE,0
+	LD	B,0
+PDT_LP:
+	LD	A,(HL)
+	CP	'0'
+	JR	C,PDT_END
+	CP	'9'+1
+	JR	NC,PDT_END
+	SUB	'0'
+	LD	C,A
+	; DE = DE * 10 + C
+	PUSH	HL
+	LD	H,D
+	LD	L,E
+	ADD	HL,HL			; *2
+	ADD	HL,HL			; *4
+	ADD	HL,DE			; *5
+	ADD	HL,HL			; *10
+	LD	D,0
+	LD	E,C
+	ADD	HL,DE
+	EX	DE,HL
+	POP	HL
+	INC	HL
+	INC	B
+	JR	PDT_LP
+PDT_END:
+	LD	A,B
+	OR	A
+	RET	Z
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; DBG_FIND_LINE: Input HL = PC -> CF=1, HL = 1-based C line; else CF=0, HL=0
+;------------------------------------------------------------------------------
+DBG_FIND_LINE:
+	PUSH	BC
+	PUSH	DE
+	LD	(DBG_Q_PC),HL
+	LD	A,(DBG_LINE_CNT)
+	OR	A
+	JR	Z,DFL_NONE
+	LD	B,A
+	LD	HL,0FFFFH
+	LD	(DBG_BEST_D),HL
+	LD	HL,0
+	LD	(DBG_BEST_L),HL
+	LD	HL,DBG_LINE_TBL
+DFL_LP:
+	PUSH	BC
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = entry.addr
+	INC	HL
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)			; BC = entry.line
+	INC	HL
+	PUSH	HL			; save next entry ptr
+	LD	HL,(DBG_Q_PC)
+	OR	A
+	SBC	HL,DE			; HL = pc - entry.addr
+	JR	C,DFL_NXT		; entry.addr > pc
+	EX	DE,HL			; DE = diff
+	LD	HL,(DBG_BEST_D)
+	OR	A
+	SBC	HL,DE			; best_diff - diff
+	JR	C,DFL_NXT		; diff > best_diff
+	; Better or equal (keep latest at same addr)
+	LD	(DBG_BEST_D),DE
+	LD	(DBG_BEST_L),BC
+DFL_NXT:
+	POP	HL
+	POP	BC
+	DJNZ	DFL_LP
+	LD	HL,(DBG_BEST_L)
+	LD	A,H
+	OR	L
+	JR	Z,DFL_NONE
+	; Accept if diff < 64 OR PC lies inside a known C function range
+	LD	HL,(DBG_BEST_D)
+	LD	A,H
+	OR	A
+	JR	NZ,DFL_CHKFN
+	LD	A,L
+	CP	64
+	JR	C,DFL_OK
+DFL_CHKFN:
+	LD	HL,(DBG_Q_PC)
+	CALL	DBG_IN_ANY_FN
+	JR	NC,DFL_NONE
+DFL_OK:
+	LD	HL,(DBG_BEST_L)
+	POP	DE
+	POP	BC
+	SCF
+	RET
+DFL_NONE:
+	LD	HL,0
+	POP	DE
+	POP	BC
+	OR	A
+	RET
+
+DBG_IN_ANY_FN:
+	; Input: HL = PC -> CF=1 if start <= PC < end for any DBG_VAR_TBL entry
+	PUSH	BC
+	PUSH	DE
+	LD	A,(DBG_VAR_CNT)
+	OR	A
+	JR	Z,DIAF_NO
+	LD	B,A
+	LD	IX,DBG_VAR_TBL
+DIAF_LP:
+	LD	E,(IX+0)
+	LD	D,(IX+1)
+	PUSH	HL
+	OR	A
+	SBC	HL,DE
+	POP	HL
+	JR	C,DIAF_NXT
+	LD	E,(IX+2)
+	LD	D,(IX+3)
+	PUSH	HL
+	OR	A
+	SBC	HL,DE
+	POP	HL
+	JR	C,DIAF_YES
+DIAF_NXT:
+	LD	DE,DBG_VAR_ESZ
+	ADD	IX,DE
+	DJNZ	DIAF_LP
+DIAF_NO:
+	POP	DE
+	POP	BC
+	OR	A
+	RET
+DIAF_YES:
+	POP	DE
+	POP	BC
+	SCF
+	RET
+
+;------------------------------------------------------------------------------
+; ZD_DO_STEP_MODE: [I] Toggle C-Line vs Z80 Instruction Stepping
+;------------------------------------------------------------------------------
+ZD_DO_STEP_MODE:
+	LD	A,(DBG_ACTIVE)
+	OR	A
+	JP	Z,ZD_KEY_LP
+	LD	A,(DBG_STEP_C)
+	XOR	1
+	LD	(DBG_STEP_C),A
+	OR	A
+	LD	HL,STR_ST_STPA
+	JR	Z,ZDSM_M
+	LD	HL,STR_ST_STPC
+ZDSM_M:
+	LD	(STAT_MSG_PTR),HL
+	JP	ZD_REDRAW
+
+;------------------------------------------------------------------------------
+; ZD_DO_C_STEP / ZD_DO_C_NEXT: Source-Level C Line Stepping ([S] / [N])
+;------------------------------------------------------------------------------
+ZD_DO_C_STEP:
+	XOR	A
+	JR	ZD_CSTEP_GO
+ZD_DO_C_NEXT:
+	LD	A,1
+ZD_CSTEP_GO:
+	LD	(DBG_STEP_OVR),A
+	XOR	A
+	LD	(DBG_CALL_DEP),A
+	CALL	SNAP_PREV_REGS
+	LD	HL,(V_PC)
+	CALL	DBG_FIND_LINE
+	JR	C,ZCS_SL
+	LD	HL,0
+ZCS_SL:
+	LD	(DBG_START_LN),HL
+	LD	A,VM_RUNNING
+	LD	(VM_STATE),A
+	CALL	DRAW_HEADER_BAR
+	LD	B,64
+ZCS_LP:
+	PUSH	BC
+	; Inspect opcode + SP before exec for CALL/RET depth tracking
+	LD	HL,(V_PC)
+	CALL	VM_READ8_RAW
+	LD	(DBG_PRE_OP),A
+	LD	HL,(V_SP)
+	LD	(DBG_PRE_SP),HL
+	CALL	VCPU_EXEC_ONE
+	POP	BC
+
+	LD	A,(WP_HIT_FLAG)
+	OR	A
+	JP	NZ,ZD_GO_WPHIT
+	LD	A,(VM_STATE)
+	CP	VM_RUNNING
+	JP	NZ,ZD_GO_DONE
+
+	; Update DBG_CALL_DEP for [N] Step Over
+	LD	A,(DBG_STEP_OVR)
+	OR	A
+	JR	Z,ZCS_CHKLN
+	LD	A,(DBG_PRE_OP)
+	CP	0CDH			; CALL nn
+	JR	Z,ZCS_ICALL
+	LD	C,A
+	AND	0C7H
+	CP	0C4H			; CALL cc,nn
+	JR	Z,ZCS_ICALL
+	CP	0C7H			; RST p
+	JR	Z,ZCS_ICALL
+	LD	A,C
+	CP	0C9H			; RET
+	JR	Z,ZCS_IRET
+	AND	0C7H
+	CP	0C0H			; RET cc
+	JR	Z,ZCS_IRET
+	JR	ZCS_CHKDEP
+ZCS_ICALL:
+	; Taken iff V_SP < DBG_PRE_SP
+	LD	HL,(V_SP)
+	LD	DE,(DBG_PRE_SP)
+	OR	A
+	SBC	HL,DE
+	JR	NC,ZCS_CHKDEP
+	LD	HL,DBG_CALL_DEP
+	INC	(HL)
+	JR	ZCS_CHKDEP
+ZCS_IRET:
+	; Taken iff V_SP > DBG_PRE_SP
+	LD	HL,(DBG_PRE_SP)
+	LD	DE,(V_SP)
+	OR	A
+	SBC	HL,DE
+	JR	NC,ZCS_CHKDEP
+	LD	A,(DBG_CALL_DEP)
+	OR	A
+	JR	Z,ZCS_CHKDEP
+	DEC	A
+	LD	(DBG_CALL_DEP),A
+ZCS_CHKDEP:
+	LD	A,(DBG_CALL_DEP)
+	OR	A
+	JR	NZ,ZCS_CHKBP
+
+ZCS_CHKLN:
+	LD	HL,(V_PC)
+	CALL	DBG_FIND_LINE
+	JR	NC,ZCS_CHKBP
+	LD	DE,(DBG_START_LN)
+	PUSH	HL
+	OR	A
+	SBC	HL,DE
+	POP	HL
+	JR	Z,ZCS_CHKBP
+	; Reached a new C line -> pause and report C:<FILE>:<LINE>
+	LD	A,VM_PAUSED
+	LD	(VM_STATE),A
+	PUSH	HL
+	LD	DE,STAT_DYN_BUF
+	LD	HL,STR_C_PFX
+	CALL	FMT_STR
+	LD	HL,DBG_FILE_STR
+	CALL	FMT_STR
+	LD	A,':'
+	LD	(DE),A
+	INC	DE
+	POP	HL
+	CALL	FMT_DEC16
+	XOR	A
+	LD	(DE),A
+	LD	HL,STAT_DYN_BUF
+	LD	(STAT_MSG_PTR),HL
+	JP	ZD_GO_DONE
+
+ZCS_CHKBP:
+	CALL	BP_CHECK_PC
+	JP	C,ZD_GO_BPHIT
+	DEC	B
+	JP	NZ,ZCS_LP
+	CALL	POLL_BREAK_KEY
+	JP	C,ZD_GO_BRK
+	LD	B,64
+	JP	ZCS_LP
+
+;------------------------------------------------------------------------------
+; FMT_DBG_LOC_HDR & FMT_DBG_VAR_ROW: Live C Variable Watch Display
+;------------------------------------------------------------------------------
+FMT_DBG_LOC_HDR:
+	LD	DE,UI_LINE_BUF
+	LD	HL,STR_CLOC_HDR1
+	CALL	FMT_STR
+	LD	HL,DBG_FILE_STR
+	CALL	FMT_STR
+	LD	HL,(V_PC)
+	CALL	DBG_FIND_LINE
+	JR	NC,FDLH_T
+	LD	A,':'
+	LD	(DE),A
+	INC	DE
+	LD	A,'L'
+	LD	(DE),A
+	INC	DE
+	CALL	FMT_DEC16
+FDLH_T:
+	LD	HL,STR_CLOC_HDR2
+	JP	FMT_STR
+
+FMT_DBG_VAR_ROW:
+	; Input: A = visible row 0..7 -> formats Nth in-scope C local variable
+	LD	C,A
+	LD	DE,UI_LINE_BUF
+	XOR	A
+	LD	(DE),A
+	LD	A,(DBG_VAR_CNT)
+	OR	A
+	RET	Z
+	LD	B,A
+	LD	IX,DBG_VAR_TBL
+	LD	HL,(V_PC)
+FDVR_LP:
+	; Check start <= V_PC < end
+	LD	E,(IX+0)
+	LD	D,(IX+1)
+	PUSH	HL
+	OR	A
+	SBC	HL,DE
+	POP	HL
+	JR	C,FDVR_NXT
+	LD	E,(IX+2)
+	LD	D,(IX+3)
+	PUSH	HL
+	OR	A
+	SBC	HL,DE
+	POP	HL
+	JR	NC,FDVR_NXT
+	LD	A,C
+	OR	A
+	JR	Z,FDVR_HIT
+	DEC	C
+FDVR_NXT:
+	LD	DE,DBG_VAR_ESZ
+	ADD	IX,DE
+	DJNZ	FDVR_LP
+	; No matching variable for this row; show hint on row 0 if none matched
+	LD	A,C
+	OR	A
+	RET	NZ
+	LD	DE,UI_LINE_BUF
+	LD	HL,STR_CLOC_NONE
+	JP	FMT_STR
+
+FDVR_HIT:
+	; Format "  <name 10> <type 3> (<loc>) = XXXXH (dec)"
+	LD	DE,UI_LINE_BUF
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	LD	(DE),A
+	INC	DE
+	; Copy name padded to 8 chars
+	PUSH	IX
+	POP	HL
+	LD	BC,8
+	ADD	HL,BC
+	LD	B,8
+FDVR_NM:
+	LD	A,(HL)
+	OR	A
+	JR	Z,FDVR_NMP
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	FDVR_NM
+	JR	FDVR_TY
+FDVR_NMP:
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	DJNZ	FDVR_NMP
+FDVR_TY:
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	; Emit 3-char type name from TBL_DBG_TY
+	LD	A,(IX+5)
+	CP	9
+	JR	C,FDVR_TOK
+	LD	A,3
+FDVR_TOK:
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL
+	ADD	HL,HL			; *4 (3 chars + NUL)
+	LD	BC,TBL_DBG_TY
+	ADD	HL,BC
+	CALL	FMT_STR
+	LD	A,' '
+	LD	(DE),A
+	INC	DE
+	LD	A,'('
+	LD	(DE),A
+	INC	DE
+	; Location & live value read -> HL = 16-bit value
+	LD	A,(IX+4)		; kind: 0=IX+off, 1=BC, 2=IY
+	CP	1
+	JR	Z,FDVR_BC
+	CP	2
+	JR	Z,FDVR_IY
+	; IX+off
+	LD	A,'I'
+	LD	(DE),A
+	INC	DE
+	LD	A,'X'
+	LD	(DE),A
+	INC	DE
+	LD	L,(IX+6)
+	LD	H,(IX+7)
+	BIT	7,H
+	JR	NZ,FDVR_IXN
+	LD	A,'+'
+	LD	(DE),A
+	INC	DE
+	CALL	FMT_DEC16
+	JR	FDVR_IXR
+FDVR_IXN:
+	CALL	FMT_DBG_SDEC
+FDVR_IXR:
+	LD	L,(IX+6)
+	LD	H,(IX+7)
+	LD	BC,(V_IX)
+	ADD	HL,BC			; HL = virtual addr of local/param
+	PUSH	DE
+	LD	A,(IX+5)		; type_id
+	CP	3
+	JR	C,FDVR_RD8
+	CALL	VM_READ8_RAW
+	LD	C,A
+	INC	HL
+	CALL	VM_READ8_RAW
+	LD	B,A
+	LD	H,B
+	LD	L,C
+	POP	DE
+	JR	FDVR_VAL
+FDVR_RD8:
+	CALL	VM_READ8_RAW
+	LD	L,A
+	LD	H,0
+	LD	A,(IX+5)
+	OR	A			; S8 -> sign extend
+	JR	NZ,FDVR_R8D
+	BIT	7,L
+	JR	Z,FDVR_R8D
+	LD	H,0FFH
+FDVR_R8D:
+	POP	DE
+	JR	FDVR_VAL
+
+FDVR_BC:
+	LD	A,'B'
+	LD	(DE),A
+	INC	DE
+	LD	A,'C'
+	LD	(DE),A
+	INC	DE
+	LD	HL,(V_BC)
+	JR	FDVR_VAL
+FDVR_IY:
+	LD	A,'I'
+	LD	(DE),A
+	INC	DE
+	LD	A,'Y'
+	LD	(DE),A
+	INC	DE
+	LD	HL,(V_IY)
+
+FDVR_VAL:
+	PUSH	HL
+	LD	HL,STR_CLOC_EQ
+	CALL	FMT_STR
+	POP	HL
+	PUSH	HL
+	CALL	FMT_HEX16
+	LD	HL,STR_CLOC_LP
+	CALL	FMT_STR
+	POP	HL
+	LD	A,(IX+5)
+	CP	1			; U8
+	JR	Z,FDVR_UD
+	CP	2			; BL
+	JR	Z,FDVR_UD
+	CP	4			; U16
+	JR	Z,FDVR_UD
+	CALL	FMT_DBG_SDEC
+	JR	FDVR_END
+FDVR_UD:
+	CALL	FMT_DEC16
+FDVR_END:
+	LD	A,')'
+	LD	(DE),A
+	INC	DE
+	XOR	A
+	LD	(DE),A
+	RET
+
+FMT_DBG_SDEC:
+	; Input: HL = signed 16-bit, DE = out buf
+	BIT	7,H
+	JP	Z,FMT_DEC16
+	LD	A,'-'
+	LD	(DE),A
+	INC	DE
+	XOR	A
+	SUB	L
+	LD	L,A
+	SBC	A,A
+	SUB	H
+	LD	H,A
+	JP	FMT_DEC16
+
+BUILD_DBG_SRC_FCB:
+	; Populate SYM_FCB from TGT_FCB[0] (drive) + DBG_FILE_STR ("NAME.EXT")
+	LD	A,(TGT_FCB)
+	LD	(SYM_FCB),A
+	LD	HL,SYM_FCB+1
+	LD	B,11
+BDSF_SP:
+	LD	(HL),' '
+	INC	HL
+	DJNZ	BDSF_SP
+	LD	B,24
+	XOR	A
+BDSF_Z:
+	LD	(HL),A
+	INC	HL
+	DJNZ	BDSF_Z
+	LD	HL,DBG_FILE_STR
+	LD	DE,SYM_FCB+1
+	LD	B,8
+BDSF_NM:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CP	'.'
+	JR	Z,BDSF_EX
+	CALL	TO_UPPER
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	BDSF_NM
+BDSF_SK:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CP	'.'
+	JR	Z,BDSF_EX
+	INC	HL
+	JR	BDSF_SK
+BDSF_EX:
+	INC	HL
+	LD	DE,SYM_FCB+9
+	LD	B,3
+BDSF_EL:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CALL	TO_UPPER
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	BDSF_EL
+	RET
+
+;==============================================================================
 ; Action 1: About Modal (Centered 56x9)
 ;==============================================================================
 DO_Z80DBG_ABOUT:
@@ -11113,6 +12279,16 @@ STR_ST_WPFULL:	DB	"Watchpoints full (8)",0
 STR_ST_EDOK:	DB	"Reg/Mem updated",0
 STR_ST_EDBAD:	DB	"Invalid edit syntax",0
 STR_ST_NOSRC:	DB	"No .ASM/.C source found",0
+STR_C_PFX:	DB	"C:",0
+STR_ST_STPC:	DB	"Step: C Source Line",0
+STR_ST_STPA:	DB	"Step: Z80 Instruction",0
+STR_CLOC_HDR1:	DB	" C LOCALS (",0
+STR_CLOC_HDR2:	DB	")  ([Tab] Pane [I] Step [O] Src)",0
+STR_CLOC_NONE:	DB	"  (Step into a C function to inspect locals)",0
+STR_CLOC_EQ:	DB	") = ",0
+STR_CLOC_LP:	DB	"H (",0
+TBL_DBG_TY:	DB	"S8 ",0,"U8 ",0,"BL ",0,"S16",0,"U16",0
+		DB	"S32",0,"U32",0,"VD ",0,"F32",0
 
 ; Modal Strings
 STR_GTO_HDR:	DB	"GOTO ADDRESS OR SYMBOL",0
@@ -11427,6 +12603,27 @@ QUICK_RUN_MODE:	DB	0
 HOST_CONTEXT:	DB	0
 FIND_PAT_LEN:	DB	0
 FIND_PAT_BUF:	DS	12
+PTR_CUR_ROW:	DW	0
+PTR_TOTAL_LINES: DW	0
+DBG_ACTIVE:	DB	0
+DBG_STEP_C:	DB	1
+DBG_STEP_OVR:	DB	0
+DBG_CALL_DEP:	DB	0
+DBG_PRE_OP:	DB	0
+DBG_PRE_SP:	DW	0
+DBG_START_LN:	DW	0
+DBG_JUMP_LINE:	DW	0
+DBG_LINE_CNT:	DB	0
+DBG_VAR_CNT:	DB	0
+DBG_TMP_A:	DW	0
+DBG_TMP_B:	DW	0
+DBG_TMP_OFF:	DW	0
+DBG_TMP_KND:	DB	0
+DBG_TMP_TY:	DB	0
+DBG_Q_PC:	DW	0
+DBG_BEST_D:	DW	0
+DBG_BEST_L:	DW	0
+DBG_FILE_STR:	DS	16
 
 ; Uninitialized Far RAM BSS (accounted via mkprl.py --bss 10752)
 ZD_BSS_BASE:
@@ -11435,8 +12632,10 @@ TGT_FCB		EQU	PREV_AF + 16			;    36 B
 TGT_NAME_STR	EQU	TGT_FCB + 36			;    20 B
 UI_LINE_BUF	EQU	TGT_NAME_STR + 20		;   128 B
 CON_BUF		EQU	UI_LINE_BUF + 128		; 4,800 B (40 * 120)
-SYM_TBL		EQU	CON_BUF + CON_BUF_SIZE		; 4,096 B (256 * 16)
-TRACE_RING	EQU	SYM_TBL + 4096			;   512 B (64 * 8)
+SYM_TBL		EQU	CON_BUF + CON_BUF_SIZE		; 1,280 B (80 * 16)
+DBG_LINE_TBL	EQU	SYM_TBL + (SYM_MAX * 16)	;   320 B (80 * 4)
+DBG_VAR_TBL	EQU	DBG_LINE_TBL + (DBG_MAX_LINES * 4) ; 384 B (24 * 16)
+TRACE_RING	EQU	DBG_VAR_TBL + (DBG_MAX_VARS * DBG_VAR_ESZ) ; 512 B
 BP_TBL		EQU	TRACE_RING + 512		;    64 B (16 * 4)
 WP_TBL		EQU	BP_TBL + 64			;    64 B (8 * 8)
 SYM_FCB		EQU	WP_TBL + 64			;    36 B

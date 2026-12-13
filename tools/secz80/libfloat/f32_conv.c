@@ -46,3 +46,10 @@ f32_t f32_abs(f32_t a)
 {
     return a & 0x7FFFFFFFUL;
 }
+
+__naked f32_t fabs(f32_t a)
+{
+#asm
+	JP	_f32_abs
+#endasm
+}

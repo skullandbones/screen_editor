@@ -411,15 +411,18 @@ def analyze_plugin_file(filepath, cpm_registry=None):
             else:
                 act_status = "ABSENT"
         elif vtype == "JUMP":
+            code_origin = (
+                load_addr if (not is_prl and load_addr != 0) else PLUGIN_ORIGIN
+            )
             target_in_range = (
-                PLUGIN_ORIGIN <= target < PLUGIN_ORIGIN + prog_size
+                code_origin <= target < code_origin + prog_size
             )
             if not target_in_range:
                 act_status = "TARGET_OUT_OF_BOUNDS"
                 errors.append(
                     f"Action {action_id} ({action_name}) jump target "
                     f"0x{target:04X} is outside code boundaries "
-                    f"(0x{PLUGIN_ORIGIN:04X}..0x{PLUGIN_ORIGIN+prog_size:04X})"
+                    f"(0x{code_origin:04X}..0x{code_origin+prog_size:04X})"
                 )
             elif not act_required and action_id != 0:
                 # Vector is JP but capability flag is not advertised

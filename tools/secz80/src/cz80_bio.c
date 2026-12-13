@@ -5,26 +5,101 @@
 
 #include "cz80_obj.h"
 
-char cz_b_toupper(char c)
+char cz_b_toupper(char c) CZ_FAST
 {
     if (c >= 'a' && c <= 'z') return (char)(c - 32);
     return c;
 }
 
-int cz_b_strcmp(const char *a, const char *b)
+#ifdef __SECZ80__
+int cz_b_strcmp(const char *a, const char *b) CZ_CALLEE __naked
+{
+#asm
+	POP	BC
+	POP	DE
+	POP	HL
+	PUSH	BC
+_cbsc_lp:
+	LD	A, (DE)
+	CP	(HL)
+	JR	NZ, _cbsc_df
+	OR	A
+	JR	Z, _cbsc_eq
+	INC	HL
+	INC	DE
+	JR	_cbsc_lp
+_cbsc_eq:
+	LD	HL, 0
+	RET
+_cbsc_df:
+	LD	A, (HL)
+	EX	DE, HL
+	SUB	(HL)
+	LD	L, A
+	SBC	A, A
+	LD	H, A
+	RET
+#endasm
+}
+
+int cz_b_stricmp(const char *a, const char *b) CZ_CALLEE __naked
+{
+#asm
+	POP	BC
+	POP	DE
+	POP	HL
+	PUSH	BC
+_cbsi_lp:
+	LD	A, (HL)
+	CP	061H
+	JR	C, _cbsi_1
+	CP	07BH
+	JR	NC, _cbsi_1
+	SUB	020H
+_cbsi_1:
+	LD	B, A
+	LD	A, (DE)
+	CP	061H
+	JR	C, _cbsi_2
+	CP	07BH
+	JR	NC, _cbsi_2
+	SUB	020H
+_cbsi_2:
+	LD	C, A
+	LD	A, B
+	SUB	C
+	JR	NZ, _cbsi_df
+	OR	B
+	JR	Z, _cbsi_eq
+	INC	HL
+	INC	DE
+	JR	_cbsi_lp
+_cbsi_eq:
+	LD	HL, 0
+	RET
+_cbsi_df:
+	LD	L, A
+	SBC	A, A
+	LD	H, A
+	RET
+#endasm
+}
+#else
+int cz_b_strcmp(const char *a, const char *b) CZ_CALLEE
 {
     while (*a && (*a == *b)) { a++; b++; }
     return (int)(unsigned char)*a - (int)(unsigned char)*b;
 }
 
-int cz_b_stricmp(const char *a, const char *b)
+int cz_b_stricmp(const char *a, const char *b) CZ_CALLEE
 {
     while (*a && (cz_b_toupper(*a) == cz_b_toupper(*b))) { a++; b++; }
     return (int)(unsigned char)cz_b_toupper(*a) -
            (int)(unsigned char)cz_b_toupper(*b);
 }
+#endif
 
-void cz_b_strcpy(char *dst, const char *src, unsigned int maxn)
+void cz_b_strcpy(char *dst, const char *src, unsigned int maxn) CZ_CALLEE
 {
     unsigned int i = 0;
     if (maxn == 0) return;
@@ -35,14 +110,14 @@ void cz_b_strcpy(char *dst, const char *src, unsigned int maxn)
     dst[i] = 0;
 }
 
-unsigned int cz_b_strlen(const char *s)
+unsigned int cz_b_strlen(const char *s) CZ_FAST
 {
     unsigned int n = 0;
     while (s[n]) n++;
     return n;
 }
 
-void cz_b_basename(const char *path, char *out, unsigned int maxn)
+void cz_b_basename(const char *path, char *out, unsigned int maxn) CZ_CALLEE
 {
     const char *p = path;
     const char *s = path;
@@ -89,7 +164,7 @@ static void build_fcb(unsigned char *fcb, const char *path)
     }
 }
 
-int czf_open_r(CzFile *f, const char *path)
+int czf_open_r(CzFile *f, const char *path) CZ_CALLEE
 {
     f->err = 0;
     build_fcb(f->fcb, path);
@@ -105,7 +180,7 @@ int czf_open_r(CzFile *f, const char *path)
     return 1;
 }
 
-int czf_open_w(CzFile *f, const char *path)
+int czf_open_w(CzFile *f, const char *path) CZ_CALLEE
 {
     f->err = 0;
     build_fcb(f->fcb, path);
@@ -122,21 +197,25 @@ int czf_open_w(CzFile *f, const char *path)
     return 1;
 }
 
-int czf_getc(CzFile *f)
+int czf_getc(CzFile *f) CZ_FAST
 {
     if (!f->open || f->eof) return -1;
     if (f->pos >= 128) {
+        f->fcb[33] = (unsigned char)(f->rec & 0xFF);
+        f->fcb[34] = (unsigned char)((f->rec >> 8) & 0xFF);
+        f->fcb[35] = 0;
         bdos(26, (unsigned int)f->sec);
-        if ((bdos(20, (unsigned int)f->fcb) & 0xFF) != 0) {
+        if ((bdos(33, (unsigned int)f->fcb) & 0xFF) != 0) {
             f->eof = 1;
             return -1;
         }
+        f->rec++;
         f->pos = 0;
     }
     return (int)f->sec[f->pos++];
 }
 
-int czf_read(CzFile *f, unsigned char *buf, unsigned int n)
+int czf_read(CzFile *f, unsigned char *buf, unsigned int n) CZ_CALLEE
 {
     unsigned int i;
     int c;
@@ -168,7 +247,7 @@ static int cpm_flush(CzFile *f)
     return 1;
 }
 
-int czf_putc(CzFile *f, unsigned char b)
+int czf_putc(CzFile *f, unsigned char b) CZ_CALLEE
 {
     if (!f->open || !f->is_out || f->err) return 0;
     f->sec[f->pos++] = b;
@@ -176,7 +255,7 @@ int czf_putc(CzFile *f, unsigned char b)
     return 1;
 }
 
-int czf_write(CzFile *f, const unsigned char *buf, unsigned int n)
+int czf_write(CzFile *f, const unsigned char *buf, unsigned int n) CZ_CALLEE
 {
     unsigned int i;
     for (i = 0; i < n; i++) {
@@ -185,7 +264,7 @@ int czf_write(CzFile *f, const unsigned char *buf, unsigned int n)
     return 1;
 }
 
-int czf_close(CzFile *f, unsigned char pad_byte)
+int czf_close(CzFile *f, unsigned char pad_byte) CZ_CALLEE
 {
     if (!f->open) return !f->err;
     if (f->is_out && !f->err && f->pos > 0) {
@@ -199,7 +278,7 @@ int czf_close(CzFile *f, unsigned char pad_byte)
     return !f->err;
 }
 
-int czf_erase(const char *path)
+int czf_erase(const char *path) CZ_FAST
 {
     unsigned char fcb[36];
     build_fcb(fcb, path);
@@ -207,7 +286,7 @@ int czf_erase(const char *path)
     return 1;
 }
 
-void cz_con_putc(char c)
+void cz_con_putc(char c) CZ_FAST
 {
     if (c == '\n') bdos(2, '\r');
     bdos(2, (unsigned int)(unsigned char)c);
@@ -239,7 +318,7 @@ int cz_cpm_cmdline(char *buf, char **argv, int max_args)
 
 #include <stdio.h>
 
-int czf_open_r(CzFile *f, const char *path)
+int czf_open_r(CzFile *f, const char *path) CZ_CALLEE
 {
     f->fp = fopen(path, "rb");
     f->open = (f->fp != NULL) ? 1 : 0;
@@ -248,7 +327,7 @@ int czf_open_r(CzFile *f, const char *path)
     return f->open;
 }
 
-int czf_open_w(CzFile *f, const char *path)
+int czf_open_w(CzFile *f, const char *path) CZ_CALLEE
 {
     f->fp = fopen(path, "wb");
     f->open = (f->fp != NULL) ? 1 : 0;
@@ -257,20 +336,20 @@ int czf_open_w(CzFile *f, const char *path)
     return f->open;
 }
 
-int czf_getc(CzFile *f)
+int czf_getc(CzFile *f) CZ_FAST
 {
     if (!f->open || !f->fp) return -1;
     return fgetc(f->fp);
 }
 
-int czf_read(CzFile *f, unsigned char *buf, unsigned int n)
+int czf_read(CzFile *f, unsigned char *buf, unsigned int n) CZ_CALLEE
 {
     if (!f->open || !f->fp) return 0;
     if (n == 0) return 1;
     return fread(buf, 1, n, f->fp) == n ? 1 : 0;
 }
 
-int czf_putc(CzFile *f, unsigned char b)
+int czf_putc(CzFile *f, unsigned char b) CZ_CALLEE
 {
     if (!f->open || !f->fp || f->err) return 0;
     if (fputc(b, f->fp) == EOF) {
@@ -280,7 +359,7 @@ int czf_putc(CzFile *f, unsigned char b)
     return 1;
 }
 
-int czf_write(CzFile *f, const unsigned char *buf, unsigned int n)
+int czf_write(CzFile *f, const unsigned char *buf, unsigned int n) CZ_CALLEE
 {
     if (!f->open || !f->fp || f->err) return 0;
     if (n == 0) return 1;
@@ -291,7 +370,7 @@ int czf_write(CzFile *f, const unsigned char *buf, unsigned int n)
     return 1;
 }
 
-int czf_close(CzFile *f, unsigned char pad_byte)
+int czf_close(CzFile *f, unsigned char pad_byte) CZ_CALLEE
 {
     (void)pad_byte;
     if (f->open && f->fp) {
@@ -303,19 +382,19 @@ int czf_close(CzFile *f, unsigned char pad_byte)
     return !f->err;
 }
 
-int czf_erase(const char *path)
+int czf_erase(const char *path) CZ_FAST
 {
     return remove(path) == 0 ? 1 : 0;
 }
 
-void cz_con_putc(char c)
+void cz_con_putc(char c) CZ_FAST
 {
     fputc((unsigned char)c, stdout);
 }
 
 #endif /* __CPM__ */
 
-int czf_write_u16(CzFile *f, unsigned int v)
+int czf_write_u16(CzFile *f, unsigned int v) CZ_CALLEE
 {
     unsigned char b[2];
     b[0] = (unsigned char)(v & 0xFF);
@@ -323,7 +402,7 @@ int czf_write_u16(CzFile *f, unsigned int v)
     return czf_write(f, b, 2);
 }
 
-int czf_read_u16(CzFile *f, unsigned int *out)
+int czf_read_u16(CzFile *f, unsigned int *out) CZ_CALLEE
 {
     unsigned char b[2];
     if (!czf_read(f, b, 2)) return 0;
@@ -331,12 +410,12 @@ int czf_read_u16(CzFile *f, unsigned int *out)
     return 1;
 }
 
-void cz_con_puts(const char *s)
+void cz_con_puts(const char *s) CZ_FAST
 {
     while (*s) cz_con_putc(*s++);
 }
 
-void cz_con_udec(unsigned int v)
+void cz_con_udec(unsigned int v) CZ_FAST
 {
     char buf[8];
     unsigned int n = 0;
@@ -348,7 +427,7 @@ void cz_con_udec(unsigned int v)
     while (n > 0) cz_con_putc(buf[--n]);
 }
 
-void cz_con_hex4(unsigned int v)
+void cz_con_hex4(unsigned int v) CZ_FAST
 {
     static const char hx[] = "0123456789ABCDEF";
     cz_con_putc(hx[(v >> 12) & 0x0F]);

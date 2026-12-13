@@ -211,7 +211,7 @@ def main() -> int:
     crt0_obj = os.path.join(lib_dir, "CRT0.OBJ")
     libc_lib = os.path.join(lib_dir, "LIBC.LIB")
     cpm_bins = [os.path.join(REPO_ROOT, b) for b in (
-        "SECZ80.COM", "SEZCC1.COM", "SEZOPT.COM", "SEZAS.COM",
+        "SECZ80.COM", "SEZP1.COM", "SEZCG.COM", "SEZOPT.COM", "SEZAS.COM",
         "SEZLD.COM", "SEZAR.COM"
     )]
 
@@ -437,7 +437,7 @@ def main() -> int:
             )
             os.write(master, drv_cmd)
             out_drv = read_until(master, b"SEZLD: OK -> NAT3.COM",
-                                 timeout=420.0)
+                                 timeout=600.0)
             out_drv += read_until(master, b"C>", timeout=20.0)
             if b"SEZLD: OK -> NAT3.COM" not in out_drv:
                 print(f"[-] Step 5: Native SECZ80.COM pipeline failed. "

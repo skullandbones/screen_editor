@@ -1,11 +1,7 @@
-; std_atoi.asm - atoi(const char *s) -> int
+; std_atoi.asm - __fastcall atoi(const char *s) -> int (arg in HL)
 	.SECTION	CODE
 	.PUBLIC	_atoi
 _atoi:
-	POP	DE
-	POP	HL
-	PUSH	HL
-	PUSH	DE
 	EX	DE, HL
 	LD	B, 0
 __cz_at_sp:

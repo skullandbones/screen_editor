@@ -17,17 +17,19 @@
 #define CZ_AR_MAGIC3    'R'
 
 #define CZ_OBJ_HDR_SZ   16
-#define CZ_OBJ_SYM_SZ   24
+#define CZ_OBJ_SYM_SZ   30
 #define CZ_OBJ_REL_SZ   6
 #define CZ_AR_HDR_SZ    8
 #define CZ_AR_MEM_SZ    18
 
-#define CZ_SYM_NAME_MAX 20
+#define CZ_SYM_NAME_MAX 26
 
 /* Object header flags */
 #define CZ_FLG_Z180     0x0001
 #define CZ_FLG_CCP      0x0002
 #define CZ_FLG_REL      0x0004
+#define CZ_FLG_GC       0x0008
+#define CZ_FLG_DBG      0x0010
 
 /* Section IDs */
 #define CZ_SEC_UNDEF    0
@@ -46,6 +48,7 @@
 #define CZ_REL_LO8      2
 #define CZ_REL_HI8      3
 
+#ifndef CZ_NO_OBJ_TYPES
 typedef struct {
     unsigned int flags;
     unsigned int code_sz;
@@ -68,7 +71,9 @@ typedef struct {
     unsigned int  off;
     unsigned int  sym;
 } CzObjRel;
+#endif
 
+#ifndef CZ_NO_FILE_IO
 /* Portable binary/text file handle (BDOS FCB on __CPM__, stdio on host) */
 #ifdef __CPM__
 typedef struct {
@@ -90,30 +95,46 @@ typedef struct {
     unsigned char err;
 } CzFile;
 #endif
+#endif /* !CZ_NO_FILE_IO */
 
+#ifdef __SECZ80__
+#define CZ_FAST   __fastcall
+#define CZ_CALLEE __callee
+#elif defined(__CPM__)
+#define CZ_FAST   __z88dk_fastcall
+#define CZ_CALLEE
+#else
+#define CZ_FAST
+#define CZ_CALLEE
+#endif
+
+#ifndef CZ_NO_FILE_IO
 /* Portable I/O & string helpers (cz80_bio.c) */
-int  czf_open_r(CzFile *f, const char *path);
-int  czf_open_w(CzFile *f, const char *path);
-int  czf_getc(CzFile *f);
-int  czf_read(CzFile *f, unsigned char *buf, unsigned int n);
-int  czf_putc(CzFile *f, unsigned char b);
-int  czf_write(CzFile *f, const unsigned char *buf, unsigned int n);
-int  czf_write_u16(CzFile *f, unsigned int v);
-int  czf_read_u16(CzFile *f, unsigned int *out);
-int  czf_close(CzFile *f, unsigned char pad_byte);
-int  czf_erase(const char *path);
+int  czf_open_r(CzFile *f, const char *path) CZ_CALLEE;
+int  czf_open_w(CzFile *f, const char *path) CZ_CALLEE;
+int  czf_getc(CzFile *f) CZ_FAST;
+int  czf_read(CzFile *f, unsigned char *buf, unsigned int n) CZ_CALLEE;
+int  czf_putc(CzFile *f, unsigned char b) CZ_CALLEE;
+int  czf_write(CzFile *f, const unsigned char *buf, unsigned int n) CZ_CALLEE;
+int  czf_write_u16(CzFile *f, unsigned int v) CZ_CALLEE;
+int  czf_read_u16(CzFile *f, unsigned int *out) CZ_CALLEE;
+int  czf_close(CzFile *f, unsigned char pad_byte) CZ_CALLEE;
+int  czf_erase(const char *path) CZ_FAST;
 
-void cz_con_putc(char c);
-void cz_con_puts(const char *s);
-void cz_con_udec(unsigned int v);
-void cz_con_hex4(unsigned int v);
+void cz_con_putc(char c) CZ_FAST;
+void cz_con_puts(const char *s) CZ_FAST;
+void cz_con_udec(unsigned int v) CZ_FAST;
+void cz_con_hex4(unsigned int v) CZ_FAST;
+#endif /* !CZ_NO_FILE_IO */
 
-int          cz_b_strcmp(const char *a, const char *b);
-int          cz_b_stricmp(const char *a, const char *b);
-void         cz_b_strcpy(char *dst, const char *src, unsigned int maxn);
-unsigned int cz_b_strlen(const char *s);
-char         cz_b_toupper(char c);
-void         cz_b_basename(const char *path, char *out, unsigned int maxn);
+int          cz_b_strcmp(const char *a, const char *b) CZ_CALLEE;
+int          cz_b_stricmp(const char *a, const char *b) CZ_CALLEE;
+void         cz_b_strcpy(char *dst, const char *src, unsigned int maxn)
+             CZ_CALLEE;
+unsigned int cz_b_strlen(const char *s) CZ_FAST;
+char         cz_b_toupper(char c) CZ_FAST;
+void         cz_b_basename(const char *path, char *out, unsigned int maxn)
+             CZ_CALLEE;
 
 #ifdef __CPM__
 int cz_cpm_cmdline(char *buf, char **argv, int max_args);

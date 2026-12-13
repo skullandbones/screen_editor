@@ -14,7 +14,11 @@
 #include "../../include/config.h"
 #include "../../include/hal.h"
 
+#ifdef __SECZ80__
+int bios_const(void) __naked
+#else
 int bios_const(void)
+#endif
 {
 #asm
     ld de, 3
@@ -22,7 +26,11 @@ int bios_const(void)
 #endasm
 }
 
+#ifdef __SECZ80__
+int bios_conin(void) __naked
+#else
 int bios_conin(void)
+#endif
 {
 #asm
     ld de, 6

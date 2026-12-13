@@ -16,6 +16,11 @@ void          hb_poke(unsigned int bank, unsigned int addr, unsigned int val);
 void          hb_bnkcpy(unsigned int dst_bnk, unsigned int dst,
                         unsigned int src_bnk, unsigned int src,
                         unsigned int len);
+unsigned long hb_far_size(void);
+void          hb_far_to(void __far *dst, const void *src, unsigned int len);
+void          hb_far_from(void *dst, const void __far *src, unsigned int len);
+
+#define HB_FAR_PTR(addr) ((void __far *)(unsigned long)(addr))
 
 #define HB_VER_MAJ(v)    (((v) >> 12) & 0x0F)
 #define HB_VER_MIN(v)    (((v) >> 8) & 0x0F)
