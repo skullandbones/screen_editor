@@ -510,34 +510,26 @@ TMATH_C = r'''#include <stdio.h>
 int main(void)
 {
     char buf[48];
-    f32_t x, half_pi, neg15;
+    double x, half_pi, neg15;
 
-    /* -1.5 = 0xBFC00000, 2.5 = 0x40200000 */
-    neg15 = 0xBFC00000UL;
-    printf_float_on();
+    neg15 = -1.5;
     printf("UTIL=%.2f %.2f %.2f %.2f %.2f\n",
            fabs(neg15), floor(neg15), ceil(neg15),
-           fmod(0x40B00000UL, 0x40000000UL),
-           ldexp(F32_ONE, 3));
+           fmod(5.5, 2.0), ldexp(1.0, 3));
 
     half_pi = M_PI_2;
-    x = f32_div(M_PI, f32_from_int(6));
+    x = M_PI / 6.0;
     printf("TRIG=%.4f %.4f %.4f %.4f\n",
            sin(x), cos(x), tan(M_PI_4), sin(half_pi));
 
     printf("ATAN=%.4f %.4f %.4f\n",
-           atan(F32_ONE),
-           atan2(F32_ONE, f32_neg(F32_ONE)),
-           atan2(f32_neg(F32_ONE), f32_neg(F32_ONE)));
+           atan(1.0), atan2(1.0, -1.0), atan2(-1.0, -1.0));
 
     printf("EXPL=%.4f %.4f %.4f %.4f\n",
-           exp(F32_ONE), log(M_E),
-           log10(f32_from_int(1000)),
-           pow(F32_TWO, f32_from_int(10)));
+           exp(1.0), log(M_E), log10(1000.0), pow(2.0, 10.0));
 
-    sprintf_float(buf, "[%8.2f][%-8.2f][%+6.2f][%.0f]",
-                  M_PI, f32_neg(M_PI), F32_HALF,
-                  f32_from_int(12345));
+    sprintf(buf, "[%8.2f][%-8.2f][%+6.2f][%.0f]",
+            M_PI, -M_PI, 0.5, 12345.0);
     printf("PF=%s\n", buf);
     return 0;
 }
@@ -745,7 +737,7 @@ def main() -> int:
             ("TSTDIO.COM", "tstdio.c", TSTDIO_C, []),
             ("TSTDLIB.COM", "tstdlib.c", TSTDLIB_C, []),
             ("TSTRCT.COM", "tstrct.c", TSTRCT_C, []),
-            ("TMATH.COM", "tmath.c", TMATH_C, ["-lfloat"]),
+            ("TMATH.COM", "tmath.c", TMATH_C, []),
         ]
         for com_name, c_name, body, extra in progs:
             cp = os.path.join(tmp, c_name)
