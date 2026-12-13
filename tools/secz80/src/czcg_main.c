@@ -156,6 +156,7 @@ static unsigned char s_use_bc = 0;
 static unsigned char s_bc_spill = 0;
 static unsigned char s_bc_live = 0;
 static unsigned char s_emit_subsec = 1;
+static unsigned int  s_sret_sz = 0;
 
 /* Switch case workspace (shared across calls, never nested) */
 static int           s_sw_val[CG_MAX_SW];
@@ -378,12 +379,12 @@ static void emit_ix_disp(int off) CZ_FAST
 static int adj_ix_off(int off) CZ_FAST
 {
     if (off >= 4 && s_use_iy) return off + 2;
+    if (off < 0) return off - (int)s_sret_sz;
     return off;
 }
 
-static void emit_local_addr(int off) CZ_FAST
+static void emit_ix_addr(int aoff) CZ_FAST
 {
-    int aoff = adj_ix_off(off);
     if (s_use_ix && aoff != 0 && !(s_fn_flags & IR_FN_BANKED)) {
         if (aoff >= -128 && aoff <= 127) {
             s_rt4 |= RT4_LDIXA;
@@ -406,6 +407,11 @@ static void emit_local_addr(int off) CZ_FAST
         out_hex4((unsigned int)aoff & 0xFFFF);
         out_s("\n\tADD\tHL, DE\n");
     }
+}
+
+static void emit_local_addr(int off) CZ_FAST
+{
+    emit_ix_addr(adj_ix_off(off));
 }
 
 static void emit_sign_ext_l(void)
@@ -695,7 +701,8 @@ static void emit_clean_stack(unsigned int bytes, unsigned char rty)
     unsigned int i;
     if (bytes == 0) return;
     if (bytes <= 12) {
-        for (i = 0; i < bytes; i += 2) out_s("\tPOP\tBC\n");
+        for (i = 0; i + 1 < bytes; i += 2) out_s("\tPOP\tBC\n");
+        if (bytes & 1) out_s("\tINC\tSP\n");
         return;
     }
     if (is_t_long(rty)) {
@@ -1392,29 +1399,40 @@ static void emit_f32_db(unsigned long bits)
 static int find_or_add_slot(int off, unsigned char ty)
 {
     unsigned int i;
+    int found = -1;
+    int sz1 = is_t_char(ty) ? 1 : (is_t_long(ty) ? 4 : 2);
     unsigned char ov = 0;
-    for (i = 0; i < s_slot_cnt; i++) {
-        if (s_slots[i].off == off) {
-            if (s_slots[i].ty != ty) s_slots[i].bad = 1;
-            return (int)i;
+    CgSlot *sl = s_slots;
+    for (i = 0; i < s_slot_cnt; i++, sl++) {
+        if (sl->off == off) {
+            found = (int)i;
+            if (sl->ty != ty) sl->bad = 1;
+            else return found;
+        } else {
+            int sz2 = is_t_char(sl->ty) ? 1
+                      : (is_t_long(sl->ty) ? 4 : 2);
+            if (off < sl->off + sz2 && sl->off < off + sz1) {
+                sl->bad = 1;
+                ov = 1;
+            }
         }
-        if ((is_t_long(ty) && s_slots[i].off == off + 2) ||
-            (is_t_long(s_slots[i].ty) && off == s_slots[i].off + 2)) {
-            s_slots[i].bad = 1;
-            ov = 1;
-        }
+    }
+    if (found >= 0) {
+        if (ov) s_slots[found].bad = 1;
+        return found;
     }
     if (s_slot_cnt >= CG_MAX_SLOTS) return -1;
     i = s_slot_cnt++;
-    s_slots[i].off = off;
-    s_slots[i].ty = ty;
-    s_slots[i].bad = (is_t_long(ty) || ov) ? 1 : 0;
-    s_slots[i].popped = 0;
-    s_slots[i].is_reg = 0;
-    s_slots[i].is_param = (off >= 4 ||
-                           ((s_fn_flags & IR_FN_FASTCALL) &&
-                            s_fn_np == 1 && off == -2)) ? 1 : 0;
-    s_slots[i].score = 0;
+    sl = &s_slots[i];
+    sl->off = off;
+    sl->ty = ty;
+    sl->bad = (is_t_long(ty) || ov) ? 1 : 0;
+    sl->popped = 0;
+    sl->is_reg = 0;
+    sl->is_param = (off >= 4 ||
+                    ((s_fn_flags & IR_FN_FASTCALL) &&
+                     s_fn_np == 1 && off == -2)) ? 1 : 0;
+    sl->score = 0;
     return (int)i;
 }
 
@@ -1639,6 +1657,18 @@ static void emit_func_prologue(void)
         out_s("\tPUSH\tIY\n");
     }
 
+    if (s_sret_sz > 0) {
+        if (s_fn_flags & (IR_FN_FASTCALL | IR_FN_VARARG)) {
+            out_s("\tLD\tB, H\n\tLD\tC, L\n");
+        }
+        emit_ldhl_p();
+        out_hex4((unsigned int)(-(int)s_sret_sz) & 0xFFFFU);
+        out_s("\n\tADD\tHL, SP\n\tLD\tSP, HL\n");
+        if (s_fn_flags & (IR_FN_FASTCALL | IR_FN_VARARG)) {
+            out_s("\tLD\tH, B\n\tLD\tL, C\n");
+        }
+    }
+
     if (s_fn_flags & IR_FN_VARARG) {
         unsigned int fb = (unsigned int)s_fn_np;
         out_s("\tEX\tDE, HL\n\tPUSH\tIX\n\tPOP\tHL\n"
@@ -1720,12 +1750,14 @@ static void emit_func_epilogue(int emit_ret, const char *tail_fn)
         if (is_t_long(s_fn_rty)) {
             out_s("\tEX\tDE, HL\n\tEX\t(SP), HL\n\tLD\tB, H\n\tLD\tC, L\n"
                   "\tPOP\tHL\n");
-            for (i = 0; i < pb; i += 2) out_s("\tPOP\tAF\n");
+            for (i = 0; i + 1 < pb; i += 2) out_s("\tPOP\tAF\n");
+            if (pb & 1) out_s("\tINC\tSP\n");
             out_s("\tEX\tDE, HL\n\tPUSH\tBC\n\tRET\n");
         } else {
             emit_pop_de();
             if (pb <= 8) {
-                for (i = 0; i < pb; i += 2) out_s("\tPOP\tBC\n");
+                for (i = 0; i + 1 < pb; i += 2) out_s("\tPOP\tBC\n");
+                if (pb & 1) out_s("\tINC\tSP\n");
             } else {
                 out_s("\tLD\tB, H\n\tLD\tC, L\n\tLD\tHL, ");
                 out_udec(pb);
@@ -1844,7 +1876,7 @@ static const unsigned char s_ir_fmt[0x4B] = {
     0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
     0x02, 0x02, 0x03, 0x02, 0x01, 0x01, 0x02, 0x01,
     0x02, 0x02, 0x14, 0x03, 0x04, 0x01, 0x00, 0x10,
-    0x01, 0x01, 0x02, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0x01, 0x01, 0x02, 0x02, 0x02, 0xFF, 0xFF, 0xFF,
     0x22, 0x31, 0x10, 0x32, 0x02, 0x23, 0x00, 0x12,
     0x10, 0x21, 0x04
 };
@@ -1961,6 +1993,7 @@ static void analyze_func(void)
     s_use_iy = 0;
     s_use_bc = 0;
     s_bc_spill = 0;
+    s_sret_sz = 0;
     s_fn_ret_lbl = 0;
     if (s_fn_flags & IR_FN_VARARG) cur_sp = -2 - (int)s_fn_pb;
     else if ((s_fn_flags & IR_FN_FASTCALL) && s_fn_np == 1) {
@@ -2043,28 +2076,13 @@ static void analyze_func(void)
             if (is_t_long(ty)) f_no_bc = 1;
             break;
         }
-        case IR_ADDR_LOC: {
-            int off = (int)(short)fb_u16(pos + 1);
+        case IR_ADDR_LOC:
             f_has_addr = 1;
-            for (i = 0; i < s_slot_cnt; i++) {
-                int d = s_slots[i].off - off;
-                if (d >= -1 && d <= 1) s_slots[i].bad = 1;
-            }
             break;
-        }
-        case IR_ZERO_LOC: {
-            int zoff = (int)(short)fb_u16(pos + 1);
-            unsigned int zsz = fb_u16(pos + 3);
+        case IR_ZERO_LOC:
             f_has_zero = 1;
             f_no_bc = 1;
-            for (i = 0; i < s_slot_cnt; i++) {
-                if (s_slots[i].off + 2 > zoff &&
-                    s_slots[i].off < zoff + (int)zsz) {
-                    s_slots[i].bad = 1;
-                }
-            }
             break;
-        }
         case IR_SYNC_SP:
             f_has_agg = 1;
             break;
@@ -2099,8 +2117,14 @@ static void analyze_func(void)
             break;
         case IR_CALL_IND:
         case IR_STRUCT_COPY:
+        case IR_PUSH_STRUCT:
             bc_clobs++;
             break;
+        case IR_SRET_ADDR: {
+            unsigned int so = fb_u16(pos + 1);
+            if (so > s_sret_sz) s_sret_sz = so;
+            break;
+        }
         case IR_FLT_FMT:
         case IR_CONV_FLT:
         case IR_LOAD_FAR:
@@ -2159,7 +2183,10 @@ static void analyze_func(void)
                 int off = (int)(short)fb_u16(pos + 1);
                 for (i = 0; i < s_slot_cnt; i++) {
                     int d = s_slots[i].off - off;
-                    if (d >= -1 && d <= 1) s_slots[i].bad = 1;
+                    if ((d >= -1 && d <= 1) ||
+                        (off >= 4 && s_slots[i].off >= off)) {
+                        s_slots[i].bad = 1;
+                    }
                 }
             } else if (s_fbuf[pos] == IR_ZERO_LOC) {
                 int zoff = (int)(short)fb_u16(pos + 1);
@@ -2199,9 +2226,12 @@ static void analyze_func(void)
         unsigned int best = 0;
         for (i = 0; i < s_slot_cnt; i++) {
             if (s_slots[i].bad || s_slots[i].score < min_sc) continue;
-            if (bc_clobs > 0 &&
-                (s_slots[i].popped || s_slots[i].off < -126 ||
-                 s_slots[i].off > 123)) continue;
+            if (bc_clobs > 0) {
+                int ao = (s_slots[i].off < 0)
+                         ? (s_slots[i].off - (int)s_sret_sz)
+                         : s_slots[i].off;
+                if (s_slots[i].popped || ao < -126 || ao > 123) continue;
+            }
             if (s_slots[i].score > best) {
                 best = s_slots[i].score;
                 s_bc_slot = (int)i;
@@ -2236,7 +2266,8 @@ static void analyze_func(void)
     /* Decide leaf IX frame elision: skip IX iff zero stack slots remain */
     {
         unsigned char need_ix = f_has_addr || f_has_zero || f_has_agg ||
-                                s_bc_spill || (s_fn_main && s_fn_np >= 1) ||
+                                s_bc_spill || (s_sret_sz > 0) ||
+                                (s_fn_main && s_fn_np >= 1) ||
                                 ((s_fn_flags & IR_FN_FASTCALL) && s_fn_pb == 4);
         if (!need_ix) {
             for (i = 0; i < s_slot_cnt; i++) {
@@ -2260,8 +2291,8 @@ static int is_hl_dead_step(unsigned int k, unsigned int depth)
     op = s_fbuf[pos];
     if (op == IR_CONST16 || op == IR_CONST32 || op == IR_CONST_F32 ||
         op == IR_STR_ADDR || op == IR_FN_ADDR || op == IR_ADDR_GLOB ||
-        op == IR_ADDR_LOC || op == IR_LOAD_GLOB || op == IR_LOAD_LOC ||
-        op == IR_ZERO_LOC || op == IR_CALL_IND) return 1;
+        op == IR_ADDR_LOC || op == IR_SRET_ADDR || op == IR_LOAD_GLOB ||
+        op == IR_LOAD_LOC || op == IR_ZERO_LOC || op == IR_CALL_IND) return 1;
     if (op == IR_CALL) {
         unsigned int slen = s_fbuf[pos + 1];
         unsigned char cfl = s_fbuf[pos + 5 + slen];
@@ -2956,11 +2987,11 @@ static void emit_func_ir(int emit_pro)
             emit_adj_sp((int)(short)fb_u16(pos + 1));
             break;
         case IR_SYNC_SP: {
-            int off = (int)(short)fb_u16(pos + 1);
-            if (adj_ix_off(off) == 0) {
+            int aoff = (int)(short)fb_u16(pos + 1) - (int)s_sret_sz;
+            if (aoff == 0) {
                 out_s("\tLD\tSP, IX\n");
             } else {
-                emit_local_addr(off);
+                emit_ix_addr(aoff);
                 out_s("\tLD\tSP, HL\n");
             }
             break;
@@ -3324,6 +3355,21 @@ static void emit_func_ir(int emit_pro)
             emit_reload_bc();
             break;
         }
+        case IR_PUSH_STRUCT: {
+            unsigned int psz = fb_u16(pos + 1);
+            emit_spill_bc();
+            out_s("\tEX\tDE, HL\n\tLD\tHL, ");
+            out_hex4((unsigned int)(-(int)psz) & 0xFFFFU);
+            out_s("\n\tADD\tHL, SP\n\tLD\tSP, HL\n"
+                  "\tEX\tDE, HL\n\tLD\tBC, ");
+            out_hex4(psz);
+            out_s("\n\tLDIR\n");
+            emit_reload_bc();
+            break;
+        }
+        case IR_SRET_ADDR:
+            emit_ix_addr(-(int)fb_u16(pos + 1));
+            break;
         case IR_CONV_FLT:
             emit_conv_flt(s_fbuf[pos + 1]);
             break;
@@ -3364,6 +3410,7 @@ static void stream_overflow_func(unsigned char pending_op)
     s_slot_cnt = 0;
     s_bc_slot = -1; s_iy_slot = -1;
     s_use_ix = 1; s_use_iy = 0; s_use_bc = 0; s_bc_spill = 0;
+    s_sret_sz = 0;
     s_fn_ret_lbl = 0xFFFFU;
     emit_func_ir(1);
     for (;;) {

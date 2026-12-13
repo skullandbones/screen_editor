@@ -13,6 +13,16 @@ static char         s_last_str[MAX_STR_CAT];
 static char         s_prim_name[MAX_IDENT];
 static unsigned int s_str_count = 0;
 static int          s_last_sid = -1;
+static unsigned int s_sret_cur = 0;
+static unsigned char s_expr_dep = 0;
+
+static unsigned int push_struct_arg(unsigned int at) P1_FAST
+{
+    unsigned int sz = ty_size(at);
+    if (sz == 0) sz = 1;
+    ir_emit_u16(IR_PUSH_STRUCT, sz);
+    return sz;
+}
 
 static unsigned int parse_unary(LVal *lv) P1_FAST;
 static unsigned int parse_postfix_tail(unsigned int t, LVal *lv) P1_CALLEE;
@@ -644,6 +654,17 @@ static unsigned int parse_call(const char *name, Sym *s)
         if ((s->fn_flags & FN_CALLEE) && !(cf & 0x02)) cf |= 0x04;
     }
 
+    if (ty_is_struct(ret_t)) {
+        unsigned int rsz = ty_size(ret_t);
+        if (rsz == 0) rsz = 1;
+        if (!g_no_emit) {
+            s_sret_cur += rsz;
+            ir_emit_u16(IR_SRET_ADDR, s_sret_cur);
+            ir_push16();
+        }
+        pbytes += 2;
+    }
+
     lex_next();
     if (g_tok != TOK_RPAREN) {
         for (;;) {
@@ -663,7 +684,9 @@ static unsigned int parse_call(const char *name, Sym *s)
                 pf_check_arg(arg_idx - (unsigned int)pf_idx - 1, fcnt, at,
                              &cf);
             }
-            if ((cf & 0x01) && arg_idx == 0) {
+            if (ty_is_struct(at)) {
+                pbytes += push_struct_arg(at);
+            } else if ((cf & 0x01) && arg_idx == 0) {
                 /* 1-arg __fastcall passed in HL (16-bit) or DE:HL (32-bit) */
                 if (s->aux2 & 1U) ir_convert_val(TY_FLOAT, at);
                 else if (s->aux1 & 1U) ir_convert_val(TY_LONG, at);
@@ -718,8 +741,12 @@ static unsigned int parse_indirect_call(void)
     if (g_tok != TOK_RPAREN) {
         for (;;) {
             unsigned int at = parse_assign();
-            push_val(at);
-            pbytes += ty_is_32(at) ? 4 : 2;
+            if (ty_is_struct(at)) {
+                pbytes += push_struct_arg(at);
+            } else {
+                push_val(at);
+                pbytes += ty_is_32(at) ? 4 : 2;
+            }
             if (!lex_match(TOK_COMMA)) break;
         }
     }
@@ -1430,10 +1457,10 @@ static unsigned char compound_to_bop(unsigned char op) P1_FAST
 
 void parse_struct_copy(unsigned int dst_t) P1_FAST
 {
-    unsigned int sz = ty_size(dst_t);
+    unsigned int sz = ty_size(dst_t & ~TY_ARRAY);
     unsigned int rt;
     ir_push16();
-    rt = parse_assign();
+    rt = (dst_t & TY_ARRAY) ? parse_expr() : parse_assign();
     if (!ty_is_struct(rt) || ty_struct_tag(rt) != ty_struct_tag(dst_t)) {
         p1_err_msg("struct");
     }
@@ -1504,19 +1531,28 @@ static unsigned int parse_assign_op(unsigned int lt, LVal *lv) P1_CALLEE
 unsigned int parse_assign(void)
 {
     unsigned int lt;
+    s_expr_dep++;
     {
         LVal lv;
         lt = parse_unary(&lv);
-        if (is_assign_op(g_tok)) return parse_assign_op(lt, &lv);
-        if (lv.kind != LV_NONE) ir_load_lval(&lv);
+        if (is_assign_op(g_tok)) {
+            lt = parse_assign_op(lt, &lv);
+        } else {
+            if (lv.kind != LV_NONE) ir_load_lval(&lv);
+            lt = parse_binary_tail(lt);
+        }
     }
-    return parse_binary_tail(lt);
+    if (--s_expr_dep == 0) s_sret_cur = 0;
+    return lt;
 }
 
 unsigned int parse_expr(void)
 {
-    unsigned int t = parse_assign();
+    unsigned int t;
+    s_expr_dep++;
+    t = parse_assign();
     while (lex_match(TOK_COMMA)) t = parse_assign();
+    if (--s_expr_dep == 0) s_sret_cur = 0;
     return t;
 }
 

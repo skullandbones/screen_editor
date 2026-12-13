@@ -142,6 +142,8 @@
 #define IR_LOAD_FAR     0x38 /* u8 ty: DE:HL far ptr -> HL / DE:HL */
 #define IR_STORE_FAR    0x39 /* u8 ty: stack far ptr, val -> Far RAM */
 #define IR_STRUCT_COPY  0x3A /* u16 bytes: copy [HL] -> [stack top] */
+#define IR_PUSH_STRUCT  0x3B /* u16 bytes: SP -= sz; LDIR [HL] -> [SP] */
+#define IR_SRET_ADDR    0x3C /* u16 off: HL = IX - off (sret temp slot) */
 
 /* Pass 2 (PUBLIC/EXTERN, DATA, BSS) opcodes */
 #define IR_SYM_VIS      0x40 /* u8 is_pub, u8 is_fn, str name */

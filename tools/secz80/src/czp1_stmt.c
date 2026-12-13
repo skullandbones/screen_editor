@@ -44,7 +44,8 @@ static const char   *s_pnames[MAX_PARAMS];
 #define s_case_lbls  ((unsigned int *)(s_sw_buf + MAX_CASES))
 #define s_ptypes     ((unsigned int *)s_sw_buf)
 #define s_pdim2      ((unsigned int *)(s_sw_buf + MAX_PARAMS))
-#define s_pregs      ((unsigned char *)(s_sw_buf + MAX_PARAMS * 2))
+#define s_psizes     ((unsigned int *)(s_sw_buf + MAX_PARAMS * 2))
+#define s_pregs      ((unsigned char *)(s_sw_buf + MAX_PARAMS * 3))
 static unsigned int  s_case_count = 0;
 static unsigned int  s_def_lbl = 0;
 static unsigned char s_in_switch = 0;
@@ -1251,9 +1252,15 @@ static void parse_stmt(void)
     if (lex_match(TOK_RETURN)) {
         s_fn_has_ret = 1;
         if (g_tok != TOK_SEMI) {
-            unsigned int rt = parse_expr();
-            warn_implicit_conv(g_cur_ret_type, rt);
-            ir_convert_val(g_cur_ret_type, rt);
+            if (ty_is_struct(g_cur_ret_type)) {
+                ir_emit_u8_u16(IR_LOAD_LOC, IR_T_U16,
+                               (unsigned int)g_locals[0].offset);
+                parse_struct_copy(g_cur_ret_type | TY_ARRAY);
+            } else {
+                unsigned int rt = parse_expr();
+                warn_implicit_conv(g_cur_ret_type, rt);
+                ir_convert_val(g_cur_ret_type, rt);
+            }
         }
         lex_expect(TOK_SEMI);
         ir_jmp(g_cur_ret_lbl);
@@ -1327,79 +1334,98 @@ static void parse_func_def(Sym *fn, unsigned char fn_flags)
         lex_next();
     }
 
-    for (i = 0; i < np; i++, bit <<= 1) {
-        unsigned int pt = s_ptypes[i];
-        if (ty_is_float(pt)) {
-            fmask |= bit;
-            total_pbytes += 4;
-        } else if (ty_is_32(pt)) {
-            lmask |= bit;
-            total_pbytes += 4;
-        } else {
-            total_pbytes += 2;
+    {
+        unsigned char has_sret = (unsigned char)ty_is_struct(fn->type);
+        for (i = 0; i < np; i++, bit <<= 1) {
+            unsigned int pt = s_ptypes[i], sz = 2;
+            if (ty_is_struct(pt)) {
+                sz = ty_size(pt);
+                if (!sz) sz = 1;
+                fn_flags &= (unsigned char)~FN_FASTCALL;
+                s_pregs[i] = 0;
+            } else if (ty_is_float(pt)) {
+                fmask |= bit;
+                sz = 4;
+            } else if (ty_is_32(pt)) {
+                lmask |= bit;
+                sz = 4;
+            }
+            s_psizes[i] = sz;
+            total_pbytes += sz;
         }
-    }
+        if (has_sret) {
+            total_pbytes += 2;
+            fn_flags &= (unsigned char)~FN_FASTCALL;
+        }
 
-    if (fn->sclass != SC_BUILTIN) fn->sclass = SC_FUNC;
-    if (fn->nparams & NP_BANKED) is_bnk = 1;
-    fn->nparams = (unsigned char)((np & NP_MASK) | (is_bnk ? NP_BANKED : 0));
-    ff = (unsigned char)(fn->fn_flags | fn_flags | FN_DECLARED);
-    fn->fn_flags = ff;
-    fn->aux1 = lmask;
-    fn->aux2 = fmask;
+        if (fn->sclass != SC_BUILTIN) fn->sclass = SC_FUNC;
+        if (fn->nparams & NP_BANKED) is_bnk = 1;
+        fn->nparams = (unsigned char)((np & NP_MASK) | (is_bnk ? NP_BANKED : 0));
+        ff = (unsigned char)(fn->fn_flags | fn_flags | FN_DECLARED);
+        if (has_sret) ff &= (unsigned char)~FN_FASTCALL;
+        fn->fn_flags = ff;
+        fn->aux1 = lmask;
+        fn->aux2 = fmask;
 
-    if (lex_match(TOK_SEMI)) return;
+        if (lex_match(TOK_SEMI)) return;
 
-    fn->sclass = SC_FUNC;
-    ff |= FN_DEFINED;
-    fn->fn_flags = ff;
-    g_local_count = 0;
-    g_local_bytes = 0;
-    s_goto_count = 0;
-    s_dbg_line = 0;
-    g_cur_ret_type = fn->type;
-    g_cur_ret_lbl = new_label();
-    g_cur_fn_flags = ff;
-    g_cur_fn_name = fn->name;
-    is_main = (unsigned char)(cz_b_strcmp(fn->name, "main") == 0);
-    rir = ty_to_ir(fn->type);
+        fn->sclass = SC_FUNC;
+        ff |= FN_DEFINED;
+        fn->fn_flags = ff;
+        g_local_count = 0;
+        g_local_bytes = 0;
+        s_goto_count = 0;
+        s_dbg_line = 0;
+        g_cur_ret_type = fn->type;
+        g_cur_ret_lbl = new_label();
+        g_cur_fn_flags = ff;
+        g_cur_fn_name = fn->name;
+        is_main = (unsigned char)(cz_b_strcmp(fn->name, "main") == 0);
+        rir = ty_to_ir(fn->type);
 
-    ir_fnf = (unsigned char)((ff & (IR_FN_FASTCALL | IR_FN_NAKED |
-                                    IR_FN_VARARG)) |
-                             ((ff & FN_CALLEE) ? IR_FN_CALLEE : 0) |
-                             (is_bnk ? IR_FN_BANKED : 0));
-    ir_u8(IR_FUNC_BEGIN);
-    ir_str(fn->name);
-    ir_u8(ir_fnf);
-    ir_u8((unsigned char)((ff & FN_VARARG) ? total_pbytes : np));
-    ir_u8(is_main);
-    ir_u8(rir);
-    ir_u8((unsigned char)total_pbytes);
-    if (g_debug_info && g_cur_file[0]) {
-        ir_emit_str(IR_DBG_FILE, g_cur_file);
-    }
+        ir_fnf = (unsigned char)((ff & (IR_FN_FASTCALL | IR_FN_NAKED |
+                                        IR_FN_VARARG)) |
+                                 ((ff & FN_CALLEE) ? IR_FN_CALLEE : 0) |
+                                 (is_bnk ? IR_FN_BANKED : 0));
+        ir_u8(IR_FUNC_BEGIN);
+        ir_str(fn->name);
+        ir_u8(ir_fnf);
+        ir_u8((unsigned char)((ff & FN_VARARG) ? total_pbytes : np));
+        ir_u8(is_main);
+        ir_u8(rir);
+        ir_u8((unsigned char)total_pbytes);
+        if (g_debug_info && g_cur_file[0]) {
+            ir_emit_str(IR_DBG_FILE, g_cur_file);
+        }
 
-    if (!(ff & FN_NAKED)) {
-        unsigned char is_va = (unsigned char)(ff & FN_VARARG);
-        unsigned char is_fc = (unsigned char)((ff & FN_FASTCALL) && np == 1);
-        int pbase = is_bnk ? 12 : 4;
-        if (is_va) g_local_bytes = 2 + (int)total_pbytes;
-        else if (is_fc) g_local_bytes = (int)total_pbytes;
-        for (i = 0; i < np; i++) {
-            unsigned int pt = s_ptypes[i];
-            unsigned char sz = ty_is_32(pt) ? 4 : 2;
-            int poff;
-            cum += sz;
-            if (is_va) poff = -2 - (int)cum;
-            else if (is_fc) poff = -(int)cum;
-            else poff = pbase + (int)(total_pbytes - cum);
-            local_add(s_pnames[i], pt, SC_PARAM, poff, 0, s_pdim2[i]);
-            if (!is_va) {
-                if (s_pregs[i] && sz == 2) {
-                    ir_emit_u8_u16(IR_REG_PARAM, ty_to_ir(pt),
-                                   (unsigned int)poff);
+        if (!(ff & FN_NAKED)) {
+            unsigned char is_va = (unsigned char)(ff & FN_VARARG);
+            unsigned char is_fc = (unsigned char)((ff & FN_FASTCALL) &&
+                                                  np == 1 && !has_sret);
+            int pbase = is_bnk ? 12 : 4;
+            if (is_va) g_local_bytes = 2 + (int)total_pbytes;
+            else if (is_fc) g_local_bytes = (int)total_pbytes;
+            if (has_sret) {
+                int soff = is_va ? (-4) : (pbase + (int)(total_pbytes - 2));
+                LocalSym *sl = local_add("", TY_UINT, SC_PARAM, soff, 0, 0);
+                sl->lflags |= LF_READ;
+                cum = 2;
+            }
+            for (i = 0; i < np; i++) {
+                unsigned int pt = s_ptypes[i], sz = s_psizes[i];
+                int poff;
+                cum += sz;
+                if (is_va) poff = -2 - (int)cum;
+                else if (is_fc) poff = -(int)cum;
+                else poff = pbase + (int)(total_pbytes - cum);
+                local_add(s_pnames[i], pt, SC_PARAM, poff, 0, s_pdim2[i]);
+                if (!is_va) {
+                    if (s_pregs[i] && sz == 2) {
+                        ir_emit_u8_u16(IR_REG_PARAM, ty_to_ir(pt),
+                                       (unsigned int)poff);
+                    }
+                    emit_dbg_var(s_pnames[i], pt, poff);
                 }
-                emit_dbg_var(s_pnames[i], pt, poff);
             }
         }
     }
