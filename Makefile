@@ -689,12 +689,16 @@ CZ_LIB_OBJS = $(patsubst %.asm,%.OBJ,$(CZ_LIB_ASMS))
 CZ_FLT_SRCS = $(sort $(wildcard tools/secz80/libfloat/*.c))
 CZ_FLT_OBJS = $(patsubst %.c,%.OBJ,$(CZ_FLT_SRCS))
 
-.PHONY: secz80 test-secz80
+.PHONY: secz80 sec-secz80 test-secz80
 secz80: sezcpp SEZCPP.COM sezp1 SEZP1.COM sezcg SEZCG.COM \
 	sezcc1 SEZCC1.COM sezopt SEZOPT.COM sezas SEZAS.COM \
 	sezld SEZLD.COM sezar SEZAR.COM sezcc SECZ80.COM \
-	tools/secz80/lib/CRT0.OBJ tools/secz80/lib/LIBC.LIB \
-	tools/secz80/lib/LIBFLOAT.LIB
+	tools/secz80/lib/CRT0.OBJ tools/secz80/lib/CRT0_PRL.OBJ \
+	tools/secz80/lib/LIBC.LIB tools/secz80/lib/LIBFLOAT.LIB
+
+sec-secz80: secz80
+	@echo "==> Compiling SEC.COM with SECZ80 toolchain..."
+	python3 tools/secz80/build_sec_secz80.py
 
 sezcpp: $(SEZCPP_SRCS) $(CZOBJ_HDR)
 	@echo "==> Compiling sezcpp (host Linux C89)..."
@@ -757,6 +761,9 @@ SECZ80.COM: $(CZDRV_SRCS) $(CZOBJ_HDR)
 	python3 check_ccp.py SECZ80.COM
 
 tools/secz80/lib/CRT0.OBJ: tools/secz80/lib/crt0.asm sezas
+	./sezas -o $@ $<
+
+tools/secz80/lib/CRT0_PRL.OBJ: tools/secz80/crt/crt0_prl.asm sezas
 	./sezas -o $@ $<
 
 tools/secz80/lib/%.OBJ: tools/secz80/lib/%.asm sezas
@@ -1152,7 +1159,8 @@ clean:
 		sezas SEZAS.COM SEZAS.map SEZAS_BSS.bin \
 		sezld SEZLD.COM SEZLD.map SEZLD_BSS.bin \
 		sezar SEZAR.COM SEZAR.map SEZAR_BSS.bin \
-		tools/secz80/lib/CRT0.OBJ tools/secz80/lib/LIBC.LIB \
+		tools/secz80/lib/CRT0.OBJ tools/secz80/lib/CRT0_PRL.OBJ \
+		tools/secz80/lib/LIBC.LIB \
 		tools/secz80/lib/LIBFLOAT.LIB $(CZ_LIB_OBJS) $(CZ_FLT_OBJS) \
 		$(CZ_FLT_OBJS:.OBJ=.i) $(CZ_FLT_OBJS:.OBJ=.ir) \
 		$(CZ_FLT_OBJS:.OBJ=.s0) $(CZ_FLT_OBJS:.OBJ=.asm) \

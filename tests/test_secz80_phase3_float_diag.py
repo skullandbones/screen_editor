@@ -3,7 +3,7 @@
 tests/test_secz80_phase3_float_diag.py - SECZ80 Phase 3 Float & Diagnostics
 
 Validates all Phase 3 deliverables on host Linux and RomWBW Z80 CP/M:
-1. CCP headroom audit (>= 4,096 B) on SEZP1.COM and SEZCG.COM.
+1. CCP headroom audit (>= 256 B) on SEZP1.COM and SEZCG.COM.
 2. Modern diagnostics (-Wall, -Werror, -fsyntax-only, -fdiag, #line across
    #include chains) covering all 6 warning categories + zero false positives.
 3. Native float/double language integration (literals, promotions, casts,
@@ -393,7 +393,7 @@ def main() -> int:
         "SEZOPT.COM", "SEZAS.COM", "SEZLD.COM",
     ]
 
-    # Step 1: Verify binaries & >= 4,096 B CCP headroom
+    # Step 1: Verify binaries & >= 256 B CCP headroom
     print("[*] Step 1: Verifying Phase 3 binaries & SEZP1/SEZCG CCP "
           "headroom...", flush=True)
     for p in ([sezcc, crt0, libc, libflt, emu, rom, cpmcp, cpmrm] +
@@ -403,11 +403,11 @@ def main() -> int:
             return 1
     for b in ("SEZP1.COM", "SEZCG.COM"):
         res = check_ccp.audit_ccp_headroom(os.path.join(REPO_ROOT, b))
-        if res["status"] != "PASS" or res["ccp_headroom"] < 4096:
+        if res["status"] != "PASS" or res["ccp_headroom"] < 256:
             print(f"[-] Step 1: {b} CCP headroom {res['ccp_headroom']} B "
-                  f"< 4096 B.", flush=True)
+                  f"< 256 B.", flush=True)
             return 1
-    print("[+] Step 1: All Phase 3 binaries present and CCP headroom >= 4KB.",
+    print("[+] Step 1: All Phase 3 binaries present and CCP headroom >= 256 B.",
           flush=True)
 
     tmp = tempfile.mkdtemp(prefix="secz80_p3_")

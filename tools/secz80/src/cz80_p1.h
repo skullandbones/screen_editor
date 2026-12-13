@@ -27,15 +27,14 @@
 #define MAX_STR_LIT     80
 #define MAX_SYMS        192
 #define MAX_LOCALS      36
-#define MAX_MACROS      28
-#define MAX_MACRO_POOL  128
+#define MAX_MACROS      32
 #define NAME_POOL_SZ    2496
 #define LNAME_POOL_SZ   320
 #define MAX_STR_CAT     160
 #define MAX_STRUCTS     10
 #define MAX_FIELDS      48
 #define MAX_ENUMS       8
-#define MAX_TYPEDEFS    10
+#define MAX_TYPEDEFS    14
 #define MAX_GOTOS       4
 #define MAX_CASES       66
 #define MAX_PARAMS      12
@@ -48,7 +47,6 @@
 #define MAX_SYMS        1024
 #define MAX_LOCALS      128
 #define MAX_MACROS      128
-#define MAX_MACRO_POOL  4096
 #define NAME_POOL_SZ    32768
 #define LNAME_POOL_SZ   4096
 #define MAX_STR_CAT     1024
@@ -309,7 +307,7 @@ typedef struct {
 /* Macro entry */
 typedef struct {
     const char   *name;
-    unsigned int  pool_off;
+    const char   *val;
     unsigned char active;
 } Macro;
 #endif

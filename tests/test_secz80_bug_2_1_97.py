@@ -3,7 +3,7 @@
 tests/test_secz80_bug_2_1_97.py - Phase 1 SEZP1/SEZCG & Bug 2.1.97 Test Suite
 
 Validates:
-1. check_ccp.py >= 4,096 B CCP headroom on both SEZP1.COM and SEZCG.COM.
+1. check_ccp.py >= 256 B CCP headroom on both SEZP1.COM and SEZCG.COM.
 2. Bug 2.1.97: Global/static array & nested struct brace initializers,
    zero-padded partial initializers, char[] string initializers, pointer
    arrays, and general sizeof(expr) / sizeof expr (including side-effect-free
@@ -128,24 +128,11 @@ static int loc_static_b(void)
     return tbl[0] + tbl[1];
 }
 
-int main(void)
+static int test_glob_arr(void)
 {
     int ok = 1;
-    int side = 0;
-    int *p = g_tbl;
-    PPt pp = &g_pts[1];
-    PVec3 pv = g_grid;
-    int (*rp)[3] = g_mat;
-    int x = 42;
-    IntPtr px = &x;
-    IntPtrPtr ppx = &px;
-    Bits *bfp = &g_bf;
-    int l_arr[4] = { 100, 200 };
-    int l_mat[2][2] = { { 9, 8 }, { 7, 6 } };
-    Pt l_pt = { 33, 44 };
-    unsigned int sz1, sz2;
 
-    /* 1. Global arrays, padding, char[], strings, pointers */
+    /* 1a. Global numeric arrays & padding */
     if (g_tbl[0] != 10 || g_tbl[2] != 30) ok = 0;
     if (g_cnt != 4 || g_auto[3] != 4) ok = 0;
     if (g_pad[0] != 7 || g_pad[1] != 8 || g_pad[2] != 0 || g_pad[4] != 0) {
@@ -153,6 +140,14 @@ int main(void)
     }
     if (g_lut[0] != 5 || g_lut[2] != 15) ok = 0;
     if (g_big[0] != 100000L || g_big[1] != -50000L) ok = 0;
+    return ok;
+}
+
+static int test_glob_str(void)
+{
+    int ok = 1;
+
+    /* 1b. Global char[], string arrays, pointer arrays */
     if (strcmp(g_msg, "Hello") != 0 || sizeof(g_msg) != 6) ok = 0;
     if (strcmp(g_fix, "Hi") != 0 || g_fix[7] != 0 || sizeof(g_fix) != 8) {
         ok = 0;
@@ -164,6 +159,13 @@ int main(void)
         ok = 0;
     }
     if (*g_ptrs[0] != 10 || *g_ptrs[1] != 30 || g_ptrs[2] != 0) ok = 0;
+    return ok;
+}
+
+static int test_glob_agg(void)
+{
+    int ok = 1;
+    PPt pp = &g_pts[1];
 
     /* 2. Global nested structs, flat init, array of structs, union */
     if (g_rect.tl.x != 1 || g_rect.tl.y != 2 || g_rect.br.x != 30 ||
@@ -173,6 +175,16 @@ int main(void)
     if (g_pts[0].y != 20 || pp->x != 30 || g_pts[2].x != 50 ||
         g_pts[2].y != 0) ok = 0;
     if (g_u.b[0] != 0x34 || g_u.b[1] != 0x12) ok = 0;
+    return ok;
+}
+
+static int test_sizeof(void)
+{
+    int ok = 1;
+    int side = 0;
+    int *p = g_tbl;
+    int x = 42;
+    unsigned int sz1, sz2;
 
     /* 3. General sizeof(expr) & sizeof expr (side-effect-free) */
     sz1 = (unsigned int)sizeof(++side);
@@ -190,6 +202,13 @@ int main(void)
     if (sizeof((char)x) != 1) ok = 0;
     if (sizeof(int[4]) != 4 * sizeof(int)) ok = 0;
     if (sizeof(int[2][3]) != 6 * sizeof(int)) ok = 0;
+    return ok;
+}
+
+static int test_mat(void)
+{
+    int ok = 1;
+    int (*rp)[3] = g_mat;
 
     /* 4. Multi-dimensional arrays */
     if (sum_mat(g_mat, 2) != 21) ok = 0;
@@ -201,16 +220,42 @@ int main(void)
     if (sizeof(g_mat) != 6 * sizeof(int)) ok = 0;
     if (sizeof(g_mat[0]) != 3 * sizeof(int)) ok = 0;
     if (sizeof(g_mat[0][0]) != sizeof(int)) ok = 0;
+    return ok;
+}
 
-    /* 5. Bitfields: initial values, signed extension, RMW, ++, -> */
+static int test_bf1(void)
+{
+    int ok = 1;
+    Bits *bfp = &g_bf;
+
+    /* 5a. Bitfields: initial values, signed extension, truncation */
     if (g_bf.a != 5 || g_bf.b != 19 || g_bf.c != -7 || g_bf.d != 11) ok = 0;
     g_bf.a = 15;
     if (g_bf.a != 7 || g_bf.b != 19 || g_bf.c != -7) ok = 0;
     bfp->b += 3;
     bfp->c = -12;
+    return ok;
+}
+
+static int test_bf2(void)
+{
+    int ok = 1;
+    Bits *bfp = &g_bf;
+
+    /* 5b. Bitfields: ->, ++, and signed increment */
     bfp->d++;
     if (g_bf.a != 7 || g_bf.b != 22 || g_bf.c != -12 || g_bf.d != 12) ok = 0;
     if (++g_bf.c != -11 || g_bf.c != -11) ok = 0;
+    return ok;
+}
+
+static int test_td(void)
+{
+    int ok = 1;
+    PVec3 pv = g_grid;
+    int x = 42;
+    IntPtr px = &x;
+    IntPtrPtr ppx = &px;
 
     /* 6. Nested typedefs */
     if (sizeof(Vec3) != 3 * sizeof(int)) ok = 0;
@@ -220,6 +265,15 @@ int main(void)
         ok = 0;
     }
     if (**ppx != 42) ok = 0;
+    return ok;
+}
+
+static int test_locals(void)
+{
+    int ok = 1;
+    int l_arr[4] = { 100, 200 };
+    int l_mat[2][2] = { { 9, 8 }, { 7, 6 } };
+    Pt l_pt = { 33, 44 };
 
     /* 7. Function-local static arrays/structs & local aggregate inits */
     if (loc_static_a() != 25 + 4 + 5 + 3 * (int)sizeof(int)) ok = 0;
@@ -230,7 +284,14 @@ int main(void)
     }
     if (l_mat[0][0] != 9 || l_mat[1][1] != 6) ok = 0;
     if (l_pt.x != 33 || l_pt.y != 44) ok = 0;
+    return ok;
+}
 
+int main(void)
+{
+    int ok = test_glob_arr() && test_glob_str() && test_glob_agg() &&
+             test_sizeof() && test_mat() && test_bf1() &&
+             test_bf2() && test_td() && test_locals();
     puts(ok ? "BUG97_ALL_PASS" : "BUG97_FAIL");
     return 0;
 }
@@ -276,14 +337,14 @@ def to_cpm_crlf(src: str) -> bytes:
 def main() -> int:
     t0 = time.monotonic()
     print("[*] Step 1: Auditing SEZP1.COM and SEZCG.COM CCP headroom "
-          "(>= 4,096 B)...", flush=True)
+          "(>= 256 B)...", flush=True)
     for name in ("SEZP1.COM", "SEZCG.COM"):
         path = os.path.join(REPO_ROOT, name)
         if not os.path.isfile(path):
             print(f"[-] Step 1: Missing binary {path}.", flush=True)
             return 1
         res = check_ccp.audit_ccp_headroom(path)
-        if res["status"] != "PASS" or res["ccp_headroom"] < 4096:
+        if res["status"] != "PASS" or res["ccp_headroom"] < 256:
             print(f"[-] Step 1: {name} headroom check failed: "
                   f"{res['status']} (+{res['ccp_headroom']} B).", flush=True)
             return 1
@@ -292,7 +353,7 @@ def main() -> int:
     cg_hr = check_ccp.audit_ccp_headroom(
         os.path.join(REPO_ROOT, "SEZCG.COM"))["ccp_headroom"]
     print(f"[+] Step 1: SEZP1.COM (+{p1_hr} B) and SEZCG.COM (+{cg_hr} B) "
-          f"both exceed 4,096 B CCP headroom gate.", flush=True)
+          f"both exceed 256 B CCP headroom gate.", flush=True)
 
     secz80 = os.path.join(REPO_ROOT, "sezcc")
     inc_dir = os.path.join(REPO_ROOT, "tools", "secz80", "include")

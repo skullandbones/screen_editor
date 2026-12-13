@@ -4,7 +4,7 @@
   "Makefile": {
    "rules": ["REPOSEC-004", "REPOSEC-007"],
    "reason": "Algol 68 launcher exports local se_plugin_bridge.so preload.",
-   "sha256": "133c47f4c748ac3b43a9ff524b15cc048562e7ac4cbedd2cfdb4a2a8d4f4d9ec"
+   "sha256": "9252decb88f2aba34b83ccecf43e468fffd59c9ce0089bcd33e82949571d8ddf"
   },
   "ports/a68/src/se_hal.a68": {
    "rules": ["REPOSEC-003"],
@@ -94,12 +94,12 @@
   "src/core/plugin_mgr.c": {
    "rules": ["REPOSEC-005"],
    "reason": "Linux C plugin manager loads .so editor plugins via dlopen().",
-   "sha256": "b40e682c0c9a8167e1d4c13e40b5c201b13e600c0ddd2970b073b91cc257d86e"
+   "sha256": "3e7da15fe081f3ba80b1335bb3138a80cbd82c49847c3a49d77adb09c391264f"
   },
   "tools/secz80/src/cz80_drv.c": {
    "rules": ["REPOSEC-003"],
    "reason": "SECZ80 compiler driver invokes cpp/p1/cg/opt/as/ld via system().",
-   "sha256": "6afa32dee19a38fd9c5ac602b067a59d7745dff579ccdd2fb4256fa4af9903d2"
+   "sha256": "94546c8a724d71223fa7b9ced991500e5c7ea79d6b7733ca6fd84a63069d92ae"
   }
  }
 }

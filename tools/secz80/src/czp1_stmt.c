@@ -81,7 +81,7 @@ static const char *pool_intern(char *pool, unsigned int *used,
         while (pool[pos]) pos++;
         pos++;
     }
-    while (s[len] && len + 1 < MAX_IDENT) len++;
+    while (s[len] && len + 1 < MAX_STR_LIT) len++;
     if (*used + len + 1 > lim) {
         p1_err_msg("npool full");
         return &pool[0];
