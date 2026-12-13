@@ -18,8 +18,8 @@ if REPO_ROOT not in sys.path:
 import send_binaries as sb
 
 EXPECTED_C_FILES = {
-    "BASE64.C", "BFVM.C", "C89TEST.C", "CRC16.C", "FCOUNT.C",
-    "FORTH.C", "HANOI.C", "HASH.C", "HEAP.C", "INLASM.C",
+    "BASE64.C", "BFVM.C", "C89TEST.C", "CEXGUIDE.TXT", "CRC16.C",
+    "FCOUNT.C", "FORTH.C", "HANOI.C", "HASH.C", "HEAP.C", "INLASM.C",
     "LIFE.C", "LZ77.C", "MANDEL.C", "MAZE.C", "QSORT.C",
     "ROMAN.C", "RPN.C", "SIEVE.C", "SUDOKU.C", "TICTAC.C",
 }
@@ -117,9 +117,13 @@ def run_step_1_discovery():
           flush=True)
     files = sb.discover_binaries(REPO_ROOT, c_tests_only=True)
     names = {os.path.basename(p) for p in files}
-    if names != EXPECTED_C_FILES:
-        missing = sorted(EXPECTED_C_FILES - names)
-        extra = sorted(names - EXPECTED_C_FILES)
+    git_com = os.path.abspath(os.path.join(REPO_ROOT, "GIT.COM"))
+    expected = set(EXPECTED_C_FILES)
+    if os.path.isfile(git_com):
+        expected.add("GIT.COM")
+    if names != expected:
+        missing = sorted(expected - names)
+        extra = sorted(names - expected)
         print(f"[-] Step 1: File set mismatch. Missing: {missing}, "
               f"Extra: {extra}. Buffer: {repr(sorted(names))}", flush=True)
         return False
@@ -130,6 +134,12 @@ def run_step_1_discovery():
             print(f"[-] Step 1: Non-8:3 filename {bname}. "
                   f"Buffer: {repr(path)}", flush=True)
             return False
+        if bname == "GIT.COM":
+            if os.path.abspath(path) != git_com:
+                print(f"[-] Step 1: GIT.COM not passed verbatim: {path}. "
+                      f"Buffer: {repr(git_com)}", flush=True)
+                return False
+            continue
         with open(path, "rb") as fp:
             raw = fp.read()
         if b"\r\n" not in raw or b"\n" in raw.replace(b"\r\n", b""):
@@ -142,13 +152,18 @@ def run_step_1_discovery():
         src_p = os.path.join(c_dir, fname)
         with open(src_p, "rb") as fp:
             raw = fp.read()
-        if b"\r" in raw:
+        if fname.endswith(".TXT"):
+            if b"\r\n" not in raw or b"\n" in raw.replace(b"\r\n", b""):
+                print(f"[-] Step 1: Native CP/M guide {fname} not pure CRLF. "
+                      f"Buffer: {repr(raw[:120])}", flush=True)
+                return False
+        elif b"\r" in raw:
             print(f"[-] Step 1: Git source {fname} contains CR byte! "
                   f"Buffer: {repr(raw[:120])}", flush=True)
             return False
 
-    print(f"[+] Step 1: Verified {len(files)} CRLF-staged CP/M C test files "
-          "with LF sources in git.", flush=True)
+    print(f"[+] Step 1: Verified {len(files)} CP/M C test/guide/GIT files "
+          "(CRLF staged, LF .C sources, native CRLF .TXT).", flush=True)
     return True
 
 
@@ -196,7 +211,8 @@ def run_step_3_cli_dry_run():
         capture_output=True, text=True, check=False,
     )
     if (r1.returncode != 0 or "Target: J1:" not in r1.stdout
-            or "SIEVE.C" not in r1.stdout or "C89TEST.C" not in r1.stdout):
+            or "SIEVE.C" not in r1.stdout or "C89TEST.C" not in r1.stdout
+            or "CEXGUIDE.TXT" not in r1.stdout):
         print(f"[-] Step 3: --c-tests --dry-run failed. "
               f"Buffer: {repr(r1.stdout + r1.stderr)}", flush=True)
         return False
@@ -253,11 +269,12 @@ def run_step_4_mock_user1_batch():
             m_ser.SerialException = RuntimeError
             ok = sb.send_batch(
                 port="/dev/null", target_drive="J:", xm_drive="A:",
-                files=[f1, f2], erase=True, user_area=1,
+                files=[f1, f2], erase=True, user_area=1, force=True,
             )
 
         expected_seq = [
             "J:",
+            "USER 1",
             "USER 0",
             "USER 1",
             "ERA SIEVE.C",
@@ -300,10 +317,10 @@ def run_step_5_mock_user0_and_abort():
             m_ser.SerialException = RuntimeError
             ok = sb.send_batch(
                 port="/dev/null", target_drive="J:", xm_drive="A:",
-                files=[f1], erase=True, user_area=0,
+                files=[f1], erase=True, user_area=0, force=True,
             )
 
-        expected_u0 = ["J:", "ERA SE.COM", "A:XM R SE.COM"]
+        expected_u0 = ["J:", "USER 0", "ERA SE.COM", "A:XM R SE.COM"]
         if not ok or fake_ser.tx_log != expected_u0 or not fake_ser.closed:
             print(f"[-] Step 5: User 0 regression detected. "
                   f"Buffer: {repr(fake_ser.tx_log)}", flush=True)
@@ -321,7 +338,7 @@ def run_step_5_mock_user0_and_abort():
             m_ser.SerialException = RuntimeError
             ok_err = sb.send_batch(
                 port="/dev/null", target_drive="J:", xm_drive="A:",
-                files=[f1], erase=True, user_area=2,
+                files=[f1], erase=True, user_area=2, force=True,
             )
 
         if ok_err or fake_err.user_area != 0 or not fake_err.closed:
