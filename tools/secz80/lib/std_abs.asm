@@ -1,11 +1,7 @@
-; std_abs.asm - abs(int x) -> int
+; std_abs.asm - __fastcall abs(int x) -> int (arg in HL)
 	.SECTION	CODE
 	.PUBLIC	_abs
 _abs:
-	POP	DE
-	POP	HL
-	PUSH	HL
-	PUSH	DE
 	BIT	7, H
 	RET	Z
 	XOR	A

@@ -37,7 +37,9 @@ _cl_ok:
 	ADD	HL, DE
 	EX	DE, HL
 	LD	C, 16
+	PUSH	IY
 	CALL	0005H
+	POP	IY
 	LD	(IX+0), 0
 	POP	AF
 	JR	C, _cl_er

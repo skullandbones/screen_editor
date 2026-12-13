@@ -27,7 +27,9 @@ _rename:
 	LDIR
 	LD	DE, _rn_fcb
 	LD	C, 23
+	PUSH	IY
 	CALL	0005H
+	POP	IY
 	CP	0FFH
 	JR	Z, _rn_no
 	LD	HL, 0

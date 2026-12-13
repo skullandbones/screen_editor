@@ -91,7 +91,9 @@ _op_tryex:
 	ADD	HL, DE
 	EX	DE, HL
 	LD	C, 15
+	PUSH	IY
 	CALL	0005H
+	POP	IY
 	CP	0FFH
 	JR	Z, _op_noent
 ; File exists: check O_CREAT|O_EXCL
@@ -115,7 +117,9 @@ _op_exok:
 	ADD	HL, DE
 	EX	DE, HL
 	LD	C, 35
+	PUSH	IY
 	CALL	0005H
+	POP	IY
 	LD	A, (IX+47)
 	SRL	A
 	LD	(IX+9), A
@@ -145,7 +149,9 @@ _op_trunc:
 	ADD	HL, DE
 	EX	DE, HL
 	LD	C, 19
+	PUSH	IY
 	CALL	0005H
+	POP	IY
 	LD	(IX+24), 0
 	LD	(IX+25), 0
 	LD	(IX+26), 0
@@ -158,7 +164,9 @@ _op_make:
 	ADD	HL, DE
 	EX	DE, HL
 	LD	C, 22
+	PUSH	IY
 	CALL	0005H
+	POP	IY
 	CP	0FFH
 	JR	NZ, _op_fin
 	LD	A, 28

@@ -73,9 +73,6 @@ _rl_mv:
 	PUSH	DE
 	PUSH	BC
 	CALL	_memcpy
-	POP	BC
-	POP	BC
-	POP	BC
 	CALL	_free
 	POP	DE
 	POP	HL

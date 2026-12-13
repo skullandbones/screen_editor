@@ -3,7 +3,9 @@
 	.PUBLIC	_getchar
 _getchar:
 	LD	C, 1
+	PUSH	IY
 	CALL	0005H
+	POP	IY
 	LD	L, A
 	LD	H, 0
 	RET

@@ -13,10 +13,10 @@
 #define RAND_MAX     32767
 
 /* Numeric conversions */
-int  abs(int x);
-long labs(long x);
-int  atoi(const char *s);
-long atol(const char *s);
+int  __fastcall abs(int x);
+long __fastcall labs(long x);
+int  __fastcall atoi(const char *s);
+long __fastcall atol(const char *s);
 long strtol(const char *s, char **endptr, int base);
 unsigned long strtoul(const char *s, char **endptr, int base);
 char *itoa(int val, char *buf, int radix);

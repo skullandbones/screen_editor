@@ -20,7 +20,9 @@ _unlink:
 _ul_go:
 	LD	DE, _ul_fcb
 	LD	C, 19
+	PUSH	IY
 	CALL	0005H
+	POP	IY
 	CP	0FFH
 	JR	NZ, _ul_ok
 	LD	A, 2

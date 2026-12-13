@@ -47,10 +47,6 @@ _isxdigit:
 	LD	E, 44H
 
 _ct_chk:
-	POP	BC
-	POP	HL
-	PUSH	HL
-	PUSH	BC
 	LD	A, H
 	OR	A
 	JR	NZ, _ct_no

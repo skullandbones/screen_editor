@@ -40,9 +40,6 @@ _calloc:
 	PUSH	DE
 	PUSH	BC
 	CALL	_memset
-	POP	DE
-	POP	DE
-	POP	DE
 	POP	HL
 	JR	_cl_ret
 _cl_ovf:

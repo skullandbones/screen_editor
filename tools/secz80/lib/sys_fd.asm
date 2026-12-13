@@ -227,14 +227,18 @@ _fl_go:
 	ADD	HL, DE
 	EX	DE, HL
 	LD	C, 26
+	PUSH	IY
 	CALL	0005H
+	POP	IY
 	PUSH	IX
 	POP	HL
 	LD	DE, 12
 	ADD	HL, DE
 	EX	DE, HL
 	LD	C, 34
+	PUSH	IY
 	CALL	0005H
+	POP	IY
 	OR	A
 	JR	NZ, _fl_err
 	RES	4, (IX+0)
@@ -274,14 +278,18 @@ _ld_miss:
 	ADD	HL, DE
 	EX	DE, HL
 	LD	C, 26
+	PUSH	IY
 	CALL	0005H
+	POP	IY
 	PUSH	IX
 	POP	HL
 	LD	DE, 12
 	ADD	HL, DE
 	EX	DE, HL
 	LD	C, 33
+	PUSH	IY
 	CALL	0005H
+	POP	IY
 	OR	A
 	JR	Z, _ld_ok
 	CP	1

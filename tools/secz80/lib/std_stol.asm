@@ -6,12 +6,8 @@
 	.EXTERN	__cz_lneg
 	.EXTERN	__cz_set_err
 
-; long atol(const char *s)
+; long __fastcall atol(const char *s) (arg in HL)
 _atol:
-	POP	DE
-	POP	HL
-	PUSH	HL
-	PUSH	DE
 	PUSH	HL
 	LD	HL, 0
 	PUSH	HL

@@ -1,13 +1,9 @@
-; ct_case.asm - tolower(c) and toupper(c) for SECZ80 LIBC.LIB
+; ct_case.asm - __fastcall tolower(c) and toupper(c) (arg in HL)
 	.SECTION	CODE
 	.PUBLIC	_tolower
 	.PUBLIC	_toupper
 
 _tolower:
-	POP	DE
-	POP	HL
-	PUSH	HL
-	PUSH	DE
 	LD	A, H
 	OR	A
 	RET	NZ
@@ -21,10 +17,6 @@ _tolower:
 	RET
 
 _toupper:
-	POP	DE
-	POP	HL
-	PUSH	HL
-	PUSH	DE
 	LD	A, H
 	OR	A
 	RET	NZ

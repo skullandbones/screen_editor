@@ -14,13 +14,17 @@ __cz_putc_hl:
 	JR	NZ, __cz_pc_raw
 	LD	C, 2
 	LD	E, 0DH
+	PUSH	IY
 	CALL	0005H
+	POP	IY
 	POP	HL
 	PUSH	HL
 	LD	A, L
 __cz_pc_raw:
 	LD	E, A
 	LD	C, 2
+	PUSH	IY
 	CALL	0005H
+	POP	IY
 	POP	HL
 	RET

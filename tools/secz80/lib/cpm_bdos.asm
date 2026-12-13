@@ -8,6 +8,8 @@ _bdos:
 	LD	C, (IX+6)
 	LD	E, (IX+4)
 	LD	D, (IX+5)
+	PUSH	IY
 	CALL	0005H
+	POP	IY
 	POP	IX
 	RET

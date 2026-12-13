@@ -40,7 +40,9 @@ _wr_con:
 	INC	HL
 	LD	(_wr_buf), HL
 	LD	C, 2
+	PUSH	IY
 	CALL	0005H
+	POP	IY
 	LD	HL, (_wr_tot)
 	INC	HL
 	LD	(_wr_tot), HL

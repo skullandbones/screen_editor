@@ -1,16 +1,13 @@
-; str_cat.asm - strcat(dst, src) -> dst
+; str_cat.asm - __callee strcat(dst, src) -> dst
 	.SECTION	CODE
 	.PUBLIC	_strcat
 
 _strcat:
-	PUSH	IX
-	LD	IX, 0
-	ADD	IX, SP
-	LD	E, (IX+6)
-	LD	D, (IX+7)
+	POP	BC
+	POP	HL
+	POP	DE
+	PUSH	BC
 	PUSH	DE
-	LD	L, (IX+4)
-	LD	H, (IX+5)
 _sct_end:
 	LD	A, (DE)
 	OR	A
@@ -25,5 +22,4 @@ _sct_cp:
 	OR	A
 	JR	NZ, _sct_cp
 	POP	HL
-	POP	IX
 	RET

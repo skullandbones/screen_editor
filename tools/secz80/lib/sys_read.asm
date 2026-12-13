@@ -32,7 +32,9 @@ _rd_con:
 	OR	L
 	JP	Z, _rd_done
 	LD	C, 1
+	PUSH	IY
 	CALL	0005H
+	POP	IY
 	LD	HL, (_rd_buf)
 	LD	(HL), A
 	INC	HL
