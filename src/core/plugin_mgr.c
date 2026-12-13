@@ -1653,6 +1653,7 @@ int plugin_exec_slot(uint8_t slot, uint8_t action)
     if (s_plugin_ret_code == 1) {
         g_doc_modified = 1;
         g_active_line_len = (uint16_t)strlen(g_active_line_buf);
+        g_active_line_dirty = 1;
         commit_active_line();
         if (!g_is_splash_screen) {
             render_screen();

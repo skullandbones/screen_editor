@@ -94,7 +94,7 @@
   "src/core/plugin_mgr.c": {
    "rules": ["REPOSEC-005"],
    "reason": "Linux C plugin manager loads .so editor plugins via dlopen().",
-   "sha256": "b40e682c0c9a8167e1d4c13e40b5c201b13e600c0ddd2970b073b91cc257d86e"
+   "sha256": "3e7da15fe081f3ba80b1335bb3138a80cbd82c49847c3a49d77adb09c391264f"
   },
   "tools/secz80/src/cz80_drv.c": {
    "rules": ["REPOSEC-003"],
