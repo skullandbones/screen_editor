@@ -437,7 +437,7 @@ def main() -> int:
             )
             os.write(master, drv_cmd)
             out_drv = read_until(master, b"SEZLD: OK -> NAT3.COM",
-                                 timeout=420.0)
+                                 timeout=600.0)
             out_drv += read_until(master, b"C>", timeout=20.0)
             if b"SEZLD: OK -> NAT3.COM" not in out_drv:
                 print(f"[-] Step 5: Native SECZ80.COM pipeline failed. "

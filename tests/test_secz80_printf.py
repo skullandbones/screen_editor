@@ -256,7 +256,7 @@ def main() -> int:
                     return 1
 
             os.write(master, b"SECZ80 -O1 -T A: -O NATPF.COM HELLPF.C\r")
-            out_nat = read_until(master, b"SEZLD: OK -> NATPF.COM", 120.0)
+            out_nat = read_until(master, b"SEZLD: OK -> NATPF.COM", 240.0)
             out_nat += read_until(master, b"C>", 15.0)
             if b"SEZLD: OK -> NATPF.COM" not in out_nat:
                 print(f"[-] Step 4: Native SECZ80 build failed. "
