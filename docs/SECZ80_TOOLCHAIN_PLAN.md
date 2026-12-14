@@ -537,6 +537,11 @@ headroom.
      code headroom, `6,784 B` BSS, `2,438` relocations, 23/23 plugins PASS).
    - Verified end-to-end on RomWBW via `tests/test_secz80_phase9c_prl.py`,
      `tests/test_secz80_phase5.py`, and `tests/test_secz80_c99_lite.py`.
+   - Verified live on physical Z80 RC2014 silicon (`Drive J:`, `115200` baud)
+     via `tests/hil/test_secz80_phase9_hil.py` (`194.01s`: `HIL9A.COM` Z80 `-O2`
+     multiply & `SEZP1` C89 escapes, `SECCZ.COM --opt-hot` interactive UI &
+     save in `42.98s`, `SECZ80.PRL` `P9C.C -> P9C.COM` build & run in `76.69s`,
+     and `-Wall` `Warn : 1 / Err : 0`; `--z180` ready for SC131 Z180 HIL).
 
 ---
 
