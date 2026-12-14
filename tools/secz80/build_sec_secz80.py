@@ -40,6 +40,15 @@ SEC_C_SRCS = [
 ]
 
 
+HOT_O2_SRCS = {
+    "src/core/buffer.c",
+    "src/core/memory.c",
+    "src/core/editor.c",
+    "src/core/search.c",
+    "src/hal/cpm/hal_cpm_console.c",
+}
+
+
 def run_step(cmd):
     r = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True)
     if r.returncode != 0:
@@ -52,7 +61,10 @@ def run_step(cmd):
     return True, r.stdout
 
 
-def build_sec(out_com, keep_tmp=False, opt=True):
+def build_sec(out_com, keep_tmp=False, opt=True, opt_level=1, z180=False,
+              opt_hot=False):
+    if not opt:
+        opt_level = 0
     tmp = tempfile.mkdtemp(prefix="sec_secz80_")
     try:
         objs = [os.path.join(REPO_ROOT, "tools", "secz80", "lib", "CRT0.OBJ")]
@@ -65,14 +77,29 @@ def build_sec(out_com, keep_tmp=False, opt=True):
             asm_f = os.path.join(tmp, stem + ".asm")
             obj_f = os.path.join(tmp, stem + ".OBJ")
 
+            cpp_cmd = [
+                os.path.join(REPO_ROOT, "sezcpp"),
+                "-D__CPM__", "-D__SECZ80__",
+                f"-I{INC_SE}", f"-I{INC_CZ}",
+            ]
+            p1_cmd = [os.path.join(REPO_ROOT, "sezp1"), "-std=c99"]
+            if z180:
+                cpp_cmd.append("-mz180")
+                p1_cmd.append("-mz180")
+            cpp_cmd.extend(["-o", i_f, src])
+            p1_cmd.extend(["-o", ir_f, i_f])
+
+            tu_opt = 2 if (opt_hot and rel in HOT_O2_SRCS) else opt_level
             steps = [
-                [os.path.join(REPO_ROOT, "sezcpp"),
-                 "-D__CPM__", "-D__SECZ80__",
-                 f"-I{INC_SE}", f"-I{INC_CZ}", "-o", i_f, src],
-                [os.path.join(REPO_ROOT, "sezp1"), "-std=c99", "-o", ir_f, i_f],
+                cpp_cmd,
+                p1_cmd,
                 [os.path.join(REPO_ROOT, "sezcg"), "-o", s0_f, ir_f],
             ]
-            if opt:
+            if tu_opt >= 2:
+                steps.append(
+                    [os.path.join(REPO_ROOT, "sezopt"), "-O2", s0_f, asm_f]
+                )
+            elif tu_opt == 1:
                 steps.append([os.path.join(REPO_ROOT, "sezopt"), s0_f, asm_f])
             else:
                 asm_f = s0_f
@@ -144,8 +171,16 @@ def main():
                     default=os.path.join(REPO_ROOT, "SEC_CZ80.COM"))
     ap.add_argument("--keep-tmp", action="store_true")
     ap.add_argument("--no-opt", action="store_true")
+    ap.add_argument("-O", "--opt-level", type=int, choices=(0, 1, 2),
+                    default=1, help="SEZOPT level: 0, 1 (default), or 2")
+    ap.add_argument("--opt-hot", action="store_true",
+                    help="Apply -O2 to hot core TUs and -O1 to cold UI TUs")
+    ap.add_argument("--z180", action="store_true",
+                    help="Enable Z180 codegen (-mz180)")
     args = ap.parse_args()
-    ok = build_sec(args.output, keep_tmp=args.keep_tmp, opt=not args.no_opt)
+    lvl = 0 if args.no_opt else args.opt_level
+    ok = build_sec(args.output, keep_tmp=args.keep_tmp, opt=(lvl > 0),
+                   opt_level=lvl, z180=args.z180, opt_hot=args.opt_hot)
     sys.exit(0 if ok else 1)
 
 
