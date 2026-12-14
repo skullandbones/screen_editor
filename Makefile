@@ -651,10 +651,7 @@ CRC32.COM: tools/crc32_cpm/crc32.asm
 	@echo "==> Assembling CRC32.COM (CP/M fast CRC32 scanner)..."
 	$(Z80ASM) -b -o=CRC32.COM tools/crc32_cpm/crc32.asm
 
-SEZCC1_HDRS = tools/secz80/src/cz80_defs.h
-SEZCC1_SRCS = tools/secz80/src/cz80_io.c tools/secz80/src/cz80_lex.c \
-	tools/secz80/src/cz80_emit.c tools/secz80/src/cz80_expr.c \
-	tools/secz80/src/cz80_stmt.c tools/secz80/src/czcc1_main.c
+SEZOPT_HDRS = tools/secz80/src/cz80_defs.h
 SEZP1_HDRS  = tools/secz80/src/cz80_obj.h tools/secz80/src/cz80_ir.h \
 	tools/secz80/src/cz80_p1.h
 SEZP1_SRCS  = tools/secz80/src/cz80_bio.c tools/secz80/src/czp1_io.c \
@@ -691,7 +688,7 @@ CZ_FLT_OBJS = $(patsubst %.c,%.OBJ,$(CZ_FLT_SRCS))
 
 .PHONY: secz80 sec-secz80 test-secz80
 secz80: sezcpp SEZCPP.COM sezp1 SEZP1.COM sezcg SEZCG.COM \
-	sezcc1 SEZCC1.COM sezopt SEZOPT.COM sezas SEZAS.COM \
+	sezopt SEZOPT.COM sezas SEZAS.COM \
 	sezld SEZLD.COM sezar SEZAR.COM sezcc SECZ80.COM \
 	tools/secz80/lib/CRT0.OBJ tools/secz80/lib/CRT0_PRL.OBJ \
 	tools/secz80/lib/LIBC.LIB tools/secz80/lib/LIBFLOAT.LIB
@@ -710,12 +707,12 @@ SEZCPP.COM: $(SEZCPP_SRCS) $(CZOBJ_HDR)
 	$(ZCC) $(CZ_ZCC_FLG) -o SEZCPP.COM $(SEZCPP_SRCS)
 	python3 check_ccp.py SEZCPP.COM
 
-sezopt: $(SEZOPT_SRCS) $(SEZCC1_HDRS)
+sezopt: $(SEZOPT_SRCS) $(SEZOPT_HDRS)
 	@echo "==> Compiling sezopt (host Linux C89)..."
 	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/secz80/src \
 		-o sezopt $(SEZOPT_SRCS)
 
-SEZOPT.COM: $(SEZOPT_SRCS) $(SEZCC1_HDRS)
+SEZOPT.COM: $(SEZOPT_SRCS) $(SEZOPT_HDRS)
 	@echo "==> Compiling SEZOPT.COM with zcc -compiler=sccz80 +cpm..."
 	$(ZCC) $(CZ_ZCC_FLG) -o SEZOPT.COM $(SEZOPT_SRCS)
 	python3 check_ccp.py SEZOPT.COM
@@ -800,16 +797,6 @@ SEZCG.COM: $(SEZCG_SRCS) $(SEZCG_HDRS)
 	@echo "==> Compiling SEZCG.COM with zcc -compiler=sccz80 +cpm..."
 	$(ZCC) $(CZ_ZCC_FLG) -o SEZCG.COM $(SEZCG_SRCS)
 	python3 check_ccp.py SEZCG.COM
-
-sezcc1: $(SEZCC1_SRCS) $(SEZCC1_HDRS)
-	@echo "==> Compiling sezcc1 (host Linux C89)..."
-	$(CC) -std=c89 -Wall -Wextra -Werror -O2 -Itools/secz80/src \
-		-o sezcc1 $(SEZCC1_SRCS)
-
-SEZCC1.COM: $(SEZCC1_SRCS) $(SEZCC1_HDRS)
-	@echo "==> Compiling SEZCC1.COM with zcc -compiler=sccz80 +cpm..."
-	$(ZCC) $(CZ_ZCC_FLG) -o SEZCC1.COM $(SEZCC1_SRCS)
-	python3 check_ccp.py SEZCC1.COM
 
 test-secz80: secz80 plugins
 	@echo "==> Running SECZ80 Phases 1-5 differential & plugin suites..."

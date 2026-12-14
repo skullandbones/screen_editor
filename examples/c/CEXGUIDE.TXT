@@ -10,8 +10,8 @@ plus C89TEST.C (C89 & argc/argv validation suite in the parent examples/ dir).
 All programs build natively on CP/M 2.2 / CP/M 3.0 using the SECZ80 toolchain.
 
 Required files on the active working drive and user area (e.g. J0:):
-  - Toolchain : SECZ80.COM, SEZCC1.COM, SEZOPT.COM, SEZAS.COM, SEZLD.COM
-                (plus SEZCPP.COM when using -CPP or -D flags)
+  - Toolchain : SECZ80.COM, SEZP1.COM, SEZCG.COM, SEZOPT.COM, SEZAS.COM,
+                SEZLD.COM (plus SEZCPP.COM for -CPP/-D flags)
   - Libraries : CRT0.OBJ, LIBC.LIB
   - Headers   : STDIO.H, CPM.H, STRING.H, STDLIB.H
   - Work Disk : Writable A: (for A:$$$.SUB) and optional RomWBW RAM drive B:
@@ -30,7 +30,7 @@ Notes:
 2. BUILD & RUN COMMANDS FOR EACH C EXAMPLE (SECZ80.COM)
 -------------------------------------------------------------------------------
 Type the SECZ80 command at the CP/M prompt. SECZ80 writes A:$$$.SUB and chains
-SEZCC1 -> SEZOPT -> SEZAS -> SEZLD automatically to produce the .COM binary.
+SEZP1 -> SEZCG -> SEZOPT -> SEZAS -> SEZLD automatically to produce the .COM.
 
   BASE64.C  - Base64 encoder and decoder round-trip
     Build : SECZ80 -O1 -T B: -O BASE64.COM BASE64.C
@@ -136,7 +136,8 @@ SE.COM using the SECZ80.PRL and Z80ASM.PRL Far-RAM plugins:
 On read-only A: systems where SECZ80.COM cannot write A:$$$.SUB, invoke each
 pass directly (example for SIEVE.C using B: for intermediates):
 
-  SEZCC1 -C SIEVE.C B:SIEVE.S0
+  SEZP1 -C SIEVE.C B:SIEVE.IR
+  SEZCG -C B:SIEVE.IR B:SIEVE.S0
   SEZOPT B:SIEVE.S0 B:SIEVE.ASM
   SEZAS B:SIEVE.ASM SIEVE.OBJ
   SEZLD -O SIEVE.COM CRT0.OBJ SIEVE.OBJ LIBC.LIB
