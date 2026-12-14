@@ -31,7 +31,7 @@ Next hardware.
 |---|---:|---:|---:|
 | `SECZ80.COM` (Driver) | 8,947 B | +36,190 B | +36,126 B |
 | `SEZCPP.COM` (Preproc) | 19,457 B | +12,934 B | +12,287 B |
-| `SEZP1.COM` (Pass 1 FE) | 43,883 B | +1,098 B | +1,219 B |
+| `SEZP1.COM` (Pass 1 FE) | 44,051 B | +930 B | +1,219 B |
 | `SEZCG.COM` (Pass 2 CG) | 48,732 B | +1,371 B | +1,551 B |
 | `SEZOPT.COM` (`-O1/-O2`) | 39,710 B | +859 B | +3,340 B |
 | `SEZAS.COM` (Assembler) | 26,354 B | +2,532 B | +1,304 B |
@@ -466,6 +466,41 @@ aggregate value semantics (struct/union pass-by-value and return-by-value).
    - Verified by `tests/test_secz80_phase9a_z180_mul.py` (64 16-bit + 64
      32-bit bit-exact vectors across Z80/Z180 and 100% byte-for-byte native
      CP/M `SECZ80 -Z180 -O2` parity).
+
+---
+
+### Phase 9B — Full `SEC.COM` Regression & Benchmark Parity [DONE]
+
+**Goal**: Validate `SECCZ.COM` (`SEC.COM` built with `SECZ80`) against the full
+`SEC.COM` RomWBW component suite, fix any latent compiler defects uncovered on
+the 17-TU ~50 KB interactive editor, and benchmark footprint and 7.3728 MHz
+responsiveness against `z88dk` `sccz80`.
+
+**Concrete Deliverables**:
+1. **ANSI C89 Octal & Single-Char Escape Fix (`SEZP1`)**:
+   - Running the 15 functional `SEC.COM` RomWBW component suites uncovered a
+     defect in `tools/secz80/src/czp1_lex.c` (`read_escape()`), where `\0`
+     terminated immediately as NUL and truncated `"\033["` ANSI sequences in
+     `src/hal/cpm/hal_cpm_console.c`.
+   - Implemented full ANSI C89 1–3 digit octal escape parsing (`\0`..`\377`)
+     plus `\a`, `\b`, `\f`, and `\v` (`SEZP1.COM` `+930 B` `zcc` headroom).
+2. **Multi-Profile `build_sec_secz80.py` (`-O0`/`-O1`/`-O2`, `--opt-hot`,
+   `--z180`)**:
+   - Added `-O 0|1|2`, `--z180`, and `--opt-hot` (compiling hot core TUs
+     `buffer.c`, `memory.c`, `editor.c`, `search.c`, `hal_cpm_console.c` at
+     `-O2` and cold UI TUs at `-O1` to stay cleanly below `0xD000`).
+3. **Measured `SEC.COM` Parity & Exact 7.3728 MHz RomWBW Benchmarks**:
+   - Verified 100% byte-for-byte ANSI terminal stream parity across all 8
+     screens (Splash, About, Help, Config, File Browser, Open `30.TXT`,
+     Goto Line, Find) plus saved file output via
+     `tests/test_secz80_phase9b_sec_parity.py`:
+
+| Profile | On-Disk | vs. `z88dk` | CCP Margin | 7.37 MHz |
+|---|---:|---|---:|---:|
+| `z88dk` `SEC.COM` | `51,080 B` | baseline | `+336 B` | `20.87s` |
+| `SECCZ` (`-O1`) | **`50,637 B`** | `-443 B` | **`+620 B`** | `21.79s` |
+| `SECCZ --opt-hot` | **50,880 B** | -200 B | **+377 B** | 21.70s |
+| `SECCZ --opt-hot --z180` | **50,867 B** | -213 B | **+390 B** | Z180 `MLT` |
 
 ---
 
