@@ -324,7 +324,20 @@ static int read_escape(void)
     if (c == 'n') return '\n';
     if (c == 'r') return '\r';
     if (c == 't') return '\t';
-    if (c == '0') return 0;
+    if (c == 'b') return '\b';
+    if (c == 'f') return '\f';
+    if (c == 'v') return '\v';
+    if (c == 'a') return '\a';
+    if (c >= '0' && c <= '7') {
+        int v = c - '0';
+        int k = 0;
+        while (k < 2 && s_cur_ch >= '0' && s_cur_ch <= '7') {
+            v = (v << 3) | (s_cur_ch - '0');
+            next_ch();
+            k++;
+        }
+        return v & 0xFF;
+    }
     if (c == 'x' || c == 'X') {
         int v = 0;
         while (is_hex(s_cur_ch)) {
