@@ -312,27 +312,31 @@ typedef struct {
 #endif
 
 /* Global compiler state */
+#ifdef P1_NEED_IO
 extern unsigned char g_cpu_z180;
 extern unsigned char g_preserve_ccp;
 extern unsigned char g_reloc_mode;
-extern unsigned char g_c99_implicit;
-extern unsigned char g_warn_all;
 extern unsigned char g_werror;
 extern unsigned char g_syntax_only;
-extern unsigned char g_debug_info;
-extern unsigned char g_decl_banked;
-extern unsigned char g_no_emit;
-extern unsigned char g_expr_cflag;
-extern const char   *g_cur_fn_name;
-extern unsigned int  g_next_label;
 extern unsigned int  g_err_count;
 extern unsigned int  g_cur_line;
 extern unsigned int  g_cur_col;
-extern unsigned int  g_tok_line;
 extern unsigned int  g_tok_col;
-extern char          g_cur_file[CUR_FILE_MAX];
 extern const char   *g_diag_path;
 extern char          g_inc_dir[INC_DIR_MAX];
+#endif
+#if defined(P1_NEED_IO) || defined(P1_NEED_EXPR_H)
+extern unsigned char g_c99_implicit;
+extern unsigned char g_expr_cflag;
+extern unsigned int  g_next_label;
+#endif
+extern unsigned char g_warn_all;
+extern unsigned char g_debug_info;
+extern unsigned char g_decl_banked;
+extern unsigned char g_no_emit;
+extern const char   *g_cur_fn_name;
+extern unsigned int  g_tok_line;
+extern char          g_cur_file[CUR_FILE_MAX];
 
 #ifdef P1_NEED_PARSE
 extern Sym           g_syms[MAX_SYMS];
@@ -355,9 +359,11 @@ extern unsigned int  g_typedef_count;
 #endif
 
 extern unsigned char g_tok;
+#if defined(P1_NEED_LEX) || defined(P1_NEED_EXPR_H)
 extern long          g_tok_val;
 extern unsigned char g_tok_is_long;
 extern unsigned char g_tok_is_unsigned;
+#endif
 extern char          g_tok_str[MAX_STR_LIT];
 extern unsigned int  g_tok_slen;
 
@@ -375,25 +381,29 @@ void p1_info(const char *msg) P1_FAST;
 void p1_abort_submit(void);
 #endif
 void p1_err_msg(const char *msg) P1_FAST;
+#if defined(P1_NEED_IO) || defined(P1_NEED_EXPR_H)
 void p1_err_sym(const char *msg, const char *sym) P1_CALLEE;
 void p1_warn_msg(const char *msg) P1_FAST;
+#endif
 void p1_warn_sym(const char *msg, const char *sym) P1_CALLEE;
 
 /* Low-level IR record emitters (honor g_no_emit for Pass 1 ops) */
 void ir_u8(unsigned char v) P1_FAST;
 void ir_u16(unsigned int v) P1_FAST;
-void ir_u32(unsigned long v);
 void ir_str(const char *s) P1_FAST;
 void ir_lbl(unsigned int lbl) P1_FAST;
 void ir_jmp(unsigned int lbl) P1_FAST;
 void ir_c16(unsigned int v) P1_FAST;
-void ir_c32_u16(unsigned int v) P1_FAST;
-void ir_binop(unsigned int bop_ty) P1_FAST;
 void ir_e8(unsigned char op, unsigned char a) P1_CALLEE;
 void ir_e16(unsigned char op, unsigned int a) P1_CALLEE;
 void ir_e88(unsigned char op, unsigned char a, unsigned char b) P1_CALLEE;
 void ir_e816(unsigned char op, unsigned char a, unsigned int b) P1_CALLEE;
 void ir_estr(unsigned char op, const char *s) P1_CALLEE;
+#if defined(P1_NEED_IO) || defined(P1_NEED_EXPR_H)
+void ir_u32(unsigned long v);
+void ir_c32_u16(unsigned int v) P1_FAST;
+void ir_binop(unsigned int bop_ty) P1_FAST;
+#endif
 #ifdef P1_NEED_EXPR_H
 void ir_scale16(unsigned int sz) P1_FAST;
 void ir_push16(void);
@@ -419,7 +429,9 @@ void ir_push32(void);
 /* Unconditional Pass 2 (.DATA/.BSS/visibility/strings) emitters */
 void ir_raw_u8(unsigned char v) P1_FAST;
 void ir_raw_u16(unsigned int v) P1_FAST;
+#if defined(P1_NEED_IO) || defined(P1_NEED_EXPR_H)
 void ir_raw_bytes(const unsigned char *buf, unsigned int n);
+#endif
 void ir_builtin_ref(const char *name) P1_FAST;
 #ifdef P1_NEED_DATA_IR
 void ir_raw_str(const char *s) P1_FAST;
@@ -434,7 +446,9 @@ void ir_sym_vis(unsigned char is_pub, unsigned char is_fn, const char *s);
 #endif
 
 /* Lexer & mini-preprocessor (czp1_lex.c) */
+#ifdef P1_NEED_IO
 void          lex_init(void);
+#endif
 void          lex_next(void);
 void          lex_unget(unsigned char tok, const char *str, long val);
 int           lex_expect(unsigned int tok) P1_FAST;
@@ -446,9 +460,7 @@ const char *name_intern(const char *s) P1_FAST;
 unsigned int ty_ptr_to(unsigned int t) P1_FAST;
 unsigned int ty_deref(unsigned int t) P1_FAST;
 unsigned int ty_is_char(unsigned int t) P1_FAST;
-unsigned int ty_is_long(unsigned int t) P1_FAST;
 unsigned int ty_is_float(unsigned int t) P1_FAST;
-unsigned int ty_is_far_ptr(unsigned int t) P1_FAST;
 unsigned int ty_is_32(unsigned int t) P1_FAST;
 unsigned int ty_is_struct(unsigned int t) P1_FAST;
 unsigned int ty_struct_tag(unsigned int t) P1_FAST;
@@ -461,9 +473,13 @@ unsigned char ty_to_ir(unsigned int t) P1_FAST;
 void         ir_test_jp(unsigned int t, unsigned char cc, unsigned int lbl)
              P1_CALLEE;
 unsigned int new_label(void);
+#if defined(P1_NEED_IO) || defined(P1_NEED_EXPR_H)
 void         str_pool_reset(void);
+#endif
 int          parse_string_lit(unsigned int *out_len) P1_FAST;
 #ifdef P1_NEED_EXPR_H
+unsigned int ty_is_long(unsigned int t) P1_FAST;
+unsigned int ty_is_far_ptr(unsigned int t) P1_FAST;
 unsigned int ty_ptr_depth(unsigned int t) P1_FAST;
 unsigned int ty_is_unsigned(unsigned int t) P1_FAST;
 int          add_string_lit(const char *s) P1_FAST;
@@ -498,6 +514,8 @@ unsigned int parse_base_type(unsigned char *out_sc, unsigned char *out_fn,
              P1_CALLEE;
 unsigned int parse_ptr_stars(unsigned int t, unsigned int *d1,
                              unsigned int *d2) P1_CALLEE;
+unsigned int parse_brack_const(void);
+void         skip_paren_params(void);
 int          is_type_token(unsigned int tok) P1_FAST;
 void         ir_convert_val(unsigned int dst_t, unsigned int src_t) P1_CALLEE;
 void         parse_struct_copy(unsigned int dst_t) P1_FAST;

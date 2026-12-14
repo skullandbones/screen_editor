@@ -348,42 +348,52 @@ unsigned int parse_base_type(unsigned char *out_sc, unsigned char *out_fn,
                              unsigned int *out_d1, unsigned int *out_d2)
              P1_CALLEE
 {
-    unsigned int base = TY_INT;
-    unsigned int flags = 0;
-    unsigned int d1 = 0, d2 = 0;
-    unsigned char seen_base = 0;
-    unsigned char sc = SC_NONE;
-    unsigned char fnf = 0;
+    static const unsigned char btbl[] = {
+        TOK_STATIC,   6, FN_STATIC,
+        TOK_EXTERN,   6, FN_EXTERN,
+        TOK_FASTCALL, 1, FN_FASTCALL,
+        TOK_NAKED,    1, FN_NAKED,
+        TOK_CALLEE,   1, FN_CALLEE,
+        TOK_REGISTER, 5, SC_REG,
+        TOK_INLINE,   0, 0,
+        TOK_RESTRICT, 0, 0,
+        TOK_UNSIGNED, 2, TY_UNSIGNED,
+        TOK_CONST,    3, (unsigned char)(TY_CONST >> 8),
+        TOK_VOLATILE, 3, (unsigned char)(TY_VOLATILE >> 8),
+        TOK_FAR,      3, 0x80,
+        TOK_BOOL,     4, TY_BOOL | TY_UNSIGNED,
+        TOK_CHAR,     4, TY_CHAR,
+        TOK_LONG,     4, TY_LONG,
+        TOK_FLOAT,    4, TY_FLOAT,
+        TOK_DOUBLE,   4, TY_FLOAT,
+        TOK_VOID,     4, TY_VOID,
+        0
+    };
+    unsigned int base = TY_INT, flags = 0, d1 = 0, d2 = 0;
+    unsigned char seen_base = 0, sc = SC_NONE, fnf = 0;
     TypedefEnt *td;
 
     g_decl_banked = 0;
     for (;;) {
-        if (g_tok == TOK_STATIC) { sc = SC_GLOBAL; fnf |= FN_STATIC; }
-        else if (g_tok == TOK_EXTERN) { sc = SC_GLOBAL; fnf |= FN_EXTERN; }
-        else if (g_tok == TOK_CONST) flags |= TY_CONST;
-        else if (g_tok == TOK_VOLATILE) flags |= TY_VOLATILE;
-        else if (g_tok == TOK_INLINE || g_tok == TOK_RESTRICT) { }
-        else if (g_tok == TOK_FASTCALL) fnf |= FN_FASTCALL;
-        else if (g_tok == TOK_NAKED) fnf |= FN_NAKED;
-        else if (g_tok == TOK_CALLEE) fnf |= FN_CALLEE;
-        else if (g_tok == TOK_REGISTER) sc = SC_REG;
-        else if (g_tok == TOK_BANKED) g_decl_banked = 1;
-        else if (g_tok == TOK_FAR) flags |= TY_FAR;
-        else if (g_tok == TOK_UNSIGNED) flags |= TY_UNSIGNED;
+        const unsigned char *p = btbl;
+        while (*p && *p != g_tok) p += 3;
+        if (*p) {
+            unsigned char k = p[1], v = p[2];
+            if (k == 1) fnf |= v;
+            else if (k == 2) flags |= v;
+            else if (k == 3) flags |= ((unsigned int)v << 8);
+            else if (k == 4) { base = v; seen_base = 1; }
+            else if (k == 5) sc = v;
+            else if (k == 6) { sc = SC_GLOBAL; fnf |= v; }
+            lex_next();
+            continue;
+        }
+        if (g_tok == TOK_BANKED) g_decl_banked = 1;
         else if (g_tok == TOK_SIGNED) flags &= ~TY_UNSIGNED;
-        else if (g_tok == TOK_BOOL) {
-            base = TY_BOOL | TY_UNSIGNED;
-            seen_base = 1;
-        } else if (g_tok == TOK_CHAR) { base = TY_CHAR; seen_base = 1; }
         else if (g_tok == TOK_INT || g_tok == TOK_SHORT) {
             if (!seen_base) base = TY_INT;
             seen_base = 1;
-        } else if (g_tok == TOK_LONG) { base = TY_LONG; seen_base = 1; }
-        else if (g_tok == TOK_FLOAT || g_tok == TOK_DOUBLE) {
-            base = TY_FLOAT;
-            seen_base = 1;
-        } else if (g_tok == TOK_VOID) { base = TY_VOID; seen_base = 1; }
-        else if (g_tok == TOK_STRUCT || g_tok == TOK_UNION) {
+        } else if (g_tok == TOK_STRUCT || g_tok == TOK_UNION) {
             int is_u = (g_tok == TOK_UNION);
             lex_next();
             base = parse_struct_or_union(is_u);
@@ -454,6 +464,24 @@ unsigned int parse_type_spec(unsigned char *out_sc, unsigned int *out_d1,
     return bt;
 }
 
+unsigned int parse_brack_const(void)
+{
+    unsigned int n = (g_tok != TOK_RBRACK)
+                     ? (unsigned int)parse_const_expr() : 0;
+    lex_expect(TOK_RBRACK);
+    return n;
+}
+
+void skip_paren_params(void)
+{
+    int depth = 1;
+    while (g_tok != TOK_EOF && depth > 0) {
+        if (g_tok == TOK_LPAREN) depth++;
+        else if (g_tok == TOK_RPAREN) depth--;
+        lex_next();
+    }
+}
+
 /* Parse abstract type-name for casts and sizeof(type-name) */
 static unsigned int parse_abstract_type(unsigned int *out_sz) P1_FAST
 {
@@ -465,18 +493,11 @@ static unsigned int parse_abstract_type(unsigned int *out_sz) P1_FAST
         if (lex_match(TOK_STAR)) {
             lex_expect(TOK_RPAREN);
             if (lex_match(TOK_LPAREN)) {
-                int depth = 1;
-                while (g_tok != TOK_EOF && depth > 0) {
-                    if (g_tok == TOK_LPAREN) depth++;
-                    else if (g_tok == TOK_RPAREN) depth--;
-                    lex_next();
-                }
+                skip_paren_params();
                 t = TY_FUNCPTR;
                 d1 = 0; d2 = 0;
             } else if (lex_match(TOK_LBRACK)) {
-                d2 = (g_tok != TOK_RBRACK) ? (unsigned int)parse_const_expr()
-                                           : 0;
-                lex_expect(TOK_RBRACK);
+                d2 = parse_brack_const();
                 t = ty_ptr_to(t);
                 d1 = 0;
             }
@@ -485,9 +506,7 @@ static unsigned int parse_abstract_type(unsigned int *out_sz) P1_FAST
         }
     }
     while (lex_match(TOK_LBRACK)) {
-        unsigned int n = (g_tok != TOK_RBRACK)
-                         ? (unsigned int)parse_const_expr() : 0;
-        lex_expect(TOK_RBRACK);
+        unsigned int n = parse_brack_const();
         if (d1 == 0) {
             t = ty_ptr_to(t) | TY_ARRAY;
             d1 = n;
@@ -927,6 +946,8 @@ static void emit_incdec(LVal *lv, int is_inc, int is_post) P1_CALLEE
     unsigned int t = lv->type;
     unsigned char lk = lv->kind;
     unsigned int step = 1;
+    lv->sizeof_ov = 0;
+    if (lk == LV_NONE) { p1_err_msg("lval"); return; }
     if (ty_ptr_depth(t) > 0) {
         step = lv->arr_dim2 ? lv->arr_dim2 * ty_elem_size(t)
                             : ty_elem_size(t);
@@ -945,10 +966,12 @@ static void emit_incdec(LVal *lv, int is_inc, int is_post) P1_CALLEE
             ir_store_lval(lv);
             ir_emit_op(IR_POP32);
             ir_emit_u8(IR_POP_BC, 1);
+            lv->kind = LV_NONE;
             return;
         }
         ir_store_lval(lv);
         if (is_post) ir_emit_op(IR_POP32);
+        lv->kind = LV_NONE;
         return;
     }
 
@@ -968,6 +991,7 @@ static void emit_incdec(LVal *lv, int is_inc, int is_post) P1_CALLEE
         ir_emit_op(IR_POP16_DE);
         ir_emit_op(IR_EX_DE_HL);
     }
+    lv->kind = LV_NONE;
 }
 
 static unsigned int parse_member_access(unsigned int t, LVal *lv,
@@ -1053,8 +1077,9 @@ static unsigned int parse_postfix_tail(unsigned int t, LVal *lv) P1_CALLEE
                 lex_expect(TOK_RBRACK);
                 emit_far_scale(it, ty_elem_size(t));
                 ir_binop(IR_BOP_ADD | (IR_T_U32 << 8));
-                t = ty_deref(t);
                 lv->kind = LV_FAR;
+            do_idx_deref:
+                t = ty_deref(t);
                 lv->loc = 0;
                 lv->type = t;
             } else {
@@ -1070,10 +1095,8 @@ static unsigned int parse_postfix_tail(unsigned int t, LVal *lv) P1_CALLEE
                 } else {
                     ir_scale16(ty_elem_size(t));
                     ir_binop(IR_BOP_ADD | (IR_T_U16 << 8));
-                    t = ty_deref(t);
                     lv->kind = LV_INDIRECT;
-                    lv->loc = 0;
-                    lv->type = t;
+                    goto do_idx_deref;
                 }
             }
         } else if (lex_match(TOK_DOT)) {
@@ -1089,9 +1112,7 @@ static unsigned int parse_postfix_tail(unsigned int t, LVal *lv) P1_CALLEE
         } else if (g_tok == TOK_INC || g_tok == TOK_DEC) {
             int is_inc = (g_tok == TOK_INC);
             lex_next();
-            lv->sizeof_ov = 0;
-            if (lv->kind == LV_NONE) p1_err_msg("lval");
-            else { emit_incdec(lv, is_inc, 1); lv->kind = LV_NONE; }
+            emit_incdec(lv, is_inc, 1);
         } else {
             break;
         }
@@ -1173,22 +1194,16 @@ static unsigned int parse_unary(LVal *lv) P1_FAST
     }
 
     if (lex_match(TOK_PLUS)) return unary_rval(lv);
-    if (lex_match(TOK_MINUS)) {
-        t = unary_rval(lv);
-        ir_emit_u8_u8(IR_UNARY, IR_UOP_NEG, ty_to_ir(t));
-        return ty_is_32(t) ? t : TY_INT;
-    }
-    if (lex_match(TOK_TILDE)) {
-        t = unary_rval(lv);
-        g_expr_cflag = 0;
-        ir_emit_u8_u8(IR_UNARY, IR_UOP_NOT, ty_to_ir(t));
-        return t;
-    }
-    if (lex_match(TOK_BANG)) {
+    if (g_tok == TOK_MINUS || g_tok == TOK_TILDE || g_tok == TOK_BANG) {
+        unsigned char op = g_tok;
+        unsigned char uop = (op == TOK_MINUS) ? IR_UOP_NEG
+                            : ((op == TOK_TILDE) ? IR_UOP_NOT : IR_UOP_LNOT);
+        lex_next();
         t = unary_rval(lv);
         g_expr_cflag = 0;
-        ir_emit_u8_u8(IR_UNARY, IR_UOP_LNOT, ty_to_ir(t));
-        return TY_INT;
+        ir_emit_u8_u8(IR_UNARY, uop, ty_to_ir(t));
+        if (op == TOK_TILDE) return t;
+        return (op == TOK_MINUS && ty_is_32(t)) ? t : TY_INT;
     }
     if (lex_match(TOK_STAR)) {
         t = parse_unary(lv);
@@ -1232,9 +1247,7 @@ static unsigned int parse_unary(LVal *lv) P1_FAST
         int is_inc = (g_tok == TOK_INC);
         lex_next();
         t = parse_unary(lv);
-        lv->sizeof_ov = 0;
-        if (lv->kind == LV_NONE) p1_err_msg("lval");
-        else { emit_incdec(lv, is_inc, 0); lv->kind = LV_NONE; }
+        emit_incdec(lv, is_inc, 0);
         return t;
     }
     if (lex_match(TOK_SIZEOF)) {
@@ -1362,38 +1375,23 @@ static unsigned int parse_bin_prec(unsigned int lt, unsigned char min_p)
     return lt;
 }
 
-static unsigned int parse_land_tail(unsigned int lt) P1_FAST
+static unsigned int parse_logic_tail(unsigned int lt, unsigned char is_or)
+                    P1_CALLEE
 {
-    if (g_tok == TOK_LAND) {
-        unsigned int l_false = new_label(), l_done = new_label();
-        while (lex_match(TOK_LAND)) {
-            ir_test_jp(lt, IR_CC_Z, l_false);
+    unsigned char tk = is_or ? TOK_LOR : TOK_LAND;
+    if (g_tok == tk) {
+        unsigned int l_sc = new_label(), l_done = new_label();
+        unsigned char cc = is_or ? IR_CC_NZ : IR_CC_Z;
+        while (lex_match(tk)) {
+            ir_test_jp(lt, cc, l_sc);
             lt = parse_bin_prec(eval_unary(), 1);
+            if (is_or) lt = parse_logic_tail(lt, 0);
         }
-        ir_test_jp(lt, IR_CC_Z, l_false);
-        ir_c16(1);
+        ir_test_jp(lt, cc, l_sc);
+        ir_c16(is_or ? 0 : 1);
         ir_jmp(l_done);
-        ir_lbl(l_false);
-        ir_c16(0);
-        ir_lbl(l_done);
-        lt = TY_INT;
-    }
-    return lt;
-}
-
-static unsigned int parse_lor_tail(unsigned int lt) P1_FAST
-{
-    if (g_tok == TOK_LOR) {
-        unsigned int l_true = new_label(), l_done = new_label();
-        while (lex_match(TOK_LOR)) {
-            ir_test_jp(lt, IR_CC_NZ, l_true);
-            lt = parse_land_tail(parse_bin_prec(eval_unary(), 1));
-        }
-        ir_test_jp(lt, IR_CC_NZ, l_true);
-        ir_c16(0);
-        ir_jmp(l_done);
-        ir_lbl(l_true);
-        ir_c16(1);
+        ir_lbl(l_sc);
+        ir_c16(is_or ? 1 : 0);
         ir_lbl(l_done);
         lt = TY_INT;
     }
@@ -1436,8 +1434,8 @@ static unsigned int parse_cond_tail(unsigned int lt) P1_FAST
 static unsigned int parse_binary_tail(unsigned int lt) P1_FAST
 {
     lt = parse_bin_prec(lt, 1);
-    lt = parse_land_tail(lt);
-    lt = parse_lor_tail(lt);
+    lt = parse_logic_tail(lt, 0);
+    lt = parse_logic_tail(lt, 1);
     return parse_cond_tail(lt);
 }
 

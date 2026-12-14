@@ -257,19 +257,12 @@ static void parse_declarator(unsigned int base_t, unsigned int td_d1,
                 lex_next();
             }
             if (lex_match(TOK_LBRACK)) {
-                d1 = (g_tok != TOK_RBRACK)
-                     ? (unsigned int)parse_const_expr() : 0;
-                lex_expect(TOK_RBRACK);
+                d1 = parse_brack_const();
                 is_fnptr_arr = 1;
             }
             lex_expect(TOK_RPAREN);
             if (lex_match(TOK_LPAREN)) {
-                int depth = 1;
-                while (g_tok != TOK_EOF && depth > 0) {
-                    if (g_tok == TOK_LPAREN) depth++;
-                    else if (g_tok == TOK_RPAREN) depth--;
-                    lex_next();
-                }
+                skip_paren_params();
                 if (is_fnptr_arr) {
                     t = ty_ptr_to(TY_FUNCPTR) | TY_ARRAY;
                     has_arr = 1;
@@ -278,9 +271,7 @@ static void parse_declarator(unsigned int base_t, unsigned int td_d1,
                     d1 = 0; d2 = 0; has_arr = 0;
                 }
             } else if (lex_match(TOK_LBRACK)) {
-                d2 = (g_tok != TOK_RBRACK)
-                     ? (unsigned int)parse_const_expr() : 0;
-                lex_expect(TOK_RBRACK);
+                d2 = parse_brack_const();
                 t = ty_ptr_to(t);
                 d1 = 0; has_arr = 0;
             }
@@ -299,9 +290,7 @@ static void parse_declarator(unsigned int base_t, unsigned int td_d1,
     }
 
     while (lex_match(TOK_LBRACK)) {
-        unsigned int n = (g_tok != TOK_RBRACK)
-                         ? (unsigned int)parse_const_expr() : 0;
-        lex_expect(TOK_RBRACK);
+        unsigned int n = parse_brack_const();
         if (!has_arr) {
             t = ty_ptr_to(t) | TY_ARRAY;
             d1 = n;
@@ -563,53 +552,42 @@ static void emit_scalar_bytes(unsigned int t, long v) P1_CALLEE
     }
 }
 
-static int parse_addr_init(unsigned int *out_off, const char **out_name,
-                           unsigned char *out_kind) P1_CALLEE
+static int parse_addr_init(int req_arr_fn) P1_FAST
 {
     LocalSym *ls;
     Sym *gs;
-    unsigned int esz = 1, off = 0, t = TY_INT;
+    unsigned int esz, off = 0, t;
 
     if (g_tok != TOK_IDENT) return 0;
     ls = local_find(g_tok_str);
-    if (ls && ls->sclass == SC_STATIC_LOC) {
-        gs = &g_syms[ls->offset];
-    } else {
-        gs = sym_find(g_tok_str);
-    }
+    gs = (ls && ls->sclass == SC_STATIC_LOC)
+         ? &g_syms[ls->offset] : sym_find(g_tok_str);
     if (!gs) return 0;
+    if (req_arr_fn && gs->sclass != SC_FUNC && gs->sclass != SC_BUILTIN &&
+        !(gs->type & TY_ARRAY)) return 0;
 
     lex_next();
     if (gs->sclass == SC_FUNC || gs->sclass == SC_BUILTIN) {
         if (gs->sclass == SC_BUILTIN) ir_builtin_ref(gs->name);
-        *out_kind = IR_DSYM_FUNC;
-        *out_off = 0;
-        *out_name = gs->name;
+        ir_data_sym(IR_DSYM_FUNC, 0, gs->name);
         return 1;
     }
-    *out_kind = IR_DSYM_GLOB;
-    *out_name = gs->name;
     t = gs->type;
     if (t & TY_ARRAY) {
-        esz = gs->aux2 ? gs->aux2 * ty_elem_size(t)
-                       : ty_elem_size(t);
+        esz = gs->aux2 ? gs->aux2 * ty_elem_size(t) : ty_elem_size(t);
     } else {
         esz = ty_size(t);
     }
     if (lex_match(TOK_LBRACK)) {
-        unsigned int idx = (unsigned int)parse_const_expr();
-        lex_expect(TOK_RBRACK);
-        off += idx * esz;
+        off += parse_brack_const() * esz;
         if (gs->aux2 > 0 && lex_match(TOK_LBRACK)) {
-            unsigned int j = (unsigned int)parse_const_expr();
-            lex_expect(TOK_RBRACK);
-            off += j * ty_elem_size(t);
+            off += parse_brack_const() * ty_elem_size(t);
         }
     }
     if (lex_match(TOK_PLUS)) {
         off += (unsigned int)parse_const_expr() * ty_elem_size(t);
     }
-    *out_off = off;
+    ir_data_sym(IR_DSYM_GLOB, off, gs->name);
     return 1;
 }
 
@@ -621,32 +599,13 @@ static void parse_init_scalar(unsigned int t) P1_FAST
         return;
     }
     if (lex_match(TOK_AMP)) {
-        unsigned int off = 0;
-        unsigned char kind = IR_DSYM_GLOB;
-        const char *nm = "";
-        if (parse_addr_init(&off, &nm, &kind)) {
-            ir_data_sym(kind, off, nm);
-            return;
+        if (!parse_addr_init(0)) {
+            p1_err_msg("init addr");
+            emit_scalar_bytes(t, 0);
         }
-        p1_err_msg("init addr");
-        emit_scalar_bytes(t, 0);
         return;
     }
-    if (g_tok == TOK_IDENT) {
-        LocalSym *ls = local_find(g_tok_str);
-        Sym *gs = (ls && ls->sclass == SC_STATIC_LOC)
-                  ? &g_syms[ls->offset] : sym_find(g_tok_str);
-        if (gs && (gs->sclass == SC_FUNC || gs->sclass == SC_BUILTIN ||
-                   (gs->type & TY_ARRAY))) {
-            unsigned int off = 0;
-            unsigned char kind = IR_DSYM_GLOB;
-            const char *nm = "";
-            if (parse_addr_init(&off, &nm, &kind)) {
-                ir_data_sym(kind, off, nm);
-                return;
-            }
-        }
-    }
+    if (parse_addr_init(1)) return;
     if (ty_is_float(t)) {
         int neg = 0;
         if (lex_match(TOK_MINUS)) neg = 1;
@@ -1058,12 +1017,11 @@ static void parse_block(int is_func_body) P1_FAST
             p1_warn_sym("missing return", g_cur_fn_name);
         }
         g_local_count = saved_lc;
+        lex_expect(TOK_RBRACE);
     } else {
-        warn_unused_locals(saved_lc);
-        g_local_count = saved_lc;
+        lex_expect(TOK_RBRACE);
+        leave_scope(saved_lc, saved_lb);
     }
-    lex_expect(TOK_RBRACE);
-    if (!is_func_body) leave_scope(saved_lc, saved_lb);
 }
 
 static void push_loop(unsigned int brk, unsigned int cnt, unsigned char sw)
@@ -1462,16 +1420,15 @@ void parse_translation_unit(void)
         td_d1 = 0; td_d2 = 0;
         base_t = parse_base_type(&sc, &fnf, &td_d1, &td_d2);
         if (lex_match(TOK_SEMI)) continue;
-        parse_declarator(base_t, td_d1, td_d2, s_decl_name, &t, &d1, &d2, 0);
-        if (!s_decl_name[0]) { lex_next(); continue; }
-
-        if (g_tok == TOK_LPAREN) {
-            s = sym_add(s_decl_name, t, SC_FUNC);
-            parse_func_def(s, fnf);
-            continue;
-        }
-
         for (;;) {
+            parse_declarator(base_t, td_d1, td_d2, s_decl_name, &t, &d1, &d2,
+                             0);
+            if (!s_decl_name[0]) { lex_next(); break; }
+            if (g_tok == TOK_LPAREN) {
+                s = sym_add(s_decl_name, t, SC_FUNC);
+                parse_func_def(s, fnf);
+                goto next_tu;
+            }
             s = sym_add(s_decl_name, t, SC_GLOBAL);
             s->fn_flags |= (unsigned char)(fnf & (FN_STATIC | FN_EXTERN));
             if (!(fnf & FN_EXTERN)) s->fn_flags |= FN_DEFINED;
@@ -1479,11 +1436,9 @@ void parse_translation_unit(void)
             s->aux2 = d2;
             parse_static_init(s);
             if (!lex_match(TOK_COMMA)) break;
-            parse_declarator(base_t, td_d1, td_d2, s_decl_name, &t, &d1, &d2,
-                             0);
-            if (!s_decl_name[0]) break;
         }
         lex_expect(TOK_SEMI);
+    next_tu: ;
     }
 }
 
