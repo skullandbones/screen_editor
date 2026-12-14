@@ -26,20 +26,20 @@ Next hardware.
 | `LIBFLOAT.LIB` (IEEE-754) | 9,863 B | — | — | Demand-linked |
 | `SECZ80.PRL` (SE Plugin) | 16,866 B | 5,376 B | Far 32 KB | +15,902 B |
 
-#### Post-Phase 8 Shipped Footprint (`make secz80`, `sccz80` / Self-Hosted S2)
+#### Post-Phase 9 Shipped Footprint (`make secz80`, `sccz80` / Self-Hosted S2)
 | Binary / Archive | On-Disk (`zcc`) | `zcc` CCP Headroom | Stage 2 Headroom |
 |---|---:|---:|---:|
 | `SECZ80.COM` (Driver) | 8,947 B | +36,190 B | +36,126 B |
 | `SEZCPP.COM` (Preproc) | 19,457 B | +12,934 B | +12,287 B |
-| `SEZP1.COM` (Pass 1 FE) | 44,051 B | +930 B | +1,219 B |
-| `SEZCG.COM` (Pass 2 CG) | 48,732 B | +1,371 B | +1,551 B |
-| `SEZOPT.COM` (`-O1/-O2`) | 39,710 B | +859 B | +3,340 B |
+| `SEZP1.COM` (Pass 1 FE) | 44,051 B | +930 B | +1,049 B |
+| `SEZCG.COM` (Pass 2 CG) | 48,732 B | +1,371 B | +1,362 B |
+| `SEZOPT.COM` (`-O1/-O2`) | 39,710 B | +859 B | +3,157 B |
 | `SEZAS.COM` (Assembler) | 26,354 B | +2,532 B | +1,304 B |
 | `SEZLD.COM` (Linker) | 19,817 B | +9,048 B | +7,696 B |
 | `SEZAR.COM` (Archiver) | 6,268 B | +46,037 B | +46,075 B |
 | `LIBC.LIB` (92 modules) | 39,112 B | — | Demand-linked |
 | `LIBFLOAT.LIB` (18 mods) | 23,856 B | — | Z80+Z180 ASM |
-| `SECZ80.PRL` (SE Plugin) | 26,917 B | Far 32 KB | +9,070 B |
+| `SECZ80.PRL` (SE Plugin) | 27,568 B | Far 32 KB | +8,491 B |
 
 ### 1.2 Primary Constraints
 
@@ -542,6 +542,12 @@ headroom.
      multiply & `SEZP1` C89 escapes, `SECCZ.COM --opt-hot` interactive UI &
      save in `42.98s`, `SECZ80.PRL` `P9C.C -> P9C.COM` build & run in `76.69s`,
      and `-Wall` `Warn : 1 / Err : 0`; `--z180` ready for SC131 Z180 HIL).
+   - Post-Phase 9 full 3-stage RomWBW self-hosting re-verification passed via
+     `tests/test_secz80_phase6_selfhost.py` in `2,553.44s` with 8/8 bit-exact
+     Stage 2 == Stage 3 SHA-256 identity (`SEZP1.COM` `+1,049 B`, `SEZCG.COM`
+     `+1,362 B`, `SEZOPT.COM` `+3,157 B`, `SEZAS.COM` `+1,304 B`, `SEZLD.COM`
+     `+7,696 B`, `SEZCPP.COM` `+12,287 B`, `SECZ80.COM` `+36,126 B`,
+     `SEZAR.COM` `+46,075 B`).
 
 ---
 
