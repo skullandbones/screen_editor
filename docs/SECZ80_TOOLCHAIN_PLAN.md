@@ -31,7 +31,7 @@ Next hardware.
 |---|---:|---:|---:|
 | `SECZ80.COM` (Driver) | 8,947 B | +36,190 B | +36,126 B |
 | `SEZCPP.COM` (Preproc) | 19,457 B | +12,934 B | +12,287 B |
-| `SEZP1.COM` (Pass 1 FE) | 44,539 B | +442 B | +588 B |
+| `SEZP1.COM` (Pass 1 FE) | 43,883 B | +1,098 B | +1,219 B |
 | `SEZCG.COM` (Pass 2 CG) | 48,579 B | +1,524 B | +1,551 B |
 | `SEZOPT.COM` (`-O1/-O2`) | 39,462 B | +1,107 B | +3,340 B |
 | `SEZAS.COM` (Assembler) | 26,354 B | +2,532 B | +1,304 B |
@@ -424,6 +424,15 @@ aggregate value semantics (struct/union pass-by-value and return-by-value).
    - Verified by `tests/test_secz80_phase8c_struct_abi.py` (17 checks across
      `-O0`/`-O1`/`-O2` vs. `gcc -std=c89` and 100% byte-for-byte native CP/M
      parity, `NAT8C.COM = 5,421 B`).
+4. **Post-Phase 8 `SEZP1` Compaction & 3-Stage Self-Hosting Verification**:
+   - Compacted `czp1_expr.c`, `czp1_lex.c`, `czp1_stmt.c`, and `cz80_p1.h`
+     (lifting `SEZP1.COM` from `+442 B -> +1,098 B` `zcc` and
+     `+588 B -> +1,219 B` Stage 2, and freeing `25` CP/M symbol slots in
+     `czp1_stmt.c`: `191/192 -> 166/192`).
+   - Re-verified full 3-stage self-hosting via
+     `tests/test_secz80_phase6_selfhost.py` (`2,674.83s`): 100% SHA-256
+     Stage 2 == Stage 3 identity across all 8 tools, with every self-hosted
+     binary exceeding `+1,200 B` CCP headroom.
 
 ---
 
