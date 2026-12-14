@@ -404,12 +404,15 @@ and displays the centered Build Report:
 From the `SE.COM` splash screen, press `p` (Plugin Manager), highlight
 `SECZ80`, toggle resident (`m`) if needed, then press `a` (About) or `c`
 (Config: `[1] Target CPU Z80/Z180`, `[2] Stack Mode 0D000H/0006H`,
-`[3] C Comments`, `[4] Strict I/O`). `SECZ80.PRL` supports 16/32-bit types
-(`int`, `char`, `unsigned`, `short`, `long`, `_Bool`, pointers, 1D arrays,
-`struct`/`union`, `typedef`), `if`/`else`, `while`, `do..while`, `for`,
-`switch`, `break`/`continue`/`return`, `#define`/`#ifdef`/`#asm`, and
-on-demand built-ins. Use standalone `SECZ80.COM` for full C89 multi-file
-linking, `LIBC.LIB`, `LIBFLOAT.LIB`, `-O2`, `__banked`/`__far`, or `-mprl`.
+`[3] C Comments`, `[4] Strict I/O`, `[5] Warnings (-Wall)`). `SECZ80.PRL`
+supports 16/32-bit types (`int`, `char`, `unsigned`, `short`, `long`, `_Bool`,
+pointers, 1D arrays, `struct` including anonymous nested structs and
+whole-struct `LDIR` assignment, `typedef`), ANSI C89 octal/hex/char escapes
+(`\0`..`\377`, `\xHH`, `\a`, `\b`, `\f`, `\v`), `if`/`else`, `while`,
+`do..while`, `for`, `switch`, `break`/`continue`/`return`, `-Wall` unused-local
+and missing-`return` warnings, `#define`/`#ifdef`/`#asm`, and on-demand
+built-ins. Use standalone `SECZ80.COM` for full C89 multi-file linking,
+`LIBC.LIB`, `LIBFLOAT.LIB`, `-O2`, `__banked`/`__far`, or `-mprl`.
 
 ---
 
@@ -428,6 +431,7 @@ RomWBW emulator validation suites under `tests/`:
   `test_secz80_phase5_ext.py`, `test_secz80_phase6_sec.py`,
   `test_secz80_phase6_selfhost.py`, `test_secz80_phase7a_structs.py`,
   `test_secz80_phase7b_o2.py`, `test_secz80_phase8c_struct_abi.py`,
-  `test_secz80_phase9a_z180_mul.py`, `test_secz80_phase9b_sec_parity.py`
+  `test_secz80_phase9a_z180_mul.py`, `test_secz80_phase9b_sec_parity.py`,
+  `test_secz80_phase9c_prl.py`
 - Physical RC2014 HIL: `tests/hil/test_secz80_phase{1..5}_hil.py`,
   `tests/hil/test_secz80_phase78_hil.py`

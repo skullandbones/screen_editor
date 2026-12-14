@@ -504,6 +504,42 @@ responsiveness against `z88dk` `sccz80`.
 
 ---
 
+### Phase 9C — Sync Phase 7/8/9 Features into `SECZ80.PRL` [DONE]
+
+**Goal**: Bring the in-editor Z80 assembly compiler plugin (`SECZ80.PRL`, 32 KB
+Far-RAM class) up to date with the ANSI C89 escape, struct, and `-Wall`
+diagnostic improvements shipped in Phases 7–9B while keeping ample Far-RAM
+headroom.
+
+**Concrete Deliverables**:
+1. **ANSI C89 Octal, Hex & Single-Char Escapes (`READ_ESC`)**:
+   - Extended `READ_ESC` in `plugins/secz80.asm` to parse 1–3 digit octal
+     escapes (`\0`..`\377`), hex escapes (`\xHH` / `\XHH`), and `\a`, `\b`,
+     `\f`, `\v` in both string and character literals using `UNGOT_CH`
+     lookahead pushback while preserving `BC`/`DE`/`HL`.
+2. **Anonymous Nested `struct` Promotion (`PARSE_STRUCT_SPEC`)**:
+   - Promoted fields of unnamed nested `struct { ... };` definitions into the
+     enclosing `struct` with adjusted offsets (including multi-level nesting)
+     and guarded `STRUCT_FIND` against empty tag names.
+3. **Whole-Struct Assignment via Z80 `LDIR` (`PARSE_ASSIGN` & Local Init)**:
+   - Added `LV_STID` save/restore and Z80 `LDIR` whole-struct copies for
+     local/global/nested-member/pointer-deref assignments (`b = a`,
+     `b2.inner = b1.inner`, `*ptr = a`, `a = *ptr`), chained assignments
+     (`c = b = a`), and local struct initializers (`struct Pt d = a;`), plus
+     `EMIT_LOAD_LV` indirect struct address preservation.
+4. **Missing-`return` Warning Under `-Wall` (`CFG_WARN`)**:
+   - Tracked `void` vs. non-`void` function return types (`DECL_IS_VOID` /
+     `FUNC_IS_VOID`, cleared on `void *`) and `SAW_RETURN`, incrementing
+     `WARN_COUNT` when a non-`void`, non-`main` function lacks a value
+     `return` under Config `[5] Warnings: ON (-Wall)`.
+5. **Footprint & Automated Verification**:
+   - `SECZ80.PRL` code+data: **`24,277 B`** (`+579 B` delta, **`+8,491 B`**
+     code headroom, `6,784 B` BSS, `2,438` relocations, 23/23 plugins PASS).
+   - Verified end-to-end on RomWBW via `tests/test_secz80_phase9c_prl.py`,
+     `tests/test_secz80_phase5.py`, and `tests/test_secz80_c99_lite.py`.
+
+---
+
 ## 4. Cross-Cutting Engineering Guardrails
 
 Every phase MUST maintain conformance with `AGENTS.md`:
