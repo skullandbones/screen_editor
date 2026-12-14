@@ -432,6 +432,6 @@ RomWBW emulator validation suites under `tests/`:
   `test_secz80_phase6_selfhost.py`, `test_secz80_phase7a_structs.py`,
   `test_secz80_phase7b_o2.py`, `test_secz80_phase8c_struct_abi.py`,
   `test_secz80_phase9a_z180_mul.py`, `test_secz80_phase9b_sec_parity.py`,
-  `test_secz80_phase9c_prl.py`
+  `test_secz80_phase9c_prl.py`, `test_secz80_phase10_opt.py`
 - Physical RC2014 HIL: `tests/hil/test_secz80_phase{1..5}_hil.py`,
   `tests/hil/test_secz80_phase78_hil.py`, `tests/hil/test_secz80_phase9_hil.py`

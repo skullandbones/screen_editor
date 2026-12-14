@@ -551,6 +551,70 @@ headroom.
 
 ---
 
+### Phase 10 — Codegen & Optimizer Polish (Hi-Tech C Gap Closure) [DONE]
+
+**Goal**: Close remaining Z80 codegen and `-O2` optimizer gaps against Modern
+Hi-Tech C v3.09 (`-O`) and `z88dk` `sccz80` (`-O3`) while preserving
+`>= 256 B` CP/M CCP headroom on `SEZCG.COM` and `SEZOPT.COM`.
+
+**Concrete Deliverables**:
+1. **Factored Shift-Add Constant Multiply (`SEZCG`)**:
+   - Extended `can_inline_mul_const()` and `emit_mul_hl_const()` in
+     `tools/secz80/src/czcg_main.c` to factor trailing powers of 2 and emit
+     shift-add sequences for odd bases `{1, 3, 5, 7, 9, 11, 13, 15}` (inlining
+     `*11`, `*13`, `*14`, `*15`, `*20`, `*24`, `*40`, `*48`, `*80`, `*120`,
+     `*128`, `*256` without `__cz_mul16` on Z80 while keeping 2-`MLT` under
+     `-Z180` for non-trivial `k <= 255`).
+2. **Dual `IY`+`BC` Register Allocation Across 32-Bit `long` Functions**:
+   - Lifted the `f_no_bc` exclusion for `IR_PUSH32`, `IR_POP32`, `IR_WIDEN32`,
+     and in-range (`-120..120`) 32-bit local loads/stores in `czcg_main.c`,
+     wrapped 32-bit integer binops with flag-preserving `BC` spill/reload, and
+     raised `bc_clobs <= 4` — allocating both `IY` and `BC` in mixed 16/32-bit
+     loops (`sieve`, `matmul` checksum).
+3. **Universal Single-Branch `<=`/`>` Constant Compare Folding (`SEZCG`)**:
+   - Folded 16-bit signed (`k != 32767`) and unsigned (`k != 65535`) `<=`/`>`
+     into single-branch `<`/`>=` `(k + 1)` directly inside `emit_binop_const()`
+     (benefiting `-O0`, `-O1`, and `-O2`) and removed the superseded 40-line
+     `-O2`-only fold from `SEZOPT`.
+4. **Targeted `-O2` Peepholes & Live-`DE` Liveness Guard (`SEZOPT`)**:
+   - Added `LD (IX+d), lo / LD (IX+d+1), hi` immediate local stores, direct
+     `DE` loads (`PUSH IY / POP DE`, `LD D, B / LD E, C`, `LD E, (IX+d) /
+     LD D, (IX+d+1)`), `EX DE, HL / PUSH HL -> PUSH DE`, merged pointer
+     immediate stores (`LD (HL), lo / INC HL / LD (HL), hi` and `(IY+0..1)`),
+     and `EX DE, HL / LD (HL), E / INC HL / LD (HL), D` indirect stores in
+     `tools/secz80/src/czopt_main.c`.
+   - Added an `is_hl_dead(i + 2)` guard on `LD HL, sym_or_imm / EX DE, HL ->
+     LD DE, sym_or_imm` preventing corruption when `DE` holds a live pointer.
+5. **Footprint, CCP Headroom & Same-Session Exact 7.3728 MHz Benchmarks**:
+   - `SEZCG.COM`: `+1,081 B` CCP headroom (`49,022 B`); `SEZOPT.COM`:
+     `+293 B` CCP headroom (`40,276 B`).
+   - `SECCZ.COM` shrunk across all profiles: `-O1` `50,508 B` (`-129 B`,
+     `+749 B` CCP), `--opt-hot` `50,736 B` (`-144 B`, `+521 B` CCP),
+     `--opt-hot --z180` `50,742 B` (`-125 B`, `+515 B` CCP).
+   - Verified via `tests/test_secz80_phase10_opt.py` (100% native parity) and
+     same-session exact 7.3728 MHz RomWBW A/B timing (`rc2014` without `-f`):
+
+| Bench | P7 `-O2` | **P10 `-O2`** | Hi-Tech `-O` | `sccz80` `-O3` | vs. HT |
+|---|---:|---:|---:|---:|---|
+| `sieve` | 12.816s | **9.541s** | 14.355s | 24.391s | 33.5% faster |
+| `matmul` | 2.936s | **2.843s** | 4.079s | 3.559s | 30.3% faster |
+| `ctrl` | 5.328s | **5.387s** | 11.843s | 5.825s | 54.5% faster |
+| `dhry` | 6.046s | **5.971s** | 8.089s | 7.291s | 26.2% faster |
+| `dhry_unmod` | — | **5.966s** | 8.089s | 7.291s | 26.2% faster |
+| `f32` | — | **1.312s** | 2.051s | 0.827s | 36.0% faster |
+| **Total (5)** | — | **25.054s** | 40.417s | 41.893s | **38.0% faster** |
+
+| Bench | CZ P7 `-O2` | **CZ P10 `-O2`** | Hi-Tech | `sccz80` | vs. HT |
+|---|---:|---:|---:|---:|---|
+| `sieve` | 2,070 B | **2,061 B** | 8,820 B | 15,751 B | 4.3x smaller |
+| `matmul` | 2,533 B | **2,523 B** | 9,292 B | 9,455 B | 3.7x smaller |
+| `ctrl` | 3,504 B | **3,490 B** | 10,029 B | 9,123 B | 2.9x smaller |
+| `dhry` | 3,951 B | **3,887 B** | 10,387 B | 14,364 B | 2.7x smaller |
+| `dhry_unmod` | 3,927 B | **3,869 B** | 10,387 B | 14,364 B | 2.7x smaller |
+| `f32` | 4,887 B | **4,883 B** | 12,821 B | 10,669 B | 2.6x smaller |
+
+---
+
 ## 4. Cross-Cutting Engineering Guardrails
 
 Every phase MUST maintain conformance with `AGENTS.md`:
