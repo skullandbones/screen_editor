@@ -11,7 +11,7 @@ Validates all Phase 3 deliverables end-to-end:
    including 256-byte Digital Research header and relocation bitmap checks.
 4. Native CP/M SEZAR.COM archive inspection (SEZAR T LIBC.LIB) on RomWBW.
 5. 100% Native CP/M multi-file build orchestrated by SECZ80.COM via A:$$$.SUB
-   (SEZCC1.COM -> SEZOPT.COM -> SEZAS.COM -> SEZLD.COM + CRT0.OBJ + LIBC.LIB)
+   (SEZP1 -> SEZCG -> SEZOPT -> SEZAS -> SEZLD + CRT0.OBJ + LIBC.LIB)
    running inside RomWBW CP/M, verifying output AND 100% byte-for-byte
    identity against host-built MULTI1.COM!
 """

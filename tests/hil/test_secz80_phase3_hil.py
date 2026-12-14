@@ -5,11 +5,12 @@ tests/hil/test_secz80_phase3_hil.py - Live Physical RC2014 HIL Test (Phase 3)
 100% self-contained multi-file native C build on physical RC2014 silicon
 driven by a single SECZ80.COM command (zero host assembler, zero SE.COM):
 1. Cold-boot physical RC2014 via PDU to Drive J:.
-2. Deploy SECZ80.COM, SEZCC1.COM, SEZOPT.COM, SEZAS.COM, SEZLD.COM, CRT0.OBJ,
-   LIBC.LIB, headers, and a 2-file C project (HIL3A.C + HIL3B.C + HIL3.H).
+2. Deploy SECZ80.COM, SEZP1.COM, SEZCG.COM, SEZOPT.COM, SEZAS.COM, SEZLD.COM,
+   CRT0.OBJ, LIBC.LIB, headers, and a 2-file C project (HIL3A.C + HIL3B.C +
+   HIL3.H).
 3. Run single command on physical RC2014:
      SECZ80 -O1 -T A: -M -O HIL3.COM HIL3A.C HIL3B.C
-   Verifies A:$$$.SUB batch chaining across all 7 native passes using the
+   Verifies A:$$$.SUB batch chaining across all 9 native passes using the
    physical RC2014 A: RAM disk for intermediates.
 4. Execute HIL3.COM on physical RC2014 silicon and verify exact multi-file,
    static-scope, BSS-init, <string.h>/<stdlib.h>, 32-bit long & BDOS output.
@@ -181,9 +182,9 @@ def main() -> int:
                 print(f"[-] Step 3: Native SECZ80.COM multi-file build failed. "
                       f"Buffer: {repr(out_b[-450:])}", flush=True)
                 return 1
-            print(f"[+] Step 3: All 7 native passes (SEZCC1->SEZOPT->SEZAS->"
-                  f"SEZLD via A: RAM disk) completed on RC2014 in {t_b:.2f}s.",
-                  flush=True)
+            print(f"[+] Step 3: All 9 native passes (SEZP1->SEZCG->SEZOPT->"
+                  f"SEZAS->SEZLD via A: RAM disk) completed on RC2014 in "
+                  f"{t_b:.2f}s.", flush=True)
 
             print("[*] Step 4: Executing natively compiled & linked "
                   "HIL3.COM on physical RC2014 silicon...", flush=True)

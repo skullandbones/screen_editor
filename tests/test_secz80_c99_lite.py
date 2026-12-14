@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """SECZ80 C99-Lite Test Suite (Host Cross-Compile + Native RomWBW CP/M).
 
-Validates C99-Lite extensions across sezcc/sezcc1, SECZ80.COM, and SECZ80.PRL:
+Validates C99-Lite extensions across sezcc/sezp1, SECZ80.COM, and SECZ80.PRL:
   Step 1: Host gcc -std=c99 ground truth vs sezcc -std=c99 (-O0 and -O1) plus
-          standalone sezcc1 direct include check for <stdint.h>, <stdbool.h>,
-          <stddef.h>, <limits.h>, // comments, trailing enum comma, _Bool/bool
-          normalization, inline/restrict, mixed decls, for-init decls,
-          __func__ + sizeof(__func__), and implicit main() return 0.
+          standalone sezp1+sezcg direct include check for <stdint.h>,
+          <stdbool.h>, <stddef.h>, <limits.h>, // comments, trailing enum
+          comma, _Bool/bool normalization, inline/restrict, mixed decls,
+          for-init decls, __func__ + sizeof(__func__), and implicit main()
+          return 0.
   Step 2: Host missing-header diagnostics: default -Wimplicit warning,
           -Wno-implicit silence, -std=c99 and -Werror=implicit hard error,
           undef fn error for printf without <stdio.h>, and clean build with
@@ -133,7 +134,7 @@ int main(void)
 }
 '''
 
-STANDALONE_C = r'''// Standalone SEZCC1 mini-preprocessor header test
+STANDALONE_C = r'''// Standalone SEZP1 mini-preprocessor header test
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -334,7 +335,8 @@ def main() -> int:
     img = os.path.join(img_dir, "hd1k_combo.img")
     inc_dir = os.path.join(REPO_ROOT, "tools", "secz80", "include")
     sezcc = os.path.join(REPO_ROOT, "sezcc")
-    sezcc1 = os.path.join(REPO_ROOT, "sezcc1")
+    sezp1 = os.path.join(REPO_ROOT, "sezp1")
+    sezcg = os.path.join(REPO_ROOT, "sezcg")
 
     tmpdir = tempfile.mkdtemp(prefix="secz80_c99_")
     proc = None
@@ -395,26 +397,40 @@ def main() -> int:
                 )
                 return 1
 
-        # Also verify standalone sezcc1 (without sezcpp) handles C99 headers
+        # Also verify standalone sezp1 (without sezcpp) handles C99 headers
         st_c = os.path.join(tmpdir, "standalone.c")
+        st_ir = os.path.join(tmpdir, "standalone.ir")
         st_asm = os.path.join(tmpdir, "standalone.asm")
         with open(st_c, "w", encoding="ascii") as fp:
             fp.write(STANDALONE_C)
         rs = subprocess.run(
-            [sezcc1, "-std=c99", "-I", inc_dir, "-o", st_asm, st_c],
+            [sezp1, "-c", "-std=c99", "-I", inc_dir, st_c, st_ir],
             capture_output=True,
             text=True,
         )
         if rs.returncode != 0 or "Warning:" in rs.stderr:
             print(
-                f"[-] Step 1: standalone sezcc1 failed. "
+                f"[-] Step 1: standalone sezp1 failed. "
                 f"Buffer: {repr((rs.stdout + rs.stderr)[-300:])}",
+                flush=True,
+            )
+            return 1
+        rg2 = subprocess.run(
+            [sezcg, "-c", st_ir, st_asm],
+            capture_output=True,
+            text=True,
+        )
+        if rg2.returncode != 0:
+            print(
+                f"[-] Step 1: standalone sezcg failed. "
+                f"Buffer: {repr((rg2.stdout + rg2.stderr)[-300:])}",
                 flush=True,
             )
             return 1
         print(
             f"[+] Step 1: Built C99O0 ({os.path.getsize(com_o0)}B), "
-            f"C99O1 ({os.path.getsize(com_o1)}B), and standalone sezcc1 OK.",
+            f"C99O1 ({os.path.getsize(com_o1)}B), and standalone sezp1+sezcg "
+            f"OK.",
             flush=True,
         )
 

@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """
-tests/hil/test_secz80_phase1_hil.py - Live Physical RC2014 HIL Test for SEZCC1
+tests/hil/test_secz80_phase1_hil.py - Live Physical RC2014 HIL Test (Phase 1)
 
 End-to-end 100% native compilation on physical RC2014 hardware (Drive J:):
 1. Cold-boot RC2014 via PDU to Drive J:.
-2. Deploy SEZCC1.COM, STDIO.H, CPM.H, HILC.C, SE.COM, PLUGIN.PRL, Z80ASM.PRL,
-   and DYNAMIC PLUGIN.CFG.
-3. Run native SEZCC1.COM on physical RC2014 silicon: SEZCC1 HILC.C HILC.ASM.
-4. Open HILC.ASM in SE.COM and assemble to HILC.COM via Z80ASM.PRL (Ctrl+P).
+2. Deploy SEZP1.COM, SEZCG.COM, SEZAS.COM, SEZLD.COM, CRT0.OBJ, LIBC.LIB,
+   STDIO.H, CPM.H, and HILC.C.
+3. Run native SEZP1.COM -> SEZCG.COM on physical RC2014 silicon:
+     SEZP1 -C HILC.C HILC.IR
+     SEZCG -C HILC.IR HILC.ASM
+4. Assemble and link HILC.ASM -> HILC.OBJ -> HILC.COM via SEZAS.COM + SEZLD.COM.
 5. Execute HILC.COM directly on physical RC2014 silicon and verify output
-   matches expected math/sort/CP/M results.
+   matches expected math/CP/M results.
 """
 
 import os
@@ -65,14 +67,19 @@ def main() -> int:
     t0 = time.monotonic()
     skip_deploy = "--skip-deploy" in sys.argv[1:]
     port_a = "tcp://172.19.0.1:7001"
-    se_bin = os.path.join(REPO_ROOT, "SE.COM")
-    sezcc1_bin = os.path.join(REPO_ROOT, "SEZCC1.COM")
-    plugin_prl = os.path.join(REPO_ROOT, "plugins", "PLUGIN.PRL")
-    z80asm_prl = os.path.join(REPO_ROOT, "plugins", "Z80ASM.PRL")
-    stdio_h = os.path.join(REPO_ROOT, "tools", "secz80", "include", "stdio.h")
-    cpm_h = os.path.join(REPO_ROOT, "tools", "secz80", "include", "cpm.h")
+    inc_dir = os.path.join(REPO_ROOT, "tools", "secz80", "include")
+    lib_dir = os.path.join(REPO_ROOT, "tools", "secz80", "lib")
+    bins = [os.path.join(REPO_ROOT, b) for b in (
+        "SEZP1.COM", "SEZCG.COM", "SEZAS.COM", "SEZLD.COM"
+    )]
+    libs = [
+        os.path.join(lib_dir, "CRT0.OBJ"),
+        os.path.join(lib_dir, "LIBC.LIB"),
+    ]
+    stdio_h = os.path.join(inc_dir, "stdio.h")
+    cpm_h = os.path.join(inc_dir, "cpm.h")
 
-    for p in (se_bin, sezcc1_bin, plugin_prl, z80asm_prl, stdio_h, cpm_h):
+    for p in bins + libs + [stdio_h, cpm_h]:
         if not os.path.isfile(p):
             print(f"[-] Step 1: Missing binary/header: {p}", flush=True)
             return 1
@@ -95,16 +102,6 @@ def main() -> int:
                 print("[+] Step 2: Skipping XMODEM deploy (--skip-deploy).",
                       flush=True)
             else:
-                cfg_path = os.path.join(tmp, "PLUGIN.CFG")
-                cfg_data = (
-                    b"SLOT0=Z80ASM.PRL,DYNAMIC\r\n"
-                    b"SLOT1=\r\nSLOT2=\r\nSLOT3=\r\n"
-                    b"SLOT4=\r\nSLOT5=\r\nSLOT6=\r\nSLOT7=\r\n"
-                )
-                cfg_data += b"\x1a" * (256 - len(cfg_data))
-                with open(cfg_path, "wb") as fp:
-                    fp.write(cfg_data)
-
                 hilc_path = os.path.join(tmp, "HILC.C")
                 with open(hilc_path, "wb") as fp:
                     fp.write(HILC_C.encode("ascii"))
@@ -117,12 +114,11 @@ def main() -> int:
                 with open(cpm_h, "r") as fi, open(cpm_cpm, "wb") as fo:
                     fo.write(fi.read().replace("\n", "\r\n").encode("ascii"))
 
-                print("[*] Step 2: Deploying SEZCC1.COM, headers, HILC.C, "
-                      "SE.COM, PLUGIN.PRL, and Z80ASM.PRL to J:...",
+                print("[*] Step 2: Deploying SEZP1, SEZCG, SEZAS, SEZLD, "
+                      "CRT0.OBJ, LIBC.LIB, headers & HILC.C to J:...",
                       flush=True)
                 xm = XModemDeployer(drv, target_drive="J:", xm_drive="A:")
-                for fpath in (sezcc1_bin, se_bin, plugin_prl, z80asm_prl,
-                              cfg_path, stdio_cpm, cpm_cpm, hilc_path):
+                for fpath in bins + libs + [stdio_cpm, cpm_cpm, hilc_path]:
                     if not xm.send_file(fpath, erase=True):
                         print(f"[-] Step 2: Failed deploying {fpath}.",
                               flush=True)
@@ -130,67 +126,52 @@ def main() -> int:
                 print("[+] Step 2: All binaries and C sources deployed to J:.",
                       flush=True)
 
-            for stale in ("HILC.ASM", "HILC.COM"):
+            for stale in ("HILC.IR", "HILC.ASM", "HILC.OBJ", "HILC.COM"):
                 drv.write(f"ERA {stale}\r".encode("ascii"))
                 drv.read_until(b"J>", timeout=5.0)
                 drv.drain(0.1)
 
-            print("[*] Step 3: Running native SEZCC1.COM on physical RC2014 "
-                  "(HILC.C -> HILC.ASM)...", flush=True)
+            print("[*] Step 3: Running native SEZP1.COM -> SEZCG.COM on "
+                  "physical RC2014 (HILC.C -> HILC.ASM)...", flush=True)
             t_cc0 = time.monotonic()
             drv.reset_buffers()
-            drv.write(b"SEZCC1 HILC.C HILC.ASM\r")
-            out_cc = drv.read_until(b"J>", timeout=30.0)
+            drv.write(b"SEZP1 -C HILC.C HILC.IR\r")
+            out_p1 = drv.read_until(b"J>", timeout=45.0)
+            if b"SEZP1: OK" not in out_p1:
+                print(f"[-] Step 3: Native SEZP1.COM failed on RC2014. "
+                      f"Buffer: {repr(out_p1[-300:])}", flush=True)
+                return 1
+            drv.reset_buffers()
+            drv.write(b"SEZCG -C HILC.IR HILC.ASM\r")
+            out_cg = drv.read_until(b"J>", timeout=45.0)
             t_cc = time.monotonic() - t_cc0
-            if b"SEZCC1: OK" not in out_cc:
-                print(f"[-] Step 3: Native SEZCC1.COM failed on RC2014. "
-                      f"Buffer: {repr(out_cc[-300:])}", flush=True)
+            if b"SEZCG: OK" not in out_cg:
+                print(f"[-] Step 3: Native SEZCG.COM failed on RC2014. "
+                      f"Buffer: {repr(out_cg[-300:])}", flush=True)
                 return 1
-            print(f"[+] Step 3: Native SEZCC1.COM compiled HILC.C -> HILC.ASM "
-                  f"on physical RC2014 in {t_cc:.2f}s.", flush=True)
+            print(f"[+] Step 3: Native SEZP1+SEZCG compiled HILC.C -> "
+                  f"HILC.ASM on physical RC2014 in {t_cc:.2f}s.", flush=True)
 
-            print("[*] Step 4: Assembling HILC.ASM -> HILC.COM on RC2014 "
-                  "via SE.COM + Z80ASM.PRL...", flush=True)
-            drv.drain(0.2)
-            drv.write(b"SE HILC.ASM\r")
-            out_se = drv.read_until(b"Line    1/", timeout=30.0)
-            if b"Line    1/" not in out_se:
-                print(f"[-] Step 4: SE.COM failed opening HILC.ASM. "
-                      f"Buffer: {repr(out_se[-300:])}", flush=True)
+            print("[*] Step 4: Assembling and linking HILC.ASM -> HILC.COM "
+                  "on RC2014 via SEZAS.COM + SEZLD.COM...", flush=True)
+            t_al0 = time.monotonic()
+            drv.reset_buffers()
+            drv.write(b"SEZAS HILC.ASM HILC.OBJ\r")
+            out_as = drv.read_until(b"J>", timeout=45.0)
+            if b"SEZAS: OK" not in out_as:
+                print(f"[-] Step 4: Native SEZAS.COM failed on RC2014. "
+                      f"Buffer: {repr(out_as[-300:])}", flush=True)
                 return 1
-            drv.drain(0.6)
-
-            drv.write(b"\x10")
-            out_pm = drv.read_until(b"Z80ASM", timeout=15.0)
-            if b"Z80ASM" not in out_pm:
-                print(f"[-] Step 4: Z80ASM missing in Ctrl+P menu. "
-                      f"Buffer: {repr(out_pm[-300:])}", flush=True)
+            drv.reset_buffers()
+            drv.write(b"SEZLD -O HILC.COM CRT0.OBJ HILC.OBJ LIBC.LIB\r")
+            out_ld = drv.read_until(b"J>", timeout=45.0)
+            t_al = time.monotonic() - t_al0
+            if b"SEZLD: OK" not in out_ld:
+                print(f"[-] Step 4: Native SEZLD.COM failed on RC2014. "
+                      f"Buffer: {repr(out_ld[-300:])}", flush=True)
                 return 1
-            drv.drain(0.2)
-
-            t_asm0 = time.monotonic()
-            drv.write(b"\r")
-            out_rep = drv.read_until(b"Z80 ASSEMBLER REPORT", timeout=15.0)
-            out_rep += drv.drain(0.6)
-            t_asm = time.monotonic() - t_asm0
-            if (b"Z80 ASSEMBLER REPORT" not in out_rep or
-                    b"HILC.COM (OK)" not in out_rep or
-                    b"Errors : 0" not in out_rep):
-                print(f"[-] Step 4: Z80ASM.PRL failed assembling HILC.ASM. "
-                      f"Buffer: {repr(out_rep[:1200])}", flush=True)
-                return 1
-
-            drv.write(b"\r")
-            drv.read_until(b"J:HILC.ASM", timeout=15.0)
-            drv.drain(0.4)
-            drv.write(b"\x11")
-            out_ex = drv.read_until(b"J>", timeout=12.0)
-            if b"J>" not in out_ex:
-                print(f"[-] Step 4: Failed exiting SE.COM to J>. "
-                      f"Buffer: {repr(out_ex[-250:])}", flush=True)
-                return 1
-            print(f"[+] Step 4: Z80ASM.PRL assembled HILC.ASM -> HILC.COM "
-                  f"on RC2014 in {t_asm:.2f}s (0 errors).", flush=True)
+            print(f"[+] Step 4: SEZAS+SEZLD built HILC.COM on RC2014 "
+                  f"in {t_al:.2f}s.", flush=True)
 
             print("[*] Step 5: Executing natively compiled HILC.COM on "
                   "physical RC2014 silicon...", flush=True)
@@ -203,7 +184,8 @@ def main() -> int:
                       f"Buffer: {repr(out_run[-300:])}", flush=True)
                 return 1
             print("[+] Step 5: HILC.COM executed on RC2014 and printed "
-                  "'HELLO FROM RC2014 SECZ80!' and '21 5040 0022'!", flush=True)
+                  "'HELLO FROM RC2014 SECZ80!' and '21 5040 0022'!",
+                  flush=True)
 
         elapsed = time.monotonic() - t0
         print(f"[+] All SECZ80 Phase 1 RC2014 HIL tests PASSED in "

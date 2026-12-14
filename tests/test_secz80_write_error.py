@@ -2,17 +2,17 @@
 """SECZ80 Write-Error & Disk-Full Regression Test (Host + RomWBW CP/M).
 
 Validates Bug 2.1.49 fix:
-  1. Host /dev/full verification: sezcpp, sezcc1, sezopt, sezas, sezld, and
-     sezar all report explicit write errors and exit non-zero (never OK).
+  1. Host /dev/full verification: sezcpp, sezp1, sezcg, sezopt, sezas, sezld,
+     and sezar all report explicit write errors and exit non-zero (never OK).
   2. Builds FILLDISK.COM (fills CP/M A: RAM drive to 0 KB free while leaving
      directory entries free so bdos(22) Make succeeds and bdos(34) Write fails)
      plus minimal TINY.C / TINY.ASM / TINY.OBJ inputs.
-  3. On RomWBW Z80 CP/M with A: at 0 KB free, verifies SEZCC1, SEZOPT, SEZAS,
-     SEZLD, and SEZCPP all report 'write error' (never 'OK').
-  4. Frees 16 KB on A: (enough for A:$$$.SUB, too small for 28 KB C89TEST.S0)
-     and runs SECZ80 -O1 -T A: -O ABORT.COM C89TEST.C, asserting SEZCC1 catches
-     the mid-file BDOS 34 disk-full error and erases A:$$$.SUB so SEZOPT,
-     SEZAS, and SEZLD do not execute.
+  3. On RomWBW Z80 CP/M with A: at 0 KB free, verifies SEZP1, SEZCG, SEZOPT,
+     SEZAS, SEZLD, and SEZCPP all report 'write error' (never 'OK').
+  4. Frees 16 KB on A: (enough for A:$$$.SUB, too small for C89TEST.S0)
+     and runs SECZ80 -O1 -T A: -O ABORT.COM C89TEST.C, asserting the pass
+     catches the mid-file BDOS 34 disk-full error and erases A:$$$.SUB so
+     SEZOPT, SEZAS, and SEZLD do not execute.
 """
 
 import os
@@ -146,8 +146,6 @@ def main() -> int:
                        "/dev/full"]),
             ("sezcg", [os.path.join(REPO_ROOT, "sezcg"), "-c", tiny_ir,
                        "/dev/full"]),
-            ("sezcc1", [os.path.join(REPO_ROOT, "sezcc1"), "-C", tiny_c,
-                        "/dev/full"]),
             ("sezopt", [os.path.join(REPO_ROOT, "sezopt"), tiny_asm,
                         "/dev/full"]),
             ("sezas", [os.path.join(REPO_ROOT, "sezas"), tiny_asm,
@@ -168,7 +166,7 @@ def main() -> int:
                 print(f"[-] Step 1: {name} falsely printed OK. "
                       f"Buffer: {repr(comb)}", flush=True)
                 return 1
-        print("[+] Step 1: All 8 host tools failed with write error on "
+        print("[+] Step 1: All 7 host tools failed with write error on "
               "/dev/full.", flush=True)
 
         print("[*] Step 2: Building FILLDISK.COM & staging workspace disk...",
@@ -210,7 +208,7 @@ def main() -> int:
                     fo.write(to_cpm_crlf(fi.read()))
             inject.append((dst_h, hdr.upper()))
         for tool in ("SECZ80.COM", "SEZCPP.COM", "SEZP1.COM", "SEZCG.COM",
-                     "SEZCC1.COM", "SEZOPT.COM", "SEZAS.COM", "SEZLD.COM"):
+                     "SEZOPT.COM", "SEZAS.COM", "SEZLD.COM"):
             inject.append((os.path.join(REPO_ROOT, tool), tool))
 
         for src, dst in inject:
@@ -253,7 +251,6 @@ def main() -> int:
             cpm_cases = [
                 ("SEZP1", "SEZP1 -C TINY.C A:OUT.IR"),
                 ("SEZCG", "SEZCG -C TINY.IR A:OUT.S0"),
-                ("SEZCC1", "SEZCC1 -C TINY.C A:OUT.S0"),
                 ("SEZOPT", "SEZOPT TINY.ASM A:OUT.ASM"),
                 ("SEZAS", "SEZAS TINY.ASM A:OUT.OBJ"),
                 ("SEZLD", "SEZLD -O A:OUT.COM CRT0.OBJ TINY.OBJ LIBC.LIB"),
@@ -266,8 +263,8 @@ def main() -> int:
                     print(f"[-] Step 3: {name} missed CP/M disk-full error. "
                           f"Buffer: {repr(raw[-300:])}", flush=True)
                     return 1
-            print("[+] Step 3: SEZP1, SEZCG, SEZCC1, SEZOPT, SEZAS, SEZLD, "
-                  "SEZCPP all caught BDOS 34 disk-full error.", flush=True)
+            print("[+] Step 3: SEZP1, SEZCG, SEZOPT, SEZAS, SEZLD, SEZCPP "
+                  "all caught BDOS 34 disk-full error.", flush=True)
 
             print("[*] Step 4: Testing mid-file disk-full A:$$$.SUB abort "
                   "during SECZ80 pipeline...", flush=True)

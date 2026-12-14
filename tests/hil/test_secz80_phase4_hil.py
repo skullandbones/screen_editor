@@ -2,8 +2,8 @@
 """
 tests/hil/test_secz80_phase4_hil.py - Live Physical RC2014 HIL Test (Phase 4)
 
-Full 5-pass native C build on physical RC2014 silicon driven by SECZ80.COM:
-  SEZCPP.COM -> SEZCC1.COM -> SEZOPT.COM -> SEZAS.COM -> SEZLD.COM
+Full 6-pass native C build on physical RC2014 silicon driven by SECZ80.COM:
+  SEZCPP.COM -> SEZP1.COM -> SEZCG.COM -> SEZOPT.COM -> SEZAS.COM -> SEZLD.COM
   + LIBFLOAT.LIB + LIBC.LIB + CRT0.OBJ (using physical A: RAM disk!)
 Exercises:
 - SEZCPP function-like macros, # stringize, ## token pasting, #if defined(),
@@ -148,7 +148,7 @@ def main() -> int:
                 drv.read_until(b"J>", timeout=5.0)
                 drv.drain(0.1)
 
-            print("[*] Step 3: Running 5-pass native build on physical RC2014 "
+            print("[*] Step 3: Running 6-pass native build on physical RC2014 "
                   "(SECZ80 -O1 -T A: -CPP -D REV=4 -LFLOAT -O HIL4.COM "
                   "HIL4.C)...", flush=True)
             t_b0 = time.monotonic()
@@ -160,12 +160,12 @@ def main() -> int:
             out_b += drv.read_until(b"J>", timeout=15.0)
             t_b = time.monotonic() - t_b0
             if b"SEZLD: OK -> HIL4.COM" not in out_b:
-                print(f"[-] Step 3: Native 5-pass SECZ80.COM build failed. "
+                print(f"[-] Step 3: Native 6-pass SECZ80.COM build failed. "
                       f"Buffer: {repr(out_b[-450:])}", flush=True)
                 return 1
-            print(f"[+] Step 3: All 5 native passes (SEZCPP->SEZCC1->SEZOPT->"
-                  f"SEZAS->SEZLD + LIBFLOAT) done on RC2014 in {t_b:.2f}s.",
-                  flush=True)
+            print(f"[+] Step 3: All 6 native passes (SEZCPP->SEZP1->SEZCG->"
+                  f"SEZOPT->SEZAS->SEZLD + LIBFLOAT) done on RC2014 in "
+                  f"{t_b:.2f}s.", flush=True)
 
             print("[*] Step 4: Executing HIL4.COM on physical RC2014 "
                   "silicon (HBIOS Far-RAM + IEEE-754 float)...", flush=True)
