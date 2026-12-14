@@ -8,7 +8,7 @@ driven by a single SECZ80.COM -O2 command (optional --z180 flag for SC131):
 2. Deploy SECZ80.COM, SEZCPP.COM, SEZP1.COM, SEZCG.COM, SEZOPT.COM, SEZAS.COM,
    SEZLD.COM, CRT0.OBJ, LIBC.LIB, LIBFLOAT.LIB, headers, and HIL78.C.
 3. Run native build on physical silicon:
-     SECZ80 -O2 [-Z180] -T A: -O HIL78.COM HIL78.C
+     SECZ80 -O2 [-Z180] -CPP -LFLOAT -T A: -O HIL78.COM HIL78.C
 4. Execute HIL78.COM on physical silicon and verify:
    - Phase 7A: whole-struct assignment (LDIR) & nested/anonymous structs.
    - Phase 7B: -O2 speed optimizer & 8-bit __cz_mul16 fast path.
@@ -187,7 +187,9 @@ def main() -> int:
                 drv.drain(0.1)
 
             zflag = "-Z180 " if use_z180 else ""
-            build_cmd = f"SECZ80 -O2 {zflag}-T A: -O HIL78.COM HIL78.C"
+            build_cmd = (
+                f"SECZ80 -O2 {zflag}-CPP -LFLOAT -T A: -O HIL78.COM HIL78.C"
+            )
             print(f"[*] Step 3: Running native build ({build_cmd})...",
                   flush=True)
             t_b0 = time.monotonic()

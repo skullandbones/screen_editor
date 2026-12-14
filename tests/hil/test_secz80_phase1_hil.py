@@ -4,10 +4,11 @@ tests/hil/test_secz80_phase1_hil.py - Live Physical RC2014 HIL Test (Phase 1)
 
 End-to-end 100% native compilation on physical RC2014 hardware (Drive J:):
 1. Cold-boot RC2014 via PDU to Drive J:.
-2. Deploy SEZP1.COM, SEZCG.COM, SEZAS.COM, SEZLD.COM, CRT0.OBJ, LIBC.LIB,
-   STDIO.H, CPM.H, and HILC.C.
-3. Run native SEZP1.COM -> SEZCG.COM on physical RC2014 silicon:
-     SEZP1 -C HILC.C HILC.IR
+2. Deploy SEZCPP.COM, SEZP1.COM, SEZCG.COM, SEZAS.COM, SEZLD.COM, CRT0.OBJ,
+   LIBC.LIB, STDIO.H, CPM.H, and HILC.C.
+3. Run native SEZCPP.COM -> SEZP1.COM -> SEZCG.COM on physical RC2014 silicon:
+     SEZCPP HILC.C HILC.I
+     SEZP1 -C HILC.I HILC.IR
      SEZCG -C HILC.IR HILC.ASM
 4. Assemble and link HILC.ASM -> HILC.OBJ -> HILC.COM via SEZAS.COM + SEZLD.COM.
 5. Execute HILC.COM directly on physical RC2014 silicon and verify output
@@ -70,7 +71,7 @@ def main() -> int:
     inc_dir = os.path.join(REPO_ROOT, "tools", "secz80", "include")
     lib_dir = os.path.join(REPO_ROOT, "tools", "secz80", "lib")
     bins = [os.path.join(REPO_ROOT, b) for b in (
-        "SEZP1.COM", "SEZCG.COM", "SEZAS.COM", "SEZLD.COM"
+        "SEZCPP.COM", "SEZP1.COM", "SEZCG.COM", "SEZAS.COM", "SEZLD.COM"
     )]
     libs = [
         os.path.join(lib_dir, "CRT0.OBJ"),
@@ -114,8 +115,8 @@ def main() -> int:
                 with open(cpm_h, "r") as fi, open(cpm_cpm, "wb") as fo:
                     fo.write(fi.read().replace("\n", "\r\n").encode("ascii"))
 
-                print("[*] Step 2: Deploying SEZP1, SEZCG, SEZAS, SEZLD, "
-                      "CRT0.OBJ, LIBC.LIB, headers & HILC.C to J:...",
+                print("[*] Step 2: Deploying SEZCPP, SEZP1, SEZCG, SEZAS, "
+                      "SEZLD, CRT0.OBJ, LIBC.LIB, headers & HILC.C to J:...",
                       flush=True)
                 xm = XModemDeployer(drv, target_drive="J:", xm_drive="A:")
                 for fpath in bins + libs + [stdio_cpm, cpm_cpm, hilc_path]:
@@ -126,16 +127,24 @@ def main() -> int:
                 print("[+] Step 2: All binaries and C sources deployed to J:.",
                       flush=True)
 
-            for stale in ("HILC.IR", "HILC.ASM", "HILC.OBJ", "HILC.COM"):
+            for stale in ("HILC.I", "HILC.IR", "HILC.ASM",
+                          "HILC.OBJ", "HILC.COM"):
                 drv.write(f"ERA {stale}\r".encode("ascii"))
                 drv.read_until(b"J>", timeout=5.0)
                 drv.drain(0.1)
 
-            print("[*] Step 3: Running native SEZP1.COM -> SEZCG.COM on "
+            print("[*] Step 3: Running native SEZCPP -> SEZP1 -> SEZCG on "
                   "physical RC2014 (HILC.C -> HILC.ASM)...", flush=True)
             t_cc0 = time.monotonic()
             drv.reset_buffers()
-            drv.write(b"SEZP1 -C HILC.C HILC.IR\r")
+            drv.write(b"SEZCPP HILC.C HILC.I\r")
+            out_pp = drv.read_until(b"J>", timeout=45.0)
+            if b"SEZCPP: OK" not in out_pp:
+                print(f"[-] Step 3: Native SEZCPP.COM failed on RC2014. "
+                      f"Buffer: {repr(out_pp[-300:])}", flush=True)
+                return 1
+            drv.reset_buffers()
+            drv.write(b"SEZP1 -C HILC.I HILC.IR\r")
             out_p1 = drv.read_until(b"J>", timeout=45.0)
             if b"SEZP1: OK" not in out_p1:
                 print(f"[-] Step 3: Native SEZP1.COM failed on RC2014. "

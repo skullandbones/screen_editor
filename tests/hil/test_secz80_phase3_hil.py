@@ -5,11 +5,11 @@ tests/hil/test_secz80_phase3_hil.py - Live Physical RC2014 HIL Test (Phase 3)
 100% self-contained multi-file native C build on physical RC2014 silicon
 driven by a single SECZ80.COM command (zero host assembler, zero SE.COM):
 1. Cold-boot physical RC2014 via PDU to Drive J:.
-2. Deploy SECZ80.COM, SEZP1.COM, SEZCG.COM, SEZOPT.COM, SEZAS.COM, SEZLD.COM,
-   CRT0.OBJ, LIBC.LIB, headers, and a 2-file C project (HIL3A.C + HIL3B.C +
-   HIL3.H).
+2. Deploy SECZ80.COM, SEZCPP.COM, SEZP1.COM, SEZCG.COM, SEZOPT.COM, SEZAS.COM,
+   SEZLD.COM, CRT0.OBJ, LIBC.LIB, headers, and a 2-file C project (HIL3A.C +
+   HIL3B.C + HIL3.H).
 3. Run single command on physical RC2014:
-     SECZ80 -O1 -T A: -M -O HIL3.COM HIL3A.C HIL3B.C
+     SECZ80 -O1 -CPP -T A: -M -O HIL3.COM HIL3A.C HIL3B.C
    Verifies A:$$$.SUB batch chaining across all 9 native passes using the
    physical RC2014 A: RAM disk for intermediates.
 4. Execute HIL3.COM on physical RC2014 silicon and verify exact multi-file,
@@ -105,8 +105,8 @@ def main() -> int:
     lib_dir = os.path.join(REPO_ROOT, "tools", "secz80", "lib")
 
     bins = [os.path.join(REPO_ROOT, b) for b in (
-        "SECZ80.COM", "SEZP1.COM", "SEZCG.COM", "SEZOPT.COM",
-        "SEZAS.COM", "SEZLD.COM"
+        "SECZ80.COM", "SEZCPP.COM", "SEZP1.COM", "SEZCG.COM",
+        "SEZOPT.COM", "SEZAS.COM", "SEZLD.COM"
     )]
     libs = [os.path.join(lib_dir, "CRT0.OBJ"),
             os.path.join(lib_dir, "LIBC.LIB")]
@@ -169,12 +169,14 @@ def main() -> int:
                 drv.read_until(b"J>", timeout=5.0)
                 drv.drain(0.1)
 
-            print("[*] Step 3: Running single-command native multi-file "
-                  "build (SECZ80 -O1 -T A: -M -O HIL3.COM HIL3A.C HIL3B.C)...",
+            print("[*] Step 3: Running single-command native multi-file build "
+                  "(SECZ80 -O1 -CPP -T A: -M -O HIL3.COM HIL3A.C HIL3B.C)...",
                   flush=True)
             t_b0 = time.monotonic()
             drv.reset_buffers()
-            drv.write(b"SECZ80 -O1 -T A: -M -O HIL3.COM HIL3A.C HIL3B.C\r")
+            drv.write(
+                b"SECZ80 -O1 -CPP -T A: -M -O HIL3.COM HIL3A.C HIL3B.C\r"
+            )
             out_b = drv.read_until(b"SEZLD: OK -> HIL3.COM", timeout=180.0)
             out_b += drv.read_until(b"J>", timeout=15.0)
             t_b = time.monotonic() - t_b0

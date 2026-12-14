@@ -4,10 +4,11 @@ tests/hil/test_secz80_phase2_hil.py - Live Physical RC2014 HIL Test (Phase 2)
 
 End-to-end 100% native optimizing C pipeline on physical RC2014 hardware:
 1. Cold-boot physical RC2014 via PDU to Drive J:.
-2. Deploy SEZP1.COM, SEZCG.COM, SEZOPT.COM, SEZAS.COM, SEZLD.COM, CRT0.OBJ,
-   LIBC.LIB, STDIO.H, CPM.H, IO.H, and HILP2.C.
-3. Run native SEZP1.COM -> SEZCG.COM on physical silicon:
-     SEZP1 -C HILP2.C HILP2.IR
+2. Deploy SEZCPP.COM, SEZP1.COM, SEZCG.COM, SEZOPT.COM, SEZAS.COM, SEZLD.COM,
+   CRT0.OBJ, LIBC.LIB, STDIO.H, CPM.H, IO.H, and HILP2.C.
+3. Run native SEZCPP.COM -> SEZP1.COM -> SEZCG.COM on physical silicon:
+     SEZCPP HILP2.C HILP2.I
+     SEZP1 -C HILP2.I HILP2.IR
      SEZCG -C HILP2.IR HILP20.ASM
 4. Run native SEZOPT.COM on physical silicon: SEZOPT HILP20.ASM HILP2.ASM.
 5. Assemble and link HILP2.ASM -> HILP2.COM via SEZAS.COM + SEZLD.COM.
@@ -96,7 +97,8 @@ def main() -> int:
     inc_dir = os.path.join(REPO_ROOT, "tools", "secz80", "include")
     lib_dir = os.path.join(REPO_ROOT, "tools", "secz80", "lib")
     bins = [os.path.join(REPO_ROOT, b) for b in (
-        "SEZP1.COM", "SEZCG.COM", "SEZOPT.COM", "SEZAS.COM", "SEZLD.COM"
+        "SEZCPP.COM", "SEZP1.COM", "SEZCG.COM",
+        "SEZOPT.COM", "SEZAS.COM", "SEZLD.COM"
     )]
     libs = [
         os.path.join(lib_dir, "CRT0.OBJ"),
@@ -143,8 +145,8 @@ def main() -> int:
                                  .encode("ascii"))
                     hdr_paths.append(dst_h)
 
-                print("[*] Step 2: Deploying SEZP1, SEZCG, SEZOPT, SEZAS, "
-                      "SEZLD, CRT0.OBJ, LIBC.LIB, headers & HILP2.C to J:...",
+                print("[*] Step 2: Deploying SEZCPP, SEZP1, SEZCG, SEZOPT, "
+                      "SEZAS, SEZLD, CRT0.OBJ, LIBC.LIB, headers & HILP2.C...",
                       flush=True)
                 xm = XModemDeployer(drv, target_drive="J:", xm_drive="A:")
                 deploy_list = bins + libs + [hilp2_path] + hdr_paths
@@ -156,17 +158,24 @@ def main() -> int:
                 print("[+] Step 2: All Phase 2 binaries and sources "
                       "deployed to J:.", flush=True)
 
-            for stale in ("HILP2.IR", "HILP20.ASM", "HILP2.ASM",
+            for stale in ("HILP2.I", "HILP2.IR", "HILP20.ASM", "HILP2.ASM",
                           "HILP2.OBJ", "HILP2.COM"):
                 drv.write(f"ERA {stale}\r".encode("ascii"))
                 drv.read_until(b"J>", timeout=5.0)
                 drv.drain(0.1)
 
-            print("[*] Step 3: Running native SEZP1.COM -> SEZCG.COM on "
+            print("[*] Step 3: Running native SEZCPP -> SEZP1 -> SEZCG on "
                   "physical RC2014 (HILP2.C -> HILP20.ASM)...", flush=True)
             t_cc0 = time.monotonic()
             drv.reset_buffers()
-            drv.write(b"SEZP1 -C HILP2.C HILP2.IR\r")
+            drv.write(b"SEZCPP HILP2.C HILP2.I\r")
+            out_pp = drv.read_until(b"J>", timeout=45.0)
+            if b"SEZCPP: OK" not in out_pp:
+                print(f"[-] Step 3: Native SEZCPP.COM failed on RC2014. "
+                      f"Buffer: {repr(out_pp[-300:])}", flush=True)
+                return 1
+            drv.reset_buffers()
+            drv.write(b"SEZP1 -C HILP2.I HILP2.IR\r")
             out_p1 = drv.read_until(b"J>", timeout=45.0)
             if b"SEZP1: OK" not in out_p1:
                 print(f"[-] Step 3: Native SEZP1.COM failed on RC2014. "
