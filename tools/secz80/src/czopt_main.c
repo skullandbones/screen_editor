@@ -857,7 +857,8 @@ static void opt_peephole(int full_fn)
             if (i + 2 < s_nlines &&
                 eq_s(l0, "\tEX\tDE, HL") &&
                 is_const_ld_hl(s_lp[i + 1], &v) &&
-                eq_l(i + 2, "\tCALL\t__cz_mul16")) {
+                (eq_l(i + 2, "\tCALL\t__cz_mul16") ||
+                 eq_l(i + 2, "\tCALL\t__cz_mul16_z180"))) {
                 if (v == 0) {
                     set_s(l0, "\tLD\tHL, 00000H");
                     del_lines(i + 1, 2);
@@ -1390,6 +1391,17 @@ static void opt_peephole(int full_fn)
                 goto matched;
             }
 
+            /* Rule 15b: Z180 TST preserves A; drop redundant LD A, r */
+            if (s_z180 && i + 3 < s_nlines &&
+                starts_with(l0, "\tLD\tA, ") && l0[7] != '(' &&
+                sw_l(i + 1, "\tTST\t0") &&
+                (sw_l(i + 2, "\tJP\tZ, _L") ||
+                 sw_l(i + 2, "\tJP\tNZ, _L")) &&
+                eq_l(i + 3, l0)) {
+                del_lines(i + 3, 1);
+                goto matched;
+            }
+
             /* Rule 11: Redundant local store-then-reload */
             if (i + 3 < s_nlines &&
                 starts_with(l0, "\tLD\t(IX") &&
@@ -1887,6 +1899,7 @@ static void opt_o2_expand(void)
 static int is_reg_rt_call(const char *s)
 {
     return eq_s(s, "\tCALL\t__cz_mul16") ||
+           eq_s(s, "\tCALL\t__cz_mul16_z180") ||
            eq_s(s, "\tCALL\t__cz_sdiv16") ||
            eq_s(s, "\tCALL\t__cz_udiv16") ||
            eq_s(s, "\tCALL\t__cz_shl16") ||

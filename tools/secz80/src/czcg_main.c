@@ -124,6 +124,7 @@ static unsigned int  s_rt3 = 0;
 static unsigned int  s_rt4 = 0;
 static unsigned char s_need_ldix16 = 0;
 static unsigned char s_need_argv = 0;
+static unsigned char s_rt_z180 = 0;
 static unsigned int  s_cg_lbl = 0;
 static unsigned char s_ir_err = 0;
 #ifdef __CPM__
@@ -466,6 +467,15 @@ static int can_inline_mul_const(unsigned int k)
     return 0;
 }
 
+static void emit_call_mul16(void)
+{
+    if (s_flags & IR_FLG_Z180) {
+        s_rt_z180 |= 1; emit_call("__cz_mul16_z180");
+    } else {
+        s_rt1 |= RT_MUL16; emit_call("__cz_mul16");
+    }
+}
+
 static void emit_mul_hl_const(unsigned int k)
 {
     unsigned int i;
@@ -528,8 +538,7 @@ static void emit_mul_hl_const(unsigned int k)
         return;
     }
     emit_ex_ldhl(); out_hex4(k); out_c('\n');
-    s_rt1 |= RT_MUL16;
-    emit_call("__cz_mul16");
+    emit_call_mul16();
 }
 
 static void emit_spill_bc(void)
@@ -568,8 +577,7 @@ static void emit_scale_hl(unsigned int sz)
     out_s("\tPUSH\tDE\n\tLD\tDE, ");
     out_hex4(sz);
     out_c('\n');
-    s_rt1 |= RT_MUL16;
-    emit_call("__cz_mul16");
+    emit_call_mul16();
     emit_pop_de();
     emit_reload_bc();
 }
@@ -1036,7 +1044,11 @@ static void emit_binop_ex(unsigned char bop, unsigned char ty, int pop_de,
         else if (bop == IR_BOP_SUB) {
             s_rt2 |= RT2_LSUB; emit_call("__cz_lsub");
         } else if (bop == IR_BOP_MUL) {
-            s_rt2 |= RT2_LMUL; emit_call("__cz_lmul");
+            if (s_flags & IR_FLG_Z180) {
+                s_rt_z180 |= 2; emit_call("__cz_lmul_z180");
+            } else {
+                s_rt2 |= RT2_LMUL; emit_call("__cz_lmul");
+            }
         } else if (bop == IR_BOP_DIV || bop == IR_BOP_MOD) {
             if (is_t_unsigned(ty)) {
                 s_rt2 |= RT2_LUDIV; emit_call("__cz_ludiv");
@@ -1097,7 +1109,7 @@ static void emit_binop_ex(unsigned char bop, unsigned char ty, int pop_de,
         out_s("\tEX\tDE, HL\n\tOR\tA\n\tSBC\tHL, DE\n");
     } else if (bop == IR_BOP_MUL) {
         emit_spill_bc();
-        s_rt1 |= RT_MUL16; emit_call("__cz_mul16");
+        emit_call_mul16();
         emit_reload_bc();
     } else if (bop == IR_BOP_DIV || bop == IR_BOP_MOD) {
         emit_spill_bc();
@@ -3567,6 +3579,8 @@ static int run_pass2(const char *in_path)
         "~stix ~ldix8u");
     if (s_need_argv) out_s("\t.EXTERN\t__cz_argv\n");
     if (s_need_ldix16) out_s("\t.EXTERN\t__cz_ldix16\n");
+    if (s_rt_z180 & 1) out_s("\t.EXTERN\t__cz_mul16_z180\n");
+    if (s_rt_z180 & 2) out_s("\t.EXTERN\t__cz_lmul_z180\n");
 
     out_s("\t.SECTION\tDATA\n");
 
@@ -3694,7 +3708,7 @@ static void make_default_out(const char *in_p, char *out_p, unsigned int maxn)
 static int run_cg(const char *in_p, const char *out_p)
 {
     s_rt1 = 0; s_rt2 = 0; s_rt3 = 0; s_rt4 = 0;
-    s_need_ldix16 = 0;
+    s_need_ldix16 = 0; s_rt_z180 = 0;
     s_need_argv = 0; s_cg_lbl = 0; s_ir_err = 0;
     if (!czf_open_w(&s_out, out_p)) {
         cz_con_puts("SEZCG: cannot create output file\n");
