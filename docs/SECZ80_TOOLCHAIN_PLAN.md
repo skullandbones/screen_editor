@@ -32,12 +32,12 @@ Next hardware.
 | `SECZ80.COM` (Driver) | 8,947 B | +36,190 B | +36,126 B |
 | `SEZCPP.COM` (Preproc) | 19,457 B | +12,934 B | +12,287 B |
 | `SEZP1.COM` (Pass 1 FE) | 43,883 B | +1,098 B | +1,219 B |
-| `SEZCG.COM` (Pass 2 CG) | 48,579 B | +1,524 B | +1,551 B |
-| `SEZOPT.COM` (`-O1/-O2`) | 39,462 B | +1,107 B | +3,340 B |
+| `SEZCG.COM` (Pass 2 CG) | 48,732 B | +1,371 B | +1,551 B |
+| `SEZOPT.COM` (`-O1/-O2`) | 39,710 B | +859 B | +3,340 B |
 | `SEZAS.COM` (Assembler) | 26,354 B | +2,532 B | +1,304 B |
 | `SEZLD.COM` (Linker) | 19,817 B | +9,048 B | +7,696 B |
 | `SEZAR.COM` (Archiver) | 6,268 B | +46,037 B | +46,075 B |
-| `LIBC.LIB` (90 modules) | 38,666 B | — | Demand-linked |
+| `LIBC.LIB` (92 modules) | 39,112 B | — | Demand-linked |
 | `LIBFLOAT.LIB` (18 mods) | 23,856 B | — | Z80+Z180 ASM |
 | `SECZ80.PRL` (SE Plugin) | 26,917 B | Far 32 KB | +9,070 B |
 
@@ -86,6 +86,7 @@ Next hardware.
 | Hand-tuned Z80 ASM `LIBFLOAT` | Yes | Yes | Bit-exact IEEE | Phase 7C |
 | Z180 `MLT` float multiply | No | Partial | `2.64x` (`-Z180`) | Phase 8B |
 | Struct pass/return by value | Yes | Yes | Full C89 ABI | Phase 8C |
+| Z180 `MLT` 16/32b int multiply | No | Partial | `5.87x`/`8.34x` | Phase 9A |
 
 ---
 
@@ -433,6 +434,38 @@ aggregate value semantics (struct/union pass-by-value and return-by-value).
      `tests/test_secz80_phase6_selfhost.py` (`2,674.83s`): 100% SHA-256
      Stage 2 == Stage 3 identity across all 8 tools, with every self-hosted
      binary exceeding `+1,200 B` CCP headroom.
+
+---
+
+### Phase 9A — `-Z180` Hardware `MLT` Integer Multiply & Peepholes [DONE]
+
+**Goal**: Accelerate general variable 16-bit (`int * int`) and 32-bit
+(`long * long`) multiplication under `-Z180` / `-mz180` using Z180 hardware
+`MLT` while keeping pure Z80 binaries 100% free of Z180 opcodes.
+
+**Concrete Deliverables**:
+1. **Demand-Linked Z180 Hardware `MLT` Runtime Helpers (`LIBC.LIB`, 92 mods)**:
+   - Added `tools/secz80/lib/rt_mulz.asm` (`__cz_mul16_z180`: `15 B` code,
+     `0 B` BSS, 3 hardware `MLT` instructions, `92` Z180 T-states).
+   - Added `tools/secz80/lib/rt_lmulz.asm` (`__cz_lmul_z180`: `129 B` code,
+     `0 B` new BSS, 10 hardware `MLT` instructions, matching `__cz_lmul` ABI).
+2. **`SEZCG` & `SEZOPT` Z180 Dispatch and Peepholes**:
+   - Wired `IR_FLG_Z180` dispatch in `tools/secz80/src/czcg_main.c` via
+     `s_rt_z180` (`__cz_mul16_z180` and `__cz_lmul_z180`) so pure `-mz80`
+     builds remain bit-identical with zero Z180 opcodes.
+   - Extended `tools/secz80/src/czopt_main.c` Rule 8 (constant multiply
+     strength reduction), `is_reg_rt_call` (`-O2` `PUSH BC / CALL
+     __cz_mul16_z180 / POP BC`), and Rule 15b (eliminating redundant `LD A, r`
+     reloads after non-destructive Z180 `TST`).
+3. **Measured Cycle-Accurate Z180 Benchmarks (`z88dk-ticks -mz180`)**:
+   - 16-bit `int * int`: `916.0 T` -> **`156.0 T/mul`** (**`5.87x` faster**).
+   - 32-bit `long * long`: `6,849.8 T` -> **`821.8 T/mul`** (**`8.34x`
+     faster**).
+   - 16-element dot-product kernel (`-O2`, live `BC` loop counter):
+     `418,496 T` -> **`172,145 T`** (**`2.43x` faster** end-to-end).
+   - Verified by `tests/test_secz80_phase9a_z180_mul.py` (64 16-bit + 64
+     32-bit bit-exact vectors across Z80/Z180 and 100% byte-for-byte native
+     CP/M `SECZ80 -Z180 -O2` parity).
 
 ---
 

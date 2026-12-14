@@ -88,7 +88,7 @@ Edit-compile-assemble-run workflow:
   -D SYM[=VAL]     Define preprocessor macro (automatically enables -CPP)
   -I DRV:          Header search drive on CP/M (e.g. -I J:)
   -T DRV:          Temporary file drive on CP/M (recommended: -T B:)
-  -Z180            Emit Z180 MLT (incl. f32_mul_z180), TST, IN0/OUT0, OTIMR
+  -Z180            Emit Z180 MLT (16b/32b int & float), TST, IN0/OUT0, OTIMR
   -LFLOAT          Force-link LIBFLOAT.LIB (auto-linked on float use)
   -PRL             Emit CP/M 3 page-relocatable .PRL output
   -MPRL / -MOVL    Build SE.COM C plugin (.PRL Far RAM / .OVL 4KB Bank 0)

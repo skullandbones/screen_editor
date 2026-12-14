@@ -288,7 +288,9 @@ page-relocatable `.PRL` with the 256-byte `SE.COM` plugin ABI header.
 
 ### 5.2 Standard & System Headers (`tools/secz80/include/`)
 
-`LIBC.LIB` contains **90 demand-linked `.OBJ` modules** and `LIBFLOAT.LIB`
+`LIBC.LIB` contains **92 demand-linked `.OBJ` modules** (including Z180
+hardware `MLT` `__cz_mul16_z180` [`5.87x`] and `__cz_lmul_z180` [`8.34x`]
+dispatched automatically under `-Z180` / `-mz180`) and `LIBFLOAT.LIB`
 contains **18 demand-linked `.OBJ` modules** (with a hand-tuned Z80 assembly
 core for `f32_add`, `f32_sub`, `f32_mul`, `f32_div`, `f32_cmp`, `f32_sqrt`,
 and `f32_conv`, plus hardware `MLT`-accelerated `f32_mul_z180` selected
@@ -425,6 +427,7 @@ RomWBW emulator validation suites under `tests/`:
 - Optimizer, Extensions & Self-Hosting: `test_secz80_phase4_opt.py`,
   `test_secz80_phase5_ext.py`, `test_secz80_phase6_sec.py`,
   `test_secz80_phase6_selfhost.py`, `test_secz80_phase7a_structs.py`,
-  `test_secz80_phase7b_o2.py`, `test_secz80_phase8c_struct_abi.py`
+  `test_secz80_phase7b_o2.py`, `test_secz80_phase8c_struct_abi.py`,
+  `test_secz80_phase9a_z180_mul.py`
 - Physical RC2014 HIL: `tests/hil/test_secz80_phase{1..5}_hil.py`,
   `tests/hil/test_secz80_phase78_hil.py`
