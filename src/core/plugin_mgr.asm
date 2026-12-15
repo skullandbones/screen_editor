@@ -2544,8 +2544,8 @@ VFC_NEXT:
 ; VFS_EXEC_REQUEST: Dispatch filesystem request packet to VFS driver plugin
 ;
 ; Purpose:
-;   Routes VFS_REQ_PKT to FATFS/NEXTFS (VFS_REQ_FLAGS bit 0 = 0, Action 3) or
-;   resident CPNET.PRL (VFS_REQ_FLAGS bit 0 = 1, Action 4) via HB_BNKCALL.
+;   Routes VFS_REQ_PKT to FATFS/NEXTFS (VFS_REQ_FLAGS bit 7 = 0, Action 3) or
+;   resident CPNET.PRL (VFS_REQ_FLAGS bit 7 = 1, Action 4) via HB_BNKCALL.
 ;
 ; Call Usage / Protocol:
 ;   Called via CALL for all high-level VFS operations (FAT and CPNET).
@@ -2566,9 +2566,9 @@ VFS_EXEC_REQUEST:
 	PUSH IX
 	PUSH IY
 
-	; Route by VFS_REQ_FLAGS bit 0 (0 = FAT/NextFS +9, 1 = CPNET +12)
+	; Route by VFS_REQ_FLAGS bit 7 (0 = FAT/NextFS +9, 1 = CPNET +12)
 	LD A,(VFS_REQ_FLAGS)
-	BIT 0,A
+	BIT 7,A
 	JR NZ,VER_ROUTE_CPNET
 	CALL VFS_FIND_PLUGIN
 	JR NC,VER_HAVE_FAT
