@@ -25,8 +25,8 @@ TARGET_BUDGETS = [
         "binary": "SE.COM",
         "boundary": 0xD000,
         "boundary_label": "CCP",
-        "max_top": 0xCA00,
-        "min_headroom": 1536,
+        "max_top": 0xC700,
+        "min_headroom": 2304,
     },
     {
         "name": "SE_NEXT.COM",

@@ -41,6 +41,16 @@
 #define VFS_CMD_RENAME_ENTRY 12  /* Rename file or directory */
 #define VFS_CMD_CREATE_DIR   13  /* Create directory */
 
+/* Pure Path / Directory Utility Opcodes (no disk mount required) */
+#define VFS_CMD_UTIL_NAV       16  /* Handle '/', '.', '..', subdir nav */
+#define VFS_CMD_UTIL_BUILD_REL 17  /* Join CURRENT_DIR_FAT_PATH + input */
+#define VFS_CMD_UTIL_CLASSIFY  18  /* Parse U[0-7]: and classify/normalize */
+#define VFS_CMD_UTIL_DIR_DOC   19  /* Extract parent dir from FAT_DOC_PATH */
+#define VFS_CMD_UTIL_PREFILL   20  /* Format "U<n>:<path>" into input buf */
+
+/* Request Flags (req->flags) */
+#define VFS_FLAG_FILTER        0x02 /* Filter LIST_DIR by 11B FCB at start */
+
 /* Headless VFS Status Codes */
 #define VFS_STAT_OK          0   /* Success */
 #define VFS_STAT_NOT_FOUND   1   /* File or path not found */

@@ -2899,45 +2899,8 @@ ENSURE_VFS_PLUGIN_LOADED:
 CHECK_FAT_INPUT_OPEN:
 	LD A,(IS_PLUGIN_LOAD_UI)
 	OR A
-	JR NZ,CFIO_NOT_FAT
-
-	LD HL,INPUT_FILENAME_BUF
-	CALL PARSE_FAT_PATH
-	JR NC,CFIO_NOT_FAT
-
-	IFDEF TARGET_NEXT_CPM
-	; If remainder after ':' is empty/spaces, this is a drive switch
-CFIO_CHECK_EMPTY:
-	LD A,(HL)
-	OR A
-	JR Z,CFIO_NOT_FAT
-	CP ' '
-	JR NZ,CFIO_NOT_EMPTY
-	INC HL
-	JR CFIO_CHECK_EMPTY
-
-CFIO_NOT_EMPTY:
-	; FAT path detected! Check if plugin is loaded
-	CALL ENSURE_VFS_PLUGIN_LOADED
-	JR C,CFIO_NO_PLUGIN
-	ELSE
-	; FAT path detected! Check if plugin is loaded
-	CALL VFS_FIND_PLUGIN
-	JR C,CFIO_NO_PLUGIN
-	ENDIF
-
-	; Plugin is loaded! Return Carry=0, NZ
-	XOR A
-	INC A				; A = 1 -> NZ, Carry = 0
-	RET
-
-CFIO_NOT_FAT:
-	XOR A				; Carry = 0, Z = 1
-	RET
-
-CFIO_NO_PLUGIN:
-	SCF				; Carry = 1
-	RET
+	JR NZ,CFIS_NOT_FAT
+	JR CHECK_FAT_INPUT_SAVE
 
 ;------------------------------------------------------------------------------
 ; CHECK_FAT_INPUT_SAVE: Check if Save File input specifies a FAT path
@@ -3018,6 +2981,65 @@ CFIS_NO_PLUGIN:
 ; Preserves / Modifies:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
+;------------------------------------------------------------------------------
+; VFS_PREP_EXEC / VFS_UTIL_RUN: Shared headless VFS & utility trampolines
+;------------------------------------------------------------------------------
+VFS_PREP_EXEC:
+	LD (VFS_REQ_CMD),A
+	XOR A
+	LD (VFS_REQ_FLAGS),A
+	LD (VFS_REQ_STATUS),A
+	JP VFS_EXEC_REQUEST
+
+	IFNDEF TARGET_NEXT
+VFS_UTIL_RUN:
+	PUSH BC
+	PUSH DE
+	PUSH HL
+	LD (VFS_REQ_PATH),HL
+	LD (VFS_REQ_BUFFER),DE
+	PUSH AF
+	CALL ENSURE_VFS_PLUGIN_LOADED
+	JR C,VUR_FAIL
+	POP AF
+	CALL VFS_PREP_EXEC
+	JP POP_HDB_RET
+VUR_FAIL:
+	POP AF
+	SCF
+	JP POP_HDB_RET
+
+VFS_CALL_CLASSIFY:
+	LD HL,CURRENT_DIR_FAT_PATH
+	LD (VFS_REQ_START_LINE),HL
+	LD HL,INPUT_FILENAME_BUF
+	LD A,18				; VFS_CMD_UTIL_CLASSIFY
+	CALL VFS_UTIL_RUN
+	LD A,(VFS_REQ_COUNT)
+	RET
+
+HANDLE_OPEN_FAT_DISPATCH:
+	LD DE,FAT_DOC_PATH
+	LD A,(IS_BLOCK_INSERT_UI)
+	OR A
+	JR Z,HOFD_CLS
+	LD DE,FAT_INSERT_PATH
+HOFD_CLS:
+	CALL VFS_CALL_CLASSIFY
+	LD B,A
+	LD A,(VFS_REQ_UNIT)
+	LD (FAT_DOC_UNIT),A
+	LD A,B
+	CP 2
+	JR Z,HOFD_IS_FILE
+	CALL APPLY_FAT_DIR_SWITCH
+	JR OPEN_FAT_SWITCH_DONE
+HOFD_IS_FILE:
+	LD A,(IS_BLOCK_INSERT_UI)
+	OR A
+	JR NZ,HBIF_DO_STREAM_OPEN
+	JP HOFF_DO_LOAD
+	ELSE
 HANDLE_OPEN_FAT_DISPATCH:
 	LD HL,INPUT_FILENAME_BUF
 	CALL PARSE_FAT_PATH		; A = unit, HL = path after ':'
@@ -3056,6 +3078,7 @@ HOFD_CHECK_DESCENT:
 	OR A
 	JP NZ,HANDLE_BLOCK_INSERT_FAT_FILE
 	JP HANDLE_OPEN_FAT_FILE
+	ENDIF
 
 ;------------------------------------------------------------------------------
 ; HANDLE_OPEN_FAT_SUBDIR_SWITCH: Switch Open directory view to FAT subdirectory
@@ -3093,9 +3116,11 @@ APPLY_FAT_DIR_SWITCH:
 	LD (SHOWING_FNF_MSG),A
 	RET
 
+	IFDEF TARGET_NEXT
 HANDLE_OPEN_FAT_SUBDIR_SWITCH:
 	CALL SET_DIR_FROM_PATH_HL
 	CALL APPLY_FAT_DIR_SWITCH
+	ENDIF
 OPEN_FAT_SWITCH_DONE:
 	CALL PRELOAD_DRIVE_USER_PREFIX
 	LD HL,0
@@ -3104,29 +3129,12 @@ OPEN_FAT_SWITCH_DONE:
 	LD (DIR_PAGE_INDEX),A
 	JP REFRESH_OPEN_DIR
 
-;------------------------------------------------------------------------------
-; HANDLE_OPEN_FAT_DRIVE_SWITCH: Switch Open directory view to FAT volume root
-;
-; Purpose:
-;   Sets CURRENT_DIR_IS_FAT = 1, sets FAT_ACTIVE_DIR to root ("/"), and
-;   refreshes directory page for target unit.
-;
-; Call Usage / Protocol:
-;   Jumped to from HANDLE_OPEN_FAT_DISPATCH when input is unit root ("U4:").
-;
-; Inputs:
-;   VFS_REQ_UNIT.
-;
-; Outputs:
-;   Active directory switched to root; page refreshed.
-;
-; Preserves / Modifies:
-;   Clobbers all working registers.
-;------------------------------------------------------------------------------
+	IFDEF TARGET_NEXT
 HANDLE_OPEN_FAT_DRIVE_SWITCH:
 	CALL FAT_PATH_SET_ROOT
 	CALL APPLY_FAT_DIR_SWITCH
 	JR OPEN_FAT_SWITCH_DONE
+	ENDIF
 
 ;------------------------------------------------------------------------------
 ; HANDLE_OPEN_FAT_RELATIVE: Resolve relative path against active FAT directory
@@ -3197,6 +3205,7 @@ HOFR_NOT_NAV:
 ; Preserves / Modifies:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
+	IFDEF TARGET_NEXT
 HANDLE_BLOCK_INSERT_FAT_FILE:
 	LD HL,INPUT_FILENAME_BUF
 	CALL PARSE_FAT_PATH		; A = unit, HL = path after ':'
@@ -3223,17 +3232,14 @@ HBIF_COPY_PATH:
 HBIF_PATH_DONE:
 	XOR A
 	LD (DE),A
+	ENDIF
 
 HBIF_DO_STREAM_OPEN:
 	; Open file stream via VFS_CMD_OPEN_FILE (5)
-	LD A,5				; VFS_CMD_OPEN_FILE
-	LD (VFS_REQ_CMD),A
-	XOR A
-	LD (VFS_REQ_FLAGS),A
-	LD (VFS_REQ_STATUS),A
 	LD HL,FAT_INSERT_PATH
 	LD (VFS_REQ_PATH),HL
-	CALL VFS_EXEC_REQUEST
+	LD A,5				; VFS_CMD_OPEN_FILE
+	CALL VFS_PREP_EXEC
 	JR C,HBIF_FAIL
 	LD A,(VFS_REQ_STATUS)
 	OR A
@@ -3291,8 +3297,10 @@ HBIF_FAIL:
 ; Preserves / Modifies:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
+	IFDEF TARGET_NEXT
 HANDLE_OPEN_FAT_FILE:
 	CALL POPULATE_FAT_DOC_PATH
+	ENDIF
 
 HOFF_DO_LOAD:
 	; Extract base filename into FAT_DOC_FNAME
@@ -3357,6 +3365,31 @@ HOFF_LOAD_FAIL:
 ; Preserves / Modifies:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
+	IFNDEF TARGET_NEXT
+HANDLE_SAVE_FAT_DISPATCH:
+	LD DE,FAT_DOC_PATH
+	LD A,(IS_PLUGIN_SAVE_UI)
+	OR A
+	JR Z,HSFD_CLS
+	LD DE,FAT_EXPORT_PATH
+HSFD_CLS:
+	CALL VFS_CALL_CLASSIFY
+	LD B,A
+	LD A,(VFS_REQ_UNIT)
+	LD C,A
+	LD HL,FAT_DOC_UNIT
+	LD A,(IS_PLUGIN_SAVE_UI)
+	OR A
+	JR Z,HSFD_ST_U
+	LD HL,FAT_EXPORT_UNIT
+HSFD_ST_U:
+	LD (HL),C
+	LD A,B
+	CP 2
+	JR Z,HSFF_DO_SAVE
+	CALL APPLY_FAT_DIR_SWITCH
+	JP REFRESH_SAVE_DIR
+	ELSE
 HANDLE_SAVE_FAT_DISPATCH:
 	LD HL,INPUT_FILENAME_BUF
 	CALL PARSE_FAT_PATH		; A = unit, HL = path after ':'
@@ -3398,52 +3431,16 @@ HSFD_CHECK_DESCENT:
 
 	JR HANDLE_SAVE_FAT_FILE
 
-;------------------------------------------------------------------------------
-; HANDLE_SAVE_FAT_SUBDIR_SWITCH: Switch Save directory view to FAT subdirectory
-;
-; Purpose:
-;   Updates CURRENT_DIR_FAT_UNIT and FAT_ACTIVE_DIR for Save dialog view and
-;   refreshes directory listing.
-;
-; Call Usage / Protocol:
-;   Jumped to from HANDLE_SAVE_FAT_DISPATCH when path ends with '/'.
-;
-; Inputs:
-;   VFS_REQ_UNIT, HL = Subdirectory path.
-;
-; Outputs:
-;   Save directory view updated; page refreshed.
-;
-; Preserves / Modifies:
-;   Clobbers all working registers.
-;------------------------------------------------------------------------------
 HANDLE_SAVE_FAT_SUBDIR_SWITCH:
 	CALL SET_DIR_FROM_PATH_HL
 	CALL APPLY_FAT_DIR_SWITCH
 	JP REFRESH_SAVE_DIR
 
-;------------------------------------------------------------------------------
-; HANDLE_SAVE_FAT_DRIVE_SWITCH: Switch Save directory view to FAT volume root
-;
-; Purpose:
-;   Resets Save dialog FAT directory to root ("/") on target unit.
-;
-; Call Usage / Protocol:
-;   Jumped to from HANDLE_SAVE_FAT_DISPATCH when input is unit root ("U4:").
-;
-; Inputs:
-;   VFS_REQ_UNIT.
-;
-; Outputs:
-;   Save view switched to root; page refreshed.
-;
-; Preserves / Modifies:
-;   Clobbers all working registers.
-;------------------------------------------------------------------------------
 HANDLE_SAVE_FAT_DRIVE_SWITCH:
 	CALL FAT_PATH_SET_ROOT
 	CALL APPLY_FAT_DIR_SWITCH
 	JP REFRESH_SAVE_DIR
+	ENDIF
 
 ;------------------------------------------------------------------------------
 ; HANDLE_SAVE_FAT_RELATIVE: Resolve relative save path against active FAT dir
@@ -3507,8 +3504,10 @@ HSFR_EXPORT_UNIT:
 ; Preserves / Modifies:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
+	IFDEF TARGET_NEXT
 HANDLE_SAVE_FAT_FILE:
 	CALL POPULATE_FAT_DOC_PATH
+	ENDIF
 
 HSFF_DO_SAVE:
 	; If in Plugin Save UI, return confirmed without saving document lines
@@ -3567,6 +3566,40 @@ HSFF_SAVE_FAIL:
 ; Preserves / Modifies:
 ;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
+	IFNDEF TARGET_NEXT
+CHECK_AND_HANDLE_FAT_NAV:
+	LD HL,DIR_NAMES_BUF
+	LD (VFS_REQ_START_LINE),HL
+	LD A,(DIR_FILE_COUNT)
+	LD L,A
+	LD H,0
+	LD (VFS_REQ_END_LINE),HL
+	LD HL,INPUT_FILENAME_BUF
+	LD DE,CURRENT_DIR_FAT_PATH
+	LD A,16				; VFS_CMD_UTIL_NAV
+	CALL VFS_UTIL_RUN
+	CCF
+	RET
+
+BUILD_RELATIVE_FAT_PATH:
+	LD DE,FAT_DOC_PATH
+	LD A,(IS_PLUGIN_SAVE_UI)
+	OR A
+	JR Z,BRFP_GO
+	LD DE,FAT_EXPORT_PATH
+BRFP_GO:
+	LD HL,CURRENT_DIR_FAT_PATH
+	LD (VFS_REQ_START_LINE),HL
+	LD HL,INPUT_FILENAME_BUF
+	LD A,17				; VFS_CMD_UTIL_BUILD_REL
+	JP VFS_UTIL_RUN
+
+SET_DIR_FROM_DOC_PATH:
+	LD HL,FAT_DOC_PATH
+	LD DE,CURRENT_DIR_FAT_PATH
+	LD A,19				; VFS_CMD_UTIL_DIR_DOC
+	JP VFS_UTIL_RUN
+	ELSE
 CHECK_AND_HANDLE_FAT_NAV:
 	LD HL,INPUT_FILENAME_BUF
 CAHFN_SKIP_SP:
@@ -4346,6 +4379,7 @@ FP_PUSH_FINISH:
 
 FP_PUSH_EXIT:
 	JP POP_HDB_RET
+	ENDIF
 
 ;------------------------------------------------------------------------------
 ; COLLECT_FAT_DIR_ENTRIES: Query directory listing from FAT volume via VFS
@@ -4374,8 +4408,19 @@ COLLECT_FAT_DIR_ENTRIES:
 	LD A,(CURRENT_DIR_FAT_UNIT)
 	LD (VFS_REQ_UNIT),A
 	XOR A
-	LD (VFS_REQ_FLAGS),A
 	LD (VFS_REQ_STATUS),A
+	IFNDEF TARGET_NEXT
+	LD B,A
+	LD A,(DIR_FILTER_ACTIVE)
+	OR A
+	JR Z,CFDE_NO_FLT
+	LD B,2				; VFS_FLAG_FILTER
+	LD HL,DIR_FILTER_FCB
+	LD (VFS_REQ_START_LINE),HL
+CFDE_NO_FLT:
+	LD A,B
+	ENDIF
+	LD (VFS_REQ_FLAGS),A
 	LD HL,CURRENT_DIR_FAT_PATH
 	LD (VFS_REQ_PATH),HL
 	LD HL,DIR_NAMES_BUF
@@ -4390,7 +4435,7 @@ COLLECT_FAT_DIR_ENTRIES:
 	LD HL,(VFS_REQ_COUNT)
 	LD A,L
 	LD (DIR_FILE_COUNT),A
-
+	IFDEF TARGET_NEXT
 	; Check if custom filter is active
 	LD A,(DIR_FILTER_ACTIVE)
 	OR A
@@ -4398,31 +4443,16 @@ COLLECT_FAT_DIR_ENTRIES:
 
 	; In-place filter DIR_NAMES_BUF against DIR_FILTER_FCB
 	JR FILTER_FAT_DIR_ENTRIES
+	ELSE
+	RET
+	ENDIF
 
 CFDE_EMPTY:
 	XOR A
 	LD (DIR_FILE_COUNT),A
 	RET
 
-;------------------------------------------------------------------------------
-; FILTER_FAT_DIR_ENTRIES: Filter collected FAT directory entries by wildcard
-;
-; Purpose:
-;   Iterates through entries in DIR_NAMES_BUF, removing entries that do not
-;   match DIR_FILTER_BUF pattern and compacting remaining entries in-place.
-;
-; Call Usage / Protocol:
-;   Called via CALL following COLLECT_FAT_DIR_ENTRIES.
-;
-; Inputs:
-;   DIR_FILTER_BUF, DIR_FILE_COUNT.
-;
-; Outputs:
-;   DIR_FILE_COUNT updated with matching count.
-;
-; Preserves / Modifies:
-;   Clobbers all working registers.
-;------------------------------------------------------------------------------
+	IFDEF TARGET_NEXT
 FILTER_FAT_DIR_ENTRIES:
 	LD A,(DIR_FILE_COUNT)
 	OR A
@@ -4532,38 +4562,18 @@ FFDE_ALL_DONE:
 	LD A,C
 	LD (DIR_FILE_COUNT),A
 	RET
+	ENDIF
 
 ;------------------------------------------------------------------------------
 ; VFS_LOAD_FAT_FILE: Stream file data from FAT volume into far RAM storage
-;
-; Purpose:
-;   Issues VFS open and read requests to driver plugin, reading file chunks,
-;   splitting lines, and allocating line table entries in far RAM banks.
-;
-; Call Usage / Protocol:
-;   Called via CALL from HANDLE_OPEN_FAT_FILE.
-;
-; Inputs:
-;   Target FAT file path in VFS_REQ_PKT.
-;
-; Outputs:
-;   Document lines loaded into far RAM; Carry = 0 on success, 1 on error.
-;
-; Preserves / Modifies:
-;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 VFS_LOAD_FAT_FILE:
-	LD A,2				; VFS_CMD_LOAD_FILE
-	LD (VFS_REQ_CMD),A
-	XOR A
-	LD (VFS_REQ_FLAGS),A
-	LD (VFS_REQ_STATUS),A
 	LD (VFS_REQ_PATH),HL
 	LD DE,0
 	LD (VFS_REQ_BUFFER),DE
 	LD (VFS_REQ_BUFSIZE),DE
-	LD DE,VFS_REQ_PKT
-	CALL VFS_EXEC_REQUEST
+	LD A,2				; VFS_CMD_LOAD_FILE
+	CALL VFS_PREP_EXEC
 	RET C				; Return carry if error
 
 	; Update FAT_DOC_UNIT with unit returned by VFS (in case it was 0xFF)
@@ -4574,22 +4584,6 @@ VFS_LOAD_FAT_FILE:
 
 ;------------------------------------------------------------------------------
 ; VFS_SAVE_FAT_FILE: Stream document lines from far RAM to FAT volume file
-;
-; Purpose:
-;   Issues VFS create and write requests to driver plugin, writing lines from
-;   far RAM line storage to destination FAT file.
-;
-; Call Usage / Protocol:
-;   Called via CALL from HANDLE_SAVE_FAT_FILE.
-;
-; Inputs:
-;   Target FAT file path in VFS_REQ_PKT; document lines in far RAM.
-;
-; Outputs:
-;   File written; Carry = 0 on success, Carry = 1 on write error.
-;
-; Preserves / Modifies:
-;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
 VFS_SAVE_FAT_FILE:
 	LD A,(IS_BLOCK_SAVE_UI)
@@ -4597,28 +4591,22 @@ VFS_SAVE_FAT_FILE:
 	JR NZ,VSFF_BLOCK_SAVE
 
 	LD A,3				; VFS_CMD_SAVE_FILE
-	LD (VFS_REQ_CMD),A
 	JR VSFF_DO_SAVE
 
 VSFF_BLOCK_SAVE:
-	LD A,4				; VFS_CMD_SAVE_RANGE
-	LD (VFS_REQ_CMD),A
 	LD HL,(BLOCK_START_ROW)
 	LD (VFS_REQ_START_LINE),HL
 	LD HL,(BLOCK_END_ROW)
 	LD (VFS_REQ_END_LINE),HL
+	LD A,4				; VFS_CMD_SAVE_RANGE
 
 VSFF_DO_SAVE:
-	XOR A
-	LD (VFS_REQ_FLAGS),A
-	LD (VFS_REQ_STATUS),A
 	LD HL,FAT_DOC_PATH
 	LD (VFS_REQ_PATH),HL
 	LD DE,0
 	LD (VFS_REQ_BUFFER),DE
 	LD (VFS_REQ_BUFSIZE),DE
-	LD DE,VFS_REQ_PKT
-	CALL VFS_EXEC_REQUEST
+	CALL VFS_PREP_EXEC
 	RET C
 
 	LD A,(VFS_REQ_UNIT)
@@ -4628,23 +4616,20 @@ VSFF_DO_SAVE:
 
 ;------------------------------------------------------------------------------
 ; PREFILL_FAT_FILENAME_BUF: Prefill filename box with FAT unit, path, and name
-;
-; Purpose:
-;   Formats "U<unit>:<path>/<filename>" into INPUT_FILENAME_BUF for Save As
-;   when current document is hosted on a FAT volume.
-;
-; Call Usage / Protocol:
-;   Called via CALL when opening Save As dialog on a FAT file.
-;
-; Inputs:
-;   FAT_DOC_UNIT, FAT_DOC_PATH, FAT_DOC_FNAME.
-;
-; Outputs:
-;   INPUT_FILENAME_BUF prefilled.
-;
-; Preserves / Modifies:
-;   Clobbers all working registers.
 ;------------------------------------------------------------------------------
+	IFNDEF TARGET_NEXT
+PREFILL_FAT_FILENAME_BUF:
+	LD A,(FAT_DOC_UNIT)
+	LD (VFS_REQ_UNIT),A
+	LD HL,FAT_DOC_PATH
+	LD DE,INPUT_FILENAME_BUF
+	LD A,20				; VFS_CMD_UTIL_PREFILL
+	CALL VFS_UTIL_RUN
+	LD A,(VFS_REQ_COUNT)
+	LD (INPUT_BUF_LEN),A
+	LD (INPUT_CURSOR_POS),A
+	RET
+	ELSE
 PREFILL_FAT_FILENAME_BUF:
 	PUSH BC
 	PUSH DE
@@ -4690,6 +4675,7 @@ PFFB_DONE:
 	LD (INPUT_BUF_LEN),A
 	LD (INPUT_CURSOR_POS),A
 	JP POP_HDB_RET
+	ENDIF
 
 ; Context Plugin Pop-up String Constants
 STR_POPUP_BORDER:	DB	"+",TD_00,TD_00,TD_00,"+",0
