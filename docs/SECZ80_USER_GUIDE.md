@@ -332,7 +332,9 @@ zero `LIBFLOAT.LIB` bytes (`TINY.COM` = `45 B`, `HELLO.COM` = `124 B`).
 - **`<hbios.h>`**: RomWBW 512 KB banked memory & HBIOS services (`hb_present`,
   `hb_ver`, `hb_meminfo`, `hb_curbank`, `hb_appbanks`, `hb_peek`, `hb_poke`,
   `hb_bnkcpy`, `hb_timer`).
-- **`<se_plugin.h>`**: `SE.COM` C plugin ABI wrappers for `-mprl` / `-movl`.
+- **`<seplugin.h>` / `<se_plugin.h>`**: `SE.COM` C plugin ABI wrappers for
+  `-mprl` / `-movl` (`SEPLUGIN.H` is CP/M `8.3` safe for native builds;
+  `se_plugin.h` wraps it for host builds).
 
 ### 5.3 Z80/Z180 & C89 Language Extensions
 
@@ -432,7 +434,27 @@ RomWBW emulator validation suites under `tests/`:
   `test_secz80_phase6_selfhost.py`, `test_secz80_phase7a_structs.py`,
   `test_secz80_phase7b_o2.py`, `test_secz80_phase8c_struct_abi.py`,
   `test_secz80_phase9a_z180_mul.py`, `test_secz80_phase9b_sec_parity.py`,
-  `test_secz80_phase9c_prl.py`, `test_secz80_phase10_opt.py`
+  `test_secz80_phase9c_prl.py`, `test_secz80_phase10_opt.py`,
+  `test_secz80_dist.py`
 - Physical RC2014 HIL: `tests/hil/test_secz80_phase{1..5}_hil.py`,
   `tests/hil/test_secz80_phase78_hil.py`, `tests/hil/test_secz80_phase9_hil.py`,
   `tests/hil/test_secz80_phase10_hil.py`
+
+---
+
+## 8. CP/M-80 Release Bundle & C Plugin Showcase (`make secz80-dist`)
+
+Run `make secz80-dist` (invoking `tools/secz80/package_dist.py`) to assemble
+a self-contained CP/M-80 release tree in `dist/secz80/cpm/` (46 strict
+uppercase `8.3` files with native `CRLF` text files) plus a bootable sparse
+RomWBW disk image at `dist/secz80/secz80_cpm.img`:
+
+- **Native CP/M Toolchain**: All 8 `SEZ*.COM` binaries (CCP-audited, including
+  native CP/M `-MPRL`/`-MOVL` plugin linking in `SEZLD.COM`), `CRT0.OBJ`,
+  `CRT0_PRL.OBJ`, `LIBC.LIB`, `LIBFLOAT.LIB`, and all 21 CP/M `8.3` headers.
+- **`SE.COM` & Plugins**: `SE.COM`, `PLUGIN.PRL`, `SECZ80.PRL`, `Z80ASM.PRL`,
+  `Z80DBG.PRL`, prebuilt `CASEFLIP.PRL`, and preconfigured `PLUGIN.CFG`.
+- **Samples & Docs**: `HELLO.C`, `F32DEMO.C`, `CASEFLIP.C` (C-authored
+  `-mprl` plugin showcase), `SAMPLES.SUB`, `README.TXT`, and `MANIFEST.TXT`.
+- Pass `--stage2-dir <dir>` to `package_dist.py` to package Stage 2
+  self-hosted `SEZ*.COM` binaries instead of the default `zcc` binaries.
