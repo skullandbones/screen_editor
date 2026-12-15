@@ -1298,6 +1298,111 @@ def run_tests() -> bool:
         print("[+] Step 14: CCP branch lowercasing and interactive mixed-case "
               "branches/URLs verified.", flush=True)
 
+        # ---- Step 15: Persistent ENCRYPT=0|1 & FNC_GIT_PROBE sub=4 ----
+        print("[*] Step 15: Testing encrypted-only sub=4 & fast-plain "
+              "mode...", flush=True)
+        sec_term = CpnetTermService(
+            enabled=True,
+            allowed_user="cpmuser",
+            auth_file=auth_file,
+            allow_insecure_auth=False,
+        )
+        sec_git = CpnetGitService(
+            enabled=True,
+            git_root=git_root,
+            term_service=sec_term,
+        )
+        # Perform real X25519 KEYEX + encrypted ENC_PASS login
+        from tests.hil.cpnet_crypto import FNC_SEC_KEYEX, x25519_keypair
+        _, cli_pub = x25519_keypair()
+        kx_pl = bytes([0x00, 0x02, 0x00]) + cli_pub + (b"\x11" * 16)
+        kx_r = sec_term.handle_payload(sid, FNC_SEC_KEYEX, kx_pl)
+        if not kx_r or kx_r[0] != 0:
+            print(f"[-] Step 15: KEYEX failed. Buffer: {repr(kx_r)}",
+                  flush=True)
+            return False
+        sec_sess = kx_r[1]
+        a_pl = (bytes([sec_sess, 0x03, len("cpmuser")]) + b"cpmuser"
+                + bytes([len("secret42")]) + b"secret42")
+        a_r = sec_term.handle_payload(
+            sid, FNC_TERM_AUTH, a_pl, encrypted=True
+        )
+        if not a_r or a_r[0] != 0:
+            print(f"[-] Step 15: Encrypted auth failed. Buffer: {repr(a_r)}",
+                  flush=True)
+            return False
+        tok15 = a_r[2:10]
+        # 1. Unencrypted sub=4 must be rejected
+        r_u3 = sec_git.handle_payload(
+            sid, FNC_GIT_PROBE, bytes([4, sec_sess, 0]), encrypted=False
+        )
+        if not r_u3 or r_u3[0] != GIT_ERR_AUTH:
+            print(f"[-] Step 15: Unencrypted sub=4 not rejected. "
+                  f"Buffer: {repr(r_u3)}", flush=True)
+            return False
+        # 2. Unencrypted SYNC_META before sub=4 must be rejected
+        sm_req = bytes([sec_sess, 0, 0, 0]) + b"MYPROJ\x00"
+        r_sm0 = sec_git.handle_payload(
+            sid, FNC_GIT_SYNC_META, sm_req, encrypted=False
+        )
+        if not r_sm0 or r_sm0[0] != GIT_ERR_AUTH:
+            print(f"[-] Step 15: Unauthorized plain RPC not rejected. "
+                  f"Buffer: {repr(r_sm0)}", flush=True)
+            return False
+        # 3. Encrypted sub=4 enc=0 authorizes plain RPC & emits ENCRYPT=0
+        r_e3 = sec_git.handle_payload(
+            sid, FNC_GIT_PROBE, bytes([4, sec_sess, 0]), encrypted=True
+        )
+        if r_e3 != bytes([GIT_OK, 0]):
+            print(f"[-] Step 15: Encrypted sub=4 enc=0 failed. "
+                  f"Buffer: {repr(r_e3)}", flush=True)
+            return False
+        r_sm1 = sec_git.handle_payload(
+            sid, FNC_GIT_SYNC_META, sm_req, encrypted=False
+        )
+        if not r_sm1 or r_sm1[0] != GIT_OK or b"ENCRYPT=0" not in r_sm1:
+            print(f"[-] Step 15: Fast-plain SYNC_META failed. "
+                  f"Buffer: {repr(r_sm1)}", flush=True)
+            return False
+        # 4. Encrypted sub=4 enc=1 re-blocks plain RPC & emits ENCRYPT=1
+        r_e3_1 = sec_git.handle_payload(
+            sid, FNC_GIT_PROBE, bytes([4, sec_sess, 1]), encrypted=True
+        )
+        if r_e3_1 != bytes([GIT_OK, 1]):
+            print(f"[-] Step 15: Encrypted sub=4 enc=1 failed. "
+                  f"Buffer: {repr(r_e3_1)}", flush=True)
+            return False
+        r_sm2 = sec_git.handle_payload(
+            sid, FNC_GIT_SYNC_META, sm_req, encrypted=False
+        )
+        if not r_sm2 or r_sm2[0] != GIT_ERR_AUTH:
+            print(f"[-] Step 15: Plain RPC allowed after ENCRYPT=1! "
+                  f"Buffer: {repr(r_sm2)}", flush=True)
+            return False
+        r_sm3 = sec_git.handle_payload(
+            sid, FNC_GIT_SYNC_META, sm_req, encrypted=True
+        )
+        if not r_sm3 or r_sm3[0] != GIT_OK or b"ENCRYPT=1" not in r_sm3:
+            print(f"[-] Step 15: Encrypted SYNC_META missing ENCRYPT=1. "
+                  f"Buffer: {repr(r_sm3)}", flush=True)
+            return False
+        # 5. Re-enable fast-plain then logout (sub=3) -> plain RPC revoked
+        sec_git.handle_payload(
+            sid, FNC_GIT_PROBE, bytes([4, sec_sess, 0]), encrypted=True
+        )
+        sec_git.handle_payload(
+            sid, FNC_GIT_PROBE, bytes([3, sec_sess]) + tok15, encrypted=True
+        )
+        r_sm4 = sec_git.handle_payload(
+            sid, FNC_GIT_SYNC_META, sm_req, encrypted=False
+        )
+        if not r_sm4 or r_sm4[0] != GIT_ERR_AUTH:
+            print(f"[-] Step 15: Logout did not revoke fast-plain. "
+                  f"Buffer: {repr(r_sm4)}", flush=True)
+            return False
+        print("[+] Step 15: Encrypted-only sub=4, fast-plain, ENCRYPT=0|1, "
+              "and logout revocation verified.", flush=True)
+
     elapsed = time.monotonic() - t0
     print(f"[+] All CP/NET-GIT Protocol tests PASSED in {elapsed:.2f}s!",
           flush=True)

@@ -516,6 +516,9 @@ class _ClientGitState:
     clone_url_buf: bytearray = field(default_factory=bytearray)
     clone_jobs: Dict[int, _CloneJob] = field(default_factory=dict)
     next_job_id: int = 1
+    fast_plain: bool = False
+    fast_plain_sess: int = 0
+    encrypt_cfg: int = 0
 
 
 class CpnetGitService:
@@ -1234,6 +1237,7 @@ class CpnetGitService:
         self,
         active_tag: str = "",
         cur_du: str = "",
+        encrypt_cfg: int = 0,
     ) -> Tuple[bytes, bool]:
         """Builds cur_du-scoped hybrid CONFIG.GIT with unique [TAG] blocks."""
         du = normalize_drive_du(cur_du) or ""
@@ -1259,6 +1263,7 @@ class CpnetGitService:
         lines = [
             "; Auto-synthesized by CP/NET-GIT (do not commit hybrid copy)",
             f"ACTIVE={chosen}",
+            f"ENCRYPT={1 if encrypt_cfg else 0}",
             "",
         ]
         for tag in sorted(visible.keys()):
@@ -1799,10 +1804,30 @@ class CpnetGitService:
                     s_id = payload[1]
                     tok = payload[2:10]
                     if self._term_service.revoke_session(sid, s_id, tok):
-                        self._get_client(sid).cur_du = ""
+                        st_lo = self._get_client(sid)
+                        st_lo.cur_du = ""
+                        st_lo.fast_plain = False
+                        st_lo.fast_plain_sess = 0
                         print(f"[*] [CP/NET-GIT] Logged out sess={s_id} "
                               f"(sid=0x{sid:02X}).", flush=True)
                 return bytes([GIT_OK])
+
+            if sub == 4:
+                # Encrypted-only I/O mode negotiation:
+                # [4, sess_id, enc_flag] (0=login-only/fast-plain, 1=full enc)
+                if require_enc and not encrypted:
+                    return bytes([GIT_ERR_AUTH])
+                if not self.enabled or len(payload) < 3:
+                    return bytes([GIT_ERR_BAD_CMD])
+                s_id = payload[1]
+                enc_flag = 1 if payload[2] else 0
+                if not self._is_authenticated(sid, s_id):
+                    return bytes([GIT_ERR_AUTH])
+                st_io = self._get_client(sid)
+                st_io.encrypt_cfg = enc_flag
+                st_io.fast_plain = (enc_flag == 0)
+                st_io.fast_plain_sess = s_id if st_io.fast_plain else 0
+                return bytes([GIT_OK, enc_flag])
 
             repos = self.discover_all_repos() if self.enabled else []
             caps = self._caps_byte()
@@ -1834,13 +1859,21 @@ class CpnetGitService:
             return bytes([GIT_ERR_DISABLED])
 
         if require_enc and not encrypted:
-            print(
-                f"[-] [CP/NET-SEC] Rejected unencrypted GIT RPC 0x{fnc:02X} "
-                f"from sid=0x{sid:02X} "
-                f"(upgrade client GIT.COM/GIT.PRL to v2.0).",
-                flush=True,
+            st_fp = self._get_client(sid)
+            allow_fp = (
+                len(payload) >= 1
+                and st_fp.fast_plain
+                and st_fp.fast_plain_sess == payload[0]
+                and self._is_authenticated(sid, payload[0])
             )
-            return bytes([GIT_ERR_AUTH])
+            if not allow_fp:
+                print(
+                    f"[-] [CP/NET-SEC] Rejected unencrypted GIT RPC "
+                    f"0x{fnc:02X} from sid=0x{sid:02X} "
+                    f"(upgrade client GIT.COM/GIT.PRL to v2.0).",
+                    flush=True,
+                )
+                return bytes([GIT_ERR_AUTH])
 
         if len(payload) < 1:
             return bytes([GIT_ERR_AUTH])
@@ -1885,7 +1918,10 @@ class CpnetGitService:
         if cur_du:
             self._get_client(sid).cur_du = cur_du
         if which == 0:
-            blob, has_col = self.synthesize_hybrid_config(active_tag, cur_du)
+            enc_v = self._get_client(sid).encrypt_cfg
+            blob, has_col = self.synthesize_hybrid_config(
+                active_tag, cur_du, encrypt_cfg=enc_v
+            )
         elif which == 1:
             blob, has_col = self.synthesize_files_manifest(cur_du)
         elif which == 2:

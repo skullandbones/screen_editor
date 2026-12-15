@@ -373,6 +373,10 @@ GIT.COM runs directly from the CP/M CCP prompt without loading SE.COM.
     GIT WORKTREE REMOVE <TAG> [<DU>] [--FORCE]
                                 Remove a linked host worktree (refuses primary)
     GIT SYNC                    Synchronize local drive with Linux host
+    GIT ENCRYPT [ON|OFF]        Show or persist data-packet encryption in
+                                CONFIG.GIT (ENCRYPT=0 default: login-only
+                                encryption / fast plain I/O; ENCRYPT=1: full
+                                FMT=0x82 encryption on every packet)
     GIT LOGOUT                  Clear cached volatile session & log out host
     GIT VER                     Print GIT.COM build version offline (also shown
                                 in the GIT / GIT HELP banner; GIT --VERSION
