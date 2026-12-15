@@ -403,6 +403,30 @@ static int vfs_list_dir(FatVfsRequest *req) {
 
         vfs_format_entry(out_buf + (count * 13), fno.fname,
                          (fno.fattrib & AM_DIR) ? 1 : 0);
+        if ((req->flags & VFS_FLAG_FILTER) && !(fno.fattrib & AM_DIR) &&
+            req->start_line != 0) {
+            const char *fcb = (const char *)req->start_line;
+            const char *ent = out_buf + (count * 13);
+            unsigned char k;
+            unsigned char match = 1;
+            for (k = 0; k < 8; k++) {
+                if (fcb[k] != '?' && fcb[k] != ent[k]) {
+                    match = 0;
+                    break;
+                }
+            }
+            if (match) {
+                for (k = 0; k < 3; k++) {
+                    if (fcb[8 + k] != '?' && fcb[8 + k] != ent[9 + k]) {
+                        match = 0;
+                        break;
+                    }
+                }
+            }
+            if (!match) {
+                continue;
+            }
+        }
         count++;
     }
 
@@ -510,13 +534,248 @@ static int vfs_ensure_mounted(unsigned char unit) {
     return VFS_STAT_OK;
 }
 
+/*---------------------------------------------------------------------------/
+/ Pure Path & Directory Utility Handlers (VFS_CMD_UTIL_*, no mount required)
+/---------------------------------------------------------------------------*/
+
+static char util_upper(char c) {
+    return (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
+}
+
+static const char *util_skip_sp(const char *s) {
+    while (*s == ' ') s++;
+    return s;
+}
+
+static unsigned char util_ends_slash(const char *s) {
+    char last = 0;
+    while (*s) {
+        if (*s != ' ') last = *s;
+        s++;
+    }
+    return (last == '/') ? 1 : 0;
+}
+
+static void util_set_root(char *cur) {
+    cur[0] = '/';
+    cur[1] = 0;
+}
+
+static void util_pop_dir(char *cur) {
+    char *p = cur;
+    if (!cur[0]) {
+        util_set_root(cur);
+        return;
+    }
+    if (!cur[1]) return;
+    while (*p) p++;
+    p--;
+    if (*p == '/') p--;
+    while (p > cur && *p != '/') p--;
+    if (p == cur) {
+        if (*p == '/') {
+            cur[1] = 0;
+        } else {
+            util_set_root(cur);
+        }
+    } else {
+        *p = 0;
+    }
+}
+
+static void util_push_dir(const char *src, char *cur) {
+    const char *p = util_skip_sp(src);
+    char *d = cur;
+    if (!*p) return;
+    if (*p == '/') {
+        util_set_root(cur);
+        p++;
+        if (!*p || *p == ' ') return;
+    }
+    while (*d) d++;
+    if (d == cur || *(d - 1) != '/') *d++ = '/';
+    while (*p && *p != ' ') {
+        if (*p == '/') {
+            if (!p[1] || p[1] == ' ') break;
+            *d++ = '/';
+        } else {
+            *d++ = util_upper(*p);
+        }
+        p++;
+    }
+    *d = 0;
+}
+
+static unsigned char util_match_dir_entry(const char *inp, const char *buf,
+                                          unsigned int count) {
+    unsigned int i;
+    const char *s = util_skip_sp(inp);
+    for (i = 0; i < count; i++) {
+        const char *ent = buf + (i * 13);
+        const char *p = s;
+        unsigned char k = 0;
+        if (ent[8] != '/') continue;
+        while (k < 8 && *p && *p != ' ' && *p != '/') {
+            if (util_upper(*p) != ent[k]) break;
+            p++;
+            k++;
+        }
+        if (*p && *p != ' ' && *p != '/') continue;
+        while (k < 8 && ent[k] == ' ') k++;
+        if (k == 8) return 1;
+    }
+    return 0;
+}
+
+static int vfs_util_nav(FatVfsRequest *req) {
+    const char *inp = (const char *)req->path;
+    char *cur = (char *)req->buffer;
+    const char *p = util_skip_sp(inp);
+
+    if (!*p) {
+        req->status = 1;
+        return 1;
+    }
+    if (p[0] == '/' && (!p[1] || p[1] == ' ')) {
+        util_set_root(cur);
+        req->status = VFS_STAT_OK;
+        return VFS_STAT_OK;
+    }
+    if (p[0] == '.') {
+        if (!p[1] || p[1] == ' ' ||
+            (p[1] == '/' && (!p[2] || p[2] == ' '))) {
+            req->status = VFS_STAT_OK;
+            return VFS_STAT_OK;
+        }
+        if (p[1] == '.' && (!p[2] || p[2] == ' ' ||
+            (p[2] == '/' && (!p[3] || p[3] == ' ')))) {
+            util_pop_dir(cur);
+            req->status = VFS_STAT_OK;
+            return VFS_STAT_OK;
+        }
+    }
+    if (util_ends_slash(inp) ||
+        util_match_dir_entry(inp, (const char *)req->start_line,
+                             req->end_line)) {
+        util_push_dir(inp, cur);
+        req->status = VFS_STAT_OK;
+        return VFS_STAT_OK;
+    }
+    req->status = 1;
+    return 1;
+}
+
+static int vfs_util_build_rel(FatVfsRequest *req) {
+    const char *p = util_skip_sp((const char *)req->path);
+    const char *cur = (const char *)req->start_line;
+    char *d = (char *)req->buffer;
+
+    if (*p != '/') {
+        while (*cur) *d++ = *cur++;
+        if (d > (char *)req->buffer && *(d - 1) != '/') *d++ = '/';
+    }
+    while (*p && *p != ' ') {
+        *d++ = util_upper(*p++);
+    }
+    *d = 0;
+    req->status = VFS_STAT_OK;
+    return VFS_STAT_OK;
+}
+
+static int vfs_util_classify(FatVfsRequest *req) {
+    const char *p = util_skip_sp((const char *)req->path);
+    char *dst = (char *)req->buffer;
+    char *cur = (char *)req->start_line;
+    unsigned char unit = 0xFF;
+
+    if (util_upper(*p) == 'U') {
+        p++;
+        if (*p == ':') {
+            p++;
+        } else if (*p >= '0' && *p <= '7' && p[1] == ':') {
+            unit = (unsigned char)(*p - '0');
+            p += 2;
+        }
+    }
+    req->unit = unit;
+    p = util_skip_sp(p);
+
+    if (!*p || (p[0] == '/' && (!p[1] || p[1] == ' '))) {
+        util_set_root(cur);
+        req->count = 0;
+        req->status = VFS_STAT_OK;
+        return VFS_STAT_OK;
+    }
+    if (util_ends_slash(p)) {
+        char *d = cur;
+        if (*p != '/') *d++ = '/';
+        while (*p && *p != ' ') *d++ = util_upper(*p++);
+        *d = 0;
+        if (d > cur + 1 && *(d - 1) == '/') *(d - 1) = 0;
+        req->count = 1;
+        req->status = VFS_STAT_OK;
+        return VFS_STAT_OK;
+    }
+    if (*p != '/') *dst++ = '/';
+    while ((unsigned char)*p > ' ') *dst++ = *p++;
+    *dst = 0;
+    req->count = 2;
+    req->status = VFS_STAT_OK;
+    return VFS_STAT_OK;
+}
+
+static int vfs_util_dir_doc(FatVfsRequest *req) {
+    const char *src = (const char *)req->path;
+    char *cur = (char *)req->buffer;
+    const char *last = src;
+    const char *p = src;
+
+    if (!src || !src[0]) {
+        util_set_root(cur);
+        req->status = VFS_STAT_OK;
+        return VFS_STAT_OK;
+    }
+    while (*p) {
+        if (*p == '/') last = p;
+        p++;
+    }
+    if (last == src) {
+        util_set_root(cur);
+    } else {
+        char *d = cur;
+        p = src;
+        while (p < last) *d++ = *p++;
+        *d = 0;
+    }
+    req->status = VFS_STAT_OK;
+    return VFS_STAT_OK;
+}
+
+static int vfs_util_prefill(FatVfsRequest *req) {
+    const char *src = (const char *)req->path;
+    char *d = (char *)req->buffer;
+    char *start = d;
+
+    *d++ = 'U';
+    if (req->unit != 0xFF) {
+        *d++ = (char)('0' + req->unit);
+    }
+    *d++ = ':';
+    while (*src) *d++ = *src++;
+    *d = 0;
+    req->count = (unsigned int)(d - start);
+    req->status = VFS_STAT_OK;
+    return VFS_STAT_OK;
+}
+
 int fat_vfs_dispatch(FatVfsRequest *req) {
     int ret;
     FRESULT fr;
 
     if (!req) return VFS_STAT_UNSUPPORTED;
 
-    if (req->cmd != VFS_CMD_GET_DEF_UNIT &&
+    if (req->cmd < VFS_CMD_UTIL_NAV &&
+        req->cmd != VFS_CMD_GET_DEF_UNIT &&
         req->cmd != VFS_CMD_SET_DEF_UNIT &&
         req->cmd != VFS_CMD_READ_CHUNK &&
         req->cmd != VFS_CMD_WRITE_CHUNK &&
@@ -599,6 +858,21 @@ int fat_vfs_dispatch(FatVfsRequest *req) {
         ret = map_fresult(f_mkdir(req->path));
         req->status = (unsigned char)ret;
         return ret;
+
+    case VFS_CMD_UTIL_NAV:
+        return vfs_util_nav(req);
+
+    case VFS_CMD_UTIL_BUILD_REL:
+        return vfs_util_build_rel(req);
+
+    case VFS_CMD_UTIL_CLASSIFY:
+        return vfs_util_classify(req);
+
+    case VFS_CMD_UTIL_DIR_DOC:
+        return vfs_util_dir_doc(req);
+
+    case VFS_CMD_UTIL_PREFILL:
+        return vfs_util_prefill(req);
 
     default:
         req->status = VFS_STAT_UNSUPPORTED;
