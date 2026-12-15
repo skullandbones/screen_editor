@@ -347,10 +347,16 @@ GIT.COM runs directly from the CP/M CCP prompt without loading SE.COM.
                                 FILES.GIT (or [TAG]) against both host copy
                                 and Git HEAD/index (MODIFIED (local), MODIFIED,
                                 STAGED, STAGED+M); read-only, no sync/writes
-    GIT UNTRACKED               Scan local CP/M drive for files not in any
+    GIT UNTRACKED [--CLEAN [--DRY-RUN] [--YES|-Y] [--TOOLS]]
+                                Scan local CP/M drive for files not in any
                                 [TAG] section of FILES.GIT (runs offline;
                                 flags protected CP/M tools as [tool]; detects
-                                corrupted FILES.GIT)
+                                corrupted FILES.GIT). With --CLEAN (also in
+                                GIT.PRL), erases eligible untracked files with
+                                per-file Y/N/Q confirmation (or all without
+                                prompting when --YES/-Y is passed); always
+                                spares GIT.COM, control files, and [tool]
+                                files unless --TOOLS is given.
     GIT UNSYNC <TAG|--ALL> [opts]
                                 Erase local checked-out CP/M copies without
                                 touching Linux Git repos (host dirty check

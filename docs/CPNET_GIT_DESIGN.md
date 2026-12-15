@@ -935,10 +935,17 @@ J> GIT -I
     tracked file with its owning `[TAG]` and state (`MODIFIED (local)`,
     `MODIFIED`, `MODIFIED (host)`, `STAGED`, `STAGED (host)`, or `STAGED+M`)
     without uploading, downloading, or deleting any files.
-  - `GIT UNTRACKED`: Runs offline by streaming all `[TAG]` sections of
-    `FILES.GIT` and scanning the local CP/M drive via BDOS 17/18 to list
-    every local file not tracked in `FILES.GIT` (skipping CP/NET-GIT control
-    files and tagging protected CP/M tools with `[tool]`).
+  - `GIT UNTRACKED [--CLEAN [--DRY-RUN] [--YES|-Y] [--TOOLS]]`: Runs offline
+    by streaming all `[TAG]` sections of `FILES.GIT` and scanning the local
+    CP/M drive via BDOS 17/18 to list every local file not tracked in
+    `FILES.GIT` (skipping CP/NET-GIT control files and tagging protected CP/M
+    tools with `[tool]`). With `--CLEAN` (also available in `GIT.PRL` as
+    `untracked --clean`), deletes eligible untracked files on the local drive
+    with a per-file `Y/N/Q` confirmation prompt unless `--YES` / `-Y` is
+    passed (or previews with `--DRY-RUN`). Refuses to clean if `FILES.GIT` is
+    missing or corrupted, always spares `GIT.COM` and control files, and
+    spares `[tool]` files (`SE.COM`, `PLUGIN.CFG`, `*.PRL`, `*.OVL`) unless
+    `--TOOLS` is explicitly passed.
   - **Manifest Hardening**: Both `GIT TRACKED` and `GIT UNTRACKED` strictly
     validate `FILES.GIT` syntax (rejecting NUL/control/DEL bytes, unclosed or
     invalid `[TAG]` headers, orphan lines before `[TAG]`, and malformed `8.3`
