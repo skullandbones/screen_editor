@@ -84,4 +84,7 @@ tests/data/
 disks/
 *.img
 
+# Ad-hoc scratch scripts and diagnostic outputs
+scratch/
+
 
