@@ -95,32 +95,38 @@ def inject_file(cpmcp, cpmrm, img, local_path, user_disk):
 
 
 def test_block_modal_workflow(use_sec=False):
-    emu_bin, rom_file, img_file, se_bin, cpmcp, cpmrm, repo_root = find_paths()
+    t_start = time.time()
+    (emu_bin, rom_file, img_file, se_bin,
+     cpmcp, cpmrm, repo_root) = find_paths(use_sec=use_sec)
+    target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
+    cmd_name = b"sec" if use_sec else b"se"
 
     # Create test document with 4 lines
     test_doc_path = os.path.join(repo_root, "scratch_blk.txt")
-    with open(test_doc_path, "wb") as f:
-        f.write(b"Line One: Apple\r\nLine Two: Banana\r\n"
-                b"Line Three: Cherry\r\nLine Four: Date\r\n")
-
-    inject_file(cpmcp, cpmrm, img_file, se_bin, target_cpm)
-    inject_file(cpmcp, cpmrm, img_file, test_doc_path, "0:BLKTEST.TXT")
-
-    master, slave = os.openpty()
-    tty.setraw(slave)
-    os.set_blocking(master, False)
-
-    cmd = [emu_bin, "-b", "-r", rom_file, "-1", "-S", img_file]
-    proc = subprocess.Popen(
-        cmd,
-        stdin=slave,
-        stdout=slave,
-        stderr=slave,
-        close_fds=True,
-    )
-    os.close(slave)
-
+    proc = None
+    master = None
     try:
+        with open(test_doc_path, "wb") as f:
+            f.write(b"Line One: Apple\r\nLine Two: Banana\r\n"
+                    b"Line Three: Cherry\r\nLine Four: Date\r\n")
+
+        inject_file(cpmcp, cpmrm, img_file, se_bin, target_cpm)
+        inject_file(cpmcp, cpmrm, img_file, test_doc_path, "0:BLKTEST.TXT")
+
+        master, slave = os.openpty()
+        tty.setraw(slave)
+        os.set_blocking(master, False)
+
+        cmd = [emu_bin, "-b", "-r", rom_file, "-1", "-S", img_file]
+        proc = subprocess.Popen(
+            cmd,
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            close_fds=True,
+        )
+        os.close(slave)
+
         boot = read_until(master, b"Boot [", timeout=10.0)
         if b"Boot [" not in boot:
             print("[-] Boot prompt Boot [ not reached", file=sys.stderr)
@@ -321,16 +327,25 @@ def test_block_modal_workflow(use_sec=False):
         # Clean exit from editor
         os.write(master, b"\x11")  # Ctrl-Q exit
         read_until(master, b"C>", timeout=5.0)
-        print("[+] All Block Modal tests PASSED successfully!", flush=True)
+        elapsed = time.time() - t_start
+        print(
+            f"[+] All Block Modal tests PASSED in {elapsed:.2f}s!",
+            flush=True,
+        )
         return True
 
     finally:
-        try:
-            proc.terminate()
-            proc.wait(timeout=2.0)
-        except Exception:
-            pass
-        os.close(master)
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2.0)
+            except Exception:
+                pass
+        if master is not None:
+            try:
+                os.close(master)
+            except OSError:
+                pass
         if os.path.exists(test_doc_path):
             os.remove(test_doc_path)
 

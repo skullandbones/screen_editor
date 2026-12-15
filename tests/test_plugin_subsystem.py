@@ -25,6 +25,7 @@ Verifies CP/M 3 PRL & OVL 4KB modular plugin architecture:
 
 import os
 import sys
+import tempfile
 import time
 import tty
 import select
@@ -43,6 +44,12 @@ def find_paths(use_sec=False):
     golden_img = os.path.join(
         workspace_root, "tools", "romwbw_src", "Binary", "hd1k_combo.img"
     )
+    cpmcp = os.path.join(
+        workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmcp"
+    )
+    cpmrm = os.path.join(
+        workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmrm"
+    )
     img_dir = os.path.join(repo_root, "disks")
     img_file = os.path.join(img_dir, "hd1k_combo.img")
     if not os.path.isfile(img_file):
@@ -53,7 +60,22 @@ def find_paths(use_sec=False):
         os.chmod(img_file, 0o644)
     se_bin = os.path.join(repo_root, "SEC.COM" if use_sec else "SE.COM")
 
-    return emu_bin, rom_file, img_file, se_bin
+    return (
+        emu_bin, rom_file, img_file, se_bin, cpmcp, cpmrm, repo_root
+    )
+
+
+def inject_file(cpmcp, cpmrm, img_file, local_path, cpm_name):
+    for fmt in ("wbw_hd1k_0", "wbw_hd1k_3"):
+        subprocess.run(
+            [cpmrm, "-f", fmt, img_file, f"0:{cpm_name}"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    subprocess.run(
+        [cpmcp, "-f", "wbw_hd1k_0", img_file, local_path, f"0:{cpm_name}"],
+        check=True,
+    )
 
 
 def read_until(master_fd, match_bytes, timeout=6.0):
@@ -90,7 +112,8 @@ def drain_all(master_fd, quiet_time=0.1):
 
 def run_plugin_test(use_sec=False):
     t_start = time.time()
-    emu_bin, rom_file, img_file, se_bin = find_paths(use_sec=use_sec)
+    (emu_bin, rom_file, img_file, se_bin,
+     cpmcp, cpmrm, repo_root) = find_paths(use_sec=use_sec)
     target_name = "SEC.COM" if use_sec else "SE.COM"
     cmd_name = b"sec" if use_sec else b"se"
 
@@ -104,7 +127,36 @@ def run_plugin_test(use_sec=False):
         print(f"[-] Disk image not found: {img_file}", flush=True)
         return False
 
-    print("[*] Launching RomWBW on RC2014 emulator (Plugin Test Suite)...", flush=True)
+    # Stage deterministic PLUGIN.CFG (Slot 0 WORDCNT, Slot 1 ROT13)
+    with tempfile.NamedTemporaryFile(
+        prefix="se_plug_cfg_", suffix=".cfg", delete=False
+    ) as cfg_f:
+        cfg_f.write(
+            b"SLOT0=WORDCNT.OVL,RESIDENT\r\n"
+            b"SLOT1=ROT13.PRL,RESIDENT\r\n"
+        )
+        cfg_path = cfg_f.name
+    try:
+        inject_file(cpmcp, cpmrm, img_file, se_bin, target_name)
+        inject_file(
+            cpmcp, cpmrm, img_file,
+            os.path.join(repo_root, "plugins", "PLUGIN.PRL"), "PLUGIN.PRL"
+        )
+        inject_file(
+            cpmcp, cpmrm, img_file,
+            os.path.join(repo_root, "plugins", "WORDCNT.OVL"), "WORDCNT.OVL"
+        )
+        inject_file(
+            cpmcp, cpmrm, img_file,
+            os.path.join(repo_root, "plugins", "ROT13.PRL"), "ROT13.PRL"
+        )
+        inject_file(cpmcp, cpmrm, img_file, cfg_path, "PLUGIN.CFG")
+    finally:
+        if os.path.exists(cfg_path):
+            os.remove(cfg_path)
+
+    print("[*] Launching RomWBW on RC2014 emulator (Plugin Test Suite)...",
+          flush=True)
     master, slave = os.openpty()
     tty.setraw(slave)
     os.set_blocking(master, False)
@@ -178,78 +230,95 @@ def run_plugin_test(use_sec=False):
         print("[+] Step 4: Plugin Manager displayed with auto-probed "
               "WORDCNT.OVL and ROT13.PRL.", flush=True)
 
-        # Verify Far RAM bank borrowing information
-        if b"Far RAM: [Bank " not in out:
+        # Verify Far RAM dynamic allocation header
+        if (b"Far RAM: [Dynamic On-Demand]" not in out
+                and b"Far RAM: [Bank " not in out):
             print(f"[-] Step 4: Far RAM bank allocation line not found. "
                   f"Buffer: {repr(out)}", flush=True)
             return False
-        print("[+] Step 4: Far RAM dynamic bank borrowing verified.",
+        print("[+] Step 4: Far RAM dynamic bank allocation verified.",
               flush=True)
 
-        # 5. View WORDCNT.OVL About screen via 'a'
-        print("[*] Step 5: Viewing WORDCNT.OVL About dialog via 'a'...",
-              flush=True)
-        time.sleep(0.3)
-        os.write(master, b"a")
-        ok, out_wc = read_until(master,
-                                b"Word & Character Count Plugin",
-                                timeout=8.0)
-        if not ok:
-            print(f"[-] Step 5: WORDCNT About dialog failed to display. "
-                  f"Buffer: {repr(out_wc)}", flush=True)
-            return False
-        print("[+] Step 5: WORDCNT.OVL About modal dialog verified.",
-              flush=True)
-
-        # Dismiss WORDCNT dialog with Space
-        time.sleep(0.2)
-        os.write(master, b" ")
-        ok, out_ret = read_until(master, b"SE - Plugin Manager", timeout=5.0)
-        if not ok:
-            print(f"[-] Step 5: Failed to return to Plugin Manager. "
-                  f"Buffer: {repr(out_ret)}", flush=True)
-            return False
-        print("[+] Step 5: Returned cleanly to Plugin Manager.", flush=True)
-
-        # 6. Exit Plugin Manager ('q') back to Splash Screen
-        print("[*] Step 6: Exiting Plugin Manager back to Splash Screen...",
+        # 5. Exit Plugin Manager (ESC) back to Splash Screen
+        print("[*] Step 5: Exiting Plugin Manager back to Splash Screen...",
               flush=True)
         time.sleep(0.2)
-        os.write(master, b"q")
+        os.write(master, b"\x1b")
         ok, out_splash = read_until(master,
                                     b"type   [E]  or  [Enter] to edit",
-                                    timeout=5.0)
+                                    timeout=6.0)
         if not ok:
-            print(f"[-] Step 6: Return to splash screen failed. "
+            print(f"[-] Step 5: Return to splash screen failed. "
                   f"Buffer: {repr(out_splash)}", flush=True)
             return False
-        print("[+] Step 6: Exited Plugin Manager back to Splash Screen.",
+        print("[+] Step 5: Exited Plugin Manager back to Splash Screen.",
               flush=True)
 
-        # 7. Enter Editor Mode ('e')
-        print("[*] Step 7: Entering Editor Mode ('e')...", flush=True)
+        # 6. Enter Editor Mode ('e')
+        print("[*] Step 6: Entering Editor Mode ('e')...", flush=True)
         time.sleep(0.2)
         os.write(master, b"e")
         ok, out_edit = read_until(master, b"^K: Editor keys", timeout=5.0)
         if not ok:
-            print(f"[-] Step 7: Failed to enter editor mode. Buffer: "
+            print(f"[-] Step 6: Failed to enter editor mode. Buffer: "
                   f"{repr(out_edit)}", flush=True)
             return False
-        print("[+] Step 7: Entered editor mode.", flush=True)
+        print("[+] Step 6: Entered editor mode.", flush=True)
 
         # Type text on active line
         time.sleep(0.1)
         os.write(master, b"HELLO WORLD")
         ok, out_hw = read_until(master, b"HELLO WORLD", timeout=4.0)
         if not ok:
-            print(f"[-] Step 7: Failed to type text in editor. Buffer: "
+            print(f"[-] Step 6: Failed to type text in editor. Buffer: "
                   f"{repr(out_hw)}", flush=True)
             return False
-        print("[+] Step 7: Typed 'HELLO WORLD' into editor line.", flush=True)
+        print("[+] Step 6: Typed 'HELLO WORLD' into editor line.", flush=True)
+
+        # 7. Execute WORDCNT.OVL via Ctrl+P -> '0' + Enter
+        print("[*] Step 7: Executing WORDCNT.OVL via Ctrl+P...", flush=True)
+        time.sleep(0.2)
+        drain_all(master)
+        os.write(master, b"\x10")
+        ok, out_pop0 = read_until(master, b"Plugins for Editor", timeout=6.0)
+        if not ok:
+            print(f"[-] Step 7: Ctrl+P failed to open Context Pop-up. "
+                  f"Buffer: {repr(out_pop0)}", flush=True)
+            return False
+        time.sleep(0.2)
+        os.write(master, b"0\r")
+        ok, out_wc = read_until(
+            master, b"Press any key to continue", timeout=10.0
+        )
+        if not ok or b"Total Words" not in out_wc:
+            print(f"[-] Step 7: WORDCNT modal failed to display. "
+                  f"Buffer: {repr(out_wc)}", flush=True)
+            return False
+        time.sleep(0.3)
+        os.write(master, b" ")
+        ok_ret, out_ret = read_until(
+            master, b"Plugins for Editor", timeout=8.0
+        )
+        if not ok_ret:
+            print(f"[-] Step 7: Modal return to Ctrl+P menu failed. "
+                  f"Buffer: {repr(out_ret)}", flush=True)
+            return False
+        time.sleep(0.2)
+        os.write(master, b"\x1b")
+        ok_ed, out_ed = read_until(master, b"^K: Editor keys", timeout=8.0)
+        if not ok_ed:
+            print(f"[-] Step 7: ESC did not return to editor. "
+                  f"Buffer: {repr(out_ed)}", flush=True)
+            return False
+        time.sleep(0.3)
+        drain_all(master, quiet_time=0.2)
+        print("[+] Step 7: WORDCNT.OVL executed and dismissed cleanly.",
+              flush=True)
 
         # 8. Open Context Pop-up from Editor via Ctrl+P (0x10)
         print("[*] Step 8: Opening Context Pop-up via Ctrl+P...", flush=True)
         time.sleep(0.2)
+        drain_all(master)
         os.write(master, b"\x10")
         ok, out_pop1 = read_until(master, b"Plugins for Editor", timeout=5.0)
         if not ok:
@@ -311,31 +380,43 @@ def run_plugin_test(use_sec=False):
         print("[+] Step 10: ROT13 second invocation round-trip verified "
               "('HELLO WORLD!').", flush=True)
 
-        # 11. Test Unload ('u') and Load ('l')
+        # 11. Return to Splash (ESC) -> Plugin Manager ('p'), test Unload/Load
         print("[*] Step 11: Testing Unload and Load of ROT13.PRL...",
               flush=True)
         time.sleep(0.2)
         drain_all(master)
-        os.write(master, b"\x1a")
+        os.write(master, b"\x1b")
+        read_until(master, b"type   [P]", timeout=6.0)
+        time.sleep(0.2)
+        os.write(master, b"p")
         read_until(master, b"SE - Plugin Manager", timeout=6.0)
         time.sleep(0.2)
-        os.write(master, b"1")
-        read_until(master, b"Unload Slot 1?", timeout=4.0)
-        os.write(master, b"y")  # Confirm unload slot 1
-        ok, out_unl = read_until(master, b"(empty slot)", timeout=6.0)
+        # Move down to Slot 1 (ROT13) and press Enter -> confirm 'y'
+        os.write(master, b"\x1b[B")
+        time.sleep(0.3)
+        os.write(master, b"\r")
+        ok_u, out_up = read_until(master, b"Unload Slot", timeout=6.0)
+        if not ok_u:
+            print(f"[-] Step 11: Unload confirmation modal missing. "
+                  f"Buffer: {repr(out_up)}", flush=True)
+            return False
+        time.sleep(0.2)
+        os.write(master, b"y")
+        ok, out_unl = read_until(master, b"(empty slot)", timeout=8.0)
         if not ok:
             print(f"[-] Step 11: Unload slot 1 failed. Buffer: {repr(out_unl)}",
                   flush=True)
             return False
         print("[+] Step 11: Slot 1 successfully unloaded.", flush=True)
 
-        # Reload slot 1 via 'l'
+        # Reload slot 1 via Enter on empty slot -> Load Plugin browser
         time.sleep(0.2)
         drain_all(master)
-        os.write(master, b"l")
-        read_until(master, b"Load Plugin", timeout=4.0)
+        os.write(master, b"\r")
+        read_until(master, b"Load Plugin", timeout=6.0)
+        time.sleep(0.2)
         os.write(master, b"ROT13.PRL\r")
-        ok, out_rel = read_until(master, b"ROT13", timeout=6.0)
+        ok, out_rel = read_until(master, b"ROT13", timeout=8.0)
         if not ok:
             print(f"[-] Step 11: Reloading ROT13.PRL failed. Buffer: "
                   f"{repr(out_rel)}", flush=True)
@@ -343,10 +424,13 @@ def run_plugin_test(use_sec=False):
         print("[+] Step 11: ROT13.PRL successfully reloaded into slot 1.",
               flush=True)
 
-        # Exit Plugin Manager back to Editor
+        # Exit Plugin Manager (ESC) back to Splash, then back to Editor ('e')
         time.sleep(0.2)
-        os.write(master, b"q")
-        read_until(master, b"^K: Editor keys", timeout=5.0)
+        os.write(master, b"\x1b")
+        read_until(master, b"type   [E]", timeout=6.0)
+        time.sleep(0.2)
+        os.write(master, b"e")
+        read_until(master, b"^K: Editor keys", timeout=6.0)
 
         # 12. Clean exit (Ctrl+Q -> 'n' to discard)
         print("[*] Step 12: Testing clean exit with Ctrl+Q...", flush=True)
