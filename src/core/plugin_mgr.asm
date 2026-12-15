@@ -4696,51 +4696,50 @@ STR_POPUP_BORDER:	DB	"+",TD_00,TD_00,TD_00,"+",0
 
 ; Save Changes Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_SAVE_TITLE:
-	DB "|",08DH,"Uns",TD_35,TD_09,TD_36,"odi",TD_3B,"c",TD_14,"i",TD_17
+	DB "|",08DH,"Uns",TD_34,TD_0C,TD_33,"odi",TD_3D,"c",TD_13,"i",TD_19
 	DB "s",08EH,"|",0
 STR_POPUP_SAVE_MSG1:
-	DB "|",TD_23,"An",TD_37,"uns",TD_35,TD_09," ",TD_09,TD_24,"s will b"
-	DB TD_02,TD_2E,"s",TD_16,"if d",TD_1B,"c",TD_3C,"d",TD_09,".",TD_23
-	DB "|",0
+	DB "|",082H,"Any uns",TD_34,TD_0C," ",TD_0C,TD_29,"s will b",TD_02
+	DB TD_2A,"s",TD_14,"if d",TD_1D,"card",TD_0C,TD_38," |",0
 STR_POPUP_SAVE_MSG2:
-	DB "|",091H,"S",TD_35,TD_02,"ch",TD_2B,"g",TD_15,"?",092H,"|",0
+	DB "|",091H,"S",TD_34,TD_02,"ch",TD_2B,"g",TD_15,"?",092H,"|",0
 STR_POPUP_SAVE_KEYS:
 	DB "|",088H,"[Y]",TD_15,086H,"[N]o",086H,TD_03,087H,"|",0
 
 ; File Truncated Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_TRUNC_TITLE:
-	DB "|",091H,"Fil",TD_02,"Trunc",TD_14,TD_09,091H,"|",0
+	DB "|",091H,TD_3E,"l",TD_02,"Trunc",TD_13,TD_0C,091H,"|",0
 STR_POPUP_TRUNC_MSG1:
-	DB "|",TD_2F,"il",TD_02,"exce",TD_09,TD_09," capac",TD_24,TD_37,TD_2B
-	DB "d h",TD_3D," be",TD_10," trunc",TD_14,TD_09,". |",0
+	DB "| ",TD_3E,"l",TD_02,TD_3F,"ce",TD_0C,TD_0C," capac",TD_29,"y "
+	DB TD_2B,"d h",TD_39," be",TD_16," trunc",TD_13,TD_0C,TD_38,"|",0
 STR_POPUP_TRUNC_MSG2:
-	DB "|",083H,"S",TD_35,TD_02,TD_1B," d",TD_1B,TD_1F,TD_09," ",TD_06
-	DB "protec",TD_16,"d",TD_14,"a ",TD_17," d",TD_1B,"k.",084H,"|",0
+	DB "|",083H,"S",TD_34,TD_02,TD_1D," d",TD_1D,TD_1F,TD_0C," ",TD_06
+	DB "protec",TD_14,"d",TD_13,"a ",TD_19," d",TD_1D,"k.",084H,"|",0
 STR_POPUP_TRUNC_KEY:
-	DB "|",08BH,"Pr",TD_15,"s ",TD_2B,TD_37,"ke",TD_37,TD_06,"c",TD_17,"t"
-	DB TD_05,"ue",08CH,"|",0
+	DB "|",08BH,"Pr",TD_15,"s ",TD_2B,"y key ",TD_06,"c",TD_19,"t",TD_05
+	DB "ue",08CH,"|",0
 
 ; Out of Memory Modal Pop-up Strings (50 cols x 7 rows)
-STR_POPUP_OOM_TITLE:	DB	"|",091H,"Ou",TD_16,"of",TD_36,TD_1C,092H,"|",0
+STR_POPUP_OOM_TITLE:	DB	"|",091H,"Ou",TD_14,"of",TD_33,TD_1A,092H,"|",0
 STR_POPUP_OOM_MSG1:
-	DB "|",086H,TD_39,TD_16,TD_10,"ough m",TD_1C," f",TD_0E,"th",TD_1B
-	DB " op",TD_0D,TD_14,"i",TD_17,086H,"|",0
+	DB "|",086H,TD_35,TD_14,TD_16,"ough m",TD_1A," f",TD_10,"th",TD_1D
+	DB " op",TD_0D,TD_13,"i",TD_19,086H,"|",0
 STR_POPUP_OOM_MSG2:
-	DB "|",086H,"F",TD_2C,TD_02,"m",TD_1C," ",TD_0E,"r",TD_09,"uc",TD_02
-	DB "docum",TD_10,TD_16,"size",087H,"|",0
+	DB "|",086H,"F",TD_2C,TD_02,"m",TD_1A," ",TD_10,"r",TD_0C,"uc",TD_02
+	DB "docum",TD_16,TD_14,"size",087H,"|",0
 
 ; File Opening Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_OPEN_TITLE:
-	DB "|",092H,"Op",TD_10,TD_05,"g",TD_2F,"i",TD_25,092H,"|",0
+	DB "|",092H,"Op",TD_16,TD_05,"g ",TD_3E,TD_24,092H,"|",0
 STR_POPUP_LOAD_TITLE	EQU	STR_POPUP_OPEN_TITLE
 
 ; File Inserting Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_INSERT_TITLE:
-	DB "|",091H,"Ins",TD_0D,"t",TD_05,"g",TD_2F,"i",TD_25,091H,"|",0
+	DB "|",091H,"Ins",TD_0D,"t",TD_05,"g ",TD_3E,TD_24,091H,"|",0
 
 ; File Saving Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_SAVING_TITLE:
-	DB "|",092H,"S",TD_35,TD_05,"g",TD_2F,"i",TD_25,093H,"|",0
+	DB "|",092H,"S",TD_34,TD_05,"g ",TD_3E,TD_24,093H,"|",0
 STR_POPUP_PROGRESS_PFX:
 	DB "File: ", 0
 
@@ -4750,91 +4749,91 @@ STR_PROGRESS_LINE_LBL:
 STR_POPUP_PROGRESS_LINE:
 	DB "|",093H,"L",TD_05,"e",085H,"0",093H,"|",0
 STR_POPUP_PROGRESS_SUB:
-	DB "|",08BH,"P",TD_25,TD_3D,TD_02,"wai",TD_16,"f",TD_0E,TD_3E,TD_25
-	DB "ti",TD_17,08BH,"|",0
+	DB "|",08BH,"P",TD_24,TD_39,TD_02,"wai",TD_14,"f",TD_10,TD_3A,TD_24
+	DB "ti",TD_19,08BH,"|",0
 
 ; Plugin Notification Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_PLUGIN_TITLE:
-	DB "|",08EH,"P",TD_19,TD_05," ",TD_39,"ti",TD_3B,"c",TD_14,"i",TD_17
+	DB "|",08EH,"P",TD_18,TD_05," ",TD_35,"ti",TD_3D,"c",TD_13,"i",TD_19
 	DB 08FH,"|",0
 STR_POPUP_BLANK_ROW:
 	DB "|",0B0H,"|", 0
 
 ; Find Modal Pop-up Strings (50 cols x 7 rows)
-STR_FIND_POPUP_TITLE:	DB	"|",093H,"F",TD_05,"d Text",094H,"|",0
+STR_FIND_POPUP_TITLE:	DB	"|",093H,"F",TD_05,"d T",TD_3F,"t",094H,"|",0
 STR_FIND_POPUP_MODE_EXACT:
-	DB "|",087H,TD_13,"P",TD_14,"t",TD_0D,"n:",TD_0A,"C",TD_3D,TD_02,"S"
-	DB TD_10,"s",TD_24,"iv",TD_02," ]",087H,"|",0
+	DB "|",087H,TD_12,"P",TD_13,"t",TD_0D,"n:",TD_09,"C",TD_39,TD_02,"S"
+	DB TD_16,"s",TD_29,"iv",TD_02," ]",087H,"|",0
 STR_FIND_POPUP_MODE_INSENS:
-	DB "|",087H,TD_13,"P",TD_14,"t",TD_0D,"n:",TD_0A,"C",TD_3D,TD_02,"Ins"
-	DB TD_10,"s",TD_24,"ive]",087H,"|",0
-STR_FIND_POPUP_PROMPT:	DB	"|",086H,"F",TD_05,"d:",TD_0A,0
+	DB "|",087H,TD_12,"P",TD_13,"t",TD_0D,"n:",TD_09,"C",TD_39,TD_02,"Ins"
+	DB TD_16,"s",TD_29,"ive]",087H,"|",0
+STR_FIND_POPUP_PROMPT:	DB	"|",086H,"F",TD_05,"d:",TD_09,0
 STR_FIND_POPUP_BOX_CLOSE:
 	DB "]",086H,"|", 0
 STR_FIND_POPUP_KEYS:
-	DB "|",TD_0A,TD_07,TD_1D,"F",TD_05,"d ",TD_0A,"Tab",TD_1D,"Toggl"
-	DB TD_02,"C",TD_3D,"e",083H,TD_03," |",0
+	DB "|",TD_09,TD_07,TD_1B,"F",TD_05,"d ",TD_09,"Tab",TD_1B,"Toggl"
+	DB TD_02,"C",TD_39,"e",083H,TD_03," |",0
 
 ; Replace Modal Pop-up Strings (50 cols x 7 rows)
 STR_REPLACE_POPUP_TITLE:
-	DB "|",092H,"R",TD_12,TD_02,"Text",092H,"|",0
+	DB "|",092H,"R",TD_11,TD_02,"T",TD_3F,"t",092H,"|",0
 STR_REPLACE_POPUP_PROMPT:
-	DB "|",TD_23,"R",TD_12,TD_02,"w",TD_24,"h:",TD_0A,0
+	DB "|",082H,"R",TD_11,TD_02,"w",TD_29,"h:",TD_09,0
 STR_REPLACE_POPUP_BOX_CLOSE:
 	DB "] |", 0
 STR_REPLACE_POPUP_MSG:
-	DB "| ",TD_07," r",TD_12,"em",TD_10,TD_16,"tex",TD_16,TD_06,"subst"
-	DB TD_24,"ut",TD_02,"f",TD_0E,"m",TD_14,"ch |",0
+	DB "| ",TD_07," r",TD_11,"em",TD_16,TD_14,"t",TD_3F,TD_14,TD_06
+	DB "subst",TD_29,"ut",TD_02,"f",TD_10,"m",TD_13,"ch |",0
 STR_REPLACE_POPUP_KEYS:
-	DB "|",088H,"[",TD_07,TD_1D,"R",TD_12,"e",085H,TD_03,088H,"|",0
+	DB "|",088H,"[",TD_07,TD_1B,"R",TD_11,"e",085H,TD_03,088H,"|",0
 
 ; Replace Confirmation Modal Pop-up Strings (50 cols x 7 rows)
 STR_REP_CONFIRM_TITLE:
-	DB "|",08EH,"R",TD_12,TD_02,"C",TD_17,TD_3B,"rm",TD_14,"i",TD_17,08EH
+	DB "|",08EH,"R",TD_11,TD_02,"C",TD_19,TD_3D,"rm",TD_13,"i",TD_19,08EH
 	DB "|",0
 STR_REP_CONFIRM_MSG1:
-	DB "|",085H,"M",TD_14,"ch",TD_08," f",TD_0E,"se",TD_3C,"ch p",TD_14
-	DB "t",TD_0D,"n ",TD_05," text",085H,"|",0
+	DB "|",085H,"M",TD_13,"ch",TD_08," f",TD_10,"search p",TD_13,"t",TD_0D
+	DB "n ",TD_05," t",TD_3F,"t",085H,"|",0
 STR_REP_CONFIRM_MSG2:
-	DB "|",08CH,"R",TD_12,TD_02,"th",TD_1B," oc",TD_3F,TD_10,"ce?",08CH
+	DB "|",08CH,"R",TD_11,TD_02,"th",TD_1D," oc",TD_3B,TD_16,"ce?",08CH
 	DB "|",0
 STR_REP_CONFIRM_KEYS:
-	DB "| ",TD_0A,"Y]",TD_15," ",TD_0A,"N]o ",TD_0A,"A]ll ",TD_0A,"R]ev"
-	DB TD_0D,"se",083H,TD_03,TD_23,"|",0
+	DB "| ",TD_09,"Y]",TD_15," ",TD_09,"N]o ",TD_09,"A]ll ",TD_09,"R]ev"
+	DB TD_0D,"se",083H,TD_03,082H,"|",0
 
 ; Pattern Not Found Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_NOT_FOUND_TITLE:
-	DB "|",08FH,"P",TD_14,"t",TD_0D,"n ",TD_39,TD_16,"Found",090H,"|",0
+	DB "|",08FH,"P",TD_13,"t",TD_0D,"n ",TD_35,TD_14,"Found",090H,"|",0
 STR_POPUP_NOT_FOUND_MSG1:
-	DB "|",08FH,"P",TD_14,"t",TD_0D,"n",TD_30,"t",TD_08,".",08FH,"|",0
+	DB "|",08FH,"P",TD_13,"t",TD_0D,"n",TD_36,"t",TD_08,".",08FH,"|",0
 STR_POPUP_NOT_FOUND_MSG2:
-	DB "|",087H,TD_13,"p",TD_14,"t",TD_0D,"n",TD_30,"t",TD_08," ",TD_05
-	DB TD_11,"e.",088H,"|",0
+	DB "|",087H,TD_12,"p",TD_13,"t",TD_0D,"n",TD_36,"t",TD_08," ",TD_05
+	DB TD_0F,"e.",088H,"|",0
 
 ; Search Completed Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_SEARCH_COMP_TITLE:
-	DB "|",090H,TD_13,"Comp",TD_25,"t",TD_09,090H,"|",0
+	DB "|",090H,TD_12,"Comp",TD_24,"t",TD_0C,090H,"|",0
 STR_POPUP_SEARCH_COMP_MSG1:
-	DB "|",08FH,TD_13,TD_3E,TD_25,"t",TD_09,".",090H,"|",0
+	DB "|",08FH,TD_12,TD_3A,TD_24,"t",TD_0C,".",090H,"|",0
 STR_POPUP_SEARCH_COMP_MSG2:
-	DB "|",08AH,TD_39," furth",TD_0D," oc",TD_3F,TD_10,"c",TD_15,TD_08,"."
+	DB "|",08AH,TD_35," furth",TD_0D," oc",TD_3B,TD_16,"c",TD_15,TD_08,"."
 	DB 089H,"|",0
 
 ; Line Too Long Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_TOO_LONG_TITLE:
-	DB "|",091H,"L",TD_05,TD_02,"Too L",TD_17,"g",092H,"|",0
+	DB "|",091H,"L",TD_05,TD_02,"Too L",TD_19,"g",092H,"|",0
 STR_POPUP_TOO_LONG_MSG1:
-	DB "|",089H,"L",TD_05,TD_02,"> 1000 ch",TD_3C,"s - skipp",TD_09,"."
-	DB 08BH,"|",0
+	DB "|",089H,"L",TD_05,TD_02,"> 1000 chars - skipp",TD_0C,".",08BH,"|"
+	DB 0
 STR_POPUP_TOO_LONG_MSG2:
-	DB "|",085H,"L",TD_05,TD_02,"l",TD_10,"gth limi",TD_16,"exce",TD_09
-	DB TD_09," ",TD_17," r",TD_12,"e.",085H,"|",0
+	DB "|",085H,"L",TD_05,TD_02,"l",TD_16,"gth limi",TD_14,TD_3F,"ce"
+	DB TD_0C,TD_0C," ",TD_19," r",TD_11,"e.",085H,"|",0
 
 ; Replace Done Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_REP_DONE_TITLE:
-	DB "|",092H,"R",TD_12,TD_02,"D",TD_17,"e",092H,"|",0
+	DB "|",092H,"R",TD_11,TD_02,"D",TD_19,"e",092H,"|",0
 STR_POPUP_REP_DONE_MSG1:
-	DB "|",089H,TD_13,TD_2B,"d r",TD_12,TD_02,TD_3E,TD_25,"t",TD_09,"."
+	DB "|",089H,TD_12,TD_2B,"d r",TD_11,TD_02,TD_3A,TD_24,"t",TD_0C,"."
 	DB 08AH,"|",0
 STR_REP_DONE_TXT_PFX:
 	DB "Replace done: "
@@ -4843,14 +4842,14 @@ STR_REP_DONE_TXT_SFX:
 
 ; Goto Line Modal Pop-up Strings (50 cols x 7 rows)
 STR_GOTO_POPUP_TITLE:	DB	"|",093H,"Go",TD_06,"L",TD_05,"e",094H,"|",0
-STR_GOTO_POPUP_PROMPT:	DB	"|",08FH,"Go",TD_06,"l",TD_05,"e:",TD_0A,0
+STR_GOTO_POPUP_PROMPT:	DB	"|",08FH,"Go",TD_06,"l",TD_05,"e:",TD_09,0
 STR_GOTO_POPUP_BOX_CLOSE:
 	DB "]",08FH,"|", 0
 STR_GOTO_POPUP_MSG:
 	DB "|",08AH,TD_07," l",TD_05,TD_02,"numb",TD_0D," ",TD_06,"jump to"
 	DB 08AH,"|",0
 STR_GOTO_POPUP_KEYS:
-	DB "|",087H,"[",TD_07,TD_1D,"Go",TD_06,"L",TD_05,"e",085H,TD_03,087H
+	DB "|",087H,"[",TD_07,TD_1B,"Go",TD_06,"L",TD_05,"e",085H,TD_03,087H
 	DB "|",0
 
 STR_DEF_PLUGIN_MGR:	DB	"PLUGIN.PRL", 0
@@ -4858,28 +4857,28 @@ STR_NAME_BEAUTIFY:	DB	"BEAUTIFY", 0
 
 ; Plugin Manager Missing Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_NEED_PLUG_TITLE:
-	DB "|",08DH,"P",TD_19,TD_05,TD_36,TD_2B,"ag",TD_0D,TD_36,TD_1B,"s"
+	DB "|",08DH,"P",TD_18,TD_05,TD_33,TD_2B,"ag",TD_0D,TD_33,TD_1D,"s"
 	DB TD_05,"g",08DH,"|",0
 STR_POPUP_NEED_PLUG_MSG1:
-	DB "|",08AH,"Fe",TD_14,"ur",TD_02,TD_2C,"quir",TD_15," ",TD_3A,".PRL."
-	DB 08AH,"|",0
+	DB "|",08AH,"Fe",TD_13,"ur",TD_02,TD_2C,"quir",TD_15," ",TD_37,TD_3C
+	DB ".",08AH,"|",0
 STR_POPUP_NEED_PLUG_MSG2:
-	DB "|",088H,"Un",TD_1F,TD_02,TD_06,"l",TD_20," p",TD_19,TD_05," subs"
-	DB TD_0C,".",088H,"|",0
+	DB "|",088H,"Un",TD_1F,TD_02,TD_06,"l",TD_20," p",TD_18,TD_05," subs"
+	DB TD_0B,".",088H,"|",0
 
 ; Plugin Missing Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_PLUG_MISS_TITLE:
-	DB "|",091H,"P",TD_19,TD_05,TD_36,TD_1B,"s",TD_05,"g",091H,"|",0
+	DB "|",091H,"P",TD_18,TD_05,TD_33,TD_1D,"s",TD_05,"g",091H,"|",0
 STR_POPUP_PLUG_MISS_MSG1:
-	DB "|",089H,"Requir",TD_09," p",TD_19,TD_05," w",TD_3D,TD_30,"t",TD_08
+	DB "|",089H,"Requir",TD_0C," p",TD_18,TD_05," w",TD_39,TD_36,"t",TD_08
 	DB ".",089H,"|",0
 STR_POPUP_PLUG_MISS_MSG2:
-	DB "|",086H,"Un",TD_1F,TD_02,TD_06,"execut",TD_02,TD_2C,"qu",TD_15,"t"
-	DB TD_09," comm",TD_2B,"d.",086H,"|",0
+	DB "|",086H,"Un",TD_1F,TD_02,TD_06,TD_3F,"ecut",TD_02,TD_2C,"qu",TD_15
+	DB "t",TD_0C," comm",TD_2B,"d.",086H,"|",0
 
 ; Help Missing Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_HELP_MISS_TITLE:
-	DB "|",092H,"Help",TD_36,TD_1B,"s",TD_05,"g",092H,"|",0
+	DB "|",092H,"Help",TD_33,TD_1D,"s",TD_05,"g",092H,"|",0
 STR_POPUP_HELP_MISS_MSG1:
 	IFDEF TARGET_NEXT
 	DB "|",08BH,"HELPNEXT.OVL was not found.",08AH,"|", 0
@@ -4887,17 +4886,17 @@ STR_POPUP_HELP_MISS_MSG1:
 	DB "|",08DH,"HELP.OVL was not found.",08CH,"|", 0
 	ENDIF
 STR_POPUP_HELP_MISS_MSG2:
-	DB "|",087H,"Un",TD_1F,TD_02,TD_06,"l",TD_20," ",TD_17,"l",TD_05,TD_02
-	DB "help sc",TD_2C,TD_10,".",087H,"|",0
+	DB "|",087H,"Un",TD_1F,TD_02,TD_06,"l",TD_20," ",TD_19,"l",TD_05,TD_02
+	DB "help sc",TD_2C,TD_16,".",087H,"|",0
 
 ; File Not Found Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_FNF_TITLE:
-	DB "|",091H,"Fil",TD_02,TD_39,TD_16,"Found",091H,"|",0
+	DB "|",091H,TD_3E,"l",TD_02,TD_35,TD_14,"Found",091H,"|",0
 STR_POPUP_FNF_MSG1:
-	DB "|",08FH,"Fil",TD_02,"w",TD_3D,TD_30,"t",TD_08,".",08EH,"|",0
+	DB "|",08FH,TD_3E,"l",TD_02,"w",TD_39,TD_36,"t",TD_08,".",08EH,"|",0
 STR_POPUP_FNF_MSG2:
-	DB "|",088H,"Speci",TD_3B,TD_09,TD_11,TD_02,"not",TD_08," ",TD_17," d"
-	DB TD_1B,"k.",087H,"|",0
+	DB "|",088H,"Speci",TD_3D,TD_0C,TD_0F,TD_02,"not",TD_08," ",TD_19," d"
+	DB TD_1D,"k.",087H,"|",0
 STR_FNF_MSG1_SFX:
 	DB "' was not found.", 0
 
@@ -4917,10 +4916,10 @@ STR_DEL_FAIL_TITLE:
 	DB "File Deletion Failed", 0
 STR_DEL_FAIL_MSG2:
 	DB "File is read-only or access denied.", 0
-STR_DIR_DEL_FAIL_TITLE:	DB	TD_21,"De",TD_25,"ti",TD_17,TD_2F,"ail",TD_09,0
+STR_DIR_DEL_FAIL_TITLE:
+	DB "Directory Deletion Failed", 0
 STR_DIR_DEL_FAIL_MSG2:
-	DB TD_21,TD_1B,TD_30,TD_16,"empt",TD_37,TD_0E,"acc",TD_15,"s d",TD_10
-	DB "i",TD_09,".",0
+	DB "Directory is not empty or access denied.", 0
 
 ; Rename Modal Pop-up Strings (50 cols x 7 rows)
 STR_REN_FILE_TITLE:
@@ -4937,7 +4936,8 @@ STR_REN_FAIL_TITLE:
 	DB "File Rename Failed", 0
 STR_REN_FAIL_MSG2:
 	DB "Target exists, read-only, or access denied.", 0
-STR_DIR_REN_FAIL_TITLE:	DB	TD_21,"R",TD_10,"am",TD_02,"Fail",TD_09,0
+STR_DIR_REN_FAIL_TITLE:
+	DB "Directory Rename Failed", 0
 STR_DIR_REN_FAIL_MSG2	EQU	STR_REN_FAIL_MSG2
 
 ; Copy Modal Pop-up Strings (50 cols x 7 rows)
@@ -4976,42 +4976,41 @@ STR_MKDIR_FAIL_MSG2:
 
 ; RAM Drive Unavailable Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_RAMDRV_TITLE:
-	DB "|",08EH,TD_0F,TD_02,"Un",TD_35,"ail",TD_1F,"e",08DH,"|",0
+	DB "|",08EH,TD_0E,TD_02,"Un",TD_34,"ail",TD_1F,"e",08DH,"|",0
 STR_POPUP_RAMDRV_MSG1:
-	DB "|",086H,TD_2D,TD_26,TD_02,TD_1B,TD_30,TD_16,TD_3F,TD_10,"tl",TD_37
-	DB TD_35,"ail",TD_1F,"e.",085H,"|",0
+	DB "|",086H,TD_28,TD_22,TD_02,TD_1D,TD_36,TD_14,TD_3B,TD_16,"tly "
+	DB TD_34,"ail",TD_1F,"e.",085H,"|",0
 STR_POPUP_RAMDRV_MSG2:
-	DB "|",083H,"Se",TD_25,"c",TD_16,"a valid d",TD_1B,"k",TD_26,TD_02
-	DB "(e.g. A",TD_31,TD_0E,"B:).",083H,"|",0
+	DB "|",083H,"Se",TD_24,"c",TD_14,"a valid d",TD_1D,"k",TD_22,TD_02
+	DB "(e.g",TD_38,"A",TD_2D,TD_10,"B:).",083H,"|",0
 
 ; FAT Subsystem Missing Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_FAT_MISS_TITLE:
-	DB "|",08EH,"FAT",TD_38,"ubs",TD_0C,TD_36,TD_1B,"s",TD_05,"g",08DH,"|"
-	DB 0
+	DB "|",08EH,"FAT Subs",TD_0B,TD_33,TD_1D,"s",TD_05,"g",08DH,"|",0
 STR_POPUP_FAT_MISS_MSG1:
-	DB "|",08BH,"Fe",TD_14,"ur",TD_02,TD_2C,"quir",TD_15,TD_2F,"ATFS.PRL."
-	DB 08AH,"|",0
+	DB "|",08BH,"Fe",TD_13,"ur",TD_02,TD_2C,"quir",TD_15," FATFS",TD_3C
+	DB ".",08AH,"|",0
 STR_POPUP_FAT_MISS_MSG2:
-	DB "|",086H,"FAT",TD_11,TD_15,TD_0C," p",TD_19,TD_05," ",TD_1B,TD_30
-	DB TD_16,"l",TD_20,TD_09,".",086H,"|",0
+	DB "|",086H,"FAT",TD_0F,TD_15,TD_0B," p",TD_18,TD_05," ",TD_1D,TD_36
+	DB TD_14,"l",TD_20,TD_0C,".",086H,"|",0
 
 ; Block Operations Modal Pop-up Strings (50 cols x 7 rows)
 STR_BLOCK_POPUP_TITLE:
-	DB "|",090H,"B",TD_2E,"ck Op",TD_0D,TD_14,"i",TD_17,"s",090H,"|",0
+	DB "|",090H,"B",TD_2A,"ck Op",TD_0D,TD_13,"i",TD_19,"s",090H,"|",0
 STR_BLOCK_POPUP_SEL_PRE:
 	DB "Selection: "
 STR_BLOCK_POPUP_BLK_PRE:
 	DB "Marked Block: "
 STR_BLOCK_POPUP_KEYS_SEL:
-	DB "| ",TD_0A,TD_07,TD_1D,"Lock/Set",084H,"[^C",TD_1D,"Copy",084H
-	DB "[^X",TD_1D,"Move",084H,"|",0
+	DB "| ",TD_09,TD_07,TD_1B,"Lock/Set",084H,"[^C",TD_1B,"Copy",084H
+	DB "[^X",TD_1B,"Move",084H,"|",0
 STR_BLOCK_POPUP_KEYS_BLK:
-	DB "|",086H,"[^C",TD_1D,"Cop",TD_37,"B",TD_2E,"ck",086H,"[^X",TD_1D
-	DB "Mov",TD_02,"B",TD_2E,"ck",086H,"|",0
+	DB "|",086H,"[^C",TD_1B,"Copy B",TD_2A,"ck",086H,"[^X",TD_1B,"Mov"
+	DB TD_02,"B",TD_2A,"ck",086H,"|",0
 STR_BLOCK_POPUP_CMDS:
-	DB "| ",TD_0A,"^D",TD_1D,"Del ",TD_0A,"^S",TD_1D,"S",TD_35,TD_02,TD_0A
-	DB "^B",TD_1D,"C",TD_25,TD_3C," ",TD_0A,"ESC",TD_1D,"C",TD_2E,"s"
-	DB TD_02," |",0
+	DB "| ",TD_09,"^D",TD_1B,"Del ",TD_09,"^S",TD_1B,"S",TD_34,TD_02,TD_09
+	DB "^B",TD_1B,"C",TD_24,"ar ",TD_09,"ESC",TD_1B,"C",TD_2A,"s",TD_02
+	DB " |",0
 
 ;------------------------------------------------------------------------------
 ; String Constants & Data
@@ -5037,137 +5036,134 @@ STR_SPLASH_TITLE_PAD:	DB	08BH, "$"
 STR_SPLASH_TITLE	EQU	STR_ABOUT_TITLE
 
 STR_SPLASH_CMDS:
-	DB TD_04,083H,"[E]",TD_23,TD_0E,TD_0A,TD_07,"] ",TD_06,TD_09,TD_24,13
-	DB 10,TD_04,083H,"[N]",08EH,TD_06,"new",TD_11,"e",13,10,TD_04,083H
-	DB "[O]",TD_23,TD_0E,TD_0A,"^O]",084H,TD_06,"op",TD_10,TD_11,"e",13,10
-	DB TD_04,083H,"[S]",TD_23,TD_0E,TD_0A,"^S]",084H,TD_06,"s",TD_35,TD_02
-	DB TD_3B,TD_25,13,10,TD_04,083H,"[W]",TD_23,TD_0E,TD_0A,"^W]",084H
-	DB TD_06,"c",TD_2E,"s",TD_02,TD_3B,TD_25,13,10,TD_04,083H,"[L]",TD_23
-	DB TD_0E,TD_0A,"^L]",084H,TD_06,"go",TD_06,"l",TD_05,"e",13,10,TD_04
-	DB 083H,"[A]",08EH,"f",TD_0E,"about",13,10,TD_04,083H,"[M]",08EH,"f"
-	DB TD_0E,"m",TD_1C," ",TD_05,"fo",13,10,TD_04,083H,"[P]",08EH,"f"
-	DB TD_0E,"p",TD_19,TD_05,"s",13,10,TD_04,083H,"[^P]",08DH,"f",TD_0E
-	DB "c",TD_17,"tex",TD_16,"p",TD_19,TD_05," m",TD_10,"u",13,10,TD_04
-	DB 083H,"[C]",08EH,TD_06,"c",TD_17,TD_3B,"gu",TD_2C,13,10,TD_04,083H
-	DB "[1]",08EH,"se",TD_16,TD_32,13,10
+	DB TD_04,083H,"[E",TD_2E,TD_10,TD_09,TD_07,"] ",TD_06,TD_0C,TD_29,13
+	DB 10,TD_04,083H,"[N]",08EH,TD_06,"new",TD_0F,"e",13,10,TD_04,083H
+	DB "[O",TD_2E,TD_10,TD_09,"^O]",084H,TD_06,"op",TD_16,TD_0F,"e",13,10
+	DB TD_04,083H,"[S",TD_2E,TD_10,TD_09,"^S]",084H,TD_06,"s",TD_34,TD_02
+	DB TD_3D,TD_24,13,10,TD_04,083H,"[W",TD_2E,TD_10,TD_09,"^W]",084H
+	DB TD_06,"c",TD_2A,"s",TD_02,TD_3D,TD_24,13,10,TD_04,083H,"[L",TD_2E
+	DB TD_10,TD_09,"^L]",084H,TD_06,"go",TD_06,"l",TD_05,"e",13,10,TD_04
+	DB 083H,"[A]",08EH,"f",TD_10,"about",13,10,TD_04,083H,"[M]",08EH,"f"
+	DB TD_10,"m",TD_1A," ",TD_05,"fo",13,10,TD_04,083H,"[P]",08EH,"f"
+	DB TD_10,"p",TD_18,TD_05,"s",13,10,TD_04,083H,"[^P]",08DH,"f",TD_10
+	DB "c",TD_19,"t",TD_3F,TD_14,"p",TD_18,TD_05," m",TD_16,"u",13,10
+	DB TD_04,083H,"[C]",08EH,TD_06,"c",TD_19,TD_3D,"gu",TD_2C,13,10,TD_04
+	DB 083H,"[1]",08EH,"se",TD_14,TD_2F,13,10
 	IFNDEF TARGET_NEXT
-STR_SPLASH_CMDS_2:	DB	TD_04,083H,"[2]",08EH,"se",TD_16,TD_28,13,10
+STR_SPLASH_CMDS_2:	DB	TD_04,083H,"[2]",08EH,"se",TD_14,TD_25,13,10
 	ENDIF
 STR_SPLASH_CMDS_Q:
-	DB TD_04,083H,"[Q]",TD_23,TD_0E,TD_0A,"^Q]",084H,TD_06,"ex",TD_24,13
+	DB TD_04,083H,"[Q",TD_2E,TD_10,TD_09,"^Q]",084H,TD_06,TD_3F,TD_29,13
 	DB 10,0
 
-STR_SPLASH_CUR_MODE:	DB	TD_33,TD_02,"Sc",TD_2C,TD_10," :",TD_0A,"$"
+STR_SPLASH_CUR_MODE:	DB	TD_30,TD_02,"Sc",TD_2C,TD_16," :",TD_09,"$"
 	IFNDEF TARGET_NEXT
 STR_SPLASH_120X40_LBL:
-	DB TD_28,TD_1A,"Mod",TD_0D,"n ",TD_29,"t",TD_1E,13,10,"$"
+	DB TD_25,TD_1C,"Mod",TD_0D,"n ",TD_26,"t",TD_1E,13,10,"$"
 	ENDIF
 STR_SPLASH_80X24_LBL:
-	DB TD_32,TD_1A,"Cl",TD_3D,"sic T",TD_0D,"m",TD_05,"al",TD_1E," ",13,10
+	DB TD_2F,TD_1C,"Cl",TD_39,"sic T",TD_0D,"m",TD_05,"al",TD_1E," ",13,10
 	DB "$"
 
 	IFNDEF TARGET_NEXT
-STR_SPLASH_RAM_PRE:	DB	TD_0F,TD_02,"("
+STR_SPLASH_RAM_PRE:	DB	TD_0E,TD_02,"("
 STR_SPLASH_RAM_LTR:	DB	"A:): [$"
 	ELSE
 STR_SPLASH_RAM_LTR:	DB	"A"
 	ENDIF
 STR_SPLASH_RAM_NONE:
-	DB TD_0F,"e",085H,":",TD_0A,"N",TD_17,TD_02,"Detect",TD_09,"]",13,10
+	DB TD_0E,"e",085H,":",TD_09,"N",TD_19,TD_02,"Detect",TD_0C,"]",13,10
 	DB "$"
 	IFNDEF TARGET_NEXT
 STR_SPLASH_RAM_PRESERV:
-	DB "Pr",TD_15,TD_0D,"v",TD_09,TD_1A,TD_33,"e",TD_1E,13,10,"$"
+	DB "Pr",TD_15,TD_0D,"v",TD_0C,TD_1C,TD_30,"e",TD_1E,13,10,"$"
 STR_SPLASH_RAM_OVERWR:
-	DB "Ov",TD_0D,"wr",TD_24,"t",TD_10,TD_1A,"Max ",TD_2D,TD_1E,13,10,"$"
+	DB "Ov",TD_0D,"wr",TD_29,"t",TD_16,TD_1C,"Max ",TD_28,TD_1E,13,10,"$"
 STR_SPLASH_RAM_HIBERN:
-	DB "Hib",TD_0D,"n",TD_14,TD_09,TD_1A,"Temp Image",TD_1E,13,10,"$"
+	DB "Hib",TD_0D,"n",TD_13,TD_0C,TD_1C,"Temp Image",TD_1E,13,10,"$"
 	ENDIF
-STR_SPLASH_PLUG_PRE:	DB	"P",TD_19,TD_05,TD_38,TD_0C," :",TD_0A,"$"
+STR_SPLASH_PLUG_PRE:	DB	"P",TD_18,TD_05," S",TD_0B," :",TD_09,"$"
 STR_SPLASH_PLUG_OPERATIONAL:
-	DB "Op",TD_0D,TD_14,"i",TD_17,"al]",13,10,"$"
+	DB "Op",TD_0D,TD_13,"i",TD_19,"al]",13,10,"$"
 STR_SPLASH_PLUG_ONDEMAND:	DB	"On Dem",TD_2B,"d]",13,10,"$"
-STR_SPLASH_PLUG_DISABLED:	DB	"D",TD_1B,TD_1F,TD_09,"]",13,10,"$"
-STR_SPLASH_LINES_PRE:	DB	"Max L",TD_05,TD_15,085H,":",TD_0A,"$"
-STR_SPLASH_LINES_RAM:	DB	"256 l",TD_05,TD_15,TD_1A,TD_2D,TD_1E,13,10,"$"
+STR_SPLASH_PLUG_DISABLED:	DB	"D",TD_1D,TD_1F,TD_0C,"]",13,10,"$"
+STR_SPLASH_LINES_PRE:	DB	"Max L",TD_05,TD_15,085H,":",TD_09,"$"
+STR_SPLASH_LINES_RAM:	DB	"256 l",TD_05,TD_15,TD_1C,TD_28,TD_1E,13,10,"$"
 STR_SPLASH_LINES_16K:	DB	"16,384 l",TD_05,TD_15,"]",13,10,"$"
 STR_SPLASH_LINES_32K:	DB	"32,768 l",TD_05,TD_15,"]",13,10,"$"
 
 	IFNDEF TARGET_NEXT
 STR_MODE_120X40_LBL:
-	DB TD_28,TD_1A,"Mod",TD_0D,"n ",TD_29,"t",TD_1E,08BH,13,10,"$"
+	DB TD_25,TD_1C,"Mod",TD_0D,"n ",TD_26,"t",TD_1E,08BH,13,10,"$"
 	ENDIF
 
 STR_MODE_80X24_LBL:
-	DB TD_32,TD_1A,"Cl",TD_3D,"sic T",TD_0D,"m",TD_05,"al",TD_1E,08AH,13
+	DB TD_2F,TD_1C,"Cl",TD_39,"sic T",TD_0D,"m",TD_05,"al",TD_1E,08AH,13
 	DB 10,"$"
 
-STR_CONFIG_TITLE:
-	DB "SE -",TD_38,"c",TD_2C,TD_10," Ed",TD_24,TD_0E,"C",TD_17,TD_3B
-	DB "gur",TD_14,"i",TD_17,"$"
+STR_CONFIG_TITLE:	DB	"SE - Screen Editor Configuration", "$"
 
 STR_CONFIG_STATUS_LBL:
-	DB "C",TD_17,TD_3B,"g",TD_38,"t",TD_14,"us",086H,":",TD_0A,"$"
+	DB "C",TD_19,TD_3D,"g St",TD_13,"us",086H,":",TD_09,"$"
 
 STR_CONFIG_CUR_MODE:
-	DB "1.",TD_38,"c",TD_2C,TD_10," Geometr",TD_37,":",TD_0A,"$"
+	DB "1",TD_38,"Sc",TD_2C,TD_16," Geometry :",TD_09,"$"
 	IFNDEF TARGET_NEXT
-STR_CONFIG_RAM_DRV_PRE:	DB	"2. ",TD_0F,TD_02,"($"
-STR_CONFIG_RAM_DRV_POST:	DB	":)",TD_23,":",TD_0A,"$"
+STR_CONFIG_RAM_DRV_PRE:	DB	"2",TD_38,TD_0E,TD_02,"($"
+STR_CONFIG_RAM_DRV_POST:	DB	":)",082H,":",TD_09,"$"
 	ENDIF
-STR_CONFIG_RAM_NONE:	DB	"2. ",TD_0F,"e",087H,":",TD_0A,"$"
+STR_CONFIG_RAM_NONE:	DB	"2",TD_38,TD_0E,"e",087H,":",TD_09,"$"
 	IFDEF TARGET_NEXT
 STR_RAM_PROTECTED_LBL:
-	DB "N",TD_17,TD_02,"Detect",TD_09,TD_1A,"Nex",TD_16,"MMU 384KB",TD_1E
-	DB 084H,13,10,"$"
+	DB "N",TD_19,TD_02,"Detect",TD_0C,TD_1C,"N",TD_3F,TD_14,"MMU 384KB"
+	DB TD_1E,084H,13,10,"$"
 	ELSE
 STR_RAM_PROTECTED_LBL:
-	DB "Pr",TD_15,TD_0D,"v",TD_02,"(",TD_0F,TD_02,TD_33,"e, 128KB",TD_1E
+	DB "Pr",TD_15,TD_0D,"v",TD_02,"(",TD_0E,TD_02,TD_30,"e, 128KB",TD_1E
 	DB 13,10,"$"
 STR_RAM_HIBERNATE_LBL:
-	DB "Hib",TD_0D,"n",TD_14,TD_02,"(Backup/R",TD_15,"to",TD_2C,", 384KB"
+	DB "Hib",TD_0D,"n",TD_13,TD_02,"(Backup/R",TD_15,"to",TD_2C,", 384KB"
 	DB TD_1E," ",13,10,"$"
 STR_RAM_ENABLED_LBL:
-	DB "Ov",TD_0D,"wr",TD_24,TD_02,"(Sacri",TD_3B,"c",TD_02,"Drive, 384KB"
+	DB "Ov",TD_0D,"wr",TD_29,TD_02,"(Sacri",TD_3D,"c",TD_02,"Drive, 384KB"
 	DB TD_1E,13,10,"$"
 	ENDIF
 
 STR_CONFIG_LINES_LBL:
-	DB "3.",TD_36,"ax Doc L",TD_05,TD_15,083H,":",TD_0A,"$"
+	DB "3.",TD_33,"ax Doc L",TD_05,TD_15,083H,":",TD_09,"$"
 STR_LINES_16K_LBL:
-	DB "16K",TD_1A,"16,384 L",TD_05,TD_15,TD_1E,090H,13,10,"$"
+	DB "16K",TD_1C,"16,384 L",TD_05,TD_15,TD_1E,090H,13,10,"$"
 STR_LINES_32K_LBL:
-	DB "32K",TD_1A,"32,768 L",TD_05,TD_15,TD_1E,090H,13,10,"$"
+	DB "32K",TD_1C,"32,768 L",TD_05,TD_15,TD_1E,090H,13,10,"$"
 
-STR_CONFIG_TAB_LBL:	DB	"4. Tab Width",087H,":",TD_0A,"$"
-STR_TAB_8_LBL:
-	DB "8",TD_38,"pac",TD_15,TD_1A,TD_29,"t",TD_1E,090H,13,10,"$"
-STR_TAB_4_LBL:	DB	"4",TD_38,"pac",TD_15,"]",09AH,13,10,"$"
+STR_CONFIG_TAB_LBL:	DB	"4",TD_38,"Tab Width",087H,":",TD_09,"$"
+STR_TAB_8_LBL:	DB	"8 Spac",TD_15,TD_1C,TD_26,"t",TD_1E,090H,13,10,"$"
+STR_TAB_4_LBL:	DB	"4 Spac",TD_15,"]",09AH,13,10,"$"
 STR_CONFIG_PLUG_LBL:
-	DB "5. P",TD_19,TD_05,TD_36,TD_2B,"ag",TD_0D,TD_23,":",TD_0A,"$"
+	DB "5",TD_38,"P",TD_18,TD_05,TD_33,TD_2B,"ag",TD_0D,082H,":",TD_09,"$"
 STR_PLUG_AUTO_LBL:
-	DB "Autol",TD_20,TD_1A,"St",TD_3C,"tup L",TD_20,TD_1E,08BH,13,10,"$"
+	DB "Autol",TD_20,TD_1C,"Startup L",TD_20,TD_1E,08BH,13,10,"$"
 STR_PLUG_ONDEMAND_LBL:
-	DB "On Dem",TD_2B,"d",TD_1A,"L",TD_20," Wh",TD_10," Us",TD_09,TD_1E
+	DB "On Dem",TD_2B,"d",TD_1C,"L",TD_20," Wh",TD_16," Us",TD_0C,TD_1E
 	DB 088H,13,10,"$"
 STR_PLUG_DIS_LBL:
-	DB "D",TD_1B,TD_1F,TD_09,TD_1A,"Do ",TD_39,TD_16,"L",TD_20,TD_1E,08CH
+	DB "D",TD_1D,TD_1F,TD_0C,TD_1C,"Do ",TD_35,TD_14,"L",TD_20,TD_1E,08CH
 	DB 13,10,"$"
 STR_PLUG_NO_FAR_LBL:
-	DB "D",TD_1B,TD_1F,TD_09,TD_1A,TD_39,TD_2F,TD_3C," ",TD_2D,TD_1E,08DH
-	DB 13,10,"$"
+	DB "D",TD_1D,TD_1F,TD_0C,TD_1C,TD_35," Far ",TD_28,TD_1E,08DH,13,10
+	DB "$"
 
 
 STR_CFG_STAT_NONE:
-	DB TD_29,TD_16,"(",TD_39," ",TD_2A,"FG",TD_08,TD_1E,089H,13,10,"$"
+	DB TD_26,TD_14,"(",TD_35," ",TD_27,"FG",TD_08,TD_1E,089H,13,10,"$"
 STR_CFG_STAT_LOCAL:
-	DB "L",TD_20,TD_09," from ",TD_2E,"cal",TD_26,TD_02,"($"
-STR_CFG_STAT_PROG:	DB	"L",TD_20,TD_09," from program",TD_26,TD_02,"($"
+	DB "L",TD_20,TD_0C," from ",TD_2A,"cal",TD_22,TD_02,"($"
+STR_CFG_STAT_PROG:	DB	"L",TD_20,TD_0C," from program",TD_22,TD_02,"($"
 STR_CFG_STAT_SAVED:
-	DB "S",TD_35,TD_09," ",TD_06,TD_2E,"cal",TD_26,TD_02,"($"
-STR_CFG_STAT_END:	DB	":",TD_2A,"FG",TD_1E,08AH,13,10,"$"
+	DB "S",TD_34,TD_0C," ",TD_06,TD_2A,"cal",TD_22,TD_02,"($"
+STR_CFG_STAT_END:	DB	":",TD_27,"FG",TD_1E,08AH,13,10,"$"
 STR_CFG_STAT_ERR:
-	DB "ERROR wr",TD_24,TD_05,"g ",TD_2A,"FG]",08EH,13,10,"$"
+	DB "ERROR wr",TD_29,TD_05,"g ",TD_27,"FG]",08EH,13,10,"$"
 
 STR_CONFIG_FOOTER:
 	IFDEF TARGET_NEXT
@@ -5205,21 +5201,16 @@ STR_VAL_PLUG_DIS:	DB	"DISABLED",13,10,0
 ;------------------------------------------------------------------------------
 ; About Screen Strings
 ;------------------------------------------------------------------------------
-STR_ABOUT_TITLE:	DB	"SE -",TD_38,"c",TD_2C,TD_10," Ed",TD_24,"or$"
+STR_ABOUT_TITLE:	DB	"SE - Screen Editor", "$"
 STR_ABOUT_VERSION:
-	DB "v",TD_0D,"si",TD_17," 1.4.0",TD_1A,"2026-12-05)",TD_1A
-	DB "Z80 Assembly)$"
-STR_ABOUT_AUTHOR:	DB	"b",TD_37,"De",TD_2B," J",TD_10,"k",TD_05,"s$"
+	DB	"version 1.4.0 (2026-12-05) (Z80 Assembly)", "$"
+STR_ABOUT_AUTHOR:	DB	"by Dean Jenkins", "$"
 
 STR_ABOUT_AI:
-	DB "Googl",TD_02,"Antigr",TD_35,TD_24,TD_37,"2.26.0 & Gem",TD_05
-	DB "i 3.8",TD_2F,"LASH$"
+	DB	"Google Antigravity 2.26.0 & Gemini 3.8 FLASH", "$"
 STR_ABOUT_LICENSE:
-	DB "Op",TD_10," sourc",TD_02,"softw",TD_3C,TD_02,"und",TD_0D," th"
-	DB TD_02,"MIT Lic",TD_10,"se$"
-STR_ABOUT_RETURN:
-	DB "Pr",TD_15,"s ",TD_2B,TD_37,"ke",TD_37,TD_06,"c",TD_17,"t",TD_05
-	DB "ue$"
+	DB	"Open source software under the MIT License", "$"
+STR_ABOUT_RETURN:	DB	"Press any key to continue", "$"
 
 ;------------------------------------------------------------------------------
 ; Memory Information Screen Strings
@@ -5228,32 +5219,32 @@ STR_ABOUT_RETURN:
 STR_MEM_TITLE_PAD_NEXT:
 	DB 093H,"$"	; 19 spaces to center SE_NEXT.COM title
 STR_MEM_INFO_TITLE_NEXT:
-	DB "SE_NEXT.COM - Ext",TD_10,"d",TD_09,TD_36,TD_1C,TD_36,"ap",13,10
+	DB "SE_NEXT.COM - Ext",TD_16,"d",TD_0C,TD_33,TD_1A,TD_33,"ap",13,10
 	DB "$"
 STR_MEM_TABLE_HDR_NEXT:
-	DB "B",TD_2B,"k",TD_23,"Phys",083H,"Size",083H,"S",TD_0C," / OS Ro"
-	DB TD_25,088H,"SE_NEXT.COM Usage",13,10,"$"
+	DB "B",TD_2B,"k",082H,"Phys",083H,"Size",083H,"S",TD_0B," / OS Ro"
+	DB TD_24,088H,"SE_NEXT.COM Usage",13,10,"$"
 	ELSE
 	IFDEF TARGET_NEXT_NATIVE
 STR_MEM_TITLE_PAD_NATIVE:
 	DB 096H,"$"	; 22 spaces to center SE.NEX title
 STR_MEM_INFO_TITLE_NATIVE:
-	DB "SE.NEX - Ext",TD_10,"d",TD_09,TD_36,TD_1C,TD_36,"ap",13,10,"$"
+	DB "SE.NEX - Ext",TD_16,"d",TD_0C,TD_33,TD_1A,TD_33,"ap",13,10,"$"
 STR_MEM_TABLE_HDR_NATIVE:
-	DB "B",TD_2B,"k",TD_23,"Phys",083H,"Size",083H,"S",TD_0C," / OS Ro"
-	DB TD_25,088H,"SE.NEX Usage",13,10,"$"
+	DB "B",TD_2B,"k",082H,"Phys",083H,"Size",083H,"S",TD_0B," / OS Ro"
+	DB TD_24,088H,"SE.NEX Usage",13,10,"$"
 	ELSE
 STR_MEM_TITLE_PAD:
 	DB 096H,"$"	; 22 spaces to center within 72 columns
 STR_MEM_INFO_TITLE:
-	DB TD_2A,"OM - Ext",TD_10,"d",TD_09,TD_36,TD_1C,TD_36,"ap",13,10,"$"
+	DB TD_27,"OM - Ext",TD_16,"d",TD_0C,TD_33,TD_1A,TD_33,"ap",13,10,"$"
 STR_MEM_TABLE_HDR:
-	DB "B",TD_2B,"k",TD_23,"Phys",083H,"Size",083H,"S",TD_0C," / OS Ro"
-	DB TD_25,088H,TD_2A,"OM Usage",13,10,"$"
+	DB "B",TD_2B,"k",082H,"Phys",083H,"Size",083H,"S",TD_0B," / OS Ro"
+	DB TD_24,088H,TD_27,"OM Usage",13,10,"$"
 	ENDIF
 	ENDIF
 STR_MEM_TABLE_DIV:
-	DB TD_01,TD_23,TD_01,083H,TD_01,083H,TD_00,TD_01,"-",083H,TD_00,TD_01
+	DB TD_01,082H,TD_01,083H,TD_01,083H,TD_00,TD_01,"-",083H,TD_00,TD_01
 	DB TD_01,TD_01,13,10,"$"
 ; 23 spaces to center within 72 columns
 STR_MEM_PROMPT_PAD:
@@ -5261,69 +5252,68 @@ STR_MEM_PROMPT_PAD:
 STR_MEM_RETURN_PROMPT EQU STR_ABOUT_RETURN
 
 	IFNDEF TARGET_NEXT
-STR_MEM_SUM_PREFIX:	DB	"HBIOS",TD_31,"$"
+STR_MEM_SUM_PREFIX:	DB	"HBIOS",TD_2D,"$"
 STR_MEM_SUM_NONE:	DB	"None","$"
 STR_MEM_SUM_ROMWBW:	DB	"RomWBW v","$"
 	ENDIF
-STR_MEM_SUM_OS:	DB	TD_27,"OS",TD_31,"$"
-STR_MEM_SUM_RAM:	DB	TD_27,TD_2D,TD_31,"$"
+STR_MEM_SUM_OS:	DB	TD_23,"OS",TD_2D,"$"
+STR_MEM_SUM_RAM:	DB	TD_23,TD_28,TD_2D,"$"
 	IFNDEF TARGET_NEXT
-STR_MEM_SUM_RAM_BASE:	DB	"64 KB B",TD_3D,"e$"
+STR_MEM_SUM_RAM_BASE:	DB	"64 KB B",TD_39,"e$"
 	ENDIF
-STR_MEM_SUM_KB_MID:	DB	" KB",TD_1A,"$"
+STR_MEM_SUM_KB_MID:	DB	" KB",TD_1C,"$"
 STR_MEM_SUM_X32K:	DB	"x32K)","$"
-STR_MEM_SUM_SE:	DB	TD_27,"SE",TD_31,"$"
+STR_MEM_SUM_SE:	DB	TD_23,"SE",TD_2D,"$"
 STR_MEM_SUM_KB_END:	DB	" KB",13,10,"$"
 	IFNDEF TARGET_NEXT
 STR_MEM_SUM_64K_END:	DB	"64 KB",13,10,"$"
 	ENDIF
 
-STR_OS_ZSYS:	DB	"Z-S",TD_0C,"$"
-STR_OS_CPM31:	DB	TD_18,"3.1$"
-STR_OS_CPM30:	DB	TD_18,"3.0$"
-STR_OS_CPM22:	DB	TD_18,"2.2$"
+STR_OS_ZSYS:	DB	"Z-S",TD_0B,"$"
+STR_OS_CPM31:	DB	TD_17,"3.1$"
+STR_OS_CPM30:	DB	TD_17,"3.0$"
+STR_OS_CPM22:	DB	TD_17,"2.2$"
 
 	IFNDEF TARGET_NEXT
-STR_ROLE_HBIOS:	DB	"HBIOS",TD_38,TD_0C,TD_2F,"irmwa",TD_2C,"$"
-STR_ROLE_RAMDISK:	DB	TD_2D," D",TD_1B,"k",TD_1A,"MD0:)",086H,"$"
+STR_ROLE_HBIOS:	DB	"HBIOS S",TD_0B," ",TD_3E,"rmwa",TD_2C,"$"
+STR_ROLE_RAMDISK:	DB	TD_28," D",TD_1D,"k",TD_1C,"MD0:)",086H,"$"
 	ENDIF
-STR_ROLE_APP:	DB	"Applic",TD_14,"i",TD_17,TD_36,TD_1C,083H,"$"
+STR_ROLE_APP:	DB	"Applic",TD_13,"i",TD_19,TD_33,TD_1A,083H,"$"
 	IFNDEF TARGET_NEXT
-STR_ROLE_TPA_CPM2:	DB	TD_18,"2.2",TD_22,TD_02," $"
-STR_ROLE_TPA_CPM3:	DB	TD_18,"3.1",TD_22,TD_02," $"
-STR_ROLE_TPA_ZSYS:	DB	"Z-S",TD_0C,TD_22,TD_02," $"
-STR_ROLE_OS:	DB	"Op",TD_0D,TD_14,TD_05,"g",TD_38,TD_0C," B",TD_2B,"k$"
-STR_ROLE_NOT_INST:	DB	TD_39,TD_16,"Install",TD_09,088H,"$"
+STR_ROLE_TPA_CPM2:	DB	TD_17,"2.2",TD_21,TD_02," $"
+STR_ROLE_TPA_CPM3:	DB	TD_17,"3.1",TD_21,TD_02," $"
+STR_ROLE_TPA_ZSYS:	DB	"Z-S",TD_0B,TD_21,TD_02," $"
+STR_ROLE_OS:	DB	"Op",TD_0D,TD_13,TD_05,"g S",TD_0B," B",TD_2B,"k$"
+STR_ROLE_NOT_INST:	DB	TD_35,TD_14,"Install",TD_0C,088H,"$"
 
 STR_USAGE_HBIOS:
-	DB "R",TD_15,TD_0D,"v",TD_09,TD_31,"Protect",TD_09," HBIOS",083H,"$"
+	DB "R",TD_15,TD_0D,"v",TD_0C,TD_2D,"Protect",TD_0C," HBIOS",083H,"$"
 STR_USAGE_RAMDISK_PRESERVED:
-	DB "Pr",TD_15,TD_0D,"v",TD_09,TD_31,TD_2D," D",TD_1B,"k ",TD_33,TD_02
+	DB "Pr",TD_15,TD_0D,"v",TD_0C,TD_2D,TD_28," D",TD_1D,"k ",TD_30,TD_02
 	DB " $"
-STR_USAGE_SE_PROG:	DB	TD_0B,"SE Program & Cach",TD_02," $"
+STR_USAGE_SE_PROG:	DB	TD_0A,"SE Program & Cach",TD_02," $"
 	ENDIF
 STR_USAGE_LINE_TABLE:
-	DB TD_0B,"16K L",TD_05,TD_02,"S",TD_2E,TD_16,"T",TD_1F,TD_02,"$"
+	DB TD_0A,"16K L",TD_05,TD_02,"S",TD_2A,TD_14,"T",TD_1F,TD_02,"$"
 STR_USAGE_LINE_TABLE_0:
-	DB TD_0B,"L",TD_05,TD_02,"S",TD_2E,"ts",TD_1A,"0..16K) $"
+	DB TD_0A,"L",TD_05,TD_02,"S",TD_2A,"ts",TD_1C,"0..16K) $"
 STR_USAGE_LINE_TABLE_1:
-	DB TD_0B,"L",TD_05,TD_02,"S",TD_2E,"ts",TD_1A,"16K..32K)$"
+	DB TD_0A,"L",TD_05,TD_02,"S",TD_2A,"ts",TD_1C,"16K..32K)$"
 	IFNDEF TARGET_NEXT
-STR_USAGE_PLUGIN_MGR:	DB	TD_0B,TD_3A,".PRL",TD_38,"ubs",TD_0C,"$"
+STR_USAGE_PLUGIN_MGR:	DB	TD_0A,TD_37,TD_3C," Subs",TD_0B,"$"
 	ENDIF
-STR_USAGE_FAR_PLUGINS:
-	DB TD_0B,"F",TD_3C," ",TD_2D," P",TD_19,TD_05,"s",085H,"$"
-STR_USAGE_DOC_PFX:	DB	TD_0B,"Doc Buff",TD_0D," B",TD_2B,"k $"
+STR_USAGE_FAR_PLUGINS:	DB	TD_0A,"Far ",TD_28," P",TD_18,TD_05,"s",085H,"$"
+STR_USAGE_DOC_PFX:	DB	TD_0A,"Doc Buff",TD_0D," B",TD_2B,"k $"
 	IFNDEF TARGET_NEXT
 STR_USAGE_OS:
-	DB "R",TD_15,TD_0D,"v",TD_09,TD_31,"Op",TD_0D,TD_14,TD_05,"g",TD_38
-	DB TD_0C,TD_23,"$"
+	DB "R",TD_15,TD_0D,"v",TD_0C,TD_2D,"Op",TD_0D,TD_13,TD_05,"g S",TD_0B
+	DB 082H,"$"
 STR_USAGE_CPM3_BUFS:
-	DB "R",TD_15,TD_0D,"v",TD_09,TD_31,TD_18,"3 Buff",TD_0D,"s",084H,"$"
+	DB "R",TD_15,TD_0D,"v",TD_0C,TD_2D,TD_17,"3 Buff",TD_0D,"s",084H,"$"
 	ENDIF
-STR_USAGE_FREE:	DB	"F",TD_2C,TD_02,"/ Unal",TD_2E,"c",TD_14,TD_09,08AH,"$"
+STR_USAGE_FREE:	DB	"F",TD_2C,TD_02,"/ Unal",TD_2A,"c",TD_13,TD_0C,08AH,"$"
 	IFNDEF TARGET_NEXT
-STR_USAGE_NOT_PRES:	DB	TD_39,TD_16,"Pr",TD_15,TD_10,"t",091H,"$"
+STR_USAGE_NOT_PRES:	DB	TD_35,TD_14,"Pr",TD_15,TD_16,"t",091H,"$"
 	ENDIF
 
 STR_MEM_SIZE_32K:	DB	"32K ","$"
@@ -5337,37 +5327,37 @@ STR_MEM_SPACES_2:	DB	' ', ' ', '$'
 
 
 IFNDEF TARGET_NEXT
-STR_STATUS_120X40:	DB	TD_28,TD_27,"$"
+STR_STATUS_120X40:	DB	TD_25,TD_23,"$"
 	ELSE
 STR_STATUS_120X40	EQU	STR_STATUS_80X24
 	ENDIF
 
-STR_STATUS_80X24:	DB	" ",TD_32,TD_27,"$"
+STR_STATUS_80X24:	DB	" ",TD_2F,TD_23,"$"
 
-STR_FMT_CPM:	DB	TD_18,TD_27,"$"
+STR_FMT_CPM:	DB	TD_17,TD_23,"$"
 
 IFNDEF TARGET_NEXT
-STR_FMT_LINUX:	DB	"L",TD_05,"ux",TD_27,"$"
+STR_FMT_LINUX:	DB	"L",TD_05,"ux",TD_23,"$"
 	ELSE
 STR_FMT_LINUX	EQU	STR_FMT_CPM
 	ENDIF
 
 STR_FMT_BLANK:	DB	086H,"| ","$"
 
-STR_STATUS_KEYS:	DB	"^K",TD_31,"Ed",TD_24,TD_0E,"keys",TD_27,"$"
-STR_STATUS_OVR:	DB	"Ov",TD_0D,"wr",TD_24,TD_02,"mod",TD_02,TD_27,"$"
+STR_STATUS_KEYS:	DB	"^K",TD_2D,"Ed",TD_29,TD_10,"keys",TD_23,"$"
+STR_STATUS_OVR:	DB	"Ov",TD_0D,"wr",TD_29,TD_02,"mod",TD_02,TD_23,"$"
 STR_PAN_PREFIX:	DB	"[P",TD_2B," +$"
 
-STR_STATUS_FREE:	DB	"F",TD_2C,"e",TD_31,"$"
+STR_STATUS_FREE:	DB	"F",TD_2C,"e",TD_2D,"$"
 
 STR_STATUS_KB:		DB	" KB","$"
 
-STR_SEL_PREFIX:	DB	"Sel",TD_31,"$"
-STR_BLK_PREFIX:	DB	"B",TD_2E,"ck",TD_31,"$"
-STR_STAT_LINE_S:	DB	" l",TD_05,"e$"
-STR_STAT_LINES_S:	DB	" l",TD_05,TD_15,"$"
-STR_STAT_CHAR_S:	DB	" ch",TD_3C,"$"
-STR_STAT_CHARS_S:	DB	" ch",TD_3C,"s$"
+STR_SEL_PREFIX:	DB	"Sel",TD_2D,"$"
+STR_BLK_PREFIX:	DB	"B",TD_2A,"ck",TD_2D,"$"
+STR_STAT_LINE_S:	DB	" line","$"
+STR_STAT_LINES_S:	DB	" lines","$"
+STR_STAT_CHAR_S:	DB	" char","$"
+STR_STAT_CHARS_S:	DB	" chars","$"
 STR_STAT_L_SUFFIX:	DB	"L","$"
 STR_STAT_C_SUFFIX:	DB	"c","$"
 
@@ -5383,25 +5373,25 @@ STR_STATUS_COL:	DB	" Col ","$"
 
 	IFDEF TARGET_NEXT_CPM
 MSG_EXIT_NEXT:
-	DB 13,10,"Ex",TD_24,TD_05,"g",TD_38,"E_NEXT.COM. Return",TD_09," "
+	DB 13,10,"Ex",TD_29,TD_05,"g SE_NEXT.COM",TD_38,"Return",TD_0C," "
 	DB TD_06,"CP/M.",13,10,"$"
 MSG_EXIT	EQU	MSG_EXIT_NEXT
 	ELSE
 	IFDEF TARGET_NEXT_NATIVE
 MSG_EXIT_NATIVE:
-	DB 13,10,"Ex",TD_24,TD_05,"g",TD_38,"E.NEX. Return",TD_09," ",TD_06
-	DB "NextZXOS.",13,10,"$"
+	DB 13,10,"Ex",TD_29,TD_05,"g SE.NEX",TD_38,"Return",TD_0C," ",TD_06
+	DB "N",TD_3F,"tZXOS.",13,10,"$"
 MSG_EXIT	EQU	MSG_EXIT_NATIVE
 	ELSE
 MSG_EXIT:
-	DB 13,10,"Ex",TD_24,TD_05,"g ",TD_2A,"OM. Return",TD_09," ",TD_06
-	DB "CP/M.",13,10,"$"
+	DB 13,10,"Ex",TD_29,TD_05,"g ",TD_27,"OM",TD_38,"Return",TD_0C," "
+	DB TD_06,"CP/M.",13,10,"$"
 	ENDIF
 	ENDIF
 
-STR_TITLE_OPEN_PRE:	DB	"OPEN",TD_2F,"ILE$"
+STR_TITLE_OPEN_PRE:	DB	"OPEN",TD_31,"$"
 STR_DIR_DRIVE_CHAR:	DB	"A"
-STR_TITLE_SAVE_PRE:	DB	"SAVE",TD_2F,"ILE$"
+STR_TITLE_SAVE_PRE:	DB	"SAVE",TD_31,"$"
 STR_SAVE_DRIVE_CHAR:	DB	"A"
 STR_TITLE_BLOCK_SAVE_PRE: DB	"SAVE BLOCK","$"
 STR_TITLE_DRIVE_SUF:	DB	":)",13,10,"$"
@@ -5409,70 +5399,70 @@ STR_TITLE_FILTER_PRE:	DB	": [","$"
 STR_TITLE_FILTER_SUF:	DB	"])",13,10,"$"
 
 STR_OPEN_PROMPT_TXT:
-	DB TD_07,TD_11,TD_10,"am",TD_02,TD_06,"op",TD_10,":$"
-STR_TITLE_INSERT_PRE:	DB	"INSERT",TD_2F,"ILE$"
+	DB TD_07,TD_0F,TD_16,"am",TD_02,TD_06,"op",TD_16,":$"
+STR_TITLE_INSERT_PRE:	DB	"INSERT",TD_31,"$"
 STR_INSERT_PROMPT_TXT:
-	DB TD_07,TD_11,TD_10,"am",TD_02,TD_06,TD_05,"s",TD_0D,"t:$"
-STR_TITLE_PLUG_LOAD_PRE:	DB	"LOAD ",TD_3A,"$"
+	DB TD_07,TD_0F,TD_16,"am",TD_02,TD_06,TD_05,"s",TD_0D,"t:$"
+STR_TITLE_PLUG_LOAD_PRE:	DB	"LOAD ",TD_37,"$"
 STR_PLUG_LOAD_PROMPT_TXT:
-	DB "L",TD_20," P",TD_19,TD_05,TD_1A,".PRL/.OVL):$"
-STR_TITLE_COMPARE_PRE:	DB	"COMPARE",TD_2F,"ILE$"
+	DB "L",TD_20," P",TD_18,TD_05,TD_1C,TD_3C,"/.OVL):$"
+STR_TITLE_COMPARE_PRE:	DB	"COMPARE",TD_31,"$"
 STR_TITLE_DEBUG_PRE:
-	DB "Se",TD_25,"c",TD_16,".COM",TD_11,TD_02,TD_06,"debug$"
+	DB "Se",TD_24,"c",TD_14,".COM",TD_0F,TD_02,TD_06,"debug$"
 STR_EXT_COM:		DB	"COM",0
 STR_COMPARE_PROMPT_TXT:
-	DB TD_07,TD_11,TD_10,"am",TD_02,TD_06,TD_3E,"a",TD_2C,":$"
-STR_TITLE_DIR_DRIVE:	DB	TD_1A,"DIRECTORY - DRIVE $"
+	DB TD_07,TD_0F,TD_16,"am",TD_02,TD_06,TD_3A,"a",TD_2C,":$"
+STR_TITLE_DIR_DRIVE:	DB	TD_1C,"DIRECTORY - DRIVE $"
 
 STR_PAGE_PREFIX_TXT:	DB	"[Pag",TD_02,"$"
 
 STR_PAGE_MID:		DB	"/","$"
 
-STR_PAGE_SUFFIX:	DB	"]",TD_23,TD_34,"=Page",13,10,"$"
+STR_PAGE_SUFFIX:	DB	TD_2E,TD_32,"=Page",13,10,"$"
 
 STR_NO_FILES_FOUND_TXT:
-	DB "[",TD_39,TD_11,TD_15,TD_08," ",TD_17," ",TD_3F,TD_10,TD_16
+	DB "[",TD_35,TD_0F,TD_15,TD_08," ",TD_19," ",TD_3B,TD_16,TD_14
 	DB "drive]",13,10,"~",13,10,"$"
 
 DEFAULT_FCB_NAME:	DB	0,"OUTPUT  TXT",0,0,0,0
 
-STR_SAVE_FMT_PREFIX_TXT:	DB	"Form",TD_14,":",TD_0A,"$"
+STR_SAVE_FMT_PREFIX_TXT:	DB	"Form",TD_13,":",TD_09,"$"
 
 STR_SAVE_FMT_CPM:	DB	"CP/M","$"
 
 STR_SAVE_FMT_LINUX:	DB	"L",TD_05,"ux$"
 
 STR_SAVE_FMT_SUFFIX:
-	DB "]",083H,"[^F",TD_1D,"Toggl",TD_02,"Form",TD_14,13,10,"$"
+	DB "]",083H,"[^F",TD_1B,"Toggl",TD_02,"Form",TD_13,13,10,"$"
 
 STR_SAVE_PROMPT_TXT:
-	DB TD_07,TD_11,TD_10,"am",TD_02,TD_06,"s",TD_35,"e:$"
+	DB TD_07,TD_0F,TD_16,"am",TD_02,TD_06,"s",TD_34,"e:$"
 STR_TAB_SELECT_HINT:
-	DB "] ",TD_0A,"TAB",TD_1D,"Se",TD_25,"c",TD_16,"Fi",TD_25,"$"
+	DB "] ",TD_09,"TAB",TD_1B,"Se",TD_24,"c",TD_14,TD_3E,TD_24,"$"
 STR_TAB_EDIT_HINT:
-	DB "] ",TD_0A,"TAB",TD_1D,"Edi",TD_16,"Nam",TD_02,TD_0A,TD_07,TD_1D
+	DB "] ",TD_09,"TAB",TD_1B,"Edi",TD_14,"Nam",TD_02,TD_09,TD_07,TD_1B
 	DB "OK$"
 
 	IFDEF TARGET_NEXT_NATIVE
 STR_ESC_CANCEL_TXT:
-	DB TD_03,TD_23,TD_07,TD_0A,"p",TD_14,"h][p",TD_14,"t",TD_0D,"n] "
-	DB TD_06,"l",TD_1B,TD_16,"(e.g. /dot/, *.TXT)",13,10,"$"
-STR_HL_FOOTER_SFX_SINGLE:	DB	TD_07,TD_0A,"p",TD_14,"h]",08CH,"$"
+	DB TD_03,082H,TD_07,TD_09,"p",TD_13,"h][p",TD_13,"t",TD_0D,"n] ",TD_06
+	DB "l",TD_1D,TD_14,"(e.g",TD_38,"/dot/, *.TXT)",13,10,"$"
+STR_HL_FOOTER_SFX_SINGLE:	DB	TD_07,TD_09,"p",TD_13,"h]",08CH,"$"
 	ELSE
 STR_ESC_CANCEL_TXT:
-	DB TD_03,TD_23,TD_07,TD_0A,"D:][U:][p",TD_14,"t",TD_0D,"n] ",TD_06,"l"
-	DB TD_1B,TD_16,"(e.g. B:, C1:, 1C:, *.TXT)",13,10,"$"
-STR_HL_FOOTER_SFX_SINGLE:	DB	TD_07,TD_0A,"D:][U:]",08AH,"$"
+	DB TD_03,082H,TD_07,TD_09,"D:][U:][p",TD_13,"t",TD_0D,"n] ",TD_06,"l"
+	DB TD_1D,TD_14,"(e.g",TD_38,"B:, C1:, 1C:, *.TXT)",13,10,"$"
+STR_HL_FOOTER_SFX_SINGLE:	DB	TD_07,TD_09,"D:][U:]",08AH,"$"
 	ENDIF
 
 STR_HL_FOOTER_PFX:
-	DB TD_03,TD_0A,"D",TD_1D,"Del",TD_0A,"R",TD_1D,"R",TD_10,TD_0A,"C"
-	DB TD_1D,"Copy",TD_0A,"N",TD_1D,"NewDir $"
-STR_HL_FOOTER_SFX_MULTI:	DB	TD_34,08BH,"$"
+	DB TD_03,TD_09,"D",TD_1B,"Del",TD_09,"R",TD_1B,"R",TD_16,TD_09,"C"
+	DB TD_1B,"Copy",TD_09,"N",TD_1B,"NewDir $"
+STR_HL_FOOTER_SFX_MULTI:	DB	TD_32,08BH,"$"
 
 STR_TILDE_CRLF:		DB	"~",13,10,"$"
 
-STR_FILE_NOT_FOUND_SUFFIX:	DB	TD_11,TD_02,"not",TD_08,13,10,"$"
+STR_FILE_NOT_FOUND_SUFFIX:	DB	TD_0F,TD_02,"not",TD_08,13,10,"$"
 
 
 ;------------------------------------------------------------------------------
@@ -5552,58 +5542,58 @@ STR_RLE_DICT:
 	DB "to ",0
 	DB "Enter",0
 	DB " found",0
-	DB "ed",0
 	DB " [",0
 	DB "Active: ",0
 	DB "ystem",0
+	DB "ed",0
 	DB "er",0
-	DB "or ",0
 	DB "RAM Driv",0
-	DB "en",0
 	DB " fil",0
+	DB "or ",0
 	DB "eplac",0
 	DB "Search ",0
 	DB "at",0
-	DB "es",0
 	DB "t ",0
-	DB "on",0
+	DB "es",0
+	DB "en",0
 	DB "CP/M ",0
 	DB "lug",0
-	DB " (",0
-	DB "is",0
+	DB "on",0
 	DB "emory",0
 	DB "]=",0
+	DB " (",0
+	DB "is",0
 	DB ")]",0
 	DB "abl",0
 	DB "oad",0
-	DB "Directory ",0
 	DB " TPA & Bas",0
-	DB "  ",0
-	DB "it",0
-	DB "le",0
 	DB " driv",0
 	DB " | ",0
+	DB "le",0
 	DB "120x40",0
 	DB "Defaul",0
 	DB "SE.C",0
+	DB "RAM",0
+	DB "it",0
+	DB "lo",0
 	DB "an",0
 	DB "re",0
-	DB "RAM",0
-	DB "lo",0
-	DB " F",0
-	DB " no",0
 	DB ": ",0
+	DB "]  ",0
 	DB "80x24",0
 	DB "Activ",0
+	DB " FILE",0
 	DB "<PgUp>/<PgDn>",0
-	DB "av",0
 	DB " M",0
-	DB "y ",0
-	DB " S",0
+	DB "av",0
 	DB "No",0
+	DB " no",0
 	DB "PLUGIN",0
-	DB "fi",0
-	DB "ar",0
+	DB ". ",0
 	DB "as",0
 	DB "comp",0
 	DB "curr",0
+	DB ".PRL",0
+	DB "fi",0
+	DB "Fi",0
+	DB "ex",0

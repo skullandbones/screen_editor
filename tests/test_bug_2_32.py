@@ -129,8 +129,7 @@ def setup_disk_files(
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-    subprocess.run(
-        target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
+    target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
     subprocess.run(
         [cpmcp, "-f", "wbw_hd1k_0", img_file, se_bin, target_cpm],
         check=True,
@@ -161,6 +160,8 @@ def boot_cpm(master):
 
 
 def run_test(use_sec=False):
+    t_start = time.time()
+    cmd_name = b"sec" if use_sec else b"se"
     paths = find_paths(use_sec=use_sec)
     (repo_root, emu_bin, rom_file, img_file, se_bin, help_bin,
      cpmcp, cpmrm) = paths
@@ -199,8 +200,8 @@ def run_test(use_sec=False):
         assert b"Active Screen :" in out, "Failed reaching splash screen"
         drain_all(master, 0.3)
 
-        # Switch to 80x24 mode with '2' to test exact 80-col centering
-        os.write(master, b"2")
+        # Switch to 80x24 mode with '1' to test exact 80-col centering
+        os.write(master, b"1")
         time.sleep(0.3)
         read_until(master, b"Active Screen :", timeout=6.0)
         drain_all(master, 0.2)
@@ -289,7 +290,7 @@ def run_test(use_sec=False):
         print("[*] Testing Insert File Screen title...", flush=True)
         os.write(master, b"\x02")  # Ctrl+B (start block selection)
         time.sleep(0.2)
-        read_until(master, b"SEL:", timeout=4.0)
+        read_until(master, b"Sel:", timeout=4.0)
         os.write(master, b"\x0f")  # Ctrl+O (Block Insert File)
         out_insert = read_until(
             master, b"Enter filename to insert:", timeout=6.0
@@ -322,7 +323,7 @@ def run_test(use_sec=False):
         print("[*] Testing Save Block Screen title...", flush=True)
         os.write(master, b"\x02")  # Ctrl+B (start block selection)
         time.sleep(0.2)
-        read_until(master, b"SEL:", timeout=4.0)
+        read_until(master, b"Sel:", timeout=4.0)
         os.write(master, b"\x1b[C")  # Extend block
         time.sleep(0.1)
         os.write(master, b"\x13")  # Ctrl+S (Block Save File)
@@ -356,7 +357,11 @@ def run_test(use_sec=False):
         os.write(master, b"\x11")  # Ctrl+Q
         out_cpm = read_until(master, b"C>", timeout=6.0)
         assert b"C>" in out_cpm, "Failed exiting cleanly to CP/M prompt"
-        print("[+] Bug 2.32 verification PASSED: 'SE.COM - ' prefix removed.")
+        elapsed = time.time() - t_start
+        print(
+            f"[+] All Bug 2.32 tests PASSED in {elapsed:.2f}s!",
+            flush=True,
+        )
         return True
 
     finally:
