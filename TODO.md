@@ -13316,7 +13316,7 @@ assembly modifications.
 
 ### 10.2 Profile-by-Profile Work Breakdown
 
-- [ ] **Profile 1: Standard CP/M 2.2 / 3.0 (`SE.COM`)**
+- [x] **Profile 1: Standard CP/M 2.2 / 3.0 (`SE.COM`)**
   - Assigned files: `src/core/editor.asm`, `src/se.asm`, `plugins/help.asm`.
   - Remove `CP KEY_CTRL_Z` check from the main editor key dispatch loop in
     `src/se.asm` and `src/core/editor.asm`.
@@ -13324,13 +13324,13 @@ assembly modifications.
   - Ensure pressing `Ctrl+Z` in editor mode does not trigger
     `DO_MANAGE_PLUGINS`.
 
-- [ ] **Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)**
+- [x] **Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)**
   - Assigned files: `src/se_next_cpm.asm`, `plugins/helpnext.asm`.
   - Remove `CP KEY_CTRL_Z` dispatch from `src/se_next_cpm.asm`.
   - Update `plugins/helpnext.asm` (`HELPNEXT.OVL`) to remove `Ctrl+Z`.
   - Ensure `Ctrl+Z` is ignored in editor mode.
 
-- [ ] **Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)**
+- [x] **Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)**
   - Assigned files: `src/se_next.asm`, `plugins/helpnext.asm`.
   - Remove `CP KEY_CTRL_Z` dispatch from `src/se_next.asm`.
   - Ensure `EXTEND + Z` is unmapped and ignored.
@@ -13358,7 +13358,7 @@ assembly modifications.
   - Update Help screen in `ui.py` to remove `Ctrl+Z`.
   - Verify `Ctrl+Z` is ignored in editor mode.
 
-- [ ] **Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)**
+- [x] **Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)**
   - Assigned files: `src/core/editor.c`, `src/core/ui_render.c`.
   - Built from C core; verify `SEC.COM` binary ignores `Ctrl+Z`.
 
@@ -13650,7 +13650,7 @@ assembly modifications.
 
 ### 13.2 Profile-by-Profile Work Breakdown (Non-Linux SE Profiles)
 
-- [ ] **Profile 1: Standard CP/M 2.2 / 3.0 (`SE.COM`)**
+- [x] **Profile 1: Standard CP/M 2.2 / 3.0 (`SE.COM`)**
   - Assigned files: `src/core/editor.asm`, `src/se.asm`, `plugins/help.asm`,
     `src/core/beautify.asm`.
   - Remove `CP KEY_CTRL_Y` check from main editor loop in `src/se.asm` and
@@ -13659,13 +13659,13 @@ assembly modifications.
   - Verify TPA headroom with `python3 check_tpa.py SE.COM`.
   - Verify `Ctrl-Y` is ignored in editor mode.
 
-- [ ] **Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)**
+- [x] **Profile 2: CP/M on ZX Spectrum Next (`SE_NEXT.COM`)**
   - Assigned files: `src/se_next.asm`, `plugins/helpnext.asm`.
   - Remove `CP KEY_CTRL_Y` check from `src/se_next.asm`.
   - Eliminate `Ctrl+Y          Beautify text` from `plugins/helpnext.asm`.
   - Verify Next RomWBW execution and TPA headroom.
 
-- [ ] **Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)**
+- [x] **Profile 3: Native ZX Spectrum Next (`SE.NEX` & `.se` Dot Command)**
   - Assigned files: `src/se_next.asm`, `plugins/helpnext.asm`.
   - Remove `CP KEY_CTRL_Y` check and keyboard extend shortcut (`EXTEND + Y`).
   - Eliminate `Ctrl+Y` entry from `HELPNEXT.OVL`.
@@ -13675,7 +13675,7 @@ assembly modifications.
   - Remove `KEY_CTRL_Y` key dispatch and update Help screen overlay.
   - Verify `0x19` is treated as an unmapped no-op.
 
-- [ ] **Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)**
+- [x] **Profile 8: CP/M C Semantic Equivalent Profile (`SEC.COM`)**
   - Assigned files: `src/sec_cpm.c`, `src/core/editor.c`,
     `src/core/ui_render.c`.
   - Remove `case KEY_CTRL_Y:` dispatch.
@@ -13684,13 +13684,13 @@ assembly modifications.
   - Verify `SEC.COM` binary size and headroom.
 
 ### 13.3 Test Automation & Regression Updates
-- [ ] Update `tests/test_beautifier_cpm.py` to trigger beautification via
+- [x] Update `tests/test_beautifier_cpm.py` to trigger beautification via
   Plugin Palette (`Ctrl+P`) rather than direct `Ctrl-Y`.
-- [ ] Update `tests/test_sec_help_screen.py` to assert absence of `Ctrl+Y` and
+- [x] Update `tests/test_sec_help_screen.py` to assert absence of `Ctrl+Y` and
   `Beautify text` in Help screen.
-- [ ] Update `tests/test_missing_notices.py` to trigger missing plugin checks
+- [x] Update `tests/test_missing_notices.py` to trigger missing plugin checks
   via Plugin Palette instead of `Ctrl-Y`.
-- [ ] Update `tests/test_sec_bugs_2_8_52_to_57.py` and
+- [x] Update `tests/test_sec_bugs_2_8_52_to_57.py` and
   `tests/test_bugs_2_1_21_to_27.py`.
 
 

@@ -2052,54 +2052,6 @@ RESTORE_EDITOR_PLUGIN_STATE:
 	LD (ACTIVE_LINE_LEN),DE
 	JP RELOAD_CACHE_WINDOW_FORCE
 
-;------------------------------------------------------------------------------
-; DO_EDITOR_PLUGIN_SCREEN: Run Plugin Manager while preserving editor state
-;
-; Purpose:
-;   Wraps DO_PLUGIN_SCREEN with SAVE_EDITOR_PLUGIN_STATE and
-;   RESTORE_EDITOR_PLUGIN_STATE, repainting the editor screen upon exit.
-;
-; Call Usage / Protocol:
-;   Called via CALL from editor key dispatcher on Plugin Manager shortcut.
-;
-; Inputs:
-;   None.
-;
-; Outputs:
-;   Editor screen refreshed and state restored.
-;
-; Preserves / Modifies:
-;   Clobbers all working registers.
-;------------------------------------------------------------------------------
-DO_EDITOR_PLUGIN_SCREEN:
-	CALL CHECKOUT_ACTIVE_LINE
-	CALL GET_CUR_ROW_LEN
-	LD (ACTIVE_LINE_LEN),DE
-	CALL SAVE_EDITOR_PLUGIN_STATE
-	CALL FLUSH_DIRTY_CACHE
-	LD HL,0FFFFH
-	LD (CACHE_START_ROW),HL
-	CALL DO_PLUGIN_SCREEN
-	LD A,(PLUGIN_RET_CODE)
-	OR A
-	JR NZ,DEPS_DOC_MODIFIED
-	CALL RESTORE_EDITOR_PLUGIN_STATE
-	JR DEPS_RENDER
-DEPS_DOC_MODIFIED:
-	CALL CHECKOUT_ACTIVE_LINE
-	CALL GET_CUR_ROW_LEN
-	LD (ACTIVE_LINE_LEN),DE
-	CALL CONSTRAIN_CURSOR_VIEWPORT
-	CALL RELOAD_CACHE_WINDOW_FORCE
-DEPS_RENDER:
-	CALL TERM_INIT
-	CALL RENDER_SCREEN
-	CALL RENDER_STATUS_BAR
-	CALL LOCATE_CURSOR
-	JP MAIN_LOOP
-
-
-
 ;==============================================================================
 ; Context-Aware Plugin Pop-up Modal Subsystem
 ;==============================================================================
@@ -4839,7 +4791,6 @@ STR_GOTO_POPUP_KEYS:
 	DB "|",0
 
 STR_DEF_PLUGIN_MGR:	DB	"PLUGIN.PRL", 0
-STR_NAME_BEAUTIFY:	DB	"BEAUTIFY", 0
 
 ; Plugin Manager Missing Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_NEED_PLUG_TITLE:
@@ -4851,16 +4802,6 @@ STR_POPUP_NEED_PLUG_MSG1:
 STR_POPUP_NEED_PLUG_MSG2:
 	DB "|",088H,"Un",TD_1F,TD_02,TD_06,"l",TD_20," p",TD_18,TD_05," subs"
 	DB TD_0B,".",088H,"|",0
-
-; Plugin Missing Modal Pop-up Strings (50 cols x 7 rows)
-STR_POPUP_PLUG_MISS_TITLE:
-	DB "|",091H,"P",TD_18,TD_05,TD_33,TD_1D,"s",TD_05,"g",091H,"|",0
-STR_POPUP_PLUG_MISS_MSG1:
-	DB "|",089H,"Requir",TD_0C," p",TD_18,TD_05," w",TD_39,TD_36,"t",TD_08
-	DB ".",089H,"|",0
-STR_POPUP_PLUG_MISS_MSG2:
-	DB "|",086H,"Un",TD_1F,TD_02,TD_06,TD_3F,"ecut",TD_02,TD_2C,"qu",TD_15
-	DB "t",TD_0C," comm",TD_2B,"d.",086H,"|",0
 
 ; Help Missing Modal Pop-up Strings (50 cols x 7 rows)
 STR_POPUP_HELP_MISS_TITLE:

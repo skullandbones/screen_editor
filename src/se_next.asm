@@ -30,7 +30,6 @@ CMD_TAIL		EQU	DEFAULT_DMA_BUF+1
 	INCLUDE "include/ui.inc"
 	INCLUDE "include/file_io.inc"
 	INCLUDE "include/plugin.inc"
-	INCLUDE "include/beautify.inc"
 
 ; Native Next HAL modules are included in upper memory (>= $8000) before
 ; plugin_tramp.asm so DivMMC ($0000..$3FFF) and Slot 0 banking never overlap
@@ -1208,7 +1207,7 @@ DO_CTRL_D_BLOCK:
 CHECK_CTRL_X:
 	; Command: Ctrl+X -> Move solidified block / solidify dynamic block
 	CP KEY_CTRL_X
-	JR NZ,CHECK_CTRL_Y
+	JR NZ,CHECK_PAGE_KEYS
 	LD A,(BLOCK_ACTIVE)
 	CP 2
 	JR Z,DO_CTRL_X_MOVE
@@ -1223,21 +1222,6 @@ DO_CTRL_X_SOLIDIFY:
 DO_CTRL_X_MOVE:
 	CALL DO_MOVE_BLOCK
 	JP MAIN_LOOP
-
-CHECK_CTRL_Y:
-	; Command: Ctrl+Y -> Beautify Block (if active) or Whole File (if no
-	; block)
-	CP KEY_CTRL_Y
-	JR NZ,CHECK_CTRL_Z
-	CALL FLUSH_DEFERRED_RENDER
-	JP DO_CTRL_Y_BEAUTIFY
-
-CHECK_CTRL_Z:
-	; Command: Ctrl+Z -> Open Plugin Manager Screen
-	CP KEY_CTRL_Z
-	JR NZ,CHECK_PAGE_KEYS
-	CALL FLUSH_DEFERRED_RENDER
-	JP DO_EDITOR_PLUGIN_SCREEN
 
 CHECK_PAGE_KEYS:
 	; Command: Ctrl+L -> Goto line number
@@ -3786,8 +3770,6 @@ INCLUDE "core/buffer.asm"
 INCLUDE "core/editor.asm"
 
 INCLUDE "core/config.asm"
-
-INCLUDE "core/beautify.asm"
 
 INCLUDE "core/ui_browser.asm"
 

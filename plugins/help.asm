@@ -21,7 +21,7 @@
 ;------------------------------------------------------------------------------
 KEY_ESC			EQU	27
 KEY_CTRL_P		EQU	16
-HELP_LINES		EQU	22
+HELP_LINES		EQU	21
 
 ;------------------------------------------------------------------------------
 ; Standard 3-Entry Jump Table
@@ -163,10 +163,10 @@ RENDER_HELP_SCREEN:
 	; Calculate vertical top padding: ((HELP_ROWS - 1) - HELP_LINES) / 2
 	LD	A,(HELP_ROWS)
 	DEC	A			; Text rows available (23 in 80x24, 39 in 120x40)
-	SUB	HELP_LINES		; 23 - 22 = 1 (80x24), 39 - 22 = 17 (120x40)
+	SUB	HELP_LINES		; 23-21=2 (80x24), 39-21=18 (120x40)
 	JR	Z,RHS_NO_TOP_PAD
 	JR	C,RHS_NO_TOP_PAD
-	SRL	A			; 0 in 80x24, 8 in 120x40
+	SRL	A			; 1 in 80x24, 9 in 120x40
 	LD	(HELP_TOP_PAD_COUNT),A
 	JR	RHS_TOP_PAD_DONE
 RHS_NO_TOP_PAD:
@@ -212,13 +212,13 @@ RHS_TOP_PADDING_DONE:
 	; 4. Content Block Row 3: Horizontal Rule ('=')
 	CALL	PRINT_HR_EQUAL
 
-	; 5. Content Block Rows 4..20: Help Key Descriptions (17 lines)
+	; 5. Content Block Rows 4..19: Help Key Descriptions (16 lines)
 	CALL	RENDER_HELP_BODY
 
-	; 6. Content Block Row 21: Horizontal Dash Rule ('-')
+	; 6. Content Block Row 20: Horizontal Dash Rule ('-')
 	CALL	PRINT_HR_DASH
 
-	; 7. Content Block Row 22: Centered Return Prompt
+	; 7. Content Block Row 21: Centered Return Prompt
 	CALL	RENDER_HELP_FOOTER
 
 	; 8. Bottom margin blank tildes:
@@ -423,8 +423,6 @@ STR_HELP_BODY:
 	DB	"Ctrl+Q          Quit to CP/M",13,10
 	DB	"    Ctrl+K           Help / Solidify block   "
 	DB	"Ctrl+P          Plugins pop-up",13,10
-	DB	"    Ctrl+Z           Plugin Manager          "
-	DB	"Ctrl+Y          Beautify text",13,10
 	DB	"  NAVIGATION & SEARCH:",13,10
 	DB	"    Arrow Keys       Move Up/Down/Left/Right "
 	DB	"Ctrl+A / Home   Start of line",13,10
