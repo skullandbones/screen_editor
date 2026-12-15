@@ -112,8 +112,7 @@ def setup_disk_files(
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-    subprocess.run(
-        target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
+    target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
     subprocess.run(
         [cpmcp, "-f", "wbw_hd1k_0", img_file, se_bin, target_cpm],
         check=True,
@@ -149,6 +148,7 @@ def strip_ansi(text):
 
 
 def run_test(use_sec=False):
+    cmd_name = b"sec" if use_sec else b"se"
     paths = find_paths(use_sec=use_sec)
     (repo_root, emu_bin, rom_file, img_file, se_bin, plug_bin,
      cpmcp, cpmrm) = paths

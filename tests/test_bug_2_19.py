@@ -103,11 +103,11 @@ def drain_all(master_fd, timeout=0.2):
 
 
 def setup_disk_files(
-    repo_root, cpmcp_bin, cpmrm_bin, img_file, se_bin, help_bin
+    repo_root, cpmcp_bin, cpmrm_bin, img_file, se_bin, help_bin,
+    use_sec=False
 ):
     # Remove and copy SE.COM
-    subprocess.run(
-        target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
+    target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
     subprocess.run(
         [cpmrm_bin, "-f", "wbw_hd1k_0", img_file, target_cpm],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
@@ -129,13 +129,15 @@ def setup_disk_files(
 
 def test_help_screen_centering(use_sec=False):
     print("[*] Starting Bug 2.19 Help Screen Centering Test...")
+    cmd_name = b"sec" if use_sec else b"se"
     (
         repo_root, emu_bin, rom_file, img_file, se_bin, help_bin,
         cpmcp_bin, cpmrm_bin
-    ) = find_paths()
+    ) = find_paths(use_sec=use_sec)
 
     setup_disk_files(
-        repo_root, cpmcp_bin, cpmrm_bin, img_file, se_bin, help_bin
+        repo_root, cpmcp_bin, cpmrm_bin, img_file, se_bin, help_bin,
+        use_sec=use_sec
     )
 
     master, slave = os.openpty()

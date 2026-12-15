@@ -96,7 +96,8 @@ def drain_all(master_fd, timeout=0.2):
 
 
 def setup_disk_files(
-    repo_root, cpmcp_bin, cpmrm_bin, img_file, se_bin, cfg_file, big_file
+    repo_root, cpmcp_bin, cpmrm_bin, img_file, se_bin, cfg_file, big_file,
+    use_sec=False
 ):
     # Remove old files
     for fn in ["SE.COM", "SE.CFG", "BIG350.TXT", "$$$SE$$$.SWP"]:
@@ -105,8 +106,7 @@ def setup_disk_files(
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
     # Inject SE.COM, SE.CFG, BIG350.TXT
-    subprocess.run(
-        target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
+    target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
     subprocess.run(
         [cpmcp_bin, "-f", "wbw_hd1k_0", img_file, se_bin, target_cpm],
         check=True
@@ -143,7 +143,8 @@ def test_truncated_save_blocked_popup(use_sec=False):
     orig_size = os.path.getsize(big_tmp)
 
     setup_disk_files(
-        repo_root, cpmcp_bin, cpmrm_bin, img_file, se_bin, cfg_tmp, big_tmp
+        repo_root, cpmcp_bin, cpmrm_bin, img_file, se_bin, cfg_tmp, big_tmp,
+        use_sec=use_sec
     )
     if os.path.exists(cfg_tmp):
         os.remove(cfg_tmp)
@@ -210,7 +211,7 @@ def test_truncated_save_blocked_popup(use_sec=False):
         assert b"| File exceeded capacity and has been truncated. |" in out, (
             f"Missing pop-up msg1: {out}"
         )
-        assert b"| Save is disabled to protect data on disk.      |" in out, (
+        assert b"|   Save is disabled to protect data on disk.    |" in out, (
             f"Missing pop-up msg2: {out}"
         )
         assert b"|           Press any key to continue            |" in out, (
