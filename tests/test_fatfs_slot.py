@@ -289,20 +289,42 @@ def run_fatfs_slot_test(use_sec=False):
               "(Multi-Bank Far RAM allocation).", flush=True)
         drain_all(master)
 
-        m = re.search(rb"\[([0-7])\]\s+FATFS", out_load)
+        m = re.search(rb"\[0?([0-7])\]\s+FATFS", out_load)
         slot_digit = m.group(1).decode("ascii") if m else "4"
         slot_bytes = slot_digit.encode("ascii")
+        slot_marker = f">[0{slot_digit}]".encode("ascii")
 
-        # 5. Verify Slot (FATFS) is selected
+        # 5. Ensure Slot (FATFS) is selected and toggled to RESIDENT mode
+        if slot_marker not in out_load:
+            ok_sel, _ = read_until(master, slot_marker, timeout=1.5)
+            if not ok_sel:
+                for _ in range(int(slot_digit)):
+                    os.write(master, b"\x1b[B")
+                    time.sleep(0.15)
+                read_until(master, slot_marker, timeout=3.0)
         print(f"[+] Slot {slot_digit} (FATFS) is selected.", flush=True)
-        read_until(master, f">[{slot_digit}]".encode("ascii"), timeout=4.0)
+        drain_all(master)
+
+        # Newly loaded slots default to DYNAMIC; toggle 'm' to pin RESIDENT
+        time.sleep(0.2)
+        os.write(master, b"m")
+        ok_res, out_res = read_until(master, b"[Down]=Select", timeout=25.0)
+        if not ok_res or b"[RESIDENT]" not in out_res:
+            ok_res2, out_res2 = read_until(master, b"[RESIDENT]", timeout=5.0)
+            out_res += out_res2
+            if b"[RESIDENT]" not in out_res:
+                print(f"[-] Failed to toggle FATFS to RESIDENT mode. "
+                      f"Buffer: {repr(out_res[-300:])}", flush=True)
+                return False
+        print(f"[+] Slot {slot_digit} (FATFS) pinned in RESIDENT 32KB Far "
+              "RAM.", flush=True)
         drain_all(master)
 
         # 6. Test Action 1: About Dialog ('a')
         time.sleep(0.3)
         os.write(master, b"a")
         ok, out_about = read_until(
-            master, b"Press any key to continue", timeout=6.0
+            master, b"Press any key to continue", timeout=15.0
         )
         if not ok or b"FAT Filesystem Plugin" not in out_about:
             print(f"[-] About dialog check failed. "
@@ -461,11 +483,15 @@ def run_fatfs_slot_test(use_sec=False):
         print(f"[*] Step 10: Unloading FATFS slot {slot_digit}...", flush=True)
         time.sleep(0.3)
         os.write(master, slot_bytes)
-        read_until(master, f"Unload Slot {slot_digit}?".encode("ascii"),
-                   timeout=4.0)
+        ok_un, _ = read_until(
+            master, f"Unload Slot 0{slot_digit}?".encode("ascii"),
+            timeout=6.0
+        )
+        if not ok_un:
+            read_until(master, b"Unload Slot", timeout=2.0)
         time.sleep(0.1)
         os.write(master, b"y")
-        ok, out_u = read_until(master, b"(empty slot)", timeout=6.0)
+        ok, out_u = read_until(master, b"(empty slot)", timeout=8.0)
         if not ok:
             print(f"[-] Step 10: Failed to unload FATFS slot. "
                   f"Buffer: {repr(out_u[-300:])}", flush=True)

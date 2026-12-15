@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-test_markdown_fat_save.py - Verify saving rendered Markdown to FAT volume (U2:)
+test_markdown_fat_save.py - Verify saving rendered Markdown to FAT volume (U4:)
 
 Validates:
-  Scenario B: Save rendered markdown after directory navigation (U2:\\r).
-  Scenario A: Launch SE directly with file on SD card (se U2:TESTA.MD) and save.
+  Scenario B: Save rendered markdown after directory navigation (U4:\\r).
+  Scenario A: Launch SE directly with file on SD card (se U4:TESTA.MD) and save.
 """
 
 import os
@@ -25,7 +25,17 @@ def find_paths():
     rom_file = os.path.join(
         workspace_root, "tools", "romwbw_src", "Binary", "RC2014_std.rom"
     )
-    img_file = os.path.join(repo_root, "disks", "hd1k_combo.img")
+    golden_img = os.path.join(
+        workspace_root, "tools", "romwbw_src", "Binary", "hd1k_combo.img"
+    )
+    img_dir = os.path.join(repo_root, "disks")
+    img_file = os.path.join(img_dir, "hd1k_combo.img")
+    if not os.path.isfile(img_file):
+        os.makedirs(img_dir, exist_ok=True)
+        subprocess.run(
+            ["cp", "--sparse=always", golden_img, img_file], check=True
+        )
+        os.chmod(img_file, 0o644)
     cpmcp = os.path.join(
         workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmcp"
     )
@@ -144,7 +154,7 @@ def main():
     t_start = time.time()
     emu_bin, rom_file, img_file, cpmcp, cpmrm, repo_root = find_paths()
 
-    # Format FAT partition on slice 2 (unit 2)
+    # Format FAT partition on SD0 (HBIOS unit 4 on RC2014_std.rom)
     ensure_fat_partition(img_file)
 
     # Prepare README.MD test file
@@ -164,8 +174,8 @@ def main():
     cfg_path = os.path.join(repo_root, "disks", "TEST_FAT_MD.CFG")
     with open(cfg_path, "wb") as f:
         f.write(
-            b"SLOT0=MARKDOWN.PRL\r\n"
-            b"SLOT1=FATFS.PRL\r\n"
+            b"SLOT0=MARKDOWN.PRL,RESIDENT\r\n"
+            b"SLOT1=FATFS.PRL,RESIDENT\r\n"
             b"SLOT2=\r\n"
             b"SLOT3=\r\n"
             b"SLOT4=\r\n"
@@ -221,7 +231,7 @@ def main():
         print("[+] Step 1: Booted to Drive C> successfully.", flush=True)
 
         # ---------------------------------------------------------------------
-        # Scenario B: Directory navigation (U2:\r) in Save As dialog
+        # Scenario B: Directory navigation (U4:\r) in Save As dialog
         # ---------------------------------------------------------------------
         print("[*] Step 2: Launching SE.COM with README.MD...", flush=True)
         time.sleep(0.3)
@@ -263,46 +273,48 @@ def main():
             print(f"[-] Step 4: Save dialog not displayed. "
                   f"Buffer: {repr(buf[-300:])}", flush=True)
             return 1
-        ok_fn, buf_fn = read_until(master, b"README.TXT", timeout=8.0)
-        if not ok_fn:
-            print(f"[-] Step 4: Prefill missing. Buffer: {repr(buf_fn[-300:])}",
-                  flush=True)
-            return 1
+        if b"README.TXT" not in buf:
+            ok_fn, buf_fn = read_until(master, b"README.TXT", timeout=8.0)
+            buf += buf_fn
+            if not ok_fn and b"README.TXT" not in buf:
+                print(f"[-] Step 4: Prefill missing. "
+                      f"Buffer: {repr(buf[-300:])}", flush=True)
+                return 1
         time.sleep(0.3)
         drain_all(master)
         print("[+] Step 4: Save dialog displayed with prefill.", flush=True)
 
-        print("[*] Step 5: Navigating to U2: volume root in Save dialog...",
+        print("[*] Step 5: Navigating to U4: volume root in Save dialog...",
               flush=True)
         for _ in range(16):
             os.write(master, b"\x08")
             time.sleep(0.02)
         time.sleep(0.2)
-        os.write(master, b"U2:\r")
+        os.write(master, b"U4:\r")
         ok, buf = read_until(master, b"Enter filename to save:", timeout=15.0)
         if not ok:
-            print(f"[-] Step 5: Failed to refresh on U2:. "
+            print(f"[-] Step 5: Failed to refresh on U4:. "
                   f"Buffer: {repr(buf[-300:])}", flush=True)
             return 1
         time.sleep(0.5)
         drain_all(master)
-        print("[+] Step 5: Navigated to U2: volume root successfully.",
+        print("[+] Step 5: Navigated to U4: volume root successfully.",
               flush=True)
 
-        print("[*] Step 6: Saving rendered markdown to U2:README.TXT...",
+        print("[*] Step 6: Saving rendered markdown to U4:README.TXT...",
               flush=True)
         for _ in range(16):
             os.write(master, b"\x08")
             time.sleep(0.02)
         time.sleep(0.2)
-        os.write(master, b"U2:README.TXT\r")
+        os.write(master, b"U4:README.TXT\r")
         ok, buf = read_until(master, b"^K: Help screen", timeout=20.0)
         if not ok:
             print(f"[-] Step 6: Viewer not restored after save. "
                   f"Buffer: {repr(buf[-300:])}", flush=True)
             return 1
         drain_all(master)
-        print("[+] Step 6: Saved to U2:README.TXT and viewer screen restored.",
+        print("[+] Step 6: Saved to U4:README.TXT and viewer screen restored.",
               flush=True)
 
         print("[*] Step 7: Returning from Markdown viewer to editor mode...",
@@ -328,7 +340,7 @@ def main():
         drain_all(master)
         print("[+] Step 8: Returned to CP/M prompt successfully.", flush=True)
 
-        print("[*] Step 9: Verifying U2:README.TXT on FAT partition...",
+        print("[*] Step 9: Verifying U4:README.TXT on FAT partition...",
               flush=True)
         part_offset = 1050624 * 512
         with open(img_file, "rb") as f:
@@ -350,11 +362,11 @@ def main():
                 print("[-] Step 9: Expected text missing from FAT file.",
                       flush=True)
                 return 1
-        print("[+] Step 9: Rendered Markdown on U2: verified with 100% "
+        print("[+] Step 9: Rendered Markdown on U4: verified with 100% "
               "fidelity.", flush=True)
 
         # ---------------------------------------------------------------------
-        # Scenario A: Launch SE directly with file on SD card (se U2:TESTA.MD)
+        # Scenario A: Launch SE directly with file on SD card (se U4:TESTA.MD)
         # ---------------------------------------------------------------------
         print("[*] Step 10: Injecting TESTA.MD onto FAT partition...",
               flush=True)
@@ -370,16 +382,16 @@ def main():
         print("[*] Step 11: Launching SE directly with file on SD card...",
               flush=True)
         time.sleep(0.3)
-        os.write(master, b"se U2:TESTA.MD\r")
+        os.write(master, b"se U4:TESTA.MD\r")
         ok, buf = read_until(master, b"^K: Editor keys", timeout=30.0)
-        if not ok or b"U2:TESTA.MD" not in buf:
-            print(f"[-] Step 11: Failed to open U2:TESTA.MD. "
+        if not ok or b"U4:TESTA.MD" not in buf:
+            print(f"[-] Step 11: Failed to open U4:TESTA.MD. "
                   f"Buffer: {repr(buf[-300:])}", flush=True)
             return 1
         drain_all(master)
-        print("[+] Step 11: Opened U2:TESTA.MD in editor mode.", flush=True)
+        print("[+] Step 11: Opened U4:TESTA.MD in editor mode.", flush=True)
 
-        print("[*] Step 12: Entering Markdown viewer mode for U2:TESTA.MD...",
+        print("[*] Step 12: Entering Markdown viewer mode for U4:TESTA.MD...",
               flush=True)
         time.sleep(0.3)
         os.write(master, b"\x10")
@@ -390,16 +402,16 @@ def main():
             return 1
         time.sleep(0.3)
         os.write(master, b"0\r")
-        ok, buf = read_until(master, b"U2:TESTA.MD#", timeout=15.0)
+        ok, buf = read_until(master, b"U4:TESTA.MD#", timeout=15.0)
         if not ok:
-            print(f"[-] Step 12: Markdown viewer missing U2:TESTA.MD# marker. "
+            print(f"[-] Step 12: Markdown viewer missing U4:TESTA.MD# marker. "
                   f"Buffer: {repr(buf[-300:])}", flush=True)
             return 1
         drain_all(master)
-        print("[+] Step 12: Entered Markdown viewer with U2:TESTA.MD# marker.",
+        print("[+] Step 12: Entered Markdown viewer with U4:TESTA.MD# marker.",
               flush=True)
 
-        print("[*] Step 13: Verifying U2:TESTA.TXT prefill in Save dialog...",
+        print("[*] Step 13: Verifying U4:TESTA.TXT prefill in Save dialog...",
               flush=True)
         time.sleep(0.3)
         os.write(master, b"\x13")
@@ -408,13 +420,15 @@ def main():
             print(f"[-] Step 13: Save dialog not displayed. "
                   f"Buffer: {repr(buf[-300:])}", flush=True)
             return 1
-        ok_pre, buf_pre = read_until(master, b"U2:TESTA.TXT", timeout=8.0)
-        if not ok_pre:
-            print(f"[-] Step 13: Prefill U2:TESTA.TXT missing. "
-                  f"Buffer: {repr(buf_pre[-300:])}", flush=True)
-            return 1
+        if b"U4:TESTA.TXT" not in buf:
+            ok_pre, buf_pre = read_until(master, b"U4:TESTA.TXT", timeout=8.0)
+            buf += buf_pre
+            if not ok_pre and b"U4:TESTA.TXT" not in buf:
+                print(f"[-] Step 13: Prefill U4:TESTA.TXT missing. "
+                      f"Buffer: {repr(buf[-300:])}", flush=True)
+                return 1
         drain_all(master)
-        print("[+] Step 13: Save dialog prefilled with U2:TESTA.TXT.",
+        print("[+] Step 13: Save dialog prefilled with U4:TESTA.TXT.",
               flush=True)
 
         print("[*] Step 14: Confirming save of rendered markdown...",
@@ -453,7 +467,7 @@ def main():
         drain_all(master)
         print("[+] Step 16: Returned to CP/M prompt successfully.", flush=True)
 
-        print("[*] Step 17: Verifying U2:TESTA.TXT on FAT partition...",
+        print("[*] Step 17: Verifying U4:TESTA.TXT on FAT partition...",
               flush=True)
         with open(img_file, "rb") as f:
             f.seek(part_offset + 400 * 512)
@@ -474,7 +488,7 @@ def main():
                 print("[-] Step 17: Expected text missing from FAT file.",
                       flush=True)
                 return 1
-        print("[+] Step 17: Rendered Markdown on U2:TESTA.TXT verified "
+        print("[+] Step 17: Rendered Markdown on U4:TESTA.TXT verified "
               "with 100% fidelity.", flush=True)
 
         elapsed = time.time() - t_start
@@ -487,6 +501,8 @@ def main():
         proc.kill()
         if os.path.exists(readme_path):
             os.remove(readme_path)
+        if os.path.exists(cfg_path):
+            os.remove(cfg_path)
         orig_cfg = os.path.join(repo_root, "plugins", "PLUGIN.CFG")
         if os.path.exists(orig_cfg):
             for fmt in ["wbw_hd1k_0", "wbw_hd1k_3"]:
