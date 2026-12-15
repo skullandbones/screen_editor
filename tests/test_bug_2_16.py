@@ -103,7 +103,7 @@ def setup_disk_files(
     )
 
     # Ensure 2.TXT exists on user 0
-    two_path = os.path.join(repo_root, "2.TXT")
+    two_path = os.path.join(repo_root, "examples", "2.TXT")
     if not os.path.isfile(two_path):
         with open(two_path, "w", encoding="ascii") as f:
             f.write("Line 1 of 2.TXT\r\nLine 2 of 2.TXT\r\n")

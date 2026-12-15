@@ -91,7 +91,7 @@ def main(use_sec=False):
         f.write("LINES=16K\r\n")
 
     try:
-        two_txt = os.path.join(repo_root, "2.TXT")
+        two_txt = os.path.join(repo_root, "examples", "2.TXT")
         injections = [
             ("PLUGIN.CFG", plug_cfg),
             ("SE.CFG", se_cfg),

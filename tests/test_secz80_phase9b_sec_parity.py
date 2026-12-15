@@ -415,7 +415,10 @@ def main() -> int:
         stage(cpmrm, cpmcp, img, os.path.join(REPO_ROOT, "SEC.COM"), "SEC.COM")
         stage(cpmrm, cpmcp, img, builds["O1"][0], "SECCZ1.COM")
         stage(cpmrm, cpmcp, img, builds["HOT"][0], "SECCZH.COM")
-        stage(cpmrm, cpmcp, img, os.path.join(REPO_ROOT, "30.TXT"), "30.TXT")
+        stage(
+            cpmrm, cpmcp, img,
+            os.path.join(REPO_ROOT, "examples", "30.TXT"), "30.TXT",
+        )
         for stale in ("P9BOUT.TXT", "SE.CFG"):
             subprocess.run([cpmrm, "-f", "wbw_hd1k_0", img, f"0:{stale}"],
                            stdout=subprocess.DEVNULL,
