@@ -88,7 +88,7 @@ MAX_FILES	EQU	128
 ALL_MAX_FILES	EQU	384
 MAX_UNSYNC_TAGS	EQU	32
 EDIT_MAX_LEN	EQU	220
-HIST_MAX	EQU	10
+HIST_MAX	EQU	6
 HIST_STRIDE	EQU	224
 CME_MAX_LINES	EQU	48
 CME_STRIDE	EQU	80
@@ -173,6 +173,8 @@ DISPATCH_CMD:
 	JP	Z,HANDLE_HELP
 	CALL	CHECK_CMD_VER
 	JP	Z,HANDLE_VER
+	CALL	CHECK_CMD_ENC
+	JP	Z,HANDLE_ENCRYPT
 
 	; Load ACTIVE= tag from local CONFIG.GIT if no @TAG override
 	LD	A,(ACTIVE_TAG)
@@ -237,6 +239,7 @@ ST_DO_PROBE:
 ST_MARK_RDY:
 	LD	A,1
 	LD	(HOST_READY),A
+	CALL	NEGOTIATE_IO_ENC
 	CALL	SEND_CUR_DU
 ST_AUTH_OK:
 
@@ -2253,6 +2256,221 @@ HU_CP_DONE:
 	LD	DE,BASE_TAG
 	CALL	COPY_STR_Z
 	JP	CMD_DONE
+
+;------------------------------------------------------------------------------
+; Built-in: GIT ENCRYPT [ON|OFF] (offline, persistent in CONFIG.GIT)
+; Default (ENCRYPT=0 or absent): only login/probe/logout use FMT=0x82; data
+; RPCs (0x21..0x29) use fast-plain FMT=0x80/0x81 once authorized via sub=3.
+;------------------------------------------------------------------------------
+HANDLE_ENCRYPT:
+	LD	HL,(CMD_PTR)
+	CALL	SKIP_WORD
+	CALL	SKIP_SPACES
+	LD	A,(HL)
+	OR	A
+	JR	NZ,HE_HAS_ARG
+	CALL	LOAD_CONFIG_ENCRYPT
+	JP	HE_PRINT_CUR
+HE_HAS_ARG:
+	PUSH	HL
+	LD	DE,KW_ON
+	CALL	MATCH_WORD
+	POP	HL
+	JR	Z,HE_SET_ON
+	PUSH	HL
+	LD	DE,KW_OFF
+	CALL	MATCH_WORD
+	POP	HL
+	JR	Z,HE_SET_OFF
+	LD	DE,MSG_ENC_USE
+	CALL	PRINT_Z
+	JP	CMD_DONE
+HE_SET_ON:
+	LD	A,1
+	JR	HE_WRITE_CFG
+HE_SET_OFF:
+	XOR	A
+HE_WRITE_CFG:
+	LD	(CFG_ENCRYPT),A
+	; Load existing CONFIG.GIT if present (empty TEXT_BUF if missing)
+	CALL	READ_CFG_INTO_BUF
+	JR	NC,HE_OPEN_TMP
+	XOR	A
+	LD	(TEXT_BUF),A
+HE_OPEN_TMP:
+	XOR	A
+	LD	(FILE_IS_BIN),A
+	LD	(WROTE_ACTIVE),A	; Reuse flag: wrote ENCRYPT= line
+	LD	HL,FCB_CFG_GIT
+	LD	(TARGET_FCB_PTR),HL
+	CALL	OPEN_TMP_WRITE
+	JR	NC,HE_COPY_GO
+	LD	DE,MSG_CFG_WERR
+	CALL	PRINT_Z
+	JP	CMD_DONE
+HE_COPY_GO:
+	LD	HL,TEXT_BUF
+HE_CP_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,HE_CP_TAIL
+	; If line starts with ENCRYPT=, replace first & drop duplicates
+	LD	DE,KW_ENCRYPT_EQ
+	PUSH	HL
+	CALL	MATCH_PREFIX
+	POP	HL
+	JR	NZ,HE_CP_CHK_ACT
+	LD	A,(WROTE_ACTIVE)
+	OR	A
+	JR	NZ,HE_CP_SKP
+	PUSH	HL
+	CALL	WRITE_ENCRYPT_LINE
+	POP	HL
+	LD	A,1
+	LD	(WROTE_ACTIVE),A
+HE_CP_SKP:
+	CALL	ADVANCE_NEXT_LINE
+	JR	HE_CP_LP
+HE_CP_CHK_ACT:
+	; Copy line verbatim; if it was ACTIVE=, emit ENCRYPT= right after
+	LD	DE,KW_ACTIVE
+	PUSH	HL
+	CALL	MATCH_PREFIX
+	POP	HL
+	LD	A,0
+	JR	NZ,HE_CP_VERB
+	LD	A,1
+HE_CP_VERB:
+	PUSH	AF
+HE_CP_CH:
+	LD	A,(HL)
+	OR	A
+	JR	Z,HE_CP_CH_DN
+	INC	HL
+	CALL	WRITE_TMP_BYTE
+	CP	0AH
+	JR	NZ,HE_CP_CH
+HE_CP_CH_DN:
+	POP	AF
+	OR	A
+	JR	Z,HE_CP_LP
+	LD	A,(WROTE_ACTIVE)
+	OR	A
+	JR	NZ,HE_CP_LP
+	PUSH	HL
+	CALL	WRITE_ENCRYPT_LINE
+	POP	HL
+	LD	A,1
+	LD	(WROTE_ACTIVE),A
+	JR	HE_CP_LP
+HE_CP_TAIL:
+	LD	A,(WROTE_ACTIVE)
+	OR	A
+	JR	NZ,HE_COMMIT
+	CALL	WRITE_ENCRYPT_LINE
+HE_COMMIT:
+	CALL	CLOSE_AND_COMMIT_TMP
+	; If already authenticated (e.g. inside GIT -I), sync live host mode
+	LD	A,(HOST_READY)
+	OR	A
+	CALL	NZ,NEGOTIATE_IO_ENC
+HE_PRINT_CUR:
+	LD	A,(CFG_ENCRYPT)
+	OR	A
+	LD	DE,MSG_ENC_OFF
+	JR	Z,HE_PR_DO
+	LD	DE,MSG_ENC_ON
+HE_PR_DO:
+	CALL	PRINT_Z
+	JP	CMD_DONE
+
+WRITE_ENCRYPT_LINE:
+	LD	HL,KW_ENCRYPT_EQ
+WEL_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,WEL_VAL
+	CALL	WRITE_TMP_BYTE
+	INC	HL
+	JR	WEL_LP
+WEL_VAL:
+	LD	A,(CFG_ENCRYPT)
+	OR	A
+	LD	A,'0'
+	JR	Z,WEL_D
+	LD	A,'1'
+WEL_D:
+	CALL	WRITE_TMP_BYTE
+	LD	A,0DH
+	CALL	WRITE_TMP_BYTE
+	LD	A,0AH
+	JP	WRITE_TMP_BYTE
+
+;------------------------------------------------------------------------------
+; LOAD_CONFIG_ENCRYPT: Reads ENCRYPT=0|1 from CONFIG.GIT -> (CFG_ENCRYPT).
+; Defaults to 0 (login-only encryption) if CONFIG.GIT or ENCRYPT= is absent.
+;------------------------------------------------------------------------------
+LOAD_CONFIG_ENCRYPT:
+	XOR	A
+	LD	(CFG_ENCRYPT),A
+	CALL	READ_CFG_INTO_BUF
+	RET	C
+	LD	HL,TEXT_BUF
+LCE_LP:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	LD	DE,KW_ENCRYPT_EQ
+	PUSH	HL
+	CALL	MATCH_PREFIX
+	POP	HL
+	JR	Z,LCE_FOUND
+	CALL	ADVANCE_NEXT_LINE
+	JR	LCE_LP
+LCE_FOUND:
+	LD	DE,8			; len("ENCRYPT=")
+	ADD	HL,DE
+	LD	A,(HL)
+	CP	'1'
+	RET	NZ
+	LD	A,1
+	LD	(CFG_ENCRYPT),A
+	RET
+
+;------------------------------------------------------------------------------
+; NEGOTIATE_IO_ENC: After encrypted login/resume, sends encrypted FNC_GIT_PROBE
+; sub=4 [4, sess_id, CFG_ENCRYPT] to authorize fast-plain (0) or full enc (1).
+;------------------------------------------------------------------------------
+NEGOTIATE_IO_ENC:
+	XOR	A
+	LD	(GIT_FAST_PLAIN),A
+	LD	A,(SEC_ACTIVE)
+	OR	A
+	RET	Z
+	CALL	LOAD_CONFIG_ENCRYPT
+	LD	HL,PKT_BUF
+	LD	(HL),4			; sub = 4 SET_IO_MODE
+	INC	HL
+	LD	A,(SESS_ID)
+	LD	(HL),A
+	INC	HL
+	LD	A,(CFG_ENCRYPT)
+	LD	(HL),A
+	LD	A,3
+	LD	(RPC_LEN),A
+	LD	A,FNC_GIT_PROBE
+	LD	(RPC_FNC),A
+	CALL	DO_RPC			; Always FMT=0x82 (0x20 < 0x21)
+	RET	C
+	LD	A,(PKT_BUF)
+	OR	A
+	RET	NZ			; Older host -> stay fully encrypted
+	LD	A,(PKT_BUF+1)
+	OR	A
+	RET	NZ			; Host confirmed ENCRYPT=1
+	LD	A,1
+	LD	(GIT_FAST_PLAIN),A
+	RET
 
 ;------------------------------------------------------------------------------
 ; Built-in: GIT UNTRACKED [--CLEAN [--DRY-RUN] [--YES|-Y] [--TOOLS]] (offline)
@@ -5275,6 +5493,10 @@ CHECK_CMD_HELP:
 CHECK_CMD_VER:
 	LD	HL,(CMD_PTR)
 	LD	DE,KW_VER
+	JR	MATCH_WORD
+CHECK_CMD_ENC:
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_ENCRYPT
 	JR	MATCH_WORD
 CHECK_CMD_ADD:
 	LD	HL,(CMD_PTR)
@@ -10982,6 +11204,13 @@ DO_RPC:
 	LD	A,(SEC_ACTIVE)
 	OR	A
 	JR	Z,DR_PLAIN
+	LD	A,(GIT_FAST_PLAIN)
+	OR	A
+	JR	Z,DR_ENC
+	LD	A,(RPC_FNC)
+	CP	FNC_GIT_PROBE + 1	; 0x21..0x29 -> fast-plain I/O
+	JR	NC,DR_PLAIN
+DR_ENC:
 	; Encrypt & MAC (RPC_FNC, PKT_BUF, RPC_LEN) into SEC_WIRE_BUF
 	LD	A,(RPC_LEN)
 	LD	B,A
@@ -11478,6 +11707,8 @@ KW_HELP:	DB	"HELP",0
 KW_DASH_H:	DB	"-H",0
 KW_D_HELP:	DB	"--HELP",0
 KW_VER:		DB	"VER",0
+KW_ENCRYPT:	DB	"ENCRYPT",0
+KW_ENCRYPT_EQ:	DB	"ENCRYPT=",0
 KW_QMARK:	DB	"?",0
 KW_PAGER:	DB	"PAGER",0
 KW_ON:		DB	"ON",0
@@ -11579,6 +11810,11 @@ TBL_BIN_EXTS:	DB	"COMPRLOVLOBJLIBBINRELSYSSPRNEXDAT",0
 
 MSG_VER_PFX:	DB	"CP/NET-GIT ",0
 MSG_GIT_VER_P:	DB	"GIT.COM ",0
+MSG_ENC_USE:	DB	"Usage: GIT ENCRYPT [ON|OFF]",0DH,0AH,0
+MSG_ENC_OFF:	DB	"CP/NET-GIT data encryption: OFF "
+		DB	"(login-only)",0DH,0AH,0
+MSG_ENC_ON:	DB	"CP/NET-GIT data encryption: ON "
+		DB	"(full FMT=0x82)",0DH,0AH,0
 MSG_USAGE:	DB	" - GIT.COM Commands:",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] <cmd> [args]",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] -I  (interactive, "
@@ -11594,8 +11830,9 @@ MSG_USAGE:	DB	" - GIT.COM Commands:",0DH,0AH
 		DB	"  GIT TRACKED [TAG] | GIT MODIFIED [TAG]",0DH,0AH
 		DB	"  GIT UNTRACKED [--CLEAN [opts]] | "
 		DB	"GIT UNSYNC <TAG|--ALL>",0DH,0AH
-		DB	"  GIT [@TAG] [--TOOLS] SYNC | LOGOUT | VER | HELP"
-		DB	0DH,0AH,0
+		DB	"  GIT [@TAG] [--TOOLS] SYNC | ENCRYPT [ON|OFF]"
+		DB	0DH,0AH
+		DB	"  GIT LOGOUT | VER | HELP",0DH,0AH,0
 MSG_STD_HELP:	DB	0DH,0AH,"--- Standard Git Help ---",0DH,0AH,0
 MSG_INTER_BAN:	DB	"CP/NET-GIT interactive (case-sensitive; "
 		DB	"arrows/edit; blank Enter/ESC quits)",0DH,0AH,0
@@ -11609,8 +11846,9 @@ MSG_INTER_HELP:	DB	"GIT.COM commands (exact case preserved):",0DH,0AH
 		DB	"  repos [TAG] | use TAG | tracked [TAG]",0DH,0AH
 		DB	"  modified [TAG] | untracked [--clean] | "
 		DB	"unsync <TAG|--ALL>",0DH,0AH
-		DB	"  sync | pager [on|off] | logout | ver | help"
+		DB	"  sync | encrypt [on|off] | pager [on|off]"
 		DB	0DH,0AH
+		DB	"  logout | ver | help",0DH,0AH
 		DB	"  commit [--amend] | tag -a | revert | merge "
 		DB	"(built-in editor)",0DH,0AH
 		DB	"Standard Git examples (Enter/ESC quits):",0DH,0AH
@@ -11814,6 +12052,8 @@ RPC_FNC:	DB	0
 RPC_LEN:	DB	0
 RX_LEN:		DB	0
 TX_FMT:		DB	0
+CFG_ENCRYPT:	DB	0
+GIT_FAST_PLAIN:	DB	0
 TX_FNC:		DB	0
 TX_LEN:		DB	0
 TX_PTR:		DW	0

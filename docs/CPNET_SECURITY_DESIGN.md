@@ -283,21 +283,29 @@ sessions responsive without weakening wire security:
        `<= 255` B frame limit) or `104` bytes in resident CP/NET BDOS 66/67
        mode (128 B DMA ceiling). Combined with RLE, a `120x40` `vi` redraw
        drops from ~50 RPCs down to ~3 RPCs.
-4. **Opt-In Fast Plain Terminal I/O After Mandatory Encrypted Login**:
-   - Login, X25519 key exchange, `FNC_TERM_AUTH`, `FNC_TERM_OPEN`, and all
-     `CP/NET-GIT` RPCs remain **strictly encrypted (`FMT=0x82/0x83`)** —
-     credentials are never transmitted in plaintext.
-   - In the `TERM.PRL` Tier 2 Login Modal, the `I/O` field defaults to
+4. **Opt-In Fast Plain I/O After Mandatory Encrypted Login**:
+   - Login, X25519 key exchange, `FNC_TERM_AUTH`, `FNC_TERM_OPEN`,
+     `FNC_GIT_PROBE` (resume/logout/mode negotiation) remain **strictly
+     encrypted (`FMT=0x82/0x83`)** — credentials are never transmitted in
+     plaintext.
+   - **`TERM.PRL`**: In the Tier 2 Login Modal, the `I/O` field defaults to
      `[ Encrypted  ]`. Users on a physically trusted local serial link may
      opt-in by tabbing to `I/O` and pressing `Space` (`[ Fast Plain ]`), which
      sets `OPEN_FLAG_FAST_IO` (`0x02`) inside the encrypted `FNC_TERM_OPEN`.
-   - When authorized inside encrypted `FNC_TERM_OPEN`, the host permits
-     unencrypted `FMT=0x80/0x81` strictly for `FNC_TERM_IO` (`0x14`),
-     `FNC_TERM_RESIZE` (`0x15`), and `FNC_TERM_CLOSE` (`0x16`) matching that
-     exact authenticated `(sid, session_id)` — delivering raw 115,200 baud
-     wire speed (~60 ms full `vi` screen redraw, ~8 KB/s bulk dumps). Logout
-     or disconnect immediately revokes fast-plain mode and requires fresh
-     encrypted keyex/login.
+     When authorized, the host permits unencrypted `FMT=0x80/0x81` strictly
+     for `FNC_TERM_IO` (`0x14`), `FNC_TERM_RESIZE` (`0x15`), and
+     `FNC_TERM_CLOSE` (`0x16`) matching that exact `(sid, session_id)`.
+   - **`GIT.COM` Persistent `ENCRYPT=0|1` (`CONFIG.GIT`)**:
+     - Defaults to `ENCRYPT=0` (login-only encryption: post-login `FNC_GIT_*`
+       RPCs `0x21..0x29` use fast-plain `FMT=0x80/0x81` after `GIT.COM`
+       authorizes `sub=4` inside encrypted `FNC_GIT_PROBE`).
+     - Users toggle the persistent setting offline with `GIT ENCRYPT ON`
+       (`ENCRYPT=1`, full `FMT=0x82/0x83` on every packet) or `GIT ENCRYPT OFF`
+       (`ENCRYPT=0`). `cpnet_git.py` preserves `ENCRYPT=` in synthesized
+       `CONFIG.GIT` and hard-rejects `FMT=0x80` for any unauthenticated or
+       non-authorized `(sid, session_id)`.
+   - Logout or disconnect immediately revokes fast-plain mode and requires
+     fresh encrypted keyex/login.
 5. **2 KB Console RX Ring Buffer & Paste Coalescing (`plugins/term.asm`)**:
    - `CON_RX_RING` (2,048 B in Far RAM BSS, overlaying handshake-only `QS_RAW`)
      actively drains RomWBW's ~32-byte UART RX queue via `PUMP_CON_RX` during

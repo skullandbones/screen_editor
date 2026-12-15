@@ -162,6 +162,11 @@ def main() -> int:
                 print(f"[-] Step 2: Offline GIT VER failed. "
                       f"Buffer: {repr(out_v)}", flush=True)
                 return 1
+            out_e0 = run_cmd(master, "GIT ENCRYPT")
+            if b"OFF (login-only)" not in out_e0 or b"Git user:" in out_e0:
+                print(f"[-] Step 2: Default GIT ENCRYPT OFF failed. "
+                      f"Buffer: {repr(out_e0)}", flush=True)
+                return 1
             out_r0 = run_cmd(master, "GIT REPOS")
             if b"CONFIG.GIT missing" not in out_r0 or b"Git user:" in out_r0:
                 print(f"[-] Step 2: Expected missing CONFIG.GIT for REPOS. "
@@ -279,6 +284,26 @@ def main() -> int:
                 return 1
             print("[+] Step 4: GIT USE switched active repo cleanly.",
                   flush=True)
+
+            print("[*] Step 4b: Testing offline GIT ENCRYPT ON / OFF...",
+                  flush=True)
+            out_eon = run_cmd(master, "GIT ENCRYPT ON")
+            if b"ON (full FMT=0x82)" not in out_eon:
+                print(f"[-] Step 4b: GIT ENCRYPT ON failed. "
+                      f"Buffer: {repr(out_eon)}", flush=True)
+                return 1
+            out_eq1 = run_cmd(master, "GIT ENCRYPT")
+            if b"ON (full FMT=0x82)" not in out_eq1:
+                print(f"[-] Step 4b: GIT ENCRYPT did not persist ON. "
+                      f"Buffer: {repr(out_eq1)}", flush=True)
+                return 1
+            out_eoff = run_cmd(master, "GIT ENCRYPT OFF")
+            if b"OFF (login-only)" not in out_eoff:
+                print(f"[-] Step 4b: GIT ENCRYPT OFF failed. "
+                      f"Buffer: {repr(out_eoff)}", flush=True)
+                return 1
+            print("[+] Step 4b: Offline GIT ENCRYPT ON/OFF persistence OK.",
+                  flush=True)
         finally:
             proc.terminate()
             try:
@@ -296,9 +321,14 @@ def main() -> int:
         )
         with open(out_cfg, "rb") as fp:
             got = fp.read().rstrip(b"\x1a")
-        if got != EXPECTED_AFTER_USE:
+        exp_with_enc = EXPECTED_AFTER_USE.replace(
+            b"ACTIVE=SE_DEMO\r\n",
+            b"ACTIVE=SE_DEMO\r\nENCRYPT=0\r\n",
+            1,
+        )
+        if got != exp_with_enc:
             print(f"[-] Step 5: Rewritten CONFIG.GIT mismatch!\n"
-                  f"  Expected: {repr(EXPECTED_AFTER_USE)}\n"
+                  f"  Expected: {repr(exp_with_enc)}\n"
                   f"  Got     : {repr(got)}", flush=True)
             return 1
         print("[+] Step 5: Rewritten CONFIG.GIT verified 100% byte-exact.",
