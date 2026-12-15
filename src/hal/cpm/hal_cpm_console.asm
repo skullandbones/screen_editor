@@ -284,19 +284,47 @@ PRINT_STR_DONE:
 	POP BC
 	RET
 
-; Emit char A, or (A & 7FH) spaces when bit 7 is set (0x81..0xFF).
+; Emit char A; 0x81..0xBF = (A & 3FH) spaces; 0xC0..0xFF = dict token.
 PUTC_RLE:
 	BIT 7,A
 	JP Z,PUTC
+	PUSH AF
 	PUSH BC
-	AND 7FH
+	CP 0C0H
+	JR NC,PUTC_RLE_TOK
+	AND 3FH
 	LD B,A
 	LD A,' '
 PUTC_RLE_SP:
 	CALL PUTC
 	DJNZ PUTC_RLE_SP
+PUTC_RLE_DONE:
 	POP BC
+	POP AF
 	RET
+PUTC_RLE_TOK:
+	PUSH HL
+	SUB 0C0H
+	LD B,A
+	LD HL,STR_RLE_DICT
+	OR A
+	JR Z,PUTC_RLE_EMIT
+PUTC_RLE_SKIP:
+	LD A,(HL)
+	INC HL
+	OR A
+	JR NZ,PUTC_RLE_SKIP
+	DJNZ PUTC_RLE_SKIP
+PUTC_RLE_EMIT:
+	LD A,(HL)
+	OR A
+	JR Z,PUTC_RLE_TOK_END
+	CALL PUTC
+	INC HL
+	JR PUTC_RLE_EMIT
+PUTC_RLE_TOK_END:
+	POP HL
+	JR PUTC_RLE_DONE
 
 ;------------------------------------------------------------------------------
 ; PUTC: Emit single character to console via direct BIOS CONOUT

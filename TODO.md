@@ -12426,27 +12426,40 @@ have been resolved and archived.
   `SE.COM` core into the 32 KB Far RAM `FATFS.PRL` binary.
   - Retain a lightweight 128-byte trampoline in `SE.COM`.
 
-### 3.6 Right-Size / Overlay Clipboard Buffers (+0.75 KB to +1.5 KB TPA)
-- [ ] Reduce `COPY_BLK_BUF` from 1,024 B to 256 B to match maximum line
-  length (+768 B).
-- [ ] Alternatively, overlay clipboard onto `LINE_STORAGE` during block
-  operations without using Far RAM (+1,536 B).
+### 3.6 ~~Overlay Clipboard Buffers (+0.75 KB to +1.5 KB TPA)~~ [DONE]
+- [x] Overlaid `COPY_BLK_BUF`, `COPY_TAIL_BUF`, and `COPY_SLOTS_BUF` onto
+  `ACTIVE_LINE_BUF` (1,024 B) in `src/se.asm`, `src/se_next.asm`, and
+  `src/se_next_cpm.asm` without requiring Far RAM.
 
-### 3.7 Consolidate Transient File Control Blocks (+144 B TPA)
-- [ ] Unify mutually exclusive FCBs (`DIR_TEMP_FCB`, `SHARED_TEMP_FCB`,
-  `INSERT_FCB`, `PLUGIN_FCB`) into a single 36-byte `SCRATCH_FCB`.
+### 3.7 ~~Consolidate Transient File Control Blocks (+144 B TPA)~~ [DONE]
+- [x] Consolidated `DIR_SEARCH_FCB`, `RAW_TEST_FCB`, `CFG_FCB`,
+  `COM_PROBE_FCB`, and `HIB_FCB` into `SHARED_TEMP_FCB` (`LINE_STORAGE+4608`),
+  and overlaid `DIR_TEMP_FCB` (`+4692`), `INSERT_FCB` (`+4892`), and
+  `PLUGIN_FCB` (`+4928`) onto the unused tail of `LINE_STORAGE` across
+  `src/se.asm`, `src/se_next.asm`, and `src/se_next_cpm.asm` (+72 B static
+  data reclaimed in final pass).
 
-### 3.8 Unify Modal Pop-up Message Buffers (+150 B TPA)
-- [ ] Share a single 64-byte `MODAL_MSG_BUF` across replace, block, and
-  plugin modal dialog formatters.
+### 3.8 ~~Unify Modal Pop-up Message Buffers (+150 B TPA)~~ [DONE]
+- [x] Unified `PROGRESS_FILENAME_STR`, `STR_POPUP_PROGRESS_FILE`,
+  `FNF_POPUP_MSG1`, `REPLACE_DONE_POPUP_MSG2`, `BLOCK_POPUP_LINE4_BUF`, and
+  `PLUGIN_POPUP_MSG_BUF` onto `SPLIT_LINE_TEMP + 449`.
 
 ### 3.9 Dynamic Working Cache Sizing for 80x24 Mode (+2.0 KB TPA)
 - [ ] Dynamically size `LINE_STORAGE` to 24 lines (3,072 B) when
   operating in 80x24 mode to recover +2,048 B of TPA headroom.
 
-### 3.10 Banked / Streamed Static UI Strings (+1.5 KB to +2.5 KB TPA)
-- [ ] Relocate static Help, About, and Memory screen strings to Far RAM
-  Bank 0 or stream on demand when displayed.
+### 3.10 ~~Static UI Strings~~ -> `PUTC_RLE` Dictionary (+1.5 KB TPA) [DONE]
+- [x] Extended `PUTC_RLE` across `hal_cpm_console.asm`,
+  `hal_nextcpm_console.asm`, and `hal_next_console.asm` to decode single-byte
+  phrase tokens (`0xC0..0xFF` -> `STR_RLE_DICT`) alongside existing space RLE
+  (`0x81..0xBF`), compressing 214 verified `PRINT_STR`-only UI strings in
+  `src/core/plugin_mgr.asm` with 100% byte-exact round-trip fidelity and zero
+  Far-RAM dependency.
+- [x] Combined with 3.7, `SE.COM` dropped from `47,360 B` (`BSS_END=0xD000`)
+  to `45,824 B` (`BSS_END=0xCA00`), reclaiming **+1,536 B (+1.50 KB)** real
+  TPA headroom (`+1,536 B` on Minimal 64K CP/M & Z-System; `+3,584 B` on
+  RomWBW RC2014; `SE_NEXT.COM` `BSS_END=0xC900` `+1,792 B`; `SE.NEX`
+  `BSS_END=0xF100` `+3,584 B`).
 
 ---
 

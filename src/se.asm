@@ -4193,7 +4193,6 @@ INSERT_LINE_HAD_CHARS:	DB	0
 ; 1 if currently in Save Changes Exit Prompt
 IS_EXIT_PROMPT:		DB	0
 REPLACE_ACTIVE:		DB	0	; 1 during active Search & Replace loop
-INSERT_FCB:		DS	36	; Dedicated FCB for block insert file
 INSERT_CUR_LEN:		DW	0	; Streaming insert current line length
 INSERT_NEW_CUR_COL:	DW	0	; Cursor column position after insert
 ; 1 while processing line 1 of inserted file
@@ -4447,6 +4446,9 @@ DIR_TEMP_FCB		EQU	LINE_STORAGE + 4692	; 36 bytes
 ; Common RAM BDOS DMA buffer (128B) and FCB (36B) for Far RAM plugins
 FAR_BDOS_DMA		EQU	LINE_STORAGE + 4728
 FAR_BDOS_FCB		EQU	LINE_STORAGE + 4856
+; Transient block-insert and plugin-load FCBs overlaid onto LINE_STORAGE tail
+INSERT_FCB		EQU	LINE_STORAGE + 4892
+PLUGIN_FCB		EQU	LINE_STORAGE + 4928
 
 ; Buffer size constants for line shifts and virtual memory swap
 LINE_SHIFT_BUF_SIZE EQU	256
