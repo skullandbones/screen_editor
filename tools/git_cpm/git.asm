@@ -171,6 +171,8 @@ DISPATCH_CMD:
 	JP	Z,HANDLE_UNSYNC
 	CALL	CHECK_CMD_HELP
 	JP	Z,HANDLE_HELP
+	CALL	CHECK_CMD_VER
+	JP	Z,HANDLE_VER
 
 	; Load ACTIVE= tag from local CONFIG.GIT if no @TAG override
 	LD	A,(ACTIVE_TAG)
@@ -4697,8 +4699,27 @@ WRITE_TMP_BYTE:
 	RET
 
 SHOW_USAGE:
-	LD	DE,MSG_USAGE
+	CALL	PRINT_USAGE_HDR
+	JP	CMD_DONE
+
+PRINT_USAGE_HDR:
+	LD	DE,MSG_VER_PFX
 	CALL	PRINT_Z
+	LD	DE,GIT_VER_STR
+	CALL	PRINT_Z
+	LD	DE,MSG_USAGE
+	JP	PRINT_Z
+
+;------------------------------------------------------------------------------
+; Built-in: GIT VER (offline)
+; Prints GIT.COM build version (v1.3.<rev>, commit hash, date) offline.
+;------------------------------------------------------------------------------
+HANDLE_VER:
+	LD	DE,MSG_GIT_VER_P
+	CALL	PRINT_Z
+	LD	DE,GIT_VER_STR
+	CALL	PRINT_Z
+	CALL	PRINT_CRLF
 	JP	CMD_DONE
 
 ;------------------------------------------------------------------------------
@@ -4714,8 +4735,7 @@ HANDLE_HELP:
 	LD	A,(HL)
 	OR	A
 	JR	NZ,HH_WITH_ARG
-	LD	DE,MSG_USAGE
-	CALL	PRINT_Z
+	CALL	PRINT_USAGE_HDR
 	LD	A,1
 	JR	HH_DO_HOST
 HH_WITH_ARG:
@@ -5251,6 +5271,10 @@ CHECK_CMD_HELP:
 	RET	Z
 	LD	HL,(CMD_PTR)
 	LD	DE,KW_D_HELP
+	JR	MATCH_WORD
+CHECK_CMD_VER:
+	LD	HL,(CMD_PTR)
+	LD	DE,KW_VER
 	JR	MATCH_WORD
 CHECK_CMD_ADD:
 	LD	HL,(CMD_PTR)
@@ -11453,6 +11477,7 @@ KW_QUIT:	DB	"QUIT",0
 KW_HELP:	DB	"HELP",0
 KW_DASH_H:	DB	"-H",0
 KW_D_HELP:	DB	"--HELP",0
+KW_VER:		DB	"VER",0
 KW_QMARK:	DB	"?",0
 KW_PAGER:	DB	"PAGER",0
 KW_ON:		DB	"ON",0
@@ -11552,7 +11577,9 @@ TBL_GIT_COM:	DB	"GIT     COM"
 TBL_TOOL_EXTS:	DB	"PRLOVL",0
 TBL_BIN_EXTS:	DB	"COMPRLOVLOBJLIBBINRELSYSSPRNEXDAT",0
 
-MSG_USAGE:	DB	"CP/NET-GIT v1.3 - GIT.COM Commands:",0DH,0AH
+MSG_VER_PFX:	DB	"CP/NET-GIT ",0
+MSG_GIT_VER_P:	DB	"GIT.COM ",0
+MSG_USAGE:	DB	" - GIT.COM Commands:",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] <cmd> [args]",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] -I  (interactive, "
 		DB	"case-sensitive)",0DH,0AH
@@ -11567,7 +11594,7 @@ MSG_USAGE:	DB	"CP/NET-GIT v1.3 - GIT.COM Commands:",0DH,0AH
 		DB	"  GIT TRACKED [TAG] | GIT MODIFIED [TAG]",0DH,0AH
 		DB	"  GIT UNTRACKED | GIT UNSYNC <TAG|--ALL> [opts]"
 		DB	0DH,0AH
-		DB	"  GIT [@TAG] [--TOOLS] SYNC | LOGOUT | HELP"
+		DB	"  GIT [@TAG] [--TOOLS] SYNC | LOGOUT | VER | HELP"
 		DB	0DH,0AH,0
 MSG_STD_HELP:	DB	0DH,0AH,"--- Standard Git Help ---",0DH,0AH,0
 MSG_INTER_BAN:	DB	"CP/NET-GIT interactive (case-sensitive; "
@@ -11898,6 +11925,7 @@ WT_TOK1:	DS	16,0
 WT_TOK2:	DS	8,0
 WT_BRANCH:	DS	36,0
 
+	INCLUDE	"git_version.inc"
 	INCLUDE	"../cpnet_crypto/cpnet_crypto.inc"
 
 ; Uninitialized scratch BSS (not emitted to GIT.COM on disk)

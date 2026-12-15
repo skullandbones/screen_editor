@@ -152,9 +152,15 @@ def main() -> int:
             return 1
         try:
             out_u = run_cmd(master, "GIT")
-            if b"GIT REPOS [TAG] | GIT USE <TAG>" not in out_u:
-                print(f"[-] Step 2: Usage missing REPOS/USE. "
+            if (b"CP/NET-GIT v1.3." not in out_u
+                    or b"GIT REPOS [TAG] | GIT USE <TAG>" not in out_u):
+                print(f"[-] Step 2: Usage missing version or REPOS/USE. "
                       f"Buffer: {repr(out_u)}", flush=True)
+                return 1
+            out_v = run_cmd(master, "GIT VER")
+            if b"GIT.COM v1.3." not in out_v or b"Git user:" in out_v:
+                print(f"[-] Step 2: Offline GIT VER failed. "
+                      f"Buffer: {repr(out_v)}", flush=True)
                 return 1
             out_r0 = run_cmd(master, "GIT REPOS")
             if b"CONFIG.GIT missing" not in out_r0 or b"Git user:" in out_r0:

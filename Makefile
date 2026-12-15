@@ -641,7 +641,9 @@ plugins:
 
 git-com: GIT.COM
 
-GIT.COM: tools/git_cpm/git.asm tools/cpnet_crypto/cpnet_crypto.inc
+GIT.COM: tools/git_cpm/git.asm tools/cpnet_crypto/cpnet_crypto.inc \
+         tools/git_cpm/gen_git_version.py
+	@python3 tools/git_cpm/gen_git_version.py
 	@echo "==> Assembling GIT.COM (CP/NET-GIT standalone utility)..."
 	$(Z80ASM) -b -o=GIT.COM tools/git_cpm/git.asm
 

@@ -58,6 +58,7 @@ ports/pascal/build/
 *.ovl
 plugins/plugin_versions.h
 plugins/plugin_versions.inc
+tools/git_cpm/git_version.inc
 plugins/ver_gen/
 
 # Emulator transient files and local configurations
