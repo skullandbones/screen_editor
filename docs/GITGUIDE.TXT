@@ -374,6 +374,9 @@ GIT.COM runs directly from the CP/M CCP prompt without loading SE.COM.
                                 Remove a linked host worktree (refuses primary)
     GIT SYNC                    Synchronize local drive with Linux host
     GIT LOGOUT                  Clear cached volatile session & log out host
+    GIT VER                     Print GIT.COM build version offline (also shown
+                                in the GIT / GIT HELP banner; GIT --VERSION
+                                prints host Linux Git version)
     GIT [@TAG] -I               Enter interactive case-sensitive REPL mode
                                 (alias: --INTERACTIVE); preserves exact case
                                 for branch names, URLs, and commit messages
