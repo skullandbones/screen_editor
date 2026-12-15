@@ -1510,7 +1510,10 @@ ECC_CHK_GRD:
 	CALL	CHECK_ACTIVE_DRIVE_GUARD
 	RET	C
 ECC_GO:
-	; 1. Pre-Sync local tracked files (+ add arguments)
+	; 1. Skip Pre-Sync for pure ref/history/remote/config commands
+	CALL	CHECK_NO_PRESYNC
+	JR	Z,ECC_PRE_OK
+	; Pre-Sync local tracked files (+ add arguments)
 	CALL	DO_PRE_SYNC
 	JR	NC,ECC_PRE_OK
 	LD	A,(PKT_BUF)
@@ -5106,6 +5109,56 @@ MATCH_PREFIX:
 	INC	HL
 	INC	DE
 	JR	MATCH_PREFIX
+
+;------------------------------------------------------------------------------
+; CHECK_NO_PRESYNC: Returns Z=1 if (CMD_PTR) is a pure ref/history/remote/
+; config Git command that never inspects the CP/M working tree.
+;------------------------------------------------------------------------------
+CHECK_NO_PRESYNC:
+	LD	HL,NO_PRESYNC_TBL
+CNPS_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CNPS_NEED
+	PUSH	HL
+	EX	DE,HL			; DE = lowercase keyword
+	LD	HL,(CMD_PTR)
+	CALL	MATCH_WORD_CI
+	POP	HL
+	RET	Z			; Z=1 -> skip DO_PRE_SYNC
+CNPS_SK:
+	LD	A,(HL)
+	INC	HL
+	OR	A
+	JR	NZ,CNPS_SK
+	JR	CNPS_LP
+CNPS_NEED:
+	OR	1			; NZ -> DO_PRE_SYNC required
+	RET
+
+NO_PRESYNC_TBL:
+	DB	"branch",0
+	DB	"log",0
+	DB	"shortlog",0
+	DB	"show",0
+	DB	"tag",0
+	DB	"remote",0
+	DB	"fetch",0
+	DB	"push",0
+	DB	"config",0
+	DB	"rev-parse",0
+	DB	"rev-list",0
+	DB	"show-ref",0
+	DB	"reflog",0
+	DB	"describe",0
+	DB	"ls-files",0
+	DB	"ls-remote",0
+	DB	"ls-tree",0
+	DB	"cat-file",0
+	DB	"merge-base",0
+	DB	"version",0
+	DB	"--version",0
+	DB	0
 
 MATCH_WORD_CI:
 	; Case-insensitive word match: HL=input, DE=lowercase keyword
