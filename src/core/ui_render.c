@@ -885,7 +885,7 @@ static const char s_eq[] = "=";
 static const char s_dash[] = "-";
 
 #ifdef __CPM__
-static const char *s_help_lines[22] = {
+static const char *s_help_lines[21] = {
     s_eq,
     "\x9f" "EDITOR MODE KEYS",
     s_eq,
@@ -893,7 +893,6 @@ static const char *s_help_lines[22] = {
     "\x84" "Ctrl+O: Open File " "\x02" "S: Save",
     "\x84\x02" "W: Close  " "\x02" "Q: Quit",
     "\x84\x02" "K: Help" "\x83\x02" "P: Plugins",
-    "\x84" "Ctrl+Y Beautify text",
     " NAV & SEARCH:",
     "\x84" "Arrows " "\x02" "A / Home: Start",
     "\x84" "Ctrl+U / PgUp " "\x02" "E / End",
@@ -1008,11 +1007,7 @@ static void show_tier1_screen(const char **lines, size_t count,
 
 void show_help_screen(void)
 {
-#ifdef __CPM__
-    show_tier1_screen(s_help_lines, 22, 78, PLUG_CTX_HELP);
-#else
     show_tier1_screen(s_help_lines, 21, 78, PLUG_CTX_HELP);
-#endif
 }
 
 void show_about_screen(void)
@@ -1292,7 +1287,7 @@ void redraw_base_screen(uint8_t ctx)
                                       (g_config.lines_mode == 1) ? 10 : 9, 66);
 #endif
     } else if (ctx == PLUG_CTX_HELP) {
-        render_tier1_workspace_screen(s_help_lines, 22, 78);
+        render_tier1_workspace_screen(s_help_lines, 21, 78);
     } else if (ctx == PLUG_CTX_ABOUT) {
         render_tier1_workspace_screen(s_about_lines, 9, 48);
     }

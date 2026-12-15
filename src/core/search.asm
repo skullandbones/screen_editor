@@ -1174,31 +1174,6 @@ SHOW_POPUP_NEED_PLUGIN_MGR:
 	JP SHOW_STATUS_EVENT_POPUP
 
 ;------------------------------------------------------------------------------
-; SHOW_POPUP_PLUG_MISSING: Display 'Plugin File Missing' modal pop-up
-;
-; Purpose:
-;   Presents centered modal alert notifying user that requested plugin binary
-;   was not found on disk.
-;
-; Call Usage / Protocol:
-;   Called via CALL on plugin load failure.
-;
-; Inputs:
-;   None.
-;
-; Outputs:
-;   Modal dialog displayed.
-;
-; Preserves / Modifies:
-;   Clobbers all working registers.
-;------------------------------------------------------------------------------
-SHOW_POPUP_PLUG_MISSING:
-	LD DE,STR_POPUP_PLUG_MISS_TITLE
-	LD HL,STR_POPUP_PLUG_MISS_MSG1
-	LD BC,STR_POPUP_PLUG_MISS_MSG2
-	JP SHOW_STATUS_EVENT_POPUP
-
-;------------------------------------------------------------------------------
 ; SHOW_POPUP_HELP_MISSING: Display 'HELP.OVL Not Found' modal pop-up
 ;
 ; Purpose:
