@@ -93,7 +93,7 @@ def main():
     )
 
     print(
-        "[*] Step 1: Verifying HELP.OVL 17-line body layout (Bug 2.1.21)...",
+        "[*] Step 1: Verifying HELP.OVL 16-line body layout (21-line Help)...",
         flush=True,
     )
     help_ovl = os.path.join(repo_root, "plugins", "HELP.OVL")
@@ -113,11 +113,12 @@ def main():
     body_str = ovl_data[b_start:b_end].decode("ascii")
     body_lines = body_str.split("\r\n")[:-1]
     if (
-        len(body_lines) != 17
-        or "Ctrl+Z" not in body_str
-        or "Plugin Manager" not in body_str
-        or "Ctrl+Y" not in body_str
-        or "Beautify text" not in body_str
+        len(body_lines) != 16
+        or "Ctrl+Z" in body_str
+        or "Plugin Manager" in body_str
+        or "Ctrl+Y" in body_str
+        or "Beautify text" in body_str
+        or "Ctrl+P" not in body_str
     ):
         print(
             f"[-] Step 1: Invalid HELP.OVL body ({len(body_lines)} lines). "
@@ -126,7 +127,8 @@ def main():
         )
         return False
     print(
-        "[+] Step 1: HELP.OVL verified (17 body lines with Ctrl+Z & Ctrl+Y).",
+        "[+] Step 1: HELP.OVL verified (16 body lines; Ctrl+Z & Ctrl+Y "
+        "removed).",
         flush=True,
     )
 
@@ -252,16 +254,16 @@ def main():
         # Send 'j', 'k', Ctrl+E (0x05), Ctrl+X (0x18) -> should be ignored
         os.write(master, b"jk\x05\x18")
         out_ignored = drain_pty(master, 0.4)
-        if b"[1]" in out_ignored:
+        if b"[1]" in out_ignored or b">[01]" in out_ignored:
             print(
                 f"[-] Step 4: Prohibited Vi/WordStar keys moved selection. "
                 f"Buffer: {repr(out_ignored)}",
                 flush=True,
             )
             return False
-        # Down arrow (\x1b[B) should move to slot [1]
+        # Down arrow (\x1b[B) should move to slot [01]
         os.write(master, b"\x1b[B")
-        ok, out_arrow = read_until(master, b"\x1b[7m", timeout=4.0)
+        ok, out_arrow = read_until(master, b">[01]", timeout=4.0)
         if not ok:
             print(
                 f"[-] Step 4: Down arrow failed in Plugin Manager. "

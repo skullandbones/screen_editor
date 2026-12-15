@@ -205,22 +205,20 @@ def main(use_sec=False):
         time.sleep(0.2)
         drain_all(master)
 
-        # Test 4: Press Ctrl+Y in editor without BEAUTIFY.PRL
-        os.write(master, b"\x19")  # Ctrl+Y
-        out_y = read_until(master, b"Press any key to continue", timeout=10.0)
-        if b"Plugin Missing" not in out_y:
-            print(f"[-] Missing Plugin Missing popup on Ctrl+Y: {repr(out_y)}")
+        # Test 4: Verify deprecated Ctrl+Y and Ctrl+Z are inert in Editor Mode
+        os.write(master, b"\x19\x1a")  # Ctrl+Y, Ctrl+Z
+        out_yz = read_until(
+            master, b"Press any key to continue", timeout=1.5
+        )
+        if b"Plugin Missing" in out_yz or b"Plugin Manager" in out_yz:
+            print(
+                f"[-] Deprecated Ctrl+Y/Ctrl+Z triggered modal: "
+                f"{repr(out_yz)}",
+                flush=True,
+            )
             return 1
-        if b"Required plugin was not found." not in out_y:
-            print(f"[-] Missing Msg1 in Plugin Missing popup: {repr(out_y)}")
-            return 1
-        print("[+] Verified 'Plugin Missing' popup on Ctrl+Y.")
-
-        # Dismiss popup with space
-        time.sleep(0.1)
-        os.write(master, b" ")
-        time.sleep(0.2)
-        drain_all(master)
+        print("[+] Verified Ctrl+Y and Ctrl+Z are inert no-ops in editor.",
+              flush=True)
 
         # Exit SE (Ctrl+Q, then 'n')
         os.write(master, b"\x11")

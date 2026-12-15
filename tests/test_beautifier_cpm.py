@@ -22,6 +22,7 @@ Verifies:
 """
 
 import os
+import re
 import sys
 import time
 import tty
@@ -217,7 +218,7 @@ def test_config_screen_beautifier_options(use_sec=False):
         time.sleep(0.3)
         # Open embedded configuration menu for BEAUTIFY ('c')
         os.write(master, b"c")
-        out = read_until(master, b"Save & Exit", timeout=10.0)
+        out = read_until(master, b"Save & Exit", timeout=25.0)
         assert b"Z80 Beautifier Configuration" in out, f"Failed opening BEAUTIFY config: {out}"
 
         assert (b"[1] Columns   : [Standard (9/17)]" in out), (
@@ -348,8 +349,36 @@ def test_config_screen_beautifier_options(use_sec=False):
 
     print("[+] Test 1 PASSED: Config screen decoupling and BEAUTIFY.CFG persistence verified.")
 
+def invoke_beautify_via_palette(master):
+    """Trigger BEAUTIFY.PRL via Ctrl+P Plugin Palette and dismiss modal."""
+    time.sleep(0.3)
+    drain_all(master, 0.1)
+    os.write(master, b"\x10")
+    out_pop = read_until(master, b"BEAUTIFY", timeout=12.0)
+    assert b"BEAUTIFY" in out_pop, (
+        f"BEAUTIFY missing from Ctrl+P popup: {repr(out_pop[-300:])}"
+    )
+    m = re.search(rb"\[0?([0-7])\]\s+BEAUTIFY", out_pop)
+    slot_bytes = m.group(1) if m else b"2"
+    time.sleep(0.2)
+    os.write(master, slot_bytes + b"\r")
+    out_done = read_until(master, b"Beautification Complete", timeout=25.0)
+    assert b"Beautification Complete" in out_done, (
+        f"Beautify completion modal missing: {repr(out_done[-300:])}"
+    )
+    time.sleep(0.2)
+    os.write(master, b" ")
+    out_ret = read_until(master, b"Col 0", timeout=15.0)
+    assert b"Col 0" in out_ret, (
+        f"Editor not restored after Beautify: {repr(out_ret[-300:])}"
+    )
+    drain_all(master, 0.2)
+    return out_ret
+
+
 def test_ctrl_y_whole_file_beautify(use_sec=False):
-    print("\n[*] TEST 2: Whole-File Beautification via Ctrl+Y...", flush=True)
+    print("\n[*] TEST 2: Whole-File Beautification via Ctrl+P Palette...",
+          flush=True)
     (
         emu_bin, rom_file, img_file, se_bin,
         cpmcp_bin, cpmrm_bin
@@ -387,16 +416,23 @@ def test_ctrl_y_whole_file_beautify(use_sec=False):
         drain_all(master, 0.2)
         print("    [+] Opened RAW.ASM in editor")
 
-        # Press Ctrl+Y (ASCII 25 / 0x19) -> Beautifies whole file
-        time.sleep(0.3)
-        os.write(master, b"\x19")
-        read_until(master, b"Beautification Complete", timeout=20.0)
+        # Verify deprecated Ctrl+Y and Ctrl+Z are inert no-ops in editor mode
         time.sleep(0.2)
-        os.write(master, b" ")
-        out_cy = read_until(master, b"^K: Editor keys", timeout=10.0)
-        assert b"^K: Editor keys" in out_cy, f"Beautify did not complete: {out_cy}"
-        drain_all(master, 0.2)
-        print("    [+] Sent Ctrl+Y (Whole-file Beautify completed)")
+        os.write(master, b"\x19\x1a")
+        out_noop = read_until(master, b"Beautification Complete", timeout=1.5)
+        assert b"Beautification Complete" not in out_noop, (
+            f"Deprecated Ctrl+Y unexpectedly ran Beautify: {out_noop!r}"
+        )
+        assert b"Plugin Manager" not in out_noop, (
+            f"Deprecated Ctrl+Z unexpectedly opened Plugin Manager: "
+            f"{out_noop!r}"
+        )
+        drain_all(master, 0.1)
+        print("    [+] Verified Ctrl+Y and Ctrl+Z are inert no-ops")
+
+        # Trigger Beautify via Ctrl+P Plugin Palette (whole file)
+        invoke_beautify_via_palette(master)
+        print("    [+] Invoked BEAUTIFY via Ctrl+P (Whole-file complete)")
 
         # Save with Ctrl+S
         time.sleep(0.3)
@@ -470,7 +506,8 @@ def test_ctrl_y_whole_file_beautify(use_sec=False):
     print("[+] Test 2 PASSED: Whole-file beautification verified.")
 
 def test_ctrl_y_block_beautify(use_sec=False):
-    print("\n[*] TEST 3: Block-Scoped Beautification via Ctrl+Y...", flush=True)
+    print("\n[*] TEST 3: Block-Scoped Beautification via Ctrl+P Palette...",
+          flush=True)
     (
         emu_bin, rom_file, img_file, se_bin,
         cpmcp_bin, cpmrm_bin
@@ -492,8 +529,9 @@ def test_ctrl_y_block_beautify(use_sec=False):
         # Launch SE.COM BLK.ASM
         time.sleep(0.4)
         os.write(master, cmd_name + b" blk.asm\r")
-        out = read_until(master, b"BLK.ASM", timeout=45.0)
-        assert b"BLK.ASM" in out
+        out = read_until(master, b"^K: Editor keys", timeout=45.0)
+        assert b"BLK.ASM" in out and b"^K: Editor keys" in out
+        drain_all(master, 0.2)
         print("    [+] Opened BLK.ASM in editor")
 
         # Move cursor down to row 1 ('line2:')
@@ -505,7 +543,7 @@ def test_ctrl_y_block_beautify(use_sec=False):
         # Start Block Selection: Ctrl+B (\x02)
         os.write(master, b"\x02")
         time.sleep(0.2)
-        read_until(master, b"SEL:", timeout=5.0)
+        read_until(master, b"Sel:", timeout=5.0)
         print("    [+] Started Block Selection at row 1 ('line2:')")
 
         # Move cursor down to row 2 ('line3:')
@@ -513,16 +551,15 @@ def test_ctrl_y_block_beautify(use_sec=False):
         time.sleep(0.2)
         print("    [+] Extended block selection to row 2 ('line3:')")
 
-        # Press Ctrl+Y (\x19) -> Beautifies ONLY block [row 1 .. row 2]
-        time.sleep(0.3)
-        os.write(master, b"\x19")
-        read_until(master, b"Beautification Complete", timeout=15.0)
+        # Trigger Beautify via Ctrl+P Plugin Palette (block [row 1 .. row 2])
+        invoke_beautify_via_palette(master)
+        print("    [+] Invoked BEAUTIFY via Ctrl+P (Block Beautify complete)")
+
+        # Clear active block selection (ESC) so Ctrl+S saves full document
         time.sleep(0.2)
-        os.write(master, b" ")
-        out_cy = read_until(master, b"^K: Editor keys", timeout=15.0)
-        assert b"^K: Editor keys" in out_cy, f"Block beautify did not complete: {out_cy}"
+        os.write(master, b"\x1b")
+        read_until(master, b"^K: Editor keys", timeout=6.0)
         drain_all(master, 0.2)
-        print("    [+] Sent Ctrl+Y (Block Beautify completed)")
 
         # Save with Ctrl+S
         time.sleep(0.3)
@@ -680,14 +717,8 @@ def test_compact_beautification(use_sec=False):
         assert b"^K: Editor keys" in out
         drain_all(master, 0.2)
 
-        # Send Ctrl+Y (whole-file beautify)
-        time.sleep(0.3)
-        os.write(master, b"\x19")
-        read_until(master, b"Beautification Complete", timeout=20.0)
-        time.sleep(0.2)
-        os.write(master, b" ")
-        read_until(master, b"^K: Editor keys", timeout=20.0)
-        drain_all(master, 0.2)
+        # Trigger Beautify via Ctrl+P Plugin Palette (whole file)
+        invoke_beautify_via_palette(master)
 
         # Save with Ctrl+S
         time.sleep(0.3)

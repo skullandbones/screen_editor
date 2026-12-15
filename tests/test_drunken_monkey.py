@@ -537,8 +537,8 @@ class DrunkenMonkeyInputGenerator:
             ("\x16", "Ctrl+V (Toggle Overwrite)"),
             ("\x17", "Ctrl+W (Close File)"),
             ("\x18", "Ctrl+X (Line Down)"),
-            ("\x19", "Ctrl+Y (Beautify)"),
-            ("\x1a", "Ctrl+Z (Plugin Manager)"),
+            ("\x19", "Ctrl+Y (No-op)"),
+            ("\x1a", "Ctrl+Z (No-op)"),
             ("\x1b", "ESC (Cancel)"),
         ]
 
@@ -1676,10 +1676,8 @@ def run_drunken_monkey_test(
                 read_timeout = 3.50
             elif is_plugin_exec:
                 read_timeout = 3.00
-            elif char in ("\x0f", "\x1a"):
+            elif char == "\x0f":
                 read_timeout = 2.00
-            elif char == "\x19":
-                read_timeout = 2.50
             else:
                 read_timeout = 0.35 if needs_wait else 0.04
             chunk = read_available(master, timeout=read_timeout)

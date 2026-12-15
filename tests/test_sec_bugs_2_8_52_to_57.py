@@ -172,8 +172,8 @@ def main():
         )
 
         print(
-            "[*] Step 3: Verifying Help screen Ctrl+Z and Ctrl+Y "
-            "(Bug 2.8.52)...",
+            "[*] Step 3: Verifying Help screen omits Ctrl+Z/Ctrl+Y and keeps "
+            "canonical rows (Bug 2.8.52)...",
             flush=True,
         )
         os.write(master, b"e")
@@ -193,15 +193,15 @@ def main():
         out_help += drain_pty(master, 0.3)
         if (
             not ok
-            or b"Ctrl+Z" not in out_help
-            or b"Plugin Manager" not in out_help
-            or b"Ctrl+Y" not in out_help
-            or b"Beautify text" not in out_help
+            or b"Ctrl+Z" in out_help
+            or b"Plugin Manager" in out_help
+            or b"Ctrl+Y" in out_help
+            or b"Beautify text" in out_help
             or b"New line / Lock" not in out_help
             or b"Ctrl+C / Ctrl+X" not in out_help
         ):
             print(
-                f"[-] Step 3: Help screen missing canonical rows. "
+                f"[-] Step 3: Help screen layout check failed. "
                 f"Buffer: {repr(out_help[-400:])}",
                 flush=True,
             )
@@ -217,8 +217,8 @@ def main():
             return False
         drain_pty(master, 0.3)
         print(
-            "[+] Step 3: Help screen displays Ctrl+Z, Ctrl+Y, and canonical "
-            "block rows.",
+            "[+] Step 3: Help screen omits Ctrl+Z/Ctrl+Y and displays "
+            "canonical block rows.",
             flush=True,
         )
 

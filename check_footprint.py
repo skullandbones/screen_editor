@@ -25,8 +25,8 @@ TARGET_BUDGETS = [
         "binary": "SE.COM",
         "boundary": 0xD000,
         "boundary_label": "CCP",
-        "max_top": 0xC700,
-        "min_headroom": 2304,
+        "max_top": 0xC600,
+        "min_headroom": 2560,
     },
     {
         "name": "SE_NEXT.COM",
@@ -34,8 +34,8 @@ TARGET_BUDGETS = [
         "binary": "SE_NEXT.COM",
         "boundary": 0xD000,
         "boundary_label": "CCP",
-        "max_top": 0xCA00,
-        "min_headroom": 1536,
+        "max_top": 0xC800,
+        "min_headroom": 2048,
     },
     {
         "name": "SEC.COM",
@@ -53,8 +53,8 @@ TARGET_BUDGETS = [
         "map_file": "SE_NEX.map",
         "boundary": 0xFF00,
         "boundary_label": "SP",
-        "max_top": 0xF200,
-        "min_headroom": 3328,
+        "max_top": 0xF000,
+        "min_headroom": 3840,
     },
     {
         "name": "GIT.COM",

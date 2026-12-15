@@ -67,7 +67,7 @@ def run_suite():
     if (
         se_entry is None
         or se_entry["mem_top"] != tpa_rep["mem_top"]
-        or se_entry["mem_top"] > 0xC700
+        or se_entry["mem_top"] > 0xC600
     ):
         print(
             f"[-] Step 2: SE.COM footprint mismatch or regression. "

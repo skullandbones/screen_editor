@@ -113,8 +113,8 @@ def test_bug_2_2_17():
     assert body_lines[-1] == "", "Expected trailing CRLF before '$'"
     body_lines = body_lines[:-1]
 
-    assert len(body_lines) == 17, (
-        f"Expected 17 body lines for 22-line Tier 1 layout, "
+    assert len(body_lines) == 16, (
+        f"Expected 16 body lines for 21-line Tier 1 layout, "
         f"got {len(body_lines)}"
     )
     for idx, line in enumerate(body_lines, start=1):
@@ -132,8 +132,6 @@ def test_bug_2_2_17():
         "EXTEND+Q",
         "EXTEND+K",
         "EXTEND+P",
-        "EXTEND+Z",
-        "EXTEND+Y",
         "*Arrow Keys",
         "*INV VIDEO / ^U",
         "Page Up (std: Tab)",
@@ -150,6 +148,11 @@ def test_bug_2_2_17():
     for tok in required_tokens:
         assert tok in body_text, (
             f"Required Next help token {tok!r} missing from HELPNEXT.OVL"
+        )
+    for forbidden in ("EXTEND+Z", "EXTEND+Y", "Plugin Manager",
+                      "Beautify text"):
+        assert forbidden not in body_text, (
+            f"Deprecated token {forbidden!r} still present in HELPNEXT.OVL"
         )
 
     # Shared HELP.OVL must remain free of Next-specific strings

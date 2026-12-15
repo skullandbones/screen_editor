@@ -48,9 +48,9 @@ def test_sec_help_screen():
     with open(ui_render_src, "r") as f:
         src_text = f.read()
 
-    help_array_idx = src_text.find("s_help_lines[22]")
+    help_array_idx = src_text.find("s_help_lines[21]")
     if help_array_idx == -1:
-        print("[-] Step 2: s_help_lines[22] not found in ui_render.c.",
+        print("[-] Step 2: s_help_lines[21] not found in ui_render.c.",
               flush=True)
         return False
 
@@ -70,25 +70,28 @@ def test_sec_help_screen():
         return False
     print("[+] Step 3: Non-canonical 'Cut Block' eliminated.", flush=True)
 
-    # Step 4: Verify Ctrl+Z / Plugin Manager is absent from Help screen
-    print("[*] Step 4: Verifying 'Ctrl+Z' is absent from Help screen...",
+    # Step 4: Verify Ctrl+Z and Ctrl+Y are absent from Help screen
+    print("[*] Step 4: Verifying 'Ctrl+Z' and 'Ctrl+Y' are absent from Help...",
           flush=True)
     if "Ctrl+Z" in help_body or "Plugin Manager" in help_body:
         print("[-] Step 4: 'Ctrl+Z Plugin Manager' found in s_help_lines.",
               flush=True)
         return False
-    if b"Ctrl+Z" in binary_data:
-        print("[-] Step 4: 'Ctrl+Z' found in SEC.COM binary.", flush=True)
+    if "Ctrl+Y" in help_body or "Beautify text" in help_body:
+        print("[-] Step 4: 'Ctrl+Y Beautify text' found in s_help_lines.",
+              flush=True)
         return False
-    print("[+] Step 4: 'Ctrl+Z Plugin Manager' eliminated from Help screen.",
+    if b"Ctrl+Z" in binary_data or b"Ctrl+Y" in binary_data:
+        print("[-] Step 4: Deprecated Ctrl+Z/Ctrl+Y found in SEC.COM binary.",
+              flush=True)
+        return False
+    print("[+] Step 4: Deprecated Ctrl+Z and Ctrl+Y eliminated from Help.",
           flush=True)
 
     # Step 5: Verify canonical Help strings present in SEC.COM binary
     print("[*] Step 5: Verifying canonical Help key strings in SEC.COM...",
           flush=True)
     expected_help_strings = [
-        b"Ctrl+Y",
-        b"Beautify text",
         b"Ctrl+U / PgUp",
         b"Ctrl+V / PgDn",
         b"New line / Lock",
