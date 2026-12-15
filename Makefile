@@ -686,7 +686,7 @@ CZ_LIB_OBJS = $(patsubst %.asm,%.OBJ,$(CZ_LIB_ASMS))
 CZ_FLT_SRCS = $(sort $(wildcard tools/secz80/libfloat/*.c))
 CZ_FLT_OBJS = $(patsubst %.c,%.OBJ,$(CZ_FLT_SRCS))
 
-.PHONY: secz80 sec-secz80 test-secz80
+.PHONY: secz80 sec-secz80 secz80-dist test-secz80
 secz80: sezcpp SEZCPP.COM sezp1 SEZP1.COM sezcg SEZCG.COM \
 	sezopt SEZOPT.COM sezas SEZAS.COM \
 	sezld SEZLD.COM sezar SEZAR.COM sezcc SECZ80.COM \
@@ -696,6 +696,11 @@ secz80: sezcpp SEZCPP.COM sezp1 SEZP1.COM sezcg SEZCG.COM \
 sec-secz80: secz80
 	@echo "==> Compiling SEC.COM with SECZ80 toolchain..."
 	python3 tools/secz80/build_sec_secz80.py
+
+secz80-dist: secz80 SE.COM plugins
+	@echo "==> Packaging SECZ80 CP/M-80 release bundle (dist/secz80)..."
+	python3 tools/secz80/package_dist.py --out dist/secz80 \
+		--image dist/secz80/secz80_cpm.img
 
 sezcpp: $(SEZCPP_SRCS) $(CZOBJ_HDR)
 	@echo "==> Compiling sezcpp (host Linux C89)..."
