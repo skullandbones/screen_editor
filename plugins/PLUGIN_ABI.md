@@ -927,9 +927,12 @@ To allow `FILEMGR.PRL` (whether `DYNAMIC` or `RESIDENT`) to optionally browse
 and bidirectionally copy files with `CPNET.PRL`, `SE.COM`'s `TRAMP_VFS_EXEC`
 (`Host API +101`) supports provider routing via `VFS_REQ_FLAGS` (`+3`):
 
-- **`VFS_REQ_FLAGS` bit 0 (`0x01`, `VFS_FLAG_CPNET`)**:
+- **`VFS_REQ_FLAGS` bit 7 (`0x80`, `VFS_FLAG_CPNET`)**:
   - `0`: Routes `VFS_EXEC_REQUEST` to the FAT / NextFS VFS driver (`ENTRY + 9`).
   - `1`: Routes `VFS_EXEC_REQUEST` to `CPNET.PRL` (`ENTRY + 12`, Action 4).
+  - Low bits (`0x01` = `VFS_CMD_OPEN_FILE` write mode,
+    `0x02` = `VFS_CMD_LIST_DIR` wildcard filter) remain reserved for
+    per-command options.
 - **RESIDENT Slot Enforcement**:
   - If `CPNET.PRL` is absent from `PLUGIN_REGISTRY`: returns
     `VFS_REQ_STATUS = 0xFE` (`VFS_STAT_NOT_INSTALLED`), `CY = 1`.
