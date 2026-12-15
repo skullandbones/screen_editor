@@ -461,9 +461,12 @@ static void emit_adj_sp(int delta)
 /* Strength-reduced constant multiply HL * k (returns 1 if inlined, 0=helper) */
 static int can_inline_mul_const(unsigned int k)
 {
-    if (k <= 10 || k == 12 || k == 16 || k == 32 || k == 64 ||
-        k == 128 || k == 256) return 1;
+    unsigned int sh = 0;
+    if (k == 0 || k == 128 || k == 256) return 1;
     if ((s_flags & IR_FLG_Z180) && k <= 255) return 1;
+    while ((k & 1U) == 0) { sh++; k >>= 1; }
+    if (k == 1 && sh <= 6) return 1;
+    if (k <= 15 && sh <= 4) return 1;
     return 0;
 }
 
@@ -478,50 +481,9 @@ static void emit_call_mul16(void)
 
 static void emit_mul_hl_const(unsigned int k)
 {
-    unsigned int i;
+    unsigned int i, sh = 0, odd = k;
     if (k == 0) { out_s("\tLD\tHL, 00000H\n"); return; }
     if (k == 1) return;
-    if (k == 2) { out_s("\tADD\tHL, HL\n"); return; }
-    if (k == 3) {
-        out_s("\tLD\tD, H\n\tLD\tE, L\n\tADD\tHL, HL\n\tADD\tHL, DE\n");
-        return;
-    }
-    if (k == 4) { out_s("\tADD\tHL, HL\n\tADD\tHL, HL\n"); return; }
-    if (k == 5) {
-        out_s("\tLD\tD, H\n\tLD\tE, L\n\tADD\tHL, HL\n"
-              "\tADD\tHL, HL\n\tADD\tHL, DE\n");
-        return;
-    }
-    if (k == 6) {
-        out_s("\tADD\tHL, HL\n\tLD\tD, H\n\tLD\tE, L\n"
-              "\tADD\tHL, HL\n\tADD\tHL, DE\n");
-        return;
-    }
-    if (k == 7) {
-        out_s("\tLD\tD, H\n\tLD\tE, L\n\tADD\tHL, HL\n\tADD\tHL, HL\n"
-              "\tADD\tHL, HL\n\tOR\tA\n\tSBC\tHL, DE\n");
-        return;
-    }
-    if (k == 8 || k == 16 || k == 32 || k == 64) {
-        unsigned int sh = log2_u16(k);
-        for (i = 0; i < sh; i++) out_s("\tADD\tHL, HL\n");
-        return;
-    }
-    if (k == 9) {
-        out_s("\tLD\tD, H\n\tLD\tE, L\n\tADD\tHL, HL\n\tADD\tHL, HL\n"
-              "\tADD\tHL, HL\n\tADD\tHL, DE\n");
-        return;
-    }
-    if (k == 10) {
-        out_s("\tADD\tHL, HL\n\tLD\tD, H\n\tLD\tE, L\n"
-              "\tADD\tHL, HL\n\tADD\tHL, HL\n\tADD\tHL, DE\n");
-        return;
-    }
-    if (k == 12) {
-        out_s("\tADD\tHL, HL\n\tADD\tHL, HL\n\tLD\tD, H\n\tLD\tE, L\n"
-              "\tADD\tHL, HL\n\tADD\tHL, DE\n");
-        return;
-    }
     if (k == 128) {
         out_s("\tSRL\tH\n\tRR\tL\n\tLD\tH, L\n"
               "\tLD\tA, 0\n\tRRA\n\tLD\tL, A\n");
@@ -531,10 +493,41 @@ static void emit_mul_hl_const(unsigned int k)
         out_s("\tLD\tH, L\n\tLD\tL, 0\n");
         return;
     }
-    if ((s_flags & IR_FLG_Z180) && k <= 255) {
+    while ((odd & 1U) == 0) { sh++; odd >>= 1; }
+    if (odd == 1 && sh <= 6) {
+        for (i = 0; i < sh; i++) out_s("\tADD\tHL, HL\n");
+        return;
+    }
+    if ((s_flags & IR_FLG_Z180) && k <= 255 &&
+        !(sh == 0 && (odd == 3 || odd == 5))) {
         out_s("\tLD\tD, H\n\tLD\tE, "); out_hex2(k);
         out_s("\n\tMLT\tDE\n\tLD\tH, L\n\tLD\tL, "); out_hex2(k);
         out_s("\n\tMLT\tHL\n\tLD\tA, H\n\tADD\tA, E\n\tLD\tH, A\n");
+        return;
+    }
+    if (odd <= 15 && sh <= 4) {
+        out_s("\tLD\tD, H\n\tLD\tE, L\n");
+        if (odd == 3) {
+            out_s("\tADD\tHL, HL\n\tADD\tHL, DE\n");
+        } else if (odd == 5) {
+            out_s("\tADD\tHL, HL\n\tADD\tHL, HL\n\tADD\tHL, DE\n");
+        } else if (odd == 7) {
+            out_s("\tADD\tHL, HL\n\tADD\tHL, HL\n\tADD\tHL, HL\n"
+                  "\tOR\tA\n\tSBC\tHL, DE\n");
+        } else if (odd == 9) {
+            out_s("\tADD\tHL, HL\n\tADD\tHL, HL\n\tADD\tHL, HL\n"
+                  "\tADD\tHL, DE\n");
+        } else if (odd == 11) {
+            out_s("\tADD\tHL, HL\n\tADD\tHL, DE\n\tADD\tHL, HL\n"
+                  "\tADD\tHL, HL\n\tOR\tA\n\tSBC\tHL, DE\n");
+        } else if (odd == 13) {
+            out_s("\tADD\tHL, HL\n\tADD\tHL, DE\n\tADD\tHL, HL\n"
+                  "\tADD\tHL, HL\n\tADD\tHL, DE\n");
+        } else {
+            out_s("\tADD\tHL, HL\n\tADD\tHL, HL\n\tADD\tHL, HL\n"
+                  "\tADD\tHL, HL\n\tOR\tA\n\tSBC\tHL, DE\n");
+        }
+        for (i = 0; i < sh; i++) out_s("\tADD\tHL, HL\n");
         return;
     }
     emit_ex_ldhl(); out_hex4(k); out_c('\n');
@@ -1040,6 +1033,7 @@ static void emit_binop_ex(unsigned char bop, unsigned char ty, int pop_de,
         return;
     }
     if (is_t_long(ty)) {
+        emit_spill_bc();
         if (bop == IR_BOP_ADD) { s_rt2 |= RT2_LADD; emit_call("__cz_ladd"); }
         else if (bop == IR_BOP_SUB) {
             s_rt2 |= RT2_LSUB; emit_call("__cz_lsub");
@@ -1075,14 +1069,19 @@ static void emit_binop_ex(unsigned char bop, unsigned char ty, int pop_de,
         } else if (bop == IR_BOP_EQ || bop == IR_BOP_NE) {
             s_rt2 |= RT2_LCMP;
             emit_call("__cz_lucmp");
+            emit_reload_bc();
             if (fused_jp) emit_rel_branch(bop, jp_cc, jp_lbl);
             else emit_rel_flags(bop);
+            return;
         } else {
             s_rt2 |= RT2_LCMP;
             emit_call(is_t_unsigned(ty) ? "__cz_lucmp" : "__cz_lscmp");
+            emit_reload_bc();
             if (fused_jp) emit_rel_branch(bop, jp_cc, jp_lbl);
             else emit_rel_flags(bop);
+            return;
         }
+        emit_reload_bc();
         return;
     }
 
@@ -1263,6 +1262,10 @@ static void emit_binop_const(unsigned char bop, unsigned char ty,
         return;
     }
     if (is_t_unsigned(ty)) {
+        if ((bop == IR_BOP_LE || bop == IR_BOP_GT) && k != 0xFFFFU) {
+            k++;
+            bop = (bop == IR_BOP_LE) ? IR_BOP_LT : IR_BOP_GE;
+        }
         if ((bop == IR_BOP_LE || bop == IR_BOP_GT) && fused_jp) {
             int want_gt = (bop == IR_BOP_GT) ? (jp_cc == IR_CC_NZ)
                                              : (jp_cc == IR_CC_Z);
@@ -1277,7 +1280,12 @@ static void emit_binop_const(unsigned char bop, unsigned char ty,
         else emit_rel_flags(bop);
         return;
     }
-    /* Fast signed < 0 / >= 0 via BIT 7, H */
+    /* Fold signed <= k / > k (k != 32767) to single-branch < / >= (k + 1) */
+    if ((bop == IR_BOP_LE || bop == IR_BOP_GT) && k != 0x7FFFU) {
+        k = (k + 1U) & 0xFFFFU;
+        bop = (bop == IR_BOP_LE) ? IR_BOP_LT : IR_BOP_GE;
+    }
+    /* Fast signed < 0 / >= 0 via BIT 7, H (also handles <= -1 and > -1) */
     if (k == 0 && (bop == IR_BOP_LT || bop == IR_BOP_GE) && fused_jp) {
         int want_lt = (bop == IR_BOP_LT) ? (jp_cc == IR_CC_NZ)
                                          : (jp_cc == IR_CC_Z);
@@ -1996,6 +2004,7 @@ static void analyze_func(void)
     unsigned int k, i, loop_lo = 0xFFFFU, loop_hi = 0, bc_clobs = 0;
     unsigned char f_no_bc = 0, f_has_asm = 0, f_has_addr = 0;
     unsigned char f_has_zero = 0, f_has_setjmp = 0, f_has_agg = 0;
+    unsigned char f_has_long = 0;
     int cur_sp = 0, agg_lo = 0, agg_hi = -32768;
 
     s_slot_cnt = 0;
@@ -2085,7 +2094,10 @@ static void analyze_func(void)
             int off = (int)(short)fb_u16(pos + 2);
             int si = find_or_add_slot(off, ty);
             if (si >= 0) s_slots[si].score += w;
-            if (is_t_long(ty)) f_no_bc = 1;
+            if (is_t_long(ty)) {
+                f_has_long = 1;
+                if (off < -120 || off > 120) f_no_bc = 1;
+            }
             break;
         }
         case IR_ADDR_LOC:
@@ -2144,11 +2156,12 @@ static void analyze_func(void)
         case IR_BF_STORE:
         case IR_POST_IND16:
         case IR_POST_IND32:
+        case IR_PROM_STK32:
+            f_no_bc = 1;
+            break;
         case IR_PUSH32:
         case IR_POP32:
         case IR_WIDEN32:
-        case IR_PROM_STK32:
-            f_no_bc = 1;
             break;
         case IR_LOAD_IND:
         case IR_STORE_IND:
@@ -2168,7 +2181,8 @@ static void analyze_func(void)
         case IR_BINOP: {
             unsigned char bop = s_fbuf[pos + 1];
             unsigned char ty = s_fbuf[pos + 2];
-            if (is_t_long(ty)) { f_no_bc = 1; break; }
+            if (ty == IR_T_F32) { f_no_bc = 1; break; }
+            if (is_t_long(ty)) { bc_clobs++; break; }
             if (bop == IR_BOP_MUL || bop == IR_BOP_DIV ||
                 bop == IR_BOP_MOD || bop == IR_BOP_SHL ||
                 bop == IR_BOP_SHR) {
@@ -2232,8 +2246,10 @@ static void analyze_func(void)
         return;
     }
 
+    if (f_has_long && s_sret_sz > 0) f_no_bc = 1;
+
     /* Allocate Slot 1: BC (leaf zero-cost OR rare-call IX-spillable) */
-    if (!f_no_bc && bc_clobs <= 3) {
+    if (!f_no_bc && bc_clobs <= 4) {
         unsigned int min_sc = (bc_clobs == 0) ? 1 : (bc_clobs * 6 + 6);
         unsigned int best = 0;
         for (i = 0; i < s_slot_cnt; i++) {
