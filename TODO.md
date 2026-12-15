@@ -12421,10 +12421,19 @@ have been resolved and archived.
 - [ ] Evaluate reducing `CACHE_SIZE_LINES` from 40 to 32 lines (+1,024 B) or
   24 lines (+2,048 B) in 80x24 mode.
 
-### 3.5 Relocate FATFS VFS Path Parsing into `FATFS.PRL` (+2.5 KB to +3.5 KB)
-- [ ] Move FAT path string parser, unit mappings, and hook dispatchers from
-  `SE.COM` core into the 32 KB Far RAM `FATFS.PRL` binary.
-  - Retain a lightweight 128-byte trampoline in `SE.COM`.
+### 3.5 ~~Relocate FATFS VFS Path Parsing into `FATFS.PRL`~~ (+768 B TPA) [DONE]
+- [x] Added pure utility opcodes `VFS_CMD_UTIL_NAV` (16),
+  `VFS_CMD_UTIL_BUILD_REL` (17), `VFS_CMD_UTIL_CLASSIFY` (18),
+  `VFS_CMD_UTIL_DIR_DOC` (19), `VFS_CMD_UTIL_PREFILL` (20), and
+  `VFS_FLAG_FILTER` (`0x02`) in `plugins/fat/fat_plugin.{h,c}` (`FATFS.PRL`:
+  `31,659 B`, `+1,109 B` slot headroom).
+- [x] Replaced 18 internal FAT path/nav/filter/prefill routines in
+  `src/core/plugin_mgr.asm` (`IFNDEF TARGET_NEXT`) with a compact
+  `VFS_UTIL_RUN` trampoline while preserving `SE_NEXT.COM` and `SE.NEX`.
+- [x] `SE.COM` dropped from `45,824 B` (`BSS_END=0xCA00`) to `45,056 B`
+  (`BSS_END=0xC700`, `LOCAL_STACK=0xB094`, 108 B margin), reclaiming
+  **+768 B** (`+2,304 B` on Minimal 64K CP/M & Z-System; `+4,352 B` on
+  RomWBW RC2014).
 
 ### 3.6 ~~Overlay Clipboard Buffers (+0.75 KB to +1.5 KB TPA)~~ [DONE]
 - [x] Overlaid `COPY_BLK_BUF`, `COPY_TAIL_BUF`, and `COPY_SLOTS_BUF` onto
