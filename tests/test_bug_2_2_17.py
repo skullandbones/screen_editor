@@ -54,6 +54,16 @@ def read_cstr(code, addr):
     return code[off:end]
 
 
+def decode_rle_spaces(raw):
+    out = bytearray()
+    for b in raw:
+        if 0x81 <= b <= 0xBF:
+            out.extend(b" " * (b - 0x80))
+        else:
+            out.append(b)
+    return bytes(out)
+
+
 def test_bug_2_2_17():
     print("[*] Testing Bug 2.2.17: ZX Spectrum Next HELPNEXT.OVL overlay...")
 
@@ -175,7 +185,9 @@ def test_bug_2_2_17():
         f"STR_HELP_OVL_NAME must be b'HELPNEXTOVL', got {ovl_name!r}"
     )
 
-    miss_msg1 = read_cstr(next_code, symbols["STR_POPUP_HELP_MISS_MSG1"])
+    miss_msg1 = decode_rle_spaces(
+        read_cstr(next_code, symbols["STR_POPUP_HELP_MISS_MSG1"])
+    )
     assert miss_msg1 == b"|           HELPNEXT.OVL was not found.          |", (
         f"Unexpected STR_POPUP_HELP_MISS_MSG1: {miss_msg1!r}"
     )
@@ -191,7 +203,13 @@ def test_bug_2_2_17():
         se_com = f.read()
     assert b"HELP    OVL" in se_com, "SE.COM must still load 'HELP    OVL'"
     assert b"HELPNEXTOVL" not in se_com, "SE.COM must not reference HELPNEXTOVL"
-    assert b"|             HELP.OVL was not found.            |" in se_com
+    se_syms = parse_symbols(os.path.join(PROJECT_DIR, "SE.map"))
+    se_miss = decode_rle_spaces(
+        read_cstr(se_com, se_syms["STR_POPUP_HELP_MISS_MSG1"])
+    )
+    assert se_miss == b"|             HELP.OVL was not found.            |", (
+        f"Unexpected SE.COM STR_POPUP_HELP_MISS_MSG1: {se_miss!r}"
+    )
 
     # 5. Verify CCP headroom on SE_NEXT.COM
     res_ccp = subprocess.run(
@@ -203,7 +221,7 @@ def test_bug_2_2_17():
     assert res_ccp.returncode == 0, f"check_ccp.py failed:\n{res_ccp.stdout}"
 
     print("    [+] HELPNEXT.OVL built and passed check_plugin.py ABI audit")
-    print("    [+] 22-line Tier 1 layout and Next key descriptions verified")
+    print("    [+] 21-line Tier 1 layout and Next key descriptions verified")
     print("    [+] SE_NEXT.COM loads HELPNEXTOVL and updates Help Missing modal")
     print("    [+] Shared HELP.OVL and SE.COM byte-for-byte invariance preserved")
     print("    [+] SE_NEXT.COM CCP headroom verified")
