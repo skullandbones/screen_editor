@@ -585,12 +585,22 @@ Hi-Tech C v3.09 (`-O`) and `z88dk` `sccz80` (`-O3`) while preserving
      `tools/secz80/src/czopt_main.c`.
    - Added an `is_hl_dead(i + 2)` guard on `LD HL, sym_or_imm / EX DE, HL ->
      LD DE, sym_or_imm` preventing corruption when `DE` holds a live pointer.
-5. **Footprint, CCP Headroom & Same-Session Exact 7.3728 MHz Benchmarks**:
+5. **Footprint, CCP Headroom, Benchmarks & 3-Stage Self-Hosting**:
+   - Compacted `insn_max_bytes()` (table-driven `sw_list()` prefix matcher)
+     and unified the `EX DE, HL` / `LD HL, imm` guard in `opt_peephole()`
+     inside `czopt_main.c`, reclaiming `+1,166 B` with 100% bit-exact output
+     parity across all `-O1`/`-O2` benchmarks.
    - `SEZCG.COM`: `+1,081 B` CCP headroom (`49,022 B`); `SEZOPT.COM`:
-     `+293 B` CCP headroom (`40,276 B`).
+     `+1,459 B` CCP headroom (`39,110 B`).
    - `SECCZ.COM` shrunk across all profiles: `-O1` `50,508 B` (`-129 B`,
      `+749 B` CCP), `--opt-hot` `50,736 B` (`-144 B`, `+521 B` CCP),
      `--opt-hot --z180` `50,742 B` (`-125 B`, `+515 B` CCP).
+   - Post-Phase 10 full 3-stage RomWBW self-hosting bootstrap passed via
+     `tests/test_secz80_phase6_selfhost.py` in `2,323.39s` with 8/8 bit-exact
+     Stage 2 == Stage 3 SHA-256 identity (`SEZP1.COM` `+1,092 B`, `SEZAS.COM`
+     `+1,193 B`, `SEZCG.COM` `+1,194 B`, `SEZOPT.COM` `+3,848 B`, `SEZLD.COM`
+     `+7,554 B`, `SEZCPP.COM` `+12,323 B`, `SECZ80.COM` `+36,145 B`,
+     `SEZAR.COM` `+46,083 B`).
    - Verified via `tests/test_secz80_phase10_opt.py` (100% native parity) and
      same-session exact 7.3728 MHz RomWBW A/B timing (`rc2014` without `-f`):
 
