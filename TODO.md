@@ -12465,10 +12465,12 @@ have been resolved and archived.
 
 ## 4. Test Automation & Verification
 
-### 4.1 Drunken Monkey Chaos Testing (`tests/test_drunken_monkey.py`)
-- [ ] Run long-duration chaos sessions with randomized keystrokes.
-- [ ] Verify stability across memory profiles (`128k`, `512k`, `preserve`,
-  `overwrite`, `hibernate`) and plugin states (`autoload`, `disabled`).
+### 4.1 ~~Drunken Monkey Chaos Testing (`tests/test_drunken_monkey.py`)~~ [DONE]
+- [x] Executed 6 reproducible 200-step chaos sessions (1,200 steps total,
+  seeds `4101..4106`) on `SE.COM` with 100% clean `C>` exits.
+- [x] Verified stability across memory profiles (`128k`, `512k`, `preserve`,
+  `overwrite`, `hibernate`) and plugin states (`autoload`, `ondemand`/`mixed`,
+  `disabled`), plus `tests/test_32k_lines.py` and `tests/test_cpm3.py`.
 
 ### 4.2 ~~Automated Headroom & Footprint Regression Tracking~~ [DONE]
 - [x] Added [check_footprint.py](check_footprint.py) and

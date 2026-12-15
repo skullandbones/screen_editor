@@ -1571,9 +1571,11 @@ def run_drunken_monkey_test(
             raise HangError("Failed to switch to Drive C>.")
 
         # 2. Launch target binary
+        is_hibernate = "RAMDRIVE=HIBERNATE" in (se_cfg_content or "").upper()
+        launch_timeout = 120.0 if is_hibernate else 30.0
         time.sleep(0.5)
         os.write(master, cmd_name + b"\r")
-        splash_out = read_until(master, b"for about", timeout=30.0)
+        splash_out = read_until(master, b"for about", timeout=launch_timeout)
         if b"for about" not in splash_out and b"Col 0" not in splash_out:
             raise HangError(
                 f"{target_name} splash screen failed to appear. "
@@ -1732,8 +1734,9 @@ def run_drunken_monkey_test(
         print("[*] Performing clean exit back to CP/M...", flush=True)
         monitor.exiting = True
         t0 = time.time()
+        teardown_timeout = 120.0 if is_hibernate else 25.0
         editor_q_attempts = 0
-        while time.time() - t0 < 25.0:
+        while time.time() - t0 < teardown_timeout:
             p_poll = proc.poll()
             if verbose:
                 print(f"[*] Teardown loop: proc.poll()={p_poll}", flush=True)
@@ -1771,6 +1774,12 @@ def run_drunken_monkey_test(
                 print(f"[*] Teardown loop: state={state}, prompt_check="
                       f"{'C>' in full_screen or '[A-P]>' in full_screen}",
                       flush=True)
+
+            # Wait cleanly while HIBERN.OVL restores RAM drive on exit
+            if ("Restoring RAM drive" in full_screen
+                    or "Restoring RAM drive" in chunk_str):
+                time.sleep(0.5)
+                continue
 
             # If Save changes / modifications prompt is visible, answer 'n'
             if ("Save changes?" in full_screen or
