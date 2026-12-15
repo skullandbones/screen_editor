@@ -353,36 +353,34 @@ static int is_inline_db_arg(unsigned int i)
     return 0;
 }
 
+static int sw_list(const char *s, const char *lst)
+{
+    while (*lst) {
+        const char *a = s;
+        while (*lst && *lst != '|' && *a == *lst) { a++; lst++; }
+        if (*lst == '|' || !*lst) return 1;
+        while (*lst && *lst != '|') lst++;
+        if (*lst == '|') lst++;
+    }
+    return 0;
+}
+
 static unsigned int insn_max_bytes(const char *s)
 {
+    static const char mb3[] =
+        "LD\tHL, |LD\tDE, |LD\tBC, |LD\t(_|LD\tA, (_|"
+        "IN0\t|OUT0\t|TST\t|MLT\t|JP\t|CALL\t";
+    static const char mb2[] =
+        "JR\t|DJNZ\t|CP\t|AND\t|OR\t0|SUB\t0|ADD\tA, 0|DW\t|"
+        "XOR\t0|XOR\t8|BIT\t|SRL\t|SRA\t|SLA\t|RR\t|RL\t|"
+        "SBC\tHL|ADC\tHL|LD\tA, 0|LD\tH, 0|LD\tL, 0|LD\tB, 0|"
+        "LD\tC, 0|LD\tD, 0|LD\tE, 0|LD\t(HL), ";
     if (s[0] != '\t') return 0;
     if (starts_with(s, "\t.DBG")) return 0;
     if (starts_with(s, "\tDB\t0") && cz_strlen(s) <= 8) return 1;
-    if (contains_str(s, "(IX") || contains_str(s, "(IY")) return 4;
     if (contains_str(s, "IX") || contains_str(s, "IY")) return 4;
-    if (starts_with(s, S_LD_HL_P) || starts_with(s, "\tLD\tDE, ") ||
-        starts_with(s, "\tLD\tBC, ") || starts_with(s, "\tLD\t(_") ||
-        starts_with(s, "\tLD\tA, (_") || starts_with(s, "\tIN0\t") ||
-        starts_with(s, "\tOUT0\t") || starts_with(s, "\tTST\t") ||
-        starts_with(s, "\tMLT\t")) return 3;
-    if (starts_with(s, "\tJP\t") || starts_with(s, "\tCALL\t")) return 3;
-    if (starts_with(s, "\tJR\t") || starts_with(s, "\tDJNZ\t") ||
-        starts_with(s, "\tCP\t") || starts_with(s, "\tAND\t") ||
-        starts_with(s, "\tOR\t0") || starts_with(s, "\tSUB\t0") ||
-        starts_with(s, "\tADD\tA, 0") || starts_with(s, "\tDW\t") ||
-        starts_with(s, "\tXOR\t0") || starts_with(s, "\tXOR\t8") ||
-        starts_with(s, "\tBIT\t") || starts_with(s, "\tSRL\t") ||
-        starts_with(s, "\tSRA\t") || starts_with(s, "\tSLA\t") ||
-        starts_with(s, "\tRR\t") || starts_with(s, "\tRL\t") ||
-        starts_with(s, "\tSBC\tHL") || starts_with(s, "\tADC\tHL") ||
-        starts_with(s, "\tLD\tA, 0") || starts_with(s, S_LD_H0) ||
-        starts_with(s, "\tLD\tL, 0") || starts_with(s, "\tLD\tB, 0") ||
-        starts_with(s, "\tLD\tC, 0") || starts_with(s, "\tLD\tD, 0") ||
-        starts_with(s, "\tLD\tE, 0") || starts_with(s, "\tLD\t(HL), ") ||
-        starts_with(s, "\tXOR\t0") || starts_with(s, "\tAND\t0") ||
-        starts_with(s, "\tOR\t0") || starts_with(s, "\tCP\t0")) {
-        return 2;
-    }
+    if (sw_list(s + 1, mb3)) return 3;
+    if (sw_list(s + 1, mb2)) return 2;
     return 1;
 }
 
@@ -754,185 +752,138 @@ static void opt_peephole(int full_fn)
             }
             /* Rule 3h: IY-indexed struct field loads and immediate byte store */
             if (opt_iy_field(i)) goto matched;
-        } else if (c1 == 'E') {
+        } else if (c1 == 'E' && i + 1 < s_nlines && eq_s(l0, S_EX_DEHL)) {
+            char *l1 = s_lp[i + 1];
             /* Rule 4: EX DE, HL / EX DE, HL -> delete both */
-            if (i + 1 < s_nlines &&
-                eq_seq(i, "\tEX\tDE, HL\n\tEX\tDE, HL")) {
+            if (eq_s(l1, S_EX_DEHL)) {
                 del_lines(i, 2);
                 goto matched;
             }
-
-            /* Rule 4b: EX DE, HL / LD HL, imm / LD A, L / LD (DE), A
-             * when HL is dead afterward -> LD (HL), imm8 */
-            if (i + 4 < s_nlines &&
-                eq_s(l0, S_EX_DEHL) &&
-                is_const_ld_hl(s_lp[i + 1], &v) &&
-                eq_seq(i + 2, "\tLD\tA, L\n\tLD\t(DE), A") &&
-                !eq_l(i + 4, "\tINC\tDE") &&
-                is_hl_dead(i + 4)) {
-                fmt_op_hex(l0, "\tLD\t(HL), ", v, 0);
-                del_lines(i + 1, 3);
-                goto matched;
-            }
-
-            /* Rule 4c: EX DE, HL / LD HL, imm / ADD HL, DE -> LD DE, imm / ADD */
+            /* Rule 4d: EX DE, HL / LD HL, (_G_x) / EX DE, HL -> LD DE */
             if (i + 2 < s_nlines &&
-                eq_s(l0, S_EX_DEHL) &&
-                is_const_ld_hl(s_lp[i + 1], &v) && v > 2 &&
-                eq_l(i + 2, S_ADD_HLDE)) {
-                s_lp[i + 1][4] = 'D';
-                s_lp[i + 1][5] = 'E';
-                del_lines(i, 1);
-                goto matched;
-            }
-
-            /* Rule 4d: EX DE, HL / LD HL, (_G_x) / EX DE, HL -> LD DE, (_G_x) */
-            if (i + 2 < s_nlines &&
-                eq_s(l0, S_EX_DEHL) &&
-                sw_l(i + 1, "\tLD\tHL, (_G_") &&
+                starts_with(l1, "\tLD\tHL, (_G_") &&
                 eq_l(i + 2, S_EX_DEHL)) {
-                s_lp[i + 1][4] = 'D';
-                s_lp[i + 1][5] = 'E';
+                l1[4] = 'D';
+                l1[5] = 'E';
                 del_lines(i + 2, 1);
                 del_lines(i, 1);
                 goto matched;
             }
-
-            /* Rule 5: Constant add (0, 1, 2) with EX DE,HL / LD HL,k / ADD */
-            if (i + 2 < s_nlines &&
-                eq_s(l0, S_EX_DEHL) &&
-                is_const_ld_hl(s_lp[i + 1], &v) && v <= 2 &&
-                eq_l(i + 2, S_ADD_HLDE)) {
-                if (v == 0) {
-                    del_lines(i, 3);
-                } else if (v == 1) {
-                    set_s(l0, "\tINC\tHL");
-                    del_lines(i + 1, 2);
-                } else {
-                    set_s(l0, "\tINC\tHL");
-                    set_l(i + 1, "\tINC\tHL");
-                    del_lines(i + 2, 1);
+            if (i + 2 < s_nlines && is_const_ld_hl(l1, &v)) {
+                char *l2 = s_lp[i + 2];
+                /* Rule 4b: EX DE,HL / LD HL,imm / LD A,L / LD (DE),A */
+                if (i + 4 < s_nlines &&
+                    eq_seq(i + 2, "\tLD\tA, L\n\tLD\t(DE), A") &&
+                    !eq_l(i + 4, "\tINC\tDE") &&
+                    is_hl_dead(i + 4)) {
+                    fmt_op_hex(l0, "\tLD\t(HL), ", v, 0);
+                    del_lines(i + 1, 3);
+                    goto matched;
                 }
-                goto matched;
-            }
-
-            /* Rule 6: Constant sub (1, 2) */
-            if (i + 4 < s_nlines &&
-                eq_s(l0, S_EX_DEHL) &&
-                is_const_ld_hl(s_lp[i + 1], &v) && (v == 1 || v == 2) &&
-                eq_seq(i + 2, "\tEX\tDE, HL\n\tOR\tA\n\tSBC\tHL, DE")) {
-                if (v == 1) {
+                /* Rules 4c & 5: EX DE, HL / LD HL, imm / ADD HL, DE */
+                if (eq_s(l2, S_ADD_HLDE)) {
+                    if (v == 0) {
+                        del_lines(i, 3);
+                    } else if (v == 1) {
+                        set_s(l0, "\tINC\tHL");
+                        del_lines(i + 1, 2);
+                    } else if (v == 2) {
+                        set_s(l0, "\tINC\tHL");
+                        set_s(l1, "\tINC\tHL");
+                        del_lines(i + 2, 1);
+                    } else {
+                        l1[4] = 'D';
+                        l1[5] = 'E';
+                        del_lines(i, 1);
+                    }
+                    goto matched;
+                }
+                /* Rule 6: Constant sub (1, 2) */
+                if (i + 4 < s_nlines && (v == 1 || v == 2) &&
+                    eq_seq(i + 2, "\tEX\tDE, HL\n\tOR\tA\n\tSBC\tHL, DE")) {
                     set_s(l0, "\tDEC\tHL");
-                    del_lines(i + 1, 4);
-                } else {
-                    set_s(l0, "\tDEC\tHL");
-                    set_l(i + 1, "\tDEC\tHL");
-                    del_lines(i + 2, 3);
-                }
-                goto matched;
-            }
-
-            /* Rule 7: Zero comparison folding before LD HL, 1 or JP Z|NZ */
-            if (i + 4 < s_nlines &&
-                eq_s(l0, S_EX_DEHL) &&
-                is_const_ld_hl(s_lp[i + 1], &v) && v == 0 &&
-                eq_seq(i + 2, "\tOR\tA\n\tSBC\tHL, DE") &&
-                !(i + 7 < s_nlines &&
-                  eq_l(i + 7, "\tSBC\tHL, DE")) &&
-                (eq_l(i + 4, "\tLD\tHL, 1") ||
-                 sw_l(i + 4, "\tJP\tZ, _L") ||
-                 sw_l(i + 4, "\tJP\tNZ, _L"))) {
-                set_s(l0, "\tLD\tA, H");
-                set_l(i + 1, "\tOR\tL");
-                del_lines(i + 2, 2);
-                goto matched;
-            }
-            /* Rule 7b: EX DE, HL / LD HL, imm / OR A / SBC HL, DE / JP Z|NZ
-             *          -> LD DE, imm / OR A / SBC HL, DE / JP Z|NZ */
-            if (i + 4 < s_nlines &&
-                eq_s(l0, S_EX_DEHL) &&
-                is_const_ld_hl(s_lp[i + 1], &v) && v != 0 &&
-                eq_seq(i + 2, "\tOR\tA\n\tSBC\tHL, DE") &&
-                !eq_l(i + 7, "\tSBC\tHL, DE") &&
-                (sw_l(i + 4, "\tJP\tZ, _L") ||
-                 sw_l(i + 4, "\tJP\tNZ, _L"))) {
-                s_lp[i + 1][4] = 'D';
-                s_lp[i + 1][5] = 'E';
-                del_lines(i, 1);
-                goto matched;
-            }
-
-            /* Rule 8: Constant multiply strength reduction */
-            if (i + 2 < s_nlines &&
-                eq_s(l0, S_EX_DEHL) &&
-                is_const_ld_hl(s_lp[i + 1], &v) &&
-                (eq_l(i + 2, "\tCALL\t__cz_mul16") ||
-                 eq_l(i + 2, "\tCALL\t__cz_mul16_z180"))) {
-                if (v == 0) {
-                    set_s(l0, "\tLD\tHL, 00000H");
-                    del_lines(i + 1, 2);
-                    goto matched;
-                } else if (v == 1) {
-                    del_lines(i, 3);
-                    goto matched;
-                } else if (v == 2) {
-                    set_s(l0, "\tADD\tHL, HL");
-                    del_lines(i + 1, 2);
-                    goto matched;
-                } else if (v == 4) {
-                    set_s(l0, "\tADD\tHL, HL");
-                    set_l(i + 1, "\tADD\tHL, HL");
-                    del_lines(i + 2, 1);
-                    goto matched;
-                } else if (v == 8) {
-                    set_s(l0, "\tADD\tHL, HL");
-                    set_l(i + 1, "\tADD\tHL, HL");
-                    set_l(i + 2, "\tADD\tHL, HL");
-                    s_opts_applied++;
-                    goto matched;
-                } else if (v == 256) {
-                    set_s(l0, "\tLD\tH, L");
-                    set_l(i + 1, "\tLD\tL, 0");
-                    del_lines(i + 2, 1);
+                    if (v == 1) {
+                        del_lines(i + 1, 4);
+                    } else {
+                        set_s(l1, "\tDEC\tHL");
+                        del_lines(i + 2, 3);
+                    }
                     goto matched;
                 }
-            }
-
-            /* Rule 8b: Power-of-two unsigned div/mod strength reduction */
-            if (i + 2 < s_nlines &&
-                eq_s(l0, S_EX_DEHL) &&
-                is_const_ld_hl(s_lp[i + 1], &v) &&
-                eq_l(i + 2, "\tCALL\t__cz_udiv16")) {
-                if (i + 3 < s_nlines &&
-                    eq_l(i + 3, S_EX_DEHL)) {
-                    /* Unsigned modulo by power of two */
-                    if (v == 256) {
-                        set_s(l0, S_LD_H0);
-                        del_lines(i + 1, 3);
+                /* Rules 7 & 7b: Zero / imm comparison folding */
+                if (i + 4 < s_nlines &&
+                    eq_seq(i + 2, "\tOR\tA\n\tSBC\tHL, DE") &&
+                    !eq_l(i + 7, "\tSBC\tHL, DE")) {
+                    if (v == 0 &&
+                        (eq_l(i + 4, "\tLD\tHL, 1") ||
+                         sw_l(i + 4, "\tJP\tZ, _L") ||
+                         sw_l(i + 4, "\tJP\tNZ, _L"))) {
+                        set_s(l0, "\tLD\tA, H");
+                        set_s(l1, "\tOR\tL");
+                        del_lines(i + 2, 2);
                         goto matched;
                     }
-                    if (v >= 2 && v <= 128 && (v & (v - 1)) == 0) {
-                        set_s(l0, "\tLD\tA, L");
-                        fmt_op_hex(s_lp[i + 1], "\tAND\t", v - 1, 0);
-                        set_l(i + 2, "\tLD\tL, A");
-                        set_l(i + 3, S_LD_H0);
-                        s_opts_applied++;
+                    if (v != 0 &&
+                        (sw_l(i + 4, "\tJP\tZ, _L") ||
+                         sw_l(i + 4, "\tJP\tNZ, _L"))) {
+                        l1[4] = 'D';
+                        l1[5] = 'E';
+                        del_lines(i, 1);
                         goto matched;
                     }
-                } else if (v == 2) {
-                    repl_lines(i, 3, "\tSRL\tH\n\tRR\tL");
-                    goto matched;
-                } else if (v == 256) {
-                    repl_lines(i, 3, "\tLD\tL, H\n\tLD\tH, 0");
-                    goto matched;
                 }
-            }
-
-            /* Rule 9: Constant shift strength reduction */
-            if (i + 2 < s_nlines &&
-                eq_s(l0, S_EX_DEHL) &&
-                is_const_ld_hl(s_lp[i + 1], &v)) {
-                if (eq_l(i + 2, "\tCALL\t__cz_shl16") &&
+                /* Rule 8: Constant multiply strength reduction */
+                if (eq_s(l2, "\tCALL\t__cz_mul16") ||
+                    eq_s(l2, "\tCALL\t__cz_mul16_z180")) {
+                    if (v == 0) {
+                        set_s(l0, "\tLD\tHL, 00000H");
+                        del_lines(i + 1, 2);
+                        goto matched;
+                    } else if (v == 1) {
+                        del_lines(i, 3);
+                        goto matched;
+                    } else if (v == 2 || v == 4 || v == 8) {
+                        set_s(l0, "\tADD\tHL, HL");
+                        if (v == 2) del_lines(i + 1, 2);
+                        else {
+                            set_s(l1, "\tADD\tHL, HL");
+                            if (v == 4) del_lines(i + 2, 1);
+                            else { set_s(l2, "\tADD\tHL, HL"); s_opts_applied++; }
+                        }
+                        goto matched;
+                    } else if (v == 256) {
+                        set_s(l0, "\tLD\tH, L");
+                        set_s(l1, "\tLD\tL, 0");
+                        del_lines(i + 2, 1);
+                        goto matched;
+                    }
+                }
+                /* Rule 8b: Power-of-two unsigned div/mod strength reduction */
+                if (eq_s(l2, "\tCALL\t__cz_udiv16")) {
+                    if (eq_l(i + 3, S_EX_DEHL)) {
+                        if (v == 256) {
+                            set_s(l0, S_LD_H0);
+                            del_lines(i + 1, 3);
+                            goto matched;
+                        }
+                        if (v >= 2 && v <= 128 && (v & (v - 1)) == 0) {
+                            set_s(l0, "\tLD\tA, L");
+                            fmt_op_hex(l1, "\tAND\t", v - 1, 0);
+                            set_s(l2, "\tLD\tL, A");
+                            set_l(i + 3, S_LD_H0);
+                            s_opts_applied++;
+                            goto matched;
+                        }
+                    } else if (v == 2) {
+                        repl_lines(i, 3, "\tSRL\tH\n\tRR\tL");
+                        goto matched;
+                    } else if (v == 256) {
+                        repl_lines(i, 3, "\tLD\tL, H\n\tLD\tH, 0");
+                        goto matched;
+                    }
+                }
+                /* Rule 9: Constant shift strength reduction */
+                if (eq_s(l2, "\tCALL\t__cz_shl16") &&
                     (v == 1 || v == 2 || v == 3 || v == 8)) {
                     if (v == 8) repl_lines(i, 3, "\tLD\tH, L\n\tLD\tL, 0");
                     else if (v == 1) repl_lines(i, 3, "\tADD\tHL, HL");
@@ -942,14 +893,12 @@ static void opt_peephole(int full_fn)
                                     "\tADD\tHL, HL\n\tADD\tHL, HL\n\tADD\tHL, HL");
                     goto matched;
                 }
-                if (eq_l(i + 2, "\tCALL\t__cz_lsr16") &&
-                    (v == 1 || v == 8)) {
+                if (eq_s(l2, "\tCALL\t__cz_lsr16") && (v == 1 || v == 8)) {
                     repl_lines(i, 3, (v == 8) ? "\tLD\tL, H\n\tLD\tH, 0"
                                               : "\tSRL\tH\n\tRR\tL");
                     goto matched;
                 }
-                if (eq_l(i + 2, "\tCALL\t__cz_asr16") &&
-                    v == 1) {
+                if (eq_s(l2, "\tCALL\t__cz_asr16") && v == 1) {
                     repl_lines(i, 3, "\tSRA\tH\n\tRR\tL");
                     goto matched;
                 }
