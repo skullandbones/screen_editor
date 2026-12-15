@@ -114,7 +114,7 @@ def run_sanity_test(use_sec=False):
     target_bin = sec_bin if use_sec else se_bin
     cmd_name = b"sec" if use_sec else b"se"
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    two_txt_host = os.path.join(repo_root, "2.TXT")
+    two_txt_host = os.path.join(repo_root, "examples", "2.TXT")
 
     if not os.path.isfile(emu_bin):
         print(f"[-] Emulator binary not found: {emu_bin}", flush=True)

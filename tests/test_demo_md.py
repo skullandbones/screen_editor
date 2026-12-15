@@ -83,7 +83,7 @@ def main():
     emu_bin, rom_file, img_file, se_bin, cpmcp, cpmrm = find_paths()
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-    demo_path = os.path.join(repo_root, "DEMO.MD")
+    demo_path = os.path.join(repo_root, "examples", "DEMO.MD")
     md_prl = os.path.join(repo_root, "plugins", "MARKDOWN.PRL")
     plug_prl = os.path.join(repo_root, "plugins", "PLUGIN.PRL")
     plug_cfg = os.path.join(repo_root, "plugins", "PLUGIN.CFG")

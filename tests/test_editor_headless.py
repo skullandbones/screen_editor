@@ -396,13 +396,13 @@ def test_se_execution(
             [cpmrm_bin, "-f", "wbw_hd1k_0", img_file, "0:OUTPUT.TXT"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
-        two_txt_host = os.path.join(repo_root, "2.TXT")
+        two_txt_host = os.path.join(repo_root, "examples", "2.TXT")
         if os.path.isfile(two_txt_host) and os.path.isfile(cpmcp_bin):
             subprocess.run([cpmrm_bin, "-f", "wbw_hd1k_0", img_file, "0:2.TXT"],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             subprocess.run([cpmcp_bin, "-f", "wbw_hd1k_0", img_file, two_txt_host, "0:2.TXT"],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        thirty_txt_host = os.path.join(repo_root, "30.TXT")
+        thirty_txt_host = os.path.join(repo_root, "examples", "30.TXT")
         if os.path.isfile(thirty_txt_host) and os.path.isfile(cpmcp_bin):
             subprocess.run(
                 [cpmrm_bin, "-f", "wbw_hd1k_0", img_file, "0:30.TXT"],
@@ -6488,7 +6488,7 @@ def test_se_execution(
         return True
 
     finally:
-        two_txt_host = os.path.join(repo_root, "2.TXT")
+        two_txt_host = os.path.join(repo_root, "examples", "2.TXT")
         if (os.path.isfile(two_txt_host) and os.path.isfile(cpmcp_bin) and
                 os.path.isfile(cpmrm_bin)):
             subprocess.run(
@@ -6498,7 +6498,7 @@ def test_se_execution(
                 [cpmcp_bin, "-f", "wbw_hd1k_0", img_file,
                  two_txt_host, "0:2.TXT"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        thirty_txt_host = os.path.join(repo_root, "30.TXT")
+        thirty_txt_host = os.path.join(repo_root, "examples", "30.TXT")
         if (os.path.isfile(thirty_txt_host) and os.path.isfile(cpmcp_bin) and
                 os.path.isfile(cpmrm_bin)):
             subprocess.run(

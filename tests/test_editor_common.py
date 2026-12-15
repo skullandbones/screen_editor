@@ -512,7 +512,7 @@ def drain_all(
 def stage_headless_fixtures(work_dir: str, repo_root: str) -> None:
     """Stage standard CP/M test fixture files into a working directory."""
     for fname in ("2.TXT", "30.TXT"):
-        src = os.path.join(repo_root, fname)
+        src = os.path.join(repo_root, "examples", fname)
         if os.path.exists(src):
             shutil.copy2(src, os.path.join(work_dir, fname))
 

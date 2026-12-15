@@ -90,12 +90,12 @@
   "tests/test_bug_2_24.py": {
    "rules": ["PYSEC-000"],
    "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
-   "sha256": "df492605a328c0447de4cda1a3155a4ab0d26c85234bb625a20cfa565ce27934"
+   "sha256": "b56c04e1273c83e10efc9a7c03982cd8140fc95e3b01c2474a1ca3bf92a9a978"
   },
   "tests/test_bug_2_26.py": {
    "rules": ["PYSEC-000"],
    "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
-   "sha256": "3dfedd6572f0ea3dd8171d9d5cedb7e6f262ddcbe7f0a01d8e34a72542e53f11"
+   "sha256": "12e0c46797121072b4775754c10b181244ac40f89f798e21c70e0b0b7bb3b399"
   },
   "tests/test_bug_2_27.py": {
    "rules": ["PYSEC-000"],
@@ -105,7 +105,7 @@
   "tests/test_bug_2_28.py": {
    "rules": ["PYSEC-000"],
    "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
-   "sha256": "0065b70920e45cb47308c5b74b08f2852270d3e585ba714d3a6a92a33f194df7"
+   "sha256": "611788f160905c096d05f85559ea7a2682f6eec141ba271a3909cc6f02d0bc1c"
   },
   "tests/test_bug_2_29.py": {
    "rules": ["PYSEC-000"],
@@ -120,7 +120,7 @@
   "tests/test_bug_2_31.py": {
    "rules": ["PYSEC-000"],
    "reason": "Legacy syntax error (orphan subprocess.run) tracked separately.",
-   "sha256": "5f7c01e03225a59db0e0724bda4aded63a0e71e9717c71f1bb795cdac5149b59"
+   "sha256": "36c17edbac5c44f544ed3d606edf297e92c19f1c69073ecec146d22595c388d6"
   },
   "tests/test_bug_2_32.py": {
    "rules": ["PYSEC-000"],
@@ -156,7 +156,7 @@
   "tests/test_editor_common.py": {
    "rules": ["PYSEC-004"],
    "reason": "Connects to local ZEsarUX ZRCP TCP port (127.0.0.1).",
-   "sha256": "cc1b0f208b234e3bfaa846a278eeb31eb9afd16927ea2b1ef41c00938aa14c5f"
+   "sha256": "3308cbffceeadef037bb0beb5a80fef5d9afe83edf1dc81f469ef2e447e17308"
   },
   "tests/test_linux_beautify_plugin.py": {
    "rules": ["PYSEC-011"],

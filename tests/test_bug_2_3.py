@@ -58,7 +58,7 @@ def find_paths(use_sec=False):
     )
     if os.path.isfile(diskdefs_path) and "DISKDEFS" not in os.environ:
         os.environ["DISKDEFS"] = diskdefs_path
-    two_txt_host = os.path.join(repo_root, "2.TXT")
+    two_txt_host = os.path.join(repo_root, "examples", "2.TXT")
     if os.path.isfile(two_txt_host) and os.path.isfile(cpmcp_bin):
         subprocess.run(
             [cpmcp_bin, "-f", "wbw_hd1k_0", img_file, two_txt_host, "0:2.TXT"],

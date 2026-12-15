@@ -114,7 +114,7 @@ def generate_fixtures(temp_dir: str) -> dict[str, str]:
     fixtures["BIG300.TXT"] = big300_path
 
     # 3. 2.TXT
-    repo_2txt = os.path.join(PROJECT_DIR, "2.TXT")
+    repo_2txt = os.path.join(PROJECT_DIR, "examples", "2.TXT")
     path_2txt = os.path.join(temp_dir, "2.TXT")
     if os.path.isfile(repo_2txt):
         shutil.copyfile(repo_2txt, path_2txt)
@@ -124,7 +124,7 @@ def generate_fixtures(temp_dir: str) -> dict[str, str]:
     fixtures["2.TXT"] = path_2txt
 
     # 4. 30.TXT
-    repo_30txt = os.path.join(PROJECT_DIR, "30.TXT")
+    repo_30txt = os.path.join(PROJECT_DIR, "examples", "30.TXT")
     path_30txt = os.path.join(temp_dir, "30.TXT")
     if os.path.isfile(repo_30txt):
         shutil.copyfile(repo_30txt, path_30txt)

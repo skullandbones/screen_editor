@@ -115,7 +115,7 @@ def setup_disk_files(
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
             )
 
-    two_txt = os.path.join(repo_root, "2.TXT")
+    two_txt = os.path.join(repo_root, "examples", "2.TXT")
     if os.path.isfile(cpmcp_bin):
         if os.path.isfile(two_txt):
             subprocess.run(

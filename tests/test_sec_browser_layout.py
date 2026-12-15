@@ -113,7 +113,7 @@ def test_sec_browser_layout():
     emu_bin, rom_file, img_file, cpmcp_bin, cpmrm_bin = find_emu_paths(
         repo_root
     )
-    txt_bin = os.path.join(repo_root, "2.TXT")
+    txt_bin = os.path.join(repo_root, "examples", "2.TXT")
     subprocess.run(
         [cpmrm_bin, "-f", "wbw_hd1k_0", img_file,
          "0:SEC.COM", "0:SE.CFG", "0:2.TXT"],
