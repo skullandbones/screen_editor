@@ -623,6 +623,21 @@ Hi-Tech C v3.09 (`-O`) and `z88dk` `sccz80` (`-O3`) while preserving
 | `dhry_unmod` | 3,927 B | **3,869 B** | 10,387 B | 14,364 B | 2.7x smaller |
 | `f32` | 4,887 B | **4,883 B** | 12,821 B | 10,669 B | 2.6x smaller |
 
+   - Verified live on physical Z80 RC2014 silicon (`Drive J:`, `115200` baud)
+     via `tests/hil/test_secz80_phase10_hil.py`: native silicon `SECZ80 -O2`
+     compiled `HIL10.C -> NAT10.COM` in `218.02s` with exact host parity
+     (`11 mods, C:3029 D:53 B:227`), verified both `P10H.COM` and `NAT10.COM`,
+     and measured millisecond-accurate physical Z80 silicon runtimes:
+
+| Bench (Z80 Silicon) | **CZ P10 `-O2`** | Hi-Tech `-O` | Speedup | Size Ratio |
+|---|---:|---:|---:|---:|
+| `sieve` | **8.719s** | 13.488s | **35.4% faster** | 4.3x smaller |
+| `matmul` | **2.612s** | 3.707s | **29.5% faster** | 3.7x smaller |
+| `ctrl` | **4.819s** | 11.052s | **56.4% faster** | 2.9x smaller |
+| `dhry` | **5.374s** | 7.550s | **28.8% faster** | 2.7x smaller |
+| `f32` | **1.134s** | 1.782s | **36.4% faster** | 2.6x smaller |
+| **Total (5)** | **22.659s** | 37.581s | **39.7% faster** | **1.66x** |
+
 ---
 
 ## 4. Cross-Cutting Engineering Guardrails
