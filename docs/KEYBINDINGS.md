@@ -160,6 +160,6 @@ standard terminal control keys map to the Next's compound hardware keys:
 | `Ctrl+V` (`PgDn`)| `GRAPH` (`CS+9`) / `EXTEND+V`     | Page Down         |
 | `Ctrl+W`        | `EXTEND + W` (`Sym Shift + W`)     | Close to splash   |
 | `Ctrl+X`        | `EXTEND + X` (`Sym Shift + X`)     | Move marked block |
-| `Ctrl+Y`        | `EXTEND + Y` (`CS + SS + Y`)       | Beautify code     |
-| `Ctrl+Z`        | `EXTEND + Z` (`CS + SS + Z`)       | Plugin Manager    |
+| `Ctrl+Y`        | (None / Ignored)                   | Ignored (No-op)   |
+| `Ctrl+Z`        | (None / Ignored)                   | Ignored (No-op)   |
 
