@@ -12470,9 +12470,12 @@ have been resolved and archived.
 - [ ] Verify stability across memory profiles (`128k`, `512k`, `preserve`,
   `overwrite`, `hibernate`) and plugin states (`autoload`, `disabled`).
 
-### 4.2 Automated Headroom & Footprint Regression Tracking
-- [ ] Track TPA headroom margins and plugin slot usage across commits via
-  `python3 check_tpa.py SE.COM`.
+### 4.2 ~~Automated Headroom & Footprint Regression Tracking~~ [DONE]
+- [x] Added [check_footprint.py](check_footprint.py) and
+  [tests/test_footprint_budget.py](tests/test_footprint_budget.py) enforcing
+  explicit memory ceilings across `SE.COM` (`0xCA00`), `SE_NEXT.COM`
+  (`0xCA00`), `SEC.COM` (`0xCF00`), `SE.NEX` (`0xF200`), `GIT.COM` (`0x9000`),
+  and all 23 CP/M `.PRL`/`.OVL` plugins, with synthetic overflow rejection.
 
 ---
 
