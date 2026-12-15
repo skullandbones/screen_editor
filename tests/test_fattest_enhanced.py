@@ -151,7 +151,9 @@ def ensure_fat_test_image(img_file):
         f.seek(part_offset + 432 * 512)
         f.write(slices_content)
 
-    cpmrm = os.path.join(WORKSPACE_ROOT, "tools", "romwbw_src", "Tools", "Linux", "cpmrm")
+    cpmrm = os.path.join(
+        TOOLS_ROOT, "romwbw_src", "Tools", "Linux", "cpmrm"
+    )
     if os.path.isfile(cpmrm):
         subprocess.run([cpmrm, "-f", "wbw_hd1k_0", img_file, "0:FATFS.CFG"],
                        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -116,8 +116,7 @@ def setup_disk_files(
             [cpmcp_bin, "-f", "wbw_hd1k_0", img_file, two_txt, "0:2.TXT"],
             check=True,
         )
-    subprocess.run(
-        target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
+    target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
     subprocess.run(
         [cpmcp_bin, "-f", "wbw_hd1k_0", img_file, se_bin, target_cpm],
         check=True,

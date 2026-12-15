@@ -114,10 +114,9 @@ def setup_disk_files(
 
     if os.path.isfile(cpmcp_bin):
         if os.path.isfile(se_bin):
+            target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
             subprocess.run(
-                target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
-    subprocess.run(
-        [cpmcp_bin, "-f", "wbw_hd1k_0", img_file, se_bin, target_cpm],
+                [cpmcp_bin, "-f", "wbw_hd1k_0", img_file, se_bin, target_cpm],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
             )
         wordcnt_ovl = os.path.join(repo_root, "plugins", "WORDCNT.OVL")

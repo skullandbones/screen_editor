@@ -97,10 +97,10 @@ def drain_all(master_fd, timeout=0.2):
 
 
 def setup_disk_files(
-    repo_root, cpmcp_bin, cpmrm_bin, img_file, se_bin, exist_file
+    repo_root, cpmcp_bin, cpmrm_bin, img_file, se_bin, exist_file,
+    use_sec=False
 ):
-    subprocess.run(
-        target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
+    target_cpm = "0:SEC.COM" if use_sec else "0:SE.COM"
     subprocess.run(
         [cpmrm_bin, "-f", "wbw_hd1k_0", img_file, target_cpm],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
@@ -133,7 +133,8 @@ def test_overwrite_cancellation(use_sec=False):
     orig_size = os.path.getsize(exist_tmp)
 
     setup_disk_files(
-        repo_root, cpmcp_bin, cpmrm_bin, img_file, se_bin, exist_tmp
+        repo_root, cpmcp_bin, cpmrm_bin, img_file, se_bin, exist_tmp,
+        use_sec=use_sec
     )
 
     master, slave = os.openpty()

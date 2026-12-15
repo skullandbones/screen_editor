@@ -20,6 +20,7 @@ Tests Ctrl+P on every screen in SE.COM:
 
 import os
 import sys
+import tempfile
 import time
 import tty
 import select
@@ -38,6 +39,12 @@ def find_paths(use_sec=False):
     golden_img = os.path.join(
         workspace_root, "tools", "romwbw_src", "Binary", "hd1k_combo.img"
     )
+    cpmcp = os.path.join(
+        workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmcp"
+    )
+    cpmrm = os.path.join(
+        workspace_root, "tools", "romwbw_src", "Tools", "Linux", "cpmrm"
+    )
     img_dir = os.path.join(repo_root, "disks")
     img_file = os.path.join(img_dir, "hd1k_combo.img")
     if not os.path.isfile(img_file):
@@ -48,7 +55,20 @@ def find_paths(use_sec=False):
         os.chmod(img_file, 0o644)
     se_bin = os.path.join(repo_root, "SEC.COM" if use_sec else "SE.COM")
 
-    return emu_bin, rom_file, img_file, se_bin
+    return emu_bin, rom_file, img_file, se_bin, cpmcp, cpmrm, repo_root
+
+
+def inject_file(cpmcp, cpmrm, img_file, local_path, cpm_name):
+    for fmt in ("wbw_hd1k_0", "wbw_hd1k_3"):
+        subprocess.run(
+            [cpmrm, "-f", fmt, img_file, f"0:{cpm_name}"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    subprocess.run(
+        [cpmcp, "-f", "wbw_hd1k_0", img_file, local_path, f"0:{cpm_name}"],
+        check=True,
+    )
 
 
 def read_until(master_fd, match_bytes, timeout=6.0):
@@ -89,9 +109,32 @@ def drain_all(master_fd, timeout=0.2):
 
 
 def main(use_sec=False):
-    emu_bin, rom_file, img_file, se_bin = find_paths(use_sec=use_sec)
+    (emu_bin, rom_file, img_file, se_bin,
+     cpmcp, cpmrm, repo_root) = find_paths(use_sec=use_sec)
     target_name = "SEC.COM" if use_sec else "SE.COM"
     cmd_name = b"sec" if use_sec else b"se"
+
+    with tempfile.NamedTemporaryFile(
+        prefix="se_ctrlp_cfg_", suffix=".cfg", delete=False
+    ) as cfg_f:
+        cfg_f.write(
+            b"SLOT0=WORDCNT.OVL,RESIDENT\r\n"
+            b"SLOT1=ROT13.PRL,RESIDENT\r\n"
+            b"SLOT2=BEAUTIFY.PRL,RESIDENT\r\n"
+        )
+        cfg_path = cfg_f.name
+    try:
+        inject_file(cpmcp, cpmrm, img_file, se_bin, target_name)
+        for p_name in ("PLUGIN.PRL", "WORDCNT.OVL", "ROT13.PRL",
+                       "BEAUTIFY.PRL", "HELP.OVL"):
+            inject_file(
+                cpmcp, cpmrm, img_file,
+                os.path.join(repo_root, "plugins", p_name), p_name
+            )
+        inject_file(cpmcp, cpmrm, img_file, cfg_path, "PLUGIN.CFG")
+    finally:
+        if os.path.exists(cfg_path):
+            os.remove(cfg_path)
 
     for p, name in [
         (emu_bin, "RC2014 emulator"), (rom_file, "ROM file"),
