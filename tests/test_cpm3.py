@@ -236,7 +236,9 @@ def test_ramdrive_detection_and_mem_screen(
         proc.wait()
 
 
-def test_large_file_exit(emu_bin, rom_file, img_file, cpmcp_bin, cpmrm_bin):
+def test_large_file_exit(
+    emu_bin, rom_file, img_file, cpmcp_bin, cpmrm_bin, cmd_name=b"se"
+):
     """Test opening 500-line file, navigating, and clean exit without hang."""
     print(
         "\n[*] Test 3: Large File (200 lines) Editing & Clean Exit on "
