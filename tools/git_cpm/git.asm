@@ -88,7 +88,7 @@ MAX_FILES	EQU	128
 ALL_MAX_FILES	EQU	384
 MAX_UNSYNC_TAGS	EQU	32
 EDIT_MAX_LEN	EQU	220
-HIST_MAX	EQU	16
+HIST_MAX	EQU	14
 HIST_STRIDE	EQU	224
 CME_MAX_LINES	EQU	48
 CME_STRIDE	EQU	80
@@ -410,6 +410,9 @@ RUN_GIT_CMD:
 	XOR	A
 	LD	(CME_USED_ED),A
 	LD	(CME_LOADED_TMP),A
+	; Skip pre-sync for pure ref/history/remote/config commands
+	CALL	CHECK_NO_PRESYNC
+	JR	Z,RGC_PRE_OK
 	; Pre-sync local tracked files (plus explicit ADD target if any)
 	CALL	DO_PRE_SYNC
 	JR	NC,RGC_PRE_OK
@@ -5022,6 +5025,56 @@ MW_BOUND:
 	RET	Z
 	CP	' '
 	RET
+
+;------------------------------------------------------------------------------
+; CHECK_NO_PRESYNC: Returns Z=1 if (CMD_PTR) is a pure ref/history/remote/
+; config Git command that never inspects the CP/M working tree.
+;------------------------------------------------------------------------------
+CHECK_NO_PRESYNC:
+	LD	HL,NO_PRESYNC_TBL
+CNPS_LP:
+	LD	A,(HL)
+	OR	A
+	JR	Z,CNPS_NEED
+	PUSH	HL
+	EX	DE,HL			; DE = uppercase keyword
+	LD	HL,(CMD_PTR)
+	CALL	MATCH_WORD
+	POP	HL
+	RET	Z			; Z=1 -> skip DO_PRE_SYNC
+CNPS_SK:
+	LD	A,(HL)
+	INC	HL
+	OR	A
+	JR	NZ,CNPS_SK
+	JR	CNPS_LP
+CNPS_NEED:
+	OR	1			; NZ -> DO_PRE_SYNC required
+	RET
+
+NO_PRESYNC_TBL:
+	DB	"BRANCH",0
+	DB	"LOG",0
+	DB	"SHORTLOG",0
+	DB	"SHOW",0
+	DB	"TAG",0
+	DB	"REMOTE",0
+	DB	"FETCH",0
+	DB	"PUSH",0
+	DB	"CONFIG",0
+	DB	"REV-PARSE",0
+	DB	"REV-LIST",0
+	DB	"SHOW-REF",0
+	DB	"REFLOG",0
+	DB	"DESCRIBE",0
+	DB	"LS-FILES",0
+	DB	"LS-REMOTE",0
+	DB	"LS-TREE",0
+	DB	"CAT-FILE",0
+	DB	"MERGE-BASE",0
+	DB	"VERSION",0
+	DB	"--VERSION",0
+	DB	0
 
 COPY_STR_COUNT:
 	LD	B,0
