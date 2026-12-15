@@ -11592,8 +11592,8 @@ MSG_USAGE:	DB	" - GIT.COM Commands:",0DH,0AH
 		DB	"  GIT WORKTREE ADD|LIST|REMOVE [opts]",0DH,0AH
 		DB	"  GIT REPOS [TAG] | GIT USE <TAG>",0DH,0AH
 		DB	"  GIT TRACKED [TAG] | GIT MODIFIED [TAG]",0DH,0AH
-		DB	"  GIT UNTRACKED | GIT UNSYNC <TAG|--ALL> [opts]"
-		DB	0DH,0AH
+		DB	"  GIT UNTRACKED [--CLEAN [opts]] | "
+		DB	"GIT UNSYNC <TAG|--ALL>",0DH,0AH
 		DB	"  GIT [@TAG] [--TOOLS] SYNC | LOGOUT | VER | HELP"
 		DB	0DH,0AH,0
 MSG_STD_HELP:	DB	0DH,0AH,"--- Standard Git Help ---",0DH,0AH,0
@@ -11607,9 +11607,10 @@ MSG_INTER_HELP:	DB	"GIT.COM commands (exact case preserved):",0DH,0AH
 		DB	"  bind [TAG] [DU|ANY] | worktree add|list|remove"
 		DB	0DH,0AH
 		DB	"  repos [TAG] | use TAG | tracked [TAG]",0DH,0AH
-		DB	"  modified [TAG] | untracked | unsync <TAG|--ALL>"
+		DB	"  modified [TAG] | untracked [--clean] | "
+		DB	"unsync <TAG|--ALL>",0DH,0AH
+		DB	"  sync | pager [on|off] | logout | ver | help"
 		DB	0DH,0AH
-		DB	"  sync | pager [on|off] | logout | help",0DH,0AH
 		DB	"  commit [--amend] | tag -a | revert | merge "
 		DB	"(built-in editor)",0DH,0AH
 		DB	"Standard Git examples (Enter/ESC quits):",0DH,0AH
