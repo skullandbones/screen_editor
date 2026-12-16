@@ -20,6 +20,12 @@ import tty
 import select
 import subprocess
 
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(SCRIPT_DIR)
+sys.path.insert(0, os.path.join(REPO_ROOT, "tools"))
+
+import gen_se_version  # noqa: E402
+
 
 def find_paths():
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -166,7 +172,9 @@ def test_bug_2_14():
         time.sleep(0.2)
         out_about += drain_all(master)
 
-        expected_version = b"version 1.4.0 (2026-12-05) (Z80 Assembly)"
+        expected_version = (
+            f"{gen_se_version.compute_version(REPO_ROOT)} (Z80 Assembly)"
+        ).encode("ascii")
         if expected_version not in out_about:
             buf_str = repr(out_about[-300:])
             print(f"[-] Step 5: About language missing. Buffer: {buf_str}",
