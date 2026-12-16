@@ -13431,7 +13431,7 @@ assembly modifications.
 - [x] Update `tests/test_ctrl_p_popup.py` Test 6.
 - [x] Update `tests/test_sec_help_screen.py` and
   `tests/test_bugs_2_1_21_to_27.py` assertions for Help screen text.
-- [ ] Re-record `tests/golden_screen_tour.txt` and
+- [x] Re-record `tests/golden_screen_tour.txt` and
   `tests/silver_linux_screen_tour.txt`.
 
 
