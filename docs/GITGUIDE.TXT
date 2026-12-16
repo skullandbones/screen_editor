@@ -624,6 +624,23 @@ Example G: Dev (J1:) to Production (J0:) Promotion via Linked Worktrees
   4. When finished with the dev worktree, remove it by (TAG, DRIVE):
        J0>GIT WORKTREE REMOVE MYAPP J1:
 
+Example H: Cloning & Natively Building SE.COM on SC131 / RC2014
+  1. Clone the SE.COM src/ tree with --MAX-KB 0 (allows >64 KiB .asm files)
+     and --FULL (preserves commit history for exact SE_VERSI.INC metadata):
+       J>GIT CLONE SE --SUBDIR src --MAX-KB 0 --FULL
+       Repo URL: <repository URL>
+     -> Syncs SE.ASM, all core/hal/include sources, BUILDSE.SUB, FILES.GIT,
+        and auto-synthesized SE_VERSI.INC.
+  2. Optionally inspect RomWBW HBIOS Far-RAM boundaries before building:
+       J>SEZAS -MMAP
+  3. Assemble SENEW.COM natively using RomWBW Far RAM (MD0: preserved):
+       J>SUBMIT BUILDSE
+     -> Runs: SEZAS -B -MAUTO -O SENEW.COM SE.ASM
+     -> Produces SENEW.COM bit-for-bit identical to Linux-built SE.COM.
+  4. Test J>SENEW before replacing an installed SE.COM.
+  Note: Non-GIT.COM users (XMODEM / SD card) can build offline using
+  HAL_MEM.ASM, HAL_STOR.ASM, HAL_CON.ASM, and tracked src/SE_VER.INC.
+
 
 8. TROUBLESHOOTING
 --------------------------------------------------------------------------------

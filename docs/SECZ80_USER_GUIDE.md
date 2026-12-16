@@ -227,7 +227,33 @@ SECZ80 [options] FILE1.C [FILE2.C ...] [MOD.OBJ ...]
 | `-FSYNTAX-ONLY` | Run front-end checks and warnings without codegen |
 | `-FDIAG FILE` | Export machine-readable diagnostics for `SE.COM` modals |
 | `-C99` / `-std=c99` | Strict C99-Lite mode (missing builtin header = error) |
+| `-MAUTO` / `-MFAR` / `-MTPA` | `SEZAS` Far-RAM policy (default `-MAUTO`) |
+| `-MBANKS N` | Cap `SEZAS` Far-RAM usage to `N` 32 KB banks (`>= 2`) |
+| `-MMAP` | Probe RomWBW HBIOS Far RAM, print telemetry, exit `0` |
 | `-O FILE` / `-o file` | Output filename (default: first input stem + `.COM`) |
+
+### 4.1.1 Native `SE.COM` Assembly on SC131 / RC2014 (`SEZAS.COM` & Far RAM)
+
+`SEZAS.COM` supports RomWBW HBIOS Far-RAM auto-detection (`SYSGET 0xF8/0xF5`),
+preserving HBIOS (`0x80`), the `MD0:` RAM drive (`< app_first`), and TPA
+(`>= tpa_bank`). Pre-use memory telemetry is always printed before any Far RAM
+bank is accessed.
+
+- Probe available RomWBW Far RAM safely: `SEZAS -MMAP`
+- With `GIT.COM` (100% bit-for-bit SHA-256 parity with Linux `SE.COM`):
+  ```text
+  J>GIT CLONE SE --SUBDIR src --MAX-KB 0 --FULL
+  J>SUBMIT BUILDSE
+  ```
+  `cpnet_git.py` synthesizes `SE_VERSI.INC` automatically and `BUILDSE.SUB`
+  runs `SEZAS -B -MAUTO -O SENEW.COM SE.ASM` (emitting `SENEW.COM`, avoiding
+  `_` which CP/M 2.2 CCP treats as a delimiter, and never overwriting an
+  installed `SE.COM` prior to verification).
+- Without `GIT.COM` (XMODEM / SD card offline transfer): copy the 23 `SE.COM`
+  sources (naming the three colliding HAL files `HAL_MEM.ASM`, `HAL_STOR.ASM`,
+  `HAL_CON.ASM`) plus tracked `src/SE_VER.INC` and `src/BUILDSE.SUB`, then run
+  `SUBMIT BUILDSE`. `SEZAS.COM` automatically resolves the offline aliases and
+  `SE_VER.INC`.
 
 ### 4.2 Multi-File Build & Custom Library Example
 
