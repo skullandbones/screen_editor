@@ -19,6 +19,9 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
 TARGET_NEX = os.path.join(PROJECT_DIR, "SE.NEX")
 TARGET_DOT = os.path.join(PROJECT_DIR, ".se")
+sys.path.insert(0, os.path.join(PROJECT_DIR, "tools"))
+
+import gen_se_version  # noqa: E402
 
 
 def test_bug_2_3_5():
@@ -33,7 +36,9 @@ def test_bug_2_3_5():
     )
     assert res.returncode == 0, f"make se-next-native failed:\n{res.stderr}"
 
-    expected_banner = b"version 1.4.0 (2026-12-05) (Z80 Assembly)"
+    expected_banner = (
+        f"{gen_se_version.compute_version(PROJECT_DIR)} (Z80 Assembly)"
+    ).encode("ascii")
 
     # 2. Check SE.NEX binary
     assert os.path.exists(TARGET_NEX), f"Missing {TARGET_NEX}"
