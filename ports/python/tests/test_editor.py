@@ -3024,7 +3024,7 @@ class TestEditor(unittest.TestCase):
             "      version 1.4.0 (2026-12-05) (Python)",
             "                 by Dean Jenkins",
             "",
-            "  Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
+            " Developed with Google Antigravity AI assistance",
             "",
             "   Open source software under the MIT License",
             "",

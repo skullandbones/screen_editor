@@ -740,10 +740,8 @@ def run_step_65(master):
         return False, f"Version details not found on About screen: {out_about}"
     if b"by Dean Jenkins" not in out_about:
         return False, f"Author attribution not found on About: {out_about}"
-    if b"Google Antigravity 2.26.0" not in out_about:
-        return False, f"Antigravity 2.26.0 not found on About: {out_about}"
-    if b"Gemini 3.8 FLASH" not in out_about:
-        return False, f"Gemini 3.8 FLASH not found on About: {out_about}"
+    if b"Developed with Google Antigravity AI assistance" not in out_about:
+        return False, f"Antigravity attribution not found on About: {out_about}"
     if b"MIT License" not in out_about:
         return False, f"MIT License not found on About screen: {out_about}"
 

@@ -166,7 +166,7 @@
   "tests/test_linux_native.py": {
    "rules": ["PYSEC-011"],
    "reason": "pty.fork() child launches se-linux via os.execl.",
-   "sha256": "273a502415288b26def8c74e03552018b475c33e6a70e4919ac1dbcd15d6606f"
+   "sha256": "a12f0e6bf18484e472cb86f0b81f1ff331d2a424cf96f3ed7e864f8a81d0a9f6"
   },
   "tests/test_linux_plugin_cfg.py": {
    "rules": ["PYSEC-011"],

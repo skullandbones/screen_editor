@@ -3480,7 +3480,7 @@ def test_bug_2_4_44_about_screen_canonical_layout():
         build_date = "2026-12-05"
         expected_ver = f"version 1.4.0 ({build_date}) {lang_tag}"
         expected_credits = (
-            "Google Antigravity 2.26.0 & Gemini 3.8 FLASH"
+            "Developed with Google Antigravity AI assistance"
         )
         assert expected_ver in about_out, (
             f"Expected '{expected_ver}' in:\n{about_out}"
@@ -4323,7 +4323,7 @@ def test_bug_2_4_52_about_screen_version_attribution_and_centering():
             ver_row,
             "\x1b[10;17H                 by Dean Jenkins",
             "\x1b[11;1H~\x1b[K",
-            "Google Antigravity 2.26.0 & Gemini 3.8 FLASH",
+            "Developed with Google Antigravity AI assistance",
             "\x1b[13;1H~\x1b[K",
             "\x1b[14;17H   Open source software under the MIT License",
             "\x1b[15;1H~\x1b[K",
