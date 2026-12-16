@@ -236,11 +236,15 @@ TOOLS_DIR=/tools python3 plugins/build_plugins.py
 
 ```text
 J>GIT CLONE SE --SUBDIR src --MAX-KB 0 --FULL
+Repo URL: <repository URL>
 J>SEZAS -MMAP
 J>SUBMIT BUILDSE
 J>SENEW
 ```
 
+- Omitting the URL on the command line prompts `Repo URL:` interactively so
+  exact case is preserved (CP/M CCP uppercases CLI arguments; `-F <URLFILE>`
+  or an inline URL is also supported).
 - `src/BUILDSE.SUB` runs `SEZAS -B -MAUTO -O SENEW.COM SE.ASM`, emitting
   `SENEW.COM` bit-for-bit identical to Linux-built `SE.COM` without
   overwriting an installed `SE.COM`.

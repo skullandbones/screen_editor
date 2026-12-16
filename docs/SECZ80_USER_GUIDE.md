@@ -243,12 +243,16 @@ bank is accessed.
 - With `GIT.COM` (100% bit-for-bit SHA-256 parity with Linux `SE.COM`):
   ```text
   J>GIT CLONE SE --SUBDIR src --MAX-KB 0 --FULL
+  Repo URL: <repository URL>
   J>SUBMIT BUILDSE
   ```
-  `cpnet_git.py` synthesizes `SE_VERSI.INC` automatically and `BUILDSE.SUB`
-  runs `SEZAS -B -MAUTO -O SENEW.COM SE.ASM` (emitting `SENEW.COM`, avoiding
-  `_` which CP/M 2.2 CCP treats as a delimiter, and never overwriting an
-  installed `SE.COM` prior to verification).
+  Omitting the URL on the command line prompts `Repo URL:` interactively to
+  preserve exact case (CP/M CCP uppercases CLI arguments; `-F <URLFILE>` or
+  an inline URL is also accepted). `cpnet_git.py` synthesizes `SE_VERSI.INC`
+  automatically and `BUILDSE.SUB` runs `SEZAS -B -MAUTO -O SENEW.COM SE.ASM`
+  (emitting `SENEW.COM`, avoiding `_` which CP/M 2.2 CCP treats as a
+  delimiter, and never overwriting an installed `SE.COM` prior to
+  verification).
 - Without `GIT.COM` (XMODEM / SD card offline transfer): copy the 23 `SE.COM`
   sources (naming the three colliding HAL files `HAL_MEM.ASM`, `HAL_STOR.ASM`,
   `HAL_CON.ASM`) plus tracked `src/SE_VER.INC` and `src/BUILDSE.SUB`, then run
