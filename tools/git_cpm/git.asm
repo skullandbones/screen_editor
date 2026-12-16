@@ -7804,13 +7804,16 @@ EWL_RET:
 	POP	HL
 	RET
 
-; Send local (name11, size, crc32) entries via FNC_GIT_HASH (sub=0)
+HASH_BATCH_MAX	EQU	10		; 10 x 19B = 190B (<= 211B pkt)
+
+; Send local (name11, size, crc32) entries batched via FNC_GIT_HASH (sub=0)
 SEND_LOCAL_HASHES:
 	XOR	A
 	LD	(PLAN_N_UP),A
 	LD	(PLAN_N_DN),A
 	LD	(PLAN_N_DEL),A
 	LD	(HASH_IDX),A
+	LD	(HASH_CNT),A
 	LD	A,(ALLOW_TOOLS)
 	OR	A
 	LD	A,01H			; RESET_LIST on first packet
@@ -7822,71 +7825,29 @@ SLH_SEQ0:
 	; Handle 0 local files cleanly (send empty finalize packet)
 	LD	A,(FILE_COUNT)
 	OR	A
-	JR	NZ,SLH_LOOP
+	JR	NZ,SLH_INIT_PKT
 	LD	A,(HASH_SEQ)
 	OR	02H			; RESET | FINALIZE (| TOOLS)
 	LD	(HASH_SEQ),A
 	CALL	SEND_ONE_HASH_PKT_EMPTY
 	RET
 
+SLH_INIT_PKT:
+	CALL	SLH_START_PKT
 SLH_LOOP:
-	; Send 1 file per packet (tiny, zero overflow risk, <= 40B packet)
+	; Compute local file size & CRC32 for FILE_LIST[HASH_IDX]
 	LD	A,(HASH_IDX)
 	CALL	GET_LIST_PTR		; DE = &FILE_LIST[idx*11]
 	LD	HL,WORK_FCB+1
 	EX	DE,HL
 	LD	BC,11
 	LDIR
-	; Compute local file size & CRC32 (if present on disk)
 	CALL	CALC_WORK_FILE_CRC
-	LD	A,(HASH_IDX)
-	INC	A
-	LD	(HASH_IDX),A
-	LD	HL,FILE_COUNT
-	CP	(HL)
-	LD	A,(HASH_SEQ)
-	JR	C,SLH_NOT_LAST
-	OR	02H			; FINALIZE on last entry
-SLH_NOT_LAST:
-	PUSH	AF
 	LD	A,(FILE_EXISTS)
 	OR	A
-	JR	NZ,SLH_HAS_FILE
-	POP	AF
-	; File not on local drive: only send packet if RESET or FINALIZE
-	OR	A
-	JR	Z,SLH_CHK_END
-	LD	(HASH_SEQ),A
-	CALL	SEND_ONE_HASH_PKT_EMPTY
-	RET	C
-	JR	SLH_AFTER_SEND
-SLH_HAS_FILE:
-	POP	AF
-	LD	(HASH_SEQ),A
-	CALL	SEND_ONE_HASH_PKT_1
-	RET	C
-SLH_AFTER_SEND:
-	XOR	A
-	LD	(HASH_SEQ),A
-SLH_CHK_END:
-	LD	A,(HASH_IDX)
-	LD	HL,FILE_COUNT
-	CP	(HL)
-	JR	C,SLH_LOOP
-	OR	A
-	RET
-
-SEND_ONE_HASH_PKT_EMPTY:
-	CALL	BUILD_HASH_HDR
-	LD	(HL),0			; count = 0
-	INC	HL
-	JR	SLH_FINISH_TX
-
-SEND_ONE_HASH_PKT_1:
-	CALL	BUILD_HASH_HDR
-	LD	(HL),1			; count = 1
-	INC	HL
-	EX	DE,HL
+	JR	Z,SLH_STEP
+	; Append 19-byte entry (name11 + size4 + crc4) to current batch
+	LD	DE,(HASH_WR_PTR)
 	LD	HL,WORK_FCB+1
 	LD	BC,11
 	LDIR
@@ -7896,7 +7857,54 @@ SEND_ONE_HASH_PKT_1:
 	LD	HL,CRC_REG
 	LD	BC,4
 	LDIR
-	EX	DE,HL
+	LD	(HASH_WR_PTR),DE
+	LD	HL,HASH_CNT
+	INC	(HL)
+SLH_STEP:
+	LD	A,(HASH_IDX)
+	INC	A
+	LD	(HASH_IDX),A
+	LD	HL,FILE_COUNT
+	CP	(HL)
+	JR	NC,SLH_FINAL_TX
+	; Flush full batch (HASH_BATCH_MAX entries) before continuing
+	LD	A,(HASH_CNT)
+	CP	HASH_BATCH_MAX
+	JR	C,SLH_LOOP
+	CALL	SLH_FLUSH_BATCH
+	RET	C
+	XOR	A
+	LD	(HASH_SEQ),A
+	LD	(HASH_CNT),A
+	CALL	SLH_START_PKT
+	JR	SLH_LOOP
+SLH_FINAL_TX:
+	LD	A,(HASH_SEQ)
+	OR	02H			; FINALIZE on final batch
+	LD	(HASH_SEQ),A
+	LD	(PKT_BUF+2),A		; Patch seq_flag in packet header
+	JP	SLH_FLUSH_BATCH
+
+SLH_START_PKT:
+	CALL	BUILD_HASH_HDR
+	LD	(HASH_CNT_PTR),HL
+	LD	(HL),0			; Placeholder count
+	INC	HL
+	LD	(HASH_WR_PTR),HL
+	RET
+
+SLH_FLUSH_BATCH:
+	LD	HL,(HASH_CNT_PTR)
+	LD	A,(HASH_CNT)
+	LD	(HL),A
+	LD	HL,(HASH_WR_PTR)
+	JR	SLH_FINISH_TX
+
+SEND_ONE_HASH_PKT_EMPTY:
+	CALL	BUILD_HASH_HDR
+	LD	(HL),0			; count = 0
+	INC	HL
+	JR	SLH_FINISH_TX
 SLH_FINISH_TX:
 	LD	DE,PKT_BUF
 	OR	A
@@ -12127,6 +12135,9 @@ FILE_EXISTS:	DB	0
 SEC_HIT_EOF:	DB	0
 HASH_IDX:	DB	0
 HASH_SEQ:	DB	0
+HASH_CNT:	DB	0
+HASH_CNT_PTR:	DW	0
+HASH_WR_PTR:	DW	0
 PLAN_N_UP:	DB	0
 PLAN_N_DN:	DB	0
 PLAN_N_DEL:	DB	0

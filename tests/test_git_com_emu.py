@@ -418,7 +418,10 @@ DH_NR:
 \tLD\tA,(HL)
 \tOR\tA
 \tJR\tZ,DH_RP
+\tLD\tB,A
 \tINC\tHL
+DH_ELP:
+\tPUSH\tBC
 \tPUSH\tHL
 \tLD\tDE,8
 \tADD\tHL,DE
@@ -463,6 +466,10 @@ DH_IP:
 \tINC\t(HL)
 DH_DN:
 \tPOP\tHL
+\tLD\tDE,19
+\tADD\tHL,DE
+\tPOP\tBC
+\tDJNZ\tDH_ELP
 DH_RP:
 \tLD\tHL,R_H0
 \tLD\tA,6
