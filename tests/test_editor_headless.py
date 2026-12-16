@@ -4484,14 +4484,9 @@ def test_se_execution(
             print(f"[-] Step 65 failed: Author attribution not found on About "
                   f"screen: {repr(out_s65_about)}", flush=True)
             return False
-        expected_agy = b"Google Antigravity 2.26.0"
+        expected_agy = b"Developed with Google Antigravity AI assistance"
         if expected_agy not in out_s65_about:
-            print(f"[-] Step 65 failed: Antigravity 2.26.0 attribution not "
-                  f"found on About screen: {repr(out_s65_about)}", flush=True)
-            return False
-        expected_gem = b"Gemini 3.8 FLASH"
-        if expected_gem not in out_s65_about:
-            print(f"[-] Step 65 failed: Gemini 3.8 FLASH attribution not "
+            print(f"[-] Step 65 failed: Antigravity attribution not "
                   f"found on About screen: {repr(out_s65_about)}", flush=True)
             return False
         if b"MIT License" not in out_s65_about:
@@ -4507,8 +4502,8 @@ def test_se_execution(
                   f"screen: {repr(out_s65_about)}", flush=True)
             return False
         print("[+] Verified About screen contents: essential details, "
-              "Antigravity 2.26.0, Gemini 3.8 FLASH, MIT License, and "
-              "Return prompt.", flush=True)
+              "Antigravity AI assistance, MIT License, and Return prompt.",
+              flush=True)
 
         # 3. Press Enter to return to splash screen
         os.write(master, b"\r")

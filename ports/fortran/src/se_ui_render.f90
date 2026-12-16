@@ -386,7 +386,7 @@ contains
     aboutLines(2) = "      version 1.4.0 (2026-12-05) (Fortran)"
     aboutLines(3) = "                 by Dean Jenkins"
     aboutLines(4) = ""
-    aboutLines(5) = "  Google Antigravity 2.26.0 & Gemini 3.8 FLASH"
+    aboutLines(5) = " Developed with Google Antigravity AI assistance"
     aboutLines(6) = ""
     aboutLines(7) = "   Open source software under the MIT License"
     aboutLines(8) = ""
