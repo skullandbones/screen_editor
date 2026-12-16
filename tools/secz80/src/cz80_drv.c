@@ -126,10 +126,11 @@ int main(void)
     const char *defs[DRV_MAX_DEFS];
     char objs[DRV_MAX_IN][28];
     const char *out_p = 0, *tmp_drv = 0, *inc_drv = 0, *diag_p = 0;
+    const char *mem_pol = 0, *mem_bnks = 0;
     int n_in = 0, n_def = 0, n_obj = 0, i, d;
     int opt_lvl = 1, z180 = 0, only_c = 0, only_s = 0, only_e = 0;
     int use_cpp = 0, use_flt = 0, emit_prl = 0, emit_map = 0, dry_run = 0;
-    int keep_tmp = 0, imp_mode = 1;
+    int keep_tmp = 0, imp_mode = 1, mem_map = 0;
     int warn_all = 0, werror = 0, syntax_only = 0;
     char auto_out[32];
 
@@ -161,6 +162,13 @@ int main(void)
             else if (cz_b_stricmp(a, "-G") == 0) emit_map |= 2;
             else if (cz_b_stricmp(a, "-K") == 0) keep_tmp = 1;
             else if (cz_b_stricmp(a, "-N") == 0) dry_run = 1;
+            else if (cz_b_stricmp(a, "-MAUTO") == 0) mem_pol = "-MAUTO ";
+            else if (cz_b_stricmp(a, "-MFAR") == 0) mem_pol = "-MFAR ";
+            else if (cz_b_stricmp(a, "-MTPA") == 0) mem_pol = "-MTPA ";
+            else if (cz_b_stricmp(a, "-MMAP") == 0) mem_map = 1;
+            else if (cz_b_stricmp(a, "-MBANKS") == 0 && i + 1 < ac) {
+                mem_bnks = s_av[++i];
+            }
             else if (cz_b_stricmp(a, "-STD=C99") == 0 ||
                      cz_b_stricmp(a, "-C99") == 0 ||
                      cz_b_stricmp(a, "-WERROR=IMPLICIT") == 0 ||
@@ -192,9 +200,28 @@ int main(void)
             inputs[n_in++] = a;
         }
     }
+    if (mem_map && n_in == 0) {
+        char cmd[DRV_CMD_LEN];
+        s_ncmds = 0;
+        cmd[0] = 0;
+        cat_str(cmd, "SEZAS -MMAP", sizeof(cmd));
+        if (mem_pol) {
+            cat_str(cmd, " ", sizeof(cmd));
+            cat_str(cmd, mem_pol, sizeof(cmd));
+        }
+        if (mem_bnks) {
+            cat_str(cmd, " -MBANKS ", sizeof(cmd));
+            cat_str(cmd, mem_bnks, sizeof(cmd));
+        }
+        push_cmd(cmd);
+        if (dry_run) return 0;
+        if (!write_submit_file()) return 1;
+        bdos(0, 0);
+        return 0;
+    }
     if (n_in == 0) {
         cz_con_puts("Usage: SECZ80 [-O0|-O1] [-CPP] [-D S=V] [-LFLOAT] "
-                    "[-T DRV:] [-O OUT] F1.C ...\n");
+                    "[-MAUTO|-MFAR|-MTPA|-MMAP] [-T DRV:] [-O OUT] F1.C\n");
         return 1;
     }
     if (!out_p) {
@@ -290,6 +317,12 @@ int main(void)
             if (!only_s) {
                 cmd[0] = 0;
                 cat_str(cmd, "SEZAS ", sizeof(cmd));
+                if (mem_pol) cat_str(cmd, mem_pol, sizeof(cmd));
+                if (mem_bnks) {
+                    cat_str(cmd, "-MBANKS ", sizeof(cmd));
+                    cat_str(cmd, mem_bnks, sizeof(cmd));
+                    cat_str(cmd, " ", sizeof(cmd));
+                }
                 cat_str(cmd, s1, sizeof(cmd));
                 cat_str(cmd, " ", sizeof(cmd));
                 cat_str(cmd, obj, sizeof(cmd));
@@ -368,9 +401,10 @@ int main(int argc, char **argv)
     char tmp_objs[DRV_MAX_IN][160];
     int n_in = 0, n_def = 0, n_obj = 0, n_tmp = 0, i, d;
     const char *out_p = 0, *inc_dir = 0, *lib_dir = 0, *diag_p = 0;
+    const char *mem_pol = 0, *mem_bnks = 0;
     int opt_lvl = 1, z180 = 0, only_c = 0, only_s = 0, only_e = 0;
     int use_cpp = 1, use_flt = 0, emit_prl = 0, emit_map = 0, keep_tmp = 0;
-    int imp_mode = 1, warn_all = 0, werror = 0, syntax_only = 0;
+    int imp_mode = 1, warn_all = 0, werror = 0, syntax_only = 0, mem_map = 0;
     char bin_dir[160], auto_out[160], cmd[DRV_CMD_LEN];
 
     get_bin_dir(argv[0], bin_dir, sizeof(bin_dir));
@@ -402,6 +436,13 @@ int main(int argc, char **argv)
             else if (cz_b_strcmp(a, "-m") == 0) emit_map |= 1;
             else if (cz_b_strcmp(a, "-g") == 0) emit_map |= 2;
             else if (cz_b_strcmp(a, "-k") == 0) keep_tmp = 1;
+            else if (cz_b_stricmp(a, "-mauto") == 0) mem_pol = "-mauto ";
+            else if (cz_b_stricmp(a, "-mfar") == 0) mem_pol = "-mfar ";
+            else if (cz_b_stricmp(a, "-mtpa") == 0) mem_pol = "-mtpa ";
+            else if (cz_b_stricmp(a, "-mmap") == 0) mem_map = 1;
+            else if (cz_b_stricmp(a, "-mbanks") == 0 && i + 1 < argc) {
+                mem_bnks = argv[++i];
+            }
             else if (cz_b_stricmp(a, "-std=c99") == 0 ||
                      cz_b_stricmp(a, "-c99") == 0 ||
                      cz_b_stricmp(a, "-Werror=implicit") == 0) imp_mode = 2;
@@ -427,9 +468,20 @@ int main(int argc, char **argv)
             inputs[n_in++] = a;
         }
     }
+    if (mem_map && n_in == 0) {
+        cmd[0] = 0;
+        cat_str(cmd, bin_dir, sizeof(cmd));
+        cat_str(cmd, "sezas -mmap ", sizeof(cmd));
+        if (mem_pol) cat_str(cmd, mem_pol, sizeof(cmd));
+        if (mem_bnks) {
+            cat_str(cmd, "-mbanks ", sizeof(cmd));
+            cat_str(cmd, mem_bnks, sizeof(cmd));
+        }
+        return run_sys(cmd) ? 0 : 1;
+    }
     if (n_in == 0) {
         cz_con_puts("Usage: sezcc [-O0|-O1] [-mz180] [-E|-S|-c] [-D S=V] "
-                    "[-lfloat] [-prl] [-m] [-I dir] [-L dir] [-o out] f.c\n");
+                    "[-mauto|-mfar|-mtpa|-mmap] [-I dir] [-o out] f.c\n");
         return 1;
     }
     if (!out_p) {
@@ -532,7 +584,14 @@ int main(int argc, char **argv)
             if (!only_s) {
                 cmd[0] = 0;
                 cat_str(cmd, bin_dir, sizeof(cmd));
-                cat_str(cmd, "sezas -o ", sizeof(cmd));
+                cat_str(cmd, "sezas ", sizeof(cmd));
+                if (mem_pol) cat_str(cmd, mem_pol, sizeof(cmd));
+                if (mem_bnks) {
+                    cat_str(cmd, "-mbanks ", sizeof(cmd));
+                    cat_str(cmd, mem_bnks, sizeof(cmd));
+                    cat_str(cmd, " ", sizeof(cmd));
+                }
+                cat_str(cmd, "-o ", sizeof(cmd));
                 cat_str(cmd, obj, sizeof(cmd));
                 cat_str(cmd, " ", sizeof(cmd));
                 cat_str(cmd, s1, sizeof(cmd));
